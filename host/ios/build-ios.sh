@@ -132,7 +132,7 @@ $( [ "${MODUS_IOS_ROTATES:-0}" != 0 ] && printf '%s\n' \
 PLIST
 # THE ICON: an asset catalog of one 1024-point image (and its dark one), compiled as Xcode compiles it --
 # Assets.car and the icon's keys, which go into the Info.plist
-if [ -n "${MODUS_IOS_ICON:-}" ] && [ $TV = 0 ]; then   # a TV's icon is a layered image stack: none yet
+if [ -n "${MODUS_IOS_ICON:-}" ] && [ $TV = 0 ]; then   # (a TV's is a layered image stack: below)
   SET=$OBJS/Assets.xcassets/AppIcon.appiconset
   mkdir -p "$SET"
   cp "$MODUS_IOS_ICON" "$SET/icon.png"
@@ -150,6 +150,11 @@ JSON
   xcrun actool --compile "$OUT" --platform $SDKN --minimum-deployment-target 18.0 \
     --target-device iphone --target-device ipad --app-icon AppIcon \
     --output-partial-info-plist "$OBJS/icon.plist" "$OBJS/Assets.xcassets" > "$OBJS/actool.log"
+  /usr/libexec/PlistBuddy -c "Merge $OBJS/icon.plist" "$OUT/Info.plist" > /dev/null
+fi
+# A TV'S ICON: a layered image stack and top shelf images, made from the same square picture (tv-icon.sh)
+if [ -n "${MODUS_IOS_ICON:-}" ] && [ $TV = 1 ]; then
+  "$HERE/tv-icon.sh" "$MODUS_IOS_ICON" "$OBJS" $SDKN "$OUT" > "$OBJS/tv-icon.log" 2>&1
   /usr/libexec/PlistBuddy -c "Merge $OBJS/icon.plist" "$OUT/Info.plist" > /dev/null
 fi
 for f in ${MODUS_IOS_FILES:-}; do cp -R "$f" "$OUT/"; done

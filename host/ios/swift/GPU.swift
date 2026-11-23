@@ -92,10 +92,16 @@ final class GPUView: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }   // the phone's isUserInteractionEnabled = false
 
-    private func fit() {
+    /// Pixels drawn per screen pixel's worth, each way: 1 sharp; more, a coarser drawable shown with no smoothing
+    /// (gpu_view_pixel) -- a pixel-art look, and a cheaper frame.
+    var pixel: CGFloat = 1 { didSet { fit() } }
+
+    func fit() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         metalLayer.contentsScale = scale
-        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        metalLayer.magnificationFilter = pixel > 1 ? .nearest : .linear
+        metalLayer.drawableSize = CGSize(width: max(1, (bounds.width * scale / pixel).rounded()),
+                                         height: max(1, (bounds.height * scale / pixel).rounded()))
     }
     override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); fit() }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); fit() }
@@ -115,11 +121,17 @@ final class GPUView: UIView {
     }
     required init?(coder: NSCoder) { fatalError("no coder") }
 
+    /// Pixels drawn per screen pixel's worth, each way: 1 sharp; more, a coarser drawable shown with no smoothing
+    /// (gpu_view_pixel) -- a pixel-art look, and a cheaper frame.
+    var pixel: CGFloat = 1 { didSet { setNeedsLayout() } }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         let scale = window?.screen.scale ?? UIScreen.main.scale
         metalLayer.contentsScale = scale
-        metalLayer.drawableSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+        metalLayer.magnificationFilter = pixel > 1 ? .nearest : .linear
+        metalLayer.drawableSize = CGSize(width: max(1, (bounds.width * scale / pixel).rounded()),
+                                         height: max(1, (bounds.height * scale / pixel).rounded()))
     }
 }
 #endif
@@ -241,6 +253,14 @@ let gpuViewNew: Call = { x, y, w, h, _, _ in
 let gpuViewPrint: Call = { v, _, _, _, _, _ in
     guard gpuViews[v] != nil else { return 0 }
     printNext.insert(v)
+    return 1
+}
+
+// gpu_view_pixel(view, n): the view drawn N times coarser each way and shown with no smoothing -- big square pixels
+// (1: sharp again).  Its size (gpu_view_size) is then the coarse drawable's.
+let gpuViewPixel: Call = { v, n, _, _, _, _ in
+    guard let view = gpuViews[v] else { return 0 }
+    view.pixel = CGFloat(max(1, min(n, 16)))
     return 1
 }
 
@@ -499,6 +519,7 @@ func installGPU() {
     register("gpu_draw", gpuDraw)
     register("gpu_pass_end", gpuPassEnd)
     register("gpu_view_size", gpuViewSize)
+    register("gpu_view_pixel", gpuViewPixel)
     register("gpu_view_print", gpuViewPrint)
     register("gpu_view_hdr", gpuViewHDR)
     register("gpu_headroom", gpuHeadroom)

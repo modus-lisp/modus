@@ -653,6 +653,29 @@ let menuButtonNew: Call = { p, n, x, y, w, h in
 }
 
 // The colour of rgb, as 0xRRGGBB.
+// label_style(handle, size, rgb, weight, align): a label's font size, its colour, its weight (0 regular, 1 semibold,
+// 2 bold, 3 heavy, 4 bold with digits all one width -- a score's), and its alignment (0 left, 1 centred, 2 right).
+let labelStyle: Call = { h, size, rgb, weight, align, _ in
+    guard let label = views[h] as? UILabel else { return 0 }
+    let s = CGFloat(max(size, 1))
+    let weights: [UIFont.Weight] = [.regular, .semibold, .bold, .heavy, .bold]
+    label.font = weight == 4 ? .monospacedDigitSystemFont(ofSize: s, weight: .bold)
+        : .systemFont(ofSize: s, weight: weights[Int(min(weight, 4))])
+    label.textColor = colorOf(rgb)
+    label.textAlignment = align == 1 ? .center : (align == 2 ? .right : .left)
+    return 1
+}
+
+// view_border(handle, width, rgb, radius): a border round the view, WIDTH points wide (0: none), in RGB, and its
+// corners -- and its background, a panel's -- rounded to RADIUS.
+let viewBorder: Call = { h, width, rgb, radius, _, _ in
+    guard let view = views[h] else { return 0 }
+    view.layer.borderWidth = CGFloat(width)
+    view.layer.borderColor = colorOf(rgb).cgColor
+    view.layer.cornerRadius = CGFloat(radius)
+    return 1
+}
+
 private func colorOf(_ rgb: UInt) -> UIColor {
     UIColor(red: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
             blue: CGFloat(rgb & 255) / 255, alpha: 1)
@@ -1990,6 +2013,8 @@ public func modusSwiftInstall() {
     register("ui_list_new", listNew)
     register("ui_list_set_data", listSetData)
     register("ui_set_frame", setFrame)
+    register("ui_label_style", labelStyle)
+    register("ui_view_border", viewBorder)
     register("ui_remove", removeView)
     register("ui_send_tap", sendTap)
     register("ui_resign", resign)

@@ -913,6 +913,30 @@ let panelNew: Call = { x, y, w, h, rgb, _ in
     return adopt(panel)
 }
 
+// label_style(handle, size, rgb, weight, align): a label's font size, its colour, its weight (0 regular, 1 semibold,
+// 2 bold, 3 heavy, 4 bold with digits all one width -- a score's), and its alignment (0 left, 1 centred, 2 right).
+let labelStyle: Call = { h, size, rgb, weight, align, _ in
+    guard let label = views[h] as? NSTextField else { return 0 }
+    let s = CGFloat(max(size, 1))
+    let weights: [NSFont.Weight] = [.regular, .semibold, .bold, .heavy, .bold]
+    label.font = weight == 4 ? .monospacedDigitSystemFont(ofSize: s, weight: .bold)
+        : .systemFont(ofSize: s, weight: weights[Int(min(weight, 4))])
+    label.textColor = colorOf(rgb)
+    label.alignment = align == 1 ? .center : (align == 2 ? .right : .left)
+    return 1
+}
+
+// view_border(handle, width, rgb, radius): a border round the view, WIDTH points wide (0: none), in RGB, and its
+// corners -- and its background, a panel's -- rounded to RADIUS.
+let viewBorder: Call = { h, width, rgb, radius, _, _ in
+    guard let view = views[h] else { return 0 }
+    view.wantsLayer = true
+    view.layer?.borderWidth = CGFloat(width)
+    view.layer?.borderColor = colorOf(rgb).cgColor
+    view.layer?.cornerRadius = CGFloat(radius)
+    return 1
+}
+
 // stack_new(axis, spacing, x, y, w, h): a stack view (0 vertical, 1 horizontal); AppKit does the arranging.
 let stackNew: Call = { axis, spacing, x, y, w, h in
     let stack = NSStackView(frame: rect(x, y, w, h))
@@ -1247,6 +1271,8 @@ public func modusSwiftInstall() {
     register("ui_list_new", listNew)
     register("ui_list_set_data", listSetData)
     register("ui_set_frame", setFrame)
+    register("ui_label_style", labelStyle)
+    register("ui_view_border", viewBorder)
     register("ui_remove", removeView)
     register("ui_send_tap", sendTap)
     register("ui_resign", resign)

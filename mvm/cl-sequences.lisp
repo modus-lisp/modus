@@ -2966,6 +2966,10 @@
            ((and (%f64-boxed-double-p store-item) (%f64-bare-p seq))
             (%fill-f64 seq i eff-end store-item)
             seq)
+           ;; packed single floats (every new float tensor is zeroed or filled this way)
+           ((and (floatp store-item) (%f32-bare-p seq) (typep store-item 'single-float))
+            (%fill-f32 seq i eff-end store-item)
+            seq)
            ((and (not (stringp seq)) (%bulk-copy-ok-p seq seq))
             ;; plain word-slot array (general or typed-generic, not a
             ;; string / wrapper / mda): raw slot stores — a VP8 macroblock

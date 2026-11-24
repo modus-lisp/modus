@@ -704,8 +704,8 @@ let labelStyle: Call = { h, size, rgb, weight, align, _ in
     let s = CGFloat(max(size, 1))
     let weights: [UIFont.Weight] = [.regular, .semibold, .bold, .heavy, .bold]
     if weight >= 10 {
-        label.font = .monospacedSystemFont(ofSize: s, weight: Int(min(weight - 10, 4)) == 0 ? .bold : .heavy)
-        pixelate(label, size: s)
+        pixelLabels[h] = (s, Int(min(weight - 10, 4)) == 0 ? .bold : .heavy)
+        fitPixel(h)
     } else {
         label.font = weight == 4 ? .monospacedDigitSystemFont(ofSize: s, weight: .bold)
             : .systemFont(ofSize: s, weight: weights[Int(min(weight, 4))])
@@ -1892,6 +1892,7 @@ let setText: Call = { h, p, n, _, _, _ in
     let s = text(p, n)
     if let label = views[h] as? UILabel {
         label.text = s
+        if pixelLabels[h] != nil { fitPixel(h) }
     } else if let button = views[h] as? UIButton {
         button.setTitle(s, for: .normal)
     } else if let field = views[h] as? UITextField {
@@ -2170,9 +2171,27 @@ public func modusSwiftInstall() {
 
 // ---- PIXEL VIEWS: drawn small, shown big, with no smoothing -----------------------------------------------------
 
-/// VIEW drawn at about one pixel per (SIZE / 7) points and enlarged with nearest-neighbour filtering.
+/// Pixel labels: each one's size and weight as styled, so it can be fitted again when its text changes.
+var pixelLabels: [UInt: (CGFloat, UIFont.Weight)] = [:]
+
+/// Pixel label H in its face, the size brought down (to half at most) until its text fits its width, then pixelated.
+func fitPixel(_ h: UInt) {
+    guard let (size, weight) = pixelLabels[h], let label = views[h] as? UILabel else { return }
+    let room = label.bounds.width - 2
+    var s = size
+    var font = UIFont.monospacedSystemFont(ofSize: s, weight: weight)
+    while room > 0 && s > size * 0.5
+            && ((label.text ?? "") as NSString).size(withAttributes: [.font: font]).width > room {
+        s -= 0.5
+        font = UIFont.monospacedSystemFont(ofSize: s, weight: weight)
+    }
+    label.font = font
+    pixelate(label, size: s)
+}
+
+/// VIEW drawn at one pixel per (SIZE / 24) points and enlarged with nearest-neighbour filtering.
 func pixelate(_ view: UIView, size: CGFloat) {
-    let pixel = max(1.5, size / 7.0)
+    let pixel = max(1.0 / UIScreen.main.scale, size / 24.0)
     view.layer.shouldRasterize = true
     view.layer.rasterizationScale = 1.0 / pixel
     view.layer.magnificationFilter = .nearest

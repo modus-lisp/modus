@@ -915,12 +915,19 @@ let panelNew: Call = { x, y, w, h, rgb, _ in
 
 // label_style(handle, size, rgb, weight, align): a label's font size, its colour, its weight (0 regular, 1 semibold,
 // 2 bold, 3 heavy, 4 bold with digits all one width -- a score's), and its alignment (0 left, 1 centred, 2 right).
+// WEIGHT 10 and up is PIXEL text (weight - 10 as above): a heavy monospaced face drawn at a fraction of the screen's
+// resolution and shown enlarged with no smoothing, so each letter is made of square pixels a few points across.
 let labelStyle: Call = { h, size, rgb, weight, align, _ in
     guard let label = views[h] as? NSTextField else { return 0 }
     let s = CGFloat(max(size, 1))
     let weights: [NSFont.Weight] = [.regular, .semibold, .bold, .heavy, .bold]
-    label.font = weight == 4 ? .monospacedDigitSystemFont(ofSize: s, weight: .bold)
-        : .systemFont(ofSize: s, weight: weights[Int(min(weight, 4))])
+    if weight >= 10 {
+        label.font = .monospacedSystemFont(ofSize: s, weight: weights[Int(min(weight - 10, 4)) == 0 ? 2 : 3])
+        pixelate(label, size: s)
+    } else {
+        label.font = weight == 4 ? .monospacedDigitSystemFont(ofSize: s, weight: .bold)
+            : .systemFont(ofSize: s, weight: weights[Int(min(weight, 4))])
+    }
     label.textColor = colorOf(rgb)
     label.alignment = align == 1 ? .center : (align == 2 ? .right : .left)
     return 1
@@ -1272,9 +1279,44 @@ public func modusSwiftInstall() {
     register("ui_list_set_data", listSetData)
     register("ui_set_frame", setFrame)
     register("ui_label_style", labelStyle)
+    register("ui_pixelate", pixelateView)
+    register("app_quit", appQuit)
     register("ui_view_border", viewBorder)
     register("ui_remove", removeView)
     register("ui_send_tap", sendTap)
     register("ui_resign", resign)
     register("ui_events_next", eventsNext)
+}
+
+
+// ---- PIXEL VIEWS: drawn small, shown big, with no smoothing -----------------------------------------------------
+
+/// VIEW drawn at about one pixel per (SIZE / 7) points and enlarged with nearest-neighbour filtering: text SIZE points
+/// high comes out as letters about seven pixels tall, each pixel a hard square.
+func pixelate(_ view: NSView, size: CGFloat) {
+    view.wantsLayer = true
+    guard let layer = view.layer else { return }
+    let pixel = max(1.5, size / 7.0)                      // points per pixel
+    layer.shouldRasterize = true
+    layer.rasterizationScale = 1.0 / pixel
+    layer.magnificationFilter = .nearest
+    layer.minificationFilter = .nearest
+}
+
+// pixelate(handle, points-per-pixel x 10): a panel (or any view) drawn coarse, its edges and corners in hard steps.
+let pixelateView: Call = { h, k, _, _, _, _ in
+    guard let view = views[h] else { return 0 }
+    view.wantsLayer = true
+    guard let layer = view.layer else { return 0 }
+    layer.shouldRasterize = true
+    layer.rasterizationScale = 10.0 / CGFloat(max(k, 10))
+    layer.magnificationFilter = .nearest
+    layer.minificationFilter = .nearest
+    return 1
+}
+
+// app_quit(): the app quits, as from its menu.
+let appQuit: Call = { _, _, _, _, _, _ in
+    DispatchQueue.main.async { NSApp.terminate(nil) }
+    return 1
 }

@@ -74,26 +74,56 @@ let padLight: Call = { index, rgb, _, _, _, _ in
     return 1
 }
 
-/// A haptic engine a controller has, made once and kept.
+/// A haptic engine for each controller, made on first use -- on the rumble motors in its grips where it has them
+/// (an Xbox's or a PlayStation's "handles"), else its default actuator -- and started again whenever it has stopped
+/// (a controller's engine stops itself when idle, and when the app is in the background).
 private var rumblers: [ObjectIdentifier: CHHapticEngine] = [:]
+/// The players still buzzing: kept, so a buzz is not cut short by its player being let go.
+private var buzzing: [CHHapticPatternPlayer] = []
+private var rumbleSaid = Set<String>()
+
+private func rumbleLog(_ what: String) {
+    // each kind of trouble said once, to the log (kiln's), so a silent controller can be told why
+    if rumbleSaid.insert(what).inserted { FileHandle.standardError.write("modus: rumble: \(what)\n".data(using: .utf8)!) }
+}
+
+private func rumbler(_ pad: GCController) -> CHHapticEngine? {
+    let key = ObjectIdentifier(pad)
+    if let engine = rumblers[key] { return engine }
+    guard let haptics = pad.haptics else { rumbleLog("\(pad.vendorName ?? "the controller") has no haptics"); return nil }
+    let locality: GCHapticsLocality = haptics.supportedLocalities.contains(.handles) ? .handles : .default
+    guard let engine = haptics.createEngine(withLocality: locality) else {
+        rumbleLog("no haptic engine for \(pad.vendorName ?? "the controller")"); return nil
+    }
+    engine.isAutoShutdownEnabled = true
+    engine.stoppedHandler = { reason in rumbleLog("engine stopped (\(reason.rawValue)), started again on the next buzz") }
+    engine.resetHandler = { try? engine.start() }
+    rumblers[key] = engine
+    return engine
+}
 
 let padRumble: Call = { index, strength, ms, _, _, _ in
     let all = pads()
-    guard Int(index) < all.count, let haptics = all[Int(index)].haptics else { return 0 }
-    let key = ObjectIdentifier(all[Int(index)])
-    if rumblers[key] == nil, let engine = haptics.createEngine(withLocality: .default) {
-        try? engine.start()
-        rumblers[key] = engine
+    guard Int(index) < all.count else { rumbleLog("no controller \(index)"); return 0 }
+    guard let engine = rumbler(all[Int(index)]) else { return 0 }
+    do {
+        try engine.start()          // (nothing, if it is running: and it must be, a stopped engine plays nothing)
+        let event = CHHapticEvent(eventType: .hapticContinuous,
+                                  parameters: [CHHapticEventParameter(parameterID: .hapticIntensity,
+                                                                      value: Float(min(max(strength, 0), 1000)) / 1000),
+                                               CHHapticEventParameter(parameterID: .hapticSharpness, value: 0.5)],
+                                  relativeTime: 0, duration: max(Double(ms), 20) / 1000)
+        let player = try engine.makePlayer(with: CHHapticPattern(events: [event], parameters: []))
+        try player.start(atTime: CHHapticTimeImmediate)
+        // kept until well after it is done; the oldest let go
+        buzzing.append(player)
+        if buzzing.count > 32 { buzzing.removeFirst(buzzing.count - 32) }
+        return 1
+    } catch {
+        rumbleLog("\(error.localizedDescription)")
+        rumblers[ObjectIdentifier(all[Int(index)])] = nil      // made again on the next buzz
+        return 0
     }
-    guard let engine = rumblers[key] else { return 0 }
-    let event = CHHapticEvent(eventType: .hapticContinuous,
-                              parameters: [CHHapticEventParameter(parameterID: .hapticIntensity,
-                                                                  value: Float(min(strength, 1000)) / 1000)],
-                              relativeTime: 0, duration: Double(ms) / 1000)
-    guard let pattern = try? CHHapticPattern(events: [event], parameters: []),
-          let player = try? engine.makePlayer(with: pattern) else { return 0 }
-    try? player.start(atTime: CHHapticTimeImmediate)
-    return 1
 }
 
 func installGamepad() {

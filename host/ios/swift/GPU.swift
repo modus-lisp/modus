@@ -7,6 +7,7 @@
 //   gpu_pipeline_new(shader, vname, vlen, fname, flen)   a render pipeline: vertex + fragment function, blending
 //   gpu_buffer_new(data, len)                a buffer holding a copy of the bytes
 //   gpu_buffer_write(buffer, offset, data, len)
+//   gpu_buffer_free(buffer)                  the buffer given back (a frame still drawing from it keeps it till done)
 //   gpu_pass_begin(view, rgb)                a frame's render pass, cleared to RGB; 0 when the view is gone
 //   gpu_set_pipeline(pass, pipeline)
 //   gpu_set_buffer(pass, buffer, index, stage)   stage 0 vertex, 1 fragment, 2 both
@@ -361,6 +362,12 @@ let gpuBufferNew: Call = { p, n, _, _, _, _ in
     return buffer.map { keep($0) } ?? 0
 }
 
+let gpuBufferFree: Call = { h, _, _, _, _, _ in
+    guard objects[h] is MTLBuffer else { return 0 }
+    objects[h] = nil
+    return 1
+}
+
 let gpuBufferWrite: Call = { h, offset, p, n, _, _ in
     guard let buffer = objects[h] as? MTLBuffer, let src = bytes(p, n),
           Int(offset) + Int(n) <= buffer.length else { return 0 }
@@ -513,6 +520,7 @@ func installGPU() {
     register("gpu_pipeline_new", gpuPipelineNew)
     register("gpu_buffer_new", gpuBufferNew)
     register("gpu_buffer_write", gpuBufferWrite)
+    register("gpu_buffer_free", gpuBufferFree)
     register("gpu_pass_begin", gpuPassBegin)
     register("gpu_set_pipeline", gpuSetPipeline)
     register("gpu_set_buffer", gpuSetBuffer)

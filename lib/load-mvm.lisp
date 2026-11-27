@@ -358,6 +358,20 @@
     (modus.mvm::check-parses path)
     (modus.mvm::%build-package-scoped-source (read-file-text path) relative-path)))
 
+(defun baked-source-defun (fname relative-path)
+  "Source text of (DEFUN FNAME () \"<text>\"): the file at RELATIVE-PATH (from *MODUS-BASE*),
+   unchanged, as a string the image holds, for code that evaluates it only when first needed.
+   MIT LOOP (vendor/mit-loop/loop.lisp) is baked this way: it is the runtime expander of
+   CL:LOOP, loaded the first time a program asks for one."
+  (let ((path (modus-source relative-path)))
+    (modus.mvm::check-parses path)
+    (with-output-to-string (o)
+      (format o "~%(defun ~a ()~%  \"" fname)
+      (loop for c across (read-file-text path)
+            do (when (or (char= c #\") (char= c #\\)) (write-char #\\ o))
+               (write-char c o))
+      (format o "\")~%"))))
+
 (defun %opcode-entries ()
   "The MVM opcode table as data, in its order: a list of (CODE NAME OPERANDS
    DESCRIPTION).  What the build generates an image's own table from.  Read from

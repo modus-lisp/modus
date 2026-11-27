@@ -2501,9 +2501,12 @@
         ;; The board's part of the SSH interface, bound at boot by
         ;; %BIND-BOARD-SSH-SEAMS -- :X64: TSC-timed waits and RDRAND for
         ;; SSH-RANDOM; :RPI: the BCM2835/2837 hardware RNG for SSH-RANDOM and
-        ;; natrium's entropy (%MODUS-HARDWARE-ENTROPY).
+        ;; natrium's entropy (%MODUS-HARDWARE-ENTROPY); :PPCMAC: the same two
+        ;; from memory-timing jitter.
         (cond (*cl-repl-x64-p* (%rpi-net-text "ssh-x64-cl.lisp"))
               (*cl-repl-rpi-p* (%rpi-net-text "hwrng-bcm2835.lisp"))
+              ;; :PPCMAC: memory-access timing jitter, health-tested
+              (*cl-repl-ppcmac-p* (%rpi-net-text "jitter-ppcmac.lisp"))
               (t "")) (string #\Newline)
         "(defun native-eval (form) (eval form))"  (string #\Newline)
         ;; :I386: SSH's waits on the PIT clock (GET-INTERNAL-REAL-TIME), not
@@ -2970,7 +2973,7 @@
                      ;; what this image's adapters replace
                      (if *ssh-build-p*
                          (format nil "  (modus.ssh::%bind-ssh-seams)~%~A~A~A"
-                                 (if (or *cl-repl-x64-p* *cl-repl-rpi-p*)
+                                 (if (or *cl-repl-x64-p* *cl-repl-rpi-p* *cl-repl-ppcmac-p*)
                                      (format nil "  (modus.board::%bind-board-ssh-seams)~%") "")
                                  (if (or *cl-repl-i386-p* *cl-repl-ppcmac-p*)
                                      (format nil "  (%bind-i386-ssh-seams)~%") "")

@@ -2219,6 +2219,19 @@
                ((= code #x0532)
                 (setf (svref regs +vreg-vr+) (%jit-call-1 (svref regs +vreg-v0+)))
                 (setf pc npc))
+               ;; The bare Mac's raw counters (%TIMEBASE-RAW #x0312, %CYCLE-COUNTER
+               ;; #x0313): an interpreted call site reaches the native trap through
+               ;; net/ppcmac-threads.lisp's AOT wrappers; on any other image they
+               ;; are not there and the answer is 0.  Without these arms the trap
+               ;; left VR as it was (an earlier RDTSC's value came back).
+               ((= code #x0312)
+                (setf (svref regs +vreg-vr+)
+                      (if (fboundp '%timebase-raw-1) (funcall '%timebase-raw-1) 0))
+                (setf pc npc))
+               ((= code #x0313)
+                (setf (svref regs +vreg-vr+)
+                      (if (fboundp '%cycle-counter-1) (funcall '%cycle-counter-1) 0))
+                (setf pc npc))
                ((= code #x0533)
                 (setf (svref regs +vreg-v0+)
                       (%jit-icache-flush-1 (svref regs +vreg-v0+) (svref regs +vreg-v1+)))

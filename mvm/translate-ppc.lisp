@@ -2147,6 +2147,17 @@
               (ppc-emit-rlwinm buf +ppc-r12+ +ppc-r12+ (- 32 sh) 0 (1- sh)) ; TBU << 32-sh
               (ppc-emit-or buf +ppc-r3+ +ppc-r3+ +ppc-r12+)
               (ppc-emit-rlwinm buf +ppc-r3+ +ppc-r3+ 1 2 30)))   ; 30 bits, tagged
+           ((and (= code #x0312) *ppc-mac-mode*)
+            ;; the RAW timebase: TBL's low 29 bits, tagged -- a noise source's
+            ;; clock (one tick: 54 ns on a PowerBook6,4)
+            (ppc-emit-word buf #x7C6C42E6)                   ; mftb r3
+            (ppc-emit-rlwinm buf +ppc-r3+ +ppc-r3+ 1 2 30))
+           ((and (= code #x0313) *ppc-mac-mode*)
+            ;; PMC1, which the boot stub sets counting processor cycles: its low
+            ;; 29 bits, tagged (0 where the CPU or the emulator has no counters)
+            (ppc-emit-word buf (logior (ash 31 26) (ash 3 21) (ash (logand 953 31) 16)
+                                       (ash (ash 953 -5) 11) (ash 339 1)))   ; mfspr r3, PMC1
+            (ppc-emit-rlwinm buf +ppc-r3+ +ppc-r3+ 1 2 30))
            ((and (= code #x0311) *ppc-mac-mode*)
             ;; its rate, TAGGED: the machine's own -- the boot stub reads Open
             ;; Firmware's timebase-frequency (a PowerBook's runs at a quarter of

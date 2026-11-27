@@ -242,3 +242,9 @@
 ;;; of lib/serial-repl.lisp's %CONSOLE-READ-CHAR is spliced AFTER the REPL by
 ;;; mvm/build-cl-repl-common.lisp (here it lost to it, last DEFUN wins, and a
 ;;; REPL waiting for a key starved the SSH server: its second login was refused).
+
+;;; The raw counters for interpreted code (mvm/interp.lisp's #x0312 / #x0313
+;;; arms): AOT wrappers whose bodies ARE the native traps.  Never call these from
+;;; compiled code -- write the primitive.
+(defun %timebase-raw-1 () (%timebase-raw))
+(defun %cycle-counter-1 () (%cycle-counter))

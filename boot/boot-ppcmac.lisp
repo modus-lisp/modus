@@ -733,6 +733,10 @@
       (ppc-emit-ori buf +ppc-r3+ +ppc-r3+ #x2030)                ; FP | IR | DR
       (ppc-emit-word buf #x7C600124)                             ; mtmsr r3
       (ppc-emit-word buf #x4C00012C)                             ; isync
+      ;; ---- 3c. PMC1 counting processor cycles (MMCR0's PMC1SEL, event 1),
+      ;; the fine clock of a jitter noise source (TRAP #x0313, %CYCLE-COUNTER)
+      (li +ppc-r3+ 0) (ppcmac-mtspr buf 953 +ppc-r3+)               ; PMC1 = 0
+      (li +ppc-r3+ #x40) (ppcmac-mtspr buf 952 +ppc-r3+)            ; MMCR0
       ;; ---- 3a. the clocks QUIESCE took: Uni-N's UNI_N_CLOCK_CNTL (#xF8000020,
       ;; big-endian) gates the internal PCI bus (bit 0) and the GMAC on it (bit
       ;; 1); Apple's firmware stops them, and the first GMAC register read then

@@ -83,7 +83,7 @@
    #:opcode-info-code #:opcode-info-name #:opcode-info-operands #:opcode-info-description
    ;; Encoding/decoding
    #:encode-instruction #:decode-instruction #:decode-instruction-mv
-   #:make-mvm-buffer #:mvm-buffer-bytes #:mvm-buffer-used-bytes #:mvm-buffer-position #:mvm-buffer-labels
+   #:make-mvm-buffer #:make-mvm-buffer-sized #:mvm-buffer-take-bytes #:mvm-buffer-bytes #:mvm-buffer-used-bytes #:mvm-buffer-position #:mvm-buffer-labels
    #:mvm-emit-byte #:mvm-emit-u16 #:mvm-emit-u32 #:mvm-emit-u64
    #:mvm-emit-s16 #:mvm-emit-s32
    ;; Labels
@@ -1008,6 +1008,25 @@
          (result (make-array n :element-type '(unsigned-byte 8))))
     (dotimes (i n result)
       (setf (aref result i) (aref src i)))))
+
+;;; SIZED BUFFERS.  MAKE-MVM-BUFFER's default is a 128 MB array, so every
+;;; buffer the image pipeline made -- the constant pool, the NFN table, the
+;;; source blob, the boot stub, the final image, the ELF wrapper -- cost 128 MB
+;;; however little it held, and a hosted builder needs room for each one twice
+;;; over (a copying collector).  A caller that knows about how much it will emit
+;;; says so; MVM-EMIT-BYTE still grows the array if the guess is short, and only
+;;; the used prefix is ever read, so the size cannot change what is emitted.
+(defun make-mvm-buffer-sized (n)
+  "An MVM buffer whose byte array starts at N bytes (at least 1 KB)."
+  (make-mvm-buffer :bytes (make-array (max n 1024) :element-type '(unsigned-byte 8))))
+
+(defun mvm-buffer-take-bytes (buf)
+  "The bytes emitted into BUF so far, for a caller that is done with BUF: the
+   array itself when it is exactly full (no copy), else a copy of the prefix,
+   as MVM-BUFFER-USED-BYTES.  BUF must not be emitted into afterwards."
+  (if (= (mvm-buffer-position buf) (length (mvm-buffer-bytes buf)))
+      (mvm-buffer-bytes buf)
+      (mvm-buffer-used-bytes buf)))
 
 (defun mvm-emit-u16 (buf val)
   "Emit a 16-bit value (little-endian)"

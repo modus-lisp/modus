@@ -37305,8 +37305,10 @@
               *%cold-first* (and cold (car (car (last cold))))
               all-ir (nconc (nreverse hot) (nreverse boot) (nreverse cold)))))
 
-    ;; Phase 3: Emit bytecode
-    (let ((buf (make-mvm-buffer)))
+    ;; Phase 3: Emit bytecode.  The buffer's array is made once the first pass
+    ;; knows the module's size, so it is exactly full (no 128 MB default, no
+    ;; copy of the bytecode at the end).
+    (let ((buf (make-mvm-buffer-sized 0)))
       ;; First pass: compute label positions for each function and assign
       ;; bytecode offsets
       (let ((global-offset 0))
@@ -37323,6 +37325,8 @@
             ;; Update function in hash table so calls can resolve
             (%fn-register-info info)
             (incf global-offset fn-size)))
+        (setf (mvm-buffer-bytes buf)
+              (make-array (max global-offset 16) :element-type '(unsigned-byte 8)))
         (when *%boot-first*
           (setq *boot-tail-pc* (function-info-bytecode-offset *%boot-first*)))
         (when *%cold-first*
@@ -37414,7 +37418,7 @@
 
       ;; Build module
       (make-compiled-module
-       :bytecode (mvm-buffer-used-bytes buf)
+       :bytecode (mvm-buffer-take-bytes buf)
        :function-table (nreverse *function-table*)
        :constant-table (nreverse *constant-table*)))))
 

@@ -337,7 +337,10 @@
 ;;; ============================================================
 
 (defstruct label
-  (name (gensym "L"))
+  ;; NIL, not (GENSYM "L"): a fresh uninterned symbol and its name string per
+  ;; label (~550 K of them translating the CLI, ~45 MB) for a name only the
+  ;; FIXUP-LABELS overflow message prints.
+  (name nil)
   (position nil))
 
 (defun emit-label (buf label)

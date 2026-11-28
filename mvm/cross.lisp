@@ -260,6 +260,14 @@
                (if into-buf
                    (make-array 0 :element-type '(unsigned-byte 8))
                    (extract-native-bytes buf target))))
+          ;; x64: the code buffer (3x the bytecode) and its fixup list (a list
+          ;; per rel32 reference, millions of them for the CLI) are done with
+          ;; once the bytes are out; drop them rather than leave them to
+          ;; whatever stack slot still names BUF.
+          (when (and (not into-buf) (eq (target-name target) :x86-64)
+                     (typep buf 'modus.asm::code-buffer))
+            (setf (modus.asm::code-buffer-bytes buf) (make-array 0 :element-type '(unsigned-byte 8))
+                  (modus.asm::code-buffer-fixups buf) nil))
           (if (and fn-map (hash-table-p fn-map))
               ;; Accurate mapping from translator
               (dolist (fn-info fn-list)
@@ -403,7 +411,7 @@
    that does land here without a heap-object layout gets a single zero
    word and addr-table[idx] = 0 (LI-CONST will load tag-0, which the
    patch step leaves unmodified — caller code must not rely on it)."
-  (let* ((buf (make-mvm-buffer))
+  (let* ((buf (make-mvm-buffer-sized (* 1024 1024)))
          (word-size (target-word-size target))
          (constants (mvm-module-constant-table module))
          (n (length constants))
@@ -552,7 +560,7 @@
           (loop for c across "modusINI" do (mvm-emit-byte buf (char-code c)))
           (loop for constant in constants for idx from 0
                 when (init-p constant) do (emit-one constant idx)))))
-    (values (mvm-buffer-used-bytes buf) addr-table))))
+    (values (mvm-buffer-take-bytes buf) addr-table))))
 
 (defvar *nfn-table-p* t
   "NIL: the NFN table is emitted empty (count 0).  Nothing reads it at run time
@@ -561,7 +569,9 @@
 (defun build-nfn-table (module target)
   "Build the NFN (Name-to-Function-Number) table.
    Maps name hashes to native code offsets."
-  (let ((buf (make-mvm-buffer))
+  (let ((buf (make-mvm-buffer-sized
+              (* 2 (target-word-size target)
+                 (1+ (length (mvm-module-function-table module))))))
         (word-size (target-word-size target)))
     ;; Table format: [count:word] [hash:word addr:word]*
     (let ((functions (and *nfn-table-p* (mvm-module-function-table module))))
@@ -576,7 +586,7 @@
             (progn
               (mvm-emit-u32 buf (mvm-function-info-name-hash fn-info))
               (mvm-emit-u32 buf (mvm-function-info-native-offset fn-info))))))
-    (mvm-buffer-used-bytes buf)))
+    (mvm-buffer-take-bytes buf)))
 
 (defvar *embed-source-blob* nil
   "When NIL (the default since 2026-11-05), emit the MVMS header with a ZERO-length body
@@ -602,7 +612,7 @@
   "Prepare the source text for embedding in the kernel image.
    The source is stored as plain ASCII text, readable by the
    self-contained reader (Phase 1a).  Suppressed by *EMBED-SOURCE-BLOB* = NIL."
-  (let ((buf (make-mvm-buffer))
+  (let ((buf (make-mvm-buffer-sized 0))
         (source-text (if *embed-source-blob* source-text "")))
     ;; Source blob header: [magic:4 | length:4 (BYTES) | utf-8 text...]
     ;; UTF-8, not one truncated byte per char: the host reads the source as
@@ -617,6 +627,8 @@
             do (let ((code (char-code c)))
                  (setq nbytes (+ nbytes (cond ((< code #x80) 1) ((< code #x800) 2)
                                               ((< code #x10000) 3) (t 4))))))
+      (setf (mvm-buffer-bytes buf)
+            (make-array (+ 8 nbytes (target-word-size target)) :element-type '(unsigned-byte 8)))
       (mvm-emit-u32 buf #x4D564D53)  ; "MVMS" magic
       (mvm-emit-u32 buf nbytes))
     (loop for c across source-text
@@ -637,7 +649,7 @@
     ;; Align to word boundary
     (loop while (/= 0 (mod (mvm-buffer-position buf) (target-word-size target)))
           do (mvm-emit-byte buf 0))
-    (mvm-buffer-used-bytes buf)))
+    (mvm-buffer-take-bytes buf)))
 
 ;;; ============================================================
 ;;; ELF Wrappers (for QEMU -kernel loading)
@@ -1379,7 +1391,7 @@
                      :symbol-table nfn-table)))
     ;; Emit boot code (architecture-specific)
     (when (and boot-descriptor (not aarch64-unified-p))
-      (let* ((boot-buf (make-mvm-buffer)))
+      (let* ((boot-buf (make-mvm-buffer-sized 65536)))
         ;; x86-64 has a multi-stage boot: multiboot header → 32-bit stub → 64-bit entry
         (let ((mb-fn  (getf boot-descriptor :multiboot-header-fn))
               (b32-fn (getf boot-descriptor :boot32-fn))
@@ -1471,7 +1483,13 @@
           (setf native-code (subseq all-bytes boot-end-bytes))
           (setf (kernel-image-native-code image) native-code))))
     ;; Assemble final image
-    (let ((final-buf (make-mvm-buffer)))
+    ;; Sized for what goes in it -- boot code, entry jump, native code, pool,
+    ;; NFN table, source blob, padding and footer -- instead of the 128 MB
+    ;; default; it grows if this is short.
+    (let ((final-buf (make-mvm-buffer-sized
+                      (+ (let ((b (kernel-image-boot-code image))) (if b (length b) 0))
+                         (length native-code) (length constant-pool)
+                         (length nfn-table) (length source-blob) 4096))))
       ;; Boot code (architecture-specific preamble)
       (when (kernel-image-boot-code image)
         (loop for b across (kernel-image-boot-code image)
@@ -1775,7 +1793,7 @@
           (format t "~&;; 68k paged: resident ~D bytes, then the stream section ~D bytes at raw ~D~%"
                   (cddr *68k-tail-move*) (- (second *68k-tail-move*) (first *68k-tail-move*))
                   (cddr *68k-tail-move*))))
-      (let ((raw-bytes (mvm-buffer-used-bytes final-buf)))
+      (let ((raw-bytes (mvm-buffer-take-bytes final-buf)))
         ;; LI-CONST patches: walk the per-arch patch list and write
         ;; tagged constant-pool addresses into the placeholder MOVABS
         ;; immediates that the translator emitted.  The translator's

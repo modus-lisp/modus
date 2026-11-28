@@ -255,7 +255,8 @@
          (strtab-offset (+ symtab-offset symtab-len))
          (shdrs-offset (+ strtab-offset strtab-len))
          (entry-point (+ load-addr header-total))
-         (buf (make-mvm-buffer)))
+         ;; exactly the file's size, so the bytes are the buffer's own array
+         (buf (make-mvm-buffer-sized (+ shdrs-offset (* 5 shdr-size)))))
     ;; ---- ELF Header (64 bytes) ----
     (mvm-emit-byte buf #x7F)
     (mvm-emit-byte buf (char-code #\E))
@@ -366,7 +367,7 @@
     (mvm-emit-u32 buf 0)              ; sh_info
     (mvm-emit-u64 buf 1)              ; sh_addralign
     (mvm-emit-u64 buf 0)              ; sh_entsize
-    (mvm-buffer-used-bytes buf)))
+    (mvm-buffer-take-bytes buf)))
 
 ;;; ============================================================
 ;;; Linux x64 Entry Point

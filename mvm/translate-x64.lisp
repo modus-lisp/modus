@@ -5986,25 +5986,34 @@
                 (tls (and *x64-tls-window* (logtest raw-width 4)))
                 (pa (vreg-phys vaddr))
                 (ps (vreg-phys vs)))
-           ;; Need address in one register, value in another
-           (unless pa
-             (emit-push buf 'rax)
-             (emit-load-vreg buf vaddr 'rax)
-             (setf pa 'rax))
-           (unless ps
-             (emit-push buf 'r13)
-             (emit-load-vreg buf vs 'r13)
-             (setf ps 'r13))
-           ;; PER-THREAD WINDOW: see the matching note in +OP-LOAD+.
-           (when tls (emit-fs-prefix buf))
-           (ecase width
-             (0 (emit-mov-mem-byte buf pa ps))
-             (1 (emit-mov-mem-word buf pa ps))
-             (2 (emit-mov-mem-dword buf pa ps))
-             (3 (emit-mov-mem-reg buf pa ps 0)))
-           ;; Restore temps if we pushed them
-           (when (vreg-spills-p vs) (emit-pop buf 'r13))
-           (when (vreg-spills-p vaddr) (emit-pop buf 'rax))))
+           ;; Need address in one register, value in another.  A spilled
+           ;; ADDRESS goes through RAX -- unless the VALUE is VR, which IS
+           ;; RAX: loading the address there overwrote the value, and the
+           ;; store wrote the address into itself.  So R13 carries the
+           ;; address then (a value in RAX is not spilled, so R13 is free).
+           ;; Found as (setf (mem-ref K :u64) v) with its address temp
+           ;; spilled (V9+, a deep function): main's binding log was handed
+           ;; its own word addresses as next-free and depth (ansi MISC.367),
+           ;; and the next collection walked ~134 M entries off the BSS.
+           (let ((atmp (and (not pa) (if (eq ps 'rax) 'r13 'rax))))
+             (when atmp
+               (emit-push buf atmp)
+               (emit-load-vreg buf vaddr atmp)
+               (setf pa atmp))
+             (unless ps
+               (emit-push buf 'r13)
+               (emit-load-vreg buf vs 'r13)
+               (setf ps 'r13))
+             ;; PER-THREAD WINDOW: see the matching note in +OP-LOAD+.
+             (when tls (emit-fs-prefix buf))
+             (ecase width
+               (0 (emit-mov-mem-byte buf pa ps))
+               (1 (emit-mov-mem-word buf pa ps))
+               (2 (emit-mov-mem-dword buf pa ps))
+               (3 (emit-mov-mem-reg buf pa ps 0)))
+             ;; Restore temps if we pushed them
+             (when (vreg-spills-p vs) (emit-pop buf 'r13))
+             (when atmp (emit-pop buf atmp)))))
 
         ((op= +op-fence+)
          ;; MFENCE: 0F AE F0

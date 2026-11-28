@@ -29659,10 +29659,13 @@
            (emit-ir :push dest)
            ;; Compile address (rebased when it provably names runtime data)
            (compile-form (%conv-addr-form addr-form) env addr-reg)
+           ;; Untag address (logical shift right, not arithmetic — see
+           ;; compile-mem-ref) BEFORE the value comes back: on x86-64 an op on
+           ;; a spilled temp (V9 and up) goes through RAX, which is VR, so
+           ;; shifting a spilled ADDR-REG after the POP destroyed a value in VR.
+           (emit-ir :shr addr-reg addr-reg +fixnum-shift+)
            ;; Restore value
            (emit-ir :pop dest)
-           ;; Untag address (logical shift right, not arithmetic — see compile-mem-ref)
-           (emit-ir :shr addr-reg addr-reg +fixnum-shift+)
            ;; Untag value for sub-64-bit stores
            (when needs-untag
              (emit-ir :sar dest dest +fixnum-shift+))

@@ -3,14 +3,16 @@
 
 One ustar archive holding
   /modus/...      the modus tree a build reads (this checkout's tracked files, as they are on disk)
-  /natrium/src/   natrium's SHA-256 (the digest the builder prints)
-  /build/main.lisp  what to build: the knobs, the build script, the output path
+  /build/build.conf  what to build -- DATA, a plist the image READs with *READ-EVAL* NIL: the
+                     build script, its environment, the outputs, the network to serve them on
 
   scripts/make-builder-input.py OUT.tar [--script mvm/build-generic-cli.lisp]
-      [--output modus-linux-x64] [--env NAME=VALUE ...] [--natrium DIR] [--expose-addr HEX]
+      [--output modus-linux-x64] [--env NAME=VALUE ...]
+      [--ip A.B.C.D --gw A.B.C.D | --dhcp | --no-net] [--port 80] [--test-vmpck HEX]
 
-The image mounts it at / (lib/bare-build-host.lisp) and LOADs /build/main.lisp.  The archive is
-deterministic: sorted names, mtime 0, uid/gid 0, mode 0644.
+The image hashes it (SHA-256, into the manifest), mounts it at / and runs build.conf
+(lib/bare-build-host.lisp).  Staged as \\modus\\inputs.tar on any FAT volume the firmware sees.
+The archive is deterministic: sorted names, mtime 0, uid/gid 0, mode 0644.
 """
 import argparse, io, os, subprocess, sys, tarfile
 
@@ -44,55 +46,42 @@ def main():
     ap.add_argument("--output", default="modus-linux-x64")
     ap.add_argument("--out-var", default="MODUS_CLI_OUT")
     ap.add_argument("--env", action="append", default=[])
-    ap.add_argument("--natrium", default=os.path.expanduser("~/natrium"))
-    ap.add_argument("--expose-addr", default="0xB4000000")
-    ap.add_argument("--main", help="use this file as /build/main.lisp instead")
+    ap.add_argument("--ip", help="static IPv4 address (no DHCP); with --gw")
+    ap.add_argument("--gw", help="the gateway every frame goes to")
+    ap.add_argument("--dhcp", action="store_true", help="ask DHCP for the address instead")
+    ap.add_argument("--port", type=int, default=80, help="the HTTP port the results are served on")
+    ap.add_argument("--no-net", action="store_true", help="do not bring the network up")
+    ap.add_argument("--census", action="store_true", help="print region 0's live set around the compile")
+    ap.add_argument("--test-vmpck", help="TESTS ONLY: 64 hex, the key a fake PSP (test/snp/fake-psp.py) answers with")
     a = ap.parse_args()
 
     env = [e.split("=", 1) for e in a.env]
     env.append([a.out_var, "/out/" + a.output])
-    lines = [";;; /build/main.lisp -- written by scripts/make-builder-input.py",
-             "(in-package :cl-user)",
-             "(defvar *ab-t0* (get-internal-real-time))",
-             # the build script, as a host records it in the image's configuration
-             # (lib/image-config.lisp %IMAGE-BUILD-SCRIPT: no command line here)
-             "(defvar *image-build-script* %s)" % lisp_str(a.script),
-             # the build script's own functions native at definition: its text
-             # scanners are single long calls, which the hot-function JIT never
-             # promotes (9x faster natively; same bytes, measured)
-             "(setq *jit-hot-only* nil)"]
-    for k, v in env:
-        lines.append("(sb-posix:setenv %s %s 1)" % (lisp_str(k), lisp_str(v)))
-    lines += [
-        '(format t "~&AB: building ~A~%%" %s)' % lisp_str(a.script),
-        "(load %s)" % lisp_str("/modus/" + a.script),
-        '(format t "~&AB: build done in ~D ms~%" (round (- (get-internal-real-time) *ab-t0*) 1000))',
-        "(defvar *ab-out* (modus-int::ab-file-bytes %s))" % lisp_str("/out/" + a.output),
-        "(format t \"~&AB-OUTPUT ~A ~D bytes~%%\" %s (length *ab-out*))" % lisp_str("/out/" + a.output),
-        "(modus-int::ab-expose *ab-out* %s)" % hex_lisp(a.expose_addr),
-        "(dolist (f '(\"gossamer\" \"packages\" \"util\" \"sha256\"))",
-        "  (load (concatenate 'string \"/natrium/src/\" f \".lisp\")))",
-        "(defun ab-hex (v) (with-output-to-string (o) (loop for b across v do (format o \"~(~2,'0x~)\" b))))",
-        "(defvar *ab-t1* (get-internal-real-time))",
-        "(format t \"~&AB-SHA256 ~A~%\" (ab-hex (funcall (find-symbol \"SHA256\" \"NATRIUM\") *ab-out*)))",
-        "(format t \"~&AB: sha256 in ~D ms~%\" (round (- (get-internal-real-time) *ab-t1*) 1000))",
-    ]
-    main_text = (open(a.main).read() if a.main else "\n".join(lines) + "\n").encode()
+    conf = ["(:script %s" % lisp_str(a.script),
+            " :root \"/modus/\"",
+            " :env (" + "\n        ".join("(%s . %s)" % (lisp_str(k), lisp_str(v)) for k, v in env) + ")",
+            " :outputs (%s)" % lisp_str("/out/" + a.output)]
+    if not a.no_net:
+        if a.ip:
+            conf.append(" :net (:ip %s :gw %s :port %d)" % (lisp_str(a.ip), lisp_str(a.gw or "0.0.0.0"), a.port))
+        else:
+            conf.append(" :net (:dhcp t :port %d)" % a.port)
+    if a.census:
+        conf.append(" :census t")
+    if a.test_vmpck:
+        conf.append(" :test-vmpck %s" % lisp_str(a.test_vmpck))
+    conf_text = (";;; /build/build.conf -- written by scripts/make-builder-input.py; read as DATA\n"
+                 + "\n".join(conf) + ")\n").encode()
 
     with tarfile.open(a.out, "w", format=tarfile.USTAR_FORMAT) as tf:
-        add_bytes(tf, "build/main.lisp", main_text)
+        add_bytes(tf, "build/build.conf", conf_text)
         for n in tracked_files(a.tree):
             add_bytes(tf, "modus/" + n, open(os.path.join(a.tree, n), "rb").read())
-        for f in ("gossamer", "packages", "util", "sha256"):
-            add_bytes(tf, "natrium/src/%s.lisp" % f,
-                      open(os.path.join(a.natrium, "src", f + ".lisp"), "rb").read())
     print("wrote", a.out, os.path.getsize(a.out), "bytes", file=sys.stderr)
 
 def lisp_str(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
-def hex_lisp(h):
-    return "#x" + h[2:] if h.lower().startswith("0x") else h
 
 if __name__ == "__main__":
     main()

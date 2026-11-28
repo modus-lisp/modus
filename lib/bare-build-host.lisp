@@ -316,7 +316,8 @@
    pages, ACPI NVS) lies under the image, as in every UEFI image since 2026-09; the stub
    moves the secrets page out of the way first.  -> T when the layout fits."
   (let ((map (%ab-memmap)) (ok t) (conv 0) (top 0) (lines nil))
-    (%ab-say "AB-MEMMAP status=~D entries=~D" (%gc-read64 #x70018) (length map))
+    (%ab-say "AB-MEMMAP status=~D entries=~D (ExitBootServices tries ~D, last GetMemoryMap status ~D)"
+             (%gc-read64 #x70018) (length map) (%gc-read64 #x1B0C0) (%gc-read64 #x1B0C8))
     (dolist (e map)
       (when (%ab-free-type-p (first e)) (setq conv (+ conv (- (third e) (second e)))))
       (when (> (third e) top) (setq top (third e)))

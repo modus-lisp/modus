@@ -1575,44 +1575,64 @@
     (let ((var-base 48)          ; offset to MapSize
           (map-base 80))         ; offset to map buffer
 
-      ;; Init MapSize = 16384
-      (uefi-emit-mov-reg-imm64 buf +rax+ 16384)
-      (uefi-emit-mov-mem-reg buf +rsp+ var-base +rax+)
+      ;; GetMemoryMap + ExitBootServices, RETRIED: ExitBootServices fails (EFI_INVALID_PARAMETER)
+      ;; when the map changed after GetMemoryMap -- a firmware event that allocates, as one did
+      ;; under VPSBG's SEV firmware once the builder had read its inputs (measured: the SNP stub
+      ;; then went on with boot services half-alive and died at its first PVALIDATE).  The UEFI
+      ;; rule is: get the map again and call it again.  Up to 16 tries, counted in RBX, the last
+      ;; GetMemoryMap status in RDI (both callee-saved across UEFI calls; the firmware still owns
+      ;; low RAM), stored at 0x1B0C0 / 0x1B0C8 once it has returned, for the image to report.
+      (mvm-emit-byte buf #x31) (mvm-emit-byte buf #xDB)                  ; xor ebx, ebx
+      (let ((retry (mvm-buffer-position buf)))
+        (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xFF) (mvm-emit-byte buf #xC3)  ; inc rbx
+        ;; Init MapSize = 16384
+        (uefi-emit-mov-reg-imm64 buf +rax+ 16384)
+        (uefi-emit-mov-mem-reg buf +rsp+ var-base +rax+)
 
-      ;; ---- Call GetMemoryMap ----
-      ;; RCX = &MapSize
-      (uefi-emit-lea-rsp buf +rcx+ var-base)
-      ;; RDX = map buffer
-      (uefi-emit-lea-rsp buf +rdx+ map-base)
-      ;; R8 = &MapKey
-      (uefi-emit-lea-rsp buf +r8+ (+ var-base 8))
-      ;; R9 = &DescriptorSize
-      (uefi-emit-lea-rsp buf +r9+ (+ var-base 16))
-      ;; 5th arg [RSP+32] = &DescriptorVersion
-      (uefi-emit-lea-rsp buf +rax+ (+ var-base 24))
-      (uefi-emit-mov-mem-reg buf +rsp+ 32 +rax+)
+        ;; ---- Call GetMemoryMap ----
+        ;; RCX = &MapSize
+        (uefi-emit-lea-rsp buf +rcx+ var-base)
+        ;; RDX = map buffer
+        (uefi-emit-lea-rsp buf +rdx+ map-base)
+        ;; R8 = &MapKey
+        (uefi-emit-lea-rsp buf +r8+ (+ var-base 8))
+        ;; R9 = &DescriptorSize
+        (uefi-emit-lea-rsp buf +r9+ (+ var-base 16))
+        ;; 5th arg [RSP+32] = &DescriptorVersion
+        (uefi-emit-lea-rsp buf +rax+ (+ var-base 24))
+        (uefi-emit-mov-mem-reg buf +rsp+ 32 +rax+)
 
-      (uefi-emit-call-mem buf +r14+ +efi-bs-get-memory-map+)
+        (uefi-emit-call-mem buf +r14+ +efi-bs-get-memory-map+)
+        (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #xC7)  ; mov rdi, rax
 
-      (emit-uefi-spin-point buf "pre-ebs")
-      ;; ---- Diagnostic: print "3" via ConOut (about to ExitBootServices) ----
-      ;; Note: ConOut call needs R13=SystemTable, which we reload from stack
-      ;; Actually R13 was saved as non-volatile, and we haven't changed it
-      ;; But the stack frame is different here. Use ConOut directly.
-      ;; sub rsp, 40 for ConOut call (already inside frame, just need alignment)
-      ;; Actually simpler: just skip ConOut here, the "12" vs "123" tells us enough.
+        (emit-uefi-spin-point buf "pre-ebs")
+        ;; ---- Diagnostic: print "3" via ConOut (about to ExitBootServices) ----
+        ;; Note: ConOut call needs R13=SystemTable, which we reload from stack
+        ;; Actually R13 was saved as non-volatile, and we haven't changed it
+        ;; But the stack frame is different here. Use ConOut directly.
+        ;; sub rsp, 40 for ConOut call (already inside frame, just need alignment)
+        ;; Actually simpler: just skip ConOut here, the "12" vs "123" tells us enough.
 
-      ;; ---- Call ExitBootServices ----
-      ;; RCX = ImageHandle (R12)
-      (uefi-emit-mov-reg-reg buf +rcx+ +r12+)
-      ;; RDX = MapKey = [RSP + var-base + 8]
-      (uefi-emit-mov-reg-mem buf +rdx+ +rsp+ (+ var-base 8))
+        ;; ---- Call ExitBootServices ----
+        ;; RCX = ImageHandle (R12)
+        (uefi-emit-mov-reg-reg buf +rcx+ +r12+)
+        ;; RDX = MapKey = [RSP + var-base + 8]
+        (uefi-emit-mov-reg-mem buf +rdx+ +rsp+ (+ var-base 8))
 
-      (uefi-emit-call-mem buf +r14+ +efi-bs-exit-boot-services+)
+        (uefi-emit-call-mem buf +r14+ +efi-bs-exit-boot-services+)
+        ;; status kept; EBS failed and tries < 16: again
+        (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x85) (mvm-emit-byte buf #xC0)   ; test rax, rax
+        (mvm-emit-byte buf #x74) (mvm-emit-byte buf 10)                              ; jz done (+10)
+        (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x83) (mvm-emit-byte buf #xFB) (mvm-emit-byte buf 16) ; cmp rbx,16 (4)
+        (mvm-emit-byte buf #x0F) (mvm-emit-byte buf #x82)                            ; jb retry (6)
+        (mvm-emit-u32 buf (ldb (byte 32 0) (- retry (+ (mvm-buffer-position buf) 4)))))
+      ;; done: the tries and the last GetMemoryMap status (boot services are gone or given up on)
+      (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x1C) (mvm-emit-byte buf #x25)
+      (mvm-emit-u32 buf #x1B0C0)                                                     ; mov [0x1B0C0], rbx
+      (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x3C) (mvm-emit-byte buf #x25)
+      (mvm-emit-u32 buf #x1B0C8)                                                     ; mov [0x1B0C8], rdi
       (when *uefi-memmap-save-at* (emit-uefi-memmap-save buf))
 
-      ;; If EBS returned error, we should retry, but for now just continue.
-      ;; On OVMF this typically succeeds on first try.
 
       ;; ---- No more UEFI calls. We own the machine. ----
       (emit-uefi-spin-point buf "post-ebs")

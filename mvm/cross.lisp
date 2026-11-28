@@ -86,38 +86,79 @@
         (setq text (concatenate 'string (subseq text 0 p) (funcall (cdr f))
                                 (subseq text (+ p (length (car f))))))))))
 
+(defun %read-image-source (source)
+  "The forms of SOURCE -- a source text, or a cell (BUILD-IMAGE's
+   :SOURCE-CELL) whose text is taken and the cell emptied -- after the target's
+   width-constant block: a fresh list (FORMS LINES BLOB-TEXT), LINES the
+   vector of each form's line, BLOB-TEXT the text for the source blob (\"\"
+   unless *EMBED-SOURCE-BLOB*).
+
+   A FUNCTION OF ITS OWN SO THE TEXT DIES WITH ITS FRAME.  A modus frame keeps
+   every value it computed in a slot until it returns, and a conservative stack
+   scan reads all of them, so text held in COMPILE-SOURCE-TO-MODULE's frame --
+   even in a temporary -- would live through the whole compile.
+
+   THE TWO TEXTS ARE READ ONE AFTER THE OTHER, NOT CONCATENATED.  Reading the
+   block and then the source gives the forms and lines reading their
+   concatenation gives (the block ends with a newline and changes no package;
+   each line of the source's forms is offset by the block's newline count),
+   without a third copy of an ~9 M-character text.  The concatenation is made
+   only for the source blob, and only when one is embedded."
+  (let ((text (if (consp source)
+                  (prog1 (car source) (setf (car source) nil))
+                  source)))
+    (setq text (late-source-fill text))
+    (let* ((width-text (width-constants-source))
+           (wfl (read-all-forms-with-locations width-text))
+           (sfl (read-all-forms-with-locations text))
+           (shift (count #\Newline width-text))
+           (wl (cdr wfl)) (sl (cdr sfl))
+           (lines (make-array (+ (length wl) (length sl)))))
+      (replace lines wl)
+      (dotimes (i (length sl))
+        (setf (aref lines (+ (length wl) i)) (+ shift (aref sl i))))
+      (list (nconc (car wfl) (car sfl))
+            lines
+            (if *embed-source-blob* (concatenate 'string width-text text) "")))))
+
 (defun compile-source-to-module (source-text &key (name :kernel))
   "Phase 1: Compile Lisp source text to an MVM module.
    This is 100% target-independent.
    Delegates to the MVM compiler (compiler.lisp) for the actual
    compilation, then converts the result to an mvm-module for
-   the image building pipeline."
-  (setq source-text (late-source-fill source-text))
+   the image building pipeline.
+   SOURCE-TEXT may be a cell (BUILD-IMAGE's :SOURCE-CELL): its text is taken
+   and the cell emptied."
   ;; Read source forms with line numbers.  Phase markers (gated on
   ;; *static-build-p*, i.e. the self-host --compile) name the phase a fatal
   ;; came from — read vs compile vs module-conversion — so a bare
   ;; `#(TYPE-ERROR NIL)` is no longer phase-anonymous.
   (when *static-build-p* (format t "  PHASE read~%"))
-  ;; WS5 Phase 2b: prepend the target's numeric-width DEFCONSTANT block.
+  ;; WS5 Phase 2b: the target's numeric-width DEFCONSTANT block goes first.
   ;; Done HERE, not in each build script, so no script can forget it — 13
   ;; scripts bake the numeric tower and a missing constant would NOT fail
   ;; loudly: compile-variable-ref falls through to a global SYMBOL-VALUE read
   ;; returning NIL, silently miscompiling the tower.  Central + unconditional
-  ;; removes that failure mode by construction.  (Line numbers in read errors
-  ;; shift by the block's line count; it is 15 short lines.)
-  (let* ((source-text (concatenate 'string (width-constants-source) source-text))
-         (forms-and-lines (read-all-forms-with-locations source-text))
-         (forms (car forms-and-lines))
-         (source-lines (cdr forms-and-lines))
+  ;; removes that failure mode by construction.  (%READ-IMAGE-SOURCE.)
+  ;;
+  ;; THE FORMS ARE HANDED OVER, NOT SHARED: the read list is MVM-COMPILE-ALL's
+  ;; alone, which drops each form as it compiles it; held here as well, all of
+  ;; it would stay live to the end.
+  (let* ((rd (%read-image-source source-text))
+         (forms (pop rd))
+         (source-lines (pop rd))
+         (blob-text (pop rd))
          ;; Compile all forms through the MVM compiler
          (compiled-mod (progn
+                         (setq source-text nil)
                          (when *static-build-p*
                            (format t "  PHASE compile (~D forms)~%" (length forms)))
-                         (mvm-compile-all forms :source-lines source-lines)))
+                         (mvm-compile-all (prog1 forms (setq forms nil))
+                                          :source-lines source-lines)))
          ;; Convert to mvm-module for the image pipeline
          (module (progn
                    (when *static-build-p* (format t "  PHASE module-convert~%"))
-                   (compiled-module-to-mvm-module compiled-mod source-text))))
+                   (compiled-module-to-mvm-module compiled-mod blob-text))))
     (when *static-build-p* (format t "  PHASE module-done~%"))
     (setf (mvm-module-name module) name)
     (maybe-dump-mvm-function module)
@@ -2112,7 +2153,7 @@
     (:i386-console :i386)
     (otherwise target)))
 
-(defun build-image (&key (target :x86-64) (source nil) (source-text nil))
+(defun build-image (&key (target :x86-64) (source nil) (source-text nil) (source-cell nil))
   "Build a bootable kernel image for TARGET.
 
    TARGET: keyword naming the target architecture or board
@@ -2122,6 +2163,10 @@
    SOURCE: list of Lisp forms to compile (alternative to source-text)
 
    SOURCE-TEXT: raw Lisp source text string (alternative to source)
+
+   SOURCE-CELL: a cons whose car is the source text, handed over: the
+           compile empties it once it has the text, so no caller keeps a copy
+           of the source alive through the compile (a hosted builder's heap)
 
    Returns a KERNEL-IMAGE struct with the assembled image.
 
@@ -2151,6 +2196,7 @@
        (setq *compile-target* (set-target-fixnum-bits-for target-desc))
     ;; Get source
     (let ((src-text (or source-text
+                       source-cell     ; handed over below, never held here
                        (when source
                          (with-output-to-string (s)
                            (dolist (form source)

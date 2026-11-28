@@ -372,9 +372,36 @@
    MODUS_BUILDER=1: the placeholder is filled here, and %BUILDER-BUILD-IMAGE
    (mvm/builder.lisp) runs the image's own BUILD-IMAGE with this image's
    runtime settings out of the way."
-  #-modus (apply 'modus.mvm::build-image args)
+  ;; :SOURCE-CELL (TAKE-SOURCE-CELL) hands the source over instead of
+  ;; :SOURCE-TEXT.  SBCL's BUILD-IMAGE wrapper (mvm/build-checks.lisp) reads
+  ;; :SOURCE-TEXT, and an SBCL build has the room, so it gets the text; a modus
+  ;; host passes the cell down, each level emptying it as it takes it over.
+  #-modus (apply 'modus.mvm::build-image (%source-cell-as-text args))
+  ;; (a builder from before the cell -- a release builder building this tree --
+  ;; gets the text: its %BUILDER-BUILD-IMAGE does not take :SOURCE-CELL)
   #+modus
   (apply #'modus-int::%builder-build-image
          :finalize (lambda (src target)
                      (modus.image-config:finalize-image-configuration src target))
-         args))
+         (if (fboundp 'modus-int::%builder-source-cell)
+             args
+             (%source-cell-as-text args))))
+
+(defun take-source-cell (symbol)
+  "A cell (a one-element list) holding SYMBOL's value, which is set to NIL: a
+   build script's source handed to HOST-BUILD-IMAGE as :SOURCE-CELL.  On a
+   hosted modus builder the ~9 M-character text is then held by the compile
+   alone -- not by the global, nor by any frame between the script and the
+   reader (a conservative stack scan reads every slot of every live frame)."
+  (let ((cell (list (symbol-value symbol))))
+    (setf (symbol-value symbol) nil)
+    cell))
+
+(defun %source-cell-as-text (args)
+  "ARGS with a :SOURCE-CELL replaced by :SOURCE-TEXT of its text."
+  (let ((cell (getf args :source-cell)))
+    (if (null cell)
+        args
+        (list* :source-text (car cell)
+               (loop for (k v) on args by #'cddr
+                     unless (eq k :source-cell) append (list k v))))))

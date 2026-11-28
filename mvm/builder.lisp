@@ -216,6 +216,18 @@
       (dolist (e *builder-host-translator-names*) (add (car e) (cdr e))))
     (append (mapcar (lambda (p) (cons (car p) (cdr p))) host-flags) pairs)))
 
+(defun %builder-source-cell (args)
+  "ARGS' :SOURCE-CELL, or a fresh cell of its :SOURCE-TEXT."
+  (or (getf args :source-cell) (list (getf args :source-text))))
+
+(defun %builder-prebind-cell (cell)
+  (when (stringp (car cell)) (%builder-prebind-constants (car cell))))
+
+(defun %builder-finalize-cell (cell finalize target)
+  "Replace CELL's text by FINALIZE's (the image-configuration record filled in)."
+  (when (and finalize (stringp (car cell)))
+    (setf (car cell) (funcall finalize (car cell) target))))
+
 (defun %builder-build-image (&rest args)
   "BUILD-IMAGE as the SBCL host runs it: compiler tables empty, this image's
    runtime-JIT settings at their DEFVAR defaults.  Everything is put back on
@@ -225,15 +237,19 @@
    the compile's.  A flag a build script sets (*X64-GEN-GC*, *TLS-WINDOW* ...)
    is the script's and is not touched here."
   (let* ((finalize (getf args :finalize))
+         ;; the source, in a cell (HOST-BUILD-IMAGE's :SOURCE-CELL) that is
+         ;; handed on to BUILD-IMAGE and never opened in this frame: the text is
+         ;; touched only by the helpers below, so no slot here keeps it alive
+         ;; through the compile
+         (cell (%builder-source-cell args))
          (args (let ((out nil) (l args))
                  (loop (when (null l) (return (nreverse out)))
-                       (unless (eq (car l) :finalize)
+                       (unless (member (car l) '(:finalize :source-cell :source-text))
                          (setq out (cons (cadr l) (cons (car l) out))))
                        (setq l (cddr l)))))
-         (target (getf args :target))
-         (src (getf args :source-text)))
+         (target (getf args :target)))
     (%builder-mirror-host-packages)
-    (when (stringp src) (%builder-prebind-constants src))
+    (%builder-prebind-cell cell)
     (%builder-prepare-target target)
     (let ((s-functions *functions*) (s-function-table *function-table*)
           (s-globals *globals*) (s-constants *constants*)
@@ -291,9 +307,8 @@
              ;; an EVAL mid-compile (a target macro's expander) leaves the
              ;; compiler as it found it (mvm-eval.lisp MVM-EVAL-FORMS)
              (setq *in-image-build* t)
-             (when (and finalize (stringp src))
-               (setf (getf args :source-text) (funcall finalize src target)))
-             (apply #'build-image args))
+             (%builder-finalize-cell cell finalize target)
+             (apply #'build-image :source-cell cell args))
         (setq *in-image-build* nil)
         (setq *jit-host-flags* s-host-flags)
         (%builder-leave-fresh-state fresh)

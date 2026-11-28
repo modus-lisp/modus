@@ -267,10 +267,18 @@
   (let ((p (and (stringp text) (search *placeholder* text))))
     (if (null p)
         text
-        (concatenate 'string (subseq text 0 p) "'"
-                     (with-standard-io-syntax
-                       (let ((*package* (find-package "COMMON-LISP-USER")) (*print-readably* nil))
-                         (prin1-to-string
-                          (%image-configuration-record
-                           target (%source-hash text p (+ p (length *placeholder*)))))))
-                     (subseq text (+ p (length *placeholder*)))))))
+        ;; One string, filled by REPLACE: (CONCATENATE (SUBSEQ TEXT 0 P) ...)
+        ;; made a second copy of the whole ~9 M-character source on the way, which
+        ;; a conservative collector can go on seeing long after.
+        (let* ((rec (with-standard-io-syntax
+                      (let ((*package* (find-package "COMMON-LISP-USER")) (*print-readably* nil))
+                        (prin1-to-string
+                         (%image-configuration-record
+                          target (%source-hash text p (+ p (length *placeholder*))))))))
+               (tail (+ p (length *placeholder*)))
+               (out (make-string (+ p 1 (length rec) (- (length text) tail)))))
+          (replace out text :end2 p)
+          (setf (char out p) #\')
+          (replace out rec :start1 (+ p 1))
+          (replace out text :start1 (+ p 1 (length rec)) :start2 tail)
+          out))))

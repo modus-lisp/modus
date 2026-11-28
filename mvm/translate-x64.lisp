@@ -8212,9 +8212,15 @@
 ;;; business).  Keyed off flags every bare x64 build already sets (the UEFI DDC replays them),
 ;;; so no new build knob.  The push/pop helpers below and boot-x64's #PF rescue (which pops inline) ask these; they
 ;;; live HERE because the bare JIT emits the helpers again at run time, in the image.
+;; ... and the attested builder (build-cl-repl-common *X64-BUILDER-HEAP-P*) is an SNP guest that
+;; needs the big stack: a build nests HANDLER-CASEs deeper than 64 (measured: the 65th push on
+;; the first DEFUNs of lib/image-config.lisp, under its LOAD).  Its in-image JIT says big too
+;; (the image's *X64-SNP-MODE* is NIL), so its AOT and JIT code agree.  NIL: unchanged.
+(defvar *x64-bare-hstack-big-force* nil)
 (defun x64-bare-hstack-big-p ()
   (and (not *x64-linux-mode*)
-       (not (and (boundp 'modus.mvm::*x64-snp-mode*) (symbol-value 'modus.mvm::*x64-snp-mode*)))))
+       (or *x64-bare-hstack-big-force*
+           (not (and (boundp 'modus.mvm::*x64-snp-mode*) (symbol-value 'modus.mvm::*x64-snp-mode*))))))
 (defun x64-bare-hstack-base () (if (x64-bare-hstack-big-p) #x0FD00000 #x10000408))
 (defun x64-bare-hstack-frames () (if (x64-bare-hstack-big-p) 1024 64))
 

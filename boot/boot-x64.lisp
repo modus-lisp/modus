@@ -671,7 +671,8 @@
                       (if (and sym (boundp sym)) (symbol-value sym) #xFE4000))
                     (ash (- (x64-mcgc-data-end) +x64-mcgc-data-base+) -7)))
          (pde (+ +x64-page-tables-addr+ #x2000 (* 8 (ash guard -21)))))
-    (unless (< (+ bm-end #x200000) ist-top)
+    ;; (a stack BELOW the heap -- the attested builder's 1 GB layout -- is clear of the metadata)
+    (unless (or (< (+ bm-end #x200000) ist-top) (<= ist-top #x10000000))
       (error "x64 stack guard: the IST stack below ~X would run into the GC metadata ending ~X" ist-top bm-end))
     (flet ((b (&rest xs) (dolist (x xs) (mvm-emit-byte buf x)))
            (abs32 (a) (mvm-emit-u32 buf a))
@@ -1163,7 +1164,9 @@
       ;; here again because this file is read before the translator's package exists.
       ;; This entry is bare metal by construction, so the rule is: an SNP guest keeps
       ;; 0x10000408, every other image the larger stack at 0x0FD00000.
-      (let ((base (if (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))
+      (let ((base (if (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*)
+                           (not (let ((f (find-symbol "*X64-BARE-HSTACK-BIG-FORCE*" "MODUS.MVM.X64")))
+                                  (and f (boundp f) (symbol-value f)))))
                       #x10000408 #x0FD00000)))
         (assert (and (= (aref sg-bytes 90) #x49) (= (aref sg-bytes 91) #x81) (= (aref sg-bytes 92) #xC3)))
         (unless (= base #x10000408)

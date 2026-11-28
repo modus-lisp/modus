@@ -551,6 +551,19 @@
 ;; with a larger heap (*X64-HEAP-END-OVERRIDE*, MODUS_X64_BIG_HEAP) moves it above the JIT
 ;; arena; %CORE-ADDR in the image says the same address (build-cl-repl-common).
 (defvar *uefi-core-addr* #x20000000)
+;; THE ATTESTED BUILDER'S INPUTS (build-cl-repl-common *X64-BUILDER-HEAP-P*): the file's name,
+;; whether every file system the firmware knows is searched for it (EMIT-UEFI-INPUTS-LOAD; booted
+;; by -kernel, the image's own device is QEMU's kernel-loader file system, and the inputs are on
+;; the disk's ESP), and whether the loader runs in an SNP build too.  NIL / "\\CORE.BIN": every
+;; other image's stub is unchanged.
+(defvar *uefi-core-name* "\\CORE.BIN")
+(defvar *uefi-core-search-all* nil)
+;; The JIT arena identity-mapped where the layout put RAM for it: no firmware pages, no remap.
+(defvar *uefi-arena-identity* nil)
+;; After ExitBootServices: the memory map the stub passed to it, its status and sizes, copied to
+;; this low address (NIL: not copied).  +0 map bytes, +8 descriptor size, +0x10 descriptor
+;; version, +0x18 ExitBootServices' status, +0x20 the map (16 KB at most).
+(defvar *uefi-memmap-save-at* nil)
 ;; {5B1B31A1-9562-11D2-8E3F-00A0C969723B}, {964E5B22-6459-11D2-8E39-00A0C969723B}
 (defconstant +loaded-image-guid-qw0+ #x11D295625B1B31A1)
 (defconstant +loaded-image-guid-qw1+ #x3B7269C9A0003F8E)
@@ -617,7 +630,7 @@
       (uefi-rec-imm32 buf #x1B0F8 0)
       (uefi-rec-imm32 buf #x1B0FC 0)
       ;; the name, UTF-16: \CORE.BIN and a NUL, padded to 3 qwords
-      (let ((units (append (map 'list #'char-code "\\CORE.BIN") (list 0 0 0))))
+      (let ((units (append (map 'list #'char-code *uefi-core-name*) (list 0 0 0))))
         (dotimes (q 3)
           (let ((v 0))
             (dotimes (k 4) (setq v (logior v (ash (nth (+ (* q 4) k) units) (* 16 k)))))
@@ -660,6 +673,175 @@
       (uefi-emit-call-mem buf +rcx+ #x08)
       (uefi-rec-eax buf #x1B0E8)
       (test-fail)
+      (emit-uefi-core-read-file buf file size mem pages)
+      (patch fails (mvm-buffer-position buf))
+      (uefi-emit-add-rsp buf frame))))
+
+;;; THE ATTESTED BUILDER'S INPUTS: *UEFI-CORE-NAME* from EVERY file system the firmware has.
+;;; Booted by -kernel (VPSBG's measured boot), LoadedImage->DeviceHandle is QEMU's kernel-loader
+;;; file system, which holds only the kernel, initrd and command line; the inputs are staged on the
+;;; disk's ESP.  So: LocateHandleBuffer(ByProtocol, SimpleFileSystem), and for each handle
+;;; OpenVolume -> Open(name); the first that opens is read (EMIT-UEFI-CORE-READ-FILE, the record's
+;;; steps 5..10).  None has it: ConnectController(h, NULL, NULL, TRUE) on every handle -- a BDS
+;;; that connected only the boot devices it was told about (OVMF with a fw_cfg boot order) has not
+;;; bound the disk's partitions yet -- and search once more.  The record: step 1 LocateHandleBuffer,
+;;; 2 HandleProtocol, 3 OpenVolume, 4 Open, 12 the connect pass; #x1B0E4 the number of file
+;;; systems seen, #x1B0EC the pass (0 / 1) and, from bit 8, the index of the one that opened.
+(defconstant +efi-bs-locate-handle-buffer+ #x138)
+(defconstant +efi-bs-connect-controller+   #x108)
+
+(defun emit-uefi-inputs-load (buf)
+  (let* ((units (append (map 'list #'char-code *uefi-core-name*) (list 0)))
+         (nq (ceiling (length units) 4))
+         (units (append units (make-list (- (* 4 nq) (length units)) :initial-element 0)))
+         (guid 48) (sfs 72) (root 80) (file 88) (size 96) (mem 104) (pages 112) (name 120)
+         (count (+ name (* 8 nq))) (handles (+ count 8)) (idx (+ count 16)) (pass (+ count 24))
+         ;; 8 pushes leave RSP = 8 mod 16; the frame keeps the calls 16-aligned
+         (frame (let ((f (+ pass 8))) (if (= (mod f 16) 8) f (+ f 8))))
+         (to-fail nil))
+    (flet ((b (&rest xs) (dolist (x xs) (mvm-emit-byte buf x)))
+           (rel32-here () (prog1 (mvm-buffer-position buf) (mvm-emit-u32 buf 0)))
+           (sfs-guid! ()
+             (uefi-emit-mov-reg-imm64 buf +rax+ +sfs-guid-qw0+) (uefi-emit-mov-mem-reg buf +rsp+ guid +rax+)
+             (uefi-emit-mov-reg-imm64 buf +rax+ +sfs-guid-qw1+) (uefi-emit-mov-mem-reg buf +rsp+ (+ guid 8) +rax+)))
+      ;; the record's home, as EMIT-UEFI-CORE-LOAD's
+      (b #xE9) (mvm-emit-u32 buf 32)
+      (setq *uefi-core-record-at* (mvm-buffer-position buf))
+      (dotimes (i 32) (b 0))
+      (uefi-emit-sub-rsp buf frame)
+      (dotimes (q nq)
+        (let ((v 0))
+          (dotimes (k 4) (setq v (logior v (ash (nth (+ (* q 4) k) units) (* 16 k)))))
+          (uefi-emit-mov-reg-imm64 buf +rax+ v)
+          (uefi-emit-mov-mem-reg buf +rsp+ (+ name (* 8 q)) +rax+)))
+      (b #x31 #xC0) (uefi-emit-mov-mem-reg buf +rsp+ pass +rax+)          ; pass = 0
+      (let ((top-pass (mvm-buffer-position buf)) (to-exhausted nil) (to-exhausted2 nil)
+            (to-found nil) (advances nil))
+        ;; LocateHandleBuffer(ByProtocol, &SFS, NULL, &count, &handles)
+        (sfs-guid!)
+        (uefi-emit-mov-reg-imm64 buf +rcx+ 2)
+        (uefi-emit-lea-rsp buf +rdx+ guid)
+        (b #x45 #x31 #xC0)                                                 ; xor r8d, r8d
+        (uefi-emit-lea-rsp buf +r9+ count)
+        (uefi-emit-lea-rsp buf +rax+ handles) (uefi-emit-mov-mem-reg buf +rsp+ 32 +rax+)
+        (uefi-rec-imm32 buf #x1B0E0 1)
+        (uefi-emit-call-mem buf +r14+ +efi-bs-locate-handle-buffer+)
+        (uefi-rec-eax buf #x1B0E8)
+        (b #x48 #x85 #xC0) (b #x0F #x85) (setq to-exhausted (rel32-here))  ; none: exhausted
+        (uefi-emit-mov-reg-mem buf +rax+ +rsp+ count)
+        (uefi-rec-eax buf #x1B0E4)
+        (b #x31 #xC0) (uefi-emit-mov-mem-reg buf +rsp+ idx +rax+)
+        (let ((top-next (mvm-buffer-position buf)))
+          (uefi-emit-mov-reg-mem buf +rax+ +rsp+ idx)
+          (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ count)
+          (b #x48 #x39 #xC8)                                               ; cmp rax, rcx
+          (b #x0F #x83) (setq to-exhausted2 (rel32-here))                 ; jae exhausted
+          ;; HandleProtocol(handles[idx], &SFS, &sfs)
+          (sfs-guid!)
+          (uefi-emit-mov-reg-mem buf +rax+ +rsp+ handles)
+          (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ idx)
+          (b #x48 #x8B #x0C #xC8)                                          ; mov rcx, [rax+rcx*8]
+          (uefi-emit-lea-rsp buf +rdx+ guid)
+          (uefi-emit-lea-rsp buf +r8+ sfs)
+          (uefi-rec-imm32 buf #x1B0E0 2)
+          (uefi-emit-call-mem buf +r14+ +efi-bs-handle-protocol+)
+          (uefi-rec-eax buf #x1B0E8)
+          (b #x48 #x85 #xC0) (b #x0F #x85) (push (rel32-here) advances)
+          ;; sfs->OpenVolume(sfs, &root)
+          (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ sfs)
+          (uefi-emit-lea-rsp buf +rdx+ root)
+          (uefi-rec-imm32 buf #x1B0E0 3)
+          (uefi-emit-call-mem buf +rcx+ #x08)
+          (uefi-rec-eax buf #x1B0E8)
+          (b #x48 #x85 #xC0) (b #x0F #x85) (push (rel32-here) advances)
+          ;; root->Open(root, &file, name, EFI_FILE_MODE_READ, 0)
+          (b #x31 #xC0) (uefi-emit-mov-mem-reg buf +rsp+ 32 +rax+)
+          (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ root)
+          (uefi-emit-lea-rsp buf +rdx+ file)
+          (uefi-emit-lea-rsp buf +r8+ name)
+          (uefi-emit-mov-reg-imm64 buf +r9+ 1)
+          (uefi-rec-imm32 buf #x1B0E0 4)
+          (uefi-emit-call-mem buf +rcx+ #x08)
+          (uefi-rec-eax buf #x1B0E8)
+          (b #x48 #x85 #xC0) (b #x0F #x84) (setq to-found (rel32-here))    ; jz found
+          ;; advance: idx++
+          (dolist (p advances) (uefi-patch-rel32 buf p))
+          (uefi-emit-mov-reg-mem buf +rax+ +rsp+ idx)
+          (b #x48 #xFF #xC0)                                               ; inc rax
+          (uefi-emit-mov-mem-reg buf +rsp+ idx +rax+)
+          (b #xE9) (mvm-emit-u32 buf (ldb (byte 32 0) (- top-next (+ (mvm-buffer-position buf) 4)))))
+        ;; exhausted: on pass 0 connect every handle and search again; on pass 1, give up
+        (uefi-patch-rel32 buf to-exhausted) (uefi-patch-rel32 buf to-exhausted2)
+        (uefi-emit-mov-reg-mem buf +rax+ +rsp+ pass)
+        (b #x48 #x85 #xC0) (b #x0F #x85) (setq to-fail (rel32-here))       ; pass 1: fail
+        (b #xFF #xC0) (uefi-emit-mov-mem-reg buf +rsp+ pass +rax+)          ; pass = 1
+        ;; LocateHandleBuffer(AllHandles, NULL, NULL, &count, &handles)
+        (b #x31 #xC9) (b #x31 #xD2) (b #x45 #x31 #xC0)                      ; rcx = rdx = r8 = 0
+        (uefi-emit-lea-rsp buf +r9+ count)
+        (uefi-emit-lea-rsp buf +rax+ handles) (uefi-emit-mov-mem-reg buf +rsp+ 32 +rax+)
+        (uefi-rec-imm32 buf #x1B0E0 12)
+        (uefi-emit-call-mem buf +r14+ +efi-bs-locate-handle-buffer+)
+        (uefi-rec-eax buf #x1B0E8)
+        (b #x48 #x85 #xC0) (b #x0F #x85)
+        (mvm-emit-u32 buf (ldb (byte 32 0) (- top-pass (+ (mvm-buffer-position buf) 4))))  ; jnz: search again anyway
+        (b #x31 #xC0) (uefi-emit-mov-mem-reg buf +rsp+ idx +rax+)
+        (let ((top-conn (mvm-buffer-position buf)) (to-conn-done nil))
+          (uefi-emit-mov-reg-mem buf +rax+ +rsp+ idx)
+          (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ count)
+          (b #x48 #x39 #xC8)                                               ; cmp rax, rcx
+          (b #x0F #x83) (setq to-conn-done (rel32-here))
+          ;; ConnectController(handles[idx], NULL, NULL, TRUE)
+          (uefi-emit-mov-reg-mem buf +rax+ +rsp+ handles)
+          (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ idx)
+          (b #x48 #x8B #x0C #xC8)                                          ; mov rcx, [rax+rcx*8]
+          (b #x31 #xD2) (b #x45 #x31 #xC0)                                  ; rdx = r8 = 0
+          (uefi-emit-mov-reg-imm64 buf +r9+ 1)
+          (uefi-emit-call-mem buf +r14+ +efi-bs-connect-controller+)
+          (uefi-emit-mov-reg-mem buf +rax+ +rsp+ idx)
+          (b #x48 #xFF #xC0)
+          (uefi-emit-mov-mem-reg buf +rsp+ idx +rax+)
+          (b #xE9) (mvm-emit-u32 buf (ldb (byte 32 0) (- top-conn (+ (mvm-buffer-position buf) 4))))
+          (uefi-patch-rel32 buf to-conn-done))
+        (b #xE9) (mvm-emit-u32 buf (ldb (byte 32 0) (- top-pass (+ (mvm-buffer-position buf) 4))))
+        ;; found: the pass and the index into the record, then the read
+        (uefi-patch-rel32 buf to-found)
+        (uefi-emit-mov-reg-mem buf +rax+ +rsp+ idx)
+        (b #x48 #xC1 #xE0 8)                                               ; shl rax, 8
+        (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ pass)
+        (b #x48 #x09 #xC8)                                                 ; or rax, rcx
+        (uefi-rec-eax buf #x1B0EC)
+        (emit-uefi-core-read-file buf file size mem pages))
+      (uefi-patch-rel32 buf to-fail)
+      (uefi-emit-add-rsp buf frame))))
+
+(defun emit-uefi-memmap-save (buf)
+  "Right after ExitBootServices (RAX its status; the map, its size and descriptor size in the
+   UEFI frame at RSP+80 / +48 / +64): copy them to *UEFI-MEMMAP-SAVE-AT*."
+  (let ((at *uefi-memmap-save-at*))
+    (labels ((b (&rest xs) (dolist (x xs) (mvm-emit-byte buf x)))
+           (st (off) (b #x48 #x89 #x04 #x25) (mvm-emit-u32 buf (+ at off))))  ; mov [at+off], rax
+      (st #x18)                                           ; ExitBootServices' status
+      (uefi-emit-mov-reg-mem buf +rax+ +rsp+ 48) (st 0)   ; map bytes
+      (uefi-emit-mov-reg-mem buf +rax+ +rsp+ 64) (st 8)   ; descriptor size
+      (uefi-emit-mov-reg-mem buf +rax+ +rsp+ 72) (st #x10) ; descriptor version
+      (b #x56 #x57 #x51)                                  ; push rsi, rdi, rcx
+      (b #x48 #x8D #xB4 #x24) (mvm-emit-u32 buf (+ 80 24))  ; lea rsi, [rsp+80+24]
+      (uefi-emit-mov-reg-imm64 buf +rdi+ (+ at #x20))
+      (b #x48 #x8B #x4C #x24 (+ 48 24))                   ; mov rcx, [rsp+48+24]
+      (b #x48 #x81 #xF9) (mvm-emit-u32 buf 16384)          ; cmp rcx, 16384
+      (b #x76 #x05)                                        ; jbe +5
+      (b #xB9) (mvm-emit-u32 buf 16384)                    ; mov ecx, 16384
+      (b #xFC #xF3 #xA4)                                   ; cld ; rep movsb
+      (b #x59 #x5F #x5E))))                                ; pop rcx, rdi, rsi
+
+(defun emit-uefi-core-read-file (buf file size mem pages)
+  "The opened file at [rsp+FILE]: its size, AllocatePages for it at *UEFI-CORE-ADDR* (else any
+   pages below 4 GB, moved after ExitBootServices), Read, Close -- the record's steps 5..10.
+   Shared by EMIT-UEFI-CORE-LOAD and EMIT-UEFI-INPUTS-LOAD; the frame offsets are the caller's."
+  (flet ((patch (positions target)
+           (dolist (p positions)
+             (let ((rel (- target (+ p 4))) (bytes (mvm-buffer-bytes buf)))
+               (dotimes (k 4) (setf (aref bytes (+ p k)) (ldb (byte 8 (* 8 k)) rel)))))))
       ;; the size: file->SetPosition(file, -1), GetPosition(file, &size), SetPosition(file, 0)
       (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ file)
       (uefi-emit-mov-reg-imm64 buf +rdx+ #xFFFFFFFFFFFFFFFF)
@@ -746,9 +928,7 @@
         (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ file)
         (uefi-rec-imm32 buf #x1B0E0 10)
       (uefi-emit-call-mem buf +rcx+ #x10)
-      (uefi-rec-eax buf #x1B0E8))
-      (patch fails (mvm-buffer-position buf))
-      (uefi-emit-add-rsp buf frame))))
+      (uefi-rec-eax buf #x1B0E8))))
 
 (defun emit-uefi-core-move (buf)
   "After ExitBootServices: a core EMIT-UEFI-CORE-LOAD had to read elsewhere (its address at
@@ -1374,9 +1554,10 @@
   (emit-uefi-conout-char buf (char-code #\2))
 
   ;; ---- \CORE.BIN, if the boot volume has one, to 0x20000000 ----
-  (unless *x64-snp-mode* (emit-uefi-core-load buf))
+  (cond (*uefi-core-search-all* (emit-uefi-inputs-load buf))    ; the builder: SNP mode too
+        ((not *x64-snp-mode*) (emit-uefi-core-load buf)))
   ;; ---- the JIT arena's RAM, wherever the firmware has it ----
-  (unless *x64-snp-mode* (emit-uefi-arena-alloc buf))
+  (unless (or *x64-snp-mode* *uefi-arena-identity*) (emit-uefi-arena-alloc buf))
 
   ;; ---- SEV-SNP: locate the secrets page while the system table is live ----
   (when *x64-snp-mode* (emit-snp-find-secrets buf))
@@ -1428,6 +1609,7 @@
       (uefi-emit-mov-reg-mem buf +rdx+ +rsp+ (+ var-base 8))
 
       (uefi-emit-call-mem buf +r14+ +efi-bs-exit-boot-services+)
+      (when *uefi-memmap-save-at* (emit-uefi-memmap-save buf))
 
       ;; If EBS returned error, we should retry, but for now just continue.
       ;; On OVMF this typically succeeds on first try.
@@ -1437,7 +1619,7 @@
       ;; CLI
       (mvm-emit-byte buf #xFA)
       ;; a core the firmware would not give us 0x20000000 for, moved there now
-      (unless *x64-snp-mode* (emit-uefi-core-move buf))
+      (when (or *uefi-core-search-all* (not *x64-snp-mode*)) (emit-uefi-core-move buf))
 
       ;; ---- Diagnostic: Caps Lock LED ON = past ExitBootServices ----
       ;; ---- Diagnostic beep: 2 short beeps = we got past ExitBootServices ----
@@ -1542,7 +1724,7 @@
       (mvm-emit-u32 buf (logand rel #xFFFFFFFF))))
 
   ;; the JIT arena's page-directory entries onto the RAM the firmware gave it
-  (unless *x64-snp-mode* (emit-uefi-arena-remap buf))
+  (unless (or *x64-snp-mode* *uefi-arena-identity*) (emit-uefi-arena-remap buf))
   (emit-uefi-spin-point buf "pre-cr3")
   ;; Load CR3 (SNP: the PML4 page is encrypted, so CR3 carries the C-bit too)
   (uefi-emit-mov-reg-imm64 buf +rax+ +x64-page-tables-addr+)

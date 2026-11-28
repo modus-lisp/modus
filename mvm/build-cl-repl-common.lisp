@@ -131,22 +131,33 @@
 (defvar *x64-big-heap-p*
   (and *cl-repl-x64-p* *cl-repl-uefi-p*
        (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_BIG_HEAP"))) (and v (string= v "1")))))
-;; THE ATTESTED BUILDER'S LAYOUT (mvm/build-uefi-builder.lisp binds *X64-BUILDER-HEAP-P* T): a
-;; build of a release CLI needs ~2 GB of heap (a hosted builder's default is two 896 MB
-;; semispaces), so the heap runs from 0x10000000 to 0xA8000000 -- two ~1.18 GB semispaces --
-;; with the collector's metadata above it, the stack's top at 0xB4000000 (32 MB and a guard),
-;; the input archive (\CORE.BIN) at 0xB4000000, and the JIT arena moved DOWN to virtual
-;; 0x06000000..0x0E000000, below the heap: translate-x64 compares the arena bump against its
-;; bounds as sign-extended imm32s, so the arena must stay under 2 GB, and the heap now covers
-;; 0x30000000.  The UEFI stub backs the arena with firmware pages above the archive.  The
-;; machine needs RAM to ~0xC0000000 + 128 MB, all below 4 GB: QEMU -M pc -m 3500M.
+;; THE ATTESTED BUILDER'S LAYOUT (mvm/build-uefi-builder.lisp binds *X64-BUILDER-HEAP-P* T): it
+;; fits a 1 GB guest (VPSBG's SEV-SNP VPS), every address fixed and below 1 GB, everything
+;; identity-mapped (no firmware-page remap of the JIT arena), so the same image runs on any
+;; machine with 1 GB or more.  Physical:
+;;   0x00100000..0x03000000  the image (the stub's copy; 47 MB at most)
+;;   0x03000000..0x03200000  the static region (MAKE-STATIC-VECTOR: natrium's fixed memory;
+;;                           every x64 CL image's, from *CL-REPL-RPI-CORE-SOURCE*)
+;;   0x03200000..0x05C00000  the input archive, \modus\inputs.tar (42 MB at most)
+;;   0x05C00000..0x09C00000  the JIT arena (64 MB; translate-x64 bumps through it)
+;;   0x09C00000..0x0C000000  the stack (top 0x0C000000, 32 MB, its guard and IST below)
+;;   0x0C000000..0x0C600000  the NIC: the SNP shared 2 MB, net and virtio state (arch-x86-cl)
+;;   0x0FD00000..0x10000000  handler frames and the I/O scratch pages (as every x64 image)
+;;   0x10000000..0x39800000  the heap: two ~316 MB semispaces under a 16 MB guard
+;;   0x39800000..~0x3A600000 the collector's metadata (page descriptors, start + kind bitmaps)
+;; OVMF at -m 1024 (Debian's, measured with the stub's own memory-map copy at 0x70000) has
+;; conventional memory from 0x01500000 to ~0x3BB75000 and boot-services memory above it; the
+;; image checks the map it was handed against this table before it builds (lib/bare-build-host
+;; %AB-CHECK-MEMMAP).  The heap end is BUILDER-HEAP-END below.
 (defvar *x64-builder-heap-p* nil)
 ;; ... and its image: the builder tooling, the RAM file system, the autorun (set by the head)
 (defvar *x64-builder-image-p* nil)
 (defun %x64-core-addr ()
-  (cond (*x64-builder-heap-p* #xB4000000) (*x64-big-heap-p* #x38000000) (t #x20000000)))
-(defun %x64-jit-arena-lo () (if *x64-builder-heap-p* #x06000000 #x30000000))
-(defun %x64-jit-arena-hi () (+ (%x64-jit-arena-lo) #x08000000))
+  (cond (*x64-builder-heap-p* #x03200000) (*x64-big-heap-p* #x38000000) (t #x20000000)))
+(defun %x64-jit-arena-lo () (if *x64-builder-heap-p* #x05C00000 #x30000000))
+(defun %x64-jit-arena-hi () (+ (%x64-jit-arena-lo) (if *x64-builder-heap-p* #x04000000 #x08000000)))
+(defvar *x64-builder-heap-end* #x39800000)
+(defvar *x64-builder-stack-top* #x0C000000)
 ;; :I386 — the bare-metal 32-bit x86 QEMU-pc image (mvm/build-i386-cl-repl.lisp).
 ;; Same thin-head contract as :X64, and the same console: translate-i386's bare
 ;; path already emits COM1 port I/O for the serial traps (#x0300 write, #x0301
@@ -569,8 +580,10 @@
     ;; every boot -- low RAM below the stub's page tables' neighbours (0x10000..0x1BFFF) and
     ;; clear of everything a bare x64 image places.  Without it %BARE-SYNC-ARENA is (0 0) and
     ;; every mutex a glass desk makes is cell 0.
+    ;; (the attested builder has them under SNP too: see the clock below)
     (if (and *cl-repl-x64-p*
-             (not (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*)))
+             (or *x64-builder-image-p*
+                 (not (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*))))
         "
 (defun %sleep-ms (ms)
   (let ((hz (%pc-tsc-hz)))
@@ -1299,7 +1312,11 @@
     (%gc-write64 fd (+ src padded))
     len))
 "
-       (if (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*)
+       ;; THE ATTESTED BUILDER keeps the clock under SNP: its TCP sender's retransmit timer and
+       ;; the hot-function JIT's budget need one, and port I/O goes through the #VC handler as
+       ;; the serial console's does (the hypervisor's PIT: an untrusted clock, which is all a
+       ;; timeout needs).
+       (if (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode* (not *x64-builder-image-p*))
            ""
            "
 ;;; THE CLOCK ON A BARE PC.  Trap #x0311 (CNTFRQ) answers 0 on bare x64 -- no
@@ -4755,15 +4772,24 @@
   (when (equal (sb-ext:posix-getenv "MODUS_X64_GC_POISON") "1")
     (setf modus.mvm.x64::*x64-gc-poison* t)
     (format t "~&;; GC POISON: evacuated semispaces are filled with #xDEADDEADDEADDE01~%"))
-  ;; the attested builder's layout (see %X64-CORE-ADDR): heap to 0xA8000000, stack top and
-  ;; archive at 0xB4000000, the JIT arena at 0x06000000; the kind bitmap's delta grows with
-  ;; the start bitmap and the free list below it (20 MB of bitmap, 2.4 MB of free list)
+  ;; the attested builder's 1 GB layout (see %X64-CORE-ADDR): heap to *X64-BUILDER-HEAP-END*,
+  ;; the stack BELOW the heap (top 0x0C000000), the archive at 0x03200000, the JIT arena at
+  ;; 0x05C00000 identity-mapped (*UEFI-ARENA-IDENTITY*: no firmware pages, no remap -- under
+  ;; SNP a remapped PDE would also need the C-bit); the kind bitmap's delta covers the start
+  ;; bitmap (heap/128, ~5 MB) and the free list below it.  The stub reads the inputs from
+  ;; \modus\inputs.tar on ANY file system the firmware has (the ESP when booted by -kernel),
+  ;; in SNP mode too, and leaves the firmware's memory map at 0x70000.
   (when cl-user::*x64-builder-heap-p*
-    (setf modus.mvm::*x64-stack-top-override* #xB4000000
-          modus.mvm::*x64-heap-end-override* #xA8000000
+    (setf modus.mvm::*x64-stack-top-override* cl-user::*x64-builder-stack-top*
+          modus.mvm::*x64-heap-end-override* cl-user::*x64-builder-heap-end*
           modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)
           modus.mvm::*uefi-arena-va* (cl-user::%x64-jit-arena-lo)
-          modus.mvm.x64::*mcgc-kindbitmap-delta* #x1800000
+          modus.mvm::*uefi-arena-identity* t
+          modus.mvm::*uefi-core-name* "\\modus\\inputs.tar"
+          modus.mvm::*uefi-core-search-all* t
+          modus.mvm::*uefi-memmap-save-at* #x70000
+          modus.mvm.x64::*mcgc-kindbitmap-delta* #x800000
+          modus.mvm.x64::*x64-bare-hstack-big-force* t
           modus.mvm::*x64-stack-guard* t)
     ;; translate-x64's bare #x0531 arm bumps through [%X64-BARE-JIT-LO, -HI); this image's
     ;; emission says the moved arena.  Host-side only: the image's own copy of the
@@ -4772,8 +4798,9 @@
     (let ((lo (cl-user::%x64-jit-arena-lo)) (hi (cl-user::%x64-jit-arena-hi)))
       (setf (fdefinition 'modus.mvm.x64::%x64-bare-jit-lo) (lambda () lo)
             (fdefinition 'modus.mvm.x64::%x64-bare-jit-hi) (lambda () hi)))
-    (format t "~&;; BUILDER HEAP: heap to A8000000, stack top B4000000, archive at ~X, JIT arena ~X~%"
-            (cl-user::%x64-core-addr) (cl-user::%x64-jit-arena-lo)))
+    (format t "~&;; BUILDER HEAP (1 GB): heap to ~X, stack top ~X, archive at ~X, JIT arena ~X..~X~%"
+            cl-user::*x64-builder-heap-end* cl-user::*x64-builder-stack-top*
+            (cl-user::%x64-core-addr) (cl-user::%x64-jit-arena-lo) (cl-user::%x64-jit-arena-hi)))
   (when (and cl-user::*x64-big-heap-p* (not cl-user::*x64-builder-heap-p*))
     (setf modus.mvm::*x64-heap-end-override* #x2C000000
           modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)

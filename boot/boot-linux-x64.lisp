@@ -790,9 +790,12 @@
 (defun linux-x64-native-code-offset-for (entry-fn)
   "The offset for an image whose boot descriptor uses ENTRY-FN as its stub
    (the ANSI runner wraps the stub with a NIL page and the code-bounds init)."
-  (let ((buf (make-mvm-buffer)))
+  ;; a stub of a few KB: not MAKE-MVM-BUFFER's 128 MB default, which a builder in a small
+  ;; heap could not allocate while the build's source pieces were still live (the attested
+  ;; builder's 323 MB semispace: "heap exhausted" here, measured)
+  (let ((buf (make-mvm-buffer-sized 65536)))
     (funcall entry-fn buf)
-    (+ 64 56 (length (mvm-buffer-used-bytes buf)) 5)))
+    (+ 64 56 (mvm-buffer-position buf) 5)))
 (defun linux-x64-native-code-offset ()
   (linux-x64-native-code-offset-for #'emit-linux-x64-entry))
 

@@ -825,12 +825,12 @@
       (uefi-emit-mov-reg-mem buf +rax+ +rsp+ 64) (st 8)   ; descriptor size
       (uefi-emit-mov-reg-mem buf +rax+ +rsp+ 72) (st #x10) ; descriptor version
       (b #x56 #x57 #x51)                                  ; push rsi, rdi, rcx
-      (b #x48 #x8D #xB4 #x24) (mvm-emit-u32 buf (+ 80 24))  ; lea rsi, [rsp+80+24]
+      (b #x4C #x89 #xFE)                                  ; mov rsi, r15 (the map's buffer)
       (uefi-emit-mov-reg-imm64 buf +rdi+ (+ at #x20))
       (b #x48 #x8B #x4C #x24 (+ 48 24))                   ; mov rcx, [rsp+48+24]
-      (b #x48 #x81 #xF9) (mvm-emit-u32 buf 16384)          ; cmp rcx, 16384
+      (b #x48 #x81 #xF9) (mvm-emit-u32 buf 65536)          ; cmp rcx, 65536 (to 0x80020: below 0x90000)
       (b #x76 #x05)                                        ; jbe +5
-      (b #xB9) (mvm-emit-u32 buf 16384)                    ; mov ecx, 16384
+      (b #xB9) (mvm-emit-u32 buf 65536)                    ; mov ecx, 65536
       (b #xFC #xF3 #xA4)                                   ; cld ; rep movsb
       (b #x59 #x5F #x5E))))                                ; pop rcx, rdi, rsi
 
@@ -1582,18 +1582,35 @@
       ;; rule is: get the map again and call it again.  Up to 16 tries, counted in RBX, the last
       ;; GetMemoryMap status in RDI (both callee-saved across UEFI calls; the firmware still owns
       ;; low RAM), stored at 0x1B0C0 / 0x1B0C8 once it has returned, for the image to report.
+      ;; THE MAP'S BUFFER: 128 KB of pages of its own (R15), not the 16 KB in this frame.  Under
+      ;; SEV-SNP the firmware accepts memory lazily, and its map can grow past 341 descriptors;
+      ;; a buffer too small makes every GetMemoryMap fail and so every ExitBootServices.  The
+      ;; frame's buffer stays as the fallback when the allocation is refused.
+      (uefi-emit-lea-rsp buf +r15+ map-base)                              ; r15 = frame buffer
+      (mvm-emit-byte buf #x31) (mvm-emit-byte buf #xC9)                  ; xor ecx,ecx (AllocateAnyPages)
+      (uefi-emit-mov-reg-imm64 buf +rdx+ 2)                              ; EfiLoaderData
+      (uefi-emit-mov-reg-imm64 buf +r8+ 32)                              ; 32 pages
+      (uefi-emit-lea-rsp buf +r9+ map-base)                              ; &addr (in the frame buffer)
+      (uefi-emit-call-mem buf +r14+ +efi-bs-allocate-pages+)
+      (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x85) (mvm-emit-byte buf #xC0)   ; test rax,rax
+      (mvm-emit-byte buf #x75) (mvm-emit-byte buf 8)                     ; jnz +8: keep the frame's
+      (uefi-emit-mov-reg-mem buf +r15+ +rsp+ map-base)                   ; r15 = the pages (8 bytes)
       (mvm-emit-byte buf #x31) (mvm-emit-byte buf #xDB)                  ; xor ebx, ebx
       (let ((retry (mvm-buffer-position buf)))
         (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xFF) (mvm-emit-byte buf #xC3)  ; inc rbx
-        ;; Init MapSize = 16384
-        (uefi-emit-mov-reg-imm64 buf +rax+ 16384)
+        ;; MapSize = 131072 for the pages, 16384 for the frame's buffer
+        (uefi-emit-mov-reg-imm64 buf +rax+ 131072)
+        (uefi-emit-lea-rsp buf +rcx+ map-base)
+        (mvm-emit-byte buf #x4C) (mvm-emit-byte buf #x39) (mvm-emit-byte buf #xF9)   ; cmp rcx, r15
+        (mvm-emit-byte buf #x75) (mvm-emit-byte buf 10)                              ; jne +10
+        (uefi-emit-mov-reg-imm64 buf +rax+ 16384)                                    ; (10 bytes)
         (uefi-emit-mov-mem-reg buf +rsp+ var-base +rax+)
 
         ;; ---- Call GetMemoryMap ----
         ;; RCX = &MapSize
         (uefi-emit-lea-rsp buf +rcx+ var-base)
-        ;; RDX = map buffer
-        (uefi-emit-lea-rsp buf +rdx+ map-base)
+        ;; RDX = map buffer (R15)
+        (uefi-emit-mov-reg-reg buf +rdx+ +r15+)
         ;; R8 = &MapKey
         (uefi-emit-lea-rsp buf +r8+ (+ var-base 8))
         ;; R9 = &DescriptorSize

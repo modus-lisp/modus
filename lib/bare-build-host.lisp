@@ -294,7 +294,7 @@
 (defun %ab-memmap ()
   "The firmware's map as the stub left it: a list of (TYPE START END), or NIL."
   (let* ((at #x70000) (bytes (%gc-read64 at)) (dsz (%gc-read64 (+ at 8))) (out nil))
-    (when (and (> dsz 0) (<= dsz 256) (> bytes 0) (<= bytes 16384))
+    (when (and (> dsz 0) (<= dsz 256) (> bytes 0) (<= bytes 65536))
       (let ((i 0))
         (loop
           (when (> (+ i dsz) bytes) (return))

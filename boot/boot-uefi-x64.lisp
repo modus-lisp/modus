@@ -835,7 +835,13 @@
     (b #x31 #xC0) (uefi-emit-mov-mem-reg buf +rsp+ 48 +rax+)
     ;; floor = the core's address + its size (the record's), rounded up to 2 MB
     (b #x48 #x8B #x05) (mvm-emit-u32 buf (ldb (byte 32 0) (uefi-rec-disp buf #x1B0F0 4)))
-    (b #x48 #x05) (mvm-emit-u32 buf (+ *uefi-core-addr* #x1FFFFF))   ; add rax, imm32
+    (let ((v (+ *uefi-core-addr* #x1FFFFF)))
+      (if (< v #x80000000)
+          (progn (b #x48 #x05) (mvm-emit-u32 buf v))                 ; add rax, imm32
+          ;; an archive above 2 GB (the attested builder's layout): ADD's imm32 is
+          ;; sign-extended, which made the floor ~2^64 and the stub took no page
+          (progn (b #x49 #xBB) (mvm-emit-u32 buf v) (mvm-emit-u32 buf 0)  ; movabs r11, v
+                 (b #x4C #x01 #xD8))))                                  ; add rax, r11
     (b #x48 #x25) (mvm-emit-u32 buf #xFFE00000)                ; and rax, -2 MB
     (uefi-emit-mov-mem-reg buf +rsp+ 56 +rax+)
     (let ((top (mvm-buffer-position buf)) (to-done1 nil) (to-done2 nil) (to-next nil) (to-next2 nil))

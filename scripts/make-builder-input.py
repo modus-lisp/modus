@@ -53,7 +53,14 @@ def main():
     env.append([a.out_var, "/out/" + a.output])
     lines = [";;; /build/main.lisp -- written by scripts/make-builder-input.py",
              "(in-package :cl-user)",
-             "(defvar *ab-t0* (get-internal-real-time))"]
+             "(defvar *ab-t0* (get-internal-real-time))",
+             # the build script, as a host records it in the image's configuration
+             # (lib/image-config.lisp %IMAGE-BUILD-SCRIPT: no command line here)
+             "(defvar *image-build-script* %s)" % lisp_str(a.script),
+             # the build script's own functions native at definition: its text
+             # scanners are single long calls, which the hot-function JIT never
+             # promotes (9x faster natively; same bytes, measured)
+             "(setq *jit-hot-only* nil)"]
     for k, v in env:
         lines.append("(sb-posix:setenv %s %s 1)" % (lisp_str(k), lisp_str(v)))
     lines += [

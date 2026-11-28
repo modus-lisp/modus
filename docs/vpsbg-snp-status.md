@@ -308,3 +308,40 @@ computation exactly (top of this file).
 - `ulimit -v` cannot test the heap-failure path: the ELF's own BSS counts too.
 - Several legacy builds assemble source with one `~A` per file in a FORMAT
   string; removing a file means removing its `~A`.
+
+## The attested builder on the 1 GB VPS (2026-11-28)
+
+`mvm/build-uefi-builder.lisp` is a bare SNP-mode UEFI image that builds a modus release
+file in-image, writes a manifest, asks the PSP for a report with
+`report_data = SHA-512(manifest)` and serves the results over HTTP
+(`lib/bare-build-host.lisp`'s head has the round, the manifest format and what is served).
+
+* **Layout** (build-cl-repl-common `*X64-BUILDER-HEAP-P*`): fixed, below 1 GB, identity
+  mapped: image 0x100000..0x3000000, static region ..0x3200000, inputs ..0x5C00000, JIT arena
+  ..0x9C00000, stack ..0xC000000, NIC/SNP shared ..0xC600000, heap 0x10000000..0x39800000 (two
+  323 MB semispaces), GC metadata to ~0x3A570000.  The image checks it against the firmware's
+  memory map (the stub's copy at 0x70000; served as `/attest/memmap.txt`) and refuses to build
+  when it does not fit.  Measured: Debian OVMF at `-m 1024` has free RAM to 0x3EAA0000; the
+  VPS's disk-boot firmware (its Ubuntu's e820) to 0x3C7DA000.  **VPSBG's measured-boot
+  firmware's map is not yet measured**; the first real round prints it.
+* **Inputs**: `\modus\inputs.tar` (scripts/make-builder-input.py) on any FAT file system the
+  firmware has, read before ExitBootServices in SNP mode too; hashed in-image (SHA-256, natrium
+  baked into the image) before use.  Stage it as `/boot/efi/modus/inputs.tar` from Ubuntu.
+* **Network on the VPS**: no DHCP, so build.conf names the address: `:ip "87.120.37.135"
+  :gw "172.16.0.1"` (the October SSH image's), served on port 22 (known to be reachable).
+* **Measurement**: the builder image is reproducible (same commit, `MODUS_BUILD_ID` pinned:
+  byte-identical from two checkouts and two output names); `scripts/attested-build-local.sh`
+  prints the expected launch measurement of its UKI under VPSBG's firmware (sha256
+  e4ac90be...), 1 vCPU, family 25 model 1 stepping 1, guest features 0x1, empty command line.
+
+Local round (QEMU TCG, `-m 1024`, UKI by `-kernel`, inputs on a second FAT disk): output
+byte-identical to SBCL's build, report_data == SHA-512(manifest) with a fake PSP's signature
+(commit messages 917433c4 / 488c1684 carry the numbers).  At 3c92f497: builder sha256 571a846c..., UKI ea87858195212bb1..., expected launch measurement
+e207138d1ad74c49ddfb9c5f823624ea469f1a0cf9dbdfddebc756ae5d5d297f425addc140e788d7805495c91bdc1ff0;
+modus-linux-x64 7258cb6c768ae5ce... == SBCL, build 1481 s under TCG.
+
+**The real round has not run**: `~/.config/vpsbg/read-write.token` answers 401
+("Unauthenticated") on every call (the read-only token works), so nothing could be uploaded or
+attached, and without it the VM cannot be restarted either (GRUB one-shot needs the restart
+call).  With a working token: `scripts/attested-build-local.sh W` then
+`scripts/vpsbg-attested-build.sh W`.

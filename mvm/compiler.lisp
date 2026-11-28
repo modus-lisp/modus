@@ -36935,8 +36935,13 @@
       (maphash #'%multi-shape-dump-entry *multi-shape-defuns*))
 
     ;; Phase 1 & 2: Compile all forms to IR
+    ;; Each form is dropped from FORMS as it is compiled (POP, not DOLIST), so a
+    ;; compiled form's source is garbage while the rest compile: the CLI's
+    ;; ~13 M conses of source otherwise stay live until the module is done.
     (let ((form-index 0))
-    (dolist (form forms)
+    (loop
+     (when (null forms) (return nil))
+     (let ((form (pop forms)))
       ;; BULLETPROOF per-form envelope: NOTHING in a single form's processing
       ;; — not the source-location setup, not the SKIP recovery path, not the
       ;; post-result IR collection — may abort the whole-module compile.  The
@@ -37018,7 +37023,7 @@
          ;; recovery path, or post-result collection).  Report the form-index
          ;; and continue — never let one form kill the module.
          (format t "  SKIP-HARD form#~D: ~A~%" form-index e2)
-         (setf *pending-flet-ir* nil)))))
+         (setf *pending-flet-ir* nil))))))
 
     ;; Reverse to get compilation order
     (setf all-ir (nreverse all-ir))
@@ -37352,7 +37357,10 @@
           (handler-case
             (let* ((ir (cdr entry))
                    (label-positions (compute-label-positions ir)))
-              (emit-bytecode-for-ir buf ir label-positions))
+              (emit-bytecode-for-ir buf ir label-positions)
+              ;; emitted: its IR is garbage from here (the bloat report, the
+              ;; one later reader of ALL-IR, keeps it)
+              (unless *compile-bloat-report* (setf (cdr entry) nil)))
             (error (e)
               (format t "  SKIP bytecode ~A: ~A~%"
                       (function-info-name (car entry)) e)

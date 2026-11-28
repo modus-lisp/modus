@@ -7223,6 +7223,53 @@
    frame slots.  SLOTS is a multiple of 8, so RSP stays 16-byte aligned."
   (+ (- +frame-slot-base+) (* slots 8)))
 
+(defvar *x64-zero-frames* nil
+  "T: a function's prologue zeroes its frame -- the spill area and the frame
+   slots -- when the frame has at least *X64-ZERO-FRAMES-MIN-SLOTS* slots and
+   the function can be live across a collection (X64-FN-MAY-GC-P).  A frame
+   slot is written only when the code stores to it, so until then it holds
+   whatever a function that ran there earlier left, and the collector scans
+   every live frame conservatively: a stale slot keeps an object alive --
+   measured on the hosted builder, APPLY's and BUILD-IMAGE's frames holding two
+   dead ~9 M-character source copies (67 MB) through the whole compile.  Set
+   for the builder image (build-cli-common, MODUS_BUILDER=1); NIL everywhere
+   else, so other images' code is unchanged.")
+
+(defvar *x64-frame-may-gc* t
+  "Whether the function whose prologue is being emitted can be live across a
+   collection (X64-FN-MAY-GC-P): *X64-ZERO-FRAMES* zeroes only those frames.
+   A function that neither calls, allocates, traps nor parks is never on the
+   stack when the collector scans it, so its stale slots are never read.")
+
+(defvar *x64-zero-frames-min-slots* 64
+  "*X64-ZERO-FRAMES* zeroes frames of at least this many slots.  The big frames
+   are the ones that hold stale words: an &REST function's frame has 128 slots
+   (the argument copy's floor, mvm.lisp +FRAME-LEGACY-SLOTS+) and writes a few,
+   and APPLY and BUILD-IMAGE are such frames -- they are where the hosted
+   builder's dead source copies were found.  A small frame's slots are mostly
+   written, and zeroing every frame cost the build ~30%.")
+
+(defun x64-fn-may-gc-p (bytecode offset length)
+  "Whether the function at OFFSET (LENGTH bytes of BYTECODE) can be live across
+   a collection: it calls, allocates, traps (other than FRAME-ENTER and the
+   frame no-ops) or parks.  A wrong answer costs only retention, never
+   correctness: an unzeroed frame is what every image has."
+  (let ((pos offset) (limit (+ offset length)))
+    (loop
+      (when (>= pos limit) (return nil))
+      (multiple-value-bind (opcode operands new-pos) (decode-instruction-mv bytecode pos)
+        (let* ((info (gethash opcode *opcode-table*))
+               (name (and info (opcode-info-name info))))
+          (when (or (null info)
+                    (member name '(:call :call-ind :tailcall :gc-check :gc-check-n
+                                   :gc-check-r :yield :safepoint))
+                    (and (eq name :trap)
+                         (let ((code (first operands)))
+                           (not (or (frame-enter-code-p code) (< code #x0300)))))
+                    (search "llocat" (or (opcode-info-description info) "")))
+            (return t)))
+        (setq pos new-pos)))))
+
 (defun emit-function-prologue (buf &optional (slots +frame-legacy-slots+))
   "Emit the standard function prologue.
    push rbp / mov rbp,rsp / sub rsp,frame_size / save RBX
@@ -7233,7 +7280,29 @@
   ;; Reserve space for callee-save + spill slots + frame slots
   (emit-sub-reg-imm buf 'rsp (x64-frame-bytes slots))
   ;; Save RBX (V4) as callee-saved register at [RBP-8]
-  (emit-mov-mem-reg buf 'rbp 'rbx -8))
+  (emit-mov-mem-reg buf 'rbp 'rbx -8)
+  ;; *X64-ZERO-FRAMES*: zero [RSP, RBP-8) -- everything below the RBX save.
+  (when (and *x64-zero-frames* *x64-frame-may-gc*
+             (>= slots *x64-zero-frames-min-slots*))
+    (let ((n (floor (- (x64-frame-bytes slots) 8) 8)))
+      (if (<= n 27)
+          ;; a small frame (16 slots or fewer): a MOV of 0 to each word; REP
+          ;; STOSQ's start-up cost is most of a short call
+          (loop for off from -16 downto (* -8 (1+ n)) by 8
+                do (if (>= off -128)
+                       (emit-bytes buf #x48 #xC7 #x45 (logand off #xFF) 0 0 0 0)
+                       (progn (emit-bytes buf #x48 #xC7 #x85)
+                              (emit-u32 buf (logand off #xFFFFFFFF))
+                              (emit-u32 buf 0))))
+          ;; RDI and RCX are V1 and V5 (V1 an argument) and RAX is VR: saved
+          ;; around the REP STOSQ
+          (progn
+            (emit-bytes buf #x50 #x57 #x51)            ; push rax / push rdi / push rcx
+            (emit-bytes buf #x48 #x8D #x7C #x24 #x18)  ; lea rdi, [rsp+24]
+            (emit-byte buf #xB9) (emit-u32 buf n)      ; mov ecx, n
+            (emit-bytes buf #x31 #xC0)                 ; xor eax, eax
+            (emit-bytes buf #xF3 #x48 #xAB)            ; rep stosq
+            (emit-bytes buf #x59 #x5F #x58))))))       ; pop rcx / pop rdi / pop rax
 
 (defun emit-function-epilogue (buf)
   "Emit the standard function epilogue.
@@ -12763,7 +12832,10 @@
                                     '(#x0F #x1F #x84 #x00 #x4B #x50 #x41 #x44)))
                        (emit-byte buf b)))
                    (emit-label buf (aref fn-entry-labels i)))
-                 ;; Emit prologue
+                 ;; Emit prologue (zeroing its frame under *X64-ZERO-FRAMES* only
+                 ;; when the function can be live across a collection)
+                 (when *x64-zero-frames*
+                   (setq *x64-frame-may-gc* (x64-fn-may-gc-p bytecode offset length)))
                  (handler-case (emit-function-prologue
                                 buf (if (zerop length)
                                         +frame-legacy-slots+

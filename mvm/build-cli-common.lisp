@@ -1034,6 +1034,13 @@
 (defvar *cli-builder-p*
   (and *jit-on* (eq *cli-arch* :x64)
        (equal (sb-ext:posix-getenv "MODUS_BUILDER") "1")))
+;; ... and its own frames are zeroed on entry (translate-x64 *X64-ZERO-FRAMES*), so
+;; a dead build phase's data is not kept alive by a stale frame slot: the builder
+;; is what must fit a small heap.  Only the builder image's code: the image it
+;; builds is translated with the flag at its default, as SBCL's is.
+(when *cli-builder-p*
+  (let ((s (find-symbol "*X64-ZERO-FRAMES*" "MODUS.MVM.X64")))
+    (when s (setf (symbol-value s) t))))
 (when *cli-builder-p*
   (load (merge-pathnames "selfhost-tooling.lisp" (merge-pathnames "mvm/" *modus-base*)))
   (setf *cli-arch-jit-translator-source*

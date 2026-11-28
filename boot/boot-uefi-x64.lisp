@@ -807,6 +807,10 @@
 ;;; #x1B0D8.  %CORE-PRE-RESTORE tests that each arena page is RAM.
 
 (defconstant +uefi-arena-va+ #x30000000)
+;; The arena's virtual base for THIS build: +UEFI-ARENA-VA+ unless a layout moves it (the
+;; attested builder's, build-cl-repl-common *X64-BUILDER-HEAP-P*: its heap runs through
+;; 0x30000000).  It must agree with translate-x64's %X64-BARE-JIT-LO.
+(defvar *uefi-arena-va* +uefi-arena-va+)
 (defconstant +uefi-arena-pdes+ 64)
 (defvar *uefi-arena-pa-at* nil "The stub buffer position of the arena's 64 page slots.")
 
@@ -841,7 +845,7 @@
       (b #x48 #x39 #xC8)                                        ; cmp rax, rcx
       (b #x0F #x82) (setq to-done1 (mvm-buffer-position buf)) (mvm-emit-u32 buf 0)  ; jb done
       ;; in [#x30000000, #x38000000): skip
-      (b #x48 #x8D #x88) (mvm-emit-u32 buf (ldb (byte 32 0) (- +uefi-arena-va+))) ; lea rcx,[rax-va]
+      (b #x48 #x8D #x88) (mvm-emit-u32 buf (ldb (byte 32 0) (- *uefi-arena-va*))) ; lea rcx,[rax-va]
       (b #x48 #x81 #xF9) (mvm-emit-u32 buf (* #x200000 +uefi-arena-pdes+))       ; cmp rcx, 128 MB
       (b #x0F #x82) (setq to-next (mvm-buffer-position buf)) (mvm-emit-u32 buf 0)   ; jb next
       (uefi-emit-mov-mem-reg buf +rsp+ 32 +rax+)
@@ -879,12 +883,12 @@
       (b #x48 #x8D #x05) (mvm-emit-u32 buf 0)           ; lea rax, [rip]
       (dolist (reg '(:rip :rsp))
         (when (eq reg :rsp) (b #x48 #x89 #xE0))         ; mov rax, rsp
-        (b #x48 #x2D) (mvm-emit-u32 buf +uefi-arena-va+) ; sub rax, va
+        (b #x48 #x2D) (mvm-emit-u32 buf *uefi-arena-va*) ; sub rax, va
         (b #x48 #x3D) (mvm-emit-u32 buf (* #x200000 +uefi-arena-pdes+)) ; cmp rax, 128 MB
         (b #x0F #x82) (push (mvm-buffer-position buf) skips) (mvm-emit-u32 buf 0)) ; jb skip
       (b #x48 #x8D #x35) (mvm-emit-u32 buf (uefi-arena-slot-disp buf 4))  ; lea rsi, [slots]
       (uefi-emit-mov-reg-imm64 buf +rdi+ (+ +x64-page-tables-addr+ #x2000
-                                            (* 8 (ash +uefi-arena-va+ -21))))
+                                            (* 8 (ash *uefi-arena-va* -21))))
       (let ((top (mvm-buffer-position buf)) (to-skip nil))
         (b #x48 #x8B #x04 #xCE)                         ; mov rax, [rsi+rcx*8]
         (b #x48 #x85 #xC0)                              ; test rax, rax

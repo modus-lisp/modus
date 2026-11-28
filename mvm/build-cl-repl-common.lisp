@@ -131,7 +131,22 @@
 (defvar *x64-big-heap-p*
   (and *cl-repl-x64-p* *cl-repl-uefi-p*
        (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_BIG_HEAP"))) (and v (string= v "1")))))
-(defun %x64-core-addr () (if *x64-big-heap-p* #x38000000 #x20000000))
+;; THE ATTESTED BUILDER'S LAYOUT (mvm/build-uefi-builder.lisp binds *X64-BUILDER-HEAP-P* T): a
+;; build of a release CLI needs ~2 GB of heap (a hosted builder's default is two 896 MB
+;; semispaces), so the heap runs from 0x10000000 to 0xA8000000 -- two ~1.18 GB semispaces --
+;; with the collector's metadata above it, the stack's top at 0xB4000000 (32 MB and a guard),
+;; the input archive (\CORE.BIN) at 0xB4000000, and the JIT arena moved DOWN to virtual
+;; 0x06000000..0x0E000000, below the heap: translate-x64 compares the arena bump against its
+;; bounds as sign-extended imm32s, so the arena must stay under 2 GB, and the heap now covers
+;; 0x30000000.  The UEFI stub backs the arena with firmware pages above the archive.  The
+;; machine needs RAM to ~0xC0000000 + 128 MB, all below 4 GB: QEMU -M pc -m 3500M.
+(defvar *x64-builder-heap-p* nil)
+;; ... and its image: the builder tooling, the RAM file system, the autorun (set by the head)
+(defvar *x64-builder-image-p* nil)
+(defun %x64-core-addr ()
+  (cond (*x64-builder-heap-p* #xB4000000) (*x64-big-heap-p* #x38000000) (t #x20000000)))
+(defun %x64-jit-arena-lo () (if *x64-builder-heap-p* #x06000000 #x30000000))
+(defun %x64-jit-arena-hi () (+ (%x64-jit-arena-lo) #x08000000))
 ;; :I386 — the bare-metal 32-bit x86 QEMU-pc image (mvm/build-i386-cl-repl.lisp).
 ;; Same thin-head contract as :X64, and the same console: translate-i386's bare
 ;; path already emits COM1 port I/O for the serial traps (#x0300 write, #x0301
@@ -428,11 +443,11 @@
         ;; arena bookkeeping (%CORE-JIT-ARENA-*, %JIT-DATA-PAGE, %JIT-ARENA-ROOM-P) must
         ;; see the same region
         ((and *cl-repl-x64-p* *jit-on*)
-         "
+         (format nil "
 (defun %jit-exec-bump () 268439480)
-(defun %jit-exec-lo   () 805306368)
-(defun %jit-exec-hi   () 939524096)
-")
+(defun %jit-exec-lo   () ~D)
+(defun %jit-exec-hi   () ~D)
+" (%x64-jit-arena-lo) (%x64-jit-arena-hi)))
         (t "")))
 
 ;;; ------------------------------------------------------------
@@ -1177,9 +1192,25 @@
       ;; the machine needs more than 512 MB (QEMU -m 1024).  The x64 bare JIT is
       ;; off by default and %jit-exec-* are unresolved here, so the integerp
       ;; guards in the shared core source report "no arena".
-      (concatenate 'string "
+      (concatenate 'string
+       (if *x64-builder-image-p*
+           ;; THE ATTESTED BUILDER: the environment is what the input archive's
+           ;; /build/main.lisp sets with SB-POSIX:SETENV (net/sb-sys-shim.lisp keeps it
+           ;; in SB-POSIX::*ENVIRONMENT-CHANGES*), so the kernel's own readers see the
+           ;; build's knobs too -- and MODUS_FASL is 0 unless set: there is no cache
+           ;; directory here, and a build must not depend on one.
+           "
+(defun %cli-getenv (name)
+  (let* ((p (find-package \"SB-POSIX\"))
+         (s (and p (find-symbol \"*ENVIRONMENT-CHANGES*\" p)))
+         (c (and s (boundp s) (assoc name (symbol-value s) :test (function string=)))))
+    (cond (c (cdr c))
+          ((string= name \"MODUS_FASL\") \"0\")
+          (t nil))))
+"
+           "
 (defun %cli-getenv (name) nil)
-" *cl-repl-rpi-core-source* "
+") *cl-repl-rpi-core-source* "
 " (format nil "(defun %core-addr () #x~X)" (%x64-core-addr)) "
 ;; The Pi's restore diagnostics do not apply here: its skip window is timed by
 ;; the BCM2835 system timer at #x3F003004, which on x86 never advances (the
@@ -3712,6 +3743,20 @@
 "
                        (subseq *cli-arch-kernel-epilogue* at)))))
 
+;;; THE ATTESTED BUILDER (mvm/build-uefi-builder.lisp sets *X64-BUILDER-IMAGE-P*): before
+;;; the REPL, mount the input archive the UEFI stub read and run its /build/main.lisp
+;;; (lib/bare-build-host.lisp %AB-AUTORUN).  Unset, every image is unchanged.
+(when *x64-builder-image-p*
+  (let* ((old "  ;; --- the REPL (lib/serial-repl.lisp) ------------------------------------")
+         (at (search old *cli-arch-kernel-epilogue*)))
+    (unless at (error "builder: the REPL moved in *CLI-ARCH-KERNEL-EPILOGUE*"))
+    (setq *cli-arch-kernel-epilogue*
+          (concatenate 'string (subseq *cli-arch-kernel-epilogue* 0 at)
+                       "  (handler-case (%ab-autorun)
+    (t (c) (write-string-serial \"AB-AUTORUN-DIED\") (write-char-serial 10)))
+"
+                       (subseq *cli-arch-kernel-epilogue* at)))))
+
 ;;; :MAC68K: its boot files now (their layout is needed by the texts below):
 ;;; the image's first act is to set the runtime-data region's delta for the
 ;;; compiler it carries (boot-mac68k MAC68K-COINIT-TEXT), and its I/O scratch
@@ -4710,7 +4755,26 @@
   (when (equal (sb-ext:posix-getenv "MODUS_X64_GC_POISON") "1")
     (setf modus.mvm.x64::*x64-gc-poison* t)
     (format t "~&;; GC POISON: evacuated semispaces are filled with #xDEADDEADDEADDE01~%"))
-  (when cl-user::*x64-big-heap-p*
+  ;; the attested builder's layout (see %X64-CORE-ADDR): heap to 0xA8000000, stack top and
+  ;; archive at 0xB4000000, the JIT arena at 0x06000000; the kind bitmap's delta grows with
+  ;; the start bitmap and the free list below it (20 MB of bitmap, 2.4 MB of free list)
+  (when cl-user::*x64-builder-heap-p*
+    (setf modus.mvm::*x64-stack-top-override* #xB4000000
+          modus.mvm::*x64-heap-end-override* #xA8000000
+          modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)
+          modus.mvm::*uefi-arena-va* (cl-user::%x64-jit-arena-lo)
+          modus.mvm.x64::*mcgc-kindbitmap-delta* #x1800000
+          modus.mvm::*x64-stack-guard* t)
+    ;; translate-x64's bare #x0531 arm bumps through [%X64-BARE-JIT-LO, -HI); this image's
+    ;; emission says the moved arena.  Host-side only: the image's own copy of the
+    ;; translator keeps the default, which only a JIT page that itself maps exec pages
+    ;; would read (none does).
+    (let ((lo (cl-user::%x64-jit-arena-lo)) (hi (cl-user::%x64-jit-arena-hi)))
+      (setf (fdefinition 'modus.mvm.x64::%x64-bare-jit-lo) (lambda () lo)
+            (fdefinition 'modus.mvm.x64::%x64-bare-jit-hi) (lambda () hi)))
+    (format t "~&;; BUILDER HEAP: heap to A8000000, stack top B4000000, archive at ~X, JIT arena ~X~%"
+            (cl-user::%x64-core-addr) (cl-user::%x64-jit-arena-lo)))
+  (when (and cl-user::*x64-big-heap-p* (not cl-user::*x64-builder-heap-p*))
     (setf modus.mvm::*x64-heap-end-override* #x2C000000
           modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)
           ;; and a guard under the stack's last 32 MB, its faults on a stack of their own

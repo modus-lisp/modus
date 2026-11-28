@@ -33,6 +33,9 @@ attach(){ curl -sS -m 120 -X POST -H "Authorization: Bearer $TOK" -H 'Content-Ty
 state(){ curl -s -m 20 -H "Authorization: Bearer $RTOK" $API/servers/$ID | python3 -c \
            "import json,sys;d=json.load(sys.stdin);s=d['state'];print(int(bool(s['running'])), s['cpu']['used'])"; }
 
+# the read-write token must authenticate before anything is staged (GET with it: 200, not 401)
+[ "$(curl -s -o /dev/null -w '%{http_code}' -m 20 -H "Authorization: Bearer $TOK" -H 'Accept: application/json' $API/measured-boot-images)" = 200 ] \
+  || { echo "the read-write token in ~/.config/vpsbg/read-write.token does not authenticate"; exit 2; }
 [ -f $W/builder-uki.efi ] && [ -f $W/expected-measurement.hex ] || { echo "run scripts/attested-build-local.sh $W first (it makes the UKI and the expected measurement before it boots)"; exit 2; }
 COMMIT=${MODUS_SOURCE_COMMIT:-$(git rev-parse HEAD)}; BUILD_ID=${MODUS_BUILD_ID:-$((16#${COMMIT:0:7}))}
 # the archive the VPS gets names ITS address; the local round's names slirp's

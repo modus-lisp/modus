@@ -56,7 +56,14 @@
                   (and sib (namestring (merge-pathnames "../natrium/" tree))))
                 (namestring (merge-pathnames "natrium/" (user-homedir-pathname)))))
        (out (or (sb-ext:posix-getenv "MODUS_CL_REPL_OUT") "/tmp/modus-uefi-builder.efi"))
-       (gen (concatenate 'string out ".extra.lisp")))
+       ;; the generated file at ONE relative name: the build records MODUS_EXTRA_SOURCE's
+       ;; value in the image (lib/image-config.lisp), so a path naming the output or the
+       ;; checkout made the measured image depend on where it was built (measured)
+       (rel "scratch/builder-extra.lisp")
+       (gen (namestring (merge-pathnames rel tree))))
+  (unless (equal (truename *default-pathname-defaults*) tree)
+    (error "build-uefi-builder: run it from the tree's root (~A), not ~A" tree *default-pathname-defaults*))
+  (ensure-directories-exist gen)
   (%builder-setenv-default "MODUS_CL_REPL_OUT" out)
   (with-open-file (o gen :direction :output :if-exists :supersede :external-format :utf-8)
     (with-open-file (i (merge-pathnames "../lib/bare-build-host.lisp" here) :external-format :utf-8)
@@ -74,7 +81,7 @@
         (format o "\")~%")))
     (format o "))~%"))
   (format t "~&;; BUILDER: natrium from ~A, extra source ~A~%" nat gen)
-  (funcall (find-symbol "SETENV" "SB-POSIX") "MODUS_EXTRA_SOURCE" gen 1))
+  (funcall (find-symbol "SETENV" "SB-POSIX") "MODUS_EXTRA_SOURCE" rel 1))
 (load (merge-pathnames "build-uefi-cl-repl.lisp"
                        (directory-namestring (truename *load-truename*))))
 ;; The stub copies the image to 0x100000, and the static region starts at 0x03000000

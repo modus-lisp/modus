@@ -41,7 +41,7 @@ say "inputs $(stat -c %s $W/inputs.tar) bytes sha256 $(sha256sum < $W/inputs.tar
 if [ -z "${BUILDER:-}" ]; then
   BUILDER=$W/builder.efi
   say "building the builder image (~10 min)"
-  MODUS_SOURCE_COMMIT=$COMMIT MODUS_FASL=0 MODUS_CL_REPL_OUT=$BUILDER \
+  MODUS_SOURCE_COMMIT=$COMMIT MODUS_BUILD_ID=$BUILD_ID MODUS_FASL=0 MODUS_CL_REPL_OUT=$BUILDER \
     sbcl --dynamic-space-size 16384 --script mvm/build-uefi-builder.lisp > $W/builder-build.log 2>&1 \
     || { tail -20 $W/builder-build.log; exit 2; }
 fi

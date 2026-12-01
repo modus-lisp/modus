@@ -1010,6 +1010,12 @@
           ((char= (char s (- (length s) 1)) #\/) s)
           (t (concatenate 'string s "/")))))
 
+(defvar asdf::*%default-source-registry-exclusions*
+  '(".bzr" ".cdv" "~.dep" "~.dot" "~.nib" "~.plst" ".git" ".hg" ".pc" ".svn" "CVS" "RCS"
+    "SCCS" "_darcs" "_sgbak" "autom4te.cache" "cover_db" "_build")
+  "ASDF's *DEFAULT-SOURCE-REGISTRY-EXCLUSIONS*: directories a :tree scan never enters
+   unless the spec's own (:exclude ...) replaces the list.")
+
 (defvar asdf::*%source-registry-initialized* nil
   "True once the source registry has been read -- by INITIALIZE-SOURCE-REGISTRY, or by the
    first lookup, which reads it itself as SBCL's ASDF does.")
@@ -1124,20 +1130,40 @@
 
 (defun asdf::%source-registry-dirs (spec &optional from-env)
   "The directories a source-registry SPEC names, in order.  Understands
-   (:tree DIR) -- DIR and every directory under it holding a .asd --,
-   (:directory DIR), and :inherit-configuration, which reads the
+   (:tree DIR) -- DIR and every directory under it holding a .asd, except
+   under an EXCLUDED directory --, (:directory DIR), (:exclude NAME...) and
+   (:also-exclude NAME...), and :inherit-configuration, which reads the
    CL_SOURCE_REGISTRY environment variable when it holds a form.  Other
-   directives (:exclude, :also-exclude, :default-registry ...) are ignored.
+   directives (:default-registry ...) are ignored.
+   EXCLUSIONS are directory names: a .asd whose path below its tree passes
+   through one is not registered.  They start as ASDF's defaults (.git, _darcs
+   ...); :exclude replaces them, :also-exclude adds to them, and every one in
+   the spec applies to every :tree in it, wherever it is written -- SBCL's ASDF
+   honours an :exclude written after its :tree, which is how every bin/ file in
+   the org writes it.  Before this, exclusions were ignored, so a tree scan found
+   a repo's vendored copies (cl-consensus/deps/seal, an old seal with no
+   seal/http) ahead of the real sibling.
    FROM-ENV is true while expanding CL_SOURCE_REGISTRY itself: there
    :inherit-configuration means the defaults, not the variable again (a value
    ending in :inherit-configuration -- the usual shape -- would otherwise
    re-read itself forever)."
-  (let ((out '()))
-    (dolist (d (if (and (consp spec) (eq (car spec) :source-registry)) (cdr spec) spec))
+  (let* ((out '())
+         (directives (if (and (consp spec) (eq (car spec) :source-registry)) (cdr spec) spec))
+         (excluded (copy-list asdf::*%default-source-registry-exclusions*)))
+    (dolist (d directives)
+      (when (consp d)
+        (case (car d)
+          (:exclude (setq excluded (copy-list (cdr d))))
+          (:also-exclude (setq excluded (append excluded (cdr d)))))))
+    (dolist (d directives)
       (cond
         ((and (consp d) (eq (car d) :tree))
-         (dolist (asd (directory (merge-pathnames "**/*.asd" (uiop::ensure-directory-pathname (cadr d)))))
-           (pushnew (make-pathname :name nil :type nil :defaults asd) out :test #'equal)))
+         (let* ((root (uiop::ensure-directory-pathname (cadr d)))
+                (depth (length (pathname-directory root))))
+           (dolist (asd (directory (merge-pathnames "**/*.asd" root)))
+             (unless (some (lambda (part) (and (stringp part) (member part excluded :test #'string=)))
+                           (nthcdr depth (pathname-directory asd)))
+               (pushnew (make-pathname :name nil :type nil :defaults asd) out :test #'equal)))))
         ((and (consp d) (eq (car d) :directory))
          (pushnew (uiop::ensure-directory-pathname (cadr d)) out :test #'equal))
         ((and (eq d :inherit-configuration) (not from-env))
@@ -1269,7 +1295,10 @@
         (let ((full (concatenate 'string sys-dir p ".lisp")))
           (cond
             ((%it-file-exists-p full)
-             (princ "    ") (princ full) (terpri) (finish-output)
+             ;; Named only under *LOAD-VERBOSE*, as LOAD names a file: SBCL's ASDF says
+             ;; nothing by default, and a command whose systems load on first use
+             ;; printed every source path ahead of its own output (`bin/marmot --help').
+             (when *load-verbose* (princ "    ") (princ full) (terpri) (finish-output))
              ;; A FORM THAT CANNOT BE READ IS AN ERROR, as in ASDF (the file fails to
              ;; compile).  The tarball loader's read error ends the file -- the stream
              ;; is at an unknown offset -- and it used to print "REST OF FILE

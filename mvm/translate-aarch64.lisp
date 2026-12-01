@@ -3544,6 +3544,120 @@
       (a64-emit buf (logior #x9A800000 (ash +a64-x8+ 16) (ash +cc-eq+ 12)
                             (ash +a64-x11+ 5) +a64-x8+)))))
 
+;;; ------------------------------------------------------------
+;;; A NATIVE DARWIN SYSTEM CALL (docs/macos-hosting.md, "Processes")
+;;; ------------------------------------------------------------
+;;;
+;;; Every other syscall a Darwin image makes is a LINUX AArch64 call that the
+;;; host's syscall slot translates.  Process creation cannot go that way: a
+;;; fork must happen in the image's own code, on its own registers, or the
+;;; child comes back inside the host's C.  So the generic 6-argument trap
+;;; (0x050B, SYSCALL6) takes a number with bit 25 set -- #x2000000 + N, the
+;;; "UNIX class" encoding xnu itself uses on x86-64 -- as Darwin's call N:
+;;;
+;;;   x16 = N, x0..x5 = the arguments, SVC #0x80.  Darwin sets the carry flag
+;;;   on failure with a POSITIVE errno in x0; it is negated, so a caller sees
+;;;   Linux's -errno like everywhere else.
+;;;
+;;; Two calls answer in x1 as well:
+;;;   pipe (42)  x0 = read fd, x1 = write fd.  Returned PACKED, x0 | x1 << 32
+;;;              (both are small non-negative ints, so the fixnum is exact).
+;;;   fork (2)   x1 = 0 in the parent (x0 = the child's pid), 1 in the child.
+;;;              THE CHILD NEVER RETURNS TO LISP.  It runs the SYSCALL PROGRAM
+;;;              whose address is fork's first argument and exits 127 when the
+;;;              program ends (an execve that works never comes back).  The
+;;;              reason is the stack: fork copies the address space, but a
+;;;              worker thread's stack is a MAP_SHARED mapping
+;;;              (net/hosted-sync %THR-SLOT-STACK), which a child SHARES, and
+;;;              unlike Linux's CLONE_VFORK nothing stops the parent -- the two
+;;;              would run on one stack.  vfork (66) is SIGSYS from a raw SVC
+;;;              (measured, macOS 26).  So the child touches no memory but the
+;;;              program's, and nothing but registers.
+;;;
+;;; A SYSCALL PROGRAM is a sequence of 64-byte records, raw 64-bit words:
+;;;   +0 the Darwin syscall number (0 ends the program), +8..+48 x0..x5,
+;;;   +56 flags: bit 0 = exit 127 if this call fails.
+;;; Darwin's SVC preserves every register but x0 and x1 (measured: x2-x5,
+;;; x9-x17 come back unchanged), so x16 still names the call afterwards.
+;;;
+;;; Only a Darwin image emits this (*AARCH64-DARWIN-SYSCALL-SLOT*); a Linux or
+;;; bare-metal image's trap is unchanged.
+(defconstant +darwin-native-syscall-bit+ 25)
+
+(defun a64-emit-darwin-native-syscall (buf done)
+  "Inside trap 0x050B, after x8 = number and x9/x10/x12..x15 = the arguments:
+   when bit 25 of x8 is set, make the native Darwin call and branch to DONE
+   with the raw result in x0.  Otherwise fall through to the Linux path."
+  (let ((linux (incf *mvm-label-counter*))
+        (ok (incf *mvm-label-counter*))
+        (notfork (incf *mvm-label-counter*))
+        (child (incf *mvm-label-counter*))
+        (prog-loop (incf *mvm-label-counter*))
+        (next (incf *mvm-label-counter*))
+        (die (incf *mvm-label-counter*)))
+    (flet ((tbz (bit reg label opcode)
+             (let ((i (a64-current-index buf)))
+               (a64-emit buf (logior opcode (ash (logand bit 31) 19) reg))
+               (a64-add-fixup buf i label :tbz)))
+           (cbz (reg label opcode)
+             (let ((i (a64-current-index buf)))
+               (a64-emit buf (logior opcode reg))
+               (a64-add-fixup buf i label :cbz)))
+           (bcond (cc label)
+             (let ((i (a64-current-index buf)))
+               (a64-bcond buf cc 0) (a64-add-fixup buf i label :bcond)))
+           (b (label)
+             (let ((i (a64-current-index buf)))
+               (a64-b buf 0) (a64-add-fixup buf i label :b)))
+           (svc80 () (a64-emit buf #xD4001001)))             ; SVC #0x80
+      (tbz +darwin-native-syscall-bit+ +a64-x8+ linux #x36000000)   ; TBZ: a Linux call
+      (a64-movz buf +a64-x11+ (ash 1 (- +darwin-native-syscall-bit+ 16)) 1)
+      (a64-sub-reg buf +a64-x16+ +a64-x8+ +a64-x11+ 0 0)              ; x16 = N
+      (a64-mov-reg buf +a64-x0+ +a64-x9+)
+      (a64-mov-reg buf +a64-x1+ +a64-x10+)
+      (a64-mov-reg buf +a64-x2+ +a64-x12+)
+      (a64-mov-reg buf +a64-x3+ +a64-x13+)
+      (a64-mov-reg buf +a64-x4+ +a64-x14+)
+      (a64-mov-reg buf +a64-x5+ +a64-x15+)
+      (svc80)
+      (bcond +cc-cc+ ok)
+      (a64-neg buf +a64-x0+ +a64-x0+)                                 ; -errno
+      (b done)
+      (a64-set-label buf ok)
+      (a64-cmp-imm buf +a64-x16+ 2)                                   ; fork?
+      (bcond +cc-ne+ notfork)
+      (cbz +a64-x1+ child #xB5000000)                                 ; CBNZ x1: the child
+      (b done)                                                        ; parent: x0 = pid
+      (a64-set-label buf notfork)
+      (a64-cmp-imm buf +a64-x16+ 42)                                  ; pipe?
+      (bcond +cc-ne+ done)
+      ;; ORR x0, x0, x1, LSL #32
+      (a64-emit buf (logior #xAA000000 (ash +a64-x1+ 16) (ash 32 10) (ash +a64-x0+ 5) +a64-x0+))
+      (b done)
+      ;; ---- THE CHILD: run the program at x9, registers only ----
+      (a64-set-label buf child)
+      (a64-mov-reg buf +a64-x12+ +a64-x9+)
+      (cbz +a64-x12+ die #xB4000000)                                  ; no program
+      (a64-set-label buf prog-loop)
+      (a64-ldr-unsigned buf +a64-x16+ +a64-x12+ 0)
+      (cbz +a64-x16+ die #xB4000000)                                  ; end of program
+      (a64-ldp-offset buf +a64-x0+ +a64-x1+ +a64-x12+ 8)
+      (a64-ldp-offset buf +a64-x2+ +a64-x3+ +a64-x12+ 24)
+      (a64-ldp-offset buf +a64-x4+ +a64-x5+ +a64-x12+ 40)
+      (a64-ldr-unsigned buf +a64-x13+ +a64-x12+ 56)
+      (svc80)
+      (bcond +cc-cc+ next)
+      (tbz 0 +a64-x13+ die #x37000000)                                ; TBNZ: fatal
+      (a64-set-label buf next)
+      (a64-add-imm buf +a64-x12+ +a64-x12+ 64)
+      (b prog-loop)
+      (a64-set-label buf die)
+      (a64-movz buf +a64-x0+ 127 0)
+      (a64-movz buf +a64-x16+ 1 0)                                    ; exit
+      (svc80)
+      (a64-brk buf 0)
+      (a64-set-label buf linux))))
+
 (defun translate-mvm-insn (insn buf mvm-to-native-label)
   "Translate a single decoded MVM instruction, emitting AArch64
    native code into BUF. MVM-TO-NATIVE-LABEL maps MVM byte offsets
@@ -3895,15 +4009,18 @@
                 (a64-asr-imm buf +a64-x14+ +a64-x20+ 1)   ; a5
                 (a64-asr-imm buf +a64-x15+ +a64-x21+ 1)   ; a6
                 (a64-asr-imm buf +a64-x8+  +a64-x0+  1)   ; syscall# untag
-                (a64-emit-syscall-remap buf)             ; x11, x17 are the remap temps
-                (a64-mov-reg buf +a64-x0+ +a64-x9+)
-                (a64-mov-reg buf +a64-x1+ +a64-x10+)
-                (a64-mov-reg buf +a64-x2+ +a64-x12+)
-                (a64-mov-reg buf +a64-x3+ +a64-x13+)
-                (a64-mov-reg buf +a64-x4+ +a64-x14+)
-                (a64-mov-reg buf +a64-x5+ +a64-x15+)
-                (a64-svc buf 0)
-                (a64-lsl-imm buf +a64-x0+ +a64-x0+ 1))
+                (let ((done (and *aarch64-darwin-syscall-slot* (incf *mvm-label-counter*))))
+                  (when done (a64-emit-darwin-native-syscall buf done))
+                  (a64-emit-syscall-remap buf)             ; x11, x17 are the remap temps
+                  (a64-mov-reg buf +a64-x0+ +a64-x9+)
+                  (a64-mov-reg buf +a64-x1+ +a64-x10+)
+                  (a64-mov-reg buf +a64-x2+ +a64-x12+)
+                  (a64-mov-reg buf +a64-x3+ +a64-x13+)
+                  (a64-mov-reg buf +a64-x4+ +a64-x14+)
+                  (a64-mov-reg buf +a64-x5+ +a64-x15+)
+                  (a64-svc buf 0)
+                  (when done (a64-set-label buf done))
+                  (a64-lsl-imm buf +a64-x0+ +a64-x0+ 1)))
                ((= code #x0503)
                 ;; Raw 3-arg Linux syscall — args passed untagged as-is.
                 ;;   V0=x0=syscall#(tagged), V1-V3 = raw args.

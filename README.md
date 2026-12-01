@@ -20,9 +20,7 @@ bin/kiln local --view    # the desktop, in a window here
 bin/kiln sync            # every org repo as a live checkout beside kiln, kept current
 ```
 
-Or in a container: `bin/kiln container` once, then `bin/kiln vnc` for the desktop
-and `bin/kiln modus` for this Lisp, hosted — a REPL, or `--script`. And as an
-attestable bare-metal image: `bin/kiln image x64-uefi`. kiln pins every repo to an
+And as an attestable bare-metal image: `bin/kiln image x64-uefi`. kiln pins every repo to an
 exact commit in its `repos.lock`.
 
 This repository is Modus itself — the compiler, the runtime and the ports. Work

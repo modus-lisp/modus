@@ -3764,8 +3764,12 @@
                 (a64-ldr-unsigned buf +a64-x16+ +a64-x16+ #x38)
                 (a64-add-imm buf +a64-sp+ +a64-x16+ 0))
                ((and *aarch64-linux-mode* (= code #x0500))
-                ;; Linux sys-exit: V0 (x0) = exit status.  exit_group(2) = 94.
-                ;; mov x8, #94; svc #0.
+                ;; Linux sys-exit: V0 (x0) = TAGGED exit status.  exit_group(2) = 94.
+                ;; asr x0, x0, #1 (untag); mov x8, #94; svc #0.
+                ;; The untag is what x64, i386, arm32 and RISC-V do; without it every
+                ;; aarch64 image (Linux and the Darwin host) exited with TWICE the code
+                ;; -- (uiop:quit 1) was 2, (uiop:quit 3) was 6 -- and only 0 survived.
+                (a64-asr-imm buf +a64-x0+ +a64-x0+ 1)
                 (a64-load-imm64 buf +a64-x8+ 94)
                 (a64-svc buf 0))      ; SVC #0
                ((= code #x0502)

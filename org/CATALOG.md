@@ -220,7 +220,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `load-identity`: modus, modus-lisp.github.io
 - `load-model`: chord, illatio, mill
 - `load-onnx`: chord, mill
-- `main`: beacon, cl-consensus, cl-deposits, cl-fips, cl-marmot, cl-nostr, cl-payments, cl-sev-snp, cl-tor, ex-nihilo, folio, glass-mcclim, glass-sdl, illatio, loom, scribe, shuttle, skep, sqlite-pure, vessel, warren, witness
+- `main`: beacon, cl-consensus, cl-deposits, cl-fips, cl-marmot, cl-nostr, cl-payments, cl-sev-snp, cl-tor, ex-nihilo, folio, glass-mcclim, glass-sdl, glass-webrtc, illatio, loom, scribe, shuttle, skep, sqlite-pure, vessel, warren, witness
 - `make-canvas`: scribe, weft
 - `make-context`: gesso, illatio, weft
 - `make-decoder`: cassette, reed, reel
@@ -535,7 +535,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `url-path`: seal, weft
 - `url-port`: seal, weft
 - `url-scheme`: seal, weft
-- `usage`: cl-consensus, cl-deposits, cl-fips, cl-nostr, cl-payments, cl-tor, ex-nihilo, folio, glass-mcclim, glass-sdl, loom, operandi, shuttle, skep, warren
+- `usage`: cl-consensus, cl-deposits, cl-fips, cl-nostr, cl-payments, cl-tor, ex-nihilo, folio, glass-mcclim, glass-sdl, glass-webrtc, loom, operandi, shuttle, skep, warren
 - `utf8->string`: cabinet, cl-nostr
 - `validate-mnemonic`: cl-consensus, wax
 - `verify-event`: cl-nostr, skep, wax
@@ -903,12 +903,13 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 
 - package `glass-admission-test` (glass-webrtc/admission-test.lisp)
 - package `auto-mode-test` (glass-webrtc/auto-mode-test.lisp)
-- package `chk` (glass-webrtc/check-deploy.lisp)
+- package `glass-webrtc.check-deploy` (glass-webrtc/check-deploy.lisp): `main` `usage`
 - package `glass-dial` (glass-webrtc/dial.lisp): `*default-relays*` `*dial-channels*` `*dial-directory*` `code-alive-p` `code-expiry` `credential-box-hex` `credential-code-alive-p` `credential-device-pub` `credential-expires` `dial-box` `dial-box-hex` `dial-close` `dial-credential` `dial-credential-of` `dial-error` `dial-peer` `dial-result` `dial-stream` `dial-timings` `dial-via` `load-dial-credential` `parse-login-link`
 - package `gw-bridge-test` (glass-webrtc/gateway-bridge-test.lisp)
 - package `gw-http-test` (glass-webrtc/gateway-http-test.lisp)
 - package `login-link-cli` (glass-webrtc/login-link.lisp)
 - package `glass-login` (glass-webrtc/login-token.lisp): `mint-token` `token-exp` `token-nonce` `verify-token`
+- package `glass-webrtc.nsite-url` (glass-webrtc/nsite-url.lisp): `arg->npub` `main` `usage`
 - package `pointer-channel-test` (glass-webrtc/pointer-channel-test.lisp)
 - package `pub` (glass-webrtc/publish.lisp)
 - package `gw-unix-test` (glass-webrtc/unix-socket-test.lisp)
@@ -922,9 +923,9 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
   depends on: `illatio`, `json-simple`, `pigment`
 - system `illatio/server` -- The OpenAI-compatible HTTP server: /v1/chat/completions (blocking and streamed), /v1/models, /health.  
   depends on: `illatio/openai`, `cl-transport/http-server`
-- system `illatio/cli` -- bin/illatio: complete, chat, or serve.  
+- system `illatio/cli` -- bin/illatio and bin/illatio-server: complete, chat, serve, benchmark.  
   depends on: `illatio/server`
-- package `illatio.cli` (illatio/bin/illatio.lisp): `main`
+- package `illatio.cli` (illatio/src/cli.lisp): `main` `server-main`
 - package `illatio` (illatio/src/packages.lisp): `chat-completion` `chat-completion-chunks` `complete` `context` `context-logits` `context-n-ctx` `context-pos` `detokenize` `engine` `engine-context` `engine-model` `eval-tokens` `forward` `free-context` `generate` `gguf` `load-model` `make-context` `make-engine` `make-sampler` `meta` `model` `model-context-length` `model-name` `read-gguf` `render-chat` `sample` `serve` `tokenize` `top-logprobs`
 
 ## json-simple

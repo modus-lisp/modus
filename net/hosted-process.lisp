@@ -1,4 +1,9 @@
-;;;; hosted-process.lisp — run programs from the HOSTED x86-64 modus CLI.
+;;;; hosted-process.lisp — run programs from the HOSTED modus CLI.
+;;;;
+;;;; Written for x86-64.  The hosted AArch64 CLI bakes it too: its syscall traps remap
+;;;; these numbers, net/hosted-process-a64.lisp replaces the calls whose AArch64 form has
+;;;; another shape, and on macOS net/hosted-process-darwin.lisp replaces the process
+;;;; calls with Darwin's own.
 ;;;;
 ;;;; vfork-style clone + execve, as posix_spawn does it.  The uiop shim
 ;;;; (net/asdf-interface.lisp) builds UIOP:RUN-PROGRAM / LAUNCH-PROGRAM on
@@ -23,6 +28,13 @@
 ;;;; %mmap-shared-page, munmap 11, rt_sigaction 13, rt_sigprocmask 14,
 ;;;; access 21, dup2 33, clone 56, execve 59, wait4 61, kill 62, chdir 80,
 ;;;; exit_group 231, pipe2 293.
+
+;;; The seams hosted AArch64 replaces (net/hosted-process-a64.lisp: the calls whose
+;;; AArch64 form has another shape; net/hosted-process-darwin.lisp: the macOS CLI's
+;;; native process calls).  A declaration only: it emits nothing.
+(declaim (overridable %proc-o-cloexec %proc-executable-p %proc-pipe %proc-open
+                      %proc-child %proc-spawn %proc-wait %proc-kill %proc-drain
+                      %proc-openpt %proc-child-2 %proc-spawn-2))
 
 (defun %proc-o-cloexec () #x80000)
 

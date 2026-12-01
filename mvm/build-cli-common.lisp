@@ -1730,9 +1730,10 @@
 ;;; EL0 cannot write TPIDR_EL1, so its per-CPU pointer lives in the per-thread
 ;;; window instead (translate-aarch64.lisp, THE PER-THREAD WINDOW, AARCH64;
 ;;; net/hosted-actors.lisp %ARCH-SET-PERCPU-BASE), and it gets the four core
-;;; files only: hosted-sockets-post and hosted-intern-probe issue syscalls the
-;;; AArch64 remap does not carry yet (poll, stat, unlink, chmod), so that image
-;;; keeps the single-buffer socket layer.  MODUS_NO_THREADS=1 gives the old "".
+;;; files, plus its own socket readiness and process layers
+;;; (hosted-fd-ready-a64, hosted-process(-a64, -darwin)) in
+;;; place of hosted-sockets-post, which is the x86-64 server layer.  So that
+;;; image keeps the single-buffer socket layer.  MODUS_NO_THREADS=1 gives the old "".
 ;;; THE ORDER IS LOAD-BEARING.  net/hosted-actors.lisp supplies the twelve
 ;;; address hooks and must precede net/actors.lisp (a forward reference across
 ;;; the blob does not resolve).  net/hosted-actors-post.lisp must FOLLOW it,
@@ -1774,7 +1775,16 @@
                  (mvm-text "net/hosted-actors-post.lisp") (string #\Newline)
                  (mvm-text "net/hosted-sync.lisp") (string #\Newline)
                  ;; LISTEN asks ppoll (after hosted-sync: it uses its socket scratch)
-                 (mvm-text "net/hosted-fd-ready-a64.lisp") (string #\Newline)))
+                 (mvm-text "net/hosted-fd-ready-a64.lisp") (string #\Newline)
+                 ;; RUNNING PROGRAMS (UIOP:RUN-PROGRAM, SB-EXT:RUN-PROGRAM): the x86-64
+                 ;; file under the syscall remap, then its AArch64 shapes (openat,
+                 ;; faccessat, ppoll), then -- on macOS -- the process calls in Darwin's
+                 ;; own numbers.  Last-defun-wins, so the order is load-bearing.  After
+                 ;; hosted-sync: they use %GC-SAFE-SYSCALL6 and its per-CPU scratch.
+                 (mvm-text "net/hosted-process.lisp") (string #\Newline)
+                 (mvm-text "net/hosted-process-a64.lisp") (string #\Newline)
+                 (if cl-user::*layout-darwin* (mvm-text "net/hosted-process-darwin.lisp") "")
+                 (string #\Newline)))
    (*cli-hosted-actor-runtime-p*
       (concatenate 'string (string #\Newline)
                    (mvm-text "net/hosted-actors.lisp")

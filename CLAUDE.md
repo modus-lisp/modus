@@ -1439,8 +1439,13 @@ with the macOS CLI as `LISP`.  Details: docs/macos-hosting.md, "Running programs
   functions identical; the rest are TRANSLATE-MVM-INSN, the remap table's initialiser, two
   generated name-table fillers, and the two new emitters).  Their own syscalls are emitted
   as before: the remap and the Darwin call are hosted-only.
-- **pty support is Linux-only**; on macOS `:pty` signals an error.  Linux AArch64 is BUILT
-  but has not been run (no qemu-aarch64 user mode on the Mac it was written on).
+- **pty support is Linux-only**; on macOS `:pty` signals an error.
+- **Linux AArch64 RUNS, in Apple's `container` on the Mac** (a Debian arm64 VM, 2026-12-01):
+  the process checks pass (echo, exit codes, `:directory`, stderr, `2>&1`, 1 MB on both pipes,
+  launch / wait / terminate, chdir seen by the child, SIGPIPE, 100 spawns, 4 threads x 25),
+  and so does kiln's `bin/test` with `LISP` set to the Linux image.  Give the container
+  memory (`container run -m 8G ...`): at its 1 GB default, several modus processes at once
+  are killed (137).  pty is still unrun there.
 
 ## Tagged Value System
 

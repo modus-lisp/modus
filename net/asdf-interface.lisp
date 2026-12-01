@@ -1725,6 +1725,17 @@
                (asdf::%remove-name n asdf::*systems-loading*))))
        t))))
 
+
+;;; REQUIRE of a system, as SBCL's ASDF answers it (its MODULE-PROVIDE-ASDF on
+;;; SB-EXT:*MODULE-PROVIDER-FUNCTIONS*): a module name that names a findable system
+;;; loads that system.  So library code can say (require :cl-base64) rather than
+;;; (ql:quickload :cl-base64), which only works where Quicklisp is loaded and may fetch.
+(defun asdf::%module-provide-asdf (module)
+  (let ((n (string-downcase (string module))))
+    (when (asdf::find-system n nil)
+      (asdf::load-system n)
+      t)))
+(pushnew 'asdf::%module-provide-asdf *module-provider-functions*)
 (defun asdf::require-system (name &rest keys)
   "ASDF:REQUIRE-SYSTEM — LOAD-SYSTEM unless already loaded."
   (declare (ignore keys))

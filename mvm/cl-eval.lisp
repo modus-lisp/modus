@@ -5460,13 +5460,20 @@
     (unless (member name *modules* :test #'string=)
       (setq *modules* (cons name *modules*))))
   t)
+(defvar *module-provider-functions* nil
+  "SBCL's SB-EXT:*MODULE-PROVIDER-FUNCTIONS*: functions REQUIRE calls, in order, with a
+   module name it cannot otherwise load, until one returns true.  Modus's ASDF puts its
+   provider here (net/asdf-interface.lisp), so (require :cl-base64) loads that system, as
+   on SBCL.")
+
 (defun require (module-name &optional pathnames)
   "CLHS REQUIRE: unless MODULE-NAME is already in *MODULES*, load PATHNAMES
    (one designator or a list), in order.  With no pathnames, a module whose
    PACKAGE already exists in this image (ASDF, UIOP, SB-POSIX, ...) counts as
-   present -- those are built in -- and any other name signals an error.
-   This used to be a silent no-op, so (require \"M\" #p\"m.lsp\") loaded
-   nothing and the caller went on to call functions that did not exist."
+   present -- those are built in --, then each of *MODULE-PROVIDER-FUNCTIONS* is
+   asked (ASDF's loads a system of that name), and a name none of them takes
+   signals an error.  This used to be a silent no-op, so (require \"M\" #p\"m.lsp\")
+   loaded nothing and the caller went on to call functions that did not exist."
   (let ((name (string module-name)))
     (unless (member name *modules* :test #'string=)
       (cond
@@ -5474,6 +5481,8 @@
          (dolist (p (if (listp pathnames) pathnames (list pathnames)))
            (load p)))
         ((find-package name) nil)
+        ((some (lambda (f) (funcall f module-name)) *module-provider-functions*)
+         (provide name))
         (t (error "REQUIRE: don't know how to load module ~A" name))))
     nil))
 

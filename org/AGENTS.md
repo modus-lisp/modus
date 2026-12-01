@@ -215,3 +215,13 @@ so in the README.
 with `env: LISP: sbcl` and `timeout-minutes: 15` on the job. Its steps are `bin/test`,
 then `bin/NAME --help` for each command. A suite that needs more than a few minutes
 on a runner is too slow for the gate: split off the slow part and run it by hand.
+
+**GitHub runs Linux only** (`ubuntu-latest`; a Linux arm64 leg is fine).  macOS minutes cost
+ten times Linux's and Windows' twice, and the org's free minutes run out; a check that needs a
+Mac runs here instead -- kiln's fresh-Mac check is `kiln/bin/ci --full`.
+
+**The same files run on other Lisps.**  kiln's `bin/test` passes with `LISP` set to SBCL,
+Modus (the hosted macOS CLI), CCL and ABCL.  CCL and ABCL have no `--script`, so pointing
+`LISP` at them takes a small launcher that does what SBCL's `--script` does.  Code that
+needs SBCL's own packages (`sb-ext`, `sb-thread`, `sb-posix`) is not portable; reach for
+UIOP first, and for parallel work start processes rather than threads.

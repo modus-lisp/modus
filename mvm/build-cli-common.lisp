@@ -1730,8 +1730,8 @@
 ;;; EL0 cannot write TPIDR_EL1, so its per-CPU pointer lives in the per-thread
 ;;; window instead (translate-aarch64.lisp, THE PER-THREAD WINDOW, AARCH64;
 ;;; net/hosted-actors.lisp %ARCH-SET-PERCPU-BASE), and it gets the four core
-;;; files, plus its own socket readiness and process layers
-;;; (hosted-fd-ready-a64, hosted-process(-a64, -darwin)) in
+;;; files, plus its own socket readiness, process and SB-POSIX floors
+;;; (hosted-fd-ready-a64, hosted-process(-a64, -darwin), hosted-posix-a64) in
 ;;; place of hosted-sockets-post, which is the x86-64 server layer.  So that
 ;;; image keeps the single-buffer socket layer.  MODUS_NO_THREADS=1 gives the old "".
 ;;; THE ORDER IS LOAD-BEARING.  net/hosted-actors.lisp supplies the twelve
@@ -1784,7 +1784,9 @@
                  (mvm-text "net/hosted-process.lisp") (string #\Newline)
                  (mvm-text "net/hosted-process-a64.lisp") (string #\Newline)
                  (if cl-user::*layout-darwin* (mvm-text "net/hosted-process-darwin.lisp") "")
-                 (string #\Newline)))
+                 (string #\Newline)
+                 ;; The SB-POSIX / UIOP floor (%SBS-STAT-FIELD, %SBS-GETCWD ...).
+                 (mvm-text "net/hosted-posix-a64.lisp") (string #\Newline)))
    (*cli-hosted-actor-runtime-p*
       (concatenate 'string (string #\Newline)
                    (mvm-text "net/hosted-actors.lisp")

@@ -3438,11 +3438,47 @@
   ;; 3-arg (0x0502) and 6-arg (0x050B) syscall traps.  A MISSING ENTRY IS A
   ;; WRONG SYSCALL (see the comment at the 0x0502 arm).
   ;;
-  ;; THE CHAIN IS SEQUENTIAL CMP/CSEL, so an entry whose FROM equals an
-  ;; earlier entry's TO re-maps that result: x64 202 (futex) must come BEFORE
-  ;; (43 . 202), or every accept becomes a futex.  Keep new entries first
-  ;; and check both columns.
-  '(;; A worker's stack guard and alternate signal stack (net/hosted-sync,
+  ;; EVERY ENTRY COMPARES THE ORIGINAL NUMBER (A64-EMIT-SYSCALL-REMAP keeps it
+  ;; in x17), so entries do not chain and their order does not matter.  It
+  ;; used to be a sequential CMP/CSEL on the running x8, where an entry whose
+  ;; FROM equalled an earlier entry's TO re-mapped that result (x64 202 futex
+  ;; had to come before (43 . 202)); the process calls below could not all be
+  ;; ordered that way -- chdir 80 is fstat's TO and its own TO 49 is bind's
+  ;; FROM.  FROMs must still be distinct: two entries for one FROM would
+  ;; silently mean the later.
+  ;;
+  ;; A call whose AArch64 form takes different arguments is issued in its
+  ;; x86-64 *AT form, which has the AArch64 shape: access is faccessat (269),
+  ;; open is openat (257), stat is newfstatat (262), poll is ppoll (271) --
+  ;; x86-64 has all of them, so the same source is right on both.
+  '(;; Processes (net/hosted-process.lisp, net/hosted-process-a64.lisp) and the
+    ;; SB-POSIX floor (net/hosted-posix-a64.lisp).  clone's argument order
+    ;; differs (AArch64: flags, stack, ptid, tls, ctid), but the process layer
+    ;; passes flags and five zeros, which mean the same on both.
+    (56 . 220)   ; clone
+    (59 . 221)   ; execve
+    (61 . 260)   ; wait4
+    (293 . 59)   ; pipe2
+    (33 . 24)    ; dup2 -> dup3: the caller passes flags 0, and never old = new
+                 ; (dup3 refuses it; %PROC-DUP-TO clears FD_CLOEXEC instead)
+    (80 . 49)    ; chdir
+    (62 . 129)   ; kill
+    (13 . 134)   ; rt_sigaction
+    (14 . 135)   ; rt_sigprocmask
+    (112 . 157)  ; setsid
+    (231 . 94)   ; exit_group
+    (257 . 56)   ; openat
+    (262 . 79)   ; newfstatat
+    (263 . 35)   ; unlinkat
+    (266 . 36)   ; symlinkat
+    (267 . 78)   ; readlinkat
+    (268 . 53)   ; fchmodat
+    (269 . 48)   ; faccessat
+    (271 . 73)   ; ppoll
+    (79 . 17)    ; getcwd
+    (104 . 176)  ; getgid
+    (74 . 82)    ; fsync (net/hosted-storage's %SYS-FSYNC was signalfd4 here)
+    ;; A worker's stack guard and alternate signal stack (net/hosted-sync,
     ;; %THR-SLOT-STACK / %THR-SIGALTSTACK).
     (10 . 226)   ; mprotect
     (131 . 132)  ; sigaltstack
@@ -3491,6 +3527,22 @@
                                   (228 . 113)
      (16 . 29)    ; ioctl
      (298 . 241))) ; perf_event_open
+
+(defun a64-emit-syscall-remap (buf)
+  "x8 = the AArch64 number for the x86-64 syscall number in x8, through
+   *AARCH64-LINUX-SYSCALL-REMAP*; a number with no entry passes unchanged.
+   One MOV, then CMP / MOVZ / CSEL per entry, every CMP against the ORIGINAL
+   number in x17, so no entry can re-map another's result.  x11 and x17 are
+   clobbered."
+  (a64-mov-reg buf +a64-x17+ +a64-x8+)
+  (dolist (pair *aarch64-linux-syscall-remap*)
+    (let ((from (car pair)) (to (cdr pair)))
+      (a64-cmp-imm buf +a64-x17+ from)
+      (a64-movz buf +a64-x11+ (logand to #xFFFF) 0)
+      (when (> to #xFFFF) (a64-movk buf +a64-x11+ (logand (ash to -16) #xFFFF) 1))
+      ;; CSEL x8, x11, x8, EQ
+      (a64-emit buf (logior #x9A800000 (ash +a64-x8+ 16) (ash +cc-eq+ 12)
+                            (ash +a64-x11+ 5) +a64-x8+)))))
 
 (defun translate-mvm-insn (insn buf mvm-to-native-label)
   "Translate a single decoded MVM instruction, emitting AArch64
@@ -3827,21 +3879,7 @@
                   ;; reached the server fine.  When adding a syscall to the
                   ;; hosted layer, ADD IT HERE TOO or it silently calls
                   ;; something else.
-                  (dolist (pair *aarch64-linux-syscall-remap*)
-                    ;; CMP x8, #x64-num; CSEL x8, #aarch64-num, x8, EQ
-                    (let ((from (car pair))
-                          (to   (cdr pair)))
-                      (a64-cmp-imm buf +a64-x8+ from)
-                      ;; Load target syscall # into x11.
-                      (a64-movz buf +a64-x11+ (logand to #xFFFF) 0)
-                      (when (> to #xFFFF)
-                        (a64-movk buf +a64-x11+ (logand (ash to -16) #xFFFF) 1))
-                      ;; CSEL x8, x11, x8, EQ — if x8 was `from`, x8 = `to`.
-                      (a64-emit buf (logior #x9A800000
-                                            (ash +a64-x8+ 16)
-                                            (ash +cc-eq+ 12)
-                                            (ash +a64-x11+ 5)
-                                            +a64-x8+)))))
+                  (a64-emit-syscall-remap buf))
                 (a64-svc buf 0)                       ; SVC #0
                 (a64-lsl-imm buf +a64-x0+ +a64-x0+ 1)) ; tag result
                ((and *aarch64-linux-mode* (= code #x050B))
@@ -3857,12 +3895,7 @@
                 (a64-asr-imm buf +a64-x14+ +a64-x20+ 1)   ; a5
                 (a64-asr-imm buf +a64-x15+ +a64-x21+ 1)   ; a6
                 (a64-asr-imm buf +a64-x8+  +a64-x0+  1)   ; syscall# untag
-                (dolist (pair *aarch64-linux-syscall-remap*)          ; x11 is the remap temp
-                  (let ((from (car pair)) (to (cdr pair)))
-                    (a64-cmp-imm buf +a64-x8+ from)
-                    (a64-movz buf +a64-x11+ (logand to #xFFFF) 0)
-                    (when (> to #xFFFF) (a64-movk buf +a64-x11+ (logand (ash to -16) #xFFFF) 1))
-                    (a64-emit buf (logior #x9A800000 (ash +a64-x8+ 16) (ash +cc-eq+ 12) (ash +a64-x11+ 5) +a64-x8+))))
+                (a64-emit-syscall-remap buf)             ; x11, x17 are the remap temps
                 (a64-mov-reg buf +a64-x0+ +a64-x9+)
                 (a64-mov-reg buf +a64-x1+ +a64-x10+)
                 (a64-mov-reg buf +a64-x2+ +a64-x12+)

@@ -1408,6 +1408,40 @@ to bring them back.
   mirrors to the console.  Prefer it to serial prints in anything that runs off
   the main thread.
 
+## Running programs on hosted AArch64: Linux and the macOS CLI (2026-12-01)
+
+`UIOP:RUN-PROGRAM` / `LAUNCH-PROGRAM` / `WAIT-PROCESS` and `SB-EXT:RUN-PROGRAM` were
+x86-64-only (`net/hosted-process.lisp`).  The hosted AArch64 CLI bakes that file too now,
+plus `net/hosted-process-a64.lisp` (the calls whose AArch64 form has another shape),
+`net/hosted-process-darwin.lisp` (macOS: Darwin's own process calls) and
+`net/hosted-posix-a64.lisp` (the `%SBS-*` SB-POSIX / UIOP floor).  kiln's `bin/test` passes
+with the macOS CLI as `LISP`.  Details: docs/macos-hosting.md, "Running programs".
+
+- **The AArch64 syscall remap no longer chains.**  Every entry of
+  `*AARCH64-LINUX-SYSCALL-REMAP*` compares the ORIGINAL number (kept in x17), so the order
+  of entries does not matter; it used to be a sequential CMP/CSEL where an entry whose FROM
+  was an earlier entry's TO re-mapped it, and the process calls could not all be ordered.
+  A call whose AArch64 form takes other arguments is written in its x86-64 `*AT` form
+  (openat 257, faccessat 269, newfstatat 262, unlinkat 263, ppoll 271), which has the
+  AArch64 shape.  NEVER pass an AArch64 number to SYSCALL3/6: if it equals an x86-64 number
+  in the table it is remapped -- `%SYS-RMDIR` passed AArch64's unlinkat 35, x86-64's
+  nanosleep, and rmdir slept on every AArch64 image (fixed: 263).
+- **A native Darwin call is SYSCALL6 with `#x2000000 + N`** (Darwin images only; the trap
+  makes it `SVC #0x80` and returns -errno).  Its fork never returns in the child: the child
+  runs a syscall program from registers (a worker's stack is MAP_SHARED, and Darwin has no
+  usable vfork).  The image `minherit`s its own code before forking, because the host maps
+  it VM_INHERIT_NONE.
+- **x86-64 is unchanged**: `scripts/fndiff.py` 8610 / 8611 functions identical, the one
+  difference being `%IMAGE-BUILD-CONFIGURATION` (the recorded output paths of the two builds).
+  hosted-process.lisp gained only a `(declaim (overridable ...))`, which emits nothing.
+- **Bare-metal AArch64 images change only in the translator they bake for their JIT**
+  (rpi-cl-repl: with B/BL/ADR/ADRP/MOVZ/MOVK/LDR-literal immediates masked, 7664 of 7668
+  functions identical; the rest are TRANSLATE-MVM-INSN, the remap table's initialiser, two
+  generated name-table fillers, and the two new emitters).  Their own syscalls are emitted
+  as before: the remap and the Darwin call are hosted-only.
+- **pty support is Linux-only**; on macOS `:pty` signals an error.  Linux AArch64 is BUILT
+  but has not been run (no qemu-aarch64 user mode on the Mac it was written on).
+
 ## Tagged Value System
 
 All values are tagged 64-bit words with fixnum-shift=1:

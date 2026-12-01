@@ -738,7 +738,7 @@ macOS passes a far larger environment), with identical pass counts;
   Linux twin printed `PORT -1`); fixed in its own commit, and the same test
   now passes on Linux too.
 
-**Not yet:** fork/wait.  Native threads: see below.
+Running programs (fork/exec/wait): see *Running programs* below.  Native threads: see below.
 
 ## The JIT on macOS (M3)
 
@@ -1119,6 +1119,47 @@ and cons-kind bitmap bits from the previous thread set, in both semispaces.
 The region's bits are now cleared before it is re-initialised
 (`test/hosted-slot-reuse.lisp`).  `%ESCAPE-DESCRIBE` also names a
 `TYPE-ERROR`'s datum and expected type now.
+
+## Running programs (2026-12-01)
+
+`UIOP:RUN-PROGRAM`, `LAUNCH-PROGRAM`, `WAIT-PROCESS`, `PROCESS-ALIVE-P`,
+`TERMINATE-PROCESS` and `SB-EXT:RUN-PROGRAM` (without `:pty`) work on the macOS CLI, and
+on hosted AArch64 Linux, with the x86-64 CLI's `net/asdf-interface.lisp` unchanged on top.
+So do the SB-POSIX / UIOP floor calls (`UIOP:GETCWD`, `UIOP:CHDIR`, `SB-POSIX:STAT`,
+`CHMOD`, `GETUID` ...): `(require :asdf)` no longer warns about `%SBS-*` and `%PROC-*`.
+kiln's own `bin/test` passes with this CLI as its Lisp.  The host (modus-shim.c) is not
+involved: process creation is in the image.
+
+- **A native Darwin system call.**  SYSCALL6 with number `#x2000000 + N` (bit 25, xnu's own
+  x86-64 "UNIX class" encoding) is Darwin's call N: translate-aarch64's trap 0x050B emits
+  `x16 = N; SVC #0x80` and negates the positive errno a set carry flag reports
+  (`A64-EMIT-DARWIN-NATIVE-SYSCALL`).  Only a Darwin image emits it, so no compiler
+  intrinsic was added and the x86-64 and bare-metal compilers are untouched.  pipe (42)
+  answers two fds in x0/x1, returned packed `x0 | x1 << 32`.
+- **fork never returns to Lisp in the child.**  Linux's child (CLONE_VFORK) runs a few
+  syscalls on the parent's stack while the parent sleeps.  Darwin has no such fork: `vfork`
+  from a raw SVC is SIGSYS (measured), and `fork` leaves the parent running, and a worker
+  thread's stack is a MAP_SHARED mapping the child would share.  So fork's first argument is
+  a SYSCALL PROGRAM -- 64-byte records of (number, x0..x5, flags) -- that the trap's child
+  arm runs from registers: dup2 the fds, chdir, SIGPIPE to SIG_DFL, empty mask, execve; it
+  exits 127 when a fatal record fails or the program ends.  The parent writes it before the
+  fork (`net/hosted-process-darwin.lisp`).  4 threads x 25 concurrent spawns: all right.
+- **The child needs the image's code**, and the host maps it `VM_INHERIT_NONE`
+  (`mach_vm_remap`), so every child died with SIGILL the moment fork returned.  The image
+  marks its code range `VM_INHERIT_COPY` with `minherit(2)` before each fork; over a range
+  with holes minherit succeeds, so the range is 512 MB from the code base.
+- **Darwin's numbers and structs**, checked against the SDK headers: fork 2, wait4 7, kill 37,
+  pipe 42, sigaction 46 (`struct __sigaction`, all zero = SIG_DFL), sigprocmask 48
+  (SIG_SETMASK 3, a 32-bit mask), execve 59, chdir 12, dup2 90, fcntl 92, poll 230, open 5
+  (O_CREAT #x200, O_TRUNC #x400, O_APPEND 8, O_CLOEXEC #x1000000), minherit 250.  Everything
+  else (getcwd, faccessat, newfstatat, unlinkat, readlinkat, kill for SB-POSIX) still goes
+  through the host's Linux translation; chmod, symlink, getuid, getgid and fsync, which the
+  host does not carry, are native.
+- **Measured:** 200 x `(uiop:run-program '("/usr/bin/true"))` 5.3 ms each (SBCL on the same
+  Mac: 33.7 ms).  `host/macos/mac-test.sh` still passes.
+- **Not done:** pseudo-terminals (`:pty`, `%PROC-OPENPT`) signal an error on macOS; the
+  pipe's FD_CLOEXEC is set just after pipe(2) (Darwin has no pipe2), so a fork on another
+  thread in between can leak those two fds into that child.
 
 ## Open questions
 

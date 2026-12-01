@@ -836,8 +836,10 @@
 (defun %sys-rmdir (path-str)
   ;; unlinkat(AT_FDCWD, PATH, AT_REMOVEDIR) through the generic syscall: the
   ;; dedicated unlinkat trap (#x0507) passes flags 0, which removes files only.
+  ;; In x86-64's number, 263, like every generic call: AArch64's own 35 is
+  ;; x86-64's nanosleep, which the trap remapped -- rmdir slept instead.
   (%string-to-cstr path-str *cstr-scratch*)
-  (syscall6 35 -100 *cstr-scratch* #x200 0 0 0))
+  (syscall6 263 -100 *cstr-scratch* #x200 0 0 0))
 (defun %sys-mkdir (path-str mode)
   (if (%cab-on)
       (progn (%cab :mkdir path-str) 0)

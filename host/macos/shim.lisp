@@ -156,6 +156,7 @@
 (defstring s-record-block "modus_record_block")
 (defstring s-record-method "modus_record_method")
 (defstring s-constant-block "modus_constant_block")
+(defstring s-answer-method "modus_answer_method")
 (defstring s-indexed-ivars "object_getIndexedIvars")
 (defdata objc-fns 48)                       ; libobjc's, looked up at the first method recorded (see OBJC-FN)
 (defstring s-get-instance-method "class_getInstanceMethod")
@@ -849,6 +850,34 @@
                               (ld64 masks 8) (ld64 masks 16)))))))
   0)
 
+;;; MODUS_ANSWER_METHOD (modus-shim.c's): answers from the table after the object's ring -- +0 the count, then 32
+;;; bytes each: selector, kind, value, extra.  Kind 0: VALUE; kind 1: VALUE's word at x_k (EXTRA (k << 32) | length),
+;;; 0 past the end.  Not in the table: 0.
+(defun answer-from (table cmd args)
+  (let ((n (ld64 table)) (i 0) (r 0) (found 0))
+    (while (and (= found 0) (< i n))
+      (let ((e (+ table 8 (* 32 i))))
+        (when (= (ld64 e) cmd)
+          (setq found 1)
+          (if (= (ld64 e 8) 0)
+              (setq r (ld64 e 16))
+              (let ((k (shr (ld64 e 24) 32)) (len (logand (ld64 e 24) #xFFFFFFFF)))
+                (when (u< k 8)
+                  (let ((x (ld64 (+ args (* 8 k)))))                 ; offsets are constants: the address added
+                    (when (u< x len) (setq r (ld64 (+ (ld64 e 16) (* 8 x)))))))))))
+      (setq i (+ i 1)))
+    r))
+
+(defun answer-method (a0 a1 a2 a3 a4 a5 a6 a7)
+  (let ((r 0))
+    (when a0
+      (let ((ivars (objc-fn 0 (addr s-indexed-ivars))))
+        (when ivars
+          (let ((ring (callptr ivars a0)))
+            (with-args args
+              (setq r (answer-from (+ ring 48 (* 64 (ld64 ring 24))) a1 args)))))))
+    r))
+
 ;;; ---------------------------------------------------------------- dispatch ----
 
 (defun modus-syscall (a0 a1 a2 a3 a4 a5 nr frame)
@@ -892,6 +921,7 @@
                        ((= (ccall c-strcmp a0 (addr s-record-block)) 0) (addr record-block))
                        ((= (ccall c-strcmp a0 (addr s-record-method)) 0) (addr record-method))
                        ((= (ccall c-strcmp a0 (addr s-constant-block)) 0) (addr constant-block))
+                       ((= (ccall c-strcmp a0 (addr s-answer-method)) 0) (addr answer-method))
                        (t (ccall c-dlsym -2 a0))))             ; RTLD_DEFAULT
     ((= nr 25)                                                 ; fcntl: O_NONBLOCK 2048 <-> 4
      (let ((cmd (sext32 a1)))

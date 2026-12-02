@@ -1083,12 +1083,34 @@ uint64_t modus_record_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     return 0;
 }
 
+// MODUS_ANSWER_METHOD: an IMP that ANSWERS -- for a data source UIKit asks as it draws (a picker's rows, a row's
+// title), when the image is not there to be asked: the answers are put in ahead, in a table after the object's ring
+// (see MODUS_RECORD_METHOD): +0 the entries' count, then 32 bytes each -- selector, kind, value, extra.  Kind 0: VALUE.
+// Kind 1: VALUE an array of words, EXTRA (k << 32) | length -- the word at x_k, or 0 past the end.  A selector not in
+// the table answers 0.
+uint64_t modus_answer_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                             uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uint64_t args[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
+    if (!a0) return 0;
+    uint64_t *ring = (uint64_t *)object_getIndexedIvars((id)(uintptr_t)a0);
+    uint64_t *table = (uint64_t *)((char *)ring + 48 + 64 * ring[3]);
+    for (uint64_t i = 0; i < table[0]; i++) {
+        uint64_t *e = table + 1 + 4 * i;
+        if (e[0] != a1) continue;
+        if (e[1] == 0) return e[2];
+        uint64_t k = e[3] >> 32, n = e[3] & 0xFFFFFFFFull, x = k < 8 ? args[k] : n;
+        return x < n ? ((uint64_t *)(uintptr_t)e[2])[x] : 0;
+    }
+    return 0;
+}
+
 static lw c_symbol(const char *name) {
     if (!strcmp(name, "modus_record_callback")) return (lw)(uintptr_t)modus_record_callback;
     if (!strcmp(name, "modus_c_call")) return (lw)(uintptr_t)modus_c_call;
     if (!strcmp(name, "modus_record_block")) return (lw)(uintptr_t)modus_record_block;
     if (!strcmp(name, "modus_record_method")) return (lw)(uintptr_t)modus_record_method;
     if (!strcmp(name, "modus_constant_block")) return (lw)(uintptr_t)modus_constant_block;
+    if (!strcmp(name, "modus_answer_method")) return (lw)(uintptr_t)modus_answer_method;
     return (lw)(uintptr_t)dlsym(RTLD_DEFAULT, name);
 }
 

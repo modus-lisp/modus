@@ -98,6 +98,8 @@
 (defimport c-readdir "_readdir")
 (defimport c-closedir "_closedir" :i32)
 (defimport c-strlen "_strlen")
+(defimport c-strcmp "_strcmp" :i32)
+(defimport c-dlsym "_dlsym")
 (defimport c-memcpy "_memcpy")
 (defimport c-memset "_memset")
 (defimport c-malloc "_malloc")
@@ -146,6 +148,7 @@
 ;;; TSTATE-KEY:  +0 is_clone  +8 CHILD_CLEARTID word  +16 last JIT-flip pc  +24 flips there
 
 (defstring s-prefix "modus-shim: ")
+(defstring s-record-callback "modus_record_callback")
 (defstring s-nl "
 ")
 (defstring s-not-elf "not an aarch64 ELF image in __TEXT,__modus")
@@ -671,6 +674,49 @@
         (setq fp next)))
     n))
 
+;;; C FROM LISP (docs/macos-hosting.md, "C from Lisp"; modus-shim.c's c_call, case for case).
+;;; 1041 C-CALL: the record at x0 -- +0 the function, +8..+64 x0..x7, +72..+128 d0..d7, +136..+192
+;;; eight stack words, +200 flags (modus-shim.c's: which prototype) -- is called, and x0 is left at
+;;; +208 and d0 at +216.  The record's address is kept in the frame across the call; the code uses
+;;; x9, x10 and x16, as the compiled code does, and never x18 or x19-x28.
+(defasm c-call-record
+  (:stp x29 x30 sp -32 :pre)
+  (:mov x29 sp)
+  (:str x0 sp 16)
+  (:mov x16 x0)
+  (:sub sp sp 64)                                       ; the eight stack words
+  (:ldp x9 x10 x16 136) (:stp x9 x10 sp 0)
+  (:ldp x9 x10 x16 152) (:stp x9 x10 sp 16)
+  (:ldp x9 x10 x16 168) (:stp x9 x10 sp 32)
+  (:ldp x9 x10 x16 184) (:stp x9 x10 sp 48)
+  (:ldpd d0 d1 x16 72) (:ldpd d2 d3 x16 88) (:ldpd d4 d5 x16 104) (:ldpd d6 d7 x16 120)
+  (:ldp x0 x1 x16 8) (:ldp x2 x3 x16 24) (:ldp x4 x5 x16 40) (:ldp x6 x7 x16 56)
+  (:ldr x16 x16 0)
+  (:blr x16)
+  (:add sp sp 64)
+  (:ldr x16 sp 16)
+  (:str x0 x16 208)
+  (:strd d0 x16 216)
+  (:movz x0 0)
+  (:ldp x29 x30 sp 32 :post)
+  (:ret))
+
+;;; MODUS_RECORD_CALLBACK, for a C API whose callback takes its context first: the context is a
+;;; ring -- +0 a function to retain one argument with (or 0), +8 which argument, +16 calls so
+;;; far, +24 entries it holds, +32 the entries, each call's x0..x7.
+(defun record-callback (a0 a1 a2 a3 a4 a5 a6 a7)
+  (when a0
+    (let ((n (ld64 a0 16)))
+      (when (u< n (ld64 a0 24))
+        (let ((e (+ a0 (+ 32 (* 64 n)))))
+          (st64 e a0 0) (st64 e a1 8) (st64 e a2 16) (st64 e a3 24)
+          (st64 e a4 32) (st64 e a5 40) (st64 e a6 48) (st64 e a7 56)
+          (let ((fn (ld64 a0 0)) (which (ld64 a0 8)))
+            (when (and fn (u< which 8))
+              (let ((v (ld64 (+ e (* 8 which)))))
+                (when v (callptr fn v)))))))
+      (st64 a0 (+ n 1) 16))))
+
 ;;; ---------------------------------------------------------------- dispatch ----
 
 (defun modus-syscall (a0 a1 a2 a3 a4 a5 nr frame)
@@ -708,6 +754,10 @@
     ((= nr 1000) (set-delta a0) 0)                             ; set the thread delta
     ((= nr 1020) (ret-c (ccall c-mlock a0 a1)))                ; natrium's secret arena
     ((= nr 1081) (modus-backtrace (ld64 frame 128) a0 a1))
+    ((= nr 1041) (callptr (addr c-call-record) a0))           ; C from Lisp (below)
+    ((= nr 1042) (if (= (ccall c-strcmp a0 (addr s-record-callback)) 0)
+                     (addr record-callback)
+                     (ccall c-dlsym -2 a0)))                   ; RTLD_DEFAULT
     ((= nr 25)                                                 ; fcntl: O_NONBLOCK 2048 <-> 4
      (let ((cmd (sext32 a1)))
        (cond ((= cmd 3)

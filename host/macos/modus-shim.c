@@ -25,6 +25,7 @@
 extern int64_t modus_audio_call(int64_t nr, int64_t a0, int64_t a1);
 #include <fcntl.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <libgen.h>
@@ -903,6 +904,73 @@ static lw modus_backtrace(uint64_t fp, uint64_t *out, lw cap) {
     return n;
 }
 
+// C FROM LISP (docs/macos-hosting.md, "C from Lisp"): the image calls any C function -- a framework's, libSystem's
+// -- by its address, which it looks up by name.  No glue per API: what to call and with what is the image's
+// business, written in Lisp.
+//
+//   1041 C-CALL rec     REC is a record of raw 64-bit words in the image's memory:
+//                         +0 the function's address    +8..+64 x0..x7    +72..+128 d0..d7 (a double's bits)
+//                         +136..+192 eight stack words +200 flags: bit 0, the result is a double
+//                         +208 x0 on return             +216 d0 on return (a double's bits)
+//                       The call is made on the calling thread, with whatever it passes.  Arguments in registers
+//                       may be any integer, pointer or floating-point kinds, mixed (each takes the next x or d);
+//                       stack arguments must be 8-byte ones.  A struct up to 16 bytes is passed in registers as
+//                       its words; a larger one by its address, as AAPCS64 does.  Returns 0.
+//   1042 C-SYMBOL name  the address of the C symbol NAME (a NUL-terminated string): a function, or a variable
+//                       (a framework's constant -- read the word there for a CFStringRef key).  0 if there is no
+//                       such symbol.  The shim's own MODUS_RECORD_CALLBACK is found here too.
+//
+// MODUS_RECORD_CALLBACK is a callback for any C API whose callback takes its context pointer first (VideoToolbox's
+// decoder output, a run loop's observers, ...).  Pass it as the function and a RECORD RING as the context:
+//   +0 a function to retain one argument with (CFRetain), or 0   +8 which argument (0..7)
+//   +16 how many calls have been recorded                          +24 how many entries the ring holds
+//   +32 the entries: each call's x0..x7, 64 bytes
+// A call past the ring's end is counted and not kept.  It runs on whatever thread the API calls it on, and touches
+// only the ring; the image reads the ring after the API call that calls it (a decoder told to decode synchronously
+// calls it before DecodeFrame returns).
+typedef uint64_t (*c_call_x)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                             double, double, double, double, double, double, double, double,
+                             uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+typedef double (*c_call_d)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           double, double, double, double, double, double, double, double,
+                           uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+
+static lw c_call(uint64_t *r) {
+    double d[8];
+    memcpy(d, r + 9, sizeof d);
+    if (!r[0]) return -22;
+    if (r[25] & 1) {
+        double v = ((c_call_d)(uintptr_t)r[0])(r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+                                               d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
+                                               r[17], r[18], r[19], r[20], r[21], r[22], r[23], r[24]);
+        memcpy(r + 27, &v, 8);
+    } else {
+        r[26] = ((c_call_x)(uintptr_t)r[0])(r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+                                            d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
+                                            r[17], r[18], r[19], r[20], r[21], r[22], r[23], r[24]);
+    }
+    return 0;
+}
+
+void modus_record_callback(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                           uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uint64_t *ring = (uint64_t *)(uintptr_t)a0;
+    uint64_t args[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
+    if (!ring) return;
+    uint64_t n = ring[2];
+    if (n < ring[3]) {
+        memcpy(ring + 4 + 8 * n, args, sizeof args);
+        if (ring[0] && ring[1] < 8 && args[ring[1]])
+            ((void *(*)(uint64_t))(uintptr_t)ring[0])(args[ring[1]]);
+    }
+    ring[2] = n + 1;
+}
+
+static lw c_symbol(const char *name) {
+    if (!strcmp(name, "modus_record_callback")) return (lw)(uintptr_t)modus_record_callback;
+    return (lw)(uintptr_t)dlsym(RTLD_DEFAULT, name);
+}
+
 static lw modus_syscall_1(lw a0, lw a1, lw a2, lw a3, lw a4, lw a5, lw nr,
                           struct stub_frame *frame);
 static int strace_on = -1;
@@ -1071,6 +1139,8 @@ static lw modus_syscall_1(lw a0, lw a1, lw a2, lw a3, lw a4, lw a5, lw nr,
     case 1060:   // Lisp calls a Swift function by name (host/ios/modus-swift.m)
         return modus_swift_call(a0);
 #endif
+    case 1041: return c_call((uint64_t *)(uintptr_t)a0);                 // C from Lisp (above)
+    case 1042: return c_symbol((const char *)(uintptr_t)a0);
     case 1010: case 1011: case 1012: case 1013:               // the speaker (host/macos/modus-audio.c)
         return modus_audio_call(nr, a0, a1);
     default:

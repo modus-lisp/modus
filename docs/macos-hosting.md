@@ -1161,6 +1161,46 @@ involved: process creation is in the image.
   pipe's FD_CLOEXEC is set just after pipe(2) (Darwin has no pipe2), so a fork on another
   thread in between can leak those two fds into that child.
 
+## C from Lisp (2026-12-02)
+
+A Darwin image calls any C function -- a framework's, libSystem's -- by name, with no glue
+written per API: what to call, with what, and what to make of the answer is Lisp.  The host
+has two pseudo-calls, the same in modus-shim.c (the Mac app, the phone, the TV) and in
+shim.lisp (the CLI built without Apple's toolchain):
+
+- **1041 C-CALL rec.**  REC is a record of raw words: +0 the function's address, +8..+64
+  x0..x7, +72..+128 d0..d7, +136..+192 eight stack words, +200 flags (modus-shim.c's:
+  which prototype to call through), and on return x0 at +208 and d0 at +216.  The call is
+  made on the calling thread.  It reaches C through the syscall stub, which already saves
+  every register the image keeps live, so no call site in the image changed.  Not for
+  variadic functions: Apple passes their variable arguments on the stack.
+- **1042 C-SYMBOL name.**  dlsym(RTLD_DEFAULT, NAME), and the host's own
+  `modus_record_callback`: a C callback for any API whose callback takes its context first.
+  The context is a ring the callback copies each call's x0..x7 into, retaining one argument
+  if asked (a CVImageBuffer, say).  It touches only the ring, on whatever thread calls it.
+
+**No collection moves an argument mid-call.**  A thread inside a C call reaches no
+safepoint, so a stop-the-world collection waits for it; an octet vector's address taken after
+the call's record is made, with nothing allocating in between, holds until C returns.
+Nothing here enters the GC-safe region a blocking call does (`%gc-safe-enter`): a C call that
+blocks for long holds collections up.  Memory that C keeps past the call is C's (calloc).
+
+The Lisp side is vessel's `darwin-c.lisp` (`c-call`, `c-symbol`, `c-library`, `c-alloc`,
+`c-copy-out` ...).  Addresses are kept per process: a saved world started elsewhere (the
+phone's world is built on the Mac) finds dlsym moved and looks everything up again.
+
+**First use: VideoToolbox.**  vessel's `native-video.lisp` gives cassette the platform's H.264
+and HEVC decoder through C-CALL alone: CoreMedia format descriptions and sample buffers, a
+synchronous decompression session whose output callback is `modus_record_callback`, and the
+planes copied out with memcpy.  The session hands pictures out in DECODING order -- with
+temporal processing asked for, synchronous or not, and with every sample's timing given
+(measured, macOS 26) -- so display order is kept in Lisp, by reel's own reorder depth.
+Measured against ffmpeg on this Mac: H.264 Baseline, Main and High and 8-bit HEVC with
+B-frames are bit-identical, picture for picture, and so is every picture after a seek;
+10-bit HEVC (Main 10) comes out within 1 (the two 10-to-8-bit conversions round
+differently).  1080p: HEVC about 1000 pictures a second, H.264 High about 740, where reel
+decodes that H.264 at 11.
+
 ## Open questions
 
 - Does the image ever write into its own loaded code bytes?  (Decides how

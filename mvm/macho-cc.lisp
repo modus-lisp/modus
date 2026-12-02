@@ -56,10 +56,10 @@
 ;;; ---------------------------------------------------------------- the encoder ----
 
 (defun reg (r)
-  "A register designator: 0..30, :sp / :xzr (31), or a symbol X0..X30 / W0..W30."
+  "A register designator: 0..30, :sp / :xzr (31), or a symbol X0..X30 / W0..W30 (Q0..Q31 / D0..D31 SIMD)."
   (cond ((integerp r) r)
         ((member r '(:sp :xzr :wzr sp xzr wzr)) 31)
-        ((and (symbolp r) (member (char (symbol-name r) 0) '(#\X #\W #\Q))
+        ((and (symbolp r) (member (char (symbol-name r) 0) '(#\X #\W #\Q #\D))
               (every #'digit-char-p (subseq (symbol-name r) 1)))
          (parse-integer (symbol-name r) :start 1))
         (t (error "macho-cc: not a register: ~S" r))))
@@ -119,11 +119,11 @@
   (u32 (logior #x9A9F07E0 (ash (logxor (cond-code c) 1) 12) (reg rd))))
 
 ;;; loads and stores, unsigned scaled offset (size 0..3 = 1/2/4/8 bytes)
-(defun enc-ldst-uimm (load size rt rn off &key signed32)
+(defun enc-ldst-uimm (load size rt rn off &key signed32 simd)
   (let ((scale (ash 1 size)))
     (unless (and (zerop (mod off scale)) (<= 0 (floor off scale) 4095))
       (error "macho-cc: offset ~D not encodable for size ~D" off scale))
-    (u32 (logior (ash size 30) #x39000000
+    (u32 (logior (ash size 30) #x39000000 (if simd #x04000000 0)
                  (ash (cond (signed32 2) (load 1) (t 0)) 22)
                  (ash (floor off scale) 10) (ash (reg rn) 5) (reg rt)))))
 (defun enc-ldst-simm9 (load size rt rn off)
@@ -135,10 +135,10 @@
   (u32 (logior #xF8000000 (ash (if load 1 0) 22) (ash (sbits off 9) 12)
                (if pre #xC00 #x400) (ash (reg rn) 5) (reg rt))))
 (defun enc-ldstp (load kind rt1 rt2 rn off mode)
-  "LDP/STP. KIND :x (64-bit) or :q (128-bit SIMD).  MODE :offset :pre :post."
-  (let* ((scale (if (eq kind :x) 8 16))
-         (opc (if (eq kind :x) #b10 #b10))
-         (v (if (eq kind :q) 1 0))
+  "LDP/STP. KIND :x (64-bit), :d (64-bit SIMD) or :q (128-bit SIMD).  MODE :offset :pre :post."
+  (let* ((scale (if (eq kind :q) 16 8))
+         (opc (if (eq kind :d) #b01 #b10))
+         (v (if (eq kind :x) 0 1))
          (base (ecase mode (:offset #b010) (:pre #b011) (:post #b001))))
     (unless (zerop (mod off scale)) (error "macho-cc: pair offset ~D unaligned" off))
     (when (eq kind :q) (setq opc #b10))
@@ -542,6 +542,8 @@
       (:ldp (emit (enc-ldstp t :x (first a) (second a) (third a) (fourth a) (or (fifth a) :offset))))
       (:stpq (emit (enc-ldstp nil :q (first a) (second a) (third a) (fourth a) :offset)))
       (:ldpq (emit (enc-ldstp t :q (first a) (second a) (third a) (fourth a) :offset)))
+      (:ldpd (emit (enc-ldstp t :d (first a) (second a) (third a) (fourth a) :offset)))
+      (:strd (emit (enc-ldst-uimm nil 3 (first a) (second a) (third a) :simd t)))
       (:ldr (emit (enc-ldst-uimm t 3 (first a) (second a) (third a))))
       (:str (emit (enc-ldst-uimm nil 3 (first a) (second a) (third a))))
       (:ldr32 (emit (enc-ldst-uimm t 2 (first a) (second a) (third a))))

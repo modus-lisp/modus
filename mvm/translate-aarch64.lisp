@@ -6758,6 +6758,20 @@
           ;; caller-saved): a single's 32 bits in SLOT, a double's high and low
           ;; halves in SLOT and SLOT+1, each shifted left one -- a fixnum, so the
           ;; frame stays a set of tagged words the collector may scan.
+          ((and (= op +op-fp-spill+) (= (vr 2) 2))
+           ;; kind 2, a four-lane vector: each 32-bit lane, shifted left one, in SLOT+i
+           (let ((fs (fpp (vr 0))) (slot (vr 1)))
+             (dotimes (i 4)
+               (a64-emit buf (logior #x0E003C00 (ash (+ (* i 8) 4) 16) (ash fs 5) +a64-x9+))  ; umov w9, Vs.s[i]
+               (a64-lsl-imm buf +a64-x9+ +a64-x9+ 1)
+               (a64-fp-store buf +a64-x9+ (a64-frame-slot-offset (+ slot i)))
+               (a64-slot-cache-drop (+ slot i) nil))))
+          ((and (= op +op-fp-reload+) (= (vr 2) 2))
+           (let ((fd (fpp (vr 0))) (slot (vr 1)))
+             (dotimes (i 4)
+               (a64-fp-load buf +a64-x9+ (a64-frame-slot-offset (+ slot i)))
+               (a64-lsr-imm buf +a64-x9+ +a64-x9+ 1)
+               (a64-emit buf (logior #x4E001C00 (ash (+ (* i 8) 4) 16) (ash +a64-x9+ 5) fd)))))  ; ins Vd.s[i], w9
           ((= op +op-fp-spill+)
            (let ((fs (fpp (vr 0))) (slot (vr 1)) (kind (vr 2)))
              (if (= kind 0)

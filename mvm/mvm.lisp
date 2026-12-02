@@ -883,7 +883,7 @@
 (defopcode :fp-cmp    #xF7 (:reg :reg :reg :imm8)  "single compare -> fixnum 1/0 (lt, le; NaN unordered)")
 (defopcode :fp-toi    #xF8 (:reg :reg :imm8)       "FP -> tagged fixnum: round-even / truncate / floor / ceiling")
 (defopcode :fpd-scale #xF9 (:reg :reg)             "Double times 2^k, k a fixnum in the normal exponent range")
-(defopcode :fp-spill  #xFC (:reg :imm8 :imm8)      "Frame slot(s) <- FP vreg bits, tagged halves: kind 0 single (one slot), 1 double (two)")
+(defopcode :fp-spill  #xFC (:reg :imm8 :imm8)      "Frame slot(s) <- FP vreg bits, tagged halves: kind 0 single (one slot), 1 double (two), 2 four-lane vector (four)")
 (defopcode :fp-reload #xFD (:reg :imm8 :imm8)      "FP vreg <- the bits FP-SPILL left in frame slot(s)")
 (defopcode :fpd-li    #xFA (:reg :imm32 :imm32)    "FP vreg <- double literal from its IEEE bits (hi, lo)")
 (defopcode :fp-li     #xFB (:reg :imm32 :imm32)    "FP vreg <- single literal, given as its (exact) double's bits")

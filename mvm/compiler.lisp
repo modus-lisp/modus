@@ -3378,11 +3378,13 @@
     (t (%irdf-shape op))))
 
 (defun %ira-fp-slots (insn)
-  "The frame slots an FP-SPILL / FP-RELOAD touches (a double takes its slot and the next)."
+  "The frame slots an FP-SPILL / FP-RELOAD touches (a double takes its slot and the next, a vector
+   four)."
   (and (member (car insn) '(:fp-spill :fp-reload))
-       (if (eql (fourth insn) 0)
-           (list (third insn))
-           (list (third insn) (1+ (third insn))))))
+       (case (fourth insn)
+         (0 (list (third insn)))
+         (2 (list (third insn) (+ (third insn) 1) (+ (third insn) 2) (+ (third insn) 3)))
+         (t (list (third insn) (1+ (third insn)))))))
 
 (defun %ira-masks (insn all-slots)
   "(values GEN KILL DEF) over bits 0..16 (V0..VR) and +IRA-SLOT-BIT+ + S (frame slot S); DEF is what INSN
@@ -4305,8 +4307,9 @@
    function: the stack depth control must be at when it arrives there.")
 
 (defvar *fp-spill-live* nil
-  "The FP-resident scalar locals live at this point of the compile, innermost
-   first: (FREG KIND SLOT), KIND 0 single, 1 double.  See FP LOCALS ACROSS CALLS.")
+  "The FP-resident locals live at this point of the compile, innermost first: (FREG KIND SLOT),
+   KIND 0 single, 1 double (SLOT and SLOT+1), 2 a four-lane vector (SLOT..SLOT+3).  See FP LOCALS
+   ACROSS CALLS.")
 
 (defun %fp-spill-capable-p ()
   "Scalar FP locals may live across calls (spilled around each one): a run-time
@@ -18001,7 +18004,10 @@
          ;; FP LOCALS ACROSS CALLS: a single spills to its own (unused) slot, a
          ;; double to two consecutive slots past the bindings
          (spill-p (and fp-kinds (%fp-spill-capable-p)))
-         (n-extra (if spill-p (* 2 (count :dscalar fp-kinds)) 0))
+         ;; spill slots beyond the bindings': a double's two halves, a vector's four lanes
+         (n-extra (if spill-p (+ (* 2 (count :dscalar fp-kinds))
+                                 (* 4 (+ (count :vector fp-kinds) (count :ivector fp-kinds))))
+                      0))
          (next-extra (+ (compile-env-stack-depth env) n-bindings))
          (*fp-spill-live* *fp-spill-live*))
     ;; Phase 1: Evaluate all values in original env, store to temp regs
@@ -18048,10 +18054,15 @@
                  (setq n-fp (+ n-fp 1))
                  ;; live from here: a later init's call spills it too
                  (when spill-p
-                   (if (eq (aref fp-kinds i) :dscalar)
-                       (progn (push (list f 1 next-extra) *fp-spill-live*)
-                              (setq next-extra (+ next-extra 2)))
-                       (push (list f 0 (+ (compile-env-stack-depth env) i)) *fp-spill-live*)))))
+                   (case (aref fp-kinds i)
+                     (:dscalar (push (list f 1 next-extra) *fp-spill-live*)
+                      (setq next-extra (+ next-extra 2)))
+                     ;; a VECTOR's four lanes, each in a slot of its own (FP-SPILL kind 2): as a
+                     ;; single (kind 0) only lane 0 came back, and mill's width-8 convolution was
+                     ;; wrong in three lanes of four
+                     ((:vector :ivector) (push (list f 2 next-extra) *fp-spill-live*)
+                      (setq next-extra (+ next-extra 4)))
+                     (t (push (list f 0 (+ (compile-env-stack-depth env) i)) *fp-spill-live*))))))
               ;; Register promotion into a DEDICATED local register (V9/V10):
               ;; the init lands in the register, which holds the variable
               ;; for the whole body and is returned to the free list below.
@@ -18168,7 +18179,10 @@
          (n-fp 0)
          ;; FP LOCALS ACROSS CALLS, as in compile-let
          (spill-p (and fp-kinds (%fp-spill-capable-p)))
-         (n-extra (if spill-p (* 2 (count :dscalar fp-kinds)) 0))
+         ;; spill slots beyond the bindings': a double's two halves, a vector's four lanes
+         (n-extra (if spill-p (+ (* 2 (count :dscalar fp-kinds))
+                                 (* 4 (+ (count :vector fp-kinds) (count :ivector fp-kinds))))
+                      0))
          (next-extra (+ (compile-env-stack-depth env) n-bindings))
          (*fp-spill-live* *fp-spill-live*)
          (new-env env)
@@ -18206,10 +18220,12 @@
                (%compile-init-into-fpreg val new-env f kind)
                (setq n-fp (+ n-fp 1))
                (when spill-p
-                 (if (eq kind :dscalar)
-                     (progn (push (list f 1 next-extra) *fp-spill-live*)
-                            (setq next-extra (+ next-extra 2)))
-                     (push (list f 0 slot) *fp-spill-live*)))
+                 (case kind
+                   (:dscalar (push (list f 1 next-extra) *fp-spill-live*)
+                    (setq next-extra (+ next-extra 2)))
+                   ((:vector :ivector) (push (list f 2 next-extra) *fp-spill-live*)   ; four lanes (LET's note)
+                    (setq next-extra (+ next-extra 4)))
+                   (t (push (list f 0 slot) *fp-spill-live*))))
                (setq new-env
                      (make-compile-env
                       :bindings (cons (make-binding

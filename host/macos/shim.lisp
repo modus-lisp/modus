@@ -155,6 +155,7 @@
 (defstring s-c-call "modus_c_call")
 (defstring s-record-block "modus_record_block")
 (defstring s-record-method "modus_record_method")
+(defstring s-constant-block "modus_constant_block")
 (defstring s-indexed-ivars "object_getIndexedIvars")
 (defdata objc-fns 48)                       ; libobjc's, looked up at the first method recorded (see OBJC-FN)
 (defstring s-get-instance-method "class_getInstanceMethod")
@@ -768,8 +769,11 @@
      (st64 ,var a4 32) (st64 ,var a5 40) (st64 ,var a6 48) (st64 ,var a7 56)
      ,@body))
 
-(defun record-block (a0 a1 a2 a3 a4 a5 a6 a7)
-  (when a0 (with-args args (ring-record (+ a0 32) args))))
+(defun record-block (a0 a1 a2 a3 a4 a5 a6 a7)    ; answers 0, as modus-shim.c's: NO, nil, success
+  (when a0 (with-args args (ring-record (+ a0 32) args)))
+  0)
+
+(defun constant-block (b) (if b (ld64 b 32) 0))   ; MODUS_CONSTANT_BLOCK: the word after the block's header
 
 ;;; libobjc's functions, by dlsym at first use (this executable links libSystem alone): 0 object_getIndexedIvars,
 ;;; 1 class_getInstanceMethod, 2 object_getClass, 3 method_getTypeEncoding, 4 objc_retain.
@@ -833,7 +837,8 @@
           (method-masks a0 a1 masks)
           (with-args args
             (ring-record-with (callptr ivars a0) args (objc-fn 4 (addr s-objc-retain))
-                              (ld64 masks 8) (ld64 masks 16))))))))
+                              (ld64 masks 8) (ld64 masks 16)))))))
+  0)
 
 ;;; ---------------------------------------------------------------- dispatch ----
 
@@ -877,6 +882,7 @@
                        ((= (ccall c-strcmp a0 (addr s-c-call)) 0) (addr c-call-record))
                        ((= (ccall c-strcmp a0 (addr s-record-block)) 0) (addr record-block))
                        ((= (ccall c-strcmp a0 (addr s-record-method)) 0) (addr record-method))
+                       ((= (ccall c-strcmp a0 (addr s-constant-block)) 0) (addr constant-block))
                        (t (ccall c-dlsym -2 a0))))             ; RTLD_DEFAULT
     ((= nr 25)                                                 ; fcntl: O_NONBLOCK 2048 <-> 4
      (let ((cmd (sext32 a1)))

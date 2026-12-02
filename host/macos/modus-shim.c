@@ -1055,18 +1055,25 @@ static void method_masks(uint64_t self, uint64_t cmd, uint64_t *keep, uint64_t *
         x++;
     }
 }
-void modus_record_block(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                        uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+// Both recorders ANSWER 0 -- NO, nil, a handler's success (MPRemoteCommandHandlerStatusSuccess) -- for a caller
+// that wants an answer back at once; what the image makes of the call comes later.
+uint64_t modus_record_block(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                            uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint64_t args[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
     if (a0) ring_record((uint64_t *)(uintptr_t)(a0 + 32), args);
+    return 0;
 }
-void modus_record_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
-                         uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+// MODUS_CONSTANT_BLOCK: a block's invoke function that answers the word stored after its 32-byte header -- for an
+// API that asks a block for a value (an artwork's image) the image knows already.
+uint64_t modus_constant_block(uint64_t block) { return block ? ((uint64_t *)(uintptr_t)block)[4] : 0; }
+uint64_t modus_record_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                             uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint64_t args[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
-    if (!a0) return;
+    if (!a0) return 0;
     uint64_t keep, blocks;
     method_masks(a0, a1, &keep, &blocks);
     ring_record_with((uint64_t *)object_getIndexedIvars((id)(uintptr_t)a0), args, (uint64_t)(uintptr_t)objc_retain, keep, blocks);
+    return 0;
 }
 
 static lw c_symbol(const char *name) {
@@ -1074,6 +1081,7 @@ static lw c_symbol(const char *name) {
     if (!strcmp(name, "modus_c_call")) return (lw)(uintptr_t)modus_c_call;
     if (!strcmp(name, "modus_record_block")) return (lw)(uintptr_t)modus_record_block;
     if (!strcmp(name, "modus_record_method")) return (lw)(uintptr_t)modus_record_method;
+    if (!strcmp(name, "modus_constant_block")) return (lw)(uintptr_t)modus_constant_block;
     return (lw)(uintptr_t)dlsym(RTLD_DEFAULT, name);
 }
 

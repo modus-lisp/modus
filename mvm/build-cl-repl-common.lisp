@@ -581,6 +581,20 @@
     a))
 "
         "")
+    ;; bare arm32: SLEEP on the board's clock too (traps #x0310 / #x0311: the
+    ;; generic timer on virt, the SP804 on versatilepb) -- the busy loop was
+    ;; sized for another board: (sleep 2) returned after ~0.4 s.  Only these two:
+    ;; i386's mutex arena at #x50000 is inside the arm32 image.
+    (if *cl-repl-arm32-p*
+        "
+(defun %sleep-ms (ms)
+  (let ((end (+ (rdtsc) (ceiling (* (max ms 0) (cntfrq)) 1000))))
+    (loop (when (>= (rdtsc) end) (return nil))))
+  nil)
+(defun %monotonic-ns ()
+  (floor (* (rdtsc) 1000000000) (cntfrq)))
+"
+        "")
     ;; x64 (multiboot and UEFI): the same two, on the clock %PC-TSC-HZ calibrates (the x64 arm
     ;; of *CLI-ARCH-OVERRIDE-SOURCE*), and the same arena, which boot-x64's entry zeroes on
     ;; every boot -- low RAM below the stub's page tables' neighbours (0x10000..0x1BFFF) and

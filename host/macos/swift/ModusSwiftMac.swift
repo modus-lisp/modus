@@ -1181,7 +1181,6 @@ public func modusSwiftInstall() {
     installNowPlaying()                            // NowPlaying.swift: Now Playing and the media keys
     installGamepad()                               // Gamepad.swift: game controllers
     installSpatial()                               // Spatial.swift: sound placed in three dimensions
-    installNotify()                                // Notify.swift: the system's notifications
     installMotion()                                // Motion.swift: how the device itself is turned
     installLink()                                  // Link.swift: messages to and from the watch
     installChrome()                                // MacChrome.swift: glass, menus, status items

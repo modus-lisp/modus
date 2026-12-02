@@ -976,9 +976,52 @@ void modus_record_callback(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     ring[2] = n + 1;
 }
 
+// MODUS_RECORD_BLOCK and MODUS_RECORD_METHOD: the same for what comes at any time, on any thread -- a completion
+// block, a delegate's method.  Their ring WRAPS: +0 a function to retain arguments with (objc_retain), or 0;
+// +8 a MASK of which of x0..x7 to retain (bit i); +16 the calls so far, never reset (the reader keeps its own
+// count); +24 the entries the ring holds; +32 a lock (os_unfair_lock, zero to start); +40 a MASK of which
+// arguments are BLOCKS to keep -- copied (_Block_copy), since a block handed to a delegate may live on the caller's
+// stack, which retaining does not keep; +48 the entries,
+// call N's x0..x7 at entry N mod the size.  Calls may come on several threads at once (dispatch_apply's do), so
+// each is recorded under the lock; the count is stored after the entry, with a barrier, so a reader that sees it
+// sees the entry.
+//   MODUS_RECORD_BLOCK is a block's invoke function: the block is 32 bytes (isa, flags, reserved, invoke,
+//   descriptor) and its ring follows it, at x0 + 32.  The image builds the block in C memory, a global one.
+//   MODUS_RECORD_METHOD is a method's IMP: its ring is the object's indexed ivars (class_createInstance's extra
+//   bytes), and x1, the selector, says which method was called.
+#include <objc/runtime.h>
+#include <os/lock.h>
+#include <Block.h>
+static void ring_record(uint64_t *ring, const uint64_t *args) {
+    if (!ring[3]) return;
+    os_unfair_lock_lock((os_unfair_lock *)(ring + 4));
+    uint64_t n = ring[2];
+    memcpy(ring + 6 + 8 * (n % ring[3]), args, 64);
+    uint64_t *e = ring + 6 + 8 * (n % ring[3]);
+    for (int i = 0; i < 8; i++) {
+        if (!args[i]) continue;
+        if ((ring[5] >> i) & 1) e[i] = (uint64_t)(uintptr_t)_Block_copy((const void *)(uintptr_t)args[i]);
+        else if (ring[0] && ((ring[1] >> i) & 1)) ((void *(*)(uint64_t))(uintptr_t)ring[0])(args[i]);
+    }
+    __atomic_store_n(&ring[2], n + 1, __ATOMIC_RELEASE);
+    os_unfair_lock_unlock((os_unfair_lock *)(ring + 4));
+}
+void modus_record_block(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                        uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uint64_t args[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
+    if (a0) ring_record((uint64_t *)(uintptr_t)(a0 + 32), args);
+}
+void modus_record_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                         uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    uint64_t args[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
+    if (a0) ring_record((uint64_t *)object_getIndexedIvars((id)(uintptr_t)a0), args);
+}
+
 static lw c_symbol(const char *name) {
     if (!strcmp(name, "modus_record_callback")) return (lw)(uintptr_t)modus_record_callback;
     if (!strcmp(name, "modus_c_call")) return (lw)(uintptr_t)modus_c_call;
+    if (!strcmp(name, "modus_record_block")) return (lw)(uintptr_t)modus_record_block;
+    if (!strcmp(name, "modus_record_method")) return (lw)(uintptr_t)modus_record_method;
     return (lw)(uintptr_t)dlsym(RTLD_DEFAULT, name);
 }
 

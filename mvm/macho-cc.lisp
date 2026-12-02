@@ -28,7 +28,7 @@
 ;;;; + - * (sdiv A B) (udiv A B) (urem A B) logand logior logxor lognot (shl A N) (shr A N)
 ;;;; (sar A N); = /= < > <= >= (signed) u< u> u<= u>=; (sext32 E) (zext32 E);
 ;;;; (ld8 A) (ld16 A) (ld32 A) (lds32 A) (ld64 A) -- each takes an optional constant offset --
-;;;; (st8 A V [OFF]) ... (st64 A V [OFF]); (atomic-ld32 A) (atomic-st32 A V);
+;;;; (st8 A V [OFF]) ... (st64 A V [OFF]); (atomic-ld32 A) (atomic-st32 A V); (fence) a DMB ISH;
 ;;;; (addr NAME) the address of a function, data, string or asm label;
 ;;;; (import-value NAME) the address dyld bound for an import (a data import's address);
 ;;;; (NAME ARGS...) calls a defun; (ccall NAME ARGS...) calls an import;
@@ -467,6 +467,7 @@
      (emit-pop 1)
      (emit (enc-ldst-uimm nil (ecase op (st8 0) (st16 1) (st32 2) (st64 3)) 0 1 0)))
     (atomic-ld32 (cx (first args) env) (emit (enc-ldar32 0 0)))
+    (fence (emit +dmb-ish+))                           ; DMB ISH: stores before it are seen before stores after
     (atomic-st32 (cx (first args) env) (emit-push 0) (cx (second args) env) (emit-pop 1)
      (emit (enc-stlr32 0 1)) (emit +dmb-ish+))
     (addr (let* ((name (first args)) (g (gethash name *globals*)))

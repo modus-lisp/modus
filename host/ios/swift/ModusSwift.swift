@@ -2057,7 +2057,6 @@ public func modusSwiftInstall() {
     installGamepad()                               // Gamepad.swift: game controllers
     installSpatial()                               // Spatial.swift: sound placed in three dimensions
     #if !os(tvOS)
-    installNotify()                                // Notify.swift: the system's notifications
     #endif
     #if !os(tvOS)
     #endif

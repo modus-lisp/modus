@@ -100,6 +100,9 @@
 (defimport c-strlen "_strlen")
 (defimport c-strcmp "_strcmp" :i32)
 (defimport c-dlsym "_dlsym")
+(defimport c-unfair-lock "_os_unfair_lock_lock" :i32)
+(defimport c-block-copy "__Block_copy")
+(defimport c-unfair-unlock "_os_unfair_lock_unlock" :i32)
 (defimport c-memcpy "_memcpy")
 (defimport c-memset "_memset")
 (defimport c-malloc "_malloc")
@@ -150,6 +153,10 @@
 (defstring s-prefix "modus-shim: ")
 (defstring s-record-callback "modus_record_callback")
 (defstring s-c-call "modus_c_call")
+(defstring s-record-block "modus_record_block")
+(defstring s-record-method "modus_record_method")
+(defstring s-indexed-ivars "object_getIndexedIvars")
+(defdata indexed-ivars-fn 8)                ; object_getIndexedIvars, looked up at the first method recorded
 (defstring s-nl "
 ")
 (defstring s-not-elf "not an aarch64 ELF image in __TEXT,__modus")
@@ -720,6 +727,49 @@
                 (when v (callptr fn v)))))))
       (st64 a0 (+ n 1) 16))))
 
+;;; MODUS_RECORD_BLOCK and MODUS_RECORD_METHOD (modus-shim.c's, case for case): what comes at any time, on any
+;;; thread.  The ring WRAPS: +0 a retain function or 0, +8 a MASK of which of x0..x7 to retain, +16 the calls so
+;;; far (never reset), +24 the entries it holds, +32 a lock (os_unfair_lock), +40 a MASK of which arguments are
+;;; blocks, kept by _Block_copy (a block handed to a delegate may be on the caller's stack, which retaining does
+;;; not keep) -- the entry holds the copy; +48 the entries, call N's at N mod the size.  Recorded under the lock (calls come on several threads at once); the count is stored after the
+;;; entry, behind a barrier.  A block's ring follows its 32-byte header; a method's is the object's
+;;; indexed ivars -- object_getIndexedIvars is libobjc's, which this executable does not link: dlsym finds it
+;;; (whoever defines a class has loaded the runtime).
+(defun ring-record (ring args)              ; ARGS: x0..x7, eight words
+  (let ((cap (ld64 ring 24)))
+    (when cap
+      (ccall c-unfair-lock (+ ring 32))
+      (let* ((n (ld64 ring 16)) (e (+ ring (+ 48 (* 64 (urem n cap))))) (i 0))
+        (while (< i 8) (st64 (+ e (* 8 i)) (ld64 (+ args (* 8 i)))) (setq i (+ i 1)))
+        (let ((fn (ld64 ring 0)) (mask (ld64 ring 8)) (blocks (ld64 ring 40)))
+          (setq i 0)
+          (while (< i 8)
+            (let ((v (ld64 (+ e (* 8 i)))))
+              (when v
+                (cond ((logand (shr blocks i) 1) (st64 (+ e (* 8 i)) (ccall c-block-copy v)))
+                      ((and fn (logand (shr mask i) 1)) (callptr fn v)))))
+            (setq i (+ i 1))))
+        (fence)
+        (st64 ring (+ n 1) 16))
+      (ccall c-unfair-unlock (+ ring 32)))))
+
+(defmacro with-args (var &rest body)        ; x0..x7 (the enclosing defun's A0..A7) in a frame buffer
+  `(with-buffers ((,var 64))
+     (st64 ,var a0 0) (st64 ,var a1 8) (st64 ,var a2 16) (st64 ,var a3 24)
+     (st64 ,var a4 32) (st64 ,var a5 40) (st64 ,var a6 48) (st64 ,var a7 56)
+     ,@body))
+
+(defun record-block (a0 a1 a2 a3 a4 a5 a6 a7)
+  (when a0 (with-args args (ring-record (+ a0 32) args))))
+
+(defun record-method (a0 a1 a2 a3 a4 a5 a6 a7)
+  (when a0
+    (let ((fn (ld64 (addr indexed-ivars-fn))))
+      (unless fn
+        (setq fn (ccall c-dlsym -2 (addr s-indexed-ivars)))
+        (st64 (addr indexed-ivars-fn) fn))
+      (when fn (with-args args (ring-record (callptr fn a0) args))))))
+
 ;;; ---------------------------------------------------------------- dispatch ----
 
 (defun modus-syscall (a0 a1 a2 a3 a4 a5 nr frame)
@@ -760,6 +810,8 @@
     ((= nr 1041) (callptr (addr c-call-record) a0))           ; C from Lisp (below)
     ((= nr 1042) (cond ((= (ccall c-strcmp a0 (addr s-record-callback)) 0) (addr record-callback))
                        ((= (ccall c-strcmp a0 (addr s-c-call)) 0) (addr c-call-record))
+                       ((= (ccall c-strcmp a0 (addr s-record-block)) 0) (addr record-block))
+                       ((= (ccall c-strcmp a0 (addr s-record-method)) 0) (addr record-method))
                        (t (ccall c-dlsym -2 a0))))             ; RTLD_DEFAULT
     ((= nr 25)                                                 ; fcntl: O_NONBLOCK 2048 <-> 4
      (let ((cmd (sext32 a1)))

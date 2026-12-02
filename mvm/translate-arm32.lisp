@@ -265,6 +265,18 @@
           (t (arm32-load-imm32 buf reg a)
              0))))
 
+(defun arm32-dense-p ()
+  "The bare CL image's denser code shapes (*ARM32-SHARED*): results computed
+   straight into a register destination, compares against an immediate, no LR
+   save around an absolute store.  Off, every arm emits as before (hosted
+   arm32 images stay byte-identical)."
+  (and *arm32-cl-bare* *arm32-shared*))
+
+(defun arm32-dest-reg (vd)
+  "Where an arm computes VD's value: VD's own register when it has one and
+   ARM32-DENSE-P, else r12 (ARM32-STORE-VREG then moves or spills it)."
+  (or (and (arm32-dense-p) (arm32-phys-reg vd)) +arm-r12+))
+
 (defun arm32-emit-store-abs (buf src-reg addr)
   "Store SRC-REG to absolute ADDR.
 
@@ -272,17 +284,27 @@
    restored around the store.  Parking the address in LR bare cost recursion:
    `(down (1- n))` returned into a slot address instead of its caller.  R12 is
    the other scratch and is already carrying the value."
-  (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)          ; push LR
-  (let ((off (arm32-abs-base buf +arm-lr+ addr)))
-    (arm32-str buf src-reg +arm-lr+ off))
-  (arm32-ldr-post buf +arm-lr+ +arm-sp+ 4))         ; pop LR
+  (if (arm32-dense-p)
+      ;; LR is per-op scratch in a body: every prologue pushed it, and
+      ;; :gc-check's BLCS and the shared routines' BLs clobber it anyway
+      (let ((off (arm32-abs-base buf +arm-lr+ addr)))
+        (arm32-str buf src-reg +arm-lr+ off))
+      (progn
+        (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)          ; push LR
+        (let ((off (arm32-abs-base buf +arm-lr+ addr)))
+          (arm32-str buf src-reg +arm-lr+ off))
+        (arm32-ldr-post buf +arm-lr+ +arm-sp+ 4))))       ; pop LR
 
 (defun arm32-emit-load-abs (buf rd addr)
   "Load from absolute ADDR into RD.  LR saved/restored — see the store above."
-  (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
-  (let ((off (arm32-abs-base buf +arm-lr+ addr)))
-    (arm32-ldr buf rd +arm-lr+ off))
-  (arm32-ldr-post buf +arm-lr+ +arm-sp+ 4))
+  (if (arm32-dense-p)
+      (let ((off (arm32-abs-base buf +arm-lr+ addr)))
+        (arm32-ldr buf rd +arm-lr+ off))
+      (progn
+        (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
+        (let ((off (arm32-abs-base buf +arm-lr+ addr)))
+          (arm32-ldr buf rd +arm-lr+ off))
+        (arm32-ldr-post buf +arm-lr+ +arm-sp+ 4))))
 
 (defun arm32-emit-label (buf label-id)
   "Record that LABEL-ID is at the current code position."
@@ -2086,13 +2108,24 @@
         ;; (cmp-imm / test-imm Va imm32): the immediate into LR, then as CMP / TST
         (#.+op-cmp-imm+
          (with-src (pa (vreg 0) +arm-r12+)
-           (arm32-load-imm32 buf +arm-lr+ (logand (%imm32-signed (vreg 1)) #xFFFFFFFF))
-           (arm32-cmp buf pa +arm-lr+)))
+           (let* ((v (logand (%imm32-signed (vreg 1)) #xFFFFFFFF))
+                  (enc (and (arm32-dense-p) (arm32-encode-imm v)))
+                  (nenc (and (arm32-dense-p) (not enc)
+                             (arm32-encode-imm (logand (- v) #xFFFFFFFF)))))
+             (cond (enc (arm32-cmp-imm buf pa (car enc) (cdr enc)))
+                   ;; CMN Rn, #-v sets the flags CMP Rn, #v would
+                   (nenc (arm32-dp-imm buf #b1011 0 pa (car nenc) (cdr nenc) :s 1))
+                   (t (arm32-load-imm32 buf +arm-lr+ v)
+                      (arm32-cmp buf pa +arm-lr+))))))
 
         (#.+op-test-imm+
          (with-src (pa (vreg 0) +arm-r12+)
-           (arm32-load-imm32 buf +arm-lr+ (logand (%imm32-signed (vreg 1)) #xFFFFFFFF))
-           (arm32-tst buf pa +arm-lr+)))
+           (let* ((v (logand (%imm32-signed (vreg 1)) #xFFFFFFFF))
+                  (enc (and (arm32-dense-p) (arm32-encode-imm v))))
+             (if enc
+                 (arm32-dp-imm buf +arm-dp-tst+ 0 pa (car enc) (cdr enc) :s 1)
+                 (progn (arm32-load-imm32 buf +arm-lr+ v)
+                        (arm32-tst buf pa +arm-lr+))))))
 
         ;;; --- Branches ---
 
@@ -2161,15 +2194,17 @@
          ;; LDR Rd, [Ps, #-1]  (untag: subtract 1)
          (let ((vd (vreg 0)))
            (with-src (ps (vreg 1))
-             (arm32-ldr buf +arm-r12+ ps -1)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-ldr buf pd ps -1)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-cdr+
          ;; CDR is second word: offset = -1 + 4 = 3
          (let ((vd (vreg 0)))
            (with-src (ps (vreg 1))
-             (arm32-ldr buf +arm-r12+ ps 3)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-ldr buf pd ps 3)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-cons+
          (when *arm32-cons-label*
@@ -2324,9 +2359,10 @@
          (let ((vd (vreg 0))
                (idx (vreg 2)))
            (with-src (ps (vreg 1))
-             (let ((off (+ (arm32-slot-base (vreg 1)) (* idx 4))))
-               (arm32-ldr buf +arm-r12+ ps off)
-               (arm32-store-vreg buf +arm-r12+ vd)))))
+             (let ((off (+ (arm32-slot-base (vreg 1)) (* idx 4)))
+                   (pd (arm32-dest-reg vd)))
+               (arm32-ldr buf pd ps off)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-obj-set+
          ;; (obj-set Vobj idx Vs)
@@ -2396,9 +2432,10 @@
          ;; (ash +tag-object+ +fixnum-shift+).  A raw nibble never matched it.
          (let ((vd (vreg 0)))
            (with-src (ps (vreg 1))
-             (arm32-and-imm buf +arm-r12+ ps 0 #xF)
-             (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 1)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-and-imm buf pd ps 0 #xF)
+               (arm32-lsl-imm buf pd pd 1)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-obj-subtag+
          ;; translate-x64's contract, which the compiler is written against: the
@@ -3302,11 +3339,47 @@
    arithmetic, and their checked ops keep wrapping as before."
   (second (find name function-table :key #'first :test #'string-equal)))
 
+(defvar *arm32-genarith-stubs* nil
+  "ARM32-DENSE-P: an alist (GENERIC-label . stub-label) of the shared overflow
+   stubs this translation needs, emitted after the collector.")
+
+(defun arm32-emit-genarith-stubs (buf)
+  "One stub per GENERIC-xxx: VA in r12, VB pushed by the site; the result
+   back in r12, VB popped.  The inline slow path's work, once."
+  (loop for (gen . stub) in *arm32-genarith-stubs*
+        do (arm32-emit-label buf stub)
+           (arm32-push buf (logior #x000F (ash 1 +arm-lr+)))   ; r0-r3, lr: 20 bytes
+           (arm32-mov buf +arm-r0+ +arm-r12+)
+           (arm32-ldr buf +arm-r1+ +arm-sp+ 20)                ; VB, below them
+           (arm32-mov-imm buf +arm-r12+ 0 2)
+           (arm32-emit-store-abs buf +arm-r12+ (arm32-nargs-addr))
+           (arm32-bl buf gen)
+           (arm32-mov buf +arm-r12+ +arm-r0+)
+           (arm32-pop buf (logior #x000F (ash 1 +arm-lr+)))
+           (arm32-add-imm buf +arm-sp+ +arm-sp+ 0 4)           ; VB
+           (arm32-bx buf +arm-lr+)))
+
 (defun arm32-emit-genarith-call (buf va vb label)
   "The overflow slow path: GENERIC-xxx(VA, VB) with the result in r12.  An
    arithmetic op is not a call to the compiler, so r0-r3 (V0-V3) are saved
    here; r4-r8/r11 are the callee's to save, r9/r10 are global.  The operands
-   are staged in r12/LR first because VA/VB may themselves be r0-r3."
+   are staged in r12/LR first because VA/VB may themselves be r0-r3.
+   ARM32-DENSE-P: VB pushed, VA in r12, a BL to the shared stub
+   (ARM32-EMIT-GENARITH-STUBS) -- 4 instructions a site instead of 14; the
+   pushed VB and the stub's saved r0-r3 are stack roots, as they were."
+  (when (arm32-dense-p)
+    (let ((stub (or (cdr (assoc label *arm32-genarith-stubs*))
+                    (let ((l (mvm-make-label)))
+                      (push (cons label l) *arm32-genarith-stubs*)
+                      l)))
+          (pb (arm32-phys-reg vb)))
+      (unless pb
+        (arm32-load-vreg buf +arm-lr+ vb)
+        (setf pb +arm-lr+))
+      (arm32-str-pre buf pb +arm-sp+ -4)
+      (arm32-load-vreg buf +arm-r12+ va)
+      (arm32-bl buf stub)
+      (return-from arm32-emit-genarith-call nil)))
   (arm32-load-vreg buf +arm-r12+ va)
   (arm32-load-vreg buf +arm-lr+ vb)
   (arm32-push buf #x000F)                       ; r0-r3 (keeps 8-alignment)
@@ -3818,6 +3891,7 @@
          (*arm32-cons-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-subtag-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-array-len-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
+         (*arm32-genarith-stubs* nil)
          (*arm32-hstack-push-slow-label* (mvm-make-label))
          (*arm32-hstack-pop-ext-label* (and *arm32-linux-mode* (mvm-make-label)))
          (*arm32-island* nil) (*arm32-island-cap* 0) (*arm32-island-used* 0)
@@ -3908,6 +3982,7 @@
       (arm32-emit-gc-collector buf))
     (when *arm32-cons-label*
       (arm32-emit-shared-routines buf))
+    (arm32-emit-genarith-stubs buf)
     (when *arm32-exhausted-label*
       (arm32-emit-label buf *arm32-exhausted-label*)
       (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- an allocation does not fit; this machine needs more RAM~%") 137))

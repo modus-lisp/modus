@@ -3,7 +3,8 @@
 How small modus can be on small machines, what makes it big, and the switches
 that make it smaller.  Measured on the 68LC040 target (hosted Linux/m68k,
 soft float) under `qemu-m68k-static -cpu m68040`; the same switches apply to
-the other hosted CLIs unless noted.
+the other hosted CLIs unless noted.  The bare-metal arm32 image follows the
+same playbook: see "Bare arm32" at the end.
 
 ## The yardstick
 
@@ -751,3 +752,109 @@ extents and nothing is written to the Mac's disk.  One file to copy
   through a bounce buffer).  It rounded every request up to whole blocks --
   modus's own readers never noticed -- and System 6 booted from it crashed in 6
   boots of 8, its reads overrunning their buffers; 6 of 6 after.
+
+## Bare arm32: the same playbook (`mvm/build-arm32-cl-repl.lisp`)
+
+The bare CL image on 32-bit ARM (QEMU `virt`, `-cpu cortex-a15`), on its way to
+a MediaTek feature phone (Alcatel OT-510A, an ARM926-class core), took the 68k's
+and bare i386's size work in order, measuring each step with
+`MODUS_ARM32_OP_BYTES` (below).  All numbers are the shaken image
+(`MODUS_SHAKE=1 MODUS_SMALL_IMAGE=1`, and `MODUS_NARROW_STRINGS=1` from that
+row on); the RAM floor is the smallest `-m` that boots to the REPL.
+
+| step | native | pool | image | RAM floor |
+|---|---|---|---|---|
+| before (the stub mapped a fixed 248 MB heap) | 19.44 MB | 2.17 MB | 21.66 MB | `-m 1024` |
+| the heap sized to the RAM (`68337f8b`) | 19.44 | 2.17 | 21.66 | 32 MB |
+| the 68k's / i386's compiler size options (`6c6b2969`) | 15.74 | 2.49 | 18.29 | |
+| shared CONS / OBJ-SUBTAG / ARRAY-LEN (`6fb60ab3`) | 14.20 | 2.49 | 16.75 | 24 MB |
+| narrow strings (`f47622e8`) | 14.20 | 0.65 | 14.85 | 20 MB |
+| the 68k's translator density, `ARM32-DENSE-P` (`c169820a`) | 12.00 | 0.65 | 12.64 | 18 MB |
+| CONS checks the heap itself; GC-CHECK fused away (`69bc7d15`) | 11.73 | 0.65 | 12.38 | |
+| SET-NARGS / SET-MV-COUNT as one BL to a per-value stub (`3f8977d2`) | 11.49 | 0.65 | 12.14 | 18 MB |
+
+Boot allocates ~33 MB in all and leaves 2.1 MB live.  At 18 MB the floor is no
+longer the code: what is left after the image and stack is a ~3 MB heap span,
+and boot's live set does not fit two semispaces of it.  That is the saved
+core's job (68k: a 512 KB young heap).
+
+- **The heap from the RAM.**  `boot/boot-arm32-cl.lisp` reads the RAM size
+  (`MODUS_ARM32_RAM_MB`, else the device tree's `/memory` from r2), maps the
+  image with 1 MB sections and everything else -- low block, semispaces, kind
+  map, stack, NIL's page -- with 4 KB pages carved above it, and makes the heap
+  what is left less a sixteenth for the kind map (at most 248 MB;
+  `MODUS_ARM32_MAX_HEAP_MB` lowers it).  Too little RAM says so on the UART
+  ("MODUS: not enough memory", or "heap exhausted ... needs more RAM") and
+  stops; before, it was an unhandled SWI and the machine just stopped.
+- **Compiler size options**, the 68k's (`8e93831d`, `4a8cee90`, `c0413f81`)
+  by way of i386 (`ae526ed1`, `89ee5066`): pooled literals, no argument count
+  for fixed-arity calls (arm32 images have no call pads), live temps survive
+  calls (V4-V7 are r4-r7, which every prologue pushes; V8.. spill to the
+  caller's frame), type-error codes, index-only symbol misses.
+  `MODUS_SMALL_ACCESS` (one-call symbol and global access) was already on
+  through `MODUS_SMALL_IMAGE`.
+- **Shared sequences** (68k `e7b5c563` / `37c94c25`, i386 `e4d28f59`): CONS
+  was 36 bytes at 32,454 sites, OBJ-SUBTAG 56 at 13,669, ARRAY-LEN 24 at 10,448;
+  now one routine each, operand and result in r12 (16 / 12 / 12 bytes a site).
+- **Narrow strings** (68k `238b68e2`, i386 `db384663`): the collector sizes
+  `#x13` in bytes and never scans it; literals pooled one byte a character and
+  coalesced, no NFN table.  A character above 255 is refused by a narrow
+  string, as on the 68k and i386 (`MODUS_WIDE_STRINGS=1` keeps fresh strings
+  wide).
+- **Translator density** (68k `43ae1a19`, `b90c7477`, `7fd2a1e2`, `e7b5c563`;
+  i386 `cd46207e`), the ARM way: OBJ-REF / CAR / CDR / OBJ-TAG load straight
+  into the destination's register (OBJ-REF 8 -> 4 bytes at 197,632 sites);
+  CMP-IMM / TEST-IMM compare against the immediate when it encodes (CMN for a
+  negative one) instead of building it in LR (8 -> 4 at 118,000); an absolute
+  store does not save LR (in a body it is per-op scratch); checked
+  arithmetic's overflow path is one stub per GENERIC-xxx (ADD-CHECKED 64 -> 24);
+  the shared CONS checks the heap first, so the GC-CHECK before it goes
+  (32,760 checks); SET-NARGS / SET-MV-COUNT, ~30,700 sites of a few constants,
+  are one BL each (12 -> 4).
+
+**Switches** (bare arm32; each on by default, with its off switch so a
+regression can be bisected in one build):
+
+| switch | what it does |
+|---|---|
+| `MODUS_ARM32_RAM_MB=N` | the RAM size, for a board with no device tree (the phone) |
+| `MODUS_ARM32_MAX_HEAP_MB=N` | cap the heap span (a test knob: a small heap on a big machine) |
+| `MODUS_ARM32_POOL_LITERALS=0` | literals built a character at a time again |
+| `MODUS_ARM32_FIXED_NARGS=1` | every call stores its argument count |
+| `MODUS_ARM32_CALL_TEMPS=save` | live temps saved around calls |
+| `MODUS_ARM32_SHARED=0` | CONS / OBJ-SUBTAG / ARRAY-LEN inline, and none of the density shapes (`ARM32-DENSE-P`) |
+| `MODUS_ARM32_OP_BYTES=FILE` | build host only: native bytes per MVM opcode, sorted, to FILE |
+
+`MODUS_TYPE_ERROR_CODES=0`, `MODUS_STATIC_SYMBOL_SHORT_MISS=0` and
+`MODUS_NARROW_STRINGS` / `MODUS_WIDE_STRINGS` are the 68k's and i386's own.
+
+**Measuring.**  Correctness at each step: a 25-form battery (type errors with
+datum and type, AREF / PARSE-INTEGER / undefined-function errors, strings,
+quoted symbols, calls with live temps, CLOS, DEFSTRUCT, FORMAT, EQUAL tables,
+bignums, ratios, doubles, restarts), a string battery and an arithmetic one
+(the fixnum/bignum boundary both ways, FACT 25, a 100,000-deep tail recursion)
+answer identically to the previous image under `-m 256`; a churn script (temps
+live across calls that collect, a 2000-element list through 200 x 10,000
+conses, 3000 EQUAL keys) answers correctly at 24-40 MB, through 12-42
+collections.  The heap a form leaves: the allocation pointer (r9) from the QEMU
+monitor's `info registers`, the Cheney block at VA `#x10000040` (`x /10wx`),
+the stub's choices at PA RAM+`#x1000`.
+
+**Not yet ported**, largest first:
+1. **The saved core and the static heap** (68k `6755e804`, `192357b4`,
+   `efd006a3`, `ce8ddab6`; i386 `203a00eb`, `8bffafff`, `f13554a9`): boot
+   once at build time; boot's survivors a static heap walked through a card
+   barrier; a 512 KB young heap; the boot-only code becomes heap.  The floor.
+2. **Threaded cold code** (68k `96b056c2`, `092b16e9`: the REPL 11.9 -> 5.5 MB):
+   most of the image is code a session never runs.
+3. **Cold code off the RAM** (68k `83550791`, i386's code store) -- on the
+   phone, perhaps run in place from NOR flash.
+4. **3-bit tags, an 8-byte granule** (68k `ef17fd35`: the core -16%).
+5. **LI-CONST and FN-ADDR** are still 20 and 24 bytes a site (0.45 MB): an
+   inline literal with a branch over it.  ARMv7's MOVW/MOVT would halve them,
+   not ARMv5's.
+
+The phone needs more than size: the bare image is ARMv7 (VFP on, ARMv7
+instructions, the generic timer for its clock), and an ARM926 has none of those
+-- the translator's ARMv5 mode, soft float (`*CLI-SOFT-FLOAT*`, as the 68LC040
+has it) and another clock.

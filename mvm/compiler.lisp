@@ -3532,7 +3532,7 @@
         ;; the register right after it, then the register everywhere (the slot is never written
         ;; but by this function's own STACK-STOREs, which become MOVs to the same register).
         (let ((entry-ok (and (eq (car (aref v 0)) :frame-enter)
-                             (not (logtest entry #x1FFF0)))) ; nothing in V4..VR is read before set
+                             (not (logtest entry #x1FFF0))))) ; nothing in V4..VR is read before set
           (dotimes (s nslots)
             (when (and (logbitp (+ +ira-slot-bit+ s) entry) (not entry-ok)) (setf (aref bad s) t))))
         ;; OCCUPIED: per register, the points where it already holds a value -- live in or out,
@@ -3577,7 +3577,7 @@
                                      collect (list :stack-load (aref assign s) s))))
                   (if loads
                       (cons (car out) (append loads (cdr out)))
-                      out))))))))))
+                      out)))))))))
 
 (defun %ira-liveness (v)
   "(values LIVE-IN LIVE-OUT DEF LABEL-AT ALL-SLOTS NSLOTS) for the IR vector V (%IRA-MASKS bits)."

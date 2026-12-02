@@ -26,7 +26,8 @@
 //   1011 AUDIO-WRITE n           n samples follow; queued for the speaker
 // Both payloads are the Lisp vector's storage as it is: one TAGGED 64-bit word
 // per element (value << 1), even for an (unsigned-byte 32) or (signed-byte 16)
-// vector, so a pixel is word >> 1 (0xRRGGBB) and a sample is (int64)word >> 1.
+// vector, so a pixel is word >> 1 (0xRRGGBB) and a sample is (int64)word >> 1 -- or, 4 bytes a pixel sent, a
+// packed (unsigned-byte 32) vector's raw word.
 //   1012 AUDIO-QUEUED            reply: samples queued and not yet played
 // A socket rather than a shared-memory ring: every record is a syscall, which
 // orders memory on a weakly-ordered CPU without a barrier primitive in Lisp.
@@ -116,13 +117,16 @@ static void present_locked(void) {
     ANativeWindow_unlockAndPost(win);
 }
 
-static void blit(uint32_t wh, uint32_t xy, const uint64_t *src) {
+// PACKED: the image's (unsigned-byte 32) vectors pack, so a pixel is a raw 0x00RRGGBB word, not a tagged one
+static void blit(uint32_t wh, uint32_t xy, const void *src, int packed) {
     int w = wh & 0xFFFF, h = wh >> 16, x = xy & 0xFFFF, y = xy >> 16;
+    const uint64_t *tagged = src;
+    const uint32_t *raw = src;
     pthread_mutex_lock(&lk);
     if (fb)
         for (int r = 0; r < h && y + r < fb_h; r++)
             for (int c = 0; c < w && x + c < fb_w; c++)
-                fb[(y + r) * fb_w + x + c] = to_px((uint32_t)(src[r * w + c] >> 1));
+                fb[(y + r) * fb_w + x + c] = to_px(packed ? raw[r * w + c] : (uint32_t)(tagged[r * w + c] >> 1));
     pthread_mutex_unlock(&lk);
 }
 
@@ -189,7 +193,11 @@ static void *serve(void *arg) {
         case 1005: {
             uint64_t *px = malloc(rec[3] ? rec[3] : 1);
             if (!px || read_full(sock, px, rec[3])) { free(px); goto done; }
-            if ((uint64_t)(rec[1] & 0xFFFF) * (rec[1] >> 16) * 8 <= rec[3]) blit(rec[1], rec[2], px);
+            {   // 4 bytes a pixel sent: packed words; 8: tagged ones
+                uint64_t n = (uint64_t)(rec[1] & 0xFFFF) * (rec[1] >> 16);
+                if (n * 8 <= rec[3]) blit(rec[1], rec[2], px, 0);
+                else if (n * 4 == rec[3]) blit(rec[1], rec[2], px, 1);
+            }
             free(px);
             break;
         }

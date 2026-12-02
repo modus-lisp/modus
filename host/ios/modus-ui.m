@@ -672,11 +672,20 @@ static long blit(long src, long wh, long xy, long stride) {
     long w = wh & 0xFFFF, h = (wh >> 16) & 0xFFFF, x = xy & 0xFFFF, y = (xy >> 16) & 0xFFFF;
     if (x >= fb_w || y >= fb_h) return 0;
     long cw = x + w > fb_w ? fb_w - x : w, ch = y + h > fb_h ? fb_h - y : h;
-    const uint64_t *s = (const uint64_t *)(uintptr_t)src;
+    // the source's row length is STRIDE pixels (0: W); bit 32 of STRIDE says its pixels are packed -- a raw
+    // 0x00RRGGBB word each (an image whose (unsigned-byte 32) vectors pack) -- not tagged fixnum words
+    int packed = (stride >> 32) & 1;
+    long row_px = stride & 0xFFFFFFFF;
+    if (row_px <= 0) row_px = w;
     for (long j = 0; j < ch; j++) {
         uint32_t *row = fb + (y + j) * fb_stride + x;
-        const uint64_t *in = s + j * (stride > 0 ? stride : w);
-        for (long i = 0; i < cw; i++) row[i] = (uint32_t)(in[i] >> 1) & 0xFFFFFF;
+        if (packed) {
+            const uint32_t *in = (const uint32_t *)(uintptr_t)src + j * row_px;
+            for (long i = 0; i < cw; i++) row[i] = in[i] & 0xFFFFFF;
+        } else {
+            const uint64_t *in = (const uint64_t *)(uintptr_t)src + j * row_px;
+            for (long i = 0; i < cw; i++) row[i] = (uint32_t)(in[i] >> 1) & 0xFFFFFF;
+        }
     }
     return 0;
 }

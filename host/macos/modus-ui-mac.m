@@ -784,15 +784,26 @@ static long blit(long src, long wh, long xy, long stride) {
     long w = wh & 0xFFFF, h = (wh >> 16) & 0xFFFF, x = xy & 0xFFFF, y = (xy >> 16) & 0xFFFF;
     if (x >= fb_w || y >= fb_h) return 0;
     long cw = x + w > fb_w ? fb_w - x : w, ch = y + h > fb_h ? fb_h - y : h;
-    const uint64_t *s = (const uint64_t *)(uintptr_t)src;
+    // THE SOURCE: a glass framebuffer's pixel vector, its row length STRIDE pixels (0: W).  Bit 32 of STRIDE says
+    // it is packed -- a raw 0x00RRGGBB word a pixel (an image whose (unsigned-byte 32) vectors pack); otherwise a
+    // pixel is a tagged fixnum word, the colour shifted up one.
+    int packed = (stride >> 32) & 1;
+    long row_px = stride & 0xFFFFFFFF;
+    if (row_px <= 0) row_px = w;
     // straight into the surface the window shows, unless this frame is staged (see TWO SURFACES)
     int direct = !staging && show_fb;
     uint32_t *to = direct ? show_fb : fb;
     long to_stride = direct ? show_stride : fb_stride;
     for (long j = 0; j < ch; j++) {
         uint32_t *row = to + (y + j) * to_stride + x;
-        const uint64_t *in = s + j * (stride > 0 ? stride : w);
-        for (long i = 0; i < cw; i++) row[i] = ((uint32_t)(in[i] >> 1) & 0xFFFFFF) | 0xFF000000;
+        if (packed) {
+            // BGRA's words are glass's 0x00RRGGBB with alpha in the top byte, set opaque (a vectorised copy)
+            const uint32_t *in = (const uint32_t *)(uintptr_t)src + j * row_px;
+            for (long i = 0; i < cw; i++) row[i] = in[i] | 0xFF000000;
+        } else {
+            const uint64_t *in = (const uint64_t *)(uintptr_t)src + j * row_px;
+            for (long i = 0; i < cw; i++) row[i] = ((uint32_t)(in[i] >> 1) & 0xFFFFFF) | 0xFF000000;
+        }
     }
     if (!direct) mark_dirty(x, y, cw, ch);
     return 0;

@@ -17273,6 +17273,13 @@
          ;; children still have to be walked.
          ((not (symbolp op)) (%promote-walk-list (cdr form) depth))
          ((name-eq op "QUOTE") t)
+         ;; A BACKQUOTE TEMPLATE IS DATA: judge the code it builds, as %VAR-REF-WEIGHT does.  Walked as
+         ;; written, the answer depended on the HOST'S READER: SBCL's commas are atoms, so a (LAMBDA ...)
+         ;; inside one was never seen, while on modus `((,dg)) read as a ((COMMA DG)) "call" and the LETs
+         ;; of %DMM-EXPAND's GETF branch were refused promotion -- the hosted builder's aarch64 image
+         ;; differed from SBCL's in 16 functions.
+         ((%bq-form-p form)
+          (and (consp (cdr form)) (%promote-walk (expand-backquote (cadr form)) (+ depth 1))))
          ((name-eq op "FUNCTION")
           (and (consp (cdr form)) (symbolp (cadr form))))
          ((member (symbol-name op) *promote-forbidden-ops* :test #'string=) nil)

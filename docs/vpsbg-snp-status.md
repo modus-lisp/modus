@@ -340,8 +340,20 @@ byte-identical to SBCL's build, report_data == SHA-512(manifest) with a fake PSP
 e207138d1ad74c49ddfb9c5f823624ea469f1a0cf9dbdfddebc756ae5d5d297f425addc140e788d7805495c91bdc1ff0;
 modus-linux-x64 7258cb6c768ae5ce... == SBCL, build 1481 s under TCG.
 
-**The real round has not run**: `~/.config/vpsbg/read-write.token` answers 401
-("Unauthenticated") on every call (the read-only token works), so nothing could be uploaded or
-attached, and without it the VM cannot be restarted either (GRUB one-shot needs the restart
-call).  With a working token: `scripts/attested-build-local.sh W` then
-`scripts/vpsbg-attested-build.sh W`.
+**The real rounds PASS (2026-12-02)**, measured boot (UKI attached through the API), one
+build script per round, inputs staged as `/boot/efi/modus/inputs.tar` from Ubuntu first:
+
+| target | commit | launch measurement | output (== SBCL's build of the same tree) |
+|---|---|---|---|
+| `build-generic-cli` | 2a9b7a16 | 8841485265d8e868... | modus-linux-x64 38,573,879 bytes, 7da2c2d42c8ed97e... |
+| `build-win64-cli` | 0ef4e681 | 53088512ebc44ada... | modus.exe 46,034,944 bytes, 209b8d0bd8cce112... |
+
+Each: measurement == the offline prediction, report_data == SHA-512(manifest),
+`test/snp/verify-report.py` VERDICT PASS (VCEK <- ASK <- ARK-Milan), and the output downloaded
+in full over the builder's HTTP matched the manifest.  The measurement changes with every commit
+(the UKI's os-release names it).  Two things that bite: **the inputs tar carries the network
+settings, and the builder obeys them**, so a tar made for the local round (10.0.2.15) makes the
+VPS builder unreachable; and the in-image build needs ~310 MB (Linux) / ~320 MB (Windows) of a
+~324 MB semispace, so compiler growth on main will exhaust it again.  Run:
+`scripts/attested-build-local.sh W` then `scripts/vpsbg-attested-build.sh W` (SCRIPT=... for
+another target).

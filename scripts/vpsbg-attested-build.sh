@@ -120,7 +120,7 @@ while read -r kind path size hash; do
 done < $W/vps/manifest.txt
 if [ -f $W/vps/report.bin ]; then
   RD=$(python3 -c "import hashlib,sys;print(hashlib.sha512(open(sys.argv[1],'rb').read()).hexdigest())" $W/vps/manifest.txt)
-  python3 test/snp/kds-fetch.py $W/vps/report.bin $W/vps/kds > $W/vps/kds.txt 2>&1 || { bad "KDS fetch"; cat $W/vps/kds.txt; }
+  mkdir -p $W/vps/kds; python3 test/snp/kds-fetch.py $W/vps/report.bin $W/vps/kds > $W/vps/kds.txt 2>&1 || { bad "KDS fetch"; cat $W/vps/kds.txt; }
   python3 test/snp/verify-report.py $W/vps/report.bin --report-data $RD --vcek $W/vps/kds/vcek.pem \
     --chain $W/vps/kds/chain.pem --measurement $(cat $W/expected-measurement.hex) | tee $W/vps/verify.txt \
     || bad "report verification"

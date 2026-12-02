@@ -2035,6 +2035,21 @@ let eventsNext: Call = { buf, cap, _, _, _, _ in
     return UInt(bytes.count)
 }
 
+// view_pointer(handle): the UIView itself, for Lisp's own components (vessel's darwin-ui.lisp) when one of theirs and
+// one of these go into each other while the two kinds are both about.  Goes when this file does.
+let viewPointer: Call = { h, _, _, _, _, _ in
+    guard let v = views[h] else { return 0 }
+    return UInt(bitPattern: Unmanaged.passUnretained(v).toOpaque())
+}
+
+// adopt_pointer(handle, view): Lisp's own view (vessel's darwin-ui.lisp) known here by its handle, so the calls that
+// still live here -- a gesture, a context menu, an animation -- find it.  Goes when this file does.
+let adoptPointer: Call = { h, p, _, _, _, _ in
+    guard let raw = UnsafeRawPointer(bitPattern: p) else { return 0 }
+    views[h] = Unmanaged<UIView>.fromOpaque(raw).takeUnretainedValue()
+    return 1
+}
+
 // MARK: - registration
 
 func register(_ name: String, _ fn: Call) {
@@ -2159,6 +2174,8 @@ public func modusSwiftInstall() {
     register("ui_send_tap", sendTap)
     register("ui_resign", resign)
     register("ui_events_next", eventsNext)
+    register("ui_view_pointer", viewPointer)
+    register("ui_adopt_pointer", adoptPointer)
 }
 
 

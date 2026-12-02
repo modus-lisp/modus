@@ -2208,12 +2208,16 @@
 
         (#.+op-cons+
          (when *arm32-cons-label*
-           ;; SHARED: the cdr goes in now, the car in r12, the cons back in r12
+           ;; SHARED: the cdr pushed, the car in r12, the cons back in r12.
+           ;; The routine checks the heap first (a GC-CHECK just before is
+           ;; dropped, ARM32-NEXT-IS-UNLABELLED-CONS-P), and a collection in
+           ;; it scans both: r12 in the collector's saved registers, the cdr
+           ;; on the stack.
            (let ((pb (arm32-phys-reg (vreg 2))))
              (unless pb
                (arm32-load-vreg buf +arm-lr+ (vreg 2))
                (setf pb +arm-lr+))
-             (arm32-str buf pb +arm-r9+ 4))
+             (arm32-str-pre buf pb +arm-sp+ -4))
            (arm32-load-vreg buf +arm-r12+ (vreg 1))
            (arm32-bl buf *arm32-cons-label*)
            (arm32-store-vreg buf +arm-r12+ (vreg 0))
@@ -2624,6 +2628,9 @@
            (arm32-add-imm buf +arm-r9+ +arm-r9+ 0 16)))
 
         ((#.+op-gc-check+ #.+op-gc-check-n+ #.+op-gc-check-r+)
+         ;; a plain check just before a shared CONS: the routine checks
+         (when (and (= opcode +op-gc-check+) (arm32-next-is-unlabelled-cons-p mvm-pc))
+           (return-from arm32-translate-insn nil))
          ;; :GC-CHECK-N and :GC-CHECK-R share this clause.  They carry an
          ;; allocation SIZE (a constant, or a runtime value) so a back end can
          ;; check `VA + n < VL` rather than `VA < VL`.  None of x64, i386 or
@@ -3838,21 +3845,38 @@
           (format o "~A ~D ~D ~,1F ~,1F%~%" (first r) (second r) (third r)
                   (/ (second r) (max 1 (third r))) (/ (* 100.0 (second r)) (max 1 total))))))))
 
+(defvar *arm32-bytecode* nil "The bytecode being translated (for one-op lookahead).")
+(defvar *arm32-label-map* nil "Its bytecode offset -> label map.")
+
+(defun arm32-next-is-unlabelled-cons-p (next-pc)
+  "True when the shared CONS is on and the instruction at NEXT-PC is a CONS
+   that no branch lands on (the 68k's M68K-NEXT-IS-UNLABELLED-CONS-P)."
+  (and *arm32-cons-label* *arm32-bytecode*
+       (< next-pc (length *arm32-bytecode*))
+       (null (gethash next-pc *arm32-label-map*))
+       (eql (car (decode-instruction *arm32-bytecode* next-pc)) +op-cons+)))
+
 (defun arm32-emit-shared-routines (buf)
   "The shared CONS / OBJ-SUBTAG / ARRAY-LEN routines (*ARM32-SHARED*): the
    inline arms' instructions, with r12 for the operand and the result.  Only
    r12 and LR are touched; CONS and OBJ-SUBTAG need LR as a second scratch,
    so they keep the return address on the stack."
-  ;; CONS: car in r12, cdr already at [r9+4]
+  ;; CONS: car in r12, cdr pushed by the site.  The heap check first (the
+  ;; site's GC-CHECK fused away), then mark, store, tag, bump.
   (arm32-emit-label buf *arm32-cons-label*)
-  (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
+  (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)               ; [sp] ret, [sp+4] cdr
+  (arm32-cmp buf +arm-r9+ +arm-r10+)
+  (arm32-emit buf (logior (ash +arm-cc-cs+ 28) #x0B000000))   ; BLCS collector
+  (arm32-emit-fixup buf *arm32-gc-label* :bl)
   (arm32-str buf +arm-r12+ +arm-r9+ 0)
+  (arm32-ldr buf +arm-r12+ +arm-sp+ 4)
+  (arm32-str buf +arm-r12+ +arm-r9+ 4)
   (arm32-emit-kind-addr buf +arm-lr+ +arm-r9+)
   (arm32-mov-imm buf +arm-r12+ 0 2)
   (arm32-strb buf +arm-r12+ +arm-lr+ 0)
   (arm32-orr-imm buf +arm-r12+ +arm-r9+ 0 1)
   (arm32-add-imm buf +arm-r9+ +arm-r9+ 0 16)
-  (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4)
+  (arm32-ldr-post buf +arm-pc+ +arm-sp+ 8)                ; return, drop the cdr
   ;; OBJ-SUBTAG: the header's low byte TAGGED for a real heap object, else 0
   (let ((zero (mvm-make-label)))
     (arm32-emit-label buf *arm32-subtag-label*)
@@ -3892,12 +3916,14 @@
          (*arm32-subtag-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-array-len-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-genarith-stubs* nil)
+         (*arm32-bytecode* bytecode)
          (*arm32-hstack-push-slow-label* (mvm-make-label))
          (*arm32-hstack-pop-ext-label* (and *arm32-linux-mode* (mvm-make-label)))
          (*arm32-island* nil) (*arm32-island-cap* 0) (*arm32-island-used* 0)
          (*arm32-island-veneers* nil)
          (buf (make-arm32-buffer))
          (label-map (make-hash-table :test 'eql))
+         (*arm32-label-map* label-map)
          (bc bytecode)
          (len (length bc))
          (pc 0))

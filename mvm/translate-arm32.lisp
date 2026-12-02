@@ -3036,6 +3036,9 @@
         ;;; --- Calling-convention slots ---
         ;; nargs is stored RAW; :get-nargs tags it (<<1) on the way out.
         (#.+op-set-nargs+
+         (when (arm32-dense-p)
+           (arm32-bl buf (arm32-const-store-stub (arm32-nargs-addr) (logand (vreg 0) #xFF)))
+           (return-from arm32-translate-insn nil))
          (let ((n (logand (vreg 0) #xFF)))
            (arm32-load-imm32 buf +arm-r12+ n)
            (arm32-emit-store-abs buf +arm-r12+ (arm32-nargs-addr))))
@@ -3064,6 +3067,9 @@
              (arm32-str buf +arm-r12+ +arm-r11+ (arm32-spill-offset vd)))))
 
         (#.+op-set-mv-count+
+         (when (arm32-dense-p)
+           (arm32-bl buf (arm32-const-store-stub (arm32-mvcount-addr) (ash (vreg 0) 1)))
+           (return-from arm32-translate-insn nil))
          (let ((tagged (ash (vreg 0) 1)))
            (arm32-load-imm32 buf +arm-r12+ tagged)
            (arm32-emit-store-abs buf +arm-r12+ (arm32-mvcount-addr))))
@@ -3345,6 +3351,29 @@
    being translated, or NIL -- the small ladder images have no generic
    arithmetic, and their checked ops keep wrapping as before."
   (second (find name function-table :key #'first :test #'string-equal)))
+
+(defvar *arm32-const-store-stubs* nil
+  "ARM32-DENSE-P: an alist ((ADDR . VALUE) . label) of the stubs that store a
+   constant at a fixed runtime slot -- SET-NARGS and SET-MV-COUNT, ~30,000
+   sites a few distinct values cover -- emitted after the collector.")
+
+(defun arm32-const-store-stub (addr value)
+  "The label of the stub storing VALUE at ADDR (made on first use).  A site
+   is one BL: 4 bytes instead of 12."
+  (let ((key (cons addr value)))
+    (or (cdr (assoc key *arm32-const-store-stubs* :test #'equal))
+        (let ((l (mvm-make-label)))
+          (push (cons key l) *arm32-const-store-stubs*)
+          l))))
+
+(defun arm32-emit-const-store-stubs (buf)
+  (loop for ((addr . value) . label) in *arm32-const-store-stubs*
+        do (arm32-emit-label buf label)
+           (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
+           (arm32-load-imm32 buf +arm-r12+ value)
+           (let ((off (arm32-abs-base buf +arm-lr+ addr)))
+             (arm32-str buf +arm-r12+ +arm-lr+ off))
+           (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4)))
 
 (defvar *arm32-genarith-stubs* nil
   "ARM32-DENSE-P: an alist (GENERIC-label . stub-label) of the shared overflow
@@ -3916,6 +3945,7 @@
          (*arm32-subtag-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-array-len-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-genarith-stubs* nil)
+         (*arm32-const-store-stubs* nil)
          (*arm32-bytecode* bytecode)
          (*arm32-hstack-push-slow-label* (mvm-make-label))
          (*arm32-hstack-pop-ext-label* (and *arm32-linux-mode* (mvm-make-label)))
@@ -4009,6 +4039,7 @@
     (when *arm32-cons-label*
       (arm32-emit-shared-routines buf))
     (arm32-emit-genarith-stubs buf)
+    (arm32-emit-const-store-stubs buf)
     (when *arm32-exhausted-label*
       (arm32-emit-label buf *arm32-exhausted-label*)
       (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- an allocation does not fit; this machine needs more RAM~%") 137))

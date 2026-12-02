@@ -21,6 +21,8 @@
 #                        choice for SCRIPT -- MODUS_WIN64_OUT for build-win64-cli, else MODUS_CLI_OUT, ...)
 #   ENV="NAME=VALUE ..." more environment for SCRIPT, in build.conf and for SBCL's build (default:
 #                        MODUS_NO_JIT=1 for build-web.lisp, which refuses to run without it)
+#   INPUT_ARGS="..."     more arguments to make-builder-input.py (--repo NAME=PATH, --also PATH),
+#                        the same for the VPS round
 #   BOOT=kernel|disk     -kernel UKI (default) or the image as the disk's BOOTX64.EFI
 #   TEST_PSP=1           answer the report request with a fake PSP (our own key)
 #   VPSBG_OVMF=path      VPSBG's OVMF_SEV_MEASUREDBOOT_4M.fd (fetched and checked if unset)
@@ -41,7 +43,7 @@ export TMPDIR=${TMPDIR:-$W/tmp}; mkdir -p "$TMPDIR"
 VMPCK=""; [ -n "${TEST_PSP:-}" ] && VMPCK=$(python3 -c "import os;print(os.urandom(32).hex())") && echo $VMPCK > $W/vmpck.hex
 python3 scripts/make-builder-input.py $W/inputs.tar --script $SCRIPT --output $OUTPUT --out-var $OUT_VAR \
   --env MODUS_SOURCE_COMMIT=$COMMIT --env MODUS_BUILD_ID=$BUILD_ID "${ENV_ARGS[@]}" \
-  --ip 10.0.2.15 --gw 10.0.2.2 --port 8000 ${VMPCK:+--test-vmpck $VMPCK} ${CENSUS:+--census} || exit 2
+  --ip 10.0.2.15 --gw 10.0.2.2 --port 8000 ${VMPCK:+--test-vmpck $VMPCK} ${CENSUS:+--census} ${INPUT_ARGS:-} || exit 2
 say "inputs $(stat -c %s $W/inputs.tar) bytes sha256 $(sha256sum < $W/inputs.tar | cut -c1-64)"
 
 # ---- 2. the builder image and its UKI

@@ -17,6 +17,7 @@
 #      answer SSH too), delete the uploaded image.
 #
 #   IP=87.120.37.135 GW=172.16.0.1 (VPSBG runs no DHCP)  PORT=22 (proven reachable)
+#   SCRIPT OUTPUT OUT_VAR ENV INPUT_ARGS: what the round builds, as attested-build-local.sh takes them
 #   REF=path  WAIT=s (default 3600)  KEEP=1: leave the image attached (no detach/delete)
 #   LIVE=1: the image serves during the build too (build.conf :live); its status, log and
 #           console are fetched every 20 s into WORKDIR/vps/live/.  HOLD=s: it waits (up to s)
@@ -42,9 +43,14 @@ state(){ curl -s -m 20 -H "Authorization: Bearer $RTOK" $API/servers/$ID | pytho
 [ -f $W/builder-uki.efi ] && [ -f $W/expected-measurement.hex ] || { echo "run scripts/attested-build-local.sh $W first (it makes the UKI and the expected measurement before it boots)"; exit 2; }
 COMMIT=${MODUS_SOURCE_COMMIT:-$(git rev-parse HEAD)}; BUILD_ID=${MODUS_BUILD_ID:-$((16#${COMMIT:0:7}))}
 # the archive the VPS gets names ITS address; the local round's names slirp's
-python3 scripts/make-builder-input.py $W/inputs-vps.tar --script ${SCRIPT:-mvm/build-generic-cli.lisp} \
-  --output ${OUTPUT:-modus-linux-x64} --env MODUS_SOURCE_COMMIT=$COMMIT --env MODUS_BUILD_ID=$BUILD_ID \
-  --ip $IP --gw $GW --port $PORT ${LIVE:+--live} ${HOLD:+--hold-s $HOLD} || exit 2
+# SCRIPT, OUTPUT, OUT_VAR, ENV and INPUT_ARGS as the local round takes them: the same build
+SCRIPT=${SCRIPT:-mvm/build-generic-cli.lisp}; OUTPUT=${OUTPUT:-modus-linux-x64}
+OUT_VAR=${OUT_VAR:-$(python3 scripts/make-builder-input.py - --script $SCRIPT --print-out-var)} || exit 2
+case $SCRIPT in mvm/build-web.lisp) ENV=${ENV-MODUS_NO_JIT=1} ;; *) ENV=${ENV-} ;; esac
+ENV_ARGS=(); for e in $ENV; do ENV_ARGS+=(--env "$e"); done
+python3 scripts/make-builder-input.py $W/inputs-vps.tar --script $SCRIPT --output $OUTPUT --out-var $OUT_VAR \
+  --env MODUS_SOURCE_COMMIT=$COMMIT --env MODUS_BUILD_ID=$BUILD_ID "${ENV_ARGS[@]}" \
+  --ip $IP --gw $GW --port $PORT ${LIVE:+--live} ${HOLD:+--hold-s $HOLD} ${INPUT_ARGS:-} || exit 2
 say "inputs $(sha256sum < $W/inputs-vps.tar | cut -c1-64)  uki $(sha256sum < $W/builder-uki.efi | cut -c1-64)"
 
 # ---- 1. stage

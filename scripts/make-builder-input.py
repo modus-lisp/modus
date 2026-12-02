@@ -7,14 +7,29 @@ One ustar archive holding
                      build script, its environment, the outputs, the network to serve them on
 
   scripts/make-builder-input.py OUT.tar [--script mvm/build-generic-cli.lisp]
-      [--output modus-linux-x64] [--env NAME=VALUE ...]
+      [--output modus-linux-x64] [--out-var NAME] [--env NAME=VALUE ...]
       [--ip A.B.C.D --gw A.B.C.D | --dhcp | --no-net] [--port 80] [--test-vmpck HEX]
 
 The image hashes it (SHA-256, into the manifest), mounts it at / and runs build.conf
 (lib/bare-build-host.lisp).  Staged as \\modus\\inputs.tar on any FAT volume the firmware sees.
 The archive is deterministic: sorted names, mtime 0, uid/gid 0, mode 0644.
 """
-import argparse, io, os, subprocess, sys, tarfile
+import argparse, io, os, re, subprocess, sys, tarfile
+
+# The variable a build script takes its output path from.  Most read MODUS_CLI_OUT; a script
+# that wraps another under a different name is listed here, else the script's own first
+# (posix-getenv "MODUS_..._OUT") decides, else MODUS_CLI_OUT.
+OUT_VARS = {"mvm/build-generic-cli.lisp": "MODUS_CLI_OUT",  # MODUS_WIN64_OUT only under win64
+            "mvm/build-win64-cli.lisp": "MODUS_WIN64_OUT"}
+
+def out_var_for(tree, script):
+    if script in OUT_VARS:
+        return OUT_VARS[script]
+    try:
+        m = re.search(r'getenv\s+"(MODUS_[A-Z0-9_]*_OUT)"', open(os.path.join(tree, script)).read())
+    except OSError:
+        m = None
+    return m.group(1) if m else "MODUS_CLI_OUT"
 
 EXCLUDE_TOP = {"docs", "test", "tests", "web", "probes", "scripts", "systems", "tmp"}
 
@@ -44,7 +59,10 @@ def main():
     ap.add_argument("--tree", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--script", default="mvm/build-generic-cli.lisp")
     ap.add_argument("--output", default="modus-linux-x64")
-    ap.add_argument("--out-var", default="MODUS_CLI_OUT")
+    ap.add_argument("--out-var", help="the variable the script reads its output path from "
+                    "(default: by script, see OUT_VARS)")
+    ap.add_argument("--print-out-var", action="store_true",
+                    help="print the output variable for --script and exit (OUT is ignored)")
     ap.add_argument("--env", action="append", default=[])
     ap.add_argument("--ip", help="static IPv4 address (no DHCP); with --gw")
     ap.add_argument("--gw", help="the gateway every frame goes to")
@@ -59,6 +77,9 @@ def main():
                     help="with --live: before building, serve for up to this many seconds or until GET /go")
     ap.add_argument("--test-vmpck", help="TESTS ONLY: 64 hex, the key a fake PSP (test/snp/fake-psp.py) answers with")
     a = ap.parse_args()
+    a.out_var = a.out_var or out_var_for(a.tree, a.script)
+    if a.print_out_var:
+        print(a.out_var); return
 
     env = [e.split("=", 1) for e in a.env]
     env.append([a.out_var, "/out/" + a.output])

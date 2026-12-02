@@ -1858,12 +1858,14 @@
 ;;; i386's fixnum range.
 (when *cl-repl-32-p*
   (dolist (pair (append
-                 ;; :ARM32's scratch at #x0FE00000.. is mapped DRAM above its
-                 ;; stack and L1 table; only i386's heap covers those addresses.
                  ;; i386 runs the hosted picture: the hosted CLI's scratch pages
-                 ;; in the fixed block (build-i386-cli.lisp)
-                 (if *cl-repl-i386-p* '(("#x0FE00000" . "#x10004000")
-                                        ("#x0FF00000" . "#x10008000")) nil)
+                 ;; in the fixed block (build-i386-cli.lisp).  :ARM32 the same,
+                 ;; at the hosted arm32 CLI's addresses (build-arm32-cli.lisp):
+                 ;; its boot stub maps only what the image uses, sized to the RAM.
+                 (cond (*cl-repl-i386-p* '(("#x0FE00000" . "#x10004000")
+                                           ("#x0FF00000" . "#x10008000")))
+                       (*cl-repl-arm32-p* '(("#x0FE00000" . "#x10001000")
+                                            ("#x0FF00000" . "#x10002000"))))
                  '(("4611686018427387903" . "536870911")
                   ("-4611686018427387903" . "-536870911"))))
     (let ((at (search (car pair) *cli-arch-io-scratch-source*)))
@@ -4767,6 +4769,12 @@
 (when cl-user::*cl-repl-arm32-p*
   (cl-user::mvm-load "boot/boot-linux-arm32.lisp")
   (cl-user::mvm-load "boot/boot-arm32-cl.lisp")
+  ;; the crypto-only build's fixed state block (*CRYPTO-ONLY-SOURCE*): the boot
+  ;; stub backs it with RAM (64 KB: crypto touches E1000-STATE-BASE + #x5D0 at
+  ;; most, FE-SCRATCH-BASE is + #x900)
+  (when cl-user::*crypto-only-p*
+    (setf (symbol-value (intern "*ARM32-CL-EXTRA-MAPS*" "MODUS.MVM"))
+          (list (cons #x0F900000 #x10000))))
   (funcall (intern "INSTALL-ARMV7-TRANSLATOR" "MODUS.MVM"))
   (funcall (intern "ARM32-SET-CL-BARE-MODE" "MODUS.MVM"))
   (setf (symbol-value (intern "*ARM32-UART-OVERRIDE*" "MODUS.MVM"))
@@ -5404,6 +5412,10 @@
       (write-sequence (kernel-image-image-bytes image) out))
     (format t "~%Wrote ~D bytes to ~A~%"
             (length (kernel-image-image-bytes image)) path)
+    ;; arm32: the entry stub places the heap after the image: word 1 is its length
+    (when cl-user::*cl-repl-arm32-p*
+      (format t "~&;; arm32: image end VA #x~X~%"
+              (funcall (intern "ARM32-CL-PATCH-IMAGE-SIZE" "MODUS.MVM") path)))
     ;; i386: the entry stub places its page tables after the image, which it
     ;; finds through its own Multiboot header's load_end_addr
     (when cl-user::*cl-repl-i386-p*
@@ -5528,8 +5540,7 @@
          (format t "~&;; ppcmac first stage: ~A (~D bytes)~%" boot (length elf))))
       ;; ---- ARMv7 QEMU virt (boot-arm32-cl.lisp's map) -----------------
       ;; The image runs at VA #x10000 and grows up; the stack grows DOWN from
-      ;; +ARM32-CL-STACK-TOP+, and the L1 table sits above it.  Everything
-      ;; lives in the low 256 MB section window (PA #x40000000..).
+      ;; +ARM32-CL-STACK-TOP+ (pages the stub maps from the RAM it finds).
       (cl-user::*cl-repl-arm32-p*
        (let ((gaps (symbol-value (intern "*ARM32-UNIMPL-OPCODES*" "MODUS.MVM"))))
          (if gaps
@@ -5538,16 +5549,13 @@
              (format t "~&;; arm32: no unimplemented opcodes or traps.~%")))
        (let* ((image-end (+ (symbol-value (intern "+ARM32-CL-LOAD-VA+" "MODUS.MVM"))
                             (length (kernel-image-image-bytes image))))
-              (stack-top (symbol-value (intern "+ARM32-CL-STACK-TOP+" "MODUS.MVM")))
-              (l1 (symbol-value (intern "+ARM32-CL-L1-VA+" "MODUS.MVM"))))
+              (stack-top (symbol-value (intern "+ARM32-CL-STACK-TOP+" "MODUS.MVM"))))
          (format t "~&;; arm32 map: image VA #x10000 .. #x~X (~,1F MB), stack top #x~X, ~
-                   L1 #x~X, heap #x10000000..~%"
-                 image-end (/ image-end 1048576.0) stack-top l1)
+                   heap #x10000000.. sized to the RAM at boot~%"
+                 image-end (/ image-end 1048576.0) stack-top)
          (when (> (+ image-end #x1000000) stack-top)
            (error "arm32 layout: the image ends at #x~X, within 16 MB of the stack ~
-                   top #x~X; the stack would grow into native code." image-end stack-top))
-         (when (< l1 stack-top)
-           (error "arm32 layout: the L1 table #x~X is below the stack top #x~X." l1 stack-top))))
+                   top #x~X; the stack would grow into native code." image-end stack-top))))
       (cl-user::*cl-repl-virt-p*
         ;; ---- QEMU virt (fixpoint MMU) ----------------------------------
         ;; Image loads at VA 0x80000 and grows UP; the stack grows DOWN from

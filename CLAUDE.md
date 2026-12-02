@@ -1249,14 +1249,25 @@ boot.  Measured: `(+ 1 2)`, `(expt 2 100)`, DEFSTRUCT, `(machine-type)` =>
 "armv7l", a working clock (482 s of wall time read as 482028331 us), and 960 MB
 of churn through 59 collections with a live 2000-element list intact.
 
-**It runs the HOSTED arm32 address picture, built with the MMU.**  QEMU virt
-has RAM only from `#x40000000` (above the 2^29 a tagged MEM-REF address can
-express) and PCIe MMIO across `#x10000000..`, so `boot/boot-arm32-cl.lisp`
-maps 1 MB sections: VA `#x0..#x0FFFFFFF` -> PA `#x40000000` (the image at VA
-`#x10000` is exactly where QEMU loads it), VA `#x10000000..#x2FFFFFFF` -> PA
-`#x50000000` (fixed block, heap, kind map at boot-linux-arm32's addresses), VA
-`#x30000000` -> the PL011, VA `#xDEA00000` -> NIL's page; then turns the MMU on
-and `SUB pc, pc, #0x40000000` into VA space.  The translator's
+**It runs the HOSTED arm32 address picture, built with the MMU, SIZED TO THE RAM
+(2026-12-02).**  QEMU virt has RAM only from `#x40000000` (above the 2^29 a
+tagged MEM-REF address can express) and PCIe MMIO across `#x10000000..`, so
+`boot/boot-arm32-cl.lisp` maps the image at VA `#x10000` in 1 MB sections and
+everything else with 4 KB pages carved from the RAM above the image: the low block
+and both semispaces at `#x10000000`, the kind map at `#x1FC00000`, the stack below
+`#x0F000000`, NIL's page; the PL011 at VA `#x30000000`.  The RAM size is
+`MODUS_ARM32_RAM_MB` if the build names one, else the device tree's `/memory`
+node (QEMU's shim passes it in r2); the heap span is what is left less a
+sixteenth for the kind map, at most 248 MB (`MODUS_ARM32_MAX_HEAP_MB` lowers it).
+The image's word 1 is its own length, patched by the build.  The stub's choices
+are at VA `#x1000` (`+ARM32-CL-VARS-VA+`).  Too little RAM says so on the UART
+("MODUS: not enough memory", or "heap exhausted ... needs more RAM" from the
+collector or a sized allocation check -- one shared routine, not one per site)
+and stops; it used to need `-m 1024` and die silently.  Measured with
+`MODUS_SHAKE=1 MODUS_SMALL_IMAGE=1` (21.6 MB image, 2.1 MB live after boot):
+32 MB boots (20 collections), 28/24 MB run out of heap during boot, 22 MB
+cannot place the heap.  The two scratch pages are the hosted CLI's
+(`#x10001000` / `#x10002000`, in the low block).  The translator's
 `*ARM32-CL-BARE*` mode (`ARM32-SET-CL-BARE-MODE`) is BARE traps over the HOSTED
 layout — globals `#x10000A00`, handler block `#x10000000`, and the native
 collector with the hosted geometry — so nothing in the collector or the runtime

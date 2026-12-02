@@ -1219,12 +1219,36 @@
     (arm32-emit-label buf done)
     (arm32-pop buf +arm32-r1-r3+)))
 
+(declaim (special *arm32-cl-bare*))   ; defined with the bare-mode switches below
 (defun arm32-emit-fatal (buf msg status)
   "Hosted Linux: MSG on stderr, then exit_group(STATUS).  Never returns; the
    text follows an unreachable UDF."
   (let* ((bytes (map 'vector #'char-code msg))
          (n (length bytes))
          (text (mvm-make-label)))
+    ;; BARE (the CL image): no system call to make -- an SVC is an unhandled
+    ;; SWI and the machine just stops, silently.  MSG goes to the UART and the
+    ;; core spins (boot-i386-cl's "says so and stops").
+    (when *arm32-cl-bare*
+      (let ((top (mvm-make-label)) (stop (mvm-make-label)))
+        (arm32-emit-pcrel-addr buf +arm-r0+ text)
+        (arm32-load-imm32 buf +arm-r1+ (arm32-uart-base))
+        (arm32-load-imm32 buf +arm-r2+ n)
+        (arm32-emit-label buf top)
+        (arm32-cmp-imm buf +arm-r2+ 0 0)
+        (arm32-b-cond buf +arm-cc-eq+ stop)
+        (arm32-mem buf +arm-r3+ +arm-r0+ 1 :load t :byte t :post t)
+        (arm32-str buf +arm-r3+ +arm-r1+ 0)
+        (arm32-sub-imm buf +arm-r2+ +arm-r2+ 0 1)
+        (arm32-b buf top)
+        (arm32-emit-label buf stop)
+        (arm32-b buf stop)
+        (arm32-emit-label buf text)
+        (loop for i from 0 below n by 4
+              do (arm32-emit buf (loop for k from 0 below 4
+                                       sum (ash (if (< (+ i k) n) (aref bytes (+ i k)) 0)
+                                                (* 8 k)))))
+        (return-from arm32-emit-fatal nil)))
     (arm32-mov-imm buf +arm-r0+ 0 2)
     (arm32-emit-pcrel-addr buf +arm-r1+ text)
     (arm32-load-imm32 buf +arm-r2+ n)
@@ -2564,8 +2588,12 @@
                (arm32-cmp buf +arm-r12+ +arm-r10+)
                (arm32-b-cond buf +arm-cc-cc+ ok)
                ;; Still does not fit after a collection: the heap is too small
-               ;; for this object.  The collector's own exhausted signal.
-               (arm32-emit-bkpt buf #xF0)
+               ;; for this object.  The collector's own exhausted signal --
+               ;; on the bare image, said on the UART (a BKPT there is an
+               ;; unhandled abort: the machine just stops).
+               (if *arm32-exhausted-label*
+                   (arm32-bl buf *arm32-exhausted-label*)
+                   (arm32-emit-bkpt buf #xF0))
                (arm32-emit-label buf ok))
              (return-from arm32-translate-insn nil)))
          ;; CMP r9(VA), r10(VL); trap if VA >= VL
@@ -3298,6 +3326,11 @@
   "Tag 9 (an object) at address #xBA0, which is never mapped: as a value it
    faults when dereferenced, as a header it is a nonsense subtag #xA9.")
 
+(defvar *arm32-exhausted-label* nil
+  "Bare CL image: the label of the one routine that says an allocation does not
+   fit (on the UART) and stops, emitted after the collector -- one copy, not one
+   per sized :gc-check site.  NIL elsewhere (hosted: BKPT #xF0 at the site).")
+
 (defvar *arm32-gc-label* nil
   "Label of the hosted collector while translating a hosted module, else NIL
    (then :gc-check is the old BKPT and no allocation marks are emitted).")
@@ -3529,9 +3562,11 @@
           ;; word) -- what any runaway recursion ends in here, since the
           ;; interpreter keeps its frames on the heap.  x86-64's text and 137.
           (here exhausted)
-          (if *arm32-linux-mode*
-              (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- the live data does not fit the heap after a full collection~%") 137)
-              (arm32-emit-bkpt buf #xF0)))
+          (cond (*arm32-linux-mode*
+                 (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- the live data does not fit the heap after a full collection~%") 137))
+                (*arm32-cl-bare*
+                 (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- the live data does not fit the heap; this machine needs more RAM~%") 137))
+                (t (arm32-emit-bkpt buf #xF0))))
         ;; ================= SCAN (r0 = slot address) =================
         (let ((ret (lbl)) (isptr (lbl)) (kobj (lbl)) (kok (lbl)) (notfwd (lbl))
               (obj (lbl)) (ovf (lbl)) (cl (lbl)))
@@ -3649,6 +3684,7 @@
         *arm32-unimpl-opcodes* nil)
   (let* ((*arm32-v7* v7)
          (*arm32-gc-label* (and (arm32-hosted-layout-p) (mvm-make-label)))
+         (*arm32-exhausted-label* (and *arm32-cl-bare* (mvm-make-label)))
          (*arm32-hstack-push-slow-label* (mvm-make-label))
          (*arm32-hstack-pop-ext-label* (and *arm32-linux-mode* (mvm-make-label)))
          (*arm32-island* nil) (*arm32-island-cap* 0) (*arm32-island-used* 0)
@@ -3732,6 +3768,9 @@
       (arm32-emit-divmod buf))
     (when *arm32-gc-label*
       (arm32-emit-gc-collector buf))
+    (when *arm32-exhausted-label*
+      (arm32-emit-label buf *arm32-exhausted-label*)
+      (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- an allocation does not fit; this machine needs more RAM~%") 137))
     (arm32-emit-hstack-helpers buf)
 
     ;; Resolve branch fixups

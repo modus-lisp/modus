@@ -4008,6 +4008,31 @@
             (setq k (+ k 1)))
           (setq v (+ v 1))))
       (+ +vreg-v4+ count)))
+;;; THE TEMPS ACROSS A SETJMP.  A temp holds a value across a sub-form -- (SETF (CAR BOX) (HANDLER-CASE
+;;; ...)) keeps BOX in V4 while the HANDLER-CASE compiles -- and V4..V8 survive a CALL (callee-saved), but
+;;; not a LONGJMP: the thrower's epilogues never run, and aarch64's SETJMP parks only the local registers
+;;; (V9..V13).  The landing then wrote through whatever the thrower left in V4: a memory fault, and a
+;;; worker whose thread ended by an error or ABORT-THREAD died.  So the live temps that are registers go
+;;; on the stack just before the SETJMP, and stay there for the frame's whole extent: the landing path pops
+;;; them back (a longjmp restores the SP the setjmp saw, so they are where it left them), and the normal
+;;; path discards them after the body.  (Popped right after the trap, the body's own pushes reused those
+;;; words and the landing read the body's.)  A lexical exit out of the body pops them by its label's push
+;;; depth.  Returns the saved registers, last pushed first: %EMIT-SETJMP-POPS pops them.  DEST, the
+;;; form's own result register, is never one of them: it is often a temp the caller allocated to receive
+;;; the value, and popping its old contents back would overwrite the result.
+(defun %emit-setjmp (&optional dest)
+  (let ((saved nil))
+    (dotimes (k *temp-reg-counter*)
+      (let ((v (%temp-vreg-for k)))
+        (when (and (>= v +vreg-v4+) (<= v +vreg-v8+) (not (eql v dest)))
+          (emit-ir :push v)
+          (push v saved))))
+    (emit-ir :trap #x0510)
+    saved))
+
+(defun %emit-setjmp-pops (saved)
+  (dolist (v saved) (emit-ir :pop v)))
+
 (defun alloc-temp-reg ()
   "Allocate the next temporary register (V4-V15).
    V4-V8 map to physical registers; V9-V15 are spill slots that the
@@ -14388,7 +14413,7 @@
         (compile-form body-form env dest)
         ;; Build unified handler with type dispatch
         ;; All clauses collapsed into: (let ((var *current-condition*)) (cond ...))
-        (let* ((handler-label (make-compiler-label))
+        (let* ((saved-temps nil) (handler-label (make-compiler-label))
                (end-label (make-compiler-label))
                ;; Build unified handler body: type-dispatch on *current-condition*
                ;; (cond ((typep *cc* 'T1) (let ((v1 *cc*)) body1))
@@ -14470,7 +14495,7 @@
           ;; handler stack at 0x10000400 before saving its own state at
           ;; 0x10000180. CLEAR-HANDLER (#x0512) pops, so nested
           ;; handler-cases don't tear down their parent's setjmp frame.
-          (emit-ir :trap #x0510)
+          (setq saved-temps (%emit-setjmp dest))
           (emit-ir :mov dest +vreg-vr+)
           (emit-ir :bnnull dest handler-label)
           ;; === Normal path: body ===
@@ -14491,9 +14516,13 @@
                  (*uwp-cleanups* (cons (list* my-seq env nil) *uwp-cleanups*)))
             (compile-form body-form env dest))
           (emit-ir :trap #x0512)
+          (%emit-setjmp-pops saved-temps)               ; the normal path's copies, discarded
           (emit-ir :br end-label)
           ;; === Handler path: dispatch on condition type ===
           (emit-ir-label handler-label)
+          ;; the landing: the temps the setjmp saved come back (the depth is the setjmp's)
+          (setq *ir-push-depth* (+ *ir-push-depth* (length saved-temps)))
+          (%emit-setjmp-pops saved-temps)
           ;; A HARDWARE FAULT arrives here with no condition object: the
           ;; signal stub cannot allocate, so it only records the signal
           ;; number.  %TAKE-PENDING-FAULT turns that into *CURRENT-CONDITION*
@@ -25450,7 +25479,7 @@
     ;; Setjmp: saves CPU context. Returns 0 on first call (normal path),
     ;; nonzero when longjmp causes re-entry (error path).
     ;; ---------------------------------------------------------------
-    (emit-ir :trap #x0510)                        ; setjmp
+    (emit-ir :trap #x0510)                        ; setjmp (its landing re-longjmps: no temps to keep)
     (emit-ir :mov check-reg +vreg-vr+)            ; check-reg = 0 or nonzero
     (emit-ir :bnnull check-reg error-label)        ; nonzero → error path
     (free-temp-reg)                                ; check-reg no longer needed

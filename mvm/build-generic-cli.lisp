@@ -221,6 +221,24 @@
 (load (merge-pathnames "build-cli-common.lisp"
                        (directory-namestring (truename *load-truename*))))
 
+;; THE PIECES ARE DONE WITH.  *FULL-SOURCE* is assembled from ~50 CL-USER
+;; globals named *...-SOURCE* (one per file or slot, *ALL-RUNTIME-SOURCE* a
+;; second copy of most of them); nothing reads them once it is built, and on a
+;; hosted modus builder they are ~140 MB of 32-bit strings live through the whole
+;; compile.  Released here, as soon as it is assembled and read-checked:
+;; before WIN64-CONFIGURE-BUILD, which copies *FULL-SOURCE* once more (a builder
+;; ran out of heap there below 800 MB with the pieces still live).
+(let ((cu (find-package "COMMON-LISP-USER")))
+  (do-symbols (s cu)
+    (let ((n (symbol-name s)))
+      (when (and (eq (symbol-package s) cu) (boundp s)
+                 (> (length n) 8) (string= "-SOURCE*" n :start2 (- (length n) 8))
+                 (char= (char n 0) #\*)
+                 (not (string= n "*FULL-SOURCE*"))
+                 (stringp (symbol-value s)))
+        (setf (symbol-value s) nil)))))
+
+
 ;;; ============================================================
 ;;; 6. Build the image
 ;;; ============================================================
@@ -418,21 +436,6 @@
 
 (format t "~%Compiling generic image (~D chars)...~%"
         (length cl-user::*full-source*))
-
-;; THE PIECES ARE DONE WITH.  *FULL-SOURCE* is assembled from ~50 CL-USER
-;; globals named *...-SOURCE* (one per file or slot, *ALL-RUNTIME-SOURCE* a
-;; second copy of most of them); nothing reads them once it is built, and on a
-;; hosted modus builder they are ~140 MB of 32-bit strings live through the whole
-;; compile.  Released here, before BUILD-IMAGE.
-(let ((cu (find-package "COMMON-LISP-USER")))
-  (do-symbols (s cu)
-    (let ((n (symbol-name s)))
-      (when (and (eq (symbol-package s) cu) (boundp s)
-                 (> (length n) 8) (string= "-SOURCE*" n :start2 (- (length n) 8))
-                 (char= (char n 0) #\*)
-                 (not (string= n "*FULL-SOURCE*"))
-                 (stringp (symbol-value s)))
-        (setf (symbol-value s) nil)))))
 
 (let ((image (cl-user::host-build-image :target (if cl-user::*cli-win64* :win64 :linux-x64)
                                          ;; handed over: nothing reads it after

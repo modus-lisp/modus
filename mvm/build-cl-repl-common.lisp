@@ -4511,6 +4511,12 @@
            (not (equal (sb-ext:posix-getenv "MODUS_I386_POOL_LITERALS") "0")))
   (setq *narrow-literals-p* t
         *string32-p* nil))
+;; bare arm32 the same (i386's reasons, the same 32-bit string layout).
+;; MODUS_ARM32_POOL_LITERALS=0: the old way.
+(when (and cl-user::*cl-repl-arm32-p*
+           (not (equal (sb-ext:posix-getenv "MODUS_ARM32_POOL_LITERALS") "0")))
+  (setq *narrow-literals-p* t
+        *string32-p* nil))
 ;; ... and with MODUS_NARROW_STRINGS=1, the 68k Mac's narrow strings: pooled
 ;; literals one byte a character (they were 4: 535 K characters, 2.1 MB of the
 ;; resident image), every fresh string narrow (MODUS_WIDE_STRINGS=1 keeps wide
@@ -4779,6 +4785,25 @@
   (funcall (intern "ARM32-SET-CL-BARE-MODE" "MODUS.MVM"))
   (setf (symbol-value (intern "*ARM32-UART-OVERRIDE*" "MODUS.MVM"))
         (symbol-value (intern "+ARM32-CL-UART-VA+" "MODUS.MVM")))
+  ;; The 68k's and i386's compiler-side size options (each with its off switch):
+  ;; - a call to a fixed-arity function stores no argument count
+  ;;   (*ELIDE-FIXED-NARGS*): sound, arm32 images have no call pads, so a
+  ;;   run-time redefinition never reaches the image's own callers.
+  ;;   MODUS_ARM32_FIXED_NARGS=1 keeps every store.
+  ;; - live temps are not saved around a call (*CALL-TEMPS-SURVIVE*): V4-V7 are
+  ;;   r4-r7, which every prologue pushes, and V8.. are spill slots in the
+  ;;   caller's own frame.  MODUS_ARM32_CALL_TEMPS=save keeps them.
+  ;; - a type-error arm passes its type as a small integer, a quoted symbol's
+  ;;   miss arm its slot index alone (MODUS_TYPE_ERROR_CODES=0 /
+  ;;   MODUS_STATIC_SYMBOL_SHORT_MISS=0).
+  (setf *elide-fixed-nargs*
+        (not (equal (sb-ext:posix-getenv "MODUS_ARM32_FIXED_NARGS") "1")))
+  (setf *call-temps-survive*
+        (not (equal (sb-ext:posix-getenv "MODUS_ARM32_CALL_TEMPS") "save")))
+  (unless (equal (sb-ext:posix-getenv "MODUS_TYPE_ERROR_CODES") "0")
+    (setf *type-error-codes* (make-hash-table :test 'equal)))
+  (unless (equal (sb-ext:posix-getenv "MODUS_STATIC_SYMBOL_SHORT_MISS") "0")
+    (setf *static-symbol-short-miss* t))
   (format t "~&;; CONSOLE: PL011 at VA 30000000 -> PA 09000000 (QEMU virt, arm32)~%"))
 
 ;;; DIVERGENCE 6/7 (:X64 arm) — the x86-64 boot descriptor and console.

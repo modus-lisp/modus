@@ -4344,6 +4344,36 @@
    ~20 MB of it.  EMIT-IR shares them; nothing mutates an IR string or tells two
    equal ones apart, so nothing emitted changes.")
 
+;; ONE COPY OF EACH INSTRUCTION, TOO.  The whole module's IR is live at the end of
+;; phase 1 -- the compile's peak -- and most of its instructions repeat: over the
+;; builder CLI's 4.9 M instructions (12.8 M conses below the spine) there are 1.1 M
+;; distinct ones (2.4 M conses).  Nothing after phase 1 changes an instruction in place
+;; (the passes build new ones: %IR-DATAFLOW copies what it rewrites) or tells two equal
+;; ones apart, except by EQ on a :FRAME-ENTER (%IR-FRAME-ENTER-CODES), which is never
+;; shared; labels are unique and not worth a table entry.  Only instructions whose
+;; operands are all atoms are shared, so no literal structure is ever merged.
+(defvar *ir-insn-pool* nil
+  "During a whole-module compile (MVM-COMPILE-ALL, not a run-time one): an EQUAL table
+   holding one copy of each finished instruction (see %IR-SHARE-INSNS).")
+
+(defun %ir-share-insns (ir)
+  "IR (a function's finished instruction list) with each poolable instruction replaced
+   by its pooled copy, in place; IR."
+  (let ((pool *ir-insn-pool*))
+    (when pool
+      (do ((tail ir (cdr tail))) ((not (consp tail)))
+        (let ((insn (car tail)))
+          (when (and (consp insn)
+                     (not (eq (car insn) :label))
+                     (not (eq (car insn) :frame-enter))
+                     (do ((a (cdr insn) (cdr a))) ((not (consp a)) (null a))
+                       (when (consp (car a)) (return nil))))
+            (let ((hit (gethash insn pool)))
+              (if hit
+                  (setf (car tail) hit)
+                  (setf (gethash insn pool) insn)))))))
+    ir))
+
 (defun %ir-pool-strings (args)
   "ARGS (an instruction's fresh &REST list) with each string replaced by its
    pooled copy, in place."
@@ -39260,6 +39290,7 @@
         (*fn-global-refs* (and *ir-dce-roots* (make-hash-table :test 'equal)))
         ;; one copy of each string the module's IR names (see EMIT-IR)
         (*ir-string-pool* (and (not *mvm-eval-runtime-p*) (make-hash-table :test 'equal)))
+        (*ir-insn-pool* (and (not *mvm-eval-runtime-p*) (make-hash-table :test 'equal)))
         (all-ir nil))
     (declare (special *uwp-seq-counter*))   ; #248: reset per unit in-image too
     ;; REPRODUCIBLE BUILDS: reset the compiler's own gensym counter so the
@@ -39379,19 +39410,19 @@
                (let ((info (car sub-result))
                      (ir (cdr sub-result)))
                  (when (and info ir)
-                   (push (cons info ir) all-ir)))))
+                   (push (cons info (%ir-share-insns ir)) all-ir)))))
             ;; Single result
             (t
              (let ((info (car result))
                    (ir (cdr result)))
                (when (and info ir)
-                 (push (cons info ir) all-ir))))))
+                 (push (cons info (%ir-share-insns ir)) all-ir))))))
         ;; Drain any flet/labels IR collected during this form's compilation
         (dolist (flet-result *pending-flet-ir*)
           (let ((info (car flet-result))
                 (ir (cdr flet-result)))
             (when (and info ir)
-              (push (cons info ir) all-ir)))))
+              (push (cons info (%ir-share-insns ir)) all-ir)))))
        (error (e2)
          ;; Hard failure OUTSIDE the inner recovery (source-location setup,
          ;; recovery path, or post-result collection).  Report the form-index

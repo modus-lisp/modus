@@ -1,10 +1,11 @@
 #!/bin/bash
 # attested-build-local.sh -- one whole attested-builder round under local QEMU + OVMF (TCG):
 #   1. the input archive (scripts/make-builder-input.py): this tree + build.conf;
-#   2. the builder image (mvm/build-uefi-builder.lisp) and its UKI (scripts/make-uki.py);
+#   2. the builder image (mvm/build-uefi-builder.lisp) and its UKI (scripts/make-uki.py), the
+#      archive IN it as the section .inputs -- so the launch measurement covers the inputs;
 #   3. boot it with -m 1024 as VPSBG's measured boot does -- the UKI as -kernel, an empty
-#      command line, the inputs as \modus\inputs.tar on a second FAT disk standing in for
-#      the VM's ESP, virtio-net (modern only) behind QEMU user networking;
+#      command line, no disk (the image reads no file system), virtio-net (modern only)
+#      behind QEMU user networking;
 #   4. wait for it to serve;
 #   5. fetch /attest/manifest.txt, report-status.txt, report.bin, log.txt, memmap.txt and
 #      every output the manifest names, over a hostfwd on 127.0.0.1 (ephemeral port);
@@ -54,7 +55,7 @@ if [ -z "${BUILDER:-}" ]; then
 fi
 printf 'ID=modus\nNAME="Modus attested builder"\nVERSION_ID=%s\n' "${COMMIT:0:12}" > $W/osrel
 : > $W/cmdline
-python3 scripts/make-uki.py $BUILDER $W/builder-uki.efi $W/osrel $W/cmdline >/dev/null || exit 2
+python3 scripts/make-uki.py $BUILDER $W/builder-uki.efi $W/osrel $W/cmdline --inputs $W/inputs.tar >/dev/null || exit 2
 say "builder $(sha256sum < $BUILDER | cut -c1-64)  uki $(sha256sum < $W/builder-uki.efi | cut -c1-64)"
 
 # ---- the expected SNP launch measurement under VPSBG's measured-boot firmware
@@ -68,13 +69,12 @@ if [ "$(sha256sum < "$FW" | cut -c1-64)" = $FW_SHA ]; then
   say "expected launch measurement (VPSBG measured boot, 1 vCPU, Milan): $MEAS"
 else bad "VPSBG firmware sha256 is not $FW_SHA"; fi
 
-# ---- 3. boot: the inputs on a FAT disk, the UKI by -kernel
-ESP=$W/esp.img; SZ=$(( $(stat -c %s $W/inputs.tar) / 1048576 + 16 ))
-rm -f $ESP; dd if=/dev/zero of=$ESP bs=1M count=$SZ status=none
-mformat -i $ESP :: && mmd -i $ESP ::/modus && mcopy -i $ESP $W/inputs.tar ::/modus/inputs.tar || exit 2
+# ---- 3. boot: the UKI (inputs inside) by -kernel, or as a disk's BOOTX64.EFI (BOOT=disk)
 if [ "${BOOT:-kernel}" = disk ]; then
-  mmd -i $ESP ::/EFI ::/EFI/BOOT && mcopy -i $ESP $W/builder-uki.efi ::/EFI/BOOT/BOOTX64.EFI || exit 2
-  KARGS=()
+  ESP=$W/esp.img; SZ=$(( $(stat -c %s $W/builder-uki.efi) / 1048576 + 16 ))
+  rm -f $ESP; dd if=/dev/zero of=$ESP bs=1M count=$SZ status=none
+  mformat -i $ESP :: && mmd -i $ESP ::/EFI ::/EFI/BOOT && mcopy -i $ESP $W/builder-uki.efi ::/EFI/BOOT/BOOTX64.EFI || exit 2
+  KARGS=(-drive format=raw,file=$ESP,if=virtio)
 else KARGS=(-kernel $W/builder-uki.efi -append ''); fi
 cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/vars.fd
 PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])")
@@ -82,7 +82,7 @@ rm -f $W/serial.txt
 qemu-system-x86_64 -M pc -m ${MEM:-1024} -smp 1 -display none -no-reboot -monitor none \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=$W/vars.fd \
-  -drive format=raw,file=$ESP,if=virtio "${KARGS[@]}" \
+  "${KARGS[@]}" \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:8000 \
   -device virtio-net-pci,netdev=n0,disable-legacy=on \
   -serial file:$W/serial.txt &
@@ -93,7 +93,7 @@ say "qemu pid $QP, results on 127.0.0.1:$PORT"
 
 # ---- 4. wait
 while kill -0 $QP 2>/dev/null; do
-  grep -aq "AB-SERVING\|AB-NET no\|AB-NET failed\|REPL-DIED\|AB-AUTORUN-DIED" $W/serial.txt 2>/dev/null && break
+  grep -aq "AB-SERVING\|AB-NET no\|AB-NET failed\|AB-INPUTS none\|REPL-DIED\|AB-AUTORUN-DIED" $W/serial.txt 2>/dev/null && break
   (( $(date +%s) - T0 > ${TIMEOUT:-7200} )) && { bad "timed out"; break; }
   sleep 10
 done
@@ -130,7 +130,7 @@ echo "--- manifest"; cat $W/got/manifest.txt
 # ---- 6. outputs vs the manifest and vs SBCL
 grep -q "^result ok$" $W/got/manifest.txt || bad "the manifest says: $(grep ^result $W/got/manifest.txt)"
 grep -q "^inputs $(stat -c %s $W/inputs.tar) sha256:$(sha256sum < $W/inputs.tar | cut -c1-64)$" $W/got/manifest.txt \
-  && say "manifest inputs == the archive we staged" || bad "manifest inputs != the archive we staged"
+  && say "manifest inputs == the archive in the UKI" || bad "manifest inputs != the archive in the UKI"
 while read -r kind path size hash; do
   [ "$kind" = output ] || continue
   f=$W/got/$(basename $path)

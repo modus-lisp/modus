@@ -324,9 +324,11 @@ file in-image, writes a manifest, asks the PSP for a report with
   when it does not fit.  Measured: Debian OVMF at `-m 1024` has free RAM to 0x3EAA0000; the
   VPS's disk-boot firmware (its Ubuntu's e820) to 0x3C7DA000.  **VPSBG's measured-boot
   firmware's map is not yet measured**; the first real round prints it.
-* **Inputs**: `\modus\inputs.tar` (scripts/make-builder-input.py) on any FAT file system the
-  firmware has, read before ExitBootServices in SNP mode too; hashed in-image (SHA-256, natrium
-  baked into the image) before use.  Stage it as `/boot/efi/modus/inputs.tar` from Ubuntu.
+* **Inputs** (since `attested-measured-inputs`): the archive (scripts/make-builder-input.py) is
+  a PE section of the UKI, `.inputs` (scripts/make-uki.py `--inputs`), so the LAUNCH
+  MEASUREMENT covers it -- see "The inputs are measured" below.  The stub copies it out of its
+  own loaded image before ExitBootServices; no file system is read, nothing is staged on the
+  VM's disk.  Hashed in-image too (SHA-256, the manifest's `inputs` line, now informational).
 * **Network on the VPS**: no DHCP, so build.conf names the address: `:ip "87.120.37.135"
   :gw "172.16.0.1"` (the October SSH image's), served on port 22 (known to be reachable).
 * **Measurement**: the builder image is reproducible (same commit, `MODUS_BUILD_ID` pinned:
@@ -356,4 +358,49 @@ settings, and the builder obeys them**, so a tar made for the local round (10.0.
 VPS builder unreachable; and the in-image build needs ~310 MB (Linux) / ~320 MB (Windows) of a
 ~324 MB semispace, so compiler growth on main will exhaust it again.  Run:
 `scripts/attested-build-local.sh W` then `scripts/vpsbg-attested-build.sh W` (SCRIPT=... for
-another target).
+another target).  (The rounds above staged the inputs on the ESP; see the next section.)
+
+### The inputs are measured (branch `attested-measured-inputs`, 2026-12-02)
+
+The archive rides in the UKI as the section `.inputs`, after `.osrel` and `.cmdline`.  What
+OVMF does with it, read in AMDESE/ovmf fbe0805b (the AmdSevX64 build VPSBG's firmware is):
+- `QemuKernelLoaderFsDxe.c` `QemuKernelFetchBlob` reads the whole -kernel blob from fw_cfg into
+  `AllocatePool` memory (private; under SEV fw_cfg DMA goes through an IOMMU bounce buffer and is
+  copied in, `QemuFwCfgDxe.c`), and `QemuKernelVerifyBlob` -> `BlobVerifierSevHashes.c`
+  `VerifyBlob` runs `Sha256HashAll(Buf, BufSize)` over ALL of it and compares with the kernel
+  entry of the SEV hashes table (in the launch digest); a mismatch, or a failed fetch, is
+  `CpuDeadLoop()`.  No table at all: `EFI_ACCESS_DENIED`, no kernel.
+- `GenericQemuLoadImageLib.c` `QemuLoadKernelImage` -> `gBS->LoadImage` by the kernel's device
+  path, whose file reads copy from that verified `Blob->Data`; `Image.c` loads it into pages of
+  `SizeOfImage` (+alignment) and sets `LoadedImage->ImageBase/ImageSize`; `BasePeCoff.c`
+  `PeCoffLoaderLoadImage` copies every section's `min(VirtualSize, SizeOfRawData)` bytes to
+  `ImageBase + VirtualAddress`, refusing a section that ends past `SizeOfImage`.  make-uki.py
+  gives `.inputs` a section-aligned VirtualAddress, VirtualSize = the archive's size, and grows
+  SizeOfImage over it.
+- The stub (`boot-uefi-x64` `EMIT-UEFI-INPUTS-FROM-IMAGE`) finds the section in its own image
+  and copies it to the archive slot (0x03200000).  The bytes it copies are the bytes OVMF hashed.
+
+`test/snp/sev-hashes-boot.sh UKI` checks the firmware itself under plain QEMU/TCG: VPSBG's fd
+with the hashes table QEMU would write (sev-snp-measure's construction) placed by `-device
+loader` at its GPA (0x810c00).  Measured on this branch's UKI (51,330,048 bytes): the UKI runs
+(`AB-INPUTS loader step=10`); the same UKI with ONE byte of `.inputs` changed after the table was
+computed prints NOTHING in 120 s (VerifyBlob's dead loop; none of our code runs); without a table
+the firmware refuses -kernel.
+
+**AND A HOLE IN THE FIRMWARE, NOT IN THE INPUTS.**  `QemuKernelFetchNamedBlobs` also fetches
+every fw_cfg file `etc/boot/*`, and `QemuKernelVerifyBlob` verifies only the names kernel,
+initrd and cmdline -- any other name passes unverified.  `QemuLoadKernelImage` then tries
+`LoadImage` of the named blob **shim** FIRST and boots it in place of the kernel.  So a host that
+adds `-fw_cfg name=etc/boot/shim,file=X` runs X with the launch measurement of our UKI (the
+hashes table, and so the measurement, still describe the UKI) -- and X, inside the guest, has
+the VMPCKs and can ask the PSP for a report with any report_data.  Measured with the same
+harness: a 1 KB EFI program as etc/boot/shim, the real UKI and its table -> the console says
+`UNMEASURED SHIM RAN`.  Nothing in our image can see this (it never runs), and the report is
+indistinguishable.  It needs the firmware to refuse unverified named blobs (or a hashes-table
+entry for them); until then a report from this firmware does not prove our UKI ran.
+
+Size: the UKI is ~51 MB with the 17 MB archive uncompressed.  VPSBG's upload took a 60 MB image
+(`POST /measured-boot-images`, 2026-12-02, one dummy, deleted at once, never attached), so the
+archive goes in uncompressed (no decompressor in the measured image).  Memory: OVMF holds the
+blob and the loaded image (~100 MB of pool and pages, top-down below 1 GB) only until
+ExitBootServices; the stub's copy goes to the archive slot, which the firmware left free.

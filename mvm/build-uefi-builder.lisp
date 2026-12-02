@@ -8,9 +8,11 @@
 ;;;;     %BUILDER-BUILD-IMAGE, which lib/load-mvm.lisp's HOST-BUILD-IMAGE calls on a
 ;;;;     modus host.  It needs the runtime JIT, so the JIT is on;
 ;;;;   - a file system for the build: lib/bare-build-host.lisp, a RAM file system
-;;;;     behind cl-fileio's *CAB-CALL* seam, filled from one ustar archive the UEFI
-;;;;     stub reads before ExitBootServices: \modus\inputs.tar on any file system the
-;;;;     firmware has (the ESP, when booted by -kernel under measured boot);
+;;;;     behind cl-fileio's *CAB-CALL* seam, filled from one ustar archive that is a
+;;;;     section of the image's own PE file (.inputs, added by scripts/make-uki.py), so the
+;;;;     launch measurement covers it; the UEFI stub copies it out of its loaded image
+;;;;     before ExitBootServices (boot-uefi-x64 EMIT-UEFI-INPUTS-FROM-IMAGE).  The stub reads
+;;;;     no file system at all;
 ;;;;   - at boot, before the REPL, the attested round (lib/bare-build-host.lisp's head):
 ;;;;     hash the archive, run its /build/build.conf, write the manifest, ask for the SNP
 ;;;;     report, and serve the results over HTTP.
@@ -80,13 +82,13 @@
           (write-char c o))
         (format o "\")~%")))
     (format o "))~%")
-    ;; MODUS_AB_FALLBACK_NET="IP GW PORT": where the image serves its log when it finds no
-    ;; inputs (which name the address otherwise).  Part of the measured image.
+    ;; MODUS_AB_FALLBACK_NET (a baked address the image came up on before it had read its
+    ;; inputs) is GONE: the network comes up only after the report.  Refuse it loudly rather
+    ;; than build an image that ignores it.
     (let ((fb (sb-ext:posix-getenv "MODUS_AB_FALLBACK_NET")))
       (when (and fb (plusp (length fb)))
-        (let* ((a (position #\Space fb)) (b (position #\Space fb :start (+ a 1))))
-          (format o "(defun %ab-fallback-net () '(:ip ~S :gw ~S :port ~D))~%"
-                  (subseq fb 0 a) (subseq fb (+ a 1) b) (parse-integer fb :start (+ b 1)))))))
+        (error "build-uefi-builder: MODUS_AB_FALLBACK_NET is no longer supported (the image ~
+                brings its network up only after the SNP report)"))))
   (format t "~&;; BUILDER: natrium from ~A, extra source ~A~%" nat gen)
   (funcall (find-symbol "SETENV" "SB-POSIX") "MODUS_EXTRA_SOURCE" rel 1))
 (load (merge-pathnames "build-uefi-cl-repl.lisp"

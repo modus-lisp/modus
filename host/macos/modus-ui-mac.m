@@ -34,10 +34,13 @@ static long fb_w, fb_h;              // the window's content, in pixels, as it i
 static long fb_cap;                  // the surface's side: square, large enough for every screen
 static long fb_stride;               // the surface's row length in pixels (rows are padded)
 static IOSurfaceRef fb_surface;
-// TWO SURFACES: the image draws into fb_surface; the window shows show_surface, which PRESENT brings up to date by
-// copying what changed.  So the window only ever shows finished frames -- a resize's clear, and the repaint after
-// it, drawn in steps, were seen in flashes when it showed the surface being drawn.
+// TWO SURFACES: the window shows show_surface, and a blit goes straight into it -- the image's own framebuffer is
+// already the frame being drawn, and what it blits is finished.  A frame that FILLS (a resize's clear, before the
+// repaint over it) is STAGED instead: fill and blit then draw into fb_surface, and PRESENT copies what that frame
+// changed into show_surface, so the window never shows the clear (seen in flashes when it did).  Only what the
+// staged frame drew is copied, so fb_surface being stale everywhere else does not matter.
 static IOSurfaceRef show_surface;
+static int staging;                  // this frame filled: it draws into fb_surface, and PRESENT copies it over
 static uint32_t *show_fb;
 static long show_stride;
 // What fill and blit have changed since the last present, in pixels: [x0, x1) x [y0, y1); empty when x1 <= x0.
@@ -722,25 +725,32 @@ static void mark_dirty(long x, long y, long w, long h) {
 }
 
 static void present(void) {
-    // THE FRAME IS DONE: what changed since the last one goes into the surface the window shows.  Here, on the
-    // image's thread, which is the one that draws -- so the copy is of a finished frame, never of the next being drawn.
-    if (show_fb && dirty_x1 > dirty_x0 && dirty_y1 > dirty_y0) {
+    // THE FRAME IS DONE.  A staged frame's changes go into the surface the window shows -- here, on the image's
+    // thread, which is the one that draws, so the copy is of a finished frame, never of the next being drawn.  An
+    // ordinary frame is there already.
+    if (staging && show_fb && dirty_x1 > dirty_x0 && dirty_y1 > dirty_y0) {
         IOSurfaceLock(show_surface, 0, NULL);
         size_t bytes = (size_t)(dirty_x1 - dirty_x0) * 4;
         for (long y = dirty_y0; y < dirty_y1; y++)
             memcpy(show_fb + y * show_stride + dirty_x0, fb + y * fb_stride + dirty_x0, bytes);
         IOSurfaceUnlock(show_surface, 0, NULL);
     }
+    staging = 0;
     dirty_x0 = dirty_y0 = fb_cap;
     dirty_x1 = dirty_y1 = 0;
     if (__atomic_exchange_n(&present_pending, 1, __ATOMIC_ACQ_REL)) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         __atomic_store_n(&present_pending, 0, __ATOMIC_RELEASE);
         if (!fb_view || !show_surface) return;
-        // Assign the surface afresh: the layer shows what it holds, and assigning the same object
-        // again is not a change to Core Animation.  The window can replace the layer when the view
-        // joins it, so this is done on the layer that is there now, every time.
+        // The layer re-reads the surface it shows (-setContentsChanged, as iOS's host), when it already shows it.  Otherwise --
+        // the window can replace the layer when the view joins it -- it is given the surface afresh: assigning the
+        // same object again is not a change to Core Animation.
         CALayer *l = fb_view.layer;
+        SEL changed = NSSelectorFromString(@"setContentsChanged");   // not in the SDK's headers: asked for by name
+        if (l.contents == (__bridge id)show_surface && [l respondsToSelector:changed]) {
+            ((void (*)(id, SEL))[l methodForSelector:changed])(l, changed);
+            return;
+        }
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         l.contents = nil;
         l.contents = (__bridge id)show_surface;
@@ -761,6 +771,7 @@ static long fill(long xy, long wh, long rgb) {
     if (x + w > fb_w) w = fb_w - x;
     if (y + h > fb_h) h = fb_h - y;
     uint32_t c = ((uint32_t)rgb & 0xFFFFFF) | 0xFF000000;   // alpha 255: a 0 alpha is see-through
+    staging = 1;                                            // this frame is drawn aside (see TWO SURFACES)
     for (long j = 0; j < h; j++) {
         uint32_t *row = fb + (y + j) * fb_stride + x;
         for (long i = 0; i < w; i++) row[i] = c;
@@ -774,12 +785,16 @@ static long blit(long src, long wh, long xy, long stride) {
     if (x >= fb_w || y >= fb_h) return 0;
     long cw = x + w > fb_w ? fb_w - x : w, ch = y + h > fb_h ? fb_h - y : h;
     const uint64_t *s = (const uint64_t *)(uintptr_t)src;
+    // straight into the surface the window shows, unless this frame is staged (see TWO SURFACES)
+    int direct = !staging && show_fb;
+    uint32_t *to = direct ? show_fb : fb;
+    long to_stride = direct ? show_stride : fb_stride;
     for (long j = 0; j < ch; j++) {
-        uint32_t *row = fb + (y + j) * fb_stride + x;
+        uint32_t *row = to + (y + j) * to_stride + x;
         const uint64_t *in = s + j * (stride > 0 ? stride : w);
         for (long i = 0; i < cw; i++) row[i] = ((uint32_t)(in[i] >> 1) & 0xFFFFFF) | 0xFF000000;
     }
-    mark_dirty(x, y, cw, ch);
+    if (!direct) mark_dirty(x, y, cw, ch);
     return 0;
 }
 
@@ -796,9 +811,10 @@ int64_t modus_mac_call(int64_t nr, int64_t a0, int64_t a1, int64_t a2, int64_t a
                  if (fb_surface) IOSurfaceUnlock(fb_surface, 0, NULL);
                  return r; }
     case 1003: present(); return 0;
-    case 1005: { if (fb_surface) IOSurfaceLock(fb_surface, 0, NULL);
+    case 1005: { IOSurfaceRef sf = !staging && show_fb ? show_surface : fb_surface;
+                 if (sf) IOSurfaceLock(sf, 0, NULL);
                  long r = blit(a0, a1, a2, a3);
-                 if (fb_surface) IOSurfaceUnlock(fb_surface, 0, NULL);
+                 if (sf) IOSurfaceUnlock(sf, 0, NULL);
                  return r; }
     case 1008: return wait_frame(a0);
     case 1007: {   // copy: the UTF-8 bytes at a0, a1 long, onto the general pasteboard

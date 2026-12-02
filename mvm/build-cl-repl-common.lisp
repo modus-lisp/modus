@@ -5484,9 +5484,19 @@
                                             (symbol-value (intern "*MAC68K-LAYOUTS*" "MODUS.MVM"))))
                                 :static-lo)))
            (if static-lo
-               (format t "~&;; mac68k Classic: resident image ends at #x~X, ~:[OVER~;under~] the ~
-                          static heap's #x~X by ~D bytes~%"
-                       end (<= end static-lo) static-lo (abs (- static-lo end)))
+               ;; mac68k-core.lisp lays the static heap over the INIT-ONLY TEXT
+               ;; (cross.lisp *POOL-INIT-ONLY*: literals only boot reads, after a
+               ;; "modusINI" marker, last in the resident image), wherever it
+               ;; starts -- so what must stay under the layout's static area is
+               ;; the image up to that marker, not its end
+               (let* ((bytes (kernel-image-image-bytes image))
+                      (k (search (map '(vector (unsigned-byte 8)) #'char-code "modusINI")
+                                 bytes :end2 (min (length bytes) (- end load))))
+                      (live-end (if k (+ load k) end)))
+                 (format t "~&;; mac68k: resident image ends at #x~X~@[ (live to #x~X, init-only text ~
+                            after it)~], ~:[OVER~;under~] the static area's #x~X by ~D bytes~%"
+                         end (and k live-end) (<= live-end static-lo) static-lo
+                         (abs (- static-lo live-end))))
                (when (> (+ end #x200000) top)
                  (error "mac68k layout: the image ends at #x~X, within 2 MB of the stack top ~
                          #x~X." end top))))))

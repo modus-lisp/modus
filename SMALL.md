@@ -232,6 +232,32 @@ is a PIE and its JIT bakes 32-bit absolute addresses of its globals and heap.
 `scripts/basilisk-unpie.lisp` relinks it at `#x10000000`; run it with
 `MALLOC_MMAP_MAX_=0` so every `malloc` comes from the (now low) brk heap.
 
+### The 8 MB core floppies on MAME, re-measured (2026-12-02)
+
+The `:FLOPPY` set (scripts/mac68k-floppy.lisp `--core`: a boot floppy and a
+FAT12 floppy of cold code), built from main as that file's header says, on
+MAME's Quadra 950 with 8 MB and ONE floppy drive: disk 1 boots, its stage 2
+ejects it at 42 s, disk 2 goes in, the loader unpacks (45-72 s), the image
+reads its cold code through the floppy driver, and the prompt is at **77.3 s**
+(it was ~60 s on 2026-11-20: the boot stream grew 616 -> 715 KB and disk 2's
+free space fell 646 -> 331 KB with main since).  Then, in the Quadra's own
+seconds: `(+ 1 2)` 9.2 s, DEFUN 43.7 s, `(sq 12)` 1.7 s, `FORMAT ~R` 3.0 s,
+`(expt 2 100)` 0.4 s, DESCRIBE 4.9 s, every answer right.  The image is 10.95
+MB of native code: 4.37 MB resident (1,659 functions, mvm/68k-keep-quadra.txt),
+7.0 MB cold (5,513); the core's static heap 0.38 MB, from the init-only text at
+`#x427000`.
+
+Driving it (vessel's tools/mac68k/mame-screen.lua, wrapped): the swap when disk
+1 leaves the drive (the image device's `exists` goes false; `load` disk 2), and
+a fake screen that FITS: the Quadra 950 boots in 8-bit colour, 1024-byte rows,
+so `FAKESCREEN` alone at `#x7E8000` (the map's free top) puts 480 KB of console
+past the end of an 8 MB machine -- poke ScreenRow (`$106`) to 80 as well and the
+console's drawing stays in 38 KB (the pixels are garbled; the transcript reads
+the console's text buffer).  `#x600000`, the Classic map's fake screen, is this
+map's young heap.  Without a fake screen the first cold console function
+writes the real VRAM (`#xF9008AC8`) and the machine stops in the ROM; at 16 MB
+disk 1 is never ejected (not investigated).
+
 ## Plan
 
 1. **Shared sequences in the 68k translator.**  The most repeated native

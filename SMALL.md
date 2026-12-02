@@ -847,13 +847,14 @@ run (arm32 copies objects up and conses down), 1.55 MB live -- page-aligned;
 the stub maps those pages in place as a static span the collector walks by kind
 byte and never copies, with fresh semispaces above (512 KB at least).  No boot
 init, no boot-time churn, no second copy.  RAM floor 18 -> 15 MB (both
-boards); the 12.2 MB image is the floor again.
+boards).  Then the boot-only code (`*BOOT-TAIL-LAST*`: 972 functions, 604 KB
+of native code, translated after the collector and shared routines) gives its
+pages to the semispaces once a core is restored (i386 `8bffafff`): 14 MB
+boots, and the file (image + core) is the floor.
 
 **Not yet ported**, largest first:
-1. **The rest of the core's story**: a card barrier, so a collection scans only
-   written static cards (68k `efd006a3`; every collection walks all 1.55 MB
-   now), and the boot-only code becoming heap after a restore (i386
-   `8bffafff`, 68k `5e4c03d8`).
+1. **A card barrier**, so a collection scans only written static cards (68k
+   `efd006a3`; every collection walks all 1.55 MB now) -- speed, not RAM.
 2. **Threaded cold code** (68k `96b056c2`, `092b16e9`: the REPL 11.9 -> 5.5 MB):
    most of the image is code a session never runs.
 3. **Cold code off the RAM** (68k `83550791`, i386's code store) -- on the

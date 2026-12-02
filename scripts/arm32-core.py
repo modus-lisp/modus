@@ -21,7 +21,8 @@ and checks that boot wrote nothing into the image itself.
 
 OUT is IMAGE with the core appended:
   core (page-aligned): a 4 KB header page -- "MOC1", gc_count, obj_lo,
-                     obj_hi, cons_lo, cons_hi, kind_len, low_len, B -- then,
+                     obj_hi, cons_lo, cons_hi, kind_len, low_len, B, and the
+                     boot-only code's whole pages (IMAGE.tail) -- then,
                      each from a page boundary, the low block, the object run
                      [obj_lo, page-up obj_hi), the cons run [page-down cons_lo,
                      page-up cons_hi) and the kind bytes of [#x10000000, B),
@@ -148,8 +149,17 @@ def main():
 
         # every part on a page of its own, so the stub maps the core's pages
         # in place: no copy, no second copy of the static span in RAM
-        hdr = struct.pack("<9I", 0x31434F4D, count, obj_lo, obj_hi, cons_lo, cons_hi,
-                          len(kinds), ALLOC_START, B)
+        # the boot-only code (the build's IMAGE.tail): dead once a core is
+        # restored, so the stub gives its whole pages to the heap
+        tail_lo = tail_hi = 0
+        tf = a.image + ".tail"
+        if os.path.exists(tf):
+            lo, hi = map(int, open(tf).read().split())
+            tail_lo, tail_hi = pgup(lo), pgdn(hi)
+            if tail_hi <= tail_lo:
+                tail_lo = tail_hi = 0
+        hdr = struct.pack("<11I", 0x31434F4D, count, obj_lo, obj_hi, cons_lo, cons_hi,
+                          len(kinds), ALLOC_START, B, tail_lo, tail_hi)
         core = hdr + b"\0" * (4096 - len(hdr)) + low + objs + conses + bytes(kinds)
         pad = b"\0" * (-len(img) % 4096)
         off = len(img) + len(pad)
@@ -159,7 +169,8 @@ def main():
         open(a.out, "wb").write(out)
         print(f"arm32-core: {a.out}: image {len(img)} + core {len(core)} bytes "
               f"(low {len(low)}, objects {len(objs)} at {obj_lo:#x}, conses {len(conses)} at "
-              f"{cons_lo:#x}, kinds {len(kinds)}); {count} collections; handler depth {handlers}")
+              f"{cons_lo:#x}, kinds {len(kinds)}); {count} collections; handler depth {handlers}; "
+              f"boot-only code to the heap: {tail_hi - tail_lo} bytes")
     finally:
         q.kill()
         if not a.keep:

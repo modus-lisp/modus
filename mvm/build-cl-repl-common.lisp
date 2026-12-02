@@ -4908,6 +4908,11 @@
     (setf *type-error-codes* (make-hash-table :test 'equal)))
   (unless (equal (sb-ext:posix-getenv "MODUS_STATIC_SYMBOL_SHORT_MISS") "0")
     (setf *static-symbol-short-miss* t))
+  ;; The functions only boot runs go last (compiler.lisp *BOOT-TAIL-LAST*),
+  ;; behind the collector and the shared routines (translate-arm32
+  ;; *ARM32-BOOT-TAIL*): a restored core gives their pages to the heap.  The
+  ;; range goes to OUT.tail for scripts/arm32-core.py.  MODUS_BOOT_TAIL=0: off.
+  (setf *boot-tail-last* (not (equal (sb-ext:posix-getenv "MODUS_BOOT_TAIL") "0")))
   (format t "~&;; CONSOLE: PL011 at VA ~X -> PA ~X (arm32, ~(~A~))~%"
           (funcall (intern "ARM32-CL-UART-VA" "MODUS.MVM"))
           (funcall (intern "ARM32-CL-BOARD" "MODUS.MVM") :uart-pa)
@@ -5547,7 +5552,17 @@
     ;; arm32: the entry stub places the heap after the image: word 1 is its length
     (when cl-user::*cl-repl-arm32-p*
       (format t "~&;; arm32: image end VA #x~X~%"
-              (funcall (intern "ARM32-CL-PATCH-IMAGE-SIZE" "MODUS.MVM") path)))
+              (funcall (intern "ARM32-CL-PATCH-IMAGE-SIZE" "MODUS.MVM") path))
+      ;; the boot-only tail's VAs, for scripts/arm32-core.py
+      (let ((tail (symbol-value (intern "*ARM32-BOOT-TAIL*" "MODUS.MVM")))
+            (tail-file (concatenate 'string (namestring path) ".tail")))
+        (if (and tail (cdr tail))
+            (let ((base (+ #x10000 (or (kernel-image-native-image-offset image) 0))))
+              (with-open-file (o tail-file :direction :output :if-exists :supersede)
+                (format o "~D ~D~%" (+ base (car tail)) (+ base (cdr tail))))
+              (format t "~&;; arm32 boot-only tail: #x~X..#x~X (~D bytes) -> ~A~%"
+                      (+ base (car tail)) (+ base (cdr tail)) (- (cdr tail) (car tail)) tail-file))
+            (when (probe-file tail-file) (delete-file tail-file)))))
     ;; i386: the entry stub places its page tables after the image, which it
     ;; finds through its own Multiboot header's load_end_addr
     (when cl-user::*cl-repl-i386-p*

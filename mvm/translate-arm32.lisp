@@ -3402,6 +3402,10 @@
    arithmetic, and their checked ops keep wrapping as before."
   (second (find name function-table :key #'first :test #'string-equal)))
 
+(defvar *arm32-stubs-emitted* nil
+  "The stub labels already emitted in this translation (a boot-only tail
+   splits them in two batches).")
+
 (defvar *arm32-const-store-stubs* nil
   "ARM32-DENSE-P: an alist ((ADDR . VALUE) . label) of the stubs that store a
    constant at a fixed runtime slot -- SET-NARGS and SET-MV-COUNT, ~30,000
@@ -3418,7 +3422,9 @@
 
 (defun arm32-emit-const-store-stubs (buf)
   (loop for ((addr . value) . label) in *arm32-const-store-stubs*
-        do (arm32-emit-label buf label)
+        unless (member label *arm32-stubs-emitted*)
+        do (push label *arm32-stubs-emitted*)
+           (arm32-emit-label buf label)
            (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
            (arm32-load-imm32 buf +arm-r12+ value)
            (let ((off (arm32-abs-base buf +arm-lr+ addr)))
@@ -3433,7 +3439,9 @@
   "One stub per GENERIC-xxx: VA in r12, VB pushed by the site; the result
    back in r12, VB popped.  The inline slow path's work, once."
   (loop for (gen . stub) in *arm32-genarith-stubs*
-        do (arm32-emit-label buf stub)
+        unless (member stub *arm32-stubs-emitted*)
+        do (push stub *arm32-stubs-emitted*)
+           (arm32-emit-label buf stub)
            (arm32-push buf (logior #x000F (ash 1 +arm-lr+)))   ; r0-r3, lr: 20 bytes
            (arm32-mov buf +arm-r0+ +arm-r12+)
            (arm32-ldr buf +arm-r1+ +arm-sp+ 20)                ; VB, below them
@@ -4002,6 +4010,27 @@
        (null (gethash next-pc *arm32-label-map*))
        (eql (car (decode-instruction *arm32-bytecode* next-pc)) +op-cons+)))
 
+(defvar *arm32-boot-tail* nil
+  "After a translation with *BOOT-TAIL-PC*: (START . END), the byte range of
+   the boot-only functions' native code in the translated buffer.")
+
+(defun arm32-emit-resident-routines (buf)
+  "What follows the image's resident functions, once: the software divide
+   (ARMv5), the collector, the shared routines and stubs made so far, the
+   exhausted message, the handler-frame helpers."
+  (unless *arm32-v7*
+    (arm32-emit-divmod buf))
+  (when *arm32-gc-label*
+    (arm32-emit-gc-collector buf))
+  (when *arm32-cons-label*
+    (arm32-emit-shared-routines buf))
+  (arm32-emit-genarith-stubs buf)
+  (arm32-emit-const-store-stubs buf)
+  (when *arm32-exhausted-label*
+    (arm32-emit-label buf *arm32-exhausted-label*)
+    (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- an allocation does not fit; this machine needs more RAM~%") 137))
+  (arm32-emit-hstack-helpers buf))
+
 (defun arm32-emit-shared-routines (buf)
   "The shared CONS / OBJ-SUBTAG / ARRAY-LEN routines (*ARM32-SHARED*): the
    inline arms' instructions, with r12 for the operand and the result.  Only
@@ -4054,7 +4083,8 @@
    When V7 is T, emit ARMv7-A instructions (SDIV, MOVW/MOVT, DMB, LDREX/STREX).
    Returns an arm32-buffer."
   (setf *arm32-li-const-patches* nil
-        *arm32-unimpl-opcodes* nil)
+        *arm32-unimpl-opcodes* nil
+        *arm32-boot-tail* nil)
   (let* ((*arm32-v7* v7)
          (*arm32-gc-label* (and (arm32-hosted-layout-p) (mvm-make-label)))
          (*arm32-exhausted-label* (and *arm32-cl-bare* (mvm-make-label)))
@@ -4063,6 +4093,7 @@
          (*arm32-array-len-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-genarith-stubs* nil)
          (*arm32-const-store-stubs* nil)
+         (*arm32-stubs-emitted* nil)
          (*arm32-bytecode* bytecode)
          (*arm32-hstack-push-slow-label* (mvm-make-label))
          (*arm32-hstack-pop-ext-label* (and *arm32-linux-mode* (mvm-make-label)))
@@ -4128,6 +4159,16 @@
       (setf pc 0)
       (loop while (< pc len)
             do (progn
+                 ;; THE BOOT-ONLY TAIL (compiler.lisp *BOOT-TAIL-LAST*: the
+                 ;; functions only boot runs, laid out last): the resident
+                 ;; routines go in front of it, so a restored core can give the
+                 ;; tail's pages to the heap (boot-arm32-cl.lisp, i386's
+                 ;; *I386-BOOT-TAIL*).  Its byte range is *ARM32-BOOT-TAIL*.
+                 (when (and *boot-tail-pc* (not *arm32-boot-tail*) (>= pc *boot-tail-pc*))
+                   (arm32-emit-resident-routines buf)
+                   (loop until (zerop (mod (arm32-current-index buf) 4))
+                         do (arm32-emit buf #xE1A00000))
+                   (setf *arm32-boot-tail* (cons (* 4 (arm32-current-index buf)) nil)))
                  (when (gethash pc fn-starts)
                    (arm32-maybe-emit-island buf (length function-table))
                    (loop until (zerop (mod (arm32-current-index buf) 4))
@@ -4148,19 +4189,14 @@
                    (setf pc new-pc)))))
     (arm32-op-bytes-write)
 
-    ;; Emit software divide routine at end (only needed for ARMv5)
-    (unless *arm32-v7*
-      (arm32-emit-divmod buf))
-    (when *arm32-gc-label*
-      (arm32-emit-gc-collector buf))
-    (when *arm32-cons-label*
-      (arm32-emit-shared-routines buf))
-    (arm32-emit-genarith-stubs buf)
-    (arm32-emit-const-store-stubs buf)
-    (when *arm32-exhausted-label*
-      (arm32-emit-label buf *arm32-exhausted-label*)
-      (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- an allocation does not fit; this machine needs more RAM~%") 137))
-    (arm32-emit-hstack-helpers buf)
+    ;; the resident routines, unless the boot-only tail came first (then they
+    ;; are in front of it already); the stubs only the tail made, after it
+    (if *arm32-boot-tail*
+        (progn
+          (arm32-emit-genarith-stubs buf)
+          (arm32-emit-const-store-stubs buf)
+          (setf (cdr *arm32-boot-tail*) (* 4 (arm32-current-index buf))))
+        (arm32-emit-resident-routines buf))
 
     ;; Resolve branch fixups
     (arm32-resolve-fixups buf)

@@ -443,7 +443,17 @@
               do (arm32-ldr buf +arm-r4+ +arm-r7+ hoff)
                  (arm32-str buf +arm-r4+ +arm-r8+ voff))
         (arm32-ldr buf +arm-r4+ +arm-r8+ 44)                     ; B
-        (arm32-dp-reg buf +arm-dp-sub+ +arm-r3+ +arm-r2+ +arm-r1+ :s 1)
+        ;; the boot-only code's pages (header +36 / +40, VAs) are dead once
+        ;; the core is restored: RAM for the semispaces' first part
+        (arm32-ldr buf +arm-r5+ +arm-r7+ 40)
+        (arm32-ldr buf +arm-r6+ +arm-r7+ 36)
+        (arm32-sub buf +arm-r5+ +arm-r5+ +arm-r6+)
+        (arm32-str buf +arm-r5+ +arm-r8+ 64)                     ; tail bytes
+        (imm +arm-r0+ R)
+        (arm32-add buf +arm-r6+ +arm-r6+ +arm-r0+)
+        (arm32-str buf +arm-r6+ +arm-r8+ 68)                     ; tail PA
+        (arm32-sub buf +arm-r3+ +arm-r2+ +arm-r1+)
+        (arm32-dp-reg buf +arm-dp-add+ +arm-r3+ +arm-r3+ +arm-r5+ :s 1)
         (bc +arm-cc-mi+ nomem)
         (arm32-dp-reg buf +arm-dp-sub+ +arm-r3+ +arm-r3+ +arm-r3+
                       :shift-type +arm-shift-lsr+ :shift-amt 4)
@@ -565,9 +575,26 @@
             (at (lambda () (imm +arm-r0+ kind-va))
                 (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
                            (arm32-ldr buf +arm-r2+ +arm-r2+ 24))))
-          (pages (lambda () (arm32-ldr buf +arm-r0+ +arm-r8+ 44))
+          ;; the semispaces [B, B + 2S): the boot-only code's pages first (up
+          ;; to 2S of them), the pool for the rest
+          (arm32-ldr buf +arm-r2+ +arm-r8+ 16)
+          (arm32-add buf +arm-r2+ +arm-r2+ +arm-r2+)              ; 2S
+          (arm32-ldr buf +arm-r4+ +arm-r8+ 64)
+          (arm32-cmp buf +arm-r4+ +arm-r2+)
+          (arm32-mov-cond buf +arm-cc-hi+ +arm-r4+ +arm-r2+)
+          (arm32-str buf +arm-r4+ +arm-r8+ 64)                   ; min(tail, 2S)
+          (arm32-ldr buf +arm-r0+ +arm-r8+ 44)
+          (arm32-ldr buf +arm-r1+ +arm-r8+ 68)
+          (arm32-mov buf +arm-r2+ +arm-r4+)
+          (imm +arm-r3+ (arm32-cl-small-page))
+          (arm32-bl buf map-pages)
+          (pages (lambda () (arm32-ldr buf +arm-r0+ +arm-r8+ 44)
+                            (arm32-ldr buf +arm-r12+ +arm-r8+ 64)
+                            (arm32-add buf +arm-r0+ +arm-r0+ +arm-r12+))
                  (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 16)
-                            (arm32-add buf +arm-r2+ +arm-r2+ +arm-r2+)))
+                            (arm32-add buf +arm-r2+ +arm-r2+ +arm-r2+)
+                            (arm32-ldr buf +arm-r12+ +arm-r8+ 64)
+                            (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r12+)))
           (pages (lambda () (arm32-ldr buf +arm-r0+ +arm-r8+ 56)
                             (arm32-ldr buf +arm-r0+ +arm-r0+ 24)
                             (imm +arm-r12+ kind-va)

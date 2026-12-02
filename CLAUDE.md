@@ -1295,7 +1295,10 @@ a core was restored and kernel-main goes straight to the REPL.  Save with the
 smallest `--mb` that boots: the gap between the runs costs kind bytes.  Measured
 (virt and versatilepb): core 1.97 MB (1.55 MB live), prompt with no boot init,
 batteries identical to a cold boot, churn correct at 15 MB through 308
-collections; RAM floor 18 -> 15 MB.  The translator's
+collections; RAM floor 18 -> 15 MB.  The boot-only functions
+(`*BOOT-TAIL-LAST*`, 604 KB) are translated last, behind the resident routines
+(`ARM32-EMIT-RESIDENT-ROUTINES`, `*ARM32-BOOT-TAIL*` -> `IMAGE.tail`); on a core
+boot their whole pages back the semispaces' first part: 14 MB boots.  The translator's
 `*ARM32-CL-BARE*` mode (`ARM32-SET-CL-BARE-MODE`) is BARE traps over the HOSTED
 layout — globals `#x10000A00`, handler block `#x10000000`, and the native
 collector with the hosted geometry — so nothing in the collector or the runtime

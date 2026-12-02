@@ -2144,8 +2144,9 @@
     ;; instructions instead of a literal pool), and it is what qemu-arm and any
     ;; ARM Linux worth targeting emulate.
     (:linux-arm32 :armv7)
-    ;; The bare ARMv7 CL image (QEMU virt, MMU-remapped): same translator.
-    (:armv7-cl :armv7)
+    ;; The bare ARM CL image (MMU-remapped): the same ARMv7 translator on QEMU
+    ;; virt, the ARMv5 one on an ARM926 board (boot-arm32-cl.lisp's boards).
+    (:armv7-cl (if (funcall 'arm32-cl-v7-p) :armv7 :arm32))
     ;; The bare i386 CL image (paging over the hosted picture): same translator.
     (:i386-cl :i386)
     (:linux-i386 :i386)

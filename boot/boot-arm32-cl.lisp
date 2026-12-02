@@ -46,9 +46,49 @@
 (in-package :modus.mvm)
 
 (defconstant +arm32-cl-load-va+   #x10000    "VA of image byte 0 (PA R+#x10000).")
-(defconstant +arm32-cl-ram-pa+    #x40000000 "R: QEMU virt's RAM base.")
-(defconstant +arm32-cl-uart-pa+   #x09000000)
-(defconstant +arm32-cl-uart-va+   #x30000000 "VA of the PL011.")
+(defconstant +arm32-cl-dev-va+    #x30000000
+  "VA of the board's 1 MB device section (the UART, and the clock's timer).")
+
+;;; THE BOARDS.  MODUS_ARM32_BOARD picks one (default :VIRT):
+;;;   :VIRT        QEMU virt, Cortex-A15: ARMv7, VFP, the generic timer, RAM at
+;;;                #x40000000, PL011 at #x09000000, a device tree in r2.
+;;;   :VERSATILEPB QEMU versatilepb, ARM926EJ-S: ARMv5TE, no VFP (soft float),
+;;;                RAM at 0, PL011 at #x101F1000, SP804 timer 0 at #x101E2000,
+;;;                ATAGs in r2 (QEMU's raw-image boot) -- the phone's CPU class.
+(defparameter *arm32-cl-boards*
+  '((:virt        :v7 t   :ram-pa #x40000000 :uart-pa #x09000000 :clock :generic)
+    (:versatilepb :v7 nil :ram-pa 0          :uart-pa #x101F1000
+                  :clock (:sp804 #x101E2000 3906))))
+
+(defvar *arm32-cl-board*
+  (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))
+         (k (if (and v (plusp (length v))) (intern (string-upcase v) :keyword) :virt)))
+    (unless (assoc k *arm32-cl-boards*)
+      (error "MODUS_ARM32_BOARD=~A: no such board (~{~(~A~)~^, ~})" v (mapcar #'car *arm32-cl-boards*)))
+    k)
+  "The bare arm32 board (MODUS_ARM32_BOARD).")
+
+(defun arm32-cl-board (key)
+  (getf (cdr (assoc *arm32-cl-board* *arm32-cl-boards*)) key))
+
+(defun arm32-cl-v7-p () (arm32-cl-board :v7))
+
+(defun arm32-cl-dev-map (pa)
+  "The VA a device register at PA has: the board's device section at
+   +ARM32-CL-DEV-VA+, the UART's section; another section's PA is an error."
+  (unless (= (logand pa #xFFF00000) (logand (arm32-cl-board :uart-pa) #xFFF00000))
+    (error "arm32 board ~A: device #x~X is not in the UART's 1 MB section" *arm32-cl-board* pa))
+  (+ +arm32-cl-dev-va+ (logand pa #xFFFFF)))
+
+(defun arm32-cl-uart-va () (arm32-cl-dev-map (arm32-cl-board :uart-pa)))
+
+(defun arm32-cl-clock ()
+  "The bare clock for translate-arm32's traps #x0310 / #x0311: :GENERIC (the
+   ARMv7 generic timer) or (:SP804 VA HZ) -- a free-running down-counter at VA
+   ticking HZ times a second (the Pi reads its BCM2835 system timer the same
+   way)."
+  (let ((c (arm32-cl-board :clock)))
+    (if (consp c) (list (first c) (arm32-cl-dev-map (second c)) (third c)) c)))
 (defconstant +arm32-cl-stack-top+ #x0F000000 "Grows down.")
 (defconstant +arm32-cl-vars-va+   #x1000
   "The stub's variables (VA = PA - R, in the image's section map).  Read them with
@@ -73,13 +113,22 @@
    crypto-only build's state block at #x0F900000.")
 
 ;; Page-table entry bits (ARMv7 short descriptors; ARMv5's differ -- see each).
-(defconstant +arm32-cl-coarse+      #x01  "L1 coarse page table, domain 0 (ARMv5: #x11).")
-(defconstant +arm32-cl-small-page+  #x3E  "Small page, AP=11, C=1 B=1 (ARMv5: #xFFE).")
+(defun arm32-cl-coarse ()
+  "L1 coarse page table, domain 0.  ARMv5 wants bit 4 set; ARMv7 calls it SBZ."
+  (if (arm32-cl-v7-p) #x01 #x11))
+(defun arm32-cl-small-page ()
+  "Small page, cacheable and bufferable, read/write: ARMv7 AP=11 C B (#x3E);
+   ARMv5 the same with AP for all four subpages (#xFFE)."
+  (if (arm32-cl-v7-p) #x3E #xFFE))
 (defun arm32-cl-section (va-mb pa normal-p)
-  "Short-descriptor 1 MB section entry: AP=11 (domain is MANAGER anyway),
-   Normal write-back (TEX=000 C=1 B=1) or Device (B=1, XN)."
+  "1 MB section entry: AP=11 (domain is MANAGER anyway), Normal write-back
+   (C=1 B=1) or Device.  ARMv7: Device is B=1 XN (#xC16).  ARMv5: bit 4 set,
+   no XN; Device uncached, unbuffered (#xC12)."
   (declare (ignore va-mb))
-  (logior (logand pa #xFFF00000) (if normal-p #xC0E #xC16)))
+  (logior (logand pa #xFFF00000)
+          (if (arm32-cl-v7-p)
+              (if normal-p #xC0E #xC16)
+              (if normal-p #xC1E #xC12))))
 
 (defun arm32-cl-patch-image-size (path)
   "Write PATH's own length into its word 1 (the entry stub reads it to place
@@ -94,7 +143,8 @@
 (defun emit-arm32-cl-entry (mbuf)
   "Entry stub of the bare ARM CL image.  See the file header for the map."
   (let* ((buf (make-arm32-buffer))
-         (R +arm32-cl-ram-pa+)
+         (R (arm32-cl-board :ram-pa))
+         (v7 (arm32-cl-v7-p))
          (vars (+ R +arm32-cl-vars-va+))
          (kind-va (+ +linux-arm32-heap-addr+ +linux-arm32-heap-size+ +linux-arm32-gc-guard+))
          (alloc-start +linux-arm32-heap-alloc-start+)
@@ -161,7 +211,7 @@
         (arm32-mov buf +arm-r6+ +arm-r5+)
         (imm +arm-r7+ 256)
         (zero-words +arm-r6+ +arm-r7+)
-        (arm32-orr-imm buf +arm-r6+ +arm-r5+ 0 +arm32-cl-coarse+)
+        (arm32-orr-imm buf +arm-r6+ +arm-r5+ 0 (arm32-cl-coarse))
         (arm32-str buf +arm-r6+ +arm-r4+ 0)
         (arm32-b buf set)
         (here have)
@@ -260,7 +310,7 @@
       ;;      (MMU off) and stop.
       (let ((top (lbl)) (stop (lbl)))
         (here fatal)
-        (imm +arm-r1+ +arm32-cl-uart-pa+)
+        (imm +arm-r1+ (arm32-cl-board :uart-pa))
         (here top)
         (arm32-mem buf +arm-r2+ +arm-r0+ 1 :load t :byte t :post t)
         (arm32-cmp-imm buf +arm-r2+ 0 0)
@@ -269,25 +319,56 @@
         (arm32-b buf top)
         (here stop)
         (arm32-b buf stop))
-      (string-data msg-noram "MODUS: no RAM size (no device tree in r2, and no MODUS_ARM32_RAM_MB)")
+      (string-data msg-noram "MODUS: no RAM size (no device tree or ATAGs in r2, and no MODUS_ARM32_RAM_MB)")
       (string-data msg-nomem "MODUS: not enough memory for this image")
 
       ;; =================================================================
       (here skip)
       (arm32-mov buf +arm-r11+ +arm-r2+)                         ; the DTB
       ;; ---- 1. the VFP (off out of reset; see boot-arm32.lisp's raspi2b entry)
-      (w #xEE110F50)                     ; MRC p15,0,r0,c1,c0,2   CPACR
-      (w #xE380060F)                     ; ORR r0,r0,#0x00F00000  cp10+cp11
-      (w #xEE010F50)                     ; MCR p15,0,r0,c1,c0,2
-      (w #xF57FF06F)                     ; ISB
-      (w #xE3A00101)                     ; MOV r0,#0x40000000     FPEXC.EN
-      (w #xEEE80A10)                     ; VMSR FPEXC,r0
+      ;;      ARMv7 only: the ARMv5 board has none, and its floats are soft
+      (when v7
+        (w #xEE110F50)                   ; MRC p15,0,r0,c1,c0,2   CPACR
+        (w #xE380060F)                   ; ORR r0,r0,#0x00F00000  cp10+cp11
+        (w #xEE010F50)                   ; MCR p15,0,r0,c1,c0,2
+        (w #xF57FF06F)                   ; ISB
+        (w #xE3A00101)                   ; MOV r0,#0x40000000     FPEXC.EN
+        (w #xEEE80A10))                  ; VMSR FPEXC,r0
       ;; ---- 2. the RAM size, before anything overwrites the device tree ---
       (imm +arm-r8+ vars)
       (if (plusp *arm32-cl-ram-bytes*)
           (imm +arm-r0+ *arm32-cl-ram-bytes*)
-          (progn (arm32-mov buf +arm-r0+ +arm-r11+)
-                 (arm32-bl buf fdt)))
+          (let ((have (lbl)) (top (lbl)) (none (lbl)))
+            (arm32-mov buf +arm-r0+ +arm-r11+)
+            (arm32-bl buf fdt)
+            (arm32-cmp-imm buf +arm-r0+ 0 0)
+            (bc +arm-cc-ne+ have)
+            ;; ATAGs (QEMU's raw-image boot on boards without a device tree):
+            ;; ATAG_CORE first, then (size-in-words, tag, ...) up to ATAG_NONE;
+            ;; ATAG_MEM (#x54410002) is (size, start)
+            (arm32-mov buf +arm-r1+ +arm-r11+)
+            (arm32-ldr buf +arm-r2+ +arm-r1+ 4)
+            (imm +arm-r3+ #x54410001)
+            (arm32-cmp buf +arm-r2+ +arm-r3+)
+            (bc +arm-cc-ne+ none)
+            (here top)
+            (arm32-ldr buf +arm-r2+ +arm-r1+ 0)                ; size in words
+            (arm32-cmp-imm buf +arm-r2+ 0 0)
+            (bc +arm-cc-eq+ none)                              ; ATAG_NONE
+            (arm32-ldr buf +arm-r3+ +arm-r1+ 4)
+            (imm +arm-r4+ #x54410002)
+            (arm32-cmp buf +arm-r3+ +arm-r4+)
+            (let ((next (lbl)))
+              (bc +arm-cc-ne+ next)
+              (arm32-ldr buf +arm-r0+ +arm-r1+ 8)              ; the size
+              (arm32-b buf have)
+              (here next))
+            (arm32-dp-reg buf +arm-dp-add+ +arm-r1+ +arm-r1+ +arm-r2+
+                          :shift-type +arm-shift-lsl+ :shift-amt 2)
+            (arm32-b buf top)
+            (here none)
+            (arm32-mov-imm buf +arm-r0+ 0 0)
+            (here have)))
       (arm32-cmp-imm buf +arm-r0+ 0 0)
       (let ((ok (lbl)))
         (bc +arm-cc-ne+ ok)
@@ -378,7 +459,8 @@
         (arm32-lsr-imm buf +arm-r2+ +arm-r2+ 20)
         (sections 0 R +arm-r2+ t)
         (arm32-mov-imm buf +arm-r2+ 0 1)
-        (sections (ash +arm32-cl-uart-va+ -20) +arm32-cl-uart-pa+ +arm-r2+ nil)
+        (sections (ash +arm32-cl-dev-va+ -20) (logand (arm32-cl-board :uart-pa) #xFFF00000)
+                  +arm-r2+ nil)
         (arm32-mov-imm buf +arm-r2+ 0 1)
         (sections (ash R -20) R +arm-r2+ t))
       ;; ---- 5. the pages, up from the pool ---------------------------------
@@ -390,7 +472,7 @@
                (arm32-ldr buf +arm-r1+ +arm-r8+ 4)
                (arm32-add buf +arm-r10+ +arm-r1+ +arm-r2+)
                (arm32-str buf +arm-r10+ +arm-r8+ 4)
-               (imm +arm-r3+ +arm32-cl-small-page+)
+               (imm +arm-r3+ (arm32-cl-small-page))
                (arm32-bl buf map-pages)))
         (pages +linux-arm32-heap-addr+
                (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 16)
@@ -407,24 +489,46 @@
       (arm32-ldr buf +arm-r0+ +arm-r8+ 8)
       (w #xEE020F10)                     ; MCR p15,0,r0,c2,c0,0   TTBR0
       (arm32-mov-imm buf +arm-r1+ 0 0)
-      (w #xEE021F50)                     ; MCR p15,0,r1,c2,c0,2   TTBCR = 0
+      (when v7 (w #xEE021F50))           ; MCR p15,0,r1,c2,c0,2   TTBCR = 0 (v7)
       (w #xEE081F17)                     ; MCR p15,0,r1,c8,c7,0   TLBIALL
       (w #xE3E01000)                     ; MVN r1,#0
       (w #xEE031F10)                     ; MCR p15,0,r1,c3,c0,0   DACR: all MANAGER
-      (w #xF57FF04F)                     ; DSB
-      (w #xF57FF06F)                     ; ISB
+      (if v7
+          (progn (w #xF57FF04F)          ; DSB
+                 (w #xF57FF06F))         ; ISB
+          (progn (arm32-mov-imm buf +arm-r1+ 0 0)
+                 (w #xEE071F9A)))        ; MCR p15,0,r1,c7,c10,4  drain the write buffer (v5)
       (w #xEE111F10)                     ; MRC p15,0,r1,c1,c0,0   SCTLR
       (w #xE3811001)                     ; ORR r1,r1,#1           M
       (w #xE3811004)                     ; ORR r1,r1,#4           C
       (w #xE3811A01)                     ; ORR r1,r1,#0x1000      I
       (w #xE3C11002)                     ; BIC r1,r1,#2           A (unaligned OK)
       (w #xEE011F10)                     ; MCR p15,0,r1,c1,c0,0
-      (w #xF57FF06F)                     ; ISB
+      (if v7
+          (w #xF57FF06F)                 ; ISB
+          (progn (w #xE1A00000)          ; NOP x2: the ARM926's pipeline
+                 (w #xE1A00000)))
       ;; still at PA R+..., identity-mapped; PC reads as here+8, so this
       ;; continues at the instruction after the NOP, R lower = its VA.
-      (w #xE24FF101)                     ; SUB pc,pc,#0x40000000  (R)
-      (w #xE1A00000)                     ; NOP (skipped)
+      ;; With RAM at 0 (versatilepb) PA = VA already.
+      (if (zerop R)
+          (progn (w #xE1A00000) (w #xE1A00000))
+          (let ((enc (arm32-encode-imm R)))
+            (unless enc (error "arm32 board ~A: RAM base #x~X is not an ARM immediate" *arm32-cl-board* R))
+            (w (logior #xE24FF000 (ash (car enc) 8) (cdr enc)))   ; SUB pc,pc,#R
+            (w #xE1A00000)))                                       ; NOP (skipped)
       ;; ---- 7. what the hosted stub does after its mmaps -------------------
+      ;; the clock: an SP804 counts down from #xFFFFFFFF, free-running,
+      ;; 32-bit, prescale 256 (QEMU: 1 MHz / 256 = 3906 Hz; 12.7 days to wrap)
+      (let ((c (arm32-cl-clock)))
+        (when (and (consp c) (eq (first c) :sp804))
+          (imm +arm-r0+ (second c))
+          (arm32-mov-imm buf +arm-r1+ 0 0)
+          (arm32-str buf +arm-r1+ +arm-r0+ 8)                    ; Control: off
+          (arm32-mvn buf +arm-r1+ +arm-r1+)
+          (arm32-str buf +arm-r1+ +arm-r0+ 0)                    ; Load
+          (arm32-mov-imm buf +arm-r1+ 0 #x8A)                    ; enable, /256, 32-bit
+          (arm32-str buf +arm-r1+ +arm-r0+ 8)))
       (imm +arm-r8+ +arm32-cl-vars-va+)
       (arm32-load-imm32 buf +arm-sp+ +arm32-cl-stack-top+)
       ;; the fixed block (hosted: a fresh mmap)
@@ -480,8 +584,9 @@
             do (mvm-emit-byte mbuf b)))))
 
 (defun armv7-cl-boot-descriptor ()
-  "Boot descriptor for the bare ARMv7 CL image (QEMU virt, MMU-remapped)."
-  (list :arch :armv7
+  "Boot descriptor for the bare ARM CL image (the board's MMU-remapped
+   picture): :ARMV7 on virt, :ARM32 (ARMv5) on versatilepb."
+  (list :arch (if (arm32-cl-v7-p) :armv7 :arm32)
         :entry-fn #'emit-arm32-cl-entry
         :load-addr +arm32-cl-load-va+
         :stack-top +arm32-cl-stack-top+

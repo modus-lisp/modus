@@ -310,6 +310,12 @@
                          (t :aarch64)))
 (defvar *cli-soft-float*
   (or *cl-repl-mac68k-p*
+      ;; bare arm32 on an ARMv5 board (an ARM926 has no VFP): MODUS_ARM32_BOARD,
+      ;; boot/boot-arm32-cl.lisp's *ARM32-CL-BOARDS*; MODUS_ARM32_SOFT_FLOAT=1 on any
+      (and *cl-repl-arm32-p*
+           (or (member (string-downcase (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") ""))
+                       '("versatilepb") :test #'string=)
+               (equal (sb-ext:posix-getenv "MODUS_ARM32_SOFT_FLOAT") "1")))
       ;; i386 on an FPU-less 486SX / 386 (build-i386-cli's MODUS_I386_SOFT_FLOAT)
       (and *cl-repl-i386-p*
            (let ((v (sb-ext:posix-getenv "MODUS_I386_SOFT_FLOAT")))
@@ -4782,10 +4788,18 @@
   (when cl-user::*crypto-only-p*
     (setf (symbol-value (intern "*ARM32-CL-EXTRA-MAPS*" "MODUS.MVM"))
           (list (cons #x0F900000 #x10000))))
-  (funcall (intern "INSTALL-ARMV7-TRANSLATOR" "MODUS.MVM"))
+  ;; the board's translator: ARMv7 on QEMU virt, ARMv5 on an ARM926
+  (if (funcall (intern "ARM32-CL-V7-P" "MODUS.MVM"))
+      (funcall (intern "INSTALL-ARMV7-TRANSLATOR" "MODUS.MVM"))
+      (funcall (intern "INSTALL-ARM32-TRANSLATOR" "MODUS.MVM")))
   (funcall (intern "ARM32-SET-CL-BARE-MODE" "MODUS.MVM"))
   (setf (symbol-value (intern "*ARM32-UART-OVERRIDE*" "MODUS.MVM"))
-        (symbol-value (intern "+ARM32-CL-UART-VA+" "MODUS.MVM")))
+        (funcall (intern "ARM32-CL-UART-VA" "MODUS.MVM")))
+  (setf (symbol-value (intern "*ARM32-CL-CLOCK*" "MODUS.MVM"))
+        (funcall (intern "ARM32-CL-CLOCK" "MODUS.MVM")))
+  (format t "~&;; arm32 board: ~(~A~), ~:[ARMv5, soft float~;ARMv7, VFP~]~%"
+          (symbol-value (intern "*ARM32-CL-BOARD*" "MODUS.MVM"))
+          (funcall (intern "ARM32-CL-V7-P" "MODUS.MVM")))
   ;; The 68k's and i386's compiler-side size options (each with its off switch):
   ;; - a call to a fixed-arity function stores no argument count
   ;;   (*ELIDE-FIXED-NARGS*): sound, arm32 images have no call pads, so a
@@ -4805,7 +4819,10 @@
     (setf *type-error-codes* (make-hash-table :test 'equal)))
   (unless (equal (sb-ext:posix-getenv "MODUS_STATIC_SYMBOL_SHORT_MISS") "0")
     (setf *static-symbol-short-miss* t))
-  (format t "~&;; CONSOLE: PL011 at VA 30000000 -> PA 09000000 (QEMU virt, arm32)~%"))
+  (format t "~&;; CONSOLE: PL011 at VA ~X -> PA ~X (arm32, ~(~A~))~%"
+          (funcall (intern "ARM32-CL-UART-VA" "MODUS.MVM"))
+          (funcall (intern "ARM32-CL-BOARD" "MODUS.MVM") :uart-pa)
+          (symbol-value (intern "*ARM32-CL-BOARD*" "MODUS.MVM"))))
 
 ;;; DIVERGENCE 6/7 (:X64 arm) — the x86-64 boot descriptor and console.
 ;;; Verbatim from the retired standalone build-x64-cl-repl.lisp: the stack top
@@ -5661,7 +5678,9 @@
               (cl-user::*cl-repl-ppcmac-p*
                 (format nil "sbcl --script scripts/ppcmac-disk.lisp ~A DISK, then qemu-system-ppc -M mac99 -m 1024 -nographic -drive file=DISK,format=raw,media=disk (the console is serial port A)" path))
               (cl-user::*cl-repl-arm32-p*
-                (format nil "qemu-system-arm -M virt,highmem=off -cpu cortex-a15 -m 1024 -kernel ~A -display none -serial stdio -no-reboot" path))
+                (if (funcall (intern "ARM32-CL-V7-P" "MODUS.MVM"))
+                    (format nil "qemu-system-arm -M virt,highmem=off -cpu cortex-a15 -m 1024 -kernel ~A -display none -serial stdio -no-reboot" path)
+                    (format nil "qemu-system-arm -M versatilepb -cpu arm926 -m 256 -kernel ~A -display none -serial stdio -no-reboot" path)))
               (cl-user::*cl-repl-x64-p*
                 (format nil "qemu-system-x86_64 -m 512 -kernel ~A -display none -serial stdio -no-reboot~A"
                         path

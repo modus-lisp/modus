@@ -1267,7 +1267,19 @@ and stops; it used to need `-m 1024` and die silently.  Measured with
 `MODUS_SHAKE=1 MODUS_SMALL_IMAGE=1` (21.6 MB image, 2.1 MB live after boot):
 32 MB boots (20 collections), 28/24 MB run out of heap during boot, 22 MB
 cannot place the heap.  The two scratch pages are the hosted CLI's
-(`#x10001000` / `#x10002000`, in the low block).  The translator's
+(`#x10001000` / `#x10002000`, in the low block).
+
+**ARMv5 too: `MODUS_ARM32_BOARD=versatilepb` (2026-12-02).**  The same image
+for an ARM926 (`qemu-system-arm -M versatilepb -cpu arm926 -m 256`), the
+Alcatel phone's CPU class: the ARMv5 translator (`INSTALL-ARM32-TRANSLATOR`,
+software divide, no MOVW/MOVT), soft float (`*CLI-SOFT-FLOAT*`, the 68k's and
+i386's `mvm/softfloat.lisp`; a float op reaching the translator is a recorded
+UDF gap), ARMv5 page-table bits and barriers, RAM at 0 sized from the ATAGs
+QEMU passes, and the clock from an SP804 timer (traps #x0310/#x0311,
+`*ARM32-CL-CLOCK*`; the Pi reads its BCM2835 system timer the same way).
+Boards are `*ARM32-CL-BOARDS*` in `boot/boot-arm32-cl.lisp`.  The batteries
+(floats included) answer identically to the virt/VFP image; the clock matches
+wall time.  The checked multiply's SMULL obeys ARMv5's RdHi/RdLo/Rm rule.  The translator's
 `*ARM32-CL-BARE*` mode (`ARM32-SET-CL-BARE-MODE`) is BARE traps over the HOSTED
 layout — globals `#x10000A00`, handler block `#x10000000`, and the native
 collector with the hosted geometry — so nothing in the collector or the runtime

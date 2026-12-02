@@ -854,7 +854,8 @@ the stub's choices at PA RAM+`#x1000`.
    inline literal with a branch over it.  ARMv7's MOVW/MOVT would halve them,
    not ARMv5's.
 
-The phone needs more than size: the bare image is ARMv7 (VFP on, ARMv7
-instructions, the generic timer for its clock), and an ARM926 has none of those
--- the translator's ARMv5 mode, soft float (`*CLI-SOFT-FLOAT*`, as the 68LC040
-has it) and another clock.
+**ARMv5** (`MODUS_ARM32_BOARD=versatilepb`, QEMU's ARM926): the same image
+with the ARMv5 translator, soft float (the 68k's and i386's), and an SP804
+timer for the clock.  Native 11.77 MB (11.49 on ARMv7: no MOVW/MOVT, a
+software divide, the soft-float library); the same batteries, floats included,
+answer identically; RAM floor 18 MB, as on ARMv7.

@@ -1458,6 +1458,16 @@
 ;;; MVM Opcode Translation
 ;;; ============================================================
 
+(defun arm32-soft-float-gap-p (opcode)
+  "NO FPU (+TARGET-SOFT-FLOAT+, an ARMv5 board): the compiler lowers every
+   float op to mvm/softfloat.lisp, so one reaching the translator is a gap --
+   recorded and UDF, never a VFP instruction an ARM926 would trap on (the 68k's
+   and i386's rule)."
+  (and (eql +target-soft-float+ 1)
+       (member opcode (list +op-fadd+ +op-fsub+ +op-fmul+ +op-fdiv+ +op-fsqrt+
+                            +op-fround32+ +op-itof+ +op-ftoi+ +op-fcmp+
+                            +op-f32-load+ +op-f32-store+))))
+
 (defun arm32-translate-insn (buf opcode operands mvm-pc label-map function-table)
   "Translate a single MVM instruction to ARM32 native code."
   (declare (ignorable mvm-pc function-table))
@@ -1480,6 +1490,12 @@
                  `(let ((,n1 (arm32-resolve-src buf ,v1 ,s1))
                         (,n2 (arm32-resolve-src buf ,v2 ,s2)))
                     ,@body)))
+
+      (when (arm32-soft-float-gap-p opcode)
+        (pushnew opcode *arm32-unimpl-opcodes*)
+        (arm32-emit buf (logior #xE7F000F0 (ash (logand (ash opcode -4) #xFFF) 8)
+                                (logand opcode #xF)))
+        (return-from arm32-translate-insn nil))
 
       (case opcode
 
@@ -1695,6 +1711,19 @@
               (arm32-asr-imm buf +arm-r0+ +arm-r0+ 1)
               (arm32-load-imm32 buf +arm-r7+ +arm-linux-sys-exit+)
               (arm32-svc buf))
+             ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*))
+              ;; BARE CLOCK, a board timer (boot-arm32-cl.lisp ARM32-CL-CLOCK):
+              ;; an SP804 counting down from #xFFFFFFFF -- the elapsed count is
+              ;; its complement -- as a 30-bit fixnum, TAGGED in r0.  The Pi
+              ;; reads its BCM2835 system timer the same way.
+              (arm32-load-imm32 buf +arm-r0+ (second *arm32-cl-clock*))
+              (arm32-ldr buf +arm-r0+ +arm-r0+ 4)            ; Value
+              (arm32-mvn buf +arm-r0+ +arm-r0+)
+              (arm32-bic-imm buf +arm-r0+ +arm-r0+ 4 #xC0)   ; clear bits 31:30
+              (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1))
+             ((and (= code #x0311) *arm32-cl-bare* (consp *arm32-cl-clock*))
+              ;; ... and its rate, TAGGED
+              (arm32-load-imm32 buf +arm-r0+ (ash (third *arm32-cl-clock*) 1)))
              ((and (= code #x0310) *arm32-cl-bare*)
               ;; BARE CLOCK: the generic timer's virtual count, CNTVCT >> 16, as a
               ;; 30-bit fixnum, TAGGED in r0 (953 Hz on QEMU virt's 62.5 MHz).
@@ -1906,11 +1935,32 @@
                          (arm32-genarith-offset "GENERIC-MULTIPLY" function-table))))
            (when gen
              (let ((vd (vreg 0)) (ok (mvm-make-label)))
-               (with-src2 (pa (vreg 1) +arm-r12+) (pb (vreg 2) +arm-lr+)
-                 (arm32-asr-imm buf +arm-r12+ pa 1)
-                 ;; SMULL r12(lo), lr(hi), r12, pb
-                 (arm32-emit buf (logior #xE0C00090 (ash +arm-lr+ 16) (ash +arm-r12+ 12)
-                                         (ash pb 8) +arm-r12+)))
+               (if *arm32-v7*
+                   (with-src2 (pa (vreg 1) +arm-r12+) (pb (vreg 2) +arm-lr+)
+                     (arm32-asr-imm buf +arm-r12+ pa 1)
+                     ;; SMULL r12(lo), lr(hi), r12, pb
+                     (arm32-emit buf (logior #xE0C00090 (ash +arm-lr+ 16) (ash +arm-r12+ 12)
+                                             (ash pb 8) +arm-r12+)))
+                   ;; ARMv5: RdHi, RdLo and Rm must all differ.  Rm is an
+                   ;; operand's own register: b's if it has one (a untagged in
+                   ;; r12), else a's (b untagged in r12), else r3, borrowed
+                   ;; around the multiply (POP leaves the flags alone).
+                   (let ((pa (arm32-phys-reg (vreg 1))) (pb (arm32-phys-reg (vreg 2))))
+                     (flet ((smull (rm rs)
+                              (arm32-emit buf (logior #xE0C00090 (ash +arm-lr+ 16)
+                                                      (ash +arm-r12+ 12) (ash rs 8) rm))))
+                       (cond (pb (arm32-load-vreg buf +arm-r12+ (vreg 1))
+                                 (arm32-asr-imm buf +arm-r12+ +arm-r12+ 1)
+                                 (smull pb +arm-r12+))
+                             (pa (arm32-load-vreg buf +arm-r12+ (vreg 2))
+                                 (arm32-asr-imm buf +arm-r12+ +arm-r12+ 1)
+                                 (smull pa +arm-r12+))
+                             (t (arm32-push buf (ash 1 +arm-r3+))
+                                (arm32-load-vreg buf +arm-r12+ (vreg 1))
+                                (arm32-asr-imm buf +arm-r12+ +arm-r12+ 1)
+                                (arm32-load-vreg buf +arm-r3+ (vreg 2))
+                                (smull +arm-r3+ +arm-r12+)
+                                (arm32-pop buf (ash 1 +arm-r3+)))))))
                (arm32-dp-reg buf +arm-dp-cmp+ 0 +arm-lr+ +arm-r12+ :s 1
                              :shift-type +arm-shift-asr+ :shift-amt 31)
                (arm32-b-cond buf +arm-cc-eq+ ok)
@@ -4091,6 +4141,10 @@
 (defun arm32-svc (buf)
   "SVC #0 — the EABI syscall instruction (0xEF000000)."
   (arm32-emit buf #xEF000000))
+
+(defvar *arm32-cl-clock* :generic
+  "The bare CL image's clock (boot-arm32-cl.lisp ARM32-CL-CLOCK): :GENERIC,
+   the ARMv7 generic timer, or (:SP804 VA HZ), a board's free-running timer.")
 
 (defparameter *arm32-cl-bare* nil
   "The bare-metal CL image (mvm/build-arm32-cl-repl.lisp, QEMU virt): BARE traps

@@ -16746,6 +16746,41 @@
         `(progn ,(%mlog-push-form (%global-var-bind-key spec) sv) ,f)
         f)))
 
+(defun %special-save-form (spec)
+  "The form reading special SPEC's current value for a LET to restore: %GLOBAL-NAME-KEY, not
+   NORMALIZE-NAME -- the SAVE must read the SAME cell the RESTORE writes (a runtime-born package's
+   special saved NIL from the bare key and restored it over the real value: special.after-rebind).
+   The save keeps \"unbound\" as the unbound marker (prelude %UNBOUND-MARKER), so the restore makes
+   an unbound special unbound again.  A cached slot whose read and write keys agree saves INLINE:
+   %GV-SAVE-CACHED is the cached global read without the read's marker check, missing to
+   %GV-SAVE-FILL."
+  (let* ((k (%global-var-bind-key spec))
+         (cell (%let-special-cell spec k))
+         (slot (and (not cell) (%gv-aot-slot k spec)))
+         (site (and (not cell) (not slot) (%let-special-site spec k))))
+    (cond (cell `(%gv-cell-ref (quote ,cell) ,k))
+          ((and slot (eql k (%global-name-key spec))) `(%gv-save-cached ,k ,slot))
+          (slot `(%gv-save-fill ,k ,slot))
+          (site (%site-fast site '(cdr c) `(%gv-site-ref ,k (quote ,site))))
+          (t `(%gv-save ,k)))))
+
+(defun %special-restore-form (spec sv)
+  "The form restoring special SPEC to the value of variable SV (main's binding log aside: the caller
+   wraps it in %MLOG-POP-WRAP)."
+  (let* ((k (%global-var-bind-key spec))
+         (cell (%let-special-cell spec k))
+         (slot (and (not cell) (%gv-aot-slot k spec)))
+         (site (and (not cell) (not slot) (%let-special-site spec k))))
+    (cond (cell `(%dynunbind-cell (quote ,cell) ,k ,sv))
+          ((and slot (eql k (%global-name-key spec)))
+           `(if ,(%shallow-thread-form)
+                (%gv-setq-global (quote ,spec) ,sv)
+                (%dynunbind-c ,k ,sv ,slot)))
+          (slot `(%dynunbind-c ,k ,sv ,slot))
+          (site (%site-fast site `(progn (set-cdr c ,sv) ,sv)
+                            `(%dynunbind-site ,k ,sv (quote ,site))))
+          (t `(%dynunbind ,k ,sv)))))
+
 (defun %special-bind-form-1 (spec tmp)
   "The form that dynamically binds special SPEC to the value of variable TMP:
    unarmed, a store into the variable's cell (baked at a runtime compile, the
@@ -16786,16 +16821,18 @@
          (cell (%let-special-cell spec k))
          (slot (and (not cell) agree (%gv-aot-slot k spec)))
          (site (and (not cell) (not slot) (%let-special-site spec k))))
-    (cond (cell (values (lambda (sh) `(and ,sh (quote ,cell))) `(%gv-save ,k)
-                        (lambda (v) `(%dynbind ,k ,v))
-                        (lambda (v) `(%dynunbind ,k ,v))))
-          (slot (values (lambda (sh) `(and ,sh (%gv-memo-cell ,k ,slot))) `(%gv-save ,k)
-                        (lambda (v) `(%dynbind ,k ,v))
-                        (lambda (v) `(%dynunbind ,k ,v))))
-          (site (values (lambda (sh) `(and ,sh (car (quote ,site)))) `(%gv-site-ref ,k (quote ,site))
-                        (lambda (v) `(%dynbind-site ,k ,v (quote ,site)))
-                        (lambda (v) `(%dynunbind-site ,k ,v (quote ,site)))))
-          (t nil))))
+    ;; The fallbacks (no shallow cell: an armed thread, main's binding stack) are the general LET's own
+    ;; forms -- inline on an armed main (%SPECIAL-BIND-FORM-1 and friends).  They were bare %DYNBIND /
+    ;; %DYNUNBIND / %GV-SAVE calls: a 26-special LET on an armed main 3.4x main's own path
+    ;; (test/main-bind-armed.lisp).
+    (if (or cell slot site)
+        (values (cond (cell (lambda (sh) `(and ,sh (quote ,cell))))
+                      (slot (lambda (sh) `(and ,sh (%gv-memo-cell ,k ,slot))))
+                      (t (lambda (sh) `(and ,sh (car (quote ,site))))))
+                (%special-save-form spec)
+                (lambda (v) (%special-bind-form-1 spec v))
+                (lambda (v) (%special-restore-form spec v)))
+        nil)))
 
 (defun %compile-let-specials-fast (bindings body specials routes declared env dest sequential)
   "COMPILE-LET-WITH-SPECIALS when every special in SPECIALS has a cell route
@@ -16941,23 +16978,7 @@
                        ;; package's special saved NIL (nothing lives at the
                        ;; bare key) and then restored that NIL over the real
                        ;; value on exit — battery row special.after-rebind.
-                       (let* ((k (%global-var-bind-key spec))
-                              (cell (%let-special-cell spec k))
-                              (slot (and (not cell) (%gv-aot-slot k spec)))
-                              (site (and (not cell) (not slot) (%let-special-site spec k))))
-                         ;; The SAVE keeps "unbound" as the unbound marker
-                         ;; (prelude %UNBOUND-MARKER), so the restore makes
-                         ;; an unbound special unbound again.  A cached slot
-                         ;; whose read and write keys agree saves INLINE:
-                         ;; %GV-SAVE-CACHED is the cached global read without
-                         ;; the read's marker check, missing to %GV-SAVE-FILL.
-                         (list sv (cond (cell `(%gv-cell-ref (quote ,cell) ,k))
-                                        ((and slot (eql k (%global-name-key spec)))
-                                         `(%gv-save-cached ,k ,slot))
-                                        (slot `(%gv-save-fill ,k ,slot))
-                                        (site (%site-fast site '(cdr c)
-                                                          `(%gv-site-ref ,k (quote ,site))))
-                                        (t `(%gv-save ,k))))))
+                       (list sv (%special-save-form spec)))
                      save-vars specials))
            ;; Per-special TEMP names — carry the init value without
            ;; creating a lexical binding under the special's own name.
@@ -16981,20 +17002,7 @@
                (nreverse acc)))
            (restore-forms
              (mapcar (lambda (sv spec)
-                       (let* ((k (%global-var-bind-key spec))
-                              (cell (%let-special-cell spec k))
-                              (slot (and (not cell) (%gv-aot-slot k spec)))
-                              (site (and (not cell) (not slot) (%let-special-site spec k))))
-                         (%mlog-pop-wrap k
-                         (cond (cell `(%dynunbind-cell (quote ,cell) ,k ,sv))
-                               ((and slot (eql k (%global-name-key spec)))
-                                `(if ,(%shallow-thread-form)
-                                     (%gv-setq-global (quote ,spec) ,sv)
-                                     (%dynunbind-c ,k ,sv ,slot)))
-                               (slot `(%dynunbind-c ,k ,sv ,slot))
-                               (site (%site-fast site `(progn (set-cdr c ,sv) ,sv)
-                                                 `(%dynunbind-site ,k ,sv (quote ,site))))
-                               (t `(%dynunbind ,k ,sv))))))
+                       (%mlog-pop-wrap (%global-var-bind-key spec) (%special-restore-form spec sv)))
                      ;; REVERSE binding order: the innermost entry is undone first, so each
                      ;; restore finds its own entry on top of the thread's binding stack
                      ;; (%DYNB-UNWIND pops only the top).  On the shallow path the order is

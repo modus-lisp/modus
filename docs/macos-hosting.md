@@ -1170,7 +1170,8 @@ shim.lisp (the CLI built without Apple's toolchain):
 
 - **1041 C-CALL rec.**  REC is a record of raw words: +0 the function's address, +8..+64
   x0..x7, +72..+128 d0..d7, +136..+192 eight stack words, +200 flags (modus-shim.c's:
-  which prototype to call through), and on return x0 at +208 and d0 at +216.  The call is
+  which prototype to call through), and on return x0 at +208, d0..d3 at +216..+240 and x1
+  at +248 -- so a struct comes back too (up to four doubles, a CGRect; or two words).  The call is
   made on the calling thread.  It reaches C through the syscall stub, which already saves
   every register the image keeps live, so no call site in the image changed.  Not for
   variadic functions: Apple passes their variable arguments on the stack.
@@ -1178,6 +1179,9 @@ shim.lisp (the CLI built without Apple's toolchain):
   `modus_record_callback`: a C callback for any API whose callback takes its context first.
   The context is a ring the callback copies each call's x0..x7 into, retaining one argument
   if asked (a CVImageBuffer, say).  It touches only the ring, on whatever thread calls it.
+  And `modus_c_call`: C-CALL itself as a `void (*)(void *)`.  Handed to `dispatch_sync_f` with
+  a record and the main queue, it makes that call on the main thread (UIKit, AppKit, an
+  object whose callbacks come on the thread that made it).
 
 **No collection moves an argument mid-call.**  A thread inside a C call reaches no
 safepoint, so a stop-the-world collection waits for it; an octet vector's address taken after
@@ -1188,6 +1192,13 @@ blocks for long holds collections up.  Memory that C keeps past the call is C's 
 The Lisp side is vessel's `darwin-c.lisp` (`c-call`, `c-symbol`, `c-library`, `c-alloc`,
 `c-copy-out` ...).  Addresses are kept per process: a saved world started elsewhere (the
 phone's world is built on the Mac) finds dlsym moved and looks everything up again.
+
+**Objective-C needs nothing more.**  objc_msgSend is a C function, and on arm64 it is called
+as the method's own C function, so `objc-send` is a C-CALL; `objc_autoreleasePoolPush` / `Pop`
+keep getters' objects alive for a block of calls off the main thread.  Location.swift is gone
+for this: vessel's location.lisp makes a CLLocationManager on the main thread and reads its
+`authorizationStatus` and `location` when asked -- no delegate (Hello 3D's sun, on the iOS
+Simulator, from a simulated fix).
 
 **First use: VideoToolbox.**  vessel's `native-video.lisp` gives cassette the platform's H.264
 and HEVC decoder through C-CALL alone: CoreMedia format descriptions and sample buffers, a

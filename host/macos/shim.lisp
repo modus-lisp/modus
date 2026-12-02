@@ -149,6 +149,7 @@
 
 (defstring s-prefix "modus-shim: ")
 (defstring s-record-callback "modus_record_callback")
+(defstring s-c-call "modus_c_call")
 (defstring s-nl "
 ")
 (defstring s-not-elf "not an aarch64 ELF image in __TEXT,__modus")
@@ -677,7 +678,8 @@
 ;;; C FROM LISP (docs/macos-hosting.md, "C from Lisp"; modus-shim.c's c_call, case for case).
 ;;; 1041 C-CALL: the record at x0 -- +0 the function, +8..+64 x0..x7, +72..+128 d0..d7, +136..+192
 ;;; eight stack words, +200 flags (modus-shim.c's: which prototype) -- is called, and x0 is left at
-;;; +208 and d0 at +216.  The record's address is kept in the frame across the call; the code uses
+;;; +208, d0..d3 at +216..+240 and x1 at +248 (a struct result, as modus-shim.c's).  Handed to
+;;; dispatch_sync_f as MODUS_C_CALL, it is a void (*)(void *): x0 the record.  The record's address is kept in the frame across the call; the code uses
 ;;; x9, x10 and x16, as the compiled code does, and never x18 or x19-x28.
 (defasm c-call-record
   (:stp x29 x30 sp -32 :pre)
@@ -696,7 +698,8 @@
   (:add sp sp 64)
   (:ldr x16 sp 16)
   (:str x0 x16 208)
-  (:strd d0 x16 216)
+  (:strd d0 x16 216) (:strd d1 x16 224) (:strd d2 x16 232) (:strd d3 x16 240)
+  (:str x1 x16 248)
   (:movz x0 0)
   (:ldp x29 x30 sp 32 :post)
   (:ret))
@@ -755,9 +758,9 @@
     ((= nr 1020) (ret-c (ccall c-mlock a0 a1)))                ; natrium's secret arena
     ((= nr 1081) (modus-backtrace (ld64 frame 128) a0 a1))
     ((= nr 1041) (callptr (addr c-call-record) a0))           ; C from Lisp (below)
-    ((= nr 1042) (if (= (ccall c-strcmp a0 (addr s-record-callback)) 0)
-                     (addr record-callback)
-                     (ccall c-dlsym -2 a0)))                   ; RTLD_DEFAULT
+    ((= nr 1042) (cond ((= (ccall c-strcmp a0 (addr s-record-callback)) 0) (addr record-callback))
+                       ((= (ccall c-strcmp a0 (addr s-c-call)) 0) (addr c-call-record))
+                       (t (ccall c-dlsym -2 a0))))             ; RTLD_DEFAULT
     ((= nr 25)                                                 ; fcntl: O_NONBLOCK 2048 <-> 4
      (let ((cmd (sext32 a1)))
        (cond ((= cmd 3)

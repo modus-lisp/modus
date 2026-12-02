@@ -2060,7 +2060,6 @@ public func modusSwiftInstall() {
     installNotify()                                // Notify.swift: the system's notifications
     #endif
     #if !os(tvOS)
-    installLocation()                              // Location.swift: where the device is
     #endif
     installMotion()                                // Motion.swift: how the device itself is turned
     installLink()                                  // Link.swift: messages to and from the watch

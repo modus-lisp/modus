@@ -1179,7 +1179,6 @@ public func modusSwiftInstall() {
     installCamera()                                // Camera.swift: a preview, frames, photos and video
     installMicrophone()                            // Microphone.swift: its samples, for Lisp
     installNowPlaying()                            // NowPlaying.swift: Now Playing and the media keys
-    installGamepad()                               // Gamepad.swift: game controllers
     installSpatial()                               // Spatial.swift: sound placed in three dimensions
     installChrome()                                // MacChrome.swift: glass, menus, status items
     installNative()                                // NativeMac.swift: app-grade components (an app, not the desk)

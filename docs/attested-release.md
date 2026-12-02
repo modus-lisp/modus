@@ -39,7 +39,7 @@ rebuild any one artifact and compare.
 4. **The build.**  Inside the guest the builder fetches the tarball over any network -- integrity
    comes from `H`, confidentiality is not needed -- checks its hash, stops on a mismatch, and
    runs the build recipe: every hosted CLI (each OS and architecture), every bare-metal image,
-   the web build, the boot media and `modus.com`, with nothing from outside the tarball.
+   the web build, the boot media and the release zip, with nothing from outside the tarball.
 
 5. **The attestation.**  The guest hashes every output and puts the root of a Merkle tree of
    (name, SHA-256) pairs in the report's 64-byte `REPORT_DATA`.  One report covers the whole set:
@@ -70,7 +70,7 @@ Exists:
   bytes built by SBCL, by the Linux builder and by the Windows builder; the builder builds
   itself (docs/building.md, release `bin/20261123` in the dist repository);
 - DDC of the CLI: SBCL, CCL and ABCL agree;
-- `modus.com` from the two CLIs, the same bytes on every host;
+- the release zip (`scripts/make-release-zip.lisp`), the same bytes on SBCL and on modus;
 - a trimmed source set (`scripts/make-source-tar.lisp`) with a deterministic tar writer;
 - modus as a measured, attested SEV-SNP guest (VPSBG) and as an attested Nitro enclave.
 

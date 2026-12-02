@@ -4,9 +4,19 @@
 
 A self-hosting Common Lisp that boots on bare metal — directly on hardware or in
 QEMU, into a Lisp REPL with networking, SSH and cryptography and no OS
-underneath — and runs hosted on Linux as an SBCL-compatible `modus` command.
+underneath — and runs hosted on Linux, Windows and macOS as an SBCL-compatible
+`modus` command.
 Its compiler targets a portable virtual machine (MVM) with native translators
 for nine CPU architectures.
+
+## Get it
+
+Releases are in [modus-lisp/dist](https://github.com/modus-lisp/dist), under
+`bin/RELEASE/`.  `modus-RELEASE.zip` is one folder holding the Linux, Windows and
+macOS executables, `desk` and `repl` launchers for each, and the source of every
+modus-lisp repository; `modus-kiln-windows-x64.exe` is kiln on Windows with nothing
+else installed.  Each release's `RELEASE.md` names the commit and the commands that
+made every file.
 
 ## Start here: kiln
 
@@ -43,8 +53,8 @@ people look first:
 ## What Modus is now
 
 A Common Lisp that compiles itself, runs hosted on Linux under six CPU
-architectures and on bare metal on four, and is checked against SBCL byte for
-byte.
+architectures, on Windows (x86-64) and on macOS (Apple silicon), and on bare metal
+on four, and is checked against SBCL byte for byte.
 
 - **ANSI Common Lisp: the whole upstream suite.** The pinned
   [ansi-test](https://gitlab.common-lisp.net/ansi-test/ansi-test) suite passes
@@ -79,7 +89,10 @@ byte.
 - **Self-hosting, checked against SBCL.**  The self-hosted compiler rebuilds
   the UEFI x86-64 image byte-for-byte as SBCL builds it, and emits the same
   Linux/AArch64 image from the same source; the acceptance gate runs both
-  checks on every merge.  The bootstrap also runs under CCL and ABCL.
+  checks on every merge.  The bootstrap also runs under CCL and ABCL, and a
+  release's own builder (`modus-builder-linux-x64`, or the Windows one) builds the
+  Linux, Windows and macOS CLIs from this tree with the same bytes SBCL gives, with
+  no compiler, C toolchain, Apple tools or network (docs/building.md).
 - **Attested.**  Modus runs as an AWS Nitro enclave and as an AMD SEV-SNP guest,
   serving SSH whose host key is bound into the attestation document
   (docs/nitro-enclaves.md, docs/vpsbg-snp-status.md).
@@ -90,7 +103,7 @@ byte.
 
 ## Platforms
 
-### Hosted (Linux)
+### Hosted
 
 | CLI | Build | ANSI suite |
 |-----|-------|:----------:|
@@ -100,8 +113,10 @@ byte.
 | ARM32   | `mvm/build-arm32-cli.lisp`                                 | 21,681 / 21,681 |
 | RV32 / RV64 | `mvm/build-riscv32-cli.lisp`, `mvm/build-riscv64-cli.lisp` | 21,681 / 21,681 |
 | 68k     | `mvm/build-68k-cli.lisp` (FPU or soft-float)               | loads alexandria, cl-ppcre |
+| Windows x86-64 | `mvm/build-win64-cli.lisp` (a PE32+ console program, docs/win64.md) | not swept |
+| macOS AArch64  | `mvm/build-aarch64-cli.lisp` with `MODUS_DARWIN=1`, wrapped by `mvm/build-macos-cli.lisp` (a signed Mach-O, no Apple toolchain, docs/macos-hosting.md) | not swept |
 
-The non-x86-64 ports run under `qemu-*-static`; `scripts/allarch-ansi.sh` sweeps
+The non-x86-64 Linux ports run under `qemu-*-static`; `scripts/allarch-ansi.sh` sweeps
 them (one to two hours each, so outside the half-hour gate).
 
 ### Bare metal
@@ -274,7 +289,9 @@ out once Modus is compiling.
 
 ## Building and running
 
-Requires SBCL and QEMU.
+A build needs a host Lisp: SBCL (or CCL, or ABCL), or a release's
+`modus-builder-linux-x64` in place of `sbcl` (docs/building.md has the commands).
+The bare-metal images run in QEMU.
 
 ### The hosted CLI
 

@@ -261,8 +261,16 @@ past the end of an 8 MB machine -- poke ScreenRow (`$106`) to 80 as well and the
 console's drawing stays in 38 KB (the pixels are garbled; the transcript reads
 the console's text buffer).  `#x600000`, the Classic map's fake screen, is this
 map's young heap.  Without a fake screen the first cold console function
-writes the real VRAM (`#xF9008AC8`) and the machine stops in the ROM; at 16 MB
-disk 1 is never ejected (not investigated).
+writes the real VRAM (`#xF9008AC8`) and the machine stops in the ROM.
+
+**More than 8 MB** (fixed 2026-12-02, vessel 8189e09): the boot blocks copied
+themselves 64 KB under MemTop, and on a Quadra with more than 8 MB that page
+bus-errors while the ROM boots (Sad Mac 0000000F 00000001; the bus-error
+frame's address #x00FF0000 at 16 MB) -- the ROM's BufPtr, the top of what a
+boot may use, is #x7FFCD8 there.  They copy under the lowest of MemTop, BufPtr
+and ScrnBase now: the prompt at 59.3 s (8 MB), 62.9 s (16 MB), 65.8 s (32 MB),
+every form right.  (The harness re-pokes FAKESCREEN / SCREENROW whenever the
+ROM sets them: at 32 MB its start-up runs past the old 8.5-11 s window.)
 
 ## Plan
 

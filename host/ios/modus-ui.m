@@ -37,6 +37,11 @@
 //                           STRIDE, when given, is the source's row length in
 //                           elements -- a block cut from a wider framebuffer
 //                           (the part of the screen that changed); 0 means w.
+//   1009 OPENED buf cap     the oldest file or link opened with the app (Files' Open In, a share
+//                           sheet, a NAME://... link in the app's URL scheme), as UTF-8: a file's
+//                           path, or a link as it is.  Returns its length, 0 when there is none;
+//                           it is copied to BUF and taken only if it fits in CAP, so (1009 0 0)
+//                           asks how long the next one is without taking it.
 //
 // The buffer is the screen at SCALE (2) pixels per point, XRGB 32-bit, drawn
 // with nearest-neighbour filtering.  IT IS AN IOSURFACE, the view's layer's contents:
@@ -690,6 +695,38 @@ static long blit(long src, long wh, long xy, long stride) {
     return 0;
 }
 
+// FILES AND LINKS OPENED WITH THE APP, kept in the order they came until the image takes them
+// (1009).  The shim's scene delegate hands them over: those the app was launched with, then each
+// one opened while it runs.  A file from another app's storage (Files' Open In, in place) is
+// readable only inside its security scope, so the scope is entered here and kept for the run.
+static os_unfair_lock open_lock = OS_UNFAIR_LOCK_INIT;
+static NSMutableArray<NSData *> *opened_queue;
+
+void modus_ui_opened(void *contexts) {         // an NSSet of UIOpenURLContext, on the main thread
+    for (UIOpenURLContext *c in (__bridge NSSet *)contexts) {
+        NSURL *u = c.URL;
+        if (u.isFileURL) [u startAccessingSecurityScopedResource];
+        NSData *d = [(u.isFileURL ? u.path : u.absoluteString) dataUsingEncoding:NSUTF8StringEncoding];
+        if (!d.length) continue;
+        os_unfair_lock_lock(&open_lock);
+        if (!opened_queue) opened_queue = [NSMutableArray array];
+        [opened_queue addObject:d];
+        os_unfair_lock_unlock(&open_lock);
+    }
+}
+
+static long take_opened(uint8_t *buf, long cap) {
+    os_unfair_lock_lock(&open_lock);
+    NSData *d = opened_queue.firstObject;
+    long n = d ? (long)d.length : 0;
+    if (d && buf && n <= cap) {
+        memcpy(buf, d.bytes, (size_t)n);
+        [opened_queue removeObjectAtIndex:0];
+    }
+    os_unfair_lock_unlock(&open_lock);
+    return n;
+}
+
 int64_t modus_ui_call(int64_t nr, int64_t a0, int64_t a1, int64_t a2, int64_t a3) {   // the shim's words
     if (!ui_ready) return -38;
     wait_ui();
@@ -723,6 +760,7 @@ int64_t modus_ui_call(int64_t nr, int64_t a0, int64_t a1, int64_t a2, int64_t a3
             if (a0) [fb_view becomeFirstResponder]; else [fb_view resignFirstResponder];
         });
         return 0;
+    case 1009: return take_opened((uint8_t *)a0, (long)a1);
     case 1004: {
         uint64_t e = 0;
         os_unfair_lock_lock(&ev_lock);

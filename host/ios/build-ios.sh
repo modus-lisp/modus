@@ -18,6 +18,10 @@
 # driven by the remote; the phone's native controls, pickers and dictation are not there (#if os(tvOS)).
 # MODUS_IOS_ICON=PNG: the app's icon, 1024x1024, square (iOS rounds it); MODUS_IOS_ICON_DARK=PNG its dark one.
 # On a TV the same square icon becomes its layered icon and Top Shelf banner (tv-icon.swift).
+# MODUS_IOS_URL_SCHEME: a URL scheme ("modus"): a NAME://... link opens the app, and the image hears it (1009).
+# MODUS_IOS_OPENS: what Files' Open In and a share sheet offer to open with the app, as UTIs
+# ("public.audio,public.movie"), as an alternative, never taking a type over from the app that has it.
+# Both as build-macos.sh's MODUS_MAC_URL_SCHEME and MODUS_MAC_OPENS.
 set -eu
 IMAGE=$1; OUT=$2; KIND=${3:-sim}; IDENT=${4:-}; PROFILE=${5:-}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -93,6 +97,16 @@ fi
 xcrun --sdk $SDKN swiftc -target $TARGET -sdk "$SDK" -o "$OUT/modus" "$OBJS"/*.o \
   -framework AudioToolbox -framework AVFoundation -framework UIKit -framework QuartzCore \
   -framework CoreGraphics -framework CoreFoundation -framework Security -framework Metal $PHONE_FW $LINKX
+URL_KEY=""
+if [ -n "${MODUS_IOS_URL_SCHEME:-}" ]; then
+  URL_KEY="<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>${MODUS_IOS_BUNDLE_ID:-org.modus-lisp.modus}</string><key>CFBundleURLSchemes</key><array><string>$MODUS_IOS_URL_SCHEME</string></array></dict></array>"
+fi
+OPENS_KEY=""
+if [ -n "${MODUS_IOS_OPENS:-}" ]; then
+  UTIS=""
+  for u in $(printf '%s' "$MODUS_IOS_OPENS" | tr ',' ' '); do UTIS="$UTIS<string>$u</string>"; done
+  OPENS_KEY="<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>Media</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Alternate</string><key>LSItemContentTypes</key><array>$UTIS</array></dict></array>"
+fi
 cat > "$OUT/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -118,6 +132,8 @@ $( [ "${MODUS_IOS_ROTATES:-0}" != 0 ] && printf '%s\n' \
   <key>UILaunchScreen</key><dict/>
   <key>UIFileSharingEnabled</key><true/>
   <key>LSSupportsOpeningDocumentsInPlace</key><true/>
+  $URL_KEY
+  $OPENS_KEY
   <key>UIDeviceFamily</key><array>$( [ $TV = 1 ] && echo '<integer>3</integer>' || echo '<integer>1</integer><integer>2</integer>' )</array>
   <key>UIApplicationSceneManifest</key><dict>
     <key>UIApplicationSupportsMultipleScenes</key><false/>

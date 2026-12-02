@@ -122,6 +122,7 @@ static __thread int image_leader;
 // and touch events for the image.
 extern void modus_ui_init(void);
 extern void modus_ui_start(void *scene);
+extern void modus_ui_opened(void *contexts);
 extern int64_t modus_ui_call(int64_t nr, int64_t a0, int64_t a1, int64_t a2, int64_t a3);
 extern int64_t modus_objc_call(int64_t frame);                              // host/ios/modus-objc.m
 extern int64_t modus_swift_call(int64_t frame);                             // host/ios/modus-swift.m
@@ -142,8 +143,15 @@ static signed char modus_did_finish(void *self, SEL cmd, void *app, void *opts) 
 // THE SCENE, not the application, owns the window (iOS 27 refuses the legacy
 // lifecycle).  UIKit calls this on the main thread when it connects the scene.
 static void modus_scene_will_connect(void *self, SEL cmd, void *scene, void *session, void *opts) {
-    (void)self; (void)cmd; (void)session; (void)opts;
+    (void)self; (void)cmd; (void)session;
     modus_ui_start(scene);
+    // what the app was LAUNCHED WITH: a file opened with it, or a link in its URL scheme
+    if (opts) modus_ui_opened(((void *(*)(void *, SEL))objc_msgSend)(opts, sel_registerName("URLContexts")));
+}
+// ...and what is OPENED WITH IT while it runs (host/ios/modus-ui.m keeps them for the image: 1009).
+static void modus_scene_open_urls(void *self, SEL cmd, void *scene, void *contexts) {
+    (void)self; (void)cmd; (void)scene;
+    modus_ui_opened(contexts);
 }
 #endif
 struct image_start { uint64_t sp, entry; };
@@ -179,6 +187,7 @@ static void run_image_beside_uikit(int argc, char **argv, uint64_t sp, uint64_t 
     Class sc = objc_allocateClassPair(objc_getClass("UIResponder"), "ModusSceneDelegate", 0);
     class_addMethod(sc, sel_registerName("scene:willConnectToSession:options:"),
                     (IMP)modus_scene_will_connect, "v@:@@@");
+    class_addMethod(sc, sel_registerName("scene:openURLContexts:"), (IMP)modus_scene_open_urls, "v@:@@");
     // UIKit refuses a scene delegate that does not declare the protocol.
     class_addProtocol(sc, objc_getProtocol("UIWindowSceneDelegate"));
     objc_registerClassPair(sc);
@@ -1055,6 +1064,7 @@ static lw modus_syscall_1(lw a0, lw a1, lw a2, lw a3, lw a4, lw a5, lw nr,
         return modus_swift_call(a0);
 #elif TARGET_OS_IPHONE
     case 1001: case 1002: case 1003: case 1004: case 1005: case 1006: case 1007: case 1008:   // screen, input, copy, frame clock (host/ios/modus-ui.m)
+    case 1009:   // files and links opened with the app
         return modus_ui_call(nr, a0, a1, a2, a3);
     case 1040:   // the Objective-C runtime: a frame in the image's memory (host/ios/modus-objc.m)
         return modus_objc_call(a0);

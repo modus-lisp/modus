@@ -635,6 +635,31 @@
   (setf (target-emit-prologue *target-riscv32*) (function riscv-emit-prologue-fn))
   (setf (target-emit-epilogue *target-riscv32*) (function riscv-emit-epilogue-fn))
   (register-target *target-riscv32*)
+  ;; *target-i386* as data only: mvm/build-web.lisp compiles the web module for
+  ;; it (4-byte words, 30-bit fixnums) and translates nothing, so no translator
+  ;; is wired.  Values transcribed from its defparameter.
+  (setq *target-i386*
+        (make-target
+         :name :i386
+         :word-size 4
+         :endianness :little
+         :reg-map (vector :esi :edi nil nil
+                          :ebx nil nil nil
+                          nil nil nil nil
+                          nil nil nil nil
+                          :eax nil nil nil :esp :ebp nil)
+         :n-phys-regs 8
+         :callee-saved (list 4)
+         :arg-regs (list 0 1)
+         :scratch-regs nil
+         :max-inline-regs 4
+         :page-size 4096
+         :translate-fn nil
+         :emit-prologue nil
+         :emit-epilogue nil
+         :emit-boot nil
+         :features (list :has-io-ports t :32-bit t)))
+  (register-target *target-i386*)
   t)
 ")
 

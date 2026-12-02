@@ -19,6 +19,8 @@
 #   SCRIPT=mvm/build-generic-cli.lisp OUTPUT=modus-linux-x64   what the round builds
 #   OUT_VAR=NAME         the variable SCRIPT takes its output path from (default: make-builder-input.py's
 #                        choice for SCRIPT -- MODUS_WIN64_OUT for build-win64-cli, else MODUS_CLI_OUT, ...)
+#   ENV="NAME=VALUE ..." more environment for SCRIPT, in build.conf and for SBCL's build (default:
+#                        MODUS_NO_JIT=1 for build-web.lisp, which refuses to run without it)
 #   BOOT=kernel|disk     -kernel UKI (default) or the image as the disk's BOOTX64.EFI
 #   TEST_PSP=1           answer the report request with a fake PSP (our own key)
 #   VPSBG_OVMF=path      VPSBG's OVMF_SEV_MEASUREDBOOT_4M.fd (fetched and checked if unset)
@@ -29,6 +31,8 @@ W=${1:?usage: attested-build-local.sh WORKDIR}; mkdir -p "$W"; W=$(cd "$W" && pw
 TREE=$(cd "$(dirname "$0")/.." && pwd); cd "$TREE"
 SCRIPT=${SCRIPT:-mvm/build-generic-cli.lisp}; OUTPUT=${OUTPUT:-modus-linux-x64}
 OUT_VAR=${OUT_VAR:-$(python3 scripts/make-builder-input.py - --script $SCRIPT --print-out-var)} || exit 2
+case $SCRIPT in mvm/build-web.lisp) ENV=${ENV-MODUS_NO_JIT=1} ;; *) ENV=${ENV-} ;; esac
+ENV_ARGS=(); for e in $ENV; do ENV_ARGS+=(--env "$e"); done
 COMMIT=${MODUS_SOURCE_COMMIT:-$(git rev-parse HEAD)}; BUILD_ID=${MODUS_BUILD_ID:-$((16#${COMMIT:0:7}))}
 FAIL=0; say(){ echo "== $*"; }; bad(){ echo "FAIL: $*"; FAIL=1; }
 export TMPDIR=${TMPDIR:-$W/tmp}; mkdir -p "$TMPDIR"
@@ -36,7 +40,7 @@ export TMPDIR=${TMPDIR:-$W/tmp}; mkdir -p "$TMPDIR"
 # ---- 1. inputs
 VMPCK=""; [ -n "${TEST_PSP:-}" ] && VMPCK=$(python3 -c "import os;print(os.urandom(32).hex())") && echo $VMPCK > $W/vmpck.hex
 python3 scripts/make-builder-input.py $W/inputs.tar --script $SCRIPT --output $OUTPUT --out-var $OUT_VAR \
-  --env MODUS_SOURCE_COMMIT=$COMMIT --env MODUS_BUILD_ID=$BUILD_ID \
+  --env MODUS_SOURCE_COMMIT=$COMMIT --env MODUS_BUILD_ID=$BUILD_ID "${ENV_ARGS[@]}" \
   --ip 10.0.2.15 --gw 10.0.2.2 --port 8000 ${VMPCK:+--test-vmpck $VMPCK} ${CENSUS:+--census} || exit 2
 say "inputs $(stat -c %s $W/inputs.tar) bytes sha256 $(sha256sum < $W/inputs.tar | cut -c1-64)"
 
@@ -135,7 +139,7 @@ while read -r kind path size hash; do
 done < $W/got/manifest.txt
 if [ -z "${REF:-}" ]; then
   REF=$W/ref-sbcl-$OUTPUT; say "SBCL's build of $SCRIPT"
-  env MODUS_SOURCE_COMMIT=$COMMIT MODUS_BUILD_ID=$BUILD_ID MODUS_FASL=0 "$OUT_VAR=$REF" \
+  env MODUS_SOURCE_COMMIT=$COMMIT MODUS_BUILD_ID=$BUILD_ID MODUS_FASL=0 $ENV "$OUT_VAR=$REF" \
     sbcl --dynamic-space-size 16384 --script $SCRIPT > $W/ref-build.log 2>&1 || bad "SBCL's build failed"
 fi
 cmp -s "$REF" "$W/got/$OUTPUT" && say "$OUTPUT == SBCL's build ($(sha256sum < $REF | cut -c1-64))" || bad "$OUTPUT differs from SBCL's build"

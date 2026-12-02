@@ -378,6 +378,7 @@
               (setf (aref chunk i) (mem-ref (+ addr off i) :u8))
               (setq i (+ i 1)))
         (funcall (%ab-nat "SHA256-UPDATE") ctx chunk :end n)
+        (%ab-maybe-pump)
         (setq off (+ off n))))
     (funcall (%ab-nat "SHA256-FINAL-INTO") ctx (make-array 32 :element-type '(unsigned-byte 8)))))
 
@@ -664,15 +665,23 @@
     (setf (aref out k) v)
     out))
 
-(defun %ab-net-up ()
+(defvar *ab-net-state* nil)   ; NIL not tried, :up, :failed
+
+(defun %ab-net-up (&optional (net (%ab-conf :net)))
+  "The network, once: the first call brings it up, later calls answer how that went."
+  (when (null *ab-net-state*)
+    (setq *ab-net-state* (if (%ab-net-up-1 net) :up :failed)))
+  (eq *ab-net-state* :up))
+
+(defun %ab-net-up-1 (net)
   "The NIC, and our address: static (:ip / :gw) or DHCP.  -> T when there is an address."
-  (let* ((net (%ab-conf :net)) (st (e1000-state-base)))
+  (let* ((st (e1000-state-base)))
     (setq *ab-port* (or (getf net :port) 80))
     (dotimes (i 1024) (setf (mem-ref (+ st (* i 8)) :u64) 0))
     (handler-case (pci-assign-bars) (t (c) c nil))
     (when (zerop (handler-case (modus.net:nic-probe) (t (c) c 0)))
       (%ab-say "AB-NET no NIC")
-      (return-from %ab-net-up nil))
+      (return-from %ab-net-up-1 nil))
     (if (getf net :ip)
         (let ((ip (%ab-ip-octets (getf net :ip))) (gw (%ab-ip-octets (or (getf net :gw) "0.0.0.0"))))
           (dotimes (i 4) (setf (mem-ref (+ st #x18 i) :u8) (aref ip i)))
@@ -922,50 +931,213 @@
        (%ab-response 200 "OK" (%ab-ascii (%ab-index)) "text/plain"))
       ((string= key "/attest/log.txt")
        (%ab-response 200 "OK" (%ab-ascii (%ab-log-so-far)) "text/plain"))
+      ((string= key "/attest/console.txt")
+       (%ab-response 200 "OK" (%ab-tee-bytes) "text/plain"))
+      ((string= key "/attest/status.txt")
+       (%ab-response 200 "OK" (%ab-ascii (%ab-status-line)) "text/plain"))
+      ((string= key "/go")
+       (setq *ab-go* t)
+       (%ab-response 200 "OK" (%ab-ascii (format nil "go~%")) "text/plain"))
       ((%ab-servable-p key)
        (%ab-response 200 "OK" (%ab-bytes key) "application/octet-stream"))
       (t (%ab-response 404 "Not Found" (%ab-ascii (format nil "no ~A~%" key)) "text/plain")))))
 
+(defvar *ab-served* 0)
+(defvar *ab-go* nil)
+
+(defun %ab-serve-step ()
+  "Take what has arrived and answer a request that is whole: one step of the server, which
+   %AB-SERVE loops on and a live build (:live) takes between its own steps (%AB-MAYBE-PUMP)."
+  (%ab-poll)
+  (when (and (>= *ab-c-state* 2) (> *ab-c-req-len* 0))
+    (multiple-value-bind (method path body) (%ab-request-complete)
+      (when method
+        (let* ((t0 (%ab-now-ms))
+               (resp (handler-case (%ab-handle method path body)
+                       (t (c) (%ab-response 500 "Internal Server Error"
+                                            (%ab-ascii (%ab-one-line (format nil "~A~%" c))) "text/plain"))))
+               (ok (%ab-send-stream resp)))
+          (setq *ab-served* (+ *ab-served* 1))
+          (%ab-note "AB-HTTP ~A ~A ~D bytes ~A in ~D ms (#~D)" method path (length resp)
+                    (if ok "sent" "NOT ACKNOWLEDGED") (- (%ab-now-ms) t0) *ab-served*))
+        (setq *ab-c-state* 0 *ab-c-req-len* 0))))
+  ;; the peer closed before its request was whole
+  (when (and (= *ab-c-state* 3) (null (%ab-request-complete)))
+    (setq *ab-c-state* 0 *ab-c-req-len* 0)))
+
 (defun %ab-serve ()
   "Serve until power-off, one connection at a time."
   (%ab-say "AB-SERVING http on port ~D" *ab-port*)
-  (let ((served 0))
+  (setq *ab-pump-on* nil)
+  (loop (%ab-serve-step)))
+
+(defun %ab-hold (secs)
+  "Before the build (:hold-s): serve for up to SECS seconds, or until GET /go."
+  (%ab-say "AB-HOLD serving for up to ~D s before the build (GET /go to start)" secs)
+  (let ((t0 (%ab-now-ms)) (n 0))
     (loop
-      (%ab-poll)
-      (when (and (>= *ab-c-state* 2) (> *ab-c-req-len* 0))
-        (multiple-value-bind (method path body) (%ab-request-complete)
-          (when method
-            (let* ((t0 (%ab-now-ms))
-                   (resp (handler-case (%ab-handle method path body)
-                           (t (c) (%ab-response 500 "Internal Server Error"
-                                                (%ab-ascii (%ab-one-line (format nil "~A~%" c))) "text/plain"))))
-                   (ok (%ab-send-stream resp)))
-              (setq served (+ served 1))
-              (%ab-say "AB-HTTP ~A ~A ~D bytes ~A in ~D ms (#~D)" method path (length resp)
-                       (if ok "sent" "NOT ACKNOWLEDGED") (- (%ab-now-ms) t0) served))
-            (setq *ab-c-state* 0 *ab-c-req-len* 0))))
-      ;; the peer closed before its request was whole
-      (when (and (= *ab-c-state* 3) (null (%ab-request-complete)))
-        (setq *ab-c-state* 0 *ab-c-req-len* 0)))))
+      (%ab-serve-step)
+      (setq n (+ n 1))
+      (when *ab-go* (%ab-say "AB-HOLD go after ~D ms" (- (%ab-now-ms) t0)) (return))
+      (when (if (> (%ab-now-ms) 0)
+                (> (- (%ab-now-ms) t0) (* secs 1000))
+                (> n (* secs 20000)))
+        (%ab-say "AB-HOLD timed out; building") (return)))))
+
+;;; ---------------------------------------------------------------- the console, live
+
+;;; :live T: everything the console says is kept (/attest/console.txt), and the server takes
+;;; a step at most every 250 ms -- after a line of console output, and in the build's busiest
+;;; functions (%AB-HEARTBEAT-WRAP) -- so a round that never finishes can still be read while
+;;; it runs.  Nothing here writes to *STANDARD-OUTPUT* (the build may have bound it to a file):
+;;; the pump's own lines go to the log and the serial port only (%AB-NOTE).
+
+(defvar *ab-tee* nil)
+(defvar *ab-tee-n* 0)
+(defvar *ab-serial-fn* nil)   ; the console's own %WRITE-CODE-SERIAL
+(defvar *ab-pump-on* nil)
+(defvar *ab-in-pump* nil)
+(defvar *ab-pump-last* 0)
+(defvar *ab-pump-count* 0)
+(defvar *ab-hb-last* 0)
+(defvar *ab-hb-calls* 0)
+(defvar *ab-phase* "boot")
+
+(defun %ab-tee-code (code)
+  (let ((tee *ab-tee*))
+    (when tee
+      (when (>= *ab-tee-n* (length tee))
+        ;; full: keep the first 256 KB and the last 1 MB
+        (replace tee tee :start1 #x40000 :start2 (- (length tee) #x100000))
+        (setq *ab-tee-n* (+ #x40000 #x100000)))
+      (setf (aref tee *ab-tee-n*) (logand code 255))
+      (setq *ab-tee-n* (+ *ab-tee-n* 1)))))
+
+(defun %ab-tee-bytes ()
+  (let ((v (make-array *ab-tee-n* :element-type '(unsigned-byte 8))))
+    (when *ab-tee* (replace v *ab-tee* :end2 *ab-tee-n*))
+    v))
+
+(defun %ab-install-tee ()
+  (let ((s (or (find-symbol "%WRITE-CODE-SERIAL" "MODUS.RUNTIME")
+               (find-symbol "%WRITE-CODE-SERIAL" "MODUS-INT"))))
+    (when (and s (fboundp s) (null *ab-serial-fn*))
+      (let ((old (fdefinition s)))
+        (setq *ab-serial-fn* old
+              *ab-tee* (make-array #x200000 :element-type '(unsigned-byte 8))
+              *ab-tee-n* 0)
+        (setf (fdefinition s)
+              (lambda (code)
+                (prog1 (funcall old code)
+                  (%ab-tee-code code)
+                  (when (eql code 10) (%ab-maybe-pump)))))
+        t))))
+
+(defun %ab-uptime-ms ()
+  (let ((hz (%pc-tsc-hz))) (if (> hz 0) (floor (* (rdtsc) 1000) hz) 0)))
+
+(defun %ab-status-line ()
+  (format nil "phase ~A uptime-ms ~D gc ~D heartbeat-calls ~D pumps ~D served ~D console ~D~%"
+          *ab-phase* (%ab-uptime-ms) (%gc-read64 (+ (%gc-region) #x20)) *ab-hb-calls*
+          *ab-pump-count* *ab-served* *ab-tee-n*))
+
+(defun %ab-note (control &rest args)
+  "A line to the log and the serial port, never to *STANDARD-OUTPUT*."
+  (let ((s (apply (function format) nil control args)))
+    (when *ab-log* (write-string s *ab-log*) (write-char (code-char 10) *ab-log*))
+    (let ((fn *ab-serial-fn*))
+      (if fn
+          (progn (dotimes (i (length s)) (funcall fn (char-code (char s i))))
+                 (funcall fn 10)
+                 (dotimes (i (length s)) (%ab-tee-code (char-code (char s i))))
+                 (%ab-tee-code 10))
+          (progn (write-string s *standard-output*) (terpri *standard-output*))))
+    s))
+
+(defun %ab-maybe-pump ()
+  (when (and *ab-pump-on* (not *ab-in-pump*))
+    (let ((now (%ab-now-ms)))
+      (when (if (> now 0)
+                (> (- now *ab-pump-last*) 250)
+                (zerop (mod (setq *ab-pump-count* (+ *ab-pump-count* 1)) 64)))
+        (setq *ab-in-pump* t *ab-pump-last* now)
+        (let ((*print-base* 10) (*print-radix* nil))
+          (handler-case
+              (progn
+                (setq *ab-pump-count* (+ *ab-pump-count* 1))
+                (when (> (- now *ab-hb-last*) 30000)
+                  (setq *ab-hb-last* now)
+                  (%ab-note "AB-HB ~A" (%ab-one-line (%ab-status-line))))
+                (%ab-serve-step))
+            (t (c) c nil)))
+        (setq *ab-in-pump* nil)))))
+
+(defun %ab-heartbeat-wrap (pkg name)
+  "Take a pump step (at most every 250 ms) on each call of PKG::NAME, a function the build
+   calls often during long silent stretches."
+  (let ((s (and (find-package pkg) (find-symbol name pkg))))
+    (when (and s (fboundp s))
+      (let ((old (fdefinition s)))
+        (setf (fdefinition s)
+              (lambda (&rest args)
+                (setq *ab-hb-calls* (+ *ab-hb-calls* 1))
+                (%ab-maybe-pump)
+                (apply old args)))
+        t))))
+
+(defun %ab-go-live (net)
+  "The network now, before the build, and the pump on."
+  (cond ((handler-case (%ab-net-up net) (t (c) (%ab-say "AB-NET failed: ~A" c) nil))
+         (%ab-say "AB-LIVE serving on port ~D during the build" *ab-port*)
+         (setq *ab-pump-on* t)
+         (unless (zerop *ab-hb-calls*) (return-from %ab-go-live t))
+         (setq *ab-hb-calls* 1)
+         (dolist (w '(("MODUS.MVM" "MVM-COMPILE-TOPLEVEL") ("MODUS.MVM.X64" "TRANSLATE-FUNCTION")
+                      ("MODUS.MVM" "TRANSLATE-FUNCTION")))
+           (%ab-say "AB-LIVE heartbeat in ~A::~A: ~A" (first w) (second w)
+                    (if (%ab-heartbeat-wrap (first w) (second w)) "yes" "absent")))
+         t)
+        (t (%ab-say "AB-NET no address; not live") nil)))
 
 ;;; ---------------------------------------------------------------- the round
+
+(declaim (overridable %ab-fallback-net))
+(defun %ab-fallback-net ()
+  "The network to serve the log on when the inputs name none (an image built with
+   MODUS_AB_FALLBACK_NET: mvm/build-uefi-builder.lisp redefines this).  NIL: none."
+  nil)
 
 (defun %ab-autorun ()
   "Called before the REPL: the whole attested round (see the head of this file)."
   (setq *ab-log* (make-string-output-stream))
   (setq *ab-log-text* "")
   (%ab-init-fs)
+  (%ab-install-tee)
+  (%ab-say "AB-CLOCK tsc-hz ~D uptime ~D ms" (%pc-tsc-hz) (%ab-uptime-ms))
+  ;; an image that knows its address (MODUS_AB_FALLBACK_NET) is reachable from the start
+  (when (%ab-fallback-net)
+    (setq *ab-phase* "early")
+    (%ab-go-live (%ab-fallback-net)))
+  (setq *ab-phase* "memmap")
   (let ((fits (handler-case (%ab-check-memmap)
                 (t (c) (%ab-say "AB-MEMMAP check failed: ~A" c) nil)))
         (failure nil))
     (%ab-mount-baked)
-    (handler-case (%ab-load-natrium)
-      (t (c) (%ab-say "AB: natrium did not load: ~A" c)))
+    (setq *ab-phase* "natrium")
+    (let ((t0 (%ab-uptime-ms)))
+      (handler-case (%ab-load-natrium)
+        (t (c) (%ab-say "AB: natrium did not load: ~A" c)))
+      (%ab-say "AB: natrium loaded in ~D ms" (- (%ab-uptime-ms) t0)))
+    (setq *ab-phase* "inputs")
     (multiple-value-bind (addr size why) (%ab-input-range)
       (cond
         ((null addr)
          (%ab-say "AB-INPUTS none: ~A" why)
-         (setq failure (concatenate 'string "no inputs: " why)))
+         (setq failure (concatenate 'string "no inputs: " why))
+         ;; nothing names an address: serve the log on the image's fallback (if it has one)
+         (when (%ab-fallback-net)
+           (setq *ab-phase* "no-inputs")
+           (when (%ab-go-live (%ab-fallback-net)) (%ab-say "AB-END") (%ab-serve))))
         (t
          (let ((t0 (get-internal-real-time)))
            (setq *ab-inputs-size* size
@@ -973,21 +1145,30 @@
            (%ab-say "AB-INPUTS ~D bytes sha256 ~A (~D ms)" size (%ab-hex *ab-inputs-sha256*)
                     (round (- (get-internal-real-time) t0) 1000)))
          (multiple-value-bind (files bytes) (%ab-mount-tar addr size "")
-           (%ab-say "AB: mounted ~D files, ~D bytes from the input archive" files bytes))
+           (%ab-say "AB: mounted ~D files, ~D bytes from the input archive (uptime ~D ms)" files bytes (%ab-uptime-ms)))
          (setq *ab-conf* (handler-case (%ab-read-conf)
                            (t (c) (%ab-say "AB: /build/build.conf: ~A" c) nil)))
          (when (%ab-conf :test-vmpck)
            (setq *ab-test-vmpck* (%ab-hex-bytes (%ab-conf :test-vmpck))))
+         (when (and *ab-conf* (%ab-conf :live) (%ab-conf :net))
+           (setq *ab-phase* "live")
+           (when (and (%ab-go-live (%ab-conf :net)) (%ab-conf :hold-s))
+             (setq *ab-phase* "hold")
+             (%ab-hold (%ab-conf :hold-s))))
+         (setq *ab-phase* "build")
          (cond ((null *ab-conf*) (setq failure "no /build/build.conf"))
                ((not fits) (setq failure "the memory map does not fit the builder layout"))
                (t (setq failure (%ab-run-build)))))))
+    (setq *ab-phase* "manifest")
     (when failure (%ab-say "AB-FAILED: ~A" failure))
     (when *ab-inputs-sha256*
       (setq *ab-manifest* (%ab-ascii (%ab-manifest-text failure)))
       (%ab-put "/attest/manifest.txt" *ab-manifest*)
       (%ab-say "AB-MANIFEST ~D bytes sha256 ~A" (length *ab-manifest*) (%ab-hex (%ab-sha256 *ab-manifest*)))
+      (setq *ab-phase* "attest")
       (handler-case (%ab-attest)
         (t (c) (%ab-set-status (%ab-one-line (format nil "error ~A" c))))))
+    (setq *ab-phase* "served")
     (%ab-say "AB-END")
     (when (and *ab-conf* (%ab-conf :net))
       (if (handler-case (%ab-net-up) (t (c) (%ab-say "AB-NET failed: ~A" c) nil))

@@ -18,6 +18,9 @@
 #
 #   IP=87.120.37.135 GW=172.16.0.1 (VPSBG runs no DHCP)  PORT=22 (proven reachable)
 #   REF=path  WAIT=s (default 3600)  KEEP=1: leave the image attached (no detach/delete)
+#   LIVE=1: the image serves during the build too (build.conf :live); its status, log and
+#           console are fetched every 20 s into WORKDIR/vps/live/.  HOLD=s: it waits (up to s)
+#           for GET /go before building, which this script sends once it has the early log.
 # Needs ~/.ssh/id_ed25519 (root on the VM's Ubuntu) and ~/.config/vpsbg/{read-write,read-only}.token.
 set -u
 W=${1:?usage: vpsbg-attested-build.sh WORKDIR}; W=$(cd "$W" && pwd)
@@ -41,7 +44,7 @@ COMMIT=${MODUS_SOURCE_COMMIT:-$(git rev-parse HEAD)}; BUILD_ID=${MODUS_BUILD_ID:
 # the archive the VPS gets names ITS address; the local round's names slirp's
 python3 scripts/make-builder-input.py $W/inputs-vps.tar --script ${SCRIPT:-mvm/build-generic-cli.lisp} \
   --output ${OUTPUT:-modus-linux-x64} --env MODUS_SOURCE_COMMIT=$COMMIT --env MODUS_BUILD_ID=$BUILD_ID \
-  --ip $IP --gw $GW --port $PORT || exit 2
+  --ip $IP --gw $GW --port $PORT ${LIVE:+--live} ${HOLD:+--hold-s $HOLD} || exit 2
 say "inputs $(sha256sum < $W/inputs-vps.tar | cut -c1-64)  uki $(sha256sum < $W/builder-uki.efi | cut -c1-64)"
 
 # ---- 1. stage
@@ -61,8 +64,23 @@ attach $IMG | tee $W/attach.json; T0=$(date +%s)
 
 # ---- 3. wait for the server
 mkdir -p $W/vps
-up=""; while (( $(date +%s) - T0 < ${WAIT:-3600} )); do
+up=""; went=""; tick=0; mkdir -p $W/vps/live
+while (( $(date +%s) - T0 < ${WAIT:-3600} )); do
   curl -s -f -m 20 -o $W/vps/report-status.txt http://$IP:$PORT/attest/report-status.txt && { up=1; break; }
+  if [ -n "${LIVE:-}" ]; then
+    # a live image answers during the build: keep its latest log, console and status
+    if curl -s -f -m 20 -o $W/vps/live/status.txt http://$IP:$PORT/attest/status.txt; then
+      echo "$(( $(date +%s) - T0 )) s: $(cat $W/vps/live/status.txt)" | tee -a $W/vps/live/status-history.txt
+      curl -s -f -m 60 -o $W/vps/live/log.txt http://$IP:$PORT/attest/log.txt
+      curl -s -f -m 120 -o $W/vps/live/console.txt http://$IP:$PORT/attest/console.txt
+      if [ -n "${HOLD:-}" ] && [ -z "$went" ]; then
+        curl -s -f -m 60 -o $W/vps/live/memmap.txt http://$IP:$PORT/attest/memmap.txt
+        cp $W/vps/live/log.txt $W/vps/live/log-before-build.txt
+        curl -s -f -m 20 http://$IP:$PORT/go && went=1 && say "sent /go after $(( $(date +%s) - T0 )) s"
+      fi
+    fi
+  fi
+  tick=$((tick+1)); (( tick % 6 == 0 )) && echo "$(( $(date +%s) - T0 )) s: api $(state)" | tee -a $W/vps/live/api-history.txt
   sleep 20
 done
 if [ -n "$up" ]; then

@@ -79,7 +79,14 @@
           (when (or (char= c #\\) (char= c #\")) (write-char #\\ o))
           (write-char c o))
         (format o "\")~%")))
-    (format o "))~%"))
+    (format o "))~%")
+    ;; MODUS_AB_FALLBACK_NET="IP GW PORT": where the image serves its log when it finds no
+    ;; inputs (which name the address otherwise).  Part of the measured image.
+    (let ((fb (sb-ext:posix-getenv "MODUS_AB_FALLBACK_NET")))
+      (when (and fb (plusp (length fb)))
+        (let* ((a (position #\Space fb)) (b (position #\Space fb :start (+ a 1))))
+          (format o "(defun %ab-fallback-net () '(:ip ~S :gw ~S :port ~D))~%"
+                  (subseq fb 0 a) (subseq fb (+ a 1) b) (parse-integer fb :start (+ b 1)))))))
   (format t "~&;; BUILDER: natrium from ~A, extra source ~A~%" nat gen)
   (funcall (find-symbol "SETENV" "SB-POSIX") "MODUS_EXTRA_SOURCE" rel 1))
 (load (merge-pathnames "build-uefi-cl-repl.lisp"

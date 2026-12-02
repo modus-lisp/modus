@@ -52,6 +52,11 @@ def main():
     ap.add_argument("--port", type=int, default=80, help="the HTTP port the results are served on")
     ap.add_argument("--no-net", action="store_true", help="do not bring the network up")
     ap.add_argument("--census", action="store_true", help="print region 0's live set around the compile")
+    ap.add_argument("--live", action="store_true",
+                    help="bring the network up BEFORE the build and answer requests during it "
+                         "(/attest/log.txt and /attest/console.txt as they grow)")
+    ap.add_argument("--hold-s", type=int, default=0,
+                    help="with --live: before building, serve for up to this many seconds or until GET /go")
     ap.add_argument("--test-vmpck", help="TESTS ONLY: 64 hex, the key a fake PSP (test/snp/fake-psp.py) answers with")
     a = ap.parse_args()
 
@@ -68,6 +73,10 @@ def main():
             conf.append(" :net (:dhcp t :port %d)" % a.port)
     if a.census:
         conf.append(" :census t")
+    if a.live:
+        conf.append(" :live t")
+    if a.hold_s:
+        conf.append(" :hold-s %d" % a.hold_s)
     if a.test_vmpck:
         conf.append(" :test-vmpck %s" % lisp_str(a.test_vmpck))
     conf_text = (";;; /build/build.conf -- written by scripts/make-builder-input.py; read as DATA\n"

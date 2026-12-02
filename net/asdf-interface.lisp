@@ -122,7 +122,7 @@
    "SYSTEM-SOURCE-FILE" "SYSTEM-SOURCE-DIRECTORY" "SYSTEM-RELATIVE-PATHNAME"
    "SYSTEM-DEPENDS-ON" "SYSTEM-DEFSYSTEM-DEPENDS-ON"
    ;; operations
-   "LOAD-SYSTEM" "REQUIRE-SYSTEM" "OPERATE" "OOS" "PERFORM"))
+   "LOAD-SYSTEM" "REQUIRE-SYSTEM" "TEST-SYSTEM" "OPERATE" "OOS" "PERFORM"))
 
 (defpackage "ASDF-USER"
   (:use "COMMON-LISP" "ASDF" "UIOP"))
@@ -1750,10 +1750,58 @@
   (declare (ignore keys))
   (let ((op (if (symbolp operation) (symbol-name operation)
                 (princ-to-string operation))))
-    (if (or (string-equal op "LOAD-OP") (string-equal op "LOAD-SYSTEM")
-            (string-equal op "LOAD-SOURCE-OP") (string-equal op "PREPARE-OP"))
-        (asdf::load-system component)
-        (error "ASDF:OPERATE: Modus implements LOAD-OP only; ~A has no implementation (there is no compile/FASL phase)." op))))
+    (cond ((or (string-equal op "LOAD-OP") (string-equal op "LOAD-SYSTEM")
+               (string-equal op "LOAD-SOURCE-OP") (string-equal op "PREPARE-OP"))
+           (asdf::load-system component))
+          ((or (string-equal op "TEST-OP") (string-equal op "TEST-SYSTEM"))
+           (asdf::test-system component))
+          (t (error "ASDF:OPERATE: Modus implements LOAD-OP and TEST-OP only; ~A has no implementation (there is no compile/FASL phase)." op)))))
+
+;;; TEST-SYSTEM.  Every repo's bin/test is (asdf:test-system "X"), and every X declares its tests the
+;;; same two ways: X's :IN-ORDER-TO ((TEST-OP (TEST-OP "X/test"))), and X/test's :PERFORM (TEST-OP (O C)
+;;; ...) -- a body that runs the suite and SIGNALS on a failure (test-op ignores what PERFORM returns).
+;;; Modus reads the DEFSYSTEM form as data, so the test plan is read from it the same way: load the
+;;; system, test (or load) what its test-op's :IN-ORDER-TO names, then evaluate its test-op :PERFORM
+;;; body with O a TEST-OP and C the system.  It was undefined, and every bin/test failed on modus.
+(defun asdf::%system-option-values (sys key)
+  "Every value KEY has in SYS's DEFSYSTEM options, in order."
+  (let ((opts (cddr (asdf::%system-form sys))) (out nil))
+    (loop (when (or (null opts) (null (cdr opts))) (return (nreverse out)))
+          (when (eq (car opts) key) (push (cadr opts) out))
+          (setq opts (cddr opts)))))
+
+(defun asdf::%op-named-p (x name)
+  "Is X the operation NAME however it is spelled -- TEST-OP, ASDF:TEST-OP, :TEST-OP?"
+  (and (symbolp x) x (string-equal (symbol-name x) name)))
+
+(defun asdf::%test-system (name seen)
+  (let* ((sys (asdf::find-system name)) (n (asdf::component-name sys)))
+    (unless (member n (car seen) :test (function string=))
+      (push n (car seen))
+      (asdf::load-system n)
+      ;; :in-order-to ((test-op (test-op "x/test") (load-op "y" ...)) ...)
+      (dolist (io (asdf::%system-option-values sys :in-order-to))
+        (dolist (clause io)
+          (when (and (consp clause) (asdf::%op-named-p (car clause) "TEST-OP"))
+            (dolist (dep (cdr clause))
+              (when (consp dep)
+                (dolist (d (cdr dep))
+                  (cond ((asdf::%op-named-p (car dep) "TEST-OP") (asdf::%test-system d seen))
+                        ((asdf::%op-named-p (car dep) "LOAD-OP") (asdf::load-system d)))))))))
+      ;; :perform (test-op [qualifier] (o c) . body)
+      (dolist (pf (asdf::%system-option-values sys :perform))
+        (when (and (consp pf) (asdf::%op-named-p (car pf) "TEST-OP"))
+          (let* ((rest (cdr pf))
+                 (rest (if (and (consp rest) (car rest) (symbolp (car rest))) (cdr rest) rest)))
+            (funcall (compile nil (list* 'lambda (car rest) (cdr rest)))
+                     (make-instance 'asdf::test-op) sys)))))))
+
+(defun asdf::test-system (name &rest keys)
+  "ASDF:TEST-SYSTEM -- run NAME's tests as its DEFSYSTEM declares them (above).  Signals what they
+   signal; T otherwise."
+  (declare (ignore keys))
+  (asdf::%test-system name (list nil))
+  t)
 
 (defun asdf::oos (operation component &rest keys)
   "ASDF:OOS — OPERATE's older spelling."

@@ -68,6 +68,10 @@
 ;;; Cross-Compilation Pipeline
 ;;; ============================================================
 
+(defvar *ppc-export-marker-offset* nil
+  "Set while translating for PowerPC: the bytecode offset of %NPPC-EXPORT-TABLE,
+   in front of which translate-ppc.lisp writes the native tier's export table.")
+
 (defvar *late-source-fills* nil
   "Alist (PLACEHOLDER . FUNCTION): before a compilation reads its source, each
    PLACEHOLDER string in it is replaced by FUNCTION's text, called THEN -- after
@@ -82,38 +86,79 @@
         (setq text (concatenate 'string (subseq text 0 p) (funcall (cdr f))
                                 (subseq text (+ p (length (car f))))))))))
 
+(defun %read-image-source (source)
+  "The forms of SOURCE -- a source text, or a cell (BUILD-IMAGE's
+   :SOURCE-CELL) whose text is taken and the cell emptied -- after the target's
+   width-constant block: a fresh list (FORMS LINES BLOB-TEXT), LINES the
+   vector of each form's line, BLOB-TEXT the text for the source blob (\"\"
+   unless *EMBED-SOURCE-BLOB*).
+
+   A FUNCTION OF ITS OWN SO THE TEXT DIES WITH ITS FRAME.  A modus frame keeps
+   every value it computed in a slot until it returns, and a conservative stack
+   scan reads all of them, so text held in COMPILE-SOURCE-TO-MODULE's frame --
+   even in a temporary -- would live through the whole compile.
+
+   THE TWO TEXTS ARE READ ONE AFTER THE OTHER, NOT CONCATENATED.  Reading the
+   block and then the source gives the forms and lines reading their
+   concatenation gives (the block ends with a newline and changes no package;
+   each line of the source's forms is offset by the block's newline count),
+   without a third copy of an ~9 M-character text.  The concatenation is made
+   only for the source blob, and only when one is embedded."
+  (let ((text (if (consp source)
+                  (prog1 (car source) (setf (car source) nil))
+                  source)))
+    (setq text (late-source-fill text))
+    (let* ((width-text (width-constants-source))
+           (wfl (read-all-forms-with-locations width-text))
+           (sfl (read-all-forms-with-locations text))
+           (shift (count #\Newline width-text))
+           (wl (cdr wfl)) (sl (cdr sfl))
+           (lines (make-array (+ (length wl) (length sl)))))
+      (replace lines wl)
+      (dotimes (i (length sl))
+        (setf (aref lines (+ (length wl) i)) (+ shift (aref sl i))))
+      (list (nconc (car wfl) (car sfl))
+            lines
+            (if *embed-source-blob* (concatenate 'string width-text text) "")))))
+
 (defun compile-source-to-module (source-text &key (name :kernel))
   "Phase 1: Compile Lisp source text to an MVM module.
    This is 100% target-independent.
    Delegates to the MVM compiler (compiler.lisp) for the actual
    compilation, then converts the result to an mvm-module for
-   the image building pipeline."
-  (setq source-text (late-source-fill source-text))
+   the image building pipeline.
+   SOURCE-TEXT may be a cell (BUILD-IMAGE's :SOURCE-CELL): its text is taken
+   and the cell emptied."
   ;; Read source forms with line numbers.  Phase markers (gated on
   ;; *static-build-p*, i.e. the self-host --compile) name the phase a fatal
   ;; came from — read vs compile vs module-conversion — so a bare
   ;; `#(TYPE-ERROR NIL)` is no longer phase-anonymous.
   (when *static-build-p* (format t "  PHASE read~%"))
-  ;; WS5 Phase 2b: prepend the target's numeric-width DEFCONSTANT block.
+  ;; WS5 Phase 2b: the target's numeric-width DEFCONSTANT block goes first.
   ;; Done HERE, not in each build script, so no script can forget it — 13
   ;; scripts bake the numeric tower and a missing constant would NOT fail
   ;; loudly: compile-variable-ref falls through to a global SYMBOL-VALUE read
   ;; returning NIL, silently miscompiling the tower.  Central + unconditional
-  ;; removes that failure mode by construction.  (Line numbers in read errors
-  ;; shift by the block's line count; it is 15 short lines.)
-  (let* ((source-text (concatenate 'string (width-constants-source) source-text))
-         (forms-and-lines (read-all-forms-with-locations source-text))
-         (forms (car forms-and-lines))
-         (source-lines (cdr forms-and-lines))
+  ;; removes that failure mode by construction.  (%READ-IMAGE-SOURCE.)
+  ;;
+  ;; THE FORMS ARE HANDED OVER, NOT SHARED: the read list is MVM-COMPILE-ALL's
+  ;; alone, which drops each form as it compiles it; held here as well, all of
+  ;; it would stay live to the end.
+  (let* ((rd (%read-image-source source-text))
+         (forms (pop rd))
+         (source-lines (pop rd))
+         (blob-text (pop rd))
          ;; Compile all forms through the MVM compiler
          (compiled-mod (progn
+                         (setq source-text nil)
                          (when *static-build-p*
                            (format t "  PHASE compile (~D forms)~%" (length forms)))
-                         (mvm-compile-all forms :source-lines source-lines)))
+                         (mvm-compile-all (prog1 forms (setq forms nil))
+                                          :source-lines source-lines)))
          ;; Convert to mvm-module for the image pipeline
          (module (progn
                    (when *static-build-p* (format t "  PHASE module-convert~%"))
-                   (compiled-module-to-mvm-module compiled-mod source-text))))
+                   (compiled-module-to-mvm-module compiled-mod blob-text))))
     (when *static-build-p* (format t "  PHASE module-done~%"))
     (setf (mvm-module-name module) name)
     (maybe-dump-mvm-function module)
@@ -205,10 +250,23 @@
                                       :test #'string-equal)
                           (push (cons (string-upcase nm) (mvm-function-info-bytecode-offset fi))
                                 acc)))))))
+            ;; the PowerPC native tier's export table goes in front of this
+            ;; function (translate-ppc.lisp *PPC-EXPORT-MARKER-OFFSET*)
+            (setq modus.mvm::*ppc-export-marker-offset*
+                  (let ((fi (find "%NPPC-EXPORT-TABLE" fn-list
+                                  :key (lambda (fi) (string (mvm-function-info-name fi)))
+                                  :test #'string-equal)))
+                    (and fi (mvm-function-info-bytecode-offset fi))))
             (loop for attempt from 1
                   do (handler-case (return (funcall translator bytecode table))
                        (error (e)
                          (format t "  WARN: translator error #~D: ~A~%" attempt e)
+                         ;; in modus, a fault's condition carries the stack it happened
+                         ;; at: say where, since the translator is about to give up
+                         (let* ((p (find-package "MODUS-INT"))
+                                (f (and p (find-symbol "%PRINT-FAULT-BACKTRACE" p))))
+                           (when (and f (fboundp f))
+                             (ignore-errors (funcall f *standard-output* e))))
                          (when (>= attempt max-retries)
                            ;; Give up — return empty buffer
                            (format t "  WARN: giving up on translator, using partial result~%")
@@ -243,6 +301,14 @@
                (if into-buf
                    (make-array 0 :element-type '(unsigned-byte 8))
                    (extract-native-bytes buf target))))
+          ;; x64: the code buffer (3x the bytecode) and its fixup list (a list
+          ;; per rel32 reference, millions of them for the CLI) are done with
+          ;; once the bytes are out; drop them rather than leave them to
+          ;; whatever stack slot still names BUF.
+          (when (and (not into-buf) (eq (target-name target) :x86-64)
+                     (typep buf 'modus.asm::code-buffer))
+            (setf (modus.asm::code-buffer-bytes buf) (make-array 0 :element-type '(unsigned-byte 8))
+                  (modus.asm::code-buffer-fixups buf) nil))
           (if (and fn-map (hash-table-p fn-map))
               ;; Accurate mapping from translator
               (dolist (fn-info fn-list)
@@ -386,7 +452,7 @@
    that does land here without a heap-object layout gets a single zero
    word and addr-table[idx] = 0 (LI-CONST will load tag-0, which the
    patch step leaves unmodified — caller code must not rely on it)."
-  (let* ((buf (make-mvm-buffer))
+  (let* ((buf (make-mvm-buffer-sized (* 1024 1024)))
          (word-size (target-word-size target))
          (constants (mvm-module-constant-table module))
          (n (length constants))
@@ -535,7 +601,7 @@
           (loop for c across "modusINI" do (mvm-emit-byte buf (char-code c)))
           (loop for constant in constants for idx from 0
                 when (init-p constant) do (emit-one constant idx)))))
-    (values (mvm-buffer-used-bytes buf) addr-table))))
+    (values (mvm-buffer-take-bytes buf) addr-table))))
 
 (defvar *nfn-table-p* t
   "NIL: the NFN table is emitted empty (count 0).  Nothing reads it at run time
@@ -544,7 +610,9 @@
 (defun build-nfn-table (module target)
   "Build the NFN (Name-to-Function-Number) table.
    Maps name hashes to native code offsets."
-  (let ((buf (make-mvm-buffer))
+  (let ((buf (make-mvm-buffer-sized
+              (* 2 (target-word-size target)
+                 (1+ (length (mvm-module-function-table module))))))
         (word-size (target-word-size target)))
     ;; Table format: [count:word] [hash:word addr:word]*
     (let ((functions (and *nfn-table-p* (mvm-module-function-table module))))
@@ -559,7 +627,7 @@
             (progn
               (mvm-emit-u32 buf (mvm-function-info-name-hash fn-info))
               (mvm-emit-u32 buf (mvm-function-info-native-offset fn-info))))))
-    (mvm-buffer-used-bytes buf)))
+    (mvm-buffer-take-bytes buf)))
 
 (defvar *embed-source-blob* nil
   "When NIL (the default since 2026-11-05), emit the MVMS header with a ZERO-length body
@@ -585,7 +653,7 @@
   "Prepare the source text for embedding in the kernel image.
    The source is stored as plain ASCII text, readable by the
    self-contained reader (Phase 1a).  Suppressed by *EMBED-SOURCE-BLOB* = NIL."
-  (let ((buf (make-mvm-buffer))
+  (let ((buf (make-mvm-buffer-sized 0))
         (source-text (if *embed-source-blob* source-text "")))
     ;; Source blob header: [magic:4 | length:4 (BYTES) | utf-8 text...]
     ;; UTF-8, not one truncated byte per char: the host reads the source as
@@ -600,6 +668,8 @@
             do (let ((code (char-code c)))
                  (setq nbytes (+ nbytes (cond ((< code #x80) 1) ((< code #x800) 2)
                                               ((< code #x10000) 3) (t 4))))))
+      (setf (mvm-buffer-bytes buf)
+            (make-array (+ 8 nbytes (target-word-size target)) :element-type '(unsigned-byte 8)))
       (mvm-emit-u32 buf #x4D564D53)  ; "MVMS" magic
       (mvm-emit-u32 buf nbytes))
     (loop for c across source-text
@@ -620,7 +690,7 @@
     ;; Align to word boundary
     (loop while (/= 0 (mod (mvm-buffer-position buf) (target-word-size target)))
           do (mvm-emit-byte buf 0))
-    (mvm-buffer-used-bytes buf)))
+    (mvm-buffer-take-bytes buf)))
 
 ;;; ============================================================
 ;;; ELF Wrappers (for QEMU -kernel loading)
@@ -783,6 +853,8 @@
     ((null boot-descriptor) 0)
     ;; Linux x64 ELF64: ELF header (64) + 1 program header (56) = 120
     ((eq (getf boot-descriptor :elf-format) :linux-x64) 120)
+    ;; Windows PE32+: the PE headers and padding (boot/boot-win64.lisp).
+    ((eq (getf boot-descriptor :elf-format) :win64) #x1000)
     ;; Linux AArch64 ELF64: same 64+56 layout as x64.
     ((eq (getf boot-descriptor :elf-format) :linux-aarch64) 120)
     ;; Linux i386 ELF32: ELF header (52) + 1 program header (32) = 84.
@@ -1360,7 +1432,7 @@
                      :symbol-table nfn-table)))
     ;; Emit boot code (architecture-specific)
     (when (and boot-descriptor (not aarch64-unified-p))
-      (let* ((boot-buf (make-mvm-buffer)))
+      (let* ((boot-buf (make-mvm-buffer-sized 65536)))
         ;; x86-64 has a multi-stage boot: multiboot header → 32-bit stub → 64-bit entry
         (let ((mb-fn  (getf boot-descriptor :multiboot-header-fn))
               (b32-fn (getf boot-descriptor :boot32-fn))
@@ -1452,7 +1524,13 @@
           (setf native-code (subseq all-bytes boot-end-bytes))
           (setf (kernel-image-native-code image) native-code))))
     ;; Assemble final image
-    (let ((final-buf (make-mvm-buffer)))
+    ;; Sized for what goes in it -- boot code, entry jump, native code, pool,
+    ;; NFN table, source blob, padding and footer -- instead of the 128 MB
+    ;; default; it grows if this is short.
+    (let ((final-buf (make-mvm-buffer-sized
+                      (+ (let ((b (kernel-image-boot-code image))) (if b (length b) 0))
+                         (length native-code) (length constant-pool)
+                         (length nfn-table) (length source-blob) 4096))))
       ;; Boot code (architecture-specific preamble)
       (when (kernel-image-boot-code image)
         (loop for b across (kernel-image-boot-code image)
@@ -1576,16 +1654,32 @@
                    (mvm-emit-byte final-buf (logand (ash insn -24) #xFF)))
                  (setq jmp-size (+ 8 pad))))
               ((member arch '(:ppc64 :ppc32))
-               ;; b target  (I-form, opcode 18, AA=0, LK=0): the 24-bit LI
-               ;; field is the word-aligned displacement from THIS
-               ;; instruction.  Big-endian, so the bytes go out high first.
-               (let* ((off (+ entry-native-offset 4))
-                      (insn (logior #x48000000 (logand off #x03FFFFFC))))
-                 (mvm-emit-byte final-buf (logand (ash insn -24) #xFF))
-                 (mvm-emit-byte final-buf (logand (ash insn -16) #xFF))
-                 (mvm-emit-byte final-buf (logand (ash insn -8) #xFF))
-                 (mvm-emit-byte final-buf (logand insn #xFF))
-                 (setq jmp-size 4)))
+               ;; A PC-RELATIVE jump that reaches +/-2 GB:
+               ;;   bl .+4 ; mflr r12 ; addis r12,r12,@ha ; addi r12,r12,@l
+               ;;   mtctr r12 ; bctr ; PAD
+               ;; It was a single `b', which reaches +/-32 MB -- RISC-V's 1 MB
+               ;; cliff above, one size up.  The CL image is 34 MB of native code
+               ;; with kernel-main near its end, and the `b' wrapped backward out
+               ;; of the image.  r12 and LR are free here: the stub has finished
+               ;; and translated code has not started.
+               ;; PAD (NOPs, skipped) puts native code on a 16-byte boundary, as
+               ;; on RISC-V: the translator aligns function entries to 16 relative
+               ;; to ITS buffer.  HDR is the ELF header the wrapper puts in front
+               ;; (one program header), which is mapped at the load address.
+               (let* ((hdr (case (getf boot-descriptor :elf-class) (32 84) (64 120) (t 0)))
+                      (pad (mod (- 16 (mod (+ hdr (mvm-buffer-position final-buf) 24) 16)) 16))
+                      (r (+ entry-native-offset 20 pad))   ; from the mflr r12
+                      (ha (logand (ash (+ r #x8000) -16) #xFFFF))
+                      (lo (logand r #xFFFF)))
+                 (dolist (insn (append (list #x48000005 #x7D8802A6
+                                             (logior #x3D8C0000 ha) (logior #x398C0000 lo)
+                                             #x7D8903A6 #x4E800420)
+                                       (make-list (floor pad 4) :initial-element #x60000000)))
+                   (mvm-emit-byte final-buf (logand (ash insn -24) #xFF))
+                   (mvm-emit-byte final-buf (logand (ash insn -16) #xFF))
+                   (mvm-emit-byte final-buf (logand (ash insn -8) #xFF))
+                   (mvm-emit-byte final-buf (logand insn #xFF)))
+                 (setq jmp-size (+ 24 pad))))
               ((eq arch :68k)
                ;; BRA.L (0x60FF + 32-bit displacement, 68020+/ColdFire).
                ;; The displacement is measured from the EXTENSION WORD at
@@ -1740,7 +1834,7 @@
           (format t "~&;; 68k paged: resident ~D bytes, then the stream section ~D bytes at raw ~D~%"
                   (cddr *68k-tail-move*) (- (second *68k-tail-move*) (first *68k-tail-move*))
                   (cddr *68k-tail-move*))))
-      (let ((raw-bytes (mvm-buffer-used-bytes final-buf)))
+      (let ((raw-bytes (mvm-buffer-take-bytes final-buf)))
         ;; LI-CONST patches: walk the per-arch patch list and write
         ;; tagged constant-pool addresses into the placeholder MOVABS
         ;; immediates that the translator emitted.  The translator's
@@ -1898,6 +1992,8 @@
                   (cond
                     ((getf boot-descriptor :uefi)
                      (wrap-in-pe32plus raw-bytes))
+                    ((eq (getf boot-descriptor :elf-format) :win64)
+                     (wrap-in-pe64-win raw-bytes))
                     ((eq (getf boot-descriptor :elf-format) :linux-x64)
                      (wrap-in-elf64-le raw-bytes
                                        (or (getf boot-descriptor :load-addr) #x400000)
@@ -2029,6 +2125,7 @@
     (:uefi-x64 :x86-64)
     (:uefi-x64-cl :x86-64)
     (:linux-x64 :x86-64)
+    (:win64 :x86-64)
     (:linux-aarch64 :aarch64)
     (:linux-riscv :riscv64)
     (:linux-riscv32 :riscv32)
@@ -2037,6 +2134,9 @@
     ;; wrapper dispatch, which is big-endian already.
     (:linux-ppc64 :ppc64)
     (:linux-ppc32 :ppc32)
+    ;; The bare PowerPC Mac CL image (boot/boot-ppcmac.lisp): the hosted
+    ;; ppc32 picture under BATs, the same translator in its Mac mode.
+    (:ppcmac-cl :ppc32)
     (:linux-68k :68k)
     (:mac68k :68k)
     ;; ARMv7, not the ARMv5 :arm32 descriptor: INSTALL-ARMV7-TRANSLATOR is what
@@ -2053,7 +2153,7 @@
     (:i386-console :i386)
     (otherwise target)))
 
-(defun build-image (&key (target :x86-64) (source nil) (source-text nil))
+(defun build-image (&key (target :x86-64) (source nil) (source-text nil) (source-cell nil))
   "Build a bootable kernel image for TARGET.
 
    TARGET: keyword naming the target architecture or board
@@ -2063,6 +2163,10 @@
    SOURCE: list of Lisp forms to compile (alternative to source-text)
 
    SOURCE-TEXT: raw Lisp source text string (alternative to source)
+
+   SOURCE-CELL: a cons whose car is the source text, handed over: the
+           compile empties it once it has the text, so no caller keeps a copy
+           of the source alive through the compile (a hosted builder's heap)
 
    Returns a KERNEL-IMAGE struct with the assembled image.
 
@@ -2092,6 +2196,7 @@
        (setq *compile-target* (set-target-fixnum-bits-for target-desc))
     ;; Get source
     (let ((src-text (or source-text
+                       source-cell     ; handed over below, never held here
                        (when source
                          (with-output-to-string (s)
                            (dolist (form source)
@@ -2139,11 +2244,14 @@
     (:armv7-cl (funcall 'armv7-cl-boot-descriptor))
     ;; boot/boot-i386-cl.lisp, loaded by its build, as boot-arm32-cl.lisp is.
     (:i386-cl (funcall 'i386-cl-boot-descriptor))
+    ;; boot/boot-ppcmac.lisp, loaded by its build.
+    (:ppcmac-cl (funcall 'ppcmac-cl-boot-descriptor))
     (:rpi     (rpi-boot-descriptor))
     (:fixpoint (aarch64-fixpoint-boot-descriptor))
     (:uefi-x64 (uefi-x64-boot-descriptor))
     (:uefi-x64-cl (uefi-x64-cl-boot-descriptor))
     (:linux-x64 (linux-x64-boot-descriptor))
+    (:win64 (win64-boot-descriptor))
     (:linux-aarch64 (linux-aarch64-boot-descriptor))
     (:linux-riscv (linux-riscv-boot-descriptor))
     (:linux-riscv32 (linux-riscv32-boot-descriptor))
@@ -2193,10 +2301,12 @@
 (defun read-all-forms (source-text)
   "Read all Lisp forms from SOURCE-TEXT string.
    Returns a list of forms."
-  (with-input-from-string (stream source-text)
-    (loop for form = (read stream nil :eof)
-          until (eq form :eof)
-          collect form)))
+  (let ((*readtable* (or (%image-source-readtable) *readtable*))
+        (*features* (%image-source-features)))
+    (with-input-from-string (stream source-text)
+      (loop for form = (read stream nil :eof)
+            until (eq form :eof)
+            collect form))))
 
 (defun %skip-blank-and-comments (text pos)
   "The index of the first character at or after POS in TEXT that is not
@@ -2214,6 +2324,50 @@
              (let ((end (search "|#" text :start2 (+ pos 2))))
                (setq pos (if end (+ end 2) n))))
             (t (return pos))))))
+
+;;; THE IMAGE SOURCE'S BACKQUOTE, ON EVERY HOST.  The compiler expands backquote
+;;; itself, from either of two shapes: SBCL's (SB-INT:QUASIQUOTE x) with comma
+;;; structs, or modus's own reader's (BACKQUOTE x) with (COMMA x) / (COMMA-AT x) /
+;;; (COMMA-DOT x) -- and the self-hosted DDCs prove the two compile alike.  Other
+;;; hosts' readers EXPAND backquote at read time instead (CCL into LIST* / APPEND,
+;;; ABCL into its own BACKQ- operators), so the compiler would see different code
+;;; for the same text.  So a host that is neither reads image source with modus's
+;;; shape: this readtable, bound only where the image source is read.  SBCL and
+;;; modus keep their own readers (NIL here).
+(defun %image-source-readtable ()
+  #+(or sbcl modus) nil
+  #-(or sbcl modus)
+  (let ((rt (copy-readtable nil)))
+    (set-macro-character
+     #\` (lambda (stream char)
+           (declare (ignore char))
+           (list 'backquote (read stream t nil t)))
+     nil rt)
+    (set-macro-character
+     #\, (lambda (stream char)
+           (declare (ignore char))
+           (let ((next (peek-char nil stream t nil t)))
+             (cond ((char= next #\@) (read-char stream t nil t)
+                    (list 'comma-at (read stream t nil t)))
+                   ((char= next #\.) (read-char stream t nil t)
+                    (list 'comma-dot (read stream t nil t)))
+                   (t (list 'comma (read stream t nil t))))))
+     nil rt)
+    rt))
+
+;;; THE IMAGE SOURCE'S FEATURES, ON EVERY HOST.  #+/#- in image source is decided by
+;;; the READER, so it would answer for the HOST: translate-x64's
+;;; (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_FAULT_DUMP") #-sbcl nil)) ...) compiled
+;;; a call to an SB-EXT function the image does not have when SBCL built it, and NIL
+;;; when CCL did.  Image source is read as what it is -- modus -- with this list.
+(defun %image-source-features () (list :modus :common-lisp :ansi-cl))
+
+;;; ... and those forms are not only compiled: the build also EVALUATES some of them
+;;; on the host (an image macro expands on the host while compiling the image), so
+;;; the host must read (BACKQUOTE x) as the backquote it is -- through the compiler's
+;;; own EXPAND-BACKQUOTE, which is the expansion the image gets.
+#-(or sbcl modus)
+(defmacro backquote (template) (expand-backquote template 1))
 
 (defun read-all-forms-with-locations (source-text)
   "Read all Lisp forms from SOURCE-TEXT, tracking line numbers.
@@ -2263,7 +2417,9 @@
         ;; (#.+op-nop+ ...) case keys) resolves in the package where load-mvm
         ;; bound them.  Symbols are name-hashed by the compiler (package-
         ;; independent), so this doesn't change how the cl-* runtime compiles.
-        (*package* (or (find-package :modus.mvm) *package*)))
+        (*package* (or (find-package :modus.mvm) *package*))
+        (*readtable* (or (%image-source-readtable) *readtable*))
+        (*features* (%image-source-features)))
     (with-input-from-string (stream source-text)
       (loop
         (let ((pos (%skip-blank-and-comments source-text (file-position stream))))

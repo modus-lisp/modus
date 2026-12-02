@@ -473,6 +473,21 @@
    Only the low nibble matters, so the high half is irrelevant."
   (= (logand lo 15) 15))
 
+(defun %gc-fwd-target-ok (lo hi sc free-ptr)
+  "T if the forwarding word with halves LO/HI names a copy made THIS collection: to-space
+   below FREE-PTR.  A cons's car can be an odd RAW word -- the interpreter keeps raw machine
+   words as values -- and the nibble alone took one for a forward and never copied the cons
+   (the native collectors' fix; test/gc-raw-car.lisp).  No allocation: the address is
+   composed only when HI is small, as %GC-CAND-ADDR does."
+  (if (> hi 65535)
+      nil
+      (let ((addr (if (= hi 0)
+                      (logand lo (lognot 15))
+                      (+ (* (* hi 65536) 65536) (logand lo (lognot 15))))))
+        (if (< addr (- (%gc-to-end sc) (%gc-space-size)))
+            nil
+            (< addr free-ptr)))))
+
 (defun %gc-is-pointer-lo (lo)
   "T if the machine word whose low half is LO carries a cons (1) or object (9)
    tag.  Only the low nibble matters."
@@ -770,6 +785,7 @@
    (if (= subtag #x15) t
    (if (= subtag #x12) t
    (if (= subtag #x17) t
+   (if (= subtag #x18) t
     (if (= subtag #x14) t
      (if (= subtag #x16) t
       ;; NOT bignum #x30: a big bignum's slot 1 points at its limb array
@@ -780,7 +796,7 @@
         (if (= subtag #x64) t
          (if (= subtag #x65) t
           (if (= subtag #x66) t
-           nil)))))))))))))))
+           nil))))))))))))))))
 
 (defun %gc-clear-bitmap-range (range-start size)
   "Zero the object-start AND cons-kind bitmap bits for [RANGE-START,
@@ -832,7 +848,7 @@
     ((= tag 1)
      (let ((car-lo (%gc-word-lo raw-addr))
            (car-hi (%gc-word-hi raw-addr)))
-       (if (%gc-is-forward-lo car-lo)
+       (if (if (%gc-is-forward-lo car-lo) (%gc-fwd-target-ok car-lo car-hi sc free-ptr) nil)
            ;; Already forwarded — the from-space word IS (new-addr | 15);
            ;; hand back (new-addr | 1), high half untouched.
            (progn
@@ -865,7 +881,9 @@
     ((= tag 9)
      (let ((hdr-lo (%gc-word-lo raw-addr))
            (hdr-hi (%gc-word-hi raw-addr)))
-       (if (%gc-is-forward-lo hdr-lo)
+       ;; a forward only if it names a copy made THIS collection, as for a cons (above): no
+       ;; subtag ends in #xF today, so the nibble alone is right only by that coincidence
+       (if (if (%gc-is-forward-lo hdr-lo) (%gc-fwd-target-ok hdr-lo hdr-hi sc free-ptr) nil)
            ;; Already forwarded
            (progn
              (%gc-set-halves sc
@@ -1780,7 +1798,7 @@
    Compares, not (MEMBER ST '(...)): that conses its list on every call here,
    ~48 bytes an object, enough for every audit walk on the board to trigger a
    collection of a 25 MB young space halfway through."
-  (or (and (>= st #x10) (<= st #x16)) (= st #x31) (= st #x60)
+  (or (and (>= st #x10) (<= st #x18)) (= st #x31) (= st #x60)
       (and (>= st #x64) (<= st #x66))))
 
 (defun %gc-audit-stable (fn what)
@@ -2940,7 +2958,7 @@
   (case st
     (256 "cons") (#x01 "simple-vector") (#x10 "string") (#x11 "u8-vector")
     (#x12 "f32-vector") (#x13 "string-8") (#x14 "u64-vector") (#x15 "string-32")
-    (#x16 "sap") (#x17 "u32-vector") (#x30 "bignum") (#x31 "string-wide") (#x32 "array/struct/instance")
+    (#x16 "sap") (#x17 "u32-vector") (#x18 "f64-vector") (#x30 "bignum") (#x31 "string-wide") (#x32 "array/struct/instance")
     (#x33 "ratio") (#x40 "struct") (#x41 "hash-table") (#x50 "symbol")
     (#x51 "function") (#x52 "closure") (#x53 "keyword") (#x60 "double-float")
     (#x61 "mvm-module") (#x64 "single-float") (t nil)))

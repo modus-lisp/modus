@@ -106,9 +106,9 @@
 ;;; file; there is deliberately no default, so a new wrapper that forgets it
 ;;; fails loudly here instead of silently building a Pi image.
 (declaim (special *cl-repl-platform*))
-(unless (member *cl-repl-platform* '(:rpi :virt :x64 :i386 :arm32 :mac68k))
+(unless (member *cl-repl-platform* '(:rpi :virt :x64 :i386 :arm32 :mac68k :ppcmac))
   (error "build-cl-repl-common: *CL-REPL-PLATFORM* is ~S; want :RPI, :VIRT, ~
-          :X64, :I386, :ARM32 or :MAC68K."
+          :X64, :I386, :ARM32, :MAC68K or :PPCMAC."
          *cl-repl-platform*))
 (defvar *cl-repl-rpi-p*  (eq *cl-repl-platform* :rpi))
 (defvar *cl-repl-virt-p* (eq *cl-repl-platform* :virt))
@@ -120,6 +120,33 @@
 ;; PE32+ wrapper, boot-uefi-x64's entry stub in front of boot-x64's kernel64
 ;; entry, optional SEV-SNP hooks (boot/boot-uefi-snp.lisp).  Set by the head.
 (defvar *cl-repl-uefi-p* nil)
+;; MODUS_X64_BIG_HEAP=1 (UEFI x64 only): a heap for big workloads -- a web browser's libraries
+;; and pages did not fit the standard layout (two 104 MB semispaces between 0x10000000 and
+;; 0x1E000000, the stack and the saved core at 0x20000000; loom's closure thrashed it, 321
+;; collections extracting one 13 MB tarball, and came back corrupt).  The heap runs to
+;; 0x2C000000 (two ~216 MB semispaces; its metadata above), the stack's top is 0x30000000 (just
+;; below the JIT arena), and \CORE.BIN loads at 0x38000000 (just above it).  The machine needs
+;; RAM to 0x38000000 + the core: ~1.1 GB.  The stack gets 32 MB and an unmapped guard page below
+;; it (boot-x64 EMIT-X64-STACK-GUARD).  Off, every image is byte-identical to before.
+(defvar *x64-big-heap-p*
+  (and *cl-repl-x64-p* *cl-repl-uefi-p*
+       (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_BIG_HEAP"))) (and v (string= v "1")))))
+;; THE ATTESTED BUILDER'S LAYOUT (mvm/build-uefi-builder.lisp binds *X64-BUILDER-HEAP-P* T): a
+;; build of a release CLI needs ~2 GB of heap (a hosted builder's default is two 896 MB
+;; semispaces), so the heap runs from 0x10000000 to 0xA8000000 -- two ~1.18 GB semispaces --
+;; with the collector's metadata above it, the stack's top at 0xB4000000 (32 MB and a guard),
+;; the input archive (\CORE.BIN) at 0xB4000000, and the JIT arena moved DOWN to virtual
+;; 0x06000000..0x0E000000, below the heap: translate-x64 compares the arena bump against its
+;; bounds as sign-extended imm32s, so the arena must stay under 2 GB, and the heap now covers
+;; 0x30000000.  The UEFI stub backs the arena with firmware pages above the archive.  The
+;; machine needs RAM to ~0xC0000000 + 128 MB, all below 4 GB: QEMU -M pc -m 3500M.
+(defvar *x64-builder-heap-p* nil)
+;; ... and its image: the builder tooling, the RAM file system, the autorun (set by the head)
+(defvar *x64-builder-image-p* nil)
+(defun %x64-core-addr ()
+  (cond (*x64-builder-heap-p* #xB4000000) (*x64-big-heap-p* #x38000000) (t #x20000000)))
+(defun %x64-jit-arena-lo () (if *x64-builder-heap-p* #x06000000 #x30000000))
+(defun %x64-jit-arena-hi () (+ (%x64-jit-arena-lo) #x08000000))
 ;; :I386 — the bare-metal 32-bit x86 QEMU-pc image (mvm/build-i386-cl-repl.lisp).
 ;; Same thin-head contract as :X64, and the same console: translate-i386's bare
 ;; path already emits COM1 port I/O for the serial traps (#x0300 write, #x0301
@@ -137,9 +164,16 @@
 ;; 68k layout kept in RAM, the translator in *68K-MAC-MODE* (bare traps over the
 ;; hosted layout, arm32's shape).  Console: the ROM's serial driver.  Soft float:
 ;; the 68LC040 has no FPU.
+;; :PPCMAC -- a bare PowerPC Macintosh (mvm/build-ppcmac-cl-repl.lisp): loaded
+;; by Open Firmware from its own HFS disk (scripts/ppcmac-disk.lisp), the hosted
+;; ppc32 layout kept under BATs (boot/boot-ppcmac.lisp), the translator in
+;; *PPC-MAC-MODE* (Mac traps over the hosted layout, arm32's shape).  Console:
+;; the ESCC's channel A.
+(defvar *cl-repl-ppcmac-p* (eq *cl-repl-platform* :ppcmac))
 (defvar *cl-repl-mac68k-p* (eq *cl-repl-platform* :mac68k))
 ;; The 32-bit images: 30-bit fixnums, 4-byte object headers.
-(defvar *cl-repl-32-p* (or *cl-repl-i386-p* *cl-repl-arm32-p* *cl-repl-mac68k-p*))
+(defvar *cl-repl-32-p* (or *cl-repl-i386-p* *cl-repl-arm32-p* *cl-repl-mac68k-p*
+                           *cl-repl-ppcmac-p*))
 (defvar *cl-repl-pc-p* (or *cl-repl-x64-p* *cl-repl-i386-p*)
   "T for the PC machines, 64- and 32-bit: no actor scheduler in the net image
    (the SSH server is ip.lisp's synchronous poll loop) and no USB NIC.")
@@ -156,7 +190,7 @@
              (setq start (+ at (length old))))
     (get-output-stream-string out)))
 (defun %pc32-zero-loops (text)
-  (if (not *cl-repl-i386-p*)
+  (if (not (or *cl-repl-i386-p* *cl-repl-ppcmac-p*))
       text
       (%replace-all text "(setf (mem-ref (+ s (* i 8)) :u64) 0)"
                     "(progn (setf (mem-ref (+ s (* i 8)) :u32) 0) (setf (mem-ref (+ s (* i 8) 4) :u32) 0))")))
@@ -206,6 +240,12 @@
    output, PS/2 keyboard input, beside COM1.  MODUS_PC_CONSOLE=1 / =0
    overrides the default (on for bare i386, and for UEFI unless SEV-SNP).")
 
+(defparameter *pc-vbe-entry-points*
+  '(vbe-init vbe-test-pattern vbe-fill vbe-on-p vbe-base vbe-pitch vbe-width vbe-height
+    %vbe-edid-size %vbe-mode-list %vbe-mode-info %vbe-choose %pcbios-int %pcbios-out)
+  "net/pc-vbe.lisp's entry points: their names, here in code, keep them through MODUS_SHAKE
+   (which keeps every name the build scripts spell) until the image calls them itself.")
+
 (defun %pc-console-text ()
   "net/pc-console.lisp with the data it reads: boot/boot-uefi-x64.lisp's 8x8
    font and PS/2 scancode tables, and whether a GOP framebuffer may be used
@@ -220,7 +260,13 @@
             (coerce (symbol-value (find-symbol "*PS2-SCANCODE-NORMAL*" :modus.mvm)) 'list)
             (coerce (symbol-value (find-symbol "*PS2-SCANCODE-SHIFTED*" :modus.mvm)) 'list)
             (if *cl-repl-uefi-p* "t" "nil")
-            (%rpi-net-text "pc-console.lisp"))))
+            (concatenate 'string (%rpi-net-text "pc-console.lisp")
+                         ;; bare i386: a VBE framebuffer, chosen in Lisp through the pcboot
+                         ;; shim's PM_BIOS (net/pc-vbe.lisp); MODUS_PC_VBE=0 leaves it out
+                         (if (and *cl-repl-i386-p*
+                                  (not (equal (sb-ext:posix-getenv "MODUS_PC_VBE") "0")))
+                             (%rpi-net-text "pc-vbe.lisp")
+                             "")))))
 
 (defun %mac-console-text ()
   "mac/mac-console.lisp (vessel) with the 8x8 font it draws in: the bare Mac's
@@ -249,6 +295,7 @@
 ;; layout co-init (*conv-relative*, *a64-x18-base*) into a 32-bit x86 image.
 (defvar *cli-arch* (cond (*cl-repl-x64-p* :x64) (*cl-repl-i386-p* :i386)
                          (*cl-repl-arm32-p* :arm32) (*cl-repl-mac68k-p* :68k)
+                         (*cl-repl-ppcmac-p* :ppc32)
                          (t :aarch64)))
 (defvar *cli-soft-float*
   (or *cl-repl-mac68k-p*
@@ -344,6 +391,8 @@
     (*cl-repl-arm32-p* nil)
     ;; :MAC68K — no 68k JIT.
     (*cl-repl-mac68k-p* nil)
+    ;; :PPCMAC — no PowerPC JIT.
+    (*cl-repl-ppcmac-p* nil)
     ;; :X64 bare metal: JIT OFF by default (translate-x64's exec pages come
     ;; from mmap(2) in linux mode; the bare-metal bump allocator the aarch64
     ;; arm has is not ported yet).  MODUS_X64_JIT=1 opts in for the port work.
@@ -383,13 +432,23 @@
 ;;; allocator's own range check re-initialises a garbage bump pointer to base —
 ;;; see the #x0531 arm.
 (defvar *cl-repl-jit-region-source*
-  (if *cl-repl-virt-p*
-      "
+  (cond (*cl-repl-virt-p*
+         "
 (defun %jit-exec-bump () 67108848)
 (defun %jit-exec-lo   () 67108864)
 (defun %jit-exec-hi   () 83886080)
-"
-      ""))
+")
+        ;; bare x64 with the JIT: translate-x64's #x0531 bare arm bumps the word at
+        ;; 0x10000FB8 through [#x30000000, #x38000000) (%X64-BARE-JIT-LO / -HI), and the
+        ;; arena bookkeeping (%CORE-JIT-ARENA-*, %JIT-DATA-PAGE, %JIT-ARENA-ROOM-P) must
+        ;; see the same region
+        ((and *cl-repl-x64-p* *jit-on*)
+         (format nil "
+(defun %jit-exec-bump () 268439480)
+(defun %jit-exec-lo   () ~D)
+(defun %jit-exec-hi   () ~D)
+" (%x64-jit-arena-lo) (%x64-jit-arena-hi)))
+        (t "")))
 
 ;;; ------------------------------------------------------------
 ;;; BRING-UP CULLS (#209 rung 4).  Chain-loading a 20MB image over a 9600-baud
@@ -476,8 +535,9 @@
     (mvm-text "lib/bare-log.lisp")
     ;; i386: SLEEP on the clock the image has (the PIT's ticks, translate-i386
     ;; *I386-PIT-CLOCK*) -- bare-sync's %SLEEP-MS is a busy loop sized for one
-    ;; board, which a 486 and a modern PC are not.
-    (if *cl-repl-i386-p*
+    ;; board, which a 486 and a modern PC are not.  The PowerPC Mac's clock is
+    ;; the timebase (translate-ppc's #x0310/#x0311), the same contract.
+    (if (or *cl-repl-i386-p* *cl-repl-ppcmac-p*)
         "
 (defun %sleep-ms (ms)
   (let ((end (+ (rdtsc) (ceiling (* (max ms 0) (cntfrq)) 1000))))
@@ -485,6 +545,192 @@
   nil)
 (defun %monotonic-ns ()
   (floor (* (rdtsc) 1000000000) (cntfrq)))
+;; net/bare-sync.lisp's mutex arena: 32 KB of low RAM nothing else uses (the pcboot shim and
+;; MODUS.COM keep to segments #x1000-#x4000 and #x7000; the stub to #x8000-#x8300, #x1B000-
+;; #x2AFFF and #x90000), identity-mapped by the stub: 511 cells.  The prologue zeroes its
+;; count on every boot, a restored core's included (the arena is not in the core).
+(declaim (overridable %bare-sync-arena))
+(defun %bare-sync-arena () (values #x50000 #x58000))
+;; ... and its cells are handed out round-robin, never exhausted.  bare-sync never reclaims a
+;; cell, and a desk makes framebuffers (two mutexes each) as windows open, so a fixed pool
+;; would run out mid-session.  With one thread a mutex is a flag store and nothing waits, so
+;; two objects sharing a cell cannot block each other.  A cell is zeroed on its first use only.
+(declaim (overridable %sync-cell))
+(defun %sync-cell ()
+  (let* ((n (mem-ref #x50000 :u32))
+         (a (+ #x50000 64 (* (mod n 511) 64))))
+    (when (< n 511) (dotimes (i 8) (%gc-write64 (+ a (* i 8)) 0)))
+    (setf (mem-ref #x50000 :u32) (+ n 1))
+    a))
+"
+        "")
+    ;; x64 (multiboot and UEFI): the same two, on the clock %PC-TSC-HZ calibrates (the x64 arm
+    ;; of *CLI-ARCH-OVERRIDE-SOURCE*), and the same arena, which boot-x64's entry zeroes on
+    ;; every boot -- low RAM below the stub's page tables' neighbours (0x10000..0x1BFFF) and
+    ;; clear of everything a bare x64 image places.  Without it %BARE-SYNC-ARENA is (0 0) and
+    ;; every mutex a glass desk makes is cell 0.
+    (if (and *cl-repl-x64-p*
+             (not (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*)))
+        "
+(defun %sleep-ms (ms)
+  (let ((hz (%pc-tsc-hz)))
+    (if (> hz 0)
+        (let ((end (+ (rdtsc) (ceiling (* (max ms 0) hz) 1000))))
+          (loop (when (>= (rdtsc) end) (return nil))))
+        (let ((i 0) (n (* ms 20000)))
+          (loop (when (>= i n) (return nil)) (setq i (+ i 1))))))
+  nil)
+(declaim (overridable %bare-sync-arena))
+(defun %bare-sync-arena () (values #x50000 #x58000))
+(declaim (overridable %sync-cell))
+(defun %sync-cell ()
+  (let* ((n (mem-ref #x50000 :u32))
+         (a (+ #x50000 64 (* (mod n 511) 64))))
+    (when (< n 511) (dotimes (i 8) (%gc-write64 (+ a (* i 8)) 0)))
+    (setf (mem-ref #x50000 :u32) (+ n 1))
+    a))
+;; HOW THE UEFI STUB'S LOAD OF \\CORE.BIN WENT (boot-uefi-x64.lisp EMIT-UEFI-CORE-LOAD): the
+;; last step it tried, that call's EFI status, the file's size and where it had to be read
+;; (0: at 0x20000000 itself), and how many of the JIT arena's 64 pages it backed with RAM of its
+;; own (EMIT-UEFI-ARENA-ALLOC; the rest are identity-mapped), under the banner.  On a machine whose screen is the only witness,
+;; this is how a core that did not restore says why.  Multiboot images have no such stub.
+(defun %srepl-after-banner ()
+  (let ((step (mem-ref #x1B0E0 :u32)))
+    (unless (> step 11)
+      (write-string-serial \"UEFI CORE.BIN: step \") (print-dec step)
+      (write-string-serial \" status \") (print-dec (mem-ref #x1B0E8 :u32))
+      (write-string-serial \" size \") (print-dec (mem-ref #x1B0F0 :u32))
+      (write-string-serial \" moved from \") (print-dec (mem-ref #x1B0F8 :u32))
+      (write-string-serial \" jit pages \") (print-dec (mem-ref #x1B0D8 :u32))
+      (write-string-serial (if (%core-requested-p) \" (a core is in RAM)\" \" (no core in RAM)\"))
+      (write-char-serial 10)
+      ;; ... and in blocks a webcam can read, on GOP's screen: a white square per step
+      ;; reached, the status's low byte as eight bits (red 1, grey 0, high bit first),
+      ;; then green when a core is in RAM, red when not.
+      (when (= (mem-ref #x1B020 :u32) 1)
+        (let ((base (mem-ref #x1B000 :u64)) (pitch (* 4 (mem-ref #x1B008 :u32))))
+          (flet ((sq (col row rgb)
+                   (let ((x0 (+ 40 (* col 50))) (y0 (+ 300 (* row 60))))
+                     (dotimes (y 40)
+                       (let ((a (+ base (* (+ y0 y) pitch) (* x0 4))))
+                         (dotimes (x 40) (setf (mem-ref (+ a (* x 4)) :u32) rgb)))))))
+            (dotimes (i (max step 1)) (sq i 0 (if (= step 0) #x404040 #xFFFFFF)))
+            (let ((st (logand (mem-ref #x1B0E8 :u32) 255)))
+              (dotimes (b 8) (sq b 1 (if (logbitp (- 7 b) st) #xFF0000 #x404040))))
+            (sq 0 2 (if (%core-requested-p) #x00FF00 #xFF0000))))))))
+"
+        "")
+    ;; The PowerPC Mac's mutex arena: 64 KB of low RAM below the scratch pages
+    ;; (boot/boot-ppcmac.lisp's map).  Without one, %SYNC-CELL's cells are
+    ;; address 0 -- every SB-THREAD lock glass makes would write the page of
+    ;; exception vectors.
+    (if *cl-repl-ppcmac-p*
+        "
+(declaim (overridable %bare-sync-arena))
+(defun %bare-sync-arena () (values #x07D00000 #x07D10000))
+
+;;; THE BOOT PAYLOAD (scripts/ppcmac-disk.lisp --payload): a second ELF segment
+;;; Open Firmware loads at #x04800000 (up to 24 MB, below the stack), memory no
+;;; layout uses (boot/boot-ppcmac.lisp's map).  \"MDPL\", a count, then per
+;;; entry a name (u32 length, bytes) and its data (u32 length, bytes, padded to
+;;; 4).  A .lisp entry is evaluated as LOAD would (%IT-EVAL-SOURCE), in order --
+;;; under the native tier its DEFUNs become native code; any other entry is
+;;; kept, as an octet vector, in *PPCMAC-FILES* by name.  Run before the REPL;
+;;; a failing entry is reported and the rest go on.
+;;;
+;;; THE FASL CACHE (mvm/fasl.lisp) makes the second boot of an image fast:
+;;;   \"fasl-record\"  (an empty entry) -- record each source's fasl in memory,
+;;;                   and send it on the serial port as it closes:
+;;;                   FASL <key> <length> NL <hex> NL (scripts/ppcmac/fasl-record.py
+;;;                   collects them);
+;;;   \"fasl:KEY\"     -- a fasl that boot recorded: in the cache before the
+;;;                   sources, which then replay instead of compiling.
+;;; A fasl replays only in the image that recorded it (its key holds the build).
+;;; PCI DEVICE REGISTERS: one 32-bit access, in the bus's (little-endian) byte
+;;; order.  (setf (mem-ref a :u32) v) cannot be one: on a 32-bit target a u32
+;;; may be a bignum, so it is two 16-bit stores -- right for memory, wrong for a
+;;; register, which takes each half as a whole write.  These go through
+;;; translate-ppc's Mac traps #x0330 / #x0331 (i386's MMIO-DO-READ32 /
+;;; -WRITE32): the address and the value in words at #x07F80100 / #x07F80108,
+;;; LWBRX / STWBRX between, SYNC after.  Kernel functions, so native code:
+;;; the interpreter never meets the traps.
+(defun ppcmac-in32le (addr)
+  (setf (mem-ref #x07F80100 :u32) addr)
+  (mmio-do-read32)
+  (mem-ref #x07F80108 :u32))
+(defun ppcmac-out32le (addr value)
+  (setf (mem-ref #x07F80100 :u32) addr)
+  (setf (mem-ref #x07F80108 :u32) value)
+  (mmio-do-write32)
+  value)
+(defun ppcmac-sync () (memory-barrier) nil)
+(defvar *ppcmac-files* nil)
+(defun %ppcmac-u32 (a) (+ (* 65536 (mem-ref a :u16)) (mem-ref (+ a 2) :u16)))
+(defun %ppcmac-octets (a n)
+  (let ((v (make-array n :element-type (quote (unsigned-byte 8)))))
+    (dotimes (i n v) (setf (aref v i) (mem-ref (+ a i) :u8)))))
+(defun ppcmac-file (name)
+  (cdr (assoc name *ppcmac-files* :test (function string=))))
+(defun %ppcmac-hex-out (data)
+  (let ((digits \"0123456789abcdef\") (col 0))
+    (dotimes (i (length data))
+      (let ((b (aref data i)))
+        (write-char-serial (char-code (char digits (ash b -4))))
+        (write-char-serial (char-code (char digits (logand b 15))))
+        (setq col (+ col 1))
+        (when (= col 64) (write-char-serial 10) (setq col 0))))
+    (write-char-serial 10)))
+(defun %ppcmac-fasl-dump ()
+  \"Send each fasl recorded since the last call (FASL key length, hex).\"
+  (let ((keys (reverse *fasl-recorded*)))
+    (setq *fasl-recorded* nil)
+    (dolist (k keys)
+      (let ((b (cdr (assoc k *fasl-mem* :test (function string=)))))
+        (when b
+          (write-string-serial \"FASL \") (write-string-serial k) (write-string-serial \" \")
+          (print-dec (length b)) (write-char-serial 10)
+          (%ppcmac-hex-out b)
+          (write-string-serial \"FASL-END\") (write-char-serial 10)))
+      ;; sent: out of the heap (a whole payload's fasls would fill it)
+      (setq *fasl-mem* (remove k *fasl-mem* :key (function car) :test (function string=))))))
+(defun %ppcmac-boot-payload ()
+  (let ((a #x04800000))
+    (unless (boundp (quote *fasl-mem*)) (setq *fasl-mem* nil))
+    (when (and (= (mem-ref a :u16) #x4D44) (= (mem-ref (+ a 2) :u16) #x504C))
+      (let ((n (%ppcmac-u32 (+ a 4))) (p (+ a 8)) (nfasl 0))
+        (write-string-serial \"payload: \") (print-dec n) (write-string-serial \" entries\")
+        (write-char-serial 10)
+        (dotimes (i n)
+          (let* ((nl (%ppcmac-u32 p))
+                 (name (map (quote string) (function code-char) (%ppcmac-octets (+ p 4) nl)))
+                 (q (+ p 4 (* 4 (ceiling nl 4))))
+                 (dl (%ppcmac-u32 q))
+                 (fasl (and (> (length name) 5) (string= \"fasl:\" name :end2 5)))
+                 ;; a fasl stays where the firmware put it: (address . length)
+                 (data (if fasl (cons (+ q 4) dl) (%ppcmac-octets (+ q 4) dl))))
+            (setq p (+ q 4 (* 4 (ceiling dl 4))))
+            (cond
+              (fasl
+               (fasl-mem-put (subseq name 5) data)
+               (setq nfasl (+ nfasl 1)))
+              ((string= name \"fasl-record\")
+               (setq *fasl-recorded* nil)
+               (setq *fasl-record-mem* t)
+               (write-string-serial \"  fasl: recording\") (write-char-serial 10))
+              (t
+               (when (> nfasl 0)
+                 (write-string-serial \"  fasl: \") (print-dec nfasl) (write-string-serial \" cached\")
+                 (write-char-serial 10)
+                 (setq nfasl 0))
+               (write-string-serial \"  \") (write-string-serial name) (write-char-serial 10)
+               (if (and (> (length name) 5) (string= \".lisp\" name :start2 (- (length name) 5)))
+                   (progn
+                     (handler-case (%it-eval-source (%it-utf8-bytes-to-string data) name)
+                       (t (c) (write-string-serial \"  payload error: \")
+                              (handler-case (write-object c) (t (c2) c2 nil))
+                              (write-char-serial 10)))
+                     (when (%fasl-record-mem-p) (%ppcmac-fasl-dump)))
+                   (setq *ppcmac-files* (cons (cons name data) *ppcmac-files*)))))))))))
 "
         "")
     ;; The Pi's mutex arena: the top of the uncached USB-DMA window, above the
@@ -946,18 +1192,172 @@
       ;; the machine needs more than 512 MB (QEMU -m 1024).  The x64 bare JIT is
       ;; off by default and %jit-exec-* are unresolved here, so the integerp
       ;; guards in the shared core source report "no arena".
-      (concatenate 'string "
+      (concatenate 'string
+       (if *x64-builder-image-p*
+           ;; THE ATTESTED BUILDER: the environment is what the input archive's
+           ;; /build/main.lisp sets with SB-POSIX:SETENV (net/sb-sys-shim.lisp keeps it
+           ;; in SB-POSIX::*ENVIRONMENT-CHANGES*), so the kernel's own readers see the
+           ;; build's knobs too -- and MODUS_FASL is 0 unless set: there is no cache
+           ;; directory here, and a build must not depend on one.
+           "
+(defun %cli-getenv (name)
+  (let* ((p (find-package \"SB-POSIX\"))
+         (s (and p (find-symbol \"*ENVIRONMENT-CHANGES*\" p)))
+         (c (and s (boundp s) (assoc name (symbol-value s) :test (function string=)))))
+    (cond (c (cdr c))
+          ((string= name \"MODUS_FASL\") \"0\")
+          (t nil))))
+"
+           "
 (defun %cli-getenv (name) nil)
-" *cl-repl-rpi-core-source* "
-(defun %core-addr () #x20000000)
+") *cl-repl-rpi-core-source* "
+" (format nil "(defun %core-addr () #x~X)" (%x64-core-addr)) "
 ;; The Pi's restore diagnostics do not apply here: its skip window is timed by
 ;; the BCM2835 system timer at #x3F003004, which on x86 never advances (the
 ;; wait never ends, and only a byte on serial -- which SKIPS the restore --
 ;; leaves it), and its progress word #x111F1F00 is inside the bare x64 heap.
 ;; Back to lib/save-image.lisp's defaults.  Last definition wins.
 (defun %core-progress (k) k)
-(defun %core-pre-restore () t)
-")
+;; ENOUGH RAM FOR WHAT THE CORE COVERS.  A core restores the JIT arena at 0x30000000 and runs from
+;; it, and the JIT's bump runs across all of [#x30000000, #x38000000).  The UEFI stub backs each
+;; 2 MB page of it with RAM the firmware hands out (EMIT-UEFI-ARENA-ALLOC; the count at #x1B0D8),
+;; and a page it could not back stays identity-mapped -- on a machine without RAM there the code
+;; went into nothing and faulted somewhere unrelated (measured under QEMU at -m 768 before the
+;; remap: no desk, no reason).  So test the last words of every page; if one is not RAM, say so
+;; and boot the plain REPL instead.
+(defun %core-pre-restore ()
+  (let ((bad nil))
+    (dotimes (i 64)
+      (let ((a (+ #x30000000 (* i #x200000) #x1FFFF0)))
+        (setf (mem-ref a :u32) #x1234567 (mem-ref (+ a 4) :u32) #x7654321)
+        (unless (and (= (mem-ref a :u32) #x1234567) (= (mem-ref (+ a 4) :u32) #x7654321))
+          (setq bad i) (return))))
+    (if (null bad)
+        t
+        (progn
+          (write-string-serial \"core: not restored -- the JIT arena's 2 MB page \")
+          (print-dec bad)
+          (write-string-serial \" at 0x30000000 has no RAM behind it (the firmware gave \")
+          (print-dec (mem-ref #x1B0D8 :u32))
+          (write-string-serial \" of 64 pages above the core)\")
+          (write-char-serial 10)
+          nil))))
+;; AN ALLOCATION THAT DOES NOT FIT AFTER A FULL COLLECTION.  The sized checks call this
+;; (translate-x64, %X64-BARE-EXHAUSTED-TARGET); before it they went ahead and ran past the limit
+;; into memory the next collection copies over -- measured: extracting a 13 MB tarball on the 104
+;; MB-semispace desk came back as a truncated, corrupt list.  An ERROR, not a STORAGE-CONDITION:
+;; a desk window's or a command's (error (e) ...) handler takes it, which is the point.
+(defun %heap-exhausted ()
+  (error \"heap exhausted: an allocation does not fit after a full collection\"))
+;; THE GEOMETRY, READ EXACTLY.  boot-x64's stub stores the GC control block and
+;; the MCGC config words RAW (as hosted x64's does), so lib/save-image.lisp's
+;; mem-ref :u64 defaults HALVE them: a core saved with them claimed its heap
+;; started at #x08000800 and saved 136 MB of RAM below the real heap
+;; (#x10001000), then refused to restore.  Hosted x64's overrides
+;; (build-generic-cli), with the bare kind bitmap: [bitmap base] + the delta
+;; word at #x10000F98, which the bare stub stores.
+(defun %core-from-start () (%gc-read64 #x10000040))
+(defun %core-to-start () (%gc-read64 #x10000048))
+(defun %core-space-size () (%gc-read64 #x10000050))
+(defun %core-page-base () (%gc-read64 #x10000E00))
+(defun %core-bitmap-base () (%gc-read64 #x10000E18))
+(defun %core-cons-bitmap-base () (+ (%core-bitmap-base) (%gc-read64 #x10000F98)))
+;; %RESTORE-IMAGE reads the header to (+ (%CORE-HEAP-BASE from) 256): from - 512
+;; there is the metadata page itself on this layout.  A free page under the
+;; io-buf page instead.
+(defun %core-heap-base (from) #x0FEFF000)
+;; The metadata window, with the JIT constant-vector root (0x10000F00) restored
+;; IN PLACE: JIT code in the arena reads its constants through it (hosted x64's).
+(defun %core-restore-window (fd stage)
+  (%core-slice fd stage #x60)
+  (%core-slice fd #x10000060 8)
+  (%core-slice fd stage #x18)
+  (%core-slice fd #x10000080 16)
+  (%core-slice fd stage #xB8)
+  (%core-slice fd #x10000148 8)
+  (%core-slice fd stage #x20)
+  (%core-slice fd #x10000170 8)
+  (%core-slice fd stage #xD88)
+  (%core-slice fd #x10000F00 8)
+  (%core-slice fd stage #x98)
+  (%core-slice fd #x10000FA0 16)
+  (%core-slice fd #x10000FB0 8)
+  (%core-slice fd stage #x18)
+  (%core-slice fd #x10000FD0 8)
+  (%core-slice fd stage #x28))
+;; THE CORE IS ONE CONTIGUOUS RANGE HERE.  The Pi's %CORE-READ-ALL above also follows a
+;; SPLIT core (U-Boot's netboot leaves the tail at a spill address) through a descriptor
+;; word at 0x111F1F20, which the Pi's %CORE-PRE-RESTORE clears in its Device RAM.  On
+;; this layout 0x111F1F20 is INSIDE THE HEAP: once a restored heap reached past it (a desk's
+;; ~35 MB did; a small core's did not), whatever object landed there read as a slot end,
+;; and every later slice -- the bitmaps, then the JIT arena -- was taken from the wrong
+;; place.  The restored process then ran bytecode as code (measured: the arena at
+;; 0x307A5000 held x86 in the core file and MVM bytecode after the restore).
+(defun %core-read-all (fd addr len)
+  (let ((src (%gc-read64 fd)) (padded (logand (+ len 7) -8)))
+    (%core-copy-words addr src len)
+    (%gc-write64 fd (+ src padded))
+    len))
+"
+       (if (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*)
+           ""
+           "
+;;; THE CLOCK ON A BARE PC.  Trap #x0311 (CNTFRQ) answers 0 on bare x64 -- no
+;;; OS clock to measure the TSC against -- and cl-fileio's defaults are a Linux
+;;; syscall, so GET-INTERNAL-REAL-TIME read 0 and the hot-function JIT's 10 ms
+;;; budget never fired: one expensive call never promoted its DEFUN.  The
+;;; reference is the 8254's channel 2, as in Linux's pit_calibrate_tsc: gate on
+;;; and speaker off (port #x61), mode 0 with a 10 ms count, and OUT2 (#x61 bit
+;;; 5) rises at zero.  Measured once, kept in a global SET at run time (a
+;;; DEFVAR initform does not run here).  No PIT answering within ~5 s of TSC
+;;; (a chipset that gates it off) leaves 0, \"no clock\", the old answer.  Not
+;;; under SEV-SNP: that guest must not touch legacy ports.
+(defun %pc-tsc-hz ()
+  (let ((hz (if (boundp '*pc-tsc-hz*) (symbol-value '*pc-tsc-hz*) nil)))
+    (if (integerp hz)
+        hz
+        (let ((latch 11932))
+          (io-out-byte #x61 (logior (logand (io-in-byte #x61) #xFC) 1))
+          (io-out-byte #x43 #xB0)
+          (io-out-byte #x42 (logand latch #xFF))
+          (io-out-byte #x42 (ash latch -8))
+          (let ((t0 (rdtsc)) (cap 17179869184))
+            (loop while (and (zerop (logand (io-in-byte #x61) #x20))
+                             (< (- (rdtsc) t0) cap)))
+            (let* ((dt (- (rdtsc) t0))
+                   (v (if (< dt cap) (floor (* dt 1193182) latch) 0)))
+              (setf (symbol-value '*pc-tsc-hz*) v)
+              v))))))
+(defun get-internal-real-time ()
+  (let ((hz (%pc-tsc-hz)))
+    (if (> hz 0)
+        (let ((ticks (rdtsc)))
+          (+ (* (floor ticks hz) 1000000)
+             (floor (* (mod ticks hz) 1000000) hz)))
+        0)))
+(defun %irt-ns ()
+  (let ((hz (%pc-tsc-hz)))
+    (if (> hz 0)
+        (let ((ticks (rdtsc)))
+          (+ (* (floor ticks hz) 1000000000)
+             (floor (* (mod ticks hz) 1000000000) hz)))
+        0)))
+(defun %irun-ns () (%irt-ns))
+;;; THE DATE, as the boards have it: seconds since boot on the same clock, plus an offset
+;;; SET-UNIVERSAL-TIME stores once something knows the date (the T420 desk: SNTP, or the
+;;; CMOS clock).  cl-fileio's GET-UNIVERSAL-TIME is a Linux syscall, which answers ~0 here,
+;;; and without a SET-UNIVERSAL-TIME the desk redefined GET-UNIVERSAL-TIME with a closure --
+;;; which late-bound callers saw and its own native code did not (the Clock read 19:00:00).
+(defun %pc-uptime-s ()
+  (let ((hz (%pc-tsc-hz))) (if (> hz 0) (floor (rdtsc) hz) 0)))
+(defun get-universal-time ()
+  (+ (%pc-uptime-s)
+     (if (boundp '*universal-time-offset*) (symbol-value '*universal-time-offset*) 0)))
+(defun set-universal-time (ut)
+  \"Tell this PC what time it is: UT (seconds since 1900) now.  UT.\"
+  (setf (symbol-value '*universal-time-offset*) (- ut (%pc-uptime-s)))
+  ut)
+"))
       (concatenate 'string
         (string #\Newline)
         (mvm-text "lib/fdt.lisp")
@@ -1095,6 +1495,7 @@
   (setf (mem-ref #x10000D48 :u64) 0)
   (setf (mem-ref #x10000D50 :u64) 0)
   (setf (mem-ref #x10000D58 :u64) 0)
+  (setf (mem-ref #x10000D60 :u64) 0)   ; main's binding stack (prelude): none
   (setf (mem-ref #x10000DA0 :u64) 0)
   (setf (mem-ref #x10000F00 :u64) 0)
   (setf (mem-ref #x10000FD0 :u64) 0)
@@ -1177,6 +1578,7 @@
                     #x10000098     ; MV values
                     #x10000C30 #x10000C38 #x10000C40   ; fault diag slots
                     #x10000C48 #x10000C50 #x10000C58
+                    #x10000D60     ; main's binding stack (prelude): none
                     #x10000DA0))   ; safepoint boundary
       (format s "  (setf (mem-ref #x~X :u32) 0)~%" addr)
       (format s "  (setf (mem-ref #x~X :u32) 0)~%" (+ addr 4)))
@@ -1367,7 +1769,7 @@
                        (subseq *cli-arch-kernel-prologue* (+ at (length old)))))))
 
 (defvar *cli-arch-io-scratch-source*
-  (if (or *cl-repl-x64-p* *cl-repl-mac68k-p*)   ; no device tree to probe
+  (if (or *cl-repl-x64-p* *cl-repl-mac68k-p* *cl-repl-ppcmac-p*)   ; no device tree to probe
       (concatenate 'string "  (setq *cstr-scratch* #x0FE00000)
   (setq *io-buf-addr*  #x0FF00000)
   (setq *scratch-mmapped* nil)
@@ -1433,6 +1835,15 @@
                   ("-4611686018427387903" . "-536870911"))))
     (let ((at (search (car pair) *cli-arch-io-scratch-source*)))
       (unless at (error "32-bit: ~A moved out of *CLI-ARCH-IO-SCRATCH-SOURCE*" (car pair)))
+      (setq *cli-arch-io-scratch-source*
+            (concatenate 'string (subseq *cli-arch-io-scratch-source* 0 at) (cdr pair)
+                         (subseq *cli-arch-io-scratch-source* (+ at (length (car pair)))))))))
+
+;;; :PPCMAC: the two scratch pages below boot-ppcmac's 128 MB of low RAM.
+(when *cl-repl-ppcmac-p*
+  (dolist (pair '(("#x0FE00000" . "#x07E00000") ("#x0FF00000" . "#x07F00000")))
+    (let ((at (search (car pair) *cli-arch-io-scratch-source*)))
+      (unless at (error "ppcmac: ~A moved out of *CLI-ARCH-IO-SCRATCH-SOURCE*" (car pair)))
       (setq *cli-arch-io-scratch-source*
             (concatenate 'string (subseq *cli-arch-io-scratch-source* 0 at) (cdr pair)
                          (subseq *cli-arch-io-scratch-source* (+ at (length (car pair)))))))))
@@ -1519,7 +1930,7 @@
 ;; The SYNCHRONOUS server -- no actor scheduler, ip.lisp's poll loop serves each
 ;; connection inline, the NIC already up from the pipeline -- on the PC images and
 ;; on QEMU virt.  Only the Pi runs the actor/USB shape.
-(defvar *ssh-sync-p* (or *cl-repl-pc-p* *cl-repl-virt-p*))
+(defvar *ssh-sync-p* (or *cl-repl-pc-p* *cl-repl-virt-p* *cl-repl-ppcmac-p*))
 
 ;; THE NETWORK SERVICE: a threaded Pi SSH build serves SSH through it (net/net-service.lisp,
 ;; net/ssh-inetd.lisp) -- SSH-BOOT starts the USB I/O core, the service and the server, and
@@ -1682,6 +2093,8 @@
     ;; per-connection block and ssh-ipc in DRAM (PA 0x50260000..0x50396000,
     ;; identity-mapped by L1[1]), clear of the image, heap and DMA rings.
     (*cl-repl-virt-p* "")
+    ;; :PPCMAC: net/arch-ppcmac-cl.lisp puts them in the free DRAM at #x073..
+    (*cl-repl-ppcmac-p* "")
     (*cl-repl-pc-p*
      "
 (defun ssh-conn-base ()      #x0C200000)
@@ -1772,7 +2185,7 @@
         ;; had already given up ("#VX 51 0 0": 51 polls, buffer empty, peer
         ;; open).  Every connection after the first failed that way once the
         ;; key exchange stopped taking long enough for the ring to drain.
-        (if *cl-repl-i386-p*
+        (if (or *cl-repl-i386-p* *cl-repl-ppcmac-p*)
             "(defun %i386-ssh-clock () (get-internal-real-time))
 (defun %i386-ssh-wait-expired-p (count limit since)
   (or (modus.ssh:ssh-peer-closed-p)
@@ -1990,10 +2403,19 @@
       ""
       (if *cl-repl-i386-p*
           (concatenate 'string
-            ;; NE2000 ISA (port I/O).  The adapter comes AFTER the driver: it
-            ;; moves the driver's host buffers out of the image (see its header).
+            ;; NE2000 ISA (port I/O) and the E1000 family on PCI (QEMU's e1000,
+            ;; a ThinkPad T420's 82579LM), picked when NIC-PROBE runs.  The
+            ;; adapter comes AFTER both drivers: it moves the NE2000's host
+            ;; buffers out of the image and overrides e1000.lisp's two seams
+            ;; (E1000-MAP-BAR, E1000-DMA-ADDR) -- see its header.
             (%rpi-net-text "ne2000.lisp")          (string #\Newline)
+            (%rpi-net-text "e1000.lisp")           (string #\Newline)
             (%rpi-net-text "arch-i386-cl.lisp")    (string #\Newline))
+      (if *cl-repl-ppcmac-p*
+          (concatenate 'string
+            ;; the PowerPC Mac's GMAC (Sun GEM), and the board's adapter
+            (%rpi-net-text "arch-ppcmac-cl.lisp")  (string #\Newline)
+            (%rpi-net-text "sungem.lisp")          (string #\Newline))
       (if *cl-repl-x64-p*
           (concatenate 'string
             (%rpi-net-text "arch-x86-cl.lisp")     (string #\Newline)
@@ -2001,7 +2423,19 @@
             ;; virtio-net AFTER e1000: its e1000-probe/send/receive/rx-buf
             ;; wrappers win (last-defun-wins) and pick virtio when the PCI scan
             ;; finds one, the E1000 otherwise.
-            (%rpi-net-text "virtio-net.lisp")      (string #\Newline))
+            (%rpi-net-text "virtio-net.lisp")      (string #\Newline)
+            ;; THE NIC/DHCP STATE BLOCK: arch-x86-cl.lisp does not place it (i386's
+            ;; adapter does), and only an SSH build's address map did, so every x64
+            ;; network image built WITHOUT SSH died in RUN-NET-PIPELINE's first step
+            ;; (an UNDEFINED-FUNCTION, surfacing as a TYPE-ERROR).  The SSH map's
+            ;; addresses; an SSH build has them from that map (a second DEFUN would
+            ;; be an undeclared redefinition).
+            (if *ssh-build-p*
+                ""
+                "
+(defun e1000-state-base ()   #x0C320000)
+(defun fe-scratch-base ()    #x0C320900)
+"))
       (if *cl-repl-virt-p*
           (concatenate 'string
             ;; QEMU virt: PCI ECAM + E1000.  arch-aarch64-cl.lisp also carries
@@ -2074,7 +2508,7 @@
             ;; ... and read-write through the Arasan controller, for a board the firmware
             ;; booted alone (kiln zero's cards): EMMC-INIT, EMMC-READ/WRITE-SECTORS.
             ;; Nothing calls it at boot.
-            (%rpi-net-text "emmc.lisp")          (string #\Newline)))))))
+            (%rpi-net-text "emmc.lisp")          (string #\Newline))))))))
 
 ;; THE NIC INTERFACE (builder packages step 3): net/nic.lisp's MODUS.NET
 ;; NIC-SEND / -RECEIVE / -RX-BUF / -PROBE, which ip.lisp, ssh.lisp and
@@ -2092,11 +2526,22 @@
                    send receive rx-buf probe read-reg)))
     (cond
       (*cl-repl-i386-p*
-       (format nil "~%(defun %bind-nic-seams ()
+       ;; an E1000 on PCI if there is one (and a net block to DMA from), else
+       ;; the NE2000: NIC-PROBE rebinds the interface to whichever answered
+       (format nil "~%(defun %pick-e1000-or-ne2k ()
+  (if (and (modus.board::pc-net-block-p) (= (modus.net.e1000:e1000-hw-probe) 1))
+      (progn
+        (setf (fdefinition 'modus.net:nic-send) (function modus.net.e1000:e1000-hw-send))
+        (setf (fdefinition 'modus.net:nic-receive) (function modus.net.e1000:e1000-hw-receive))
+        (setf (fdefinition 'modus.net:nic-rx-buf) (function modus.net.e1000:e1000-hw-rx-buf))
+        (setf (fdefinition 'modus.net:nic-read-reg) (function modus.net.e1000:e1000-read-reg))
+        1)
+      (modus.net.ne2000:ne2k-probe)))
+(defun %bind-nic-seams ()
   (modus.net::%define-nic-seams)
 ~A)~%"
                (bind "modus.net.ne2000:ne2k-send" "modus.net.ne2000:ne2k-receive"
-                     "modus.net.ne2000:ne2k-rx-buf" "modus.net.ne2000:ne2k-probe"
+                     "modus.net.ne2000:ne2k-rx-buf" "%pick-e1000-or-ne2k"
                      "modus.net::no-read-reg")))
       (*cl-repl-x64-p*
        ;; virtio or E1000, decided when NIC-PROBE runs: it probes virtio, and
@@ -2123,6 +2568,13 @@
                (bind "modus.net.e1000:e1000-hw-send" "modus.net.e1000:e1000-hw-receive"
                      "modus.net.e1000:e1000-hw-rx-buf" "modus.net.e1000:e1000-hw-probe"
                      "modus.net.e1000:e1000-read-reg")))
+      (*cl-repl-ppcmac-p*
+       (format nil "~%(defun %bind-nic-seams ()
+  (modus.net::%define-nic-seams)
+~A)~%"
+               (bind "modus.net.sungem:gem-send" "modus.net.sungem:gem-receive"
+                     "modus.net.sungem:gem-rx-buf" "modus.net.sungem:gem-probe"
+                     "modus.net::no-read-reg")))
       ;; the boards with usb-netdev (the SSH builds): NIC-PROBE picks the
       ;; RTL8153 or CDC-ECM, as does a hot-plug edge, and the rest dispatch
       ;; on that choice
@@ -2155,7 +2607,7 @@
                          (format nil "  (modus.ssh::%bind-ssh-seams)~%~A~A~A"
                                  (if (or *cl-repl-x64-p* *cl-repl-rpi-p*)
                                      (format nil "  (modus.board::%bind-board-ssh-seams)~%") "")
-                                 (if *cl-repl-i386-p*
+                                 (if (or *cl-repl-i386-p* *cl-repl-ppcmac-p*)
                                      (format nil "  (%bind-i386-ssh-seams)~%") "")
                                  (if *ssh-isolated-p*
                                      (format nil "  (%bind-isolated-ssh-seams)~%") ""))
@@ -2241,7 +2693,7 @@
         ;; target (+7) but a 4-byte header on i386 (+4 - 9 = -5).  TCP-RX-COPY's
         ;; word copy writes there; a literal +7 put every i386 body 12 bytes
         ;; late (and 12 bytes past the vector's end).
-        (format nil "~%(defun %u8-data-delta () ~D)~%" (if *cl-repl-i386-p* -5 7))
+        (format nil "~%(defun %u8-data-delta () ~D)~%" (if (or *cl-repl-i386-p* *cl-repl-ppcmac-p*) -5 7))
         "
 (defun tcp-rx-copy (dest dest-off)
   (let ((buf (modus.net:nic-rx-buf)))
@@ -2674,13 +3126,54 @@
 ;; An autostart SSH image is a server: it has no library to fetch, and on a
 ;; real network the slirp address the fetch targets does not exist, so the
 ;; attempt only delays the SSH server.
+;; ... nor does an image that only wants the network up (MODUS_NET_NOFETCH=1: kiln t420's desk,
+;; whose pipeline otherwise spent two TCP timeouts on a slirp address at every boot).
 (defvar *net-x64-fetch-block*
-  (if *ssh-autostart-p*
+  (if (or *ssh-autostart-p* (equal (sb-ext:posix-getenv "MODUS_NET_NOFETCH") "1"))
       "          (write-string-serial \"NET-FETCH-SKIPPED\") (write-char-serial 10))))"
       "          (handler-case (ql-net-setup) (t (c) nil))
           (net-install-and-call (%net-fetch-url)))))"))
 
+;; :PPCMAC: the GMAC Open Firmware left running (no PCI work), DHCP from the
+;; other end (the Pi's dnsmasq; QEMU's slirp), else the address a network boot
+;; used: 10.0.0.9, gateway 10.0.0.1.  No library fetch: the image is a desk.
+(defvar *net-ppcmac-pipeline-source*
+  (%pc32-zero-loops "(defun dhcp-wait-tries () 250000)
+;; NET-ACTOR-MAIN's idle step, a SEAM (net/nic.lisp's mechanism): it calls through
+;; *YIELD-FN*, so a (setf fdefinition) at run time rebinds the compiled callers too.
+;; A wait by default; the desk (scripts/ppcmac/ppcmac-desk.lisp) makes it a turn of
+;; the desk, so the screen and SSH share the one thread.
+(defvar *yield-fn* nil)
+(defun yield () (funcall *yield-fn*))
+(defun %idle-wait () (io-delay))
+(defun run-net-pipeline ()
+  (write-string-serial \"NET-PIPELINE-START\") (write-char-serial 10)
+  (modus-int::%define-seam 'yield '*yield-fn*)
+  ;; (a kernel DEFVAR's initform does not run: the cell may be unbound)
+  (unless (and (boundp '*yield-fn*) *yield-fn*) (setf (fdefinition 'yield) (function %idle-wait)))
+  (let ((s (e1000-state-base))) (dotimes (i 1024) (setf (mem-ref (+ s (* i 8)) :u64) 0)))
+  (if (zerop (handler-case (modus.net:nic-probe) (t (c) 0)))
+      (progn (write-string-serial \"NET-PIPELINE-ABORT\") (write-char-serial 10) nil)
+      (let ((state (e1000-state-base)))
+        (dotimes (attempt 4)
+          (when (zerop (mem-ref (+ state #x18) :u8))
+            (handler-case (dhcp-client) (t (c) nil))))
+        (when (zerop (mem-ref (+ state #x18) :u8))
+          (setf (mem-ref (+ state #x18) :u8) 10) (setf (mem-ref (+ state #x19) :u8) 0)
+          (setf (mem-ref (+ state #x1A) :u8) 0) (setf (mem-ref (+ state #x1B) :u8) 9)
+          (setf (mem-ref (+ state #x1C) :u8) 10) (setf (mem-ref (+ state #x1D) :u8) 0)
+          (setf (mem-ref (+ state #x1E) :u8) 0) (setf (mem-ref (+ state #x1F) :u8) 1))
+        (write-string-serial \"IP=\")
+        (print-dec (mem-ref (+ state #x18) :u8)) (write-char-serial 46)
+        (print-dec (mem-ref (+ state #x19) :u8)) (write-char-serial 46)
+        (print-dec (mem-ref (+ state #x1A) :u8)) (write-char-serial 46)
+        (print-dec (mem-ref (+ state #x1B) :u8)) (write-char-serial 10)
+        (write-string-serial \"NET-PIPELINE-DONE\") (write-char-serial 10)
+        t)))
+"))
+
 (defvar *net-pipeline-defun-source*
+  (if *cl-repl-ppcmac-p* *net-ppcmac-pipeline-source*
   (if *cl-repl-qemu-p*
       (%pc32-zero-loops (concatenate 'string ";; QEMU user-mode net: slirp answers a DISCOVER in tens of ms, which is more
 ;; than 2500 of the x86 adapter's io-delays (DHCP:F five times, then the OFFERs
@@ -2749,7 +3242,7 @@
           ;;    (rung 3) install it, load it, and call a function from it.
           (net-install-and-call (%net-fetch-url)))))
   (write-string-serial \"NET-PIPELINE-DONE\") (write-char-serial 10))
-" *net-rpi-nic-init* *net-rpi-addr-block*)))
+" *net-rpi-nic-init* *net-rpi-addr-block*))))
 
 (defvar *net-driver-source*
   (if *net-build-p*
@@ -3238,6 +3731,32 @@
   (halt))
 "))
 
+;;; :PPCMAC: the boot payload runs after boot, before the REPL.
+(when *cl-repl-ppcmac-p*
+  (let* ((old "  ;; --- the REPL (lib/serial-repl.lisp) ------------------------------------")
+         (at (search old *cli-arch-kernel-epilogue*)))
+    (unless at (error "ppcmac: the REPL moved in *CLI-ARCH-KERNEL-EPILOGUE*"))
+    (setq *cli-arch-kernel-epilogue*
+          (concatenate 'string (subseq *cli-arch-kernel-epilogue* 0 at)
+                       "  (handler-case (%ppcmac-boot-payload)
+    (t (c) (write-string-serial \"payload died\") (write-char-serial 10)))
+"
+                       (subseq *cli-arch-kernel-epilogue* at)))))
+
+;;; THE ATTESTED BUILDER (mvm/build-uefi-builder.lisp sets *X64-BUILDER-IMAGE-P*): before
+;;; the REPL, mount the input archive the UEFI stub read and run its /build/main.lisp
+;;; (lib/bare-build-host.lisp %AB-AUTORUN).  Unset, every image is unchanged.
+(when *x64-builder-image-p*
+  (let* ((old "  ;; --- the REPL (lib/serial-repl.lisp) ------------------------------------")
+         (at (search old *cli-arch-kernel-epilogue*)))
+    (unless at (error "builder: the REPL moved in *CLI-ARCH-KERNEL-EPILOGUE*"))
+    (setq *cli-arch-kernel-epilogue*
+          (concatenate 'string (subseq *cli-arch-kernel-epilogue* 0 at)
+                       "  (handler-case (%ab-autorun)
+    (t (c) (write-string-serial \"AB-AUTORUN-DIED\") (write-char-serial 10)))
+"
+                       (subseq *cli-arch-kernel-epilogue* at)))))
+
 ;;; :MAC68K: its boot files now (their layout is needed by the texts below):
 ;;; the image's first act is to set the runtime-data region's delta for the
 ;;; compiler it carries (boot-mac68k MAC68K-COINIT-TEXT), and its I/O scratch
@@ -3392,6 +3911,28 @@
       (defvar cl-user::*compiler-source* text)   ; build-cli-common's (in CL-USER)
       (format t "~&;; split-dispatch: COMPILE-COMPOUND -> ~D handlers over ~D keys~%"
               handlers keys))))
+
+;;; Bare i386 + MODUS_I386_JIT=1: the native tier (mvm/jit-i386-native.lisp) in
+;;; build-cli-common's late arch slot, its code area the one the boot stub maps
+;;; (a bare PC has no mmap): %N386-AREA, by last-defun-wins.
+(when (and *cl-repl-i386-p* (equal (sb-ext:posix-getenv "MODUS_I386_JIT") "1"))
+  (defvar cl-user::*cli-arch-late-source*
+    (concatenate 'string (mvm-text "mvm/jit-i386-native.lisp") "
+(defun %n386-area ()
+  \"Bare metal: the code area boot/boot-i386-cl.lisp mapped at +N386-AREA-ADDR+,
+   its size in the stub's word at #x80A8 (0: none, and runtime code stays
+   interpreted).\"
+  (let ((n (mem-ref #x80A8 :u32)))
+    (when (zerop n) (error \"jit-i386-native: the boot stub mapped no code area\"))
+    (setq *n386-ptr* +n386-area-addr+ *n386-end* (+ +n386-area-addr+ n))))
+(defun %n386-allowed-p ()
+  \"Not while booting to be saved as a core (SAVECORE, scripts/dos386-core.py):
+   the core holds the heap, not the code area, so a function translated now
+   would be a pointer into an empty area after the restore -- measured: every
+   form boot had run natively jumped into zeros.  The restored image starts
+   the tier at its first DEFUN.  SAVELATER the same: the save comes after an install.\"
+  (not (or (%i386-core-save-requested-p) (%i386-core-save-later-p))))
+")))
 
 ;;; :MAC68K + MODUS_68K_JIT=1: the runtime threaded JIT (mvm/jit-68k.lisp) in
 ;;; build-cli-common's late arch slot, with the layout's :JIT-AREA as its code
@@ -3774,29 +4315,47 @@
   ;; stub zeroed the whole block on a cold one)
   (let ((at (search "  (write-string-serial \"MODUS-CL\")" *cli-arch-kernel-prologue*)))
     (unless at (error "i386 core: the prologue's banner moved"))
+    ;; THE MUTEX ARENA (net/bare-sync.lisp, %BARE-SYNC-ARENA below) is low RAM, not heap:
+    ;; a core does not carry it, so its cell count is reset on EVERY boot, a restored one
+    ;; included -- a count left in RAM by the firmware would make every MAKE-MUTEX (two per
+    ;; glass framebuffer) answer "arena exhausted".  A restored mutex and a new one may then
+    ;; share a cell; with one thread a lock is a flag store, so that is harmless.
     (setq *cli-arch-kernel-prologue*
-          (concatenate 'string "  (unless (eql (mem-ref #x8024 :u32) 1)
+          (concatenate 'string "  (setf (mem-ref #x50000 :u32) 0)
+  (setf (mem-ref #x50004 :u32) 0)
+  (unless (eql (mem-ref #x8024 :u32) 1)
 " (subseq *cli-arch-kernel-prologue* 0 at) "  )
 " (subseq *cli-arch-kernel-prologue* at))))
   (setq *cli-arch-override-source*
         (concatenate 'string *cli-arch-override-source* "
 (defun %core-requested-p () (eql (mem-ref #x8024 :u32) 1))
+;; What a restored core runs before the REPL: a function designator, set before the save
+;; (kiln t420: (setq modus-int::*core-restart-hook* 'kiln-t420-main)), carried by the heap.
+(defvar *core-restart-hook* nil)
 (defun %core-pre-restore () t)
 (defun %restore-image () nil)
 (defun %core-post-restore () nil)
-(defun %i386-core-save-requested-p ()
-  ;; SAVECORE in the Multiboot command line (QEMU -append), which the entry
-  ;; stub copied to #x8200 (boot-i386-cl.lisp +I386-CL-CMDLINE+).
-  (let ((i 0) (hit nil))
+(defun %i386-cmdline-has-p (word)
+  ;; WORD in the Multiboot command line (QEMU -append), which the entry stub
+  ;; copied to #x8200 (boot-i386-cl.lisp +I386-CL-CMDLINE+).
+  (let ((i 0) (hit nil) (n (length word)))
     (loop
       (when (or hit (>= i 248) (eql (mem-ref (+ #x8200 i) :u8) 0)) (return nil))
-      (when (and (eql (mem-ref (+ #x8200 i) :u8) 83) (eql (mem-ref (+ #x8201 i) :u8) 65)
-                 (eql (mem-ref (+ #x8202 i) :u8) 86) (eql (mem-ref (+ #x8203 i) :u8) 69)
-                 (eql (mem-ref (+ #x8204 i) :u8) 67) (eql (mem-ref (+ #x8205 i) :u8) 79)
-                 (eql (mem-ref (+ #x8206 i) :u8) 82) (eql (mem-ref (+ #x8207 i) :u8) 69))
-        (setq hit t))
+      (let ((k 0))
+        (loop
+          (when (>= k n) (setq hit t) (return nil))
+          (unless (eql (mem-ref (+ #x8200 i k) :u8) (char-code (char word k))) (return nil))
+          (setq k (+ k 1))))
       (setq i (+ i 1)))
     hit))
+(defun %i386-core-save-requested-p ()
+  ;; SAVECORE: save the core as boot init ends, before the REPL
+  (%i386-cmdline-has-p \"SAVECORE\"))
+(defun %i386-core-save-later-p ()
+  ;; SAVELATER: this boot will be saved, but later -- by whoever drives the REPL
+  ;; (kiln t420: install the desk, then (%I386-CORE-SAVE)) -- so the native tier
+  ;; stays off as for SAVECORE, and nothing saves at boot
+  (%i386-cmdline-has-p \"SAVELATER\"))
 (defun %i386-core-save ()
   \"Collect until the live data is at the bottom of the lower semispace, say
    where it ends, and stop: scripts/dos386-core.py reads the guest from here.
@@ -3813,6 +4372,12 @@
     (print-dec (mem-ref #x10000E00 :u32))
     (write-string-serial \" handlers=\")
     (print-dec (mem-ref #x10000400 :u32))
+    ;; the native tier's code in use, from the area's base (#x12000000): a core saved
+    ;; after it ran carries this too, and the stub puts it back where it was
+    (write-string-serial \" jit=\")
+    (print-dec (if (and (boundp (quote *n386-ptr*)) (integerp *n386-ptr*))
+                   (- *n386-ptr* #x12000000)
+                   0))
     (write-char-serial 10)
     (halt)))
 "))
@@ -3826,8 +4391,17 @@
                        "  (when (%i386-core-save-requested-p) (%i386-core-save))
 "
                        (subseq *cli-arch-kernel-epilogue* at))))
+  ;; A restored core runs its restart hook (kiln t420's desk) when it was saved with one, as
+  ;; the Pi's does; the REPL when the hook returns, or when there is none.
   (setq *cli-arch-core-resume* "    (write-string-serial \"MODUS-CORE\")
     (write-char-serial 10)
+    (when (and (boundp (quote *core-restart-hook*)) *core-restart-hook*)
+      (write-string-serial \"CORE-RESTART-HOOK\")
+      (write-char-serial 10)
+      (handler-case (funcall *core-restart-hook*)
+        (t (c) (write-string-serial \"RESTART-HOOK-DIED: \")
+               (handler-case (write-object c) (t (c2) (write-string-serial \"<unprintable>\")))
+               (write-char-serial 10))))
     (handler-case (cl-serial-repl)
       (t (c) (write-string-serial \"REPL-DIED: \")
              (handler-case (write-object c) (t (c2) (write-string-serial \"<unprintable>\")))
@@ -3945,11 +4519,21 @@
   (cl-user::mvm-load "boot/boot-linux-i386.lisp")
   (cl-user::mvm-load "boot/boot-i386-cl.lisp")
   (funcall (intern "INSTALL-I386-TRANSLATOR" "MODUS.MVM.I386"))
+  ;; MODUS_SYMMAP=FILE: the image's symbol map (cross.lisp WRITE-SYMMAP), so a fault
+  ;; address in the image can be named.
+  (let ((sm (sb-ext:posix-getenv "MODUS_SYMMAP")))
+    (when (and sm (plusp (length sm)))
+      (setf (symbol-value (intern "*WRITE-SYMMAP-PATH*" "MODUS.MVM")) sm)))
   (funcall (intern "I386-SET-CL-BARE-MODE" "MODUS.MVM.I386")
            (symbol-value (intern "+LINUX-I386-GLOBALS+" "MODUS.MVM"))
            (symbol-value (intern "+LINUX-I386-HEAP-MARGIN-ADDR+" "MODUS.MVM"))
            ;; the clock: the PIT's ticks (a 486 has no RDTSC)
            (symbol-value (intern "+I386-CL-TICK-ADDR+" "MODUS.MVM")))
+  ;; MODUS_I386_JIT=1: the native tier (mvm/jit-i386-native.lisp), as on the
+  ;; hosted CLI -- the image carries the export table and the constant root,
+  ;; and the boot stub maps its code area (boot-i386-cl.lisp +I386-CL-V-JITSZ+)
+  (setf (symbol-value (intern "*I386-NATIVE-TIER*" "MODUS.MVM.I386"))
+        (equal (sb-ext:posix-getenv "MODUS_I386_JIT") "1"))
   ;; MODUS_I386_FP=x87: floats on the x87 (a 486DX has no SSE2, nor a CR4 to
   ;; enable it with), as build-i386-cli.lisp reads it
   (let ((v (sb-ext:posix-getenv "MODUS_I386_FP")))
@@ -4017,7 +4601,7 @@
   ;; (%CONV-ADDR K), or a number that only looks like one.  Listed after the build.
   (when (let ((v (sb-ext:posix-getenv "MODUS_CONV_VALUE_AUDIT"))) (and v (string/= v "0")))
     (defparameter cl-user::*conv-value-hits* (make-hash-table :test 'equal))
-    (sb-int:encapsulate (intern "COMPILE-INTEGER" "MODUS.MVM") 'conv-value-audit
+    (modus.mvm::%gck-encapsulate (intern "COMPILE-INTEGER" "MODUS.MVM") 'conv-value-audit
       (lambda (f value dest)
         (when (and (integerp value) (<= #x10000000 value #x1001FFFF))
           (push value (gethash (symbol-value (intern "*CURRENT-FUNCTION-NAME*" "MODUS.MVM"))
@@ -4138,6 +4722,17 @@
             (symbol-value (sym "*POOL-NARROW-STRINGS*"))
             (symbol-value (sym "*NARROW-LITERALS-P*")))))
 
+(when cl-user::*cl-repl-ppcmac-p*
+  (cl-user::mvm-load "boot/boot-linux-ppc.lisp")
+  (cl-user::mvm-load "boot/boot-ppcmac.lisp")
+  (funcall (intern "INSTALL-PPC32-TRANSLATOR" "MODUS.MVM"))
+  (funcall (intern "PPC-SET-MAC-MODE" "MODUS.MVM") t)
+  ;; MODUS_PPC_JIT=1: the native tier's export table (build-cli-common)
+  (setf (symbol-value (intern "*PPC-NATIVE-TIER*" "MODUS.MVM"))
+        (equal (sb-ext:posix-getenv "MODUS_PPC_JIT") "1"))
+  (format t "~&;; CONSOLE: ESCC channel A at #x~X (mac-io + #x13020)~%"
+          (symbol-value (intern "*PPC-MAC-ESCC-A*" "MODUS.MVM"))))
+
 (when cl-user::*cl-repl-arm32-p*
   (cl-user::mvm-load "boot/boot-linux-arm32.lisp")
   (cl-user::mvm-load "boot/boot-arm32-cl.lisp")
@@ -4155,11 +4750,51 @@
 ;;; on, and the native-code offset is measured from the boot preamble the
 ;;; descriptor emits (multiboot header + 32-bit boot + 64-bit entry).
 (when cl-user::*cl-repl-x64-p*
-  (setf modus.mvm::*x64-stack-top-override* #x20000000)
+  (setf modus.mvm::*x64-stack-top-override* (if cl-user::*x64-big-heap-p* #x30000000 #x20000000))
+  ;; MODUS_X64_GC_POISON=1: a debugging build whose collector poisons each evacuated semispace
+  (when (equal (sb-ext:posix-getenv "MODUS_X64_GC_POISON") "1")
+    (setf modus.mvm.x64::*x64-gc-poison* t)
+    (format t "~&;; GC POISON: evacuated semispaces are filled with #xDEADDEADDEADDE01~%"))
+  ;; the attested builder's layout (see %X64-CORE-ADDR): heap to 0xA8000000, stack top and
+  ;; archive at 0xB4000000, the JIT arena at 0x06000000; the kind bitmap's delta grows with
+  ;; the start bitmap and the free list below it (20 MB of bitmap, 2.4 MB of free list)
+  (when cl-user::*x64-builder-heap-p*
+    (setf modus.mvm::*x64-stack-top-override* #xB4000000
+          modus.mvm::*x64-heap-end-override* #xA8000000
+          modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)
+          modus.mvm::*uefi-arena-va* (cl-user::%x64-jit-arena-lo)
+          modus.mvm.x64::*mcgc-kindbitmap-delta* #x1800000
+          modus.mvm::*x64-stack-guard* t)
+    ;; translate-x64's bare #x0531 arm bumps through [%X64-BARE-JIT-LO, -HI); this image's
+    ;; emission says the moved arena.  Host-side only: the image's own copy of the
+    ;; translator keeps the default, which only a JIT page that itself maps exec pages
+    ;; would read (none does).
+    (let ((lo (cl-user::%x64-jit-arena-lo)) (hi (cl-user::%x64-jit-arena-hi)))
+      (setf (fdefinition 'modus.mvm.x64::%x64-bare-jit-lo) (lambda () lo)
+            (fdefinition 'modus.mvm.x64::%x64-bare-jit-hi) (lambda () hi)))
+    (format t "~&;; BUILDER HEAP: heap to A8000000, stack top B4000000, archive at ~X, JIT arena ~X~%"
+            (cl-user::%x64-core-addr) (cl-user::%x64-jit-arena-lo)))
+  (when (and cl-user::*x64-big-heap-p* (not cl-user::*x64-builder-heap-p*))
+    (setf modus.mvm::*x64-heap-end-override* #x2C000000
+          modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)
+          ;; and a guard under the stack's last 32 MB, its faults on a stack of their own
+          ;; (boot-x64 EMIT-X64-STACK-GUARD)
+          modus.mvm::*x64-stack-guard* t)
+    (format t "~&;; BIG HEAP: heap to 2C000000, stack top 30000000, core at ~X~%" (cl-user::%x64-core-addr)))
   (setf modus.mvm::*x64-nx-data-enable* t)
   (funcall (intern "INSTALL-X64-TRANSLATOR" "MODUS.MVM.X64"))
   (setf modus.mvm.x64::*x64-linux-mode* nil)
   (setf modus.mvm.x64::*x64-gc-enabled* t)
+  ;; THE JIT CONSTANT VECTOR IS A ROOT OF THIS IMAGE'S COLLECTOR (build-generic-cli's
+  ;; rule).  The in-image co-init (%INIT-X64-TRANSLATOR) sets the flag, so JIT
+  ;; pages load their thunk constants through the vector at 0x10000F00 -- but
+  ;; without the host-side half the collector never forwarded it, the vector
+  ;; dangled at the first collection, and %JIT-CONSTVEC-COVERS-P's intactness
+  ;; check then refused every page: measured on the UEFI image, no hot DEFUN
+  ;; built after one collection.  The page at 0x10000000 is zeroed by the boot
+  ;; stub, so the root starts out "no vector".
+  (when cl-user::*jit-on*
+    (setf modus.mvm.x64::*x64-jit-constvec-p* t))
   ;; THE CONS-KIND scan_word REJECT IS ON, ON BARE x64 TOO (MODUS_X64_KINDCHECK=0
   ;; turns it off for an A/B).  It used to be forced OFF here on the argument
   ;; that the kind bitmap's address, [bitmap_base]+delta, is a Linux layout
@@ -4298,7 +4933,7 @@
 ;; "CONSOLE: COM1 via port I/O" and "CONSOLE: PL011 UART0 0x3F201000", which is
 ;; how it was caught — two consoles for one image is always a fall-through.
 (if (or cl-user::*cl-repl-x64-p* cl-user::*cl-repl-i386-p* cl-user::*cl-repl-arm32-p*
-        cl-user::*cl-repl-mac68k-p*)
+        cl-user::*cl-repl-mac68k-p* cl-user::*cl-repl-ppcmac-p*)
     nil
  (if cl-user::*cl-repl-virt-p*
     (format t "~&;; CONSOLE: PL011 via the fixpoint boot descriptor, VA 20000000 ~
@@ -4633,6 +5268,18 @@
 ;; integer-literal DEFCONSTANT found in the text.  DEFCONSTANT emits no code, so
 ;; the SBCL artifact must be byte-identical with this block (verified by
 ;; test/run-uefi-ddc.sh's md5 of the SBCL image before/after).
+(defun %ddc-in-mvm-package-p (text p)
+  "NIL when position P of TEXT is in a baked TRANSLATOR's package (MODUS.MVM.<arch>,
+   by the nearest (in-package ...) before it).  The forward block hoists into
+   MODUS.MVM, so the i386 translator's constants -- baked under MODUS_I386_JIT=1 --
+   came out defined twice (GLOBAL-COLLISION +I386-EAX+ in MODUS.MVM.I386 and
+   MODUS-INT).  Every other package hoists as it always did."
+  (let ((ip (search "(in-package " text :from-end t :end2 p)))
+    (or (null ip)
+        (let* ((end (position #\) text :start ip))
+               (name (string-downcase (string-trim " :#'" (subseq text (+ ip 12) end)))))
+          (not (and (> (length name) 10) (string= "modus.mvm." name :end2 10)))))))
+
 (defun %ddc-constants-forward-block (text)
   (let ((out (make-string-output-stream)) (n 0) (pos 0))
     (format out "(in-package :modus.mvm)~%;; DDC constants forward block (auto)~%")
@@ -4649,7 +5296,7 @@
         (let* ((close (position #\) text :start p))
                (form (and close (subseq text p (1+ close)))))
           ;; only the simple shape "(defconstant +NAME+ <integer>)" on one line
-          (when (and form (not (find #\Newline form)))
+          (when (and form (not (find #\Newline form)) (%ddc-in-mvm-package-p text p))
             (let* ((sp1 (position #\Space form :start 13))
                    (name (and sp1 (subseq form 13 sp1)))
                    (rest (and sp1 (string-trim " " (subseq form (1+ sp1) (1- (length form)))))))
@@ -4680,6 +5327,7 @@
            (cond (cl-user::*cl-repl-virt-p* :fixpoint) (cl-user::*cl-repl-uefi-p* :uefi-x64-cl)
                  (cl-user::*cl-repl-x64-p* :x86-64) (cl-user::*cl-repl-i386-p* :i386)
                  (cl-user::*cl-repl-arm32-p* :armv7-cl)
+                 (cl-user::*cl-repl-ppcmac-p* :ppcmac-cl)
                  (cl-user::*cl-repl-mac68k-p* :mac68k) (t :rpi))))
     (with-open-file (o p :direction :output :if-exists :supersede)
       (write-string cl-user::*full-source* o))
@@ -4690,6 +5338,7 @@
                                         (cl-user::*cl-repl-x64-p* :x86-64)
                                         (cl-user::*cl-repl-i386-p* :i386-cl)
                                         (cl-user::*cl-repl-arm32-p* :armv7-cl)
+                                        (cl-user::*cl-repl-ppcmac-p* :ppcmac-cl)
                                         (cl-user::*cl-repl-mac68k-p* :mac68k)
                                         (t :rpi))
                           :source-text cl-user::*full-source*)))
@@ -4699,6 +5348,7 @@
                         (cl-user::*cl-repl-x64-p* "/tmp/modus-x64-cl-repl.bin")
                         (cl-user::*cl-repl-i386-p* "/tmp/modus-i386-cl-repl.bin")
                         (cl-user::*cl-repl-arm32-p* "/tmp/modus-arm32-cl-repl.bin")
+                        (cl-user::*cl-repl-ppcmac-p* "/tmp/modus-ppcmac.elf")
                         (cl-user::*cl-repl-mac68k-p* "/tmp/modus-mac68k-cl-repl.bin")
                         (t "/tmp/piboot/kernel8.img")))))
     (ensure-directories-exist path)
@@ -4794,6 +5444,32 @@
                (when (> (+ end #x200000) top)
                  (error "mac68k layout: the image ends at #x~X, within 2 MB of the stack top ~
                          #x~X." end top))))))
+      ;; ---- the PowerPC Mac (boot-ppcmac.lisp's map) --------------------
+      ;; The image runs at #x10000 and grows up; the stack grows DOWN from
+      ;; +PPCMAC-STACK-TOP+; Open Firmware loads the file at #x04000000.
+      (cl-user::*cl-repl-ppcmac-p*
+       (let ((gaps (symbol-value (intern "*PPC-UNIMPL-OPCODES*" "MODUS.MVM"))))
+         (if gaps
+             (format t "~&;; *** ppcmac TRANSLATOR GAPS (TW if run): ~{#x~X~^ ~} ***~%"
+                     (sort (copy-list gaps) #'<))
+             (format t "~&;; ppcmac: no unimplemented opcodes or traps.~%")))
+       (let* ((image-end (+ (symbol-value (intern "+PPCMAC-LOAD-ADDR+" "MODUS.MVM"))
+                            (length (kernel-image-image-bytes image))))
+              (stack-top (symbol-value (intern "+PPCMAC-STACK-TOP+" "MODUS.MVM"))))
+         (format t "~&;; ppcmac map: image #x10000 .. #x~X (~,1F MB), stack top #x~X, ~
+                   heap #x10000000..~%"
+                 image-end (/ image-end 1048576.0) stack-top)
+         ;; with its BSS (1 MB), below the native tier's code area at #x02800000
+         (when (> (+ image-end #x100000) #x02800000)
+           (error "ppcmac layout: the image and its BSS end past #x~X, the native ~
+                   tier's code area at #x02800000." (+ image-end #x100000))))
+       ;; the first stage, beside the image: OUT.boot (boot-ppcmac.lisp)
+       (let ((boot (concatenate 'string path ".boot"))
+             (elf (funcall (intern "PPCMAC-LOADER-ELF" "MODUS.MVM"))))
+         (with-open-file (o boot :direction :output :element-type '(unsigned-byte 8)
+                                 :if-exists :supersede)
+           (write-sequence elf o))
+         (format t "~&;; ppcmac first stage: ~A (~D bytes)~%" boot (length elf))))
       ;; ---- ARMv7 QEMU virt (boot-arm32-cl.lisp's map) -----------------
       ;; The image runs at VA #x10000 and grows up; the stack grows DOWN from
       ;; +ARM32-CL-STACK-TOP+, and the L1 table sits above it.  Everything
@@ -4892,6 +5568,8 @@
             (cond
               (cl-user::*cl-repl-mac68k-p*
                 (format nil "sbcl --script scripts/mac68k-disk.lisp ~A DISK, then Basilisk II with it (serial port A is the console)" path))
+              (cl-user::*cl-repl-ppcmac-p*
+                (format nil "sbcl --script scripts/ppcmac-disk.lisp ~A DISK, then qemu-system-ppc -M mac99 -m 1024 -nographic -drive file=DISK,format=raw,media=disk (the console is serial port A)" path))
               (cl-user::*cl-repl-arm32-p*
                 (format nil "qemu-system-arm -M virt,highmem=off -cpu cortex-a15 -m 1024 -kernel ~A -display none -serial stdio -no-reboot" path))
               (cl-user::*cl-repl-x64-p*

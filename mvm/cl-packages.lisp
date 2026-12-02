@@ -986,7 +986,7 @@
     (loop
       (when (>= i n) (return nil))
       (let ((c (%ensure-char-code (char name-str i))))
-        (when (and (>= c 97) (<= c 122)) (setq lower t)))
+        (when (/= (%code-upcase c) c) (setq lower t)))   ; the letters the hash folds
       (setq i (+ i 1)))
     (if (not lower)
         ;; Record the name here too.  A keyword carries only its key, so without it
@@ -1002,7 +1002,7 @@
           (loop
             (when (>= j n) (return nil))
             (let ((c (%ensure-char-code (char name-str j))))
-              (when (and (>= c 97) (<= c 122)) (write-char (code-char 1) out))
+              (when (/= (%code-upcase c) c) (write-char (code-char 1) out))
               (write-char (code-char c) out))
             (setq j (+ j 1)))
           (let ((key (compute-name-hash (get-output-stream-string out))))
@@ -1113,10 +1113,24 @@
          (e (and g (gethash (%symbol-pkg-key (compute-name-hash name-str)
                                              (compute-name-hash (%pkg-name pkg)))
                             g))))
-    (if (and e (symbolp e) (string= (symbol-name e) name-str)
-             (eq (symbol-package e) pkg))
-        (values e :internal)
-        (values nil nil))))
+    (cond
+      ((and e (symbolp e) (string= (symbol-name e) name-str)
+            (eq (symbol-package e) pkg))
+       (values e :internal))
+      ;; A KERNEL DEFINITION NOTHING QUOTED has no symbol object at all: the image
+      ;; keys its functions and globals by name (bare, for MODUS-INT), and a symbol
+      ;; is made only when something reads or interns the name.  So
+      ;; (find-symbol "W32-CALL*" "MODUS-INT") answered NIL in an image that has
+      ;; W32-CALL*, until the reader had seen modus-int::w32-call* -- and code that
+      ;; finds an optional kernel function by name (seal's Windows trust store) never
+      ;; found it.  MODUS-INT is the internals' home (SB-INT's role), so a name the
+      ;; kernel defines is present there: intern it, which is the symbol the reader
+      ;; would have made, and answer :INTERNAL.
+      ((and (string= (%pkg-name pkg) "MODUS-INT")
+            (or (and *kernel-fn-names* (gethash name-str *kernel-fn-names*))
+                (and *kernel-global-names* (gethash name-str *kernel-global-names*))))
+       (values (intern name-str pkg) :internal))
+      (t (values nil nil)))))
 
 (defun find-symbol (name &rest pkg-arg)
   "Find symbol named NAME in package PKG.
@@ -1828,9 +1842,9 @@
     ;; name or an existing nickname of any OTHER package.  (CLHS:
     ;; defpackage may rename the package itself, but reusing some
     ;; other package's nickname is a package-error.)  We resolve
-    ;; conflicts against find-package before the existing-package
-    ;; delete-and-recreate step below, since defpackage is allowed to
-    ;; replace ITS OWN earlier definition.
+    ;; conflicts against find-package before an existing package is
+    ;; updated in place below, since defpackage may of course redefine
+    ;; ITS OWN earlier definition.
     (dolist (nk nicknames)
       (let ((nk-str (%pkg-string-designator nk)))
         (let ((existing (find-package nk-str)))
@@ -1838,14 +1852,39 @@
                      (not (%pkg-string= (%pkg-name existing) name-str)))
             (%signal-package-error)))))
 
-    ;; --- Delete existing same-name package if any ---
-    (let ((existing (find-package name-str)))
-      (when existing (safely-delete-package existing)))
-
-    ;; --- Build the package ---
-    (let ((pkg (make-package name-str
-                 :nicknames nicknames
-                 :use (if use-provided use-list nil))))
+    ;; --- An EXISTING package is brought up to date IN PLACE, not rebuilt ---
+    ;; CLHS 11.1.1.1: DEFPACKAGE of a name that already refers to a package
+    ;; leaves the name-to-package mapping unchanged and modifies that package
+    ;; to agree with the options.  This used to DELETE it and make a new one,
+    ;; so every symbol interned before was lost: a system whose DEFPACKAGE was
+    ;; evaluated again (reloading it) lost its functions' symbols, and a build
+    ;; running on modus that evaluated mvm.lisp's (DEFPACKAGE :MODUS-INT ...)
+    ;; deleted the running kernel's own package -- FIND-SYMBOL of a name
+    ;; interned a moment earlier answered NIL.  Kept, as SBCL keeps them: the
+    ;; symbols, the nicknames (new ones are added) and the use list (new ones
+    ;; are used); the options below then apply to it as to a new package.
+    (let* ((existing (find-package name-str))
+           (pkg (if existing
+                    (progn
+                      (let ((add (remove-if (lambda (nk)
+                                              (member (%pkg-string-designator nk)
+                                                      (cons (package-name existing)
+                                                            (package-nicknames existing))
+                                                      :test (function string=)))
+                                            nicknames)))
+                        (when add
+                          (rename-package existing (package-name existing)
+                                          (append (package-nicknames existing)
+                                                  (mapcar (function %pkg-string-designator) add)))))
+                      (when use-provided
+                        (dolist (u use-list)
+                          (let ((up (find-package u)))
+                            (when (and up (not (member up (package-use-list existing))))
+                              (use-package up existing)))))
+                      existing)
+                    (make-package name-str
+                                  :nicknames nicknames
+                                  :use (if use-provided use-list nil)))))
       ;; Shadow
       (when shadow-names
         (shadow shadow-names pkg))
@@ -2255,7 +2294,7 @@
     ;; hold — so a NIL key must never be handed to the scan or it could match
     ;; some other binding's value word and return that binding's value.
     (unless (or (null key) (eql (mem-ref #x10000DB8 :u32) 0))
-      (let ((blk (%dynb-block)))
+      (let ((blk (%dynb-bblk)))
         (unless (eql blk 0)
           (let ((a (%dynb-lookup blk key)))
             (unless (eql a 0)
@@ -2620,6 +2659,10 @@
       ;; rather than in region 0's globals table — the same reason
       ;; COMPILE-LET-WITH-SPECIALS emits it.  Identical to the old call on
       ;; every unarmed thread.
+      ;; LOG MODE (prelude, THE MAIN THREAD'S BINDING STACK): record the
+      ;; shallow binding with the value it replaces, as a compiled LET does.
+      (unless (eql (mem-ref #x10000D60 :u8) 0)
+        (let ((h (%progv-hash (car vc)))) (%mlog-push h (%gv-save h))))
       (if (null vlc)
           (%dynbind (%progv-hash (car vc)) (%unbound-marker))
           (progn (%dynbind (%progv-hash (car vc)) (car vlc))
@@ -2635,6 +2678,7 @@
         ;; The %DYNBIND above's counterpart.  %DYNUNBIND pops this thread's
         ;; top entry when it is this variable's, so the restores run innermost
         ;; first.
+        (unless (eql (mem-ref #x10000D60 :u8) 0) (%mlog-pop (car p)))
         (%dynunbind (car p) (cdr p)))
       (setq cur (cdr cur)))))
 
@@ -2656,9 +2700,34 @@
     (setq *symbol-plists* (make-hash-table :test 'eq)))
   *symbol-plists*)
 
+;; A direct-mapped cache in front of the plist table: slot (name-hash mod 256)
+;; holds one (SYMBOL . PLIST) cons, so a reader sees a whole pair or none.
+;; GET through GETHASH was ~39% of cl-bench BOYER on the web image.  The name
+;; hash (slot 0) does not move with the symbol, so a symbol's slot is fixed;
+;; every writer of the table (SET-GET, REMPROP, SET-SYMBOL-PLIST) clears the
+;; cache, and REMPROP's in-place splice is seen through the cached head anyway.
+(defvar *plist-cache* nil)
+
+(defun %plist-cache-clear ()
+  (let ((c *plist-cache*))
+    (when c (dotimes (i 256) (setf (svref c i) 0)))))
+
+(defun %symbol-plist-raw (symbol)
+  (let ((h (and (%cl-sym-p symbol) (%word-aref symbol 0))))
+    (if (fixnump h)
+        (let* ((c (or *plist-cache* (setq *plist-cache* (make-array 256 :initial-element 0))))
+               (i (logand h 255))
+               (e (svref c i)))
+          (if (and (consp e) (eq (car e) symbol))
+              (cdr e)
+              (let ((p (gethash symbol (%get-plist-ht))))
+                (setf (svref c i) (cons symbol p))
+                p)))
+        (gethash symbol (%get-plist-ht)))))
+
 (defun get (symbol indicator &optional default)
   "Get property INDICATOR from SYMBOL's property list."
-  (let ((plist (gethash symbol (%get-plist-ht))))
+  (let ((plist (%symbol-plist-raw symbol)))
     (if (null plist)
         default
         (let ((cur plist))
@@ -2715,6 +2784,7 @@
         (value (car (last default-and-value))))
     (let ((plist (gethash symbol ht)))
       (puthash symbol ht (%plist-set (if (null plist) nil plist) indicator value)))
+    (%plist-cache-clear)
     value))
 
 (defun remprop (symbol indicator)
@@ -2727,6 +2797,7 @@
       ((null plist) nil)
       ((eq (car plist) indicator)
        (puthash symbol ht (cddr plist))
+       (%plist-cache-clear)
        t)
       (t
        (let ((prev (cdr plist)) (cur (cddr plist)))
@@ -2757,9 +2828,8 @@
 ;; We provide a do-hash-table helper instead
 (defun %ht-to-alist (ht)
   "Convert hash table to alist for iteration."
-  (let ((result nil))
-    (maphash (lambda (k v) (setq result (cons (cons k v) result))) ht)
-    result))
+  ;; a fresh list in MAPHASH's order (insertion order); the iterator pops it
+  (%ht-pairs ht))
 
 (defun set-symbol-plist (symbol plist)
   "Set SYMBOL's property list to PLIST."
@@ -2767,6 +2837,7 @@
   ;; (setf (symbol-plist s) l) stored nothing and signalled on GET
   ;; (upstream GET.4, REMPROP.2-4, PSETF.30, ROTATEF.30).
   (puthash symbol (%get-plist-ht) plist)
+  (%plist-cache-clear)
   plist)
 
 (defun set (symbol value)

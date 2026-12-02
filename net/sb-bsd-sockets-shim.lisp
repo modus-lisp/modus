@@ -46,12 +46,15 @@
 
 (defun %sock-signal (r)
   "Turn a negative -errno into the condition SBCL would signal.  ECONNREFUSED
-   is 111, EADDRINUSE 98, EINTR 4; everything else is the base SOCKET-ERROR
+   is 111, EADDRINUSE 98, EINTR 4, EINPROGRESS 115; everything else is the base SOCKET-ERROR
    carrying its number, which is better than inventing a class for it."
   (let ((e (- 0 r)))
     (cond ((= e 111) (error 'sb-bsd-sockets:connection-refused-error :errno e))
           ((= e 98)  (error 'sb-bsd-sockets:address-in-use-error :errno e))
           ((= e 4)   (error 'sb-bsd-sockets:interrupted-error :errno e))
+          ;; a non-blocking connect still under way: SBCL's OPERATION-IN-PROGRESS,
+          ;; which a timed connect waits out with WAIT-UNTIL-FD-USABLE :OUTPUT
+          ((= e 115) (error 'sb-bsd-sockets:operation-in-progress :errno e))
           (t (error 'sb-bsd-sockets:socket-error :errno e)))))
 
 (defclass sb-bsd-sockets:socket ()
@@ -246,11 +249,21 @@
 (defun sb-bsd-sockets:socket-name (socket) (%sock-getname socket 51))
 (defun sb-bsd-sockets:socket-peername (socket) (%sock-getname socket 52))
 
-(defun sb-bsd-sockets:socket-send (socket buffer length &key address external-format)
+(defun sb-bsd-sockets:socket-send (socket buffer length &key address external-format dontwait)
   "Write LENGTH bytes (all of BUFFER when NIL) of the (unsigned-byte 8) vector
-   BUFFER; returns the count written.  ADDRESS, (host port), sends one datagram
-   there (sendto).  PARTIAL: EXTERNAL-FORMAT is not supported and must be NIL."
+   BUFFER; returns the count written -- or NIL, as SBCL, when the socket is non-blocking (or
+   DONTWAIT is true) and the send would block: nothing went out and nothing is wrong.  It used
+   to signal SOCKET-ERROR there, which a caller cannot tell from a broken connection.
+   DONTWAIT makes this one call non-blocking (O_NONBLOCK around it; SBCL passes MSG_DONTWAIT).
+   ADDRESS, (host port), sends one datagram there (sendto).  PARTIAL: EXTERNAL-FORMAT is not
+   supported and must be NIL."
   external-format
+  (when (and dontwait (not (%sbs-nonblocking-of socket)))
+    (%sbs-set-nonblocking t socket)
+    (return-from sb-bsd-sockets:socket-send
+      (unwind-protect
+           (sb-bsd-sockets:socket-send socket buffer length :address address)
+        (%sbs-set-nonblocking nil socket))))
   (when address
     ;; a datagram to (host port): sendto(2), one datagram or none
     (let ((n (%sbs-sendto (%socket-fd socket) buffer (or length (length buffer))
@@ -258,9 +271,9 @@
       (when (< n 0) (error 'sb-bsd-sockets:socket-error :errno (- n)))
       (return-from sb-bsd-sockets:socket-send n)))
   (let ((n (socket-send (%socket-fd socket) buffer (or length (length buffer)))))
-    (if (< n 0)
-        (error 'sb-bsd-sockets:socket-error :errno (- n))
-        n)))
+    (cond ((= n -11) nil)                     ; EAGAIN: would block, nothing sent (SBCL: NIL)
+          ((< n 0) (error 'sb-bsd-sockets:socket-error :errno (- n)))
+          (t n))))
 
 ;;; NON-BLOCKING-MODE and its SETF, for a HOSTED image: O_NONBLOCK on the descriptor
 ;;; (net/hosted-sockets-post.lisp's fcntl helpers).  The gateway sets it on its glass

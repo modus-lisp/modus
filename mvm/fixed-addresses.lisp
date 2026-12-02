@@ -231,15 +231,10 @@
 ;;; ------------------------------------------------------------------
 
 (defun %fa-getenv (name)
-  "getenv(3) DIRECTLY, not SB-EXT:POSIX-GETENV.  lib/image-config.lisp wraps
-   POSIX-GETENV to record every MODUS_* knob a build reads INTO the image, so
-   merely reading these two would add two entries to every image's
-   configuration record.  They cannot change a byte of an image -- the check
-   passes a build or stops it -- so, like output paths, they stay out of the
-   record, and a build with this file is byte-identical to one without it."
-  (sb-alien:alien-funcall
-   (sb-alien:extern-alien "getenv" (function sb-alien:c-string sb-alien:c-string))
-   name))
+  "MODUS_FIXED_ADDR_* without a knob-record entry: they cannot change a byte of an
+   image (the check passes a build or stops it), so, like output paths, they stay
+   out of the record (lib/image-config.lisp GETENV-UNRECORDED)."
+  (modus.image-config:getenv-unrecorded name))
 
 (defun %fa-mode ()
   (let ((v (%fa-getenv "MODUS_FIXED_ADDR_CHECK")))
@@ -847,7 +842,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
 
 (define-fixed-words (:space :window)
   (:hstack-frames-x64-bare #x10000408 #x800 :kind :range :images (:x64-bare :web)
-   :owner "mvm/translate-x64.lisp" :doc "Bare x86-64: 64 frames x 32 bytes (to #x10000C08).")
+   :owner "mvm/translate-x64.lisp"
+   :doc "Bare x86-64 under SEV-SNP: 64 frames x 32 bytes (to #x10000C08).  Every other bare x64
+         image keeps 1024 frames at #x0FD00000 instead (translate-x64 X64-BARE-HSTACK-BASE).")
   (:hstack-frames-i386-bare #x10000408 #x5E8 :kind :range :images (:i386-bare)
    :owner "mvm/translate-i386.lisp" :doc "Bare i386: 63 frames x 24 bytes.")
   (:hstack-frames-46 #x10000408 #x5C0 :kind :range :images (:ppc-hosted :68k-hosted :68k-bare)
@@ -962,6 +959,25 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:jit-callee-table  #x10000D48 8 :doc "JIT callee table.")
   (:jit-sync-word     #x10000D50 8 :doc "JIT sync word.")
   (:jit-spare-d58     #x10000D58 8 :doc "Zeroed by the virt prologue; no reader found."))
+
+(define-fixed-word :main-dynb #x10000D60 8 :images (:low-block)
+  :owner "mvm/prelude.lisp (THE MAIN THREAD'S BINDING STACK), net/hosted-sync.lisp, mvm/translate-x64.lisp, mvm/translate-aarch64.lisp"
+  :doc "The main thread's binding stack: its block's segment delta, low byte a
+   flag (1 = log mode, threads not yet declared).  0 = none: main binds
+   shallowly.  Zeroed by the bare prologues; BSS zero when hosted.")
+
+(define-fixed-word :main-dynb-block #x10010000 #x6000 :kind :region :images (:x64-hosted)
+  :owner "net/hosted-sync.lisp (%DYNB-MAIN-INIT), mvm/compiler.lisp (%MLOG-PUSH-FORM)"
+  :doc "The main thread's binding stack (prelude, THE MAIN THREAD'S BINDING
+   STACK): block words at +0xC50..+0xE7F, 960 entries from +0x1000 (index cache
+   at +0x4C00), wide filter at +0x5000.  Hosted BSS, outside every heap.")
+
+(define-fixed-word :a64-main-dynb-block #x10020000 #x6000 :kind :region :images (:a64-hosted)
+  :owner "mvm/hosted-layout-env.lisp (:MAIN-DYNB), net/hosted-sync.lisp (%DYNB-MAIN-INIT), mvm/translate-aarch64.lisp"
+  :doc "The main thread's binding stack on hosted AArch64 (x86-64's is at
+   #x10010000, which is AArch64 main's handler-frame stack): the same layout,
+   block words +0xC50..+0xE7F, entries from +0x1000, index cache +0x4C00, wide
+   filter +0x5000.  Hosted BSS, outside every heap and the window block.")
 
 (define-fixed-word :fork-rescue-frame #x10000D68 #x20 :images (:x64-bare)
   :owner "boot/boot-x64.lisp (IDT rescue)"
@@ -1097,6 +1113,15 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
    :doc "VA of the handler-stack PUSH helper (JIT pages BLR through it).")
   (:a64-handler-pop-va  #x10000F98 8 :constants ("MODUS-INT::+A64-HANDLER-POP-VA-SLOT+")
    :doc "VA of the POP helper."))
+
+(define-fixed-words (:images (:x64) :owner "boot/boot-linux-x64.lisp, boot/boot-x64.lisp, mvm/translate-x64.lisp")
+  (:x64-heap-midpoint #x10000F88 8
+   :doc "Bytes from the heap base to the second semispace: chosen at startup
+   (--dynamic-space-size) by the hosted stub, read by its heap tail.")
+  (:x64-heap-data-size #x10000F90 8
+   :doc "Bytes of the heap's data region (two semispaces and the guard).")
+  (:x64-kind-delta #x10000F98 8 :constants ("MODUS.MVM.X64::+MCGC-KIND-DELTA-ADDR+")
+   :doc "Cons-kind bitmap base minus object-start bitmap base (EMIT-X64-ADD-KIND-DELTA)."))
 
 (define-fixed-words (:images (:all) :owner "mvm/compiler.lisp")
   ;; :ALL, not :LOW-BLOCK: the compiler emits these two for EVERY target (the
@@ -1362,7 +1387,16 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:i386-hstack-ext-limit #x1001FF04 4 :constants ("MODUS.MVM.I386::+I386-HSTACK-EXT-LIMIT-ADDR+")
    :doc "TEST-ONLY limit."))
 
-(define-fixed-word :i386-hosted-bss #x10000000 #x20000 :kind :container :images (:i386-hosted)
+(define-fixed-word :i386-sync-arena #x10020000 #x10000 :kind :range :images (:i386-hosted)
+  :owner "mvm/build-cli-common.lisp (hosted i386 %BARE-SYNC-ARENA)"
+  :doc "The SB-THREAD shim's mutex cells: +0 count, +8 bare-sync's clock, +10 a timespec, cells from +40.")
+
+(define-fixed-word :i386-bare-hstack-ext #x10020000 #x10000 :kind :range :images (:i386-bare)
+  :owner "boot/boot-i386-cl.lisp (+I386-CL-HEXT-VA+)"
+  :doc "Handler-frame extension: 2048 frames x 24 bytes, mapped by the boot stub; its address
+   and limit go in the fixed block's #x1FF00 / #x1FF04 words (translate-i386 I386-HSTACK-EXT-P).")
+
+(define-fixed-word :i386-hosted-bss #x10000000 #x30000 :kind :container :images (:i386-hosted)
   :owner "boot/boot-linux-i386.lisp"
   :constants ("MODUS-INT::+LINUX-I386-BSS-ADDR+")
   :doc "The demand-zeroed BSS everything above lives in (to +LINUX-I386-BSS-END+).")

@@ -1517,8 +1517,15 @@
           (if (>= (- limit alloc) need)
               blk
               (let* ((af (%rt-arena-alloc))
-                     (chunk (if (> (+ need #x10000) #x100000)
-                                (logand (+ need #x10000 #xFFFF) (- 0 #x10000))
+                     ;; The slice's limit is its end less the guard band
+                     ;; (%GC-GUARDED-LIMIT: a 16th), so a chunk of NEED + 64 KB
+                     ;; held less than NEED: every locked allocation over ~900 KB
+                     ;; (an 8 MB MODUS:MAKE-CHANNEL ring on a worker) ran past
+                     ;; the limit and stopped the process as heap exhausted.
+                     ;; 17/16 of NEED + 64 KB leaves NEED + 64 KB below it.
+                     (chunk (if (> (+ need #x10000) #xF0000)
+                                (logand (+ (* 17 (ash (+ need #x10000) -4)) #x10000 #xFFFF)
+                                        (- 0 #x10000))
                                 #x100000)))
                 (if (> (+ af chunk) ae)
                     (progn
@@ -1862,6 +1869,24 @@ Stopping.
                 0)))
         0)))
 
+(defun %rt-abandon ()
+  "If this thread holds the runtime lock, at whatever depth, release it ENTIRELY: back to its own
+   region, ownership dropped, mutex unlocked.  For an error raised INSIDE a locked section that is
+   about to unwind past its %RT-LEAVE -- the shared-store guard refusing the value a locked
+   SET-SYMBOL-VALUE or %MACRO-PKG-PUT was storing (a worker's (setf (symbol-value '*x*) 3d0)).
+   That unwind used to leave the lock held, and the next thread to need it waited 60 s and
+   stopped the process ('its owner leaked it').  The section it interrupts may have left its
+   table half-updated; that is what refusing a store mid-section means, and it beats a dead
+   process.  Returns T if it released."
+  (if (= (mem-ref #x10000DB8 :u32) 0)
+      nil
+      (let ((me (+ (%thr-cpu) 1)))
+        (if (= (%gc-read64 (%rt-owner-addr)) me)
+            (progn (%gc-write64 (%rt-depth-addr) 1)   ; so the leave below is the outermost
+                   (%rt-leave-locked)
+                   t)
+            nil))))
+
 (defun %gc-stw-arm ()
   "Arm STOP-THE-WORLD for region-0 collections (translate-aarch64, STOP-THE-
    WORLD FOR REGION 0): publish the band and the region count in the thread
@@ -1907,6 +1932,157 @@ Stopping.
         nil
         (list (%gc-read64 (+ tt #xD0)) (%gc-read64 (+ tt #xD8))
               (%gc-read64 (+ tt #xE0)) (%gc-read64 (+ tt #xE8))))))
+
+;;; ============================================================
+;;; THE MAIN THREAD'S BINDING STACK (mvm/prelude.lisp has the design)
+;;; ============================================================
+;;;
+;;; 24 KB of hosted BSS, outside every heap -- x86-64 #x10010000, AArch64
+;;; #x10020000 (the layout's :MAIN-DYNB, hosted-layout-env.lisp): the block
+;;; page (only its +0xC50..+0xE7F is used, the same offsets a worker's window
+;;; block has), a 16 KB extension stack at +0x1000 (960 entries; its top 1 KB is
+;;; the index cache, as a worker's) and a 4 KB wide filter at +0x5000.
+;;; #x10000D60 holds the segment delta with flag byte 1: LOG MODE, until
+;;; %RT-THREADS-ON.  The inline push and pop of log mode (mvm/compiler.lisp
+;;; %MLOG-PUSH-FORM) keep next-free and depth, as %DYNBIND does in deep mode.
+
+(defun %dynb-main-set-word (delta flag)
+  "Store DELTA|FLAG at #x10000D60 as the exact machine word (two halves: a
+   :U64 store deposits val*2, and the collector reads the raw word)."
+  (let* ((hi (ash (ash delta -16) -16))
+         (lo (- delta (* (* hi 65536) 65536))))
+    (setf (mem-ref #x10000D64 :u32) hi)
+    (setf (mem-ref #x10000D60 :u32) (logior lo flag))
+    0))
+
+(defun %dynb-main-init ()
+  "Give the main thread its binding stack, in log mode.  Called once at boot,
+   before the toplevel binds anything.  Off with MODUS_MAIN_SHALLOW=1 (main
+   then binds shallowly even with threads: the old behaviour, for bisection).
+   0 on success, 1 if not done."
+  (let ((off (%cli-getenv "MODUS_MAIN_SHALLOW")))
+    (if (or (not (eql (mem-ref #x10000D60 :u32) 0))
+            (not (eql (mem-ref #x10000D64 :u32) 0))
+            (and off (> (length off) 0) (not (string= off "0"))))
+        1
+        ;; A FIXED address, not a mapping: the compiler inlines log mode's
+        ;; push and pop against it (%MLOG-PUSH-FORM).  Hosted BSS: x86-64's
+        ;; #x10010000, or the layout's :MAIN-DYNB on AArch64 (#x10020000,
+        ;; hosted-layout-env.lisp), whose collector scans it too
+        ;; (EMIT-AARCH64-DYNBIND-ROOT-SCAN).  An AArch64 layout without the
+        ;; key (macOS, a moved region) declines: main binds shallowly.
+        (let ((m (%conv-addr (%layout :main-dynb #x10010000))))
+          (if (and (= (%layout-if :a64-threads 1 0) 1)
+                   (eql (%layout :main-dynb 0) 0))
+              1
+              (progn
+                (setf (mem-ref (+ m #xC50) :u64) (+ m #x1000)) ; next free
+                (setf (mem-ref (+ m #xC58) :u64) 0)            ; depth
+                (setf (mem-ref (+ m #xC60) :u64) (+ m #x1000)) ; stack
+                (setf (mem-ref (+ m #xC68) :u64) 0)            ; log overflow count
+                (setf (mem-ref (+ m #xC70) :u64) (+ m #x5000)) ; wide filter
+                (%dynb-main-set-word (- m (%conv-addr #x10000000)) 1)
+                0))))))
+
+(defun %dynb-main-cell-value (key)
+  "The globals pair's value for KEY, the unbound marker when there is none."
+  (let ((c (%gv-cell key)))
+    (if (consp c) (cdr c) (%unbound-marker))))
+
+(defun %dynb-main-cell-set (key v)
+  (let ((c (%gv-cell key)))
+    (if (consp c) (set-cdr c v) (set-symbol-value key v))
+    v))
+
+(defun %dynb-main-entry (blk i) (+ (mem-ref (+ blk #xC60) :u64) (* i 16)))
+
+(defun %dynb-main-arm ()
+  "LOG MODE -> DEEP MODE, on the main thread, threads gate still shut.  Each
+   logged entry [key][saved] becomes a deep binding [key][bound value]: the
+   value is what the next binding of KEY above it saved, or for the innermost
+   the pair's current value; the pair gets back the outermost entry's saved
+   value -- the global.  Then the filter and index cache are rebuilt and the
+   flag cleared.  A log that overflowed (blk+0xC68 non-zero) is not converted:
+   it is emptied, and every binding main holds stays shallow until undone
+   (%DYNUNBIND's no-entry arm), which is the old behaviour."
+  (let ((blk (%dynb-main-block)))
+    (when (and (not (eql blk 0)) (not (eql (mem-ref #x10000D60 :u8) 0)))
+      (let ((d (%dynb-depth blk)))
+        (if (> (mem-ref (+ blk #xC68) :u64) 0)
+            (%dynb-set-top blk (mem-ref (+ blk #xC60) :u64) 0)
+            (let ((outer nil) (i 0))
+              ;; the outermost saved value of each key: the global
+              (loop
+                (when (>= i d) (return nil))
+                (let ((k (mem-ref (%dynb-main-entry blk i) :u64)))
+                  (unless (assoc k outer)
+                    (setq outer (cons (cons k (mem-ref (+ (%dynb-main-entry blk i) 8) :u64)) outer))))
+                (setq i (+ i 1)))
+              ;; each entry's bound value (ascending: reads only entries above)
+              (setq i 0)
+              (loop
+                (when (>= i d) (return nil))
+                (let* ((a (%dynb-main-entry blk i))
+                       (k (mem-ref a :u64))
+                       (j (+ i 1)) (nv nil) (found nil))
+                  (loop
+                    (when (or found (>= j d)) (return nil))
+                    (when (eql (mem-ref (%dynb-main-entry blk j) :u64) k)
+                      (setq found t)
+                      (setq nv (mem-ref (+ (%dynb-main-entry blk j) 8) :u64)))
+                    (setq j (+ j 1)))
+                  (setf (mem-ref (+ a 8) :u64) (if found nv (%dynb-main-cell-value k))))
+                (setq i (+ i 1)))
+              (dolist (p outer) (%dynb-main-cell-set (car p) (cdr p)))))
+        ;; filter and index cache, from the entries now live
+        (%dynb-filter-clear blk)
+        (let ((ext (mem-ref (+ blk #xC60) :u64)) (f (%dynb-filter blk)) (i 0)
+              (n (%dynb-depth blk)))
+          (%ha-zero (+ ext #x3C00) (+ ext #x4000))
+          (loop
+            (when (>= i n) (return nil))
+            (let ((k (mem-ref (%dynb-main-entry blk i) :u64)))
+              (%dynb-filter-count blk f k)
+              (setf (mem-ref (+ ext (+ #x3C00 (ash (logand k 511) 1))) :u16) (+ i 1)))
+            (setq i (+ i 1))))
+        (setf (mem-ref (+ blk #xC68) :u64) 0)
+        (setf (mem-ref (+ blk #xC50) :u64)
+              (+ (mem-ref (+ blk #xC60) :u64) (ash (%dynb-depth blk) 4)))
+        (%dynb-main-set-word (- blk (%conv-addr #x10000000)) 0))))
+  0)
+
+(defun %dynb-main-disarm ()
+  "DEEP MODE -> LOG MODE (%RT-THREADS-OFF): the inverse of %DYNB-MAIN-ARM.
+   Each entry's saved value becomes what the binding below it bound, or for the
+   outermost the pair's (global) value; the pair gets the innermost binding."
+  (let ((blk (%dynb-main-block)))
+    (when (and (not (eql blk 0)) (eql (mem-ref #x10000D60 :u8) 0))
+      (let ((d (%dynb-depth blk)) (inner nil) (i 0))
+        (loop
+          (when (>= i d) (return nil))
+          (let* ((a (%dynb-main-entry blk i)) (k (mem-ref a :u64)) (e (assoc k inner)))
+            (if e (setf (cdr e) (mem-ref (+ a 8) :u64))
+                (setq inner (cons (cons k (mem-ref (+ a 8) :u64)) inner))))
+          (setq i (+ i 1)))
+        ;; descending: reads only entries below, not yet rewritten
+        (setq i (- d 1))
+        (loop
+          (when (< i 0) (return nil))
+          (let* ((a (%dynb-main-entry blk i)) (k (mem-ref a :u64))
+                 (j (- i 1)) (nv nil) (found nil))
+            (loop
+              (when (or found (< j 0)) (return nil))
+              (when (eql (mem-ref (%dynb-main-entry blk j) :u64) k)
+                (setq found t)
+                (setq nv (mem-ref (+ (%dynb-main-entry blk j) 8) :u64)))
+              (setq j (- j 1)))
+            (setf (mem-ref (+ a 8) :u64) (if found nv (%dynb-main-cell-value k))))
+          (setq i (- i 1)))
+        (dolist (p inner) (%dynb-main-cell-set (car p) (cdr p)))
+        (setf (mem-ref (+ blk #xC50) :u64)
+              (+ (mem-ref (+ blk #xC60) :u64) (ash d 4)))
+        (%dynb-main-set-word (- blk (%conv-addr #x10000000)) 1))))
+  0)
 
 (defun %rt-threads-on ()
   "Declare that more than one thread is about to run Lisp through the shared
@@ -1962,6 +2138,9 @@ Stopping.
         ;; and the next toplevel form died TYPE-ERROR.  Nothing is running on
         ;; a second thread yet, so compiling here loses nothing.
         (%rt-eager-compile)
+        ;; MAIN'S BINDINGS GO DEEP (prelude, THE MAIN THREAD'S BINDING STACK):
+        ;; last, so nothing between here and the gate binds through the log.
+        (%dynb-main-arm)
         (setf (mem-ref (%rt-gate-addr) :u32) 1)
         ;; (%RT-EAGER-COMPILE, above.)  COMPILE THE COMPAT SURFACE, because from here on it is hot and
         ;; it is BYTECODE.  net/cooperative-atomics.lisp and the SB-* shims
@@ -2004,6 +2183,7 @@ Stopping.
 
 (defun %rt-threads-off ()
   (setf (mem-ref (%rt-gate-addr) :u32) 0)
+  (%dynb-main-disarm)
   0)
 
 (defun %rt-acquisitions () (%gc-read64 (%conv-addr #x10000DE0)))

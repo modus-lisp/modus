@@ -104,11 +104,45 @@
 ;;; block (%init-x64-translator + x64-asm.lisp) on an AARCH64 image, dead only
 ;;; because its *jit-on* was nil — see #266.
 (defvar *cli-bare-metal* nil)
+;; T for the Windows hosted image (mvm/build-win64-cli.lisp), which builds with
+;; the per-thread FS window, the per-CPU GS block and stop-the-world OFF (on
+;; Windows GS is the TEB, and FS is not ours to set).  The runtime JIT must emit
+;; the same shape, so its co-init (%INIT-X64-TRANSLATOR) turns them off too.
+(defvar *cli-win64* nil)
 (defvar *cli-bare-metal-tarball* nil)
 (defvar *cli-bare-metal-net-source* "")
 ;;; SAVE-AND-DIE on bare metal: what a restored process runs INSTEAD of boot
 ;;; init (its toplevel: serial REPL + halt).  "" = no bare-metal core support.
 (defvar *cli-arch-core-resume* "")
+
+;; The build's helpers and the knob recorder (lib/image-config.lisp) before the first
+;; MODUS_* read: a knob read earlier is missing from the image's record.  A wrapper that
+;; loaded them already is not loaded twice.
+(unless (fboundp (find-symbol "MVM-TEXT" "COMMON-LISP-USER"))
+  (load (merge-pathnames "../lib/load-mvm.lisp"
+                         (directory-namestring (truename *load-truename*)))))
+
+;;; THE RUNTIME NATIVE TIERS on the CLIs that have one: i386 (mvm/jit-i386-native.lisp)
+;;; and 68k (mvm/jit-68k.lisp, jit-68k-native.lisp).  OPT-IN: MODUS_I386_JIT=1 /
+;;; MODUS_68K_JIT=1.  Not default-safe yet (CLAUDE.md: the i386 sweep with it on is
+;;; 21653/21681), and a default here also reached the bare i386 images, which build
+;;; through this file with *CLI-ARCH* :I386.  The bare Mac keeps its own rule.
+(defun %cli-tier-knob (name)
+  (let ((v (sb-ext:posix-getenv name)))
+    (and v (string= v "1"))))
+(defvar *cli-68k-jit*
+  (and (boundp '*cli-arch*) (eq *cli-arch* :68k) (%cli-tier-knob "MODUS_68K_JIT")))
+;; The i386 CLI's native tier is ON by default (2026-11-24: its ANSI sweep with the tier on was
+;; 21681/21681); MODUS_I386_JIT=0 builds it off.  The bare i386 images keep their own opt-in
+;; (build-cl-repl-common), measured so far only on the T420.
+(defvar *cli-i386-jit*
+  (and (boundp '*cli-arch*) (eq *cli-arch* :i386)
+       (not (equal (sb-ext:posix-getenv "MODUS_I386_JIT") "0"))))
+;; translate-68k.lisp decided *68K-JIT-SHAPES* from MODUS_68K_JIT when it loaded
+;; (it serves the bare Mac too); the CLI's default is decided here.
+(when *cli-68k-jit*
+  (setf (symbol-value (cl-user::host-symbol "*68K-JIT-SHAPES*" "MODUS.MVM"))
+        (not (equal (sb-ext:posix-getenv "MODUS_68K_JIT_SHAPES") "0"))))
 
 ;;; BRING-UP CULL, not part of the bare-metal seam: T drops mvm/ansi-test-aux.lisp
 ;;; (the ANSI-test helpers; the CL runtime it once shared a file with is in
@@ -127,6 +161,20 @@
 (when *small-image*
   (format t "~&;; MODUS_SMALL_IMAGE: boot tables from packed text, no ansi-test-aux~%"))
 (defvar *cli-omit-ansi-test-aux* *small-image*)
+;;; MODUS_PACKED_TABLES=1/0 (default: on for the x64 CLI and MODUS_SMALL_IMAGE): the small image's boot TABLES on
+;;; any image -- the symbol names, the function table and the opcode table from packed
+;;; text, and the DEFVAR init thunks run in batches -- with none of its other trade-offs.
+;;; Same tables, same order; measured on the x64 CLI, the per-entry code was 57% of the
+;;; native image (the symbol names alone 26 MB, ~1.6 KB of code a name).
+(defvar *packed-boot-tables*
+  (let ((v (sb-ext:posix-getenv "MODUS_PACKED_TABLES")))
+    (if (and v (plusp (length v)))
+        (string/= v "0")
+        ;; DEFAULT ON for the x64 CLI (2026-11-22): 65.5 MB -> 32.0 MB, boot time
+        ;; unchanged (~1.46 s both), upstream ANSI 21681/21681 on both with identical
+        ;; pass sets.  Other CLIs keep the small-image rule until the secondary suite
+        ;; (scripts/allarch-ansi.sh) has run them packed.
+        (or *small-image* (and (boundp (quote *cli-arch*)) (eq *cli-arch* :x64))))))
 ;;; MODUS_NO_SURFACES=1: the Genera, SBCL (SB-THREAD, SB-BSD-SOCKETS, gray
 ;;; streams, SB-MOP) and ASDF surfaces are left out at BUILD time -- their
 ;;; baked source text (~440 KB of literals) and the cooperative atomics with
@@ -165,9 +213,10 @@
 ;;; second time is ~20s of pure waste and doubles every build warning.  Hosted
 ;;; wrappers do not pre-load, so the package does not exist and this loads
 ;;; exactly as it always did.
-(unless (find-package "MODUS.MVM")
-  (load (merge-pathnames "../lib/load-mvm.lisp"
-                         (directory-namestring (truename *load-truename*)))))
+;; Asked as "are the build's helpers loaded", not "does MODUS.MVM exist": in a modus
+;; image MODUS.MVM is always there (the kernel's own package's nickname), and a build on
+;; a modus host still needs load-mvm.lisp's helpers (MVM-TEXT ...), if not its compiler.
+;; (load-mvm.lisp is loaded at the top of this file: the knob recorder must see every read)
 
 (format t "~%=== Building generic Modus image ===~%")
 
@@ -241,13 +290,18 @@
 (defvar *gc-source*       (mvm-text "mvm/gc.lisp"))
 ;;; NATIVE BULK MEMORY (mvm/native-bulk.lisp): REPLACE / FILL's four inner loops
 ;;; as BULK-MOVE / BULK-FILL instructions -- only where the translator has them,
-;;; aarch64 and x64 (the i386 bare REPL reuses *CLI-ARCH* :AARCH64, hence its
-;;; own test).  Spliced after the overrides, last-defun-wins.
+;;; aarch64, x64 and i386 (kinds 0 and 1: REP MOVS / STOS; the i386 bare REPL
+;;; reuses *CLI-ARCH* :AARCH64, and gets them as i386).  Spliced after the
+;;; overrides, last-defun-wins.
 (defvar *cli-native-bulk-source*
-  (if (and (member *cli-arch* '(:x64 :aarch64))
-           (not (and (boundp 'cl-user::*cl-repl-i386-p*)
-                     (symbol-value 'cl-user::*cl-repl-i386-p*))))
+  (if (member *cli-arch* '(:x64 :aarch64 :i386))
       (concatenate 'string (mvm-text "mvm/native-bulk.lisp")
+                   (if (member *cli-arch* '(:x64 :aarch64))
+                       (if (and (boundp 'cl-user::*cl-repl-i386-p*)
+                                (symbol-value 'cl-user::*cl-repl-i386-p*))
+                           ""                         ; bare i386 says :AARCH64
+                           (mvm-text "mvm/native-bulk-u32.lisp"))
+                       "")
                    ;; HOSTED x86-64 only: the socket and RFB loops on BULK-MOVE kinds 2-4
                    ;; and KERNEL.  Not bare metal: the UEFI image's source is what the
                    ;; aarch64 DDC compiles, and the aarch64 translator has no arm for them.
@@ -418,7 +472,7 @@
           ;; a megabyte of dead code.  mvm-eval's JIT seam falls back cleanly, so
           ;; the image is CORRECT, just slower.  Removing this line is the whole
           ;; change when a RISC-V JIT arm lands.
-          ((member *cli-arch* '(:riscv64 :riscv32 :arm32 :68k)) nil)
+          ((member *cli-arch* '(:riscv64 :riscv32 :arm32 :68k :ppc32)) nil)
           ((and no (> (length no) 0)) nil)           ; MODUS_NO_JIT → rollback to interpret
           (v (or (string= v "1") (string-equal v "t") (string-equal v "yes")))  ; explicit
           ;; WS5 #206: DEFAULT is ON again.  It was turned OFF in 2d95d3e
@@ -682,19 +736,48 @@
 ")
    ;; Bare-metal x64: the runtime JIT must mirror the BARE baked code, not the
    ;; hosted-Linux defaults set above.  linux-mode is nil (R14 holds the absolute
-   ;; bare alloc limit, not an mmap-relative offset), and the cons-kind scan_word
-   ;; reject stays OFF -- +mcgc-kindbitmap-delta+ is a Linux layout constant that
-   ;; addresses a wrong, uninitialised region on bare, so a JIT'd reject would
-   ;; drop live objects across a collection (see build-cl-repl-common's build-time
-   ;; *ws5-force-no-kindcheck*; without this the JIT re-enabled it at runtime and
-   ;; the alexandria install corrupted).
+   ;; bare alloc limit, not an mmap-relative offset).
+   ;;
+   ;; THE CONS-KIND REJECT FOLLOWS THE IMAGE'S (build-cl-repl-common, MODUS_X64_KINDCHECK):
+   ;; ON.  It used to be forced OFF here, because the kind bitmap's offset was then a
+   ;; Linux layout constant that addressed the wrong region on bare.  The check now
+   ;; reads the offset at run time from the word bare x64 stores
+   ;; (EMIT-X64-ADD-KIND-DELTA, #x10000F98), so the reason is gone -- and the JIT
+   ;; page's collector (the copy every collection a JIT page's gc-check starts runs)
+   ;; went without the guard the image's has: a stack word holding an object's base
+   ;; with a cons tag was copied AS A CONS, 16 bytes and a forwarding word over the
+   ;; object's header.  Measured on the T420 desk installing loom's libraries: the
+   ;; globals table wrecked mid-load, every run, always by a collection started from
+   ;; a JIT page (a QEMU watchpoint on the table caught the JIT arena's copy writing
+   ;; the forwarding word).
    (if *cli-bare-metal*
        "  (setq *x64-linux-mode* nil)
-  (setq *ws5-force-no-kindcheck* t)
-  (setq *x64-gc-region-percpu* nil)
+"
+       "")
+   (if *cli-bare-metal*
+       (format nil "  (setq *ws5-force-no-kindcheck* ~a)~%~a"
+               (if (equal (sb-ext:posix-getenv "MODUS_X64_KINDCHECK") "0") "t" "nil")
+               ;; and a poisoning build's JIT collector poisons too (translate-x64 *X64-GC-POISON*)
+               (if (equal (sb-ext:posix-getenv "MODUS_X64_GC_POISON") "1")
+                   "  (setq modus.mvm.x64::*x64-gc-poison* t)
+"
+                   ""))
+       "")
+   (if *cli-bare-metal*
+       "  (setq *x64-gc-region-percpu* nil)
   (setq *x64-sched-lock-addr* nil)
   (setq *x64-stw* nil)
   (setq *park-safepoints* nil)
+"
+       "")
+   (if *cli-win64*
+       ;; WIN64-SHIM-VA-PLACEHOLDER is replaced by build-win64-cli with the
+       ;; shim's address (it needs boot-win64, which loads after this file).
+       ;; Set here, not at top level: init-all-globals resets a top-level setq.
+       ;; The window, per-CPU storage and stop-the-world are on, as on Linux;
+       ;; *X64-WIN-TLS* turns their FS/GS prefixes into TEB TLS-slot accesses.
+       "  (setq modus.mvm.x64::*x64-win-shim-va* WIN64-SHIM-VA-PLACEHOLDER)
+  (setq modus.mvm.x64::*x64-win-tls* t)
 "
        "")
    "  t)
@@ -717,8 +800,8 @@
       ;; Shrink the a64-buffer code array default (16M general slots ~ 128MB
       ;; tagged) to 64K — a64-emit grows it on demand, and a 128MB alloc per
       ;; make-a64-buffer would exhaust the image semispace on every JIT page.
-      (let ((needle "(code (make-array 16777216))")
-            (repl   "(code (make-array 65536))"))
+      (let ((needle "(code (make-array 16777216 :element-type '(unsigned-byte 32)))")
+            (repl   "(code (make-array 65536 :element-type '(unsigned-byte 32)))"))
         (let ((p (search needle src)))
           (unless p (error "CLI-JIT: could not find a64-buffer 16M code default to shrink"))
           (setq src (concatenate 'string (subseq src 0 p) repl
@@ -855,7 +938,7 @@
 ;;; stand-in; the emitter's settings are filled in when BUILD-IMAGE compiles,
 ;;; after the target is configured (cross.lisp LATE-SOURCE-FILL).
 (defun %68k-native-tier-p ()
-  (and (eq *cli-arch* :68k) (equal (sb-ext:posix-getenv "MODUS_68K_JIT") "1")
+  (and *cli-68k-jit*
        (not (equal (sb-ext:posix-getenv "MODUS_68K_NATIVE") "0"))))
 
 (defun %68k-native-tier-source ()
@@ -877,7 +960,7 @@
 ;;; compiles (I386-NATIVE-COINIT-TEXT).  build-i386-cli.lisp sets
 ;;; *I386-NATIVE-TIER* so the image carries the export table and the root.
 (defun %i386-native-tier-p ()
-  (and (eq *cli-arch* :i386) (equal (sb-ext:posix-getenv "MODUS_I386_JIT") "1")))
+  *cli-i386-jit*)
 
 (defun %i386-native-tier-source ()
   (pushnew (cons "'(:n386-coinit :pending)" 'modus.mvm.i386::i386-native-coinit-text)
@@ -890,6 +973,28 @@
                  (%strip-global-inits (subseq src 0 pos))
                  modus.mvm::*build-package-reset-text*
                  (modus.mvm::%source-file-trailer "mvm/translate-i386.lisp")
+                 (string #\Newline))))
+
+;;; THE NATIVE PowerPC TIER (mvm/jit-ppc-native.lisp): the i386 tier's design on
+;;; ppc32.  MODUS_PPC_JIT=1 bakes translate-ppc.lisp (up to its host-only tail,
+;;; at PPC-NATIVE-STATE-NAME-P, DEFVAR initforms stripped) into the translator
+;;; slot, and jit-ppc-native.lisp into the late slot.  The emitter's settings
+;;; are filled in when BUILD-IMAGE compiles (PPC-NATIVE-COINIT-TEXT).  The build
+;;; sets *PPC-NATIVE-TIER* so the image carries the export table.
+(defun %ppc-native-tier-p ()
+  (and (eq *cli-arch* :ppc32) (equal (sb-ext:posix-getenv "MODUS_PPC_JIT") "1")))
+
+(defun %ppc-native-tier-source ()
+  (pushnew (cons "'(:nppc-coinit :pending)" 'modus.mvm::ppc-native-coinit-text)
+           modus.mvm::*late-source-fills* :test #'equal)
+  (let* ((src (mvm-text "mvm/translate-ppc.lisp"))
+         (marker "(defun ppc-native-state-name-p")
+         (pos (search marker src)))
+    (unless pos (error "ppc native tier: no PPC-NATIVE-STATE-NAME-P strip marker"))
+    (concatenate 'string
+                 (%strip-global-inits (subseq src 0 pos))
+                 modus.mvm::*build-package-reset-text*
+                 (modus.mvm::%source-file-trailer "mvm/translate-ppc.lisp")
                  (string #\Newline))))
 
 ;;; The assembled translator slot, spliced into *all-runtime-source* and
@@ -912,10 +1017,41 @@
     ;; i386 / riscv64: no in-image JIT translator — see the *JIT-ON* comment.
     ((%68k-native-tier-p) (%68k-native-tier-source))
     ((%i386-native-tier-p) (%i386-native-tier-source))
-    ((member *cli-arch* '(:i386 :riscv64 :riscv32 :arm32 :68k)) "")
+    ((%ppc-native-tier-p) (%ppc-native-tier-source))
+    ((member *cli-arch* '(:i386 :riscv64 :riscv32 :arm32 :68k :ppc32)) "")
     (t (error "build-cli-common: unknown *cli-arch* ~S ~
-               (want :x64, :aarch64, :i386, :riscv64, :riscv32, :arm32 or :68k)"
+               (want :x64, :aarch64, :i386, :riscv64, :riscv32, :arm32, :68k or :ppc32)"
               *cli-arch*))))
+
+;;; THE BUILDER CLI (MODUS_BUILDER=1, x64 with the JIT): the same CLI plus the
+;;; cross tooling modus-sh carries -- targets, cross.lisp's BUILD-IMAGE, the boot
+;;; descriptors, the AArch64 and RV32 translators (mvm/selfhost-tooling.lisp) --
+;;; and mvm/builder.lisp's %BUILDER-BUILD-IMAGE, which a build script calls in
+;;; place of BUILD-IMAGE on a modus host.  So this image runs the build scripts
+;;; that SBCL runs, with a JIT for the scripts' own code, and builds modus.
+;;; Spliced into the translator slot: after the x64 translator it needs, and
+;;; inside the text the defun scanner registers.
+(defvar *cli-builder-p*
+  (and *jit-on* (eq *cli-arch* :x64)
+       (equal (sb-ext:posix-getenv "MODUS_BUILDER") "1")))
+;; ... and its own frames are zeroed on entry (translate-x64 *X64-ZERO-FRAMES*), so
+;; a dead build phase's data is not kept alive by a stale frame slot: the builder
+;; is what must fit a small heap.  Only the builder image's code: the image it
+;; builds is translated with the flag at its default, as SBCL's is.
+(when *cli-builder-p*
+  (let ((s (find-symbol "*X64-ZERO-FRAMES*" "MODUS.MVM.X64")))
+    (when s (setf (symbol-value s) t))))
+(when *cli-builder-p*
+  (load (merge-pathnames "selfhost-tooling.lisp" (merge-pathnames "mvm/" *modus-base*)))
+  (setf *cli-arch-jit-translator-source*
+        (concatenate 'string *cli-arch-jit-translator-source*
+                     *selfhost-cross-tooling-source*
+                     (mvm-text "mvm/builder.lisp") (string #\Newline))))
+
+;; Hosted x64 only: fill the cons-kind delta word if this image's boot stub left it
+;; zero, before the JIT can read it (%CORE-KINDBITMAP-DELTA, in the hosted text).
+(defun x64-kind-delta-init-form ()
+  (if *cli-bare-metal* "" "(%core-kindbitmap-delta) "))
 
 ;;; ARCH SLOT — boot hook + JIT gate.  Appended LAST so its %jit-enabled-p wins
 ;;; over mvm-eval.lisp's base version (last-defun-wins).  When JIT is OFF both
@@ -946,11 +1082,18 @@
      "
 (defun %jit-boot-init () nil)
 ")
-    ((eq *cli-arch* :x64)
-     "
-(defun %jit-boot-init () (%init-x64-translator) (setq *use-jit* t) t)
+    ((and (eq *cli-arch* :x64) *cli-builder-p*)
+     ;; the builder CLI also configures its foreign translators at boot, as
+     ;; modus-sh does (their globals' DEFVAR inits never run in-image)
+     (format nil "
+(defun %jit-boot-init () ~A(%init-x64-translator) (%builder-boot-init) (setq *use-jit* t) t)
 (defun %jit-enabled-p () (and (boundp (quote *use-jit*)) *use-jit*))
-")
+" (x64-kind-delta-init-form)))
+    ((eq *cli-arch* :x64)
+     (format nil "
+(defun %jit-boot-init () ~A(%init-x64-translator) (setq *use-jit* t) t)
+(defun %jit-enabled-p () (and (boundp (quote *use-jit*)) *use-jit*))
+" (x64-kind-delta-init-form)))
     (t
      (concatenate 'string
       "
@@ -1265,23 +1408,23 @@
 ;; host table and trigger it via a defparameter init-thunk (those DO run).
 (defvar *opcode-table-init-source*
   (with-output-to-string (s)
-   (if cl-user::*small-image*
+   (if cl-user::*packed-boot-tables*
     ;; MODUS_SMALL_IMAGE: the table as one text literal (a pooled constant), a
     ;; line an opcode -- "CODE NAME OPERAND... <tab>", no description -- parsed at
     ;; boot, instead of a SETF and a MAKE-OPCODE-INFO with its description built
     ;; a character at a time for each.  Names and operands are keywords: INTERN
     ;; returns the static keyword objects, seeded before the globals' thunks run.
     (let ((lines nil))
-      (maphash (lambda (code info)
-                 (progn
-                   ;; no description: nothing in an image reads one, and their
-                   ;; em dashes kept this whole literal wide (4 bytes a char)
-                   (push (format nil "~D ~A~{ ~A~}~C" code
-                                 (symbol-name (modus.mvm::opcode-info-name info))
-                                 (mapcar #'symbol-name (modus.mvm::opcode-info-operands info))
-                                 #\Tab)
-                         lines)))
-               modus.mvm::*opcode-table*)
+      (dolist (e (cl-user::%opcode-entries))
+        (destructuring-bind (code name operands description) e
+          (declare (ignore description))
+          ;; no description: nothing in an image reads one, and their
+          ;; em dashes kept this whole literal wide (4 bytes a char)
+          (push (format nil "~D ~A~{ ~A~}~C" code
+                        (symbol-name name)
+                        (mapcar #'symbol-name operands)
+                        #\Tab)
+                lines)))
       (format s "(defun %populate-opcode-table ()
   (let ((text ~S) (i 0))
     (let ((n (length text)))
@@ -1307,13 +1450,13 @@
       (format s "(defparameter *%opcode-table-ready* (progn (%populate-opcode-table) t))~%"))
    (progn
     (format s "(defun %~A-opcode-table ()~%" "populate")
-    (maphash (lambda (code info)
-               (format s "  (setf (gethash ~D *opcode-table*) (make-opcode-info :code ~D :name ~S :operands (quote ~S) :description ~S))~%"
-                       code code
-                       (modus.mvm::opcode-info-name info)
-                       (modus.mvm::opcode-info-operands info)
-                       (modus.mvm::opcode-info-description info)))
-             modus.mvm::*opcode-table*)
+    ;; Not pretty-printed: SBCL's pretty printer breaks long lines at its right
+    ;; margin and a modus host's does not, so the text would depend on the host.
+    (let ((*print-pretty* nil))
+      (dolist (e (cl-user::%opcode-entries))
+        (destructuring-bind (code name operands description) e
+          (format s "  (setf (gethash ~D *opcode-table*) (make-opcode-info :code ~D :name ~S :operands (quote ~S) :description ~S))~%"
+                  code code name operands description))))
     (format s "  t)~%")
     ;; defparameter init-thunk runs %populate-opcode-table at boot, AFTER the
     ;; *opcode-table* defparameter (earlier in source order) creates the table.
@@ -1416,6 +1559,10 @@
     ;; DNS-over-UDP/TCP resolver.  The gateway to networked ql:quickload.
     (mvm-text "net/hosted-sockets.lisp")
     (string #\Newline)
+    ;; i386: the same primitives and the SB-BSD-SOCKETS floor in i386's syscall numbers,
+    ;; through socketcall(2).  After hosted-sockets.lisp, whose x86-64 DEFUNs it replaces.
+    (if (eq *cli-arch* :i386) (mvm-text "net/hosted-sockets-i386.lisp") "")
+    (string #\Newline)
     ;; Hosted block storage + durability: raw-fd positioned block I/O + fsync/
     ;; ftruncate.  The persistence layer for pagetree/cabinet/cl-consensus.
     (mvm-text "net/hosted-storage.lisp")
@@ -1460,7 +1607,7 @@
       "(defun %set-signal-disposition (signum disposition) signum disposition 0)
 (defun %ignore-sigpipe () 0)"))
   (let ((nr (ecase *cli-arch*
-              (:x64 13) ((:aarch64 :riscv64 :riscv32) 134) ((:i386 :arm32 :68k) 174))))
+              (:x64 13) ((:aarch64 :riscv64 :riscv32) 134) ((:i386 :arm32 :68k) 174) (:ppc32 173))))
     (concatenate 'string
       (if (member *cli-arch* '(:x64 :aarch64))
           (format nil "(defun %set-signal-disposition (signum disposition)
@@ -1485,6 +1632,21 @@
 ;;; a reader error that names anything else.  (modus:image-configuration) does not list it;
 ;;; (modus.runtime::%ucn-present-p) answers.
 (load (merge-pathnames "lib/unicode-names-gen.lisp" *modus-base*))
+;;; The data is checked in (a modus host cannot generate it); SBCL regenerates it and
+;;; compares, so a different SBCL or a generator change is reported, not silently baked.
+#+sbcl
+(defun %check-unicode-names-data ()
+  (let* ((path (modus-source "mvm/cl-unicode-names-data.lisp"))
+         (fresh (modus.unicode-names-gen::unicode-names-source :stream *standard-output*))
+         (have (and (probe-file path) (read-file-text path))))
+    (cond ((equal fresh have))
+          ((equal (sb-ext:posix-getenv "MODUS_UNICODE_NAMES_REGEN") "1")
+           (with-open-file (o path :direction :output :if-exists :supersede :external-format :utf-8)
+             (write-string fresh o))
+           (format t "~&;; unicode names: rewrote ~A~%" path))
+          (t (format t "~&;; WARNING unicode names: this SBCL's CHAR-NAME table differs from ~
+                        mvm/cl-unicode-names-data.lisp; the image bakes the checked-in one ~
+                        (MODUS_UNICODE_NAMES_REGEN=1 rewrites it)~%")))))
 (defvar *cli-unicode-names*
   (modus.unicode-names-gen::unicode-names-wanted-p (not *cli-bare-metal*)))
 (defvar *unicode-names-source*
@@ -1492,9 +1654,8 @@
       (concatenate 'string
                    (mvm-text "mvm/cl-unicode-names.lisp")
                    (string #\Newline)
-                   (modus.mvm::%build-package-scoped-source
-                    (modus.unicode-names-gen::unicode-names-source :stream *standard-output*)
-                    "mvm/cl-unicode-names-data.lisp"))
+                   (progn #+sbcl (%check-unicode-names-data)
+                          (mvm-text "mvm/cl-unicode-names-data.lisp")))
       (progn
         (format t "~&;; unicode names: no table (MODUS_UNICODE_NAMES / bare metal)~%")
         (mvm-text "mvm/cl-unicode-names-absent.lisp"))))
@@ -1569,9 +1730,10 @@
 ;;; EL0 cannot write TPIDR_EL1, so its per-CPU pointer lives in the per-thread
 ;;; window instead (translate-aarch64.lisp, THE PER-THREAD WINDOW, AARCH64;
 ;;; net/hosted-actors.lisp %ARCH-SET-PERCPU-BASE), and it gets the four core
-;;; files only: hosted-sockets-post and hosted-intern-probe issue syscalls the
-;;; AArch64 remap does not carry yet (poll, stat, unlink, chmod), so that image
-;;; keeps the single-buffer socket layer.  MODUS_NO_THREADS=1 gives the old "".
+;;; files, plus its own socket readiness, process and SB-POSIX floors
+;;; (hosted-fd-ready-a64, hosted-process(-a64, -darwin), hosted-posix-a64) in
+;;; place of hosted-sockets-post, which is the x86-64 server layer.  So that
+;;; image keeps the single-buffer socket layer.  MODUS_NO_THREADS=1 gives the old "".
 ;;; THE ORDER IS LOAD-BEARING.  net/hosted-actors.lisp supplies the twelve
 ;;; address hooks and must precede net/actors.lisp (a forward reference across
 ;;; the blob does not resolve).  net/hosted-actors-post.lisp must FOLLOW it,
@@ -1584,6 +1746,25 @@
 (defvar *cli-hosted-actor-runtime-p*
   (and (eq *cli-arch* :x64) (not *cli-bare-metal*)))
 
+(defvar *cli-main-dynb-p*
+  (or *cli-hosted-actor-runtime-p*
+      (and (eq *cli-arch* :aarch64) (not *cli-bare-metal*) cl-user::*layout-threads*
+           (getf cl-user::*layout-plist* :main-dynb) t))
+  "The main thread gets a binding stack of its own at boot (net/hosted-sync.lisp
+   %DYNB-MAIN-INIT; prelude THE MAIN THREAD'S BINDING STACK): hosted x86-64,
+   and hosted AArch64 with threads where the layout gives it a block
+   (hosted-layout-env.lisp :MAIN-DYNB).  Both collectors scan it.")
+
+(defvar *cli-early-layout-source*
+  (if (and (eq *cli-arch* :aarch64) *cli-main-dynb-p*)
+      (format nil "  ;; THE MAIN THREAD'S BINDING STACK's block, for the in-image compiler,
+  ;; before anything is compiled at runtime: a LET compiled now inlines main's
+  ;; log push at that address (compiler.lisp %MAIN-DYNB-BASE), and the JIT
+  ;; co-init that sets the whole layout runs later.  (It sets the same value.)
+  (setq *hosted-layout* (list :main-dynb ~D))
+" (getf cl-user::*layout-plist* :main-dynb))
+      ""))
+
 (defvar *cli-hosted-actors-source*
   (cond
    ((and (eq *cli-arch* :aarch64) (not *cli-bare-metal*) cl-user::*layout-threads*)
@@ -1592,7 +1773,20 @@
                  (mvm-text "net/term.lisp") (string #\Newline)
                  (mvm-text "net/actors.lisp") (string #\Newline)
                  (mvm-text "net/hosted-actors-post.lisp") (string #\Newline)
-                 (mvm-text "net/hosted-sync.lisp") (string #\Newline)))
+                 (mvm-text "net/hosted-sync.lisp") (string #\Newline)
+                 ;; LISTEN asks ppoll (after hosted-sync: it uses its socket scratch)
+                 (mvm-text "net/hosted-fd-ready-a64.lisp") (string #\Newline)
+                 ;; RUNNING PROGRAMS (UIOP:RUN-PROGRAM, SB-EXT:RUN-PROGRAM): the x86-64
+                 ;; file under the syscall remap, then its AArch64 shapes (openat,
+                 ;; faccessat, ppoll), then -- on macOS -- the process calls in Darwin's
+                 ;; own numbers.  Last-defun-wins, so the order is load-bearing.  After
+                 ;; hosted-sync: they use %GC-SAFE-SYSCALL6 and its per-CPU scratch.
+                 (mvm-text "net/hosted-process.lisp") (string #\Newline)
+                 (mvm-text "net/hosted-process-a64.lisp") (string #\Newline)
+                 (if cl-user::*layout-darwin* (mvm-text "net/hosted-process-darwin.lisp") "")
+                 (string #\Newline)
+                 ;; The SB-POSIX / UIOP floor (%SBS-STAT-FIELD, %SBS-GETCWD ...).
+                 (mvm-text "net/hosted-posix-a64.lisp") (string #\Newline)))
    (*cli-hosted-actor-runtime-p*
       (concatenate 'string (string #\Newline)
                    (mvm-text "net/hosted-actors.lisp")
@@ -1643,7 +1837,22 @@
                    (string #\Newline)
                    ;; SAVE-AND-DIE on hosted x64: the arena bump word's address
                    ;; (lib/save-image-x64.lisp; the stub and the trap arm agree).
-                   (format nil "(defun %core-kindbitmap-delta () ~D)~%" modus.mvm.x64::*mcgc-kindbitmap-delta*)
+                   ;; The cons-kind bitmap's offset follows the heap chosen at
+                   ;; startup (--dynamic-space-size): the word the stub wrote.
+                   ;; ZERO there means a stub that predates the word: the boot
+                   ;; stub is the BUILDING host's (MVM-LOAD adopts boot/ on a
+                   ;; modus host), so a builder made by an older release builder
+                   ;; has a stub that never writes it, and its JIT, which adds
+                   ;; [0x10000F98], set cons-kind bits in the START bitmap --
+                   ;; a corrupt heap within seconds (Windows' two-stage self
+                   ;; build).  That stub laid out the host's default layout, so
+                   ;; the host's delta is the right value; %JIT-BOOT-INIT calls
+                   ;; this first on x64, before anything can be JIT-built.
+                   (format nil "(defun %core-kindbitmap-delta ()
+  (let ((d (%gc-read64 (%conv-addr #x10000F98))))
+    (if (zerop d)
+        (progn (%gc-write64 (%conv-addr #x10000F98) ~D) ~D)
+        d)))~%" modus.mvm.x64::*mcgc-kindbitmap-delta* modus.mvm.x64::*mcgc-kindbitmap-delta*)
                    (mvm-text "lib/save-image-x64.lisp")
                    (string #\Newline)
                    ;; THE SSH-2 SERVER OVER A LINUX STREAM (docs/nitro-enclaves.md,
@@ -1832,7 +2041,7 @@
 (defun %machine-type-source ()
   (let ((m (ecase *cli-arch*
              (:x64 "x86_64") (:aarch64 "aarch64") (:i386 "i386")
-             (:riscv64 "riscv64") (:riscv32 "riscv32") (:arm32 "armv7l") (:68k "m68k"))))
+             (:riscv64 "riscv64") (:riscv32 "riscv32") (:arm32 "armv7l") (:68k "m68k") (:ppc32 "ppc"))))
     (format nil "~%(defun machine-type () ~S)~%(defun machine-version () ~S)~%" m m)))
 
 ;; MODUS_LISP_SPIN_AT spin points inside kernel-main (see %LISP-SPIN-FORM in
@@ -1840,6 +2049,41 @@
 ;; through this file have no such helper, and get "".
 (defun %cli-spin (name)
   (if (fboundp '%lisp-spin-form) (funcall '%lisp-spin-form name) ""))
+
+;;; HOSTED i386: THE SB-THREAD SHIM'S PRIMITIVES, single-threaded.  The shim is
+;;; boot-evaluated in every image (*SB-SHIM-TEXT*), but its primitives -- %SYNC-CELL,
+;;; %MUTEX-LOCK and the rest -- come from net/hosted-sync.lisp, which only the threaded
+;;; x64 and AArch64 CLIs carry, or net/bare-sync.lisp, which only the bare images carry.
+;;; Hosted i386 had neither, so its first SB-THREAD:MAKE-MUTEX (natrium's *POOL-LOCK*,
+;;; glass/fb's framebuffer locks, loom's page lock) died UNDEFINED-FUNCTION NIL.  It has
+;;; one thread, so bare-sync's answers are the honest ones; what differs is the arena (64
+;;; KB of BSS at #x10020000, boot/boot-linux-i386.lisp, zeroed by exec) and the clock,
+;;; which here is a real one: the process's clock and nanosleep(2), not a busy loop.
+;;; Cells go round-robin, as on the bare PCs (build-cl-repl-common): one thread never
+;;; blocks on a lock, so two mutexes sharing a cell cannot wait on each other, and a long
+;;; session that keeps making framebuffers does not run the arena out.
+(when (and (eq *cli-arch* :i386) (not *cli-bare-metal*))
+  (setf *cli-arch-probe-source*
+        (concatenate 'string *cli-arch-probe-source* (string #\Newline)
+                     (mvm-text "net/bare-sync.lisp")
+                     "
+(defun %bare-sync-arena () (values #x10020000 #x10030000))
+(defun %sync-cell ()
+  (let* ((n (mem-ref #x10020000 :u32))
+         (a (+ #x10020000 64 (* (mod n 1023) 64))))
+    (when (< n 1023) (dotimes (i 8) (%gc-write64 (+ a (* i 8)) 0)))
+    (setf (mem-ref #x10020000 :u32) (+ n 1))
+    a))
+(defun %monotonic-ns ()
+  (* (get-internal-real-time) (floor 1000000000 internal-time-units-per-second)))
+;; nanosleep(2) is syscall 162 on i386; the timespec is the arena's words at +16 / +20.
+(defun %sleep-ms (ms)
+  (let ((ms (max ms 0)))
+    (setf (mem-ref #x10020010 :u32) (floor ms 1000))
+    (setf (mem-ref #x10020014 :u32) (* (mod ms 1000) 1000000))
+    (syscall3 162 #x10020010 0 0))
+  nil)
+")))
 
 (defvar *driver-source*
  (concatenate 'string
@@ -1870,14 +2114,15 @@
   ;; the save come back unpatched with the binary (mvm-eval.lisp, REDEFINING A
   ;; KERNEL FUNCTION), and a restored process must call the definitions it saved.
   (cond ((not *cli-bare-metal*)
-         "  (when (%core-requested-p)
+         (concatenate 'string "  (when (%core-requested-p)
     (%restore-image)
     (%core-post-restore)
     (%kernel-redirects-reapply)
     (%core-run-restore-hooks)
-    (handler-case (cli-toplevel) (t (c) (%cli-exit 1)))
+" (if *cli-main-dynb-p* "    (%dynb-main-init)
+" "") "    (handler-case (cli-toplevel) (t (c) (%cli-exit 1)))
     (%cli-exit 0))
-")
+"))
         ;; Bare metal: the core is a RAM range the boot loader placed; the
         ;; arch says what a restored process runs instead of boot init.
         ((string= *cli-arch-core-resume* "") "")
@@ -1954,6 +2199,7 @@
 "
       "  (init-all-globals)
 ")
+  *cli-early-layout-source*
   (%cli-spin "km-after-globals")
   ;; The standard GFs with system-supplied methods (PRINT-OBJECT,
   ;; DESCRIBE-OBJECT, INITIALIZE-INSTANCE, ...): the CL REPL images always ran
@@ -2056,6 +2302,15 @@
   (%bind-hosted-ssh-seams)
 "
       "")
+  ;; The main thread's binding stack (net/hosted-sync.lisp %DYNB-MAIN-INIT;
+  ;; prelude THE MAIN THREAD'S BINDING STACK): before the toplevel binds
+  ;; anything, so a thread started later sees global values, not main's.
+  ;; Hosted x86-64 and threaded AArch64: their collectors scan the stack
+  ;; (EMIT-DYNBIND-ROOT-SCAN, EMIT-AARCH64-DYNBIND-ROOT-SCAN).
+  (if *cli-main-dynb-p*
+      "  (%dynb-main-init)
+"
+      "")
   "  ;; WS5 rung 2: initialize the native JIT if it was baked (MODUS_USE_JIT=1).
   ;; %jit-boot-init is baked to a no-op when JIT is off, or to the translator
   ;; table co-init + (setq *use-jit* t) when JIT is on.  Wrapped so a JIT-init
@@ -2117,7 +2372,7 @@
 ;; kernel-main: single-form resolution for the spin-point bisect, without a
 ;; named point per line.  The line must exist (else the build stops); unset,
 ;; *DRIVER-SOURCE* is untouched.
-(let ((v #+sbcl (sb-ext:posix-getenv "MODUS_LISP_SPIN_AFTER") #-sbcl nil))
+(let ((v (sb-ext:posix-getenv "MODUS_LISP_SPIN_AFTER")))
   (when (and v (plusp (length v)))
     (let* ((needle (format nil "  ~A~%" v))
            (km (search "(defun kernel-main ()" *driver-source*))
@@ -2425,7 +2680,9 @@
                      (cons \"COROUTINE-CREATE\" (function coroutine-create))
                      (cons \"COROUTINE-TRANSFER\" (function coroutine-transfer))
                      (cons \"COROUTINE-CURRENT\" (function coroutine-current))
-                     (cons \"COROUTINE-DONE-P\" (function coroutine-done-p))))
+                     (cons \"COROUTINE-DONE-P\" (function coroutine-done-p))
+                     (cons \"COROUTINE-STACK-BYTES\" (function coroutine-stack-bytes))
+                     (cons \"SET-COROUTINE-STACK-BYTES\" (function set-coroutine-stack-bytes))))
       ;; 0: not linked into this image (the aarch64 CLI has no hosted actors)
       (unless (eql (cdr e) 0)
         (set-symbol-function (intern (car e) pk) (cdr e))
@@ -2645,6 +2902,8 @@
   (unless (%surface-off-p \"MODUS_NO_SB\")
     (%push-feature :sb-thread)
     (%push-feature :modus-channel)
+    ;; the actor runtime's ACTORS-SEND takes :TIMEOUT (bobbin asks for this)
+    (when (fboundp 'actors-start) (%push-feature :modus-actor-send-timeout))
     (%push-feature :sb-bsd-sockets)
     ;; :SB-MOP only if every MOP function the shim re-exports exists -- the
     ;; shim's own condition, checked here so the feature is not a promise the
@@ -2844,7 +3103,7 @@
                                                      (mapcar (lambda (f) (merge-pathnames f *modus-base*))
                                                              (list "mvm/compiler.lisp" "mvm/cross.lisp"
                                                                    ;; this architecture's translator
-                                                                   (format nil "mvm/translate-~(~A~).lisp" *cli-arch*))))))))
+                                                                   (format nil "mvm/translate-~(~A~).lisp" (if (eq *cli-arch* :ppc32) :ppc *cli-arch*)))))))))
                       (maphash (lambda (k v) (declare (ignore v)) (push k r)) h)
                       r))))
       ;; a boot step lean boot skips is never a root, whoever names it
@@ -2853,10 +3112,12 @@
               before (reduce #'+ vars :key (lambda (v) (length (symbol-value v))))))))
 
 (defvar *cli-arch-late-source*
-  (if (and (eq *cli-arch* :68k) (equal (sb-ext:posix-getenv "MODUS_68K_JIT") "1")
+  (if (and *cli-68k-jit*
            (not (equal (sb-ext:posix-getenv "MODUS_T68_NOBAKE") "1")))
       (mvm-text "mvm/jit-68k.lisp")
-      (if (%i386-native-tier-p) (mvm-text "mvm/jit-i386-native.lisp") ""))
+      (cond ((%i386-native-tier-p) (mvm-text "mvm/jit-i386-native.lisp"))
+            ((%ppc-native-tier-p) (mvm-text "mvm/jit-ppc-native.lisp"))
+            (t "")))
   "Arch source placed after the CL runtime, the compiler and mvm-eval (see the
    slot in *FULL-SOURCE*).  A build may bind it first to add its own.")
 
@@ -2885,7 +3146,7 @@
                    (remove-if-not #'probe-file
                                   (mapcar (lambda (f) (merge-pathnames f *modus-base*))
                                           (list "mvm/compiler.lisp" "mvm/cross.lisp"
-                                                (format nil "mvm/translate-~(~A~).lisp" *cli-arch*))))))
+                                                (format nil "mvm/translate-~(~A~).lisp" (if (eq *cli-arch* :ppc32) :ppc *cli-arch*)))))))
          (roots (let ((r (list "KERNEL-MAIN")) (h (make-hash-table :test #'equal)))
                   (do-external-symbols (s "COMMON-LISP") (push (symbol-name s) r))
                   ;; and the de-facto APIs portable code calls: the MOP
@@ -2927,6 +3188,13 @@
         (when (and f (plusp (length f)))
           (with-open-file (o f :direction :output :if-exists :supersede)
             (dolist (n removed) (write-line n o))))))))
+
+;;; Text a build adds to *ALL-RUNTIME-SOURCE* for its NAMES only (that variable is
+;;; scanned, never compiled), because the build appends the code itself to
+;;; *FULL-SOURCE* later -- the Windows image's net/win32-window.lisp, whose functions
+;;; must be callable by name (glass's native presenter finds them with FIND-SYMBOL).
+;;; "" everywhere else, so every other build's scanner input is unchanged.
+(defvar *cli-scan-extra-source* "")
 
 (defvar *all-runtime-source*
   (concatenate 'string *prelude-source*  (string #\Newline)
@@ -2980,6 +3248,7 @@
                        ;; SYM-NAME-AUTO — is byte-identical.
                        *cli-bare-metal-net-source*
                        (%extra-source-text)
+                       *cli-scan-extra-source*
                        *driver-source*))
 
 ;;; NOTE: *genera-source* is deliberately NOT part of *all-runtime-source*.
@@ -3007,6 +3276,94 @@
                                      (find c "+-*/<=>?!@$%^&_:|.~")))
                                s)))
                  (scan-defuns *all-runtime-source*)))
+
+;;; THE BUILDER'S STRUCT FUNCTIONS.  The symbol-function table is how evaluated
+;;; code reaches a kernel function, and it is generated from the source's DEFUN
+;;; TEXT, so a DEFSTRUCT's accessors, predicate and copier -- real
+;;; functions in the image, but written nowhere as "(defun" -- are not in it:
+;;; (modus-int::make-mvm-buffer) from a script is UNDEFINED-FUNCTION.  The
+;;; builder CLI runs build scripts that call the cross tooling's structs
+;;; (KERNEL-IMAGE-IMAGE-BYTES, MAKE-MVM-BUFFER ...), so in builder mode every
+;;; DEFSTRUCT in the ISA and the cross tooling is READ and its functions named by
+;;; the CLHS rules.  On a host that loaded these files (any CL but modus), every
+;;; name must be FBOUNDP, so a wrong rule fails the build here.
+(defun %scan-defstruct-fn-names (text)
+  (let ((names nil) (slots-of (make-hash-table :test 'equal))
+        (pos 0) (pkgs (%scan-in-packages text)) (pkg "MODUS.MVM")
+        (code (%code-mask text)))
+    (labels ((nm (x) (if (stringp x) x (symbol-name x)))
+             (opt (options key)
+               (remove-if-not (lambda (o) (or (eq o key) (and (consp o) (eq (car o) key))))
+                              options))
+             (qualify (s)
+               (if (or (string= pkg "MODUS.MVM") (not (find-package pkg)))
+                   s
+                   (let ((q (concatenate 'string pkg "::" s)))
+                     (setf (gethash q *scan-defuns-qualified*) s)
+                     q))))
+      (loop
+        (let ((p (loop (let ((q (search "(defstruct " text :start2 pos)))
+                         (when (or (null q) (= 1 (sbit code q))) (return q))
+                         (setq pos (1+ q))))))
+          (unless p (return))
+          (loop while (and pkgs (< (car (first pkgs)) p))
+                do (setq pkg (cdr (pop pkgs))))
+          (setq pos (1+ p))
+          (let ((form (ignore-errors
+                       (let ((*package* (or (find-package pkg) (find-package "MODUS.MVM")))
+                             (*read-eval* nil))
+                         (read-from-string text t nil :start p)))))
+            (when (and (consp form) (consp (cdr form)))
+              (let* ((head (cadr form))
+                     (sname (nm (if (consp head) (car head) head)))
+                     (options (if (consp head) (cdr head) nil))
+                     (body (if (stringp (caddr form)) (cdddr form) (cddr form)))
+                     (own (mapcar (lambda (s) (nm (if (consp s) (car s) s))) body))
+                     (inc (car (opt options :include)))
+                     (all (append (and (consp inc) (gethash (nm (cadr inc)) slots-of)) own))
+                     (cn (car (opt options :conc-name)))
+                     (conc (cond ((null cn) (concatenate 'string sname "-"))
+                                 ((or (keywordp cn) (null (cadr cn))) "")
+                                 (t (nm (cadr cn)))))
+                     (typed (opt options :type))
+                     (named (opt options :named))
+                     (out nil))
+                (setf (gethash sname slots-of) all)
+                ;; NOT the constructors: in an image (MAKE-X ...) is expanded by the
+                ;; compiler into a call of the internal %%STRUCT-CTOR-X, and no
+                ;; function is named MAKE-X -- registering #'MAKE-X baked a NIL
+                ;; sentinel for each (check-compiler-warns: unresolved-function)
+                (let ((pr (car (opt options :predicate))))
+                  (cond ((and typed (not named)))
+                        ((or (null pr) (keywordp pr) (null (cdr pr)))
+                         (push (concatenate 'string sname "-P") out))
+                        ((cadr pr) (push (nm (cadr pr)) out))))
+                (let ((cp (car (opt options :copier))))
+                  (cond ((or (null cp) (keywordp cp) (null (cdr cp)))
+                         (push (concatenate 'string "COPY-" sname) out))
+                        ((cadr cp) (push (nm (cadr cp)) out))))
+                (dolist (s all) (push (concatenate 'string conc s) out))
+                (dolist (n (nreverse out))
+                  #-modus
+                  (let ((sym (find-symbol n (or (find-package pkg) "MODUS.MVM"))))
+                    (unless (and sym (fboundp sym))
+                      (error "builder struct scan: ~A::~A is not a function -- the ~
+                              DEFSTRUCT rules here are wrong for ~A" pkg n sname)))
+                  (push (qualify n) names)))))))
+      (nreverse names))))
+
+(when *cli-builder-p*
+  (let* ((have (make-hash-table :test 'equal))
+         (new (remove-if (lambda (n) (gethash n have))
+                         (remove-duplicates
+                          (%scan-defstruct-fn-names
+                           (concatenate 'string *isa-source* (string #\Newline)
+                                        *selfhost-cross-tooling-source*))
+                          :test #'equal :from-end t))))
+    (dolist (n *all-defun-names*) (setf (gethash n have) t))
+    (setq new (remove-if (lambda (n) (gethash n have)) new))
+    (format t "  builder: ~D struct functions registered~%" (length new))
+    (setq *all-defun-names* (append *all-defun-names* new))))
 
 (format t "  defuns found: ~D~%" (length *all-defun-names*))
 
@@ -3072,7 +3429,7 @@
 
 ;; MODUS_SMALL_IMAGE: the globals' init thunks run in batches through one
 ;; guarded loop, not a HANDLER-CASE's code each (compiler.lisp *INIT-GLOBALS-BATCHED*).
-(when cl-user::*small-image* (setq modus.mvm::*init-globals-batched* t))
+(when cl-user::*packed-boot-tables* (setq modus.mvm::*init-globals-batched* t))
 
 ;; MODUS_W32_UNSAFE_LIVE=1: the collector rung's NEGATIVE CONTROL -- raw W32
 ;; variables are not split around GC points (compiler.lisp *W32-UNSAFE-LIVE*,
@@ -3138,7 +3495,7 @@
               (%init-only (format nil "~{~A~^ ~}" *all-global-names*))))))
 
 (defvar *sft-auto-source*
-  (if cl-user::*small-image*
+  (if cl-user::*packed-boot-tables*
       (emit-sft-auto-packed *all-defun-names* 200)
       (emit-sft-auto *all-defun-names* 200)))
 (format t "  sft-auto: ~D chars~%" (length *sft-auto-source*))
@@ -3302,7 +3659,7 @@
             (member "" names :test #'string=))))
 
 (defvar *sym-name-auto-source*
-  (if cl-user::*small-image*
+  (if cl-user::*packed-boot-tables*
       (emit-sym-name-auto-packed *all-symbol-names*)
       (emit-sym-name-auto *all-symbol-names* 200)))
 
@@ -3539,7 +3896,6 @@
 ;;; takes ~20s instead of a ~10min image build.  Placed AFTER assembly and
 ;;; BEFORE build-image so it cannot perturb what it measures -- and before the
 ;;; blob read check, so a blob that does not read can still be dumped and read.
-#+sbcl
 (let ((p (sb-ext:posix-getenv "MODUS_DUMP_FULL_SOURCE")))
   (when (and p (plusp (length p)))
     (with-open-file (o p :direction :output :if-exists :supersede

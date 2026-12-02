@@ -484,6 +484,9 @@
        ;; packed (unsigned-byte 32) vectors (#x17): 4-byte lanes, not words
        (not (eq (obj-subtag dst) #x17))
        (not (eq (obj-subtag src) #x17))
+       ;; packed double vectors (#x18): raw IEEE bits, not Lisp words
+       (not (eq (obj-subtag dst) #x18))
+       (not (eq (obj-subtag src) #x18))
        ;; narrow strings (#x13) are byte-packed too
        (not (eq (obj-subtag dst) #x13))
        (not (eq (obj-subtag src) #x13))
@@ -499,6 +502,14 @@
 ;;; -- and the builds that do override it to T (build-generic-cli, the Pi board).
 (declaim (overridable %u32-vectors-p))
 (defun %u32-vectors-p () nil)
+
+;;; PACKED DOUBLE-FLOAT VECTORS (compiler.lisp +SUBTAG-F64-VECTOR+, #x18): one raw IEEE754
+;;; binary64 per element at 16 + 8I, no pointers -- sized as a word vector, a LEAF to every
+;;; collector.  %F64-VECTORS-P says whether this build makes them: its collectors know #x18
+;;; and its translators have :FPD-LANE-LOAD / -STORE (x64, aarch64).  Those builds override
+;;; it to T (build-generic-cli, build-aarch64-cli).
+(declaim (overridable %f64-vectors-p))
+(defun %f64-vectors-p () nil)
 
 ;;; NARROW STRINGS (compiler.lisp +SUBTAG-BASE-STRING+, #x13): a byte per
 ;;; character.  %NARROW-STRINGS-P says whether this build makes them; the
@@ -573,6 +584,111 @@
     (setf (mem-ref raw :u32) (logand (logior (ash n 8) #x17) #xFFFFFFFF))
     (setf (mem-ref (+ raw 4) :u32) (ash n -24))
     s))
+
+;;; ---- Packed double-float vectors (#x18) ----
+;;; The compiled accessors are %F64-LOAD / %F64-STORE (compiler.lisp COMPILE-F64-LOAD):
+;;; one lane load or store and a box or unbox, no Lisp call.  The -RT pair below is the
+;;; same lane through :U32 halves -- the interpreter's reference arm for the lane opcodes,
+;;; and what a build without them compiles %F64-LOAD to.  Little-endian lanes: only the
+;;; 64-bit little-endian targets (x64, aarch64) turn packing on.
+
+(defun %make-f64-vector (n)
+  "A fresh packed double-float vector (#x18) of N elements, all +0.0d0: a byte vector of
+   8N (zero-filled) whose header is rewritten to (N << 8) | #x18, as %MAKE-U32-VECTOR does
+   for #x17.  Same size either way (16 + 8N), and nothing allocates in between."
+  (let* ((s (%alloc-u8 (* 8 n)))
+         (raw (- (%val->word s) +tag-object+)))
+    (setf (mem-ref raw :u32) (logand (logior (ash n 8) #x18) #xFFFFFFFF))
+    (setf (mem-ref (+ raw 4) :u32) (ash n -24))
+    s))
+
+(defun %f64-boxed-double-p (x)
+  "X is a boxed DOUBLE-FLOAT (#x60; LONG-FLOAT #x66 is the same IEEE double): what a
+   packed double vector may hold.  Checked without CL-TYPES (prelude is first)."
+  (and (eql (%lowtag x) +tag-object+) (not (eq x t))
+       (let ((st (obj-subtag x))) (or (eq st #x60) (eq st #x66)))))
+
+(defun %f64-lane-check (a i)
+  (unless (and (fixnump i) (>= i 0) (< i (%prim-array-length a)))
+    (%aref-index-error a i)))
+
+(defun %f64-aref-rt (a i)
+  "Lane I of packed double vector A as a fresh double, through :U32 halves.  Nothing
+   allocates between the address and the two loads."
+  (%f64-lane-check a i)
+  (let* ((raw (+ (- (%val->word a) +tag-object+) 16 (* 8 i)))
+         (lo (mem-ref raw :u32))
+         (hi (mem-ref (+ raw 4) :u32)))
+    (%float-set-bits (%make-float2) hi lo)))
+
+(defun %f64-aset-rt (a i x)
+  "Store the boxed float X's IEEE double bits into lane I of A (no type check: the
+   callers' job).  The halves are read before the address is computed."
+  (%f64-lane-check a i)
+  (let ((hi (%float-hi32 x)) (lo (%float-lo32 x)))
+    (let ((raw (+ (- (%val->word a) +tag-object+) 16 (* 8 i))))
+      (setf (mem-ref raw :u32) lo)
+      (setf (mem-ref (+ raw 4) :u32) hi)))
+  x)
+
+(defun %f64-aref (a i)
+  "%PRIM-AREF's / AREF's packed double arm, out of line: the lane, boxed."
+  (%f64-load a i))
+
+(defun %f64-aset (a i x)
+  "%PRIM-ASET's / ASET's packed double arm: store X, which must be a DOUBLE-FLOAT (as
+   SBCL: a single-float or an integer is a TYPE-ERROR, not converted).  Returns X."
+  (if (%f64-boxed-double-p x)
+      (progn (%f64-store a i x) x)
+      (error 'type-error :datum x :expected-type 'double-float)))
+
+(defun %f64-bare-p (x)
+  "True for a plain packed double-float vector (subtag #x18): no header, no wrapper."
+  (and x (not (consp x)) (not (%mda-p x)) (eq (obj-subtag x) #x18)))
+
+(defun %bulk-copy-f64-ok-p (dst src)
+  "Both plain packed double vectors: copy 8-byte lanes as raw bits (%BULK-COPY-OK-P
+   excludes #x18 -- its slots are not Lisp words, and a word move's per-element
+   shared-store guard would read IEEE bits as pointers)."
+  (and (%f64-bare-p dst) (%f64-bare-p src)))
+
+(defun %f64-copy-lane (dst di src si)
+  (let* ((s (+ (- (%val->word src) +tag-object+) 16 (* 8 si)))
+         (lo (mem-ref s :u32)) (hi (mem-ref (+ s 4) :u32))
+         (d (+ (- (%val->word dst) +tag-object+) 16 (* 8 di))))
+    (setf (mem-ref d :u32) lo)
+    (setf (mem-ref (+ d 4) :u32) hi)))
+
+(declaim (overridable %bulk-copy-f64))
+(defun %bulk-copy-f64 (dst dstart src sstart n)
+  "Lane copy SRC[sstart...] -> DST[dstart...], memmove semantics like %BULK-COPY-U32.  A
+   lane at a time (as two :U32 halves, never a raw word in a Lisp register); the aarch64
+   and x64 images replace this with one BULK-MOVE of 8N bytes."
+  (declare (type fixnum dstart sstart n))
+  (if (and (eq dst src) (> dstart sstart))
+      (let ((i (- n 1)))
+        (declare (type fixnum i))
+        (loop (when (< i 0) (return dst))
+          (%f64-copy-lane dst (+ dstart i) src (+ sstart i))
+          (setq i (- i 1))))
+      (let ((i 0))
+        (declare (type fixnum i))
+        (loop (when (>= i n) (return dst))
+          (%f64-copy-lane dst (+ dstart i) src (+ sstart i))
+          (setq i (+ i 1))))))
+
+(declaim (overridable %fill-f64))
+(defun %fill-f64 (seq start end item)
+  "SEQ[START..END) := ITEM, a boxed double, SEQ a plain packed double vector, END within
+   it.  The first lane, then copies of it; the aarch64 and x64 images replace the copies
+   with doubling BULK-MOVEs (native-bulk-u32.lisp)."
+  (when (< start end)
+    (%f64-aset-rt seq start item)
+    (let ((i (+ start 1)))
+      (loop (when (>= i end) (return nil))
+        (%f64-copy-lane seq i seq start)
+        (setq i (+ i 1)))))
+  seq)
 
 (defun %u32-aset (v i x)
   "%PRIM-ASET's packed (unsigned-byte 32) arm: store X, which must be such an integer."
@@ -787,15 +903,18 @@
               ;; slots (no AREF dispatch / code-char boxing / call per char).
               (let ((ca (%ensure-char-code (if raw (%prim-aref a (+ s1 i)) (aref a (+ s1 i)))))
                     (cb (%ensure-char-code (if raw (%prim-aref b (+ s2 i)) (aref b (+ s2 i))))))
-                (when (and (>= ca 65) (<= ca 90)) (setq ca (+ ca 32)))
-                (when (and (>= cb 65) (<= cb 90)) (setq cb (+ cb 32)))
+                (setq ca (%code-fold ca))
+                (setq cb (%code-fold cb))
                 (unless (= ca cb) (return nil)))
               (setq i (+ i 1))))
           nil))))
 
 (defun %svref-slow (a i)
-  "SVREF of anything but a plain simple vector: the generic AREF."
-  (aref a i))
+  "SVREF of anything but a plain simple vector: the generic AREF -- except a packed
+   double-float vector, which is not a SIMPLE-VECTOR and is refused, as SBCL does."
+  (if (%f64-bare-p a)
+      (error 'type-error :datum a :expected-type 'simple-vector)
+      (aref a i)))
 
 (defun %simple-string= (a b)
   "Two plain #x31 strings with the same characters: lengths, then the code
@@ -1442,6 +1561,10 @@
             ((eq tn 'eq)      (function %eq-fn))
             ((eq tn 'eql)     (function %eql-fn))
             ((eq tn 'equalp)  (function equalp))
+            ((eq tn 'equal)   (function %equal-fn))
+            ;; A custom test (see %HT-CANONICALIZE-TEST): the function itself.
+            ((functionp tn)   tn)
+            ((and (symbolp tn) (fboundp tn)) (symbol-function tn))
             (t                (function %equal-fn))))))
 
 (declaim (overridable %publish-fence))
@@ -1644,10 +1767,11 @@
    tests; a fixnum or character not under EQUALP, so those need the test to
    be one of the other three -- by object, and anything else funcalls.)"
   (let ((cmp (%ht-keytest ht)) (cur (car ht)))
-    (if (or (symbolp key)
-            (and (or (fixnump key) (characterp key))
-                 (or (eq cmp (function %eq-fn)) (eq cmp (function %eql-fn))
-                     (eq cmp (function %equal-fn)))))
+    (if (and (or (eq cmp (function %eq-fn)) (eq cmp (function %eql-fn))
+                 (eq cmp (function %equal-fn)) (eq cmp (function equalp)))
+             (or (symbolp key)
+                 (and (or (fixnump key) (characterp key))
+                      (not (eq cmp (function equalp))))))
         (loop
           (when (null cur) (return nil))
           (let ((pair (car cur)))
@@ -2033,25 +2157,41 @@
       (when vec (%ht-addr-stale ht)))
     removed))
 
+(defun %ht-alist-oldest-first (alist)
+  "A fresh copy of ALIST's spine (a table's alist is newest first) in insertion
+   order; the (KEY . VALUE) conses are the table's own."
+  (let ((acc nil) (cur alist))
+    (loop
+      (when (null cur) (return acc))
+      (setq acc (cons (car cur) acc))
+      (setq cur (cdr cur)))))
+
+;;; ITERATION ORDER IS INSERTION ORDER, as on SBCL.  CLHS leaves it unspecified,
+;;; but portable code relies on SBCL's: a JSON object built in a hash table
+;;; serialises its keys in the order they were stored (cl-deposits' proofs, whose
+;;; byte-exact JSON is a shared test vector, came out with their keys reversed).
+;;; MAPHASH, %MAPHASH-IMPL, %HT-PAIRS (LOOP's HASH-KEYS / HASH-VALUES and the
+;;; inline MAPHASH) and WITH-HASH-TABLE-ITERATOR all walk oldest first: a compact
+;;; dict's packed entries in order, then the keys it keeps on its alist.
+
 (defun maphash (fn ht)
-  "Call FN with each key-value pair in HT, newest first."
+  "Call FN with each key-value pair in HT, oldest first (insertion order)."
   (let* ((holder (%ht-bucket-holder ht))
          (d (and holder (%ht-h-vec holder))))
     (if (consp d)
-        ;; compact dict: the alist's keys (see above), then its entries newest
-        ;; first, as the alist ran
-        (let* ((idx (car d)) (e (cdr d)) (j (- (%word-aref e 0) 1)) (cur (car ht)))
+        (let* ((e (cdr d)) (used (%word-aref e 0)) (j 0)
+               (rest (%ht-alist-oldest-first (car ht))))
           (loop
-            (when (null cur) (return nil))
-            (let ((pair (car cur))) (funcall fn (car pair) (cdr pair)))
-            (setq cur (cdr cur)))
-          (loop
-            (when (< j 0) (return nil))
+            (when (>= j used) (return nil))
             (let ((k (%word-aref e (+ 2 (+ j j)))))
               (unless (eq k e)
                 (funcall fn k (%word-aref e (+ 3 (+ j j))))))
-            (setq j (- j 1))))
-        (let ((cur (car ht)))
+            (setq j (+ j 1)))
+          (loop
+            (when (null rest) (return nil))
+            (let ((pair (car rest))) (funcall fn (car pair) (cdr pair)))
+            (setq rest (cdr rest))))
+        (let ((cur (%ht-alist-oldest-first (car ht))))
           (loop
             (when (null cur) (return nil))
             (let ((pair (car cur)))
@@ -2504,6 +2644,12 @@
 (defun %ht-addr-cell (ht)
   "The (EPOCH) cell of a MAKE-HASH-TABLE-ARGS table, or NIL for any other."
   (let ((r (cdr (cdr (cdr (cdr (cdr (cdr (cdr ht)))))))))
+    (if (consp r) (car r) nil)))
+
+(defun %ht-synchronized-p (ht)
+  "True when HT was made with :SYNCHRONIZED true (MAKE-HASH-TABLE-ARGS's 8th
+   metadata element); NIL for every other table."
+  (let ((r (cdr (cdr (cdr (cdr (cdr (cdr (cdr (cdr ht))))))))))
     (if (consp r) (car r) nil)))
 
 (defun %ht-addr-ok-p ()
@@ -3059,19 +3205,30 @@
     alist))
 
 (defun %ht-pairs (ht)
-  "HT's entries as an alist of (K . V), newest first: the table's own alist,
-   or a fresh one for a dict.  For walkers; PUTHASH does not reach a fresh one."
+  "HT's entries as a fresh alist of (K . V), oldest first (insertion order, see
+   MAPHASH): a dict's packed entries, then the keys on the table's alist.  For
+   walkers; PUTHASH does not reach a dict's fresh pairs."
   (let ((holder (%ht-bucket-holder ht)))
     (if (and holder (consp (%ht-h-vec holder)))
-        (let* ((d (%ht-h-vec holder)) (idx (car d)) (e (cdr d))
-               (used (%word-aref e 0)) (j 0) (alist nil))
+        (let* ((d (%ht-h-vec holder)) (e (cdr d))
+               (used (%word-aref e 0)) (j 0) (acc nil))
+          ;; ACC is built newest first: the dict's entries, then the alist's
+          ;; (already newest first) in front of them; one NREVERSE at the end
           (loop
-            (when (>= j used) (return (if (car ht) (append (car ht) alist) alist)))
+            (when (>= j used) (return nil))
             (let ((k (%word-aref e (+ 2 (+ j j)))))
               (unless (eq k e)
-                (setq alist (cons (cons k (%word-aref e (+ 3 (+ j j)))) alist))))
-            (setq j (+ j 1))))
-        (car ht))))
+                (setq acc (cons (cons k (%word-aref e (+ 3 (+ j j)))) acc))))
+            (setq j (+ j 1)))
+          (let ((cur (car ht)) (front nil))
+            (loop
+              (when (null cur) (return nil))
+              (setq front (cons (car cur) front))
+              (setq cur (cdr cur)))
+            ;; FRONT is the alist oldest first; ACC the dict newest first
+            (let ((out (%ht-alist-oldest-first acc)))
+              (if front (nconc out front) out))))
+        (%ht-alist-oldest-first (car ht)))))
 
 (defun hash-table-count (ht)
   "Return the number of entries in HT."
@@ -3133,18 +3290,42 @@
              ((string= n "EQL") 'eql)
              ((string= n "EQUAL") 'equal)
              ((string= n "EQUALP") 'equalp)
+             ;; A test of the program's own (SBCL's :TEST extension): kept, and
+             ;; called.  It used to become EQL, so (make-hash-table :test 'ci=)
+             ;; quietly made an EQL table and every lookup by an equal key missed.
+             ((fboundp v) v)
              (t 'eql))))
     ((eql v (function %eq-fn))    'eq)
     ((eql v (function %eql-fn))   'eql)
     ((eql v (function %equal-fn)) 'equal)
     ((eql v (function equalp))    'equalp)
+    ((functionp v) v)
     (t 'eql)))
+
+(defun %ht-standard-test-p (test)
+  "T for EQ, EQL, EQUAL and EQUALP -- the tests the bucket and address indexes
+   know how to hash for.  Any other test is the program's own: its table keeps
+   no index (the holder starts :NOHASH) and every lookup is the linear scan
+   calling the test, which is correct for any equivalence and asks nothing of
+   a :HASH-FUNCTION."
+  (or (eq test 'eq) (eq test 'eql) (eq test 'equal) (eq test 'equalp)))
+
+(defun define-hash-table-test (name hash-function)
+  "SBCL's SB-EXT:DEFINE-HASH-TABLE-TEST, as a function: let NAME, a symbol fbound
+   to an equivalence predicate, be a hash table's :TEST.  Any fbound symbol already
+   is one here (see %HT-CANONICALIZE-TEST), and HASH-FUNCTION is not needed by the
+   linear scan such a table uses, so this checks its arguments and returns NAME."
+  (unless (and (symbolp name) (fboundp name))
+    (error "define-hash-table-test: ~S is not a symbol naming a function." name))
+  (unless (or (functionp hash-function) (and (symbolp hash-function) (fboundp hash-function)))
+    (error "define-hash-table-test: ~S is not a function." hash-function))
+  name)
 
 (defun make-hash-table-args (options)
   "Internal worker: parse OPTIONS plist (`(:test eq :size 100 ...)`) and
    build a metadata-bearing hash-table.  Defaults: test=eql, rsize=2,
    rthresh=1, size=16."
-  (let ((test 'eql) (rsize 2) (rthresh 1) (size 16) (cur options))
+  (let ((test 'eql) (rsize 2) (rthresh 1) (size 16) (sync nil) (cur options))
     (loop
       (when (null cur) (return nil))
       (when (null (cdr cur)) (return nil))
@@ -3153,7 +3334,8 @@
           ((eq k :test)             (setq test (%ht-canonicalize-test v)))
           ((eq k :size)             (setq size v))
           ((eq k :rehash-size)      (setq rsize v))
-          ((eq k :rehash-threshold) (setq rthresh v))))
+          ((eq k :rehash-threshold) (setq rthresh v))
+          ((eq k :synchronized)     (setq sync (if v t nil)))))
       (setq cur (cddr cur)))
     ;; Metadata is a PROPER 5-list: (test rsize rthresh size bucket-holder).
     ;; bucket-holder = (vec-or-flag count . strcmp?) — a mutable cell that
@@ -3171,16 +3353,19 @@
     ;; by %HT-EQUALP-HASH (case-folded, = numbers alike) and buckets compare
     ;; with EQUALP.  They used to be linear for good -- cl-bench's MIXBAG,
     ;; 16k mixed keys, was 840x SBCL.
-    (let ((holder (cons nil
+    (let ((holder (cons (if (%ht-standard-test-p test) nil (%ht-nohash))
                         (cons 0 (cond ((eq test 'equal) t)
                                       ((eq test 'equalp) :equalp)
                                       (t nil))))))
       ;; The 7th element, (EPOCH), is the ADDRESS INDEX's cell for EQ/EQL
       ;; tables -- see %HT-ADDR-CELL.  Tables built without it (the 0-arg path,
       ;; a core made before it existed) never index object keys by address.
+      ;; The 8th, SYNC, is SBCL's :SYNCHRONIZED as given (SB-EXT:HASH-TABLE-
+      ;; SYNCHRONIZED-P reports it; %HT-SYNCHRONIZED-P).  It changes nothing else:
+      ;; a table is only ever mutated by the thread that made it here.
       (cons nil
             (cons (%ht-tag)
-                  (list test rsize rthresh size holder (cons nil nil)))))))
+                  (list test rsize rthresh size holder (cons nil nil) sync))))))
 
 ;;; ============================================================
 ;;; Gensym (for macro expansion)
@@ -3282,6 +3467,11 @@
 (defun %rt-enter-locked () 0)
 (declaim (overridable %rt-leave-locked))
 (defun %rt-leave-locked () 0)
+(declaim (overridable %rt-abandon))
+(defun %rt-abandon ()
+  "Release the runtime lock entirely if this thread holds it (net/hosted-sync.lisp); a no-op
+   where nothing takes it."
+  0)
 
 (defun %rt-enter ()
   (if (= (mem-ref #x10000DB8 :u32) 0) 0 (%rt-enter-locked)))
@@ -3371,11 +3561,12 @@
 ;;; every image that has not declared it is running Lisp on more than one
 ;;; thread — so a single-threaded ./modus, every bare-metal image and every
 ;;; ANSI gate runner pays one 32-bit load and a branch on the read path and
-;;; reaches the identical code.  The MAIN thread of an armed image is unarmed
-;;; too: its FS base is 0 (nothing ever wrote the self slot), %DYNB-BLOCK
-;;; answers 0, and it shallow-binds exactly as before.  That is deliberate and
-;;; it is not a gap: main IS region 0's mutator, so a binding main publishes
-;;; into the globals table creates no cross-region pointer.
+;;; reaches the identical code.  The MAIN thread of an armed image has no
+;;; WINDOW block: its FS base is 0 (nothing ever wrote the self slot) and
+;;; %DYNB-BLOCK answers 0.  It used to shallow-bind for that reason, which was
+;;; right for the collector (main IS region 0's mutator) and wrong for CL: every
+;;; other thread read main's bindings.  It binds in a stack of its own now --
+;;; THE MAIN THREAD'S BINDING STACK, below.
 (defun %dynb-block ()
   "This thread's per-thread window BLOCK, or 0 when it has none.
 
@@ -3392,6 +3583,108 @@
         (if (>= hi #x80000000)
             (+ (%conv-addr #x10000000) (+ (* (* (- hi 4294967296) 65536) 65536) lo))
             (+ (%conv-addr #x10000000) (+ (* (* hi 65536) 65536) lo))))))
+
+;;; ---- THE MAIN THREAD'S BINDING STACK (#x10000D60) ----
+;;;
+;;; A LET of a special on the MAIN thread used to write the globals pair --
+;;; shallow binding -- even with threads running, so a worker reading a
+;;; special it had not bound saw main's binding: (let ((*x* :main)) (join-thread
+;;; (make-thread (lambda () *x*)))) answered :MAIN where CL (and SBCL) answer
+;;; the global value.  secp256k1-fast's per-call scratch specials then made main
+;;; and a worker share scratch ("ECDH produced the point at infinity").
+;;;
+;;; So main has a binding stack too, in the same layout as a worker's window
+;;; block (C50 next, C58 depth, C60 extension stack, C70 wide filter), in raw
+;;; memory of its own (net/hosted-sync.lisp %DYNB-MAIN-INIT maps it at boot).
+;;; Its address cannot be main's window block: main's window IS the low block,
+;;; whose C50..FFF are process-global words.  The word at #x10000D60 holds the
+;;; block's SEGMENT DELTA (block - #x10000000), the same encoding as the self
+;;; slot, so the collector reaches the entries exactly as it reaches a worker's
+;;; (EMIT-DYNBIND-ROOT-SCAN, the stop-the-world and parked-actor scans).  Its
+;;; LOW BYTE is a flag, the delta being page-aligned:
+;;;
+;;;   0            no stack (bare metal, every other image): main binds
+;;;                shallowly, exactly as before.
+;;;   delta | 1    LOG MODE, threads not yet declared.  Main binds shallowly
+;;;                (the unarmed path is untouched), and every LET of a special
+;;;                also pushes [key][OUTER value] here (the compiler's
+;;;                %MLOG-PUSH-FORM; PROGV's %PROGV-SET), popped by its cleanup.
+;;;   delta        DEEP MODE, threads declared (gate #x10000DB8 open).  Main
+;;;                binds in this stack like any worker; the globals pair keeps
+;;;                the GLOBAL value.
+;;;
+;;; WHY A LOG.  Threads are declared at the first MAKE-THREAD, and main is
+;;; usually inside bindings by then -- LOAD's *PACKAGE* / *READTABLE*, or the
+;;; LET around the MAKE-THREAD itself.  Those were made shallowly, so the
+;;; global values exist only in the cleanups' saved lexicals, out of reach.
+;;; The log records them; %DYNB-MAIN-ARM (at %RT-THREADS-ON, gate still shut)
+;;; turns the log into deep bindings -- each entry takes the value the binding
+;;; above it saved, the innermost one the pair's current value, and the pair
+;;; gets back the outermost entry's saved value: the global.  The values are
+;;; GC roots in both modes (they are live objects either way).
+(defun %dynb-main-block ()
+  "Address of the main thread's binding stack's block (see THE MAIN THREAD'S
+   BINDING STACK), or 0 when it has none.  The flag byte is masked off."
+  (let ((lo (logand (mem-ref #x10000D60 :u32) #xFFFFFF00))
+        (hi (mem-ref #x10000D64 :u32)))
+    (if (eql hi 0)
+        (if (eql lo 0) 0 (+ (%conv-addr #x10000000) lo))
+        (if (>= hi #x80000000)
+            (+ (%conv-addr #x10000000) (+ (* (* (- hi 4294967296) 65536) 65536) lo))
+            (+ (%conv-addr #x10000000) (+ (* (* hi 65536) 65536) lo))))))
+
+(defun %dynb-bblk ()
+  "THIS thread's BINDING block: its window block, or on the main thread (no
+   window block) main's binding stack -- 0 when it has neither, i.e. when it
+   binds shallowly.  %DYNB-BLOCK keeps answering 0 on main: every other user of
+   it asks 'am I main / do I own a region', not 'where are my bindings'."
+  (let ((b (%dynb-block)))
+    (if (eql b 0) (%dynb-main-block) b)))
+
+(defun %mlog-main-p ()
+  "T on the main thread (no window block of its own)."
+  (and (eql (mem-ref #x10000C30 :u32) 0) (eql (mem-ref #x10000C34 :u32) 0)))
+
+;;; LOG MODE'S FAST PATH IS INLINE (mvm/compiler.lisp %MLOG-PUSH-FORM): the log
+;;; lives at a FIXED address on the targets that have it (x86-64 hosted: block
+;;; #x10010000; threaded hosted AArch64: #x10020000, the layout's :MAIN-DYNB --
+;;; written (%LAYOUT :MAIN-DYNB #x10010000 OFF) here; entries from block+0x1000,
+;;; 896 of them before the 64-entry
+;;; headroom), and the inline push and pop keep both the next-free word (C50)
+;;; and the depth (C58).  These two are its slow paths: a full log, and the
+;;; pops that match a full log's pushes.  The ORDER is the inline one: entry,
+;;; next-free, depth; pop: depth, next-free.
+(defun %mlog-push (key saved)
+  "LOG MODE, the log full (see THE MAIN THREAD'S BINDING STACK): COUNT the push
+   (blk+0xC68), so its pop is matched; such a binding just stays shallow."
+  (when (%mlog-main-p)
+    (let ((blk (%dynb-main-block)))
+      (unless (eql blk 0)
+        (let ((d (mem-ref (+ blk #xC58) :u64)))
+          (if (or (> (mem-ref (+ blk #xC68) :u64) 0) (>= d 896))
+              (setf (mem-ref (+ blk #xC68) :u64) (+ (mem-ref (+ blk #xC68) :u64) 1))
+              (let ((a (%dynb-next blk)))
+                (setf (mem-ref a :u64) key)
+                (setf (mem-ref (+ a 8) :u64) saved)
+                (%dynb-set-top blk (+ a 16) (+ d 1))))))))
+  saved)
+
+(defun %mlog-pop (key)
+  "The matching push's cleanup: undo a counted push, else pop the top entry
+   when it is KEY's (a LET* init that threw before its binding was made leaves
+   the top to the binding below)."
+  (when (%mlog-main-p)
+    (let ((blk (%dynb-main-block)))
+      (unless (eql blk 0)
+        (let ((sk (mem-ref (+ blk #xC68) :u64))
+              (d (mem-ref (+ blk #xC58) :u64)))
+          (if (> sk 0)
+              (setf (mem-ref (+ blk #xC68) :u64) (- sk 1))
+              (when (> d 0)
+                (let ((a (- (%dynb-next blk) 16)))
+                  (when (eql (mem-ref a :u64) key)
+                    (%dynb-set-top blk a (- d 1))))))))))
+  0)
 
 (defun %own-region-object-p (x)
   "T when X is a heap object inside THIS thread's own region pair -- the
@@ -3624,7 +3917,7 @@
    whole mechanism exists to prevent, and it would additionally desynchronise
    the stack so the matching %DYNUNBIND truncated somebody else's entry."
   (error "dynamic binding stack exhausted (~D nested specials) for key ~S"
-         (%dynb-capacity (%dynb-block)) key))
+         (%dynb-capacity (%dynb-bblk)) key))
 
 ;;; ---- UNBOUND, as a value a cell can hold ----
 ;;;
@@ -3645,6 +3938,16 @@
   "The value a globals cell holds while its special is unbound."
   (%word->val #x0BADB0B5))
 
+;;; THE ARMED MAIN THREAD'S PUSH AND POP (inline in %DYNBIND and %DYNUNBIND)
+;;; at the block's fixed addresses (net/hosted-sync.lisp %DYNB-MAIN-INIT:
+;;; x86-64 hosted #x10010000, so the delta word reads #x10000; threaded hosted
+;;; AArch64 #x10020000 -- each spelled (%LAYOUT :MAIN-DYNB #x10010000 OFF), a
+;;; literal at compile time): next-free C50, depth C58, entries from +0x1000,
+;;; index cache +0x4C00, wide filter +0x5000.  The same
+;;; stores %DYNBIND / %DYNB-UNWIND make through the generic helpers, in raw
+;;; fixnum arithmetic and no calls -- the generic path made a LET of three
+;;; specials 7x dearer on main once a thread had run.  Order as there: entry,
+;;; next-free, depth (the collector scans DEPTH entries), then filter, cache.
 (defun %dynbind (key val)
   "Establish a dynamic binding of the global named by KEY (a name hash).
    A drop-in replacement for the SET-SYMBOL-VALUE that COMPILE-LET-WITH-
@@ -3681,15 +3984,34 @@
        rebuilt, and two threads inserting the same key must not both win.
        So the insert keeps the lock.
    A worker NEVER reaches this arm once its window is installed (its block is
-   non-zero), so main's shallow binding is still the global value a worker
-   reads for a special it has not bound -- the semantics test/hosted-
-   dynbind.lisp and test/main-bind-armed.lisp pin.  (The READER-ERROR an
+   non-zero).  SINCE 2026-11-27 main does not reach it either where it has a
+   binding stack of its own (x86-64 hosted: see THE MAIN THREAD'S BINDING
+   STACK, whose fixed-address push is inline just above), because main's
+   shallow binding WAS the global value a worker read for a special it had not
+   bound; test/thread-bindings.lisp holds that against SBCL.  The arm stays
+   for a main thread without a stack (the other threaded targets).  (The READER-ERROR an
    earlier attempt at this recorded did not reproduce on this tree, nor on a
    rebuild of the commit that recorded it with the change re-applied; that
    tree failed hosted-dynbind identically with and without the change.)"
   (if (eql (mem-ref #x10000DB8 :u32) 0)
       (%gv-set key val)
-      (let ((blk (%dynb-block)))
+      (if (and (eq (mem-ref #x10000C30 :u32) 0) (eq (mem-ref #x10000C34 :u32) 0)
+               (eq (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eq (mem-ref #x10000D64 :u32) 0)
+               ;; %DYNB-MAIN-PUSH, inline
+               (< (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC58) :u64)) 896))
+          (let ((n (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC50) :u64)))
+                (d (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC58) :u64)))
+                (fa (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand key 4095))))
+            (setf (mem-ref n :u64) key)
+            (setf (mem-ref (%fixnum-+ n 8) :u64) val)
+            (setf (mem-ref (+ (%layout :main-dynb #x10010000) #xC50) :u64) (%fixnum-+ n 16))
+            (setf (mem-ref (+ (%layout :main-dynb #x10010000) #xC58) :u64) (%fixnum-+ d 1))
+            (let ((v (the fixnum (mem-ref fa :u8))))
+              (when (< v 255) (setf (mem-ref fa :u8) (%fixnum-+ v 1))))
+            (setf (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x4C00) (%fixnum-+ (logand key 511) (logand key 511))) :u16)
+                  (%fixnum-+ d 1))
+            val)
+      (let ((blk (%dynb-bblk)))
         (if (eql blk 0)
             ;; ARMED, NO BLOCK: the main thread (see THE ARMED MAIN THREAD
             ;; in the docstring).  An EXISTING pair is stored in place, unlocked, like
@@ -3724,7 +4046,7 @@
                                           (+ #x3C00 (ash (logand key 511) 1)))
                                        :u16)
                               (+ d 1))))
-                    val)))))))
+                    val))))))))
 
 (defun %dynunbind (key saved)
   "Undo the matching %DYNBIND.  SAVED is the value the compiler read before
@@ -3733,15 +4055,35 @@
    the entry below the one it truncates away."
   (if (eql (mem-ref #x10000DB8 :u32) 0)
       (%gv-set key saved)
-      (let ((blk (%dynb-block)))
+      (if (and (eq (mem-ref #x10000C30 :u32) 0) (eq (mem-ref #x10000C34 :u32) 0)
+               (eq (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eq (mem-ref #x10000D64 :u32) 0)
+               ;; %DYNB-MAIN-POP, inline
+               (> (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC58) :u64)) 0)
+               (eq (mem-ref (%fixnum-- (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC50) :u64)) 16) :u64) key))
+          (let ((n (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC50) :u64)))
+                (d (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC58) :u64)))
+                (fa (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand key 4095))))
+            (setf (mem-ref (+ (%layout :main-dynb #x10010000) #xC58) :u64) (%fixnum-- d 1))
+            (setf (mem-ref (+ (%layout :main-dynb #x10010000) #xC50) :u64) (%fixnum-- n 16))
+            (let ((v (the fixnum (mem-ref fa :u8))))
+              (when (and (> v 0) (< v 255)) (setf (mem-ref fa :u8) (%fixnum-- v 1))))
+            saved)
+      (let ((blk (%dynb-bblk)))
         (if (eql blk 0)
             (let ((cl (%gv-cell key)))
               (if cl (progn (set-cdr cl saved) saved) (set-symbol-value key saved)))
             (let ((d (%dynb-depth blk)))
-              (if (<= d 0)
+              (if (and (> d 0)
+                       (eql (%dynb-unwind blk key (- (%dynb-next blk) 16) (- d 1)) 1))
                   saved
-                  (progn (%dynb-unwind blk key (- (%dynb-next blk) 16) (- d 1))
-                         saved)))))))
+                  ;; NOTHING OF KEY'S ON TOP.  On the MAIN thread that is a
+                  ;; binding made shallowly -- before its stack existed, or
+                  ;; past the log's headroom (%MLOG-PUSH) -- so it is undone
+                  ;; shallowly.  A worker's never were: nothing to undo.
+                  (if (and (eql (%dynb-block) 0) (eql (%dynb-lookup blk key) 0))
+                      (let ((cl (%gv-cell key)))
+                        (if cl (progn (set-cdr cl saved) saved) (set-symbol-value key saved)))
+                      saved))))))))
 
 (defun set-symbol-value (name-hash value)
   "Set a global variable by its tagged name hash.  O(1) via the globals
@@ -3753,7 +4095,7 @@
   ;; table: that is a different operation with a different (and still open)
   ;; cross-region story, and it is not what a LET does.
   (unless (eql (mem-ref #x10000DB8 :u32) 0)
-    (let ((blk (%dynb-block)))
+    (let ((blk (%dynb-bblk)))
       (unless (eql blk 0)
         (let ((a (%dynb-lookup blk name-hash)))
           (unless (eql a 0)
@@ -3849,6 +4191,24 @@
       0
       (let ((lo (mem-ref #x10000C30 :u32))
             (hi (mem-ref #x10000C34 :u32)))
+        ;; MAIN (no window block): its binding stack, if it has one.
+        (when (and (eq hi 0) (eq lo 0))
+          (setq lo (logand (mem-ref #x10000D60 :u32) #xFFFFFF00))
+          (setq hi (mem-ref #x10000D64 :u32))
+          ;; THE FIXED x86-64 ONE, fused at its constant addresses (see THE
+          ;; ARMED MAIN THREAD'S PUSH AND POP): the filter, then the index cache.
+          (when (and (eq lo (+ (%layout :main-dynb #x10010000) -268435456)) (eq hi 0))
+            (return-from %dynb-value-addr
+              (if (eq (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand key 4095)) :u8) 0)
+                  0
+                  (let ((ix (the fixnum (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x4C00) (%fixnum-+ (logand key 511) (logand key 511))) :u16))))
+                    (let* ((i2 (%fixnum-+ ix ix)) (i4 (%fixnum-+ i2 i2))
+                           (i8 (%fixnum-+ i4 i4)) (i16 (%fixnum-+ i8 i8)))
+                      (if (and (> ix 0)
+                               (<= ix (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC58) :u64)))
+                               (eq (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #xFF0) i16) :u64) key))
+                          (%fixnum-+ (+ (%layout :main-dynb #x10010000) #xFF8) i16)
+                          (%dynb-lookup (%conv-addr (%layout :main-dynb #x10010000)) key))))))))
         (if (and (eq hi 0) (eq lo 0))
             0
             (let* ((blk (if (eq hi 0)
@@ -4003,7 +4363,12 @@
    (unbound comes back as the unbound marker), memoising the cell."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
+                   ;; main's own stack: the cell is right while main holds no
+                   ;; binding of the key (its filter counter, fixed address)
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand %gv-key 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (let ((%gv-c (%gv-memo-cell %gv-key %gv-slot)))
         (if %gv-c (cdr %gv-c) (%gv-save %gv-key)))
       (%gv-save %gv-key)))
@@ -4033,7 +4398,12 @@
    cell -- flushing the cache -- when there is none)."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
+                   ;; main's own stack: the cell is right while main holds no
+                   ;; binding of the key (its filter counter, fixed address)
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand %gv-key 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (let ((%gv-c (%gv-memo-cell %gv-key %gv-slot)))
         (if %gv-c
             (progn (set-cdr %gv-c %gv-val) %gv-val)
@@ -4044,7 +4414,8 @@
   "%DYNBIND through the cell cache: its unarmed arm is %GV-SET (see there)."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))) ; ARMED MAIN THREAD
       (%gv-set-c %gv-key %gv-val %gv-slot)
       (%dynbind %gv-key %gv-val)))
 
@@ -4052,7 +4423,8 @@
   "%DYNUNBIND through the cell cache: its unarmed arm is %GV-SET too."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))) ; ARMED MAIN THREAD
       (%gv-set-c %gv-key %gv-saved %gv-slot)
       (%dynunbind %gv-key %gv-saved)))
 
@@ -4061,7 +4433,12 @@
    cell's value on an unarmed image, else %GV-SAVE (thread bindings first)."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
+                   ;; main's own stack: the cell is right while main holds no
+                   ;; binding of the key (its filter counter, fixed address)
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand %gv-key 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (cdr %gv-cell)
       (%gv-save %gv-key)))
 
@@ -4070,7 +4447,8 @@
    store into the cell (%GV-SET's in-place update, without the probe)."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))) ; ARMED MAIN THREAD
       (progn (set-cdr %gv-cell %gv-val) %gv-val)
       (%dynbind %gv-key %gv-val)))
 
@@ -4078,7 +4456,8 @@
   "%DYNUNBIND through a cell baked at a runtime compile."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))) ; ARMED MAIN THREAD
       (progn (set-cdr %gv-cell %gv-saved) %gv-saved)
       (%dynunbind %gv-key %gv-saved)))
 
@@ -4088,7 +4467,12 @@
    the cell, else %GV-SET (this thread's binding first)."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
+                   ;; main's own stack: the cell is right while main holds no
+                   ;; binding of the key (its filter counter, fixed address)
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand %gv-key 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (progn (set-cdr %gv-cell %gv-val) %gv-val)
       (%gv-set %gv-key %gv-val)))
 
@@ -4421,6 +4805,18 @@
                  (loop (when (>= i len) (return-from subseq r))
                    (%word-aset r i (%word-aref seq (+ start i)))
                    (setq i (+ i 1)))))))))
+;; A NARROW string where SUBSEQ makes word strings (the web image): the
+  ;; byte codes into the word string's slots.  The general path below stored
+  ;; each through %ASET-SLOW.
+  (when (and (%prim-base-string-p seq) (not (%base-subseq-p)))
+    (let* ((n (array-length seq))
+           (end (if (and end-arg (car end-arg)) (car end-arg) n)))
+      (when (and (fixnump start) (fixnump end) (<= 0 start) (<= start end) (<= end n))
+        (let* ((len (- end start)) (r (%make-string-array len)) (i 0))
+          (when (%prim-simple-string-p r)
+            (loop (when (>= i len) (return-from subseq r))
+              (%word-aset r i (%u8-ref seq (+ start i)))
+              (setq i (+ i 1))))))))
   ;; An EXPLICIT nil end (CL: (subseq s start nil)) means \"to the end\" —
   ;; same as omitting it.  Guarding on end-arg alone left end=NIL, which the
   ;; array path then fed to (- end start) → TYPE-ERROR (the list path tolerates
@@ -4468,6 +4864,7 @@
                              (eq (obj-subtag seq) #x12)) (%make-f32-vector len))
                        ((and (not (consp seq)) (not (%mda-p seq))
                              (eq (obj-subtag seq) #x17)) (%make-u32-vector len))
+                       ((%f64-bare-p seq) (%make-f64-vector len))
                        (t (make-array len)))))
         (let ((i 0))
           (cond
@@ -4480,6 +4877,8 @@
              (%bulk-copy-u8 result 0 seq start len) result)
             ((%bulk-copy-u32-ok-p result seq)
              (%bulk-copy-u32 result 0 seq start len) result)
+            ((%bulk-copy-f64-ok-p result seq)
+             (%bulk-copy-f64 result 0 seq start len) result)
             ((%bulk-copy-ok-p result seq)
              (%bulk-copy result 0 seq start len) result)
             (t
@@ -4513,3 +4912,117 @@
    is empty, so this is always NIL."
   (let ((g (getenv x)))
     (and g (stringp g) (> (length g) 0) g)))
+
+;;; ---- Unicode case, letters and digits ----------------------------------------------------
+;;; The code-point primitives every case-folding site uses: the character predicates,
+;;; CHAR-UPCASE / CHAR-DOWNCASE, STRING-UPCASE and friends, STRING-EQUAL / CHAR-EQUAL, the
+;;; reader's symbol case and digits, and the printer's case.  ASCII is arithmetic; everything
+;;; at or above 128 is a binary search of the tables generated below from SBCL, so modus folds
+;;; case exactly as SBCL does (it used to stop at ASCII: (char-upcase #\LATIN_SMALL_LETTER_E_WITH_ACUTE)
+;;; was itself, and comb's \w missed every non-ASCII letter).  CODE arguments are char codes,
+;;; never characters; the results are codes, or NIL.
+
+(defun %uc-val (tbl i)
+  "Integer I of table TBL: four characters, base 40, from (code-char 40)."
+  (let ((p (* i 4)))
+    (+ (* (- (%ensure-char-code (aref tbl p)) 40) 64000)
+       (* (- (%ensure-char-code (aref tbl (+ p 1))) 40) 1600)
+       (* (- (%ensure-char-code (aref tbl (+ p 2))) 40) 40)
+       (- (%ensure-char-code (aref tbl (+ p 3))) 40))))
+
+(defun %uc-row (tbl width code)
+  "The last row of TBL (WIDTH integers a row) whose first integer is <= CODE, or -1."
+  (let ((lo 0)
+        (hi (- (ash (array-length tbl) (if (= width 2) -3 -4)) 1))
+        (best -1))
+    (loop
+      (when (> lo hi) (return best))
+      (let ((mid (ash (+ lo hi) -1)))
+        (if (<= (%uc-val tbl (* mid width)) code)
+            (progn (setq best mid) (setq lo (+ mid 1)))
+            (setq hi (- mid 1)))))))
+
+(defun %uc-in (tbl code)
+  "True when CODE is in one of range table TBL's lo..hi ranges."
+  (let ((r (%uc-row tbl 2 code)))
+    (and (>= r 0) (<= code (%uc-val tbl (+ (* r 2) 1))))))
+
+(defun %uc-map (tbl code)
+  "CODE through case-run table TBL: CODE + delta inside a run, else CODE."
+  (let ((r (%uc-row tbl 4 code)))
+    (if (< r 0)
+        code
+        (let* ((i (* r 4))
+               (lo (%uc-val tbl i)))
+          (if (and (<= code (%uc-val tbl (+ i 1)))
+                   (= 0 (mod (- code lo) (%uc-val tbl (+ i 3)))))
+              (+ code (- (%uc-val tbl (+ i 2)) #x110000))
+              code)))))
+
+(defun %code-upcase (code)
+  (cond ((< code 97) code)
+        ((<= code 122) (- code 32))
+        ((< code 128) code)
+        (t (%uc-map (%uc-upcase-table) code))))
+(defun %code-downcase (code)
+  (cond ((< code 65) code)
+        ((<= code 90) (+ code 32))
+        ((< code 128) code)
+        (t (%uc-map (%uc-downcase-table) code))))
+(defun %code-upper-p (code)
+  (if (< code 128) (and (>= code 65) (<= code 90)) (%uc-in (%uc-upper-table) code)))
+(defun %code-lower-p (code)
+  (if (< code 128) (and (>= code 97) (<= code 122)) (%uc-in (%uc-lower-table) code)))
+(defun %code-both-case-p (code)
+  (if (< code 128)
+      (or (and (>= code 65) (<= code 90)) (and (>= code 97) (<= code 122)))
+      (%uc-in (%uc-both-table) code)))
+(defun %code-alpha-p (code)
+  (if (< code 128)
+      (or (and (>= code 65) (<= code 90)) (and (>= code 97) (<= code 122)))
+      (%uc-in (%uc-alpha-table) code)))
+(defun %code-digit-weight (code radix)
+  "DIGIT-CHAR-P on a code: its weight in RADIX, or NIL.  Non-ASCII decimal digits (Arabic-Indic,
+   Devanagari, fullwidth ...) weigh 0..9 as in SBCL."
+  (let ((w (cond ((< code 48) nil)
+                 ((<= code 57) (- code 48))
+                 ((< code 65) nil)
+                 ((<= code 90) (- code 55))
+                 ((< code 97) nil)
+                 ((<= code 122) (- code 87))
+                 ((< code 128) nil)
+                 (t (let* ((tbl (%uc-digit-table))
+                           (r (%uc-row tbl 2 code)))
+                      (and (>= r 0) (<= code (%uc-val tbl (+ (* r 2) 1)))
+                           (- code (%uc-val tbl (* r 2)))))))))
+    (and w (< w radix) w)))
+(defun %code-fold (code)
+  "The key CHAR-EQUAL compares: CHAR-DOWNCASE of CHAR-UPCASE."
+  (if (< code 128)
+      (if (and (>= code 65) (<= code 90)) (+ code 32) code)
+      (%code-downcase (%code-upcase code))))
+
+;;; BEGIN GENERATED UNICODE TABLES -- written by scripts/gen-unicode-case.lisp from SBCL 2.2.9.debian; do not edit.
+;;; Code points >= 128 only (ASCII is arithmetic in %CODE-UPCASE and friends).
+(defun %UC-ALPHA-TABLE ()
+  "ALPHA-CHAR-P ranges: lo hi ... (583 rows)"
+  "((,2((,2((,=((,=((,B((,B((,H((-6((-8((..((.0((9A((9F((:)((:8((:<((:D((:D((:F((:F((>(((>,((>.((>/((>2((>5((>7((>7((>>((>>((>@((>B((>D((>D((>F((?1((?3((A5((A7((DI((E*((I/((I1((J.((J1((J1((J9((K7((M0((MJ((N(((N*((O0()(2()).())/())1()+C()+E()+E(),-(),.(),6(),7(),B(),D(),G(),G()-0()-0()-2()-O().E()0M()11()11()1J()2B()2L()2M()3*()3*()30()3E()3J()3J()4,()4,()40()40()4H()58()5@()5J()70()7D()7F()7M()9D();)();-();-();@();@();H()<)()<9()<H()<M()=,()=/()=0()=3()=H()=J()>(()>*()>*()>.()>1()>5()>5()>F()>F()?,()?-()?/()?1()?@()?A()?L()?L()@-()@2()@7()@8()@;()A(()A*()A0()A2()A3()A5()A6()A8()A9()B1()B4()B6()B6()BJ()BL()C5()C=()C?()CA()CC()D0()D2()D8()D:()D;()D=()DA()DE()DE()E0()E0()E@()EA()F1()F1()F=()FD()FG()FH()FK()G8()G:()G@()GB()GC()GE()GI()GM()GM()HD()HE()HG()HI()I1()I1()IC()IC()IE()IJ()IN()J(()J*()J-()J1()J2()J4()J4()J6()J7()J;()J<()J@()JB()JF()K)()K@()K@()LM()M,()M.()M0()M2()MH()MJ()N1()N5()N5()O(()O*()O0()O1(*(((*(((*(-(*(4(*(6(*(8(*(:(*)((*)*(*)3(*)5(*)9(*)=(*)=(**6(**6(**8(**9(**I(**J(*+5(*+<(*+>(*+@(*+B(*,B(*,E(*,E(*-.(*-.(*-4(*-6(*-?(*-A(*.2(*.7(*.=(*.N(*/*(*/A(*/C(*/K(*/M(*/M(*0((*0.(*1A(*2H(*2J(*2K(*30(*36(*4I(*4J(*4L(*4L(*4O(*5((*5*(*5*(*5-(*5-(*54(*57(*59(*5?(*5A(*5C(*5E(*5E(*5G(*5G(*5J(*5K(*5M(*6((*6*(*6+(*65(*65(*68(*6<(*6>(*6>(*7,(*7/(*8((*8((*9@(*9G(*9I(*:D(*;8(*;<(*>8(*?:(*?O(*?O(*@8(*@=(*@B(*@E(*@I(*@I(*@M(*@N(*A.(*A0(*A5(*AA(*AN(*AN(*B8(*C5(*C7(*C7(*C=(*C=(*C@(*DB(*DD(*M((*M*(*M-(*M0(*M6(*M8(*M8(*M:(*M=(*M@(*N@(*NB(*NE(*NH(*O@(*OB(*OE(*OH(*ON(+(((+(((+(*(+(-(+(0(+(>(+(@(+*((+**(+*-(+*0(++J(+,H(+-/(+-@(+/E(+/H(+/M(+0)(+?<(+??(+?O(+@)(+@B(+@H(+BB(+BI(+C((+C0(+C<(+C>(+CA(+D((+D9(+DH(+E1(+E@(+EL(+EN(+F((+F8(+GC(+H?(+H?(+HD(+HD(+J8(+L?(+LH(+LL(+LO(+MH(+MJ(+MJ(+N((+OE(,(((,(F(,*((,*E(,*H(,*L(,+0(,,3(,,8(,-)(,.8(,.N(,/0(,0<(,2?(,2?(,4M(,6+(,6=(,6C(,8+(,8H(,9.(,9/(,9:(,:=(,;0(,<+(,=-(,=/(,=:(,>5(,>8(,>@(,A)(,A,(,A.(,A1(,A5(,A6(,A@(,F7(,H((,NM(,O((,O-(,O0(-(-(-(0(-(5(-(8(-(?(-(A(-(A(-(C(-(C(-(E(-(E(-(G(-)=(-)@(-*L(-*N(-+,(-+.(-+.(-+2(-+4(-+6(-+<(-+@(-+C(-+F(-+K(-,((-,4(-,:(-,<(-,>(-,D(-/A(-/A(-/O(-/O(-08(-0D(-32(-32(-37(-37(-3:(-3C(-3E(-3E(-3I(-3M(-4,(-4,(-4.(-4.(-40(-40(-42(-45(-47(-4A(-4D(-4G(-4M(-5)(-5.(-5.(-6;(-6<(/)@(/*F(/*H(/+N(/,((//4(//;(//>(//B(//C(/0((/0M(/0O(/0O(/1-(/1-(/10(/2?(/2G(/2G(/30(/3F(/4((/4.(/40(/46(/48(/4>(/4@(/4F(/4H(/4N(/5((/5.(/50(/56(/58(/5>(/7?(/7?(/C5(/C6(/D9(/D=(/DC(/DD(/DI(/FN(/G-(/G/(/G1(/I:(/I<(/I?(/IE(/JF(/JI(/M.(/M@(/N2(/O@(/OO(04H(495(4;0(A?:(A@((B5,(B6H(B7M(B8((B>D(B>H(B?/(B?:(B?;(B@((BA.(BA?(BB5(BB8(BD-(BE7(BE?(BEB(BH0(BH3(BI.(BI0(BI7(BJO(BK1(BK3(BK5(BK7(BK:(BK<(BL*(BLH(BN+(BN:(BOC(C)2(C)7(C);(C);(C)=(C)=(C)J(C*=(C*H(C+6(C,((C,D(C,L(C.*(C.G(C.G(C/0(C/4(C/6(C/?(C/J(C/N(C0((C1((C1@(C1B(C1D(C1K(C28(C2N(C3*(C3*(C3.(C47(C49(C49(C4=(C4>(C4A(C4E(C4H(C4H(C4J(C4J(C5;(C5=(C5@(C5J(C6*(C6,(C69(C6>(C6A(C6F(C6I(C6N(C70(C76(C78(C7>(C7@(C8B(C8D(C8M(C90(C<*(C<H(J<+(J<8(J<N(J=+(J>3(OI@)(*E)(*H)(-9)(.8)(.>)(.K)(.O)(/-)(/-)(//)(/8)(/:)(/F)(/H)(/L)(/N)(/N)(0()(0))(0+)(0,)(0.)(2I)(3C)(<E)(=0)(>G)(>J)(@/)(A0)(A;)(D8)(D<)(D>)(GL)(HI)(I:)(IA)(J2)(J>)(LF)(LJ)(LO)(M*)(M/)(M2)(M7)(M:)(M<)(N8)(NC)(NE)(O6)(O8)(OJ)(OL)(OM)(OO))(5))(8))(E)))@)),B))68))7,))70))88))9@)):7)):E));0));2));9));@))<=))<H))==))=@))>;))>@))>G))@())CM))D8))E3))E8))F3))F8))G7))G@))HK))LH)*,>)*,H)*-5)*-@)*-G)*1@)*1E)*1H)*1H)*1J)*2M)*2O)*3()*3,)*3,)*3/)*3E)*4()*4>)*4H)*5>)*70)*7B)*7D)*7E)*8()*8=)*8H)*99)*;0)*<?)*<F)*<G)*>8)*>8)*>H)*>K)*>M)*>O)*?))*?C)*@H)*A<)*A@)*B4)*C0)*C7)*C9)*D,)*DH)*F-)*F8)*FM)*G0)*GB)*H()*H9)*K0)*M()*N8)*OB)+(()+)2)+<K)+>/)+@+)+A/)+B()+B@)+C3)+D.)+E0)+F*)+F.)+F.)+F;)+GB)+H))+H,)+HB)+HB)+HD)+HD)+I@)+J))+J+)+JC)+LH)+LN)+M()+M()+M*)+M-)+M/)+M=)+M?)+MH)+N()+O.),(-),(4),(7),(8),(;),)(),)*),)0),)2),)3),)5),)9),)=),)=),*(),*(),*5),*9),.8),/D),0/),02),1@),2G),34),35),37),37),8(),9.),:0),:3),;0),<7),<L),<L),>8),?:),A@),B1),L(),M?),N7),N7)-,H)-,H)--+)-.*)-.2)-.2)-.H)-.H)-/,)-0+)-0.)-01)-1@)-3()-9@)-9H)-9J)-:F)-;0)-;0)-<:)-=/)-@()-@.)-@0)-@1)-@3)-A0)-AF)-AF).+0).B1).H().LK)0A@)146)3I@)40.)9@()9N0)9N8)9O.):*():*E):+0):,7):,H):,K):-C):./):.5):.G):DH):F<):FH):FH):H;):HG):J8):J9):K0)>D4)>DH)?/B)E,H)E3N)E6()E?K)G)@)G,2)G,8)G,D)G,H)G-()G-0)G-9)JK0)JM4)JM6)JO,)JO.)JO/)JO2)JO2)JO5)JO6)JO9)JO<)JO>)JOI)JOK)JOK)JOM)K(+)K(-)K)E)K)G)K)J)K)M)K*,)K*.)K*4)K*6)K+))K++)K+.)K+0)K+4)K+6)K+6)K+:)K+@)K+B)K4-)K40)K4H)K4J)K5:)K5<)K62)K64)K6L)K6N)K7D)K7F)K86)K88)K9.)K90)K9H)K9J)K:@)K:B)K;2)K;4)K;;)N+0)N0,)N1@)N33)O)@)O)C)O)E)O*7)O*9)O*:)O*<)O*<)O*?)O*?)O*A)O*J)O*L)O*O)O+))O+))O++)O++)O+2)O+2)O+7)O+7)O+9)O+9)O+;)O+;)O+=)O+?)O+A)O+B)O+D)O+D)O+G)O+G)O+I)O+I)O+K)O+K)O+M)O+M)O+O)O+O)O,))O,*)O,,)O,,)O,/)O,2)O,4)O,:)O,<)O,?)O,A)O,D)O,F)O,F)O,H)O-))O-+)O-;)O-A)O-C)O-E)O-I)O-K)O.3*)LH*D@>*DA@*G14*G1@*G7-*G70*JO1*JO@*OB8+)@(+)M=")
+(defun %UC-UPPER-TABLE ()
+  "UPPER-CASE-P ranges: lo hi ... (579 rows)"
+  "((,H((-6((-8((->((.8((.8((.:((.:((.<((.<((.>((.>((.@((.@((.B((.B((.D((.D((.F((.F((.H((.H((.J((.J((.L((.L((.N((.N((/(((/(((/*((/*((/,((/,((/.((/.((/0((/0((/2((/2((/4((/4((/6((/6((/8((/8((/:((/:((/<((/<((/>((/>((/B((/B((/D((/D((/F((/F((/I((/I((/K((/K((/M((/M((/O((/O((0)((0)((0+((0+((0-((0-((0/((0/((02((02((04((04((06((06((08((08((0:((0:((0<((0<((0>((0>((0@((0@((0B((0B((0D((0D((0F((0F((0H((0H((0J((0J((0L((0L((0N((0N((1(((1(((1*((1*((1,((1,((1.((1.((10((10((12((12((14((14((16((16((18((19((1;((1;((1=((1=((1A((1B((1D((1D((1F((1G((1I((1K((1N((2)((2+((2,((2.((20((24((25((27((28((2:((2:((2<((2<((2>((2?((2A((2A((2D((2D((2F((2G((2I((2K((2M((2M((2O((3(((3,((3,((34((34((37((37((3:((3:((3=((3=((3?((3?((3A((3A((3C((3C((3E((3E((3G((3G((3I((3I((3K((3K((3N((3N((4(((4(((4*((4*((4,((4,((4.((4.((40((40((42((42((44((44((46((46((49((49((4<((4<((4>((4@((4B((4B((4D((4D((4F((4F((4H((4H((4J((4J((4L((4L((4N((4N((5(((5(((5*((5*((5,((5,((5.((5.((50((50((52((52((54((54((56((56((58((58((5:((5:((5<((5<((5>((5>((5@((5@((5B((5B((5D((5D((5F((5F((5H((5H((5J((5J((5L((5L((5N((5N((6(((6(((6*((6*((62((63((65((66((69((69((6;((6>((6@((6@((6B((6B((6D((6D((6F((6F((>(((>(((>*((>*((>.((>.((>7((>7((>>((>>((>@((>B((>D((>D((>F((>G((>I((?1((?3((?;((@7((@7((@@((@@((@B((@B((@D((@D((@F((@F((@H((@H((@J((@J((@L((@L((@N((@N((A(((A(((A*((A*((A,((A,((A.((A.((A7((A7((A9((A:((A=((BG((D(((D(((D*((D*((D,((D,((D.((D.((D0((D0((D2((D2((D4((D4((D6((D6((D8((D8((D:((D:((D<((D<((D>((D>((D@((D@((DB((DB((DD((DD((DF((DF((DH((DH((E*((E*((E,((E,((E.((E.((E0((E0((E2((E2((E4((E4((E6((E6((E8((E8((E:((E:((E<((E<((E>((E>((E@((E@((EB((EB((ED((ED((EF((EF((EH((EH((EJ((EJ((EL((EL((EN((EN((F(((F(((F*((F*((F,((F,((F.((F.((F0((F0((F2((F2((F4((F4((F6((F6((F8((F9((F;((F;((F=((F=((F?((F?((FA((FA((FC((FC((FE((FE((FH((FH((FJ((FJ((FL((FL((FN((FN((G(((G(((G*((G*((G,((G,((G.((G.((G0((G0((G2((G2((G4((G4((G6((G6((G8((G8((G:((G:((G<((G<((G>((G>((G@((G@((GB((GB((GD((GD((GF((GF((GH((GH((GJ((GJ((GL((GL((GN((GN((H(((H(((H*((H*((H,((H,((H.((H.((H0((H0((H2((H2((H4((H4((H6((H6((H8((H8((H:((H:((H<((H<((H>((H>((H@((H@((HB((HB((HD((HD((HF((HF((HH((HH((HJ((HJ((HL((HL((HN((HN((I(((I(((I*((I*((I,((I,((I.((I.((I1((J.(*B8(*C5(*C7(*C7(*C=(*C=(+-@(+/E(,H((,H((,H*(,H*(,H,(,H,(,H.(,H.(,H0(,H0(,H2(,H2(,H4(,H4(,H6(,H6(,H8(,H8(,H:(,H:(,H<(,H<(,H>(,H>(,H@(,H@(,HB(,HB(,HD(,HD(,HF(,HF(,HH(,HH(,HJ(,HJ(,HL(,HL(,HN(,HN(,I((,I((,I*(,I*(,I,(,I,(,I.(,I.(,I0(,I0(,I2(,I2(,I4(,I4(,I6(,I6(,I8(,I8(,I:(,I:(,I<(,I<(,I>(,I>(,I@(,I@(,IB(,IB(,ID(,ID(,IF(,IF(,IH(,IH(,IJ(,IJ(,IL(,IL(,IN(,IN(,J((,J((,J*(,J*(,J,(,J,(,J.(,J.(,J0(,J0(,J2(,J2(,J4(,J4(,J6(,J6(,J8(,J8(,J:(,J:(,J<(,J<(,J>(,J>(,J@(,J@(,JB(,JB(,JD(,JD(,JF(,JF(,JH(,JH(,JJ(,JJ(,JL(,JL(,JN(,JN(,K((,K((,K*(,K*(,K,(,K,(,K.(,K.(,K0(,K0(,K2(,K2(,K4(,K4(,K6(,K6(,K8(,K8(,K:(,K:(,K<(,K<(,K>(,K>(,K@(,K@(,KB(,KB(,KD(,KD(,L((,L((,L*(,L*(,L,(,L,(,L.(,L.(,L0(,L0(,L2(,L2(,L4(,L4(,L6(,L6(,L8(,L8(,L:(,L:(,L<(,L<(,L>(,L>(,L@(,L@(,LB(,LB(,LD(,LD(,LF(,LF(,LH(,LH(,LJ(,LJ(,LL(,LL(,LN(,LN(,M((,M((,M*(,M*(,M,(,M,(,M.(,M.(,M0(,M0(,M2(,M2(,M4(,M4(,M6(,M6(,M8(,M8(,M:(,M:(,M<(,M<(,M>(,M>(,M@(,M@(,MB(,MB(,MD(,MD(,MF(,MF(,MH(,MH(,MJ(,MJ(,ML(,ML(,MN(,MN(,N((,N((,N*(,N*(,N,(,N,(,N.(,N.(,N0(,N0(,N2(,N2(,N4(,N4(,N6(,N6(,N@(,NG(,O((,O-(,O8(,O?(,OH(,OO(-(0(-(5(-(A(-(A(-(C(-(C(-(E(-(E(-(G(-(G(-)((-)/(-+((-++(-+8(-+;(-+H(-+K(-,0(-,4(-,@(-,C(-4:(-4:(-6;(-6;(/)@(/*F(/,((/,((/,*(/,,(/,/(/,/(/,1(/,1(/,3(/,3(/,5(/,8(/,:(/,:(/,=(/,=(/,F(/,H(/,J(/,J(/,L(/,L(/,N(/,N(/-((/-((/-*(/-*(/-,(/-,(/-.(/-.(/-0(/-0(/-2(/-2(/-4(/-4(/-6(/-6(/-8(/-8(/-:(/-:(/-<(/-<(/->(/->(/-@(/-@(/-B(/-B(/-D(/-D(/-F(/-F(/-H(/-H(/-J(/-J(/-L(/-L(/-N(/-N(/.((/.((/.*(/.*(/.,(/.,(/..(/..(/.0(/.0(/.2(/.2(/.4(/.4(/.6(/.6(/.8(/.8(/.:(/.:(/.<(/.<(/.>(/.>(/.@(/.@(/.B(/.B(/.D(/.D(/.F(/.F(/.H(/.H(/.J(/.J(/.L(/.L(/.N(/.N(//((//((//*(//*(//,(//,(//.(//.(//0(//0(//2(//2(//;(//;(//=(//=(//B(//B(B@((B@((B@*(B@*(B@,(B@,(B@.(B@.(B@0(B@0(B@2(B@2(B@4(B@4(B@6(B@6(B@8(B@8(B@:(B@:(B@<(B@<(B@>(B@>(B@@(B@@(B@B(B@B(B@D(B@D(B@F(B@F(B@H(B@H(B@J(B@J(B@L(B@L(B@N(B@N(BA((BA((BA*(BA*(BA,(BA,(BA@(BA@(BAB(BAB(BAD(BAD(BAF(BAF(BAH(BAH(BAJ(BAJ(BAL(BAL(BAN(BAN(BB((BB((BB*(BB*(BB,(BB,(BB.(BB.(BB0(BB0(BB2(BB2(BEB(BEB(BED(BED(BEF(BEF(BEH(BEH(BEJ(BEJ(BEL(BEL(BEN(BEN(BF*(BF*(BF,(BF,(BF.(BF.(BF0(BF0(BF2(BF2(BF4(BF4(BF6(BF6(BF8(BF8(BF:(BF:(BF<(BF<(BF>(BF>(BF@(BF@(BFB(BFB(BFD(BFD(BFF(BFF(BFH(BFH(BFJ(BFJ(BFL(BFL(BFN(BFN(BG((BG((BG*(BG*(BG,(BG,(BG.(BG.(BG0(BG0(BG2(BG2(BG4(BG4(BG6(BG6(BG8(BG8(BG:(BG:(BG<(BG<(BG>(BG>(BGI(BGI(BGK(BGK(BGM(BGN(BH((BH((BH*(BH*(BH,(BH,(BH.(BH.(BH3(BH3(BH5(BH5(BH8(BH8(BH:(BH:(BH>(BH>(BH@(BH@(BHB(BHB(BHD(BHD(BHF(BHF(BHH(BHH(BHJ(BHJ(BHL(BHL(BHN(BHN(BI((BI((BI*(BI.(BI0(BI4(BI6(BI6)(HI)(I:))@())@O))D8))E3)*N8)*OB),L(),LG)N1@)N29")
+(defun %UC-LOWER-TABLE ()
+  "LOWER-CASE-P ranges: lo hi ... (593 rows)"
+  "((-@((..((.0((.7((.9((.9((.;((.;((.=((.=((.?((.?((.A((.A((.C((.C((.E((.E((.G((.G((.I((.I((.K((.K((.M((.M((.O((.O((/)((/)((/+((/+((/-((/-((//((//((/1((/1((/3((/3((/5((/5((/7((/7((/9((/9((/;((/;((/=((/=((/?((/?((/C((/C((/E((/E((/G((/G((/J((/J((/L((/L((/N((/N((0(((0(((0*((0*((0,((0,((0.((0.((00((00((03((03((05((05((07((07((09((09((0;((0;((0=((0=((0?((0?((0A((0A((0C((0C((0E((0E((0G((0G((0I((0I((0K((0K((0M((0M((0O((0O((1)((1)((1+((1+((1-((1-((1/((1/((11((11((13((13((15((15((17((17((1:((1:((1<((1<((1>((1>((1@((1@((1C((1C((1E((1E((1H((1H((1L((1L((2*((2*((2-((2-((21((22((26((26((29((29((2;((2;((2=((2=((2@((2@((2E((2E((2H((2H((2L((2L((2N((2N((3)((3)((3-((3-((3/((3/((36((36((39((39((3<((3<((3>((3>((3@((3@((3B((3B((3D((3D((3F((3F((3H((3H((3J((3J((3L((3M((3O((3O((4)((4)((4+((4+((4-((4-((4/((4/((41((41((43((43((45((45((47((47((4;((4;((4=((4=((4A((4A((4C((4C((4E((4E((4G((4G((4I((4I((4K((4K((4M((4M((4O((4O((5)((5)((5+((5+((5-((5-((5/((5/((51((51((53((53((55((55((57((57((59((59((5;((5;((5=((5=((5?((5?((5C((5C((5E((5E((5G((5G((5I((5I((5K((5K((5M((5M((5O((5O((6)((6)((6+((6+((64((64((67((68((6:((6:((6?((6?((6A((6A((6C((6C((6E((6E((6G((6L((6N((6O((7)((7)((7+((7,((70((71((73((73((75((76((78((7<((7?((7?((7A((7B((7E((7E((7M((7M((8(((8(((8+((8+((8/((84((8:((8:((8E((8F((>)((>)((>+((>+((>/((>/((>3((>5((?<((??((?A((@)((@+((@6((@?((@?((@A((@A((@C((@C((@E((@E((@G((@G((@I((@I((@K((@K((@M((@M((@O((@O((A)((A)((A+((A+((A-((A-((A/((A/((A2((A3((A8((A8((A;((A;((BH((CO((D)((D)((D+((D+((D-((D-((D/((D/((D1((D1((D3((D3((D5((D5((D7((D7((D9((D9((D;((D;((D=((D=((D?((D?((DA((DA((DC((DC((DE((DE((DG((DG((DI((DI((E+((E+((E-((E-((E/((E/((E1((E1((E3((E3((E5((E5((E7((E7((E9((E9((E;((E;((E=((E=((E?((E?((EA((EA((EC((EC((EE((EE((EG((EG((EI((EI((EK((EK((EM((EM((EO((EO((F)((F)((F+((F+((F-((F-((F/((F/((F1((F1((F3((F3((F5((F5((F7((F7((F:((F:((F<((F<((F>((F>((F@((F@((FB((FB((FD((FD((FF((FG((FI((FI((FK((FK((FM((FM((FO((FO((G)((G)((G+((G+((G-((G-((G/((G/((G1((G1((G3((G3((G5((G5((G7((G7((G9((G9((G;((G;((G=((G=((G?((G?((GA((GA((GC((GC((GE((GE((GG((GG((GI((GI((GK((GK((GM((GM((GO((GO((H)((H)((H+((H+((H-((H-((H/((H/((H1((H1((H3((H3((H5((H5((H7((H7((H9((H9((H;((H;((H=((H=((H?((H?((HA((HA((HC((HC((HE((HE((HG((HG((HI((HI((HK((HK((HM((HM((HO((HO((I)((I)((I+((I+((I-((I-((I/((I/((J9((K6(+/H(+/M(,DA(,DA(,DE(,DE(,H)(,H)(,H+(,H+(,H-(,H-(,H/(,H/(,H1(,H1(,H3(,H3(,H5(,H5(,H7(,H7(,H9(,H9(,H;(,H;(,H=(,H=(,H?(,H?(,HA(,HA(,HC(,HC(,HE(,HE(,HG(,HG(,HI(,HI(,HK(,HK(,HM(,HM(,HO(,HO(,I)(,I)(,I+(,I+(,I-(,I-(,I/(,I/(,I1(,I1(,I3(,I3(,I5(,I5(,I7(,I7(,I9(,I9(,I;(,I;(,I=(,I=(,I?(,I?(,IA(,IA(,IC(,IC(,IE(,IE(,IG(,IG(,II(,II(,IK(,IK(,IM(,IM(,IO(,IO(,J)(,J)(,J+(,J+(,J-(,J-(,J/(,J/(,J1(,J1(,J3(,J3(,J5(,J5(,J7(,J7(,J9(,J9(,J;(,J;(,J=(,J=(,J?(,J?(,JA(,JA(,JC(,JC(,JE(,JE(,JG(,JG(,JI(,JI(,JK(,JK(,JM(,JM(,JO(,JO(,K)(,K)(,K+(,K+(,K-(,K-(,K/(,K/(,K1(,K1(,K3(,K3(,K5(,K5(,K7(,K7(,K9(,K9(,K;(,K;(,K=(,K=(,K?(,K?(,KA(,KA(,KC(,KC(,KE(,KE(,L)(,L)(,L+(,L+(,L-(,L-(,L/(,L/(,L1(,L1(,L3(,L3(,L5(,L5(,L7(,L7(,L9(,L9(,L;(,L;(,L=(,L=(,L?(,L?(,LA(,LA(,LC(,LC(,LE(,LE(,LG(,LG(,LI(,LI(,LK(,LK(,LM(,LM(,LO(,LO(,M)(,M)(,M+(,M+(,M-(,M-(,M/(,M/(,M1(,M1(,M3(,M3(,M5(,M5(,M7(,M7(,M9(,M9(,M;(,M;(,M=(,M=(,M?(,M?(,MA(,MA(,MC(,MC(,ME(,ME(,MG(,MG(,MI(,MI(,MK(,MK(,MM(,MM(,MO(,MO(,N)(,N)(,N+(,N+(,N-(,N-(,N/(,N/(,N1(,N1(,N3(,N3(,N5(,N5(,N7(,N?(,NH(,NM(,O0(,O7(,O@(,OG(-(((-(-(-(9(-(9(-(;(-(;(-(=(-(=(-(?(-(?(-(H(-(O(-)0(-)=(-*H(-*I(-+@(-+A(-,((-,)(-,-(-,-(-5.(-5.(-6<(-6<(/*H(/+N(/,)(/,)(/,-(/,.(/,0(/,0(/,2(/,2(/,4(/,4(/,;(/,;(/,>(/,>(/,I(/,I(/,K(/,K(/,M(/,M(/,O(/,O(/-)(/-)(/-+(/-+(/--(/--(/-/(/-/(/-1(/-1(/-3(/-3(/-5(/-5(/-7(/-7(/-9(/-9(/-;(/-;(/-=(/-=(/-?(/-?(/-A(/-A(/-C(/-C(/-E(/-E(/-G(/-G(/-I(/-I(/-K(/-K(/-M(/-M(/-O(/-O(/.)(/.)(/.+(/.+(/.-(/.-(/./(/./(/.1(/.1(/.3(/.3(/.5(/.5(/.7(/.7(/.9(/.9(/.;(/.;(/.=(/.=(/.?(/.?(/.A(/.A(/.C(/.C(/.E(/.E(/.G(/.G(/.I(/.I(/.K(/.K(/.M(/.M(/.O(/.O(//)(//)(//+(//+(//-(//-(///(///(//1(//1(//3(//3(//<(//<(//>(//>(//C(//C(/0((/0M(/0O(/0O(/1-(/1-(B@)(B@)(B@+(B@+(B@-(B@-(B@/(B@/(B@1(B@1(B@3(B@3(B@5(B@5(B@7(B@7(B@9(B@9(B@;(B@;(B@=(B@=(B@?(B@?(B@A(B@A(B@C(B@C(B@E(B@E(B@G(B@G(B@I(B@I(B@K(B@K(B@M(B@M(B@O(B@O(BA)(BA)(BA+(BA+(BA-(BA-(BAA(BAA(BAC(BAC(BAE(BAE(BAG(BAG(BAI(BAI(BAK(BAK(BAM(BAM(BAO(BAO(BB)(BB)(BB+(BB+(BB-(BB-(BB/(BB/(BB1(BB1(BB3(BB3(BEC(BEC(BEE(BEE(BEG(BEG(BEI(BEI(BEK(BEK(BEM(BEM(BEO(BEO(BF+(BF+(BF-(BF-(BF/(BF/(BF1(BF1(BF3(BF3(BF5(BF5(BF7(BF7(BF9(BF9(BF;(BF;(BF=(BF=(BF?(BF?(BFA(BFA(BFC(BFC(BFE(BFE(BFG(BFG(BFI(BFI(BFK(BFK(BFM(BFM(BFO(BFO(BG)(BG)(BG+(BG+(BG-(BG-(BG/(BG/(BG1(BG1(BG3(BG3(BG5(BG5(BG7(BG7(BG9(BG9(BG;(BG;(BG=(BG=(BG?(BG?(BGJ(BGJ(BGL(BGL(BGO(BGO(BH)(BH)(BH+(BH+(BH-(BH-(BH/(BH/(BH4(BH4(BH9(BH9(BH;(BH;(BH?(BH?(BHA(BHA(BHC(BHC(BHE(BHE(BHG(BHG(BHI(BHI(BHK(BHK(BHM(BHM(BHO(BHO(BI)(BI)(BI5(BI5(BI7(BI7(C8;(C8;(C90(C;/)(IA)(J2))A())AO))E8))F3)+(()+)2),LH),M?)N2:)N33")
+(defun %UC-BOTH-TABLE ()
+  "BOTH-CASE-P ranges: lo hi ... (119 rows)"
+  "((,H((-6((-8((->((-@((..((.0((/?((/B((/G((/I((00((02((1>((1@((1L((1N((22((24((2A((2D((3)((3,((3-((3/((3/((34((34((36((37((39((3:((3<((47((49((49((4;((5@((5B((6+((62((6L((6N((6O((7)((7)((7+((7,((70((71((73((73((75((76((78((7<((7?((7?((7A((7B((7E((7E((7M((7M((8(((8(((8+((8+((8/((84((8:((8:((8E((8F((>(((>+((>.((>/((>3((>5((>7((>7((>>((>>((>@((>B((>D((>D((>F((>G((>I((?1((?3((??((?A((@)((@+((@7((@?((A/((A2((A3((A7((A;((A=((DI((E*((I/((I1((J.((J9((K6(*B8(*C5(*C7(*C7(*C=(*C=(+-@(+/E(+/H(+/M(,DA(,DA(,DE(,DE(,H((,KE(,L((,NM(,O((,O-(,O0(-(-(-(0(-(5(-(9(-(9(-(;(-(;(-(=(-(=(-(?(-(?(-(A(-(A(-(C(-(C(-(E(-(E(-(G(-)=(-*H(-*I(-+((-++(-+8(-+;(-+@(-+A(-+H(-+K(-,((-,)(-,-(-,-(-,0(-,4(-,@(-,C(-4:(-4:(-5.(-5.(-6;(-6<(/)@(/*F(/*H(/+N(/,((/,8(/,:(/,;(/,=(/,>(/,F(//3(//;(//>(//B(//C(/0((/0M(/0O(/0O(/1-(/1-(B@((BA-(BA@(BB3(BEB(BEO(BF*(BG?(BGI(BH/(BH3(BH5(BH8(BH;(BH>(BI.(BI0(BI7(C8;(C8;(C90(C;/)(HI)(I:)(IA)(J2))@())AO))D8))E3))E8))F3)*N8)*OB)+(()+)2),L(),M?)N1@)N33")
+(defun %UC-DIGIT-TABLE ()
+  "decimal digit ranges, value (- code lo): lo hi ... (58 rows)"
+  "()(H()))(),8(),A()1@()1I()<.()<7()?6()??()B>()BG()EF()EO()HN()I/()L.()L7()O6()O?(**>(**G(*-F(*-O(*0N(*1/(*3@(*3I(*6H(*7)(*8H(*9)(*@((*@1(*B((*B1(+HH(+I)(+J((+J1(,)F(,)O(,-0(,-9(,1@(,1I(,2((,21(,6H(,7)(,90(,99(,<H(,=)(,=0(,=9(B?0(B?9(C(8(C(A(C)@(C)I(C.H(C/)(C/@(C/I(C2((C21(C<8(C<A)(H8)(HA))D())D1)+?6)+??)+BH)+C))+D>)+DG)+H8)+HA)+O@)+OI),08),0A),3@),3I),=0),=9),@(),@1),BH),C)),M@),MI)-;@)-;I)-B()-B1)9O0)9O9):-0):-9)K;>)K;G)K;H)K<))K<*)K<3)K<4)K<=)K<>)K<G)N3@)N3I")
+(defun %UC-UPCASE-TABLE ()
+  "CHAR-UPCASE runs: lo hi delta+#x110000 stride ... (151 rows)"
+  "((-@((..984(((()((.0((.6984(((()((.7((.7987I((()((.9((/?984G(((*((/C((/G984G(((*((/J((00984G(((*((03((17984G(((*((1:((1>984G(((*((1@((1@989C((()((1C((1E984G(((*((1H((1H984G((()((1L((1L984G((()((2*((2*984G((()((2-((2-9871((()((21((21984G((()((22((22988K((()((26((26988*((()((29((2=984G(((*((2@((2@984G((()((2E((2E984G((()((2H((2H984G((()((2L((2N984G(((*((3)((3)984G((()((3-((3-984G((()((3/((3/9860((()((36((36984F((()((39((39984F((()((3<((3<984F((()((3>((3L984G(((*((3M((3M982I((()((3O((47984G(((*((4;((4;984F((()((4=((4=984G((()((4A((5?984G(((*((5C((6+984G(((*((64((64984G((()((67((689?+/((()((6:((6:984G((()((6?((6G984G(((*((6H((6H9?*7((()((6I((6I9?*4((()((6J((6J9?*6((()((6K((6K98/>((()((6L((6L98/B((()((6N((6O98/C((()((7)((7)98/F((()((7+((7+98/E((()((7,((7,:*FG((()((70((7098/C((()((71((71:*FC((()((73((7398/A((()((75((75:*EH((()((76((76:*F<((()((78((7898/?((()((79((7998/=((()((7:((7::*F<((()((7;((7;9?)7((()((7<((7<:*F9((()((7?((7?98/=((()((7A((7A9?)=((()((7B((7B98/;((()((7E((7E98/:((()((7M((7M9?(O((()((8(((8(98/6((()((8+((8+98/6((()((8/((8/:*EJ((()((80((8098/6((()((81((81983+((()((82((8398/7((()((84((84983)((()((8:((8:98/5((()((8E((8E:*E5((()((8F((8F:*E2((()((>)((>+984G(((*((>/((>/984G((()((>3((>5988*((()((?<((?<983J((()((?=((??983K((()((?A((@)984(((()((@+((@3984(((()((@4((@49830((()((@5((@69831((()((@?((@?984@((()((@A((A/984G(((*((A2((A2984O((()((A3((A3981L((()((A8((A8984G((()((A;((A;984G((()((BH((C?984(((()((C@((CO982H((()((D)((DI984G(((*((E+((F7984G(((*((F:((FF984G(((*((FG((FG9849((()((FI((I/984G(((*((J9((K6983@((()(+/H(+/M984@((()(,DA(,DA9N8,((()(,DE(,DE9:D.((()(,H)(,KE984G(((*(,L)(,N7984G(((*(,N8(,N?985(((()(,NH(,NM985(((()(,O0(,O7985(((()(,O@(,OG985(((()(-(((-(-985(((()(-(9(-(?985((((*(-(H(-(O985(((()(-)0(-)1986B((()(-)2(-)5986N((()(-)6(-)79874((()(-)8(-)9988(((()(-):(-);987@((()(-)<(-)=987N((()(-*H(-*I985(((()(-+@(-+A985(((()(-,((-,)985(((()(-,-(-,-984O((()(-5.(-5.984,((()(-6<(-6<984G((()(/*H(/+N983@((()(/,)(/,)984G((()(/,-(/,-91>M((()(/,.(/,.91?(((()(/,0(/,4984G(((*(/,;(/,;984G((()(/,>(/,>984G((()(/,I(//3984G(((*(//<(//>984G(((*(//C(//C984G((()(/0((/0M93G0((()(/0O(/0O93G0((()(/1-(/1-93G0((()(B@)(BA-984G(((*(BAA(BB3984G(((*(BEC(BEO984G(((*(BF+(BG?984G(((*(BGJ(BGL984G(((*(BGO(BH/984G(((*(BH4(BH4984G((()(BH9(BH;984G(((*(BH?(BI)984G(((*(BI5(BI7984G(((*(C8;(C8;97E@((()(C90(C;/8H)0((())(IA)(J2984(((()))A())AO983H((()))E8))F3983H((())+(()+)29830((()),LH),M?984(((())N2:)N33983N((()")
+(defun %UC-DOWNCASE-TABLE ()
+  "CHAR-DOWNCASE runs: lo hi delta+#x110000 stride ... (151 rows)"
+  "((,H((-6985@((()((-8((->985@((()((.8((/>984I(((*((/B((/F984I(((*((/I((0/984I(((*((02((16984I(((*((18((18981G((()((19((1=984I(((*((1A((1A98:*((()((1B((1D984I(((*((1F((1F989N((()((1G((1G984I((()((1I((1J989M((()((1K((1K984I((()((1N((1N986G((()((1O((1O989J((()((2(((2(989K((()((2)((2)984I((()((2+((2+989M((()((2,((2,989O((()((2.((2.98:+((()((2/((2/98:)((()((20((20984I((()((24((2498:+((()((25((2598:-((()((27((2798:.((()((28((2<984I(((*((2>((2>98:2((()((2?((2?984I((()((2A((2A98:2((()((2D((2D984I((()((2F((2F98:2((()((2G((2G984I((()((2I((2J98:1((()((2K((2M984I(((*((2O((2O98:3((()((3(((3(984I((()((3,((3,984I((()((34((34984J((()((37((37984J((()((3:((3:984J((()((3=((3K984I(((*((3N((46984I(((*((49((49984J((()((4<((4<984I((()((4>((4>9827((()((4?((4?9838((()((4@((5>984I(((*((5@((5@981>((()((5B((6*984I(((*((62((629?*C((()((63((63984I((()((65((65980E((()((66((669?*@((()((69((69984I((()((6;((6;98/M((()((6<((6<986=((()((6=((6=986?((()((6>((6F984I(((*((>(((>*984I(((*((>.((>.984I((()((>7((>7987D((()((>>((>>985F((()((>@((>B985E((()((>D((>D9868((()((>F((>G9867((()((>I((?1985@((()((?3((?;985@((()((@7((@7985(((()((@@((A.984I(((*((A7((A7984I((()((A9((A9984A((()((A:((A:984I((()((A=((A?981>((()((A@((AO986H((()((B(((BG985@((()((D(((DH984I(((*((E*((F6984I(((*((F8((F8985/((()((F9((FE984I(((*((FH((I.984I(((*((I1((J.986(((()(*B8(*C59<J8((()(*C7(*C79<J8((()(*C=(*C=9<J8((()(+-@(+/?:(@8((()(+/@(+/E985(((()(,H((,KD984I(((*(,L((,N6984I(((*(,N@(,NG984@((()(,O((,O-984@((()(,O8(,O?984@((()(,OH(,OO984@((()(-(0(-(5984@((()(-(A(-(G984@(((*(-)((-)/984@((()(-+((-+)984@((()(-+*(-++982N((()(-+8(-+;982B((()(-+H(-+I984@((()(-+J(-+K9824((()(-,0(-,1984@((()(-,2(-,3982(((()(-,4(-,4984A((()(-,@(-,A981@((()(-,B(-,C981B((()(-4:(-4:985<((()(-6;(-6;984I((()(/)@(/*F986(((()(/,((/,(984I((()(/,*(/,*91@1((()(/,+(/,+95M:((()(/,,(/,,91@A((()(/,/(/,3984I(((*(/,5(/,591?4((()(/,6(/,691@+((()(/,7(/,791?1((()(/,8(/,891?2((()(/,:(/,:984I((()(/,=(/,=984I((()(/,F(/,G91>9((()(/,H(//2984I(((*(//;(//=984I(((*(//B(//B984I((()(B@((BA,984I(((*(BA@(BB2984I(((*(BEB(BEN984I(((*(BF*(BG>984I(((*(BGI(BGK984I(((*(BGM(BGM8J1<((()(BGN(BH.984I(((*(BH3(BH3984I((()(BH5(BH58EKH((()(BH8(BH:984I(((*(BH>(BI(984I(((*(BI*(BI*8EK,((()(BI+(BI+8EJI((()(BI,(BI,8EJM((()(BI-(BI-8EK/((()(BI.(BI.8EK,((()(BI0(BI08EL6((()(BI1(BI18EKF((()(BI2(BI28EL3((()(BI3(BI398L(((()(BI4(BI6984I(((*)(HI)(I:985@((()))@())@O985H((()))D8))E3985H((())*N8)*OB9868((()),L(),LG985@((())N1@)N29985B((()")
+;;; END GENERATED UNICODE TABLES

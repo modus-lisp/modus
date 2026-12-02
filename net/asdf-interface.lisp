@@ -85,7 +85,20 @@
            "PROCESS-ALIVE-P" "DELETE-DIRECTORY-TREE" "QUIT"
            "SUBPROCESS-ERROR" "SUBPROCESS-ERROR-CODE" "SUBPROCESS-ERROR-COMMAND"
            "SUBPROCESS-ERROR-PROCESS" "PROCESS-INFO" "PROCESS-INFO-PID"
-           "FILE-EXISTS-P" "DIRECTORY-EXISTS-P" "TRUENAMIZE" "ENSURE-PATHNAME"))
+           "FILE-EXISTS-P" "DIRECTORY-EXISTS-P" "TRUENAMIZE" "ENSURE-PATHNAME"
+           "DELETE-FILE-IF-EXISTS"
+           ;; section 2c: the rest of what org code calls (census 2026-11-27)
+           "PROCESS-INFO-INPUT" "PROCESS-INFO-OUTPUT" "PROCESS-INFO-ERROR-OUTPUT"
+           "CLOSE-STREAMS" "COPY-FILE" "RENAME-FILE-OVERWRITING-TARGET"
+           "SLURP-STREAM-STRING" "WITH-OUTPUT-FILE" "CALL-WITH-OUTPUT-FILE"
+           "WITH-TEMPORARY-FILE" "CALL-WITH-TEMPORARY-FILE"
+           "WITH-CURRENT-DIRECTORY" "CALL-WITH-CURRENT-DIRECTORY"
+           "DIRECTORY-PATHNAME-P" "SUBPATHP" "PARSE-UNIX-NAMESTRING"
+           "DEFAULT-TEMPORARY-DIRECTORY" "OS-MACOSX-P" "OS-UNIX-P" "OS-WINDOWS-P"
+           "XDG-CACHE-HOME" "XDG-CONFIG-HOME" "XDG-CONFIG-DIRS" "XDG-CONFIG-PATHNAMES"
+           "*COMPILE-FILE-WARNINGS-BEHAVIOUR*" "*COMPILE-FILE-FAILURE-BEHAVIOUR*"
+           "*IMAGE-RESTORE-HOOK*" "CALL-IMAGE-RESTORE-HOOK" "COMMAND-LINE-ARGUMENTS"
+           "DEFINE-PACKAGE"))
 
 (defpackage "ASDF"
   (:use "COMMON-LISP" "UIOP")
@@ -158,8 +171,12 @@
 ;;; =====================================================================
 
 (defun uiop::getenv (name)
-  "The value of environment variable NAME, or NIL."
-  (%cli-getenv (asdf::%string-of name)))
+  "The value of environment variable NAME, or NIL -- SB-EXT:POSIX-GETENV's answer
+   where the SB surface is installed, so a change made by SB-POSIX:SETENV / PUTENV
+   is seen, as on SBCL."
+  (let ((n (asdf::%string-of name))
+        (pg (and (find-package "SB-EXT") (find-symbol "POSIX-GETENV" "SB-EXT"))))
+    (if (and pg (fboundp pg)) (funcall pg n) (%cli-getenv n))))
 
 (defun uiop::quit (&optional (code 0) (finish-output t))
   "Exit with CODE, flushing the standard streams first unless FINISH-OUTPUT
@@ -276,12 +293,18 @@
   (directory (concatenate 'string (namestring (uiop::ensure-directory-pathname dir)) "*/")))
 
 (defun uiop::directory-files (dir &optional (pattern "*.*"))
-  "The FILES directly inside DIR matching PATTERN -- not its subdirectories,
-   which modus's DIRECTORY lists among *.* without their trailing /."
+  "The FILES directly inside DIR matching PATTERN -- not its subdirectories.
+   DIRECTORY returns a wild match that is a directory in directory form (name NIL,
+   as SBCL does: %GLOB-RESULT-PATHNAME), so those go; a name SUBDIRECTORIES also
+   finds goes too, for a listing that gave one without its trailing /.  Before the
+   first test every subdirectory came back as a file whose FILE-NAMESTRING is \"\"
+   (cairn's STATUS saw 71 untracked \"\" in a clean clone of modus)."
   (let* ((d (namestring (uiop::ensure-directory-pathname dir)))
          (subs (mapcar (lambda (s) (string-right-trim "/" (namestring s)))
                        (uiop::subdirectories d))))
-    (remove-if (lambda (f) (member (namestring f) subs :test (function string=)))
+    (remove-if (lambda (f) (or (null (pathname-name f))
+                               (member (string-right-trim "/" (namestring f)) subs
+                                       :test (function string=))))
                (directory (concatenate 'string d pattern)))))
 
 ;;; Four more programs reach for (operandi's SendFile and its chat deletion, loom's file pages):
@@ -297,6 +320,11 @@
   "X's truename (in directory form) when it names a directory, else NIL."
   (and x (ignore-errors
           (probe-file (concatenate 'string (string-right-trim "/" (namestring x)) "/")))))
+(defun uiop::delete-file-if-exists (x)
+  "Delete the file X if there is one (cairn's partial files and stale refs); T if it did."
+  (when (and x (uiop::file-exists-p x))
+    (delete-file x)
+    t))
 (defun uiop::truenamize (x)
   "X's truename when it exists, else X merged with *DEFAULT-PATHNAME-DEFAULTS*."
   (or (ignore-errors (truename x)) (merge-pathnames x)))
@@ -335,6 +363,9 @@
 
 (defclass uiop::process-info ()
   ((pid :initarg :pid :reader uiop::process-info-pid)
+   (input :initarg :input :initform nil :reader uiop::process-info-input)
+   (output :initarg :output :initform nil :reader uiop::process-info-output)
+   (error-output :initarg :error-output :initform nil :reader uiop::process-info-error-output)
    (code :initform nil :accessor %pinfo-code)
    (closes :initarg :closes :initform nil :accessor %pinfo-closes)))
 
@@ -353,8 +384,15 @@
     fd))
 
 (defun %uiop-in-fd (input closes)
-  "stdin for the child: (values fd closes temp-file)."
+  "stdin for the child: (values fd closes temp-file our-write-fd)."
   (cond
+    ((eq input :stream)
+     ;; LAUNCH-PROGRAM's :STREAM: the child reads a pipe whose write end we keep.
+     ;; Both ends are O_CLOEXEC, so the child does not inherit our end and sees
+     ;; EOF when we close it.
+     (let ((p (%proc-pipe)))
+       (unless p (error "UIOP:LAUNCH-PROGRAM: pipe failed"))
+       (values (car p) (cons (car p) closes) nil (cdr p))))
     ((null input) (let ((fd (%uiop-open-or-error "/dev/null" :input))) (values fd (cons fd closes) nil)))
     ((or (eq input t) (eq input :interactive)) (values -1 closes nil))
     ((%uiop-file-designator-p input)
@@ -380,7 +418,7 @@
        (error "UIOP:RUN-PROGRAM: output file ~A exists" spec))
      (let ((fd (%uiop-open-or-error spec (if (eq if-exists :append) :append :supersede))))
        (values fd (cons fd closes) -1)))
-    ((or (eq spec :string) (eq spec :lines) (streamp spec))
+    ((or (eq spec :string) (eq spec :lines) (eq spec :stream) (streamp spec))
      (let ((p (%proc-pipe)))
        (unless p (error "UIOP:RUN-PROGRAM: pipe failed"))
        (values (cdr p) (cons (cdr p) closes) (car p))))
@@ -401,13 +439,13 @@
 
 (defun %uiop-start (who command input output error-output if-output-exists
                     if-error-output-exists directory)
-  "Spawn COMMAND.  (values pid out-read-fd err-read-fd temp-input)."
+  "Spawn COMMAND.  (values pid out-read-fd err-read-fd temp-input in-write-fd)."
   (unless (%uiop-can-spawn-p) (%uiop-no-processes who))
   (let* ((argv (%uiop-argv command))
          (prog (%proc-find-program (car argv)))
          (closes nil))
     (unless prog (error "UIOP:~A: program ~S not found on PATH" who (car argv)))
-    (multiple-value-bind (in c1 tmp) (%uiop-in-fd input closes)
+    (multiple-value-bind (in c1 tmp in-w) (%uiop-in-fd input closes)
       (setq closes c1)
       (multiple-value-bind (out c2 out-r) (%uiop-out-fd output if-output-exists closes)
         (setq closes c2)
@@ -423,9 +461,9 @@
             ;; The child holds its own copies now; ours would keep pipes open.
             (dolist (fd closes) (%proc-close fd))
             (when (< pid 0)
-              (%proc-close out-r) (%proc-close err-r)
+              (%proc-close out-r) (%proc-close err-r) (when in-w (%proc-close in-w))
               (error "UIOP:~A: fork failed (errno ~D)" who (- pid)))
-            (values pid out-r err-r tmp)))))))
+            (values pid out-r err-r tmp in-w)))))))
 
 (defun uiop::run-program (command &key input output error-output
                                     (if-output-exists :supersede)
@@ -450,16 +488,29 @@
                                        (if-error-output-exists :supersede)
                                        directory
                              &allow-other-keys)
-  "Start COMMAND without waiting.  Outputs may be files, NIL or inherited
-   (:STREAM is not supported yet).  WAIT-PROCESS collects the exit code."
-  (when (or (member output '(:stream :string :lines)) (member error-output '(:stream :string :lines))
-            (streamp output) (streamp error-output) (eq input :stream))
-    (error "UIOP:LAUNCH-PROGRAM: stream / string outputs are not supported on Modus yet"))
-  (multiple-value-bind (pid out-r err-r tmp)
+  "Start COMMAND without waiting.  INPUT, OUTPUT and ERROR-OUTPUT may be files,
+   NIL, T (inherited) or :STREAM, which makes a pipe whose other end is
+   PROCESS-INFO-INPUT / -OUTPUT / -ERROR-OUTPUT.  WAIT-PROCESS collects the exit
+   code.  :STRING, :LINES and stream objects are RUN-PROGRAM's, not this one's."
+  (when (or (member output '(:string :lines)) (member error-output '(:string :lines))
+            (streamp output) (streamp error-output) (streamp input))
+    (error "UIOP:LAUNCH-PROGRAM: :STRING, :LINES and stream objects are RUN-PROGRAM's; use :STREAM"))
+  (multiple-value-bind (pid out-r err-r tmp in-w)
       (%uiop-start "LAUNCH-PROGRAM" command input output error-output
                    if-output-exists if-error-output-exists directory)
-    (declare (ignore out-r err-r))
-    (make-instance 'uiop::process-info :pid pid :closes (and tmp (list tmp)))))
+    (flet ((in-stream (fd keep) (if (and keep (>= fd 0)) (%make-file-stream-full fd 0)
+                                    (progn (%proc-close fd) nil))))
+      (make-instance 'uiop::process-info
+                     :pid pid :closes (and tmp (list tmp))
+                     :input (and in-w (%make-file-stream-full in-w 1))
+                     :output (in-stream out-r (eq output :stream))
+                     :error-output (in-stream err-r (eq error-output :stream))))))
+
+(defun uiop::close-streams (p)
+  "Close whichever of P's three streams LAUNCH-PROGRAM made."
+  (dolist (s (list (uiop::process-info-input p) (uiop::process-info-output p)
+                   (uiop::process-info-error-output p)))
+    (when s (ignore-errors (close s)))))
 
 (defun uiop::wait-process (p)
   (or (%pinfo-code p)
@@ -503,6 +554,211 @@
                               (namestring d) (- r))))))
           (walk d)
           d))))                           ; UIOP returns the directory
+
+;;; =====================================================================
+;;; 2c.  The rest of the UIOP the org's code calls
+;;;
+;;; A census (2026-11-27) of every uiop: name in the org's repos found 21 this
+;;; image lacked; cl-deposits' restart suite stopped on the first,
+;;; RENAME-FILE-OVERWRITING-TARGET.  test/run-uiop-gaps.sh checks each against
+;;; SBCL's real UIOP, line for line.
+;;; =====================================================================
+
+(defvar uiop::*compile-file-warnings-behaviour* :warn)
+(defvar uiop::*compile-file-failure-behaviour* :error) ; UIOP's value on SBCL
+(defvar uiop::*image-restore-hook* nil)
+
+(defun uiop::call-image-restore-hook ()
+  "Run *IMAGE-RESTORE-HOOK*'s functions in order.  A modus image restored from
+   a core does not call it by itself."
+  (dolist (f uiop::*image-restore-hook*) (funcall f))
+  nil)
+
+(defun uiop::command-line-arguments (&optional (arguments nil argp))
+  "The arguments after the program's own: SB-EXT:*POSIX-ARGV* without argv[0],
+   which is what UIOP answers on SBCL (`sbcl --script f a b' => (\"a\" \"b\"))."
+  (if argp
+      arguments
+      (cdr (symbol-value (find-symbol "*POSIX-ARGV*" "SB-EXT")))))
+
+(defun uiop::os-macosx-p () (and (member :darwin *features*) t))
+(defun uiop::os-unix-p () (and (or (member :unix *features*) (member :linux *features*)
+                                   (member :darwin *features*)) t))
+(defun uiop::os-windows-p () (and (or (member :win32 *features*) (member :windows *features*)) t))
+
+(defun %uiop-empty-component-p (x)
+  (or (null x) (eq x :unspecific) (and (stringp x) (zerop (length x)))))
+
+(defun uiop::directory-pathname-p (p)
+  "P (as a pathname) when it names a directory -- no name and no type -- else NIL."
+  (let ((pn (pathname p)))
+    (and (%uiop-empty-component-p (pathname-name pn))
+         (%uiop-empty-component-p (pathname-type pn))
+         pn)))
+
+(defun uiop::subpathp (maybe-subpath base)
+  "MAYBE-SUBPATH relative to directory BASE, when it is under BASE; else NIL."
+  (let ((s (namestring maybe-subpath))
+        (b (namestring (uiop::ensure-directory-pathname base))))
+    (and (uiop::string-prefix-p b s)
+         (pathname (subseq s (length b))))))
+
+(defun uiop::parse-unix-namestring (name &key ensure-directory type &allow-other-keys)
+  "NAME, a Unix namestring, as a pathname; a directory one when ENSURE-DIRECTORY,
+   with TYPE as its type when TYPE is given and NAME has none."
+  (cond ((null name) nil)
+        ((pathnamep name) name)
+        (ensure-directory (uiop::ensure-directory-pathname name))
+        (t (let ((p (pathname name)))
+             (if (and type (%uiop-empty-component-p (pathname-type p)))
+                 (make-pathname :type type :defaults p)
+                 p)))))
+
+(defun uiop::default-temporary-directory () (uiop::temporary-directory))
+
+(defun %uiop-join (dir more)
+  "DIR followed by the components MORE: every one but the last is a directory,
+   the last a file unless it ends in /, as UIOP's resolve-location reads them."
+  (let ((s (namestring (uiop::ensure-directory-pathname dir))))
+    (loop for (m . rest) on more
+          for ms = (if (pathnamep m) (namestring m) (asdf::%string-of m))
+          do (setq s (concatenate 'string s
+                                  (if rest (string-right-trim "/" ms) ms)
+                                  (if rest "/" ""))))
+    (pathname s)))
+
+(defun %uiop-env-dir (var fallback)
+  (let ((v (uiop::getenv var)))
+    (if (and v (plusp (length v)))
+        (uiop::ensure-directory-pathname v)
+        (merge-pathnames fallback (user-homedir-pathname)))))
+
+(defun uiop::xdg-cache-home (&rest more) (%uiop-join (%uiop-env-dir "XDG_CACHE_HOME" ".cache/") more))
+(defun uiop::xdg-config-home (&rest more) (%uiop-join (%uiop-env-dir "XDG_CONFIG_HOME" ".config/") more))
+
+(defun uiop::xdg-config-dirs (&rest more)
+  (let ((v (uiop::getenv "XDG_CONFIG_DIRS")))
+    (mapcar (lambda (d) (%uiop-join d more))
+            (if (and v (plusp (length v)))
+                (remove "" (uiop::split-string v :separator '(#\:)) :test #'equal)
+                (list "/etc/xdg/")))))
+
+(defun uiop::xdg-config-pathnames (&rest more)
+  "XDG-CONFIG-HOME then each of XDG-CONFIG-DIRS, each followed by MORE."
+  (cons (apply #'uiop::xdg-config-home more) (apply #'uiop::xdg-config-dirs more)))
+
+(defun uiop::slurp-stream-string (input &key stripped &allow-other-keys)
+  "Every remaining character of INPUT, as a string (whitespace-trimmed if STRIPPED)."
+  (let ((out (make-string-output-stream)))
+    (loop (let ((c (read-char input nil nil)))
+            (if c (write-char c out) (return nil))))
+    (let ((s (get-output-stream-string out)))
+      (if stripped (string-trim '(#\Space #\Tab #\Newline #\Return) s) s))))
+
+(defun uiop::copy-file (input output &key &allow-other-keys)
+  "Copy the bytes of file INPUT to file OUTPUT, replacing OUTPUT."
+  (with-open-file (in input :element-type '(unsigned-byte 8))
+    (with-open-file (out output :direction :output :element-type '(unsigned-byte 8)
+                                :if-exists :supersede :if-does-not-exist :create)
+      (let ((buf (make-array 65536 :element-type '(unsigned-byte 8))))
+        (loop (let ((n (read-sequence buf in)))
+                (when (zerop n) (return nil))
+                (write-sequence buf out :end n))))))
+  t)
+
+(defun uiop::rename-file-overwriting-target (source target)
+  "Rename SOURCE to TARGET, replacing TARGET if it exists (rename(2) does)."
+  (rename-file source target))
+
+(defun %uiop-strip-keys (keys drop)
+  (loop for (k v) on keys by #'cddr unless (member k drop) append (list k v)))
+
+(defun uiop::call-with-output-file (pathname thunk &rest keys
+                                    &key (if-exists :error) (if-does-not-exist :create)
+                                    &allow-other-keys)
+  (with-open-stream (s (apply #'open pathname :direction :output
+                              :if-exists if-exists :if-does-not-exist if-does-not-exist
+                              (%uiop-strip-keys keys '(:if-exists :if-does-not-exist :direction))))
+    (funcall thunk s)))
+
+(defmacro uiop::with-output-file ((var pathname &rest keys) &body body)
+  "Open PATHNAME for output (by default :IF-EXISTS :ERROR, as UIOP's) as VAR."
+  `(uiop::call-with-output-file ,pathname (lambda (,var) ,@body) ,@keys))
+
+(defun uiop::call-with-temporary-file (thunk &key want-stream-p directory prefix suffix
+                                                 (type "tmp") keep (element-type 'character)
+                                       &allow-other-keys)
+  "Make a fresh file in DIRECTORY (default the temporary directory) and call THUNK
+   with (STREAM PATHNAME) -- STREAM open for output when WANT-STREAM-P, else NIL.
+   The file is deleted afterwards, even on a non-local exit, unless KEEP."
+  (let* ((dir (uiop::ensure-directory-pathname (or directory (uiop::temporary-directory))))
+         (path (loop for p = (merge-pathnames
+                              (make-pathname :name (format nil "~A~36R~36R~@[~A~]"
+                                                           (or prefix "tmp") (random 1000000000)
+                                                           (get-universal-time) suffix)
+                                             :type type)
+                              dir)
+                     unless (probe-file p) return p)))
+    (unwind-protect
+         (let ((stream (open path :direction :output :if-exists :supersede
+                                  :if-does-not-exist :create :element-type element-type)))
+           (if want-stream-p
+               (unwind-protect (funcall thunk stream path) (close stream))
+               (progn (close stream) (funcall thunk nil path))))
+      (unless keep (when (probe-file path) (delete-file path))))))
+
+(defmacro uiop::with-temporary-file ((&key (stream nil streamp) (pathname nil)
+                                           directory prefix suffix (type "tmp") keep
+                                           (element-type ''character) &allow-other-keys)
+                                     &body body)
+  (let ((s (or stream (gensym "STREAM"))) (p (or pathname (gensym "PATHNAME"))))
+    `(uiop::call-with-temporary-file
+      (lambda (,s ,p) (declare (ignorable ,s ,p)) ,@body)
+      :want-stream-p ,streamp :directory ,directory :prefix ,prefix :suffix ,suffix
+      :type ,type :keep ,keep :element-type ,element-type)))
+
+(defun uiop::call-with-current-directory (dir thunk)
+  "Call THUNK with the process in directory DIR (and *DEFAULT-PATHNAME-DEFAULTS*
+   bound to it), then go back."
+  (if (null dir)
+      (funcall thunk)
+      (let ((here (uiop::getcwd))
+            (d (uiop::ensure-directory-pathname dir)))
+        (uiop::chdir d)
+        (unwind-protect
+             (let ((*default-pathname-defaults* d)) (funcall thunk))
+          (uiop::chdir here)))))
+
+(defmacro uiop::with-current-directory ((&optional dir) &body body)
+  `(uiop::call-with-current-directory ,dir (lambda () ,@body)))
+
+(defun %uiop-reexport (name from)
+  "Export from package NAME every external symbol of the packages FROM."
+  (let ((to (find-package name)))
+    (dolist (f from)
+      (do-external-symbols (sym (find-package f))
+        (let ((here (find-symbol (symbol-name sym) to)))
+          (unless (eq here sym) (shadowing-import sym to))
+          (export sym to))))))
+
+(defmacro uiop::define-package (name &rest options)
+  "UIOP's DEFINE-PACKAGE as DEFPACKAGE: :MIX is :USE (without UIOP's conflict
+   resolution), :REEXPORT / :USE-REEXPORT / :MIX-REEXPORT also export the named
+   packages' external symbols, :RECYCLE and :UNINTERN are ignored."
+  (let ((use nil) (reexport nil) (std nil) (saw-use nil))
+    (dolist (o options)
+      (case (car o)
+        ((:use) (setq saw-use t use (append use (cdr o))))
+        ((:mix) (setq saw-use t use (append use (cdr o))))
+        ((:reexport) (setq reexport (append reexport (cdr o))))
+        ((:use-reexport :mix-reexport)
+         (setq saw-use t use (append use (cdr o)) reexport (append reexport (cdr o))))
+        ((:recycle :unintern) nil)
+        (t (push o std))))
+    `(eval-when (:compile-toplevel :load-toplevel :execute)
+       (defpackage ,name ,@(when saw-use `((:use ,@use))) ,@(reverse std))
+       ,@(when reexport `((%uiop-reexport ',name ',reexport)))
+       (find-package ',name))))
 
 (defun asdf::%string-of (x)
   "A string designator (string / symbol / character) as a STRING.  Written
@@ -754,10 +1010,36 @@
           ((char= (char s (- (length s) 1)) #\/) s)
           (t (concatenate 'string s "/")))))
 
+(defvar asdf::*%default-source-registry-exclusions*
+  '(".bzr" ".cdv" "~.dep" "~.dot" "~.nib" "~.plst" ".git" ".hg" ".pc" ".svn" "CVS" "RCS"
+    "SCCS" "_darcs" "_sgbak" "autom4te.cache" "cover_db" "_build")
+  "ASDF's *DEFAULT-SOURCE-REGISTRY-EXCLUSIONS*: directories a :tree scan never enters
+   unless the spec's own (:exclude ...) replaces the list.")
+
+(defvar asdf::*%source-registry-initialized* nil
+  "True once the source registry has been read -- by INITIALIZE-SOURCE-REGISTRY, or by the
+   first lookup, which reads it itself as SBCL's ASDF does.")
+
+(defun asdf::%ensure-source-registry ()
+  "Read the source registry (CL_SOURCE_REGISTRY) once, on first use.  SBCL's ASDF does this
+   lazily the first time it looks a system up; modus read it only when
+   INITIALIZE-SOURCE-REGISTRY was called, so CL_SOURCE_REGISTRY was silently ignored by any
+   script that did not call it."
+  ;; APPENDED, not pushed in front: in SBCL's ASDF *CENTRAL-REGISTRY* is searched before the
+  ;; source registry, so a script that sets it keeps its precedence over the environment.
+  ;; (An explicit INITIALIZE-SOURCE-REGISTRY still puts its directories first, as before.)
+  (unless asdf::*%source-registry-initialized*
+    (setq asdf::*%source-registry-initialized* t)
+    (let ((dirs (ignore-errors (asdf::%source-registry-dirs '(:source-registry :inherit-configuration)))))
+      (dolist (d dirs)
+        (unless (member d asdf::*central-registry* :test #'equal)
+          (setq asdf::*central-registry* (append asdf::*central-registry* (list d))))))))
+
 (defun asdf::%locate-asd (name)
   "Path of the .asd defining NAME, searching *CENTRAL-REGISTRY* in order,
    or NIL.  A secondary system \"foo/test\" lives in foo.asd, so the
    PRIMARY name is what is looked for."
+  (asdf::%ensure-source-registry)
   (let ((base (asdf::primary-system-name name)) (found nil))
     (dolist (d asdf::*central-registry*)
       (when (null found)
@@ -769,7 +1051,7 @@
   "Read the .asd at PATH, find NAME's DEFSYSTEM in it, register it as NOT
    loaded, and return the SYSTEM."
   (let* ((forms (%it-read-asd-forms (%it-slurp-text path) path))
-         (ds (%it-find-defsystem forms (asdf::coerce-name name))))
+         (ds (%it-find-defsystem forms (asdf::coerce-name name) t)))
     (when (null ds)
       (error 'asdf::missing-component :requires (asdf::coerce-name name)))
     (asdf::%register name ds path nil)))
@@ -801,7 +1083,11 @@
       (hit hit)
       (t (let ((path (asdf::%locate-asd n)))
            (cond
-             (path (asdf::%register-from-asd n path))
+             (path (if error-p
+                       (asdf::%register-from-asd n path)
+                       ;; the .asd is there but may not define N ("foo/nonsense")
+                       (handler-case (asdf::%register-from-asd n path)
+                         (asdf::missing-component () nil))))
              (t
               ;; Registry + central-registry missed: run the runtime
               ;; search functions (quicklisp integration — see
@@ -844,20 +1130,40 @@
 
 (defun asdf::%source-registry-dirs (spec &optional from-env)
   "The directories a source-registry SPEC names, in order.  Understands
-   (:tree DIR) -- DIR and every directory under it holding a .asd --,
-   (:directory DIR), and :inherit-configuration, which reads the
+   (:tree DIR) -- DIR and every directory under it holding a .asd, except
+   under an EXCLUDED directory --, (:directory DIR), (:exclude NAME...) and
+   (:also-exclude NAME...), and :inherit-configuration, which reads the
    CL_SOURCE_REGISTRY environment variable when it holds a form.  Other
-   directives (:exclude, :also-exclude, :default-registry ...) are ignored.
+   directives (:default-registry ...) are ignored.
+   EXCLUSIONS are directory names: a .asd whose path below its tree passes
+   through one is not registered.  They start as ASDF's defaults (.git, _darcs
+   ...); :exclude replaces them, :also-exclude adds to them, and every one in
+   the spec applies to every :tree in it, wherever it is written -- SBCL's ASDF
+   honours an :exclude written after its :tree, which is how every bin/ file in
+   the org writes it.  Before this, exclusions were ignored, so a tree scan found
+   a repo's vendored copies (cl-consensus/deps/seal, an old seal with no
+   seal/http) ahead of the real sibling.
    FROM-ENV is true while expanding CL_SOURCE_REGISTRY itself: there
    :inherit-configuration means the defaults, not the variable again (a value
    ending in :inherit-configuration -- the usual shape -- would otherwise
    re-read itself forever)."
-  (let ((out '()))
-    (dolist (d (if (and (consp spec) (eq (car spec) :source-registry)) (cdr spec) spec))
+  (let* ((out '())
+         (directives (if (and (consp spec) (eq (car spec) :source-registry)) (cdr spec) spec))
+         (excluded (copy-list asdf::*%default-source-registry-exclusions*)))
+    (dolist (d directives)
+      (when (consp d)
+        (case (car d)
+          (:exclude (setq excluded (copy-list (cdr d))))
+          (:also-exclude (setq excluded (append excluded (cdr d)))))))
+    (dolist (d directives)
       (cond
         ((and (consp d) (eq (car d) :tree))
-         (dolist (asd (directory (merge-pathnames "**/*.asd" (uiop::ensure-directory-pathname (cadr d)))))
-           (pushnew (make-pathname :name nil :type nil :defaults asd) out :test #'equal)))
+         (let* ((root (uiop::ensure-directory-pathname (cadr d)))
+                (depth (length (pathname-directory root))))
+           (dolist (asd (directory (merge-pathnames "**/*.asd" root)))
+             (unless (some (lambda (part) (and (stringp part) (member part excluded :test #'string=)))
+                           (nthcdr depth (pathname-directory asd)))
+               (pushnew (make-pathname :name nil :type nil :defaults asd) out :test #'equal)))))
         ((and (consp d) (eq (car d) :directory))
          (pushnew (uiop::ensure-directory-pathname (cadr d)) out :test #'equal))
         ((and (eq d :inherit-configuration) (not from-env))
@@ -872,6 +1178,7 @@
    directory SPEC names (see %SOURCE-REGISTRY-DIRS) goes to the FRONT of the
    registry, in order, so it wins over earlier entries.  With no SPEC, the
    CL_SOURCE_REGISTRY environment variable is read."
+  (setq asdf::*%source-registry-initialized* t)
   (let ((dirs (asdf::%source-registry-dirs (or spec '(:source-registry :inherit-configuration)))))
     (setq asdf::*central-registry*
           (append dirs (remove-if (lambda (x) (member x dirs :test #'equal))
@@ -950,16 +1257,22 @@
    discarded the rest of the file."
   (asdf::%system-source-file (asdf::%as-system sys)))
 
-(defun asdf::system-source-directory (sys)
-  "ASDF:SYSTEM-SOURCE-DIRECTORY — the directory of SYS's .asd, with a
-   trailing \"/\".  NIL for an archive install, which has no on-disk .asd."
+(defun asdf::%system-source-dirstring (sys)
+  "The directory of SYS's .asd as a STRING with a trailing \"/\", or NIL for an archive
+   install -- what this file's own path arithmetic concatenates."
   (let ((f (asdf::system-source-file sys)))
     (and f (%it-dirname f))))
+
+(defun asdf::system-source-directory (sys)
+  "ASDF:SYSTEM-SOURCE-DIRECTORY — the directory of SYS's .asd, as a PATHNAME (ASDF's
+   contract; it was a string).  NIL for an archive install, which has no on-disk .asd."
+  (let ((d (asdf::%system-source-dirstring sys)))
+    (and d (pathname d))))
 
 (defun asdf::system-relative-pathname (sys name)
   "ASDF:SYSTEM-RELATIVE-PATHNAME — NAME resolved against SYS's source
    directory."
-  (let ((d (asdf::system-source-directory sys)))
+  (let ((d (asdf::%system-source-dirstring sys)))
     (when (null d)
       (error "ASDF:SYSTEM-RELATIVE-PATHNAME: system ~A has no source directory (it was installed from an archive)."
              (asdf::component-name sys)))
@@ -971,7 +1284,7 @@
 (defun asdf::%load-system-files (sys)
   "Load SYS's components, in dependency order, from its source directory."
   (let* ((form (asdf::%system-form sys))
-         (dir (asdf::system-source-directory sys)))
+         (dir (asdf::%system-source-dirstring sys)))
     (when (null dir)
       (error "ASDF:LOAD-SYSTEM: system ~A was installed from an archive and has no source directory to reload from."
              (asdf::component-name sys)))
@@ -982,7 +1295,10 @@
         (let ((full (concatenate 'string sys-dir p ".lisp")))
           (cond
             ((%it-file-exists-p full)
-             (princ "    ") (princ full) (terpri) (finish-output)
+             ;; Named only under *LOAD-VERBOSE*, as LOAD names a file: SBCL's ASDF says
+             ;; nothing by default, and a command whose systems load on first use
+             ;; printed every source path ahead of its own output (`bin/marmot --help').
+             (when *load-verbose* (princ "    ") (princ full) (terpri) (finish-output))
              ;; A FORM THAT CANNOT BE READ IS AN ERROR, as in ASDF (the file fails to
              ;; compile).  The tarball loader's read error ends the file -- the stream
              ;; is at an unknown offset -- and it used to print "REST OF FILE
@@ -1388,6 +1704,11 @@
        (error "ASDF:LOAD-SYSTEM: circular dependency on system ~A." n))
       (t
        (setq asdf::*systems-loading* (cons n asdf::*systems-loading*))
+       ;; One compilation unit for the system and its dependencies, as ASDF's
+       ;; PERFORM-PLAN: a function a later file defines is not warned of, and
+       ;; the unit says at its end which names are still undefined.  Nested
+       ;; LOAD-SYSTEMs join the outer unit.
+       (with-compilation-unit ()
        (unwind-protect
             (progn
               (dolist (d (asdf::%dep-names sys)) (asdf::load-system d))
@@ -1401,9 +1722,20 @@
               (asdf::%apply-system-quirks n)
               (asdf::%jit-loaded-system))
          (setq asdf::*systems-loading*
-               (asdf::%remove-name n asdf::*systems-loading*)))
+               (asdf::%remove-name n asdf::*systems-loading*))))
        t))))
 
+
+;;; REQUIRE of a system, as SBCL's ASDF answers it (its MODULE-PROVIDE-ASDF on
+;;; SB-EXT:*MODULE-PROVIDER-FUNCTIONS*): a module name that names a findable system
+;;; loads that system.  So library code can say (require :cl-base64) rather than
+;;; (ql:quickload :cl-base64), which only works where Quicklisp is loaded and may fetch.
+(defun asdf::%module-provide-asdf (module)
+  (let ((n (string-downcase (string module))))
+    (when (asdf::find-system n nil)
+      (asdf::load-system n)
+      t)))
+(pushnew 'asdf::%module-provide-asdf *module-provider-functions*)
 (defun asdf::require-system (name &rest keys)
   "ASDF:REQUIRE-SYSTEM — LOAD-SYSTEM unless already loaded."
   (declare (ignore keys))

@@ -44,7 +44,9 @@
   "Walk SRC hash-table internal alist and mirror each (name-string → fn)
    entry as (name-hash → fn) into *native-sym-function-table*.
    Written without maphash to avoid closure-capture issues."
-  (let ((cur (%ht-pairs src)))
+  ;; newest first, as this walked before %HT-PAIRS became insertion order: on a
+  ;; name-hash collision the OLDEST name's function is the one left mirrored
+  (let ((cur (%ht-alist-oldest-first (%ht-pairs src))))
     (loop
       (when (null cur) (return nil))
       (let ((pair (car cur)))
@@ -351,6 +353,14 @@
    holding at top level (user report, 2026-10-20)."
   (and *%e2-set-function-names* (gethash name *%e2-set-function-names*) t))
 
+(defun %e2-name-interpreted-p (name)
+  "NAME's global definition is a heap function (an interpreter trampoline, a
+   closure), not native code (tag 3).  A runtime-compiled #'NAME of such a name
+   reads SYMBOL-FUNCTION when evaluated (compile-function-ref): the baked load
+   would be a late-binding thunk, which follows later redefinitions."
+  (and (symbolp name) (fboundp name) (not (macro-function name))
+       (not (eql (logand (%val->word (symbol-function name)) 15) 3))))
+
 (defvar *seams* nil
   "Interface functions bound per image (builder packages step 3): EQUAL hash,
    function key -> the global symbol holding the function the interface
@@ -368,6 +378,12 @@
 
 (defun %seam-cell (key)
   (and *seams* (gethash key *seams*)))
+
+;;; A runtime tier that binds a call to a name in a cell of its own (the i386 native
+;;; tier, mvm/jit-i386-native.lisp) is told here when a name's definition changes by
+;;; (SETF FDEFINITION) / (SETF SYMBOL-FUNCTION), which a DEFUN's own hook never sees.
+(declaim (overridable %fn-binding-changed))
+(defun %fn-binding-changed (name) name nil)
 
 (defun set-symbol-function (sym fn)
   "Set the function cell of SYM to FN.  Updates both the name-keyed
@@ -402,6 +418,7 @@
         (puthash name *%e2-set-function-names* t))
       (when *native-sym-function-table*
         (puthash hash *native-sym-function-table* fn))
+      (when (> (length name) 0) (%fn-binding-changed name))
       fn)))
 
 (defun %check-setf-function-name (x)
@@ -870,8 +887,12 @@
          (expander (car (%get-cenv))))
     (setq *%mexp-trace* nargs)
     (cond
+      ;; The expander's own shape, as MACROEXPAND-1 calls it (%RUN-EXPANDER :ONE-OR-TWO):
+      ;; (form) for modus's compiled expanders, (form env) for a function a program installed
+      ;; with (SETF MACRO-FUNCTION).  A bare one-argument call made that second kind signal
+      ;; PROGRAM-ERROR here though MACROEXPAND-1 of it worked.
       ((= nargs 2)
-       (funcall expander form))
+       (%run-expander expander :one-or-two form))
       (t (%signal-program-error)))))
 
 (defun %interp-macro-shim (form &rest extra)
@@ -901,6 +922,34 @@
       ((= nargs 2)
        (%call-interp-closure closure (cdr form)))
       (t (%signal-program-error)))))
+
+(defun %interp-cm-shim (form &rest extra)
+  "%INTERP-MACRO-SHIM for a COMPILER macro (COMPILER-MACRO-FUNCTION): the same
+   (form env) protocol, and a leading &WHOLE bound to the WHOLE form, operator
+   included (CLHS 3.4.4, 3.2.2.1).  The expander is an %INTERP-CLOSURE over the
+   raw lambda list, called with (CDR FORM), so &WHOLE took the argument list:
+   (funcall (compiler-macro-function 'f) '(f 1 2) nil) gave &WHOLE (1 2).  A
+   compiler macro that declines returns its &WHOLE form, so that answer was a
+   call to 1.  &WHOLE is taken off the lambda list and bound around the body --
+   or destructured, when it is a pattern -- and the rest is called as before."
+  (declare (ignore extra))
+  (let* ((nargs (%get-nargs))
+         (closure (car (%get-cenv)))
+         (params (cadr closure)))
+    (cond
+      ((/= nargs 2) (%signal-program-error))
+      ((and (consp params) (symbolp (car params)) (car params)
+            (string= (symbol-name (car params)) "&WHOLE") (consp (cdr params)))
+       (let* ((whole (cadr params))
+              (body (caddr closure))
+              (inner (if (consp whole)
+                         (list (list 'destructuring-bind whole (list 'quote form)
+                                     (cons 'locally body)))
+                         (list (list* 'let (list (list whole (list 'quote form)))
+                                      body)))))
+         (%call-interp-closure (list '%interp-closure (cddr params) inner (cadddr closure))
+                               (cdr form))))
+      (t (%call-interp-closure closure (cdr form))))))
 
 (defun %argfn-macro-shim (form &rest extra)
   "A DEFMACRO's expander when its lambda list is an ordinary one (the
@@ -1138,9 +1187,41 @@
         ;; cons that the compiled funcall path can't dispatch on.
         ;; macroexpand-1 below uses %raw-macro-expander directly to
         ;; bypass this wrapper and call %call-interp-closure straight.
-        ((%interp-closure-p raw)
-         (%make-closure #'%interp-macro-shim (cons raw nil)))
-        (t (%make-closure #'%macro-expander-shim (cons raw nil)))))))
+        ((%interp-closure-p raw) (%macro-shim-for raw t))
+        (t (%macro-shim-for raw nil))))))
+
+;;; ONE SHIM PER EXPANDER, AND THE WAY BACK FROM IT.
+;;;
+;;; MACRO-FUNCTION hands out a shim, not the expander: the shim arity-checks (form env) and
+;;; calls the expander with (form).  SET-MACRO-FUNCTION used to store whatever it was given, so
+;;; (SETF (MACRO-FUNCTION 'B) (MACRO-FUNCTION 'A)) stored A's SHIM as B's expander, the next
+;;; MACRO-FUNCTION of B wrapped it again, and the outer shim's one-argument call met the inner
+;;; one's two-argument check: (FUNCALL (MACRO-FUNCTION 'B) FORM NIL) signalled a bare
+;;; PROGRAM-ERROR, though MACROEXPAND-1 of B (which skips the shims) worked.  cortez installs
+;;; every TI fexpr's macro exactly so, and expands through *MACROEXPAND-HOOK*, which is handed
+;;; the shim -- every DEFPROP in their sources failed.
+;;;
+;;; So the shim made for an expander is remembered, both ways: MACRO-FUNCTION answers the same
+;;; shim each time (EQ, as SBCL's does), and SET-MACRO-FUNCTION handed one stores the expander
+;;; it stands for.  Both tables hold one entry per expander ever asked for.
+(defvar *%macro-shim-of* nil)
+(defvar *%macro-shim-raw* nil)
+
+(defun %macro-shim-for (raw interp-p)
+  (unless *%macro-shim-of*
+    (setq *%macro-shim-of* (make-hash-table :test 'eq)
+          *%macro-shim-raw* (make-hash-table :test 'eq)))
+  (or (gethash raw *%macro-shim-of*)
+      (let ((shim (if interp-p
+                      (%make-closure #'%interp-macro-shim (cons raw nil))
+                      (%make-closure #'%macro-expander-shim (cons raw nil)))))
+        (setf (gethash raw *%macro-shim-of*) shim
+              (gethash shim *%macro-shim-raw*) raw)
+        shim)))
+
+(defun %macro-shim-unwrap (fn)
+  "The expander FN is MACRO-FUNCTION's shim for, or FN itself."
+  (or (and *%macro-shim-raw* fn (gethash fn *%macro-shim-raw*)) fn))
 
 (defun %shadows-cl-name-p (sym)
   "T when SYM is NOT a COMMON-LISP symbol but has the name of an external
@@ -1197,7 +1278,7 @@
     ;; 3-arg setf shape: (set-macro-function sym env new-value).
     ;; Here `fn` is actually the env argument and `(car env)` is the new value.
     ((and env (null (cdr env)))
-     (let ((real-fn (car env))
+     (let ((real-fn (%macro-shim-unwrap (car env)))
            (key (%macro-sym-key sym)))
        (when key
          (unless *macro-function-table*
@@ -1208,17 +1289,18 @@
          (%mexp-memo-invalidate)
          (unless (%shadows-cl-name-p sym)
            (puthash key *macro-function-table* real-fn))
-         real-fn)))
+         (car env))))
     ;; 2-arg shape (sym, fn) — the original contract.
     ((null env)
-     (let ((key (%macro-sym-key sym)))
+     (let ((key (%macro-sym-key sym))
+           (raw (%macro-shim-unwrap fn)))
        (when key
          (unless *macro-function-table*
            (setq *macro-function-table* (make-hash-table)))
-         (%macro-pkg-put sym key fn)
+         (%macro-pkg-put sym key raw)
          (%mexp-memo-invalidate)
          (unless (%shadows-cl-name-p sym)
-           (puthash key *macro-function-table* fn))
+           (puthash key *macro-function-table* raw))
          fn)))
     ;; 4+ args — illegal.
     (t (%signal-program-error))))
@@ -1772,7 +1854,12 @@
    probe per read (cl-bench STAK)."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
+                   ;; main's own stack: the cell is right while main holds no
+                   ;; binding of the key (its filter counter, fixed address)
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (let ((c (%gv-site-cell hash site)))
         (if (and c (not (eq (cdr c) (%word->val #x0BADB0B5))))
             (cdr c)
@@ -1781,6 +1868,27 @@
         (if (and (consp c) (eq (car c) hash))
             (%e2-symbol-value-cell hash sym c)
             (%e2-symbol-value-checked hash sym)))))
+
+(defun %gv-set-site (hash val site)
+  "%GV-SET for a runtime SETQ of a special that had no cell when it was
+   compiled: through SITE's memoised cell (%GV-SITE-CELL) once it exists,
+   instead of a table probe per store.  The thread rule is the read's
+   (%E2-SYMBOL-VALUE-SITE): unarmed or the armed main thread store in the
+   cell; any other thread goes through %GV-SET, which finds its own binding.
+   No cell yet: %GV-SET creates it, and the next store fills the site."
+  (if (or (eql (mem-ref #x10000DB8 :u32) 0)
+          (and (eql (mem-ref #x10000C30 :u32) 0)
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
+                   ;; main's own stack: the cell is right while main holds no
+                   ;; binding of the key (its filter counter, fixed address)
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand hash 4095)) :u8) 0)))))
+      (let ((c (%gv-site-cell hash site)))
+        (if c
+            (progn (set-cdr c val) val)
+            (%gv-set hash val)))
+      (%gv-set hash val)))
 
 ;;; The armed arm of a read whose cell is known (baked, or a filled site): this
 ;;; thread's binding if it has one, else the cell, with no table probe.  Cells
@@ -1798,7 +1906,12 @@
    through SITE."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
+                   ;; main's own stack: the cell is right while main holds no
+                   ;; binding of the key (its filter counter, fixed address)
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (let ((c (%gv-site-cell hash site))) (if c (cdr c) (%word->val #x0BADB0B5)))
       (%gv-save hash)))
 
@@ -1806,7 +1919,8 @@
   "%DYNBIND through SITE: unarmed with a cell, store in place."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))) ; ARMED MAIN THREAD
       (let ((c (%gv-site-cell hash site)))
         (if c (progn (set-cdr c val) val) (%dynbind hash val)))
       (%dynbind hash val)))
@@ -1815,7 +1929,8 @@
   "%DYNUNBIND through SITE."
   (if (or (eql (mem-ref #x10000DB8 :u32) 0)       ; unarmed, or no binding
           (and (eql (mem-ref #x10000C30 :u32) 0)  ; block (main): see THE
-               (eql (mem-ref #x10000C34 :u32) 0))) ; ARMED MAIN THREAD
+               (eql (mem-ref #x10000C34 :u32) 0)
+               (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))) ; ARMED MAIN THREAD
       (let ((c (%gv-site-cell hash site)))
         (if c (progn (set-cdr c saved) saved) (%dynunbind hash saved)))
       (%dynunbind hash saved)))
@@ -2674,9 +2789,9 @@
             (if (and (>= i start) (< i end))
                 (if (alphanumericp (code-char ch))
                     (if in-word
-                        (aset result i (if (upper-case-p (code-char ch)) (+ ch 32) ch))
+                        (aset result i (%code-downcase ch))
                         (progn
-                          (aset result i (if (lower-case-p (code-char ch)) (- ch 32) ch))
+                          (aset result i (%code-upcase ch))
                           (setq in-word t)))
                     (progn (aset result i ch) (setq in-word nil)))
                 (aset result i ch)))
@@ -2776,8 +2891,8 @@
         (let ((ca (%ensure-char-code (aref sa (+ s1 i))))
               (cb (%ensure-char-code (aref sb (+ s2 i)))))
           (when fold-p
-            (when (and (>= ca 65) (<= ca 90)) (setq ca (+ ca 32)))
-            (when (and (>= cb 65) (<= cb 90)) (setq cb (+ cb 32))))
+            (setq ca (%code-fold ca))
+            (setq cb (%code-fold cb)))
           (cond ((< ca cb) (setq result :less) (setq m (+ s1 i)))
                 ((> ca cb) (setq result :greater) (setq m (+ s1 i)))))
         (setq i (+ i 1)))
@@ -2849,26 +2964,26 @@
 ;;; in exchange for the +5 wins from char-upcase/upper/lower/etc.
 (defun char-upcase (c)
   (unless (characterp c) (%signal-type-error))
-  (let ((code (%ensure-char-code c)))
-    (code-char (if (and (>= code 97) (<= code 122)) (- code 32) code))))
+  (code-char (%code-upcase (%ensure-char-code c))))
 (defun char-downcase (c)
   (unless (characterp c) (%signal-type-error))   ; CHAR-DOWNCASE.4
-  (let ((code (%ensure-char-code c)))
-    (code-char (if (and (>= code 65) (<= code 90)) (+ code 32) code))))
+  (code-char (%code-downcase (%ensure-char-code c))))
+;;; The predicates and case maps are Unicode, as SBCL's: prelude.lisp's %CODE-* primitives,
+;;; over tables generated from SBCL (scripts/gen-unicode-case.lisp).
 (defun upper-case-p (c)
   (unless (characterp c) (%signal-type-error))
-  (let ((code (%ensure-char-code c))) (if (>= code 65) (<= code 90) nil)))
+  (if (%code-upper-p (%ensure-char-code c)) t nil))
 (defun lower-case-p (c)
   (unless (characterp c) (%signal-type-error))
-  (let ((code (%ensure-char-code c))) (if (>= code 97) (<= code 122) nil)))
-(defun both-case-p (c) (if (upper-case-p c) t (lower-case-p c)))
-(defun alpha-char-p (c) (both-case-p c))
+  (if (%code-lower-p (%ensure-char-code c)) t nil))
+(defun both-case-p (c)
+  (unless (characterp c) (%signal-type-error))
+  (if (%code-both-case-p (%ensure-char-code c)) t nil))
+(defun alpha-char-p (c)
+  (unless (characterp c) (%signal-type-error))
+  (if (%code-alpha-p (%ensure-char-code c)) t nil))
 (defun digit-char-p (c &optional (radix 10))
-  (let ((code (%ensure-char-code c)))
-    (cond ((and (>= code 48) (<= code 57)) (let ((v (- code 48))) (if (< v radix) v nil)))
-          ((and (>= code 65) (<= code 90)) (let ((v (+ 10 (- code 65)))) (if (< v radix) v nil)))
-          ((and (>= code 97) (<= code 122)) (let ((v (+ 10 (- code 97)))) (if (< v radix) v nil)))
-          (t nil))))
+  (%code-digit-weight (%ensure-char-code c) radix))
 (defun alphanumericp (c) (if (or (alpha-char-p c) (digit-char-p c)) t nil))
 (defun graphic-char-p (c)
   (unless (characterp c) (%signal-type-error))
@@ -3049,57 +3164,63 @@
                (unless (%char2<= (car rest) a) (return nil))
                (setq a (car rest))
                (setq rest (cdr rest)))))))
+(defun %char-fold (c)
+  "The character CHAR-EQUAL and CHAR-LESSP compare C by: CHAR-DOWNCASE of CHAR-UPCASE, as in
+   SBCL, so #\\_ sorts before #\\a (by the upcase it sorted after) and the Kelvin sign is not
+   CHAR-EQUAL to #\\k."
+  (unless (characterp c) (%signal-type-error))
+  (code-char (%code-fold (%ensure-char-code c))))
 (defun char-equal (&rest cs)
   (cond ((null cs) t)
         ((null (cdr cs)) t)
-        (t (let ((a (char-upcase (car cs))) (rest (cdr cs)))
+        (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
-               (unless (%char2= a (char-upcase (car rest))) (return nil))
+               (unless (%char2= a (%char-fold (car rest))) (return nil))
                (setq rest (cdr rest)))))))
 (defun char-not-equal (&rest cs)
   (cond ((null cs) t)
         ((null (cdr cs)) t)
         (t (let ((outer cs))
              (loop (when (null (cdr outer)) (return t))
-               (let ((a (char-upcase (car outer))) (inner (cdr outer)))
+               (let ((a (%char-fold (car outer))) (inner (cdr outer)))
                  (loop (when (null inner) (return nil))
-                   (when (%char2= a (char-upcase (car inner)))
+                   (when (%char2= a (%char-fold (car inner)))
                      (return-from char-not-equal nil))
                    (setq inner (cdr inner))))
                (setq outer (cdr outer)))))))
 (defun char-lessp (&rest cs)
   (cond ((null cs) t)
         ((null (cdr cs)) t)
-        (t (let ((a (char-upcase (car cs))) (rest (cdr cs)))
+        (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
-               (let ((b (char-upcase (car rest))))
+               (let ((b (%char-fold (car rest))))
                  (unless (%char2< a b) (return nil))
                  (setq a b))
                (setq rest (cdr rest)))))))
 (defun char-greaterp (&rest cs)
   (cond ((null cs) t)
         ((null (cdr cs)) t)
-        (t (let ((a (char-upcase (car cs))) (rest (cdr cs)))
+        (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
-               (let ((b (char-upcase (car rest))))
+               (let ((b (%char-fold (car rest))))
                  (unless (%char2< b a) (return nil))
                  (setq a b))
                (setq rest (cdr rest)))))))
 (defun char-not-greaterp (&rest cs)
   (cond ((null cs) t)
         ((null (cdr cs)) t)
-        (t (let ((a (char-upcase (car cs))) (rest (cdr cs)))
+        (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
-               (let ((b (char-upcase (car rest))))
+               (let ((b (%char-fold (car rest))))
                  (unless (%char2<= a b) (return nil))
                  (setq a b))
                (setq rest (cdr rest)))))))
 (defun char-not-lessp (&rest cs)
   (cond ((null cs) t)
         ((null (cdr cs)) t)
-        (t (let ((a (char-upcase (car cs))) (rest (cdr cs)))
+        (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
-               (let ((b (char-upcase (car rest))))
+               (let ((b (%char-fold (car rest))))
                  (unless (%char2<= b a) (return nil))
                  (setq a b))
                (setq rest (cdr rest)))))))
@@ -3389,8 +3510,11 @@
   "Allocate a SMALL bignum from (lo, hi) two's-complement parts."
   (let ((b (%make-bignum))) (aset b 0 lo) (aset b 1 hi) b))
 
-(defun bignum-lo (b) (aref b 0))
-(defun bignum-hi (b) (aref b 1))
+;; %WORD-AREF, not AREF: a bignum (subtag #x30) is none of AREF's inline
+;; shapes, so AREF sent every limb read through %AREF-SLOW's whole type
+;; dispatch to its last arm -- 31% of FRPOLY/FLOAT on the 32-bit web image.
+(defun bignum-lo (b) (%word-aref b 0))
+(defun bignum-hi (b) (%word-aref b 1))
 
 ;;; --- Big-bignum (arbitrary-precision N-limb) infrastructure ---
 
@@ -3399,9 +3523,9 @@
 (defun big-bignum-p (x)
   "True if X is a big-bignum (slot 0 sentinel).  Caller is expected to
    have already verified X is a bignum via `bignump`."
-  (= (aref x 0) +bn-sentinel+))
+  (eql (%word-aref x 0) +bn-sentinel+))
 
-(defun %bb-data (b) (aref b 1))                     ; the limbs array
+(defun %bb-data (b) (%word-aref b 1))                     ; the limbs array
 (defun %bb-sign (b) (aref (%bb-data b) 0))           ; +1 / -1
 (defun %bb-nlimbs (b) (aref (%bb-data b) 1))         ; limb count
 (defun %bb-limb (b k) (aref (%bb-data b) (+ 2 k)))   ; k-th limb (LSB-first)
@@ -5151,6 +5275,8 @@
    signals program-error."
   (when (%seq-type-u8-p result-type)
     (return-from map (%seq-u8-copy (apply (function map) 'vector fn seqs))))
+  (when (and seqs (%seq-type-f64-p result-type))
+    (return-from map (%f64-result result-type (apply (function map) 'vector fn seqs))))
   ;; a bit-vector result: map into a general vector, then the packed array
   (when (and seqs (%bit-seq-type-p result-type))
     (return-from map
@@ -5334,13 +5460,20 @@
     (unless (member name *modules* :test #'string=)
       (setq *modules* (cons name *modules*))))
   t)
+(defvar *module-provider-functions* nil
+  "SBCL's SB-EXT:*MODULE-PROVIDER-FUNCTIONS*: functions REQUIRE calls, in order, with a
+   module name it cannot otherwise load, until one returns true.  Modus's ASDF puts its
+   provider here (net/asdf-interface.lisp), so (require :cl-base64) loads that system, as
+   on SBCL.")
+
 (defun require (module-name &optional pathnames)
   "CLHS REQUIRE: unless MODULE-NAME is already in *MODULES*, load PATHNAMES
    (one designator or a list), in order.  With no pathnames, a module whose
    PACKAGE already exists in this image (ASDF, UIOP, SB-POSIX, ...) counts as
-   present -- those are built in -- and any other name signals an error.
-   This used to be a silent no-op, so (require \"M\" #p\"m.lsp\") loaded
-   nothing and the caller went on to call functions that did not exist."
+   present -- those are built in --, then each of *MODULE-PROVIDER-FUNCTIONS* is
+   asked (ASDF's loads a system of that name), and a name none of them takes
+   signals an error.  This used to be a silent no-op, so (require \"M\" #p\"m.lsp\")
+   loaded nothing and the caller went on to call functions that did not exist."
   (let ((name (string module-name)))
     (unless (member name *modules* :test #'string=)
       (cond
@@ -5348,6 +5481,8 @@
          (dolist (p (if (listp pathnames) pathnames (list pathnames)))
            (load p)))
         ((find-package name) nil)
+        ((some (lambda (f) (funcall f module-name)) *module-provider-functions*)
+         (provide name))
         (t (error "REQUIRE: don't know how to load module ~A" name))))
     nil))
 
@@ -5407,6 +5542,10 @@
         (when (%bulk-copy-u32-ok-p seq1 seq2)
           (%bulk-copy-u32 seq1 start1 seq2 start2 count)
           (return-from %replace-pos seq1))
+        ;; packed double vectors: the lanes as raw bits
+        (when (%bulk-copy-f64-ok-p seq1 seq2)
+          (%bulk-copy-f64 seq1 start1 seq2 start2 count)
+          (return-from %replace-pos seq1))
         (when (%bulk-copy-ok-p seq1 seq2)
           (%bulk-copy seq1 start1 seq2 start2 count)
           (return-from %replace-pos seq1))
@@ -5421,6 +5560,9 @@
               (return-from %replace-pos seq1))
             (when (%bulk-copy-u32-ok-p d1 d2)
               (%bulk-copy-u32 d1 start1 d2 start2 count)
+              (return-from %replace-pos seq1))
+            (when (%bulk-copy-f64-ok-p d1 d2)
+              (%bulk-copy-f64 d1 start1 d2 start2 count)
               (return-from %replace-pos seq1))
             (when (%bulk-copy-ok-p d1 d2)
               (%bulk-copy d1 start1 d2 start2 count)
@@ -5783,7 +5925,10 @@
       (handler-bind ((warning (lambda (c)
                                 (setq warnings-p t)
                                 (unless (typep c 'style-warning) (setq failure-p t)))))
-        (%compile-file-1 in-true out-path))
+        ;; A file is a compilation unit: a function a later form defines is
+        ;; not warned of, as SBCL (%CALL-WITH-COMPILATION-UNIT).
+        (modus-int::%call-with-compilation-unit
+         (lambda () (%compile-file-1 in-true out-path)) nil))
       (when verbose
         (format t "~&; wrote ~A~%" (namestring out-path)))
       (values (truename out-path) warnings-p failure-p))))
@@ -6305,9 +6450,21 @@
   "Return T if X is a compiled function."
   (functionp x))
 
-(defun break (&optional message &rest args)
-  "Enter debugger (stub - no-op)."
-  nil)
+(defun break (&optional (format-control "Break") &rest format-arguments)
+  "CLHS BREAK: the debugger, with a CONTINUE restart that returns NIL from here.
+   *DEBUGGER-HOOK* is not run (CLHS: BREAK binds it to NIL); SB-EXT:*INVOKE-DEBUGGER-HOOK* is,
+   when set, as on SBCL.  modus has no interactive debugger, so with no hook the message is
+   written to *ERROR-OUTPUT* and BREAK returns, as continuing would."
+  (let ((c (make-condition 'simple-condition :format-control format-control
+                                             :format-arguments format-arguments)))
+    ;; CONTINUE as CERROR makes it (%WITH-RESTARTS, :case style): invoking it lands here.
+    (%with-restarts
+     (list (list 'continue (lambda () nil) "Return from BREAK."))
+     (lambda ()
+       (unless (%call-invoke-debugger-hook c)
+         (format *error-output* "~&BREAK: ~A~%" c)
+         (finish-output *error-output*))))
+    nil))
 
 ;;; ============================================================
 ;;; SPECIAL-OPERATOR-P, MACRO-FUNCTION, FBOUNDP extensions
@@ -6338,7 +6495,7 @@
       (cond
         ((null raw) nil)
         ((%interp-closure-p raw)
-         (%make-closure #'%interp-macro-shim (cons raw nil)))
+         (%make-closure #'%interp-cm-shim (cons raw nil)))
         (t raw)))))
 
 ;;; ============================================================
@@ -6596,12 +6753,29 @@
           (setq result val))))
     result))
 
+(defvar *%load-warning-resignal* nil
+  "The warning %LOAD-REPORT-WARNING is re-signalling, so that a re-entry of the
+   same handler declines it rather than recursing.")
+
 (defun %load-report-warning (c)
   "An unhandled WARNING during LOAD: report it and let the form CONTINUE
    (CLHS 9.2 WARN).  The per-form HANDLER-CASE below has a T clause, which
    also caught warnings -- aborting the rest of the form and reporting the
    warning as an UNHANDLED-ESCAPE (the real ansi-test's 'Redefining test'
-   warning did exactly that)."
+   warning did exactly that).
+
+   UNHANDLED is the word: the handlers of LOAD's CALLER come first, as they
+   would with this one not here.  Being innermost, it used to muffle every
+   warning a loaded file raised before any of them saw it -- a HANDLER-BIND
+   around (LOAD ...) caught nothing.  So the warning is signalled again from
+   here, which offers it to the outer handlers (and their MUFFLE-WARNING still
+   reaches WARN's restart); only if that returns is it reported."
+  (when (eq *%load-warning-resignal* c)
+    (return-from %load-report-warning nil))
+  (let ((saved *%load-warning-resignal*))
+    (setq *%load-warning-resignal* c)
+    (unwind-protect (signal c)
+      (setq *%load-warning-resignal* saved)))
   (handler-case
       (let ((out (symbol-value '*error-output*)))
         (write-string "WARNING: " out)
@@ -6623,13 +6797,16 @@
    restore (measured: probes/p1.lisp P4).  Lexical save + UNWIND-PROTECT +
    setq restore is verified escape-safe for throw / ERROR / UNDEFINED-FUNCTION
    (probes/p2.lisp P5-P10) — the same remedy 279f2cc used for the
-   %WITH-HANDLER-BIND frame leak."
-  (let ((saved-package *package*)
-        (saved-readtable *readtable*))
-    (unwind-protect
-         (%load-from-stream stream verbose print fx0)
-      (setq *package* saved-package)
-      (setq *readtable* saved-readtable))))
+   %WITH-HANDLER-BIND frame leak.
+
+   NOW A REAL LET.  COMPILE-LET-WITH-SPECIALS restores in an UNWIND-PROTECT
+   since #240, so the escape-safety this hand-rolled shape bought is the LET's
+   own -- and only a real binding is THIS THREAD's: a file's (in-package :foo)
+   used to SETQ the global, so a thread started while loading read FOO, where
+   SBCL's reads CL-USER (test/thread-bindings.lisp)."
+  (let ((*package* *package*)
+        (*readtable* *readtable*))
+    (%load-from-stream stream verbose print fx0)))
 
 (defun load (&rest all-args)
   "Read and evaluate all forms from a file or stream.

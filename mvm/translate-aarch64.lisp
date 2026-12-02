@@ -641,7 +641,10 @@
   ;; mvm.lisp ISA + interp + compiler + mvm-eval) blows past 64 MB —
   ;; a64-emit doubles the array on demand (same fix class as the
   ;; 96 MB x64 code-buffer overflow found landing WS3 on x64).
-  (code (make-array 16777216))
+  ;; (UNSIGNED-BYTE 32): 4 bytes an instruction.  A generic vector is 8 -- 128 MB
+  ;; here, 256 once doubled -- and a builder running this translator has one
+  ;; fixed 896 MB semispace to hold that and the whole compile.
+  (code (make-array 16777216 :element-type '(unsigned-byte 32)))
   (labels (make-hash-table :test 'eql))
   (fixups nil)
   (position 0))
@@ -660,7 +663,7 @@
       ;; from-space, so (replace new code) would copy abandoned memory and every
       ;; instruction emitted so far would be silently lost.  Re-read the slot
       ;; AFTER the allocation.  Harmless under SBCL (precise GC fixes locals up).
-      (let ((new (make-array (* 2 (length code)))))
+      (let ((new (make-array (* 2 (length code)) :element-type '(unsigned-byte 32))))
         (setq code (a64-buffer-code buf))
         (replace new code)
         (setf (a64-buffer-code buf) new)
@@ -958,7 +961,7 @@
    allocation the loop is allocation-free (fixnum logand/ash + aref), so one
    re-ordering closes the window.  Found while landing #210 rung 1."
   (let* ((n (a64-buffer-position buf))
-         (bytes (make-array (* n 4)))
+         (bytes (make-array (* n 4) :element-type '(unsigned-byte 8)))
          (code (a64-buffer-code buf)))
     (dotimes (i n bytes)
       (let ((w (aref code i))
@@ -3435,11 +3438,47 @@
   ;; 3-arg (0x0502) and 6-arg (0x050B) syscall traps.  A MISSING ENTRY IS A
   ;; WRONG SYSCALL (see the comment at the 0x0502 arm).
   ;;
-  ;; THE CHAIN IS SEQUENTIAL CMP/CSEL, so an entry whose FROM equals an
-  ;; earlier entry's TO re-maps that result: x64 202 (futex) must come BEFORE
-  ;; (43 . 202), or every accept becomes a futex.  Keep new entries first
-  ;; and check both columns.
-  '(;; A worker's stack guard and alternate signal stack (net/hosted-sync,
+  ;; EVERY ENTRY COMPARES THE ORIGINAL NUMBER (A64-EMIT-SYSCALL-REMAP keeps it
+  ;; in x17), so entries do not chain and their order does not matter.  It
+  ;; used to be a sequential CMP/CSEL on the running x8, where an entry whose
+  ;; FROM equalled an earlier entry's TO re-mapped that result (x64 202 futex
+  ;; had to come before (43 . 202)); the process calls below could not all be
+  ;; ordered that way -- chdir 80 is fstat's TO and its own TO 49 is bind's
+  ;; FROM.  FROMs must still be distinct: two entries for one FROM would
+  ;; silently mean the later.
+  ;;
+  ;; A call whose AArch64 form takes different arguments is issued in its
+  ;; x86-64 *AT form, which has the AArch64 shape: access is faccessat (269),
+  ;; open is openat (257), stat is newfstatat (262), poll is ppoll (271) --
+  ;; x86-64 has all of them, so the same source is right on both.
+  '(;; Processes (net/hosted-process.lisp, net/hosted-process-a64.lisp) and the
+    ;; SB-POSIX floor (net/hosted-posix-a64.lisp).  clone's argument order
+    ;; differs (AArch64: flags, stack, ptid, tls, ctid), but the process layer
+    ;; passes flags and five zeros, which mean the same on both.
+    (56 . 220)   ; clone
+    (59 . 221)   ; execve
+    (61 . 260)   ; wait4
+    (293 . 59)   ; pipe2
+    (33 . 24)    ; dup2 -> dup3: the caller passes flags 0, and never old = new
+                 ; (dup3 refuses it; %PROC-DUP-TO clears FD_CLOEXEC instead)
+    (80 . 49)    ; chdir
+    (62 . 129)   ; kill
+    (13 . 134)   ; rt_sigaction
+    (14 . 135)   ; rt_sigprocmask
+    (112 . 157)  ; setsid
+    (231 . 94)   ; exit_group
+    (257 . 56)   ; openat
+    (262 . 79)   ; newfstatat
+    (263 . 35)   ; unlinkat
+    (266 . 36)   ; symlinkat
+    (267 . 78)   ; readlinkat
+    (268 . 53)   ; fchmodat
+    (269 . 48)   ; faccessat
+    (271 . 73)   ; ppoll
+    (79 . 17)    ; getcwd
+    (104 . 176)  ; getgid
+    (74 . 82)    ; fsync (net/hosted-storage's %SYS-FSYNC was signalfd4 here)
+    ;; A worker's stack guard and alternate signal stack (net/hosted-sync,
     ;; %THR-SLOT-STACK / %THR-SIGALTSTACK).
     (10 . 226)   ; mprotect
     (131 . 132)  ; sigaltstack
@@ -3488,6 +3527,136 @@
                                   (228 . 113)
      (16 . 29)    ; ioctl
      (298 . 241))) ; perf_event_open
+
+(defun a64-emit-syscall-remap (buf)
+  "x8 = the AArch64 number for the x86-64 syscall number in x8, through
+   *AARCH64-LINUX-SYSCALL-REMAP*; a number with no entry passes unchanged.
+   One MOV, then CMP / MOVZ / CSEL per entry, every CMP against the ORIGINAL
+   number in x17, so no entry can re-map another's result.  x11 and x17 are
+   clobbered."
+  (a64-mov-reg buf +a64-x17+ +a64-x8+)
+  (dolist (pair *aarch64-linux-syscall-remap*)
+    (let ((from (car pair)) (to (cdr pair)))
+      (a64-cmp-imm buf +a64-x17+ from)
+      (a64-movz buf +a64-x11+ (logand to #xFFFF) 0)
+      (when (> to #xFFFF) (a64-movk buf +a64-x11+ (logand (ash to -16) #xFFFF) 1))
+      ;; CSEL x8, x11, x8, EQ
+      (a64-emit buf (logior #x9A800000 (ash +a64-x8+ 16) (ash +cc-eq+ 12)
+                            (ash +a64-x11+ 5) +a64-x8+)))))
+
+;;; ------------------------------------------------------------
+;;; A NATIVE DARWIN SYSTEM CALL (docs/macos-hosting.md, "Processes")
+;;; ------------------------------------------------------------
+;;;
+;;; Every other syscall a Darwin image makes is a LINUX AArch64 call that the
+;;; host's syscall slot translates.  Process creation cannot go that way: a
+;;; fork must happen in the image's own code, on its own registers, or the
+;;; child comes back inside the host's C.  So the generic 6-argument trap
+;;; (0x050B, SYSCALL6) takes a number with bit 25 set -- #x2000000 + N, the
+;;; "UNIX class" encoding xnu itself uses on x86-64 -- as Darwin's call N:
+;;;
+;;;   x16 = N, x0..x5 = the arguments, SVC #0x80.  Darwin sets the carry flag
+;;;   on failure with a POSITIVE errno in x0; it is negated, so a caller sees
+;;;   Linux's -errno like everywhere else.
+;;;
+;;; Two calls answer in x1 as well:
+;;;   pipe (42)  x0 = read fd, x1 = write fd.  Returned PACKED, x0 | x1 << 32
+;;;              (both are small non-negative ints, so the fixnum is exact).
+;;;   fork (2)   x1 = 0 in the parent (x0 = the child's pid), 1 in the child.
+;;;              THE CHILD NEVER RETURNS TO LISP.  It runs the SYSCALL PROGRAM
+;;;              whose address is fork's first argument and exits 127 when the
+;;;              program ends (an execve that works never comes back).  The
+;;;              reason is the stack: fork copies the address space, but a
+;;;              worker thread's stack is a MAP_SHARED mapping
+;;;              (net/hosted-sync %THR-SLOT-STACK), which a child SHARES, and
+;;;              unlike Linux's CLONE_VFORK nothing stops the parent -- the two
+;;;              would run on one stack.  vfork (66) is SIGSYS from a raw SVC
+;;;              (measured, macOS 26).  So the child touches no memory but the
+;;;              program's, and nothing but registers.
+;;;
+;;; A SYSCALL PROGRAM is a sequence of 64-byte records, raw 64-bit words:
+;;;   +0 the Darwin syscall number (0 ends the program), +8..+48 x0..x5,
+;;;   +56 flags: bit 0 = exit 127 if this call fails.
+;;; Darwin's SVC preserves every register but x0 and x1 (measured: x2-x5,
+;;; x9-x17 come back unchanged), so x16 still names the call afterwards.
+;;;
+;;; Only a Darwin image emits this (*AARCH64-DARWIN-SYSCALL-SLOT*); a Linux or
+;;; bare-metal image's trap is unchanged.
+(defconstant +darwin-native-syscall-bit+ 25)
+
+(defun a64-emit-darwin-native-syscall (buf done)
+  "Inside trap 0x050B, after x8 = number and x9/x10/x12..x15 = the arguments:
+   when bit 25 of x8 is set, make the native Darwin call and branch to DONE
+   with the raw result in x0.  Otherwise fall through to the Linux path."
+  (let ((linux (incf *mvm-label-counter*))
+        (ok (incf *mvm-label-counter*))
+        (notfork (incf *mvm-label-counter*))
+        (child (incf *mvm-label-counter*))
+        (prog-loop (incf *mvm-label-counter*))
+        (next (incf *mvm-label-counter*))
+        (die (incf *mvm-label-counter*)))
+    (flet ((tbz (bit reg label opcode)
+             (let ((i (a64-current-index buf)))
+               (a64-emit buf (logior opcode (ash (logand bit 31) 19) reg))
+               (a64-add-fixup buf i label :tbz)))
+           (cbz (reg label opcode)
+             (let ((i (a64-current-index buf)))
+               (a64-emit buf (logior opcode reg))
+               (a64-add-fixup buf i label :cbz)))
+           (bcond (cc label)
+             (let ((i (a64-current-index buf)))
+               (a64-bcond buf cc 0) (a64-add-fixup buf i label :bcond)))
+           (b (label)
+             (let ((i (a64-current-index buf)))
+               (a64-b buf 0) (a64-add-fixup buf i label :b)))
+           (svc80 () (a64-emit buf #xD4001001)))             ; SVC #0x80
+      (tbz +darwin-native-syscall-bit+ +a64-x8+ linux #x36000000)   ; TBZ: a Linux call
+      (a64-movz buf +a64-x11+ (ash 1 (- +darwin-native-syscall-bit+ 16)) 1)
+      (a64-sub-reg buf +a64-x16+ +a64-x8+ +a64-x11+ 0 0)              ; x16 = N
+      (a64-mov-reg buf +a64-x0+ +a64-x9+)
+      (a64-mov-reg buf +a64-x1+ +a64-x10+)
+      (a64-mov-reg buf +a64-x2+ +a64-x12+)
+      (a64-mov-reg buf +a64-x3+ +a64-x13+)
+      (a64-mov-reg buf +a64-x4+ +a64-x14+)
+      (a64-mov-reg buf +a64-x5+ +a64-x15+)
+      (svc80)
+      (bcond +cc-cc+ ok)
+      (a64-neg buf +a64-x0+ +a64-x0+)                                 ; -errno
+      (b done)
+      (a64-set-label buf ok)
+      (a64-cmp-imm buf +a64-x16+ 2)                                   ; fork?
+      (bcond +cc-ne+ notfork)
+      (cbz +a64-x1+ child #xB5000000)                                 ; CBNZ x1: the child
+      (b done)                                                        ; parent: x0 = pid
+      (a64-set-label buf notfork)
+      (a64-cmp-imm buf +a64-x16+ 42)                                  ; pipe?
+      (bcond +cc-ne+ done)
+      ;; ORR x0, x0, x1, LSL #32
+      (a64-emit buf (logior #xAA000000 (ash +a64-x1+ 16) (ash 32 10) (ash +a64-x0+ 5) +a64-x0+))
+      (b done)
+      ;; ---- THE CHILD: run the program at x9, registers only ----
+      (a64-set-label buf child)
+      (a64-mov-reg buf +a64-x12+ +a64-x9+)
+      (cbz +a64-x12+ die #xB4000000)                                  ; no program
+      (a64-set-label buf prog-loop)
+      (a64-ldr-unsigned buf +a64-x16+ +a64-x12+ 0)
+      (cbz +a64-x16+ die #xB4000000)                                  ; end of program
+      (a64-ldp-offset buf +a64-x0+ +a64-x1+ +a64-x12+ 8)
+      (a64-ldp-offset buf +a64-x2+ +a64-x3+ +a64-x12+ 24)
+      (a64-ldp-offset buf +a64-x4+ +a64-x5+ +a64-x12+ 40)
+      (a64-ldr-unsigned buf +a64-x13+ +a64-x12+ 56)
+      (svc80)
+      (bcond +cc-cc+ next)
+      (tbz 0 +a64-x13+ die #x37000000)                                ; TBNZ: fatal
+      (a64-set-label buf next)
+      (a64-add-imm buf +a64-x12+ +a64-x12+ 64)
+      (b prog-loop)
+      (a64-set-label buf die)
+      (a64-movz buf +a64-x0+ 127 0)
+      (a64-movz buf +a64-x16+ 1 0)                                    ; exit
+      (svc80)
+      (a64-brk buf 0)
+      (a64-set-label buf linux))))
 
 (defun translate-mvm-insn (insn buf mvm-to-native-label)
   "Translate a single decoded MVM instruction, emitting AArch64
@@ -3761,8 +3930,12 @@
                 (a64-ldr-unsigned buf +a64-x16+ +a64-x16+ #x38)
                 (a64-add-imm buf +a64-sp+ +a64-x16+ 0))
                ((and *aarch64-linux-mode* (= code #x0500))
-                ;; Linux sys-exit: V0 (x0) = exit status.  exit_group(2) = 94.
-                ;; mov x8, #94; svc #0.
+                ;; Linux sys-exit: V0 (x0) = TAGGED exit status.  exit_group(2) = 94.
+                ;; asr x0, x0, #1 (untag); mov x8, #94; svc #0.
+                ;; The untag is what x64, i386, arm32 and RISC-V do; without it every
+                ;; aarch64 image (Linux and the Darwin host) exited with TWICE the code
+                ;; -- (uiop:quit 1) was 2, (uiop:quit 3) was 6 -- and only 0 survived.
+                (a64-asr-imm buf +a64-x0+ +a64-x0+ 1)
                 (a64-load-imm64 buf +a64-x8+ 94)
                 (a64-svc buf 0))      ; SVC #0
                ((= code #x0502)
@@ -3820,21 +3993,7 @@
                   ;; reached the server fine.  When adding a syscall to the
                   ;; hosted layer, ADD IT HERE TOO or it silently calls
                   ;; something else.
-                  (dolist (pair *aarch64-linux-syscall-remap*)
-                    ;; CMP x8, #x64-num; CSEL x8, #aarch64-num, x8, EQ
-                    (let ((from (car pair))
-                          (to   (cdr pair)))
-                      (a64-cmp-imm buf +a64-x8+ from)
-                      ;; Load target syscall # into x11.
-                      (a64-movz buf +a64-x11+ (logand to #xFFFF) 0)
-                      (when (> to #xFFFF)
-                        (a64-movk buf +a64-x11+ (logand (ash to -16) #xFFFF) 1))
-                      ;; CSEL x8, x11, x8, EQ — if x8 was `from`, x8 = `to`.
-                      (a64-emit buf (logior #x9A800000
-                                            (ash +a64-x8+ 16)
-                                            (ash +cc-eq+ 12)
-                                            (ash +a64-x11+ 5)
-                                            +a64-x8+)))))
+                  (a64-emit-syscall-remap buf))
                 (a64-svc buf 0)                       ; SVC #0
                 (a64-lsl-imm buf +a64-x0+ +a64-x0+ 1)) ; tag result
                ((and *aarch64-linux-mode* (= code #x050B))
@@ -3850,20 +4009,18 @@
                 (a64-asr-imm buf +a64-x14+ +a64-x20+ 1)   ; a5
                 (a64-asr-imm buf +a64-x15+ +a64-x21+ 1)   ; a6
                 (a64-asr-imm buf +a64-x8+  +a64-x0+  1)   ; syscall# untag
-                (dolist (pair *aarch64-linux-syscall-remap*)          ; x11 is the remap temp
-                  (let ((from (car pair)) (to (cdr pair)))
-                    (a64-cmp-imm buf +a64-x8+ from)
-                    (a64-movz buf +a64-x11+ (logand to #xFFFF) 0)
-                    (when (> to #xFFFF) (a64-movk buf +a64-x11+ (logand (ash to -16) #xFFFF) 1))
-                    (a64-emit buf (logior #x9A800000 (ash +a64-x8+ 16) (ash +cc-eq+ 12) (ash +a64-x11+ 5) +a64-x8+))))
-                (a64-mov-reg buf +a64-x0+ +a64-x9+)
-                (a64-mov-reg buf +a64-x1+ +a64-x10+)
-                (a64-mov-reg buf +a64-x2+ +a64-x12+)
-                (a64-mov-reg buf +a64-x3+ +a64-x13+)
-                (a64-mov-reg buf +a64-x4+ +a64-x14+)
-                (a64-mov-reg buf +a64-x5+ +a64-x15+)
-                (a64-svc buf 0)
-                (a64-lsl-imm buf +a64-x0+ +a64-x0+ 1))
+                (let ((done (and *aarch64-darwin-syscall-slot* (incf *mvm-label-counter*))))
+                  (when done (a64-emit-darwin-native-syscall buf done))
+                  (a64-emit-syscall-remap buf)             ; x11, x17 are the remap temps
+                  (a64-mov-reg buf +a64-x0+ +a64-x9+)
+                  (a64-mov-reg buf +a64-x1+ +a64-x10+)
+                  (a64-mov-reg buf +a64-x2+ +a64-x12+)
+                  (a64-mov-reg buf +a64-x3+ +a64-x13+)
+                  (a64-mov-reg buf +a64-x4+ +a64-x14+)
+                  (a64-mov-reg buf +a64-x5+ +a64-x15+)
+                  (a64-svc buf 0)
+                  (when done (a64-set-label buf done))
+                  (a64-lsl-imm buf +a64-x0+ +a64-x0+ 1)))
                ((= code #x0503)
                 ;; Raw 3-arg Linux syscall — args passed untagged as-is.
                 ;;   V0=x0=syscall#(tagged), V1-V3 = raw args.
@@ -6345,6 +6502,22 @@
              (a64-float-load-bits buf ps +a64-x9+ +a64-x10+)
              (a64-fmov-d-x buf fd +a64-x9+)))
 
+          ;; ---- FPD-LANE-LOAD Fd, Varr, Vidx / FPD-LANE-STORE Varr, Vidx, Fs ----
+          ;; packed double-float vector (#x18): LDUR / STUR D, [x9, #7] with
+          ;; x9 = arr + 4*tagged-idx (= 8*idx), as FP-LANE-LOAD's 4-byte lane.
+          ((= op +op-fpd-lane-load+)
+           (let* ((fd (fpp (vr 0)))
+                  (parr (ensure-src (vr 1) +a64-x16+))
+                  (pidx (ensure-src (vr 2) +a64-x17+)))
+             (a64-add-reg buf +a64-x9+ parr pidx 0 2)
+             (a64-emit buf (logior #xFC407000 (ash +a64-x9+ 5) fd))))
+          ((= op +op-fpd-lane-store+)
+           (let* ((parr (ensure-src (vr 0) +a64-x16+))
+                  (pidx (ensure-src (vr 1) +a64-x17+))
+                  (fs (fpp (vr 2))))
+             (a64-add-reg buf +a64-x10+ parr pidx 0 2)
+             (a64-emit buf (logior #xFC007000 (ash +a64-x10+ 5) fs))))
+
           ;; ---- FPD-LT / FPD-LE Vd, Fa, Fb ----  FCMP Da, Db; CSET x9, MI / LS
           ;; (both false for an unordered pair); tag as a fixnum.
           ((or (= op +op-fpd-lt+) (= op +op-fpd-le+))
@@ -8714,8 +8887,20 @@
     (a64-cmp-imm buf +a64-x26+ 0)
     (let ((i (a64-current-index buf))) (a64-bcond buf +cc-gt+ 0) (a64-add-fixup buf i mvloop :bcond))
     (a64-set-label buf mvdone)
-    ;; dynamic bindings
+    ;; dynamic bindings -- the MAIN thread's (its window is the low block
+    ;; itself) are in its own binding stack (mvm/prelude.lisp, THE MAIN
+    ;; THREAD'S BINDING STACK), if it has one
     (a64-ldr-unsigned buf +a64-x9+ +a64-sp+ 40)
+    (when *aarch64-linux-mode*         ; hosted only: bare metal has no such stack
+     (let ((have (incf *mvm-label-counter*)))
+      (a64-load-real-addr buf +a64-x10+ (conv-real #x10000000))
+      (a64-cmp-reg buf +a64-x9+ +a64-x10+)
+      (let ((i (a64-current-index buf))) (a64-bcond buf +cc-ne+ 0) (a64-add-fixup buf i have :bcond))
+      (a64-load-main-dynb-delta buf +a64-x11+)
+      (a64-cmp-imm buf +a64-x11+ 0)
+      (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i db-done :bcond))
+      (a64-add-reg buf +a64-x9+ +a64-x9+ +a64-x11+ 0 0)
+      (a64-set-label buf have)))
     (a64-ldr-unsigned buf +a64-x26+ +a64-x9+ #xC58)
     (a64-asr-imm buf +a64-x26+ +a64-x26+ 1)
     (a64-cmp-imm buf +a64-x26+ 0)
@@ -9059,7 +9244,7 @@
     (a64-set-label buf havesz)
     (a64-add-imm buf +a64-x9+ +a64-x9+ 15) (a64-lsr-imm buf +a64-x9+ +a64-x9+ 4) (a64-lsl-imm buf +a64-x9+ +a64-x9+ 4)
     (a64-add-reg buf +a64-x24+ +a64-x26+ +a64-x9+ 0 0)       ; next object
-    (dolist (st (list #x10 #x11 #x12 #x13 #x14 #x15 #x16 #x17 #x31 #x60 #x64 #x65 #x66))
+    (dolist (st (list #x10 #x11 #x12 #x13 #x14 #x15 #x16 #x17 #x18 #x31 #x60 #x64 #x65 #x66))
       (a64-cmp-imm buf +a64-x14+ st)
       (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i nextobj :bcond)))
     ;; slots [max(obj+16, card start), min(obj+16+count*8, card end))
@@ -9743,7 +9928,7 @@
     ;; from-space was reused -- natrium's *P25519* after a tarball install on the
     ;; Pi (INTEGER-LENGTH never returned).  A small bignum's two slots are tagged
     ;; fixnums, safe to scan.  x64 made the same fix in 9d0790c.
-    (dolist (st (list #x10 #x11 #x12 #x13 #x14 #x15 #x16 #x17 #x31 #x60 #x64 #x65 #x66))
+    (dolist (st (list #x10 #x11 #x12 #x13 #x14 #x15 #x16 #x17 #x18 #x31 #x60 #x64 #x65 #x66))
       (a64-cmp-imm buf +a64-x14+ st)
       (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i leafskip :bcond)))
     ;; pointer-bearing: scan slots [x23 .. slot_end=x26)
@@ -9913,8 +10098,41 @@
           (pfail   (incf *mvm-label-counter*))
           (chosen  (incf *mvm-label-counter*))
           (notcons (incf *mvm-label-counter*)))
-      (a64-cmp-imm buf +a64-x14+ 15)
-      (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i co-fwd :bcond))
+      ;; A FORWARD is nibble 15 AND names a copy made THIS collection: in
+      ;; to-space [x22, x21), the old area's promotions [old_hi at entry, x8),
+      ;; or (a major's phase 2, chased at co-fwd) from-space [x19, x20).  The
+      ;; nibble alone is not enough: a cons's car is a value slot and the
+      ;; interpreter keeps RAW words as values, so an odd raw car ending in #xF
+      ;; was taken for a forward and its cons never copied
+      ;; (test/gc-raw-car.lisp; translate-x64's EMIT-X64-FWD-TEST).  x16/x17
+      ;; are free here (set before their next use).
+      (let ((notfwd (incf *mvm-label-counter*)) (not-to (incf *mvm-label-counter*))
+            (not-old (incf *mvm-label-counter*)))
+        (flet ((br (cc lbl)
+                 (let ((i (a64-current-index buf))) (a64-bcond buf cc 0) (a64-add-fixup buf i lbl :bcond))))
+          (a64-cmp-imm buf +a64-x14+ 15)
+          (br +cc-ne+ notfwd)
+          (a64-lsr-imm buf +a64-x16+ +a64-x13+ 4)
+          (a64-lsl-imm buf +a64-x16+ +a64-x16+ 4)          ; x16 = the named address
+          (a64-cmp-reg buf +a64-x16+ +a64-x22+)
+          (br +cc-cc+ not-to)
+          (a64-cmp-reg buf +a64-x16+ +a64-x21+)
+          (br +cc-cc+ co-fwd)
+          (a64-set-label buf not-to)
+          (a64-cmp-imm buf +a64-x8+ 0)
+          (br +cc-eq+ not-old)
+          (a64-load-word buf +a64-x17+ +gc-old-hi-addr+)
+          (a64-asr-imm buf +a64-x17+ +a64-x17+ 1)
+          (a64-cmp-reg buf +a64-x16+ +a64-x17+)
+          (br +cc-cc+ not-old)
+          (a64-cmp-reg buf +a64-x16+ +a64-x8+)
+          (br +cc-cc+ co-fwd)
+          (a64-set-label buf not-old)
+          (a64-cmp-reg buf +a64-x16+ +a64-x19+)
+          (br +cc-cc+ notfwd)
+          (a64-cmp-reg buf +a64-x16+ +a64-x20+)
+          (br +cc-cc+ co-fwd)
+          (a64-set-label buf notfwd)))
       (a64-mov-reg buf +a64-x14+ +a64-x12+)              ; x14 = tag, kept to the end
       (a64-cmp-imm buf +a64-x12+ 1)
       (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i co-cons :bcond))
@@ -10461,23 +10679,47 @@
     (a64-ldp-post buf +a64-x0+ +a64-x1+ +a64-sp+ 240)
     (a64-ret buf)))
 
+(defun a64-load-main-dynb-delta (buf rd)
+  "RD := the main thread's binding-stack segment delta: [#x10000D60] with its
+   flag byte cleared, 0 when main has none (mvm/prelude.lisp, THE MAIN
+   THREAD'S BINDING STACK; translate-x64's EMIT-MAIN-DYNB-SEG).  The word is
+   the exact machine word (net/hosted-sync.lisp %DYNB-MAIN-SET-WORD)."
+  (a64-load-real-addr buf rd (conv-real #x10000D60))
+  (a64-ldr-unsigned buf rd rd 0)
+  (a64-lsr-imm buf rd rd 8)
+  (a64-lsl-imm buf rd rd 8))
+
 ;;; THIS THREAD's dynamic-binding stack as a precise root set — the AArch64
 ;;; twin of translate-x64's EMIT-DYNBIND-ROOT-SCAN, which says why a binding
 ;;; made on a worker lives in the thread's own block and why that makes its
 ;;; value words roots the collector must forward.  Same layout (mvm/prelude.lisp,
 ;;; PER-THREAD DYNAMIC BINDINGS): blk+0xC58 tagged depth, blk+0xC60 tagged
 ;;; extension-stack base (0 = in-window entries from blk+0xC70), 16-byte
-;;; [key][value] entries.  The main thread's delta is 0 and it never binds
-;;; here, so it skips everything; with threads off nothing is emitted.
+;;; [key][value] entries.  The main thread's delta is 0: its bindings are in
+;;; its own binding stack (mvm/prelude.lisp, THE MAIN THREAD'S BINDING STACK),
+;;; the same layout, whose delta #x10000D60 holds with a flag byte -- and in
+;;; log mode those entries hold the values main's shallow bindings replaced,
+;;; live objects too.  0 there (no stack): nothing.  With threads off nothing
+;;; is emitted.
 ;;; x9 (slot address) and x26 (count) survive scan_word, as the MV loop needs.
 (defun emit-aarch64-dynbind-root-scan (buf scan-word)
   (when *a64-tls-window*
     (let ((db-loop (incf *mvm-label-counter*))
           (db-done (incf *mvm-label-counter*))
+          (db-have (incf *mvm-label-counter*))
           (db-inwin (incf *mvm-label-counter*)))
       (a64-load-thread-delta buf +a64-x10+)
       (a64-cmp-imm buf +a64-x10+ 0)
-      (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i db-done :bcond))
+      (if *aarch64-linux-mode*
+          (progn
+            (let ((i (a64-current-index buf))) (a64-bcond buf +cc-ne+ 0) (a64-add-fixup buf i db-have :bcond))
+            ;; delta 0 = the main thread: its binding stack, if it has one
+            (a64-load-main-dynb-delta buf +a64-x10+)
+            (a64-cmp-imm buf +a64-x10+ 0)
+            (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i db-done :bcond)))
+          ;; bare metal: main has no binding stack (its DRAM word need not be zero)
+          (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i db-done :bcond)))
+      (a64-set-label buf db-have)
       (a64-load-real-addr buf +a64-x9+ (conv-real #x10000000))
       (a64-add-reg buf +a64-x9+ +a64-x9+ +a64-x10+ 0 0)      ; x9 = this thread's block
       (a64-ldr-unsigned buf +a64-x26+ +a64-x9+ #xC58)

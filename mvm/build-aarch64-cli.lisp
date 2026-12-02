@@ -836,8 +836,10 @@
 (defun %sys-rmdir (path-str)
   ;; unlinkat(AT_FDCWD, PATH, AT_REMOVEDIR) through the generic syscall: the
   ;; dedicated unlinkat trap (#x0507) passes flags 0, which removes files only.
+  ;; In x86-64's number, 263, like every generic call: AArch64's own 35 is
+  ;; x86-64's nanosleep, which the trap remapped -- rmdir slept instead.
   (%string-to-cstr path-str *cstr-scratch*)
-  (syscall6 35 -100 *cstr-scratch* #x200 0 0 0))
+  (syscall6 263 -100 *cstr-scratch* #x200 0 0 0))
 (defun %sys-mkdir (path-str mode)
   (if (%cab-on)
       (progn (%cab :mkdir path-str) 0)
@@ -878,6 +880,16 @@
 (defun %cli-argv-base ()
   (+ (%gc-stack-base-0) 8))
 ")
+
+;; PACKED DOUBLE-FLOAT VECTORS (prelude.lisp %F64-VECTORS-P, #x18): aarch64's collectors
+;; take #x18 as a leaf and its translator has :FPD-LANE-LOAD / -STORE.  On unless
+;; MODUS_F64_VECTORS=0.
+(defvar *cli-f64-vectors*
+  (let ((v (sb-ext:posix-getenv "MODUS_F64_VECTORS"))) (not (and v (string= v "0")))))
+(when *cli-f64-vectors*
+  (setq *cli-arch-override-source*
+        (concatenate 'string *cli-arch-override-source*
+                     (string #\Newline) "(defun %f64-vectors-p () t)" (string #\Newline))))
 
 (load (merge-pathnames "build-cli-common.lisp"
                        (directory-namestring (truename *load-truename*))))
@@ -1384,7 +1396,12 @@
 
 (in-package :modus.mvm)
 
-(install-aarch64-translator)
+;; ... and the compiler emits the packed double-float arms (compiler.lisp *F64-VECTORS-P*).
+(when cl-user::*cli-f64-vectors* (setq *f64-vectors-p* t))
+
+;; a modus host (the builder CLI) has the translator baked; %BUILDER-PREPARE-TARGET
+;; configures it for :LINUX-AARCH64 (mvm/builder.lisp)
+#-modus (install-aarch64-translator)
 
 (setf *aarch64-stack-align-16* t)
 (setf *aarch64-linux-mode* t)
@@ -1402,7 +1419,7 @@
 ;; :arch :aarch64); the boot publishes from/to/space_size/stack_base metadata.
 (setf *linux-aarch64-gc-metadata-shl* t)
 (setf *linux-aarch64-gc-midpoint*
-      (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_GC_MIDPOINT")))
+      (let ((v (sb-ext:posix-getenv "MODUS_GC_MIDPOINT")))
         (cond ((and v (> (length v) 0)) (parse-integer v :radix 16))
               ;; WITH THREADS, x86-64's 896 MB semispaces in a 1808 MB
               ;; mapping (the :HEAP-SIZE hosted-layout-env gives a threaded
@@ -1440,8 +1457,8 @@
   (when (and sm (plusp (length sm)))
     (setf modus.mvm::*write-symmap-path* sm)))
 
-(let ((image (build-image :target :linux-aarch64 :source-text cl-user::*full-source*)))
-  (let ((path (or #+sbcl (sb-ext:posix-getenv "MODUS_CLI_OUT")
+(let ((image (cl-user::host-build-image :target :linux-aarch64 :source-text cl-user::*full-source*)))
+  (let ((path (or (sb-ext:posix-getenv "MODUS_CLI_OUT")
                   "/home/claude/modus-aa64-cli")))
     (with-open-file (out path :direction :output
                               :element-type '(unsigned-byte 8)
@@ -1454,7 +1471,8 @@
         (write-sequence (kernel-image-native-code image) o))
       (format t "  native code: ~D bytes -> ~A.native~%"
               (length (kernel-image-native-code image)) path))
-    #+sbcl (sb-ext:run-program "/bin/chmod" (list "+x" path) :wait t)
+    #-modus (sb-ext:run-program "/bin/chmod" (list "+x" path) :wait t)
+    #+modus (ignore-errors (funcall (find-symbol "CHMOD" "SB-POSIX") path #o755))
     (when (string= path "/home/claude/modus-aa64-cli")
       (format t "~%NOTE: wrote the SHARED default path.  Set MODUS_CLI_OUT for any~%      gate or comparison build — the default is outside the worktree, so~%      two agents building at once overwrite each other.~%"))
     (when (consp *conv-audit*)

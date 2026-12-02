@@ -738,7 +738,7 @@ macOS passes a far larger environment), with identical pass counts;
   Linux twin printed `PORT -1`); fixed in its own commit, and the same test
   now passes on Linux too.
 
-**Not yet:** fork/wait.  Native threads: see below.
+Running programs (fork/exec/wait): see *Running programs* below.  Native threads: see below.
 
 ## The JIT on macOS (M3)
 
@@ -1120,6 +1120,47 @@ The region's bits are now cleared before it is re-initialised
 (`test/hosted-slot-reuse.lisp`).  `%ESCAPE-DESCRIBE` also names a
 `TYPE-ERROR`'s datum and expected type now.
 
+## Running programs (2026-12-01)
+
+`UIOP:RUN-PROGRAM`, `LAUNCH-PROGRAM`, `WAIT-PROCESS`, `PROCESS-ALIVE-P`,
+`TERMINATE-PROCESS` and `SB-EXT:RUN-PROGRAM` (without `:pty`) work on the macOS CLI, and
+on hosted AArch64 Linux, with the x86-64 CLI's `net/asdf-interface.lisp` unchanged on top.
+So do the SB-POSIX / UIOP floor calls (`UIOP:GETCWD`, `UIOP:CHDIR`, `SB-POSIX:STAT`,
+`CHMOD`, `GETUID` ...): `(require :asdf)` no longer warns about `%SBS-*` and `%PROC-*`.
+kiln's own `bin/test` passes with this CLI as its Lisp.  The host (modus-shim.c) is not
+involved: process creation is in the image.
+
+- **A native Darwin system call.**  SYSCALL6 with number `#x2000000 + N` (bit 25, xnu's own
+  x86-64 "UNIX class" encoding) is Darwin's call N: translate-aarch64's trap 0x050B emits
+  `x16 = N; SVC #0x80` and negates the positive errno a set carry flag reports
+  (`A64-EMIT-DARWIN-NATIVE-SYSCALL`).  Only a Darwin image emits it, so no compiler
+  intrinsic was added and the x86-64 and bare-metal compilers are untouched.  pipe (42)
+  answers two fds in x0/x1, returned packed `x0 | x1 << 32`.
+- **fork never returns to Lisp in the child.**  Linux's child (CLONE_VFORK) runs a few
+  syscalls on the parent's stack while the parent sleeps.  Darwin has no such fork: `vfork`
+  from a raw SVC is SIGSYS (measured), and `fork` leaves the parent running, and a worker
+  thread's stack is a MAP_SHARED mapping the child would share.  So fork's first argument is
+  a SYSCALL PROGRAM -- 64-byte records of (number, x0..x5, flags) -- that the trap's child
+  arm runs from registers: dup2 the fds, chdir, SIGPIPE to SIG_DFL, empty mask, execve; it
+  exits 127 when a fatal record fails or the program ends.  The parent writes it before the
+  fork (`net/hosted-process-darwin.lisp`).  4 threads x 25 concurrent spawns: all right.
+- **The child needs the image's code**, and the host maps it `VM_INHERIT_NONE`
+  (`mach_vm_remap`), so every child died with SIGILL the moment fork returned.  The image
+  marks its code range `VM_INHERIT_COPY` with `minherit(2)` before each fork; over a range
+  with holes minherit succeeds, so the range is 512 MB from the code base.
+- **Darwin's numbers and structs**, checked against the SDK headers: fork 2, wait4 7, kill 37,
+  pipe 42, sigaction 46 (`struct __sigaction`, all zero = SIG_DFL), sigprocmask 48
+  (SIG_SETMASK 3, a 32-bit mask), execve 59, chdir 12, dup2 90, fcntl 92, poll 230, open 5
+  (O_CREAT #x200, O_TRUNC #x400, O_APPEND 8, O_CLOEXEC #x1000000), minherit 250.  Everything
+  else (getcwd, faccessat, newfstatat, unlinkat, readlinkat, kill for SB-POSIX) still goes
+  through the host's Linux translation; chmod, symlink, getuid, getgid and fsync, which the
+  host does not carry, are native.
+- **Measured:** 200 x `(uiop:run-program '("/usr/bin/true"))` 5.3 ms each (SBCL on the same
+  Mac: 33.7 ms).  `host/macos/mac-test.sh` still passes.
+- **Not done:** pseudo-terminals (`:pty`, `%PROC-OPENPT`) signal an error on macOS; the
+  pipe's FD_CLOEXEC is set just after pipe(2) (Darwin has no pipe2), so a fork on another
+  thread in between can leak those two fds into that child.
+
 ## Open questions
 
 - Does the image ever write into its own loaded code bytes?  (Decides how
@@ -1410,3 +1451,118 @@ address space is the constraint").
 On the Simulator and an iPhone 15 Pro, the app restores and draws warp's
 media player through glass.  On the Mac, with the same snapshot, a VP8 film
 decodes at about 28 frames per second.
+
+## The macOS CLI built without Apple's toolchain (2026-11-24)
+
+`mvm/build-macos-cli.lisp` makes what `host/macos/build-macos.sh IMAGE OUT cli` makes, on
+Linux, from source, with no clang, ld or codesign: the same Darwin-layout image in
+`__TEXT,__modus` of an arm64 executable that dyld loads, signed ad hoc.  SBCL and a modus
+builder produce the same bytes.
+
+```
+# the image (as build-macos.sh's header says; pin MODUS_BUILD_ID and MODUS_SOURCE_COMMIT for
+# identical bytes from SBCL and a builder -- unpinned, %CORE-BUILD-ID is random per build)
+MODUS_BUILD_ID=N MODUS_SOURCE_COMMIT=SHA MODUS_DARWIN=1 MODUS_CODE_BASE=7000010000 \
+MODUS_CONV_DELTA=7040000000 MODUS_HEAP_BASE=7080000000 MODUS_JIT_ARENA_BASE=7100000000 \
+MODUS_CLI_OUT=modus-darwin.elf sbcl --dynamic-space-size 16384 --script mvm/build-aarch64-cli.lisp
+# the executable
+MODUS_MACOS_IMAGE=modus-darwin.elf MODUS_MACOS_OUT=modus \
+  sbcl --dynamic-space-size 4096 --script mvm/build-macos-cli.lisp     # or BUILDER --script
+python3 -I host/macos/check-macho.py modus --modus --elf modus-darwin.elf
+host/macos/mac-test.sh ./modus [./modus-ld]                            # on a Mac
+```
+
+**RUN ON A MAC, 2026-11-24: `host/macos/mac-test.sh` PASSES** (an M-series Mac, against a
+`build-macos.sh` control from the same image): `codesign -v` valid (CodeDirectory 0x20400,
+flags `adhoc,linker-signed`, 13,630 hashes), `--eval` prints 3, the 19-check script passes
+(files, directories, clocks, GC, a caught fault, the JIT, a loopback socket, threads,
+threads with GC), the GC loop and the REPL on a pipe work, and every output is identical to
+the control's.  `mac-test.sh` is the script to rerun after a change to the host or the
+writer; it says what each step rules out.
+
+### Why not the MVM compiler, and not assembly by hand
+
+The host's job is C-ABI work: dyld enters it as `main`, the kernel as a signal handler,
+libpthread as a thread start routine, the image through its syscall slot; it calls libSystem
+with AAPCS64 arguments (variadic ones on the stack, Apple's rule) and moves raw 64-bit words
+between Linux and Darwin structures.  MVM code is tagged values whose every non-fixnum path
+calls a runtime helper, with no C-call primitive on aarch64 and nothing callable from C.
+So `mvm/macho-cc.lisp` is a ~600-line compiler for an untagged, C-shaped Lisp whose output
+*is* AAPCS64: values in x0, temporaries pushed 16 bytes at a time, locals below x29, and it
+never touches x18 (Apple's) or x19-x28 -- which is how the syscall stub keeps the image's
+callee-saved registers without saving them.  It uses none of the translator's emission
+flags, so a builder needs nothing pinned (`*BUILDER-HOST-JIT-FLAG-NAMES*`).
+`host/macos/shim.lisp` is modus-shim.c and syscall-stub.S in that language, call for call.
+
+### The executable
+
+| | |
+|---|---|
+| header | `MH_EXECUTE`, `NOUNDEFS\|DYLDLINK\|TWOLEVEL\|PIE` |
+| `__PAGEZERO` | 4 GB, no access (xnu `mach_loader.c`: 64-bit arm64 must have it) |
+| `__TEXT` r-x | header + load commands, `__text` (host code), `__cstring`, `__modus` (the ELF, 16 KB aligned) |
+| `__DATA_CONST` rw-, `SG_READ_ONLY` | `__got`: one slot per libSystem import |
+| `__DATA` rw- | `__data`: the host's variables |
+| `__LINKEDIT` r-- | bind opcodes, symbols, indirect symbols, strings, code signature |
+| load commands | `LC_DYLD_INFO_ONLY`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_LOAD_DYLINKER` /usr/lib/dyld, `LC_UUID`, `LC_BUILD_VERSION` (macOS 14.4), `LC_MAIN`, `LC_LOAD_DYLIB` libSystem.B.dylib, `LC_CODE_SIGNATURE` |
+
+**Calls reach libSystem through the GOT**: `ADRP x16, slot; LDR x16, [x16, :lo12:slot];
+BLR x16`.  dyld binds each slot from the bind opcodes (dylib ordinal 1, `BIND_TYPE_POINTER`,
+segment 2).  No rebases: the host code forms every internal address PC-relatively.
+
+**The signature** is what Apple's ld writes for an arm64 link (ld64 `LinkEdit.hpp`,
+`CodeSignatureAtom`): one CodeDirectory, version 0x20400, `CS_ADHOC|CS_LINKER_SIGNED`,
+SHA-256 over 4 KB pages of everything before it, identifier = the output's leaf name,
+execSeg = `__TEXT`, `CS_EXECSEG_MAIN_BINARY`, padded to 8.  Go's `cmd/internal/codesign`
+writes the same, and its hashes recompute identically with the checker below.  SHA-256 is
+natrium's (`MODUS_NATRIUM`, else the nearest `natrium/` checkout).
+
+**Against Apple's ld** (what build-macos.sh's link would hold, from ld64's source):
+- fixups: ld defaults to chained fixups (`LC_DYLD_CHAINED_FIXUPS` + exports trie) for
+  deployment targets that support them (`Options.cpp`, `supportsChainedFixups`); this is
+  ld's `-no_fixup_chains` form, which Go's linker writes for every darwin/arm64 binary;
+- no `__stubs`/`__unwind_info`, `LC_FUNCTION_STARTS`, `LC_DATA_IN_CODE`,
+  `LC_SOURCE_VERSION` (optional, for tools and crash-report symbolication);
+- `LC_BUILD_VERSION` names no tool and SDK 14.4 (ld: its own version and the SDK's);
+- one dylib, where the C build links AudioToolbox, Security and Foundation too;
+- build-macos.sh then re-signs with `codesign --force --sign -`, which replaces ld's
+  linker-signed signature with codesign's (requirements blob, no `CS_LINKER_SIGNED`).
+
+### Checked on Linux
+
+- `VERIFY-MACHO` (in the build): re-reads the bytes and checks header, every load
+  command, segment/section placement and permissions, the embedded image, the
+  CodeDirectory fields and every page hash.  The build fails on a mismatch.
+- `host/macos/check-macho.py` (independent, Python): dyld's and xnu's rules as their sources
+  state them (`mach_o/UnsafeHeader.cpp`, `Image.cpp`, `MachOAnalyzer.cpp`,
+  `bsd/kern/mach_loader.c`), bind opcodes interpreted slot by slot against the indirect
+  symbol table, all page hashes recomputed with hashlib, and every ADRP/branch in the host
+  code landing in a mapped section.  It passes on a Go-built darwin/arm64 binary too.
+- `test/run-macho-shim-test.sh`: the host code under qemu-aarch64 with libSystem test
+  doubles, 234 checks of the compiler and the translation code, including the stub's
+  every-register-but-x0 promise and the clone resume context.
+- `test/run-macho-e2e.sh IMAGE`: the host code running the **real image** under qemu with
+  libSystem played by Linux (`test/macho-e2e-doubles.lisp`); qemu's `-B` lets page 0 be the
+  main thread's TSD, where the image reads its delta (TPIDRRO_EL0 is 0 in Linux user
+  space).  `--eval`, files, directories, clocks, the collector, a fault caught through the
+  signal path into the image's handler, the JIT, a loopback socket.  Not threads.
+
+### Dropped from modus-shim.c, and why
+
+The window (1001-1008), speaker (1010-1013, used only by vessel's desk app, which needs the
+window) and keychain (1030-1032, vessel's iOS terminal): the CLI image never calls them;
+they answer -ENOSYS like any unknown call, and app.lisp already treats a non-zero 1010 as
+"no speaker".  The iOS/tvOS/watchOS arms, the in-place layout (`MODUS_IN_PLACE`,
+`image-segments.sh`), `MODUS_SLIDE` and the preloaded `__MODUSC` core (build-macos.sh
+options this builder does not make), `modus.args` / `@NAME` arguments (app bundles), and the
+diagnostic extras `MODUS_SHIM_PROFILE`, `MODUS_SHIM_RESIDENT`, `MODUS_SHIM_FAULTS`.
+`MODUS_SHIM_STRACE` and the fault report are kept.
+
+### Found on the way (image bugs, both hosts)
+
+- **Hosted AArch64 `accept` was a futex.**  `net/hosted-sockets-a64.lisp` passed AArch64's
+  accept number (202) to `%gc-safe-block-3`, whose remap translates *x86-64* numbers, and
+  x86-64's 202 is futex: every `sb-bsd-sockets:socket-accept` issued `futex(fd, WAIT, 0)`
+  (EFAULT on Linux; on macOS a wait on a page-zero address).  It now passes x86-64's 43.
+- **`(sb-ext:exit :code 42)` exits 84** from the AArch64 images (Linux too): the code
+  reaches exit_group still tagged.  Open.

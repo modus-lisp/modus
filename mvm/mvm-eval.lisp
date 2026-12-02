@@ -1251,14 +1251,30 @@
     (%jit-thunk-new-page))
   (if *jit-thunk-page* t nil))
 
+;; The hand-assembled thunks store to PER-THREAD WINDOW slots (the nargs slot,
+;; the bridge index), so the store is the window access every compiled store to
+;; those slots is: `mov dword fs:[SLOT], IMM' on Linux.  Windows overrides it
+;; with the TEB-slot form (boot/boot-win64.lisp), which is longer and uses RAX --
+;; free in a thunk, whose next instruction loads RAX -- and gives thunks a
+;; bigger slot (%JIT-THUNK-STRIDE).  SLOT is the window slot's low 16 bits
+;; (#x10000000 + SLOT); IMM is 32 bits.
+(declaim (overridable %jit-window-store))
+(defun %jit-window-store (slot imm)
+  (list #x64 #xC7 #x04 #x25 (logand slot 255) (logand (ash slot -8) 255) #x00 #x10
+        (logand imm 255) (logand (ash imm -8) 255) (logand (ash imm -16) 255)
+        (logand (ash imm -24) 255)))
+
+(declaim (overridable %jit-thunk-stride))
+(defun %jit-thunk-stride () 48)
+
 (defun %jit-thunk-alloc ()
-  "Address of a fresh 48-byte thunk slot, or NIL."
-  (when (> (+ *jit-thunk-bump* 48) 4096)
+  "Address of a fresh thunk slot (%JIT-THUNK-STRIDE bytes, 16-aligned), or NIL."
+  (when (> (+ *jit-thunk-bump* (%jit-thunk-stride)) 4096)
     (%jit-thunk-new-page))
   (if (null *jit-thunk-page*)
       nil
       (let ((a (+ *jit-thunk-page* *jit-thunk-bump*)))
-        (setq *jit-thunk-bump* (+ *jit-thunk-bump* 48))
+        (setq *jit-thunk-bump* (+ *jit-thunk-bump* (%jit-thunk-stride)))
         a)))
 
 (defun %jit-emit-bytes (addr bytes)
@@ -1287,11 +1303,11 @@
    threads called through bridges."
   (%jit-emit-bytes (+ addr k) (list #x48 #xBE))
   (%jit-write-imm64 addr (+ k 2) (ash idx 1))
-  (%jit-emit-bytes (+ addr k 10) (list #x64 #xC7 #x04 #x25 #x50 #x01 #x00 #x10 (+ nargs 1) 0 0 0))
-  (%jit-emit-bytes (+ addr k 22) (list #x48 #xB8))
-  (%jit-write-imm64 addr (+ k 24) (%jit-bridge-entry nargs))
-  (%jit-emit-bytes (+ addr k 32) (list #xFF #xE0))
-  (+ k 34))
+  (let ((j (+ k 10 (%jit-emit-bytes (+ addr k 10) (%jit-window-store #x150 (+ nargs 1))))))
+    (%jit-emit-bytes (+ addr j) (list #x48 #xB8))
+    (%jit-write-imm64 addr (+ j 2) (%jit-bridge-entry nargs))
+    (%jit-emit-bytes (+ addr j 10) (list #xFF #xE0))
+    (+ j 12)))
 
 (defun %jit-thunk-fill (addr name nargs)
   (let ((idx *jit-bridge-count*))
@@ -1317,11 +1333,10 @@
             (let ((idx *jit-bridge-count*))
               (setf (aref *jit-bridge-names* idx) name)
               (setq *jit-bridge-count* (+ idx 1))
-              (%jit-emit-bytes addr (list #x64 #xC7 #x04 #x25 #x78 #x01 #x00 #x10
-                                          (logand idx 255) (logand (ash idx -8) 255) 0 0))
-              (%jit-emit-bytes (+ addr 12) (list #x48 #xB8))
-              (%jit-write-imm64 addr 14 (or to (%jit-bridge-any-entry)))
-              (%jit-emit-bytes (+ addr 22) (list #xFF #xE0))
+              (let ((j (%jit-emit-bytes addr (%jit-window-store #x178 idx))))
+                (%jit-emit-bytes (+ addr j) (list #x48 #xB8))
+                (%jit-write-imm64 addr (+ j 2) (or to (%jit-bridge-any-entry)))
+                (%jit-emit-bytes (+ addr j 10) (list #xFF #xE0)))
               addr)))))
 
 (defvar *jit-fnaddr-x64-thunks* nil
@@ -1387,6 +1402,7 @@
             (puthash name *jit-x64-stubs* (cons a nil))
             a)))))
 
+(declaim (overridable %jit-x64-stub-retarget))   ; the web arm (build-web.lisp): its thunks
 (defun %jit-x64-stub-retarget (name addr)
   "NAME was (re)defined: point its stub, if it has one, at native ADDR -- or,
    with ADDR NIL, at a bridge that resolves NAME when called."
@@ -2424,6 +2440,17 @@
     (setq *jit-trampoline-forwards* (make-hash-table :test (function equal))))
   (puthash name *jit-trampoline-forwards* (cons bc box)))
 
+(declaim (overridable %jit-native-fn-at))
+(defun %jit-native-fn-at (addr)
+  "The function object for native code entered at ADDR, or NIL when ADDR cannot
+   be one.  A native function's word is its 16-aligned address tagged 3.  The
+   web image overrides it: its JIT pages hold bytecode its VM runs, and a
+   function word there is the code's offset from #x10000000 times 16, tagged 3
+   (build-web.lisp's %JIT-INSTALL-NATIVE-FNS).  Spelling x64's encoding into
+   %JIT-SET-FORWARDS sent every promoted DEFUN's old function object -- in a
+   plist, a closure, a table -- to a garbage address on the web (DDERIV)."
+  (when (eql (logand addr 15) 0) (%word->val (logior addr 3))))
+
 (defun %jit-set-forwards (bc base fnoffs names)
   "Point the forwarding box of each NAMES function this module (bytecode BC)
    defines at its native code (BASE + offset); see *JIT-TRAMPOLINE-FORWARDS*."
@@ -2432,9 +2459,9 @@
       (let ((nm (car e)))
         (when (member nm names :test (function string=))
           (let ((f (gethash nm *jit-trampoline-forwards*))
-                (addr (+ base (cdr e))))
-            (when (and f (eq (car f) bc) (eql (logand addr 15) 0))
-              (setf (car (cdr f)) (%word->val (logior addr 3))))))))))
+                (fn (%jit-native-fn-at (+ base (cdr e)))))
+            (when (and f (eq (car f) bc) fn)
+              (setf (car (cdr f)) fn))))))))
 
 (defun %jit-own-definition-p (name current)
   "True when CURRENT -- NAME's definition now -- is NAME's runtime DEFUN: the
@@ -3013,6 +3040,7 @@
 (defun %static-vector-subtag (element-type)
   (cond ((equal element-type '(unsigned-byte 8)) (values #x11 1))
         ((member element-type '(single-float short-float)) (values #x12 4))
+        ((and (member element-type '(double-float long-float)) (%f64-vectors-p)) (values #x18 8))
         (t (error "MAKE-STATIC-VECTOR: element type ~S is not (UNSIGNED-BYTE 8) or SINGLE-FLOAT"
                   element-type))))
 
@@ -3105,7 +3133,9 @@
             (when (zerop s) (push (cons (+ a 9) bytes) *static-vector-maps*))
             (%word->val (+ a 9)))
           (make-array n :element-type element-type
-                        :initial-element (if (= subtag #x12) 0.0 0))))))
+                        :initial-element (cond ((= subtag #x12) 0.0)
+                                               ((= subtag #x18) 0.0d0)
+                                               (t 0)))))))
 
 (defun free-static-vector (v)
   "Unmap V, a vector MAKE-STATIC-VECTOR returned; T if it did.  A vector it
@@ -3948,7 +3978,49 @@
           (setq *jit-retry-queue* keep))
       (setq *jit-retry-busy* nil))))
 
+(defvar *jit-host-flags* nil
+  "NIL, or ((SYMBOL . VALUE) ...): the translator settings this image's own
+   runtime JIT was configured with.  A builder CLI (mvm/builder.lisp) records
+   them at boot, because a build script it runs sets the same variables for the
+   image it is building -- a Linux image built on a Windows host would otherwise
+   make the host's JIT emit raw Linux syscalls and FS/GS window accesses.
+   %JIT-TRANSLATE-PAGE binds them around each translation.")
+
+(defun %jit-host-flags-swap (pairs)
+  "Set each (SYMBOL . VALUE) in PAIRS; the previous values, in the same shape."
+  (let ((old nil))
+    (dolist (p pairs)
+      (setq old (cons (cons (car p) (symbol-value (car p))) old))
+      (set (car p) (cdr p)))
+    old))
+
+(defun %jit-host-flags-keep (pairs)
+  "Record in PAIRS the values their symbols have now: what a host translation left
+   in the host's own state (a constant-vector high-water mark, say) is the host's
+   for the next one, not lost when the target's values are put back."
+  (dolist (p pairs) (setf (cdr p) (symbol-value (car p)))))
+
+(defun %host-compile-toplevel (form)
+  "MVM-COMPILE-TOPLEVEL for code that runs HERE (EVAL, LOAD, a script's
+   toplevel): with *JIT-HOST-FLAGS* in force, so a build script's settings for
+   its target (the Darwin layout's *CONV-DELTA*, say) do not reach the host's
+   own compiles."
+  (if *jit-host-flags*
+      (let ((saved (%jit-host-flags-swap *jit-host-flags*)))
+        (unwind-protect (mvm-compile-toplevel form)
+          (%jit-host-flags-keep *jit-host-flags*)
+          (%jit-host-flags-swap saved)))
+      (mvm-compile-toplevel form)))
+
 (defun %jit-translate-page (bc mvm-entry ft-list rt-table)
+  (if *jit-host-flags*
+      (let ((saved (%jit-host-flags-swap *jit-host-flags*)))
+        (unwind-protect (%jit-translate-page-0 bc mvm-entry ft-list rt-table)
+          (%jit-host-flags-keep *jit-host-flags*)
+          (%jit-host-flags-swap saved)))
+      (%jit-translate-page-0 bc mvm-entry ft-list rt-table)))
+
+(defun %jit-translate-page-0 (bc mvm-entry ft-list rt-table)
   "FLIP-SAFETY GUARD (Fix 1): translate + build a JIT exec page for BC, but
    turn ANY error signalled while translating/relocating (e.g. a translator
    gap such as `Unknown register: 0` in a flet/labels/CLOS-dispatch shape)
@@ -4526,7 +4598,7 @@
            (defs (if last-defun-p forms (reverse (cdr rforms))))
            (toplevel (append defs (list (list (quote defun) (quote %mvm-eval-thunk) nil expr)))))
       (dolist (f toplevel)
-        (let ((result (mvm-compile-toplevel f)))
+        (let ((result (%host-compile-toplevel f)))
           (cond
             ((null result) nil)
             ((and (consp result) (eq (car result) :multi-result))
@@ -4562,7 +4634,7 @@
       ;; Pass 1.5: out-of-module CALL / LI-FUNC names → synthetic runtime stubs.
       (dolist (e all-ir)
         (dolist (insn (cdr e))
-          (let ((name (cond ((eq (car insn) :call) (cadr insn))
+          (let ((name (cond ((or (eq (car insn) :call) (eq (car insn) :tailcall)) (cadr insn))
                             ((eq (car insn) :li-func) (caddr insn))
                             (t nil))))
             (when (and name (stringp name) (not (gethash name *functions*)))
@@ -4668,13 +4740,22 @@
       (setq *mexp-memo* s-memo) (setq *mexp-memo-gc* s-memogc)
       (setq *compile-target* s-ct))))
 
+(defvar *in-image-build* nil
+  "T while this image compiles an IMAGE (the builder CLI's %BUILDER-BUILD-IMAGE,
+   mvm/builder.lisp), whose build runs with *STATIC-BUILD-P* NIL as SBCL's does.
+   An EVAL reached mid-compile -- a target DEFMACRO's expander, a DEFCONSTANT
+   initform -- must then leave the compiler as it found it, as under a static
+   build: it SETQs *MVM-EVAL-RUNTIME-P* and *MVM-EMIT-HALVES* T, and the rest of
+   the build compiled in runtime mode (arity checks, :LI-HALVES; the builder's
+   own image differed from SBCL's by 1.8 MB).")
+
 (defun mvm-eval-forms (forms)
   ;; *%SOLE-EVAL-FORM* (compiler.lisp): the one form, for the compiler's
   ;; DEFMACRO; SETQ and put back, as evaluations nest
   (let ((saved (and (boundp '*%sole-eval-form*) *%sole-eval-form*)))
     (setq *%sole-eval-form* (and (consp forms) (null (cdr forms)) (car forms)))
     (unwind-protect
-         (if *static-build-p*
+         (if (or *static-build-p* (and (boundp '*in-image-build*) *in-image-build*))
              (%mvm-eval-forms-nested-in-static-build forms)
              (%mvm-eval-forms-1 forms))
       (setq *%sole-eval-form* saved))))
@@ -5171,8 +5252,100 @@
             (values-list (cons %prim (cdr %mv))))
         %prim)))
 
+(defvar *%unit-defined* nil
+  "Inside a compilation unit, the function-name strings its compiles DEFINED
+   (each module's FT-LIST names): COMPILE-FILE compiles a DEFUN without running
+   it, so at the unit's end its name is not FBOUNDP yet, and is still not
+   undefined.")
+
+(defvar *%deferred-undefined* :off
+  "Inside WITH-COMPILATION-UNIT (and COMPILE-FILE, which is one), the names the
+   unit's compiles called while they were undefined, (SYMBOL . KEY) most recent
+   first; :OFF outside.  As SBCL: a forward reference to a function a later form of the
+   unit defines is not worth a warning, so the unit says at its END which of
+   them are still undefined.  Main thread only, as *%CALL-NAMES*.")
+
+(defun %warn-undefined-function (sym)
+  "SBCL's warning for SYM, or for (SETF NAME) when SYM is the SET-NAME a SETF
+   fallback calls (%SETF-FALLBACK-PLACE): what the source wrote."
+  (let ((place (%setf-fallback-place sym)))
+    (warn (make-condition 'modus.runtime::simple-style-warning
+                          :format-control "undefined ~(~A~): ~S"
+                          :format-arguments (list :function (if place (list 'setf place) sym))))))
+
+(defun %call-defined-p (sym)
+  "SYM can be called: FBOUNDP, or a SETF fallback's SET-NAME whose (SETF NAME)
+   stands -- the one the fallback calls instead."
+  (or (fboundp sym)
+      (let ((place (%setf-fallback-place sym)))
+        (and place (%find-setf-function place) t))))
+
+(defun %name-key-in-p (key names)
+  "KEY (a call key, maybe package-qualified) or its bare name among NAMES, the
+   name strings of compiled functions."
+  (let ((bare (%fn-key-unqualify key)))
+    (dolist (f names nil)
+      (when (or (equal f key) (and bare (equal f bare)))
+        (return t)))))
+
+(defun %warn-undefined-calls (outer ft-list)
+  "Before an EVAL'd form runs: a STYLE-WARNING for each global function it calls
+   that is neither defined nor defined by the form itself, shaped as SBCL's --
+   format arguments (:FUNCTION name) -- since that is what a caller listening
+   for it reads.  Inside a compilation unit the names are kept for its end
+   instead (*%DEFERRED-UNDEFINED*).  OUTER is the enclosing compile's list, put
+   back first: a handler may EVAL, and a nested compile starts its own.
+   FT-LIST is the module's compiled functions, (NAME-STRING ...) each: the
+   form's own DEFUNs, which are not FBOUNDP until it runs.  Not *FUNCTIONS*,
+   which also holds an entry for every name the form merely CALLS.
+
+   Why it exists: a compiled call to a name that is not yet a MACRO stays a
+   call when the macro arrives, so (ONCE-ONLY (X) ...) in a macro defined before
+   ONCE-ONLY evaluated (X) at every expansion.  SBCL says so as it compiles, and
+   a loader that fetches definitions on demand (cortez) fetches the macro and
+   compiles again; this image said nothing, and the call failed at run time on
+   the macro's first argument instead (\"The function COND-FORM is undefined\")."
+  (let ((names *%call-names*) (seen nil) (defined (mapcar #'car ft-list)))
+    (setq *%call-names* outer)
+    (when (listp *%deferred-undefined*)
+      (setq *%unit-defined* (append defined *%unit-defined*)))
+    (when (consp names)
+      (dolist (e (reverse names))
+        (let ((sym (car e)))
+          (unless (or (member sym seen :test #'eq)
+                      (%call-defined-p sym)
+                      (%name-key-in-p (cdr e) defined))
+            (setq seen (cons sym seen))
+            (if (listp *%deferred-undefined*)
+                (setq *%deferred-undefined* (cons e *%deferred-undefined*))
+                (%warn-undefined-function sym))))))))
+
+(defun %call-with-compilation-unit (thunk override)
+  "WITH-COMPILATION-UNIT: THUNK's values, and at the end of the OUTERMOST unit
+   (or of one asked to OVERRIDE) a warning for each name its compiles called
+   that is still undefined then.  Only on a normal exit: an unwound unit's
+   forward references were never given their chance to be defined."
+  (if (or (not (%mvm-on-main-thread-p))
+          (and (listp *%deferred-undefined*) (not override)))
+      (funcall thunk)
+      (let ((outer *%deferred-undefined*) (outer-defined *%unit-defined*) (done nil))
+        (setq *%deferred-undefined* nil)
+        (setq *%unit-defined* nil)
+        (unwind-protect
+             (multiple-value-prog1 (funcall thunk) (setq done t))
+          (let ((names (reverse *%deferred-undefined*)) (defined *%unit-defined*) (seen nil))
+            (setq *%deferred-undefined* outer)
+            (setq *%unit-defined* outer-defined)
+            (when done
+              (dolist (e names)
+                (let ((sym (car e)))
+                  (unless (or (member sym seen :test #'eq) (%call-defined-p sym)
+                              (%name-key-in-p (cdr e) defined))
+                    (setq seen (cons sym seen))
+                    (%warn-undefined-function sym))))))))))
+
 (defun %mvm-eval-forms-2 (forms)
-  (let ((%fslot nil) (%ftaint0 nil))
+  (let ((%fslot nil) (%ftaint0 nil) (%calls-outer :off))
   ;; In-image: emit integer literals as fixnum-safe :li-halves (set the GLOBAL,
   ;; not a let-binding — compiled LET of a special may not establish a dynamic
   ;; binding the compiler's compile-integer reads).  Native builds never call
@@ -5244,6 +5417,9 @@
           (%eval-lock-drop-for-run)
           (return-from mvm-eval-forms (%mvm-eval-run-tuple %hit)))))
   (setq *%mexp-impure* nil)
+  (when (%mvm-on-main-thread-p)
+    (setq %calls-outer *%call-names*)
+    (setq *%call-names* nil))
   (let ((*functions* (make-hash-table :test (quote equal)))
         (*function-table* nil)
         (*constant-table* nil)
@@ -5321,7 +5497,7 @@
       ;; materialised as a closure instead of escaping as a raw offset.
       (setq *e2-module-defuns* persist-names)
       (dolist (f toplevel)
-        (let ((result (mvm-compile-toplevel f)))
+        (let ((result (%host-compile-toplevel f)))
           (cond
             ((null result) nil)
             ((and (consp result) (eq (car result) :multi-result))
@@ -5398,7 +5574,7 @@
       (dolist (insn (cdr e))
         ;; The fn NAME is operand 1 for :call ((:call name nargs)) but operand 2
         ;; for :li-func ((:li-func dest name)) — pick the right slot per op.
-        (let ((name (cond ((eq (car insn) :call) (cadr insn))
+        (let ((name (cond ((or (eq (car insn) :call) (eq (car insn) :tailcall)) (cadr insn))
                           ((eq (car insn) :li-func) (caddr insn))
                           (t nil))))
           (when (and name (stringp name) (not (gethash name *functions*)))
@@ -5511,6 +5687,7 @@
             ;; 40 KB) it is room the form itself needs.
             (setq all-ir nil)
             (%mexp-memo-release)
+            (when (%mvm-on-main-thread-p) (%warn-undefined-calls %calls-outer ft-list))
             ;; COMPILE-FILE (mvm/fasl.lisp): built, recorded, and not run.
             (if (and *fasl-compile-only* (%fasl-compile-only-skip-p %fslot forms %ftaint0))
                 nil
@@ -6046,8 +6223,12 @@
     (loop
       (when (>= i len) (return nil))
       (let ((c (%prim-aref name-string i)))
-        (when (and (>= c 97) (<= c 122))
-          (setq c (- c 32)))
+        ;; CHAR-UPCASE of the code, Unicode as the host's (SBCL's STRING-UPCASE in
+        ;; cross.lisp): ASCII inline, the rest by table.  ASCII-only here hashed a name
+        ;; holding a lower-case non-ASCII letter differently from the build host.
+        (setq c (if (< c 128)
+                    (if (and (>= c 97) (<= c 122)) (- c 32) c)
+                    (%code-upcase c)))
         (setq c (logand c 65535))
         ;; %FIXNUM-* (raw), as prelude.lisp's version: every product is below
         ;; 2^25 (16-bit state x 9-bit prime), but plain * cannot prove that, and
@@ -6104,8 +6285,19 @@
 ;;; collects.  It goes in the thread's own pool (*E2-THREAD-POOL*, indices from
 ;;; %E2-THREAD-POOL-BASE).  The JIT bakes or vectors constants from the SHARED
 ;;; pool only; a worker's modules are interpreted (%MVM-EVAL-FORMS-WORKER).
+;;;
+;;; A COROUTINE IS MAIN HERE, NOT A WORKER.  It has a binding block, so the
+;;; %DYNB-BLOCK test alone took it for a worker and sent it down the locked
+;;; path, where the pool's doubled vector is made in the lock arena.  The arena
+;;; is 32 MB and a locked section must not outgrow its slice: a pool of a
+;;; million entries doubles to 16 MB, which fits only an empty arena, and the
+;;; next doubling never fits.  cortez booting TI's machine in a coroutine died
+;;; "heap exhausted" with 7 GB of region 0 free, the slice being collected again
+;;; and again.  A coroutine runs on the main OS thread and allocates in region 0
+;;; exactly as main does, so it registers exactly as main does.
 (defun %e2-const-register (value)
-  (cond ((or (eql (mem-ref #x10000DB8 :u32) 0) (eql (modus.runtime::%dynb-block) 0))
+  (cond ((or (eql (mem-ref #x10000DB8 :u32) 0) (eql (modus.runtime::%dynb-block) 0)
+             (%mvm-on-main-thread-p))
          (%e2-const-register-1 value))
         ((modus.runtime::%own-region-object-p value)
          (%e2-thread-const-register value))

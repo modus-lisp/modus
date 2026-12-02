@@ -91,6 +91,18 @@
       (setq *layout-threads* t)
       (unless (getf *layout-plist* :a64-threads)
         (setq *layout-plist* (list* :a64-threads 1 *layout-plist*)))
+      ;; THE MAIN THREAD'S BINDING STACK (mvm/prelude.lisp): its fixed block.
+      ;; x86-64 keeps it at #x10010000, which on AArch64 is main's handler-
+      ;; frame stack (the window block reaches #x10011000), so here it is
+      ;; #x10020000..#x10026000 -- hosted BSS nothing else claims (registered
+      ;; in mvm/fixed-addresses.lisp :A64-MAIN-DYNB-BLOCK), inside even a
+      ;; compact region (which maps through #x10100000).  Only where the
+      ;; region is not moved: the inline paths name the block by literal
+      ;; address, and a moved or PC-relative layout (macOS, iOS) keeps main's
+      ;; old shallow binding -- no key, so %DYNB-MAIN-INIT declines.
+      (when (and (eql *layout-conv-delta* 0) (not *layout-pcrel*) (not *layout-darwin*)
+                 (not (getf *layout-plist* :main-dynb)))
+        (setq *layout-plist* (list* :main-dynb #x10020000 *layout-plist*)))
       ;; Stop-the-world region-0 collection (translate-aarch64).
       (unless (getf *layout-plist* :stw)
         (setq *layout-plist* (list* :stw 1 *layout-plist*)))
@@ -170,11 +182,14 @@
                         (+ #x10000000 *layout-conv-delta*)
                         (layout-slid-text "%slide"))
                 (format nil "  (setq *conv-delta* ~D)
-  (setq *hosted-layout* (quote ~S))
+  (setq *hosted-layout* (quote ~A))
   (setq *aarch64-darwin-syscall-slot* ~A)
 "
                         *layout-conv-delta*
-                        *layout-plist*
+                        ;; printed flat: ~S follows *PRINT-PRETTY*, which SBCL's
+                        ;; script toplevel has on and modus's off, and this text
+                        ;; is image source (the same bytes from every host)
+                        (let ((*print-pretty* nil)) (prin1-to-string *layout-plist*))
                         (let ((slot (layout-darwin-syscall-slot)))
                           (if slot (format nil "~D" slot) "nil"))))
             (layout-coinit-rest-text))))
@@ -212,7 +227,7 @@
   (check-layout-overlaps)
   (check-layout-pcrel)
   (flet ((put (name value)
-           (setf (symbol-value (find-symbol name :modus.mvm)) value)))
+           (setf (symbol-value (cl-user::host-symbol name :modus.mvm)) value)))
     (put "*CONV-RELATIVE*" t)
     (put "*CONV-DELTA*" *layout-conv-delta*)
     (put "*HOSTED-LAYOUT*" *layout-plist*)

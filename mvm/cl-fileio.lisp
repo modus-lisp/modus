@@ -516,9 +516,10 @@
 
 ;;; Resolve a pathname (string or object) to an absolute path string.
 (defun %strip-logical-host (path)
-  "Strip logical host prefix like CLTEST: from path."
+  "Strip logical host prefix like CLTEST: from path.  A Windows drive is not one."
   (let ((len (length path))
         (i 0))
+    (when (%drive-namestring-p path) (return-from %strip-logical-host path))
     (loop
       (when (>= i len) (return path))
       ;; CHAR, not %PRIM-AREF: a fill-pointer or adjustable string is a header
@@ -561,7 +562,8 @@
     ;; If path is relative (doesn't start with /), prepend defaults.
     ;; *default-pathname-defaults* may be a string or pathname obj; coerce
     ;; via namestring before treating as a directory prefix.
-    (if (and (> (length path) 0) (= (char-code (char path 0)) 47))  ; 47 = #\/
+    (if (and (> (length path) 0)
+             (or (= (char-code (char path 0)) 47) (%drive-namestring-p path)))  ; 47 = #\/
         path
         (let* ((dpd *default-pathname-defaults*)
                (base (cond
@@ -1338,6 +1340,9 @@
    written nothing, unless STREAM is a buffered socket output: the caller takes its byte path."
   (declare (type (simple-array (unsigned-byte 32) (*)) px) (fixnum fw x y w h)
            (optimize (speed 3) (safety 0)))
+  ;; a Gray stream (glass's WebSocket stream) is not one: the byte path, as promised
+  (unless (and (%native-stream-p stream) (eql (%stream-type stream) 9))
+    (return-from %fs-write-pixel-rows nil))
   (let ((fd (%fs-fd stream)))
     (unless (%fs-obuf-p stream fd) (return-from %fs-write-pixel-rows nil))
     ;; whatever the stream already holds (the rectangle header, written byte by byte) goes first
@@ -1537,6 +1542,10 @@
       (%fs-set-pos stream (+ (%fs-pos stream) (- end start)))
       (return-from %fs-write-bytes t))
     (when (and (%fs-bulk-ok-p stream seq) (not (%cab-fd-p fd)) (not (%net-fd-p fd)))
+      ;; WRITE-BYTE's bytes still in the stream's buffer go first: this writes straight to the descriptor, so without
+      ;; it (write-byte 1) (write-sequence #(2)) wrote 2 1 -- every byte that went one at a time came out after every
+      ;; sequence, at the close.
+      (%fs-flush stream)
       ;; a socket goes out through the per-CPU socket buffer when there is one (64 KB, not 4 KB:
       ;; each write(2) is a wakeup for the reader, and a 98 KB ZRLE frame was 25 of them)
       (let* ((sock (%fs-obuf-p stream fd))
@@ -1763,6 +1772,17 @@
 ;; gauntlet regresses (226→~100 at uiop/launch-program define-package),
 ;; that is the downstream gap, not this fix.  The ANSI binary wants the
 ;; correct parse (truename / user-homedir-pathname / pathname-name tests).
+;; WINDOWS DRIVES.  "C:/a/b" names directory (:absolute "C:" "a") there: an
+;; absolute namestring whose first component is the drive.  Elsewhere it is an
+;; ordinary relative path (a directory named "C:"), so only the Windows image
+;; (boot/boot-win64.lisp) answers yes.  Used by the parser, the logical-host
+;; strip and the directory renderer below.
+(declaim (overridable %drive-namestring-p))
+(defun %drive-namestring-p (s)
+  "True when S starts with a drive letter and a colon, then a slash or nothing."
+  (declare (ignore s))
+  nil)
+
 (defun %split-directory-string (s)
   "Split a directory string like \"/a/b/\" or \"a/b/\" into
    (:absolute \"a\" \"b\") or (:relative \"a\" \"b\").  Empty → nil."
@@ -1770,7 +1790,7 @@
     (cond
       ((= len 0) nil)
       (t
-       (let ((absolute (= (char-code (aref s 0)) 47))
+       (let ((absolute (or (= (char-code (aref s 0)) 47) (%drive-namestring-p s)))
              (parts nil)
              (start (if (= (char-code (aref s 0)) 47) 1 0))
              (k 0))
@@ -1910,7 +1930,8 @@
      (let ((rel (car dir))
            (parts (cdr dir))
            (result ""))
-       (when (eq rel :absolute)
+       (when (and (eq rel :absolute)
+                  (not (and (stringp (car parts)) (%drive-namestring-p (car parts)))))
          (setq result "/"))
        (dolist (p parts)
          (cond
@@ -2527,6 +2548,7 @@
   (cond
     ((and (stringp host) (string= host "CLTESTROOT")) nil)
     (t (error "load-logical-pathname-translations: unknown host"))))
+(declaim (overridable user-homedir-pathname))   ; Windows: %USERPROFILE% (boot-win64)
 (defun user-homedir-pathname (&rest args)
   "Return the user's home directory pathname.  Accepts an optional host
    designator argument.  Per CLHS: must return a pathname (or NIL)."
@@ -2579,7 +2601,8 @@
 
 (defun %absolute-path-string (path)
   "PATH (a namestring) made absolute against the current directory."
-  (if (and (> (length path) 0) (= (char-code (char path 0)) 47))
+  (if (and (> (length path) 0)
+           (or (= (char-code (char path 0)) 47) (%drive-namestring-p path)))
       path
       (let ((cwd (%sys-getcwd)))
         (if (null cwd)
@@ -2627,7 +2650,12 @@
 (defun %resolve-symlinks (abs)
   "ABS, an absolute path string, with every symbolic link in it followed -- what
    realpath(3) answers.  At most 40 links, as Linux allows; past that ABS is returned."
-  (let ((todo (%split-path-components abs)) (out "") (links 0))
+  (let* ((parts (%split-path-components abs))
+         ;; A Windows drive path starts from its drive, not from "/".
+         (drive (and (%drive-namestring-p abs) (car parts)))
+         (todo (if drive (cdr parts) parts))
+         (out (or drive ""))
+         (links 0))
     (loop
       (when (null todo)
         (return (if (string= out "") "/" out)))
@@ -2789,8 +2817,17 @@
              (out nil))
         (dolist (e ents (nreverse out))
           (push (if (consp e) (car e) e) out)))))
+  (%os-dir-entries path))
+
+;;; THE OS SEAMS UNDER DIRECTORY.  Linux lists a directory with open + getdents64 and
+;;; tells one from a file by getdents64 answering at all.  Windows cannot open a
+;;; directory with CreateFile's plain flags, so its runtime (boot/boot-win64.lisp)
+;;; replaces these three with FindFirstFile / GetFileAttributes.
+(declaim (overridable %os-dir-entries %os-path-openable-p %os-directory-p))
+(defun %os-dir-entries (path)
+  "The bare entry names of directory PATH (no . / ..), or NIL."
   (let ((fd (handler-case (%sys-open-rdonly path) (t (c) -1))))
-    (when (or (null fd) (< fd 0)) (return-from %dir-entries-raw nil))
+    (when (or (null fd) (< fd 0)) (return-from %os-dir-entries nil))
     (let ((acc nil) (done nil))
       (loop
         (when done (return nil))
@@ -2800,6 +2837,23 @@
             (t (setq acc (%parse-dirents *%dirent-buf-addr* n acc))))))
       (handler-case (%sys-close fd) (t (c) nil))
       (nreverse acc))))
+
+(defun %os-path-openable-p (path)
+  "T when PATH (a file, or a directory with or without its slash) exists and opens."
+  (let ((fd (handler-case (%sys-open-rdonly path) (t (c) -1))))
+    (if (and fd (>= fd 0))
+        (progn (handler-case (%sys-close fd) (t (c) nil)) t)
+        nil)))
+
+(defun %os-directory-p (p)
+  "T when P (no trailing slash) names a directory.  GETDENTS64 answers >= 0 on a
+   directory -- 0 for an empty one -- and a negative errno (ENOTDIR) on anything else."
+  (let ((fd (handler-case (%sys-open-rdonly p) (t (c) -1))))
+    (when (and fd (>= fd 0))
+      (let ((r (handler-case (%sys-getdents64 fd *%dirent-buf-addr* *%dirent-buf-size*)
+                 (t (c) -1))))
+        (handler-case (%sys-close fd) (t (c) nil))
+        (and r (>= r 0))))))
 
 (defun %path-openable-p (path)
   ;; CABINET (#279): existence through the seam — cabinet EXISTS-P answers
@@ -2816,10 +2870,7 @@
              (dirp (and (> n 1) (char= (char path (- n 1)) #\/)))
              (p (if dirp (subseq path 0 (- n 1)) path)))
         (if (handler-case (%cab (if dirp :dir-p :exists) p) (t (c) nil)) t nil))))
-  (let ((fd (handler-case (%sys-open-rdonly path) (t (c) -1))))
-    (if (and fd (>= fd 0))
-        (progn (handler-case (%sys-close fd) (t (c) nil)) t)
-        nil)))
+  (%os-path-openable-p path))
 
 (defun %glob-match-p (pat str)
   "Shell-style match: * in PAT matches any run of characters."
@@ -2898,12 +2949,7 @@
          (p (if (and (> n 1) (char= (char path (- n 1)) #\/)) (subseq path 0 (- n 1)) path)))
     (if (%cab-on)
         (handler-case (progn (%cab :readdir p) t) (t (c) nil))
-        (let ((fd (handler-case (%sys-open-rdonly p) (t (c) -1))))
-          (when (and fd (>= fd 0))
-            (let ((r (handler-case (%sys-getdents64 fd *%dirent-buf-addr* *%dirent-buf-size*)
-                       (t (c) -1))))
-              (handler-case (%sys-close fd) (t (c) nil))
-              (and r (>= r 0))))))))
+        (%os-directory-p p))))
 
 (defun %glob-result-pathname (s)
   "One wild DIRECTORY match as a pathname, CLHS-fashion: a subdirectory in
@@ -3080,7 +3126,7 @@
 ;;; --- Stream type predicate for file-stream ---
 (defun file-stream-p (s)
   "Return t if S is a file stream."
-  (if (streamp s) (= (%stream-type s) 9) nil))
+  (if (%native-stream-p s) (= (%stream-type s) 9) nil))
 
 ;;; file-string-length: for file streams, just return string length
 (defun file-string-length (s str)

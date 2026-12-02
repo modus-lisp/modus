@@ -56,21 +56,39 @@
   (sys-exit code))
 
 (defun %cli-cstr-at (addr)
-  "Read a NUL-terminated C string at raw byte ADDR into a fresh Lisp string.
-   Returns \"\" for an empty string; the caller guarantees ADDR is non-NULL."
-  (let ((len 0))
-    ;; measure
+  "Read a NUL-terminated C string at raw byte ADDR into a fresh Lisp string, decoding it
+   as UTF-8 (as SBCL decodes argv and the environment under a UTF-8 locale: `--eval
+   '\"été\"'' is three characters, not five).  A malformed sequence's lead byte stands for
+   itself.  Returns \"\" for an empty string; the caller guarantees ADDR is non-NULL."
+  (let ((len 0) (nchars 0))
+    ;; measure: bytes, and characters (every byte that is not a continuation byte)
     (let ((i 0))
       (loop
         (let ((b (mem-ref (+ addr i) :u8)))
           (when (= b 0) (return nil))
+          (unless (= (logand b #xC0) #x80) (setq nchars (+ nchars 1)))
           (setq i (+ i 1)))
         (setq len i)))
-    (let ((s (%make-string-array len)) (i 0))
+    (let ((s (%make-string-array nchars)) (i 0) (k 0))
       (loop
-        (when (>= i len) (return s))
-        (aset s i (mem-ref (+ addr i) :u8))
-        (setq i (+ i 1))))))
+        (when (or (>= i len) (>= k nchars)) (return s))
+        (let* ((b (mem-ref (+ addr i) :u8))
+               (n (cond ((< b #x80) 0) ((= (logand b #xE0) #xC0) 1)
+                        ((= (logand b #xF0) #xE0) 2) ((= (logand b #xF8) #xF0) 3) (t 0)))
+               (c (cond ((= n 1) (logand b #x1F)) ((= n 2) (logand b #x0F))
+                        ((= n 3) (logand b #x07)) (t b)))
+               (j 1))
+          (loop
+            (when (> j n) (return nil))
+            (let ((cb (if (< (+ i j) len) (mem-ref (+ addr i j) :u8) 0)))
+              (if (= (logand cb #xC0) #x80)
+                  (setq c (logior (ash c 6) (logand cb #x3F)))
+                  ;; truncated sequence: the lead byte stands for itself
+                  (progn (setq c b) (setq n (- j 1)) (return nil))))
+            (setq j (+ j 1)))
+          (aset s k c)
+          (setq k (+ k 1))
+          (setq i (+ i 1 n)))))))
 
 (defun %cli-read-ptr (slot)
   "The C pointer stored at raw byte address SLOT, as an exact integer.
@@ -88,6 +106,14 @@
   "The process argc, stored by the boot stub at 0x10000200."
   (mem-ref #x10000200 :u32))
 
+(defvar *cli-argv-base* nil
+  "argv[0]'s slot, recorded by a runtime that moves region 0's stack base
+   (COROUTINES-START, before its first transfer), or NIL: then
+   %CLI-ARGV-BASE computes it from that base.  A transfer points region 0's
+   stack base at the stack it enters, so a coroutine computing it walks its
+   own stack as argv and envp: GETENV answered NIL, or faulted on whatever
+   the walk read as a pointer.")
+
 (declaim (overridable %cli-argv-base))
 (defun %cli-argv-base ()
   "Real byte address of argv[0]'s slot = initial-RSP + 8 (RSP holds argc).
@@ -98,7 +124,7 @@
    address operand wants (mem-ref SHRs the tagged machine word back).
    Region 0's base, not the active region's: in an actor the active region
    is the actor's, and getenv from an actor walked its stack as envp."
-  (+ (* 2 (%gc-stack-base-0)) 8))
+  (or *cli-argv-base* (+ (* 2 (%gc-stack-base-0)) 8)))
 
 (declaim (overridable %cli-collect-argv))
 (defun %cli-collect-argv ()
@@ -143,6 +169,85 @@
       (setq i (+ i 1)))))
 
 ;;; *POSIX-ARGV* — the SBCL-equivalent global, readable from user code.
+;;; ---------------------------------------------------------------------------
+;;; THE FILE THIS PROCESS CAME FROM: Actually Portable Executable segments
+;;; (scripts/make-ape.lisp).  modus.com ends in a trailer naming segments -- the
+;;; Linux image, a main.lisp, the sources -- and, run with no arguments, loads its
+;;; main.lisp instead of starting the REPL.  A plain binary has no trailer and
+;;; behaves exactly as before.
+;;;
+;;; Trailer: the file's last 32 bytes are "MODUSAPE", the directory's offset and
+;;; length (each 8 bytes, little-endian) and 8 zero bytes.  The directory is the
+;;; text of a list ((NAME OFFSET LENGTH) ...).
+;;; ---------------------------------------------------------------------------
+
+(declaim (overridable %ape-self-path))
+(defun %ape-self-path ()
+  "The file this process was started from when that is a modus.com, else NIL.  On Unix
+   the file's shell header runs a cached copy of the Linux image and names the file in
+   MODUS_APE.  Windows runs the file itself, and overrides this (net/win32-self.lisp)."
+  (let ((v (%cli-getenv "MODUS_APE")))
+    (and v (plusp (length v)) v)))
+
+(defun %ape-u64 (b i)
+  (let ((v 0))
+    (dotimes (k 8 v) (setq v (+ v (ash (aref b (+ i k)) (* 8 k)))))))
+
+(defun %ape-read-directory (path)
+  (with-open-file (s path :element-type '(unsigned-byte 8))
+    (let ((len (file-length s))
+          (tail (make-array 32 :element-type '(unsigned-byte 8))))
+      (when (>= len 32)
+        (file-position s (- len 32))
+        (read-sequence tail s)
+        (when (every (lambda (c i) (= (char-code c) (aref tail i)))
+                     "MODUSAPE" '(0 1 2 3 4 5 6 7))
+          (let* ((off (%ape-u64 tail 8)) (n (%ape-u64 tail 16))
+                 (text (make-array n :element-type '(unsigned-byte 8))))
+            (file-position s off)
+            (read-sequence text s)
+            (let ((*read-eval* nil))
+              (read-from-string (map 'string #'code-char text)))))))))
+
+(defvar *%ape-directory* :unread)
+
+(defun ape-file ()
+  "The modus.com this process was started from, or NIL."
+  (%ape-self-path))
+
+(defun ape-segments ()
+  "The segments of the modus.com this process came from, ((NAME OFFSET LENGTH) ...),
+   or NIL."
+  (when (eq *%ape-directory* :unread)
+    (setq *%ape-directory*
+          (let ((path (%ape-self-path)))
+            (and path (handler-case (%ape-read-directory path) (error () nil))))))
+  *%ape-directory*)
+
+(defun ape-segment (name)
+  "The bytes of the segment NAME of this process's modus.com, as an octet vector, or NIL."
+  (let ((e (assoc name (ape-segments) :test #'string=)))
+    (when e
+      (with-open-file (s (ape-file) :element-type '(unsigned-byte 8))
+        (let ((b (make-array (third e) :element-type '(unsigned-byte 8))))
+          (file-position s (second e))
+          (read-sequence b s)
+          b)))))
+
+(defun %ape-main ()
+  "Load the main.lisp segment, if this process came from a modus.com that has one; T if
+   it did.  CLI-TOPLEVEL calls this when its first argument is not an option."
+  (let ((m (ape-segment "main.lisp")))
+    (when m
+      (load (make-string-input-stream (map 'string #'code-char m)))
+      t)))
+
+(defvar *cli-command-line* nil
+  "The whole command line, as %CLI-COLLECT-ARGV read it at startup: unlike
+   *POSIX-ARGV* it keeps the toplevel options (--script FILE).  The image
+   configuration record reads the build script from it where there is no
+   /proc/self/cmdline (Windows; lib/image-config.lisp %IMAGE-BUILD-SCRIPT).")
+
 (defvar *posix-argv* nil
   "List of the process's command-line arguments, element 0 = program name.
    Populated by CLI-TOPLEVEL at startup.  Mirrors SB-EXT:*POSIX-ARGV*.")
@@ -213,6 +318,7 @@
   (%cli-line "  --eval FORM / -e FORM   read and evaluate FORM (repeatable)")
   (%cli-line "  --load FILE / -l FILE   load FILE (repeatable; interleaves with --eval)")
   (%cli-line "  --script [FILE]         run FILE (or stdin), no rc, no banner, then exit")
+  (%cli-line "  --kiln [COMMAND ...]    run the kiln this file carries (--kiln help)")
   (%cli-line "  --non-interactive       exit after --eval/--load instead of a REPL")
   (%cli-line "  --quit                  synonym for --non-interactive")
   (%cli-line "  --noinform              suppress the startup banner")
@@ -269,7 +375,17 @@
    stdin.  No rc, no banner.  An uncaught error → exit(1).  Clean → exit(0)."
   (handler-case
       (progn
-        (if (or (null path) (string= path "-"))
+        (cond
+          ;; --kiln: the script is this file's kiln/main.lisp segment (dist's modus.exe
+          ;; carries kiln and its git, cairn, appended as segments -- kiln/boot/bundle.lisp).
+          ((eq path :kiln)
+           (let ((m (ape-segment "kiln/main.lisp")))
+             (unless m
+               (%cli-line "Modus: this modus carries no kiln (dist's modus.exe does)")
+               (%cli-exit 2))
+             ;; as a --script file loads: the first toplevel error aborts, and exits 1
+             (%cli-load-file (make-string-input-stream (map 'string #'code-char m)))))
+          ((or (null path) (string= path "-"))
             ;; stdin: read+eval every form from fd 0 until EOF.  Errors
             ;; propagate to the handler-case below (this loop has no swallow),
             ;; which is already SBCL's --script behaviour: abort, exit 1.
@@ -278,12 +394,13 @@
               (loop
                 (let ((form (read in nil eof)))
                   (when (eq form eof) (return nil))
-                  (eval form))))
+                  (eval form)))))
+          (t
             ;; File: %cli-load-file turns LOAD's report-and-continue into an
             ;; abort + re-signal (WS5 #203 gap 3), so a script whose Nth form
             ;; dies stops there and exits nonzero instead of running on to the
             ;; end and exiting 0.
-            (%cli-load-file path))
+            (%cli-load-file path)))
         (%cli-exit 0))
     (t (c)
       (%cli-msg "Modus: unhandled error in --script")
@@ -324,6 +441,7 @@
   (setq *%no-cons-array-wrappers* t)
   ;; Expose the full argv as *posix-argv* (element 0 = program name).
   (setq *posix-argv* (%cli-collect-argv))
+  (setq *cli-command-line* *posix-argv*)
   (let* ((all *posix-argv*)
          (args (cdr all))                 ; drop program name
          (actions nil)                    ; reversed list of (:eval/:load . x)
@@ -393,6 +511,13 @@
            (setq rest-args args)
            (setq args nil))
           ;; --non-interactive / --quit
+          ;; --kiln [COMMAND ...]: like --script, with this file's kiln as the script and
+          ;; every later argument kiln's.
+          ((%cli-flag-p arg "--kiln")
+           (setq script-mode t banner nil load-rc nil interactive nil
+                 script-file :kiln
+                 rest-args (cdr args)
+                 args nil))
           ((or (%cli-flag-p arg "--non-interactive") (%cli-flag-p arg "--quit"))
            (setq interactive nil
                  load-rc nil)
@@ -451,6 +576,17 @@
     ;; SBCL's *posix-argv* keeps program name + the args AFTER the toplevel
     ;; options.  Rebuild it as (program-name . rest-args).
     (setq *posix-argv* (cons (car all) rest-args))
+    ;; ---- a modus.com with no arguments, or a command word, runs its main.lisp
+    ;; (which reads the words from *CLI-COMMAND-LINE*); options still go to the
+    ;; toplevel, so modus.com --eval ... is modus --eval ...
+    (when (or (null (cdr all))
+              (let ((a (cadr all))) (and (plusp (length a)) (char/= (char a 0) #\-))))
+      (handler-case (when (%ape-main) (%cli-exit 0))
+        (t (c)
+          (%cli-msg "modus.com: ")
+          (handler-case (write-object c) (t (c2) (%cli-msg "<condition>")))
+          (%cli-nl)
+          (%cli-exit 1))))
     ;; ---- dispatch ---------------------------------------------------------
     (cond
       ;; --script: honour any preceding --eval/--load (left-to-right), then

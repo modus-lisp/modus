@@ -49,6 +49,22 @@
 (defun %co-max () 64)
 (defvar *co-stack-bytes* #x2000000) ; 32 MB, committed only as touched
 
+(defun coroutine-stack-bytes () *co-stack-bytes*)
+
+(defun set-coroutine-stack-bytes (bytes)
+  "Make every coroutine's stack BYTES long (a multiple of 4096, at least 1 MB).
+   Only before COROUTINES-START: a slot's stack is mapped the first time the slot
+   is made and kept, and its window's stack limit is computed from this, so a
+   change after any slot exists would give two sizes and a wrong limit for the
+   old ones.  The mapping is committed only as it is touched, so a large size
+   costs address space, not memory.  The default is 32 MB; SBCL code that ran
+   on a thread under --control-stack-size wants that size here.  Returns BYTES."
+  (unless (and (integerp bytes) (>= bytes #x100000) (zerop (mod bytes 4096)))
+    (error "set-coroutine-stack-bytes: ~S is not a multiple of 4096 of at least 1 MB." bytes))
+  (when (coroutines-started-p)
+    (error "set-coroutine-stack-bytes: coroutines are already started; set it before COROUTINES-START."))
+  (setq *co-stack-bytes* bytes))
+
 (defun %co-get (off) (%gc-read64 (+ *co-ctl* off)))
 (defun %co-set (off v) (%gc-write64 (+ *co-ctl* off) v))
 (defun %co-save-area (id) (+ *co-ctl* (+ #x100 (* id 64))))
@@ -71,6 +87,10 @@
     (error "coroutines-start: call it on the main thread."))
   (unless (zerop (%gc-read64 #x100050D0))
     (error "coroutines-start: the actor runtime holds the parked-computation table."))
+  ;; argv and envp, while region 0's stack base is still the process stack's:
+  ;; every transfer re-points that base at the stack it enters.
+  (when (boundp '*cli-argv-base*)
+    (setq *cli-argv-base* (%cli-argv-base)))
   (when (zerop (%ha-carve)) (error "coroutines-start: the band could not be carved."))
   (%ha-percpu-init-cpu (%ha-percpu-base) 0)
   (%ha-set-percpu-mode 1)

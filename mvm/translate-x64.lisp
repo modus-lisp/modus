@@ -29,6 +29,20 @@
 ;;; earlier.  Declare them special up front to avoid forward-reference warnings.
 (declaim (special *x64-genadd-label* *x64-genmul-label* *x64-gensub-label*))
 
+(defvar *x64-gc-poison* nil
+  "Debugging builds (MODUS_X64_GC_POISON=1): the collector fills each semispace it has just
+   evacuated with a faulting pattern (EMIT-GC-TRAMPOLINE).")
+
+(defun %x64-bare-exhausted-target (function-table)
+  "Bare metal: where the sized allocation checks' exhausted routine calls -- (:OFFSET . bytecode
+   offset) of %HEAP-EXHAUSTED in this unit's FUNCTION-TABLE (the image), (:ENTRY . address) of the
+   image's for a runtime-JIT page, or NIL when there is none (the image does not define it)."
+  (let ((e (find "%HEAP-EXHAUSTED" function-table :key #'first :test #'string-equal)))
+    (cond (e (cons :offset (second e)))
+          (*x64-jit-mode*
+           (let ((a (%x64-jit-genarith-entry "%HEAP-EXHAUSTED"))) (and a (cons :entry a))))
+          (t nil))))
+
 (defun %x64-jit-genarith-entry (name)
   "JIT-mode fallback target for a checked-arith overflow slow path.  Resolve a
    main-image runtime helper (GENERIC-ADD / GENERIC-SUBTRACT / GENERIC-MULTIPLY)
@@ -46,6 +60,30 @@
   (let ((fn (ignore-errors (%mvm-resolve-runtime-fn name))))
     (and fn (let ((w (%val->word fn)))
               (and (integerp w) (> w 3) (- w 3))))))
+
+;; WINDOWS SYSCALLS (boot/boot-win64.lisp).  Windows has no stable syscall
+;; interface, so a Windows hosted image routes every syscall through a shim in
+;; its boot stub instead of executing SYSCALL.  Set to the shim's virtual address
+;; by the Windows build; NIL (the default) leaves every site emitting SYSCALL.
+(defvar *x64-win-shim-va* nil
+  "Virtual address of the Windows syscall shim, or NIL for SYSCALL.")
+
+(defun emit-x64-syscall (buf)
+  "Emit one system call.  SYSCALL on Linux and the bare-metal hosts; on Windows,
+   `mov r11, shim; call r11'.  The shim takes the same registers and, like
+   SYSCALL, destroys RCX and R11 and preserves everything else."
+  (if *x64-win-shim-va*
+      (progn
+        ;; SYSCALL writes nothing below RSP, so code may keep data in the SysV
+        ;; 128-byte red zone across it.  Step over the red zone first: the
+        ;; call's return address and the shim's pushes land below it.  LEA
+        ;; leaves the flags alone.
+        (emit-bytes buf #x48 #x8D #x64 #x24 #x80)   ; lea rsp, [rsp-0x80]
+        (emit-bytes buf #x49 #xBB)                  ; mov r11, imm64
+        (emit-u64 buf *x64-win-shim-va*)
+        (emit-bytes buf #x41 #xFF #xD3)             ; call r11
+        (emit-bytes buf #x48 #x8D #xA4 #x24 #x80 #x00 #x00 #x00)) ; lea rsp, [rsp+0x80]
+      (emit-bytes buf #x0F #x05)))                  ; syscall
 
 (defvar *x64-linux-mode* nil
   "When non-nil, TRAP codes emit Linux syscalls instead of bare-metal I/O.
@@ -82,7 +120,39 @@
    per-thread window is on.  Legacy prefixes precede REX, so this must be the
    last thing emitted before the instruction itself.  With the window off it
    emits nothing at all, which is what keeps every other image byte-identical."
-  (when *x64-tls-window* (emit-bytes buf #x64)))
+  (when *x64-tls-window* (emit-fs-prefix buf)))
+
+(defvar *x64-win-tls* nil
+  "WINDOWS: the FS (window) and GS (per-CPU) bases are TEB TLS slots, not
+   segment bases.  Every place this file would emit the 0x64 or 0x65 prefix
+   instead starts a capture (MODUS.ASM:%SEG-BEGIN); the instruction that follows
+   is emitted exactly as on Linux and rewritten, once complete, into
+   `mov gs:[save],scr; mov scr,gs:[base]; <access based on scr>; mov scr,gs:[save]'.
+   On Windows GS is the TEB, and a user FS base is lost at the first context
+   switch (test/win64/probe/fsbase.asm), so neither segment is the runtime's.
+   Instruction LENGTHS change, so a hand-counted distance across one of these
+   accesses must be measured (X64-TLS-INSN-LENGTH).  NIL: not a byte changes.")
+
+(defun emit-fs-prefix (buf)
+  "The prefix of a per-thread-window access (FS on Linux)."
+  (if *x64-win-tls*
+      (%seg-begin buf +win-tls-window+)
+      (emit-byte buf #x64)))
+
+(defun emit-gs-prefix (buf)
+  "The prefix of a per-CPU access (GS on Linux)."
+  (if *x64-win-tls*
+      (%seg-begin buf +win-tls-percpu+)
+      (emit-byte buf #x65)))
+
+(defun x64-tls-insn-length (bytes)
+  "Bytes the window access BYTES (the instruction without its prefix) takes once
+   emitted: one more than BYTES with the window on, BYTES as they are with it
+   off, and the TLS-slot sequence on Windows."
+  (let ((b (make-code-buffer :bytes (make-array 128 :element-type '(unsigned-byte 8)))))
+    (emit-tls-prefix b)
+    (dolist (x bytes) (emit-byte b x))
+    (code-buffer-position b)))
 
 (defun emit-tls-base (buf reg)
   "REG = this thread's FS base, or 0 when the per-thread window is off.
@@ -195,7 +265,7 @@
 
 (defun emit-fs-store-reg (buf addr reg)
   "mov fs:[ADDR], REG"
-  (emit-byte buf #x64)
+  (emit-fs-prefix buf)
   (emit-byte buf (logior #x48 (if (reg-extended-p reg) #x04 0)))
   (emit-byte buf #x89)
   (emit-byte buf (logior #x04 (ash (logand (reg-code reg) 7) 3)))
@@ -204,7 +274,7 @@
 
 (defun emit-fs-cmp-reg (buf reg addr)
   "cmp REG, fs:[ADDR]"
-  (emit-byte buf #x64)
+  (emit-fs-prefix buf)
   (emit-byte buf (logior #x48 (if (reg-extended-p reg) #x04 0)))
   (emit-byte buf #x3B)
   (emit-byte buf (logior #x04 (ash (logand (reg-code reg) 7) 3)))
@@ -240,21 +310,29 @@
 
 (defun emit-abs32 (buf addr) (emit-u32 buf addr))
 
+;;; BARE-METAL JIT region (#x0531's bare arm): code pages bump UP from LO, the JIT's
+;;; data pages (linkage cells) come DOWN from HI.  Above the bare heap (#x04000000..),
+;;; the collector's metadata (#x1E000000..) and the core-save area (#x20000000..);
+;;; inside 1 GB.  DEFUNS, as aarch64's %JIT-EXEC-*: this file is baked into the image
+;;; and a defvar's initform does not run there.
+(defun %x64-bare-jit-lo () #x30000000)
+(defun %x64-bare-jit-hi () #x38000000)
+
 (defun emit-cmp-abs64-zero (buf addr)
   "cmp qword [ADDR], 0   (absolute, no segment)"
   (emit-bytes buf #x48 #x83 #x3C #x25) (emit-abs32 buf addr) (emit-bytes buf #x00))
 
 (defun emit-fs-xchg-abs-r11 (buf addr)
   "xchg fs:[ADDR], r11"
-  (emit-bytes buf #x64 #x4C #x87 #x1C #x25) (emit-abs32 buf addr))
+  (emit-fs-prefix buf) (emit-bytes buf #x4C #x87 #x1C #x25) (emit-abs32 buf addr))
 
 (defun emit-fs-xchg-abs-rcx (buf addr)
   "xchg fs:[ADDR], rcx"
-  (emit-bytes buf #x64 #x48 #x87 #x0C #x25) (emit-abs32 buf addr))
+  (emit-fs-prefix buf) (emit-bytes buf #x48 #x87 #x0C #x25) (emit-abs32 buf addr))
 
 (defun emit-fs-store-rsp (buf addr)
   "mov fs:[ADDR], rsp"
-  (emit-bytes buf #x64 #x48 #x89 #x24 #x25) (emit-abs32 buf addr))
+  (emit-fs-prefix buf) (emit-bytes buf #x48 #x89 #x24 #x25) (emit-abs32 buf addr))
 
 (defconstant +stw-owner-addr+ #x10005028
   "ABSOLUTE: the self base + 1 of the thread holding STOP (0 = none).  Lets a
@@ -272,10 +350,10 @@
     (emit-bytes buf #xBA) (emit-u32 buf (length bytes)) ; mov edx, len
     (emit-bytes buf #xBF #x02 #x00 #x00 #x00)      ; mov edi, 2
     (emit-bytes buf #xB8 #x01 #x00 #x00 #x00)      ; mov eax, 1 (write)
-    (emit-bytes buf #x0F #x05)
+    (emit-x64-syscall buf)
     (emit-bytes buf #xBF) (emit-u32 buf code)      ; mov edi, code
     (emit-bytes buf #xB8 #xE7 #x00 #x00 #x00)      ; mov eax, 231 (exit_group)
-    (emit-bytes buf #x0F #x05)))
+    (emit-x64-syscall buf)))
 
 (defun emit-futex-stop-timed (buf op val)
   "futex(&STOP, OP, VAL, {1 s}) -- clobbers rax rcx rdx rsi rdi r10 r11."
@@ -286,7 +364,7 @@
   (emit-bytes buf #xBA) (emit-u32 buf val)                 ; mov edx, val
   (emit-bytes buf #x49 #x89 #xE2)                          ; mov r10, rsp
   (emit-bytes buf #xB8 #xCA #x00 #x00 #x00)                ; mov eax, 202
-  (emit-bytes buf #x0F #x05)                               ; syscall
+  (emit-x64-syscall buf)                               ; syscall
   (emit-bytes buf #x48 #x83 #xC4 #x10))                    ; add rsp, 16
 
 (defun emit-futex-stop (buf op val)
@@ -296,7 +374,7 @@
   (emit-bytes buf #xBA) (emit-u32 buf val)                 ; mov edx, val
   (emit-bytes buf #x45 #x31 #xD2)                          ; xor r10d, r10d
   (emit-bytes buf #xB8 #xCA #x00 #x00 #x00)                ; mov eax, 202
-  (emit-bytes buf #x0F #x05))                              ; syscall
+  (emit-x64-syscall buf))                              ; syscall
 
 (defparameter *stw-park-regs*
   '(rax rcx rdx rbx rbp rsi rdi r8 r9 r10 r11 r12 r13 r14 r15))
@@ -364,7 +442,7 @@
 
 (defun %ssg-fs-rcx-op (buf opcode addr)
   ;; OPCODE rcx, fs:[addr]   (64 48 op 0C 25 disp32)
-  (emit-bytes buf #x64 #x48 opcode #x0C #x25) (emit-u32 buf addr))
+  (emit-fs-prefix buf) (emit-bytes buf #x48 opcode #x0C #x25) (emit-u32 buf addr))
 
 (defun %ssg-emit-in-region (buf inside)
   "Jump to INSIDE when RAX (an untagged address) lies in this thread's region
@@ -399,8 +477,8 @@
     (%ssg-emit-in-region buf ok)                     ; target is ours too: fine
     ;; A thread-local object is about to be stored into shared memory.
     (emit-bytes buf #x48 #x8B #x4C #x24 #x10)        ; mov rcx, [rsp+16]  store site
-    (emit-bytes buf #x64 #x48 #x89 #x0C #x25) (emit-u32 buf +ssg-site-addr+)
-    (emit-bytes buf #x64 #x48 #xC7 #x04 #x25) (emit-u32 buf +ssg-marker-addr+) (emit-u32 buf 1)
+    (emit-fs-prefix buf) (emit-bytes buf #x48 #x89 #x0C #x25) (emit-u32 buf +ssg-site-addr+)
+    (emit-fs-prefix buf) (emit-bytes buf #x48 #xC7 #x04 #x25) (emit-u32 buf +ssg-marker-addr+) (emit-u32 buf 1)
     (emit-bytes buf #x0F #x0B)                       ; ud2 -- before the store
     (emit-label buf ok)
     (emit-pop buf 'rcx)
@@ -594,14 +672,14 @@
    registers) before popping -- the collector may be rewriting the pushed words.
    RCX and R11 are free: SYSCALL itself destroys them."
   (if (null park-label)
-      (emit-bytes buf #x0F #x05)
+      (emit-x64-syscall buf)
       (let ((done (make-label)))
         (dolist (r '(rbx rbp r12 r13 r14 r15)) (emit-push buf r))
         (emit-x64-r0-count-snapshot buf 'rcx)             ; RCX: SYSCALL destroys it
         (emit-fs-store-rsp buf +stw-rsp-addr+)
         (emit-bytes buf #x41 #xBB #x01 #x00 #x00 #x00)  ; mov r11d, 1
         (emit-fs-xchg-abs-r11 buf +stw-state-addr+)
-        (emit-bytes buf #x0F #x05)                        ; syscall
+        (emit-x64-syscall buf)                        ; syscall
         (emit-bytes buf #x45 #x31 #xDB)                   ; xor r11d, r11d
         (emit-fs-xchg-abs-r11 buf +stw-state-addr+)
         (emit-cmp-abs64-zero buf +stw-stop-addr+)
@@ -664,7 +742,7 @@
     (emit-jmp buf try)
     (emit-label buf acquired)
     ;; OWNER := my self base + 1, so a fault or a watchdog knows who holds it.
-    (emit-bytes buf #x64 #x48 #x8B #x04 #x25) (emit-abs32 buf #x10000C30) ; mov rax, fs:[self]
+    (emit-fs-prefix buf) (emit-bytes buf #x48 #x8B #x04 #x25) (emit-abs32 buf #x10000C30) ; mov rax, fs:[self]
     (emit-bytes buf #x48 #xFF #xC0)                  ; inc rax
     (emit-bytes buf #x48 #x89 #x04 #x25) (emit-abs32 buf +stw-owner-addr+)
     ;; SPIN BUDGET: waiting for the other threads to reach a safe point.  A
@@ -673,7 +751,7 @@
     (emit-bytes buf #xB9 #xFF #xFF #xFF #x7F)        ; mov ecx, 0x7FFFFFFF
     (emit-stw-load-table buf 'r11 done)
     ;; r14 = my segment base (0 on main)
-    (emit-bytes buf #x64 #x4C #x8B #x34 #x25) (emit-abs32 buf #x10000C30)
+    (emit-fs-prefix buf) (emit-bytes buf #x4C #x8B #x34 #x25) (emit-abs32 buf #x10000C30)
     (emit-cmp-reg-imm buf 'r14 0)
     (emit-jcc buf :e skip-main)
     (emit-label buf wm)                              ; a worker collecting: stop main
@@ -785,6 +863,35 @@
     (emit-add-reg-imm buf 'rax #x10000198)
     (emit-call buf scan-word-label)))
 
+(defun emit-stw-dynb-entries (buf seg-reg scan-word-label)
+  "Scan the dynamic-binding entries of the block whose segment delta is in
+   SEG-REG (non-zero): the loop the per-thread scan below inlines.  Clobbers
+   RAX RDI R10 and SEG-REG."
+  (let ((dbl (make-label)) (dbd (make-label)) (dbin (make-label)) (dbgo (make-label)))
+    (emit-mov-reg-mem buf 'r10 seg-reg #x10000C58)   ; tagged depth
+    (emit-shr-reg-imm buf 'r10 1)
+    (emit-cmp-reg-imm buf 'r10 0)
+    (emit-jcc buf :le dbd)
+    (emit-mov-reg-mem buf 'rax seg-reg #x10000C60)   ; tagged stack base
+    (emit-shr-reg-imm buf 'rax 1)
+    (emit-cmp-reg-imm buf 'rax 0)
+    (emit-jcc buf :e dbin)
+    (emit-mov-reg-reg buf 'rdi 'rax)
+    (emit-add-reg-imm buf 'rdi 8)
+    (emit-jmp buf dbgo)
+    (emit-label buf dbin)
+    (emit-mov-reg-reg buf 'rdi seg-reg)
+    (emit-add-reg-imm buf 'rdi #x10000C78)
+    (emit-label buf dbgo)
+    (emit-label buf dbl)
+    (emit-mov-reg-reg buf 'rax 'rdi)
+    (emit-call buf scan-word-label)
+    (emit-add-reg-imm buf 'rdi 16)
+    (emit-sub-reg-imm buf 'r10 1)
+    (emit-cmp-reg-imm buf 'r10 0)
+    (emit-jcc buf :g dbl)
+    (emit-label buf dbd)))
+
 (defun emit-stw-scan-subroutine (buf label scan-word-label)
   "Scan every STOPPED thread's roots.  Called after the collector's own roots
    and before the Cheney loop, with RBX/RCX/R13/RBP live; clobbers RAX RSI R8
@@ -796,7 +903,7 @@
     (emit-cmp-abs64-zero buf +stw-stop-addr+)
     (emit-jcc buf :e ret)
     (emit-stw-load-table buf 'r11 ret)
-    (emit-bytes buf #x64 #x4C #x8B #x34 #x25) (emit-abs32 buf #x10000C30) ; r14 = my seg
+    (emit-fs-prefix buf) (emit-bytes buf #x4C #x8B #x34 #x25) (emit-abs32 buf #x10000C30) ; r14 = my seg
     (emit-cmp-reg-imm buf 'r14 0)
     (emit-jcc buf :e skip-main)
     ;; MAIN, stopped by a worker: its stack up to region 0's stack_base.
@@ -807,6 +914,12 @@
     (emit-stw-scan-range buf scan-word-label)
     (emit-bytes buf #x45 #x31 #xE4)                  ; xor r12d, r12d (seg 0)
     (emit-stw-scan-handler-rbx buf 'r12 scan-word-label)
+    ;; ... and its dynamic bindings (prelude, THE MAIN THREAD'S BINDING STACK)
+    (when *x64-tls-window*
+      (emit-main-dynb-seg buf 'rsi)
+      (emit-cmp-reg-imm buf 'rsi 0)
+      (emit-jcc buf :e skip-main)
+      (emit-stw-dynb-entries buf 'rsi scan-word-label))
     (emit-label buf skip-main)
     (emit-mov-reg-reg buf 'r12 'r11)
     (emit-add-reg-imm buf 'r12 #x180)                ; record 1
@@ -1024,6 +1137,16 @@
     (emit-stw-scan-handler-rbx buf 'rsi scan-word-label)
     (emit-mov-reg-mem buf 'rax 'rsp 0)
     (emit-mov-reg-mem buf 'rsi 'rax 24)
+    ;; segment 0 is the MAIN computation (a parked coroutine 0): its bindings
+    ;; are in main's binding stack, not at the low block's C58.
+    (when *x64-tls-window*
+      (let ((seg-ok (make-label)))
+        (emit-cmp-reg-imm buf 'rsi 0)
+        (emit-jcc buf :ne seg-ok)
+        (emit-main-dynb-seg buf 'rsi)
+        (emit-cmp-reg-imm buf 'rsi 0)
+        (emit-jcc buf :e dbd)
+        (emit-label buf seg-ok)))
     (emit-mov-reg-mem buf 'r10 'rsi #x10000C58)
     (emit-shr-reg-imm buf 'r10 1)
     (emit-cmp-reg-imm buf 'r10 0)
@@ -1118,6 +1241,14 @@
       (emit-jmp buf ar-loop)
       (emit-label buf ar-done))))
 
+(defun emit-main-dynb-seg (buf reg)
+  "REG = the main thread's binding-stack segment delta: [#x10000D60] with its
+   flag byte cleared, 0 when main has none (mvm/prelude.lisp, THE MAIN
+   THREAD'S BINDING STACK)."
+  (emit-mov-reg-abs buf reg #x10000D60)
+  (emit-shr-reg-imm buf reg 8)
+  (emit-shl-reg-imm buf reg 8))
+
 (defun emit-dynbind-root-scan (buf scan-word-label)
   "Scan THIS THREAD's dynamic-binding stack as a precise root set.
 
@@ -1133,9 +1264,11 @@
    THE COLLECTOR RUNS ON THE THREAD THAT HIT ITS OWN LIMIT, so EMIT-TLS-BASE
    resolves to that thread's block and the stack walked is that thread's —
    the same argument the MV-extras loop above rests on.  The main thread's
-   base is 0 and it never binds here, so the first test skips everything;
-   with the window off nothing is emitted at all and every other image stays
-   byte-identical.
+   base is 0; its bindings are in its own binding stack (prelude, THE MAIN
+   THREAD'S BINDING STACK), reached through #x10000D60, and in log mode those
+   entries hold the values main's shallow bindings replaced -- live objects
+   too.  With the window off nothing is emitted at all and every other image
+   stays byte-identical.
 
    Layout, from mvm/prelude.lisp: blk+0xC58 = depth as a TAGGED fixnum (one
    SHR, exactly like the MV count), blk+0xC60 = the thread's extension stack
@@ -1148,10 +1281,19 @@
   (when *x64-tls-window*
     (let ((db-loop (make-label))
           (db-done (make-label))
+          (db-have (make-label))
           (db-inwin (make-label)))
       (emit-tls-base buf 'rdi)                       ; rdi = this thread's base
       (emit-cmp-reg-imm buf 'rdi 0)
-      (emit-jcc buf :e db-done)                      ; base 0 = main thread
+      (emit-jcc buf :ne db-have)
+      ;; base 0 = the main thread: ITS binding stack, if it has one (prelude,
+      ;; THE MAIN THREAD'S BINDING STACK) -- same layout, segment delta in
+      ;; #x10000D60 with a flag byte.  In log mode the values are the saved
+      ;; outer values; live objects either way.
+      (emit-main-dynb-seg buf 'rdi)
+      (emit-cmp-reg-imm buf 'rdi 0)
+      (emit-jcc buf :e db-done)
+      (emit-label buf db-have)
       (emit-mov-reg-mem buf 'r10 'rdi #x10000C58)    ; r10 = tagged depth
       (emit-shr-reg-imm buf 'r10 1)                  ; untag
       (emit-cmp-reg-imm buf 'r10 0)
@@ -1175,11 +1317,10 @@
       (emit-label buf db-done))))
 
 (defvar *x64-fault-dump*
-  ;; NOTE the shape: `(and #+sbcl (getenv ...) t)' would read as `(and t)' — i.e.
-  ;; ON — on any host that is not SBCL, because the reader DELETES the guarded
-  ;; form rather than yielding NIL.  Bind first, then test.
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_FAULT_DUMP") #-sbcl nil))
-    (if v t nil))
+  ;; MODUS_FAULT_DUMP: read by lib/load-mvm.lisp on every host -- a knob read here, at
+  ;; LOAD time, was read only by a host that loads this file (never a modus host), and
+  ;; its #+SBCL form compiled into the image as a call to SB-EXT:POSIX-GETENV.
+  nil
   "TEMPORARY DIAGNOSTIC, off unless MODUS_FAULT_DUMP is set in the build
    environment.  When on, the SIGSEGV/SIGBUS/SIGFPE/SIGILL stub's
    no-handler-active path writes its six captured diagnostic words (RIP, RSP,
@@ -1435,7 +1576,7 @@
 (defun emit-syscall-saving-rcx-r11 (buf)
   (emit-bytes buf #x51)              ; push rcx
   (emit-bytes buf #x41 #x53)         ; push r11
-  (emit-bytes buf #x0F #x05)         ; syscall
+  (emit-x64-syscall buf)         ; syscall
   (emit-bytes buf #x41 #x5B)         ; pop r11
   (emit-bytes buf #x59))             ; pop rcx
 
@@ -1645,6 +1786,19 @@
    WRONG tag (e.g. symbol_base|1) can no longer be copied as the wrong type
    — the bug that truncated a 40-byte symbol into a 16-byte cons.")
 
+
+(defconstant +mcgc-kind-delta-addr+ #x10000F98
+  "The cons-kind bitmap's offset from the object-start bitmap's base, as the boot
+   code laid them out: hosted x64 computes it from the heap it maps at startup
+   (--dynamic-space-size), bare x64 stores *MCGC-KINDBITMAP-DELTA*.")
+
+(defun emit-x64-add-kind-delta (buf reg)
+  "add REG, [+MCGC-KIND-DELTA-ADDR+] -- REG one of RCX RSI RDI R8."
+  (multiple-value-bind (rex modrm)
+      (ecase reg (rcx (values #x48 #x0C)) (rsi (values #x48 #x34))
+                 (rdi (values #x48 #x3C)) (r8 (values #x4C #x04)))
+    (emit-bytes buf rex #x03 modrm #x25)
+    (emit-u32 buf +mcgc-kind-delta-addr+)))
 (defun emit-mcgc-set-start-bit (buf addr-reg)
   "Set the MCGC object-start bitmap bit for the object whose RAW start
    address is in ADDR-REG (a tagged-pointer's untagged base — i.e. the
@@ -1698,6 +1852,10 @@
   (entry-table nil)
   ;; GC helper label (one per translated unit)
   (gc-label nil)
+  ;; HEAP EXHAUSTED for a SIZED gc-check (:gc-check-n / :gc-check-r): one fatal
+  ;; routine per unit, called when the allocation still does not fit after the
+  ;; collection.  NIL (no re-test) where there is no hosted syscall to say so.
+  (exhausted-label nil)
   ;; Handler-stack helper labels (one per translated unit). The push helper
   ;; saves the current [#x10000180/+8/+16] state to a memory stack so nested
   ;; handler-cases don't clobber their parent's setjmp frame; the pop helper
@@ -2127,7 +2285,7 @@
               ;; zombie leader beside its parked scheduler threads, forever.
               ;; exit_group is the right call with or without threads.
               (emit-bytes buf #x48 #xC7 #xC0 #xE7 #x00 #x00 #x00) ; mov rax, 231 (exit_group)
-              (emit-bytes buf #x0F #x05))       ; syscall
+              (emit-x64-syscall buf))       ; syscall
              ((= code #x0502)
               ;; Generic 3-arg Linux syscall
               ;; V0(RSI)=syscall#, V1(RDI)=arg1, V2(R8)=arg2, V3(R9)=arg3
@@ -2308,6 +2466,35 @@
               ;; process puts its JIT pages at the same addresses and a snapshot
               ;; carries [arena, bump) verbatim -- the aarch64 arm's shape.  Bump
               ;; word 0 (no arena, or a bare image) is the mmap(NULL) path below.
+              (if (not *x64-linux-mode*)
+                ;; BARE METAL: no mmap.  Bump-allocate from the fixed RWX region
+                ;; [%X64-BARE-JIT-LO, %X64-BARE-JIT-HI) (the UEFI and multiboot stubs
+                ;; identity-map RAM with no NX), the bump word at 0x10000FB8 as on the
+                ;; hosted arena.  RAM is not zeroed, so a bump word outside the region
+                ;; restarts at its base -- aarch64's #x0531 shape.  A page that would
+                ;; pass the top returns 0: the JIT then interprets the form.  One CPU:
+                ;; a plain store.
+                (let ((have (make-label)) (reset (make-label)) (full (make-label)) (bdone (make-label)))
+                  (emit-mov-reg-imm buf 'rdi #x10000FB8)         ; rdi = &bump
+                  (emit-mov-reg-mem buf 'rax 'rdi 0)             ; rax = bump
+                  (emit-cmp-reg-imm buf 'rax (%x64-bare-jit-lo)) (emit-jcc buf :b reset)
+                  (emit-cmp-reg-imm buf 'rax (%x64-bare-jit-hi)) (emit-jcc buf :ae reset)
+                  (emit-jmp buf have)
+                  (emit-label buf reset)
+                  (emit-mov-reg-imm buf 'rax (%x64-bare-jit-lo))
+                  (emit-label buf have)
+                  (emit-mov-reg-reg buf 'rdx 'rsi)               ; rdx = tagged size
+                  (emit-bytes buf #x48 #xD1 #xFA)                ; sar rdx, 1
+                  (emit-bytes buf #x48 #x83 #xC2 #x0F)           ; add rdx, 15
+                  (emit-bytes buf #x48 #x83 #xE2 #xF0)           ; and rdx, -16
+                  (emit-add-reg-reg buf 'rdx 'rax)               ; rdx = new bump
+                  (emit-cmp-reg-imm buf 'rdx (%x64-bare-jit-hi)) (emit-jcc buf :a full)
+                  (emit-mov-mem-reg buf 'rdi 'rdx 0)             ; bump = new
+                  (emit-bytes buf #x48 #x8D #x34 #x00)           ; lea rsi, [rax+rax]  (tagged page)
+                  (emit-jmp buf bdone)
+                  (emit-label buf full)
+                  (emit-bytes buf #x31 #xF6)                     ; xor esi, esi: no page
+                  (emit-label buf bdone))
               (let ((fallback (make-label)) (done (make-label)))
                 (when (and *x64-linux-mode*
                            (not (equal (sb-ext:posix-getenv "MODUS_X64_ARENA_TRAP") "0")))  ; A/B knob
@@ -2336,7 +2523,7 @@
                 (emit-syscall-saving-rcx-r11 buf)     ; syscall (RCX/R11 preserved)
                 (emit-bytes buf #x48 #x01 #xC0)    ; add rax, rax (tag result)
                 (emit-bytes buf #x48 #x89 #xC6)    ; mov rsi, rax → V0
-                (emit-label buf done))
+                (emit-label buf done)))
               (emit-bytes buf #x41 #x5B)         ; pop r11
               (emit-bytes buf #x41 #x5A)         ; pop r10
               (emit-bytes buf #x41 #x59)         ; pop r9
@@ -2423,7 +2610,7 @@
                     (emit-bytes buf #x81 #xCF #x00 #x00 #x08 #x00)) ; or edi, CLONE_SETTLS
                   (emit-bytes buf #x45 #x31 #xC0))      ; xor r8d, r8d  (tls: unused)
               (emit-bytes buf #xB8 #x38 #x00 #x00 #x00) ; mov eax, 56 (SYS_clone)
-              (emit-bytes buf #x0F #x05)            ; syscall
+              (emit-x64-syscall buf)            ; syscall
               (emit-bytes buf #x48 #x85 #xC0)       ; test rax, rax
               (let ((child (make-label))
                     (done (make-label)))
@@ -2446,7 +2633,7 @@
                 (emit-bytes buf #xFF #xD3)          ; call rbx
                 (emit-bytes buf #x31 #xFF)          ; xor edi, edi  (status 0)
                 (emit-bytes buf #xB8 #x3C #x00 #x00 #x00) ; mov eax, 60 (SYS_exit)
-                (emit-bytes buf #x0F #x05)          ; syscall
+                (emit-x64-syscall buf)          ; syscall
                 (emit-bytes buf #x0F #x0B)          ; ud2 — unreachable
                 (emit-label buf done)))
              ((= code #x0544)
@@ -2618,19 +2805,19 @@
                 (emit-bytes buf #xB8 #xE4 #x00 #x00 #x00)          ; eax = clock_gettime
                 (emit-bytes buf #xBF #x01 #x00 #x00 #x00)          ; edi = MONOTONIC
                 (emit-bytes buf #x48 #x89 #xE6)                    ; rsi = rsp
-                (emit-bytes buf #x0F #x05)                         ; syscall
+                (emit-x64-syscall buf)                         ; syscall
                 ;; nanosleep({0, 10 ms}) with the request at [rsp+16]
                 (emit-bytes buf #x48 #xC7 #x44 #x24 #x10) (emit-u32 buf 0)
                 (emit-bytes buf #x48 #xC7 #x44 #x24 #x18) (emit-u32 buf 10000000)
                 (emit-bytes buf #xB8 #x23 #x00 #x00 #x00)          ; eax = nanosleep
                 (emit-bytes buf #x48 #x8D #x7C #x24 #x10)          ; rdi = rsp+16
                 (emit-bytes buf #x31 #xF6)                         ; rsi = NULL
-                (emit-bytes buf #x0F #x05)
+                (emit-x64-syscall buf)
                 ;; ts1 at [rsp+16]
                 (emit-bytes buf #xB8 #xE4 #x00 #x00 #x00)
                 (emit-bytes buf #xBF #x01 #x00 #x00 #x00)
                 (emit-bytes buf #x48 #x8D #x74 #x24 #x10)          ; rsi = rsp+16
-                (emit-bytes buf #x0F #x05)
+                (emit-x64-syscall buf)
                 ;; ticks -> r9
                 (emit-bytes buf #x0F #x01 #xF9)
                 (emit-bytes buf #x48 #xC1 #xE2 #x20 #x48 #x09 #xD0)
@@ -2754,9 +2941,10 @@
               ;; this LEA and the end of the trap block, so the displacement
               ;; is 15 rather than 14 when the per-thread window is on.  Get
               ;; this wrong and SETJMP records a resume point one byte off.
+              ;; Windows: the store is the TLS-slot sequence (X64-TLS-INSN-LENGTH).
               (emit-bytes buf #x48 #x8D #x05
                           (if *x64-linux-mode*
-                              (if *x64-tls-window* #x0F #x0E)
+                              (+ (x64-tls-insn-length '(#x48 #x89 #x41 #x10)) 10)
                               #x1A)
                           #x00 #x00 #x00)            ; lea rax, [rip+14/15/26]
               ;; mov [rcx+16], rax  — save return IP
@@ -2929,12 +3117,12 @@
                 ;; keeps the one being handled.
                 (when (x64-fault-rec-p)
                   (let ((rec-busy (make-label)))
-                    (emit-bytes buf #x64 #x48 #x83 #x3C #x25) (emit-u32 buf #x100051F8) (emit-bytes buf #x00)
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #x83 #x3C #x25) (emit-u32 buf #x100051F8) (emit-bytes buf #x00)
                     (emit-jcc buf :ne rec-busy)                     ; cmp qword fs:[busy], 0
                     (emit-bytes buf #x48 #x8B #x46 #x10)            ; mov rax, [rsi+16] (si_addr)
-                    (emit-bytes buf #x64 #x48 #x89 #x04 #x25) (emit-u32 buf +fault-rec-addr-addr+)
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #x89 #x04 #x25) (emit-u32 buf +fault-rec-addr-addr+)
                     (emit-bytes buf #x48 #x8B #x82 #xA8 #x00 #x00 #x00) ; mov rax, [rdx+0xA8] (RIP)
-                    (emit-bytes buf #x64 #x48 #x89 #x04 #x25) (emit-u32 buf +fault-rec-pc-addr+)
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #x89 #x04 #x25) (emit-u32 buf +fault-rec-pc-addr+)
                     (emit-label buf rec-busy)))
                 ;; FRAGILITY DIAG: capture useful state from the kernel's
                 ;; ucontext (RDX, requires SA_SIGINFO above).
@@ -3049,14 +3237,14 @@
                   (let ((walk-loop (make-label)) (walk-done (make-label))
                         (walk-busy (make-label)))
                     (emit-bytes buf #x56 #x57 #x41 #x50)            ; push rsi / rdi / r8
-                    (emit-bytes buf #x64 #x48 #x83 #x3C #x25) (emit-u32 buf #x100051F8) (emit-bytes buf #x00)
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #x83 #x3C #x25) (emit-u32 buf #x100051F8) (emit-bytes buf #x00)
                     (emit-jcc buf :ne walk-busy)                    ; cmp qword fs:[busy], 0
-                    (emit-bytes buf #x64 #x48 #xC7 #x04 #x25) (emit-u32 buf #x100051F8) (emit-u32 buf 1)
-                    (emit-bytes buf #x64 #x48 #xC7 #x04 #x25) (emit-u32 buf #x10005200) (emit-u32 buf 0)
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #xC7 #x04 #x25) (emit-u32 buf #x100051F8) (emit-u32 buf 1)
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #xC7 #x04 #x25) (emit-u32 buf #x10005200) (emit-u32 buf 0)
                     (emit-bytes buf #x48 #x8B #x72 #x78)            ; mov rsi, [rdx+0x78]  (RBP)
                     (emit-bytes buf #x4C #x8B #x82 #xA0 #x00 #x00 #x00) ; mov r8, [rdx+0xA0] (RSP)
                     (emit-bytes buf #x48 #x8B #x82 #xA8 #x00 #x00 #x00) ; mov rax, [rdx+0xA8] (RIP)
-                    (emit-bytes buf #x64 #x48 #x89 #x04 #x25) (emit-u32 buf #x10005208) ; frame 0
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #x89 #x04 #x25) (emit-u32 buf #x10005208) ; frame 0
                     (emit-bytes buf #xB9 #x01 #x00 #x00 #x00)       ; mov ecx, 1
                     (emit-bytes buf #x4C #x89 #xC7)                 ; mov rdi, r8 (the faulting RSP)
                     (emit-label buf walk-loop)
@@ -3073,15 +3261,15 @@
                     (emit-bytes buf #x48 #x8B #x46 #x08)            ; mov rax, [rsi+8] (return address)
                     (emit-bytes buf #x48 #x3D) (emit-u32 buf 4096)  ; cmp rax, 4096
                     (emit-jcc buf :b walk-done)
-                    (emit-bytes buf #x64 #x48 #x89 #x04 #xCD) (emit-u32 buf #x10005208) ; fs:[+0x5208+rcx*8]
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #x89 #x04 #xCD) (emit-u32 buf #x10005208) ; fs:[+0x5208+rcx*8]
                     (emit-bytes buf #xFF #xC1)                      ; inc ecx
                     (emit-bytes buf #x4C #x8D #x46 #x10)            ; lea r8, [rsi+16]
                     (emit-bytes buf #x48 #x8B #x36)                 ; mov rsi, [rsi]
                     (emit-jmp buf walk-loop)
                     (emit-label buf walk-done)
-                    (emit-bytes buf #x64 #x48 #x89 #x0C #x25) (emit-u32 buf #x10005200) ; count
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #x89 #x0C #x25) (emit-u32 buf #x10005200) ; count
                     (emit-label buf walk-busy)
-                    (emit-bytes buf #x64 #x48 #xC7 #x04 #x25) (emit-u32 buf #x100051F8) (emit-u32 buf 0)
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #xC7 #x04 #x25) (emit-u32 buf #x100051F8) (emit-u32 buf 0)
                     (emit-bytes buf #x41 #x58 #x5F #x5E)))          ; pop r8 / rdi / rsi
                 ;; lock inc qword [0x10000CA0] -- the recovered-fault COUNT.
                 ;; The longjmp below publishes no condition; %HC-FAULT-FIXUP
@@ -3104,11 +3292,11 @@
                 ;; resume on it.
                 (when (x64-fault-rec-p)
                   (let ((not-gc (make-label)))
-                    (emit-bytes buf #x64 #x89 #x3C #x25)  ; mov fs:[code], edi
+                    (emit-fs-prefix buf) (emit-bytes buf #x89 #x3C #x25)  ; mov fs:[code], edi
                     (emit-u32 buf +fault-rec-code-addr+)
-                    (emit-bytes buf #x64 #xC7 #x04 #x25)  ; mov dword fs:[code+4], 0
+                    (emit-fs-prefix buf) (emit-bytes buf #xC7 #x04 #x25)  ; mov dword fs:[code+4], 0
                     (emit-u32 buf (+ +fault-rec-code-addr+ 4)) (emit-u32 buf 0)
-                    (emit-bytes buf #x64 #x48 #x83 #x3C #x25) (emit-u32 buf +fault-rec-gc-addr+) (emit-bytes buf #x00)
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #x83 #x3C #x25) (emit-u32 buf +fault-rec-gc-addr+) (emit-bytes buf #x00)
                     (emit-jcc buf :e not-gc)              ; cmp qword fs:[in-gc], 0
                     (emit-fault-report buf "inside a garbage collection"
                                        "the heap is half-copied and cannot be trusted; stopping."
@@ -3213,7 +3401,7 @@
                   (emit-bytes buf #xBE #x30 #x0C #x00 #x10)   ; mov esi, 0x10000C30
                   (emit-bytes buf #xBA #x30 #x00 #x00 #x00)   ; mov edx, 48
                   (emit-bytes buf #xB8 #x01 #x00 #x00 #x00)   ; mov eax, 1 (write)
-                  (emit-bytes buf #x0F #x05))                 ; syscall
+                  (emit-x64-syscall buf))                 ; syscall
                 ;; SAY WHY.  A fault with no handler armed on the faulting
                 ;; thread -- unbounded recursion outside every HANDLER-CASE,
                 ;; a worker whose body arms none (bordeaux-threads' wrapper
@@ -3226,7 +3414,7 @@
                 ;; address and PC.  A refused shared store keeps its own text.
                 (when (x64-fault-rec-p)
                   (let ((not-guard (make-label)))
-                    (emit-bytes buf #x64 #x48 #x83 #x3C #x25) (emit-u32 buf +ssg-marker-addr+) (emit-bytes buf #x01)
+                    (emit-fs-prefix buf) (emit-bytes buf #x48 #x83 #x3C #x25) (emit-u32 buf +ssg-marker-addr+) (emit-bytes buf #x01)
                     (emit-jcc buf :ne not-guard)
                     (emit-fatal-message buf (format nil "~%modus: a thread stored one of its own objects into shared memory, and nothing on that thread handles errors. Threads share no state -- pass the value as a message. The store was refused; stopping.~%") +uncaught-fault-exit-code+)
                     (emit-label buf not-guard)
@@ -3237,7 +3425,7 @@
                 ;; mov eax, 231 (sys_exit_group)
                 (emit-bytes buf #xB8 #xE7 #x00 #x00 #x00)
                 ;; syscall
-                (emit-bytes buf #x0F #x05)
+                (emit-x64-syscall buf)
 
                 ;; --- Restorer trampoline (sa_restorer) ---
                 ;; Linux x86-64 requires SA_RESTORER + sa_restorer on raw
@@ -3248,7 +3436,7 @@
                 (emit-label buf restorer-label)
                 ;; mov eax, 15 (SYS_rt_sigreturn)
                 (emit-bytes buf #xB8 #x0F #x00 #x00 #x00)
-                (emit-bytes buf #x0F #x05)              ; syscall
+                (emit-x64-syscall buf)              ; syscall
 
                 ;; --- Past stub: install handlers via rt_sigaction ---
                 (emit-label buf past-stub-label)
@@ -5039,6 +5227,26 @@
              (unless (eq d 'rax) (emit-mov-reg-reg buf d 'rax))
              (maybe-store-scratch buf vd))))
 
+        ;; ---- packed double-float vector lanes (#x18): MOVSD xmm <-> [arr + 8*idx + 7].
+        ;; The tagged index is 2*idx, so the offset is 4*tagged: SHL 2, no untag.  Only
+        ;; RAX and R13 (saved) are touched, as EMIT-F32-LANE-ADDR.
+        ((or (op= +op-fpd-lane-load+) (op= +op-fpd-lane-store+))
+         (let* ((ld (op= +op-fpd-lane-load+))
+                (fr (x64-fpp (if ld (first operands) (third operands))))
+                (varr (if ld (second operands) (first operands)))
+                (vidx (if ld (third operands) (second operands))))
+           (emit-load-vreg buf vidx +scratch-reg+)
+           (emit-shl-reg-imm buf +scratch-reg+ 2)
+           (let ((pobj (vreg-phys varr)))
+             (if pobj
+                 (emit-add-reg-reg buf +scratch-reg+ pobj)
+                 (progn
+                   (emit-push buf 'r13)
+                   (emit-load-vreg buf varr 'r13)
+                   (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                   (emit-pop buf 'r13))))
+           (x64-sse-rax7 buf #xF2 (if ld #x10 #x11) fr)))           ; movsd xmmR, [rax+7] / [rax+7], xmmR
+
         ((or (op= +op-fpd-add+) (op= +op-fpd-sub+) (op= +op-fpd-mul+) (op= +op-fpd-div+))
          (let* ((fd (x64-fpp (first operands)))
                 (fa (x64-fpp (second operands)))
@@ -5753,7 +5961,7 @@
              ;; PER-THREAD WINDOW: one FS override byte, emitted before the
              ;; REX prefix as the encoding requires.  With the window off (or
              ;; the bit clear) not a byte changes.
-             (when tls (emit-bytes buf #x64))
+             (when tls (emit-fs-prefix buf))
              (ecase width
                (0 ;; u8: MOVZX r64, byte [addr]
                 ;; REX.W 0F B6 /r (ModRM: [reg])
@@ -5778,25 +5986,34 @@
                 (tls (and *x64-tls-window* (logtest raw-width 4)))
                 (pa (vreg-phys vaddr))
                 (ps (vreg-phys vs)))
-           ;; Need address in one register, value in another
-           (unless pa
-             (emit-push buf 'rax)
-             (emit-load-vreg buf vaddr 'rax)
-             (setf pa 'rax))
-           (unless ps
-             (emit-push buf 'r13)
-             (emit-load-vreg buf vs 'r13)
-             (setf ps 'r13))
-           ;; PER-THREAD WINDOW: see the matching note in +OP-LOAD+.
-           (when tls (emit-bytes buf #x64))
-           (ecase width
-             (0 (emit-mov-mem-byte buf pa ps))
-             (1 (emit-mov-mem-word buf pa ps))
-             (2 (emit-mov-mem-dword buf pa ps))
-             (3 (emit-mov-mem-reg buf pa ps 0)))
-           ;; Restore temps if we pushed them
-           (when (vreg-spills-p vs) (emit-pop buf 'r13))
-           (when (vreg-spills-p vaddr) (emit-pop buf 'rax))))
+           ;; Need address in one register, value in another.  A spilled
+           ;; ADDRESS goes through RAX -- unless the VALUE is VR, which IS
+           ;; RAX: loading the address there overwrote the value, and the
+           ;; store wrote the address into itself.  So R13 carries the
+           ;; address then (a value in RAX is not spilled, so R13 is free).
+           ;; Found as (setf (mem-ref K :u64) v) with its address temp
+           ;; spilled (V9+, a deep function): main's binding log was handed
+           ;; its own word addresses as next-free and depth (ansi MISC.367),
+           ;; and the next collection walked ~134 M entries off the BSS.
+           (let ((atmp (and (not pa) (if (eq ps 'rax) 'r13 'rax))))
+             (when atmp
+               (emit-push buf atmp)
+               (emit-load-vreg buf vaddr atmp)
+               (setf pa atmp))
+             (unless ps
+               (emit-push buf 'r13)
+               (emit-load-vreg buf vs 'r13)
+               (setf ps 'r13))
+             ;; PER-THREAD WINDOW: see the matching note in +OP-LOAD+.
+             (when tls (emit-fs-prefix buf))
+             (ecase width
+               (0 (emit-mov-mem-byte buf pa ps))
+               (1 (emit-mov-mem-word buf pa ps))
+               (2 (emit-mov-mem-dword buf pa ps))
+               (3 (emit-mov-mem-reg buf pa ps 0)))
+             ;; Restore temps if we pushed them
+             (when (vreg-spills-p vs) (emit-pop buf 'r13))
+             (when atmp (emit-pop buf atmp)))))
 
         ((op= +op-fence+)
          ;; MFENCE: 0F AE F0
@@ -5863,14 +6080,23 @@
          (let* ((target-offset (first operands))
                 (fn-table (translate-state-function-table state))
                 (label (when fn-table (gethash target-offset fn-table))))
-           ;; Restore RBX, tear down frame
+           ;; Restore RBX, tear down frame -- exactly +OP-RET+'s epilogue
            (emit-mov-reg-mem buf 'rbx 'rbp -8)
            (emit-mov-reg-reg buf 'rsp 'rbp)
            (emit-pop buf 'rbp)
-           ;; Jump instead of call
-           (if label
-               (emit-jmp buf label)
-               (emit-jmp buf (make-label)))))
+           ;; Jump instead of call: the callee returns to OUR caller.
+           (cond
+             (label (emit-jmp buf label))
+             ;; an out-of-module callee under the runtime JIT: +OP-CALL+'s
+             ;; patched absolute target, jumped to.  RAX is dead (RET's frame
+             ;; teardown above does not touch it) and is not an argument.
+             ((and *x64-jit-mode* target-offset (>= target-offset #x40000000))
+              (let ((imm-off (+ (code-buffer-position buf) 2)))
+                (push (cons imm-off target-offset) *x64-call-relocs*)
+                (push (cons imm-off *x64-last-set-nargs*) *x64-call-reloc-nargs*)
+                (emit-mov-reg-imm buf 'rax 0)
+                (emit-jmp-reg buf 'rax)))
+             (t (emit-jmp buf (make-label))))))
 
         ;; ============================================
         ;; GC and Allocation
@@ -5940,11 +6166,20 @@
                 (page-lbl (and (mcgc-pinning-on-p) (mcgc-page-gc-label)))
                 (gc-lbl (or page-lbl (translate-state-gc-label state))))
            (when gc-lbl
-             (let ((skip-label (make-label)))
+             (let ((skip-label (make-label))
+                   (ex (translate-state-exhausted-label state)))
                (emit-lea buf +scratch-reg+ 'r12 nbytes)
                (emit-cmp-reg-reg buf +scratch-reg+ 'r14)
                (emit-jcc buf :l skip-label)
                (emit-call buf gc-lbl)
+               ;; AND AGAIN AFTER THE COLLECTION: an object that still does not fit
+               ;; would run past the limit into memory the next collection copies
+               ;; over -- silent corruption.  Say so and stop.
+               (when ex
+                 (emit-lea buf +scratch-reg+ 'r12 nbytes)
+                 (emit-cmp-reg-reg buf +scratch-reg+ 'r14)
+                 (emit-jcc buf :l skip-label)
+                 (emit-call buf ex))
                (emit-label buf skip-label)))))
 
         ((op= +op-gc-check-r+)
@@ -5985,19 +6220,29 @@
                 (page-lbl (and (mcgc-pinning-on-p) (mcgc-page-gc-label)))
                 (gc-lbl (or page-lbl (translate-state-gc-label state))))
            (when gc-lbl
-             (let ((skip-label (make-label)))
-               (when keep (emit-push buf +scratch-reg+))
-               (if pc
-                   (emit-mov-reg-reg buf +scratch-reg+ pc)
-                   (emit-load-vreg buf vcount +scratch-reg+))
-               (if (= kind 0)
-                   (emit-shl-reg-imm buf +scratch-reg+ 3)   ; untagged slots
-                   (emit-sar-reg-imm buf +scratch-reg+ 1))  ; tagged bytes
-               (emit-add-reg-imm buf +scratch-reg+ 32)
-               (emit-add-reg-reg buf +scratch-reg+ 'r12)
-               (emit-cmp-reg-reg buf +scratch-reg+ 'r14)
-               (emit-jcc buf :l skip-label)
-               (emit-call buf gc-lbl)
+             (let ((skip-label (make-label))
+                   (ex (translate-state-exhausted-label state)))
+               (flet ((end-of-alloc ()
+                        ;; RAX = where R12 will be after the allocation
+                        (cond (keep (emit-mov-reg-mem buf +scratch-reg+ 'rsp 0)) ; the pushed count
+                              (pc (emit-mov-reg-reg buf +scratch-reg+ pc))
+                              (t (emit-load-vreg buf vcount +scratch-reg+)))
+                        (if (= kind 0)
+                            (emit-shl-reg-imm buf +scratch-reg+ 3)   ; untagged slots
+                            (emit-sar-reg-imm buf +scratch-reg+ 1))  ; tagged bytes
+                        (emit-add-reg-imm buf +scratch-reg+ 32)
+                        (emit-add-reg-reg buf +scratch-reg+ 'r12)))
+                 (when keep (emit-push buf +scratch-reg+))
+                 (end-of-alloc)
+                 (emit-cmp-reg-reg buf +scratch-reg+ 'r14)
+                 (emit-jcc buf :l skip-label)
+                 (emit-call buf gc-lbl)
+                 ;; and again after the collection (the :gc-check-n arm above)
+                 (when ex
+                   (end-of-alloc)
+                   (emit-cmp-reg-reg buf +scratch-reg+ 'r14)
+                   (emit-jcc buf :l skip-label)
+                   (emit-call buf ex)))
                (emit-label buf skip-label)
                (when keep (emit-pop buf +scratch-reg+))))))
 
@@ -6438,7 +6683,7 @@
            ;; GS prefix + MOV r64, [disp32]
            ;; 65 REX.W 8B /05 disp32  (RIP-relative, but we use absolute)
            ;; Actually for GS:[disp32] with no base: 65 REX.W 8B 04 25 disp32
-           (emit-byte buf #x65)                   ; GS prefix
+           (emit-gs-prefix buf)                   ; GS prefix
            (emit-byte buf (rex-prefix t (reg-extended-p d) nil nil))
            (emit-byte buf #x8B)                    ; MOV r64, r/m64
            ;; ModRM: mod=00 r/m=100 (SIB follows), reg=d
@@ -6458,7 +6703,7 @@
              (emit-load-vreg buf vs 'rax)
              (setf ps 'rax))
            ;; GS prefix + MOV [disp32], r64
-           (emit-byte buf #x65)                    ; GS prefix
+           (emit-gs-prefix buf)                    ; GS prefix
            (emit-byte buf (rex-prefix t (reg-extended-p ps) nil nil))
            (emit-byte buf #x89)                    ; MOV r/m64, r64
            (emit-byte buf (modrm #b00 (reg-code ps) 4))
@@ -6987,6 +7232,53 @@
    frame slots.  SLOTS is a multiple of 8, so RSP stays 16-byte aligned."
   (+ (- +frame-slot-base+) (* slots 8)))
 
+(defvar *x64-zero-frames* nil
+  "T: a function's prologue zeroes its frame -- the spill area and the frame
+   slots -- when the frame has at least *X64-ZERO-FRAMES-MIN-SLOTS* slots and
+   the function can be live across a collection (X64-FN-MAY-GC-P).  A frame
+   slot is written only when the code stores to it, so until then it holds
+   whatever a function that ran there earlier left, and the collector scans
+   every live frame conservatively: a stale slot keeps an object alive --
+   measured on the hosted builder, APPLY's and BUILD-IMAGE's frames holding two
+   dead ~9 M-character source copies (67 MB) through the whole compile.  Set
+   for the builder image (build-cli-common, MODUS_BUILDER=1); NIL everywhere
+   else, so other images' code is unchanged.")
+
+(defvar *x64-frame-may-gc* t
+  "Whether the function whose prologue is being emitted can be live across a
+   collection (X64-FN-MAY-GC-P): *X64-ZERO-FRAMES* zeroes only those frames.
+   A function that neither calls, allocates, traps nor parks is never on the
+   stack when the collector scans it, so its stale slots are never read.")
+
+(defvar *x64-zero-frames-min-slots* 64
+  "*X64-ZERO-FRAMES* zeroes frames of at least this many slots.  The big frames
+   are the ones that hold stale words: an &REST function's frame has 128 slots
+   (the argument copy's floor, mvm.lisp +FRAME-LEGACY-SLOTS+) and writes a few,
+   and APPLY and BUILD-IMAGE are such frames -- they are where the hosted
+   builder's dead source copies were found.  A small frame's slots are mostly
+   written, and zeroing every frame cost the build ~30%.")
+
+(defun x64-fn-may-gc-p (bytecode offset length)
+  "Whether the function at OFFSET (LENGTH bytes of BYTECODE) can be live across
+   a collection: it calls, allocates, traps (other than FRAME-ENTER and the
+   frame no-ops) or parks.  A wrong answer costs only retention, never
+   correctness: an unzeroed frame is what every image has."
+  (let ((pos offset) (limit (+ offset length)))
+    (loop
+      (when (>= pos limit) (return nil))
+      (multiple-value-bind (opcode operands new-pos) (decode-instruction-mv bytecode pos)
+        (let* ((info (gethash opcode *opcode-table*))
+               (name (and info (opcode-info-name info))))
+          (when (or (null info)
+                    (member name '(:call :call-ind :tailcall :gc-check :gc-check-n
+                                   :gc-check-r :yield :safepoint))
+                    (and (eq name :trap)
+                         (let ((code (first operands)))
+                           (not (or (frame-enter-code-p code) (< code #x0300)))))
+                    (search "llocat" (or (opcode-info-description info) "")))
+            (return t)))
+        (setq pos new-pos)))))
+
 (defun emit-function-prologue (buf &optional (slots +frame-legacy-slots+))
   "Emit the standard function prologue.
    push rbp / mov rbp,rsp / sub rsp,frame_size / save RBX
@@ -6997,7 +7289,29 @@
   ;; Reserve space for callee-save + spill slots + frame slots
   (emit-sub-reg-imm buf 'rsp (x64-frame-bytes slots))
   ;; Save RBX (V4) as callee-saved register at [RBP-8]
-  (emit-mov-mem-reg buf 'rbp 'rbx -8))
+  (emit-mov-mem-reg buf 'rbp 'rbx -8)
+  ;; *X64-ZERO-FRAMES*: zero [RSP, RBP-8) -- everything below the RBX save.
+  (when (and *x64-zero-frames* *x64-frame-may-gc*
+             (>= slots *x64-zero-frames-min-slots*))
+    (let ((n (floor (- (x64-frame-bytes slots) 8) 8)))
+      (if (<= n 27)
+          ;; a small frame (16 slots or fewer): a MOV of 0 to each word; REP
+          ;; STOSQ's start-up cost is most of a short call
+          (loop for off from -16 downto (* -8 (1+ n)) by 8
+                do (if (>= off -128)
+                       (emit-bytes buf #x48 #xC7 #x45 (logand off #xFF) 0 0 0 0)
+                       (progn (emit-bytes buf #x48 #xC7 #x85)
+                              (emit-u32 buf (logand off #xFFFFFFFF))
+                              (emit-u32 buf 0))))
+          ;; RDI and RCX are V1 and V5 (V1 an argument) and RAX is VR: saved
+          ;; around the REP STOSQ
+          (progn
+            (emit-bytes buf #x50 #x57 #x51)            ; push rax / push rdi / push rcx
+            (emit-bytes buf #x48 #x8D #x7C #x24 #x18)  ; lea rdi, [rsp+24]
+            (emit-byte buf #xB9) (emit-u32 buf n)      ; mov ecx, n
+            (emit-bytes buf #x31 #xC0)                 ; xor eax, eax
+            (emit-bytes buf #xF3 #x48 #xAB)            ; rep stosq
+            (emit-bytes buf #x59 #x5F #x58))))))       ; pop rcx / pop rdi / pop rax
 
 (defun emit-function-epilogue (buf)
   "Emit the standard function epilogue.
@@ -7832,7 +8146,7 @@
     (emit-bytes buf #x49 #xC7 #xC0 #xFF #xFF #xFF #xFF) ; mov r8, -1
     (emit-bytes buf #x45 #x31 #xC9)                  ; xor r9d, r9d
     (emit-bytes buf #xB8 #x09 #x00 #x00 #x00)        ; mov eax, 9 (mmap)
-    (emit-bytes buf #x0F #x05)                       ; syscall
+    (emit-x64-syscall buf)                       ; syscall
     (emit-bytes buf #x41 #x5A #x41 #x59 #x41 #x58)   ; pop r10/r9/r8
     (emit-bytes buf #x5F #x5E #x5A #x59)             ; pop rdi/rsi/rdx/rcx
     (emit-bytes buf #x48 #x3D #x00 #xF0 #xFF #xFF)   ; cmp rax, -4096
@@ -7888,6 +8202,22 @@
     (emit-bytes buf #x58)                            ; pop rax
     (emit-bytes buf #xC3)))                          ; ret
 
+;;; THE BARE FRAME STACK'S SIZE.  64 frames in the low block (0x10000408..0x10000C08, against
+;;; the heap at 0x10001000) is less than an ordinary library install nests: compiling a
+;;; defmacro under INSTALL-TARBALL's per-file and per-form HANDLER-CASEs ran the UEFI image out
+;;; (measured: sb-gray's %GRAY-WRAP, then three of the T420 desk's DEFUNs, then the reader of the
+;;; next file -- HANDLER-STACK-EXHAUSTED, the loud overflow doing its job).  So a bare image that
+;;; is not an SEV-SNP guest keeps 1024 frames (32 KB) in RAM below the I/O pages instead, at
+;;; 0x0FD00000; an SNP guest keeps the old 64 (that RAM's state there is the SNP stub's
+;;; business).  Keyed off flags every bare x64 build already sets (the UEFI DDC replays them),
+;;; so no new build knob.  The push/pop helpers below and boot-x64's #PF rescue (which pops inline) ask these; they
+;;; live HERE because the bare JIT emits the helpers again at run time, in the image.
+(defun x64-bare-hstack-big-p ()
+  (and (not *x64-linux-mode*)
+       (not (and (boundp 'modus.mvm::*x64-snp-mode*) (symbol-value 'modus.mvm::*x64-snp-mode*)))))
+(defun x64-bare-hstack-base () (if (x64-bare-hstack-big-p) #x0FD00000 #x10000408))
+(defun x64-bare-hstack-frames () (if (x64-bare-hstack-big-p) 1024 64))
+
 (defun emit-handler-helpers-bare (buf push-label pop-label)
   "Bare-metal push/pop: 64 frames at 0x10000408, diagnostics at
    0x10000D00.., and a LOUD 65th push (EMIT-HSTACK-OVERFLOW).
@@ -7903,12 +8233,15 @@
     (emit-label buf push-label)
     (emit-tls-prefix buf) (emit-bytes buf #x4C #x8B #x14 #x25)
     (emit-u32 buf #x10000400)
-    (emit-bytes buf #x49 #x83 #xFA #x40)             ; cmp r10, 64
+    (if (= (x64-bare-hstack-frames) 64)
+        (emit-bytes buf #x49 #x83 #xFA #x40)         ; cmp r10, 64
+        (progn (emit-bytes buf #x49 #x81 #xFA)       ; cmp r10, imm32
+               (emit-u32 buf (x64-bare-hstack-frames))))
     (emit-jcc buf :ge capped)
-    ;; r11 = depth*32 + 0x10000408
+    ;; r11 = depth*32 + the frame base
     (emit-bytes buf #x4D #x6B #xDA #x20)             ; imul r11, r10, 32
     (emit-bytes buf #x49 #x81 #xC3)                  ; add r11, imm32
-    (emit-u32 buf #x10000408)
+    (emit-u32 buf (x64-bare-hstack-base))
     (emit-hstack-copy-armed-to-frame buf t)
     ;; depth++ ; [0x10000400] = r10
     (emit-bytes buf #x49 #xFF #xC2)                  ; inc r10
@@ -7964,10 +8297,10 @@
     (emit-bytes buf #x49 #xFF #xCA)                  ; dec r10
     (emit-tls-prefix buf) (emit-bytes buf #x4C #x89 #x14 #x25)
     (emit-u32 buf #x10000400)
-    ;; r11 = depth*32 + 0x10000408
+    ;; r11 = depth*32 + the frame base
     (emit-bytes buf #x4D #x6B #xDA #x20)             ; imul r11, r10, 32
     (emit-bytes buf #x49 #x81 #xC3)                  ; add r11, imm32
-    (emit-u32 buf #x10000408)
+    (emit-u32 buf (x64-bare-hstack-base))
     (emit-hstack-copy-frame-to-armed buf t)
     (emit-jmp buf done)
     (emit-label buf empty)
@@ -8038,7 +8371,7 @@
     (emit-bytes buf #x48 #xC7 #xC7 #x01 #x00 #x00 #x00) ; mov rdi, 1 (fd)
     (emit-bytes buf #x48 #xC7 #xC2 #x01 #x00 #x00 #x00) ; mov rdx, 1 (len)
     (emit-bytes buf #x48 #xC7 #xC0 #x01 #x00 #x00 #x00) ; mov rax, 1 (sys_write)
-    (emit-bytes buf #x0F #x05)                      ; syscall
+    (emit-x64-syscall buf)                      ; syscall
     (emit-bytes buf #x48 #x83 #xC4 #x08)            ; add rsp, 8
     (emit-pop buf 'r11) (emit-pop buf 'rcx) (emit-pop buf 'rdx)
     (emit-pop buf 'rsi) (emit-pop buf 'rdi) (emit-pop buf 'rax)))
@@ -8106,8 +8439,7 @@
   (emit-shr-reg-imm buf 'rax 4)                 ; granule
   (emit-bytes buf #x48 #x8B #x0C #x25)          ; mov rcx, [bitmap_base]
   (emit-u32 buf +mcgc-cfg-bitmap-addr+)
-  (emit-bytes buf #x48 #x81 #xC1)               ; add rcx, imm32 (kind delta)
-  (emit-u32 buf *mcgc-kindbitmap-delta*)
+  (emit-x64-add-kind-delta buf 'rcx)            ; add rcx, [kind delta]
   (emit-bytes buf #x48 #x0F #xAB #x01)          ; bts [rcx], rax
   (emit-pop buf 'rdx)
   (emit-pop buf 'rcx)
@@ -8140,8 +8472,7 @@
     (emit-shr-reg-imm buf 'rdx 4)                 ; granule
     (emit-bytes buf #x4C #x8B #x04 #x25)          ; mov r8, [bitmap_base]
     (emit-u32 buf +mcgc-cfg-bitmap-addr+)
-    (emit-bytes buf #x49 #x81 #xC0)               ; add r8, imm32 (kind delta)
-    (emit-u32 buf *mcgc-kindbitmap-delta*)
+    (emit-x64-add-kind-delta buf 'r8)             ; add r8, [kind delta]
     (emit-bytes buf #x49 #x0F #xAB #x10)          ; bts [r8], rdx
     (emit-pop buf 'r8)
     (emit-pop buf 'rdx)
@@ -8170,8 +8501,7 @@
   (emit-shr-reg-imm buf 'rdx 4)                     ; granule
   (emit-bytes buf #x4C #x8B #x04 #x25)              ; mov r8, [bitmap_base]
   (emit-u32 buf +mcgc-cfg-bitmap-addr+)
-  (emit-bytes buf #x49 #x81 #xC0)                   ; add r8, imm32 (kind delta)
-  (emit-u32 buf *mcgc-kindbitmap-delta*)
+  (emit-x64-add-kind-delta buf 'r8)                 ; add r8, [kind delta]
   (emit-bytes buf #x49 #x0F #xA3 #x10)              ; bt [r8], rdx  (CF = cons-kind bit)
   (emit-pop buf 'r8)
   (emit-pop buf 'rdx)
@@ -8237,7 +8567,7 @@
                      REG's low three bits must not be 4 (SIB escape) or 5 ~
                      (RIP/disp32 escape); got ~S" reg))
            ;; MOV reg, GS:[cpu_id]          65 REX.W 8B /r SIB=25 disp32
-           (emit-byte buf #x65)
+           (emit-gs-prefix buf)
            (emit-byte buf (logior #x48 (if (reg-extended-p reg) #x04 0)))
            (emit-byte buf #x8B)
            (emit-byte buf (logior #x04 (ash (logand (reg-code reg) 7) 3)))
@@ -8402,13 +8732,13 @@
                    (8 . "arithmetic fault (SIGFPE)")
                    (4 . "illegal instruction (SIGILL)")))
         (let ((next (make-label)))
-          (emit-bytes buf #x64 #x81 #x3C #x25) (emit-u32 buf +fault-rec-code-addr+) (emit-u32 buf (car k))
+          (emit-fs-prefix buf) (emit-bytes buf #x81 #x3C #x25) (emit-u32 buf +fault-rec-code-addr+) (emit-u32 buf (car k))
           (emit-jcc buf :ne next)                                ; cmp dword fs:[code], k
           (lit (cdr k))
           (emit-jmp buf done)
           (emit-label buf next)))
       (lit "hardware fault (signal ")
-      (emit-bytes buf #x64 #x8B #x04 #x25) (emit-u32 buf +fault-rec-code-addr+) ; mov eax, fs:[code]
+      (emit-fs-prefix buf) (emit-bytes buf #x8B #x04 #x25) (emit-u32 buf +fault-rec-code-addr+) ; mov eax, fs:[code]
       (dec)
       (lit ")")
       (emit-label buf done))
@@ -8416,7 +8746,7 @@
     ;; Which thread: self base 0 is main; else the slot whose window block it
     ;; is (net/hosted-sync %THR-TLS-BLOCK: page + 0x94000 + slot*0x8000).
     (let ((worker (make-label)) (anon (make-label)) (thr-done (make-label)))
-      (emit-bytes buf #x64 #x48 #x8B #x04 #x25) (emit-u32 buf #x10000C30) ; mov rax, fs:[self]
+      (emit-fs-prefix buf) (emit-bytes buf #x48 #x8B #x04 #x25) (emit-u32 buf #x10000C30) ; mov rax, fs:[self]
       (emit-bytes buf #x48 #x85 #xC0) (emit-jcc buf :ne worker)
       (lit "the main thread")
       (emit-jmp buf thr-done)
@@ -8438,13 +8768,13 @@
       (emit-label buf thr-done))
     (lit " (tid ")
     (emit-bytes buf #xB8 #xBA #x00 #x00 #x00)                    ; mov eax, 186 (gettid)
-    (emit-bytes buf #x0F #x05)
+    (emit-x64-syscall buf)
     (dec)
     (lit "): address ")
-    (emit-bytes buf #x64 #x48 #x8B #x04 #x25) (emit-u32 buf +fault-rec-addr-addr+)
+    (emit-fs-prefix buf) (emit-bytes buf #x48 #x8B #x04 #x25) (emit-u32 buf +fault-rec-addr-addr+)
     (hex)
     (lit ", pc ")
-    (emit-bytes buf #x64 #x48 #x8B #x04 #x25) (emit-u32 buf +fault-rec-pc-addr+)
+    (emit-fs-prefix buf) (emit-bytes buf #x48 #x8B #x04 #x25) (emit-u32 buf +fault-rec-pc-addr+)
     (hex)
     (lit (format nil "; ~A~%" suffix))
     (emit-bytes buf #x48 #x89 #xFA)                              ; mov rdx, rdi
@@ -8452,10 +8782,10 @@
     (emit-bytes buf #x4C #x89 #xC6)                              ; mov rsi, r8
     (emit-bytes buf #xBF #x02 #x00 #x00 #x00)                    ; mov edi, 2
     (emit-bytes buf #xB8 #x01 #x00 #x00 #x00)                    ; mov eax, 1 (write)
-    (emit-bytes buf #x0F #x05)
+    (emit-x64-syscall buf)
     (emit-bytes buf #xBF) (emit-u32 buf exit-code)               ; mov edi, code
     (emit-bytes buf #xB8 #xE7 #x00 #x00 #x00)                    ; mov eax, 231 (exit_group)
-    (emit-bytes buf #x0F #x05)))
+    (emit-x64-syscall buf)))
 
 (defun emit-diag-store (buf addr)
   "mov [ADDR], rax -- one of the #x0520 stub's absolute FRAGILITY DIAG words
@@ -8472,8 +8802,8 @@
    threaded hosted image, 0x10000CB0 elsewhere."
   (if (x64-fault-rec-p)
       (progn
-        (emit-bytes buf #x64 #xC7 #x04 #x25) (emit-u32 buf +fault-rec-code-addr+) (emit-u32 buf code)
-        (emit-bytes buf #x64 #xC7 #x04 #x25) (emit-u32 buf (+ +fault-rec-code-addr+ 4)) (emit-u32 buf 0))
+        (emit-fs-prefix buf) (emit-bytes buf #xC7 #x04 #x25) (emit-u32 buf +fault-rec-code-addr+) (emit-u32 buf code)
+        (emit-fs-prefix buf) (emit-bytes buf #xC7 #x04 #x25) (emit-u32 buf (+ +fault-rec-code-addr+ 4)) (emit-u32 buf 0))
       (progn
         (emit-bytes buf #xC7 #x04 #x25) (emit-u32 buf #x10000CB0) (emit-u32 buf code))))
 
@@ -8575,7 +8905,7 @@
     (emit-bytes buf #x45 #x31 #xD2))                        ; xor r10d, r10d
   (emit-bytes buf #xBE) (emit-u32 buf op)                   ; mov esi, op
   (emit-bytes buf #xB8 #xCA #x00 #x00 #x00)                 ; mov eax, 202
-  (emit-bytes buf #x0F #x05)                                ; syscall
+  (emit-x64-syscall buf)                                ; syscall
   (when timeout-ns
     (emit-bytes buf #x48 #x83 #xC4 #x10)))                  ; add rsp, 16
 
@@ -8638,7 +8968,7 @@
 (defun x64-stw-token-and-rec (buf table token rec)
   "TOKEN = 2*cpu+2, REC = this thread's record.  The CPU id is per-CPU slot
    GS:[cpu-id], tagged (2*cpu), as EMIT-LOAD-GC-REGION reads it."
-  (emit-byte buf #x65)
+  (emit-gs-prefix buf)
   (emit-byte buf (logior #x48 (if (reg-extended-p token) #x04 0)))
   (emit-byte buf #x8B)
   (emit-byte buf (logior #x04 (ash (reg-code token) 3)))
@@ -8868,8 +9198,8 @@
       (emit-label buf skip))))
 
 (defun emit-x64-window-root-scan (buf scan-word-label)
-  "Scan the per-thread window whose BASE is at [rbp-40]: its MV extras and,
-   when the base is not 0 (main never binds there), its dynamic bindings.
+  "Scan the per-thread window whose BASE is at [rbp-40]: its MV extras and its
+   dynamic bindings -- for base 0 (main) those in main's binding stack.
    Same layout as the collector's own loops (EMIT-DYNBIND-ROOT-SCAN)."
   (let ((mv-loop (make-label)) (mv-done (make-label))
         (db-loop (make-label)) (db-done (make-label)) (db-inwin (make-label)))
@@ -8892,7 +9222,14 @@
     (emit-label buf mv-done)
     (emit-mov-reg-mem buf 'rdi 'rbp -40)
     (emit-cmp-reg-imm buf 'rdi 0)
-    (emit-jcc buf :e db-done)
+    (let ((have (make-label)))
+      (emit-jcc buf :ne have)
+      ;; base 0 = main: its binding stack (prelude, THE MAIN THREAD'S BINDING
+      ;; STACK), if it has one
+      (when *x64-tls-window* (emit-main-dynb-seg buf 'rdi))
+      (emit-cmp-reg-imm buf 'rdi 0)
+      (emit-jcc buf :e db-done)
+      (emit-label buf have))
     (emit-mov-reg-mem buf 'r10 'rdi #x10000C58)
     (emit-shr-reg-imm buf 'r10 1)
     (emit-cmp-reg-imm buf 'r10 0)
@@ -8916,8 +9253,7 @@
     (emit-label buf db-done)))
 
 (defvar *x64-stw-scan-mode*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_STW_SCANMODE") #-sbcl nil))
-    (if (and v (plusp (length v))) (parse-integer v) 1))
+  1   ; MODUS_STW_SCANMODE (read by lib/load-mvm.lisp, every host)
   "Which of the pieces ported from operandi's own STW thread scan
    EMIT-X64-STW-EXTRA-ROOTS emits: bit 1 = a thread running an actor is
    scanned over the ACTOR's stack (window +0x50C0/+0x50C8), bit 2 = its
@@ -9120,7 +9456,7 @@
       (emit-label buf skip))))
 
 (defvar *x64-stw-verify*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_STW_VERIFY") #-sbcl nil)) (if v t nil))
+  nil   ; MODUS_STW_VERIFY (read by lib/load-mvm.lisp, every host)
   "DIAGNOSTIC, off unless MODUS_STW_VERIFY is set at build time: after a
    stop-the-world collection, walk the extra roots again and count every word
    still pointing into the old from-space (table +0x68 count, +0x70 first
@@ -9237,7 +9573,7 @@
       (x64-stw-zero-bytes buf)
       (when (mcgc-kind-bitmap-on-p)
         (emit-mov-reg-reg buf 'rdi 'r10)
-        (emit-bytes buf #x48 #x81 #xC7) (emit-u32 buf *mcgc-kindbitmap-delta*)       ; add rdi, delta
+        (emit-x64-add-kind-delta buf 'rdi)                                          ; add rdi, delta
         (emit-mov-reg-reg buf 'rcx 'r11)
         (x64-stw-zero-bytes buf)))
     ;; the arena itself
@@ -9451,8 +9787,7 @@
         (emit-u32 buf +mcgc-cfg-bitmap-addr+)
         (emit-bytes buf #x49 #x0F #xA3 #x30)           ; bt [r8], rsi  (CF = object-start bit)
         (emit-jcc buf :nc scan-it)
-        (emit-bytes buf #x49 #x81 #xC0)                ; add r8, imm32 (cons-kind delta)
-        (emit-u32 buf *mcgc-kindbitmap-delta*)
+        (emit-x64-add-kind-delta buf 'r8)              ; add r8, [cons-kind delta]
         (emit-bytes buf #x49 #x0F #xA3 #x30)           ; bt [r8], rsi  (CF = cons-kind bit)
         (emit-jcc buf :c scan-it)                      ; a cons: scan its two words as before
         (emit-mov-reg-mem buf 'rsi 'r10 0)             ; rsi = header
@@ -9470,7 +9805,7 @@
         ;; carried with the string forever -- measured on a cortez corpus read,
         ;; symbol NAMES ("TYPE-LIST" +8) held old READ-CHAR &rest lists, their
         ;; string streams and whole file texts.
-        (dolist (st '(#x10 #x11 #x12 #x13 #x14 #x15 #x16 #x17 #x31 #x60 #x64 #x65 #x66))
+        (dolist (st '(#x10 #x11 #x12 #x13 #x14 #x15 #x16 #x17 #x18 #x31 #x60 #x64 #x65 #x66))
           (emit-cmp-reg-imm buf 'r8 st)
           (emit-jcc buf :e leaf))
         (emit-jmp buf scan-it)
@@ -9643,6 +9978,75 @@
     (emit-mov-mem-reg buf 'r9 'rax 24)
     (emit-label buf out)))
 
+;;; A FORWARD is the first word of a from-space object overwritten with
+;;; (new-address | #xF).  The low nibble alone does not say so: a cons's car is
+;;; a value slot, and the interpreter keeps RAW machine words as values
+;;; (interp.lisp REG-SET; its operand stack is a Lisp list), so a raw odd word
+;;; can be a car.  Taken for a forward, it returned (word & ~15) | tag -- an
+;;; address in no space -- and left the cons uncopied, its memory reused
+;;; (test/gc-raw-car.lisp; the 32-bit collectors' fix, same rule).  So a forward
+;;; must also NAME A COPY MADE THIS COLLECTION: in [to_start, R13), or with
+;;; generational GC in the old area's promotions [old_hi at entry, R12) or (a
+;;; major's phase 2, which chases it) in from-space [RBX, RCX).
+(defun emit-x64-fwd-test (buf fwd-label)
+  "RAX = the first word of the from-space object.  Jump to FWD-LABEL iff it is
+   a forward (above); fall through otherwise.  Clobbers R8 and R9 only."
+  (let ((no (make-label)) (not-to (make-label)))
+    (emit-mov-reg-reg buf 'r8 'rax)
+    (emit-and-reg-imm buf 'r8 #x0F)
+    (emit-cmp-reg-imm buf 'r8 #x0F)
+    (emit-jcc buf :ne no)
+    (emit-mov-reg-reg buf 'r8 'rax)
+    (emit-and-reg-imm buf 'r8 -16)
+    (emit-load-gc-region buf 'r9)
+    (emit-mov-reg-mem buf 'r9 'r9 modus.mvm::+gc-off-to-start+)
+    (emit-cmp-reg-reg buf 'r8 'r9)
+    (emit-jcc buf :b not-to)
+    (emit-cmp-reg-reg buf 'r8 'r13)
+    (emit-jcc buf :b fwd-label)
+    (emit-label buf not-to)
+    (when (x64-gen-gc-p)
+      (let ((not-old (make-label)))
+        (emit-test-reg-reg buf 'r12 'r12)
+        (emit-jcc buf :e not-old)
+        (%gen-load-shr1 buf 'r9 +x64-gen-old-hi-addr+)
+        (emit-cmp-reg-reg buf 'r8 'r9)
+        (emit-jcc buf :b not-old)
+        (emit-cmp-reg-reg buf 'r8 'r12)
+        (emit-jcc buf :b fwd-label)
+        (emit-label buf not-old))
+      (emit-cmp-reg-reg buf 'r8 'rbx)
+      (emit-jcc buf :b no)
+      (emit-cmp-reg-reg buf 'r8 'rcx)
+      (emit-jcc buf :b fwd-label))
+    (emit-label buf no)))
+
+(defun emit-x64-page-fwd-test (buf fwd-label)
+  "EMIT-X64-FWD-TEST for the page-based pinning collector, whose to-space is
+   this collection's TO-RUN PAGES (descriptor 3), not one range: jump to
+   FWD-LABEL iff RAX ends in #xF and names a to-run page.  Clobbers R8, R9."
+  (let ((no (make-label)))
+    (emit-mov-reg-reg buf 'r8 'rax)
+    (emit-and-reg-imm buf 'r8 #x0F)
+    (emit-cmp-reg-imm buf 'r8 #x0F)
+    (emit-jcc buf :ne no)
+    (emit-mov-reg-reg buf 'r9 'rax)
+    (emit-and-reg-imm buf 'r9 -16)
+    (emit-mov-reg-abs buf 'r8 +mcgc-cfg-page-base-addr+)
+    (emit-cmp-reg-reg buf 'r9 'r8)
+    (emit-jcc buf :b no)
+    (emit-sub-reg-reg buf 'r9 'r8)
+    (emit-shr-reg-imm buf 'r9 +mcgc-page-shift+)
+    (emit-mov-reg-abs buf 'r8 +mcgc-cfg-page-count-addr+)
+    (emit-cmp-reg-reg buf 'r9 'r8)
+    (emit-jcc buf :ae no)
+    (emit-mov-reg-abs buf 'r8 +mcgc-cfg-descriptor-addr+)
+    (emit-bytes buf #x4F #x0F #xB6 #x04 #x08)          ; movzx r8, byte [r8+r9]
+    (emit-and-reg-imm buf 'r8 3)
+    (emit-cmp-reg-imm buf 'r8 3)
+    (emit-jcc buf :e fwd-label)
+    (emit-label buf no)))
+
 (defun emit-x64-gen-copy-object (buf copy-label)
   "copy_object for a build with generational GC: the SIZE first, then the
    destination -- the old area's bump R12 when the source lies below the
@@ -9659,10 +10063,7 @@
     (emit-mov-reg-reg buf 'rsi 'rdx)
     (emit-and-reg-imm buf 'rsi -16)                   ; rsi = raw source
     (emit-mov-reg-mem buf 'rax 'rsi 0)
-    (emit-mov-reg-reg buf 'r8 'rax)
-    (emit-and-reg-imm buf 'r8 #x0F)
-    (emit-cmp-reg-imm buf 'r8 #x0F)
-    (emit-jcc buf :e fwd)                             ; already forwarded
+    (emit-x64-fwd-test buf fwd)                       ; already forwarded
     (emit-mov-reg-reg buf 'r8 'rdx)
     (emit-and-reg-imm buf 'r8 #x0F)
     (emit-cmp-reg-imm buf 'r8 1)
@@ -9800,8 +10201,7 @@
   (emit-u32 buf +mcgc-cfg-page-base-addr+)
   (emit-shr-reg-imm buf 'rax 4)
   (emit-mov-reg-abs buf 'rsi +mcgc-cfg-bitmap-addr+)
-  (emit-bytes buf #x48 #x81 #xC6)                     ; add rsi, imm32
-  (emit-u32 buf *mcgc-kindbitmap-delta*)
+  (emit-x64-add-kind-delta buf 'rsi)                  ; add rsi, [kind delta]
   (emit-bytes buf #x48 #x0F #xA3 #x06)                ; bt [rsi], rax
   (emit-jcc buf :c cons-label))
 
@@ -10001,7 +10401,7 @@
       (%gen-header-size buf)
       (emit-add-reg-reg buf 'rax 'rdi)
       (st 56 'rax)                                    ; next object
-      (dolist (s '(#x10 #x11 #x12 #x13 #x14 #x15 #x16 #x17 #x31 #x60 #x64 #x65 #x66))
+      (dolist (s '(#x10 #x11 #x12 #x13 #x14 #x15 #x16 #x17 #x18 #x31 #x60 #x64 #x65 #x66))
         (emit-cmp-reg-imm buf 'rsi s)
         (emit-jcc buf :e leaf))
       ;; slots [max(obj+16, card start), min(obj+16+count*8, card end))
@@ -10134,8 +10534,7 @@
       (emit-shr-reg-imm buf 'rax 7)
       (emit-mov-reg-abs buf 'rdi +mcgc-cfg-bitmap-addr+)
       (when kind
-        (emit-bytes buf #x48 #x81 #xC7)               ; add rdi, imm32
-        (emit-u32 buf *mcgc-kindbitmap-delta*))
+        (emit-x64-add-kind-delta buf 'rdi))           ; add rdi, [kind delta]
       (emit-add-reg-reg buf 'rdi 'rax)
       (emit-mov-reg-reg buf 'rcx 'rdx)
       (emit-bytes buf #x31 #xC0)                      ; xor eax, eax
@@ -10406,7 +10805,7 @@
     ;; THIS THREAD IS COLLECTING (A FAULT INSIDE A COLLECTION STOPS THE
     ;; PROCESS), until the restore label.
     (when (x64-fault-rec-p)
-      (emit-bytes buf #x64 #x48 #xC7 #x04 #x25) (emit-u32 buf +fault-rec-gc-addr+) (emit-u32 buf 1))
+      (emit-fs-prefix buf) (emit-bytes buf #x48 #xC7 #x04 #x25) (emit-u32 buf +fault-rec-gc-addr+) (emit-u32 buf 1))
 
     ;; ---- STOP THE WORLD if this is region 0 with threads live, BEFORE any
     ;; metadata is read: a collector that has to wait for another one reads
@@ -10422,9 +10821,9 @@
     ;; so it fires once.  RCX is on the stack.
     (when (x64-fault-rec-p)
       (let ((no-test (make-label)))
-        (emit-bytes buf #x64 #x48 #x83 #x3C #x25) (emit-u32 buf +fault-rec-gc-test-addr+) (emit-bytes buf #x00)
+        (emit-fs-prefix buf) (emit-bytes buf #x48 #x83 #x3C #x25) (emit-u32 buf +fault-rec-gc-test-addr+) (emit-bytes buf #x00)
         (emit-jcc buf :e no-test)
-        (emit-bytes buf #x64 #x48 #xC7 #x04 #x25) (emit-u32 buf +fault-rec-gc-test-addr+) (emit-u32 buf 0)
+        (emit-fs-prefix buf) (emit-bytes buf #x48 #xC7 #x04 #x25) (emit-u32 buf +fault-rec-gc-test-addr+) (emit-u32 buf 0)
         (emit-bytes buf #x48 #x8B #x0C #x25) (emit-u32 buf 8) ; mov rcx, [8]
         (emit-label buf no-test)))
 
@@ -10697,6 +11096,18 @@
         (emit-label buf capped)
         (emit-sub-reg-reg buf 'rax 'r11)))
     (emit-bytes buf #x49 #x89 #xC6)              ; mov r14, rax
+    ;; POISON THE EVACUATED SEMISPACE (MODUS_X64_GC_POISON=1, a debugging build): everything
+    ;; live was copied out, so nothing may point into [old from_start, +space_size) now.  Fill
+    ;; it with a non-canonical address carrying a cons tag, and a stale pointer faults where
+    ;; it is first followed instead of reading what the next allocations put there -- how the
+    ;; arm32, 68k and PowerPC collector defects were found.  RAX/RCX/RDI were pushed at entry.
+    (when *x64-gc-poison*
+      (emit-bytes buf #xFC)                      ; cld
+      (emit-mov-reg-reg buf 'rdi 'rbx)           ; rdi = old from_start
+      (emit-mov-reg-mem buf 'rcx 'rsi modus.mvm::+gc-off-space-size+)
+      (emit-shr-reg-imm buf 'rcx 3)              ; qwords
+      (emit-mov-reg-imm buf 'rax #xDEADDEADDEADDE01)
+      (emit-bytes buf #xF3 #x48 #xAB))           ; rep stosq
     ;; HEAP EXHAUSTED.  When the survivors alone reach the new limit, the next
     ;; :gc-check collects again, copies the same live set back, and so on
     ;; forever: one core at 100%, memory flat, no output -- what a cl-bench
@@ -10757,8 +11168,7 @@
       (emit-shr-reg-imm buf 'rax 7)                  ; byte offset into bitmap
       (emit-bytes buf #x48 #x8B #x3C #x25)           ; mov rdi, [bitmap_base]
       (emit-u32 buf +mcgc-cfg-bitmap-addr+)
-      (emit-bytes buf #x48 #x81 #xC7)                ; add rdi, imm32 (kind delta)
-      (emit-u32 buf *mcgc-kindbitmap-delta*)
+      (emit-x64-add-kind-delta buf 'rdi)             ; add rdi, [kind delta]
       (emit-bytes buf #x48 #x01 #xC7)                ; add rdi, rax  (rdi = dest)
       ;; RSI = this region's control block (loaded at the swap above)
       (emit-mov-reg-mem buf 'rcx 'rsi modus.mvm::+gc-off-space-size+)
@@ -10914,12 +11324,8 @@
       ;; RDX = tagged cons ptr. Raw addr = rdx & ~0xF (same as rdx-1 for aligned ptrs)
       (emit-mov-reg-reg buf 'rsi 'rdx)
       (emit-and-reg-imm buf 'rsi -16)            ; rsi = raw addr of cons
-      ;; Check if already forwarded: [rsi] has tag 0xF?
       (emit-mov-reg-mem buf 'rax 'rsi 0)          ; rax = car word
-      (emit-mov-reg-reg buf 'r8 'rax)
-      (emit-and-reg-imm buf 'r8 #x0F)
-      (emit-cmp-reg-imm buf 'r8 #x0F)
-      (emit-jcc buf :e copy-fwd)
+      (emit-x64-fwd-test buf copy-fwd)
       ;; Not forwarded. Copy 16 bytes to free_ptr (R13)
       ;; Copy car
       (emit-mov-reg-mem buf 'rax 'rsi 0)          ; rax = [rsi+0] = car
@@ -10968,10 +11374,7 @@
       (emit-and-reg-imm buf 'rsi -16)            ; rsi = raw addr of object
       ;; Check if already forwarded
       (emit-mov-reg-mem buf 'rax 'rsi 0)          ; rax = header word
-      (emit-mov-reg-reg buf 'r8 'rax)
-      (emit-and-reg-imm buf 'r8 #x0F)
-      (emit-cmp-reg-imm buf 'r8 #x0F)
-      (emit-jcc buf :e copy-fwd)
+      (emit-x64-fwd-test buf copy-fwd)
       ;; Not forwarded. Read element count from header.
       ;; Header = [subtag:8][unused:7][element-count:49]
       ;; Element count = header >> 8
@@ -11106,7 +11509,7 @@
     (emit-mov-reg-reg buf 'rsp 'rbp)
     ;; The heap is consistent again: this thread is no longer collecting.
     (when (x64-fault-rec-p)
-      (emit-bytes buf #x64 #x48 #xC7 #x04 #x25) (emit-u32 buf +fault-rec-gc-addr+) (emit-u32 buf 0))
+      (emit-fs-prefix buf) (emit-bytes buf #x48 #xC7 #x04 #x25) (emit-u32 buf +fault-rec-gc-addr+) (emit-u32 buf 0))
     ;; ---- ...and it has ended.  Before the pops, so RAX is still scratch.
     (emit-gc-concurrency-exit buf)
     (emit-pop buf 'rbp)
@@ -11965,10 +12368,7 @@
       (emit-mov-reg-reg buf 'rsi 'rdx)
       (emit-and-reg-imm buf 'rsi -16)
       (emit-mov-reg-mem buf 'rax 'rsi 0)
-      (emit-mov-reg-reg buf 'r8 'rax)
-      (emit-and-reg-imm buf 'r8 #x0F)
-      (emit-cmp-reg-imm buf 'r8 #x0F)
-      (emit-jcc buf :e copy-fwd)
+      (emit-x64-page-fwd-test buf copy-fwd)
       ;; DEST overflow?  r13+16 > to_end -> refill (pop next to-run segment).
       ;; rsi(source)/rdx(orig tagged source) survive refill; OOM -> bogus.
       (emit-mov-reg-reg buf 'rax 'r13)
@@ -12007,10 +12407,7 @@
       (emit-mov-reg-reg buf 'rsi 'rdx)
       (emit-and-reg-imm buf 'rsi -16)
       (emit-mov-reg-mem buf 'rax 'rsi 0)
-      (emit-mov-reg-reg buf 'r8 'rax)
-      (emit-and-reg-imm buf 'r8 #x0F)
-      (emit-cmp-reg-imm buf 'r8 #x0F)
-      (emit-jcc buf :e copy-fwd)
+      (emit-x64-page-fwd-test buf copy-fwd)
       (emit-mov-reg-reg buf 'r8 'rax)
       (emit-shr-reg-imm buf 'r8 8)               ; r8 = element count
       ;; Byte-packed u8 vector (subtag #x11): size = align16(16 + N).  RAX
@@ -12285,11 +12682,13 @@
   ;; WS4 (Class 2): reset the out-of-module FN-ADDR relocation list.
   (setf *x64-fn-addr-relocs* nil)
   (let* ((buf (let ((b (make-code-buffer))
-                    ;; Pre-size to ~6x the bytecode (native is a few x the
+                    ;; Pre-size to ~3x the bytecode (native is a few x the
                     ;; bytecode) so the main output buffer never grow-copies —
                     ;; keeps large images (ANSI gate, self-compile) alloc-neutral
                     ;; despite the small 1MB code-buffer default.
-                    (est (* 6 (length bytecode))))
+                    ;; (3x: the CLI's 14 MB of bytecode is 30 MB native; 6x
+                    ;; held 85 MB for it through the whole translation)
+                    (est (* 3 (length bytecode))))
                 (when (> est (length (code-buffer-bytes b)))
                   (setf (code-buffer-bytes b)
                         (make-array est :element-type '(unsigned-byte 8))))
@@ -12306,6 +12705,13 @@
          (fn-entry-labels (when call-pad (make-array n-functions)))
          ;; GC trampoline label (pre-allocated so all translate-states can use it)
          (gc-trampoline-label (when *x64-gc-enabled* (make-label)))
+         ;; the sized checks' heap-exhausted routine: hosted, a message on stderr and exit; bare
+         ;; metal, a call to the image's %HEAP-EXHAUSTED (an ERROR the caller can handle), when
+         ;; the image has one -- without it, as before, no routine and no re-test
+         (bare-exhausted (and *x64-gc-enabled* (not *x64-linux-mode*)
+                              (%x64-bare-exhausted-target function-table)))
+         (exhausted-label (when (and *x64-gc-enabled* (or *x64-linux-mode* bare-exhausted))
+                            (make-label)))
          ;; MCGC stage-4 page-collector trampoline label (only when pinning on).
          ;; Stashed in *mcgc-page-gc-label* so gc-check / ensure-room sites can
          ;; reach it during instruction translation below.
@@ -12384,6 +12790,7 @@
                               :function-table fn-offset-to-label
                               :entry-table fn-offset-to-entry
                               :gc-label gc-trampoline-label
+                              :exhausted-label exhausted-label
                               :handler-push-label handler-push-lbl
                               :handler-pop-label handler-pop-lbl
                               :yield-longjmp-label yield-longjmp-lbl
@@ -12434,7 +12841,10 @@
                                     '(#x0F #x1F #x84 #x00 #x4B #x50 #x41 #x44)))
                        (emit-byte buf b)))
                    (emit-label buf (aref fn-entry-labels i)))
-                 ;; Emit prologue
+                 ;; Emit prologue (zeroing its frame under *X64-ZERO-FRAMES* only
+                 ;; when the function can be live across a collection)
+                 (when *x64-zero-frames*
+                   (setq *x64-frame-may-gc* (x64-fn-may-gc-p bytecode offset length)))
                  (handler-case (emit-function-prologue
                                 buf (if (zerop length)
                                         +frame-legacy-slots+
@@ -12518,6 +12928,25 @@
          (setq *x64-last-gc-tramp-label* gc-trampoline-label)
          (unless *x64-jit-mode*
            (format *error-output* "~&  GC trampoline emitted, %GC-COLLECT wired~%"))))
+      ;; HEAP EXHAUSTED: the sized checks' routine (translate-state-exhausted-label).
+      (when exhausted-label
+        (emit-label buf exhausted-label)
+        (if *x64-linux-mode*
+            (emit-fatal-message buf (format nil "~%Modus: heap exhausted -- an allocation does not fit after a full collection (raise --dynamic-space-size)~%")
+                                137)
+            ;; BARE METAL: signal it.  The routine never returns (the handler that takes the
+            ;; error unwinds by longjmp), so the stack is only aligned, not kept.
+            (let ((target (if (eq (car bare-exhausted) :offset)
+                              (gethash (cdr bare-exhausted) fn-offset-to-label)
+                              nil)))
+              (emit-bytes buf #x48 #x83 #xE4 #xF0)              ; and rsp, -16
+              (emit-tls-prefix buf)                              ; nargs is per-thread
+              (emit-bytes buf #xC7 #x04 #x25 #x50 #x01 #x00 #x10 #x00 #x00 #x00 #x00) ; [nargs]=0
+              (if target
+                  (emit-call buf target)
+                  (progn (emit-mov-reg-imm buf 'rax (cdr bare-exhausted))
+                         (emit-call-reg buf 'rax)))
+              (emit-bytes buf #x0F #x0B))))                      ; ud2: it did return
       ;; Emit the shared cons-kind-bit setter (CALLed from cons alloc sites).
       (when cons-bit-label
         (emit-mcgc-cons-bit-subroutine buf cons-bit-label))

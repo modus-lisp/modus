@@ -1069,9 +1069,27 @@ the boot stub STAGED into the BSS at `0x10009000` rather than the live initial
 stack (4-byte slots, and the kernel stack at `0x40800390` is above the 2^30
 ceiling a tagged `mem-ref` address can express); and `*cstr-scratch*` /
 `*io-buf-addr*`, which must sit in the `0x10004000..0x10009000` BSS window
-because every syscall address travels as a tagged fixnum. There is **no in-image JIT** on i386 (`*JIT-ON*` is forced NIL) —
-`translate-i386.lisp` builds the image but has no runtime arm; `mvm-eval` falls
-back to `mvm-interpret`, which is correct, just slower.
+because every syscall address travels as a tagged fixnum. i386 has no x64-style
+JIT (`*JIT-ON*` is x64-only), but it has a **native tier**: `mvm/jit-i386-native.lisp`.
+The image carries `translate-i386.lisp`, and a runtime DEFUN is translated at its
+first call, `(compile 'f)` at once, and closure-building top-level forms natively.
+It is ON by default in the CLI since 2026-11-24 (`MODUS_I386_JIT=0` builds it off; the
+bare i386 images still opt in with `MODUS_I386_JIT=1`); without it `mvm-eval` interprets
+all runtime code. Whatever the tier refuses stays
+interpreted, with the reason in `*N386-REFUSED*`. The i386 ANSI sweep with it on:
+2026-11-23, 21653/21681; **2026-11-24, 21681/21681** (dos386 38d896fa, main merged:
+the variable-count ASH guard and the 32-bit collector fix cleared all 28 below).
+On 2026-11-23 the 28 lost were 20
+`OPEN.*` (the `(unsigned-byte 1)`/`(unsigned-byte 2)` generator gives 0..3),
+`MISC.461`/`509`/`569` (integer arithmetic at the fixnum/bignum boundary),
+`DEFUN.5`-`7` (a DEFUN in a LET with special/optional defaults calls NIL), and
+`TRACE.9` and `DOCUMENTATION.NEW-METHOD.1` (native direct calls bypass TRACE).
+On the bare PC image the boot stub maps the code area at `#x12000000` (a
+sixteenth of the RAM, 256 KB up to all the VA below the stack, ~103 MB) and
+the build overrides `%N386-AREA`.  The tier stays off while the image boots to
+be saved (`%N386-ALLOWED-P`, SAVECORE); once a core is being built it runs, and
+the saved core carries the code area (header +44, copied back at restore) --
+`kiln t420` translates every module before the save (17 MB, 1857 modules).
 
 **THE i386 CL IMAGE USED TO DIE AT ITS FIRST COLLECTION — three defects, all
 fixed (2026-09-26).**  Any `--script` of ~1300 toplevel forms (each allocates
@@ -1190,6 +1208,34 @@ into free RAM from gdb at the kernel entry (`0x100020` — the multiboot ROM
 copies the kernel after reset, so patch there, not at `0xfff0`) and patch the
 function to jump to it.
 
+### The modern PC matrix: `scripts/pc-matrix.py` (2026-11-20)
+
+```bash
+scripts/pcboot.sh /tmp/pc.img CORE.bin        # a disk that boots modus with no DOS
+scripts/pc-matrix.py /tmp/pc.img              # 45 cells, about a minute
+scripts/pc-matrix.py /tmp/pc.img 't420' 'bochs-*' --keep    # some; transcripts in /dev/shm
+```
+
+The 86Box matrix (`scripts/dos386-86box/`) runs real 1990s BIOSes; nothing emulates a
+later machine's own firmware (a T420's Lenovo UEFI + CSM, its chipset, its EC), so this
+covers what an emulator can after them.  **QEMU**: i440FX and q35; CPUs n270 Atom, Core 2,
+Nehalem .. Sandy Bridge (the T420) .. Ice Lake, Athlon .. EPYC-Milan; SeaBIOS booting off
+IDE, AHCI, NVMe, virtio, SCSI and a USB stick on UHCI/EHCI/xHCI; 6 MB .. 8 GB; 4 CPUs --
+typed on the PS/2 keyboard (QMP send-key) and read out of VGA text memory, a laptop's own
+console.  **Bochs** (2.7): its own models, Pentium II .. Tiger Lake and Ryzen, under its own
+BIOS -- typed through its VNC server (key events, so its 8042 model is in the loop), read
+on COM1.  Every cell must ANSWER seven forms correctly (bignum, double float, 100 x 10000
+conses, a hash table), and reports the RAM, semispace and code pool the stub chose.
+**It refuses to report unless a control cell, expecting `(+ 1 2)` to be 4, FAILs on that
+form**; a disk with its image zeroed fails every cell (QEMU: the guest resets; Bochs: no
+prompt).  Bochs's build here has its debugger compiled in and stops at the first
+instruction (`-rc` a file holding `c`); it has no headless display but `rfb`, and no rfb
+port option (it takes the first free one from 5900, found with `ss`).
+
+Above 4 GB the stub sees what is below the PCI hole: 2 GB on q35, 3 GB on i440FX (32-bit
+paging, no PAE).  What none of this exercises: a real CSM's quirks, SMM, an EC-routed
+keyboard and USB legacy emulation -- one boot on the real machine.
+
 ### QEMU arm32 (virt) — the bare-metal CL image (2026-10-24)
 
 ```bash
@@ -1263,6 +1309,76 @@ Bootable USB for real hardware (ThinkPad T420 etc.):
 sudo dd if=/tmp/modus-usb.img of=/dev/sdX bs=1M status=progress  # write to USB
 ```
 
+### Bare x64: the runtime JIT, saved cores on UEFI, the clock (2026-11-25)
+
+**The runtime JIT runs on bare x64** with `MODUS_X64_JIT=1` (opt-in): trap `#x0531`'s bare
+arm bump-allocates exec pages from `[#x30000000, #x38000000)` (bump word `0x10000FB8`,
+reset to the base when out of range; RAM is not zeroed), and the build sets the host-side
+`*X64-JIT-CONSTVEC-P*` so the image's collector roots the constant vector -- without it the
+in-image co-init's thunk loads dangled at the first collection and every later page was
+refused.  Hot DEFUNs promote by count and by time: `fib 25` 10.7 s -> 0.01 s on its second call.
+
+**A clock** (`%PC-TSC-HZ`, the x64 arm of `*CLI-ARCH-OVERRIDE-SOURCE*`): trap `#x0311` answers
+0 on bare x64, so the TSC's rate is measured once against PIT channel 2 (Linux's
+`pit_calibrate_tsc`; 0 if no PIT answers within ~5 s of TSC).  `GET-INTERNAL-REAL-TIME`,
+`%IRT-NS`, `%SLEEP-MS`, and `GET-UNIVERSAL-TIME` / `SET-UNIVERSAL-TIME` (seconds since boot
+plus an offset, the boards' shape) run on it.  Not under SEV-SNP (no legacy ports there).
+
+**Saved cores boot from the ESP.**  `SAVE-AND-DIE` writes a RAM-range core at `0x20000000`;
+`scripts/uefi-core.py EFI OUT` (CORE_FORMS) builds one under OVMF and reads it out over QMP,
+and `scripts/uefi-disk.sh EFI CORE OUT [SECTORS]` writes a GPT disk whose ESP holds
+`\EFI\BOOT\BOOTX64.EFI` and `\CORE.BIN`.  The stub reads `\CORE.BIN` before
+ExitBootServices (LoadedImage -> SimpleFileSystem -> Open -> AllocatePages(AllocateAddress)
+-> Read), falling back to any pages below 4 GB and a move after ExitBootServices; its record
+(last step, EFI status, size, source) is printed under the banner and, on GOP, drawn as
+blocks a webcam can read.  Three things this took, each a dead core first:
+- **The core geometry seams read the raw GC words** (`%GC-READ64`), as hosted x64's do: the
+  shared `mem-ref :u64` defaults halved them and a core claimed its heap began at `#x08000800`.
+- **`%CORE-READ-ALL` is contiguous here.**  The Pi's follows a split core through a descriptor
+  at `0x111F1F20`, which on this layout is INSIDE THE HEAP: any core with more than ~18 MB of
+  heap read its later slices from the wrong place and ran bytecode as code.  Found by a QEMU
+  gdbstub watchpoint on the arena word (`gdb-multiarch`, no ptrace needed).
+- **The JIT arena's RAM is wherever the firmware has it** (`EMIT-UEFI-ARENA-ALLOC` /
+  `-REMAP`): before ExitBootServices the stub claims 2 MB pages one at a time
+  (AllocateAddress, from below 4 GB down to `0x20000000` + the core's size, never from physical
+  `[#x30000000, #x38000000)`), and once its identity map is built points the arena's 64 PDEs at
+  them, so every address a core or translator holds is unchanged.  One block would not do: at
+  768 MB OVMF's allocations and the 23 MB loaded image leave no 128 MB run above the core.
+  Pages it could not claim stay identity-mapped; no remap if the stub's code or stack is in the
+  arena's range.  The count is at `#x1B0D8` (`jit pages` under the banner), and
+  `%CORE-PRE-RESTORE` tests every arena page before restoring.
+- **1024 handler frames** at `0x0FD00000` (`X64-BARE-HSTACK-BASE`, translate-x64; SNP keeps 64
+  at `0x10000408`): 64 could not hold a library install's nesting (peak measured: 91).
+
+A network-only x64 image (no SSH) now has `E1000-STATE-BASE` (only the SSH map had it), and
+the mutex arena (`0x50000..0x58000`, zeroed by boot-x64 every boot).  Bare x64 has **no
+generational GC** (the barrier is emitted in Linux mode only).  `kiln t420 --x64` builds the
+T420 desk this way (vessel `src/t420-x64.lisp`).
+
+### Hosted Windows x86-64 (`modus.exe`) — docs/win64.md
+```bash
+sbcl --dynamic-space-size 4096 --script mvm/build-win64-cli.lisp   # -> modus.exe (PE32+)
+WINE_RUN=wine64 test/win64/run-wine.sh modus.exe                    # under Wine
+test/win64/run-vm.sh win2022.qcow2 modus.exe                        # real Windows (KVM)
+```
+The same image as `./modus`, built by `build-generic-cli.lisp` with `*CLI-WIN64*` (every
+difference is guarded by it; with it off the Linux image is byte-identical).  Linux syscalls go
+through a shim in the boot stub (`boot/boot-win64.lisp`) to kernel32.  REPL, collector and JIT
+work, and so do files, IPv4 sockets, native threads, fault recovery and cores; the glass desk runs.
+`test/win64/run-vm.sh` runs the same checks in a real Windows Server 2022 guest (KVM).  **The window
+and per-CPU bases are TEB TLS slots, not FS/GS** (a user FS base is lost at a context switch on real
+Windows; Wine keeps it): with `*X64-WIN-TLS*`, every FS/GS-prefixed access the translator emits is
+captured and rewritten by `EMIT-BYTE` (`MODUS.ASM:%SEG-BEGIN`).  A hand-counted byte distance across
+such an access must be measured (`X64-TLS-INSN-LENGTH`).  **The boot stub is assembled at emit time**: an
+early copy baked the default allocation limit and the collector never ran.  **WinRT is
+callable** (`net/win32-winrt.lisp`; slots and IIDs generated from Windows' metadata by
+`scripts/gen-winrt-ids.py`, event handlers are native COM objects that ring events), and on it
+`net/win32-ble.lisp`, a Bluetooth LE mesh radio in `Bluetooth.swift`'s shape (`W32-BLE-START` /
+`-POLL` / `-SEND` / `-STOP`) for chirp.  Any other Windows function is `W32-CALL` (`net/win32-api.lisp`: by name, UTF-16
+strings, out cells, structs, floats, COM, recording callbacks; `test/win64/win32-api.lisp`).
+natrium's entropy there is `%MODUS-HARDWARE-ENTROPY`
+(BCryptGenRandom, `net/win32-entropy.lisp`).
+
 ### Pi Zero 2 W (real hardware)
 The Zero runs the same board image as above (USB host + a USB NIC, HDMI
 console).  The USB-**gadget** SSH image (`net/dwc2-device.lisp`, CDC-ECM over
@@ -1291,6 +1407,45 @@ to bring them back.
   `(modus:kmsg-dump :boot :previous)` reads the boot that hung.  `kmsg-echo-level`
   mirrors to the console.  Prefer it to serial prints in anything that runs off
   the main thread.
+
+## Running programs on hosted AArch64: Linux and the macOS CLI (2026-12-01)
+
+`UIOP:RUN-PROGRAM` / `LAUNCH-PROGRAM` / `WAIT-PROCESS` and `SB-EXT:RUN-PROGRAM` were
+x86-64-only (`net/hosted-process.lisp`).  The hosted AArch64 CLI bakes that file too now,
+plus `net/hosted-process-a64.lisp` (the calls whose AArch64 form has another shape),
+`net/hosted-process-darwin.lisp` (macOS: Darwin's own process calls) and
+`net/hosted-posix-a64.lisp` (the `%SBS-*` SB-POSIX / UIOP floor).  kiln's `bin/test` passes
+with the macOS CLI as `LISP`.  Details: docs/macos-hosting.md, "Running programs".
+
+- **The AArch64 syscall remap no longer chains.**  Every entry of
+  `*AARCH64-LINUX-SYSCALL-REMAP*` compares the ORIGINAL number (kept in x17), so the order
+  of entries does not matter; it used to be a sequential CMP/CSEL where an entry whose FROM
+  was an earlier entry's TO re-mapped it, and the process calls could not all be ordered.
+  A call whose AArch64 form takes other arguments is written in its x86-64 `*AT` form
+  (openat 257, faccessat 269, newfstatat 262, unlinkat 263, ppoll 271), which has the
+  AArch64 shape.  NEVER pass an AArch64 number to SYSCALL3/6: if it equals an x86-64 number
+  in the table it is remapped -- `%SYS-RMDIR` passed AArch64's unlinkat 35, x86-64's
+  nanosleep, and rmdir slept on every AArch64 image (fixed: 263).
+- **A native Darwin call is SYSCALL6 with `#x2000000 + N`** (Darwin images only; the trap
+  makes it `SVC #0x80` and returns -errno).  Its fork never returns in the child: the child
+  runs a syscall program from registers (a worker's stack is MAP_SHARED, and Darwin has no
+  usable vfork).  The image `minherit`s its own code before forking, because the host maps
+  it VM_INHERIT_NONE.
+- **x86-64 is unchanged**: `scripts/fndiff.py` 8610 / 8611 functions identical, the one
+  difference being `%IMAGE-BUILD-CONFIGURATION` (the recorded output paths of the two builds).
+  hosted-process.lisp gained only a `(declaim (overridable ...))`, which emits nothing.
+- **Bare-metal AArch64 images change only in the translator they bake for their JIT**
+  (rpi-cl-repl: with B/BL/ADR/ADRP/MOVZ/MOVK/LDR-literal immediates masked, 7664 of 7668
+  functions identical; the rest are TRANSLATE-MVM-INSN, the remap table's initialiser, two
+  generated name-table fillers, and the two new emitters).  Their own syscalls are emitted
+  as before: the remap and the Darwin call are hosted-only.
+- **pty support is Linux-only**; on macOS `:pty` signals an error.
+- **Linux AArch64 RUNS, in Apple's `container` on the Mac** (a Debian arm64 VM, 2026-12-01):
+  the process checks pass (echo, exit codes, `:directory`, stderr, `2>&1`, 1 MB on both pipes,
+  launch / wait / terminate, chdir seen by the child, SIGPIPE, 100 spawns, 4 threads x 25),
+  and so does kiln's `bin/test` with `LISP` set to the Linux image.  Give the container
+  memory (`container run -m 8G ...`): at its 1 GB default, several modus processes at once
+  are killed (137).  pty is still unrun there.
 
 ## Tagged Value System
 
@@ -1395,7 +1550,37 @@ these at collection time.
 
 ## Garbage Collector
 
-Cheney semi-space copying collector. Two ~469MB semispaces within the mmap'd heap.
+Cheney semi-space copying collector, two semispaces within the mmap'd heap.
+
+### Hosted x64 sizes its heap AT STARTUP: `--dynamic-space-size` (2026-11-24)
+
+`./modus --dynamic-space-size 8GB` (MB by default, or KB / MB / GB, as SBCL takes it):
+semispaces of N/2, rounded down to 1 MB, kept within 32 MB .. 24 GB each (the heap at
+`0x2000000000`, the JIT arena at `0x3000000000`).  No flag: the build's
+`MODUS_X64_MIDPOINT` default, 896 MB semispaces.  `EMIT-LINUX-X64-CHOOSE-HEAP`
+(boot-linux-x64.lisp) parses argv before the heap is mapped and lays the heap out with
+`X64-HEAP-LAYOUT`'s arithmetic, storing three words the heap tail reads: `0x10000F88`
+midpoint, `0x10000F90` data size, `0x10000F98` the cons-kind bitmap's offset from the
+start bitmap.  **Nothing compiled depends on the heap size**: the translator adds the kind
+offset from `0x10000F98` (`EMIT-X64-ADD-KIND-DELTA`); bare x64 stores its fixed values there.
+**`modus.exe` takes the flag too** (2026-11-25): the Windows stub finds it in
+`GetCommandLineA`'s string and runs the same parser and layout
+(`X64-CHOOSE-HEAP-ITEMS`, shared with the Linux chooser, whose bytes are unchanged);
+before, it committed a fixed 896 MB pair and the Windows builder ran out building the
+Darwin image.  A saved core restores only under the size it was saved with.
+- **The stub's length is measured before a build script finishes setting it up**
+  (`*X64-NATIVE-CODE-OFFSET*`, build-generic-cli): a stub whose length depends on a
+  later setting moves every function entry.  A branch 8 bytes longer made every function
+  word end `#xB`, the runtime JIT's tag-3 test took half the kernel for not native, and
+  `(make-hash-table :test #'equal)` in a DEFUN made an EQL table -- with ANSI still at
+  21681/21681.  build-generic-cli now fails if the stub's length changed.
+- **A sized check (`:gc-check-n` / `:gc-check-r`) re-tests after collecting** and calls the
+  unit's exhausted routine (`translate-state-exhausted-label`) when the allocation still
+  does not fit: "heap exhausted -- an allocation does not fit", exit 137.  It used to go
+  ahead, run past the limit into memory the next collection copies over, and corrupt the
+  heap silently (the builder building the Darwin CLI in 896 MB).  Hosted only.
+- Small heaps: threads fault with 256 MB semispaces (hosted-stw, hosted-many-regions),
+  as they did before this, when such a heap took a build-time MODUS_X64_MIDPOINT.
 
 - **GC check**: `CMP R12, R14; JB skip; CALL gc_trampoline` after every allocation
 - **Roots**: stack scan (RSP to stack_base) + globals alist + symbol table
@@ -3212,6 +3397,55 @@ bound still writes the shared table with a caller-supplied value — a different
 operation with its own cross-region story, untouched here; `BOUNDP` walks the
 table, so a special bound only per-thread reads as unbound on that thread; the
 58-binding ceiling; and `kiln modus-rfb PORT` was not run.
+
+### THE MAIN THREAD'S BINDINGS ARE ITS OWN TOO (2026-11-27)
+
+"The MAIN thread of an armed image is unarmed too ... and that is correct"
+(above) was right for the collector and wrong for CL: main bound shallowly in
+the globals pair, so every other thread read main's bindings --
+`(let ((*x* :main)) (join-thread (make-thread (lambda () *x*))))` answered
+`:MAIN` (SBCL: the global), and secp256k1-fast's per-call scratch specials made
+main and a worker share scratch.  Main now has a binding stack of its own in a
+worker block's layout, x86-64 hosted only: 24 KB of BSS at `#x10010000`, its
+segment delta in `#x10000D60` (low byte a flag).  mvm/prelude.lisp THE MAIN
+THREAD'S BINDING STACK has the design; the shape:
+
+- **Log mode** (no thread yet): main binds shallowly as before, and every
+  LET / PROGV also pushes `[key][replaced value]`, inline at fixed addresses
+  (compiler `%MLOG-PUSH-FORM`).  **`%RT-THREADS-ON` turns the log into deep
+  bindings** (`%DYNB-MAIN-ARM`), so a binding main already holds when the first
+  thread starts -- the LET around MAKE-THREAD, LOAD's `*PACKAGE*` -- is main's.
+- **Deep mode**: main pushes and pops like a worker (inline fixed-address paths
+  in `%DYNBIND` / `%DYNUNBIND`).  Reads and SETQs keep the inline cell path when
+  main's FILTER byte for the key is zero: `%EMIT-SHALLOW-THREAD-GATE` takes the
+  key, so that byte's address is a constant.
+- The collector scans main's entries in both modes (`EMIT-MAIN-DYNB-SEG`).
+- LOAD's `*PACKAGE*` / `*READTABLE*` are a real LET now (they were setq/restore).
+- Other targets leave `#x10000D60` zero: main binds shallowly, as before.
+
+`test/run-thread-bindings.sh` holds it against SBCL line for line.  Cost on
+the x64 CLI: a single-threaded LET of 3 specials +30% (the log), reads
+unchanged; after a thread has run main's LET is ~2x what it was (a worker's is
+~7x); image +0.8 MB.
+
+**Hosted AArch64 too (2026-11-27)**, with its own block at `#x10020000`
+(`#x10010000` is AArch64 main's handler-frame stack).  The block is a LAYOUT
+key, `:MAIN-DYNB` (hosted-layout-env.lisp `ENABLE-LAYOUT-THREADS`, only where
+the region is not moved: no conv delta, not PC-relative, not Darwin -- those
+keep main's shallow binding), so every literal of it is
+`(%LAYOUT :MAIN-DYNB #x10010000 OFF)` in runtime source (`%LAYOUT` takes a
+literal offset now) and `%MAIN-DYNB-BASE` in the compiler; x86-64 compiles the
+same addresses.  The image's compiler learns the key right after
+init-all-globals (`*CLI-EARLY-LAYOUT-SOURCE*`), BEFORE the JIT co-init sets the
+whole layout: a LET compiled at runtime inlines the log push at that address.
+Roots: `EMIT-AARCH64-DYNBIND-ROOT-SCAN` (delta 0 = main: the block #x10000D60
+names) and `EMIT-AARCH64-WINDOW-ROOT-SCAN` (another thread's window that is
+the low block).  `test/main-dynb-gc.lisp` churns region 0 under main's
+bindings in both modes: with the AArch64 scan left out its deep section dies
+4 of 4.  `run-thread-bindings.sh WRAPPER` passes on the aarch64 CLI (it drops
+that CLI's pre-existing `WARNING: undefined function: %...` stderr lines).
+Cost under qemu-aarch64 (TCG; relative only): single-threaded 3-special LET
++10%, after a thread +25%, reads unchanged, a worker's LET unchanged.
 
 ### MODUS:MAKE-CHANNEL — messages between threads that cost the shared heap nothing (2026-10-14)
 

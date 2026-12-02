@@ -251,6 +251,20 @@
 (defun arm32-cenv-addr ()    (+ *arm32-globals-base* #x08))
 (defun arm32-mvcount-addr () +mv-count-addr+)
 
+(defun arm32-abs-base (buf reg addr)
+  "Put a base for absolute ADDR in REG and return the offset to use with it:
+   the page base (ADDR less its low 12 bits) when ONE MOV makes it, as for
+   every runtime slot at #x10000000 + a little (MV count, nargs, globals) --
+   one instruction instead of MOVW/MOVT (ARMv7) or MOV + up to three ORRs
+   (ARMv5).  Else ADDR itself, offset 0."
+  (let* ((a (logand addr #xFFFFFFFF))
+         (page (logand a #xFFFFF000))
+         (enc (and (/= page a) (arm32-encode-imm page))))
+    (cond (enc (arm32-mov-imm buf reg (car enc) (cdr enc))
+               (- a page))
+          (t (arm32-load-imm32 buf reg a)
+             0))))
+
 (defun arm32-emit-store-abs (buf src-reg addr)
   "Store SRC-REG to absolute ADDR.
 
@@ -259,15 +273,15 @@
    `(down (1- n))` returned into a slot address instead of its caller.  R12 is
    the other scratch and is already carrying the value."
   (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)          ; push LR
-  (arm32-load-imm32 buf +arm-lr+ (logand addr #xFFFFFFFF))
-  (arm32-str buf src-reg +arm-lr+ 0)
+  (let ((off (arm32-abs-base buf +arm-lr+ addr)))
+    (arm32-str buf src-reg +arm-lr+ off))
   (arm32-ldr-post buf +arm-lr+ +arm-sp+ 4))         ; pop LR
 
 (defun arm32-emit-load-abs (buf rd addr)
   "Load from absolute ADDR into RD.  LR saved/restored — see the store above."
   (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
-  (arm32-load-imm32 buf +arm-lr+ (logand addr #xFFFFFFFF))
-  (arm32-ldr buf rd +arm-lr+ 0)
+  (let ((off (arm32-abs-base buf +arm-lr+ addr)))
+    (arm32-ldr buf rd +arm-lr+ off))
   (arm32-ldr-post buf +arm-lr+ +arm-sp+ 4))
 
 (defun arm32-emit-label (buf label-id)
@@ -2154,6 +2168,17 @@
              (arm32-store-vreg buf +arm-r12+ vd))))
 
         (#.+op-cons+
+         (when *arm32-cons-label*
+           ;; SHARED: the cdr goes in now, the car in r12, the cons back in r12
+           (let ((pb (arm32-phys-reg (vreg 2))))
+             (unless pb
+               (arm32-load-vreg buf +arm-lr+ (vreg 2))
+               (setf pb +arm-lr+))
+             (arm32-str buf pb +arm-r9+ 4))
+           (arm32-load-vreg buf +arm-r12+ (vreg 1))
+           (arm32-bl buf *arm32-cons-label*)
+           (arm32-store-vreg buf +arm-r12+ (vreg 0))
+           (return-from arm32-translate-insn nil))
          (arm32-emit-alloc-mark buf 2)   ; FIRST: clobbers r12/LR
          ;; Allocate cons cell from alloc pointer (r9=VA)
          ;; STR car, [r9, #0]; STR cdr, [r9, #4]; ORR Rd, r9, #1; ADD r9, r9, #8
@@ -2342,6 +2367,11 @@
          ;; (array-len Vd Vobj) — extract element count from header
          ;; Header at Vobj - 2 (object tag = 2)
          ;; Header format: [subtag_half:8][count:24] — count = header >> 8
+         (when *arm32-array-len-label*
+           (arm32-load-vreg buf +arm-r12+ (vreg 1))
+           (arm32-bl buf *arm32-array-len-label*)
+           (arm32-store-vreg buf +arm-r12+ (vreg 0))
+           (return-from arm32-translate-insn nil))
          (let ((vd (vreg 0)))
            (with-src (ps (vreg 1))
              ;; SUB R12, Vobj, #tag (strip object tag)
@@ -2375,6 +2405,11 @@
          ;; keyword subtag #x53 read as a function and %IEEE-FLOAT-P faulted on
          ;; it).  T is excluded explicitly: +T-VALUE+ #xDEAD1009 carries the
          ;; object nibble but is an immediate, and T-9 is unmapped.
+         (when *arm32-subtag-label*
+           (arm32-load-vreg buf +arm-r12+ (vreg 1))
+           (arm32-bl buf *arm32-subtag-label*)
+           (arm32-store-vreg buf +arm-r12+ (vreg 0))
+           (return-from arm32-translate-insn nil))
          (let ((vd (vreg 0))
                (done (mvm-make-label)))
            (arm32-load-vreg buf +arm-lr+ (vreg 1))            ; LR = value
@@ -3326,6 +3361,22 @@
   "Tag 9 (an object) at address #xBA0, which is never mapped: as a value it
    faults when dereferenced, as a header it is a nonsense subtag #xA9.")
 
+(defvar *arm32-shared*
+  (not (equal (sb-ext:posix-getenv "MODUS_ARM32_SHARED") "0"))
+  "The bare CL image emits CONS, OBJ-SUBTAG and ARRAY-LEN as ONE shared routine
+   each, after the collector, and CALLs it (translate-i386's MODUS_I386_SHARED,
+   the 68k's MODUS_68K_SHARED): the MODUS_ARM32_OP_BYTES census of the shaken
+   image had them at 36, 56 and 24 bytes a site over ~56,000 sites, 2.2 MB of
+   15.7.  MODUS_ARM32_SHARED=0 builds them inline.")
+
+(defvar *arm32-cons-label* nil
+  "Bare CL image + *ARM32-SHARED*: the shared CONS routine (car in r12, cdr
+   already stored at [r9+4]; the cons back in r12).")
+(defvar *arm32-subtag-label* nil
+  "... the shared OBJ-SUBTAG routine (value in r12, tagged subtag or 0 back in r12).")
+(defvar *arm32-array-len-label* nil
+  "... the shared ARRAY-LEN routine (object in r12, tagged length back in r12).")
+
 (defvar *arm32-exhausted-label* nil
   "Bare CL image: the label of the one routine that says an allocation does not
    fit (on the UART) and stops, emitted after the collector -- one copy, not one
@@ -3676,6 +3727,77 @@
               (arm32-emit-fatal buf (format nil "~%Modus: collector to-space overflow~%") 137)
               (arm32-emit-bkpt buf #xF1)))))))
 
+;;; MODUS_ARM32_OP_BYTES=FILE (build host only; the image is unchanged): the
+;;; native bytes the translation emits per MVM opcode, with the number of
+;;; instructions, written to FILE sorted by bytes -- translate-i386's census,
+;;; for finding the inline sequences worth sharing.
+(defvar *arm32-op-bytes*
+  (let ((f (sb-ext:posix-getenv "MODUS_ARM32_OP_BYTES")))
+    (and f (plusp (length f)) (cons f (make-hash-table)))))
+
+(defun arm32-op-bytes-count (opcode n)
+  (let ((e (or (gethash opcode (cdr *arm32-op-bytes*))
+               (setf (gethash opcode (cdr *arm32-op-bytes*)) (list 0 0)))))
+    (incf (first e) n)
+    (incf (second e))))
+
+(defun arm32-op-bytes-write ()
+  (when *arm32-op-bytes*
+    (let ((rows nil) (total 0))
+      (maphash (lambda (op e)
+                 (let ((oi (gethash op *opcode-table*)))
+                   (incf total (first e))
+                   (push (list (if oi (string (opcode-info-name oi)) (format nil "#x~X" op))
+                               (first e) (second e))
+                         rows)))
+               (cdr *arm32-op-bytes*))
+      (with-open-file (o (car *arm32-op-bytes*) :direction :output :if-exists :supersede)
+        (format o "# opcode bytes count bytes/insn share   (total ~D)~%" total)
+        (dolist (r (sort rows #'> :key #'second))
+          (format o "~A ~D ~D ~,1F ~,1F%~%" (first r) (second r) (third r)
+                  (/ (second r) (max 1 (third r))) (/ (* 100.0 (second r)) (max 1 total))))))))
+
+(defun arm32-emit-shared-routines (buf)
+  "The shared CONS / OBJ-SUBTAG / ARRAY-LEN routines (*ARM32-SHARED*): the
+   inline arms' instructions, with r12 for the operand and the result.  Only
+   r12 and LR are touched; CONS and OBJ-SUBTAG need LR as a second scratch,
+   so they keep the return address on the stack."
+  ;; CONS: car in r12, cdr already at [r9+4]
+  (arm32-emit-label buf *arm32-cons-label*)
+  (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
+  (arm32-str buf +arm-r12+ +arm-r9+ 0)
+  (arm32-emit-kind-addr buf +arm-lr+ +arm-r9+)
+  (arm32-mov-imm buf +arm-r12+ 0 2)
+  (arm32-strb buf +arm-r12+ +arm-lr+ 0)
+  (arm32-orr-imm buf +arm-r12+ +arm-r9+ 0 1)
+  (arm32-add-imm buf +arm-r9+ +arm-r9+ 0 16)
+  (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4)
+  ;; OBJ-SUBTAG: the header's low byte TAGGED for a real heap object, else 0
+  (let ((zero (mvm-make-label)))
+    (arm32-emit-label buf *arm32-subtag-label*)
+    (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
+    (arm32-load-imm32 buf +arm-lr+ +t-value+)
+    (arm32-cmp buf +arm-r12+ +arm-lr+)                     ; T?
+    (arm32-b-cond buf +arm-cc-eq+ zero)
+    (arm32-and-imm buf +arm-lr+ +arm-r12+ 0 #xF)
+    (arm32-cmp-imm buf +arm-lr+ 0 +arm32-object-tag+)       ; an object?
+    (arm32-b-cond buf +arm-cc-ne+ zero)
+    (arm32-ldr buf +arm-r12+ +arm-r12+ (- +arm32-object-tag+))
+    (arm32-and-imm buf +arm-r12+ +arm-r12+ 0 #xFF)
+    (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 1)
+    (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4)
+    (arm32-emit-label buf zero)
+    (arm32-mov-imm buf +arm-r12+ 0 0)
+    (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4))
+  ;; ARRAY-LEN: the header's count, tagged
+  (arm32-emit-label buf *arm32-array-len-label*)
+  (arm32-sub-imm buf +arm-r12+ +arm-r12+ 0 +arm32-object-tag+)
+  (arm32-ldr buf +arm-r12+ +arm-r12+ 0)
+  (arm32-lsr-imm buf +arm-r12+ +arm-r12+ 8)
+  (arm32-bic-imm buf +arm-r12+ +arm-r12+ 4 #xFF)
+  (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 1)
+  (arm32-bx buf +arm-lr+))
+
 (defun translate-mvm-to-arm32 (bytecode function-table &key (v7 nil))
   "Translate MVM bytecode to ARM32 native code.
    When V7 is T, emit ARMv7-A instructions (SDIV, MOVW/MOVT, DMB, LDREX/STREX).
@@ -3685,6 +3807,9 @@
   (let* ((*arm32-v7* v7)
          (*arm32-gc-label* (and (arm32-hosted-layout-p) (mvm-make-label)))
          (*arm32-exhausted-label* (and *arm32-cl-bare* (mvm-make-label)))
+         (*arm32-cons-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
+         (*arm32-subtag-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
+         (*arm32-array-len-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-hstack-push-slow-label* (mvm-make-label))
          (*arm32-hstack-pop-ext-label* (and *arm32-linux-mode* (mvm-make-label)))
          (*arm32-island* nil) (*arm32-island-cap* 0) (*arm32-island-used* 0)
@@ -3760,14 +3885,21 @@
                         (opcode (car decoded))
                         (operands (cadr decoded))
                         (new-pc (cddr decoded)))
-                   (arm32-translate-insn buf opcode operands new-pc label-map function-table)
+                   (if *arm32-op-bytes*
+                       (let ((at (arm32-current-index buf)))
+                         (arm32-translate-insn buf opcode operands new-pc label-map function-table)
+                         (arm32-op-bytes-count opcode (* 4 (- (arm32-current-index buf) at))))
+                       (arm32-translate-insn buf opcode operands new-pc label-map function-table))
                    (setf pc new-pc)))))
+    (arm32-op-bytes-write)
 
     ;; Emit software divide routine at end (only needed for ARMv5)
     (unless *arm32-v7*
       (arm32-emit-divmod buf))
     (when *arm32-gc-label*
       (arm32-emit-gc-collector buf))
+    (when *arm32-cons-label*
+      (arm32-emit-shared-routines buf))
     (when *arm32-exhausted-label*
       (arm32-emit-label buf *arm32-exhausted-label*)
       (arm32-emit-fatal buf (format nil "~%Modus: heap exhausted -- an allocation does not fit; this machine needs more RAM~%") 137))

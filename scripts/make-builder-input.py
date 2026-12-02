@@ -20,7 +20,8 @@ import argparse, io, os, re, subprocess, sys, tarfile
 # that wraps another under a different name is listed here, else the script's own first
 # (posix-getenv "MODUS_..._OUT") decides, else MODUS_CLI_OUT.
 OUT_VARS = {"mvm/build-generic-cli.lisp": "MODUS_CLI_OUT",  # MODUS_WIN64_OUT only under win64
-            "mvm/build-win64-cli.lisp": "MODUS_WIN64_OUT"}
+            "mvm/build-win64-cli.lisp": "MODUS_WIN64_OUT",
+            "mvm/build-macos-cli.lisp": "MODUS_MACOS_OUT"}  # it reads it through MACOS-ENV
 
 def out_var_for(tree, script):
     if script in OUT_VARS:

@@ -1349,6 +1349,24 @@
     *ce-target-coinit-source*   (string #\Newline)
     *ce-entries-source*         (string #\Newline)))
 
+;; THE PIECES ARE DONE WITH (build-generic-cli does the same).  *FULL-SOURCE* is
+;; assembled from ~60 CL-USER globals named *...-SOURCE* (one per file or slot,
+;; *ALL-RUNTIME-SOURCE* a second copy of most of them, and this script's *CE-...-SOURCE*
+;; texts); nothing reads them once it is built, and on a hosted modus builder they are
+;; ~230 MB of 32-bit strings, live through the edits of *FULL-SOURCE* below (each a
+;; copy of it), its read check and the whole compile.  The cross-emit text goes in
+;; last: the splice below reads it.
+(let ((cu (find-package "COMMON-LISP-USER")))
+  (do-symbols (s cu)
+    (let ((n (symbol-name s)))
+      (when (and (eq (symbol-package s) cu) (boundp s)
+                 (> (length n) 8) (string= "-SOURCE*" n :start2 (- (length n) 8))
+                 (char= (char n 0) #\*)
+                 (not (string= n "*FULL-SOURCE*"))
+                 (not (string= n "*CE-CROSS-EMIT-SOURCE*"))
+                 (stringp (symbol-value s)))
+        (setf (symbol-value s) nil)))))
+
 ;; #210: shrink make-mvm-buffer's default bytes array from 128 MB to 1 MB, so the
 ;; in-image build-image (compile-source-to-module -> mvm-compile-all -> Phase 3
 ;; `(make-mvm-buffer)`) does not blow the heap.  mvm-eval never hit this — it uses
@@ -1375,13 +1393,15 @@
 ;; former scoped *full-source* text-transform here is no longer needed and has
 ;; been removed (its needle no longer exists).
 
+(defvar *ce-cross-emit-length* (length *ce-cross-emit-source*))
 (let ((marker "(defun kernel-main ()"))
   (let ((p (search marker cl-user::*full-source*)))
     (unless p (error "#210: could not find (defun kernel-main () splice marker"))
     (setf cl-user::*full-source*
           (concatenate 'string (subseq cl-user::*full-source* 0 p)
                        *ce-cross-emit-source* (string #\Newline)
-                       (subseq cl-user::*full-source* p)))))
+                       (subseq cl-user::*full-source* p)))
+    (setq *ce-cross-emit-source* nil)))
 
 ;;; Re-run the blob read check on the augmented source: my appended block lands
 ;;; AFTER build-cli-common's own check, and the build reader is lenient (it would
@@ -1395,7 +1415,7 @@
                     (incf n) (setq pos (+ p 17)))))))
   (if (zerop skips)
       (format t "~&#210 cross-emit: blob read check OK (~D chars added)~%"
-              (length *ce-cross-emit-source*))
+              *ce-cross-emit-length*)
       (error "~&#210 CROSS-EMIT BLOB READ CHECK FAILED: ~D unreadable form(s).~%~A"
              skips log)))
 
@@ -1470,7 +1490,10 @@
   (when (and sm (plusp (length sm)))
     (setf modus.mvm::*write-symmap-path* sm)))
 
-(let ((image (cl-user::host-build-image :target :linux-aarch64 :source-text cl-user::*full-source*)))
+(let ((image (cl-user::host-build-image :target :linux-aarch64
+                                         ;; handed over: nothing reads it after
+                                         :source-cell (cl-user::take-source-cell
+                                                       'cl-user::*full-source*))))
   (let ((path (or (sb-ext:posix-getenv "MODUS_CLI_OUT")
                   "/home/claude/modus-aa64-cli")))
     (with-open-file (out path :direction :output

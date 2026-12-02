@@ -972,7 +972,15 @@ static lw c_call(uint64_t *r) {
     return 0;
 }
 
-void modus_c_call(void *record) { c_call((uint64_t *)record); }
+// On the main queue a block's autoreleased objects go when the block ends: an object a getter answered there
+// (connectedScenes' set) is gone before the image's next call.  So flags bit 2 asks for the result retained HERE,
+// on the thread that got it; the image releases it.
+extern void *objc_retain(void *);       // libobjc's, declared here: this file is C, before objc/runtime.h
+void modus_c_call(void *record) {
+    uint64_t *r = (uint64_t *)record;
+    c_call(r);
+    if ((r[25] & 4) && r[26]) objc_retain((void *)(uintptr_t)r[26]);
+}
 
 void modus_record_callback(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                            uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
@@ -1040,7 +1048,6 @@ static const char *one_type(const char *t, int *kind) {
     while (*t >= '0' && *t <= '9') t++;
     return t;
 }
-extern id objc_retain(id);
 static void method_masks(uint64_t self, uint64_t cmd, uint64_t *keep, uint64_t *blocks) {
     *keep = *blocks = 0;
     Method m = class_getInstanceMethod(object_getClass((id)(uintptr_t)self), (SEL)(uintptr_t)cmd);

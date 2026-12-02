@@ -2045,7 +2045,6 @@ func register(_ name: String, _ fn: Call) {
 // modus-swift.m calls this, once, before the first Lisp call.
 @_cdecl("modus_swift_install")
 public func modusSwiftInstall() {
-    installGPU()                                   // GPU.swift: Metal, under WebGPU's shape
     installSpeech()                                // Speech.swift: the platform's voice and ear
     #if !os(tvOS)
     installBluetooth()                             // Bluetooth.swift: LE links, for a mesh

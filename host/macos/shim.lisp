@@ -718,6 +718,15 @@
   (:ldp x29 x30 sp 32 :post)
   (:ret))
 
+;;; MODUS_C_CALL, C-CALL as dispatch_sync_f runs it on the main queue (modus-shim.c's): flags bit 2 retains an
+;;; object result there, before the queue's autorelease pool ends with the block.
+(defun c-call-main-entry (r)
+  (callptr (addr c-call-record) r)
+  (when (logand (ld64 r 200) 4)
+    (let ((v (ld64 r 208)))
+      (when v (callptr (objc-fn 4 (addr s-objc-retain)) v))))
+  0)
+
 ;;; MODUS_RECORD_CALLBACK, for a C API whose callback takes its context first: the context is a
 ;;; ring -- +0 a function to retain one argument with (or 0), +8 which argument, +16 calls so
 ;;; far, +24 entries it holds, +32 the entries, each call's x0..x7.
@@ -879,7 +888,7 @@
     ((= nr 1081) (modus-backtrace (ld64 frame 128) a0 a1))
     ((= nr 1041) (callptr (addr c-call-record) a0))           ; C from Lisp (below)
     ((= nr 1042) (cond ((= (ccall c-strcmp a0 (addr s-record-callback)) 0) (addr record-callback))
-                       ((= (ccall c-strcmp a0 (addr s-c-call)) 0) (addr c-call-record))
+                       ((= (ccall c-strcmp a0 (addr s-c-call)) 0) (addr c-call-main-entry))
                        ((= (ccall c-strcmp a0 (addr s-record-block)) 0) (addr record-block))
                        ((= (ccall c-strcmp a0 (addr s-record-method)) 0) (addr record-method))
                        ((= (ccall c-strcmp a0 (addr s-constant-block)) 0) (addr constant-block))

@@ -1172,7 +1172,6 @@ func register(_ name: String, _ fn: Call) {
 @_cdecl("modus_swift_install")
 public func modusSwiftInstall() {
     // the phone's own files, built here too (host/ios/swift/: each has a macOS branch where it needs one)
-    installGPU()                                   // GPU.swift: Metal, under WebGPU's shape
     installSpeech()                                // Speech.swift: the platform's voice and ear
     installBluetooth()                             // Bluetooth.swift: LE links, for a mesh
     installFiles()                                 // Files.swift: the app's folder, and the file picker

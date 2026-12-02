@@ -37,7 +37,7 @@
 //   dock_bounce(critical)                  the Dock icon bounces once (until the app is active, if CRITICAL)
 //
 // PRINTING: print_window(title, len)      the window's picture (the desk's framebuffer) to the print panel; a GPU
-//                                          view's frame prints with gpu_view_print (GPU.swift)
+//                                          view's frame prints with gpu-print (vessel's gpu.lisp)
 
 import AppKit
 
@@ -317,4 +317,22 @@ func installChrome() {
     register("status_item_new", statusItemNew)
     register("status_item_title", statusItemTitle)
     register("status_item_menu", statusItemMenu)
+}
+
+/// IMAGE to the system's print panel, fitted to the page (it was GPU.swift's, which Lisp's gpu.lisp replaced).
+func printImage(_ image: CGImage, title: String) {
+    let size = NSSize(width: image.width, height: image.height)
+    let view = NSImageView(frame: NSRect(origin: .zero, size: size))
+    view.image = NSImage(cgImage: image, size: size)
+    view.imageScaling = .scaleProportionallyUpOrDown
+    let info = NSPrintInfo.shared.copy() as! NSPrintInfo
+    info.horizontalPagination = .fit
+    info.verticalPagination = .fit
+    info.orientation = image.width > image.height ? .landscape : .portrait
+    info.isHorizontallyCentered = true
+    info.isVerticallyCentered = true
+    let op = NSPrintOperation(view: view, printInfo: info)
+    op.jobTitle = title
+    if let window = rootView()?.window { op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil) }
+    else { op.run() }
 }

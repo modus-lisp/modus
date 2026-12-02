@@ -2060,7 +2060,6 @@ public func modusSwiftInstall() {
     #endif
     #if !os(tvOS)
     #endif
-    installMotion()                                // Motion.swift: how the device itself is turned
     installLink()                                  // Link.swift: messages to and from the watch
     #if !os(tvOS)
     installNative()                                // Native.swift: app-grade components (an app, not the desk)

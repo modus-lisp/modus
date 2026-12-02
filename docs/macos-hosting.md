@@ -1171,7 +1171,9 @@ shim.lisp (the CLI built without Apple's toolchain):
 - **1041 C-CALL rec.**  REC is a record of raw words: +0 the function's address, +8..+64
   x0..x7, +72..+128 d0..d7, +136..+192 eight stack words, +200 flags (modus-shim.c's:
   which prototype to call through), and on return x0 at +208, d0..d3 at +216..+240 and x1
-  at +248 -- so a struct comes back too (up to four doubles, a CGRect; or two words).  The call is
+  at +248 -- so a struct comes back too (up to four doubles, a CGRect; or two words).  A larger
+  struct (a CMRotationMatrix, a CGAffineTransform) comes back in memory: flags bit 1, +208
+  holding where before the call (x8, AAPCS64's indirect result register).  The call is
   made on the calling thread.  It reaches C through the syscall stub, which already saves
   every register the image keeps live, so no call site in the image changed.  Not for
   variadic functions: Apple passes their variable arguments on the stack.
@@ -1203,7 +1205,9 @@ several threads at once: dispatch_apply's 100 all arrive); it retains the argume
 and COPIES the blocks asked for (_Block_copy) -- a completion handler handed to a delegate can
 be a stack block, which retaining does not keep: calling it later jumped to whatever the stack
 held (measured: SIGBUS on the phone's banner).  Notify.swift is gone for this: vessel's
-notify.lisp asks, posts, shows while in front and hears the click through them.
+notify.lisp asks, posts, shows while in front and hears the click through them.  And Motion.swift
+is the watch's alone now (host/watch/): the phone's and the Mac's device motion is vessel's
+motion.lisp, a CMMotionManager polled through C-CALL.
 
 **Objective-C needs nothing more.**  objc_msgSend is a C function, and on arm64 it is called
 as the method's own C function, so `objc-send` is a C-CALL; `objc_autoreleasePoolPush` / `Pop`

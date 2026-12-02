@@ -48,7 +48,7 @@ cc() { xcrun --sdk $SDKN clang -target $TARGET -isysroot "$SDK" "$@"; }
 xcrun --sdk $SDKN swiftc -target $TARGET -sdk "$SDK" -parse-as-library -O -wmo \
   -module-name ModusWatch -import-objc-header "$HERE/../ios/swift/bridge.h" \
   -c "$HERE/modus-watch.swift" "$HERE/modus-watch-ui.swift" "$HERE/../ios/swift/Term.swift" \
-  "$HERE/../ios/swift/Motion.swift" "$HERE/../ios/swift/Link.swift" "$HERE/Heart.swift" \
+  "$HERE/Motion.swift" "$HERE/../ios/swift/Link.swift" "$HERE/Heart.swift" \
   -o "$OBJ/modus-watch.o"
 cc -O2 -Wall -c "$MAC/modus-shim.c" -o "$OBJ/modus-shim.o"
 # The speaker, where the SDK has AudioToolbox; watchOS 27's has none, and gets a stub that answers ENOSYS.

@@ -1,7 +1,7 @@
-// Motion.swift — the device's own turn, for Lisp: how the phone is held now, against how it was held when it began
-// to be followed (or was last recentered).  The headphones' turn is Spatial.swift's (spatial_head_attitude); this is
-// the phone's, beside it -- and on a watch, the watch's (sent on to the phone by Lisp: Link.swift).  The same names
-// on the Mac, where nothing is measured.  Lisp's side is vessel's motion.lisp.
+// Motion.swift — the WATCH's own turn, for Lisp: how it is held now, against how it was held when it began to be
+// followed (or was last recentered); sent on to the phone by Lisp (Link.swift).  Lisp's side is vessel's
+// motion.lisp.  The phone and the Mac call CoreMotion from Lisp (motion.lisp, over modus's C-CALL); the watch keeps
+// this until C-CALL is checked on its arm64_32.
 //
 //   device_motion(on)          follow the device's motion (1) or stop (0); 1 if it can be followed here
 //   device_attitude(nine)      the device's turn into nine floats: a 3x3 rotation, row-major, from the device's own
@@ -14,11 +14,7 @@
 //
 // No permission is asked: the device's attitude is not Motion & Fitness data.
 
-#if os(iOS) || os(watchOS)
 import CoreMotion
-#if os(iOS)
-import UIKit
-#endif
 
 private let motion = CMMotionManager()
 // rows: the interface's axes (right, up) in the device's own -- how the screen is turned in the hand
@@ -29,17 +25,7 @@ private var deviceNow: CMRotationMatrix?
 private var deviceSettleUntil = Date.distantPast
 
 private func interfaceAxes() -> ((Double, Double), (Double, Double)) {
-    #if os(watchOS)
-    return ((1, 0), (0, 1))
-    #else
-    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-    switch scene?.interfaceOrientation {
-    case .portraitUpsideDown: return ((-1, 0), (0, -1))
-    case .landscapeRight: return ((0, -1), (1, 0))       // the device's top to the left: the home side on the right
-    case .landscapeLeft: return ((0, 1), (-1, 0))
-    default: return ((1, 0), (0, 1))
-    }
-    #endif
+    ((1, 0), (0, 1))                                  // a watch's screen does not turn
 }
 
 private func startDeviceMotion() -> Bool {
@@ -101,15 +87,6 @@ let deviceRecenter: Call = { _, _, _, _, _, _ in
     deviceSettleUntil = Date().addingTimeInterval(0.5)
     return 1
 }
-#else
-// a Mac: nothing to follow
-let deviceMotion: Call = { _, _, _, _, _, _ in 0 }
-let deviceAttitude: Call = { p, _, _, _, _, _ in
-    if let f = UnsafeMutablePointer<Float>(bitPattern: p) { for i in 0..<9 { f[i] = i % 4 == 0 ? 1 : 0 } }
-    return 0
-}
-let deviceRecenter: Call = { _, _, _, _, _, _ in 1 }
-#endif
 
 func installMotion() {
     register("device_motion", deviceMotion)

@@ -913,7 +913,9 @@ static lw modus_backtrace(uint64_t fp, uint64_t *out, lw cap) {
 //                         +136..+192 eight stack words +200 flags: bit 0, the result is floating-point
 //                         on return: +208 x0, +216..+240 d0..d3 (a double's bits), +248 x1
 //                       -- so a struct comes back too: up to 16 bytes of integers in x0/x1, up to four
-//                       doubles (a CGRect, a CLLocationCoordinate2D) in d0..d3.
+//                       doubles (a CGRect, a CLLocationCoordinate2D) in d0..d3.  A LARGER struct (a
+//                       CMRotationMatrix, a CGAffineTransform) comes back in memory: flags bit 1, and +208
+//                       holds, before the call, where (up to 128 bytes; x8 points there, AAPCS64's way).
 //                       The call is made on the calling thread, with whatever it passes.  Arguments in registers
 //                       may be any integer, pointer or floating-point kinds, mixed (each takes the next x or d);
 //                       stack arguments must be 8-byte ones.  A struct up to 16 bytes is passed in registers as
@@ -937,6 +939,11 @@ typedef struct { double d0, d1, d2, d3; } c_quad;
 typedef c_pair (*c_call_x)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                              double, double, double, double, double, double, double, double,
                              uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+typedef struct { uint64_t w[16]; } c_big;
+typedef c_big (*c_call_m)(
+                           uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                           double, double, double, double, double, double, double, double,
+                           uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 typedef c_quad (*c_call_d)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                            double, double, double, double, double, double, double, double,
                            uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -945,7 +952,12 @@ static lw c_call(uint64_t *r) {
     double d[8];
     memcpy(d, r + 9, sizeof d);
     if (!r[0]) return -22;
-    if (r[25] & 1) {
+    if (r[25] & 2) {
+        c_big v = ((c_call_m)(uintptr_t)r[0])(r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
+                                              d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
+                                              r[17], r[18], r[19], r[20], r[21], r[22], r[23], r[24]);
+        if (r[26]) memcpy((void *)(uintptr_t)r[26], &v, sizeof v);
+    } else if (r[25] & 1) {
         c_quad v = ((c_call_d)(uintptr_t)r[0])(r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8],
                                                d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7],
                                                r[17], r[18], r[19], r[20], r[21], r[22], r[23], r[24]);
@@ -1392,6 +1404,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc_) {
         // must outlive this frame: they go at the BOTTOM of this thread's alternate stack, which the
         // handler's frame (at the top) never reaches and which the stub has read before anything else
         // could be delivered there.
+#if !MODUS_NO_ALTSTACK                   // a watch and a TV have no sigaltstack (watchOS's SDK refuses the call)
         stack_t cur; memset(&cur, 0, sizeof cur);
         if (sigaltstack(NULL, &cur) == 0 && cur.ss_sp && cur.ss_size >= 8192) {
             struct lx_siginfo *lsi = (struct lx_siginfo *)cur.ss_sp;
@@ -1404,6 +1417,7 @@ static void on_fault(int sig, siginfo_t *si, void *uc_) {
             __darwin_arm_thread_state64_set_pc_fptr(*ts, (void *)(uintptr_t)image_fault_handler[slot].handler);
             return;
         }
+#endif
         // no alternate stack to keep them on: the old way, which at least runs the stub
         struct lx_siginfo lsi; struct lx_ucontext luc;
         lx_fault_frames(fault_slot_lx_sig[slot], si, uc, &lsi, &luc);

@@ -685,7 +685,8 @@
 ;;; C FROM LISP (docs/macos-hosting.md, "C from Lisp"; modus-shim.c's c_call, case for case).
 ;;; 1041 C-CALL: the record at x0 -- +0 the function, +8..+64 x0..x7, +72..+128 d0..d7, +136..+192
 ;;; eight stack words, +200 flags (modus-shim.c's: which prototype) -- is called, and x0 is left at
-;;; +208, d0..d3 at +216..+240 and x1 at +248 (a struct result, as modus-shim.c's).  Handed to
+;;; +208, d0..d3 at +216..+240 and x1 at +248 (a struct result, as modus-shim.c's); a larger struct is written
+;;; where x8 points, the address +208 held before the call.  Handed to
 ;;; dispatch_sync_f as MODUS_C_CALL, it is a void (*)(void *): x0 the record.  The record's address is kept in the frame across the call; the code uses
 ;;; x9, x10 and x16, as the compiled code does, and never x18 or x19-x28.
 (defasm c-call-record
@@ -700,6 +701,7 @@
   (:ldp x9 x10 x16 184) (:stp x9 x10 sp 48)
   (:ldpd d0 d1 x16 72) (:ldpd d2 d3 x16 88) (:ldpd d4 d5 x16 104) (:ldpd d6 d7 x16 120)
   (:ldp x0 x1 x16 8) (:ldp x2 x3 x16 24) (:ldp x4 x5 x16 40) (:ldp x6 x7 x16 56)
+  (:ldr x8 x16 208)                                     ; a larger struct's place (flags bit 1); else 0, unread
   (:ldr x16 x16 0)
   (:blr x16)
   (:add sp sp 64)

@@ -4804,7 +4804,12 @@
           modus.mvm::*uefi-memmap-save-at* #x70000
           modus.mvm.x64::*mcgc-kindbitmap-delta* #x800000
           modus.mvm.x64::*x64-bare-hstack-big-force* t
-          modus.mvm::*x64-stack-guard* t)
+          ;; NO stack guard here: the image that passed the measured SEV-SNP round on
+          ;; VPSBG was built without one, and nothing has run this layout with it since.
+          ;; MODUS_STACK_GUARD=1 puts it back (its IST1 stack turns a stack overflow
+          ;; from a triple fault, invisible from the host, into a recoverable #PF).
+          modus.mvm::*x64-stack-guard*
+          (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_STACK_GUARD"))) (and v (string= v "1"))))
     ;; translate-x64's bare #x0531 arm bumps through [%X64-BARE-JIT-LO, -HI); this image's
     ;; emission says the moved arena.  Host-side only: the image's own copy of the
     ;; translator keeps the default, which only a JIT page that itself maps exec pages

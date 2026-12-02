@@ -2060,7 +2060,6 @@ public func modusSwiftInstall() {
     #endif
     #if !os(tvOS)
     #endif
-    installLink()                                  // Link.swift: messages to and from the watch
     #if !os(tvOS)
     installNative()                                // Native.swift: app-grade components (an app, not the desk)
     #endif

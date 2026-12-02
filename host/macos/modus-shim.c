@@ -1000,11 +1000,13 @@ void modus_record_callback(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 //   MODUS_RECORD_BLOCK is a block's invoke function: the block is 32 bytes (isa, flags, reserved, invoke,
 //   descriptor) and its ring follows it, at x0 + 32.  The image builds the block in C memory, a global one.
 //   MODUS_RECORD_METHOD is a method's IMP: its ring is the object's indexed ivars (class_createInstance's extra
-//   bytes), and x1, the selector, says which method was called.
+//   bytes), and x1, the selector, says which method was called.  Its masks are not the ring's: one object answers
+//   several methods, whose arguments differ, so what it keeps is what THIS method's type encoding names -- each
+//   object argument ('@') retained, each block ('@?') copied -- read from the class as it is called.
 #include <objc/runtime.h>
 #include <os/lock.h>
 #include <Block.h>
-static void ring_record(uint64_t *ring, const uint64_t *args) {
+static void ring_record_with(uint64_t *ring, const uint64_t *args, uint64_t retain_fn, uint64_t keep, uint64_t blocks) {
     if (!ring[3]) return;
     os_unfair_lock_lock((os_unfair_lock *)(ring + 4));
     uint64_t n = ring[2];
@@ -1012,11 +1014,46 @@ static void ring_record(uint64_t *ring, const uint64_t *args) {
     uint64_t *e = ring + 6 + 8 * (n % ring[3]);
     for (int i = 0; i < 8; i++) {
         if (!args[i]) continue;
-        if ((ring[5] >> i) & 1) e[i] = (uint64_t)(uintptr_t)_Block_copy((const void *)(uintptr_t)args[i]);
-        else if (ring[0] && ((ring[1] >> i) & 1)) ((void *(*)(uint64_t))(uintptr_t)ring[0])(args[i]);
+        if ((blocks >> i) & 1) e[i] = (uint64_t)(uintptr_t)_Block_copy((const void *)(uintptr_t)args[i]);
+        else if (retain_fn && ((keep >> i) & 1)) ((void *(*)(uint64_t))(uintptr_t)retain_fn)(args[i]);
     }
     __atomic_store_n(&ring[2], n + 1, __ATOMIC_RELEASE);
     os_unfair_lock_unlock((os_unfair_lock *)(ring + 4));
+}
+static void ring_record(uint64_t *ring, const uint64_t *args) { ring_record_with(ring, args, ring[0], ring[1], ring[5]); }
+
+// ONE TYPE of a method's encoding at T: its kind (0 an integer or pointer, 1 an object, 2 a block, 3 a float) and
+// where the next begins -- qualifiers and offsets stepped over, a struct or a pointer as one.
+static const char *one_type(const char *t, int *kind) {
+    while (*t && strchr("rnNoORV", *t)) t++;
+    *kind = 0;
+    switch (*t) {
+    case '@':
+        if (t[1] == '?') { *kind = 2; t += 2; }
+        else { *kind = 1; t++; if (*t == '"') { t++; while (*t && *t != '"') t++; if (*t) t++; } }
+        break;
+    case 'd': case 'f': *kind = 3; t++; break;
+    case '^': { int k; t = one_type(t + 1, &k); break; }
+    case '{': { int depth = 0; do { if (*t == '{') depth++; else if (*t == '}') depth--; t++; } while (*t && depth); break; }
+    default: if (*t) t++;
+    }
+    while (*t >= '0' && *t <= '9') t++;
+    return t;
+}
+extern id objc_retain(id);
+static void method_masks(uint64_t self, uint64_t cmd, uint64_t *keep, uint64_t *blocks) {
+    *keep = *blocks = 0;
+    Method m = class_getInstanceMethod(object_getClass((id)(uintptr_t)self), (SEL)(uintptr_t)cmd);
+    const char *t = m ? method_getTypeEncoding(m) : NULL;
+    if (!t) return;
+    int k, x = 0;
+    t = one_type(t, &k);                                  // the return
+    while (*t && x < 8) {
+        t = one_type(t, &k);
+        if (k == 3) continue;                             // a float: a d register, not an x
+        if (x >= 2) { if (k == 1) *keep |= 1ull << x; else if (k == 2) *blocks |= 1ull << x; }
+        x++;
+    }
 }
 void modus_record_block(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                         uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
@@ -1026,7 +1063,10 @@ void modus_record_block(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 void modus_record_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                          uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint64_t args[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
-    if (a0) ring_record((uint64_t *)object_getIndexedIvars((id)(uintptr_t)a0), args);
+    if (!a0) return;
+    uint64_t keep, blocks;
+    method_masks(a0, a1, &keep, &blocks);
+    ring_record_with((uint64_t *)object_getIndexedIvars((id)(uintptr_t)a0), args, (uint64_t)(uintptr_t)objc_retain, keep, blocks);
 }
 
 static lw c_symbol(const char *name) {

@@ -1,7 +1,7 @@
 // Link.swift — messages between a phone app and its watch app, for Lisp (WatchConnectivity): each a term in the wire
 // format (Term.swift), encoded by Lisp, sent while the other side is reachable, and arriving there as an event.
-// The same on the phone and on the watch (host/watch/build-watch.sh compiles this file too); the Mac answers that
-// nothing is linked.  Lisp's side is vessel's link.lisp.
+// The WATCH's side alone now: the phone's is WatchConnectivity called from Lisp (vessel's link.lisp, over modus's
+// C-CALL); the watch keeps this until C-CALL is checked on its arm64_32.  Lisp's side is vessel's link.lisp.
 //
 //   link_open()            start the link; the handle its events come from (the same every time); 0 if there is none
 //   link_send(p, n)        send the N bytes at P (an encoded term); 1 if sent, 0 if the other side is not reachable
@@ -13,7 +13,6 @@
 // A phone app and a watch app are linked when the watch app's bundle id is the phone app's plus a suffix and its
 // WKCompanionAppBundleIdentifier names the phone app (kiln ios watch-device --app=NAME).
 
-#if os(iOS) || os(watchOS)
 import WatchConnectivity
 
 private var linkHandle: UInt = 0
@@ -24,21 +23,13 @@ private func linkStateNow() -> Int {
     guard WCSession.isSupported() else { return 0 }
     let s = WCSession.default
     guard s.activationState == .activated else { return 0 }
-    #if os(iOS)
-    guard s.isPaired, s.isWatchAppInstalled else { return 0 }
-    #endif
     return s.isReachable ? 2 : 1
 }
 
 private func stateChanged() {
     let s = WCSession.default
-    #if os(iOS)
-    NSLog("modus link: activated %d, paired %d, watch app installed %d, reachable %d",
-          s.activationState.rawValue, s.isPaired ? 1 : 0, s.isWatchAppInstalled ? 1 : 0, s.isReachable ? 1 : 0)
-    #else
     NSLog("modus link: activated %d, phone app installed %d, reachable %d",
           s.activationState.rawValue, s.isCompanionAppInstalled ? 1 : 0, s.isReachable ? 1 : 0)
-    #endif
     send("LINKSTATE", [.int(Int(linkHandle)), .int(linkStateNow())])
 }
 
@@ -61,11 +52,6 @@ final class LinkDelegate: NSObject, WCSessionDelegate {
         replyHandler(Data())
         DispatchQueue.main.async { received(data) }
     }
-    #if os(iOS)
-    func sessionDidBecomeInactive(_ session: WCSession) {}
-    func sessionDidDeactivate(_ session: WCSession) { session.activate() }   // another watch: link with it
-    func sessionWatchStateDidChange(_ session: WCSession) { DispatchQueue.main.async { stateChanged() } }
-    #endif
 }
 
 let linkOpen: Call = { _, _, _, _, _, _ in
@@ -93,12 +79,6 @@ let linkSend: Call = { p, n, _, _, _, _ in
 }
 
 let linkState: Call = { _, _, _, _, _, _ in UInt(linkStateNow()) }
-#else
-// a Mac: no watch to link with
-let linkOpen: Call = { _, _, _, _, _, _ in 0 }
-let linkSend: Call = { _, _, _, _, _, _ in 0 }
-let linkState: Call = { _, _, _, _, _, _ in 0 }
-#endif
 
 func installLink() {
     register("link_open", linkOpen)

@@ -156,7 +156,11 @@
 (defstring s-record-block "modus_record_block")
 (defstring s-record-method "modus_record_method")
 (defstring s-indexed-ivars "object_getIndexedIvars")
-(defdata indexed-ivars-fn 8)                ; object_getIndexedIvars, looked up at the first method recorded
+(defdata objc-fns 48)                       ; libobjc's, looked up at the first method recorded (see OBJC-FN)
+(defstring s-get-instance-method "class_getInstanceMethod")
+(defstring s-object-get-class "object_getClass")
+(defstring s-method-type-encoding "method_getTypeEncoding")
+(defstring s-objc-retain "objc_retain")
 (defstring s-nl "
 ")
 (defstring s-not-elf "not an aarch64 ELF image in __TEXT,__modus")
@@ -737,13 +741,16 @@
 ;;; entry, behind a barrier.  A block's ring follows its 32-byte header; a method's is the object's
 ;;; indexed ivars -- object_getIndexedIvars is libobjc's, which this executable does not link: dlsym finds it
 ;;; (whoever defines a class has loaded the runtime).
-(defun ring-record (ring args)              ; ARGS: x0..x7, eight words
+(defun ring-record (ring args)              ; ARGS: x0..x7, eight words; the ring's own masks
+  (ring-record-with ring args (ld64 ring 0) (ld64 ring 8) (ld64 ring 40)))
+
+(defun ring-record-with (ring args fn mask blocks)
   (let ((cap (ld64 ring 24)))
     (when cap
       (ccall c-unfair-lock (+ ring 32))
       (let* ((n (ld64 ring 16)) (e (+ ring (+ 48 (* 64 (urem n cap))))) (i 0))
         (while (< i 8) (st64 (+ e (* 8 i)) (ld64 (+ args (* 8 i)))) (setq i (+ i 1)))
-        (let ((fn (ld64 ring 0)) (mask (ld64 ring 8)) (blocks (ld64 ring 40)))
+        (progn
           (setq i 0)
           (while (< i 8)
             (let ((v (ld64 (+ e (* 8 i)))))
@@ -764,13 +771,69 @@
 (defun record-block (a0 a1 a2 a3 a4 a5 a6 a7)
   (when a0 (with-args args (ring-record (+ a0 32) args))))
 
+;;; libobjc's functions, by dlsym at first use (this executable links libSystem alone): 0 object_getIndexedIvars,
+;;; 1 class_getInstanceMethod, 2 object_getClass, 3 method_getTypeEncoding, 4 objc_retain.
+(defun objc-fn (i name)
+  (let ((f (ld64 (+ (addr objc-fns) (* 8 i)))))
+    (unless f
+      (setq f (ccall c-dlsym -2 name))
+      (st64 (+ (addr objc-fns) (* 8 i)) f))
+    f))
+
+;;; ONE TYPE of a method's encoding at T (modus-shim.c's one_type): its kind into OUT -- 0 an integer or pointer,
+;;; 1 an object, 2 a block, 3 a float -- and where the next one begins.
+(defun one-type (p out)
+  (while (let ((c (ld8 p))) (or (= c 114) (= c 110) (= c 78) (= c 111) (= c 79) (= c 82) (= c 86)))   ; rnNoORV
+    (setq p (+ p 1)))
+  (st64 out 0 0)
+  (let ((c (ld8 p)))
+    (cond ((= c 64)                                         ; @
+           (if (= (ld8 p 1) 63)                             ; @? a block
+               (progn (st64 out 2 0) (setq p (+ p 2)))
+               (progn (st64 out 1 0) (setq p (+ p 1))
+                      (when (= (ld8 p) 34)                  ; @"Class"
+                        (setq p (+ p 1))
+                        (while (and (ld8 p) (/= (ld8 p) 34)) (setq p (+ p 1)))
+                        (when (ld8 p) (setq p (+ p 1)))))))
+          ((or (= c 100) (= c 102)) (st64 out 3 0) (setq p (+ p 1)))       ; d f
+          ((= c 94) (setq p (one-type (+ p 1) out)) (st64 out 0 0))        ; ^type: a pointer
+          ((= c 123)                                                       ; {struct}
+           (let ((depth 0))
+             (setq depth 1) (setq p (+ p 1))
+             (while (and (ld8 p) depth)
+               (when (= (ld8 p) 123) (setq depth (+ depth 1)))
+               (when (= (ld8 p) 125) (setq depth (- depth 1)))
+               (setq p (+ p 1)))))
+          (c (setq p (+ p 1)))))
+  (while (and (>= (ld8 p) 48) (<= (ld8 p) 57)) (setq p (+ p 1)))
+  p)
+
+;;; Which of x2..x7 the method SEL of SELF's class takes as objects (into OUT+8) and as blocks (OUT+16).
+(defun method-masks (self cmd out)
+  (st64 out 0 8) (st64 out 0 16)
+  (let* ((cls (callptr (objc-fn 2 (addr s-object-get-class)) self))
+         (m (callptr (objc-fn 1 (addr s-get-instance-method)) cls cmd))
+         (p (if m (callptr (objc-fn 3 (addr s-method-type-encoding)) m) 0))
+         (x 0))
+    (when p
+      (setq p (one-type p out))                             ; the return
+      (while (and (ld8 p) (< x 8))
+        (setq p (one-type p out))
+        (unless (= (ld64 out) 3)
+          (when (>= x 2)
+            (when (= (ld64 out) 1) (st64 out (logior (ld64 out 8) (shl 1 x)) 8))
+            (when (= (ld64 out) 2) (st64 out (logior (ld64 out 16) (shl 1 x)) 16)))
+          (setq x (+ x 1)))))))
+
 (defun record-method (a0 a1 a2 a3 a4 a5 a6 a7)
   (when a0
-    (let ((fn (ld64 (addr indexed-ivars-fn))))
-      (unless fn
-        (setq fn (ccall c-dlsym -2 (addr s-indexed-ivars)))
-        (st64 (addr indexed-ivars-fn) fn))
-      (when fn (with-args args (ring-record (callptr fn a0) args))))))
+    (let ((ivars (objc-fn 0 (addr s-indexed-ivars))))
+      (when ivars
+        (with-buffers ((masks 24))
+          (method-masks a0 a1 masks)
+          (with-args args
+            (ring-record-with (callptr ivars a0) args (objc-fn 4 (addr s-objc-retain))
+                              (ld64 masks 8) (ld64 masks 16))))))))
 
 ;;; ---------------------------------------------------------------- dispatch ----
 

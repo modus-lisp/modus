@@ -1200,14 +1200,17 @@ host into a ring of C memory, and read by the image when it suits, so no Lisp ru
 thread the system calls back on.  `modus_record_block` is a block's invoke function (the image
 builds a global block in C memory, its ring after the 32-byte header); `modus_record_method` is
 an IMP for a class the image makes at run time (its ring in the object's indexed ivars, x1 the
-selector).  The ring wraps and keeps a running count, under an os_unfair_lock (calls come on
+selector); what it keeps of a call is what that method's type encoding names -- each object
+argument retained, each block copied -- since one delegate answers methods whose arguments
+differ (a mask kept per object retained an integer, and crashed).  The ring wraps and keeps a running count, under an os_unfair_lock (calls come on
 several threads at once: dispatch_apply's 100 all arrive); it retains the arguments asked for
 and COPIES the blocks asked for (_Block_copy) -- a completion handler handed to a delegate can
 be a stack block, which retaining does not keep: calling it later jumped to whatever the stack
 held (measured: SIGBUS on the phone's banner).  Notify.swift is gone for this: vessel's
 notify.lisp asks, posts, shows while in front and hears the click through them.  And Motion.swift
 is the watch's alone now (host/watch/): the phone's and the Mac's device motion is vessel's
-motion.lisp, a CMMotionManager polled through C-CALL.
+motion.lisp, a CMMotionManager polled through C-CALL.  Link.swift likewise: the phone's WatchConnectivity is vessel's
+link.lisp, its WCSessionDelegate a recorder class.
 
 **Objective-C needs nothing more.**  objc_msgSend is a C function, and on arm64 it is called
 as the method's own C function, so `objc-send` is a C-CALL; `objc_autoreleasePoolPush` / `Pop`

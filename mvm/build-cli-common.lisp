@@ -2136,10 +2136,18 @@
   ;; ---- SHARED boot init.  Identical on every arch, and the whole reason this
   ;; ---- file exists: task #245 (the missing (init-all-globals)) lived here.
   "  (init-symbol-table)
-  (init-keyword-table)
-  (%seed-static-keywords)
-  (%init-packages)
-  (%init-streams)
+"
+  (%cli-spin "km-symtab")
+  "  (init-keyword-table)
+"
+  (%cli-spin "km-kwtab")
+  "  (%seed-static-keywords)
+"
+  (%cli-spin "km-seedkw")
+  "  (%init-packages)
+"
+  (%cli-spin "km-packages")
+  "  (%init-streams)
 "
   (%cli-spin "km-after-tables")
   ;; BARE-METAL SEAM.  %init-streams ends with

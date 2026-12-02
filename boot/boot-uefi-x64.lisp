@@ -170,7 +170,8 @@
 ;;; console nobody can see, the hypervisor's view still answers one question per
 ;;; boot: a guest still running at ~100% CPU got there; a guest that stopped
 ;;; died earlier.  Names, in boot order: entry pre-ebs post-ebs pre-detect
-;;; post-detect pre-cr3 post-cr3 post-snp-setup post-selftest pre-kernel.
+;;; post-detect pre-cr3 post-cr3 post-snp-setup post-selftest post-core-move
+;;; post-secrets pre-kernel (then boot-x64's k-* inside the kernel entry).
 ;;; Unset (and in the in-image compiler, which has no SBCL) nothing is emitted:
 ;;; the image is byte-identical.
 (defun %uefi-spin-at ()
@@ -1657,6 +1658,7 @@
       (mvm-emit-byte buf #xFA)
       ;; a core the firmware would not give us 0x20000000 for, moved there now
       (when (or *uefi-core-search-all* (not *x64-snp-mode*)) (emit-uefi-core-move buf))
+      (emit-uefi-spin-point buf "post-core-move")
 
       ;; ---- Diagnostic: Caps Lock LED ON = past ExitBootServices ----
       ;; ---- Diagnostic beep: 2 short beeps = we got past ExitBootServices ----
@@ -1677,6 +1679,7 @@
 
   ;; ---- SEV-SNP: move the secrets page out of the copy's way ----
   (when *x64-snp-mode* (emit-snp-save-secrets buf))
+  (emit-uefi-spin-point buf "post-secrets")
 
   ;; ---- Copy kernel data to 0x100000 ----
   ;; RSI = source (kernel data within PE image, RIP-relative)

@@ -1557,8 +1557,21 @@
 
 ")
 
+;; (*LISP-SPIN-AT* / %LISP-SPIN-FORM: MODUS_LISP_SPIN_AT, described below; defined here
+;; because the x64 prologue already uses them: k-prologue, k-zeroed, k-serial.)
+(defvar *lisp-spin-at*
+  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_LISP_SPIN_AT")))
+    (and v (plusp (length v)) (string-downcase v))))
+(defun %lisp-spin-form (name)
+  (if (equal name *lisp-spin-at*)
+      (progn (format t "~&;; Lisp boot: SPIN POINT at ~A~%" name) "  (loop)
+")
+      ""))
 ;;; ARCH SLOT: hardware setup that must precede the FIRST allocation.
-(defvar *cl-repl-x64-kernel-prologue* "
+(defvar *cl-repl-x64-kernel-prologue*
+  (concatenate 'string
+  (%lisp-spin-form "k-prologue")
+  "
   (setf (mem-ref #x10000080 :u64) 0)   ; global variable table head
   ;; The global-cell cache root + its init guard.  Hosted, the kernel zeroes
   ;; the BSS; on bare metal this window is ordinary RAM and a non-fixnum
@@ -1577,9 +1590,12 @@
   (setf (mem-ref #x10000C50 :u64) 0)
   (setf (mem-ref #x10000C58 :u64) 0)
   (setf (mem-ref #x10000DA0 :u64) 0)   ; safepoint boundary
-  (write-string-serial \"MODUS-CL\")
+"
+  (%lisp-spin-form "k-zeroed")
+  "  (write-string-serial \"MODUS-CL\")
   (write-char-serial 10)
-")
+"
+  (%lisp-spin-form "k-serial")))
 
 ;;; :I386 arm of DIVERGENCE 2.  Same slots as the :X64 prologue, but written
 ;;; :U32 — a 32-bit target has no business storing :U64, and on i386
@@ -2059,16 +2075,11 @@
 ;; MODUS_LISP_SPIN_AT=<name> -- a `(loop)' at that one point of the Lisp boot,
 ;; the Lisp-side twin of the UEFI stub's MODUS_SNP_SPIN_AT spin points: on a
 ;; machine nobody can see, a guest found spinning at ~100% CPU got there.
-;; Names: pre-pipeline, post-probe (x64 pipeline), pre-ssh, post-ssh-return.
-;; Unset, every insertion is "" and the image is unchanged.
-(defvar *lisp-spin-at*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_LISP_SPIN_AT")))
-    (and v (plusp (length v)) (string-downcase v))))
-(defun %lisp-spin-form (name)
-  (if (equal name *lisp-spin-at*)
-      (progn (format t "~&;; Lisp boot: SPIN POINT at ~A~%" name) "  (loop)
-")
-      ""))
+;; Names: k-prologue, k-zeroed, k-serial (x64 prologue), km-* (kernel-main, see
+;; build-cli-common), pre-pipeline, post-probe (x64 pipeline), pre-ssh, post-ssh-return,
+;; k-selfcheck, k-autorun (the attested builder's round).
+;; Unset, every insertion is "" and the image is unchanged.  (*LISP-SPIN-AT* and
+;; %LISP-SPIN-FORM are defined above the x64 prologue, their first user.)
 ;; Crypto source, spliced into *net-source* after ip.lisp.  "" unless SSH build.
 (defvar *crypto-source*
   (if *ssh-build-p*
@@ -3690,7 +3701,9 @@
       ""))
 
 (defvar *cli-arch-kernel-epilogue*
-  (concatenate 'string "
+  (concatenate 'string
+  (%lisp-spin-form "k-selfcheck")
+  "
   ;; --- in-image self-check ------------------------------------------------
   ;; Same E2SMOKE probes the bare ANSI gate runs: prove compile->bytecode->
   ;; interpret works (including a defun in one form called from a later one)
@@ -3769,6 +3782,7 @@
     (unless at (error "builder: the REPL moved in *CLI-ARCH-KERNEL-EPILOGUE*"))
     (setq *cli-arch-kernel-epilogue*
           (concatenate 'string (subseq *cli-arch-kernel-epilogue* 0 at)
+                       (%lisp-spin-form "k-autorun")
                        "  (handler-case (%ab-autorun)
     (t (c) (write-string-serial \"AB-AUTORUN-DIED\") (write-char-serial 10)))
 "

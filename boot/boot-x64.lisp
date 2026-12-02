@@ -390,6 +390,18 @@
               (setf (gethash :jmp64-patch (mvm-buffer-labels buf))
                     (1+ jmp64-pos)))))))))
 
+;;; MODUS_SNP_SPIN_AT points INSIDE the kernel entry (the stub's own points stop at
+;;; pre-kernel, and the first Lisp form is far below this): k-entry, k-segments,
+;;; k-regs, k-gcmeta, k-idt.  Same knob, nothing emitted when unset (nor in the
+;;; in-image compiler, which has no SBCL).
+(defun emit-x64-kernel-spin (buf name)
+  (let ((at #+sbcl (let ((v (sb-ext:posix-getenv "MODUS_SNP_SPIN_AT")))
+                     (and v (plusp (length v)) (string-downcase v)))
+            #-sbcl nil))
+    (when (and at (string= at name))
+      (format t "~&;; x64 kernel entry: SPIN POINT at ~A~%" name)
+      (mvm-emit-byte buf #xEB) (mvm-emit-byte buf #xFE))))
+
 (defun emit-x64-kernel64-entry (buf)
   "Emit 64-bit kernel entry point.
    Called after long mode is established by boot32."
@@ -405,6 +417,7 @@
           (setf (aref bytes (+ patch-offset 2)) (ldb (byte 8 16) entry64-addr))
           (setf (aref bytes (+ patch-offset 3)) (ldb (byte 8 24) entry64-addr)))))
 
+    (emit-x64-kernel-spin buf "k-entry")
     ;; Reload data segments with 64-bit selector (GDT entry 2 = 0x10 is code;
     ;; we don't have a separate 64-bit data selector, use null/0 which is fine
     ;; in long mode where segment bases are ignored except FS/GS)
@@ -476,6 +489,7 @@
     (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #xC7)
     (mvm-emit-byte buf #xEE)
 
+    (emit-x64-kernel-spin buf "k-segments")
     ;; Initialize runtime registers for MVM-compiled code
     ;; R15 = NIL (must match +nil-value+ = #xDEAD0001 used by MVM compiler)
     ;; mov r15, #xDEAD0001
@@ -576,6 +590,7 @@
     (mvm-emit-u32 buf (x64-effective-stack-top)) (mvm-emit-u32 buf 0)
     (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)
 
+    (emit-x64-kernel-spin buf "k-regs")
     ;; ---- MCGC config words (bare-metal: physical addresses) ----
     ;; Mirror boot-linux-x64's config block so the bare-metal image carries
     ;; the same metadata layout.  Stages 1-2: written, unused by old GC.
@@ -620,6 +635,7 @@
       (mvm-emit-byte buf #x31) (mvm-emit-byte buf #xC0)
       (mvm-emit-byte buf #xF3) (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xAB))
 
+    (emit-x64-kernel-spin buf "k-gcmeta")
     ;; RBP = frame pointer (same as RSP initially)
     ;; mov rbp, rsp
     (mvm-emit-byte buf #x48)          ; REX.W
@@ -629,6 +645,7 @@
     ;; Set up timer interrupt for HLT-based io-delay
     (emit-x64-interrupt-setup buf)
 
+    (emit-x64-kernel-spin buf "k-idt")
     ;; NOP-pad so (boot-preamble + the 5-byte JMP cross.lisp emits before
     ;; native code) is 16-aligned.  The translator 16-aligns function
     ;; entries relative to (*x64-native-code-offset* + P); builds that
@@ -1159,6 +1176,13 @@
               ;; halt (byte 346):
               #xF4
               #xEB #xFD)))
+      ;; MODUS_FAULT_SPIN=1 (diagnostic): the no-handler halt above becomes a spin,
+      ;; so a host that can only see CPU load tells a CPU FAULT (100%) from a Lisp
+      ;; (halt) (0.6%).  Same 3 bytes, so every relative target above is unchanged.
+      (when (equal #+sbcl (sb-ext:posix-getenv "MODUS_FAULT_SPIN") #-sbcl nil "1")
+        (format t "~&;; x64 fault ISR: no-handler halt SPINS~%")
+        (setq sg-bytes (copy-seq sg-bytes))
+        (setf (aref sg-bytes 346) #xEB (aref sg-bytes 347) #xFE (aref sg-bytes 348) #x90))
       ;; THE FRAME BASE of the inline pop (byte 90's add r11, imm32: its imm32 is
       ;; bytes 93..96): translate-x64's X64-BARE-HSTACK-BASE, whose rule is decided
       ;; here again because this file is read before the translator's package exists.
@@ -1197,7 +1221,15 @@
       ;; SSE-before-OSFXSR historically, or garbage-byte execution) took a
       ;; #UD -> #GP(IDT-miss) double-hop through the recovery path.
       ;; Same encoding pattern as vector 0x20 above.
-      (dolist (vec (if *x64-stack-guard* '(6 8 13 14) '(6 13 14)))
+      ;; MODUS_DF_GATE=1 (diagnostic): gate #DF (vector 8) even with the stack guard
+      ;; OFF.  Guard-off gates only 6/13/14, so a double fault -- a fault taken while
+      ;; delivering another, e.g. a #PF whose handler faults again -- has NO gate and
+      ;; escalates to a TRIPLE fault: the vCPU shuts down, the host sees running=1 at
+      ;; ~0.6% CPU, and no probe in the image can ever report it.  With the gate in,
+      ;; the #DF reaches the recovery ISR, which (MODUS_FAULT_SPIN=1) spins at 100%.
+      (dolist (vec (if (or *x64-stack-guard*
+                           (equal #+sbcl (sb-ext:posix-getenv "MODUS_DF_GATE") #-sbcl nil "1"))
+                       '(6 8 13 14) '(6 13 14)))
         (let* ((eoff (* vec 16))
                (eaddr (+ idt-base eoff))
                (target (if (= vec 6) (+ sigsegv-isr-addr 4) sigsegv-isr-addr))

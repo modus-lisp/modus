@@ -84,7 +84,7 @@
    #:opcode-info-code #:opcode-info-name #:opcode-info-operands #:opcode-info-description
    ;; Encoding/decoding
    #:encode-instruction #:decode-instruction #:decode-instruction-mv
-   #:make-mvm-buffer #:make-mvm-buffer-sized #:mvm-buffer-take-bytes #:mvm-buffer-bytes #:mvm-buffer-used-bytes #:mvm-buffer-position #:mvm-buffer-labels
+   #:make-mvm-buffer #:make-mvm-buffer-sized #:mvm-buffer-reserve #:mvm-buffer-take-bytes #:mvm-buffer-bytes #:mvm-buffer-used-bytes #:mvm-buffer-position #:mvm-buffer-labels
    #:mvm-emit-byte #:mvm-emit-u16 #:mvm-emit-u32 #:mvm-emit-u64
    #:mvm-emit-s16 #:mvm-emit-s32
    ;; Labels
@@ -1035,6 +1035,18 @@
 (defun make-mvm-buffer-sized (n)
   "An MVM buffer whose byte array starts at N bytes (at least 1 KB)."
   (make-mvm-buffer :bytes (make-array (max n 1024) :element-type '(unsigned-byte 8))))
+
+(defun mvm-buffer-reserve (buf need cap)
+  "Make BUF's array hold at least NEED bytes, growing it to twice its size (at
+   least NEED, at most CAP) and keeping what was emitted.  For a caller that
+   knows the final size CAP but should not hold an array that size yet."
+  (let ((bytes (mvm-buffer-bytes buf)))
+    (when (> need (length bytes))
+      (let ((new (make-array (min cap (max need (* 2 (length bytes))))
+                             :element-type '(unsigned-byte 8))))
+        (replace new bytes :end2 (mvm-buffer-position buf))
+        (setf (mvm-buffer-bytes buf) new)))
+    buf))
 
 (defun mvm-buffer-take-bytes (buf)
   "The bytes emitted into BUF so far, for a caller that is done with BUF: the

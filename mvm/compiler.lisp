@@ -4333,8 +4333,32 @@
       ;; clobbers FP registers); the setjmp family never sits in such a scope
       (and (eq op :trap) (integerp (car args)) (>= (car args) #x0300))))
 
+(defvar *ir-string-pool* nil
+  "During a whole-module compile (MVM-COMPILE-ALL, not a run-time one): an EQUAL
+   table holding one copy of every string an IR instruction names -- a callee
+   (\"%STATIC-SYMBOL-REF\", \"MODUS-INT::%AREF-INDEX-...\"), a global.  Every
+   call site made its own: a literal in the compiler is a fresh copy per
+   evaluation in a modus-compiled compiler, and a package-qualified key is a fresh
+   concatenation.  The whole module's IR is live at the end of phase 1, the
+   compile's peak, and on a modus builder those copies (4-byte characters) were
+   ~20 MB of it.  EMIT-IR shares them; nothing mutates an IR string or tells two
+   equal ones apart, so nothing emitted changes.")
+
+(defun %ir-pool-strings (args)
+  "ARGS (an instruction's fresh &REST list) with each string replaced by its
+   pooled copy, in place."
+  (let ((pool *ir-string-pool*))
+    (do ((tail args (cdr tail))) ((not (consp tail)) args)
+      (let ((a (car tail)))
+        (when (stringp a)
+          (let ((hit (gethash a pool)))
+            (if hit
+                (setf (car tail) hit)
+                (setf (gethash a pool) a))))))))
+
 (defun emit-ir (op &rest args)
   "Emit an IR instruction to the current buffer"
+  (when *ir-string-pool* (%ir-pool-strings args))
   (when (and *fp-spill-live* (%fp-call-op-p op args))
     (dolist (e *fp-spill-live*) (push (list :fp-spill (first e) (third e) (second e)) *ir-buffer*))
     (push (cons op args) *ir-buffer*)
@@ -39234,6 +39258,8 @@
         (*uwp-seq-counter* 0)
         (*pending-flet-ir* nil)
         (*fn-global-refs* (and *ir-dce-roots* (make-hash-table :test 'equal)))
+        ;; one copy of each string the module's IR names (see EMIT-IR)
+        (*ir-string-pool* (and (not *mvm-eval-runtime-p*) (make-hash-table :test 'equal)))
         (all-ir nil))
     (declare (special *uwp-seq-counter*))   ; #248: reset per unit in-image too
     ;; REPRODUCIBLE BUILDS: reset the compiler's own gensym counter so the
@@ -39660,10 +39686,16 @@
               *%cold-first* (and cold (car (car (last cold))))
               all-ir (nconc (nreverse hot) (nreverse boot) (nreverse cold)))))
 
-    ;; Phase 3: Emit bytecode.  The buffer's array is made once the first pass
-    ;; knows the module's size, so it is exactly full (no 128 MB default, no
-    ;; copy of the bytecode at the end).
-    (let ((buf (make-mvm-buffer-sized 0)))
+    ;; Phase 3: Emit bytecode.  The first pass gives the module's size, and the
+    ;; array ends exactly that size (no 128 MB default, no copy of the bytecode
+    ;; at the end) -- but it is not MADE that size up front.  The whole module's
+    ;; IR is live when the second pass starts and is dropped function by function
+    ;; as it is emitted, so an array of the final size made before the first
+    ;; function sat on top of all of it: the compile's peak, on a modus builder
+    ;; (17 MB of bytecode over ~290 MB live).  It starts at a sixteenth and
+    ;; doubles as the emission reaches it (MVM-BUFFER-RESERVE), the last
+    ;; doubling clamped to the size, by which time most of the IR is garbage.
+    (let ((buf (make-mvm-buffer-sized 0)) (module-size 16))
       ;; First pass: compute label positions for each function and assign
       ;; bytecode offsets
       (let ((global-offset 0))
@@ -39680,8 +39712,10 @@
             ;; Update function in hash table so calls can resolve
             (%fn-register-info info)
             (incf global-offset fn-size)))
+        (setq module-size (max global-offset 16))
         (setf (mvm-buffer-bytes buf)
-              (make-array (max global-offset 16) :element-type '(unsigned-byte 8)))
+              (make-array (min module-size (max 65536 (ash module-size -4)))
+                          :element-type '(unsigned-byte 8)))
         (when *%boot-first*
           (setq *boot-tail-pc* (function-info-bytecode-offset *%boot-first*)))
         (when *%cold-first*
@@ -39703,6 +39737,9 @@
       ;; starts at 0, so branch offsets are computed correctly.
       ;; CALL targets use global offsets from *functions*, not label-positions.
       (dolist (entry all-ir)
+        (mvm-buffer-reserve buf (+ (mvm-buffer-position buf)
+                                   (function-info-bytecode-length (car entry)))
+                            module-size)
         (let ((saved-pos (mvm-buffer-position buf)))
           (handler-case
             (let* ((ir (cdr entry))

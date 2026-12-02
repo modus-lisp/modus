@@ -3769,8 +3769,36 @@
 
 (format t "Assembling full source...~%")
 
-(defvar *full-source*
-  (concatenate 'string
+;;; RELEASING THE PIECES (a wrapper that reads none of them after this file sets
+;;; *CLI-RELEASE-SOURCE-PIECES*: build-generic-cli).  The CL-USER *...-SOURCE*
+;;; strings are ~190 MB of 32-bit strings on a hosted modus builder (the builder
+;;; target's tooling three times over: each translator's text, then
+;;; *SELFHOST-CROSS-TOOLING-SOURCE*, then *CLI-ARCH-JIT-TRANSLATOR-SOURCE*), and
+;;; with them live through the blob read check below a builder building the
+;;; builder needed 330 MB of live data.  So: every one that is not a part of the
+;;; blob is dead once the scans above are done, and is released before the blob
+;;; is assembled; the parts are released once it is.  The blob is the same text.
+(defvar *cli-release-source-pieces* nil)
+(defun %cli-source-piece-symbols ()
+  (let ((cu (find-package "COMMON-LISP-USER")) (out nil))
+    (do-symbols (s cu)
+      (let ((n (symbol-name s)))
+        (when (and (eq (symbol-package s) cu) (boundp s)
+                   (> (length n) 9) (char= (char n 0) #\*)
+                   (or (string= "-SOURCE*" n :start2 (- (length n) 8))
+                       (string= "-SOURCES*" n :start2 (- (length n) 9)))
+                   (not (string= n "*FULL-SOURCE*"))
+                   (stringp (symbol-value s)))
+          (pushnew s out))))
+    out))
+(defun %cli-release-source-pieces (&optional keep)
+  (when *cli-release-source-pieces*
+    (dolist (s (%cli-source-piece-symbols))
+      (unless (member (symbol-value s) keep :test #'eq)
+        (setf (symbol-value s) nil)))))
+
+(defvar *full-source-parts*
+  (list
     *prelude-source*
     (string #\Newline)
     *softfloat-source*
@@ -3897,6 +3925,10 @@
     *configuration-source*
     (modus.mvm::%build-package-scoped-source
      (modus.image-config:image-configuration-text) "<image configuration>")))
+(%cli-release-source-pieces *full-source-parts*)
+(defvar *full-source* (apply #'concatenate 'string *full-source-parts*))
+(setq *full-source-parts* nil)
+(%cli-release-source-pieces)
 
 (format t "Full source: ~D characters~%" (length *full-source*))
 

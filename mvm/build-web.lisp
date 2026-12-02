@@ -206,6 +206,20 @@
 (load (merge-pathnames "build-cli-common.lisp"
                        (directory-namestring (truename *load-truename*))))
 
+;; THE PIECES ARE DONE WITH (as in build-generic-cli.lisp): *FULL-SOURCE* is
+;; assembled from ~50 CL-USER globals named *...-SOURCE*, and on a hosted modus
+;; builder they are ~140 MB of 32-bit strings that would stay live through the
+;; whole compile.  Nothing below reads them.
+(let ((cu (find-package "COMMON-LISP-USER")))
+  (do-symbols (s cu)
+    (let ((n (symbol-name s)))
+      (when (and (eq (symbol-package s) cu) (boundp s)
+                 (> (length n) 8) (string= "-SOURCE*" n :start2 (- (length n) 8))
+                 (char= (char n 0) #\*)
+                 (not (string= n "*FULL-SOURCE*"))
+                 (stringp (symbol-value s)))
+        (setf (symbol-value s) nil)))))
+
 ;;; ============================================================
 ;;; WEB TARGET — dump the MVM module for the JavaScript interpreter
 ;;; ============================================================
@@ -235,11 +249,13 @@
 (in-package :modus.mvm)
 
 (defvar *web-image-path*
-  (or #+sbcl (sb-ext:posix-getenv "MODUS_WEB_OUT")
+  (or (sb-ext:posix-getenv "MODUS_WEB_OUT")
       (namestring (merge-pathnames "web/modus.mvmw" cl-user::*modus-base*))))
 
 (defun web-write-module (module target path)
-  (let ((out (make-mvm-buffer))
+  ;; sized, not MAKE-MVM-BUFFER's 128 MB default (it grows if short): a hosted
+  ;; builder has a small heap, and a struct constructor is no function there
+  (let ((out (make-mvm-buffer-sized (* 16 1024 1024)))
         (bc (mvm-module-bytecode module))
         (fns (mvm-module-function-table module)))
     (flet ((u32 (v) (mvm-emit-u32 out (logand v #xFFFFFFFF)))
@@ -557,8 +573,8 @@
     (if (and v (string= v "8")) 8 4)))
 (format t "~%Compiling web (~D-byte word) module (~D chars)...~%"
         *web-word-size* (length cl-user::*full-source*))
-(let* ((target (find-target (if (= *web-word-size* 4) :i386 :x86-64)))
-       (saved-ct *compile-target*))
+(defun %web-compile-module (target)
+  "Compile *FULL-SOURCE* for TARGET and write the web module."
   ;; BUILD-IMAGE binds the compile target the same way; the x86-64 module got
   ;; away without it because x86-64 is the default.
   (setq *compile-target* (set-target-fixnum-bits-for target))
@@ -567,6 +583,11 @@
   ;; file: the first FPD-UNBOX stopped module relocation and the image did not
   ;; boot.  The JS engine models x86-64's words and syscalls, not its FPU.
   (setf *target-has-fpd-p* nil)
+  ;; No per-thread window either (web/mvm.js has no FS segment): SBCL's default,
+  ;; said here because a modus builder's own value is T (its JIT's, which
+  ;; build-generic-cli sets for the x64 CLI) and every MV / handler slot access
+  ;; then carried the window bit.
+  (setf *tls-window* nil)
   ;; The 68k builds' compiler-side options (build-68k-cli.lisp), each sound here:
   ;; - *CALL-TEMPS-SURVIVE*: every vreg mvm.js keeps is a slot in its own
   ;;   activation's frame (ROFF), so a callee cannot clobber the caller's live
@@ -596,15 +617,26 @@
       (setf *arith-range-by-shift* t))
     (when cl-user::*web-narrow* (setf *pool-narrow-strings* t)))
   ;; The web image never calls BUILD-IMAGE, so build-checks' wrapper does not
-  ;; see it: run the redefinition check around the compile directly.
-  (setf *undeclared-redefinitions* nil)
-  (clrhash *overridable-names*)
-  (clrhash *gck-fallback-census*)
-  (clrhash *gck-registered-keys*)
-  (setf *global-uses* (make-hash-table :test 'equal))
-  (let ((module (compile-source-to-module cl-user::*full-source*)))
-    (check-undeclared-redefinitions)
-    (check-cross-package-calls)
-    (check-cross-package-globals)
-    (web-write-module module target *web-image-path*))
+  ;; see it: run the redefinition check around the compile directly.  (Host
+  ;; checks: a modus builder has no mvm/build-checks.lisp, as for BUILD-IMAGE.)
+  #-modus (setf *undeclared-redefinitions* nil)
+  #-modus (clrhash *overridable-names*)
+  #-modus (clrhash *gck-fallback-census*)
+  #-modus (clrhash *gck-registered-keys*)
+  #-modus (setf *global-uses* (make-hash-table :test 'equal))
+  ;; handed over: nothing reads the source after (the compile empties the cell)
+  (let ((module (compile-source-to-module
+                 (cl-user::take-source-cell 'cl-user::*full-source*))))
+    #-modus (check-undeclared-redefinitions)
+    #-modus (check-cross-package-calls)
+    #-modus (check-cross-package-globals)
+    (web-write-module module target *web-image-path*)))
+
+(let* ((target (find-target (if (= *web-word-size* 4) :i386 :x86-64)))
+       (saved-ct *compile-target*))
+  ;; A modus host (the builder CLI) compiles with its own compiler's tables and
+  ;; runtime-JIT settings out of the way, as %BUILDER-BUILD-IMAGE does for a
+  ;; script that calls BUILD-IMAGE (mvm/builder.lisp).
+  #-modus (%web-compile-module target)
+  #+modus (modus-int::%builder-call-fresh target (lambda () (%web-compile-module target)))
   (setq *compile-target* saved-ct))

@@ -85,7 +85,9 @@ while (( $(date +%s) - T0 < ${WAIT:-3600} )); do
 done
 if [ -n "$up" ]; then
   say "serving after $(( $(date +%s) - T0 )) s; report status $(cat $W/vps/report-status.txt)"
-  get(){ curl -sS -f -m 1200 -o "$2" "http://$IP:$PORT$1"; }
+  # a long transfer from the image can stall (36 MB of the builder CLI timed out twice in 4
+  # tries, 2026-12-02); a fresh connection gets it
+  get(){ for try in 1 2 3 4; do curl -sS -f -m 1200 -o "$2" "http://$IP:$PORT$1" && return 0; echo "retry $try: GET $1"; sleep 10; done; return 1; }
   for f in manifest.txt log.txt memmap.txt; do get /attest/$f $W/vps/$f || bad "GET $f"; done
   [ "$(cat $W/vps/report-status.txt)" = ok ] && { get /attest/report.bin $W/vps/report.bin || bad "GET report.bin"; }
   while read -r kind path size hash; do

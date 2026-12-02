@@ -1431,6 +1431,18 @@
 (when cl-user::*cli-f64-vectors* (setq *f64-vectors-p* t))
 ;; ... and the packed (unsigned-byte 32) arms (compiler.lisp *U32-VECTORS-P*).
 (when cl-user::*cli-u32-vectors* (setq *u32-vectors-p* t))
+;; AOT string literals POOLED (compiler.lisp *NARROW-LITERALS-P*): each evaluation is a
+;; %FRESH-STRING copy of the pooled literal, instead of an ALLOC-OBJ and one LI and one
+;; OBJ-SET a character.  The pool already lays a Latin-1 string out narrow (#x13) here
+;; (cross.lisp BUILD-CONSTANT-POOL: every literal of 256 characters or more has always
+;; been one), so the copy is narrow too; what this image MAKES stays wide (#x31):
+;; *STRING32-P* NIL, as on i386, because %NARROW-STRINGS-P is off -- SUBSEQ / COPY-SEQ
+;; of a narrow string give a word string (prelude SUBSEQ), so only the literal itself,
+;; which CL leaves immutable, is narrow.  The per-character IR was 1.6x x64's
+;; whole-program IR and set a builder's heap floor.  MODUS_NARROW_LITERALS=0: the old way.
+(unless (equal (sb-ext:posix-getenv "MODUS_NARROW_LITERALS") "0")
+  (setq *narrow-literals-p* t
+        *string32-p* nil))
 
 ;; a modus host (the builder CLI) has the translator baked; %BUILDER-PREPARE-TARGET
 ;; configures it for :LINUX-AARCH64 (mvm/builder.lisp)

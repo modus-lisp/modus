@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""arm32-core.py IMAGE OUT [--board virt|versatilepb] [--mb N] [--keep]
+
+Make a bare arm32 CL image (mvm/build-arm32-cl-repl.lisp) that boots from a
+SAVED CORE: boot init done once, here, under QEMU.  scripts/dos386-core.py's
+job for arm32's heap.
+
+The image is booted with a request word in RAM (QEMU's generic loader writes
+#x5A7EC0 at RAM + #x1040 before the reset); as boot init ends it collects into
+its LOWER semispace and stops ("CORE-SAVE", %ARM32-CORE-SAVE in
+build-cl-repl-common).  Through the QEMU monitor this reads:
+  - VA (r9) and VL (r10), and the Cheney block at VA #x10000040;
+  - the low block [#x10000000, +#x28000): globals, symbol tables, handlers;
+  - the OBJECT run [from_start, VA) -- the collection's objects, then what
+    the save itself allocated -- and the CONS run [VL + margin, from_end),
+    the collection's conses (arm32's collector copies objects up and conses
+    down);
+  - the kind bytes of [#x10000000, from_end) (the collector's map at
+    #x1FC00000, one byte per 16-byte granule);
+and checks that boot wrote nothing into the image itself.
+
+OUT is IMAGE with the core appended:
+  core (page-aligned): a 4 KB header page -- "MOC1", gc_count, obj_lo,
+                     obj_hi, cons_lo, cons_hi, kind_len, low_len, B -- then,
+                     each from a page boundary, the low block, the object run
+                     [obj_lo, page-up obj_hi), the cons run [page-down cons_lo,
+                     page-up cons_hi) and the kind bytes of [#x10000000, B),
+                     B = the cons run's end rounded up to 64 KB
+  trailer (16):      "MCOR", the core's offset in the image, its length, 0
+and word 1 (the image's own length, which the stub places the heap after)
+covering all of it.  boot/boot-arm32-cl.lisp's stub copies the core back to
+the same addresses, as a static span below two fresh semispaces.
+"""
+import argparse, os, re, socket, struct, subprocess, sys, tempfile, time
+
+BOARDS = {
+    "virt": (0x40000000, ["-M", "virt,highmem=off", "-cpu", "cortex-a15"]),
+    "versatilepb": (0, ["-M", "versatilepb", "-cpu", "arm926"]),
+}
+LOW, ALLOC_START, KIND = 0x10000000, 0x28000, 0x1FC00000
+REQUEST = 0x5A7EC0
+MARGIN_MAX = 0x100000
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("image")
+    ap.add_argument("out")
+    ap.add_argument("--board", default="virt", choices=sorted(BOARDS))
+    ap.add_argument("--mb", type=int, default=64,
+                    help="the saving machine's RAM (its semispace bounds the core's span)")
+    ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--keep", action="store_true")
+    a = ap.parse_args()
+
+    img = open(a.image, "rb").read()
+    if struct.unpack_from("<I", img, 4)[0] != len(img):
+        sys.exit("arm32-core: word 1 is not the image's length -- already a core image, or not one of ours")
+    R, mach = BOARDS[a.board]
+    d = tempfile.mkdtemp(prefix="arm32-core.")
+    mon = os.path.join(d, "mon")
+    ser = os.path.join(d, "serial")
+    q = subprocess.Popen(
+        ["qemu-system-arm"] + mach + ["-m", str(a.mb), "-kernel", a.image,
+         "-device", f"loader,addr={R + 0x1040:#x},data={REQUEST:#x},data-len=4",
+         "-display", "none", "-serial", f"file:{ser}",
+         "-monitor", f"unix:{mon},server,nowait", "-no-reboot"],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env=dict(os.environ, QEMU_AUDIO_DRV="none"))
+    try:
+        t0 = time.time()
+        while True:
+            txt = open(ser, "rb").read().decode(errors="replace") if os.path.exists(ser) else ""
+            if "CORE-SAVE" in txt:
+                break
+            if q.poll() is not None or time.time() - t0 > a.timeout:
+                sys.exit("arm32-core: no CORE-SAVE (qemu %s); serial:\n%s"
+                         % ("exited" if q.poll() is not None else "timed out", txt[-2000:]))
+            time.sleep(0.5)
+        time.sleep(1.0)           # the save is spinning in HALT now
+
+        def hmp(cmd):
+            s = socket.socket(socket.AF_UNIX)
+            s.connect(mon)
+            s.settimeout(3)
+            s.sendall(cmd.encode() + b"\n")
+            buf = b""
+            try:
+                while True:
+                    b = s.recv(65536)
+                    if not b:
+                        break
+                    buf += b
+            except socket.timeout:
+                pass
+            s.close()
+            return buf.decode(errors="replace")
+
+        def vread(addr, n):
+            """N bytes at virtual ADDR (through the guest's page tables)."""
+            f = os.path.join(d, "mem.%x" % addr)
+            hmp(f'memsave {addr:#x} {n} "{f}"')
+            for _ in range(100):
+                if os.path.exists(f) and os.path.getsize(f) == n:
+                    break
+                time.sleep(0.1)
+            b = open(f, "rb").read()
+            if len(b) != n:
+                sys.exit(f"arm32-core: memsave {addr:#x} {n} gave {len(b)} bytes")
+            os.unlink(f)
+            return b
+
+        regs = hmp("info registers")
+        va = int(re.search(r"R09=([0-9a-f]{8})", regs).group(1), 16)
+        vl = int(re.search(r"R10=([0-9a-f]{8})", regs).group(1), 16)
+        frm, _, to, _, space, _, _, _, count, _ = struct.unpack("<10I", vread(0x10000040, 40))
+        if not frm < to:
+            sys.exit(f"arm32-core: the live data is in the UPPER semispace (from {frm:#x}, to {to:#x})")
+        margin = min(MARGIN_MAX, (space >> 2) & ~15)
+        obj_lo, obj_hi = frm, va
+        cons_lo, cons_hi = vl + margin, frm + space
+        if not (frm <= va <= vl < cons_lo <= cons_hi):
+            sys.exit(f"arm32-core: the heap does not have the expected shape: from {frm:#x} "
+                     f"VA {va:#x} VL {vl:#x} cons {cons_lo:#x}..{cons_hi:#x}")
+        pgdn = lambda x: x & ~0xFFF
+        pgup = lambda x: (x + 0xFFF) & ~0xFFF
+        if obj_lo != pgdn(obj_lo):
+            sys.exit(f"arm32-core: the object run does not start on a page ({obj_lo:#x})")
+        # B, where a restored core's semispaces begin: 64 KB-aligned, so the
+        # static span's kind bytes end on a page
+        B = (pgup(cons_hi) + 0xFFFF) & ~0xFFFF
+        low = vread(LOW, ALLOC_START)
+        handlers = struct.unpack_from("<I", low, 0x400)[0]
+        objs = vread(obj_lo, pgup(obj_hi) - obj_lo)
+        conses = vread(pgdn(cons_lo), pgup(cons_hi) - pgdn(cons_lo))
+        kinds = bytearray(vread(KIND, (B - LOW) // 16))
+        gap = kinds[(obj_hi - LOW) // 16:(cons_lo - LOW) // 16]
+        if any(gap):
+            sys.exit("arm32-core: kind bytes between the runs -- an object outside both")
+        kinds[(cons_hi - LOW) // 16:] = b"\0" * (len(kinds) - (cons_hi - LOW) // 16)
+        # boot wrote nothing into the image (word 1 aside, which only the file has)
+        mem = bytearray(vread(0x10000, len(img)))
+        mem[4:8] = img[4:8]
+        if bytes(mem) != img:
+            diff = [i for i in range(0, len(img), 4) if mem[i:i + 4] != img[i:i + 4]]
+            sys.exit(f"arm32-core: boot wrote into the image: {len(diff)} words, first at "
+                     f"image offset {diff[0]:#x}")
+
+        # every part on a page of its own, so the stub maps the core's pages
+        # in place: no copy, no second copy of the static span in RAM
+        hdr = struct.pack("<9I", 0x31434F4D, count, obj_lo, obj_hi, cons_lo, cons_hi,
+                          len(kinds), ALLOC_START, B)
+        core = hdr + b"\0" * (4096 - len(hdr)) + low + objs + conses + bytes(kinds)
+        pad = b"\0" * (-len(img) % 4096)
+        off = len(img) + len(pad)
+        total = off + len(core) + 16
+        out = bytearray(img + pad + core + struct.pack("<4I", 0x524F434D, off, len(core), 0))
+        struct.pack_into("<I", out, 4, total)
+        open(a.out, "wb").write(out)
+        print(f"arm32-core: {a.out}: image {len(img)} + core {len(core)} bytes "
+              f"(low {len(low)}, objects {len(objs)} at {obj_lo:#x}, conses {len(conses)} at "
+              f"{cons_lo:#x}, kinds {len(kinds)}); {count} collections; handler depth {handlers}")
+    finally:
+        q.kill()
+        if not a.keep:
+            for f in os.listdir(d):
+                os.unlink(os.path.join(d, f))
+            os.rmdir(d)
+
+
+if __name__ == "__main__":
+    main()

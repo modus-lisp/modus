@@ -4463,6 +4463,81 @@
     (halt)
 "))
 
+;;; THE ARM32 SAVED CORE (boot/boot-arm32-cl.lisp, scripts/arm32-core.py) --
+;;; the i386 core's design on arm32's heap.  The build boots the image once
+;;; under QEMU with a request word at VA #x1040 (QEMU's -device loader puts it in
+;;; RAM before the reset); just before the REPL the image collects into the
+;;; lower semispace -- objects copied UP from its start, conses DOWN from its
+;;; end -- and stops, and the harness reads the low block, the two runs and
+;;; their kind bytes out of the guest and appends them to the image.  A later
+;;; boot's stub copies them back to the same VAs, as a STATIC span below two
+;;; fresh semispaces the collector walks (by kind byte) but never copies, and
+;;; sets the core flag (stub variable +40, VA #x1028); kernel-main then goes
+;;; straight to the REPL.  Only the words the stub computes from the RAM are
+;;; this machine's.
+(when *cl-repl-arm32-p*
+  ;; the low-block slots the prologue zeroes are the restored core's on a core
+  ;; boot (the stub zeroed the whole block on a cold one)
+  (let ((at (search "  (write-string-serial \"MODUS-CL\")" *cli-arch-kernel-prologue*)))
+    (unless at (error "arm32 core: the prologue's banner moved"))
+    (setq *cli-arch-kernel-prologue*
+          (concatenate 'string "  (unless (eql (mem-ref #x1028 :u32) 1)
+" (subseq *cli-arch-kernel-prologue* 0 at) "  )
+" (subseq *cli-arch-kernel-prologue* at))))
+  (setq *cli-arch-override-source*
+        (concatenate 'string *cli-arch-override-source* "
+(defun %core-requested-p () (eql (mem-ref #x1028 :u32) 1))
+;; What a restored core runs before the REPL: a function designator, set before
+;; the save, carried by the heap (i386's).
+(defvar *core-restart-hook* nil)
+(defun %core-pre-restore () t)
+(defun %restore-image () nil)
+(defun %core-post-restore () nil)
+(defun %arm32-core-save-requested-p ()
+  ;; scripts/arm32-core.py's request word: #x5A7EC0 at VA #x1040 (RAM + #x1040)
+  (eql (mem-ref #x1040 :u32) #x5A7EC0))
+(defun %arm32-core-save ()
+  \"Collect until the live data is in the LOWER semispace (the one a cold stub
+   sets up first), say so, and stop: scripts/arm32-core.py reads the guest
+   from here -- VA and VL from the registers, the rest from the Cheney block.
+   Nothing may allocate after the collection but this report.\"
+  (let ((n 0))
+    (loop
+      (let ((c (mem-ref #x10000060 :u32)))
+        (loop (set-alloc-limit (get-alloc-ptr))
+              (let ((probe (cons 1 2)))
+                (unless (eql c (mem-ref #x10000060 :u32)) (return (car probe))))))
+      (setq n (+ n 1))
+      (when (or (< (mem-ref #x10000040 :u32) (mem-ref #x10000048 :u32)) (> n 4))
+        (return nil))))
+  (write-string-serial \"CORE-SAVE\")
+  (write-char-serial 10)
+  (halt))
+"))
+  ;; save just before the REPL, after the last boot-time setq
+  (let* ((k "  (handler-case (cl-serial-repl)
+    (t (c) (write-string-serial \"REPL-DIED: \")")
+         (at (search k *cli-arch-kernel-epilogue*)))
+    (unless at (error "arm32 core: the epilogue's REPL call moved"))
+    (setq *cli-arch-kernel-epilogue*
+          (concatenate 'string (subseq *cli-arch-kernel-epilogue* 0 at)
+                       "  (when (%arm32-core-save-requested-p) (%arm32-core-save))
+"
+                       (subseq *cli-arch-kernel-epilogue* at))))
+  (setq *cli-arch-core-resume* "    (write-string-serial \"MODUS-CORE\")
+    (write-char-serial 10)
+    (when (and (boundp (quote *core-restart-hook*)) *core-restart-hook*)
+      (handler-case (funcall *core-restart-hook*)
+        (t (c) (write-string-serial \"RESTART-HOOK-DIED: \")
+               (handler-case (write-object c) (t (c2) (write-string-serial \"<unprintable>\")))
+               (write-char-serial 10))))
+    (handler-case (cl-serial-repl)
+      (t (c) (write-string-serial \"REPL-DIED: \")
+             (handler-case (write-object c) (t (c2) (write-string-serial \"<unprintable>\")))
+             (write-char-serial 10)))
+    (halt)
+"))
+
 ;;; ============================================================
 ;;; THE SHARED ASSEMBLY
 ;;; ============================================================

@@ -840,11 +840,20 @@ collections.  The heap a form leaves: the allocation pointer (r9) from the QEMU
 monitor's `info registers`, the Cheney block at VA `#x10000040` (`x /10wx`),
 the stub's choices at PA RAM+`#x1000`.
 
+**The saved core** (68k `6755e804`, `192357b4`; i386 `203a00eb`,
+`8bffafff`, `f13554a9`): `scripts/arm32-core.py` boots the image once under
+QEMU and appends boot's survivors -- the low block, the object run and the cons
+run (arm32 copies objects up and conses down), 1.55 MB live -- page-aligned;
+the stub maps those pages in place as a static span the collector walks by kind
+byte and never copies, with fresh semispaces above (512 KB at least).  No boot
+init, no boot-time churn, no second copy.  RAM floor 18 -> 15 MB (both
+boards); the 12.2 MB image is the floor again.
+
 **Not yet ported**, largest first:
-1. **The saved core and the static heap** (68k `6755e804`, `192357b4`,
-   `efd006a3`, `ce8ddab6`; i386 `203a00eb`, `8bffafff`, `f13554a9`): boot
-   once at build time; boot's survivors a static heap walked through a card
-   barrier; a 512 KB young heap; the boot-only code becomes heap.  The floor.
+1. **The rest of the core's story**: a card barrier, so a collection scans only
+   written static cards (68k `efd006a3`; every collection walks all 1.55 MB
+   now), and the boot-only code becoming heap after a restore (i386
+   `8bffafff`, 68k `5e4c03d8`).
 2. **Threaded cold code** (68k `96b056c2`, `092b16e9`: the REPL 11.9 -> 5.5 MB):
    most of the image is code a session never runs.
 3. **Cold code off the RAM** (68k `83550791`, i386's code store) -- on the

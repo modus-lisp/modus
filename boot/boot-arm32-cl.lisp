@@ -381,10 +381,30 @@
       (arm32-add buf +arm-r9+ +arm-r1+ +arm-r0+)                 ; r9 = E
       (arm32-str buf +arm-r9+ +arm-r8+ 0)
       ;; ---- 3. the layout --------------------------------------------------
+      ;; the core's variables start empty (RAM is not zero on a real board)
+      (arm32-mov-imm buf +arm-r0+ 0 0)
+      (dolist (off '(32 36 40 44 48 52 56)) (arm32-str buf +arm-r0+ +arm-r8+ off))
       ;; pool = R + #x10000 + length, up to 4 KB
       (imm +arm-r1+ (+ R +arm32-cl-load-va+))
       (arm32-ldr buf +arm-r2+ +arm-r1+ 4)
       (arm32-add buf +arm-r1+ +arm-r1+ +arm-r2+)
+      ;; A SAVED CORE (scripts/arm32-core.py) ends the file: its last 16 bytes
+      ;; are "MCOR", the core's offset in the image, its length, 0.  The core
+      ;; itself begins "MOC1".  Its PA goes to +56 (0: none).
+      (let ((none (lbl)))
+        (arm32-ldr buf +arm-r5+ +arm-r1+ -16)
+        (imm +arm-r6+ #x524F434D)                                ; "MCOR"
+        (arm32-cmp buf +arm-r5+ +arm-r6+)
+        (bc +arm-cc-ne+ none)
+        (arm32-ldr buf +arm-r6+ +arm-r1+ -12)
+        (imm +arm-r7+ (+ R +arm32-cl-load-va+))
+        (arm32-add buf +arm-r6+ +arm-r6+ +arm-r7+)
+        (arm32-ldr buf +arm-r5+ +arm-r6+ 0)
+        (imm +arm-r7+ #x31434F4D)                                ; "MOC1"
+        (arm32-cmp buf +arm-r5+ +arm-r7+)
+        (bc +arm-cc-ne+ none)
+        (arm32-str buf +arm-r6+ +arm-r8+ 56)
+        (here none))
       (imm +arm-r2+ #xFFF)
       (arm32-add buf +arm-r1+ +arm-r1+ +arm-r2+)
       (round-down +arm-r1+ 12)
@@ -412,9 +432,44 @@
       (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r5+)
       (imm +arm-r4+ (+ #x1000 extra-bytes))                       ; NIL's page, extras
       (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r4+)
+      ;; A CORE BOOT: the low block, the two runs and their kind bytes are the
+      ;; core's own pages, mapped in place (scripts/arm32-core.py lays each out
+      ;; on a page); only the semispaces from B and their kind bytes take RAM.
+      (let ((cold (lbl)) (ok (lbl)) (nomem (lbl)) (laid (lbl)))
+        (arm32-ldr buf +arm-r7+ +arm-r8+ 56)
+        (arm32-cmp-imm buf +arm-r7+ 0 0)
+        (bc +arm-cc-eq+ cold)
+        (loop for (hoff voff) in '((8 32) (12 36) (16 48) (20 52) (32 44))
+              do (arm32-ldr buf +arm-r4+ +arm-r7+ hoff)
+                 (arm32-str buf +arm-r4+ +arm-r8+ voff))
+        (arm32-ldr buf +arm-r4+ +arm-r8+ 44)                     ; B
+        (arm32-dp-reg buf +arm-dp-sub+ +arm-r3+ +arm-r2+ +arm-r1+ :s 1)
+        (bc +arm-cc-mi+ nomem)
+        (arm32-dp-reg buf +arm-dp-sub+ +arm-r3+ +arm-r3+ +arm-r3+
+                      :shift-type +arm-shift-lsr+ :shift-amt 4)
+        (round-down +arm-r3+ 16)                                 ; 64 KB steps
+        (imm +arm-r5+ *arm32-cl-max-heap*)
+        (arm32-cmp buf +arm-r3+ +arm-r5+)
+        (arm32-mov-cond buf +arm-cc-hi+ +arm-r3+ +arm-r5+)
+        (imm +arm-r5+ (+ +linux-arm32-heap-addr+ +linux-arm32-heap-size+))
+        (arm32-sub buf +arm-r5+ +arm-r5+ +arm-r4+)               ; below the guard
+        (arm32-cmp buf +arm-r3+ +arm-r5+)
+        (arm32-mov-cond buf +arm-cc-hi+ +arm-r3+ +arm-r5+)
+        (round-down +arm-r3+ 16)
+        (imm +arm-r5+ #x80000)                                   ; 512 KB at least
+        (arm32-cmp buf +arm-r3+ +arm-r5+)
+        (bc +arm-cc-cc+ nomem)
+        (arm32-lsr-imm buf +arm-r5+ +arm-r3+ 1)
+        (arm32-str buf +arm-r5+ +arm-r8+ 16)                     ; semispace size
+        (arm32-add buf +arm-r5+ +arm-r4+ +arm-r3+)
+        (imm +arm-r6+ +linux-arm32-heap-addr+)
+        (arm32-sub buf +arm-r5+ +arm-r5+ +arm-r6+)
+        (arm32-lsr-imm buf +arm-r5+ +arm-r5+ 4)
+        (arm32-str buf +arm-r5+ +arm-r8+ 20)                     ; kind bytes, all
+        (arm32-b buf laid)
+        (here cold)
       ;; avail = r2 - pool (signed: it can be negative)
       (arm32-dp-reg buf +arm-dp-sub+ +arm-r3+ +arm-r2+ +arm-r1+ :s 1)
-      (let ((ok (lbl)) (nomem (lbl)))
         (bc +arm-cc-mi+ nomem)
         ;; span = avail - avail/16, to 256 KB, capped
         (arm32-dp-reg buf +arm-dp-sub+ +arm-r3+ +arm-r3+ +arm-r3+
@@ -429,11 +484,14 @@
         (here nomem)
         (arm32-emit-pcrel-addr buf +arm-r0+ msg-nomem)
         (arm32-b buf fatal)
-        (here ok))
+        (here ok)
       (arm32-lsr-imm buf +arm-r4+ +arm-r3+ 1)
       (arm32-str buf +arm-r4+ +arm-r8+ 16)                       ; midpoint
       (arm32-lsr-imm buf +arm-r4+ +arm-r3+ 4)
       (arm32-str buf +arm-r4+ +arm-r8+ 20)                       ; kind bytes
+      (imm +arm-r4+ +linux-arm32-heap-addr+)
+      (arm32-str buf +arm-r4+ +arm-r8+ 44)                       ; B: the heap's base
+        (here laid))
       ;; ---- 4. the L1 table -------------------------------------------------
       (arm32-ldr buf +arm-r0+ +arm-r8+ 8)
       (imm +arm-r1+ 4096)
@@ -474,10 +532,57 @@
                (arm32-str buf +arm-r10+ +arm-r8+ 4)
                (imm +arm-r3+ (arm32-cl-small-page))
                (arm32-bl buf map-pages)))
-        (pages +linux-arm32-heap-addr+
-               (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 16)
-                          (arm32-add buf +arm-r2+ +arm-r2+ +arm-r2+)))
-        (pages kind-va (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 20)))
+        (let ((cold (lbl)) (both (lbl)))
+          (arm32-ldr buf +arm-r0+ +arm-r8+ 56)
+          (arm32-cmp-imm buf +arm-r0+ 0 0)
+          (bc +arm-cc-eq+ cold)
+          ;; a core boot: the core's pages in place -- the low block, the
+          ;; object run, the cons run, the static kind bytes -- through a PA
+          ;; cursor at +60; then the semispaces from B and the rest of the kind
+          ;; map from the pool
+          (flet ((at (va-fn bytes-fn)
+                   (funcall bytes-fn)
+                   (funcall va-fn)
+                   (arm32-ldr buf +arm-r1+ +arm-r8+ 60)
+                   (arm32-add buf +arm-r10+ +arm-r1+ +arm-r2+)
+                   (arm32-str buf +arm-r10+ +arm-r8+ 60)
+                   (imm +arm-r3+ (arm32-cl-small-page))
+                   (arm32-bl buf map-pages))
+                 (pgup (r) (imm +arm-r12+ #xFFF) (arm32-add buf r r +arm-r12+) (round-down r 12)))
+            (arm32-ldr buf +arm-r0+ +arm-r8+ 56)
+            (arm32-add-imm buf +arm-r0+ +arm-r0+ 10 1)           ; past the header page
+            (arm32-str buf +arm-r0+ +arm-r8+ 60)
+            (at (lambda () (imm +arm-r0+ +linux-arm32-heap-addr+))
+                (lambda () (imm +arm-r2+ alloc-start)))
+            (at (lambda () (arm32-ldr buf +arm-r0+ +arm-r8+ 32))
+                (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 36) (pgup +arm-r2+)
+                           (arm32-ldr buf +arm-r0+ +arm-r8+ 32)
+                           (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r0+)))
+            (at (lambda () (arm32-ldr buf +arm-r0+ +arm-r8+ 48) (round-down +arm-r0+ 12))
+                (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 52) (pgup +arm-r2+)
+                           (arm32-ldr buf +arm-r0+ +arm-r8+ 48) (round-down +arm-r0+ 12)
+                           (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r0+)))
+            (at (lambda () (imm +arm-r0+ kind-va))
+                (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
+                           (arm32-ldr buf +arm-r2+ +arm-r2+ 24))))
+          (pages (lambda () (arm32-ldr buf +arm-r0+ +arm-r8+ 44))
+                 (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 16)
+                            (arm32-add buf +arm-r2+ +arm-r2+ +arm-r2+)))
+          (pages (lambda () (arm32-ldr buf +arm-r0+ +arm-r8+ 56)
+                            (arm32-ldr buf +arm-r0+ +arm-r0+ 24)
+                            (imm +arm-r12+ kind-va)
+                            (arm32-add buf +arm-r0+ +arm-r0+ +arm-r12+))
+                 (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 20)
+                            (arm32-ldr buf +arm-r0+ +arm-r8+ 56)
+                            (arm32-ldr buf +arm-r0+ +arm-r0+ 24)
+                            (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r0+)))
+          (arm32-b buf both)
+          (here cold)
+          (pages +linux-arm32-heap-addr+
+                 (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 16)
+                            (arm32-add buf +arm-r2+ +arm-r2+ +arm-r2+)))
+          (pages kind-va (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 20)))
+          (here both))
         (pages (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 24)
                           (imm +arm-r0+ +arm32-cl-stack-top+)
                           (arm32-sub buf +arm-r0+ +arm-r0+ +arm-r2+))
@@ -531,15 +636,33 @@
           (arm32-str buf +arm-r1+ +arm-r0+ 8)))
       (imm +arm-r8+ +arm32-cl-vars-va+)
       (arm32-load-imm32 buf +arm-sp+ +arm32-cl-stack-top+)
-      ;; the fixed block (hosted: a fresh mmap)
-      (imm +arm-r0+ +linux-arm32-heap-addr+)
-      (imm +arm-r1+ (floor alloc-start 4))
-      (zero-words +arm-r0+ +arm-r1+)
-      ;; the kind map
-      (imm +arm-r0+ kind-va)
-      (arm32-ldr buf +arm-r1+ +arm-r8+ 20)
-      (arm32-lsr-imm buf +arm-r1+ +arm-r1+ 2)
-      (zero-words +arm-r0+ +arm-r1+)
+      ;; the kind map, zeroed past what the core brought (all of it, cold);
+      ;; a cold boot zeroes the fixed block (hosted: a fresh mmap)
+      (let ((cold (lbl)) (done (lbl)))
+        (arm32-ldr buf +arm-r7+ +arm-r8+ 56)
+        (arm32-cmp-imm buf +arm-r7+ 0 0)
+        (bc +arm-cc-eq+ cold)
+        (imm +arm-r0+ R)
+        (arm32-sub buf +arm-r7+ +arm-r7+ +arm-r0+)               ; the header's VA
+        (arm32-ldr buf +arm-r2+ +arm-r7+ 24)                     ; static kind bytes
+        (imm +arm-r0+ kind-va)
+        (arm32-add buf +arm-r0+ +arm-r0+ +arm-r2+)
+        (arm32-ldr buf +arm-r1+ +arm-r8+ 20)
+        (arm32-sub buf +arm-r1+ +arm-r1+ +arm-r2+)
+        (arm32-lsr-imm buf +arm-r1+ +arm-r1+ 2)
+        (zero-words +arm-r0+ +arm-r1+)
+        (arm32-mov-imm buf +arm-r0+ 0 1)
+        (arm32-str buf +arm-r0+ +arm-r8+ 40)                     ; the core flag
+        (arm32-b buf done)
+        (here cold)
+        (imm +arm-r0+ kind-va)
+        (arm32-ldr buf +arm-r1+ +arm-r8+ 20)
+        (arm32-lsr-imm buf +arm-r1+ +arm-r1+ 2)
+        (zero-words +arm-r0+ +arm-r1+)
+        (imm +arm-r0+ +linux-arm32-heap-addr+)
+        (imm +arm-r1+ (floor alloc-start 4))
+        (zero-words +arm-r0+ +arm-r1+)
+        (here done))
       ;; NIL's page: 1024 words of NIL, as the hosted stub writes it
       (arm32-load-imm32 buf +arm-r0+ +arm32-cl-nil-va+)
       (arm32-load-imm32 buf +arm-r12+ +nil-value+)
@@ -553,9 +676,14 @@
         (bc +arm-cc-ne+ fill))
       ;; From the midpoint: lr = midpoint, r12 = space_size, r1 = margin
       ;; = min(1 MB, space_size/4) 16-aligned -- the collector's rule exactly
-      ;; (boot-linux-arm32's EMIT-LINUX-ARM32-ENTRY).
+      ;; (boot-linux-arm32's EMIT-LINUX-ARM32-ENTRY).  A core boot's semispaces
+      ;; start at B with nothing below them: from B, to B + S, space S.
       (arm32-ldr buf +arm-lr+ +arm-r8+ 16)
+      (arm32-ldr buf +arm-r6+ +arm-r8+ 44)                       ; B
+      (arm32-ldr buf +arm-r12+ +arm-r8+ 40)
+      (arm32-cmp-imm buf +arm-r12+ 0 0)
       (imm +arm-r12+ alloc-start)
+      (arm32-mov-imm-cond buf +arm-cc-ne+ +arm-r12+ 0 0)          ; core: no low block below
       (arm32-sub buf +arm-r12+ +arm-lr+ +arm-r12+)
       (arm32-lsr-imm buf +arm-r1+ +arm-r12+ 2)
       (arm32-bic-imm buf +arm-r1+ +arm-r1+ 0 15)
@@ -563,8 +691,7 @@
       (arm32-cmp buf +arm-r1+ +arm-r2+)
       (arm32-mov-cond buf +arm-cc-hi+ +arm-r1+ +arm-r2+)
       ;; allocation registers + region 0's control block
-      (imm +arm-r6+ +linux-arm32-heap-addr+)
-      (imm +arm-r2+ alloc-start)
+      (arm32-sub buf +arm-r2+ +arm-lr+ +arm-r12+)                ; alloc-start, or 0
       (arm32-add buf +arm-r9+ +arm-r6+ +arm-r2+)                 ; VA
       (arm32-add buf +arm-r10+ +arm-r6+ +arm-lr+)
       (arm32-sub buf +arm-r10+ +arm-r10+ +arm-r1+)               ; VL
@@ -576,6 +703,15 @@
       (arm32-mov buf +arm-r3+ +arm-sp+)
       (arm32-str buf +arm-r3+ +arm-r2+ 24)                       ; [0x58] stack_base
       (arm32-mov-imm buf +arm-r3+ 0 0)
+      (arm32-ldr buf +arm-r4+ +arm-r8+ 40)
+      (arm32-cmp-imm buf +arm-r4+ 0 0)
+      (arm32-ldr buf +arm-r4+ +arm-r8+ 56)
+      (let ((cold (lbl)))
+        (bc +arm-cc-eq+ cold)
+        (imm +arm-r5+ R)
+        (arm32-sub buf +arm-r4+ +arm-r4+ +arm-r5+)
+        (arm32-ldr buf +arm-r3+ +arm-r4+ 4)                     ; the core's count
+        (here cold))
       (arm32-str buf +arm-r3+ +arm-r2+ 32)                       ; [0x60] gc_count
       (arm32-load-imm32 buf +arm-r8+ +nil-value+)
       (arm32-mov-imm buf +arm-r11+ 0 0)                          ; base frame

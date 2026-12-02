@@ -1279,7 +1279,23 @@ QEMU passes, and the clock from an SP804 timer (traps #x0310/#x0311,
 `*ARM32-CL-CLOCK*`; the Pi reads its BCM2835 system timer the same way).
 Boards are `*ARM32-CL-BOARDS*` in `boot/boot-arm32-cl.lisp`.  The batteries
 (floats included) answer identically to the virt/VFP image; the clock matches
-wall time.  The checked multiply's SMULL obeys ARMv5's RdHi/RdLo/Rm rule.  The translator's
+wall time.  The checked multiply's SMULL obeys ARMv5's RdHi/RdLo/Rm rule.
+
+**A saved core (`scripts/arm32-core.py IMAGE OUT --board B --mb 20`).**  The
+harness boots the image under QEMU with a request word at RAM + `#x1040`
+(`-device loader`); just before the REPL it collects into the lower semispace
+and stops (`%ARM32-CORE-SAVE`), and the harness reads out the low block, the
+OBJECT run `[from_start, VA)` and the CONS run `[VL + margin, from_end)` (arm32
+copies objects up, conses down) with their kind bytes, checks boot wrote nothing
+into the image, and appends them page-aligned with a trailer ("MCOR").  The stub
+MAPS the core's own pages in place -- no copy -- as a STATIC span below two fresh
+semispaces at B; the collector walks the span every collection by kind byte
+(object / cons / skip) and never copies it; stub variable +40 (VA `#x1028`) says
+a core was restored and kernel-main goes straight to the REPL.  Save with the
+smallest `--mb` that boots: the gap between the runs costs kind bytes.  Measured
+(virt and versatilepb): core 1.97 MB (1.55 MB live), prompt with no boot init,
+batteries identical to a cold boot, churn correct at 15 MB through 308
+collections; RAM floor 18 -> 15 MB.  The translator's
 `*ARM32-CL-BARE*` mode (`ARM32-SET-CL-BARE-MODE`) is BARE traps over the HOSTED
 layout — globals `#x10000A00`, handler block `#x10000000`, and the native
 collector with the hosted geometry — so nothing in the collector or the runtime

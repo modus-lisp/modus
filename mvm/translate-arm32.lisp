@@ -497,6 +497,10 @@
   "CMP Rn, #imm"
   (arm32-dp-imm buf +arm-dp-cmp+ 0 rn rotate imm8 :s 1))
 
+(defun arm32-cmp-imm-cond (buf cond rn rotate imm8)
+  "CMP<cond> Rn, #imm"
+  (arm32-dp-imm buf +arm-dp-cmp+ 0 rn rotate imm8 :s 1 :cond cond))
+
 (defun arm32-tst (buf rn rm)
   "TST Rn, Rm  (AND with result discarded, sets flags)"
   (arm32-dp-reg buf +arm-dp-tst+ 0 rn rm :s 1))
@@ -3433,7 +3437,8 @@
 
 (defun arm32-emit-object-size (buf dst header sub)
   "DST = the byte size of the object whose HEADER word is in HEADER, aligned to
-   16.  SUB is clobbered with the subtag.  u8 vectors (#x11) count bytes, f32
+   16.  SUB is clobbered with the subtag.  u8 vectors (#x11) and narrow
+   strings (#x13) count bytes, f32
    vectors (#x12) 4-byte lanes, everything else words; all have the 4-byte
    header.  Mirrors every arm32 allocation site."
   (let ((n1 (mvm-make-label)) (n2 (mvm-make-label)) (al (mvm-make-label)))
@@ -3445,7 +3450,10 @@
     (arm32-add-imm buf dst dst 0 4)
     (arm32-b buf al)
     (arm32-emit-label buf n1)
+    ;; u8 vectors and narrow strings (#x13, a u8 vector with its subtag
+    ;; rewritten: MODUS_NARROW_STRINGS) count BYTES
     (arm32-cmp-imm buf sub 0 #x11)
+    (arm32-cmp-imm-cond buf +arm-cc-ne+ sub 0 #x13)
     (arm32-b-cond buf +arm-cc-ne+ n2)
     (arm32-add-imm buf dst dst 0 4)
     (arm32-b buf al)
@@ -3529,7 +3537,7 @@
           (arm32-emit-object-size buf +arm-r1+ +arm-r12+ +arm-r2+)
           (arm32-add buf +arm-r3+ +arm-r10+ +arm-r1+)
           (arm32-push buf (ash 1 +arm-r3+))                      ; [sp] = next
-          (dolist (st '(#x10 #x11 #x12 #x14 #x16 #x60 #x64 #x65 #x66))
+          (dolist (st '(#x10 #x11 #x12 #x13 #x14 #x16 #x60 #x64 #x65 #x66))
             (arm32-cmp-imm buf +arm-r2+ 0 st)
             (arm32-b-cond buf +arm-cc-eq+ leaf))
           (arm32-lsr-imm buf +arm-r3+ +arm-r12+ 8)               ; count

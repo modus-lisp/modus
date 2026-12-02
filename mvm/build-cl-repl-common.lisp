@@ -3821,9 +3821,10 @@
 ;;; :MAC68K: the 68k REPL's size switches, as mvm/build-68k-cli.lisp reads them.
 ;;; MODUS_NARROW_STRINGS=1: the reader and the name tables make one-byte
 ;;; strings, and pooled literals are narrow (set below, once MODUS.MVM exists).
-;;; MODUS_SMALL_IMAGE is build-cli-common's own.  Bare i386 the same: its
-;;; collector sizes #x13 as bytes (translate-i386's copy_object and typed walk).
-(when (and (or *cl-repl-mac68k-p* *cl-repl-i386-p*)
+;;; MODUS_SMALL_IMAGE is build-cli-common's own.  Bare i386 and bare arm32 the
+;;; same: their collectors size #x13 as bytes (translate-i386's copy_object and
+;;; typed walk, translate-arm32's ARM32-EMIT-OBJECT-SIZE) and never scan it.
+(when (and (or *cl-repl-mac68k-p* *cl-repl-i386-p* *cl-repl-arm32-p*)
            (let ((v (sb-ext:posix-getenv "MODUS_NARROW_STRINGS")))
              (and v (> (length v) 0) (string/= v "0"))))
   (setq *cli-arch-override-source*
@@ -3835,7 +3836,7 @@
                      "(defun %base-subseq-p () t)" (string #\Newline)
                      ;; and every fresh string is narrow (compiler.lisp *BASE-STRINGS-ONLY*)
                      (if (or (equal (sb-ext:posix-getenv "MODUS_68K_WIDE_STRINGS") "1")
-                             (and *cl-repl-i386-p*
+                             (and (or *cl-repl-i386-p* *cl-repl-arm32-p*)
                                   (equal (sb-ext:posix-getenv "MODUS_WIDE_STRINGS") "1")))
                          ""
                          "(defun %base-strings-only-p () t)")
@@ -4522,7 +4523,7 @@
 ;; resident image), every fresh string narrow (MODUS_WIDE_STRINGS=1 keeps wide
 ;; ones), and with MODUS_SMALL_IMAGE one pooled object per distinct string and
 ;; no NFN table, which nothing reads at run time.
-(when (and cl-user::*cl-repl-i386-p*
+(when (and (or cl-user::*cl-repl-i386-p* cl-user::*cl-repl-arm32-p*)
            (boundp 'cl-user::*68k-pool-narrow*) cl-user::*68k-pool-narrow*)
   (setq *pool-narrow-strings* t)
   (unless (equal (sb-ext:posix-getenv "MODUS_WIDE_STRINGS") "1")

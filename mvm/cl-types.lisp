@@ -293,77 +293,63 @@
       (setq acc (%float-add acc term))
       (setq n (+ n 1)))))
 
-(defun %ksin-f (x)
-  "fdlibm __kernel_sin: sin X for |X| <= pi/4."
-  ;; Horner one step per binding: nested, the 32-bit back ends run out of
-  ;; their 12 temporaries (i386/arm32/riscv32 failed to build).
-  (let* ((z (%float-mul x x))
-         (v (%float-mul z x))
-         (r1 (%dbl #x3DE5D93A #x5ACFD57C))
-         (r2 (%float-add (%dbl #xBE5AE5E6 #x8A2B9CEB) (%float-mul z r1)))
-         (r3 (%float-add (%dbl #x3EC71DE3 #x57B1FE7D) (%float-mul z r2)))
-         (r4 (%float-add (%dbl #xBF2A01A0 #x19C161D5) (%float-mul z r3)))
-         (r (%float-add (%dbl #x3F811111 #x1110F8A6) (%float-mul z r4))))
-    (%float-add x (%float-mul v (%float-add (%dbl #xBFC55555 #x55555549)
-                                            (%float-mul z r))))))
+(defun %trig-small-f (x shift)
+  "sin X (SHIFT 0) or cos X (SHIFT 1) of a double |X| < 65536: fdlibm's medium
+   reduction (pi/2 split hi/lo so N*hi is exact) and its kernels __kernel_sin and
+   __kernel_cos, both computed and the quadrant's chosen.  Declared doubles in a
+   call-free scope, so on a target with double FP ops it is all registers and
+   the result is the one box; the old version's %FLOAT-MUL steps and %DBL
+   constants made ~2 KB a call.  Bit-identical to it (N is rounded to even here,
+   half away from zero there: both leave |R| <= pi/4).  The trees are left-deep,
+   at most one right operand a tree itself, to fit the 32-bit back ends'
+   temporaries, as %EXP-F-GENERAL's."
+  ;; The literals' bits: 2/pi #x3FE45F306DC9C883, pi/2 hi #x3FF921FB54400000,
+  ;; lo #x3DD0B4611A626331; the kernels' S1..S6 and C1..C6 are fdlibm's.
+  ;; N = X 2/pi to the nearest integer, as a double: 1.5 2^52 added and taken
+  ;; away (|X 2/pi| < 2^51 here).
+  (let* ((xd x)
+         (fn (- (+ (* xd 0.6366197723675814d0) 6755399441055744d0) 6755399441055744d0))
+         (q (logand (+ (the fixnum (truncate fn)) shift) 3))
+         (r (- (- xd (* fn 1.5707963267341256d0)) (* fn 6.077100506506192d-11)))
+         (z (* r r))
+         ;; __kernel_sin: r + r z (S1 + z (S2 + z (S3 + z (S4 + z (S5 + z S6)))))
+         (s (+ (* (* z r)
+                  (+ (* (+ (* (+ (* (+ (* (+ (* z 1.58969099521155d-10) -2.5050760253406863d-8)
+                                           z) 2.7557313707070068d-6)
+                                     z) -1.984126982985795d-4)
+                               z) 0.00833333333332249d0)
+                         z) -0.16666666666666632d0))
+               r))
+         ;; __kernel_cos: w + (((1 - w) - z/2) + z z (C1 + z (C2 + ... + z C6))), w = 1 - z/2
+         (w (- 1d0 (* z 0.5d0)))
+         (c (+ (+ (- (- 1d0 w) (* z 0.5d0))
+                  (* (* (+ (* (+ (* (+ (* (+ (* (+ (* z -1.1359647557788195d-11) 2.087572321298175d-9)
+                                                 z) -2.7557314351390663d-7)
+                                           z) 2.480158728947673d-5)
+                                     z) -0.001388888888887411d0)
+                               z) 0.0416666666666666d0)
+                        z)
+                     z))
+               w)))
+    (declare (type double-float xd fn r z s w c) (type fixnum q))
+    (if (= q 0) s (if (= q 1) c (if (= q 2) (- s) (- c))))))
 
-(defun %kcos-f (x)
-  "fdlibm __kernel_cos: cos X for |X| <= pi/4."
-  ;; Horner one step per binding, as in %KSIN-F.
-  (let* ((z (%float-mul x x))
-         (r1 (%dbl #xBDA8FAE9 #xBE8838D4))
-         (r2 (%float-add (%dbl #x3E21EE9E #xBDB4B1C4) (%float-mul z r1)))
-         (r3 (%float-add (%dbl #xBE927E4F #x809C52AD) (%float-mul z r2)))
-         (r4 (%float-add (%dbl #x3EFA01A0 #x19CB1590) (%float-mul z r3)))
-         (r5 (%float-add (%dbl #xBF56C16C #x16C15177) (%float-mul z r4)))
-         (r6 (%float-add (%dbl #x3FA55555 #x5555554C) (%float-mul z r5)))
-         (r (%float-mul z r6))
-         (hz (%float-mul (%dbl #x3FE00000 0) z))
-         (w (%float-sub (%f-one) hz)))
-    (%float-add w (%float-add (%float-sub (%float-sub (%f-one) w) hz)
-                              (%float-mul z r)))))
-
-(defun %trig-quadrant-f (x)
-  "X (finite double) as (N . R) with X = N*pi/2 + R and |R| <= ~pi/4, by
-   fdlibm's medium reduction (pi/2 split hi/lo so N*hi is exact).  A large X
-   is first brought into [-pi, pi] exactly."
-  (let* ((x (if (%float-lt-p (%float-abs x) (%fl 65536)) x (%trig-reduce-exact x)))
-         (n (%float-round-to-int (%float-mul x (%dbl #x3FE45F30 #x6DC9C883))))
-         (fn (%fl n))
-         (r (%float-sub (%float-sub x (%float-mul fn (%dbl #x3FF921FB #x54400000)))
-                        (%float-mul fn (%dbl #x3DD0B461 #x1A626331)))))
-    (cons n r)))
+(defun %trig-f (x shift)
+  "sin X (SHIFT 0) or cos X (SHIFT 1) of any double X."
+  (cond ((%float-nonfinite-p x) (%float-sub x x))
+        ((let ((xd x)) (declare (type double-float xd)) (< (abs xd) 65536d0))
+         (%trig-small-f x shift))
+        (t (%trig-small-f (%trig-reduce-exact x) shift))))
 
 (defun %sin-f (x)
-  "sin of double X (full-range): quadrant reduction plus fdlibm kernels.  The
-   old Taylor series over [-pi, pi] lost two ulps near pi/2 --
-   (sin (/ pi 2)) was 1.0000000000000002d0 (upstream SIN.16-19 once the
-   epsilons were right)."
-  (if (%float-nonfinite-p x)
-      (%float-sub x x)
-      (let* ((q (%trig-quadrant-f x)) (r (cdr q)))
-        (case (logand (car q) 3)
-          (0 (%ksin-f r))
-          (1 (%kcos-f r))
-          (2 (%float-neg (%ksin-f r)))
-          (t (%float-neg (%kcos-f r)))))))
+  "sin of double X (full-range).  The old Taylor series over [-pi, pi] lost two
+   ulps near pi/2 -- (sin (/ pi 2)) was 1.0000000000000002d0 (upstream SIN.16-19
+   once the epsilons were right)."
+  (%trig-f x 0))
 
 (defun %cos-f (x)
   "cos of double X (full-range); see %SIN-F."
-  (if (%float-nonfinite-p x)
-      (%float-sub x x)
-      (let* ((q (%trig-quadrant-f x)) (r (cdr q)))
-        (case (logand (car q) 3)
-          (0 (%kcos-f r))
-          (1 (%float-neg (%ksin-f r)))
-          (2 (%float-neg (%kcos-f r)))
-          (t (%ksin-f r))))))
-
-
-
-
-
-
+  (%trig-f x 1))
 
 (defun %float-infinite-p (x)
   "X (a boxed float) is +inf or -inf, by its IEEE bits.  Not by comparison:
@@ -2031,7 +2017,12 @@
 ;; of ANSI tests that pass the predicate through funcall/mapcar/etc.
 (defun not (x) (if x nil t))
 (defun null (x) (if x nil t))
-(defun zerop (x) (= x 0))
+(defun zerop (x)
+  ;; a double compared in register; (= x 0) converted the 0 to a boxed double.
+  ;; <= and >= both, so a NaN is not zero.
+  (if (and (= (obj-subtag x) #x60) (= (%prim-array-length x) 4))
+      (let ((d x)) (declare (type double-float d)) (and (<= d 0d0) (>= d 0d0)))
+      (= x 0)))
 
 ;; Selectors — needed as defuns so `#'second` etc. have fdefinition entries
 ;; for function-designator contexts (SORT :KEY #'SECOND, mapcar #'FIRST, etc.).
@@ -2187,8 +2178,11 @@
 ;; compiled body the compiler emits the :div / :mod opcode directly).
 
 (defun floor (n &rest rest)
-  (cond
-    ((null rest)
+  (if (null rest) (%floor1 n) (%floor2 n (car rest))))
+
+(defun %floor1 (n)
+  "One-argument FLOOR; the compiler's FLOOR expansion calls it (a call to the
+   defun conses its &REST)."
      ;; 1-arg: integer is itself.  Ratio must route through 2-arg
      ;; floor on num/denom so the toward-negative-infinity adjustment
      ;; fires.  Plain (truncate ratio) goes toward zero, giving the
@@ -2197,6 +2191,14 @@
      ;; arm's remainder is n - q (a RATIO), not the integer remainder of
      ;; num/den: (floor 1/3) => 0, 1/3.
      (cond ((integerp n) (values n 0))
+           ;; a double below 5e8 (a fixnum on every target): truncated in
+           ;; register (FP-TOI, else %TRUNC1-GENERIC -- never this function),
+           ;; and the remainder the one box; the arms below make ~4 boxes
+           ((and (= (obj-subtag n) #x60) (= (%prim-array-length n) 4)
+                 (let ((d n)) (declare (type double-float d)) (< (abs d) 5.0d8)))
+            (let* ((d n) (q (the fixnum (truncate d))) (r (- d (float q 1d0))))
+              (declare (type double-float d r) (type fixnum q))
+              (if (< r 0d0) (values (- q 1) (- d (float (- q 1) 1d0))) (values q r))))
            ((ratiop n) (let ((q (floor (aref n 0) (aref n 1))))
                          (values q (- n q))))
            ;; Float: q = ⌊n⌋ (toward -inf), r = n - q (a FLOAT in [0,1)).
@@ -2214,7 +2216,6 @@
                                (- tz 1) tz)))
                     (values q (generic-subtract n q))))))
            (t (truncate n))))
-    (t (%floor2 n (car rest)))))
 
 (defun %floor2 (n d)
   "Two-argument FLOOR.  The compiler's FLOOR expansion divides two fixnums
@@ -2235,9 +2236,19 @@
         (values q r))))
 
 (defun ceiling (n &rest rest)
-  (cond
-    ((null rest)
+  (if (null rest) (%ceiling1 n) (%ceiling2 n (car rest))))
+
+(defun %ceiling1 (n)
+  "One-argument CEILING; the compiler's CEILING expansion calls it."
      (cond ((integerp n) (values n 0))
+           ;; a double below 5e8 (a fixnum on every target): truncated in
+           ;; register (FP-TOI, else %TRUNC1-GENERIC -- never this function),
+           ;; and the remainder the one box; the arms below make ~4 boxes
+           ((and (= (obj-subtag n) #x60) (= (%prim-array-length n) 4)
+                 (let ((d n)) (declare (type double-float d)) (< (abs d) 5.0d8)))
+            (let* ((d n) (q (the fixnum (truncate d))) (r (- d (float q 1d0))))
+              (declare (type double-float d r) (type fixnum q))
+              (if (> r 0d0) (values (+ q 1) (- d (float (+ q 1) 1d0))) (values q r))))
            ((ratiop n) (let ((q (ceiling (aref n 0) (aref n 1))))
                          (values q (- n q))))
            ;; Float: q = ⌈n⌉ (toward +inf), r = n - q (a FLOAT in (-1,0]).
@@ -2254,24 +2265,41 @@
                                (+ tz 1) tz)))
                     (values q (generic-subtract n q))))))
            (t (truncate n))))
-    (t
-     (let ((d (car rest)))
+
+(defun %ceiling2 (n d)
+  "Two-argument CEILING; the compiler's CEILING expansion divides two fixnums
+   inline and calls this for everything else."
        (multiple-value-bind (q r) (truncate n d)
          ;; ceiling = toward positive infinity.  If r != 0 and signs of
          ;; r and d agree, q = q + 1, r = r - d.
          (if (and (not (= r 0))
                   (if (< d 0) (< r 0) (> r 0)))
              (values (+ q 1) (- r d))
-             (values q r)))))))
+             (values q r))))
 
 (defun round (n &rest rest)
   ;; CLHS: round takes &optional divisor — extra args should signal.
   ;; ROUND.error.2: (round 1.0 1 nil) → program-error.
   (when (and (consp rest) (consp (cdr rest)))
     (%signal-program-error))
-  (cond
-    ((null rest)
+  (if (null rest) (%round1 n) (%round2 n (car rest))))
+
+(defun %round1 (n)
+  "One-argument ROUND; the compiler's ROUND expansion calls it."
      (cond ((integerp n) (values n 0))
+           ;; a double below 5e8 (a fixnum on every target): truncated in
+           ;; register (FP-TOI, else %TRUNC1-GENERIC -- never this function),
+           ;; and the remainder the one box; the arms below make ~4 boxes
+           ((and (= (obj-subtag n) #x60) (= (%prim-array-length n) 4)
+                 (let ((d n)) (declare (type double-float d)) (< (abs d) 5.0d8)))
+            (let* ((d n) (q (the fixnum (truncate d))) (r (- d (float q 1d0))))
+              (declare (type double-float d r) (type fixnum q))
+              ;; a tie (|r| = 1/2) to the even q; tests the register scope takes
+              (cond ((or (< 0.5d0 r) (and (not (< r 0.5d0)) (= (logand q 1) 1)))
+                     (values (+ q 1) (- d (float (+ q 1) 1d0))))
+                    ((or (< r -0.5d0) (and (not (< -0.5d0 r)) (= (logand q 1) 1)))
+                     (values (- q 1) (- d (float (- q 1) 1d0))))
+                    (t (values q r)))))
            ((ratiop n)
             ;; CL: (round 1/2) → 0, 1/2 — remainder is the ratio
             ;; difference, NOT the integer truncate remainder.  Compute
@@ -2291,8 +2319,9 @@
                         (t (if (oddp fl) (+ fl 1) fl)))))            ; tie→even
               (values q (generic-subtract n q))))
            (t (truncate n))))
-    (t
-     (let ((d (car rest)))
+
+(defun %round2 (n d)
+  "Two-argument ROUND; the compiler's ROUND expansion calls it."
        (multiple-value-bind (q r) (truncate n d)
          ;; round to nearest, ties to even.  |r| compared to |d|/2.
          (let ((abs-r (if (< r 0) (- r) r))
@@ -2313,7 +2342,7 @@
                     (if (if (< d 0) (> r 0) (< r 0))
                         (values (- q 1) (+ r d))
                         (values (+ q 1) (- r d)))
-                    (values q r))))))))))
+                    (values q r)))))))
 
 (defun mod (n d)
   ;; CL: mod = n - d * (floor n d).
@@ -3217,6 +3246,12 @@
         ;; a float with a fixnum: the fixnum converted exactly-rounded, the
         ;; result in the float's own format (CLHS 12.1.4.1)
         (cond
+          ;; a double with a fixnum: the fixnum converted in register, one box
+          ;; (the arms below box the converted fixnum too)
+          ((and (fixnump b) (= sa #x60) (= (%prim-array-length a) 4))
+           (let ((x a)) (declare (type double-float x)) (+ x (float b 1d0))))
+          ((and (fixnump a) (= sb #x60) (= (%prim-array-length b) 4))
+           (let ((y b)) (declare (type double-float y)) (+ (float a 1d0) y)))
           ((and (fixnump b) (or (= sa #x60) (= sa #x64)) (= (%prim-array-length a) 4))
            (let ((r (%float-add a (%float-from-int b)))) (if (= sa #x60) r (%round-to-single r))))
           ((and (fixnump a) (or (= sb #x60) (= sb #x64)) (= (%prim-array-length b) 4))
@@ -3281,6 +3316,12 @@
         ;; a float with a fixnum: the fixnum converted exactly-rounded, the
         ;; result in the float's own format (CLHS 12.1.4.1)
         (cond
+          ;; a double with a fixnum: the fixnum converted in register, one box
+          ;; (the arms below box the converted fixnum too)
+          ((and (fixnump b) (= sa #x60) (= (%prim-array-length a) 4))
+           (let ((x a)) (declare (type double-float x)) (* x (float b 1d0))))
+          ((and (fixnump a) (= sb #x60) (= (%prim-array-length b) 4))
+           (let ((y b)) (declare (type double-float y)) (* (float a 1d0) y)))
           ((and (fixnump b) (or (= sa #x60) (= sa #x64)) (= (%prim-array-length a) 4))
            (let ((r (%float-mul a (%float-from-int b)))) (if (= sa #x60) r (%round-to-single r))))
           ((and (fixnump a) (or (= sb #x60) (= sb #x64)) (= (%prim-array-length b) 4))
@@ -3337,6 +3378,12 @@
         ;; a float with a fixnum: the fixnum converted exactly-rounded, the
         ;; result in the float's own format (CLHS 12.1.4.1)
         (cond
+          ;; a double with a fixnum: the fixnum converted in register, one box
+          ;; (the arms below box the converted fixnum too)
+          ((and (fixnump b) (= sa #x60) (= (%prim-array-length a) 4))
+           (let ((x a)) (declare (type double-float x)) (- x (float b 1d0))))
+          ((and (fixnump a) (= sb #x60) (= (%prim-array-length b) 4))
+           (let ((y b)) (declare (type double-float y)) (- (float a 1d0) y)))
           ((and (fixnump b) (or (= sa #x60) (= sa #x64)) (= (%prim-array-length a) 4))
            (let ((r (%float-sub a (%float-from-int b)))) (if (= sa #x60) r (%round-to-single r))))
           ((and (fixnump a) (or (= sb #x60) (= sb #x64)) (= (%prim-array-length b) 4))
@@ -3654,6 +3701,13 @@
   ;; A FINITE float against a fixnum that a double holds exactly (under 2^53:
   ;; every fixnum on a 30-bit tower): compare as two floats.  The rational
   ;; route below made (< 3.7d0 5) 50 us on ppc32, and (plusp x) is (> x 0).
+  ;; a double: in register, as NUMERIC-EQUAL-P's (PLUSP of a double boxed 0)
+  (when (and (fixnump b) (= (obj-subtag a) #x60) (= (%prim-array-length a) 4) (< (integer-length b) 53))
+    (return-from numeric-value-less-p
+      (let ((x a)) (declare (type double-float x)) (< x (float b 1d0)))))
+  (when (and (fixnump a) (= (obj-subtag b) #x60) (= (%prim-array-length b) 4) (< (integer-length a) 53))
+    (return-from numeric-value-less-p
+      (let ((y b)) (declare (type double-float y)) (< (float a 1d0) y))))
   (when (and (fixnump b) (%float4-p a) (< (integer-length b) 53))
     (return-from numeric-value-less-p (%float-bits-lt a (%float-from-int b))))
   (when (and (fixnump a) (%float4-p b) (< (integer-length a) 53))
@@ -3781,6 +3835,16 @@
     (return-from numeric-equal-p (%float-bits-eq a b)))
   ;; a float against a fixnum a double holds exactly (NUMERIC-VALUE-LESS-P's
   ;; reason): ZEROP is (= x 0)
+  ;; a double, compared in register with the fixnum converted there: the
+  ;; %FLOAT-FROM-INT arms below box the fixnum (ZEROP of a double, 48 bytes)
+  (when (and (fixnump b) (= (obj-subtag a) #x60) (= (%prim-array-length a) 4) (< (integer-length b) 53))
+    (return-from numeric-equal-p
+      (let ((x a) (k b)) (declare (type double-float x) (type fixnum k))
+        (and (<= x (float k 1d0)) (>= x (float k 1d0))))))
+  (when (and (fixnump a) (= (obj-subtag b) #x60) (= (%prim-array-length b) 4) (< (integer-length a) 53))
+    (return-from numeric-equal-p
+      (let ((y b) (k a)) (declare (type double-float y) (type fixnum k))
+        (and (<= (float k 1d0) y) (>= (float k 1d0) y)))))
   (when (and (fixnump b) (%float4-p a) (< (integer-length b) 53))
     (return-from numeric-equal-p (%float-bits-eq a (%float-from-int b))))
   (when (and (fixnump a) (%float4-p b) (< (integer-length a) 53))

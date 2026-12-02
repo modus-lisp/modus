@@ -8001,8 +8001,11 @@
   ;; (FLOOR A B): two fixnums divide inline (%FIXNUM-TRUNCATE2, then the
   ;; toward-minus-infinity adjustment); anything else calls %FLOOR2, the
   ;; defun's two-argument body.  (189 ns -> a division.)
+  ;; One argument calls %FLOOR1: the defun's &REST consed 16 bytes a call.
   (mvm-define-macro "FLOOR"
     (lambda (form)
+      (if (and (consp (cdr form)) (null (cddr form)))
+          (list '%floor1 (cadr form))
       (if (and (consp (cdr form)) (consp (cddr form)) (null (cdddr form)))
           (let ((a (%mvm-gensym "FA")) (b (%mvm-gensym "FB"))
                 (q (%mvm-gensym "FQ")) (r (%mvm-gensym "FR")))
@@ -8013,7 +8016,34 @@
                          (values (- ,q 1) (+ ,r ,b))
                          (values ,q ,r)))
                    (%floor2 ,a ,b))))
-          form)))
+          form))))
+
+  ;; (CEILING A B) as FLOOR's: two fixnums divide inline, anything else calls
+  ;; %CEILING2; one argument calls %CEILING1.  (ROUND A B) calls %ROUND2 and
+  ;; (ROUND A) %ROUND1.  Each was the defun, whose &REST consed 16 bytes a
+  ;; call -- a station clock's per-row (CEILING R NX) was 16 bytes a row.
+  (mvm-define-macro "CEILING"
+    (lambda (form)
+      (cond ((and (consp (cdr form)) (null (cddr form)))
+             (list '%ceiling1 (cadr form)))
+            ((and (consp (cdr form)) (consp (cddr form)) (null (cdddr form)))
+             (let ((a (%mvm-gensym "CA")) (b (%mvm-gensym "CB"))
+                   (q (%mvm-gensym "CQ")) (r (%mvm-gensym "CR")))
+               `(let ((,a ,(cadr form)) (,b ,(caddr form)))
+                  (if (and (fixnump ,a) (fixnump ,b))
+                      (multiple-value-bind (,q ,r) (%fixnum-truncate2 ,a ,b)
+                        (if (and (not (eql ,r 0)) (if (< ,b 0) (< ,r 0) (> ,r 0)))
+                            (values (+ ,q 1) (- ,r ,b))
+                            (values ,q ,r)))
+                      (%ceiling2 ,a ,b)))))
+            (t form))))
+  (mvm-define-macro "ROUND"
+    (lambda (form)
+      (cond ((and (consp (cdr form)) (null (cddr form)))
+             (list '%round1 (cadr form)))
+            ((and (consp (cdr form)) (consp (cddr form)) (null (cdddr form)))
+             (list '%round2 (cadr form) (caddr form)))
+            (t form))))
 
   ;; PROG1 → LET + body + return first value
   (mvm-define-macro "PROG1"
@@ -27106,10 +27136,16 @@
          ;; a FIXNUM's width at most: 62 bits on a 64-bit target, 31 on a 32-bit
          ;; one (CT-FIXNUM-BITS is the magnitude, 30 there) -- a 32-bit
          ;; translator's conversion yields 32 bits, and the result is tagged
-         (and w (<= w (min 62 (1+ (ct-fixnum-bits))))
+         ;; FIXNUM itself included: (the fixnum (round x)) was a call, with
+         ;; the 64-bit tower's 63 bits over a cap of 62 -- the conversion
+         ;; tags (shifts left a bit) any 63-bit result exactly
+         (and w (<= w (ct-fixnum-signed-bits))
               (consp v) (symbolp (car v)) (consp (cdr v)) (null (cddr v))
-              (let ((sub (cond ((name-eq (car v) "ROUND") 0) ((name-eq (car v) "TRUNCATE") 1)
-                               ((name-eq (car v) "FLOOR") 2) ((name-eq (car v) "CEILING") 3)))
+              ;; and their one-argument helpers, which the macros make of them
+              (let ((sub (cond ((or (name-eq (car v) "ROUND") (name-eq (car v) "%ROUND1")) 0)
+                               ((name-eq (car v) "TRUNCATE") 1)
+                               ((or (name-eq (car v) "FLOOR") (name-eq (car v) "%FLOOR1")) 2)
+                               ((or (name-eq (car v) "CEILING") (name-eq (car v) "%CEILING1")) 3)))
                     (x (cadr v)))
                 (and sub
                      (let ((ns (%fp-tree-need x env)) (nd (and (not (%fp-tree-need x env)) (%fpd-pure-need x env))))
@@ -28342,6 +28378,13 @@
     (return-from compile-sub (%compile-single-float-arith "-" args env dest)))
   (when (%double-float-arith-applicable-p args env)
     (return-from compile-sub (%compile-double-float-arith "-" args env dest)))
+  ;; (- d) of a double: (* -1.0d0 d), the exact IEEE negation (signed zeros
+  ;; included), as a double tree has it -- one box.  Through %NEGATE-NUMBER
+  ;; a declared double living in an FP register was boxed, then negated into
+  ;; a second box, then a third: SIN's negative quadrants were 147 bytes.
+  (when (and (consp args) (null (cdr args)) (%expr-double-float-p (car args) env))
+    (return-from compile-sub
+      (%compile-double-float-arith "*" (list -1.0d0 (car args)) env dest)))
   (cond
     ((null args)
      (compile-form `(error "- requires at least one argument") env dest))
@@ -29664,18 +29707,45 @@
     (compile-t dest)
     (emit-ir-label end-label)))
 
+(defun %compile-float-operand (form env reg)
+  "FORM, a float operand of a compare, into REG.  A conversion to double --
+   (FLOAT X 1d0) -- leaves X there when X is a fixnum (%LOAD-FLOAT-OPERAND
+   converts it in register), so the compare boxes nothing: ZEROP and PLUSP of
+   a double reached NUMERIC-EQUAL-P's (= x (float 0 1d0)) and boxed the 0."
+  (let ((x (%double-conversion-arg form)))
+    (if x
+        (let ((g (%mvm-gensym "CONV")))
+          (compile-form `(let ((,g ,x)) (if (fixnump ,g) ,g (%to-double ,g))) env reg)
+          t)
+        (progn (compile-form form env reg) nil))))
+
+(defun %load-float-operand (fd reg conv)
+  "The float in REG into FP vreg FD; CONV (from %COMPILE-FLOAT-OPERAND): REG may
+   hold a fixnum, converted here."
+  (if conv
+      (let ((boxed (make-compiler-label)) (done (make-compiler-label)))
+        (emit-ir :test-imm reg 1)
+        (emit-ir :bne boxed)
+        (emit-ir :fpd-itof fd reg)
+        (emit-ir :br done)
+        (emit-ir-label boxed)
+        (emit-ir :fpd-unbox fd reg)
+        (emit-ir-label done))
+      (emit-ir :fpd-unbox fd reg)))
+
 (defun %compile-float-compare (branch-op a b env dest)
   "COMPILE-COMPARE-2 for two provably-float operands (see there)."
   (let ((tmp (alloc-temp-reg))
         (true-label (make-compiler-label))
-        (end-label (make-compiler-label)))
-    (compile-form a env dest)
+        (end-label (make-compiler-label))
+        (ca nil) (cb nil))
+    (setq ca (%compile-float-operand a env dest))
     (emit-ir :push dest)
-    (compile-form b env tmp)
+    (setq cb (%compile-float-operand b env tmp))
     (emit-ir :pop dest)
     (let ((fa (alloc-fp-reg)) (fb (alloc-fp-reg)))
-      (emit-ir :fpd-unbox fa dest)
-      (emit-ir :fpd-unbox fb tmp)
+      (%load-float-operand fa dest ca)
+      (%load-float-operand fb tmp cb)
       (cond ((eq branch-op :blt) (emit-ir :fpd-lt tmp fa fb))
             ((eq branch-op :bgt) (emit-ir :fpd-lt tmp fb fa))
             ((eq branch-op :ble) (emit-ir :fpd-le tmp fa fb))

@@ -1071,6 +1071,8 @@
                      ;; upstream MACRO-FUNCTION.5
                      "1+" "1-" "CHAR/=" "CHAR<" "CHAR<=" "CHAR=" "CHAR>"
                      "CHAR>=" "FLOOR"
+                     ;; inlined like FLOOR (compiler.lisp "CEILING", "ROUND")
+                     "CEILING" "ROUND"
                      ;; inlined two-argument form (compiler.lisp "RPLACA")
                      "RPLACA" "RPLACD"))
           (puthash (compute-name-hash n) ht t))

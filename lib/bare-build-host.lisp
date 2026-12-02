@@ -667,22 +667,39 @@
     out))
 
 (defvar *ab-net-state* nil)   ; NIL not tried, :up, :failed
+(defvar *ab-net-from* nil)    ; the :net plist the address came from
 
 (defun %ab-net-up (&optional (net (%ab-conf :net)))
-  "The network, once: the first call brings it up, later calls answer how that went."
-  (when (null *ab-net-state*)
-    (setq *ab-net-state* (if (%ab-net-up-1 net) :up :failed)))
+  "The network, once: the first call brings it up, later calls answer how that went --
+   unless they name a different :net.  An image built with a fallback address comes up on
+   it before it has read its inputs; the inputs' :net, once read, is the one the results
+   are served on (the NIC is probed once, the address and port are taken again)."
+  (cond ((null *ab-net-state*)
+         (setq *ab-net-from* net
+               *ab-net-state* (if (%ab-net-up-1 net) :up :failed)))
+        ((and net (not (equal net *ab-net-from*)))
+         (setq *ab-net-from* net
+               *ab-net-state* (if (if (eq *ab-net-state* :up) (%ab-net-address net) (%ab-net-up-1 net))
+                                  :up :failed))))
   (eq *ab-net-state* :up))
 
 (defun %ab-net-up-1 (net)
   "The NIC, and our address: static (:ip / :gw) or DHCP.  -> T when there is an address."
   (let* ((st (e1000-state-base)))
-    (setq *ab-port* (or (getf net :port) 80))
     (dotimes (i 1024) (setf (mem-ref (+ st (* i 8)) :u64) 0))
     (handler-case (pci-assign-bars) (t (c) c nil))
     (when (zerop (handler-case (modus.net:nic-probe) (t (c) c 0)))
       (%ab-say "AB-NET no NIC")
       (return-from %ab-net-up-1 nil))
+    (%ab-net-address net)))
+
+(defun %ab-net-address (net)
+  "Our address and port from NET: static (:ip / :gw) or DHCP.  -> T when there is an address.
+   Drops any connection in progress (it was to the old address)."
+  (let ((st (e1000-state-base)))
+    (setq *ab-port* (or (getf net :port) 80)
+          *ab-c-state* 0)
+    (dotimes (i 4) (setf (mem-ref (+ st #x18 i) :u8) 0))
     (if (getf net :ip)
         (let ((ip (%ab-ip-octets (getf net :ip))) (gw (%ab-ip-octets (or (getf net :gw) "0.0.0.0"))))
           (dotimes (i 4) (setf (mem-ref (+ st #x18 i) :u8) (aref ip i)))

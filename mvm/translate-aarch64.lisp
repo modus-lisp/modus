@@ -646,7 +646,13 @@
   ;; fixed 896 MB semispace to hold that and the whole compile.
   (code (make-array 16777216 :element-type '(unsigned-byte 32)))
   (labels (make-hash-table :test 'eql))
+  ;; Branch fixups, flat: a list of simple-vectors, the newest first, each holding
+  ;; INDEX LABEL-ID TYPE triples; FIXUP-FILL is the slots used in the newest.  A
+  ;; (LIST INDEX LABEL-ID TYPE) per fixup was four conses, 64 bytes: a CLI image has
+  ;; ~2.5 M fixups, 160 MB, more than the instructions they patch.  Chunks start
+  ;; small (a JIT page has a few) and double, so growing never copies.
   (fixups nil)
+  (fixup-fill 0)
   (position 0))
 
 (defun a64-emit (buf word)
@@ -663,7 +669,9 @@
       ;; from-space, so (replace new code) would copy abandoned memory and every
       ;; instruction emitted so far would be silently lost.  Re-read the slot
       ;; AFTER the allocation.  Harmless under SBCL (precise GC fixes locals up).
-      (let ((new (make-array (* 2 (length code)) :element-type '(unsigned-byte 32))))
+      ;; Half again, not twice: the old and new arrays are live together while it
+      ;; copies, and a CLI's 19.7 M words in a doubled 32 M were 128 MB (now 96).
+      (let ((new (make-array (+ (length code) (ash (length code) -1)) :element-type '(unsigned-byte 32))))
         (setq code (a64-buffer-code buf))
         (replace new code)
         (setf (a64-buffer-code buf) new)
@@ -688,7 +696,34 @@
 (defun a64-add-fixup (buf index label-id type)
   "Record a branch fixup: INDEX is the instruction to patch,
    LABEL-ID is the target, TYPE is :b/:bcond/:bl."
-  (push (list index label-id type) (a64-buffer-fixups buf)))
+  (let ((chunk (car (a64-buffer-fixups buf))))
+    (when (or (null chunk) (>= (a64-buffer-fixup-fill buf) (length chunk)))
+      ;; 32 triples first, doubling to 32768 (768 KB)
+      (let ((new (make-array (if chunk (min (* 2 (length chunk)) 98304) 96) :initial-element nil)))
+        (setf (a64-buffer-fixups buf) (cons new (a64-buffer-fixups buf))))
+      (setf (a64-buffer-fixup-fill buf) 0)))
+  ;; read back after the allocations: a collection may have moved the chunk
+  (let ((chunk (car (a64-buffer-fixups buf)))
+        (fill (a64-buffer-fixup-fill buf)))
+    (setf (svref chunk fill) index)
+    (setf (svref chunk (+ fill 1)) label-id)
+    (setf (svref chunk (+ fill 2)) type)
+    (setf (a64-buffer-fixup-fill buf) (+ fill 3))))
+
+(defun map-a64-fixups (buf fn)
+  "Call FN with INDEX LABEL-ID TYPE for each fixup of BUF, newest first (the
+   order of the list they used to be)."
+  (let ((chunks (a64-buffer-fixups buf))
+        (i (a64-buffer-fixup-fill buf)))
+    (loop
+      (when (null chunks) (return nil))
+      (let ((chunk (car chunks)))
+        (loop
+          (when (<= i 0) (return nil))
+          (setq i (- i 3))
+          (funcall fn (svref chunk i) (svref chunk (+ i 1)) (svref chunk (+ i 2)))))
+      (setq chunks (cdr chunks))
+      (when chunks (setq i (length (car chunks)))))))
 
 (defun a64-emit-call-label (buf label-id &optional tail)
   "Emit a control transfer to LABEL-ID.  TAIL nil = CALL (sets x30 for
@@ -858,8 +893,8 @@
     ;; (Iterating the fixup list; appending veneers grows the buffer but
     ;;  moves nothing already emitted, so one pass suffices.)
     (when veneer-cache
-      (dolist (fixup (a64-buffer-fixups buf))
-        (destructuring-bind (index label-id type) fixup
+      (map-a64-fixups buf
+        (lambda (index label-id type)
           (when (eq type :bl)
             (let ((target (gethash label-id (a64-buffer-labels buf))))
               (when (and target
@@ -868,8 +903,8 @@
                 (setf (gethash label-id veneer-cache)
                       (%a64-emit-veneer buf target veneer-base-va))))))))
     ;; ---- Phase 2: encode every fixup (retargeting via veneer if needed) ----
-    (dolist (fixup (a64-buffer-fixups buf))
-      (destructuring-bind (index label-id type) fixup
+    (map-a64-fixups buf
+      (lambda (index label-id type)
        (if (eq type :adrp-abs)
         ;; LABEL-ID is an ABSOLUTE target address, not a label: see
         ;; A64-LOAD-REAL-ADDR.  Page delta from this ADRP's own VA.
@@ -960,12 +995,20 @@
    whatever has since been allocated over the abandoned copy.  After the
    allocation the loop is allocation-free (fixnum logand/ash + aref), so one
    re-ordering closes the window.  Found while landing #210 rung 1."
-  (let* ((n (a64-buffer-position buf))
-         (bytes (make-array (* n 4) :element-type '(unsigned-byte 8)))
+  (a64-buffer-bytes-range buf 0 (a64-buffer-position buf)))
+
+(defun a64-buffer-bytes-range (buf start end)
+  "Instruction words START..END-1 of BUF as little-endian bytes (see
+   A64-BUFFER-TO-BYTES, whose allocate-then-read order this keeps).  An image's
+   boot and native code are two ranges of one buffer: converting each straight
+   to its own vector, instead of the whole buffer and then a SUBSEQ of each,
+   holds one copy of the native code (79 MB in the macOS CLI) instead of three."
+  (let* ((bytes (make-array (* (- end start) 4) :element-type '(unsigned-byte 8)))
          (code (a64-buffer-code buf)))
-    (dotimes (i n bytes)
-      (let ((w (aref code i))
-            (base (* i 4)))
+    (do ((i start (+ i 1))
+         (base 0 (+ base 4)))
+        ((>= i end) bytes)
+      (let ((w (aref code i)))
         (setf (aref bytes base)       (logand w #xFF))
         (setf (aref bytes (+ base 1)) (logand (ash w -8) #xFF))
         (setf (aref bytes (+ base 2)) (logand (ash w -16) #xFF))
@@ -3497,6 +3540,42 @@
                        insns)
                  (setf pos new-pos))))
     (nreverse insns)))
+
+(defun %a64-decode-one (bytes pos)
+  "The instruction at POS of BYTES, as DECODE-MVM-STREAM makes it."
+  (let* ((decoded (decode-instruction bytes pos)))
+    (make-decoded-mvm-insn :offset pos :opcode (car decoded) :operands (cadr decoded)
+                           :size (- (cddr decoded) pos))))
+
+;;; A MODULE'S INSTRUCTIONS ARE DECODED AS THE TRANSLATOR GOES, through a window.
+;;; The translator reads an instruction with a few after it (a bounds check is five,
+;;; a cold call its pushes, moves, call and pops: tens), never more; decoding the whole
+;;; module first held a struct and an operand list per instruction -- millions in a
+;;; CLI image, more than the rest of the translation together.  The window is
+;;; #(HEAD LAST POS COUNT): the list from the current instruction on, its last cons,
+;;; the byte offset to decode next, and how many it holds.
+
+(defun %a64-window-top-up (w bytes)
+  (let ((limit (length bytes)))
+    (loop
+      (when (or (>= (svref w 3) 256) (>= (svref w 2) limit)) (return w))
+      (let* ((insn (%a64-decode-one bytes (svref w 2)))
+             (cell (list insn)))
+        (if (svref w 1)
+            (setf (cdr (svref w 1)) cell)
+            (setf (svref w 0) cell))
+        (setf (svref w 1) cell)
+        (setf (svref w 2) (+ (svref w 2) (decoded-mvm-insn-size insn)))
+        (setf (svref w 3) (+ (svref w 3) 1))))))
+
+(defun %a64-window-new (bytes)
+  (%a64-window-top-up (vector nil nil 0 0) bytes))
+
+(defun %a64-window-advance (w bytes)
+  (setf (svref w 0) (cdr (svref w 0)))
+  (setf (svref w 3) (- (svref w 3) 1))
+  (when (null (svref w 0)) (setf (svref w 1) nil))
+  (%a64-window-top-up w bytes))
 
 (defun build-offset-to-index-map (insns)
   "Build a hash table mapping MVM byte offset → instruction index."
@@ -11565,13 +11644,8 @@
          ;; blr 0 -> SIGSEGV on funcall).  A global SETQ reaches the callee
          ;; in-image.  Byte-neutral host-side: the LET* already propagated there
          ;; and nothing reads the var after the translate returns.
-         (insns (decode-mvm-stream bytecode))
-         (offset-map (build-offset-to-index-map insns))
+         (limit (length bytecode))
          (mvm-to-native-label (make-hash-table :test 'equal))
-         ;; Pre-assign labels for all MVM byte offsets that might be
-         ;; branch targets. We assign labels for every instruction
-         ;; position conservatively.
-         (mvm-offset-to-native-index (make-hash-table :test 'eql))
          ;; Track function entry positions: bytecode-offset → native-byte-offset
          (fn-entry-offsets (make-hash-table :test 'eql))
          (fn-bc-offsets (make-hash-table :test 'eql))
@@ -11599,10 +11673,13 @@
     ;; SAFEPOINT or YIELD -- the front end ends every loop's back edge that way.  Not every
     ;; backward branch: an out-of-line slow path branching back into a loop's body is one too, and
     ;; padding its target put NOPs in the middle of the hot path.
-    (let ((prev-op nil))
-    (dolist (insn insns)
-      (let ((op (decoded-mvm-insn-opcode insn))
-            (operands (decoded-mvm-insn-operands insn)))
+    (let ((prev-op nil) (pos 0))
+    (loop
+      (when (>= pos limit) (return nil))
+      (let* ((insn (%a64-decode-one bytecode pos))
+             (op (decoded-mvm-insn-opcode insn))
+             (operands (decoded-mvm-insn-operands insn)))
+        (setq pos (+ pos (decoded-mvm-insn-size insn)))
         (when (and (>= op #x40) (<= op #x48))  ; BR through BNNULL
           (let* ((off-idx (if (or (= op #x47) (= op #x48)) 1 0))  ; BNULL/BNNULL have Vs first
                  (mvm-offset (nth off-idx operands))
@@ -11620,13 +11697,13 @@
 
     ;; Pass 1: Translate all instructions
     (setq *a64-slow-tails* nil *a64-fn-start-idx* (a64-current-index buf))
-    (let ((skip 0) (tail insns))
-    (dolist (insn insns)
+    (let ((skip 0) (win (%a64-window-new bytecode)))
+    (loop
+     (when (null (svref win 0)) (return nil))
+     (let* ((tail (svref win 0)) (insn (car tail)))
       (if (> skip 0)
           ;; consumed by a shared cold call (A64-COLD-CALL-MATCH)
-          (progn (decf skip)
-                 (setf (gethash (decoded-mvm-insn-offset insn) mvm-offset-to-native-index)
-                       (a64-current-index buf)))
+          (decf skip)
       (let ((mvm-off (decoded-mvm-insn-offset insn)))
         ;; the previous function's out-of-line overflow calls go before this one begins
         (when (gethash mvm-off fn-bc-offsets)
@@ -11700,9 +11777,6 @@
         (when (gethash mvm-off fn-bc-offsets)
           (setf (gethash mvm-off fn-entry-offsets)
                 (* (- (a64-current-index buf) translated-start-idx) 4)))
-        ;; Record MVM offset → native index mapping
-        (setf (gethash mvm-off mvm-offset-to-native-index)
-              (a64-current-index buf))
         ;; A BOUNDS CHECK as one unsigned compare (A64-BOUNDS-CHECK-MATCH): the length load and the
         ;; CMP as written -- the length register stays written, the emitter promises that -- then
         ;; B.HS in place of BLT ... BGE.  The four instructions after this one are consumed.
@@ -11725,8 +11799,8 @@
           (if count
               (progn (a64-emit-cold-call-site buf tail count target key mvm-to-native-label)
                      (setq skip (- count 1)))
-              (translate-mvm-insn insn buf mvm-to-native-label))))))
-      (setq tail (cdr tail))))
+              (translate-mvm-insn insn buf mvm-to-native-label)))))))
+     (%a64-window-advance win bytecode)))
 
     ;; Any labels pointing to the end of the bytecode stream
     (let ((end-offset (length bytecode)))

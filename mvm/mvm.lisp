@@ -1051,10 +1051,15 @@
 (defun mvm-buffer-take-bytes (buf)
   "The bytes emitted into BUF so far, for a caller that is done with BUF: the
    array itself when it is exactly full (no copy), else a copy of the prefix,
-   as MVM-BUFFER-USED-BYTES.  BUF must not be emitted into afterwards."
+   as MVM-BUFFER-USED-BYTES.  BUF must not be emitted into afterwards, and after
+   a copy it no longer holds its array: a caller's local still naming BUF would
+   otherwise keep a whole image's worth of bytes live (an 82 MB final buffer
+   through every wrap of the macOS CLI)."
   (if (= (mvm-buffer-position buf) (length (mvm-buffer-bytes buf)))
       (mvm-buffer-bytes buf)
-      (mvm-buffer-used-bytes buf)))
+      (let ((used (mvm-buffer-used-bytes buf)))
+        (setf (mvm-buffer-bytes buf) (make-array 0 :element-type '(unsigned-byte 8)))
+        used)))
 
 (defun mvm-emit-u16 (buf val)
   "Emit a 16-bit value (little-endian)"

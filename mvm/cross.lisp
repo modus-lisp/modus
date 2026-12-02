@@ -1517,12 +1517,18 @@
         ;; Extract bytes and split.  boot-code includes the entry jump (1 word
         ;; B, or 3 words MOVZ/MOVK/BR under the long-range flag) at its tail;
         ;; native-code starts at the byte right after.
-        (let* ((all-bytes (modus.mvm::a64-buffer-to-bytes aarch64-unified-buf))
-               (boot-end-bytes (* (+ b-instr-idx entry-jump-words) 4)))
+        ;; The fixups are applied, and the words become bytes: let both go.  (The
+        ;; buffer stays reachable -- its labels are read below, and a builder's
+        ;; *AARCH64-TRANSLATE-INTO-BUF* holds it -- so its slots are what free them.)
+        (setf (modus.mvm::a64-buffer-fixups aarch64-unified-buf) nil)
+        (let ((boot-end-words (+ b-instr-idx entry-jump-words)))
           (setf (kernel-image-boot-code image)
-                (subseq all-bytes 0 boot-end-bytes))
-          (setf native-code (subseq all-bytes boot-end-bytes))
-          (setf (kernel-image-native-code image) native-code))))
+                (modus.mvm::a64-buffer-bytes-range aarch64-unified-buf 0 boot-end-words))
+          (setf native-code
+                (modus.mvm::a64-buffer-bytes-range aarch64-unified-buf boot-end-words
+                                                   (modus.mvm::a64-buffer-position aarch64-unified-buf)))
+          (setf (kernel-image-native-code image) native-code)
+          (setf (modus.mvm::a64-buffer-code aarch64-unified-buf) nil))))
     ;; Assemble final image
     ;; Sized for what goes in it -- boot code, entry jump, native code, pool,
     ;; NFN table, source blob, padding and footer -- instead of the 128 MB
@@ -1982,6 +1988,12 @@
                                            (logand (ash target-va -48) #xFFFF)))))
             ;; Reset for next build.
             (setf *aarch64-inmodule-call-patches* nil)))
+        ;; The unified buffer's last reader was above.  A hosted builder's
+        ;; *AARCH64-TRANSLATE-INTO-BUF* outlives the build (a SETQ, see
+        ;; TRANSLATE-MODULE-TO-NATIVE), and with it the labels table.
+        (when aarch64-unified-buf
+          (setf (modus.mvm::a64-buffer-labels aarch64-unified-buf) nil)
+          (setq modus.mvm::*aarch64-translate-into-buf* nil))
         ;; UEFI: patch stub with kernel data offset/size, then wrap in PE32+
         (when (and boot-descriptor (getf boot-descriptor :uefi))
           (patch-uefi-stub raw-bytes

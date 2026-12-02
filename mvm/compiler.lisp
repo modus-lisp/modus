@@ -2783,7 +2783,7 @@
                (if (and (consp insn) (eq (car insn) :set-nargs)
                         (consp (car ir)) (eq (car (car ir)) :call)
                         (eql (second insn) (third (car ir)))
-                        (%nargs-unread-p (second (car ir)) (second insn)))
+                        (%elide-decide (second (car ir)) (second insn)))
                    nil
                    (push insn out))))
     (nreverse out)))
@@ -37334,6 +37334,65 @@
     (%ir-frame-enter-finish codes fe top floor)
     codes))
 
+;;; ------ Call targets: now (two-pass emission) or at layout (streamed) ------
+
+(defvar *bc-fixups* nil
+  "NIL, or while MVM-COMPILE-ALL streams a function's bytecode (%STREAM-ENTRY):
+   a cons (CODES . KEYS) collecting, for each call and function address it
+   emits, (POSITION * 4 + OPERAND-DELTA) and the callee's key.  The operand is
+   written 0 and patched when the module is laid out (%BC-PATCH-FIXUPS): the
+   callee's offset is not known until every function's size is.")
+
+(defun %bc-note-fixup (buf delta key)
+  "Record a fixup for the instruction about to be emitted at BUF's position,
+   whose 32-bit target operand is DELTA bytes into it (1: CALL / TAILCALL, an
+   opcode then the target; 2: FN-ADDR, an opcode, a register, the target;
+   3: the same shape from :LI-FUNC, which reports an unresolved name as
+   \"li-func\" as the two-pass emission does).  Returns 0, the placeholder."
+  (setf (car *bc-fixups*) (cons (+ (* (mvm-buffer-position buf) 4) delta) (car *bc-fixups*)))
+  (setf (cdr *bc-fixups*) (cons key (cdr *bc-fixups*)))
+  0)
+
+(defun %bc-call-target (fn-name insn)
+  "The bytecode offset a CALL / TAILCALL of FN-NAME targets."
+  (let ((fn-info (%fn-info-for-key fn-name)))
+    (unless fn-info
+      (when (boundp '*unresolved-calls*)
+        (incf (gethash fn-name *unresolved-calls* 0)))
+      ;; DDC triage: an unresolved callee whose NAME is NIL is a call
+      ;; the assembler could not even name.  Off unless asked for.
+      (when (and *ddc-trace-nil-callee* (or (null fn-name) (equal fn-name "NIL")))
+        (format t "~&  NIL-CALLEE in ~A at ~A insn ~S~%"
+                *current-function-name* *current-source-location* insn)))
+    (if fn-info
+        (function-info-bytecode-offset fn-info)
+        ;; Unresolved: target the %UNRESOLVED-FN stub
+        ;; which returns nil safely.
+        ;; #215: *FUNCTIONS* is keyed by NAME STRING
+        ;; (defvar above, :test 'equal).  This looked up
+        ;; COMPUTE-NAME-HASH's INTEGER, so it never hit
+        ;; and every unresolved call fell through to
+        ;; target 0 — which is not a trap but the FIRST
+        ;; function in the module, called with whatever
+        ;; arguments the caller pushed.  That is the
+        ;; ":li-func offset-0" garbage-execution class.
+        (let ((stub (gethash "%UNRESOLVED-FN" *functions*)))
+          (if stub
+              (function-info-bytecode-offset stub)
+              0)))))
+
+(defun %bc-fn-target (fn-name what)
+  "The FN-ADDR operand for FN-NAME: its bytecode offset, or for an UNKNOWN name
+   the #xFFFFFFF0 sentinel, NOT offset 0 (see the :LI-FUNC and :FN-ADDR arms)."
+  (let ((fn-info (%fn-info-for-key fn-name)))
+    (unless (or fn-info *mvm-eval-runtime-p*)
+      (format *error-output*
+              ";; WARN ~A: unresolved function ~A — emitting NIL sentinel~%"
+              what fn-name))
+    (if fn-info
+        (function-info-bytecode-offset fn-info)
+        #xFFFFFFF0)))
+
 (defun emit-bytecode-for-ir (buf ir-list label-positions)
   "Emit MVM bytecode for a list of IR instructions.
    BUF is an mvm-buffer. LABEL-POSITIONS maps label-id -> byte offset."
@@ -37372,32 +37431,10 @@
           (:set-nargs
            (encode-instruction buf +op-set-nargs+ (second insn)))
           ((:call :tailcall)
-           (let* ((fn-name (second insn))
-                  (fn-info (%fn-info-for-key fn-name))
-                  (target (if fn-info
-                              (function-info-bytecode-offset fn-info)
-                              ;; Unresolved: target the %UNRESOLVED-FN stub
-                              ;; which returns nil safely.
-                              ;; #215: *FUNCTIONS* is keyed by NAME STRING
-                              ;; (defvar above, :test 'equal).  This looked up
-                              ;; COMPUTE-NAME-HASH's INTEGER, so it never hit
-                              ;; and every unresolved call fell through to
-                              ;; target 0 — which is not a trap but the FIRST
-                              ;; function in the module, called with whatever
-                              ;; arguments the caller pushed.  That is the
-                              ;; ":li-func offset-0" garbage-execution class.
-                              (let ((stub (gethash "%UNRESOLVED-FN" *functions*)))
-                                (if stub
-                                    (function-info-bytecode-offset stub)
-                                    0)))))
-             (unless fn-info
-               (when (boundp '*unresolved-calls*)
-                 (incf (gethash fn-name *unresolved-calls* 0)))
-               ;; DDC triage: an unresolved callee whose NAME is NIL is a call
-               ;; the assembler could not even name.  Off unless asked for.
-               (when (and *ddc-trace-nil-callee* (or (null fn-name) (equal fn-name "NIL")))
-                 (format t "~&  NIL-CALLEE in ~A at ~A insn ~S~%"
-                         *current-function-name* *current-source-location* insn)))
+           ;; streamed (*BC-FIXUPS*): a placeholder, the target written at layout
+           (let ((target (if *bc-fixups*
+                             (%bc-note-fixup buf 1 (second insn))
+                             (%bc-call-target (second insn) insn))))
              (if (eq (car insn) :tailcall)
                  (mvm-tailcall buf target)
                  (mvm-call buf target))))
@@ -37811,16 +37848,10 @@
            ;; UNDEFINED-FUNCTION, CLHS-correct) and sits above
            ;; +mvm-runtime-call-base+ (in-image interp resolves it to NIL
            ;; the same way).
-           (let* ((fn-name (third insn))
-                  (fn-info (%fn-info-for-key fn-name)))
-             (unless (or fn-info *mvm-eval-runtime-p*)
-               (format *error-output*
-                       ";; WARN li-func: unresolved function ~A — emitting NIL sentinel~%"
-                       fn-name))
-             (mvm-fn-addr buf (second insn)
-                          (if fn-info
-                              (function-info-bytecode-offset fn-info)
-                              #xFFFFFFF0))))
+           (mvm-fn-addr buf (second insn)
+                        (if *bc-fixups*
+                            (%bc-note-fixup buf 3 (third insn))
+                            (%bc-fn-target (third insn) "li-func"))))
 
           ;; ---- Branches (1 opcode + 4 off32 = 5 bytes) ----
           (:ble
@@ -37871,17 +37902,10 @@
            ;; native translate loads NIL and funcall signals
            ;; UNDEFINED-FUNCTION (CLHS-correct); the in-image interpreter
            ;; resolves it to NIL the same way.
-           (let* ((dest-reg (second insn))
-                  (fn-name (third insn))
-                  (fn-info (%fn-info-for-key fn-name)))
-             (unless (or fn-info *mvm-eval-runtime-p*)
-               (format *error-output*
-                       ";; WARN fn-addr: unresolved function ~A — emitting NIL sentinel~%"
-                       fn-name))
-             (mvm-fn-addr buf dest-reg
-                          (if fn-info
-                              (function-info-bytecode-offset fn-info)
-                              #xFFFFFFF0))))
+           (mvm-fn-addr buf (second insn)
+                        (if *bc-fixups*
+                            (%bc-note-fixup buf 2 (third insn))
+                            (%bc-fn-target (third insn) "fn-addr"))))
 
           ;; ---- Memory ----
 
@@ -39241,6 +39265,240 @@
 (defvar *compile-skip-log* nil
   "SKIP notes (\"form#N location: error\") of the current MVM-COMPILE-ALL.")
 
+;;; ============================================================
+;;; STREAMED PHASES 2 AND 3: a function's IR is garbage once it is bytecode
+;;; ============================================================
+;;;
+;;; MVM-COMPILE-ALL used to hold every function's IR from phase 1 until phase 3
+;;; had emitted it: the whole program's IR at once, ~24 M conses (374 MB) for
+;;; the AArch64 CLI, which set the heap a builder needed.  Phase 2's passes are
+;;; local to a function (FUSE-GC-CHECKS, %IR-PEEPHOLE, %IR-TAIL-DUP,
+;;; %IR-DATAFLOW), and phase 3 needs only every function's SIZE before it can
+;;; write a call's target.  So each function, as phase 1 finishes it, goes
+;;; through the passes and becomes its own bytecode with a placeholder in each
+;;; call and function address (*BC-FIXUPS*); the module is laid out from the
+;;; sizes at the end (%STREAM-LAYOUT), when every final definition is known,
+;;; and the targets written then.  The bytes are the two-pass emission's.
+;;;
+;;; *ELIDE-FIXED-NARGS* asks of a callee's FINAL definition.  Summary computed
+;;; before phase 1 (%COLLECT-DEFUN-COUNTS): how many top-level DEFUNs each name
+;;; has.  A call is decided when its callee's last one has been compiled (or,
+;;; for a name no top-level DEFUN makes, when it has a definition at all); a
+;;; function with a call that cannot be decided yet is kept as IR until the
+;;; end.  Every early decision is checked against the final definitions
+;;; (%STREAM-ELIDE-VERIFY) and a difference stops the build.
+;;;
+;;; Not streamed: runtime EVAL, a capturing *INSN-SINK*, *IR-DCE-ROOTS* (it
+;;; reads whole IR and edits INIT-ALL-GLOBALS'), *COMPILE-BLOAT-REPORT* and
+;;; MODUS_DUMP_IR (they read the IR), and MODUS_STREAM_COMPILE=0.
+
+(defvar *stream-compile*
+  ;; read UNRECORDED (lib/image-config.lisp): the knob changes no byte of an
+  ;; image, so it must not enter the image's configuration record either --
+  ;; or a build with it set could not be compared with one without.  In an
+  ;; image (no MODUS.IMAGE-CONFIG) it is T; runtime compiles never stream.
+  (let* ((p (find-package "MODUS.IMAGE-CONFIG"))
+         (f (and p (find-symbol "GETENV-UNRECORDED" p))))
+    (not (and f (fboundp f) (equal (funcall f "MODUS_STREAM_COMPILE") "0"))))
+  "Stream MVM-COMPILE-ALL's phases 2 and 3 a function at a time (see above).
+   MODUS_STREAM_COMPILE=0: the whole program's IR, then two passes.")
+
+(defvar *%stream-defun-counts* nil
+  "Streamed with *ELIDE-FIXED-NARGS*: symbol-name -> the number of top-level
+   DEFUN forms naming it (%COLLECT-DEFUN-COUNTS).")
+(defvar *%stream-seen-counts* nil
+  "Streamed with *ELIDE-FIXED-NARGS*: function name -> functions of that name
+   phase 1 has made so far.")
+(defvar *%elide-decisions* nil
+  "Streamed with *ELIDE-FIXED-NARGS*: callee key -> ((NARGS . ELIDED) ...),
+   every elision decided, checked at the end (%STREAM-ELIDE-VERIFY).")
+
+(defun %stream-compile-p ()
+  (and *stream-compile*
+       (not *mvm-eval-runtime-p*)
+       (null *insn-sink*)
+       (null *ir-dce-roots*)
+       (not *compile-bloat-report*)
+       (let ((v (sb-ext:posix-getenv "MODUS_DUMP_IR")))
+         (not (and v (plusp (length v)))))))
+
+(defun %collect-defun-counts (forms)
+  "Symbol-name -> how many top-level DEFUN forms (through PROGN / EVAL-WHEN,
+   as %COLLECT-MULTI-SHAPE-DEFUNS walks) name it."
+  (let ((h (make-hash-table :test 'equal)))
+    (labels ((walk (f)
+               (when (and (consp f) (symbolp (car f)))
+                 (let ((hd (symbol-name (car f))))
+                   (cond
+                     ((or (string= hd "PROGN") (string= hd "EVAL-WHEN"))
+                      (dolist (g (if (string= hd "EVAL-WHEN") (cddr f) (cdr f)))
+                        (walk g)))
+                     ((and (string= hd "DEFUN") (consp (cdr f)) (symbolp (cadr f)))
+                      (let ((n (symbol-name (cadr f))))
+                        (setf (gethash n h) (+ 1 (gethash n h 0))))))))))
+      (dolist (f forms) (walk f)))
+    h))
+
+(defun %elide-decide (name n)
+  "%NARGS-UNREAD-P, recorded in *%ELIDE-DECISIONS* when streaming."
+  (let ((a (if (%nargs-unread-p name n) t nil)))
+    (when *%elide-decisions*
+      (let ((l (gethash name *%elide-decisions*)))
+        (unless (assoc n l)
+          (setf (gethash name *%elide-decisions*) (cons (cons n a) l)))))
+    a))
+
+(defun %stream-callee-final-p (key)
+  "Is KEY's final definition already known (see above)?"
+  (let* ((k (if (stringp key) key (string key)))
+         (c (search "::" k :from-end t))
+         (bare (if c (subseq k (+ c 2)) k))
+         (want (gethash bare *%stream-defun-counts*)))
+    (if want
+        (>= (gethash bare *%stream-seen-counts* 0) want)
+        (if (%fn-info-for-key k) t nil))))
+
+(defun %stream-elide-ready-p (ir)
+  "Can every (:SET-NARGS N) (:CALL NAME N) pair %ELIDE-FIXED-NARGS would ask
+   about in IR be decided now?"
+  (let ((tail ir))
+    (loop
+      (when (null (cdr tail)) (return t))
+      (let ((a (car tail)) (b (cadr tail)))
+        (when (and (consp a) (eq (car a) :set-nargs)
+                   (consp b) (eq (car b) :call)
+                   (eql (second a) (third b))
+                   (not (%stream-callee-final-p (second b))))
+          (return nil)))
+      (setq tail (cdr tail)))))
+
+(defun %stream-elide-verify ()
+  (when *%elide-decisions*
+    (maphash (lambda (key l)
+               (dolist (p l)
+                 (unless (eq (if (%nargs-unread-p key (car p)) t nil) (cdr p))
+                   (error "MVM-COMPILE-ALL (streamed): the call to ~A with ~D argument~:P was ~
+                           decided ~:[with~;without~] a count, and its final definition says ~
+                           otherwise.  Build with MODUS_STREAM_COMPILE=0."
+                          key (car p) (cdr p)))))
+             *%elide-decisions*)))
+
+(defun %stream-passes (info ir)
+  "Phase 2's passes over one function's IR, as MVM-COMPILE-ALL runs them over all."
+  (when *gc-check-fusion-enabled*
+    (setq ir (fuse-gc-checks ir)))
+  (when *elide-fixed-nargs*
+    (setq ir (%elide-fixed-nargs ir)))
+  (when *ir-peephole*
+    (setq ir (%ir-peephole ir)))
+  (when *ir-dataflow*
+    (when (%irdf-selected-p (function-info-name info))
+      (setq ir (%ir-dataflow (%ir-tail-dup ir))))
+    (when *ir-peephole*
+      (setq ir (%ir-peephole ir))))
+  ir)
+
+(defun %stream-maybe (entry streaming)
+  "ENTRY (INFO . IR) as phase 1 made it: streamed, when STREAMING, unless an
+   elision in it waits on a later definition (then kept as IR to the end)."
+  (if (not streaming)
+      entry
+      (progn
+        (when *%stream-seen-counts*
+          (let ((n (function-info-name (car entry))))
+            (setf (gethash n *%stream-seen-counts*) (+ 1 (gethash n *%stream-seen-counts* 0)))))
+        (if (and *elide-fixed-nargs* (not (%stream-elide-ready-p (cdr entry))))
+            entry
+            (%stream-entry entry nil)))))
+
+(defun %stream-entry (entry final)
+  "ENTRY (INFO . IR) through phase 2's passes and into bytecode:
+   (INFO . #(BYTES FIXUP-CODES FIXUP-KEYS SKIPPED-P)).  FINAL: at the end of phase 2."
+  (declare (ignore final))
+  (let* ((info (car entry))
+         (ir (%stream-passes info (cdr entry)))
+         (label-positions (compute-label-positions ir))
+         (fn-size (let ((n 0)) (dolist (insn ir n) (setq n (+ n (ir-instruction-size insn))))))
+         (buf (make-mvm-buffer-sized fn-size))
+         (fx (cons nil nil))
+         (ok nil))
+    (setf (cdr entry) nil)
+    (setq *bc-fixups* fx)
+    (setq ok (handler-case
+                 (progn
+                   (emit-bytecode-for-ir buf ir label-positions)
+                   (unless (= (mvm-buffer-position buf) fn-size)
+                     (error "~D bytes emitted where ~D were laid out"
+                            (mvm-buffer-position buf) fn-size))
+                   t)
+               (error (e)
+                 (format t "  SKIP bytecode ~A: ~A~%" (function-info-name info) e)
+                 nil)))
+    (setq *bc-fixups* nil)
+    (if ok
+        (cons info (vector (mvm-buffer-take-bytes buf)
+                           (coerce (nreverse (car fx)) 'simple-vector)
+                           (coerce (nreverse (cdr fx)) 'simple-vector)
+                           nil))
+        ;; as the two-pass emission does: NOP padding of the laid-out size, and
+        ;; the function gone from the table so calls resolve to %UNRESOLVED-FN
+        (let ((nb (make-mvm-buffer-sized fn-size)))
+          (dotimes (i fn-size) (mvm-nop nb))
+          (remhash (function-info-name info) *functions*)
+          (let ((q (function-info-qualified-name info)))
+            (when q (remhash q *functions*)))
+          (setf *function-table* (remove info *function-table*))
+          (cons info (vector (mvm-buffer-take-bytes nb) (vector) (vector) t))))))
+
+(defun %stream-layout (all-ir)
+  "Lay out streamed ALL-IR's bytecode in order -- each function's offset, and
+   *FUNCTIONS* registered in that order, as the first pass does -- then copy it
+   into one buffer and write every call's and function address's target.
+   Returns (VALUES BUFFER MODULE-SIZE)."
+  (let ((global-offset 0))
+    (dolist (entry all-ir)
+      (let ((info (car entry))
+            (n (length (svref (cdr entry) 0))))
+        (setf (function-info-bytecode-offset info) global-offset)
+        (setf (function-info-bytecode-length info) n)
+        (%fn-register-info info)
+        (setq global-offset (+ global-offset n))))
+    ;; a function whose emission failed is out of the table, as the two-pass
+    ;; emission leaves it: calls resolve to %UNRESOLVED-FN
+    (dolist (entry all-ir)
+      (when (svref (cdr entry) 3)
+        (remhash (function-info-name (car entry)) *functions*)
+        (let ((q (function-info-qualified-name (car entry))))
+          (when q (remhash q *functions*)))))
+    (when *%boot-first*
+      (setq *boot-tail-pc* (function-info-bytecode-offset *%boot-first*)))
+    (when *%cold-first*
+      (setq *cold-pc* (function-info-bytecode-offset *%cold-first*)))
+    (let* ((module-size (max global-offset 16))
+           (bytes (make-array module-size :element-type '(unsigned-byte 8) :initial-element 0))
+           (buf (make-mvm-buffer :bytes bytes)))
+      (dolist (entry all-ir)
+        (let* ((base (function-info-bytecode-offset (car entry)))
+               (rec (cdr entry))
+               (codes (svref rec 1))
+               (keys (svref rec 2)))
+          (replace bytes (svref rec 0) :start1 base)
+          (dotimes (i (length codes))
+            (let* ((code (svref codes i))
+                   (delta (mod code 4))
+                   (at (+ base (floor code 4) (if (= delta 1) 1 2)))
+                   (v (case delta
+                        (1 (%bc-call-target (svref keys i) nil))
+                        (2 (%bc-fn-target (svref keys i) "fn-addr"))
+                        (t (%bc-fn-target (svref keys i) "li-func")))))
+              (setf (aref bytes at) (logand v #xFF)
+                    (aref bytes (+ at 1)) (logand (ash v -8) #xFF)
+                    (aref bytes (+ at 2)) (logand (ash v -16) #xFF)
+                    (aref bytes (+ at 3)) (logand (ash v -24) #xFF))))
+          (setf (cdr entry) nil)))
+      (setf (mvm-buffer-position buf) global-offset)
+      (values buf module-size))))
+
 (defun mvm-compile-all (forms &key source-lines)
   "Compile a list of top-level forms into a complete MVM module.
    Returns a compiled-module containing bytecode, function table,
@@ -39267,6 +39525,7 @@
         (*fn-global-refs* (and *ir-dce-roots* (make-hash-table :test 'equal)))
         ;; one copy of each string the module's IR names (see EMIT-IR)
         (*ir-string-pool* (and (not *mvm-eval-runtime-p*) (make-hash-table :test 'equal)))
+        (streaming (%stream-compile-p))
         (all-ir nil))
     (declare (special *uwp-seq-counter*))   ; #248: reset per unit in-image too
     ;; REPRODUCIBLE BUILDS: reset the compiler's own gensym counter so the
@@ -39305,6 +39564,12 @@
     ;; *MULTI-SHAPE-DEFUNS*).  SETQ, not LET, for the same in-image reason as
     ;; *MVM-GENSYM-COUNTER* above.
     (setq *multi-shape-defuns* (%collect-multi-shape-defuns forms))
+    ;; streamed, with fixed-nargs elision: how many top-level DEFUNs each name
+    ;; has, and the elisions decided before the end (%STREAM-ELIDE-READY-P)
+    (setq *%stream-defun-counts* (and streaming *elide-fixed-nargs* (%collect-defun-counts forms))
+          *%stream-seen-counts* (and streaming *elide-fixed-nargs* (make-hash-table :test 'equal))
+          *%elide-decisions* (and streaming *elide-fixed-nargs* (make-hash-table :test 'equal))
+          *bc-fixups* nil)
     (setq *blob-global-names* (%collect-blob-global-names forms))
     (unless *mvm-eval-runtime-p*
       (setq *build-special-symbols* (%collect-blob-special-symbols forms)))
@@ -39386,19 +39651,19 @@
                (let ((info (car sub-result))
                      (ir (cdr sub-result)))
                  (when (and info ir)
-                   (push (cons info ir) all-ir)))))
+                   (push (%stream-maybe (cons info ir) streaming) all-ir)))))
             ;; Single result
             (t
              (let ((info (car result))
                    (ir (cdr result)))
                (when (and info ir)
-                 (push (cons info ir) all-ir))))))
+                 (push (%stream-maybe (cons info ir) streaming) all-ir))))))
         ;; Drain any flet/labels IR collected during this form's compilation
         (dolist (flet-result *pending-flet-ir*)
           (let ((info (car flet-result))
                 (ir (cdr flet-result)))
             (when (and info ir)
-              (push (cons info ir) all-ir)))))
+              (push (%stream-maybe (cons info ir) streaming) all-ir)))))
        (error (e2)
          ;; Hard failure OUTSIDE the inner recovery (source-location setup,
          ;; recovery path, or post-result collection).  Report the form-index
@@ -39622,14 +39887,30 @@
           (when (and info ir)
             (setf all-ir (nconc all-ir (list (cons info ir))))))))
 
+    ;; STREAMED (%STREAM-COMPILE-P): every function phase 1 made is already
+    ;; through the passes below and is bytecode (%STREAM-ENTRY); the ones still
+    ;; IR -- generated above, or deferred for *ELIDE-FIXED-NARGS* -- go through
+    ;; them now, the same way.  Then the elisions decided early are checked
+    ;; against the final definitions, and the arity table is made as below.
+    (when streaming
+      (setq all-ir (mapcar (lambda (e) (if (consp (cdr e)) (%stream-entry e t) e)) all-ir))
+      (%stream-elide-verify)
+      (when *elide-fixed-nargs*
+        (let ((h (make-hash-table :test 'equal)))
+          (maphash (lambda (key info)
+                     (let ((n (function-info-param-count info)))
+                       (when (and (integerp n) (%nargs-unread-p key n))
+                         (setf (gethash key h) n))))
+                   *functions*)
+          (setf *fixed-arity-params* h))))
     ;; Phase 2b: fuse size-aware gc-checks.  MUST be here — after the IR is
     ;; final, before Phase 3 computes label positions from ir-instruction-size
     ;; (:gc-check is 1 byte, :gc-check-n is 5).  See fuse-gc-checks.
-    (when *gc-check-fusion-enabled*
+    (when (and *gc-check-fusion-enabled* (not streaming))
       (dolist (entry all-ir)
         (setf (cdr entry) (fuse-gc-checks (cdr entry)))))
     ;; Phase 2b': calls to fixed-arity functions store no count (*ELIDE-FIXED-NARGS*)
-    (when (and *elide-fixed-nargs* (not *mvm-eval-runtime-p*))
+    (when (and *elide-fixed-nargs* (not *mvm-eval-runtime-p*) (not streaming))
       (dolist (entry all-ir)
         (setf (cdr entry) (%elide-fixed-nargs (cdr entry))))
       ;; and the same test, kept past this compile for a translator: every
@@ -39644,12 +39925,12 @@
         (setf *fixed-arity-params* h)))
 
     ;; Phase 2b'': local clean-ups of the finished IR (%IR-PEEPHOLE)
-    (when (and *ir-peephole* (not *mvm-eval-runtime-p*))
+    (when (and *ir-peephole* (not *mvm-eval-runtime-p*) (not streaming))
       (dolist (entry all-ir)
         (setf (cdr entry) (%ir-peephole (cdr entry)))))
     ;; ... then liveness, copy propagation and slot forwarding (%IR-DATAFLOW),
     ;; and the peephole again over what they leave
-    (when (and *ir-dataflow* (not *mvm-eval-runtime-p*))
+    (when (and *ir-dataflow* (not *mvm-eval-runtime-p*) (not streaming))
       (dolist (entry all-ir)
         (when (%irdf-selected-p (function-info-name (car entry)))
           ;; tail duplication first (%IR-TAIL-DUP): the image's own loops took a jump to their
@@ -39661,7 +39942,7 @@
     (when *ir-dce-roots*
       (setq all-ir (%ir-dce all-ir *ir-dce-roots*)))
     ;; MODUS_DUMP_IR=NAME,NAME...: those functions' final IR on the build log
-    (unless *mvm-eval-runtime-p*
+    (unless (or *mvm-eval-runtime-p* streaming)
       (%dump-ir-named all-ir))
     ;; ... and without it, MODUS_HOT_ORDER is layout alone.
     (when (and *ir-hot-order* (not *ir-dce-roots*))
@@ -39677,7 +39958,10 @@
                    ;; with cold code, boot-only code is cold too: the core run
                    ;; reads it from the disk, and the application never maps it
                    (if (and *cold-keep*
-                            (< (loop for insn in (cdr e) sum (ir-instruction-size insn)) 49152))
+                            (< (if (vectorp (cdr e))
+                                   (length (svref (cdr e) 0))
+                                   (loop for insn in (cdr e) sum (ir-instruction-size insn)))
+                               49152))
                        (push e cold)
                        (push e boot)))
                   ;; any size: a cold body's relocations are word GAPS now
@@ -39703,8 +39987,14 @@
     ;; doubles as the emission reaches it (MVM-BUFFER-RESERVE), the last
     ;; doubling clamped to the size, by which time most of the IR is garbage.
     (let ((buf (make-mvm-buffer-sized 0)) (module-size 16))
+      ;; STREAMED: every function is bytecode already; lay them out, copy, and
+      ;; write each call's and function address's target (%STREAM-LAYOUT)
+      (when streaming
+        (multiple-value-setq (buf module-size) (%stream-layout all-ir))
+        (setq all-ir nil))
       ;; First pass: compute label positions for each function and assign
       ;; bytecode offsets
+      (unless streaming
       (let ((global-offset 0))
         (dolist (entry all-ir)
           (let* ((info (car entry))
@@ -39726,7 +40016,7 @@
         (when *%boot-first*
           (setq *boot-tail-pc* (function-info-bytecode-offset *%boot-first*)))
         (when *%cold-first*
-          (setq *cold-pc* (function-info-bytecode-offset *%cold-first*))))
+          (setq *cold-pc* (function-info-bytecode-offset *%cold-first*)))))
 
       ;; Debug: show bytecode offsets for key functions
       (dolist (name '("ED-SCALAR-MULT" "C64-ED-SCALAR-MULT" "ED-BASE-MULT"

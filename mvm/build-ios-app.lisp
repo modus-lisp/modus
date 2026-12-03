@@ -3,8 +3,8 @@
 ;;;;   MODUS_IOS_IMAGE=modus.elf MODUS_IOS_APP=Modus.app sbcl --dynamic-space-size 4096 --script mvm/build-ios-app.lisp
 ;;;;
 ;;;; What host/ios/build-ios.sh makes with clang, ld and actool, made here from source: host/macos/shim.lisp with
-;;;; host/ios/shim-ios.lisp over it (the iPhone's host: UIKit beside the image, the scene, the frame clock, the
-;;;; screen's pixels, the mailbox), compiled by mvm/macho-cc.lisp and written with the image into a Mach-O by
+;;;; host/apple/shim-app.lisp and host/ios/shim-ios.lisp over it (the iPhone's host: UIKit beside the image, the scene,
+;;;; the frame clock, the screen's pixels, the speaker, the keychain, the mailbox; mvm/apple-app.lisp), compiled by mvm/macho-cc.lisp and written with the image into a Mach-O by
 ;;;; mvm/macho-writer.lisp, which signs it ad hoc -- all the Simulator asks.  The window, the view and the input are
 ;;;; the image's own (vessel's darwin-host.lisp).  The image is kiln's iOS layout (MODUS_PCREL=1), placed at a slide
 ;;;; above the Mac's shared cache, as kiln's Mac runner places it.
@@ -20,52 +20,9 @@
 ;;;;                        (CFBundleIcons), which the system scales -- no asset catalog, so no actool
 ;;;;   MODUS_NATRIUM        natrium's checkout (SHA-256, for the signature)
 ;;;;
-;;;; Not yet: the device (its image runs in place: signed segments of its own), the TV, an icon.
+;;;; Not yet: the device (its image runs in place: signed segments of its own), the TV.
 
-(defun ios-env (name &optional default)
-  (let ((v #+sbcl (sb-ext:posix-getenv name) #-sbcl (uiop:getenv name)))
-    (if (and v (plusp (length v))) v default)))
-
-(defparameter *ios-tree*
-  (merge-pathnames "../" (make-pathname :name nil :type nil :defaults (truename *load-truename*))))
-
-(let ((nat (or (ios-env "MODUS_NATRIUM")
-               (namestring (merge-pathnames "../natrium/" *ios-tree*)))))
-  (unless (find-package "NATRIUM")
-    (dolist (f '("src/gossamer.lisp" "src/packages.lisp" "src/util.lisp" "src/sha256.lisp"))
-      (load (concatenate 'string (string-right-trim "/" nat) "/" f)))))
-
-(load (merge-pathnames "mvm/macho-cc.lisp" *ios-tree*))
-(load (merge-pathnames "mvm/macho-writer.lisp" *ios-tree*))
-
-(defun ios-sha256 (octets start end)
-  (let ((st (funcall (find-symbol "MAKE-SHA256-STATE" "NATRIUM"))))
-    (funcall (find-symbol "SHA256-UPDATE" "NATRIUM") st octets :start start :end end)
-    (funcall (find-symbol "SHA256-FINAL-INTO" "NATRIUM") st (make-array 32 :element-type '(unsigned-byte 8)))))
-
-(defun ios-read (path)
-  (with-open-file (s path :element-type '(unsigned-byte 8))
-    (let ((b (make-array (file-length s) :element-type '(unsigned-byte 8)))) (read-sequence b s) b)))
-
-(defun ios-write (path bytes)
-  (with-open-file (o path :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
-    (write-sequence bytes o)))
-
-(defun ios-copy (from to)
-  "FROM (a file, or a directory and all in it) copied to TO."
-  (let ((dir (probe-file (concatenate 'string (string-right-trim "/" from) "/"))))
-    (if (and dir (null (pathname-name dir)))
-        (dolist (f (directory (merge-pathnames "**/*.*" dir)))
-          (unless (null (pathname-name f))
-            (let ((rel (enough-namestring f dir)))
-              (ensure-directories-exist (concatenate 'string to "/" rel))
-              (ios-copy (namestring f) (concatenate 'string to "/" rel)))))
-        (ios-write to (ios-read from)))))
-
-(defun ios-executable (path)
-  "PATH marked executable (rwxr-xr-x)."
-  #+sbcl (progn (require :sb-posix) (funcall (find-symbol "CHMOD" "SB-POSIX") path #o755))
-  #-sbcl (uiop:run-program (list "/bin/chmod" "755" path)))
+(load (merge-pathnames "apple-app.lisp" (make-pathname :name nil :type nil :defaults (truename *load-truename*))))
 
 (defun ios-plist (bundle-id name rotates &optional icon)
   (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
@@ -111,21 +68,16 @@
 
 (in-package :modus.macho)
 
-(let* ((image-path (or (cl-user::ios-env "MODUS_IOS_IMAGE") (error "build-ios-app: set MODUS_IOS_IMAGE")))
-       (app (string-right-trim "/" (or (cl-user::ios-env "MODUS_IOS_APP") (error "build-ios-app: set MODUS_IOS_APP"))))
-       (slide (parse-integer (cl-user::ios-env "MODUS_IOS_SLIDE" "300000000") :radix 16))
-       (bundle-id (cl-user::ios-env "MODUS_IOS_BUNDLE_ID" "org.modus-lisp.modus"))
-       (name (cl-user::ios-env "MODUS_IOS_NAME" "modus"))
-       (base (read-shim-file (merge-pathnames "host/macos/shim.lisp" cl-user::*ios-tree*)))
-       (ios (read-shim-file (merge-pathnames "host/ios/shim-ios.lisp" cl-user::*ios-tree*)))
-       ;; the iPhone's definitions replace the Mac CLI's of the same names (a function, a string, a variable)
-       (replaced (loop for f in ios unless (eq (car f) 'defmacro) collect (second f)))
-       (forms (append (remove-if (lambda (f) (and (not (eq (car f) 'defmacro)) (member (second f) replaced))) base)
-                      (list (list 'defconst 'default-slide slide))
-                      ios))
+(let* ((image-path (or (cl-user::app-env "MODUS_IOS_IMAGE") (error "build-ios-app: set MODUS_IOS_IMAGE")))
+       (app (string-right-trim "/" (or (cl-user::app-env "MODUS_IOS_APP") (error "build-ios-app: set MODUS_IOS_APP"))))
+       (slide (parse-integer (cl-user::app-env "MODUS_IOS_SLIDE" "300000000") :radix 16))
+       (bundle-id (cl-user::app-env "MODUS_IOS_BUNDLE_ID" "org.modus-lisp.modus"))
+       (name (cl-user::app-env "MODUS_IOS_NAME" "modus"))
+       (forms (cons (list 'defconst 'default-slide slide)
+                    (cl-user::app-host-forms "host/apple/shim-app.lisp" "host/ios/shim-ios.lisp")))
        (obj (compile-shim forms))
-       (elf (cl-user::ios-read image-path))
-       (sha #'cl-user::ios-sha256))
+       (elf (cl-user::app-read image-path))
+       (sha #'cl-user::app-sha256))
   #+modus (funcall (find-symbol "JIT-EAGER" "MODUS"))
   (multiple-value-bind (bytes layout)
       ;; THE SIMULATOR'S ENTITLEMENTS, in a section of the binary as Xcode puts them: without an application
@@ -145,21 +97,21 @@
     (when (probe-file (concatenate 'string app "/"))
       #+sbcl (sb-ext:delete-directory (concatenate 'string app "/") :recursive t))
     (ensure-directories-exist (concatenate 'string app "/"))
-    (cl-user::ios-write (concatenate 'string app "/modus") bytes)
-    (cl-user::ios-executable (concatenate 'string app "/modus"))
+    (cl-user::app-write (concatenate 'string app "/modus") bytes)
+    (cl-user::app-executable (concatenate 'string app "/modus"))
     (with-open-file (o (concatenate 'string app "/Info.plist") :direction :output :if-exists :supersede)
-      (write-string (cl-user::ios-plist bundle-id name (equal (cl-user::ios-env "MODUS_IOS_ROTATES") "1")
-                                        (cl-user::ios-env "MODUS_IOS_ICON"))
+      (write-string (cl-user::ios-plist bundle-id name (equal (cl-user::app-env "MODUS_IOS_ROTATES") "1")
+                                        (cl-user::app-env "MODUS_IOS_ICON"))
                     o))
     ;; THE ICON: the one picture under each name the plist gives, at each scale; the system scales it to fit
-    (let ((icon (cl-user::ios-env "MODUS_IOS_ICON")))
+    (let ((icon (cl-user::app-env "MODUS_IOS_ICON")))
       (when icon
         (dolist (f '("AppIcon60x60@2x.png" "AppIcon60x60@3x.png" "AppIcon76x76@2x~ipad.png" "AppIcon60x60@2x~ipad.png"))
-          (cl-user::ios-copy icon (concatenate 'string app "/" f)))))
-    (dolist (f (let ((s (cl-user::ios-env "MODUS_IOS_FILES" "")))
+          (cl-user::app-copy icon (concatenate 'string app "/" f)))))
+    (dolist (f (let ((s (cl-user::app-env "MODUS_IOS_FILES" "")))
                  (loop with start = 0 for sp = (position #\Space s :start start)
                        for w = (subseq s start sp) when (plusp (length w)) collect w
                        while sp do (setf start (1+ sp)))))
-      (cl-user::ios-copy f (concatenate 'string app "/" (file-namestring (string-right-trim "/" f)))))
+      (cl-user::app-copy f (concatenate 'string app "/" (file-namestring (string-right-trim "/" f)))))
     (format t "~&build-ios-app: ~A (~D bytes, host code ~D bytes, ~D imports); verified~%"
             app (length bytes) (* 4 (length (shim-object-text obj))) (length (shim-object-imports obj)))))

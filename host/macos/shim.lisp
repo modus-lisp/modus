@@ -157,8 +157,11 @@
 (defstring s-record-method "modus_record_method")
 (defstring s-constant-block "modus_constant_block")
 (defstring s-answer-method "modus_answer_method")
+(defstring s-objc-msgsend "objc_msgSend")
+(defstring s-sel-register "sel_registerName")
+(defstring s-index-at "indexAtPosition:")
 (defstring s-indexed-ivars "object_getIndexedIvars")
-(defdata objc-fns 48)                       ; libobjc's, looked up at the first method recorded (see OBJC-FN)
+(defdata objc-fns 64)                       ; libobjc's, looked up at the first method recorded (see OBJC-FN)
 (defstring s-get-instance-method "class_getInstanceMethod")
 (defstring s-object-get-class "object_getClass")
 (defstring s-method-type-encoding "method_getTypeEncoding")
@@ -786,7 +789,8 @@
 (defun constant-block (b) (if b (ld64 b 32) 0))   ; MODUS_CONSTANT_BLOCK: the word after the block's header
 
 ;;; libobjc's functions, by dlsym at first use (this executable links libSystem alone): 0 object_getIndexedIvars,
-;;; 1 class_getInstanceMethod, 2 object_getClass, 3 method_getTypeEncoding, 4 objc_retain.
+;;; 1 class_getInstanceMethod, 2 object_getClass, 3 method_getTypeEncoding, 4 objc_retain, 5 objc_msgSend,
+;;; 6 sel_registerName; and 7, not a function: the selector indexAtPosition:.
 (defun objc-fn (i name)
   (let ((f (ld64 (+ (addr objc-fns) (* 8 i)))))
     (unless f
@@ -852,7 +856,23 @@
 
 ;;; MODUS_ANSWER_METHOD (modus-shim.c's): answers from the table after the object's ring -- +0 the count, then 32
 ;;; bytes each: selector, kind, value, extra.  Kind 0: VALUE; kind 1: VALUE's word at x_k (EXTRA (k << 32) | length),
-;;; 0 past the end.  Not in the table: 0.
+;;; 0 past the end; kind 2: x_k an NSIndexPath, VALUE +0 the sections' count S, S offsets, then the words -- the word
+;;; at the section's offset plus the row.  Not in the table: 0.
+(defun index-path-word (v ip n)
+  (let ((r 0))
+    (when ip
+      (let ((at (ld64 (+ (addr objc-fns) 56))))
+        (unless at
+          (setq at (callptr (objc-fn 6 (addr s-sel-register)) (addr s-index-at)))
+          (st64 (+ (addr objc-fns) 56) at))
+        (let ((send (objc-fn 5 (addr s-objc-msgsend))))
+          (let ((section (callptr send ip at 0)) (row (callptr send ip at 1)))
+            (when (u< section (ld64 v))
+              (let ((x (+ (ld64 (+ v (* 8 (+ 1 section)))) row))
+                    (end (if (u< (+ section 1) (ld64 v)) (ld64 (+ v (* 8 (+ 2 section)))) n)))   ; its own rows
+                (when (u< x end) (setq r (ld64 (+ v (* 8 (+ 1 (ld64 v) x))))))))))))
+    r))
+
 (defun answer-from (table cmd args)
   (let ((n (ld64 table)) (i 0) (r 0) (found 0))
     (while (and (= found 0) (< i n))
@@ -864,7 +884,9 @@
               (let ((k (shr (ld64 e 24) 32)) (len (logand (ld64 e 24) #xFFFFFFFF)))
                 (when (u< k 8)
                   (let ((x (ld64 (+ args (* 8 k)))))                 ; offsets are constants: the address added
-                    (when (u< x len) (setq r (ld64 (+ (ld64 e 16) (* 8 x)))))))))))
+                    (if (= (ld64 e 8) 2)
+                        (setq r (index-path-word (ld64 e 16) x len))
+                        (when (u< x len) (setq r (ld64 (+ (ld64 e 16) (* 8 x))))))))))))
       (setq i (+ i 1)))
     r))
 

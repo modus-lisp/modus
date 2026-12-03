@@ -52,21 +52,24 @@ else
   WHERE="-Wl,-sectcreate,__TEXT,__modus,$IMAGE -Wl,-sectalign,__TEXT,__modus,0x4000"
 fi
 # shellcheck disable=SC2086  # WHERE is a flag list
-# THE OBJECTS, then THE LINK.  clang compiles each C and Objective-C file; the Swift files (swift/,
-# one module) compile to one object; swiftc links them all, because it brings the Swift runtime.
+# THE OBJECTS, then THE LINK.  clang compiles each C and Objective-C file and links them: the app's components are
+# Lisp's (vessel's darwin-*.lisp, by C-CALL), so no Swift goes into it.  MODUS_IOS_SWIFT=1 builds the old Swift
+# components in too (swift/, one module, one object) for an app not yet moved off them; swiftc then links, as it
+# brings the Swift runtime.
 OBJS=$OUT/obj
 mkdir -p "$OBJS"
 for SRC in "$MAC/modus-shim.c" "$MAC/modus-audio.c" "$MAC/syscall-stub.S" "$HERE/modus-ui.m" \
            "$HERE/modus-objc.m" "$HERE/modus-swift.m" "$MAC/modus-keychain.m"; do
   xcrun --sdk $SDKN clang -target $TARGET -isysroot "$SDK" -O2 -Wall -fobjc-arc -c "$SRC" -o "$OBJS/$(basename "$SRC").o"
 done
-if ls "$HERE"/swift/*.swift >/dev/null 2>&1; then
+SWIFT=${MODUS_IOS_SWIFT:-0}
+if [ "$SWIFT" = 1 ] && ls "$HERE"/swift/*.swift >/dev/null 2>&1; then
   xcrun --sdk $SDKN swiftc -target $TARGET -sdk "$SDK" -swift-version 5 -wmo -parse-as-library \
     -module-name ModusSwift -import-objc-header "$HERE/swift/bridge.h" -emit-object \
     -o "$OBJS/swift.o" "$HERE"/swift/*.swift
 fi
-# the image's section, WHERE: its linker flags (as swiftc's -Xlinker options), and for MODUS_IN_PLACE
-# the assembly file it comes with, which clang assembles (swiftc takes no .s input)
+# the image's section, WHERE: its linker flags (as -Xlinker options, which clang and swiftc both take), and for
+# MODUS_IN_PLACE the assembly file it comes with, which clang assembles (swiftc takes no .s input)
 LINKX=""
 for W in $WHERE; do
   case $W in
@@ -94,8 +97,13 @@ ENT
   LINKX="$LINKX -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $SIMENT"
 fi
 # shellcheck disable=SC2086  # LINKX is a flag list
-xcrun --sdk $SDKN swiftc -target $TARGET -sdk "$SDK" -o "$OUT/modus" "$OBJS"/*.o \
-  -framework AudioToolbox -framework AVFoundation -framework UIKit -framework QuartzCore \
+# clang links what it is told: IOSurface (the frame's surface), which swiftc's imports linked by themselves; and the
+# Swift components' install, a weak reference with nothing to define it, left undefined
+if [ "$SWIFT" = 1 ]; then LINK="swiftc -target $TARGET -sdk $SDK"
+else LINK="clang -target $TARGET -isysroot $SDK -Xlinker -U -Xlinker _modus_swift_install"; fi
+# shellcheck disable=SC2086  # LINK is a command and its flags
+xcrun --sdk $SDKN $LINK -o "$OUT/modus" "$OBJS"/*.o \
+  -framework Foundation -framework IOSurface -framework AudioToolbox -framework AVFoundation -framework UIKit -framework QuartzCore \
   -framework CoreGraphics -framework CoreFoundation -framework Security -framework Metal $PHONE_FW $LINKX
 URL_KEY=""
 if [ -n "${MODUS_IOS_URL_SCHEME:-}" ]; then

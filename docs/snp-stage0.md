@@ -9,7 +9,8 @@ not write.
 ```
 sh scripts/snp-stage0.sh BLOB stage0.rom        # the ROM for BLOB
 sh scripts/snp-stage0.sh --payload payload.bin  # the test blob
-sh test/snp/stage0-boot.sh [DIR]                # boot tests, plain QEMU (TCG + KVM), ~15 s
+sh scripts/snp-stage0.sh --battery battery.bin  # the encoder battery (test/snp/asm-host.lisp)
+sh test/snp/stage0-boot.sh [DIR]                # boot tests, plain QEMU (TCG + KVM), ~2 min
 sh test/snp/stage0-offline.sh [DIR]             # SNP checks without SNP: QEMU's parsers, measurement
 ```
 
@@ -117,20 +118,53 @@ area (the blob should set its own), stage 0's IDT (every vector halts with a mes
 - **Detect, don't configure.**  One ROM boots with or without SNP; the SNP steps sit behind the
   one `SEV_STATUS` test, so plain QEMU runs every other instruction.
 
-## Source and the two-assembler check
+## Source and the assembler check
 
 The ROM is Lisp forms (`scripts/snp-stage0.lisp`, ~830 lines of program + ~200 of test-only
-simulation) assembled by `scripts/x86-forms.lisp`, a small standalone x86 assembler (16/32/64
-bit, the instructions this needs, GAS-compatible relaxation).  It also prints the same program
-as GNU-as source (`OUT.s`, labels symbolic) and a listing (`OUT.lst`).  `scripts/snp-stage0.sh`
-assembles `OUT.s` with **GNU as** and **llvm-mc**, rejects any relocation, and writes the ROM
-only if all three byte strings are identical.  Since the label addresses in `OUT.s` are left
-symbolic, the other assemblers lay the program out themselves; agreeing on 65 536 bytes means
-they agree on every encoding *and* every offset.
+simulation), and they are assembled by the assemblers already in the tree -- no assembler of
+its own:
 
-Sizes: ROM 65 536 bytes, of which code + tables are `#x0000..#x10D0` (~4.3 KB) plus 64 bytes of
-16-bit code, the 52-byte metadata, the hash and the 62-byte table at the end; 673 instructions
-(16/32/64-bit together).  Test payload: 535 bytes, 101 instructions.
+- **64-bit code** goes through MODUS.ASM, the x86-64 encoder the boot stubs and
+  translate-x64 use (`mvm/x64-asm.lisp`), plus `mvm/x64-asm-host.lisp`: the instructions boot
+  code needs and the JIT never emits -- general memory operands (base + index*scale + disp,
+  absolute, RIP-relative), MOV/ALU/TEST with memory and sized immediates, shifts and rotates,
+  INC/DEC/NOT/NEG, MOVZX, BSWAP, MOV to a segment register, LIDT/LGDT, OUT, RDMSR/WRMSR,
+  IRETQ, the REP string ops, VMGEXIT and PVALIDATE.  That file is loaded by
+  `lib/load-mvm.lisp` on the SBCL host only and baked into no image.
+- **32-bit code** (protected mode up to the page tables) goes through translate-i386.lisp's
+  `I386-EMIT-*`, the encoder the i386 images use, with a host-only section at the end of that
+  file (after `INSTALL-I386-TRANSLATOR`, the part the i386 native tier does not bake) for
+  MOV to a segment or control register and back, LIDT, a far JMP, an ALU op on memory with an
+  immediate, DEC, RDMSR/WRMSR, REP STOSD and IRET.
+- **16-bit code** -- the eleven instructions from the reset vector to protected mode, and the
+  AP park loop -- is literal bytes in the program, one form per instruction with its AT&T text
+  (`(lit16 "mov %cr0,%eax" #x0F #x20 #xC0)`), as pcboot writes its boot sector.
+
+`scripts/snp-stage0-forms.lisp` is the glue: labels and EQUs, data directives, passes until no
+label moves, and a table from each instruction form to its encoder call and its GNU-as
+spelling.  It prints the program as GNU-as source (`OUT.s`, labels symbolic, `.code16` /
+`.code32` / `.code64`) and a listing (`OUT.lst`).  `scripts/snp-stage0.sh` assembles `OUT.s`
+with **GNU as** and **llvm-mc**, rejects any relocation, and writes the ROM only if all three
+byte strings are identical.  The label addresses in `OUT.s` are symbolic, so the other
+assemblers lay the program out themselves: agreeing on 65 536 bytes means they agree on every
+encoding *and* every offset, the 16-bit literal bytes included.  Every branch is rel32 (what
+MODUS.ASM and translate-i386 emit), so the source writes `{disp32} jmp` to make the others do
+the same.  llvm-mc 14 has no `vmgexit` mnemonic and GNU as refuses llvm's `rep vmmcall`, so
+the source has `.if LLVM` around that one and the script defines `LLVM` for each.
+
+`scripts/snp-stage0.sh --battery OUT` runs the same three-way check over
+`test/snp/asm-host.lisp`: every encoder added for this, over the ModR/M edge cases (RSP/R12 and
+RBP/R13 bases, extended registers, SIL needing a REX, absolute and RIP-relative operands,
+8/16/32/64-bit sizes) -- 242 instructions, 1049 bytes, identical in all three.
+
+Loading the MVM system costs SBCL about two minutes, so `snp-stage0.sh` saves an SBCL core
+with it loaded on first use, keyed by a hash of `lib/`, `mvm/` and `boot/`
+(`$SNP_STAGE0_CACHE`, default `${TMPDIR:-/tmp}/modus-snp-stage0-UID`, ~70 MB); a build is then a
+second or two.
+
+Sizes: ROM 65 536 bytes, of which code + tables are `#x0000..#x117C` (~4.5 KB) plus 64 bytes of
+16-bit code, the 52-byte metadata, the hash and the 62-byte table at the end; 674 instructions
+(16/32/64-bit together).  Test payload: 567 bytes, 101 instructions.
 
 ## Tests (all pass)
 

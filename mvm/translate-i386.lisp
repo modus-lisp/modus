@@ -6913,3 +6913,54 @@ modus: heap exhausted -- this machine needs more RAM
           (format t "  ~20A ~8A [EBP~@D]~%" name "spill"
                   (handler-case (i386-spill-offset i)
                     (error () 0)))))))
+
+;;; ============================================================
+;;; System instructions for host-built boot code (HOST ONLY)
+;;; ============================================================
+;;;
+;;; The translator never emits these; boot code the host assembles with this file's
+;;; encoder does (first user: scripts/snp-stage0.lisp, the 32-bit leg from the reset
+;;; vector to long mode).  They sit in the host-only tail, so the native tier, which
+;;; bakes this file only up to INSTALL-I386-TRANSLATOR, is unchanged.
+;;; test/snp/asm-host.lisp checks every one against GNU as and llvm-mc.
+
+(defun i386-emit-mov-sreg-reg (buf sreg reg)
+  "MOV sreg, reg: SREG 0..5 = ES CS SS DS FS GS (8E /r)."
+  (i386-emit-byte buf #x8E)
+  (i386-emit-byte buf (i386-modrm #b11 sreg reg)))
+
+(defun i386-emit-lidt-abs (buf addr)
+  "LIDT [addr] (0F 01 /3, absolute)."
+  (i386-emit-byte buf #x0F) (i386-emit-byte buf #x01)
+  (i386-emit-byte buf (i386-modrm #b00 3 5))
+  (i386-emit-u32 buf (logand addr #xFFFFFFFF)))
+
+(defun i386-emit-mov-reg-cr (buf reg cr)
+  "MOV reg, CRn (0F 20 /r)."
+  (i386-emit-byte buf #x0F) (i386-emit-byte buf #x20)
+  (i386-emit-byte buf (i386-modrm #b11 cr reg)))
+
+(defun i386-emit-mov-cr-reg (buf cr reg)
+  "MOV CRn, reg (0F 22 /r)."
+  (i386-emit-byte buf #x0F) (i386-emit-byte buf #x22)
+  (i386-emit-byte buf (i386-modrm #b11 cr reg)))
+
+(defun i386-emit-ljmp (buf selector offset)
+  "JMP FAR ptr16:32 (EA)."
+  (i386-emit-byte buf #xEA)
+  (i386-emit-u32 buf (logand offset #xFFFFFFFF))
+  (i386-emit-u16 buf selector))
+
+(defun i386-emit-alu-mem-imm (buf ext base offset imm)
+  "ALU dword [base+offset], imm: EXT the /digit (ADD 0, OR 1, AND 4, SUB 5, XOR 6, CMP 7);
+   83 ib when IMM fits in a signed byte, else 81 id."
+  (let ((short (<= -128 imm 127)))
+    (i386-emit-byte buf (if short #x83 #x81))
+    (i386-emit-modrm-mem buf ext base offset)
+    (if short (i386-emit-s8 buf imm) (i386-emit-u32 buf (logand imm #xFFFFFFFF)))))
+
+(defun i386-emit-dec-reg (buf reg) "DEC reg32 (48+r)." (i386-emit-byte buf (+ #x48 reg)))
+(defun i386-emit-rdmsr (buf) "RDMSR" (i386-emit-byte buf #x0F) (i386-emit-byte buf #x32))
+(defun i386-emit-wrmsr (buf) "WRMSR" (i386-emit-byte buf #x0F) (i386-emit-byte buf #x30))
+(defun i386-emit-rep-stosd (buf) "REP STOSD" (i386-emit-byte buf #xF3) (i386-emit-byte buf #xAB))
+(defun i386-emit-iret (buf) "IRET (32-bit)" (i386-emit-byte buf #xCF))

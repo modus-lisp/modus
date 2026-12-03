@@ -1,25 +1,30 @@
-;;;; snp-stage0-build.lisp -- sbcl --script scripts/snp-stage0-build.lisp WHAT HASH OUT
-;;;; WHAT is `rom' (the firmware, for the blob whose SHA-256 is HASH, 64 hex digits) or `payload'
-;;;; (the test payload; HASH ignored).  Writes OUT (the bytes), OUT.s (the same program as GNU-as
-;;;; source) and OUT.lst (a listing).  scripts/snp-stage0.sh is the caller that checks OUT.s.
+;;;; snp-stage0-build.lisp WHAT HASH OUT -- run by scripts/snp-stage0.sh in an SBCL with the
+;;;; MVM system loaded.  WHAT is `rom' (the firmware for the blob whose SHA-256 is HASH, 64 hex
+;;;; digits), `payload' (the test payload) or `battery' (test/snp/asm-host.lisp).  Writes OUT,
+;;;; OUT.s (the same program as GNU-as source, which snp-stage0.sh assembles with GNU as and
+;;;; llvm-mc and compares) and OUT.lst (a listing).
 (let ((here (make-pathname :name nil :type nil :defaults *load-truename*)))
-  (load (merge-pathnames "x86-forms.lisp" here))
+  (load (merge-pathnames "snp-stage0-forms.lisp" here))
   (load (merge-pathnames "snp-stage0.lisp" here))
-  (load (merge-pathnames "snp-stage0-payload.lisp" here)))
-(destructuring-bind (what hash out) (rest sb-ext:*posix-argv*)
+  (load (merge-pathnames "snp-stage0-payload.lisp" here))
+  (load (merge-pathnames "../test/snp/asm-host.lisp" here)))
+(destructuring-bind (what hash out) (last sb-ext:*posix-argv* 3)
   (multiple-value-bind (bytes gas lst)
-      (if (string= what "rom")
-          (x86-forms:assemble
-           (apply #'snp-stage0:program
-                  (loop for i below 64 by 2 collect (parse-integer hash :start i :end (+ i 2) :radix 16))
-                  ;; test builds only (test/snp/stage0-boot.sh): read another MSR as SEV_STATUS
-                  (append
-                   (let ((m (sb-ext:posix-getenv "SNP_STAGE0_TEST_STATUS_MSR")))
-                     (and m (list :status-msr (parse-integer m :radix 16))))
-                   (and (sb-ext:posix-getenv "SNP_STAGE0_TEST_SIMULATE_SNP") (list :simulate-snp t))))
-           :base #xFFFF0000)
-          (x86-forms:assemble (snp-stage0-payload:program) :base #x1000000))
-    (x86-forms:write-file-bytes out bytes)
+      (cond ((string= what "rom")
+             (snp-stage0-forms:assemble
+              (apply #'snp-stage0:program
+                     (loop for i below 64 by 2 collect (parse-integer hash :start i :end (+ i 2) :radix 16))
+                     ;; test builds only (test/snp/stage0-boot.sh)
+                     (append
+                      (let ((m (sb-ext:posix-getenv "SNP_STAGE0_TEST_STATUS_MSR")))
+                        (and m (list :status-msr (parse-integer m :radix 16))))
+                      (and (sb-ext:posix-getenv "SNP_STAGE0_TEST_SIMULATE_SNP") (list :simulate-snp t))))
+              #xFFFF0000))
+            ((string= what "payload")
+             (snp-stage0-forms:assemble (snp-stage0-payload:program) #x1000000))
+            (t (snp-stage0-forms:assemble (asm-host-test:program) 0)))
+    (with-open-file (s out :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
+      (write-sequence bytes s))
     (with-open-file (s (format nil "~A.s" out) :direction :output :if-exists :supersede)
       (write-string gas s))
     (with-open-file (s (format nil "~A.lst" out) :direction :output :if-exists :supersede)

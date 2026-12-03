@@ -177,6 +177,8 @@
 ;; Packages and x86-64 assembler
 (mvm-load "mvm/packages.lisp")
 (mvm-load "mvm/x64-asm.lisp")
+;; more of MODUS.ASM, for code the host builds and no image runs (snp-stage0)
+#-modus (mvm-load "mvm/x64-asm-host.lisp")
 
 ;; MVM core
 (mvm-load "mvm/mvm.lisp")

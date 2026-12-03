@@ -1,0 +1,226 @@
+# snp-stage0: our own SEV-SNP launch firmware
+
+`scripts/snp-stage0.lisp` is a 64 KB ROM that replaces OVMF in the attested builder's trusted
+path.  QEMU loads it with `-bios`; the PSP measures all of it; it runs one blob, and only the
+blob whose SHA-256 is written into the ROM.  So the launch measurement in an attestation report
+names exactly one ROM and therefore exactly one blob, and nothing in that path is code we did
+not write.
+
+```
+sh scripts/snp-stage0.sh BLOB stage0.rom        # the ROM for BLOB
+sh scripts/snp-stage0.sh --payload payload.bin  # the test blob
+sh test/snp/stage0-boot.sh [DIR]                # boot tests, plain QEMU (TCG + KVM), ~15 s
+sh test/snp/stage0-offline.sh [DIR]             # SNP checks without SNP: QEMU's parsers, measurement
+```
+
+## What it does
+
+1. **Reset vector → long mode.** 16-bit `start16` at `#xFFFFFF40` loads a GDT and enters 32-bit
+   protected mode.  In 32-bit code it reads `SEV_STATUS` (MSR `C001_0131`); a CPU that faults on
+   that read is caught by a #GP handler that answers 0 (KVM without SEV does fault; TCG reads 0).
+   Only two values are accepted: 0 (no SEV) or SEV|SEV-ES|SNP (7).  Anything else halts.
+2. **The C-bit** (SNP only) comes from the **CPUID page** (entry for leaf `8000_001F`, EBX[5:0],
+   which the PSP checked against the real CPU at launch), never from the CPUID instruction (a
+   #VC, and the hypervisor's answer).  It must be 32..51.
+3. **Page tables**: an identity map of the first 4 GB in 2 MB pages, in the pre-validated work
+   area, with the C-bit set on every entry except the one 2 MB shared region.  Then PAE, EFER.LME
+   (read-modify-write, so SVME stays set), paging, and a far jump into 64-bit code.
+4. **GHCB** (SNP only), all with the GHCB MSR protocol (`C001_0130` + VMGEXIT): SEV_INFO
+   (GHCB version 2 must be in the hypervisor's range), page-state change of the 512 pages of the
+   shared region to SHARED, GHCB GPA registration, and from then on port output through the GHCB
+   page (IOIO exit `#x7B`).  No #VC handler: nothing before this point causes a #VC, and after it
+   every I/O goes through the GHCB explicitly; an unexpected #VC is an exception and halts.
+5. **The blob**: fw_cfg DMA (the access struct and a 1 MB bounce buffer in the shared region)
+   reads the file directory, finds `opt/modus/blob`, checks 0 < size ≤ 96 MB.  Under SNP each
+   4 KB page of the destination is first made PRIVATE (page-state change) and then PVALIDATEd
+   (`CF=1`, "no change", is treated as failure).  The blob is read 1 MB at a time into the
+   bounce buffer and copied to private memory at `#x1000000`.
+6. **The hash** is computed over the **private copy**, after the last byte from the host has
+   been copied in, so a host that changes the bounce buffer afterwards changes nothing.
+   Mismatch → halt.  Match → fill the hand-off struct, `RDI` = its address, jump to `#x1000000`.
+7. **Halt**: a line on COM1 (`snp-stage0: HALT: ... -- code NN`), then under SNP the GHCB
+   TERMINATE request (reason set `#xA`, the code), then `cli; hlt` forever.
+
+| code | meaning |
+|---|---|
+| 01 | fw_cfg directory too large |
+| 02 | no `opt/modus/blob` (or empty) |
+| 03 | blob larger than 96 MB |
+| 04 | hash mismatch |
+| 05 | fw_cfg DMA failed |
+| 06 | GHCB protocol (version, registration) |
+| 07 | page-state change refused |
+| 08 | PVALIDATE failed |
+| exception | CPU exception (vector printed) |
+
+What the host supplies, and when: the fw_cfg directory and the blob's bytes (only through the
+bounce buffer, only before the hash check) and GHCB responses.  None of it decides what runs.
+
+## Memory map (guest physical)
+
+| GPA | size | what | SNP state |
+|---|---|---|---|
+| `#xFFFF0000` | 64 KB | the ROM | measured (LAUNCH_UPDATE NORMAL) |
+| `#x800000` | 64 KB | work: page tables (+0), hand-off (+`#x6000`), variables (+`#x7000`), stack (top +`#x10000`) | pre-validated, measured zeros (SNP_SEC_MEM) |
+| `#x810000` | 4 KB | CPUID page | PSP-filled (CPUID) |
+| `#x811000` | 4 KB | secrets page (VMPCKs for attestation requests) | PSP-filled (SECRETS) |
+| `#x600000` | 2 MB | shared: GHCB (+0), fw_cfg DMA struct (+`#x1000`), bounce (+`#x100000`, 1 MB) | made shared at run time, C=0 |
+| `#x1000000` | ≤ 96 MB | the blob | made private + PVALIDATEd at run time |
+
+Everything else is untouched; under SNP it is neither validated nor shared.  The guest needs at
+least 128 MB of RAM below 4 GB (`-m 512` in the tests).
+
+## The hand-off (RDI, 64-bit, at `#x806000`)
+
+| off | size | field |
+|---|---|---|
+| 0 | 4 | magic `"stg0"` (`#x30677473`) |
+| 4 | 4 | version, 1 |
+| 8 | 8 | SEV_STATUS as read (0 without SEV) |
+| 16 | 8 | C-bit mask (0 without SEV) |
+| 24 | 8 | GHCB GPA, registered for this vCPU (0 without SNP) |
+| 32 | 8 | shared region base (`#x600000`) |
+| 40 | 8 | shared region size (`#x200000`) |
+| 48 | 8 | blob base (`#x1000000`) |
+| 56 | 8 | blob size |
+| 64 | 8 | end of the memory stage 0 validated (blob rounded up to 4 KB; 0 without SNP) |
+| 72 | 8 | work area base |
+| 80 | 8 | work area size |
+| 88 | 8 | CPUID page GPA |
+| 96 | 8 | secrets page GPA |
+| 104 | 8 | PML4 (CR3) |
+| 112 | 32 | the blob's SHA-256 as computed |
+
+State at entry: long mode, CPL 0, interrupts off, the identity map above, stack in the work
+area (the blob should set its own), stage 0's IDT (every vector halts with a message).
+
+## Choices
+
+- **OVMF-style metadata, not IGVM.**  QEMU's SNP launch without IGVM finds what to pre-validate
+  in the GUIDed table at the end of the ROM (footer GUID `96b582de-…`, at size − 48) and the
+  `ASEV` metadata it points to; without it QEMU refuses to start an SNP guest.  sev-snp-measure
+  understands exactly this layout, and IGVM support in QEMU is a build option (`--enable-igvm`,
+  QEMU ≥ 10.0) that a distribution QEMU may not have.  The table here has two entries: the SEV
+  metadata offset and the SEV-ES reset block (QEMU requires a non-zero AP reset address; it is a
+  16-bit `cli; hlt` loop, and the guest is meant to run with one vCPU).
+- **fw_cfg DMA, not virtio-blk.**  About 60 instructions: an access struct, two port writes, a
+  directory scan.  A virtio driver needs queues and PCI.  DMA rather than the byte-wise data
+  port because under SNP every port access is a VMGEXIT.
+- **Pre-validate only 80 KB** (work + CPUID + secrets, through the metadata), validate the blob
+  at run time.  Pre-validating 96 MB through metadata would mean 24 576 more measured pages and
+  a launch measurement that depends on the cap; validating at run time costs 2 VMGEXITs and one
+  PVALIDATE per page.
+- **Hash the private copy.**  The bounce buffer is the host's memory; the comparison is done on
+  memory the host cannot change.
+- **SHA-256** for the blob, because that is what `kiln`'s attested builds and release manifests
+  already name.  The launch measurement itself is SHA-384 (the PSP's).
+- **Detect, don't configure.**  One ROM boots with or without SNP; the SNP steps sit behind the
+  one `SEV_STATUS` test, so plain QEMU runs every other instruction.
+
+## Source and the two-assembler check
+
+The ROM is Lisp forms (`scripts/snp-stage0.lisp`, ~830 lines of program + ~200 of test-only
+simulation) assembled by `scripts/x86-forms.lisp`, a small standalone x86 assembler (16/32/64
+bit, the instructions this needs, GAS-compatible relaxation).  It also prints the same program
+as GNU-as source (`OUT.s`, labels symbolic) and a listing (`OUT.lst`).  `scripts/snp-stage0.sh`
+assembles `OUT.s` with **GNU as** and **llvm-mc**, rejects any relocation, and writes the ROM
+only if all three byte strings are identical.  Since the label addresses in `OUT.s` are left
+symbolic, the other assemblers lay the program out themselves; agreeing on 65 536 bytes means
+they agree on every encoding *and* every offset.
+
+Sizes: ROM 65 536 bytes, of which code + tables are `#x0000..#x10D0` (~4.3 KB) plus 64 bytes of
+16-bit code, the 52-byte metadata, the hash and the 62-byte table at the end; 673 instructions
+(16/32/64-bit together).  Test payload: 535 bytes, 101 instructions.
+
+## Tests (all pass)
+
+`test/snp/stage0-boot.sh` — plain QEMU 7.2, q35 and pc:
+
+| case | result |
+|---|---|
+| honest blob, TCG / KVM / `-machine pc` | runs, payload prints the hand-off, exits 33 |
+| one byte flipped | `HALT: hash mismatch -- code 04` |
+| no blob / wrong name / empty file | `HALT: no opt/modus/blob -- code 02` |
+| 96 MB + 1 | `HALT: blob larger than 96 MB -- code 03` |
+| exactly 96 MB (96 bounce chunks) | runs; same ROM with a short blob or the last byte changed halts 04 |
+| #GP on the SEV_STATUS read (KVM) | handled, runs |
+| other fw_cfg files with neighbouring names | runs |
+| **simulated SNP** (test build): SEV_STATUS 7, a CPUID page entry with C-bit 51, the hypervisor side of the GHCB MSR protocol and IOIO, and PVALIDATE, simulated inside the ROM | runs; 512 pages made shared; 1 PSC-private + 1 PVALIDATE per blob page (`#x6000` for 96 MB); every serial byte through a GHCB page whose valid bitmap and version are checked; halts end in TERMINATE with the code |
+
+A test-only build changes the ROM (it is not the measured one); the production ROM is built
+without either test key, and `stage0-offline.sh` checks two builds are byte-identical.
+
+`test/snp/stage0-offline.sh`:
+
+- reproducible; ROMs for two blobs differ only in the 32 hash bytes;
+- **QEMU's own parsers** — `pc_system_parse_ovmf_flash`, `pc_system_ovmf_table_find`,
+  `pc_system_parse_sev_metadata`, `sev_es_find_reset_vector`, extracted verbatim from a QEMU
+  11.1.3 tree and compiled against stubs (`test/snp/stage0-qemu-parse.c`) — find the reset
+  address `#xFFFFFF5A` and the three descriptors; with one footer byte zeroed they reject it;
+- the launch measurement from `scripts/snp-stage0-measure.py` (written from the SNP ABI's
+  PAGE_INFO chain and QEMU's launch code, not from sev-snp-measure) equals
+  `sev-snp-measure --mode snp --vcpu-type EPYC-Milan --ovmf ROM` for 1 and 2 vCPUs, and a ROM
+  for another blob measures differently.  The VMSA pages are sev-snp-measure's model of KVM's
+  initial state (`--dump-vmsa`); that input is shared, not independently derived.
+
+## What a verifier checks
+
+1. The attestation report's signature chains to AMD (VCEK → ASK → ARK) — as `docs/snp-guest.md`.
+2. Rebuild the blob from source, rebuild the ROM for it (`snp-stage0.sh`), and compute
+   `sev-snp-measure --mode snp --vcpus 1 --vcpu-type EPYC-Milan --ovmf stage0.rom`; it must
+   equal the report's MEASUREMENT.  That one number now covers the firmware and the blob.
+3. Policy (debug off, …) and REPORT_DATA as the blob defines them.
+
+## Not verified until SNP hardware
+
+- Everything inside `SEV_STATUS = 7` against a real PSP and CPU: PVALIDATE's behaviour, the
+  hypervisor's real answers to SEV_INFO / page-state change / registration, IOIO through the
+  GHCB, TERMINATE.  The simulation checks the requests stage 0 makes, not the responses.
+- That the C-bit page tables are right (TCG and non-SEV KVM ignore bit 51 only because the
+  simulated build leaves it out; the real build sets it).
+- That KVM's initial VMSA matches sev-snp-measure's model for this host's kernel and QEMU
+  (VMSA features such as DebugSwap change it); compare once against a real report.
+- QEMU ≥ 9.1's SNP path with `-bios` and this ROM end to end (only its parsers were run).
+- The test payload does not yet request an attestation report (needs AES-256-GCM with the
+  VMPCK0 key from the secrets page and an SNP_GUEST_REQUEST through the GHCB; the builder's
+  existing request code is the place to take it from).
+
+## What the Proxmox host needs (EPYC 7C13, Milan)
+
+Today the host has SEV and SEV-ES in `/proc/cpuinfo` but **no `sev_snp`**, `kvm_amd` reports
+`sev_es=N`, no `/dev/sev`, kernel `6.8.12-8-pve`.
+
+- **BIOS**: SMEE (memory encryption) on; SEV-SNP support on; SNP memory coverage (RMP table)
+  enabled; IOMMU on; a non-zero SEV-ES ASID space (the "SEV-ES ASID space limit" / minimum SEV
+  non-ES ASID setting must leave ASIDs for SEV-ES/SNP).  Current AMD SEV firmware (Milan:
+  ≥ 1.55) — `dmesg | grep SEV` shows the version.
+- **Kernel**: SNP host support is upstream from 6.11; the PVE opt-in 6.14 kernel has it (PVE 9
+  ships 6.14).  Expect `kvm_amd sev_snp=Y`, `/dev/sev`, and `SEV-SNP API` in dmesg.
+- **QEMU**: ≥ 9.1 (`-object sev-snp-guest`).  PVE 8's 9.x builds and PVE 9's 10.x qualify.
+  Launch by hand, or through PVE's `args:` line:
+  `-machine q35,confidential-guest-support=sev0 -object sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1 -cpu EPYC-Milan -smp 1 -m 512 -bios stage0.rom -fw_cfg name=opt/modus/blob,file=BLOB -nodefaults -serial stdio`.
+- **Tools**: sev-snp-measure for the verifier; snpguest (or our verifier) to read the report.
+
+## Porting the builder from UEFI to stage 0
+
+The builder is a UEFI application today (`boot/boot-uefi-x64.lisp` + `boot/boot-uefi-snp.lisp`)
+running under OVMF.  Entering it from stage 0 instead:
+
+- **Entry**: a flat image linked at `#x1000000`, entered in long mode with RDI = hand-off.  The
+  bare x64 multiboot images (`boot/boot-x64.lisp`) already start from flat long-mode code; the
+  stage-0 entry is that minus the multiboot header and the 32→64-bit switch, plus reading the
+  hand-off instead of the multiboot info.
+- **Memory**: no UEFI memory map and no `AllocatePages`.  Under SNP only the blob is validated,
+  so the heap and stacks must be made private + PVALIDATEd by the builder, with the hand-off's
+  GHCB (the same two calls stage 0 makes per page; 2 MB PVALIDATE would cut them 512-fold).
+  RAM size: from fw_cfg (`etc/e820`) or a fixed layout.  The RMP-side mistakes recorded in
+  `boot-uefi-snp.lisp` (OVMF's already-validated shared page) do not arise: nothing outside the
+  work area, CPUID/secrets pages and the blob was ever validated.
+- **I/O**: serial through the GHCB (stage 0's `io-out`); inputs either concatenated into the
+  blob (they are then covered by the measurement — the strongest option) or read with the same
+  fw_cfg DMA code and hashed by the builder; output over serial or a shared-page region the host
+  reads.
+- **Attestation**: the SNP_GUEST_REQUEST the UEFI builder already makes works unchanged, given
+  the secrets page GPA (hand-off +96) and a shared page for the request/response pair.
+- **What goes away**: OVMF, its SEC/PEI/DXE, the PE loader, and UEFI boot services in the
+  trusted path — the measured code becomes stage 0 (~4.3 KB) plus the builder itself.

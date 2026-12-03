@@ -17,8 +17,11 @@ natrium for build-macos-cli's code signature, kiln and cairn's closure for kiln'
 --also PATH keeps a file of the modus tree that the exclusions would drop (a script that
 a build loads from scripts/).
 
-The image hashes it (SHA-256, into the manifest), mounts it at / and runs build.conf
-(lib/bare-build-host.lisp).  Staged as \\modus\\inputs.tar on any FAT volume the firmware sees.
+It goes INTO the builder's UKI as the PE section .inputs (scripts/make-uki.py --inputs), so the
+SEV-SNP launch measurement covers it: the firmware hashes the whole UKI against the measured hashes
+table before it runs any of it.  The image copies it out of its own loaded image, hashes it
+(SHA-256, into the manifest), mounts it at / and runs build.conf (lib/bare-build-host.lisp).
+The network build.conf names comes up only after the build, the manifest and the report.
 The archive is deterministic: sorted names, mtime 0, uid/gid 0, mode 0644.
 """
 import argparse, io, os, re, subprocess, sys, tarfile
@@ -82,11 +85,6 @@ def main():
     ap.add_argument("--port", type=int, default=80, help="the HTTP port the results are served on")
     ap.add_argument("--no-net", action="store_true", help="do not bring the network up")
     ap.add_argument("--census", action="store_true", help="print region 0's live set around the compile")
-    ap.add_argument("--live", action="store_true",
-                    help="bring the network up BEFORE the build and answer requests during it "
-                         "(/attest/log.txt and /attest/console.txt as they grow)")
-    ap.add_argument("--hold-s", type=int, default=0,
-                    help="with --live: before building, serve for up to this many seconds or until GET /go")
     ap.add_argument("--test-vmpck", help="TESTS ONLY: 64 hex, the key a fake PSP (test/snp/fake-psp.py) answers with")
     a = ap.parse_args()
     a.out_var = a.out_var or out_var_for(a.tree, a.script)
@@ -106,10 +104,6 @@ def main():
             conf.append(" :net (:dhcp t :port %d)" % a.port)
     if a.census:
         conf.append(" :census t")
-    if a.live:
-        conf.append(" :live t")
-    if a.hold_s:
-        conf.append(" :hold-s %d" % a.hold_s)
     if a.test_vmpck:
         conf.append(" :test-vmpck %s" % lisp_str(a.test_vmpck))
     conf_text = (";;; /build/build.conf -- written by scripts/make-builder-input.py; read as DATA\n"

@@ -30,9 +30,8 @@ out=(bytes(b)*(n//65521+1))[:n]; open(sys.argv[2],"wb").write(out)
 PY
 EXP=$(sha256sum < $W/expected.bin | cut -c1-64)
 printf 'ID=modus\n' > $W/osrel; : > $W/cmdline
-python3 scripts/make-uki.py $B $W/uki.efi $W/osrel $W/cmdline >/dev/null || exit 2
-ESP=$W/esp.img; rm -f $ESP; dd if=/dev/zero of=$ESP bs=1M count=$(( $(stat -c %s $W/inputs.tar) / 1048576 + 16 )) status=none
-mformat -i $ESP :: && mmd -i $ESP ::/modus && mcopy -i $ESP $W/inputs.tar ::/modus/inputs.tar || exit 2
+# the archive goes in the UKI as its .inputs section (the image reads no file system)
+python3 scripts/make-uki.py $B $W/uki.efi $W/osrel $W/cmdline --inputs $W/inputs.tar >/dev/null || exit 2
 cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/vars.fd
 PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])")
 coproc RELAY_P { exec python3 -u test/lossy-relay.py ${RELAY:-} --stats $W/relay-stats.txt; }
@@ -41,7 +40,7 @@ rm -f $W/serial.txt
 qemu-system-x86_64 -M pc -m 1024 -smp 1 -display none -no-reboot -monitor none \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=$W/vars.fd \
-  -drive format=raw,file=$ESP,if=virtio -kernel $W/uki.efi -append '' \
+  -kernel $W/uki.efi -append '' \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:8000 \
   -device virtio-net-pci,netdev=n0,disable-legacy=on \
   -chardev socket,id=ga,host=127.0.0.1,port=$P0 -chardev socket,id=gb,host=127.0.0.1,port=$P1 \

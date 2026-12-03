@@ -12,10 +12,11 @@
 ;;;;   1. the firmware's memory map (the UEFI stub's copy at #x70000) is printed and checked
 ;;;;      against the builder's fixed 1 GB layout (%AB-CHECK-MEMMAP);
 ;;;;   2. the baked files are mounted at /image/ and natrium is LOADed from them;
-;;;;   3. the input archive the stub read (\modus\inputs.tar, from whichever file system had
-;;;;      it) is HASHED -- SHA-256 over exactly the bytes the build will use -- and then
-;;;;      mounted at /.  Archive files stay in the archive's memory (outside the heap) and
-;;;;      are copied out only while read;
+;;;;   3. the input archive -- the .inputs section of this image's own PE file, which the UEFI
+;;;;      stub copied to the archive slot before ExitBootServices -- is HASHED (SHA-256 over
+;;;;      exactly the bytes the build will use; informational: the launch measurement already
+;;;;      commits to them, see below) and mounted at /.  Archive files stay in the archive's
+;;;;      memory (outside the heap) and are copied out only while read;
 ;;;;   4. /build/build.conf -- DATA, read with *READ-EVAL* NIL -- says what to build:
 ;;;;        (:script "mvm/build-generic-cli.lisp" :root "/modus/"
 ;;;;         :env (("MODUS_SOURCE_COMMIT" . "...") ...)
@@ -26,8 +27,19 @@
 ;;;;   5. each output's size and SHA-256 go into the MANIFEST (format below);
 ;;;;   6. report_data = SHA-512(manifest bytes) goes to the PSP (net/snp-attest.lisp
 ;;;;      SNP-ATTESTATION-REPORT) when this is an SNP guest;
-;;;;   7. the network comes up (virtio-net or E1000, static address or DHCP) and a read-only
-;;;;      HTTP/1.0 server (%AB-SERVE) hands out /attest/... and /out/... until power-off.
+;;;;   7. only then does the network come up (virtio-net or E1000, static address or DHCP) and a
+;;;;      read-only HTTP/1.0 server (%AB-SERVE) hands out /attest/... and /out/... until
+;;;;      power-off.  Nothing listens, and no NIC is touched, before the report exists.
+;;;;
+;;;; THE INPUTS ARE PART OF THE LAUNCH MEASUREMENT.  scripts/make-uki.py puts the archive in
+;;;; the UKI as a PE section, .inputs, next to .osrel and .cmdline.  Under SEV-SNP measured boot
+;;;; the UKI is QEMU's -kernel blob, and the firmware (OVMF AmdSevX64, BlobVerifierLibSevHashes)
+;;;; SHA-256es the WHOLE blob -- every section -- and compares it with the hash in the SEV hashes
+;;;; table, which is part of the launch digest, before it loads it; a mismatch is CpuDeadLoop.
+;;;; So a host that hands the VM a different archive changes the measurement or never runs this
+;;;; image at all, and no byte of an unmeasured archive is ever parsed here.  The archive's
+;;;; size and hash in the manifest say which archive it was, for a reader who has not unpacked
+;;;; the UKI.
 ;;;;
 ;;;; THE MANIFEST (/attest/manifest.txt) is ASCII, one record per LF-terminated line, fields
 ;;;; separated by one space, in this order; a path, a script or an env pair is written as it
@@ -385,7 +397,6 @@
               (setf (aref chunk i) (mem-ref (+ addr off i) :u8))
               (setq i (+ i 1)))
         (funcall (%ab-nat "SHA256-UPDATE") ctx chunk :end n)
-        (%ab-maybe-pump)
         (setq off (+ off n))))
     (funcall (%ab-nat "SHA256-FINAL-INTO") ctx (make-array 32 :element-type '(unsigned-byte 8)))))
 
@@ -394,15 +405,14 @@
 (defconstant +ab-archive-cap+ #x02A00000)   ; 0x03200000..0x05C00000
 
 (defun %ab-input-range ()
-  "(values ADDRESS BYTES WHY-NOT): the input archive the UEFI stub read.  The stub's loader
-   record: #x1B0E0 the last step it reached (10 = the file read and closed), #x1B0E8 that
-   step's EFI status, #x1B0F0 the file's size, #x1B0E4 the file systems seen, #x1B0EC the
-   pass and the index of the one that had it."
+  "(values ADDRESS BYTES WHY-NOT): the input archive the UEFI stub copied out of this image's
+   own .inputs section (boot-uefi-x64 EMIT-UEFI-INPUTS-FROM-IMAGE).  The stub's loader record:
+   #x1B0E0 the last step it reached (10 = copied), #x1B0E8 that step's status, #x1B0F0 the
+   section's size, #x1B0E4 the image's section count, #x1B0EC the index of .inputs."
   (let ((step (mem-ref #x1B0E0 :u32)) (size (mem-ref #x1B0F0 :u32)) (addr (%core-addr)))
-    (%ab-say "AB-INPUTS loader step=~D status=~D size=~D file-systems=~D found=#~D pass ~D"
-             step (mem-ref #x1B0E8 :u32) size (mem-ref #x1B0E4 :u32)
-             (ash (mem-ref #x1B0EC :u32) -8) (logand (mem-ref #x1B0EC :u32) 255))
-    (cond ((/= step 10) (values nil 0 "no \\modus\\inputs.tar was read"))
+    (%ab-say "AB-INPUTS loader step=~D status=~D size=~D sections=~D .inputs=#~D"
+             step (mem-ref #x1B0E8 :u32) size (mem-ref #x1B0E4 :u32) (mem-ref #x1B0EC :u32))
+    (cond ((/= step 10) (values nil 0 "the image has no .inputs section the stub could copy"))
           ((> size +ab-archive-cap+) (values nil 0 "the archive is larger than its 42 MB slot"))
           ((not (and (> size 512)
                      (= (mem-ref (+ addr 257) :u8) 117)       ; "ustar"
@@ -693,17 +703,11 @@
 (defvar *ab-net-from* nil)    ; the :net plist the address came from
 
 (defun %ab-net-up (&optional (net (%ab-conf :net)))
-  "The network, once: the first call brings it up, later calls answer how that went --
-   unless they name a different :net.  An image built with a fallback address comes up on
-   it before it has read its inputs; the inputs' :net, once read, is the one the results
-   are served on (the NIC is probed once, the address and port are taken again)."
-  (cond ((null *ab-net-state*)
-         (setq *ab-net-from* net
-               *ab-net-state* (if (%ab-net-up-1 net) :up :failed)))
-        ((and net (not (equal net *ab-net-from*)))
-         (setq *ab-net-from* net
-               *ab-net-state* (if (if (eq *ab-net-state* :up) (%ab-net-address net) (%ab-net-up-1 net))
-                                  :up :failed))))
+  "The network, once, with the address the inputs name: the first call brings it up, later
+   calls answer how that went.  Called only after the manifest and the report exist."
+  (when (null *ab-net-state*)
+    (setq *ab-net-from* net
+          *ab-net-state* (if (%ab-net-up-1 net) :up :failed)))
   (eq *ab-net-state* :up))
 
 (defun %ab-net-up-1 (net)
@@ -1262,14 +1266,10 @@
        (%ab-response 200 "OK" (%ab-tee-bytes) "text/plain"))
       ((string= key "/attest/status.txt")
        (%ab-response 200 "OK" (%ab-ascii (%ab-status-line)) "text/plain"))
-      ((string= key "/go")
-       (setq *ab-go* t)
-       (%ab-response 200 "OK" (%ab-ascii (format nil "go~%")) "text/plain"))
       ((%ab-servable-p key) (%ab-file-response key head))
       (t (%ab-response 404 "Not Found" (%ab-ascii (format nil "no ~A~%" key)) "text/plain")))))
 
 (defvar *ab-served* 0)
-(defvar *ab-go* nil)
 
 (defun %ab-respond (c now)
   "C's request is whole: make the response and start sending it."
@@ -1303,9 +1303,9 @@
 
 (defun %ab-serve-step ()
   "Take what has arrived and answer the requests that are whole: one step of the server, which
-   %AB-SERVE loops on and a live build (:live) takes between its own steps (%AB-MAYBE-PUMP).
-   A step returns once nothing is being sent, so every connection is served together and a
-   response goes out whole within one step, as it did when there was one connection."
+   %AB-SERVE loops on.  A step returns once nothing is being sent, so every connection is
+   served together and a response goes out whole within one step, as it did when there was
+   one connection."
   (handler-case
       (progn (%ab-poll)
              (loop (unless (%ab-service) (return)) (%ab-poll)))
@@ -1314,39 +1314,19 @@
 (defun %ab-serve ()
   "Serve until power-off (up to +AB-NCONN+ connections at once)."
   (%ab-say "AB-SERVING http on port ~D" *ab-port*)
-  (setq *ab-pump-on* nil)
   (loop (%ab-serve-step)))
 
-(defun %ab-hold (secs)
-  "Before the build (:hold-s): serve for up to SECS seconds, or until GET /go."
-  (%ab-say "AB-HOLD serving for up to ~D s before the build (GET /go to start)" secs)
-  (let ((t0 (%ab-now-ms)) (n 0))
-    (loop
-      (%ab-serve-step)
-      (setq n (+ n 1))
-      (when *ab-go* (%ab-say "AB-HOLD go after ~D ms" (- (%ab-now-ms) t0)) (return))
-      (when (if (> (%ab-now-ms) 0)
-                (> (- (%ab-now-ms) t0) (* secs 1000))
-                (> n (* secs 20000)))
-        (%ab-say "AB-HOLD timed out; building") (return)))))
+;;; ---------------------------------------------------------------- the console
 
-;;; ---------------------------------------------------------------- the console, live
-
-;;; :live T: everything the console says is kept (/attest/console.txt), and the server takes
-;;; a step at most every 250 ms -- after a line of console output, and in the build's busiest
-;;; functions (%AB-HEARTBEAT-WRAP) -- so a round that never finishes can still be read while
-;;; it runs.  Nothing here writes to *STANDARD-OUTPUT* (the build may have bound it to a file):
-;;; the pump's own lines go to the log and the serial port only (%AB-NOTE).
+;;; Everything the console says is kept (/attest/console.txt, served with the results once
+;;; the report has been asked for).  NOTHING is served before then: the network comes up only
+;;; after the manifest and the report exist (%AB-AUTORUN), so no peer can talk to the image
+;;; while it reads its inputs or builds.  %AB-NOTE's lines go to the log and the serial port
+;;; only, never to *STANDARD-OUTPUT* (a build may have bound it to a file).
 
 (defvar *ab-tee* nil)
 (defvar *ab-tee-n* 0)
 (defvar *ab-serial-fn* nil)   ; the console's own %WRITE-CODE-SERIAL
-(defvar *ab-pump-on* nil)
-(defvar *ab-in-pump* nil)
-(defvar *ab-pump-last* 0)
-(defvar *ab-pump-count* 0)
-(defvar *ab-hb-last* 0)
-(defvar *ab-hb-calls* 0)
 (defvar *ab-phase* "boot")
 
 (defun %ab-tee-code (code)
@@ -1375,17 +1355,15 @@
         (setf (fdefinition s)
               (lambda (code)
                 (prog1 (funcall old code)
-                  (%ab-tee-code code)
-                  (when (eql code 10) (%ab-maybe-pump)))))
+                  (%ab-tee-code code))))
         t))))
 
 (defun %ab-uptime-ms ()
   (let ((hz (%pc-tsc-hz))) (if (> hz 0) (floor (* (rdtsc) 1000) hz) 0)))
 
 (defun %ab-status-line ()
-  (format nil "phase ~A uptime-ms ~D gc ~D heartbeat-calls ~D pumps ~D served ~D console ~D~%"
-          *ab-phase* (%ab-uptime-ms) (%gc-read64 (+ (%gc-region) #x20)) *ab-hb-calls*
-          *ab-pump-count* *ab-served* *ab-tee-n*))
+  (format nil "phase ~A uptime-ms ~D gc ~D served ~D console ~D~%"
+          *ab-phase* (%ab-uptime-ms) (%gc-read64 (+ (%gc-region) #x20)) *ab-served* *ab-tee-n*))
 
 (defun %ab-note (control &rest args)
   "A line to the log and the serial port, never to *STANDARD-OUTPUT*."
@@ -1400,58 +1378,7 @@
           (progn (write-string s *standard-output*) (terpri *standard-output*))))
     s))
 
-(defun %ab-maybe-pump ()
-  (when (and *ab-pump-on* (not *ab-in-pump*))
-    (let ((now (%ab-now-ms)))
-      (when (if (> now 0)
-                (> (- now *ab-pump-last*) 250)
-                (zerop (mod (setq *ab-pump-count* (+ *ab-pump-count* 1)) 64)))
-        (setq *ab-in-pump* t *ab-pump-last* now)
-        (let ((*print-base* 10) (*print-radix* nil))
-          (handler-case
-              (progn
-                (setq *ab-pump-count* (+ *ab-pump-count* 1))
-                (when (> (- now *ab-hb-last*) 30000)
-                  (setq *ab-hb-last* now)
-                  (%ab-note "AB-HB ~A" (%ab-one-line (%ab-status-line))))
-                (%ab-serve-step))
-            (t (c) c nil)))
-        (setq *ab-in-pump* nil)))))
-
-(defun %ab-heartbeat-wrap (pkg name)
-  "Take a pump step (at most every 250 ms) on each call of PKG::NAME, a function the build
-   calls often during long silent stretches."
-  (let ((s (and (find-package pkg) (find-symbol name pkg))))
-    (when (and s (fboundp s))
-      (let ((old (fdefinition s)))
-        (setf (fdefinition s)
-              (lambda (&rest args)
-                (setq *ab-hb-calls* (+ *ab-hb-calls* 1))
-                (%ab-maybe-pump)
-                (apply old args)))
-        t))))
-
-(defun %ab-go-live (net)
-  "The network now, before the build, and the pump on."
-  (cond ((handler-case (%ab-net-up net) (t (c) (%ab-say "AB-NET failed: ~A" c) nil))
-         (%ab-say "AB-LIVE serving on port ~D during the build" *ab-port*)
-         (setq *ab-pump-on* t)
-         (unless (zerop *ab-hb-calls*) (return-from %ab-go-live t))
-         (setq *ab-hb-calls* 1)
-         (dolist (w '(("MODUS.MVM" "MVM-COMPILE-TOPLEVEL") ("MODUS.MVM.X64" "TRANSLATE-FUNCTION")
-                      ("MODUS.MVM" "TRANSLATE-FUNCTION")))
-           (%ab-say "AB-LIVE heartbeat in ~A::~A: ~A" (first w) (second w)
-                    (if (%ab-heartbeat-wrap (first w) (second w)) "yes" "absent")))
-         t)
-        (t (%ab-say "AB-NET no address; not live") nil)))
-
 ;;; ---------------------------------------------------------------- the round
-
-(declaim (overridable %ab-fallback-net))
-(defun %ab-fallback-net ()
-  "The network to serve the log on when the inputs name none (an image built with
-   MODUS_AB_FALLBACK_NET: mvm/build-uefi-builder.lisp redefines this).  NIL: none."
-  nil)
 
 (defun %ab-autorun ()
   "Called before the REPL: the whole attested round (see the head of this file)."
@@ -1460,10 +1387,6 @@
   (%ab-init-fs)
   (%ab-install-tee)
   (%ab-say "AB-CLOCK tsc-hz ~D uptime ~D ms" (%pc-tsc-hz) (%ab-uptime-ms))
-  ;; an image that knows its address (MODUS_AB_FALLBACK_NET) is reachable from the start
-  (when (%ab-fallback-net)
-    (setq *ab-phase* "early")
-    (%ab-go-live (%ab-fallback-net)))
   (setq *ab-phase* "memmap")
   (let ((fits (handler-case (%ab-check-memmap)
                 (t (c) (%ab-say "AB-MEMMAP check failed: ~A" c) nil)))
@@ -1478,12 +1401,9 @@
     (multiple-value-bind (addr size why) (%ab-input-range)
       (cond
         ((null addr)
+         ;; nothing names an address, and nothing is served: the console says why
          (%ab-say "AB-INPUTS none: ~A" why)
-         (setq failure (concatenate 'string "no inputs: " why))
-         ;; nothing names an address: serve the log on the image's fallback (if it has one)
-         (when (%ab-fallback-net)
-           (setq *ab-phase* "no-inputs")
-           (when (%ab-go-live (%ab-fallback-net)) (%ab-say "AB-END") (%ab-serve))))
+         (setq failure (concatenate 'string "no inputs: " why)))
         (t
          (let ((t0 (get-internal-real-time)))
            (setq *ab-inputs-size* size
@@ -1496,11 +1416,6 @@
                            (t (c) (%ab-say "AB: /build/build.conf: ~A" c) nil)))
          (when (%ab-conf :test-vmpck)
            (setq *ab-test-vmpck* (%ab-hex-bytes (%ab-conf :test-vmpck))))
-         (when (and *ab-conf* (%ab-conf :live) (%ab-conf :net))
-           (setq *ab-phase* "live")
-           (when (and (%ab-go-live (%ab-conf :net)) (%ab-conf :hold-s))
-             (setq *ab-phase* "hold")
-             (%ab-hold (%ab-conf :hold-s))))
          (setq *ab-phase* "build")
          (cond ((null *ab-conf*) (setq failure "no /build/build.conf"))
                ((not fits) (setq failure "the memory map does not fit the builder layout"))
@@ -1514,6 +1429,7 @@
       (setq *ab-phase* "attest")
       (handler-case (%ab-attest)
         (t (c) (%ab-set-status (%ab-one-line (format nil "error ~A" c))))))
+    ;; only now, with the manifest written and the report asked for, does a NIC exist
     (setq *ab-phase* "served")
     (%ab-say "AB-END")
     (when (and *ab-conf* (%ab-conf :net))

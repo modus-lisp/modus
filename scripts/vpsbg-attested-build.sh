@@ -1,27 +1,28 @@
 #!/bin/bash
 # vpsbg-attested-build.sh WORKDIR -- one attested-builder round on VPSBG server 27029 (SEV-SNP,
 # 1 vCPU, 1 GB), measured boot.  scripts/attested-build-local.sh is the same round under QEMU;
-# run it first: it makes WORKDIR/inputs.tar (here with the VPS's static address) and the UKI.
-#   1. stage WORKDIR/inputs.tar as /boot/efi/modus/inputs.tar from Ubuntu (scp);
-#   2. upload WORKDIR/builder-uki.efi (POST /measured-boot-images) and attach it
+# run it first: it makes WORKDIR/builder.efi.
+#   1. the VPS's input archive (WORKDIR/inputs-vps.tar: build.conf names the VPS's static
+#      address) goes INTO the UKI as its .inputs section (WORKDIR/builder-uki-vps.efi), so the
+#      launch measurement covers it; nothing is staged on the VM's disk.  Its expected launch
+#      measurement (sev-snp-measure, VPSBG's firmware) is WORKDIR/expected-measurement-vps.hex;
+#   2. upload the UKI (POST /measured-boot-images) and attach it
 #      (POST /servers/27029/measured-boot): the server restarts into it;
 #   3. wait for the image's HTTP server (it serves once the build, manifest and report are done);
 #   4. fetch /attest/manifest.txt, report-status.txt, report.bin, log.txt, memmap.txt and the
 #      outputs the manifest names;
 #   5. verify: every output against the manifest (and REF, SBCL's build, when given), the
-#      inputs line against the archive staged, report_data == SHA-512(manifest), the report's
+#      inputs line against the archive in the UKI, report_data == SHA-512(manifest), the report's
 #      signature with the VCEK from AMD KDS chained to ARK-Milan (test/snp/kds-fetch.py,
 #      verify-report.py), and the measurement against sev-snp-measure's offline value
-#      (WORKDIR/expected-measurement.hex, from the local round);
+#      (WORKDIR/expected-measurement-vps.hex);
 #   6. detach (kernel_image_id null), wait until Ubuntu answers (uname -s = Linux: Modus would
 #      answer SSH too), delete the uploaded image.
 #
 #   IP=87.120.37.135 GW=172.16.0.1 (VPSBG runs no DHCP)  PORT=22 (proven reachable)
 #   SCRIPT OUTPUT OUT_VAR ENV INPUT_ARGS: what the round builds, as attested-build-local.sh takes them
 #   REF=path  WAIT=s (default 3600)  KEEP=1: leave the image attached (no detach/delete)
-#   LIVE=1: the image serves during the build too (build.conf :live); its status, log and
-#           console are fetched every 20 s into WORKDIR/vps/live/.  HOLD=s: it waits (up to s)
-#           for GET /go before building, which this script sends once it has the early log.
+# The image answers nothing until the build, the manifest and the report are done.
 # Needs ~/.ssh/id_ed25519 (root on the VM's Ubuntu) and ~/.config/vpsbg/{read-write,read-only}.token.
 set -u
 W=${1:?usage: vpsbg-attested-build.sh WORKDIR}; W=$(cd "$W" && pwd)
@@ -40,7 +41,7 @@ state(){ curl -s -m 20 -H "Authorization: Bearer $RTOK" $API/servers/$ID | pytho
 # the read-write token must authenticate before anything is staged (GET with it: 200, not 401)
 [ "$(curl -s -o /dev/null -w '%{http_code}' -m 20 -H "Authorization: Bearer $TOK" -H 'Accept: application/json' $API/measured-boot-images)" = 200 ] \
   || { echo "the read-write token in ~/.config/vpsbg/read-write.token does not authenticate"; exit 2; }
-[ -f $W/builder-uki.efi ] && [ -f $W/expected-measurement.hex ] || { echo "run scripts/attested-build-local.sh $W first (it makes the UKI and the expected measurement before it boots)"; exit 2; }
+[ -f $W/builder.efi ] && [ -f $W/osrel ] && [ -f $W/cmdline ] || { echo "run scripts/attested-build-local.sh $W first (it makes the builder image)"; exit 2; }
 COMMIT=${MODUS_SOURCE_COMMIT:-$(git rev-parse HEAD)}; BUILD_ID=${MODUS_BUILD_ID:-$((16#${COMMIT:0:7}))}
 # the archive the VPS gets names ITS address; the local round's names slirp's
 # SCRIPT, OUTPUT, OUT_VAR, ENV and INPUT_ARGS as the local round takes them: the same build
@@ -50,18 +51,21 @@ case $SCRIPT in mvm/build-web.lisp) ENV=${ENV-MODUS_NO_JIT=1} ;; *) ENV=${ENV-} 
 ENV_ARGS=(); for e in $ENV; do ENV_ARGS+=(--env "$e"); done
 python3 scripts/make-builder-input.py $W/inputs-vps.tar --script $SCRIPT --output $OUTPUT --out-var $OUT_VAR \
   --env MODUS_SOURCE_COMMIT=$COMMIT --env MODUS_BUILD_ID=$BUILD_ID "${ENV_ARGS[@]}" \
-  --ip $IP --gw $GW --port $PORT ${LIVE:+--live} ${HOLD:+--hold-s $HOLD} ${INPUT_ARGS:-} || exit 2
-say "inputs $(sha256sum < $W/inputs-vps.tar | cut -c1-64)  uki $(sha256sum < $W/builder-uki.efi | cut -c1-64)"
-
-# ---- 1. stage
+  --ip $IP --gw $GW --port $PORT ${INPUT_ARGS:-} || exit 2
+python3 scripts/make-uki.py $W/builder.efi $W/builder-uki-vps.efi $W/osrel $W/cmdline --inputs $W/inputs-vps.tar >/dev/null || exit 2
+UKI=$W/builder-uki-vps.efi
+FW=$W/OVMF_SEV_MEASUREDBOOT_4M.fd
+[ "$(sha256sum < "$FW" | cut -c1-64)" = e4ac90be71f3b455922ebc7106c5630536bf67027de585e34319b0a42fcd716e ] \
+  || { echo "$FW is not VPSBG's measured-boot firmware"; exit 2; }
+~/.local/bin/sev-snp-measure --mode snp --vcpus 1 --vcpu-family 25 --vcpu-model 1 --vcpu-stepping 1 \
+  --guest-features 0x1 --ovmf "$FW" --kernel $UKI --append '' > $W/expected-measurement-vps.hex 2>/dev/null || exit 2
+say "inputs $(sha256sum < $W/inputs-vps.tar | cut -c1-64)  uki $(sha256sum < $UKI | cut -c1-64)  ($(stat -c %s $UKI) bytes)"
+say "expected launch measurement: $(cat $W/expected-measurement-vps.hex)"
 ubuntu_up || { echo "Ubuntu not reachable before the round"; exit 2; }
-ssh $SSHO root@$IP 'mkdir -p /boot/efi/modus && df -h /boot/efi | tail -1' || exit 2
-scp -q $SSHO $W/inputs-vps.tar root@$IP:/boot/efi/modus/inputs.tar || exit 2
-ssh $SSHO root@$IP 'sync; sha256sum /boot/efi/modus/inputs.tar' | tee $W/staged.txt
 
 # ---- 2. upload and attach
 curl -sS -m 600 -X POST -H "Authorization: Bearer $TOK" -H 'Accept: application/json' \
-  -F "file=@$W/builder-uki.efi;filename=modus-builder-$(sha256sum < $W/builder-uki.efi | cut -c1-12).efi" \
+  -F "file=@$UKI;filename=modus-builder-$(sha256sum < $UKI | cut -c1-12).efi" \
   $API/measured-boot-images > $W/upload.json; cat $W/upload.json; echo
 IMG=$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));d=d.get('data',d);print(d['id'])" $W/upload.json) \
   || { echo "upload failed"; exit 2; }
@@ -70,23 +74,10 @@ attach $IMG | tee $W/attach.json; T0=$(date +%s)
 
 # ---- 3. wait for the server
 mkdir -p $W/vps
-up=""; went=""; tick=0; mkdir -p $W/vps/live
+up=""; tick=0; mkdir -p $W/vps/poll
 while (( $(date +%s) - T0 < ${WAIT:-3600} )); do
   curl -s -f -m 20 -o $W/vps/report-status.txt http://$IP:$PORT/attest/report-status.txt && { up=1; break; }
-  if [ -n "${LIVE:-}" ]; then
-    # a live image answers during the build: keep its latest log, console and status
-    if curl -s -f -m 20 -o $W/vps/live/status.txt http://$IP:$PORT/attest/status.txt; then
-      echo "$(( $(date +%s) - T0 )) s: $(cat $W/vps/live/status.txt)" | tee -a $W/vps/live/status-history.txt
-      curl -s -f -m 60 -o $W/vps/live/log.txt http://$IP:$PORT/attest/log.txt
-      curl -s -f -m 120 -o $W/vps/live/console.txt http://$IP:$PORT/attest/console.txt
-      if [ -n "${HOLD:-}" ] && [ -z "$went" ]; then
-        curl -s -f -m 60 -o $W/vps/live/memmap.txt http://$IP:$PORT/attest/memmap.txt
-        cp $W/vps/live/log.txt $W/vps/live/log-before-build.txt
-        curl -s -f -m 20 http://$IP:$PORT/go && went=1 && say "sent /go after $(( $(date +%s) - T0 )) s"
-      fi
-    fi
-  fi
-  tick=$((tick+1)); (( tick % 6 == 0 )) && echo "$(( $(date +%s) - T0 )) s: api $(state)" | tee -a $W/vps/live/api-history.txt
+  tick=$((tick+1)); (( tick % 6 == 0 )) && echo "$(( $(date +%s) - T0 )) s: api $(state)" | tee -a $W/vps/poll/api-history.txt
   sleep 20
 done
 if [ -n "$up" ]; then
@@ -133,7 +124,7 @@ fi
 cat $W/vps/manifest.txt
 grep -q "^result ok$" $W/vps/manifest.txt || bad "manifest: $(grep ^result $W/vps/manifest.txt)"
 grep -q "^inputs $(stat -c %s $W/inputs-vps.tar) sha256:$(sha256sum < $W/inputs-vps.tar | cut -c1-64)$" $W/vps/manifest.txt \
-  && say "manifest inputs == the archive staged" || bad "manifest inputs != the archive staged"
+  && say "manifest inputs == the archive in the UKI" || bad "manifest inputs != the archive in the UKI"
 while read -r kind path size hash; do
   [ "$kind" = output ] || continue; f=$W/vps/$(basename $path)
   [ "sha256:$(sha256sum < $f | cut -c1-64)" = "$hash" ] && say "$path matches the manifest" || bad "$path != manifest"
@@ -147,7 +138,7 @@ if [ -f $W/vps/report.bin ]; then
   RD=$(python3 -c "import hashlib,sys;print(hashlib.sha512(open(sys.argv[1],'rb').read()).hexdigest())" $W/vps/manifest.txt)
   mkdir -p $W/vps/kds; python3 test/snp/kds-fetch.py $W/vps/report.bin $W/vps/kds > $W/vps/kds.txt 2>&1 || { bad "KDS fetch"; cat $W/vps/kds.txt; }
   python3 test/snp/verify-report.py $W/vps/report.bin --report-data $RD --vcek $W/vps/kds/vcek.pem \
-    --chain $W/vps/kds/chain.pem --measurement $(cat $W/expected-measurement.hex) | tee $W/vps/verify.txt \
+    --chain $W/vps/kds/chain.pem --measurement $(cat $W/expected-measurement-vps.hex) | tee $W/vps/verify.txt \
     || bad "report verification"
 else bad "no report: $(cat $W/vps/report-status.txt)"; fi
 [ $FAIL = 0 ] && echo PASS || echo FAIL; exit $FAIL

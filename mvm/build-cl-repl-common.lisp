@@ -138,7 +138,7 @@
 ;;   0x00100000..0x03000000  the image (the stub's copy; 47 MB at most)
 ;;   0x03000000..0x03200000  the static region (MAKE-STATIC-VECTOR: natrium's fixed memory;
 ;;                           every x64 CL image's, from *CL-REPL-RPI-CORE-SOURCE*)
-;;   0x03200000..0x05C00000  the input archive, \modus\inputs.tar (42 MB at most)
+;;   0x03200000..0x05C00000  the input archive, the UKI's .inputs section (42 MB at most)
 ;;   0x05C00000..0x09C00000  the JIT arena (64 MB; translate-x64 bumps through it)
 ;;   0x09C00000..0x0C000000  the stack (top 0x0C000000, 32 MB, its guard and IST below)
 ;;   0x0C000000..0x0C600000  the NIC: the SNP shared 2 MB, net and virtio state (arch-x86-cl)
@@ -4935,17 +4935,18 @@
   ;; the stack BELOW the heap (top 0x0C000000), the archive at 0x03200000, the JIT arena at
   ;; 0x05C00000 identity-mapped (*UEFI-ARENA-IDENTITY*: no firmware pages, no remap -- under
   ;; SNP a remapped PDE would also need the C-bit); the kind bitmap's delta covers the start
-  ;; bitmap (heap/128, ~5 MB) and the free list below it.  The stub reads the inputs from
-  ;; \modus\inputs.tar on ANY file system the firmware has (the ESP when booted by -kernel),
-  ;; in SNP mode too, and leaves the firmware's memory map at 0x70000.
+  ;; bitmap (heap/128, ~5 MB) and the free list below it.  The stub copies the inputs out of
+  ;; its own loaded image's .inputs section (no file system is read), in SNP mode too, and
+  ;; leaves the firmware's memory map at 0x70000.
   (when cl-user::*x64-builder-heap-p*
     (setf modus.mvm::*x64-stack-top-override* cl-user::*x64-builder-stack-top*
           modus.mvm::*x64-heap-end-override* cl-user::*x64-builder-heap-end*
           modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)
           modus.mvm::*uefi-arena-va* (cl-user::%x64-jit-arena-lo)
           modus.mvm::*uefi-arena-identity* t
-          modus.mvm::*uefi-core-name* "\\modus\\inputs.tar"
-          modus.mvm::*uefi-core-search-all* t
+          ;; the inputs: the image's own .inputs section (scripts/make-uki.py), so measured
+          modus.mvm::*uefi-inputs-section* ".inputs"
+          modus.mvm::*uefi-inputs-cap* (- (cl-user::%x64-jit-arena-lo) (cl-user::%x64-core-addr))
           modus.mvm::*uefi-memmap-save-at* #x70000
           modus.mvm.x64::*mcgc-kindbitmap-delta* #x800000
           modus.mvm.x64::*x64-bare-hstack-big-force* t

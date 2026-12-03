@@ -92,10 +92,22 @@ done
 if [ -n "$up" ]; then
   say "serving after $(( $(date +%s) - T0 )) s; report status $(cat $W/vps/report-status.txt)"
   # a long transfer from the image can stall (36 MB of the builder CLI timed out twice in 4
-  # tries, 2026-12-02; the macOS CLI's 36 MB 11 times in 12, 2026-12-03): the image gives up on
-  # a connection after ~30 s without an ACK and the client then waits forever, so a try that
-  # moves under 20 KB/s for 60 s is abandoned and a fresh connection tries again
-  get(){ for try in $(seq 1 ${GET_TRIES:-25}); do curl -sS -f --connect-timeout 20 -m 1200 --speed-limit 20000 --speed-time 60 -o "$2" "http://$IP:$PORT$1" && return 0; echo "retry $try: GET $1"; sleep 10; done; return 1; }
+  # tries, 2026-12-02; the macOS CLI's 36 MB 11 times in 12, 2026-12-03, each try restarting
+  # from byte 0).  The image serves HTTP Range now (lib/bare-build-host.lisp), so a try that
+  # moves under 20 KB/s for 60 s is abandoned and the next one RESUMES where it stopped
+  # (curl -C -) on a fresh connection.  Every try is logged -- bytes before and after, seconds,
+  # curl's exit code -- in WORKDIR/vps/downloads.txt.
+  : > $W/vps/downloads.txt
+  get(){ local t0=$(date +%s) try b0 b1 t1 rc; rm -f "$2"
+    for try in $(seq 1 ${GET_TRIES:-25}); do
+      b0=$(stat -c %s "$2" 2>/dev/null || echo 0); t1=$(date +%s)
+      curl -sS -f -C - --connect-timeout 20 -m 1200 --speed-limit 20000 --speed-time 60 -o "$2" "http://$IP:$PORT$1"; rc=$?
+      b1=$(stat -c %s "$2" 2>/dev/null || echo 0)
+      echo "$1 try $try rc $rc bytes $b0 -> $b1 (+$((b1-b0))) $(( $(date +%s) - t1 )) s" | tee -a $W/vps/downloads.txt
+      [ $rc = 0 ] && { echo "$1 done: $try tries, $b1 bytes, $(( $(date +%s) - t0 )) s" | tee -a $W/vps/downloads.txt; return 0; }
+      [ $rc = 33 ] && rm -f "$2"   # the server refused the range: start again from byte 0
+      sleep 10; done
+    echo "$1 FAILED after ${GET_TRIES:-25} tries, $(( $(date +%s) - t0 )) s" | tee -a $W/vps/downloads.txt; return 1; }
   for f in manifest.txt log.txt memmap.txt; do get /attest/$f $W/vps/$f || bad "GET $f"; done
   [ "$(cat $W/vps/report-status.txt)" = ok ] && { get /attest/report.bin $W/vps/report.bin || bad "GET report.bin"; }
   while read -r kind path size hash; do

@@ -857,7 +857,15 @@
 ;;; MODUS_ANSWER_METHOD (modus-shim.c's): answers from the table after the object's ring -- +0 the count, then 32
 ;;; bytes each: selector, kind, value, extra.  Kind 0: VALUE; kind 1: VALUE's word at x_k (EXTRA (k << 32) | length),
 ;;; 0 past the end; kind 2: x_k an NSIndexPath, VALUE +0 the sections' count S, S offsets, then the words -- the word
-;;; at the section's offset plus the row.  Not in the table: 0.
+;;; at the section's offset plus the row; kind 3: VALUE pairs (key, answer) -- the answer paired with x_k.  Not in the
+;;; table: 0.
+(defun paired-word (v x n)
+  (let ((r 0) (j 0) (found 0))
+    (while (and (= found 0) (u< j n))
+      (when (= (ld64 (+ v (* 16 j))) x) (setq r (ld64 (+ v (+ (* 16 j) 8)))) (setq found 1))
+      (setq j (+ j 1)))
+    r))
+
 (defun index-path-word (v ip n)
   (let ((r 0))
     (when ip
@@ -884,9 +892,9 @@
               (let ((k (shr (ld64 e 24) 32)) (len (logand (ld64 e 24) #xFFFFFFFF)))
                 (when (u< k 8)
                   (let ((x (ld64 (+ args (* 8 k)))))                 ; offsets are constants: the address added
-                    (if (= (ld64 e 8) 2)
-                        (setq r (index-path-word (ld64 e 16) x len))
-                        (when (u< x len) (setq r (ld64 (+ (ld64 e 16) (* 8 x))))))))))))
+                    (cond ((= (ld64 e 8) 2) (setq r (index-path-word (ld64 e 16) x len)))
+                          ((= (ld64 e 8) 3) (setq r (paired-word (ld64 e 16) x len)))
+                          ((u< x len) (setq r (ld64 (+ (ld64 e 16) (* 8 x))))))))))))
       (setq i (+ i 1)))
     r))
 

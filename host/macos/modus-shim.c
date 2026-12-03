@@ -1089,8 +1089,9 @@ uint64_t modus_record_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 // (see MODUS_RECORD_METHOD): +0 the entries' count, then 32 bytes each -- selector, kind, value, extra.  Kind 0: VALUE.
 // Kind 1: VALUE an array of words, EXTRA (k << 32) | length -- the word at x_k, or 0 past the end.  Kind 2: x_k an
 // NSIndexPath (section, row); VALUE +0 the sections' count S, +8.. S offsets, then the words; EXTRA (k << 32) | the
-// words' count -- the word at the section's offset plus the row (a table's cell).  A selector not in the table
-// answers 0.
+// words' count -- the word at the section's offset plus the row (a table's cell).  Kind 3: VALUE pairs of words (a
+// key, its answer), EXTRA (k << 32) | the pairs' count -- the answer paired with x_k (the page after this one), or
+// 0.  A selector not in the table answers 0.
 uint64_t modus_answer_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     uint64_t args[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
@@ -1102,6 +1103,11 @@ uint64_t modus_answer_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
         if (e[0] != a1) continue;
         if (e[1] == 0) return e[2];
         uint64_t k = e[3] >> 32, n = e[3] & 0xFFFFFFFFull, x = k < 8 ? args[k] : n;
+        if (e[1] == 3) {
+            uint64_t *v = (uint64_t *)(uintptr_t)e[2];
+            for (uint64_t j = 0; j < n; j++) if (v[2 * j] == x) return v[2 * j + 1];
+            return 0;
+        }
         if (e[1] == 2) {
             uint64_t *v = (uint64_t *)(uintptr_t)e[2];
             static SEL at;

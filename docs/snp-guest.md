@@ -12,12 +12,12 @@ independent hosts (the SBCL/CCL/ABCL fixpoint, `scripts/run-fixpoint-hosts.sh`).
 Two facts narrow the delivery options:
 
 1. **An SNP launch digest covers only pre-launch memory**: the firmware, and
-   with the AmdSev OVMF build the hashes of what QEMU passes as `-kernel`,
+   with a measured-boot firmware the hashes of what QEMU passes as `-kernel`,
    `-initrd` and `-append` (OVMF's QemuKernelLoaderFs verifies them against a
    measured hash table).  An EFI application loaded from a disk image — how
    `scripts/run-uefi-cl.sh` and `test/run-uefi-snp-test.sh` boot today — is
    **not in the measurement at all**.  The payload must arrive via `-kernel`
-   (AmdSev OVMF boots a `-kernel` argument as a PE/COFF EFI application, which
+   (measured-boot firmware boots a `-kernel` argument as a PE/COFF EFI application, which
    the UEFI images are) or as an IGVM image.
 2. **The DDC'd artifact that exists today is the hosted Linux ELF**:
    `modus-sh --compile` emits `:linux-x64` only (`mvm/build-modus-selfhost.lisp`).
@@ -140,7 +140,7 @@ depends on trusting any one host compiler.
 ## The plan
 
 1. **Launch** — boot Modus as the measured payload.  SNP needs firmware, so the
-   route is OVMF (the AmdSev build, which measures the loaded image) and the
+   route is a measured-boot firmware (one that measures the loaded image) and the
    existing PE32+ UEFI image (`mvm/build-uefi-repl.lisp`, `boot/boot-uefi-x64.lisp`).
    The multiboot `-kernel` path is not usable.
 2. **Detect and encrypt** — C-bit in the page tables, CR3 included.  DONE.
@@ -216,7 +216,7 @@ keeps emitting IN/OUT inline and the handler makes them work.
 * **Nothing has executed a VMGEXIT.**  The `:snp` arm has never run.  The host
   here is a bare EPYC 7C13 (Milan, SNP-capable silicon) with a Proxmox 6.8
   kernel (no `/dev/sev`; SNP host support landed in 6.11) and QEMU 7.2 (SNP
-  guest launch needs 9.1+), and no AmdSev OVMF build is installed.
+  guest launch needs 9.1+), and no measured-boot firmware is installed.
 * **The C-bit-on-non-SEV case cannot be boot-tested**: bit 51 is reserved on a
   non-SEV CPU, so the `:snp` arm's page-table path is only reachable on real SNP.
   The runtime `active` flag keeps an `:snp` build bootable on a plain machine
@@ -253,7 +253,7 @@ from `~/quicklisp`, unresolved names LISTED), boot under QEMU, `ql:quickload`
 them in dependency order, `save-and-die`, pull the core out over QMP, boot the
 same image with the core back in RAM and run a probe; write `generic.efi`,
 `modus.core`, `packages.json` and `manifest.json` with every hash and pin.  The
-measured artifact today is `generic.efi` (via `-kernel` under the AmdSev OVMF);
+measured artifact today is `generic.efi` (via `-kernel` under a measured-boot firmware);
 the core is attested by its sha256 in the manifest -- and it is NOT reproducible:
 two runs of the same recipe on the same image gave cores of 149,572,592 and
 149,641,312 bytes differing in 3.9 MB (network timing, hash-table order, the
@@ -293,14 +293,13 @@ initrd) is the next step.  docs/save-and-die.md has the x64 rig.
 ## The rental kit (2026-10-06): everything for the SNP host hour, built and measured off the box
 
 `scripts/snp-kit.sh IMAGEDIR OVMF.fd OUT.tar.gz` bundles the SNP-mode image
-(`kiln image x64-uefi --snp=1 …`), the **AmdSev OVMF** (built here from
-edk2-stable202505 with nasm, iasl, bison, flex, libuuid and dosfstools all in the
-user prefix -- no root), the expected launch measurement per plausible vCPU
+(`kiln image x64-uefi --snp=1 …`), the firmware given
+as OVMF.fd, the expected launch measurement per plausible vCPU
 model (`sev-snp-measure --mode snp --vmm-type QEMU --ovmf … --kernel …`), the
 attested client, the verifier, and `scripts/snp-host-bringup.sh`, which on the
 box does `preflight` (sev_snp flag, kvm_amd sev_snp, /dev/sev, /dev/kvm; cancel
 the rental on FAIL), `install` (QEMU >= 9.1 from the distro or v9.2.0 source),
-`launch` (`-kernel generic.efi` under the AmdSev OVMF with `kernel-hashes=on`,
+`launch` (`-kernel generic.efi` under that firmware with `kernel-hashes=on`,
 E1000 user net, `(ssh-boot)`), and `attest` (the attested client, then
 `test/snp/kds-fetch.py` pulls the VCEK for the report's chip_id and reported
 TCB from AMD KDS plus the ASK/ARK chain, then `verify-report.py --vcek --chain
@@ -308,16 +307,16 @@ TCB from AMD KDS plus the ASK/ARK chain, then `verify-report.py --vcek --chain
 Milan chain (`test/snp/amd-milan-chain.pem`): ARK self-signed RSA-PSS, ASK by
 ARK.
 
-**Measured here:** the AmdSev OVMF built (sha256 `4d9746612e58e8fd…`), the
+**Measured here:** the
 expected launch measurements for EPYC-v4 / Milan / Milan-v2 / Genoa / Turin /
 Rome are in the kit's `expected-measurement.json` (Milan and Milan-v2 agree),
-and `tmp/snp-kit.tar.gz` is 7.5 MB.  **`-kernel` under the AmdSev OVMF on a
+and `tmp/snp-kit.tar.gz` is 7.5 MB.  **`-kernel` under a measured-boot firmware on a
 machine WITHOUT SEV falls through to the firmware's embedded GRUB** ("starting
 Boot0002 Grub Bootloader", nothing from our stub): that firmware's blob
 verifier refuses a kernel that arrives without launch hashes, which is exactly
 its job, so the first real `-kernel` load of our EFI happens on the SNP box.
 What is verified off-box is the image booting from the FAT path under plain
-OVMF and as a multiboot kernel; the AmdSev firmware's loader is the same
+OVMF and as a multiboot kernel; the measured-boot firmware's loader is the same
 `LoadImage` once the hash check passes.  The embedded GRUB was built without
 the `sevsecret` module (AMD's patched GRUB only; disk boot with secret
 injection, a path this image never takes).
@@ -333,7 +332,7 @@ character streams now decode themselves.  Rule and triage recipe: CLAUDE.md,
 
 ## Next
 
-1. A host: kernel ≥ 6.11 with SNP, QEMU ≥ 9.1, `OVMF.amdsev.fd`; then
+1. A host: kernel ≥ 6.11 with SNP, QEMU ≥ 9.1, a measured-boot firmware; then
    `MODUS_UEFI_SNP=1` and `-machine confidential-guest-support=sev0 -object
    sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1`.
 2. E1000 under SNP: the rings are in the shared page and the SSH image builds

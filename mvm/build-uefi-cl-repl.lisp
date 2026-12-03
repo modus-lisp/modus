@@ -1,6 +1,6 @@
 ;;;; build-uefi-cl-repl.lisp — the bare-metal x86-64 CL image (build-x64-cl-repl)
-;;;; as a PE32+ EFI application, bootable by OVMF and — with the AmdSev OVMF
-;;;; build and QEMU -kernel — MEASURED into an SEV-SNP launch digest.
+;;;; as a PE32+ EFI application, bootable by OVMF and — with a measured-boot firmware
+;;;; and QEMU -kernel — MEASURED into an SEV-SNP launch digest.
 ;;;;
 ;;;; THIN HEAD over mvm/build-cl-repl-common.lisp, exactly like
 ;;;; build-x64-cl-repl.lisp, plus two knobs:

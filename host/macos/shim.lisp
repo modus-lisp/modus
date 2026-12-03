@@ -157,6 +157,12 @@
 (defstring s-record-method "modus_record_method")
 (defstring s-constant-block "modus_constant_block")
 (defstring s-answer-method "modus_answer_method")
+(defstring s-callback-method "modus_callback_method")
+(defstring s-callback-method-d "modus_callback_method_d")
+(defstring s-callback-block "modus_callback_block")
+(defstring s-callback-register "modus_callback_register")
+(defstring s-main-sync "modus_main_sync")
+(defstring s-callback-waiting "modus_callback_waiting")
 (defstring s-objc-msgsend "objc_msgSend")
 (defstring s-sel-register "sel_registerName")
 (defstring s-index-at "indexAtPosition:")
@@ -908,6 +914,17 @@
               (setq r (answer-from (+ ring 48 (* 64 (ld64 ring 24))) a1 args)))))))
     r))
 
+;;; THE MAILBOX (modus-shim.c's: Lisp called back synchronously, 1043-1045).  Here the image runs on the process's main
+;;; thread and nothing calls it back from another: a call posted for the main thread is made at once (1043), a wait
+;;; finds it done or times out (1044), an answer has no one waiting (1045); MODUS_MAIN_SYNC calls straight through;
+;;; the callback IMPs and block answer 0 (no handler is ever asked: there is no other thread to ask from).
+(defun mailbox-post (record done) (c-call-main-entry record) (st64 done 1) 0)
+(defun mailbox-wait (done ms) (if (and done (/= (ld64 done) 0)) 0 -1))
+(defun main-sync (fn ctx) (callptr fn ctx) 0)
+(defun callback-zero (a0 a1 a2 a3 a4 a5 a6 a7) 0)
+(defun callback-register (cls sel handler) 1)
+(defun callback-waiting () 0)
+
 ;;; ---------------------------------------------------------------- dispatch ----
 
 (defun modus-syscall (a0 a1 a2 a3 a4 a5 nr frame)
@@ -946,12 +963,21 @@
     ((= nr 1020) (ret-c (ccall c-mlock a0 a1)))                ; natrium's secret arena
     ((= nr 1081) (modus-backtrace (ld64 frame 128) a0 a1))
     ((= nr 1041) (callptr (addr c-call-record) a0))           ; C from Lisp (below)
+    ((= nr 1043) (mailbox-post a0 a1))                        ; the mailbox (above)
+    ((= nr 1044) (mailbox-wait a0 a1))
+    ((= nr 1045) 0)
     ((= nr 1042) (cond ((= (ccall c-strcmp a0 (addr s-record-callback)) 0) (addr record-callback))
                        ((= (ccall c-strcmp a0 (addr s-c-call)) 0) (addr c-call-main-entry))
                        ((= (ccall c-strcmp a0 (addr s-record-block)) 0) (addr record-block))
                        ((= (ccall c-strcmp a0 (addr s-record-method)) 0) (addr record-method))
                        ((= (ccall c-strcmp a0 (addr s-constant-block)) 0) (addr constant-block))
                        ((= (ccall c-strcmp a0 (addr s-answer-method)) 0) (addr answer-method))
+                       ((= (ccall c-strcmp a0 (addr s-callback-method)) 0) (addr callback-zero))
+                       ((= (ccall c-strcmp a0 (addr s-callback-method-d)) 0) (addr callback-zero))
+                       ((= (ccall c-strcmp a0 (addr s-callback-block)) 0) (addr callback-zero))
+                       ((= (ccall c-strcmp a0 (addr s-callback-register)) 0) (addr callback-register))
+                       ((= (ccall c-strcmp a0 (addr s-main-sync)) 0) (addr main-sync))
+                       ((= (ccall c-strcmp a0 (addr s-callback-waiting)) 0) (addr callback-waiting))
                        (t (ccall c-dlsym -2 a0))))             ; RTLD_DEFAULT
     ((= nr 25)                                                 ; fcntl: O_NONBLOCK 2048 <-> 4
      (let ((cmd (sext32 a1)))

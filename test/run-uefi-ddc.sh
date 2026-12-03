@@ -8,7 +8,7 @@
 #   3. modus-sh --compile-uefi <dump> sh.efi <mode>   — Modus compiles the image.
 #   4. Byte comparison sbcl.efi vs sh.efi, and sh.efi vs a second run (per-run
 #      reproducibility).  md5 of sh.efi is the DDC'd hash an SNP launch should
-#      measure (via AmdSev OVMF -kernel; see docs/snp-guest.md).
+#      measure (via a measured-boot firmware's -kernel; see docs/snp-guest.md).
 #
 # Env: MODUS_UEFI_SNP (0|test|1, default 0), MODUS_NET_BUILD (passed through),
 #      MODUS_SH (reuse a modus-sh), MODUS_DDC_WORK (default tmp/uefi-ddc), DSS (12288).

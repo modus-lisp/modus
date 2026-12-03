@@ -79,10 +79,21 @@ static long run(uint8_t *f) {
     return -2;
 }
 
+// On the main thread by the shim's MODUS_MAIN_SYNC: dispatch_sync, but by the mailbox while the main thread waits for
+// the image in a callback (modus-shim.c), where dispatch_sync would never be served.  The watch has no mailbox.
+#if TARGET_OS_WATCH
+static void run_sync(uint8_t *f, long *rc) { dispatch_sync(dispatch_get_main_queue(), ^{ *rc = run(f); }); }
+#else
+extern void modus_main_sync(void (*fn)(void *), void *ctx);
+typedef struct { uint8_t *f; long rc; } swift_job;
+static void run_job(void *p) { swift_job *j = p; j->rc = run(j->f); }
+static void run_sync(uint8_t *f, long *rc) { swift_job j = { f, 0 }; modus_main_sync(run_job, &j); *rc = j.rc; }
+#endif
+
 int64_t modus_swift_call(int64_t frame) {   // int64_t: the shim's word (a long is 32 bits on a watch)
     uint8_t *f = (uint8_t *)(uintptr_t)frame;
     if ([NSThread isMainThread]) return run(f);
-    __block long rc = 0;
-    dispatch_sync(dispatch_get_main_queue(), ^{ rc = run(f); });
+    long rc = 0;
+    run_sync(f, &rc);
     return rc;
 }

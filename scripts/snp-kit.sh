@@ -1,6 +1,6 @@
 #!/bin/bash
 # snp-kit.sh IMAGEDIR OVMF.fd OUT.tar.gz -- bundle what the rented SNP box needs:
-# the kiln image dir's generic.efi + manifest, the AmdSev OVMF, the expected launch
+# the kiln image dir's generic.efi + manifest, the given firmware, the expected launch
 # measurement for each plausible vCPU model (sev-snp-measure), the bring-up script
 # and the SNP test tools.  Everything measured here, before any money is spent.
 set -eu

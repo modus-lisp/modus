@@ -13,7 +13,7 @@
 #      and is not re-measured here because any compiler change moves it.
 #
 # The real-SNP arm (MODUS_UEFI_SNP=1) needs an SNP host: kernel >= 6.11 with
-# /dev/sev, QEMU >= 9.1, and the AmdSev OVMF build.  Not runnable here yet.
+# /dev/sev, QEMU >= 9.1, and a measured-boot firmware.  Not runnable here yet.
 set -u
 cd "$(dirname "$0")/.."
 W=${MODUS_SNP_WORK:-tmp/snp-test}; mkdir -p "$W"; W=$(cd "$W" && pwd)

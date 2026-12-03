@@ -6,7 +6,7 @@
 #   scripts/snp-host-bringup.sh launch KIT [PORT]    # boot KIT/generic.efi as an SNP guest; serial in KIT/serial.txt
 #   scripts/snp-host-bringup.sh attest KIT [PORT]    # ssh in, pull the report, fetch the VCEK, verify
 #
-# KIT is the directory scripts/snp-kit.sh assembled: OVMF.fd (the AmdSev build),
+# KIT is the directory scripts/snp-kit.sh assembled: OVMF.fd (the firmware),
 # generic.efi (the DDC'd SNP-mode image), expected-measurement.json, test/snp/*.
 # The firmware and the image are built and measured OFF the box; the box only
 # runs them.  Read the serial log before blaming anything: the guest prints
@@ -37,7 +37,7 @@ launch)
   [ -n "$KIT" ] || { echo "usage: snp-host-bringup.sh launch KIT [PORT]" >&2; exit 2; }
   [ -s "$KIT/OVMF.fd" ] && [ -s "$KIT/generic.efi" ] || { say "FAIL: KIT needs OVMF.fd and generic.efi"; exit 1; }
   FIFO=$KIT/fifo; rm -f $FIFO; mkfifo $FIFO
-  # -kernel under the AmdSev OVMF with kernel-hashes=on puts the EFI's hash into
+  # -kernel under the firmware with kernel-hashes=on puts the EFI's hash into
   # the launch digest (that is why no disk image is involved); no initrd yet.
   qemu-system-x86_64 -enable-kvm -machine q35,confidential-guest-support=sev0,memory-backend=ram0 \
     -object memory-backend-memfd,id=ram0,size=${MEM:-2048}M,share=true \

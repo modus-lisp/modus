@@ -441,11 +441,19 @@ static volatile int frame_banked;
 }
 @end
 
+// The refresh, or MS milliseconds -- or, sooner, a callback waiting for the image (modus-shim.c's mailbox): 2, and the
+// image answers it and waits again.  A callback is the main thread waiting; a frame's wait must not keep it waiting.
+extern int modus_callback_waiting(void);
 static long wait_frame(long ms) {
     if (!frame_tick) return -38;
-    long r = dispatch_semaphore_wait(frame_tick, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(ms > 0 ? ms : 1) * 1000000));
+    long left = ms > 0 ? ms : 1, r = 1;
+    while (left > 0) {
+        if (modus_callback_waiting()) return 2;
+        if (dispatch_semaphore_wait(frame_tick, dispatch_time(DISPATCH_TIME_NOW, 1000000)) == 0) { r = 0; break; }
+        left--;
+    }
     __atomic_store_n(&frame_banked, 0, __ATOMIC_RELEASE);
-    return r ? 1 : 0;
+    return r;
 }
 
 #if TARGET_OS_TV

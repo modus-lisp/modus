@@ -12,8 +12,8 @@
 #                (save-and-die cores: QMP pmemsave gets the core out, LOADER puts it back)
 #
 # THE PAYLOAD IS DELIVERED BY A FAT DISK HERE, WHICH AN SEV-SNP LAUNCH DOES NOT
-# MEASURE.  For attestation the image must go in via `-kernel` under the AmdSev
-# OVMF build (see docs/snp-guest.md); this script is the plain-OVMF bring-up.
+# MEASURE.  For attestation the image must go in via `-kernel` under a
+# measured-boot firmware (see docs/snp-guest.md); this script is the plain-OVMF bring-up.
 #
 # Forms end in CR: the bare-metal line editor terminates on 0x0D and ignores LF
 # (see run-repl-eval.sh).  The result extraction prints the line after the echo.

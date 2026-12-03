@@ -1013,6 +1013,7 @@ void modus_record_callback(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 //   object argument ('@') retained, each block ('@?') copied -- read from the class as it is called.
 #include <objc/runtime.h>
 #include <objc/message.h>
+#include <dispatch/dispatch.h>
 #include <os/lock.h>
 #include <Block.h>
 static void ring_record_with(uint64_t *ring, const uint64_t *args, uint64_t retain_fn, uint64_t keep, uint64_t blocks) {
@@ -1125,6 +1126,204 @@ uint64_t modus_answer_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     return 0;
 }
 
+// LISP CALLED BACK, SYNCHRONOUSLY.  UIKit asks some things while it works and wants the answer then: a view's
+// layoutSubviews, a delegate's should-I, a cell for a row, an audio tap's buffer, valid only while it is called.
+// The image runs on a thread of its own, so a callback from the main thread (or any other) is put in THE MAILBOX
+// and that thread waits there while the image answers it -- running, meanwhile, any C call the image makes for the
+// main thread (as answering one may take several), and any callback nested inside one of those.  Both sides wait
+// in the mailbox, so neither ever blocks in dispatch_sync on the other:
+//   1043 POST-MAIN record done   a C-CALL record for the main thread: run there (dispatch_async_f), or, while the
+//                                main thread waits in a callback, by it in the mailbox; *DONE (a word) is set to 1
+//                                when it has run.  Returns 0.
+//   1044 WAIT done ms serve      wait until *DONE (0: none) is 1 -- 0 -- or, SERVE 1, a callback is waiting for
+//                                the image: its address (the image answers it with 1045 and waits again) -- or MS
+//                                milliseconds pass: -1.  Only the image's own thread serves (its handlers write
+//                                its globals, which a worker thread may not): a worker waits with SERVE 0.
+//   1045 ANSWER callback         the callback answered: the image wrote its answer into it first.  Returns 0.
+// A callback is +0 its handler (the image's number for a Lisp function), +8.. x0..x7, +72.. d0..d3, +104 the
+// integer answer, +112 the double's (written by the image; 64-bit words, which a syscall's argument may not carry).  MODUS_CALLBACK_METHOD and MODUS_CALLBACK_METHOD_D are IMPs that ask the handler registered for their
+// class (or a superclass) and selector by modus_callback_register(class, selector, handler) -- answering in x0 or
+// in d0; MODUS_MAIN_SYNC(fn, ctx) runs FN(CTX) on the main thread for C (the Swift bridge), by the mailbox
+// while the main thread waits in a callback.  A callback on the image's own thread cannot be answered (the image is
+// in C, not waiting): it answers 0, and says so.
+_Static_assert(sizeof(uint64_t) == 8 && sizeof(double) == 8, "the callback's layout, as the image reads it");
+typedef struct modus_cb {
+    uint64_t handler, x[8]; double d[4];
+    uint64_t rx; double rd; int taken, done;
+    struct modus_cb *next;
+} modus_cb;
+_Static_assert(__builtin_offsetof(modus_cb, rx) == 104 && __builtin_offsetof(modus_cb, rd) == 112, "the answer's place");
+typedef struct modus_post { void (*fn)(void *); void *ctx; uint64_t *done; struct modus_post *next; } modus_post;
+static pthread_mutex_t mb_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t mb_cond = PTHREAD_COND_INITIALIZER;
+static modus_cb *mb_callbacks;          // the ones the main thread (or another) waits on, innermost first
+static modus_post *mb_posts;            // C calls for the main thread, while it waits in a callback
+static int mb_main_waiting;
+static pthread_t mb_image;              // the image's thread: the one that waits (1044)
+static int mb_image_known;
+
+// The posts waiting, run in turn -- by the main queue (a drain dispatched with each post), or by the main thread
+// waiting in a callback (mb_ask), whichever comes first: a post dispatched as a block of its own would wait behind
+// the callback the main thread is in, and the image, waiting for it, would never answer that callback.
+static int mb_drain_one(void) {          // with mb_lock held; 1 if one ran
+    modus_post *post = mb_posts;
+    if (!post) return 0;
+    mb_posts = post->next;
+    pthread_mutex_unlock(&mb_lock);
+    post->fn(post->ctx);
+    pthread_mutex_lock(&mb_lock);
+    *post->done = 1;
+    free(post);
+    pthread_cond_broadcast(&mb_cond);
+    return 1;
+}
+static void mb_drain(void *unused) {
+    (void)unused;
+    pthread_mutex_lock(&mb_lock);
+    while (mb_drain_one()) {}
+    pthread_mutex_unlock(&mb_lock);
+}
+static void mb_record(void *record) { modus_c_call(record); }
+
+// FN(CTX) on the main thread; DONE set when it has run.  The caller waits for DONE as it can.
+static void mb_post(void (*fn)(void *), void *ctx, uint64_t *done) {
+    modus_post *post = malloc(sizeof *post);
+    post->fn = fn; post->ctx = ctx; post->done = done; post->next = NULL;
+    pthread_mutex_lock(&mb_lock);
+    modus_post **tail = &mb_posts;
+    while (*tail) tail = &(*tail)->next;
+    *tail = post;
+    pthread_cond_broadcast(&mb_cond);                  // a main thread waiting in a callback runs it there
+    pthread_mutex_unlock(&mb_lock);
+    dispatch_async_f(dispatch_get_main_queue(), NULL, mb_drain);   // or the main queue does
+}
+
+void modus_main_sync(void (*fn)(void *), void *ctx) {
+    if (pthread_main_np()) { fn(ctx); return; }
+    uint64_t done = 0;
+    mb_post(fn, ctx, &done);
+    pthread_mutex_lock(&mb_lock);
+    while (!done) pthread_cond_wait(&mb_cond, &mb_lock);
+    pthread_mutex_unlock(&mb_lock);
+}
+
+static lw mb_wait(uint64_t *done, lw ms, lw serve) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += ms / 1000;
+    until.tv_nsec += (ms % 1000) * 1000000;
+    if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+    pthread_mutex_lock(&mb_lock);
+    if (serve && !mb_image_known) { mb_image = pthread_self(); mb_image_known = 1; }
+    lw r = -1;
+    for (;;) {
+        if (done && *done) { r = 0; break; }
+        modus_cb *cb = serve ? mb_callbacks : NULL;
+        if (cb && !cb->taken) { cb->taken = 1; r = (lw)(uintptr_t)cb; break; }
+        if (pthread_cond_timedwait(&mb_cond, &mb_lock, &until) != 0) {
+            if (done && *done) r = 0;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&mb_lock);
+    return r;
+}
+
+static lw mb_answer(modus_cb *cb) {
+    pthread_mutex_lock(&mb_lock);
+    cb->done = 1;
+    pthread_cond_broadcast(&mb_cond);
+    pthread_mutex_unlock(&mb_lock);
+    return 0;
+}
+
+// The image asked, from whatever thread calls this: wait in the mailbox (running the main thread's posts, if this
+// is it) until it answers.
+static modus_cb mb_ask(uint64_t handler, const uint64_t *x, const double *d) {
+    modus_cb cb = { .handler = handler };
+    memcpy(cb.x, x, sizeof cb.x);
+    memcpy(cb.d, d, sizeof cb.d);
+    if (mb_image_known && pthread_equal(pthread_self(), mb_image)) {
+        fprintf(stderr, "modus: a callback on the image's own thread (handler %llu) answers 0\n",
+                (unsigned long long)handler);
+        return cb;
+    }
+    int main = pthread_main_np();
+    pthread_mutex_lock(&mb_lock);
+    cb.next = mb_callbacks;
+    mb_callbacks = &cb;
+    if (main) mb_main_waiting++;
+    pthread_cond_broadcast(&mb_cond);
+    while (!cb.done) {
+        if (main && mb_drain_one()) continue;
+        pthread_cond_wait(&mb_cond, &mb_lock);
+    }
+    for (modus_cb **p = &mb_callbacks; *p; p = &(*p)->next)
+        if (*p == &cb) { *p = cb.next; break; }
+    if (main) mb_main_waiting--;
+    pthread_cond_broadcast(&mb_cond);
+    pthread_mutex_unlock(&mb_lock);
+    return cb;
+}
+
+// Whether a callback waits for the image (the frame wait returns early for it: host/ios/modus-ui.m).
+int modus_callback_waiting(void) {
+    pthread_mutex_lock(&mb_lock);
+    int w = mb_callbacks && !mb_callbacks->taken;
+    pthread_mutex_unlock(&mb_lock);
+    return w;
+}
+
+// The handlers for a class's selectors: (class, selector, handler), found up the class's superclasses.
+#define MB_HANDLERS 1024
+static struct { uint64_t cls, sel, handler; } mb_handlers[MB_HANDLERS];
+static uint64_t mb_handler_count;
+uint64_t modus_callback_register(uint64_t cls, uint64_t sel, uint64_t handler) {
+    pthread_mutex_lock(&mb_lock);
+    uint64_t i;
+    for (i = 0; i < mb_handler_count; i++)
+        if (mb_handlers[i].cls == cls && mb_handlers[i].sel == sel) break;
+    if (i == mb_handler_count) {
+        if (i == MB_HANDLERS) { pthread_mutex_unlock(&mb_lock); return 0; }
+        mb_handlers[i].cls = cls; mb_handlers[i].sel = sel;
+        __atomic_store_n(&mb_handler_count, i + 1, __ATOMIC_RELEASE);
+    }
+    mb_handlers[i].handler = handler;
+    pthread_mutex_unlock(&mb_lock);
+    return 1;
+}
+static uint64_t mb_handler_for(uint64_t self, uint64_t sel) {
+    uint64_t n = __atomic_load_n(&mb_handler_count, __ATOMIC_ACQUIRE);
+    for (Class c = object_getClass((id)(uintptr_t)self); c; c = class_getSuperclass(c))
+        for (uint64_t i = 0; i < n; i++)
+            if (mb_handlers[i].cls == (uint64_t)(uintptr_t)c && mb_handlers[i].sel == sel) return mb_handlers[i].handler;
+    return 0;
+}
+uint64_t modus_callback_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7,
+                               double d0, double d1, double d2, double d3) {
+    uint64_t x[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
+    double d[4] = { d0, d1, d2, d3 };
+    uint64_t h = a0 ? mb_handler_for(a0, a1) : 0;
+    return h ? mb_ask(h, x, d).rx : 0;
+}
+double modus_callback_method_d(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                               uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7,
+                               double d0, double d1, double d2, double d3) {
+    uint64_t x[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
+    double d[4] = { d0, d1, d2, d3 };
+    uint64_t h = a0 ? mb_handler_for(a0, a1) : 0;
+    return h ? mb_ask(h, x, d).rd : 0.0;
+}
+// MODUS_CALLBACK_BLOCK: a block's invoke function asking the handler stored after its 32-byte header.
+uint64_t modus_callback_block(uint64_t block, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7,
+                              double d0, double d1, double d2, double d3) {
+    uint64_t x[8] = { block, a1, a2, a3, a4, a5, a6, a7 };
+    double d[4] = { d0, d1, d2, d3 };
+    return block ? mb_ask(((uint64_t *)(uintptr_t)block)[4], x, d).rx : 0;
+}
+
 static lw c_symbol(const char *name) {
     if (!strcmp(name, "modus_record_callback")) return (lw)(uintptr_t)modus_record_callback;
     if (!strcmp(name, "modus_c_call")) return (lw)(uintptr_t)modus_c_call;
@@ -1132,6 +1331,11 @@ static lw c_symbol(const char *name) {
     if (!strcmp(name, "modus_record_method")) return (lw)(uintptr_t)modus_record_method;
     if (!strcmp(name, "modus_constant_block")) return (lw)(uintptr_t)modus_constant_block;
     if (!strcmp(name, "modus_answer_method")) return (lw)(uintptr_t)modus_answer_method;
+    if (!strcmp(name, "modus_callback_method")) return (lw)(uintptr_t)modus_callback_method;
+    if (!strcmp(name, "modus_callback_method_d")) return (lw)(uintptr_t)modus_callback_method_d;
+    if (!strcmp(name, "modus_callback_block")) return (lw)(uintptr_t)modus_callback_block;
+    if (!strcmp(name, "modus_callback_register")) return (lw)(uintptr_t)modus_callback_register;
+    if (!strcmp(name, "modus_main_sync")) return (lw)(uintptr_t)modus_main_sync;
     return (lw)(uintptr_t)dlsym(RTLD_DEFAULT, name);
 }
 
@@ -1305,6 +1509,9 @@ static lw modus_syscall_1(lw a0, lw a1, lw a2, lw a3, lw a4, lw a5, lw nr,
 #endif
     case 1041: return c_call((uint64_t *)(uintptr_t)a0);                 // C from Lisp (above)
     case 1042: return c_symbol((const char *)(uintptr_t)a0);
+    case 1043: mb_post(mb_record, (void *)(uintptr_t)a0, (uint64_t *)(uintptr_t)a1); return 0;   // the mailbox (above)
+    case 1044: return mb_wait((uint64_t *)(uintptr_t)a0, a1, a2);
+    case 1045: return mb_answer((modus_cb *)(uintptr_t)a0);
     case 1010: case 1011: case 1012: case 1013:               // the speaker (host/macos/modus-audio.c)
         return modus_audio_call(nr, a0, a1);
     default:

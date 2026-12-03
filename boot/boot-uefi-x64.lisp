@@ -1952,7 +1952,7 @@
 ;;; The stub above, then boot-x64's 64-bit kernel entry (serial, GC metadata,
 ;;; MCGC config, IDT/PIC/PIT), then cross.lisp's JMP + native code — i.e. the
 ;;; multiboot image's layout from its 64-bit entry onward, so the CL image
-;;; boots via OVMF (and, later, is MEASURED by AmdSev OVMF's -kernel path).
+;;; boots via OVMF (and, later, is MEASURED by a measured-boot firmware's -kernel path).
 ;;;
 ;;; Address arithmetic: the stub is padded to +UEFI-CL-STUB-PAD+ bytes and
 ;;; copies everything after itself to 0x100000, so runtime VA = 0x100000 +

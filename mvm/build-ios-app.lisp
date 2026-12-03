@@ -16,6 +16,8 @@
 ;;;;   MODUS_IOS_BUNDLE_ID  default org.modus-lisp.modus;  MODUS_IOS_NAME  default modus
 ;;;;   MODUS_IOS_FILES      files and directories copied into the bundle (space-separated): the world, its args
 ;;;;   MODUS_IOS_ROTATES    1: the app turns with the phone
+;;;;   MODUS_IOS_ICON       the app's icon, a square PNG (1024 x 1024 is best): loose files the plist names
+;;;;                        (CFBundleIcons), which the system scales -- no asset catalog, so no actool
 ;;;;   MODUS_NATRIUM        natrium's checkout (SHA-256, for the signature)
 ;;;;
 ;;;; Not yet: the device (its image runs in place: signed segments of its own), the TV, an icon.
@@ -65,7 +67,7 @@
   #+sbcl (progn (require :sb-posix) (funcall (find-symbol "CHMOD" "SB-POSIX") path #o755))
   #-sbcl (uiop:run-program (list "/bin/chmod" "755" path)))
 
-(defun ios-plist (bundle-id name rotates)
+(defun ios-plist (bundle-id name rotates &optional icon)
   (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\"><dict>
@@ -86,6 +88,10 @@
   <key>NSBluetoothAlwaysUsageDescription</key><string>~a talks with phones nearby over Bluetooth.</string>
   <key>NSSpeechRecognitionUsageDescription</key><string>~a turns what you say into text.</string>
 ~:[~;  <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+~]~:[~;  <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict>
+    <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array></dict></dict>
+  <key>CFBundleIcons~~ipad</key><dict><key>CFBundlePrimaryIcon</key><dict>
+    <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string><string>AppIcon76x76</string></array></dict></dict>
 ~]  <key>UILaunchScreen</key><dict/>
   <key>UIFileSharingEnabled</key><true/>
   <key>LSSupportsOpeningDocumentsInPlace</key><true/>
@@ -101,7 +107,7 @@
   </dict>
   <key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
 </dict></plist>
-" bundle-id name name name name name name name name name rotates))
+" bundle-id name name name name name name name name name rotates icon))
 
 (in-package :modus.macho)
 
@@ -142,7 +148,14 @@
     (cl-user::ios-write (concatenate 'string app "/modus") bytes)
     (cl-user::ios-executable (concatenate 'string app "/modus"))
     (with-open-file (o (concatenate 'string app "/Info.plist") :direction :output :if-exists :supersede)
-      (write-string (cl-user::ios-plist bundle-id name (equal (cl-user::ios-env "MODUS_IOS_ROTATES") "1")) o))
+      (write-string (cl-user::ios-plist bundle-id name (equal (cl-user::ios-env "MODUS_IOS_ROTATES") "1")
+                                        (cl-user::ios-env "MODUS_IOS_ICON"))
+                    o))
+    ;; THE ICON: the one picture under each name the plist gives, at each scale; the system scales it to fit
+    (let ((icon (cl-user::ios-env "MODUS_IOS_ICON")))
+      (when icon
+        (dolist (f '("AppIcon60x60@2x.png" "AppIcon60x60@3x.png" "AppIcon76x76@2x~ipad.png" "AppIcon60x60@2x~ipad.png"))
+          (cl-user::ios-copy icon (concatenate 'string app "/" f)))))
     (dolist (f (let ((s (cl-user::ios-env "MODUS_IOS_FILES" "")))
                  (loop with start = 0 for sp = (position #\Space s :start start)
                        for w = (subseq s start sp) when (plusp (length w)) collect w

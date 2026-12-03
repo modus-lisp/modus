@@ -250,79 +250,92 @@
          (target (getf args :target)))
     (%builder-mirror-host-packages)
     (%builder-prebind-cell cell)
-    (%builder-prepare-target target)
-    (let ((s-functions *functions*) (s-function-table *function-table*)
-          (s-globals *globals*) (s-constants *constants*)
-          (s-macro-table *macro-table*) (s-macro-name-table *macro-name-table*)
-          (s-bootstrap *bootstrap-macro-template*)
-          (s-hash-dispatch *hash-dispatch-table*)
-          (s-clhs *clhs-standard-specials-hashes*)
-          (s-mexp-memo *mexp-memo*) (s-mexp-memo-gc *mexp-memo-gc*)
-          (s-pending-flet *pending-flet-ir*) (s-label *label-counter*)
-          (s-use-jit *use-jit*) (s-linkage *jit-linkage-cells*)
-          (s-park *park-safepoints*) (s-jit-mode *x64-jit-mode*)
-          (s-cv-full *x64-jit-constvec-full-p*) (s-xerr *jit-xlate-err-info*)
-          (s-hc-fixup *hc-fault-fixup*)
-          (s-runtime-p *mvm-eval-runtime-p*) (s-halves *mvm-emit-halves*)
-          (s-static *static-build-p*) (fresh nil)
-          (s-host-flags *jit-host-flags*))
-      ;; THE HOST'S TRANSLATOR STATE, as it stands now: what follows resets it for
-      ;; the target (*X64-JIT-MODE* NIL, the fresh state's translator entries), and
-      ;; a function the hot JIT translates mid-build -- a runtime-loaded translator
-      ;; is exactly that -- runs HERE.  Translated as image code instead of a JIT
-      ;; page, its collector entry and allocation bitmaps were not this image's,
-      ;; and a precise root (#x10000FB0) was left pointing at a dead copy.
-      (setq *jit-host-flags* (%builder-host-translator-state s-host-flags))
-      (unwind-protect
-           (progn
-             ;; compiler state: the host's empty tables (mvm-compile-all
-             ;; registers the bootstrap macros itself)
-             (setq *functions* (make-hash-table :test 'equal))
-             (setq *function-table* nil)
-             (setq *globals* (make-hash-table :test 'eql))
-             (setq *constants* (make-hash-table :test 'eql))
-             (setq *macro-table* (make-hash-table :test 'eql))
-             (setq *macro-name-table* nil)
-             (setq *bootstrap-macro-template* nil)
-             (setq *hash-dispatch-table* nil)
-             (setq *clhs-standard-specials-hashes* nil)
-             (setq *mexp-memo* nil)
-             (setq *mexp-memo-gc* -1)
-             (setq *pending-flet-ir* nil)
-             (setq *label-counter* 0)
-             ;; this image's runtime JIT and evaluator, at SBCL's defaults
-             (setq *use-jit* nil)
-             (setq *jit-linkage-cells* nil)
-             (setq *park-safepoints* nil)
-             (setq *x64-jit-mode* nil)
-             (setq *x64-jit-constvec-full-p* nil)
-             (setq *jit-xlate-err-info* nil)
-             (setq *hc-fault-fixup* nil)
-             (setq *mvm-eval-runtime-p* nil)
-             (setq *mvm-emit-halves* nil)
-             (setq *static-build-p* nil)
-             ;; the image's configuration record is taken HERE, after the reset,
-             ;; so it names the flags this compile uses (SBCL's are its defaults)
-             (setq fresh (%builder-enter-fresh-state))
-             ;; an EVAL mid-compile (a target macro's expander) leaves the
-             ;; compiler as it found it (mvm-eval.lisp MVM-EVAL-FORMS)
-             (setq *in-image-build* t)
-             (%builder-finalize-cell cell finalize target)
-             (apply #'build-image :source-cell cell args))
-        (setq *in-image-build* nil)
-        (setq *jit-host-flags* s-host-flags)
-        (%builder-leave-fresh-state fresh)
-        (setq *functions* s-functions *function-table* s-function-table
-              *globals* s-globals *constants* s-constants
-              *macro-table* s-macro-table *macro-name-table* s-macro-name-table
-              *bootstrap-macro-template* s-bootstrap
-              *hash-dispatch-table* s-hash-dispatch
-              *clhs-standard-specials-hashes* s-clhs
-              *mexp-memo* s-mexp-memo *mexp-memo-gc* s-mexp-memo-gc
-              *pending-flet-ir* s-pending-flet *label-counter* s-label
-              *use-jit* s-use-jit *jit-linkage-cells* s-linkage
-              *park-safepoints* s-park *x64-jit-mode* s-jit-mode
-              *x64-jit-constvec-full-p* s-cv-full *jit-xlate-err-info* s-xerr
-              *hc-fault-fixup* s-hc-fixup
-              *mvm-eval-runtime-p* s-runtime-p *mvm-emit-halves* s-halves
-              *static-build-p* s-static)))))
+    (%builder-call-fresh
+     target
+     (lambda ()
+       (%builder-finalize-cell cell finalize target)
+       (apply #'build-image :source-cell cell args)))))
+
+(defun %builder-call-fresh (target thunk)
+  "Call THUNK with the compiler as the SBCL host has it at a build script's
+   compile: compiler tables empty, this image's runtime-JIT settings at their
+   DEFVAR defaults, TARGET registered.  Everything is put back on the way out, so
+   the calling script keeps evaluating.  %BUILDER-BUILD-IMAGE's compile, and a
+   script that compiles without BUILD-IMAGE (mvm/build-web.lisp's module)."
+  (%builder-mirror-host-packages)
+  (%builder-prepare-target target)
+  (let ((s-functions *functions*) (s-function-table *function-table*)
+        (s-globals *globals*) (s-constants *constants*)
+        (s-macro-table *macro-table*) (s-macro-name-table *macro-name-table*)
+        (s-bootstrap *bootstrap-macro-template*)
+        (s-hash-dispatch *hash-dispatch-table*)
+        (s-clhs *clhs-standard-specials-hashes*)
+        (s-mexp-memo *mexp-memo*) (s-mexp-memo-gc *mexp-memo-gc*)
+        (s-pending-flet *pending-flet-ir*) (s-label *label-counter*)
+        (s-use-jit *use-jit*) (s-linkage *jit-linkage-cells*)
+        (s-park *park-safepoints*) (s-jit-mode *x64-jit-mode*)
+        (s-cv-full *x64-jit-constvec-full-p*) (s-xerr *jit-xlate-err-info*)
+        (s-hc-fixup *hc-fault-fixup*)
+        (s-runtime-p *mvm-eval-runtime-p*) (s-halves *mvm-emit-halves*)
+        (s-static *static-build-p*) (fresh nil)
+        (s-host-flags *jit-host-flags*))
+    ;; THE HOST'S TRANSLATOR STATE, as it stands now: what follows resets it for
+    ;; the target (*X64-JIT-MODE* NIL, the fresh state's translator entries), and
+    ;; a function the hot JIT translates mid-build -- a runtime-loaded translator
+    ;; is exactly that -- runs HERE.  Translated as image code instead of a JIT
+    ;; page, its collector entry and allocation bitmaps were not this image's,
+    ;; and a precise root (#x10000FB0) was left pointing at a dead copy.
+    (setq *jit-host-flags* (%builder-host-translator-state s-host-flags))
+    (unwind-protect
+         (progn
+           ;; compiler state: the host's empty tables (mvm-compile-all
+           ;; registers the bootstrap macros itself)
+           (setq *functions* (make-hash-table :test 'equal))
+           (setq *function-table* nil)
+           (setq *globals* (make-hash-table :test 'eql))
+           (setq *constants* (make-hash-table :test 'eql))
+           (setq *macro-table* (make-hash-table :test 'eql))
+           (setq *macro-name-table* nil)
+           (setq *bootstrap-macro-template* nil)
+           (setq *hash-dispatch-table* nil)
+           (setq *clhs-standard-specials-hashes* nil)
+           (setq *mexp-memo* nil)
+           (setq *mexp-memo-gc* -1)
+           (setq *pending-flet-ir* nil)
+           (setq *label-counter* 0)
+           ;; this image's runtime JIT and evaluator, at SBCL's defaults
+           (setq *use-jit* nil)
+           (setq *jit-linkage-cells* nil)
+           (setq *park-safepoints* nil)
+           (setq *x64-jit-mode* nil)
+           (setq *x64-jit-constvec-full-p* nil)
+           (setq *jit-xlate-err-info* nil)
+           (setq *hc-fault-fixup* nil)
+           (setq *mvm-eval-runtime-p* nil)
+           (setq *mvm-emit-halves* nil)
+           (setq *static-build-p* nil)
+           ;; the image's configuration record is taken in THUNK, after the
+           ;; reset, so it names the flags this compile uses (SBCL's are its
+           ;; defaults)
+           (setq fresh (%builder-enter-fresh-state))
+           ;; an EVAL mid-compile (a target macro's expander) leaves the
+           ;; compiler as it found it (mvm-eval.lisp MVM-EVAL-FORMS)
+           (setq *in-image-build* t)
+           (funcall thunk))
+      (setq *in-image-build* nil)
+      (setq *jit-host-flags* s-host-flags)
+      (%builder-leave-fresh-state fresh)
+      (setq *functions* s-functions *function-table* s-function-table
+            *globals* s-globals *constants* s-constants
+            *macro-table* s-macro-table *macro-name-table* s-macro-name-table
+            *bootstrap-macro-template* s-bootstrap
+            *hash-dispatch-table* s-hash-dispatch
+            *clhs-standard-specials-hashes* s-clhs
+            *mexp-memo* s-mexp-memo *mexp-memo-gc* s-mexp-memo-gc
+            *pending-flet-ir* s-pending-flet *label-counter* s-label
+            *use-jit* s-use-jit *jit-linkage-cells* s-linkage
+            *park-safepoints* s-park *x64-jit-mode* s-jit-mode
+            *x64-jit-constvec-full-p* s-cv-full *jit-xlate-err-info* s-xerr
+            *hc-fault-fixup* s-hc-fixup
+            *mvm-eval-runtime-p* s-runtime-p *mvm-emit-halves* s-halves
+            *static-build-p* s-static))))

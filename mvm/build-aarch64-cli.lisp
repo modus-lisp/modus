@@ -1349,6 +1349,24 @@
     *ce-target-coinit-source*   (string #\Newline)
     *ce-entries-source*         (string #\Newline)))
 
+;; THE PIECES ARE DONE WITH (build-generic-cli does the same).  *FULL-SOURCE* is
+;; assembled from ~60 CL-USER globals named *...-SOURCE* (one per file or slot,
+;; *ALL-RUNTIME-SOURCE* a second copy of most of them, and this script's *CE-...-SOURCE*
+;; texts); nothing reads them once it is built, and on a hosted modus builder they are
+;; ~230 MB of 32-bit strings, live through the edits of *FULL-SOURCE* below (each a
+;; copy of it), its read check and the whole compile.  The cross-emit text goes in
+;; last: the splice below reads it.
+(let ((cu (find-package "COMMON-LISP-USER")))
+  (do-symbols (s cu)
+    (let ((n (symbol-name s)))
+      (when (and (eq (symbol-package s) cu) (boundp s)
+                 (> (length n) 8) (string= "-SOURCE*" n :start2 (- (length n) 8))
+                 (char= (char n 0) #\*)
+                 (not (string= n "*FULL-SOURCE*"))
+                 (not (string= n "*CE-CROSS-EMIT-SOURCE*"))
+                 (stringp (symbol-value s)))
+        (setf (symbol-value s) nil)))))
+
 ;; #210: shrink make-mvm-buffer's default bytes array from 128 MB to 1 MB, so the
 ;; in-image build-image (compile-source-to-module -> mvm-compile-all -> Phase 3
 ;; `(make-mvm-buffer)`) does not blow the heap.  mvm-eval never hit this — it uses
@@ -1375,13 +1393,15 @@
 ;; former scoped *full-source* text-transform here is no longer needed and has
 ;; been removed (its needle no longer exists).
 
+(defvar *ce-cross-emit-length* (length *ce-cross-emit-source*))
 (let ((marker "(defun kernel-main ()"))
   (let ((p (search marker cl-user::*full-source*)))
     (unless p (error "#210: could not find (defun kernel-main () splice marker"))
     (setf cl-user::*full-source*
           (concatenate 'string (subseq cl-user::*full-source* 0 p)
                        *ce-cross-emit-source* (string #\Newline)
-                       (subseq cl-user::*full-source* p)))))
+                       (subseq cl-user::*full-source* p)))
+    (setq *ce-cross-emit-source* nil)))
 
 ;;; Re-run the blob read check on the augmented source: my appended block lands
 ;;; AFTER build-cli-common's own check, and the build reader is lenient (it would
@@ -1395,7 +1415,7 @@
                     (incf n) (setq pos (+ p 17)))))))
   (if (zerop skips)
       (format t "~&#210 cross-emit: blob read check OK (~D chars added)~%"
-              (length *ce-cross-emit-source*))
+              *ce-cross-emit-length*)
       (error "~&#210 CROSS-EMIT BLOB READ CHECK FAILED: ~D unreadable form(s).~%~A"
              skips log)))
 
@@ -1411,6 +1431,18 @@
 (when cl-user::*cli-f64-vectors* (setq *f64-vectors-p* t))
 ;; ... and the packed (unsigned-byte 32) arms (compiler.lisp *U32-VECTORS-P*).
 (when cl-user::*cli-u32-vectors* (setq *u32-vectors-p* t))
+;; AOT string literals POOLED (compiler.lisp *NARROW-LITERALS-P*): each evaluation is a
+;; %FRESH-STRING copy of the pooled literal, instead of an ALLOC-OBJ and one LI and one
+;; OBJ-SET a character.  The pool already lays a Latin-1 string out narrow (#x13) here
+;; (cross.lisp BUILD-CONSTANT-POOL: every literal of 256 characters or more has always
+;; been one), so the copy is narrow too; what this image MAKES stays wide (#x31):
+;; *STRING32-P* NIL, as on i386, because %NARROW-STRINGS-P is off -- SUBSEQ / COPY-SEQ
+;; of a narrow string give a word string (prelude SUBSEQ), so only the literal itself,
+;; which CL leaves immutable, is narrow.  The per-character IR was 1.6x x64's
+;; whole-program IR and set a builder's heap floor.  MODUS_NARROW_LITERALS=0: the old way.
+(unless (equal (sb-ext:posix-getenv "MODUS_NARROW_LITERALS") "0")
+  (setq *narrow-literals-p* t
+        *string32-p* nil))
 
 ;; a modus host (the builder CLI) has the translator baked; %BUILDER-PREPARE-TARGET
 ;; configures it for :LINUX-AARCH64 (mvm/builder.lisp)
@@ -1470,7 +1502,10 @@
   (when (and sm (plusp (length sm)))
     (setf modus.mvm::*write-symmap-path* sm)))
 
-(let ((image (cl-user::host-build-image :target :linux-aarch64 :source-text cl-user::*full-source*)))
+(let ((image (cl-user::host-build-image :target :linux-aarch64
+                                         ;; handed over: nothing reads it after
+                                         :source-cell (cl-user::take-source-cell
+                                                       'cl-user::*full-source*))))
   (let ((path (or (sb-ext:posix-getenv "MODUS_CLI_OUT")
                   "/home/claude/modus-aa64-cli")))
     (with-open-file (out path :direction :output

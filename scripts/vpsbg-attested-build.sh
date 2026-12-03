@@ -17,6 +17,7 @@
 #      answer SSH too), delete the uploaded image.
 #
 #   IP=87.120.37.135 GW=172.16.0.1 (VPSBG runs no DHCP)  PORT=22 (proven reachable)
+#   SCRIPT OUTPUT OUT_VAR ENV INPUT_ARGS: what the round builds, as attested-build-local.sh takes them
 #   REF=path  WAIT=s (default 3600)  KEEP=1: leave the image attached (no detach/delete)
 #   LIVE=1: the image serves during the build too (build.conf :live); its status, log and
 #           console are fetched every 20 s into WORKDIR/vps/live/.  HOLD=s: it waits (up to s)
@@ -42,9 +43,14 @@ state(){ curl -s -m 20 -H "Authorization: Bearer $RTOK" $API/servers/$ID | pytho
 [ -f $W/builder-uki.efi ] && [ -f $W/expected-measurement.hex ] || { echo "run scripts/attested-build-local.sh $W first (it makes the UKI and the expected measurement before it boots)"; exit 2; }
 COMMIT=${MODUS_SOURCE_COMMIT:-$(git rev-parse HEAD)}; BUILD_ID=${MODUS_BUILD_ID:-$((16#${COMMIT:0:7}))}
 # the archive the VPS gets names ITS address; the local round's names slirp's
-python3 scripts/make-builder-input.py $W/inputs-vps.tar --script ${SCRIPT:-mvm/build-generic-cli.lisp} \
-  --output ${OUTPUT:-modus-linux-x64} --env MODUS_SOURCE_COMMIT=$COMMIT --env MODUS_BUILD_ID=$BUILD_ID \
-  --ip $IP --gw $GW --port $PORT ${LIVE:+--live} ${HOLD:+--hold-s $HOLD} || exit 2
+# SCRIPT, OUTPUT, OUT_VAR, ENV and INPUT_ARGS as the local round takes them: the same build
+SCRIPT=${SCRIPT:-mvm/build-generic-cli.lisp}; OUTPUT=${OUTPUT:-modus-linux-x64}
+OUT_VAR=${OUT_VAR:-$(python3 scripts/make-builder-input.py - --script $SCRIPT --print-out-var)} || exit 2
+case $SCRIPT in mvm/build-web.lisp) ENV=${ENV-MODUS_NO_JIT=1} ;; *) ENV=${ENV-} ;; esac
+ENV_ARGS=(); for e in $ENV; do ENV_ARGS+=(--env "$e"); done
+python3 scripts/make-builder-input.py $W/inputs-vps.tar --script $SCRIPT --output $OUTPUT --out-var $OUT_VAR \
+  --env MODUS_SOURCE_COMMIT=$COMMIT --env MODUS_BUILD_ID=$BUILD_ID "${ENV_ARGS[@]}" \
+  --ip $IP --gw $GW --port $PORT ${LIVE:+--live} ${HOLD:+--hold-s $HOLD} ${INPUT_ARGS:-} || exit 2
 say "inputs $(sha256sum < $W/inputs-vps.tar | cut -c1-64)  uki $(sha256sum < $W/builder-uki.efi | cut -c1-64)"
 
 # ---- 1. stage
@@ -85,7 +91,23 @@ while (( $(date +%s) - T0 < ${WAIT:-3600} )); do
 done
 if [ -n "$up" ]; then
   say "serving after $(( $(date +%s) - T0 )) s; report status $(cat $W/vps/report-status.txt)"
-  get(){ curl -sS -f -m 1200 -o "$2" "http://$IP:$PORT$1"; }
+  # a long transfer from the image can stall (36 MB of the builder CLI timed out twice in 4
+  # tries, 2026-12-02; the macOS CLI's 36 MB 11 times in 12, 2026-12-03, each try restarting
+  # from byte 0).  The image serves HTTP Range now (lib/bare-build-host.lisp), so a try that
+  # moves under 20 KB/s for 60 s is abandoned and the next one RESUMES where it stopped
+  # (curl -C -) on a fresh connection.  Every try is logged -- bytes before and after, seconds,
+  # curl's exit code -- in WORKDIR/vps/downloads.txt.
+  : > $W/vps/downloads.txt
+  get(){ local t0=$(date +%s) try b0 b1 t1 rc; rm -f "$2"
+    for try in $(seq 1 ${GET_TRIES:-25}); do
+      b0=$(stat -c %s "$2" 2>/dev/null || echo 0); t1=$(date +%s)
+      curl -sS -f -C - --connect-timeout 20 -m 1200 --speed-limit 20000 --speed-time 60 -o "$2" "http://$IP:$PORT$1"; rc=$?
+      b1=$(stat -c %s "$2" 2>/dev/null || echo 0)
+      echo "$1 try $try rc $rc bytes $b0 -> $b1 (+$((b1-b0))) $(( $(date +%s) - t1 )) s" | tee -a $W/vps/downloads.txt
+      [ $rc = 0 ] && { echo "$1 done: $try tries, $b1 bytes, $(( $(date +%s) - t0 )) s" | tee -a $W/vps/downloads.txt; return 0; }
+      [ $rc = 33 ] && rm -f "$2"   # the server refused the range: start again from byte 0
+      sleep 10; done
+    echo "$1 FAILED after ${GET_TRIES:-25} tries, $(( $(date +%s) - t0 )) s" | tee -a $W/vps/downloads.txt; return 1; }
   for f in manifest.txt log.txt memmap.txt; do get /attest/$f $W/vps/$f || bad "GET $f"; done
   [ "$(cat $W/vps/report-status.txt)" = ok ] && { get /attest/report.bin $W/vps/report.bin || bad "GET report.bin"; }
   while read -r kind path size hash; do
@@ -115,7 +137,10 @@ grep -q "^inputs $(stat -c %s $W/inputs-vps.tar) sha256:$(sha256sum < $W/inputs-
 while read -r kind path size hash; do
   [ "$kind" = output ] || continue; f=$W/vps/$(basename $path)
   [ "sha256:$(sha256sum < $f | cut -c1-64)" = "$hash" ] && say "$path matches the manifest" || bad "$path != manifest"
-  [ -n "${REF:-}" ] && { cmp -s $REF $f && say "$path == SBCL's build" || bad "$path != SBCL's build"; }
+  # REF is SBCL's OUTPUT; another output (build-macos-cli's -darwin.elf) is compared with
+  # the file of its name beside REF, when SBCL's build left one there
+  r=""; [ -n "${REF:-}" ] && { [ "$(basename $path)" = "$OUTPUT" ] && r=$REF || r=$(dirname $REF)/$(basename $path); }
+  [ -n "$r" ] && [ -f "$r" ] && { cmp -s $r $f && say "$path == SBCL's build" || bad "$path != SBCL's build"; }
   [ -f $W/got/$(basename $path) ] && { cmp -s $W/got/$(basename $path) $f && say "$path == the local round's" || bad "$path != the local round's"; }
 done < $W/vps/manifest.txt
 if [ -f $W/vps/report.bin ]; then

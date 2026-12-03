@@ -9,6 +9,13 @@ One ustar archive holding
   scripts/make-builder-input.py OUT.tar [--script mvm/build-generic-cli.lisp]
       [--output modus-linux-x64] [--out-var NAME] [--env NAME=VALUE ...]
       [--ip A.B.C.D --gw A.B.C.D | --dhcp | --no-net] [--port 80] [--test-vmpck HEX]
+      [--repo NAME=PATH ...] [--also PATH ...]
+
+--repo NAME=PATH adds another checkout of the workspace beside the modus tree, as /NAME/...
+(its tracked files, less the same top-level directories: the sources a build reads, e.g.
+natrium for build-macos-cli's code signature, kiln and cairn's closure for kiln's bundle).
+--also PATH keeps a file of the modus tree that the exclusions would drop (a script that
+a build loads from scripts/).
 
 The image hashes it (SHA-256, into the manifest), mounts it at / and runs build.conf
 (lib/bare-build-host.lisp).  Staged as \\modus\\inputs.tar on any FAT volume the firmware sees.
@@ -20,7 +27,8 @@ import argparse, io, os, re, subprocess, sys, tarfile
 # that wraps another under a different name is listed here, else the script's own first
 # (posix-getenv "MODUS_..._OUT") decides, else MODUS_CLI_OUT.
 OUT_VARS = {"mvm/build-generic-cli.lisp": "MODUS_CLI_OUT",  # MODUS_WIN64_OUT only under win64
-            "mvm/build-win64-cli.lisp": "MODUS_WIN64_OUT"}
+            "mvm/build-win64-cli.lisp": "MODUS_WIN64_OUT",
+            "mvm/build-macos-cli.lisp": "MODUS_MACOS_OUT"}  # it reads it through MACOS-ENV
 
 def out_var_for(tree, script):
     if script in OUT_VARS:
@@ -33,14 +41,14 @@ def out_var_for(tree, script):
 
 EXCLUDE_TOP = {"docs", "test", "tests", "web", "probes", "scripts", "systems", "tmp"}
 
-def tracked_files(root):
+def tracked_files(root, also=()):
     out = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--others",
                           "--exclude-standard"], check=True, capture_output=True).stdout
     names = [n.decode() for n in out.split(b"\0") if n]
     keep = []
     for n in names:
         top = n.split("/", 1)[0]
-        if "/" in n and top in EXCLUDE_TOP:
+        if "/" in n and top in EXCLUDE_TOP and n not in also:
             continue
         p = os.path.join(root, n)
         if os.path.isfile(p) and not os.path.islink(p):
@@ -64,6 +72,10 @@ def main():
     ap.add_argument("--print-out-var", action="store_true",
                     help="print the output variable for --script and exit (OUT is ignored)")
     ap.add_argument("--env", action="append", default=[])
+    ap.add_argument("--repo", action="append", default=[],
+                    help="NAME=PATH: another checkout, archived as /NAME/ beside /modus/")
+    ap.add_argument("--also", action="append", default=[],
+                    help="a modus-tree path to keep although its top directory is excluded")
     ap.add_argument("--ip", help="static IPv4 address (no DHCP); with --gw")
     ap.add_argument("--gw", help="the gateway every frame goes to")
     ap.add_argument("--dhcp", action="store_true", help="ask DHCP for the address instead")
@@ -105,8 +117,12 @@ def main():
 
     with tarfile.open(a.out, "w", format=tarfile.USTAR_FORMAT) as tf:
         add_bytes(tf, "build/build.conf", conf_text)
-        for n in tracked_files(a.tree):
+        for n in tracked_files(a.tree, a.also):
             add_bytes(tf, "modus/" + n, open(os.path.join(a.tree, n), "rb").read())
+        for r in sorted(a.repo):
+            name, path = r.split("=", 1)
+            for n in tracked_files(path):
+                add_bytes(tf, name + "/" + n, open(os.path.join(path, n), "rb").read())
     print("wrote", a.out, os.path.getsize(a.out), "bytes", file=sys.stderr)
 
 def lisp_str(s):

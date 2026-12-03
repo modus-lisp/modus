@@ -161,20 +161,23 @@
 (when *small-image*
   (format t "~&;; MODUS_SMALL_IMAGE: boot tables from packed text, no ansi-test-aux~%"))
 (defvar *cli-omit-ansi-test-aux* *small-image*)
-;;; MODUS_PACKED_TABLES=1/0 (default: on for the x64 CLI and MODUS_SMALL_IMAGE): the small image's boot TABLES on
-;;; any image -- the symbol names, the function table and the opcode table from packed
-;;; text, and the DEFVAR init thunks run in batches -- with none of its other trade-offs.
-;;; Same tables, same order; measured on the x64 CLI, the per-entry code was 57% of the
-;;; native image (the symbol names alone 26 MB, ~1.6 KB of code a name).
+;;; MODUS_PACKED_TABLES=1/0 (default: on): the small image's boot TABLES on any image --
+;;; the symbol names, the function table and the opcode table from packed text (DATA in
+;;; the constant pool, as static literals are), and the DEFVAR init thunks run in
+;;; batches -- with none of its other trade-offs.  Same tables, same order; measured on
+;;; the x64 CLI, the per-entry code was 57% of the native image (the symbol names alone
+;;; 26 MB, ~1.6 KB of code a name).
 (defvar *packed-boot-tables*
   (let ((v (sb-ext:posix-getenv "MODUS_PACKED_TABLES")))
     (if (and v (plusp (length v)))
         (string/= v "0")
-        ;; DEFAULT ON for the x64 CLI (2026-11-22): 65.5 MB -> 32.0 MB, boot time
-        ;; unchanged (~1.46 s both), upstream ANSI 21681/21681 on both with identical
-        ;; pass sets.  Other CLIs keep the small-image rule until the secondary suite
-        ;; (scripts/allarch-ansi.sh) has run them packed.
-        (or *small-image* (and (boundp (quote *cli-arch*)) (eq *cli-arch* :x64))))))
+        ;; DEFAULT ON for the x64 CLI and bare x64 (2026-11-22): 65.5 MB -> 32.0 MB, boot
+        ;; time unchanged (~1.46 s both), upstream ANSI 21681/21681 on both with identical
+        ;; pass sets.  EVERY target since 2026-12-02: the per-entry fillers
+        ;; (%INIT-SYM-NAME-AUTO-N, %INIT-SFT-AUTO-N) were ~110 MB of a builder's live IR
+        ;; compiling the AArch64 CLI, the heap floor of an attested build of the macOS
+        ;; CLI.
+        t)))
 ;;; MODUS_NO_SURFACES=1: the Genera, SBCL (SB-THREAD, SB-BSD-SOCKETS, gray
 ;;; streams, SB-MOP) and ASDF surfaces are left out at BUILD time -- their
 ;;; baked source text (~440 KB of literals) and the cooperative atomics with
@@ -3766,8 +3769,36 @@
 
 (format t "Assembling full source...~%")
 
-(defvar *full-source*
-  (concatenate 'string
+;;; RELEASING THE PIECES (a wrapper that reads none of them after this file sets
+;;; *CLI-RELEASE-SOURCE-PIECES*: build-generic-cli).  The CL-USER *...-SOURCE*
+;;; strings are ~190 MB of 32-bit strings on a hosted modus builder (the builder
+;;; target's tooling three times over: each translator's text, then
+;;; *SELFHOST-CROSS-TOOLING-SOURCE*, then *CLI-ARCH-JIT-TRANSLATOR-SOURCE*), and
+;;; with them live through the blob read check below a builder building the
+;;; builder needed 330 MB of live data.  So: every one that is not a part of the
+;;; blob is dead once the scans above are done, and is released before the blob
+;;; is assembled; the parts are released once it is.  The blob is the same text.
+(defvar *cli-release-source-pieces* nil)
+(defun %cli-source-piece-symbols ()
+  (let ((cu (find-package "COMMON-LISP-USER")) (out nil))
+    (do-symbols (s cu)
+      (let ((n (symbol-name s)))
+        (when (and (eq (symbol-package s) cu) (boundp s)
+                   (> (length n) 9) (char= (char n 0) #\*)
+                   (or (string= "-SOURCE*" n :start2 (- (length n) 8))
+                       (string= "-SOURCES*" n :start2 (- (length n) 9)))
+                   (not (string= n "*FULL-SOURCE*"))
+                   (stringp (symbol-value s)))
+          (pushnew s out))))
+    out))
+(defun %cli-release-source-pieces (&optional keep)
+  (when *cli-release-source-pieces*
+    (dolist (s (%cli-source-piece-symbols))
+      (unless (member (symbol-value s) keep :test #'eq)
+        (setf (symbol-value s) nil)))))
+
+(defvar *full-source-parts*
+  (list
     *prelude-source*
     (string #\Newline)
     *softfloat-source*
@@ -3894,6 +3925,10 @@
     *configuration-source*
     (modus.mvm::%build-package-scoped-source
      (modus.image-config:image-configuration-text) "<image configuration>")))
+(%cli-release-source-pieces *full-source-parts*)
+(defvar *full-source* (apply #'concatenate 'string *full-source-parts*))
+(setq *full-source-parts* nil)
+(%cli-release-source-pieces)
 
 (format t "Full source: ~D characters~%" (length *full-source*))
 

@@ -56,10 +56,16 @@
 ;;;; it as it would the PSP's.  Its report-status says "test-psp".
 ;;;;
 ;;;; WHAT IS SERVED: GET / (an index: name size sha256 per file), GET /attest/<file>,
-;;;; GET /out/<file>; POST /attest/psp-response.bin in test-PSP mode only.  Nothing else, and
-;;;; nothing is written but that one file.  One connection at a time, HTTP/1.0, Connection:
-;;;; close.  The TCP sender is this file's own (go-back-N with a timer): the shared net/ip.lisp
-;;;; sends without retransmitting, which a 34 MB transfer over the Internet cannot survive.
+;;;; GET /out/<file> (also one byte range, "Range: bytes=A-[B]", to resume with); POST /attest/psp-response.bin in test-PSP mode only.  Nothing else, and
+;;;; nothing is written but that one file.  HTTP/1.0, Connection: close, up to 16 connections
+;;;; at once (one slow download does not keep a second client from connecting).  The TCP is
+;;;; this file's own, because the shared net/ip.lisp sends without retransmitting, which a
+;;;; 40 MB transfer over the Internet cannot survive: RFC 6298 retransmission timer, RFC 5681
+;;;; slow start / congestion avoidance, SACK loss recovery (RFC 2018 / 6675; NewReno partial
+;;;; ACKs, RFC 6582, for a peer without SACK), window scaling (RFC 7323) so the peer's window
+;;;; is not capped at 64 KB, the peer's MSS; a connection is dropped (RST) after 120 s with no
+;;;; ACK progress.
+;;;; test/run-ab-lossy-fetch.sh fetches 40 MB through a lossy, delaying path (test/lossy-relay.py).
 
 (defvar *ab-files* nil)   ; path -> (DATA . LENGTH); DATA a byte vector or the address of the
                           ; file's bytes in the input archive (copied out only while read)
@@ -640,19 +646,36 @@
 (defvar *ab-frame* nil)       ; the outgoing frame, reused
 (defvar *ab-my-mac* nil)
 (defvar *ab-my-ip* nil)       ; 4 bytes, wire order
-;; the connection: 0 none, 1 SYN received, 2 established, 3 the peer sent FIN
-(defvar *ab-c-state* 0)
-(defvar *ab-c-since* 0)       ; when it began (ms)
-(defvar *ab-c-mac* nil)
-(defvar *ab-c-ip* nil)
-(defvar *ab-c-port* 0)
-(defvar *ab-c-iss* 0)         ; our initial sequence number
-(defvar *ab-c-rcv* 0)         ; the next byte we expect from the peer (absolute seq)
-(defvar *ab-c-una* 0)         ; bytes of our stream the peer has acknowledged (FIN = len+1)
-(defvar *ab-c-wnd* 0)         ; the peer's window
-(defvar *ab-c-req* nil)       ; the request so far
-(defvar *ab-c-req-len* 0)
-(defvar *ab-c-reset* nil)
+(defvar *ab-conns* nil)       ; the connection slots (a simple-vector of ABC)
+(defvar *ab-rst-conn* nil)    ; scratch, to reset a segment that belongs to no connection
+
+;;; A CONNECTION.  Offsets are into our byte stream: 0 is the first response byte, LEN our
+;;; FIN; sequence number = ISS + 1 + offset.  STATE: 0 free, 1 SYN received, 2 reading the
+;;; request, 3 sending the response, 4 done (the peer acknowledged our FIN; kept a few seconds
+;;; so its last ACKs and FIN are answered, not reset).
+(defstruct (abc (:constructor %make-abc))
+  (state 0) (mac nil) (ip nil) (port 0)
+  (iss 0) (irs 0) (rcv 0) (peer-fin nil)
+  (req nil) (req-len 0)
+  (resp nil) (len 0) (what "")
+  (una 0) (nxt 0) (smax 0) (fin-sent nil)
+  (wnd 0) (wscale -1) (mss 536) (sack-ok nil) (sacks nil) (rtx-next 0)
+  (cwnd 0) (ssthresh 0) (dupacks 0) (recover -1)
+  (srtt 0) (rttvar 0) (rto 1000) (rtt-off -1) (rtt-t 0)
+  (timer 0) (backoffs 0) (progress 0) (heard 0) (t0 0)
+  (retx 0) (timeouts 0) (fastretx 0))
+
+(defconstant +ab-nconn+ 16)
+(defconstant +ab-min-rto+ 400)        ; ms (RFC 6298 allows below its 1 s)
+(defconstant +ab-max-rto+ 30000)
+(defconstant +ab-giveup-ms+ 120000)   ; no ACK progress this long: abort (RFC 1122 R2 >= 100 s)
+(defconstant +ab-idle-ms+ 30000)      ; a connection that never sends a whole request (port 22 scanners)
+(defconstant +ab-linger-ms+ 5000)     ; state 4
+
+(defun %ab-conns-reset ()
+  (setq *ab-conns* (make-array +ab-nconn+))
+  (dotimes (i +ab-nconn+) (setf (svref *ab-conns* i) (%make-abc)))
+  (setq *ab-rst-conn* (%make-abc)))
 
 (defun %ab-now-ms () (floor (get-internal-real-time) 1000))
 
@@ -697,8 +720,8 @@
   "Our address and port from NET: static (:ip / :gw) or DHCP.  -> T when there is an address.
    Drops any connection in progress (it was to the old address)."
   (let ((st (e1000-state-base)))
-    (setq *ab-port* (or (getf net :port) 80)
-          *ab-c-state* 0)
+    (setq *ab-port* (or (getf net :port) 80))
+    (%ab-conns-reset)
     (dotimes (i 4) (setf (mem-ref (+ st #x18 i) :u8) 0))
     (if (getf net :ip)
         (let ((ip (%ab-ip-octets (getf net :ip))) (gw (%ab-ip-octets (or (getf net :gw) "0.0.0.0"))))
@@ -711,7 +734,6 @@
     (setq *ab-my-mac* (%ab-mem-bytes (+ st 8) 6))
     (setq *ab-my-ip* (%ab-mem-bytes (+ st #x18) 4))
     (setq *ab-frame* (make-array 1514 :element-type '(unsigned-byte 8)))
-    (setq *ab-c-req* (make-array 4096 :element-type '(unsigned-byte 8)))
     (%ab-say "AB-NET mac ~A ip ~D.~D.~D.~D port ~D" (%ab-hex *ab-my-mac*)
              (aref *ab-my-ip* 0) (aref *ab-my-ip* 1) (aref *ab-my-ip* 2) (aref *ab-my-ip* 3) *ab-port*)
     (not (zerop (aref *ab-my-ip* 0)))))
@@ -735,12 +757,14 @@
   (setf (aref v off) (logand (ash x -24) 255) (aref v (+ off 1)) (logand (ash x -16) 255)
         (aref v (+ off 2)) (logand (ash x -8) 255) (aref v (+ off 3)) (logand x 255)))
 
-(defun %ab-send-tcp (flags seq data start n)
-  "One segment to the connection's peer: FLAGS, sequence SEQ, DATA[START, START+N).  A SYN
-   carries MSS 1460."
+(defun %ab-send-tcp (c flags seq data start n)
+  "One segment to C's peer: FLAGS, absolute sequence SEQ, DATA[START, START+N), acknowledging
+   C's RCV.  A SYN carries MSS 1460, and window scale 0 and SACK-permitted when the peer
+   offered them."
   (let* ((f *ab-frame*) (syn (not (zerop (logand flags 2))))
-         (thl (if syn 24 20)) (tl (+ thl n)) (total (+ 20 tl)))
-    (replace f *ab-c-mac* :start1 0)
+         (ws (and syn (>= (abc-wscale c) 0))) (sp (and syn (abc-sack-ok c)))
+         (thl (if syn (+ 24 (if ws 4 0) (if sp 4 0)) 20)) (tl (+ thl n)) (total (+ 20 tl)))
+    (replace f (abc-mac c) :start1 0)
     (replace f *ab-my-mac* :start1 6)
     (setf (aref f 12) 8 (aref f 13) 0)
     ;; IPv4
@@ -749,23 +773,27 @@
     (setf (aref f 18) 0 (aref f 19) 0 (aref f 20) #x40 (aref f 21) 0 (aref f 22) 64 (aref f 23) 6
           (aref f 24) 0 (aref f 25) 0)
     (replace f *ab-my-ip* :start1 26)
-    (replace f *ab-c-ip* :start1 30)
+    (replace f (abc-ip c) :start1 30)
     (%ab-put16 f 24 (%ab-csum-fold (%ab-csum-add 0 f 14 34)))
     ;; TCP
     (%ab-put16 f 34 *ab-port*)
-    (%ab-put16 f 36 *ab-c-port*)
+    (%ab-put16 f 36 (abc-port c))
     (%ab-put32 f 38 (logand seq #xFFFFFFFF))
-    (%ab-put32 f 42 (logand *ab-c-rcv* #xFFFFFFFF))
-    (setf (aref f 46) (if syn #x60 #x50) (aref f 47) flags)
+    (%ab-put32 f 42 (logand (abc-rcv c) #xFFFFFFFF))
+    (setf (aref f 46) (ash (floor thl 4) 4) (aref f 47) flags)
     (%ab-put16 f 48 65535)
     (setf (aref f 50) 0 (aref f 51) 0 (aref f 52) 0 (aref f 53) 0)
-    (when syn (setf (aref f 54) 2 (aref f 55) 4 (aref f 56) 5 (aref f 57) #xB4))
+    (when syn
+      (setf (aref f 54) 2 (aref f 55) 4 (aref f 56) 5 (aref f 57) #xB4)
+      (let ((o 58))
+        (when ws (setf (aref f o) 1 (aref f (+ o 1)) 3 (aref f (+ o 2)) 3 (aref f (+ o 3)) 0) (setq o (+ o 4)))
+        (when sp (setf (aref f o) 1 (aref f (+ o 1)) 1 (aref f (+ o 2)) 4 (aref f (+ o 3)) 2))))
     (when (> n 0) (replace f data :start1 (+ 34 thl) :start2 start :end2 (+ start n)))
     (let ((sum (+ (%ab-csum-add 0 f 26 34) 6 tl)))
       (%ab-put16 f 50 (%ab-csum-fold (%ab-csum-add sum f 34 (+ 34 tl)))))
     (modus.net:nic-send f (+ 14 total))))
 
-(defun %ab-seq (off) (logand (+ *ab-c-iss* 1 off) #xFFFFFFFF))
+(defun %ab-seq (c off) (logand (+ (abc-iss c) 1 off) #xFFFFFFFF))
 
 (defun %ab-arp (buf)
   "Answer an ARP request for OUR address (only ours: net/ip.lisp's ARP-REPLY answers any)."
@@ -784,14 +812,213 @@
       (dotimes (i 10) (setf (aref f (+ 32 i)) (mem-ref (+ buf 22 i) :u8)))
       (modus.net:nic-send f 42))))
 
-(defun %ab-req-append (addr n)
-  (when (> (+ *ab-c-req-len* n) (length *ab-c-req*))
-    (let ((nv (make-array (max (* 2 (length *ab-c-req*)) (+ *ab-c-req-len* n))
-                          :element-type '(unsigned-byte 8))))
-      (replace nv *ab-c-req* :end2 *ab-c-req-len*)
-      (setq *ab-c-req* nv)))
-  (dotimes (i n) (setf (aref *ab-c-req* (+ *ab-c-req-len* i)) (mem-ref (+ addr i) :u8)))
-  (setq *ab-c-req-len* (+ *ab-c-req-len* n)))
+(defun %ab-req-append (c addr n)
+  (let ((req (abc-req c)) (len (abc-req-len c)))
+    (when (null req)
+      (setq req (make-array 2048 :element-type '(unsigned-byte 8)))
+      (setf (abc-req c) req))
+    (when (> (+ len n) (length req))
+      (let ((nv (make-array (max (* 2 (length req)) (+ len n)) :element-type '(unsigned-byte 8))))
+        (replace nv req :end2 len)
+        (setq req nv)
+        (setf (abc-req c) nv)))
+    (dotimes (i n) (setf (aref req (+ len i)) (mem-ref (+ addr i) :u8)))
+    (setf (abc-req-len c) (+ len n))))
+
+(defun %ab-conn-of (buf sport)
+  "The connection the frame at BUF (from port SPORT) belongs to, or NIL."
+  (dotimes (i +ab-nconn+ nil)
+    (let ((c (svref *ab-conns* i)))
+      (when (and (/= (abc-state c) 0) (= (abc-port c) sport)
+                 (= (mem-ref (+ buf 26) :u8) (aref (abc-ip c) 0))
+                 (= (mem-ref (+ buf 27) :u8) (aref (abc-ip c) 1))
+                 (= (mem-ref (+ buf 28) :u8) (aref (abc-ip c) 2))
+                 (= (mem-ref (+ buf 29) :u8) (aref (abc-ip c) 3)))
+        (return c)))))
+
+(defun %ab-slot (now)
+  "A free connection slot: an unused one, else the one heard from longest ago if that was
+   more than 10 s back (finished, or its client gone), else NIL."
+  (let ((best nil))
+    (dotimes (i +ab-nconn+)
+      (let ((c (svref *ab-conns* i)))
+        (when (= (abc-state c) 0) (return-from %ab-slot c))
+        (when (or (null best) (< (abc-heard c) (abc-heard best))) (setq best c))))
+    (when (and best (or (= (abc-state best) 4) (> (- now (abc-heard best)) 10000)))
+      (%ab-abort best "a new connection needs the slot")
+      best)))
+
+(defun %ab-log-done (c ok now)
+  (setq *ab-served* (+ *ab-served* 1))
+  (%ab-note "AB-HTTP ~A ~D bytes ~A in ~D ms (#~D) retx ~D fast ~D rto-expiries ~D srtt ~D"
+            (abc-what c) (abc-len c) (if ok "sent" "NOT ACKNOWLEDGED") (- now (abc-t0 c)) *ab-served*
+            (abc-retx c) (abc-fastretx c) (abc-timeouts c) (abc-srtt c)))
+
+(defun %ab-abort (c why)
+  "Drop C: a RST to its peer, and a log line when it was sending."
+  (when (= (abc-state c) 3)
+    (%ab-log-done c (> (abc-una c) (abc-len c)) (%ab-now-ms))
+    (%ab-note "AB-TCP abort: ~A" why))
+  (when (member (abc-state c) '(1 2 3))
+    (%ab-send-tcp c #x14 (%ab-seq c (abc-nxt c)) nil 0 0))
+  (setf (abc-state c) 0 (abc-resp c) nil (abc-req-len c) 0))
+
+(defun %ab-syn-options (c tcp doff)
+  "MSS, window scale and SACK-permitted from the SYN's options."
+  (let ((i 20) (mss 536) (ws -1) (sp nil))
+    (loop
+      (when (>= i doff) (return))
+      (let ((kind (mem-ref (+ tcp i) :u8)))
+        (cond ((= kind 0) (return))
+              ((= kind 1) (setq i (+ i 1)))
+              (t (let ((l (if (< (+ i 1) doff) (mem-ref (+ tcp i 1) :u8) 0)))
+                   (when (< l 2) (return))
+                   (when (and (= kind 2) (= l 4)) (setq mss (buf-read-u16-mem tcp (+ i 2))))
+                   (when (and (= kind 3) (= l 3)) (setq ws (min 14 (mem-ref (+ tcp i 2) :u8))))
+                   (when (and (= kind 4) (= l 2)) (setq sp t))
+                   (setq i (+ i l)))))))
+    (setf (abc-mss c) (max 536 (min 1460 mss)) (abc-wscale c) ws (abc-sack-ok c) sp)))
+
+(defun %ab-rst-reply (buf sport seq ack flags dlen)
+  "A RST for a segment that belongs to no connection (RFC 793's reset generation), so a
+   client whose connection we no longer have learns it at once instead of timing out."
+  (let ((c *ab-rst-conn*))
+    (setf (abc-mac c) (%ab-mem-bytes (+ buf 6) 6) (abc-ip c) (%ab-mem-bytes (+ buf 26) 4)
+          (abc-port c) sport (abc-wscale c) -1)
+    (if (zerop (logand flags #x10))
+        (progn (setf (abc-rcv c) (logand (+ seq dlen (logand flags 1)) #xFFFFFFFF))
+               (%ab-send-tcp c #x14 0 nil 0 0))
+        (progn (setf (abc-rcv c) 0)
+               (%ab-send-tcp c #x04 ack nil 0 0)))))
+
+
+(defun %ab-rtt-sample (c r)
+  "RFC 6298: SRTT, RTTVAR and RTO from one measurement R (ms)."
+  (let ((r (max r 1)))
+    (if (zerop (abc-srtt c))
+        (setf (abc-srtt c) r (abc-rttvar c) (floor r 2))
+        (setf (abc-rttvar c) (floor (+ (* 3 (abc-rttvar c)) (abs (- (abc-srtt c) r))) 4)
+              (abc-srtt c) (floor (+ (* 7 (abc-srtt c)) r) 8)))
+    (setf (abc-rto c) (min +ab-max-rto+ (max +ab-min-rto+ (+ (abc-srtt c) (max 10 (* 4 (abc-rttvar c)))))))))
+
+(defun %ab-retransmit-una (c now)
+  "Send again the segment at the first unacknowledged byte (or the FIN)."
+  (let ((una (abc-una c)) (len (abc-len c)))
+    (if (< una len)
+        (%ab-send-tcp c #x18 (%ab-seq c una) (abc-resp c) una (min (abc-mss c) (- len una)))
+        (%ab-send-tcp c #x11 (%ab-seq c len) nil 0 0))
+    (setf (abc-retx c) (+ (abc-retx c) 1) (abc-rtt-off c) -1 (abc-timer c) (+ now (abc-rto c)))))
+
+;;; SACK (RFC 2018 / 6675): C's scoreboard is a sorted list of disjoint (START . END) offset
+;;; ranges above UNA that the peer holds.  Holes below the highest of them are taken as lost;
+;;; RTX-NEXT is how far this recovery has retransmitted them.
+
+(defun %ab-sack-add (c s e)
+  (let ((out nil) (placed nil))
+    (dolist (iv (abc-sacks c))
+      (cond ((< (cdr iv) s) (setq out (cons iv out)))
+            ((< e (car iv))
+             (unless placed (setq out (cons (cons s e) out) placed t))
+             (setq out (cons iv out)))
+            (t (setq s (min s (car iv)) e (max e (cdr iv))))))
+    (unless placed (setq out (cons (cons s e) out)))
+    (setf (abc-sacks c) (sort out (function <) :key (function car)))))
+
+(defun %ab-sack-trim (c)
+  (let ((una (abc-una c)) (out nil))
+    (dolist (iv (abc-sacks c))
+      (when (> (cdr iv) una) (setq out (cons (cons (max una (car iv)) (cdr iv)) out))))
+    (setf (abc-sacks c) (nreverse out))))
+
+(defun %ab-sacked (c)
+  (let ((n 0)) (dolist (iv (abc-sacks c) n) (setq n (+ n (- (cdr iv) (car iv)))))))
+
+(defun %ab-next-hole (c pos)
+  "The first not-SACKed range at or after POS below the highest SACKed byte: (S . E), or NIL."
+  (let ((cur (abc-una c)))
+    (dolist (iv (abc-sacks c) nil)
+      (let ((s (max cur pos)) (e (car iv)))
+        (when (< s e) (return (cons s e))))
+      (setq cur (cdr iv)))))
+
+(defun %ab-holes-from (c pos)
+  "Bytes not SACKed in [POS, the highest SACKed byte)."
+  (let ((cur (abc-una c)) (n 0))
+    (dolist (iv (abc-sacks c) n)
+      (let ((s (max cur pos)) (e (car iv)))
+        (when (< s e) (setq n (+ n (- e s)))))
+      (setq cur (cdr iv)))))
+
+(defun %ab-read-sacks (c tcp doff)
+  "Add the SACK blocks of an ACK's options to C's scoreboard."
+  (let ((i 20))
+    (loop
+      (when (>= (+ i 1) doff) (return))
+      (let ((kind (mem-ref (+ tcp i) :u8)))
+        (cond ((= kind 0) (return))
+              ((= kind 1) (setq i (+ i 1)))
+              (t (let ((l (mem-ref (+ tcp i 1) :u8)))
+                   (when (or (< l 2) (> (+ i l) doff)) (return))
+                   (when (= kind 5)
+                     (let ((k (+ i 2)))
+                       (loop
+                         (when (> (+ k 8) (+ i l)) (return))
+                         (let ((s (logand (- (buf-read-u32-mem tcp k) (abc-iss c) 1) #xFFFFFFFF))
+                               (e (logand (- (buf-read-u32-mem tcp (+ k 4)) (abc-iss c) 1) #xFFFFFFFF)))
+                           (when (and (> s (abc-una c)) (< s e) (<= e (abc-smax c)))
+                             (%ab-sack-add c s e)))
+                         (setq k (+ k 8)))))
+                   (setq i (+ i l)))))))))
+
+;; The least congestion window: RFC 6928's initial window, 10 segments, rather than RFC
+;; 5681's 1-2 after a loss.  This server sends one bulk stream to one client across the
+;; Internet, where most losses are noise; collapsing to a segment per round trip at 140 ms
+;; is a few KB/s, which is what a download stall looks like from the other end.
+(defun %ab-floor (c) (* 10 (abc-mss c)))
+
+(defun %ab-on-ack (c ack wnd pure tcp doff now)
+  "An acknowledgment: RTT, the window, slow start / congestion avoidance (RFC 5681), loss
+   recovery on the third duplicate or three segments' worth of SACKed data (RFC 6675), with
+   NewReno partial ACKs (RFC 6582) for a peer without SACK.  The window is cut to 0.7 of what
+   was in flight (RFC 8312's beta) rather than half: losses on the Internet path this serves
+   are as often noise as congestion."
+  (let ((off (logand (- ack (abc-iss c) 1) #xFFFFFFFF)) (mss (abc-mss c)))
+    (when (= (abc-state c) 1) (setf (abc-state c) 2))
+    (when (<= off (abc-smax c))
+      (setf (abc-wnd c) (if (>= (abc-wscale c) 0) (ash wnd (abc-wscale c)) wnd))
+      (when (and (= (abc-state c) 3) (abc-sack-ok c) (> doff 20)) (%ab-read-sacks c tcp doff))
+      (cond
+        ((> off (abc-una c))
+         (let ((acked (- off (abc-una c))))
+           (when (and (>= (abc-rtt-off c) 0) (>= off (abc-rtt-off c)))
+             (%ab-rtt-sample c (- now (abc-rtt-t c)))
+             (setf (abc-rtt-off c) -1))
+           (when (and (> (abc-backoffs c) 0) (> (abc-srtt c) 0))   ; RFC 6298 5.7
+             (setf (abc-rto c) (min +ab-max-rto+ (max +ab-min-rto+ (+ (abc-srtt c) (max 10 (* 4 (abc-rttvar c))))))))
+           (setf (abc-una c) off (abc-dupacks c) 0 (abc-backoffs c) 0 (abc-progress c) now)
+           (when (abc-sacks c) (%ab-sack-trim c))
+           (when (< (abc-nxt c) off) (setf (abc-nxt c) off))
+           (when (< (abc-rtx-next c) off) (setf (abc-rtx-next c) off))
+           (cond ((>= (abc-recover c) 0)
+                  (if (>= off (abc-recover c))
+                      (setf (abc-recover c) -1 (abc-cwnd c) (abc-ssthresh c))
+                      (unless (abc-sack-ok c) (%ab-retransmit-una c now))))
+                 ((< (abc-cwnd c) (+ (abc-wnd c) (* 2 mss)))      ; grow only while it limits
+                  (if (< (abc-cwnd c) (abc-ssthresh c))
+                      (setf (abc-cwnd c) (+ (abc-cwnd c) (min acked mss)))
+                      (setf (abc-cwnd c) (+ (abc-cwnd c) (max 1 (floor (* mss mss) (abc-cwnd c))))))))
+           (setf (abc-timer c) (if (< off (abc-smax c)) (+ now (abc-rto c)) 0))))
+        ((and pure (= (abc-state c) 3) (= off (abc-una c)) (< off (abc-smax c)))
+         (setf (abc-dupacks c) (+ (abc-dupacks c) 1))))
+      ;; into recovery
+      (when (and (= (abc-state c) 3) (< (abc-recover c) 0) (< (abc-una c) (abc-smax c))
+                 (or (>= (abc-dupacks c) 3)
+                     (and (abc-sack-ok c) (>= (%ab-sacked c) (* 3 mss)))))
+        (let ((th (max (floor (* 7 (- (abc-nxt c) (abc-una c))) 10) (%ab-floor c))))
+          (setf (abc-ssthresh c) th (abc-cwnd c) th
+                (abc-recover c) (abc-nxt c) (abc-rtx-next c) (abc-una c)
+                (abc-fastretx c) (+ (abc-fastretx c) 1)))
+        (unless (abc-sack-ok c) (%ab-retransmit-una c now))))))
 
 (defun %ab-frame-in (buf len)
   "One received frame.  ARP for us, ICMP echo, and TCP to our port; the rest is dropped."
@@ -815,46 +1042,58 @@
              (flags (mem-ref (+ tcp 13) :u8))
              (wnd (buf-read-u16-mem tcp 14))
              (dlen (- iptotal ihl doff))
-             (same (and (/= *ab-c-state* 0) (= sport *ab-c-port*)
-                        (= (mem-ref (+ buf 26) :u8) (aref *ab-c-ip* 0))
-                        (= (mem-ref (+ buf 27) :u8) (aref *ab-c-ip* 1))
-                        (= (mem-ref (+ buf 28) :u8) (aref *ab-c-ip* 2))
-                        (= (mem-ref (+ buf 29) :u8) (aref *ab-c-ip* 3)))))
+             (now (%ab-now-ms))
+             (c (%ab-conn-of buf sport)))
         (when (/= dport *ab-port*) (return-from %ab-frame-in nil))
         (cond
-          ;; a SYN: a new connection when we have none, or the one we have never got going
-          ;; within 30 s; a retransmitted SYN of ours is answered again
-          ((= (logand flags #x12) 2)
-           (when (or (= *ab-c-state* 0)
-                     (and (not same) (> (- (%ab-now-ms) *ab-c-since*) 30000))
-                     (and same (= *ab-c-state* 1)))
-             (unless (and same (= *ab-c-state* 1))
-               (setq *ab-c-mac* (%ab-mem-bytes (+ buf 6) 6)
-                     *ab-c-ip* (%ab-mem-bytes (+ buf 26) 4)
-                     *ab-c-port* sport
-                     *ab-c-iss* (logand (* (+ (get-internal-real-time) sport) 2654435761) #xFFFFFFFF)
-                     *ab-c-rcv* (logand (+ seq 1) #xFFFFFFFF)
-                     *ab-c-una* 0 *ab-c-wnd* wnd *ab-c-req-len* 0 *ab-c-reset* nil
-                     *ab-c-since* (%ab-now-ms) *ab-c-state* 1))
-             (%ab-send-tcp #x12 *ab-c-iss* nil 0 0)))
-          ((not same) nil)
+          ;; a SYN: a retransmission of the one we answered is answered again (a late duplicate
+          ;; once the connection is up, ignored); otherwise a new connection (one we still
+          ;; had on that port is the client's past: dropped)
+          ((= (logand flags #x17) 2)
+           (if (and c (= seq (abc-irs c)))
+               (when (= (abc-state c) 1) (%ab-send-tcp c #x12 (abc-iss c) nil 0 0))
+               (progn
+                 (when c (%ab-abort c "the client opened a new connection on its port"))
+                 (let ((c (%ab-slot now)))
+                   (when c
+                     (setf (abc-mac c) (%ab-mem-bytes (+ buf 6) 6)
+                           (abc-ip c) (%ab-mem-bytes (+ buf 26) 4)
+                           (abc-port c) sport
+                           (abc-iss c) (logand (* (+ (get-internal-real-time) sport) 2654435761) #xFFFFFFFF)
+                           (abc-irs c) seq (abc-rcv c) (logand (+ seq 1) #xFFFFFFFF)
+                           (abc-peer-fin c) nil (abc-req-len c) 0 (abc-resp c) nil (abc-len c) 0
+                           (abc-una c) 0 (abc-nxt c) 0 (abc-smax c) 0 (abc-fin-sent c) nil
+                           (abc-wnd c) wnd (abc-dupacks c) 0 (abc-recover c) -1 (abc-sacks c) nil
+                           (abc-srtt c) 0 (abc-rttvar c) 0 (abc-rto c) 1000 (abc-rtt-off c) -1
+                           (abc-timer c) 0 (abc-backoffs c) 0 (abc-progress c) now (abc-heard c) now
+                           (abc-t0 c) now (abc-retx c) 0 (abc-timeouts c) 0 (abc-fastretx c) 0
+                           (abc-state c) 1)
+                     (%ab-syn-options c tcp doff)
+                     (%ab-send-tcp c #x12 (abc-iss c) nil 0 0))))))
+          ((null c)
+           (when (zerop (logand flags 4)) (%ab-rst-reply buf sport seq ack flags dlen)))
           ((not (zerop (logand flags 4)))                    ; RST
-           (setq *ab-c-reset* t *ab-c-state* 0))
+           (if (= (abc-state c) 3)
+               (progn (%ab-log-done c (> (abc-una c) (abc-len c)) now)
+                      (%ab-note "AB-TCP the client reset the connection"))
+               nil)
+           (setf (abc-state c) 0 (abc-resp c) nil))
           (t
-           (when (not (zerop (logand flags #x10)))           ; ACK
-             (let ((off (logand (- ack *ab-c-iss* 1) #xFFFFFFFF)))
-               (when (= *ab-c-state* 1) (setq *ab-c-state* 2))
-               (when (and (> off *ab-c-una*) (< off #x80000000)) (setq *ab-c-una* off))
-               (setq *ab-c-wnd* wnd)))
+           (setf (abc-heard c) now)
+           (when (not (zerop (logand flags #x10)))
+             (%ab-on-ack c ack wnd (and (= dlen 0) (zerop (logand flags 3))) tcp doff now))
            (when (> dlen 0)
-             (when (= seq *ab-c-rcv*)
-               (%ab-req-append (+ tcp doff) dlen)
-               (setq *ab-c-rcv* (logand (+ seq dlen) #xFFFFFFFF)))
-             (%ab-send-tcp #x10 (%ab-seq *ab-c-una*) nil 0 0))
+             (when (and (= seq (abc-rcv c)) (<= (abc-state c) 2))
+               (if (> (+ (abc-req-len c) dlen) 65536)
+                   (progn (%ab-abort c "request over 64 KB") (return-from %ab-frame-in nil))
+                   (progn (%ab-req-append c (+ tcp doff) dlen)
+                          (setf (abc-rcv c) (logand (+ seq dlen) #xFFFFFFFF)))))
+             (%ab-send-tcp c #x10 (%ab-seq c (abc-nxt c)) nil 0 0))
            (when (and (not (zerop (logand flags 1)))         ; FIN
-                      (= (logand (+ seq dlen) #xFFFFFFFF) *ab-c-rcv*))
-             (setq *ab-c-rcv* (logand (+ *ab-c-rcv* 1) #xFFFFFFFF) *ab-c-state* 3)
-             (%ab-send-tcp #x10 (%ab-seq *ab-c-una*) nil 0 0))))))))
+                      (= (logand (+ seq dlen) #xFFFFFFFF) (abc-rcv c)))
+             (setf (abc-rcv c) (logand (+ (abc-rcv c) 1) #xFFFFFFFF) (abc-peer-fin c) t)
+             (%ab-send-tcp c #x10 (%ab-seq c (abc-nxt c)) nil 0 0)
+             (when (= (abc-state c) 4) (setf (abc-state c) 0)))))))))
 
 (defun %ab-poll ()
   "Take the frames that are waiting.  -> T when there was one."
@@ -863,35 +1102,83 @@
       (let ((n (modus.net:nic-receive)))
         (when (zerop n) (return any))
         (setq any t)
-        (handler-case (%ab-frame-in (modus.net:nic-rx-buf) n) (t (c) c nil))))))
+        (handler-case (%ab-frame-in (modus.net:nic-rx-buf) n) (t (c) (%ab-net-error "frame" c)))))))
 
-(defun %ab-send-stream (data)
-  "Send DATA on the connection, then FIN: go-back-N within the peer's window (and 64 KB),
-   retransmitting from the first unacknowledged byte when 300 ms (doubling, up to 4 s) pass
-   without progress.  -> T when the peer acknowledged everything."
-  (let* ((len (length data)) (nxt 0) (rto 300) (tries 0)
-         (last-una -1) (since (%ab-now-ms)) (fin-sent nil))
-    (loop
-      (when (or *ab-c-reset* (> tries 12)) (return nil))
-      (when (> *ab-c-una* len) (return t))                         ; the FIN acknowledged
-      (when (< nxt *ab-c-una*) (setq nxt (min *ab-c-una* len)))
-      (let ((limit (+ *ab-c-una* (min 65536 (max *ab-c-wnd* 1)))))
+(defvar *ab-net-errors* 0)
+(defun %ab-net-error (where c)
+  "An error in the server's own code: counted, and the first few said (they were silent)."
+  (setq *ab-net-errors* (+ *ab-net-errors* 1))
+  (when (<= *ab-net-errors* 8)
+    (%ab-note "AB-NET-ERROR ~A: ~A" where (%ab-one-line (format nil "~A" c))))
+  nil)
+
+(defun %ab-send-new (c now)
+  "Send the segment at NXT (skipping what the peer has SACKed).  -> bytes sent, 0 if none."
+  (let* ((len (abc-len c)) (nxt (abc-nxt c)))
+    (dolist (iv (abc-sacks c))                     ; after a timeout, NXT may walk into them
+      (when (and (<= (car iv) nxt) (< nxt (cdr iv))) (setq nxt (cdr iv))))
+    (setf (abc-nxt c) nxt)
+    (if (>= nxt len)
+        0
+        (let ((n (min (abc-mss c) (- len nxt))))
+          (%ab-send-tcp c #x18 (%ab-seq c nxt) (abc-resp c) nxt n)
+          (if (< nxt (abc-smax c))
+              (setf (abc-retx c) (+ (abc-retx c) 1))
+              (when (< (abc-rtt-off c) 0) (setf (abc-rtt-off c) (+ nxt n) (abc-rtt-t c) now)))
+          (setf (abc-nxt c) (+ nxt n))
+          (when (> (+ nxt n) (abc-smax c)) (setf (abc-smax c) (+ nxt n)))
+          n))))
+
+(defun %ab-output (c now)
+  "Send what C's windows allow (at most 32 segments, then the caller polls), retransmit on
+   the timer, and finish when the peer has acknowledged our FIN.  RFC 6298 timer; on a
+   timeout, slow start again from the first unacknowledged byte, skipping what the peer
+   has SACKed (one without SACK keeps what arrived out of order, so its ACKs jump)."
+  (let ((len (abc-len c)) (mss (abc-mss c)) (burst 0))
+    (when (and (> (abc-timer c) 0) (>= now (abc-timer c)) (< (abc-una c) (abc-smax c)))
+      (when (> (- now (abc-progress c)) +ab-giveup-ms+)
+        (%ab-abort c "no ACK progress for 120 s")
+        (return-from %ab-output nil))
+      (setf (abc-ssthresh c) (max (floor (- (abc-nxt c) (abc-una c)) 2) (%ab-floor c))
+            (abc-cwnd c) (%ab-floor c) (abc-recover c) -1 (abc-dupacks c) 0 (abc-rtt-off c) -1
+            (abc-nxt c) (abc-una c) (abc-fin-sent c) nil
+            (abc-timeouts c) (+ (abc-timeouts c) 1) (abc-backoffs c) (+ (abc-backoffs c) 1)
+            (abc-rto c) (min +ab-max-rto+ (* 2 (abc-rto c))) (abc-timer c) 0))
+    (if (and (>= (abc-recover c) 0) (abc-sack-ok c))
+        ;; SACK recovery: keep PIPE (what is still in the network) under CWND, holes first
         (loop
-          (when (or (>= nxt len) (>= nxt limit)) (return))
-          (let ((n (min 1400 (- len nxt) (- limit nxt))))
-            (%ab-send-tcp #x18 (%ab-seq nxt) data nxt n)
-            (setq nxt (+ nxt n)))))
-      (when (and (>= nxt len) (>= *ab-c-una* len) (not fin-sent))
-        (%ab-send-tcp #x11 (%ab-seq len) nil 0 0)
-        (setq fin-sent t since (%ab-now-ms)))
-      (%ab-poll)
-      (cond ((/= *ab-c-una* last-una)
-             (setq last-una *ab-c-una* since (%ab-now-ms) rto 300 tries 0))
-            ((> (- (%ab-now-ms) since) rto)
-             (setq tries (+ tries 1) rto (min 4000 (* rto 2)) since (%ab-now-ms))
-             (if (>= *ab-c-una* len)
-                 (%ab-send-tcp #x11 (%ab-seq len) nil 0 0)      ; the FIN again
-                 (setq nxt *ab-c-una*)))))))
+          (when (>= burst 32) (return))
+          (let* ((from (max (abc-rtx-next c) (abc-una c)))
+                 (pipe (- (abc-nxt c) (abc-una c) (%ab-sacked c) (%ab-holes-from c from))))
+            (when (>= pipe (abc-cwnd c)) (return))
+            (let* ((h (%ab-next-hole c from)) (hs (car h)) (he (cdr h)))
+              (cond (h
+                     (let ((n (min mss (- he hs) (- len hs))))
+                       (if (> n 0)
+                           (%ab-send-tcp c #x18 (%ab-seq c hs) (abc-resp c) hs n)
+                           (%ab-send-tcp c #x11 (%ab-seq c len) nil 0 0))
+                       (setf (abc-retx c) (+ (abc-retx c) 1) (abc-rtx-next c) (+ hs (max n 1)))))
+                    ((and (< (abc-nxt c) len) (< (abc-nxt c) (+ (abc-una c) (max (abc-wnd c) 1))))
+                     (when (zerop (%ab-send-new c now)) (return)))
+                    (t (return))))
+            (setq burst (+ burst 1))))
+        (let ((limit (+ (abc-una c) (min (abc-cwnd c) (max (abc-wnd c) 1)))))
+          (loop
+            (let ((nxt (abc-nxt c)))
+              (when (or (>= nxt len) (>= nxt limit) (>= burst 32)) (return))
+              ;; no silly small segments while something is in flight (RFC 1122 SWS avoidance)
+              (when (and (< (- limit nxt) mss) (< (- limit nxt) (- len nxt)) (> nxt (abc-una c))) (return))
+              (when (zerop (%ab-send-new c now)) (return))
+              (setq burst (+ burst 1))))))
+    (when (and (>= (abc-nxt c) len) (not (abc-fin-sent c)))
+      (%ab-send-tcp c #x11 (%ab-seq c len) nil 0 0)
+      (setf (abc-fin-sent c) t (abc-nxt c) (+ len 1))
+      (when (> (+ len 1) (abc-smax c)) (setf (abc-smax c) (+ len 1))))
+    (when (and (zerop (abc-timer c)) (< (abc-una c) (abc-smax c)))
+      (setf (abc-timer c) (+ now (abc-rto c))))
+    (when (> (abc-una c) len)
+      (%ab-log-done c t now)
+      (setf (abc-state c) 4 (abc-resp c) nil (abc-sacks c) nil (abc-heard c) now))))
 
 (defun %ab-find-crlfcrlf (v len)
   (let ((i 0))
@@ -901,11 +1188,11 @@
         (return i))
       (setq i (+ i 1)))))
 
-(defun %ab-request-complete ()
-  "-> (values METHOD PATH BODY) once the request (and a POST's body) is in, else NIL."
-  (let ((he (%ab-find-crlfcrlf *ab-c-req* *ab-c-req-len*)))
+(defun %ab-request-complete (c)
+  "-> (values METHOD PATH BODY HEAD) once C's request (and a POST's body) is in, else NIL."
+  (let* ((req (abc-req c)) (len (abc-req-len c)) (he (and req (%ab-find-crlfcrlf req len))))
     (when he
-      (let* ((head (map 'string (function code-char) (subseq *ab-c-req* 0 he)))
+      (let* ((head (map 'string (function code-char) (subseq req 0 he)))
              (sp1 (position #\Space head))
              (eol (or (position (code-char 13) head) (length head)))
              (sp2 (and sp1 (position #\Space head :start (+ sp1 1) :end eol)))
@@ -913,8 +1200,8 @@
              (path (if sp1 (subseq head (+ sp1 1) (or sp2 eol)) "/"))
              (cl (search "content-length:" (string-downcase head)))
              (blen (if cl (or (parse-integer head :start (+ cl 15) :junk-allowed t) 0) 0)))
-        (when (>= *ab-c-req-len* (+ he 4 blen))
-          (values method path (subseq *ab-c-req* (+ he 4) (+ he 4 blen))))))))
+        (when (>= len (+ he 4 blen))
+          (values method path (subseq req (+ he 4) (+ he 4 blen)) head))))))
 
 (defun %ab-servable-p (key)
   (and (> (length key) 1)
@@ -929,16 +1216,38 @@
         (let ((b (%ab-bytes k)))
           (format s "~A ~D ~A~%" k (length b) (%ab-hex (%ab-sha256 b))))))))
 
-(defun %ab-response (code reason body ctype)
+(defun %ab-response (code reason body ctype &optional extra)
   (let* ((crlf (format nil "~C~C" (code-char 13) (code-char 10)))
-         (head (%ab-ascii (format nil "HTTP/1.0 ~D ~A~AContent-Type: ~A~AContent-Length: ~D~AConnection: close~A~A"
-                                  code reason crlf ctype crlf (length body) crlf crlf crlf)))
+         (head (%ab-ascii (format nil "HTTP/1.0 ~D ~A~AContent-Type: ~A~AContent-Length: ~D~A~AConnection: close~A~A"
+                                  code reason crlf ctype crlf (length body) crlf
+                                  (if extra (format nil "~A~A" extra crlf) "") crlf crlf)))
          (out (make-array (+ (length head) (length body)) :element-type '(unsigned-byte 8))))
     (replace out head)
     (replace out body :start1 (length head))
     out))
 
-(defun %ab-handle (method path body)
+(defun %ab-range (head total)
+  "A request's single byte range (Range: bytes=A- or bytes=A-B), clipped to TOTAL bytes:
+   -> (values A END), END exclusive, or NIL when there is none or it is not satisfiable."
+  (let ((r (search "range: bytes=" (string-downcase head))))
+    (when r
+      (multiple-value-bind (a p) (parse-integer head :start (+ r 13) :junk-allowed t)
+        (when (and a (< p (length head)) (char= (char head p) #\-) (< a total))
+          (let ((b (parse-integer head :start (+ p 1) :junk-allowed t)))
+            (if (and b (< b a)) nil (values a (if b (min total (+ b 1)) total)))))))))
+
+(defun %ab-file-response (key head)
+  "A file, whole (200) or the byte range HEAD asks for (206), so a client whose download
+   broke off can resume it (curl -C -) instead of starting over."
+  (let ((b (%ab-bytes key)))
+    (multiple-value-bind (a end) (%ab-range head (length b))
+      (if a
+          (%ab-response 206 "Partial Content" (subseq b a end) "application/octet-stream"
+                        (format nil "Content-Range: bytes ~D-~D/~D~C~CAccept-Ranges: bytes"
+                                a (- end 1) (length b) (code-char 13) (code-char 10)))
+          (%ab-response 200 "OK" b "application/octet-stream" "Accept-Ranges: bytes")))))
+
+(defun %ab-handle (method path body &optional (head ""))
   (let ((key (%ab-norm (let ((q (position #\? path))) (if q (subseq path 0 q) path)))))
     (cond
       ((and (string= method "POST") (string= key "/attest/psp-response.bin") *ab-test-vmpck*)
@@ -956,35 +1265,54 @@
       ((string= key "/go")
        (setq *ab-go* t)
        (%ab-response 200 "OK" (%ab-ascii (format nil "go~%")) "text/plain"))
-      ((%ab-servable-p key)
-       (%ab-response 200 "OK" (%ab-bytes key) "application/octet-stream"))
+      ((%ab-servable-p key) (%ab-file-response key head))
       (t (%ab-response 404 "Not Found" (%ab-ascii (format nil "no ~A~%" key)) "text/plain")))))
 
 (defvar *ab-served* 0)
 (defvar *ab-go* nil)
 
+(defun %ab-respond (c now)
+  "C's request is whole: make the response and start sending it."
+  (multiple-value-bind (method path body head) (%ab-request-complete c)
+    (let ((resp (handler-case (%ab-handle method path body head)
+                  (t (e) (%ab-response 500 "Internal Server Error"
+                                       (%ab-ascii (%ab-one-line (format nil "~A~%" e))) "text/plain"))))
+          (mss (abc-mss c)))
+      (setf (abc-what c) (format nil "~A ~A" method path)
+            (abc-resp c) resp (abc-len c) (length resp) (abc-req c) nil (abc-req-len c) 0
+            (abc-una c) 0 (abc-nxt c) 0 (abc-smax c) 0 (abc-fin-sent c) nil
+            (abc-cwnd c) (* 10 mss) (abc-ssthresh c) #x40000000 (abc-dupacks c) 0 (abc-recover c) -1
+            (abc-sacks c) nil (abc-rtx-next c) 0
+            (abc-timer c) 0 (abc-backoffs c) 0 (abc-progress c) now (abc-t0 c) now
+            (abc-state c) 3)
+      (%ab-output c now))))
+
+(defun %ab-service ()
+  "One pass over the connections: answer whole requests, send, time out.  -> T while one is
+   still sending."
+  (let ((sending nil))
+    (dotimes (i +ab-nconn+ sending)
+      (let* ((c (svref *ab-conns* i)) (st (abc-state c)) (now (%ab-now-ms)))
+        (cond
+          ((= st 3) (%ab-output c now))
+          ((and (= st 2) (> (abc-req-len c) 0) (%ab-request-complete c)) (%ab-respond c now))
+          ((and (= st 2) (abc-peer-fin c)) (setf (abc-state c) 0))     ; closed before a whole request
+          ((and (<= 1 st 2) (> (- now (abc-heard c)) +ab-idle-ms+)) (%ab-abort c "idle"))
+          ((and (= st 4) (> (- now (abc-heard c)) +ab-linger-ms+)) (setf (abc-state c) 0)))
+        (when (= (abc-state c) 3) (setq sending t))))))
+
 (defun %ab-serve-step ()
-  "Take what has arrived and answer a request that is whole: one step of the server, which
-   %AB-SERVE loops on and a live build (:live) takes between its own steps (%AB-MAYBE-PUMP)."
-  (%ab-poll)
-  (when (and (>= *ab-c-state* 2) (> *ab-c-req-len* 0))
-    (multiple-value-bind (method path body) (%ab-request-complete)
-      (when method
-        (let* ((t0 (%ab-now-ms))
-               (resp (handler-case (%ab-handle method path body)
-                       (t (c) (%ab-response 500 "Internal Server Error"
-                                            (%ab-ascii (%ab-one-line (format nil "~A~%" c))) "text/plain"))))
-               (ok (%ab-send-stream resp)))
-          (setq *ab-served* (+ *ab-served* 1))
-          (%ab-note "AB-HTTP ~A ~A ~D bytes ~A in ~D ms (#~D)" method path (length resp)
-                    (if ok "sent" "NOT ACKNOWLEDGED") (- (%ab-now-ms) t0) *ab-served*))
-        (setq *ab-c-state* 0 *ab-c-req-len* 0))))
-  ;; the peer closed before its request was whole
-  (when (and (= *ab-c-state* 3) (null (%ab-request-complete)))
-    (setq *ab-c-state* 0 *ab-c-req-len* 0)))
+  "Take what has arrived and answer the requests that are whole: one step of the server, which
+   %AB-SERVE loops on and a live build (:live) takes between its own steps (%AB-MAYBE-PUMP).
+   A step returns once nothing is being sent, so every connection is served together and a
+   response goes out whole within one step, as it did when there was one connection."
+  (handler-case
+      (progn (%ab-poll)
+             (loop (unless (%ab-service) (return)) (%ab-poll)))
+    (t (c) (%ab-net-error "service" c))))
 
 (defun %ab-serve ()
-  "Serve until power-off, one connection at a time."
+  "Serve until power-off (up to +AB-NCONN+ connections at once)."
   (%ab-say "AB-SERVING http on port ~D" *ab-port*)
   (setq *ab-pump-on* nil)
   (loop (%ab-serve-step)))

@@ -64,7 +64,7 @@
 ;;; ----------------------------------------------------------------- layout ----
 
 (defstruct layout
-  hdr-size text-off text-size cstring-off cstring-size modus-off modus-size text-seg-size
+  hdr-size text-off text-size cstring-off cstring-size ent-off ent-size modus-off modus-size text-seg-size
   dc-off got-size dc-size data-off data-size data-seg-size
   le-off bind-off bind-size sym-off nsyms ind-off nind str-off str-size sig-off sig-size le-size
   symbols    ; ((NAME TYPE SECT DESC VALUE) ...) in table order
@@ -85,9 +85,10 @@
   "Bytes of the embedded signature for CODE-LIMIT signed bytes (before the 8-byte padding)."
   (+ 12 8 88 (1+ (length ident)) (* 32 (ceiling code-limit (ash 1 +cs-page-bits+)))))
 
-(defun compute-layout (obj elf-length ident)
+(defun compute-layout (obj elf-length ident &optional (ent-length 0))
   (let* ((l (make-layout))
-         (sizeofcmds (reduce #'+ (mapcar #'cdr +load-cmd-sizes+)))
+         ;; the entitlements, when there are any, a fourth section of __TEXT's
+         (sizeofcmds (+ (reduce #'+ (mapcar #'cdr +load-cmd-sizes+)) (if (plusp ent-length) 80 0)))
          (imports (shim-object-imports obj)))
     (setf (layout-imports l) imports)
     (setf (layout-hdr-size l) (+ 32 sizeofcmds))
@@ -95,7 +96,9 @@
           (layout-text-size l) (* 4 (length (shim-object-text obj))))
     (setf (layout-cstring-off l) (+ (layout-text-off l) (layout-text-size l))
           (layout-cstring-size l) (length (shim-object-cstring obj)))
-    (setf (layout-modus-off l) (align-to (+ (layout-cstring-off l) (layout-cstring-size l)) +page+)
+    (setf (layout-ent-off l) (align-to (+ (layout-cstring-off l) (layout-cstring-size l)) 16)
+          (layout-ent-size l) ent-length)
+    (setf (layout-modus-off l) (align-to (+ (layout-ent-off l) ent-length) +page+)
           (layout-modus-size l) elf-length)
     (setf (layout-text-seg-size l) (align-to (+ (layout-modus-off l) elf-length) +page+))
     (setf (layout-dc-off l) (layout-text-seg-size l)
@@ -205,11 +208,12 @@
   (put-le buf (+ at 72) 0 4) (put-le buf (+ at 76) 0 4)
   (+ at 80))
 
-(defun build-macho (obj elf &key (ident "modus") sha256 (minos #x000E0400) (sdk #x000E0400) (platform 1))
+(defun build-macho (obj elf &key (ident "modus") sha256 (minos #x000E0400) (sdk #x000E0400) (platform 1) entitlements)
   "The executable's bytes.  ELF: the image (octets).  SHA256: (lambda (octets start end)) ->
    32 octets.  MINOS / SDK: LC_BUILD_VERSION's xxxx.yy.zz words (default 14.4, the oldest
-   macOS with os_sync_wait_on_address)."
-  (let* ((l (compute-layout obj (length elf) ident))
+   macOS with os_sync_wait_on_address).  ENTITLEMENTS: octets (an XML plist) for a __TEXT,__entitlements section,
+   where the iOS Simulator looks for them (an ad-hoc signature that carries them is not launched), or NIL."
+  (let* ((l (compute-layout obj (length elf) ident (length entitlements)))
          (size (+ (layout-le-off l) (layout-le-size l)))
          (buf (make-octets size))
          (le-vmsize (align-to (layout-le-size l) +page+))
@@ -225,11 +229,14 @@
     ;; segments
     (setq at (write-segment buf at "__PAGEZERO" 0 #x100000000 0 0 0 0 0 0))
     (setq at (write-segment buf at "__TEXT" +text-vmaddr+ (layout-text-seg-size l) 0
-                            (layout-text-seg-size l) 5 5 3 0))
+                            (layout-text-seg-size l) 5 5 (if entitlements 4 3) 0))
     (setq at (write-section buf at "__text" "__TEXT" (section-vma l :text) (layout-text-size l)
                             (layout-text-off l) 4 #x80000400))  ; PURE_INSTRUCTIONS|SOME_INSTRUCTIONS
     (setq at (write-section buf at "__cstring" "__TEXT" (section-vma l :cstring)
                             (layout-cstring-size l) (layout-cstring-off l) 0 #x2))  ; S_CSTRING_LITERALS
+    (when entitlements
+      (setq at (write-section buf at "__entitlements" "__TEXT" (+ +text-vmaddr+ (layout-ent-off l))
+                              (layout-ent-size l) (layout-ent-off l) 0 0)))
     (setq at (write-section buf at "__modus" "__TEXT" (section-vma l :modus) (layout-modus-size l)
                             (layout-modus-off l) 14 0))
     (setq at (write-segment buf at "__DATA_CONST" (section-vma l :got) (layout-dc-size l)
@@ -289,6 +296,7 @@
       ;; contents
       (replace buf (link-text obj l) :start1 (layout-text-off l))
       (replace buf (shim-object-cstring obj) :start1 (layout-cstring-off l))
+      (when entitlements (replace buf entitlements :start1 (layout-ent-off l)))
       (replace buf elf :start1 (layout-modus-off l))
       (replace buf (coerce (bind-opcodes l) 'list) :start1 (layout-bind-off l))
       ;; symbols and strings

@@ -470,6 +470,241 @@
     (add-method ticker (addr s-tick) (addr tick) (addr s-enc-tick))
     (callptr (ios-fn 4 (addr s-register-class-pair)) ticker)))
 
+;;; ---------------------------------------------------------------- the speaker ----
+;;; host/macos/modus-audio.c's, case for case (its comment is the account): 1010 open, 1011 write, 1012 queued, 1013
+;;; underruns.  The image keeps a ring fed; an AudioQueue on its own thread drains it every 40 ms, and plays silence
+;;; when it runs dry -- nothing here ever waits on the image.  The output runs only while there is something to hear:
+;;; started by the first sound, paused after 2 s of silence, the ring drained by the wall clock meanwhile.
+
+(defconst audio-ring 192000)            ; samples: 4 s at 48 kHz
+(defdata a-ring 384000 16)
+(defdata a-rd 8) (defdata a-wr 8) (defdata a-underruns 8)
+(defdata a-lock 8)                      ; os_unfair_lock
+(defdata a-queue 8) (defdata a-running 8) (defdata a-last-sound 8) (defdata a-drained 8)
+(defdata a-rate 8) (defdata a-channels 8)
+(defdata audio-fns 128)                 ; AudioToolbox's, by dlsym (AUDIO-FN)
+
+(defimport c-clock-gettime-nsec "_clock_gettime_nsec_np")
+
+(defstring s-audiotoolbox "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
+(defstring s-avfaudio "/System/Library/Frameworks/AVFAudio.framework/AVFAudio")
+(defstring s-aq-new "AudioQueueNewOutput")
+(defstring s-aq-alloc "AudioQueueAllocateBuffer")
+(defstring s-aq-enqueue "AudioQueueEnqueueBuffer")
+(defstring s-aq-start "AudioQueueStart")
+(defstring s-aq-pause "AudioQueuePause")
+(defstring s-av-session "AVAudioSession")
+(defstring s-shared-instance "sharedInstance")
+(defstring s-set-category "setCategory:withOptions:error:")
+(defstring s-set-active "setActive:error:")
+(defstring s-category-playback "AVAudioSessionCategoryPlayback")
+
+(defun audio-fn (i name)
+  (let ((slot (+ (addr audio-fns) (* 8 i))))
+    (when (= (ld64 slot) 0) (st64 slot (ccall c-dlsym -2 name)))
+    (ld64 slot)))
+
+(defun now-ns () (ccall c-clock-gettime-nsec 8))                ; CLOCK_UPTIME_RAW
+
+(defun audio-acquire () (ccall c-unfair-lock (addr a-lock)))
+(defun audio-release () (ccall c-unfair-unlock (addr a-lock)))
+
+;; paused: what the device would have played since the last look, taken from the ring (lock held)
+(defun drain-by-clock ()
+  (let* ((t1 (now-ns))
+         (n (* (udiv (* (- t1 (ld64 (addr a-drained))) (ld64 (addr a-rate))) 1000000000) (ld64 (addr a-channels)))))
+    (when n
+      (let ((avail (- (ld64 (addr a-wr)) (ld64 (addr a-rd)))))
+        (st64 (addr a-rd) (+ (ld64 (addr a-rd)) (if (u< n avail) n avail)))
+        (st64 (addr a-drained) t1)))))
+
+;; AudioQueueBuffer: +0 mAudioDataBytesCapacity (u32), +8 mAudioData, +16 mAudioDataByteSize (u32)
+(defun refill (u aq b)
+  (let* ((out (ld64 b 8)) (n (shr (ld32 b) 1)) (take 0))
+    (audio-acquire)
+    (let ((avail (- (ld64 (addr a-wr)) (ld64 (addr a-rd)))) (i 0) (rd (ld64 (addr a-rd))))
+      (setq take (if (u< avail n) avail n))
+      (while (< i take)
+        (st16 (+ out (* 2 i)) (ld16 (+ (addr a-ring) (* 2 (urem (+ rd i) audio-ring)))))
+        (setq i (+ i 1)))
+      (st64 (addr a-rd) (+ rd take))
+      (when (and (u< take n) (/= (ld64 (addr a-wr)) 0)) (st64 (addr a-underruns) (+ (ld64 (addr a-underruns)) 1))))
+    (audio-release)
+    (ccall c-memset (+ out (* 2 take)) 0 (* 2 (- n take)))       ; dry: silence for the rest
+    (st32 b (* 2 n) 16)
+    (callptr (audio-fn 2 (addr s-aq-enqueue)) aq b 0 0)
+    0))
+
+;; RATE as a double's bits (macho-cc has no floating point): an integer below 2^52 is exact
+(defun double-bits (n)
+  (let ((e 0))
+    (while (u> (shr n e) 1) (setq e (+ e 1)))
+    (logior (shl (+ 1023 e) 52) (logand (shl n (- 52 e)) #xFFFFFFFFFFFFF))))
+
+;; PLAYBACK, mixed with others: a media player is heard with the silent switch on, and opening the output does not
+;; take the phone's audio from whatever was playing
+(defun audio-session ()
+  (ccall c-dlopen (addr s-avfaudio) 1)
+  (let ((cls (callptr (ios-fn 2 (addr s-objc-get-class)) (addr s-av-session)))
+        (cat (ccall c-dlsym -2 (addr s-category-playback))))
+    (when (and cls cat)
+      (let ((session (msg0 cls (addr s-shared-instance))))
+        (callptr (ios-fn 0 (addr s-objc-msgsend)) session (sel (addr s-set-category)) (ld64 cat) 1 0)
+        (callptr (ios-fn 0 (addr s-objc-msgsend)) session (sel (addr s-set-active)) 1 0)))))
+
+(defun audio-open (rate channels)
+  (when (ld64 (addr a-queue)) (return 0))
+  (when (or (< rate 8000) (> rate 192000)) (return -22))
+  (when (< channels 1) (setq channels 1))
+  (when (> channels 2) (return -22))
+  (ccall c-dlopen (addr s-audiotoolbox) 1)
+  (audio-session)
+  (with-buffers ((f 48) (qcell 8) (bcell 8))
+    (ccall c-memset f 0 48)
+    (st64 f (double-bits rate))                                   ; mSampleRate
+    (st32 f #x6C70636D 8)                                         ; mFormatID 'lpcm'
+    (st32 f 12 12)                                                ; signed integer, packed
+    (st32 f (* 2 channels) 16) (st32 f 1 20) (st32 f (* 2 channels) 24)
+    (st32 f channels 28) (st32 f 16 32)
+    (when (/= (callptr (audio-fn 0 (addr s-aq-new)) f (addr refill) 0 0 0 0 qcell) 0) (return -5))
+    (st64 (addr a-queue) (ld64 qcell))
+    ;; 40 ms a buffer: an iPhone takes ~1024 frames a cycle, and 10 ms buffers ran dry whenever a callback was late
+    (let ((bytes (* (udiv rate 25) 2 channels)) (i 0))
+      (while (< i 3)
+        (when (/= (callptr (audio-fn 1 (addr s-aq-alloc)) (ld64 qcell) bytes bcell) 0) (return -12))
+        (refill 0 (ld64 qcell) (ld64 bcell))
+        (setq i (+ i 1)))))
+  (st64 (addr a-rate) rate) (st64 (addr a-channels) channels)
+  (st64 (addr a-running) 0)
+  (st64 (addr a-drained) (now-ns))
+  0)
+
+;; N samples from SRC, the address of element 0 of a (signed-byte 16) array as modus stores it (value<<1 a word)
+(defun audio-write (src n)
+  (when (or (= (ld64 (addr a-queue)) 0) (<= n 0)) (return 0))
+  (let ((sound 0) (i 0) (t1 (now-ns)))
+    (while (and (< i n) (= sound 0))
+      (when (/= (sar (ld64 (+ src (* 8 i))) 1) 0) (setq sound 1))
+      (setq i (+ i 1)))
+    (when sound (st64 (addr a-last-sound) t1))
+    (cond ((and sound (= (ld64 (addr a-running)) 0))
+           ;; the silence banked while paused is dropped: the sound plays now, not behind it
+           (audio-acquire) (st64 (addr a-rd) (ld64 (addr a-wr))) (audio-release)
+           (when (= (callptr (audio-fn 3 (addr s-aq-start)) (ld64 (addr a-queue)) 0) 0) (st64 (addr a-running) 1)))
+          ((and (= sound 0) (ld64 (addr a-running)) (u> (- t1 (ld64 (addr a-last-sound))) 2000000000))
+           (callptr (audio-fn 4 (addr s-aq-pause)) (ld64 (addr a-queue)))
+           (st64 (addr a-running) 0)
+           (st64 (addr a-drained) t1)))
+    (audio-acquire)
+    (when (= (ld64 (addr a-running)) 0) (drain-by-clock))
+    (let* ((wr (ld64 (addr a-wr))) (room (- audio-ring (- wr (ld64 (addr a-rd)))))
+           (take (if (u< n room) n room)) (j 0))
+      (while (< j take)
+        (let ((v (sar (ld64 (+ src (* 8 j))) 1)))
+          (st16 (+ (addr a-ring) (* 2 (urem (+ wr j) audio-ring))) (if (> v 32767) 32767 (if (< v -32768) -32768 v))))
+        (setq j (+ j 1)))
+      (st64 (addr a-wr) (+ wr take))
+      (audio-release)
+      take)))
+
+(defun audio-queued ()
+  (audio-acquire)
+  (when (and (ld64 (addr a-queue)) (= (ld64 (addr a-running)) 0)) (drain-by-clock))
+  (let ((n (- (ld64 (addr a-wr)) (ld64 (addr a-rd))))) (audio-release) n))
+
+;;; ---------------------------------------------------------------- the keychain ----
+;;; host/macos/modus-keychain.m's: the SSH identity and the known hosts (vessel's ios-ssh.lisp), as generic passwords
+;;; of the service org.modus-lisp.modus -- 1030 get (name, buf, cap), 1031 put (name, buf, len), 1032 random bytes.
+;;; No negative answers: one reads in the image as -errno.
+
+(defdata kc-fns 256)
+(defstring s-security "/System/Library/Frameworks/Security.framework/Security")
+(defstring s-cf-dict-create "CFDictionaryCreate")
+(defstring s-cf-data-create "CFDataCreate")
+(defstring s-cf-data-length "CFDataGetLength")
+(defstring s-cf-data-bytes "CFDataGetBytePtr")
+(defstring s-cf-release "CFRelease")
+(defstring s-sec-copy-matching "SecItemCopyMatching")
+(defstring s-sec-delete "SecItemDelete")
+(defstring s-sec-add "SecItemAdd")
+(defstring s-sec-random "SecRandomCopyBytes")
+(defstring s-key-callbacks "kCFTypeDictionaryKeyCallBacks")
+(defstring s-value-callbacks "kCFTypeDictionaryValueCallBacks")
+(defstring s-k-class "kSecClass")
+(defstring s-k-generic "kSecClassGenericPassword")
+(defstring s-k-service "kSecAttrService")
+(defstring s-k-account "kSecAttrAccount")
+(defstring s-k-return-data "kSecReturnData")
+(defstring s-k-true "kCFBooleanTrue")
+(defstring s-k-match-limit "kSecMatchLimit")
+(defstring s-k-match-one "kSecMatchLimitOne")
+(defstring s-k-value-data "kSecValueData")
+(defstring s-k-accessible "kSecAttrAccessible")
+(defstring s-k-after-unlock "kSecAttrAccessibleAfterFirstUnlock")
+(defstring s-service "org.modus-lisp.modus")
+
+(defun kc-fn (i name)
+  (let ((slot (+ (addr kc-fns) (* 8 i))))
+    (when (= (ld64 slot) 0) (ccall c-dlopen (addr s-security) 1) (st64 slot (ccall c-dlsym -2 name)))
+    (ld64 slot)))
+(defun kc-const (name) (ld64 (ccall c-dlsym -2 name)))         ; a CFStringRef (or other) the framework exports
+
+(defun cfstr (s) (callptr (ios-fn 12 (addr s-cfstring-create)) 0 s #x08000100))
+
+;; the query: N pairs (key value) at KV, the first three the item's class, service and account
+(defun kc-dict (kv n)
+  (with-buffers ((keys 64) (values 64))
+    (let ((i 0))
+      (while (< i n) (st64 (+ keys (* 8 i)) (ld64 (+ kv (* 16 i)))) (st64 (+ values (* 8 i)) (ld64 (+ kv (* 16 i)) 8))
+        (setq i (+ i 1))))
+    (callptr (kc-fn 0 (addr s-cf-dict-create)) 0 keys values n
+             (ccall c-dlsym -2 (addr s-key-callbacks)) (ccall c-dlsym -2 (addr s-value-callbacks)))))
+
+(defun kc-base (kv service account)
+  (st64 kv (kc-const (addr s-k-class))) (st64 kv (kc-const (addr s-k-generic)) 8)
+  (st64 kv (kc-const (addr s-k-service)) 16) (st64 kv service 24)
+  (st64 kv (kc-const (addr s-k-account)) 32) (st64 kv account 40))
+
+(defun kc-get (name buf cap)
+  (with-buffers ((kv 128) (out 8))
+    (let ((service (cfstr (addr s-service))) (account (cfstr name)) (r 0))
+      (kc-base kv service account)
+      (st64 kv (kc-const (addr s-k-return-data)) 48) (st64 kv (kc-const (addr s-k-true)) 56)
+      (st64 kv (kc-const (addr s-k-match-limit)) 64) (st64 kv (kc-const (addr s-k-match-one)) 72)
+      (let ((q (kc-dict kv 5)))
+        (st64 out 0)
+        (when (and (= (callptr (kc-fn 4 (addr s-sec-copy-matching)) q out) 0) (ld64 out))
+          (let ((n (callptr (kc-fn 2 (addr s-cf-data-length)) (ld64 out))))
+            (when (<= n cap)
+              (ccall c-memcpy buf (callptr (kc-fn 3 (addr s-cf-data-bytes)) (ld64 out)) n)
+              (setq r n)))
+          (callptr (kc-fn 8 (addr s-cf-release)) (ld64 out)))
+        (callptr (kc-fn 8 (addr s-cf-release)) q))
+      (callptr (kc-fn 8 (addr s-cf-release)) service)
+      (callptr (kc-fn 8 (addr s-cf-release)) account)
+      r)))
+
+(defun kc-put (name buf len)
+  (with-buffers ((kv 128))
+    (let* ((service (cfstr (addr s-service))) (account (cfstr name))
+           (data (callptr (kc-fn 1 (addr s-cf-data-create)) 0 buf len)) (r 0))
+      (kc-base kv service account)
+      (let ((q (kc-dict kv 3)))
+        (callptr (kc-fn 5 (addr s-sec-delete)) q)
+        (callptr (kc-fn 8 (addr s-cf-release)) q))
+      (st64 kv (kc-const (addr s-k-value-data)) 48) (st64 kv data 56)
+      (st64 kv (kc-const (addr s-k-accessible)) 64) (st64 kv (kc-const (addr s-k-after-unlock)) 72)
+      (let ((a (kc-dict kv 5)))
+        (setq r (if (= (logand (callptr (kc-fn 6 (addr s-sec-add)) a 0) #xFFFFFFFF) 0) 1 0))
+        (callptr (kc-fn 8 (addr s-cf-release)) a))
+      (callptr (kc-fn 8 (addr s-cf-release)) data)
+      (callptr (kc-fn 8 (addr s-cf-release)) service)
+      (callptr (kc-fn 8 (addr s-cf-release)) account)
+      r)))
+
+(defun kc-random (buf len)
+  (if (= (logand (callptr (kc-fn 7 (addr s-sec-random)) 0 len buf) #xFFFFFFFF) 0) 1 0))
+
 ;;; A FAULT ON UIKit'S THREAD is never the image's (its code runs on its own thread; a callback is answered there): the
 ;;; host reports it, registers and all, rather than handing it to the image's handler.
 (defun ios-on-fault (sig si uc)
@@ -504,6 +739,13 @@
     ((= nr 1043) (mailbox-post a0 a1))
     ((= nr 1044) (ios-mailbox-wait a0 a1 a2))
     ((= nr 1045) (mailbox-answer a0))
+    ((= nr 1010) (audio-open a0 a1))
+    ((= nr 1011) (audio-write a0 a1))
+    ((= nr 1012) (audio-queued))
+    ((= nr 1013) (ld64 (addr a-underruns)))
+    ((= nr 1030) (kc-get a0 a1 a2))
+    ((= nr 1031) (kc-put a0 a1 a2))
+    ((= nr 1032) (kc-random a0 a1))
     ((= nr 1050) (ld64 (addr g-scene)))
     ((= nr 1051) (take-opened))
     ((= nr 1052) (st64 (addr fb-surface) a0) (st64 (addr fb-base) a1) (st64 (addr fb-stride) a2)

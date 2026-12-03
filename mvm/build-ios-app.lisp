@@ -121,8 +121,18 @@
        (elf (cl-user::ios-read image-path))
        (sha #'cl-user::ios-sha256))
   #+modus (funcall (find-symbol "JIT-EAGER" "MODUS"))
-  (multiple-value-bind (bytes layout) (build-macho obj elf :ident "modus" :sha256 sha :platform 7
-                                                           :minos #x00120000 :sdk #x001B0200)
+  (multiple-value-bind (bytes layout)
+      ;; THE SIMULATOR'S ENTITLEMENTS, in a section of the binary as Xcode puts them: without an application
+      ;; identifier and its keychain group every keychain write is refused (errSecMissingEntitlement)
+      (build-macho obj elf :ident "modus" :sha256 sha :platform 7 :minos #x00120000 :sdk #x001B0200
+                           :entitlements (map '(vector (unsigned-byte 8)) #'char-code
+                                              (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\"><dict>
+  <key>application-identifier</key><string>SIMULATOR.~a</string>
+  <key>keychain-access-groups</key><array><string>SIMULATOR.~a</string></array>
+</dict></plist>
+" bundle-id bundle-id)))
     (declare (ignore layout))
     (verify-macho bytes sha :elf elf)
     ;; THE BUNDLE, made afresh: the executable, its Info.plist, and the files the image is run with

@@ -1141,15 +1141,16 @@ uint64_t modus_answer_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
 //                                its globals, which a worker thread may not): a worker waits with SERVE 0.
 //   1045 ANSWER callback         the callback answered: the image wrote its answer into it first.  Returns 0.
 // A callback is +0 its handler (the image's number for a Lisp function), +8.. x0..x7, +72.. d0..d3, +104 the
-// integer answer, +112 the double's (written by the image; 64-bit words, which a syscall's argument may not carry).  MODUS_CALLBACK_METHOD and MODUS_CALLBACK_METHOD_D are IMPs that ask the handler registered for their
-// class (or a superclass) and selector by modus_callback_register(class, selector, handler) -- answering in x0 or
-// in d0; MODUS_MAIN_SYNC(fn, ctx) runs FN(CTX) on the main thread for C (the Swift bridge), by the mailbox
+// integer answer, +112.. the doubles' (up to four: a CGSize, a CGRect, UIEdgeInsets -- written by the image; 64-bit
+// words, which a syscall's argument may not carry).  MODUS_CALLBACK_METHOD and MODUS_CALLBACK_METHOD_D are IMPs that
+// ask the handler registered for their class (or a superclass) and selector by modus_callback_register(class,
+// selector, handler) -- answering in x0, or in d0..d3 (a double, or a struct of up to four); MODUS_MAIN_SYNC(fn, ctx) runs FN(CTX) on the main thread for C (the Swift bridge), by the mailbox
 // while the main thread waits in a callback.  A callback on the image's own thread cannot be answered (the image is
 // in C, not waiting): it answers 0, and says so.
 _Static_assert(sizeof(uint64_t) == 8 && sizeof(double) == 8, "the callback's layout, as the image reads it");
 typedef struct modus_cb {
     uint64_t handler, x[8]; double d[4];
-    uint64_t rx; double rd; int taken, done;
+    uint64_t rx; double rd[4]; int taken, done;
     struct modus_cb *next;
 } modus_cb;
 _Static_assert(__builtin_offsetof(modus_cb, rx) == 104 && __builtin_offsetof(modus_cb, rd) == 112, "the answer's place");
@@ -1307,13 +1308,17 @@ uint64_t modus_callback_method(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a
     uint64_t h = a0 ? mb_handler_for(a0, a1) : 0;
     return h ? mb_ask(h, x, d).rx : 0;
 }
-double modus_callback_method_d(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+// d0..d3 all four, which is how arm64 returns a double and a struct of up to four (a CGSize, a CGRect): a caller
+// expecting fewer reads the ones it wants
+c_quad modus_callback_method_d(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7,
                                double d0, double d1, double d2, double d3) {
     uint64_t x[8] = { a0, a1, a2, a3, a4, a5, a6, a7 };
     double d[4] = { d0, d1, d2, d3 };
     uint64_t h = a0 ? mb_handler_for(a0, a1) : 0;
-    return h ? mb_ask(h, x, d).rd : 0.0;
+    if (!h) return (c_quad){ 0, 0, 0, 0 };
+    modus_cb cb = mb_ask(h, x, d);
+    return (c_quad){ cb.rd[0], cb.rd[1], cb.rd[2], cb.rd[3] };
 }
 // MODUS_CALLBACK_BLOCK: a block's invoke function asking the handler stored after its 32-byte header.
 uint64_t modus_callback_block(uint64_t block, uint64_t a1, uint64_t a2, uint64_t a3,

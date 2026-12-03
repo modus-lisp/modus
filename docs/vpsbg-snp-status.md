@@ -347,6 +347,21 @@ build script per round, inputs staged as `/boot/efi/modus/inputs.tar` from Ubunt
 |---|---|---|---|
 | `build-generic-cli` | 2a9b7a16 | 8841485265d8e868... | modus-linux-x64 38,573,879 bytes, 7da2c2d42c8ed97e... |
 | `build-win64-cli` | 0ef4e681 | 53088512ebc44ada... | modus.exe 46,034,944 bytes, 209b8d0bd8cce112... |
+| `build-macos-cli` | b525a156 | 2832b9dcea8f985a... | modus-macos-arm64 35,870,432 bytes, c99644fec426ae67... |
+| `build-aarch64-cli` | b525a156 | 2832b9dcea8f985a... | modus-linux-arm64 31,811,993 bytes, 32f1e73d63f07f1e... |
+| `build-win64-cli` (MODUS_BUILDER=1 MODUS_NARROW_STRINGS=1) | b525a156 | 2832b9dcea8f985a... | modus-builder-windows-x64.exe 44,526,592 bytes, 4e631abc400fdb22... |
+| `build-kiln-windows` (same env; kiln, cairn, conch, cram, natrium, seal in the inputs) | b525a156 | 2832b9dcea8f985a... | modus-kiln-windows-x64.exe 45,534,451 bytes, 9dfc74ab89fae5e5... (== the release's two steps) |
+
+The four b525a156 rounds share one UKI (the builder is the same image; the target is in the
+inputs tar), so one launch measurement; the in-image builds took 189-199 s on the VPS.  Each
+target was first checked with the hosted builder at `--dynamic-space-size 620` (== SBCL's) and
+a local TEST_PSP round.  **Fetching the outputs is the weak step**: the image's TCP sender
+gives up on a connection after ~36 s without ACK progress, and on the VPS a 32-45 MB GET
+stalled 0-11 times before one went through (macOS 11 of 12, aarch64 4 of 5, kiln 1 of 2); and in
+the Windows builder round the script's own connects then went unanswered for 133 s each while
+fresh connections from the same host got in at once.  The script now abandons a try that moves
+under 20 KB/s for 60 s or does not connect in 20 s, and makes up to GET_TRIES (25).  The outputs'
+hashes are in the attested manifest either way, so a failed download costs a round, not trust.
 
 Each: measurement == the offline prediction, report_data == SHA-512(manifest),
 `test/snp/verify-report.py` VERDICT PASS (VCEK <- ASK <- ARK-Milan), and the output downloaded

@@ -92,8 +92,10 @@ done
 if [ -n "$up" ]; then
   say "serving after $(( $(date +%s) - T0 )) s; report status $(cat $W/vps/report-status.txt)"
   # a long transfer from the image can stall (36 MB of the builder CLI timed out twice in 4
-  # tries, 2026-12-02); a fresh connection gets it
-  get(){ for try in 1 2 3 4; do curl -sS -f -m 1200 -o "$2" "http://$IP:$PORT$1" && return 0; echo "retry $try: GET $1"; sleep 10; done; return 1; }
+  # tries, 2026-12-02; the macOS CLI's 36 MB 11 times in 12, 2026-12-03): the image gives up on
+  # a connection after ~30 s without an ACK and the client then waits forever, so a try that
+  # moves under 20 KB/s for 60 s is abandoned and a fresh connection tries again
+  get(){ for try in $(seq 1 ${GET_TRIES:-25}); do curl -sS -f --connect-timeout 20 -m 1200 --speed-limit 20000 --speed-time 60 -o "$2" "http://$IP:$PORT$1" && return 0; echo "retry $try: GET $1"; sleep 10; done; return 1; }
   for f in manifest.txt log.txt memmap.txt; do get /attest/$f $W/vps/$f || bad "GET $f"; done
   [ "$(cat $W/vps/report-status.txt)" = ok ] && { get /attest/report.bin $W/vps/report.bin || bad "GET report.bin"; }
   while read -r kind path size hash; do
@@ -123,7 +125,10 @@ grep -q "^inputs $(stat -c %s $W/inputs-vps.tar) sha256:$(sha256sum < $W/inputs-
 while read -r kind path size hash; do
   [ "$kind" = output ] || continue; f=$W/vps/$(basename $path)
   [ "sha256:$(sha256sum < $f | cut -c1-64)" = "$hash" ] && say "$path matches the manifest" || bad "$path != manifest"
-  [ -n "${REF:-}" ] && { cmp -s $REF $f && say "$path == SBCL's build" || bad "$path != SBCL's build"; }
+  # REF is SBCL's OUTPUT; another output (build-macos-cli's -darwin.elf) is compared with
+  # the file of its name beside REF, when SBCL's build left one there
+  r=""; [ -n "${REF:-}" ] && { [ "$(basename $path)" = "$OUTPUT" ] && r=$REF || r=$(dirname $REF)/$(basename $path); }
+  [ -n "$r" ] && [ -f "$r" ] && { cmp -s $r $f && say "$path == SBCL's build" || bad "$path != SBCL's build"; }
   [ -f $W/got/$(basename $path) ] && { cmp -s $W/got/$(basename $path) $f && say "$path == the local round's" || bad "$path != the local round's"; }
 done < $W/vps/manifest.txt
 if [ -f $W/vps/report.bin ]; then

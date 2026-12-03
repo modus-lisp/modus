@@ -205,7 +205,7 @@
   (put-le buf (+ at 72) 0 4) (put-le buf (+ at 76) 0 4)
   (+ at 80))
 
-(defun build-macho (obj elf &key (ident "modus") sha256 (minos #x000E0400) (sdk #x000E0400))
+(defun build-macho (obj elf &key (ident "modus") sha256 (minos #x000E0400) (sdk #x000E0400) (platform 1))
   "The executable's bytes.  ELF: the image (octets).  SHA256: (lambda (octets start end)) ->
    32 octets.  MINOS / SDK: LC_BUILD_VERSION's xxxx.yy.zz words (default 14.4, the oldest
    macOS with os_sync_wait_on_address)."
@@ -266,9 +266,9 @@
     (let ((uuid-at (+ at 8)))
       (put-le buf at #x1B 4) (put-le buf (+ at 4) 24 4)
       (incf at 24)
-      ;; LC_BUILD_VERSION: macOS, no tools
+      ;; LC_BUILD_VERSION: PLATFORM (1 macOS, 2 iOS, 3 tvOS, 7 the iOS Simulator, 8 the tvOS Simulator), no tools
       (put-le buf at #x32 4) (put-le buf (+ at 4) 24 4)
-      (put-le buf (+ at 8) 1 4) (put-le buf (+ at 12) minos 4) (put-le buf (+ at 16) sdk 4)
+      (put-le buf (+ at 8) platform 4) (put-le buf (+ at 12) minos 4) (put-le buf (+ at 16) sdk 4)
       (put-le buf (+ at 20) 0 4)
       (incf at 24)
       ;; LC_MAIN

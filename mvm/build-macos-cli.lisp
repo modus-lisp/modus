@@ -125,7 +125,15 @@
        (obj (compile-shim (read-shim-file (merge-pathnames "host/macos/shim.lisp" cl-user::*macos-tree*))))
        (sha #'cl-user::macos-sha256))
   #+modus (funcall (find-symbol "JIT-EAGER" "MODUS"))      ; the hashing loop: native first
-  (multiple-value-bind (bytes layout) (build-macho obj elf :ident leaf :sha256 sha)
+  (multiple-value-bind (bytes layout)
+      ;; MODUS_MACOS_PLATFORM: another Darwin the same executable runs on (7, the iOS Simulator, with
+      ;; MODUS_MACOS_MINOS / MODUS_MACOS_SDK its versions as xxxx.yy.zz words, in hex)
+      (let ((platform (cl-user::macos-env "MODUS_MACOS_PLATFORM")))
+        (if platform
+            (build-macho obj elf :ident leaf :sha256 sha :platform (parse-integer platform)
+                                 :minos (parse-integer (cl-user::macos-env "MODUS_MACOS_MINOS" "120000") :radix 16)
+                                 :sdk (parse-integer (cl-user::macos-env "MODUS_MACOS_SDK" "1B0200") :radix 16))
+            (build-macho obj elf :ident leaf :sha256 sha)))
     (let ((nseg (verify-macho bytes sha :elf elf)))
       (with-open-file (o out :direction :output :element-type '(unsigned-byte 8) :if-exists :supersede)
         (write-sequence bytes o))

@@ -34,6 +34,9 @@
 
 (defconstant +page+ #x4000)
 (defconstant +text-vmaddr+ #x100000000)
+(defvar *text-base* +text-vmaddr+
+  "Where __TEXT is linked (BUILD-MACHO's :BASE): 4 GB, as ld puts it, or higher -- an in-place image placed above the
+   Mac's shared cache, to run in the iOS Simulator as it runs on a phone.")
 (defconstant +cs-page-bits+ 12)
 
 ;;; ------------------------------------------------------------------ bytes ----
@@ -69,7 +72,9 @@
   le-off bind-off bind-size sym-off nsyms ind-off nind str-off str-size sig-off sig-size le-size
   symbols    ; ((NAME TYPE SECT DESC VALUE) ...) in table order
   nlocal nextdef nundef
-  imports)   ; ((NAME CSYM RESULT) ...) = GOT order
+  imports    ; ((NAME CSYM RESULT) ...) = GOT order
+  (extra '()) ; in-place segments: ((NAME SECT VMADDR VMSIZE FILEOFF BYTES PROT LABEL ZEROFILL) ...), by address
+  le-vmaddr)
 
 (defparameter +load-cmd-sizes+
   ;; segment_command_64 = 72, section_64 = 80
@@ -85,10 +90,11 @@
   "Bytes of the embedded signature for CODE-LIMIT signed bytes (before the 8-byte padding)."
   (+ 12 8 88 (1+ (length ident)) (* 32 (ceiling code-limit (ash 1 +cs-page-bits+)))))
 
-(defun compute-layout (obj elf-length ident &optional (ent-length 0))
+(defun compute-layout (obj elf-length ident &optional (ent-length 0) extra)
   (let* ((l (make-layout))
-         ;; the entitlements, when there are any, a fourth section of __TEXT's
-         (sizeofcmds (+ (reduce #'+ (mapcar #'cdr +load-cmd-sizes+)) (if (plusp ent-length) 80 0)))
+         ;; the entitlements, when there are any, a fourth section of __TEXT's; an in-place segment and its section each
+         (sizeofcmds (+ (reduce #'+ (mapcar #'cdr +load-cmd-sizes+)) (if (plusp ent-length) 80 0)
+                        (* 152 (length extra))))
          (imports (shim-object-imports obj)))
     (setf (layout-imports l) imports)
     (setf (layout-hdr-size l) (+ 32 sizeofcmds))
@@ -117,7 +123,19 @@
                         #'string< :key #'first)))
       (setf (layout-symbols l) (append locals extdef undef)
             (layout-nlocal l) (length locals) (layout-nextdef l) 1 (layout-nundef l) (length undef)))
-    (let* ((le (+ (layout-data-off l) (layout-data-seg-size l)))
+    ;; THE IN-PLACE SEGMENTS (EXTRA: (name sect vmaddr vmsize bytes prot label), BYTES NIL zero-fill), in address
+    ;; order: their bytes after __DATA's, page by page; a zero-fill one has none (file offset 0, as ld writes it)
+    (let ((at (+ (layout-data-off l) (layout-data-seg-size l))))
+      (setf (layout-extra l)
+            (loop for (name sect vmaddr vmsize bytes prot label) in (sort (copy-list extra) #'< :key #'third)
+                  collect (prog1 (list name sect vmaddr vmsize (if bytes at 0) bytes prot label (null bytes))
+                            (when bytes (incf at (align-to (length bytes) +page+))))))
+      (setf (layout-le-vmaddr l)
+            (align-to (max (+ *text-base* at)
+                           (reduce #'max (layout-extra l) :key (lambda (e) (+ (third e) (fourth e))) :initial-value 0))
+                      +page+))
+      (setf (layout-le-off l) at))
+    (let* ((le (layout-le-off l))
            (bind (bind-opcodes l))
            (nsyms (length (layout-symbols l)))
            (strsize (align-to (+ 1 (reduce #'+ (mapcar (lambda (s) (1+ (length (first s))))
@@ -152,7 +170,7 @@
 ;;; ------------------------------------------------------------- relocation ----
 
 (defun section-vma (l section)
-  (+ +text-vmaddr+
+  (+ *text-base*
      (ecase section
        (:text (layout-text-off l)) (:cstring (layout-cstring-off l)) (:modus (layout-modus-off l))
        (:data (layout-data-off l)) (:got (layout-dc-off l)))))
@@ -162,7 +180,16 @@
          (let ((i (position (second target) (layout-imports l) :key #'first)))
            (unless i (error "macho: no import ~S" (second target)))
            (+ (section-vma l :got) (* 8 i))))
+        ((let ((e (and (symbolp target) (find target (layout-extra l) :key #'eighth)))) (and e (third e))))
+        ((let* ((n (if (symbolp target) (symbol-name target) "")) (k (- (length n) 4))       ; NAME-END: the end of NAME's segment
+                (e (and (plusp k) (string= (subseq n k) "-END")
+                        (find (subseq n 0 k) (layout-extra l) :key (lambda (x) (and (eighth x) (symbol-name (eighth x))))
+                              :test #'equal))))
+           (and e (+ (third e) (fourth e)))))
         ((eq target 'modus-image) (section-vma l :modus))
+        ((member target '(modus-slot modus-bss modus-core modus-region modus-heap modus-arena
+                          modus-region-end modus-heap-end modus-arena-end))
+         (section-vma l :text))                     ; not in place: named, never used (the host asks IN-PLACE first)
         (t (let ((e (gethash target (shim-object-labels obj))))
              (unless e (error "macho: undefined label ~S" target))
              (+ (section-vma l (car e)) (cdr e))))))
@@ -208,34 +235,40 @@
   (put-le buf (+ at 72) 0 4) (put-le buf (+ at 76) 0 4)
   (+ at 80))
 
-(defun build-macho (obj elf &key (ident "modus") sha256 (minos #x000E0400) (sdk #x000E0400) (platform 1) entitlements)
+(defun build-macho (obj elf &key (ident "modus") sha256 (minos #x000E0400) (sdk #x000E0400) (platform 1) entitlements
+                                 in-place (base +text-vmaddr+))
   "The executable's bytes.  ELF: the image (octets).  SHA256: (lambda (octets start end)) ->
    32 octets.  MINOS / SDK: LC_BUILD_VERSION's xxxx.yy.zz words (default 14.4, the oldest
    macOS with os_sync_wait_on_address).  ENTITLEMENTS: octets (an XML plist) for a __TEXT,__entitlements section,
-   where the iOS Simulator looks for them (an ad-hoc signature that carries them is not launched), or NIL."
-  (let* ((l (compute-layout obj (length elf) ident (length entitlements)))
+   where the iOS Simulator looks for them (an ad-hoc signature that carries them is not launched), or NIL.
+   IN-PLACE: segments of the image's own, where a device runs it (no remapping): (name sect vmaddr vmsize bytes prot
+   label) each, BYTES NIL for zero-fill, LABEL the extern the host names it by; ELF is then not embedded in __TEXT.
+   BASE: where __TEXT is linked (4 GB)."
+  (let* ((*text-base* base)
+         (l (compute-layout obj (if in-place 0 (length elf)) ident (length entitlements) in-place))
          (size (+ (layout-le-off l) (layout-le-size l)))
          (buf (make-octets size))
+         (elf (if in-place #() elf))
          (le-vmsize (align-to (layout-le-size l) +page+))
          (entry (gethash (shim-object-entry obj) (shim-object-labels obj)))
          (at 32))
     ;; header
     (put-le buf 0 #xFEEDFACF 4) (put-le buf 4 #x0100000C 4) (put-le buf 8 0 4)
     (put-le buf 12 2 4)                                                ; MH_EXECUTE
-    (put-le buf 16 (length +load-cmd-sizes+) 4)
+    (put-le buf 16 (+ (length +load-cmd-sizes+) (length (layout-extra l))) 4)
     (put-le buf 20 (- (layout-hdr-size l) 32) 4)
     (put-le buf 24 #x00200085 4)              ; MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
     (put-le buf 28 0 4)
     ;; segments
     (setq at (write-segment buf at "__PAGEZERO" 0 #x100000000 0 0 0 0 0 0))
-    (setq at (write-segment buf at "__TEXT" +text-vmaddr+ (layout-text-seg-size l) 0
+    (setq at (write-segment buf at "__TEXT" *text-base* (layout-text-seg-size l) 0
                             (layout-text-seg-size l) 5 5 (if entitlements 4 3) 0))
     (setq at (write-section buf at "__text" "__TEXT" (section-vma l :text) (layout-text-size l)
                             (layout-text-off l) 4 #x80000400))  ; PURE_INSTRUCTIONS|SOME_INSTRUCTIONS
     (setq at (write-section buf at "__cstring" "__TEXT" (section-vma l :cstring)
                             (layout-cstring-size l) (layout-cstring-off l) 0 #x2))  ; S_CSTRING_LITERALS
     (when entitlements
-      (setq at (write-section buf at "__entitlements" "__TEXT" (+ +text-vmaddr+ (layout-ent-off l))
+      (setq at (write-section buf at "__entitlements" "__TEXT" (+ *text-base* (layout-ent-off l))
                               (layout-ent-size l) (layout-ent-off l) 0 0)))
     (setq at (write-section buf at "__modus" "__TEXT" (section-vma l :modus) (layout-modus-size l)
                             (layout-modus-off l) 14 0))
@@ -247,7 +280,14 @@
                             (layout-data-off l) (layout-data-seg-size l) 3 3 1 0))
     (setq at (write-section buf at "__data" "__DATA" (section-vma l :data) (layout-data-size l)
                             (layout-data-off l) 4 0))
-    (setq at (write-segment buf at "__LINKEDIT" (+ +text-vmaddr+ (layout-le-off l)) le-vmsize
+    (dolist (e (layout-extra l))
+      (destructuring-bind (name sect vmaddr vmsize fileoff bytes prot label zerofill) e
+        (declare (ignore label))
+        (setq at (write-segment buf at name vmaddr vmsize fileoff (if zerofill 0 (align-to (length bytes) +page+))
+                                prot prot 1 0))
+        (setq at (write-section buf at sect name vmaddr (if zerofill vmsize (length bytes)) fileoff 14
+                                (if zerofill 1 0)))))                       ; S_ZEROFILL
+    (setq at (write-segment buf at "__LINKEDIT" (layout-le-vmaddr l) le-vmsize
                             (layout-le-off l) (layout-le-size l) 1 1 0 0))
     ;; LC_DYLD_INFO_ONLY
     (put-le buf at #x80000022 4) (put-le buf (+ at 4) 48 4)
@@ -298,6 +338,7 @@
       (replace buf (shim-object-cstring obj) :start1 (layout-cstring-off l))
       (when entitlements (replace buf entitlements :start1 (layout-ent-off l)))
       (replace buf elf :start1 (layout-modus-off l))
+      (dolist (e (layout-extra l)) (unless (ninth e) (replace buf (sixth e) :start1 (fifth e))))
       (replace buf (coerce (bind-opcodes l) 'list) :start1 (layout-bind-off l))
       ;; symbols and strings
       (let ((stro 1) (strs (make-hash-table :test 'equal)))
@@ -307,7 +348,7 @@
                      (setf (gethash name strs) stro)
                      (put-le buf at stro 4) (setf (aref buf (+ at 4)) type (aref buf (+ at 5)) sect)
                      (put-le buf (+ at 6) desc 2)
-                     (put-le buf (+ at 8) (cond ((eq value :mh-header) +text-vmaddr+)
+                     (put-le buf (+ at 8) (cond ((eq value :mh-header) *text-base*)
                                                 ((symbolp value) (label-vma obj l value))
                                                 (t value))
                              8)
@@ -413,7 +454,8 @@
                   ((string= name "__DATA") (unless (= initp 3) (fail "__DATA must be rw-"))))
             (when (and prev (string/= name "__PAGEZERO"))
               (unless (>= vm (+ (second prev) (third prev))) (fail "~A overlaps or precedes ~A" name (first prev)))
-              (unless (or (string= (first prev) "__PAGEZERO") (>= off (+ (fourth prev) (fifth prev))))
+              (unless (or (string= (first prev) "__PAGEZERO") (zerop fsize) (zerop (fifth prev))
+                          (>= off (+ (fourth prev) (fifth prev))))
                 (fail "~A file range overlaps ~A" name (first prev))))
             (dolist (sc sects)
               (destructuring-bind (sname addr size soff align sflags) sc

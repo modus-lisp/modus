@@ -48,6 +48,61 @@
   #+sbcl (progn (require :sb-posix) (funcall (find-symbol "CHMOD" "SB-POSIX") path #o755))
   #-sbcl (uiop:run-program (list "/bin/chmod" "755" path)))
 
+;;; ---- running in place: the image's segments (host/macos/image-segments.sh's, from Lisp) -----------------------------
+
+(defun app-u (buf at n) (let ((v 0)) (dotimes (i n v) (setf v (logior v (ash (aref buf (+ at i)) (* 8 i)))))))
+
+(defun app-elf-symbol (elf name)
+  "The value of the symbol NAME in ELF's symbol table, or NIL."
+  (let* ((shoff (app-u elf #x28 8)) (shentsize (app-u elf #x3A 2)) (shnum (app-u elf #x3C 2)))
+    (dotimes (i shnum)
+      (let ((sh (+ shoff (* i shentsize))))
+        (when (= (app-u elf (+ sh 4) 4) 2)                              ; SHT_SYMTAB
+          (let* ((off (app-u elf (+ sh 24) 8)) (size (app-u elf (+ sh 32) 8)) (entsize (app-u elf (+ sh 56) 8))
+                 (strsh (+ shoff (* (app-u elf (+ sh 40) 4) shentsize))) (stroff (app-u elf (+ strsh 24) 8)))
+            (loop for at from off below (+ off size) by entsize
+                  do (let* ((n (+ stroff (app-u elf at 4))) (e (position 0 elf :start n)))
+                       (when (and (= (- e n) (length name))
+                                  (string= name (map 'string #'code-char (subseq elf n e))))
+                         (return-from app-elf-symbol (app-u elf (+ at 8) 8)))))))))
+    nil))
+
+(defun app-in-place-segments (elf &key core (place 0))
+  "ELF's segments for running in place, each (name sect vmaddr vmsize bytes prot label) as BUILD-MACHO's IN-PLACE
+   takes them, PLACE above where they were linked; with CORE (a snapshot's octets, lib/save-image.lisp) its compiled
+   code as __MODUSC at the arena's base.  A second value: whether there was code to preload."
+  (let* ((p 16384) (ph (app-u elf 32 8))
+         (vaddr (app-u elf (+ ph 16) 8)) (filesz (app-u elf (+ ph 32) 8)) (memsz (app-u elf (+ ph 40) 8))
+         (round (lambda (n) (* p (ceiling n p))))
+         (span (funcall round filesz)) (tail (- (funcall round memsz) span))
+         (segs (list (list "__MODUSS" "__slot" (+ place (- vaddr p)) p nil 3 'modus-slot)
+                     (list "__MODUS" "__image" (+ place vaddr) span (subseq elf 0 filesz) 5 'modus-image)))
+         (preloaded nil))
+    (when (plusp tail)
+      (push (list "__MODUSB" "__bss" (+ place vaddr span) tail nil 3 'modus-bss) segs))
+    (when (app-elf-symbol elf "MODUS-LAYOUT-REGION-LO")
+      (dolist (part '(("REGION" "__MODUSR" modus-region) ("HEAP" "__MODUSH" modus-heap) ("ARENA" "__MODUSA" modus-arena)))
+        (destructuring-bind (name seg label) part
+          (let ((lo (app-elf-symbol elf (format nil "MODUS-LAYOUT-~a-LO" name)))
+                (hi (app-elf-symbol elf (format nil "MODUS-LAYOUT-~a-HI" name))))
+            (unless (and (zerop (mod lo p)) (zerop (mod hi p))) (error "in place: ~a is not 16 KB aligned" name))
+            (when (and core (string= name "ARENA"))
+              ;; the snapshot's header words are fixnums (value << 1); the saving process ran at some slide: its
+              ;; region base (#x10000000 in the image's terms) was CONV, the region's link base 16 MB above REGION-LO
+              (flet ((cw (at) (ash (app-u core at 8) -1)))
+                (let* ((from (cw 8)) (free (cw 32)) (blen (cw 48)) (alo (cw 64)) (abump (cw 72)) (conv (cw 80))
+                       (slide (- conv (app-elf-symbol elf "MODUS-LAYOUT-REGION-LO") #x1000000))
+                       (code (- abump alo)))
+                  (unless (= alo (+ lo slide)) (error "in place: the core's arena is not this image's"))
+                  (when (plusp code)
+                    (let* ((off (+ 192 4096 (- free from) (* 2 blen))) (cspan (funcall round code)))
+                      (push (list "__MODUSC" "__code" (+ place lo) cspan (subseq core off (+ off code)) 5 'modus-core) segs)
+                      (setf preloaded t lo (+ lo cspan)))))))
+            (push (list seg "__reserve" (+ place lo) (- hi lo) nil 3 label) segs)))))
+    ;; the labels as the host's code names them: in the writer's package
+    (dolist (seg segs) (setf (seventh seg) (intern (symbol-name (seventh seg)) "MODUS.MACHO")))
+    (values (sort segs #'< :key #'third) preloaded)))
+
 (in-package :modus.macho)
 
 (defun cl-user::app-host-forms (&rest layers)

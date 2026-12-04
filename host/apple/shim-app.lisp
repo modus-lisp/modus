@@ -103,7 +103,6 @@
 (defstring s-enc-tick "v@:@")
 (defstring s-modus-args "/modus.args")
 (defstring s-resources-args "/../Resources/modus.args")
-(defstring s-slide "MODUS_SLIDE")
 (defstring s-own-thread "modus: a callback on the image's own thread answers 0
 ")
 (defstring s-no-image-thread "modus: could not start the image thread
@@ -719,17 +718,6 @@
                        (t (modus-syscall-1 a0 a1 a2 a3 a4 a5 nr frame))))
     (t (modus-syscall-1 a0 a1 a2 a3 a4 a5 nr frame))))
 
-(defun parse-hex (s)
-  (let ((v 0) (c (ld8 s)))
-    (while c
-      (setq v (+ (* v 16) (cond ((and (>= c 48) (<= c 57)) (- c 48))
-                                ((and (>= c 97) (<= c 102)) (- c 87))
-                                ((and (>= c 65) (<= c 70)) (- c 55))
-                                (t 0))))
-      (setq s (+ s 1))
-      (setq c (ld8 s)))
-    v))
-
 ;; the directory the executable is in, into EXEDIR
 (defun find-exedir ()
   (with-buffers ((n 8))
@@ -784,6 +772,84 @@
 ;; THE IMAGE STARTED: mapped at its slide, a Linux stack made for it (from modus.args when the app was launched with no
 ;; arguments), faults reported, the UI's frameworks loaded and its delegates made, and the image running on a thread of
 ;; its own.  The arguments it was given are left in G-ARGC and G-ARGV, for the platform's UI to be started with.
+;;; ------------------------------------------------------------------ in place ----
+;;; RUNNING IN PLACE (modus-shim.c's, docs/macos-hosting.md): a device never lets an app map code it did not sign, so
+;;; there the image is not remapped from __TEXT -- mvm/build-ios-app.lisp lays it out as segments of its own
+;;; (IN-PLACE 1): __MODUS the code at its link address, __MODUSS the syscall slot a page below, __MODUSB the BSS tail,
+;;; and the runtime-data region, the heap and the JIT arena RESERVED as zero-fill (__MODUSR, __MODUSH, __MODUSA), which
+;;; the image's boot stub maps over in place.  The loader slides them all with the executable.  A world saved on the
+;;; Mac brings its compiled code as __MODUSC, signed and read-only at the arena's base (PRELOADED 1): asked for, the
+;;; arena is already there, and the image is told to compile nothing more (MODUS_NO_RUNTIME_JIT).
+
+(defextern modus-region) (defextern modus-region-end)
+(defextern modus-heap) (defextern modus-heap-end)
+(defextern modus-arena) (defextern modus-arena-end)
+(defextern modus-core)
+(defdata reserved 64)                   ; up to 4 (lo hi) pairs
+(defdata n-reserved 8)
+(defdata preloaded-lo 8)
+(defstring s-no-runtime-jit "MODUS_NO_RUNTIME_JIT=1")
+
+(defun note-reserved (lo hi)
+  (let ((n (ld64 (addr n-reserved))))
+    (when (and (u< lo hi) (< n 4))
+      (st64 (+ (addr reserved) (* 16 n)) lo) (st64 (+ (addr reserved) (* 16 n)) hi 8)
+      (st64 (addr n-reserved) (+ n 1)))))
+
+(defun in-reserved (a len)
+  (let ((i 0) (n (ld64 (addr n-reserved))) (hit 0))
+    (while (< i n)
+      (when (and (u>= a (ld64 (+ (addr reserved) (* 16 i)))) (u<= (+ a len) (ld64 (+ (addr reserved) (* 16 i)) 8)))
+        (setq hit 1) (break))
+      (setq i (+ i 1)))
+    hit))
+
+;;; mmap, as shim.lisp's, and: the preloaded arena answered where it is; a fixed (or JIT) request inside a reservation
+;;; mapped over it in place -- JIT memory cannot be MAP_FIXED, so the range is let go and asked for again as MAP_JIT at
+;;; that address (where there is no JIT, a phone without the entitlement, it becomes plain RW data)
+(defun dx-mmap (addr len prot flags fd off)
+  (let ((f (logand flags 3))
+        (noreplace (logtest flags #x100000))
+        (jit (and (logtest prot 4) (logtest flags #x20))))
+    (when (logtest flags #x20) (set-or f #x1000))
+    (when (and (ld64 (addr preloaded-lo)) (= addr (ld64 (addr preloaded-lo)))) (return addr))
+    (when (and addr (or (logtest flags #x10) noreplace jit) (in-reserved addr len))
+      (when jit
+        (ccall c-munmap addr len)
+        (let ((p (ccall c-mmap addr len prot (logior f #x800) fd off)))
+          (when (= p addr)
+            (note-jit p (+ p (jit-split p len)))
+            (jit-wp 1)
+            (return p))
+          (when (/= p -1) (ccall c-munmap p len))
+          (setq prot (logand prot 3))))
+      (let ((p (ccall c-mmap addr len prot (logior f #x10) fd off)))
+        (return (if (= p -1) (neg-errno) p))))
+    (if jit
+        (set-or f #x800)
+        (when (and (logtest flags #x10) (not noreplace)) (set-or f #x10)))
+    (let ((p (ccall c-mmap addr len prot f fd off)))
+      (when (and (/= p -1) jit)
+        (when (and noreplace (/= p addr)) (ccall c-munmap p len) (return -17))
+        (let ((jl (jit-split p len)))
+          (note-jit p (+ p jl))
+          (jit-wp 1)
+          (return p)))
+      (when (and (= p -1) (logtest prot 4) (logtest prot 2) (= addr 0))
+        (setq p (ccall c-mmap 0 len (logand prot 3) f fd off)))
+      (when (= p -1) (return (neg-errno)))
+      (when (and noreplace (/= p addr)) (ccall c-munmap p len) (return -17))
+      p)))
+
+;; ENVP with NAME=VALUE (a string's address) added: a calloc'd array
+(defun env-with (envp s)
+  (let ((n 0))
+    (while (ld64 (+ envp (* 8 n))) (setq n (+ n 1)))
+    (let ((ne (ccall c-calloc (+ n 2) 8)) (i 0))
+      (while (< i n) (st64 (+ ne (* 8 i)) (ld64 (+ envp (* 8 i)))) (setq i (+ i 1)))
+      (st64 (+ ne (* 8 n)) s)
+      ne)))
+
 (defun launch (argc argv envp)
   (find-exedir)
   (ccall c-pthread-mutex-init (addr mb-lock) 0)
@@ -791,8 +857,17 @@
   (let* ((img (addr modus-image))
          (task (ld32 (import-value mach-task-self)))
          (env-slide (ccall c-getenv (addr s-slide)))
-         (slide (if env-slide (parse-hex env-slide) default-slide)))
+         (slide (if in-place
+                    (- img (ld64 (+ img (ld64 img 32)) 16))   ; where the loader put it, from where it was linked
+                    (if env-slide (parse-hex env-slide) default-slide))))
     (when (or (/= (ld32 img) #x464C457F) (/= (ld16 img 18) 183)) (die (addr s-not-elf) 0))
+    (when preloaded
+      (st64 (addr preloaded-lo) (addr modus-core))
+      (setq envp (env-with envp (addr s-no-runtime-jit))))
+    (when in-place
+      (note-reserved (addr modus-region) (addr modus-region-end))
+      (note-reserved (addr modus-heap) (addr modus-heap-end))
+      (note-reserved (addr modus-arena) (addr modus-arena-end)))
     (with-buffers ((count 8))
       (when (= argc 1)
         (let ((nv (read-args (ld64 argv) count)))
@@ -802,7 +877,8 @@
            (span (logand (+ filesz (- page16k 1)) (- 0 page16k)))
            (slot (- vaddr page16k)))
       (when (or (/= (ld32 ph) 1) (/= (ld64 ph 8) 0)) (die (addr s-bad-phdr) (ld32 ph)))
-      ;; 1. the code: our own signed pages remapped to the link address (slid)
+      ;; 1. the code: our own signed pages remapped to the link address (slid) -- unless the loader put them there
+      (unless in-place
       (with-buffers ((cell 8) (cur 8) (mx 8))
         (st64 cell vaddr)
         (let ((kr (ccall c-mach-vm-remap task cell span 0 0 task img 0 cur mx 2)))
@@ -815,7 +891,7 @@
         ;; 2. the syscall slot, one 16 KB page below the code base
         (st64 cell slot)
         (let ((kr (ccall c-mach-vm-allocate task cell page16k 0)))
-          (when (/= kr 0) (die (addr s-slot) kr))))
+          (when (/= kr 0) (die (addr s-slot) kr)))))
       (st64 slot (addr syscall-stub))
       (st64 (addr g-code-lo) vaddr)
       (st64 (addr g-code-hi) (+ vaddr memsz))

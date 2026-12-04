@@ -22,7 +22,7 @@
 ;;;; the speaker (1010-1013, used only by vessel's desk app, which also needs the window) and
 ;;;; the keychain (1030-1032, vessel's iOS terminal) -- each now answers -ENOSYS, as an
 ;;;; unknown call always did; the iOS / tvOS / watchOS arms; the in-place layout
-;;;; (MODUS_IN_PLACE, image-segments.sh: __MODUSS/__MODUSB/reservations), MODUS_SLIDE and the
+;;;; (MODUS_IN_PLACE, image-segments.sh: __MODUSS/__MODUSB/reservations; the app hosts have it) and the
 ;;;; preloaded __MODUSC core, which are build-macos.sh options this builder does not make;
 ;;;; modus.args and @NAME arguments (app bundles); the sampling profiler
 ;;;; (MODUS_SHIM_PROFILE), MODUS_SHIM_RESIDENT and MODUS_SHIM_FAULTS.
@@ -204,6 +204,7 @@
 (defstring s-image-at " (image +")
 (defstring s-rparen ")")
 (defstring s-env-strace "MODUS_SHIM_STRACE")
+(defstring s-slide "MODUS_SLIDE")
 
 ;;; -------------------------------------------------------------- diagnostics ----
 
@@ -1135,13 +1136,29 @@
 
 ;;; --------------------------------------------------------------------- main ----
 
+(defun parse-hex (s)
+  (let ((v 0) (c (ld8 s)))
+    (while c
+      (setq v (+ (* v 16) (cond ((and (>= c 48) (<= c 57)) (- c 48))
+                                ((and (>= c 97) (<= c 102)) (- c 87))
+                                ((and (>= c 65) (<= c 70)) (- c 55))
+                                (t 0))))
+      (setq s (+ s 1))
+      (setq c (ld8 s)))
+    v))
+
 (defun main (argc argv envp apple)
   (let* ((img (addr modus-image))
-         (task (ld32 (import-value mach-task-self))))
+         (task (ld32 (import-value mach-task-self)))
+         ;; MODUS_SLIDE (hex, a 16 KB multiple): the whole layout that far up from where it was linked -- a
+         ;; PC-relative image (MODUS_PCREL=1) runs slid, its boot stub mapping the region, heap and arena at the
+         ;; same slide; kiln saves a phone's world this way, above the Mac's shared cache
+         (env-slide (ccall c-getenv (addr s-slide)))
+         (slide (if env-slide (parse-hex env-slide) 0)))
     ;; "\177ELF", EM_AARCH64; one PT_LOAD at file offset 0
     (when (or (/= (ld32 img) #x464C457F) (/= (ld16 img 18) 183)) (die (addr s-not-elf) 0))
     (let* ((ph (+ img (ld64 img 32)))
-           (vaddr (ld64 ph 16)) (filesz (ld64 ph 32)) (memsz (ld64 ph 40))
+           (vaddr (+ (ld64 ph 16) slide)) (filesz (ld64 ph 32)) (memsz (ld64 ph 40))
            (span (logand (+ filesz (- page16k 1)) (- 0 page16k)))
            (slot (- vaddr page16k)))
       (when (or (/= (ld32 ph) 1) (/= (ld64 ph 8) 0)) (die (addr s-bad-phdr) (ld32 ph)))
@@ -1200,7 +1217,7 @@
           (reserve-delta-key)
           (ccall c-pthread-setspecific (ld64 (addr tstate-key)) (ccall c-calloc 1 32))
           (install-fault-report)
-          (modus-enter sp (ld64 img 24)))))))
+          (modus-enter sp (+ (ld64 img 24) slide)))))))
 
 ;;; ------------------------------------------------------------------ assembly ----
 ;;; syscall-stub.S, instruction for instruction.  The image emits, where a Linux image has

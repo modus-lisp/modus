@@ -20,11 +20,17 @@
 ;;;;                        (CFBundleIcons), which the system scales -- no asset catalog, so no actool
 ;;;;   MODUS_NATRIUM        natrium's checkout (SHA-256, for the signature)
 ;;;;
-;;;; Not yet: the device (its image runs in place: signed segments of its own), the TV.
+;;;;   MODUS_IOS_IN_PLACE   1: the image runs in place, from segments of its own (shim-app.lisp's IN-PLACE), as a
+;;;;                        device needs; MODUS_IOS_PLACE (hex) puts them that far above their link addresses (above the
+;;;;                        Mac's shared cache, for the Simulator); MODUS_CORE a world whose compiled code they carry
+;;;;   MODUS_IOS_DEVICE     1: for an iPhone itself (in place, platform iOS): the bundle is left for macho-sign to
+;;;;                        sign, with the provisioning profile's entitlements
+;;;;
+;;;; Not yet: the TV.
 
 (load (merge-pathnames "apple-app.lisp" (make-pathname :name nil :type nil :defaults (truename *load-truename*))))
 
-(defun ios-plist (bundle-id name rotates &optional icon)
+(defun ios-plist (bundle-id name rotates &optional icon device)
   (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\"><dict>
@@ -62,9 +68,10 @@
       </dict></array>
     </dict>
   </dict>
-  <key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
-</dict></plist>
-" bundle-id name name name name name name name name name rotates icon))
+  <key>CFBundleSupportedPlatforms</key><array><string>~:[iPhoneSimulator~;iPhoneOS~]</string></array>
+~:[~;  <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+~]</dict></plist>
+" bundle-id name name name name name name name name name rotates icon device device))
 
 (in-package :modus.macho)
 
@@ -73,26 +80,34 @@
        (slide (parse-integer (cl-user::app-env "MODUS_IOS_SLIDE" "300000000") :radix 16))
        (bundle-id (cl-user::app-env "MODUS_IOS_BUNDLE_ID" "org.modus-lisp.modus"))
        (name (cl-user::app-env "MODUS_IOS_NAME" "modus"))
-       (forms (cons (list 'defconst 'default-slide slide)
-                    (cl-user::app-host-forms "host/apple/shim-app.lisp" "host/ios/shim-ios.lisp")))
-       (obj (compile-shim forms))
+       (device (equal (cl-user::app-env "MODUS_IOS_DEVICE") "1"))
+       (in-place (or device (equal (cl-user::app-env "MODUS_IOS_IN_PLACE") "1")))
+       (place (parse-integer (cl-user::app-env "MODUS_IOS_PLACE" "0") :radix 16))
        (elf (cl-user::app-read image-path))
-       (sha #'cl-user::app-sha256))
+       (core (let ((c (cl-user::app-env "MODUS_CORE"))) (and in-place c (cl-user::app-read c)))))
+  (multiple-value-bind (segments preloaded) (if in-place (cl-user::app-in-place-segments elf :core core :place place)
+                                                (values nil nil))
+  (let* ((forms (list* (list 'defconst 'default-slide slide)
+                       (list 'defconst 'in-place (if in-place 1 0)) (list 'defconst 'preloaded (if preloaded 1 0))
+                       (cl-user::app-host-forms "host/apple/shim-app.lisp" "host/ios/shim-ios.lisp")))
+         (obj (compile-shim forms))
+         (sha #'cl-user::app-sha256))
   #+modus (funcall (find-symbol "JIT-EAGER" "MODUS"))
   (multiple-value-bind (bytes layout)
       ;; THE SIMULATOR'S ENTITLEMENTS, in a section of the binary as Xcode puts them: without an application
       ;; identifier and its keychain group every keychain write is refused (errSecMissingEntitlement)
-      (build-macho obj elf :ident "modus" :sha256 sha :platform 7 :minos #x00120000 :sdk #x001B0200
-                           :entitlements (map '(vector (unsigned-byte 8)) #'char-code
+      (build-macho obj elf :ident "modus" :sha256 sha :platform (if device 2 7) :minos #x00120000 :sdk #x001B0200
+                           :in-place segments :base (+ #x100000000 place)
+                           :entitlements (and (not device) (map '(vector (unsigned-byte 8)) #'char-code
                                               (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\"><dict>
   <key>application-identifier</key><string>SIMULATOR.~a</string>
   <key>keychain-access-groups</key><array><string>SIMULATOR.~a</string></array>
 </dict></plist>
-" bundle-id bundle-id)))
+" bundle-id bundle-id))))
     (declare (ignore layout))
-    (verify-macho bytes sha :elf elf)
+    (verify-macho bytes sha :elf (and (not in-place) elf))
     ;; THE BUNDLE, made afresh: the executable, its Info.plist, and the files the image is run with
     (when (probe-file (concatenate 'string app "/"))
       #+sbcl (sb-ext:delete-directory (concatenate 'string app "/") :recursive t))
@@ -101,7 +116,7 @@
     (cl-user::app-executable (concatenate 'string app "/modus"))
     (with-open-file (o (concatenate 'string app "/Info.plist") :direction :output :if-exists :supersede)
       (write-string (cl-user::ios-plist bundle-id name (equal (cl-user::app-env "MODUS_IOS_ROTATES") "1")
-                                        (cl-user::app-env "MODUS_IOS_ICON"))
+                                        (cl-user::app-env "MODUS_IOS_ICON") device)
                     o))
     ;; THE ICON: the one picture under each name the plist gives, at each scale; the system scales it to fit
     (let ((icon (cl-user::app-env "MODUS_IOS_ICON")))
@@ -114,4 +129,4 @@
                        while sp do (setf start (1+ sp)))))
       (cl-user::app-copy f (concatenate 'string app "/" (file-namestring (string-right-trim "/" f)))))
     (format t "~&build-ios-app: ~A (~D bytes, host code ~D bytes, ~D imports); verified~%"
-            app (length bytes) (* 4 (length (shim-object-text obj))) (length (shim-object-imports obj)))))
+            app (length bytes) (* 4 (length (shim-object-text obj))) (length (shim-object-imports obj)))))))

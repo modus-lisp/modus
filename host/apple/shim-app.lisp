@@ -27,7 +27,7 @@
 
 ;;; ---------------------------------------------------------------- imports ----
 
-(defimport c-dlopen "_dlopen")
+(defimport c-dlopen "_dlopen" :ptr)
 (defimport c-pthread-mutex-init "_pthread_mutex_init" :i32)
 (defimport c-pthread-mutex-lock "_pthread_mutex_lock" :i32)
 (defimport c-pthread-mutex-unlock "_pthread_mutex_unlock" :i32)
@@ -35,13 +35,13 @@
 (defimport c-pthread-cond-wait "_pthread_cond_wait" :i32)
 (defimport c-pthread-cond-timedwait "_pthread_cond_timedwait" :i32)
 (defimport c-pthread-cond-broadcast "_pthread_cond_broadcast" :i32)
-(defimport c-pthread-self "_pthread_self")
+(defimport c-pthread-self "_pthread_self" :ptr)
 (defimport c-pthread-equal "_pthread_equal" :i32)
 (defimport c-dispatch-async-f "_dispatch_async_f" :void)
-(defimport c-dispatch-semaphore-create "_dispatch_semaphore_create")
-(defimport c-dispatch-semaphore-signal "_dispatch_semaphore_signal")
-(defimport c-dispatch-semaphore-wait "_dispatch_semaphore_wait")
-(defimport c-dispatch-time "_dispatch_time")
+(defimport c-dispatch-semaphore-create "_dispatch_semaphore_create" :ptr)
+(defimport c-dispatch-semaphore-signal "_dispatch_semaphore_signal" :long)
+(defimport c-dispatch-semaphore-wait "_dispatch_semaphore_wait" :long)
+(defimport c-dispatch-time "_dispatch_time" :i64)
 (defimport dispatch-main-q "__dispatch_main_q" :data)
 (defimport c-open "_open" :i32)
 (defimport c-dup2 "_dup2" :i32)
@@ -442,7 +442,7 @@
 (defdata a-rate 8) (defdata a-channels 8)
 (defdata audio-fns 128)                 ; AudioToolbox's, by dlsym (AUDIO-FN)
 
-(defimport c-clock-gettime-nsec "_clock_gettime_nsec_np")
+(defimport c-clock-gettime-nsec "_clock_gettime_nsec_np" :i64)
 
 (defstring s-audiotoolbox "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
 (defstring s-avfaudio "/System/Library/Frameworks/AVFAudio.framework/AVFAudio")

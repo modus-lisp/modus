@@ -22,6 +22,10 @@
 ;;;; deployment targets before macOS 12 and dyld still accepts; there are no rebases, because
 ;;;; the host's code reaches everything PC-relatively.
 ;;;;
+;;;; ARM64_32 (a watch; *ILP32*, macho-cc.lisp): the same file in Mach-O's 32-bit form -- mach_header (28 bytes,
+;;;; MH_MAGIC, CPU_TYPE_ARM64_32 / CPU_SUBTYPE_ARM64_32_V8), LC_SEGMENT and section (4-byte addresses and sizes),
+;;;; 12-byte nlists, 4-byte GOT slots -- and __PAGEZERO a page (16 KB), __TEXT at BASE (16 KB) rather than 4 GB.
+;;;;
 ;;;; THE SIGNATURE is what Apple's ld writes when it links an arm64 executable (ld64
 ;;;; src/ld/LinkEdit.hpp, CodeSignatureAtom::encode): an embedded-signature SuperBlob holding
 ;;;; one CodeDirectory, version 0x20400, flags CS_ADHOC | CS_LINKER_SIGNED (0x20002), SHA-256
@@ -76,9 +80,15 @@
   (extra '()) ; in-place segments: ((NAME SECT VMADDR VMSIZE FILEOFF BYTES PROT LABEL ZEROFILL) ...), by address
   le-vmaddr)
 
-(defparameter +load-cmd-sizes+
-  ;; segment_command_64 = 72, section_64 = 80
-  '((:pagezero . 72) (:text . 312) (:data-const . 152) (:data . 152) (:linkedit . 72)
+(defun seg-size () (if *ilp32* 56 72))       ; segment_command(_64)
+(defun sect-size () (if *ilp32* 68 80))      ; section(_64)
+(defun ptr-size () (if *ilp32* 4 8))
+(defun nlist-size () (if *ilp32* 12 16))
+(defun mh-size () (if *ilp32* 28 32))        ; mach_header(_64)
+
+(defun load-cmd-sizes ()
+  `((:pagezero . ,(seg-size)) (:text . ,(+ (seg-size) (* 3 (sect-size)))) (:data-const . ,(+ (seg-size) (sect-size)))
+    (:data . ,(+ (seg-size) (sect-size))) (:linkedit . ,(seg-size))
     (:dyld-info . 48) (:symtab . 24) (:dysymtab . 80) (:dylinker . 32) (:uuid . 24)
     (:build-version . 24) (:main . 24) (:dylib . 56) (:code-signature . 16)))
 
@@ -93,11 +103,11 @@
 (defun compute-layout (obj elf-length ident &optional (ent-length 0) extra)
   (let* ((l (make-layout))
          ;; the entitlements, when there are any, a fourth section of __TEXT's; an in-place segment and its section each
-         (sizeofcmds (+ (reduce #'+ (mapcar #'cdr +load-cmd-sizes+)) (if (plusp ent-length) 80 0)
-                        (* 152 (length extra))))
+         (sizeofcmds (+ (reduce #'+ (mapcar #'cdr (load-cmd-sizes))) (if (plusp ent-length) (sect-size) 0)
+                        (* (+ (seg-size) (sect-size)) (length extra))))
          (imports (shim-object-imports obj)))
     (setf (layout-imports l) imports)
-    (setf (layout-hdr-size l) (+ 32 sizeofcmds))
+    (setf (layout-hdr-size l) (+ (mh-size) sizeofcmds))
     (setf (layout-text-off l) (align-to (layout-hdr-size l) 16)
           (layout-text-size l) (* 4 (length (shim-object-text obj))))
     (setf (layout-cstring-off l) (+ (layout-text-off l) (layout-text-size l))
@@ -108,8 +118,8 @@
           (layout-modus-size l) elf-length)
     (setf (layout-text-seg-size l) (align-to (+ (layout-modus-off l) elf-length) +page+))
     (setf (layout-dc-off l) (layout-text-seg-size l)
-          (layout-got-size l) (* 8 (length imports))
-          (layout-dc-size l) (align-to (max 8 (* 8 (length imports))) +page+))
+          (layout-got-size l) (* (ptr-size) (length imports))
+          (layout-dc-size l) (align-to (max 8 (* (ptr-size) (length imports))) +page+))
     (setf (layout-data-off l) (+ (layout-dc-off l) (layout-dc-size l))
           (layout-data-size l) (max 8 (align-to (shim-object-data-size obj) 8))
           (layout-data-seg-size l) (align-to (max 8 (shim-object-data-size obj)) +page+))
@@ -144,7 +154,7 @@
       (setf (layout-le-off l) le
             (layout-bind-off l) le (layout-bind-size l) (length bind)
             (layout-sym-off l) (+ le (length bind)) (layout-nsyms l) nsyms)
-      (setf (layout-ind-off l) (+ (layout-sym-off l) (* 16 nsyms)) (layout-nind l) (length imports))
+      (setf (layout-ind-off l) (+ (layout-sym-off l) (* (nlist-size) nsyms)) (layout-nind l) (length imports))
       (setf (layout-str-off l) (+ (layout-ind-off l) (* 4 (length imports))) (layout-str-size l) strsize)
       (setf (layout-sig-off l) (align-to (+ (layout-str-off l) strsize) 16))
       (setf (layout-sig-size l) (align-to (cs-size (layout-sig-off l) ident) 8))
@@ -163,7 +173,7 @@
              (push 0 out)
              (push #x51 out)                                   ; SET_TYPE_IMM BIND_TYPE_POINTER
              (push #x72 out)                                   ; SET_SEGMENT_AND_OFFSET_ULEB seg 2
-             (dolist (b (uleb (* 8 i))) (push b out))
+             (dolist (b (uleb (* (ptr-size) i))) (push b out))
              (push #x90 out))                                  ; DO_BIND
     (push #x00 out)                                            ; DONE
     (let ((v (coerce (nreverse out) 'list)))
@@ -181,7 +191,7 @@
   (cond ((and (consp target) (eq (first target) :got))
          (let ((i (position (second target) (layout-imports l) :key #'first)))
            (unless i (error "macho: no import ~S" (second target)))
-           (+ (section-vma l :got) (* 8 i))))
+           (+ (section-vma l :got) (* (ptr-size) i))))
         ((let ((e (and (symbolp target) (find target (layout-extra l) :key #'eighth)))) (and e (third e))))
         ((let* ((n (if (symbolp target) (symbol-name target) "")) (k (- (length n) 4))       ; NAME-END: the end of NAME's segment
                 (e (and (plusp k) (string= (subseq n k) "-END")
@@ -214,28 +224,35 @@
                                    (ash (ldb (byte 19 2) (sbits d 21)) 5))))
                   (:add-lo12 (logior w (ash (ldb (byte 12 0) s) 10)))
                   (:ldr64-lo12 (unless (zerop (mod s 8)) (error "macho: unaligned LDR target ~S" target))
-                   (logior w (ash (/ (ldb (byte 12 0) s) 8) 10))))))))
+                   (logior w (ash (/ (ldb (byte 12 0) s) 8) 10)))
+                  (:ldr32-lo12 (unless (zerop (mod s 4)) (error "macho: unaligned LDR target ~S" target))
+                   (logior w (ash (/ (ldb (byte 12 0) s) 4) 10))))))))
     (let ((o (make-octets (* 4 (length words)))))
       (dotimes (i (length words) o) (put-le o (* 4 i) (aref words i) 4)))))
 
 ;;; ----------------------------------------------------------------- writer ----
 
 (defun write-segment (buf at name vmaddr vmsize fileoff filesize maxprot initprot nsects flags)
-  (put-le buf at #x19 4) (put-le buf (+ at 4) (+ 72 (* 80 nsects)) 4)
-  (put-name16 buf (+ at 8) name)
-  (put-le buf (+ at 24) vmaddr 8) (put-le buf (+ at 32) vmsize 8)
-  (put-le buf (+ at 40) fileoff 8) (put-le buf (+ at 48) filesize 8)
-  (put-le buf (+ at 56) maxprot 4) (put-le buf (+ at 60) initprot 4)
-  (put-le buf (+ at 64) nsects 4) (put-le buf (+ at 68) flags 4)
-  (+ at 72))
+  (let ((w (if *ilp32* 4 8)))                                       ; LC_SEGMENT's words, or LC_SEGMENT_64's
+    (put-le buf at (if *ilp32* #x1 #x19) 4) (put-le buf (+ at 4) (+ (seg-size) (* (sect-size) nsects)) 4)
+    (put-name16 buf (+ at 8) name)
+    (put-le buf (+ at 24) vmaddr w) (put-le buf (+ at 24 w) vmsize w)
+    (put-le buf (+ at 24 (* 2 w)) fileoff w) (put-le buf (+ at 24 (* 3 w)) filesize w)
+    (let ((at (+ at 24 (* 4 w))))
+      (put-le buf at maxprot 4) (put-le buf (+ at 4) initprot 4)
+      (put-le buf (+ at 8) nsects 4) (put-le buf (+ at 12) flags 4))
+    (+ at (seg-size))))
 (defun write-section (buf at sect seg addr size offset align flags &optional (reserved1 0))
-  (put-name16 buf at sect) (put-name16 buf (+ at 16) seg)
-  (put-le buf (+ at 32) addr 8) (put-le buf (+ at 40) size 8)
-  (put-le buf (+ at 48) offset 4) (put-le buf (+ at 52) align 4)
-  (put-le buf (+ at 56) 0 4) (put-le buf (+ at 60) 0 4)          ; reloff, nreloc
-  (put-le buf (+ at 64) flags 4) (put-le buf (+ at 68) reserved1 4)
-  (put-le buf (+ at 72) 0 4) (put-le buf (+ at 76) 0 4)
-  (+ at 80))
+  (let ((w (if *ilp32* 4 8)))
+    (put-name16 buf at sect) (put-name16 buf (+ at 16) seg)
+    (put-le buf (+ at 32) addr w) (put-le buf (+ at 32 w) size w)
+    (let ((at (+ at 32 (* 2 w))))
+      (put-le buf at offset 4) (put-le buf (+ at 4) align 4)
+      (put-le buf (+ at 8) 0 4) (put-le buf (+ at 12) 0 4)         ; reloff, nreloc
+      (put-le buf (+ at 16) flags 4) (put-le buf (+ at 20) reserved1 4)
+      (put-le buf (+ at 24) 0 4)                                    ; reserved2 (and reserved3, a section_64's)
+      (unless *ilp32* (put-le buf (+ at 28) 0 4)))
+    (+ at (sect-size))))
 
 (defun build-macho (obj elf &key (ident "modus") sha256 (minos #x000E0400) (sdk #x000E0400) (platform 1) entitlements
                                  in-place (base +text-vmaddr+))
@@ -253,16 +270,18 @@
          (elf (if in-place #() elf))
          (le-vmsize (align-to (layout-le-size l) +page+))
          (entry (gethash (shim-object-entry obj) (shim-object-labels obj)))
-         (at 32))
-    ;; header
-    (put-le buf 0 #xFEEDFACF 4) (put-le buf 4 #x0100000C 4) (put-le buf 8 0 4)
+         (at (mh-size)))
+    ;; header: mach_header_64, or (arm64_32) mach_header -- MH_MAGIC, CPU_TYPE_ARM64_32, CPU_SUBTYPE_ARM64_32_V8
+    (if *ilp32*
+        (progn (put-le buf 0 #xFEEDFACE 4) (put-le buf 4 #x0200000C 4) (put-le buf 8 1 4))
+        (progn (put-le buf 0 #xFEEDFACF 4) (put-le buf 4 #x0100000C 4) (put-le buf 8 0 4)))
     (put-le buf 12 2 4)                                                ; MH_EXECUTE
-    (put-le buf 16 (+ (length +load-cmd-sizes+) (length (layout-extra l))) 4)
-    (put-le buf 20 (- (layout-hdr-size l) 32) 4)
+    (put-le buf 16 (+ (length (load-cmd-sizes)) (length (layout-extra l))) 4)
+    (put-le buf 20 (- (layout-hdr-size l) (mh-size)) 4)
     (put-le buf 24 #x00200085 4)              ; MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
-    (put-le buf 28 0 4)
-    ;; segments
-    (setq at (write-segment buf at "__PAGEZERO" 0 #x100000000 0 0 0 0 0 0))
+    (unless *ilp32* (put-le buf 28 0 4))
+    ;; segments: __PAGEZERO 4 GB below a 64-bit __TEXT (arm64 requires it), a page below a 32-bit one
+    (setq at (write-segment buf at "__PAGEZERO" 0 (if *ilp32* +page+ #x100000000) 0 0 0 0 0 0))
     (setq at (write-segment buf at "__TEXT" *text-base* (layout-text-seg-size l) 0
                             (layout-text-seg-size l) 5 5 (if entitlements 4 3) 0))
     (setq at (write-section buf at "__text" "__TEXT" (section-vma l :text) (layout-text-size l)
@@ -346,14 +365,14 @@
       (let ((stro 1) (strs (make-hash-table :test 'equal)))
         (loop for s in (layout-symbols l) for i from 0
               do (destructuring-bind (name type sect desc value) s
-                   (let ((at (+ (layout-sym-off l) (* 16 i))))
+                   (let ((at (+ (layout-sym-off l) (* (nlist-size) i))))
                      (setf (gethash name strs) stro)
                      (put-le buf at stro 4) (setf (aref buf (+ at 4)) type (aref buf (+ at 5)) sect)
                      (put-le buf (+ at 6) desc 2)
                      (put-le buf (+ at 8) (cond ((eq value :mh-header) *text-base*)
                                                 ((symbolp value) (label-vma obj l value))
                                                 (t value))
-                             8)
+                             (ptr-size))
                      (dotimes (k (length name))
                        (setf (aref buf (+ (layout-str-off l) stro k)) (char-code (char name k))))
                      (incf stro (1+ (length name))))))
@@ -410,26 +429,30 @@
          (fail (fmt &rest args) (error "verify-macho: ~?" fmt args))
          (name16 (at) (let ((e (or (position 0 buf :start at :end (+ at 16)) (+ at 16))))
                         (map 'string #'code-char (subseq buf at e)))))
-    (unless (= (u32 0) #xFEEDFACF) (fail "bad magic"))
-    (unless (= (u32 4) #x0100000C) (fail "not arm64"))
+    (unless (= (u32 0) (if *ilp32* #xFEEDFACE #xFEEDFACF)) (fail "bad magic"))
+    (unless (= (u32 4) (if *ilp32* #x0200000C #x0100000C)) (fail "not ~A" (if *ilp32* "arm64_32" "arm64")))
     (unless (= (u32 12) 2) (fail "not MH_EXECUTE"))
     (unless (= (logand (u32 24) #x200085) #x200085) (fail "flags ~X lack NOUNDEFS|DYLDLINK|TWOLEVEL|PIE" (u32 24)))
-    (let ((ncmds (u32 16)) (at 32) (segs nil) (seen nil) (sig nil) (main nil) (dyld-info nil)
-          (end (+ 32 (u32 20))))
+    (let ((ncmds (u32 16)) (at (mh-size)) (segs nil) (seen nil) (sig nil) (main nil) (dyld-info nil)
+          (end (+ (mh-size) (u32 20))) (w (ptr-size)))
       (dotimes (i ncmds)
         (let ((cmd (u32 at)) (cs (u32 (+ at 4))))
-          (when (or (< cs 8) (/= 0 (mod cs 8)) (> (+ at cs) end)) (fail "load command ~D size ~D" i cs))
+          (when (or (< cs 8) (/= 0 (mod cs (if *ilp32* 4 8))) (> (+ at cs) end)) (fail "load command ~D size ~D" i cs))
           (push cmd seen)
           (case cmd
-            (#x19 (let ((nsects (u32 (+ at 64))))
-                    (unless (= cs (+ 72 (* 80 nsects))) (fail "segment ~D size" i))
-                    (push (list (name16 (+ at 8)) (u64 (+ at 24)) (u64 (+ at 32)) (u64 (+ at 40))
-                                (u64 (+ at 48)) (u32 (+ at 56)) (u32 (+ at 60)) (u32 (+ at 68))
-                                (loop for k below nsects
-                                      collect (let ((s (+ at 72 (* 80 k))))
-                                                (list (name16 s) (u64 (+ s 32)) (u64 (+ s 40))
-                                                      (u32 (+ s 48)) (u32 (+ s 52)) (u32 (+ s 64))))))
-                          segs)))
+            ((#x19 #x1)
+             (unless (= cmd (if *ilp32* #x1 #x19)) (fail "a ~A segment in a ~A file" (if (= cmd 1) "32-bit" "64-bit")
+                                                         (if *ilp32* "32-bit" "64-bit")))
+             (flet ((word (at) (get-le buf at w)))
+               (let* ((p (+ at 24 (* 4 w))) (nsects (u32 (+ p 8))))
+                 (unless (= cs (+ (seg-size) (* (sect-size) nsects))) (fail "segment ~D size" i))
+                 (push (list (name16 (+ at 8)) (word (+ at 24)) (word (+ at 24 w)) (word (+ at 24 (* 2 w)))
+                             (word (+ at 24 (* 3 w))) (u32 p) (u32 (+ p 4)) (u32 (+ p 12))
+                             (loop for k below nsects
+                                   collect (let* ((s (+ at (seg-size) (* (sect-size) k))) (q (+ s 32 (* 2 w))))
+                                             (list (name16 s) (word (+ s 32)) (word (+ s 32 w))
+                                                   (u32 q) (u32 (+ q 4)) (u32 (+ q 16))))))
+                       segs))))
             (#x1D (setq sig (list (u32 (+ at 8)) (u32 (+ at 12)))))
             (#x80000028 (setq main (u64 (+ at 8))))
             (#x80000022 (setq dyld-info (list (u32 (+ at 16)) (u32 (+ at 20))))))
@@ -447,7 +470,7 @@
             (when (> fsize vmsize) (fail "~A filesize > vmsize" name))
             (when (> (+ off fsize) (length buf)) (fail "~A runs past the file" name))
             (cond ((string= name "__PAGEZERO")
-                   (unless (and (= vm 0) (= vmsize #x100000000) (= initp 0)) (fail "bad __PAGEZERO")))
+                   (unless (and (= vm 0) (= vmsize (if *ilp32* +page+ #x100000000)) (= initp 0)) (fail "bad __PAGEZERO")))
                   ((string= name "__TEXT")
                    (unless (and (= off 0) (= initp 5)) (fail "__TEXT must start the file, r-x")))
                   ((string= name "__LINKEDIT") (unless (= initp 1) (fail "__LINKEDIT must be r--")))

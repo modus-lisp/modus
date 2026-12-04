@@ -15,7 +15,10 @@
 ;;;;
 ;;;; THE LANGUAGE.  Every value is a 64-bit word.  Toplevel:
 ;;;;   (defconst NAME VALUE)                 compile-time constant (VALUE is evaluated by the host)
-;;;;   (defimport NAME "_csym" [RESULT [:weak]])  a libSystem symbol; RESULT :i64 (default) :i32 :u32 :data
+;;;;   (defimport NAME "_csym" [RESULT [:weak]])  a libSystem symbol; RESULT :i64 (default) :i32 :u32 :data, or what
+;;;;                                         is 64 bits only where pointers are (arm64; 32 on arm64_32, *ILP32*):
+;;;;                                         :ptr a pointer and :size a size_t (zero-extended there), :long a long
+;;;;                                         or ssize_t (sign-extended there); :i64 is 64 bits on both (off_t, uint64_t)
 ;;;;                                         :void; :weak where a platform may lack it (its slot is then 0:
 ;;;;                                         test (import-value NAME) before calling it)
 ;;;;   (defdata NAME BYTES [ALIGN])          zero-filled writable bytes in __DATA
@@ -166,6 +169,9 @@
   (functions nil)                           ; defun / defasm names in order, for the symbol table
   (entry nil))
 
+;; ARM64_32 (a watch: 32-bit pointers in 64-bit registers, ILP32): a pointer in memory is 4 bytes, so a GOT slot is, and
+;; it is loaded with LDR Wd (which zero-extends).  Set around COMPILE-SHIM and BUILD-MACHO together.
+(defvar *ilp32* nil)
 (defvar *obj*)
 (defvar *consts*)      ; name -> value
 (defvar *macros*)      ; name -> expander function (form -> form)
@@ -191,9 +197,11 @@
   (reloc :adrp target) (emit (logior #x90000000 (reg rd)))
   (reloc :add-lo12 target) (emit (enc-addsub-imm 0 rd rd 0)))
 (defun emit-adrp-ldr (rd target)
-  "Xd = the 8-byte word at TARGET (ADRP + LDR :lo12, scaled)."
+  "Xd = the pointer at TARGET (ADRP + LDR :lo12, scaled): an 8-byte word, or under *ILP32* a 4-byte one, zero-extended."
   (reloc :adrp target) (emit (logior #x90000000 (reg rd)))
-  (reloc :ldr64-lo12 target) (emit (enc-ldst-uimm t 3 rd rd 0)))
+  (if *ilp32*
+      (progn (reloc :ldr32-lo12 target) (emit (enc-ldst-uimm t 2 rd rd 0)))
+      (progn (reloc :ldr64-lo12 target) (emit (enc-ldst-uimm t 3 rd rd 0)))))
 
 (defun emit-li (rd value)
   "Load the 64-bit VALUE (any integer, taken mod 2^64) into Xd."
@@ -351,6 +359,8 @@
   (when (plusp pop) (emit-add-imm-big :sp :sp pop))
   (ecase result
     ((:i64 :data) nil)
+    ((:ptr :size) (when *ilp32* (emit (enc-uxtw 0 0))))
+    (:long (when *ilp32* (emit (enc-sxtw 0 0))))
     (:i32 (emit (enc-sxtw 0 0)))
     (:u32 (emit (enc-uxtw 0 0)))
     (:u8 (emit (u32 (logior #x92401C00 (ash 0 5) 0)))) ; and x0, x0, #0xff
@@ -495,7 +505,7 @@
                                           ;; arguments (and the outgoing area, if any)
                                           (let ((n (length cargs)) (stk (max 0 (- (length cargs) 8))))
                                             (emit (enc-ldst-uimm t 3 16 :sp (+ (* 16 (ceiling (* 8 stk) 16)) (* 16 n)))))))))
-                 (cx-finish-call (+ pop 16) :i64))))
+                 (cx-finish-call (+ pop 16) :ptr))))          ; an id, most often: a pointer
     (t
      (let ((g (gethash op *globals*)))
        (cond ((and g (member (car g) '(:defun :asm)))

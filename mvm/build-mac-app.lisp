@@ -81,7 +81,7 @@
        (name (cl-user::app-env "MODUS_MAC_NAME" "modus"))
        (bundle-id (cl-user::app-env "MODUS_MAC_BUNDLE_ID" "org.modus-lisp.modus"))
        (icon (cl-user::app-env "MODUS_MAC_ICON"))
-       (forms (list* (list 'defconst 'default-slide slide) '(defconst in-place 0) '(defconst preloaded 0)
+       (forms (list* (list 'defconst 'default-slide slide) '(defconst in-place 0) '(defconst preloaded 0) '(defconst tv 0)
                     (cl-user::app-host-forms "host/apple/shim-app.lisp" "host/macos/shim-mac.lisp")))
        (obj (compile-shim forms))
        (elf (cl-user::app-read image-path))

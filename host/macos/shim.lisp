@@ -132,6 +132,7 @@
 ;;; --------------------------------------------------------------------- state ----
 
 (defextern modus-image)                 ; __TEXT,__modus: the ELF
+(defdata no-altstack 8)          ; set by a host whose system has no sigaltstack (a TV: shim-ios.lisp)
 (defdata jit-regions 1024)              ; 64 x (lo, hi)
 (defdata n-jit 8)
 (defdata data-slice-lo 8)
@@ -437,6 +438,9 @@
 ;;; sigaltstack: Linux stack_t { sp, int flags, size }, Darwin's { sp, size, int flags };
 ;;; SS_DISABLE is 2 on Linux and 4 here.
 (defun dx-sigaltstack (nw old)
+  (when (ld64 (addr no-altstack))                  ; none here (a TV): a fault is handled on the faulting stack
+    (when old (ccall c-memset old 0 24))
+    (return 0))
   (with-buffers ((dn 24) (dold 24))
     (when nw
       (st64 dn (ld64 nw 0))
@@ -609,6 +613,7 @@
         (lx-tid (ld64 id)))))
 
 (defun new-altstack ()
+  (when (ld64 (addr no-altstack)) (return 0))
   (with-buffers ((ss 24))
     (st64 ss (ccall c-malloc #x10000))
     (st64 ss #x10000 8)

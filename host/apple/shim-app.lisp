@@ -762,9 +762,7 @@
         out)))
 
 (defun image-thread (unused)
-  (let ((ss (ccall c-calloc 1 24)))                              ; sigaltstack is per thread
-    (st64 ss (ccall c-malloc 65536)) (st64 ss 65536 8)
-    (ccall c-sigaltstack ss 0))
+  (new-altstack)                                                 ; sigaltstack is per thread
   (ccall c-pthread-setspecific (ld64 (addr tstate-key)) (ccall c-calloc 1 32))
   (modus-enter (ld64 (addr image-start)) (ld64 (addr image-start) 8))
   0)

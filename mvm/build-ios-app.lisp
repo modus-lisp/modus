@@ -25,12 +25,13 @@
 ;;;;                        Mac's shared cache, for the Simulator); MODUS_CORE a world whose compiled code they carry
 ;;;;   MODUS_IOS_DEVICE     1: for an iPhone itself (in place, platform iOS): the bundle is left for macho-sign to
 ;;;;                        sign, with the provisioning profile's entitlements
-;;;;
-;;;; Not yet: the TV.
+;;;;   MODUS_IOS_TV         1: the same app for an Apple TV (tvOS, or its Simulator): the desk driven by the remote
+;;;;                        (vessel's darwin-host.lisp), HOME in Library/Caches (shim-ios.lisp).  No icon yet: a TV's is
+;;;;                        a layered brand-asset set, which only an asset catalog (Assets.car) carries
 
 (load (merge-pathnames "apple-app.lisp" (make-pathname :name nil :type nil :defaults (truename *load-truename*))))
 
-(defun ios-plist (bundle-id name rotates &optional icon device)
+(defun ios-plist (bundle-id name rotates &optional icon device tv)
   (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\"><dict>
@@ -42,7 +43,8 @@
   <key>CFBundleVersion</key><string>1</string>
   <key>CFBundleShortVersionString</key><string>0.1</string>
   <key>MinimumOSVersion</key><string>18.0</string>
-  <key>LSRequiresIPhoneOS</key><true/>
+~:[  <key>LSRequiresIPhoneOS</key><true/>
+~;~]
   <key>NSMicrophoneUsageDescription</key><string>~a listens when you ask it to.</string>
   <key>NSCameraUsageDescription</key><string>~a takes photos and video when you ask it to.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>~a uses where you are when you ask.</string>
@@ -58,7 +60,7 @@
 ~]  <key>UILaunchScreen</key><dict/>
   <key>UIFileSharingEnabled</key><true/>
   <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-  <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+  <key>UIDeviceFamily</key><array>~:[<integer>1</integer><integer>2</integer>~;<integer>3</integer>~]</array>
   <key>UIApplicationSceneManifest</key><dict>
     <key>UIApplicationSupportsMultipleScenes</key><false/>
     <key>UISceneConfigurations</key><dict>
@@ -68,10 +70,11 @@
       </dict></array>
     </dict>
   </dict>
-  <key>CFBundleSupportedPlatforms</key><array><string>~:[iPhoneSimulator~;iPhoneOS~]</string></array>
+  <key>CFBundleSupportedPlatforms</key><array><string>~a</string></array>
 ~:[~;  <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
 ~]</dict></plist>
-" bundle-id name name name name name name name name name rotates icon device device))
+" bundle-id name name tv name name name name name name name (and rotates (not tv)) (and icon (not tv)) tv
+  (if tv (if device "AppleTVOS" "AppleTVSimulator") (if device "iPhoneOS" "iPhoneSimulator")) device))
 
 (in-package :modus.macho)
 
@@ -81,6 +84,7 @@
        (bundle-id (cl-user::app-env "MODUS_IOS_BUNDLE_ID" "org.modus-lisp.modus"))
        (name (cl-user::app-env "MODUS_IOS_NAME" "modus"))
        (device (equal (cl-user::app-env "MODUS_IOS_DEVICE") "1"))
+       (tv (equal (cl-user::app-env "MODUS_IOS_TV") "1"))
        (in-place (or device (equal (cl-user::app-env "MODUS_IOS_IN_PLACE") "1")))
        (place (parse-integer (cl-user::app-env "MODUS_IOS_PLACE" "0") :radix 16))
        (elf (cl-user::app-read image-path))
@@ -89,6 +93,7 @@
                                                 (values nil nil))
   (let* ((forms (list* (list 'defconst 'default-slide slide)
                        (list 'defconst 'in-place (if in-place 1 0)) (list 'defconst 'preloaded (if preloaded 1 0))
+                       (list 'defconst 'tv (if tv 1 0))
                        (cl-user::app-host-forms "host/apple/shim-app.lisp" "host/ios/shim-ios.lisp")))
          (obj (compile-shim forms))
          (sha #'cl-user::app-sha256))
@@ -96,7 +101,7 @@
   (multiple-value-bind (bytes layout)
       ;; THE SIMULATOR'S ENTITLEMENTS, in a section of the binary as Xcode puts them: without an application
       ;; identifier and its keychain group every keychain write is refused (errSecMissingEntitlement)
-      (build-macho obj elf :ident "modus" :sha256 sha :platform (if device 2 7) :minos #x00120000 :sdk #x001B0200
+      (build-macho obj elf :ident "modus" :sha256 sha :platform (if tv (if device 3 8) (if device 2 7)) :minos #x00120000 :sdk #x001B0200
                            :in-place segments :base (+ #x100000000 place)
                            :entitlements (and (not device) (map '(vector (unsigned-byte 8)) #'char-code
                                               (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
@@ -116,11 +121,11 @@
     (cl-user::app-executable (concatenate 'string app "/modus"))
     (with-open-file (o (concatenate 'string app "/Info.plist") :direction :output :if-exists :supersede)
       (write-string (cl-user::ios-plist bundle-id name (equal (cl-user::app-env "MODUS_IOS_ROTATES") "1")
-                                        (cl-user::app-env "MODUS_IOS_ICON") device)
+                                        (cl-user::app-env "MODUS_IOS_ICON") device tv)
                     o))
     ;; THE ICON: the one picture under each name the plist gives, at each scale; the system scales it to fit
     (let ((icon (cl-user::app-env "MODUS_IOS_ICON")))
-      (when icon
+      (when (and icon (not tv))
         (dolist (f '("AppIcon60x60@2x.png" "AppIcon60x60@3x.png" "AppIcon76x76@2x~ipad.png" "AppIcon60x60@2x~ipad.png"))
           (cl-user::app-copy icon (concatenate 'string app "/" f)))))
     (dolist (f (let ((s (cl-user::app-env "MODUS_IOS_FILES" "")))

@@ -18,6 +18,9 @@
 (defstring s-enc-open-urls "v@:@@")
 (defstring s-documents-log "/Documents/modus.log")
 (defstring s-home "HOME")
+(defstring s-caches "/Library/Caches")
+(defstring s-documents "/Documents")
+(defimport c-setenv "_setenv" :i32)
 (defstring s-launch "
 ---- modus launch ----
 ")
@@ -71,11 +74,32 @@
               (ccall c-dup2 fd 1) (ccall c-dup2 fd 2) (ccall c-close fd)
               (say (addr s-launch)))))))))
 
+;; A TV GIVES AN APP NO DOCUMENTS: its container's Documents cannot be written, and only Caches (which the system may
+;; clear when space runs low) and tmp can.  So HOME is moved to Library/Caches, with a Documents folder of its own,
+;; before anything reads it: the log, and the image's HOME/Documents, land there.
+(defun home-in-caches ()
+  (let ((home (ccall c-getenv (addr s-home))))
+    (when home
+      (with-buffers ((path 1100))
+        (let ((n (ccall c-strlen home)))
+          (when (< n 1000)
+            (ccall c-memcpy path home n)
+            (ccall c-memcpy (+ path n) (addr s-caches) 16)               ; with its NUL
+            (ccall c-mkdirat -2 path 493)                                 ; AT_FDCWD, 0755
+            (let ((m (ccall c-strlen path)))
+              (ccall c-memcpy (+ path m) (addr s-documents) 11)
+              (ccall c-mkdirat -2 path 493)
+              (st8 (+ path m) 0))
+            (ccall c-setenv (addr s-home) path 1)))))))
+
 ;; UIKit's own frameworks, before the delegates are made
 (defun ui-frameworks ()
   (when (= (ccall c-dlopen (addr s-uikit) 1) 0) (say (addr s-no-ui)) (ccall c-exit 1)))
 
 (defun main (argc argv envp apple)
+  (when (= tv 1)
+    (st64 (addr no-altstack) 1)                     ; sigaltstack is prohibited on tvOS
+    (home-in-caches))
   (log-to-documents)
   (launch argc argv envp)
   (callptr (ios-fn 11 (addr s-ui-application-main)) (ld64 (addr g-argc)) (ld64 (addr g-argv)) 0

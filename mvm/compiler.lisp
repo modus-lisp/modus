@@ -11931,9 +11931,9 @@
               (or (integerp x) (and (or (and x (symbolp x)) (consp x)) (%expr-width x env)))
               (list 'logand x (- dv 1))))))
 
-(defun %floor-pow2-divisor (form env)
+(defun %floor-pow2-divisor (form env &optional any-x)
   "K when FORM is (CL:FLOOR X D) with D = 2^K, K >= 1 -- a literal, or a constant whose value is one --
-   and X provably a fixnum (as %MOD-POW2-REWRITE asks), else NIL."
+   and X provably a fixnum (as %MOD-POW2-REWRITE asks), or whatever X is when ANY-X; else NIL."
   (and (consp form) (symbolp (car form))
        (eq (symbol-package (car form)) (find-package "COMMON-LISP"))
        (string= (symbol-name (car form)) "FLOOR")
@@ -11942,7 +11942,8 @@
               (dv (cond ((integerp d) d)
                         ((and d (symbolp d) (not (env-lookup env d))) (%const-int-value d)))))
          (and (integerp dv) (> dv 1) (= (logand dv (- dv 1)) 0)
-              (or (integerp x) (and (or (and x (symbolp x)) (consp x)) (%expr-width x env)))
+              (or any-x
+                  (integerp x) (and (or (and x (symbolp x)) (consp x)) (%expr-width x env)))
               (- (integer-length dv) 1)))))
 
 (defun %floor-pow2-rewrite (form env)
@@ -11953,11 +11954,18 @@
    CPU with no divide instruction (ARMv5, ARMv4: a Psion's ARM710T) is a shift-and-subtract loop:
    glass's station clock divides by +SC-ONE+ = 4096 and +SC-SUB+ = 16 a pixel, and those loops were
    13% of its frame.  NIL otherwise."
-  (let ((k (%floor-pow2-divisor form env)))
+  (let ((k (%floor-pow2-divisor form env t)))
     (and k
-         (let ((g (%mvm-gensym "FP2")))
-           `(let ((,g ,(cadr form)))
-              (values (ash ,g ,(- k)) (logand ,g ,(- (ash 1 k) 1))))))))
+         (let ((g (%mvm-gensym "FP2")) (m (- (ash 1 k) 1)))
+           (if (%floor-pow2-divisor form env)
+               `(let ((,g ,(cadr form)))
+                  (values (ash ,g ,(- k)) (logand ,g ,m)))
+               ;; X not provably a fixnum -- a sum of products, say, which the width inference cannot
+               ;; bound: the shift when it IS one at run time, FLOOR's general path when not.
+               `(let ((,g ,(cadr form)))
+                  (if (fixnump ,g)
+                      (values (ash ,g ,(- k)) (logand ,g ,m))
+                      (%floor2 ,g ,(ash 1 k)))))))))
 
 (defun compile-compound (form env dest)
   "Compile a compound form (operator . args)"

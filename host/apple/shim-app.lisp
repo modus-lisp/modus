@@ -187,13 +187,13 @@
 ;; 1044: wait for DONE, MS milliseconds at most -- answering, if SERVE, a callback that comes meanwhile (its address
 ;; is returned, for the image to answer and wait again); 0 done, -1 timed out
 (defun ios-mailbox-wait (done ms serve)
-  (with-buffers ((ts 16))
+  (with-buffers ((ts 16))                                       ; a Darwin timespec: two longs (4 bytes on a watch)
     (ccall c-clock-gettime 0 ts)                                 ; CLOCK_REALTIME
-    (st64 ts (+ (ld64 ts) (sdiv ms 1000)))
-    (st64 ts (+ (ld64 ts 8) (* (- ms (* 1000 (sdiv ms 1000))) 1000000)) 8)
-    (when (>= (ld64 ts 8) 1000000000)
-      (st64 ts (+ (ld64 ts) 1))
-      (st64 ts (- (ld64 ts 8) 1000000000) 8))
+    (st-ptr ts (+ (ld-long ts) (sdiv ms 1000)))
+    (st-ptr ts (+ (ld-long ts (ptr-bytes)) (* (- ms (* 1000 (sdiv ms 1000))) 1000000)) (ptr-bytes))
+    (when (>= (ld-long ts (ptr-bytes)) 1000000000)
+      (st-ptr ts (+ (ld-long ts) 1))
+      (st-ptr ts (- (ld-long ts (ptr-bytes)) 1000000000) (ptr-bytes)))
     (mb-acquire)
     (when (and serve (= (ld64 (addr mb-image-known)) 0))
       (st64 (addr mb-image) (ccall c-pthread-self))
@@ -281,8 +281,8 @@
 (defun callback-core (args kind cb)
   (ccall c-memset cb 0 cb-size)
   (let ((h (if (= kind 2)
-               (ld64 (ld64 args) 32)
-               (if (/= (ld64 args) 0) (handler-for (ld64 args) (ld64 args 8)) 0))))
+               (ld64 (c-ptr (ld64 args)) 32)
+               (if (/= (c-ptr (ld64 args)) 0) (handler-for (c-ptr (ld64 args)) (c-ptr (ld64 args 8))) 0))))
     (when h
       (st64 cb h)
       (ccall c-memcpy (+ cb 8) args 96)                         ; x0..x7, d0..d3
@@ -476,9 +476,10 @@
         (st64 (addr a-rd) (+ (ld64 (addr a-rd)) (if (u< n avail) n avail)))
         (st64 (addr a-drained) t1)))))
 
-;; AudioQueueBuffer: +0 mAudioDataBytesCapacity (u32), +8 mAudioData, +16 mAudioDataByteSize (u32)
+;; AudioQueueBuffer: +0 mAudioDataBytesCapacity (u32), +8 mAudioData, +16 mAudioDataByteSize (u32); on a watch, whose
+;; pointers are 4 bytes, mAudioData +4 and mAudioDataByteSize +8
 (defun refill (u aq b)
-  (let* ((out (ld64 b 8)) (n (shr (ld32 b) 1)) (take 0))
+  (let* ((out (ld-ptr b (ptr-bytes))) (n (shr (ld32 b) 1)) (take 0))
     (audio-acquire)
     (let ((avail (- (ld64 (addr a-wr)) (ld64 (addr a-rd)))) (i 0) (rd (ld64 (addr a-rd))))
       (setq take (if (u< avail n) avail n))
@@ -489,7 +490,7 @@
       (when (and (u< take n) (/= (ld64 (addr a-wr)) 0)) (st64 (addr a-underruns) (+ (ld64 (addr a-underruns)) 1))))
     (audio-release)
     (ccall c-memset (+ out (* 2 take)) 0 (* 2 (- n take)))       ; dry: silence for the rest
-    (st32 b (* 2 n) 16)
+    (st32 b (* 2 n) (* 2 (ptr-bytes)))
     (callptr (audio-fn 2 (addr s-aq-enqueue)) aq b 0 0)
     0))
 
@@ -507,7 +508,7 @@
         (cat (ccall c-dlsym -2 (addr s-category-playback))))
     (when (and cls cat)
       (let ((session (msg0 cls (addr s-shared-instance))))
-        (callptr (ios-fn 0 (addr s-objc-msgsend)) session (sel (addr s-set-category)) (ld64 cat) 1 0)
+        (callptr (ios-fn 0 (addr s-objc-msgsend)) session (sel (addr s-set-category)) (ld-ptr cat) 1 0)
         (callptr (ios-fn 0 (addr s-objc-msgsend)) session (sel (addr s-set-active)) 1 0)))))
 
 (defun audio-open (rate channels)
@@ -525,12 +526,12 @@
     (st32 f (* 2 channels) 16) (st32 f 1 20) (st32 f (* 2 channels) 24)
     (st32 f channels 28) (st32 f 16 32)
     (when (/= (callptr (audio-fn 0 (addr s-aq-new)) f (addr refill) 0 0 0 0 qcell) 0) (return -5))
-    (st64 (addr a-queue) (ld64 qcell))
+    (st64 (addr a-queue) (ld-ptr qcell))
     ;; 40 ms a buffer: an iPhone takes ~1024 frames a cycle, and 10 ms buffers ran dry whenever a callback was late
     (let ((bytes (* (udiv rate 25) 2 channels)) (i 0))
       (while (< i 3)
-        (when (/= (callptr (audio-fn 1 (addr s-aq-alloc)) (ld64 qcell) bytes bcell) 0) (return -12))
-        (refill 0 (ld64 qcell) (ld64 bcell))
+        (when (/= (callptr (audio-fn 1 (addr s-aq-alloc)) (ld-ptr qcell) bytes bcell) 0) (return -12))
+        (refill 0 (ld-ptr qcell) (ld-ptr bcell))
         (setq i (+ i 1)))))
   (st64 (addr a-rate) rate) (st64 (addr a-channels) channels)
   (st64 (addr a-running) 0)
@@ -605,7 +606,7 @@
   (let ((slot (+ (addr kc-fns) (* 8 i))))
     (when (= (ld64 slot) 0) (ccall c-dlopen (addr s-security) 1) (st64 slot (ccall c-dlsym -2 name)))
     (ld64 slot)))
-(defun kc-const (name) (ld64 (ccall c-dlsym -2 name)))         ; a CFStringRef (or other) the framework exports
+(defun kc-const (name) (ld-ptr (ccall c-dlsym -2 name)))         ; a CFStringRef (or other) the framework exports
 
 (defun cfstr (s) (callptr (ios-fn 12 (addr s-cfstring-create)) 0 s #x08000100))
 
@@ -613,7 +614,8 @@
 (defun kc-dict (kv n)
   (with-buffers ((keys 64) (values 64))
     (let ((i 0))
-      (while (< i n) (st64 (+ keys (* 8 i)) (ld64 (+ kv (* 16 i)))) (st64 (+ values (* 8 i)) (ld64 (+ kv (* 16 i)) 8))
+      (while (< i n)                                           ; C arrays of pointers (4 bytes each on a watch)
+        (st-ptr (+ keys (* (ptr-bytes) i)) (ld64 (+ kv (* 16 i)))) (st-ptr (+ values (* (ptr-bytes) i)) (ld64 (+ kv (* 16 i)) 8))
         (setq i (+ i 1))))
     (callptr (kc-fn 0 (addr s-cf-dict-create)) 0 keys values n
              (ccall c-dlsym -2 (addr s-key-callbacks)) (ccall c-dlsym -2 (addr s-value-callbacks)))))
@@ -631,12 +633,12 @@
       (st64 kv (kc-const (addr s-k-match-limit)) 64) (st64 kv (kc-const (addr s-k-match-one)) 72)
       (let ((q (kc-dict kv 5)))
         (st64 out 0)
-        (when (and (= (callptr (kc-fn 4 (addr s-sec-copy-matching)) q out) 0) (ld64 out))
-          (let ((n (callptr (kc-fn 2 (addr s-cf-data-length)) (ld64 out))))
+        (when (and (= (callptr (kc-fn 4 (addr s-sec-copy-matching)) q out) 0) (ld-ptr out))
+          (let ((n (callptr (kc-fn 2 (addr s-cf-data-length)) (ld-ptr out))))
             (when (<= n cap)
-              (ccall c-memcpy buf (callptr (kc-fn 3 (addr s-cf-data-bytes)) (ld64 out)) n)
+              (ccall c-memcpy buf (callptr (kc-fn 3 (addr s-cf-data-bytes)) (ld-ptr out)) n)
               (setq r n)))
-          (callptr (kc-fn 8 (addr s-cf-release)) (ld64 out)))
+          (callptr (kc-fn 8 (addr s-cf-release)) (ld-ptr out)))
         (callptr (kc-fn 8 (addr s-cf-release)) q))
       (callptr (kc-fn 8 (addr s-cf-release)) service)
       (callptr (kc-fn 8 (addr s-cf-release)) account)
@@ -670,10 +672,11 @@
 
 (defun install-fault-report ()
   (new-altstack)
+  (when (ld64 (addr no-fatal-signals)) (return 0))   ; a real watch: a fault ends the app, with a crash report
   (with-buffers ((sa 16))
-    (st64 sa (addr ios-on-fault))
-    (st32 sa 0 8)
-    (st32 sa (logior #x40 #x1 #x10) 12)         ; SA_SIGINFO | SA_ONSTACK | SA_NODEFER
+    (st-ptr sa (addr ios-on-fault))
+    (st32 sa 0 (ptr-bytes))
+    (st32 sa (logior #x40 #x1 #x10) (+ (ptr-bytes) 4))   ; SA_SIGINFO | SA_ONSTACK | SA_NODEFER
     (ccall c-sigaction 11 sa 0) (ccall c-sigaction 10 sa 0) (ccall c-sigaction 4 sa 0)
     (ccall c-sigaction 5 sa 0) (ccall c-sigaction 8 sa 0))
   0)
@@ -741,14 +744,14 @@
       (when (< fd 0) (return 0))
       (let* ((buf (ccall c-calloc 1 65536)) (n (ccall c-read fd buf 65535)) (nv (ccall c-calloc 64 8)) (nc 1) (i 0) (start 0))
         (ccall c-close fd)
-        (st64 nv argv0)
+        (st-ptr nv argv0)                                        ; a C argv: pointers (4 bytes on a watch)
         (while (and (< i n) (< nc 63))
           (when (or (= (ld8 (+ buf i)) 10) (= (ld8 (+ buf i)) 13))
             (st8 (+ buf i) 0)
-            (when (> i start) (st64 (+ nv (* 8 nc)) (resolve-at (+ buf start))) (setq nc (+ nc 1)))
+            (when (> i start) (st-ptr (+ nv (* (ptr-bytes) nc)) (resolve-at (+ buf start))) (setq nc (+ nc 1)))
             (setq start (+ i 1)))
           (setq i (+ i 1)))
-        (when (and (> n start) (< nc 63)) (st64 (+ nv (* 8 nc)) (resolve-at (+ buf start))) (setq nc (+ nc 1)))
+        (when (and (> n start) (< nc 63)) (st-ptr (+ nv (* (ptr-bytes) nc)) (resolve-at (+ buf start))) (setq nc (+ nc 1)))
         (st64 count nc)
         nv))))
 
@@ -842,10 +845,10 @@
 ;; ENVP with NAME=VALUE (a string's address) added: a calloc'd array
 (defun env-with (envp s)
   (let ((n 0))
-    (while (ld64 (+ envp (* 8 n))) (setq n (+ n 1)))
+    (while (ld-ptr (+ envp (* (ptr-bytes) n))) (setq n (+ n 1)))
     (let ((ne (ccall c-calloc (+ n 2) 8)) (i 0))
-      (while (< i n) (st64 (+ ne (* 8 i)) (ld64 (+ envp (* 8 i)))) (setq i (+ i 1)))
-      (st64 (+ ne (* 8 n)) s)
+      (while (< i n) (st-ptr (+ ne (* (ptr-bytes) i)) (ld-ptr (+ envp (* (ptr-bytes) i)))) (setq i (+ i 1)))
+      (st-ptr (+ ne (* (ptr-bytes) n)) s)
       ne)))
 
 (defun launch (argc argv envp)
@@ -868,7 +871,7 @@
       (note-reserved (addr modus-arena) (addr modus-arena-end)))
     (with-buffers ((count 8))
       (when (= argc 1)
-        (let ((nv (read-args (ld64 argv) count)))
+        (let ((nv (read-args (ld-ptr argv) count)))
           (when nv (setq argv nv) (setq argc (ld64 count))))))
     (let* ((ph (+ img (ld64 img 32)))
            (vaddr (+ (ld64 ph 16) slide)) (filesz (ld64 ph 32)) (memsz (ld64 ph 40))
@@ -899,9 +902,9 @@
              (stack (ccall c-mmap 0 stack-size 3 #x1002 -1 0))
              (envc 0) (total 0) (i 0))
         (when (= stack -1) (die (addr s-stack) (errno)))
-        (while (ld64 (+ envp (* 8 envc))) (setq envc (+ envc 1)))
+        (while (ld-ptr (+ envp (* (ptr-bytes) envc))) (setq envc (+ envc 1)))
         (while (< i (+ argc envc))
-          (let ((s (if (< i argc) (ld64 (+ argv (* 8 i))) (ld64 (+ envp (* 8 (- i argc)))))))
+          (let ((s (if (< i argc) (ld-ptr (+ argv (* (ptr-bytes) i))) (ld-ptr (+ envp (* (ptr-bytes) (- i argc)))))))
             (setq total (+ total (logand (+ (ccall c-strlen s) 1 15) -16))))
           (setq i (+ i 1)))
         (let* ((strs (ccall c-mmap 0 (+ total 16) 3 #x1002 -1 0))
@@ -913,7 +916,7 @@
           (setq i 0)
           (while (< i (+ argc envc))
             (when (= i argc) (st64 (+ sp (* 8 k)) 0) (setq k (+ k 1)))
-            (let* ((s (if (< i argc) (ld64 (+ argv (* 8 i))) (ld64 (+ envp (* 8 (- i argc))))))
+            (let* ((s (if (< i argc) (ld-ptr (+ argv (* (ptr-bytes) i))) (ld-ptr (+ envp (* (ptr-bytes) (- i argc))))))
                    (n (+ (ccall c-strlen s) 1)))
               (ccall c-memcpy at s n)
               (st64 (+ sp (* 8 k)) at)

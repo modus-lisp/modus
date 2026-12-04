@@ -28,8 +28,12 @@
 ;;;;   MODUS_IOS_TV         1: the same app for an Apple TV (tvOS, or its Simulator): the desk driven by the remote
 ;;;;                        (vessel's darwin-host.lisp), HOME in Library/Caches (shim-ios.lisp).  No icon yet: a TV's is
 ;;;;                        a layered brand-asset set, which only an asset catalog (Assets.car) carries
-;;;;   MODUS_IOS_WATCH      1: for the watch (its Simulator, so far): the same host, on watchOS's own UIKit -- private there
-;;;;                        (watchOS's public UI is SwiftUI, which only Swift can drive), but the one SwiftUI runs on
+;;;;   MODUS_IOS_WATCH      1: for the watch: the same host, on watchOS's own UIKit -- private there
+;;;;                        (watchOS's public UI is SwiftUI, which only Swift can drive), but the one SwiftUI runs on.
+;;;;                        With MODUS_IOS_DEVICE, a real watch: arm64_32, 32-bit pointers in a 4 GB address space -- the
+;;;;                        host compiled and written under *ILP32*, its __TEXT just above a 16 KB __PAGEZERO, and the
+;;;;                        image (linked above 4 GB, as every hosted layout is) placed below 2 GB by a negative
+;;;;                        MODUS_IOS_PLACE (docs/macos-hosting.md, "On a real watch")
 
 (load (merge-pathnames "apple-app.lisp" (make-pathname :name nil :type nil :defaults (truename *load-truename*))))
 
@@ -119,7 +123,8 @@
        (in-place (or device (equal (cl-user::app-env "MODUS_IOS_IN_PLACE") "1")))
        (place (parse-integer (cl-user::app-env "MODUS_IOS_PLACE" "0") :radix 16))
        (elf (cl-user::app-read image-path))
-       (core (let ((c (cl-user::app-env "MODUS_CORE"))) (and in-place c (cl-user::app-read c)))))
+       (core (let ((c (cl-user::app-env "MODUS_CORE"))) (and in-place c (cl-user::app-read c))))
+       (*ilp32* (and watch device)))
   (multiple-value-bind (segments preloaded) (if in-place (cl-user::app-in-place-segments elf :core core :place place)
                                                 (values nil nil))
   (let* ((forms (list* (list 'defconst 'default-slide slide)
@@ -134,7 +139,7 @@
       ;; identifier and its keychain group every keychain write is refused (errSecMissingEntitlement)
       (build-macho obj elf :ident "modus" :sha256 sha :platform (cond (watch (if device 4 9)) (tv (if device 3 8)) (t (if device 2 7)))
                            :minos (if watch #x000A0000 #x00120000) :sdk #x001B0200
-                           :in-place segments :base (+ #x100000000 place)
+                           :in-place segments :base (if *ilp32* +page+ (+ #x100000000 place))
                            :entitlements (and (not device) (map '(vector (unsigned-byte 8)) #'char-code
                                               (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">

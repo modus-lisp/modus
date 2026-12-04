@@ -658,18 +658,25 @@
 
 ;;; ---- the executable's signature -----------------------------------------------------------------------------------
 
+(defun macho-word (buf)
+  "BUF's word: 8 for a 64-bit Mach-O, 4 for a 32-bit one (arm64_32, a watch: mach_header, LC_SEGMENT)."
+  (case (get-le buf 0 4)
+    (#xFEEDFACF 8)
+    (#xFEEDFACE 4)
+    (t (error "macho-sign: not a Mach-O"))))
+
 (defun macho-layout (buf)
   "BUF's (values sig-off sig-size cmd-at linkedit-at text-filesize): its LC_CODE_SIGNATURE and __LINKEDIT
-   commands' offsets, and __TEXT's file size (the executable segment's limit)."
-  (unless (= (get-le buf 0 4) #xFEEDFACF) (error "macho-sign: not a 64-bit Mach-O"))
-  (let ((at 32) (sig-cmd nil) (linkedit nil) (text 0))
+   commands' offsets, and __TEXT's file size (the executable segment's limit).  A segment command's vmaddr, vmsize,
+   fileoff and filesize are words from +24: 8 bytes each in LC_SEGMENT_64, 4 in LC_SEGMENT."
+  (let* ((w (macho-word buf)) (at (if (= w 8) 32 28)) (sig-cmd nil) (linkedit nil) (text 0))
     (dotimes (i (get-le buf 16 4))
       (let ((cmd (get-le buf at 4)) (size (get-le buf (+ at 4) 4)))
-        (case cmd
-          (#x19 (let ((name (map 'string #'code-char (remove 0 (subseq buf (+ at 8) (+ at 24))))))
-                  (cond ((string= name "__LINKEDIT") (setf linkedit at))
-                        ((string= name "__TEXT") (setf text (get-le buf (+ at 48) 8))))))
-          (#x1D (setf sig-cmd at)))
+        (cond ((= cmd (if (= w 8) #x19 #x1))
+               (let ((name (map 'string #'code-char (remove 0 (subseq buf (+ at 8) (+ at 24))))))
+                 (cond ((string= name "__LINKEDIT") (setf linkedit at))
+                       ((string= name "__TEXT") (setf text (get-le buf (+ at 24 (* 3 w)) w))))))
+              ((= cmd #x1D) (setf sig-cmd at)))
         (incf at size)))
     (unless (and sig-cmd linkedit) (error "macho-sign: no LC_CODE_SIGNATURE or __LINKEDIT"))
     (values (get-le buf (+ sig-cmd 8) 4) (get-le buf (+ sig-cmd 12) 4) sig-cmd linkedit text)))
@@ -708,7 +715,7 @@
 
 (defun sign-macho (buf &key identifier team common-name chain signer info-plist resources entitlements
                          entitlements-der)
-  "BUF (a 64-bit Mach-O with an LC_CODE_SIGNATURE) signed anew: a fresh array.  INFO-PLIST and RESOURCES the
+  "BUF (a Mach-O, 64- or 32-bit, with an LC_CODE_SIGNATURE) signed anew: a fresh array.  INFO-PLIST and RESOURCES the
    octets the special slots name; ENTITLEMENTS an XML plist's octets, ENTITLEMENTS-DER their DER blob."
   (multiple-value-bind (sig-off old-size sig-cmd linkedit text) (macho-layout buf)
     (declare (ignore old-size))
@@ -729,9 +736,9 @@
            (out (make-array (+ sig-off room) :element-type '(unsigned-byte 8) :initial-element 0)))
       (replace out buf :end2 sig-off)
       (put-le out (+ sig-cmd 12) 4 room)
-      (let ((fileoff (get-le out (+ linkedit 40) 8)))
-        (put-le out (+ linkedit 48) 8 (- (+ sig-off room) fileoff))                       ; filesize
-        (put-le out (+ linkedit 32) 8 (* 16384 (ceiling (- (+ sig-off room) fileoff) 16384))))   ; vmsize
+      (let* ((w (macho-word out)) (fileoff (get-le out (+ linkedit 24 (* 2 w)) w)))
+        (put-le out (+ linkedit 24 (* 3 w)) w (- (+ sig-off room) fileoff))                       ; filesize
+        (put-le out (+ linkedit 24 w) w (* 16384 (ceiling (- (+ sig-off room) fileoff) 16384))))   ; vmsize
       (let* ((cd (code-directory out sig-off :identifier identifier :team (and signer team) :special special
                                              :flags (if signer 0 2) :text-limit text))
              (cms (if signer (cms-signature cd chain signer) #()))

@@ -103,6 +103,9 @@
   (when (= tv 1)
     (st64 (addr no-altstack) 1)                     ; sigaltstack is prohibited on tvOS
     (home-in-caches))
+  (when (ilp32-p)                                   ; a real watch: no sigaltstack, and sigaction on a fatal signal
+    (st64 (addr no-altstack) 1)                     ; kills the app ("not supported") -- a fault there ends it
+    (st64 (addr no-fatal-signals) 1))
   (log-to-documents)
   (launch argc argv envp)
   (callptr (ios-fn 11 (addr s-ui-application-main)) (ld64 (addr g-argc)) (ld64 (addr g-argv)) 0

@@ -42,6 +42,20 @@
   `(let ((%r ,form)) (if (< %r 0) (neg-errno) %r)))
 (defmacro set-or (var bits) `(setq ,var (logior ,var ,bits)))
 
+;;; A POINTER, A LONG, A size_t IN C'S MEMORY is 8 bytes on arm64 and 4 on a watch (arm64_32, *ILP32*: the macros
+;;; expand as the build compiles, with it bound).  The shim's own data (its DEFDATA words, the image's Linux
+;;; structures) stays 8-byte words everywhere; what C lays out -- an argv, a pthread_key_t written back, a Darwin
+;;; struct's pointer and long fields -- goes through these.
+(defmacro ptr-bytes () (if *ilp32* 4 8))
+(defmacro ld-ptr (a &optional (off 0)) (if *ilp32* `(ld32 ,a ,off) `(ld64 ,a ,off)))
+(defmacro st-ptr (a v &optional (off 0)) (if *ilp32* `(st32 ,a ,v ,off) `(st64 ,a ,v ,off)))
+(defmacro ld-long (a &optional (off 0)) (if *ilp32* `(lds32 ,a ,off) `(ld64 ,a ,off)))   ; a long, a time_t: signed
+(defmacro ilp32-p () (if *ilp32* 1 0))
+(defmacro ilp32-else (narrow wide) (if *ilp32* narrow wide))                                ; an offset, a size
+;; a pointer C handed over in a register: on a watch only its low half is the pointer's (AAPCS64's ILP32 leaves the
+;; rest unspecified), so it is cut there before it is compared or followed
+(defmacro c-ptr (v) (if *ilp32* `(zext32 ,v) v))
+
 (defconst page16k #x4000)
 (defconst linux-at-fdcwd -100)
 (defconst darwin-at-fdcwd -2)
@@ -55,7 +69,7 @@
 (defimport c-lseek "_lseek" :i64)
 (defimport c-fstatat "_fstatat" :i32)
 (defimport c-fstat "_fstat" :i32)
-(defimport c-mmap "_mmap" :ptr)
+(defimport c-mmap "_mmap" :long)   ; :long: MAP_FAILED, (void *)-1, stays -1 on a watch (its maps lie below 2 GB)
 (defimport c-munmap "_munmap" :i32)
 (defimport c-mprotect "_mprotect" :i32)
 (defimport c-mlock "_mlock" :i32)
@@ -132,7 +146,8 @@
 ;;; --------------------------------------------------------------------- state ----
 
 (defextern modus-image)                 ; __TEXT,__modus: the ELF
-(defdata no-altstack 8)          ; set by a host whose system has no sigaltstack (a TV: shim-ios.lisp)
+(defdata no-altstack 8)          ; set by a host whose system has no sigaltstack (a TV, a watch: shim-ios.lisp)
+(defdata no-fatal-signals 8)     ; set where sigaction on SEGV/BUS/ILL/TRAP/FPE kills the app (a real watch)
 (defdata jit-regions 1024)              ; 64 x (lo, hi)
 (defdata n-jit 8)
 (defdata data-slice-lo 8)
@@ -278,11 +293,16 @@
     (when (logtest f #x100) (set-or o #x20))        ; AT_SYMLINK_NOFOLLOW
     (when (logtest f #x200) (set-or o #x80))        ; AT_REMOVEDIR
     o))
+(defun dx-timespec (l d)                 ; a Linux timespec (two 8-byte words) -> Darwin's, where a long is 4 bytes
+  (st-ptr d (ld64 l)) (st-ptr d (ld64 l 8) (ptr-bytes)))
+(defun lx-timespec (d l)
+  (st64 l (ld-long d)) (st64 l (ld-long d (ptr-bytes)) 8))
 (defun dx-clock (c)
   (cond ((= c 0) 0) ((= c 1) 6) ((= c 2) 12) ((= c 3) 16) ((= c 4) 4) ((= c 7) 6) (t 0)))
 
 (defun to-lx-stat (s l)
-  "Darwin struct stat (arm64, 144 bytes) at S -> Linux aarch64 struct stat (128) at L."
+  "Darwin struct stat (arm64, 144 bytes; arm64_32, 112: its timespecs are two longs, 4 bytes each) at S -> Linux
+   aarch64 struct stat (128) at L."
   (ccall c-memset l 0 128)
   (st64 l (lds32 s 0) 0)                 ; dev
   (st64 l (ld64 s 8) 8)                  ; ino
@@ -291,13 +311,23 @@
   (st32 l (ld32 s 16) 24)                ; uid
   (st32 l (ld32 s 20) 28)                ; gid
   (st64 l (lds32 s 24) 32)               ; rdev
-  (st64 l (ld64 s 96) 48)                ; size
-  (st32 l (ld32 s 112) 56)               ; blksize
-  (st64 l (ld64 s 104) 64)               ; blocks
-  (st64 l (ld64 s 32) 72) (st64 l (ld64 s 40) 80)     ; atime
-  (st64 l (ld64 s 48) 88) (st64 l (ld64 s 56) 96)     ; mtime
-  (st64 l (ld64 s 64) 104) (st64 l (ld64 s 72) 112)   ; ctime
+  (if (ilp32-p)
+      (progn
+        (st64 l (ld64 s 64) 48)                             ; size (an off_t, 8-aligned)
+        (st32 l (ld32 s 80) 56)                             ; blksize
+        (st64 l (ld64 s 72) 64)                             ; blocks
+        (st64 l (lds32 s 28) 72) (st64 l (lds32 s 32) 80)   ; atime
+        (st64 l (lds32 s 36) 88) (st64 l (lds32 s 40) 96)   ; mtime
+        (st64 l (lds32 s 44) 104) (st64 l (lds32 s 48) 112))   ; ctime
+      (progn
+        (st64 l (ld64 s 96) 48)                             ; size
+        (st32 l (ld32 s 112) 56)                            ; blksize
+        (st64 l (ld64 s 104) 64)                            ; blocks
+        (st64 l (ld64 s 32) 72) (st64 l (ld64 s 40) 80)     ; atime
+        (st64 l (ld64 s 48) 88) (st64 l (ld64 s 56) 96)     ; mtime
+        (st64 l (ld64 s 64) 104) (st64 l (ld64 s 72) 112))) ; ctime
   0)
+
 
 ;;; ------------------------------------------------------------------- JIT ----
 
@@ -401,7 +431,7 @@
 ;;; rt_sigaction.  SIGSEGV/BUS/FPE/ILL stay the shim's own (ON-FAULT): what the image
 ;;; registers for them is kept and chained to, with Linux's siginfo and ucontext, which its
 ;;; fault stub reads.  Linux struct sigaction: handler, flags, restorer, mask (8 bytes each).
-;;; Darwin's: handler, sa_mask (u32 @8), sa_flags (int @12).
+;;; Darwin's: handler, sa_mask (u32 @8), sa_flags (int @12); on a watch the handler is 4 bytes: mask @4, flags @8.
 (defun dx-rt-sigaction (lsig nw old)
   (let* ((sig (dx-sig lsig)) (slot (fault-slot sig)))
     (when (>= slot 0)
@@ -419,20 +449,20 @@
           (when (logtest fl #x10000000) (set-or f #x2))    ; SA_RESTART
           (when (logtest fl #x40000000) (set-or f #x10))   ; SA_NODEFER
           (when (logtest fl #x80000000) (set-or f #x4))    ; SA_RESETHAND
-          (st64 dn (ld64 nw 0))
-          (st32 dn (dx-sigset (ld64 nw 24)) 8)
-          (st32 dn f 12)))
+          (st-ptr dn (ld64 nw 0))
+          (st32 dn (dx-sigset (ld64 nw 24)) (ptr-bytes))
+          (st32 dn f (+ (ptr-bytes) 4))))
       (when (< (ccall c-sigaction sig (if nw dn 0) dold) 0) (return (neg-errno)))
       (when old
-        (let ((df (ld32 dold 12)) (f 0))
+        (let ((df (ld32 dold (+ (ptr-bytes) 4))) (f 0))
           (when (logtest df #x40) (set-or f #x4))
           (when (logtest df #x10) (set-or f #x40000000))
           (when (logtest df #x2) (set-or f #x10000000))
           (when (logtest df #x1) (set-or f #x08000000))
-          (st64 old (ld64 dold 0))
+          (st64 old (ld-ptr dold 0))
           (st64 old f 8)
           (st64 old 0 16)
-          (st64 old (lx-sigset (ld32 dold 8)) 24)))
+          (st64 old (lx-sigset (ld32 dold (ptr-bytes))) 24)))
       0)))
 
 ;;; sigaltstack: Linux stack_t { sp, int flags, size }, Darwin's { sp, size, int flags };
@@ -555,17 +585,17 @@
   (let ((lvl (dx-sock-level level)) (o (dx-sock-opt level opt)))
     (when (< o 0) (return (if (= nr 208) 0 -92)))   ; unknown: accept a set, ENOPROTOOPT a get
     (when (and (= lvl #xFFFF) (or (= o #x1006) (= o #x1005)))
-      ;; a Linux timeval is two 64-bit words; Darwin's is { long tv_sec; int tv_usec }
+      ;; a Linux timeval is two 64-bit words; Darwin's is { long tv_sec; int tv_usec } -- 16 bytes, or 8 on a watch
       (with-buffers ((tv 16) (n 8))
         (ccall c-memset tv 0 16)
         (when (= nr 208)
-          (st64 tv (ld64 val))
-          (st32 tv (ld64 val 8) 8)
-          (return (ret-c (ccall c-setsockopt fd lvl o tv 16))))
-        (st32 n 16)
+          (st-ptr tv (ld64 val))
+          (st32 tv (ld64 val 8) (ptr-bytes))
+          (return (ret-c (ccall c-setsockopt fd lvl o tv (* 2 (ptr-bytes))))))
+        (st32 n (* 2 (ptr-bytes)))
         (when (< (ccall c-getsockopt fd lvl o tv n) 0) (return (neg-errno)))
-        (st64 val (ld64 tv))
-        (st64 val (lds32 tv 8) 8)
+        (st64 val (ld-long tv))
+        (st64 val (lds32 tv (ptr-bytes)) 8)
         (when lenp (st32 lenp 16))
         (return 0)))
     (when (= nr 208) (return (ret-c (ccall c-setsockopt fd lvl o val lenp))))
@@ -588,19 +618,30 @@
 ;;;   clone start: the context, then the delta @264 and the CHILD_CLEARTID word @272
 
 (defun tstate () (ccall c-pthread-getspecific (ld64 (addr tstate-key))))
-(defun set-delta (d) (ccall c-pthread-setspecific (ld64 (addr delta-key)) d))
-(defun get-delta () (ccall c-pthread-getspecific (ld64 (addr delta-key))))
+;;; WHERE A POINTER IS 4 BYTES (a watch) so is a TSD slot, and the image's 8-byte read at TPIDRRO_EL0 + 8*K spans slots
+;;; 2K and 2K+1: such an image is linked with K = 150 (hosted-layout-env MODUS_DARWIN_TSD_KEY), and the delta's halves
+;;; live in keys 300 (low) and 301 (high).
+(defun set-delta (d)
+  (ccall c-pthread-setspecific (ld64 (addr delta-key)) d)
+  (when (ilp32-p) (ccall c-pthread-setspecific (+ (ld64 (addr delta-key)) 1) (shr d 32))))
+(defun get-delta ()
+  (if (ilp32-p)
+      (logior (ccall c-pthread-getspecific (ld64 (addr delta-key)))
+              (shl (ccall c-pthread-getspecific (+ (ld64 (addr delta-key)) 1)) 32))
+      (ccall c-pthread-getspecific (ld64 (addr delta-key)))))
 
 (defun reserve-delta-key ()
   "Create pthread keys until we hold 300 (keys are handed out lowest-free-first)."
   (with-buffers ((k 8))
     (while 1
       (when (/= (ccall c-pthread-key-create k 0) 0) (die (addr s-key) 0))
-      (when (= (ld64 k) 300) (break))
-      (when (> (ld64 k) 300) (die (addr s-key-taken) (ld64 k))))
+      (when (= (ld-ptr k) 300) (break))
+      (when (> (ld-ptr k) 300) (die (addr s-key-taken) (ld-ptr k))))
     (st64 (addr delta-key) 300)
+    (when (ilp32-p)                                        ; and 301, the delta's high half (SET-DELTA)
+      (when (or (/= (ccall c-pthread-key-create k 0) 0) (/= (ld-ptr k) 301)) (die (addr s-key-taken) (ld-ptr k))))
     (when (/= (ccall c-pthread-key-create k 0) 0) (die (addr s-key) 1))
-    (st64 (addr tstate-key) (ld64 k))
+    (st64 (addr tstate-key) (ld-ptr k))
     0))
 
 (defun lx-tid (id) (let ((t1 (logand id #x7FFFFFFF))) (if t1 t1 1)))
@@ -615,9 +656,9 @@
 (defun new-altstack ()
   (when (ld64 (addr no-altstack)) (return 0))
   (with-buffers ((ss 24))
-    (st64 ss (ccall c-malloc #x10000))
-    (st64 ss #x10000 8)
-    (st32 ss 0 16)
+    (st-ptr ss (ccall c-malloc #x10000))
+    (st-ptr ss #x10000 (ptr-bytes))
+    (st32 ss 0 (* 2 (ptr-bytes)))
     (ccall c-sigaltstack ss 0)))
 
 (defun clone-child (cs)
@@ -654,7 +695,7 @@
         (ccall c-pthread-attr-destroy at)
         (when (/= e 0) (ccall c-free cs) (return (- 0 (lx-errno e)))))
       (st64 id 0)
-      (ccall c-pthread-threadid-np (ld64 th) id)
+      (ccall c-pthread-threadid-np (ld-ptr th) id)
       (let ((tid (lx-tid (ld64 id))))
         ;; PARENT_SETTID: Linux writes it before clone returns in the parent -- the join polls it
         (when (logtest flags #x100000) (atomic-st32 ptid tid))
@@ -795,10 +836,10 @@
      ,@body))
 
 (defun record-block (a0 a1 a2 a3 a4 a5 a6 a7)    ; answers 0, as modus-shim.c's: NO, nil, success
-  (when a0 (with-args args (ring-record (+ a0 32) args)))
+  (when (c-ptr a0) (with-args args (ring-record (+ (c-ptr a0) 32) args)))
   0)
 
-(defun constant-block (b) (if b (ld64 b 32) 0))   ; MODUS_CONSTANT_BLOCK: the word after the block's header
+(defun constant-block (b) (if (c-ptr b) (ld64 (c-ptr b) 32) 0))   ; MODUS_CONSTANT_BLOCK: the word after the block's header
 
 ;;; libobjc's functions, by dlsym at first use (this executable links libSystem alone): 0 object_getIndexedIvars,
 ;;; 1 class_getInstanceMethod, 2 object_getClass, 3 method_getTypeEncoding, 4 objc_retain, 5 objc_msgSend,
@@ -856,13 +897,13 @@
           (setq x (+ x 1)))))))
 
 (defun record-method (a0 a1 a2 a3 a4 a5 a6 a7)
-  (when a0
+  (when (c-ptr a0)
     (let ((ivars (objc-fn 0 (addr s-indexed-ivars))))
       (when ivars
         (with-buffers ((masks 24))
-          (method-masks a0 a1 masks)
+          (method-masks (c-ptr a0) (c-ptr a1) masks)
           (with-args args
-            (ring-record-with (callptr ivars a0) args (objc-fn 4 (addr s-objc-retain))
+            (ring-record-with (callptr ivars (c-ptr a0)) args (objc-fn 4 (addr s-objc-retain))
                               (ld64 masks 8) (ld64 masks 16)))))))
   0)
 
@@ -912,12 +953,12 @@
 
 (defun answer-method (a0 a1 a2 a3 a4 a5 a6 a7)
   (let ((r 0))
-    (when a0
+    (when (c-ptr a0)
       (let ((ivars (objc-fn 0 (addr s-indexed-ivars))))
         (when ivars
-          (let ((ring (callptr ivars a0)))
+          (let ((ring (callptr ivars (c-ptr a0))))
             (with-args args
-              (setq r (answer-from (+ ring 48 (* 64 (ld64 ring 24))) a1 args)))))))
+              (setq r (answer-from (+ ring 48 (* 64 (ld64 ring 24))) (c-ptr a1) args)))))))
     r))
 
 ;;; THE MAILBOX (modus-shim.c's: Lisp called back synchronously, 1043-1045).  Here the image runs on the process's main
@@ -996,12 +1037,24 @@
              (t (ret-c (ccallv c-fcntl 2 a0 cmd (sext32 a2)))))))
     ((= nr 73)                                                 ; ppoll as poll(2)
      (ret-c (ccall c-poll a0 a1 (if a2 (+ (* (ld64 a2) 1000) (sdiv (ld64 a2 8) 1000000)) -1))))
-    ((= nr 113) (ret-c (ccall c-clock-gettime (dx-clock a0) a1)))   ; timespec: same layout
+    ;; timespec: the same layout, but on a watch, whose longs are 4 bytes (DX-TIMESPEC)
+    ((= nr 113) (if (ilp32-p)
+                    (with-buffers ((ts 16))
+                      (when (< (ccall c-clock-gettime (dx-clock a0) ts) 0) (return (neg-errno)))
+                      (when a1 (lx-timespec ts a1))
+                      0)
+                    (ret-c (ccall c-clock-gettime (dx-clock a0) a1))))
     ((= nr 169) (with-buffers ((tv 16))                        ; gettimeofday
                   (when (< (ccall c-gettimeofday tv 0) 0) (return (neg-errno)))
-                  (when a0 (st64 a0 (ld64 tv)) (st64 a0 (lds32 tv 8) 8))
+                  (when a0 (st64 a0 (ld-long tv)) (st64 a0 (lds32 tv (ptr-bytes)) 8))
                   0))
-    ((= nr 101) (ret-c (ccall c-nanosleep a0 a1)))
+    ((= nr 101) (if (ilp32-p)
+                    (with-buffers ((req 16) (rem 16))
+                      (dx-timespec a0 req)
+                      (let ((r (ccall c-nanosleep req rem)))
+                        (when (and (< r 0) a1) (lx-timespec rem a1))
+                        (ret-c r)))
+                    (ret-c (ccall c-nanosleep a0 a1))))
     ((= nr 124) (ret-c (ccall c-sched-yield)))
     ((= nr 172) (ccall c-getpid))
     ((= nr 178) (my-tid))
@@ -1061,7 +1114,8 @@
        -38)))
 
 ;;; ------------------------------------------------------------ the fault path ----
-;;; Darwin siginfo: si_signo @0, si_code @8, si_addr @24.  ucontext: uc_mcontext @48 ->
+;;; Darwin siginfo: si_signo @0, si_code @8, si_addr @24 (4 bytes on a watch).  ucontext: uc_mcontext @48 (@28, 4 bytes,
+;;; on a watch -- though a real one takes no fatal signal handler at all: NO-FATAL-SIGNALS) ->
 ;;; mcontext64: __es (16 bytes), __ss @16: x[29] @16, fp @248, lr @256, sp @264, pc @272,
 ;;; cpsr @280.  Linux's, as the image's fault stub reads them (translate-aarch64
 ;;; A64-EMIT-FAULT-RECORD): siginfo si_signo @0, si_code @8, si_addr @16; ucontext
@@ -1070,11 +1124,11 @@
 (defun lx-fault-frames (lsig si uc lsi luc)
   (ccall c-memset lsi 0 128)
   (ccall c-memset luc 0 464)
-  (let ((mc (ld64 uc 48)) (i 0))
+  (let ((mc (ld-ptr uc (ilp32-else 28 48))) (i 0))
     (st32 lsi lsig 0)
     (st32 lsi (ld32 si 8) 8)
-    (st64 lsi (ld64 si 24) 16)
-    (st64 luc (ld64 si 24) 176)
+    (st64 lsi (ld-ptr si 24) 16)
+    (st64 luc (ld-ptr si 24) 176)
     (while (< i 29) (st64 (+ luc 184 (* 8 i)) (ld64 (+ mc 16 (* 8 i)))) (setq i (+ i 1)))
     (st64 luc (ld64 mc 248) (+ 184 (* 8 29)))
     (st64 luc (ld64 mc 256) (+ 184 (* 8 30)))
@@ -1084,10 +1138,10 @@
   0)
 
 (defun report-fault (sig si uc)
-  (let ((mc (ld64 uc 48)) (i 0))
+  (let ((mc (ld-ptr uc (ilp32-else 28 48))) (i 0))
     (say (addr s-nl)) (say (addr s-prefix)) (say (addr s-signal)) (say-dec sig)
     (say-reg (addr s-at-pc) (ld64 mc 272))
-    (say (addr s-fault-addr)) (say-hex (ld64 si 24)) (say (addr s-nl))
+    (say (addr s-fault-addr)) (say-hex (ld-ptr si 24)) (say (addr s-nl))
     (while (< i 29)
       (say (addr s-sp)) (say (addr s-x)) (say-dec i) (say-reg (addr s-eq) (ld64 (+ mc 16 (* 8 i))))
       (when (= (logand i 3) 3) (say (addr s-nl)))
@@ -1097,7 +1151,7 @@
     (ccall c-exit (+ 128 sig))))
 
 (defun on-fault (sig si uc)
-  (let* ((mc (ld64 uc 48)) (pc (ld64 mc 272)) (a (ld64 si 24)) (slot (fault-slot sig)))
+  (let* ((mc (ld-ptr uc (ilp32-else 28 48))) (pc (ld64 mc 272)) (a (ld-ptr si 24)) (slot (fault-slot sig)))
     (when (and (or (= sig 10) (= sig 11)) (in-jit a))
       ;; A fetch from the JIT arena in write mode (pc == fault address), or a write to it
       ;; in exec mode: flip and retry.  JIT code that writes JIT memory would ping-pong:
@@ -1127,11 +1181,12 @@
 
 (defun install-fault-report ()
   (new-altstack)
+  (when (ld64 (addr no-fatal-signals)) (return 0))   ; a real watch: a fault ends the app, with a crash report
   (with-buffers ((sa 16))
     ;; SA_NODEFER: a chained image handler never returns, so the signal must not stay blocked
-    (st64 sa (addr on-fault))
-    (st32 sa 0 8)
-    (st32 sa (logior #x40 #x1 #x10) 12)         ; SA_SIGINFO | SA_ONSTACK | SA_NODEFER
+    (st-ptr sa (addr on-fault))
+    (st32 sa 0 (ptr-bytes))
+    (st32 sa (logior #x40 #x1 #x10) (+ (ptr-bytes) 4))   ; SA_SIGINFO | SA_ONSTACK | SA_NODEFER
     (ccall c-sigaction 11 sa 0)                 ; SIGSEGV
     (ccall c-sigaction 10 sa 0)                 ; SIGBUS
     (ccall c-sigaction 4 sa 0)                  ; SIGILL
@@ -1195,9 +1250,9 @@
              (stack (ccall c-mmap 0 stack-size 3 #x1002 -1 0))     ; RW, PRIVATE|ANON
              (envc 0) (total 0) (i 0))
         (when (= stack -1) (die (addr s-stack) (errno)))
-        (while (ld64 (+ envp (* 8 envc))) (setq envc (+ envc 1)))
+        (while (ld-ptr (+ envp (* (ptr-bytes) envc))) (setq envc (+ envc 1)))
         (while (< i (+ argc envc))
-          (let ((s (if (< i argc) (ld64 (+ argv (* 8 i))) (ld64 (+ envp (* 8 (- i argc)))))))
+          (let ((s (if (< i argc) (ld-ptr (+ argv (* (ptr-bytes) i))) (ld-ptr (+ envp (* (ptr-bytes) (- i argc)))))))
             (setq total (+ total (logand (+ (ccall c-strlen s) 1 15) -16))))
           (setq i (+ i 1)))
         (let* ((strs (ccall c-mmap 0 (+ total 16) 3 #x1002 -1 0))
@@ -1209,7 +1264,7 @@
           (setq i 0)
           (while (< i (+ argc envc))
             (when (= i argc) (st64 (+ sp (* 8 k)) 0) (setq k (+ k 1)))   ; argv's NULL
-            (let* ((s (if (< i argc) (ld64 (+ argv (* 8 i))) (ld64 (+ envp (* 8 (- i argc))))))
+            (let* ((s (if (< i argc) (ld-ptr (+ argv (* (ptr-bytes) i))) (ld-ptr (+ envp (* (ptr-bytes) (- i argc))))))
                    (n (+ (ccall c-strlen s) 1)))
               (ccall c-memcpy at s n)
               (st64 (+ sp (* 8 k)) at)

@@ -38,7 +38,7 @@
 ;;;; (import-value NAME) the address dyld bound for an import (a data import's address);
 ;;;; (NAME ARGS...) calls a defun; (ccall NAME ARGS...) calls an import;
 ;;;; (ccallv NAME NFIXED ARGS...) calls a variadic import (arguments past NFIXED go on the
-;;;; stack, 8 bytes each: Apple's arm64 ABI); (callptr F ARGS...) calls a computed address.
+;;;; stack, 8 bytes each: Apple's arm64 ABI; 4 under *ILP32*); (callptr F ARGS...) calls a computed address.
 ;;;; More than 8 arguments to a non-variadic call go on the stack in 8-byte slots, which is
 ;;;; Apple's layout whenever each is 8-byte aligned (all this program passes).
 ;;;;
@@ -270,8 +270,9 @@
       (progn (emit-frame-addr 9 off) (emit (enc-ldst-uimm nil 3 rs 9 0)))))
 
 (defun const-fold (form)
-  "FORM's value if it is a compile-time constant (an integer, a DEFCONST, or + - * LOGIOR
-   LOGAND of such), else NIL."
+  "FORM's value if it is a compile-time constant (an integer, a DEFCONST, + - * LOGIOR
+   LOGAND of such, or a macro that expands to one: (PTR-BYTES)), else NIL."
+  (setq form (macroexpand-shim form))
   (cond ((integerp form) form)
         ((symbolp form) (and form (nth-value 1 (gethash form *consts*)) (gethash form *consts*)))
         ((and (consp form) (member (car form) '(+ - * logior logand)) (cdr form))
@@ -338,17 +339,19 @@
 
 (defun cx-call-args (args env n-reg n-var-stack callee-x16)
   "Evaluate ARGS, then load the first N-REG into x0.. and the rest onto the outgoing stack
-   (8-byte slots from [sp]).  CALLEE-X16, a thunk, loads the call target into x16 last.
-   Leaves SP lowered by the outgoing area; returns the bytes to add back after the call."
-  (let* ((n (length args)) (n-stack (max 0 (- n n-reg)))
-         (out (* 16 (ceiling (* 8 n-stack) 16))))
+   (8-byte slots from [sp]; 4-byte slots under *ILP32*, where every argument this program passes on the stack -- an
+   int, a pointer, variadic or not -- is 4 bytes and packed so: arm64_32's DarwinPCS).  CALLEE-X16, a thunk, loads
+   the call target into x16 last.  Leaves SP lowered by the outgoing area; returns the bytes to add back after the
+   call."
+  (let* ((n (length args)) (n-stack (max 0 (- n n-reg))) (slot (if *ilp32* 4 8))
+         (out (* 16 (ceiling (* slot n-stack) 16))))
     (declare (ignorable n-var-stack))
     (dolist (a args) (cx a env) (emit-push 0))
     ;; the I-th argument is at [sp + 16*(n-1-i)] before the outgoing area is made
     (when (plusp out) (emit-sub-imm-big :sp :sp out))
     (loop for i from n-reg below n
           do (emit (enc-ldst-uimm t 3 9 :sp (+ out (* 16 (- n 1 i)))))
-             (emit (enc-ldst-uimm nil 3 9 :sp (* 8 (- i n-reg)))))
+             (emit (enc-ldst-uimm nil (if *ilp32* 2 3) 9 :sp (* slot (- i n-reg)))))
     (loop for i below (min n n-reg)
           do (emit (enc-ldst-uimm t 3 i :sp (+ out (* 16 (- n 1 i))))))
     (funcall callee-x16)
@@ -504,7 +507,8 @@
                                           ;; the target was pushed first: it sits above the
                                           ;; arguments (and the outgoing area, if any)
                                           (let ((n (length cargs)) (stk (max 0 (- (length cargs) 8))))
-                                            (emit (enc-ldst-uimm t 3 16 :sp (+ (* 16 (ceiling (* 8 stk) 16)) (* 16 n)))))))))
+                                            (emit (enc-ldst-uimm t 3 16 :sp (+ (* 16 (ceiling (* (if *ilp32* 4 8) stk) 16))
+                                                                               (* 16 n)))))))))
                  (cx-finish-call (+ pop 16) :ptr))))          ; an id, most often: a pointer
     (t
      (let ((g (gethash op *globals*)))

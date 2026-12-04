@@ -4,7 +4,7 @@
 ;;;; UI-FRAMEWORKS; a DEFUN in a later file replaces an earlier one of the same name.  mvm/build-ios-app.lisp and
 ;;;; mvm/build-mac-app.lisp put them together.
 ;;;;
-;;;; THE SPLIT.  modus-shim.c, host/ios/modus-ui.m and host/macos/modus-ui-mac.m did all the host's work in C and
+;;;; THE SPLIT.  modus-shim.c, host/ios/modus-ui.m and the Mac's old AppKit host did all the host's work in C and
 ;;;; Objective-C.  Here the host keeps only what must be native: starting the UI beside the image (the main thread is
 ;;;; UIKit's or AppKit's, so the image runs on a thread of its own), the app's delegate, the frame clock (1008),
 ;;;; filling and copying pixels into the screen's surface (1002, 1005) and showing it (1003), the speaker (1010-1013),

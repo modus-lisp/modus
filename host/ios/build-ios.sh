@@ -17,7 +17,8 @@
 # tvsim and tvdevice: the same app for an Apple TV (tvOS, its Simulator or a device): the desk on the TV,
 # driven by the remote; the phone's native controls, pickers and dictation are not there (#if os(tvOS)).
 # MODUS_IOS_ICON=PNG: the app's icon, 1024x1024, square (iOS rounds it); MODUS_IOS_ICON_DARK=PNG its dark one.
-# On a TV the same square icon becomes its layered icon and Top Shelf banner (tv-icon.swift).
+# A TV's icon is a layered stack with Top Shelf banners: MODUS_IOS_TV_ASSETS=DIR.xcassets, ready made (kiln's
+# boot/tv-icon.lisp makes one from the square icon); MODUS_IOS_ICON alone gives a TV no icon.
 # MODUS_IOS_URL_SCHEME: a URL scheme ("modus"): a NAME://... link opens the app, and the image hears it (1009).
 # MODUS_IOS_OPENS: what Files' Open In and a share sheet offer to open with the app, as UTIs
 # ("public.audio,public.movie"), as an alternative, never taking a type over from the app that has it.
@@ -53,23 +54,15 @@ else
 fi
 # shellcheck disable=SC2086  # WHERE is a flag list
 # THE OBJECTS, then THE LINK.  clang compiles each C and Objective-C file and links them: the app's components are
-# Lisp's (vessel's darwin-*.lisp, by C-CALL), so no Swift goes into it.  MODUS_IOS_SWIFT=1 builds the old Swift
-# components in too (swift/, one module, one object) for an app not yet moved off them; swiftc then links, as it
-# brings the Swift runtime.
+# Lisp's (vessel's darwin-*.lisp, by C-CALL), so no Swift goes into it.
 OBJS=$OUT/obj
 mkdir -p "$OBJS"
 for SRC in "$MAC/modus-shim.c" "$MAC/modus-audio.c" "$MAC/syscall-stub.S" "$HERE/modus-ui.m" \
-           "$HERE/modus-objc.m" "$HERE/modus-swift.m" "$MAC/modus-keychain.m"; do
+           "$HERE/modus-objc.m" "$MAC/modus-keychain.m"; do
   xcrun --sdk $SDKN clang -target $TARGET -isysroot "$SDK" -O2 -Wall -fobjc-arc -c "$SRC" -o "$OBJS/$(basename "$SRC").o"
 done
-SWIFT=${MODUS_IOS_SWIFT:-0}
-if [ "$SWIFT" = 1 ] && ls "$HERE"/swift/*.swift >/dev/null 2>&1; then
-  xcrun --sdk $SDKN swiftc -target $TARGET -sdk "$SDK" -swift-version 5 -wmo -parse-as-library \
-    -module-name ModusSwift -import-objc-header "$HERE/swift/bridge.h" -emit-object \
-    -o "$OBJS/swift.o" "$HERE"/swift/*.swift
-fi
-# the image's section, WHERE: its linker flags (as -Xlinker options, which clang and swiftc both take), and for
-# MODUS_IN_PLACE the assembly file it comes with, which clang assembles (swiftc takes no .s input)
+# the image's section, WHERE: its linker flags (as -Xlinker options), and for MODUS_IN_PLACE the assembly file it
+# comes with
 LINKX=""
 for W in $WHERE; do
   case $W in
@@ -97,12 +90,7 @@ ENT
   LINKX="$LINKX -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker $SIMENT"
 fi
 # shellcheck disable=SC2086  # LINKX is a flag list
-# clang links what it is told: IOSurface (the frame's surface), which swiftc's imports linked by themselves; and the
-# Swift components' install, a weak reference with nothing to define it, left undefined
-if [ "$SWIFT" = 1 ]; then LINK="swiftc -target $TARGET -sdk $SDK"
-else LINK="clang -target $TARGET -isysroot $SDK -Xlinker -U -Xlinker _modus_swift_install"; fi
-# shellcheck disable=SC2086  # LINK is a command and its flags
-xcrun --sdk $SDKN $LINK -o "$OUT/modus" "$OBJS"/*.o \
+xcrun --sdk $SDKN clang -target $TARGET -isysroot "$SDK" -o "$OUT/modus" "$OBJS"/*.o \
   -framework Foundation -framework IOSurface -framework AudioToolbox -framework AVFoundation -framework UIKit -framework QuartzCore \
   -framework CoreGraphics -framework CoreFoundation -framework Security -framework Metal $PHONE_FW $LINKX
 URL_KEY=""
@@ -157,16 +145,18 @@ $( [ "${MODUS_IOS_ROTATES:-0}" != 0 ] && printf '%s\n' \
 PLIST
 # THE ICON: an asset catalog of one 1024-point image (and its dark one), compiled as Xcode compiles it --
 # Assets.car and the icon's keys, which go into the Info.plist
-if [ -n "${MODUS_IOS_ICON:-}" ] && [ $TV = 1 ]; then
+if [ $TV = 1 ]; then
   # A TV'S ICON is a stack of layers the system tilts under the remote's thumb, in a brand-assets set with the Top
-  # Shelf's banners: tv-icon.swift makes them all from the same square icon (a TV has no dark mode for icons)
-  rm -rf "$OBJS/Assets.xcassets"
-  xcrun swift "$(dirname "$0")/tv-icon.swift" "$MODUS_IOS_ICON" "$OBJS/Assets.xcassets"
-  xcrun actool --compile "$OUT" --platform $SDKN --minimum-deployment-target 18.0 \
-    --target-device tv --app-icon "App Icon & Top Shelf Image" \
-    --output-partial-info-plist "$OBJS/icon.plist" "$OBJS/Assets.xcassets" > "$OBJS/actool.log"
-  /usr/libexec/PlistBuddy -c "Merge $OBJS/icon.plist" "$OUT/Info.plist" > /dev/null
-  rm -rf "$OBJS/Assets.xcassets"          # the sources, megabytes of banners: Assets.car has them
+  # Shelf's banners, made beforehand (MODUS_IOS_TV_ASSETS) from the square icon (a TV has no dark mode for icons)
+  if [ -n "${MODUS_IOS_TV_ASSETS:-}" ]; then
+    rm -rf "$OBJS/Assets.xcassets"
+    cp -R "$MODUS_IOS_TV_ASSETS" "$OBJS/Assets.xcassets"
+    xcrun actool --compile "$OUT" --platform $SDKN --minimum-deployment-target 18.0 \
+      --target-device tv --app-icon "App Icon & Top Shelf Image" \
+      --output-partial-info-plist "$OBJS/icon.plist" "$OBJS/Assets.xcassets" > "$OBJS/actool.log"
+    /usr/libexec/PlistBuddy -c "Merge $OBJS/icon.plist" "$OUT/Info.plist" > /dev/null
+    rm -rf "$OBJS/Assets.xcassets"          # the sources, megabytes of banners: Assets.car has them
+  fi
 elif [ -n "${MODUS_IOS_ICON:-}" ]; then
   SET=$OBJS/Assets.xcassets/AppIcon.appiconset
   mkdir -p "$SET"
@@ -188,9 +178,6 @@ JSON
   /usr/libexec/PlistBuddy -c "Merge $OBJS/icon.plist" "$OUT/Info.plist" > /dev/null
 fi
 for f in ${MODUS_IOS_FILES:-}; do cp -R "$f" "$OUT/"; done
-# THE WATCH APP that goes with it (MODUS_IOS_WATCH_APP, already signed: build-watch.sh), in Watch/, where the phone
-# looks for its companion -- installed beside it on the paired watch, and linked to it (WatchConnectivity)
-if [ -n "${MODUS_IOS_WATCH_APP:-}" ]; then mkdir -p "$OUT/Watch"; cp -R "$MODUS_IOS_WATCH_APP" "$OUT/Watch/"; fi
 if [ -n "$PROFILE" ]; then cp "$PROFILE" "$OUT/embedded.mobileprovision"; fi
 if [ -n "$IDENT" ]; then
   ENT=$(mktemp); security cms -D -i "$PROFILE" > "$ENT.plist" 2>/dev/null && \

@@ -1254,6 +1254,10 @@ decodes that H.264 at 11.
 
 ## On the watch — Simulator (2026-09-30)
 
+*(2026-12-04: this Swift watch app, host/watch/, is gone with the rest of modus's Swift.  The watch Simulator's
+app is now `mvm/build-ios-app.lisp` with `MODUS_IOS_WATCH=1`: watchOS's own UIKit, from Lisp, with no Apple tool
+(kiln `ios watch`).  A real watch waits on the arm64_32 port below.)*
+
 `host/watch/build-watch.sh IMAGE OUT.app` builds a standalone watchOS app
 (`WKWatchOnly`) for the Simulator from the same JIT-off, PC-relative image.
 The image runs in place, with its data layout reserved, exactly as on the

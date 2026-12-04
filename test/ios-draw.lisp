@@ -21,7 +21,7 @@
 (defun next-event () (sys 1004 0 0 0))
 
 (defvar *palette* (vector #xE63946 #xF4A261 #xE9C46A #x2A9D8F #x457B9D #x8338EC #xFF006E #x06D6A0))
-;; A watch-sized screen (host/watch/modus-watch.swift) gets fewer, bigger tiles.
+;; A watch-sized screen gets fewer, bigger tiles.
 (defvar *small* (< *w* 600))
 (defvar *cols* (if *small* 3 4))
 (defvar *rows* (if *small* 4 8))

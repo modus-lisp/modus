@@ -86,8 +86,6 @@ The hosted CLIs need nothing from `modus-lisp/vessel`; the bare-metal images do,
 
 ## What is not here yet
 
-- **The macOS GUI.**  The CLI's Mach-O is written by modus (`mvm/build-macos-cli.lisp`); the
-  windowed `.app` (`host/macos/build-macos.sh IMAGE OUT gui`) still needs Apple's toolchain.
 - **AArch64 builders.**  The builders are x86-64; an AArch64 one (Linux, then macOS) follows
   the same recipe with `mvm/build-aarch64-cli.lisp`.
 

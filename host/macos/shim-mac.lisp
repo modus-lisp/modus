@@ -1,6 +1,6 @@
 ;;;; host/macos/shim-mac.lisp -- the Mac app's own part of its host (host/apple/shim-app.lisp has the rest): AppKit's
 ;;;; frameworks, the application's delegate, and MAIN, which starts the image and then AppKit's run loop.  What
-;;;; host/macos/modus-ui-mac.m did beyond that -- the window, its view, the mouse and keys, the menus, the display
+;;;; the Mac's old Objective-C host (modus-ui-mac.m) did beyond that -- the window, its view, the mouse and keys, the menus, the display
 ;;;; link -- the image does itself (vessel's mac-host.lisp).  A DEFUN here replaces an earlier one of the same name.
 ;;;; mvm/build-mac-app.lisp.
 

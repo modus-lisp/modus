@@ -2,9 +2,8 @@
 ;;;;
 ;;;;   MODUS_MAC_IMAGE=modus.elf MODUS_MAC_APP=Modus.app sbcl --dynamic-space-size 8192 --script mvm/build-mac-app.lisp
 ;;;;
-;;;; What host/macos/build-macos.sh IMAGE APP gui makes with clang, swiftc, ld, sips and iconutil, made here from
-;;;; source: host/macos/shim.lisp with host/apple/shim-app.lisp and host/macos/shim-mac.lisp over it (AppKit beside the
-;;;; image, the app's delegate, the frame clock, the window's pixels, the speaker, the keychain, the mailbox;
+;;;; The Mac's app, made from source (build-macos.sh makes only the terminal's CLI, with clang):
+;;;; host/macos/shim.lisp with host/apple/shim-app.lisp and host/macos/shim-mac.lisp over it (AppKit beside the image, the app's delegate, the frame clock, the window's pixels, the speaker, the keychain, the mailbox;
 ;;;; mvm/apple-app.lisp), compiled by mvm/macho-cc.lisp and written with the image into a Mach-O by
 ;;;; mvm/macho-writer.lisp, which signs it ad hoc.  The window, its view, the mouse, the keys and the menus are the
 ;;;; image's own (vessel's mac-host.lisp).  The image is the Mac's layout (build-macos-cli.lisp's five settings), run

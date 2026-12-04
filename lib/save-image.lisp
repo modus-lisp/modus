@@ -59,7 +59,7 @@
 
 (defun %core-header-bytes ()
   "The header's length in the file; the metadata window follows it.
-   host/macos/image-segments.sh hard-codes the same number."
+   vessel's host/macos/image-segments.sh hard-codes the same number."
   192)
 
 (declaim (overridable %core-jit-arena-lo))
@@ -289,7 +289,7 @@
     (setf (mem-ref (+ hdr 72) :u64) abump)
     ;; WHERE THE LAYOUT WAS: a restore at another slide relocates by the
     ;; difference (see RELOCATION below).  0 in a core from before this.
-    ;; host/macos/image-segments.sh reads word 80 -- do not move it.
+    ;; vessel's host/macos/image-segments.sh reads word 80 -- do not move it.
     (setf (mem-ref (+ hdr 80) :u64) (%conv-addr #x10000000))
     (setf (mem-ref (+ hdr 88) :u64) (%core-layout-lo))
     (setf (mem-ref (+ hdr 96) :u64) (%core-layout-hi))
@@ -503,7 +503,7 @@
   "Read LEN bytes of JIT code from the core to DST, a chunk at a time through
    STAGE, writing a chunk only where it differs from what DST already holds.
    An iOS app carries a snapshot's code as SIGNED, READ-ONLY pages at exactly
-   this address (host/macos/image-segments.sh), and they hold these bytes
+   this address (vessel's host/macos/image-segments.sh), and they hold these bytes
    already, so nothing is written; anywhere else the arena is fresh and every
    chunk is copied in.  STAGE is a 4 KB page."
   (let ((off 0))
@@ -612,7 +612,7 @@
   "Per-process state a snapshot cannot carry: signal handlers, and whether
    this process may compile to native code.  An iOS app cannot write code at
    all -- its snapshot's JIT pages are signed and read-only -- and says so
-   with MODUS_NO_RUNTIME_JIT (host/macos/modus-shim.c); code compiled there
+   with MODUS_NO_RUNTIME_JIT (vessel's host/macos/modus-shim.c); code compiled there
    after the restore is interpreted.
    SIGPIPE too: the boot path ignores it (%INSTALL-SB-SHIMS), but a restored
    process never ran that, so a write to a peer-closed socket KILLED it --

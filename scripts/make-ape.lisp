@@ -16,7 +16,7 @@
 ;;;; what runs on Unix is the cross-checked image, not something derived from it.  The PE
 ;;;; header moves from 0x80 to 0x280 to make room; nothing else in the PE changes.
 ;;;;
-;;;; MODUS_APE_MACHO adds the macOS/arm64 CLI (mvm/build-macos-cli.lisp) after the Linux
+;;;; MODUS_APE_MACHO adds the macOS/arm64 CLI (vessel's host/build/build-macos-cli.lisp) after the Linux
 ;;;; image; the script picks by `uname -sm' ("Linux x86_64", "Darwin arm64").  With
 ;;;; MODUS_APE_CRAM both go in gzip-compressed, and with MODUS_APE_STUB too the PE is the
 ;;;; Windows launcher (mvm/ape-stub-win64.lisp) and the Windows CLI a compressed segment.
@@ -166,7 +166,7 @@ MODUS_APE=$o exec \"$e\" \"$@\"~%exit 1~%"
                   (ape-gzip pe))))
   (unless (and (= (aref elf 0) #x7F) (= (aref elf 1) 69) (= (aref elf 2) 76) (= (aref elf 3) 70))
     (error "make-ape: MODUS_APE_ELF is not an ELF image"))
-  ;; MODUS_APE_MACHO (mvm/build-macos-cli.lisp's executable): the macOS/arm64 CLI, stored
+  ;; MODUS_APE_MACHO (vessel's host/build/build-macos-cli.lisp's executable): the macOS/arm64 CLI, stored
   ;; after the Linux image (gzip-compressed with MODUS_APE_CRAM); Darwin's sh runs it the
   ;; same way
   (let* ((macho (and (ape-opt "MODUS_APE_MACHO") (ape-read (ape-opt "MODUS_APE_MACHO"))))

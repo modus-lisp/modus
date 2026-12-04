@@ -1,5 +1,11 @@
 # Hosted macOS (and the road to iOS)
 
+> **The host code is vessel's now** (2026-12-04): the shims (`host/macos`, `host/apple`, `host/ios`,
+> `host/android`), the Mach-O compiler, writer and signer, and the builders (`build-macos-cli`,
+> `build-ios-app`, `build-mac-app`) live in vessel, under `host/` (`host/build/` for the Lisp tools).
+> Paths below written `host/...` or `mvm/macho-*` / `mvm/build-macos-cli.lisp` name them there.  modus
+> keeps the image: its hosted layout, its Linux-syscall ABI and what this file says about them.
+
 Written 2026-09-26.  Status: **M1 in progress** — the runtime-data region, heap and JIT arena move (option B, verified on aarch64 Linux); the code VA does not yet.
 
 ## Goal
@@ -310,7 +316,7 @@ limit leaves no room for a fixed VA.
 
 ## Milestones
 
-**M0 — native on macOS: DONE (2026-09-27).**  `host/macos/`: the Linux
+**M0 — native on macOS: DONE (2026-09-27).**  `vessel's host/macos/`: the Linux
 aarch64 ELF, built with `MODUS_DARWIN=1`, embedded in a signed Mach-O that
 `mach_vm_remap`s it to its link address and calls it through a syscall stub.
 Natively on this Mac: `--eval`, `--load`, the smoke/stress/GC probes (200
@@ -359,7 +365,7 @@ touches back.
 
 ## iOS spike (M5, 2026-09-28)
 
-`host/ios/build-ios.sh IMAGE OUT.app [sim|device] [IDENTITY] [PROFILE]` wraps a
+`vessel's host/ios/build-ios.sh IMAGE OUT.app [sim|device] [IDENTITY] [PROFILE]` wraps a
 JIT-off Darwin image in a minimal app bundle, using the macOS shim built with
 the iOS SDK.
 - **Shim changes for iOS.** iOS has no `mach_vm.h`, so it uses the `vm_*`
@@ -467,9 +473,9 @@ then maps the region, heap and arena at the same slide.  Results on this Mac:
 ## Running in place (`MODUS_IN_PLACE=1`, 2026-09-29)
 
 A PC-relative image need not be copied or remapped anywhere, and on an iOS
-device it could not be.  `MODUS_IN_PLACE=1 host/macos/build-macos.sh` (and
-`host/ios/build-ios.sh`) links the image into three Mach-O segments of its own
-(`host/macos/image-segments.sh`), each at its ELF link address:
+device it could not be.  `MODUS_IN_PLACE=1 vessel's host/macos/build-macos.sh` (and
+`vessel's host/ios/build-ios.sh`) links the image into three Mach-O segments of its own
+(`vessel's host/macos/image-segments.sh`), each at its ELF link address:
 
 | segment | prot | contents |
 |---|---|---|
@@ -579,7 +585,7 @@ extended-virtual-addressing entitlement.  All 11 tests pass:
 
 The image speaks Linux syscalls and cannot reach UIKit, so the iOS shim offers
 a framebuffer through four pseudo-syscalls past every Linux number
-(`host/ios/modus-ui.m`, dispatched from `modus_syscall_1`):
+(`vessel's host/ios/modus-ui.m`, dispatched from `modus_syscall_1`):
 
 | call | arguments | result |
 |---|---|---|
@@ -679,7 +685,7 @@ MODUS_DARWIN=1 MODUS_NO_JIT=1 MODUS_CODE_BASE=7000010000 \
 MODUS_CONV_DELTA=7040000000 MODUS_HEAP_BASE=7080000000 \
 MODUS_JIT_ARENA_BASE=7100000000 MODUS_CLI_OUT=/tmp/modus-darwin.elf \
   sbcl --dynamic-space-size 16384 --script mvm/build-aarch64-cli.lisp
-host/macos/build-macos.sh /tmp/modus-darwin.elf ./modus
+vessel's host/macos/build-macos.sh /tmp/modus-darwin.elf ./modus
 ./modus --eval '(+ 1 2)'
 ```
 
@@ -1156,7 +1162,7 @@ involved: process creation is in the image.
   through the host's Linux translation; chmod, symlink, getuid, getgid and fsync, which the
   host does not carry, are native.
 - **Measured:** 200 x `(uiop:run-program '("/usr/bin/true"))` 5.3 ms each (SBCL on the same
-  Mac: 33.7 ms).  `host/macos/mac-test.sh` still passes.
+  Mac: 33.7 ms).  `vessel's host/macos/mac-test.sh` still passes.
 - **Not done:** pseudo-terminals (`:pty`, `%PROC-OPENPT`) signal an error on macOS; the
   pipe's FD_CLOEXEC is set just after pipe(2) (Darwin has no pipe2), so a fork on another
   thread in between can leak those two fds into that child.
@@ -1208,7 +1214,7 @@ and COPIES the blocks asked for (_Block_copy) -- a completion handler handed to 
 be a stack block, which retaining does not keep: calling it later jumped to whatever the stack
 held (measured: SIGBUS on the phone's banner).  Notify.swift is gone for this: vessel's
 notify.lisp asks, posts, shows while in front and hears the click through them.  And Motion.swift
-is the watch's alone now (host/watch/): the phone's and the Mac's device motion is vessel's
+is the watch's alone now (vessel's host/watch/): the phone's and the Mac's device motion is vessel's
 motion.lisp, a CMMotionManager polled through C-CALL.  Link.swift likewise: the phone's WatchConnectivity is vessel's
 link.lisp, its WCSessionDelegate a recorder class.
 
@@ -1254,15 +1260,15 @@ decodes that H.264 at 11.
 
 ## On the watch — Simulator (2026-09-30)
 
-*(2026-12-04: this Swift watch app, host/watch/, is gone with the rest of modus's Swift.  The watch Simulator's
-app is now `mvm/build-ios-app.lisp` with `MODUS_IOS_WATCH=1`: watchOS's own UIKit, from Lisp, with no Apple tool
+*(2026-12-04: this Swift watch app, vessel's host/watch/, is gone with the rest of modus's Swift.  The watch Simulator's
+app is now `vessel's host/build/build-ios-app.lisp` with `MODUS_IOS_WATCH=1`: watchOS's own UIKit, from Lisp, with no Apple tool
 (kiln `ios watch`).  A real watch waits on the arm64_32 port below.)*
 
-`host/watch/build-watch.sh IMAGE OUT.app` builds a standalone watchOS app
+`vessel's host/watch/build-watch.sh IMAGE OUT.app` builds a standalone watchOS app
 (`WKWatchOnly`) for the Simulator from the same JIT-off, PC-relative image.
 The image runs in place, with its data layout reserved, exactly as on the
 phone.  The shim needs three watchOS changes:
-- **The UI is SwiftUI** (`host/watch/modus-watch.swift`).  watchOS has no
+- **The UI is SwiftUI** (`vessel's host/watch/modus-watch.swift`).  watchOS has no
   public UIKit, so the main thread runs a SwiftUI app instead of
   `UIApplicationMain`.  It exports the same C entry points as the iOS bridge,
   so pseudo-syscalls 1001–1004 (info, fill, present, next event) mean the
@@ -1310,7 +1316,7 @@ MODUS_CODE_BASE=300010000                         code     58 MB
 MODUS_CONV_DELTA=2F5000000 MODUS_REGION_SIZE=1100000   region   17 MB (not 784)
 MODUS_HEAP_BASE=306000000 MODUS_HEAP_SIZE=B000000 MODUS_GC_MIDPOINT=5000000
 MODUS_JIT_ARENA_BASE=312000000 MODUS_JIT_ARENA_SIZE=2000000
-host/watch/build-watch.sh IMAGE OUT.app device IDENTITY PROFILE   (shift 2FF800000)
+vessel's host/watch/build-watch.sh IMAGE OUT.app device IDENTITY PROFILE   (shift 2FF800000)
 ```
 
 - **The region.**  `MODUS_SHIM_RESIDENT=1` (the shim, at exit, `mincore` over
@@ -1484,7 +1490,7 @@ translator add the running process's slide.  A scan of a 7.6 MB arena found
 133,645 absolute layout addresses before and 0 after.
 
 **The app carries the code as signed pages.**  `MODUS_CORE=` makes
-`host/macos/image-segments.sh` put the snapshot's code pages in `__MODUSC`
+`vessel's host/macos/image-segments.sh` put the snapshot's code pages in `__MODUSC`
 (r-x) at the arena base.  The restore compares rather than writes, so nothing
 touches them.  `MODUS_NO_RUNTIME_JIT` keeps the JIT off afterwards: new code
 is interpreted.  The arena's DATA (linkage cells, mutex cells) lives in pages
@@ -1528,7 +1534,7 @@ decodes at about 28 frames per second.
 
 ## The macOS CLI built without Apple's toolchain (2026-11-24)
 
-`mvm/build-macos-cli.lisp` makes what `host/macos/build-macos.sh IMAGE OUT cli` makes, on
+`vessel's host/build/build-macos-cli.lisp` makes what `vessel's host/macos/build-macos.sh IMAGE OUT cli` makes, on
 Linux, from source, with no clang, ld or codesign: the same Darwin-layout image in
 `__TEXT,__modus` of an arm64 executable that dyld loads, signed ad hoc.  SBCL and a modus
 builder produce the same bytes.
@@ -1541,12 +1547,12 @@ MODUS_CONV_DELTA=7040000000 MODUS_HEAP_BASE=7080000000 MODUS_JIT_ARENA_BASE=7100
 MODUS_CLI_OUT=modus-darwin.elf sbcl --dynamic-space-size 16384 --script mvm/build-aarch64-cli.lisp
 # the executable
 MODUS_MACOS_IMAGE=modus-darwin.elf MODUS_MACOS_OUT=modus \
-  sbcl --dynamic-space-size 4096 --script mvm/build-macos-cli.lisp     # or BUILDER --script
-python3 -I host/macos/check-macho.py modus --modus --elf modus-darwin.elf
-host/macos/mac-test.sh ./modus [./modus-ld]                            # on a Mac
+  sbcl --dynamic-space-size 4096 --script vessel's host/build/build-macos-cli.lisp     # or BUILDER --script
+python3 -I vessel's host/macos/check-macho.py modus --modus --elf modus-darwin.elf
+vessel's host/macos/mac-test.sh ./modus [./modus-ld]                            # on a Mac
 ```
 
-**RUN ON A MAC, 2026-11-24: `host/macos/mac-test.sh` PASSES** (an M-series Mac, against a
+**RUN ON A MAC, 2026-11-24: `vessel's host/macos/mac-test.sh` PASSES** (an M-series Mac, against a
 `build-macos.sh` control from the same image): `codesign -v` valid (CodeDirectory 0x20400,
 flags `adhoc,linker-signed`, 13,630 hashes), `--eval` prints 3, the 19-check script passes
 (files, directories, clocks, GC, a caught fault, the JIT, a loopback socket, threads,
@@ -1561,12 +1567,12 @@ libpthread as a thread start routine, the image through its syscall slot; it cal
 with AAPCS64 arguments (variadic ones on the stack, Apple's rule) and moves raw 64-bit words
 between Linux and Darwin structures.  MVM code is tagged values whose every non-fixnum path
 calls a runtime helper, with no C-call primitive on aarch64 and nothing callable from C.
-So `mvm/macho-cc.lisp` is a ~600-line compiler for an untagged, C-shaped Lisp whose output
+So `vessel's host/build/macho-cc.lisp` is a ~600-line compiler for an untagged, C-shaped Lisp whose output
 *is* AAPCS64: values in x0, temporaries pushed 16 bytes at a time, locals below x29, and it
 never touches x18 (Apple's) or x19-x28 -- which is how the syscall stub keeps the image's
 callee-saved registers without saving them.  It uses none of the translator's emission
 flags, so a builder needs nothing pinned (`*BUILDER-HOST-JIT-FLAG-NAMES*`).
-`host/macos/shim.lisp` is modus-shim.c and syscall-stub.S in that language, call for call.
+`vessel's host/macos/shim.lisp` is modus-shim.c and syscall-stub.S in that language, call for call.
 
 ### The executable
 
@@ -1607,7 +1613,7 @@ natrium's (`MODUS_NATRIUM`, else the nearest `natrium/` checkout).
 - `VERIFY-MACHO` (in the build): re-reads the bytes and checks header, every load
   command, segment/section placement and permissions, the embedded image, the
   CodeDirectory fields and every page hash.  The build fails on a mismatch.
-- `host/macos/check-macho.py` (independent, Python): dyld's and xnu's rules as their sources
+- `vessel's host/macos/check-macho.py` (independent, Python): dyld's and xnu's rules as their sources
   state them (`mach_o/UnsafeHeader.cpp`, `Image.cpp`, `MachOAnalyzer.cpp`,
   `bsd/kern/mach_loader.c`), bind opcodes interpreted slot by slot against the indirect
   symbol table, all page hashes recomputed with hashlib, and every ADRP/branch in the host

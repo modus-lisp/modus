@@ -77,7 +77,7 @@
   (let ((v (sb-ext:posix-getenv "MODUS_DARWIN_TSD_KEY")))
     (if (and v (plusp (length v))) (parse-integer v) 300))
   "The pthread key a Darwin image keeps its per-thread-window delta in.  The
-   host shim creates keys until it holds this one (host/macos/modus-shim.c
+   host shim creates keys until it holds this one (vessel's host/macos/modus-shim.c
    MODUS_TSD_KEY); the image reads it at TPIDRRO_EL0 + 8*key.  A watch's TSD
    slots are 4 bytes (arm64_32), so its image is built with
    MODUS_DARWIN_TSD_KEY=150: the 8-byte read then spans the shim's keys 300 and

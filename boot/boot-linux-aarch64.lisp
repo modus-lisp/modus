@@ -335,7 +335,7 @@
 (defun linux-aarch64-layout-syms ()
   "For a PC-relative image (MODUS_PCREL): absolute ELF symbols naming its
    data layout — the runtime-data region, the heap and the JIT arena, each as
-   [LO, HI) at the LINK address.  host/macos/image-segments.sh reads them to
+   [LO, HI) at the LINK address.  vessel's host/macos/image-segments.sh reads them to
    RESERVE those ranges as zero-fill segments of the executable, which the
    loader slides with the code.  NIL for any other image (byte-identical)."
   (when (modus.mvm::a64-pcrel-p)

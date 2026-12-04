@@ -34,7 +34,7 @@
 
 (defparameter *default-systems* "glass/wm cram fs-fat fs-apple")
 
-;; natrium too: building modus itself needs it (mvm/build-macos-cli.lisp's code signature)
+;; natrium too: building modus itself needs it (vessel's host/build/build-macos-cli.lisp's code signature)
 (defparameter *always* '("modus" "natrium" "vessel"))
 
 (defparameter *drop-types* '("pdf" "png" "jpg" "jpeg" "gif" "mp4" "webm" "mkv" "vob" "mov"))

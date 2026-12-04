@@ -968,12 +968,15 @@
     (arm32-asr-imm buf +arm-r0+ +arm-r0+ 1)
     (arm32-asr-imm buf +arm-r1+ +arm-r1+ 1)
 
-    ;; Save sign: EOR r12, r0, r1 (bit 31 = sign of quotient)
+    ;; Save signs: EOR r12, r0, r1 -- bit 31 = the quotient's sign; BIC #1, and
+    ;; bit 0 set below when the DIVIDEND is negative: the remainder's sign.
     (arm32-eor buf +arm-r12+ +arm-r0+ +arm-r1+)
+    (arm32-bic-imm buf +arm-r12+ +arm-r12+ 0 1)
 
-    ;; Abs(dividend): CMP r0, #0; RSBLT r0, r0, #0
+    ;; Abs(dividend): CMP r0, #0; RSBLT r0, r0, #0; ORRLT r12, r12, #1
     (arm32-cmp-imm buf +arm-r0+ 0 0)
     (arm32-dp-imm buf +arm-dp-rsb+ +arm-r0+ +arm-r0+ 0 0 :cond +arm-cc-lt+)
+    (arm32-dp-imm buf +arm-dp-orr+ +arm-r12+ +arm-r12+ 0 1 :cond +arm-cc-lt+)
 
     ;; Abs(divisor): CMP r1, #0; RSBLT r1, r1, #0
     (arm32-cmp-imm buf +arm-r1+ 0 0)
@@ -1009,6 +1012,12 @@
     ;; Fix quotient sign: TST r12, #0x80000000; RSBNE r2, r2, #0
     (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 1 2 :s 1)
     (arm32-dp-imm buf +arm-dp-rsb+ +arm-r2+ +arm-r2+ 0 0 :cond +arm-cc-ne+)
+    ;; Fix the REMAINDER's sign -- the dividend's, as truncation leaves it:
+    ;; TST r12, #1; RSBNE r0, r0, #0.  It was left unsigned, so on every ARMv5 /
+    ;; ARMv4 image (versatilepb, the Psion) (MOD -9 8) was 1 and (FLOOR -7 16)
+    ;; was 0 7: the FLOOR/CEILING/MOD adjustments read the remainder's sign.
+    (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 1 :s 1)
+    (arm32-dp-imm buf +arm-dp-rsb+ +arm-r0+ +arm-r0+ 0 0 :cond +arm-cc-ne+)
 
     ;; Re-tag and arrange: r0 = quotient << 1, r1 = remainder << 1
     (arm32-lsl-imm buf +arm-r1+ +arm-r0+ 1)    ; r1 = remainder << 1 (safe, r0 not yet overwritten)

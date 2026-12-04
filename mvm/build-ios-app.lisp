@@ -28,6 +28,8 @@
 ;;;;   MODUS_IOS_TV         1: the same app for an Apple TV (tvOS, or its Simulator): the desk driven by the remote
 ;;;;                        (vessel's darwin-host.lisp), HOME in Library/Caches (shim-ios.lisp).  No icon yet: a TV's is
 ;;;;                        a layered brand-asset set, which only an asset catalog (Assets.car) carries
+;;;;   MODUS_IOS_WATCH      1: for the watch (its Simulator, so far): the same host, on watchOS's own UIKit -- private there
+;;;;                        (watchOS's public UI is SwiftUI, which only Swift can drive), but the one SwiftUI runs on
 
 (load (merge-pathnames "apple-app.lisp" (make-pathname :name nil :type nil :defaults (truename *load-truename*))))
 
@@ -76,6 +78,34 @@
 " bundle-id name name tv name name name name name name name (and rotates (not tv)) (and icon (not tv)) tv
   (if tv (if device "AppleTVOS" "AppleTVSimulator") (if device "iPhoneOS" "iPhoneSimulator")) device))
 
+(defun watch-plist (bundle-id name device)
+  (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\"><dict>
+  <key>CFBundleIdentifier</key><string>~a</string>
+  <key>CFBundleExecutable</key><string>modus</string>
+  <key>CFBundleName</key><string>~a</string>
+  <key>CFBundleDisplayName</key><string>~a</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>MinimumOSVersion</key><string>10.0</string>
+  <key>UIDeviceFamily</key><array><integer>4</integer></array>
+  <key>CFBundleSupportedPlatforms</key><array><string>~:[WatchSimulator~;WatchOS~]</string></array>
+  <key>WKApplication</key><true/>
+  <key>WKWatchOnly</key><true/>
+  <key>UIApplicationSceneManifest</key><dict>
+    <key>UIApplicationSupportsMultipleScenes</key><false/>
+    <key>UISceneConfigurations</key><dict>
+      <key>UIWindowSceneSessionRoleApplication</key><array><dict>
+        <key>UISceneConfigurationName</key><string>Default</string>
+        <key>UISceneDelegateClassName</key><string>ModusSceneDelegate</string>
+      </dict></array>
+    </dict>
+  </dict>
+</dict></plist>
+" bundle-id name name device))
+
 (in-package :modus.macho)
 
 (let* ((image-path (or (cl-user::app-env "MODUS_IOS_IMAGE") (error "build-ios-app: set MODUS_IOS_IMAGE")))
@@ -85,6 +115,7 @@
        (name (cl-user::app-env "MODUS_IOS_NAME" "modus"))
        (device (equal (cl-user::app-env "MODUS_IOS_DEVICE") "1"))
        (tv (equal (cl-user::app-env "MODUS_IOS_TV") "1"))
+       (watch (equal (cl-user::app-env "MODUS_IOS_WATCH") "1"))
        (in-place (or device (equal (cl-user::app-env "MODUS_IOS_IN_PLACE") "1")))
        (place (parse-integer (cl-user::app-env "MODUS_IOS_PLACE" "0") :radix 16))
        (elf (cl-user::app-read image-path))
@@ -93,7 +124,7 @@
                                                 (values nil nil))
   (let* ((forms (list* (list 'defconst 'default-slide slide)
                        (list 'defconst 'in-place (if in-place 1 0)) (list 'defconst 'preloaded (if preloaded 1 0))
-                       (list 'defconst 'tv (if tv 1 0))
+                       (list 'defconst 'tv (if tv 1 0)) (list 'defconst 'watch (if watch 1 0))
                        (cl-user::app-host-forms "host/apple/shim-app.lisp" "host/ios/shim-ios.lisp")))
          (obj (compile-shim forms))
          (sha #'cl-user::app-sha256))
@@ -101,7 +132,8 @@
   (multiple-value-bind (bytes layout)
       ;; THE SIMULATOR'S ENTITLEMENTS, in a section of the binary as Xcode puts them: without an application
       ;; identifier and its keychain group every keychain write is refused (errSecMissingEntitlement)
-      (build-macho obj elf :ident "modus" :sha256 sha :platform (if tv (if device 3 8) (if device 2 7)) :minos #x00120000 :sdk #x001B0200
+      (build-macho obj elf :ident "modus" :sha256 sha :platform (cond (watch (if device 4 9)) (tv (if device 3 8)) (t (if device 2 7)))
+                           :minos (if watch #x000A0000 #x00120000) :sdk #x001B0200
                            :in-place segments :base (+ #x100000000 place)
                            :entitlements (and (not device) (map '(vector (unsigned-byte 8)) #'char-code
                                               (format nil "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
@@ -120,12 +152,14 @@
     (cl-user::app-write (concatenate 'string app "/modus") bytes)
     (cl-user::app-executable (concatenate 'string app "/modus"))
     (with-open-file (o (concatenate 'string app "/Info.plist") :direction :output :if-exists :supersede)
-      (write-string (cl-user::ios-plist bundle-id name (equal (cl-user::app-env "MODUS_IOS_ROTATES") "1")
-                                        (cl-user::app-env "MODUS_IOS_ICON") device tv)
+      (write-string (if watch
+                        (cl-user::watch-plist bundle-id name device)
+                        (cl-user::ios-plist bundle-id name (equal (cl-user::app-env "MODUS_IOS_ROTATES") "1")
+                                            (cl-user::app-env "MODUS_IOS_ICON") device tv))
                     o))
     ;; THE ICON: the one picture under each name the plist gives, at each scale; the system scales it to fit
     (let ((icon (cl-user::app-env "MODUS_IOS_ICON")))
-      (when (and icon (not tv))
+      (when (and icon (not tv) (not watch))
         (dolist (f '("AppIcon60x60@2x.png" "AppIcon60x60@3x.png" "AppIcon76x76@2x~ipad.png" "AppIcon60x60@2x~ipad.png"))
           (cl-user::app-copy icon (concatenate 'string app "/" f)))))
     (dolist (f (let ((s (cl-user::app-env "MODUS_IOS_FILES" "")))

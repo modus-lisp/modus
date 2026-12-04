@@ -3,6 +3,8 @@
 ;;;; UIKit.  A DEFUN here replaces an earlier one of the same name.  mvm/build-ios-app.lisp.
 
 (defstring s-uikit "/System/Library/Frameworks/UIKit.framework/UIKit")
+;; a watch's scene comes described by CarouselUIServices' classes, which WatchKit's apps load: here the host does
+(defstring s-carousel-ui "/System/Library/PrivateFrameworks/CarouselUIServices.framework/CarouselUIServices")
 (defstring s-ui-application-main "UIApplicationMain")
 (defstring s-uiresponder "UIResponder")
 (defstring s-app-delegate "ModusAppDelegate")
@@ -94,7 +96,8 @@
 
 ;; UIKit's own frameworks, before the delegates are made
 (defun ui-frameworks ()
-  (when (= (ccall c-dlopen (addr s-uikit) 1) 0) (say (addr s-no-ui)) (ccall c-exit 1)))
+  (when (= (ccall c-dlopen (addr s-uikit) 1) 0) (say (addr s-no-ui)) (ccall c-exit 1))
+  (when (= watch 1) (ccall c-dlopen (addr s-carousel-ui) 1)))
 
 (defun main (argc argv envp apple)
   (when (= tv 1)

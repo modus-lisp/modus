@@ -288,6 +288,40 @@
     (format nil "~%(defun macc-font-bytes () '~S)~%~A~%"
             (nreverse bytes) (mvm-text "mac/mac-console.lisp"))))
 
+(defparameter *psion-entry-points*
+  '(psion-station-clock psion-lcd-init psion-lcd-blit psion-set-time-from-rtc psion-rtc-seconds
+    station-clock-app)
+  "kernel/psion/psion-lcd.lisp's entry points, named here so MODUS_SHAKE keeps them: nothing in the
+   image calls them, the REPL does.")
+
+(defun %psion-board-p ()
+  "The Psion board -- or MODUS_PSION_TEXT=1, which bakes the same text into another arm32 image
+   (QEMU versatilepb boots in seconds) to test the clock's code without the screen."
+  (and *cl-repl-arm32-p*
+       (or (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "psion5mxp")
+           (equal (sb-ext:posix-getenv "MODUS_PSION_TEXT") "1"))))
+
+(defun %psion-text ()
+  "The Psion 5mx's screen (vessel kernel/psion/psion-lcd.lisp) and glass's railway station clock
+   (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling checkout) on it: the clock's
+   IN-PACKAGE dropped and its GLASS: framebuffer calls made the module's PSFB- ones."
+  (let* ((glass (or (let ((v (sb-ext:posix-getenv "MODUS_GLASS_DIR"))) (and v (plusp (length v)) v))
+                    (namestring (merge-pathnames "../glass/" *modus-base*))))
+         (clock (read-file-text (concatenate 'string glass
+                                             (if (char= (char glass (1- (length glass))) #\/) "" "/")
+                                             "src/station-clock.lisp")))
+         (out (make-string-output-stream)))
+    (with-input-from-string (s clock)
+      (loop for line = (read-line s nil) while line
+            unless (search "(in-package" line)
+              do (write-line (let ((l line))
+                               (loop for i = (search "glass:" l) while i
+                                     do (setf l (concatenate 'string (subseq l 0 i) "psfb-"
+                                                             (subseq l (+ i 6)))))
+                               l)
+                             out)))
+    (format nil "~%~A~%~A~%" (mvm-text "psion/psion-lcd.lisp") (get-output-stream-string out))))
+
 (defun %rpi-hcon-font-text ()
   "HCON-FONT-BYTES for net/hdmi-console.lisp: boot/boot-uefi-x64.lisp's 8x8
    font (95 glyphs, one little-endian qword each), as 760 row bytes."
@@ -310,11 +344,14 @@
                          (t :aarch64)))
 (defvar *cli-soft-float*
   (or *cl-repl-mac68k-p*
-      ;; bare arm32 on an ARMv5 board (an ARM926 has no VFP): MODUS_ARM32_BOARD,
-      ;; boot/boot-arm32-cl.lisp's *ARM32-CL-BOARDS*; MODUS_ARM32_SOFT_FLOAT=1 on any
+      ;; bare arm32 on a pre-ARMv7 board -- an ARM926 or the Psion's ARM710T, neither
+      ;; with a VFP: MODUS_ARM32_BOARD, boot/boot-arm32-cl.lisp's *ARM32-CL-BOARDS*
+      ;; (every :V7 NIL row belongs here: a hard-float image's first float op is an
+      ;; undefined instruction there -- the Psion died in INIT-SINGLE-FLOAT-EPSILON);
+      ;; MODUS_ARM32_SOFT_FLOAT=1 on any
       (and *cl-repl-arm32-p*
            (or (member (string-downcase (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") ""))
-                       '("versatilepb") :test #'string=)
+                       '("versatilepb" "psion5mxp") :test #'string=)
                (equal (sb-ext:posix-getenv "MODUS_ARM32_SOFT_FLOAT") "1")))
       ;; i386 on an FPU-less 486SX / 386 (build-i386-cli's MODUS_I386_SOFT_FLOAT)
       (and *cl-repl-i386-p*
@@ -874,6 +911,7 @@
     ;; replaces by last-defun-wins.
     (if (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*) (%pc-console-text) "")
     (if *cl-repl-mac68k-p* (%mac-console-text) "")
+    (if (%psion-board-p) (%psion-text) "")
     ;; A board net build carries net/usb-hid-split.lisp, which is spliced
     ;; BEFORE this text: its console must be bound HERE, after serial-repl's
     ;; seam defaults, or the defaults win (last-defun-wins).  Read off the

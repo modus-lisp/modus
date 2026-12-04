@@ -58,7 +58,20 @@
 (defparameter *arm32-cl-boards*
   '((:virt        :v7 t   :ram-pa #x40000000 :uart-pa #x09000000 :clock :generic)
     (:versatilepb :v7 nil :ram-pa 0          :uart-pa #x101F1000
-                  :clock (:sp804 #x101E2000 3906))))
+                  :clock (:sp804 #x101E2000 3906))
+    ;; The Psion Series 5mx PRO under MAME (psion5mxp): an ARM710T (ARMv4T; the
+    ;; ARMv5 image uses no v5-only instruction -- it runs identically on QEMU's
+    ;; ti925t), 32 MB at #xC0000000, every Windermere register in #x800xxxxx.
+    ;; Its UART is not emulated: UART1's data register takes the console's bytes,
+    ;; which a MAME Lua tap reads.  No device tree or ATAGs: the RAM size comes
+    ;; from MODUS_ARM32_RAM_MB, and the quickloaded ROM's pre-stub copies the
+    ;; image to R + #x10000 (scripts/psion-rom.py).
+    ;; :LOW-MAPS are (VA PA) 1 MB sections below #x20000000, where MEM-REF reaches: the LCD's
+    ;; frame buffer in RAM's top megabyte (build with MODUS_ARM32_RAM_MB=31 so the heap stays
+    ;; below it) and the Windermere's registers (vessel kernel/psion/psion-lcd.lisp).
+    (:psion5mxp   :v7 nil :ram-pa #xC0000000 :uart-pa #x80000600
+                  :clock (:windermere #x80000000)
+                  :low-maps ((#x0E000000 #xC1F00000) (#x0E100000 #x80000000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))
@@ -529,6 +542,10 @@
         (arm32-mov-imm buf +arm-r2+ 0 1)
         (sections (ash +arm32-cl-dev-va+ -20) (logand (arm32-cl-board :uart-pa) #xFFF00000)
                   +arm-r2+ nil)
+        ;; the board's low windows (:LOW-MAPS): one uncached section each
+        (dolist (m (arm32-cl-board :low-maps))
+          (arm32-mov-imm buf +arm-r2+ 0 1)
+          (sections (ash (first m) -20) (second m) +arm-r2+ nil))
         (arm32-mov-imm buf +arm-r2+ 0 1)
         (sections (ash R -20) R +arm-r2+ t))
       ;; ---- 5. the pages, up from the pool ---------------------------------

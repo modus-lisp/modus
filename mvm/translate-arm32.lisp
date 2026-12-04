@@ -1711,6 +1711,38 @@
               (arm32-asr-imm buf +arm-r0+ +arm-r0+ 1)
               (arm32-load-imm32 buf +arm-r7+ +arm-linux-sys-exit+)
               (arm32-svc buf))
+             ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :windermere))
+              ;; BARE CLOCK, the Psion 5mx's Windermere: its RTC counts seconds
+              ;; (RTCDRL #xD00 / RTCDRU #xD04, 16 bits each) and PWRSR's low 6 bits
+              ;; (#x400) the 64ths between them, so the count is seconds*64 + 64ths,
+              ;; at 64 Hz -- 24 bits of seconds keep it a 30-bit fixnum (it wraps
+              ;; after 194 days, as an SP804's count does after its own span).  The
+              ;; 64ths are read twice: if they went DOWN, the second ticked over
+              ;; between the reads and the pair is read again.  LR is scratch here.
+              (let ((again (mvm-make-label)))
+                (arm32-load-imm32 buf +arm-lr+ (second *arm32-cl-clock*))
+                (arm32-emit-label buf again)
+                (arm32-ldr buf +arm-r12+ +arm-lr+ #xD04)               ; RTCDRU
+                (arm32-and-imm buf +arm-r12+ +arm-r12+ 0 #xFF)          ; 8 of its bits
+                (arm32-ldr buf +arm-r0+ +arm-lr+ #xD00)                ; RTCDRL
+                (arm32-bic-imm buf +arm-r0+ +arm-r0+ 8 #xFF)            ; to 16 bits
+                (arm32-bic-imm buf +arm-r0+ +arm-r0+ 4 #xFF)
+                (arm32-dp-reg buf +arm-dp-orr+ +arm-r12+ +arm-r0+ +arm-r12+
+                              :shift-type 0 :shift-amt 16)              ; r12 = seconds (24 bits)
+                (arm32-ldr buf +arm-r0+ +arm-lr+ #x400)                ; PWRSR
+                (arm32-and-imm buf +arm-r0+ +arm-r0+ 0 #x3F)            ; 64ths
+                (arm32-dp-reg buf +arm-dp-orr+ +arm-r0+ +arm-r0+ +arm-r12+
+                              :shift-type 0 :shift-amt 6)               ; r0 = seconds*64 + 64ths
+                (arm32-ldr buf +arm-r12+ +arm-lr+ #x400)               ; the 64ths again
+                (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 26)
+                (arm32-dp-reg buf +arm-dp-cmp+ 0 +arm-r12+ +arm-r0+
+                              :s 1 :shift-type 0 :shift-amt 26)         ; now vs then, top 6 bits
+                (arm32-b-cond buf +arm-cc-cc+ again))                   ; lower: rolled over
+              (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1))                  ; TAGGED
+             ((and (= code #x0311) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :windermere))
+              (arm32-load-imm32 buf +arm-r0+ (ash 64 1)))
              ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*))
               ;; BARE CLOCK, a board timer (boot-arm32-cl.lisp ARM32-CL-CLOCK):
               ;; an SP804 counting down from #xFFFFFFFF -- the elapsed count is

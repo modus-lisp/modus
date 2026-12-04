@@ -289,7 +289,7 @@
             (nreverse bytes) (mvm-text "mac/mac-console.lisp"))))
 
 (defparameter *psion-entry-points*
-  '(psion-station-clock psion-lcd-init psion-lcd-blit psion-set-time-from-rtc psion-rtc-seconds
+  '(psion-station-clock psion-blit-selftest psion-lcd-init psion-lcd-blit psion-set-time-from-rtc psion-rtc-seconds
     station-clock-app)
   "kernel/psion/psion-lcd.lisp's entry points, named here so MODUS_SHAKE keeps them: nothing in the
    image calls them, the REPL does.")

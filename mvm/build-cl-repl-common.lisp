@@ -289,7 +289,7 @@
             (nreverse bytes) (mvm-text "mac/mac-console.lisp"))))
 
 (defparameter *psion-entry-points*
-  '(psion-station-clock psion-blit-selftest psion-lcd-init psion-lcd-blit psion-set-time-from-rtc psion-rtc-seconds
+  '(psion-station-clock psion-blit-selftest psion-blit-bench psion-lcd-init psion-lcd-blit psion-set-time-from-rtc psion-rtc-seconds
     station-clock-app)
   "kernel/psion/psion-lcd.lisp's entry points, named here so MODUS_SHAKE keeps them: nothing in the
    image calls them, the REPL does.")
@@ -320,7 +320,17 @@
                                                              (subseq l (+ i 6)))))
                                l)
                              out)))
-    (format nil "~%~A~%~A~%" (mvm-text "psion/psion-lcd.lisp") (get-output-stream-string out))))
+    (format nil "~%~A~%~A~%~A"
+            (mvm-text "psion/psion-lcd.lisp") (get-output-stream-string out)
+            ;; the desk (psion/psion-desk.lisp): only on the board itself -- its console seams
+            ;; draw on the LCD, which a MODUS_PSION_TEXT test image on QEMU does not have
+            (if (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "psion5mxp")
+                (let ((bytes nil))
+                  (dolist (qw (symbol-value (find-symbol "*FONT-8X8-QWORDS*" :modus.mvm)))
+                    (dotimes (i 8) (push (ldb (byte 8 (* 8 i)) qw) bytes)))
+                  (format nil "~%(defun psdesk-font-bytes () '~S)~%~A~%"
+                          (nreverse bytes) (mvm-text "psion/psion-desk.lisp")))
+                ""))))
 
 (defun %rpi-hcon-font-text ()
   "HCON-FONT-BYTES for net/hdmi-console.lisp: boot/boot-uefi-x64.lisp's 8x8
@@ -2705,6 +2715,12 @@
 (when *cl-repl-mac68k-p*
   (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
   (format t "~&;; CONSOLE: the Mac's screen, 8x8 font, beside serial port A (mac/mac-console.lisp)~%"))
+
+;; The Psion's desk draws every WRITE-CHAR-SERIAL in its REPL panel too (psion/psion-desk.lisp).
+(when (and *cl-repl-arm32-p*
+           (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "psion5mxp"))
+  (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
+  (format t "~&;; CONSOLE: the Psion 5mx's LCD desk, 8x8 font, beside UART1 (psion/psion-desk.lisp)~%"))
 
 ;; The PC console draws every WRITE-CHAR-SERIAL on the screen too.
 (when (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*)

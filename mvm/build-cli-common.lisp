@@ -293,11 +293,11 @@
 (defvar *gc-source*       (mvm-text "mvm/gc.lisp"))
 ;;; NATIVE BULK MEMORY (mvm/native-bulk.lisp): REPLACE / FILL's four inner loops
 ;;; as BULK-MOVE / BULK-FILL instructions -- only where the translator has them,
-;;; aarch64, x64 and i386 (kinds 0 and 1: REP MOVS / STOS; the i386 bare REPL
-;;; reuses *CLI-ARCH* :AARCH64, and gets them as i386).  Spliced after the
-;;; overrides, last-defun-wins.
+;;; aarch64, x64, i386 and arm32 (kinds 0 and 1: REP MOVS / STOS, an LDR/STR loop;
+;;; the i386 bare REPL reuses *CLI-ARCH* :AARCH64, and gets them as i386).  Spliced
+;;; after the overrides, last-defun-wins.
 (defvar *cli-native-bulk-source*
-  (if (member *cli-arch* '(:x64 :aarch64 :i386))
+  (if (member *cli-arch* '(:x64 :aarch64 :i386 :arm32))
       (concatenate 'string (mvm-text "mvm/native-bulk.lisp")
                    (if (member *cli-arch* '(:x64 :aarch64))
                        (if (and (boundp 'cl-user::*cl-repl-i386-p*)

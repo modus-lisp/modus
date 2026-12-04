@@ -2076,6 +2076,89 @@
                  (arm32-bl buf (arm32-buffer-div-label buf))
                  (arm32-store-vreg buf +arm-r1+ vd)))))
 
+        ;; ---- BULK-MOVE Vdst Vdi Vsrc Vsi Vn kind / BULK-FILL Varr Vi Vn Vval kind ----
+        ;; REPLACE and FILL's inner loops (native-bulk.lisp), as i386's REP MOVS / STOS:
+        ;; element I of a word vector is at Varr - 5 + 4I, byte I of a byte vector at
+        ;; Varr - 5 + I; indices, counts and the fill value arrive TAGGED; KIND 0 words,
+        ;; 1 bytes; the move is a memmove (backward only when the destination starts
+        ;; inside the source).  r0-r4 are saved; the operands go through r12 onto the
+        ;; stack (a vreg may live in r0-r4, or spilled off r11, which stays put) and are
+        ;; popped into r0-r4.  No write barrier: arm32 has no generational collector.
+        ;; Without these, REPLACE on arm32 was prelude.lisp's portable %BULK-COPY loop,
+        ;; ~70 instructions a word: glass's station clock copies its 57,600-pixel dial
+        ;; every frame, and that loop was 31% of a frame on the Psion.
+        (#.+op-bulk-move+
+         (let ((kind (vreg 5)) (top (mvm-make-label)) (back (mvm-make-label))
+               (fwd (mvm-make-label)) (done (mvm-make-label)))
+           (unless (member kind '(0 1))
+             (error "MVM arm32: BULK-MOVE kind ~D not implemented" kind))
+           (arm32-push buf #x001F)                                    ; r0-r4
+           (loop for i from 4 downto 0                                ; the last pushed is popped into r0
+                 do (arm32-load-vreg buf +arm-r12+ (vreg i))
+                    (arm32-emit buf #xE52DC004))                      ; STR r12, [sp, #-4]!
+           (arm32-pop buf #x001F)        ; r0 dst, r1 di, r2 src, r3 si, r4 n (POP: lowest reg, lowest address)
+           (arm32-asr-imm buf +arm-r4+ +arm-r4+ 1)                    ; n
+           (if (= kind 0)
+               (progn
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r1+ :shift-type 0 :shift-amt 1)
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r2+ +arm-r2+ +arm-r3+ :shift-type 0 :shift-amt 1))
+               (progn
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r1+ :shift-type 2 :shift-amt 1)
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r2+ +arm-r2+ +arm-r3+ :shift-type 2 :shift-amt 1)))
+           (arm32-sub-imm buf +arm-r0+ +arm-r0+ 0 5)                  ; first element's address
+           (arm32-sub-imm buf +arm-r2+ +arm-r2+ 0 5)
+           (arm32-cmp-imm buf +arm-r4+ 0 0)
+           (arm32-b-cond buf +arm-cc-eq+ done)
+           ;; r3 = the source's end; backward when src < dst < end
+           (arm32-dp-reg buf +arm-dp-add+ +arm-r3+ +arm-r2+ +arm-r4+ :shift-type 0 :shift-amt (if (= kind 0) 2 0))
+           (arm32-cmp buf +arm-r0+ +arm-r2+)
+           (arm32-b-cond buf +arm-cc-ls+ fwd)
+           (arm32-cmp buf +arm-r0+ +arm-r3+)
+           (arm32-b-cond buf +arm-cc-cs+ fwd)
+           ;; backward, from the ends
+           (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r4+ :shift-type 0 :shift-amt (if (= kind 0) 2 0))
+           (arm32-mov buf +arm-r2+ +arm-r3+)
+           (arm32-emit-label buf back)
+           (if (= kind 0)
+               (progn (arm32-emit buf #xE532C004) (arm32-emit buf #xE520C004))   ; LDR/STR r12, [rX, #-4]!
+               (progn (arm32-emit buf #xE572C001) (arm32-emit buf #xE560C001)))  ; LDRB/STRB r12, [rX, #-1]!
+           (arm32-emit buf #xE2544001)                                ; SUBS r4, r4, #1
+           (arm32-b-cond buf +arm-cc-ne+ back)
+           (arm32-b buf done)
+           ;; forward
+           (arm32-emit-label buf fwd)
+           (arm32-emit-label buf top)
+           (if (= kind 0)
+               (progn (arm32-emit buf #xE492C004) (arm32-emit buf #xE480C004))   ; LDR/STR r12, [rX], #4
+               (progn (arm32-emit buf #xE4D2C001) (arm32-emit buf #xE4C0C001)))  ; LDRB/STRB r12, [rX], #1
+           (arm32-emit buf #xE2544001)                                ; SUBS r4, r4, #1
+           (arm32-b-cond buf +arm-cc-ne+ top)
+           (arm32-emit-label buf done)
+           (arm32-pop buf #x001F)))
+        (#.+op-bulk-fill+
+         (let ((kind (vreg 4)) (top (mvm-make-label)) (done (mvm-make-label)))
+           (unless (member kind '(0 1))
+             (error "MVM arm32: BULK-FILL kind ~D not implemented" kind))
+           (arm32-push buf #x001F)
+           (loop for i from 3 downto 0
+                 do (arm32-load-vreg buf +arm-r12+ (vreg i))
+                    (arm32-emit buf #xE52DC004))
+           (arm32-pop buf #x000F)        ; r0 arr, r1 i, r2 n, r3 val
+           (arm32-asr-imm buf +arm-r2+ +arm-r2+ 1)
+           (if (= kind 0)
+               (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r1+ :shift-type 0 :shift-amt 1)
+               (progn
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r1+ :shift-type 2 :shift-amt 1)
+                 (arm32-asr-imm buf +arm-r3+ +arm-r3+ 1)))            ; a byte: the value untagged
+           (arm32-sub-imm buf +arm-r0+ +arm-r0+ 0 5)
+           (arm32-cmp-imm buf +arm-r2+ 0 0)
+           (arm32-b-cond buf +arm-cc-eq+ done)
+           (arm32-emit-label buf top)
+           (arm32-emit buf (if (= kind 0) #xE4803004 #xE4C03001))    ; STR / STRB r3, [r0], #4 / #1
+           (arm32-emit buf #xE2522001)                                ; SUBS r2, r2, #1
+           (arm32-b-cond buf +arm-cc-ne+ top)
+           (arm32-emit-label buf done)
+           (arm32-pop buf #x001F)))
         (#.+op-neg+
          (let ((vd (vreg 0)))
            (with-src (ps (vreg 1))

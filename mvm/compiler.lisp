@@ -11931,6 +11931,34 @@
               (or (integerp x) (and (or (and x (symbolp x)) (consp x)) (%expr-width x env)))
               (list 'logand x (- dv 1))))))
 
+(defun %floor-pow2-divisor (form env)
+  "K when FORM is (CL:FLOOR X D) with D = 2^K, K >= 1 -- a literal, or a constant whose value is one --
+   and X provably a fixnum (as %MOD-POW2-REWRITE asks), else NIL."
+  (and (consp form) (symbolp (car form))
+       (eq (symbol-package (car form)) (find-package "COMMON-LISP"))
+       (string= (symbol-name (car form)) "FLOOR")
+       (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
+       (let* ((x (cadr form)) (d (caddr form))
+              (dv (cond ((integerp d) d)
+                        ((and d (symbolp d) (not (env-lookup env d))) (%const-int-value d)))))
+         (and (integerp dv) (> dv 1) (= (logand dv (- dv 1)) 0)
+              (or (integerp x) (and (or (and x (symbolp x)) (consp x)) (%expr-width x env)))
+              (- (integer-length dv) 1)))))
+
+(defun %floor-pow2-rewrite (form env)
+  "(VALUES (ASH X -K) (LOGAND X (1- 2^K))) when FORM is (CL:FLOOR X 2^K) of a fixnum X
+   (%FLOOR-POW2-DIVISOR): FLOOR's quotient and remainder for every integer X, negatives included --
+   an arithmetic shift rounds toward minus infinity as FLOOR does, and the remainder takes the
+   divisor's sign as LOGAND's does.  The FLOOR macro's inline path is a real division, which on a
+   CPU with no divide instruction (ARMv5, ARMv4: a Psion's ARM710T) is a shift-and-subtract loop:
+   glass's station clock divides by +SC-ONE+ = 4096 and +SC-SUB+ = 16 a pixel, and those loops were
+   13% of its frame.  NIL otherwise."
+  (let ((k (%floor-pow2-divisor form env)))
+    (and k
+         (let ((g (%mvm-gensym "FP2")))
+           `(let ((,g ,(cadr form)))
+              (values (ash ,g ,(- k)) (logand ,g ,(- (ash 1 k) 1))))))))
+
 (defun compile-compound (form env dest)
   "Compile a compound form (operator . args)"
   (let* ((op (car form))
@@ -11976,6 +12004,9 @@
       ;; (MOD X 2^k) of a fixnum: LOGAND (%MOD-POW2-REWRITE)
       ((and (symbolp op) (%mod-pow2-rewrite form env))
        (compile-form (%mod-pow2-rewrite form env) env dest))
+      ;; (FLOOR X 2^k) of a fixnum: ASH and LOGAND (%FLOOR-POW2-REWRITE)
+      ((and (symbolp op) (%floor-pow2-rewrite form env))
+       (compile-form (%floor-pow2-rewrite form env) env dest))
       ((and (symbolp op) (%member-constant-rewrite form))
        (compile-form (%member-constant-rewrite form) env dest))
       ;; NOT A NAME ANY CLAUSE BELOW TESTS FOR -- a call to a function, which
@@ -33307,6 +33338,8 @@
          ;; (MOD X 2^k) of a fixnum is its LOGAND (%MOD-POW2-REWRITE)
          ((and (string= op "MOD") (%mod-pow2-rewrite form env))
           (%expr-width-1 (%mod-pow2-rewrite form env) env))
+         ((and (string= op "FLOOR") (%floor-pow2-divisor form env))
+          (%expr-width-1 `(ash ,(cadr form) ,(- (%floor-pow2-divisor form env))) env))
          ((string= op "LOGAND")
           ;; Widths include the sign, so LOGAND only narrows when an operand
           ;; is known NON-NEGATIVE (a literal mask >= 0: result in [0, mask]).

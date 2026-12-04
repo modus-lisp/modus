@@ -120,7 +120,7 @@
 (defimport c-pthread-threadid-np "_pthread_threadid_np" :i32)
 (defimport c-pthread-main-np "_pthread_main_np" :i32)
 (defimport c-pthread-exit "_pthread_exit" :void)
-(defimport c-pthread-jit-write-protect-np "_pthread_jit_write_protect_np" :void)
+(defimport c-pthread-jit-write-protect-np "_pthread_jit_write_protect_np" :void :weak)   ; macOS only: not on an iOS device
 (defimport c-os-sync-wait "_os_sync_wait_on_address" :i32)
 (defimport c-os-sync-wait-timeout "_os_sync_wait_on_address_with_timeout" :i32)
 (defimport c-os-sync-wake-any "_os_sync_wake_by_address_any" :i32)
@@ -300,7 +300,7 @@
 
 ;;; ------------------------------------------------------------------- JIT ----
 
-(defun jit-wp (exec) (ccall c-pthread-jit-write-protect-np exec))
+(defun jit-wp (exec) (when (import-value c-pthread-jit-write-protect-np) (ccall c-pthread-jit-write-protect-np exec)))
 (defun in-jit (a)
   (let ((i 0) (n (ld64 (addr n-jit))) (r (addr jit-regions)) (hit 0))
     (while (< i n)

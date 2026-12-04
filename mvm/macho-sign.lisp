@@ -25,7 +25,7 @@
 
 (defpackage #:modus.macho-sign
   (:use #:cl)
-  (:export #:sign-bundle #:sign-file #:sign-macho #:certificate-subject
+  (:export #:sign-bundle #:sign-file #:sign-macho #:certificate-subject #:certificate-validity
            #:profile #:profile-get #:plist-xml #:entitlements-der-blob))
 
 (in-package #:modus.macho-sign)
@@ -161,6 +161,25 @@
                          collect (destructuring-bind (o v) (der-children cert (third atv) (fourth atv))
                                    (cons (oid-dotted cert (third o) (fourth o))
                                          (map 'string #'code-char (subseq cert (third v) (fourth v))))))))))
+
+(defun certificate-validity (cert)
+  "CERT's validity: (values not-before not-after), each \"YYYY-MM-DDTHH:MM:SSZ\" (so STRING< orders them), from its
+   UTCTime (a two-digit year, 1950-2049) or GeneralizedTime."
+  (multiple-value-bind (tag cs ce) (der-read cert 0)
+    (declare (ignore tag))
+    (let* ((tbs (first (der-children cert cs ce)))
+           (fields (der-children cert (third tbs) (fourth tbs)))
+           (fields (if (= (first (first fields)) #xA0) (rest fields) fields))
+           (validity (fourth fields)))                   ; serial, signature, issuer, validity
+      (flet ((iso (time)
+               (let* ((s (map 'string #'code-char (subseq cert (third time) (fourth time))))
+                      (s (if (= (first time) #x17)
+                             (concatenate 'string (if (< (parse-integer s :end 2) 50) "20" "19") s)
+                             s)))
+                 (format nil "~a-~a-~aT~a:~a:~aZ" (subseq s 0 4) (subseq s 4 6) (subseq s 6 8)
+                         (subseq s 8 10) (subseq s 10 12) (subseq s 12 14)))))
+        (destructuring-bind (from to) (der-children cert (third validity) (fourth validity))
+          (values (iso from) (iso to)))))))
 
 (defun oid-dotted (buf start end)
   (let ((arcs '()) (v 0))

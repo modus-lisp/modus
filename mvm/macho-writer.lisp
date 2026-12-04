@@ -119,7 +119,7 @@
                                  (shim-object-functions obj))
                          #'string< :key #'first))
            (extdef (list (list "__mh_execute_header" #x0F 1 #x10 :mh-header)))
-           (undef (sort (mapcar (lambda (i) (list (second i) #x01 0 #x0100 0)) imports)
+           (undef (sort (mapcar (lambda (i) (list (second i) #x01 0 (if (fourth i) #x0140 #x0100) 0)) imports) ; N_WEAK_REF
                         #'string< :key #'first)))
       (setf (layout-symbols l) (append locals extdef undef)
             (layout-nlocal l) (length locals) (layout-nextdef l) 1 (layout-nundef l) (length undef)))
@@ -152,11 +152,13 @@
     l))
 
 (defun bind-opcodes (l)
-  "BIND opcodes binding each GOT slot (segment 2, __DATA_CONST) to its libSystem symbol."
+  "BIND opcodes binding each GOT slot (segment 2, __DATA_CONST) to its libSystem symbol (a :weak one to 0 where it
+   is missing)."
   (let ((out nil))
     (loop for imp in (layout-imports l) for i from 0
           do (push #x11 out)                                   ; SET_DYLIB_ORDINAL_IMM 1
-             (push #x40 out)                                   ; SET_SYMBOL_TRAILING_FLAGS_IMM 0
+             (push (if (fourth imp) #x41 #x40) out)            ; SET_SYMBOL_TRAILING_FLAGS_IMM (1: WEAK_IMPORT,
+                                                               ; bound to 0 where the system lacks it)
              (loop for ch across (second imp) do (push (char-code ch) out))
              (push 0 out)
              (push #x51 out)                                   ; SET_TYPE_IMM BIND_TYPE_POINTER

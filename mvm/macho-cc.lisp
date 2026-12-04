@@ -15,7 +15,9 @@
 ;;;;
 ;;;; THE LANGUAGE.  Every value is a 64-bit word.  Toplevel:
 ;;;;   (defconst NAME VALUE)                 compile-time constant (VALUE is evaluated by the host)
-;;;;   (defimport NAME "_csym" [RESULT])     a libSystem symbol; RESULT :i64 (default) :i32 :u32 :data
+;;;;   (defimport NAME "_csym" [RESULT [:weak]])  a libSystem symbol; RESULT :i64 (default) :i32 :u32 :data
+;;;;                                         :void; :weak where a platform may lack it (its slot is then 0:
+;;;;                                         test (import-value NAME) before calling it)
 ;;;;   (defdata NAME BYTES [ALIGN])          zero-filled writable bytes in __DATA
 ;;;;   (defstring NAME "text")               a NUL-terminated string in __TEXT,__cstring
 ;;;;   (defmacro NAME LAMBDA-LIST BODY...)   a host-Lisp macro over shim forms
@@ -590,9 +592,9 @@
                           (let ((fn (coerce `(lambda (form) (destructuring-bind ,ll (cdr form) ,@body))
                                             'function)))
                             fn))))
-        (defimport (destructuring-bind (name csym &optional (result :i64)) (rest f)
+        (defimport (destructuring-bind (name csym &optional (result :i64) weak) (rest f)
                      (define-global name (list :import (length imports) result))
-                     (push (list name csym result) imports)))
+                     (push (list name csym result (eq weak :weak)) imports)))
         (defdata (destructuring-bind (name bytes &optional (align 8)) (rest f)
                    (define-global name (list :data))
                    (let ((at (align-up (shim-object-data-size *obj*) align)))

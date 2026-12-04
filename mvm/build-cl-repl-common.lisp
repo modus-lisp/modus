@@ -5472,15 +5472,23 @@
                (name (string-downcase (string-trim " :#'" (subseq text (+ ip 12) end)))))
           (not (and (> (length name) 10) (string= "modus.mvm." name :end2 10)))))))
 
+(defun %image-fixnum-max ()
+  "MOST-POSITIVE-FIXNUM in the image: 2^29-1 on the 30-bit-fixnum targets, as
+   *CLI-ARCH-IO-SCRATCH-SOURCE*'s boot SETQ says, else 2^62-1."
+  (if cl-user::*cl-repl-32-p* 536870911 4611686018427387903))
+
 (defun %ddc-constants-forward-block (text)
   (let ((out (make-string-output-stream)) (n 0) (pos 0))
     (format out "(in-package :modus.mvm)~%;; DDC constants forward block (auto)~%")
     ;; CL's own limits: the HOST folds these as SBCL constants (whose values
     ;; happen to equal Modus's 62-bit fixnum range); in-image they read as
     ;; implicit globals (NIL).  The toplevel DEFCONSTANT clause only records
-    ;; them in *constants* and never redefines a host constant.
-    (format out "(defconstant most-positive-fixnum 4611686018427387903)~%")
-    (format out "(defconstant most-negative-fixnum -4611686018427387903)~%")
+    ;; them in *constants* and never redefines a host constant.  THE TARGET'S
+    ;; limits, not SBCL's: on a 30-bit image the 62-bit value is a BIGNUM, and
+    ;; image code that seeded a declared-fixnum MIN/MAX with it (glass's station
+    ;; clock, %SC-POLYGON) compared bignum pointers as fixnums.
+    (format out "(defconstant most-positive-fixnum ~D)~%" (%image-fixnum-max))
+    (format out "(defconstant most-negative-fixnum ~D)~%" (- (%image-fixnum-max)))
     (incf n 2)
     (loop
       (let ((p (search "(defconstant +" text :start2 pos)))
@@ -5498,7 +5506,8 @@
                 (format out "(defconstant ~A ~A)~%" name rest)
                 (incf n))))
           (setq pos (if close (1+ close) (1+ p))))))
-    (format t "~&;; DDC: constants forward block: ~D defconstants~%" n)
+    (format t "~&;; DDC: constants forward block: ~D defconstants (most-positive-fixnum ~D)~%"
+            n (%image-fixnum-max))
     (concatenate 'string (get-output-stream-string out) text)))
 (setq cl-user::*full-source*
       (modus.mvm::%build-package-scoped-source (%ddc-constants-forward-block cl-user::*full-source*)))

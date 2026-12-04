@@ -1010,6 +1010,7 @@
     ((= nr 1020) (ret-c (ccall c-mlock a0 a1)))                ; natrium's secret arena
     ((= nr 1081) (modus-backtrace (ld64 frame 128) a0 a1))
     ((= nr 1041) (callptr (addr c-call-record) a0))           ; C from Lisp (below)
+    ((= nr 1046) (ptr-bytes))                                  ; C's pointer size here: 4 on a watch (arm64_32), else 8
     ((= nr 1043) (mailbox-post a0 a1))                        ; the mailbox (above)
     ((= nr 1044) (mailbox-wait a0 a1))
     ((= nr 1045) 0)

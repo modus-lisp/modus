@@ -361,7 +361,7 @@
       ;; MODUS_ARM32_SOFT_FLOAT=1 on any
       (and *cl-repl-arm32-p*
            (or (member (string-downcase (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") ""))
-                       '("versatilepb" "psion5mxp") :test #'string=)
+                       '("versatilepb" "psion5mxp" "nokia105") :test #'string=)
                (equal (sb-ext:posix-getenv "MODUS_ARM32_SOFT_FLOAT") "1")))
       ;; i386 on an FPU-less 486SX / 386 (build-i386-cli's MODUS_I386_SOFT_FLOAT)
       (and *cl-repl-i386-p*

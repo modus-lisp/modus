@@ -1752,6 +1752,14 @@
              ((and (= code #x0311) *arm32-cl-bare* (consp *arm32-cl-clock*)
                    (eq (first *arm32-cl-clock*) :windermere))
               (arm32-load-imm32 buf +arm-r0+ (ash 64 1)))
+             ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :up-counter))
+              ;; BARE CLOCK, a free-running UP-counter register (the SC6531E's milliseconds):
+              ;; its low 30 bits, TAGGED in r0.  #x0311's arm below reports its rate.
+              (arm32-load-imm32 buf +arm-r0+ (second *arm32-cl-clock*))
+              (arm32-ldr buf +arm-r0+ +arm-r0+ 0)
+              (arm32-bic-imm buf +arm-r0+ +arm-r0+ 4 #xC0)   ; clear bits 31:30
+              (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1))
              ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*))
               ;; BARE CLOCK, a board timer (boot-arm32-cl.lisp ARM32-CL-CLOCK):
               ;; an SP804 counting down from #xFFFFFFFF -- the elapsed count is

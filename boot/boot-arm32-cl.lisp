@@ -71,7 +71,16 @@
     ;; below it) and the Windermere's registers (vessel kernel/psion/psion-lcd.lisp).
     (:psion5mxp   :v7 nil :ram-pa #xC0000000 :uart-pa #x80000600
                   :clock (:windermere #x80000000)
-                  :low-maps ((#x0E000000 #xC1F00000) (#x0E100000 #x80000000)))))
+                  :low-maps ((#x0E000000 #xC1F00000) (#x0E100000 #x80000000)))
+    ;; The Nokia 105 (2022, TA-1423) under rohit746/nokia105-emu (Unicorn): a UNISOC SC6531E,
+    ;; ARM926EJ-S (ARMv5TE, the Alcatel's class).  PSRAM at #x04000000 -- 4 MB on the phone; the
+    ;; emulator is run with more (vessel tools/nokia/, MODUS_ARM32_RAM_MB to match) until a
+    ;; saved core fits.  The clock is the SC6531E's millisecond counter (#x8100300C, fpdoom's
+    ;; sys_timer_ms).  The phone has no console: the harness adds a PL011-style one at
+    ;; #x81004000, beside the counter in its 1 MB section.  Flash holds the ROM (pre-stub +
+    ;; image, tools/psion/psion-rom.lisp with DEST #x04010000) and runs from 0.
+    (:nokia105    :v7 nil :ram-pa #x04000000 :uart-pa #x81004000
+                  :clock (:up-counter #x8100300C 1000))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))

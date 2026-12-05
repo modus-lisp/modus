@@ -3892,6 +3892,17 @@
 ;;; r10/r11 loop cursors.  SCAN (r0 = slot address) uses r1-r3 and r12 only,
 ;;; preserves r4-r11, and returns with BX LR.
 
+(defvar *arm32-gc-margin-shift*
+  (let ((e (sb-ext:posix-getenv "MODUS_ARM32_GC_MARGIN_SHIFT")))
+    (cond ((and e (> (length e) 0)) (parse-integer e))
+          ((equal (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "nokia105") 4)
+          (t 2)))
+  "The margin below VL is min(1 MB, space_size >> this): 2, a quarter, everywhere it was.
+   The Nokia 105's is 4, a sixteenth: its semispaces are ~224 KB at 1 MB of RAM, where a
+   quarter kept 56 KB idle, and the margin only has to cover an UNSIZED check's allocation
+   (a cons, a box) -- every array and object allocation is behind a sized check
+   (:gc-check-n / -r), which tests VA + its size.  The boot stub's VL uses the same rule.")
+
 (defconstant +arm32-gc-overshoot-margin+ #x100000
   "The MOST kept free below VL: :gc-check tests VA < VL before an allocation
    whose size it does not know.  The collector uses min(this, a quarter of a
@@ -4215,7 +4226,7 @@
           ;; heap sized at startup (boot-linux-arm32's stub) needs no stored
           ;; margin.  At the shipping 124 MB semispace this is the old constant.
           (arm32-ldr buf +arm-r0+ +arm-r12+ 16)
-          (arm32-lsr-imm buf +arm-r0+ +arm-r0+ 2)
+          (arm32-lsr-imm buf +arm-r0+ +arm-r0+ *arm32-gc-margin-shift*)
           (arm32-bic-imm buf +arm-r0+ +arm-r0+ 0 15)
           (arm32-load-imm32 buf +arm-r1+ +arm32-gc-overshoot-margin+)
           (arm32-cmp buf +arm-r0+ +arm-r1+)

@@ -1339,7 +1339,8 @@
       (imm +arm-r12+ alloc-start)
       (arm32-mov-imm-cond buf +arm-cc-ne+ +arm-r12+ 0 0)          ; core: no low block below
       (arm32-sub buf +arm-r12+ +arm-lr+ +arm-r12+)
-      (arm32-lsr-imm buf +arm-r1+ +arm-r12+ 2)
+      (arm32-lsr-imm buf +arm-r1+ +arm-r12+ (if (boundp '*arm32-gc-margin-shift*)
+                                                 (symbol-value '*arm32-gc-margin-shift*) 2))
       (arm32-bic-imm buf +arm-r1+ +arm-r1+ 0 15)
       (imm +arm-r2+ +arm32-gc-overshoot-margin+)
       (arm32-cmp buf +arm-r1+ +arm-r2+)

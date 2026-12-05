@@ -55,9 +55,23 @@ def make_core(image_path, img, va, vl, vread):
     frm, _, to, _, space, _, _, _, count, _ = struct.unpack("<10I", vread(0x10000040, 40))
     if not frm < to:
         raise CoreError(f"the live data is in the UPPER semispace (from {frm:#x}, to {to:#x})")
-    margin = min(MARGIN_MAX, (space >> 2) & ~15)
+    # The margin below the cons run is min(1 MB, space >> SHIFT), SHIFT a build's choice
+    # (translate-arm32 *ARM32-GC-MARGIN-SHIFT*: 2, the Nokia's 4), so find the run itself:
+    # the survivors are packed down from the semispace's end, cons kind bytes (2) to its
+    # low end; then the margin must be the rule's for some shift.
+    cons_hi = frm + space
+    top = (cons_hi - LOW) // 16
+    kk = vread(KIND + (vl - LOW) // 16, top - (vl - LOW) // 16)
+    i = len(kk)
+    while i > 0 and kk[i - 1] == 2:
+        i -= 1
+    found = vl + 16 * i
+    margins = [min(MARGIN_MAX, (space >> sh) & ~15) for sh in range(2, 9)]
+    margin = next((m for m in margins if vl + m == found), None)
+    if margin is None:   # an empty cons run, or an unknown rule: the rule nearest the run
+        margin = min(margins, key=lambda m: abs(vl + m - found))
     obj_lo, obj_hi = frm, va
-    cons_lo, cons_hi = vl + margin, frm + space
+    cons_lo = vl + margin
     if not (frm <= va <= vl < cons_lo <= cons_hi):
         raise CoreError(f"the heap does not have the expected shape: from {frm:#x} "
                  f"VA {va:#x} VL {vl:#x} cons {cons_lo:#x}..{cons_hi:#x}")

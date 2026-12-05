@@ -15271,6 +15271,12 @@
          t)
         (t nil)))))
 
+(defvar *call-args-direct-tail* t
+  "T: a call's register arguments from the last non-leaf one on are compiled straight into their
+   argument registers, and only the ones before it pushed and popped (COMPILE-CALL).  NIL
+   (MODUS_CALL_ARGS_DIRECT_TAIL=0): every argument of a call with any non-leaf one goes through the
+   stack, as before.")
+
 (defvar *fold-jit-gates* nil
   "T when the image being built has no runtime JIT at all (bare arm32: nothing there turns one on),
    so a call of %JIT-ENABLED-P or %JIT-ACTIVE-P is false at compile time and an IF it decides keeps
@@ -35697,8 +35703,17 @@
             ok)
           (dotimes (i reg-count)
             (compile-form (nth i args) env (+ +vreg-v0+ i)))
-          (progn
-            (dotimes (i reg-count)
+          ;; ONLY WHAT A LATER CALL COULD CLOBBER IS SAVED (*CALL-ARGS-DIRECT-TAIL*): the last
+          ;; non-leaf argument K is the last one whose evaluation can write V0-V3, so the ones
+          ;; before it are pushed as before, while K itself and the leaves after it are compiled
+          ;; straight into their argument registers (a leaf writes only its destination).  Left
+          ;; to right as always.  (F (G X) Y Z) had three pushes and three pops; now none.
+          (let ((k (if *call-args-direct-tail*
+                       (let ((last 0))
+                         (dotimes (i reg-count last)
+                           (unless (%leaf-operand-p (nth i args) env) (setq last i))))
+                       reg-count)))
+            (dotimes (i (min k reg-count))
               (if (%temps-must-spill-p)
                   (progn
                     (compile-form (nth i args) env +vreg-v0+)
@@ -35707,8 +35722,10 @@
                     (compile-form (nth i args) env temp)
                     (emit-ir :push temp)
                     (free-temp-reg))))
+            (loop for i from k below reg-count
+                  do (compile-form (nth i args) env (+ +vreg-v0+ i)))
             ;; Pop into arg registers (LIFO: last pushed = highest reg, pop first)
-            (loop for i from (1- reg-count) downto 0
+            (loop for i from (1- (min k reg-count)) downto 0
                   do (emit-ir :pop (+ +vreg-v0+ i))))))
 
     ;; Tell the callee's &rest prologue (if any) what to do.  Direct

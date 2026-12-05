@@ -394,6 +394,11 @@
   4096)"
                        "4096" "0")))
 
+;; MODUS_CALL_ARGS_DIRECT_TAIL=0: every argument of a call with a non-leaf one through the stack
+;; again (compiler.lisp *CALL-ARGS-DIRECT-TAIL*), for bisecting.
+(when (equal (sb-ext:posix-getenv "MODUS_CALL_ARGS_DIRECT_TAIL") "0")
+  (setq modus.mvm::*call-args-direct-tail* nil))
+
 ;; NO RUNTIME JIT (bare arm32: compiler.lisp *FOLD-JIT-GATES*): mvm-eval's JIT DEFUNs left out --
 ;; every one whose name says JIT, but for the gates themselves.  Their calls in the evaluator sit
 ;; behind %JIT-ENABLED-P / %JIT-ACTIVE-P, which fold to false there; one that does not would be an

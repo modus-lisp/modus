@@ -501,6 +501,48 @@
             (imm +arm-r3+ +arm32-cl-load-va+)
             (arm32-sub buf +arm-r4+ +arm-r0+ +arm-r3+)
             (arm32-lsr-imm buf +arm-r4+ +arm-r4+ 13)                   ; r4 = the page
+            ;; SOFT FAULT: the page is in a frame the clock hand soft-unmapped (its owner word's
+            ;; bit 31) and is wanted again -- map it back, no decoding
+            (let ((scan (lbl)) (hard (lbl)))
+              (imm +arm-r12+ (+ +arm32-vectors-va+ #x400))
+              (arm32-ldr buf +arm-r1+ +arm-r6+ 76)
+              (arm32-mov-imm buf +arm-r5+ 0 0)
+              (arm32-orr-imm buf +arm-r7+ +arm-r4+ 1 2)                ; the page | #x80000000
+              (here scan)
+              (arm32-cmp buf +arm-r5+ +arm-r1+)
+              (bc +arm-cc-cs+ hard)
+              (ldr-reg +arm-r2+ +arm-r12+ +arm-r5+ 2)
+              (arm32-cmp buf +arm-r2+ +arm-r7+)
+              (let ((next (lbl)))
+                (bc +arm-cc-ne+ next)
+                (ldr-reg +arm-r4+ +arm-r12+ +arm-r5+ 2 t)              ; mapped again
+                (arm32-ldr buf +arm-r1+ +arm-r6+ 72)
+                (arm32-dp-reg buf +arm-dp-add+ +arm-r1+ +arm-r1+ +arm-r5+
+                              :shift-type +arm-shift-lsl+ :shift-amt 13)
+                (arm32-lsr-imm buf +arm-r0+ +arm-r0+ 13)
+                (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 13)
+                (entry-va +arm-r0+)
+                (imm +arm-r7+ (arm32-cl-small-page))
+                (arm32-orr buf +arm-r1+ +arm-r1+ +arm-r7+)
+                (arm32-str buf +arm-r1+ +arm-r12+ 0)
+                (arm32-add-imm buf +arm-r1+ +arm-r1+ 10 1)
+                (arm32-str buf +arm-r1+ +arm-r12+ 4)
+                (arm32-mov-imm buf +arm-r7+ 0 0)
+                (w (logior #xEE070F9A (ash +arm-r7+ 12)))              ; drain the write buffer
+                (w (logior #xEE080F37 (ash +arm-r0+ 12)))              ; TLB: the page's entries
+                (arm32-add-imm buf +arm-r0+ +arm-r0+ 10 1)
+                (w (logior #xEE080F37 (ash +arm-r0+ 12)))
+                (arm32-ldr buf +arm-r7+ +arm-r6+ 132)
+                (arm32-add-imm buf +arm-r7+ +arm-r7+ 0 1)
+                (arm32-str buf +arm-r7+ +arm-r6+ 132)                   ; soft faults
+                (w #xE8BD50FF)                   ; LDMFD sp!, {r0-r7, r12, lr}
+                (w #xE1B0F00E)                   ; MOVS pc, lr
+                (here next))
+              (arm32-add-imm buf +arm-r5+ +arm-r5+ 0 1)
+              (arm32-b buf scan)
+              (here hard))
+            ;; HARD FAULT: the page's stream
+            (imm +arm-r1+ (+ +arm32-flash-va+ #x200))
             (arm32-ldr buf +arm-r5+ +arm-r1+ 12)                       ; the index's offset
             (imm +arm-r3+ +arm32-flash-va+)
             (arm32-add buf +arm-r5+ +arm-r5+ +arm-r3+)
@@ -510,37 +552,47 @@
             (arm32-ldr buf +arm-r3+ +arm-r5+ 4)
             (arm32-dp-reg buf +arm-dp-sub+ +arm-r3+ +arm-r3+ +arm-r2+ :s 1) ; its length
             (bc +arm-cc-eq+ bad)                                       ; a page not there
-            ;; the frame: the next, round-robin
-            (arm32-ldr buf +arm-r5+ +arm-r6+ 80)
-            (arm32-ldr buf +arm-r12+ +arm-r6+ 76)
-            (arm32-add-imm buf +arm-r1+ +arm-r5+ 0 1)
-            (arm32-cmp buf +arm-r1+ +arm-r12+)
-            (arm32-mov-imm-cond buf +arm-cc-cs+ +arm-r1+ 0 0)
-            (arm32-str buf +arm-r1+ +arm-r6+ 80)
-            (imm +arm-r12+ (+ +arm32-vectors-va+ #x400))
-            (ldr-reg +arm-r1+ +arm-r12+ +arm-r5+ 2)                    ; its old page
-            (ldr-reg +arm-r4+ +arm-r12+ +arm-r5+ 2 t)                  ; its new one
-            (w #xE3710001)                     ; CMN r1, #1: none?
-            (bc +arm-cc-eq+ fresh)
-            ;; unmap the old page: both L2 entries 0, their TLB entries and cache lines gone
-            (arm32-lsl-imm buf +arm-r1+ +arm-r1+ 13)
-            (imm +arm-r12+ +arm32-cl-load-va+)
-            (arm32-add buf +arm-r1+ +arm-r1+ +arm-r12+)                ; r1 = its VA
-            (entry-va +arm-r1+)
-            (arm32-mov-imm buf +arm-r7+ 0 0)
-            (arm32-str buf +arm-r7+ +arm-r12+ 0)
-            (arm32-str buf +arm-r7+ +arm-r12+ 4)
-            (w (logior #xEE080F37 (ash +arm-r1+ 12)))                  ; TLB: invalidate r1's entry
-            (arm32-add-imm buf +arm-r7+ +arm-r1+ 10 1)
-            (w (logior #xEE080F37 (ash +arm-r7+ 12)))                  ; and r1 + 4 KB's
-            ;; its data-cache lines (read-only code: none dirty): 256 x 32 bytes
-            (imm +arm-r12+ 256)
-            (here dinv)
-            (w (logior #xEE070F36 (ash +arm-r1+ 12)))                  ; invalidate the line at r1
-            (arm32-add-imm buf +arm-r1+ +arm-r1+ 0 32)
-            (arm32-sub-imm buf +arm-r12+ +arm-r12+ 0 1)
-            (arm32-cmp-imm buf +arm-r12+ 0 0)
-            (bc +arm-cc-ne+ dinv)
+            ;; the frame, by CLOCK: the hand takes a frame that is free or soft-unmapped (not
+            ;; touched since the hand last passed); a mapped one it soft-unmaps -- entries gone,
+            ;; TLB and data-cache lines invalidated, bit 31 set -- and passes over
+            (let ((hand (lbl)) (take (lbl)))
+              (here hand)
+              (arm32-ldr buf +arm-r5+ +arm-r6+ 80)
+              (arm32-ldr buf +arm-r12+ +arm-r6+ 76)
+              (arm32-add-imm buf +arm-r1+ +arm-r5+ 0 1)
+              (arm32-cmp buf +arm-r1+ +arm-r12+)
+              (arm32-mov-imm-cond buf +arm-cc-cs+ +arm-r1+ 0 0)
+              (arm32-str buf +arm-r1+ +arm-r6+ 80)
+              (imm +arm-r12+ (+ +arm32-vectors-va+ #x400))
+              (ldr-reg +arm-r7+ +arm-r12+ +arm-r5+ 2)                  ; its page
+              (w #xE3770001)                     ; CMN r7, #1: free?
+              (bc +arm-cc-eq+ take)
+              (w #xE3170102)                     ; TST r7, #0x80000000: soft-unmapped?
+              (bc +arm-cc-ne+ take)
+              (arm32-orr-imm buf +arm-r1+ +arm-r7+ 1 2)
+              (ldr-reg +arm-r1+ +arm-r12+ +arm-r5+ 2 t)                ; now soft-unmapped
+              (arm32-lsl-imm buf +arm-r1+ +arm-r7+ 13)
+              (imm +arm-r12+ +arm32-cl-load-va+)
+              (arm32-add buf +arm-r1+ +arm-r1+ +arm-r12+)              ; r1 = its VA
+              (entry-va +arm-r1+)
+              (arm32-mov-imm buf +arm-r7+ 0 0)
+              (arm32-str buf +arm-r7+ +arm-r12+ 0)
+              (arm32-str buf +arm-r7+ +arm-r12+ 4)
+              (w (logior #xEE080F37 (ash +arm-r1+ 12)))                ; TLB: r1's entry
+              (arm32-add-imm buf +arm-r7+ +arm-r1+ 10 1)
+              (w (logior #xEE080F37 (ash +arm-r7+ 12)))                ; and r1 + 4 KB's
+              ;; its data-cache lines (read-only code: none dirty): 256 x 32 bytes
+              (imm +arm-r12+ 256)
+              (here dinv)
+              (w (logior #xEE070F36 (ash +arm-r1+ 12)))
+              (arm32-add-imm buf +arm-r1+ +arm-r1+ 0 32)
+              (arm32-sub-imm buf +arm-r12+ +arm-r12+ 0 1)
+              (arm32-cmp-imm buf +arm-r12+ 0 0)
+              (bc +arm-cc-ne+ dinv)
+              (arm32-b buf hand)
+              (here take)
+              (imm +arm-r12+ (+ +arm32-vectors-va+ #x400))
+              (ldr-reg +arm-r4+ +arm-r12+ +arm-r5+ 2 t))               ; the frame's new page
             (here fresh)
             ;; decode the stream into the frame: r1 = the frame's PA
             (arm32-ldr buf +arm-r1+ +arm-r6+ 72)
@@ -732,7 +784,7 @@
       (when paged
         (let ((no (lbl)))
           (arm32-mov-imm buf +arm-r0+ 0 0)
-          (dolist (off '(72 76 80 84 88)) (arm32-str buf +arm-r0+ +arm-r8+ off))
+          (dolist (off '(72 76 80 84 88 128 132)) (arm32-str buf +arm-r0+ +arm-r8+ off))
           (imm +arm-r5+ +arm32-paged-desc-pa+)
           (arm32-ldr buf +arm-r6+ +arm-r5+ 0)
           (imm +arm-r7+ #x4741504D)                              ; "MPAG"

@@ -894,9 +894,55 @@
                 (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 52) (pgup +arm-r2+)
                            (arm32-ldr buf +arm-r0+ +arm-r8+ 48) (round-down +arm-r0+ 12)
                            (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r0+)))
-            (at (lambda () (imm +arm-r0+ kind-va))
-                (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
-                           (arm32-ldr buf +arm-r2+ +arm-r2+ 24))))
+            (if (not paged)
+                (at (lambda () (imm +arm-r0+ kind-va))
+                    (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
+                               (arm32-ldr buf +arm-r2+ +arm-r2+ 24)))
+                ;; PAGED: the packer cut the kind bytes' all-zero gap (the span between the object
+                ;; run and the cons run, where nothing lives, so nothing writes them) out of the
+                ;; core, saying where in the header's +44 / +48 (kind-byte offsets, 4 KB-aligned):
+                ;; the bytes before the gap in place, the gap's pages all one zeroed page, the rest
+                ;; in place
+                (let ((gap (lbl)) (done (lbl)))
+                  (at (lambda () (imm +arm-r0+ kind-va))
+                      (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
+                                 (arm32-ldr buf +arm-r2+ +arm-r2+ 44)))
+                  ;; the zero page, from the pool
+                  (arm32-ldr buf +arm-r0+ +arm-r8+ 4)
+                  (arm32-str buf +arm-r0+ +arm-r8+ 104)
+                  (arm32-add-imm buf +arm-r1+ +arm-r0+ 10 1)
+                  (arm32-str buf +arm-r1+ +arm-r8+ 4)
+                  (imm +arm-r1+ 1024)
+                  (zero-words +arm-r0+ +arm-r1+)
+                  (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
+                  (arm32-ldr buf +arm-r0+ +arm-r2+ 44)
+                  (arm32-ldr buf +arm-r11+ +arm-r2+ 48)
+                  (arm32-sub buf +arm-r11+ +arm-r11+ +arm-r0+)
+                  (arm32-lsr-imm buf +arm-r11+ +arm-r11+ 12)              ; the gap's pages
+                  (imm +arm-r1+ kind-va)
+                  (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
+                  (arm32-str buf +arm-r0+ +arm-r8+ 108)                   ; its first VA
+                  (here gap)
+                  (arm32-cmp-imm buf +arm-r11+ 0 0)
+                  (bc +arm-cc-eq+ done)
+                  (arm32-ldr buf +arm-r0+ +arm-r8+ 108)
+                  (arm32-add-imm buf +arm-r1+ +arm-r0+ 10 1)
+                  (arm32-str buf +arm-r1+ +arm-r8+ 108)
+                  (arm32-ldr buf +arm-r1+ +arm-r8+ 104)
+                  (imm +arm-r2+ #x1000)
+                  (imm +arm-r3+ (arm32-cl-small-page))
+                  (arm32-bl buf map-pages)
+                  (arm32-sub-imm buf +arm-r11+ +arm-r11+ 0 1)
+                  (arm32-b buf gap)
+                  (here done)
+                  (at (lambda () (arm32-ldr buf +arm-r0+ +arm-r8+ 56)
+                                 (arm32-ldr buf +arm-r0+ +arm-r0+ 48)
+                                 (imm +arm-r1+ kind-va)
+                                 (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+))
+                      (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
+                                 (arm32-ldr buf +arm-r0+ +arm-r2+ 48)
+                                 (arm32-ldr buf +arm-r2+ +arm-r2+ 24)
+                                 (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r0+))))))
           ;; the semispaces [B, B + 2S): the boot-only code's pages first (up
           ;; to 2S of them), the pool for the rest
           (arm32-ldr buf +arm-r2+ +arm-r8+ 16)

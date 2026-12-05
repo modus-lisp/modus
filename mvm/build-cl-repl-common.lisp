@@ -4038,6 +4038,12 @@
                                        "/tmp/modus-mac68k-cl-repl.bin")
                            ".cold")))))
 
+;;; BARE ARM32 HAS NO RUNTIME JIT: its JIT gates are false at compile time (compiler.lisp
+;;; *FOLD-JIT-GATES*), so the IFs they decide keep their other branch only and MODUS_SHAKE drops the
+;;; JIT bookkeeping behind them.  MODUS_FOLD_JIT_GATES=0 compiles them as calls again.
+(when (and *cl-repl-arm32-p* (not (equal (sb-ext:posix-getenv "MODUS_FOLD_JIT_GATES") "0")))
+  (setq modus.mvm::*fold-jit-gates* t))
+
 ;;; THE NOKIA 105 (board nokia105): the same COLD NAMES pages, written to IMAGE.cold for vessel
 ;;; tools/nokia/nokia-pack.lisp to put in the flash, where vessel kernel/nokia/nokia-cold.lisp
 ;;; reads them in place once the core has dropped *SYM-NAME-TABLE* (the arm32 freeze, below).

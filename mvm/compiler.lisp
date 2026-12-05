@@ -15271,9 +15271,44 @@
          t)
         (t nil)))))
 
+(defvar *fold-jit-gates* nil
+  "T when the image being built has no runtime JIT at all (bare arm32: nothing there turns one on),
+   so a call of %JIT-ENABLED-P or %JIT-ACTIVE-P is false at compile time and an IF it decides keeps
+   only its other branch -- which is what lets MODUS_SHAKE drop the JIT's bookkeeping behind those
+   tests (177 KB on the Nokia board).  Set by build-cl-repl-common.lisp; NIL for every other build,
+   whose code is unchanged.")
+
+(defun %test-known (test)
+  "TEST's value when the compiler can know it without running anything: :TRUE, :FALSE, or NIL.
+   Only forms with no side effects to keep: NIL and T, a JIT gate under *FOLD-JIT-GATES*, NOT /
+   NULL of a known test, and an AND / OR whose FIRST argument decides it (the later ones would
+   not have run)."
+  (cond ((not *fold-jit-gates*) nil)          ; every other build: unchanged, byte for byte
+        ((null test) :false)
+        ((eq test t) :true)
+        ((not (consp test)) nil)
+        ((not (symbolp (car test))) nil)
+        ((and *fold-jit-gates* (null (cdr test))
+              (or (name-eq (car test) "%JIT-ENABLED-P") (name-eq (car test) "%JIT-ACTIVE-P")))
+         :false)
+        ((and (or (name-eq (car test) "NOT") (name-eq (car test) "NULL"))
+              (consp (cdr test)) (null (cddr test)))
+         (case (%test-known (cadr test)) (:true :false) (:false :true)))
+        ((and (name-eq (car test) "AND") (consp (cdr test))
+              (eq (%test-known (cadr test)) :false))
+         :false)
+        ((and (name-eq (car test) "OR") (consp (cdr test))
+              (eq (%test-known (cadr test)) :true))
+         :true)
+        (t nil)))
+
 (defun compile-if (args env dest)
   "Compile (if test then &optional else)"
   (destructuring-bind (test then &optional else) args
+    ;; a test known at compile time: only the branch it takes
+    (case (%test-known test)
+      (:true (return-from compile-if (compile-form then env dest)))
+      (:false (return-from compile-if (if else (compile-form else env dest) (compile-nil dest)))))
     (let ((else-label (make-compiler-label))
           (end-label (make-compiler-label)))
       (%compile-test-branch test env dest else-label)
@@ -15297,6 +15332,10 @@
    one-binding marker helper).  WHEN/UNLESS are macros expanding to IF, so
    this is what carries a discarded WHEN's mark to its body."
   (destructuring-bind (test then &optional else) args
+    (case (%test-known test)
+      (:true (return-from compile-if-unused (%compile-statement then env dest)))
+      (:false (return-from compile-if-unused
+                (if else (%compile-statement else env dest) (compile-nil dest)))))
     (let ((else-label (make-compiler-label))
           (end-label (make-compiler-label)))
       (%compile-test-branch test env dest else-label)

@@ -394,6 +394,35 @@
   4096)"
                        "4096" "0")))
 
+;; NO RUNTIME JIT (bare arm32: compiler.lisp *FOLD-JIT-GATES*): mvm-eval's JIT DEFUNs left out --
+;; every one whose name says JIT, but for the gates themselves.  Their calls in the evaluator sit
+;; behind %JIT-ENABLED-P / %JIT-ACTIVE-P, which fold to false there; one that does not would be an
+;; unresolved call, which CHECK-COMPILER-WARNS counts.  The globals stay (other code reads them).
+;; MODUS_FOLD_JIT_GATES=0 keeps everything.
+(defun %drop-jit-defuns (text)
+  (let ((out (make-string-output-stream)) (pos 0) (n (length text)) (dropped 0)
+        (keep '("%JIT-ENABLED-P" "%JIT-ACTIVE-P")))
+    (loop
+      (let ((i (search (format nil "~%(defun ") text :start2 pos)))
+        (unless i (write-string text out :start pos) (return))
+        (let* ((at (1+ i))
+               (name-start (+ at 7))
+               (name-end (position-if (lambda (c) (member c '(#\Space #\Newline #\Tab #\())) text
+                                      :start name-start))
+               (name (string-upcase (subseq text name-start name-end))))
+          (write-string text out :start pos :end at)
+          (if (and (search "JIT" name) (not (member name keep :test #'string=)))
+              (let ((end (let ((*read-suppress* t) (*package* (find-package "CL-USER")))
+                           (multiple-value-bind (form e) (read-from-string text t nil :start at)
+                             (declare (ignore form)) e))))
+                (incf dropped)
+                (setq pos end))
+              (setq pos at)))))
+    (format t "~&;; no runtime JIT: ~D JIT DEFUNs left out of mvm-eval~%" dropped)
+    (get-output-stream-string out)))
+(when (and (boundp 'modus.mvm::*fold-jit-gates*) modus.mvm::*fold-jit-gates*)
+  (setq *mvm-eval-canonical-source* (%drop-jit-defuns *mvm-eval-canonical-source*)))
+
 ;;; The FASL cache (mvm/fasl.lisp), and its COMPILER FINGERPRINT: a hash of the
 ;;; sources that decide what bytecode a form compiles to -- the ISA, the
 ;;; compiler, mvm-eval, the interpreter and every file that bakes macros or the

@@ -2490,6 +2490,11 @@
            ;; dropped, ARM32-NEXT-IS-UNLABELLED-CONS-P), and a collection in
            ;; it scans both: r12 in the collector's saved registers, the cdr
            ;; on the stack.
+           (let ((pa (arm32-phys-reg (vreg 1))) (pb (arm32-phys-reg (vreg 2))))
+             (when (and *arm32-cons-stubs-on* pa pb)
+               (arm32-bl buf (arm32-cons-stub pa pb))
+               (arm32-store-vreg buf +arm-r12+ (vreg 0))
+               (return-from arm32-translate-insn nil)))
            (let ((pb (arm32-phys-reg (vreg 2))))
              (unless pb
                (arm32-load-vreg buf +arm-lr+ (vreg 2))
@@ -3673,7 +3678,30 @@
           (push (cons key l) *arm32-const-store-stubs*)
           l))))
 
+(defvar *arm32-cons-stubs* nil
+  "An alist ((CAR-REG . CDR-REG) . label) of CONS entry stubs: a site whose car
+   and cdr are both in registers calls one (BL, then the result from r12)
+   instead of pushing the cdr and moving the car itself; the stub does that once
+   (STR cdr,[sp,#-4]!; MOV r12,car; B the shared CONS routine).  8 bytes a site
+   for 12 a register pair.  MODUS_ARM32_CONS_STUBS=0 off.")
+(defvar *arm32-cons-stubs-on*
+  (not (equal (sb-ext:posix-getenv "MODUS_ARM32_CONS_STUBS") "0")))
+
+(defun arm32-cons-stub (car-reg cdr-reg)
+  (let ((key (cons car-reg cdr-reg)))
+    (or (cdr (assoc key *arm32-cons-stubs* :test #'equal))
+        (let ((l (mvm-make-label)))
+          (push (cons key l) *arm32-cons-stubs*)
+          l))))
+
 (defun arm32-emit-const-store-stubs (buf)
+  (loop for ((car-reg . cdr-reg) . label) in (reverse *arm32-cons-stubs*)
+        unless (member label *arm32-stubs-emitted*)
+        do (push label *arm32-stubs-emitted*)
+           (arm32-emit-label buf label)
+           (arm32-str-pre buf cdr-reg +arm-sp+ -4)
+           (arm32-mov buf +arm-r12+ car-reg)
+           (arm32-b buf *arm32-cons-label*))
   (loop for ((addr . value) . label) in *arm32-const-store-stubs*
         unless (member label *arm32-stubs-emitted*)
         do (push label *arm32-stubs-emitted*)
@@ -4347,6 +4375,7 @@
          (*arm32-array-len-label* (and *arm32-cl-bare* *arm32-shared* (mvm-make-label)))
          (*arm32-genarith-stubs* nil)
          (*arm32-const-store-stubs* nil)
+         (*arm32-cons-stubs* nil)
          (*arm32-stubs-emitted* nil)
          (*arm32-bytecode* bytecode)
          (*arm32-hstack-push-slow-label* (mvm-make-label))

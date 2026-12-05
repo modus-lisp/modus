@@ -834,7 +834,7 @@
         (arm32-cmp buf +arm-r3+ +arm-r5+)
         (arm32-mov-cond buf +arm-cc-hi+ +arm-r3+ +arm-r5+)
         (round-down +arm-r3+ 16)
-        (imm +arm-r5+ #x80000)                                   ; 512 KB at least
+        (imm +arm-r5+ (if paged #x40000 #x80000))               ; 512 KB at least (paged: 256)
         (arm32-cmp buf +arm-r3+ +arm-r5+)
         (bc +arm-cc-cc+ nomem)
         (arm32-lsr-imm buf +arm-r5+ +arm-r3+ 1)

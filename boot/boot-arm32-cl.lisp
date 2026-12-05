@@ -418,6 +418,77 @@
             (w #xEE160F10)                     ; MRC p15,0,r0,c6,c0,0   FAR
             (here common)
             (imm +arm-r6+ +arm32-cl-vars-va+)
+            ;; DEMAND-ZERO: a write to the low block's or the stack's read-only zero page takes a
+            ;; frame from the demand pool, mapped read/write and zeroed; then the write again
+            (let ((not-dz (lbl)) (take (lbl)) (second (lbl)) (zl (lbl)))
+              (imm +arm-r1+ +linux-arm32-heap-addr+)
+              (arm32-cmp buf +arm-r0+ +arm-r1+)
+              (bc +arm-cc-cc+ not-dz)
+              (imm +arm-r1+ (+ +linux-arm32-heap-addr+ alloc-start))
+              (arm32-cmp buf +arm-r0+ +arm-r1+)
+              (bc +arm-cc-cc+ take)
+              (here not-dz)
+              (imm +arm-r1+ +arm32-cl-stack-top+)
+              (arm32-cmp buf +arm-r0+ +arm-r1+)
+              (bc +arm-cc-cs+ second)                                  ; not the stack either
+              (arm32-ldr buf +arm-r2+ +arm-r6+ 24)
+              (arm32-sub buf +arm-r1+ +arm-r1+ +arm-r2+)
+              (arm32-cmp buf +arm-r0+ +arm-r1+)
+              (bc +arm-cc-cs+ take)
+              (arm32-b buf second)
+              (here take)
+              ;; a frame: the first pool, then the second
+              (arm32-ldr buf +arm-r1+ +arm-r6+ 112)
+              (arm32-ldr buf +arm-r2+ +arm-r6+ 116)
+              (arm32-cmp buf +arm-r1+ +arm-r2+)
+              (let ((have (lbl)))
+                (bc +arm-cc-cc+ have)
+                (arm32-ldr buf +arm-r1+ +arm-r6+ 120)
+                (arm32-ldr buf +arm-r2+ +arm-r6+ 124)
+                (arm32-cmp buf +arm-r1+ +arm-r2+)
+                (bc +arm-cc-cs+ bad)                                     ; out of pages
+                (arm32-add-imm buf +arm-r2+ +arm-r1+ 10 1)
+                (arm32-str buf +arm-r2+ +arm-r6+ 120)
+                (arm32-b buf zl)
+                (here have)
+                (arm32-add-imm buf +arm-r2+ +arm-r1+ 10 1)
+                (arm32-str buf +arm-r2+ +arm-r6+ 112))
+              (here zl)
+              ;; map it at the fault's page, read/write
+              (arm32-lsr-imm buf +arm-r0+ +arm-r0+ 12)
+              (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 12)
+              (entry-va +arm-r0+)
+              (imm +arm-r7+ (arm32-cl-small-page))
+              (arm32-orr buf +arm-r1+ +arm-r1+ +arm-r7+)
+              (arm32-str buf +arm-r1+ +arm-r12+ 0)
+              (arm32-mov-imm buf +arm-r7+ 0 0)
+              (w (logior #xEE070F9A (ash +arm-r7+ 12)))                  ; drain the write buffer
+              (w (logior #xEE080F37 (ash +arm-r0+ 12)))                  ; TLB: the page's entry
+              ;; its old lines (the zero page's, at this VA) out of the data cache, then zeros
+              (imm +arm-r12+ 128)
+              (arm32-mov buf +arm-r1+ +arm-r0+)
+              (let ((inv (lbl)))
+                (here inv)
+                (w (logior #xEE070F36 (ash +arm-r1+ 12)))
+                (arm32-add-imm buf +arm-r1+ +arm-r1+ 0 32)
+                (arm32-sub-imm buf +arm-r12+ +arm-r12+ 0 1)
+                (arm32-cmp-imm buf +arm-r12+ 0 0)
+                (bc +arm-cc-ne+ inv))
+              (imm +arm-r12+ 1024)
+              (arm32-mov-imm buf +arm-r7+ 0 0)
+              (let ((z (lbl)))
+                (here z)
+                (arm32-str buf +arm-r7+ +arm-r0+ 0)
+                (arm32-add-imm buf +arm-r0+ +arm-r0+ 0 4)
+                (arm32-sub-imm buf +arm-r12+ +arm-r12+ 0 1)
+                (arm32-cmp-imm buf +arm-r12+ 0 0)
+                (bc +arm-cc-ne+ z))
+              (arm32-ldr buf +arm-r7+ +arm-r6+ 128)
+              (arm32-add-imm buf +arm-r7+ +arm-r7+ 0 1)
+              (arm32-str buf +arm-r7+ +arm-r6+ 128)                       ; demand-zero pages
+              (w #xE8BD50FF)                     ; LDMFD sp!, {r0-r7, r12, lr}
+              (w #xE1B0F00E)                     ; MOVS pc, lr
+              (here second))
             (imm +arm-r1+ (+ +arm32-flash-va+ #x200))
             (arm32-ldr buf +arm-r2+ +arm-r1+ 4)
             (imm +arm-r3+ +arm32-cl-load-va+)
@@ -678,6 +749,26 @@
           (imm +arm-r6+ #x100000)
           (arm32-sub buf +arm-r6+ +arm-r9+ +arm-r6+)
           (arm32-str buf +arm-r6+ +arm-r8+ 92)                   ; window: RAM's top MB
+          ;; DEMAND-ZERO PAGES (the low block's zero pages, the stack): the shared zero page
+          ;; (+104), then the pool their writes take frames from -- the 56 KB below the image,
+          ;; R+#x2000.. (+112 cursor, +116 end), then the descriptor's +#x38 bytes from the pool
+          ;; (+120 cursor, +124 end)
+          (arm32-ldr buf +arm-r1+ +arm-r8+ 4)
+          (arm32-str buf +arm-r1+ +arm-r8+ 104)
+          (arm32-mov buf +arm-r0+ +arm-r1+)
+          (imm +arm-r6+ 1024)
+          (zero-words +arm-r0+ +arm-r6+)
+          (arm32-add-imm buf +arm-r1+ +arm-r1+ 10 1)              ; + 4 KB
+          (arm32-str buf +arm-r1+ +arm-r8+ 120)
+          (imm +arm-r5+ +arm32-paged-desc-pa+)
+          (arm32-ldr buf +arm-r6+ +arm-r5+ #x38)
+          (arm32-add buf +arm-r1+ +arm-r1+ +arm-r6+)
+          (arm32-str buf +arm-r1+ +arm-r8+ 124)
+          (arm32-str buf +arm-r1+ +arm-r8+ 4)                    ; the pool, past them
+          (imm +arm-r6+ (+ R #x2000))
+          (arm32-str buf +arm-r6+ +arm-r8+ 112)
+          (imm +arm-r6+ (+ R #x10000))
+          (arm32-str buf +arm-r6+ +arm-r8+ 116)
           (here no)))
       ;; L1 = (E - 16 KB) & ~(16 KB - 1); the L2 bump starts at it, going down
       (arm32-sub-imm buf +arm-r2+ +arm-r9+ 9 1)                  ; - #x4000
@@ -699,6 +790,10 @@
       (imm +arm-r6+ #x40000)
       (arm32-mov-cond buf +arm-cc-cc+ +arm-r5+ +arm-r6+)
       (arm32-str buf +arm-r5+ +arm-r8+ 24)
+      (when paged                         ; demand-zero below its top page
+        (arm32-ldr buf +arm-r6+ +arm-r8+ 84)
+        (arm32-cmp-imm buf +arm-r6+ 0 0)
+        (arm32-mov-imm-cond buf +arm-cc-ne+ +arm-r5+ 10 1))       ; #x1000
       (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r5+)
       (imm +arm-r4+ (+ #x1000 extra-bytes))                       ; NIL's page, extras
       (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r4+)
@@ -884,8 +979,39 @@
             (arm32-ldr buf +arm-r0+ +arm-r8+ 56)
             (arm32-add-imm buf +arm-r0+ +arm-r0+ 10 1)           ; past the header page
             (arm32-str buf +arm-r0+ +arm-r8+ 60)
-            (at (lambda () (imm +arm-r0+ +linux-arm32-heap-addr+))
-                (lambda () (imm +arm-r2+ alloc-start)))
+            (if (not paged)
+                (at (lambda () (imm +arm-r0+ +linux-arm32-heap-addr+))
+                    (lambda () (imm +arm-r2+ alloc-start)))
+                ;; PAGED: the packer kept only the low block's non-zero pages; the header's byte
+                ;; map at +64 (one a page, 1: kept) says which.  A kept page in place; the others
+                ;; the zero page, read-only -- a write takes a frame (the pager's demand-zero path)
+                (let ((top (lbl)) (zero (lbl)) (next (lbl)))
+                  (arm32-mov-imm buf +arm-r11+ 0 0)
+                  (here top)
+                  (imm +arm-r0+ +linux-arm32-heap-addr+)
+                  (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r11+
+                                :shift-type +arm-shift-lsl+ :shift-amt 12)
+                  (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
+                  (arm32-add buf +arm-r2+ +arm-r2+ +arm-r11+)
+                  (arm32-ldrb buf +arm-r2+ +arm-r2+ 64)
+                  (arm32-cmp-imm buf +arm-r2+ 0 0)
+                  (bc +arm-cc-eq+ zero)
+                  (arm32-ldr buf +arm-r1+ +arm-r8+ 60)
+                  (arm32-add-imm buf +arm-r2+ +arm-r1+ 10 1)
+                  (arm32-str buf +arm-r2+ +arm-r8+ 60)
+                  (imm +arm-r2+ #x1000)
+                  (imm +arm-r3+ (arm32-cl-small-page))
+                  (arm32-bl buf map-pages)
+                  (arm32-b buf next)
+                  (here zero)
+                  (arm32-ldr buf +arm-r1+ +arm-r8+ 104)
+                  (imm +arm-r2+ #x1000)
+                  (imm +arm-r3+ #x00E)                             ; small page, AP 00: read-only
+                  (arm32-bl buf map-pages)
+                  (here next)
+                  (arm32-add-imm buf +arm-r11+ +arm-r11+ 0 1)
+                  (arm32-cmp-imm buf +arm-r11+ 0 (floor alloc-start #x1000))
+                  (bc +arm-cc-ne+ top)))
             (at (lambda () (arm32-ldr buf +arm-r0+ +arm-r8+ 32))
                 (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 36) (pgup +arm-r2+)
                            (arm32-ldr buf +arm-r0+ +arm-r8+ 32)
@@ -907,13 +1033,7 @@
                   (at (lambda () (imm +arm-r0+ kind-va))
                       (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
                                  (arm32-ldr buf +arm-r2+ +arm-r2+ 44)))
-                  ;; the zero page, from the pool
-                  (arm32-ldr buf +arm-r0+ +arm-r8+ 4)
-                  (arm32-str buf +arm-r0+ +arm-r8+ 104)
-                  (arm32-add-imm buf +arm-r1+ +arm-r0+ 10 1)
-                  (arm32-str buf +arm-r1+ +arm-r8+ 4)
-                  (imm +arm-r1+ 1024)
-                  (zero-words +arm-r0+ +arm-r1+)
+                  ;; (the zero page, +104, made with the frames)
                   (arm32-ldr buf +arm-r2+ +arm-r8+ 56)
                   (arm32-ldr buf +arm-r0+ +arm-r2+ 44)
                   (arm32-ldr buf +arm-r11+ +arm-r2+ 48)
@@ -978,13 +1098,51 @@
                             (arm32-add buf +arm-r2+ +arm-r2+ +arm-r2+)))
           (pages kind-va (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 20)))
           (here both))
-        (pages (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 24)
-                          (imm +arm-r0+ +arm32-cl-stack-top+)
-                          (arm32-sub buf +arm-r0+ +arm-r0+ +arm-r2+))
-               (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 24)))
+        (let ((unpaged (lbl)) (done (lbl)))
+          (when paged
+            (arm32-ldr buf +arm-r0+ +arm-r8+ 84)
+            (arm32-cmp-imm buf +arm-r0+ 0 0)
+            (bc +arm-cc-eq+ unpaged)
+            (pages (- +arm32-cl-stack-top+ #x1000) (lambda () (imm +arm-r2+ #x1000)))
+            (let ((top (lbl)))
+              (arm32-ldr buf +arm-r11+ +arm-r8+ 24)
+              (arm32-sub-imm buf +arm-r11+ +arm-r11+ 10 1)          ; the rest, below the top page
+              (here top)
+              (arm32-cmp-imm buf +arm-r11+ 0 0)
+              (bc +arm-cc-eq+ done)
+              (imm +arm-r0+ +arm32-cl-stack-top+)
+              (arm32-sub-imm buf +arm-r0+ +arm-r0+ 10 1)
+              (arm32-sub buf +arm-r0+ +arm-r0+ +arm-r11+)
+              (arm32-ldr buf +arm-r1+ +arm-r8+ 104)
+              (imm +arm-r2+ #x1000)
+              (imm +arm-r3+ #x00E)
+              (arm32-bl buf map-pages)
+              (arm32-sub-imm buf +arm-r11+ +arm-r11+ 10 1)
+              (arm32-b buf top))
+            (here unpaged))
+          (pages (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 24)
+                            (imm +arm-r0+ +arm32-cl-stack-top+)
+                            (arm32-sub buf +arm-r0+ +arm-r0+ +arm-r2+))
+                 (lambda () (arm32-ldr buf +arm-r2+ +arm-r8+ 24)))
+          (here done))
         (pages +arm32-cl-nil-va+ (lambda () (imm +arm-r2+ #x1000)))
         (dolist (m *arm32-cl-extra-maps*)
           (pages (car m) (let ((n (cdr m))) (lambda () (imm +arm-r2+ n))))))
+      ;; PAGED: the low block's and the stack's megabytes in domain 1, a CLIENT (DACR below), so
+      ;; their read-only zero pages fault on a write; every other mapping stays domain 0, MANAGER
+      (when paged
+        (let ((no (lbl)))
+          (arm32-ldr buf +arm-r0+ +arm-r8+ 84)
+          (arm32-cmp-imm buf +arm-r0+ 0 0)
+          (bc +arm-cc-eq+ no)
+          (dolist (mb (list (ash +linux-arm32-heap-addr+ -20) (ash (1- +arm32-cl-stack-top+) -20)))
+            (arm32-ldr buf +arm-r0+ +arm-r8+ 8)
+            (imm +arm-r1+ (* 4 mb))
+            (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
+            (arm32-ldr buf +arm-r1+ +arm-r0+ 0)
+            (arm32-orr-imm buf +arm-r1+ +arm-r1+ 0 #x20)          ; domain 1
+            (arm32-str buf +arm-r1+ +arm-r0+ 0))
+          (here no)))
       ;; ---- 6. MMU on, then into VA space ----------------------------------
       (arm32-ldr buf +arm-r0+ +arm-r8+ 8)
       (w #xEE020F10)                     ; MCR p15,0,r0,c2,c0,0   TTBR0
@@ -992,6 +1150,10 @@
       (when v7 (w #xEE021F50))           ; MCR p15,0,r1,c2,c0,2   TTBCR = 0 (v7)
       (w #xEE081F17)                     ; MCR p15,0,r1,c8,c7,0   TLBIALL
       (w #xE3E01000)                     ; MVN r1,#0
+      (when paged
+        (arm32-ldr buf +arm-r2+ +arm-r8+ 84)
+        (arm32-cmp-imm buf +arm-r2+ 0 0)
+        (w #x13E01008))                  ; MVNNE r1,#8: domain 1 CLIENT (#xFFFFFFF7)
       (w #xEE031F10)                     ; MCR p15,0,r1,c3,c0,0   DACR: all MANAGER
       (if v7
           (progn (w #xF57FF04F)          ; DSB
@@ -1006,7 +1168,8 @@
       (when paged
         (arm32-ldr buf +arm-r2+ +arm-r8+ 84)
         (arm32-cmp-imm buf +arm-r2+ 0 0)
-        (w #x13811A02))                  ; ORRNE r1,r1,#0x2000    V: the vectors at #xFFFF0000
+        (w #x13811A02)                   ; ORRNE r1,r1,#0x2000    V: the vectors at #xFFFF0000
+        (w #x13811C01))                  ; ORRNE r1,r1,#0x100     S: AP 00 is read-only
       (w #xEE011F10)                     ; MCR p15,0,r1,c1,c0,0
       (if v7
           (w #xF57FF06F)                 ; ISB

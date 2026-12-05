@@ -288,6 +288,96 @@
     (format nil "~%(defun macc-font-bytes () '~S)~%~A~%"
             (nreverse bytes) (mvm-text "mac/mac-console.lisp"))))
 
+(defparameter *psion-entry-points*
+  '(psion-station-clock psion-blit-selftest psion-blit-bench psion-lcd-init psion-lcd-blit psion-set-time-from-rtc psion-rtc-seconds
+    station-clock-app)
+  "kernel/psion/psion-lcd.lisp's entry points, named here so MODUS_SHAKE keeps them: nothing in the
+   image calls them, the REPL does.")
+
+(defun %psion-board-p ()
+  "The Psion board -- or MODUS_PSION_TEXT=1, which bakes the same text into another arm32 image
+   (QEMU versatilepb boots in seconds) to test the clock's code without the screen."
+  (and *cl-repl-arm32-p*
+       (or (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "psion5mxp")
+           (equal (sb-ext:posix-getenv "MODUS_PSION_TEXT") "1"))))
+
+(defun %nokia-board-p ()
+  (and *cl-repl-arm32-p*
+       (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "nokia105")))
+
+(defun %glass-station-clock-text ()
+  "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
+   checkout), its IN-PACKAGE dropped and its GLASS: framebuffer calls made PSFB- ones (the board's
+   shims: vessel kernel/psion/psion-lcd.lisp, kernel/nokia/nokia-lcd.lisp)."
+  (let* ((glass (or (let ((v (sb-ext:posix-getenv "MODUS_GLASS_DIR"))) (and v (plusp (length v)) v))
+                    (namestring (merge-pathnames "../glass/" *modus-base*))))
+         (clock (read-file-text (concatenate 'string glass
+                                             (if (char= (char glass (1- (length glass))) #\/) "" "/")
+                                             "src/station-clock.lisp")))
+         (out (make-string-output-stream)))
+    (with-input-from-string (s clock)
+      (loop for line = (read-line s nil) while line
+            unless (search "(in-package" line)
+              do (write-line (let ((l line))
+                               (loop for i = (search "glass:" l) while i
+                                     do (setf l (concatenate 'string (subseq l 0 i) "psfb-"
+                                                             (subseq l (+ i 6)))))
+                               l)
+                             out)))
+    (get-output-stream-string out)))
+
+(defun %font-bytes-defun (name)
+  "(defun NAME () '(...)): the 8x8 font (boot/boot-uefi-x64.lisp's) as 760 row bytes."
+  (let ((bytes nil))
+    (dolist (qw (symbol-value (find-symbol "*FONT-8X8-QWORDS*" :modus.mvm)))
+      (dotimes (i 8) (push (ldb (byte 8 (* 8 i)) qw) bytes)))
+    (format nil "~%(defun ~A () '~S)~%" name (nreverse bytes))))
+
+(defun %nokia-text ()
+  "The Nokia 105's screen and RTC (vessel kernel/nokia/nokia-lcd.lisp), glass's station clock, and
+   the desk (kernel/nokia/nokia-desk.lisp), whose console seams replace serial-repl's."
+  (format nil "~%~A~%~A~%~A~%~A~%~A" (mvm-text "nokia/nokia-lcd.lisp") (mvm-text "nokia/nokia-cold.lisp")
+          (%glass-station-clock-text)
+          (format nil "~A~%(defun nkdesk-cl-words () '~S)~%"
+                  (%font-bytes-defun "nkdesk-font-bytes")
+                  ;; T9's dictionary: COMMON-LISP's external symbols, from the host (the image's own
+                  ;; DO-EXTERNAL-SYMBOLS is the runtime's, which kernel code may not call)
+                  (let ((l '()))
+                    (do-external-symbols (s "COMMON-LISP") (push (string-downcase (symbol-name s)) l))
+                    (sort l #'string<)))
+          (mvm-text "nokia/nokia-desk.lisp")))
+
+(defun %psion-text ()
+  "The Psion 5mx's screen (vessel kernel/psion/psion-lcd.lisp) and glass's railway station clock
+   (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling checkout) on it: the clock's
+   IN-PACKAGE dropped and its GLASS: framebuffer calls made the module's PSFB- ones."
+  (let* ((glass (or (let ((v (sb-ext:posix-getenv "MODUS_GLASS_DIR"))) (and v (plusp (length v)) v))
+                    (namestring (merge-pathnames "../glass/" *modus-base*))))
+         (clock (read-file-text (concatenate 'string glass
+                                             (if (char= (char glass (1- (length glass))) #\/) "" "/")
+                                             "src/station-clock.lisp")))
+         (out (make-string-output-stream)))
+    (with-input-from-string (s clock)
+      (loop for line = (read-line s nil) while line
+            unless (search "(in-package" line)
+              do (write-line (let ((l line))
+                               (loop for i = (search "glass:" l) while i
+                                     do (setf l (concatenate 'string (subseq l 0 i) "psfb-"
+                                                             (subseq l (+ i 6)))))
+                               l)
+                             out)))
+    (format nil "~%~A~%~A~%~A"
+            (mvm-text "psion/psion-lcd.lisp") (get-output-stream-string out)
+            ;; the desk (psion/psion-desk.lisp): only on the board itself -- its console seams
+            ;; draw on the LCD, which a MODUS_PSION_TEXT test image on QEMU does not have
+            (if (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "psion5mxp")
+                (let ((bytes nil))
+                  (dolist (qw (symbol-value (find-symbol "*FONT-8X8-QWORDS*" :modus.mvm)))
+                    (dotimes (i 8) (push (ldb (byte 8 (* 8 i)) qw) bytes)))
+                  (format nil "~%(defun psdesk-font-bytes () '~S)~%~A~%"
+                          (nreverse bytes) (mvm-text "psion/psion-desk.lisp")))
+                ""))))
+
 (defun %rpi-hcon-font-text ()
   "HCON-FONT-BYTES for net/hdmi-console.lisp: boot/boot-uefi-x64.lisp's 8x8
    font (95 glyphs, one little-endian qword each), as 760 row bytes."
@@ -310,11 +400,14 @@
                          (t :aarch64)))
 (defvar *cli-soft-float*
   (or *cl-repl-mac68k-p*
-      ;; bare arm32 on an ARMv5 board (an ARM926 has no VFP): MODUS_ARM32_BOARD,
-      ;; boot/boot-arm32-cl.lisp's *ARM32-CL-BOARDS*; MODUS_ARM32_SOFT_FLOAT=1 on any
+      ;; bare arm32 on a pre-ARMv7 board -- an ARM926 or the Psion's ARM710T, neither
+      ;; with a VFP: MODUS_ARM32_BOARD, boot/boot-arm32-cl.lisp's *ARM32-CL-BOARDS*
+      ;; (every :V7 NIL row belongs here: a hard-float image's first float op is an
+      ;; undefined instruction there -- the Psion died in INIT-SINGLE-FLOAT-EPSILON);
+      ;; MODUS_ARM32_SOFT_FLOAT=1 on any
       (and *cl-repl-arm32-p*
            (or (member (string-downcase (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") ""))
-                       '("versatilepb") :test #'string=)
+                       '("versatilepb" "psion5mxp" "nokia105") :test #'string=)
                (equal (sb-ext:posix-getenv "MODUS_ARM32_SOFT_FLOAT") "1")))
       ;; i386 on an FPU-less 486SX / 386 (build-i386-cli's MODUS_I386_SOFT_FLOAT)
       (and *cl-repl-i386-p*
@@ -874,6 +967,8 @@
     ;; replaces by last-defun-wins.
     (if (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*) (%pc-console-text) "")
     (if *cl-repl-mac68k-p* (%mac-console-text) "")
+    (if (%psion-board-p) (%psion-text) "")
+    (if (%nokia-board-p) (%nokia-text) "")
     ;; A board net build carries net/usb-hid-split.lisp, which is spliced
     ;; BEFORE this text: its console must be bound HERE, after serial-repl's
     ;; seam defaults, or the defaults win (last-defun-wins).  Read off the
@@ -2668,6 +2763,18 @@
   (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
   (format t "~&;; CONSOLE: the Mac's screen, 8x8 font, beside serial port A (mac/mac-console.lisp)~%"))
 
+;; The Psion's desk draws every WRITE-CHAR-SERIAL in its REPL panel too (psion/psion-desk.lisp).
+(when (and *cl-repl-arm32-p*
+           (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "psion5mxp"))
+  (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
+  (format t "~&;; CONSOLE: the Psion 5mx's LCD desk, 8x8 font, beside UART1 (psion/psion-desk.lisp)~%"))
+
+;; The Nokia 105's desk draws every WRITE-CHAR-SERIAL in its REPL strip too (nokia/nokia-desk.lisp).
+(when (and *cl-repl-arm32-p*
+           (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "nokia105"))
+  (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
+  (format t "~&;; CONSOLE: the Nokia 105's screen strip, 8x8 font, beside the harness console (nokia/nokia-desk.lisp)~%"))
+
 ;; The PC console draws every WRITE-CHAR-SERIAL on the screen too.
 (when (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*)
   (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
@@ -3903,6 +4010,16 @@
                                        "/tmp/modus-mac68k-cl-repl.bin")
                            ".cold")))))
 
+;;; THE NOKIA 105 (board nokia105): the same COLD NAMES pages, written to IMAGE.cold for vessel
+;;; tools/nokia/nokia-pack.lisp to put in the flash, where vessel kernel/nokia/nokia-cold.lisp
+;;; reads them in place once the core has dropped *SYM-NAME-TABLE* (the arm32 freeze, below).
+;;; Its own variable: *MAC-COLD-NAMES-OUT* also turns on the Mac's init-only text.
+(defvar *nokia-cold-names-out*
+  (and (%nokia-board-p)
+       (not (equal (sb-ext:posix-getenv "MODUS_NOKIA_COLD_NAMES") "0"))
+       (concatenate 'string (or (sb-ext:posix-getenv "MODUS_CL_REPL_OUT") "/tmp/modus-nokia.bin")
+                    ".cold")))
+
 ;;; :MAC68K: INIT-ONLY TEXT (cross.lisp *POOL-INIT-ONLY*), with the saved core:
 ;;; the boot tables' packed text (symbol, function and global names) goes last
 ;;; in the resident image, where mac68k-core.lisp starts the static heap over it.
@@ -4496,11 +4613,59 @@
 (defun %arm32-core-save-requested-p ()
   ;; scripts/arm32-core.py's request word: #x5A7EC0 at VA #x1040 (RAM + #x1040)
   (eql (mem-ref #x1040 :u32) #x5A7EC0))
+(defun %core-shrink-buckets (ht)
+  \"A pinned table's bucket vector at one bucket per two entries (a power of two, at
+   least 256): mvm/mac68k-cold.lisp %MAC-SHRINK-BUCKETS, for the arm32 freeze.\"
+  (let ((holder (and ht (modus.runtime::%ht-bucket-holder ht))))
+    (when (and holder (modus.runtime::%ht-pinned-p ht))
+      (let ((old (modus.runtime::%ht-h-vec holder)) (cnt (modus.runtime::%ht-h-count holder)) (n 256))
+        (when (and old (not (eq old (modus.runtime::%ht-nohash))) (not (consp old)))
+          (loop (when (>= (* 2 n) cnt) (return nil)) (setq n (* n 2)))
+          (when (< n (%prim-array-length old))
+            (let ((vec (modus.runtime::%ht-new-bucket-vec n)) (cur (car ht))
+                  (strcmp? (modus.runtime::%ht-h-strcmp holder)))
+              (loop
+                (when (null cur) (return nil))
+                (let ((pair (car cur)))
+                  (modus.runtime::%ht-bucket-put vec (car pair) pair strcmp?))
+                (setq cur (cdr cur)))
+              (modus.runtime::%ht-h-set-vec holder vec)
+              n)))))))
+(defun %core-right-size (ht slack)
+  \"A compact dict at its count plus SLACK: mvm/mac68k-cold.lisp %MAC-RIGHT-SIZE.\"
+  (let ((holder (and ht (modus.runtime::%ht-bucket-holder ht))))
+    (when holder
+      (let ((dict (modus.runtime::%ht-h-vec holder)))
+        (when (consp dict)
+          (let ((cap (+ (modus.runtime::%ht-h-count holder) slack))
+                (old (ash (- (%prim-array-length (cdr dict)) 2) -1)))
+            (when (< cap old)
+              (modus.runtime::%htd-rebuild ht holder dict cap
+                                           (modus.runtime::%ht-h-strcmp holder))
+              cap)))))))
+(defun %arm32-core-freeze ()
+  \"What the Mac's freeze drops before its core is saved (build-cl-repl-common's :MAC68K
+   epilogue), here before arm32's: boot's compiled forms, the runtime macros' source,
+   one string per name across the name tables, the closure-environment slot's last
+   environment, and slack in the tables that will not grow.\"
+  (setq *mvm-eval-cache* nil)
+  (setq *modus-runtime-macros* nil)
+  (compact-names)
+"
+        (if (%nokia-board-p) "  (%nokia-cold-names-drop)
+  (%nokia-cold-fns-cut)
+" "")
+        "  (%core-shrink-buckets (modus.runtime::%globals-table))
+  (%core-right-size *symbol-function-table* 256)
+  (%core-right-size *kernel-fn-names* 0)
+  (%core-right-size *kernel-global-names* 0)
+  (setf (mem-ref #x10000A08 :u32) 0))
 (defun %arm32-core-save ()
   \"Collect until the live data is in the LOWER semispace (the one a cold stub
    sets up first), say so, and stop: scripts/arm32-core.py reads the guest
    from here -- VA and VL from the registers, the rest from the Cheney block.
    Nothing may allocate after the collection but this report.\"
+  (%arm32-core-freeze)
   (let ((n 0))
     (loop
       (let ((c (mem-ref #x10000060 :u32)))
@@ -5472,15 +5637,23 @@
                (name (string-downcase (string-trim " :#'" (subseq text (+ ip 12) end)))))
           (not (and (> (length name) 10) (string= "modus.mvm." name :end2 10)))))))
 
+(defun %image-fixnum-max ()
+  "MOST-POSITIVE-FIXNUM in the image: 2^29-1 on the 30-bit-fixnum targets, as
+   *CLI-ARCH-IO-SCRATCH-SOURCE*'s boot SETQ says, else 2^62-1."
+  (if cl-user::*cl-repl-32-p* 536870911 4611686018427387903))
+
 (defun %ddc-constants-forward-block (text)
   (let ((out (make-string-output-stream)) (n 0) (pos 0))
     (format out "(in-package :modus.mvm)~%;; DDC constants forward block (auto)~%")
     ;; CL's own limits: the HOST folds these as SBCL constants (whose values
     ;; happen to equal Modus's 62-bit fixnum range); in-image they read as
     ;; implicit globals (NIL).  The toplevel DEFCONSTANT clause only records
-    ;; them in *constants* and never redefines a host constant.
-    (format out "(defconstant most-positive-fixnum 4611686018427387903)~%")
-    (format out "(defconstant most-negative-fixnum -4611686018427387903)~%")
+    ;; them in *constants* and never redefines a host constant.  THE TARGET'S
+    ;; limits, not SBCL's: on a 30-bit image the 62-bit value is a BIGNUM, and
+    ;; image code that seeded a declared-fixnum MIN/MAX with it (glass's station
+    ;; clock, %SC-POLYGON) compared bignum pointers as fixnums.
+    (format out "(defconstant most-positive-fixnum ~D)~%" (%image-fixnum-max))
+    (format out "(defconstant most-negative-fixnum ~D)~%" (- (%image-fixnum-max)))
     (incf n 2)
     (loop
       (let ((p (search "(defconstant +" text :start2 pos)))
@@ -5498,7 +5671,8 @@
                 (format out "(defconstant ~A ~A)~%" name rest)
                 (incf n))))
           (setq pos (if close (1+ close) (1+ p))))))
-    (format t "~&;; DDC: constants forward block: ~D defconstants~%" n)
+    (format t "~&;; DDC: constants forward block: ~D defconstants (most-positive-fixnum ~D)~%"
+            n (%image-fixnum-max))
     (concatenate 'string (get-output-stream-string out) text)))
 (setq cl-user::*full-source*
       (modus.mvm::%build-package-scoped-source (%ddc-constants-forward-block cl-user::*full-source*)))

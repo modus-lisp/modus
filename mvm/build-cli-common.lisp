@@ -293,11 +293,11 @@
 (defvar *gc-source*       (mvm-text "mvm/gc.lisp"))
 ;;; NATIVE BULK MEMORY (mvm/native-bulk.lisp): REPLACE / FILL's four inner loops
 ;;; as BULK-MOVE / BULK-FILL instructions -- only where the translator has them,
-;;; aarch64, x64 and i386 (kinds 0 and 1: REP MOVS / STOS; the i386 bare REPL
-;;; reuses *CLI-ARCH* :AARCH64, and gets them as i386).  Spliced after the
-;;; overrides, last-defun-wins.
+;;; aarch64, x64, i386 and arm32 (kinds 0 and 1: REP MOVS / STOS, an LDR/STR loop;
+;;; the i386 bare REPL reuses *CLI-ARCH* :AARCH64, and gets them as i386).  Spliced
+;;; after the overrides, last-defun-wins.
 (defvar *cli-native-bulk-source*
-  (if (member *cli-arch* '(:x64 :aarch64 :i386))
+  (if (member *cli-arch* '(:x64 :aarch64 :i386 :arm32))
       (concatenate 'string (mvm-text "mvm/native-bulk.lisp")
                    (if (member *cli-arch* '(:x64 :aarch64))
                        (if (and (boundp 'cl-user::*cl-repl-i386-p*)
@@ -3682,7 +3682,10 @@
 ;;; 8 hex digits a page) and the hash of "CAR" as the build computed it
 ;;; (%COLD-NAMES-CHECK), so SYMBOL-NAME can read a name from disk once the core
 ;;; has dropped *SYM-NAME-TABLE* (mac68k-cold.lisp).
-(when (and (boundp 'cl-user::*mac-cold-names-out*) cl-user::*mac-cold-names-out*)
+(let ((cold-out (or (and (boundp 'cl-user::*mac-cold-names-out*) cl-user::*mac-cold-names-out*)
+                    ;; the Nokia 105's flash carries them too (build-cl-repl-common.lisp)
+                    (and (boundp 'cl-user::*nokia-cold-names-out*) cl-user::*nokia-cold-names-out*))))
+ (when cold-out
   (let ((h (make-hash-table)))
     ;; the table's own rule: a later name with the same hash replaces an earlier
     (dolist (nm *all-symbol-names*)
@@ -3715,17 +3718,17 @@
             (loop for c across (cdr e) for j from (+ fill 5) do (setf (aref page j) (char-code c)))
             (incf fill need)))
         (flush))
-      (with-open-file (o cl-user::*mac-cold-names-out* :direction :output :if-exists :supersede
-                                                       :element-type '(unsigned-byte 8))
+      (with-open-file (o cold-out :direction :output :if-exists :supersede
+                                  :element-type '(unsigned-byte 8))
         (dolist (pg (reverse pages)) (write-sequence pg o)))
       (format t "~&;; cold names: ~D names in ~D pages (~D KB) -> ~A~%"
               (length entries) (length pages) (ceiling (* 512 (length pages)) 1024)
-              cl-user::*mac-cold-names-out*)
+              cold-out)
       (setq *sym-name-auto-source*
             (concatenate 'string *sym-name-auto-source*
                          (format nil "(defun %cold-names-index () ~S)~%(defun %cold-names-check () ~D)~%"
                                  (format nil "~{~8,'0X~}" (reverse firsts))
-                                 (modus.mvm::compute-name-hash "CAR")))))))
+                                 (modus.mvm::compute-name-hash "CAR"))))))))
 
 ;; Macro table — extract every (mvm-define-macro NAME ...) from
 ;; compiler.lisp at build time so runtime macroexpand-1 can see them.

@@ -8061,6 +8061,7 @@
       (if (and (consp (cdr form)) (null (cddr form)))
           (list '%floor1 (cadr form))
       (if (and (consp (cdr form)) (consp (cddr form)) (null (cdddr form)))
+          (or (%floor-pow2-expansion form)
           (let ((a (%mvm-gensym "FA")) (b (%mvm-gensym "FB"))
                 (q (%mvm-gensym "FQ")) (r (%mvm-gensym "FR")))
             `(let ((,a ,(cadr form)) (,b ,(caddr form)))
@@ -8069,7 +8070,7 @@
                      (if (and (not (eql ,r 0)) (if (< ,b 0) (> ,r 0) (< ,r 0)))
                          (values (- ,q 1) (+ ,r ,b))
                          (values ,q ,r)))
-                   (%floor2 ,a ,b))))
+                   (%floor2 ,a ,b)))))
           form))))
 
   ;; (CEILING A B) as FLOOR's: two fixnums divide inline, anything else calls
@@ -11930,6 +11931,44 @@
          (and (integerp dv) (> dv 0) (= (logand dv (- dv 1)) 0)
               (or (integerp x) (and (or (and x (symbolp x)) (consp x)) (%expr-width x env)))
               (list 'logand x (- dv 1))))))
+
+(defun %floor-pow2-divisor (form env)
+  "K when FORM is (CL:FLOOR X D) with D = 2^K, K >= 1 -- a literal, or a constant whose value is one --
+   and X provably a fixnum (as %MOD-POW2-REWRITE asks), else NIL: the width inference's view of
+   %FLOOR-POW2-EXPANSION."
+  (and (consp form) (symbolp (car form))
+       (eq (symbol-package (car form)) (find-package "COMMON-LISP"))
+       (string= (symbol-name (car form)) "FLOOR")
+       (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
+       (let* ((x (cadr form)) (d (caddr form))
+              (dv (cond ((integerp d) d)
+                        ((and d (symbolp d) (not (env-lookup env d))) (%const-int-value d)))))
+         (and (integerp dv) (> dv 1) (= (logand dv (- dv 1)) 0)
+              (or (integerp x) (and (or (and x (symbolp x)) (consp x)) (%expr-width x env)))
+              (- (integer-length dv) 1)))))
+
+(defun %floor-pow2-expansion (form)
+  "For the FLOOR macro: when FORM is (FLOOR X D) with D 2^K, K >= 1 -- a literal, or a constant whose
+   value is one -- (LET ((G X)) (IF (FIXNUMP G) (VALUES (ASH G -K) (LOGAND G (1- 2^K))) (%FLOOR2 G D))),
+   G declared a fixnum in the shift (undeclared, ASH is the general BIGNUM-ASH call).  FLOOR's
+   quotient and remainder for every integer, negatives included: an arithmetic shift rounds toward
+   minus infinity as FLOOR does, and the remainder takes the divisor's sign as LOGAND's does.  The
+   general expansion is a real division, which on a CPU with no divide instruction (ARMv5, ARMv4:
+   a Psion's ARM710T) is the shift-and-subtract routine, called twice (quotient, remainder): glass's
+   station clock divides by +SC-ONE+ = 4096 at every pixel's every edge.  A macro sees no lexical
+   environment, so a constant's name is taken as the constant (as COMPILE-VARIABLE-REF folds it).
+   NIL otherwise."
+  (let* ((d (caddr form))
+         (dv (and (or (integerp d) (and d (symbolp d))) (%const-int-value d))))
+    (and (integerp dv) (> dv 1) (= (logand dv (- dv 1)) 0)
+         (let ((k (- (integer-length dv) 1))
+               (g (%mvm-gensym "FP2")) (f (%mvm-gensym "FP2F")))
+           `(let ((,g ,(cadr form)))
+              (if (fixnump ,g)
+                  (let ((,f ,g))
+                    (declare (fixnum ,f))
+                    (values (ash ,f ,(- k)) (logand ,f ,(- dv 1))))
+                  (%floor2 ,g ,dv)))))))
 
 (defun compile-compound (form env dest)
   "Compile a compound form (operator . args)"
@@ -33307,6 +33346,8 @@
          ;; (MOD X 2^k) of a fixnum is its LOGAND (%MOD-POW2-REWRITE)
          ((and (string= op "MOD") (%mod-pow2-rewrite form env))
           (%expr-width-1 (%mod-pow2-rewrite form env) env))
+         ((and (string= op "FLOOR") (%floor-pow2-divisor form env))
+          (%expr-width-1 `(ash ,(cadr form) ,(- (%floor-pow2-divisor form env))) env))
          ((string= op "LOGAND")
           ;; Widths include the sign, so LOGAND only narrows when an operand
           ;; is known NON-NEGATIVE (a literal mask >= 0: result in [0, mask]).

@@ -968,12 +968,15 @@
     (arm32-asr-imm buf +arm-r0+ +arm-r0+ 1)
     (arm32-asr-imm buf +arm-r1+ +arm-r1+ 1)
 
-    ;; Save sign: EOR r12, r0, r1 (bit 31 = sign of quotient)
+    ;; Save signs: EOR r12, r0, r1 -- bit 31 = the quotient's sign; BIC #1, and
+    ;; bit 0 set below when the DIVIDEND is negative: the remainder's sign.
     (arm32-eor buf +arm-r12+ +arm-r0+ +arm-r1+)
+    (arm32-bic-imm buf +arm-r12+ +arm-r12+ 0 1)
 
-    ;; Abs(dividend): CMP r0, #0; RSBLT r0, r0, #0
+    ;; Abs(dividend): CMP r0, #0; RSBLT r0, r0, #0; ORRLT r12, r12, #1
     (arm32-cmp-imm buf +arm-r0+ 0 0)
     (arm32-dp-imm buf +arm-dp-rsb+ +arm-r0+ +arm-r0+ 0 0 :cond +arm-cc-lt+)
+    (arm32-dp-imm buf +arm-dp-orr+ +arm-r12+ +arm-r12+ 0 1 :cond +arm-cc-lt+)
 
     ;; Abs(divisor): CMP r1, #0; RSBLT r1, r1, #0
     (arm32-cmp-imm buf +arm-r1+ 0 0)
@@ -1009,6 +1012,12 @@
     ;; Fix quotient sign: TST r12, #0x80000000; RSBNE r2, r2, #0
     (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 1 2 :s 1)
     (arm32-dp-imm buf +arm-dp-rsb+ +arm-r2+ +arm-r2+ 0 0 :cond +arm-cc-ne+)
+    ;; Fix the REMAINDER's sign -- the dividend's, as truncation leaves it:
+    ;; TST r12, #1; RSBNE r0, r0, #0.  It was left unsigned, so on every ARMv5 /
+    ;; ARMv4 image (versatilepb, the Psion) (MOD -9 8) was 1 and (FLOOR -7 16)
+    ;; was 0 7: the FLOOR/CEILING/MOD adjustments read the remainder's sign.
+    (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 1 :s 1)
+    (arm32-dp-imm buf +arm-dp-rsb+ +arm-r0+ +arm-r0+ 0 0 :cond +arm-cc-ne+)
 
     ;; Re-tag and arrange: r0 = quotient << 1, r1 = remainder << 1
     (arm32-lsl-imm buf +arm-r1+ +arm-r0+ 1)    ; r1 = remainder << 1 (safe, r0 not yet overwritten)
@@ -1711,6 +1720,46 @@
               (arm32-asr-imm buf +arm-r0+ +arm-r0+ 1)
               (arm32-load-imm32 buf +arm-r7+ +arm-linux-sys-exit+)
               (arm32-svc buf))
+             ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :windermere))
+              ;; BARE CLOCK, the Psion 5mx's Windermere: its RTC counts seconds
+              ;; (RTCDRL #xD00 / RTCDRU #xD04, 16 bits each) and PWRSR's low 6 bits
+              ;; (#x400) the 64ths between them, so the count is seconds*64 + 64ths,
+              ;; at 64 Hz -- 24 bits of seconds keep it a 30-bit fixnum (it wraps
+              ;; after 194 days, as an SP804's count does after its own span).  The
+              ;; 64ths are read twice: if they went DOWN, the second ticked over
+              ;; between the reads and the pair is read again.  LR is scratch here.
+              (let ((again (mvm-make-label)))
+                (arm32-load-imm32 buf +arm-lr+ (second *arm32-cl-clock*))
+                (arm32-emit-label buf again)
+                (arm32-ldr buf +arm-r12+ +arm-lr+ #xD04)               ; RTCDRU
+                (arm32-and-imm buf +arm-r12+ +arm-r12+ 0 #xFF)          ; 8 of its bits
+                (arm32-ldr buf +arm-r0+ +arm-lr+ #xD00)                ; RTCDRL
+                (arm32-bic-imm buf +arm-r0+ +arm-r0+ 8 #xFF)            ; to 16 bits
+                (arm32-bic-imm buf +arm-r0+ +arm-r0+ 4 #xFF)
+                (arm32-dp-reg buf +arm-dp-orr+ +arm-r12+ +arm-r0+ +arm-r12+
+                              :shift-type 0 :shift-amt 16)              ; r12 = seconds (24 bits)
+                (arm32-ldr buf +arm-r0+ +arm-lr+ #x400)                ; PWRSR
+                (arm32-and-imm buf +arm-r0+ +arm-r0+ 0 #x3F)            ; 64ths
+                (arm32-dp-reg buf +arm-dp-orr+ +arm-r0+ +arm-r0+ +arm-r12+
+                              :shift-type 0 :shift-amt 6)               ; r0 = seconds*64 + 64ths
+                (arm32-ldr buf +arm-r12+ +arm-lr+ #x400)               ; the 64ths again
+                (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 26)
+                (arm32-dp-reg buf +arm-dp-cmp+ 0 +arm-r12+ +arm-r0+
+                              :s 1 :shift-type 0 :shift-amt 26)         ; now vs then, top 6 bits
+                (arm32-b-cond buf +arm-cc-cc+ again))                   ; lower: rolled over
+              (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1))                  ; TAGGED
+             ((and (= code #x0311) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :windermere))
+              (arm32-load-imm32 buf +arm-r0+ (ash 64 1)))
+             ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :up-counter))
+              ;; BARE CLOCK, a free-running UP-counter register (the SC6531E's milliseconds):
+              ;; its low 30 bits, TAGGED in r0.  #x0311's arm below reports its rate.
+              (arm32-load-imm32 buf +arm-r0+ (second *arm32-cl-clock*))
+              (arm32-ldr buf +arm-r0+ +arm-r0+ 0)
+              (arm32-bic-imm buf +arm-r0+ +arm-r0+ 4 #xC0)   ; clear bits 31:30
+              (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1))
              ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*))
               ;; BARE CLOCK, a board timer (boot-arm32-cl.lisp ARM32-CL-CLOCK):
               ;; an SP804 counting down from #xFFFFFFFF -- the elapsed count is
@@ -2035,6 +2084,89 @@
                  (arm32-bl buf (arm32-buffer-div-label buf))
                  (arm32-store-vreg buf +arm-r1+ vd)))))
 
+        ;; ---- BULK-MOVE Vdst Vdi Vsrc Vsi Vn kind / BULK-FILL Varr Vi Vn Vval kind ----
+        ;; REPLACE and FILL's inner loops (native-bulk.lisp), as i386's REP MOVS / STOS:
+        ;; element I of a word vector is at Varr - 5 + 4I, byte I of a byte vector at
+        ;; Varr - 5 + I; indices, counts and the fill value arrive TAGGED; KIND 0 words,
+        ;; 1 bytes; the move is a memmove (backward only when the destination starts
+        ;; inside the source).  r0-r4 are saved; the operands go through r12 onto the
+        ;; stack (a vreg may live in r0-r4, or spilled off r11, which stays put) and are
+        ;; popped into r0-r4.  No write barrier: arm32 has no generational collector.
+        ;; Without these, REPLACE on arm32 was prelude.lisp's portable %BULK-COPY loop,
+        ;; ~70 instructions a word: glass's station clock copies its 57,600-pixel dial
+        ;; every frame, and that loop was 31% of a frame on the Psion.
+        (#.+op-bulk-move+
+         (let ((kind (vreg 5)) (top (mvm-make-label)) (back (mvm-make-label))
+               (fwd (mvm-make-label)) (done (mvm-make-label)))
+           (unless (member kind '(0 1))
+             (error "MVM arm32: BULK-MOVE kind ~D not implemented" kind))
+           (arm32-push buf #x001F)                                    ; r0-r4
+           (loop for i from 4 downto 0                                ; the last pushed is popped into r0
+                 do (arm32-load-vreg buf +arm-r12+ (vreg i))
+                    (arm32-emit buf #xE52DC004))                      ; STR r12, [sp, #-4]!
+           (arm32-pop buf #x001F)        ; r0 dst, r1 di, r2 src, r3 si, r4 n (POP: lowest reg, lowest address)
+           (arm32-asr-imm buf +arm-r4+ +arm-r4+ 1)                    ; n
+           (if (= kind 0)
+               (progn
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r1+ :shift-type 0 :shift-amt 1)
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r2+ +arm-r2+ +arm-r3+ :shift-type 0 :shift-amt 1))
+               (progn
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r1+ :shift-type 2 :shift-amt 1)
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r2+ +arm-r2+ +arm-r3+ :shift-type 2 :shift-amt 1)))
+           (arm32-sub-imm buf +arm-r0+ +arm-r0+ 0 5)                  ; first element's address
+           (arm32-sub-imm buf +arm-r2+ +arm-r2+ 0 5)
+           (arm32-cmp-imm buf +arm-r4+ 0 0)
+           (arm32-b-cond buf +arm-cc-eq+ done)
+           ;; r3 = the source's end; backward when src < dst < end
+           (arm32-dp-reg buf +arm-dp-add+ +arm-r3+ +arm-r2+ +arm-r4+ :shift-type 0 :shift-amt (if (= kind 0) 2 0))
+           (arm32-cmp buf +arm-r0+ +arm-r2+)
+           (arm32-b-cond buf +arm-cc-ls+ fwd)
+           (arm32-cmp buf +arm-r0+ +arm-r3+)
+           (arm32-b-cond buf +arm-cc-cs+ fwd)
+           ;; backward, from the ends
+           (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r4+ :shift-type 0 :shift-amt (if (= kind 0) 2 0))
+           (arm32-mov buf +arm-r2+ +arm-r3+)
+           (arm32-emit-label buf back)
+           (if (= kind 0)
+               (progn (arm32-emit buf #xE532C004) (arm32-emit buf #xE520C004))   ; LDR/STR r12, [rX, #-4]!
+               (progn (arm32-emit buf #xE572C001) (arm32-emit buf #xE560C001)))  ; LDRB/STRB r12, [rX, #-1]!
+           (arm32-emit buf #xE2544001)                                ; SUBS r4, r4, #1
+           (arm32-b-cond buf +arm-cc-ne+ back)
+           (arm32-b buf done)
+           ;; forward
+           (arm32-emit-label buf fwd)
+           (arm32-emit-label buf top)
+           (if (= kind 0)
+               (progn (arm32-emit buf #xE492C004) (arm32-emit buf #xE480C004))   ; LDR/STR r12, [rX], #4
+               (progn (arm32-emit buf #xE4D2C001) (arm32-emit buf #xE4C0C001)))  ; LDRB/STRB r12, [rX], #1
+           (arm32-emit buf #xE2544001)                                ; SUBS r4, r4, #1
+           (arm32-b-cond buf +arm-cc-ne+ top)
+           (arm32-emit-label buf done)
+           (arm32-pop buf #x001F)))
+        (#.+op-bulk-fill+
+         (let ((kind (vreg 4)) (top (mvm-make-label)) (done (mvm-make-label)))
+           (unless (member kind '(0 1))
+             (error "MVM arm32: BULK-FILL kind ~D not implemented" kind))
+           (arm32-push buf #x001F)
+           (loop for i from 3 downto 0
+                 do (arm32-load-vreg buf +arm-r12+ (vreg i))
+                    (arm32-emit buf #xE52DC004))
+           (arm32-pop buf #x000F)        ; r0 arr, r1 i, r2 n, r3 val
+           (arm32-asr-imm buf +arm-r2+ +arm-r2+ 1)
+           (if (= kind 0)
+               (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r1+ :shift-type 0 :shift-amt 1)
+               (progn
+                 (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r1+ :shift-type 2 :shift-amt 1)
+                 (arm32-asr-imm buf +arm-r3+ +arm-r3+ 1)))            ; a byte: the value untagged
+           (arm32-sub-imm buf +arm-r0+ +arm-r0+ 0 5)
+           (arm32-cmp-imm buf +arm-r2+ 0 0)
+           (arm32-b-cond buf +arm-cc-eq+ done)
+           (arm32-emit-label buf top)
+           (arm32-emit buf (if (= kind 0) #xE4803004 #xE4C03001))    ; STR / STRB r3, [r0], #4 / #1
+           (arm32-emit buf #xE2522001)                                ; SUBS r2, r2, #1
+           (arm32-b-cond buf +arm-cc-ne+ top)
+           (arm32-emit-label buf done)
+           (arm32-pop buf #x001F)))
         (#.+op-neg+
          (let ((vd (vreg 0)))
            (with-src (ps (vreg 1))

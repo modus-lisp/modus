@@ -4571,7 +4571,8 @@
    this is a parallel, dead-code path reachable only from the WS4-S2 probe.
    It intentionally omits the persist/reentrancy bookkeeping because a JIT
    probe form is a single self-contained expression (no cross-call defuns)."
-  (unless (and *opcode-table* (> (hash-table-count *opcode-table*) 0))
+  (unless (or (simple-vector-p *opcode-spec-vec*)
+              (and *opcode-table* (> (hash-table-count *opcode-table*) 0)))
     (setq *opcode-table* (make-hash-table :test (quote eql)))
     (%populate-opcode-table))
   (let ((*functions* (make-hash-table :test (quote equal)))
@@ -5388,7 +5389,8 @@
   ;; live set identical to baseline.  Skips when already populated (the generic
   ;; image, or a 2nd mvm-eval call).  NB %populate-opcode-table's `setf gethash`
   ;; no-ops on a NIL table, so the table MUST be created first.
-  (unless (and *opcode-table* (> (hash-table-count *opcode-table*) 0))
+  (unless (or (simple-vector-p *opcode-spec-vec*)
+              (and *opcode-table* (> (hash-table-count *opcode-table*) 0)))
     (setq *opcode-table* (make-hash-table :test (quote eql)))
     (%populate-opcode-table))
   ;; FASL cache replay (mvm/fasl.lisp): a module rebuilt from the cache arrives

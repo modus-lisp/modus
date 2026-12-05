@@ -1165,10 +1165,15 @@
 
 (defun %opcode-vecs ()
   (let ((specs (make-array 256 :initial-element nil))
-        (sizes (make-array 256 :initial-element 1)))
+        (sizes (make-array 256 :initial-element 1))
+        (shared nil))
     (maphash (lambda (code info)
                (when (and (integerp code) (>= code 0) (< code 256))
-                 (let ((spec (opcode-info-operands info)) (n 1))
+                 ;; equal operand lists share one (a frozen core keeps only these)
+                 (let ((spec (let ((o (opcode-info-operands info)))
+                               (or (car (member o shared :test (function equal)))
+                                   (progn (setq shared (cons o shared)) o))))
+                       (n 1))
                    (dolist (ty spec) (setq n (+ n (%operand-size ty))))
                    (setf (aref specs code) spec)
                    (setf (aref sizes code) n))))
@@ -1289,8 +1294,11 @@
   (when (>= pos (length bytes))
     (return-from decode-instruction-mv (values 0 nil (1+ pos))))  ; NOP, advance past OOB
   (let* ((opcode (aref bytes pos))
-         (info (gethash opcode *opcode-table*))
-         (spec (if info (opcode-info-operands info) nil))
+         ;; the spec vector when it is built (a board's freeze may drop the table)
+         (spec (if (simple-vector-p *opcode-spec-vec*)
+                   (aref *opcode-spec-vec* opcode)
+                   (let ((info (gethash opcode *opcode-table*)))
+                     (if info (opcode-info-operands info) nil))))
          (cur (1+ pos))
          (operands nil))
     (dolist (op-type spec)
@@ -1931,7 +1939,7 @@
                       (opcode (car decoded))
                       (operands (cadr decoded))
                       (new-pos (cddr decoded)))
-                 (let ((info (gethash opcode *opcode-table*)))
+                 (let ((info (and (hash-table-p *opcode-table*) (gethash opcode *opcode-table*))))
                    (if info
                        (format t "  ~4D: ~A~{ ~A~}~%"
                                ipos
@@ -1993,6 +2001,8 @@
 
 (defun instruction-size (opcode)
   "Return the encoded size in bytes for the given opcode"
+  (when (simple-vector-p *opcode-size-vec*)
+    (return-from instruction-size (aref *opcode-size-vec* opcode)))
   (let ((info (gethash opcode *opcode-table*)))
     (if info
         (+ 1 (loop for op-type in (opcode-info-operands info)

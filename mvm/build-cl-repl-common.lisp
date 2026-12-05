@@ -4653,6 +4653,7 @@
   (compact-names)
 "
         (if (%nokia-board-p) "  (%nokia-cold-names-drop)
+  (%nokia-cold-fns-cut)
 " "")
         "  (%core-shrink-buckets (modus.runtime::%globals-table))
   (%core-right-size *symbol-function-table* 256)

@@ -2031,8 +2031,9 @@
 
          (let ((vd (vreg 0)))
            (with-src2 (pa (vreg 1) +arm-r12+) (pb (vreg 2) +arm-lr+)
-             (arm32-add buf +arm-r12+ pa pb)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-add buf pd pa pb)
+               (arm32-store-vreg buf pd vd)))))
 
         ((#.+op-sub+ #.+op-sub-checked+ #.+op-subs+)
          ;; :SUB-CHECKED promotes like :ADD-CHECKED (SUBS, V set).
@@ -2068,8 +2069,9 @@
 
          (let ((vd (vreg 0)))
            (with-src2 (pa (vreg 1) +arm-r12+) (pb (vreg 2) +arm-lr+)
-             (arm32-sub buf +arm-r12+ pa pb)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-sub buf pd pa pb)
+               (arm32-store-vreg buf pd vd)))))
 
         ((#.+op-mul+ #.+op-mul-checked+)
          ;; :MUL-CHECKED promotes: untag(a) * tag(b) by SMULL; the 32x32
@@ -2266,8 +2268,9 @@
          (let ((vd (vreg 0)))
            (with-src (ps (vreg 1))
              ;; RSB rd, ps, #0  (rd = 0 - ps)
-             (arm32-rsb-imm buf +arm-r12+ ps 0 0)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-rsb-imm buf pd ps 0 0)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-inc+
          (let* ((vd (vreg 0))
@@ -2295,38 +2298,43 @@
         (#.+op-and+
          (let ((vd (vreg 0)))
            (with-src2 (pa (vreg 1) +arm-r12+) (pb (vreg 2) +arm-lr+)
-             (arm32-and-r buf +arm-r12+ pa pb)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-and-r buf pd pa pb)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-or+
          (let ((vd (vreg 0)))
            (with-src2 (pa (vreg 1) +arm-r12+) (pb (vreg 2) +arm-lr+)
-             (arm32-orr buf +arm-r12+ pa pb)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-orr buf pd pa pb)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-xor+
          (let ((vd (vreg 0)))
            (with-src2 (pa (vreg 1) +arm-r12+) (pb (vreg 2) +arm-lr+)
-             (arm32-eor buf +arm-r12+ pa pb)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-eor buf pd pa pb)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-shl+
          (let ((vd (vreg 0))
                (amount (vreg 2)))
            (with-src (ps (vreg 1))
-             (if (>= amount 32)
-                 (arm32-mov-imm buf +arm-r12+ 0 0)   ; wide shift: the result is 0
-                 (arm32-lsl-imm buf +arm-r12+ ps amount))
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (if (>= amount 32)
+                   (arm32-mov-imm buf pd 0 0)        ; wide shift: the result is 0
+                   (arm32-lsl-imm buf pd ps amount))
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-shr+
          (let ((vd (vreg 0))
                (amount (vreg 2)))
            (with-src (ps (vreg 1))
-             (if (>= amount 32)
-                 (arm32-mov-imm buf +arm-r12+ 0 0)   ; wide shift: the result is 0
-                 (arm32-lsr-imm buf +arm-r12+ ps amount))
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (if (>= amount 32)
+                   (arm32-mov-imm buf pd 0 0)        ; wide shift: the result is 0
+                   (arm32-lsr-imm buf pd ps amount))
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-sar+
          (let ((vd (vreg 0))
@@ -2335,22 +2343,25 @@
              ;; A shift of 32 or more is the sign fill, i.e. ASR #31.  The old
              ;; (logand amount 31) turned `(ash x -32)' -- mvm-emit-u64's
              ;; high-word extract -- into a shift by 0.
-             (arm32-asr-imm buf +arm-r12+ ps (min amount 31))
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-asr-imm buf pd ps (min amount 31))
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-shlv+
          ;; (shlv Vd Vs Vc) — shift left by register
          (let ((vd (vreg 0)))
            (with-src2 (ps (vreg 1) +arm-r12+) (pc (vreg 2) +arm-lr+)
-             (arm32-lsl-reg buf +arm-r12+ ps pc)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-lsl-reg buf pd ps pc)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-sarv+
          ;; (sarv Vd Vs Vc) — arithmetic shift right by register
          (let ((vd (vreg 0)))
            (with-src2 (ps (vreg 1) +arm-r12+) (pc (vreg 2) +arm-lr+)
-             (arm32-asr-reg buf +arm-r12+ ps pc)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+             (let ((pd (arm32-dest-reg vd)))
+               (arm32-asr-reg buf pd ps pc)
+               (arm32-store-vreg buf pd vd)))))
 
         (#.+op-ldb+
          ;; Extract bit field: (LDB (BYTE size pos) src)
@@ -3004,8 +3015,8 @@
                (arm32-emit-label buf ok-label))))
 
         (#.+op-write-barrier+
-         ;; Simplified: NOP on bare-metal
-         (arm32-nop buf))
+         ;; Simplified: nothing on bare metal (a NOP with MODUS_ARM32_NOPS=1)
+         (when *arm32-keep-nops* (arm32-nop buf)))
 
         ;;; --- Actor / Concurrency ---
 
@@ -3025,8 +3036,9 @@
 
         (#.+op-yield+
          ;; NOP on all ARM32 variants. WFE halts the CPU on QEMU raspi2b
-         ;; with no wake event, causing 0% CPU hang in polling loops.
-         (arm32-nop buf))
+         ;; with no wake event, causing 0% CPU hang in polling loops.  So it is
+         ;; nothing at all (a NOP with MODUS_ARM32_NOPS=1).
+         (when *arm32-keep-nops* (arm32-nop buf)))
 
         (#.+op-atomic-xchg+
          (let ((vd (vreg 0)))

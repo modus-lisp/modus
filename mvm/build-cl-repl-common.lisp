@@ -4201,7 +4201,10 @@
 ;;; them as a runtime DEFMACRO would (%DEFINE-COMPILE-TIME-MACRO).  Its string in
 ;;; the list becomes NIL, which the installer skips.  MODUS_MAC68K_AOT_MACROS=0
 ;;; keeps the strings.
-(when (and *cl-repl-mac68k-p* (not (equal (sb-ext:posix-getenv "MODUS_MAC68K_AOT_MACROS") "0")))
+;;; The Nokia 105 board too (2026-12-05): the expanders were 126 KB of its core (52 macros), its
+;;; code is in the flash anyway.  MODUS_NOKIA_AOT_MACROS=0 keeps the strings there.
+(when (or (and *cl-repl-mac68k-p* (not (equal (sb-ext:posix-getenv "MODUS_MAC68K_AOT_MACROS") "0")))
+          (and (%nokia-board-p) (not (equal (sb-ext:posix-getenv "MODUS_NOKIA_AOT_MACROS") "0"))))
   (let* ((text (mvm-text "mvm/runtime-cl-macros.lisp"))
          (at (or (search "(defvar *modus-runtime-macros*" text)
                  (error "mac68k: no *MODUS-RUNTIME-MACROS* in runtime-cl-macros.lisp")))

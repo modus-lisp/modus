@@ -388,6 +388,9 @@
                ;; right after the literal reads: (literal+1)*4 + 8.  OFFSET is
                ;; already target - literal - 2 in words, so that is OFFSET - 1.
                (setf (aref code index) (logand (* 4 (- offset 1)) #xFFFFFFFF)))
+              (:pcrel-add
+               ;; a pool word preset to (tag - ADD's PC): add the target's address
+               (setf (aref code index) (logand (+ (aref code index) (* 4 target)) #xFFFFFFFF)))
               ((:b :bl :b-cond)
                (unless (<= (- (ash 1 23)) offset (1- (ash 1 23)))
                  (let ((v (arm32-island-veneer code index target)))
@@ -1056,6 +1059,55 @@
   (arm32-emit buf 0)
   (1- (arm32-current-index buf)))
 
+;;; LITERAL POOLS (*ARM32-LITERAL-POOLS*).  An inline literal costs a branch
+;;; around it: LI-CONST was LDR, B, word, ADD, MOV = 20 bytes a site and FN-ADDR
+;;; 24 (the MODUS_ARM32_OP_BYTES census of the Nokia image: 21,600 sites, 463 KB).
+;;; Pooled, the LDR reads a word placed after the function (or, in a function
+;;; longer than an LDR reaches, after a B over it), and the load goes straight to
+;;; the destination's register: LDR, ADD (+ a store if it is spilled) and the
+;;; word -- 12 bytes.  The words are PC-RELATIVE to the ADD, as before, so the
+;;; image stays position-independent; FN-ADDR's tag 3 is in its word (no ORR).
+;;; Each pending entry is (LDR-INDEX . FILL): FILL is called with the word's
+;;; index once it is placed.
+(defvar *arm32-literal-pools*
+  (not (equal (sb-ext:posix-getenv "MODUS_ARM32_POOLS") "0")))
+(defvar *arm32-pool-pending* nil)
+(defvar *arm32-keep-nops* (equal (sb-ext:posix-getenv "MODUS_ARM32_NOPS") "1"))
+
+(defconstant +arm32-pool-reach+ 900
+  "Words from the oldest pending LDR past which a pool is placed mid-function
+   (LDR's reach is 1023 words; the rest is headroom for one instruction's code
+   and the pool itself).")
+
+(defun arm32-pool-load (buf rd fill)
+  "LDR RD,[pc,#?] whose word FILL will produce; returns nothing."
+  (push (cons (arm32-current-index buf) fill) *arm32-pool-pending*)
+  (arm32-emit buf (logior #xE59F0000 (ash rd 12))))
+
+(defun arm32-pool-flush (buf &optional branch-over)
+  "Place the pending words here (after a B over them when BRANCH-OVER)."
+  (when *arm32-pool-pending*
+    (let* ((entries (reverse *arm32-pool-pending*))
+           (code nil))
+      (setq *arm32-pool-pending* nil)
+      (when branch-over
+        (arm32-emit buf (logior #xEA000000 (logand (1- (length entries)) #xFFFFFF))))
+      (dolist (e entries)
+        (let* ((ldr (car e)) (w (arm32-current-index buf)) (off (* 4 (- w ldr 2))))
+          (unless (<= 0 off 4095)
+            (error "ARM32 literal pool: word ~D is ~D bytes from its LDR at ~D" w off ldr))
+          (arm32-emit buf 0)
+          (setq code (arm32-buffer-code buf))
+          (setf (aref code ldr) (logior (aref code ldr) off))
+          (funcall (cdr e) w))))))
+
+(defun arm32-pool-check (buf)
+  "Before an instruction: place the pool if its oldest LDR is near its reach."
+  (when (and *arm32-pool-pending*
+             (> (- (arm32-current-index buf) (car (car (last *arm32-pool-pending*))))
+                +arm32-pool-reach+))
+    (arm32-pool-flush buf t)))
+
 (defun arm32-emit-pcrel-addr (buf rd label)
   "RD = the absolute address of LABEL."
   (let ((lit (arm32-emit-literal-load buf rd)))
@@ -1511,7 +1563,11 @@
         ;;; --- Special ---
 
         (#.+op-nop+
-         (arm32-nop buf))
+         ;; Every function's bytecode ends in a NOP after its RET (20,294 of them,
+         ;; 4 bytes each, in the Nokia image).  A NOP does nothing, so emit
+         ;; nothing; a label on it lands on the next instruction.
+         ;; MODUS_ARM32_NOPS=1 keeps them.
+         (when *arm32-keep-nops* (arm32-nop buf)))
 
         (#.+op-break+
          ;; BKPT #0 = 0xE1200070
@@ -2711,6 +2767,17 @@
              (return-from arm32-translate-insn nil))
            (unless label
              (error "ARM32 fn-addr: no function at bytecode offset ~D" target))
+           (when *arm32-literal-pools*
+             (let* ((rd (or (arm32-phys-reg vd) +arm-r12+))
+                    (add (1+ (arm32-current-index buf))))
+               (arm32-pool-load buf rd
+                                (lambda (w)
+                                  (setf (aref (arm32-buffer-code buf) w)
+                                        (logand (- +tag-function+ (+ (* 4 add) 8)) #xFFFFFFFF))
+                                  (push (list w label :pcrel-add) (arm32-buffer-fixups buf))))
+               (arm32-add buf rd +arm-pc+ rd)
+               (arm32-store-vreg buf rd vd)
+               (return-from arm32-translate-insn nil)))
            (arm32-emit-pcrel-addr buf +arm-r12+ label)
            (arm32-orr-imm buf +arm-r12+ +arm-r12+ 0 +tag-function+)
            (arm32-store-vreg buf +arm-r12+ vd)))
@@ -2728,6 +2795,21 @@
          ;; off, and r17 answered 2^32-258 (a pooled string of length 0).  Now
          ;; the same image is right in both places.
          (let ((vd (vreg 0)))
+           (when *arm32-literal-pools*
+             ;; cross.lisp's patch computes slot - (word + 12), the inline shape
+             ;; (ADD right after the word); the word is preset to the correction
+             ;; (word + 12) - (ADD + 8), which the patch adds.
+             (let* ((rd (or (arm32-phys-reg vd) +arm-r12+))
+                    (add (1+ (arm32-current-index buf)))
+                    (idx (vreg 1)))
+               (arm32-pool-load buf rd
+                                (lambda (w)
+                                  (setf (aref (arm32-buffer-code buf) w)
+                                        (logand (- (+ (* 4 w) 12) (+ (* 4 add) 8)) #xFFFFFFFF))
+                                  (push (cons (* 4 w) idx) *arm32-li-const-patches*)))
+               (arm32-add buf rd +arm-pc+ rd)
+               (arm32-store-vreg buf rd vd)
+               (return-from arm32-translate-insn nil)))
            (let ((lit (arm32-emit-literal-load buf +arm-r12+)))
              (push (cons (* 4 lit) (vreg 1)) *arm32-li-const-patches*))
            (arm32-add buf +arm-r12+ +arm-pc+ +arm-r12+)
@@ -4215,6 +4297,7 @@
    When V7 is T, emit ARMv7-A instructions (SDIV, MOVW/MOVT, DMB, LDREX/STREX).
    Returns an arm32-buffer."
   (setf *arm32-li-const-patches* nil
+        *arm32-pool-pending* nil
         *arm32-unimpl-opcodes* nil
         *arm32-boot-tail* nil)
   (let* ((*arm32-v7* v7)
@@ -4296,6 +4379,8 @@
                  ;; routines go in front of it, so a restored core can give the
                  ;; tail's pages to the heap (boot-arm32-cl.lisp, i386's
                  ;; *I386-BOOT-TAIL*).  Its byte range is *ARM32-BOOT-TAIL*.
+                 (when (gethash pc fn-starts) (arm32-pool-flush buf))
+                 (arm32-pool-check buf)
                  (when (and *boot-tail-pc* (not *arm32-boot-tail*) (>= pc *boot-tail-pc*))
                    (arm32-emit-resident-routines buf)
                    (loop until (zerop (mod (arm32-current-index buf) 4))
@@ -4319,6 +4404,7 @@
                          (arm32-op-bytes-count opcode (* 4 (- (arm32-current-index buf) at))))
                        (arm32-translate-insn buf opcode operands new-pc label-map function-table))
                    (setf pc new-pc)))))
+    (arm32-pool-flush buf)
     (arm32-op-bytes-write)
 
     ;; the resident routines, unless the boot-only tail came first (then they

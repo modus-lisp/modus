@@ -1282,9 +1282,14 @@
                ;; after the literal reads PC = literal + 4 + 8, so the distance is
                ;; slot - (literal + 12), and with both in raw-byte offsets the load
                ;; address cancels.  A slot with no heap layout (offset 0) keeps 0.
+               ;; A POOLED literal (translate-arm32's *ARM32-LITERAL-POOLS*) is not
+               ;; right before its ADD: the translator preset the word to the
+               ;; correction (word + 12) - (ADD + 8), added here (0 for inline ones).
                (let ((delta (if (zerop offset)
                                 0
-                                (- (+ pool-offset-in-raw offset) (+ file-pos 12)))))
+                                (+ (- (+ pool-offset-in-raw offset) (+ file-pos 12))
+                                   (loop for i below 4
+                                         sum (ash (aref raw-bytes (+ file-pos i)) (* 8 i)))))))
                  (dotimes (i 4)
                    (setf (aref raw-bytes (+ file-pos i))
                          (logand (ash delta (* -8 i)) #xFF)))))

@@ -3682,7 +3682,10 @@
 ;;; 8 hex digits a page) and the hash of "CAR" as the build computed it
 ;;; (%COLD-NAMES-CHECK), so SYMBOL-NAME can read a name from disk once the core
 ;;; has dropped *SYM-NAME-TABLE* (mac68k-cold.lisp).
-(when (and (boundp 'cl-user::*mac-cold-names-out*) cl-user::*mac-cold-names-out*)
+(let ((cold-out (or (and (boundp 'cl-user::*mac-cold-names-out*) cl-user::*mac-cold-names-out*)
+                    ;; the Nokia 105's flash carries them too (build-cl-repl-common.lisp)
+                    (and (boundp 'cl-user::*nokia-cold-names-out*) cl-user::*nokia-cold-names-out*))))
+ (when cold-out
   (let ((h (make-hash-table)))
     ;; the table's own rule: a later name with the same hash replaces an earlier
     (dolist (nm *all-symbol-names*)
@@ -3715,17 +3718,17 @@
             (loop for c across (cdr e) for j from (+ fill 5) do (setf (aref page j) (char-code c)))
             (incf fill need)))
         (flush))
-      (with-open-file (o cl-user::*mac-cold-names-out* :direction :output :if-exists :supersede
-                                                       :element-type '(unsigned-byte 8))
+      (with-open-file (o cold-out :direction :output :if-exists :supersede
+                                  :element-type '(unsigned-byte 8))
         (dolist (pg (reverse pages)) (write-sequence pg o)))
       (format t "~&;; cold names: ~D names in ~D pages (~D KB) -> ~A~%"
               (length entries) (length pages) (ceiling (* 512 (length pages)) 1024)
-              cl-user::*mac-cold-names-out*)
+              cold-out)
       (setq *sym-name-auto-source*
             (concatenate 'string *sym-name-auto-source*
                          (format nil "(defun %cold-names-index () ~S)~%(defun %cold-names-check () ~D)~%"
                                  (format nil "~{~8,'0X~}" (reverse firsts))
-                                 (modus.mvm::compute-name-hash "CAR")))))))
+                                 (modus.mvm::compute-name-hash "CAR"))))))))
 
 ;; Macro table — extract every (mvm-define-macro NAME ...) from
 ;; compiler.lisp at build time so runtime macroexpand-1 can see them.

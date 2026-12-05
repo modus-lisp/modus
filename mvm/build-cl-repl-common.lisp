@@ -336,7 +336,8 @@
 (defun %nokia-text ()
   "The Nokia 105's screen and RTC (vessel kernel/nokia/nokia-lcd.lisp), glass's station clock, and
    the desk (kernel/nokia/nokia-desk.lisp), whose console seams replace serial-repl's."
-  (format nil "~%~A~%~A~%~A~%~A" (mvm-text "nokia/nokia-lcd.lisp") (%glass-station-clock-text)
+  (format nil "~%~A~%~A~%~A~%~A~%~A" (mvm-text "nokia/nokia-lcd.lisp") (mvm-text "nokia/nokia-cold.lisp")
+          (%glass-station-clock-text)
           (format nil "~A~%(defun nkdesk-cl-words () '~S)~%"
                   (%font-bytes-defun "nkdesk-font-bytes")
                   ;; T9's dictionary: COMMON-LISP's external symbols, from the host (the image's own
@@ -4009,6 +4010,16 @@
                                        "/tmp/modus-mac68k-cl-repl.bin")
                            ".cold")))))
 
+;;; THE NOKIA 105 (board nokia105): the same COLD NAMES pages, written to IMAGE.cold for vessel
+;;; tools/nokia/nokia-pack.lisp to put in the flash, where vessel kernel/nokia/nokia-cold.lisp
+;;; reads them in place once the core has dropped *SYM-NAME-TABLE* (the arm32 freeze, below).
+;;; Its own variable: *MAC-COLD-NAMES-OUT* also turns on the Mac's init-only text.
+(defvar *nokia-cold-names-out*
+  (and (%nokia-board-p)
+       (not (equal (sb-ext:posix-getenv "MODUS_NOKIA_COLD_NAMES") "0"))
+       (concatenate 'string (or (sb-ext:posix-getenv "MODUS_CL_REPL_OUT") "/tmp/modus-nokia.bin")
+                    ".cold")))
+
 ;;; :MAC68K: INIT-ONLY TEXT (cross.lisp *POOL-INIT-ONLY*), with the saved core:
 ;;; the boot tables' packed text (symbol, function and global names) goes last
 ;;; in the resident image, where mac68k-core.lisp starts the static heap over it.
@@ -4602,11 +4613,58 @@
 (defun %arm32-core-save-requested-p ()
   ;; scripts/arm32-core.py's request word: #x5A7EC0 at VA #x1040 (RAM + #x1040)
   (eql (mem-ref #x1040 :u32) #x5A7EC0))
+(defun %core-shrink-buckets (ht)
+  \"A pinned table's bucket vector at one bucket per two entries (a power of two, at
+   least 256): mvm/mac68k-cold.lisp %MAC-SHRINK-BUCKETS, for the arm32 freeze.\"
+  (let ((holder (and ht (modus.runtime::%ht-bucket-holder ht))))
+    (when (and holder (modus.runtime::%ht-pinned-p ht))
+      (let ((old (modus.runtime::%ht-h-vec holder)) (cnt (modus.runtime::%ht-h-count holder)) (n 256))
+        (when (and old (not (eq old (modus.runtime::%ht-nohash))) (not (consp old)))
+          (loop (when (>= (* 2 n) cnt) (return nil)) (setq n (* n 2)))
+          (when (< n (%prim-array-length old))
+            (let ((vec (modus.runtime::%ht-new-bucket-vec n)) (cur (car ht))
+                  (strcmp? (modus.runtime::%ht-h-strcmp holder)))
+              (loop
+                (when (null cur) (return nil))
+                (let ((pair (car cur)))
+                  (modus.runtime::%ht-bucket-put vec (car pair) pair strcmp?))
+                (setq cur (cdr cur)))
+              (modus.runtime::%ht-h-set-vec holder vec)
+              n)))))))
+(defun %core-right-size (ht slack)
+  \"A compact dict at its count plus SLACK: mvm/mac68k-cold.lisp %MAC-RIGHT-SIZE.\"
+  (let ((holder (and ht (modus.runtime::%ht-bucket-holder ht))))
+    (when holder
+      (let ((dict (modus.runtime::%ht-h-vec holder)))
+        (when (consp dict)
+          (let ((cap (+ (modus.runtime::%ht-h-count holder) slack))
+                (old (ash (- (%prim-array-length (cdr dict)) 2) -1)))
+            (when (< cap old)
+              (modus.runtime::%htd-rebuild ht holder dict cap
+                                           (modus.runtime::%ht-h-strcmp holder))
+              cap)))))))
+(defun %arm32-core-freeze ()
+  \"What the Mac's freeze drops before its core is saved (build-cl-repl-common's :MAC68K
+   epilogue), here before arm32's: boot's compiled forms, the runtime macros' source,
+   one string per name across the name tables, the closure-environment slot's last
+   environment, and slack in the tables that will not grow.\"
+  (setq *mvm-eval-cache* nil)
+  (setq *modus-runtime-macros* nil)
+  (compact-names)
+"
+        (if (%nokia-board-p) "  (%nokia-cold-names-drop)
+" "")
+        "  (%core-shrink-buckets (modus.runtime::%globals-table))
+  (%core-right-size *symbol-function-table* 256)
+  (%core-right-size *kernel-fn-names* 0)
+  (%core-right-size *kernel-global-names* 0)
+  (setf (mem-ref #x10000A08 :u32) 0))
 (defun %arm32-core-save ()
   \"Collect until the live data is in the LOWER semispace (the one a cold stub
    sets up first), say so, and stop: scripts/arm32-core.py reads the guest
    from here -- VA and VL from the registers, the rest from the Cheney block.
    Nothing may allocate after the collection but this report.\"
+  (%arm32-core-freeze)
   (let ((n 0))
     (loop
       (let ((c (mem-ref #x10000060 :u32)))

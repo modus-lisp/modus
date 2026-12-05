@@ -301,6 +301,44 @@
        (or (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "psion5mxp")
            (equal (sb-ext:posix-getenv "MODUS_PSION_TEXT") "1"))))
 
+(defun %nokia-board-p ()
+  (and *cl-repl-arm32-p*
+       (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "nokia105")))
+
+(defun %glass-station-clock-text ()
+  "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
+   checkout), its IN-PACKAGE dropped and its GLASS: framebuffer calls made PSFB- ones (the board's
+   shims: vessel kernel/psion/psion-lcd.lisp, kernel/nokia/nokia-lcd.lisp)."
+  (let* ((glass (or (let ((v (sb-ext:posix-getenv "MODUS_GLASS_DIR"))) (and v (plusp (length v)) v))
+                    (namestring (merge-pathnames "../glass/" *modus-base*))))
+         (clock (read-file-text (concatenate 'string glass
+                                             (if (char= (char glass (1- (length glass))) #\/) "" "/")
+                                             "src/station-clock.lisp")))
+         (out (make-string-output-stream)))
+    (with-input-from-string (s clock)
+      (loop for line = (read-line s nil) while line
+            unless (search "(in-package" line)
+              do (write-line (let ((l line))
+                               (loop for i = (search "glass:" l) while i
+                                     do (setf l (concatenate 'string (subseq l 0 i) "psfb-"
+                                                             (subseq l (+ i 6)))))
+                               l)
+                             out)))
+    (get-output-stream-string out)))
+
+(defun %font-bytes-defun (name)
+  "(defun NAME () '(...)): the 8x8 font (boot/boot-uefi-x64.lisp's) as 760 row bytes."
+  (let ((bytes nil))
+    (dolist (qw (symbol-value (find-symbol "*FONT-8X8-QWORDS*" :modus.mvm)))
+      (dotimes (i 8) (push (ldb (byte 8 (* 8 i)) qw) bytes)))
+    (format nil "~%(defun ~A () '~S)~%" name (nreverse bytes))))
+
+(defun %nokia-text ()
+  "The Nokia 105's screen and RTC (vessel kernel/nokia/nokia-lcd.lisp), glass's station clock, and
+   the desk (kernel/nokia/nokia-desk.lisp), whose console seams replace serial-repl's."
+  (format nil "~%~A~%~A~%~A~%~A" (mvm-text "nokia/nokia-lcd.lisp") (%glass-station-clock-text)
+          (%font-bytes-defun "nkdesk-font-bytes") (mvm-text "nokia/nokia-desk.lisp")))
+
 (defun %psion-text ()
   "The Psion 5mx's screen (vessel kernel/psion/psion-lcd.lisp) and glass's railway station clock
    (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling checkout) on it: the clock's
@@ -922,6 +960,7 @@
     (if (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*) (%pc-console-text) "")
     (if *cl-repl-mac68k-p* (%mac-console-text) "")
     (if (%psion-board-p) (%psion-text) "")
+    (if (%nokia-board-p) (%nokia-text) "")
     ;; A board net build carries net/usb-hid-split.lisp, which is spliced
     ;; BEFORE this text: its console must be bound HERE, after serial-repl's
     ;; seam defaults, or the defaults win (last-defun-wins).  Read off the

@@ -79,8 +79,12 @@
     ;; sys_timer_ms).  The phone has no console: the harness adds a PL011-style one at
     ;; #x81004000, beside the counter in its 1 MB section.  Flash holds the ROM (pre-stub +
     ;; image, tools/psion/psion-rom.lisp with DEST #x04010000) and runs from 0.
+    ;; :LOW-MAPS: the frame buffer in internal SRAM, the LCDC, SPI1, the ADI bus, the keypad and
+    ;; the counter/console page (vessel kernel/nokia/nokia-lcd.lisp, nokia-desk.lisp).
     (:nokia105    :v7 nil :ram-pa #x04000000 :uart-pa #x81004000
-                  :clock (:up-counter #x8100300C 1000))))
+                  :clock (:up-counter #x8100300C 1000)
+                  :low-maps ((#x0E000000 #x40000000) (#x0E100000 #x20D00000) (#x0E200000 #x69000000)
+                             (#x0E300000 #x82000000) (#x0E400000 #x87000000) (#x0E500000 #x81000000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))

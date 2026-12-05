@@ -333,18 +333,46 @@
       (dotimes (i 8) (push (ldb (byte 8 (* 8 i)) qw) bytes)))
     (format nil "~%(defun ~A () '~S)~%" name (nreverse bytes))))
 
+(defun %nokia-t9-text ()
+  "T9's dictionary for the Nokia desk (vessel kernel/nokia/nokia-desk.lisp %T9-CANDIDATES), ranked
+   here so the image need not: one \"DIGITS NAME\" line a word -- +T9-COMMON+ (read off the desk's
+   source) in its order, then the host's COMMON-LISP external symbols by length and name -- with
+   the desk's key map (letters by the phone's keys, digits as themselves, - + * / ' \" = < > . on 1).
+   The image's own DO-EXTERNAL-SYMBOLS is the runtime's, which kernel code may not call."
+  (let* ((src (mvm-text "nokia/nokia-desk.lisp"))
+         (at (search "(defparameter +t9-common+" src))
+         (common (eval (third (read-from-string src t nil :start at))))
+         (letters "22233344455566677778889999") (punct "-+*/'\"=<>.")
+         (seen (make-hash-table :test 'equal)) (out (make-string-output-stream)))
+    (flet ((digits (name)
+             (let ((d (make-string (length name))))
+               (dotimes (i (length name) d)
+                 (let ((c (char name i)))
+                   (setf (char d i)
+                         (cond ((char<= #\a c #\z) (char letters (- (char-code c) 97)))
+                               ((char<= #\0 c #\9) c)
+                               ((find c punct) #\1)
+                               (t (return nil)))))))))
+      (dolist (name (append common
+                            (stable-sort (let ((l '()))
+                                           (do-external-symbols (s "COMMON-LISP")
+                                             (push (string-downcase (symbol-name s)) l))
+                                           (sort l #'string<))
+                                         #'< :key #'length)))
+        (let ((d (digits name)))
+          (when (and d (plusp (length d)) (not (gethash name seen)))
+            (setf (gethash name seen) t)
+            (format out "~A ~A~%" d name)))))
+    (get-output-stream-string out)))
+
 (defun %nokia-text ()
   "The Nokia 105's screen and RTC (vessel kernel/nokia/nokia-lcd.lisp), glass's station clock, and
    the desk (kernel/nokia/nokia-desk.lisp), whose console seams replace serial-repl's."
   (format nil "~%~A~%~A~%~A~%~A~%~A" (mvm-text "nokia/nokia-lcd.lisp") (mvm-text "nokia/nokia-cold.lisp")
           (%glass-station-clock-text)
-          (format nil "~A~%(defun nkdesk-cl-words () '~S)~%"
+          (format nil "~A~%(defun nkdesk-t9-text () ~S)~%"
                   (%font-bytes-defun "nkdesk-font-bytes")
-                  ;; T9's dictionary: COMMON-LISP's external symbols, from the host (the image's own
-                  ;; DO-EXTERNAL-SYMBOLS is the runtime's, which kernel code may not call)
-                  (let ((l '()))
-                    (do-external-symbols (s "COMMON-LISP") (push (string-downcase (symbol-name s)) l))
-                    (sort l #'string<)))
+                  (%nokia-t9-text))
           (mvm-text "nokia/nokia-desk.lisp")))
 
 (defun %psion-text ()

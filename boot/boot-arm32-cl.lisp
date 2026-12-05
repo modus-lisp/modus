@@ -81,10 +81,15 @@
     ;; image, tools/psion/psion-rom.lisp with DEST #x04010000) and runs from 0.
     ;; :LOW-MAPS: the frame buffer in internal SRAM, the LCDC, SPI1, the ADI bus, the keypad and
     ;; the counter/console page (vessel kernel/nokia/nokia-lcd.lisp, nokia-desk.lisp).
+    ;; :PAGED: a flash written by tools/nokia/nokia-pack.lisp pages its code in (see
+    ;; EMIT-ARM32-CL-ENTRY's pager); the flash (4 sections) and the LZMA engine mapped low.
     (:nokia105    :v7 nil :ram-pa #x04000000 :uart-pa #x81004000
                   :clock (:up-counter #x8100300C 1000)
+                  :paged t
                   :low-maps ((#x0E000000 #x40000000) (#x0E100000 #x20D00000) (#x0E200000 #x69000000)
-                             (#x0E300000 #x82000000) (#x0E400000 #x87000000) (#x0E500000 #x81000000)))))
+                             (#x0E300000 #x82000000) (#x0E400000 #x87000000) (#x0E500000 #x81000000)
+                             (#x0D000000 #x10000000) (#x0D100000 #x10100000) (#x0D200000 #x10200000)
+                             (#x0D300000 #x10300000) (#x0E600000 #x20E00000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))
@@ -166,12 +171,32 @@
       (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) n) s))
       (+ +arm32-cl-load-va+ n))))
 
+;;; PAGED IMAGES (a board with :PAGED, the Nokia 105): the code is not in RAM but in flash, LZMA
+;;; streams the SC6531E's hardware decompressor reads, one per 8 KB page of the image, paged in on
+;;; demand by an abort handler here (vessel tools/nokia/nokia-pack.lisp writes the flash).  The
+;;; packer's descriptor at flash +#x200 (u32s): "MPAG"; H, the resident head's bytes (image
+;;; [0, H) is copied to RAM by the flash's pre-stub, with the core decompressed after it); the code's
+;;; end VA; the index's flash offset (u32 stream offsets per 8 KB page, one more than the pages; an
+;;; empty stream is a page that is not there -- the boot-only code); the page cache's bytes.  The
+;;; stub maps the code range with invalid 4 KB entries and the head over them, carves the cache
+;;; from RAM after the core, and installs high vectors (SCTLR.V) whose prefetch and data aborts
+;;; land in the pager.  Code is read-only, so a frame is reused without writing it back.
+(defconstant +arm32-paged-desc-pa+ #x10000200 "The packer's descriptor, MMU off (the flash's PA).")
+(defconstant +arm32-flash-va+  #x0D000000 "The flash, 4 MB, uncached sections.")
+(defconstant +arm32-lzma-va+   #x0E600000 "The SC6531E's LZMA decompressor (PA #x20E00000).")
+(defconstant +arm32-ptwin-va+  #x0E700000 "RAM's top MB (the L1 and the code's L2 tables), uncached.")
+(defconstant +arm32-vectors-va+ #xFFFF0000 "High vectors: the table, the frame owners (+#x400), the abort stack (top).")
+(defconstant +arm32-page-bytes+ #x2000 "A paged image's page: 8 KB, two small pages.")
+
 (defun emit-arm32-cl-entry (mbuf)
   "Entry stub of the bare ARM CL image.  See the file header for the map."
   (let* ((buf (make-arm32-buffer))
          (R (arm32-cl-board :ram-pa))
          (v7 (arm32-cl-v7-p))
          (vars (+ R +arm32-cl-vars-va+))
+         (paged (arm32-cl-board :paged))
+         (pager-pabt (mvm-make-label)) (pager-dabt (mvm-make-label)) (pager-undef (mvm-make-label))
+         (pager-hang (mvm-make-label))
          (kind-va (+ +linux-arm32-heap-addr+ +linux-arm32-heap-size+ +linux-arm32-gc-guard+))
          (alloc-start +linux-arm32-heap-alloc-start+)
          (extra-bytes (reduce #'+ (mapcar #'cdr *arm32-cl-extra-maps*)))
@@ -348,6 +373,202 @@
       (string-data msg-noram "MODUS: no RAM size (no device tree or ATAGs in r2, and no MODUS_ARM32_RAM_MB)")
       (string-data msg-nomem "MODUS: not enough memory for this image")
 
+      ;; ---- THE PAGER (paged boards): abort mode, MMU on, its stack at the top of the vector
+      ;;      page.  r0 = the fault's VA; in the code range [head end, code end) it maps the 8 KB
+      ;;      page there, decoding its stream into the next frame (round-robin; the frame's old
+      ;;      page unmapped, its TLB entries and data-cache lines invalidated), and retries the
+      ;;      instruction.  Anything else -- and an undefined instruction -- is fatal: a message
+      ;;      on the console.  Vars: +72 frames' PA, +76 their count, +80 the next, +88 faults,
+      ;;      +92 the page-table window's PA.
+      (when paged
+        (let ((common (lbl)) (fresh (lbl)) (poll (lbl)) (bad (lbl)) (dinv (lbl))
+              (msg-abort (lbl)) (msg-undef (lbl)) (hex (lbl)) (puts (lbl)) (die (lbl))
+              (uart (arm32-cl-uart-va)))
+          (flet ((ldr-reg (rt rn rm lsl &optional store)
+                   ;; LDR/STR Rt, [Rn, Rm, LSL #lsl]
+                   (w (logior (if store #xE7800000 #xE7900000) (ash rn 16) (ash rt 12) (ash lsl 7) rm)))
+                 (entry-va (va-reg)
+                   ;; r12 = the VA of VA-REG's L2 entry, through the page-table window; clobbers r7
+                   (arm32-ldr buf +arm-r7+ +arm-r6+ 8)                  ; L1 PA
+                   (arm32-lsr-imm buf +arm-r12+ va-reg 20)
+                   (arm32-dp-reg buf +arm-dp-add+ +arm-r12+ +arm-r7+ +arm-r12+
+                                 :shift-type +arm-shift-lsl+ :shift-amt 2)
+                   (arm32-ldr buf +arm-r7+ +arm-r6+ 92)
+                   (arm32-sub buf +arm-r12+ +arm-r12+ +arm-r7+)
+                   (imm +arm-r7+ +arm32-ptwin-va+)
+                   (arm32-add buf +arm-r12+ +arm-r12+ +arm-r7+)
+                   (arm32-ldr buf +arm-r12+ +arm-r12+ 0)                ; the L1 entry
+                   (round-down +arm-r12+ 10)                            ; its L2 table's PA
+                   (arm32-lsr-imm buf +arm-r7+ va-reg 12)
+                   (arm32-and-imm buf +arm-r7+ +arm-r7+ 0 #xFF)
+                   (arm32-dp-reg buf +arm-dp-add+ +arm-r12+ +arm-r12+ +arm-r7+
+                                 :shift-type +arm-shift-lsl+ :shift-amt 2)
+                   (arm32-ldr buf +arm-r7+ +arm-r6+ 92)
+                   (arm32-sub buf +arm-r12+ +arm-r12+ +arm-r7+)
+                   (imm +arm-r7+ +arm32-ptwin-va+)
+                   (arm32-add buf +arm-r12+ +arm-r12+ +arm-r7+)))
+            (here pager-pabt)
+            (w #xE24EE004)                     ; SUB lr, lr, #4: the instruction that faulted
+            (w #xE92D50FF)                     ; STMFD sp!, {r0-r7, r12, lr}
+            (arm32-mov buf +arm-r0+ +arm-lr+)
+            (arm32-b buf common)
+            (here pager-dabt)
+            (w #xE24EE008)                     ; SUB lr, lr, #8
+            (w #xE92D50FF)
+            (w #xEE160F10)                     ; MRC p15,0,r0,c6,c0,0   FAR
+            (here common)
+            (imm +arm-r6+ +arm32-cl-vars-va+)
+            (imm +arm-r1+ (+ +arm32-flash-va+ #x200))
+            (arm32-ldr buf +arm-r2+ +arm-r1+ 4)
+            (imm +arm-r3+ +arm32-cl-load-va+)
+            (arm32-add buf +arm-r2+ +arm-r2+ +arm-r3+)                 ; the head's end
+            (arm32-cmp buf +arm-r0+ +arm-r2+)
+            (bc +arm-cc-cc+ bad)
+            (arm32-ldr buf +arm-r3+ +arm-r1+ 8)                        ; the code's end
+            (arm32-cmp buf +arm-r0+ +arm-r3+)
+            (bc +arm-cc-cs+ bad)
+            (imm +arm-r3+ +arm32-cl-load-va+)
+            (arm32-sub buf +arm-r4+ +arm-r0+ +arm-r3+)
+            (arm32-lsr-imm buf +arm-r4+ +arm-r4+ 13)                   ; r4 = the page
+            (arm32-ldr buf +arm-r5+ +arm-r1+ 12)                       ; the index's offset
+            (imm +arm-r3+ +arm32-flash-va+)
+            (arm32-add buf +arm-r5+ +arm-r5+ +arm-r3+)
+            (arm32-dp-reg buf +arm-dp-add+ +arm-r5+ +arm-r5+ +arm-r4+
+                          :shift-type +arm-shift-lsl+ :shift-amt 2)
+            (arm32-ldr buf +arm-r2+ +arm-r5+ 0)                        ; the stream's offset
+            (arm32-ldr buf +arm-r3+ +arm-r5+ 4)
+            (arm32-dp-reg buf +arm-dp-sub+ +arm-r3+ +arm-r3+ +arm-r2+ :s 1) ; its length
+            (bc +arm-cc-eq+ bad)                                       ; a page not there
+            ;; the frame: the next, round-robin
+            (arm32-ldr buf +arm-r5+ +arm-r6+ 80)
+            (arm32-ldr buf +arm-r12+ +arm-r6+ 76)
+            (arm32-add-imm buf +arm-r1+ +arm-r5+ 0 1)
+            (arm32-cmp buf +arm-r1+ +arm-r12+)
+            (arm32-mov-imm-cond buf +arm-cc-cs+ +arm-r1+ 0 0)
+            (arm32-str buf +arm-r1+ +arm-r6+ 80)
+            (imm +arm-r12+ (+ +arm32-vectors-va+ #x400))
+            (ldr-reg +arm-r1+ +arm-r12+ +arm-r5+ 2)                    ; its old page
+            (ldr-reg +arm-r4+ +arm-r12+ +arm-r5+ 2 t)                  ; its new one
+            (w #xE3710001)                     ; CMN r1, #1: none?
+            (bc +arm-cc-eq+ fresh)
+            ;; unmap the old page: both L2 entries 0, their TLB entries and cache lines gone
+            (arm32-lsl-imm buf +arm-r1+ +arm-r1+ 13)
+            (imm +arm-r12+ +arm32-cl-load-va+)
+            (arm32-add buf +arm-r1+ +arm-r1+ +arm-r12+)                ; r1 = its VA
+            (entry-va +arm-r1+)
+            (arm32-mov-imm buf +arm-r7+ 0 0)
+            (arm32-str buf +arm-r7+ +arm-r12+ 0)
+            (arm32-str buf +arm-r7+ +arm-r12+ 4)
+            (w (logior #xEE080F37 (ash +arm-r1+ 12)))                  ; TLB: invalidate r1's entry
+            (arm32-add-imm buf +arm-r7+ +arm-r1+ 10 1)
+            (w (logior #xEE080F37 (ash +arm-r7+ 12)))                  ; and r1 + 4 KB's
+            ;; its data-cache lines (read-only code: none dirty): 256 x 32 bytes
+            (imm +arm-r12+ 256)
+            (here dinv)
+            (w (logior #xEE070F36 (ash +arm-r1+ 12)))                  ; invalidate the line at r1
+            (arm32-add-imm buf +arm-r1+ +arm-r1+ 0 32)
+            (arm32-sub-imm buf +arm-r12+ +arm-r12+ 0 1)
+            (arm32-cmp-imm buf +arm-r12+ 0 0)
+            (bc +arm-cc-ne+ dinv)
+            (here fresh)
+            ;; decode the stream into the frame: r1 = the frame's PA
+            (arm32-ldr buf +arm-r1+ +arm-r6+ 72)
+            (arm32-dp-reg buf +arm-dp-add+ +arm-r1+ +arm-r1+ +arm-r5+
+                          :shift-type +arm-shift-lsl+ :shift-amt 13)
+            (imm +arm-r12+ +arm32-lzma-va+)
+            (imm +arm-r7+ #x1F00)
+            (arm32-str buf +arm-r7+ +arm-r12+ 8)                       ; clear its status
+            (imm +arm-r7+ #x10000000)
+            (arm32-add buf +arm-r7+ +arm-r7+ +arm-r2+)
+            (arm32-str buf +arm-r7+ +arm-r12+ #x0C)                    ; source (PA)
+            (arm32-str buf +arm-r1+ +arm-r12+ #x10)                    ; destination (PA)
+            (arm32-str buf +arm-r3+ +arm-r12+ #x14)                    ; source length
+            (imm +arm-r7+ +arm32-page-bytes+)
+            (arm32-str buf +arm-r7+ +arm-r12+ #x18)                    ; destination length
+            (arm32-mov-imm buf +arm-r7+ 0 1)
+            (arm32-str buf +arm-r7+ +arm-r12+ 0)                       ; start
+            (here poll)
+            (arm32-ldr buf +arm-r7+ +arm-r12+ 8)
+            (arm32-lsr-imm buf +arm-r7+ +arm-r7+ 24)
+            (arm32-and-imm buf +arm-r7+ +arm-r7+ 0 #x1F)
+            (arm32-cmp-imm buf +arm-r7+ 0 0)
+            (bc +arm-cc-eq+ poll)
+            (arm32-cmp-imm buf +arm-r7+ 0 1)
+            (bc +arm-cc-ne+ bad)                                       ; an error bit
+            ;; map the page: r0 = its VA (the fault's, down to 8 KB)
+            (arm32-lsr-imm buf +arm-r0+ +arm-r0+ 13)
+            (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 13)
+            (entry-va +arm-r0+)
+            (imm +arm-r7+ (arm32-cl-small-page))
+            (arm32-orr buf +arm-r1+ +arm-r1+ +arm-r7+)
+            (arm32-str buf +arm-r1+ +arm-r12+ 0)
+            (arm32-add-imm buf +arm-r1+ +arm-r1+ 10 1)
+            (arm32-str buf +arm-r1+ +arm-r12+ 4)
+            (arm32-mov-imm buf +arm-r7+ 0 0)
+            (w (logior #xEE070F9A (ash +arm-r7+ 12)))                  ; drain the write buffer
+            (w (logior #xEE070F15 (ash +arm-r7+ 12)))                  ; invalidate the I-cache
+            (w (logior #xEE080F37 (ash +arm-r0+ 12)))                  ; TLB: the page's entries
+            (arm32-add-imm buf +arm-r0+ +arm-r0+ 10 1)
+            (w (logior #xEE080F37 (ash +arm-r0+ 12)))
+            (arm32-ldr buf +arm-r7+ +arm-r6+ 88)
+            (arm32-add-imm buf +arm-r7+ +arm-r7+ 0 1)
+            (arm32-str buf +arm-r7+ +arm-r6+ 88)                       ; faults
+            (w #xE8BD50FF)                     ; LDMFD sp!, {r0-r7, r12, lr}
+            (w #xE1B0F00E)                     ; MOVS pc, lr: back, the CPSR from the SPSR
+            ;; ---- fatal: an abort outside the code range, or an undefined instruction
+            (here pager-undef)
+            (w #xE24EE004)
+            (w #xE92D50FF)
+            (arm32-mov buf +arm-r0+ +arm-lr+)
+            (arm32-emit-pcrel-addr buf +arm-r1+ msg-undef)
+            (arm32-b buf die)
+            (here bad)
+            (arm32-emit-pcrel-addr buf +arm-r1+ msg-abort)
+            (here die)
+            ;; the message, r0, then " " and the faulting pc; then stop
+            (arm32-bl buf puts)
+            (arm32-bl buf hex)
+            (imm +arm-r2+ uart)
+            (arm32-mov-imm buf +arm-r1+ 0 32)
+            (arm32-str buf +arm-r1+ +arm-r2+ 0)
+            (arm32-ldr buf +arm-r0+ +arm-sp+ 36)                       ; the saved lr
+            (arm32-bl buf hex)
+            (imm +arm-r2+ uart)
+            (arm32-mov-imm buf +arm-r1+ 0 10)
+            (arm32-str buf +arm-r1+ +arm-r2+ 0)
+            (here pager-hang)
+            (arm32-b buf pager-hang)
+            ;; puts: r1 = a NUL-terminated string; clobbers r1-r3
+            (here puts)
+            (imm +arm-r2+ uart)
+            (let ((top (lbl)) (end (lbl)))
+              (here top)
+              (arm32-mem buf +arm-r3+ +arm-r1+ 1 :load t :byte t :post t)
+              (arm32-cmp-imm buf +arm-r3+ 0 0)
+              (bc +arm-cc-eq+ end)
+              (arm32-str buf +arm-r3+ +arm-r2+ 0)
+              (arm32-b buf top)
+              (here end)
+              (arm32-bx buf +arm-lr+))
+            ;; hex: r0 as 8 hex digits; clobbers r0-r4
+            (here hex)
+            (imm +arm-r2+ uart)
+            (arm32-mov-imm buf +arm-r4+ 0 8)
+            (let ((top (lbl)))
+              (here top)
+              (arm32-lsr-imm buf +arm-r1+ +arm-r0+ 28)
+              (arm32-cmp-imm buf +arm-r1+ 0 10)
+              (arm32-add-imm buf +arm-r1+ +arm-r1+ 0 48)
+              (w #x22811007)                   ; ADDCS r1, r1, #7: A..F
+              (arm32-str buf +arm-r1+ +arm-r2+ 0)
+              (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 4)
+              (arm32-sub-imm buf +arm-r4+ +arm-r4+ 0 1)
+              (arm32-cmp-imm buf +arm-r4+ 0 0)
+              (bc +arm-cc-ne+ top)
+              (arm32-bx buf +arm-lr+))
+            (string-data msg-abort "MODUS: abort outside the paged code, at")
+            (string-data msg-undef "MODUS: undefined instruction at"))))
+
       ;; =================================================================
       (here skip)
       (arm32-mov buf +arm-r11+ +arm-r2+)                         ; the DTB
@@ -435,6 +656,29 @@
       (arm32-add buf +arm-r1+ +arm-r1+ +arm-r2+)
       (round-down +arm-r1+ 12)
       (arm32-str buf +arm-r1+ +arm-r8+ 4)                        ; pool
+      ;; A PAGED IMAGE (the packer's descriptor in flash): the page cache's frames come first,
+      ;; from the pool; +84 says paging is on, +88 counts faults, +92 the page-table window
+      (when paged
+        (let ((no (lbl)))
+          (arm32-mov-imm buf +arm-r0+ 0 0)
+          (dolist (off '(72 76 80 84 88)) (arm32-str buf +arm-r0+ +arm-r8+ off))
+          (imm +arm-r5+ +arm32-paged-desc-pa+)
+          (arm32-ldr buf +arm-r6+ +arm-r5+ 0)
+          (imm +arm-r7+ #x4741504D)                              ; "MPAG"
+          (arm32-cmp buf +arm-r6+ +arm-r7+)
+          (bc +arm-cc-ne+ no)
+          (arm32-str buf +arm-r1+ +arm-r8+ 72)                   ; frames' PA
+          (arm32-ldr buf +arm-r6+ +arm-r5+ 16)                   ; the cache's bytes
+          (arm32-add buf +arm-r1+ +arm-r1+ +arm-r6+)
+          (arm32-str buf +arm-r1+ +arm-r8+ 4)                    ; the pool, past them
+          (arm32-lsr-imm buf +arm-r6+ +arm-r6+ 13)
+          (arm32-str buf +arm-r6+ +arm-r8+ 76)                   ; frames
+          (arm32-mov-imm buf +arm-r6+ 0 1)
+          (arm32-str buf +arm-r6+ +arm-r8+ 84)
+          (imm +arm-r6+ #x100000)
+          (arm32-sub buf +arm-r6+ +arm-r9+ +arm-r6+)
+          (arm32-str buf +arm-r6+ +arm-r8+ 92)                   ; window: RAM's top MB
+          (here no)))
       ;; L1 = (E - 16 KB) & ~(16 KB - 1); the L2 bump starts at it, going down
       (arm32-sub-imm buf +arm-r2+ +arm-r9+ 9 1)                  ; - #x4000
       (round-down +arm-r2+ 14)
@@ -444,7 +688,7 @@
       ;; are both inside RAM) + 8 for the stack, NIL, the switch, the extras
       (arm32-ldr buf +arm-r3+ +arm-r8+ 28)
       (arm32-lsr-imm buf +arm-r3+ +arm-r3+ 10)
-      (imm +arm-r4+ (* 1024 (+ 8 extra-mb)))
+      (imm +arm-r4+ (* 1024 (+ 8 extra-mb (if paged 17 0))))
       (arm32-add buf +arm-r3+ +arm-r3+ +arm-r4+)
       (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r3+)                 ; r2 = top of the pages
       ;; the stack: 1 MB, or 256 KB under 32 MB of RAM
@@ -465,7 +709,10 @@
         (arm32-ldr buf +arm-r7+ +arm-r8+ 56)
         (arm32-cmp-imm buf +arm-r7+ 0 0)
         (bc +arm-cc-eq+ cold)
-        (loop for (hoff voff) in '((8 32) (12 36) (16 48) (20 52) (32 44))
+        ;; (paged: the header's kind bytes and count too, +96 / +100 -- after the MMU is on the
+        ;; header's VA is in the paged code range, not the core)
+        (loop for (hoff voff) in (append '((8 32) (12 36) (16 48) (20 52) (32 44))
+                                         (when paged '((24 96) (4 100))))
               do (arm32-ldr buf +arm-r4+ +arm-r7+ hoff)
                  (arm32-str buf +arm-r4+ +arm-r8+ voff))
         (arm32-ldr buf +arm-r4+ +arm-r8+ 44)                     ; B
@@ -546,12 +793,33 @@
                  (arm32-sub-imm buf count-reg count-reg 0 1)
                  (arm32-cmp-imm buf count-reg 0 0)
                  (bc +arm-cc-ne+ top))))
-        ;; the image and the stub's variables: VA 0 .. pool, as sections
-        (arm32-ldr buf +arm-r2+ +arm-r8+ 4)
-        (imm +arm-r3+ (- #xFFFFF R))
-        (arm32-add buf +arm-r2+ +arm-r2+ +arm-r3+)
-        (arm32-lsr-imm buf +arm-r2+ +arm-r2+ 20)
-        (sections 0 R +arm-r2+ t)
+        ;; the image and the stub's variables: VA 0 .. pool, as sections -- not when paged: the
+        ;; code range's 4 KB pages are mapped below, its L1 entries their tables
+        (let ((skip-image (lbl)))
+          (when paged
+            (arm32-ldr buf +arm-r0+ +arm-r8+ 84)
+            (arm32-cmp-imm buf +arm-r0+ 0 0)
+            (bc +arm-cc-ne+ skip-image))
+          (arm32-ldr buf +arm-r2+ +arm-r8+ 4)
+          (imm +arm-r3+ (- #xFFFFF R))
+          (arm32-add buf +arm-r2+ +arm-r2+ +arm-r3+)
+          (arm32-lsr-imm buf +arm-r2+ +arm-r2+ 20)
+          (sections 0 R +arm-r2+ t)
+          (here skip-image))
+        ;; paged: the page-table window, RAM's top MB uncached (the pager writes L2 entries)
+        (when paged
+          (let ((no (lbl)))
+            (arm32-ldr buf +arm-r0+ +arm-r8+ 84)
+            (arm32-cmp-imm buf +arm-r0+ 0 0)
+            (bc +arm-cc-eq+ no)
+            (arm32-ldr buf +arm-r0+ +arm-r8+ 8)
+            (imm +arm-r1+ (* 4 (ash +arm32-ptwin-va+ -20)))
+            (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
+            (arm32-ldr buf +arm-r1+ +arm-r8+ 92)
+            (imm +arm-r2+ (arm32-cl-section 0 0 nil))
+            (arm32-orr buf +arm-r1+ +arm-r1+ +arm-r2+)
+            (arm32-str buf +arm-r1+ +arm-r0+ 0)
+            (here no)))
         (arm32-mov-imm buf +arm-r2+ 0 1)
         (sections (ash +arm32-cl-dev-va+ -20) (logand (arm32-cl-board :uart-pa) #xFFF00000)
                   +arm-r2+ nil)
@@ -572,6 +840,30 @@
                (arm32-str buf +arm-r10+ +arm-r8+ 4)
                (imm +arm-r3+ (arm32-cl-small-page))
                (arm32-bl buf map-pages)))
+        ;; PAGED: the code range VA 0 .. its end in 4 KB entries, all invalid (page bits 0) -- so
+        ;; its L2 tables come first, just below the L1, inside the window -- then the head over
+        ;; them (VA 0 .. #x10000 + H: the stub's variables, the stub, the pager); the vector page
+        (when paged
+          (let ((no (lbl)))
+            (arm32-ldr buf +arm-r0+ +arm-r8+ 84)
+            (arm32-cmp-imm buf +arm-r0+ 0 0)
+            (bc +arm-cc-eq+ no)
+            (imm +arm-r5+ +arm32-paged-desc-pa+)
+            (arm32-ldr buf +arm-r2+ +arm-r5+ 8)                  ; the code's end VA
+            (arm32-mov-imm buf +arm-r0+ 0 0)
+            (imm +arm-r1+ R)
+            (arm32-mov-imm buf +arm-r3+ 0 0)
+            (arm32-bl buf map-pages)
+            (imm +arm-r5+ +arm32-paged-desc-pa+)
+            (arm32-ldr buf +arm-r2+ +arm-r5+ 4)                  ; H
+            (imm +arm-r0+ +arm32-cl-load-va+)
+            (arm32-add buf +arm-r2+ +arm-r2+ +arm-r0+)
+            (arm32-mov-imm buf +arm-r0+ 0 0)
+            (imm +arm-r1+ R)
+            (imm +arm-r3+ (arm32-cl-small-page))
+            (arm32-bl buf map-pages)
+            (pages +arm32-vectors-va+ (lambda () (imm +arm-r2+ #x1000)))
+            (here no)))
         (let ((cold (lbl)) (both (lbl)))
           (arm32-ldr buf +arm-r0+ +arm-r8+ 56)
           (arm32-cmp-imm buf +arm-r0+ 0 0)
@@ -665,6 +957,10 @@
       (w #xE3811004)                     ; ORR r1,r1,#4           C
       (w #xE3811A01)                     ; ORR r1,r1,#0x1000      I
       (w #xE3C11002)                     ; BIC r1,r1,#2           A (unaligned OK)
+      (when paged
+        (arm32-ldr buf +arm-r2+ +arm-r8+ 84)
+        (arm32-cmp-imm buf +arm-r2+ 0 0)
+        (w #x13811A02))                  ; ORRNE r1,r1,#0x2000    V: the vectors at #xFFFF0000
       (w #xEE011F10)                     ; MCR p15,0,r1,c1,c0,0
       (if v7
           (w #xF57FF06F)                 ; ISB
@@ -693,15 +989,55 @@
           (arm32-str buf +arm-r1+ +arm-r0+ 8)))
       (imm +arm-r8+ +arm32-cl-vars-va+)
       (arm32-load-imm32 buf +arm-sp+ +arm32-cl-stack-top+)
+      ;; PAGED: the vector table (LDR pc, [pc, #24] x 8, then the handlers' VAs), the frames'
+      ;; owners (none: -1), and abort mode's stack at the vector page's top
+      (when paged
+        (let ((no (lbl)))
+          (arm32-ldr buf +arm-r0+ +arm-r8+ 84)
+          (arm32-cmp-imm buf +arm-r0+ 0 0)
+          (bc +arm-cc-eq+ no)
+          (imm +arm-r0+ +arm32-vectors-va+)
+          (imm +arm-r1+ #xE59FF018)
+          (dotimes (i 8) (arm32-str buf +arm-r1+ +arm-r0+ (* 4 i)))
+          (loop for l in (list pager-hang pager-undef pager-hang pager-pabt pager-dabt
+                               pager-hang pager-hang pager-hang)
+                for i from 0
+                do (arm32-emit-pcrel-addr buf +arm-r1+ l)
+                   (arm32-str buf +arm-r1+ +arm-r0+ (+ 32 (* 4 i))))
+          (imm +arm-r0+ (+ +arm32-vectors-va+ #x400))
+          (arm32-ldr buf +arm-r1+ +arm-r8+ 76)
+          (imm +arm-r2+ #xFFFFFFFF)
+          (let ((top (lbl)) (done (lbl)))
+            (here top)
+            (arm32-cmp-imm buf +arm-r1+ 0 0)
+            (bc +arm-cc-eq+ done)
+            (arm32-str buf +arm-r2+ +arm-r0+ 0)
+            (arm32-add-imm buf +arm-r0+ +arm-r0+ 0 4)
+            (arm32-sub-imm buf +arm-r1+ +arm-r1+ 0 1)
+            (arm32-b buf top)
+            (here done))
+          (w #xE10F0000)                 ; MRS r0, CPSR
+          (w #xE3C0001F)                 ; BIC r0, r0, ##x1F
+          (w #xE38000D7)                 ; ORR r0, r0, ##xD7: abort mode, IRQ/FIQ off
+          (w #xE121F000)                 ; MSR CPSR_c, r0
+          (imm +arm-sp+ (+ +arm32-vectors-va+ #x1000))
+          (w #xE3C0001F)                 ; BIC r0, r0, ##x1F
+          (w #xE38000D3)                 ; ORR r0, r0, ##xD3: back to SVC
+          (w #xE121F000)                 ; MSR CPSR_c, r0
+          (arm32-load-imm32 buf +arm-sp+ +arm32-cl-stack-top+)
+          (here no)))
       ;; the kind map, zeroed past what the core brought (all of it, cold);
       ;; a cold boot zeroes the fixed block (hosted: a fresh mmap)
       (let ((cold (lbl)) (done (lbl)))
         (arm32-ldr buf +arm-r7+ +arm-r8+ 56)
         (arm32-cmp-imm buf +arm-r7+ 0 0)
         (bc +arm-cc-eq+ cold)
-        (imm +arm-r0+ R)
-        (arm32-sub buf +arm-r7+ +arm-r7+ +arm-r0+)               ; the header's VA
-        (arm32-ldr buf +arm-r2+ +arm-r7+ 24)                     ; static kind bytes
+        (if paged
+            (arm32-ldr buf +arm-r2+ +arm-r8+ 96)                 ; static kind bytes (copied)
+            (progn
+              (imm +arm-r0+ R)
+              (arm32-sub buf +arm-r7+ +arm-r7+ +arm-r0+)         ; the header's VA
+              (arm32-ldr buf +arm-r2+ +arm-r7+ 24)))             ; static kind bytes
         (imm +arm-r0+ kind-va)
         (arm32-add buf +arm-r0+ +arm-r0+ +arm-r2+)
         (arm32-ldr buf +arm-r1+ +arm-r8+ 20)
@@ -765,9 +1101,11 @@
       (arm32-ldr buf +arm-r4+ +arm-r8+ 56)
       (let ((cold (lbl)))
         (bc +arm-cc-eq+ cold)
-        (imm +arm-r5+ R)
-        (arm32-sub buf +arm-r4+ +arm-r4+ +arm-r5+)
-        (arm32-ldr buf +arm-r3+ +arm-r4+ 4)                     ; the core's count
+        (if paged
+            (imm +arm-r4+ (+ +arm32-cl-vars-va+ 100))            ; the count (copied)
+            (progn (imm +arm-r5+ R)
+                   (arm32-sub buf +arm-r4+ +arm-r4+ +arm-r5+)))
+        (arm32-ldr buf +arm-r3+ +arm-r4+ (if paged 0 4))         ; the core's count
         (here cold))
       (arm32-str buf +arm-r3+ +arm-r2+ 32)                       ; [0x60] gc_count
       (arm32-load-imm32 buf +arm-r8+ +nil-value+)

@@ -1080,9 +1080,23 @@
    and the pool itself).")
 
 (defun arm32-pool-load (buf rd fill)
-  "LDR RD,[pc,#?] whose word FILL will produce; returns nothing."
+  "LDR RD,[pc,#?] whose word FILL will produce; returns nothing.  FILL is a
+   function of the word's index, or (:VALUE . V) for a plain constant, which
+   shares one word with every other V in the same pool."
   (push (cons (arm32-current-index buf) fill) *arm32-pool-pending*)
   (arm32-emit buf (logior #xE59F0000 (ash rd 12))))
+
+(defun arm32-imm32-cost (value)
+  "Instructions ARM32-LOAD-IMM32 takes for VALUE."
+  (let ((val (logand value #xFFFFFFFF)))
+    (cond ((arm32-encode-imm val) 1)
+          ((arm32-encode-imm (logand (lognot val) #xFFFFFFFF)) 1)
+          (*arm32-v7* (if (plusp (ash val -16)) 2 1))
+          (t (+ 1 (count-if #'plusp (list (ldb (byte 8 8) val) (ldb (byte 8 16) val)
+                                          (ldb (byte 8 24) val))))))))
+
+(defun arm32-pool-value-pending-p (value)
+  (find-if (lambda (e) (and (consp (cdr e)) (eql (cddr e) value))) *arm32-pool-pending*))
 
 (defun arm32-pool-flush (buf &optional branch-over)
   "Place the pending words here (after a B over them when BRANCH-OVER)."
@@ -1092,14 +1106,29 @@
       (setq *arm32-pool-pending* nil)
       (when branch-over
         (arm32-emit buf (logior #xEA000000 (logand (1- (length entries)) #xFFFFFF))))
-      (dolist (e entries)
-        (let* ((ldr (car e)) (w (arm32-current-index buf)) (off (* 4 (- w ldr 2))))
-          (unless (<= 0 off 4095)
-            (error "ARM32 literal pool: word ~D is ~D bytes from its LDR at ~D" w off ldr))
-          (arm32-emit buf 0)
-          (setq code (arm32-buffer-code buf))
-          (setf (aref code ldr) (logior (aref code ldr) off))
-          (funcall (cdr e) w))))))
+      (let ((values (make-hash-table :test 'eql)))
+        (when branch-over          ; the B's offset: the number of distinct words - 1
+          (let ((n 0) (seen (make-hash-table :test 'eql)))
+            (dolist (e entries)
+              (if (consp (cdr e))
+                  (unless (gethash (cddr e) seen) (setf (gethash (cddr e) seen) t) (incf n))
+                  (incf n)))
+            (setq code (arm32-buffer-code buf))
+            (let ((b (1- (arm32-current-index buf))))
+              (setf (aref code b) (logior #xEA000000 (logand (1- n) #xFFFFFF))))))
+        (dolist (e entries)
+          (let* ((ldr (car e)) (fill (cdr e))
+                 (shared (and (consp fill) (gethash (cdr fill) values)))
+                 (w (or shared (arm32-current-index buf)))
+                 (off (* 4 (- w ldr 2))))
+            (unless (<= 0 off 4095)
+              (error "ARM32 literal pool: word ~D is ~D bytes from its LDR at ~D" w off ldr))
+            (unless shared
+              (arm32-emit buf (if (consp fill) (cdr fill) 0)))
+            (setq code (arm32-buffer-code buf))
+            (setf (aref code ldr) (logior (aref code ldr) off))
+            (cond ((not (consp fill)) (funcall fill w))
+                  ((not shared) (setf (gethash (cdr fill) values) w)))))))))
 
 (defun arm32-pool-check (buf)
   "Before an instruction: place the pool if its oldest LDR is near its reach."
@@ -1934,6 +1963,16 @@
          (let ((vd (vreg 0))
                (imm (vreg 1)))
            (let ((pd (arm32-phys-reg vd)))
+             ;; a constant of 3-4 instructions (or 2, when the pool already has
+             ;; its word) is one LDR from the literal pool
+             (when (and *arm32-literal-pools*
+                        (let ((c (arm32-imm32-cost imm)))
+                          (or (>= c 3)
+                              (and (= c 2) (arm32-pool-value-pending-p (logand imm #xFFFFFFFF))))))
+               (let ((rd (or pd +arm-r12+)))
+                 (arm32-pool-load buf rd (cons :value (logand imm #xFFFFFFFF)))
+                 (unless pd (arm32-str buf +arm-r12+ +arm-r11+ (arm32-spill-offset vd)))
+                 (return-from arm32-translate-insn nil)))
              (if pd
                  (arm32-load-imm32 buf pd (logand imm #xFFFFFFFF))
                  (progn

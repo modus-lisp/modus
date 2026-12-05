@@ -2502,6 +2502,9 @@
            ;; it scans both: r12 in the collector's saved registers, the cdr
            ;; on the stack.
            (let ((pa (arm32-phys-reg (vreg 1))) (pb (arm32-phys-reg (vreg 2))))
+             (when (and *arm32-cons-stubs-on* pa pb (arm32-phys-reg (vreg 0)))
+               (arm32-bl buf (arm32-reg-routine (list :cons pa pb (arm32-phys-reg (vreg 0)))))
+               (return-from arm32-translate-insn nil))
              (when (and *arm32-cons-stubs-on* pa pb)
                (arm32-bl buf (arm32-cons-stub pa pb))
                (arm32-store-vreg buf +arm-r12+ (vreg 0))
@@ -2704,6 +2707,11 @@
          ;; (array-len Vd Vobj) — extract element count from header
          ;; Header at Vobj - 2 (object tag = 2)
          ;; Header format: [subtag_half:8][count:24] — count = header >> 8
+         (when (and *arm32-array-len-label* *arm32-cons-stubs-on*
+                    (arm32-phys-reg (vreg 0)) (arm32-phys-reg (vreg 1)))
+           (arm32-bl buf (arm32-reg-routine (list :array-len (arm32-phys-reg (vreg 1))
+                                                  (arm32-phys-reg (vreg 0)))))
+           (return-from arm32-translate-insn nil))
          (when *arm32-array-len-label*
            (arm32-load-vreg buf +arm-r12+ (vreg 1))
            (arm32-bl buf *arm32-array-len-label*)
@@ -2743,6 +2751,11 @@
          ;; keyword subtag #x53 read as a function and %IEEE-FLOAT-P faulted on
          ;; it).  T is excluded explicitly: +T-VALUE+ #xDEAD1009 carries the
          ;; object nibble but is an immediate, and T-9 is unmapped.
+         (when (and *arm32-subtag-label* *arm32-cons-stubs-on*
+                    (arm32-phys-reg (vreg 0)) (arm32-phys-reg (vreg 1)))
+           (arm32-bl buf (arm32-reg-routine (list :subtag (arm32-phys-reg (vreg 1))
+                                                  (arm32-phys-reg (vreg 0)))))
+           (return-from arm32-translate-insn nil))
          (when *arm32-subtag-label*
            (arm32-load-vreg buf +arm-r12+ (vreg 1))
            (arm32-bl buf *arm32-subtag-label*)
@@ -3706,7 +3719,77 @@
           (push (cons key l) *arm32-cons-stubs*)
           l))))
 
+(defvar *arm32-reg-routines* nil
+  "An alist (KEY . label) of shared routines specialised to registers, so a
+   site is one BL (*ARM32-CONS-STUBS-ON*): (:CONS CAR CDR DEST) -- an entry stub
+   (STR cdr; MOV r12,car; B the body for DEST); (:CONS-BODY DEST) -- the CONS
+   routine answering in DEST; (:SUBTAG SRC DEST) and (:ARRAY-LEN SRC DEST).")
+
+(defun arm32-reg-routine (key)
+  (or (cdr (assoc key *arm32-reg-routines* :test #'equal))
+      (let ((l (mvm-make-label)))
+        (push (cons key l) *arm32-reg-routines*)
+        l)))
+
+(defun arm32-emit-cons-body (buf dest)
+  "The shared CONS routine's body: car in r12, cdr pushed, the cons in DEST."
+  (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)               ; [sp] ret, [sp+4] cdr
+  (arm32-cmp buf +arm-r9+ +arm-r10+)
+  (arm32-emit buf (logior (ash +arm-cc-cs+ 28) #x0B000000))   ; BLCS collector
+  (arm32-emit-fixup buf *arm32-gc-label* :bl)
+  (arm32-str buf +arm-r12+ +arm-r9+ 0)
+  (arm32-ldr buf +arm-r12+ +arm-sp+ 4)
+  (arm32-str buf +arm-r12+ +arm-r9+ 4)
+  (arm32-emit-kind-addr buf +arm-lr+ +arm-r9+)
+  (arm32-mov-imm buf +arm-r12+ 0 2)
+  (arm32-strb buf +arm-r12+ +arm-lr+ 0)
+  (arm32-orr-imm buf dest +arm-r9+ 0 1)
+  (arm32-add-imm buf +arm-r9+ +arm-r9+ 0 16)
+  (arm32-ldr-post buf +arm-pc+ +arm-sp+ 8))               ; return, drop the cdr
+
+(defun arm32-emit-reg-routine (buf key)
+  (ecase (first key)
+    (:cons
+     (destructuring-bind (car-reg cdr-reg dest) (rest key)
+       (arm32-str-pre buf cdr-reg +arm-sp+ -4)
+       (arm32-mov buf +arm-r12+ car-reg)
+       (arm32-b buf (arm32-reg-routine (list :cons-body dest)))))
+    (:cons-body (arm32-emit-cons-body buf (second key)))
+    (:subtag
+     (destructuring-bind (src dest) (rest key)
+       (let ((zero (mvm-make-label)))
+         (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
+         (arm32-load-imm32 buf +arm-lr+ +t-value+)
+         (arm32-cmp buf src +arm-lr+)                       ; T?
+         (arm32-b-cond buf +arm-cc-eq+ zero)
+         (arm32-and-imm buf +arm-lr+ src 0 #xF)
+         (arm32-cmp-imm buf +arm-lr+ 0 +arm32-object-tag+)   ; an object?
+         (arm32-b-cond buf +arm-cc-ne+ zero)
+         (arm32-ldr buf dest src (- +arm32-object-tag+))
+         (arm32-and-imm buf dest dest 0 #xFF)
+         (arm32-lsl-imm buf dest dest 1)
+         (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4)
+         (arm32-emit-label buf zero)
+         (arm32-mov-imm buf dest 0 0)
+         (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4))))
+    (:array-len
+     (destructuring-bind (src dest) (rest key)
+       (arm32-ldr buf dest src (- +arm32-object-tag+))
+       (arm32-lsr-imm buf dest dest 8)
+       (arm32-bic-imm buf dest dest 4 #xFF)
+       (arm32-lsl-imm buf dest dest 1)
+       (arm32-bx buf +arm-lr+)))))
+
 (defun arm32-emit-const-store-stubs (buf)
+  ;; a :CONS stub can ask for a :CONS-BODY made after it: loop until none is new
+  (loop
+    (let ((new (remove-if (lambda (e) (member (cdr e) *arm32-stubs-emitted*))
+                          (reverse *arm32-reg-routines*))))
+      (unless new (return))
+      (dolist (e new)
+        (push (cdr e) *arm32-stubs-emitted*)
+        (arm32-emit-label buf (cdr e))
+        (arm32-emit-reg-routine buf (car e)))))
   (loop for ((car-reg . cdr-reg) . label) in (reverse *arm32-cons-stubs*)
         unless (member label *arm32-stubs-emitted*)
         do (push label *arm32-stubs-emitted*)
@@ -4388,6 +4471,7 @@
          (*arm32-genarith-stubs* nil)
          (*arm32-const-store-stubs* nil)
          (*arm32-cons-stubs* nil)
+         (*arm32-reg-routines* nil)
          (*arm32-stubs-emitted* nil)
          (*arm32-bytecode* bytecode)
          (*arm32-hstack-push-slow-label* (mvm-make-label))

@@ -30553,10 +30553,43 @@
         t
         (progn (compile-arity-error env dest) nil))))
 
+(defvar *cons-leaf-chains* t
+  "T: COMPILE-CONS keeps no car on the stack when nothing after it can disturb it -- a leaf cdr, or
+   a chain (CONS A (CONS B .. TAIL)) of leaves (LIST's expansion), built from the tail back with no
+   stack traffic -- and NIL and T count as leaves (%LEAF-OPERAND-P).  NIL
+   (MODUS_CONS_LEAF_CHAINS=0): as before.")
+
 (defun compile-cons (car-arg cdr-arg env dest)
   "Compile (cons x y) -> MVM cons instruction (allocating).
    Saves car result to stack before evaluating cdr to prevent
    temp register exhaustion with deeply nested cons expressions."
+  (when *cons-leaf-chains*
+    ;; a chain of leaves: no form in it can run anything, so the order they are read in cannot
+    ;; show -- build it from the tail back, every cell straight from its registers
+    (let ((cars (list car-arg)) (tail cdr-arg))
+      (loop while (and (consp tail) (symbolp (car tail)) (name-eq (car tail) "CONS")
+                       (not (%shadows-cl-p (car tail)))
+                       (consp (cdr tail)) (consp (cddr tail)) (null (cdddr tail)))
+            do (push (cadr tail) cars) (setq tail (caddr tail)))
+      (when (and (%leaf-operand-p tail env)
+                 (every (lambda (a) (%leaf-operand-p a env)) cars))
+        (compile-form tail env dest)
+        (let ((temp (alloc-temp-reg)))
+          (dolist (a cars)                    ; CARS is innermost first
+            (compile-form a env temp)
+            (emit-ir :gc-check)
+            (emit-ir :cons dest temp dest))
+          (free-temp-reg))
+        (return-from compile-cons nil)))
+    ;; a leaf cdr: the car stays in DEST while it loads
+    (when (%leaf-operand-p cdr-arg env)
+      (compile-form car-arg env dest)
+      (let ((temp (alloc-temp-reg)))
+        (compile-form cdr-arg env temp)
+        (emit-ir :gc-check)
+        (emit-ir :cons dest dest temp)
+        (free-temp-reg))
+      (return-from compile-cons nil)))
   ;; Evaluate car into dest, save to stack
   (compile-form car-arg env dest)
   (emit-ir :push dest)
@@ -33478,6 +33511,8 @@
    (= x #xa129ca6149be45e5) compared the literal against itself-ish garbage
    and answered NIL (beacon's SipHash reference vector).  %FIXNUM-LITERAL-P."
   (cond ((integerp form) (%fixnum-literal-p form))
+        ;; NIL and T: a move from NIL's register, an immediate -- DEST only (*CONS-LEAF-CHAINS*)
+        ((and *cons-leaf-chains* (or (null form) (eq form t))) t)
         ((and form (symbolp form) env)
          (let ((b (env-lookup env form)))
            (and b (member (binding-location b) (list :stack :reg)))))

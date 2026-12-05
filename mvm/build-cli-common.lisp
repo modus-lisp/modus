@@ -399,6 +399,10 @@
 (when (equal (sb-ext:posix-getenv "MODUS_CALL_ARGS_DIRECT_TAIL") "0")
   (setq modus.mvm::*call-args-direct-tail* nil))
 
+;; MODUS_CONS_LEAF_CHAINS=0: CONS keeps its car on the stack always, NIL and T not leaves.
+(when (equal (sb-ext:posix-getenv "MODUS_CONS_LEAF_CHAINS") "0")
+  (setq modus.mvm::*cons-leaf-chains* nil))
+
 ;; NO RUNTIME JIT (bare arm32: compiler.lisp *FOLD-JIT-GATES*): mvm-eval's JIT DEFUNs left out --
 ;; every one whose name says JIT, but for the gates themselves.  Their calls in the evaluator sit
 ;; behind %JIT-ENABLED-P / %JIT-ACTIVE-P, which fold to false there; one that does not would be an

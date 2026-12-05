@@ -419,9 +419,17 @@
                (setq result (cons (car cur) result))
                (setq cur (cdr cur)))))))))
 
+;;; COLD SYMBOLS (vessel kernel/nokia/nokia-cold.lisp): a board whose freeze takes the symbols
+;;; only the tables hold out of its core brings them back through these two seams -- before a
+;;; walk of a table, and for FIND-SYMBOL of one only the intern table had.  Nothing elsewhere.
+(declaim (overridable %symtab-cold-fill %cold-symbol-baked))
+(defun %symtab-cold-fill (table) table nil)
+(defun %cold-symbol-baked (pkg name) pkg name nil)
+
 (defun %symtab-entries (table)
   "TABLE's entries, a fresh list of (NAME . SYMBOL) conses, newest first --
    what iterating a package's symbols walks."
+  (when (hash-table-p table) (%symtab-cold-fill table))
   ;; The table's packed entries are read directly, newest first, with no
   ;; closure: a MAPHASH lambda here, called from inside DO-SYMBOLS' own
   ;; closure, broke two DO-EXTERNAL-SYMBOLS in one form on the 68k (!LDR-FULL,
@@ -1145,7 +1153,8 @@
             (or (and *kernel-fn-names* (gethash name-str *kernel-fn-names*))
                 (and *kernel-global-names* (gethash name-str *kernel-global-names*))))
        (values (intern name-str pkg) :internal))
-      (t (values nil nil)))))
+      (t (let ((c (%cold-symbol-baked pkg name-str)))
+           (if c (values c :internal) (values nil nil)))))))
 
 (defun find-symbol (name &rest pkg-arg)
   "Find symbol named NAME in package PKG.

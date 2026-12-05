@@ -4689,7 +4689,8 @@
   (setq *modus-runtime-macros* nil)
   (compact-names)
 "
-        (if (%nokia-board-p) "  (%nokia-cold-names-drop)
+        (if (%nokia-board-p) "  (%nokia-cold-syms-cut)
+  (%nokia-cold-names-drop)
   (%nokia-cold-fns-cut)
 " "")
         "  (%core-shrink-buckets (modus.runtime::%globals-table))

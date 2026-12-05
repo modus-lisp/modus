@@ -337,7 +337,14 @@
   "The Nokia 105's screen and RTC (vessel kernel/nokia/nokia-lcd.lisp), glass's station clock, and
    the desk (kernel/nokia/nokia-desk.lisp), whose console seams replace serial-repl's."
   (format nil "~%~A~%~A~%~A~%~A" (mvm-text "nokia/nokia-lcd.lisp") (%glass-station-clock-text)
-          (%font-bytes-defun "nkdesk-font-bytes") (mvm-text "nokia/nokia-desk.lisp")))
+          (format nil "~A~%(defun nkdesk-cl-words () '~S)~%"
+                  (%font-bytes-defun "nkdesk-font-bytes")
+                  ;; T9's dictionary: COMMON-LISP's external symbols, from the host (the image's own
+                  ;; DO-EXTERNAL-SYMBOLS is the runtime's, which kernel code may not call)
+                  (let ((l '()))
+                    (do-external-symbols (s "COMMON-LISP") (push (string-downcase (symbol-name s)) l))
+                    (sort l #'string<)))
+          (mvm-text "nokia/nokia-desk.lisp")))
 
 (defun %psion-text ()
   "The Psion 5mx's screen (vessel kernel/psion/psion-lcd.lisp) and glass's railway station clock
@@ -2760,6 +2767,12 @@
            (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "psion5mxp"))
   (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
   (format t "~&;; CONSOLE: the Psion 5mx's LCD desk, 8x8 font, beside UART1 (psion/psion-desk.lisp)~%"))
+
+;; The Nokia 105's desk draws every WRITE-CHAR-SERIAL in its REPL strip too (nokia/nokia-desk.lisp).
+(when (and *cl-repl-arm32-p*
+           (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "nokia105"))
+  (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
+  (format t "~&;; CONSOLE: the Nokia 105's screen strip, 8x8 font, beside the harness console (nokia/nokia-desk.lisp)~%"))
 
 ;; The PC console draws every WRITE-CHAR-SERIAL on the screen too.
 (when (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*)

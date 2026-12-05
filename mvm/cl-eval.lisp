@@ -5930,8 +5930,12 @@
         (let ((p (find-package (subseq key 0 sep))))
           (and p (find-symbol (subseq key (+ sep 2)) p)))
         (let ((first nil))
+          ;; the packages there ARE, not LIST-ALL-PACKAGES: that builds every deferred
+          ;; surface first (%FORCE-DEFERRED-INSTALLS), and a function that exists was
+          ;; defined in a package that does.  Measured on a bare arm32 image (the Nokia
+          ;; 105, 4 MB): printing #'CAR compiled the surfaces for minutes and ran out of heap.
           (dolist (p (list* (find-package "COMMON-LISP") *package*
-                            (find-package "COMMON-LISP-USER") (list-all-packages))
+                            (find-package "COMMON-LISP-USER") *all-packages*)
                      first)
             (when p
               (let ((s (find-symbol key p)))

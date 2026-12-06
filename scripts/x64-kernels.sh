@@ -6,7 +6,7 @@
 set -e
 here="$(cd "$(dirname "$0")/.." && pwd)/mvm/x64-kernels"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-for k in aes-ctr ghash cpuid; do
+for k in aes-ctr ghash cpuid cpuid-reg; do
   as "$here/$k.s" -o "$tmp/$k.o"
   if objdump -dr "$tmp/$k.o" | grep -q 'R_X86_64'; then echo "$k: has relocations" >&2; exit 1; fi
   objcopy -O binary -j .text "$tmp/$k.o" "$tmp/$k.bin"

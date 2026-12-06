@@ -2069,7 +2069,7 @@
           (ash (logand reg #b111) 3)
           (logand rm #b111)))
 
-;;; KERNEL kinds 3-5 are whole routines in AES-NI / PCLMULQDQ / CPUID, assembled from
+;;; KERNEL kinds 3-6 are whole routines in AES-NI / PCLMULQDQ / CPUID, assembled from
 ;;; mvm/x64-kernels/*.s by scripts/x64-kernels.sh and copied in as bytes: every branch is
 ;;; inside its routine, so the bytes are position-independent.  Each starts with the
 ;;; KERNEL arm's registers (rsi src, rax i, rdx val, rcx n, all tagged) and leaves its
@@ -2131,6 +2131,13 @@
 (defparameter *x64-kernel-cpuid*
   ;; 13 bytes, from mvm/x64-kernels/cpuid.s (scripts/x64-kernels.sh)
   #(#x53 #xB8 #x01 #x00 #x00 #x00 #x31 #xC9 #x0F #xA2 #x89 #xC8 #x5B))
+
+(defparameter *x64-kernel-cpuid-reg*
+  ;; 62 bytes, from mvm/x64-kernels/cpuid-reg.s (scripts/x64-kernels.sh)
+  #(#x53 #x48 #xD1 #xF8 #x48 #xD1 #xFA #xA9 #x00 #x00 #x01 #x00 #x74 #x0A #x25 #xFF
+    #xFF #x00 #x00 #x0D #x00 #x00 #x00 #x80 #x49 #x89 #xD0 #x31 #xC9 #x0F #xA2 #x41
+    #x89 #xC1 #x49 #x83 #xF8 #x01 #x44 #x0F #x44 #xCB #x49 #x83 #xF8 #x02 #x44 #x0F
+    #x44 #xC9 #x49 #x83 #xF8 #x03 #x44 #x0F #x44 #xCA #x44 #x89 #xC8 #x5B))
 
 ;;; The fault record's collection words and exit codes (EMIT-FAULT-REPORT, far
 ;;; below, says what they are), defined before TRANSLATE-INSTRUCTION uses them:
@@ -6774,6 +6781,7 @@
              ((= kind 3) (emit-byte-vector buf *x64-kernel-aes-ctr*))
              ((= kind 4) (emit-byte-vector buf *x64-kernel-ghash*))
              ((= kind 5) (emit-byte-vector buf *x64-kernel-cpuid*))
+             ((= kind 6) (emit-byte-vector buf *x64-kernel-cpuid-reg*))
              ((= kind 2)
               ;; each of the N word slots SRC[I..] (tagged fixnums): x >= VAL ? x - VAL : -1,
               ;; on tagged values (VAL stays tagged).  Fixnums only: no barrier.

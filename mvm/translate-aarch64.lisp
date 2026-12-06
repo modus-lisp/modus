@@ -7083,7 +7083,17 @@
           ;; x17 (and x16 once loaded) survive to the guard pass below.
           ;; ---- BULK-MOVE Vdst, Vdi, Vsrc, Vsi, Vn, kind ----
           ((= op +op-kernel+)
-           (error "KERNEL is x86-64 only"))
+           ;; KERNEL Vd .. kind: kind 6 alone here -- the core's MIDR_EL1, tagged (the same kind
+           ;; is CPUID on the x86s: MACHINE-VERSION's question).  An EL0 read traps to the OS: Linux
+           ;; emulates it, others need not, so only bare images ask.  Kinds 0-5 are x86-64 only.
+           (unless (eql (vr 5) 6)
+             (error "KERNEL kinds 0-5 are x86-64 only"))
+           (let* ((vd (vr 0))
+                  (pd (or (a64-phys-reg vd) +a64-x16+)))
+             (a64-emit buf (logior #xD5380000 pd))            ; MRS Xpd, MIDR_EL1
+             (a64-lsl-imm buf pd pd 1)                        ; tag
+             (unless (a64-phys-reg vd)
+               (store-dst pd vd))))
           ((= op +op-bulk-move+)
            (when (>= (vr 5) 2)
              (error "BULK-MOVE kinds 2 and 3 (to raw memory) are x86-64 only"))

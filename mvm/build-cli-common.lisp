@@ -2108,8 +2108,11 @@
 ;;;     line, else its model name.  Elsewhere (the macOS and Windows hosts: no /proc, and their
 ;;;     shims would report uname as unimplemented) the build's answers, as before.
 ;;;   BARE: MACHINE-INSTANCE the board (MODUS_ARM32_BOARD, or the platform), MACHINE-TYPE the
-;;;     architecture; bare arm32's MACHINE-VERSION decodes the MIDR its boot stub saved
-;;;     (boot/boot-arm32-cl.lisp, the stub's variable +160).
+;;;     architecture, MACHINE-VERSION the core: bare arm32 decodes the MIDR its boot stub saved
+;;;     (boot/boot-arm32-cl.lisp, the stub's variable +160), bare AArch64 reads MIDR_EL1, the x86s
+;;;     ask CPUID for the brand string -- (%KERNEL 0 I VAL 0 6) on all three (translate-x64,
+;;;     -aarch64, -i386: mvm/x64-kernels/cpuid-reg.s, mvm/i386-kernels/cpuid-reg.s).
+;;;   The x86 hosts that have no /proc (macOS, Windows) ask CPUID too: it runs in user mode.
 (defun %arm-part-source ()
   "(%ARM-CPU-NAME IMPLEMENTER PART VARIANT REVISION), shared by the hosted and bare texts."
   "
@@ -2129,6 +2132,40 @@
         (format nil \"implementer #x~2,'0X part #x~3,'0X r~Dp~D\" impl part variant revision))))
 ")
 
+(defun %x86-cpuid-source ()
+  "%CPUID-WORD (one 32-bit register of a CPUID leaf: K #x10000 + N for leaf #x80000000 + N) and
+   %X86-CPU-NAME, for the x86s: x64's kernel answers 32 bits, i386's 16 at a time."
+  (concatenate 'string
+    (if (eq *cli-arch* :i386)
+        "
+(defun %cpuid-word (leaf reg)
+  (+ (%kernel 0 leaf reg 0 6) (* 65536 (%kernel 0 leaf (+ reg 4) 0 6))))"
+        "
+(defun %cpuid-word (leaf reg) (%kernel 0 leaf reg 0 6))")
+    "
+(defun %cpuid-chars (leaf regs)
+  (let ((out (make-string-output-stream)))
+    (dolist (r regs (get-output-stream-string out))
+      (let ((w (%cpuid-word leaf r)))
+        (dotimes (i 4)
+          (let ((b (ldb (byte 8 (* 8 i)) w)))
+            (unless (zerop b) (write-char (code-char b) out))))))))
+(defun %x86-cpu-name ()
+  \"The processor's brand string (CPUID #x80000002-4), else its vendor, family, model and
+   stepping; NIL without CPUID (a 386).\"
+  (let ((top (%cpuid-word 0 0)))
+    (unless (zerop top)
+      (if (>= (%cpuid-word #x10000 0) #x80000004)
+          (string-trim '(#\\Space) (concatenate 'string (%cpuid-chars #x10002 '(0 1 2 3))
+                                                (%cpuid-chars #x10003 '(0 1 2 3))
+                                                (%cpuid-chars #x10004 '(0 1 2 3))))
+          (let ((sig (%cpuid-word 1 0)))
+            (format nil \"~A family ~D model ~D stepping ~D\" (%cpuid-chars 0 '(1 3 2))
+                    (+ (ldb (byte 4 8) sig) (ldb (byte 8 20) sig))
+                    (+ (ldb (byte 4 4) sig) (* 16 (ldb (byte 4 16) sig)))
+                    (ldb (byte 4 0) sig)))))))
+"))
+
 (defun %machine-type-source ()
   (let* ((m (ecase *cli-arch*
               (:x64 "x86_64") (:aarch64 "aarch64") (:i386 "i386")
@@ -2143,16 +2180,33 @@
     (if bare
         (concatenate 'string (%arm-part-source)
           (format nil "~%(defun machine-instance () ~S)~%(defun machine-type () ~S)~%" board m)
-          (if (eq *cli-arch* :arm32)
-              (format nil "(defun machine-version ()
+          (case *cli-arch*
+            (:arm32
+             (format nil "(defun machine-version ()
   \"The core, from the MIDR the boot stub saved (its variable +160), else ~A.\"
   (let ((midr (mem-ref (+ #x1000 160) :u32)))
     (if (or (not (integerp midr)) (zerop midr))
         ~S
         (%arm-cpu-name (ldb (byte 8 24) midr) (ldb (byte 12 4) midr)
-                       (ldb (byte 4 20) midr) (ldb (byte 4 0) midr)))))~%" m m)
-              (format nil "(defun machine-version () ~S)~%" m)))
+                       (ldb (byte 4 20) midr) (ldb (byte 4 0) midr)))))~%" m m))
+            (:aarch64
+             (format nil "(defun machine-version ()
+  \"The core, from MIDR_EL1.\"
+  (let ((midr (%kernel 0 0 0 0 6)))
+    (if (zerop midr)
+        ~S
+        (%arm-cpu-name (ldb (byte 8 24) midr) (ldb (byte 12 4) midr)
+                       (ldb (byte 4 20) midr) (ldb (byte 4 0) midr)))))~%" m))
+            ((:x64 :i386)
+             (concatenate 'string (%x86-cpuid-source)
+               (format nil "~%(defun machine-version () (or (%x86-cpu-name) ~S))~%" m)))
+            (t (format nil "(defun machine-version () ~S)~%" m))))
         (concatenate 'string (%arm-part-source)
+          (if (member *cli-arch* '(:x64 :i386))
+              (concatenate 'string (%x86-cpuid-source) "
+(defun %host-cpu-name () (%x86-cpu-name))")
+              "
+(defun %host-cpu-name () nil)")
           (format nil "
 (defun %machine-build-type () ~S)
 (defun %uname-nr () ~D)
@@ -2229,7 +2283,8 @@
     (cond ((and core hw) (concatenate 'string core \", \" hw))
           (core core)
           (hw hw)
-          (t (machine-type)))))
+          ;; no /proc (the macOS and Windows hosts): an x86 asks CPUID, in user mode
+          (t (or (%host-cpu-name) (machine-type))))))
 "))))
 
 ;; MODUS_LISP_SPIN_AT spin points inside kernel-main (see %LISP-SPIN-FORM in

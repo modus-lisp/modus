@@ -77,6 +77,16 @@
 (defconstant +scratch0+ +i386-ecx+  "ECX - primary scratch register")
 (defconstant +scratch1+ +i386-edx+  "EDX - secondary scratch register")
 
+(defparameter *i386-kernel-cpuid-reg*
+  ;; 108 bytes, from mvm/i386-kernels/cpuid-reg.s (as --32; objcopy -O binary)
+  #(#x60 #x89 #xCB #x89 #xD7 #xF7 #xC3 #x00 #x00 #x01 #x00 #x74 #x0C #x81 #xE3 #xFF
+    #xFF #x00 #x00 #x81 #xCB #x00 #x00 #x00 #x80 #x9C #x58 #x89 #xC1 #x35 #x00 #x00
+    #x20 #x00 #x50 #x9D #x9C #x58 #x51 #x9D #x31 #xC8 #xA9 #x00 #x00 #x20 #x00 #x74
+    #x32 #x89 #xD8 #x31 #xC9 #x0F #xA2 #x89 #xFE #x83 #xE6 #x03 #x83 #xFE #x01 #x75
+    #x02 #x89 #xD8 #x83 #xFE #x02 #x75 #x02 #x89 #xC8 #x83 #xFE #x03 #x75 #x02 #x89
+    #xD0 #xF7 #xC7 #x04 #x00 #x00 #x00 #x74 #x03 #xC1 #xE8 #x10 #x25 #xFF #xFF #x00
+    #x00 #xEB #x02 #x31 #xC0 #x89 #x44 #x24 #x18 #x61 #xD1 #xE1))
+
 ;;; ============================================================
 ;;; Virtual -> Physical Register Mapping
 ;;; ============================================================
@@ -5805,6 +5815,20 @@ modus: heap exhausted -- this machine needs more RAM
         ;; Byte address = (Varr - 9) + 4 + real_idx = Varr + real_idx - 5.
         ;; Vidx is TAGGED (real_idx*2); result is TAGGED (byte << 1), matching
         ;; mem-ref :u8 and the x64/aarch64 ports.
+        ;; ---- KERNEL Vd Vsrc Vi Vval Vn kind ----  kind 6 alone on i386: CPUID, 16 bits of a
+        ;; register (MACHINE-VERSION's brand string), or 0 without CPUID (a 386).  The routine is
+        ;; *I386-KERNEL-CPUID-REG* (mvm/i386-kernels/cpuid-reg.s): I in ECX, VAL in EDX, untagged,
+        ;; the tagged result back in ECX; it saves and restores everything else (PUSHAD).
+        ((op= +op-kernel+)
+         (unless (eql (sixth operands) 6)
+           (error "KERNEL kinds 0-5 are x86-64 only"))
+         (i386-load-vreg buf +scratch0+ (third operands))
+         (i386-load-vreg buf +scratch1+ (fourth operands))
+         (i386-emit-sar-reg-imm buf +scratch0+ 1)
+         (i386-emit-sar-reg-imm buf +scratch1+ 1)
+         (loop for b across *i386-kernel-cpuid-reg* do (i386-emit-byte buf b))
+         (i386-store-vreg buf (first operands) +scratch0+))
+
         ((op= +op-u8-ref+)
          (let ((vd (first operands))
                (varr (second operands))

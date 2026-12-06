@@ -56,7 +56,10 @@
 ;;;                RAM at 0, PL011 at #x101F1000, SP804 timer 0 at #x101E2000,
 ;;;                ATAGs in r2 (QEMU's raw-image boot) -- the phone's CPU class.
 (defparameter *arm32-cl-boards*
-  '((:virt        :v7 t   :ram-pa #x40000000 :uart-pa #x09000000 :clock :generic)
+  '((:virt        :v7 t   :ram-pa #x40000000 :uart-pa #x09000000 :clock :generic
+                  ;; PCI for a network build (vessel kernel/net/arch-arm32-cl.lisp): ECAM bus 0
+                  ;; (highmem=off) and the PCI memory window's first megabyte, where its BARs go
+                  :low-maps ((#x0E000000 #x3F000000) (#x0E100000 #x10000000)))
     (:versatilepb :v7 nil :ram-pa 0          :uart-pa #x101F1000
                   :clock (:sp804 #x101E2000 3906))
     ;; The Psion Series 5mx PRO under MAME (psion5mxp): an ARM710T (ARMv4T; the
@@ -180,6 +183,12 @@
    first megabyte, and mapping the heap's pages wrote L2 entries through it: the switch then runs in
    a trampoline at +ARM32-CL-TRAMPOLINE-PA+ instead."
   (if (and (>= r #x0C000000) (< r #x31000000)) +arm32-cl-trampoline-pa+ r))
+
+(defconstant +arm32-net-block-end+ #x03C00000
+  "A network build's net block, VA #x03800000 .. here (vessel kernel/net/arch-arm32-cl.lisp).")
+(defun arm32-cl-net-p ()
+  "MODUS_NET_BUILD=1: the stub keeps the net block out of its page pool."
+  (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1"))
 
 (defun arm32-cl-native-tier-p ()
   "MODUS_ARM32_JIT=1: the image carries the native tier (mvm/jit-arm32-native.lisp), whose
@@ -963,6 +972,12 @@
           (arm32-b buf fatal)
           (here ok))
         (imm +arm-r1+ (+ R +arm32-native-area-addr+ +arm32-native-area-size+)))
+      ;; A NETWORK BUILD's net block (vessel kernel/net/arch-arm32-cl.lisp: rings, buffers, state)
+      ;; at VA #x03800000 .. #x03C00000, RAM the devices DMA into: the pool starts past it
+      (when (arm32-cl-net-p)
+        (imm +arm-r2+ (+ R +arm32-net-block-end+))
+        (arm32-cmp buf +arm-r1+ +arm-r2+)
+        (arm32-mov-cond buf +arm-cc-cc+ +arm-r1+ +arm-r2+))
       (arm32-str buf +arm-r1+ +arm-r8+ 4)                        ; pool
       ;; A PAGED IMAGE (the packer's descriptor in flash): the page cache's frames come first,
       ;; from the pool; +84 says paging is on, +88 counts faults, +92 the page-table window

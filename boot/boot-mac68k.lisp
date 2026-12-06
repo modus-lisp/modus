@@ -43,7 +43,8 @@
           ((string-equal m "classicos") :classic-os)
           ((string-equal m "quadra") :quadra)
           ((string-equal m "floppy") :floppy)
-          (t (error "MODUS_MAC68K_MACHINE=~A: lc, classic, classicos, quadra, floppy, classic2m, plus1m or plus1mjit" m))))
+          ((string-equal m "floppy4") :floppy-4m)
+          (t (error "MODUS_MAC68K_MACHINE=~A: lc, classic, classicos, quadra, floppy, floppy4, classic2m, plus1m or plus1mjit" m))))
   "Which Mac's memory map (MODUS_MAC68K_MACHINE): :LC, the 32 MB LC 475 /
    Quadra 605 class this file was measured on, or :CLASSIC, a Mac Classic
    with 4 MB (its maximum) -- measured in MAME's macclasc when our boot
@@ -236,6 +237,27 @@
               :kind-map #x006B0000
               :boot-heap #x01000000 :boot-heap-size #x00800000
               :boot-cache-lo #x00520000 :boot-cache-hi #x00520000
+              :boot-jit-area-lo #x00920000 :boot-jit-area-hi #x01000000
+              :boot-stack-top #x01A00000)
+    ;; THE FLOPPY AT 4 MB (MODUS_MAC68K_MACHINE=floppy4): :FLOPPY's scheme for a 68020+ Mac
+    ;; with 4 MB.  Nearly every function COLD (a small MODUS_68K_COLD_KEEP): the resident
+    ;; image is the stubs, the constant pool, the shared routines and the interpreter
+    ;; (~605 KB live, measured), and a session's code is read into a 1.2 MB code area.
+    ;;   #x040000  the image; the static heap from #x0E0000 (over its init-only text)
+    ;;   #x150000  the stack's top #x170000, the I/O pages, NIL's page
+    ;;   #x190000  the low block, two 384 KB young semispaces
+    ;;   #x260000  the kind map; #x27C000 the code area (cold bodies from the top)
+    ;;   #x3B0000  the driver's two unpacked blocks; #x3E0000 the loader's state
+    (:floppy-4m :load #x00040000 :static-lo #x000E0000 :static-hi #x00150000
+              :jit-area-lo #x0027C000 :jit-area-hi #x003B0000 :jit-max-bytecode 16384
+              :cache-lo #x00170000 :cache-hi #x00170000
+              :staging #x00170000 :staging-size #x00000000
+              :stack-top #x00170000 :scratch #x00170000 :io-buf #x00171000
+              :nil-page #x00180000
+              :region #x00190000 :heap-size #x000E0000 :gc-guard #x00010000
+              :kind-map #x00260000
+              :boot-heap #x01000000 :boot-heap-size #x00800000
+              :boot-cache-lo #x00170000 :boot-cache-hi #x00170000
               :boot-jit-area-lo #x00920000 :boot-jit-area-hi #x01000000
               :boot-stack-top #x01A00000)
     ;; THE CLASSIC WITH 2 MB (MODUS_MAC68K_MACHINE=classic2m): the screen at
@@ -535,7 +557,7 @@
    heap, cache and stack, above 4 MB; the descriptor's SAVE flag then has
    KERNEL-MAIN send the core over serial port A."
   (let* ((buf (make-m68k-buffer))
-         (classic (member *mac68k-machine* '(:classic :classic-os :quadra :floppy :classic-2m :plus-1m :plus-1m-jit)))
+         (classic (member *mac68k-machine* '(:classic :classic-os :quadra :floppy :floppy-4m :classic-2m :plus-1m :plus-1m-jit)))
          (over (mvm-make-label)) (ain (mvm-make-label)) (aout (mvm-make-label))
          (desc (mvm-make-label)) (core (mvm-make-label)) (common (mvm-make-label))
          (fill (mvm-make-label)) (hosted (mvm-make-label))

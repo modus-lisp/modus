@@ -187,6 +187,8 @@
 ;;; free space gone.
 (defparameter *core-maps*
   '((:floppy :blob #x00580000 :driver #x007B0000 :state #x007E0000 :memneed #x007E8000
+     :ncache 2)
+    (:floppy4 :blob #x001D0000 :driver #x003B0000 :state #x003E0000 :memneed #x003E8000
      :ncache 2))
   "Per map: where the boot blocks put the blob; the driver's address (its
    buffers follow it); the loader's state; the RAM the map needs (MemTop),
@@ -252,6 +254,8 @@
                   l))
          (cold (apply #'octets label blocks))
          (jumper (jumper load)))
+    (format t "mac68k-floppy: the boot read ~D -> ~D LZMA; the tail ~D blocks -> ~D LZMA (dictionary ~D)~%"
+            len (length stream) nblk (reduce #'+ blocks :key #'length) (length dict))
     (when (> nblk 256) (error "mac68k-floppy --core: ~D blocks, over the driver's 256" nblk))
     (multiple-value-bind (dv dsyms) (assemble "mac68k-lzdisk.s" :cpu "68020"
                                               :defsyms (list (cons "NCACHE" (getf m :ncache 1))))

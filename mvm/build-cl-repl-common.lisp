@@ -4314,7 +4314,8 @@
     (when (and *cl-repl-mac68k-p*
                (if (and on (plusp (length on)))
                    (string/= on "0")
-                   (string-equal (or (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "") "floppy")))
+                   (member (or (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "") '("floppy" "floppy4")
+                           :test (function string-equal))))
       (let* ((e (sb-ext:posix-getenv "FS_FAT"))
              (lib (if (and e (plusp (length e)))
                       (merge-pathnames "lib/fat32.lisp"

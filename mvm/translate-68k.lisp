@@ -1301,8 +1301,8 @@
 ;;; trailer; HOME the body's address as linked; I its index.  The tail is never
 ;;; read at boot (mac68k-core.lisp puts it on the disk after the boot read), so
 ;;; HOME is only a disk position: disk byte = HOME - the descriptor's BIAS.
-;;; At the first call COLD-ENTER reads the body into the code area's top (the
-;;; JIT's grows from the bottom), adds (where it landed - HOME) at each trailer
+;;; At the first call COLD-ENTER reads the body into the code area (from the
+;;; top, evicting when it is full: COLD-ALLOC; the JIT's grows from the bottom), adds (where it landed - HOME) at each trailer
 ;;; offset, rewrites the stub to JMP there and goes there, every register as
 ;;; the caller left it.  So a body must reach everything outside itself
 ;;; ABSOLUTELY: a branch whose ends are in different REGIONS (resident, the
@@ -1331,6 +1331,15 @@
    the routines after it keep state inline (the console's), so a floppy's
    preset dictionary (scripts/mac68k-floppy.lisp --core) ends here.")
 (defvar *68k-cold-desc-label* nil)
+(defvar *68k-cold-table-label* nil
+  "With cold native code: COLD-ALLOC's state, after the external relocations'
+   index (see *68K-COLD-ALLOC-WORDS*).")
+(defconstant +68k-cold-candidates+ 512 "COLD-ALLOC's candidates (cold-alloc.s NCAND).")
+(defvar *68k-cold-sticky-end* nil
+  "While translating: the bytecode offset past the STICKY cold functions
+   (compiler.lisp *COLD-STICKY*), which are laid out first of the cold ones.")
+(defvar *68k-cold-sticky-bytes* 0
+  "While translating: the sticky zone's size so far (M68K-COLD-CLOSE).")
 (defvar *68k-cold-start-label* nil)
 (defvar *68k-cold-xindex-label* nil)
 (defvar *68k-cold-bodies* nil
@@ -5522,6 +5531,7 @@
    (at its label), COLD-ENTER, the descriptor and the external relocations'
    index (filled by scripts/mac68k-reloc-disk.lisp).  Fills *68K-COLD-NATIVE*."
   (let ((offs nil) (i 0) (first-stub (mvm-make-label)))
+    (setq *68k-cold-table-label* (mvm-make-label) *68k-cold-sticky-bytes* 0)
     (maphash (lambda (idx off) (declare (ignore idx))
                (when (>= off *68k-cold-pc*) (pushnew off offs)))
              function-table)
@@ -5537,10 +5547,11 @@
         (m68k-emit-abs32 buf *68k-cold-enter2-label*)
         (setf (gethash (m68k-buffer-word-count buf) *68k-cold-stub-homes*) t)
         (m68k-emit-abs32 buf body)                           ; HOME
-        (let ((tw (m68k-buffer-word-count buf)))
+        (let ((tw (m68k-buffer-word-count buf))
+              (sticky (and *68k-cold-sticky-end* (< off *68k-cold-sticky-end*))))
           (m68k-emit-word buf 0) (m68k-emit-word buf 0)      ; T (M68K-COLD-CLOSE)
-          (m68k-emit-word buf i)                             ; I
-          (setf (gethash off *68k-cold-native*) (list i tw body))))
+          (m68k-emit-word buf (if sticky (logior i #x8000) i)) ; I, bit 15 sticky
+          (setf (gethash off *68k-cold-native*) (list i tw body sticky))))
       (incf i))
     (m68k-emit-cold-enter buf)
     ;; the descriptor: "modusCLD", the disk BIAS (a body's disk byte is HOME -
@@ -5559,16 +5570,22 @@
     (m68k-emit-abs32 buf first-stub)
     (m68k-emit-abs32 buf *68k-routines-label*)
     (m68k-emit-label buf *68k-cold-xindex-label*)
-    (dotimes (k i) (m68k-emit-long buf 0))))
+    (dotimes (k i) (m68k-emit-long buf 0))
+    ;; COLD-ALLOC's state (*68K-COLD-ALLOC-WORDS*), zero in the image, so a
+    ;; saved core starts with none (mac68k-core.lisp takes the resident code
+    ;; from the build's image) -- but for the sticky zone's size, which
+    ;; M68K-COLD-CLOSE writes
+    (m68k-emit-label buf *68k-cold-table-label*)
+    (dotimes (k (+ 8 +68k-cold-candidates+)) (m68k-emit-long buf 0))))
 
 (defun m68k-emit-cold-enter (buf)
   "COLD-ENTER (see *68K-COLD-AREA*): (SP) = a stub + 6, every register the
-   caller's.  Reads the body into the code area under the cold floor, applies
+   caller's.  Reads the body into the code area where COLD-ALLOC says, applies
    its trailer, rewrites the stub to JMP to it, flushes the caches, and goes
    there."
   (destructuring-bind (alo ahi load) *68k-cold-area*
     (declare (ignore load))
-    (let ((f1 (mvm-make-label)) (f2 (mvm-make-label)) (full (mvm-make-label))
+    (let ((alloc (mvm-make-label)) (full (mvm-make-label))
           (rfail (mvm-make-label)) (xfail (mvm-make-label)) (lp (mvm-make-label))
           (test (mvm-make-label)) (noext (mvm-make-label)) (xg (mvm-make-label))
           (xg7 (mvm-make-label)))
@@ -5584,20 +5601,9 @@
         (ws #x9283 #x2443)                                   ; D1 = its block; A2 = skip
         (ws #x2403 #xD487 #x0682) (l32 511)
         (ws #x0282) (l32 #xFFFFFE00)                         ; D2 = bytes to read
-        ;; the floor: the cold floor, else the area's top
-        (ws #x2839) (l32 (conv-real +68k-cold-floor+)) (m68k-emit-bne buf f1)
-        (ws #x2839) (l32 (conv-real #x10006064)) (m68k-emit-bne buf f1)
-        (ws #x283C) (l32 ahi)
-        (m68k-emit-label buf f1)
-        ;; the limit: the JIT's top, else the area's bottom
-        (ws #x2A39) (l32 (conv-real +68k-jit-top+)) (m68k-emit-bne buf f2)
-        (ws #x2A39) (l32 (conv-real #x10006060)) (m68k-emit-bne buf f2)
-        (ws #x2A3C) (l32 alo)
-        (m68k-emit-label buf f2)
-        (ws #x2845)                                          ; A4 = the limit
-        (ws #x9882 #x0284) (l32 #xFFFFFFF0)                  ; D4 = (floor - D2) & -16
-        (ws #xB885) (m68k-emit-bcc-word buf +68k-cc-cs+ full) ; under the JIT's top
-        (ws #x23C4) (l32 (conv-real +68k-cold-floor+))       ; the new floor
+        ;; room for D2 bytes: D4 = the buffer, A4 = the bottom of its hole
+        (m68k-emit-bsr buf alloc)
+        (m68k-emit-bcc-word buf +68k-cc-cs+ full)            ; none, even evicting
         (ws #x2604)                                          ; D3 = the buffer
         (ws #x7001)                                          ; MOVEQ #1,D0: service 1
         (m68k-emit-bsr buf *68k-mac-service-label*)
@@ -5622,7 +5628,8 @@
         (ws #x2A39) (l32 (conv-real +68k-reloc-delta+))      ; D5 = DELTA
         (ws #x2C39) (l32 (conv-real +68k-reloc-kmap+))       ; D6 = HEXTRA
         (ws #x2005 #x8086) (m68k-emit-beq buf noext)
-        (ws #x7000 #x3029 #x0008 #xD080 #xD080)              ; D0 = I * 4
+        (ws #x7000 #x3029 #x0008 #x0240 #x7FFF)              ; D0 = I (not bit 15)
+        (ws #xD080 #xD080)                                   ;   * 4
         (ws #x47F9) (m68k-emit-abs32 buf *68k-cold-xindex-label*)
         (ws #x2033 #x0800) (m68k-emit-beq buf xfail)         ; no list: the build is wrong
         (ws #x2400 #xEF9A #x0282) (l32 #x7F)                 ; D2 = blocks
@@ -5672,6 +5679,9 @@
           (m68k-emit-label buf xt)
           (ws #x51C9) (m68k-emit-word buf 0) (m68k-emit-fixup buf xl :disp16)
           (ws #x4E75))
+        (m68k-word-align buf)
+        (m68k-emit-label buf alloc)
+        (m68k-emit-cold-alloc buf alo ahi)
         (loop for (label text) in (list (list full "!COLD-FULL") (list rfail "!COLD-READ")
                                         (list xfail "!COLD-RELOC"))
               do (m68k-emit-label buf label)
@@ -5683,6 +5693,76 @@
                  (let ((spin (mvm-make-label)))
                    (m68k-emit-label buf spin)
                    (m68k-emit-bra buf spin)))))))
+
+;;; COLD-ALLOC: where COLD-ENTER puts a body, and EVICTION.  Bodies go into
+;;; the code area by a SWEEP: a cursor moves down from the area's top to the
+;;; JIT's, and round again, and a body goes just under it.  Whatever loaded
+;;; body is in the way is evicted -- its stub back to JSR COLD-ENTER -- unless
+;;; it is PINNED, and then the cursor moves on under it.  So the first bodies
+;;; read are the first evicted (FIFO), and only as many as the new one needs.
+;;; Pinned: a word of the stack or of the handler frames points into it (a
+;;; conservative scan, gathered once per load at the first body in the way:
+;;; return addresses, saved registers -- COLD-ENTER and COLD-ALLOC have pushed
+;;; them all -- and resume addresses).  Code reaches a cold function only
+;;; through its stub, so nothing else can point into a body.  Only when a load
+;;; goes twice round without finding room is it !COLD-FULL.  The cold floor
+;;; (+68K-COLD-FLOOR+) is the lowest cold byte ever loaded: the JIT's limit.
+;;;
+;;; STICKY bodies (compiler.lisp *COLD-STICKY*: the big ones every form runs,
+;;; which the room between pinned bodies would not hold) have a zone of their
+;;; own at the area's top, sized by the build to hold them all: read there at
+;;; their first call like any other, and never evicted.  The sweep is below it.
+;;;
+;;; The table (*68K-COLD-TABLE-LABEL*): +0 the sweep's cursor (0: the top);
+;;; +4 the candidates' count this load (-2 not gathered, -1 too many: then all
+;;; in the way are pinned); +12 the sticky zone's size; +16 its cursor; +20
+;;; bodies evicted, +24 bodies read, +28 bytes read (counters, for measuring);
+;;; +32 the candidates.  Assembled from vessel/tools/mac68k/cold-alloc.s (GNU
+;;; as, -m68000; the :N are its absolute placeholders #x7AB1000N).
+(defparameter *68k-cold-alloc-words*
+  '(#x48E7 #xF7F4 #x267C :1 #x6100 #x00AE #x2606 #x96AB #x000C #x4A69 #x0008
+    #x6A30 #x282B #x0010 #x6602 #x2806 #x9882 #x0284 #xFFFF #xFFF0 #xB883 #x6500
+    #x0082 #x2744 #x0010 #x2843 #x4AB9 :4 #x6600 #x0060 #x23C3 :4 #x6000 #x0056
+    #x2C03 #x2A46 #x70FE #x2740 #x0004 #x7A00 #x2813 #x6602 #x2806 #x2204 #x9882
+    #x0284 #xFFFF #xFFF0 #xB887 #x6408 #xDA81 #x9A87 #x2806 #x600C #x6100 #x006C
+    #x6412 #xDA81 #x9A80 #x2800 #x2006 #x9087 #xD080 #xBA80 #x6428 #x60D2 #x2684
+    #x2039 :4 #x6704 #xB880 #x6406 #x23C4 :4 #x52AB #x0018 #xD5AB #x001C #x4CDF
+    #x2FEF #x023C #x00FE #x4E75 #x4CDF #x2FEF #x003C #x0001 #x4E75 #x2C39 :7
+    #x6606 #x2C3C :9 #x2E39 :5 #x660E #x2E39 :6 #x6606 #x2E3C :10 #x4E75 #x48E7
+    #x72E0 #x2847 #x207C :2 #x2628 #x0008 #x2068 #x0010 #x603E #x0C50 #x4EF9
+    #x6634 #x4A68 #x000E #x6B2E #x2028 #x0002 #x2C00 #xDCA8 #x000A #xBC84 #x6208
+    #xB9C6 #x641C #x2846 #x6018 #xB081 #x6414 #x612E #x6522 #x30BC #x4EB9 #x217C
+    :3 #x0002 #x52AB #x0014 #x41E8 #x0010 #x5383 #x64BE #x4CDF #x074E #x023C
+    #x00FE #x4E75 #x4CDF #x074E #x003C #x0001 #x4E75 #x48E7 #x4040 #x222B #x0004
+    #x0C81 #xFFFF #xFFFE #x6606 #x612E #x222B #x0004 #x6B1E #x43EB #x0020 #x600A
+    #xB091 #x6204 #xBC91 #x6210 #x5889 #x5381 #x64F2 #x4CDF #x0202 #x023C #x00FE
+    #x4E75 #x4CDF #x0202 #x003C #x0001 #x4E75 #x48E7 #xC0E0 #x45EB #x0020 #x42AB
+    #x0004 #x204F #x2279 :8 #x6128 #x207C :11 #x227C :12 #x611A #x4AAB #x0004
+    #x6B0E #x200A #x41EB #x0020 #x9088 #xE488 #x2740 #x0004 #x4CDF #x0703 #x4E75
+    #xB1C9 #x6422 #x2010 #x5488 #xB087 #x65F4 #xB08D #x64F0 #x24C0 #x220A #x928B
+    #x0C81 #x0000 #x0820 #x65E2 #x72FF #x2741 #x0004 #x598A #x4E75))
+
+(defun m68k-emit-cold-alloc (buf alo ahi)
+  "COLD-ALLOC (above): D2 = bytes and A1 = the stub + 6 in; D4 = the buffer,
+   A4 = the bottom of the free gap under it, carry set when there is no room
+   even evicting.  Every other register kept."
+  (dolist (w *68k-cold-alloc-words*)
+    (if (integerp w)
+        (m68k-emit-word buf w)
+        (case w
+          (:1 (m68k-emit-abs32 buf *68k-cold-table-label*))
+          (:2 (m68k-emit-abs32 buf *68k-cold-desc-label*))
+          (:3 (m68k-emit-abs32 buf *68k-cold-enter2-label*))
+          (:4 (m68k-emit-long buf (conv-real +68k-cold-floor+)))
+          (:5 (m68k-emit-long buf (conv-real +68k-jit-top+)))
+          (:6 (m68k-emit-long buf (conv-real #x10006060)))   ; an application's area
+          (:7 (m68k-emit-long buf (conv-real #x10006064)))
+          (:8 (m68k-emit-long buf (conv-real #x10000058)))   ; the stack's base
+          (:9 (m68k-emit-long buf ahi))
+          (:10 (m68k-emit-long buf alo))
+          (:11 (m68k-emit-long buf (+ (m68k-hbase) #x180)))  ; the jmpbuf ...
+          (:12 (m68k-emit-long buf (+ (m68k-hframes-addr) (* 32 *68k-hstack-max-depth*))))
+          (t (error "68k cold-alloc: placeholder ~S" w))))))
 
 (defun m68k-cold-close (buf start entry mark)
   "End the cold body that started at native position START (its stub's
@@ -5717,6 +5797,14 @@
            (words (m68k-buffer-words buf)))
       (setf (aref words tw) (ldb (byte 16 16) n)
             (aref words (1+ tw)) (ldb (byte 16 0) n))
+      ;; a sticky body: the zone grows by the most COLD-ENTER can read for it
+      ;; (its bytes from a block boundary, in whole blocks) and its alignment
+      (when (fourth entry)
+        (incf *68k-cold-sticky-bytes* (+ (* 512 (ceiling (+ n 511) 512)) 16))
+        (let ((tp (gethash *68k-cold-table-label* (m68k-buffer-labels buf))))
+          (when tp
+            (setf (aref words (+ (ash tp -1) 6)) (ldb (byte 16 16) *68k-cold-sticky-bytes*)
+                  (aref words (+ (ash tp -1) 7)) (ldb (byte 16 0) *68k-cold-sticky-bytes*)))))
       (cons start end))))
 
 (defun translate-mvm-to-68k-1 (bytecode function-table)
@@ -5730,6 +5818,8 @@
   (let* ((*68k-native-p* t)
          (*68k-cold-pc* (and *68k-cold-area* *68k-mac-mode* function-table
                              (boundp '*cold-pc*) *cold-pc*))
+         (*68k-cold-sticky-end* (and *68k-cold-pc* (boundp '*cold-sticky-end-pc*)
+                                     *cold-sticky-end-pc*))
          (*68k-cold-native* (and *68k-cold-pc* (make-hash-table)))
          (*68k-cold-enter2-label* (and *68k-cold-pc* (mvm-make-label)))
          (*68k-cold-desc-label* (and *68k-cold-pc* (mvm-make-label)))
@@ -5997,7 +6087,15 @@
     (when cold-bodies
       (format t "~&;; 68k cold native code: ~D bodies, ~D bytes from #x~X~%"
               (length cold-bodies) (- (cdr (first cold-bodies)) (car (car (last cold-bodies))))
-              (car (car (last cold-bodies)))))
+              (car (car (last cold-bodies))))
+      (when (plusp *68k-cold-sticky-bytes*)
+        (destructuring-bind (alo ahi load) *68k-cold-area*
+          (declare (ignore load))
+          (format t "~&;; 68k cold native code: a sticky zone of ~D bytes, of the ~D-byte code area~%"
+                  *68k-cold-sticky-bytes* (- ahi alo))
+          (when (> *68k-cold-sticky-bytes* (floor (* 3 (- ahi alo)) 4))
+            (error "68k cold: the sticky zone (~D bytes) leaves too little of the ~D-byte code area"
+                   *68k-cold-sticky-bytes* (- ahi alo))))))
     (unless tail-done (m68k-emit-routines buf function-table))
     (setq *68k-boot-tail* (and tail-done *68k-boot-tail-pos*
                                (list *68k-boot-tail-pos* (m68k-buffer-position buf))))

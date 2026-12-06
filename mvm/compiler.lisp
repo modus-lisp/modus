@@ -2164,6 +2164,14 @@
    (translate-68k M68K-EMIT-COLD-ENTER).  NIL: everything resident.")
 (defvar *cold-pc* nil
   "With *COLD-KEEP*: the bytecode offset of the first cold function.")
+(defvar *cold-sticky* nil
+  "With *COLD-KEEP* (MODUS_68K_COLD_STICKY=FILE): an EQUAL hash of the cold
+   functions that are STICKY -- laid out first of the cold ones; the 68k reads
+   each into a zone of the code area of their own and never evicts it
+   (translate-68k M68K-EMIT-COLD-ALLOC).  For the big bodies every form runs.")
+(defvar *cold-sticky-end-pc* nil
+  "With *COLD-STICKY*: the bytecode offset past the sticky functions.")
+(defvar *%cold-sticky-end* nil)
 
 (defun %cold-fn-name-key (name)
   "NAME as the keep-list spells it: the symbol map's name, without a package."
@@ -39644,6 +39652,10 @@
       (setq *boot-tail-pc* (function-info-bytecode-offset *%boot-first*)))
     (when *%cold-first*
       (setq *cold-pc* (function-info-bytecode-offset *%cold-first*)))
+    (when *%cold-sticky-end*
+      (setq *cold-sticky-end-pc* (if (eq *%cold-sticky-end* :end)
+                                     global-offset
+                                     (function-info-bytecode-offset *%cold-sticky-end*))))
     (let* ((module-size (max global-offset 16))
            (bytes (make-array module-size :element-type '(unsigned-byte 8) :initial-element 0))
            (buf (make-mvm-buffer :bytes bytes)))
@@ -40120,7 +40132,8 @@
       (setq all-ir (%ir-hot-sort all-ir)))
     ;; *BOOT-TAIL-LAST*: the boot-only functions last, in their order; and
     ;; *COLD-KEEP*: the cold functions after even those
-    (setq *boot-tail-pc* nil *%boot-first* nil *cold-pc* nil *%cold-first* nil)
+    (setq *boot-tail-pc* nil *%boot-first* nil *cold-pc* nil *%cold-first* nil
+          *cold-sticky-end-pc* nil *%cold-sticky-end* nil)
     (when (or *boot-tail-last* *cold-keep*)
       (let ((hot nil) (boot nil) (cold nil))
         (dolist (e all-ir)
@@ -40144,9 +40157,20 @@
                   (t (push e hot)))))
         (when boot (format t "~&  boot-only functions last: ~D~%" (length boot)))
         (when cold (format t "~&  cold functions after them: ~D~%" (length cold)))
+        ;; *COLD-STICKY*: those first of the cold ones, and where they end
+        (setq cold (nreverse cold))
+        (when *cold-sticky*
+          (let ((st (remove-if-not (lambda (e) (gethash (%cold-fn-name-key (function-info-name (car e)))
+                                                        *cold-sticky*))
+                                   cold)))
+            (when st
+              (let ((rest (remove-if (lambda (e) (member e st :test #'eq)) cold)))
+                (format t "~&  sticky cold functions first: ~D~%" (length st))
+                (setq *%cold-sticky-end* (if rest (car (first rest)) :end)
+                      cold (append st rest))))))
         (setq *%boot-first* (and boot (car (car (last boot))))
-              *%cold-first* (and cold (car (car (last cold))))
-              all-ir (nconc (nreverse hot) (nreverse boot) (nreverse cold)))))
+              *%cold-first* (and cold (car (first cold)))
+              all-ir (nconc (nreverse hot) (nreverse boot) cold))))
 
     ;; Phase 3: Emit bytecode.  The first pass gives the module's size, and the
     ;; array ends exactly that size (no 128 MB default, no copy of the bytecode
@@ -40187,7 +40211,11 @@
         (when *%boot-first*
           (setq *boot-tail-pc* (function-info-bytecode-offset *%boot-first*)))
         (when *%cold-first*
-          (setq *cold-pc* (function-info-bytecode-offset *%cold-first*)))))
+          (setq *cold-pc* (function-info-bytecode-offset *%cold-first*)))
+        (when *%cold-sticky-end*
+          (setq *cold-sticky-end-pc* (if (eq *%cold-sticky-end* :end)
+                                         global-offset
+                                         (function-info-bytecode-offset *%cold-sticky-end*))))))
 
       ;; Debug: show bytecode offsets for key functions
       (dolist (name '("ED-SCALAR-MULT" "C64-ED-SCALAR-MULT" "ED-BASE-MULT"

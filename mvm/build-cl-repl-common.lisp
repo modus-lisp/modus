@@ -5039,6 +5039,19 @@
           (format t "~&;; 68k cold native code: ~D functions kept resident (~A)~%"
                   (hash-table-count h) f)
           (setf (symbol-value (sym "*COLD-KEEP*")) h))))
+    ;; MODUS_68K_COLD_STICKY=FILE (the same format): of the cold functions, the
+    ;; ones read into the code area's sticky zone and never evicted
+    ;; (compiler.lisp *COLD-STICKY*)
+    (let ((f (sb-ext:posix-getenv "MODUS_68K_COLD_STICKY")))
+      (when (and f (plusp (length f)))
+        (let ((h (make-hash-table :test 'equal)))
+          (with-open-file (in f)
+            (loop for l = (read-line in nil) while l
+                  do (let ((n (string-trim " " (subseq l (1+ (or (position #\Tab l) -1))))))
+                       (when (and (plusp (length n)) (char/= (char n 0) #\;))
+                         (setf (gethash (string-upcase n) h) t)))))
+          (format t "~&;; 68k cold native code: ~D functions sticky (~A)~%" (hash-table-count h) f)
+          (setf (symbol-value (sym "*COLD-STICKY*")) h))))
     ;; No threads on a 68k: the special-variable thread gate always falls
     ;; through, so emit none (compiler.lisp *SHALLOW-THREAD-GATE*)
     (setf (symbol-value (sym "*SHALLOW-THREAD-GATE*")) nil)

@@ -46,6 +46,10 @@
    -- bit 0 a byte received, bit 1 the transmit buffer empty -- UTXH at +#x20, URXH at +#x24,
    and the transmitter waited for, as the real chip needs with its FIFO off).")
 
+(defconstant +arm32-mmio-scratch+ #x1300
+  "Bare arm32: MMIO-DO-READ32 / -WRITE32's words, the address at +0 and the value at +8, in the
+   boot stub's variable page (boot-arm32-cl's +ARM32-CL-VARS-VA+ #x1000, past its variables).")
+
 (defun arm32-uart-tx-off () (if (eq *arm32-uart-kind* :samsung) #x20 0))
 
 (defun arm32-emit-uart-tx-wait (buf base scratch)
@@ -1855,6 +1859,21 @@
              ((and (= code #x0311) *arm32-cl-bare* (consp *arm32-cl-clock*)
                    (eq (first *arm32-cl-clock*) :windermere))
               (arm32-load-imm32 buf +arm-r0+ (ash 64 1)))
+             ((and (= code #x0330) *arm32-cl-bare*)
+              ;; MMIO-DO-READ32, bare: one word load from the raw address at VA #x1300 (the stub's
+              ;; variable page, past its variables) into #x1308 -- i386's and the Mac's contract.
+              ;; A :U32 MEM-REF store is two 16-bit halves (a u32 may be a bignum here), which a
+              ;; device register takes as two whole writes.  LR is scratch here.
+              (arm32-load-imm32 buf +arm-lr+ +arm32-mmio-scratch+)
+              (arm32-ldr buf +arm-r12+ +arm-lr+ 0)
+              (arm32-ldr buf +arm-r12+ +arm-r12+ 0)
+              (arm32-str buf +arm-r12+ +arm-lr+ 8))
+             ((and (= code #x0331) *arm32-cl-bare*)
+              ;; MMIO-DO-WRITE32, bare: the word at #x1308 to the address at #x1300, one store
+              (arm32-load-imm32 buf +arm-lr+ +arm32-mmio-scratch+)
+              (arm32-ldr buf +arm-r12+ +arm-lr+ 0)
+              (arm32-ldr buf +arm-lr+ +arm-lr+ 8)
+              (arm32-str buf +arm-lr+ +arm-r12+ 0))
              ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*)
                    (eq (first *arm32-cl-clock*) :s5l-ticks))
               ;; BARE CLOCK, the S5L8900's 64-bit tick counter (timer block +#x80 high, +#x84

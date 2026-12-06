@@ -294,6 +294,10 @@
   "kernel/psion/psion-lcd.lisp's entry points, named here so MODUS_SHAKE keeps them: nothing in the
    image calls them, the REPL does.")
 
+(defparameter *iphone-entry-points*
+  '(iphone-station-clock iphone-lcd-init iphone-lcd-fill iphone-lcd-blit station-clock-app)
+  "kernel/iphone/iphone-lcd.lisp's entry points, named here so MODUS_SHAKE keeps them.")
+
 (defun %psion-board-p ()
   "The Psion board -- or MODUS_PSION_TEXT=1, which bakes the same text into another arm32 image
    (QEMU versatilepb boots in seconds) to test the clock's code without the screen."
@@ -304,6 +308,14 @@
 (defun %nokia-board-p ()
   (and *cl-repl-arm32-p*
        (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "nokia105")))
+
+(defun %iphone-board-p ()
+  (and *cl-repl-arm32-p*
+       (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "iphone3g")))
+
+(defun %iphone-text ()
+  "The iPhone 3G's screen (vessel kernel/iphone/iphone-lcd.lisp) and glass's station clock."
+  (format nil "~%~A~%~A~%" (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)))
 
 (defun %glass-station-clock-text ()
   "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
@@ -997,6 +1009,7 @@
     (if *cl-repl-mac68k-p* (%mac-console-text) "")
     (if (%psion-board-p) (%psion-text) "")
     (if (%nokia-board-p) (%nokia-text) "")
+    (if (%iphone-board-p) (%iphone-text) "")
     ;; A board net build carries net/usb-hid-split.lisp, which is spliced
     ;; BEFORE this text: its console must be bound HERE, after serial-repl's
     ;; seam defaults, or the defaults win (last-defun-wins).  Read off the

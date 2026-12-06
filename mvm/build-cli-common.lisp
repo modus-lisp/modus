@@ -2097,16 +2097,140 @@
 ;; *driver-source* here, at exactly the position it used to occupy, so every
 ;; existing driver scanner (defun names -> SFT, symbol names -> *SYM-NAME-TABLE*)
 ;; still sees these defuns unchanged.
-;;; MACHINE-TYPE / MACHINE-VERSION per port.  mvm/cl-fileio.lisp's are the
-;;; constant "x86_64" every image shares, so the aarch64 image on an Android
-;;; phone answered "x86_64".  Like SBCL's, the answer is fixed when the image is
-;;; built; the names are uname's.  Spliced into *DRIVER-SOURCE*, which comes
-;;; after the CL runtime, so these definitions win.
+;;; MACHINE-INSTANCE / MACHINE-TYPE / MACHINE-VERSION: the machine the image is running on.
+;;; mvm/cl-fileio.lisp's are constants every image shares ("modus", "x86_64"), so the aarch64 image
+;;; on an Android phone answered "x86_64" and every image's name was "modus".  Spliced into
+;;; *DRIVER-SOURCE*, after the CL runtime, so these win.
+;;;   HOSTED, on Linux (/proc/sys/kernel/ostype says so): MACHINE-INSTANCE the host name
+;;;     (/proc/sys/kernel/hostname), MACHINE-TYPE uname(2)'s machine (armv7l, aarch64, x86_64...: the
+;;;     kernel's, so an i386 image on an x86_64 kernel says x86_64), MACHINE-VERSION the processor
+;;;     from /proc/cpuinfo -- an ARM's part decoded (\"ARM Cortex-A9 r2p10\") with the SoC's Hardware
+;;;     line, else its model name.  Elsewhere (the macOS and Windows hosts: no /proc, and their
+;;;     shims would report uname as unimplemented) the build's answers, as before.
+;;;   BARE: MACHINE-INSTANCE the board (MODUS_ARM32_BOARD, or the platform), MACHINE-TYPE the
+;;;     architecture; bare arm32's MACHINE-VERSION decodes the MIDR its boot stub saved
+;;;     (boot/boot-arm32-cl.lisp, the stub's variable +160).
+(defun %arm-part-source ()
+  "(%ARM-CPU-NAME IMPLEMENTER PART VARIANT REVISION), shared by the hosted and bare texts."
+  "
+(defun %arm-cpu-name (impl part variant revision)
+  (let ((name (if (eql impl #x41)
+                  (cdr (assoc part '((#x710 . \"ARM710T\") (#x720 . \"ARM720T\") (#x920 . \"ARM920T\")
+                                     (#x926 . \"ARM926EJ-S\") (#xB76 . \"ARM1176\") (#xC05 . \"Cortex-A5\")
+                                     (#xC07 . \"Cortex-A7\") (#xC08 . \"Cortex-A8\") (#xC09 . \"Cortex-A9\")
+                                     (#xC0D . \"Cortex-A12\") (#xC0E . \"Cortex-A17\") (#xC0F . \"Cortex-A15\")
+                                     (#xD03 . \"Cortex-A53\") (#xD04 . \"Cortex-A35\") (#xD05 . \"Cortex-A55\")
+                                     (#xD07 . \"Cortex-A57\") (#xD08 . \"Cortex-A72\") (#xD09 . \"Cortex-A73\")
+                                     (#xD0A . \"Cortex-A75\") (#xD0B . \"Cortex-A76\") (#xD0C . \"Neoverse-N1\")
+                                     (#xD0D . \"Cortex-A77\") (#xD41 . \"Cortex-A78\"))))
+                  nil)))
+    (if name
+        (format nil \"ARM ~A r~Dp~D\" name variant revision)
+        (format nil \"implementer #x~2,'0X part #x~3,'0X r~Dp~D\" impl part variant revision))))
+")
+
 (defun %machine-type-source ()
-  (let ((m (ecase *cli-arch*
-             (:x64 "x86_64") (:aarch64 "aarch64") (:i386 "i386")
-             (:riscv64 "riscv64") (:riscv32 "riscv32") (:arm32 "armv7l") (:68k "m68k") (:ppc32 "ppc"))))
-    (format nil "~%(defun machine-type () ~S)~%(defun machine-version () ~S)~%" m m)))
+  (let* ((m (ecase *cli-arch*
+              (:x64 "x86_64") (:aarch64 "aarch64") (:i386 "i386")
+              (:riscv64 "riscv64") (:riscv32 "riscv32") (:arm32 "armv7l") (:68k "m68k") (:ppc32 "ppc")))
+         (bare (boundp 'cl-user::*cl-repl-platform*))
+         (board (and bare
+                     (let ((b (sb-ext:posix-getenv "MODUS_ARM32_BOARD")))
+                       (if (and (eq *cli-arch* :arm32) b (plusp (length b)))
+                           (string-downcase b)
+                           (if (eq *cli-arch* :arm32) "virt"
+                               (string-downcase (symbol-name (symbol-value 'cl-user::*cl-repl-platform*)))))))))
+    (if bare
+        (concatenate 'string (%arm-part-source)
+          (format nil "~%(defun machine-instance () ~S)~%(defun machine-type () ~S)~%" board m)
+          (if (eq *cli-arch* :arm32)
+              (format nil "(defun machine-version ()
+  \"The core, from the MIDR the boot stub saved (its variable +160), else ~A.\"
+  (let ((midr (mem-ref (+ #x1000 160) :u32)))
+    (if (or (not (integerp midr)) (zerop midr))
+        ~S
+        (%arm-cpu-name (ldb (byte 8 24) midr) (ldb (byte 12 4) midr)
+                       (ldb (byte 4 20) midr) (ldb (byte 4 0) midr)))))~%" m m)
+              (format nil "(defun machine-version () ~S)~%" m)))
+        (concatenate 'string (%arm-part-source)
+          (format nil "
+(defun %machine-build-type () ~S)
+(defun %uname-nr () ~D)
+" m (ecase *cli-arch* (:x64 63) ((:aarch64 :riscv64 :riscv32) 160) ((:i386 :arm32 :ppc32 :68k) 122)))
+          "
+(defun %proc-line (path)
+  \"The first line of a small /proc file, trimmed, or NIL (no such file: not Linux).\"
+  (handler-case
+      (with-open-file (s path :direction :input :if-does-not-exist nil)
+        (when s
+          (let ((l (read-line s nil nil)))
+            (and l (let ((v (string-trim '(#\\Space #\\Tab) l))) (and (plusp (length v)) v))))))
+    (error () nil)))
+
+(defun %on-linux-p () (equal (%proc-line \"/proc/sys/kernel/ostype\") \"Linux\"))
+
+(defun %uname-field (offset)
+  \"The NUL-terminated field at OFFSET of uname(2)'s struct utsname (65-byte fields: nodename +65,
+   machine +260), in the I/O scratch page, or NIL.  Only on Linux.\"
+  (when (%on-linux-p)
+    (let ((buf *io-buf-addr*))
+      (when (eql 0 (syscall3 (%uname-nr) buf 0 0))
+        (let ((n 0))
+          (loop while (and (< n 64) (/= 0 (mem-ref (+ buf offset n) :u8))) do (setq n (+ n 1)))
+          (when (plusp n)
+            (let ((str (make-string n)))
+              (dotimes (i n str) (setf (char str i) (code-char (mem-ref (+ buf offset i) :u8)))))))))))
+
+(defun %cpuinfo-fields (keys)
+  \"From /proc/cpuinfo (its first processor's block), the value of each of KEYS, as an alist.\"
+  (handler-case
+      (with-open-file (s \"/proc/cpuinfo\" :direction :input :if-does-not-exist nil)
+        (when s
+          (let ((found '()) (seen-blank nil))
+            (loop for line = (read-line s nil nil) for k from 0 while (and line (< k 400))
+                  do (let ((c (position #\\: line)))
+                       (if (null c)
+                           (when (and found (zerop (length (string-trim '(#\\Space #\\Tab) line))))
+                             (setq seen-blank t))
+                           (let ((key (string-trim '(#\\Space #\\Tab) (subseq line 0 c)))
+                                 (val (string-trim '(#\\Space #\\Tab) (subseq line (1+ c)))))
+                             (when (and (member key keys :test #'string=) (plusp (length val))
+                                        (not (assoc key found :test #'string=))
+                                        ;; Hardware comes after the blocks: take it wherever it is
+                                        (or (not seen-blank) (string= key \"Hardware\")))
+                               (push (cons key val) found))))))
+            found)))
+    (error () nil)))
+
+(defun machine-instance ()
+  (or (%proc-line \"/proc/sys/kernel/hostname\") \"modus\"))
+
+(defun machine-type ()
+  (or (%uname-field 260) (%machine-build-type)))
+
+(defun machine-version ()
+  \"The processor: an ARM's part decoded, with the SoC's Hardware line; else /proc/cpuinfo's model
+   name; else MACHINE-TYPE.\"
+  (let* ((f (%cpuinfo-fields '(\"model name\" \"cpu model\" \"cpu\" \"uarch\" \"Hardware\"
+                               \"CPU implementer\" \"CPU part\" \"CPU variant\" \"CPU revision\")))
+         (get (lambda (k) (cdr (assoc k f :test #'string=))))
+         (num (lambda (k) (let ((v (funcall get k)))
+                            (and v (handler-case
+                                       (if (and (> (length v) 2) (string-equal (subseq v 0 2) \"0x\"))
+                                           (parse-integer v :start 2 :radix 16)
+                                           (parse-integer v))
+                                     (error () nil))))))
+         (impl (funcall num \"CPU implementer\")) (part (funcall num \"CPU part\"))
+         (core (if (and impl part)
+                   (%arm-cpu-name impl part (or (funcall num \"CPU variant\") 0) (or (funcall num \"CPU revision\") 0))
+                   (or (funcall get \"model name\") (funcall get \"cpu model\") (funcall get \"uarch\")
+                       (funcall get \"cpu\"))))
+         (hw (funcall get \"Hardware\")))
+    (cond ((and core hw) (concatenate 'string core \", \" hw))
+          (core core)
+          (hw hw)
+          (t (machine-type)))))
+"))))
 
 ;; MODUS_LISP_SPIN_AT spin points inside kernel-main (see %LISP-SPIN-FORM in
 ;; build-cl-repl-common.lisp, which defines the knob).  Other images that build

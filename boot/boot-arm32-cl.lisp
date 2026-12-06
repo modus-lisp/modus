@@ -195,7 +195,7 @@
 (defconstant +arm32-cl-vars-va+   #x1000
   "The stub's variables (VA = PA - R, in the image's section map).  Read them with
    MEM-REF :U32 (tagged): +0 RAM end PA, +4 page pool, +8 L1 PA, +12 L2 bump,
-   +16 midpoint, +20 kind-map bytes, +24 stack bytes, +28 RAM bytes.")
+   +16 midpoint, +20 kind-map bytes, +24 stack bytes, +28 RAM bytes, +160 the MIDR.")
 (defconstant +arm32-cl-nil-va+    #xDEAD0000)
 
 (defvar *arm32-cl-ram-bytes*
@@ -833,6 +833,10 @@
         (w #xEEE80A10))                  ; VMSR FPEXC,r0
       ;; ---- 2. the RAM size, before anything overwrites the device tree ---
       (imm +arm-r8+ vars)
+      ;; the core's MIDR, for MACHINE-VERSION (mvm/build-cli-common.lisp %MACHINE-TYPE-SOURCE):
+      ;; readable at PL1 and in HYP, on every ARM with CP15 (the ARM710T's ID register included)
+      (w #xEE100F10)                     ; MRC p15,0,r0,c0,c0,0   MIDR
+      (arm32-str buf +arm-r0+ +arm-r8+ 160)
       (if (plusp *arm32-cl-ram-bytes*)
           (imm +arm-r0+ *arm32-cl-ram-bytes*)
           (let ((have (lbl)) (top (lbl)) (none (lbl)))

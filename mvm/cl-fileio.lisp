@@ -3654,6 +3654,7 @@
 
 (defun lisp-implementation-version () "0.0.1")
 
+(declaim (overridable machine-instance))
 (defun machine-instance ()            "modus")
 
 (declaim (overridable machine-type))

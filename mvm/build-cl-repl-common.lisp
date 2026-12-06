@@ -295,7 +295,8 @@
    image calls them, the REPL does.")
 
 (defparameter *iphone-entry-points*
-  '(iphone-station-clock iphone-lcd-init iphone-lcd-fill iphone-lcd-blit station-clock-app)
+  '(iphone-station-clock iphone-lcd-init iphone-lcd-fill iphone-lcd-blit station-clock-app
+    iphone-file %iphone-boot-payload %ip-out32 %ip-in32)
   "kernel/iphone/iphone-lcd.lisp's entry points, named here so MODUS_SHAKE keeps them.")
 
 (defun %psion-board-p ()
@@ -316,8 +317,9 @@
 (defun %iphone-text ()
   "The iPhone 3G's screen (vessel kernel/iphone/iphone-lcd.lisp), glass's station clock, and the
    desk (kernel/iphone/iphone-desk.lisp), whose console seams replace serial-repl's."
-  (format nil "~%~A~%~A~%~A~A~%" (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
-          (%font-bytes-defun "IPDESK-FONT-BYTES") (mvm-text "iphone/iphone-desk.lisp")))
+  (format nil "~%~A~%~A~%~A~A~%~A~%" (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
+          (%font-bytes-defun "IPDESK-FONT-BYTES") (mvm-text "iphone/iphone-desk.lisp")
+          (mvm-text "iphone/iphone-payload.lisp")))
 
 (defun %glass-station-clock-text ()
   "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
@@ -449,7 +451,7 @@
       ;; MODUS_ARM32_SOFT_FLOAT=1 on any
       (and *cl-repl-arm32-p*
            (or (member (string-downcase (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") ""))
-                       '("versatilepb" "psion5mxp" "nokia105" "iphone3g") :test #'string=)
+                       '("versatilepb" "psion5mxp" "nokia105") :test #'string=)
                (equal (sb-ext:posix-getenv "MODUS_ARM32_SOFT_FLOAT") "1")))
       ;; i386 on an FPU-less 486SX / 386 (build-i386-cli's MODUS_I386_SOFT_FLOAT)
       (and *cl-repl-i386-p*
@@ -4762,6 +4764,17 @@
                        "  (when (%arm32-core-save-requested-p) (%arm32-core-save))
 "
                        (subseq *cli-arch-kernel-epilogue* at))))
+;; THE iPHONE's BOOT PAYLOAD (vessel kernel/iphone/iphone-payload.lisp): glass.wm, before a core is saved
+  (when (%iphone-board-p)
+    (let* ((k "  (when (%arm32-core-save-requested-p) (%arm32-core-save))")
+           (at (search k *cli-arch-kernel-epilogue*)))
+      (unless at (error "iphone3g: no core-save line in the epilogue"))
+      (setq *cli-arch-kernel-epilogue*
+            (concatenate 'string (subseq *cli-arch-kernel-epilogue* 0 at)
+                         "  (handler-case (%iphone-boot-payload)
+    (t (c) (write-string-serial \"payload died\") (write-char-serial 10)))
+"
+                         (subseq *cli-arch-kernel-epilogue* at)))))
   (setq *cli-arch-core-resume* "    (write-string-serial \"MODUS-CORE\")
     (write-char-serial 10)
     (when (and (boundp (quote *core-restart-hook*)) *core-restart-hook*)

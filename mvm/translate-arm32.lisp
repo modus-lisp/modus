@@ -4801,15 +4801,16 @@
 ;;;   - a ROOT WORD at +ARM32-NATIVE-CONST-ROOT+ for the vector of constants runtime
 ;;;     code loads, inside the low block the collector scans whole;
 ;;;   - on a bare board, the CODE AREA [+ARM32-NATIVE-AREA-ADDR+, + its size): RAM the
-;;;     boot stub keeps out of its page pool (boot-arm32-cl.lisp), within a BL of the
-;;;     image's code (+-32 MB), every address a fixnum.
+;;;     boot stub keeps out of its page pool (boot-arm32-cl.lisp), every address a fixnum.
 (defparameter *arm32-native-tier* nil)
 (defvar *arm32-export-marker-offset* nil
   "Bytecode offset of %NARM-EXPORT-TABLE in the module being translated, or NIL.")
 (defconstant +arm32-native-const-root+ #x10000FBC
   "The 32-bit ports' free upper half of the 64-bit JIT bump word (i386's, ppc32's).")
-(defconstant +arm32-native-area-addr+ #x01800000)
-(defconstant +arm32-native-area-size+ #x00800000)
+(defconstant +arm32-native-area-addr+ #x02400000
+  "Above an image and a saved core of up to ~36 MB (glass.wm's is ~33 MB); calls from here to
+   the image's routines beyond a BL's reach go through veneers (jit-arm32-native.lisp).")
+(defconstant +arm32-native-area-size+ #x01000000)
 
 (defun arm32-native-export-labels (buf)
   "The routines jit-arm32-native.lisp reaches by address, in its order."

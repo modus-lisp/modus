@@ -171,12 +171,25 @@
 ;;; ---------------------------------------------------------------------------
 ;;; Translation
 
+(defvar *narm-veneers*)
+
 (defun %narm-abs-label (buf base addr)
-  "A label at absolute ADDR, for a buffer that will be written at BASE (instruction
-   indices: (ADDR - BASE) / 4)."
+  "A label a branch from this module reaches absolute ADDR by, for a buffer written at BASE:
+   ADDR itself (instruction index (ADDR - BASE) / 4) within a BL's reach, else a VENEER at
+   the module's end -- LDR pc, [pc, #-4] and ADDR -- which keeps the caller's LR, so it
+   serves BL and B alike.  The code area sits above a saved core of glass.wm's size, past
+   the reach of the image's routines (+-32 MB)."
   (let ((l (mvm-make-label)))
-    (setf (gethash l (arm32-buffer-labels buf)) (ash (- addr base) -2))
+    (if (< (abs (- addr base)) #x1F00000)
+        (setf (gethash l (arm32-buffer-labels buf)) (ash (- addr base) -2))
+        (push (cons l addr) *narm-veneers*))
     l))
+
+(defun %narm-emit-veneers (buf)
+  (dolist (v (reverse *narm-veneers*))
+    (arm32-emit-label buf (car v))
+    (arm32-emit buf #xE51FF004)                                  ; LDR pc, [pc, #-4]
+    (arm32-emit buf (cdr v))))
 
 (defun %narm-image-fn-addr (name)
   "The entry address of image (or native runtime) function NAME, or NIL."
@@ -205,7 +218,7 @@
         (cond ((null name) (setq *narm-why* (list :no-name operand)) nil)
               ;; an IMAGE function: a direct call (the code area holds runtime
               ;; functions, which are late-bound so a redefinition is seen)
-              ((and a (< a +arm32-native-area-addr+)) (cons :label (%narm-abs-label buf base a)))
+              ((and a (< a +arm32-native-area-addr+)) (cons :image a))
               (t (cons :late (%narm-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
              (l (gethash pc entries)))
@@ -291,6 +304,12 @@
                    (setf (gethash next-key label-map) (cdr r)
                          (gethash o calls) (cons :key next-key))
                    (setq next-key (- next-key 1)))
+                  ;; an image function: CALL / TAILCALL by its label (direct or a veneer),
+                  ;; FN-ADDR by its exact address (a veneer's would not be EQ to #'F)
+                  ((eq (car r) :image)
+                   (setf (gethash next-key label-map) (%narm-abs-label buf base (cdr r))
+                         (gethash o calls) (list :image next-key (cdr r)))
+                   (setq next-key (- next-key 1)))
                   (t (setf (gethash o calls) r)))))))
     ;; GENERIC-ADD / -SUBTRACT / -MULTIPLY, the checked arithmetic's slow paths
     (unless bad
@@ -331,6 +350,13 @@
                           (arm32-translate-insn buf op operands npc label-map genarith))
                          ;; this module's function, or an image function: the translator's
                          ;; own arm, its target under the negative key
+                         ((and (eq (car c) :image) (= op +op-fn-addr+))
+                          (let* ((vd (first operands)) (pd (arm32-phys-reg vd)))
+                            (arm32-load-imm32 buf (or pd +arm-r12+) (+ (third c) +tag-function+))
+                            (unless pd (arm32-store-vreg buf +arm-r12+ vd))))
+                         ((eq (car c) :image)
+                          (arm32-translate-insn buf op (cons (second c) (rest operands))
+                                                npc label-map genarith))
                          ((eq (car c) :key)
                           (arm32-translate-insn buf op
                                                 (if (= op +op-fn-addr+)
@@ -364,6 +390,7 @@
          ;; than their DEFSTRUCT initforms
          (buf (make-arm32-buffer :code (make-array 4096) :labels (make-hash-table)
                                  :fixups nil :div-label nil :position 0)))
+    (setq *narm-veneers* nil)
     (flet ((ex (i) (let ((a (aref x i))) (and a (%narm-abs-label buf base a)))))
       (setf (arm32-buffer-div-label buf) (ex 3))
       (let* ((*arm32-gc-label* (ex 0))
@@ -394,6 +421,7 @@
           (arm32-pool-flush buf)
           (arm32-emit-genarith-stubs buf)
           (arm32-emit-const-store-stubs buf)
+          (%narm-emit-veneers buf)
           (arm32-resolve-fixups buf)
           (let* ((n (arm32-buffer-position buf)) (size (* 4 n))
                  (code (arm32-buffer-code buf)))
@@ -420,10 +448,10 @@
 ;;; Publishing, and the seams (jit-ppc-native.lisp's, with its names)
 
 (defun %runtime-has-fpd-p ()
-  "The compiler's: may runtime-compiled code use the unboxed float ops?  On an ARMv7
-   board with its VFP (translate-arm32's FP arms); not on a soft-float one (the ARM926,
-   the ARM1176 here), whose image has no float instructions."
-  (and *arm32-v7* t))
+  "The compiler's: may runtime-compiled code use the unboxed float ops?  On a board with
+   a VFP (translate-arm32's FP arms: ARMv7, the iPhone's ARM1176JZF-S); not on a
+   soft-float one (the ARM926), whose image has no float instructions."
+  (not (eql +target-soft-float+ 1)))
 
 (defun %narm-install (nm fn)
   "Publish FN as runtime DEFUN NM: by name and by name hash; a generic function's

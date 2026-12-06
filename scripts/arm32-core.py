@@ -32,7 +32,7 @@ OUT is IMAGE with the core appended:
                      code's length (0: none)
 THE NATIVE TIER (MODUS_ARM32_JIT=1, mvm/jit-arm32-native.lisp): the save writes the code
 area's end at VA #x1310; when it is past the area's start, the area's bytes go into the
-file at the offset that loads them AT the area (VA #x01800000 = file offset #x017F0000),
+file at the offset that loads them AT the area (VA #x02400000 = file offset #x023F0000),
 so the restored heap's native functions are where they were.  Image and core must end
 below it.
 and word 1 (the image's own length, which the stub places the heap after)
@@ -50,7 +50,7 @@ BOARDS = {
     "iphone3g": (0x08000000, None),
 }
 LOW, ALLOC_START, KIND = 0x10000000, 0x28000, 0x1FC00000
-NATIVE_AREA, NATIVE_AREA_SIZE, NATIVE_END_WORD = 0x01800000, 0x00800000, 0x1310
+NATIVE_AREA, NATIVE_AREA_SIZE, NATIVE_END_WORD = 0x02400000, 0x01000000, 0x1310
 REQUEST = 0x5A7EC0
 MARGIN_MAX = 0x100000
 
@@ -160,6 +160,8 @@ def main():
     ap.add_argument("--qemu", default="qemu-system-arm", help="iphone3g: qemu-ios's qemu-system-arm")
     ap.add_argument("--rom", help="iphone3g: IMAGE as a ROM (vessel tools/psion/psion-rom.lisp ... #x18000000)")
     ap.add_argument("--nor", help="iphone3g: a 1 MB NOR image")
+    ap.add_argument("--qemu-arg", action="append", default=[],
+                    help="one more argument for QEMU (repeat), e.g. a -device loader for a boot payload")
     a = ap.parse_args()
 
     img = open(a.image, "rb").read()
@@ -177,7 +179,7 @@ def main():
     else:
         boot = ["qemu-system-arm"] + mach + ["-m", str(a.mb), "-kernel", a.image]
     q = subprocess.Popen(
-        boot + [
+        boot + a.qemu_arg + [
          "-device", f"loader,addr={R + 0x1040:#x},data={REQUEST:#x},data-len=4",
          "-display", "none", "-serial", f"file:{ser}",
          "-monitor", f"unix:{mon},server,nowait", "-no-reboot"],

@@ -91,17 +91,22 @@
                              (#x0D000000 #x10000000) (#x0D100000 #x10100000) (#x0D200000 #x10200000)
                              (#x0D300000 #x10300000) (#x0E600000 #x20E00000)))
     ;; The iPhone 3G (and the first iPod touch): Samsung's S5L8900, an ARM1176JZF-S (ARMv6;
-    ;; the ARMv5 image runs as is, soft float for now), 128 MB of DRAM at #x08000000 whose
+    ;; the ARMv5 image runs as is, with its VFP), 128 MB of DRAM at #x08000000 whose
     ;; top 2 MB hold the LCD's frame buffer (#x0FE00000): build with MODUS_ARM32_RAM_MB=126.
     ;; Under devos50's qemu-ios (machine iPod-Touch, run with bare=on) the ROM -- pre-stub +
     ;; image -- loads where iBoot would, #x18000000, and copies the image to R + #x10000.
     ;; Console: UART0, a Samsung UART (:UART :SAMSUNG -- translate-arm32 *ARM32-UART-KIND*),
     ;; the dock connector's serial pins on the phone.  Clock: the timer block's 64-bit tick
     ;; counter, 6 MHz under qemu-ios, >> 7 = 46875 Hz exactly (its own device section).
-    (:iphone3g    :v7 nil :ram-pa #x08000000 :uart-pa #x3CC00000 :uart :samsung
+    (:iphone3g    :v7 nil :vfp t :ram-pa #x08000000 :uart-pa #x3CC00000 :uart :samsung
                   :clock (:s5l-ticks #x3E200000 7 46875)
                   ;; the frame buffer, the display controller and UART0 (vessel kernel/iphone/)
-                  :low-maps ((#x0E000000 #x0FE00000) (#x0E100000 #x38900000) (#x0E200000 #x3CC00000)))))
+                  :low-maps ((#x0E000000 #x0FE00000) (#x0E100000 #x38900000) (#x0E200000 #x3CC00000)
+                             ;; the boot payload (vessel kernel/iphone/iphone-payload.lisp): 8 MB
+                             ;; above a 118 MB heap
+                             (#x0C000000 #x0F600000) (#x0C100000 #x0F700000) (#x0C200000 #x0F800000)
+                             (#x0C300000 #x0F900000) (#x0C400000 #x0FA00000) (#x0C500000 #x0FB00000)
+                             (#x0C600000 #x0FC00000) (#x0C700000 #x0FD00000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))
@@ -728,12 +733,16 @@
       (here skip)
       (arm32-mov buf +arm-r11+ +arm-r2+)                         ; the DTB
       ;; ---- 1. the VFP (off out of reset; see boot-arm32.lisp's raspi2b entry)
-      ;;      ARMv7 only: the ARMv5 board has none, and its floats are soft
-      (when v7
+      ;;      ARMv7, and an ARMv6 board with one (:VFP, the iPhone's ARM1176JZF-S: VFPv2,
+      ;;      every VFP instruction translate-arm32 emits); the ARMv5 boards have none,
+      ;;      and their floats are soft
+      (when (or v7 (arm32-cl-board :vfp))
         (w #xEE110F50)                   ; MRC p15,0,r0,c1,c0,2   CPACR
         (w #xE380060F)                   ; ORR r0,r0,#0x00F00000  cp10+cp11
         (w #xEE010F50)                   ; MCR p15,0,r0,c1,c0,2
-        (w #xF57FF06F)                   ; ISB
+        (if v7
+            (w #xF57FF06F)               ; ISB
+            (w #xEE070F95))              ; MCR p15,0,r0,c7,c5,4   flush prefetch (v6's ISB)
         (w #xE3A00101)                   ; MOV r0,#0x40000000     FPEXC.EN
         (w #xEEE80A10))                  ; VMSR FPEXC,r0
       ;; ---- 2. the RAM size, before anything overwrites the device tree ---

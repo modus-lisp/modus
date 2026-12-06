@@ -11655,6 +11655,7 @@
    ;; %STRUCT-SLOT-REF %STRUCT-SLOT-SET %U8-REF %U8-REF-UNCHECKED %U8-SET
    ;; %U8-SET-UNCHECKED %UCAR %UCDR %VAL->WORD %WORD->VAL %WORD-AREF %WORD-ASET CHAR
    ;; CNTFRQ SAFETY-CHECK SCHAR WITH-SIMPLE-RESTART %EXP-D %F64-LOAD %F64-STORE %TARGET-FPD-P
+   ;; %MEM-COPY-U32
     128401437 164901478 125009599 279156048 288867729 462383973 343008121 79476218
     103993613 58414919 121414968 156403790 108856844 9852007 388138896 75164491
     504669726 209633815 344711121 338108280 324903310 33180769 375151373 62768255
@@ -11665,7 +11666,7 @@
     367627940 469097205 84095010 323209429 14355506 434674778 231353088 17781339
     462768251 388046666 260184480 362441329 437115943 483756498 497160708 121290012
     292480825 189301986 429343799 367065803 155426392 228425908 483931868
-    314680310 25021701 141437028 483640953)
+    314680310 25021701 141437028 483640953 425169462)
   "The hashes of the names COMPILE-COMPOUND's dispatch tests for that
    *HASH-DISPATCH-NAMES* (made from its bare literals) does not have: the ones
    its clauses spell #.(COMPUTE-NAME-HASH \"NAME\").  The two together are
@@ -13305,6 +13306,10 @@
 
       ;; --- Wait For Interrupt ---
       ((= op-name 243189679) (compile-wfi dest))  ; WFI
+
+      ;; --- One whole 32-bit word, memory to memory (device registers) ---
+      ((= op-name #.(compute-name-hash "%MEM-COPY-U32"))
+       (compile-mem-copy-u32 (cadr form) (caddr form) env dest))
 
       ;; --- Setup IRQ ---
       ((= op-name 389503263)  (compile-setup-irq dest))  ; SETUP-IRQ
@@ -32449,6 +32454,28 @@
    #x0311; result is in VR."
   (emit-ir :trap #x0311)
   (emit-ir :mov dest +vreg-vr+))
+
+(defun compile-mem-copy-u32 (dst-form src-form env dest)
+  "Compile (%mem-copy-u32 dst src): ONE aligned 32-bit load from SRC and ONE 32-bit store to DST,
+   the word untouched.  Returns 0.
+   For device registers on a 32-bit target: there a (SETF (MEM-REF a :U32) v) is two 16-bit
+   stores and a :U32 read two 16-bit loads (COMPILE-SETF / COMPILE-MEM-REF: the value may be a
+   bignum), which RAM does not mind and a peripheral does -- an i.MX GPT takes the second half as
+   a whole write of 0 to its control register, a GIC's CPU interface rejects the high halves.  So
+   a register is written by building its value in a RAM word (16-bit stores are fine there) and
+   copying that word, and read by copying it into RAM.  Both addresses are computed, tagged,
+   before either is untagged, and nothing between the untag and the store can call or allocate:
+   no raw word is ever where the collector looks."
+  (%note-raw-words)
+  (let ((d (alloc-temp-reg)) (s (alloc-temp-reg)) (w (alloc-temp-reg)))
+    (compile-form dst-form env d)
+    (compile-form src-form env s)
+    (emit-ir :sar d d +fixnum-shift+)
+    (emit-ir :sar s s +fixnum-shift+)
+    (emit-ir :load w s (car (memory-width-code :u32)))
+    (emit-ir :store d w (car (memory-width-code :u32)))
+    (emit-ir :li dest 0)
+    (free-temp-reg) (free-temp-reg) (free-temp-reg)))
 
 (defun compile-wfi (dest)
   "Compile (wfi) — wait for interrupt. CPU sleeps until next IRQ.

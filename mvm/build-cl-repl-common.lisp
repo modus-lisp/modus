@@ -314,8 +314,10 @@
        (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "iphone3g")))
 
 (defun %iphone-text ()
-  "The iPhone 3G's screen (vessel kernel/iphone/iphone-lcd.lisp) and glass's station clock."
-  (format nil "~%~A~%~A~%" (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)))
+  "The iPhone 3G's screen (vessel kernel/iphone/iphone-lcd.lisp), glass's station clock, and the
+   desk (kernel/iphone/iphone-desk.lisp), whose console seams replace serial-repl's."
+  (format nil "~%~A~%~A~%~A~A~%" (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
+          (%font-bytes-defun "IPDESK-FONT-BYTES") (mvm-text "iphone/iphone-desk.lisp")))
 
 (defun %glass-station-clock-text ()
   "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
@@ -2815,6 +2817,12 @@
            (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "nokia105"))
   (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
   (format t "~&;; CONSOLE: the Nokia 105's screen strip, 8x8 font, beside the harness console (nokia/nokia-desk.lisp)~%"))
+
+;; The iPhone's desk draws every WRITE-CHAR-SERIAL in its REPL panel too (iphone/iphone-desk.lisp).
+(when (and *cl-repl-arm32-p*
+           (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "iphone3g"))
+  (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
+  (format t "~&;; CONSOLE: the iPhone 3G's desk, 8x8 font, beside UART0 (iphone/iphone-desk.lisp)~%"))
 
 ;; The PC console draws every WRITE-CHAR-SERIAL on the screen too.
 (when (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*)

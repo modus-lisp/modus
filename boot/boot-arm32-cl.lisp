@@ -100,8 +100,8 @@
     ;; counter, 6 MHz under qemu-ios, >> 7 = 46875 Hz exactly (its own device section).
     (:iphone3g    :v7 nil :ram-pa #x08000000 :uart-pa #x3CC00000 :uart :samsung
                   :clock (:s5l-ticks #x3E200000 7 46875)
-                  ;; the frame buffer and the display controller (vessel kernel/iphone/iphone-lcd.lisp)
-                  :low-maps ((#x0E000000 #x0FE00000) (#x0E100000 #x38900000)))))
+                  ;; the frame buffer, the display controller and UART0 (vessel kernel/iphone/)
+                  :low-maps ((#x0E000000 #x0FE00000) (#x0E100000 #x38900000) (#x0E200000 #x3CC00000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))

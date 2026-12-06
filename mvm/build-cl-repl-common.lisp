@@ -773,6 +773,22 @@
   nil)
 (defun %monotonic-ns ()
   (floor (* (rdtsc) 1000000000) (cntfrq)))
+;;; A DEVICE REGISTER, one 32-bit access (i386's and the Mac's seam names): a :U32 MEM-REF is two
+;;; 16-bit halves here (a u32 may be a bignum), which a register takes as two whole writes.  The
+;;; address and the value go through the words translate-arm32's MMIO-DO-READ32 / -WRITE32 use
+;;; (+ARM32-MMIO-SCRATCH+, #x1300 / #x1308), the access between them one LDR or STR.  The
+;;; boards' drivers (vessel kernel/iphone/, kernel/kindle/) all come through here.
+(declaim (overridable %mmio-read32))
+(defun %mmio-read32 (addr)
+  (setf (mem-ref #x1300 :u32) addr)
+  (mmio-do-read32)
+  (mem-ref #x1308 :u32))
+(declaim (overridable %mmio-write32))
+(defun %mmio-write32 (addr value)
+  (setf (mem-ref #x1300 :u32) addr)
+  (setf (mem-ref #x1308 :u32) value)
+  (mmio-do-write32)
+  value)
 "
         "")
     ;; x64 (multiboot and UEFI): the same two, on the clock %PC-TSC-HZ calibrates (the x64 arm

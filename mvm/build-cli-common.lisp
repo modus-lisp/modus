@@ -2128,7 +2128,8 @@
                                      (#xD0D . \"Cortex-A77\") (#xD41 . \"Cortex-A78\"))))
                   nil)))
     (if name
-        (format nil \"ARM ~A r~Dp~D\" name variant revision)
+        ;; \"ARM Cortex-A9 r2p10\"; the ARM7/9/11 names say ARM already (\"ARM1176 r0p7\")
+        (format nil \"~:[ARM ~;~]~A r~Dp~D\" (eql 0 (search \"ARM\" name)) name variant revision)
         (format nil \"implementer #x~2,'0X part #x~3,'0X r~Dp~D\" impl part variant revision))))
 ")
 

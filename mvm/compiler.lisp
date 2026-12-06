@@ -30288,6 +30288,7 @@
     ((and (consp arg) (eq (car arg) 'quote)
           (not (null (cadr arg))) (not (consp (cadr arg))))
      (compile-form `(%signal-type-error ,arg 'list) env dest))
+    ((%cxr-step-op arg) (compile-cxr-chain :car arg env dest))
     (t
      (compile-form arg env dest)
      (compile-cxr-guard-and-deref :car dest env))))
@@ -30299,9 +30300,83 @@
     ((and (consp arg) (eq (car arg) 'quote)
           (not (null (cadr arg))) (not (consp (cadr arg))))
      (compile-form `(%signal-type-error ,arg 'list) env dest))
+    ((%cxr-step-op arg) (compile-cxr-chain :cdr arg env dest))
     (t
      (compile-form arg env dest)
      (compile-cxr-guard-and-deref :cdr dest env))))
+
+(defun %cxr-step-op (form)
+  ":CAR or :CDR when FORM is (CAR x) / (CDR x) as COMPILE-COMPOUND would
+   compile it -- CL's, by name, not shadowed, not a collision -- else NIL."
+  (and (consp form) (symbolp (car form)) (consp (cdr form)) (null (cddr form))
+       (let* ((op (car form)) (h (normalize-name op)))
+         (and (or (= h 469786687) (= h 144447754))               ; CAR, CDR
+              (%op-name-confirmed-p op h)
+              (not (%shadows-cl-p op))
+              (not (and *mvm-eval-runtime-p* (fboundp '%user-own-function-p)
+                        (funcall '%user-own-function-p op)))
+              (if (= h 469786687) :car :cdr)))))
+
+(defun compile-cxr-chain (op arg env dest)
+  "(OP ARG) where ARG is itself a CAR / CDR chain -- (CAR (CDR (CDR X))), what
+   SECOND, THIRD, FOURTH ... expand to.  ONE guard sequence for the whole
+   chain: each step is NIL -> the shared NIL exit, not a cons -> the shared
+   error, else the step; then one NIL exit and one %SIGNAL-TYPE-ERROR.
+
+   Compiled one step at a time (COMPILE-CXR-GUARD-AND-DEREF each), every step's
+   NIL and error arms rejoined the next step's guard, and the IR passes copied
+   that guard into each arm: a (FOURTH X) was ~100 IR instructions and the
+   chain grew quadratically -- 1431 type-error calls in EMIT-BYTECODE-FOR-IR
+   alone, most of its 146 KB.  The same values: NIL at any step is NIL at the
+   end (CAR and CDR of NIL are NIL), and a step's TYPE-ERROR either unwinds
+   or returns NIL (see COMPILE-CXR-GUARD-AND-DEREF), whose remaining steps
+   were NIL too.  The error names the value of the step that failed."
+  (let ((ops (list op)) (x arg))
+    (loop for o = (%cxr-step-op x) while o
+          do (push o ops) (setq x (cadr x)))
+    ;; OPS: innermost step first
+    (compile-form x env dest)
+    (let ((null-label (make-compiler-label))
+          (error-label (make-compiler-label))
+          (done-label (make-compiler-label))
+          (tag-reg (alloc-temp-reg)))
+      (dolist (o ops)
+        (emit-ir :bnull dest null-label)
+        (emit-ir :obj-tag tag-reg dest)
+        (emit-ir :cmp-imm tag-reg (ash (ct-tag-cons) +fixnum-shift+))
+        (emit-ir :bne error-label)
+        ;; straight after the BNE (M68K-KNOWN-CONS-P)
+        (emit-ir o dest dest))
+      (emit-ir :br done-label)
+      (emit-ir-label null-label)
+      (emit-ir :mov dest +vreg-vn+)
+      (emit-ir :br done-label)
+      (emit-ir-label error-label)
+      (%emit-cxr-type-error dest env)
+      (emit-ir-label done-label)
+      (free-temp-reg))))
+
+(defun %emit-cxr-type-error (dest env)
+  "(%SIGNAL-TYPE-ERROR <DEST> 'LIST), its value left in DEST: the error arm of
+   COMPILE-CXR-GUARD-AND-DEREF and COMPILE-CXR-CHAIN."
+  ;; Under runtime EVAL the call is emitted as COMPILE-CALL would emit it (live
+  ;; temps saved, V0 / V1, the result from VR): compiling the form instead --
+  ;; a macro lookup that finds nothing, function resolution by name, argument
+  ;; compiles -- was most of compiling a CAR on the 68k (qemu: ~0.9 ms each).
+  (if *mvm-eval-runtime-p*
+      (let ((save-count (%call-save-count *temp-reg-counter*)))
+        (when (> save-count 1)
+          (loop for r from (+ +vreg-v4+ 1) below (+ +vreg-v4+ save-count)
+                do (unless (= r dest) (emit-ir :push r))))
+        (emit-ir :mov +vreg-v0+ dest)
+        (compile-quote 'list +vreg-v1+)
+        (emit-ir :set-nargs 2)
+        (emit-ir :call "%SIGNAL-TYPE-ERROR" 2)
+        (unless (= dest +vreg-vr+) (emit-ir :mov dest +vreg-vr+))
+        (when (> save-count 1)
+          (loop for r from (+ +vreg-v4+ save-count -1) downto (+ +vreg-v4+ 1)
+                do (unless (= r dest) (emit-ir :pop r)))))
+      (compile-form `(%signal-type-error (%%lx-reg ,dest) 'list) env dest)))
 
 (defun compile-cxr-guard-and-deref (op dest env)
   "Helper for compile-car and compile-cdr.  Assumes the input value
@@ -30337,25 +30412,8 @@
     ;; NIL and we fall through to done with dest = NIL.
     (emit-ir-label error-label)
     ;; The offending value is in DEST: pass it, and LIST, so the report
-    ;; names them ("The value 5 is not of type LIST.").  Under runtime EVAL
-    ;; the call is emitted as COMPILE-CALL would emit it (live temps saved,
-    ;; V0 / V1, the result from VR): compiling the form instead -- a macro
-    ;; lookup that finds nothing, function resolution by name, argument
-    ;; compiles -- was most of compiling a CAR on the 68k (qemu: ~0.9 ms each).
-    (if *mvm-eval-runtime-p*
-        (let ((save-count (%call-save-count *temp-reg-counter*)))
-          (when (> save-count 1)
-            (loop for r from (+ +vreg-v4+ 1) below (+ +vreg-v4+ save-count)
-                  do (unless (= r dest) (emit-ir :push r))))
-          (emit-ir :mov +vreg-v0+ dest)
-          (compile-quote 'list +vreg-v1+)
-          (emit-ir :set-nargs 2)
-          (emit-ir :call "%SIGNAL-TYPE-ERROR" 2)
-          (unless (= dest +vreg-vr+) (emit-ir :mov dest +vreg-vr+))
-          (when (> save-count 1)
-            (loop for r from (+ +vreg-v4+ save-count -1) downto (+ +vreg-v4+ 1)
-                  do (unless (= r dest) (emit-ir :pop r)))))
-        (compile-form `(%signal-type-error (%%lx-reg ,dest) 'list) env dest))
+    ;; names them ("The value 5 is not of type LIST.").
+    (%emit-cxr-type-error dest env)
     (emit-ir-label done-label)
     (free-temp-reg)))
 

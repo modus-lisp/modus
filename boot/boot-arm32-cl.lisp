@@ -107,6 +107,8 @@
                   :low-maps ((#x0E000000 #x0FE00000) (#x0E100000 #x38900000) (#x0E200000 #x3CC00000)
                              ;; the touch screen: SPI2 and the system interrupt controller
                              (#x0E300000 #x3D200000) (#x0E400000 #x39A00000)
+                             ;; USB Ethernet: the OTG core and its PHY (vessel kernel/iphone/iphone-usb.lisp)
+                             (#x0E500000 #x38400000) (#x0E600000 #x3C400000)
                              ;; the boot payload (vessel kernel/iphone/iphone-payload.lisp): 8 MB
                              ;; above a 118 MB heap
                              (#x0C000000 #x0F600000) (#x0C100000 #x0F700000) (#x0C200000 #x0F800000)

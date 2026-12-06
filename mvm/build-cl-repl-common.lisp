@@ -212,7 +212,14 @@
        t)
   "T for bare arm32 on QEMU virt (MODUS_ARM32_BOARD unset or virt): PCI, and an E1000 for a
    network build (vessel kernel/net/arch-arm32-cl.lisp).")
-(defvar *cl-repl-qemu-p* (or *cl-repl-virt-p* *cl-repl-x64-p* *cl-repl-i386-p* *cl-repl-arm32-virt-p*)
+(defvar *cl-repl-iphone-net-p*
+  (and *cl-repl-arm32-p*
+       (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "iphone3g")
+       (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1"))
+  "T for a network build on the iPhone 3G: the phone as a USB Ethernet adapter (CDC-ECM) on its
+   dock cable, vessel kernel/iphone/iphone-usb.lisp.  The QEMU pipeline (its PCI step a no-op).")
+(defvar *cl-repl-qemu-p* (or *cl-repl-virt-p* *cl-repl-x64-p* *cl-repl-i386-p* *cl-repl-arm32-virt-p*
+                             *cl-repl-iphone-net-p*)
   "T for the QEMU machines (virt, pc, and pc on i386): user-mode net, a NIC
    brought up by E1000-PROBE (the E1000 over PCI, or on i386 the NE2000).")
 
@@ -2212,7 +2219,8 @@
 ;; The SYNCHRONOUS server -- no actor scheduler, ip.lisp's poll loop serves each
 ;; connection inline, the NIC already up from the pipeline -- on the PC images and
 ;; on QEMU virt.  Only the Pi runs the actor/USB shape.
-(defvar *ssh-sync-p* (or *cl-repl-pc-p* *cl-repl-virt-p* *cl-repl-ppcmac-p* *cl-repl-arm32-virt-p*))
+(defvar *ssh-sync-p* (or *cl-repl-pc-p* *cl-repl-virt-p* *cl-repl-ppcmac-p* *cl-repl-arm32-virt-p*
+                         *cl-repl-iphone-net-p*))
 
 ;; THE NETWORK SERVICE: a threaded Pi SSH build serves SSH through it (net/net-service.lisp,
 ;; net/ssh-inetd.lisp) -- SSH-BOOT starts the USB I/O core, the service and the server, and
@@ -2371,7 +2379,7 @@
     ;; identity-mapped by L1[1]), clear of the image, heap and DMA rings.
     (*cl-repl-virt-p* "")
     ;; bare arm32 on QEMU virt: net/arch-arm32-cl.lisp's net block holds them
-    (*cl-repl-arm32-virt-p* "")
+    ((or *cl-repl-arm32-virt-p* *cl-repl-iphone-net-p*) "")
     ;; :PPCMAC: net/arch-ppcmac-cl.lisp puts them in the free DRAM at #x073..
     (*cl-repl-ppcmac-p* "")
     (*cl-repl-pc-p*
@@ -2674,12 +2682,18 @@
 ;; first mailbox read (HDMI-RD) and, with no abort handler, loops at the vector
 ;; right after "DTB ptr".  Refuse rather than build that image.
 ;; ... and QEMU virt now has one (vessel kernel/net/arch-arm32-cl.lisp: PCI + the E1000).
-(when (and *net-build-p* *cl-repl-arm32-p* (not *cl-repl-arm32-virt-p*))
+(when (and *net-build-p* *cl-repl-arm32-p* (not *cl-repl-arm32-virt-p*) (not *cl-repl-iphone-net-p*))
   (error "MODUS_NET_BUILD=1 on :ARM32: only the virt board has a NIC adapter ~
           (vessel kernel/net/arch-arm32-cl.lisp).  For the crypto layer alone: MODUS_CRYPTO_BUILD=1."))
 (defvar *net-nic-source*
   (if (not *net-build-p*)
       ""
+      (if *cl-repl-iphone-net-p*
+          ;; the iPhone 3G: the arm32 adapter's net block and helpers, then the phone's USB
+          ;; device-mode Ethernet (its PCI-ASSIGN-BARS a no-op)
+          (concatenate 'string
+            (%rpi-net-text "arch-arm32-cl.lisp")   (string #\Newline)
+            (mvm-text "iphone/iphone-usb.lisp")    (string #\Newline))
       (if *cl-repl-arm32-virt-p*
           ;; bare arm32 on QEMU virt: the E1000, then the adapter (its seams win)
           (concatenate 'string
@@ -2792,7 +2806,7 @@
             ;; ... and read-write through the Arasan controller, for a board the firmware
             ;; booted alone (kiln zero's cards): EMMC-INIT, EMMC-READ/WRITE-SECTORS.
             ;; Nothing calls it at boot.
-            (%rpi-net-text "emmc.lisp")          (string #\Newline)))))))))
+            (%rpi-net-text "emmc.lisp")          (string #\Newline))))))))))
 
 ;; THE NIC INTERFACE (builder packages step 3): net/nic.lisp's MODUS.NET
 ;; NIC-SEND / -RECEIVE / -RX-BUF / -PROBE, which ip.lisp, ssh.lisp and
@@ -2845,6 +2859,13 @@
                (bind "modus.net.e1000:e1000-hw-send" "modus.net.e1000:e1000-hw-receive"
                      "modus.net.e1000:e1000-hw-rx-buf" "%pick-virtio-or-e1000"
                      "modus.net.e1000:e1000-read-reg")))
+      (*cl-repl-iphone-net-p*
+       (format nil "~%(defun %bind-nic-seams ()
+  (modus.net::%define-nic-seams)
+~A)~%"
+               (bind "modus.board::iphone-ecm-send" "modus.board::iphone-ecm-receive"
+                     "modus.board::iphone-ecm-rx-buf" "modus.board::iphone-ecm-probe"
+                     "modus.net::no-read-reg")))
       ((or *cl-repl-virt-p* *cl-repl-arm32-virt-p*)
        (format nil "~%(defun %bind-nic-seams ()
   (modus.net::%define-nic-seams)

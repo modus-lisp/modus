@@ -129,14 +129,13 @@
                                 (#x0E700000 #x9F600000) (#x0E800000 #x9F700000)          ; waveform
                                 (#x0E900000 #x9F800000) (#x0EA00000 #x9F900000) (#x0EB00000 #x9FA00000)))
     ;; Its stand-in: QEMU's sabrelite, an i.MX6Q -- the same Cortex-A9 (SDIV undefined, no generic
-    ;; timer), A9 GIC, UART1 and GPT1, and no SNVS (an access faults).  Its RAM starts at
-    ;; #x10000000; with -m 2560 it reaches #xAFFFFFFF, so the stand-in uses the PW4's own R,
-    ;; #x80000000, and RAM_MB 496: the same layout as the device.  (A low R does not work today: at
-    ;; #x10000000 the stub's identity section for the MMU switch lands on the heap's low block, and
-    ;; at #x20000000 the heap came out with the allocator pointing into the image -- open.)  The
-    ;; harness loads the image at R + #x10000 with QEMU's generic loader, not -kernel (which would
-    ;; put it at RAM's base): vessel tools/kindle/bare-harness.py.
-    (:kindle-sabrelite :v7 t :idiv nil :ram-pa #x80000000 :uart-pa #x02020000 :uart :imx
+    ;; timer), A9 GIC, UART1 and GPT1, and no SNVS (an access faults).  Booted as Linux is booted
+    ;; there: -kernel IMAGE -dtb imx6q-sabrelite.dtb, the image at RAM's base + #x10000 and the RAM's
+    ;; size from the device tree's /memory (no MODUS_ARM32_RAM_MB).  RAM starts at #x10000000, the
+    ;; hosted heap's VA, so the MMU switch runs in a trampoline (ARM32-CL-IDENTITY-PA).  Run with
+    ;; -m 2560: RAM then reaches past the EPDC's buffers at #x9F000000 (the stub uses its first GB).
+    ;; vessel tools/kindle/bare-harness.py.
+    (:kindle-sabrelite :v7 t :idiv nil :ram-pa #x10000000 :uart-pa #x02020000 :uart :imx
                   :clock (:gpt #x02098000 1024) :gicc #x00A00100 :snvs nil
                   :low-maps #1#)))
 
@@ -152,6 +151,20 @@
   (getf (cdr (assoc *arm32-cl-board* *arm32-cl-boards*)) key))
 
 (defun arm32-cl-v7-p () (arm32-cl-board :v7))
+
+(defconstant +arm32-cl-trampoline-pa+ #x2F000000
+  "Where the MMU switch runs when VA R is the hosted layout's: a megabyte whose VA nothing uses --
+   above the collector's kind map (which ends by #x20C00000) and below the device sections
+   (+ARM32-CL-DEV-VA+, #x30000000).  It must be RAM: R + RAM's size beyond it.")
+
+(defun arm32-cl-identity-pa (r)
+  "The megabyte identity-mapped for the MMU switch: R's own, unless VA R is part of the hosted
+   layout -- the low windows and stack (#x0C000000..), the heap (#x10000000..), its kind map, the
+   device sections -- as it is for a board whose RAM starts at #x10000000 (QEMU's sabrelite, the
+   way Linux is booted there: -kernel at RAM's base).  There the identity section sat on the heap's
+   first megabyte, and mapping the heap's pages wrote L2 entries through it: the switch then runs in
+   a trampoline at +ARM32-CL-TRAMPOLINE-PA+ instead."
+  (if (and (>= r #x0C000000) (< r #x31000000)) +arm32-cl-trampoline-pa+ r))
 
 (defun arm32-cl-native-tier-p ()
   "MODUS_ARM32_JIT=1: the image carries the native tier (mvm/jit-arm32-native.lisp), whose
@@ -876,6 +889,12 @@
         (arm32-emit-pcrel-addr buf +arm-r0+ msg-noram)
         (arm32-b buf fatal)
         (here ok))
+      ;; at most 1 GB: the layout arithmetic below is signed, and 2 GB or more read as negative --
+      ;; "not enough memory" (QEMU's sabrelite with -m 2560, to reach the Kindle's EPDC buffers at
+      ;; #x9F000000).  A heap is 248 MB at most; the rest of RAM is the board's (its :LOW-MAPS).
+      (imm +arm-r1+ #x40000000)
+      (arm32-cmp buf +arm-r0+ +arm-r1+)
+      (arm32-mov-cond buf +arm-cc-hi+ +arm-r0+ +arm-r1+)
       (round-down +arm-r0+ 20)                                   ; whole MB
       (arm32-str buf +arm-r0+ +arm-r8+ 28)                       ; RAM bytes
       (imm +arm-r1+ R)
@@ -1127,7 +1146,7 @@
           (arm32-mov-imm buf +arm-r2+ 0 1)
           (sections (ash (first m) -20) (second m) +arm-r2+ nil))
         (arm32-mov-imm buf +arm-r2+ 0 1)
-        (sections (ash R -20) R +arm-r2+ t))
+        (sections (ash (arm32-cl-identity-pa R) -20) (arm32-cl-identity-pa R) +arm-r2+ t))
       ;; ---- 5. the pages, up from the pool ---------------------------------
       (flet ((pages (va bytes-fn)
                ;; VA (a constant, or a function emitting r0 = VA) for the bytes
@@ -1374,6 +1393,26 @@
         (arm32-cmp-imm buf +arm-r2+ 0 0)
         (w #x13811A02)                   ; ORRNE r1,r1,#0x2000    V: the vectors at #xFFFF0000
         (w #x13811C01))                  ; ORRNE r1,r1,#0x100     S: AP 00 is read-only
+      (unless (= (arm32-cl-identity-pa R) R)
+        ;; THE TRAMPOLINE (R on the hosted layout: ARM32-CL-IDENTITY-PA): three words at PA X, which
+        ;; is identity-mapped instead of R -- enable the MMU, ISB, jump to the high VA of CONT -- with
+        ;; the I-cache invalidated after they are written (MMU and caches still off here).
+        (unless v7 (error "arm32 board ~A: the MMU trampoline is ARMv7 code" *arm32-cl-board*))
+        (let ((cont (lbl)) (x (arm32-cl-identity-pa R)) (enc (arm32-encode-imm R)))
+          (unless enc (error "arm32 board ~A: RAM base #x~X is not an ARM immediate" *arm32-cl-board* R))
+          (arm32-emit-pcrel-addr buf +arm-r3+ cont)                   ; CONT's PA
+          (w (logior #xE2433000 (ash (car enc) 8) (cdr enc)))          ; SUB r3,r3,#R: its VA
+          (imm +arm-r4+ x)
+          (imm +arm-r0+ #xEE011F10) (arm32-str buf +arm-r0+ +arm-r4+ 0)  ; MCR p15,0,r1,c1,c0,0
+          (imm +arm-r0+ #xF57FF06F) (arm32-str buf +arm-r0+ +arm-r4+ 4)  ; ISB
+          (imm +arm-r0+ #xE1A0F003) (arm32-str buf +arm-r0+ +arm-r4+ 8)  ; MOV pc,r3
+          (w #xF57FF04F)                                              ; DSB
+          (arm32-mov-imm buf +arm-r0+ 0 0)
+          (w #xEE070F15)                                              ; MCR p15,0,r0,c7,c5,0 ICIALLU
+          (w #xF57FF06F)                                              ; ISB
+          (w #xE1A0F004)                                              ; MOV pc,r4: to the trampoline
+          (here cont)))
+      (when (= (arm32-cl-identity-pa R) R)
       (w #xEE011F10)                     ; MCR p15,0,r1,c1,c0,0
       (if v7
           (w #xF57FF06F)                 ; ISB
@@ -1382,12 +1421,14 @@
       ;; still at PA R+..., identity-mapped; PC reads as here+8, so this
       ;; continues at the instruction after the NOP, R lower = its VA.
       ;; With RAM at 0 (versatilepb) PA = VA already.
+      ;; (A board whose R lands on the hosted layout switched in its trampoline, before this:
+      ;; ARM32-CL-IDENTITY-PA.  Its code never reaches here.)
       (if (zerop R)
           (progn (w #xE1A00000) (w #xE1A00000))
           (let ((enc (arm32-encode-imm R)))
             (unless enc (error "arm32 board ~A: RAM base #x~X is not an ARM immediate" *arm32-cl-board* R))
             (w (logior #xE24FF000 (ash (car enc) 8) (cdr enc)))   ; SUB pc,pc,#R
-            (w #xE1A00000)))                                       ; NOP (skipped)
+            (w #xE1A00000))))                                      ; NOP (skipped)
       ;; ---- 7. what the hosted stub does after its mmaps -------------------
       ;; the clock: an SP804 counts down from #xFFFFFFFF, free-running,
       ;; 32-bit, prescale 256 (QEMU: 1 MHz / 256 = 3906 Hz; 12.7 days to wrap)

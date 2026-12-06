@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""arm32-core.py IMAGE OUT [--board virt|versatilepb] [--mb N] [--keep]
+"""arm32-core.py IMAGE OUT [--board virt|versatilepb|iphone3g] [--mb N] [--keep]
+                 [--qemu QEMU --rom ROM --nor NOR]   (iphone3g)
 
 Make a bare arm32 CL image (mvm/build-arm32-cl-repl.lisp) that boots from a
 SAVED CORE: boot init done once, here, under QEMU.  scripts/dos386-core.py's
@@ -37,6 +38,10 @@ import argparse, os, re, socket, struct, subprocess, sys, tempfile, time
 BOARDS = {
     "virt": (0x40000000, ["-M", "virt,highmem=off", "-cpu", "cortex-a15"]),
     "versatilepb": (0, ["-M", "versatilepb", "-cpu", "arm926"]),
+    # The iPhone 3G's S5L8900 under devos50's qemu-ios with vessel tools/iphone/qemu-ios-bare.patch:
+    # no -kernel, the ROM (IMAGE behind psion-rom.lisp's pre-stub) is loaded where iBoot would be;
+    # 128 MB of DRAM at #x08000000 whatever --mb says (the image was built for 126).
+    "iphone3g": (0x08000000, None),
 }
 LOW, ALLOC_START, KIND = 0x10000000, 0x28000, 0x1FC00000
 REQUEST = 0x5A7EC0
@@ -133,6 +138,9 @@ def main():
                     help="the saving machine's RAM (its semispace bounds the core's span)")
     ap.add_argument("--timeout", type=int, default=900)
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--qemu", default="qemu-system-arm", help="iphone3g: qemu-ios's qemu-system-arm")
+    ap.add_argument("--rom", help="iphone3g: IMAGE as a ROM (vessel tools/psion/psion-rom.lisp ... #x18000000)")
+    ap.add_argument("--nor", help="iphone3g: a 1 MB NOR image")
     a = ap.parse_args()
 
     img = open(a.image, "rb").read()
@@ -142,8 +150,15 @@ def main():
     d = tempfile.mkdtemp(prefix="arm32-core.")
     mon = os.path.join(d, "mon")
     ser = os.path.join(d, "serial")
+    if mach is None:
+        if not (a.rom and a.nor):
+            sys.exit("arm32-core: --board iphone3g needs --rom and --nor")
+        boot = [a.qemu, "-M", f"iPod-Touch,bare=on,iboot={a.rom}",
+                "-drive", f"if=pflash,format=raw,file={a.nor},readonly=on"]
+    else:
+        boot = ["qemu-system-arm"] + mach + ["-m", str(a.mb), "-kernel", a.image]
     q = subprocess.Popen(
-        ["qemu-system-arm"] + mach + ["-m", str(a.mb), "-kernel", a.image,
+        boot + [
          "-device", f"loader,addr={R + 0x1040:#x},data={REQUEST:#x},data-len=4",
          "-display", "none", "-serial", f"file:{ser}",
          "-monitor", f"unix:{mon},server,nowait", "-no-reboot"],

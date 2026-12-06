@@ -2255,6 +2255,32 @@
         ;; ~70 instructions a word: glass's station clock copies its 57,600-pixel dial
         ;; every frame, and that loop was 31% of a frame on the Psion.
         (#.+op-bulk-move+
+         (if (eql (vreg 5) 2)
+         ;; KIND 2 (x64's): N u32 elements SRC[SI..] -> raw memory at DST+DI (DST a fixnum
+         ;; address, DI a byte offset), each with its top byte cleared -- a pixel row to a
+         ;; frame buffer (the iPhone's, vessel kernel/iphone/iphone-lcd.lisp).  The words of a
+         ;; u32 vector here are TAGGED (2v), so each is shifted down.  No object is written.
+         (let ((top (mvm-make-label)) (done (mvm-make-label)))
+           (arm32-push buf #x001F)
+           (loop for i from 4 downto 0
+                 do (arm32-load-vreg buf +arm-r12+ (vreg i))
+                    (arm32-emit buf #xE52DC004))                      ; STR r12, [sp, #-4]!
+           (arm32-pop buf #x001F)        ; r0 dst, r1 di, r2 src, r3 si, r4 n
+           (arm32-asr-imm buf +arm-r0+ +arm-r0+ 1)
+           (arm32-dp-reg buf +arm-dp-add+ +arm-r0+ +arm-r0+ +arm-r1+ :shift-type 2 :shift-amt 1) ; + di
+           (arm32-dp-reg buf +arm-dp-add+ +arm-r2+ +arm-r2+ +arm-r3+ :shift-type 0 :shift-amt 1) ; + 4si
+           (arm32-sub-imm buf +arm-r2+ +arm-r2+ 0 5)
+           (arm32-dp-reg buf +arm-dp-mov+ +arm-r4+ 0 +arm-r4+ :s 1 :shift-type 2 :shift-amt 1)    ; n, Z if 0
+           (arm32-b-cond buf +arm-cc-eq+ done)
+           (arm32-emit-label buf top)
+           (arm32-emit buf #xE492C004)                                ; LDR r12, [r2], #4
+           (arm32-emit buf #xE1A0C0AC)                                ; MOV r12, r12, LSR #1
+           (arm32-emit buf #xE3CCC4FF)                                ; BIC r12, r12, #xFF000000
+           (arm32-emit buf #xE480C004)                                ; STR r12, [r0], #4
+           (arm32-emit buf #xE2544001)                                ; SUBS r4, r4, #1
+           (arm32-b-cond buf +arm-cc-ne+ top)
+           (arm32-emit-label buf done)
+           (arm32-pop buf #x001F))
          (let ((kind (vreg 5)) (top (mvm-make-label)) (back (mvm-make-label))
                (fwd (mvm-make-label)) (done (mvm-make-label)))
            (unless (member kind '(0 1))
@@ -2301,7 +2327,7 @@
            (arm32-emit buf #xE2544001)                                ; SUBS r4, r4, #1
            (arm32-b-cond buf +arm-cc-ne+ top)
            (arm32-emit-label buf done)
-           (arm32-pop buf #x001F)))
+           (arm32-pop buf #x001F))))
         (#.+op-bulk-fill+
          (let ((kind (vreg 4)) (top (mvm-make-label)) (done (mvm-make-label)))
            (unless (member kind '(0 1))

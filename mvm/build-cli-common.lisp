@@ -1038,6 +1038,28 @@
                  (modus.mvm::%source-file-trailer "mvm/translate-ppc.lisp")
                  (string #\Newline))))
 
+;;; THE NATIVE arm32 TIER (mvm/jit-arm32-native.lisp): the PowerPC tier's design on
+;;; arm32.  MODUS_ARM32_JIT=1 bakes translate-arm32.lisp (up to its installers, at
+;;; INSTALL-ARM32-TRANSLATOR, DEFVAR initforms stripped) into the translator slot, and
+;;; jit-arm32-native.lisp into the late slot.  The emitter's settings are filled in when
+;;; BUILD-IMAGE compiles (ARM32-NATIVE-COINIT-TEXT); the build sets *ARM32-NATIVE-TIER*
+;;; so the image carries the export table, and the bare boot stub keeps the code area.
+(defun %arm32-native-tier-p ()
+  (and (eq *cli-arch* :arm32) (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1")))
+
+(defun %arm32-native-tier-source ()
+  (pushnew (cons "'(:narm-coinit :pending)" 'modus.mvm::arm32-native-coinit-text)
+           modus.mvm::*late-source-fills* :test #'equal)
+  (let* ((src (mvm-text "mvm/translate-arm32.lisp"))
+         (marker "(defun install-arm32-translator")
+         (pos (search marker src)))
+    (unless pos (error "arm32 native tier: no INSTALL-ARM32-TRANSLATOR strip marker"))
+    (concatenate 'string
+                 (%strip-global-inits (subseq src 0 pos))
+                 modus.mvm::*build-package-reset-text*
+                 (modus.mvm::%source-file-trailer "mvm/translate-arm32.lisp")
+                 (string #\Newline))))
+
 ;;; The assembled translator slot, spliced into *all-runtime-source* and
 ;;; *full-source* as ONE unit.  Both arches: <encoder?> <translator> <co-init>,
 ;;; each followed by a newline — byte-identical on x64 to the three separate
@@ -1059,6 +1081,7 @@
     ((%68k-native-tier-p) (%68k-native-tier-source))
     ((%i386-native-tier-p) (%i386-native-tier-source))
     ((%ppc-native-tier-p) (%ppc-native-tier-source))
+    ((%arm32-native-tier-p) (%arm32-native-tier-source))
     ((member *cli-arch* '(:i386 :riscv64 :riscv32 :arm32 :68k :ppc32)) "")
     (t (error "build-cli-common: unknown *cli-arch* ~S ~
                (want :x64, :aarch64, :i386, :riscv64, :riscv32, :arm32, :68k or :ppc32)"
@@ -3166,6 +3189,7 @@
       (mvm-text "mvm/jit-68k.lisp")
       (cond ((%i386-native-tier-p) (mvm-text "mvm/jit-i386-native.lisp"))
             ((%ppc-native-tier-p) (mvm-text "mvm/jit-ppc-native.lisp"))
+            ((%arm32-native-tier-p) (mvm-text "mvm/jit-arm32-native.lisp"))
             (t "")))
   "Arch source placed after the CL runtime, the compiler and mvm-eval (see the
    slot in *FULL-SOURCE*).  A build may bind it first to add its own.")

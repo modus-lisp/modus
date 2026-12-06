@@ -4062,7 +4062,10 @@
 ;;; BARE ARM32 HAS NO RUNTIME JIT: its JIT gates are false at compile time (compiler.lisp
 ;;; *FOLD-JIT-GATES*), so the IFs they decide keep their other branch only and MODUS_SHAKE drops the
 ;;; JIT bookkeeping behind them.  MODUS_FOLD_JIT_GATES=0 compiles them as calls again.
-(when (and *cl-repl-arm32-p* (not (equal (sb-ext:posix-getenv "MODUS_FOLD_JIT_GATES") "0")))
+;;; Not with the native tier (MODUS_ARM32_JIT=1, mvm/jit-arm32-native.lisp): it needs mvm-eval's
+;;; JIT bookkeeping -- the module registry its seams translate from.
+(when (and *cl-repl-arm32-p* (not (equal (sb-ext:posix-getenv "MODUS_FOLD_JIT_GATES") "0"))
+           (not (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1")))
   (setq modus.mvm::*fold-jit-gates* t))
 
 ;;; THE NOKIA 105 (board nokia105): the same COLD NAMES pages, written to IMAGE.cold for vessel
@@ -5111,6 +5114,9 @@
       (funcall (intern "INSTALL-ARMV7-TRANSLATOR" "MODUS.MVM"))
       (funcall (intern "INSTALL-ARM32-TRANSLATOR" "MODUS.MVM")))
   (funcall (intern "ARM32-SET-CL-BARE-MODE" "MODUS.MVM"))
+  ;; MODUS_ARM32_JIT=1: the native tier's export table (build-cli-common)
+  (setf (symbol-value (intern "*ARM32-NATIVE-TIER*" "MODUS.MVM"))
+        (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1"))
   (setf (symbol-value (intern "*ARM32-UART-OVERRIDE*" "MODUS.MVM"))
         (funcall (intern "ARM32-CL-UART-VA" "MODUS.MVM")))
   (setf (symbol-value (intern "*ARM32-UART-KIND*" "MODUS.MVM"))

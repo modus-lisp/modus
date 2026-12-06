@@ -1859,6 +1859,27 @@
              ((and (= code #x0311) *arm32-cl-bare* (consp *arm32-cl-clock*)
                    (eq (first *arm32-cl-clock*) :windermere))
               (arm32-load-imm32 buf +arm-r0+ (ash 64 1)))
+             ((= code #x0533)
+              ;; %JIT-ICACHE-FLUSH base len (TAGGED in r0, r1): freshly written code made
+              ;; fetchable.  Each 32-byte line cleaned from the D-cache (c7,c10,1, on the
+              ;; ARM926, the ARM1176 and ARMv7), the write buffer drained (c7,c10,4), the
+              ;; whole I-cache invalidated (c7,c5,0); ARMv7 adds DSB and ISB.  r12, LR only.
+              (let ((top (mvm-make-label)))
+                (arm32-asr-imm buf +arm-r12+ +arm-r0+ 1)
+                (arm32-asr-imm buf +arm-lr+ +arm-r1+ 1)
+                (arm32-add buf +arm-lr+ +arm-r12+ +arm-lr+)
+                (arm32-bic-imm buf +arm-r12+ +arm-r12+ 0 31)
+                (arm32-emit-label buf top)
+                (arm32-emit buf #xEE07CF3A)                        ; MCR p15,0,r12,c7,c10,1
+                (arm32-add-imm buf +arm-r12+ +arm-r12+ 0 32)
+                (arm32-cmp buf +arm-r12+ +arm-lr+)
+                (arm32-b-cond buf +arm-cc-cc+ top)
+                (arm32-mov-imm buf +arm-r12+ 0 0)
+                (arm32-emit buf #xEE07CF9A)                        ; MCR p15,0,r12,c7,c10,4
+                (arm32-emit buf #xEE07CF15)                        ; MCR p15,0,r12,c7,c5,0
+                (when *arm32-v7*
+                  (arm32-emit buf #xF57FF04F)                      ; DSB SY
+                  (arm32-emit buf #xF57FF06F))))                   ; ISB SY
              ((and (= code #x0330) *arm32-cl-bare*)
               ;; MMIO-DO-READ32, bare: one word load from the raw address at VA #x1300 (the stub's
               ;; variable page, past its variables) into #x1308 -- i386's and the Mac's contract.
@@ -4032,9 +4053,15 @@
   "Label of the hosted collector while translating a hosted module, else NIL
    (then :gc-check is the old BKPT and no allocation marks are emitted).")
 
+(defvar *arm32-native-geometry* nil
+  "In an image with the native tier: the geometry its translation used, as a list
+   (ARM32-NATIVE-COINIT-TEXT) -- boot-linux-arm32.lisp is not in the image.")
+
 (defun arm32-hosted-geometry ()
   "(values heap-base heap-size guard kind-map alloc-start midpoint), read from
    boot-linux-arm32.lisp so the translator and the boot stub cannot drift."
+  (when (consp *arm32-native-geometry*)
+    (return-from arm32-hosted-geometry (values-list *arm32-native-geometry*)))
   (flet ((c (name)
            (let ((sym (find-symbol name :modus.mvm)))
              (unless (and sym (boundp sym))
@@ -4649,6 +4676,8 @@
                    (loop until (zerop (mod (arm32-current-index buf) 4))
                          do (arm32-emit buf #xE1A00000))
                    (setf *arm32-boot-tail* (cons (* 4 (arm32-current-index buf)) nil)))
+                 (when (and *arm32-native-tier* (eql pc *arm32-export-marker-offset*))
+                   (arm32-emit-native-exports buf))
                  (when (gethash pc fn-starts)
                    (arm32-maybe-emit-island buf (length function-table))
                    (loop until (zerop (mod (arm32-current-index buf) 4))
@@ -4760,6 +4789,46 @@
   (setf *arm32-linux-mode* (and on t))
   (setf *arm32-globals-base* (if on #x10000A00 #x00600000)))
 
+;;; THE NATIVE TIER (mvm/jit-arm32-native.lisp): a runtime DEFUN translated by this
+;;; file, baked into the image (MODUS_ARM32_JIT=1) -- the PowerPC tier's design.  The
+;;; AOT side gives it:
+;;;   - an EXPORT TABLE of the routines that are not functions -- the collector, the
+;;;     handler-frame helpers, the software divide, the heap-exhausted stop and the
+;;;     shared CONS / OBJ-SUBTAG / ARRAY-LEN routines -- emitted just before the code of
+;;;     the marker function %NARM-EXPORT-TABLE (cross.lisp binds
+;;;     *ARM32-EXPORT-MARKER-OFFSET*): "modusAXL", a count, then per routine its byte
+;;;     offset from the magic, or #x7FFFFFFF;
+;;;   - a ROOT WORD at +ARM32-NATIVE-CONST-ROOT+ for the vector of constants runtime
+;;;     code loads, inside the low block the collector scans whole;
+;;;   - on a bare board, the CODE AREA [+ARM32-NATIVE-AREA-ADDR+, + its size): RAM the
+;;;     boot stub keeps out of its page pool (boot-arm32-cl.lisp), within a BL of the
+;;;     image's code (+-32 MB), every address a fixnum.
+(defparameter *arm32-native-tier* nil)
+(defvar *arm32-export-marker-offset* nil
+  "Bytecode offset of %NARM-EXPORT-TABLE in the module being translated, or NIL.")
+(defconstant +arm32-native-const-root+ #x10000FBC
+  "The 32-bit ports' free upper half of the 64-bit JIT bump word (i386's, ppc32's).")
+(defconstant +arm32-native-area-addr+ #x01800000)
+(defconstant +arm32-native-area-size+ #x00800000)
+
+(defun arm32-native-export-labels (buf)
+  "The routines jit-arm32-native.lisp reaches by address, in its order."
+  (list *arm32-gc-label* *arm32-hstack-push-slow-label* *arm32-hstack-pop-ext-label*
+        (arm32-buffer-div-label buf) *arm32-exhausted-label*
+        *arm32-cons-label* *arm32-subtag-label* *arm32-array-len-label*))
+
+(defun arm32-emit-native-exports (buf)
+  (let ((magic (arm32-current-index buf)) (labels (arm32-native-export-labels buf)))
+    (arm32-emit buf #x75646F6D)                       ; "modu"
+    (arm32-emit buf #x4C584173)                       ; "sAXL"
+    (arm32-emit buf (length labels))
+    (dolist (l labels)
+      (if l
+          ;; :PCREL-ADD adds the target's byte position to the word: preset -magic
+          (progn (arm32-emit buf (logand (- (* 4 magic)) #xFFFFFFFF))
+                 (push (list (1- (arm32-current-index buf)) l :pcrel-add) (arm32-buffer-fixups buf)))
+          (arm32-emit buf #x7FFFFFFF)))))
+
 (defun install-arm32-translator ()
   "Install the ARM32 (ARMv5) translator into the target descriptor."
   (setf *arm32-globals-base* #x00600000)
@@ -4809,3 +4878,59 @@
             (declare (ignore target))
             (let ((*arm32-v7* t)) (arm32-emit-epilogue buf))))
     target))
+
+;;; THE NATIVE TIER's emitter settings (jit-arm32-native.lisp %NARM-COINIT): host side.
+(defun arm32-native-state-name-p (n)
+  "A *ARM32-...* special that is a translation's own state (bound per translation,
+   or the build's), not the emitter's configuration."
+  (member n '("*ARM32-LABELS-HT*" "*ARM32-FN-LABELS*" "*ARM32-CODE-BYTES*" "*ARM32-FRAME-BYTES*"
+              "*ARM32-LI-CONST-PATCHES*" "*ARM32-POOL-PENDING*" "*ARM32-ISLAND*" "*ARM32-ISLAND-CAP*"
+              "*ARM32-ISLAND-USED*" "*ARM32-ISLAND-VENEERS*" "*ARM32-UNIMPL-OPCODES*" "*ARM32-BOOT-TAIL*"
+              "*ARM32-STUBS-EMITTED*" "*ARM32-CONST-STORE-STUBS*" "*ARM32-CONS-STUBS*"
+              "*ARM32-REG-ROUTINES*" "*ARM32-GENARITH-STUBS*" "*ARM32-GC-LABEL*" "*ARM32-CONS-LABEL*"
+              "*ARM32-SUBTAG-LABEL*" "*ARM32-ARRAY-LEN-LABEL*" "*ARM32-EXHAUSTED-LABEL*"
+              "*ARM32-HSTACK-PUSH-SLOW-LABEL*" "*ARM32-HSTACK-POP-EXT-LABEL*" "*ARM32-BYTECODE*"
+              "*ARM32-LABEL-MAP*" "*ARM32-OP-BYTES*" "*ARM32-EXPORT-MARKER-OFFSET*" "*ARM32-V7*"
+              "*ARM32-NATIVE-GEOMETRY*")
+          :test #'string=))
+
+(defun arm32-native-dumpable-p (v)
+  (typecase v
+    ((or number character string symbol) t)
+    (cons (and (arm32-native-dumpable-p (car v)) (arm32-native-dumpable-p (cdr v))))
+    (simple-vector (every #'arm32-native-dumpable-p v))
+    (t nil)))
+
+(defun arm32-native-coinit-text ()
+  "Source text for jit-arm32-native.lisp's %NARM-COINIT body: SETQs giving the image's
+   emitter the configuration this image was translated with (a DEFVAR's initial value
+   never runs in the image): every bound *ARM32-...* special of MODUS.MVM that is
+   configuration and readable data, and *ARM32-V7* as the board has it (the translation
+   binds it, so its global value says nothing).  Called by cross.lisp's LATE-SOURCE-FILL."
+  (let ((forms nil) (skipped nil) (pkg (find-package :modus.mvm)))
+    (do-symbols (s pkg)
+      (let ((n (symbol-name s)))
+        (when (and (eq (symbol-package s) pkg) (boundp s)
+                   (> (length n) 8) (string= "*ARM32-" n :end2 7)
+                   (char= (char n (1- (length n))) #\*)
+                   (not (constantp s))
+                   (not (arm32-native-state-name-p n)))
+          (if (arm32-native-dumpable-p (symbol-value s))
+              (push (cons n (let ((*package* (find-package :keyword)))
+                              (format nil "'~S" (symbol-value s))))
+                    forms)
+              (push n skipped)))))
+    (push (cons "*ARM32-V7*" (if (and (fboundp 'arm32-cl-v7-p) (funcall 'arm32-cl-v7-p)) "t" "nil")) forms)
+    (push (cons "*ARM32-NATIVE-GEOMETRY*"
+                (format nil "'~S" (multiple-value-list (arm32-hosted-geometry))))
+          forms)
+    (setq forms (sort forms #'string< :key #'car))
+    (format t "~&;; arm32 native tier: ~D emitter settings carried into the image~@[; not data: ~{~A~^ ~}~]~%"
+            (length forms) (sort skipped #'string<))
+    (with-output-to-string (o)
+      (let ((*package* pkg) (*print-readably* nil) (*print-pretty* nil) (*print-base* 10)
+            (*print-radix* nil) (*print-circle* nil))
+        (format o "(progn")
+        (dolist (f forms)
+          (format o "~%    (setq ~A ~A)" (string-downcase (car f)) (cdr f)))
+        (format o "~%    t)")))))

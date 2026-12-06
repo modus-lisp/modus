@@ -72,6 +72,10 @@
   "Set while translating for PowerPC: the bytecode offset of %NPPC-EXPORT-TABLE,
    in front of which translate-ppc.lisp writes the native tier's export table.")
 
+(defvar *arm32-export-marker-offset* nil
+  "Set while translating for arm32: the bytecode offset of %NARM-EXPORT-TABLE, in front
+   of which translate-arm32.lisp writes the native tier's export table.")
+
 (defvar *late-source-fills* nil
   "Alist (PLACEHOLDER . FUNCTION): before a compilation reads its source, each
    PLACEHOLDER string in it is replaced by FUNCTION's text, called THEN -- after
@@ -252,6 +256,12 @@
                                 acc)))))))
             ;; the PowerPC native tier's export table goes in front of this
             ;; function (translate-ppc.lisp *PPC-EXPORT-MARKER-OFFSET*)
+            ;; ... and the arm32 tier's (translate-arm32.lisp *ARM32-EXPORT-MARKER-OFFSET*)
+            (setq modus.mvm::*arm32-export-marker-offset*
+                  (let ((fi (find "%NARM-EXPORT-TABLE" fn-list
+                                  :key (lambda (fi) (string (mvm-function-info-name fi)))
+                                  :test #'string-equal)))
+                    (and fi (mvm-function-info-bytecode-offset fi))))
             (setq modus.mvm::*ppc-export-marker-offset*
                   (let ((fi (find "%NPPC-EXPORT-TABLE" fn-list
                                   :key (lambda (fi) (string (mvm-function-info-name fi)))

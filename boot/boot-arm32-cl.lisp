@@ -116,6 +116,11 @@
 
 (defun arm32-cl-v7-p () (arm32-cl-board :v7))
 
+(defun arm32-cl-native-tier-p ()
+  "MODUS_ARM32_JIT=1: the image carries the native tier (mvm/jit-arm32-native.lisp), whose
+   code area the stub keeps out of its page pool."
+  (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1"))
+
 (defun arm32-cl-dev-sections ()
   "The board's device sections' PAs, mapped one after another from +ARM32-CL-DEV-VA+:
    the UART's, then the clock's timer's when that is another one (the S5L8900's)."
@@ -228,7 +233,7 @@
          (extra-mb (reduce #'+ (mapcar (lambda (m) (1+ (ceiling (cdr m) #x100000)))
                                        *arm32-cl-extra-maps*)))
          (skip (mvm-make-label)) (map-pages (mvm-make-label)) (fdt (mvm-make-label))
-         (fatal (mvm-make-label)) (msg-noram (mvm-make-label)) (msg-nomem (mvm-make-label)))
+         (fatal (mvm-make-label)) (msg-noram (mvm-make-label)) (msg-nomem (mvm-make-label)) (msg-area (mvm-make-label)))
     (labels ((w (insn) (arm32-emit buf insn))
              (lbl () (mvm-make-label))
              (here (l) (arm32-emit-label buf l))
@@ -398,6 +403,7 @@
         (arm32-b buf stop))
       (string-data msg-noram "MODUS: no RAM size (no device tree or ATAGs in r2, and no MODUS_ARM32_RAM_MB)")
       (string-data msg-nomem "MODUS: not enough memory for this image")
+      (string-data msg-area "MODUS: the image reaches the native code area (+ARM32-NATIVE-AREA-ADDR+)")
 
       ;; ---- THE PAGER (paged boards): abort mode, MMU on, its stack at the top of the vector
       ;;      page.  r0 = the fault's VA; in the code range [head end, code end) it maps the 8 KB
@@ -804,6 +810,18 @@
       (imm +arm-r2+ #xFFF)
       (arm32-add buf +arm-r1+ +arm-r1+ +arm-r2+)
       (round-down +arm-r1+ 12)
+      ;; THE NATIVE TIER's code area (MODUS_ARM32_JIT=1, translate-arm32
+      ;; +ARM32-NATIVE-AREA-ADDR+): the pool starts past it; an image (and its core)
+      ;; reaching into it stops here
+      (when (arm32-cl-native-tier-p)
+        (imm +arm-r2+ (+ R +arm32-native-area-addr+))
+        (arm32-cmp buf +arm-r1+ +arm-r2+)
+        (let ((ok (lbl)))
+          (bc +arm-cc-ls+ ok)
+          (arm32-emit-pcrel-addr buf +arm-r0+ msg-area)
+          (arm32-b buf fatal)
+          (here ok))
+        (imm +arm-r1+ (+ R +arm32-native-area-addr+ +arm32-native-area-size+)))
       (arm32-str buf +arm-r1+ +arm-r8+ 4)                        ; pool
       ;; A PAGED IMAGE (the packer's descriptor in flash): the page cache's frames come first,
       ;; from the pool; +84 says paging is on, +88 counts faults, +92 the page-table window

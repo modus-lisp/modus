@@ -1,0 +1,565 @@
+;;;; jit-arm32-native.lisp -- REPL code as NATIVE arm32, by the image's own emitter
+;;;;
+;;;; The PowerPC native tier's design (mvm/jit-ppc-native.lisp, itself i386's and the
+;;;; 68k's) on 32-bit ARM: a function defined at run time goes through
+;;;; translate-arm32.lisp's per-instruction translator (ARM32-TRANSLATE-INSN) -- the same
+;;;; code that translated the image, baked into it (MODUS_ARM32_JIT=1) -- into a code
+;;;; area, instead of staying MVM bytecode for the interpreter.  Without it everything
+;;;; loaded at run time (glass, scribe: a window manager and its fonts) is interpreted.
+;;;;
+;;;; What differs from translating the image:
+;;;;   1. WHERE THINGS ARE.  The buffer's final address (BASE) is known before emission,
+;;;;      so a routine outside it -- the collector, the handler-frame helpers, the
+;;;;      software divide, the shared CONS / OBJ-SUBTAG / ARRAY-LEN routines -- is a label
+;;;;      at (ADDRESS - BASE)/4, found through the export table the AOT translator writes
+;;;;      in front of %NARM-EXPORT-TABLE.  The code area (+ARM32-NATIVE-AREA-ADDR+) is
+;;;;      within a BL's +-32 MB of the whole image, so an image function is a BL too.
+;;;;   2. CALL OPERANDS name a function-table index, a bytecode offset, or a runtime name
+;;;;      (+NARM-RT-BASE+ + n).  This module's functions and native IMAGE functions are
+;;;;      reached through the translator's own CALL / TAILCALL / FN-ADDR arms: each gets a
+;;;;      fresh NEGATIVE key in the label map, which no bytecode offset or table index can
+;;;;      be.  Any other runtime name -- a runtime DEFUN, a generic function, a name not
+;;;;      defined yet -- is LATE-BOUND, through a cell of the constant vector that every
+;;;;      DEFUN of the name refreshes, dispatched as FUNCALL is (a closure sets the closure
+;;;;      environment; NIL signals UNDEFINED-FUNCTION).
+;;;;   3. CONSTANTS are heap objects the collector moves, so LI-CONST loads its object
+;;;;      from the vector the root word +ARM32-NATIVE-CONST-ROOT+ holds (inside the low
+;;;;      block, which every collection scans).
+;;;;   4. THE STUBS a translation makes for itself (genarith, the per-register CONS and
+;;;;      reg routines, constant stores) follow each module's functions.
+;;;; The emitter's configuration is the image's own, carried in by %NARM-COINIT, whose
+;;;; body the build writes (translate-arm32 ARM32-NATIVE-COINIT-TEXT).
+;;;;
+;;;; A DEFUN is translated at its first call (%RUNTIME-DEFUN-HOOK installs a stub),
+;;;; (compile 'f) at once (%JIT-EAGER-ALL), and a top-level form that builds closures as
+;;;; it runs (%RUNTIME-FORM-NATIVE).  Anything this cannot do leaves the module
+;;;; interpreted, with the reason in *NARM-REFUSED*.
+
+(in-package :modus.mvm)
+
+(defconstant +narm-rt-base+ #x40000000)        ; interp.lisp +mvm-runtime-call-base+
+
+;;; THE TIER'S STATE HAS NO INITIAL VALUES, on purpose (see jit-i386-native).
+(defvar *narm-off*)
+(defvar *narm-ready*)
+(defvar *narm-exports*)
+(defvar *narm-why*)
+(defvar *narm-at*)
+(defvar *narm-ptr*)
+(defvar *narm-end*)
+(defvar *narm-consts*)
+(defvar *narm-const-slots*)
+(defvar *narm-const-fill*)
+(defvar *narm-translated*)
+(defvar *narm-refused*)
+(defvar *narm-done*)
+(defvar *narm-pending*)
+(defvar *narm-name-slots*)
+(defvar *narm-forms*)
+(defvar *narm-forms-translated*)
+(defvar *narm-words*)
+
+(defun %narm-coinit ()
+  "The emitter's configuration as this image was translated with it."
+  '(:narm-coinit :pending))
+
+;;; ---------------------------------------------------------------------------
+;;; The image's facts
+
+(defun %narm-object (w)
+  "The Lisp object whose machine word is W (odd: a tagged pointer)."
+  (%fixnum-+ (ash (- w 1) -1) (%word->val 1)))
+
+(defun %narm-u32 (a)
+  "The little-endian 32-bit word at A as an exact integer (two 16-bit loads)."
+  (+ (* 65536 (mem-ref (+ a 2) :u16)) (mem-ref a :u16)))
+
+(defun %narm-magic-at-p (a)
+  ;; "modusAXL", little-endian halves
+  (and (= (mem-ref a :u16) #x6F6D) (= (mem-ref (+ a 2) :u16) #x7564)
+       (= (mem-ref (+ a 4) :u16) #x4173) (= (mem-ref (+ a 6) :u16) #x4C58)))
+
+(defun %narm-export-table ()
+  "A marker: the AOT translator writes the export table just in front of this
+   function's code (translate-arm32, ARM32-EMIT-NATIVE-EXPORTS)."
+  nil)
+
+(defconstant +narm-export-count+ 8
+  "The export table's routines (translate-arm32 ARM32-NATIVE-EXPORT-LABELS).  A constant:
+   a DEFPARAMETER's initform runs late in boot, after E2SMOKE's DEFUNs have called the hook.")
+
+(defun %narm-find-exports ()
+  "The export table: a few words before %NARM-EXPORT-TABLE's code."
+  (let ((a (logand (- (%val->word (function %narm-export-table)) 3) -4)) (found nil))
+    (loop repeat 64
+          until found
+          do (setq a (- a 4))
+             (when (and (%narm-magic-at-p a) (= (%narm-u32 (+ a 8)) +narm-export-count+))
+               (setq found a)))
+    (unless found (error "jit-arm32-native: no export table in the image"))
+    (let* ((k (%narm-u32 (+ found 8))) (v (make-array k :initial-element nil)))
+      (dotimes (i k)
+        (let ((off (%narm-u32 (+ found 12 (* 4 i)))))
+          (unless (= off #x7FFFFFFF)
+            (setf (aref v i) (+ found (if (>= off #x80000000) (- off #x100000000) off))))))
+      (setq *narm-exports* v))))
+
+(defun %narm-area ()
+  "The code area at +ARM32-NATIVE-AREA-ADDR+: RAM the bare boot stub kept out of its pool."
+  (setq *narm-ptr* +arm32-native-area-addr+
+        *narm-end* (+ +arm32-native-area-addr+ +arm32-native-area-size+)))
+
+(defun %narm-root-set (v)
+  "Point the root word at constant vector V: its raw (tagged) word, which the
+   collector forwards in place (the low block is scanned whole)."
+  (setf (mem-ref +arm32-native-const-root+ :u32) (%val->word v)))
+
+(defun %narm-grow-consts ()
+  (let* ((n *narm-const-fill*)
+         (new (make-array (* 2 (length *narm-consts*)) :initial-element nil)))
+    (dotimes (i n) (setf (svref new i) (svref *narm-consts* i)))
+    (setq *narm-consts* new)
+    (%narm-root-set new)))
+
+(defun %narm-const-slot (idx)
+  "The slot of *NARM-CONSTS* holding pool constant IDX (filled on first use)."
+  (or (gethash idx *narm-const-slots*)
+      (let ((n *narm-const-fill*))
+        (when (>= n (length *narm-consts*)) (%narm-grow-consts))
+        (setf (svref *narm-consts* n) (%e2-const-ref idx))
+        (setq *narm-const-fill* (+ n 1))
+        (setf (gethash idx *narm-const-slots*) n))))
+
+(defun %narm-current-fn (name)
+  "What a call to NAME reaches now: its function object, or NIL."
+  (%mvm-resolve-runtime-fn name))
+
+(defun %narm-name-slot (name)
+  "The cell of runtime function NAME, made on first use holding its object now."
+  (or (gethash name *narm-name-slots*)
+      (let ((n *narm-const-fill*))
+        (when (>= n (length *narm-consts*)) (%narm-grow-consts))
+        (setf (svref *narm-consts* n) (%narm-current-fn name))
+        (setq *narm-const-fill* (+ n 1))
+        (setf (gethash name *narm-name-slots*) n))))
+
+(defun %narm-refresh (names)
+  "NAMES were (re)defined: their cells, if any, hold what a call reaches now."
+  (when (and (boundp (quote *narm-name-slots*)) (hash-table-p *narm-name-slots*))
+    (dolist (nm names)
+      (let ((slot (gethash nm *narm-name-slots*)))
+        (when slot (setf (svref *narm-consts* slot) (%narm-current-fn nm)))))))
+
+(defun %narm-init ()
+  (unless *narm-ready*
+    (%narm-coinit)
+    (unless (integerp *mvm-label-counter*) (setq *mvm-label-counter* 0))
+    (%narm-find-exports)
+    (%narm-area)
+    ;; mvm-eval's registry is made lazily, and only while the variable is BOUND
+    (unless (hash-table-p *jit-module-registry*)
+      (setq *jit-module-registry* (make-hash-table :test (function equal))))
+    (setq *narm-consts* (make-array 256 :initial-element nil)
+          *narm-const-slots* (make-hash-table) *narm-const-fill* 0
+          *narm-name-slots* (make-hash-table :test (function equal)))
+    (%narm-root-set *narm-consts*)
+    (setq *narm-translated* 0 *narm-refused* nil *narm-done* nil *narm-pending* nil
+          *narm-forms* (make-hash-table) *narm-forms-translated* 0 *narm-why* nil
+          *narm-at* nil *narm-words* 0 *narm-ready* t))
+  t)
+
+;;; ---------------------------------------------------------------------------
+;;; Translation
+
+(defun %narm-abs-label (buf base addr)
+  "A label at absolute ADDR, for a buffer that will be written at BASE (instruction
+   indices: (ADDR - BASE) / 4)."
+  (let ((l (mvm-make-label)))
+    (setf (gethash l (arm32-buffer-labels buf)) (ash (- addr base) -2))
+    l))
+
+(defun %narm-image-fn-addr (name)
+  "The entry address of image (or native runtime) function NAME, or NIL."
+  (let* ((fn (%mvm-resolve-runtime-fn name))
+         (w (and fn (%val->word fn))))
+    (and w (= (logand w 15) 3) (- w 3))))
+
+(defun %narm-call-operands (bc start end)
+  "Every CALL / TAILCALL / FN-ADDR operand in [START, END) of BC."
+  (let ((pc start) (out nil))
+    (loop while (< pc end)
+          do (let* ((d (decode-instruction bc pc)) (op (car d)) (operands (cadr d)))
+               (cond ((or (= op +op-call+) (= op +op-tailcall+)) (push (first operands) out))
+                     ((= op +op-fn-addr+)
+                      (unless (eql (second operands) #xFFFFFFF0) (push (second operands) out))))
+               (setq pc (cddr d))))
+    out))
+
+(defun %narm-resolve (operand rt fn-table entries buf base)
+  "What call operand OPERAND names: (:LABEL . label) for an entry of this module or a
+   native image function, (:LATE . slot) for a late-bound runtime name, or NIL
+   (*NARM-WHY*)."
+  (if (>= operand +narm-rt-base+)
+      (let* ((name (gethash operand rt))
+             (a (and name (%narm-image-fn-addr name))))
+        (cond ((null name) (setq *narm-why* (list :no-name operand)) nil)
+              ;; an IMAGE function: a direct call (the code area holds runtime
+              ;; functions, which are late-bound so a redefinition is seen)
+              ((and a (< a +arm32-native-area-addr+)) (cons :label (%narm-abs-label buf base a)))
+              (t (cons :late (%narm-name-slot name)))))
+      (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
+             (l (gethash pc entries)))
+        (if l (cons :label l)
+            (progn (setq *narm-why* (list :no-callee operand)) nil)))))
+
+(defun %narm-scan-branch-targets (bc start end label-map)
+  "Labels for every branch target in [START, END), as the AOT translator's first
+   pass makes them."
+  (let ((pc start))
+    (loop while (< pc end)
+          do (let* ((d (decode-instruction bc pc)) (op (car d)) (operands (cadr d))
+                    (npc (cddr d)) (info (gethash op *opcode-table*)))
+               (when info
+                 (let ((types (opcode-info-operands info)))
+                   (when (member :off32 types)
+                     (let ((target (+ npc (if (member :reg types) (second operands) (first operands)))))
+                       (unless (gethash target label-map)
+                         (setf (gethash target label-map) (mvm-make-label)))))))
+               (setq pc npc)))))
+
+(defun %narm-emit-load-slot (buf dst slot)
+  "DST = the object in slot SLOT of the constant vector the root word holds.  DST may
+   be r12; LR is clobbered."
+  (let ((off (- (* 4 (+ slot 1)) +arm32-object-tag+)))
+    (arm32-load-imm32 buf +arm-lr+ +arm32-native-const-root+)
+    (arm32-ldr buf dst +arm-lr+ 0)
+    (if (< off 4096)
+        (arm32-ldr buf dst dst off)
+        (progn (arm32-load-imm32 buf +arm-lr+ off)
+               (arm32-emit-ldr-reg buf dst dst +arm-lr+)))))
+
+(defun %narm-emit-late-call (buf slot undefined-label)
+  "CALL through cell SLOT, as FUNCALL dispatches: the object in the cell; NIL ->
+   UNDEFINED-FUNCTION (nargs 0); a closure (object tag, subtag +SUBTAG-CLOSURE+) -> its
+   environment into the CENV slot and its code; else the function's own code.  r12 and
+   LR only (the closure's object kept on the stack meanwhile): the arguments are
+   untouched."
+  (let ((code (mvm-make-label)) (nil-l (mvm-make-label)) (done (mvm-make-label)))
+    (%narm-emit-load-slot buf +arm-r12+ slot)
+    (arm32-cmp buf +arm-r12+ +arm-r8+)                          ; NIL?
+    (arm32-b-cond buf +arm-cc-eq+ nil-l)
+    (arm32-and-imm buf +arm-lr+ +arm-r12+ 0 #xF)
+    (arm32-cmp-imm buf +arm-lr+ 0 +arm32-object-tag+)
+    (arm32-b-cond buf +arm-cc-ne+ code)
+    (arm32-ldrb buf +arm-lr+ +arm-r12+ (- +arm32-object-tag+))  ; the header's low byte
+    (arm32-cmp-imm buf +arm-lr+ 0 +subtag-closure+)
+    (arm32-b-cond buf +arm-cc-ne+ code)
+    ;; a closure: slot 1 the environment, slot 0 the function
+    (arm32-str-pre buf +arm-r12+ +arm-sp+ -4)
+    (arm32-ldr buf +arm-r12+ +arm-r12+ (- 8 +arm32-object-tag+))
+    (arm32-emit-store-abs buf +arm-r12+ (arm32-cenv-addr))
+    (arm32-ldr-post buf +arm-r12+ +arm-sp+ 4)
+    (arm32-ldr buf +arm-r12+ +arm-r12+ (- 4 +arm32-object-tag+))
+    (arm32-emit-label buf code)
+    (arm32-bic-imm buf +arm-r12+ +arm-r12+ 0 3)                 ; the function tag off
+    (arm32-mov buf +arm-lr+ +arm-pc+)
+    (arm32-bx buf +arm-r12+)
+    (arm32-b buf done)
+    (arm32-emit-label buf nil-l)
+    (arm32-mov-imm buf +arm-r12+ 0 0)
+    (arm32-emit-store-abs buf +arm-r12+ (arm32-nargs-addr))
+    (arm32-bl buf undefined-label)
+    (arm32-emit-label buf done)))
+
+(defun %narm-emit-module (buf base bc fns fn-table rt)
+  "Emit FNS' code into BUF written at BASE: an alist (NAME . POSITION in words), or NIL
+   (*NARM-WHY*)."
+  (let* ((entries (make-hash-table)) (calls (make-hash-table)) (out nil) (bad nil)
+         (undefined (%narm-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION"))
+         (undefined-label (and undefined (%narm-abs-label buf base undefined)))
+         (label-map (make-hash-table)) (next-key -1)
+         (genarith nil))
+    (unless undefined (setq *narm-why* :no-undefined-function-signaller bad t))
+    (dolist (f fns) (setf (gethash (second f) entries) (mvm-make-label)))
+    ;; every call operand, resolved once; a :LABEL gets its negative key
+    (dolist (f fns)
+      (dolist (o (%narm-call-operands bc (second f) (+ (second f) (third f))))
+        (unless (or bad (nth-value 1 (gethash o calls)))
+          (let ((r (%narm-resolve o rt fn-table entries buf base)))
+            (cond ((null r) (setq bad t))
+                  ((eq (car r) :label)
+                   (setf (gethash next-key label-map) (cdr r)
+                         (gethash o calls) (cons :key next-key))
+                   (setq next-key (- next-key 1)))
+                  (t (setf (gethash o calls) r)))))))
+    ;; GENERIC-ADD / -SUBTRACT / -MULTIPLY, the checked arithmetic's slow paths
+    (unless bad
+      (dolist (g '("GENERIC-ADD" "GENERIC-SUBTRACT" "GENERIC-MULTIPLY"))
+        (let ((a (%narm-image-fn-addr g)))
+          (when a
+            (setf (gethash next-key label-map) (%narm-abs-label buf base a))
+            (push (list g next-key 0) genarith)
+            (setq next-key (- next-key 1))))))
+    (unless bad
+      (dolist (f fns)
+        (%narm-scan-branch-targets bc (second f) (+ (second f) (third f)) label-map))
+      (dolist (f fns)
+        (let ((off (second f)) (len (third f)))
+          (arm32-pool-flush buf)
+          ;; 16-aligned at the RUNTIME address (BASE is): :fn-addr ORs in tag 3
+          (loop until (zerop (mod (arm32-current-index buf) 4))
+                do (arm32-emit buf #xE1A00000))                   ; MOV r0, r0
+          (push (cons (first f) (arm32-current-index buf)) out)
+          (arm32-emit-label buf (gethash off entries))
+          (let ((pc off) (limit (+ off len)))
+            (loop while (< pc limit)
+                  do (arm32-pool-check buf)
+                     (let ((l (gethash pc label-map)))
+                       (when l (arm32-emit-label buf l)))
+                     (let* ((d (decode-instruction bc pc))
+                            (op (car d)) (operands (cadr d)) (npc (cddr d))
+                            (cop (and (or (= op +op-call+) (= op +op-tailcall+) (= op +op-fn-addr+))
+                                      (if (= op +op-fn-addr+) (second operands) (first operands))))
+                            (c (and cop (gethash cop calls))))
+                       (setq *narm-at* (list pc op operands))
+                       (cond
+                         ((= op +op-li-const+)
+                          (let* ((vd (first operands)) (pd (arm32-phys-reg vd)))
+                            (%narm-emit-load-slot buf (or pd +arm-r12+) (%narm-const-slot (second operands)))
+                            (unless pd (arm32-store-vreg buf +arm-r12+ vd))))
+                         ((null c)
+                          (arm32-translate-insn buf op operands npc label-map genarith))
+                         ;; this module's function, or an image function: the translator's
+                         ;; own arm, its target under the negative key
+                         ((eq (car c) :key)
+                          (arm32-translate-insn buf op
+                                                (if (= op +op-fn-addr+)
+                                                    (list (first operands) (cdr c))
+                                                    (cons (cdr c) (rest operands)))
+                                                npc label-map genarith))
+                         ;; late-bound
+                         ((= op +op-call+) (%narm-emit-late-call buf (cdr c) undefined-label))
+                         ((= op +op-tailcall+)
+                          ;; no tail call through a cell: a call, then the epilogue
+                          (%narm-emit-late-call buf (cdr c) undefined-label)
+                          (arm32-emit-epilogue buf))
+                         (t                                       ; FN-ADDR
+                          (let* ((vd (first operands)) (pd (arm32-phys-reg vd)))
+                            (%narm-emit-load-slot buf (or pd +arm-r12+) (cdr c))
+                            (unless pd (arm32-store-vreg buf +arm-r12+ vd)))))
+                       (setq pc npc)))))))
+    (if bad nil (nreverse out))))
+
+(defun %narm-translate-1 (m with-thunk)
+  (setq *narm-why* nil)
+  (let* ((bc (first m)) (ft-list (third m)) (fn-table (fourth m)) (rt (fifth m))
+         (fns (sort (if with-thunk
+                        (copy-list ft-list)
+                        (remove "%MVM-EVAL-THUNK" (copy-list ft-list) :key (function car)
+                                :test (function string=)))
+                    (function <) :key (function second)))
+         (base (logand (+ *narm-ptr* 15) -16))
+         (x *narm-exports*)
+         ;; EVERY slot given: a baked constructor's omitted slots come out NIL rather
+         ;; than their DEFSTRUCT initforms
+         (buf (make-arm32-buffer :code (make-array 4096) :labels (make-hash-table)
+                                 :fixups nil :div-label nil :position 0)))
+    (flet ((ex (i) (let ((a (aref x i))) (and a (%narm-abs-label buf base a)))))
+      (setf (arm32-buffer-div-label buf) (ex 3))
+      (let* ((*arm32-gc-label* (ex 0))
+             (*arm32-hstack-push-slow-label* (ex 1))
+             (*arm32-hstack-pop-ext-label* (ex 2))
+             (*arm32-exhausted-label* (ex 4))
+             (*arm32-cons-label* (ex 5))
+             (*arm32-subtag-label* (ex 6))
+             (*arm32-array-len-label* (ex 7))
+             (*arm32-frame-bytes* +arm32-frame-size+)
+             (*arm32-li-const-patches* nil)
+             (*arm32-pool-pending* nil)
+             (*arm32-unimpl-opcodes* nil)
+             (*arm32-island* nil) (*arm32-island-cap* 0) (*arm32-island-used* 0)
+             (*arm32-island-veneers* nil)
+             (*arm32-genarith-stubs* nil)
+             (*arm32-const-store-stubs* nil)
+             (*arm32-cons-stubs* nil)
+             (*arm32-reg-routines* nil)
+             (*arm32-stubs-emitted* nil)
+             (*arm32-op-bytes* nil)
+             (*arm32-bytecode* bc)
+             (*arm32-label-map* nil)
+             (entries (%narm-emit-module buf base bc fns fn-table rt)))
+        (when (and entries *arm32-unimpl-opcodes*)
+          (setq *narm-why* (list :unimplemented *arm32-unimpl-opcodes*) entries nil))
+        (when entries
+          (arm32-pool-flush buf)
+          (arm32-emit-genarith-stubs buf)
+          (arm32-emit-const-store-stubs buf)
+          (arm32-resolve-fixups buf)
+          (let* ((n (arm32-buffer-position buf)) (size (* 4 n))
+                 (code (arm32-buffer-code buf)))
+            (if (> (+ base size) *narm-end*)
+                (setq *narm-why* :area-full entries nil)
+                (progn
+                  (dotimes (i n)
+                    (let ((w (aref code i)) (a (+ base (* 4 i))))
+                      (setf (mem-ref a :u16) (logand w #xFFFF))
+                      (setf (mem-ref (+ a 2) :u16) (ash w -16))))
+                  (%jit-icache-flush base size)
+                  (setq *narm-words* (+ *narm-words* n))
+                  (setq *narm-ptr* (+ base size))))))
+        (mapcar (lambda (e) (cons (car e) (%narm-object (+ base (* 4 (cdr e)) 3)))) entries)))))
+
+(defun %narm-translate (m &optional with-thunk)
+  "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...)) as
+   native arm32 in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL
+   (*NARM-WHY*).  Nothing is written unless everything resolves."
+  (%narm-init)
+  (%narm-translate-1 m with-thunk))
+
+;;; ---------------------------------------------------------------------------
+;;; Publishing, and the seams (jit-ppc-native.lisp's, with its names)
+
+(defun %runtime-has-fpd-p ()
+  "The compiler's: may runtime-compiled code use the unboxed float ops?  On an ARMv7
+   board with its VFP (translate-arm32's FP arms); not on a soft-float one (the ARM926,
+   the ARM1176 here), whose image has no float instructions."
+  (and *arm32-v7* t))
+
+(defun %narm-install (nm fn)
+  "Publish FN as runtime DEFUN NM: by name and by name hash; a generic function's
+   dispatcher is registered for the new object."
+  (when (boundp (quote *symbol-function-table*))
+    (let* ((old (gethash nm *symbol-function-table*))
+           (gf (and old (boundp (quote *gf-fn-to-name*)) (assoc old *gf-fn-to-name*))))
+      (when gf (%register-gf-fn fn (cdr gf))))
+    (puthash nm *symbol-function-table* fn))
+  (when (boundp (quote *native-sym-function-table*))
+    (puthash (compute-name-hash nm) *native-sym-function-table* fn)))
+
+(defun %narm-done-p (bc)
+  (and (member bc *narm-done* :test (function eq)) t))
+
+(defun %narm-on-defun (names)
+  "Translate the module mvm-eval just installed for NAMES and publish its DEFUNs; on
+   any failure they stay interpreted.  T when translated.  A success retries the
+   modules that were waiting for a callee, until none resolves."
+  (when (%narm-on-defun-1 names)
+    (loop
+      (let ((waiting *narm-pending*) (progress nil))
+        (setq *narm-pending* nil)
+        (dolist (w waiting)
+          (when (%narm-on-defun-1 w) (setq progress t)))
+        (unless progress (return))))
+    t))
+
+(defun %narm-on-defun-1 (names)
+  (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
+    (when (and m (not (%narm-done-p (first m))))
+      (let ((fns (handler-case (%narm-translate m)
+                   (error (c) (setq *narm-why* (list :error (princ-to-string c) :at *narm-at*))
+                     nil))))
+        (if fns
+            (progn
+              (setq *narm-translated* (+ *narm-translated* 1)
+                    *narm-done* (cons (first m) *narm-done*))
+              (dolist (f fns)
+                (when (member (car f) names :test (function string=))
+                  (%narm-install (car f) (cdr f))))
+              (%narm-refresh names)
+              t)
+            (progn
+              (setq *narm-refused* (cons (cons (car names) *narm-why*) *narm-refused*))
+              (if (and (consp *narm-why*) (member (car *narm-why*) '(:not-native :no-callee)))
+                  (setq *narm-pending* (cons names *narm-pending*))
+                  (setq *narm-done* (cons (first m) *narm-done*)))
+              nil))))))
+
+(defun %narm-ready ()
+  "Is the native tier ready?  Readies it if not; one that cannot start turns itself
+   off (*NARM-OFF*, *NARM-WHY*)."
+  (unless (and (boundp (quote *narm-ready*)) *narm-ready*)
+    (handler-case (%narm-init)
+      (error (c) (setq *narm-off* t *narm-why* (list :init (princ-to-string c))))))
+  (and (boundp (quote *narm-ready*)) *narm-ready* t))
+
+(defun %narm-first-call-stub (nm names orig)
+  "What NM is until it is first called: a stub that translates NM's module (all of
+   NAMES), then forwards -- to NM's native code, or to ORIG, the interpreter
+   trampoline, put back when the module will not translate."
+  (let ((box (list nil)) (self (list nil)))
+    (setf (car self)
+          (lambda (&rest args)
+            (unless (car box)
+              (%narm-on-defun names)
+              (let ((now (%narm-current-fn nm)))
+                (if (or (null now) (eq now (car self)))
+                    (progn (%narm-install nm orig) (%narm-refresh (list nm))
+                           (setf (car box) orig))
+                    (setf (car box) now))))
+            (apply (car box) args)))
+    (car self)))
+
+(defun %runtime-defun-hook (names)
+  "mvm-eval's hook (overridden here, last DEFUN wins): a runtime DEFUN is translated
+   at its FIRST CALL; each name gets %NARM-FIRST-CALL-STUB in place of its trampoline.
+   (compile 'f) translates at once (%JIT-EAGER-ALL)."
+  (when (and names (not (and (boundp (quote *narm-off*)) *narm-off*))
+             (%narm-ready))
+    (let ((m (and *jit-module-registry* (gethash (car names) *jit-module-registry*))))
+      (when (and m (not (%narm-done-p (first m))))
+        (dolist (nm names)
+          (let ((orig (%narm-current-fn nm)))
+            (when orig
+              (%narm-install nm (%narm-first-call-stub nm names orig)))))))
+    (%narm-refresh names)))
+
+(defun %runtime-form-native (bc entry ft-list fn-table rt-table lam-offsets)
+  "mvm-eval's form seam (overridden here): a top-level form whose module builds
+   closures is translated with its thunk; its thunk, or NIL to interpret it."
+  (when (and (not (and (boundp (quote *narm-off*)) *narm-off*)) (%narm-ready)
+             (not (%narm-done-p bc)))
+    (or (gethash bc *narm-forms*)
+        (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
+               (fns (handler-case (%narm-translate m t)
+                      (error (c) (setq *narm-why* (list :error (princ-to-string c) :at *narm-at*))
+                        nil)))
+               (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+          (if th
+              (progn (setq *narm-forms-translated* (+ *narm-forms-translated* 1))
+                     (setf (gethash bc *narm-forms*) th))
+              (progn (setq *narm-refused* (cons (cons :form *narm-why*) *narm-refused*)
+                           *narm-done* (cons bc *narm-done*))
+                     nil))))))
+
+(defun %jit-eager-all (&optional name)
+  "COMPILE's seam: (compile 'F) translates F's module now, or with no NAME every module
+   not yet tried.  The number translated."
+  (let ((n 0))
+    (when (and (not (and (boundp (quote *narm-off*)) *narm-off*)) (%narm-ready)
+               *jit-module-registry*)
+      (if name
+          (let* ((key (string name)) (m (gethash key *jit-module-registry*)))
+            (when (and m (not (%narm-done-p (first m))))
+              (let ((names nil))
+                (maphash (lambda (k v) (when (eq v m) (setq names (cons k names))))
+                         *jit-module-registry*)
+                (when (%narm-on-defun (cons key (remove key names :test (function string=))))
+                  (setq n 1)))))
+          (let ((todo nil))
+            (maphash (lambda (k v)
+                       (unless (%narm-done-p (first v))
+                         (let ((e (assoc (first v) todo :test (function eq))))
+                           (if e (rplacd e (cons k (cdr e)))
+                               (setq todo (cons (list (first v) k) todo))))))
+                     *jit-module-registry*)
+            (dolist (e todo)
+              (when (%narm-on-defun (cdr e)) (setq n (+ n 1)))))))
+    n))
+
+(defun narm-status ()
+  "The native tier at a glance: (:ready R :translated N :forms F :words W :refused K)."
+  (list :ready (and (boundp (quote *narm-ready*)) *narm-ready*)
+        :translated (and (boundp (quote *narm-translated*)) *narm-translated*)
+        :forms (and (boundp (quote *narm-forms-translated*)) *narm-forms-translated*)
+        :words (and (boundp (quote *narm-words*)) *narm-words*)
+        :refused (and (boundp (quote *narm-refused*)) (length *narm-refused*))))

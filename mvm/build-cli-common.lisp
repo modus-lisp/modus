@@ -2177,7 +2177,13 @@
                            (string-downcase b)
                            (if (eq *cli-arch* :arm32) "virt"
                                (string-downcase (symbol-name (symbol-value 'cl-user::*cl-repl-platform*)))))))))
-    (if bare
+    (cond
+      ;; THE WEB IMAGE (mvm/build-web.lisp, *CLI-ARCH* :X64 for its layout) runs on a JavaScript MVM:
+      ;; no /proc to read, no CPUID or KERNEL op to run (its relocator stops on opcode #x96) -- the
+      ;; build's constants, as before
+      ((boundp 'cl-user::*web-narrow*)
+       (format nil "~%(defun machine-type () ~S)~%(defun machine-version () ~S)~%" m m))
+      (bare
         (concatenate 'string (%arm-part-source)
           (format nil "~%(defun machine-instance () ~S)~%(defun machine-type () ~S)~%" board m)
           (case *cli-arch*
@@ -2200,7 +2206,8 @@
             ((:x64 :i386)
              (concatenate 'string (%x86-cpuid-source)
                (format nil "~%(defun machine-version () (or (%x86-cpu-name) ~S))~%" m)))
-            (t (format nil "(defun machine-version () ~S)~%" m))))
+            (t (format nil "(defun machine-version () ~S)~%" m)))))
+      (t
         (concatenate 'string (%arm-part-source)
           (if (member *cli-arch* '(:x64 :i386))
               (concatenate 'string (%x86-cpuid-source) "
@@ -2285,7 +2292,7 @@
           (hw hw)
           ;; no /proc (the macOS and Windows hosts): an x86 asks CPUID, in user mode
           (t (or (%host-cpu-name) (machine-type))))))
-"))))
+")))))
 
 ;; MODUS_LISP_SPIN_AT spin points inside kernel-main (see %LISP-SPIN-FORM in
 ;; build-cl-repl-common.lisp, which defines the knob).  Other images that build

@@ -3988,7 +3988,20 @@
 (defparameter *68k-hstack-max-depth* 46
   "Handler frames in the fixed area: as many 32-byte frames as fit below the
    hosted globals at #x10000A00 (they end at #x100009C8).  Deeper frames go to
-   the hosted extension; on bare metal the next push is the loud overflow.")
+   the hosted extension; on bare metal the next push is the loud overflow.
+   The bare Mac has no extension, and the compiler pushes frames per nesting
+   level (a one-line DOTIMES compiles 45 deep), so M68K-SET-MAC-MODE moves its
+   fixed area to the free argv range: +68K-MAC-HSTACK-DEPTH+ frames.")
+(defparameter *68k-hframes-off* #x408
+  "The fixed handler frames' offset from M68K-HBASE: #x408, or the bare Mac's
+   +68K-MAC-HFRAMES-OFF+.")
+(defconstant +68k-mac-hframes-off+ #xC000
+  "The bare Mac's handler frames: #x1000C000, in the hosted argv arena's place
+   (a Mac has no argv), above the screen console's text buffer (#x1000A000,
+   8 KB) and up to #x10010000.  In the low block, so zeroed at boot and
+   scanned as roots by the collector.")
+(defconstant +68k-mac-hstack-depth+ 512
+  "The bare Mac's handler frames: 512 x 32 bytes = 16 KB, to #x10010000.")
 (defconstant +68k-hstack-ext-addr+ #x10005600
   "Hosted: the extension's address (0 until the first push past the fixed area
    reserves it).  In the low block, which the heap's anonymous mapping zeroes
@@ -5737,7 +5750,8 @@
     #x0C81 #xFFFF #xFFFE #x6606 #x612E #x222B #x0004 #x6B1E #x43EB #x0020 #x600A
     #xB091 #x6204 #xBC91 #x6210 #x5889 #x5381 #x64F2 #x4CDF #x0202 #x023C #x00FE
     #x4E75 #x4CDF #x0202 #x003C #x0001 #x4E75 #x48E7 #xC0E0 #x45EB #x0020 #x42AB
-    #x0004 #x204F #x2279 :8 #x6128 #x207C :11 #x227C :12 #x611A #x4AAB #x0004
+    #x0004 #x204F #x2279 :8 #x614A #x207C :11 #x227C :12 #x613C #x2039 :13 #x0C80
+    :15 #x6306 #x203C :15 #xEB88 #x207C :14 #x43F0 #x0800 #x611A #x4AAB #x0004
     #x6B0E #x200A #x41EB #x0020 #x9088 #xE488 #x2740 #x0004 #x4CDF #x0703 #x4E75
     #xB1C9 #x6422 #x2010 #x5488 #xB087 #x65F4 #xB08D #x64F0 #x24C0 #x220A #x928B
     #x0C81 #x0000 #x0820 #x65E2 #x72FF #x2741 #x0004 #x598A #x4E75))
@@ -5761,7 +5775,10 @@
           (:9 (m68k-emit-long buf ahi))
           (:10 (m68k-emit-long buf alo))
           (:11 (m68k-emit-long buf (+ (m68k-hbase) #x180)))  ; the jmpbuf ...
-          (:12 (m68k-emit-long buf (+ (m68k-hframes-addr) (* 32 *68k-hstack-max-depth*))))
+          (:12 (m68k-emit-long buf (+ (m68k-hbase) #x400)))  ; ... and the scratch
+          (:13 (m68k-emit-long buf (m68k-hdepth-addr)))
+          (:14 (m68k-emit-long buf (m68k-hframes-addr)))     ; the live frames
+          (:15 (m68k-emit-long buf *68k-hstack-max-depth*))
           (t (error "68k cold-alloc: placeholder ~S" w))))))
 
 (defun m68k-cold-close (buf start entry mark)
@@ -6788,8 +6805,8 @@
     #x0008 #x7000 #x6000 #x0004 #x7001 #x4CDF #x0F7E #x4E75 #x41F9 #x7EAD #x000B
     #x6100 #x005E #x2246 #x2479 #x7EAD #x0005 #xB3CA #x6400 #x0018 #x41E9 #xFFFC
     #x6100 #x0048 #x2009 #x2251 #xB3C0 #x6300 #x0006 #x6000 #xFFE6 #x41F9 #x7EAD
-    #x0006 #x6100 #x0030 #x2239 #x7EAD #x0007 #x0C81 #x0000 #x002E #x6300 #x0004
-    #x722E #x41F9 #x7EAD #x0008 #x4A81 #x6700 #x0010 #x6100 #x000E #x41E8 #x0020
+    #x0006 #x6100 #x0030 #x2239 #x7EAD #x0007 #x0C81 #x7EAD #x000D #x6304
+    #x323C #x7EAE #x41F9 #x7EAD #x0008 #x4A81 #x6700 #x0010 #x6100 #x000E #x41E8 #x0020
     #x5381 #x6000 #xFFEE #x4E75 #x48E7 #xF2E0 #x2010 #x4A85 #x6600 #x0028 #x0C80
     #x7EAD #x0009 #x6500 #x00C6 #x0C80 #x7EAD #x000A #x6400 #x00BC #x0280 #xFFFF
     #xFFF0 #x2240 #x7201 #x2341 #x000C #x6000 #x00AA #xB0B9 #x7EAD #x0002 #x6500
@@ -6808,6 +6825,8 @@
      4 the owner map's cell            5 the stack base's cell    6 the jmpbuf's A5
      7 the handler depth's cell        8 the first handler frame's A5
      9 the records    10 their end     11 the caller's-A5 cell   12 the token word
+    13 the handler depth's cap (*68K-HSTACK-MAX-DEPTH*); the word #x7EAE is
+       the same cap as a MOVE.W immediate
    In: D2 bytes wanted, A3 the stream table, A5 the home table, A6 the owner
    map, A1 the caller's A6.  Out: A4 the place, D7 its end, D0 = 0, or D0 = 1
    (nothing fits, or no free record).  Keeps D1-D6, A0-A3.
@@ -6819,7 +6838,7 @@
            d4 = 0; d5 = 0: WALK (mark); d5 = 1: WALK (rewrite); d4 set: fail
    walk:   VISIT the caller's-A5 cell; -4(a1) along the A6 chain from d6 up to
            the stack base (ascending); the jmpbuf's A5; each handler frame's A5
-           (+28, 32 bytes apart, the depth clamped to 46)
+           (+28, 32 bytes apart, the depth clamped to the cap)
    visit:  d0 = (a0).  Mode 0: a pointer into the records marks its record.
            Mode 1: a pointer into the cache, into stream i (the owner map;
            loaded, start <= d0 < end), whose extent up to 64 overlaps
@@ -6828,8 +6847,8 @@
 
 (defun m68k-emit-paged-force (buf force ca5 recs recs-end)
   "Emit +68K-FORCE-CODE+ at FORCE, its placeholders filled."
-  (unless (= *68k-hstack-max-depth* 46)
-    (error "68k paged: FORCE clamps the handler depth to 46, not ~D" *68k-hstack-max-depth*))
+  (unless (< 0 *68k-hstack-max-depth* #x8000)
+    (error "68k paged: FORCE's clamp is a MOVE.W, not ~D" *68k-hstack-max-depth*))
   (let* ((hb (m68k-hbase))
          (r (m68k-reload-token-index))
          (tokw (logior (ash 255 24) (ash (ldb (byte 8 8) r) 16) (ash (ldb (byte 8 0) r) 8)))
@@ -6838,7 +6857,7 @@
     (m68k-emit-label buf force)
     (loop while (< i n)
           do (let ((w (aref code i)))
-               (if (and (= w #x7EAD) (< (1+ i) n) (<= 1 (aref code (1+ i)) 12))
+               (if (and (= w #x7EAD) (< (1+ i) n) (<= 1 (aref code (1+ i)) 13))
                    (let ((k (aref code (1+ i))))
                      (case k
                        (9 (m68k-emit-abs32 buf recs))
@@ -6853,10 +6872,12 @@
                                             (5 (conv-real #x10000058))
                                             (6 (+ hb #x180 28))
                                             (7 (+ hb #x400))
-                                            (8 (+ hb #x408 28))
-                                            (12 tokw)))))
+                                            (8 (+ (m68k-hframes-addr) 28))
+                                            (12 tokw)
+                                            (13 *68k-hstack-max-depth*)))))
                      (incf i 2))
-                   (progn (m68k-emit-word buf w) (incf i)))))))
+                   (progn (m68k-emit-word buf (if (= w #x7EAE) *68k-hstack-max-depth* w))
+                          (incf i)))))))
 
 (defun m68k-emit-paged-alloc (buf alloc count ca5 &optional force)
   "The code cache's FIFO allocator, at ALLOC: D2 = bytes wanted (preserved).
@@ -6924,7 +6945,7 @@
       (m68k-emit-bcc-word buf +68k-cc-ls+ frames)
       (ws #x7200 #xD2BC) (l32 *68k-hstack-max-depth*)
       (m68k-emit-label buf frames)
-      (m68k-emit-move-imm-an buf (+ hb #x408) +68k-a0+)
+      (m68k-emit-move-imm-an buf (m68k-hframes-addr) +68k-a0+)
       (let ((fl (mvm-make-label)))
         (m68k-emit-label buf fl)
         (ws #x4A81) (m68k-emit-beq buf fdone)
@@ -7032,7 +7053,7 @@
       (ws #x7C4A) (m68k-emit-move-imm-an buf (+ hb #x180) +68k-a0+)   ; 'J'
       (ws #x2028 #x001C) (m68k-emit-bsr buf one)
       (ws #x7C48 #x2239) (l32 (+ hb #x400))                      ; 'H', D1 = depth
-      (m68k-emit-move-imm-an buf (+ hb #x408) +68k-a0+)
+      (m68k-emit-move-imm-an buf (m68k-hframes-addr) +68k-a0+)
       (let ((fl (mvm-make-label)) (fd (mvm-make-label)))
         (m68k-emit-label buf fl)
         (ws #x4A81) (m68k-emit-beq buf fd)
@@ -7702,7 +7723,7 @@
 (defun m68k-jmpbuf-addr ()     (+ (m68k-hbase) #x180))
 (defun m68k-lj-scratch-addr () (+ (m68k-hbase) #x300))
 (defun m68k-hdepth-addr ()     (+ (m68k-hbase) #x400))
-(defun m68k-hframes-addr ()    (+ (m68k-hbase) #x408))
+(defun m68k-hframes-addr ()    (+ (m68k-hbase) *68k-hframes-off*))
 
 (defun m68k-emit-copy-words (buf from-an to-an)
   "Copy the 7 jmpbuf longwords from 0(FROM-AN) to 0(TO-AN) through D1."
@@ -7891,6 +7912,7 @@
    the first :set-nargs, which precedes EVERY call, so the first function call in
    the image dies rather than something subtle later."
   (setf *68k-linux-mode* (and on t))
+  (setf *68k-hstack-max-depth* 46 *68k-hframes-off* #x408)
   (setf *68k-globals-base* (if on *68k-hosted-globals-base* #x00600000)))
 
 (defun m68k-set-mac-mode (on)
@@ -7898,6 +7920,8 @@
    map and convention slots, with the Mac's service traps.  Linux mode off."
   (setf *68k-linux-mode* nil)
   (setf *68k-mac-mode* (and on t))
+  (setf *68k-hstack-max-depth* (if on +68k-mac-hstack-depth+ 46)
+        *68k-hframes-off* (if on +68k-mac-hframes-off+ #x408))
   (setf *68k-globals-base* (if on (conv-real *68k-hosted-globals-base*) #x00600000)))
 
 (defun install-68k-translator ()

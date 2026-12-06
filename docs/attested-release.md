@@ -85,7 +85,7 @@ To do:
 - [ ] reproducibility proved for every target: Darwin AArch64 (in progress), the other hosted
       CLIs, every bare-metal image
 - [ ] no external tools in any output's build:
-  - [ ] macOS: a Mach-O writer and ad-hoc signer in Lisp, and the C wrapper's job (host/macos/)
+  - [ ] macOS: a Mach-O writer and ad-hoc signer in Lisp, and the C wrapper's job (vessel's host/macos/)
         done in modus-emitted code
   - [ ] 68k boot blocks and loader assembled by modus (today binutils)
   - [ ] PC boot: a BIOS boot sector and loader of our own (today GRUB, xorriso, mtools)

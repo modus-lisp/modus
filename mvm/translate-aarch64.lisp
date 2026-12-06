@@ -2995,7 +2995,7 @@
 
 (defconstant +a64-darwin-sys-set-thread-delta+ 1000
   "Pseudo-syscall number the Darwin host shim answers by storing x0 in the
-   reserved pthread key (host/macos/modus-shim.c).  Past every Linux number.")
+   reserved pthread key (vessel's host/macos/modus-shim.c).  Past every Linux number.")
 
 (defconstant +a64-stw-flag-addr+ #x10000FC8
   "The region-0 stop-the-world flag: 0, or the collecting thread's token.
@@ -8565,7 +8565,7 @@
 ;;; counts); the code below is the same protocol with DMB ISH where x86 has
 ;;; MFENCE / XCHG.  The syscall is the Linux aarch64 futex (98), which the
 ;;; Darwin shim turns into os_sync_wait_on_address / os_sync_wake_by_address
-;;; (host/macos/modus-shim.c DX-FUTEX), so macOS hosting takes this path too.
+;;; (vessel's host/macos/modus-shim.c DX-FUTEX), so macOS hosting takes this path too.
 ;;; BARE METAL keeps the YIELD-hint spin: there is no kernel to wait in.
 (defconstant +a64-stw-csleep-off+ #xC0)
 (defconstant +a64-stw-rsleep-off+ #xC8)

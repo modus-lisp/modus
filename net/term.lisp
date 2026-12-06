@@ -1,6 +1,5 @@
 ;;;; term.lisp -- THE WIRE FORMAT: how a term (nil, fixnum, cons, string, symbol, vector, bignum, double)
-;;;; becomes bytes and back.  Actor messages use it (net/actors.lisp), and so does the iOS bridge (the Swift
-;;;; side reads and writes the same bytes: host/ios/swift/Term.swift).
+;;;; becomes bytes and back.  Actor messages use it (net/actors.lisp).
 ;;;;
 ;;;; The caller provides DECODE-PTR-ADDR: the address of the 8-byte cell that holds the decoder's read
 ;;;; position (the staging buffer's cursor in the actor path; a cell of the caller's own elsewhere).  A

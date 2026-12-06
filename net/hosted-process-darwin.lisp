@@ -24,7 +24,7 @@
 ;;;; it from registers and exits 127 when it ends.  A failed chdir or execve ends it.
 ;;;;
 ;;;; AND THE CHILD MUST HAVE THE CODE THAT RUNS IT.  The macOS host maps the image's code
-;;;; with VM_INHERIT_NONE (host/macos/modus-shim.c, mach_vm_remap), so a fork child has no
+;;;; with VM_INHERIT_NONE (vessel's host/macos/modus-shim.c, mach_vm_remap), so a fork child has no
 ;;;; image code at all and dies the instant fork returns into it (SIGILL, measured: every
 ;;;; child, status 132).  So before forking the image marks its own code range
 ;;;; VM_INHERIT_COPY with minherit(2) (250): the child then gets the same signed pages.

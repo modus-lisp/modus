@@ -3,7 +3,7 @@
 ;;; hosted-sockets-post.lisp is the x86-64 floor: its syscall numbers are x86-64's
 ;;; (socket 41, bind 49, fcntl 72, poll 7), and it is left out of the AArch64 build.  The
 ;;; AArch64 generic ABI numbers these differently (socket 198, bind 200, fcntl 25, ppoll
-;;; 73), which is what the Darwin shim (host/macos/modus-shim.c) serves.  This file is the
+;;; 73), which is what the Darwin shim (vessel's host/macos/modus-shim.c) serves.  This file is the
 ;;; same floor under those numbers, with the same names and contracts, and it is baked into
 ;;; the AArch64 CLI only (mvm/build-cli-common.lisp).
 ;;;

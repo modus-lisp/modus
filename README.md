@@ -114,7 +114,7 @@ on four, and is checked against SBCL byte for byte.
 | RV32 / RV64 | `mvm/build-riscv32-cli.lisp`, `mvm/build-riscv64-cli.lisp` | 21,681 / 21,681 |
 | 68k     | `mvm/build-68k-cli.lisp` (FPU or soft-float)               | loads alexandria, cl-ppcre |
 | Windows x86-64 | `mvm/build-win64-cli.lisp` (a PE32+ console program, docs/win64.md) | not swept |
-| macOS AArch64  | `mvm/build-aarch64-cli.lisp` with `MODUS_DARWIN=1`, wrapped by `mvm/build-macos-cli.lisp` (a signed Mach-O, no Apple toolchain, docs/macos-hosting.md) | not swept |
+| macOS AArch64  | `mvm/build-aarch64-cli.lisp` with `MODUS_DARWIN=1`, wrapped by vessel's `host/build/build-macos-cli.lisp` (a signed Mach-O, no Apple toolchain, docs/macos-hosting.md) | not swept |
 
 The non-x86-64 Linux ports run under `qemu-*-static`; `scripts/allarch-ansi.sh` sweeps
 them (one to two hours each, so outside the half-hour gate).

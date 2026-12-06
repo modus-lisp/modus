@@ -12,7 +12,7 @@ Released binaries live in the dist repository, `modus-lisp/dist`, under `bin/REL
 | `modus-windows-x64.exe` | the same image as a Windows PE32+ console program (`mvm/build-win64-cli.lisp`) |
 | `modus-builder-linux-x64` | the CLI with the image-building tooling in it (`MODUS_BUILDER=1`): this one runs builds |
 | `modus-builder-windows-x64.exe` | the same, for Windows |
-| `modus-macos-arm64` | the CLI for macOS on Apple silicon: the Darwin image (`mvm/build-aarch64-cli.lisp`, `MODUS_DARWIN=1`) in a signed Mach-O that `mvm/build-macos-cli.lisp` writes, with no Apple toolchain (docs/macos-hosting.md) |
+| `modus-macos-arm64` | the CLI for macOS on Apple silicon: the Darwin image (`mvm/build-aarch64-cli.lisp`, `MODUS_DARWIN=1`) in a signed Mach-O that vessel's `host/build/build-macos-cli.lisp` writes, with no Apple toolchain (docs/macos-hosting.md) |
 | `modus-RELEASE.zip` | one folder: the three CLIs, `desk` and `repl` launchers for Windows (`.cmd`), Linux (`.sh`) and macOS (`.command`), and every modus-lisp repository's source under `src/` (`scripts/make-release-zip.lisp`, cram's deterministic zip writer: SBCL and modus give the same bytes).  It replaces `modus.com`, the one-file polyglot of 20261123-26, withdrawn because Windows Defender flags it |
 | `modus-kiln-windows-x64.exe` | the Windows builder with kiln and its git (cairn) appended as source (`kiln/boot/bundle.lisp`), so `--kiln sync` and `--kiln windows` work with nothing else installed |
 | `SHA256SUMS` | every file's SHA-256 |
@@ -47,7 +47,7 @@ MODUS_DARWIN=1 MODUS_CODE_BASE=7000010000 MODUS_CONV_DELTA=7040000000 \
   MODUS_HEAP_BASE=7080000000 MODUS_JIT_ARENA_BASE=7100000000 MODUS_CLI_OUT=modus-darwin.elf \
   ./modus-builder-linux-x64 --dynamic-space-size 16384 --script mvm/build-aarch64-cli.lisp
 MODUS_NATRIUM=../natrium MODUS_MACOS_IMAGE=modus-darwin.elf MODUS_MACOS_OUT=modus-macos \
-  ./modus-builder-linux-x64 --dynamic-space-size 16384 --script mvm/build-macos-cli.lisp
+  ./modus-builder-linux-x64 --dynamic-space-size 16384 --script ../vessel/host/build/build-macos-cli.lisp
 # the release zip (TREE: every org repo's `git archive` side by side, as RELEASE.md lists;
 # BIN: the three CLIs)
 ./modus --script scripts/make-release-zip.lisp --release RELEASE --tree TREE/ --bin BIN/
@@ -81,13 +81,13 @@ next, and CCL can check the result.
 
 The tree it runs in, the `MODUS_*` environment variables (each is listed in the image:
 `(modus:image-configuration)`), and nothing else: no network, and no files outside the tree.
-The hosted CLIs need nothing from `modus-lisp/vessel`; the bare-metal images do, through
-`MODUS_VESSEL` or `.vessel/`.
+The Linux and Windows CLIs need nothing from `modus-lisp/vessel`; the bare-metal images do, through
+`MODUS_VESSEL` or `.vessel/`, and so does the macOS CLI: its host -- the Mach-O around the image, the shim
+that answers its syscalls on Darwin, the compiler, writer and signer that make it -- is vessel's (`host/`),
+run from this tree, which it builds the image from.
 
 ## What is not here yet
 
-- **The macOS GUI.**  The CLI's Mach-O is written by modus (`mvm/build-macos-cli.lisp`); the
-  windowed `.app` (`host/macos/build-macos.sh IMAGE OUT gui`) still needs Apple's toolchain.
 - **AArch64 builders.**  The builders are x86-64; an AArch64 one (Linux, then macOS) follows
   the same recipe with `mvm/build-aarch64-cli.lisp`.
 

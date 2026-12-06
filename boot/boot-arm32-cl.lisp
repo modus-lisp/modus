@@ -106,7 +106,39 @@
                              ;; above a 118 MB heap
                              (#x0C000000 #x0F600000) (#x0C100000 #x0F700000) (#x0C200000 #x0F800000)
                              (#x0C300000 #x0F900000) (#x0C400000 #x0FA00000) (#x0C500000 #x0FB00000)
-                             (#x0C600000 #x0FC00000) (#x0C700000 #x0FD00000)))))
+                             (#x0C600000 #x0FC00000) (#x0C700000 #x0FD00000)))
+    ;; A Kindle Paperwhite 4 (2018): an NXP i.MX6SLL -- a CORTEX-A9 (ARMv7, VFPv3; no hardware
+    ;; divide, :IDIV NIL; no generic timer, so the clock is GPT1: (:GPT PA HZ), which the stub
+    ;; starts on the 32 kHz reference prescaled to HZ, its CCM gates opened), 512 MB at
+    ;; #x80000000, UART1 at #x02020000 (an i.MX UART, :UART :IMX), the EPDC at #x020F4000,
+    ;; the A9 MPCore's GIC (distributor #x00A01000, CPU interface #x00A00100, :GICC) -- AIPS-1's
+    ;; first megabyte and the MPCore page.  (Mainline Linux arch/arm/boot/dts/nxp/imx/imx6sll.dtsi
+    ;; and drivers/clk/imx/clk-imx6sll.c for the numbers.)  Build with MODUS_ARM32_RAM_MB=496: the
+    ;; top 16 MB of RAM are the EPDC's, outside the heap -- the frame (2 MB at #x9F000000), the
+    ;; working buffer (4 MB at #x9F200000) and the waveform (5 MB at #x9F600000; vessel
+    ;; kernel/kindle/kindle-epdc.lisp).  :SNVS T: the secure RTC is there to read.
+    ;; :LOW-MAPS: AIPS-1's first MB, the MPCore page and those eleven sections, where MEM-REF
+    ;; reaches them.
+    (:kindle      :v7 t   :idiv nil :ram-pa #x80000000 :uart-pa #x02020000 :uart :imx
+                  :clock (:gpt #x02098000 1024) :gicc #x00A00100 :snvs t
+                  :low-maps #1=((#x0E000000 #x02000000)
+                                (#x0EC00000 #x00A00000)                                  ; the GIC
+                                (#x0E100000 #x9F000000) (#x0E200000 #x9F100000)          ; frame
+                                (#x0E300000 #x9F200000) (#x0E400000 #x9F300000)          ; working
+                                (#x0E500000 #x9F400000) (#x0E600000 #x9F500000)          ;  buffer
+                                (#x0E700000 #x9F600000) (#x0E800000 #x9F700000)          ; waveform
+                                (#x0E900000 #x9F800000) (#x0EA00000 #x9F900000) (#x0EB00000 #x9FA00000)))
+    ;; Its stand-in: QEMU's sabrelite, an i.MX6Q -- the same Cortex-A9 (SDIV undefined, no generic
+    ;; timer), A9 GIC, UART1 and GPT1, and no SNVS (an access faults).  Its RAM starts at
+    ;; #x10000000; with -m 2560 it reaches #xAFFFFFFF, so the stand-in uses the PW4's own R,
+    ;; #x80000000, and RAM_MB 496: the same layout as the device.  (A low R does not work today: at
+    ;; #x10000000 the stub's identity section for the MMU switch lands on the heap's low block, and
+    ;; at #x20000000 the heap came out with the allocator pointing into the image -- open.)  The
+    ;; harness loads the image at R + #x10000 with QEMU's generic loader, not -kernel (which would
+    ;; put it at RAM's base): vessel tools/kindle/bare-harness.py.
+    (:kindle-sabrelite :v7 t :idiv nil :ram-pa #x80000000 :uart-pa #x02020000 :uart :imx
+                  :clock (:gpt #x02098000 1024) :gicc #x00A00100 :snvs nil
+                  :low-maps #1#)))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))
@@ -152,9 +184,13 @@
   "The bare clock for translate-arm32's traps #x0310 / #x0311: :GENERIC (the
    ARMv7 generic timer) or (:SP804 VA HZ) -- a free-running down-counter at VA
    ticking HZ times a second (the Pi reads its BCM2835 system timer the same
-   way)."
+   way).  A board's (:GPT PA HZ) -- an i.MX GPT the stub starts at HZ -- is an
+   (:UP-COUNTER VA HZ) on its counter register (+#x24)."
   (let ((c (arm32-cl-board :clock)))
-    (if (consp c) (list* (first c) (arm32-cl-dev-map (second c)) (cddr c)) c)))
+    (cond ((and (consp c) (eq (first c) :gpt))
+           (list :up-counter (arm32-cl-dev-map (+ (second c) #x24)) (third c)))
+          ((consp c) (list* (first c) (arm32-cl-dev-map (second c)) (cddr c)))
+          (t c))))
 (defconstant +arm32-cl-stack-top+ #x0F000000 "Grows down.")
 (defconstant +arm32-cl-vars-va+   #x1000
   "The stub's variables (VA = PA - R, in the image's section map).  Read them with
@@ -731,7 +767,57 @@
 
       ;; =================================================================
       (here skip)
+      ;; ---- 00. out of HYP, into SVC.  QEMU enters some boards' kernels at EL2 (mcimx6ul-evk
+      ;;      does: PSR mode #x1A), where the MMU this stub programs -- the PL1 regime -- does
+      ;;      nothing, and the jump to the image's VA lands on nothing.  A bootloader that hands
+      ;;      over in SVC (Linux's convention, and the Kindle's) skips this.  ARMv7 boards only.
+      (when v7
+        (let ((svc (lbl)))
+          (w #xE10F0000)                 ; MRS r0, CPSR
+          (w #xE200101F)                 ; AND r1, r0, #0x1F
+          (w #xE351001A)                 ; CMP r1, #0x1A          HYP?
+          (bc +arm-cc-ne+ svc)
+          (w #xE3C0001F)                 ; BIC r0, r0, #0x1F
+          (w #xE38000D3)                 ; ORR r0, r0, #0xD3      SVC, IRQ and FIQ masked
+          (w #xE16FF000)                 ; MSR SPSR_cxsf, r0      (SPSR_hyp: we are in HYP;
+                                         ;  the banked form is UNDEFINED from HYP itself)
+          (w #xE28FE004)                 ; ADD lr, pc, #4         -> past the ERET
+          (w #xE12EF30E)                 ; MSR ELR_hyp, lr
+          (w #xE160006E)                 ; ERET
+          (here svc)))
       (arm32-mov buf +arm-r11+ +arm-r2+)                         ; the DTB
+      ;; ---- 0. an i.MX UART on, if nothing before us turned it on (QEMU's is off out of reset;
+      ;;      a bootloader's stays as it set it, baud and all): UCR1.UARTEN, UCR2's TXEN RXEN SRST
+      (when (eq (arm32-cl-board :uart) :imx)
+        (imm +arm-r1+ (arm32-cl-board :uart-pa))
+        (arm32-ldr buf +arm-r0+ +arm-r1+ #x80)
+        (arm32-orr-imm buf +arm-r0+ +arm-r0+ 0 1)
+        (arm32-str buf +arm-r0+ +arm-r1+ #x80)
+        (arm32-ldr buf +arm-r0+ +arm-r1+ #x84)
+        (arm32-orr-imm buf +arm-r0+ +arm-r0+ 0 #x27)              ; SRST RXEN TXEN, WS (8 bits)
+        (arm32-str buf +arm-r0+ +arm-r1+ #x84))
+      ;; ---- 0'. an i.MX GPT as the clock (:CLOCK (:GPT PA HZ)): its CCM gates open (CCGR1,
+      ;;      gpt1_bus bits 21:20 and gpt1_serial 23:22: clk-imx6sll.c), then counting the 32 kHz
+      ;;      reference (CKIL, CLKSRC 4) prescaled to HZ, free-running, on in WAIT and STOP -- before
+      ;;      anything reads the time.  One word access each (the GPT takes a half-word write as a
+      ;;      whole one).
+      (let ((c (arm32-cl-board :clock)))
+        (when (and (consp c) (eq (first c) :gpt))
+          (imm +arm-r1+ #x020C406C)                                ; CCM_CCGR1
+          (arm32-ldr buf +arm-r0+ +arm-r1+ 0)
+          (arm32-orr-imm buf +arm-r0+ +arm-r0+ 6 #xF)                ; #x00F00000 (#xF ROR 12)
+          (arm32-str buf +arm-r0+ +arm-r1+ 0)
+          (imm +arm-r1+ (second c))
+          (arm32-mov-imm buf +arm-r0+ 0 0)
+          (arm32-str buf +arm-r0+ +arm-r1+ 0)                      ; CR: stopped
+          (imm +arm-r0+ (1- (floor 32768 (third c))))
+          (arm32-str buf +arm-r0+ +arm-r1+ 4)                      ; PR: 32768 / HZ
+          (imm +arm-r0+ #x3F)
+          (arm32-str buf +arm-r0+ +arm-r1+ 8)                      ; SR: all clear
+          (imm +arm-r0+ (logior #x100 #x200 #x28 #x2))             ; CLKSRC 32k, FRR, WAIT/STOPEN, ENMOD
+          (arm32-str buf +arm-r0+ +arm-r1+ 0)
+          (imm +arm-r0+ (logior #x100 #x200 #x28 #x2 #x1))         ; ... EN
+          (arm32-str buf +arm-r0+ +arm-r1+ 0)))
       ;; ---- 1. the VFP (off out of reset; see boot-arm32.lisp's raspi2b entry)
       ;;      ARMv7, and an ARMv6 board with one (:VFP, the iPhone's ARM1176JZF-S: VFPv2,
       ;;      every VFP instruction translate-arm32 emits); the ARMv5 boards have none,

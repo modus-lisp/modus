@@ -321,6 +321,49 @@
           (%font-bytes-defun "IPDESK-FONT-BYTES") (mvm-text "iphone/iphone-desk.lisp")
           (mvm-text "iphone/iphone-payload.lisp")))
 
+(defun %kindle-board-p ()
+  "Board kindle (a PW4) or its QEMU stand-in kindle-sabrelite."
+  (and *cl-repl-arm32-p*
+       (member (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") '("kindle" "kindle-sabrelite")
+               :test #'string-equal)))
+
+(defun %kindle-text ()
+  "The Kindle's bare desk (vessel kernel/kindle/): kindle-fb.lisp, glass's station clock with its
+   GLASS: framebuffer calls made KDFB- ones, the two KFNT fonts as hex (MODUS_KINDLE_FONT and
+   MODUS_KINDLE_BIG_FONT, made by vessel host/kindle/make-font.lisp -- vessel tools/kindle/build-bare.sh
+   makes both and the image), kindle-draw.lisp, kindle-epdc.lisp, kindle-bare.lisp."
+  (flet ((font-hex (var)
+           (let ((path (sb-ext:posix-getenv var)))
+             (unless (and path (plusp (length path)))
+               (error "board kindle: ~A must name a KFNT font (vessel host/kindle/make-font.lisp)" var))
+             (with-open-file (in path :element-type '(unsigned-byte 8))
+               (let ((out (make-string (* 2 (file-length in)))))
+                 (dotimes (i (file-length in) out)
+                   (let ((b (read-byte in)))
+                     (setf (char out (* 2 i)) (char "0123456789ABCDEF" (ash b -4))
+                           (char out (1+ (* 2 i))) (char "0123456789ABCDEF" (logand b 15))))))))))
+    (format nil "~%~A~%~A~%~A~%(defun kd-font-small-hex () ~S)~%(defun kd-font-big-hex () ~S)~%~A~%~A~%~A~%"
+            ;; the board's facts the desk needs -- as boot/boot-arm32-cl.lisp's rows have them (this
+            ;; text is made before that file is loaded): both boards' GIC CPU interface is the A9
+            ;; MPCore's #x00A00100 (VA #x0EC00100, the MPCore page mapped at #x0EC00000); only the
+            ;; PW4 has the SNVS RTC (the sabrelite faults on it)
+            (format nil "(defconstant +kb-gicc+ #x0EC00100 \"The GIC's CPU interface (the board's :GICC).\")~%~
+                         (defconstant +kb-snvs-p+ ~S \"T where the SNVS RTC is there to read.\")~%"
+                    (string-equal (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "kindle"))
+            (mvm-text "kindle/kindle-fb.lisp")
+            (%kindle-glass-clock-text)
+            (font-hex "MODUS_KINDLE_FONT") (font-hex "MODUS_KINDLE_BIG_FONT")
+            (mvm-text "kindle/kindle-draw.lisp")
+            (mvm-text "kindle/kindle-epdc.lisp")
+            (mvm-text "kindle/kindle-bare.lisp"))))
+
+(defun %kindle-glass-clock-text ()
+  "glass's station clock with KDFB- for GLASS: (the prefix kindle-fb.lisp defines)."
+  (let ((text (%glass-station-clock-text)))
+    (loop for i = (search "psfb-" text) while i
+          do (setf text (concatenate 'string (subseq text 0 i) "kdfb-" (subseq text (+ i 5)))))
+    text))
+
 (defun %glass-station-clock-text ()
   "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
    checkout), its IN-PACKAGE dropped and its GLASS: framebuffer calls made PSFB- ones (the board's
@@ -1014,6 +1057,7 @@
     (if (%psion-board-p) (%psion-text) "")
     (if (%nokia-board-p) (%nokia-text) "")
     (if (%iphone-board-p) (%iphone-text) "")
+    (if (%kindle-board-p) (%kindle-text) "")
     ;; A board net build carries net/usb-hid-split.lisp, which is spliced
     ;; BEFORE this text: its console must be bound HERE, after serial-repl's
     ;; seam defaults, or the defaults win (last-defun-wins).  Read off the
@@ -2825,6 +2869,11 @@
            (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "iphone3g"))
   (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
   (format t "~&;; CONSOLE: the iPhone 3G's desk, 8x8 font, beside UART0 (iphone/iphone-desk.lisp)~%"))
+
+;; The Kindle's bare desk draws every WRITE-CHAR-SERIAL in its console too (vessel kernel/kindle/kindle-bare.lisp).
+(when (%kindle-board-p)
+  (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
+  (format t "~&;; CONSOLE: the Kindle's e-ink desk, IosevkaTerm, beside UART1 (vessel kernel/kindle/kindle-bare.lisp)~%"))
 
 ;; The PC console draws every WRITE-CHAR-SERIAL on the screen too.
 (when (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*)
@@ -5140,6 +5189,15 @@
         (funcall (intern "ARM32-CL-UART-VA" "MODUS.MVM")))
   (setf (symbol-value (intern "*ARM32-UART-KIND*" "MODUS.MVM"))
         (funcall (intern "ARM32-CL-UART-KIND" "MODUS.MVM")))
+  ;; a board whose ARMv7 core has no divide instruction (:IDIV NIL: the Cortex-A9);
+  ;; MODUS_ARM32_IDIV=0 / 1 overrides the board (=0 on virt tries the software divide on a v7 core)
+  (setf (symbol-value (intern "*ARM32-HW-DIVIDE*" "MODUS.MVM"))
+        (let ((env (sb-ext:posix-getenv "MODUS_ARM32_IDIV"))
+              (cell (member :idiv (cdr (assoc (symbol-value (intern "*ARM32-CL-BOARD*" "MODUS.MVM"))
+                                              (symbol-value (intern "*ARM32-CL-BOARDS*" "MODUS.MVM")))))))
+          (cond ((and env (plusp (length env))) (not (string= env "0")))
+                (cell (and (second cell) t))
+                (t t))))
   (setf (symbol-value (intern "*ARM32-CL-CLOCK*" "MODUS.MVM"))
         (funcall (intern "ARM32-CL-CLOCK" "MODUS.MVM")))
   (format t "~&;; arm32 board: ~(~A~), ~:[ARMv5, soft float~;ARMv7, VFP~]~%"

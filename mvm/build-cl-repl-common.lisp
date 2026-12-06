@@ -4689,9 +4689,12 @@
   (setq *modus-runtime-macros* nil)
   (compact-names)
 "
-        (if (%nokia-board-p) "  (%opcode-vecs)
+        (if (%nokia-board-p) "  (%nokia-fb-pool-fill 104 104 2)
+  (%opcode-vecs)
   (setq *opcode-table* nil)
   (%nokia-cold-syms-cut)
+  (%nokia-warm-up)
+  (setq *mvm-eval-cache* nil)
   (%nokia-cold-names-drop)
   (%nokia-cold-fns-cut)
 " "")

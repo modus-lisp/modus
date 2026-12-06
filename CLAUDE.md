@@ -1,6 +1,24 @@
 # Modus
 
-Modus is a self-hosting bare-metal Lisp operating system. It compiles Lisp to native code via the MVM (Modus Virtual Machine) — a portable virtual ISA with translators for 9 CPU architectures. The system runs SSH servers, handles USB devices, and supports cooperative actor-based concurrency, all on bare metal with no OS underneath.
+**Orientation.**  Modus is a self-hosting Common Lisp: a hosted `modus` command on Linux
+(six CPUs), Windows x86-64 and macOS AArch64, and bare-metal images for four architectures,
+all from one compiler targeting the MVM virtual ISA.  This file is the engineering log for
+the compiler, runtime and ports: long, dated, and read by section, not end to end.  Start
+from what you are doing:
+
+- **Using Modus, or helping someone who is:** README.md ("Get it", "Coming from SBCL").
+  Downloads are dated folders in modus-lisp/dist `bin/`, not GitHub Releases; the release zip
+  has a REPL launcher per OS.  Windows: docs/win64.md, and kiln's README for `--kiln sync`.
+- **Working in another org repo:** org/AGENTS.md (search before writing; canonical homes)
+  and org/CATALOG.md.
+- **Building or changing Modus:** README.md "Building and running", docs/building.md, then
+  the sections below.  Bare-metal drivers are moving to vessel (next section).
+
+Hosted Modus deliberately differs from SBCL in places a REPL user meets first (no `(exit)`
+in CL-USER, no retained source or docstrings, no `interrupt-thread`); README.md "Coming from
+SBCL" lists them.  Keep that table true when you change one.
+
+Modus began as a bare-metal Lisp operating system, and much of this file comes from then: it runs SSH servers, handles USB devices, and supports cooperative actor-based concurrency, all on bare metal with no OS underneath.
 
 **Concurrency, as of 2026-08: two models, and which one you get depends on the
 target.** Bare metal is still the cooperative actor scheduler described above.

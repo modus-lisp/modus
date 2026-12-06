@@ -37,29 +37,49 @@
   "When T, emit ARMv7-A instructions (SDIV, MOVW/MOVT, DMB, LDREX/STREX).
    When NIL (default), emit ARMv5 instructions (software divide, SWP, MCR fence).")
 
+(defvar *arm32-hw-divide* t
+  "With *ARM32-V7*: T emits SDIV for division (the Cortex-A7 and -A15 have it, and QEMU virt's);
+   NIL calls the software divide routine, as ARMv5 does -- the Cortex-A9 has no hardware divide
+   (QEMU's cortex-a9 makes SDIV an undefined instruction, as the chip does), so an ARMv7 image for
+   one (board kindle: the i.MX6SLL) must not use it.  Set from the board's :IDIV.")
+
+(defun arm32-hw-div-p () (and *arm32-v7* *arm32-hw-divide*))
+
 (defvar *arm32-uart-override* nil
   "When non-NIL, use this UART base address instead of the default.")
 
 (defvar *arm32-uart-kind* :pl011
-  "The bare console UART's register layout: :PL011 (data at +0, UARTFR at +#x18, RXFE bit 4,
-   no transmit wait) or :SAMSUNG (the S3C/S5L UART of the iPhone's S5L8900: UTRSTAT at +#x10
-   -- bit 0 a byte received, bit 1 the transmit buffer empty -- UTXH at +#x20, URXH at +#x24,
-   and the transmitter waited for, as the real chip needs with its FIFO off).")
+  "The bare console UART's register layout:
+   :PL011    data at +0, UARTFR at +#x18 (RXFE bit 4), no transmit wait.
+   :SAMSUNG  the S3C/S5L UART of the iPhone's S5L8900: UTRSTAT at +#x10 -- bit 0 a byte received,
+             bit 1 the transmit buffer empty -- UTXH at +#x20, URXH at +#x24, and the transmitter
+             waited for, as the real chip needs with its FIFO off.
+   :IMX      NXP i.MX (the Kindle's i.MX6SLL; QEMU's sabrelite): UTXD at +#x40 (a word store),
+             URXD at +0 (data in bits 0-7), USR2 at +#x98 (RDR bit 0), UTS at +#xB4 (TXFULL bit 4):
+             an i.MX UART drops what is written while its FIFO is full, so writes wait for room.")
 
 (defconstant +arm32-mmio-scratch+ #x1300
   "Bare arm32: MMIO-DO-READ32 / -WRITE32's words, the address at +0 and the value at +8, in the
    boot stub's variable page (boot-arm32-cl's +ARM32-CL-VARS-VA+ #x1000, past its variables).")
 
-(defun arm32-uart-tx-off () (if (eq *arm32-uart-kind* :samsung) #x20 0))
+(defun arm32-uart-tx-off ()
+  (case *arm32-uart-kind* (:samsung #x20) (:imx #x40) (t 0)))
 
 (defun arm32-emit-uart-tx-wait (buf base scratch)
   "Wait until the UART at BASE can take a byte (SCRATCH clobbered); nothing for a PL011."
-  (when (eq *arm32-uart-kind* :samsung)
-    (let ((top (mvm-make-label)))
-      (arm32-emit-label buf top)
-      (arm32-ldr buf scratch base #x10)                         ; UTRSTAT
-      (arm32-dp-imm buf +arm-dp-tst+ 0 scratch 0 2 :s 1)        ; transmit buffer empty?
-      (arm32-b-cond buf +arm-cc-eq+ top))))
+  (case *arm32-uart-kind*
+    (:samsung
+     (let ((top (mvm-make-label)))
+       (arm32-emit-label buf top)
+       (arm32-ldr buf scratch base #x10)                         ; UTRSTAT
+       (arm32-dp-imm buf +arm-dp-tst+ 0 scratch 0 2 :s 1)        ; transmit buffer empty?
+       (arm32-b-cond buf +arm-cc-eq+ top)))
+    (:imx
+     (let ((top (mvm-make-label)))
+       (arm32-emit-label buf top)
+       (arm32-ldr buf scratch base #xB4)                         ; UTS
+       (arm32-dp-imm buf +arm-dp-tst+ 0 scratch 0 #x10 :s 1)     ; TXFULL?
+       (arm32-b-cond buf +arm-cc-ne+ top)))))
 
 (defvar *arm32-labels-ht* nil
   "Global hash table for ARM32 label positions (avoids buf corruption).")
@@ -1958,8 +1978,10 @@
               (arm32-load-imm32 buf +arm-lr+ (arm32-uart-base))
               (arm32-emit-uart-tx-wait buf +arm-lr+ +arm-r12+)
               (arm32-asr-imm buf +arm-r12+ +arm-r0+ 1)
-              ;; STRB r12, [r14, #0] (UTXH, +#x20, on a Samsung UART)
-              (arm32-strb buf +arm-r12+ +arm-lr+ (arm32-uart-tx-off)))
+              ;; STRB r12, [r14, #0] (UTXH, +#x20, on a Samsung UART); an i.MX's UTXD takes a word
+              (if (eq *arm32-uart-kind* :imx)
+                  (arm32-str buf +arm-r12+ +arm-lr+ (arm32-uart-tx-off))
+                  (arm32-strb buf +arm-r12+ +arm-lr+ (arm32-uart-tx-off))))
              ((= code #x0301)
               ;; Serial read: poll PL011 UART until byte available,
               ;; return tagged fixnum char in r0.
@@ -1969,19 +1991,25 @@
               ;; Poll loop: LDRB r12, [r14, #0x18]  (read UARTFR)
               (let ((poll-label (mvm-make-label)))
                 (arm32-emit-label buf poll-label)
-                (if (eq *arm32-uart-kind* :samsung)
-                    (progn
-                      ;; UTRSTAT bit 0: a byte received; loop while clear
-                      (arm32-ldrb buf +arm-r12+ +arm-lr+ #x10)
-                      (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 1 :s 1)
-                      (arm32-b-cond buf +arm-cc-eq+ poll-label))
-                    (progn
-                      (arm32-ldrb buf +arm-r12+ +arm-lr+ #x18)
-                      ;; TST r12, #0x10  (test RXFE bit 4)
-                      (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 #x10 :s 1)
-                      ;; BNE poll-label  (loop while RXFE set)
-                      (arm32-b-cond buf +arm-cc-ne+ poll-label))))
-              ;; Read data byte: LDRB r0, [r14, #0] (URXH, +#x24, on a Samsung UART)
+                (case *arm32-uart-kind*
+                  (:samsung
+                   ;; UTRSTAT bit 0: a byte received; loop while clear
+                   (arm32-ldrb buf +arm-r12+ +arm-lr+ #x10)
+                   (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 1 :s 1)
+                   (arm32-b-cond buf +arm-cc-eq+ poll-label))
+                  (:imx
+                   ;; USR2 bit 0 (RDR): a byte received; loop while clear
+                   (arm32-ldr buf +arm-r12+ +arm-lr+ #x98)
+                   (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 #x01 :s 1)
+                   (arm32-b-cond buf +arm-cc-eq+ poll-label))
+                  (t
+                   (arm32-ldrb buf +arm-r12+ +arm-lr+ #x18)
+                   ;; TST r12, #0x10  (test RXFE bit 4)
+                   (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 #x10 :s 1)
+                   ;; BNE poll-label  (loop while RXFE set)
+                   (arm32-b-cond buf +arm-cc-ne+ poll-label))))
+              ;; Read data byte: LDRB r0, [r14, #0] (URXH, +#x24, on a Samsung UART; URXD's low
+              ;; byte, +0, on an i.MX)
               (arm32-ldrb buf +arm-r0+ +arm-lr+ (if (eq *arm32-uart-kind* :samsung) #x24 0))
               ;; Tag as fixnum: LSL r0, r0, #1
               (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1))
@@ -2230,7 +2258,7 @@
                (vb-reg (vreg 2)))
            (arm32-load-vreg buf +arm-r0+ va-reg)
            (arm32-load-vreg buf +arm-r1+ vb-reg)
-           (if *arm32-v7*
+           (if (arm32-hw-div-p)
                ;; ARMv7: hardware SDIV
                (progn
                  (arm32-asr-imm buf +arm-r0+ +arm-r0+ 1)   ; untag dividend
@@ -2249,7 +2277,7 @@
                (vb-reg (vreg 2)))
            (arm32-load-vreg buf +arm-r0+ va-reg)
            (arm32-load-vreg buf +arm-r1+ vb-reg)
-           (if *arm32-v7*
+           (if (arm32-hw-div-p)
                ;; ARMv7: remainder = dividend - (dividend/divisor)*divisor
                (progn
                  (arm32-asr-imm buf +arm-r0+ +arm-r0+ 1)   ; untag dividend
@@ -4520,7 +4548,7 @@
   "What follows the image's resident functions, once: the software divide
    (ARMv5), the collector, the shared routines and stubs made so far, the
    exhausted message, the handler-frame helpers."
-  (unless *arm32-v7*
+  (unless (arm32-hw-div-p)
     (arm32-emit-divmod buf))
   (when *arm32-gc-label*
     (arm32-emit-gc-collector buf))
@@ -4612,7 +4640,7 @@
          (pc 0))
 
     ;; Pre-allocate divmod label (code emitted at end, after all functions)
-    (unless *arm32-v7*
+    (unless (arm32-hw-div-p)
       (setf (arm32-buffer-div-label buf) (mvm-make-label)))
 
     ;; Emit prologue for the main entry

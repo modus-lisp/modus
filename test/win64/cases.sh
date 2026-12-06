@@ -31,11 +31,11 @@ check "jit redefinition" '(defun jg () 1)
 (defun jh () (jg))
 (dotimes (k 100) (jh))
 (defun jg () 2)
-(list :redef (jh))' '(REDEF 2)'
+(list :redef (jh))' '(:REDEF 2)'
 
 # Sockets: a loopback listener, connect, accept, send, receive, close -- one
 # thread, so the connect completes through the backlog.  Same answer as Linux.
-check "socket loopback" '(let* ((l (modus-int::socket-listen 0 4)) (port (modus-int::socket-local-port l)) (c (modus-int::socket-connect 2130706433 port t)) (a (modus-int::socket-accept l)) (out (make-array 5 :element-type (quote (unsigned-byte 8)) :initial-contents (quote (104 101 108 108 111)))) (in (make-array 5 :element-type (quote (unsigned-byte 8))))) (modus-int::socket-send c out 5) (list :sock (> port 0) (modus-int::socket-recv a in 5) (map (quote string) (function code-char) in) (modus-int::socket-close a) (modus-int::socket-close c) (modus-int::socket-close l)))' '(SOCK T 5 "hello" 0 0 0)'
+check "socket loopback" '(let* ((l (modus-int::socket-listen 0 4)) (port (modus-int::socket-local-port l)) (c (modus-int::socket-connect 2130706433 port t)) (a (modus-int::socket-accept l)) (out (make-array 5 :element-type (quote (unsigned-byte 8)) :initial-contents (quote (104 101 108 108 111)))) (in (make-array 5 :element-type (quote (unsigned-byte 8))))) (modus-int::socket-send c out 5) (list :sock (> port 0) (modus-int::socket-recv a in 5) (map (quote string) (function code-char) in) (modus-int::socket-close a) (modus-int::socket-close c) (modus-int::socket-close l)))' '(:SOCK T 5 "hello" 0 0 0)'
 
 # Files, through relative paths in the working directory.
 check "file write+read" '(progn (with-open-file (s "w64-io.txt" :direction :output :if-exists :supersede) (write-line "hello file" s)) (with-open-file (s "w64-io.txt") (list (read-line s) (file-length s))))' '("hello file" 11)'
@@ -47,6 +47,6 @@ script "--script a file" w64-script.lisp '42'
 
 # A drive-letter path: absolute, the drive its first component.  Windows
 # semantics only: elsewhere "C:/x" is a relative path, as it should be.
-check "drive path parse" '(list (namestring (parse-namestring "C:/x/y.lisp")) (pathname-directory "C:/x/y.lisp"))' '("C:/x/y.lisp" (ABSOLUTE "C:" "x"))'
+check "drive path parse" '(list (namestring (parse-namestring "C:/x/y.lisp")) (pathname-directory "C:/x/y.lisp"))' '("C:/x/y.lisp" (:ABSOLUTE "C:" "x"))'
 check "drive path file" "(progn (with-open-file (s \"$WDIR/d.txt\" :direction :output :if-exists :supersede) (write-line \"drive\" s)) (with-open-file (s \"$WDIR/d.txt\") (read-line s)))" '"drive"'
 check "drive truename"  "(namestring (truename \"$WDIR/d.txt\"))" "\"$WDIR/d.txt\""

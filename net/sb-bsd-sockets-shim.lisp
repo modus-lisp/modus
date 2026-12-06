@@ -198,7 +198,13 @@
                 (%sbs-connect-un fd (car address))
                 (%sbs-connect-in fd (%inet-host-order (car address))
                                  (cadr address)))))
-    (if (< r 0) (%sock-signal r) socket)))
+    ;; Winsock says WSAEWOULDBLOCK for a non-blocking connect under way, where Linux says
+    ;; EINPROGRESS; boot-win64 turns it into EAGAIN (11).  A TCP connect has no EAGAIN of its
+    ;; own on Linux, so on an inet socket 11 is the same news: OPERATION-IN-PROGRESS.
+    (cond ((and (= r -11) (not (%local-socket-p socket)))
+           (error 'sb-bsd-sockets:operation-in-progress :errno 115))
+          ((< r 0) (%sock-signal r))
+          (t socket))))
 
 (defun sb-bsd-sockets:socket-close (socket)
   "close(2).  Idempotent: closing an already-closed socket is a no-op rather

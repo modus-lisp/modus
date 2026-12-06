@@ -89,7 +89,17 @@
                   :low-maps ((#x0E000000 #x40000000) (#x0E100000 #x20D00000) (#x0E200000 #x69000000)
                              (#x0E300000 #x82000000) (#x0E400000 #x87000000) (#x0E500000 #x81000000)
                              (#x0D000000 #x10000000) (#x0D100000 #x10100000) (#x0D200000 #x10200000)
-                             (#x0D300000 #x10300000) (#x0E600000 #x20E00000)))))
+                             (#x0D300000 #x10300000) (#x0E600000 #x20E00000)))
+    ;; The iPhone 3G (and the first iPod touch): Samsung's S5L8900, an ARM1176JZF-S (ARMv6;
+    ;; the ARMv5 image runs as is, soft float for now), 128 MB of DRAM at #x08000000 whose
+    ;; top 2 MB hold the LCD's frame buffer (#x0FE00000): build with MODUS_ARM32_RAM_MB=126.
+    ;; Under devos50's qemu-ios (machine iPod-Touch, run with bare=on) the ROM -- pre-stub +
+    ;; image -- loads where iBoot would, #x18000000, and copies the image to R + #x10000.
+    ;; Console: UART0, a Samsung UART (:UART :SAMSUNG -- translate-arm32 *ARM32-UART-KIND*),
+    ;; the dock connector's serial pins on the phone.  Clock: the timer block's 64-bit tick
+    ;; counter, 6 MHz under qemu-ios, >> 7 = 46875 Hz exactly (its own device section).
+    (:iphone3g    :v7 nil :ram-pa #x08000000 :uart-pa #x3CC00000 :uart :samsung
+                  :clock (:s5l-ticks #x3E200000 7 46875))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))
@@ -104,12 +114,25 @@
 
 (defun arm32-cl-v7-p () (arm32-cl-board :v7))
 
+(defun arm32-cl-dev-sections ()
+  "The board's device sections' PAs, mapped one after another from +ARM32-CL-DEV-VA+:
+   the UART's, then the clock's timer's when that is another one (the S5L8900's)."
+  (let ((c (arm32-cl-board :clock)))
+    (remove-duplicates
+     (list* (logand (arm32-cl-board :uart-pa) #xFFF00000)
+            (and (consp c) (list (logand (second c) #xFFF00000))))
+     :from-end t)))
+
 (defun arm32-cl-dev-map (pa)
-  "The VA a device register at PA has: the board's device section at
-   +ARM32-CL-DEV-VA+, the UART's section; another section's PA is an error."
-  (unless (= (logand pa #xFFF00000) (logand (arm32-cl-board :uart-pa) #xFFF00000))
-    (error "arm32 board ~A: device #x~X is not in the UART's 1 MB section" *arm32-cl-board* pa))
-  (+ +arm32-cl-dev-va+ (logand pa #xFFFFF)))
+  "The VA a device register at PA has: in the board's device sections (ARM32-CL-DEV-SECTIONS)
+   from +ARM32-CL-DEV-VA+; another section's PA is an error."
+  (let ((k (position (logand pa #xFFF00000) (arm32-cl-dev-sections))))
+    (unless k
+      (error "arm32 board ~A: device #x~X is not in the UART's or the clock's 1 MB section"
+             *arm32-cl-board* pa))
+    (+ +arm32-cl-dev-va+ (ash k 20) (logand pa #xFFFFF))))
+
+(defun arm32-cl-uart-kind () (or (arm32-cl-board :uart) :pl011))
 
 (defun arm32-cl-uart-va () (arm32-cl-dev-map (arm32-cl-board :uart-pa)))
 
@@ -119,7 +142,7 @@
    ticking HZ times a second (the Pi reads its BCM2835 system timer the same
    way)."
   (let ((c (arm32-cl-board :clock)))
-    (if (consp c) (list (first c) (arm32-cl-dev-map (second c)) (third c)) c)))
+    (if (consp c) (list* (first c) (arm32-cl-dev-map (second c)) (cddr c)) c)))
 (defconstant +arm32-cl-stack-top+ #x0F000000 "Grows down.")
 (defconstant +arm32-cl-vars-va+   #x1000
   "The stub's variables (VA = PA - R, in the image's section map).  Read them with
@@ -363,10 +386,11 @@
         (here fatal)
         (imm +arm-r1+ (arm32-cl-board :uart-pa))
         (here top)
+        (arm32-emit-uart-tx-wait buf +arm-r1+ +arm-r3+)
         (arm32-mem buf +arm-r2+ +arm-r0+ 1 :load t :byte t :post t)
         (arm32-cmp-imm buf +arm-r2+ 0 0)
         (bc +arm-cc-eq+ stop)
-        (arm32-str buf +arm-r2+ +arm-r1+ 0)
+        (arm32-str buf +arm-r2+ +arm-r1+ (arm32-uart-tx-off))
         (arm32-b buf top)
         (here stop)
         (arm32-b buf stop))
@@ -653,12 +677,12 @@
             (arm32-bl buf hex)
             (imm +arm-r2+ uart)
             (arm32-mov-imm buf +arm-r1+ 0 32)
-            (arm32-str buf +arm-r1+ +arm-r2+ 0)
+            (arm32-str buf +arm-r1+ +arm-r2+ (arm32-uart-tx-off))
             (arm32-ldr buf +arm-r0+ +arm-sp+ 36)                       ; the saved lr
             (arm32-bl buf hex)
             (imm +arm-r2+ uart)
             (arm32-mov-imm buf +arm-r1+ 0 10)
-            (arm32-str buf +arm-r1+ +arm-r2+ 0)
+            (arm32-str buf +arm-r1+ +arm-r2+ (arm32-uart-tx-off))
             (here pager-hang)
             (arm32-b buf pager-hang)
             ;; puts: r1 = a NUL-terminated string; clobbers r1-r3
@@ -669,7 +693,7 @@
               (arm32-mem buf +arm-r3+ +arm-r1+ 1 :load t :byte t :post t)
               (arm32-cmp-imm buf +arm-r3+ 0 0)
               (bc +arm-cc-eq+ end)
-              (arm32-str buf +arm-r3+ +arm-r2+ 0)
+              (arm32-str buf +arm-r3+ +arm-r2+ (arm32-uart-tx-off))
               (arm32-b buf top)
               (here end)
               (arm32-bx buf +arm-lr+))
@@ -683,7 +707,7 @@
               (arm32-cmp-imm buf +arm-r1+ 0 10)
               (arm32-add-imm buf +arm-r1+ +arm-r1+ 0 48)
               (w #x22811007)                   ; ADDCS r1, r1, #7: A..F
-              (arm32-str buf +arm-r1+ +arm-r2+ 0)
+              (arm32-str buf +arm-r1+ +arm-r2+ (arm32-uart-tx-off))
               (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 4)
               (arm32-sub-imm buf +arm-r4+ +arm-r4+ 0 1)
               (arm32-cmp-imm buf +arm-r4+ 0 0)
@@ -968,8 +992,9 @@
             (arm32-str buf +arm-r1+ +arm-r0+ 0)
             (here no)))
         (arm32-mov-imm buf +arm-r2+ 0 1)
-        (sections (ash +arm32-cl-dev-va+ -20) (logand (arm32-cl-board :uart-pa) #xFFF00000)
-                  +arm-r2+ nil)
+        (loop for pa in (arm32-cl-dev-sections) for k from 0
+              do (unless (zerop k) (arm32-mov-imm buf +arm-r2+ 0 1))
+                 (sections (+ (ash +arm32-cl-dev-va+ -20) k) pa +arm-r2+ nil))
         ;; the board's low windows (:LOW-MAPS): one uncached section each
         (dolist (m (arm32-cl-board :low-maps))
           (arm32-mov-imm buf +arm-r2+ 0 1)

@@ -40,6 +40,23 @@
 (defvar *arm32-uart-override* nil
   "When non-NIL, use this UART base address instead of the default.")
 
+(defvar *arm32-uart-kind* :pl011
+  "The bare console UART's register layout: :PL011 (data at +0, UARTFR at +#x18, RXFE bit 4,
+   no transmit wait) or :SAMSUNG (the S3C/S5L UART of the iPhone's S5L8900: UTRSTAT at +#x10
+   -- bit 0 a byte received, bit 1 the transmit buffer empty -- UTXH at +#x20, URXH at +#x24,
+   and the transmitter waited for, as the real chip needs with its FIFO off).")
+
+(defun arm32-uart-tx-off () (if (eq *arm32-uart-kind* :samsung) #x20 0))
+
+(defun arm32-emit-uart-tx-wait (buf base scratch)
+  "Wait until the UART at BASE can take a byte (SCRATCH clobbered); nothing for a PL011."
+  (when (eq *arm32-uart-kind* :samsung)
+    (let ((top (mvm-make-label)))
+      (arm32-emit-label buf top)
+      (arm32-ldr buf scratch base #x10)                         ; UTRSTAT
+      (arm32-dp-imm buf +arm-dp-tst+ 0 scratch 0 2 :s 1)        ; transmit buffer empty?
+      (arm32-b-cond buf +arm-cc-eq+ top))))
+
 (defvar *arm32-labels-ht* nil
   "Global hash table for ARM32 label positions (avoids buf corruption).")
 
@@ -1367,8 +1384,9 @@
         (arm32-emit-label buf top)
         (arm32-cmp-imm buf +arm-r2+ 0 0)
         (arm32-b-cond buf +arm-cc-eq+ stop)
+        (arm32-emit-uart-tx-wait buf +arm-r1+ +arm-r3+)
         (arm32-mem buf +arm-r3+ +arm-r0+ 1 :load t :byte t :post t)
-        (arm32-str buf +arm-r3+ +arm-r1+ 0)
+        (arm32-str buf +arm-r3+ +arm-r1+ (arm32-uart-tx-off))
         (arm32-sub-imm buf +arm-r2+ +arm-r2+ 0 1)
         (arm32-b buf top)
         (arm32-emit-label buf stop)
@@ -1838,6 +1856,23 @@
                    (eq (first *arm32-cl-clock*) :windermere))
               (arm32-load-imm32 buf +arm-r0+ (ash 64 1)))
              ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :s5l-ticks))
+              ;; BARE CLOCK, the S5L8900's 64-bit tick counter (timer block +#x80 high, +#x84
+              ;; low; reading the high word latches the low one): ticks >> SHIFT, its low 30 bits,
+              ;; TAGGED in r0 -- (high << (32-SHIFT)) | (low >> SHIFT).  LR is scratch here.
+              (let ((shift (third *arm32-cl-clock*)))
+                (arm32-load-imm32 buf +arm-lr+ (second *arm32-cl-clock*))
+                (arm32-ldr buf +arm-r12+ +arm-lr+ #x80)                ; high (latches low)
+                (arm32-ldr buf +arm-r0+ +arm-lr+ #x84)                 ; low
+                (arm32-lsr-imm buf +arm-r0+ +arm-r0+ shift)
+                (arm32-dp-reg buf +arm-dp-orr+ +arm-r0+ +arm-r0+ +arm-r12+
+                              :shift-type +arm-shift-lsl+ :shift-amt (- 32 shift))
+                (arm32-bic-imm buf +arm-r0+ +arm-r0+ 4 #xC0)            ; clear bits 31:30
+                (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1)))
+             ((and (= code #x0311) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :s5l-ticks))
+              (arm32-load-imm32 buf +arm-r0+ (ash (fourth *arm32-cl-clock*) 1)))
+             ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*)
                    (eq (first *arm32-cl-clock*) :up-counter))
               ;; BARE CLOCK, a free-running UP-counter register (the SC6531E's milliseconds):
               ;; its low 30 bits, TAGGED in r0.  #x0311's arm below reports its rate.
@@ -1878,12 +1913,13 @@
              ((= code #x0300)
               ;; BARE METAL: serial write: V0 (r0) has tagged fixnum char
               ;; ASR r12, r0, #1  (untag)
-              (arm32-asr-imm buf +arm-r12+ +arm-r0+ 1)
               ;; Load UART base into r14 (LR is scratch after prologue)
               ;; ARMv5 versatilepb: 0x101F1000, ARMv7 virt: 0x09000000
               (arm32-load-imm32 buf +arm-lr+ (arm32-uart-base))
-              ;; STRB r12, [r14, #0]
-              (arm32-strb buf +arm-r12+ +arm-lr+ 0))
+              (arm32-emit-uart-tx-wait buf +arm-lr+ +arm-r12+)
+              (arm32-asr-imm buf +arm-r12+ +arm-r0+ 1)
+              ;; STRB r12, [r14, #0] (UTXH, +#x20, on a Samsung UART)
+              (arm32-strb buf +arm-r12+ +arm-lr+ (arm32-uart-tx-off)))
              ((= code #x0301)
               ;; Serial read: poll PL011 UART until byte available,
               ;; return tagged fixnum char in r0.
@@ -1893,13 +1929,20 @@
               ;; Poll loop: LDRB r12, [r14, #0x18]  (read UARTFR)
               (let ((poll-label (mvm-make-label)))
                 (arm32-emit-label buf poll-label)
-                (arm32-ldrb buf +arm-r12+ +arm-lr+ #x18)
-                ;; TST r12, #0x10  (test RXFE bit 4)
-                (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 #x10 :s 1)
-                ;; BNE poll-label  (loop while RXFE set)
-                (arm32-b-cond buf +arm-cc-ne+ poll-label))
-              ;; Read data byte: LDRB r0, [r14, #0]
-              (arm32-ldrb buf +arm-r0+ +arm-lr+ 0)
+                (if (eq *arm32-uart-kind* :samsung)
+                    (progn
+                      ;; UTRSTAT bit 0: a byte received; loop while clear
+                      (arm32-ldrb buf +arm-r12+ +arm-lr+ #x10)
+                      (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 1 :s 1)
+                      (arm32-b-cond buf +arm-cc-eq+ poll-label))
+                    (progn
+                      (arm32-ldrb buf +arm-r12+ +arm-lr+ #x18)
+                      ;; TST r12, #0x10  (test RXFE bit 4)
+                      (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 #x10 :s 1)
+                      ;; BNE poll-label  (loop while RXFE set)
+                      (arm32-b-cond buf +arm-cc-ne+ poll-label))))
+              ;; Read data byte: LDRB r0, [r14, #0] (URXH, +#x24, on a Samsung UART)
+              (arm32-ldrb buf +arm-r0+ +arm-lr+ (if (eq *arm32-uart-kind* :samsung) #x24 0))
               ;; Tag as fixnum: LSL r0, r0, #1
               (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1))
              ((= code #x0304)

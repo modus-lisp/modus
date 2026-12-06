@@ -435,7 +435,7 @@
       ;; MODUS_ARM32_SOFT_FLOAT=1 on any
       (and *cl-repl-arm32-p*
            (or (member (string-downcase (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") ""))
-                       '("versatilepb" "psion5mxp" "nokia105") :test #'string=)
+                       '("versatilepb" "psion5mxp" "nokia105" "iphone3g") :test #'string=)
                (equal (sb-ext:posix-getenv "MODUS_ARM32_SOFT_FLOAT") "1")))
       ;; i386 on an FPU-less 486SX / 386 (build-i386-cli's MODUS_I386_SOFT_FLOAT)
       (and *cl-repl-i386-p*
@@ -5092,6 +5092,8 @@
   (funcall (intern "ARM32-SET-CL-BARE-MODE" "MODUS.MVM"))
   (setf (symbol-value (intern "*ARM32-UART-OVERRIDE*" "MODUS.MVM"))
         (funcall (intern "ARM32-CL-UART-VA" "MODUS.MVM")))
+  (setf (symbol-value (intern "*ARM32-UART-KIND*" "MODUS.MVM"))
+        (funcall (intern "ARM32-CL-UART-KIND" "MODUS.MVM")))
   (setf (symbol-value (intern "*ARM32-CL-CLOCK*" "MODUS.MVM"))
         (funcall (intern "ARM32-CL-CLOCK" "MODUS.MVM")))
   (format t "~&;; arm32 board: ~(~A~), ~:[ARMv5, soft float~;ARMv7, VFP~]~%"
@@ -5121,7 +5123,8 @@
   ;; *ARM32-BOOT-TAIL*): a restored core gives their pages to the heap.  The
   ;; range goes to OUT.tail for scripts/arm32-core.py.  MODUS_BOOT_TAIL=0: off.
   (setf *boot-tail-last* (not (equal (sb-ext:posix-getenv "MODUS_BOOT_TAIL") "0")))
-  (format t "~&;; CONSOLE: PL011 at VA ~X -> PA ~X (arm32, ~(~A~))~%"
+  (format t "~&;; CONSOLE: ~A at VA ~X -> PA ~X (arm32, ~(~A~))~%"
+          (funcall (intern "ARM32-CL-UART-KIND" "MODUS.MVM"))
           (funcall (intern "ARM32-CL-UART-VA" "MODUS.MVM"))
           (funcall (intern "ARM32-CL-BOARD" "MODUS.MVM") :uart-pa)
           (symbol-value (intern "*ARM32-CL-BOARD*" "MODUS.MVM"))))

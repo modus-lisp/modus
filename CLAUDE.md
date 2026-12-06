@@ -14,9 +14,9 @@ from what you are doing:
 - **Building or changing Modus:** README.md "Building and running", docs/building.md, then
   the sections below.  Bare-metal drivers are moving to vessel (next section).
 
-Hosted Modus deliberately differs from SBCL in places a REPL user meets first (no `(exit)`
-in CL-USER, no retained source or docstrings, no `interrupt-thread`); README.md "Coming from
-SBCL" lists them.  Keep that table true when you change one.
+Hosted Modus differs from SBCL in places a REPL user or a tool meets first (no retained
+source or docstrings, a partial MOP, no `interrupt-thread`); README.md "Coming from SBCL"
+lists them.  Keep that table true when you change one.
 
 Modus began as a bare-metal Lisp operating system, and much of this file comes from then: it runs SSH servers, handles USB devices, and supports cooperative actor-based concurrency, all on bare metal with no OS underneath.
 

@@ -125,13 +125,13 @@ on four, and is checked against SBCL byte for byte.
 
 Libraries rarely notice the differences below; people and tools working at the REPL
 do.  Each was checked on the `20261128` release (`modus-linux-x64`; the Windows build is
-the same image).
+the same image); the first three are fixed on main since.
 
 | You'd reach for | On Modus |
 |---|---|
-| `(exit)`, `(quit)` | Undefined: `CL-USER` uses `MODUS` and `CL`, not `SB-EXT`.  Use `(sb-ext:exit)`, `--quit`, or end stdin (Ctrl-D) |
-| Piping a script into the REPL | A leading UTF-8 byte-order mark (Windows PowerShell writes one) makes the first form an error; strip it |
-| Reading REPL errors | They print as the raw condition: `ERROR: #(TYPE-ERROR ((DATUM . 1) (EXPECTED-TYPE . LIST)) …)` |
+| `(exit)`, `(quit)` | Undefined in `CL-USER` in `20261128` (use `(sb-ext:exit)`); main imports SB-EXT's two, as SBCL's `CL-USER` sees them |
+| Piping a script into the REPL | In `20261128` a leading UTF-8 byte-order mark (Windows PowerShell writes one) makes the first form an error; main skips it |
+| Reading REPL results | In `20261128` errors print as the raw condition, `ERROR: #(TYPE-ERROR ((DATUM . 1) …)) …)`, and `:A` as `A`; main prints values with `prin1` and errors as their report |
 | `function-lambda-expression`, `documentation` | `NIL`: no source or docstrings are kept, not even for `car` |
 | `disassemble` of a compiled function | "no bytecode retained"; pass a lambda expression, `(disassemble '(lambda (x) (* x x)))` |
 | Jump to a definition's source | No source locations are recorded; grep the source (the release zip has it all under `src/`) |

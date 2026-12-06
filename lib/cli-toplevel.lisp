@@ -343,16 +343,51 @@
 ;;; the REPL (moved here from ql-shim's %ql-repl so it is shared)
 ;;; ===========================================================================
 
+(defun %cli-write-via (fn obj)
+  "Write (FN OBJ), a string from the CL printer, to stdout; when the printer fails, the boot
+   printer WRITE-OBJECT, which knows no ratios, prints :A as A and a condition as its slot
+   vector -- the serial REPL's %SREPL-WRITE-VIA, without the budget."
+  (let ((s (handler-case (funcall fn obj) (t (c) nil))))
+    (if (stringp s)
+        (%cli-msg s)
+        (handler-case (write-object obj) (t (c2) (%cli-msg "<unprintable>"))))))
+
+(defun %cli-skip-bom (in)
+  "Drop a byte-order mark (U+FEFF) at the head of IN.  Windows PowerShell writes one into a
+   pipe, and read takes it for the start of a symbol, so the first form was an unbound
+   variable."
+  (handler-case (let ((c (peek-char nil in nil nil)))
+                  (when (and c (= (char-code c) #xFEFF)) (read-char in)))
+    (t (c) nil)))
+
+(defun %cli-user-exit-names ()
+  "SBCL's CL-USER uses SB-EXT, so `(exit)' ends a session there; ours uses MODUS and CL, and
+   `(exit)' was an undefined function.  Import SB-EXT's EXIT and QUIT, not the package, whose
+   other names (GC, TIMEOUT, WORD ...) would collide with MODUS's.  A CL-USER that already has
+   its own EXIT or QUIT keeps it.  Done at startup: a toplevel form in a baked file does not
+   run in the saved image."
+  (handler-case
+      (let ((u (find-package "COMMON-LISP-USER")) (e (find-package "SB-EXT")))
+        (when e
+          (dolist (n '("EXIT" "QUIT"))
+            (let ((s (find-symbol n e)))
+              (when (and s (not (nth-value 1 (find-symbol n u))))
+                (import s u))))))
+    (t (c) nil)))
+
 (declaim (overridable %cli-repl))
 (defun %cli-repl (banner-p)
   "Interactive read-eval-print loop over stdin (fd 0).  When BANNER-P, print
-   the startup banner first.  Ctrl-D (EOF) exits."
+   the startup banner first.  Ctrl-D (EOF) exits.  A value prints as PRIN1 does, an error
+   as its report (PRINC), as the serial REPL prints them."
   (when banner-p
     (%cli-line "Modus REPL (hosted).  Ctrl-D to exit."))
   (let ((in (%make-file-stream-full 0 0))
-        (eof (list 'eof)))
+        (eof (list 'eof))
+        (first t))
     (loop
       (%cli-msg "> ")
+      (when first (setq first nil) (%cli-skip-bom in))
       (let ((form (handler-case (read in nil eof)
                     (t (c)
                       (%cli-line "READ-ERROR")
@@ -360,10 +395,10 @@
         (when (eq form eof) (%cli-nl) (return-from %cli-repl nil))
         (handler-case
             (let ((v (eval form)))
-              (write-object v) (%cli-nl))
+              (%cli-write-via (function prin1-to-string) v) (%cli-nl))
           (t (c)
             (%cli-msg "ERROR: ")
-            (handler-case (write-object c) (t (c2) (%cli-msg "<condition>")))
+            (%cli-write-via (function princ-to-string) c)
             (%cli-nl)))))))
 
 ;;; ===========================================================================
@@ -391,6 +426,7 @@
             ;; which is already SBCL's --script behaviour: abort, exit 1.
             (let ((in (%make-file-stream-full 0 0))
                   (eof (list 'eof)))
+              (%cli-skip-bom in)
               (loop
                 (let ((form (read in nil eof)))
                   (when (eq form eof) (return nil))
@@ -405,7 +441,7 @@
     (t (c)
       (%cli-msg "Modus: unhandled error in --script")
       (%cli-nl)
-      (handler-case (progn (%cli-msg "  ") (write-object c) (%cli-nl))
+      (handler-case (progn (%cli-msg "  ") (%cli-write-via (function princ-to-string) c) (%cli-nl))
         (t (c2) nil))
       (%cli-exit 1))))
 
@@ -587,6 +623,7 @@
           (handler-case (write-object c) (t (c2) (%cli-msg "<condition>")))
           (%cli-nl)
           (%cli-exit 1))))
+    (%cli-user-exit-names)
     ;; ---- dispatch ---------------------------------------------------------
     (cond
       ;; --script: honour any preceding --eval/--load (left-to-right), then
@@ -601,7 +638,7 @@
            ;; An error in --eval/--load is reported; in non-interactive mode
            ;; it is fatal (SBCL exits nonzero), interactively we continue.
            (%cli-msg "Modus: error during --eval/--load: ")
-           (handler-case (write-object c) (t (c2) (%cli-msg "<condition>")))
+           (%cli-write-via (function princ-to-string) c)
            (%cli-nl)
            (unless interactive (%cli-exit 1))))
        (cond

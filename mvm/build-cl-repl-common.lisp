@@ -296,7 +296,7 @@
 
 (defparameter *iphone-entry-points*
   '(iphone-station-clock iphone-lcd-init iphone-lcd-fill iphone-lcd-blit station-clock-app
-    iphone-file %iphone-boot-payload %ip-out32 %ip-in32)
+    iphone-file %iphone-boot-payload %ip-out32 %ip-in32 iphone-touch-poll)
   "kernel/iphone/iphone-lcd.lisp's entry points, named here so MODUS_SHAKE keeps them.")
 
 (defun %psion-board-p ()
@@ -317,9 +317,9 @@
 (defun %iphone-text ()
   "The iPhone 3G's screen (vessel kernel/iphone/iphone-lcd.lisp), glass's station clock, and the
    desk (kernel/iphone/iphone-desk.lisp), whose console seams replace serial-repl's."
-  (format nil "~%~A~%~A~%~A~A~%~A~%" (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
+  (format nil "~%~A~%~A~%~A~A~%~A~%~A~%" (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
           (%font-bytes-defun "IPDESK-FONT-BYTES") (mvm-text "iphone/iphone-desk.lisp")
-          (mvm-text "iphone/iphone-payload.lisp")))
+          (mvm-text "iphone/iphone-payload.lisp") (mvm-text "iphone/iphone-touch.lisp")))
 
 (defun %kindle-board-p ()
   "Board kindle (a PW4) or its QEMU stand-in kindle-sabrelite."

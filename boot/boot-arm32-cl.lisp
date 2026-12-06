@@ -818,6 +818,14 @@
         (arm32-cmp buf +arm-r1+ +arm-r2+)
         (let ((ok (lbl)))
           (bc +arm-cc-ls+ ok)
+          ;; a saved core that carries the area's code (scripts/arm32-core.py: the
+          ;; trailer's last word, its length) reaches into the area on purpose
+          (imm +arm-r3+ (+ R +arm32-cl-load-va+))
+          (arm32-ldr buf +arm-r2+ +arm-r3+ 4)
+          (arm32-add buf +arm-r3+ +arm-r3+ +arm-r2+)
+          (arm32-ldr buf +arm-r2+ +arm-r3+ -4)
+          (arm32-cmp-imm buf +arm-r2+ 0 0)
+          (bc +arm-cc-ne+ ok)
           (arm32-emit-pcrel-addr buf +arm-r0+ msg-area)
           (arm32-b buf fatal)
           (here ok))

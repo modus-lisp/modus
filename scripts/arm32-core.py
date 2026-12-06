@@ -28,7 +28,13 @@ OUT is IMAGE with the core appended:
                      [obj_lo, page-up obj_hi), the cons run [page-down cons_lo,
                      page-up cons_hi) and the kind bytes of [#x10000000, B),
                      B = the cons run's end rounded up to 64 KB
-  trailer (16):      "MCOR", the core's offset in the image, its length, 0
+  trailer (16):      "MCOR", the core's offset in the image, its length, and the native
+                     code's length (0: none)
+THE NATIVE TIER (MODUS_ARM32_JIT=1, mvm/jit-arm32-native.lisp): the save writes the code
+area's end at VA #x1310; when it is past the area's start, the area's bytes go into the
+file at the offset that loads them AT the area (VA #x01800000 = file offset #x017F0000),
+so the restored heap's native functions are where they were.  Image and core must end
+below it.
 and word 1 (the image's own length, which the stub places the heap after)
 covering all of it.  boot/boot-arm32-cl.lisp's stub copies the core back to
 the same addresses, as a static span below two fresh semispaces.
@@ -44,6 +50,7 @@ BOARDS = {
     "iphone3g": (0x08000000, None),
 }
 LOW, ALLOC_START, KIND = 0x10000000, 0x28000, 0x1FC00000
+NATIVE_AREA, NATIVE_AREA_SIZE, NATIVE_END_WORD = 0x01800000, 0x00800000, 0x1310
 REQUEST = 0x5A7EC0
 MARGIN_MAX = 0x100000
 
@@ -120,10 +127,22 @@ def make_core(image_path, img, va, vl, vread):
     core = hdr + b"\0" * (4096 - len(hdr)) + low + objs + conses + bytes(kinds)
     pad = b"\0" * (-len(img) % 4096)
     off = len(img) + len(pad)
-    total = off + len(core) + 16
-    out = bytearray(img + pad + core + struct.pack("<4I", 0x524F434D, off, len(core), 0))
+    code = b""
+    code_end = struct.unpack("<I", vread(NATIVE_END_WORD, 4))[0]
+    if NATIVE_AREA < code_end <= NATIVE_AREA + NATIVE_AREA_SIZE:
+        code = vread(NATIVE_AREA, code_end - NATIVE_AREA)
+        at = NATIVE_AREA - 0x10000
+        if off + len(core) > at:
+            raise CoreError(f"image + core end at VA {0x10000 + off + len(core):#x}, past the "
+                            f"native code area at {NATIVE_AREA:#x}")
+        core_part = core + b"\0" * (at - off - len(core)) + code
+    else:
+        core_part = core
+    total = off + len(core_part) + 16
+    out = bytearray(img + pad + core_part + struct.pack("<4I", 0x524F434D, off, len(core), len(code)))
     struct.pack_into("<I", out, 4, total)
     return bytes(out), (f"image {len(img)} + core {len(core)} bytes "
+                        f"+ native code {len(code)} "
           f"(low {len(low)}, objects {len(objs)} at {obj_lo:#x}, conses {len(conses)} at "
           f"{cons_lo:#x}, kinds {len(kinds)}); {count} collections; handler depth {handlers}; "
           f"boot-only code to the heap: {tail_hi - tail_lo} bytes")

@@ -4733,7 +4733,13 @@
    from here -- VA and VL from the registers, the rest from the Cheney block.
    Nothing may allocate after the collection but this report.\"
   (%arm32-core-freeze)
-  (let ((n 0))
+"
+        (if (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1")
+            "  ;; the native tier's code area end, for scripts/arm32-core.py (0: nothing translated)
+  (setf (mem-ref #x1310 :u32) (if (and (boundp '*narm-ready*) *narm-ready*) *narm-ptr* 0))
+" "  (setf (mem-ref #x1310 :u32) 0)
+")
+        "  (let ((n 0))
     (loop
       (let ((c (mem-ref #x10000060 :u32)))
         (loop (set-alloc-limit (get-alloc-ptr))

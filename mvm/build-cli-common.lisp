@@ -2126,10 +2126,17 @@
                                      (#xD07 . \"Cortex-A57\") (#xD08 . \"Cortex-A72\") (#xD09 . \"Cortex-A73\")
                                      (#xD0A . \"Cortex-A75\") (#xD0B . \"Cortex-A76\") (#xD0C . \"Neoverse-N1\")
                                      (#xD0D . \"Cortex-A77\") (#xD41 . \"Cortex-A78\"))))
-                  nil)))
+                  ;; Intel's XScale (the PXAs: Palm, Zaurus); its part field is generation,
+                  ;; core revision and product
+                  (if (eql impl #x69)
+                      (let ((p (cdr (assoc part '((#x2D0 . \"PXA255\") (#x411 . \"PXA27x\"))))))
+                        (if p (format nil \"Intel XScale ~A\" p) \"Intel XScale\"))
+                      nil))))
     (if name
-        ;; \"ARM Cortex-A9 r2p10\"; the ARM7/9/11 names say ARM already (\"ARM1176 r0p7\")
-        (format nil \"~:[ARM ~;~]~A r~Dp~D\" (eql 0 (search \"ARM\" name)) name variant revision)
+        ;; \"ARM Cortex-A9 r2p10\"; the ARM7/9/11 names say ARM already (\"ARM1176 r0p7\"), and
+        ;; Intel's say Intel (\"Intel XScale PXA255 r0p6\")
+        (format nil \"~:[ARM ~;~]~A r~Dp~D\" (or (eql 0 (search \"ARM\" name)) (eql 0 (search \"Intel\" name)))
+                name variant revision)
         (format nil \"implementer #x~2,'0X part #x~3,'0X r~Dp~D\" impl part variant revision))))
 ")
 
@@ -2186,7 +2193,21 @@
        (format nil "~%(defun machine-type () ~S)~%(defun machine-version () ~S)~%" m m))
       (bare
         (concatenate 'string (%arm-part-source)
-          (format nil "~%(defun machine-instance () ~S)~%(defun machine-type () ~S)~%" board m)
+          (format nil "~%(defun machine-instance () ~S)~%" board)
+          (if (eq *cli-arch* :arm32)
+              ;; the core's architecture from the MIDR the stub saved, by uname -m's names: an
+              ;; ARMv5 board is not an armv7l
+              (format nil "(defun machine-type ()
+  \"The core's architecture, uname -m's name for it, from the MIDR (the stub's variable +160).\"
+  (let ((midr (mem-ref (+ #x1000 160) :u32)))
+    (if (or (not (integerp midr)) (zerop midr))
+        ~S
+        (let ((arch (ldb (byte 4 16) midr)) (part (ldb (byte 12 4) midr)))
+          (cond ((= (ldb (byte 4 12) midr) 7) \"armv4tl\")     ; an ARM7 (pre-scheme ID)
+                ((= arch #xF) (if (= (ldb (byte 4 8) part) #xB) \"armv6l\" \"armv7l\"))
+                (t (case arch (1 \"armv4l\") (2 \"armv4tl\") (3 \"armv5l\") (4 \"armv5tl\")
+                         (5 \"armv5tel\") (6 \"armv5tejl\") (7 \"armv6l\") (t ~S))))))))~%" m m)
+              (format nil "(defun machine-type () ~S)~%" m))
           (case *cli-arch*
             (:arm32
              (format nil "(defun machine-version ()

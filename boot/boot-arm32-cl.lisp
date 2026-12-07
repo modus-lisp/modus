@@ -118,7 +118,9 @@
     ;; working buffer (4 MB at #x9F200000) and the waveform (5 MB at #x9F600000; vessel
     ;; kernel/kindle/kindle-epdc.lisp).  :SNVS T: the secure RTC is there to read.
     ;; :LOW-MAPS: AIPS-1's first MB, the MPCore page and those eleven sections, where MEM-REF
-    ;; reaches them.
+    ;; reaches them; and for the simulator's USB touch and keyboard (vessel kernel/kindle/
+    ;; kindle-usb.lisp) a megabyte of DMA memory at #x9FB00000 and AIPS-2 (#x02100000: the
+    ;; ChipIdea controllers at #x02184000 / #x02184200).
     (:kindle      :v7 t   :idiv nil :ram-pa #x80000000 :uart-pa #x02020000 :uart :imx
                   :clock (:gpt #x02098000 1024) :gicc #x00A00100 :snvs t
                   :low-maps #1=((#x0E000000 #x02000000)
@@ -127,7 +129,9 @@
                                 (#x0E300000 #x9F200000) (#x0E400000 #x9F300000)          ; working
                                 (#x0E500000 #x9F400000) (#x0E600000 #x9F500000)          ;  buffer
                                 (#x0E700000 #x9F600000) (#x0E800000 #x9F700000)          ; waveform
-                                (#x0E900000 #x9F800000) (#x0EA00000 #x9F900000) (#x0EB00000 #x9FA00000)))
+                                (#x0E900000 #x9F800000) (#x0EA00000 #x9F900000) (#x0EB00000 #x9FA00000)
+                                (#x0ED00000 #x9FB00000)                                  ; USB DMA
+                                (#x0EE00000 #x02100000)))                                ; AIPS-2
     ;; Its stand-in: QEMU's sabrelite, an i.MX6Q -- the same Cortex-A9 (SDIV undefined, no generic
     ;; timer), A9 GIC, UART1 and GPT1, and no SNVS (an access faults).  Booted as Linux is booted
     ;; there: -kernel IMAGE -dtb imx6q-sabrelite.dtb, the image at RAM's base + #x10000 and the RAM's

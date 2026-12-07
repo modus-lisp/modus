@@ -331,7 +331,8 @@
   "The Kindle's bare desk (vessel kernel/kindle/): kindle-fb.lisp, glass's station clock with its
    GLASS: framebuffer calls made KDFB- ones, the two KFNT fonts as hex (MODUS_KINDLE_FONT and
    MODUS_KINDLE_BIG_FONT, made by vessel host/kindle/make-font.lisp -- vessel tools/kindle/build-bare.sh
-   makes both and the image), kindle-draw.lisp, kindle-epdc.lisp, kindle-bare.lisp."
+   makes both and the image), kindle-draw.lisp, kindle-keys.lisp, kindle-epdc.lisp, kindle-usb.lisp,
+   kindle-bare.lisp."
   (flet ((font-hex (var)
            (let ((path (sb-ext:posix-getenv var)))
              (unless (and path (plusp (length path)))
@@ -348,13 +349,17 @@
             ;; MPCore's #x00A00100 (VA #x0EC00100, the MPCore page mapped at #x0EC00000); only the
             ;; PW4 has the SNVS RTC (the sabrelite faults on it)
             (format nil "(defconstant +kb-gicc+ #x0EC00100 \"The GIC's CPU interface (the board's :GICC).\")~%~
-                         (defconstant +kb-snvs-p+ ~S \"T where the SNVS RTC is there to read.\")~%"
-                    (string-equal (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "kindle"))
+                         (defconstant +kb-snvs-p+ ~S \"T where the SNVS RTC is there to read.\")~%~
+                         (defconstant +kb-usb-p+ ~S \"T on the simulator: touch and keys are USB devices.\")~%"
+                    (string-equal (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "kindle")
+                    (string-equal (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "kindle-sabrelite"))
             (mvm-text "kindle/kindle-fb.lisp")
             (%kindle-glass-clock-text)
             (font-hex "MODUS_KINDLE_FONT") (font-hex "MODUS_KINDLE_BIG_FONT")
             (mvm-text "kindle/kindle-draw.lisp")
-            (mvm-text "kindle/kindle-epdc.lisp")
+            (concatenate 'string (mvm-text "kindle/kindle-keys.lisp") (string #\Newline)
+                         (mvm-text "kindle/kindle-epdc.lisp") (string #\Newline)
+                         (mvm-text "kindle/kindle-usb.lisp"))
             (mvm-text "kindle/kindle-bare.lisp"))))
 
 (defun %kindle-glass-clock-text ()

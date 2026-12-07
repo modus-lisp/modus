@@ -4116,7 +4116,12 @@
                  :head "(defun compile-compound (form env dest)"
                  :cond-marker (format nil "~%    (cond~%")
                  :lambda-list "(form env dest op op-name)"
-                 :block "compile-compound" :prefix "%cc-split")
+                 :block "compile-compound" :prefix "%cc-split"
+                 ;; MODUS_SPLIT_INLINE_MAX=N: inline a clause into the search's
+                 ;; leaf only up to N characters (default 400).  Small: more
+                 ;; handlers, and COMPILE-COMPOUND itself only the search.
+                 :inline-max (let ((m (sb-ext:posix-getenv "MODUS_SPLIT_INLINE_MAX")))
+                               (if (and m (plusp (length m))) (parse-integer m) 400)))
       (when (boundp 'cl-user::*compiler-source*)
         (error "split-dispatch: *COMPILER-SOURCE* is already set"))
       (defvar cl-user::*compiler-source* text)   ; build-cli-common's (in CL-USER)

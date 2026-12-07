@@ -37801,6 +37801,53 @@
            (mvm-obj-set buf (second insn) (third insn) (fourth insn)))
           (:load
            (mvm-load buf (second insn) (third insn) (fourth insn)))
+          ;; The other ~135 opcodes, 3% of instructions: their own function, so
+          ;; on a small Mac compiling a form does not read their code too.
+          (otherwise
+           (%emit-bytecode-rare buf insn op current-offset label-positions frame-codes))))
+
+      ;; Advance offset
+      (incf current-offset (ir-instruction-size insn))))))
+
+(defun %emit-bytecode-rare (buf insn op current-offset label-positions frame-codes)
+  "EMIT-BYTECODE-FOR-IR's clauses for all but its most frequent opcodes (the
+   measured 97%), for one instruction INSN of opcode OP, in parts of a few KB
+   each (%EMIT-BYTECODE-RARE-0 ...), so that one rare instruction reads only its
+   own part: on the 4 MB Mac every function is cold code read into a 1.2 MB
+   area, and the whole CASE was 89 KB of it."
+  (case op
+    ((:nop :halt :fence :cli :sti :gc-check-n :gc-check-r :mcgc-collect :yield :safepoint :raw-mark :set-mv-count :frame-leave :inc :dec :write-barrier :set-cenv :get-cenv :setcar :setcdr :consp :atom :neg :test :alloc-array)
+     (%emit-bytecode-rare-0 buf insn op current-offset label-positions frame-codes))
+    ((:alloc-string :alloc-u8 :sap-new :sap-addr :sap-ref8 :sap-ref32 :sap-ref64 :sap-set8 :sap-set32 :sap-set64 :alloc-obj :aref :aset :u8-ref :u8-set :alloc-f32)
+     (%emit-bytecode-rare-1 buf insn op current-offset label-positions frame-codes))
+    ((:f32-ref :f32-set :f32-load :f32-store :fround32 :fsqrt :fp-unbox :fp-box :fp-lane-load :fp-lane-store :fp-add :fp-sub :fp-mul :fp-div :fpd-unbox :fpd-box :fpd-lane-load :fpd-lane-store :fpd-itof :fpd-lt :fpd-le)
+     (%emit-bytecode-rare-2 buf insn op current-offset label-positions frame-codes))
+    ((:fp-op1 :fp-op2 :fp-cmp :fp-toi :fpd-scale :fpd-li :fp-spill :fp-reload :fp-li :fpd-add :fpd-sub :fpd-mul :fpd-div :v4-lane-load :v4-lane-store :v4-dup :v4-dup-lane-load :v4-add :v4-sub :v4-mul :v4-div)
+     (%emit-bytecode-rare-3 buf insn op current-offset label-positions frame-codes))
+    ((:fp-mov :vi-ld :vi-st :vi-dup :vi-un :vi-shift :vi-bin :vi-movi :vi-umov :vi-lane :bulk-move :bulk-fill :kernel :add :sub :adds :subs :mul)
+     (%emit-bytecode-rare-4 buf insn op current-offset label-positions frame-codes))
+    ((:mul-checked :sub-checked :mul26lo :mul26hi :w32-li :w32-add :w32-sub :w32-mul :w32-mulhu :w32-and :w32-or :w32-xor :w32-not :w32-shl :w32-shr :w32-sar :w32-rotl :w32-ltu)
+     (%emit-bytecode-rare-5 buf insn op current-offset label-positions frame-codes))
+    ((:w32-lts :w32-eq :w32-from-fix :w32-hi16 :w32-lo16 :w32-join :w32-load :w32-store :mulsplit-lo :mulsplit-hi :mul64lo :mul64hi :acc128 :div :mod :and :xor :atomic-xchg :fadd)
+     (%emit-bytecode-rare-6 buf insn op current-offset label-positions frame-codes))
+    ((:fsub :fmul :fdiv :itof :ftoi :fcmp :shl :sar :shl-var :sar-var :li-addr :li-taddr)
+     (%emit-bytecode-rare-7 buf insn op current-offset label-positions frame-codes))
+    ((:li-func)
+     (%emit-bytecode-rare-8 buf insn op current-offset label-positions frame-codes))
+    ((:ble :bgt :bvs :call-indirect :call-native)
+     (%emit-bytecode-rare-9 buf insn op current-offset label-positions frame-codes))
+    ((:fn-addr :io-read :io-write)
+     (%emit-bytecode-rare-10 buf insn op current-offset label-positions frame-codes))
+    ((:percpu-ref :percpu-set :save-ctx :restore-ctx :trap)
+     (%emit-bytecode-rare-11 buf insn op current-offset label-positions frame-codes))
+    (otherwise
+     (warn "MVM bytecode: unknown IR op ~A, emitting NOP" op)
+     (mvm-nop buf))))
+
+(defun %emit-bytecode-rare-0 (buf insn op current-offset label-positions frame-codes)
+  "Part 0 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           ;; ---- the rest, as they were ----
           ;; ---- No-operand instructions ----
           (:nop
@@ -37830,7 +37877,6 @@
            ;; Frame teardown: the native backend handles restoring VSP/VFP.
            ;; In bytecode, emit as NOP (frame management is a higher-level concept).
            (mvm-nop buf))
-
           ;; ---- 1-reg instructions ----
           (:inc
            (mvm-inc buf (second insn)))
@@ -37842,7 +37888,6 @@
            (encode-instruction buf +op-set-cenv+ (second insn)))
           (:get-cenv
            (encode-instruction buf +op-get-cenv+ (second insn)))
-
           ;; ---- 2-reg instructions ----
           (:setcar
            (mvm-setcar buf (second insn) (third insn)))
@@ -37857,12 +37902,16 @@
           (:test
            (mvm-test buf (second insn) (third insn)))
           (:alloc-array
-           (mvm-alloc-array buf (second insn) (third insn)))
+           (mvm-alloc-array buf (second insn) (third insn)))))
+
+(defun %emit-bytecode-rare-1 (buf insn op current-offset label-positions frame-codes)
+  "Part 1 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:alloc-string
            (encode-instruction buf +op-alloc-string+ (second insn) (third insn)))
           (:alloc-u8
            (mvm-alloc-u8 buf (second insn) (third insn)))
-
           ;; ---- SAP operations ----
           (:sap-new
            (mvm-sap-new buf (second insn) (third insn)))
@@ -37880,12 +37929,10 @@
            (mvm-sap-set32 buf (second insn) (third insn) (fourth insn)))
           (:sap-set64
            (mvm-sap-set64 buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- Object allocation and slot access ----
           (:alloc-obj
            ;; (alloc-obj dest size subtag)
            (mvm-alloc-obj buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- Variable-index array access ----
           (:aref
            ;; (aref dest obj idx)
@@ -37900,7 +37947,12 @@
            ;; (u8-set arr idx src)
            (mvm-u8-set buf (second insn) (third insn) (fourth insn)))
           (:alloc-f32
-           (mvm-alloc-f32 buf (second insn) (third insn)))
+           (mvm-alloc-f32 buf (second insn) (third insn)))))
+
+(defun %emit-bytecode-rare-2 (buf insn op current-offset label-positions frame-codes)
+  "Part 2 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:f32-ref
            (mvm-f32-ref buf (second insn) (third insn) (fourth insn)))
           (:f32-set
@@ -37927,7 +37979,12 @@
           (:fpd-lane-store (mvm-fpd-lane-store buf (second insn) (third insn) (fourth insn)))
           (:fpd-itof (mvm-fpd-itof buf (second insn) (third insn)))
           (:fpd-lt (mvm-fpd-lt buf (second insn) (third insn) (fourth insn)))
-          (:fpd-le (mvm-fpd-le buf (second insn) (third insn) (fourth insn)))
+          (:fpd-le (mvm-fpd-le buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-3 (buf insn op current-offset label-positions frame-codes)
+  "Part 3 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:fp-op1 (mvm-fp-op1 buf (second insn) (third insn) (fourth insn)))
           (:fp-op2 (mvm-fp-op2 buf (second insn) (third insn) (fourth insn) (fifth insn)))
           (:fp-cmp (mvm-fp-cmp buf (second insn) (third insn) (fourth insn) (fifth insn)))
@@ -37948,7 +38005,12 @@
           (:v4-add (mvm-v4-add buf (second insn) (third insn) (fourth insn)))
           (:v4-sub (mvm-v4-sub buf (second insn) (third insn) (fourth insn)))
           (:v4-mul (mvm-v4-mul buf (second insn) (third insn) (fourth insn)))
-          (:v4-div (mvm-v4-div buf (second insn) (third insn) (fourth insn)))
+          (:v4-div (mvm-v4-div buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-4 (buf insn op current-offset label-positions frame-codes)
+  "Part 4 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:fp-mov (mvm-fp-mov buf (second insn) (third insn)))
           (:vi-ld (mvm-vi-ld buf (second insn) (third insn) (fourth insn) (fifth insn)))
           (:vi-st (mvm-vi-st buf (second insn) (third insn) (fourth insn) (fifth insn)))
@@ -37962,7 +38024,6 @@
           (:bulk-move (mvm-bulk-move buf (second insn) (third insn) (fourth insn) (fifth insn) (sixth insn) (nth 6 insn)))
           (:bulk-fill (mvm-bulk-fill buf (second insn) (third insn) (fourth insn) (fifth insn) (sixth insn)))
           (:kernel (mvm-kernel buf (second insn) (third insn) (fourth insn) (fifth insn) (sixth insn) (nth 6 insn)))
-
           ;; ---- 3-reg instructions ----
           (:add
            (mvm-add buf (second insn) (third insn) (fourth insn)))
@@ -37973,7 +38034,12 @@
           (:subs
            (mvm-subs buf (second insn) (third insn) (fourth insn)))
           (:mul
-           (mvm-mul buf (second insn) (third insn) (fourth insn)))
+           (mvm-mul buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-5 (buf insn op current-offset label-positions frame-codes)
+  "Part 5 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:mul-checked
            (mvm-mul-checked buf (second insn) (third insn) (fourth insn)))
           (:sub-checked
@@ -38009,7 +38075,12 @@
           (:w32-rotl
            (mvm-w32-rotl buf (second insn) (third insn) (fourth insn)))
           (:w32-ltu
-           (mvm-w32-ltu buf (second insn) (third insn) (fourth insn)))
+           (mvm-w32-ltu buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-6 (buf insn op current-offset label-positions frame-codes)
+  "Part 6 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:w32-lts
            (mvm-w32-lts buf (second insn) (third insn) (fourth insn)))
           (:w32-eq
@@ -38046,9 +38117,13 @@
            (mvm-xor buf (second insn) (third insn) (fourth insn)))
           (:atomic-xchg
            (mvm-atomic-xchg buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- IEEE float arithmetic (3-reg, all float-object operands) ----
-          (:fadd (mvm-fadd buf (second insn) (third insn) (fourth insn)))
+          (:fadd (mvm-fadd buf (second insn) (third insn) (fourth insn)))))
+
+(defun %emit-bytecode-rare-7 (buf insn op current-offset label-positions frame-codes)
+  "Part 7 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:fsub (mvm-fsub buf (second insn) (third insn) (fourth insn)))
           (:fmul (mvm-fmul buf (second insn) (third insn) (fourth insn)))
           (:fdiv (mvm-fdiv buf (second insn) (third insn) (fourth insn)))
@@ -38057,22 +38132,24 @@
           (:ftoi (mvm-ftoi buf (second insn) (third insn)))
           ;; ---- IEEE float compare (2-reg, sets flags) ----
           (:fcmp (mvm-fcmp buf (second insn) (third insn)))
-
           ;; ---- Shift instructions (reg + reg + imm8) ----
           (:shl
            (mvm-shl buf (second insn) (third insn) (fourth insn)))
           (:sar
            (mvm-sar buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- Variable shift (reg + reg + reg) ----
           (:shl-var
            (mvm-shlv buf (second insn) (third insn) (fourth insn)))
           (:sar-var
            (mvm-sarv buf (second insn) (third insn) (fourth insn)))
-
           ;; ---- Load Immediate ----
           (:li-addr (mvm-li-addr buf (second insn) (third insn)))
-          (:li-taddr (mvm-li-taddr buf (second insn) (third insn)))
+          (:li-taddr (mvm-li-taddr buf (second insn) (third insn)))))
+
+(defun %emit-bytecode-rare-8 (buf insn op current-offset label-positions frame-codes)
+  "Part 8 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           (:li-func
            ;; Load function address (resolved during translation to native)
            ;; Use FN-ADDR opcode so the translator can map bytecode offset
@@ -38095,8 +38172,12 @@
            (mvm-fn-addr buf (second insn)
                         (if *bc-fixups*
                             (%bc-note-fixup buf 3 (third insn))
-                            (%bc-fn-target (third insn) "li-func"))))
+                            (%bc-fn-target (third insn) "li-func"))))))
 
+(defun %emit-bytecode-rare-9 (buf insn op current-offset label-positions frame-codes)
+  "Part 9 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           ;; ---- Branches (1 opcode + 4 off32 = 5 bytes) ----
           (:ble
            (let* ((target-label (second insn))
@@ -38119,17 +38200,17 @@
                   (insn-end (+ current-offset 5))
                   (rel-offset (- target-pos insn-end)))
              (mvm-bvs buf rel-offset)))
-
           ;; ---- Branch-null (1 opcode + 1 reg + 4 off32 = 6 bytes) ----
-
           ;; ---- Call ----
-
           (:call-indirect
            (mvm-call-ind buf (second insn)))
-
           (:call-native
-           (mvm-call-ind buf (second insn)))
+           (mvm-call-ind buf (second insn)))))
 
+(defun %emit-bytecode-rare-10 (buf insn op current-offset label-positions frame-codes)
+  "Part 10 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           ;; ---- Function address ----
           (:fn-addr
            ;; #216: an UNKNOWN name must emit the #xFFFFFFF0 sentinel, NOT
@@ -38150,17 +38231,19 @@
                         (if *bc-fixups*
                             (%bc-note-fixup buf 2 (third insn))
                             (%bc-fn-target (third insn) "fn-addr"))))
-
           ;; ---- Memory ----
-
           ;; ---- I/O ----
           (:io-read
            ;; (io-read dest port-imm16 width)
            (mvm-io-read buf (second insn) (third insn) (fourth insn)))
           (:io-write
            ;; (io-write port-imm16 value-reg width)
-           (mvm-io-write buf (second insn) (third insn) (fourth insn)))
+           (mvm-io-write buf (second insn) (third insn) (fourth insn)))))
 
+(defun %emit-bytecode-rare-11 (buf insn op current-offset label-positions frame-codes)
+  "Part 11 of %EMIT-BYTECODE-RARE's opcodes."
+  (declare (ignorable current-offset label-positions frame-codes))
+  (case op
           ;; ---- Per-CPU ----
           (:percpu-ref
            ;; (percpu-ref dest offset-imm16)
@@ -38168,28 +38251,16 @@
           (:percpu-set
            ;; (percpu-set offset-imm16 value-reg)
            (mvm-percpu-set buf (second insn) (third insn)))
-
           ;; ---- Frame management ----
-
           ;; ---- Stack load/store ----
-
           ;; ---- Context ----
           (:save-ctx
            (mvm-save-ctx buf (second insn)))
           (:restore-ctx
            (mvm-restore-ctx buf (second insn)))
-
           ;; ---- Trap ----
           (:trap
-           (mvm-trap buf (second insn)))
-
-          ;; ---- Unknown ----
-          (otherwise
-           (warn "MVM bytecode: unknown IR op ~A, emitting NOP" op)
-           (mvm-nop buf))))
-
-      ;; Advance offset
-      (incf current-offset (ir-instruction-size insn))))))
+           (mvm-trap buf (second insn)))))
 
 
 ;;; ============================================================

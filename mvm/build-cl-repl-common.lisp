@@ -408,9 +408,9 @@
   "The iPhone 4's screen (vessel kernel/iphone4/iphone4-screen.lisp) under the 3G's blit and
    glass's station clock (kernel/iphone/iphone-lcd.lisp), and the boot payload that brings
    glass.wm (kernel/iphone/iphone-payload.lisp)."
-  (format nil "~%~A~%~A~%~A~%~A~%" (mvm-text "iphone4/iphone4-screen.lisp")
+  (format nil "~%~A~%~A~%~A~%~A~%~A~%" (mvm-text "iphone4/iphone4-screen.lisp")
           (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
-          (mvm-text "iphone/iphone-payload.lisp")))
+          (mvm-text "iphone/iphone-payload.lisp") (mvm-text "iphone/iphone-touch.lisp")))
 
 (defun %glass-station-clock-text ()
   "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling

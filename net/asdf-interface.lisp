@@ -539,7 +539,10 @@
     (unless (and validate-p validate
                  (or (eq validate t) (funcall validate d)))
       (error "UIOP:DELETE-DIRECTORY-TREE: refusing ~A without :VALIDATE" s))
-    (unless (and (plusp (length s)) (char= (char s 0) #\/) (string/= s "/"))
+    ;; absolute: /... or, on Windows, X:/...; and not a root, / or X:/
+    (unless (or (and (plusp (length s)) (char= (char s 0) #\/) (string/= s "/"))
+                (and (> (length s) 3) (alpha-char-p (char s 0)) (char= (char s 1) #\:)
+                     (member (char s 2) '(#\/ #\\))))
       (error "UIOP:DELETE-DIRECTORY-TREE: refusing ~A (not an absolute non-root directory)" s))
     (if (not (probe-file d))
         (if (eq if-does-not-exist :ignore)

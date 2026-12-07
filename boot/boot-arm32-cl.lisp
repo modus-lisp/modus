@@ -175,7 +175,25 @@
                              (#x0E700000 #x82100000) (#x0E800000 #xBFA00000)
                              (#x0C000000 #x5E000000) (#x0C100000 #x5E100000) (#x0C200000 #x5E200000)
                              (#x0C300000 #x5E300000) (#x0C400000 #x5E400000) (#x0C500000 #x5E500000)
-                             (#x0C600000 #x5E600000) (#x0C700000 #x5E700000)))))
+                             (#x0C600000 #x5E600000) (#x0C700000 #x5E700000)))
+    ;; The PALM TUNGSTEN|E2 (2005): an Intel PXA255 (XScale, ARMv5TE, no VFP) at 200 MHz, RAM at
+    ;; #xA0000000; Linux's palmte2 (arch/arm/mach-pxa/palmte2.c, to 5.x).  On the device, Cocoboot (a
+    ;; Palm OS application) starts an image as it starts Linux; under QEMU, -M tosa -- the same PXA255,
+    ;; whose own LCD controller QEMU emulates -- is its stand-in, 64 MB, -kernel at RAM + #x10000.
+    ;; FFUART (16550-like, a register a word: LSR +#x14) is the console: :UART :PXA.  The clock is the
+    ;; OS timer's OSCR (3.6864 MHz, 32 bits, wrapping every 19 minutes), carried to 64 bits by the trap
+    ;; and shifted down 12: 900 Hz (:OSCR, translate-arm32).  :LOW-MAPS, below #x20000000 where MEM-REF
+    ;; reaches (vessel kernel/palm/): the frame buffer (RAM's top megabyte: 320 x 320 x 16 bits, its
+    ;; DMA descriptor, the desk's words), the LCD controller, GPIO, FFUART, and the boot payload, 4 MB
+    ;; in flash at PA 0 (kernel/iphone/iphone-payload.lisp; QEMU's loader puts it there).  The native
+    ;; tier's code area is 6 MB just past the image, at 16 MB (:JIT-AREA; the default, at 36 MB, would
+    ;; leave no heap).  Build with MODUS_ARM32_RAM_MB=63: the heap from 22 MB to 63.
+    (:palmte2     :v7 nil :ram-pa #xA0000000 :uart-pa #x40100000 :uart :pxa
+                  :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x01000000 #x00600000)
+                  :low-maps ((#x0E000000 #xA3F00000) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
+                             (#x0E300000 #x40100000)
+                             (#x0C000000 #x00000000) (#x0C100000 #x00100000) (#x0C200000 #x00200000)
+                             (#x0C300000 #x00300000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))
@@ -217,11 +235,14 @@
 
 (defun arm32-cl-dev-sections ()
   "The board's device sections' PAs, mapped one after another from +ARM32-CL-DEV-VA+:
-   the UART's, then the clock's timer's when that is another one (the S5L8900's)."
+   the UART's, then the clock's timer's when that is another one (the S5L8900's), then an
+   :OSCR clock's RTC's (the PXA's)."
   (let ((c (arm32-cl-board :clock)))
     (remove-duplicates
      (list* (logand (arm32-cl-board :uart-pa) #xFFF00000)
-            (and (consp c) (list (logand (second c) #xFFF00000))))
+            (append (and (consp c) (list (logand (second c) #xFFF00000)))
+                    (and (consp c) (eq (first c) :oscr) (fifth c)
+                         (list (logand (fifth c) #xFFF00000)))))
      :from-end t)))
 
 (defun arm32-cl-dev-map (pa)
@@ -246,13 +267,16 @@
   (let ((c (arm32-cl-board :clock)))
     (cond ((and (consp c) (eq (first c) :gpt))
            (list :up-counter (arm32-cl-dev-map (+ (second c) #x24)) (third c)))
+          ((and (consp c) (eq (first c) :oscr))
+           (list :oscr (arm32-cl-dev-map (second c)) (third c) (fourth c) (arm32-cl-dev-map (fifth c))))
           ((consp c) (list* (first c) (arm32-cl-dev-map (second c)) (cddr c)))
           (t c))))
 (defconstant +arm32-cl-stack-top+ #x0F000000 "Grows down.")
 (defconstant +arm32-cl-vars-va+   #x1000
   "The stub's variables (VA = PA - R, in the image's section map).  Read them with
    MEM-REF :U32 (tagged): +0 RAM end PA, +4 page pool, +8 L1 PA, +12 L2 bump,
-   +16 midpoint, +20 kind-map bytes, +24 stack bytes, +28 RAM bytes, +160 the MIDR.")
+   +16 midpoint, +20 kind-map bytes, +24 stack bytes, +28 RAM bytes, +160 the MIDR, +168/+172 an
+   :OSCR clock's RTC seconds and counter at boot.")
 (defconstant +arm32-cl-nil-va+    #xDEAD0000)
 
 (defvar *arm32-cl-ram-bytes*
@@ -853,6 +877,13 @@
         (arm32-ldr buf +arm-r0+ +arm-r1+ #x84)
         (arm32-orr-imm buf +arm-r0+ +arm-r0+ 0 #x27)              ; SRST RXEN TXEN, WS (8 bits)
         (arm32-str buf +arm-r0+ +arm-r1+ #x84))
+      ;; ---- 0. ... a PXA UART on: IER.UUE (the unit enable), LCR 8N1 (Palm OS may leave it off)
+      (when (eq (arm32-cl-board :uart) :pxa)
+        (imm +arm-r1+ (arm32-cl-board :uart-pa))
+        (arm32-mov-imm buf +arm-r0+ 0 3)
+        (arm32-str buf +arm-r0+ +arm-r1+ #x0C)                    ; LCR: 8 bits, no parity
+        (arm32-mov-imm buf +arm-r0+ 0 #x40)
+        (arm32-str buf +arm-r0+ +arm-r1+ #x04))                   ; IER: UUE, no interrupts
       ;; ---- 0'. an i.MX GPT as the clock (:CLOCK (:GPT PA HZ)): its CCM gates open (CCGR1,
       ;;      gpt1_bus bits 21:20 and gpt1_serial 23:22: clk-imx6sll.c), then counting the 32 kHz
       ;;      reference (CKIL, CLKSRC 4) prescaled to HZ, free-running, on in WAIT and STOP -- before
@@ -894,6 +925,16 @@
       ;; readable at PL1 and in HYP, on every ARM with CP15 (the ARM710T's ID register included)
       (w #xEE100F10)                     ; MRC p15,0,r0,c0,c0,0   MIDR
       (arm32-str buf +arm-r0+ +arm-r8+ 160)
+      ;; an :OSCR clock's RTC seconds and counter now (translate-arm32's trap #x0310 counts the
+      ;; counter's wraps from them), read at their PAs: the MMU is still off
+      (let ((c (arm32-cl-board :clock)))
+        (when (and (consp c) (eq (first c) :oscr))
+          (imm +arm-r1+ (fifth c))
+          (imm +arm-r2+ (second c))
+          (arm32-ldr buf +arm-r0+ +arm-r1+ 0)
+          (arm32-ldr buf +arm-r3+ +arm-r2+ 0)
+          (arm32-str buf +arm-r0+ +arm-r8+ 168)
+          (arm32-str buf +arm-r3+ +arm-r8+ 172)))
       (if (plusp *arm32-cl-ram-bytes*)
           (imm +arm-r0+ *arm32-cl-ram-bytes*)
           (let ((have (lbl)) (top (lbl)) (none (lbl)))
@@ -973,10 +1014,10 @@
       (arm32-add buf +arm-r1+ +arm-r1+ +arm-r2+)
       (round-down +arm-r1+ 12)
       ;; THE NATIVE TIER's code area (MODUS_ARM32_JIT=1, translate-arm32
-      ;; +ARM32-NATIVE-AREA-ADDR+): the pool starts past it; an image (and its core)
+      ;; *ARM32-NATIVE-AREA*, a board's :JIT-AREA): the pool starts past it; an image (and its core)
       ;; reaching into it stops here
       (when (arm32-cl-native-tier-p)
-        (imm +arm-r2+ (+ R +arm32-native-area-addr+))
+        (imm +arm-r2+ (+ R (first *arm32-native-area*)))
         (arm32-cmp buf +arm-r1+ +arm-r2+)
         (let ((ok (lbl)))
           (bc +arm-cc-ls+ ok)
@@ -991,7 +1032,7 @@
           (arm32-emit-pcrel-addr buf +arm-r0+ msg-area)
           (arm32-b buf fatal)
           (here ok))
-        (imm +arm-r1+ (+ R +arm32-native-area-addr+ +arm32-native-area-size+)))
+        (imm +arm-r1+ (+ R (first *arm32-native-area*) (second *arm32-native-area*))))
       ;; A NETWORK BUILD's net block (vessel kernel/net/arch-arm32-cl.lisp: rings, buffers, state)
       ;; at VA #x03800000 .. #x03C00000, RAM the devices DMA into: the pool starts past it
       (when (arm32-cl-net-p)

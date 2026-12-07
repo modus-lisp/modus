@@ -73,8 +73,9 @@ Each board sets these switches:
 |--------|--------|
 | `:idiv` | `nil` on cores without SDIV (the Cortex-A9): `*ARM32-HW-DIVIDE*` falls back to the software divide. `MODUS_ARM32_IDIV=0/1` overrides it. |
 | `:vfp` | hard float (the iPhone 3G); otherwise soft float |
-| `:uart` | `:pl011` (default), `:imx`, `:samsung`: where the TX register sits and how to wait on it |
-| `:clock` | `:generic` (the ARMv7 generic timer), `(:sp804 PA HZ)`, `(:up-counter PA HZ)`, `(:gpt PA HZ)` (an i.MX GPT the stub starts), `(:s5l-ticks PA SHIFT HZ HIGH-OFF LOW-OFF)` (Samsung/Apple 64-bit tick counter) |
+| `:uart` | `:pl011` (default), `:imx`, `:samsung`, `:pxa` (a 16550 with a register a word; the stub turns it on): where the TX register sits and how to wait on it |
+| `:clock` | `:generic` (the ARMv7 generic timer), `(:sp804 PA HZ)`, `(:up-counter PA HZ)`, `(:gpt PA HZ)` (an i.MX GPT the stub starts), `(:s5l-ticks PA SHIFT HZ HIGH-OFF LOW-OFF)` (Samsung/Apple 64-bit tick counter), `(:oscr PA SHIFT HZ RTC-PA)` (the PXA's 32-bit OS timer, which wraps every 19.4 minutes: each read works out its wraps from the 1 Hz RTC, so an idle machine loses no time) |
+| `:jit-area` | `(VA BYTES)`: the native tier's code area, when the default 16 MB at `#x02400000` does not fit the board's RAM |
 
 ## The native tier (`MODUS_ARM32_JIT=1`)
 
@@ -129,6 +130,7 @@ Forms typed at the REPL that build no closures are still interpreted: a typed 10
 | `kindle` | i.MX6SLL (Cortex-A9) | Kindle Paperwhite 4; no SDIV; GPT clock, GIC, EPDC |
 | `kindle-kt3` | i.MX6SL (Cortex-A9) | Kindle 8th gen, 600 × 800 |
 | `kindle-sabrelite` | i.MX6Q (Cortex-A9) | QEMU sabrelite, the Kindles' simulator: booted as Linux is (`-kernel`, `-dtb`) |
+| `palmte2` | PXA255 (XScale), v5, soft float | Palm Tungsten E2: 320 × 320 RGB565 LCD, FFUART, OS timer + RTC; simulated by QEMU's `tosa` (64 MB). glass.wm runs from a lean boot payload (vessel `tools/iphone/iphone-payload.py --lean`); vessel `kernel/palm/` |
 
 The hosted Kindle desk is in vessel `host/kindle/`; the bare one is in vessel
 `kernel/kindle/` and `tools/kindle/`. Both builds turn the native tier on by default.

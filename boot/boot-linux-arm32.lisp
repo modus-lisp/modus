@@ -269,8 +269,8 @@
     ;; stub keeps it out of its pool; here it is mapped, read/write/execute, at the same
     ;; fixed address -- within a BL of the image, which loads at #x10000 below it.
     (when *arm32-native-tier*
-      (arm32-load-imm32 buf +arm-r0+ +arm32-native-area-addr+)
-      (arm32-load-imm32 buf +arm-r1+ +arm32-native-area-size+)
+      (arm32-load-imm32 buf +arm-r0+ (first *arm32-native-area*))
+      (arm32-load-imm32 buf +arm-r1+ (second *arm32-native-area*))
       (arm32-mov-imm buf +arm-r2+ 0 7)              ; PROT_READ|WRITE|EXEC
       (arm32-load-imm32 buf +arm-r3+ #x32)          ; PRIVATE|ANONYMOUS|FIXED
       (arm32-load-imm32 buf +arm-r4+ #xFFFFFFFF)

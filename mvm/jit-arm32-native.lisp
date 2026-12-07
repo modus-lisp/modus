@@ -105,9 +105,9 @@
       (setq *narm-exports* v))))
 
 (defun %narm-area ()
-  "The code area at +ARM32-NATIVE-AREA-ADDR+: RAM the bare boot stub kept out of its pool."
-  (setq *narm-ptr* +arm32-native-area-addr+
-        *narm-end* (+ +arm32-native-area-addr+ +arm32-native-area-size+)))
+  "The code area, *ARM32-NATIVE-AREA*: RAM the bare boot stub kept out of its pool."
+  (setq *narm-ptr* (first *arm32-native-area*)
+        *narm-end* (+ (first *arm32-native-area*) (second *arm32-native-area*))))
 
 (defun %narm-root-set (v)
   "Point the root word at constant vector V: its raw (tagged) word, which the
@@ -218,7 +218,7 @@
         (cond ((null name) (setq *narm-why* (list :no-name operand)) nil)
               ;; an IMAGE function: a direct call (the code area holds runtime
               ;; functions, which are late-bound so a redefinition is seen)
-              ((and a (< a +arm32-native-area-addr+)) (cons :image a))
+              ((and a (< a (first *arm32-native-area*))) (cons :image a))
               (t (cons :late (%narm-name-slot name)))))
       (let* ((pc (if (< operand (length fn-table)) (aref fn-table operand) operand))
              (l (gethash pc entries)))

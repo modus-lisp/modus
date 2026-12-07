@@ -412,6 +412,19 @@
           (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
           (mvm-text "iphone/iphone-payload.lisp") (mvm-text "iphone/iphone-touch.lisp")))
 
+(defun %palm-board-p ()
+  "Board palmte2: the Palm Tungsten|E2 (a PXA255; QEMU's tosa its stand-in)."
+  (and *cl-repl-arm32-p*
+       (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "palmte2")))
+
+(defun %palm-text ()
+  "The Tungsten|E2's screen (vessel kernel/palm/palm-screen.lisp: the PXA LCD controller, 320 x 320,
+   16 bits a pixel), its blit and glass's station clock (kernel/palm/palm-lcd.lisp), and the iPhones'
+   boot payload, which brings glass.wm (kernel/iphone/iphone-payload.lisp)."
+  (format nil "~%~A~%~A~%~A~%~A~%" (mvm-text "palm/palm-screen.lisp")
+          (mvm-text "palm/palm-lcd.lisp") (%glass-station-clock-text)
+          (mvm-text "iphone/iphone-payload.lisp")))
+
 (defun %glass-station-clock-text ()
   "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
    checkout), its IN-PACKAGE dropped and its GLASS: framebuffer calls made PSFB- ones (the board's
@@ -542,7 +555,7 @@
       ;; MODUS_ARM32_SOFT_FLOAT=1 on any
       (and *cl-repl-arm32-p*
            (or (member (string-downcase (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") ""))
-                       '("versatilepb" "psion5mxp" "nokia105") :test #'string=)
+                       '("versatilepb" "psion5mxp" "nokia105" "palmte2") :test #'string=)
                (equal (sb-ext:posix-getenv "MODUS_ARM32_SOFT_FLOAT") "1")))
       ;; i386 on an FPU-less 486SX / 386 (build-i386-cli's MODUS_I386_SOFT_FLOAT)
       (and *cl-repl-i386-p*
@@ -1121,6 +1134,7 @@
     (if (%psion-board-p) (%psion-text) "")
     (if (%nokia-board-p) (%nokia-text) "")
     (if (%iphone-board-p) (%iphone-text) (if (%iphone4-board-p) (%iphone4-text) ""))
+    (if (%palm-board-p) (%palm-text) "")
     (if (%kindle-board-p) (%kindle-text) "")
     ;; A board net build carries net/usb-hid-split.lisp, which is spliced
     ;; BEFORE this text: its console must be bound HERE, after serial-repl's
@@ -4908,7 +4922,7 @@
 "
                        (subseq *cli-arch-kernel-epilogue* at))))
 ;; THE iPHONE's BOOT PAYLOAD (vessel kernel/iphone/iphone-payload.lisp): glass.wm, before a core is saved
-  (when (or (%iphone-board-p) (%iphone4-board-p))
+  (when (or (%iphone-board-p) (%iphone4-board-p) (%palm-board-p))
     (let* ((k "  (when (%arm32-core-save-requested-p) (%arm32-core-save))")
            (at (search k *cli-arch-kernel-epilogue*)))
       (unless at (error "iphone3g: no core-save line in the epilogue"))
@@ -5279,6 +5293,10 @@
   ;; MODUS_ARM32_JIT=1: the native tier's export table (build-cli-common)
   (setf (symbol-value (intern "*ARM32-NATIVE-TIER*" "MODUS.MVM"))
         (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1"))
+  ;; ... and its code area: the board's :JIT-AREA (VA BYTES), else translate-arm32's default
+  (let ((area (funcall (intern "ARM32-CL-BOARD" "MODUS.MVM") :jit-area)))
+    (when area
+      (setf (symbol-value (intern "*ARM32-NATIVE-AREA*" "MODUS.MVM")) area)))
   (setf (symbol-value (intern "*ARM32-UART-OVERRIDE*" "MODUS.MVM"))
         (funcall (intern "ARM32-CL-UART-VA" "MODUS.MVM")))
   (setf (symbol-value (intern "*ARM32-UART-KIND*" "MODUS.MVM"))

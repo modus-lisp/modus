@@ -56,7 +56,9 @@
              waited for, as the real chip needs with its FIFO off.
    :IMX      NXP i.MX (the Kindle's i.MX6SLL; QEMU's sabrelite): UTXD at +#x40 (a word store),
              URXD at +0 (data in bits 0-7), USR2 at +#x98 (RDR bit 0), UTS at +#xB4 (TXFULL bit 4):
-             an i.MX UART drops what is written while its FIFO is full, so writes wait for room.")
+             an i.MX UART drops what is written while its FIFO is full, so writes wait for room.
+   :PXA      Intel PXA2xx (the Palm Tungsten|E2's PXA255): a 16550 a register a word -- RBR/THR at
+             +0, LSR at +#x14 (DR bit 0, TDRQ bit 5); writes wait for TDRQ.")
 
 (defconstant +arm32-mmio-scratch+ #x1300
   "Bare arm32: MMIO-DO-READ32 / -WRITE32's words, the address at +0 and the value at +8, in the
@@ -79,7 +81,13 @@
        (arm32-emit-label buf top)
        (arm32-ldr buf scratch base #xB4)                         ; UTS
        (arm32-dp-imm buf +arm-dp-tst+ 0 scratch 0 #x10 :s 1)     ; TXFULL?
-       (arm32-b-cond buf +arm-cc-ne+ top)))))
+       (arm32-b-cond buf +arm-cc-ne+ top)))
+    (:pxa
+     (let ((top (mvm-make-label)))
+       (arm32-emit-label buf top)
+       (arm32-ldr buf scratch base #x14)                         ; LSR
+       (arm32-dp-imm buf +arm-dp-tst+ 0 scratch 0 #x20 :s 1)     ; TDRQ: room?
+       (arm32-b-cond buf +arm-cc-eq+ top)))))
 
 (defvar *arm32-labels-ht* nil
   "Global hash table for ARM32 label positions (avoids buf corruption).")
@@ -1936,6 +1944,44 @@
                    (eq (first *arm32-cl-clock*) :s5l-ticks))
               (arm32-load-imm32 buf +arm-r0+ (ash (fourth *arm32-cl-clock*) 1)))
              ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :oscr))
+              ;; BARE CLOCK, a 32-bit up-counter that wraps within minutes (the PXA's OSCR,
+              ;; 3.6864 MHz: every 19.4 min) beside a 1 Hz RTC that does not (RCNR): the count
+              ;; carried to 64 bits with its wraps worked out afresh at every read, no state --
+              ;; the RTC's seconds since boot times the counter's rate, plus the count at boot
+              ;; (the stub's words +168 RTC / +172 count), less the count now, is a whole number
+              ;; of wraps give or take a second's ticks: rounded, it is the high word.  (A wrap
+              ;; counted when the count was seen to go down lost every wrap nobody read the
+              ;; clock in: a REPL idle at its prompt for an hour.)  Then shifted down SHIFT, its
+              ;; low 30 bits TAGGED in r0.  (:OSCR VA SHIFT HZ RTC-VA), HZ the shifted rate.
+              (destructuring-bind (va shift hz rtc) (rest *arm32-cl-clock*)
+                (arm32-push buf (logior (ash 1 +arm-r1+) (ash 1 +arm-r2+) (ash 1 +arm-r3+)))
+                (arm32-load-imm32 buf +arm-lr+ va)
+                (arm32-ldr buf +arm-r0+ +arm-lr+ 0)                    ; count now
+                (arm32-load-imm32 buf +arm-lr+ rtc)
+                (arm32-ldr buf +arm-r1+ +arm-lr+ 0)                    ; RTC now
+                (arm32-load-imm32 buf +arm-lr+ (+ #x1000 168))
+                (arm32-ldr buf +arm-r2+ +arm-lr+ 0)                    ; RTC at boot
+                (arm32-sub buf +arm-r1+ +arm-r1+ +arm-r2+)             ; seconds since boot
+                (arm32-load-imm32 buf +arm-r12+ (ash hz shift))        ; the count's rate
+                (arm32-emit buf #xE0832C91)                            ; UMULL r2,r3,r1,r12
+                (arm32-ldr buf +arm-r1+ +arm-lr+ 4)                    ; count at boot
+                (arm32-emit buf #xE0922001)                            ; ADDS r2,r2,r1
+                (arm32-emit buf #xE2A33000)                            ; ADC  r3,r3,#0
+                (arm32-emit buf #xE0522000)                            ; SUBS r2,r2,r0
+                (arm32-emit buf #xE2C33000)                            ; SBC  r3,r3,#0
+                (arm32-emit buf #xE3120102)                            ; TST  r2,##x80000000
+                (arm32-emit buf #x12833001)                            ; ADDNE r3,r3,#1: wraps
+                (arm32-lsr-imm buf +arm-r0+ +arm-r0+ shift)
+                (arm32-dp-reg buf +arm-dp-orr+ +arm-r0+ +arm-r0+ +arm-r3+
+                              :shift-type +arm-shift-lsl+ :shift-amt (- 32 shift))
+                (arm32-bic-imm buf +arm-r0+ +arm-r0+ 4 #xC0)            ; clear bits 31:30
+                (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1)
+                (arm32-pop buf (logior (ash 1 +arm-r1+) (ash 1 +arm-r2+) (ash 1 +arm-r3+)))))
+             ((and (= code #x0311) *arm32-cl-bare* (consp *arm32-cl-clock*)
+                   (eq (first *arm32-cl-clock*) :oscr))
+              (arm32-load-imm32 buf +arm-r0+ (ash (fourth *arm32-cl-clock*) 1)))
+             ((and (= code #x0310) *arm32-cl-bare* (consp *arm32-cl-clock*)
                    (eq (first *arm32-cl-clock*) :up-counter))
               ;; BARE CLOCK, a free-running UP-counter register (the SC6531E's milliseconds):
               ;; its low 30 bits, TAGGED in r0.  #x0311's arm below reports its rate.
@@ -2003,6 +2049,11 @@
                   (:imx
                    ;; USR2 bit 0 (RDR): a byte received; loop while clear
                    (arm32-ldr buf +arm-r12+ +arm-lr+ #x98)
+                   (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 #x01 :s 1)
+                   (arm32-b-cond buf +arm-cc-eq+ poll-label))
+                  (:pxa
+                   ;; LSR bit 0 (DR): a byte received; loop while clear
+                   (arm32-ldr buf +arm-r12+ +arm-lr+ #x14)
                    (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r12+ 0 #x01 :s 1)
                    (arm32-b-cond buf +arm-cc-eq+ poll-label))
                   (t
@@ -4842,6 +4893,9 @@
   "Above an image and a saved core of up to ~36 MB (glass.wm's is ~33 MB); calls from here to
    the image's routines beyond a BL's reach go through veneers (jit-arm32-native.lisp).")
 (defconstant +arm32-native-area-size+ #x01000000)
+(defvar *arm32-native-area* (list +arm32-native-area-addr+ +arm32-native-area-size+)
+  "The native tier's code area, (VA BYTES): the constants above, or a bare board's :JIT-AREA (a
+   small machine's, just past its image: the Palm's 64 MB).  The coinit carries it into the image.")
 
 (defun arm32-native-export-labels (buf)
   "The routines jit-arm32-native.lisp reaches by address, in its order."

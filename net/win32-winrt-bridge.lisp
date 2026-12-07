@@ -468,9 +468,13 @@
   (let* ((ty (%wrt-type class))
          (hit (or (%wrt-find (mapcar #'%wrt-parse-name (winmd-statics ty)) method (length args))
                   (error "modus: ~a has no static ~a taking ~d argument~:p" class method (length args))))
-         (f (%wrt-factory class (%wrt-spec-iid (car hit)))))
-    (unwind-protect (%wrt-invoke f class (cdr hit) args)
-      (wrt-unref f))))
+         (f (%wrt-factory class (%wrt-spec-iid (car hit))))
+         (vals (multiple-value-list (unwind-protect (%wrt-invoke f class (cdr hit) args)
+                                      (wrt-unref f))))
+         (result (fourth (cdr hit))))
+    (when (and (integerp (first vals)) (/= 0 (first vals)) (%wrt-interface-spec-p result))
+      (setf (gethash (first vals) *wrt-declared*) result))          ; as WRT-SEND: an IVectorView's calls work
+    (values-list vals)))
 
 (defun wrt-new (class &rest args)
   "A new CLASS, from ARGS."

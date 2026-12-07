@@ -5284,6 +5284,7 @@
 (when cl-user::*cl-repl-arm32-p*
   (cl-user::mvm-load "boot/boot-linux-arm32.lisp")
   (cl-user::mvm-load "boot/boot-arm32-cl.lisp")
+  (cl-user::mvm-load "boot/boot-arm32-palm-loader.lisp")
   ;; the crypto-only build's fixed state block (*CRYPTO-ONLY-SOURCE*): the boot
   ;; stub backs it with RAM (64 KB: crypto touches E1000-STATE-BASE + #x5D0 at
   ;; most, FE-SCRATCH-BASE is + #x900)
@@ -6150,7 +6151,16 @@
                      board's :JIT-AREA up)." image-end (first area))))
          (when (> (+ image-end #x1000000) stack-top)
            (error "arm32 layout: the image ends at #x~X, within 16 MB of the stack ~
-                   top #x~X; the stack would grow into native code." image-end stack-top))))
+                   top #x~X; the stack would grow into native code." image-end stack-top)))
+       ;; the Palm's second stage, beside the image: OUT.loader (boot-arm32-palm-loader.lisp)
+       (when (eq (symbol-value (intern "*ARM32-CL-BOARD*" "MODUS.MVM")) :palmte2)
+         (let ((loader (concatenate 'string (namestring path) ".loader"))
+               (bytes (funcall (intern "PALMTE2-SD-LOADER-BYTES" "MODUS.MVM"))))
+           (with-open-file (o loader :direction :output :element-type '(unsigned-byte 8)
+                                     :if-exists :supersede)
+             (write-sequence (coerce bytes '(vector (unsigned-byte 8))) o))
+           (format t "~&;; palmte2 second stage: ~A (~D bytes; Cocoboot's kernel, MODUS.BIN on ~
+                      the card's root)~%" loader (length bytes)))))
       (cl-user::*cl-repl-virt-p*
         ;; ---- QEMU virt (fixpoint MMU) ----------------------------------
         ;; Image loads at VA 0x80000 and grows UP; the stack grows DOWN from

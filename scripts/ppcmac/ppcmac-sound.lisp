@@ -1,7 +1,8 @@
 ;;;; ppcmac-sound.lisp -- sound out of a PowerPC Mac's i2s-a cell, polled.
 ;;;;
 ;;;; The KeyLargo/Intrepid Macs play through an I2S cell in mac-io (i2s-a at
-;;;; +#x10000) fed by a DBDMA channel (+#x8800).  This is the output half:
+;;;; +#x10000) fed by a DBDMA channel (the i2s-a node's second "reg" range:
+;;;; +#x8000 on a PowerBook6,4).  This is the output half:
 ;;;;
 ;;;;   - KeyLargo's FCR1 (mac-io +#x3C) enables the cell and its clocks;
 ;;;;   - the cell's serial format names the clock: 44.1 kHz 16-bit stereo is
@@ -29,7 +30,17 @@
 
 (defconstant +snd-macio+ #x08000000)                 ; mac-io (PA #x80000000), uncached
 (defconstant +snd-i2s+ (+ #x08000000 #x10000))
-(defconstant +snd-dma+ (+ #x08000000 #x8800))
+(defvar *snd-dma* nil)
+(defun snd-dma ()
+  "The output DBDMA channel: the i2s-a node's second reg range (its first is the
+   cell, the third the input channel), else +#x8000 as on a PowerBook6,4.
+   (Not +#x8800: that is another channel, which takes a ring and never drains it.)"
+  (or *snd-dma*
+      (setq *snd-dma*
+            (+ +snd-macio+
+               (or (let ((n (find "i2s-a" (dt-all) :test #'equal :key (lambda (n) (dt-string n "name")))))
+                     (and n (third (dt-words n "reg"))))
+                   #x8000)))))
 (defconstant +snd-ring+ #x07D20000)                  ; DBDMA commands (identity-mapped)
 (defconstant +snd-buf+ #x07D21000)                   ; the periods
 (defconstant +snd-periods+ 8)
@@ -85,7 +96,7 @@
   (= (floor (snd-le (snd-slot i)) #x10000) #x7000))
 
 (defun sound-stop ()
-  (snd-le! +snd-dma+ (* (+ #x8000 #x4000 #x2000 #x1000 #x0800) #x10000))
+  (snd-le! (snd-dma) (* (+ #x8000 #x4000 #x2000 #x1000 #x0800) #x10000))
   (setq *snd-running* nil))
 
 (defun sound-start ()
@@ -101,8 +112,8 @@
   (setq *snd-codec* (tas-init))
   (snd-write-ring)
   (setq *snd-next* 0)
-  (snd-le! (+ +snd-dma+ #x0C) +snd-ring+)           ; cmdptr
-  (snd-le! +snd-dma+ (+ (* #x8000 #x10000) #x8000)) ; RUN
+  (snd-le! (+ (snd-dma) #x0C) +snd-ring+)           ; cmdptr
+  (snd-le! (snd-dma) (+ (* #x8000 #x10000) #x8000)) ; RUN
   (setq *snd-running* t))
 
 (defun sound-pump ()
@@ -121,16 +132,16 @@
                      (incf n))))
         ;; stopped on a slot that now has a period: wake it (it fetches that
         ;; slot again)
-        (when (and (not (logtest (snd-le (+ +snd-dma+ 4)) #x0400))
+        (when (and (not (logtest (snd-le (+ (snd-dma) 4)) #x0400))
                    (not (snd-empty-p (snd-stalled-slot))))
           (unless dry (incf *snd-underruns*))
-          (snd-le! +snd-dma+ (+ (* #x1000 #x10000) #x1000)))     ; WAKE
+          (snd-le! (snd-dma) (+ (* #x1000 #x10000) #x1000)))     ; WAKE
         n)))
 
 (defun snd-stalled-slot ()
   "The slot the channel's command pointer is on (it stops on a STOP without
    moving past it)."
-  (min (1- +snd-periods+) (max 0 (floor (- (snd-le (+ +snd-dma+ #x0C)) +snd-ring+) 32))))
+  (min (1- +snd-periods+) (max 0 (floor (- (snd-le (+ (snd-dma) #x0C)) +snd-ring+) 32))))
 
 (defun sound-frames ()
   "Frames the cell has clocked out since SOUND-START."

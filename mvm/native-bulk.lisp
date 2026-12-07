@@ -6,9 +6,10 @@
 ;;;; blocks, rep movsb / stosq; mvm.lisp +op-bulk-move+ / +op-bulk-fill+), and
 ;;;; this file replaces the four, last-defun-wins.  Measured on a Pi Zero 2 W
 ;;;; before: 33 ns a word for FILL, 55 for REPLACE -- most of a glass window
-;;;; drag.  The aarch64, x64 and i386 translators implement the opcodes (kinds 0
+;;;; drag.  The aarch64, x64, i386, arm32 and ppc32 translators implement the opcodes (kinds 0
 ;;;; and 1), so their builds load this (build-cli-common *CLI-NATIVE-BULK-SOURCE*);
-;;;; everyone else keeps the loops.  The packed-u32 pair is native-bulk-u32.lisp.
+;;;; everyone else keeps the loops.  The packed-u32 pair is native-bulk-u32.lisp (ppc32:
+;;;; native-bulk-u32-ppc32.lisp).
 ;;;; The callers have already checked kinds and bounds.
 
 (defun %bulk-copy (dst dstart src sstart n)

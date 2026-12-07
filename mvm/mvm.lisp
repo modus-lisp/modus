@@ -636,10 +636,10 @@
 ;; KIND 3 (x86-64 only) copies bytes of a u8 vector to raw memory the same way: the
 ;; socket page copy.  KIND 4 (x86-64 only) packs u32 lanes into a u8 vector as
 ;; 3-byte CPIXELs, the low three bytes of each: ZRLE's raw tile.  BULK-MOVE is memmove: a same-object move upward
-;; copies from the top.  Native on aarch64 and x64; the interpreter arm is the
-;; reference.  Only those two builds' kernels emit them (see
-;; *NATIVE-BULK-SOURCE* in build-cli-common.lisp), so the 32-bit translators
-;; never see them.
+;; copies from the top.  Native on aarch64, x64 and ppc32 (kinds 0 and 1); the
+;; interpreter arm is the reference.  Only those builds' kernels emit them (see
+;; *CLI-NATIVE-BULK-SOURCE* in build-cli-common.lisp), so the other 32-bit
+;; translators never see them.
 (defconstant +op-bulk-move+ #x94) ; (bulk-move Vdst Vdi Vsrc Vsi Vn kind)  N elements src[si..] -> dst[di..]
 (defconstant +op-bulk-fill+ #x95) ; (bulk-fill Varr Vi Vn Vval kind)       N elements from Vi := Vval
 ;; KERNEL: a native inner loop with a fixnum result, x86-64 only (aarch64 refuses it,

@@ -293,18 +293,21 @@
 (defvar *gc-source*       (mvm-text "mvm/gc.lisp"))
 ;;; NATIVE BULK MEMORY (mvm/native-bulk.lisp): REPLACE / FILL's four inner loops
 ;;; as BULK-MOVE / BULK-FILL instructions -- only where the translator has them,
-;;; aarch64, x64, i386 and arm32 (kinds 0 and 1: REP MOVS / STOS, an LDR/STR loop;
-;;; the i386 bare REPL reuses *CLI-ARCH* :AARCH64, and gets them as i386).  Spliced
-;;; after the overrides, last-defun-wins.
+;;; aarch64, x64, i386, arm32 and ppc32 (kinds 0 and 1: REP MOVS / STOS, an LDR/STR
+;;; loop, translate-ppc PPC-EMIT-MEMMOVE; the i386 bare REPL reuses *CLI-ARCH*
+;;; :AARCH64, and gets them as i386; ppc32 is the hosted CLI and the bare PowerPC
+;;; Mac).  Spliced after the overrides, last-defun-wins.
 (defvar *cli-native-bulk-source*
-  (if (member *cli-arch* '(:x64 :aarch64 :i386 :arm32))
+  (if (member *cli-arch* '(:x64 :aarch64 :i386 :arm32 :ppc32))
       (concatenate 'string (mvm-text "mvm/native-bulk.lisp")
                    (if (member *cli-arch* '(:x64 :aarch64))
                        (if (and (boundp 'cl-user::*cl-repl-i386-p*)
                                 (symbol-value 'cl-user::*cl-repl-i386-p*))
                            ""                         ; bare i386 says :AARCH64
                            (mvm-text "mvm/native-bulk-u32.lisp"))
-                       "")
+                       (if (eq *cli-arch* :ppc32)
+                           (mvm-text "mvm/native-bulk-u32-ppc32.lisp")
+                           ""))
                    ;; HOSTED x86-64 only: the socket and RFB loops on BULK-MOVE kinds 2-4
                    ;; and KERNEL.  Not bare metal: the UEFI image's source is what the
                    ;; aarch64 DDC compiles, and the aarch64 translator has no arm for them.
@@ -4092,7 +4095,7 @@
     ;; override cl-fileio.lisp and lib/cli-toplevel.lisp, both baked inside it).
     ;; "" on x64.
     *cli-arch-override-source*
-    ;; then the native REPLACE / FILL loops (aarch64 and x64 only; "" elsewhere)
+    ;; then the native REPLACE / FILL loops (aarch64, x64, ppc32; "" elsewhere)
     *cli-native-bulk-source*
     ;; HOSTED ACTORS (x86-64 hosted only; "" elsewhere).  POSITION IS
     ;; LOAD-BEARING: after mvm/gc.lisp (whose %gc-region-* / %gc-read64 it

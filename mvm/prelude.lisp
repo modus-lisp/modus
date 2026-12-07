@@ -740,7 +740,7 @@
 (defun %bulk-copy-u8 (dst dstart src sstart n)
   "Byte copy SRC[sstart…] → DST[dstart…], memmove semantics like %bulk-copy:
    a same-object copy that moves UP runs from the top.  A byte at a time; the
-   aarch64 and x64 images replace this with one BULK-MOVE (native-bulk.lisp).
+   aarch64, x64 and ppc32 images replace this with one BULK-MOVE (native-bulk.lisp).
    It used to go eight bytes a step through :u64 MEM-REF, which a 32-bit
    target splits wrongly -- i386 corrupted every byte REPLACE of 8 or more."
   (declare (type fixnum dstart sstart n))
@@ -783,7 +783,7 @@
 (declaim (overridable %fill-u8))
 (defun %fill-u8 (seq start end item)
   "SEQ[START..END) := the low byte of ITEM, SEQ a plain u8 vector, END within it.
-   A byte at a time; the aarch64 and x64 images replace this with one BULK-FILL
+   A byte at a time; the aarch64, x64 and ppc32 images replace this with one BULK-FILL
    (native-bulk.lisp).  (The zero fill's eight-bytes-a-step :u64 path is gone
    with it: a 32-bit target splits that store wrongly.)"
   (let ((i start))
@@ -808,7 +808,7 @@
 (declaim (overridable %bulk-copy-u32))
 (defun %bulk-copy-u32 (dst dstart src sstart n)
   "Lane copy SRC[sstart...] -> DST[dstart...], memmove semantics like %BULK-COPY-U8.  A lane at a
-   time; the aarch64 and x64 images replace this with one BULK-MOVE of 4N bytes."
+   time; the aarch64, x64 and ppc32 images replace this with one BULK-MOVE of 4N bytes."
   (declare (type fixnum dstart sstart n))
   (if (and (eq dst src) (> dstart sstart))
       (let ((i (- n 1)))
@@ -825,7 +825,7 @@
 (declaim (overridable %fill-u32))
 (defun %fill-u32 (seq start end item)
   "SEQ[START..END) := ITEM (0..2^32-1), SEQ a plain packed u32 vector, END within it.  A lane
-   at a time; the aarch64 and x64 images replace this with BULK-MOVEs (native-bulk.lisp)."
+   at a time; the aarch64, x64 and ppc32 images replace this with BULK-MOVEs (native-bulk.lisp)."
   (let ((i start))
     (loop (when (>= i end) (return seq))
       (%c32-set seq i item)
@@ -843,7 +843,7 @@
 
 (defun %fill-words (seq start end item)
   "SEQ[START..END) := ITEM in raw word slots (%BULK-COPY-OK-P SEQ SEQ, END within
-   it).  The aarch64 and x64 images replace this with one BULK-FILL."
+   it).  The aarch64, x64 and ppc32 images replace this with one BULK-FILL."
   (let ((i start))
     (loop (when (>= i end) (return seq))
       (%word-aset seq i item)

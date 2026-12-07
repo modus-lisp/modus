@@ -1062,6 +1062,190 @@
       (ppc-emit-li buf +ppc-r12+ +ppc-mac-blit-mailbox+)
       (loop for r from 3 to 10 do (ppc-emit-lwz buf r +ppc-r12+ (+ 32 (* 4 (- r 3))))))))
 
+;;; BULK MEMORY (mvm.lisp +op-bulk-move+ / +op-bulk-fill+): REPLACE and FILL's
+;;; inner loops as one instruction each (native-bulk.lisp).  Elements are
+;;; addressed as AREF and U8-REF address them: word slot K of OBJ at
+;;; OBJ - 9 + ws + K*ws, byte K at OBJ - 9 + ws + K.  The loops run on the
+;;; translator's temporaries only -- r7..r10, r11, r12, r0 (as data, never a
+;;; base), CTR and CR0 -- and every load and store is ALIGNED: a byte move whose
+;;; source and destination differ in alignment mod 4 goes a byte at a time, so
+;;; nothing depends on how a CPU (or the bare Mac, with no alignment handler)
+;;; treats a misaligned word.  No write barrier: the ppc collector has none.
+
+(defun ppc-emit-rlwinm-dot (buf ra rs sh mb me)
+  "RLWINM. -- RLWINM recording into CR0."
+  (ppc-emit-word buf (logior (ash 21 26) (ash (logand rs 31) 21) (ash (logand ra 31) 16)
+                             (ash (logand sh 31) 11) (ash (logand mb 31) 6)
+                             (ash (logand me 31) 1) 1)))
+
+(defun ppc-emit-bdnz (buf label)
+  (ppc-emit-bc buf 16 0 label))
+
+(defun ppc-emit-bulk-elt-addr (buf rd pobj pidx bytes)
+  "RD := the address of element PIDX (a TAGGED index) of the object in POBJ.
+   RD may be POBJ or PIDX (not r0).  The scaled index goes through r0 (and r9
+   holds a shift count on ppc64)."
+  (if bytes
+      (ppc-emit-shift-right-arith-imm buf +ppc-r0+ pidx 1)
+      (ppc-emit-shl-const buf +ppc-r0+ pidx (if *ppc-64-bit* 2 1) +ppc-r9+))
+  (ppc-emit-add buf rd +ppc-r0+ pobj)               ; ADD reads r0 as r0
+  (ppc-emit-addi buf rd rd (- (ppc-word-size) +tag-object+)))
+
+(defun ppc-emit-memmove (buf)
+  "memmove r10 bytes from r12 to r11: upward (from the top) when r11 lies inside
+   (r12, r12+r10), else downward.  Same alignment mod 4: bytes to a word
+   boundary, 16-byte blocks of four lwz/stw, words, bytes.  Otherwise a byte at
+   a time.  Clobbers r0, r7-r12, CTR, CR0."
+  (let ((fwd (mvm-make-label)) (fhead (mvm-make-label)) (falign (mvm-make-label))
+        (f16 (mvm-make-label)) (fw (mvm-make-label)) (f4 (mvm-make-label))
+        (fb (mvm-make-label)) (fball (mvm-make-label)) (f1 (mvm-make-label))
+        (bhead (mvm-make-label)) (balign (mvm-make-label)) (b16 (mvm-make-label))
+        (bw (mvm-make-label)) (b4 (mvm-make-label)) (bb (mvm-make-label))
+        (bball (mvm-make-label)) (b1 (mvm-make-label)) (done (mvm-make-label)))
+    (ppc-emit-cmpwi buf +ppc-r10+ 0) (ppc-emit-beq buf done)
+    (ppc-emit-cmplw buf +ppc-r11+ +ppc-r12+) (ppc-emit-ble buf fwd)   ; dst <= src
+    (ppc-emit-add buf +ppc-r9+ +ppc-r12+ +ppc-r10+)
+    (ppc-emit-cmplw buf +ppc-r11+ +ppc-r9+) (ppc-emit-bge buf fwd)    ; dst >= src+n
+    ;; ---- backward, from the end pointers ----
+    (ppc-emit-add buf +ppc-r11+ +ppc-r11+ +ppc-r10+)
+    (ppc-emit-mr buf +ppc-r12+ +ppc-r9+)
+    (ppc-emit-xor buf +ppc-r0+ +ppc-r11+ +ppc-r12+)
+    (ppc-emit-andi-dot buf +ppc-r0+ +ppc-r0+ 3) (ppc-emit-bne buf bball)
+    (ppc-emit-label buf bhead)
+    (ppc-emit-andi-dot buf +ppc-r0+ +ppc-r11+ 3) (ppc-emit-beq buf balign)
+    (ppc-emit-cmpwi buf +ppc-r10+ 0) (ppc-emit-beq buf done)
+    (ppc-emit-lbz buf +ppc-r0+ +ppc-r12+ -1) (ppc-emit-stb buf +ppc-r0+ +ppc-r11+ -1)
+    (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ -1) (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ -1)
+    (ppc-emit-addi buf +ppc-r10+ +ppc-r10+ -1) (ppc-emit-b buf bhead)
+    (ppc-emit-label buf balign)
+    (ppc-emit-rlwinm-dot buf +ppc-r0+ +ppc-r10+ 28 4 31) (ppc-emit-beq buf bw)   ; n >> 4
+    (ppc-emit-mtctr buf +ppc-r0+)
+    (ppc-emit-label buf b16)
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r12+ -4) (ppc-emit-lwz buf +ppc-r7+ +ppc-r12+ -8)
+    (ppc-emit-lwz buf +ppc-r8+ +ppc-r12+ -12) (ppc-emit-lwz buf +ppc-r9+ +ppc-r12+ -16)
+    (ppc-emit-stw buf +ppc-r0+ +ppc-r11+ -4) (ppc-emit-stw buf +ppc-r7+ +ppc-r11+ -8)
+    (ppc-emit-stw buf +ppc-r8+ +ppc-r11+ -12) (ppc-emit-stw buf +ppc-r9+ +ppc-r11+ -16)
+    (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ -16) (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ -16)
+    (ppc-emit-bdnz buf b16)
+    (ppc-emit-label buf bw)
+    (ppc-emit-rlwinm-dot buf +ppc-r0+ +ppc-r10+ 30 30 31) (ppc-emit-beq buf bb)  ; (n >> 2) & 3
+    (ppc-emit-mtctr buf +ppc-r0+)
+    (ppc-emit-label buf b4)
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r12+ -4) (ppc-emit-stw buf +ppc-r0+ +ppc-r11+ -4)
+    (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ -4) (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ -4)
+    (ppc-emit-bdnz buf b4)
+    (ppc-emit-label buf bb)
+    (ppc-emit-andi-dot buf +ppc-r10+ +ppc-r10+ 3)
+    (ppc-emit-label buf bball)
+    (ppc-emit-cmpwi buf +ppc-r10+ 0) (ppc-emit-beq buf done)
+    (ppc-emit-mtctr buf +ppc-r10+)
+    (ppc-emit-label buf b1)
+    (ppc-emit-lbz buf +ppc-r0+ +ppc-r12+ -1) (ppc-emit-stb buf +ppc-r0+ +ppc-r11+ -1)
+    (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ -1) (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ -1)
+    (ppc-emit-bdnz buf b1)
+    (ppc-emit-b buf done)
+    ;; ---- forward ----
+    (ppc-emit-label buf fwd)
+    (ppc-emit-xor buf +ppc-r0+ +ppc-r11+ +ppc-r12+)
+    (ppc-emit-andi-dot buf +ppc-r0+ +ppc-r0+ 3) (ppc-emit-bne buf fball)
+    (ppc-emit-label buf fhead)
+    (ppc-emit-andi-dot buf +ppc-r0+ +ppc-r11+ 3) (ppc-emit-beq buf falign)
+    (ppc-emit-cmpwi buf +ppc-r10+ 0) (ppc-emit-beq buf done)
+    (ppc-emit-lbz buf +ppc-r0+ +ppc-r12+ 0) (ppc-emit-stb buf +ppc-r0+ +ppc-r11+ 0)
+    (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ 1) (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ 1)
+    (ppc-emit-addi buf +ppc-r10+ +ppc-r10+ -1) (ppc-emit-b buf fhead)
+    (ppc-emit-label buf falign)
+    (ppc-emit-rlwinm-dot buf +ppc-r0+ +ppc-r10+ 28 4 31) (ppc-emit-beq buf fw)
+    (ppc-emit-mtctr buf +ppc-r0+)
+    (ppc-emit-label buf f16)
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r12+ 0) (ppc-emit-lwz buf +ppc-r7+ +ppc-r12+ 4)
+    (ppc-emit-lwz buf +ppc-r8+ +ppc-r12+ 8) (ppc-emit-lwz buf +ppc-r9+ +ppc-r12+ 12)
+    (ppc-emit-stw buf +ppc-r0+ +ppc-r11+ 0) (ppc-emit-stw buf +ppc-r7+ +ppc-r11+ 4)
+    (ppc-emit-stw buf +ppc-r8+ +ppc-r11+ 8) (ppc-emit-stw buf +ppc-r9+ +ppc-r11+ 12)
+    (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ 16) (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ 16)
+    (ppc-emit-bdnz buf f16)
+    (ppc-emit-label buf fw)
+    (ppc-emit-rlwinm-dot buf +ppc-r0+ +ppc-r10+ 30 30 31) (ppc-emit-beq buf fb)
+    (ppc-emit-mtctr buf +ppc-r0+)
+    (ppc-emit-label buf f4)
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r12+ 0) (ppc-emit-stw buf +ppc-r0+ +ppc-r11+ 0)
+    (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ 4) (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ 4)
+    (ppc-emit-bdnz buf f4)
+    (ppc-emit-label buf fb)
+    (ppc-emit-andi-dot buf +ppc-r10+ +ppc-r10+ 3)
+    (ppc-emit-label buf fball)
+    (ppc-emit-cmpwi buf +ppc-r10+ 0) (ppc-emit-beq buf done)
+    (ppc-emit-mtctr buf +ppc-r10+)
+    (ppc-emit-label buf f1)
+    (ppc-emit-lbz buf +ppc-r0+ +ppc-r12+ 0) (ppc-emit-stb buf +ppc-r0+ +ppc-r11+ 0)
+    (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ 1) (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ 1)
+    (ppc-emit-bdnz buf f1)
+    (ppc-emit-label buf done)))
+
+(defun ppc-emit-bulk-fill-loop (buf bytes)
+  "r10 elements from r11 := r9: word slots (r9 the tagged word), or bytes (r9's
+   low byte, replicated across the word here): bytes to a word boundary, words
+   four at a time, then bytes.  Clobbers r0, r9-r11, CTR, CR0."
+  (let ((ws (ppc-word-size)) (w4 (mvm-make-label)) (w1 (mvm-make-label))
+        (tail (mvm-make-label)) (head (mvm-make-label)) (done (mvm-make-label)))
+    (if bytes
+        (progn
+          (ppc-emit-rlwinm buf +ppc-r9+ +ppc-r9+ 0 24 31)                  ; low byte
+          (ppc-emit-word buf (logior (ash 20 26) (ash 9 21) (ash 9 16) (ash 8 11)
+                                     (ash 16 6) (ash 23 1)))               ; rlwimi r9,r9,8,16,23
+          (ppc-emit-word buf (logior (ash 20 26) (ash 9 21) (ash 9 16) (ash 16 11)
+                                     (ash 0 6) (ash 15 1)))                ; rlwimi r9,r9,16,0,15
+          (ppc-emit-label buf head)
+          (ppc-emit-andi-dot buf +ppc-r0+ +ppc-r11+ 3) (ppc-emit-beq buf w4)
+          (ppc-emit-cmpwi buf +ppc-r10+ 0) (ppc-emit-beq buf done)
+          (ppc-emit-stb buf +ppc-r9+ +ppc-r11+ 0)
+          (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ 1) (ppc-emit-addi buf +ppc-r10+ +ppc-r10+ -1)
+          (ppc-emit-b buf head)
+          ;; a word is 4 bytes from here on: count in words, keep the odd bytes
+          (ppc-emit-label buf w4)
+          (ppc-emit-rlwinm-dot buf +ppc-r0+ +ppc-r10+ 28 4 31) (ppc-emit-beq buf w1)  ; n >> 4
+          (ppc-emit-mtctr buf +ppc-r0+)
+          (let ((l (mvm-make-label)))
+            (ppc-emit-label buf l)
+            (dotimes (k 4) (ppc-emit-stw buf +ppc-r9+ +ppc-r11+ (* 4 k)))
+            (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ 16)
+            (ppc-emit-bdnz buf l))
+          (ppc-emit-label buf w1)
+          (ppc-emit-rlwinm-dot buf +ppc-r0+ +ppc-r10+ 30 30 31) (ppc-emit-beq buf tail)
+          (ppc-emit-mtctr buf +ppc-r0+)
+          (let ((l (mvm-make-label)))
+            (ppc-emit-label buf l)
+            (ppc-emit-stw buf +ppc-r9+ +ppc-r11+ 0)
+            (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ 4)
+            (ppc-emit-bdnz buf l))
+          (ppc-emit-label buf tail)
+          (ppc-emit-andi-dot buf +ppc-r10+ +ppc-r10+ 3) (ppc-emit-beq buf done)
+          (ppc-emit-mtctr buf +ppc-r10+)
+          (let ((l (mvm-make-label)))
+            (ppc-emit-label buf l)
+            (ppc-emit-stb buf +ppc-r9+ +ppc-r11+ 0)
+            (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ 1)
+            (ppc-emit-bdnz buf l)))
+        (progn
+          ;; word slots: four a step, then the rest
+          (ppc-emit-shift-right-arith-imm buf +ppc-r0+ +ppc-r10+ 2)
+          (ppc-emit-cmpwi buf +ppc-r0+ 0) (ppc-emit-beq buf w1)
+          (ppc-emit-mtctr buf +ppc-r0+)
+          (let ((l (mvm-make-label)))
+            (ppc-emit-label buf l)
+            (dotimes (k 4) (ppc-emit-store-word buf +ppc-r9+ +ppc-r11+ (* ws k)))
+            (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ (* 4 ws))
+            (ppc-emit-bdnz buf l))
+          (ppc-emit-label buf w1)
+          (ppc-emit-andi-dot buf +ppc-r10+ +ppc-r10+ 3) (ppc-emit-beq buf done)
+          (ppc-emit-mtctr buf +ppc-r10+)
+          (let ((l (mvm-make-label)))
+            (ppc-emit-label buf l)
+            (ppc-emit-store-word buf +ppc-r9+ +ppc-r11+ 0)
+            (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ ws)
+            (ppc-emit-bdnz buf l))))
+    (ppc-emit-label buf done)))
+
 (defconstant +ppc-mac-tb-rate+ #x07F80118
   "The word #x0311 reads: the timebase's rate >> *PPC-MAC-TB-SHIFT*, TAGGED,
    from the boot stub (Open Firmware's /cpus timebase-frequency).")
@@ -3955,6 +4139,42 @@
        (let ((tagged (ash (first operands) 1)))
          (ppc-emit-li buf +ppc-scratch1+ tagged)
          (ppc-emit-store-abs buf +ppc-scratch1+ (ppc-mvcount-addr))))
+
+      ;;; --- Bulk memory (see PPC-EMIT-MEMMOVE) ---
+      (#.+op-bulk-move+
+       ;; (bulk-move Vdst Vdi Vsrc Vsi Vn kind): kinds 0 (word slots) and 1
+       ;; (bytes); 2-4 (raw memory, CPIXELs) are x86-64's and trap here.
+       (if (>= (sixth operands) 2)
+           (progn (pushnew (+ #x20000 (sixth operands)) *ppc-unimpl-opcodes*)
+                  (ppc-emit-tw buf 31 0 0))
+           (let ((bytes (= (sixth operands) 1)))
+             ;; dst address -> r11, src -> r12, byte count -> r10, in that order
+             ;; (each step's scratch is free of the earlier results)
+             (ppc-emit-bulk-elt-addr buf +ppc-r11+
+                                     (vreg-or-scratch (first operands) +ppc-r11+)
+                                     (vreg-or-scratch (second operands) +ppc-r12+) bytes)
+             (ppc-emit-bulk-elt-addr buf +ppc-r12+
+                                     (vreg-or-scratch (third operands) +ppc-r12+)
+                                     (vreg-or-scratch (fourth operands) +ppc-r10+) bytes)
+             (let ((pn (vreg-or-scratch (fifth operands) +ppc-r10+)))
+               (if bytes
+                   (ppc-emit-shift-right-arith-imm buf +ppc-r10+ pn 1)
+                   (ppc-emit-shl-const buf +ppc-r10+ pn (if *ppc-64-bit* 2 1) +ppc-r0+)))
+             (ppc-emit-memmove buf))))
+
+      (#.+op-bulk-fill+
+       ;; (bulk-fill Varr Vi Vn Vval kind): kind 0 word slots, 1 bytes
+       (let ((bytes (= (fifth operands) 1)))
+         (ppc-emit-bulk-elt-addr buf +ppc-r11+
+                                 (vreg-or-scratch (first operands) +ppc-r11+)
+                                 (vreg-or-scratch (second operands) +ppc-r12+) bytes)
+         (ppc-emit-shift-right-arith-imm buf +ppc-r10+
+                                         (vreg-or-scratch (third operands) +ppc-r10+) 1)
+         (let ((pv (vreg-or-scratch (fourth operands) +ppc-r9+)))
+           (if bytes
+               (ppc-emit-shift-right-arith-imm buf +ppc-r9+ pv 1)
+               (ppc-emit-mr buf +ppc-r9+ pv)))
+         (ppc-emit-bulk-fill-loop buf bytes)))
 
       (otherwise
        ;; Unknown opcode: emit a trap, and record it for the build's census

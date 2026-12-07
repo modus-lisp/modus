@@ -20,9 +20,10 @@
 ;;;; sound/aoa (i2sbus, tas codec) is the reference.
 ;;;;
 ;;;; The codec, a TAS3004 on KeyLargo's I2C (mac-io +#x18000, address #x35), is
-;;;; set up as Linux's tas.c does.  Not yet: its reset and the amplifiers' mutes,
-;;;; which are GPIOs the device tree names (platform-do-* / gpio nodes).  QEMU's
-;;;; model (mac-i2s) has the I2C cell and the codec's gain, and writes a WAV file.
+;;;; set up as Linux's tas.c does, with its reset and the amplifiers' mutes
+;;;; driven through the GPIOs the device tree names (gpio-feature.c's way).  Not
+;;;; yet: headphone detection (both outputs are unmuted).  QEMU's model (mac-i2s)
+;;;; has the I2C cell and the codec's gain, and writes a WAV file.
 
 (in-package :cl-user)
 
@@ -135,6 +136,60 @@
   "Frames the cell has clocked out since SOUND-START."
   (snd-le (+ +snd-i2s+ #x40)))
 
+;;; ---- the audio GPIOs: the codec's reset, the amplifiers' mutes -------------
+
+;;; Linux's sound/aoa/core/gpio-feature.c: a node named NAME, or a child of
+;;; "gpio" whose audio-gpio property is NAME, has the GPIO's register in "reg"
+;;; (an offset in mac-io; under #x50 it is one from the GPIO space at #x50) and
+;;; the level that means "on" in audio-gpio-active-state (default 0).  The
+;;; register byte: #x04 output enable, #x01 the level.
+
+(defun snd-gpio (name &optional alt)
+  "(OFFSET . ACTIVE-STATE) of audio GPIO NAME, or NIL."
+  (let ((n (or (find name (dt-all) :test #'equal :key (lambda (n) (dt-string n "name")))
+               (find-if (lambda (n) (let ((a (dt-string n "audio-gpio")))
+                                      (and a (or (string= a name) (and alt (string= a alt))))))
+                        (dt-all)))))
+    (when n
+      (let ((reg (first (dt-words n "reg")))
+            (act (first (dt-words n "audio-gpio-active-state"))))
+        (when reg
+          (cons (if (< reg #x50) (+ reg #x50) reg) (or act 0)))))))
+
+(defun snd-gpio-set (g on)
+  "Drive audio GPIO G (from SND-GPIO) to its ON level, or the other."
+  (when g
+    (let* ((a (+ +snd-macio+ (car g)))
+           (level (if (eq on (= (cdr g) 0)) 4 5)))
+      (setf (mem-ref a :u8) (logior (logand (mem-ref a :u8) (lognot 5)) level)))))
+
+(defvar *snd-gpios* nil)
+
+(defun snd-gpios ()
+  (or *snd-gpios*
+      (setq *snd-gpios*
+            (list :reset (snd-gpio "hw-reset" "audio-hw-reset")
+                  :amp-mute (snd-gpio "amp-mute")
+                  :headphone-mute (snd-gpio "headphone-mute")
+                  :lineout-mute (snd-gpio "lineout-mute")
+                  :headphone-detect (snd-gpio "headphone-detect")))))
+
+(defun snd-mute (on)
+  "Mute (ON true) or unmute the speakers' amplifier and the headphones."
+  (let ((g (snd-gpios)))
+    (snd-gpio-set (getf g :amp-mute) on)
+    (snd-gpio-set (getf g :headphone-mute) on)
+    (snd-gpio-set (getf g :lineout-mute) on)))
+
+(defun snd-codec-reset ()
+  "Linux's tas_reset_init: amps off, reset pulsed (0, 1 for 20 ms, 0)."
+  (let ((r (getf (snd-gpios) :reset)))
+    (snd-mute t)
+    (when r
+      (snd-gpio-set r nil) (sleep 0.005)
+      (snd-gpio-set r t) (sleep 0.020)
+      (snd-gpio-set r nil) (sleep 0.010))))
+
 ;;; ---- the codec: a TAS3004 on KeyLargo's I2C ---------------------------------
 
 ;;; The I2C cell ("keywest", Linux's low_i2c.c) at mac-io +#x18000: byte
@@ -162,8 +217,9 @@
   (kw! 0 (logior #x08 (ash *tas-port* 4)))          ; standard + subaddress, 100 kHz
   (kw! 5 (ash addr 1))                              ; write
   (kw! 6 reg)
+  (kw! 4 #x0F)                                      ; IER, as Linux sets it (polled: no effect seen)
   (kw! 3 #x0F)                                      ; clear the ISR
-  (kw! 1 #x08)                                      ; START
+  (kw! 1 #x02)                                      ; XADDR: send the address (#x08 does not; seen on a PowerBook6,4)
   (let ((ok (and (kw-wait #x02) (logtest (kw 2) #x02))))   ; ADDR, and LASTAAK
     (when ok
       (kw! 7 (first bytes))
@@ -199,6 +255,7 @@
   "Linux's tas_reset_init, less the reset GPIO: I2S 64 bit clocks a frame,
    analog powered down while the DRC and tone are set, the mixers' I2S input at
    0 dB, the volume, then power up.  T when the codec answered."
+  (snd-codec-reset)
   (and (tas! #x01 #x63)                             ; MCS: SCLK64, I2S, 24-bit words
        (tas! #x40 #x01)                             ; ACR: analog power-down
        (tas! #x43 #x00)                             ; MCS2
@@ -208,7 +265,8 @@
        (apply #'tas! #x07 (append (tas-24 #x100000) (tas-24 0) (tas-24 0)))   ; LMIX: I2S
        (apply #'tas! #x08 (append (tas-24 #x100000) (tas-24 0) (tas-24 0)))   ; RMIX
        (sound-volume *sound-volume*)
-       (tas! #x40 #x00)))                           ; ACR: power up
+       (tas! #x40 #x00)                             ; ACR: power up
+       (progn (snd-mute nil) t)))
 
 ;;; ---- a tone --------------------------------------------------------------
 

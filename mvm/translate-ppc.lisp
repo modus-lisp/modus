@@ -888,6 +888,126 @@
 (defparameter *ppc-mac-tb-shift* 16
   "The clock is the timebase >> this: a 30-bit fixnum of it lasts 4 days at
    QEMU mac99's 100 MHz.")
+;;; THE BARE MAC'S SCREEN BLIT (TRAP #x0570, %PPCMAC-BLIT pixels table, called
+;;; only by build-cl-repl-common's PPCMAC-BLIT).  A rectangle of a glass
+;;; framebuffer -- a SIMPLE-VECTOR of tagged XRGB fixnums -- to the screen at its
+;;; depth, in one trap: the desk's per-pixel Lisp loop spent ~0.5 us a pixel
+;;; (an 8-bit full screen ~0.4 s on a PowerBook6,4), nearly all of it converting.
+;;; V0 = the pixel vector, V1 = the 8-bit table (a 32768-byte vector: the CLUT
+;;; index of each 5-5-5 colour; unused at 16 and 32 bits).  The rest as raw
+;;; words in the mailbox at +PPC-MAC-BLIT-MAILBOX+:
+;;;   +0 the screen address of the top-left pixel   +4 the screen's bytes a row
+;;;   +8 the byte offset of the first pixel in the vector's elements (4 (y w + x))
+;;;   +12 the vector's bytes a row (4 w)   +16 width   +20 height (both > 0)
+;;;   +24 depth: 8, 16 or 32               +32..+60 r3..r10, saved here
+;;; Only r0, r11, r12, CTR and CR0 change, as in the other traps.  Stores are a
+;;; word each where the row allows (4 pixels at 8 bits, 2 at 16): a screen
+;;; behind a bus takes a word for the price of a byte.
+(defconstant +ppc-mac-blit-mailbox+ #x07F80140)
+
+(defun ppc-emit-mac-blit (buf)
+  (labels ((w (x) (ppc-emit-word buf x))
+           (rlwimi (ra rs sh mb me)
+             (w (logior (ash 20 26) (ash rs 21) (ash ra 16) (ash sh 11) (ash mb 6) (ash me 1))))
+           (lbzx (rd ra rb)
+             (w (logior (ash 31 26) (ash rd 21) (ash ra 16) (ash rb 11) (ash 87 1))))
+           (l () (mvm-make-label))
+           (at (lab) (ppc-emit-label buf lab))
+           (rgb15 (off)
+             ;; the pixel at OFF(r11) -> its 5-5-5 colour in r0.  Tagged XRGB:
+             ;; red's top five bits at 24..20, green's 16..12, blue's 8..4
+             (ppc-emit-lwz buf +ppc-r8+ +ppc-r11+ off)
+             (ppc-emit-rlwinm buf +ppc-r0+ +ppc-r8+ 22 17 21)
+             (rlwimi +ppc-r0+ +ppc-r8+ 25 22 26)
+             (rlwimi +ppc-r0+ +ppc-r8+ 28 27 31))
+           (px8 (off) (rgb15 off) (lbzx +ppc-r0+ +ppc-r4+ +ppc-r0+))
+           (advance (n bytes)
+             (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ (* 4 n))
+             (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ (* bytes n))
+             (ppc-emit-addi buf +ppc-r10+ +ppc-r10+ (- n)))
+           (row-start ()
+             (ppc-emit-li buf +ppc-r8+ +ppc-mac-blit-mailbox+)
+             (ppc-emit-lwz buf +ppc-r10+ +ppc-r8+ 16)
+             (ppc-emit-mr buf +ppc-r11+ +ppc-r3+)
+             (ppc-emit-mr buf +ppc-r12+ +ppc-r5+))
+           (row-end (top)
+             (ppc-emit-li buf +ppc-r8+ +ppc-mac-blit-mailbox+)
+             (ppc-emit-lwz buf +ppc-r7+ +ppc-r8+ 12)
+             (ppc-emit-add buf +ppc-r3+ +ppc-r3+ +ppc-r7+)
+             (ppc-emit-lwz buf +ppc-r7+ +ppc-r8+ 4)
+             (ppc-emit-add buf +ppc-r5+ +ppc-r5+ +ppc-r7+)
+             (ppc-emit-addi buf +ppc-r9+ +ppc-r9+ -1)
+             (ppc-emit-cmpwi buf +ppc-r9+ 0)
+             (ppc-emit-bgt buf top))
+           (narrow (bytes per-word one store-one pack done)
+             ;; a row at 8 or 16 bits: single pixels to a word boundary, then a
+             ;; word per PER-WORD pixels, then single pixels again
+             (let ((top (l)) (head (l)) (groups (l)) (g (l)) (tail (l)) (row-done (l)))
+               (at top) (row-start)
+               (at head)
+               (ppc-emit-cmpwi buf +ppc-r10+ 0) (ppc-emit-beq buf row-done)
+               (ppc-emit-andi-dot buf +ppc-r7+ +ppc-r12+ 3) (ppc-emit-beq buf groups)
+               (funcall one 0) (funcall store-one) (advance 1 bytes) (ppc-emit-b buf head)
+               (at groups)
+               (ppc-emit-srawi buf +ppc-r7+ +ppc-r10+ (if (= per-word 4) 2 1))
+               (ppc-emit-cmpwi buf +ppc-r7+ 0) (ppc-emit-beq buf tail)
+               (ppc-emit-mtctr buf +ppc-r7+)
+               (at g)
+               (dotimes (k per-word) (funcall one (* 4 k)) (funcall pack k))
+               (ppc-emit-stw buf +ppc-r6+ +ppc-r12+ 0)
+               (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ (* 4 per-word))
+               (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ 4)
+               (ppc-emit-bc buf 16 0 g)                                  ; bdnz
+               (ppc-emit-andi-dot buf +ppc-r10+ +ppc-r10+ (1- per-word))
+               (at tail)
+               (ppc-emit-cmpwi buf +ppc-r10+ 0) (ppc-emit-beq buf row-done)
+               (funcall one 0) (funcall store-one) (advance 1 bytes) (ppc-emit-b buf tail)
+               (at row-done) (row-end top)
+               (ppc-emit-b buf done))))
+    (let ((d16 (l)) (d32 (l)) (done (l)))
+      (ppc-emit-li buf +ppc-r12+ +ppc-mac-blit-mailbox+)
+      (loop for r from 3 to 10 do (ppc-emit-stw buf r +ppc-r12+ (+ 32 (* 4 (- r 3)))))
+      (ppc-emit-lwz buf +ppc-r5+ +ppc-r12+ 0)                    ; the screen row
+      (ppc-emit-lwz buf +ppc-r9+ +ppc-r12+ 20)                   ; rows to go
+      (ppc-emit-lwz buf +ppc-r11+ +ppc-r12+ 8)
+      (ppc-emit-add buf +ppc-r3+ +ppc-r3+ +ppc-r11+)
+      (ppc-emit-addi buf +ppc-r3+ +ppc-r3+ (- 4 +tag-object+))   ; the first pixel's word
+      (ppc-emit-addi buf +ppc-r4+ +ppc-r4+ (- 4 +tag-object+))   ; the table's byte 0
+      (ppc-emit-lwz buf +ppc-r7+ +ppc-r12+ 24)
+      (ppc-emit-cmpwi buf +ppc-r7+ 16) (ppc-emit-beq buf d16)
+      (ppc-emit-cmpwi buf +ppc-r7+ 32) (ppc-emit-beq buf d32)
+      ;; 8 bits: the table's CLUT index; four to a word, big-endian
+      (narrow 1 4 #'px8
+              (lambda () (ppc-emit-stb buf +ppc-r0+ +ppc-r12+ 0))
+              (lambda (k) (if (= k 0)
+                              (ppc-emit-rlwinm buf +ppc-r6+ +ppc-r0+ 24 0 7)
+                              (rlwimi +ppc-r6+ +ppc-r0+ (- 24 (* 8 k)) (* 8 k) (+ 7 (* 8 k)))))
+              done)
+      ;; 16 bits: 1-5-5-5, two to a word
+      (at d16)
+      (narrow 2 2 #'rgb15
+              (lambda () (ppc-emit-sth buf +ppc-r0+ +ppc-r12+ 0))
+              (lambda (k) (if (= k 0)
+                              (ppc-emit-rlwinm buf +ppc-r6+ +ppc-r0+ 16 0 15)
+                              (rlwimi +ppc-r6+ +ppc-r0+ 0 16 31)))
+              done)
+      ;; 32 bits: the pixel untagged
+      (at d32)
+      (let ((top (l)) (g (l)))
+        (at top) (row-start)
+        (ppc-emit-mtctr buf +ppc-r10+)
+        (at g)
+        (ppc-emit-lwz buf +ppc-r8+ +ppc-r11+ 0)
+        (ppc-emit-rlwinm buf +ppc-r0+ +ppc-r8+ 31 8 31)
+        (ppc-emit-stw buf +ppc-r0+ +ppc-r12+ 0)
+        (ppc-emit-addi buf +ppc-r11+ +ppc-r11+ 4)
+        (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ 4)
+        (ppc-emit-bc buf 16 0 g)                                         ; bdnz
+        (row-end top))
+      (at done)
+      (ppc-emit-li buf +ppc-r12+ +ppc-mac-blit-mailbox+)
+      (loop for r from 3 to 10 do (ppc-emit-lwz buf r +ppc-r12+ (+ 32 (* 4 (- r 3))))))))
+
 (defconstant +ppc-mac-tb-rate+ #x07F80118
   "The word #x0311 reads: the timebase's rate >> *PPC-MAC-TB-SHIFT*, TAGGED,
    from the boot stub (Open Firmware's /cpus timebase-frequency).")
@@ -2193,6 +2313,9 @@
             (ppc-emit-lwz buf +ppc-r12+ +ppc-r12+ 8)
             (ppc-emit-word buf (logior (ash 31 26) (ash +ppc-r12+ 21) (ash +ppc-r11+ 11) (ash 662 1))) ; stwbrx r12,0,r11
             (ppc-emit-sync buf))
+           ((and (= code #x0570) *ppc-mac-mode*)
+            ;; %PPCMAC-BLIT pixels table: the screen blit (PPC-EMIT-MAC-BLIT)
+            (ppc-emit-mac-blit buf))
            ((and *ppc-mac-mode* (>= code #x0300) (<= code #x0534))
             ;; a Linux service trap with no Mac arm: a gap, recorded, TW if run
             (pushnew (+ #x10000 code) *ppc-unimpl-opcodes*)

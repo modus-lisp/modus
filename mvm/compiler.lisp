@@ -10338,7 +10338,7 @@
    ;; %STRUCT-SLOT-REF %STRUCT-SLOT-SET %U8-REF %U8-REF-UNCHECKED %U8-SET
    ;; %U8-SET-UNCHECKED %UCAR %UCDR %VAL->WORD %WORD->VAL %WORD-AREF %WORD-ASET CHAR
    ;; CNTFRQ SAFETY-CHECK SCHAR WITH-SIMPLE-RESTART %EXP-D %CO-SWITCH %CO-FORK
-   ;; %TIMEBASE-RAW %CYCLE-COUNTER
+   ;; %TIMEBASE-RAW %CYCLE-COUNTER %PPCMAC-BLIT
     128401437 164901478 125009599 279156048 288867729 462383973 343008121 79476218
     103993613 58414919 121414968 156403790 108856844 9852007 388138896 75164491
     504669726 209633815 344711121 338108280 324903310 33180769 375151373 62768255
@@ -10349,7 +10349,7 @@
     367627940 469097205 84095010 323209429 14355506 434674778 231353088 17781339
     462768251 388046666 260184480 362441329 437115943 483756498 497160708 121290012
     292480825 189301986 429343799 367065803 155426392 228425908 483931868
-    314680310 322861739 91908353 381279739 99532939)
+    314680310 322861739 91908353 381279739 99532939 105784192)
   "The hashes of the names COMPILE-COMPOUND's dispatch tests for that
    *HASH-DISPATCH-NAMES* (made from its bare literals) does not have: the ones
    its clauses spell #.(COMPUTE-NAME-HASH \"NAME\").  The two together are
@@ -11760,6 +11760,12 @@
        (compile-co-trap (cdr form) env dest #x0560))
       ((= op-name #.(compute-name-hash "%CO-FORK"))
        (compile-co-trap (cdr form) env dest #x0561))
+      ;; (%ppcmac-blit pixels table) -- the bare Mac's screen blit: a rectangle of
+      ;; a glass framebuffer's pixels to the screen, converted to its depth
+      ;; (translate-ppc TRAP #x0570; the rest of the operands in a mailbox:
+      ;; build-cl-repl-common's PPCMAC-BLIT, its only caller)
+      ((= op-name #.(compute-name-hash "%PPCMAC-BLIT"))
+       (compile-co-trap (cdr form) env dest #x0570))
       ;; (%jit-free-page base len) — munmap a transient JIT exec page (WS4
       ;; #160 Piece 2 reclamation).  aarch64 munmap; x64 no-op.
       ((= op-name #.(compute-name-hash "%JIT-FREE-PAGE"))

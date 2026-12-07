@@ -542,6 +542,26 @@
   (mmio-do-write32)
   value)
 (defun ppcmac-sync () (memory-barrier) nil)
+;;; THE SCREEN BLIT: the rectangle X0 Y0 X1 Y1 (exclusive; clipped by the
+;;; caller) of a glass framebuffer's pixels -- PIXELS, a SIMPLE-VECTOR of XRGB
+;;; fixnums W a row -- to the screen at SCREEN (its top-left pixel's address),
+;;; PITCH bytes a row, DEPTH 8, 16 or 32 bits; at 8, TABLE (32768 bytes) maps
+;;; each 5-5-5 colour to a CLUT index.  One native loop, translate-ppc's TRAP
+;;; #x0570 (PPC-EMIT-MAC-BLIT): the operands but the two vectors in the mailbox
+;;; at #x07F80140.  A kernel function, so native: the interpreter never meets
+;;; the trap.  Nothing is checked here: a rectangle outside PIXELS or the
+;;; screen writes where it says.
+(defun ppcmac-blit (pixels w table screen pitch depth x0 y0 x1 y1)
+  (when (and (< x0 x1) (< y0 y1))
+    (setf (mem-ref #x07F80140 :u32) (+ screen (* y0 pitch) (* x0 (ash depth -3))))
+    (setf (mem-ref #x07F80144 :u32) pitch)
+    (setf (mem-ref #x07F80148 :u32) (* 4 (+ (* y0 w) x0)))
+    (setf (mem-ref #x07F8014C :u32) (* 4 w))
+    (setf (mem-ref #x07F80150 :u32) (- x1 x0))
+    (setf (mem-ref #x07F80154 :u32) (- y1 y0))
+    (setf (mem-ref #x07F80158 :u32) depth)
+    (%ppcmac-blit pixels table))
+  nil)
 (defvar *ppcmac-files* nil)
 (defun %ppcmac-u32 (a) (+ (* 65536 (mem-ref a :u16)) (mem-ref (+ a 2) :u16)))
 (defun %ppcmac-octets (a n)

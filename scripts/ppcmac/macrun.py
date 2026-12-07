@@ -29,10 +29,13 @@ def main():
     # MACRUN_SCREEN=1: the firmware's console is the screen, as on a PowerBook (no serial
     # console: the image's desk keeps the machine; the serial port still carries its output)
     console = [] if os.environ.get('MACRUN_SCREEN') else ['-prom-env', 'output-device=ttya', '-prom-env', 'input-device=ttya']
-    q = subprocess.Popen(['qemu-system-ppc', '-M', machine] + cpu + ['-m', mem, '-g', f'1024x768x{depth}',
+    # MACRUN_QEMU: another qemu-system-ppc (one with the PowerBook's devices modelled)
+    q = subprocess.Popen([os.environ.get('MACRUN_QEMU', 'qemu-system-ppc'), '-M', machine] + cpu + ['-m', mem, '-g', f'1024x768x{depth}',
                           '-display', 'none'] + console + [ '-drive', f'file={disk},format=raw,media=disk,snapshot=on',
                           '-serial', f'unix:{ser},server=on,wait=on',
-                          '-monitor', f'unix:{mon},server=on,wait=off'] + net,
+                          '-monitor', f'unix:{mon},server=on,wait=off'] + net
+                         # MACRUN_EXTRA: more QEMU options, e.g. "-global mac-i2s.wav=out.wav"
+                         + os.environ.get('MACRUN_EXTRA', '').split(),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(1200):                # 120 s: a loaded host starts QEMU slowly
         if os.path.exists(ser): break

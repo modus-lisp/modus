@@ -55,7 +55,8 @@
 ;;;; from +16); +#x10000 WNDCLASSEXA, +#x10100 MSG, +#x10200 BITMAPINFOHEADER,
 ;;;; +#x10300 RECT, +#x10400 the argument vector of a call, +#x10600 the title,
 ;;;; +#x10700 the class name, +#x10800 the functions (%WW-PROCS order), +#x10A00 a
-;;;; name being looked up, +#x10B00 a scratch word; +#x20000 the back buffer.
+;;;; name being looked up, +#x10B00 a scratch word, +#x10B10 PreTranslateMessage's answer;
+;;;; +#x20000 the back buffer.
 
 (defun %ww-put32 (a v) (setf (mem-ref a :u32) (logand v #xFFFFFFFF)))
 (defun %ww-put16 (a v)
@@ -186,7 +187,7 @@
           (%ww-put32 bmi 40)
           (%ww-put16 (+ bmi 12) 1)
           (%ww-put16 (+ bmi 14) 32))
-        (let ((win (make-array 15 :initial-element 0))
+        (let ((win (make-array 16 :initial-element 0))
               (copy (%cli-getenv "MODUS_W32_COPY")))
           (setf (aref win 0) hwnd
                 (aref win 1) (%ww-call block 9 hwnd)              ; GetDC
@@ -283,6 +284,22 @@
         ((= vk 16) #xffe1) ((= vk 17) #xffe3) ((= vk 18) #xffe9)  ; Shift, Control, Alt
         (t nil)))
 
+(defun w32-window-pretranslate (win source)
+  "Offer each message to SOURCE before the window runs it: an IDesktopWindowXamlSourceNative2
+   (a XAML island's), which takes Tab, arrow keys and accelerators for its controls.  0 for none."
+  (setf (aref win 15) source))
+
+(defun %ww-pretranslated-p (win msg)
+  "True when the window's island (W32-WINDOW-PRETRANSLATE) took MSG."
+  (let ((src (aref win 15)))
+    (and (integerp src) (/= src 0)
+         (let* ((block (aref win 2)) (a (+ block #x10400)) (answer (+ block #x10B10)))
+           ;; PreTranslateMessage(this, const MSG*, BOOL*): slot 5
+           (%ww-put32 answer 0)
+           (%ww-put64 a src) (%ww-put64 (+ a 8) msg) (%ww-put64 (+ a 16) answer)
+           (syscall3 #x3000 (%ww-get64 (+ (%ww-get64 src) (* 8 5))) a 3)
+           (/= 0 (%ww-get32 answer))))))
+
 (defun w32-window-events (win timeout-ms)
   "Wait up to TIMEOUT-MS for input, run the window's messages, and return what they
    said, oldest first: (:key DOWN KEYSYM), (:pointer MASK X Y), (:paint), (:close)."
@@ -295,8 +312,9 @@
     (loop
       (when (= 0 (logand (%ww-call block 5 msg 0 0 0 1) #xFFFFFFFF))   ; PeekMessageA, PM_REMOVE
         (return nil))
-      (%ww-call block 6 msg)                                            ; TranslateMessage
-      (%ww-call block 7 msg)))                                          ; DispatchMessageA
+      (unless (%ww-pretranslated-p win msg)
+        (%ww-call block 6 msg)                                          ; TranslateMessage
+        (%ww-call block 7 msg))))                                       ; DispatchMessageA
   (let* ((ring (aref win 2)) (n (%ww-get32 ring)) (out nil))
     (dotimes (i n)
       (let* ((e (+ ring 16 (* 24 i)))

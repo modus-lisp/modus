@@ -134,7 +134,7 @@
   <compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\">
     <application>
       <supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\"/>
-      <maxversiontested Id=\"10.0.22621.0\"/>
+      <maxversiontested Id=\"10.0.18362.0\"/>
     </application>
   </compatibility>
   <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">

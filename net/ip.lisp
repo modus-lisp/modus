@@ -399,6 +399,26 @@
     (let ((dst-ip (mem-ref (+ state #x38) :u32)))
       (ip-send dst-ip 6 seg tcp-len))))
 
+(defun tcp-segment-ours-p (buf)
+  "Whether the TCP segment in frame BUF (IPv4, 20-byte header) is from our peer's port to ours."
+  (let ((state (e1000-state-base)))
+    (and (eql (buf-read-u16-mem buf 34) (mem-ref (+ state #x36) :u16))
+         (eql (buf-read-u16-mem buf 36) (mem-ref (+ state #x34) :u16)))))
+
+(defun tcp-payload-len (buf)
+  "The data bytes in the TCP segment in frame BUF: IP total length less both headers."
+  (- (buf-read-u16-mem buf 16) 20 (* 4 (ash (mem-ref (+ buf 46) :u8) -4))))
+
+;; A wait of MS milliseconds begun at START (GET-INTERNAL-REAL-TIME), POLLS polls ago: over
+;; by the clock, or -- where the clock has not moved since START (an image without one) --
+;; after FALLBACK-POLLS polls, the fixed counts these waits always had.  A poll's length
+;; differs a hundredfold between machines (QEMU's ~1.5 ms, the T420's USB NIC ~20 us).
+(defun tcp-wait-over-p (polls start ms fallback-polls)
+  (let ((e (- (get-internal-real-time) start)))
+    (if (zerop e)
+        (>= polls fallback-polls)
+        (>= (* e 1000) (* ms internal-time-units-per-second)))))
+
 (defun tcp-connect (dst-ip dst-port)
   (let ((state (e1000-state-base)))
     ;; Local port and ISN must VARY per connection.  They used to be the
@@ -414,7 +434,15 @@
     ;; The counter lives at the free state slot 0x50.  It is MASKED because
     ;; bare-metal DRAM is not zeroed, so it can start as garbage — only the
     ;; SEQUENCE of values matters, never the starting value.
-    (let ((n (logand (+ (mem-ref (+ state #x50) :u32) 1) #x3FFF)))
+    ;;
+    ;; A board that ZEROES the state block (the T420's %T4-NET-UP) started the count at 1 every
+    ;; boot, so its first connects reused the last boot's ports -- which the peer may still hold
+    ;; open (a session the reset cut off), and its answer to our SYN is then a bare ACK, not a
+    ;; SYN-ACK.  A zero counter starts from the clock's low bits instead.
+    (let ((n (logand (+ (let ((c (mem-ref (+ state #x50) :u32)))
+                          (if (zerop c) (get-internal-real-time) c))
+                        1)
+                     #x3FFF)))
       (setf (mem-ref (+ state #x50) :u32) n)
       (setf (mem-ref (+ state #x30) :u32) 1)
       (setf (mem-ref (+ state #x34) :u16) (+ 49152 n))
@@ -423,10 +451,24 @@
     (setf (mem-ref (+ state #x36) :u16) dst-port)
     (setf (mem-ref (+ state #x38) :u32) dst-ip)
     (setf (mem-ref (+ state #x40) :u32) 0)
-    (tcp-send-segment 2 (make-array 0) 0)
-    (let ((connected 0))
-      (dotimes (try 500)
-        (when (zerop connected)
+    ;; THE WAIT IS BY THE CLOCK, and the SYN is sent again (same ISN) each second with no
+    ;; SYN-ACK, three in all.  It was ONE SYN and 500 polls: ~10 ms on the T420, whose polls
+    ;; take ~20 us, so a SYN-ACK a little late failed the connect (and a lost SYN always did).
+    ;; An image whose clock does not run waits 500 polls a SYN, as before.  And only a SYN-ACK
+    ;; for THIS connection's ports is taken.
+    (let ((isn (mem-ref (+ state #x3C) :u32))
+          (connected 0)
+          (syns 1) (syn-try 0) (syn-at (get-internal-real-time)) (try 0))
+      (tcp-send-segment 2 (make-array 0) 0)
+      (loop
+        (when (not (zerop connected)) (return))
+        (when (tcp-wait-over-p (- try syn-try) syn-at 1000 500)
+          (when (>= syns 3) (return))
+          (setf (mem-ref (+ state #x3C) :u32) isn)
+          (tcp-send-segment 2 (make-array 0) 0)
+          (setq syns (+ syns 1) syn-try try syn-at (get-internal-real-time)))
+        (setq try (+ try 1))
+        (progn
           (io-delay)
           (let ((pkt-len (modus.net:nic-receive)))
             (when (not (zerop pkt-len))
@@ -436,7 +478,15 @@
                   (when (eq (mem-ref (+ buf 13) :u8) 0)
                     (when (eq (mem-ref (+ buf 23) :u8) 6)
                       (let ((tcp-flags (mem-ref (+ buf 47) :u8)))
-                        (when (eq (logand tcp-flags #x12) #x12)
+                        ;; AN ACK WITHOUT SYN on our ports: the peer still holds an old
+                        ;; connection on this tuple.  RFC 9293 3.10.7.3 (SYN-SENT): reset it
+                        ;; (RST, seq = its ACK number), then the SYN again.
+                        (when (and (eq (logand tcp-flags #x16) #x10) (tcp-segment-ours-p buf))
+                          (setf (mem-ref (+ state #x3C) :u32) (buf-read-u32-mem buf 42))
+                          (tcp-send-segment 4 (make-array 0) 0)
+                          (setf (mem-ref (+ state #x3C) :u32) isn)
+                          (tcp-send-segment 2 (make-array 0) 0))
+                        (when (and (eq (logand tcp-flags #x12) #x12) (tcp-segment-ours-p buf))
                           (let ((their-seq (buf-read-u32-mem buf 38)))
                             (setf (mem-ref (+ state #x40) :u32) (+ their-seq 1))
                             (tcp-send-segment 16 (make-array 0) 0)
@@ -555,8 +605,26 @@
     received))
 
 (defun tcp-close ()
+  ;; FIN, then a short wait for the peer's FIN, which is ACKed.  It never was: the peer held
+  ;; every connection we closed in LAST-ACK, retransmitting its FIN until it gave up (the
+  ;; T420's sshd host: 11 such sockets after 10 connects).  Bounded, and best effort.
   (let ((state (e1000-state-base)))
     (tcp-send-segment 17 (make-array 0) 0)
+    ;; up to a second by the clock (the Pi's sshd: its FIN 10 ms after ours), or 200 polls
+    (do ((try 0 (+ try 1)) (start (get-internal-real-time)))
+        ((tcp-wait-over-p try start 1000 200))
+      (let ((pkt-len (modus.net:nic-receive)))
+        (if (zerop pkt-len)
+            (io-delay)
+            (let ((buf (modus.net:nic-rx-buf)))
+              (arp-answer buf)
+              (when (and (eq (mem-ref (+ buf 12) :u8) #x08) (eq (mem-ref (+ buf 13) :u8) 0)
+                         (eq (mem-ref (+ buf 23) :u8) 6) (tcp-segment-ours-p buf)
+                         (not (zerop (logand (mem-ref (+ buf 47) :u8) 1))))
+                (setf (mem-ref (+ state #x40) :u32)
+                      (logand (+ (buf-read-u32-mem buf 38) (tcp-payload-len buf) 1) #xFFFFFFFF))
+                (tcp-send-segment 16 (make-array 0) 0)
+                (return))))))
     (setf (mem-ref (+ state #x30) :u32) 0)))
 
 ;; ================================================================

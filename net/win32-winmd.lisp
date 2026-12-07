@@ -350,8 +350,20 @@
 (defstruct (winmd-method (:constructor %make-winmd-method (name slot params result)))
   name    ; "add_Click"
   slot    ; its place in the vtable (IInspectable's six come first)
-  params  ; (NAME DIRECTION SPEC): DIRECTION :in or :out
-  result) ; the spec of what it returns (:void for none); in the ABI, the last :out parameter
+  params  ; (NAME DIRECTION SPEC): DIRECTION :in or :out (%PARAM-ENTRY: arrays)
+  result) ; the spec of what it returns (:void for none); in the ABI, the last :out parameter (an array: the
+          ; last two, its length and its address, as a :receive parameter's)
+
+(defun %param-entry (name out spec)
+  "A parameter's (NAME DIRECTION SPEC).  Arrays take WinRT's three forms: an input array (:array X) is passed in
+   (its length, then its address); an output array the caller makes, (:fill X), is an input here -- how many it
+   holds -- and comes back filled; an array by reference, (:receive X), is made by the callee and comes back."
+  (let ((byref (and (consp spec) (eq (first spec) :byref))))
+    (when byref (setq spec (second spec)))
+    (cond ((not (and (consp spec) (eq (first spec) :array))) (list name (if out :out :in) spec))
+          (byref (list name :out (list :receive (second spec))))
+          (out (list name :in (list :fill (second spec))))
+          (t (list name :in spec)))))
 
 (defun %method-def (m row slot)
   (let* ((b (winmd-bytes m)) (blob (%blob m (%col m 6 row 4)))
@@ -367,10 +379,7 @@
         (let ((seq (%col m 8 p 1)))
           (when (> seq 0)
             (let ((spec (nth (- seq 1) types)) (flags (%col m 8 p 0)))
-              (push (list (%str m (%col m 8 p 2))
-                          (if (logbitp 1 flags) :out :in)
-                          (if (and (consp spec) (eq (first spec) :byref)) (second spec) spec))
-                    params))))))
+              (push (%param-entry (%str m (%col m 8 p 2)) (logbitp 1 flags) spec) params))))))
     (%make-winmd-method (%str m (%col m 6 row 3)) slot (nreverse params) (car ret))))
 
 (defun winmd-methods (type)

@@ -202,7 +202,7 @@
   (cond ((keywordp spec) spec)
         ((eq (first spec) :var) (nth (second spec) args))
         ((eq (first spec) :inst) (list* :inst (second spec) (mapcar (lambda (s) (%wrt-subst s args)) (cddr spec))))
-        ((eq (first spec) :array) (list :array (%wrt-subst (second spec) args)))
+        ((member (first spec) '(:array :fill :receive)) (list (first spec) (%wrt-subst (second spec) args)))
         (t spec)))
 
 (defun %wrt-interface-methods (spec)
@@ -320,6 +320,9 @@
                (mapcar (lambda (f) (%wrt-peek (+ addr (car f)) (cdr f))) fields)))
     (t (%ww-get64 addr))))
 
+(defvar *wrt-declared* (make-hash-table)
+  "An object the bridge returned where the signature said an interface -> that interface's spec.")
+
 (defun wrt-unref (obj)
   "Let go of OBJ (a pointer the bridge gave back); NIL."
   (when (and (integerp obj) (/= obj 0))
@@ -337,9 +340,9 @@
     (if (w32-succeeded-p hr) (wrt-hstring-text (wrt-ui-open) h) nil)))
 
 (defun %wrt-hstring-of (text)
-  "A new HSTRING of TEXT (any characters)."
+  "A new HSTRING of TEXT (any characters: its length in UTF-16 units, a character past U+FFFF two)."
   (multiple-value-bind (hr err h) (w32-call* :hresult "combase.dll!WindowsCreateString"
-                                             text (length text) '(:out :ptr))
+                                             text (%w32-utf16-units text) '(:out :ptr))
     (declare (ignore err))
     (unless (w32-succeeded-p hr) (error "modus: no HSTRING (~x)" hr))
     h))
@@ -356,63 +359,127 @@
                  (and (/= r 0) (w32-wstr r 2048)))
           (w32-com-release ei))))))
 
+;;; Arrays: an input array is its length and the address of its elements, laid out as SPEC's; a :fill array is
+;;; the same, made here, filled by the callee and read back; a :receive array (and an array result) is a length
+;;; and an address the callee gives, read here and handed back to CoTaskMemFree.  Strings in an array are
+;;; HSTRINGs, objects interface pointers.  What comes back is a vector -- of octets, for :u8.
+
+(defun %wrt-box (v)
+  "V for an object parameter: a pointer as it is; a string, number or T as a boxed IPropertyValue (owned)."
+  (let ((pv "Windows.Foundation.PropertyValue"))
+    (cond ((stringp v) (wrt-static pv "CreateString" v))
+          ((eq v t) (wrt-static pv "CreateBoolean" t))
+          ((floatp v) (wrt-static pv "CreateDouble" (coerce v 'double-float)))
+          ((rationalp v) (wrt-static pv "CreateDouble" (coerce v 'double-float)))
+          (t (error "modus: ~s is not an object" v)))))
+
+(defun %wrt-object-arg (v spec where name cleanup)
+  "V as the pointer an object parameter of SPEC takes; what is to be let go of afterwards pushed on CLEANUP (a
+   cons whose car is the list)."
+  (cond ((or (null v) (eql v 0)) 0)
+        ((integerp v)
+         (if (eq spec :object)
+             v
+             (let ((q (wrt-as v spec)))
+               (when (eql q 0) (error "modus: ~a's ~a: the argument is not a ~a" where name (%spec-name spec)))
+               (push (lambda () (wrt-unref q)) (car cleanup))
+               q)))
+        (t (let ((boxed (%wrt-box v)))
+             (push (lambda () (wrt-unref boxed)) (car cleanup))
+             (if (eq spec :object)
+                 boxed
+                 (let ((q (wrt-as boxed spec)))
+                   (when (eql q 0) (error "modus: ~a's ~a: ~s is not a ~a" where name v (%spec-name spec)))
+                   (push (lambda () (wrt-unref q)) (car cleanup))
+                   q))))))
+
+(defun %wrt-element-put (addr spec v where name cleanup)
+  (case (%wrt-kind spec)
+    (:string (let ((h (%wrt-hstring-of (or v ""))))
+               (push (lambda () (w32-call* :hresult "combase.dll!WindowsDeleteString" h)) (car cleanup))
+               (%ww-put64 addr h)))
+    (:object (%ww-put64 addr (%wrt-object-arg v spec where name cleanup)))
+    (t (%wrt-put addr spec v))))
+
+(defun %wrt-array-read (addr n spec)
+  "The N elements of SPEC at ADDR, as a vector (of octets for :u8)."
+  (let ((size (%wrt-layout spec)))
+    (if (eq spec :u8)
+        (let ((v (make-array n :element-type '(unsigned-byte 8))))
+          (dotimes (i n v) (setf (aref v i) (mem-ref (+ addr i) :u8))))
+        (let ((v (make-array n)))
+          (dotimes (i n v) (setf (aref v i) (%wrt-peek (+ addr (* i size)) spec)))))))
+
 (defun %wrt-invoke (iface where entry args)
   "Call ENTRY -- (NAME SLOT PARAMS RESULT) -- on the interface pointer IFACE with ARGS."
   (destructuring-bind (name slot params result) entry
-    (let ((call-args nil) (cleanup nil) (outs nil))
-      ;; the inputs, in order; then the declared out parameters; then the result's cell
-      (dolist (p params)
-        (destructuring-bind (pname dir spec) p
-          (declare (ignore pname))
-          (if (eq dir :in)
-              (let ((v (pop args)))
-                (case (%wrt-kind spec)
-                  (:string (let ((h (%wrt-hstring-of (or v ""))))
-                             (push (lambda () (w32-call* :hresult "combase.dll!WindowsDeleteString" h)) cleanup)
-                             (push h call-args)))
-                  (:bool (push (if v 1 0) call-args))
-                  ((:f32) (push (list :float v) call-args))
-                  ((:f64) (push (list :double v) call-args))
-                  (:enum (push (logand (%wrt-enum-value spec v) #xFFFFFFFF) call-args))
-                  (:struct (let ((n (%wrt-layout spec)))
-                             (let ((buf (w32-alloc (max n 8) t)))
+    (let ((call-args nil) (cleanup (list nil)) (outs nil))
+      (flet ((cell (n) (let ((buf (w32-alloc (max n 8) t)))
+                         (push (lambda () (w32-free buf (max n 8))) (car cleanup))
+                         buf))
+             (receive (elem)
+               ;; a length cell and an address cell; read back, then the callee's memory freed
+               (let ((nbuf (w32-alloc 8 t)) (pbuf (w32-alloc 8 t)))
+                 (push (lambda () (w32-free nbuf 8) (w32-free pbuf 8)) (car cleanup))
+                 (push nbuf call-args) (push pbuf call-args)
+                 (lambda ()
+                   (let ((n (%ww-get32 nbuf)) (a (%ww-get64 pbuf)))
+                     (if (eql a 0)
+                         (vector)
+                         (prog1 (%wrt-array-read a n elem)
+                           (w32-call* :void "ole32.dll!CoTaskMemFree" a))))))))
+        ;; the inputs, in order; then the declared out parameters; then the result's cell
+        (dolist (p params)
+          (destructuring-bind (pname dir spec) p
+            (declare (ignore pname))
+            (if (eq dir :in)
+                (let ((v (pop args)))
+                  (case (%wrt-kind spec)
+                    (:string (let ((h (%wrt-hstring-of (or v ""))))
+                               (push (lambda () (w32-call* :hresult "combase.dll!WindowsDeleteString" h)) (car cleanup))
+                               (push h call-args)))
+                    (:bool (push (if v 1 0) call-args))
+                    ((:f32) (push (list :float v) call-args))
+                    ((:f64) (push (list :double v) call-args))
+                    (:enum (push (logand (%wrt-enum-value spec v) #xFFFFFFFF) call-args))
+                    (:struct (let* ((n (%wrt-layout spec)) (buf (cell n)))
                                (%wrt-put buf spec v)
-                               (push (lambda () (w32-free buf (max n 8))) cleanup)
                                ;; Win64: a struct of 8 bytes or less goes in its register, larger by address
-                               (push (if (<= n 8) (%ww-get64 buf) buf) call-args))))
-                  (:object (let ((q (cond ((or (null v) (eql v 0)) 0)
-                                          ((eq spec :object) v)
-                                          (t (wrt-as v spec)))))
-                             (when (and (eql q 0) v (not (eql v 0)))
-                               (error "modus: ~a's ~a: the argument is not a ~a" where name (%spec-name spec)))
-                             (unless (or (eq spec :object) (eql q 0))
-                               (push (lambda () (wrt-unref q)) cleanup))
-                             (push q call-args)))
-                  (t (push (if (integerp v) v (error "modus: ~a's ~a: ~s is not a ~a" where name v
-                                                       (%spec-name spec)))
-                           call-args))))
-              (let* ((n (%wrt-layout spec)) (buf (w32-alloc (max n 8) t)))
-                (push (lambda () (w32-free buf (max n 8))) cleanup)
-                (push (cons buf spec) outs)
-                (push buf call-args)))))
-      (let ((rbuf (unless (eq result :void)
-                    (let* ((n (%wrt-layout result)) (buf (w32-alloc (max n 8) t)))
-                      (push (lambda () (w32-free buf (max n 8))) cleanup)
+                               (push (if (<= n 8) (%ww-get64 buf) buf) call-args)))
+                    (:object (push (%wrt-object-arg v spec where name cleanup) call-args))
+                    (:array (let* ((elem (second spec)) (size (%wrt-layout elem)) (n (length v))
+                                   (buf (cell (* n size))))
+                              (let ((i 0)) (map nil (lambda (x) (%wrt-element-put (+ buf (* i size)) elem x where name cleanup)
+                                                      (incf i))
+                                                v))
+                              (push n call-args) (push buf call-args)))
+                    (:fill (let* ((elem (second spec)) (size (%wrt-layout elem))
+                                  (n (if (integerp v) v (length v))) (buf (cell (* n size))))
+                             (push n call-args) (push buf call-args)
+                             (push (lambda () (%wrt-array-read buf n elem)) outs)))
+                    (t (push (if (integerp v) v (error "modus: ~a's ~a: ~s is not a ~a" where name v
+                                                         (%spec-name spec)))
+                             call-args))))
+                (if (eq (%wrt-kind spec) :receive)
+                    (push (receive (second spec)) outs)
+                    (let ((buf (cell (%wrt-layout spec))))
                       (push buf call-args)
-                      buf))))
-        (unwind-protect
-             (let ((hr (apply #'w32-com-call iface slot (nreverse call-args))))
-               (unless (w32-succeeded-p hr)
-                 (let ((why (%wrt-why)))
-                   (error "modus: ~a's ~a failed (~8,'0x)~@[: ~a~]" where name (logand hr #xFFFFFFFF) why)))
-               (let ((vals (mapcar (lambda (o) (%wrt-peek (car o) (cdr o))) (reverse outs))))
-                 (values-list (if rbuf (cons (%wrt-peek rbuf result) vals) vals))))
-          (mapc #'funcall cleanup))))))
+                      (push (lambda () (%wrt-peek buf spec)) outs))))))
+        (let ((got (cond ((eq result :void) nil)
+                         ((eq (%wrt-kind result) :array) (receive (second result)))
+                         (t (let ((buf (cell (%wrt-layout result))))
+                              (push buf call-args)
+                              (lambda () (%wrt-peek buf result)))))))
+          (unwind-protect
+               (let ((hr (apply #'w32-com-call iface slot (reverse call-args))))
+                 (unless (w32-succeeded-p hr)
+                   (let ((why (%wrt-why)))
+                     (error "modus: ~a's ~a failed (~8,'0x)~@[: ~a~]" where name (logand hr #xFFFFFFFF) why)))
+                 (let ((vals (mapcar #'funcall (reverse outs))))
+                   (values-list (if got (cons (funcall got) vals) vals))))
+            (mapc #'funcall (car cleanup))))))))
 
 ;;; ---- the calls ------------------------------------------------------------------------------
-
-(defvar *wrt-declared* (make-hash-table)
-  "An object the bridge returned where the signature said an interface -> that interface's spec.")
 
 (defun %wrt-interface-spec-p (spec)
   (and (consp spec)
@@ -420,6 +487,12 @@
            (and (eq (first spec) :ref)
                 (let ((ty (ignore-errors (winmd-type (second spec)))))
                   (and ty (eq (winmd-type-kind ty) :interface)))))))
+
+(defun wrt-declare (obj interface)
+  "OBJ's methods looked up on INTERFACE (a name) as well as its runtime class's -- for an object whose class
+   names no interfaces, as a boxed value's (\"Windows.Foundation.IReferenceArray`1<UInt8>\") does; OBJ."
+  (setf (gethash obj *wrt-declared*) (%wrt-parse-name interface))
+  obj)
 
 (defun wrt-send (obj method &rest args)
   "OBJ's METHOD with ARGS; what it returns (several values for out parameters)."
@@ -497,6 +570,12 @@
                       (composable (eq (cdr f) :composable))
                       (hit (%wrt-find (list spec) (if composable "CreateInstance" "")
                                       (+ (length args) (if composable 1 0)))))
+                 ;; a composable factory's other methods (ButtonAutomationPeer's CreateInstanceWithOwner): ARGS,
+                 ;; then the outer object
+                 (when (and composable (null hit))
+                   (setq hit (find-if (lambda (m) (= (1+ (length args)) (count :in (third m) :key #'second)))
+                                      (%wrt-interface-methods spec)))
+                   (when hit (setq hit (cons spec hit))))
                  (when (and (not composable) (null hit))
                    (setq hit (find-if (lambda (m) (= (length args) (count :in (third m) :key #'second)))
                                       (%wrt-interface-methods spec)))

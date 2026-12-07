@@ -58,6 +58,8 @@
 (defvar *narm-forms*)
 (defvar *narm-forms-translated*)
 (defvar *narm-words*)
+(defvar *narm-ok* nil "The modules (their bytecode) translated whole, for NARM-PRUNE (unbound in
+the image: a DEFVAR's initform does not run there).")
 
 (defun %narm-coinit ()
   "The emitter's configuration as this image was translated with it."
@@ -489,7 +491,8 @@
         (if fns
             (progn
               (setq *narm-translated* (+ *narm-translated* 1)
-                    *narm-done* (cons (first m) *narm-done*))
+                    *narm-done* (cons (first m) *narm-done*)
+                    *narm-ok* (cons (first m) (if (boundp (quote *narm-ok*)) *narm-ok* nil)))
               (dolist (f fns)
                 (when (member (car f) names :test (function string=))
                   (%narm-install (car f) (cdr f))))
@@ -501,6 +504,36 @@
                   (setq *narm-pending* (cons names *narm-pending*))
                   (setq *narm-done* (cons (first m) *narm-done*)))
               nil))))))
+
+(defun narm-prune ()
+  "JIT-PRUNE's step for this tier, before a core is saved: a module translated whole keeps,
+   for nothing, its bytecode and tables in *JIT-MODULE-REGISTRY*, its interpreter trampolines
+   and the done list; and a top-level form's translated thunk, run once, stays in *NARM-FORMS*.
+   Drop them: the native code keeps its own constants and linkage cells, and
+   *JIT-SOURCE-LINKS* the way back to the source.  A name redefined since has a new module,
+   which is kept.  (:PRUNED modules :NAMES n :KEPT modules)."
+  (let ((ok (if (boundp (quote *narm-ok*)) *narm-ok* nil)) (names 0) (gone nil) (kept 0))
+    (when (and (boundp (quote *jit-module-registry*)) *jit-module-registry*)
+      (let ((doomed nil))
+        (maphash (lambda (k m)
+                   (if (member (first m) ok :test (function eq))
+                       (setq doomed (cons k doomed))
+                       (setq kept (+ kept 1))))
+                 *jit-module-registry*)
+        (dolist (k doomed)
+          (let ((m (gethash k *jit-module-registry*)))
+            (unless (member (first m) gone :test (function eq)) (setq gone (cons (first m) gone))))
+          (remhash k *jit-module-registry*)
+          (when (and (boundp (quote *jit-defun-trampolines*)) *jit-defun-trampolines*)
+            (remhash k *jit-defun-trampolines*))
+          (when (and (boundp (quote *jit-trampoline-forwards*)) *jit-trampoline-forwards*)
+            (remhash k *jit-trampoline-forwards*))
+          (setq names (+ names 1)))))
+    (when (boundp (quote *narm-done*))
+      (setq *narm-done* (remove-if (lambda (bc) (member bc gone :test (function eq))) *narm-done*)))
+    (setq *narm-ok* nil)
+    (when (and (boundp (quote *narm-forms*)) (hash-table-p *narm-forms*)) (clrhash *narm-forms*))
+    (list :pruned (length gone) :names names :kept kept)))
 
 (defun %narm-ready ()
   "Is the native tier ready?  Readies it if not; one that cannot start turns itself

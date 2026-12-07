@@ -4870,6 +4870,8 @@
    environment, and slack in the tables that will not grow.\"
   (setq *mvm-eval-cache* nil)
   (setq *modus-runtime-macros* nil)
+  ;; the native tier's modules translated whole: their bytecode and tables (jit-arm32-native)
+  (when (fboundp (quote narm-prune)) (narm-prune))
   (compact-names)
 "
         (if (%nokia-board-p) "  (%nokia-fb-pool-fill 104 104 2)

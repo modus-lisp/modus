@@ -62,7 +62,7 @@ Every library in src/ loads with ASDF once it knows where to look:
     (asdf:load-system "glass/text")
 
 On Windows, src/modus/docs/windows-app.md builds a native window app this way, step by
-step, and makes a Desktop shortcut for it.
+step, and makes it an .exe of its own with src/modus/scripts/build-win-app.lisp.
 
 
 macOS: "cannot be opened" / "unidentified developer"

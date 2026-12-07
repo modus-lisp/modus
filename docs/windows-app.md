@@ -1,8 +1,8 @@
 # Your first Windows app
 
 A native window drawn in Lisp, from the release zip alone: no git, compiler, Visual Studio or
-administrator rights.  modus.exe opens the window and glass draws into it.  The result is a
-Desktop shortcut that opens the app in a few seconds.
+administrator rights.  modus.exe opens the window and glass draws into it.  The result is an
+`.exe` of your own that opens in a few seconds.
 
 You need a release folder: download `modus-RELEASE.zip` from
 [modus-lisp/dist](https://github.com/modus-lisp/dist/tree/main/bin) and unpack it.  Every
@@ -16,6 +16,7 @@ Save this as `hello.lisp` in the release folder:
 ;; glass and its dependencies are in the release's src\ folder
 (setf asdf:*central-registry* (directory (merge-pathnames "src/*/" (uiop:getcwd))))
 (asdf:load-system "glass/text")
+(glass:default-font)        ; read the font now, so that a saved core carries it
 
 (defvar *bg* (glass:rgb 250 250 247))
 
@@ -30,9 +31,6 @@ Save this as `hello.lisp` in the release folder:
          (fb (glass:make-framebuffer w h *bg*))
          (win (modus-int::w32-window-open w h "Hello"))
          (clicks 0) (buttons 0))
-    ;; restore and raise it: a shortcut set to start minimized minimizes this window too
-    (modus-int::w32-call* :bool "user32.dll!ShowWindow" (aref win 0) 9)   ; SW_RESTORE
-    (modus-int::w32-call* :bool "user32.dll!SetForegroundWindow" (aref win 0))
     (flet ((show ()
              (draw fb clicks)
              (modus-int::w32-window-present win (glass:fb-pixels fb) w 0 0 w h)))
@@ -51,11 +49,6 @@ Save this as `hello.lisp` in the release folder:
             ((:resize) (setf w (second e) h (third e))
                        (glass:fb-resize fb w h *bg*) (show))
             ((:paint) (show))))))))
-
-(defun app ()
-  "MAIN without the console window modus-windows-x64.exe (a console program) brings along."
-  (modus-int::w32-call* :bool "kernel32.dll!FreeConsole")
-  (main))
 ```
 
 Run it:
@@ -71,45 +64,55 @@ it again: that is the whole loop.
 
 ## 2. An app
 
-Loading from source every time is slow, and the console window is in the way.  Save the
-loaded program as a core, and start it from a shortcut:
+Loading from source every time is slow, and a console window comes along.  Save the loaded
+program as a core, then build an `.exe` of its own around it:
 
 ```bat
 modus-windows-x64.exe --eval "(load \"hello.lisp\")" --eval "(save-and-die \"hello.core\")"
-modus-windows-x64.exe --core hello.core --eval "(app)"
+modus-windows-x64.exe --script src\modus\scripts\build-win-app.lisp ^
+    --core hello.core --run "(main)" --name Hello --icon hello.png --out Hello.exe
 ```
 
-The core (about 43 MB) holds everything `hello.lisp` loaded, so it starts in a couple of
-seconds and no longer needs `src\`.  A core belongs to the exact executable that saved it:
-ship `modus-windows-x64.exe` and `hello.core` together, and save the core again after
-updating modus.  `docs/save-and-die.md` has the rest about cores.
+`Hello.exe` is one file (about 90 MB): modus, your core, and the command line it starts with,
+with your name, icon and version, and no console window.  It needs neither `src\` nor the
+core next to it; copy it anywhere and double-click it.  It starts in a few seconds.
 
-The shortcut (PowerShell; change the paths to your folder):
+`build-win-app.lisp` needs a release newer than 20261207; with 20261207, run it from a newer
+`src\modus\scripts\` with `--exe modus-windows-x64.exe` and the app gets its icon, name and
+manifest but cannot start a core.
 
-```powershell
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut(
-       "$([Environment]::GetFolderPath('Desktop'))\Hello.lnk")
-$s.TargetPath = 'C:\hello\modus-windows-x64.exe'
-$s.Arguments = '--core hello.core --eval "(app)"'
-$s.WorkingDirectory = 'C:\hello'
-$s.WindowStyle = 7          # minimized, so the console never shows
-$s.Save()
-```
+`build-win-app.lisp`'s flags:
 
-Use `[Environment]::GetFolderPath('Programs')` as the folder for a Start-menu entry.
+| Flag | Gives |
+|---|---|
+| `--out FILE` | the app (required) |
+| `--core FILE` | the core it starts |
+| `--run FORM` | a form to evaluate at start-up, after the core is restored; repeat for more |
+| `--name NAME` | the product name Explorer shows (default: `--out`'s name) |
+| `--description TEXT` | what Task Manager and the taskbar call it |
+| `--version A.B.C.D` | default `1.0.0.0` |
+| `--company TEXT` | |
+| `--icon FILE` | a `.ico`, or a square `.png` of at most 256 x 256; without one, Windows shows its generic icon |
+| `--console` | keep the console, for a program that prints |
+| `--args TEXT` | more start-up arguments, as a command line |
 
-## Three things that will bite
+The app also carries a manifest that turns on the current style of Windows' own controls
+(Common Controls 6, so a `MessageBox` looks like Windows 11's, not Windows 95's) and
+per-monitor DPI.  A core belongs to the exact executable that saved it, so build the app with
+the `modus-windows-x64.exe` that saved the core (the default), and rebuild both after updating
+modus.  `docs/save-and-die.md` has the rest about cores.
 
-- **The window starts minimized.** Windows applies a shortcut's "minimized" to the program's
-  first window, not just to the console.  `main` above restores and raises its window with
-  `ShowWindow` and `SetForegroundWindow` for that reason; keep those two calls.
-- **A console comes along.** `modus-windows-x64.exe` is a console program, so a shortcut or a
-  double-click in Explorer opens a console window too.  `app` calls `FreeConsole` to drop it.
-  Run `(main)` instead while you develop, and the console keeps your output and errors.
-- **Output after `FreeConsole` goes nowhere.** That covers `*standard-output*`,
-  `*error-output*` and `*trace-output*`, which is where `time` and warnings print.  To show
-  output in the window, bind all three to a string stream while you evaluate, and draw what it
-  collects.
+A Start-menu entry or Desktop shortcut is an ordinary shortcut to `Hello.exe`.
+
+## Two things that will bite
+
+- **Read what you need before saving.** A core carries what was loaded, not files read later:
+  `(glass:default-font)` in `hello.lisp` reads the font while `src\` is there.  Do the same for
+  any `.ttf` or data file the app opens.
+- **Output goes nowhere without a console.** That covers `*standard-output*`,
+  `*error-output*` and `*trace-output*`, where `time` and warnings print.  Run `(main)` from
+  `modus-windows-x64.exe` while you develop and the console keeps them; build with `--console`
+  to keep it in the app.
 
 ## What you have to work with
 
@@ -156,8 +159,8 @@ monospaced font:
 
 ## Not yet
 
-- **No `.exe` of your own.** The app is `modus-windows-x64.exe` plus your core; the
-  shortcut joins them.
+- **Windows' own controls.** The window is glass drawing pixels; buttons, lists and text
+  fields are glass's, not Win32's or WinUI's.
 - **The glass desk runs in a browser, not a native window.** glass's `SERVE-NATIVE`, which puts
   the desk in a window like this one, is on glass's `native-window` branch and not in a
   release.  `desk.cmd` serves the desk to your browser instead.

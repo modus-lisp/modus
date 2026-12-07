@@ -69,15 +69,25 @@
       (when m (setf glass-term::*term-fonts* (list (scribe:open-font m)))))
     (and r t)))
 
+;;; The blit is the image's (PPCMAC-BLIT, translate-ppc's TRAP #x0570): one
+;;; native loop for the rectangle, a word stored for each 4 pixels at 8 bits.
+;;; The per-pixel SCREEN-PUT loop it replaced cost ~0.5 us a pixel on the
+;;; PowerBook6,4 -- 0.4 s for an 8-bit screen.  At 8 bits a pixel's CLUT index
+;;; comes from *CLUT-15*: the cube's index of each 5-5-5 colour.
+(defvar *clut-15* nil)
+
+(defun make-clut-15 ()
+  (let ((v (make-array 32768 :element-type '(unsigned-byte 8))))
+    (flet ((c (i pos) (let ((x (ldb (byte 5 pos) i)))
+                        (svref *cube* (logior (ash x 3) (ash x -2))))))
+      (dotimes (i 32768 v)
+        (setf (aref v i) (+ (* 36 (c i 10)) (* 6 (c i 5)) (c i 0)))))))
+
 (defun desk-blit (fb x0 y0 x1 y1)
-  (let ((px (glass::fb-pixels fb)) (w (glass::fb-width fb)) (bpp (floor *screen-depth* 8)))
-    (loop for y from (max 0 y0) below (min y1 *screen-h*)
-          do (let ((row (+ *screen-base* (* y *screen-pitch*))) (src (* y w)))
-               (if (= bpp 4)
-                   (loop for x from (max 0 x0) below (min x1 *screen-w*)
-                         do (setf (mem-ref (+ row (* x 4)) :u32) (aref px (+ src x))))
-                   (loop for x from (max 0 x0) below (min x1 *screen-w*)
-                         do (screen-put (+ row (* x bpp)) (aref px (+ src x)))))))))
+  (unless *clut-15* (setq *clut-15* (make-clut-15)))
+  (modus-int::ppcmac-blit (glass::fb-pixels fb) (glass::fb-width fb) *clut-15*
+                          *screen-base* *screen-pitch* *screen-depth*
+                          (max 0 x0) (max 0 y0) (min x1 *screen-w*) (min y1 *screen-h*)))
 
 ;;; --- the pointer ---------------------------------------------------------------
 (defparameter *arrow*

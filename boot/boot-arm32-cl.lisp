@@ -132,6 +132,15 @@
                                 (#x0E900000 #x9F800000) (#x0EA00000 #x9F900000) (#x0EB00000 #x9FA00000)
                                 (#x0ED00000 #x9FB00000)                                  ; USB DMA
                                 (#x0EE00000 #x02100000)))                                ; AIPS-2
+    ;; A Kindle 8th generation (2016, "KT3", board Heisenberg): an i.MX6SL rev1.3 at 792 MHz -- the
+    ;; same Cortex-A9, RAM at #x80000000 (512 MB), UART1 (its console, ttymxc0, 115200), GPT1, A9 GIC
+    ;; and EPDC addresses as the PW4's 6SLL; a 6" 600 x 800 panel (vessel's desk takes its geometry
+    ;; from the build: %KINDLE-TEXT).  The latest Kindle whose U-Boot is reachable: a 1.8 V serial
+    ;; console on its pads (MobileRead t=267541, a KT3 boot log in post #548), from which an image can
+    ;; be loaded and run.  MODUS_ARM32_RAM_MB=496, as the PW4.
+    (:kindle-kt3  :v7 t   :idiv nil :ram-pa #x80000000 :uart-pa #x02020000 :uart :imx
+                  :clock (:gpt #x02098000 1024) :gicc #x00A00100 :snvs t
+                  :low-maps #1#)
     ;; Its stand-in: QEMU's sabrelite, an i.MX6Q -- the same Cortex-A9 (SDIV undefined, no generic
     ;; timer), A9 GIC, UART1 and GPT1, and no SNVS (an access faults).  Booted as Linux is booted
     ;; there: -kernel IMAGE -dtb imx6q-sabrelite.dtb, the image at RAM's base + #x10000 and the RAM's

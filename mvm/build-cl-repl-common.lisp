@@ -324,7 +324,7 @@
 (defun %kindle-board-p ()
   "Board kindle (a PW4) or its QEMU stand-in kindle-sabrelite."
   (and *cl-repl-arm32-p*
-       (member (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") '("kindle" "kindle-sabrelite")
+       (member (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") '("kindle" "kindle-kt3" "kindle-sabrelite")
                :test #'string-equal)))
 
 (defun %kindle-text ()
@@ -350,9 +350,13 @@
             ;; PW4 has the SNVS RTC (the sabrelite faults on it)
             (format nil "(defconstant +kb-gicc+ #x0EC00100 \"The GIC's CPU interface (the board's :GICC).\")~%~
                          (defconstant +kb-snvs-p+ ~S \"T where the SNVS RTC is there to read.\")~%~
-                         (defconstant +kb-usb-p+ ~S \"T on the simulator: touch and keys are USB devices.\")~%"
-                    (string-equal (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "kindle")
-                    (string-equal (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "kindle-sabrelite"))
+                         (defconstant +kb-usb-p+ ~S \"T on the simulator: touch and keys are USB devices.\")~%~
+                         (defconstant +kb-w+ ~D \"The panel's width, pixels.\")~%~
+                         (defconstant +kb-h+ ~D \"... its height.\")~%~
+                         (defconstant +kb-stride+ ~D \"... and the frame's row, bytes.\")~%"
+                    (member (sb-ext:posix-getenv "MODUS_ARM32_BOARD") '("kindle" "kindle-kt3") :test #'string-equal)
+                    (string-equal (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "kindle-sabrelite")
+                    (first (%kindle-panel)) (second (%kindle-panel)) (third (%kindle-panel)))
             (mvm-text "kindle/kindle-fb.lisp")
             (%kindle-glass-clock-text)
             (font-hex "MODUS_KINDLE_FONT") (font-hex "MODUS_KINDLE_BIG_FONT")
@@ -361,6 +365,17 @@
                          (mvm-text "kindle/kindle-epdc.lisp") (string #\Newline)
                          (mvm-text "kindle/kindle-usb.lisp"))
             (mvm-text "kindle/kindle-bare.lisp"))))
+
+(defun %kindle-panel ()
+  "(WIDTH HEIGHT STRIDE) of the board's panel: the PW4's 1072 x 1448 or the KT3's 600 x 800 (rows to
+   32 pixels).  The simulator, kindle-sabrelite, takes MODUS_KINDLE_PANEL (pw4 or kt3; default kt3)."
+  (let* ((board (string-downcase (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "")))
+         (panel (cond ((string= board "kindle") "pw4")
+                      ((string= board "kindle-kt3") "kt3")
+                      (t (string-downcase (or (sb-ext:posix-getenv "MODUS_KINDLE_PANEL") "kt3"))))))
+    (cond ((string= panel "pw4") '(1072 1448 1088))
+          ((string= panel "kt3") '(600 800 608))
+          (t (error "MODUS_KINDLE_PANEL=~A: pw4 or kt3" panel)))))
 
 (defun %kindle-glass-clock-text ()
   "glass's station clock with KDFB- for GLASS: (the prefix kindle-fb.lisp defines)."

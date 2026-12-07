@@ -3572,9 +3572,18 @@
   (write-string-serial \"NET-PIPELINE-DONE\") (write-char-serial 10))
 " *net-rpi-nic-init* *net-rpi-addr-block*))))
 
+;; :IPHONE3G: NET-ACTOR-MAIN's idle step as a seam, as on the PowerPC Mac: a no-op until
+;; the desk (vessel kernel/iphone/iphone-glass.lisp, DESK-NET-START) makes it a desk turn,
+;; so glass.wm and the synchronous SSH server share the one thread.
+(defvar *net-iphone-yield-source* "
+(defvar *yield-fn* nil)
+(defun yield () (let ((f *yield-fn*)) (if f (funcall f) 0)))
+")
+
 (defvar *net-driver-source*
   (if *net-build-p*
-      (concatenate 'string *net-driver-common-source* *net-pipeline-defun-source*)
+      (concatenate 'string *net-driver-common-source* *net-pipeline-defun-source*
+                   (if *cl-repl-iphone-net-p* *net-iphone-yield-source* ""))
       ""))
 
 ;; MODUS_NET_NOAUTO=1 — build the net stack IN but do not start it.

@@ -112,11 +112,10 @@
     ;; Sender MAC
     (dotimes (i 6) (aset pkt (+ 22 i) (mem-ref (+ state #x08 i) :u8)))
     ;; Sender IP
-    (let ((our-ip (mem-ref (+ state #x18) :u32)))
-      (aset pkt 28 (logand our-ip #xFF))
-      (aset pkt 29 (logand (ash our-ip -8) #xFF))
-      (aset pkt 30 (logand (ash our-ip -16) #xFF))
-      (aset pkt 31 (logand (ash our-ip -24) #xFF)))
+    ;; (+0x18 holds the address's four bytes in wire order, as ARP-REPLY sends
+    ;; them: a u32 read of it is little-endian only on a little-endian CPU --
+    ;; on the PowerPC Mac 10.0.0.19 went out as 19.0.0.10)
+    (dotimes (i 4) (aset pkt (+ 28 i) (mem-ref (+ state #x18 i) :u8)))
     ;; Target MAC: zeros
     (dotimes (i 6) (aset pkt (+ 32 i) 0))
     ;; Target IP
@@ -153,12 +152,46 @@
         (%serial-byte 79) (%serial-byte 75) (%serial-byte 10))
       found)))
 
+(defun arp-for-us-p (req-buf)
+  "Does the ARP request in REQ-BUF ask for our address (+0x18, wire order)?"
+  (let ((state (e1000-state-base)) (ok 1))
+    (dotimes (i 4)
+      (unless (eq (mem-ref (+ req-buf 38 i) :u8) (mem-ref (+ state #x18 i) :u8))
+        (setq ok 0)))
+    (eq ok 1)))
+
 (defun arp-reply (req-buf)
+  ;; Only a request for OUR address: the receive loops call this for every
+  ;; request, and answering all of them claimed every address on the segment
+  ;; (a PowerBook beside a T420 answered the T420's who-has for others) and
+  ;; took each asker's MAC as the gateway's, so our traffic went to the T420.
+  (when (arp-for-us-p req-buf)
+    (%arp-reply req-buf)))
+
+(defun arp-answer (buf)
+  "If the frame in BUF is an ARP request for our address, answer it.  For the
+   loops that wait on one connection (TCP-CONNECT, TCP-RECEIVE): while they
+   poll, nothing else reads the NIC, and the other end's ARP for us during a
+   handshake went unanswered (a T420's outbound SSH stalled at TCP:F)."
+  (when (and (eq (mem-ref (+ buf 12) :u8) #x08) (eq (mem-ref (+ buf 13) :u8) #x06)
+             (eq (buf-read-u16-mem buf 20) 1))
+    (arp-reply buf)))
+
+(defun %arp-reply (req-buf)
   (let ((state (e1000-state-base))
         (pkt (make-array 42)))
-    ;; Learn sender's MAC as gateway MAC (for ip-send destination)
-    (dotimes (i 6)
-      (setf (mem-ref (+ state #x28 i) :u8) (mem-ref (+ req-buf 22 i) :u8)))
+    ;; The gateway's MAC (every frame goes to it: ip-send has no netmask) --
+    ;; learnt only from the gateway itself, else any host ARPing for us would
+    ;; take our traffic.  +0x1C is wire-order bytes on some paths and a
+    ;; host-order number on others (see build-cl-repl-common), so either order.
+    (let ((fwd 1) (rev 1))
+      (dotimes (i 4)
+        (let ((b (mem-ref (+ req-buf 28 i) :u8)))
+          (unless (eq b (mem-ref (+ state #x1C i) :u8)) (setq fwd 0))
+          (unless (eq b (mem-ref (+ state #x1C (- 3 i)) :u8)) (setq rev 0))))
+      (when (or (eq fwd 1) (eq rev 1))
+        (dotimes (i 6)
+          (setf (mem-ref (+ state #x28 i) :u8) (mem-ref (+ req-buf 22 i) :u8)))))
     (dotimes (i 6) (aset pkt i (mem-ref (+ req-buf 22 i) :u8)))
     (dotimes (i 6) (aset pkt (+ 6 i) (mem-ref (+ state #x08 i) :u8)))
     (aset pkt 12 #x08) (aset pkt 13 #x06)
@@ -398,6 +431,7 @@
           (let ((pkt-len (modus.net:nic-receive)))
             (when (not (zerop pkt-len))
               (let ((buf (modus.net:nic-rx-buf)))
+                (arp-answer buf)
                 (when (eq (mem-ref (+ buf 12) :u8) #x08)
                   (when (eq (mem-ref (+ buf 13) :u8) 0)
                     (when (eq (mem-ref (+ buf 23) :u8) 6)
@@ -452,6 +486,7 @@
             (when (not (net-rx-idle)) (tcp-flush-ack)))
           (when (not (zerop pkt-len))
             (let ((buf (modus.net:nic-rx-buf)))
+              (arp-answer buf)
               (when (eq (mem-ref (+ buf 12) :u8) #x08)
                 (when (eq (mem-ref (+ buf 13) :u8) 0)
                   (when (eq (mem-ref (+ buf 23) :u8) 6)
@@ -1418,6 +1453,30 @@
                           (setq opt-offset (+ opt-offset 2 opt-len))))))))))
       yiaddr)))
 
+;; A reply is OURS when it carries our MAC in CHADDR (every Modus client sends
+;; the same XID, so the MAC is what tells two of them apart on one segment: a
+;; PowerBook beside a T420 on one switch took the T420's OFFER, asked for its
+;; address and was NAKed).  Its DHCP message type is option 53 (2 OFFER,
+;; 5 ACK, 6 NAK); 0 when there is none.
+(defun dhcp-for-us-p (data-addr)
+  (let ((state (e1000-state-base)) (ok 1))
+    (dotimes (i 6)
+      (unless (eq (mem-ref (+ data-addr 28 i) :u8) (mem-ref (+ state #x08 i) :u8))
+        (setq ok 0)))
+    (eq ok 1)))
+
+(defun dhcp-msg-type (data-addr)
+  (let ((data-len (mem-ref (+ (e1000-state-base) #x80) :u32))
+        (off 240) (type 0) (done 0))
+    (dotimes (iter 50)
+      (when (and (zerop done) (< off data-len))
+        (let ((opt (mem-ref (+ data-addr off) :u8)))
+          (cond ((eq opt 255) (setq done 1))
+                ((eq opt 0) (setq off (+ off 1)))
+                (t (when (eq opt 53) (setq type (mem-ref (+ data-addr off 2) :u8)))
+                   (setq off (+ off 2 (mem-ref (+ data-addr off 1) :u8))))))))
+    type))
+
 (declaim (overridable dhcp-wait-tries))
 (defun dhcp-wait-tries ()
   "Polls per DHCP wait (OFFER, then ACK).  2500 is the historic value, sized by
@@ -1454,7 +1513,9 @@
                           (udp-handle buf 14)
                           (let ((data-addr (mem-ref (+ state #x7C) :u32)))
                             (when (eq (mem-ref data-addr :u8) 2)
-                              (when (eq (mem-ref (+ data-addr 236) :u8) 99)
+                              (when (and (eq (mem-ref (+ data-addr 236) :u8) 99)
+                                         (dhcp-for-us-p data-addr)
+                                         (eq (dhcp-msg-type data-addr) 2))
                                 (let ((offered (dhcp-parse-offer)))
                                   (when (not (zerop offered))
                                     (setq got-offer 1))))))))))))))))
@@ -1484,10 +1545,14 @@
                                   (udp-handle buf 14)
                                   (let ((data-addr (mem-ref (+ state #x7C) :u32)))
                                     (when (eq (mem-ref data-addr :u8) 2)
-                                      (when (eq (mem-ref (+ data-addr 236) :u8) 99)
-                                        (dhcp-parse-offer)
-                                        (setq got-ack 1))))))))))))))
-              (if (zerop got-ack)
+                                      (when (and (eq (mem-ref (+ data-addr 236) :u8) 99)
+                                                 (dhcp-for-us-p data-addr))
+                                        ;; an ACK: ours.  A NAK ends the wait (got-ack
+                                        ;; stays 0: no address), anything else waits on
+                                        (let ((type (dhcp-msg-type data-addr)))
+                                          (cond ((eq type 5) (dhcp-parse-offer) (setq got-ack 1))
+                                                ((eq type 6) (setq got-ack 2)))))))))))))))))
+              (if (not (eq got-ack 1))
                   (progn
                     (%serial-byte 68) (%serial-byte 72) (%serial-byte 67) (%serial-byte 80) (%serial-byte 58)
                     (%serial-byte 70) (%serial-byte 10)

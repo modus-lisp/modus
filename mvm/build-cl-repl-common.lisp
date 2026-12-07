@@ -954,6 +954,20 @@
   (mmio-do-write32)
   value)
 (defun ppcmac-sync () (memory-barrier) nil)
+;;; A big-endian word at a physical address that no BAT maps (a graphics card's
+;;; registers): translate-ppc's TRAP #x0571 borrows DBAT7 for the access.  The
+;;; mailbox: +0 the PA, +4 0 load / 1 store, +8 the value.  A G4e only.
+(defun ppcmac-phys-in32 (pa)
+  (setf (mem-ref #x07F80180 :u32) pa)
+  (setf (mem-ref #x07F80184 :u32) 0)
+  (%ppcmac-phys)
+  (mem-ref #x07F80188 :u32))
+(defun ppcmac-phys-out32 (pa value)
+  (setf (mem-ref #x07F80180 :u32) pa)
+  (setf (mem-ref #x07F80184 :u32) 1)
+  (setf (mem-ref #x07F80188 :u32) value)
+  (%ppcmac-phys)
+  value)
 ;;; THE SCREEN BLIT: the rectangle X0 Y0 X1 Y1 (exclusive; clipped by the
 ;;; caller) of a glass framebuffer's pixels -- PIXELS, a SIMPLE-VECTOR of XRGB
 ;;; fixnums W a row -- to the screen at SCREEN (its top-left pixel's address),

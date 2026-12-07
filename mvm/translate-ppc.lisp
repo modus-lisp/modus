@@ -888,6 +888,60 @@
 (defparameter *ppc-mac-tb-shift* 16
   "The clock is the timebase >> this: a 30-bit fixnum of it lasts 4 days at
    QEMU mac99's 100 MHz.")
+;;; A PHYSICAL WORD (TRAP #x0571, %PPCMAC-PHYS, called only by
+;;; build-cl-repl-common's PPCMAC-PHYS-IN32 / -OUT32): a big-endian 32-bit load
+;;; or store at a physical address no BAT maps -- on a PowerBook every BAT is
+;;; spoken for (boot-ppcmac), and a graphics card's registers sit outside them
+;;; all.  DBAT7 is borrowed for the one access: saved, pointed at the 128 KB
+;;; around the address at VA #x0A000000 (cache-inhibited, guarded), then put
+;;; back -- the Ethernet's window, when it has one.  The image's threads are
+;;; cooperative and nothing else runs in a trap, so no one sees DBAT7 moved.  A
+;;; G4e only (DBAT7 needs HID0[HIGH_BAT_EN], which boot-ppcmac sets there).
+;;; Mailbox at +PPC-MAC-PHYS-MAILBOX+: +0 the PA, +4 0 load / 1 store, +8 the
+;;; value (stored from, or loaded to), +16..+28 r3..r6 saved.
+(defconstant +ppc-mac-phys-mailbox+ #x07F80180)
+
+(defun ppc-emit-mac-phys (buf)
+  (labels ((w (x) (ppc-emit-word buf x))
+           (spr-field (spr) (logior (ash (logand spr 31) 5) (ash spr -5)))
+           (mtspr (spr rs) (w (logior #x7C0003A6 (ash rs 21) (ash (spr-field spr) 11))))
+           (mfspr (rd spr) (w (logior #x7C0002A6 (ash rd 21) (ash (spr-field spr) 11))))
+           (isync () (w #x4C00012C)))
+    (let ((store (mvm-make-label)) (done (mvm-make-label)))
+      (ppc-emit-sync buf)
+      (ppc-emit-li buf +ppc-r12+ +ppc-mac-phys-mailbox+)
+      (ppc-emit-stw buf +ppc-r3+ +ppc-r12+ 16)
+      (ppc-emit-stw buf +ppc-r4+ +ppc-r12+ 20)
+      (ppc-emit-stw buf +ppc-r5+ +ppc-r12+ 24)
+      (ppc-emit-stw buf +ppc-r6+ +ppc-r12+ 28)
+      (mfspr +ppc-r3+ 574) (mfspr +ppc-r4+ 575)          ; DBAT7U, DBAT7L
+      (ppc-emit-lwz buf +ppc-r11+ +ppc-r12+ 0)
+      (ppc-emit-li buf +ppc-r5+ 0) (mtspr 574 +ppc-r5+) (isync)
+      (ppc-emit-rlwinm buf +ppc-r5+ +ppc-r11+ 0 0 14)     ; 128 KB-aligned
+      (ppc-emit-ori buf +ppc-r5+ +ppc-r5+ #x2A)           ; I+G, read/write
+      (mtspr 575 +ppc-r5+)
+      (ppc-emit-li buf +ppc-r5+ #x0A000003)               ; VA #x0A000000, 128 KB, Vs Vp
+      (mtspr 574 +ppc-r5+) (isync)
+      (ppc-emit-rlwinm buf +ppc-r11+ +ppc-r11+ 0 15 31)
+      (ppc-emit-oris buf +ppc-r11+ +ppc-r11+ #x0A00)
+      (ppc-emit-lwz buf +ppc-r5+ +ppc-r12+ 4)
+      (ppc-emit-cmpwi buf +ppc-r5+ 0)
+      (ppc-emit-bne buf store)
+      (ppc-emit-lwz buf +ppc-r6+ +ppc-r11+ 0)
+      (ppc-emit-stw buf +ppc-r6+ +ppc-r12+ 8)
+      (ppc-emit-b buf done)
+      (ppc-emit-label buf store)
+      (ppc-emit-lwz buf +ppc-r6+ +ppc-r12+ 8)
+      (ppc-emit-stw buf +ppc-r6+ +ppc-r11+ 0)
+      (ppc-emit-label buf done)
+      (ppc-emit-sync buf)
+      (ppc-emit-li buf +ppc-r5+ 0) (mtspr 574 +ppc-r5+) (isync)
+      (mtspr 575 +ppc-r4+) (mtspr 574 +ppc-r3+) (isync)
+      (ppc-emit-lwz buf +ppc-r3+ +ppc-r12+ 16)
+      (ppc-emit-lwz buf +ppc-r4+ +ppc-r12+ 20)
+      (ppc-emit-lwz buf +ppc-r5+ +ppc-r12+ 24)
+      (ppc-emit-lwz buf +ppc-r6+ +ppc-r12+ 28))))
+
 ;;; THE BARE MAC'S SCREEN BLIT (TRAP #x0570, %PPCMAC-BLIT pixels table, called
 ;;; only by build-cl-repl-common's PPCMAC-BLIT).  A rectangle of a glass
 ;;; framebuffer -- a SIMPLE-VECTOR of tagged XRGB fixnums -- to the screen at its
@@ -2313,6 +2367,9 @@
             (ppc-emit-lwz buf +ppc-r12+ +ppc-r12+ 8)
             (ppc-emit-word buf (logior (ash 31 26) (ash +ppc-r12+ 21) (ash +ppc-r11+ 11) (ash 662 1))) ; stwbrx r12,0,r11
             (ppc-emit-sync buf))
+           ((and (= code #x0571) *ppc-mac-mode*)
+            ;; %PPCMAC-PHYS: one word at a physical address (PPC-EMIT-MAC-PHYS)
+            (ppc-emit-mac-phys buf))
            ((and (= code #x0570) *ppc-mac-mode*)
             ;; %PPCMAC-BLIT pixels table: the screen blit (PPC-EMIT-MAC-BLIT)
             (ppc-emit-mac-blit buf))

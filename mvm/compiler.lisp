@@ -11666,7 +11666,7 @@
     367627940 469097205 84095010 323209429 14355506 434674778 231353088 17781339
     462768251 388046666 260184480 362441329 437115943 483756498 497160708 121290012
     292480825 189301986 429343799 367065803 155426392 228425908 483931868
-    314680310 25021701 141437028 483640953 322861739 91908353 381279739 99532939 105784192)
+    314680310 25021701 141437028 483640953 322861739 91908353 381279739 99532939 105784192 336188361)
   "The hashes of the names COMPILE-COMPOUND's dispatch tests for that
    *HASH-DISPATCH-NAMES* (made from its bare literals) does not have: the ones
    its clauses spell #.(COMPUTE-NAME-HASH \"NAME\").  The two together are
@@ -13295,6 +13295,12 @@
       ;; build-cl-repl-common's PPCMAC-BLIT, its only caller)
       ((= op-name #.(compute-name-hash "%PPCMAC-BLIT"))
        (compile-co-trap (cdr form) env dest #x0570))
+      ;; one word at a physical address no BAT maps (translate-ppc TRAP #x0571;
+      ;; its operands in a mailbox: build-cl-repl-common's PPCMAC-PHYS-IN32 /
+      ;; -OUT32, its only callers)
+      ((= op-name #.(compute-name-hash "%PPCMAC-PHYS"))
+       (emit-ir :trap #x0571)
+       (emit-ir :li dest 0))
       ;; (%jit-free-page base len) — munmap a transient JIT exec page (WS4
       ;; #160 Piece 2 reclamation).  aarch64 munmap; x64 no-op.
       ((= op-name #.(compute-name-hash "%JIT-FREE-PAGE"))

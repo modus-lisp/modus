@@ -12,7 +12,7 @@ for nine CPU architectures.
 ## Get it
 
 Releases are committed to [modus-lisp/dist](https://github.com/modus-lisp/dist/tree/main/bin),
-one dated folder per release (`bin/20261128/` as of this writing), with a `SHA256SUMS` and a
+one dated folder per release (`bin/20261207/` as of this writing), with a `SHA256SUMS` and a
 `RELEASE.md` that names the commit and the commands that made every file.  They are not
 GitHub Releases: the Releases pages of modus, kiln and dist are empty.
 
@@ -22,6 +22,7 @@ GitHub Releases: the Releases pages of modus, kiln and dist are empty.
 | The glass desktop | the same zip: `desk.cmd` / `desk.sh` / `desk.command` serves it at http://127.0.0.1:6080/ | a minute |
 | The whole org as live checkouts, on Linux or macOS | kiln: [Start here](#start-here-kiln) | tens of minutes |
 | The same on Windows, with no git, bash or SBCL | `modus-kiln-windows-x64.exe --kiln sync`, then `--kiln windows` ([kiln's README](https://github.com/modus-lisp/kiln#on-windows-with-nothing-but-modusexe)) | about 30 min to sync and 45 to build, measured on one PC |
+| A Windows app of your own, drawn in Lisp | the same zip: [docs/windows-app.md](docs/windows-app.md) | a few minutes |
 | To change Modus itself | this repo: [Building and running](#building-and-running) | |
 
 The zip also holds the source of every modus-lisp repository under `src/`, so the REPL can
@@ -125,13 +126,11 @@ on four, and is checked against SBCL byte for byte.
 
 Libraries rarely notice the differences below; people and tools working at the REPL
 do.  Each was checked on the `20261128` release (`modus-linux-x64`; the Windows build is
-the same image); the first three are fixed on main since.
+the same image).  `20261207` fixed three more: `(exit)` and `(quit)` in `CL-USER`, a byte-order
+mark at the start of piped input, and REPL values and errors printed as SBCL prints them.
 
 | You'd reach for | On Modus |
 |---|---|
-| `(exit)`, `(quit)` | Undefined in `CL-USER` in `20261128` (use `(sb-ext:exit)`); main imports SB-EXT's two, as SBCL's `CL-USER` sees them |
-| Piping a script into the REPL | In `20261128` a leading UTF-8 byte-order mark (Windows PowerShell writes one) makes the first form an error; main skips it |
-| Reading REPL results | In `20261128` errors print as the raw condition, `ERROR: #(TYPE-ERROR ((DATUM . 1) …)) …)`, and `:A` as `A`; main prints values with `prin1` and errors as their report |
 | `function-lambda-expression`, `documentation` | `NIL`: no source or docstrings are kept, not even for `car` |
 | `disassemble` of a compiled function | "no bytecode retained"; pass a lambda expression, `(disassemble '(lambda (x) (* x x)))` |
 | Jump to a definition's source | No source locations are recorded; grep the source (the release zip has it all under `src/`) |

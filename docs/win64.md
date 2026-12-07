@@ -221,7 +221,9 @@ Windows guest.  **Home**: `user-homedir-pathname` is `$HOME` when set, else
 `%USERPROFILE%` (Wine does not pass `HOME` through).
 
 **Native windows** (`net/win32-window.lisp`; glass's `SERVE-NATIVE` on branch
-`native-window`).  `W32-WINDOW-OPEN` / `-PRESENT` / `-EVENTS` / `-CLOSE` /
+`native-window`, not in a release yet).  To write an app with them, start with
+`docs/windows-app.md`: the calls, the events and a tested example.  What follows is how they
+work.  `W32-WINDOW-OPEN` / `-PRESENT` / `-EVENTS` / `-CLOSE` /
 `-STATS`, in MODUS-INT (callable by name: the Windows build hands the file to the
 name scanners through `*CLI-SCAN-EXTRA-SOURCE*`).  USER32 and GDI32 are loaded at
 the first window (LoadLibraryA + GetProcAddress) and called through shim number

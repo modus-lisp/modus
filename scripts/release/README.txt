@@ -20,7 +20,7 @@ repl
 ----
 
 repl.sh, repl.cmd and repl.command start the modus REPL: type a form, see its value.
-(sb-ext:exit) leaves.  Arguments go to modus as they are, so
+(exit) leaves.  Arguments go to modus as they are, so
 
     ./repl.sh --eval "(print (+ 1 2))" --quit
     ./repl.sh --script hello.lisp
@@ -51,6 +51,18 @@ It listens on 127.0.0.1 only, unless you say otherwise.  Its flags:
 and more: run   ./desk.sh --help   (or desk --help, ./desk.command --help) for the list.
 The desk uses up to 8 GB of address space (--dynamic-space-size 8192); it does not need
 that much memory.
+
+
+Your own programs
+-----------------
+
+Every library in src/ loads with ASDF once it knows where to look:
+
+    (setf asdf:*central-registry* (directory (merge-pathnames "src/*/" (uiop:getcwd))))
+    (asdf:load-system "glass/text")
+
+On Windows, src/modus/docs/windows-app.md builds a native window app this way, step by
+step, and makes a Desktop shortcut for it.
 
 
 macOS: "cannot be opened" / "unidentified developer"

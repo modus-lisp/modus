@@ -6,7 +6,9 @@
 ;;;; (net/win32-winmd.lisp).  So WRT-SEND asks the object its class (IInspectable's
 ;;;; GetRuntimeClassName), looks the method up in that class and its bases, takes the
 ;;;; interface it is in (QueryInterface), turns each Lisp argument into what the signature
-;;;; says, makes the call, and turns the result back.
+;;;; says, makes the call, and turns the result back.  Some objects name a class that does
+;;;; not say what they are (a MenuFlyout's Items says Windows.UI.Xaml.DependencyObject); an
+;;;; object the bridge returned as an interface is looked up in that interface too.
 ;;;;
 ;;;;   (wrt-ui-open)                     this thread in a single-threaded apartment (what XAML
 ;;;;                                     needs), and the context events arrive through; once
@@ -16,7 +18,9 @@
 ;;;;   (wrt-get OBJ PROP) / (wrt-set OBJ PROP VALUE)   get_PROP / put_PROP
 ;;;;   (wrt-static CLASS METHOD ARG...)  a static method (one of CLASS's statics interfaces)
 ;;;;   (wrt-on OBJ EVENT ID)             a handler on OBJ's EVENT ("Click"); each time it fires,
-;;;;                                     (ID SENDER ARGS) comes from (WRT-UI-EVENTS); the token
+;;;;                                     (ID SENDER ARGS) comes from (WRT-UI-EVENTS); the token.
+;;;;                                     Any number of objects: one native handler serves every
+;;;;                                     object's EVENT, told apart by the sender
 ;;;;   (wrt-ui-events)                   the events since the last call (SENDER and ARGS are
 ;;;;                                     references the caller lets go of, or ignores)
 ;;;;   (wrt-class-name OBJ)              OBJ's runtime class
@@ -47,11 +51,32 @@
         (w32-call* :s32 "combase.dll!RoInitialize" 0)
         (setq *wrt* (or (wrt-open) (error "modus: no Windows Runtime here"))))))
 
-(defvar *wrt-handler-ids* nil "The IDs WRT-ON was given, by the number its handler records")
+(defvar *wrt-handlers* (make-hash-table :test 'equal)
+  "(EVENT . HANDLER-IID) -> the number of the one native handler made for it.  There are 64 of
+   those, made once each, so a handler is shared by every object with that event: which object's
+   it was is the call's sender.")
+
+(defvar *wrt-handler-ids* (make-hash-table :test 'equal)
+  "(HANDLER-NUMBER . OBJECT-IDENTITY) -> the ID WRT-ON was given.")
+
+(defparameter +wrt-iid-iunknown+ "00000000-0000-0000-c000-000000000046")
+
+(defun %wrt-identity (obj)
+  "OBJ's COM identity: its IUnknown's address, the same whichever interface OBJ is."
+  (let ((u (w32-com-query obj +wrt-iid-iunknown+)))
+    (unless (eql u 0) (w32-com-release u))
+    u))
 
 (defun wrt-ui-events ()
-  (mapcar (lambda (e) (cons (nth (first e) *wrt-handler-ids*) (rest e)))
-          (wrt-events (wrt-ui-open))))
+  "The handlers' calls since the last call, as (ID SENDER ARGS); a call whose sender has no ID
+   (its object is gone) is dropped."
+  (let ((out nil))
+    (dolist (e (wrt-events (wrt-ui-open)) (nreverse out))
+      (destructuring-bind (n sender args) e
+        (let ((id (gethash (cons n (%wrt-identity sender)) *wrt-handler-ids* :none)))
+          (if (eq id :none)
+              (progn (wrt-unref sender) (wrt-unref args))
+              (push (list id sender args) out)))))))
 
 ;;; ---- SHA-1, for generic interfaces' IIDs ----------------------------------------------------
 
@@ -297,7 +322,8 @@
 
 (defun wrt-unref (obj)
   "Let go of OBJ (a pointer the bridge gave back); NIL."
-  (when (and (integerp obj) (/= obj 0)) (w32-com-call* :u32 obj 2))
+  (when (and (integerp obj) (/= obj 0))
+    (when (zerop (w32-com-call* :u32 obj 2)) (remhash obj *wrt-declared*)))
   nil)
 
 (defun wrt-as (obj interface)
@@ -385,15 +411,37 @@
 
 ;;; ---- the calls ------------------------------------------------------------------------------
 
+(defvar *wrt-declared* (make-hash-table)
+  "An object the bridge returned where the signature said an interface -> that interface's spec.")
+
+(defun %wrt-interface-spec-p (spec)
+  (and (consp spec)
+       (or (eq (first spec) :inst)
+           (and (eq (first spec) :ref)
+                (let ((ty (ignore-errors (winmd-type (second spec)))))
+                  (and ty (eq (winmd-type-kind ty) :interface)))))))
+
 (defun wrt-send (obj method &rest args)
   "OBJ's METHOD with ARGS; what it returns (several values for out parameters)."
   (wrt-ui-open)
-  (let* ((class (or (wrt-class-name obj) (error "modus: ~x has no runtime class" obj)))
-         (hit (%wrt-lookup class method (length args)))
+  (let* ((class (wrt-class-name obj))
+         (declared (gethash obj *wrt-declared*))
+         (nargs (length args))
+         (hit (or (and class (handler-case (%wrt-lookup class method nargs) (error () nil)))
+                  (and declared (%wrt-find (list declared) method nargs))
+                  (if class
+                      (%wrt-lookup class method nargs)
+                      (error "modus: ~x has no runtime class" obj))))
+         (where (or class (%spec-name (car hit))))
          (iface (wrt-as obj (car hit))))
-    (when (eql iface 0) (error "modus: ~a is not a ~a" class (%spec-name (car hit))))
-    (unwind-protect (%wrt-invoke iface class (cdr hit) args)
-      (wrt-unref iface))))
+    (when (eql iface 0) (error "modus: ~a is not a ~a" where (%spec-name (car hit))))
+    (let ((vals (multiple-value-list
+                 (unwind-protect (%wrt-invoke iface where (cdr hit) args)
+                   (wrt-unref iface))))
+          (result (fourth (cdr hit))))
+      (when (and (integerp (first vals)) (/= 0 (first vals)) (%wrt-interface-spec-p result))
+        (setf (gethash (first vals) *wrt-declared*) result))
+      (values-list vals))))
 
 (defun wrt-get (obj prop) (wrt-send obj (concatenate 'string "get_" prop)))
 (defun wrt-set (obj prop value) (wrt-send obj (concatenate 'string "put_" prop) value) value)
@@ -464,11 +512,15 @@
    object.  The token."
   (let* ((class (or (wrt-class-name obj) (error "modus: ~x has no runtime class" obj)))
          (hit (%wrt-lookup class (concatenate 'string "add_" event) 1))
-         (handler (third (first (third (cdr hit)))))
-         (n (length *wrt-handler-ids*))
-         (d (wrt-delegate (wrt-ui-open) n (%wrt-spec-iid handler))))
-    (setq *wrt-handler-ids* (append *wrt-handler-ids* (list id)))
-    (when (eql d 0) (error "modus: no more event handlers (64)"))
+         (iid (%wrt-spec-iid (third (first (third (cdr hit))))))
+         (key (cons event iid))
+         (n+d (or (gethash key *wrt-handlers*)
+                  (let* ((n (hash-table-count *wrt-handlers*))
+                         (d (wrt-delegate (wrt-ui-open) n iid)))
+                    (when (eql d 0) (error "modus: more than 64 kinds of event"))
+                    (setf (gethash key *wrt-handlers*) (cons n d)))))
+         (d (cdr n+d)))
+    (setf (gethash (cons (car n+d) (%wrt-identity obj)) *wrt-handler-ids*) id)
     (let ((iface (wrt-as obj (car hit))))
       (unwind-protect (%wrt-invoke iface class (cdr hit) (list d))
         (wrt-unref iface)))))

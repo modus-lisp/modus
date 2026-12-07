@@ -265,6 +265,18 @@
       (arm32-sub-imm buf +arm-r1+ +arm-r1+ 0 1)
       (arm32-cmp-imm buf +arm-r1+ 0 0)
       (arm32-b-cond buf +arm-cc-ne+ fill))
+    ;; THE NATIVE TIER's code area (MODUS_ARM32_JIT=1, mvm/jit-arm32-native.lisp): the bare
+    ;; stub keeps it out of its pool; here it is mapped, read/write/execute, at the same
+    ;; fixed address -- within a BL of the image, which loads at #x10000 below it.
+    (when *arm32-native-tier*
+      (arm32-load-imm32 buf +arm-r0+ +arm32-native-area-addr+)
+      (arm32-load-imm32 buf +arm-r1+ +arm32-native-area-size+)
+      (arm32-mov-imm buf +arm-r2+ 0 7)              ; PROT_READ|WRITE|EXEC
+      (arm32-load-imm32 buf +arm-r3+ #x32)          ; PRIVATE|ANONYMOUS|FIXED
+      (arm32-load-imm32 buf +arm-r4+ #xFFFFFFFF)
+      (arm32-mov-imm buf +arm-r5+ 0 0)
+      (arm32-load-imm32 buf +arm-r7+ +arm-linux-sys-mmap2+)
+      (arm32-svc buf))
     ;; STAGE argv/envp at +linux-arm32-argv-ptrs+ / -arena+.  r0 = source slot
     ;; (sp+4 = argv[0]), r1 = destination slot, r2 = arena cursor, r3 = NULLs
     ;; still to copy (argv's then envp's), r5/r12 = the two regions' limits,

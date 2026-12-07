@@ -187,6 +187,9 @@
 
 (install-armv7-translator)
 (arm32-set-linux-mode t)
+;;; MODUS_ARM32_JIT=1: the native tier (mvm/jit-arm32-native.lisp) -- the image carries the
+;;; export table, and the entry stub maps the code area (boot-linux-arm32.lisp)
+(setf *arm32-native-tier* (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1"))
 
 (let ((v (sb-ext:posix-getenv "MODUS_ARM32_GC_POISON")))
   (when (and v (plusp (length v)) (not (string= v "0")))

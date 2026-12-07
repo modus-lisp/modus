@@ -4952,7 +4952,12 @@
                               (format nil "'~S" (symbol-value s))))
                     forms)
               (push n skipped)))))
-    (push (cons "*ARM32-V7*" (if (and (fboundp 'arm32-cl-v7-p) (funcall 'arm32-cl-v7-p)) "t" "nil")) forms)
+    ;; hosted (Linux) images are ARMv7 (build-arm32-cli INSTALL-ARMV7-TRANSLATOR); a bare one is
+    ;; as its board says
+    (push (cons "*ARM32-V7*" (if (or *arm32-linux-mode*
+                                     (and (fboundp 'arm32-cl-v7-p) (funcall 'arm32-cl-v7-p)))
+                                 "t" "nil"))
+          forms)
     (push (cons "*ARM32-NATIVE-GEOMETRY*"
                 (format nil "'~S" (multiple-value-list (arm32-hosted-geometry))))
           forms)

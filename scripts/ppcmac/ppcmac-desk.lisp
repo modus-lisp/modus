@@ -234,6 +234,10 @@
 ;;; (%JIT-EAGER-ALL with a name).  Between turns, from DESK's loop: from inside
 ;;; a turn, translation broke the image (the REPL after it failed every form).
 (defvar *jit-todo* :unset "DEFUN names whose modules are still to translate.")
+(defvar *desk-warm-at* nil
+  "Seconds from boot to the end of the idle translation: the desk runs at full
+   speed from then on (before it, a first use pays for translating what it runs).")
+
 (defvar *idle-jit-ms* 20 "Translation one idle turn may spend, in milliseconds.")
 
 (defun %jit-pending-names ()
@@ -249,8 +253,31 @@
   (let ((end (+ (get-internal-real-time)
                 (* *idle-jit-ms* (floor internal-time-units-per-second 1000)))))
     (loop while (and *jit-todo* (< (get-internal-real-time) end))
-          do (ignore-errors (modus-int::%jit-eager-all (pop *jit-todo*)))))
+          do (ignore-errors (modus-int::%jit-eager-all (pop *jit-todo*)))
+             (unless (or *jit-todo* *desk-warm-at*) (desk-warm))))
   (and *jit-todo* t))
+
+(defun desk-warm ()
+  "The warm-up is over: note when, and say so -- a short rising chime, and a line
+   on the serial port."
+  (setq *desk-warm-at* (floor (get-internal-real-time) internal-time-units-per-second))
+  (modus-int::write-string-serial "glass.wm: warm") (modus-int::write-char-serial 10)
+  (ignore-errors
+   (when *snd-codec*
+     (let ((left 0) (notes '((660 . 120) (880 . 180))) (table (snd-sine)) (phase 0) (inc 0) (scale 64))
+       (setq *sound-source*
+             (lambda (a frames)
+               (dotimes (k frames)
+                 (when (and (<= left 0) notes)
+                   (let ((n (pop notes)))
+                     (setq inc (round (* (car n) 256 65536) 44100) left (round (* 44100 (cdr n)) 1000))))
+                 (let ((s (if (plusp left) (ash (* scale (svref table (ldb (byte 8 16) phase))) -8) 0)))
+                   (setf (mem-ref (+ a (* 4 k)) :u16) (logand s #xFFFF)
+                         (mem-ref (+ a (* 4 k) 2) :u16) (logand s #xFFFF))
+                   (setq phase (logand (+ phase inc) #xFFFFFF))
+                   (when (plusp left) (decf left))))
+               (or notes (plusp left))))
+       (unless *snd-running* (sound-start))))))
 
 (defun serial-byte-waiting-p ()
   "A byte has arrived on the ESCC's channel A (RR0 bit 0): someone at a serial

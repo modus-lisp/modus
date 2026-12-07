@@ -111,6 +111,12 @@ the image: a DEFVAR's initform does not run there).")
   (setq *narm-ptr* (first *arm32-native-area*)
         *narm-end* (+ (first *arm32-native-area*) (second *arm32-native-area*))))
 
+(defun %narm-limit ()
+  "Where code may go up to: the area's end, or less when the boot stub says so (its variable
+   +176: a restored core's code and its slack, the rest of the area the heap's); bare only."
+  (let ((v (and (fboundp (quote %narm-stub-limit)) (funcall (quote %narm-stub-limit)))))
+    (if (and (integerp v) (plusp v)) (min v *narm-end*) *narm-end*)))
+
 (defun %narm-root-set (v)
   "Point the root word at constant vector V: its raw (tagged) word, which the
    collector forwards in place (the low block is scanned whole)."
@@ -427,7 +433,7 @@ the image: a DEFVAR's initform does not run there).")
           (arm32-resolve-fixups buf)
           (let* ((n (arm32-buffer-position buf)) (size (* 4 n))
                  (code (arm32-buffer-code buf)))
-            (if (> (+ base size) *narm-end*)
+            (if (> (+ base size) (%narm-limit))
                 (setq *narm-why* :area-full entries nil)
                 (progn
                   (dotimes (i n)

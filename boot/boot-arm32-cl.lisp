@@ -183,14 +183,18 @@
     ;; FFUART (16550-like, a register a word: LSR +#x14) is the console: :UART :PXA.  The clock is the
     ;; OS timer's OSCR (3.6864 MHz, 32 bits, wrapping every 19 minutes), carried to 64 bits by the trap
     ;; and shifted down 12: 900 Hz (:OSCR, translate-arm32).  :LOW-MAPS, below #x20000000 where MEM-REF
-    ;; reaches (vessel kernel/palm/): the frame buffer (RAM's top megabyte: 320 x 320 x 16 bits, its
-    ;; DMA descriptor, the desk's words), the LCD controller, GPIO, FFUART, and the boot payload, 4 MB
-    ;; in flash at PA 0 (kernel/iphone/iphone-payload.lisp; QEMU's loader puts it there).  The native
-    ;; tier's code area is 6 MB just past the image, at 16 MB (:JIT-AREA; the default, at 36 MB, would
-    ;; leave no heap).  Build with MODUS_ARM32_RAM_MB=63: the heap from 22 MB to 63.
+    ;; reaches (vessel kernel/palm/): the frame buffer (RAM's top megabyte, :RAM-TOP: 320 x 320 x 16
+    ;; bits, its DMA descriptor, the desk's words), the LCD controller, GPIO, FFUART, and the boot
+    ;; payload, 4 MB in flash at PA 0 (kernel/iphone/iphone-payload.lisp; QEMU's loader puts it there).
+    ;; The RAM's size is the ATAGs' (QEMU's 64 MB, the device's 32 from Cocoboot): build with no
+    ;; MODUS_ARM32_RAM_MB, and one image runs on both; the top megabyte is the screen's
+    ;; (:RAM-TOP-RESERVE).  Build small, as the Nokia 105 is (MODUS_SHAKE=1 MODUS_SMALL_IMAGE=1
+    ;; MODUS_NARROW_STRINGS=1): a 10.7 MB image, not 16.  The native tier's code area is 4 MB just
+    ;; past it, at 11 MB (:JIT-AREA; the default, at 36 MB, would leave no heap): the heap from 15.
     (:palmte2     :v7 nil :ram-pa #xA0000000 :uart-pa #x40100000 :uart :pxa
-                  :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x01000000 #x00600000)
-                  :low-maps ((#x0E000000 #xA3F00000) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
+                  :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x00B00000 #x00400000)
+                  :ram-top-reserve #x100000
+                  :low-maps ((#x0E000000 :ram-top) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
                              (#x0E300000 #x40100000)
                              (#x0C000000 #x00000000) (#x0C100000 #x00100000) (#x0C200000 #x00200000)
                              (#x0C300000 #x00300000)))))
@@ -981,6 +985,12 @@
       (arm32-cmp buf +arm-r0+ +arm-r1+)
       (arm32-mov-cond buf +arm-cc-hi+ +arm-r0+ +arm-r1+)
       (round-down +arm-r0+ 20)                                   ; whole MB
+      ;; :RAM-TOP-RESERVE: RAM's top megabytes are the board's (the Palm's frame buffer), not the
+      ;; heap's -- E stops below them, and a :LOW-MAPS window at :RAM-TOP maps them at E
+      (let ((rsv (arm32-cl-board :ram-top-reserve)))
+        (when rsv
+          (imm +arm-r1+ rsv)
+          (arm32-sub buf +arm-r0+ +arm-r0+ +arm-r1+)))
       (arm32-str buf +arm-r0+ +arm-r8+ 28)                       ; RAM bytes
       (imm +arm-r1+ R)
       (arm32-add buf +arm-r9+ +arm-r1+ +arm-r0+)                 ; r9 = E
@@ -1016,23 +1026,42 @@
       ;; THE NATIVE TIER's code area (MODUS_ARM32_JIT=1, translate-arm32
       ;; *ARM32-NATIVE-AREA*, a board's :JIT-AREA): the pool starts past it; an image (and its core)
       ;; reaching into it stops here
+      ;; Where the tier may put code goes to +176 (the area's end VA, jit-arm32-native
+      ;; %NARM-LIMIT): the whole area on a cold boot; from a saved core that carries code
+      ;; (scripts/arm32-core.py: the trailer's last word, its length), that code and
+      ;; +ARM32-NATIVE-SLACK+ more -- the core itself follows in the file, and the pool
+      ;; follows the file, so a small machine keeps the rest of the area as heap
       (when (arm32-cl-native-tier-p)
-        (imm +arm-r2+ (+ R (first *arm32-native-area*)))
-        (arm32-cmp buf +arm-r1+ +arm-r2+)
-        (let ((ok (lbl)))
-          (bc +arm-cc-ls+ ok)
-          ;; a saved core that carries the area's code (scripts/arm32-core.py: the
-          ;; trailer's last word, its length) reaches into the area on purpose
+        (let ((area (first *arm32-native-area*)) (cold (lbl)) (done (lbl)))
+          (imm +arm-r3+ (+ area (second *arm32-native-area*)))
+          (arm32-str buf +arm-r3+ +arm-r8+ 176)
+          (imm +arm-r2+ (+ R area))
+          (arm32-cmp buf +arm-r1+ +arm-r2+)
+          (bc +arm-cc-ls+ cold)
           (imm +arm-r3+ (+ R +arm32-cl-load-va+))
           (arm32-ldr buf +arm-r2+ +arm-r3+ 4)
           (arm32-add buf +arm-r3+ +arm-r3+ +arm-r2+)
           (arm32-ldr buf +arm-r2+ +arm-r3+ -4)
           (arm32-cmp-imm buf +arm-r2+ 0 0)
-          (bc +arm-cc-ne+ ok)
-          (arm32-emit-pcrel-addr buf +arm-r0+ msg-area)
-          (arm32-b buf fatal)
-          (here ok))
-        (imm +arm-r1+ (+ R (first *arm32-native-area*) (second *arm32-native-area*))))
+          (let ((ok (lbl)))
+            (bc +arm-cc-ne+ ok)
+            (arm32-emit-pcrel-addr buf +arm-r0+ msg-area)
+            (arm32-b buf fatal)
+            (here ok))
+          (imm +arm-r3+ #xFFF)
+          (arm32-add buf +arm-r2+ +arm-r2+ +arm-r3+)
+          (round-down +arm-r2+ 12)
+          (imm +arm-r3+ (+ area +arm32-native-slack+))
+          (arm32-add buf +arm-r2+ +arm-r2+ +arm-r3+)
+          (arm32-str buf +arm-r2+ +arm-r8+ 176)
+          (imm +arm-r3+ R)
+          (arm32-add buf +arm-r2+ +arm-r2+ +arm-r3+)
+          (arm32-cmp buf +arm-r1+ +arm-r2+)
+          (arm32-mov-cond buf +arm-cc-cc+ +arm-r1+ +arm-r2+)
+          (arm32-b buf done)
+          (here cold)
+          (imm +arm-r1+ (+ R area (second *arm32-native-area*)))
+          (here done)))
       ;; A NETWORK BUILD's net block (vessel kernel/net/arch-arm32-cl.lisp: rings, buffers, state)
       ;; at VA #x03800000 .. #x03C00000, RAM the devices DMA into: the pool starts past it
       (when (arm32-cl-net-p)
@@ -1234,8 +1263,20 @@
                  (sections (+ (ash +arm32-cl-dev-va+ -20) k) pa +arm-r2+ nil))
         ;; the board's low windows (:LOW-MAPS): one uncached section each
         (dolist (m (arm32-cl-board :low-maps))
-          (arm32-mov-imm buf +arm-r2+ 0 1)
-          (sections (ash (first m) -20) (second m) +arm-r2+ nil))
+          (if (eq (second m) :ram-top)
+              ;; RAM's top, past E (:RAM-TOP-RESERVE): its PA known only now, so one
+              ;; section by hand -- the descriptor for PA 0 with E's megabyte ORed in
+              (progn
+                (arm32-ldr buf +arm-r0+ +arm-r8+ 8)
+                (imm +arm-r1+ (* 4 (ash (first m) -20)))
+                (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
+                (imm +arm-r1+ (arm32-cl-section (ash (first m) -20) 0 nil))
+                (arm32-ldr buf +arm-r2+ +arm-r8+ 0)                  ; E
+                (arm32-orr buf +arm-r1+ +arm-r1+ +arm-r2+)
+                (arm32-str buf +arm-r1+ +arm-r0+ 0))
+              (progn
+                (arm32-mov-imm buf +arm-r2+ 0 1)
+                (sections (ash (first m) -20) (second m) +arm-r2+ nil))))
         (arm32-mov-imm buf +arm-r2+ 0 1)
         (sections (ash (arm32-cl-identity-pa R) -20) (arm32-cl-identity-pa R) +arm-r2+ t))
       ;; ---- 5. the pages, up from the pool ---------------------------------

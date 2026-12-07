@@ -4824,6 +4824,9 @@
   (setq *cli-arch-override-source*
         (concatenate 'string *cli-arch-override-source* "
 (defun %core-requested-p () (eql (mem-ref #x1028 :u32) 1))
+;; the native tier's limit, as the boot stub set it (its variable +176; jit-arm32-native
+;; %NARM-LIMIT): bare only -- a hosted image has nothing at VA #x1000
+(defun %narm-stub-limit () (mem-ref #x10B0 :u32))
 ;; What a restored core runs before the REPL: a function designator, set before
 ;; the save, carried by the heap (i386's).
 (defvar *core-restart-hook* nil)

@@ -33,8 +33,10 @@ OUT is IMAGE with the core appended:
 THE NATIVE TIER (MODUS_ARM32_JIT=1, mvm/jit-arm32-native.lisp): the save writes the code
 area's end at VA #x1310; when it is past the area's start, the area's bytes go into the
 file at the offset that loads them AT the area (VA #x02400000 = file offset #x023F0000),
-so the restored heap's native functions are where they were.  Image and core must end
-below it.
+so the restored heap's native functions are where they were; the image must end below
+it.  The core then follows the code and NATIVE_SLACK (512 KB) of room for code translated
+after a restore: the stub limits the tier to that and starts the pool past the file, so
+the area's unused rest is heap (a small machine's: the Palm's 32 MB).
 and word 1 (the image's own length, which the stub places the heap after)
 covering all of it.  boot/boot-arm32-cl.lisp's stub copies the core back to
 the same addresses, as a static span below two fresh semispaces.
@@ -50,9 +52,14 @@ BOARDS = {
     "iphone3g": (0x08000000, None),
     # The iPhone 4's A4 under the same qemu-ios (its iPhone4 machine): -kernel, 512 MB at #x40000000.
     "iphone4": (0x40000000, ["-M", "iPhone4"]),
+    # The Palm Tungsten|E2's PXA255 as QEMU's tosa (64 MB at #xA0000000, -m ignored): -kernel.
+    "palmte2": (0xA0000000, ["-M", "tosa"]),
 }
+# A board whose native code area is not the default (boot-arm32-cl's :JIT-AREA): (VA, BYTES)
+NATIVE_AREAS = {"palmte2": (0x00B00000, 0x00400000)}
 LOW, ALLOC_START, KIND = 0x10000000, 0x28000, 0x1FC00000
 NATIVE_AREA, NATIVE_AREA_SIZE, NATIVE_END_WORD = 0x02400000, 0x01000000, 0x1310
+NATIVE_SLACK = 0x80000     # translate-arm32 +ARM32-NATIVE-SLACK+
 REQUEST = 0x5A7EC0
 MARGIN_MAX = 0x100000
 
@@ -61,7 +68,7 @@ class CoreError(Exception):
     pass
 
 
-def make_core(image_path, img, va, vl, vread):
+def make_core(image_path, img, va, vl, vread, native=None):
     """IMAGE (its bytes IMG) with the core appended, from a machine stopped at CORE-SAVE:
     VA and VL its r9 and r10, VREAD(addr, n) n bytes at a virtual address.  Returns
     (bytes, summary); raises CoreError when the heap is not as a save leaves it.
@@ -127,21 +134,26 @@ def make_core(image_path, img, va, vl, vread):
     hdr = struct.pack("<11I", 0x31434F4D, count, obj_lo, obj_hi, cons_lo, cons_hi,
                       len(kinds), ALLOC_START, B, tail_lo, tail_hi)
     core = hdr + b"\0" * (4096 - len(hdr)) + low + objs + conses + bytes(kinds)
-    pad = b"\0" * (-len(img) % 4096)
-    off = len(img) + len(pad)
     code = b""
+    area, area_size = native or (NATIVE_AREA, NATIVE_AREA_SIZE)
     code_end = struct.unpack("<I", vread(NATIVE_END_WORD, 4))[0]
-    if NATIVE_AREA < code_end <= NATIVE_AREA + NATIVE_AREA_SIZE:
-        code = vread(NATIVE_AREA, code_end - NATIVE_AREA)
-        at = NATIVE_AREA - 0x10000
-        if off + len(core) > at:
-            raise CoreError(f"image + core end at VA {0x10000 + off + len(core):#x}, past the "
-                            f"native code area at {NATIVE_AREA:#x}")
-        core_part = core + b"\0" * (at - off - len(core)) + code
+    if area < code_end <= area + area_size:
+        # the code where it ran, then NATIVE_SLACK for code translated after a restore (the
+        # stub's limit), then the core: the pool follows the file, so the area's unused rest
+        # is heap
+        code = vread(area, code_end - area)
+        at = area - 0x10000
+        if len(img) > at:
+            raise CoreError(f"the image ends at VA {0x10000 + len(img):#x}, past the native code "
+                            f"area at {area:#x}")
+        off = at + pgup(len(code)) + NATIVE_SLACK
+        body = (b"\0" * (at - len(img)) + code
+                + b"\0" * (off - at - len(code)) + core)
     else:
-        core_part = core
-    total = off + len(core_part) + 16
-    out = bytearray(img + pad + core_part + struct.pack("<4I", 0x524F434D, off, len(core), len(code)))
+        off = len(img) + (-len(img) % 4096)
+        body = b"\0" * (off - len(img)) + core
+    total = len(img) + len(body) + 16
+    out = bytearray(img + body + struct.pack("<4I", 0x524F434D, off, len(core), len(code)))
     struct.pack_into("<I", out, 4, total)
     return bytes(out), (f"image {len(img)} + core {len(core)} bytes "
                         f"+ native code {len(code)} "
@@ -234,7 +246,7 @@ def main():
         va = int(re.search(r"R09=([0-9a-f]{8})", regs).group(1), 16)
         vl = int(re.search(r"R10=([0-9a-f]{8})", regs).group(1), 16)
         try:
-            out, summary = make_core(a.image, img, va, vl, vread)
+            out, summary = make_core(a.image, img, va, vl, vread, NATIVE_AREAS.get(a.board))
         except CoreError as e:
             sys.exit(f"arm32-core: {e}")
         open(a.out, "wb").write(out)

@@ -4893,6 +4893,9 @@
   "Above an image and a saved core of up to ~36 MB (glass.wm's is ~33 MB); calls from here to
    the image's routines beyond a BL's reach go through veneers (jit-arm32-native.lisp).")
 (defconstant +arm32-native-area-size+ #x01000000)
+(defconstant +arm32-native-slack+ #x80000
+  "From a saved core that carries native code, the area is that code and this much more for
+   the code translated after (boot-arm32-cl's stub, scripts/arm32-core.py NATIVE_SLACK).")
 (defvar *arm32-native-area* (list +arm32-native-area-addr+ +arm32-native-area-size+)
   "The native tier's code area, (VA BYTES): the constants above, or a bare board's :JIT-AREA (a
    small machine's, just past its image: the Palm's 64 MB).  The coinit carries it into the image.")

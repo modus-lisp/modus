@@ -214,9 +214,11 @@
    network build (vessel kernel/net/arch-arm32-cl.lisp).")
 (defvar *cl-repl-iphone-net-p*
   (and *cl-repl-arm32-p*
-       (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "iphone3g")
-       (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1"))
-  "T for a network build on the iPhone 3G: the phone as a USB Ethernet adapter (CDC-ECM) on its
+       (member (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") '("iphone3g" "iphone4")
+               :test #'string-equal)
+       (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1")
+       t)
+  "T for a network build on the iPhone 3G or 4: the phone as a USB Ethernet adapter (CDC-ECM) on its
    dock cable, vessel kernel/iphone/iphone-usb.lisp.  The QEMU pipeline (its PCI step a no-op).")
 (defvar *cl-repl-qemu-p* (or *cl-repl-virt-p* *cl-repl-x64-p* *cl-repl-i386-p* *cl-repl-arm32-virt-p*
                              *cl-repl-iphone-net-p*)
@@ -309,7 +311,7 @@
    image calls them, the REPL does.")
 
 (defparameter *iphone-entry-points*
-  '(iphone-station-clock iphone-lcd-init iphone-lcd-fill iphone-lcd-blit station-clock-app
+  '(iphone-station-clock iphone-lcd-init iphone-lcd-fill iphone-lcd-blit station-clock-app iphone-screen-geometry
     iphone-file %iphone-boot-payload %ip-out32 %ip-in32 iphone-touch-poll)
   "kernel/iphone/iphone-lcd.lisp's entry points, named here so MODUS_SHAKE keeps them.")
 
@@ -404,9 +406,11 @@
     text))
 (defun %iphone4-text ()
   "The iPhone 4's screen (vessel kernel/iphone4/iphone4-screen.lisp) under the 3G's blit and
-   glass's station clock (kernel/iphone/iphone-lcd.lisp)."
-  (format nil "~%~A~%~A~%~A~%" (mvm-text "iphone4/iphone4-screen.lisp")
-          (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)))
+   glass's station clock (kernel/iphone/iphone-lcd.lisp), and the boot payload that brings
+   glass.wm (kernel/iphone/iphone-payload.lisp)."
+  (format nil "~%~A~%~A~%~A~%~A~%" (mvm-text "iphone4/iphone4-screen.lisp")
+          (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
+          (mvm-text "iphone/iphone-payload.lisp")))
 
 (defun %glass-station-clock-text ()
   "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
@@ -4904,7 +4908,7 @@
 "
                        (subseq *cli-arch-kernel-epilogue* at))))
 ;; THE iPHONE's BOOT PAYLOAD (vessel kernel/iphone/iphone-payload.lisp): glass.wm, before a core is saved
-  (when (%iphone-board-p)
+  (when (or (%iphone-board-p) (%iphone4-board-p))
     (let* ((k "  (when (%arm32-core-save-requested-p) (%arm32-core-save))")
            (at (search k *cli-arch-kernel-epilogue*)))
       (unless at (error "iphone3g: no core-save line in the epilogue"))

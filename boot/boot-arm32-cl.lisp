@@ -163,11 +163,17 @@
     ;; -kernel IMAGE at RAM + #x10000).  Register map from openiBoot's plat-a4.  UART0 is
     ;; Samsung's, as on the 3G; no hardware divide (:IDIV NIL); the clock is the PMGR's 24 MHz tick counter (+#x2000 low,
     ;; +#x2004 high), >> 9 = 46875 Hz exactly.  :LOW-MAPS: the frame buffer (640 x 960 x 4,
-    ;; openiBoot's, RAM's top), display pipe 0 and UART0 (vessel kernel/iphone4/).
+    ;; openiBoot's, RAM's top), display pipe 0 and UART0 (vessel kernel/iphone4/); USB OTG and its
+    ;; PHY (kernel/iphone/iphone-usb.lisp, at the 3G's VAs); the boot payload, 8 MB at PA
+    ;; #x5E000000 (kernel/iphone/iphone-payload.lisp, at the 3G's VA).
     (:iphone4     :v7 t :idiv nil :vfp t :ram-pa #x40000000 :uart-pa #x82500000 :uart :samsung
                   :clock (:s5l-ticks #xBF102000 9 46875 4 0)
                   :low-maps ((#x0E000000 #x5F700000) (#x0E100000 #x5F800000) (#x0E200000 #x5F900000)
-                             (#x0E300000 #x89000000) (#x0E400000 #x82500000)))))
+                             (#x0E300000 #x89000000) (#x0E400000 #x82500000)
+                             (#x0E500000 #x86100000) (#x0E600000 #x86000000)
+                             (#x0C000000 #x5E000000) (#x0C100000 #x5E100000) (#x0C200000 #x5E200000)
+                             (#x0C300000 #x5E300000) (#x0C400000 #x5E400000) (#x0C500000 #x5E500000)
+                             (#x0C600000 #x5E600000) (#x0C700000 #x5E700000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))

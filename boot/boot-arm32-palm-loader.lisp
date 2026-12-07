@@ -15,6 +15,8 @@
 ;;;; first (the 48 KB between the ATAGs and the image; its two sector buffers, variables and stack
 ;;;; follow it there), since the image is about to be read over wherever it is now.
 ;;;;
+;;;; The card is powered off and on first (GPIO55, as Linux's palmte2 has it: Palm OS powers an
+;;;; idle card off), its pins set as Linux sets them.
 ;;;; The SD card through the PXA255's MMC controller (#x41100000), polled, one bit wide, one
 ;;;; 512-byte block a command: CMD0, CMD8 (a version-1 card does not answer), CMD55 + ACMD41 until
 ;;;; ready (its CCS bit: block addressing), CMD2, CMD3 (the RCA), CMD7, CMD16, then CMD17 a block.
@@ -32,6 +34,9 @@
 ;;;;   E blue     no FAT volume (no #x55AA)                J cyan     the clock never stopped
 ;;;;                                                       K navy     no data from a block read
 ;;;;                                                       L purple   a block read never ended
+;;;;                                                       M pink     the card answered ACMD41 but
+;;;;                                                                  never became ready
+;;;; B is the card silent to ACMD41 (no power, no clock, no card).
 ;;;; Tested under QEMU's tosa (vessel tools/palm/palm-sd.py: the card an -drive if=sd).
 
 (in-package :modus.mvm)
@@ -92,6 +97,21 @@
                  (bc +arm-cc-ne+ top)
                  (die timeout-code)
                  (here ok)))
+             (delay (ticks)
+               ;; spin TICKS of the OS timer (OSCR, 3.6864 MHz; Palm OS keeps it running).  r1-r3, r12
+               (let ((top (lbl)))
+                 (imm r1 #x40A00010)
+                 (arm32-ldr buf r2 r1 0)
+                 (imm r12 ticks)
+                 (here top)
+                 (arm32-ldr buf r3 r1 0)
+                 (arm32-sub buf r3 r3 r2)
+                 (arm32-cmp buf r3 r12)
+                 (bc +arm-cc-cc+ top)))
+             (clock-off ()
+               ;; STRPCL stop, until CLK_EN is clear: the rate (CLKRT) is changed only with it off
+               (movi r3 1) (arm32-str buf r3 r4 #x00)
+               (wait-bit r3 #x04 #x100 9 :set nil))
              (text (label s)
                (here label)
                (let ((bytes (map 'vector #'char-code s)))
@@ -152,6 +172,22 @@
       ;; the MMC unit's clock (CKEN bit 12)
       (imm r0 #x41300004)
       (arm32-ldr buf r1 r0 0) (orri r1 r1 #x1000) (arm32-str buf r1 r0 0)
+      ;; the pins as Linux's palmte2 has them: GPIO6 MMCLK, GPIO8 MMCCS0 (alternate function 1, out),
+      ;; GPIO55 the card's power (a GPIO, out, high = on).  Palm OS powers an idle card off: power
+      ;; it off for 100 ms and on, then 100 ms more, so it starts from reset whatever it was doing
+      (imm r5 #x40E00000)
+      (arm32-ldr buf r0 r5 #x54)                                 ; GAFR0_L
+      (dpi +arm-dp-bic+ r0 r0 #x33000) (orri r0 r0 #x11000)
+      (arm32-str buf r0 r5 #x54)
+      (arm32-ldr buf r0 r5 #x0C) (orri r0 r0 #x140) (arm32-str buf r0 r5 #x0C)   ; GPDR0: 6, 8 out
+      (arm32-ldr buf r0 r5 #x68)                                 ; GAFR1_U: GPIO55 a GPIO
+      (dpi +arm-dp-bic+ r0 r0 #xC000) (arm32-str buf r0 r5 #x68)
+      (arm32-ldr buf r0 r5 #x10) (orri r0 r0 #x800000) (arm32-str buf r0 r5 #x10) ; GPDR1: 55 out
+      (clock-off)
+      (imm r0 #x800000) (arm32-str buf r0 r5 #x28)               ; GPCR1: power off
+      (delay 368640)
+      (imm r5 #x40E00000) (imm r0 #x800000) (arm32-str buf r0 r5 #x1C) ; GPSR1: power on
+      (delay 368640)
       (movi r0 6) (arm32-str buf r0 r4 #x08)                    ; CLKRT: 312.5 kHz
       (movi r0 0) (arm32-str buf r0 r4 #x0C)                    ; SPI off
       (imm r0 #x1FFF) (arm32-str buf r0 r4 #x28)                ; every interrupt masked
@@ -164,16 +200,21 @@
       (orri r5 r5 #x40000000 :cond +arm-cc-eq+)
       ;; ACMD41 until the card is ready (the OCR's top bit)
       (imm r6 20000)
-      (let ((top (lbl)) (ready (lbl)))
+      (movi r7 0)                                                ; any answer to ACMD41 yet
+      (let ((top (lbl)) (ready (lbl)) (mute (lbl)))
         (here top)
         (movi r0 55) (movi r1 0) (movi r2 1) (arm32-bl buf cmd)
         (movi r0 41) (arm32-mov buf r1 r5) (movi r2 3) (arm32-bl buf cmd)
+        (tsti r0 2) (movi r7 1 +arm-cc-eq+)
         (andi r3 r1 #xFF)
         (tsti r3 #x80)
         (bc +arm-cc-ne+ ready)
         (subs r6 r6 1)
         (bc +arm-cc-ne+ top)
-        (die 1)
+        (cmpi r7 0) (bc +arm-cc-eq+ mute)
+        (die 12)                                                 ; answered, never ready
+        (here mute)
+        (die 1)                                                  ; never answered
         (here ready)
         (andi r3 r3 #x40)                                        ; CCS: block addressing
         (arm32-str buf r3 r11 32))
@@ -190,6 +231,7 @@
       ;; CMD7 (select, R1b), CMD16 (512-byte blocks), then 20 MHz
       (movi r0 7) (arm32-ldr buf r1 r11 36) (movi r2 #x21) (arm32-bl buf cmd)
       (movi r0 16) (imm r1 512) (movi r2 1) (arm32-bl buf cmd)
+      (clock-off)
       (movi r0 0) (arm32-str buf r0 r4 #x08)
       (imm r0 #xFFFFFFFF) (arm32-str buf r0 r11 40)             ; no FAT sector cached
       ;; ---- the volume: sector 0, a partition table's first entry or a boot sector itself
@@ -325,9 +367,15 @@
         (subs r12 r12 1) (bc +arm-cc-ne+ top)
         (orri r0 r0 2)                                           ; gave up: a time-out
         (here ok))
+      (andi r12 r2 3)                                            ; the response's format
       (arm32-ldr buf r1 r4 #x3C) (lo16 r1 r1)
       (arm32-ldr buf r2 r4 #x3C) (lo16 r2 r2)
       (arm32-ldr buf r3 r4 #x3C) (lo16 r3 r3)
+      ;; an R2 (136 bits) is eight halfwords: the rest out, or they lead the next response
+      (let ((done (lbl)))
+        (cmpi r12 2) (bc +arm-cc-ne+ done)
+        (dotimes (i 5) (arm32-ldr buf r12 r4 #x3C))
+        (here done))
       (arm32-bx buf lr)
 
       ;; ==== READ-SECTOR: r0 the sector, r1 where (512 bytes).  Clobbers r0-r3, r12.
@@ -487,7 +535,7 @@
       ;; ==== data
       (here colours)
       (dolist (c '(#xF800 #xFC00 #xFFE0 #x07E0 #x001F #xF81F #x8410 #xFFFF #x8200
-                   #x07FF #x0010 #x8010))
+                   #x07FF #x0010 #x8010 #xFB56))
         (w (logior c (ash c 16))))
       (here name)
       (let ((s +palm-loader-name+))

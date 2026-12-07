@@ -745,3 +745,38 @@
                    (push b seen))))
              (usb-ms 5))
     (nreverse seen)))
+
+;;; ---- the card as a WIFI-DEV (net/wifi.lisp) -------------------------------------------------
+;;;
+;;; The layer gets frames without their FCS (one with a bad FCS is dropped here) and
+;;; sends through B43-TX.  Joined, the card stops being promiscuous: our own address
+;;; (filter slot 0) and the BSSID (slot 3) pass; beacons from anyone still do
+;;; (BEACPROMISC), for the next scan.  No hardware crypto yet (the open firmware has
+;;; none; Broadcom's PCM would): CCMP is net/wpa.lisp's in software.
+
+(defvar *b43-dev* nil "The card's WIFI-DEV, once B43-WIFI-DEV made it.")
+
+(defun b43-wifi-dev ()
+  "The card (B43-UP done) as net/wifi.lisp's station device."
+  (let (dev)
+    (setq dev
+          (make-wifi-dev
+           :mac (coerce (getf *b43* :mac-bytes) '(simple-array (unsigned-byte 8) (*)))
+           :caps '(:hw-seq)
+           :tx (lambda (f &key rate) (declare (ignore rate)) (b43-tx (coerce f 'list)))
+           :set-channel #'b43-set-channel
+           :set-bssid (lambda (b)
+                        (b43-mac-suspend)
+                        (b43-set-mac-filter 3 (if b (coerce b 'list) (make-list 6 :initial-element 0)))
+                        (b43-wr +macctl+ (logand (b43-rd +macctl+) (lognot #x1000000)))   ; PROMISC off
+                        (b43-mac-enable))
+           :set-key (lambda (&rest r) (declare (ignore r)) nil)
+           :poll (lambda ()
+                   (dolist (r (b43-rx))
+                     (destructuring-bind (f macstat phy0 chan) r
+                       (declare (ignore phy0 chan))
+                       (when (and (not (logtest macstat 1)) (> (length f) 4))   ; FCSERR
+                         (wifi-input dev (subseq f 0 (- (length f) 4))
+                                     :channel (getf *b43* :channel)))))
+                   (b43-tx-status))))
+    (setq *b43-dev* dev)))

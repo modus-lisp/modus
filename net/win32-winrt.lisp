@@ -126,15 +126,12 @@
 (defun %wrt-hstring-free (ctx h) (when (/= h 0) (%wrt-combase ctx 4 h)))
 
 (defun wrt-hstring-text (ctx h)
-  "The text of the HSTRING H (ASCII kept, anything else as ?), which is then deleted."
+  "The text of the HSTRING H (its UTF-16, surrogate pairs and all), which is then deleted."
   (if (= h 0)
       ""
       (let* ((p (%wrt-combase ctx 5 h (wrt-out-clear ctx 23)))
              (n (logand (wrt-out-ref ctx 23) #xFFFFFFFF))
-             (s (make-string n)))
-        (dotimes (k n)
-          (let ((c (+ (mem-ref (+ p (* 2 k)) :u8) (* 256 (mem-ref (+ p (* 2 k) 1) :u8)))))
-            (setf (char s k) (if (< c 128) (code-char c) #\?))))
+             (s (if (= n 0) "" (w32-wstr p n))))
         (%wrt-hstring-free ctx h)
         s)))
 

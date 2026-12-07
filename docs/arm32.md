@@ -30,6 +30,7 @@ Hosted and bare share one layout, so the translated code and the collector are t
 |----|------|
 | `#x00010000` | the image (hosted: the ELF's load address; bare: PA R+`#x10000`) |
 | `#x02400000` | the native tier's code area, 16 MB (`+ARM32-NATIVE-AREA-ADDR+`), with `MODUS_ARM32_JIT=1` |
+| `#x03800000` | bare network builds: the net block, 4 MB, kept out of the page pool |
 | `#x10000000` | the low block, then the two semispaces (up to 248 MB) |
 | `#x1FC00000` | the collector's kind map, a byte per 16-byte granule |
 | `#x30000000` | bare: the board's device section (UART, timer) |
@@ -73,7 +74,7 @@ Each board sets these switches:
 | `:idiv` | `nil` on cores without SDIV (the Cortex-A9): `*ARM32-HW-DIVIDE*` falls back to the software divide. `MODUS_ARM32_IDIV=0/1` overrides it. |
 | `:vfp` | hard float (the iPhone 3G); otherwise soft float |
 | `:uart` | `:pl011` (default), `:imx`, `:samsung`: where the TX register sits and how to wait on it |
-| `:clock` | `:generic` (the ARMv7 generic timer), `(:sp804 PA HZ)`, `(:up-counter PA HZ)`, `(:gpt PA HZ)` (an i.MX GPT the stub starts) |
+| `:clock` | `:generic` (the ARMv7 generic timer), `(:sp804 PA HZ)`, `(:up-counter PA HZ)`, `(:gpt PA HZ)` (an i.MX GPT the stub starts), `(:s5l-ticks PA SHIFT HZ HIGH-OFF LOW-OFF)` (Samsung/Apple 64-bit tick counter) |
 
 ## The native tier (`MODUS_ARM32_JIT=1`)
 
@@ -119,11 +120,12 @@ Forms typed at the REPL that build no closures are still interpreted: a typed 10
 
 | Board | Core | Notes |
 |-------|------|-------|
-| `virt` (default) | Cortex-A15, v7 | PL011, generic timer, RAM at `#x40000000` |
+| `virt` (default) | Cortex-A15, v7 | PL011, generic timer, RAM at `#x40000000`; `MODUS_NET_BUILD=1 MODUS_SSH_BUILD=1` adds the E1000 and the SSH server (vessel `kernel/net/arch-arm32-cl.lisp`) |
 | `versatilepb` | ARM926EJ-S, v5 | soft float, SP804 timer, RAM at 0 |
 | `psion5mxp` | ARM710T, v4T | under MAME; vessel `kernel/psion/` |
 | `nokia105` | SC6531E (ARM926) | vessel `kernel/nokia/`, `tools/nokia/` |
 | `iphone3g` | S5L8900 (ARM1176), VFP | under qemu-ios; vessel `kernel/iphone/`, `tools/iphone/` |
+| `iphone4` | Apple A4 (Cortex-A8), v7, VFP | no SDIV; under qemu-ios's iPhone4 machine; vessel `kernel/iphone4/` |
 | `kindle` | i.MX6SLL (Cortex-A9) | Kindle Paperwhite 4; no SDIV; GPT clock, GIC, EPDC |
 | `kindle-kt3` | i.MX6SL (Cortex-A9) | Kindle 8th gen, 600 × 800 |
 | `kindle-sabrelite` | i.MX6Q (Cortex-A9) | QEMU sabrelite, the Kindles' simulator: booted as Linux is (`-kernel`, `-dtb`) |

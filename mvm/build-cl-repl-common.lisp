@@ -328,10 +328,15 @@
   (and *cl-repl-arm32-p*
        (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "iphone3g")))
 
+(defun %iphone4-board-p ()
+  (and *cl-repl-arm32-p*
+       (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "iphone4")))
+
 (defun %iphone-text ()
   "The iPhone 3G's screen (vessel kernel/iphone/iphone-lcd.lisp), glass's station clock, and the
    desk (kernel/iphone/iphone-desk.lisp), whose console seams replace serial-repl's."
-  (format nil "~%~A~%~A~%~A~A~%~A~%~A~%" (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
+  (format nil "~%~A~%~A~%~A~%~A~A~%~A~%~A~%" (mvm-text "iphone/iphone-screen.lisp")
+          (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)
           (%font-bytes-defun "IPDESK-FONT-BYTES") (mvm-text "iphone/iphone-desk.lisp")
           (mvm-text "iphone/iphone-payload.lisp") (mvm-text "iphone/iphone-touch.lisp")))
 
@@ -397,6 +402,11 @@
     (loop for i = (search "psfb-" text) while i
           do (setf text (concatenate 'string (subseq text 0 i) "kdfb-" (subseq text (+ i 5)))))
     text))
+(defun %iphone4-text ()
+  "The iPhone 4's screen (vessel kernel/iphone4/iphone4-screen.lisp) under the 3G's blit and
+   glass's station clock (kernel/iphone/iphone-lcd.lisp)."
+  (format nil "~%~A~%~A~%~A~%" (mvm-text "iphone4/iphone4-screen.lisp")
+          (mvm-text "iphone/iphone-lcd.lisp") (%glass-station-clock-text)))
 
 (defun %glass-station-clock-text ()
   "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
@@ -1106,7 +1116,7 @@
     (if *cl-repl-mac68k-p* (%mac-console-text) "")
     (if (%psion-board-p) (%psion-text) "")
     (if (%nokia-board-p) (%nokia-text) "")
-    (if (%iphone-board-p) (%iphone-text) "")
+    (if (%iphone-board-p) (%iphone-text) (if (%iphone4-board-p) (%iphone4-text) ""))
     (if (%kindle-board-p) (%kindle-text) "")
     ;; A board net build carries net/usb-hid-split.lisp, which is spliced
     ;; BEFORE this text: its console must be bound HERE, after serial-repl's

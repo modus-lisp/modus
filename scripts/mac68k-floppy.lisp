@@ -187,7 +187,7 @@
 ;;;     (mac68k-lzdisk.s), the core disk's boot read as one LZMA stream
 ;;;   DISK-2, a FAT12 floppy (fs-fat) whose file MODUS/COLD.BIN is a label
 ;;;     sector ("MODUS-D2", the set's id) then the core disk's TAIL (from the boot
-;;;     read's end: cold code, cold names) as 64 KB blocks, each an LZMA stream
+;;;     read's end: cold code, cold names) as blocks (64 or 128 KB), each an LZMA stream
 ;;;     against the resident code (the boot read's [LOAD, the resident functions'
 ;;;     end)); the rest of the disk is free, for code and files the user adds.
 ;;; The loader has the driver FIND the label in any drive (asking for DISK-2 on a
@@ -198,13 +198,14 @@
 (defparameter *core-maps*
   '((:floppy :blob #x00580000 :driver #x007B0000 :state #x007E0000 :memneed #x007E8000
      :ncache 2)
-    (:floppy4 :blob #x001D0000 :driver #x003B0000 :state #x003E0000 :memneed #x003E8000
-     :ncache 2))
+    (:floppy4 :blob #x00200000 :driver #x003B0000 :state #x003E0000 :memneed #x003E8000
+     :ncache 1 :block-shift 17))
   "Per map: where the boot blocks put the blob; the driver's address (its
    buffers follow it); the loader's state; the RAM the map needs (MemTop),
    past the driver's buffers; and how many unpacked blocks the driver keeps
-   (mac68k-lzdisk.s NCACHE, 64 KB each).  boot-mac68k.lisp's :FLOPPY says why.")
-(defconstant +block+ 65536 "mac68k-lzdisk.s BLOCK")
+   (mac68k-lzdisk.s NCACHE) and their size, 2^:BLOCK-SHIFT (BLOCKSHIFT, 16 =
+   64 KB; a bigger block compresses better against the same dictionary: floppy4's
+   tail is 7% smaller in 128 KB blocks).  boot-mac68k.lisp's :FLOPPY says why.")
 
 (defun cold-floppy (cold)
   "A FAT12 1.44 MB floppy holding COLD as MODUS/COLD.BIN, contiguous: (values
@@ -239,8 +240,9 @@
          (core (subseq d off (+ off len)))
          (vbase (+ off len))
          (end (let ((e (length d))) (loop while (and (> e vbase) (zerop (aref d (1- e)))) do (decf e)) e))
-         (nblk (ceiling (- end vbase) +block+))
-         (tail (let ((v (zeros (* nblk +block+)))) (replace v d :start2 vbase :end2 end) v))
+         (block (ash 1 (getf m :block-shift 16)))
+         (nblk (ceiling (- end vbase) block))
+         (tail (let ((v (zeros (* nblk block)))) (replace v d :start2 vbase :end2 end) v))
          (cld (or (search (map 'vector #'char-code "modusCLD") core)
                   (error "mac68k-floppy --core: no cold code descriptor (modusCLD) in ~A" image)))
          ;; the descriptor (translate-68k M68K-EMIT-COLD-NATIVE-RESIDENT): BIAS,
@@ -252,7 +254,7 @@
          (dict (subseq core 0 (- dictend load)))
          (prep (cram:lzma-prepare-dict dict))
          (blocks (loop for i below nblk
-                       collect (lzma (subseq tail (* i +block+) (* (1+ i) +block+))
+                       collect (lzma (subseq tail (* i block) (* (1+ i) block))
                                                    :dict prep :lc 2 :lp 1 :pb 2 :end-marker nil
                                                    :dict-size (ash 1 23))))
          (stream (lzma core :lc 2 :lp 1 :pb 2 :end-marker nil :dict-size (ash 1 23)))
@@ -267,12 +269,21 @@
     (format t "mac68k-floppy: the boot read ~D -> ~D LZMA; the tail ~D blocks -> ~D LZMA (dictionary ~D)~%"
             len (length stream) nblk (reduce #'+ blocks :key #'length) (length dict))
     (when (> nblk 256) (error "mac68k-floppy --core: ~D blocks, over the driver's 256" nblk))
+    ;; CBUF holds one block's sectors as read: its bytes, plus up to 511 before
+    ;; them in its first sector and 511 after in its last
+    (let ((cbuf (+ 1024 (* 512 (ceiling (reduce #'max blocks :key #'length) 512)))))
     (multiple-value-bind (dv dsyms) (assemble "mac68k-lzdisk.s" :cpu "68020"
-                                              :defsyms (list (cons "NCACHE" (getf m :ncache 1))))
+                                              :defsyms (list (cons "NCACHE" (getf m :ncache 1))
+                                                             (cons "BLOCKSHIFT" (getf m :block-shift 16))
+                                                             (cons "CBUFSIZE" cbuf)))
+      ;; a driver older than BLOCKSHIFT / CBUFSIZE takes the defsyms and ignores them
+      (unless (eql (gethash "CACHE_OFF" dsyms) (+ 32 16384 cbuf))
+        (error "mac68k-floppy --core: vessel's mac68k-lzdisk.s has no BLOCKSHIFT/CBUFSIZE (CACHE_OFF ~S)"
+               (gethash "CACHE_OFF" dsyms)))
       (multiple-value-bind (lo lsyms) (assemble "mac68k-unlzma.s" :cpu "68020")
         (let* ((dv (pad-to dv 4))
-               (bufs-end (+ (getf m :driver) (gethash "bufs" dsyms) 32 16384 +block+ 2048
-                           (* (getf m :ncache 1) +block+)))
+               (bufs-end (+ (getf m :driver) (gethash "bufs" dsyms) 32 16384 cbuf
+                           (* (getf m :ncache 1) block)))
                (head (zeros 8))
                (drvsrc (+ 8 (length jumper)))
                (blob-len (+ +pay-off+ drvsrc (length dv) (length stream)))
@@ -322,7 +333,7 @@
                         disk (- +hd+ 1024 (length packed) (if sp (pad512 (length sp)) 0)))
                 (format t "mac68k-floppy: ~A-1 (boot, ~D bytes) and ~A-2 (FAT12, MODUS/COLD.BIN ~D bytes at ~D; ~D KB free)~%"
                         disk (+ 1024 (length blob)) disk (length cold) labeloff
-                        (floor (- (- +hd+ 16896) (* 512 (ceiling (length cold) 512)) 512) 1024)))))))))
+                        (floor (- (- +hd+ 16896) (* 512 (ceiling (length cold) 512)) 512) 1024))))))))))
 
 (let* ((args (argv)) (hd (member "--hd" args :test #'string=))
        (k (position "--load" args :test #'string=))

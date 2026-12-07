@@ -48,7 +48,7 @@
     ("classicos" #x00040000 #x00110000 #x00240000 #x002B0000 #x20000) ; JIT area above
     ("quadra"    #x00600000 #x009D0000 #x00A30000 #x00A80000 #x20000) ; cache, stack, NIL's page between
     ("floppy"    #x00040000 #x00440000 #x00500000 #x00540000 #x20000) ; 8 MB, cold code on the floppy
-    ("floppy4"   #x00040000 #x000E0000 #x00150000 #x00190000 #x20000) ; 4 MB, nearly all cold
+    ("floppy4"   #x00040000 #x00120000 #x00190000 #x001D0000 #x20000) ; 4 MB, nearly all cold
     ("classic2m" #x00040000 #x000D5000 #x00178000 #x00178000 #xE000)
     ("plus1m"    #x00040000 #x0008E000 #x000D1000 #x000D1000 #xE000)
     ("plus1mjit" #x0003C000 #x0008E000 #x000D1000 #x000D1000 #xE000)))

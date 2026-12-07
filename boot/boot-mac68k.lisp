@@ -241,23 +241,26 @@
               :boot-stack-top #x01A00000)
     ;; THE FLOPPY AT 4 MB (MODUS_MAC68K_MACHINE=floppy4): :FLOPPY's scheme for a 68020+ Mac
     ;; with 4 MB.  Nearly every function COLD (a small MODUS_68K_COLD_KEEP): the resident
-    ;; image is the stubs, the constant pool, the shared routines and the interpreter
-    ;; (~605 KB live, measured), and a session's code is read into a 1.2 MB code area.
-    ;;   #x040000  the image; the static heap from #x0E0000 (over its init-only text)
-    ;;   #x150000  the stack's top #x170000, the I/O pages, NIL's page
-    ;;   #x190000  the low block, two 384 KB young semispaces
-    ;;   #x260000  the kind map; #x27C000 the code area (cold bodies from the top)
-    ;;   #x3B0000  the driver's two unpacked blocks; #x3E0000 the loader's state
-    (:floppy-4m :load #x00040000 :static-lo #x000E0000 :static-hi #x00150000
-              :jit-area-lo #x0027C000 :jit-area-hi #x003B0000 :jit-max-bytecode 16384
-              :cache-lo #x00170000 :cache-hi #x00170000
-              :staging #x00170000 :staging-size #x00000000
-              :stack-top #x00170000 :scratch #x00170000 :io-buf #x00171000
-              :nil-page #x00180000
-              :region #x00190000 :heap-size #x000E0000 :gc-guard #x00010000
-              :kind-map #x00260000
+    ;; image is the stubs, the constant pool, the shared routines, the interpreter and
+    ;; the compiler's giants (~880 KB live), and a session's code is read into a 1 MB
+    ;; code area.  The giants are resident, not sticky cold code, because resident code
+    ;; is the cold blocks' LZMA dictionary: 279 KB more of it packs the rest 13% smaller
+    ;; (mac68k-floppy.lisp), for the same RAM.
+    ;;   #x040000  the image; the static heap after its live part (over its init-only text)
+    ;;   #x190000  the stack's top #x1B0000, the I/O pages, NIL's page
+    ;;   #x1D0000  the low block, two 384 KB young semispaces
+    ;;   #x2A0000  the kind map; #x2BC000 the code area (cold bodies from the top)
+    ;;   #x3B0000  the driver (one unpacked 128 KB block); #x3E0000 the loader's state
+    (:floppy-4m :load #x00040000 :static-lo #x00120000 :static-hi #x00190000
+              :jit-area-lo #x002BC000 :jit-area-hi #x003B0000 :jit-max-bytecode 16384
+              :cache-lo #x001B0000 :cache-hi #x001B0000
+              :staging #x001B0000 :staging-size #x00000000
+              :stack-top #x001B0000 :scratch #x001B0000 :io-buf #x001B1000
+              :nil-page #x001C0000
+              :region #x001D0000 :heap-size #x000E0000 :gc-guard #x00010000
+              :kind-map #x002A0000
               :boot-heap #x01000000 :boot-heap-size #x00800000
-              :boot-cache-lo #x00170000 :boot-cache-hi #x00170000
+              :boot-cache-lo #x001B0000 :boot-cache-hi #x001B0000
               :boot-jit-area-lo #x00920000 :boot-jit-area-hi #x01000000
               :boot-stack-top #x01A00000)
     ;; THE CLASSIC WITH 2 MB (MODUS_MAC68K_MACHINE=classic2m): the screen at

@@ -17,7 +17,8 @@
 ;;;;   MODUS_TOPLEVEL_WALK=1     a REPL form of special forms and calls runs without the compiler
 ;;;;   MODUS_68K_SHARED=cons,alloc-obj,array-len,subtag  those sequences one shared copy
 ;;;;                             (unset: every one, CAR and CDR too; without subtag: +4.7% cold code)
-;;;;   MODUS_68K_COLD_KEEP / _STICKY  mvm/68k-keep-floppy4.txt, mvm/68k-sticky-floppy4.txt
+;;;;   MODUS_68K_COLD_KEEP       mvm/68k-keep-floppy4.txt: the interpreter and the compiler's
+;;;;                             giants resident (no sticky list: see that file)
 ;;;; Either variable set by the caller wins.  (SETENV through FIND-SYMBOL: the
 ;;;; source-parses gate reads this file without SB-POSIX loaded.)
 (when (equalp (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "floppy4")
@@ -30,10 +31,9 @@
     (default "MODUS_SPLIT_INLINE_MAX" "120")
     (default "MODUS_TOPLEVEL_WALK" "1")
     (default "MODUS_68K_SHARED" "cons,alloc-obj,array-len,subtag")
-    ;; nearly every function cold, and the compiler's giants sticky
+    ;; nearly every function cold; the interpreter and the compiler's giants resident
     (let ((dir (directory-namestring (truename *load-truename*))))
-      (default "MODUS_68K_COLD_KEEP" (concatenate 'string dir "68k-keep-floppy4.txt"))
-      (default "MODUS_68K_COLD_STICKY" (concatenate 'string dir "68k-sticky-floppy4.txt")))))
+      (default "MODUS_68K_COLD_KEEP" (concatenate 'string dir "68k-keep-floppy4.txt")))))
 (defvar *cl-repl-platform* :mac68k)
 (load (merge-pathnames "build-cl-repl-common.lisp"
                        (directory-namestring (truename *load-truename*))))

@@ -354,6 +354,16 @@
     ;; MODUS_MAC68K_CACHE_KB=N: a code cache of N KB, at the top of the
     ;; layout's -- the test of eviction under pressure (and the size a smaller
     ;; machine will have)
+    ;; MODUS_MAC68K_JIT_AREA=LO,HI (hex): the code area somewhere else -- an
+    ;; instrument, not a machine: on an 8 MB Mac, floppy4's image with an area
+    ;; nothing is evicted from measures a session's whole cold working set
+    (let ((area (and (member key '(:jit-area-lo :jit-area-hi))
+                     (sb-ext:posix-getenv "MODUS_MAC68K_JIT_AREA"))))
+      (when (and area (plusp (length area)))
+        (let ((comma (position #\, area)))
+          (setq v (parse-integer area :start (if (eq key :jit-area-lo) 0 (1+ comma))
+                                      :end (if (eq key :jit-area-lo) comma nil)
+                                      :radix 16)))))
     (let ((kb (and (eq key :cache-lo) (sb-ext:posix-getenv "MODUS_MAC68K_CACHE_KB"))))
       (if (and kb (plusp (length kb)))
           (max v (logand (- (mac68k-layout :cache-hi) (* 1024 (parse-integer kb))) (lognot 4095)))

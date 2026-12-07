@@ -267,6 +267,24 @@ Lisp runs in a callback.  Everything Windows touches lives in that one VirtualAl
 block, and the context is the caller's vector -- on modus a worker thread may not
 store its own objects where another can reach them.
 
+**The Windows Runtime by name** (`modus-winrt.asd`: `net/win32-winmd.lisp`,
+`net/win32-winrt-bridge.lisp`, `net/win32-xaml.lisp`; loaded with ASDF, not built in).
+Where the generated ids above are fixed at build time, this reads the `.winmd` files at
+run time (an ECMA-335 metadata reader in plain CL, which SBCL can test against copies of
+the files): `WRT-SEND` asks an object its runtime class, finds the method in the class,
+its bases and their interfaces, QueryInterfaces for it and turns Lisp values into the
+signature's types and back (HSTRINGs, enums by member name, structs as field lists,
+doubles in XMM, out parameters).  Generic instances get their IIDs by the same SHA-1
+rule.  `XAML-WINDOW` hosts a XAML island in a `W32-WINDOW-OPEN` window, in a
+single-threaded apartment (`WRT-UI-OPEN`), and `W32-WINDOW-PRETRANSLATE` offers the
+island each message first, which is what makes Tab and the arrow keys move between
+controls.  XAML hosting requires a manifest with `maxversiontested` no later than the
+running Windows (a later one is refused: 10.0.22621.0 failed on Server 2022, 10.0.18362.0
+works), which `scripts/build-win-app.lisp` writes.  `docs/windows-app.md` part 3 is the
+walk-through; measured on Server 2022: a StackPanel of TextBlocks, a Button, a
+ToggleSwitch and a TextBox, made by name and from XAML markup, their Click, Toggled and
+TextChanged events, Tab and Space, and the same as a `build-win-app` exe.
+
 **Bluetooth LE** (`net/win32-ble.lisp`): a mesh radio in the shape of kiln's
 `Bluetooth.swift`, so chirp (bitchat's protocol) runs unchanged on Windows.  One
 service, one characteristic; this machine is both CENTRAL (an advertisement watcher

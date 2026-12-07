@@ -104,6 +104,89 @@ modus.  `docs/save-and-die.md` has the rest about cores.
 
 A Start-menu entry or Desktop shortcut is an ordinary shortcut to `Hello.exe`.
 
+## 3. Windows' own controls
+
+The window above is glass drawing pixels.  Windows' current controls -- buttons, toggles, text
+boxes, lists, in the system's theme -- are XAML, and `modus-winrt` (in `src\modus\`) puts them in
+a window and calls them by name.  Save this as `controls.lisp`:
+
+```lisp
+(setf asdf:*central-registry* (directory (merge-pathnames "src/*/" (uiop:getcwd))))
+(asdf:load-system "modus-winrt")
+
+(in-package "MODUS-INT")
+
+(defun controls ()
+  (let* ((xw (or (xaml-window 520 320 "Controls") (error "no XAML here")))
+         (root (xaml-load "
+<StackPanel xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+            xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+            Margin='24' Spacing='12'>
+  <TextBlock Text='Windows controls, from Lisp' FontSize='22'/>
+  <TextBlock x:Name='status' Text='Nothing yet'/>
+  <Button x:Name='button' Content='Click me'/>
+  <ToggleSwitch x:Name='toggle' Header='A toggle'/>
+  <TextBox x:Name='name' PlaceholderText='Your name' Width='260' HorizontalAlignment='Left'/>
+</StackPanel>"))
+         (status (xaml-find root "status"))
+         (box (xaml-find root "name"))
+         (clicks 0))
+    (wrt-on (xaml-find root "button") "Click" :click)
+    (wrt-on (xaml-find root "toggle") "Toggled" :toggle)
+    (wrt-on box "TextChanged" :typed)
+    (xaml-window-show xw root)
+    (loop
+      (dolist (e (xaml-window-events xw 50))
+        (case (first e)
+          (:close (xaml-window-close xw) (return-from controls))
+          (:winrt
+           (destructuring-bind (id sender args) (rest e)
+             (declare (ignore args))
+             (wrt-set status "Text"
+                      (ecase id
+                        (:click (format nil "Clicked ~d time~:p" (incf clicks)))
+                        (:toggle (format nil "The toggle is ~:[off~;on~]" (wrt-get sender "IsOn")))
+                        (:typed (format nil "Hello, ~a" (wrt-get box "Text"))))))))))))
+```
+
+Windows shows XAML only in a program whose manifest says it was tested on Windows 10 1903 or
+later, and `modus-windows-x64.exe` has no manifest.  Make a copy that has one -- an app built
+with no core, keeping its console -- and run the example with it:
+
+```bat
+modus-windows-x64.exe --script src\modus\scripts\build-win-app.lisp --console --out modus-dev.exe
+modus-dev.exe --eval "(load \"controls.lisp\")" --eval "(modus-int::controls)"
+```
+
+As an app, the same as part 2:
+
+```bat
+modus-windows-x64.exe --eval "(load \"controls.lisp\")" --eval "(save-and-die \"controls.core\")"
+modus-windows-x64.exe --script src\modus\scripts\build-win-app.lisp ^
+    --core controls.core --run "(modus-int::controls)" --run "(exit)" --name Controls --out Controls.exe
+```
+
+**Every control and property by name.**  The bridge reads Windows' own description of its
+runtime (`C:\Windows\System32\WinMetadata`), so everything in `Windows.UI.Xaml` -- and the rest
+of the Windows Runtime -- is reachable without a declaration:
+
+| Call | Does |
+|---|---|
+| `(wrt-new CLASS ARG...)` | a new object: `(wrt-new "Windows.UI.Xaml.Controls.Slider")` |
+| `(wrt-get OBJ PROP)` / `(wrt-set OBJ PROP VALUE)` | a property: `(wrt-set slider "Maximum" 10d0)` |
+| `(wrt-send OBJ METHOD ARG...)` | a method: `(wrt-send (wrt-get panel "Children") "Append" slider)` |
+| `(wrt-static CLASS METHOD ARG...)` | a static method |
+| `(wrt-on OBJ EVENT ID)` | a handler: `(:winrt ID SENDER ARGS)` arrives from `xaml-window-events` each time EVENT fires |
+| `(wrt-unref OBJ)` | let go of an object the bridge returned |
+| `(xaml-window W H TITLE)`, `(xaml-window-show XW ELEMENT)`, `(xaml-window-events XW MS)`, `(xaml-window-close XW)` | the window |
+| `(xaml-load TEXT)`, `(xaml-find ROOT NAME)` | elements from XAML markup, and one by `x:Name` |
+| `(xaml-box VALUE)` | a string, number or boolean as an object, for a property of type Object (a Button's `Content`) |
+
+Arguments are Lisp values: strings, numbers (a double property wants a double: `22d0`), `t` and
+`nil`, an enum member as a keyword (`:left`), a struct as a list of its fields (a `Thickness`
+is `'(8 8 8 8)`).  Microsoft's documentation of `Windows.UI.Xaml.Controls` lists the classes,
+their properties and their events.
+
 ## Two things that will bite
 
 - **Read what you need before saving.** A core carries what was loaded, not files read later:
@@ -159,8 +242,8 @@ monospaced font:
 
 ## Not yet
 
-- **Windows' own controls.** The window is glass drawing pixels; buttons, lists and text
-  fields are glass's, not Win32's or WinUI's.
+- **Arrays in the bridge.** A WinRT method that takes or returns an array (`byte[]`, say)
+  cannot be called through `wrt-send` yet.
 - **The glass desk runs in a browser, not a native window.** glass's `SERVE-NATIVE`, which puts
   the desk in a window like this one, is on glass's `native-window` branch and not in a
   release.  `desk.cmd` serves the desk to your browser instead.

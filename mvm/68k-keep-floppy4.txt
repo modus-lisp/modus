@@ -1,0 +1,4 @@
+;; MODUS_MAC68K_MACHINE=floppy4's MODUS_68K_COLD_KEEP (the default there): every
+;; function cold -- read from disk into the code area at its first call -- but these.
+%CORE-BUILD-ID
+%MVM-INTERPRET-1

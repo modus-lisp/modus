@@ -1,0 +1,10 @@
+;; MODUS_MAC68K_MACHINE=floppy4's MODUS_68K_COLD_STICKY (the default there): the
+;; big cold bodies every compile runs, kept in the code area's sticky zone so the
+;; sweep does not evict and re-read them between forms.
+COMPILE-COMPOUND
+COMPILE-CALL
+%MVM-EVAL-FORMS-2
+%MVM-COMPILE-TOPLEVEL-1
+%MVM-COMPILE-FUNCTION-INTERNAL-2
+%WRITE-OBJ-1
+EMIT-BYTECODE-FOR-IR

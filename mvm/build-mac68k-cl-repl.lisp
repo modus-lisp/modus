@@ -6,6 +6,34 @@
 ;;;; then boot the disk on a Mac (Basilisk II with 384 MB) with serial port A as
 ;;;; the console.  Everything else is build-cl-repl-common.lisp's :MAC68K arms
 ;;;; and boot/boot-mac68k.lisp.
+;;;; THE 4 MB FLOPPY MAP (MODUS_MAC68K_MACHINE=floppy4) defaults the switches a
+;;;; DEFUN needs to fit its 1.26 MB code area -- measured (MAME SE/30, an area
+;;;; nothing is evicted from): one DEFUN's cold working set 2.73 MB without
+;;;; them, and !COLD-FULL at 4 MB.  With them, DEFUN / DEFMACRO / LOOP /
+;;;; HANDLER-CASE run at a true 4 MB (Basilisk II):
+;;;;   MODUS_SMALL_ACCESS=1      a global read is one call: -13% code, +7% compile time
+;;;;   MODUS_SPLIT_COMPOUND=1    COMPILE-COMPOUND a search over small handlers ...
+;;;;   MODUS_SPLIT_INLINE_MAX=120  ... with only short clauses in its leaves
+;;;;   MODUS_TOPLEVEL_WALK=1     a REPL form of special forms and calls runs without the compiler
+;;;;   MODUS_68K_SHARED=cons,alloc-obj,array-len,subtag  those sequences one shared copy
+;;;;                             (unset: every one, CAR and CDR too; without subtag: +4.7% cold code)
+;;;;   MODUS_68K_COLD_KEEP / _STICKY  mvm/68k-keep-floppy4.txt, mvm/68k-sticky-floppy4.txt
+;;;; Either variable set by the caller wins.  (SETENV through FIND-SYMBOL: the
+;;;; source-parses gate reads this file without SB-POSIX loaded.)
+(when (equalp (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "floppy4")
+  (require :sb-posix)
+  (flet ((default (var value)
+           (unless (sb-ext:posix-getenv var)
+             (funcall (find-symbol "SETENV" "SB-POSIX") var value 1))))
+    (default "MODUS_SMALL_ACCESS" "1")
+    (default "MODUS_SPLIT_COMPOUND" "1")
+    (default "MODUS_SPLIT_INLINE_MAX" "120")
+    (default "MODUS_TOPLEVEL_WALK" "1")
+    (default "MODUS_68K_SHARED" "cons,alloc-obj,array-len,subtag")
+    ;; nearly every function cold, and the compiler's giants sticky
+    (let ((dir (directory-namestring (truename *load-truename*))))
+      (default "MODUS_68K_COLD_KEEP" (concatenate 'string dir "68k-keep-floppy4.txt"))
+      (default "MODUS_68K_COLD_STICKY" (concatenate 'string dir "68k-sticky-floppy4.txt")))))
 (defvar *cl-repl-platform* :mac68k)
 (load (merge-pathnames "build-cl-repl-common.lisp"
                        (directory-namestring (truename *load-truename*))))

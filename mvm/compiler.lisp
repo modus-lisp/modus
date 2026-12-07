@@ -33072,9 +33072,10 @@
 
 (defun %u32-simple-array-decl-p (ty)
   "True for a declared (simple-array (unsigned-byte 32) ...) in a build that packs it (#x17):
-   element access is %C32-REF / %C32-SET, a raw 32-bit lane."
+   element access is %C32-REF / %C32-SET, a raw 32-bit lane.  Rank 1 only: see
+   %GENERIC-SIMPLE-ARRAY-DECL-P."
   (and (%u32-on-p)
-       (consp ty) (symbolp (car ty))
+       (consp ty) (symbolp (car ty)) (not (%not-rank-1-dims-p ty))
        (name-eq (car ty) "SIMPLE-ARRAY")
        (consp (cdr ty))
        (let ((et (cadr ty)))
@@ -33114,14 +33115,30 @@
 ;;; declaration that lies is undefined behaviour here (the raw path does not
 ;;; re-check); u8 and character declarations are NOT accepted (they need the
 ;;; packed / string representations).
+(defun %not-rank-1-dims-p (ty)
+  "True when the array type TY = (simple-array ET DIMS) gives DIMS a rank other
+   than 1: a list of other than one dimension, or a rank N /= 1.  Unspecified
+   dimensions are not ruled out (the fast paths have always taken them)."
+  (and (consp ty) (consp (cdr ty)) (consp (cddr ty))
+       (let ((dims (caddr ty)))
+         (or (and (consp dims) (cdr dims) t)
+             (null dims)
+             (and (integerp dims) (/= dims 1))))))
+
 (defun %generic-simple-array-decl-p (ty)
   "True for a declared type (simple-array ET …) whose ET is generic, and for
-   SIMPLE-VECTOR / (simple-vector N) — a plain word-slot vector of T."
+   SIMPLE-VECTOR / (simple-vector N) — a plain word-slot vector of T.
+   NOT A RANK-2 ONE: its object is the MDA header, its words in a data vector
+   (slot 6), so the vector paths that ask this -- one-subscript AREF / ASET,
+   LENGTH, FILL -- read and wrote the header.  Since %MAKE-ARRAY-DTYPE types
+   (make-array '(2 2)) as (simple-array t (* *)), (setf (row-major-aref a 3) x)
+   on such a LET variable stored nowhere (upstream PSETF.38, SETF-APPLY.2)."
   (or (and (symbolp ty) ty (name-eq ty "SIMPLE-VECTOR"))
       (and (consp ty) (symbolp (car ty))
            (or (name-eq (car ty) "SIMPLE-VECTOR")
                (and (name-eq (car ty) "SIMPLE-ARRAY")
                     (consp (cdr ty))
+                    (not (%not-rank-1-dims-p ty))
                     (or (%generic-element-type-p (cadr ty))
                         ;; any type the running image stores as plain words --
                         ;; DOUBLE-FLOAT where doubles are not packed (#x18): its
@@ -33292,8 +33309,9 @@
 
 (defun %f32-simple-array-decl-p (ty)
   "True for a declared (simple-array single-float …) — the packed #x12
-   vector, whose element access is %f32-aref / %f32-aset."
-  (and (consp ty) (symbolp (car ty))
+   vector, whose element access is %f32-aref / %f32-aset.  Rank 1 only: see
+   %GENERIC-SIMPLE-ARRAY-DECL-P."
+  (and (consp ty) (symbolp (car ty)) (not (%not-rank-1-dims-p ty))
        (name-eq (car ty) "SIMPLE-ARRAY")
        (consp (cdr ty))
        (let ((et (cadr ty)))
@@ -33304,16 +33322,18 @@
 
 (defun %f64-packed-decl-p (ty)
   "True for a declared (simple-array double-float ...) in a build that packs it (#x18):
-   element access is an 8-byte IEEE lane (:FPD-LANE-LOAD / :FPD-LANE-STORE), not a word."
-  (and (%f64-on-p) (%f64-simple-array-decl-p ty)))
+   element access is an 8-byte IEEE lane (:FPD-LANE-LOAD / :FPD-LANE-STORE), not a word.
+   Rank 1 only: see %GENERIC-SIMPLE-ARRAY-DECL-P."
+  (and (%f64-on-p) (%f64-simple-array-decl-p ty) (not (%not-rank-1-dims-p ty))))
 
 (defun %declared-f64-array-var-p (form env)
   (and form (symbolp form) (%f64-packed-decl-p (%expr-dtype form env))))
 
 (defun %u8-simple-array-decl-p (ty)
   "True for a declared (simple-array (unsigned-byte 8) …) — the byte-packed
-   #x11 vector, whose element access is %u8-ref / %u8-set."
-  (and (consp ty) (symbolp (car ty))
+   #x11 vector, whose element access is %u8-ref / %u8-set.  Rank 1 only: see
+   %GENERIC-SIMPLE-ARRAY-DECL-P."
+  (and (consp ty) (symbolp (car ty)) (not (%not-rank-1-dims-p ty))
        (name-eq (car ty) "SIMPLE-ARRAY")
        (consp (cdr ty))
        (let ((et (cadr ty)))

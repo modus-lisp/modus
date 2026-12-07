@@ -142,21 +142,57 @@
   (glass.wm:wm-redraw *wm*)
   *wm*)
 
+(defvar *desk-accel* nil
+  "True: a window move the window manager marked exact goes to the screen as
+   the graphics engine's copy (ppcmac-nv NV-COPY) and only the strips it
+   uncovered are blitted.  Off until DESK-ACCEL turns it on: the engine has
+   run under QEMU's model only so far.")
+
+(defun desk-accel (&optional (on t))
+  "Turn the graphics engine on for the desk (NV-INIT; NIL when there is none)."
+  (setq *desk-accel* (and on (or *nv-bar0* (nv-init)) t)))
+
+(defun %rect-minus (x0 y0 x1 y1 cx0 cy0 cx1 cy1)
+  "The rectangle X0 Y0 X1 Y1 less CX0 CY0 CX1 CY1, as up to four (x0 y0 x1 y1)."
+  (let ((cx0 (max cx0 x0)) (cy0 (max cy0 y0)) (cx1 (min cx1 x1)) (cy1 (min cy1 y1)))
+    (if (or (>= cx0 cx1) (>= cy0 cy1))
+        (list (list x0 y0 x1 y1))
+        (remove-if (lambda (r) (or (>= (first r) (third r)) (>= (second r) (fourth r))))
+                   (list (list x0 y0 x1 cy0) (list x0 cy1 x1 y1)
+                         (list x0 cy0 cx0 cy1) (list cx1 cy0 x1 cy1))))))
+
+(defun %desk-copy-on-screen (copy)
+  "Replay COPY (sx sy dx dy w h) on the screen with the engine; T when done."
+  (destructuring-bind (sx sy dx dy w h) copy
+    (when (and *desk-accel* (>= (min sx sy dx dy) 0)
+               (<= (+ (max sx dx) w) *screen-w*) (<= (+ (max sy dy) h) *screen-h*))
+      (pointer-hide)                        ; else the copy would carry it along
+      (and (nv-copy sx sy dx dy w h) (nv-sync)))))
+
 (defun desk-present ()
   "Copy what the window manager painted to the screen.  The pointer comes down
    first only when the painted rectangle reaches it: taking it down for every
-   paint made it blink at each key and at each tick of the clock."
-  (let ((d (nth-value 1 (glass:fb-take-frame *fb*))))
+   paint made it blink at each key and at each tick of the clock.  A move the
+   window manager marked exact is the engine's copy, when *DESK-ACCEL*."
+  (multiple-value-bind (frameno d copy mark exact) (glass:fb-take-frame *fb*)
+    (declare (ignore frameno mark))
     (when d
       (multiple-value-bind (x0 y0 x1 y1)
           (if (eq d :full)
               (values 0 0 *screen-w* *screen-h*)
               (values (first d) (second d) (third d) (fourth d)))
-        (when (and *under-at*
-                   (destructuring-bind (px . py) *under-at*
-                     (and (< x0 (+ px 11)) (< px x1) (< y0 (+ py 16)) (< py y1))))
-          (pointer-hide))
-        (desk-blit *fb* x0 y0 x1 y1))
+        (let ((rects (if (and exact copy (not (eq d :full)) (%desk-copy-on-screen copy))
+                         (destructuring-bind (sx sy dx dy w h) copy
+                           (declare (ignore sx sy))
+                           (%rect-minus x0 y0 x1 y1 dx dy (+ dx w) (+ dy h)))
+                         (list (list x0 y0 x1 y1)))))
+          (dolist (r rects)
+            (destructuring-bind (rx0 ry0 rx1 ry1) r
+              (when (and *under-at*
+                         (destructuring-bind (px . py) *under-at*
+                           (and (< rx0 (+ px 11)) (< px rx1) (< ry0 (+ py 16)) (< py ry1))))
+                (pointer-hide))
+              (desk-blit *fb* rx0 ry0 rx1 ry1)))))
       t)))
 
 (defun desk-turn ()

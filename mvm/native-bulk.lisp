@@ -6,8 +6,9 @@
 ;;;; blocks, rep movsb / stosq; mvm.lisp +op-bulk-move+ / +op-bulk-fill+), and
 ;;;; this file replaces the four, last-defun-wins.  Measured on a Pi Zero 2 W
 ;;;; before: 33 ns a word for FILL, 55 for REPLACE -- most of a glass window
-;;;; drag.  Only those two translators implement the opcodes, so only their
-;;;; builds load this (build-cli-common *CLI-NATIVE-BULK-SOURCE*, and
+;;;; drag.  Only the aarch64, x64 and ppc32 translators implement the opcodes
+;;;; (ppc32: a PowerBook G4's window drag spent ~90 ns a u32 lane in
+;;;; %BULK-COPY-U32's loop), so only their builds load this (build-cli-common *CLI-NATIVE-BULK-SOURCE*, and
 ;;;; build-ansi-common for the gate runners); everyone else keeps the loops.
 ;;;; The callers have already checked kinds and bounds.
 

@@ -241,10 +241,12 @@
 (defvar *gc-source*       (mvm-text "mvm/gc.lisp"))
 ;;; NATIVE BULK MEMORY (mvm/native-bulk.lisp): REPLACE / FILL's four inner loops
 ;;; as BULK-MOVE / BULK-FILL instructions -- only where the translator has them,
-;;; aarch64 and x64 (the i386 bare REPL reuses *CLI-ARCH* :AARCH64, hence its
-;;; own test).  Spliced after the overrides, last-defun-wins.
+;;; aarch64, x64 and ppc32 (hosted and the bare PowerPC Mac, both :PPC32; kinds
+;;; 0 and 1 only, translate-ppc PPC-EMIT-MEMMOVE).  The i386 test is a guard
+;;; from when the i386 bare REPL reused *CLI-ARCH* :AARCH64.  Spliced after the
+;;; overrides, last-defun-wins.
 (defvar *cli-native-bulk-source*
-  (if (and (member *cli-arch* '(:x64 :aarch64))
+  (if (and (member *cli-arch* '(:x64 :aarch64 :ppc32))
            (not (and (boundp 'cl-user::*cl-repl-i386-p*)
                      (symbol-value 'cl-user::*cl-repl-i386-p*))))
       (concatenate 'string (mvm-text "mvm/native-bulk.lisp")
@@ -3448,7 +3450,7 @@
     ;; override cl-fileio.lisp and lib/cli-toplevel.lisp, both baked inside it).
     ;; "" on x64.
     *cli-arch-override-source*
-    ;; then the native REPLACE / FILL loops (aarch64 and x64 only; "" elsewhere)
+    ;; then the native REPLACE / FILL loops (aarch64, x64, ppc32; "" elsewhere)
     *cli-native-bulk-source*
     ;; HOSTED ACTORS (x86-64 hosted only; "" elsewhere).  POSITION IS
     ;; LOAD-BEARING: after mvm/gc.lisp (whose %gc-region-* / %gc-read64 it

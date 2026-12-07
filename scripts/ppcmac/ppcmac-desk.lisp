@@ -145,8 +145,7 @@
 (defvar *desk-accel* nil
   "True: a window move the window manager marked exact goes to the screen as
    the graphics engine's copy (ppcmac-nv NV-COPY) and only the strips it
-   uncovered are blitted.  Off until DESK-ACCEL turns it on: the engine has
-   run under QEMU's model only so far.")
+   uncovered are blitted.  The PowerBook's desk turns it on at boot (DESK-ACCEL).")
 
 (defun desk-accel (&optional (on t))
   "Turn the graphics engine on for the desk (NV-INIT; NIL when there is none)."
@@ -305,6 +304,9 @@
                      (when (and (= (mem-ref #x07F80000 :u16) #x5050) (= (mac-boot-info 48) 0))
                        ;; the screen is the console: open a listener on it
                        (glass.wm:wm-open *wm* "Lisp")
+                       ;; the graphics engine for window moves, when there is one (checked
+                       ;; pixel-exact on a PowerBook6,4's NV34, 2026-12-07)
+                       (ignore-errors (desk-accel))
                        (desk-net-start)
                        (desk)))
   (error (c) (modus-int::write-string-serial "glass.wm: ") (princ c) (modus-int::write-char-serial 10)))

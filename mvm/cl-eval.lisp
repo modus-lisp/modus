@@ -2187,9 +2187,17 @@
    without one is replayed from its source -- a toplevel (EVAL-WHEN (:EXECUTE)
    ...), which COMPILE-FILE turns into NIL, then ran its body at LOAD
    (ansi-test EVAL-WHEN.1)."
-  (if (and (null *fasl-slot*) (%eval-simple-p form 0))
-      (%eval-simple form)
-      (mvm-eval form)))
+  (cond ((and (null *fasl-slot*) (%eval-simple-p form 0)) (%eval-simple form))
+        (*fasl-slot* (mvm-eval form))
+        (t (multiple-value-bind (x ok) (%tw-prep-top form)
+             (if ok (%tw-run x) (mvm-eval form))))))
+
+;;; The small Macs' toplevel walker (mvm/toplevel-walk.lisp, baked only with
+;;; MODUS_TOPLEVEL_WALK=1) replaces these two by last-defun-wins.  Everywhere
+;;; else no form is the walker's and EVAL compiles.
+(declaim (overridable %tw-prep-top %tw-run))
+(defun %tw-prep-top (form) (values form nil))
+(defun %tw-run (x) x)
 
 (defun %simple-op-p (op)
   "OP names a global FUNCTION: not a special operator, not a macro, FBOUNDP.

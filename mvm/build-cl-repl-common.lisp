@@ -995,6 +995,12 @@
     ;; replaces by last-defun-wins.
     (if (and (or *cl-repl-x64-p* *cl-repl-i386-p*) *pc-console-p*) (%pc-console-text) "")
     (if *cl-repl-mac68k-p* (%mac-console-text) "")
+    ;; The small Macs' toplevel walker: EVAL runs a form of special forms and
+    ;; calls without the compiler (mvm/toplevel-walk.lisp).
+    (if (and *cl-repl-mac68k-p*
+             (equal (sb-ext:posix-getenv "MODUS_TOPLEVEL_WALK") "1"))
+        (mvm-text "mvm/toplevel-walk.lisp")
+        "")
     (if (%psion-board-p) (%psion-text) "")
     (if (%nokia-board-p) (%nokia-text) "")
     ;; A board net build carries net/usb-hid-split.lisp, which is spliced

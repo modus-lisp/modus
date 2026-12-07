@@ -6137,6 +6137,12 @@
          (format t "~&;; arm32 map: image VA #x10000 .. #x~X (~,1F MB), stack top #x~X, ~
                    heap #x10000000.. sized to the RAM at boot~%"
                  image-end (/ image-end 1048576.0) stack-top)
+         (let ((area (symbol-value (intern "*ARM32-NATIVE-AREA*" "MODUS.MVM"))))
+           (when (and (symbol-value (intern "*ARM32-NATIVE-TIER*" "MODUS.MVM"))
+                      (> image-end (first area)))
+             (error "arm32 layout: the image ends at #x~X, past the start of the native ~
+                     tier's code area #x~X; its code would overwrite the image (move the ~
+                     board's :JIT-AREA up)." image-end (first area))))
          (when (> (+ image-end #x1000000) stack-top)
            (error "arm32 layout: the image ends at #x~X, within 16 MB of the stack ~
                    top #x~X; the stack would grow into native code." image-end stack-top))))

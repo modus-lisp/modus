@@ -163,6 +163,7 @@
   "One turn: input, the window manager, the screen.  T when nothing happened
    (no event, nothing painted): an idle turn."
   (mac-input-poll)
+  (sound-pump)                          ; ppcmac-sound: refill played periods
   (incf *desk-turns*)
   (let ((moved nil) (events nil))
     (loop for e = (mac-next-event) while e

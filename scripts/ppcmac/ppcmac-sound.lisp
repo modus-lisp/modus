@@ -109,7 +109,9 @@
   (snd-le! (+ +snd-i2s+ #x10) #x41190000)           ; serial format
   (snd-le! (+ +snd-i2s+ #x60) #x02000200)           ; data word sizes
   (snd-le! (+ +snd-i2s+ #x40) 0)                    ; frame count
-  (setq *snd-codec* (tas-init))
+  ;; twice: at boot the first transfer on a PowerBook6,4 fails (seen twice; the
+  ;; second, after that one's STOP, goes through)
+  (setq *snd-codec* (or (tas-init) (tas-init)))
   (snd-write-ring)
   (setq *snd-next* 0)
   (snd-le! (+ (snd-dma) #x0C) +snd-ring+)           ; cmdptr

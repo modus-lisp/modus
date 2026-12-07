@@ -87,7 +87,8 @@
     ("user32.dll" "GetWindowLongPtrA") ("user32.dll" "SetWindowLongPtrA")     ; 16 17
     ("user32.dll" "SetForegroundWindow") ("user32.dll" "SetProcessDPIAware")  ; 18 19
     ("gdi32.dll" "StretchDIBits") ("gdi32.dll" "GetDeviceCaps")               ; 20 21
-    ("gdi32.dll" "SetStretchBltMode") ("gdi32.dll" "SetBrushOrgEx")))         ; 22 23
+    ("gdi32.dll" "SetStretchBltMode") ("gdi32.dll" "SetBrushOrgEx")           ; 22 23
+    ("user32.dll" "LoadIconA")))                                              ; 24
 
 (defun %ww-up (v dpi) (floor (* v dpi) 96))        ; logical -> physical
 (defun %ww-down (v dpi) (floor (* v 96) dpi))      ; physical -> logical
@@ -150,13 +151,16 @@
       ;; the event ring: empty, 2048 entries
       (%ww-put32 block 0)
       (%ww-put32 (+ block 8) 2048)
-      ;; WNDCLASSEXA: cbSize, CS_OWNDC, the native window procedure, hInstance, an
-      ;; arrow cursor, the class name.  A second window's RegisterClassExA fails
-      ;; (the class exists), which is what it should do.
+      ;; WNDCLASSEXA: cbSize, CS_OWNDC, the native window procedure, hInstance, the
+      ;; executable's icon (resource 1, which an app made by scripts/build-win-app.lisp
+      ;; has; modus itself has none, and gets Windows' default), an arrow cursor, the
+      ;; class name.  A second window's RegisterClassExA fails (the class exists), which
+      ;; is what it should do.
       (%ww-put32 wc 80)
       (%ww-put32 (+ wc 4) #x20)
       (%ww-put64 (+ wc 8) +w32-wndproc-va+)
       (%ww-put64 (+ wc 24) hinst)
+      (%ww-put64 (+ wc 32) (%ww-call block 24 hinst 1))   ; LoadIconA(hinst, 1)
       (%ww-put64 (+ wc 40) (%ww-call block 13 0 32512))   ; LoadCursorA(IDC_ARROW)
       (%ww-put64 (+ wc 64) class)
       (%ww-call block 0 wc)                               ; RegisterClassExA

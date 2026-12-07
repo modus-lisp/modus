@@ -1853,6 +1853,15 @@
   (declare (ignore s))
   nil)
 
+;; WINDOWS SEPARATORS.  There "tools\\x.lisp" is the file x.lisp in tools/, as on SBCL
+;; for Windows: the Windows image (boot/boot-win64.lisp) answers S with its backslashes
+;; turned into slashes before the parser sees it.  Elsewhere a backslash is an ordinary
+;; character of a name.
+(declaim (overridable %native-namestring))
+(defun %native-namestring (s)
+  "S as the parser should read it: S itself, except on Windows."
+  s)
+
 (defun %split-directory-string (s)
   "Split a directory string like \"/a/b/\" or \"a/b/\" into
    (:absolute \"a\" \"b\") or (:relative \"a\" \"b\").  Empty → nil."
@@ -1886,7 +1895,7 @@
   "Parse a namestring S into a pathname object.  Strips logical host prefix
    (anything up to and including the first colon).  Splits directory parts
    on '/', then the basename into name + type at the last '.'."
-  (setq s (%expand-home s))
+  (setq s (%expand-home (%native-namestring s)))
   (let ((h (%lp-string-host s)))
     (when h
       (return-from %parse-pathname-string

@@ -77,7 +77,8 @@
      "TlsAlloc" "CreateThread" "ResumeThread" "ExitThread" "GetCurrentThreadId"
      "SwitchToThread" "AddVectoredExceptionHandler" "GetProcessTimes"
      "GetThreadTimes" "GetSystemTimePreciseAsFileTime" "GetModuleHandleA"
-     "LoadLibraryA" "GetProcAddress" "FindFirstFileA" "FindNextFileA" "FindClose")
+     "LoadLibraryA" "GetProcAddress" "FindFirstFileA" "FindNextFileA" "FindClose"
+     "GetModuleFileNameA")
     ("KERNELBASE.dll"
      "WaitOnAddress" "WakeByAddressSingle" "WakeByAddressAll")
     ("WS2_32.dll"
@@ -591,8 +592,18 @@
       (:bytes #xB9 ,@(w64-le32 -11))               ; mov ecx,STD_OUTPUT_HANDLE
       (:label :w-std)
       (:call-iat "GetStdHandle")
+      ;; No console (a GUI-subsystem app: scripts/build-win-app.lisp): NULL, or
+      ;; INVALID_HANDLE_VALUE.  The write succeeds, as one to NUL would, rather
+      ;; than failing every message the runtime prints.
+      (:bytes #x48 #x85 #xC0)                      ; test rax,rax
+      (:jcc 4 :w-none)                             ; je
+      (:bytes #x48 #x83 #xF8 #xFF)                 ; cmp rax,-1
+      (:jcc 4 :w-none)                             ; je
       (:bytes #x48 #x89 #xC1)                      ; mov rcx,rax
       (:jmp :w-go)
+      (:label :w-none)
+      (:bytes #x48 #x8B #x45 #xE8)                 ; mov rax,[rbp-24]   count: all written
+      (:jmp :done)
       (:label :w-sock)
       (:bytes #x48 #x8B #x55 #xF0)                 ; mov rdx,[rbp-16]  buf
       (:bytes #x4C #x8B #x45 #xE8)                 ; mov r8,[rbp-24]   count
@@ -1861,6 +1872,7 @@
 ;; built for the Linux layout (it failed silently).  Its own directory:
 ;; $MODUS_FASL_DIR, else $HOME/.cache/modus/fasl-win64/ (Wine passes no HOME),
 ;; else %LOCALAPPDATA%/modus/fasl/.
+(defun %native-namestring (s) (%w32-slashes s))   ; mvm/cl-fileio.lisp: a \\ separates too
 (defun %w32-slashes (s)
   (let ((r (copy-seq s)))
     (dotimes (i (length r) r)
@@ -1901,6 +1913,8 @@
               (return p)
               (setq p (+ p 1))))))
 (defun %core-requested-p ()
+  (or (%core-flag-p) (%w32-self-core-p)))
+(defun %core-flag-p ()
   (let ((a (%w32-cmdline-token 1)))
     (and (not (= a 0))
          (not (= (%w32-cmdline-token 2) 0))
@@ -1909,6 +1923,8 @@
          (= (mem-ref (+ a 4) :u8) 114) (= (mem-ref (+ a 5) :u8) 101)
          (let ((c (mem-ref (+ a 6) :u8))) (or (= c 0) (= c 32) (= c 9) (= c 34))))))
 (defun %core-open-in ()
+  (if (%core-flag-p) (%core-open-flag-in) (%w32-self-core-handle)))
+(defun %core-open-flag-in ()
   ;; NUL-terminate the path in the command line buffer for the open, then put
   ;; the byte back: %CLI-COLLECT-ARGV reads the same buffer later.
   (let* ((a (%w32-cmdline-token 2))
@@ -1918,6 +1934,73 @@
     (let ((fd (%core-open-path-at a)))
       (setf (mem-ref e :u8) saved)
       fd)))
+;; AN APP'S OWN CORE.  An app made by scripts/build-win-app.lisp carries its core
+;; in itself, as the segment core (scripts/ape-segments.lisp's trailer), and
+;; restores it with no --core: %CORE-REQUESTED-P and %CORE-OPEN-IN come here when
+;; argv[1] is not --core.  This runs before the symbol table exists, so it is raw:
+;; Win32 calls by IAT slot, bytes in the io-buf page (the restore's staging page,
+;; free until the restore uses it), no strings.  The page: +0 this executable's
+;; path, +1024 a size, +1040 a count, +1056 the trailer, +2048 the directory.
+(defun %w32-raw-u64 (a)
+  (+ (mem-ref a :u32) (* (mem-ref (+ a 4) :u32) 4294967296)))
+(defun %w32-raw-read (h b n)
+  ;; ReadFile(H, B, N, &got, NULL): T when all N bytes came.
+  (and (/= (syscall6 +w32-readfile+ h b n (+ b 1040) 0 0) 0)
+       (= (mem-ref (+ b 1040) :u32) n)))
+(defun %w32-raw-decimal (a end)
+  ;; The decimal number at A (stopping at a non-digit or END): (value . next).
+  (let ((v 0) (p a))
+    (loop (when (>= p end) (return))
+          (let ((c (mem-ref p :u8)))
+            (unless (and (>= c 48) (<= c 57)) (return))
+            (setq v (+ (* v 10) (- c 48))) (setq p (+ p 1))))
+    (cons v p)))
+(defun %w32-self-core-handle ()
+  ;; A handle on this executable, at its core segment's first byte; else -1.
+  (let* ((b (%conv-addr #x0FF00000))
+         (n (syscall6 +w32-getmodulefilenamea+ 0 b 1024 0 0 0)))
+    (if (or (<= n 0) (>= n 1024))
+        -1
+        (let ((h (syscall6 +w32-createfilea+ b 2147483648 7 0 3 128)))
+          (if (< h 0)
+              -1
+              (let ((at (%w32-self-core-at h b)))
+                (if (and (> at 0) (/= (syscall6 +w32-setfilepointerex+ h at 0 0 0 0) 0))
+                    h
+                    (progn (syscall6 +w32-closehandle+ h 0 0 0 0 0) -1))))))))
+(defun %w32-self-core-at (h b)
+  ;; The file offset of H's core segment, or 0.  The last 32 bytes: MODUSAPE, the
+  ;; directory's offset and length; the directory: ((NAME OFFSET LENGTH) ...).
+  (if (= (syscall6 +w32-getfilesizeex+ h (+ b 1024) 0 0 0 0) 0)
+      0
+      (let ((size (%w32-raw-u64 (+ b 1024))) (tr (+ b 1056)) (d (+ b 2048)))
+        (if (or (< size 64)
+                (= (syscall6 +w32-setfilepointerex+ h (- size 32) 0 0 0 0) 0)
+                (not (%w32-raw-read h tr 32))
+                (not (and (= (mem-ref tr :u8) 77) (= (mem-ref (+ tr 1) :u8) 79)
+                          (= (mem-ref (+ tr 2) :u8) 68) (= (mem-ref (+ tr 3) :u8) 85)
+                          (= (mem-ref (+ tr 4) :u8) 83) (= (mem-ref (+ tr 5) :u8) 65)
+                          (= (mem-ref (+ tr 6) :u8) 80) (= (mem-ref (+ tr 7) :u8) 69))))
+            0
+            (let ((off (%w32-raw-u64 (+ tr 8))) (len (%w32-raw-u64 (+ tr 16))))
+              (if (or (> len 2040) (< len 8)
+                      (= (syscall6 +w32-setfilepointerex+ h off 0 0 0 0) 0)
+                      (not (%w32-raw-read h d len)))
+                  0
+                  ;; Find (\"core\" -- 40 34 99 111 114 101 34 -- then OFFSET.
+                  (let ((p d) (end (+ d len)) (found 0))
+                    (loop
+                      (when (or (> found 0) (> (+ p 8) end)) (return))
+                      (when (and (= (mem-ref p :u8) 40) (= (mem-ref (+ p 1) :u8) 34)
+                                 (= (mem-ref (+ p 2) :u8) 99) (= (mem-ref (+ p 3) :u8) 111)
+                                 (= (mem-ref (+ p 4) :u8) 114) (= (mem-ref (+ p 5) :u8) 101)
+                                 (= (mem-ref (+ p 6) :u8) 34) (= (mem-ref (+ p 7) :u8) 32))
+                        (setq found (car (%w32-raw-decimal (+ p 8) end))))
+                      (setq p (+ p 1)))
+                    found)))))))
+(defun %w32-self-core-p ()
+  (let ((h (%w32-self-core-handle)))
+    (if (< h 0) nil (progn (syscall6 +w32-closehandle+ h 0 0 0 0 0) t))))
 (defun %core-open-path-at (addr)
   ;; CreateFileA(addr, GENERIC_READ, share READ|WRITE|DELETE, 0, OPEN_EXISTING,
   ;; FILE_ATTRIBUTE_NORMAL): the HANDLE, or negative.
@@ -1955,8 +2038,19 @@
       (+ (* (mem-ref (+ *io-buf-addr* 4) :u32) 4294967296) (mem-ref *io-buf-addr* :u32))))
 
 (defun %cli-collect-argv ()
-  (let* ((line (%cli-cstr-at (%cli-read-ptr (%cli-argv-base))))
-         (n (length line)) (acc nil) (out (make-string-output-stream))
+  ;; An app made by scripts/build-win-app.lisp carries its own arguments (the segment
+  ;; args, a command line): they go after argv[0], ahead of what it was started with.
+  ;; This process's file, not the one that saved its core: what that one read of its
+  ;; segments was saved with the core (APE-SEGMENTS keeps it).
+  (setq *%ape-directory* :unread)
+  (let ((argv (%w32-split-command-line (%cli-cstr-at (%cli-read-ptr (%cli-argv-base)))))
+        (own (ignore-errors (ape-segment \"args\"))))
+    (if (and own argv)
+        (cons (car argv) (append (%w32-split-command-line (map 'string #'code-char own))
+                                 (cdr argv)))
+        argv)))
+(defun %w32-split-command-line (line)
+  (let* ((n (length line)) (acc nil) (out (make-string-output-stream))
          (in-token nil) (quoted nil) (i 0))
     (loop
       (when (>= i n) (return))

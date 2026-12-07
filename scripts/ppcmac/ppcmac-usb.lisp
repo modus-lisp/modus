@@ -235,9 +235,15 @@
   "The 128-byte buffer of interrupt TD (by its slot)."
   (+ (ohci-dma o) #x2100 (* 128 (- (floor (- td (ohci-dma o) #x400) 32) 64))))
 
+(defun %hid-td-len (h)
+  "Bytes one of H's TDs takes: a HID report fits one 128-byte transfer; a
+   Bluetooth event or ACL stream ends a TD with every packet (it can end on a
+   packet boundary, with no short one)."
+  (if (member (hid-kind h) '(:bt-event :bt-acl)) (min 128 (hid-maxp h)) 128))
+
 (defun %hid-arm (h td new-dummy)
   (let ((buf (%int-buf (hid-ohci h) td)))
-    (%td td (logior (ash 7 21) (ash 1 18) (ash 2 19)) buf new-dummy (+ buf 127))
+    (%td td (logior (ash 7 21) (ash 1 18) (ash 2 19)) buf new-dummy (+ buf (%hid-td-len h) -1))
     (%td new-dummy 0 0 0 0)
     (modus-int::ppcmac-sync)
     (le! (+ (hid-ed h) 4) new-dummy)
@@ -275,7 +281,7 @@
           do (let* ((td (pop (hid-pending h)))
                     (cc (%bits (le td) 28 4)) (cbp (le (+ td 4)))
                     (buf (%int-buf o td))
-                    (n (if (zerop cbp) 128 (- cbp buf))))
+                    (n (if (zerop cbp) (%hid-td-len h) (- cbp buf))))
                (when (and (or (zerop cc) (= cc 9)) (<= 0 n 128))      ; done, or short
                  (let ((v (make-array n :element-type '(unsigned-byte 8))))
                    (dotimes (i n) (setf (aref v i) (mem-ref (+ buf i) :u8)))
@@ -343,7 +349,13 @@
                                   (usb-log "  interface ~D: ~(~A~)~@[ (~(~A~))~], endpoint ~D" num kind pad ep)
                                   (hid-add o addr num kind ep emaxp low pad))
                                 (setq iface nil)))))
-                       (incf i len))))))))
+                       (incf i len))))
+        ;; a Bluetooth HCI controller (class #xE0, on the device or an interface): ppcmac-bt
+        (when (and (fboundp 'bt-attach)
+                   (or (eql (aref dd 4) #xE0)
+                       (loop for j from 0 below (- (length cd) 5)
+                             thereis (and (= (aref cd (1+ j)) 4) (>= (aref cd j) 9) (= (aref cd (+ j 5)) #xE0)))))
+          (funcall 'bt-attach o addr maxp cd))))))
 
 (defun usb-geyser-raw (o addr maxp)
   "A Geyser trackpad starts as a mouse: ask it for its sensors (appletouch's
@@ -498,4 +510,5 @@
   (case (hid-kind h)
     (:keyboard (hid-keyboard h r))
     (:mouse (hid-mouse h r))
-    (:trackpad (hid-trackpad h r))))
+    (:trackpad (hid-trackpad h r))
+    ((:bt-event :bt-acl) (funcall 'bt-rx h r))))

@@ -25662,6 +25662,13 @@
           ,out))
      env dest)))
 
+(defun %uwp-inflight-globals ()
+  "The globals an in-flight non-local exit or signal carries to the frame it is
+   bound for (cl-conditions.lisp), as many of them as this image defines."
+  (remove-if-not #'%known-global-p
+                 '(*current-condition* *catch-active* *catch-tag* *catch-value*
+                   *catch-values* *restart-invoking-p* *restart-case-result*)))
+
 (defun compile-unwind-protect (protected-form cleanup-forms env dest)
   "Compile (unwind-protect protected cleanup...).
    Uses setjmp/longjmp to catch errors from the protected form.
@@ -25766,15 +25773,44 @@
 
     ;; Run cleanup forms; their return values are discarded.
     ;; Use +vreg-vr+, NOT +vreg-vn+: see comment in the normal path above.
-    (dolist (cf cleanup-forms)
-      (compile-form cf env +vreg-vr+))
+    ;;
+    ;; THE IN-FLIGHT EXIT'S STATE IS SAVED AROUND THEM.  It lives in globals
+    ;; (*current-condition*, the *catch-* words, the restart-case pair), and a
+    ;; cleanup that signals and HANDLES an error of its own -- (ignore-errors
+    ;; (close s)), which is how cleanups are written -- overwrote them, so the
+    ;; enclosing handler-case received the cleanup's condition instead of the
+    ;; one in flight: (handler-case (unwind-protect (error "a") (ignore-errors
+    ;; (error "b"))) (error (e) e)) gave "b" (SBCL: "a").  On the T420 desk a
+    ;; refused SSH login reported its socket-close error, not the auth error.
+    ;; Only globals this image defines: a ladder image has no condition system.
+    ;;
+    ;; ON THE STACK, as the normal path keeps the MV state -- not in LET temps.
+    ;; This path is entered only by a longjmp, and new lexicals bound in it
+    ;; went wrong on i386: with LET temps here, upstream RESTART-CASE.25 died
+    ;; with a circular list escaping as the condition (the cleanups on its way,
+    ;; %SIGNAL's among them, restore the enclosing frame's lexicals).  The
+    ;; stack needs no new frame slots.
+    (let ((saved (%uwp-inflight-globals)))
+      (when saved
+        (let ((r (alloc-temp-reg)))
+          (dolist (g saved)
+            (compile-form g env r)
+            (emit-ir :push r))
+          (free-temp-reg)))
+      (dolist (cf cleanup-forms)
+        (compile-form cf env +vreg-vr+))
+      (when saved
+        (let ((r (alloc-temp-reg)))
+          (dolist (g (reverse saved))
+            (emit-ir :pop r)
+            (%compile-setq-global g r))
+          (free-temp-reg))))
 
     ;; RE-ARM / continue the in-flight non-local exit: re-issue the longjmp
-    ;; toward the SAME pending target.  *catch-tag*/*catch-value*/*catch-active*
-    ;; (set by THROW / %nlx-throw) and *current-condition* survive across the
-    ;; cleanup forms above, so the enclosing CATCH / handler-case frame
-    ;; receives the original target and value.  If cleanup itself performed an
-    ;; NLX it already longjmped (superseding this one) and we never reach here.
+    ;; toward the SAME pending target, with the state restored above, so the
+    ;; enclosing CATCH / handler-case frame receives the original target and
+    ;; value.  If cleanup itself performed an NLX it already longjmped
+    ;; (superseding this one) and we never reach here.
     (emit-ir :trap #x0511)                        ; longjmp (does not return)
     (emit-ir :mov dest +vreg-vn+)                 ; unreachable; keeps dest valid
 

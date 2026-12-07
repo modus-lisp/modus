@@ -11663,6 +11663,7 @@
    ;; %STRUCT-SLOT-REF %STRUCT-SLOT-SET %U8-REF %U8-REF-UNCHECKED %U8-SET
    ;; %U8-SET-UNCHECKED %UCAR %UCDR %VAL->WORD %WORD->VAL %WORD-AREF %WORD-ASET CHAR
    ;; CNTFRQ SAFETY-CHECK SCHAR WITH-SIMPLE-RESTART %EXP-D %F64-LOAD %F64-STORE %TARGET-FPD-P
+   ;; COERCE
     128401437 164901478 125009599 279156048 288867729 462383973 343008121 79476218
     103993613 58414919 121414968 156403790 108856844 9852007 388138896 75164491
     504669726 209633815 344711121 338108280 324903310 33180769 375151373 62768255
@@ -11673,7 +11674,7 @@
     367627940 469097205 84095010 323209429 14355506 434674778 231353088 17781339
     462768251 388046666 260184480 362441329 437115943 483756498 497160708 121290012
     292480825 189301986 429343799 367065803 155426392 228425908 483931868
-    314680310 25021701 141437028 483640953)
+    314680310 25021701 141437028 483640953 77988290)
   "The hashes of the names COMPILE-COMPOUND's dispatch tests for that
    *HASH-DISPATCH-NAMES* (made from its bare literals) does not have: the ones
    its clauses spell #.(COMPUTE-NAME-HASH \"NAME\").  The two together are
@@ -11745,6 +11746,12 @@
           ((string= n "HASH-TABLE") 'hash-table-p)
           ((string= n "KEYWORD") 'keywordp)
           ((string= n "ATOM") 'atom)
+          ;; TYPEP's own clauses for these (cl-types.lisp): the compiler's IR
+          ;; passes ask them of every form, and the general TYPEP is 55 KB of
+          ;; cold code on a small Mac
+          ((or (string= n "SINGLE-FLOAT") (string= n "SHORT-FLOAT")) 'single-float-p)
+          ((or (string= n "DOUBLE-FLOAT") (string= n "LONG-FLOAT")) 'double-float-p)
+          ((string= n "ARRAY") '%typep-array-obj-p)
           (t nil))))
 
 ;;; TYPEP OF A CONSTANT TYPE, AT A RUN-TIME COMPILE.  The type is a DEFTYPE expanded now, and what
@@ -12051,6 +12058,15 @@
             (consp (caddr form)) (eq (car (caddr form)) 'quote)
             (symbolp (cadr (caddr form))) (%typep-fold-pred (cadr (caddr form))))
        (compile-form (list (%typep-fold-pred (cadr (caddr form))) (cadr form)) env dest))
+      ;; (COERCE X 'LIST | 'VECTOR | 'SIMPLE-VECTOR): COERCE's own fast path,
+      ;; %COERCE-SEQ (cl-types.lisp), without the general COERCE behind it.
+      ((and (= op-name #.(compute-name-hash "COERCE"))
+            (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
+            (consp (caddr form)) (eq (car (caddr form)) 'quote)
+            (consp (cdr (caddr form))) (symbolp (cadr (caddr form)))
+            (member (symbol-name (cadr (caddr form))) '("LIST" "VECTOR" "SIMPLE-VECTOR")
+                    :test #'string=))
+       (compile-form (list '%coerce-seq (cadr form) (caddr form)) env dest))
       ((and (= op-name #.(compute-name-hash "TYPEP")) (%typep-constant-rewrite form))
        (compile-form (%typep-constant-rewrite form) env dest))
       ((= op-name 463569520)                                           ; IF

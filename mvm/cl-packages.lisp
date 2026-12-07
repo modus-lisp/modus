@@ -1105,16 +1105,33 @@
 ;;; so (funcall (gensym) ...), (symbol-name (gensym)), and the eval/funcall
 ;;; pattern in defmethod tests work.  The earlier integer-returning stub
 ;;; was here because %make-cl-symbol predated this file; now it doesn't.
+(defun %gensym-name (p n)
+  "P followed by N's decimal digits, as (FORMAT NIL \"~A~D\" P N) writes them,
+   without FORMAT for a string P and a non-negative fixnum N: the compiler
+   makes gensyms in every macro it expands, and FORMAT is 60 KB of cold code
+   on a small Mac."
+  (if (and (stringp p) (fixnump n) (>= n 0))
+      (let ((nd 1) (m n))
+        (loop (when (< m 10) (return nil)) (setq m (floor m 10) nd (+ nd 1)))
+        (let* ((lp (length p)) (s (make-string (+ lp nd))) (k (+ lp nd -1)))
+          (dotimes (i lp) (setf (char s i) (char p i)))
+          (setq m n)
+          (loop (setf (char s k) (code-char (+ 48 (mod m 10))))
+                (setq m (floor m 10) k (- k 1))
+                (when (= m 0) (return nil)))
+          s))
+      (format nil "~A~D" p n)))
+
 (defun gensym (&optional prefix)
   ;; CLHS GENSYM: an INTEGER argument is the suffix itself and leaves
   ;; *GENSYM-COUNTER* alone (upstream GENSYM.12/.13).
   (if (integerp prefix)
-      (%make-cl-symbol (format nil "G~D" prefix))
+      (%make-cl-symbol (%gensym-name "G" prefix))
       (let ((p (cond ((stringp prefix) prefix)
                      ((null prefix) "G")
                      (t "G")))
             (n *gensym-counter*))
-        (let ((name (format nil "~A~D" p n)))
+        (let ((name (%gensym-name p n)))
           (setq *gensym-counter* (+ n 1))
           (%make-cl-symbol name)))))
 

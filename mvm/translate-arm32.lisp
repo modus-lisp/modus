@@ -1920,10 +1920,13 @@
               ;; BARE CLOCK, the S5L8900's 64-bit tick counter (timer block +#x80 high, +#x84
               ;; low; reading the high word latches the low one): ticks >> SHIFT, its low 30 bits,
               ;; TAGGED in r0 -- (high << (32-SHIFT)) | (low >> SHIFT).  LR is scratch here.
-              (let ((shift (third *arm32-cl-clock*)))
+              ;; (:S5L-TICKS VA SHIFT HZ HIGH-OFF LOW-OFF): another SoC's offsets (the A4's).
+              (let ((shift (third *arm32-cl-clock*))
+                    (high-off (or (fifth *arm32-cl-clock*) #x80))
+                    (low-off (or (sixth *arm32-cl-clock*) #x84)))
                 (arm32-load-imm32 buf +arm-lr+ (second *arm32-cl-clock*))
-                (arm32-ldr buf +arm-r12+ +arm-lr+ #x80)                ; high (latches low)
-                (arm32-ldr buf +arm-r0+ +arm-lr+ #x84)                 ; low
+                (arm32-ldr buf +arm-r12+ +arm-lr+ high-off)            ; high (latches low)
+                (arm32-ldr buf +arm-r0+ +arm-lr+ low-off)              ; low
                 (arm32-lsr-imm buf +arm-r0+ +arm-r0+ shift)
                 (arm32-dp-reg buf +arm-dp-orr+ +arm-r0+ +arm-r0+ +arm-r12+
                               :shift-type +arm-shift-lsl+ :shift-amt (- 32 shift))

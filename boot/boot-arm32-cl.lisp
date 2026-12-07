@@ -157,7 +157,17 @@
     ;; vessel tools/kindle/bare-harness.py.
     (:kindle-sabrelite :v7 t :idiv nil :ram-pa #x10000000 :uart-pa #x02020000 :uart :imx
                   :clock (:gpt #x02098000 1024) :gicc #x00A00100 :snvs nil
-                  :low-maps #1#)))
+                  :low-maps #1#)
+    ;; The iPhone 4 (Apple A4, S5L8930X: Cortex-A8, ARMv7 with VFPv3), 512 MB at #x40000000,
+    ;; under qemu-ios's iPhone4 machine (vessel tools/iphone/qemu-ios-bare.patch: hw/arm/iphone4.c,
+    ;; -kernel IMAGE at RAM + #x10000).  Register map from openiBoot's plat-a4.  UART0 is
+    ;; Samsung's, as on the 3G; no hardware divide (:IDIV NIL); the clock is the PMGR's 24 MHz tick counter (+#x2000 low,
+    ;; +#x2004 high), >> 9 = 46875 Hz exactly.  :LOW-MAPS: the frame buffer (640 x 960 x 4,
+    ;; openiBoot's, RAM's top), display pipe 0 and UART0 (vessel kernel/iphone4/).
+    (:iphone4     :v7 t :idiv nil :vfp t :ram-pa #x40000000 :uart-pa #x82500000 :uart :samsung
+                  :clock (:s5l-ticks #xBF102000 9 46875 4 0)
+                  :low-maps ((#x0E000000 #x5F700000) (#x0E100000 #x5F800000) (#x0E200000 #x5F900000)
+                             (#x0E300000 #x89000000) (#x0E400000 #x82500000)))))
 
 (defvar *arm32-cl-board*
   (let* ((v (sb-ext:posix-getenv "MODUS_ARM32_BOARD"))

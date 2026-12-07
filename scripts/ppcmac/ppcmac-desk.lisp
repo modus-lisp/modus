@@ -195,6 +195,17 @@
               (desk-blit *fb* rx0 ry0 rx1 ry1)))))
       t)))
 
+(defun %coalesce-pointer (events)
+  "EVENTS less every pointer event the next one supersedes: a pointer event followed
+   by another with the same buttons is only a position on the way.  A drag step costs
+   the window manager tens of milliseconds on a G4; taken one per queued event, a fast
+   drag fell behind the pointer.  Button changes and keys keep their order."
+  (loop for (e . rest) on events
+        unless (and (eq (first e) :pointer) rest
+                    (eq (first (first rest)) :pointer)
+                    (eql (second e) (second (first rest))))
+          collect e))
+
 (defun desk-turn ()
   "One turn: input, the window manager, the screen.  T when nothing happened
    (no event, nothing painted): an idle turn."
@@ -202,7 +213,7 @@
   (sound-pump)                          ; ppcmac-sound: refill played periods
   (incf *desk-turns*)
   (let ((moved nil) (events nil))
-    (loop for e = (mac-next-event) while e
+    (loop for e in (%coalesce-pointer (loop for e = (mac-next-event) while e collect e))
           do (setq events t)
              (case (first e)
                (:pointer (glass.wm:wm-pointer *wm* (second e) (third e) (fourth e)) (setq moved t))

@@ -53,6 +53,16 @@
 (in-package #:mac68k-floppy)
 (load-cram)
 
+(defun lzma (bytes &rest keys)
+  "CRAM:LZMA-COMPRESS with KEYS, by its optimal parse where cram has one (7%
+   smaller on the cold code than the fast parse, ~10x the time);
+   MODUS_MAC68K_FAST_LZMA=1 takes the fast one, for a quick build."
+  (apply #'cram:lzma-compress bytes
+         (if (and (find-symbol "LZMA-PARSE-OPTIMAL" "CRAM")
+                  (not (equal (env "MODUS_MAC68K_FAST_LZMA" "") "1")))
+             (list* :parse :optimal keys)
+             keys)))
+
 (defparameter *root* (merge-pathnames "../" *scripts*))
 (defconstant +loader-addr+ #x01200000 "Where the boot blocks put the blob")
 (defconstant +pay-off+ #x4000 "mac68k-unlzma.s PAY")
@@ -114,7 +124,7 @@
       (error "mac68k-floppy: the loader is ~D bytes, over ~D" (length lo) +pay-off+))
     (when (> (+ out (length img)) +loader-addr+)
       (error "mac68k-floppy: the image runs into the loader"))
-    (let* ((stream (cram:lzma-compress img :lc 2 :lp 1 :pb 2 :dict-size (ash 1 23)))
+    (let* ((stream (lzma img :lc 2 :lp 1 :pb 2 :dict-size (ash 1 23)))
            (sp (mac68k-disk::splash))      ; write-disk puts the splash after the data
            (room (- +floppy+ (if sp (pad512 (length sp)) 0)))
            (cap1 (- room 1024))
@@ -242,10 +252,10 @@
          (dict (subseq core 0 (- dictend load)))
          (prep (cram:lzma-prepare-dict dict))
          (blocks (loop for i below nblk
-                       collect (cram:lzma-compress (subseq tail (* i +block+) (* (1+ i) +block+))
+                       collect (lzma (subseq tail (* i +block+) (* (1+ i) +block+))
                                                    :dict prep :lc 2 :lp 1 :pb 2 :end-marker nil
                                                    :dict-size (ash 1 23))))
-         (stream (cram:lzma-compress core :lc 2 :lp 1 :pb 2 :end-marker nil :dict-size (ash 1 23)))
+         (stream (lzma core :lc 2 :lp 1 :pb 2 :end-marker nil :dict-size (ash 1 23)))
          (setid (let ((c (cram:crc32 stream))) (if (zerop c) 1 c)))
          (label (let ((l (zeros 512)))
                   (replace l (map 'vector #'char-code "MODUS-D2"))

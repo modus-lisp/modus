@@ -19,6 +19,7 @@
 ;;;;                             (unset: every one, CAR and CDR too; without subtag: +4.7% cold code)
 ;;;;   MODUS_68K_COLD_KEEP       mvm/68k-keep-floppy4.txt: the interpreter and the compiler's
 ;;;;                             giants resident (no sticky list: see that file)
+;;;;   MODUS_HOT_ORDER           mvm/68k-hotorder-floppy4.txt: a measured session's load order
 ;;;; Either variable set by the caller wins.  (SETENV through FIND-SYMBOL: the
 ;;;; source-parses gate reads this file without SB-POSIX loaded.)
 (when (equalp (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "floppy4")
@@ -33,7 +34,9 @@
     (default "MODUS_68K_SHARED" "cons,alloc-obj,array-len,subtag")
     ;; nearly every function cold; the interpreter and the compiler's giants resident
     (let ((dir (directory-namestring (truename *load-truename*))))
-      (default "MODUS_68K_COLD_KEEP" (concatenate 'string dir "68k-keep-floppy4.txt")))))
+      (default "MODUS_68K_COLD_KEEP" (concatenate 'string dir "68k-keep-floppy4.txt"))
+      ;; a session's cold code in load order, so it shares disk 2's blocks
+      (default "MODUS_HOT_ORDER" (concatenate 'string dir "68k-hotorder-floppy4.txt")))))
 (defvar *cl-repl-platform* :mac68k)
 (load (merge-pathnames "build-cl-repl-common.lisp"
                        (directory-namestring (truename *load-truename*))))

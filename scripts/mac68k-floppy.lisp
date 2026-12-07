@@ -199,13 +199,16 @@
   '((:floppy :blob #x00580000 :driver #x007B0000 :state #x007E0000 :memneed #x007E8000
      :ncache 2)
     (:floppy4 :blob #x00200000 :driver #x003B0000 :state #x003E0000 :memneed #x003E8000
-     :ncache 1 :block-shift 17))
+     :ncache 1 :block-shift 17
+     :drop ("INIT-" "TOPLEVEL-" "%INIT-SFT-AUTO" "%INIT-SYM-NAME-AUTO")
+     :drop-callers ("KERNEL-MAIN" "%RUN-NIL-DEFVAR-INITS")))
   "Per map: where the boot blocks put the blob; the driver's address (its
    buffers follow it); the loader's state; the RAM the map needs (MemTop),
    past the driver's buffers; and how many unpacked blocks the driver keeps
    (mac68k-lzdisk.s NCACHE) and their size, 2^:BLOCK-SHIFT (BLOCKSHIFT, 16 =
    64 KB; a bigger block compresses better against the same dictionary: floppy4's
-   tail is 7% smaller in 128 KB blocks).  boot-mac68k.lisp's :FLOPPY says why.")
+   tail is 7% smaller in 128 KB blocks); and :DROP, the cold bodies the floppy
+   leaves out (DROP-COLD-BODIES).  boot-mac68k.lisp's :FLOPPY says why.")
 
 (defun cold-floppy (cold)
   "A FAT12 1.44 MB floppy holding COLD as MODUS/COLD.BIN, contiguous: (values
@@ -223,6 +226,68 @@
               unless (= b (1+ a)) do (error "mac68k-floppy: MODUS/COLD.BIN is not contiguous"))
         (values (coerce (funcall (f "DEVICE-READ") dev 0 +hd+) '(simple-array (unsigned-byte 8) (*)))
                 (funcall (f "%FAT-CLUSTER-OFFSET") v first))))))
+
+;;; DROPPED BODIES.  A map's :DROP names prefixes of cold functions a booted core
+;;; never runs: the variable initializers (INIT-*), the toplevel forms (TOPLEVEL-*)
+;;; and the generated boot-table fillers -- the core run (mac68k-core.lisp) ran them
+;;; once, from the core disk, which keeps them.  On the floppy each such body becomes
+;;; a JMP to %SIGNAL-UNDEFINED-FUNCTION and zeros, with no relocations, so a stray
+;;; call is a Lisp error, and the bytes pack to almost nothing.  Needs the build's
+;;; symbol map (MAC68K_SYMMAP: MODUS_SYMMAP's file); without it nothing is dropped.
+;;; A JSR or JMP to a dropped stub from any kept code but :DROP-CALLERS (the cold
+;;; boot's) fails the build.
+(defun drop-cold-bodies (m d core load vbase tail cld)
+  (let ((prefixes (getf m :drop)) (map (env "MAC68K_SYMMAP" "")))
+    (when (or (null prefixes) (equal map ""))
+      (return-from drop-cold-bodies (values 0 0)))
+    (let ((bias (fs-apple:u32-ref core (+ cld 8))) (stubs nil) (others nil) (sig nil))
+      (with-open-file (in map)
+        (loop for l = (read-line in nil) while l
+              unless (or (zerop (length l)) (char= (char l 0) #\#))
+                do (let* ((t1 (position #\Tab l)) (t2 (position #\Tab l :start (1+ t1)))
+                          (t3 (position #\Tab l :start (1+ t2)))
+                          (a (parse-integer l :end t1 :radix 16))
+                          (size (parse-integer l :start (1+ t1) :end t2))
+                          (name (subseq l (1+ t3))) (p (- a load)))
+                     (if (and (= size 16) (< -1 p (- (length core) 16))
+                              (= (aref core p) #x4E) (member (aref core (1+ p)) '(#xB9 #xF9)))
+                         (push (list a (fs-apple:u32-ref core (+ p 6)) (fs-apple:u32-ref core (+ p 10)) name) stubs)
+                         (push (list a size name) others))
+                     (when (string= name "%SIGNAL-UNDEFINED-FUNCTION") (setq sig a)))))
+      (unless sig (error "mac68k-floppy --core: no %SIGNAL-UNDEFINED-FUNCTION in ~A" map))
+      (flet ((dropped-p (name)
+               (some (lambda (x) (and (>= (length name) (length x)) (string= x name :end2 (length x)))) prefixes))
+             (tail-off (home) (- (ldb (byte 32 0) (- home bias)) vbase)))
+        (let ((drop (make-hash-table)) (callers (getf m :drop-callers)) (n 0) (bytes 0))
+          (dolist (s stubs) (when (dropped-p (fourth s)) (setf (gethash (first s) drop) (fourth s))))
+          ;; nothing kept may call one
+          (flet ((scan (name bytes start end)
+                   (unless (or (dropped-p name) (member name callers :test #'string=))
+                     (loop for i from start below (- end 5) by 2
+                           when (and (= (aref bytes i) #x4E) (member (aref bytes (1+ i)) '(#xB9 #xF9))
+                                     (gethash (fs-apple:u32-ref bytes (+ i 2)) drop))
+                             do (error "mac68k-floppy --core: ~A calls ~A, which :DROP leaves off the floppy"
+                                       name (gethash (fs-apple:u32-ref bytes (+ i 2)) drop))))))
+            (dolist (s stubs)
+              (destructuring-bind (a home size name) s
+                (declare (ignore a))
+                (let ((o (tail-off home))) (scan name tail o (+ o size)))))
+            (dolist (o others)
+              (destructuring-bind (a size name) o
+                (let ((p (- a load)))
+                  (when (and (<= 0 p) (<= (+ p size) (length core))) (scan name core p (+ p size)))))))
+          (dolist (s stubs)
+            (destructuring-bind (a home size name) s
+              (declare (ignore a))
+              (when (dropped-p name)
+                (let ((o (tail-off home)))
+                  (unless (and (<= 0 o) (<= (+ o size) (length tail)) (= (aref tail o) #x4E) (= (aref tail (1+ o)) #x56))
+                    (error "mac68k-floppy --core: ~A's body is not at tail byte ~D" name o))
+                  (fill tail 0 :start o :end (+ o size))     ; the trailer's count too: no relocations
+                  (fs-apple:set-u16 tail o #x4EF9)
+                  (fs-apple:set-u32 tail (+ o 2) sig)
+                  (incf n) (incf bytes size)))))
+          (values n bytes))))))
 
 (defun main-core (image disk &key one)
   (let* ((m (or (cdr (assoc (intern (string-upcase (env "MODUS_MAC68K_MACHINE" "floppy")) "KEYWORD")
@@ -253,6 +318,10 @@
          (dictend (fs-apple:u32-ref core (+ cld 8 20)))
          (dict (subseq core 0 (- dictend load)))
          (prep (cram:lzma-prepare-dict dict))
+         (ndrop (multiple-value-bind (n bytes) (drop-cold-bodies m d core load vbase tail cld)
+                  (when (plusp n)
+                    (format t "mac68k-floppy: ~D cold bodies (~D bytes) dropped: ~{~A~^ ~}~%" n bytes (getf m :drop)))
+                  n))
          (blocks (loop for i below nblk
                        collect (lzma (subseq tail (* i block) (* (1+ i) block))
                                                    :dict prep :lc 2 :lp 1 :pb 2 :end-marker nil
@@ -266,6 +335,7 @@
                   l))
          (cold (apply #'octets label blocks))
          (jumper (jumper load)))
+    (declare (ignorable ndrop))
     (format t "mac68k-floppy: the boot read ~D -> ~D LZMA; the tail ~D blocks -> ~D LZMA (dictionary ~D)~%"
             len (length stream) nblk (reduce #'+ blocks :key #'length) (length dict))
     (when (> nblk 256) (error "mac68k-floppy --core: ~D blocks, over the driver's 256" nblk))

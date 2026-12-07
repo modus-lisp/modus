@@ -166,6 +166,11 @@
     (when (and *desk-accel* (>= (min sx sy dx dy) 0)
                (<= (+ (max sx dx) w) *screen-w*) (<= (+ (max sy dy) h) *screen-h*))
       (pointer-hide)                        ; else the copy would carry it along
+      ;; the processor's screen writes must have landed before the engine reads
+      ;; them: a read from the screen waits for every earlier write.  Without it a
+      ;; fast drag on the PowerBook copied stale rows (stripes down the window).
+      (modus-int::ppcmac-sync)
+      (mem-ref *screen-base* :u32)
       (and (nv-copy sx sy dx dy w h) (nv-sync)))))
 
 (defun desk-present ()

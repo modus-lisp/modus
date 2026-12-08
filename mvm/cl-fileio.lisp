@@ -1979,8 +1979,15 @@
                  (t c))))
         ((consp c) (mapcar #'%pathname-common-case c))
         (t c)))
+(defun %check-pathname-designator (x)
+  "X, or a TYPE-ERROR when X is not a pathname designator (a pathname, a
+   string or a file stream): the public accessors' check.  %COERCE-TO-PATHNAME
+   itself stays lenient (NIL is an empty pathname) for the internal callers."
+  (if (or (%pathname-obj-p x) (stringp x) (streamp x))
+      x
+      (error 'type-error :datum x :expected-type '(or pathname string file-stream))))
 (defun %pathname-component (x i case)
-  (let ((v (aref (%coerce-to-pathname x) i)))
+  (let ((v (aref (%coerce-to-pathname (%check-pathname-designator x)) i)))
     (if (eq case :common) (%pathname-common-case v) v)))
 (defun pathname-host (x &key (case :local)) (%pathname-component x 2 case))
 (defun pathname-device (x &key (case :local)) (%pathname-component x 3 case))
@@ -1988,7 +1995,7 @@
 (defun pathname-name (x &key (case :local)) (%pathname-component x 5 case))
 (defun pathname-type (x &key (case :local)) (%pathname-component x 6 case))
 (defun pathname-version (x)
-  (let ((p (%coerce-to-pathname x)))
+  (let ((p (%coerce-to-pathname (%check-pathname-designator x))))
     (aref p 7)))
 
 ;;; --- Namestring construction ---
@@ -2286,6 +2293,7 @@
   (let ((field (if args (car args) nil)))
     ;; CLHS: extra args after field-key are an error.
     (when (and args (cdr args)) (%signal-program-error))
+    (%check-pathname-designator x)
     (let ((p (handler-case (%coerce-to-pathname x) (t (c) nil))))
       (when (null p) (return-from wild-pathname-p nil))
       (cond
@@ -2378,6 +2386,8 @@
 
 (defun pathname-match-p (path wild)
   "T if PATH matches WILD, component by component (CLHS 19.2.2.4)."
+  (%check-pathname-designator path)
+  (%check-pathname-designator wild)
   (let ((p (%coerce-to-pathname (if (stringp path) (coerce path 'simple-string) path)))
         (w (%coerce-to-pathname (if (stringp wild) (coerce wild 'simple-string) wild))))
     (and (%pm-directory-p (pathname-directory p) (pathname-directory w))

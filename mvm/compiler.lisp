@@ -1816,6 +1816,31 @@
        (gethash (symbol-name var) *kernel-global-names*)
        t))
 
+(defun %symbol-macrolet-error (form)
+  "Runtime compile: the PROGRAM-ERROR message for a SYMBOL-MACROLET that binds
+   a constant or a proclaimed special, or declares one of its names SPECIAL;
+   NIL for a good one."
+  (when (and *mvm-eval-runtime-p* (consp (cdr form)) (listp (cadr form)))
+    (let ((names (mapcar (lambda (b) (if (consp b) (car b) b)) (cadr form))))
+      (or (dolist (n names nil)
+            (when (and (symbolp n)
+                       (or (null n) (eq n t) (keywordp n)
+                           (ignore-errors (constantp n))
+                           (%proclaimed-special-p n)))
+              (return (format nil "SYMBOL-MACROLET: ~S is a constant or special variable" n))))
+          (let ((body (cddr form)))
+            (loop
+              (unless (and (consp body) (consp (car body)) (symbolp (car (car body)))
+                           (name-eq (car (car body)) "DECLARE"))
+                (return nil))
+              (dolist (d (cdr (car body)))
+                (when (and (consp d) (symbolp (car d)) (name-eq (car d) "SPECIAL"))
+                  (dolist (v (cdr d))
+                    (when (member v names :test #'eq)
+                      (return-from %symbol-macrolet-error
+                        (format nil "SYMBOL-MACROLET: symbol macro ~S declared SPECIAL" v))))))
+              (setq body (cdr body))))))))
+
 (defun %proclaimed-special-p (var)
   "VAR is proclaimed special: by a DEFVAR / DEFPARAMETER / DECLAIM compiled
    earlier (at build time by symbol, at runtime by name), or as one of the
@@ -2462,9 +2487,13 @@
            (sym (find-symbol (string-upcase bare) "COMMON-LISP"))
            (getter (and (find-package "SB-KERNEL")
                         (find-symbol "%FUN-LAMBDA-LIST" "SB-KERNEL")))
+           ;; not a generic function: the host's list for one is its
+           ;; discriminating function's, not the GF's (MAKE-INSTANCE)
            (ll (and sym getter (fboundp getter)
+                    (not (typep (fdefinition sym) 'generic-function))
                     (ignore-errors (funcall getter (fdefinition sym))))))
       (when (and sym getter (fboundp getter) (listp ll)
+                 (not (typep (fdefinition sym) 'generic-function))
                  (not (member '&rest ll)) (not (member '&key ll))
                  (not (member '&body ll)) (not (member '&more ll))
                  (not (member '&environment ll)) (not (member '&whole ll)))
@@ -13882,6 +13911,11 @@
       ;; expansion instead.  Per ANSI, SETF on a symbol-macrolet name
       ;; is equivalent to SETF on the expansion — handled in compile-setq
       ;; via the same env lookup.
+      ((and (= op-name 1922347) (%symbol-macrolet-error form))
+       ;; CLHS SYMBOL-MACROLET: binding a constant or a special variable, or
+       ;; declaring a bound symbol macro SPECIAL, is a PROGRAM-ERROR
+       ;; (SYMBOL-MACROLET.ERROR.1-3)
+       (compile-form `(%program-error ,(%symbol-macrolet-error form)) env dest))
       ((= op-name 1922347)  ; SYMBOL-MACROLET
        (let* ((sm-bindings (cadr form))
               (sm-body (cddr form))
@@ -38912,7 +38946,9 @@
        ;; Default conc-name if not specified
        (unless conc-name-specified
          (setf conc-name (format nil "~A-" struct-str)))
-      (let* ((raw-slots (cddr form))
+      (let* ((raw-slots (if (stringp (car (cddr form)))   ; a documentation string
+                            (cdr (cddr form))
+                            (cddr form)))
             ;; Parse OWN slot specs: plain symbol or (symbol default)
             (own-slot-names (mapcar (lambda (s)
                                       (if (consp s) (car s) s))

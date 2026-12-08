@@ -460,6 +460,7 @@
         ;; COND, …) or a special operator (IF, SETQ, …) — not only an
         ;; ordinary function.  Without this, (fboundp 'defun) was NIL.
         ;; (fboundp.3 (fboundp 'defun) — a macro.)
+        ((not (symbolp sym)) nil)       ; a (SETF NAME) list is no macro
         ((macro-function sym) t)
         ((special-operator-p sym) t)
         (t nil)))))

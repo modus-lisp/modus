@@ -5594,7 +5594,14 @@
                     (ea (%exp-f (%any-to-float a))))
                (complex (%float-mul ea (%cos-f (%any-to-float b)))
                         (%float-mul ea (%sin-f (%any-to-float b))))))
-            (t (%irr-result (%exp-f (%any-to-float x)) x)))))
+            (t (let ((r (%irr-result (%exp-f (%any-to-float x)) x)))
+                 ;; a finite argument whose exponential is past the format's
+                 ;; range overflows (CLHS 12.1.4.3; EXP.ERROR.4-7) rather than
+                 ;; answering infinity
+                 (if (and (%float-non-finite-p r)
+                          (not (%float-non-finite-p (%any-to-float x))))
+                     (error 'floating-point-overflow :operation 'exp :operands (list x))
+                     r))))))
 
 ;; ABS — strict 1-arg.  (abs 0 0) / (abs 0 nil nil) → PROGRAM-ERROR.
 ;; Body copies the cl-eval.lisp impl (complex magnitude via sqrt; else

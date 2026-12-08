@@ -5927,6 +5927,7 @@
 
 (defun read-sequence (seq stream &rest args)
   "Read elements from STREAM into SEQ. Returns end position."
+  (%require-sequence seq)
   (let* ((%bounds (%rw-seq-bounds args))
          (start (car %bounds))
          (end (cdr %bounds)))
@@ -5972,6 +5973,7 @@
 (defun write-sequence (seq stream &rest args)
   "Write elements from SEQ to STREAM.  CLHS: &KEY START END — see
    %RW-SEQ-BOUNDS for why these are no longer read positionally."
+  (%require-sequence seq)
   (let* ((%bounds (%rw-seq-bounds args))
          (start (car %bounds))
          (end (cdr %bounds)))

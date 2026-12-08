@@ -410,6 +410,7 @@
    inverted test).  Previously the test-not-fn slot was extracted from
    the parse but never used — :test-not silently degraded to default
    EQL, returning the wrong list."
+  (%require-sequence seq)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
          (from-end (cadr parsed))
@@ -852,6 +853,7 @@
    on negative or non-fixnum N."
   (when (and n-arg (cdr n-arg))
     (%program-error "nbutlast: too many arguments"))
+  (%check-list list)
   ;; N is any non-negative INTEGER (a bignum just means "everything"), and
   ;; LIST may be dotted: count its conses (upstream NBUTLAST.4/.7).
   (let ((n (if n-arg (car n-arg) 1)))
@@ -3014,6 +3016,10 @@
      array-wrapper-p check precedes consp so fp/displaced/adjustable
      wrappers route to aset (NOT set-car on the wrapper's cons cell which
      would clobber the fill-pointer)."
+  ;; a package or stream is a tagged cons underneath: storing down its
+  ;; "spine" wrecked it (MAP-INTO.ERROR.1 took the image down)
+  (%require-sequence result)
+  (%require-sequences seqs)
   (let* ((cons-p (and (consp result) (not (array-wrapper-p result))))
          ;; CLHS: (map-into nil …) returns NIL immediately (the empty list
          ;; result has zero capacity).  NIL is not consp, so without this
@@ -3164,6 +3170,7 @@
    an alias of the head observes the removal, as in SBCL/CCL); copies for
    vectors.  Inlined parsing (same as remove) so we don't go through
    apply-of-rest.  :test-not is wrapped into a negated test-fn."
+  (%require-sequence seq)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
          (from-end (cadr parsed))
@@ -3343,6 +3350,7 @@
    :start/:end on lists, vectors, and strings.  We don't truly mutate in
    place (we cons / build a fresh result), which is conformant — DELETE-
    DUPLICATES is permitted to either modify or return a fresh sequence."
+  (%require-sequence seq)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
          (key-fn (cdr parsed))
@@ -3607,6 +3615,7 @@
    of each duplicate group (so the relative order of survivors is the
    order they last appeared). With :from-end t, keeps the FIRST.
    Honors :test, :key. Default :test is inline `eql`."
+  (%require-sequence seq)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
          (key-fn (cdr parsed))
@@ -4183,6 +4192,7 @@
 (defun reduce (fn seq &rest args)
   "Fold FN over SEQ (list or vector). Honors :initial-value, :from-end,
    :start, :end, :key.  Repeated keywords: leftmost wins (CLHS 3.4.1.4.1)."
+  (%require-sequence seq)
   (%check-kw-allowed args '(:initial-value :from-end :start :end :key))
   (let ((init :no-init) (init-given nil)
         (from-end nil) (start 0) (end nil) (key nil)
@@ -4263,7 +4273,8 @@
 (defun reverse (seq)
   (cond
     ((null seq) nil)
-    ((consp seq)
+    ;; %CL-LISTP, not CONSP: a package or stream is a tagged cons underneath
+    ((%cl-listp seq)
      ;; List path (covers ordinary lists + chain-tail wrappers — they
      ;; behave like lists for car/cdr walk; for true wrapper arrays
      ;; we go through %mda-data below).
@@ -4304,7 +4315,9 @@
 (defun nreverse (seq)
   (cond
     ((null seq) nil)
-    ((consp seq)
+    ;; %CL-LISTP, not CONSP: a package is a tagged cons underneath, and
+    ;; reversing it in place wrecked it (NREVERSE.ERROR.1 then ran out of stack)
+    ((%cl-listp seq)
      ;; Destructive list reverse (from prelude).
      (let ((prev nil) (cur seq))
        (loop
@@ -4633,6 +4646,7 @@
   "Return a copy of LIST up to (but not including) OBJ if OBJ is a tail.
    Per CLHS LDIFF: if OBJ isn't a tail (i.e., (tailp OBJ LIST) is false),
    return a copy of LIST including any dotted tail."
+  (%check-list list)
   (let ((result nil) (cur list))
     (loop
       (when (eql cur obj) (return (nreverse result)))

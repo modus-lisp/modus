@@ -12,6 +12,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 
 - `*chunk-chars*`: emissary, operandi
 - `*content-types*`: cl-nostr, cl-transport
+- `*density*`: glass, vessel
 - `*eval-timeout*`: emissary, operandi
 - `*extensions*`: glass-mcclim, warp
 - `*max-chunks*`: emissary, operandi
@@ -71,6 +72,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `canvas-pixels`: scribe, weft
 - `canvas-width`: scribe, weft
 - `cat`: cl-deposits, cl-tor, cl-transport
+- `certificate-subject`: seal, vessel
 - `chacha20-poly1305-decrypt`: natrium, seal
 - `chacha20-poly1305-encrypt`: natrium, seal
 - `chain-hash`: cl-deposits, cl-payments
@@ -192,6 +194,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `int->le`: cl-deposits, cl-tor
 - `int-to-bytes32`: cl-consensus, secp256k1-fast
 - `invoke`: shuttle, warp
+- `jget`: cl-deposits, vessel
 - `json`: cl-deposits, skep
 - `keypair`: cl-nostr, secp256k1-fast
 - `keypair-from-secret`: cl-nostr, secp256k1-fast
@@ -222,7 +225,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `load-identity`: modus, modus-lisp.github.io
 - `load-model`: chord, illatio, mill
 - `load-onnx`: chord, mill
-- `main`: beacon, cl-consensus, cl-deposits, cl-fips, cl-marmot, cl-nostr, cl-payments, cl-sev-snp, cl-tor, ex-nihilo, folio, glass-mcclim, glass-sdl, glass-webrtc, illatio, loom, scribe, shuttle, skep, sqlite-pure, vessel, warren, witness
+- `main`: beacon, cairn, cl-consensus, cl-deposits, cl-fips, cl-marmot, cl-nostr, cl-payments, cl-sev-snp, cl-tor, ex-nihilo, folio, glass-mcclim, glass-sdl, glass-webrtc, illatio, loom, scribe, shuttle, skep, sqlite-pure, stage, vessel, warren, witness
 - `make-canvas`: scribe, weft
 - `make-context`: gesso, illatio, weft
 - `make-decoder`: cassette, reed, reel
@@ -333,7 +336,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `picture-y-offset`: cassette, reel
 - `picture-y-stride`: cassette, reel
 - `play`: spool, vessel
-- `player`: reed, spool, warp
+- `player`: reed, spool, stage, warp
 - `player-duration`: cassette, spool, warp
 - `player-error`: spool, warp
 - `player-p`: reed, spool
@@ -346,6 +349,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `pop-matrix`: modus, modus-lisp.github.io
 - `post`: cl-transport, operandi
 - `print-tensor`: chord, mill
+- `profile`: cl-marmot, vessel
 - `pubkey`: cl-marmot, warp
 - `pubkey->onion`: cl-consensus, cl-tor
 - `pubkey-xonly`: cl-consensus, secp256k1-fast
@@ -594,7 +598,8 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 
 ## cairn
 
-- package `cairn` (cairn/src/packages.lisp): `*merge-ours-label*` `*merge-resolver*` `*merge-theirs-label*` `add` `all-merge-bases` `cat-file` `cat-file-string` `checkout` `clone` `clone-ssh` `commit` `commit-author` `commit-committer` `commit-message` `commit-parents` `commit-summary` `commit-tree` `deflate` `diff` `diff3-merge` `discover-refs` `fetch` `fetch-pack` `fetch-pack-into` `git-exec-handler` `hash-object` `head-commit` `head-ref` `ie-mode` `ie-path` `ie-sha` `index-entry` `index-pack` `index-pack-file` `inflate` `init-repository` `list-refs` `log-commits` `ls-tree` `make-cabinet-backend` `make-host-backend` `make-pagetree-backend` `make-repository-on-backend` `merge` `merge-base` `object-data` `object-type` `objects-to-send` `open-cabinet-repository` `open-pagetree-repository` `open-repository` `parse-commit` `parse-ssh-url` `parse-tree` `print-status` `pull` `push-http` `push-ssh` `reachable-objects` `read-index` `read-object` `receive-pack-stream` `ref-target` `remote-url` `repo-path` `repository` `resolve-ref` `rev-parse` `serve-git` `serve-receive-pack` `serve-upload-pack` `sha1` `sha1-hex` `status` `tree-entries` `tree-entry-mode` `tree-entry-name` `tree-entry-sha` `update-ref` `with-repository` `with-store-transaction` `write-index` `write-object` `write-packfile` `write-tree` `zlib-compress` `zlib-decompress`
+- package `cairn-cli` (cairn/bin/cairn.lisp): `main`
+- package `cairn` (cairn/src/packages.lisp): `*merge-ours-label*` `*merge-resolver*` `*merge-theirs-label*` `add` `all-merge-bases` `cat-file` `cat-file-string` `checkout` `clone` `clone-ssh` `commit` `commit-author` `commit-committer` `commit-message` `commit-parents` `commit-summary` `commit-tree` `deflate` `diff` `diff3-merge` `discover-refs` `fetch` `fetch-pack` `fetch-pack-into` `git-exec-handler` `hash-object` `head-commit` `head-ref` `ie-mode` `ie-path` `ie-sha` `index-entry` `index-pack` `index-pack-file` `inflate` `init-repository` `list-refs` `log-commits` `ls-tree` `make-cabinet-backend` `make-host-backend` `make-pagetree-backend` `make-repository-on-backend` `merge` `merge-base` `object-data` `object-type` `objects-to-send` `open-cabinet-repository` `open-pagetree-repository` `open-repository` `parse-commit` `parse-ssh-url` `parse-tree` `print-status` `pull` `push-http` `push-rejected` `push-ssh` `reachable-objects` `read-index` `read-object` `receive-pack-stream` `ref-target` `remote-url` `repo-path` `repository` `resolve-ref` `rev-parse` `serve-git` `serve-receive-pack` `serve-upload-pack` `sha1` `sha1-hex` `status` `tree-entries` `tree-entry-mode` `tree-entry-name` `tree-entry-sha` `unsafe-path-reason` `unsafe-worktree-path` `update-ref` `with-repository` `with-store-transaction` `write-index` `write-object` `write-packfile` `write-tree` `zlib-compress` `zlib-decompress`
 
 ## cassette
 
@@ -924,6 +929,8 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 ## illatio
 
 - system `illatio` -- Language-model inference in pure Common Lisp: GGUF weights, quantized CPU and Metal kernels, BPE tokenizer, sampler, DeepSeek V4 Flash streamed from the SSD.
+- system `illatio/d3d` -- The dense models (qwen2, qwen3, llama; Q8_0) on Direct3D 11, through vessel's kiln-gpu: load vessel's gpu.lisp (and its Windows host) first.  
+  depends on: `illatio`
 - system `illatio/train` -- Training: GPT-2's forward, backward and AdamW in f32, ported from llm.c's CPU reference.  
   depends on: `illatio`
 - system `illatio/openai` -- OpenAI chat completions computed in this image: chat templates rendered in Lisp, tool calls parsed out of the reply.  
@@ -942,6 +949,8 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 ## kiln
 
 - package `KILN` (kiln/boot/kiln.lisp): `MAIN`
+- package `KILN-RUN` (kiln/boot/run.lisp): `ARGUMENTS` `MAIN` `PATCH` `PATH` `RUN`
+- package `kiln-tv-icon` (kiln/boot/tv-icon.lisp)
 
 ## loom
 
@@ -964,7 +973,6 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - package `modus.image-config` (modus/lib/image-config.lisp): `*knob-reads*` `finalize-image-configuration` `getenv-unrecorded` `image-configuration-text`
 - package `MODUS.UNICODE-NAMES-GEN` (modus/lib/unicode-names-gen.lisp): `UNICODE-NAMES-SOURCE`
 - package `check-source` (modus/mvm/check-source.lisp)
-- package `modus.macho` (modus/mvm/macho-cc.lisp): `compile-shim` `make-shim-object` `read-shim-file` `shim-object`
 - package `modus-int` (modus/mvm/mvm.lisp): `%imm32-signed` `%mvm-resolve-runtime-fn` `*mvm-label-counter*` `*opcode-table*` `*target-68k*` `*target-aarch64*` `*target-i386*` `*target-ppc64*` `*target-riscv32*` `*target-riscv64*` `*target-x86-64*` `+fixnum-shift+` `+frame-enter-sized+` `+frame-legacy-slots+` `+frame-max-slots+` `+mvm-nil+` `+mvm-t+` `+op-acc128+` `+op-add+` `+op-add-checked+` `+op-add-imm+` `+op-adds+` `+op-alloc-array+` `+op-alloc-cons+` `+op-alloc-f32+` `+op-alloc-obj+` `+op-alloc-string+` `+op-alloc-u8+` `+op-and+` `+op-and-imm+` `+op-aref+` `+op-array-len+` `+op-aset+` `+op-atom+` `+op-atomic-xchg+` `+op-beq+` `+op-bge+` `+op-bgt+` `+op-ble+` `+op-blt+` `+op-bne+` `+op-bnnull+` `+op-bnull+` `+op-br+` `+op-break+` `+op-bulk-fill+` `+op-bulk-move+` `+op-bvs+` `+op-call+` `+op-call-ind+` `+op-car+` `+op-cdr+` `+op-cli+` `+op-cmp+` `+op-cmp-imm+` `+op-cons+` `+op-consp+` `+op-dec+` `+op-div+` `+op-f32-load+` `+op-f32-ref+` `+op-f32-set+` `+op-f32-store+` `+op-fadd+` `+op-fcmp+` `+op-fdiv+` `+op-fence+` `+op-fmul+` `+op-fn-addr+` `+op-fp-add+` `+op-fp-box+` `+op-fp-cmp+` `+op-fp-div+` `+op-fp-lane-load+` `+op-fp-lane-store+` `+op-fp-li+` `+op-fp-mov+` `+op-fp-mul+` `+op-fp-op1+` `+op-fp-op2+` `+op-fp-reload+` `+op-fp-spill+` `+op-fp-sub+` `+op-fp-toi+` `+op-fp-unbox+` `+op-fpd-add+` `+op-fpd-box+` `+op-fpd-div+` `+op-fpd-itof+` `+op-fpd-lane-load+` `+op-fpd-lane-store+` `+op-fpd-le+` `+op-fpd-li+` `+op-fpd-lt+` `+op-fpd-mul+` `+op-fpd-scale+` `+op-fpd-sub+` `+op-fpd-unbox+` `+op-fround32+` `+op-fsqrt+` `+op-fsub+` `+op-ftoi+` `+op-gc-check+` `+op-gc-check-n+` `+op-gc-check-r+` `+op-get-cenv+` `+op-get-nargs+` `+op-halt+` `+op-inc+` `+op-io-read+` `+op-io-write+` `+op-itof+` `+op-kernel+` `+op-ldb+` `+op-li+` `+op-li-addr+` `+op-li-const+` `+op-li-taddr+` `+op-load+` `+op-mcgc-collect+` `+op-mod+` `+op-mov+` `+op-mul+` `+op-mul-checked+` `+op-mul26hi+` `+op-mul26lo+` `+op-mul64hi+` `+op-mul64lo+` `+op-mulsplit-hi+` `+op-mulsplit-lo+` `+op-neg+` `+op-nop+` `+op-obj-ref+` `+op-obj-set+` `+op-obj-subtag+` `+op-obj-tag+` `+op-or+` `+op-or-imm+` `+op-percpu-ref+` `+op-percpu-set+` `+op-pop+` `+op-push+` `+op-restore-ctx+` `+op-ret+` `+op-safepoint+` `+op-sap-addr+` `+op-sap-new+` `+op-sap-ref32+` `+op-sap-ref64+` `+op-sap-ref8+` `+op-sap-set32+` `+op-sap-set64+` `+op-sap-set8+` `+op-sar+` `+op-sarv+` `+op-save-ctx+` `+op-set-cenv+` `+op-set-mv-count+` `+op-set-nargs+` `+op-setcar+` `+op-setcdr+` `+op-shl+` `+op-shlv+` `+op-shr+` `+op-sti+` `+op-store+` `+op-sub+` `+op-sub-checked+` `+op-subs+` `+op-tailcall+` `+op-test+` `+op-test-imm+` `+op-trap+` `+op-u8-ref+` `+op-u8-set+` `+op-v4-add+` `+op-v4-div+` `+op-v4-dup+` `+op-v4-dup-lane-load+` `+op-v4-lane-load+` `+op-v4-lane-store+` `+op-v4-mul+` `+op-v4-sub+` `+op-vi-bin+` `+op-vi-dup+` `+op-vi-lane+` `+op-vi-ld+` `+op-vi-movi+` `+op-vi-shift+` `+op-vi-st+` `+op-vi-umov+` `+op-vi-un+` `+op-w32-add+` `+op-w32-and+` `+op-w32-eq+` `+op-w32-from-fix+` `+op-w32-hi16+` `+op-w32-join+` `+op-w32-li+` `+op-w32-lo16+` `+op-w32-load+` `+op-w32-lts+` `+op-w32-ltu+` `+op-w32-mul+` `+op-w32-mulhu+` `+op-w32-not+` `+op-w32-or+` `+op-w32-rotl+` `+op-w32-sar+` `+op-w32-shl+` `+op-w32-shr+` `+op-w32-store+` `+op-w32-sub+` `+op-w32-xor+` `+op-write-barrier+` `+op-xor+` `+op-xor-imm+` `+op-yield+` `+tag-cons+` `+tag-fixnum+` `+tag-forward+` `+tag-immediate+` `+tag-object+` `+vreg-v0+` `+vreg-v1+` `+vreg-v10+` `+vreg-v11+` `+vreg-v12+` `+vreg-v13+` `+vreg-v14+` `+vreg-v15+` `+vreg-v2+` `+vreg-v3+` `+vreg-v4+` `+vreg-v5+` `+vreg-v6+` `+vreg-v7+` `+vreg-v8+` `+vreg-v9+` `+vreg-va+` `+vreg-vfp+` `+vreg-vl+` `+vreg-vn+` `+vreg-vpc+` `+vreg-vr+` `+vreg-vsp+` `assemble-kernel-image` `build-image` `compile-source-to-module` `compiled-module` `compiled-module-bytecode` `compiled-module-constant-table` `compiled-module-function-table` `compiled-module-to-mvm-module` `compute-name-hash` `decode-instruction` `decode-instruction-mv` `disassemble-module` `disassemble-mvm` `encode-frame-enter` `encode-instruction` `find-target` `frame-enter-code-p` `frame-enter-nparams` `frame-enter-slots` `function-frame-slots` `function-info` `function-info-bytecode-length` `function-info-bytecode-offset` `function-info-name` `function-info-param-count` `install-68k-translator` `install-aarch64-translator` `install-ppc-translator` `install-riscv-translator` `kernel-image` `kernel-image-boot-code` `kernel-image-entry-point` `kernel-image-image-bytes` `kernel-image-native-code` `list-targets` `make-compiled-module` `make-function-info` `make-mvm-buffer` `make-mvm-buffer-sized` `make-mvm-function-info` `make-mvm-module` `make-opcode-info` `make-target` `mvm-acc128` `mvm-add` `mvm-add-checked` `mvm-adds` `mvm-alloc-array` `mvm-alloc-cons` `mvm-alloc-f32` `mvm-alloc-obj` `mvm-alloc-u8` `mvm-and` `mvm-aref` `mvm-array-len` `mvm-aset` `mvm-atom` `mvm-atomic-xchg` `mvm-beq` `mvm-bge` `mvm-bgt` `mvm-ble` `mvm-blt` `mvm-bne` `mvm-bnnull` `mvm-bnull` `mvm-br` `mvm-break` `mvm-buffer-bytes` `mvm-buffer-labels` `mvm-buffer-position` `mvm-buffer-reserve` `mvm-buffer-take-bytes` `mvm-buffer-used-bytes` `mvm-bulk-fill` `mvm-bulk-move` `mvm-bvs` `mvm-call` `mvm-call-ind` `mvm-car` `mvm-cdr` `mvm-cli` `mvm-cmp` `mvm-cmp-imm` `mvm-compile-all` `mvm-compile-function` `mvm-compile-toplevel` `mvm-cons` `mvm-consp` `mvm-dec` `mvm-define-macro` `mvm-div` `mvm-emit-branch-to-label` `mvm-emit-byte` `mvm-emit-label` `mvm-emit-s16` `mvm-emit-s32` `mvm-emit-u16` `mvm-emit-u32` `mvm-emit-u64` `mvm-f32-load` `mvm-f32-ref` `mvm-f32-set` `mvm-f32-store` `mvm-fadd` `mvm-fcmp` `mvm-fdiv` `mvm-fence` `mvm-fixup-labels` `mvm-fmul` `mvm-fn-addr` `mvm-fp-add` `mvm-fp-box` `mvm-fp-cmp` `mvm-fp-div` `mvm-fp-lane-load` `mvm-fp-lane-store` `mvm-fp-li` `mvm-fp-mov` `mvm-fp-mul` `mvm-fp-op1` `mvm-fp-op2` `mvm-fp-reload` `mvm-fp-spill` `mvm-fp-sub` `mvm-fp-toi` `mvm-fp-unbox` `mvm-fpd-add` `mvm-fpd-box` `mvm-fpd-div` `mvm-fpd-itof` `mvm-fpd-lane-load` `mvm-fpd-lane-store` `mvm-fpd-le` `mvm-fpd-li` `mvm-fpd-lt` `mvm-fpd-mul` `mvm-fpd-scale` `mvm-fpd-sub` `mvm-fpd-unbox` `mvm-fround32` `mvm-fsqrt` `mvm-fsub` `mvm-ftoi` `mvm-function-info` `mvm-function-info-name` `mvm-function-info-name-hash` `mvm-function-info-native-length` `mvm-function-info-native-offset` `mvm-gc-check` `mvm-gc-check-n` `mvm-gc-check-r` `mvm-halt` `mvm-inc` `mvm-interp-test` `mvm-interpret` `mvm-io-read` `mvm-io-write` `mvm-itof` `mvm-kernel` `mvm-ldb` `mvm-li` `mvm-li-const` `mvm-li-halves` `mvm-load` `mvm-make-label` `mvm-mcgc-collect` `mvm-mod` `mvm-module` `mvm-module-bytecode` `mvm-module-constant-table` `mvm-module-function-table` `mvm-module-name` `mvm-module-source-text` `mvm-mov` `mvm-mul` `mvm-mul-checked` `mvm-mul26hi` `mvm-mul26lo` `mvm-mul64hi` `mvm-mul64lo` `mvm-mulsplit-hi` `mvm-mulsplit-lo` `mvm-neg` `mvm-nop` `mvm-obj-ref` `mvm-obj-set` `mvm-obj-subtag` `mvm-obj-tag` `mvm-or` `mvm-percpu-ref` `mvm-percpu-set` `mvm-pop` `mvm-push` `mvm-rdtsc` `mvm-restore-ctx` `mvm-ret` `mvm-run-function` `mvm-safepoint` `mvm-sap-addr` `mvm-sap-new` `mvm-sap-ref32` `mvm-sap-ref64` `mvm-sap-ref8` `mvm-sap-set32` `mvm-sap-set64` `mvm-sap-set8` `mvm-sar` `mvm-sarv` `mvm-save-ctx` `mvm-setcar` `mvm-setcdr` `mvm-shl` `mvm-shlv` `mvm-shr` `mvm-sti` `mvm-store` `mvm-sub` `mvm-sub-checked` `mvm-subs` `mvm-tailcall` `mvm-test` `mvm-test-imm` `mvm-trap` `mvm-u8-ref` `mvm-u8-set` `mvm-v4-add` `mvm-v4-div` `mvm-v4-dup` `mvm-v4-dup-lane-load` `mvm-v4-lane-load` `mvm-v4-lane-store` `mvm-v4-mul` `mvm-v4-sub` `mvm-vi-bin` `mvm-vi-dup` `mvm-vi-lane` `mvm-vi-ld` `mvm-vi-movi` `mvm-vi-shift` `mvm-vi-st` `mvm-vi-umov` `mvm-vi-un` `mvm-w32-add` `mvm-w32-and` `mvm-w32-eq` `mvm-w32-from-fix` `mvm-w32-hi16` `mvm-w32-join` `mvm-w32-li` `mvm-w32-lo16` `mvm-w32-load` `mvm-w32-lts` `mvm-w32-ltu` `mvm-w32-mul` `mvm-w32-mulhu` `mvm-w32-not` `mvm-w32-or` `mvm-w32-rotl` `mvm-w32-sar` `mvm-w32-shl` `mvm-w32-shr` `mvm-w32-store` `mvm-w32-sub` `mvm-w32-xor` `mvm-write-barrier` `mvm-xor` `mvm-yield` `opcode-info` `opcode-info-code` `opcode-info-description` `opcode-info-name` `opcode-info-operands` `read-all-forms` `read-all-forms-with-locations` `register-mvm-bootstrap-macros` `register-target` `tag-fixnum` `target` `target-arg-regs` `target-callee-saved` `target-emit-boot` `target-emit-epilogue` `target-emit-prologue` `target-endianness` `target-features` `target-max-inline-regs` `target-n-phys-regs` `target-name` `target-page-size` `target-reg-map` `target-scratch-regs` `target-spill-offset` `target-translate-fn` `target-vreg-spills-p` `target-vreg-to-phys` `target-word-size` `test-cross-compilation` `test-mvm-compiler` `translate-module-to-native` `write-kernel-image`
 - package `modus.asm` (modus/mvm/packages.lisp): `%seg-begin` `*condition-codes*` `*registers*` `+win-tls-percpu+` `+win-tls-save+` `+win-tls-window+` `al` `bl` `bpl` `cl` `code-buffer-bytes` `code-buffer-position` `dil` `dl` `eax` `ebp` `ebx` `ecx` `edi` `edx` `emit-add-reg-imm` `emit-add-reg-reg` `emit-and-reg-imm` `emit-and-reg-reg` `emit-byte` `emit-bytes` `emit-call` `emit-call-reg` `emit-cmp-reg-imm` `emit-cmp-reg-reg` `emit-int` `emit-jcc` `emit-jmp` `emit-jmp-reg` `emit-label` `emit-label-ref-rel32` `emit-lea` `emit-mov-mem-reg` `emit-mov-reg-imm` `emit-mov-reg-mem` `emit-mov-reg-reg` `emit-nop` `emit-or-reg-imm` `emit-or-reg-reg` `emit-pop` `emit-push` `emit-ret` `emit-s32` `emit-sar-reg-cl` `emit-sar-reg-imm` `emit-shl-reg-cl` `emit-shl-reg-imm` `emit-shr-reg-cl` `emit-shr-reg-imm` `emit-sub-reg-imm` `emit-sub-reg-reg` `emit-test-reg-imm` `emit-test-reg-reg` `emit-u16` `emit-u32` `emit-u64` `emit-xor-reg-imm` `emit-xor-reg-reg` `esi` `esp` `fixup-labels` `label-p` `label-position` `make-code-buffer` `make-label` `r10` `r11` `r12` `r13` `r14` `r15` `r8` `r9` `rax` `rbp` `rbx` `rcx` `rdi` `rdx` `reg-code` `reg-extended-p` `reg-needs-rex-p` `reg-size` `rsi` `rsp` `sil` `spl`
 - package `modus.mvm.trace` (modus/mvm/trace.lisp): `*trace-enabled*` `*trace-output-serial*` `benchmark` `mprofile` `mtime` `mtrace` `reset-profile` `show-profile`
@@ -1175,6 +1183,19 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - package `sqlite-pure.shell` (sqlite-pure/shell/shell.lisp): `help` `main` `toplevel`
 - package `sqlite-pure` (sqlite-pure/src/package.lisp): `+null+` `begin-transaction` `changes` `close-database` `commit` `database-path` `define-aggregate` `define-collation` `define-fts5-function` `define-function` `define-tokenizer` `do-query` `execute` `execute-script` `fts5-api-column-count` `fts5-api-column-size` `fts5-api-column-text` `fts5-api-column-total-size` `fts5-api-instances` `fts5-api-phrase-count` `fts5-api-phrase-size` `fts5-api-row-count` `fts5-api-rowid` `fts5-api-tokenize` `in-transaction-p` `last-insert-rowid` `null-value-p` `open-database` `query` `query-row` `query-value` `rollback` `sqlite-constraint-error` `sqlite-corrupt-error` `sqlite-error` `sqlite-error-code` `sqlite-error-message` `sqlite-error-offset` `sqlite-parse-error` `undefine-function` `with-database` `with-transaction`
 
+## stage
+
+- system `stage` -- A Unity-like game engine backend in portable Common Lisp: game objects and components, transforms, physics, rendering backends, input, audio, animation, particles, glTF and OBJ.  
+  depends on: `json-simple`
+- system `stage/kiln` -- stage on kiln: kiln's GPU (Metal, Direct3D) draws, its window's events are the input, kiln-sound plays. Load into a kiln image after vessel's gpu.lisp, sound.lisp and gamepad.lisp.  
+  depends on: `stage`
+- system `stage/demo` -- stage's playground: a physics playground walked through in the first person (demo/playground.lisp).  
+  depends on: `stage`
+- package `stage-demo` (stage/demo/playground.lisp): `*score*` `ball` `goal` `main` `make-playground` `player`
+- package `stage-kiln` (stage/kiln/kiln.lisp): `*shader-hlsl*` `*shader-msl*` `decode-event` `kiln-audio` `kiln-backend` `kiln-platform` `make-kiln-backend` `start-kiln`
+- package `stage-cli` (stage/src/cli.lisp): `main` `render-file`
+- package `stage` (stage/src/package.lisp)
+
 ## stave
 
 - package `stave` (stave/src/packages.lisp): `*default-model*` `*model-catalogue*` `*model-dir*` `align-words` `available-models` `best-hypothesis` `compute-features` `decode-features` `decode-features-beam` `decode-state` `ds-hyp` `encode-chunk` `ensure-recognizer` `fbank` `fbank-frames-ready` `fbank-num-frames` `fetch-model` `file-features` `hyp-log-prob` `hyp-ys` `hypothesis` `lexicon` `listener` `listener-done` `listener-feed` `listener-finish` `listener-level` `listener-reset` `listener-seconds` `listener-text` `listener-transcript` `load-lexicon` `load-recognizer` `make-fbank` `make-fft-plan` `make-listener` `make-word-prior` `power-spectrum` `read-wav` `recognize-file` `recognize-samples` `recognizer` `recognizer-error` `search-chunk` `sentence-case` `start-decoding` `tokens-text` `wav-error` `word-error-rate` `word-known-p` `word-list` `word-prefix-p`
@@ -1192,17 +1213,26 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - system `vessel` -- What runs in a modus-lisp image: the device app, kiln's desktop, and the per-device glue (phones, the Raspberry Pi Zero 2 W, a 68k Macintosh).
 - system `vessel/test` -- vessel's offline tests: the event log (src/klog.lisp), with no relay.  
   depends on: `cl-nostr`
+- package `modus.macho` (vessel/host/build/macho-cc.lisp): `compile-shim` `make-shim-object` `read-shim-file` `shim-object`
+- package `modus.macho-sign` (vessel/host/build/macho-sign.lisp): `certificate-subject` `certificate-validity` `entitlements-der-blob` `plist-xml` `profile` `profile-get` `sign-bundle` `sign-file` `sign-macho`
+- package `vessel-android` (vessel/src/android-host.lisp): `*density*` `*root*` `frames` `host-call` `install-bridge` `open-host` `screenshot-events`
+- package `modus-jni` (vessel/src/android-jni.lisp): `*jni-trace*` `+activity+` `jcall` `jfree` `jget` `jnew` `jni-error` `jni-error-message` `jpoll` `jproxy` `jref` `jref-id` `jref-p` `jset` `jstring-of` `sys-mmap` `ui-reply` `ui-send` `ui-write-all`
+- package `app-windows-test-png` (vessel/src/app-windows-test-png.lisp): `write-test-png`
+- package `app-windows-test` (vessel/src/app-windows-test.lisp)
+- package `app-windows-win32-test` (vessel/src/app-windows-win32-test.lisp)
 - package `kiln-browser` (vessel/src/browser.lisp): `browser-app`
 - package `kiln-camera` (vessel/src/camera.lisp): `camera-close` `camera-folder` `camera-frame` `camera-names` `camera-open` `camera-photo` `camera-preview` `camera-record` `camera-stop`
+- package `compute-test` (vessel/src/compute-windows-test.lisp)
 - package `kiln-config` (vessel/src/config.lisp): `*config-path*` `*resolve-nip05*` `config-value` `load-config` `run-tui` `save-config`
 - package `kiln-ble` (vessel/src/darwin-ble.lisp)
-- package `kiln-c` (vessel/src/darwin-c.lisp): `c-alloc` `c-block` `c-block-release` `c-block-ring` `c-call` `c-call-block` `c-call-main` `c-callback` `c-callback-block` `c-closure-block` `c-closure-free` `c-constant-block` `c-copy-in` `c-copy-out` `c-free` `c-library` `c-pairs` `c-ref` `c-ref-u32` `c-ref-u8` `c-ring-take` `c-sections` `c-set` `c-string` `c-symbol` `c-variable` `forget-process` `make-ring-reader` `objc-callback-method` `objc-class` `objc-define-class` `objc-define-recorder-class` `objc-recorder` `objc-recorder-answer` `objc-recorder-ring` `objc-release` `objc-release-recorded` `objc-retain` `objc-sel` `objc-send` `objc-send-main` `objc-send-super` `objc-string` `serve-callbacks` `ui-root-view` `wait-frame-serving` `with-autorelease-pool`
+- package `kiln-c` (vessel/src/darwin-c.lisp): `c-alloc` `c-block` `c-block-invoke` `c-block-release` `c-block-ring` `c-call` `c-call-block` `c-call-main` `c-callback` `c-callback-block` `c-closure-block` `c-closure-free` `c-constant-block` `c-copy-in` `c-copy-out` `c-free` `c-library` `c-pairs` `c-ref` `c-ref-cgfloat` `c-ref-ptr` `c-ref-u32` `c-ref-u8` `c-ring-take` `c-sections` `c-set` `c-set-ptr` `c-string` `c-symbol` `c-variable` `c-word` `cgfloat` `forget-process` `make-ring-reader` `objc-callback-method` `objc-class` `objc-constant-methods` `objc-define-class` `objc-define-recorder-class` `objc-recorder` `objc-recorder-answer` `objc-recorder-ring` `objc-release` `objc-release-recorded` `objc-retain` `objc-sel` `objc-send` `objc-send-main` `objc-send-super` `objc-string` `serve-callbacks` `ui-root-view` `wait-frame-serving` `with-autorelease-pool`
 - package `kiln-host` (vessel/src/darwin-host.lisp): `active-p` `copy-text` `take-opened`
+- package `kiln-sign` (vessel/src/darwin-sign.lisp): `identity-signer` `sign-app` `sign-exe` `signing-chain` `signing-identity`
 - package `kiln-ui` (vessel/src/darwin-ui.lisp): `install`
 - package `kiln-browser` (vessel/src/desk-browser.lisp): `browser-app`
 - package `kiln-files` (vessel/src/files.lisp): `files-app`
 - package `kiln-pad` (vessel/src/gamepad.lisp): `*dead-zone*` `pad-axis` `pad-button` `pad-count` `pad-light` `pad-name` `pad-read` `pad-rumble`
-- package `kiln-gpu` (vessel/src/gpu.lisp): `floats` `gpu-bind` `gpu-bind-texture` `gpu-buffer` `gpu-constants` `gpu-cull` `gpu-depth` `gpu-draw` `gpu-draw-indexed` `gpu-free` `gpu-headroom` `gpu-indices` `gpu-language` `gpu-pass-begin` `gpu-pass-end` `gpu-pipeline` `gpu-print` `gpu-shader` `gpu-texture` `gpu-use` `gpu-view` `gpu-view-hdr` `gpu-view-size` `gpu-write` `with-gpu-pass`
+- package `kiln-gpu` (vessel/src/gpu.lisp): `floats` `gpu-bind` `gpu-bind-texture` `gpu-buffer` `gpu-compute` `gpu-compute-begin` `gpu-compute-end` `gpu-constants` `gpu-cull` `gpu-depth` `gpu-dispatch` `gpu-draw` `gpu-draw-indexed` `gpu-free` `gpu-headroom` `gpu-index-bits` `gpu-indices` `gpu-language` `gpu-pass-begin` `gpu-pass-end` `gpu-pipeline` `gpu-print` `gpu-read` `gpu-scissor` `gpu-shader` `gpu-storage` `gpu-texture` `gpu-use` `gpu-view` `gpu-view-hdr` `gpu-view-size` `gpu-viewport` `gpu-write` `with-gpu-compute` `with-gpu-pass`
 - package `kiln-hello3d-watch` (vessel/src/hello3d-watch.lisp): `run`
 - package `hello3d` (vessel/src/hello3d.lisp): `main`
 - package `kiln-native` (vessel/src/ios-native.lisp): `app-alert` `app-alert-action` `app-alert-field` `app-alert-show` `app-bar-button` `app-bar-button-enable` `app-bar-menu` `app-bar-menu-set` `app-browser` `app-browser-hex-part` `app-browser-hex-total` `app-browser-pop-to` `app-browser-preview` `app-browser-preview-close` `app-browser-preview-views` `app-browser-push` `app-browser-set-path` `app-browser-subtitle` `app-choose-folder` `app-compose` `app-copy` `app-documents` `app-file-stamp` `app-folder-path` `app-form` `app-form-button` `app-form-field` `app-form-note` `app-form-show` `app-image-jpeg` `app-invoice` `app-invoice-status` `app-nav-dismiss` `app-nav-new` `app-nav-present` `app-nav-root` `app-orientation` `app-path-title` `app-pick-file` `app-pop` `app-preview` `app-push` `app-resolve` `app-screen` `app-set-mtime` `app-set-title` `app-share-file` `app-show` `app-status` `app-table` `app-table-actions` `app-table-append` `app-table-empty` `app-table-info` `app-table-loading` `app-table-menu` `app-table-options` `app-table-order` `app-table-placeholder` `app-table-readme` `app-table-refresh` `app-table-refresh-end` `app-table-scroll-end` `app-table-set` `app-theme` `app-thumbnail` `app-utc-offset` `ble-send` `ble-start` `ble-stop` `on-event`
@@ -1218,13 +1248,15 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - package `kiln-mac-ui` (vessel/src/mac-ui.lisp): `active-p` `defui`
 - package `kiln-mac` (vessel/src/mac-window.lisp): `dock-badge` `dock-bounce` `gesture-event` `glass-button` `glass-panel` `menu` `menu-check` `menu-enable` `menu-item` `menu-separator` `new-window` `on-app-state` `on-drop` `on-open` `on-quit` `on-window-close` `on-window-resize` `print-window` `status-item` `status-title` `window-chrome` `window-fullscreen` `window-hide` `window-min-size` `window-pointer-lock` `window-pointer-shape` `window-remember` `window-retitle` `window-show` `window-size` `window-title`
 - package `kiln-mic` (vessel/src/microphone.lisp): `mic-dropped` `mic-level` `mic-read` `mic-start` `mic-state` `mic-stop` `mic-waiting`
-- package `kiln-motion` (vessel/src/motion.lisp): `device-attitude` `device-motion` `device-recenter`
+- package `kiln-motion` (vessel/src/motion.lisp): `device-attitude` `device-heading` `device-motion` `device-recenter`
 - package `kiln-native-video` (vessel/src/native-video.lisp): `*native-video*` `*native-video-max*` `native-video-available-p`
 - package `kiln-notify` (vessel/src/notify.lisp): `notify` `notify-ask` `notify-badge` `notify-permission`
 - package `kiln-media` (vessel/src/now-playing.lisp): `follow-player` `now-playing` `now-playing-clear` `on-media`
 - package `kiln-operandi` (vessel/src/operandi.lisp): `ask-text` `compose` `operandi-app`
+- package `vessel-qr` (vessel/src/qr.lisp): `qr-matrix`
 - package `kiln-sound` (vessel/src/sound.lisp): `*cushion*` `*master*` `*rate*` `place` `play` `pluck` `sound-open` `sound-pump` `spatial-head` `spatial-head-attitude` `spatial-head-permission` `spatial-head-recenter` `spatial-listener` `spatial-open` `spatial-place` `spatial-stop` `spatial-voice` `spatial-volume` `tone` `voice-set` `voice-stop`
 - package `kiln-speech` (vessel/src/speech.lisp): `ear-busy-p` `file-said` `hear-file` `install-platform-speech` `normalize` `platform-ear` `platform-voice` `round-trip` `say-to-file`
+- package `storybook-android-test` (vessel/src/storybook-android-test.lisp)
 - package `kiln-watch-storybook` (vessel/src/watch-storybook.lisp): `close-watch-storybook` `watch-storybook`
 - package `vessel-windows` (vessel/src/win-host.lisp): `*dpi*` `*hwnd*` `host-init` `install-bridge` `load-widgets` `open-window`
 - package `kiln-zero-boot` (vessel/src/zero-boot.lisp): `boot-main` `net-start` `report` `report-text` `set-ca-pem` `status`
@@ -1235,9 +1267,10 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - package `kiln-zero-rfb` (vessel/src/zero-rfb.lisp): `*rfb-port*` `rfb-start` `rfb-status` `rfb-stop` `rfb-take-events`
 - package `kiln-zero-rfbs` (vessel/src/zero-rfbs.lisp): `*rfbs-port*` `rfbs-start` `rfbs-status` `rfbs-stop`
 - package `kiln-zero-shell` (vessel/src/zero-shell.lisp): `install`
-- package `kiln-zero-ssh` (vessel/src/zero-ssh.lisp): `*ssh-identity*` `net-up` `ssh-install` `ssh-pubkey` `ssh-run`
+- package `kiln-zero-ssh` (vessel/src/zero-ssh.lisp): `*ssh-identity*` `net-up` `ssh-install` `ssh-poll` `ssh-pubkey` `ssh-run`
 - package `mkvol` (vessel/tools/mac68k/period-lisps/mkvol.lisp)
 - package `mac68k-prof` (vessel/tools/mac68k/prof/prof-common.lisp)
+- package `sprd-lzma` (vessel/tools/nokia/sprd-lzma.lisp): `sprd-lzma-compress`
 
 ## warp
 

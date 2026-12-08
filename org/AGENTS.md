@@ -63,6 +63,7 @@ the result to modus.
 | git (clone, fetch, packs, objects) | `cairn` | `fetch-pack-into`, `stream-object` |
 | FAT32 | `fs-fat` | `fat32-open-output` / `-write-output` / `-close-output`, `fat32-read-into` |
 | Apple disk and file formats: the partition map, HFS, resource forks, MacBinary, AppleDouble, DiskCopy 4.2 and NDIF images, PackBits, Mac Roman (BinHex still to come) | `fs-apple` | `apm-read`, `apm-write-ddm`, `apm-write-map`, `apm-boot-checksum`; `hfs-read`, `hfs-write` (volumes as `hfs-folder` / `hfs-file` trees; `hfs-ref`, `hfs-set`, `hfs-paths`); `resource-fork-read` / `-write`; `macbinary-read` / `-write`; `appledouble-read` / `-write`; `diskcopy42-read`, `ndif-read`; `packbits`, `unpackbits`; `mac-roman-encode` / `-decode` |
+| 3D: vectors, quaternions, matrices, rays and bounds; scenes of game objects and components; rigid-body physics, raycasts; a software rasterizer; glTF 2.0 and OBJ import | `stage` | `vec3`, `quat-*`, `mat4-*`, `make-scene`, `make-game-object`, `add-component`, `defcomponent`, `rigidbody`, `raycast`, `make-raster-backend`, `render-scene`, `load-gltf`, `load-obj`; on a screen through kiln's GPU with `stage/kiln` |
 | hex, base64, UTF-8 | **moving to `natrium`** | until that lands, check `natrium/src/util.lisp` and say which copy you used |
 
 **Not ironclad, not chipz.** No repo in the org depends on either since November 2026:

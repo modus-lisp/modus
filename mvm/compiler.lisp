@@ -20213,9 +20213,10 @@
    (CAR CELL-NAME).  LOCAL-NAMES and CELL-NAMES are parallel lists.
    Used by compile-flet's capture-aware transform to retarget intra-FLET
    calls to the heap-cell-stored lambda closures.
-   Skips inside QUOTE forms.  Shadows any LOCAL-NAME re-bound by an inner
-   LAMBDA/LET/LET*/FLET/LABELS so a parameter named the same as an outer
-   local FLET function still resolves correctly."
+   Skips inside QUOTE forms.  Shadows any LOCAL-NAME re-bound as a function by
+   an inner FLET/LABELS/MACROLET.  A variable of the same name -- a LAMBDA's or
+   a local function's parameter, a LET's -- does not shadow it: (F F) there
+   still calls the outer local F with the variable."
   (cond
     ((null form) nil)
     ((atom form) form)
@@ -20281,28 +20282,18 @@
               (and (integerp op) (= op 402801909)))  ; FUNCTION
           (let ((arg (cadr form)))
             (cond
-              ;; (function (lambda ...)) — walk inside the lambda's body,
-              ;; shadowing any local-names re-bound by the lambda params.
+              ;; (function (lambda ...)) — walk inside the lambda's body.  Its
+              ;; parameters are variables: they shadow no local function, so a
+              ;; parameter F and a call (F ...) in the body are both kept apart.
               ((and (consp arg)
                     (or (and (symbolp (car arg))
                              (name-eq (car arg) "LAMBDA"))
                         (and (integerp (car arg))
                              (= (car arg) 80380232))))  ; LAMBDA
-               (let* ((params (cadr arg))
-                      (pnames (if (consp params)
-                                  (remove-if-not #'symbolp params)
-                                  nil))
-                      (filtered (loop for n in local-names
-                                      for c in cell-names
-                                      unless (member n pnames :test #'name-equal)
-                                      collect (cons n c)))
-                      (new-locals (mapcar #'car filtered))
-                      (new-cells  (mapcar #'cdr filtered)))
-                 `(function (lambda ,params
-                              ,@(mapcar (lambda (f)
-                                          (%flet-rewrite-calls
-                                           f new-locals new-cells))
-                                        (cddr arg))))))
+               `(function (lambda ,(cadr arg)
+                            ,@(mapcar (lambda (f)
+                                        (%flet-rewrite-calls f local-names cell-names))
+                                      (cddr arg)))))
               ;; (function NAME) — NAME is a local FLET function name?
               ((and (symbolp arg)
                     (member arg local-names :test #'name-equal))
@@ -20311,21 +20302,14 @@
                                  when (name-equal n arg) return c)))
                  `(car ,cell)))
               (t form))))
-         ;; (lambda (params...) body...) — walk body with shadow
+         ;; (lambda (params...) body...) — walk the body; the parameters are
+         ;; variables and shadow no local function (as above)
          ((or (and (symbolp op) (name-eq op "LAMBDA"))
               (and (integerp op) (= op 80380232)))  ; LAMBDA
-          (let* ((params (cadr form))
-                 (pnames (if (consp params) (remove-if-not #'symbolp params) nil))
-                 (filtered (loop for n in local-names
-                                 for c in cell-names
-                                 unless (member n pnames :test #'name-equal)
-                                 collect (cons n c)))
-                 (new-locals (mapcar #'car filtered))
-                 (new-cells  (mapcar #'cdr filtered)))
-            `(lambda ,params
-               ,@(mapcar (lambda (f)
-                           (%flet-rewrite-calls f new-locals new-cells))
-                         (cddr form)))))
+          `(lambda ,(cadr form)
+             ,@(mapcar (lambda (f)
+                         (%flet-rewrite-calls f local-names cell-names))
+                       (cddr form))))
          ;; Nested FLET / LABELS — function names declared here SHADOW
          ;; outer FLET names of the same name.  Drop the shadowed names
          ;; from the local→cell map before walking inside; only the outer
@@ -20346,28 +20330,19 @@
                  (new-locals (mapcar #'car filtered))
                  (new-cells  (mapcar #'cdr filtered))
                  ;; Each def's body is in scope of all the def names for
-                 ;; LABELS (mutual recursion), but only its params + outer
-                 ;; for FLET.  Both cases shadow OUTER same-named locals.
+                 ;; LABELS (mutual recursion), but only of the outer ones for
+                 ;; FLET; both shadow OUTER same-named locals here.  Its
+                 ;; parameters are variables, which shadow no function.
+                 (labels-p (or (and (symbolp op) (name-eq op "LABELS")) (eql op 417505106)))
+                 (def-locals (if labels-p new-locals local-names))
+                 (def-cells (if labels-p new-cells cell-names))
                  (rewritten-defs
                   (mapcar (lambda (def)
                             (if (and (consp def) (consp (cdr def)))
-                                (let* ((dname (car def))
-                                       (dparams (cadr def))
-                                       (dpnames (if (consp dparams)
-                                                    (remove-if-not #'symbolp dparams)
-                                                    nil))
-                                       (def-filtered (loop for n in new-locals
-                                                           for c in new-cells
-                                                           unless (member n dpnames
-                                                                          :test #'name-equal)
-                                                           collect (cons n c)))
-                                       (def-locals (mapcar #'car def-filtered))
-                                       (def-cells  (mapcar #'cdr def-filtered)))
-                                  `(,dname ,dparams
-                                           ,@(mapcar (lambda (f)
-                                                       (%flet-rewrite-calls
-                                                        f def-locals def-cells))
-                                                     (cddr def))))
+                                `(,(car def) ,(cadr def)
+                                  ,@(mapcar (lambda (f)
+                                              (%flet-rewrite-calls f def-locals def-cells))
+                                            (cddr def)))
                                 def))
                           defs)))
             `(,op ,rewritten-defs

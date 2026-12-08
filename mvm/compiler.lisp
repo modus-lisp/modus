@@ -463,6 +463,12 @@
    the helper would invalidate.  User code (the JIT) is where unbounded
    non-allocating loops live.")
 
+(defparameter *bare-safepoints* nil
+  "With *PARK-SAFEPOINTS*: SAFEPOINTs without *TLS-WINDOW*.  The bare PowerPC
+   Mac sets both at boot (build-cl-repl-common %PPCMAC-BOOT-PAYLOAD), so what
+   is compiled at run time -- the payload, the REPL's forms -- can be
+   preempted at its loop back-edges (net/ppcmac-threads.lisp).")
+
 (defun %note-raw-words ()
   "This function computes or holds a raw (untagged) machine word: its loops
    must not park (see *PARK-SAFEPOINTS*)."
@@ -488,8 +494,8 @@
         (:yield (setq yields t))))
     ;; *TLS-WINDOW* too: only the hosted threaded images (x86-64, AArch64)
     ;; have it on, and a DDC rebuild of another target from them resets it.
-    (if (or raw (and yields *park-safepoints* *tls-window*))
-        (let ((park (and *park-safepoints* *tls-window* (not raw))) (out nil))
+    (if (or raw (and yields *park-safepoints* (or *tls-window* *bare-safepoints*)))
+        (let ((park (and *park-safepoints* (or *tls-window* *bare-safepoints*) (not raw))) (out nil))
           (dolist (insn ir)
             (case (car insn)
               (:raw-mark nil)

@@ -13,6 +13,13 @@
 
 (in-package :modus.mvm)
 
+;;; THE INTERPRETER'S SAFEPOINT.  A :SAFEPOINT (compiler.lisp *PARK-SAFEPOINTS*:
+;;; a loop back-edge of a function that holds no raw word) calls this.  Nothing
+;;; here; the bare PowerPC Mac's threads (net/ppcmac-threads.lisp) replace it
+;;; with the time-slice check, so a long form typed at a REPL is preempted.
+(declaim (overridable %interp-safepoint))
+(defun %interp-safepoint () nil)
+
 ;;; Forward references to specials defined later: *MVM-LAST-MV* at the bottom
 ;;; of this file; *SYMBOL-FUNCTION-TABLE* in the image bridge source
 ;;; (cl-eval.lisp), which is not host-loaded here.  Declaring them special up
@@ -3874,7 +3881,7 @@
                    (setf pc npc)))))
 
           (#.+op-yield+ nil) ; preemption: no-op
-          (#.+op-safepoint+ nil) ; a YIELD that may park: no-op here too
+          (#.+op-safepoint+ (%interp-safepoint)) ; a YIELD that may park: the bare Mac preempts here
 
           ;; REAL memory and a REAL exchange -- see the MEM-READ-BYTE block
           ;; above.  This arm was the last opcode still keying

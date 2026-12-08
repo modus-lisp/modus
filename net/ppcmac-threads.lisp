@@ -29,9 +29,21 @@
 ;;;; and restored at every switch.  Any other special a thread binds is seen by
 ;;;; the others while it is bound.
 ;;;;
+;;;; PREEMPTION.  A spawned thread (CO-SPAWN's PREEMPT, T by default) gets a
+;;;; time slice: the switch to it writes a deadline (TBL's low 29 bits, +10 ms)
+;;;; to #x07240FF4, and a SAFEPOINT -- a loop back-edge, in code compiled at run
+;;;; time, of a function holding no raw word -- yields past it: native code by
+;;;; translate-ppc's PPC-EMIT-PREEMPT-CHECK (calling %CO-PREEMPT), interpreted
+;;;; code by %INTERP-SAFEPOINT.  Thread 0, the desk, gets deadline 0: it yields
+;;;; only where it did.  The image's own (AOT) code has no safepoints, so the
+;;;; net stack and the runtime are never preempted.  (CO-PREEMPTION NIL) turns
+;;;; it off.  No interrupts are involved.
+;;;;
 ;;;; MEMORY (boot/boot-ppcmac.lisp's map; DBAT0, cacheable):
 ;;;;   #x07240000            the parked table: count, then (save area, stack top)
+;;;;   #x07240FEC            1 while preemption is on (CO-PREEMPTION)
 ;;;;   #x07240FF0            1 once CO-INIT has run
+;;;;   #x07240FF4            the running thread's deadline (0: none), zeroed at boot
 ;;;;   #x07241000 + 4K*i     thread i's save area (+PPC-CO-SAVE-BYTES+, 2.2 KB)
 ;;;;   #x07260000 + 128K*(i-1)  thread i's handler-frame extension (4096 frames)
 ;;;;   [#x01800000 + 4M*(i-1), +4M)  thread i's stack (i = 1..4): between the
@@ -55,6 +67,7 @@
 (defvar *co-tops*)           ; per thread: its stack top
 (defvar *co-saved*)          ; per thread: its specials' values while parked
 (defvar *co-specials*)
+(defvar *co-preempt*)        ; per thread: T when its time slices end
 
 (defun %co-special-names ()
   "The specials a thread keeps of its own, by name: they live in COMMON-LISP,
@@ -104,6 +117,9 @@
     (setq *co-fns* (make-array (%co-max) :initial-element nil))
     (setq *co-tops* (make-array (%co-max) :initial-element 0))
     (setq *co-specials* (%co-special-list))
+    (setq *co-preempt* (make-array (%co-max) :initial-element nil))
+    (setf (mem-ref #x07240FF4 :u32) 0)
+    (setf (mem-ref #x07240FEC :u32) 1)
     (setq *co-saved* (make-array (%co-max) :initial-element nil))
     (dotimes (i (%co-max))
       (setf (svref *co-saved* i) (make-array (length *co-specials*) :initial-element nil)))
@@ -159,6 +175,7 @@
     (%co-park-table j)
     (setf (mem-ref #x10000058 :u32) (svref *co-tops* j))
     (setq *co-current* j)
+    (%co-arm j)
     (%co-restore-specials j)
     (%co-switch-1 (%co-area i) (%co-area j))
     ;; resumed: whoever switched here restored ours and set *CO-CURRENT*
@@ -169,6 +186,40 @@
     (dotimes (k (%co-max) i)
       (setq j (if (< (+ j 1) (%co-max)) (+ j 1) 0))
       (when (and (/= j i) (= (svref *co-state* j) 1)) (return j)))))
+
+;; the deadline word's arithmetic: TBL's low 29 bits (%TIMEBASE-RAW), mod 2^29
+(defun %co-slice ()
+  "Timebase ticks in a time slice, 10 ms (+PPC-MAC-TB-RATE+ holds rate >> 16, tagged)."
+  (max 1 (floor (* (ash (mem-ref #x07F80118 :u32) -1) 65536) 100)))
+
+(defun %co-arm (j)
+  "Thread J is about to run: its deadline, or 0 when it is not preempted."
+  (setf (mem-ref #x07240FF4 :u32)
+        (if (and (= (mem-ref #x07240FEC :u32) 1) (svref *co-preempt* j))
+            (let ((d (logand (+ (%timebase-raw) (%co-slice)) #x1FFFFFFF)))
+              (if (= d 0) 1 d))
+            0)))
+
+(defun %co-due-p ()
+  (let ((d (mem-ref #x07240FF4 :u32)))
+    (and (/= d 0) (not (logbitp 28 (logand (- (%timebase-raw) d) #x1FFFFFFF))))))
+
+(defun %co-preempt ()
+  "A safepoint found the time slice over: the next thread's turn, then a fresh
+   slice (also when there was nobody to switch to)."
+  (co-yield)
+  (when (%co-active-p) (%co-arm *co-current*))
+  nil)
+
+;; the interpreter's seam (mvm/interp.lisp): a SAFEPOINT in interpreted code
+(defun %interp-safepoint ()
+  (when (%co-due-p) (%co-preempt)))
+
+(defun co-preemption (on)
+  "Turn preemption on or off; the new setting applies from the next switch."
+  (setf (mem-ref #x07240FEC :u32) (if on 1 0))
+  (unless on (setf (mem-ref #x07240FF4 :u32) 0))
+  (and on t))
 
 (defun co-yield ()
   "Let the next live thread run; back here when its turn comes round.  Free
@@ -189,9 +240,10 @@
         (setf (mem-ref #x07240FF8 :u32) (logand (get-internal-real-time) #x3FFFFFFF)))))
   nil)
 
-(defun co-spawn (fn)
-  "Run FN in a new thread, at once; this one resumes at its next turn.  The
-   thread's number, or NIL when all are in use."
+(defun co-spawn (fn &optional (preempt t))
+  "Run FN in a new thread, at once; this one resumes at its next turn.  With
+   PREEMPT (the default) the thread is preempted when its time slice is over.
+   The thread's number, or NIL when all are in use."
   (co-init)
   (let ((k nil))
     (dotimes (i (%co-max))
@@ -199,6 +251,7 @@
     (when k
       (let ((parent *co-current*))
         (setf (svref *co-fns* k) fn)
+        (setf (svref *co-preempt* k) (and preempt t))
         (setf (svref *co-state* k) 1)
         (setf (svref *co-tops* k) (%co-stack-top-of k))
         (setf (mem-ref (%co-stack-low k) :u32) #x0CA4A121)
@@ -206,6 +259,7 @@
         (%co-park-table k)
         (setf (mem-ref #x10000058 :u32) (%co-stack-top-of k))
         (setq *co-current* k)
+        (%co-arm k)
         (%co-start (%co-area parent) (%co-stack-top-of k))
         k))))
 

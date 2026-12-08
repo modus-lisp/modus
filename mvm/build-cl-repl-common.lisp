@@ -1032,6 +1032,13 @@
           (let ((a (+ fb (* (+ (- h 24) r) lb))))
             (do ((x x0 (+ x 1))) ((>= x x1)) (setf (mem-ref (+ a x) :u8) ink))))))))
 (defun %ppcmac-boot-payload ()
+  ;; what is compiled from here on -- the payload, the REPL's forms -- gets
+  ;; SAFEPOINTs at its loop back-edges (compiler.lisp *BARE-SAFEPOINTS*), where
+  ;; net/ppcmac-threads.lisp preempts; the deadline word starts clear (real RAM
+  ;; is not zeroed)
+  (setf (mem-ref #x07240FF4 :u32) 0)
+  (setq *park-safepoints* t)
+  (setq *bare-safepoints* t)
   (let ((a #x04800000))
     (unless (boundp (quote *fasl-mem*)) (setq *fasl-mem* nil))
     (when (and (= (mem-ref a :u16) #x4D44) (= (mem-ref (+ a 2) :u16) #x504C))

@@ -126,7 +126,13 @@
       (eql (car obj) 7770003)
       nil))
 
-(defun %rt-data (rt) (cdr rt))
+(defun %rt-data (rt)
+  ;; Every readtable accessor comes through here.  Other objects are tagged
+  ;; conses too (a package is one), so without the check (SETF (READTABLE-CASE
+  ;; <package>) :UPCASE) wrote into the package's own data vector.
+  (unless (readtablep rt)
+    (error 'type-error :datum rt :expected-type 'readtable))
+  (cdr rt))
 (defun readtable-case (rt) (aref (%rt-data rt) 0))
 (defun %set-readtable-case (rt val)
   (aset (%rt-data rt) 0 val)

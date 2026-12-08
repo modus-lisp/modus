@@ -5513,7 +5513,8 @@
     ;; the words directly, which is what this test always meant.
     ((let* ((base (logand (mem-ref #x10000160 :u64) -2))
             (end  (logand (mem-ref #x10000168 :u64) -2))
-            (xs   (logand x -2)))
+            ;; Raw word op: X is any object, not an integer.
+            (xs   (%word-logand x -2)))
        (and (> base 0) (>= xs base) (< xs end))) t)
     ((characterp x) nil)
     ((stringp x) nil)

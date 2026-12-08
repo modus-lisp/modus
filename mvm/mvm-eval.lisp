@@ -264,6 +264,35 @@
    %jit-translate-page-1 — such a module is INTERPRETED, so every quoted
    constant is read live out of *e2-const-pool* by op-LI-CONST.")
 
+(defvar *jit-name-map* nil
+  "NIL: off (the default; in an image an unbound variable reads as off too).  Otherwise (:ON . ENTRIES), ENTRIES
+   a list of (ADDRESS . NAME), newest first, one for every function the runtime JIT compiles -- the names a
+   sampling profiler needs for the JIT arena, which no build symbol map covers.  Turn it on before the code of
+   interest is loaded: (%jit-name-map-start).  %JIT-NAME-MAP-WRITE writes it out.")
+
+(defun %jit-name-map-start () (setq *jit-name-map* (list :on)))
+
+(defun %jit-name-map-note (base ft-list fn-map)
+  "Record the native address of each function of a module just compiled at BASE (aarch64: FN-MAP is keyed by
+   the MVM offset FT-LIST's (NAME MVM-OFFSET LENGTH) entries carry)."
+  (when (and (boundp (quote *jit-name-map*)) (consp *jit-name-map*))
+    (dolist (e ft-list)
+      (let ((off (gethash (cadr e) fn-map)))
+        (when off (setf (cdr *jit-name-map*) (cons (cons (+ base off) (car e)) (cdr *jit-name-map*))))))))
+
+(defun %jit-name-map-write (path)
+  "Write the JIT name map to PATH in MODUS_SYMMAP's form (hex address, size, 0, name; tab-separated), each
+   function's size the distance to the next one compiled after it (4096 for the last); the count written."
+  (let* ((entries (and (boundp (quote *jit-name-map*)) (consp *jit-name-map*) (cdr *jit-name-map*)))
+         (v (sort (copy-list entries) (function <) :key (function car)))
+         (n 0))
+    (with-open-file (s path :direction :output :if-exists :supersede)
+      (loop for (e . rest) on v
+            do (format s "~x	~d	0	~a~%" (car e)
+                       (if rest (min 1048576 (- (car (car rest)) (car e))) 4096) (cdr e))
+               (setq n (+ n 1))))
+    n))
+
 (defvar *jit-census-on* nil
   "When T the census ALSO records the NAMES/messages behind each blocked
    relocation and translator gap (bounded lists below), not just the tallies.
@@ -3870,9 +3899,11 @@
             ;; differently) and for the measurement.
             ;; 7th = this module's const pool for the cross-page sweep (see the
             ;; x64 creator's comment).
-            (list base eoff cpat (%gc-epoch) psize
-                  (%jit-fn-native-offsets-aarch64 ft-list fn-map nlen cpat)
-                  *e2-const-pool*)
+            (progn
+              (%jit-name-map-note base ft-list fn-map)
+              (list base eoff cpat (%gc-epoch) psize
+                    (%jit-fn-native-offsets-aarch64 ft-list fn-map nlen cpat)
+                    *e2-const-pool*))
             (progn (%jit-reclaim-page b0 b1) nil))))))
 
 (defvar *jit-translate-err-count* 0

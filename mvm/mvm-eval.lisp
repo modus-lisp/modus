@@ -3724,7 +3724,14 @@
             ;; every glyph, so every line of text glass draws, ran interpreted).
             ;; FIRST, because it is ONE thunk per NAME, shared by every caller:
             ;; the per-site bridge below spends a table index per call site.
-            (when (and (= addr 0) fn (%jit-bridge-on-p))
+            ;; Also for a callee that does not exist YET (unresolved), as x64's
+            ;; bridge already does: the thunk resolves NAME when called (an
+            ;; UNDEFINED-FUNCTION, with CONTINUE and USE-VALUE, if it still does
+            ;; not exist).  Was: the page was refused and the module interpreted
+            ;; for good -- every function calling one defined later in its file
+            ;; (stage's %MAKE-CONSTRAINT -> %WARM-START, its kiln backend's
+            ;; BACKEND-DRAW-MESH -> %CLEAR-VIEWPORT: 24 of stage's modules).
+            (when (and (= addr 0) name (%jit-bridge-on-p))
               (let ((th (%jit-make-fnaddr-thunk-aarch64 name)))
                 (when th
                   (setq addr th)

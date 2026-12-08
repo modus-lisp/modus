@@ -438,14 +438,14 @@
    16 bits a pixel), its blit and glass's station clock (kernel/palm/palm-lcd.lisp), and the iPhones'
    boot payload, which brings glass.wm (kernel/iphone/iphone-payload.lisp); with the desk
    (%PALM-DESK-P), the buttons and the pen (kernel/palm/palm-input.lisp), the SD card's MODUS.DAT
-   (kernel/palm/palm-sd.lisp), the fonts, and the desk,
+   (kernel/palm/palm-sd.lisp), handwriting (kernel/palm/palm-ink.lisp), the fonts, and the desk,
    whose console seams replace serial-repl's (this text is spliced after it)."
   (format nil "~%~A~%~A~%~A~%~A~%~A" (mvm-text "palm/palm-screen.lisp")
           (mvm-text "palm/palm-lcd.lisp") (%glass-station-clock-text)
           (mvm-text "iphone/iphone-payload.lisp")
           (if (%palm-desk-p)
-              (format nil "~A~%~A~%(defun pd-font-hex () ~S)~%(defun pd-big-font-hex () ~S)~%~A~%"
-                      (mvm-text "palm/palm-input.lisp") (mvm-text "palm/palm-sd.lisp")
+              (format nil "~A~%~A~%~A~%(defun pd-font-hex () ~S)~%(defun pd-big-font-hex () ~S)~%~A~%"
+                      (mvm-text "palm/palm-input.lisp") (mvm-text "palm/palm-sd.lisp") (mvm-text "palm/palm-ink.lisp")
                       (%file-hex (sb-ext:posix-getenv "MODUS_PALM_FONT"))
                       (%file-hex (or (sb-ext:posix-getenv "MODUS_PALM_BIG_FONT")
                                      (error "board palmte2: MODUS_PALM_BIG_FONT must name a KFNT font")))

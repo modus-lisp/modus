@@ -30,7 +30,7 @@
 ;;;; the others while it is bound.
 ;;;;
 ;;;; PREEMPTION.  A spawned thread (CO-SPAWN's PREEMPT, T by default) gets a
-;;;; time slice: the switch to it writes a deadline (TBL's low 29 bits, +10 ms)
+;;;; time slice: the switch to it writes a deadline (TBL's low 29 bits, + CO-SLICE-MS, 10 ms)
 ;;;; to #x07240FF4, and a SAFEPOINT -- a loop back-edge, in code compiled at run
 ;;;; time, of a function holding no raw word -- yields past it: native code by
 ;;;; translate-ppc's PPC-EMIT-PREEMPT-CHECK (calling %CO-PREEMPT), interpreted
@@ -41,6 +41,7 @@
 ;;;;
 ;;;; MEMORY (boot/boot-ppcmac.lisp's map; DBAT0, cacheable):
 ;;;;   #x07240000            the parked table: count, then (save area, stack top)
+;;;;   #x07240FE8            the time slice in ms (CO-SLICE-MS; 0: 10)
 ;;;;   #x07240FEC            1 while preemption is on (CO-PREEMPTION)
 ;;;;   #x07240FF0            1 once CO-INIT has run
 ;;;;   #x07240FF4            the running thread's deadline (0: none), zeroed at boot
@@ -68,6 +69,7 @@
 (defvar *co-saved*)          ; per thread: its specials' values while parked
 (defvar *co-specials*)
 (defvar *co-preempt*)        ; per thread: T when its time slices end
+(defvar *co-kill*)           ; per thread: T once CO-KILL asked it to end
 
 (defun %co-special-names ()
   "The specials a thread keeps of its own, by name: they live in COMMON-LISP,
@@ -118,6 +120,7 @@
     (setq *co-tops* (make-array (%co-max) :initial-element 0))
     (setq *co-specials* (%co-special-list))
     (setq *co-preempt* (make-array (%co-max) :initial-element nil))
+    (setq *co-kill* (make-array (%co-max) :initial-element nil))
     (setf (mem-ref #x07240FF4 :u32) 0)
     (setf (mem-ref #x07240FEC :u32) 1)
     (setq *co-saved* (make-array (%co-max) :initial-element nil))
@@ -189,8 +192,17 @@
 
 ;; the deadline word's arithmetic: TBL's low 29 bits (%TIMEBASE-RAW), mod 2^29
 (defun %co-slice ()
-  "Timebase ticks in a time slice, 10 ms (+PPC-MAC-TB-RATE+ holds rate >> 16, tagged)."
-  (max 1 (floor (* (ash (mem-ref #x07F80118 :u32) -1) 65536) 100)))
+  "Timebase ticks in a time slice: CO-SLICE-MS milliseconds (+PPC-MAC-TB-RATE+
+   holds rate >> 16, tagged)."
+  (max 1 (floor (* (ash (mem-ref #x07F80118 :u32) -1) 65536 (co-slice-ms)) 1000)))
+
+(defun co-slice-ms (&optional ms)
+  "A preempted thread's time slice in milliseconds (10 until set); with MS, set
+   it (1..1000) from the next switch.  Kept at #x07240FE8, zeroed at boot."
+  (when (and (integerp ms) (<= 1 ms 1000))
+    (setf (mem-ref #x07240FE8 :u32) ms))
+  (let ((v (mem-ref #x07240FE8 :u32)))
+    (if (<= 1 v 1000) v 10)))
 
 (defun %co-arm (j)
   "Thread J is about to run: its deadline, or 0 when it is not preempted."
@@ -211,6 +223,12 @@
   (when (%co-active-p) (%co-arm *co-current*))
   nil)
 
+(defun %co-check-kill ()
+  "A thread back from a switch: end it here when CO-KILL asked."
+  (let ((i *co-current*))
+    (when (and (> i 0) (svref *co-kill* i))
+      (throw '%co-kill nil))))
+
 ;; the interpreter's seam (mvm/interp.lisp): a SAFEPOINT in interpreted code
 (defun %interp-safepoint ()
   (when (%co-due-p) (%co-preempt)))
@@ -226,7 +244,8 @@
    when threads are off or there is no other thread."
   (when (%co-active-p)
     (let ((j (%co-next *co-current*)))
-      (when (/= j *co-current*) (%co-switch-to j))))
+      (when (/= j *co-current*) (%co-switch-to j)))
+    (%co-check-kill))
   nil)
 
 (defun co-yield-if-due ()
@@ -252,6 +271,7 @@
       (let ((parent *co-current*))
         (setf (svref *co-fns* k) fn)
         (setf (svref *co-preempt* k) (and preempt t))
+        (setf (svref *co-kill* k) nil)
         (setf (svref *co-state* k) 1)
         (setf (svref *co-tops* k) (%co-stack-top-of k))
         (setf (mem-ref (%co-stack-low k) :u32) #x0CA4A121)
@@ -270,9 +290,10 @@
     (setf (mem-ref #x100009D0 :u32) (%co-ext k))
     (setf (mem-ref #x100009D8 :u32) #x1000)
     (%co-fresh-state)
-    (handler-case (funcall (svref *co-fns* k))
-      (error (c) (write-string-serial "co: thread ") (print-dec k)
-                 (write-string-serial " ended by an error") (write-char-serial 10)))
+    (catch '%co-kill
+      (handler-case (funcall (svref *co-fns* k))
+        (error (c) (write-string-serial "co: thread ") (print-dec k)
+                   (write-string-serial " ended by an error") (write-char-serial 10))))
     (setf (svref *co-state* k) 2)
     (setf (svref *co-fns* k) nil)))
 
@@ -282,6 +303,17 @@
           (if (/= j *co-current*)
               (%co-switch-to j)
               (return nil)))))
+
+(defun co-kill (k)
+  "End thread K (not 0, the desk): at once when K is this thread, else when it
+   next comes back from a yield -- its next safepoint past a time slice, or its
+   next CO-YIELD -- its UNWIND-PROTECT cleanups run on the way out.  A thread
+   that never yields is never ended.  T when K was live."
+  (when (and (%co-active-p) (integerp k) (> k 0) (< k (%co-max))
+             (= (svref *co-state* k) 1))
+    (setf (svref *co-kill* k) t)
+    (when (= k *co-current*) (throw '%co-kill nil))
+    t))
 
 (defun co-threads ()
   "(number state) for each thread slot in use: state :live or :dead."

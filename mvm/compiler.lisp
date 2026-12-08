@@ -35408,7 +35408,7 @@
   ;; right in source order (LET* into gensyms).  Only a plain plist of the function's
   ;; own keywords, each at most once, is rewritten; anything else -- a duplicate,
   ;; :ALLOW-OTHER-KEYS, a computed keyword -- keeps the general call.
-  (when (and (symbolp fn) (or (name-eq fn "REPLACE") (name-eq fn "FILL"))
+  (when (and (or (%stl-op-p fn "REPLACE") (%stl-op-p fn "FILL"))
              (consp args) (consp (cdr args)))
     (let* ((replacep (name-eq fn "REPLACE"))
            (names (if replacep (list "START1" "END1" "START2" "END2") (list "START" "END")))
@@ -35479,8 +35479,8 @@
   ;; element through the #'NAME thunk.  reel tests every 4x4 block with
   ;; (every #'zerop blk) — 24 blocks per macroblock.  Only the two-argument
   ;; form with a (function NAME) predicate and a variable operand.
-  (when (and *mvm-eval-runtime-p* (symbolp fn)
-             (or (name-eq fn "EVERY") (name-eq fn "SOME"))
+  (when (and *mvm-eval-runtime-p*
+             (or (%stl-op-p fn "EVERY") (%stl-op-p fn "SOME"))
              (consp args) (consp (cdr args)) (null (cddr args))
              (consp (car args)) (symbolp (caar args)) (name-eq (caar args) "FUNCTION")
              (consp (cdar args)) (symbolp (cadar args)) (cadar args)
@@ -35544,7 +35544,7 @@
                (list 'let (list (list g x))
                      (list 'if (list (if minp '< '>) g lit) g lit))
                env dest))))))
-  (when (and *mvm-eval-runtime-p* (symbolp fn) (name-eq fn "LENGTH")
+  (when (and *mvm-eval-runtime-p* (%stl-op-p fn "LENGTH")
              (consp args) (null (cdr args)) (symbolp (car args))
              (or (%declared-generic-array-var-p (car args) env)
                  (%declared-u8-array-var-p (car args) env)
@@ -35552,7 +35552,7 @@
                  (%declared-f64-array-var-p (car args) env)))
     (return-from compile-call
       (compile-form (list '%prim-array-length (car args)) env dest)))
-  (when (and *mvm-eval-runtime-p* (symbolp fn) (name-eq fn "FILL")
+  (when (and *mvm-eval-runtime-p* (%stl-op-p fn "FILL")
              (consp args) (consp (cdr args))
              (symbolp (car args))
              (or (%declared-generic-array-var-p (car args) env)
@@ -35581,7 +35581,7 @@
   ;; call) and dispatches before its first store; reel's bordered plane
   ;; copy makes ~700 such calls per frame.  memmove order for a same-object
   ;; overlap that moves up.
-  (when (and *mvm-eval-runtime-p* (symbolp fn) (name-eq fn "REPLACE")
+  (when (and *mvm-eval-runtime-p* (%stl-op-p fn "REPLACE")
              (consp args) (consp (cdr args))
              (symbolp (car args)) (symbolp (cadr args))
              (or (and (%declared-u8-array-var-p (car args) env)

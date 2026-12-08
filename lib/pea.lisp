@@ -200,6 +200,10 @@
         (%pea-hash-update st (cdr e))))
     (%pea-hash-hex st)))
 
+(defun %pea-int (name)
+  "The modus runtime's NAME (they live in MODUS-INT), or NIL off modus."
+  (and (find-package "MODUS-INT") (find-symbol name "MODUS-INT")))
+
 ;;; ------------------------------------------------------------------
 ;;; LZ: LZ4's block format.  A sequence is a token (literal count in the high
 ;;; nibble, match length - 4 in the low; 15 means more follow, in bytes of 255
@@ -774,10 +778,6 @@
 ;;; carries the writer's *FEATURES*, and loads from its record only where
 ;;; *FEATURES* are the same; elsewhere from source.
 ;;; ------------------------------------------------------------------
-
-(defun %pea-int (name)
-  "The modus runtime's NAME (they live in MODUS-INT), or NIL off modus."
-  (and (find-package "MODUS-INT") (find-symbol name "MODUS-INT")))
 
 (defun %pea-int-call (name &rest args)
   (let ((s (%pea-int name)))

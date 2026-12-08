@@ -7261,6 +7261,70 @@
 ;;; (*%PACKAGE-LOCKS-OFF*) lets one through.
 ;;; ------------------------------------------------------------------
 
+;;; DEFCLASS forms CLHS makes a PROGRAM-ERROR (the DEFCLASS page's Exceptional
+;;; Situations): a slot named twice, a slot option other than :READER /
+;;; :WRITER / :ACCESSOR / :INITARG given twice, a :DEFAULT-INITARGS key given
+;;; twice, a class option given twice.  An unknown slot or class option too,
+;;; but only without :METACLASS, whose class may accept more.  Returns the
+;;; message, or NIL when FORM is well formed.
+(defun %defclass-syntax-error (form)
+  (let* ((slots (cadddr form))
+         (options (cddddr form))
+         (meta (some (lambda (o) (and (consp o) (symbolp (car o)) (name-eq (car o) "METACLASS")))
+                     options))
+         (names nil))
+    (block check
+      (unless (listp slots) (return-from check "DEFCLASS: the slot specifiers are not a list"))
+      (dolist (spec slots)
+        (let ((sname (if (consp spec) (car spec) spec))
+              (opts (if (consp spec) (cdr spec) nil))
+              (seen nil))
+          (when (member sname names :test #'eq)
+            (return-from check (format nil "DEFCLASS: slot ~S is named twice" sname)))
+          (push sname names)
+          (loop
+            (when (null opts) (return nil))
+            (let ((key (car opts)))
+              (unless (consp (cdr opts))
+                (return-from check (format nil "DEFCLASS: slot ~S has an odd-length option list" sname)))
+              (cond
+                ((not (symbolp key))
+                 (return-from check (format nil "DEFCLASS: bad slot option ~S" key)))
+                ((or (name-eq key "READER") (name-eq key "WRITER")
+                     (name-eq key "ACCESSOR") (name-eq key "INITARG"))
+                 nil)
+                ((or (name-eq key "INITFORM") (name-eq key "TYPE")
+                     (name-eq key "DOCUMENTATION") (name-eq key "ALLOCATION"))
+                 (when (member (symbol-name key) seen :test #'string=)
+                   (return-from check
+                     (format nil "DEFCLASS: slot option ~S given twice for slot ~S" key sname)))
+                 (push (symbol-name key) seen))
+                ((not meta)
+                 (return-from check (format nil "DEFCLASS: unknown slot option ~S" key)))))
+            (setq opts (cddr opts)))))
+      (let ((seen nil))
+        (dolist (o options)
+          (unless (and (consp o) (symbolp (car o)))
+            (return-from check (format nil "DEFCLASS: bad class option ~S" o)))
+          (let ((k (car o)))
+            (when (member (symbol-name k) seen :test #'string=)
+              (return-from check (format nil "DEFCLASS: class option ~S given twice" k)))
+            (push (symbol-name k) seen)
+            (cond
+              ((name-eq k "DEFAULT-INITARGS")
+               (let ((ks nil) (cur (cdr o)))
+                 (loop
+                   (when (null cur) (return nil))
+                   (when (member (car cur) ks :test #'eq)
+                     (return-from check
+                       (format nil "DEFCLASS: initarg ~S given twice in :DEFAULT-INITARGS" (car cur))))
+                   (push (car cur) ks)
+                   (setq cur (cddr cur)))))
+              ((or (name-eq k "DOCUMENTATION") (name-eq k "METACLASS")) nil)
+              ((not meta)
+               (return-from check (format nil "DEFCLASS: unknown class option ~S" k)))))))
+      nil)))
+
 (defun %cl-external-symbol-p (sym)
   "SYM is a symbol external in COMMON-LISP."
   (and (symbolp sym) sym
@@ -10420,6 +10484,10 @@
   ;;   + reader/accessor/writer defuns.  Class options DEFERRED.
   (mvm-define-macro "DEFCLASS"
     (lambda (form)
+     (let ((bad (%defclass-syntax-error form)))
+      (if bad
+          ;; At run time, where the caller's HANDLER-CASE is (as LOOP does).
+          `(%program-error ,bad)
       (let* ((class-name (cadr form))
              (supers (caddr form))
              (slot-specs (cadddr form))
@@ -10587,7 +10655,7 @@
              (%register-clos-default-initargs ',class-name
                                               (list ,@(nreverse default-initarg-pairs)))
              ,@(nreverse extra-defuns)
-             (find-class ',class-name nil))))))
+             (find-class ',class-name nil))))))))
   ;; PERF: snapshot the just-built 94-macro *macro-table* into the persistent
   ;; template so every subsequent call takes the fast copy path above instead of
   ;; re-constructing all these closures.  (First call only.)

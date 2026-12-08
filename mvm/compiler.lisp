@@ -2423,6 +2423,28 @@
    bisection identified as silent-corrupters when called with the
    wrong arg count via :KEY funcalls.")
 
+(defparameter *image-cl-arity-check* t
+  "When T, an IMAGE function named by a COMMON-LISP external symbol (CONS,
+   SORT, MAPCAR, ...) checks its argument count at entry the way runtime-
+   compiled code does (EMIT-ARITY-RANGE-CHECK-PROLOGUE): (FUNCALL #'CONS 1 2 3)
+   signals PROGRAM-ERROR (CLHS 3.5.1.2/3.5.1.3) instead of returning (1 . 2),
+   and (MAPCON #'CONS a b c) no longer loops on what that builds.  Such a
+   function always reads its count, so %NARGS-UNREAD-P keeps every call to it
+   storing one.  Functions taking &REST (and so &KEY) are left to their own
+   prologues.")
+
+(defun %image-arity-check-name-p (name)
+  "Whether image function NAME gets the *IMAGE-CL-ARITY-CHECK* prologue."
+  (and *image-cl-arity-check*
+       (not *mvm-eval-runtime-p*)
+       name
+       (let* ((key (if (stringp name) name (symbol-name name)))
+              (c (search "::" key :from-end t))
+              (bare (if c (subseq key (+ c 2)) key)))
+         (multiple-value-bind (sym status) (find-symbol (string-upcase bare) "COMMON-LISP")
+           (and sym (eq status :external) (fboundp sym)
+                (not (special-operator-p sym)) (not (macro-function sym)))))))
+
 (defvar *pending-flet-ir* nil
   "Collects (info . ir) pairs from flet/labels function compilations.
    These are drained by mvm-compile-all into all-ir after each top-level form.")
@@ -3859,6 +3881,7 @@
          (eql (function-info-param-count info) n)
          (eql (function-info-required-count info) n)
          (not (%multi-shape-defun-p bare))
+         (not (%image-arity-check-name-p bare))
          (not (and *compile-arity-check*
                    (or (null *compile-arity-check-names*)
                        (member (string-upcase bare) *compile-arity-check-names*
@@ -37015,7 +37038,7 @@
     ;; function: user code called through FUNCALL / APPLY / a #'NAME with
     ;; the wrong count must signal, not run on missing or ignored
     ;; arguments.  (&rest / &key functions are left to their own prologues.)
-    (when (and *mvm-eval-runtime-p*
+    (when (and (or *mvm-eval-runtime-p* (%image-arity-check-name-p name))
                (not *compile-arity-check*)
                (null rest-slot)
                ;; mvm-eval's toplevel thunk is entered by the evaluator,
@@ -37117,6 +37140,17 @@
       ;; TYPE-ERROR on every call from evaluated code.  The prologue already
       ;; handles stack-resident args: its #x0530 trap copies the overflow
       ;; args into frame slots 4.. before the ladder stack-loads them.
+      ;; Too few arguments for a function taking &REST (or &KEY, which rides
+      ;; on a synthesized &REST): the fixed-arity check above skips these,
+      ;; so (FUNCALL (LAMBDA (A &REST R) ...)) ran with A unbound-garbage and
+      ;; (ERROR) signalled the non-condition NIL.  Only the minimum is
+      ;; checked; the 255 pre-packed sentinel is let through.
+      (when (and rest-slot
+                 (not (and (symbolp name) (name-eq name "%MVM-EVAL-THUNK")))
+                 (or *mvm-eval-runtime-p* (%image-arity-check-name-p name)))
+        (let ((req (- rest-slot (or opt-count 0))))
+          (when (> req 0)
+            (emit-arity-range-check-prologue name req 1000000))))
       (when rest-slot
         (emit-rest-prologue rest-slot))
 

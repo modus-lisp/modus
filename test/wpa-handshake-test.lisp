@@ -1,13 +1,13 @@
 ;;;; wpa-handshake-test.lisp -- net/wpa.lisp against a simulated authenticator (an AP written
 ;;;; here from 802.11-2016 12.7.6/12.7.7), through net/wifi.lisp's station.
-;;;;   sbcl --script test/wpa-handshake-test.lisp WIFI.lisp
-;;;; WIFI.lisp: net/wifi.lisp (it lives on the ppc-mac branch for now).
+;;;;   sbcl --script test/wpa-handshake-test.lisp [WIFI.lisp]
+;;;; WIFI.lisp: another net/wifi.lisp to test against; the default is this tree's.
 (require :sb-posix)
 (defvar *root* (merge-pathnames "../" (directory-namestring *load-truename*)))
 (dolist (f '("crypto/aes.lisp" "crypto/sha1.lisp" "crypto/ccm.lisp" "crypto/aes-keywrap.lisp"
              "crypto/wpa.lisp"))
   (load (merge-pathnames f *root*)))
-(load (second sb-ext:*posix-argv*))
+(load (or (second sb-ext:*posix-argv*) (merge-pathnames "net/wifi.lisp" *root*)))
 (load (merge-pathnames "net/wpa.lisp" *root*))
 
 (defvar *fails* 0)

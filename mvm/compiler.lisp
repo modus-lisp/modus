@@ -8377,14 +8377,22 @@
     (lambda (form)
       (let ((pattern (cadr form))
             (expr (caddr form))
-            (body (cdddr form)))
+            (body (cdddr form))
+            ;; checked destructuring only in code compiled at run time: the
+            ;; image's own code was written against the lenient expansion
+            (strict *mvm-eval-runtime-p*))
         ;; gen-bindings: walk pattern, accumulate forward-ordered bindings list
         ;; pat: pattern, acc: access-form for current value
         ;; Returns list of (var form) pairs in correct let* order
         (labels ((gen-bindings (pat acc)
                    (cond
-                     ;; Null pattern: no bindings
-                     ((null pat) nil)
+                     ;; Null pattern: no bindings -- but in code compiled at
+                     ;; run time, NIL in a pattern is the empty sub-list and
+                     ;; its value must be NIL (DESTRUCTURING-BIND.ERROR.10)
+                     ((null pat)
+                      (if (and strict (not (null acc)))
+                          (list (list (%mvm-gensym "DN") `(when ,acc (%signal-program-error))))
+                          nil))
                      ;; Simple symbol: one binding
                      ((symbolp pat) (list (list pat acc)))
                      ;; Cons pattern: list or dotted
@@ -8406,7 +8414,10 @@
                             ;; Walk pattern elements
                             (let ((cur tmp)
                                   (remaining rest-pat)
-                                  (rest-mode nil))
+                                  (rest-mode nil)
+                                  ;; &REST/&BODY/&KEY/&AUX or a dotted tail:
+                                  ;; the list may go on past the pattern
+                                  (open-tail nil))
                               (loop while (consp remaining) do
                                 (let ((elt (car remaining)))
                                   (cond
@@ -8414,6 +8425,7 @@
                                     ((and (symbolp elt)
                                           (or (name-eq elt "&REST")
                                               (name-eq elt "&BODY")))
+                                     (setf open-tail t)
                                      (setf rest-mode t))
                                     ((and (symbolp elt)
                                           (name-eq elt "&OPTIONAL"))
@@ -8462,6 +8474,11 @@
                                                 (setf remaining (cdr remaining))))
                                      ;; loop incremented remaining; un-do one because outer dec
                                      (setf remaining (cons nil remaining))) ; outer (cdr remaining) → remaining
+                                    ((and (symbolp elt)
+                                          (or (name-eq elt "&KEY") (name-eq elt "&AUX"))
+                                          (setf open-tail t)
+                                          nil)
+                                     nil)
                                     ((and (symbolp elt)
                                           (name-eq elt "&KEY"))
                                      ;; &KEY var | (var [default [supplied-p]])
@@ -8542,8 +8559,12 @@
                                      (let ((next-cur (%mvm-gensym "DC")))
                                        ;; For simple symbols: bind directly to (car cur)
                                        ;; For nested patterns: recurse
+                                       ;; strict: a missing required element is
+                                       ;; a PROGRAM-ERROR, not NIL (CLHS 3.4.4)
                                        (setf result
-                                             (append result (gen-bindings elt `(car ,cur))))
+                                             (append result (gen-bindings elt (if strict
+                                                                                  `(if (consp ,cur) (car ,cur) (%signal-program-error))
+                                                                                  `(car ,cur)))))
                                        (setf result
                                              (append result (list (list next-cur `(cdr ,cur)))))
                                        (setf cur next-cur)))))
@@ -8551,8 +8572,16 @@
                               ;; Dotted tail: remaining is a symbol (not nil, not cons)
                               (when (and (not (null remaining))
                                          (symbolp remaining))
+                                (setf open-tail t)
                                 (setf result
-                                      (append result (gen-bindings remaining cur)))))
+                                      (append result (gen-bindings remaining cur))))
+                              ;; strict: elements past a closed pattern are a
+                              ;; PROGRAM-ERROR too
+                              (when (and strict (not open-tail))
+                                (setf result
+                                      (append result
+                                              (list (list (%mvm-gensym "DE")
+                                                          `(when ,cur (%signal-program-error))))))))
                             result))))
                      (t nil))))
           (let ((bindings (gen-bindings pattern expr)))

@@ -44,7 +44,8 @@
           ((string-equal m "quadra") :quadra)
           ((string-equal m "floppy") :floppy)
           ((string-equal m "floppy4") :floppy-4m)
-          (t (error "MODUS_MAC68K_MACHINE=~A: lc, classic, classicos, quadra, floppy, floppy4, classic2m, plus1m or plus1mjit" m))))
+          ((string-equal m "floppyt") :floppy-t)
+          (t (error "MODUS_MAC68K_MACHINE=~A: lc, classic, classicos, quadra, floppy, floppy4, floppyt, classic2m, plus1m or plus1mjit" m))))
   "Which Mac's memory map (MODUS_MAC68K_MACHINE): :LC, the 32 MB LC 475 /
    Quadra 605 class this file was measured on, or :CLASSIC, a Mac Classic
    with 4 MB (its maximum) -- measured in MAME's macclasc when our boot
@@ -103,6 +104,27 @@
               :jit-area-lo #x00240000 :jit-area-hi #x002B0000 :jit-max-bytecode 2048
               :region #x002B0000 :heap-size #x00080000 :gc-guard #x00008000
               :kind-map #x00318000 :cache-lo #x00329000 :cache-hi #x003D0000
+              :staging #x003D0000 :staging-size #x00000000
+              :nil-page #x003F0000
+              :stack-top #x003E0000 :scratch #x003E0000 :io-buf #x003E1000
+              :boot-heap #x01000000 :boot-heap-size #x00800000
+              :boot-cache-lo #x01A00000 :boot-cache-hi #x01E00000
+              :boot-stack-top #x01A00000)
+;; THE THREADED FLOPPY (MODUS_MAC68K_MACHINE=floppyt): a 68020+ Mac with 8 MB
+    ;; booting two floppies (scripts/mac68k-floppy.lisp --core).  :CLASSIC-OS's 4 MB
+    ;; map -- the image threaded and paged, every cold function a stream loaded at
+    ;; its first call -- with the CODE CACHE moved above 4 MB and made 1.5 MB: a ten-
+    ;; form session (DEFUN, LOOP, HANDLER-CASE, FORMAT ...) loads 1.37 MB of
+    ;; streams, and the 668 KB cache under 4 MB evicted and reloaded all session
+    ;; long.  Above the cache, to 8 MB: the compressed streams, all of them in RAM,
+    ;; and the disk driver that unpacks them (mac68k-floppy.lisp's :FLOPPYT).
+    ;; Measured on MAME's Quadra 950 at 8 MB against :FLOPPY (all native): prompt
+    ;; 72 s vs 61, (+ 1 2) 6.0 s vs 9.6, DEFUN 23.5 s vs 66.7, HANDLER-CASE 21.8 s
+    ;; vs 37.5, LOOP 40 s vs 33; ten forms 221 s vs 272; disk 2 978 KB free vs 331.
+    (:floppy-t :load #x00040000 :static-lo #x00110000 :static-hi #x00240000
+              :jit-area-lo #x00240000 :jit-area-hi #x002B0000 :jit-max-bytecode 2048
+              :region #x002B0000 :heap-size #x00080000 :gc-guard #x00008000
+              :kind-map #x00318000 :cache-lo #x00400000 :cache-hi #x00580000
               :staging #x003D0000 :staging-size #x00000000
               :nil-page #x003F0000
               :stack-top #x003E0000 :scratch #x003E0000 :io-buf #x003E1000
@@ -360,13 +382,17 @@
     ;; MODUS_MAC68K_JIT_AREA=LO,HI (hex): the code area somewhere else -- an
     ;; instrument, not a machine: on an 8 MB Mac, floppy4's image with an area
     ;; nothing is evicted from measures a session's whole cold working set
-    (let ((area (and (member key '(:jit-area-lo :jit-area-hi))
-                     (sb-ext:posix-getenv "MODUS_MAC68K_JIT_AREA"))))
-      (when (and area (plusp (length area)))
-        (let ((comma (position #\, area)))
-          (setq v (parse-integer area :start (if (eq key :jit-area-lo) 0 (1+ comma))
-                                      :end (if (eq key :jit-area-lo) comma nil)
-                                      :radix 16)))))
+    ;; MODUS_MAC68K_CACHE_AREA=LO,HI (hex): the paged code cache somewhere else --
+    ;; a threaded 4 MB map on an 8 MB Mac keeps a whole session's streams above 4 MB
+    (flet ((area (lo hi env)
+             (let ((area (and (member key (list lo hi)) (sb-ext:posix-getenv env))))
+               (when (and area (plusp (length area)))
+                 (let ((comma (position #\, area)))
+                   (setq v (parse-integer area :start (if (eq key lo) 0 (1+ comma))
+                                               :end (if (eq key lo) comma nil)
+                                               :radix 16)))))))
+      (area :jit-area-lo :jit-area-hi "MODUS_MAC68K_JIT_AREA")
+      (area :cache-lo :cache-hi "MODUS_MAC68K_CACHE_AREA"))
     (let ((kb (and (eq key :cache-lo) (sb-ext:posix-getenv "MODUS_MAC68K_CACHE_KB"))))
       (if (and kb (plusp (length kb)))
           (max v (logand (- (mac68k-layout :cache-hi) (* 1024 (parse-integer kb))) (lognot 4095)))
@@ -570,7 +596,7 @@
    heap, cache and stack, above 4 MB; the descriptor's SAVE flag then has
    KERNEL-MAIN send the core over serial port A."
   (let* ((buf (make-m68k-buffer))
-         (classic (member *mac68k-machine* '(:classic :classic-os :quadra :floppy :floppy-4m :classic-2m :plus-1m :plus-1m-jit)))
+         (classic (member *mac68k-machine* '(:classic :classic-os :quadra :floppy :floppy-4m :floppy-t :classic-2m :plus-1m :plus-1m-jit)))
          (over (mvm-make-label)) (ain (mvm-make-label)) (aout (mvm-make-label))
          (desc (mvm-make-label)) (core (mvm-make-label)) (common (mvm-make-label))
          (fill (mvm-make-label)) (hosted (mvm-make-label))

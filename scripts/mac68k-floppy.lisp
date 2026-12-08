@@ -201,7 +201,14 @@
     (:floppy4 :blob #x00200000 :driver #x003B0000 :state #x003E0000 :memneed #x003E8000
      :ncache 1 :block-shift 17
      :drop ("INIT-" "TOPLEVEL-" "%INIT-SFT-AUTO" "%INIT-SYM-NAME-AUTO")
-     :drop-callers ("KERNEL-MAIN" "%RUN-NIL-DEFVAR-INITS")))
+     :drop-callers ("KERNEL-MAIN" "%RUN-NIL-DEFVAR-INITS"))
+    ;; the threaded floppy (boot-mac68k :FLOPPY-T): the 4 MB threaded map, its
+    ;; 1.5 MB code cache at 4 MB, on an 8 MB Mac.  Every compressed block is in RAM
+    ;; above the cache (:RAMTAIL), 64 KB each, 6 of them unpacked.  :DICT-REGION:
+    ;; the dictionary is the image's code before that region of the build's
+    ;; regions.txt (DICT-LEN) -- measured, nothing writes it in a session
+    (:floppyt :blob #x00580000 :driver #x00770000 :state #x007E0000 :memneed #x007E8000
+     :ncache 6 :block-shift 16 :dict-region "gc-collector" :ramtail t))
   "Per map: where the boot blocks put the blob; the driver's address (its
    buffers follow it); the loader's state; the RAM the map needs (MemTop),
    past the driver's buffers; and how many unpacked blocks the driver keeps
@@ -289,6 +296,42 @@
                   (incf n) (incf bytes size)))))
           (values n bytes))))))
 
+;;; RAMTAIL (a map's :RAMTAIL): every compressed block is held in RAM.  The boot
+;;; floppy carries as many as it has room for after the blob, read with it; disk
+;;; 2's MODUS/COLD.BIN holds the label and the rest, which the driver's FIND reads
+;;; to R2ADDR, just past the blob.  The driver's TABLE then holds RAM addresses.
+(defun dict-len (image region)
+  "REGION's offset in the image, from the build's regions file (MODUS_68K_REGIONS:
+   MAC68K_REGIONS, else regions.txt beside IMAGE): name and offset a line."
+  (let ((f (env "MAC68K_REGIONS" (namestring (merge-pathnames "regions.txt" image)))))
+    (with-open-file (in f :if-does-not-exist nil)
+      (unless in (error "mac68k-floppy --core: no regions file ~A (MAC68K_REGIONS)" f))
+      (loop for l = (read-line in nil) while l
+            do (let ((sp (position #\Space l)))
+                 (when (and sp (string= region l :end2 sp))
+                   (return-from dict-len (parse-integer l :start (1+ sp)))))))
+    (error "mac68k-floppy --core: ~A has no ~A" f region)))
+
+(defun ramtail-split (blocks base-len)
+  "How many of BLOCKS (from the first) ride in the blob after BASE-LEN bytes and
+   still leave the boot floppy room for the boot blocks, the splash and 2 KB."
+  (let* ((sp (mac68k-disk::splash))
+         (room (- +hd+ 1024 (if sp (pad512 (length sp)) 0) 2048 512 base-len)))
+    (loop for b in blocks for k from 0
+          while (<= (length b) room)
+          do (decf room (length b))
+          finally (return k))))
+
+(defun ramtail-addresses (blocks k blob base-len r2addr)
+  "The RAM address of each block and the end: the first K in the blob after
+   BASE-LEN, the rest from R2ADDR."
+  (let ((at (+ blob base-len)) (out nil))
+    (loop for b in blocks for i from 0
+          do (when (= i k) (setq at r2addr))
+             (push at out) (incf at (length b))
+          finally (push at out))
+    (nreverse out)))
+
 (defun main-core (image disk &key one)
   (let* ((m (or (cdr (assoc (intern (string-upcase (env "MODUS_MAC68K_MACHINE" "floppy")) "KEYWORD")
                             *core-maps*))
@@ -308,17 +351,19 @@
          (block (ash 1 (getf m :block-shift 16)))
          (nblk (ceiling (- end vbase) block))
          (tail (let ((v (zeros (* nblk block)))) (replace v d :start2 vbase :end2 end) v))
-         (cld (or (search (map 'vector #'char-code "modusCLD") core)
-                  (error "mac68k-floppy --core: no cold code descriptor (modusCLD) in ~A" image)))
+         (cld (search (map 'vector #'char-code "modusCLD") core))
          ;; the descriptor (translate-68k M68K-EMIT-COLD-NATIVE-RESIDENT): BIAS,
          ;; the section, the count, the index, the first stub, then the resident
          ;; FUNCTIONS' end -- the shared routines after them keep state inline
          ;; (measured: the console's, 13 bytes in a session), so the dictionary,
-         ;; which must never change, stops there
-         (dictend (fs-apple:u32-ref core (+ cld 8 20)))
+         ;; which must never change, stops there.  A threaded image has no
+         ;; descriptor: its map's :DICT-LEN says how much of the image never changes
+         (dictend (cond (cld (fs-apple:u32-ref core (+ cld 8 20)))
+                        ((getf m :dict-region) (+ load (dict-len image (getf m :dict-region))))
+                        (t (error "mac68k-floppy --core: no cold code descriptor (modusCLD) in ~A, and the map has no :DICT-REGION" image))))
          (dict (subseq core 0 (- dictend load)))
          (prep (cram:lzma-prepare-dict dict))
-         (ndrop (multiple-value-bind (n bytes) (drop-cold-bodies m d core load vbase tail cld)
+         (ndrop (multiple-value-bind (n bytes) (if cld (drop-cold-bodies m d core load vbase tail cld) (values 0 0))
                   (when (plusp n)
                     (format t "mac68k-floppy: ~D cold bodies (~D bytes) dropped: ~{~A~^ ~}~%" n bytes (getf m :drop)))
                   n))
@@ -333,7 +378,7 @@
                   (fs-apple:set-u32 l 8 setid)
                   (fs-apple:set-u32 l 12 nblk)
                   l))
-         (cold (apply #'octets label blocks))
+         (ram (getf m :ramtail))
          (jumper (jumper load)))
     (declare (ignorable ndrop))
     (format t "mac68k-floppy: the boot read ~D -> ~D LZMA; the tail ~D blocks -> ~D LZMA (dictionary ~D)~%"
@@ -341,11 +386,16 @@
     (when (> nblk 256) (error "mac68k-floppy --core: ~D blocks, over the driver's 256" nblk))
     ;; CBUF holds one block's sectors as read: its bytes, plus up to 511 before
     ;; them in its first sector and 511 after in its last
-    (let ((cbuf (+ 1024 (* 512 (ceiling (reduce #'max blocks :key #'length) 512)))))
+    ;; (RAMTAIL: no CBUF, the blocks are read from RAM)
+    (let ((cbuf (if ram 0 (+ 1024 (* 512 (ceiling (reduce #'max blocks :key #'length) 512))))))
     (multiple-value-bind (dv dsyms) (assemble "mac68k-lzdisk.s" :cpu "68020"
-                                              :defsyms (list (cons "NCACHE" (getf m :ncache 1))
-                                                             (cons "BLOCKSHIFT" (getf m :block-shift 16))
-                                                             (cons "CBUFSIZE" cbuf)))
+                                              :defsyms (append
+                                                        (list (cons "NCACHE" (getf m :ncache 1))
+                                                              (cons "BLOCKSHIFT" (getf m :block-shift 16))
+                                                              (cons "CBUFSIZE" cbuf))
+                                                        (and ram (list (cons "RAMTAIL" 1)))))
+      (when (and ram (not (gethash "r2addr" dsyms)))
+        (error "mac68k-floppy --core: vessel's mac68k-lzdisk.s has no RAMTAIL"))
       ;; a driver older than BLOCKSHIFT / CBUFSIZE takes the defsyms and ignores them
       (unless (eql (gethash "CACHE_OFF" dsyms) (+ 32 16384 cbuf))
         (error "mac68k-floppy --core: vessel's mac68k-lzdisk.s has no BLOCKSHIFT/CBUFSIZE (CACHE_OFF ~S)"
@@ -356,7 +406,13 @@
                            (* (getf m :ncache 1) block)))
                (head (zeros 8))
                (drvsrc (+ 8 (length jumper)))
-               (blob-len (+ +pay-off+ drvsrc (length dv) (length stream)))
+               (base-len (+ +pay-off+ drvsrc (length dv) (length stream)))
+               (k (if ram (ramtail-split blocks base-len) 0))
+               (blob-len (+ base-len (reduce #'+ (subseq blocks 0 k) :key #'length)))
+               (r2addr (+ (getf m :blob) (pad512 blob-len)))
+               ;; whole sectors: a floppy driver reads no byte count (paramErr)
+               (r2len (pad512 (reduce #'+ (nthcdr k blocks) :key #'length)))
+               (cold (apply #'octets label (nthcdr k blocks)))
                (disk2 nil)
                (labeloff (if one
                              (+ 1024 (pad512 blob-len))
@@ -367,17 +423,22 @@
                (glyphs (font)))
           (when (> (length lo) +pay-off+) (error "mac68k-floppy: the loader is over ~D bytes" +pay-off+))
           (when (> (+ load len) (getf m :blob)) (error "mac68k-floppy --core: the core runs into the blob"))
-          (when (> (+ (getf m :blob) blob-len) (getf m :driver))
-            (error "mac68k-floppy --core: the blob runs into the driver"))
+          (when (> (if ram (+ r2addr r2len) (+ (getf m :blob) blob-len)) (getf m :driver))
+            (error "mac68k-floppy --core: the blob~:[~; and disk 2's blocks~] run into the driver" ram))
           (when (> bufs-end (getf m :memneed)) (error "mac68k-floppy --core: the driver's buffers end past MEMNEED"))
           (flet ((dset (name v) (fs-apple:set-u32 dv (gethash name dsyms) v))
                  (lset (name v) (fs-apple:set-u32 lo (gethash name lsyms) v)))
             (dset "vbase" vbase) (dset "nblk" nblk) (dset "dictend" dictend)
             (dset "labeloff" labeloff) (dset "setid" setid)
-            (let ((at (+ labeloff 512)))
-              (loop for b in blocks for i from 0
-                    do (fs-apple:set-u32 dv (+ table (* 4 i)) at) (incf at (length b))
-                    finally (fs-apple:set-u32 dv (+ table (* 4 nblk)) at)))
+            (if ram
+                (progn
+                  (dset "r2addr" r2addr) (dset "r2len" r2len)
+                  (loop for a in (ramtail-addresses blocks k (getf m :blob) base-len r2addr) for i from 0
+                        do (fs-apple:set-u32 dv (+ table (* 4 i)) a)))
+                (let ((at (+ labeloff 512)))
+                  (loop for b in blocks for i from 0
+                        do (fs-apple:set-u32 dv (+ table (* 4 i)) at) (incf at (length b))
+                        finally (fs-apple:set-u32 dv (+ table (* 4 nblk)) at))))
             (fs-apple:set-u16 dv (gethash "msgn" dsyms) (length *message*))
             (loop for ch across *message* for at from (gethash "msgbuf" dsyms) by 8
                   do (replace dv (aref glyphs (- (char-code ch) 32)) :start1 at))
@@ -386,7 +447,11 @@
           (fs-apple:set-u16 head 0 (ash len -16))
           (fs-apple:set-u16 head 2 (logand len #xFFFF))
           (fs-apple:set-u16 head 6 (+ drvsrc (length dv)))
-          (let* ((blob (octets lo (zeros (- +pay-off+ (length lo))) head jumper dv stream))
+          (when ram
+            (format t "mac68k-floppy: RAMTAIL: ~D blocks (~D bytes) on the boot floppy, ~D (~D bytes) on disk 2, read to #x~X~%"
+                    k (- blob-len base-len) (- nblk k) r2len r2addr))
+          (let* ((blob (apply #'octets lo (zeros (- +pay-off+ (length lo))) head jumper dv stream
+                              (subseq blocks 0 k)))
                  (packed (if one (octets blob (zeros (- (pad512 blob-len) blob-len)) cold) blob))
                  (d1 (if one disk (concatenate 'string disk "-1")))
                  (n (mac68k-disk:write-disk packed d1 :load-addr (getf m :blob) :read-len (length blob)

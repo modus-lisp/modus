@@ -37,6 +37,23 @@
       (default "MODUS_68K_COLD_KEEP" (concatenate 'string dir "68k-keep-floppy4.txt"))
       ;; a session's cold code in load order, so it shares disk 2's blocks
       (default "MODUS_HOT_ORDER" (concatenate 'string dir "68k-hotorder-floppy4.txt")))))
+;;;; THE THREADED FLOPPY (MODUS_MAC68K_MACHINE=floppyt) defaults the image to
+;;;; threaded and paged (boot-mac68k :FLOPPY-T), with the runtime threaded JIT:
+;;;;   MODUS_68K_THREADED=1 MODUS_68K_PAGED=1 MODUS_68K_JIT=1
+;;;;   MODUS_68K_HOT             mvm/68k-hot-mac.txt: the natives kept resident
+;;;;   MODUS_HOT_ORDER           mvm/68k-hotorder-floppyt.txt: a measured session's load order
+(when (equalp (sb-ext:posix-getenv "MODUS_MAC68K_MACHINE") "floppyt")
+  (require :sb-posix)
+  (flet ((default (var value)
+           (unless (sb-ext:posix-getenv var)
+             (funcall (find-symbol "SETENV" "SB-POSIX") var value 1))))
+    (default "MODUS_68K_THREADED" "1")
+    (default "MODUS_68K_PAGED" "1")
+    (default "MODUS_68K_JIT" "1")
+    (let ((dir (directory-namestring (truename *load-truename*))))
+      (default "MODUS_68K_HOT" (concatenate 'string dir "68k-hot-mac.txt"))
+      ;; a session's streams in load order, so they share the floppy's blocks
+      (default "MODUS_HOT_ORDER" (concatenate 'string dir "68k-hotorder-floppyt.txt")))))
 (defvar *cl-repl-platform* :mac68k)
 (load (merge-pathnames "build-cl-repl-common.lisp"
                        (directory-namestring (truename *load-truename*))))

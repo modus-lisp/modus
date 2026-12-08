@@ -46,6 +46,7 @@
   ;; the static heap's card crossing table)
   '(("classic"   #x00040000 #x00110000 #x002B0000 #x002B0000 #x20000)
     ("classicos" #x00040000 #x00110000 #x00240000 #x002B0000 #x20000) ; JIT area above
+    ("floppyt"   #x00040000 #x00110000 #x00240000 #x002B0000 #x20000) ; classicos's, the cache above 4 MB
     ("quadra"    #x00600000 #x009D0000 #x00A30000 #x00A80000 #x20000) ; cache, stack, NIL's page between
     ("floppy"    #x00040000 #x00440000 #x00500000 #x00540000 #x20000) ; 8 MB, cold code on the floppy
     ("floppy4"   #x00040000 #x00120000 #x00190000 #x001D0000 #x20000) ; 4 MB, nearly all cold

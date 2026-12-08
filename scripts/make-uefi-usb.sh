@@ -33,8 +33,9 @@ type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, size=120M' | /sbin/sfdisk "$IMG" >/de
 # ESP starts at sector 2048 = byte offset 1048576
 PART_OFFSET=1048576
 
-# Format ESP as FAT32 and install EFI binary
-mformat -i "$IMG@@$PART_OFFSET" -F ::
+# Format ESP as FAT32 (the partition's 120 MB, not to the image's end: past the partition the
+# firmware cannot read a file, and the backup GPT is there) and install EFI binary
+mformat -i "$IMG@@$PART_OFFSET" -T $(( 120 * 2048 )) -F ::
 mmd -i "$IMG@@$PART_OFFSET" ::/EFI
 mmd -i "$IMG@@$PART_OFFSET" ::/EFI/BOOT
 mcopy -i "$IMG@@$PART_OFFSET" "$EFI" ::/EFI/BOOT/BOOTX64.EFI

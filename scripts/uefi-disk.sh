@@ -1,22 +1,38 @@
 #!/bin/sh
-# uefi-disk.sh EFI CORE OUT [SECTORS] -- a GPT disk that boots a bare x64 UEFI image: one FAT32
-# EFI System Partition (120 MB, at sector 2048) holding \EFI\BOOT\BOOTX64.EFI and, when CORE is
-# not empty, \CORE.BIN (boot/boot-uefi-x64.lisp's stub reads it to 0x20000000 and the image
-# restores it).  SECTORS (default: the partition's end) sizes the disk, so a region after the
-# partition can be kept for a desk's log and command channel (vessel src/t420.lisp).  Every file
-# is read back and compared.  make-uefi-usb.sh's recipe; needs sfdisk and mtools.
+# uefi-disk.sh EFI CORE OUT [SECTORS [BEFORE]] -- a GPT disk that boots a bare x64 UEFI image: one
+# FAT32 EFI System Partition (at sector 2048) holding \EFI\BOOT\BOOTX64.EFI and, when CORE is not
+# empty, \CORE.BIN (boot/boot-uefi-x64.lisp's stub reads it to 0x20000000 and the image restores
+# it).  The partition is 120 MB, or larger when the two files need it, and the FAT is made the
+# partition's size: formatted to the end of the image instead, it put a big core's clusters past
+# the partition, where mtools read them back but the firmware (whose volume ends with the
+# partition) failed the Read and the desk started without its core.  SECTORS (default: the
+# partition's end) sizes the disk, so a region after the partition can be kept for a desk's log
+# and command channel (vessel src/t420.lisp); BEFORE, when given, is that region's first sector,
+# and a partition reaching it is an error.  Every file is read back and compared.
+# make-uefi-usb.sh's recipe; needs sfdisk and mtools.
 set -e
-EFI=$1 CORE=$2 OUT=$3 SECTORS=${4:-0}
+EFI=$1 CORE=$2 OUT=$3 SECTORS=${4:-0} BEFORE=${5:-0}
 O=1048576
-MB=128
+CORE_BYTES=0
+[ -z "$CORE" ] || CORE_BYTES=$(stat -c %s "$CORE")
+# the files, rounded up to MB, and 8 MB for the FAT's own sectors and slack
+PART_MB=$(( ($(stat -c %s "$EFI") + CORE_BYTES + 1048575) / 1048576 + 8 ))
+[ "$PART_MB" -ge 120 ] || PART_MB=120
+PART_SEC=$(( PART_MB * 2048 ))
+if [ "$BEFORE" -gt 0 ] && [ $(( 2048 + PART_SEC )) -gt "$BEFORE" ]; then
+  echo "uefi-disk: the EFI System Partition ($PART_MB MB) ends at sector $(( 2048 + PART_SEC )), past sector $BEFORE" >&2
+  exit 1
+fi
+# the disk: the partition, the 1 MB before it and room for the backup GPT, or SECTORS
+MB=$(( PART_MB + 8 ))
 if [ "$SECTORS" -gt 0 ]; then
-  MB=$(( (SECTORS * 512 + 1048575) / 1048576 ))
-  [ "$MB" -ge 128 ] || MB=128
+  S_MB=$(( (SECTORS * 512 + 1048575) / 1048576 ))
+  [ "$S_MB" -le "$MB" ] || MB=$S_MB
 fi
 rm -f "$OUT"
 dd if=/dev/zero of="$OUT" bs=1M count=0 seek="$MB" status=none
-printf 'label: gpt\ntype=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, size=120M\n' | /sbin/sfdisk "$OUT" >/dev/null 2>&1
-mformat -i "$OUT@@$O" -F ::
+printf 'label: gpt\ntype=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, size=%sM\n' "$PART_MB" | /sbin/sfdisk "$OUT" >/dev/null 2>&1
+mformat -i "$OUT@@$O" -T "$PART_SEC" -F ::
 mmd -i "$OUT@@$O" ::/EFI
 mmd -i "$OUT@@$O" ::/EFI/BOOT
 mcopy -i "$OUT@@$O" "$EFI" ::/EFI/BOOT/BOOTX64.EFI
@@ -25,4 +41,4 @@ T=$(mktemp)
 mcopy -o -i "$OUT@@$O" ::/EFI/BOOT/BOOTX64.EFI "$T" && cmp "$T" "$EFI"
 [ -z "$CORE" ] || { mcopy -o -i "$OUT@@$O" ::/CORE.BIN "$T" && cmp "$T" "$CORE"; }
 rm -f "$T"
-echo "uefi-disk: $OUT (${MB} MB${CORE:+, with a core})"
+echo "uefi-disk: $OUT (${MB} MB, the partition ${PART_MB} MB to sector $(( 2048 + PART_SEC ))${CORE:+, with a core})"

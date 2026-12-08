@@ -19,7 +19,8 @@
 ;;;; idle card off), its pins set as Linux sets them.
 ;;;; The SD card through the PXA255's MMC controller (#x41100000), polled, one bit wide, one
 ;;;; 512-byte block a command: CMD0, CMD8 (a version-1 card does not answer), CMD55 + ACMD41 until
-;;;; ready (its CCS bit: block addressing), CMD2, CMD3 (the RCA), CMD7, CMD16, then CMD17 a block.
+;;;; ready (its CCS bit: block addressing), CMD2, CMD3 (the RCA), CMD7, CMD16, then CMD17 a block --
+;;;; at 10 MHz, or slower if sector 0 does not read back whole (20 MHz did not, on the device).
 ;;;; The response FIFO's halfwords (MMC_RES) start with the response's bits 47..32 -- the command's
 ;;;; index, then the payload's top byte (Linux's pxamci; QEMU's model packs them the same way): the
 ;;;; OCR's top byte and the RCA's high byte are the first halfword's low byte, the RCA's low byte
@@ -36,6 +37,7 @@
 ;;;;                                                       L purple   a block read never ended
 ;;;;                                                       M pink     the card answered ACMD41 but
 ;;;;                                                                  never became ready
+;;;;   N light grey  no answer to CMD7 (select)    O olive  no answer to CMD16
 ;;;; B is the card silent to ACMD41 (no power, no clock, no card).
 ;;;; Tested under QEMU's tosa (vessel tools/palm/palm-sd.py: the card an -drive if=sd).
 
@@ -61,7 +63,8 @@
          (next-cluster (mvm-make-label)) (scan (mvm-make-label)) (putc (mvm-make-label))
          (puts (mvm-make-label)) (name (mvm-make-label))
          (msg-hello (mvm-make-label)) (msg-load (mvm-make-label)) (msg-go (mvm-make-label))
-         (msg-fail (mvm-make-label)) (colours (mvm-make-label)))
+         (msg-fail (mvm-make-label)) (colours (mvm-make-label))
+         (mark-sub (mvm-make-label)) (block-sub (mvm-make-label)) (bits-sub (mvm-make-label)))
     (labels ((w (insn) (arm32-emit buf insn))
              (lbl () (mvm-make-label))
              (here (l) (arm32-emit-label buf l))
@@ -108,6 +111,9 @@
                  (arm32-sub buf r3 r3 r2)
                  (arm32-cmp buf r3 r12)
                  (bc +arm-cc-cc+ top)))
+             (mark (i &optional (c #x07E0))
+               ;; band I at the top of the screen Palm OS left on, colour C: how far it got.  r0-r3, r12
+               (movi r0 i) (imm r1 (logior c (ash c 16))) (arm32-bl buf mark-sub))
              (clock-off ()
                ;; STRPCL stop, until CLK_EN is clear: the rate (CLKRT) is changed only with it off
                (movi r3 1) (arm32-str buf r3 r4 #x00)
@@ -123,6 +129,7 @@
       (here entry)
       (arm32-mov buf r10 r1)                                     ; the machine
       (arm32-mov buf r9 r2)                                      ; the ATAGs
+      (mark 0 #x07FF)                                            ; entered (cyan)
       (cmpi r9 0)
       (let ((have (lbl)))
         (bc +arm-cc-ne+ have)
@@ -164,6 +171,11 @@
       (imm sp stack)
       (imm r11 vars)
       (imm r4 mmc)
+      (movi r0 0) (movi r1 64)                                   ; the variables zeroed: FAIL's
+      (let ((top (lbl)))                                         ; dump shows only what this run
+        (here top) (subs r1 r1 1) (arm32-dp-reg buf +arm-dp-add+ r2 r11 r1 :shift-type +arm-shift-lsl+ :shift-amt 2)
+        (arm32-str buf r0 r2 0) (bc +arm-cc-ne+ top))            ; wrote, not Palm OS's leftovers
+      (mark 1)                                                   ; moved to RAM + #x4000
       ;; FFUART on (the unit-enable bit; 8N1) for QEMU's console
       (imm r0 uart)
       (movi r1 #x03) (arm32-str buf r1 r0 #x0C)
@@ -189,15 +201,18 @@
       (imm r5 #x40E00000) (imm r0 #x800000) (arm32-str buf r0 r5 #x1C) ; GPSR1: power on
       (delay 368640)
       (movi r0 6) (arm32-str buf r0 r4 #x08)                    ; CLKRT: 312.5 kHz
+      (mark 2)                                                   ; the card powered
       (movi r0 0) (arm32-str buf r0 r4 #x0C)                    ; SPI off
       (imm r0 #x1FFF) (arm32-str buf r0 r4 #x28)                ; every interrupt masked
       ;; CMD0 after the 80 initial clocks (CMDAT INIT), no response
       (movi r0 0) (movi r1 0) (movi r2 #x40) (arm32-bl buf cmd)
+      (mark 3)                                                   ; CMD0
       ;; CMD8 (2.7-3.6 V, pattern #xAA): answered by a version-2 card
       (movi r0 8) (imm r1 #x1AA) (movi r2 1) (arm32-bl buf cmd)
       (imm r5 #x00FF8000)
       (tsti r0 2)                                                ; answered: HCS
       (orri r5 r5 #x40000000 :cond +arm-cc-eq+)
+      (mark 4)                                                   ; CMD8
       ;; ACMD41 until the card is ready (the OCR's top bit)
       (imm r6 20000)
       (movi r7 0)                                                ; any answer to ACMD41 yet
@@ -218,6 +233,7 @@
         (here ready)
         (andi r3 r3 #x40)                                        ; CCS: block addressing
         (arm32-str buf r3 r11 32))
+      (mark 5)                                                   ; ACMD41: ready
       ;; CMD2 (CID, R2) and CMD3 (the RCA, R6)
       (movi r0 2) (movi r1 0) (movi r2 2) (arm32-bl buf cmd)
       (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 2) (here ok))
@@ -228,17 +244,36 @@
       (shift r3 r3 +arm-shift-lsl+ 24)
       (arm32-dp-reg buf +arm-dp-orr+ r3 r3 r12 :shift-type +arm-shift-lsl+ :shift-amt 16)
       (arm32-str buf r3 r11 36)
+      (mark 6)                                                   ; CMD2, CMD3: the RCA
       ;; CMD7 (select, R1b), CMD16 (512-byte blocks), then 20 MHz
       (movi r0 7) (arm32-ldr buf r1 r11 36) (movi r2 #x21) (arm32-bl buf cmd)
+      (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 13) (here ok))
       (movi r0 16) (imm r1 512) (movi r2 1) (arm32-bl buf cmd)
-      (clock-off)
-      (movi r0 0) (arm32-str buf r0 r4 #x08)
+      (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 14) (here ok))
       (imm r0 #xFFFFFFFF) (arm32-str buf r0 r11 40)             ; no FAT sector cached
-      ;; ---- the volume: sector 0, a partition table's first entry or a boot sector itself
+      (mark 7)                                                   ; CMD7, CMD16
+      ;; ---- the volume: sector 0, a partition table's first entry or a boot sector itself.
+      ;; Read at 10 MHz (CLKRT 1), then slower until it ends #x55AA: on the device, 20 MHz
+      ;; (CLKRT 0) timed CMD17 out and read zeros, where 312 kHz had answered every command
       (imm r7 sbuf)
-      (movi r0 0) (arm32-mov buf r1 r7) (arm32-bl buf read-sector)
-      (arm32-ldrb buf r0 r7 #x1FE) (cmpi r0 #x55) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 4) (here ok))
-      (arm32-ldrb buf r0 r7 #x1FF) (cmpi r0 #xAA) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 4) (here ok))
+      (movi r8 1)
+      (let ((try (lbl)) (bad (lbl)) (good (lbl)))
+        (here try)
+        (clock-off)
+        (arm32-str buf r8 r4 #x08)                               ; CLKRT
+        ;; CMD13 (the card's status) before and after, for FAIL's dump: vars 72.. and 84..
+        (movi r0 13) (arm32-ldr buf r1 r11 36) (movi r2 1) (arm32-bl buf cmd)
+        (arm32-str buf r1 r11 72) (arm32-str buf r2 r11 76) (arm32-str buf r3 r11 80)
+        (movi r0 0) (arm32-mov buf r1 r7) (arm32-bl buf read-sector)
+        (movi r0 13) (arm32-ldr buf r1 r11 36) (movi r2 1) (arm32-bl buf cmd)
+        (arm32-str buf r1 r11 84) (arm32-str buf r2 r11 88) (arm32-str buf r3 r11 92)
+        (arm32-ldrb buf r0 r7 #x1FE) (cmpi r0 #x55) (bc +arm-cc-ne+ bad)
+        (arm32-ldrb buf r0 r7 #x1FF) (cmpi r0 #xAA) (bc +arm-cc-eq+ good)
+        (here bad)
+        (addi r8 r8 1) (cmpi r8 6) (bc +arm-cc-ls+ try)
+        (die 4)
+        (here good))
+      (mark 8)                                                   ; sector 0 read, #x55AA
       (let ((bpb0 (lbl)) (bpb (lbl)))
         (arm32-ldrb buf r0 r7 0)
         (cmpi r0 #xEB) (bc +arm-cc-eq+ bpb0)
@@ -252,6 +287,7 @@
         (here bpb))
       (addi r0 r7 #x0B) (arm32-bl buf get16)
       (imm r1 512) (arm32-cmp buf r0 r1) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 5) (here ok))
+      (mark 9)                                                   ; a FAT volume
       (arm32-ldrb buf r0 r7 #x0D) (arm32-str buf r0 r11 4)      ; sectors a cluster
       (addi r0 r7 #x0E) (arm32-bl buf get16)                     ; reserved sectors
       (arm32-ldr buf r1 r11 0) (arm32-add buf r0 r0 r1)
@@ -313,6 +349,7 @@
         (arm32-dp-reg buf +arm-dp-orr+ r5 r5 r0 :shift-type +arm-shift-lsl+ :shift-amt 16)
         (here lo))
       (addi r0 r7 #x1C) (arm32-bl buf get32) (arm32-mov buf r6 r0)   ; its bytes
+      (mark 10)                                                  ; MODUS.BIN found
       (arm32-emit-pcrel-addr buf r0 msg-load) (arm32-bl buf puts)
       (imm r7 image)
       (let ((clus (lbl)) (sec (lbl)) (done (lbl)) (more (lbl)))
@@ -328,6 +365,8 @@
         (let ((nodot (lbl)))
           (shift r0 r7 +arm-shift-lsl+ 12) (cmpi r0 0) (bc +arm-cc-ne+ nodot)
           (movi r0 46) (arm32-bl buf putc)
+          (imm r0 image) (arm32-sub buf r0 r7 r0) (shift r0 r0 +arm-shift-lsr+ 20)
+          (arm32-bl buf block-sub)                               ; and a block on the screen
           (here nodot))
         (arm32-ldr buf r0 r11 48) (subs r0 r0 1) (arm32-str buf r0 r11 48)
         (bc +arm-cc-ne+ sec)
@@ -337,6 +376,7 @@
         (here more)
         (arm32-mov buf r5 r0) (arm32-b buf clus)
         (here done))
+      (mark 11)                                                  ; loaded: go
       (arm32-emit-pcrel-addr buf r0 msg-go) (arm32-bl buf puts)
       ;; ---- into the image, as Cocoboot would have started it
       (w #xEE070F15)                                             ; the I-cache: the image is new
@@ -358,6 +398,11 @@
       (imm r3 #xFFFF) (arm32-str buf r3 r4 #x18)                 ; RDTO
       (arm32-str buf r2 r4 #x10)                                 ; CMDAT
       (movi r3 2) (arm32-str buf r3 r4 #x00)                     ; STRPCL: start
+      ;; the real PXA255 keeps the last command's END_CMD_RES in STAT for a few MMC clocks after
+      ;; the start (QEMU's clears it at once): polled at once, the last response passes for this
+      ;; one and the command is still running.  200 ticks = 54 us, 17 clocks at 312 kHz: the bit
+      ;; stays set once set, so the wait only has to outlast the stale one
+      (delay 200)
       (let ((top (lbl)) (ok (lbl)))
         (imm r12 4000000)
         (here top)
@@ -367,32 +412,48 @@
         (subs r12 r12 1) (bc +arm-cc-ne+ top)
         (orri r0 r0 2)                                           ; gave up: a time-out
         (here ok))
-      (andi r12 r2 3)                                            ; the response's format
       (arm32-ldr buf r1 r4 #x3C) (lo16 r1 r1)
       (arm32-ldr buf r2 r4 #x3C) (lo16 r2 r2)
       (arm32-ldr buf r3 r4 #x3C) (lo16 r3 r3)
-      ;; an R2 (136 bits) is eight halfwords: the rest out, or they lead the next response
-      (let ((done (lbl)))
-        (cmpi r12 2) (bc +arm-cc-ne+ done)
-        (dotimes (i 5) (arm32-ldr buf r12 r4 #x3C))
-        (here done))
+      ;; nine halfwords out of the response FIFO whatever the response, as Linux's pxamci reads
+      ;; them: the real PXA255 does not empty it between commands (QEMU's does), and what an R2
+      ;; leaves there leads the next response -- CMD3's RCA came out wrong, the card was never
+      ;; selected, and CMD17 timed out with a sector of zeros
+      (dotimes (i 6) (arm32-ldr buf r12 r4 #x3C))
       (arm32-bx buf lr)
 
       ;; ==== READ-SECTOR: r0 the sector, r1 where (512 bytes).  Clobbers r0-r3, r12.
       (here read-sector)
       (arm32-push buf (logior (ash 1 r5) (ash 1 lr)))
       (arm32-mov buf r5 r1)
+      (imm r3 #x40A00010) (arm32-ldr buf r3 r3 0) (arm32-str buf r3 r11 96)   ; OSCR at CMD17
       (arm32-ldr buf r2 r11 32) (cmpi r2 0)
       (shift r0 r0 +arm-shift-lsl+ 9 +arm-cc-eq+)                ; a byte address unless CCS
       (imm r2 512) (arm32-str buf r2 r4 #x1C)                    ; BLKLEN
       (movi r2 1) (arm32-str buf r2 r4 #x20)                     ; NUMBLK
       (arm32-mov buf r1 r0) (movi r0 17) (movi r2 5)             ; R1, data
       (arm32-bl buf cmd)
+      (arm32-str buf r1 r11 56) (arm32-str buf r2 r11 60) (arm32-str buf r3 r11 64) ; the R1, for FAIL
+      (arm32-str buf r0 r11 120)                                 ; and CMD17's STAT
       (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 8) (here ok))
       (movi r2 16)                                               ; 16 x 32 bytes
       (let ((chunk (lbl)) (byte (lbl)))
         (here chunk)
-        (wait-bit r0 #x2C #x20 10)                               ; I_REG RXFIFO_RD_REQ
+        ;; 32 bytes in: STAT's RECV_FIFO_FULL, or I_REG's RXFIFO_RD_REQ.  On the device I_REG
+        ;; never shows it (Palm OS leaves it masked in I_MASK) while STAT reads FIFO full, the
+        ;; clock stopped for it; QEMU's model sets only I_REG
+        (let ((top (lbl)) (ok (lbl)))
+          (imm r12 4000000)
+          (here top)
+          (arm32-ldr buf r0 r4 #x04) (tsti r0 #x80) (bc +arm-cc-ne+ ok)
+          (arm32-ldr buf r0 r4 #x2C) (tsti r0 #x20) (bc +arm-cc-ne+ ok)
+          (subs r12 r12 1) (bc +arm-cc-ne+ top)
+          (die 10)
+          (here ok))
+        (let ((later (lbl)))                                     ; OSCR at the first 32 bytes
+          (cmpi r2 16) (bc +arm-cc-ne+ later)
+          (imm r3 #x40A00010) (arm32-ldr buf r0 r3 0) (arm32-str buf r0 r11 100)
+          (here later))
         (movi r3 32)
         (here byte)
         (arm32-ldrb buf r0 r4 #x40)
@@ -400,6 +461,7 @@
         (addi r5 r5 1)
         (subs r3 r3 1) (bc +arm-cc-ne+ byte)
         (subs r2 r2 1) (bc +arm-cc-ne+ chunk))
+      (arm32-ldr buf r0 r4 #x04) (arm32-str buf r0 r11 52)       ; STAT, for FAIL
       (wait-bit r0 #x04 #x800 11)                                ; STAT DATA_TRAN_DONE
       (arm32-pop buf (logior (ash 1 r5) (ash 1 15)))
 
@@ -508,9 +570,38 @@
         (here out))
       (arm32-pop buf (logior (ash 1 r5) (ash 1 15)))
 
+;; ==== MARK-SUB: r0 a band (6 rows, 4 drawn), r1 two pixels; BLOCK-SUB: r0 the MB, an 8 x 8 block
+      ;; in row 80.  Both on the frame LCD DMA descriptor 0 fetches (none: nothing).  r0-r3, r12
+      (here mark-sub)
+      (imm r2 #x44000200) (arm32-ldr buf r2 r2 0) (dpi +arm-dp-bic+ r2 r2 #xF)
+      (cmpi r2 0) (w (logior (ash +arm-cc-eq+ 28) #x012FFF10 14))   ; BXEQ LR
+      (arm32-ldr buf r2 r2 4)
+      (imm r3 3840) (arm32-mul buf r12 r0 r3) (arm32-add buf r2 r2 r12)
+      (imm r3 640)
+      (let ((top (lbl)))
+        (here top) (arm32-str buf r1 r2 0) (addi r2 r2 4) (subs r3 r3 1) (bc +arm-cc-ne+ top))
+      (arm32-bx buf lr)
+      (here block-sub)
+      (imm r2 #x44000200) (arm32-ldr buf r2 r2 0) (dpi +arm-dp-bic+ r2 r2 #xF)
+      (cmpi r2 0) (w (logior (ash +arm-cc-eq+ 28) #x012FFF10 14))   ; BXEQ LR
+      (arm32-ldr buf r2 r2 4)
+      (imm r3 20) (arm32-mul buf r12 r0 r3) (arm32-add buf r2 r2 r12)
+      (imm r3 (* 80 640)) (arm32-add buf r2 r2 r3)
+      (imm r1 #xFFFFFFFF) (movi r3 8)
+      (let ((top (lbl)))
+        (here top)
+        (arm32-str buf r1 r2 0) (arm32-str buf r1 r2 4) (arm32-str buf r1 r2 8) (arm32-str buf r1 r2 12)
+        (imm r12 640) (arm32-add buf r2 r2 r12) (subs r3 r3 1) (bc +arm-cc-ne+ top))
+      (arm32-bx buf lr)
+
       ;; ==== FAIL: r0 the step (0 = A ...): its letter on the console, its colour on the screen
       (here fail)
       (arm32-mov buf r6 r0)
+      (imm r1 vars)                                              ; for the dump: the step, the
+      (arm32-str buf r0 r1 108) (arm32-str buf r8 r1 112)        ; sector-0 try, the 32-byte
+      (arm32-str buf r2 r1 116)                                  ; chunks left, I_REG and STAT
+      (imm r3 mmc) (arm32-ldr buf r0 r3 #x2C) (arm32-str buf r0 r1 124)
+      (arm32-ldr buf r0 r3 #x04) (arm32-str buf r0 r1 128)
       (arm32-emit-pcrel-addr buf sp end)                         ; a stack wherever this runs:
       (imm r1 #x2000) (arm32-add buf sp sp r1)                   ; 8 KB past the code
       (arm32-emit-pcrel-addr buf r0 msg-fail) (arm32-bl buf puts)
@@ -529,13 +620,66 @@
         (here top)
         (arm32-str buf r2 r1 0) (addi r1 r1 4)
         (subs r3 r3 1) (bc +arm-cc-ne+ top)
+        ;; what the last block read gave, as bits (yellow 1, black 0; a row a byte, bit 7 left):
+        ;; the step and state at the failure (8 rows), the sector's first 4 bytes, its last 4, STAT (high, low), CMD17's R1 status, CMD13's
+        ;; before and after the read (four rows each, bits 31..0), the OSCR ticks from CMD17 to
+        ;; its first data (four rows) -- groups 3 rows apart
+        (arm32-ldr buf r9 r0 4)                                  ; the frame
+        (let ((row 0) (y 30))
+          (flet ((byte-row (load)
+                   (funcall load)                                ; -> r0
+                   (imm r1 (* y 640)) (arm32-add buf r2 r9 r1)
+                   (arm32-bl buf bits-sub)
+                   (incf row) (incf y 7)))
+            ;; the step (0 = A), the sector-0 try (CLKRT), the chunks left, I_REG and STAT (high,
+            ;; low) at the failure, CMD17's own STAT (high, low)
+            (dolist (o '(108 112 116 124 129 128 121 120))
+              (byte-row (lambda () (imm r1 (+ vars o)) (arm32-ldrb buf r0 r1 0))))
+            (incf y 3)
+            (dotimes (i 4) (byte-row (lambda () (imm r1 (+ sbuf i)) (arm32-ldrb buf r0 r1 0))))
+            (incf y 3)
+            (dotimes (i 4) (byte-row (lambda () (imm r1 (+ sbuf #x1FC i)) (arm32-ldrb buf r0 r1 0))))
+            (incf y 3)
+            (byte-row (lambda () (imm r1 (+ vars 53)) (arm32-ldrb buf r0 r1 0)))
+            (byte-row (lambda () (imm r1 (+ vars 52)) (arm32-ldrb buf r0 r1 0)))
+            ;; three R1s, status bits 31..0 (h0's low byte, h1, h2's high byte): CMD17's, then
+            ;; CMD13's before the read and after
+            (dolist (base '(56 72 84))
+              (incf y 3)
+              (byte-row (lambda () (imm r1 (+ vars base)) (arm32-ldrb buf r0 r1 0)))
+              (byte-row (lambda () (imm r1 (+ vars base 4)) (arm32-ldrb buf r0 r1 1)))
+              (byte-row (lambda () (imm r1 (+ vars base 4)) (arm32-ldrb buf r0 r1 0)))
+              (byte-row (lambda () (imm r1 (+ vars base 8)) (arm32-ldrb buf r0 r1 1))))
+            ;; OSCR ticks (3.6864 MHz) from CMD17 to its first 32 bytes, bits 31..0
+            (incf y 3)
+            (imm r1 (+ vars 96)) (arm32-ldr buf r0 r1 0) (arm32-ldr buf r2 r1 4)
+            (arm32-sub buf r0 r2 r0) (arm32-str buf r0 r1 8)
+            (dolist (k '(3 2 1 0))
+              (byte-row (lambda () (imm r1 (+ vars 104)) (arm32-ldrb buf r0 r1 k))))))
         (here spin)
         (arm32-b buf spin))
+      ;; BITS-SUB: r0 a byte, r2 its row's start: 8 cells, 20 x 5 pixels, 24 apart.  r1, r3, r7, r8, r12
+      (here bits-sub)
+      (imm r7 #x80)
+      (let ((cell (lbl)) (line (lbl)) (word (lbl)))
+        (here cell)
+        (imm r1 0) (imm r12 #xFFE0FFE0)
+        (arm32-tst buf r0 r7)
+        (arm32-dp-reg buf +arm-dp-mov+ r1 0 r12 :cond +arm-cc-ne+)
+        (arm32-mov buf r8 r2) (movi r3 5)
+        (here line)
+        (movi r12 10)
+        (here word)
+        (arm32-str buf r1 r8 0) (addi r8 r8 4) (subs r12 r12 1) (bc +arm-cc-ne+ word)
+        (addi r8 r8 (- 640 40)) (subs r3 r3 1) (bc +arm-cc-ne+ line)
+        (addi r2 r2 48)
+        (shift r7 r7 +arm-shift-lsr+ 1) (cmpi r7 0) (bc +arm-cc-ne+ cell))
+      (arm32-bx buf lr)
 
       ;; ==== data
       (here colours)
       (dolist (c '(#xF800 #xFC00 #xFFE0 #x07E0 #x001F #xF81F #x8410 #xFFFF #x8200
-                   #x07FF #x0010 #x8010 #xFB56))
+                   #x07FF #x0010 #x8010 #xFB56 #xC618 #x8400))
         (w (logior c (ash c 16))))
       (here name)
       (let ((s +palm-loader-name+))

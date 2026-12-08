@@ -2867,7 +2867,7 @@
     (loop (when (null o) (return))
       (when (null (cdr o))
         ;; Odd-length args.
-        (error "string-cmp: odd-length keyword arg list"))
+        (error 'simple-program-error :format-control "odd-length keyword argument list"))
       (let ((k (car o)))
         (cond ((eq k :start1) (setq s1 (cadr o)))
               ((eq k :end1)   (setq e1 (cadr o)))
@@ -2875,7 +2875,7 @@
               ((eq k :end2)   (setq e2 (cadr o)))
               ((eq k :allow-other-keys) nil)
               (allow-other nil)
-              (t (error "string-cmp: bad keyword"))))
+              (t (error 'simple-program-error :format-control "unknown keyword argument ~S" :format-arguments (list k)))))
       (setq o (cddr o)))
     (list s1 e1 s2 e2)))
 
@@ -3278,11 +3278,11 @@
         (loop
           (when (null cur) (return nil))
           (when (null (cdr cur))
-            (error "odd-length keyword argument list"))
+            (error 'simple-program-error :format-control "odd-length keyword argument list"))
           (let ((k (car cur)))
             (unless (or (eq k :allow-other-keys)
                         (%kw-in-list-p k declared))
-              (error "unknown keyword argument: ~S" k)))
+              (error 'simple-program-error :format-control "unknown keyword argument ~S" :format-arguments (list k))))
           (setq cur (cddr cur)))))))
 
 (defun %kw-in-list-p (k lst)
@@ -3489,17 +3489,17 @@
    range or negative (matching CLHS — elt.lsp 17064/17084/17085 etc.
    bind handler-case ERROR expecting a real signal)."
   (when (or (not (integerp idx)) (< idx 0))
-    (error "elt: index out of range"))
+    (error 'type-error :datum idx :expected-type '(integer 0)))
   (cond
     ((consp seq)
      (let ((cell (nthcdr idx seq)))
        (if (consp cell)
            (set-car cell val)
-           (error "elt: index past end of list"))))
+           (error 'type-error :datum idx :expected-type `(integer 0 (,(length seq)))))))
     (t
      (let ((len (length seq)))
        (when (>= idx len)
-         (error "elt: index out of range"))
+         (error 'type-error :datum idx :expected-type `(integer 0 (,len))))
        (aset seq idx val))))
   val)
 

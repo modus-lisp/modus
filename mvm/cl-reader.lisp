@@ -2510,7 +2510,7 @@
       (loop
         (when (null a) (return))
         (when (null (cdr a))
-          (error "parse-integer: odd-length keyword arg list"))
+          (error 'simple-program-error :format-control "odd-length keyword argument list"))
         (let ((k (car a)) (v (cadr a)))
           (cond
             ((eq k :start)       (unless saw-start (setq start v saw-start t)))

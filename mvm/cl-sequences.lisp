@@ -921,16 +921,16 @@
     (%signal-type-error))
   (cond
     ;; (elt nil i) — empty list, always out of range
-    ((null seq) (error "elt: index out of range"))
+    ((null seq) (error 'type-error :datum idx :expected-type '(integer 0 (0))))
     ;; Array wrapper (adj/fp/displaced/multi-dim) — peel via wrapper-aref
     ((and (consp seq) (array-wrapper-p seq))
      (let ((v (%wrapper-aref seq idx)))
        (if (and (%wrapper-stringp seq) (integerp v)) (code-char v) v)))
     ((consp seq)
-     (when (>= idx (length seq)) (error "elt: index out of range"))
+     (when (>= idx (length seq)) (error 'type-error :datum idx :expected-type `(integer 0 (,(length seq)))))
      (nth idx seq))
     ((or (stringp seq) (arrayp seq))
-     (when (>= idx (length seq)) (error "elt: index out of range"))
+     (when (>= idx (length seq)) (error 'type-error :datum idx :expected-type `(integer 0 (,(length seq)))))
      ;; Public AREF already lifts string elements to CHARACTERs; return it
      ;; directly.  (Compiled (code-char X) is the raw shift-and-tag primop
      ;; with no characterp guard, so wrapping an already-character value

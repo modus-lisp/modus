@@ -888,7 +888,7 @@
         (setq scan (cddr scan))))
     (loop (when (null o) (return))
       (when (null (cdr o))
-        (error "string-equal: odd-length keyword arg list"))
+        (error 'simple-program-error :format-control "odd-length keyword argument list"))
       (let ((k (car o)))
         (cond ((eq k :start1) (setq s1 (cadr o)))
               ((eq k :end1)   (setq e1 (cadr o)))

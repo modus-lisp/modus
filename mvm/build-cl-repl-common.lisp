@@ -918,6 +918,18 @@
         "
 (declaim (overridable %bare-sync-arena))
 (defun %bare-sync-arena () (values #x07D00000 #x07D10000))
+;; ... and its cells there: the i386 arm above (shared with this one for the
+;; clock) hands out cells at #x50000, which here is the image's own code -- each
+;; mutex glass made zeroed 64 bytes of it, and the boot died at the next call
+;; through them.  The same round robin over this arena's 1023 cells; the stub
+;; zeroes the arena, its count included, on every boot.
+(declaim (overridable %sync-cell))
+(defun %sync-cell ()
+  (let* ((n (mem-ref #x07D00000 :u32))
+         (a (+ #x07D00000 64 (* (mod n 1023) 64))))
+    (when (< n 1023) (dotimes (i 8) (%gc-write64 (+ a (* i 8)) 0)))
+    (setf (mem-ref #x07D00000 :u32) (+ n 1))
+    a))
 
 ;;; THE BOOT PAYLOAD (scripts/ppcmac-disk.lisp --payload): a second ELF segment
 ;;; Open Firmware loads at #x04800000 (up to 24 MB, below the stack), memory no

@@ -3487,6 +3487,14 @@
     ;; fixnum tag check), and printer/format code ANDs occasionally-NIL flags.
     (t (%word-logand a b))))
 
+(defun generic-logand/r (a b)
+  "GENERIC-LOGAND for code compiled at run time (compiler
+   %STRICT-CMP-HELPER): a non-integer operand is a TYPE-ERROR.  The image's
+   own code keeps the raw word op (it hashes object words this way)."
+  (unless (integerp a) (%signal-type-error a 'integer))
+  (unless (integerp b) (%signal-type-error b 'integer))
+  (generic-logand a b))
+
 (defun generic-logior (a b)
   (cond
     ((and (bignump a) (bignump b)) (bignum-logior-bignum a b))
@@ -3497,6 +3505,14 @@
     ((and (integerp a) (integerp b)) (logior a b))
     (t (%word-logior a b))))
 
+(defun generic-logior/r (a b)
+  "GENERIC-LOGIOR for code compiled at run time (compiler
+   %STRICT-CMP-HELPER): a non-integer operand is a TYPE-ERROR.  The image's
+   own code keeps the raw word op (it hashes object words this way)."
+  (unless (integerp a) (%signal-type-error a 'integer))
+  (unless (integerp b) (%signal-type-error b 'integer))
+  (generic-logior a b))
+
 (defun generic-logxor (a b)
   (cond
     ((and (bignump a) (bignump b)) (bignum-logxor-bignum a b))
@@ -3504,6 +3520,14 @@
     ((bignump b) (bignum-logxor-fixnum b a))
     ((and (integerp a) (integerp b)) (logxor a b))
     (t (%word-logxor a b))))
+
+(defun generic-logxor/r (a b)
+  "GENERIC-LOGXOR for code compiled at run time (compiler
+   %STRICT-CMP-HELPER): a non-integer operand is a TYPE-ERROR.  The image's
+   own code keeps the raw word op (it hashes object words this way)."
+  (unless (integerp a) (%signal-type-error a 'integer))
+  (unless (integerp b) (%signal-type-error b 'integer))
+  (generic-logxor a b))
 
 ;;; ============================================================
 ;;; Float inspection helpers
@@ -3958,6 +3982,12 @@
 (defun %checked-le (a b) (%cmp-immediate-check a b 'real) (numeric-<= a b))
 (defun %checked-ge (a b) (%cmp-immediate-check a b 'real) (numeric->= a b))
 (defun %checked-eq (a b) (%cmp-immediate-check a b 'number) (numeric-equal-p a b))
+;; the strict helpers code compiled at run time calls (compiler %STRICT-CMP-HELPER)
+(defun %checked-lt/r (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p a b))
+(defun %checked-gt/r (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p b a))
+(defun %checked-le/r (a b) (%real-arg a) (%real-arg b) (numeric-<= a b))
+(defun %checked-ge/r (a b) (%real-arg a) (%real-arg b) (numeric->= a b))
+(defun %checked-eq/r (a b) (%number-arg a) (%number-arg b) (numeric-equal-p a b))
 (defun %strict-lt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p a b))
 (defun %strict-gt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p b a))
 (defun %strict-le (a b) (%real-arg a) (%real-arg b) (numeric-<= a b))

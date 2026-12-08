@@ -2822,6 +2822,9 @@
 ;;; --- ensure-directories-exist ---
 (defun ensure-directories-exist (pathspec &rest args)
   "Ensure all directories in path exist. Returns (values pathspec created-p)."
+  ;; a wild directory names nothing to create (CLHS: FILE-ERROR)
+  (when (wild-pathname-p pathspec :directory)
+    (error 'file-error :pathname pathspec))
   (let ((path (%resolve-path (pathname pathspec))))
     ;; Simple: try to mkdir -p by creating each component
     (let ((len (length path))
@@ -3066,6 +3069,16 @@
   (declare (ignore args))
   (when (and (%lp-hosts-p) (not (streamp x)) (%lp-designator x))
     (setq x (translate-logical-pathname x)))
+  ;; :UP or :BACK right after :ABSOLUTE or :WILD-INFERIORS names no directory:
+  ;; a FILE-ERROR (CLHS 19.2.2.4.3; upstream MAKE-PATHNAME-ERROR-*).  "**/.."
+  ;; used to reach the glob walker, which recursed until the stack ran out.
+  (when (pathnamep x)
+    (let ((dir (pathname-directory x)))
+      (when (consp dir)
+        (do ((d dir (cdr d))) ((null (cdr d)))
+          (when (and (member (car d) '(:absolute :wild-inferiors))
+                     (member (cadr d) '(:up :back)))
+            (error 'file-error :pathname x))))))
   (let ((path (handler-case (namestring x) (t (c) nil))))
     (when (null path) (return-from directory nil))
     ;; A RELATIVE pathspec is merged with *DEFAULT-PATHNAME-DEFAULTS* first (CLHS DIRECTORY), as

@@ -13,6 +13,7 @@
    Multi-sequence form stops at the shortest sequence (ANSI).
    Accepts a symbol or function as FN per ANSI function designator."
   (%require-sequence seq) (%require-sequences more-seqs)
+  (%check-function-designator fn)
   (let ((fn (%resolve-fn fn)))
   (cond
     ((null more-seqs)
@@ -91,6 +92,7 @@
    Multi-sequence form stops at the shortest sequence (ANSI).
    Accepts a symbol or function as FN per ANSI function designator."
   (%require-sequence seq) (%require-sequences more-seqs)
+  (%check-function-designator fn)
   (let ((fn (%resolve-fn fn)))
   (cond
     ((null more-seqs)
@@ -323,6 +325,14 @@
            (when (some #'null lists) (return list))
            (apply fn (mapcar1 #'car lists))
            (setq lists (mapcar1 #'cdr lists)))))))
+
+(defun %check-function-designator (x)
+  "X, or a TYPE-ERROR when X is neither a function nor a symbol (CLHS
+   function designator; SOME/EVERY.ERROR.1 -- a cons or vector reached
+   FUNCALL and came back UNDEFINED-FUNCTION or a memory fault)."
+  (if (or (functionp x) (symbolp x))
+      x
+      (error 'type-error :datum x :expected-type '(or function symbol))))
 
 (defun %resolve-fn (v)
   "If V is a symbol, return its symbol-function (so e.g. :test 'equal
@@ -3077,7 +3087,7 @@
 ;;; manually for the common 1- and 2-sequence cases (3+ rare in tests).
 (defun notevery (pred seq &rest more)
   "True if PRED is false for some element."
-  (%require-sequence seq) (%require-sequences more)
+  (%require-sequence seq) (%require-sequences more) (%check-function-designator pred)
   (cond
     ((null more)        (not (every pred seq)))
     ((null (cdr more))  (not (every pred seq (car more))))
@@ -3085,7 +3095,7 @@
 
 (defun notany (pred seq &rest more)
   "True if PRED is false for all elements."
-  (%require-sequence seq) (%require-sequences more)
+  (%require-sequence seq) (%require-sequences more) (%check-function-designator pred)
   (cond
     ((null more)        (not (some pred seq)))
     ((null (cdr more))  (not (some pred seq (car more))))
@@ -4586,9 +4596,9 @@
    length; an atom in place of either is a type-error."
   (when (and alist-arg (cdr alist-arg))
     (%program-error "pairlis: too many arguments"))
-  (when (and keys (not (consp keys)))
+  (when (and keys (not (%cl-listp keys)))
     (error 'type-error :datum keys :expected-type 'list))
-  (when (and data (not (consp data)))
+  (when (and data (not (%cl-listp data)))
     (error 'type-error :datum data :expected-type 'list))
   (let ((alist (if alist-arg (car alist-arg) nil))
         (k keys) (d data))
@@ -4718,6 +4728,7 @@
   "Find first pair in ALIST whose cdr matches ITEM.
    Skip NIL entries; error on other non-cons alist element.
    :test defaults to inline `eql` (#'eql is unusable in MVM)."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
@@ -4736,6 +4747,7 @@
 (defun rassoc-if (pred alist &rest args)
   "Find first pair in ALIST whose cdr satisfies PRED.
    Skip NIL entries (SBCL-compat); error on other non-cons (CLHS)."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (key-fn (cdr parsed))
@@ -4755,6 +4767,7 @@
    Skip NIL entries (SBCL-compat); error on other non-cons (CLHS).
    Inlined (rather than `(apply #'rassoc-if (lambda ...) ...)') to dodge
    apply-of-rest fragility."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (key-fn (cdr parsed))
@@ -4772,6 +4785,7 @@
 (defun assoc-if (pred alist &rest args)
   "Find first pair in ALIST whose car satisfies PRED.
    Skip NIL entries (SBCL-compat); error on other non-cons (CLHS)."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (key-fn (cdr parsed))
@@ -4791,6 +4805,7 @@
    Skip NIL entries (SBCL-compat); error on other non-cons (CLHS).
    Inlined (rather than `(apply #'assoc-if (lambda ...) ...)') to dodge
    apply-of-rest fragility."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (key-fn (cdr parsed))
@@ -4842,6 +4857,7 @@
    ARR has no fill pointer (rank>1 array, rank-0 array, plain vector
    created without :fill-pointer, etc.) — required by the test
    suite's signals-error wrappers."
+  (when (%tagged-object-p arr) (%signal-type-error arr '(and vector (satisfies array-has-fill-pointer-p))))
   (cond
     ((%mda-p arr)
      (let ((fp (%mda-fp arr)))
@@ -5399,6 +5415,7 @@
    (cons (cons SIZE OFFSET) ...) wrappers.
 
    CLHS: signal TYPE-ERROR on non-array."
+  (when (%tagged-object-p a) (%signal-type-error a 'array))
   (cond
     ((%mda-p a) (%mda-dims a))
     (t

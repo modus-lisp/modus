@@ -28,6 +28,9 @@
 ;;; check cost ~10 ns, +45% on MEMBER of a five-element list.
 (declaim (inline %check-list %require-sequence))
 (defun %cl-listp (x) (if (%cl-listp x) t nil))   ; a value, not a test
+(defun %tagged-object-p (x)
+  "A package, stream, readtable, hash table ... : a cons underneath, but not a list."
+  (and (consp x) (not (%cl-listp x))))
 (defun %check-list-fail (x)
   (error 'type-error :datum x :expected-type 'list))
 (defun %check-list (x)
@@ -431,6 +434,8 @@
           (let ((st (obj-subtag seq))) (or (eq st #x12) (eq st #x17) (eq st #x13))))
      (array-length seq))
     ;; No cons-based wrappers in this image: a cons is a list.
+    ;; a package / stream / hash table is a cons underneath, not a sequence
+    ((%tagged-object-p seq) (%signal-type-error seq 'sequence))
     ((and (consp seq) *%no-cons-array-wrappers*) (list-length seq))
     ((consp seq)
      (cond

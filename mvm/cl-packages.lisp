@@ -1514,6 +1514,11 @@
                       (list symbols))))
     (dolist (sym sym-list)
       (let ((name-str (symbol-name sym)))
+        ;; a symbol not accessible in PKG is a PACKAGE-ERROR (CLHS UNEXPORT;
+        ;; upstream UNEXPORT.5)
+        (multiple-value-bind (found status) (find-symbol name-str pkg)
+          (unless (and status (eq found sym))
+            (error 'package-error :package pkg)))
         ;; If in external, move to internal
         (let ((ext-entry (%symtab-find (%pkg-external pkg) name-str)))
           (when ext-entry
@@ -2841,6 +2846,7 @@
    all 16 of its DEFANNOTATION forms died here.
    (setf (get s i DEFAULT) v) reaches here as (SET-GET s i DEFAULT v): the
    value is the LAST argument (upstream GET.6, GET.ORDER.4)."
+  (%check-symbol symbol)
   (let ((value (car (last default-and-value))))
     (%sym-plist-set symbol (%plist-set (%sym-plist symbol) indicator value))
     value))

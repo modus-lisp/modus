@@ -984,21 +984,32 @@
               ;; Each counts its calls and, at the 64th, promotes NAME to a
               ;; native stub (%GF-PROMOTE-ACCESSOR).
               ((eq kind ':reader)
+               ;; &REST, checked here: an image lambda has no arity prologue,
+               ;; so (READER OBJ EXTRA) read OBJ and dropped EXTRA (upstream
+               ;; CLASS-04.ERROR.*).  The native stub it is promoted to is
+               ;; compiled at run time and checks its own count.
                (let ((n 0))
-                 (lambda (obj)
+                 (lambda (&rest args)
+                   (unless (and (consp args) (null (cdr args)))
+                     (%signal-program-error))
                    (when (< n 64)
                      (setq n (+ n 1))
                      (when (= n 64) (%gf-promote-accessor name 1)))
-                   (%gf-dispatch-1 name obj))))
+                   (%gf-dispatch-1 name (car args)))))
               ((eq kind ':writer)
                (let ((n 0))
-                 (lambda (nv obj)
+                 (lambda (&rest args)
+                   (unless (and (consp args) (consp (cdr args)) (null (cddr args)))
+                     (%signal-program-error))
                    (when (< n 64)
                      (setq n (+ n 1))
                      (when (= n 64) (%gf-promote-accessor name 2)))
-                   (%gf-dispatch-2 name nv obj))))
+                   (%gf-dispatch-2 name (car args) (cadr args)))))
               (t (let ((target (list 'setf gf-name)))
-                   (lambda (obj nv) (%gf-dispatch target (list nv obj))))))))
+                   (lambda (&rest args)
+                     (unless (and (consp args) (consp (cdr args)) (null (cddr args)))
+                       (%signal-program-error))
+                     (%gf-dispatch target (list (cadr args) (car args)))))))))
     (set-symbol-function name fn)
     (when (and (symbolp name) (not (eq kind ':setter)) (%gf-cache-writable-p))
       (unless *%accessor-closures*
@@ -2087,7 +2098,10 @@
             ;; ops and zero global ops, while a LET of a known CLHS special
             ;; (*print-base*) emits 80 with the save/set/restore triple.
             (saved-defaults *clos-applying-defaults*))
-       (when (null inst) (return-from %make-instance-list nil))
+       ;; No standard class: a built-in or structure class, or no class at all
+       ;; (MAKE-INSTANCE.ERROR.6).  This answered NIL.
+       (when (null inst)
+         (error "make-instance: ~S does not name a standard class" class-or-name))
        ;; CLHS 7.1.2: reject malformed / unknown initargs.  Only validate
        ;; for genuine CLOS classes (registered); skip when inst allocation
        ;; succeeded but the class has no slot-info (defensive).
@@ -5926,6 +5940,15 @@
          (setq ll (append ll (list '&rest '%gf-derived-rest)))))
       ll)))
 
+(defvar *%builtin-gf-arity*
+  '((add-method 2 2) (remove-method 2 2) (find-method 3 4)
+    (allocate-instance 1 nil) (compute-applicable-methods 2 2)
+    (function-keywords 1 1) (make-instances-obsolete 1 1)
+    (method-qualifiers 1 1) (class-name 1 1) (slot-unbound 3 3)
+    ((setf class-name) 2 2))
+  "(NAME MIN MAX) of each standard GF %INIT-CLOS-PROTOCOL makes without a
+   lambda list (MAX NIL: no upper bound), for %GF-CHECK-ARITY.")
+
 (defun %gf-check-arity (gf args)
   "CLHS 7.6.4: a call to a generic function must supply at least as many
    args as the GF has required parameters, and — unless the GF lambda-
@@ -5935,6 +5958,17 @@
    when the GF has no declared lambda-list (auto-create case, shape
    unknown)."
   (let ((ll (%gf-lambda-list gf)))
+    (when (null ll)
+      ;; a standard GF implemented as a built-in (%INIT-CLOS-PROTOCOL) has
+      ;; no declared list, but CLHS fixes its arity (CLASS-NAME.ERROR.1,
+      ;; FIND-METHOD.ERROR.1 ...)
+      (let ((e (assoc (%gf-name gf) *%builtin-gf-arity* :test #'equal)))
+        (when e
+          (let ((n (length args)))
+            (when (or (< n (cadr e)) (and (caddr e) (> n (caddr e))))
+              (error 'simple-program-error
+                     :format-control "invalid number of arguments to generic function ~S: ~D"
+                     :format-arguments (list (%gf-name gf) n)))))))
     (when ll
       (let* ((sh (%gf-ll-shape gf ll))
              (req (nth 0 sh))
@@ -7756,6 +7790,7 @@
          ((= n 0) (array-length a))
          (t 0))))))
 (defun array-total-size (a)
+  (when (%tagged-object-p a) (%signal-type-error a 'array))
   ;; CLHS: signal TYPE-ERROR on non-array.
   (cond
     ((%mda-p a)
@@ -8525,6 +8560,7 @@
        (if (consp u) (%wrapper-stringp u) (%prim-stringp u))))
     (t nil)))
 (defun copy-seq (seq)
+  (when (%tagged-object-p seq) (%signal-type-error seq 'sequence))
   (cond
     ((null seq) nil)
     ((consp seq)

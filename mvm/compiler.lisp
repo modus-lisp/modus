@@ -15726,6 +15726,20 @@
                    (and (integerp op) (= op 238798923)))))
     (cons 'lambda (cddr form))))
 
+(defun %defstruct-as-lambdas (form)
+  "Under runtime eval a DEFSTRUCT's slot initforms are closures made where it
+   stands (%DS-CLOSURE-INITFORMS), so the boxing scans must see each AS a
+   LAMBDA, as %DEFUN-AS-LAMBDA shows them a nested DEFUN: (let ((k 5))
+   (defstruct s (b (incf k)))) made 6 6 where 6 7 is right.  A PROGN of
+   them, or NIL."
+  (when (and *mvm-eval-runtime-p* (consp form) (consp (cdr form))
+             (symbolp (car form)) (name-eq (car form) "DEFSTRUCT"))
+    (let ((ls nil))
+      (dolist (slot (cddr form))
+        (when (and (consp slot) (consp (cdr slot)) (consp (cadr slot)))
+          (push (list 'lambda nil (cadr slot)) ls)))
+      (and ls (cons 'progn (nreverse ls))))))
+
 (defun %form-has-closure-p (form)
   "T when FORM, walked and expanded as VARS-MUTATED-IN-LAMBDAS and
    VARS-READ-IN-LAMBDAS walk it, contains a LAMBDA, FLET or LABELS --
@@ -15774,7 +15788,7 @@
 
 (defun %form-has-closure-p-3 (form)
   "FORM, expanded, as %FORM-HAS-CLOSURE-P-2 answers for it."
-  (let ((lf (%defun-as-lambda form)))
+  (let ((lf (or (%defun-as-lambda form) (%defstruct-as-lambdas form))))
     (when lf (setq form lf)))
   (if (not (consp form))
       nil
@@ -15849,7 +15863,7 @@
                        (if mx
                            (progn (setq form mx) (setq steps (+ steps 1)))
                            (return nil))))))
-               (let ((lf (%defun-as-lambda form)))
+               (let ((lf (or (%defun-as-lambda form) (%defstruct-as-lambdas form))))
                  (when lf (setq form lf)))
                (unless (consp form) (return-from scan))
                (let ((op (car form)))
@@ -16059,7 +16073,7 @@
                        (if mx
                            (progn (setq form mx) (setq steps (+ steps 1)))
                            (return nil))))))
-               (let ((lf (%defun-as-lambda form)))
+               (let ((lf (or (%defun-as-lambda form) (%defstruct-as-lambdas form))))
                  (when lf (setq form lf)))
                (unless (consp form) (return-from scan))
                (let ((op (car form)))

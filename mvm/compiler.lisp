@@ -36923,7 +36923,7 @@
             (setq renames (cons (list p g) renames))
             (setq new-params (cons g new-params)))
           (setq new-params (cons p new-params))))
-    (setq body (%rebind-boxed-params params body))
+    (setq body (%inside-nargs-snapshot body (lambda (b) (%rebind-boxed-params params b))))
     ;; every image function, as every run-time compiled one (MODUS_PROMOTE_RANGE narrows it, to bisect)
     (let ((promote (and (not *mvm-eval-runtime-p*)
                         (if *promote-range*
@@ -36932,10 +36932,28 @@
       (if renames
           (%mvm-cfi-promoting promote
            name (nreverse new-params)
-           (list (cons 'let (cons (nreverse renames) body)))
+           (let ((binds (nreverse renames)))
+             (%inside-nargs-snapshot body (lambda (b) (list (cons 'let (cons binds b))))))
            parent-env rest-slot opt-start opt-count)
           (%mvm-cfi-promoting promote
            name params body parent-env rest-slot opt-start opt-count)))))
+
+(defun %inside-nargs-snapshot (body wrap)
+  "BODY with WRAP (a function of a body, returning one) applied under the argument-count
+   snapshot PREPROCESS-PARAMS puts first in a function with &OPTIONAL parameters --
+   ((LET ((#:%NARGS (%GET-NARGS))) ...)) -- or to all of BODY when there is none.
+   The count is read from a slot the next call overwrites, which is why PREPROCESS-PARAMS
+   takes it before anything else; a LET wrapped around the snapshot runs first.  Binding a
+   special parameter whose symbol has no global value yet calls the runtime for its cell, so
+   (lambda (x b &optional (c 1)) ...) with X proclaimed special and unbound saw no C passed."
+  (let ((f (and (consp body) (null (cdr body)) (car body))))
+    (if (and (consp f) (symbolp (car f)) (name-eq (car f) "LET")
+             (consp (cdr f)) (consp (cadr f)) (null (cdr (cadr f)))
+             (let ((b (car (cadr f))))
+               (and (consp b) (symbolp (car b)) (consp (cdr b)) (consp (cadr b))
+                    (symbolp (car (cadr b))) (name-eq (car (cadr b)) "%GET-NARGS"))))
+        (list (list* (car f) (cadr f) (funcall wrap (cddr f))))
+        (funcall wrap body))))
 
 (defun %mvm-cfi-promoting (promote name params body parent-env rest-slot opt-start opt-count)
   "MVM-COMPILE-FUNCTION-INTERNAL-1 with *PROMOTE-THIS-FUNCTION* bound to PROMOTE for this function (a nested

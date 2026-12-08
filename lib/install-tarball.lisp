@@ -381,6 +381,21 @@
                       (write-string-serial "  !! read error in ")
                       (write-string-serial tag) (write-string-serial ": ")
                       (handler-case (write-object c) (t (c2) (write-string-serial "<err>")))
+                      ;; WHERE: the form's start and the offset the reader stopped
+                      ;; at, and the text there -- a READER-ERROR's own report is
+                      ;; often just its type
+                      (handler-case
+                          (let ((at (file-position s)))
+                            (write-string-serial " form ")
+                            (write-object count)
+                            (write-string-serial " from char ")
+                            (write-object *%it-form-offset*)
+                            (write-string-serial ", stopped at ")
+                            (write-object at)
+                            (write-string-serial " near ")
+                            (write-object (subseq source-string (max 0 (- at 60))
+                                                  (min (length source-string) (+ at 20)))))
+                        (t (c3) nil))
                       (write-string-serial "  -- REST OF FILE DISCARDED")
                       (write-char-serial 10)
                       (setq read-failed t)

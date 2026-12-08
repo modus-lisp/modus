@@ -3197,7 +3197,12 @@
     (error 'type-error :datum stream :expected-type 'stream))
   (let ((ty (%stream-type stream)))
     (cond
-      ((= ty 9) (%fs-write-byte byte stream))
+      ((= ty 9) (%check-output-stream stream) (%fs-write-byte byte stream))
+      ;; a string stream is a CHARACTER stream, and an input-only one takes no
+      ;; output at all: the console arm below printed the byte instead
+      ((or (= ty 1) (= ty 2) (= ty 6))
+       (%check-output-stream stream)
+       (error 'type-error :datum byte :expected-type 'character))
       ;; Echo: write to output side only (no input echo on the write path)
       ((= ty 3) (write-byte byte (cdr (%stream-data stream))))
       ;; Two-way: write to output side

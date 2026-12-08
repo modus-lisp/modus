@@ -6018,7 +6018,11 @@
               (if (streamp s)
                   ;; WRITE-BYTE routes an echo / two-way / broadcast /
                   ;; synonym stream to its output (MAKE-ECHO-STREAM.16)
-                  (if (member (%stream-type s) '(3 4 5 7)) (write-byte e s) (%fs-write-byte e s))
+                  ;; and everything else through WRITE-BYTE too, which
+                  ;; refuses a stream that takes no bytes: a string INPUT
+                  ;; stream went to %FS-WRITE-BYTE, whose fd test on the
+                  ;; string answered false, and the bytes were dropped
+                  (write-byte e s)
                   (write-char-serial e))))
         (setq i (+ i 1)))))
   seq)

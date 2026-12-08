@@ -106,10 +106,43 @@
   (check "truncation refused"
          (null (ignore-errors (pea-decode (subseq octets 0 (- (length octets) 3))))))
   (check "unknown container version refused"
-         (let ((bad (copy-seq octets))) (setf (aref bad 8) 2)
+         (let ((bad (copy-seq octets))) (setf (aref bad 8) 3)
            (null (ignore-errors (pea-decode bad)))))
   (check "a duplicate entry name refused"
-         (null (ignore-errors (pea-encode (list (cons "x" #()) (cons "x" #())))))))
+         (null (ignore-errors (pea-encode (list (cons "x" #()) (cons "x" #()))))))
+  (check "a version 1 container (every entry stored) still reads"
+         (let* ((v1 (let ((acc (list (%pea-u32-octets (length entries)) (%pea-u32-octets 1) (%pea-magic))))
+                      (dolist (e (%pea-sort-entries entries))
+                        (let ((nm (%pea-octets-of-string (car e))))
+                          (push (%pea-u32-octets (length nm)) acc) (push nm acc)
+                          (push (%pea-u32-octets (length (cdr e))) acc) (push (cdr e) acc)))
+                      (apply #'concatenate '(vector (unsigned-byte 8)) (nreverse acc)))))
+           (equalp (pea-decode v1) entries))))
+
+;;; --- LZ ---------------------------------------------------------------------
+
+(defun octs (list) (coerce list '(vector (unsigned-byte 8))))
+(defun lz-round-trip-p (v)
+  (let ((z (%pea-lz-compress v)))
+    (equalp (%pea-lz-decompress z 0 (length z) (length v)) v)))
+(let ((rnd (let ((x 12345)) (octs (loop repeat 3000 collect (progn (setq x (mod (+ (* x 1103) 12345) 65521)) (logand x 255))))))
+      (rep (octs (loop for i below 5000 collect (mod (* i i) 7))))
+      (run (octs (append (loop repeat 700 collect 65) (loop for i below 300 collect (mod i 256))))))
+  (check "LZ round trip: repetitive, random, empty, short, long runs"
+         (and (lz-round-trip-p rep) (lz-round-trip-p rnd) (lz-round-trip-p (octs nil))
+              (lz-round-trip-p (octs '(1 2 3))) (lz-round-trip-p run)))
+  (check "LZ shrinks what repeats" (< (length (%pea-lz-compress rep)) (floor (length rep) 4)))
+  (check "LZ: a corrupt block refused"
+         ;; a match before the output's start; literals past the end; too short
+         (and (null (ignore-errors (%pea-lz-decompress (octs '(#x10 7 5 0 #x10 9)) 0 6 9)))
+              (null (ignore-errors (%pea-lz-decompress (octs '(#x50 1 2)) 0 3 5)))
+              (null (ignore-errors (%pea-lz-decompress (octs '(#x20 1 2)) 0 3 5)))))
+  (check "the pea compresses an entry that shrinks, stores the manifest"
+         (let* ((e (list (cons "manifest" rep) (cons "x" rep) (cons "y" rnd)))
+                (o (pea-encode e)))
+           (and (< (length o) (+ (length rep) (floor (length rep) 2) (length rnd) 200))
+                (equalp (pea-decode o) (%pea-sort-entries e))
+                (search (subseq rep 0 64) o)))))
 
 ;;; --- the manifest ---------------------------------------------------------
 

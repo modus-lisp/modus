@@ -23,9 +23,17 @@
 ;;;;   magic    89 50 45 41 0D 0A 1A 0A      "\x89PEA\r\n\x1a\n", PNG's trick: a
 ;;;;                                         text-mode copy or a 7-bit channel
 ;;;;                                         breaks the magic, not the payload
-;;;;   version  1
+;;;;   version  2
 ;;;;   count    N
-;;;;   N x      name-length, name (UTF-8, /-separated), data-length, data
+;;;;   N x      name-length, name (UTF-8, /-separated), method, data-length,
+;;;;            [raw-length, if method is not 0], data
+;;;;
+;;;; METHOD 0 stores the data; 1 is LZ (%PEA-LZ-DECOMPRESS: LZ4's block format,
+;;;; a byte-copying decoder cheap enough for the slow 32-bit machines bytecode
+;;;; is for).  A writer compresses an entry when that saves an eighth of it,
+;;;; and never the manifest, which stays text.  The :ID is of the RAW entries,
+;;;; so how a pea was compressed is not part of what it is.  Version 1 (no
+;;;; method: every entry stored) is still read.
 ;;;;
 ;;;; Entries are sorted by name (by octet) and names are unique, so one set of
 ;;;; files gives one byte string on every Lisp that writes it.  Two kinds of
@@ -78,7 +86,7 @@
     (replace v '(#x89 #x50 #x45 #x41 #x0D #x0A #x1A #x0A))
     v))
 
-(defun %pea-container-version () 1)
+(defun %pea-container-version () 2)
 (defun %pea-manifest-version () 1)
 
 (defun %pea-octets-of-string (s)
@@ -193,6 +201,96 @@
     (%pea-hash-hex st)))
 
 ;;; ------------------------------------------------------------------
+;;; LZ: LZ4's block format.  A sequence is a token (literal count in the high
+;;; nibble, match length - 4 in the low; 15 means more follow, in bytes of 255
+;;; and a last one below), the literals, a 16-bit little-endian offset back into
+;;; the output and the match's extra length bytes.  The last sequence is
+;;; literals only.  MVM bytecode is ~3.5x smaller this way (json-simple's
+;;; layer: 304 KB -> 77 KB); DEFLATE does 4.5x but decodes bit by bit.
+;;; ------------------------------------------------------------------
+
+(defun %pea-lz-decompress-here (in start end raw-length)
+  "%PEA-LZ-DECOMPRESS off Modus."
+  (let ((out (make-array raw-length :element-type '(unsigned-byte 8)))
+        (p start) (o 0))
+    (flet ((byte1 ()
+             (when (>= p end) (error "pea: LZ data truncated"))
+             (prog1 (aref in p) (setq p (+ p 1)))))
+      (loop
+        (let* ((token (byte1)) (lits (ash token -4)))
+          (when (= lits 15)
+            (loop (let ((b (byte1))) (setq lits (+ lits b)) (unless (= b 255) (return)))))
+          (when (or (> (+ p lits) end) (> (+ o lits) raw-length))
+            (error "pea: LZ literals overrun"))
+          (replace out in :start1 o :start2 p :end2 (+ p lits))
+          (setq p (+ p lits) o (+ o lits))
+          (when (>= p end)
+            (unless (= o raw-length) (error "pea: LZ data is ~d octets, not ~d" o raw-length))
+            (return out))
+          (let* ((off (+ (byte1) (ash (byte1) 8)))
+                 (len (+ 4 (logand token 15)))
+                 (from (- o off)))
+            (when (= (logand token 15) 15)
+              (loop (let ((b (byte1))) (setq len (+ len b)) (unless (= b 255) (return)))))
+            (when (or (= off 0) (< from 0) (> (+ o len) raw-length))
+              (error "pea: LZ match out of range"))
+            ;; byte by byte: a match may overlap the octets it is making
+            (dotimes (k len) (setf (aref out (+ o k)) (aref out (+ from k))))
+            (setq o (+ o len))))))))
+
+(defun %pea-lz-decompress (in start end raw-length)
+  "The RAW-LENGTH octets IN[START, END) encodes.  Signals on a corrupt block.
+   A Modus image decodes with its own %LZ4-BLOCK-DECODE (mvm/fasl.lisp): this
+   file's DEFUNs stay bytecode there, too slow for a byte loop."
+  (let ((native (%pea-int "%LZ4-BLOCK-DECODE")))
+    (if (and native (fboundp native))
+        (funcall native in start end raw-length)
+        (%pea-lz-decompress-here in start end raw-length))))
+
+(defun %pea-lz-compress (in)
+  "IN in the block format above: greedy, a 4-octet hash and a chain of 16."
+  (let* ((n (length in))
+         (head (make-array 4096 :initial-element -1))
+         (prev (make-array (max n 1) :initial-element -1))
+         (out (make-array (+ 64 n (ash n -4)) :element-type '(unsigned-byte 8)))
+         (o 0) (i 0) (start 0))
+    (labels ((put (b) (setf (aref out o) b) (setq o (+ o 1)))
+             (ext (r) (loop (when (< r 255) (put r) (return)) (put 255) (setq r (- r 255))))
+             (h (k) (logand (logxor (aref in k) (ash (aref in (+ k 1)) 3)
+                                    (ash (aref in (+ k 2)) 6) (ash (aref in (+ k 3)) 9))
+                            4095))
+             (insert (k) (when (<= (+ k 4) n)
+                           (let ((x (h k))) (setf (aref prev k) (aref head x)) (setf (aref head x) k))))
+             (emit (lend off mlen)
+               (let ((lits (- lend start)) (m (if mlen (- mlen 4) 0)))
+                 (put (logior (ash (min lits 15) 4) (if mlen (min m 15) 0)))
+                 (when (>= lits 15) (ext (- lits 15)))
+                 (replace out in :start1 o :start2 start :end2 lend)
+                 (setq o (+ o lits))
+                 (when mlen
+                   (put (logand off 255)) (put (ash off -8))
+                   (when (>= m 15) (ext (- m 15)))))))
+      (loop
+        (when (>= i n) (return))
+        (let ((best 0) (boff 0))
+          (when (<= (+ i 4) n)
+            (let ((j (aref head (h i))) (c 0))
+              (loop
+                (when (or (< j 0) (> (- i j) 65535) (>= c 16)) (return))
+                (let ((l 0))
+                  (loop (when (or (>= (+ i l) n) (/= (aref in (+ j l)) (aref in (+ i l)))) (return))
+                        (setq l (+ l 1)))
+                  (when (> l best) (setq best l boff (- i j))))
+                (setq j (aref prev j) c (+ c 1)))))
+          (if (>= best 4)
+              (progn (emit i boff best)
+                     (dotimes (k best) (insert (+ i k)))
+                     (setq i (+ i best) start i))
+              (progn (insert i) (setq i (+ i 1))))))
+      (emit n 0 nil)
+      (subseq out 0 o))))
+
+;;; ------------------------------------------------------------------
 ;;; The container
 ;;; ------------------------------------------------------------------
 
@@ -205,14 +303,26 @@
         (error "pea: two entries named ~s" (car (cdr (first l))))))
     (mapcar #'cdr sorted)))
 
-(defun pea-encode (entries)
+(defun %pea-stored-form (name octets compress)
+  "(METHOD DATA RAW-LENGTH) for an entry."
+  (let ((z (and compress (not (string= name "manifest")) (> (length octets) 64)
+                (%pea-lz-compress octets))))
+    (if (and z (<= (length z) (- (length octets) (ash (length octets) -3))))
+        (list 1 z (length octets))
+        (list 0 octets (length octets)))))
+
+(defun pea-encode (entries &key (compress t))
   "The container octets for ENTRIES, a list of (NAME . OCTETS).  The order
-   ENTRIES come in does not matter."
+   ENTRIES come in does not matter.  COMPRESS NIL stores every entry."
   (let* ((sorted (%pea-sort-entries entries))
+         (forms (mapcar (lambda (e) (%pea-stored-form (car e) (cdr e) compress)) sorted))
          (size (+ 16 (let ((n 0))
-                       (dolist (e sorted n)
-                         (setq n (+ n 8 (length (%pea-octets-of-string (car e)))
-                                    (length (cdr e))))))))
+                       (mapc (lambda (e f)
+                               (setq n (+ n 12 (if (eql (first f) 0) 0 4)
+                                          (length (%pea-octets-of-string (car e)))
+                                          (length (second f)))))
+                             sorted forms)
+                       n)))
          (out (make-array size :element-type '(unsigned-byte 8)))
          (p 0))
     (flet ((put (v) (replace out v :start1 p) (setq p (+ p (length v))))
@@ -220,17 +330,21 @@
       (put (%pea-magic))
       (u32 (%pea-container-version))
       (u32 (length sorted))
-      (dolist (e sorted)
-        (let ((nm (%pea-octets-of-string (car e))))
-          (u32 (length nm)) (put nm)
-          (u32 (length (cdr e))) (put (cdr e)))))
+      (mapc (lambda (e f)
+              (let ((nm (%pea-octets-of-string (car e))))
+                (u32 (length nm)) (put nm)
+                (u32 (first f))
+                (u32 (length (second f)))
+                (unless (eql (first f) 0) (u32 (third f)))
+                (put (second f))))
+            sorted forms))
     out))
 
 (defun pea-decode (octets)
   "The entries of container OCTETS as a list of (NAME . OCTETS), in file order.
    Signals on a bad magic, an unknown container version, a truncated entry or
    an out-of-order or duplicate name."
-  (let ((p 0) (n (length octets)) (magic (%pea-magic)))
+  (let ((p 0) (n (length octets)) (magic (%pea-magic)) (version-1 nil))
     (labels ((need (k what)
                (when (> (+ p k) n) (error "pea: truncated (~a at octet ~d)" what p)))
              (u32 (what)
@@ -247,13 +361,22 @@
         (error "pea: not a PEA (bad magic)"))
       (setq p 8)
       (let ((version (u32 "version")))
-        (unless (= version (%pea-container-version))
-          (error "pea: container version ~d; this image reads ~d"
-                 version (%pea-container-version))))
+        (unless (<= 1 version (%pea-container-version))
+          (error "pea: container version ~d; this image reads up to ~d"
+                 version (%pea-container-version)))
+        (setq version-1 (= version 1)))
       (let ((count (u32 "count")) (acc nil) (prev nil))
         (dotimes (i count)
           (let* ((nm (take (u32 "name length") "name"))
-                 (data (take (u32 "data length") "data")))
+                 (method (if version-1 0 (u32 "method")))
+                 (len (u32 "data length"))
+                 (raw (if (eql method 0) len (u32 "raw length")))
+                 (data (progn
+                         (need len "data")
+                         (prog1 (ecase method
+                                  (0 (subseq octets p (+ p len)))
+                                  (1 (%pea-lz-decompress octets p (+ p len) raw)))
+                           (setq p (+ p len))))))
             (when (and prev (not (%pea-octet< prev nm)))
               (error "pea: entries out of order or repeated at ~s"
                      (%pea-string-of-octets nm)))

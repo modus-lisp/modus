@@ -84,6 +84,52 @@
     (format nil "~4,'0x~4,'0x~4,'0x~4,'0x~x" ah al bh bl n)))
 
 ;;; ------------------------------------------------------------------
+;;; LZ4 block decoding, for compressed pea entries (lib/pea.lisp has the
+;;; format and the encoder).  Here, not in lib/pea.lisp, so it is image code:
+;;; a runtime DEFUN stays bytecode, and decoding a layer that way cost ~60x
+;;; the load it was saving on arm32.
+;;; ------------------------------------------------------------------
+
+(defun %lz4-block-decode (in start end raw-length)
+  "The RAW-LENGTH octets IN[START, END) encodes as one LZ4 block.  Signals on
+   a corrupt block."
+  (let ((out (make-array raw-length :element-type '(unsigned-byte 8)))
+        (p start) (o 0) (token 0) (lits 0) (len 0) (off 0) (from 0) (b 0))
+    (loop
+      (when (>= p end) (error "pea: LZ data truncated"))
+      (setq token (aref in p) p (+ p 1) lits (ash token -4))
+      (when (= lits 15)
+        (loop
+          (when (>= p end) (error "pea: LZ data truncated"))
+          (setq b (aref in p) p (+ p 1) lits (+ lits b))
+          (unless (= b 255) (return))))
+      (when (or (> (+ p lits) end) (> (+ o lits) raw-length))
+        (error "pea: LZ literals overrun"))
+      (replace out in :start1 o :start2 p :end2 (+ p lits))
+      (setq p (+ p lits) o (+ o lits))
+      (when (>= p end)
+        (unless (= o raw-length) (error "pea: LZ data is ~d octets, not ~d" o raw-length))
+        (return out))
+      (when (> (+ p 2) end) (error "pea: LZ data truncated"))
+      (setq off (+ (aref in p) (ash (aref in (+ p 1)) 8)) p (+ p 2)
+            len (+ 4 (logand token 15)) from (- o off))
+      (when (= (logand token 15) 15)
+        (loop
+          (when (>= p end) (error "pea: LZ data truncated"))
+          (setq b (aref in p) p (+ p 1) len (+ len b))
+          (unless (= b 255) (return))))
+      (when (or (= off 0) (< from 0) (> (+ o len) raw-length))
+        (error "pea: LZ match out of range"))
+      (if (>= off len)
+          (replace out out :start1 o :start2 from :end2 (+ from len))
+          ;; overlapping: byte by byte, it reads octets it is making
+          (let ((k 0))
+            (loop (when (>= k len) (return))
+                  (setf (aref out (+ o k)) (aref out (+ from k)))
+                  (setq k (+ k 1)))))
+      (setq o (+ o len)))))
+
+;;; ------------------------------------------------------------------
 ;;; A growable byte buffer: (vector . fill).
 ;;; ------------------------------------------------------------------
 

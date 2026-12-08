@@ -37,6 +37,13 @@
 ;; lexically — callers mutate+restore the global with setq.
 (defvar *reader-preserve-ws* nil)
 
+;; The stream the innermost READ is reading, for %READER-ERROR's
+;; STREAM-ERROR-STREAM (CLHS: a READER-ERROR is a STREAM-ERROR; the ANSI
+;; tests check it is a stream).  Set by %READ-INTERNAL, by SETQ for the
+;; reason above.  A nested read of another stream leaves that stream here
+;; until the outer read's next form: still a stream, just the inner one.
+(defvar *%read-stream* nil)
+
 ;; *features* — consulted by #+ / #- via %feature-present-p.  Initialised
 ;; in %init-reader (defvar init-thunks don't run; see CLAUDE.md).
 (defvar *features* nil)
@@ -467,7 +474,8 @@
    so malformed input surfaced as :bad / uncaught instead of :good.
    Build a condition of type READER-ERROR carrying MSG as its
    format-control so the message still prints."
-  (error (make-condition 'reader-error
+  (error (make-condition 'simple-reader-error
+                         :stream *%read-stream*
                          :format-control msg
                          :format-arguments nil)))
 
@@ -554,6 +562,7 @@
    paren we return the sentinel so %read-list/%read-vector/
    read-delimited-list can drop it and close normally; at EOF we honor
    eof-error-p/eof-value, so toplevel callers never see the sentinel."
+  (setq *%read-stream* stream)
   (loop
     (let ((ch (%read-skip-whitespace stream)))
       (when (null ch)
@@ -1983,6 +1992,7 @@
                     ;; simply has no Unicode name table (a bare-metal build)
                     (t (error (make-condition
                                'simple-reader-error
+                               :stream *%read-stream*
                                :format-control "unknown character name: #\\~A~A"
                                :format-arguments
                                (list name-str
@@ -2012,8 +2022,12 @@
                                                               (caddr first) t))))
       (if *read-suppress*
           nil
-          (make-symbol (%codes-to-string
-                        (%apply-readtable-case (nreverse (aref st 0)) (nreverse (aref st 1)) rt)))))))
+          (let ((codes (nreverse (aref st 0))) (escs (nreverse (aref st 1))))
+            ;; An unescaped package marker: #:a:b is a reader-error (CLHS 2.4.8.5).
+            (do ((c codes (cdr c)) (e escs (cdr e))) ((null c))
+              (when (and (eql (car c) 58) (not (car e)))
+                (%reader-error "#: followed by a token with a package marker")))
+            (make-symbol (%codes-to-string (%apply-readtable-case codes escs rt))))))))
 
 (defun %skip-block-comment (stream)
   "Skip #| ... |# block comment, handling nesting."
@@ -2212,14 +2226,15 @@
         (let ((bit-list (nreverse bits)))
           (let ((actual-len (list-length bit-list)))
             (let ((vec-len (if len len actual-len)))
-              ;; CLHS: when LEN > supplied count, the LAST bit repeats.
-              ;; (CLHS 2.4.8.4 — "the last bit ... is used to fill".)
-              ;; When no bits were supplied at all and LEN > 0, the
-              ;; behavior is implementation-defined; fill with 0.
-              ;; CLHS additionally says #1* with no bits and #2*011
-              ;; (excess) should signal reader-error, but adding
-              ;; those checks cascaded ~75 lost tests across the
-              ;; suite — keep the permissive behaviour for now.
+              ;; CLHS 2.4.8.4: when LEN > supplied count, the LAST bit
+              ;; repeats; more bits than LEN, or LEN > 0 with no bits to
+              ;; repeat, is a reader-error (#2*011, #1* X).  (Once tried and
+              ;; backed out as "cascading ~75 tests", from when a reader
+              ;; error carried no STREAM-ERROR-STREAM.)
+              (when (and len (or (> actual-len len) (and (> len 0) (= actual-len 0))))
+                (%reader-error (if (> actual-len len)
+                                   "#n*: more bits than the length"
+                                   "#n*: no bits to fill the length")))
               (let ((fill-bit (if bit-list
                                   (car (last bit-list))
                                   0))

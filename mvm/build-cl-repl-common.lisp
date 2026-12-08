@@ -417,13 +417,39 @@
   (and *cl-repl-arm32-p*
        (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "palmte2")))
 
+(defun %palm-desk-p ()
+  "Board palmte2 with its desk (vessel kernel/palm/palm-desk.lisp): MODUS_PALM_FONT and
+   MODUS_PALM_BIG_FONT name its two KFNT fonts (vessel host/kindle/make-font.lisp; vessel
+   tools/palm/build-desk.sh makes both and the image).  Without them, the station clock alone."
+  (and (%palm-board-p)
+       (plusp (length (or (sb-ext:posix-getenv "MODUS_PALM_FONT") "")))))
+
+(defun %file-hex (path)
+  "The bytes of the file at PATH as a string of hex digits, two a byte."
+  (with-open-file (in path :element-type '(unsigned-byte 8))
+    (let ((out (make-string (* 2 (file-length in)))))
+      (dotimes (i (file-length in) out)
+        (let ((b (read-byte in)))
+          (setf (char out (* 2 i)) (char "0123456789ABCDEF" (ash b -4))
+                (char out (1+ (* 2 i))) (char "0123456789ABCDEF" (logand b 15))))))))
+
 (defun %palm-text ()
   "The Tungsten|E2's screen (vessel kernel/palm/palm-screen.lisp: the PXA LCD controller, 320 x 320,
    16 bits a pixel), its blit and glass's station clock (kernel/palm/palm-lcd.lisp), and the iPhones'
-   boot payload, which brings glass.wm (kernel/iphone/iphone-payload.lisp)."
-  (format nil "~%~A~%~A~%~A~%~A~%" (mvm-text "palm/palm-screen.lisp")
+   boot payload, which brings glass.wm (kernel/iphone/iphone-payload.lisp); with the desk
+   (%PALM-DESK-P), the buttons and the pen (kernel/palm/palm-input.lisp), the fonts, and the desk,
+   whose console seams replace serial-repl's (this text is spliced after it)."
+  (format nil "~%~A~%~A~%~A~%~A~%~A" (mvm-text "palm/palm-screen.lisp")
           (mvm-text "palm/palm-lcd.lisp") (%glass-station-clock-text)
-          (mvm-text "iphone/iphone-payload.lisp")))
+          (mvm-text "iphone/iphone-payload.lisp")
+          (if (%palm-desk-p)
+              (format nil "~A~%(defun pd-font-hex () ~S)~%(defun pd-big-font-hex () ~S)~%~A~%"
+                      (mvm-text "palm/palm-input.lisp")
+                      (%file-hex (sb-ext:posix-getenv "MODUS_PALM_FONT"))
+                      (%file-hex (or (sb-ext:posix-getenv "MODUS_PALM_BIG_FONT")
+                                     (error "board palmte2: MODUS_PALM_BIG_FONT must name a KFNT font")))
+                      (mvm-text "palm/palm-desk.lisp"))
+              "")))
 
 (defun %glass-station-clock-text ()
   "glass's railway station clock (glass/src/station-clock.lisp, MODUS_GLASS_DIR or the sibling
@@ -3051,6 +3077,11 @@
   (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
   (format t "~&;; CONSOLE: the Nokia 105's screen strip, 8x8 font, beside the harness console (nokia/nokia-desk.lisp)~%"))
 
+;; The Palm's desk shows every WRITE-CHAR-SERIAL in its Lisp application too (palm/palm-desk.lisp).
+(when (%palm-desk-p)
+  (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
+  (format t "~&;; CONSOLE: the Palm's desk, its Lisp application, beside FFUART (palm/palm-desk.lisp)~%"))
+
 ;; The iPhone's desk draws every WRITE-CHAR-SERIAL in its REPL panel too (iphone/iphone-desk.lisp).
 (when (and *cl-repl-arm32-p*
            (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "iphone3g"))
@@ -5033,7 +5064,7 @@
                          ;; (kernel/palm/palm-lcd.lisp) after the core-save line, and as a
                          ;; restored core's restart hook -- a core saved on a bigger machine is
                          ;; how the image starts in the device's 16 MB
-                         (if (%palm-board-p)
+                         (if (and (%palm-board-p) (not (%palm-desk-p)))
                              (let ((eol (1+ (position #\Newline *cli-arch-kernel-epilogue* :start at))))
                                (concatenate 'string
                                             "  (setq *core-restart-hook* (function palm-clock-desk))

@@ -2553,8 +2553,10 @@
         (loop
           (when (>= i end) (return))
           ;; %prim-aref → raw char CODE (public aref returns a CHARACTER
-          ;; since e159986; this code compares against fixnum codes).
-          (let ((c (%prim-aref string i)))
+          ;; since e159986; this code compares against fixnum codes) -- or
+          ;; a CHARACTER from some strings, hence %ENSURE-CHAR-CODE: (= #\Space
+          ;; 32) was false, so leading blanks there were not skipped.
+          (let ((c (%ensure-char-code (%prim-aref string i))))
             ;; CL whitespace[2]: Space 32, Tab 9, Newline 10, Page 12, Return 13.
             (when (and (not (= c 32)) (not (= c 9)) (not (= c 10))
                        (not (= c 12)) (not (= c 13)))
@@ -2563,7 +2565,7 @@
         ;; Check for sign
         (let ((sign 1))
           (when (< i end)
-            (let ((c (%prim-aref string i)))
+            (let ((c (%ensure-char-code (%prim-aref string i))))
               (cond
                 ((= c 43) (setq i (+ i 1)))  ; +
                 ((= c 45) (setq sign -1) (setq i (+ i 1))))))  ; -
@@ -2592,7 +2594,7 @@
               (let ((j i))
                 (loop
                   (when (>= j end) (return))
-                  (let ((c (%prim-aref string j)))
+                  (let ((c (%ensure-char-code (%prim-aref string j))))
                     (when (and (not (= c 32)) (not (= c 9)) (not (= c 10))
                                (not (= c 12)) (not (= c 13)))
                       (error (make-condition 'parse-error

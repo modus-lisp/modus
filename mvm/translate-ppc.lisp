@@ -3792,17 +3792,33 @@
            (unless (ppc-vreg-phys vd)
              (ppc-store-vreg buf vd pd)))))
 
-      ((#.+op-gc-check+ #.+op-gc-check-n+ #.+op-gc-check-r+)
-       ;; :GC-CHECK-N and :GC-CHECK-R share this clause.  They carry an
-       ;; allocation SIZE (a constant, or a runtime value) so a back end can
-       ;; check `VA + n < VL` rather than `VA < VL`.  None of x64, i386 or
-       ;; aarch64 uses the size either -- translate-i386 routes all three to
-       ;; the same plain VA-vs-VL comparison -- so doing the same here matches
-       ;; the reference back ends exactly.  What it replaces is worse than an
-       ;; imprecise check: RISC-V/PPC/68k TRAPPED on these opcodes, and
-       ;; make-array emits :gc-check-n, so no array could be allocated at all.
-       ;; Hosted, a full heap calls the collector; bare, it is still a trap.
+      (#.+op-gc-check+
        (ppc-emit-gc-check buf))
+
+      ;; :GC-CHECK-N / :GC-CHECK-R carry the allocation's SIZE (a constant, or
+      ;; a count register) and test `VA + n < VL' (PPC-EMIT-GC-CHECK-BYTES).
+      ;; x64/i386/aarch64 test VA < VL and rely on 16 MB guard bands; ppc's
+      ;; only slack is the collector's 1 MB margin, which a bigger allocation
+      ;; ran through into live conses.  (RISC-V/PPC/68k once TRAPPED on these
+      ;; opcodes, and make-array emits them, so no array could be allocated.)
+      (#.+op-gc-check-n+
+       (let ((n (first operands)))
+         (if (< n +ppc-gc-check-sized-min+)
+             (ppc-emit-gc-check buf)
+             (progn (ppc-emit-li buf +ppc-r12+ n)
+                    (ppc-emit-gc-check-bytes buf)))))
+
+      (#.+op-gc-check-r+
+       ;; KIND 0: an UNTAGGED slot count (or :alloc-f32's tagged lane count),
+       ;; bytes <= count * 8 + 32; KIND 1: a TAGGED byte count, bytes <=
+       ;; count / 2 + 32 (mvm.lisp's +OP-GC-CHECK-R+).  Both overestimate.
+       (let ((pc (vreg-or-scratch (first operands) +ppc-scratch1+))
+             (kind (second operands)))
+         (if (= kind 1)
+             (ppc-emit-srli buf +ppc-r12+ pc 1)
+             (ppc-emit-slli buf +ppc-r12+ pc 3))
+         (ppc-emit-addi buf +ppc-r12+ +ppc-r12+ 32)
+         (ppc-emit-gc-check-bytes buf)))
 
       (#.+op-write-barrier+
        (let ((vobj (first operands)))
@@ -4294,6 +4310,40 @@
         (ppc-emit-bl buf *ppc-gc-label*)
         (ppc-emit-tw buf 31 0 0))
     (ppc-emit-label buf ok-label)))
+
+(defconstant +ppc-gc-check-sized-min+ #x10000
+  "A :GC-CHECK-N of fewer bytes than this keeps the plain VA < VL test: the
+   margin the collector leaves below the copied conses (min(1 MB, a quarter of
+   a semispace)) absorbs it.")
+
+(defun ppc-emit-gc-check-bytes (buf)
+  "The SIZE-AWARE check, for an allocation of r12 bytes (r11 is clobbered):
+   room while VA + r12 < VL, else BL the collector and test again; still no
+   room is a trap, never an overrun.  The plain check lets the allocation after
+   it overshoot VL by its whole size, and VL is only the collector's margin
+   (1 MB) below the conses it copied to the top of to-space: the bare Mac's
+   3 MB desk framebuffer, allocated with VA within 3 MB of VL, was laid over
+   live conses (lists ending in a raw 0, a hash table's pairs inside a plist,
+   the collector's to-space overflow) -- whenever allocation volume put VA
+   there, so any change of code size moved it."
+  (if (null *ppc-gc-label*)
+      (ppc-emit-gc-check buf)
+      (let ((ok (mvm-make-label)) (slow (mvm-make-label)) (die (mvm-make-label)))
+        (ppc-emit-add buf +ppc-r11+ +ppc-r19+ +ppc-r12+)
+        (ppc-emit-cmpl-word buf +ppc-r11+ +ppc-r19+)          ; wrapped: no room
+        (ppc-emit-blt buf slow)
+        (ppc-emit-cmpl-word buf +ppc-r11+ +ppc-r20+)
+        (ppc-emit-blt buf ok)
+        (ppc-emit-label buf slow)
+        (ppc-emit-bl buf *ppc-gc-label*)                     ; keeps r11/r12
+        (ppc-emit-add buf +ppc-r11+ +ppc-r19+ +ppc-r12+)
+        (ppc-emit-cmpl-word buf +ppc-r11+ +ppc-r19+)
+        (ppc-emit-blt buf die)
+        (ppc-emit-cmpl-word buf +ppc-r11+ +ppc-r20+)
+        (ppc-emit-blt buf ok)
+        (ppc-emit-label buf die)
+        (ppc-emit-tw buf 31 0 0)
+        (ppc-emit-label buf ok))))
 
 (defun ppc-emit-die (buf message status)
   "write(2, MESSAGE) then exit(STATUS).  The text is stored on the stack a word

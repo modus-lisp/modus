@@ -59,18 +59,61 @@ mkdir -p "$pristine"
 git -C "$src" archive "$ANSI_COMMIT" | tar -x -C "$pristine"
 cp "$here/test/ansi-upstream/shard.lisp" "$pristine/zz-shard.lisp"
 
+# A test that kills its process (a fault the handler cannot recover, a stack
+# overflow) or hangs it must cost that test, not the rest of its shard.  So a
+# shard runs as a series of processes: when one stops without ==SHARD-END, or
+# prints nothing for $stall seconds, the test it was on is scored FAILX (with a
+# CRASH line saying why) and a fresh process resumes after it.  The shard's
+# Nth ">>" line is the test at index LO+N-1, which is how the resume point is
+# found; in names mode the resume list is the names not yet reported.
+stall=${MODUS_ANSI_STALL:-900}
 run_shard() { # index lo hi
-  local t=$out/trees/t$1
-  cp -a "$pristine" "$t"
-  ( cd "$t" && env SHARD_LO=$2 SHARD_HI=$3 ${names:+SHARD_NAMES=$names} \
-      timeout 7200 "$bin" --script zz-shard.lisp < /dev/null > "$out/s$1.out" 2>&1
-    echo "rc=$?" >> "$out/s$1.out" )
+  local t=$out/trees/t$1 o=$out/s$1.out start=$2 run=$out/trees/run$1 left=$out/trees/left$1
+  local pid rc size last now prev name k
+  : > "$o"
+  [ -n "$names" ] && cp "$names" "$left"
+  while :; do
+    rm -rf "$t"; cp -a "$pristine" "$t"
+    ( cd "$t" && exec env SHARD_LO=$start SHARD_HI=$3 ${names:+SHARD_NAMES=$left} \
+        timeout 7200 "$bin" --script zz-shard.lisp < /dev/null > "$run" 2>&1 ) &
+    pid=$!
+    prev=-1; last=$(date +%s)
+    while kill -0 "$pid" 2>/dev/null; do
+      sleep 5
+      size=$(stat -c %s "$run" 2>/dev/null || echo 0); now=$(date +%s)
+      if [ "$size" != "$prev" ]; then prev=$size; last=$now
+      elif [ $((now - last)) -ge "$stall" ]; then
+        echo "STALL ${stall}s" >> "$run"; pkill -KILL -P "$pid" 2>/dev/null; kill -KILL "$pid" 2>/dev/null
+      fi
+    done
+    wait "$pid"; rc=$?
+    cat "$run" >> "$o"
+    if grep -qa "==SHARD-END" "$run"; then echo "rc=$rc" >> "$o"; break; fi
+    name=$(grep -a '^>>' "$run" | tail -1 | cut -c3-)
+    # died before its first test (the suite's LOAD failed): nothing to skip past
+    if [ -z "$name" ]; then echo "rc=$rc" >> "$o"; break; fi
+    # the test it died in finished if a PASS/FAILX for it follows its >> line
+    if [ "$(grep -a '^>>\|^PASS \|^FAILX ' "$run" | tail -1)" = ">>$name" ]; then
+      printf 'CRASH %s rc=%s\nFAILX %s\n' "$name" "$rc" "$name" >> "$o"
+    fi
+    if [ -n "$names" ]; then
+      grep -a '^PASS \|^FAILX ' "$o" | awk '{print $2}' | sort -u > "$run.done"
+      grep -v -x -F -f "$run.done" "$left" | grep -v -i -x -e "$name" -e "CL-TEST::$name" > "$left.n" || true
+      mv "$left.n" "$left"
+      [ -s "$left" ] || { echo "==SHARD-END"; echo "rc=0"; } >> "$o"
+      [ -s "$left" ] || break
+    else
+      k=$(grep -ac '^>>' "$run"); start=$((start + k))
+      [ "$start" -lt "$3" ] || { echo "==SHARD-END"; echo "rc=0"; } >> "$o"
+      [ "$start" -lt "$3" ] || break
+    fi
+  done
 }
 
 if [ -n "$names" ]; then
   run_shard 0 0 0
 else
-  total=21676    # tests in the pinned suite; the last shard runs to the end
+  total=21934    # tests in the pinned suite on Modus; the last shard runs to the end
   per=$(( (total + n - 1) / n ))
   for i in $(seq 0 $((n - 1))); do
     hi=$(( (i + 1) * per )); [ "$i" -eq $((n - 1)) ] && hi=1000000
@@ -83,6 +126,9 @@ cat "$out"/s*.out | grep -a "^PASS "  | awk '{print $2}' | sort -u > "$out/pass"
 cat "$out"/s*.out | grep -a "^FAILX " | awk '{print $2}' | sort -u > "$out/fail"
 {
   echo "passed=$(wc -l < "$out/pass") failed=$(wc -l < "$out/fail")"
+  # tests that killed or hung their process (each also counted in failed)
+  crashed=$(cat "$out"/s*.out | grep -a "^CRASH " | sort -u)
+  [ -z "$crashed" ] || { echo "crashed=$(echo "$crashed" | wc -l)"; echo "$crashed" | sed "s/^/  /"; }
   # A shard is complete only if it reached ==SHARD-END, exited 0, AND reported every test of
   # its range.  The END marker alone was not enough: a riscv64 shard whose suite LOAD faulted
   # part way (MEMORY-FAULT-ERROR at a DEFPARAMETER) registered no tests in its range, printed

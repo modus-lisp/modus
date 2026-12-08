@@ -6813,6 +6813,19 @@
         (set-macro-function name expander))
       (mvm-define-macro (normalize-name name) expander)))
 
+(defun %mvm-define-local-macro (name expander)
+  "A MACROLET's binding: installed for the body and removed after it, so not
+   the compile-time registration %FASL-TAINT reports.  Through MVM-DEFINE-MACRO
+   it tainted the form, and every DEFUN with a MACROLET in it stayed source in
+   the FASL record -- json-simple's %P-STRING, %SINK-JSON-STRING and %SINK-FLOAT
+   were 91% of its cached load on arm32, recompiled at every load.  What the
+   body registers still taints: only this install is undone."
+  (let ((taint *fasl-taint*) (who *fasl-taint-who*))
+    (mvm-define-macro name expander)
+    (setq *fasl-taint* taint)
+    (setq *fasl-taint-who* who)
+    nil))
+
 (defun mvm-define-macro (name expander)
   "Register a macro with NAME (string or hash) and EXPANDER function.
    EXPANDER takes the whole form (including the operator) and returns
@@ -12784,7 +12797,7 @@
                   (expander (build-macrolet-expander
                              mparams mbody (%env-visible-symbol-macros env))))
              (push (cons mname old) saved-macros)
-             (mvm-define-macro mname expander)))
+             (%mvm-define-local-macro mname expander)))
          ;; Compile body -- a MACROLET of a name an enclosing FLET bound
          ;; shadows that local function again, and a global SETF expander.
          (let ((*macrolet-names*
@@ -15611,7 +15624,7 @@
                 (when (and (consp mdef) (consp (cdr mdef)))
                   (let ((mname (normalize-name (car mdef))))
                     (push (cons mname (gethash mname *macro-table*)) saved)
-                    (mvm-define-macro mname (build-macrolet-expander
+                    (%mvm-define-local-macro mname (build-macrolet-expander
                                              (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
               (%mexp-memo-invalidate)
               (collect-setq-vars-in-body (cons 'progn (cddr form)) bound-vars mx))
@@ -20248,7 +20261,7 @@
                      (when (and (consp mdef) (consp (cdr mdef)))
                        (let ((mname (normalize-name (car mdef))))
                          (push (cons mname (gethash mname *macro-table*)) saved)
-                         (mvm-define-macro mname (build-macrolet-expander
+                         (%mvm-define-local-macro mname (build-macrolet-expander
                                                   (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
                    (%mexp-memo-invalidate)
                    `(macrolet ,(cadr form)

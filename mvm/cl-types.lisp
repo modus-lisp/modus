@@ -5886,7 +5886,12 @@
 (defun isqrt (n &rest extra)
   (if extra
       (%program-error "isqrt requires exactly 1 argument")
-      (if (<= n 0) 0 (%int-isqrt n))))
+      ;; CLHS: N is a non-negative integer.  The old (<= N 0) took a
+      ;; non-number to the lenient comparison and a negative N to 0.
+      (progn
+        (unless (and (integerp n) (>= n 0))
+          (%signal-type-error n (quote (integer 0 *))))
+        (if (eql n 0) 0 (%int-isqrt n)))))
 
 ;;; RATIONALIZE — strict 1-arg arity (last-defun-wins)
 ;; RATIONALIZE — for IEEE doubles RATIONAL already yields the simplest

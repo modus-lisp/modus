@@ -1677,7 +1677,7 @@
   ;; CLHS: file-position takes stream + optional position designator
   ;; (1 or 2 args total).  3+ args is a program-error.
   (when (> (list-length args) 1)
-    (error "file-position: too many arguments"))
+    (%program-error "file-position: too many arguments"))
   (if (not (streamp stream))
       nil
       (let ((ty (%stream-type stream)))
@@ -2186,15 +2186,15 @@
         (cond
           ((or (eq key :start) (eq key :end))
            (when (null (cdr kw))
-             (error "parse-namestring: missing value for ~S" key))
+             (%program-error "parse-namestring: odd-length keyword arguments"))
            (let ((v (cadr kw)))
              (when (and v (not (integerp v)))
                (error "parse-namestring: ~S must be an integer, got ~S" key v))))
           ((eq key :junk-allowed)
            (when (null (cdr kw))
-             (error "parse-namestring: missing value for :junk-allowed")))
+             (%program-error "parse-namestring: odd-length keyword arguments")))
           (t
-           (error "parse-namestring: unknown keyword argument ~S" key))))
+           (%program-error "parse-namestring: unknown keyword argument"))))
       (setq kw (cddr kw))))
   (let ((p (%coerce-to-pathname thing)))
     (values p (length (namestring p)))))
@@ -3103,12 +3103,12 @@
 (defun read-byte (stream &rest args)
   "Read one byte from stream."
   (when (> (list-length args) 2)
-    (error "read-byte: too many arguments"))
+    (%program-error "read-byte: too many arguments"))
   (let ((eof-error-p (if args (car args) t))
         (eof-value (if (cdr args) (cadr args) nil)))
     (let ((s (if (streamp stream) stream nil)))
       (if (null s)
-          (error "read-byte: not a stream")
+          (error 'type-error :datum stream :expected-type 'stream)
           (let ((ty (%stream-type s)))
             ;; CLHS §read-byte: STREAM must be a BINARY INPUT stream.  A
             ;; non-input stream is a TYPE ERROR on the argument, NOT an
@@ -3155,7 +3155,7 @@
 (defun write-byte (byte stream)
   "Write one byte to stream."
   (unless (streamp stream)
-    (error "write-byte: not a stream"))
+    (error 'type-error :datum stream :expected-type 'stream))
   (let ((ty (%stream-type stream)))
     (cond
       ((= ty 9) (%fs-write-byte byte stream))
@@ -3435,7 +3435,7 @@
   ;; CLHS: peek-type [stream [eof-error-p [eof-value [recursive-p]]]] —
   ;; up to 5 args.  6+ args is a program-error.
   (when (> (list-length args) 5)
-    (error "peek-char: too many arguments"))
+    (%program-error "peek-char: too many arguments"))
   (let ((peek-type (if args (car args) nil))
         (stream-arg (if (cdr args) (cadr args) nil))
         (eof-error-p (if (cddr args) (caddr args) t))
@@ -3636,7 +3636,7 @@
 ;;; loads after cl-streams.lisp.
 (defun open-stream-p (s)
   (cond
-    ((not (streamp s)) nil)
+    ((not (streamp s)) (%check-stream s))
     ((= (%stream-type s) 9)
      ;; File stream: open iff fd >= 0 (matches cl-streams.lisp).
      (if (>= (%fs-fd s) 0) t nil))
@@ -3659,7 +3659,10 @@
 ;;; Sleep (stub)
 ;;; ============================================================
 (declaim (overridable sleep))
-(defun sleep (n) nil)
+(defun sleep (n)
+  (unless (and (realp n) (>= n 0))
+    (error 'type-error :datum n :expected-type '(real 0)))
+  nil)
 
 ;;; ============================================================
 ;;; Environment introspection

@@ -184,7 +184,7 @@
            (let ((d (%fs-dir s)))
              (if (or (eql d 1) (eq d :output)) nil t)))
           (t nil)))
-      nil))
+      (%check-stream s)))
 
 (defun output-stream-p (s)
   (if (streamp s)
@@ -205,7 +205,7 @@
            (let ((d (%fs-dir s)))
              (if (or (eql d 0) (eq d :input)) nil t)))
           (t nil)))
-      nil))
+      (%check-stream s)))
 
 
 (defun stream-element-type (s)
@@ -224,14 +224,14 @@
                    (eq (cdr (%stream-data s)) :nil-element))
               nil
               (quote character)))
-      (quote character)))
+      (progn (%check-stream s) (quote character))))
 (defun stream-external-format (s)
   ;; :LATIN-1 for a file stream made so (cl-fileio %FS-EXTERNAL-FORMAT); every
   ;; other stream is UTF-8, which has always been reported as :DEFAULT here.
   (if (and (streamp s) (= (%stream-type s) 9) (eq (%fs-external-format s) :latin-1))
       :latin-1
       :default))
-(defun interactive-stream-p (s) nil)
+(defun interactive-stream-p (s) (%check-stream s) nil)
 
 
 ;;; --- Stream subtype predicates ---
@@ -446,19 +446,44 @@
         (car (cdr data)))
       0))
 
+(defun %check-stream (x)
+  "NIL, or a TYPE-ERROR when X is not a stream (the stream functions'
+   argument check, CLHS INPUT-STREAM-P &c.)."
+  (if (streamp x) nil (error 'type-error :datum x :expected-type 'stream)))
+
+(defun %check-input-stream (x)
+  (unless (and (streamp x) (input-stream-p x))
+    (error 'type-error :datum x :expected-type '(satisfies input-stream-p))))
+
+(defun %check-output-stream (x)
+  (unless (and (streamp x) (output-stream-p x))
+    (error 'type-error :datum x :expected-type '(satisfies output-stream-p))))
+
+(defun %check-stream-designator (x)
+  "An output/input stream designator: a stream, T or NIL (CLHS 21.1.1.1)."
+  (unless (or (null x) (eq x t) (streamp x))
+    (error 'type-error :datum x :expected-type '(or stream boolean))))
+
 (defun make-echo-stream (in out)
+  (%check-input-stream in)
+  (%check-output-stream out)
   (%make-stream 3 (cons in out)))
 
 (defun make-two-way-stream (in out)
+  (%check-input-stream in)
+  (%check-output-stream out)
   (%make-stream 4 (cons in out)))
 
 (defun make-broadcast-stream (&rest streams)
+  (dolist (s streams) (%check-output-stream s))
   (%make-stream 5 streams))
 
 (defun make-concatenated-stream (&rest streams)
+  (dolist (s streams) (%check-input-stream s))
   (%make-stream 6 (cons streams nil)))
 
 (defun make-synonym-stream (sym)
+  (unless (symbolp sym) (error 'type-error :datum sym :expected-type 'symbol))
   (%make-stream 7 sym))
 
 
@@ -473,12 +498,14 @@
 
 ;;; FORCE-OUTPUT — check for too many args (accepts 0 or 1)
 (defun force-output (&rest args)
+  (when args (%check-stream-designator (car args)))
   (if (cdr args)
       (%program-error "force-output requires 0 or 1 arguments")
       (progn (%flush-output-arg (car args)) nil)))
 
 ;;; FINISH-OUTPUT — check for too many args
 (defun finish-output (&rest args)
+  (when args (%check-stream-designator (car args)))
   (if (cdr args)
       (%program-error "finish-output requires 0 or 1 arguments")
       (progn (%flush-output-arg (car args)) nil)))

@@ -2534,7 +2534,7 @@
             ((eq k :junk-allowed)(unless saw-junk  (setq junk-allowed v saw-junk t)))
             ((eq k :allow-other-keys) nil)
             (allow-other nil)
-            (t (error "parse-integer: bad keyword"))))
+            (t (error 'simple-program-error :format-control "parse-integer: unknown keyword argument"))))
         (setq a (cddr a))))
     ;; The scan below reads raw char codes with %PRIM-AREF, which is right only
     ;; for a SIMPLE string: a fill-pointer / adjustable one is a header object

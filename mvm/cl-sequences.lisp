@@ -157,7 +157,7 @@
 
 (defun nthcdr (n list)
   (when (or (not (fixnump n)) (< n 0))
-    (%signal-type-error))
+    (%signal-type-error n 'unsigned-byte))
   (let ((i 0) (cur list))
     (loop
       (when (= i n) (return cur))
@@ -754,7 +754,7 @@
   (%seq-subst-check-kwargs args)
   ;; CLHS: SEQ must be a sequence — type-error otherwise.
   (unless (or (null seq) (listp seq) (stringp seq) (arrayp seq) (array-wrapper-p seq))
-    (error "count: not a sequence"))
+    (error 'type-error :datum seq :expected-type 'sequence))
   (let ((test nil) (key nil) (start 0) (end nil) (from-end nil) (a args)
         ;; CLHS §3.4.1.4.1: leftmost occurrence of a repeated keyword wins.
         (test-set nil) (key-set nil) (start-set nil) (end-set nil) (fe-set nil))
@@ -809,6 +809,7 @@
 
 (defun logxor (&rest args)
   "Variadic logxor function for use with apply/#'."
+  (%check-integers args)
   (if (null args) 0
       (let ((result (car args)) (rest (cdr args)))
         (loop
@@ -818,6 +819,7 @@
 
 (defun logand (&rest args)
   "Variadic logand function for use with apply/#'."
+  (%check-integers args)
   (if (null args) -1
       (let ((result (car args)) (rest (cdr args)))
         (loop
@@ -827,6 +829,7 @@
 
 (defun logior (&rest args)
   "Variadic logior function for use with apply/#'."
+  (%check-integers args)
   (if (null args) 0
       (let ((result (car args)) (rest (cdr args)))
         (loop
@@ -848,12 +851,12 @@
   "Destructive butlast. Signals PROGRAM-ERROR on extra args; TYPE-ERROR
    on negative or non-fixnum N."
   (when (and n-arg (cdr n-arg))
-    (error "nbutlast: too many arguments"))
+    (%program-error "nbutlast: too many arguments"))
   ;; N is any non-negative INTEGER (a bignum just means "everything"), and
   ;; LIST may be dotted: count its conses (upstream NBUTLAST.4/.7).
   (let ((n (if n-arg (car n-arg) 1)))
     (when (or (not (integerp n)) (< n 0))
-      (%signal-type-error))
+      (%signal-type-error n 'unsigned-byte))
     (let ((len (%cons-count list)))
       (if (<= len n) nil
         (let ((tail (nthcdr (- len n 1) list)))
@@ -916,7 +919,7 @@
 (defun elt (seq idx)
   ;; Signal TYPE-ERROR for negative or non-fixnum index.
   (when (or (not (fixnump idx)) (< idx 0))
-    (%signal-type-error))
+    (%signal-type-error idx 'unsigned-byte))
   (cond
     ;; (elt nil i) — empty list, always out of range
     ((null seq) (error 'type-error :datum idx :expected-type '(integer 0 (0))))
@@ -934,7 +937,7 @@
      ;; with no characterp guard, so wrapping an already-character value
      ;; double-encodes it — the "BBBBBB" bug.)
      (aref seq idx))
-    (t (error "elt: not a sequence"))))
+    (t (error 'type-error :datum seq :expected-type 'sequence))))
 (defun %string-designator (x)
   "Coerce a string designator (string, character, or symbol) to a string."
   (cond
@@ -2022,7 +2025,7 @@
     ((eql (obj-subtag a) #x17) '(unsigned-byte 32))
     ;; Packed double-float vector (subtag #x18).
     ((eql (obj-subtag a) #x18) 'double-float)
-    (t t)))
+    (t (%check-array a) t)))
 (defun check-type-error (fn args) nil)
 (defun make-array-with-checks (dims &rest args) (if (consp dims) (make-array (car dims)) (make-array dims)))
 (defun %make-array-ic (size contents)
@@ -2429,7 +2432,7 @@
   ;; CLHS: (random limit &optional state).  Extra args after state are
   ;; a program-error.
   (when (and state (cdr state))
-    (error "random: too many arguments"))
+    (%program-error "random: too many arguments"))
   ;; CLHS: LIMIT is a positive integer or a positive float.  (random 0) used
   ;; to return 0 -- a guard against the integer path's division #DE-trapping
   ;; on bare metal, where no IDT entry handles #DE -- and a negative LIMIT
@@ -2538,7 +2541,7 @@
   (cond ((null s) 0)
         ((consp s) (length s))
         ((arrayp s) (array-length s))
-        (t (%signal-type-error))))
+        (t (%signal-type-error s 'sequence))))
 
 (defun %concat-result-kind (result-type)
   "Resolve a concatenate RESULT-TYPE designator to one of :LIST,
@@ -2932,9 +2935,9 @@
   (progn
     ;; ANSI: :START must be a non-negative integer, :END NIL or non-negative integer.
     (unless (and (integerp start) (>= start 0))
-      (error "fill: :START must be a non-negative integer"))
+      (error 'type-error :datum start :expected-type 'unsigned-byte))
     (unless (or (null end) (and (integerp end) (>= end 0)))
-      (error "fill: :END must be NIL or a non-negative integer"))
+      (error 'type-error :datum end :expected-type '(or null unsigned-byte)))
     (cond
       ((null seq) seq)
       ((consp seq)
@@ -2989,7 +2992,7 @@
             (loop (when (>= i eff-end) (return seq))
               (aset seq i store-item)
               (setq i (+ i 1)))))))
-      (t (error "fill: not a sequence")))))
+      (t (error 'type-error :datum seq :expected-type 'sequence)))))
 
 (defun map-into (result fn &rest seqs)
   "Apply FN to elements of SEQS, storing each result in successive
@@ -3413,6 +3416,9 @@
    negative one — so we never compute 2^index for a huge INDEX (which would
    build an astronomically large bignum and hang, e.g.
    (logbitp most-positive-fixnum 0))."
+  (unless (and (integerp index) (>= index 0))
+    (error 'type-error :datum index :expected-type 'unsigned-byte))
+  (%check-integer integer)
   (if (>= index (integer-length integer))
       (< integer 0)
       (not (zerop (logand integer (ash 1 index))))))
@@ -3457,11 +3463,13 @@
            c))))))
 
 (defun realpart (x)
+  (%number-arg x)
   (cond
     ((%complex-p x) (aref x 1))
     (t x)))
 
 (defun imagpart (x)
+  (%number-arg x)
   ;; CLHS: imagpart of a REAL is (* 0 x) — a rational 0 for rationals, but
   ;; a same-format float ZERO for floats (e.g. (imagpart 1.0) => 0.0).
   (cond
@@ -3572,11 +3580,13 @@
    N routes through its low-limb instead.  Sign-magnitude bignums match
    two's complement bit-for-bit on the LSB (low-limb LSB IS the parity
    bit) so this works for negative bignums too."
+  (%check-integer n)
   (cond
     ((bignump n) (zerop (logand (%bignum-low-limb n) 1)))
     (t (zerop (logand n 1)))))
 
 (defun oddp (n)
+  (%check-integer n)
   (cond
     ((bignump n) (not (zerop (logand (%bignum-low-limb n) 1))))
     (t (not (zerop (logand n 1))))))
@@ -4289,7 +4299,7 @@
          (when (= i len) (return out))
          (aset out i (aref seq (- len i 1)))
          (setq i (+ i 1)))))
-    (t (error "REVERSE: ~S is not a sequence" seq))))
+    (t (error 'type-error :datum seq :expected-type 'sequence))))
 
 (defun nreverse (seq)
   (cond
@@ -4326,7 +4336,7 @@
            (aset seq j tmp))
          (setq i (+ i 1))
          (setq j (- j 1)))))
-    (t (error "NREVERSE: ~S is not a sequence" seq))))
+    (t (error 'type-error :datum seq :expected-type 'sequence))))
 
 ;; RPLACA + RPLACD early simple versions removed 2026-06-01 — the
 ;; strict-arity, type-checking copies at L3258/L3269 win and are the
@@ -4357,13 +4367,13 @@
    - improperly-terminated (dotted) plist → type-error/program-error
      once the search reaches the dotted tail."
   (when (and default (cdr default))
-    (error "getf: too many arguments"))
+    (%program-error "getf: too many arguments"))
   (let ((cur plist))
     (loop
       (cond
         ((null cur) (return (if default (car default) nil)))
-        ((not (consp cur)) (error "getf: not a proper plist"))
-        ((not (consp (cdr cur))) (error "getf: odd-length plist"))
+        ((not (consp cur)) (error 'type-error :datum plist :expected-type 'list))
+        ((not (consp (cdr cur))) (error 'type-error :datum plist :expected-type 'list))
         ((eq (car cur) indicator) (return (cadr cur)))
         (t (setq cur (cddr cur)))))))
 
@@ -4374,8 +4384,8 @@
   ;; length on a dotted list ((endp <improper-tail>)) reported the wrong
   ;; condition class (proper-list-length.2).
   (cond ((null x) t)
-        ((consp x) nil)
-        (t (%signal-type-error))))
+        ((%cl-listp x) nil)
+        (t (%signal-type-error x 'list))))
 
 ;; NOTE: tree-equal lives in cl-sequences.lisp with full &key support
 ;; (:test / :test-not / :allow-other-keys, leftmost-wins, program-error on
@@ -4540,12 +4550,12 @@
 (defun butlast (list &rest n-arg)
   ;; ANSI: (butlast list &optional (n 1)). Extra args → program-error.
   (when (and n-arg (cdr n-arg))
-    (error "butlast: too many arguments"))
+    (%program-error "butlast: too many arguments"))
   (when (and list (not (consp list)))
-    (error "butlast: argument is not a list"))
+    (error 'type-error :datum list :expected-type 'list))
   (let ((n (if n-arg (car n-arg) 1)))
     (when (or (not (integerp n)) (< n 0))
-      (%signal-type-error))
+      (%signal-type-error n 'unsigned-byte))
     (let ((len (%cons-count list)))
       (if (<= len n) nil
         (let ((result nil) (i 0) (cur list))
@@ -4562,11 +4572,11 @@
    program-error.  Per CLHS, KEYS and DATA must be lists of equal
    length; an atom in place of either is a type-error."
   (when (and alist-arg (cdr alist-arg))
-    (error "pairlis: too many arguments"))
+    (%program-error "pairlis: too many arguments"))
   (when (and keys (not (consp keys)))
-    (error "pairlis: keys is not a list"))
+    (error 'type-error :datum keys :expected-type 'list))
   (when (and data (not (consp data)))
-    (error "pairlis: data is not a list"))
+    (error 'type-error :datum data :expected-type 'list))
   (let ((alist (if alist-arg (car alist-arg) nil))
         (k keys) (d data))
     (loop
@@ -4583,13 +4593,13 @@
   ;; are a program-error unless :allow-other-keys t is also present.
   ;; For duplicate keys, first-binding wins.
   (when (or (not (fixnump n)) (< n 0))
-    (error "make-list: size must be a non-negative fixnum"))
+    (error 'type-error :datum n :expected-type 'unsigned-byte))
   ;; Pre-scan for :allow-other-keys so it doesn't have to appear first.
   (let ((allow-other nil) (scan args))
     (loop
       (when (null scan) (return nil))
       (when (null (cdr scan))
-        (error "make-list: odd number of keyword arguments"))
+        (%program-error "make-list: odd number of keyword arguments"))
       (when (eq (car scan) :allow-other-keys)
         (setq allow-other (cadr scan))
         (return nil))
@@ -4604,7 +4614,7 @@
              (setq init-set t)))
           ((eq (car cur) :allow-other-keys) nil)
           (t (unless allow-other
-               (error "make-list: unknown keyword argument"))))
+               (%program-error "make-list: unknown keyword argument"))))
         (setq cur (cddr cur)))
       (let ((result nil) (i 0))
         (loop
@@ -4703,7 +4713,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "rassoc: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((val (if key-fn (funcall key-fn (cdr pair)) (cdr pair))))
                    (when (if test-fn (funcall test-fn item val) (eql item val))
                      (return pair))))))
@@ -4720,7 +4730,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "rassoc-if: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((val (if key-fn (funcall key-fn (cdr pair)) (cdr pair))))
                    (when (funcall pred val)
                      (return pair))))))
@@ -4739,7 +4749,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "rassoc-if-not: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((val (if key-fn (funcall key-fn (cdr pair)) (cdr pair))))
                    (when (not (funcall pred val))
                      (return pair))))))
@@ -4756,7 +4766,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "assoc-if: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((k (if key-fn (funcall key-fn (car pair)) (car pair))))
                    (when (funcall pred k)
                      (return pair))))))
@@ -4775,7 +4785,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "assoc-if-not: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((k (if key-fn (funcall key-fn (car pair)) (car pair))))
                    (when (not (funcall pred k))
                      (return pair))))))
@@ -4805,6 +4815,7 @@
    (cons 8765432 underlying) → NIL (adjustable but no fp).
    (cons 9867654 (cons dims data)) → NIL (multi-dim wrapper, no fp).
    Native MDA #x34 → T iff %mda-fp slot is non-NIL."
+  (%check-array arr)
   (cond
     ((%mda-p arr) (not (null (%mda-fp arr))))
     ;; Multi-dim cons-wrapper has marker 9867654 in head — never has fp.
@@ -4820,11 +4831,11 @@
   (cond
     ((%mda-p arr)
      (let ((fp (%mda-fp arr)))
-       (if fp fp (progn (%signal-type-error) nil))))
+       (if fp fp (progn (%signal-type-error arr '(and vector (satisfies array-has-fill-pointer-p))) nil))))
     (t (let ((y (%fp-inner arr)))
          (if (and (consp y) (fixnump (car y)))
              (car y)
-             (progn (%signal-type-error) nil))))))
+             (progn (%signal-type-error arr '(and vector (satisfies array-has-fill-pointer-p))) nil))))))
 
 (defun set-fill-pointer (arr val)
   "Set fill pointer of ARR to VAL."
@@ -4856,7 +4867,7 @@
    element); growing allocates a new store and copies through AREF, which
    honours a displacement and leaves the result undisplaced."
   (let ((fp (%mda-fp vector)))
-    (when (null fp) (%signal-type-error))
+    (when (null fp) (%signal-type-error vector '(and vector (satisfies array-has-fill-pointer-p))))
     (let* ((dims (%mda-dims vector))
            (cap (if (consp dims) (car dims) 0)))
       (when (>= fp cap)
@@ -4889,7 +4900,7 @@
      ;; MDA fast path: read fp slot, write into data, advance fp.
      (let ((fp (%mda-fp vector)))
        (cond
-         ((null fp) (%signal-type-error))
+         ((null fp) (%signal-type-error vector '(and vector (satisfies array-has-fill-pointer-p))))
          (t (let* ((arr (%mda-data vector))
                    (off (%mda-offset vector))
                    (dims (%mda-dims vector))
@@ -4966,7 +4977,7 @@
      ;; MDA fast path: handles fp + auto-extend; displacement aware.
      (let ((fp (%mda-fp vector)))
        (cond
-         ((null fp) (%signal-type-error))
+         ((null fp) (%signal-type-error vector '(and vector (satisfies array-has-fill-pointer-p))))
          (t (let* ((arr (%mda-data vector))
                    (disp (%mda-displaced vector))
                    (off (%mda-offset vector))
@@ -5090,7 +5101,7 @@
                      (set-car vector new-fp)
                      (aref (cdr vector) new-fp))
                    (error "vector-pop: empty vector")))
-             (error "vector-pop: no fill pointer"))))))
+             (error 'type-error :datum vector :expected-type '(and vector (satisfies array-has-fill-pointer-p))))))))
 
 ;;; ============================================================
 ;;; set operations (set-exclusive-or, nset-exclusive-or)
@@ -5291,11 +5302,11 @@
 ;;; dereferencing garbage at the symbol's "car slot".
 (defun %safe-car (x)
   (if (consp x) (car x)
-      (if (null x) nil (%signal-type-error))))
+      (if (null x) nil (%signal-type-error x 'list))))
 
 (defun %safe-cdr (x)
   (if (consp x) (cdr x)
-      (if (null x) nil (%signal-type-error))))
+      (if (null x) nil (%signal-type-error x 'list))))
 
 ;; 3-letter cXXr — the 2-letter forms (CAAR/CADR/CDAR/CDDR) are routed
 ;; through %safe-car/%safe-cdr in compile-caar etc. (mvm/compiler.lisp);
@@ -5389,7 +5400,7 @@
           (list (car (car a))))
          ((arrayp a) (list (array-length a)))
          ((stringp a) (list (array-length a)))
-         (t (error "ARRAY-DIMENSIONS: ~S is not an array" a)))))))
+         (t (error 'type-error :datum a :expected-type 'array)))))))
 
 (defun %element-type-expand (type)
   "TYPE with user DEFTYPEs expanded until its head is not one (bounded), so an

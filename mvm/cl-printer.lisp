@@ -2114,7 +2114,7 @@
 (defun %pp-check-string (x)
   "Signal a type-error unless X is a string (or NIL, meaning default)."
   (when (and x (not (stringp x)))
-    (%signal-type-error))
+    (%signal-type-error x 'string))
   x)
 
 (defun %pp-list-arg-p (obj)
@@ -5671,11 +5671,13 @@
   "CLHS: takes at most one argument (the stream).  Extra signal
    program-error.  Modus's stub is a no-op otherwise."
   (when (cdr args) (%signal-program-error))
+  (when args (%check-stream-designator (car args)))
   nil)
 (defun clear-input (&rest args)
   "CLHS: takes at most one argument (the stream).  Extra positional
    args signal program-error.  Modus's stub is a no-op otherwise."
   (when (cdr args) (%signal-program-error))
+  (when args (%check-stream-designator (car args)))
   nil)
 (defun listen (&rest args)
   "Check if input is available on stream."
@@ -6154,21 +6156,21 @@
    the layout engine (cl-printer.lisp) when that block closes.  Outside a
    logical block, or with *PRINT-PRETTY* false, it does nothing."
   (unless (or (eq kind :linear) (eq kind :fill) (eq kind :miser) (eq kind :mandatory))
-    (%signal-type-error))
+    (%signal-type-error kind '(member :linear :fill :miser :mandatory)))
   (%ppx-op (if args (car args) nil) (list :nl kind)))
 
 (defun pprint-tab (kind colnum colinc &rest args)
   "CLHS 22.4 PPRINT-TAB (:LINE :SECTION :LINE-RELATIVE :SECTION-RELATIVE)."
   (unless (or (eq kind :line) (eq kind :section)
               (eq kind :line-relative) (eq kind :section-relative))
-    (%signal-type-error))
+    (%signal-type-error kind '(member :line :section :line-relative :section-relative)))
   (%ppx-op (if args (car args) nil) (list :tab kind colnum colinc)))
 
 (defun pprint-indent (relative-to n &rest args)
   "CLHS 22.4 PPRINT-INDENT: :BLOCK = N past the block's start column,
    :CURRENT = N past the current column.  Ignored in miser style."
   (unless (or (eq relative-to :block) (eq relative-to :current))
-    (%signal-type-error))
+    (%signal-type-error relative-to '(member :block :current)))
   (%ppx-op (if args (car args) nil) (list :ind relative-to (floor n))))
 
 (defun %pprint-seq (stream object colon-p kind tabsize)

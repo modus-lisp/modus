@@ -723,11 +723,17 @@
 
 
 
+(defun %check-integer (x)
+  (if (integerp x) x (error 'type-error :datum x :expected-type 'integer)))
+(defun %check-integers (xs)
+  (loop (when (null xs) (return nil)) (%check-integer (car xs)) (setq xs (cdr xs))))
+
 (defun phase (x)
   "Phase of x.  Per CLHS the result of PHASE is always a float: 0-valued
    float for nonnegative reals (rationals contagion to single-float zero,
    which modus represents as its IEEE double 0.0), and (float) π for
    negative reals."
+  (%number-arg x)
   (cond
     ;; Complex a+bi: phase = atan(b, a) (full -pi..pi range).
     ((%complex-p x) (atan (imagpart x) (realpart x)))
@@ -2018,6 +2024,7 @@
 (defun not (x) (if x nil t))
 (defun null (x) (if x nil t))
 (defun zerop (x)
+  (%number-arg x)
   ;; a double compared in register; (= x 0) converted the 0 to a boxed double.
   ;; <= and >= both, so a NaN is not zero.
   (if (and (= (obj-subtag x) #x60) (= (%prim-array-length x) 4))
@@ -2088,8 +2095,10 @@
 ;; #'car / #'cdr resolve to callable function objects (used by reduce
 ;; and similar tests like (reduce #'cons '(a b c))).
 (defun cons (a b) (cons a b))
-(defun car (x) (car x))
-(defun cdr (x) (cdr x))
+;; the funcallable CAR/CDR: a package, stream or hash table is a tagged cons
+;; underneath, and (funcall #'car pkg) must be a TYPE-ERROR (CAR.ERROR.1)
+(defun car (x) (if (%cl-listp x) (car x) (%signal-type-error x 'list)))
+(defun cdr (x) (if (%cl-listp x) (cdr x) (%signal-type-error x 'list)))
 (defun + (&optional (a 0 ap) (b 0 bp) &rest more)
   ;; Variadic + so #'+ is callable (two arguments without a list: see =).
   ;; Inline + opcode requires fixed args.
@@ -2372,10 +2381,11 @@
 ;; ash and lognot are inline opcodes at compile time but have no defun
 ;; fallback for runtime EVAL.  Wrap so SFT lookup finds them.
 (defun ash (n s) (ash n s))
-(defun lognot (n) (lognot n))
+(defun lognot (n) (lognot (%check-integer n)))
 ;; ANSI: for n>=0, count 1-bits.  For n<0, count 0-bits in two's
 ;; complement — equivalently, count 1-bits of (lognot n) = -1-n.
 (defun logcount (n)
+  (%check-integer n)
   (let ((x (if (< n 0) (- -1 n) n)) (c 0))
     (loop
       (when (zerop x) (return c))
@@ -2634,7 +2644,7 @@
              (cons a d))))
       (t tree))))
 
-(defun logtest (a b) (not (zerop (logand a b))))
+(defun logtest (a b) (not (zerop (logand (%check-integer a) (%check-integer b)))))
 
 ;;; ============================================================
 ;;; Exact division and rational arithmetic for ANSI tests
@@ -2763,7 +2773,7 @@
           (= (obj-subtag n) #x32) (= (array-length n) 2))
      (let ((num (aref n 0)) (den (aref n 1)))
        (if (= den 1) num (%make-rat num den))))
-    (t n)))
+    (t (error 'type-error :datum n :expected-type 'real))))
 
 
 
@@ -3235,7 +3245,9 @@
          ((= den 1) (%bignum-to-float num))
          ;; Same [num den] layout as a ratio.
          (t (%ratio-to-double n)))))
-    (t n)))
+    ;; not a number: the transcendentals' argument check (SIN of a string
+    ;; read the string's pointer as a double)
+    (t (error 'type-error :datum n :expected-type 'number))))
 
 (defun generic-add (a b)
   ;; OBJ-SUBTAG is safe on any value (0 for a non-object), so the both-floats
@@ -4419,7 +4431,7 @@
 ;;; #'= x 5) was 40 ns, a two-argument function 4 (cl-bench SEARCH-SEQUENCE).
 ;;; The variadic and one-argument cases are as they were.
 (defun = (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%number-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (eq a b))
         ((null more) (%strict-eq a b))
@@ -4430,7 +4442,7 @@
                (setq rest (cdr rest)))))))
 
 (defun < (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%real-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (< a b))
         ((null more) (%strict-lt a b))
@@ -4442,7 +4454,7 @@
                (setq rest (cdr rest)))))))
 
 (defun > (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%real-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (> a b))
         ((null more) (%strict-gt a b))
@@ -4454,7 +4466,7 @@
                (setq rest (cdr rest)))))))
 
 (defun <= (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%real-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (<= a b))
         ((null more) (%strict-le a b))
@@ -4466,7 +4478,7 @@
                (setq rest (cdr rest)))))))
 
 (defun >= (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%real-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (>= a b))
         ((null more) (%strict-ge a b))
@@ -4485,7 +4497,7 @@
       (%n/= (if ap (if bp (list* a0 b0 more) (list a0)) nil))))
 (defun %n/= (cs)
   ;; All-distinct: outer-loop pairs against tail; if any equal, return NIL.
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "/= needs at least one argument"))
         ((null (cdr cs)) (%number-arg (car cs)) t)
         (t (let ((outer cs))
              (dolist (x cs) (%number-arg x))
@@ -5255,12 +5267,13 @@
 ;;; ============================================================
 ;;; Bitwise Logic Extensions
 ;;; ============================================================
-(defun lognand (a b) (lognot (logand a b)))
+(defun lognand (a b) (lognot (logand (%check-integer a) (%check-integer b))))
 
-(defun lognor (a b) (lognot (logior a b)))
+(defun lognor (a b) (lognot (logior (%check-integer a) (%check-integer b))))
 
 (defun logeqv (&rest args)
   "Bitwise EQV — identity -1, n-ary fold of pairwise EQV (CLHS 12.2)."
+  (%check-integers args)
   (cond
     ((null args) -1)
     ((null (cdr args)) (car args))
@@ -5270,13 +5283,13 @@
            (setq acc (lognot (logxor acc (car rest))))
            (setq rest (cdr rest)))))))
 
-(defun logandc1 (a b) (logand (lognot a) b))
+(defun logandc1 (a b) (logand (lognot (%check-integer a)) (%check-integer b)))
 
-(defun logandc2 (a b) (logand a (lognot b)))
+(defun logandc2 (a b) (logand (%check-integer a) (lognot (%check-integer b))))
 
-(defun logorc1 (a b) (logior (lognot a) b))
+(defun logorc1 (a b) (logior (lognot (%check-integer a)) (%check-integer b)))
 
-(defun logorc2 (a b) (logior a (lognot b)))
+(defun logorc2 (a b) (logior (%check-integer a) (lognot (%check-integer b))))
 
 ;;; ============================================================
 ;;; Numeric Functions
@@ -5655,6 +5668,7 @@
   (if extra
       (%program-error "sqrt requires exactly 1 argument")
       (cond
+        ((not (numberp n)) (error 'type-error :datum n :expected-type 'number))
         ;; Complex argument -> complex sqrt.
         ((%complex-p n) (%complex-sqrt (realpart n) (imagpart n) n))
         ((integerp n)
@@ -5760,6 +5774,10 @@
 
 (defun boole (op a b)
   "Perform bitwise logical operation OP on integers A and B."
+  (%check-integer a)
+  (%check-integer b)
+  (unless (and (fixnump op) (<= 0 op 15))
+    (error 'type-error :datum op :expected-type '(integer 0 15)))
   (cond
     ((= op boole-clr) 0)
     ((= op boole-set) -1)
@@ -5806,6 +5824,7 @@
 (defun integer-length (n &rest extra)
   (if extra
       (%program-error "integer-length requires exactly 1 argument")
+      (progn (%check-integer n)
       ;; Negative: the length of (lognot N) = |N| - 1 (CLHS), small and big
       ;; bignums alike.  BIGNUM-HI of a big (sign-magnitude) bignum is not
       ;; its sign, so a negative big bignum took the magnitude path and
@@ -5814,7 +5833,7 @@
           (if (< n 0)
               (%bignum-integer-length-pos (bignum-1- (bignum-negate n)))
               (%bignum-integer-length-pos n))
-          (%fixnum-integer-length n))))
+          (%fixnum-integer-length n)))))
 
 ;;; INTEGERP — strict 1-arg arity (last-defun-wins)
 (defun integerp (x &rest extra)

@@ -529,8 +529,8 @@
    computed from the FRACTIONAL remainder rather than by scaling N and
    dividing, so an integer argument never goes near the float tower and a
    float argument never has to survive a 1e9 multiply of the whole value."
-  (if (not (realp n))
-      nil
+  (if (not (and (realp n) (>= n 0)))
+      (error 'type-error :datum n :expected-type '(real 0))
       (if (<= n 0)
           nil
           (let* ((s (floor n))

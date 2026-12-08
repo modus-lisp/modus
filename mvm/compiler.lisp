@@ -2441,9 +2441,37 @@
        (let* ((key (if (stringp name) name (symbol-name name)))
               (c (search "::" key :from-end t))
               (bare (if c (subseq key (+ c 2)) key)))
+         ;; the wrappers #'EQ, #'EQL and #'EQUAL resolve to
+         (if (member (string-upcase bare) '("%EQ-FN" "%EQL-FN" "%EQUAL-FN") :test #'string=)
+             t
          (multiple-value-bind (sym status) (find-symbol (string-upcase bare) "COMMON-LISP")
            (and sym (eq status :external) (fboundp sym)
-                (not (special-operator-p sym)) (not (macro-function sym)))))))
+                (not (special-operator-p sym)) (not (macro-function sym))))))))
+
+(defun %image-cl-max-args (name)
+  "The most arguments COMMON-LISP function NAME takes, when the image defines
+   it with a &REST list standing in for &OPTIONAL parameters (SUBSEQ,
+   COPY-READTABLE, FIND-CLASS ...): read from the host's own lambda list, and
+   only when that list has no &REST or &KEY.  NIL otherwise.  The host's list
+   can only be as wide as CLHS's or wider, so the bound never refuses a
+   standard call."
+  (when (%image-arity-check-name-p name)
+    (let* ((key (if (stringp name) name (symbol-name name)))
+           (c (search "::" key :from-end t))
+           (bare (if c (subseq key (+ c 2)) key))
+           (sym (find-symbol (string-upcase bare) "COMMON-LISP"))
+           (getter (and (find-package "SB-KERNEL")
+                        (find-symbol "%FUN-LAMBDA-LIST" "SB-KERNEL")))
+           (ll (and sym getter (fboundp getter)
+                    (ignore-errors (funcall getter (fdefinition sym))))))
+      (when (and sym getter (fboundp getter) (listp ll)
+                 (not (member '&rest ll)) (not (member '&key ll))
+                 (not (member '&body ll)) (not (member '&more ll))
+                 (not (member '&environment ll)) (not (member '&whole ll)))
+        (let ((n 0))
+          (dolist (p ll n)
+            (when (eq p '&aux) (return n))
+            (unless (eq p '&optional) (setq n (+ n 1)))))))))
 
 (defvar *pending-flet-ir* nil
   "Collects (info . ir) pairs from flet/labels function compilations.
@@ -30251,8 +30279,8 @@
    Push/pop dest around second operand to survive function calls.
    If wrong arg count, emit runtime error call."
   (if (or (null args) (null (cdr args)) (cddr args))
-      ;; Wrong arg count: emit call that signals error at runtime
-      (compile-form `(error "wrong number of arguments") env dest)
+      ;; Wrong arg count: PROGRAM-ERROR at runtime (EQ.ERROR.1-3)
+      (compile-arity-error env dest)
       (destructuring-bind (a b) args
         (let ((temp (alloc-temp-reg))
               (true-label (make-compiler-label))
@@ -30306,7 +30334,7 @@
    The EQL defun body uses `eq` at the cond-tail (not `eql`) so this
    inline can call it without infinite recursion."
   (if (or (null args) (null (cdr args)) (cddr args))
-      (compile-form `(error "wrong number of arguments") env dest)
+      (compile-arity-error env dest)
       (destructuring-bind (a b) args
         ;; FAST PATH — a constant IMMEDIATE operand makes the slow call dead.
         ;; The slow path exists only for BOXED numbers (bignum #x30, ratio
@@ -37223,9 +37251,12 @@
       (when (and rest-slot
                  (not (and (symbolp name) (name-eq name "%MVM-EVAL-THUNK")))
                  (or *mvm-eval-runtime-p* (%image-arity-check-name-p name)))
-        (let ((req (- rest-slot (or opt-count 0))))
-          (when (> req 0)
-            (emit-arity-range-check-prologue name req 1000000))))
+        (let ((req (- rest-slot (or opt-count 0)))
+              ;; an image CL function whose &REST stands in for &OPTIONALs
+              ;; gets its upper bound too: (SUBSEQ NIL 0 0 0) is an error
+              (mx (and (not *mvm-eval-runtime-p*) (%image-cl-max-args name))))
+          (when (or (> req 0) mx)
+            (emit-arity-range-check-prologue name req (or mx 1000000)))))
       (when rest-slot
         (emit-rest-prologue rest-slot))
 

@@ -71,7 +71,7 @@
    is not a non-negative fixnum (matches the ANSI requirement that N
    be of type unsigned-byte)."
   (when (or (not (fixnump n)) (< n 0))
-    (%signal-type-error))
+    (%signal-type-error n 'unsigned-byte))
   (let ((i 0)
         (cur list))
     (loop
@@ -87,13 +87,13 @@
    or if more than one optional argument is supplied."
   ;; ANSI: (last list &optional (n 1)). Extra args → program-error.
   (when (and n-arg (cdr n-arg))
-    (error "last: too many arguments"))
+    (%program-error "last: too many arguments"))
   (when (and list (not (consp list)))
-    (error "last: first argument is not a list"))
+    (error 'type-error :datum list :expected-type 'list))
   (let ((n (if n-arg (car n-arg) 1)))
     ;; Any non-negative INTEGER: a bignum N is the whole list (LAST.11/.12).
     (when (or (not (integerp n)) (< n 0))
-      (%signal-type-error))
+      (%signal-type-error n 'unsigned-byte))
     (if (null list)
         nil
         (let ((len 0) (cur list))
@@ -176,7 +176,7 @@
    Per CLHS 3.4.1.4.1, leftmost keyword wins on duplicates."
   (%check-list list)
   (when (and (not (null list)) (not (consp list)))
-    (%signal-type-error))
+    (%signal-type-error list 'list))
   (%subst-check-kwargs options)
   (let ((test nil) (test-not nil) (key nil)
         (test-set nil) (tn-set nil) (key-set nil)
@@ -239,7 +239,7 @@
         (when (null cur) (return nil))
         (let ((pair (car cur)))
           (cond ((null pair) nil)        ; skip NIL alist entries (SBCL-compat)
-                ((not (consp pair)) (error "assoc: not a cons"))
+                ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
                 (t (let ((c (if key-fn (funcall key-fn (car pair)) (car pair))))
                      (when (if test (funcall test key c) (eql key c))
                        (return pair))))))
@@ -324,18 +324,18 @@
      - circular     → NIL
      - improper     → type-error"
   (when (and list (not (consp list)))
-    (%signal-type-error))
+    (%signal-type-error list 'list))
   (let ((n 0)
         (fast list)
         (slow list))
     (loop
       ;; Fast pointer moves 2 steps; bail with type-error on dotted tail.
       (when (null fast) (return n))
-      (when (not (consp fast)) (%signal-type-error))
+      (when (not (consp fast)) (%signal-type-error fast 'list))
       (setq fast (cdr fast))
       (setq n (+ n 1))
       (when (null fast) (return n))
-      (when (not (consp fast)) (%signal-type-error))
+      (when (not (consp fast)) (%signal-type-error fast 'list))
       (setq fast (cdr fast))
       (setq n (+ n 1))
       ;; Slow pointer moves 1 step
@@ -423,7 +423,7 @@
     ;; underneath (those are not sequences): its header count.  It went
     ;; through SYMBOLP, CHARACTERP, NUMBERP and FUNCTIONP first.
     ((%prim-simple-vector-p seq)
-     (if (%marked-vector-p seq) (%signal-type-error) (array-length seq)))
+     (if (%marked-vector-p seq) (%signal-type-error seq 'sequence) (array-length seq)))
     ;; ... and a packed single-float (#x12), (unsigned-byte 32) (#x17) or narrow-string (#x13)
     ;; vector: its header count too.  They fell to the not-a-sequence tests at the bottom -- FUNCTIONP
     ;; among them -- on every LENGTH of a float tensor's data (REPLACE asks it of every row mill copies).
@@ -462,9 +462,9 @@
     ;; Not a sequence: TYPE-ERROR (CLHS).  ARRAY-LENGTH of any other object
     ;; read its header count -- (length :foo) answered 1.
     ((or (symbolp seq) (characterp seq) (numberp seq) (functionp seq))
-     (%signal-type-error))
+     (%signal-type-error seq 'sequence))
     ;; a struct / instance / condition is a vector only underneath
-    ((%marked-vector-p seq) (%signal-type-error))
+    ((%marked-vector-p seq) (%signal-type-error seq 'sequence))
     (t (array-length seq))))
 
 ;;; ============================================================
@@ -928,7 +928,7 @@
               ((eq k :end2)   (setq e2 (cadr o)))
               ((eq k :allow-other-keys) nil)
               (allow-other nil)
-              (t (error "string-equal: bad keyword"))))
+              (t (error 'simple-program-error :format-control "string-equal: unknown keyword argument"))))
       (setq o (cddr o)))
     ;; CLHS: STRING-EQUAL takes STRING DESIGNATORS, not strings -- a character,
     ;; a symbol (NIL included), or a string.  These used to go straight into
@@ -2526,28 +2526,31 @@
 (defun %rt-listp (x) (or (null x) (%rt-consp x)))
 (defun %rt-atom (x) (not (%rt-consp x)))
 
+(defun %check-hash-table (x)
+  (if (hash-table-p x) x (error 'type-error :datum x :expected-type 'hash-table)))
+
 (defun hash-table-test (ht)
   "Return the test designator for HT — one of EQ EQL EQUAL EQUALP.
    0-arg tables carry a NIL test slot (see MAKE-HASH-TABLE) and report
    EQL (the ANSI default)."
-  (let ((m (%ht-meta ht)))
+  (let ((m (%ht-meta (%check-hash-table ht))))
     (if (and m (car m)) (car m) 'eql)))
 
 (defun hash-table-rehash-size (ht)
   "Return the rehash-size of HT (default 2)."
-  (let ((m (%ht-meta ht)))
+  (let ((m (%ht-meta (%check-hash-table ht))))
     (if (and m (consp (cdr m))) (car (cdr m)) 2)))
 
 (defun hash-table-rehash-threshold (ht)
   "Return the rehash-threshold of HT (default 1)."
-  (let ((m (%ht-meta ht)))
+  (let ((m (%ht-meta (%check-hash-table ht))))
     (if (and m (consp (cdr m)) (consp (cddr m))) (car (cddr m)) 1)))
 
 (defun hash-table-size (ht)
   "Return the declared size of HT (default 16).
    Tolerates both the legacy improper meta tail (test rsize rthresh . SIZE)
    and the new proper 5-list (test rsize rthresh SIZE bucket-holder)."
-  (let ((m (%ht-meta ht)))
+  (let ((m (%ht-meta (%check-hash-table ht))))
     (if (and m (consp (cdr m)) (consp (cddr m)))
         (let ((sz-cell (cddr (cdr m))))   ; (cdddr m)
           (if (consp sz-cell)

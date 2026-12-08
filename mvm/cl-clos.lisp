@@ -7776,7 +7776,7 @@
           (car (car a)))
          ((stringp a) (array-length a))
          ((arrayp a) (array-length a))
-         (t (error "ARRAY-TOTAL-SIZE: ~S is not an array" a)))))))
+         (t (error 'type-error :datum a :expected-type 'array)))))))
 (defun array-rank (a)
   ;; CLHS: signal TYPE-ERROR if A is not an array (CLHS array-rank).
   ;; Without this guard, (array-rank NIL) silently returned 1 — defeats
@@ -7792,7 +7792,7 @@
          (setq dims (cdr dims)))))
     ((stringp a) 1)
     ((arrayp a) 1)
-    (t (error "ARRAY-RANK: ~S is not an array" a))))
+    (t (error 'type-error :datum a :expected-type 'array))))
 (defun adjustable-array-p (a)
   "True iff A was created with :adjustable t.  Detected by the outer
    marker (cons 8765432 ...) the build-x64-linux rewriter emits.
@@ -7814,14 +7814,18 @@
     ((and (consp a) (eql (car a) 9867654)) nil)
     ((stringp a) nil)
     ((arrayp a) nil)
-    (t (error "ADJUSTABLE-ARRAY-P: ~S is not an array" a))))
+    (t (error 'type-error :datum a :expected-type 'array))))
 
 (defun %unadj (a)
   "Peel the (cons 8765432 ...) adjustable wrapper if present."
   (if (and (consp a) (eql (car a) 8765432)) (cdr a) a))
 
+(defun %check-array (a)
+  (if (arrayp a) a (error 'type-error :datum a :expected-type 'array)))
+
 (defun array-displacement (a)
   "Return (values displaced-to displaced-index-offset) or (values nil 0)."
+  (%check-array a)
   ;; Native MDA: read displaced-to + offset from header slots.
   (cond
     ((%mda-p a) (if (%mda-displaced a)
@@ -7953,7 +7957,7 @@
   ;; NEW-SIZE bounds every fill loop below: a non-integer here is an overrun
   ;; of new-data, not a wrong answer, so refuse it outright.
   (unless (and (integerp new-size) (>= new-size 0))
-    (%signal-type-error))
+    (%signal-type-error new-size 'unsigned-byte))
   (let ((displaced-to nil) (displaced-offset 0)
         (fp-arg :unset) (init-elem :unset) (init-contents :unset)
         (cur args))

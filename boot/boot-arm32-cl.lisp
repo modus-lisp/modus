@@ -185,7 +185,8 @@
     ;; and shifted down 12: 900 Hz (:OSCR, translate-arm32).  :LOW-MAPS, below #x20000000 where MEM-REF
     ;; reaches (vessel kernel/palm/): the frame buffer (RAM's top megabyte, :RAM-TOP: 320 x 320 x 16
     ;; bits, its DMA descriptor, the desk's words), the LCD controller, GPIO, FFUART, the AC97
-    ;; controller (the touch digitiser, a WM9712, behind it), the clock manager (CKEN), and the boot
+    ;; controller (the touch digitiser, a WM9712, behind it), the clock manager (CKEN), the MMC
+    ;; controller (the SD card: the desk's MODUS.DAT), and the boot
     ;; payload, 4 MB in flash at PA 0 (kernel/iphone/iphone-payload.lisp; QEMU's loader puts it there).
     ;; The RAM's size is the ATAGs' (QEMU's 64 MB, the device's 16 from Cocoboot): build with no
     ;; MODUS_ARM32_RAM_MB, and one image runs on both; the top megabyte is the screen's
@@ -197,6 +198,7 @@
                   :ram-top-reserve #x100000 :boot-marks :pxa-lcd
                   :low-maps ((#x0E000000 :ram-top) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
                              (#x0E300000 #x40100000) (#x0E400000 #x40500000) (#x0E500000 #x41300000)
+                             (#x0E600000 #x41100000)
                              (#x0C000000 #x00000000) (#x0C100000 #x00100000) (#x0C200000 #x00200000)
                              (#x0C300000 #x00300000)))))
 

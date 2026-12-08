@@ -14,6 +14,11 @@
 (defvar *read-base* nil)
 (defvar *read-suppress* nil)
 (defvar *read-eval* nil)
+(defvar *read-conditional-log* nil
+  "When a cons, the reader pushes onto its CAR each #+ / #- test it makes,
+   (:FEATURE EXPR PRESENT), and each #. it evaluates, (:EVAL FORM VALUE): what
+   a read of the same text in another image must reproduce to read the same
+   forms.  A pea's bytecode layer keeps a file's log (lib/pea.lisp).")
 ;; WS5 self-host: when non-nil, a package-qualified token `PKG:NAME` /
 ;; `PKG::NAME` whose PKG does NOT exist interns NAME in *PACKAGE* instead of
 ;; signalling a reader-error.  This lets the single-package self-host image
@@ -1778,10 +1783,14 @@
              ;; for a static build (modus-sh --compile-uefi: interp.lisp's
              ;; #.+op-nop+ CASE keys) must not flip the enclosing compile into
              ;; runtime-eval codegen for every form after it.  Restore both.
-             (t (let ((%rt *mvm-eval-runtime-p*) (%hv *mvm-emit-halves*))
-                  (unwind-protect (eval obj)
+             (t (let ((%rt *mvm-eval-runtime-p*) (%hv *mvm-emit-halves*) (%v nil))
+                  (unwind-protect (setq %v (eval obj))
                     (setq *mvm-eval-runtime-p* %rt)
-                    (setq *mvm-emit-halves* %hv)))))))
+                    (setq *mvm-emit-halves* %hv))
+                  (when (consp *read-conditional-log*)
+                    (setf (car *read-conditional-log*)
+                          (cons (list :eval obj %v) (car *read-conditional-log*))))
+                  %v)))))
         ;; #S(struct-type slot1 val1 slot2 val2 ...) — structure literal.
         ;; CLHS 2.4.8.13.  Read the inner list, then call the structure's
         ;; constructor with keyword args.  If a slot symbol is unkeyworded
@@ -2046,6 +2055,9 @@
                              (*package* (or (find-package "KEYWORD") *package*)))
                          (%read-internal stream t nil t)))
          (present (%feature-present-p feature-expr)))
+    (when (consp *read-conditional-log*)
+      (setf (car *read-conditional-log*)
+            (cons (list :feature feature-expr (and present t)) (car *read-conditional-log*))))
     (cond
       ((eq present include-if-present)
        (%read-internal stream t nil t))

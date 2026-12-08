@@ -22,7 +22,7 @@
 
 (defvar *files*
   '(("mvmtest.asd" .
-     "(defsystem \"mvmtest\" :pathname \"src/\" :serial t :components ((:file \"package\") (:file \"core\") (:file \"uses\") (:file \"cond\") (:file \"num\")))
+     "(defsystem \"mvmtest\" :pathname \"src/\" :serial t :components ((:file \"package\") (:file \"core\") (:file \"uses\") (:file \"cond\") (:file \"num\") (:file \"cond2\")))
 ")
     ("src/package.lisp" .
      "(defpackage :mvmtest (:use :cl) (:export #:run #:*depth* #:where))
@@ -45,7 +45,14 @@
         (list q r *depth* (pt-x p) (pt-y p) (funcall c) (funcall c)
               (reduce #'+ (loop for i below k collect (* i i))))))))
 ")
-    ;; read-time dependent: loads from its record only where *FEATURES* match
+    ;; reader conditionals: a record keeps what its read decided, and loads
+    ;; where the same tests decide the same -- #+modus does on every modus;
+    ;; cond2's feature is pushed by the writer only, so its reader declines it
+    ("src/cond2.lisp" .
+     "(in-package :mvmtest)
+(defun who () #+pea-test-writer :writer #-pea-test-writer :reader)
+(defun big () #.(expt 2 40))
+")
     ("src/cond.lisp" .
      "(in-package :mvmtest)
 (defun where () #+modus :modus #-modus :elsewhere)
@@ -73,15 +80,20 @@
   (:write
    (dolist (f *files*)
      (%pea-write-file (tmp (concatenate 'string "lib/" (car f))) (%pea-octets-of-string (cdr f))))
+   (push :pea-test-writer *features*)
    (let ((layer (pea-mvm-layer (tmp "lib/") '("mvmtest"))))
-     (check "the layer has a record per component file" (= 5 (length (cdr layer))))
+     (check "the layer has a record per component file" (= 6 (length (cdr layer))))
      (check "the layer is tagged with this image's portable class"
             (equal (getf (car layer) :class) (pea-image-class t)))
      (check "the portable class names neither byte order nor FPU"
             (let ((c (getf (car layer) :class)))
               (and (eq (getf c :shape) :portable)
                    (not (member :big-endian c)) (not (member :soft-float c)))))
-     (check "cond.lisp marks the layer read-time dependent" (getf (car layer) :features))
+     (let ((log (fifth (%pea-int-call "%FASL-DECODE" (cdr (assoc "src/cond2.lisp" (cdr layer) :test #'equal))))))
+       (check (format nil "cond2.lisp's record logs its reads (~s)" log)
+              (and (= 2 (count '(:feature :pea-test-writer t) log :test #'equal)) ; #+ and #-
+                   (member '(:eval (expt 2 40) 1099511627776) log :test #'equal))))
+     (check "the layer does not need the writer's *FEATURES*" (not (getf (car layer) :features)))
      (pea-pack *pea* (tmp "lib/") :systems '("mvmtest") :layers (list layer))
      (format t "~&  wrote ~a, layer ~a~%" *pea* (getf (car layer) :root))))
   (:read
@@ -95,6 +107,9 @@
        (check "(run 10) => (3 1 2 10 0 1 2 285)"
               (equal (funcall run 10) '(3 1 2 10 0 1 2 285)))
        (check "(where) => :modus" (eq (funcall where) :modus))
+       (check "(who) => :reader: a #+ the writer read differently is read here"
+              (eq (funcall (find-symbol "WHO" "MVMTEST")) :reader))
+       (check "(big) => 2^40" (eql (funcall (find-symbol "BIG" "MVMTEST")) (expt 2 40)))
        (check "*depth* is back to 0" (eql (symbol-value (find-symbol "*DEPTH*" "MVMTEST")) 0))
        (let ((r (funcall (find-symbol "FLOATS" "MVMTEST") 2)))
          (check (format nil "(floats 2) => ~s" r)

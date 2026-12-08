@@ -703,14 +703,32 @@
     (unless (= before (%pea-int-call "%IT-READ-ERRORS"))
       (error "pea: a form in ~a could not be read (the reader error is printed above)" tag))))
 
+(defun %pea-conditionals-hold-p (log)
+  "Would reading the file here make the same #+ / #- choices and #. values
+   LOG (a file's *READ-CONDITIONAL-LOG*, in reading order) records?  A #.
+   that signals here -- a package or function an earlier form of the same
+   file makes -- answers no, and the file is read from source."
+  (let ((featurep (%pea-int "%FEATURE-PRESENT-P")))
+    (dolist (e log t)
+      (unless (handler-case
+                  (ecase (first e)
+                    (:feature (eq (and (funcall featurep (second e)) t) (third e)))
+                    (:eval (equal (let ((*read-eval* t)) (eval (second e))) (third e))))
+                (error () nil))
+        (return nil)))))
+
 (defun %pea-mvm-load (octets path layer)
   (let* ((rec (%pea-int-call "%FASL-DECODE" octets))
          (supplied (%pea-int "*FASL-SUPPLIED*")))
-    (unless (and (consp rec) (eq (first rec) :pea-mvm) (eql (second rec) 1))
+    (unless (and (consp rec) (eq (first rec) :pea-mvm) (member (second rec) '(1 2)))
       (error "pea: ~a: not an mvm record" path))
-    (destructuring-bind (hash entries read-time-dependent) (cddr rec)
-      (when (and read-time-dependent
-                 (not (equal (getf layer :features) (%pea-feature-names))))
+    ;; READ-TIME: NIL (plain text), a log of its reader conditionals (record
+    ;; 2), or T -- read-time dependent and not logged: only where *FEATURES*
+    ;; are the writer's
+    (destructuring-bind (hash entries read-time) (cddr rec)
+      (unless (cond ((null read-time) t)
+                    ((consp read-time) (%pea-conditionals-hold-p read-time))
+                    (t (equal (getf layer :features) (%pea-feature-names))))
         (return-from %pea-mvm-load nil))
       (let ((text (%pea-slurp-text path)))
         ;; the record is of THIS text, or the loader ignores it and reads source
@@ -733,6 +751,7 @@
          (capture (%pea-int "*FASL-CAPTURE*"))
          (shape (or (%pea-int "*MVM-PORTABLE-SHAPE*")
                     (error "pea-mvm-layer: this image has no portable shape")))
+         (rlog (%pea-int "*READ-CONDITIONAL-LOG*"))
          (hook (%pea-asdf-symbol "*%FILE-LOADER*"))
          (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
          (files nil) (sensitive nil)
@@ -744,17 +763,23 @@
               (when rel
                 (let* ((text (%pea-slurp-text path))
                        (hash (%pea-int-call "%FASL-HASH-STRING" text))
-                       (cell (list nil)))
+                       (cell (list nil))
+                       (lcell (list nil)))
                   (setf (symbol-value capture) cell)
-                  (unwind-protect (progv (list shape) (list (and portable t))
+                  (unwind-protect (progv (if rlog (list shape rlog) (list shape))
+                                         (list (and portable t) lcell)
                                     (%pea-eval-source text path))
                     (setf (symbol-value capture) nil))
-                  (let ((rec (assoc hash (car cell) :test #'equal))
-                        (rtd (and (%pea-read-time-dependent-p text) t)))
+                  (let* ((rec (assoc hash (car cell) :test #'equal))
+                         (logged (and rlog (reverse (car lcell))))
+                         ;; the log, when it encodes; else T: features must match
+                         (rtd (cond (logged
+                                     (if (ignore-errors (%pea-int-call "%FASL-ENCODE" logged)) logged t))
+                                    ((and (not rlog) (%pea-read-time-dependent-p text)) t))))
                     (unless rec (error "pea-mvm-layer: ~a was not recorded (is the FASL cache off?)" rel))
-                    (when rtd (setq sensitive t))
+                    (when (eq rtd t) (setq sensitive t))
                     (push (cons rel (%pea-int-call "%FASL-ENCODE"
-                                                   (list :pea-mvm 1 hash (cdr rec) rtd)))
+                                                   (list :pea-mvm 2 hash (cdr rec) rtd)))
                           files))
                   t)))))
     (unwind-protect

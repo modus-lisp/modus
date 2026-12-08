@@ -228,6 +228,9 @@
   ;; 802.1H bridge tunnel for the two ethertypes that need it (AppleTalk AARP, IPX)
   (wf-octets #xAA #xAA 3 0 0 (if (member ethertype '(#x80F3 #x8137)) #xF8 0) (wf-be16 ethertype) payload))
 
+(defvar *wifi-eth-queue-max* 64
+  "Received Ethernet frames kept for a reader that has not taken them; older ones are dropped.")
+
 (defun %data-input (dev f)
   (let* ((flags (wf-frame-flags f))
          (qos (logtest (wf-frame-subtype f) 8))
@@ -258,8 +261,13 @@
               (t (%stat dev :rx-data)
                  (if (wifi-dev-eth-input dev)
                      (funcall (wifi-dev-eth-input dev) dst src ethertype payload)
-                     (setf (wifi-dev-eth-queue dev)
-                           (append (wifi-dev-eth-queue dev) (list (list dst src ethertype payload)))))))))))
+                     (let ((q (append (wifi-dev-eth-queue dev) (list (list dst src ethertype payload)))))
+                       ;; bounded: with nobody reading, a busy LAN queued 800 frames in
+                       ;; minutes (seen on a T420); past *WIFI-ETH-QUEUE-MAX* the oldest go
+                       (when (> (length q) *wifi-eth-queue-max*)
+                         (%stat dev :dropped)
+                         (setq q (nthcdr (- (length q) *wifi-eth-queue-max*) q)))
+                       (setf (wifi-dev-eth-queue dev) q)))))))))
 
 (defun %data-frame (dev dst ethertype payload)
   (let ((bssid (getf (wifi-dev-bss dev) :bssid)))

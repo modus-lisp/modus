@@ -23395,14 +23395,14 @@
                 (some #'rec finally))))
         (cond
           ;; WITH name collides with INTO accumulator name — replace the
-          ;; whole expansion with a runtime (error …) so HANDLER-CASE
-          ;; catches the program-error CLHS 6.1.1.7 requires.
+          ;; whole expansion with a runtime PROGRAM-ERROR (CLHS 6.1.1.7), so
+          ;; HANDLER-CASE catches it; a plain (ERROR "...") was SIMPLE-ERROR.
           (into-conflict
-           `(error "LOOP: variable ~A is already bound by WITH and INTO"
-                   ',into-conflict))
+           `(%program-error ,(format nil "LOOP: variable ~A is already bound by WITH and INTO"
+                                    into-conflict)))
           (iter-var-conflict
-           `(error "LOOP: variable ~A is bound twice by FOR / AS / AND / WITH / destructuring"
-                   ',iter-var-conflict))
+           `(%program-error ,(format nil "LOOP: variable ~A is bound twice by FOR / AS / AND / WITH / destructuring"
+                                    iter-var-conflict)))
           ;; CLHS 6.1.1.7: an ANONYMOUS value-aggregator (COLLECT / SUM /
           ;; COUNT / etc. WITHOUT an INTO clause) supplies the LOOP's
           ;; return value, so combining it with ALWAYS / NEVER / THEREIS
@@ -23416,7 +23416,7 @@
                                                :append :nconc :maximize :minimize))
                              (not (%loop-acc-into-var a))))
                       accs))
-           `(error "LOOP: cannot mix anonymous COLLECT/SUM/COUNT/etc. with ALWAYS/NEVER/THEREIS"))
+           `(%program-error "LOOP: cannot mix anonymous COLLECT/SUM/COUNT/etc. with ALWAYS/NEVER/THEREIS"))
           ;; NAMED LOOP — use %named-loop so the inner simple-loop's
           ;; implicit block-nil is suppressed.  Per CLHS 6.1.2.2 the
           ;; named LOOP's implicit block IS the named block, so RETURN

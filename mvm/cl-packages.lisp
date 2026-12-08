@@ -2582,21 +2582,29 @@
 ;;; symbol list before iteration; bare-metal code can't host a closure-based
 ;;; iterator state.
 
+(defun %loop-package (pkg)
+  "LOOP's FOR x BEING EACH SYMBOL / EXTERNAL-SYMBOL / PRESENT-SYMBOL OF PKG:
+   the package PKG names, or PACKAGE-ERROR when there is none (CLHS 6.1.2.1.7
+   requires a package designator; LOOP.7.18-20)."
+  (or (%resolve-package pkg) (error 'package-error :package pkg)))
+
 (defun %loop-collect-symbols (pkg)
   "All symbols accessible in PKG (internal + external + inherited)."
+  (setq pkg (%loop-package pkg))
   (setq *%sym-list* nil)
   (%do-symbols-fn #'%collect-sym pkg)
   *%sym-list*)
 
 (defun %loop-collect-external-symbols (pkg)
   "External symbols of PKG."
+  (setq pkg (%loop-package pkg))
   (setq *%sym-list* nil)
   (%do-external-symbols-fn #'%collect-sym pkg)
   *%sym-list*)
 
 (defun %loop-collect-present-symbols (pkg)
   "Present (= directly interned: internal + external) symbols of PKG."
-  (let ((p (%resolve-package pkg))
+  (let ((p (%loop-package pkg))
         (acc nil))
     (when p
       (dolist (entry (%symtab-entries (%pkg-internal p)))

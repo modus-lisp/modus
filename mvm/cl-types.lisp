@@ -6046,7 +6046,10 @@
   "TYPEP's ARRAY / VECTOR test: ARRAYP or a string, and not a complex."
   (and (or (arrayp obj) (stringp obj)) (not (%complex-p obj))))
 
-(defun typep (obj type)
+(defun typep (obj type &optional env)
+  ;; ENV: CLHS allows NIL or an environment object; types here do not depend
+  ;; on one.  Accepted, not checked (a macro passing its &ENVIRONMENT).
+  (declare (ignore env))
   (when (or (eq type 'values)
             (and (consp type)
                  (or (eq (car type) 'values)

@@ -2621,11 +2621,12 @@
        (cons t t))
       (t (cons nil t)))))
 
-(defun subtypep (t1 t2)
+(defun subtypep (t1 t2 &optional env)
   "Check subtype relationship with condition type support.
    Returns multi-values (sub valid) per ANSI.
    Note: dropped &rest args because the &rest+MV-tail combination
    was clobbering the MV-COUNT in some call paths."
+  (declare (ignore env))   ; as TYPEP: accepted, types here need no environment
   (let ((r (%subtypep-result t1 t2)))
     (values (car r) (cdr r))))
 

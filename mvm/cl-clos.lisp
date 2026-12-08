@@ -710,11 +710,14 @@
    A class object is its own descriptor (an instance's class slot holds one)."
   (when (%clos-class-p name) (return-from %find-clos-class name))
   (if (and (symbolp name) name)
+      ;; a miss is remembered too, as :NONE: (typep instance 'number) asked
+      ;; for NUMBER's class at every call and scanned every class twice
       (let* ((memo *clos-find-memo*) (hit (and memo (gethash name memo))))
-        (or hit
-            (let* ((head *clos-classes*) (c (%find-clos-class-scan name)))
-              (when c (%clos-memo-put 2 name c head))
-              c)))
+        (cond ((eq hit :none) nil)
+              (hit)
+              (t (let* ((head *clos-classes*) (c (%find-clos-class-scan name)))
+                   (%clos-memo-put 2 name (or c :none) head)
+                   c))))
       (%find-clos-class-scan name)))
 
 (defun %find-clos-class-scan (name)
@@ -6229,7 +6232,17 @@
                        (null (%slot-ref gf 10)))
               (%gf-ic-fill gf entry plan nil))
             (when (and (consp plan) (eq (%ucar plan) :direct))
-              (return-from %gf-dispatch-1g (funcall (%ucdr plan) a)))))))
+              (return-from %gf-dispatch-1g (funcall (%ucdr plan) a)))
+            ;; a reader of the class this entry is for, as the inline cache's
+            ;; hit above: the IC holds the first class only, so a reader of a
+            ;; slot several subclasses share (a component's ENABLED) consed a
+            ;; list and went through %GF-DISPATCH's IC and entries again
+            (when (and (consp plan) (eq (%ucar plan) :slot-read))
+              (let ((l (%slot-ref a 3)))
+                (unless (and (consp l) (null (cdr l)))
+                  (let ((v (svref (%slot-ref a 2) (%ucar (%ucdr plan)))))
+                    (unless (eq v -999)
+                      (return-from %gf-dispatch-1g v))))))))))
     (%gf-dispatch name (list a) gf)))
 
 (defun %gf-fast-entry-1 (gf a)

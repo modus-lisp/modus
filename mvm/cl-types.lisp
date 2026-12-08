@@ -6085,6 +6085,12 @@
     ;; is the answer the CPL walk at the bottom gives); anything else falls
     ;; through to the full test unchanged.
     ((and (symbolp type) (%clos-instance-p obj) (%clos-cpl-has-p obj type)) t)
+    ;; ... and NO, as soon: TYPE names a class and OBJ, an instance of another
+    ;; whose CPL lacks it, is not of it -- the walk below says the same after
+    ;; 3 us (stage's (typep x 'transform) on every component lookup).
+    ((and (symbolp type) type (%clos-instance-p obj) (not (%fin-p obj))
+          (%clos-class-p (%find-clos-class type)))
+     nil)
     ((not (consp type))
      (let ((tn type))
        (cond

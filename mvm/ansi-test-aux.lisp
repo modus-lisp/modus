@@ -273,15 +273,8 @@
           (create-c*r-test (- n 1)))))
 
 ;;; ============================================================
-;;; Stub macros — tests that need these are skipped
+;;; Helpers
 ;;; ============================================================
-
-;; signals-error: skip (requires condition system)
-;; The test form is never evaluated
-(defun %signals-error-stub () t)
-
-;; def-fold-test: skip (requires compile + constant folding)
-(defun %def-fold-test-stub () nil)
 
 ;; expand-in-current-env: identity (no macro environment tracking)
 (defun expand-in-current-env (form) form)

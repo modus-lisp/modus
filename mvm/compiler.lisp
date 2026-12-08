@@ -9342,27 +9342,6 @@
   ;; which is transformed at the SBCL build level before MVM compilation.
 
 
-  ;; DEF-MACRO-TEST — stub: skip macro-form error tests
-  (mvm-define-macro "DEF-MACRO-TEST"
-    (lambda (form)
-      (declare (ignore form))
-      nil))
-
-  ;; DEFHARMLESS — stub: skip harmless mutation tests
-  (mvm-define-macro "DEFHARMLESS"
-    (lambda (form)
-      (declare (ignore form))
-      nil))
-
-  ;; SIGNALS-ERROR / SIGNALS-TYPE-ERROR — stub: skip (need condition system)
-  (mvm-define-macro "SIGNALS-ERROR"
-    (lambda (form)
-      (declare (ignore form))
-      t))
-  (mvm-define-macro "SIGNALS-TYPE-ERROR"
-    (lambda (form)
-      (declare (ignore form))
-      t))
   ;; LOCALLY — like progn (ignore declarations)
   ;; LOCALLY with declarations is (LET () decl... body): a free SPECIAL
   ;; declaration then makes references dynamic through the LET path
@@ -9857,18 +9836,6 @@
   ;; #x34 MDA objects).  See compile-make-array + cl-sequences.lisp's
   ;; (defun make-array …) + project_multidim_arrays.md.  Dormant macro
   ;; from commit 1fba8b6 removed in Phase 2b.
-
-  ;; CLASSIFY-ERROR* — stub
-  (mvm-define-macro "CLASSIFY-ERROR*"
-    (lambda (form)
-      (declare (ignore form))
-      nil))
-
-  ;; DEF-FOLD-TEST — stub: skip constant-folding tests
-  (mvm-define-macro "DEF-FOLD-TEST"
-    (lambda (form)
-      (declare (ignore form))
-      nil))
 
   ;; MULTIPLE-VALUE-SETQ — (multiple-value-setq (v1 v2 ...) form)
   ;; CLHS 5.1.2.3: assigns each var to the corresponding value of FORM;

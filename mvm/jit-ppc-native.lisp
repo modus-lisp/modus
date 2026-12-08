@@ -37,13 +37,13 @@
 (in-package :modus.mvm)
 
 (defconstant +nppc-rt-base+ #x40000000)        ; interp.lisp +mvm-runtime-call-base+
-(defconstant +nppc-area-addr+ #x02800000
-  "The code area, just above the image (which the build keeps below it): the
+(defconstant +nppc-area-addr+ #x02C00000
+  "The code area, above the image and the threads' stacks (the build keeps both below it): the
    collector and the handler stubs at the image's end are within `bl' reach,
    and an address here is a fixnum on the 30-bit tower.  Hosted: mapped here
    (MAP_FIXED).  The PowerPC Mac: plain RAM under boot-ppcmac's DBAT0, below
    the dead buffer Open Firmware read the file into.")
-(defconstant +nppc-area-size+ #x01800000)
+(defconstant +nppc-area-size+ #x01400000)
 
 ;;; THE TIER'S STATE HAS NO INITIAL VALUES, on purpose (see jit-i386-native).
 (defvar *nppc-off*)

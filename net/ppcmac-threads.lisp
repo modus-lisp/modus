@@ -46,17 +46,17 @@
 ;;;;   #x07240FF4            the running thread's deadline (0: none), zeroed at boot
 ;;;;   #x07241000 + 4K*i     thread i's save area (+PPC-CO-SAVE-BYTES+, 2.2 KB)
 ;;;;   #x07260000 + 128K*(i-1)  thread i's handler-frame extension (4096 frames)
-;;;;   [#x01800000 + 4M*(i-1), +4M)  thread i's stack (i = 1..4): between the
-;;;;                         image (to ~#x01630000) and the native tier's code
-;;;;                         (#x02800000).  No guard page: a canary at the bottom,
+;;;;   [#x01E00000 + 3.5M*(i-1), +3.5M)  thread i's stack (i = 1..4): between the
+;;;;                         image (to ~#x01D20000 with its BSS) and the native
+;;;;                         tier's code (#x02C00000).  No guard page: a canary at the bottom,
 ;;;;                         checked at every switch.
 ;;;; Thread 0's handler extension stays the boot's (#x07000000), its stack the
 ;;;; boot stack.
 
 (defun %co-area (i) (+ #x07241000 (* i #x1000)))
 (defun %co-max () 5)
-(defun %co-stack-low (i) (+ #x01A00000 (* (- i 1) #x380000)))
-(defun %co-stack-top-of (i) (+ #x01A00000 (* i #x380000)))
+(defun %co-stack-low (i) (+ #x01E00000 (* (- i 1) #x380000)))
+(defun %co-stack-top-of (i) (+ #x01E00000 (* i #x380000)))
 (defun %co-ext (i) (+ #x07260000 (* (- i 1) #x20000)))
 (defun %co-active-p () (= (mem-ref #x07240FF0 :u32) 1))
 

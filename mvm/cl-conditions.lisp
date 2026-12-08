@@ -1425,10 +1425,11 @@
 ;;
 ;; When a handler in frame K is invoked, all handlers in frames 0..K
 ;; (most-recently-pushed end) are "considered" — they become invisible
-;; during the handler's body.  We approximate this by recording the
-;; frame index from which the active handler came, and skipping that
-;; many leading frames on subsequent %signal-condition calls during
-;; the body's dynamic extent.
+;; during the handler's body.  The value is a list of (TOP . BELOW) pairs,
+;; one per handler running: TOP is the stack the signal walked, BELOW the
+;; stack under the handler's frame, and a walk that reaches TOP goes on at
+;; BELOW.  Frames the body pushes sit above TOP and stay visible.  0 (what
+;; every reset writes) hides nothing.
 ;;
 ;; Tests: handler-bind.6, restart-case.25..31.  Without this:
 ;; re-signaling the SAME or even a DIFFERENT condition from inside a
@@ -1453,8 +1454,9 @@
    non-local exit, this function never returns.
 
    Per CLHS, handlers that were considered before this handler are
-   inhibited during its body; we implement this by skipping the first
-   *handler-bind-effective-skip* frames of *handler-bind-stack*."
+   inhibited during its body: *handler-bind-effective-skip* holds the
+   stretches of *handler-bind-stack* they occupy, as (TOP . BELOW) pairs
+   (0, or any non-list, hides nothing)."
   ;; NLX-transparency: a THROW / cross-unit RETURN-FROM in flight sets
   ;; *CATCH-ACTIVE* and routes through (error "throw").  That "throw" is a
   ;; control transfer, NOT a real condition — no handler-bind handler on
@@ -1475,9 +1477,10 @@
         ;; the transfer never reaches the restart-case frame.
         (internal (let ((tn (%condition-type-name cond-obj)))
                     (or (eq tn '%rc-invocation) (eq tn 'restart-invocation))))
+        (top *handler-bind-stack*)
         (cur *handler-bind-stack*)
-        (frame-idx 0)
-        (skip *handler-bind-effective-skip*))
+        ;; The stretches of the stack hidden here, as (TOP . BELOW) pairs: see below.
+        (inhibits (if (consp *handler-bind-effective-skip*) *handler-bind-effective-skip* nil)))
     (declare (ignore type-name))
     ;; *BREAK-ON-SIGNALS* (CLHS 9.1.4.1): a condition of that type enters BREAK before any
     ;; handler is consulted, with the variable bound to NIL so BREAK's own signals do not
@@ -1488,13 +1491,12 @@
         (let ((*break-on-signals* nil))
           (declare (special *break-on-signals*))
           (break "~A~%BREAK was entered because of *BREAK-ON-SIGNALS* (now NIL)." cond-obj))))
-    ;; Skip the inhibited leading frames.
+    ;; Walk the frames, newest first; for each, walk handlers and invoke matches.
     (loop
-      (when (or (null cur) (>= frame-idx skip)) (return nil))
-      (setq cur (cdr cur))
-      (setq frame-idx (+ frame-idx 1)))
-    ;; Walk remaining frames; for each, walk handlers and invoke matches.
-    (loop
+      ;; An inhibited stretch starts here: go on below it.
+      (loop
+        (let ((p (and cur (assoc cur inhibits :test #'eq))))
+          (if p (setq cur (cdr p)) (return nil))))
       (when (null cur) (return nil))
       (let ((frame (car cur)))
         ;; A HANDLER-CASE barrier (see %HC-BARRIER-WRAP in compiler.lisp):
@@ -1511,10 +1513,18 @@
           (let ((htype (car handler))
                 (hfn (cadr handler)))
             (when (and (not internal) (%type-matches-condition-p htype cond-obj))
-              ;; Bump the skip count to (frame-idx + 1) so handlers in
-              ;; THIS and inner frames are inhibited during the handler's
-              ;; body, and bump *signal-walk-depth* so a fresh signal can
-              ;; tell it is running inside an active handler.  setq
+              ;; Hide THIS frame and every newer one this signal saw -- the
+              ;; stack from TOP down to here -- during the handler's body, and
+              ;; bump *signal-walk-depth* so a fresh signal can tell it is
+              ;; running inside an active handler.  By POSITION, not by count:
+              ;; this was "skip the first frame-idx + 1 frames", counted from
+              ;; the top of the stack at the NEXT signal -- where a handler the
+              ;; body itself establishes is the top.  So inside a handler an
+              ;; IGNORE-ERRORS was the frame skipped, and the outer handlers it
+              ;; should have shadowed ran first: cortez's resolver took an error
+              ;; HOST-LAMBDA-LIST's IGNORE-ERRORS was there to catch, and TI's
+              ;; ucl/window.lisp was given up on.  CLHS 9.1.4.1: the handlers
+              ;; already considered are inhibited, the body's own are not.  setq
               ;; save/restore (NOT let-binding the specials): let-binding a
               ;; special across the handler made a THROW out of the handler
               ;; SIGSEGV the whole process (the let-unwind + %nlx/throw
@@ -1537,13 +1547,12 @@
               ;; erroring test of the real ansi-test.
               (let ((saved *handler-bind-effective-skip*)
                     (saved-depth *signal-walk-depth*))
-                (setq *handler-bind-effective-skip* (+ frame-idx 1))
+                (setq *handler-bind-effective-skip* (cons (cons top (cdr cur)) inhibits))
                 (setq *signal-walk-depth* (+ saved-depth 1))
                 (unwind-protect (funcall hfn cond-obj)
                   (setq *signal-walk-depth* saved-depth)
                   (setq *handler-bind-effective-skip* saved)))))))
-      (setq cur (cdr cur))
-      (setq frame-idx (+ frame-idx 1)))
+      (setq cur (cdr cur)))
     nil))
 
 (defun %hc-barrier-push (types)

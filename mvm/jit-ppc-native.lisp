@@ -419,6 +419,8 @@
              (*ppc-hstack-push-slow-label* (ex 1))
              (*ppc-hstack-pop-ext-label* (ex 2))
              (*ppc-li-const-patches* nil)
+             ;; :SAFEPOINT's call when a time slice is over (net/ppcmac-threads.lisp)
+             (*ppc-preempt-target* (%nppc-image-fn-addr "%CO-PREEMPT"))
              (*ppc-unimpl-opcodes* nil)
              (*ppc-long-branch-pcs* long)
              (*ppc-branch14-sites* (make-hash-table))

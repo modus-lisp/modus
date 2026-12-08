@@ -253,6 +253,83 @@
                       (aref words (+ w 11)) #x4E800420)))   ; bctr
             (return (* 4 (+ first (* slot +ppc-veneer-words+))))))))))
 
+;;; PREEMPTION (the bare Mac, net/ppcmac-threads.lisp).  A thread's time slice
+;;; ends at a TIMEBASE deadline: TBL's low 29 bits, in the word at
+;;; +PPC-PREEMPT-DEADLINE+ (0: this thread is not preempted), which the
+;;; scheduler writes at every switch.  A :SAFEPOINT -- a loop back-edge of a
+;;; function that holds no raw word, so every live value is a tagged object the
+;;; collector can see and move -- compares the clock with it, and past it saves
+;;; every register translated code may have live (r0, r3-r12, CR, CTR, XER, LR,
+;;; f14-f25: the FP vreg class) and the convention slots (nargs, cenv, mv-count),
+;;; calls the scheduler (*PPC-PREEMPT-TARGET*, %CO-PREEMPT: a CO-YIELD), and puts
+;;; it all back.  No interrupts: Open Firmware's vectors stay as they are.
+(defconstant +ppc-preempt-deadline+ #x07240FF4)
+
+(defvar *ppc-preempt-target* nil
+  "The absolute address :SAFEPOINT calls when the time slice is over, or NIL:
+   :SAFEPOINT is then a YIELD.  Bound by the runtime tier per translation.")
+
+(defun ppc-emit-preempt-check (buf target)
+  (let ((skip (mvm-make-label)) (s1 +ppc-scratch1+) (s2 +ppc-scratch2+)
+        (fs 192) (gprs (list +ppc-r0+ +ppc-r3+ +ppc-r4+ +ppc-r5+ +ppc-r6+ +ppc-r7+
+                             +ppc-r8+ +ppc-r9+ +ppc-r10+ +ppc-r11+ +ppc-r12+)))
+    ;; the check: deadline 0 = never; else due when (now - deadline) mod 2^29 >= 0
+    (ppc-emit-li buf s1 +ppc-preempt-deadline+)
+    (ppc-emit-lwz buf s1 s1 0)
+    (ppc-emit-cmpwi buf s1 0)
+    (ppc-emit-beq buf skip)
+    (ppc-emit-word buf (logior #x7C0C42E6 (ash s2 21)))        ; mftb s2
+    (ppc-emit-rlwinm buf s2 s2 0 3 31)                         ; low 29 bits
+    (ppc-emit-subf buf s2 s1 s2)                               ; now - deadline
+    (ppc-emit-rlwinm buf s2 s2 3 0 28)                         ; sign of the 29-bit difference to bit 0
+    (ppc-emit-cmpwi buf s2 0)
+    (ppc-emit-blt buf skip)
+    ;; the slow path: the frame (back chain at 0), GPRs at 8.., SPRs, slots, FPRs at 96..
+    (ppc-emit-stwu buf +ppc-r1+ +ppc-r1+ (- fs))
+    (let ((o 8))
+      (dolist (r gprs) (ppc-emit-stw buf r +ppc-r1+ o) (incf o 4)))
+    (ppc-emit-word buf #x7C000026)                             ; mfcr r0
+    (ppc-emit-stw buf +ppc-r0+ +ppc-r1+ 52)
+    (ppc-emit-word buf #x7C0902A6)                             ; mfctr r0
+    (ppc-emit-stw buf +ppc-r0+ +ppc-r1+ 56)
+    (ppc-emit-word buf #x7C0102A6)                             ; mfxer r0
+    (ppc-emit-stw buf +ppc-r0+ +ppc-r1+ 60)
+    (ppc-emit-mflr buf +ppc-r0+)
+    (ppc-emit-stw buf +ppc-r0+ +ppc-r1+ 64)
+    (ppc-emit-load-abs buf +ppc-r0+ (ppc-nargs-addr))
+    (ppc-emit-stw buf +ppc-r0+ +ppc-r1+ 68)
+    (ppc-emit-load-abs buf +ppc-r0+ (ppc-cenv-addr))
+    (ppc-emit-stw buf +ppc-r0+ +ppc-r1+ 72)
+    (ppc-emit-load-abs buf +ppc-r0+ (ppc-mvcount-addr))
+    (ppc-emit-stw buf +ppc-r0+ +ppc-r1+ 76)
+    (dotimes (i 12) (ppc-emit-stfd buf (+ 14 i) +ppc-r1+ (+ 96 (* 8 i))))
+    ;; the call: no arguments
+    (ppc-emit-li buf +ppc-r0+ 0)
+    (ppc-emit-store-abs buf +ppc-r0+ (ppc-nargs-addr))
+    (ppc-emit-li buf +ppc-r12+ target)
+    (ppc-emit-mtctr buf +ppc-r12+)
+    (ppc-emit-bctrl buf)
+    ;; and back
+    (dotimes (i 12) (ppc-emit-lfd buf (+ 14 i) +ppc-r1+ (+ 96 (* 8 i))))
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r1+ 68)
+    (ppc-emit-store-abs buf +ppc-r0+ (ppc-nargs-addr))
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r1+ 72)
+    (ppc-emit-store-abs buf +ppc-r0+ (ppc-cenv-addr))
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r1+ 76)
+    (ppc-emit-store-abs buf +ppc-r0+ (ppc-mvcount-addr))
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r1+ 64)
+    (ppc-emit-mtlr buf +ppc-r0+)
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r1+ 60)
+    (ppc-emit-word buf #x7C0103A6)                             ; mtxer r0
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r1+ 56)
+    (ppc-emit-word buf #x7C0903A6)                             ; mtctr r0
+    (ppc-emit-lwz buf +ppc-r0+ +ppc-r1+ 52)
+    (ppc-emit-word buf #x7C0FF120)                             ; mtcrf #xFF, r0
+    (let ((o 8))
+      (dolist (r gprs) (ppc-emit-lwz buf r +ppc-r1+ o) (incf o 4)))
+    (ppc-emit-addi buf +ppc-r1+ +ppc-r1+ fs)
+    (ppc-emit-label buf skip)))
+
 (defvar *ppc-li-const-patches* nil
   "List of (NATIVE-BYTE-OFFSET . POOL-INDEX) recorded by +OP-LI-CONST+: at that
    offset is a LIS/ORI pair whose two 16-bit immediates cross.lisp's
@@ -3848,6 +3925,14 @@
       (#.+op-yield+
        (ppc-emit-nop buf)
        (ppc-emit-nop buf))
+
+      (#.+op-safepoint+
+       ;; a YIELD in a function that holds no raw word (compiler.lisp
+       ;; *BARE-SAFEPOINTS*): with a preemption target (the bare Mac's runtime
+       ;; tier, jit-ppc-native), the time-slice check; else exactly YIELD
+       (if *ppc-preempt-target*
+           (ppc-emit-preempt-check buf *ppc-preempt-target*)
+           (progn (ppc-emit-nop buf) (ppc-emit-nop buf))))
 
       (#.+op-atomic-xchg+
        (let ((vd (first operands))

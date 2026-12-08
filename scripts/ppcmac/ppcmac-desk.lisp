@@ -265,26 +265,15 @@
   (and *jit-todo* t))
 
 (defun desk-warm ()
-  "The warm-up is over: note when, and say so -- a short rising chime, and a line
-   on the serial port."
+  "The warm-up is over: note when, and say so -- a tone, and a line on the
+   serial port."
   (setq *desk-warm-at* (floor (get-internal-real-time) internal-time-units-per-second))
   (modus-int::write-string-serial "glass.wm: warm") (modus-int::write-char-serial 10)
-  (ignore-errors
-   (when *snd-codec*
-     (let ((left 0) (notes '((660 . 120) (880 . 180))) (table (snd-sine)) (phase 0) (inc 0) (scale 64))
-       (setq *sound-source*
-             (lambda (a frames)
-               (dotimes (k frames)
-                 (when (and (<= left 0) notes)
-                   (let ((n (pop notes)))
-                     (setq inc (round (* (car n) 256 65536) 44100) left (round (* 44100 (cdr n)) 1000))))
-                 (let ((s (if (plusp left) (ash (* scale (svref table (ldb (byte 8 16) phase))) -8) 0)))
-                   (setf (mem-ref (+ a (* 4 k)) :u16) (logand s #xFFFF)
-                         (mem-ref (+ a (* 4 k) 2) :u16) (logand s #xFFFF))
-                   (setq phase (logand (+ phase inc) #xFFFFFF))
-                   (when (plusp left) (decf left))))
-               (or notes (plusp left))))
-       (unless *snd-running* (sound-start))))))
+  ;; SOUND-TONE's closure, not one of our own: a closure like it defined in this
+  ;; file (a two-note chime) broke the boot while the file loaded -- a hang, a
+  ;; collector to-space overflow, once QEMU itself crashed -- though the same
+  ;; defun compiles at the REPL.  Open: bis/ variants K (fails) and L (boots).
+  (ignore-errors (when *snd-codec* (sound-tone 880 200))))
 
 (defun serial-byte-waiting-p ()
   "A byte has arrived on the ESCC's channel A (RR0 bit 0): someone at a serial

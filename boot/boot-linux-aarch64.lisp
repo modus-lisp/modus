@@ -584,10 +584,14 @@
   ;; x18 = convention-block base #x10000000 (translate-aarch64 *a64-x18-base*)
   ;; ...unless x18 is off (Darwin, or MODUS_NO_X18 on Linux): then POISON it
   ;; with a non-canonical address, so any code still treating x18 as the base
-  ;; faults on its first use instead of working by luck.
-  (if modus.mvm::*a64-x18-base*
-      (emit-aarch64-layout-addr buf 18 (conv-real #x10000000))
-      (emit-aarch64-load-imm64 buf 18 #x0018DEAD0018DEAD))
+  ;; faults on its first use instead of working by luck.  Not in a host-shim
+  ;; image (MODUS_HOST_SHIM): there x18 is the HOST's -- bionic's shadow call
+  ;; stack, which every C function the image calls may push to -- so it is
+  ;; left as the host thread started it.
+  (cond (modus.mvm::*a64-x18-base*
+         (emit-aarch64-layout-addr buf 18 (conv-real #x10000000)))
+        ((and (boundp 'cl-user::*layout-host-shim*) (symbol-value 'cl-user::*layout-host-shim*)))
+        (t (emit-aarch64-load-imm64 buf 18 #x0018DEAD0018DEAD)))
 
   ;; NATIVE MCGC: reserve x28 = the GC trampoline's absolute VA, loaded once
   ;; at boot, so every gc-check fire site is a single range-unlimited

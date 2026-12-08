@@ -1468,7 +1468,10 @@
             (tsd (and (boundp (quote *a64-tls-tsd-offset*)) *a64-tls-tsd-offset*)))
         (if tsd
             (progn
-              (%jit-emit-word32 (+ addr k) (logior #xD53BD060 scratch))       ; mrs x, TPIDRRO_EL0
+              (%jit-emit-word32 (+ addr k)                                    ; mrs x, TPIDRRO_EL0 / TPIDR_EL0
+                                (logior (if (and (boundp (quote *a64-tls-tsd-tpidr*)) *a64-tls-tsd-tpidr*)
+                                            #xD53BD040 #xD53BD060)
+                                        scratch))
               (%jit-emit-word32 (+ addr k 4)                                  ; ldr x, [x, #tsd]
                                 (logior #xF9400000 (ash (ash tsd -3) 10) (ash scratch 5) scratch))
               (setq n 8))

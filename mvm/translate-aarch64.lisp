@@ -2321,7 +2321,12 @@
 
 (defvar *a64-tls-tsd-offset* nil
   "NIL: the per-thread delta is TPIDR_EL0 (Linux).  An integer: it is the word
-   at that byte offset in the pthread TSD array TPIDRRO_EL0 points at (Darwin).")
+   at that byte offset in the pthread TSD array TPIDRRO_EL0 points at (Darwin),
+   or from TPIDR_EL0 when *A64-TLS-TSD-TPIDR* (MODUS_HOST_SHIM: the host's TLS slots).")
+
+(defvar *a64-tls-tsd-tpidr* nil
+  "True: *A64-TLS-TSD-OFFSET* is from TPIDR_EL0 (an image inside a Linux/Android host process, whose libc owns
+   TPIDR_EL0 and lends the app slot), not Darwin's TPIDRRO_EL0.")
 
 ;;; Handler-frame stack geometry: see THE HANDLER-FRAME STACK HAS NO SILENT
 ;;; CEILING (AArch64) at EMIT-AARCH64-HANDLER-PUSH-POP.
@@ -2618,7 +2623,7 @@
 (defun a64-load-thread-delta (buf rd)
   "Xd = this thread's per-thread-window delta (0 on the main thread)."
   (if *a64-tls-tsd-offset*
-      (progn (a64-mrs buf rd +sysreg-tpidrro-el0+)
+      (progn (a64-mrs buf rd (if *a64-tls-tsd-tpidr* +sysreg-tpidr-el0+ +sysreg-tpidrro-el0+))
              (a64-ldr-unsigned buf rd rd *a64-tls-tsd-offset*))
       (a64-mrs buf rd +sysreg-tpidr-el0+)))
 
@@ -4415,12 +4420,16 @@
                 ;; %SET-THREAD-DELTA — THIS thread's per-thread-window delta
                 ;; (x0, tagged).  Linux: TPIDR_EL0 directly.  Darwin: the host
                 ;; shim stores it in the reserved pthread key
-                ;; (+A64-DARWIN-SYS-SET-THREAD-DELTA+).  Returns 0.
+                ;; (+A64-DARWIN-SYS-SET-THREAD-DELTA+).  Host shim: the host
+                ;; thread's TLS slot, written here directly.  Returns 0.
                 (a64-asr-imm buf +a64-x0+ +a64-x0+ 1)
-                (if *a64-tls-tsd-offset*
-                    (progn (a64-movz buf +a64-x8+ +a64-darwin-sys-set-thread-delta+ 0)
+                (cond
+                  ((and *a64-tls-tsd-offset* *a64-tls-tsd-tpidr*)
+                   (a64-mrs buf +a64-x8+ +sysreg-tpidr-el0+)
+                   (a64-str-unsigned buf +a64-x0+ +a64-x8+ *a64-tls-tsd-offset*))
+                  (*a64-tls-tsd-offset* (a64-movz buf +a64-x8+ +a64-darwin-sys-set-thread-delta+ 0)
                            (a64-svc buf 0))
-                    (a64-msr-sysreg buf +sysreg-tpidr-el0+ +a64-x0+))
+                  (t (a64-msr-sysreg buf +sysreg-tpidr-el0+ +a64-x0+)))
                 (a64-movz buf +a64-x0+ 0 0))
                ((and *aarch64-linux-mode* (= code #x0505))
                 ;; LINUX-ALARM: AArch64 setitimer(ITIMER_REAL, &new, NULL).

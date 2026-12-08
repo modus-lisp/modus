@@ -11,6 +11,13 @@
 ;;;;   MODUS_DARWIN=1        a Darwin image: every syscall calls the host shim's
 ;;;;                         stub through a word one 16 KB page below the code
 ;;;;                         base (implies MODUS_NO_X18; needs MODUS_CODE_BASE)
+;;;;   MODUS_HOST_SHIM=1     a Linux image hosted INSIDE another program's process (Android's
+;;;;                         launcher, vessel host/android): every syscall calls the
+;;;;                         host's stub through the slot, as MODUS_DARWIN's do, and the
+;;;;                         per-thread-window delta lives in the host thread's TLS slot
+;;;;                         at TPIDR_EL0 + 16 (bionic's TLS_SLOT_APP), since TPIDR_EL0
+;;;;                         is libc's there.  Implies MODUS_NO_X18 (Android's shadow
+;;;;                         call stack); needs MODUS_CODE_BASE above 4 GB
 ;;;;   MODUS_NO_THREADS=1    a CLI without native threads (see ENABLE-LAYOUT-THREADS)
 ;;;;   MODUS_PCREL=1         every layout address PC-relative (ADRP+ADD), so the
 ;;;;                         whole layout can be mapped at a uniform slide
@@ -57,6 +64,19 @@
 (defvar *layout-darwin*
   (let ((v (sb-ext:posix-getenv "MODUS_DARWIN")))
     (and v (plusp (length v)) (string/= v "0"))))
+
+(defvar *layout-host-shim*
+  (let ((v (sb-ext:posix-getenv "MODUS_HOST_SHIM")))
+    (and v (plusp (length v)) (string/= v "0"))))
+
+(defconstant +layout-host-shim-tls-offset+ 16
+  "Where a MODUS_HOST_SHIM image's per-thread delta lives: TPIDR_EL0 + 16, bionic's TLS_SLOT_APP (2), which
+   bionic leaves to apps from API level 29 (libc/platform/bionic/tls_defines.h); glibc's is the executable's
+   static TLS block, which the host keeps for it.  The image stores it there itself (%SET-THREAD-DELTA,
+   translate-aarch64); the host sets 0, the main thread's delta, on the image's first thread.")
+
+(when *layout-host-shim*
+  (setq *layout-no-x18* t))                         ; Android's shadow call stack is x18
 
 (when *layout-darwin*
   (setq *layout-no-x18* t)                          ; Darwin zeroes x18
@@ -125,17 +145,22 @@
              heap (+ heap size) arena (+ heap size)))))
 
 (defun layout-tsd-offset ()
-  "Byte offset of the delta in the pthread TSD array (Darwin), or NIL (Linux:
-   TPIDR_EL0)."
-  (and *layout-darwin* (* 8 +layout-darwin-tsd-key+)))
+  "Byte offset of the delta from the thread register: in the pthread TSD array (Darwin, TPIDRRO_EL0), in the host
+   thread's TLS slots (MODUS_HOST_SHIM, TPIDR_EL0); NIL: the delta IS TPIDR_EL0 (Linux)."
+  (cond (*layout-darwin* (* 8 +layout-darwin-tsd-key+))
+        (*layout-host-shim* +layout-host-shim-tls-offset+)))
+
+(defun layout-tsd-tpidr-p ()
+  "True when the delta's word is found from TPIDR_EL0 (MODUS_HOST_SHIM), not TPIDRRO_EL0 (Darwin)."
+  (and *layout-host-shim* t))
 
 (defun layout-darwin-syscall-slot ()
   "The fixed VA of the word holding the shim's syscall-stub address: one
-   16 KB page below the code base.  NIL for a non-Darwin image."
-  (when *layout-darwin*
+   16 KB page below the code base.  NIL for an image that makes its own syscalls."
+  (when (or *layout-darwin* *layout-host-shim*)
     (let ((code (getf *layout-plist* :code-base)))
       (unless (and code (>= code (ash 1 32)))
-        (error "MODUS_DARWIN needs MODUS_CODE_BASE above 4 GB (macOS maps nothing lower)"))
+        (error "MODUS_DARWIN and MODUS_HOST_SHIM need MODUS_CODE_BASE above 4 GB"))
       (- code #x4000))))
 
 (defparameter +layout-slid-keys+ '(:code-base :heap-base :jit-arena-base)
@@ -200,10 +225,12 @@
   (setq *tls-window* ~:*~A)
   (setq *tls-window-a64* ~:*~A)
   (setq *a64-tls-tsd-offset* ~A)
+  (setq *a64-tls-tsd-tpidr* ~A)
   (setq *aarch64-sched-lock-addr* ~A)
 "
             (if *layout-threads* "t" "nil")
             (let ((o (and *layout-threads* (layout-tsd-offset)))) (if o (format nil "~D" o) "nil"))
+            (if (and *layout-threads* (layout-tsd-tpidr-p)) "t" "nil")
             (if *layout-threads* "268439488" "nil"))))   ; +HOSTED-SCHED-LOCK-ADDR+ #x10000FC0
 
 (defun check-layout-pcrel ()
@@ -242,6 +269,7 @@
     (put "*TLS-WINDOW*" *layout-threads*)
     (put "*TLS-WINDOW-A64*" *layout-threads*)
     (put "*A64-TLS-TSD-OFFSET*" (and *layout-threads* (layout-tsd-offset)))
+    (put "*A64-TLS-TSD-TPIDR*" (and *layout-threads* (layout-tsd-tpidr-p)))
     ;; RESTORE-CTX releases the hosted scheduler lock, as x86-64's does
     ;; (build-generic-cli.lisp *X64-SCHED-LOCK-ADDR*).
     (when *layout-threads*
@@ -260,9 +288,13 @@
         (format t "  PC-relative layout addresses (ADRP+ADD): the layout may slide~%"))
       (when *layout-threads*
         (format t "  Native threads: per-thread window via ~A~%"
-                (if (layout-tsd-offset)
-                    (format nil "pthread key ~D (TPIDRRO_EL0+~D)" +layout-darwin-tsd-key+ (layout-tsd-offset))
-                    "TPIDR_EL0")))
+                (cond ((layout-tsd-tpidr-p) (format nil "the host's TLS slot (TPIDR_EL0+~D)" (layout-tsd-offset)))
+                      ((layout-tsd-offset)
+                       (format nil "pthread key ~D (TPIDRRO_EL0+~D)" +layout-darwin-tsd-key+ (layout-tsd-offset)))
+                      (t "TPIDR_EL0"))))
       (when *layout-darwin*
         (format t "  DARWIN image: syscalls call the shim stub via slot #x~X~%"
+                (layout-darwin-syscall-slot)))
+      (when *layout-host-shim*
+        (format t "  HOST-SHIM image: syscalls call the host's stub via slot #x~X; x18 is the host's~%"
                 (layout-darwin-syscall-slot))))))

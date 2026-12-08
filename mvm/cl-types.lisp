@@ -3113,6 +3113,17 @@
        (if (= d 1) n (%make-rat n d))))
     (t x)))
 
+(defun %integer-to-double-for-single (n)
+  "Integer N as the double that rounds to the single-float nearest N: N itself when it has at most 53 significant
+   bits (exact in a double, so rounding it to single is the one rounding), else N rounded to 24 significant bits
+   first (ROUND: half to even), which the double holds exactly.  Through a full double, N past 53 bits rounded
+   TWICE: (float (+ 2^60 2^36 1) 1.0) was 2^60, not 2^60 + 2^37.  FLOAT and COERCE to a single or short float."
+  (let ((len (integer-length (abs n))))
+    (if (<= len 53)
+        (%bignum-to-float n)
+        (let ((shift (- len 24)))
+          (%bignum-to-float (ash (round n (ash 1 shift)) shift))))))
+
 (defun %bignum-to-float (n)
   "Convert an integer N (fixnum OR bignum) to an IEEE double.  The bare
    %float-from-int primop is cvtsi2sd on a 62-bit fixnum; handed a bignum
@@ -5183,7 +5194,9 @@
      ;; Use %any-to-float (EXACT #x60 double payload) — NOT the public
      ;; FLOAT fn, which now rounds to single by default and would make
      ;; (coerce big-int 'double-float) lose 28 mantissa bits.
-     (let ((f (%any-to-float object)))
+     (let ((f (if (and (integerp object) (member result-type '(float single-float short-float)))
+                  (%integer-to-double-for-single object)
+                  (%any-to-float object))))
        (cond
          ((not (%ieee-float-p f)) f)
          ((eq result-type 'float)

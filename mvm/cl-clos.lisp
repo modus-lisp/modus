@@ -8651,6 +8651,11 @@
              ((%ieee-float-p n) n)
              ;; %bignum-to-float (cl-types): cvtsi2sd on a bignum POINTER
              ;; yields garbage magnitude — broke (float 2^70 1d0) round-trip.
+             ;; An integer to a single (or short) float: rounded once (%INTEGER-TO-DOUBLE-FOR-SINGLE)
+             ((and (integerp n)
+                   (or (null proto)
+                       (and (%ieee-float-p proto) (member (%float-declared-type proto) '(single-float short-float)))))
+              (%integer-to-double-for-single n))
              ((integerp n) (%bignum-to-float n))
              ((ratiop n) (%ratio-to-double n))
              ;; anything else is not a REAL (CLHS FLOAT): it came back unchanged, so a symbol

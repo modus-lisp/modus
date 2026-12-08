@@ -4277,10 +4277,103 @@
                (ppc-emit-mr buf +ppc-r9+ pv)))
          (ppc-emit-bulk-fill-loop buf bytes)))
 
+      ;; ---- W32 (docs/w32.md): ppc32 only, see PPC32-TRANSLATE-W32.  The
+      ;; compiler never emits them for ppc64 (C1); one that arrives anyway is
+      ;; a recorded gap, as before.
+      ((#.+op-w32-li+ #.+op-w32-add+ #.+op-w32-sub+ #.+op-w32-mul+ #.+op-w32-mulhu+
+        #.+op-w32-and+ #.+op-w32-or+ #.+op-w32-xor+ #.+op-w32-not+
+        #.+op-w32-shl+ #.+op-w32-shr+ #.+op-w32-sar+ #.+op-w32-rotl+
+        #.+op-w32-ltu+ #.+op-w32-lts+ #.+op-w32-eq+ #.+op-w32-from-fix+
+        #.+op-w32-hi16+ #.+op-w32-lo16+ #.+op-w32-join+ #.+op-w32-load+ #.+op-w32-store+)
+       (if *ppc-64-bit*
+           (progn (pushnew opcode *ppc-unimpl-opcodes*) (ppc-emit-tw buf 31 0 0))
+           (ppc32-translate-w32 buf opcode (first operands) (second operands) (third operands))))
+
       (otherwise
        ;; Unknown opcode: emit a trap, and record it for the build's census
        (pushnew opcode *ppc-unimpl-opcodes*)
        (ppc-emit-tw buf 31 0 0)))))
+
+;;; ============================================================
+;;; W32: native 32-bit words on ppc32 (docs/w32.md, spec 4.4 / 5.3)
+;;; ============================================================
+;;; A W32 operand is the raw word in a 32-bit GPR, so each op is one to three
+;;; instructions.  Sources resolve into r11 / r12 (a spilled vreg is loaded
+;;; there); the result is built in r0 and then stored to the destination vreg,
+;;; so a destination that is also a source is never overwritten early.  r0 is
+;;; only ever a VALUE here, never a D-form base (rA = 0 reads as zero).  Shift
+;;; counts are 0..31 (the compiler guarantees it) and every shift is RLWINM /
+;;; SRAWI by an immediate.  Big-endian: W32-LOAD / W32-STORE are CPU order, as
+;;; on 68k.  The compares read CR0 back with MFCR.
+(defun ppc-emit-mulhwu (buf rt ra rb)
+  "MULHWU rt, ra, rb - multiply high word unsigned (XO-form, opcode 31, XO=11)"
+  (ppc-emit-word buf (ppc-xo-form 31 rt ra rb 11)))
+
+(defun ppc-emit-nor (buf ra rs rb)
+  "NOR ra, rs, rb (X-form, opcode 31, XO=124)"
+  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 124)))
+
+(defun ppc-emit-mfcr (buf rt)
+  "MFCR rt (opcode 31, XO=19)"
+  (ppc-emit-word buf (ppc-x-form 31 rt 0 0 19)))
+
+(defun ppc32-translate-w32 (buf op o0 o1 o2)
+  (let ((r0 +ppc-r0+) (s1 +ppc-scratch1+) (s2 +ppc-scratch2+))
+    (flet ((src (v scratch)
+             (let ((phys (ppc-vreg-phys v)))
+               (or phys (progn (ppc-load-vreg buf scratch v) scratch))))
+           (done () (ppc-store-vreg buf o0 r0)))
+      (cond
+        ((= op +op-w32-li+)
+         (ppc-emit-li buf s1 (logand o1 #xFFFFFFFF))
+         (ppc-store-vreg buf o0 s1))
+        ((= op +op-w32-load+)
+         (ppc-emit-lwz buf r0 (src o1 s1) o2) (done))
+        ((= op +op-w32-store+)
+         ;; (w32-store Vaddr Vs off), Vaddr a RAW address
+         (let ((pa (src o0 s1)) (pb (src o1 s2)))
+           (ppc-emit-stw buf pb pa o2)))
+        ((or (= op +op-w32-shl+) (= op +op-w32-shr+) (= op +op-w32-sar+)
+             (= op +op-w32-rotl+))
+         (let ((pa (src o1 s1)) (n (logand o2 31)))
+           (cond ((= op +op-w32-shl+)  (ppc-emit-rlwinm buf r0 pa n 0 (- 31 n)))
+                 ((= op +op-w32-shr+)  (ppc-emit-rlwinm buf r0 pa (logand (- 32 n) 31) n 31))
+                 ((= op +op-w32-sar+)  (ppc-emit-srawi buf r0 pa n))
+                 (t                    (ppc-emit-rlwinm buf r0 pa n 0 31)))
+           (done)))
+        ((or (= op +op-w32-not+) (= op +op-w32-from-fix+)
+             (= op +op-w32-hi16+) (= op +op-w32-lo16+))
+         (let ((pa (src o1 s1)))
+           (cond ((= op +op-w32-not+)      (ppc-emit-nor buf r0 pa pa))
+                 ((= op +op-w32-from-fix+) (ppc-emit-srawi buf r0 pa 1))          ; untag
+                 ((= op +op-w32-hi16+)     (ppc-emit-rlwinm buf r0 pa 17 15 30))  ; (a>>16)<<1
+                 (t                        (ppc-emit-rlwinm buf r0 pa 1 15 30)))  ; (a&#xFFFF)<<1
+           (done)))
+        ((= op +op-w32-join+)
+         ;; o1, o2 tagged fixnums 0..65535: (hi<<1)<<15 | (lo<<1)>>1
+         (let ((pa (src o1 s1)) (pb (src o2 s2)))
+           (ppc-emit-rlwinm buf r0 pa 15 0 16)
+           (ppc-emit-rlwinm buf s2 pb 31 1 31)
+           (ppc-emit-or buf r0 r0 s2)
+           (done)))
+        ((or (= op +op-w32-ltu+) (= op +op-w32-lts+) (= op +op-w32-eq+))
+         ;; CR0 = LT GT EQ SO in CR bits 0..3; rotate the wanted bit to bit 30
+         ;; (value 2, a tagged 1)
+         (let ((pa (src o1 s1)) (pb (src o2 s2)))
+           (if (= op +op-w32-lts+) (ppc-emit-cmpw buf pa pb) (ppc-emit-cmplw buf pa pb))
+           (ppc-emit-mfcr buf r0)
+           (ppc-emit-rlwinm buf r0 r0 (if (= op +op-w32-eq+) 4 2) 30 30)
+           (done)))
+        (t
+         (let ((pa (src o1 s1)) (pb (src o2 s2)))
+           (cond ((= op +op-w32-add+)   (ppc-emit-add buf r0 pa pb))
+                 ((= op +op-w32-sub+)   (ppc-emit-subf buf r0 pb pa))       ; pa - pb
+                 ((= op +op-w32-mul+)   (ppc-emit-mullw buf r0 pa pb))
+                 ((= op +op-w32-mulhu+) (ppc-emit-mulhwu buf r0 pa pb))
+                 ((= op +op-w32-and+)   (ppc-emit-and buf r0 pa pb))
+                 ((= op +op-w32-or+)    (ppc-emit-or buf r0 pa pb))
+                 (t                     (ppc-emit-xor buf r0 pa pb)))
+           (done)))))))
 
 ;;; ============================================================
 ;;; Hosted collector (both widths)

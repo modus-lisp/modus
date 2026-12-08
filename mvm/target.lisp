@@ -811,8 +811,9 @@
        :soft-float soft-float
        :has-fpd (and (member (target-name target) '(:x86-64 :aarch64)) t)
        ;; W32 (docs/w32.md): the 32-bit ports whose translators implement every
-       ;; W32 opcode.  ppc32 is not one (spec 5.3); no 64-bit target ever is (C1).
-       :w32-capable (and (member (target-name target) '(:i386 :riscv32 :arm32 :armv7 :armv7-rpi :68k)) t)
+       ;; W32 opcode -- all of them, ppc32 included since PPC32-TRANSLATE-W32;
+       ;; no 64-bit target ever is (C1).
+       :w32-capable (and (member (target-name target) '(:i386 :riscv32 :arm32 :armv7 :armv7-rpi :68k :ppc32)) t)
        ;; TAILCALL (+TARGET-TAIL-CALLS+): the back ends whose tail call is tested
        :tail-calls (and (member (target-name target) '(:x86-64)) t)
        :mv-count-addr mvc :mv-values-addr mvv

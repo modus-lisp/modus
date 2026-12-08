@@ -5029,7 +5029,22 @@
                          "  (handler-case (%iphone-boot-payload)
     (t (c) (write-string-serial \"payload died\") (write-char-serial 10)))
 "
-                         (subseq *cli-arch-kernel-epilogue* at)))))
+                         ;; the Palm with no payload (the device): the station clock
+                         ;; (kernel/palm/palm-lcd.lisp) after the core-save line, and as a
+                         ;; restored core's restart hook -- a core saved on a bigger machine is
+                         ;; how the image starts in the device's 16 MB
+                         (if (%palm-board-p)
+                             (let ((eol (1+ (position #\Newline *cli-arch-kernel-epilogue* :start at))))
+                               (concatenate 'string
+                                            "  (setq *core-restart-hook* (function palm-clock-desk))
+"
+                                            (subseq *cli-arch-kernel-epilogue* at eol)
+                                            "  (handler-case (palm-clock-desk)
+    (t (c) (write-string-serial \"clock died: \")
+           (handler-case (write-object c) (t (c2) c2 nil)) (write-char-serial 10)))
+"
+                                            (subseq *cli-arch-kernel-epilogue* eol)))
+                             (subseq *cli-arch-kernel-epilogue* at))))))
   (setq *cli-arch-core-resume* "    (write-string-serial \"MODUS-CORE\")
     (write-char-serial 10)
     (when (and (boundp (quote *core-restart-hook*)) *core-restart-hook*)

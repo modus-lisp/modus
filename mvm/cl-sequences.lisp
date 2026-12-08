@@ -12,6 +12,7 @@
   "Return first non-nil result of FN on elements of SEQ (list or vector).
    Multi-sequence form stops at the shortest sequence (ANSI).
    Accepts a symbol or function as FN per ANSI function designator."
+  (%require-sequence seq) (%require-sequences more-seqs)
   (let ((fn (%resolve-fn fn)))
   (cond
     ((null more-seqs)
@@ -89,6 +90,7 @@
   "Return T if FN is true for all elements of SEQ (list or vector).
    Multi-sequence form stops at the shortest sequence (ANSI).
    Accepts a symbol or function as FN per ANSI function designator."
+  (%require-sequence seq) (%require-sequences more-seqs)
   (let ((fn (%resolve-fn fn)))
   (cond
     ((null more-seqs)
@@ -168,6 +170,7 @@
   "ANSI variadic MAPL: call FN on successive sublists (tails) of the lists,
    for side effects; return the first LIST.  Fast paths for 1/2/3 lists
    avoid apply-of-rest fragility (mirrors mapcar)."
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((cur list))
@@ -196,6 +199,7 @@
 (defun mapcon (fn list &rest more-lists)
   "ANSI variadic mapcon. Fast paths for 1/2/3 lists avoid apply-of-rest
    fragility. fn is called on the cdrs (sublists), and results are nconc'd."
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((result nil) (cur list))
@@ -229,6 +233,7 @@
 (defun mapcan (fn list &rest more-lists)
   "ANSI variadic mapcan. Fast paths for 1/2/3 lists avoid apply-of-rest
    fragility. fn is called on the cars (elements), and results are nconc'd."
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((result nil) (cur list))
@@ -262,6 +267,7 @@
 (defun maplist (fn list &rest more-lists)
   "ANSI variadic MAPLIST: collect (FN sublist1 sublist2 ...) over successive
    tails.  Fast paths for 1/2/3 lists avoid apply-of-rest fragility."
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((result nil) (cur list))
@@ -292,6 +298,7 @@
 ;; elements of all lists for side effects; returns the first LIST.
 ;; Iteration stops at the shortest list.  Fast paths for 1/2/3 lists.
 (defun mapc (fn list &rest more-lists)
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((cur list))
@@ -335,15 +342,6 @@
                      nil)))
          (if fn fn v))))
     (t v)))
-
-(defun %require-sequence (seq)
-  "Signal a type-error unless SEQ is a sequence (list, string, array, or
-   array-wrapper).  CLHS requires FIND/POSITION/COUNT/etc. to type-error
-   on a non-sequence SEQUENCE argument (e.g. a bare symbol)."
-  (unless (or (null seq) (listp seq) (stringp seq) (arrayp seq)
-              (array-wrapper-p seq))
-    (error "sequence function: not a sequence"))
-  seq)
 
 (defun parse-test-key (args)
   "Parse :test and :key keyword args. Returns (test-fn . key-fn).
@@ -1160,6 +1158,7 @@
         (setq i (+ i 1))))))
 
 (defun sort (seq pred &rest options)
+  (%require-sequence seq)
   ;; Honors :key.  Dispatches list vs vector.
   (%seq-subst-check-kwargs options)
   (let ((key nil) (a options))
@@ -1172,6 +1171,7 @@
       (t (%sort-vector seq pred key)))))
 
 (defun stable-sort (seq pred &rest options)
+  (%require-sequence seq)
   ;; The merge sort is stable; same impl.
   (%seq-subst-check-kwargs options)
   (let ((key nil) (a options))
@@ -1215,6 +1215,7 @@
   "Non-destructive substitute. Honors :test/:test-not/:key/:start/:end/
    :count/:from-end. Inline vector path so we don't depend on lambda
    capture of OLD across nested apply paths."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1371,6 +1372,7 @@
    List path inlined (no nested closure) — MVM's capture analysis
    loses bindings across the substitute-if-not → apply → substitute-if
    chain when the inner closure captures pred/key-fn."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1464,6 +1466,7 @@
    Inlined to avoid the apply+closure pattern that MVM's capture
    analysis loses bindings across (was: (apply #'substitute-if new
    (lambda (x) (not (funcall pred x))) seq args))."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1704,6 +1707,7 @@
 
 (defun nsubstitute-if (new pred seq &rest args)
   "Destructive substitute-if."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1758,6 +1762,7 @@
   "Destructive substitute-if-not.
    Inlined list path to bypass the closure-loses-capture pattern in
    (apply #'nsubstitute-if new (lambda (x) (not (funcall pred x))) ...)."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1866,6 +1871,7 @@
   "Destructive substitute. Inline vector path so we don't depend on a
    lambda closure capturing OLD (which can be lost across apply / nested
    funcall when the closure cell is shared with siblings)."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -3062,6 +3068,7 @@
 ;;; manually for the common 1- and 2-sequence cases (3+ rare in tests).
 (defun notevery (pred seq &rest more)
   "True if PRED is false for some element."
+  (%require-sequence seq) (%require-sequences more)
   (cond
     ((null more)        (not (every pred seq)))
     ((null (cdr more))  (not (every pred seq (car more))))
@@ -3069,6 +3076,7 @@
 
 (defun notany (pred seq &rest more)
   "True if PRED is false for all elements."
+  (%require-sequence seq) (%require-sequences more)
   (cond
     ((null more)        (not (some pred seq)))
     ((null (cdr more))  (not (some pred seq (car more))))
@@ -3135,6 +3143,7 @@
 
 (defun nintersection (list1 list2 &rest args)
   "Destructive intersection."
+  (%check-list list1) (%check-list list2)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
          (key-fn (cdr parsed))
@@ -4644,6 +4653,7 @@
    error instead of spinning a (cdr garbage) loop until SIGALRM kills
    the fork. Improper-list tails (proper-with-dotted-end) are walked
    to NIL or to a non-cons; we only check the initial argument."
+  (%check-list list)
   (unless (listp list)
     (error 'type-error :datum list :expected-type 'list))
   (%subst-check-kwargs args)
@@ -4662,6 +4672,7 @@
   "Return first tail of LIST whose car does NOT satisfy PRED.  Inlined
    instead of `(apply #'member-if (lambda ...) ...)' to avoid the
    apply-of-rest-through-sibling-defun fragility."
+  (%check-list list)
   (unless (listp list)
     (error 'type-error :datum list :expected-type 'list))
   (%subst-check-kwargs args)
@@ -5121,11 +5132,13 @@
 (defun set-exclusive-or (list1 list2 &rest args)
   "Return symmetric difference of LIST1 and LIST2.
    :test defaults to inline `eql` (#'eql is unusable in MVM)."
+  (%check-list list1) (%check-list list2)
   (%set-exclusive-or-impl list1 list2 args))
 
 (defun nset-exclusive-or (list1 list2 &rest args)
   "Destructive set-exclusive-or. Routes through positional helper to
    dodge apply-of-rest fragility."
+  (%check-list list1) (%check-list list2)
   (%set-exclusive-or-impl list1 list2 args))
 
   ; Stub: return nil (unknown)
@@ -5713,6 +5726,7 @@
         (unless in-l2 (setq r (cons item r)))))))
 
 (defun set-difference (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2)
   ;; #'eql is unavailable in the runtime (eql is an inline opcode, not
   ;; a real function), so the previous (or test-fn #'eql) bound a NIL
   ;; or otherwise-unusable function and (funcall actual-test ...)
@@ -5723,6 +5737,7 @@
 
 (defun nset-difference (l1 l2 &rest args)
   "Routes through positional helper to dodge apply-of-rest fragility."
+  (%check-list l1) (%check-list l2)
   (%set-difference-impl l1 l2 args))
 
 ;; -------------------------------------------------------------------

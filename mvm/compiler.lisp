@@ -15087,7 +15087,7 @@
        (emit-ir :bne false-label)
        (free-temp-reg)))))
 
-(defun %compile-consp-branch (arg env dest false-label nil-true)
+(defun %compile-consp-branch (arg env dest false-label nil-true &optional cl-p)
   "Fall through when ARG is a cons (or, NIL-TRUE, NIL), else branch.  Runtime-
    compiled code sees CL's CONSP, which excludes the hash-table cons (see
    %RT-CONSP-EXPANSION): a cons whose cdr is a cons whose car is the tag."
@@ -15101,7 +15101,8 @@
     (emit-ir :obj-tag temp dest)
     (emit-ir :cmp-imm temp (ash (ct-tag-cons) +fixnum-shift+))
     (emit-ir :bne false-label)
-    (when *mvm-eval-runtime-p*
+    ;; CL-P (%CL-LISTP): CL's test in image code too.
+    (when (or *mvm-eval-runtime-p* cl-p)
       (setq temp2 (alloc-temp-reg))
       (emit-ir :cdr temp dest)
       (emit-ir :bnull temp carcheck)
@@ -15242,6 +15243,12 @@
          t)
         ((and one (or (is "CONSP") (is "LISTP")))
          (%compile-consp-branch (car args) env dest false-label (is "LISTP"))
+         t)
+        ;; (%CL-LISTP X) in a test: CL's LISTP inline even in image code, where
+        ;; LISTP is the raw tag test (a package or stream is a tagged cons).
+        ;; The entry check of the standard list functions (%CHECK-LIST).
+        ((and one (is "%CL-LISTP"))
+         (%compile-consp-branch (car args) env dest false-label t t)
          t)
         ((and one (is "ATOM"))
          (%compile-test-branch (list 'not (list 'consp (car args))) env dest false-label)

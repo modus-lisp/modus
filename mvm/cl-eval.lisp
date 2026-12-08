@@ -5299,6 +5299,7 @@
    length compound spec doesn't match the produced length.  Per CLHS
    15.5: at least one sequence argument is required — zero seqs
    signals program-error."
+  (%require-sequences seqs)
   ;; ONE LIST OR SIMPLE-VECTOR into NIL / LIST / VECTOR / SIMPLE-VECTOR -- nearly
   ;; every MAP -- walked directly.  The general path below coerced the input to
   ;; a list (COERCE expanding its type through the DEFTYPE table), APPLYed

@@ -2440,8 +2440,10 @@
         (unless (%set-member-p item-key r test-fn key-fn t)
           (setq r (cons item r)))))))
 
-(defun union (l1 l2 &rest args) (%union-impl l1 l2 args))
-(defun nunion (l1 l2 &rest args) (%union-impl l1 l2 args))
+(defun union (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2) (%union-impl l1 l2 args))
+(defun nunion (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2) (%union-impl l1 l2 args))
 
 ;; intersection/nintersection-with-check: forward to the real
 ;; nintersection in cl-sequences.lisp via direct args, not apply.
@@ -2460,9 +2462,11 @@
         (when (%set-member-p item-key l2 test-fn key-fn)
           (setq r (cons item r)))))))
 
-(defun intersection (l1 l2 &rest args) (%intersection-impl l1 l2 args))
+(defun intersection (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2) (%intersection-impl l1 l2 args))
 (defun nintersection-with-check (l1 l2 &rest args) (%intersection-impl l1 l2 args))
 (defun subsetp (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
          (key-fn (cdr parsed))

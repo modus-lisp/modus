@@ -19,6 +19,36 @@
 ;;; List Utilities
 ;;; ============================================================
 
+;;; Entry checks for the standard list functions.  In image code CONSP is the
+;;; raw tag test, and a package, stream, readtable, random state or method is
+;;; a tagged cons (see %RT-CONSP), so without these MAPCON looped on one and
+;;; SORT reordered its insides in place.  The test is %CL-LISTP, which the
+;;; compiler expands inline in a branch (%COMPILE-CONSP-BRANCH), and these are
+;;; inlined and first in the prelude so every caller sees them: a call per
+;;; check cost ~10 ns, +45% on MEMBER of a five-element list.
+(declaim (inline %check-list %require-sequence))
+(defun %cl-listp (x) (if (%cl-listp x) t nil))   ; a value, not a test
+(defun %check-list-fail (x)
+  (error 'type-error :datum x :expected-type 'list))
+(defun %check-list (x)
+  (if (%cl-listp x) x (%check-list-fail x)))
+(defun %check-lists (xs)
+  (loop (when (null xs) (return nil)) (%check-list (car xs)) (setq xs (cdr xs))))
+;; A sequence argument: a list (by %CL-LISTP), string, array or array
+;; wrapper.  CLHS requires FIND/POSITION/SORT/... to type-error on anything
+;; else, including a package or stream, which LISTP in image code accepts.
+;; (Inline: see the DECLAIM above.)
+(defun %require-sequence-fail (seq)
+  (error 'type-error :datum seq :expected-type 'sequence))
+(defun %require-sequence (seq)
+  (if (%cl-listp seq)
+      seq
+      (if (or (stringp seq) (arrayp seq) (array-wrapper-p seq))
+          seq
+          (%require-sequence-fail seq))))
+(defun %require-sequences (seqs)
+  (loop (when (null seqs) (return nil)) (%require-sequence (car seqs)) (setq seqs (cdr seqs))))
+
 ;;; ============================================================
 ;;; Function-cell wrappers for primitive ops
 ;;; ============================================================
@@ -144,6 +174,7 @@
    Signals TYPE-ERROR if LIST is not a list.
    Honors ANSI &key TEST/TEST-NOT/KEY.
    Per CLHS 3.4.1.4.1, leftmost keyword wins on duplicates."
+  (%check-list list)
   (when (and (not (null list)) (not (consp list)))
     (%signal-type-error))
   (%subst-check-kwargs options)
@@ -258,6 +289,7 @@
 (defun mapcar (fn list &rest more-lists)
   "Apply FN to each element of LIST (and MORE-LISTS if provided).
    Fast paths for 1/2/3 lists avoid apply-of-rest fragility."
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists) (mapcar1 fn list))
     ((null (cdr more-lists))

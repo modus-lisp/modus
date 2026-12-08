@@ -947,7 +947,14 @@
           (values bindings (cons 'car gs) (lambda (v) `(set-car ,@gs ,v))))
          ((name-eq op "CDR")
           (values bindings (cons 'cdr gs) (lambda (v) `(set-cdr ,@gs ,v))))
-         ((or (name-eq op "AREF") (name-eq op "SVREF")
+         ;; AREF stores through SETF, which the compiler (and the float-scope
+         ;; walker) know as the typed store of a declared array: the bound ASET
+         ;; below was a generic call whose float result was boxed, and every
+         ;; float local of the scope with it -- (decf (aref v i) x) cost 4x
+         ;; (setf (aref v i) (- (aref v i) x)), 10x in a loop (stage's solver).
+         ((name-eq op "AREF")
+          (values bindings (cons 'aref gs) (lambda (v) `(setf (aref ,@gs) ,v))))
+         ((or (name-eq op "SVREF")
               (name-eq op "ROW-MAJOR-AREF"))
           ;; ASET with a variable index as a non-last form (dest=nil) can
           ;; drop the store (compiler limitation #2).  Force dest=frame-slot
@@ -17678,6 +17685,19 @@
   '("+" "-" "*" "1+" "1-" "<" ">" "<=" ">=" "=" "/=" "LOGAND" "LOGIOR" "ASH"
     "MIN" "MAX" "ZEROP" "PLUSP" "MINUSP" "EQ" "EQL"))
 
+(defun %alias-array-dtype (var init env scope)
+  "The declared SIMPLE-ARRAY type of INIT when it is a variable so declared and VAR, bound to it, is
+   never assigned in SCOPE (the forms after the binding), else NIL.  AN ALIAS OF A DECLARED ARRAY
+   keeps its type: a SETF expansion binds its place's parts to temporaries, so (incf (aref v i) x)
+   with V a declared single-float vector was (let* ((#:t v) (#:i i) (#:new (+ (aref #:t #:i) x)))
+   ...) -- an untyped AREF, so a call, so every float in the scope boxed: 5-15x the same SETF written
+   out (stage's contact solver).  Sound: V's declaration covers whatever V held when it was read."
+  (and init (symbolp init)
+       (let ((ty (%var-dtype init env)))
+         (and (consp ty) (symbolp (car ty)) (name-eq (car ty) "SIMPLE-ARRAY")
+              (null (collect-setq-vars-in-body scope (list var)))
+              ty))))
+
 (defun %fp-scope-extend-let (env bindings body &optional sequential)
   "A scratch env with the LET's variables as frame bindings carrying their
    declared types (and FIXNUM for an integer-literal / width-typed init),
@@ -17699,6 +17719,13 @@
                           (%expr-width init env)))
                  (let ((bb (car (compile-env-bindings new))))
                    (setf (binding-dtype bb) 'fixnum)))
+                ;; an alias of a declared array (%ALIAS-ARRAY-DTYPE); every init is in its scope
+                ((let ((ty (%alias-array-dtype var init env
+                                               (cons 'progn (append (loop for x in bindings
+                                                                          when (and (consp x) (consp (cdr x)))
+                                                                            collect (cadr x))
+                                                                    body)))))
+                   (and ty (setf (binding-dtype (car (compile-env-bindings new))) ty))))
                 ((%inferred-single-local-p var init (if sequential nil bindings) (strip-declares body) env)
                  (let ((bb (car (compile-env-bindings new))))
                    (setf (binding-dtype bb) 'single-float)))
@@ -17757,10 +17784,13 @@
                    (let ((x (handler-case (expand-cl-loop (cdr form)) (error () nil))))
                      (and x (%fp-scope-call-free-p x env (1+ depth))))))
               ;; INCF / DECF of a lexical width-typed variable by an integer or
-              ;; width-typed delta compiles inline.
-              ((or (string= n "INCF") (string= n "DECF"))
-               (and (consp (cdr form)) (symbolp (cadr form))
-                    (env-lookup env (cadr form))
+              ;; width-typed delta compiles inline.  Of any other place they are
+              ;; judged by their expansion (the macro clause below): this clause
+              ;; said NIL to (decf (aref v i) x), so one in a function boxed every
+              ;; float local of its scope (stage's solver, 5-15x).
+              ((and (or (string= n "INCF") (string= n "DECF"))
+                    (consp (cdr form)) (symbolp (cadr form)))
+               (and (env-lookup env (cadr form))
                     (or (and (%expr-width (cadr form) env)
                              (or (null (cddr form))
                                  (let ((d (caddr form)))
@@ -18490,6 +18520,10 @@
                    (p (assoc var decl-types :test #'equal)))
                (cond
                  (p (setf (binding-dtype bb) (cdr p)))
+                 ;; an alias of a declared array (%ALIAS-ARRAY-DTYPE)
+                 ((let ((ty (%alias-array-dtype var val new-env
+                                                (cons 'progn (append (nthcdr (+ i 1) later-inits) body)))))
+                    (and ty (setf (binding-dtype bb) ty))))
                  ((and val (or (integerp val) (symbolp val) (consp val)))
                   (let ((w (%expr-width val new-env)))
                     (when (and w (<= w 62)

@@ -5735,6 +5735,8 @@
   "Positional helper for set-difference. See set-difference docstring."
   (%validate-test-key-plist args)
   (let ((test-fn (%find-key-arg args :test))
+        ;; :TEST-NOT was ignored: every call answered as if by EQL
+        (test-not (%find-key-arg args :test-not))
         (key-fn  (%find-key-arg args :key))
         (r nil))
     (dolist (item l1 (nreverse r))
@@ -5744,8 +5746,9 @@
         (loop
           (when (or in-l2 (null cur)) (return nil))
           (let ((x-key (if key-fn (funcall key-fn (car cur)) (car cur))))
-            (when (if test-fn (funcall test-fn item-key x-key)
-                              (eql item-key x-key))
+            (when (cond (test-fn (funcall test-fn item-key x-key))
+                        (test-not (not (funcall test-not item-key x-key)))
+                        (t (eql item-key x-key)))
               (setq in-l2 t)))
           (setq cur (cdr cur)))
         (unless in-l2 (setq r (cons item r)))))))

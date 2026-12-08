@@ -5326,7 +5326,11 @@
         (let ((sym (car e)))
           (unless (or (member sym seen :test #'eq)
                       (%call-defined-p sym)
-                      (%name-key-in-p (cdr e) defined))
+                      (%name-key-in-p (cdr e) defined)
+                      ;; a DEFSTRUCT's slot initform (%DS-CLOSURE-INITFORMS): its DEFUN is in the
+                      ;; same form, ahead of the constructor -- nested in a LET it is not in FT-LIST
+                      (and (symbolp sym) (> (length (symbol-name sym)) 8)
+                           (string= (subseq (symbol-name sym) 0 8) "%DSINIT-")))
             (setq seen (cons sym seen))
             (if (listp *%deferred-undefined*)
                 (setq *%deferred-undefined* (cons e *%deferred-undefined*))

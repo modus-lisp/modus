@@ -1224,8 +1224,8 @@
 
 (defun %ds-closure-initforms (form note)
   "FORM, a DEFSTRUCT, with each slot initform that is not a constant replaced
-   by a call of the closure in a fresh symbol's value; NOTE receives the form
-   that stores each closure."
+   by a call of the closure in a fresh symbol's function cell; NOTE receives
+   the form that stores each closure."
   (let* ((head (cadr form))
          (sname (if (consp head) (car head) head))
          (n 0))
@@ -1239,12 +1239,8 @@
                         (and (consp init) (symbolp (car init))
                              (name-eq (car init) "QUOTE"))
                         ;; already rewritten
-                        (and (consp init) (symbolp (car init))
-                             (name-eq (car init) "FUNCALL")
-                             (consp (cadr init)) (consp (cdr (cadr init)))
-                             (consp (cadr (cadr init)))
-                             (symbolp (cadr (cadr (cadr init))))
-                             (let ((nm (symbol-name (cadr (cadr (cadr init))))))
+                        (and (consp init) (null (cdr init)) (symbolp (car init))
+                             (let ((nm (symbol-name (car init))))
                                (and (> (length nm) 8)
                                     (string= (subseq nm 0 8) "%DSINIT-")))))
                     slot
@@ -1252,8 +1248,12 @@
                                                (symbol-name sname) (incf n)
                                                (make-compiler-label))
                                        (or (symbol-package sname) *package*))))
-                      (funcall note `(setf (symbol-value ',sym) (function (lambda () ,init))))
-                      (list* (car slot) `(funcall (symbol-value ',sym)) (cddr slot))))))
+                      ;; a function SYM, called by name: a SYMBOL-VALUE of a runtime-born package's
+                      ;; symbol keys it afresh (~450 ns), every constructor call.  A DEFUN, made
+                      ;; here, so it closes over this lexical environment and the form defines it
+                      ;; (no undefined-function warning for the constructor's call)
+                      (funcall note `(defun ,sym () ,init))
+                      (list* (car slot) (list sym) (cddr slot))))))
             (cddr form)))))
 
 (defun %defsetf-arg-items (vars place-args)

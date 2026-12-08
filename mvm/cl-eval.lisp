@@ -155,6 +155,32 @@
                (let ((m *sym-qn-memo*)) (and (consp m) (gethash sym m))))))
     (and e (eq (car e) (%cl-sym-package sym)) (cdr e))))
 
+(defvar *%uninterned-fn-keys* nil
+  "Runtime: function-table key string -> the UNINTERNED symbol it was made
+   for (%UNINTERNED-FN-KEY).  The JIT bridge keeps only a callee's key, so an
+   UNDEFINED-FUNCTION for (#:G1) named a string (ansi EVAL.ERROR.3);
+   %RUNTIME-FN-NAME-SYMBOL looks the symbol up here.")
+
+(defvar *%uninterned-fn-key-count* 0)
+
+(defun %uninterned-fn-key (sym)
+  "(KEY . HASH) of uninterned symbol SYM's function cell: \"#:NAME#N\", N
+   unique to SYM, cached on it by %SYM-QN-REMEMBER (whose package check is NIL
+   = NIL while SYM stays uninterned).  NIL -- the bare name, as before --
+   where the cache cannot be written (a worker thread), since a key made
+   again would be a different one.  Every key producer reaches this: the
+   run-time compiler's %RT-FN-NAME as well as SYMBOL-FUNCTION and friends."
+  (or (%sym-qn-recall sym)
+      (let ((nm (%cl-sym-name sym)))
+        (when (and nm (if (= (mem-ref #x10000FF8 :u32) 0) t (if (= (percpu-ref 16) 0) t nil)))
+          (setq *%uninterned-fn-key-count* (+ *%uninterned-fn-key-count* 1))
+          (let ((k (concatenate 'string "#:" nm "#"
+                                (princ-to-string *%uninterned-fn-key-count*))))
+            (unless *%uninterned-fn-keys*
+              (setq *%uninterned-fn-keys* (make-hash-table :test (quote equal))))
+            (setf (gethash k *%uninterned-fn-keys*) sym)
+            (%sym-qn-remember sym (cons k (compute-name-hash k))))))))
+
 (defvar *kernel-fn-names* nil
   "The names of the image's own non-CL functions (EQUAL hash), snapshotted by
    %SNAPSHOT-KERNEL-FN-NAMES at the end of boot's function-table seeding.  A
@@ -265,6 +291,11 @@
     ;; was computed under: a symbol can get its home package after its first
     ;; lookup (ANSI load.15 lost its function cell to a stale bare key).
     ((and (%cl-sym-p sym) (%sym-qn-recall sym)))
+    ;; An UNINTERNED symbol names its own function, not the one of every
+    ;; symbol that shares its name: (SETF (FDEFINITION (MAKE-SYMBOL "FOO")) F)
+    ;; replaced CL-USER::FOO.  It gets a key of its own, made once and kept
+    ;; on the symbol (%UNINTERNED-FN-KEY).
+    ((and (%cl-sym-p sym) (null (%cl-sym-package sym)) (%uninterned-fn-key sym)))
     ((%cl-sym-p sym)
      (let ((nm (%cl-sym-name sym)))
        (when nm

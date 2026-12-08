@@ -1568,12 +1568,14 @@
    names, when it can be found; else NAME itself."
   (if (not (stringp name))
       name
-      (let* ((p2 (search "::" name))
+      (let* ((u (and (boundp (quote *%uninterned-fn-keys*)) *%uninterned-fn-keys*
+                     (gethash name *%uninterned-fn-keys*)))
+             (p2 (search "::" name))
              (p1 (and (not p2) (position (code-char 58) name)))
              (pkg-name (cond (p2 (subseq name 0 p2)) (p1 (subseq name 0 p1)) (t nil)))
              (sym-name (cond (p2 (subseq name (+ p2 2))) (p1 (subseq name (+ p1 1))) (t name)))
              (pkg (if pkg-name (find-package pkg-name) *package*)))
-        (or (and pkg (find-symbol sym-name pkg)) name))))
+        (or u (and pkg (find-symbol sym-name pkg)) name))))
 
 (defun %mmap-exec-page-1 (n) (%mmap-exec-page n))
 ;; The same for %MMAP-SHARED-PAGE (#x0504) and %JIT-FREE-PAGE (#x0534): inside the range the FRAME-ALLOC arm

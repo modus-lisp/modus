@@ -5013,9 +5013,18 @@
             ;; A symbol that only SHARES a kernel function's name keys its own
             ;; cell (cl-eval.lisp %KERNEL-SHADOW-KEY): a CL-USER DEFUN of
             ;; %FORMAT-IMPL must not replace the kernel's.
-            (or (%kernel-shadow-key pkg (symbol-name fn))
-                (symbol-name fn))))
+            (if (null pkg)
+                (%note-uninterned-fn-key fn)
+                (or (%kernel-shadow-key pkg (symbol-name fn))
+                    (symbol-name fn)))))
       (symbol-name fn)))
+
+(defun %note-uninterned-fn-key (fn)
+  "Uninterned FN's own function-table key (cl-eval.lisp %UNINTERNED-FN-KEY),
+   or its bare name where none can be made."
+  (let ((p (and (fboundp (quote %uninterned-fn-key))
+                (funcall (quote %uninterned-fn-key) fn))))
+    (if p (car p) (symbol-name fn))))
 
 (defun %local-fn-key (fn)
   "The FLET/LABELS environment key for function-name symbol FN: its

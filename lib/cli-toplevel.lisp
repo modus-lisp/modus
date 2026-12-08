@@ -468,6 +468,12 @@
   ;; #306: boot is over — enable the JIT's late-bound call bridge for
   ;; everything the user loads (it stays OFF through boot; see *jit-bridge-on*).
   (setq *jit-bridge-on* t)
+  ;; boot is over: %LENIENT-HIT may now look at MODUS_LENIENT_LOG, and an
+  ;; arity-census build's prologues may record (net/hosted-backtrace.lisp)
+  (setq *%lenient-state* 0)
+  ;; look at MODUS_LENIENT_LOG now, writing out what boot noted
+  (when (fboundp '%lenient-record) (funcall (symbol-function '%lenient-record) nil))
+  (when (fboundp '%arity-census-arm) (funcall (symbol-function '%arity-census-arm)))
   ;; No CONS-based array wrappers exist in this image (MAKE-ARRAY builds the
   ;; #x34 MDA header), so a cons shaped like one is the user's cons.
   (setq *%no-cons-array-wrappers* t)

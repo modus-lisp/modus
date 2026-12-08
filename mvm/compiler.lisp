@@ -2873,6 +2873,16 @@
                    (push insn out))))
     (nreverse out)))
 
+(defvar *image-arity-census*
+  (equal (sb-ext:posix-getenv "MODUS_ARITY_CENSUS") "1")
+  "MODUS_ARITY_CENSUS=1 at build time: every fixed-arity IMAGE function that
+   gets no arity check (EMIT-ARITY-RANGE-CHECK-PROLOGUE covers runtime code and
+   the CL names) gets EMIT-ARITY-CENSUS-PROLOGUE instead -- a wrong count is
+   recorded through %LENIENT-HIT :ARITY (MODUS_LENIENT_LOG) and the body runs as
+   before.  The census of image code that calls with the wrong count, so the
+   check can be made universal.  x64 only: every image call there sets the
+   count (no *ELIDE-FIXED-NARGS*).")
+
 (defvar *ir-peephole*
   (not (equal (sb-ext:posix-getenv "MODUS_IR_PEEPHOLE") "0"))
   "Run %IR-PEEPHOLE over each image function's finished IR (MVM-COMPILE-ALL,
@@ -8386,10 +8396,7 @@
     (lambda (form)
       (let ((pattern (cadr form))
             (expr (caddr form))
-            (body (cdddr form))
-            ;; checked destructuring only in code compiled at run time: the
-            ;; image's own code was written against the lenient expansion
-            (strict *mvm-eval-runtime-p*))
+            (body (cdddr form)))
         ;; gen-bindings: walk pattern, accumulate forward-ordered bindings list
         ;; pat: pattern, acc: access-form for current value
         ;; Returns list of (var form) pairs in correct let* order
@@ -30696,14 +30703,6 @@
        (or (stringp name) (symbolp name))
        (gethash (if (stringp name) name (symbol-name name)) *multi-shape-defuns*)))
 
-(defun %strict-cmp-helper (name)
-  "The slow-path helper for an inline numeric comparison.  Code compiled at
-   run time (user code) gets the /R variant, which checks both operands
-   fully -- (> #\\a 0) is a TYPE-ERROR.  The image's own code keeps the
-   lenient helper: it compares raw machine words with < in places (see
-   %CMP-IMMEDIATE-CHECK in cl-types.lisp)."
-  (if *mvm-eval-runtime-p* (concatenate 'string name "/R") name))
-
 (defun compile-arity-error (env dest)
   "Emit a 0-arg call to %SIGNAL-PROGRAM-ERROR at runtime — used when an
    inlined CL primitive is called with the wrong number of arguments.
@@ -36769,6 +36768,57 @@
     (free-temp-reg)
     (free-temp-reg)))
 
+(defun %arity-census-skip-p (name)
+  "Functions entered with no count set: generated slow paths (the checked
+   arithmetic's GENERIC-ADD / -SUBTRACT / -MULTIPLY, the allocator's %GC-COLLECT
+   and %HEAP-EXHAUSTED), boot entries (KERNEL-MAIN, the INIT- and TOPLEVEL-
+   functions, the table seeders), the evaluator's thunk, and the census's own
+   %LENIENT-HIT."
+  (let ((n (if (symbolp name) (symbol-name name) (if (stringp name) name ""))))
+    (or (member n '("%MVM-EVAL-THUNK" "%LENIENT-HIT" "%ARITY-CENSUS-HIT" "GENERIC-ADD" "GENERIC-SUBTRACT"
+                    "GENERIC-MULTIPLY" "%GC-COLLECT" "%HEAP-EXHAUSTED" "KERNEL-MAIN")
+                :test #'string-equal)
+        (let ((pre (sb-ext:posix-getenv "MODUS_ARITY_CENSUS_SKIP")))
+          (some (lambda (p) (and (<= (length p) (length n)) (string-equal p n :end2 (length p))))
+                (append '("INIT-" "TOPLEVEL-" "%INIT-" "%RUN-" "%SEED-" "%GV-" "%DYNB" "%MLOG-")
+                        (and pre (%split-commas pre))))))))
+
+(defun %split-commas (s)
+  (let ((out nil) (start 0))
+    (loop for i from 0 to (length s)
+          do (when (or (= i (length s)) (char= (char s i) #\,))
+               (when (> i start) (push (subseq s start i) out))
+               (setq start (+ i 1))))
+    (nreverse out)))
+
+(defun emit-arity-census-prologue (count)
+  "*IMAGE-ARITY-CENSUS*: unless NARGS is COUNT (or the packed sentinel 255),
+   call (%ARITY-CENSUS-HIT :ARITY) and go on.  The argument registers and the
+   closure environment are saved across the call; a fixed-arity body reads
+   neither the count slot nor anything else the call can change."
+  (let ((ok-label (make-compiler-label))
+        (nargs-reg (alloc-temp-reg))
+        (cmp-reg (alloc-temp-reg)))
+    (emit-ir :get-nargs nargs-reg)
+    (emit-ir :li cmp-reg (ash count +fixnum-shift+))
+    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :beq ok-label)
+    (emit-ir :li cmp-reg (ash 255 +fixnum-shift+))
+    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :beq ok-label)
+    (loop for i from 0 below +max-reg-args+ do (emit-ir :push (+ +vreg-v0+ i)))
+    (emit-ir :get-cenv cmp-reg)
+    (emit-ir :push cmp-reg)
+    (compile-quote :arity +vreg-v0+)
+    (emit-ir :set-nargs 1)
+    (emit-ir :call "%ARITY-CENSUS-HIT" 1)
+    (emit-ir :pop cmp-reg)
+    (emit-ir :set-cenv cmp-reg)
+    (loop for i from (- +max-reg-args+ 1) downto 0 do (emit-ir :pop (+ +vreg-v0+ i)))
+    (emit-ir-label ok-label)
+    (free-temp-reg)
+    (free-temp-reg)))
+
 (defun emit-arity-range-check-prologue (name min-count max-count)
   "Runtime-compiled code (*MVM-EVAL-RUNTIME-P*): signal PROGRAM-ERROR at
    entry unless MIN-COUNT <= NARGS <= MAX-COUNT (CLHS 3.5.1.2/3.5.1.3).
@@ -37227,6 +37277,14 @@
       (let ((req (if (and opt-count (> opt-count 0)) opt-start (length params))))
         (emit-arity-range-check-prologue
          name req (if (and opt-count (> opt-count 0)) (+ opt-start opt-count) req))))
+    (when (and *image-arity-census*
+               (not *mvm-eval-runtime-p*)
+               (not (%image-arity-check-name-p name))
+               (not *compile-arity-check*)
+               (null rest-slot)
+               (or (null opt-count) (zerop opt-count))
+               (not (%arity-census-skip-p name)))
+      (emit-arity-census-prologue (length params)))
 
     ;; Build initial environment with parameter bindings.
     ;; Parameters arrive in V0-V3 (for the first 4), rest on stack.

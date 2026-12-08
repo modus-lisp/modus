@@ -292,3 +292,80 @@
       (setq i (+ i 1))))
   (force-output stream)
   nil)
+
+;;; The recorder behind %LENIENT-HIT (mvm/prelude.lisp).
+(defvar *%lenient-log-path* nil)
+(defvar *%lenient-seen* nil)
+(defvar *%lenient-busy* nil)
+(defvar *%lenient-boot-hits* nil)
+(defvar *%lenient-boot-count* 0)
+
+(defun %lenient-boot-note (tag)
+  "A hit before the CLI toplevel armed the census: keep TAG and the raw return
+   addresses (the first 256), named and written out by %LENIENT-RECORD."
+  (unless (or *%lenient-busy* (>= *%lenient-boot-count* 256))
+    (setq *%lenient-busy* t)
+    (setq *%lenient-boot-count* (+ *%lenient-boot-count* 1))
+    (setq *%lenient-boot-hits*
+          (cons (cons tag (nthcdr 2 (%backtrace-addresses 9))) *%lenient-boot-hits*))
+    (setq *%lenient-busy* nil))
+  nil)
+
+(defun %lenient-write (tag addrs prefix)
+  (let ((akey (cons tag addrs)))
+    (unless *%lenient-seen* (setq *%lenient-seen* (make-hash-table :test 'equal)))
+    (unless (gethash akey *%lenient-seen*)
+      (setf (gethash akey *%lenient-seen*) t)
+      (ignore-errors
+       (let* ((table (%bt-code-table))
+              (jit (and (some (lambda (a) (>= a #x3000000000)) addrs) (%bt-jit-table)))
+              (key (with-output-to-string (o)
+                     (write-string prefix o)
+                     (write-string (symbol-name tag) o)
+                     (dolist (a addrs)
+                       (write-string " < " o)
+                       (let ((n (%bt-name a table jit)))
+                         (if (stringp n) (write-string n o) (princ n o)))))))
+         (with-open-file (o *%lenient-log-path* :direction :output
+                            :if-exists :append :if-does-not-exist :create)
+           (write-string key o) (terpri o)))))))
+
+(defun %lenient-record (tag)
+  ;; busy first: the environment read and the log write do arithmetic and
+  ;; comparisons of their own, which can land back here
+  (unless *%lenient-busy*
+    (setq *%lenient-busy* t)
+    (unwind-protect
+         (progn
+           (when (eql *%lenient-state* 0)
+             (let ((p (%cli-getenv "MODUS_LENIENT_LOG")))
+               (if (and (stringp p) (> (length p) 0))
+                   (progn
+                     (setq *%lenient-log-path* p *%lenient-state* 2)
+                     (dolist (h (reverse *%lenient-boot-hits*))
+                       (%lenient-write (car h) (cdr h) "BOOT ")))
+                   (setq *%lenient-state* 1))
+               (setq *%lenient-boot-hits* nil)))
+           (when (and tag (eql *%lenient-state* 2))
+             ;; deduplicated on the raw return addresses (cheap); only a new
+             ;; chain is named, which walks the code table
+             (%lenient-write tag (nthcdr 2 (%backtrace-addresses 9)) "")))
+      (setq *%lenient-busy* nil)))
+  nil)
+
+;;; The arity census's hit (compiler EMIT-ARITY-CENSUS-PROLOGUE, MODUS_ARITY_CENSUS
+;;; builds).  Called from the entry of any image function, so it reads no global
+;;; and calls nothing until the raw word at #x10000CD0 (fixed-addresses
+;;; :ARITY-CENSUS) says it may: an image helper entered without a count (the
+;;; global-cell cache, the symbol table) would otherwise recurse through the
+;;; recording.  The word is 0 at boot and while a hit is being recorded.
+(defun %arity-census-hit (tag)
+  (when (eql (mem-ref #x10000CD0 :u32) 1)
+    (setf (mem-ref #x10000CD0 :u32) 0)
+    (%lenient-hit tag)
+    (setf (mem-ref #x10000CD0 :u32) 1))
+  nil)
+
+(defun %arity-census-arm ()
+  (setf (mem-ref #x10000CD0 :u32) 1)
+  nil)

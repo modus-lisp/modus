@@ -5266,6 +5266,32 @@
 ;;; environment access yet, so GETENV returns NIL and GETENVP therefore returns
 ;;; NIL.  If runtime EVAL of the UIOP form ever succeeds it re-installs
 ;;; identical-behaving definitions (last-defun-wins).
+;;; LENIENT-USE CENSUS.  A path that tolerates what CLHS makes an error calls
+;;; %LENIENT-HIT with a tag; normally nothing happens.  With MODUS_LENIENT_LOG=FILE
+;;; in the environment each distinct tag and caller chain is appended to FILE once
+;;; (net/hosted-backtrace.lisp; hits during boot are kept raw and written when the
+;;; CLI toplevel arms it) -- the census of the code that relies on the tolerance,
+;;; so that code can be fixed and the tolerance removed.  That is how the image's
+;;; lenient arithmetic, comparisons, LOGAND, SYMBOL-VALUE and DESTRUCTURING-BIND
+;;; went (2026-12): run the suites with a tag at each lenient path, fix what the
+;;; log names, then make the path signal.  The MODUS_ARITY_CENSUS build's
+;;; argument-count prologues (compiler EMIT-ARITY-CENSUS-PROLOGUE) report here.
+(defvar *%lenient-state* 3
+  "3: boot -- a hit is only noted, raw (%LENIENT-BOOT-NOTE), since an image
+   entry point can run before anything a recording needs; 0: armed by the
+   CLI toplevel, not yet looked at MODUS_LENIENT_LOG; 2: on; 1: off.")
+
+(defun %lenient-hit (tag)
+  (let ((st *%lenient-state*))
+    (cond ((eql st 1))
+          ((eql st 3)
+           (when (fboundp '%lenient-boot-note)
+             (funcall (symbol-function '%lenient-boot-note) tag)))
+          ((fboundp '%lenient-record)
+           (funcall (symbol-function '%lenient-record) tag))
+          (t (setq *%lenient-state* 1))))
+  nil)
+
 (defun getenv (x)
   "Query the environment, as in C getenv.  Modus has no environment access
    yet, so this always returns NIL (the variable is treated as unset)."

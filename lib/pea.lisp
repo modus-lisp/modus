@@ -1,0 +1,637 @@
+;;;; pea.lisp -- Portable Executable Archives: one file holding a library as
+;;;; source, and as any number of compiled layers, for any image to load.
+;;;;
+;;;; WHY.  Loading from source is a space/time trade.  An x64 host compiles a
+;;;; library from source fast enough that nothing else is worth shipping; an
+;;;; arm32 phone cannot compile it in any reasonable time, and arm32 parts are
+;;;; too varied (v5/v6/v7, VFP or not, Thumb) for one native build to run on
+;;;; all of them.  So a library ships as a PEA: its source, plus the layers that
+;;;; pay off where they pay off -- bytecode for a slow and varied family, native
+;;;; code for a fixed one -- and each image takes the best layer it can use.
+;;;;
+;;;; PORTABLE, NOT BUILD-SPECIFIC.  A layer says what it needs in its metadata:
+;;;; a format, that format's ABI version, a class or target.  It never names
+;;;; the build that wrote it.  The format's handler, in the loading image,
+;;;; decides whether it can use the layer and may still decline a single file
+;;;; (a name it imports is missing, say), and then the next layer down is
+;;;; tried.  Source is the floor and is always there.  The container knows
+;;;; nothing about any format: a format is a name, a handler and metadata, and
+;;;; an image without a handler for one skips it.
+;;;;
+;;;; THE CONTAINER (all integers u32 little-endian):
+;;;;
+;;;;   magic    89 50 45 41 0D 0A 1A 0A      "\x89PEA\r\n\x1a\n", PNG's trick: a
+;;;;                                         text-mode copy or a 7-bit channel
+;;;;                                         breaks the magic, not the payload
+;;;;   version  1
+;;;;   count    N
+;;;;   N x      name-length, name (UTF-8, /-separated), data-length, data
+;;;;
+;;;; Entries are sorted by name (by octet) and names are unique, so one set of
+;;;; files gives one byte string on every Lisp that writes it.  Two kinds of
+;;;; entry name are reserved: "manifest", and the roots the manifest gives its
+;;;; layers ("source/", "mvm/w32-le/", ...).  A file F of the library is
+;;;; source/F in the source layer and ROOT/F in any other layer that carries it.
+;;;;
+;;;; THE MANIFEST is one plist, printed by %PEA-PRINT (strings, integers,
+;;;; keywords and lists, nothing else) and read back with *READ-EVAL* off into
+;;;; the keyword package:
+;;;;
+;;;;   (:pea 1
+;;;;    :name "natrium"
+;;;;    :id "1a2b3c4d5e6f7081-91f3a2"     ; hash of every other entry
+;;;;    :systems ((:name "natrium" :asd "natrium.asd") ...)
+;;;;    :default ("natrium")              ; what PEA-LOAD loads when not told
+;;;;    :layers ((:kind :source :root "source/")
+;;;;             (:kind :bytecode :format "mvm" :abi 1 :class "w32-le" :root "mvm/w32-le/")
+;;;;             (:kind :native :format "arm64" :abi 1 :root "native/arm64/")))
+;;;;
+;;;; Keys a reader does not know are ignored, so a later writer can add them.
+;;;;
+;;;; LOADING (PEA-LOAD).  The source layer is unpacked once into a directory
+;;;; named by the pea's :id ($MODUS_PEA_DIR, else ~/.cache/modus/pea/), that
+;;;; directory goes on ASDF's *CENTRAL-REGISTRY*, and the systems load through
+;;;; the image's own loader (net/asdf-interface.lisp) -- the same path as a
+;;;; checked-out system, with ASDF:SYSTEM-RELATIVE-PATHNAME and *LOAD-TRUENAME*
+;;;; pointing at real files.  For every file that loader is about to read, the
+;;;; per-file hook ASDF::*%FILE-LOADER* asks the pea's usable layers, best rank
+;;;; first, whether one carries that file; the first whose handler loads it
+;;;; wins, and source is read only when none did.
+;;;;
+;;;; FORMAT HANDLERS (PEA-DEFINE-FORMAT).  ACCEPT is called once per layer with
+;;;; the layer's plist and answers whether this image can use the layer at all
+;;;; (ABI, class, target).  LOAD is called per file with the octets, the
+;;;; unpacked source path and the layer, and answers T when it loaded the file
+;;;; or NIL to decline BEFORE running anything -- the next layer is tried.  An
+;;;; error inside LOAD is the file's error, as a source load's would be: half a
+;;;; file may have run, so nothing falls back silently.
+;;;;
+;;;; Nothing here is in a package of its own: it is modus library code, as
+;;;; lib/tar.lisp and lib/install-tarball.lisp are, under PEA- / %PEA- names.
+
+;;; ------------------------------------------------------------------
+;;; Octets
+;;; ------------------------------------------------------------------
+
+(defun %pea-magic ()
+  (let ((v (make-array 8 :element-type '(unsigned-byte 8))))
+    (replace v '(#x89 #x50 #x45 #x41 #x0D #x0A #x1A #x0A))
+    v))
+
+(defun %pea-container-version () 1)
+(defun %pea-manifest-version () 1)
+
+(defun %pea-octets-of-string (s)
+  "S as UTF-8 octets."
+  (let ((out (make-array (length s) :element-type '(unsigned-byte 8)
+                                    :adjustable t :fill-pointer 0)))
+    (dotimes (i (length s))
+      (let ((c (char-code (char s i))))
+        (cond ((< c #x80) (vector-push-extend c out))
+              ((< c #x800)
+               (vector-push-extend (logior #xC0 (ash c -6)) out)
+               (vector-push-extend (logior #x80 (logand c #x3F)) out))
+              ((< c #x10000)
+               (vector-push-extend (logior #xE0 (ash c -12)) out)
+               (vector-push-extend (logior #x80 (logand (ash c -6) #x3F)) out)
+               (vector-push-extend (logior #x80 (logand c #x3F)) out))
+              (t
+               (vector-push-extend (logior #xF0 (ash c -18)) out)
+               (vector-push-extend (logior #x80 (logand (ash c -12) #x3F)) out)
+               (vector-push-extend (logior #x80 (logand (ash c -6) #x3F)) out)
+               (vector-push-extend (logior #x80 (logand c #x3F)) out)))))
+    (let ((r (make-array (length out) :element-type '(unsigned-byte 8))))
+      (replace r out)
+      r)))
+
+(defun %pea-string-of-octets (v &optional (start 0) (end (length v)))
+  "Octets START..END of V decoded as UTF-8 (strictly: names and the manifest
+   are written by %PEA-OCTETS-OF-STRING)."
+  (let ((out (make-string (- end start))) (i start) (j 0))
+    (loop
+      (when (>= i end) (return (subseq out 0 j)))
+      (let* ((b0 (aref v i))
+             (k (cond ((< b0 #x80) 0)
+                      ((= (logand b0 #xE0) #xC0) 1)
+                      ((= (logand b0 #xF0) #xE0) 2)
+                      ((= (logand b0 #xF8) #xF0) 3)
+                      (t (error "pea: bad UTF-8 at octet ~d" i))))
+             (c (if (= k 0) b0 (logand b0 (ash #x3F (- k))))))
+        (when (> (+ i k) (- end 1)) (when (> k 0) (error "pea: truncated UTF-8 at octet ~d" i)))
+        (dotimes (m k)
+          (let ((b (aref v (+ i m 1))))
+            (unless (= (logand b #xC0) #x80) (error "pea: bad UTF-8 at octet ~d" (+ i m 1)))
+            (setq c (logior (ash c 6) (logand b #x3F)))))
+        (setf (char out j) (code-char c))
+        (setq i (+ i k 1) j (+ j 1))))))
+
+(defun %pea-octet< (a b)
+  "A before B by octet: the entry order, the same on every Lisp (STRING< on
+   characters would agree for ASCII but is not specified for the rest)."
+  (let ((n (min (length a) (length b))))
+    (dotimes (i n (< (length a) (length b)))
+      (let ((x (aref a i)) (y (aref b i)))
+        (cond ((< x y) (return t))
+              ((> x y) (return nil)))))))
+
+(defun %pea-read-file (path)
+  (with-open-file (s path :element-type '(unsigned-byte 8))
+    (let ((v (make-array (file-length s) :element-type '(unsigned-byte 8))))
+      (let ((n (read-sequence v s)))
+        (if (= n (length v)) v (subseq v 0 n))))))
+
+(defun %pea-write-file (path octets)
+  (ensure-directories-exist path)
+  (with-open-file (s path :direction :output :element-type '(unsigned-byte 8)
+                          :if-exists :supersede :if-does-not-exist :create)
+    (write-sequence octets s))
+  path)
+
+;;; ------------------------------------------------------------------
+;;; Hash: two FNV-1a lanes over octets, each lane as two 16-bit halves so no
+;;; intermediate reaches 2^26 -- fixnum arithmetic on a 30-bit target too.
+;;; The same arithmetic as %FASL-HASH-STRING (mvm/fasl.lisp), over octets
+;;; rather than characters.  An identity for the unpack directory, not a
+;;; security check.
+;;; ------------------------------------------------------------------
+
+(defun %pea-hash-state () (list #x811C #x9DC5 #xDEAD #xBEEF 0))
+
+(defun %pea-hash-update (st v &optional (start 0) (end (length v)))
+  (let ((ah (first st)) (al (second st)) (bh (third st)) (bl (fourth st)))
+    (do ((i start (+ i 1))) ((>= i end))
+      (let* ((c (aref v i))
+             (xl (logxor al c))
+             (tl (* xl 403)))
+        (setq al (logand tl 65535))
+        (setq ah (logand (+ (* ah 403) (ash tl -16) (ash (logand xl 255) 8)) 65535))
+        (let* ((yl (logxor bl (+ c 41))) (tl2 (* yl 403)))
+          (setq bl (logand tl2 65535))
+          (setq bh (logand (+ (* bh 403) (ash tl2 -16) (ash (logand yl 255) 8)) 65535)))))
+    (setf (first st) ah (second st) al (third st) bh (fourth st) bl)
+    (setf (fifth st) (+ (fifth st) (- end start)))
+    st))
+
+(defun %pea-hash-hex (st)
+  (format nil "~(~4,'0x~4,'0x~4,'0x~4,'0x-~x~)"
+          (first st) (second st) (third st) (fourth st) (fifth st)))
+
+(defun %pea-u32-octets (n)
+  (let ((v (make-array 4 :element-type '(unsigned-byte 8))))
+    (dotimes (k 4 v) (setf (aref v k) (ldb (byte 8 (* 8 k)) n)))))
+
+(defun %pea-entries-id (entries)
+  "The :ID of a pea with ENTRIES ((name . octets) ..., sorted): every entry's
+   name, length and data."
+  (let ((st (%pea-hash-state)))
+    (dolist (e entries)
+      (let ((nm (%pea-octets-of-string (car e))))
+        (%pea-hash-update st (%pea-u32-octets (length nm)))
+        (%pea-hash-update st nm)
+        (%pea-hash-update st (%pea-u32-octets (length (cdr e))))
+        (%pea-hash-update st (cdr e))))
+    (%pea-hash-hex st)))
+
+;;; ------------------------------------------------------------------
+;;; The container
+;;; ------------------------------------------------------------------
+
+(defun %pea-sort-entries (entries)
+  "ENTRIES sorted by name octets; an error on a duplicate name."
+  (let* ((keyed (mapcar (lambda (e) (cons (%pea-octets-of-string (car e)) e)) entries))
+         (sorted (sort (copy-list keyed) #'%pea-octet< :key #'car)))
+    (do ((l sorted (cdr l))) ((null (cdr l)))
+      (when (equalp (car (first l)) (car (second l)))
+        (error "pea: two entries named ~s" (car (cdr (first l))))))
+    (mapcar #'cdr sorted)))
+
+(defun pea-encode (entries)
+  "The container octets for ENTRIES, a list of (NAME . OCTETS).  The order
+   ENTRIES come in does not matter."
+  (let* ((sorted (%pea-sort-entries entries))
+         (size (+ 16 (let ((n 0))
+                       (dolist (e sorted n)
+                         (setq n (+ n 8 (length (%pea-octets-of-string (car e)))
+                                    (length (cdr e))))))))
+         (out (make-array size :element-type '(unsigned-byte 8)))
+         (p 0))
+    (flet ((put (v) (replace out v :start1 p) (setq p (+ p (length v))))
+           (u32 (n) (replace out (%pea-u32-octets n) :start1 p) (setq p (+ p 4))))
+      (put (%pea-magic))
+      (u32 (%pea-container-version))
+      (u32 (length sorted))
+      (dolist (e sorted)
+        (let ((nm (%pea-octets-of-string (car e))))
+          (u32 (length nm)) (put nm)
+          (u32 (length (cdr e))) (put (cdr e)))))
+    out))
+
+(defun pea-decode (octets)
+  "The entries of container OCTETS as a list of (NAME . OCTETS), in file order.
+   Signals on a bad magic, an unknown container version, a truncated entry or
+   an out-of-order or duplicate name."
+  (let ((p 0) (n (length octets)) (magic (%pea-magic)))
+    (labels ((need (k what)
+               (when (> (+ p k) n) (error "pea: truncated (~a at octet ~d)" what p)))
+             (u32 (what)
+               (need 4 what)
+               (let ((v 0))
+                 (dotimes (k 4) (setq v (logior v (ash (aref octets (+ p k)) (* 8 k)))))
+                 (setq p (+ p 4))
+                 v))
+             (take (k what)
+               (need k what)
+               (prog1 (subseq octets p (+ p k)) (setq p (+ p k)))))
+      (need 8 "magic")
+      (unless (equalp (subseq octets 0 8) magic)
+        (error "pea: not a PEA (bad magic)"))
+      (setq p 8)
+      (let ((version (u32 "version")))
+        (unless (= version (%pea-container-version))
+          (error "pea: container version ~d; this image reads ~d"
+                 version (%pea-container-version))))
+      (let ((count (u32 "count")) (acc nil) (prev nil))
+        (dotimes (i count)
+          (let* ((nm (take (u32 "name length") "name"))
+                 (data (take (u32 "data length") "data")))
+            (when (and prev (not (%pea-octet< prev nm)))
+              (error "pea: entries out of order or repeated at ~s"
+                     (%pea-string-of-octets nm)))
+            (setq prev nm)
+            (push (cons (%pea-string-of-octets nm) data) acc)))
+        (unless (= p n) (error "pea: ~d octets after the last entry" (- n p)))
+        (nreverse acc)))))
+
+;;; ------------------------------------------------------------------
+;;; The manifest: a plist of strings, integers, keywords and lists.
+;;; ------------------------------------------------------------------
+
+(defun %pea-print (x out)
+  "X to stream OUT in the one syntax the manifest uses, independent of the
+   printer variables and of the Lisp."
+  (cond ((null x) (write-string "()" out))
+        ((stringp x)
+         (write-char #\" out)
+         (dotimes (i (length x))
+           (let ((c (char x i)))
+             (when (or (char= c #\") (char= c #\\)) (write-char #\\ out))
+             (write-char c out)))
+         (write-char #\" out))
+        ((integerp x) (format out "~d" x))
+        ((keywordp x)
+         (let ((nm (symbol-name x)))
+           (dotimes (i (length nm))
+             (let ((c (char nm i)))
+               (unless (or (upper-case-p c) (digit-char-p c) (member c '(#\- #\/ #\. #\_ #\%)))
+                 (error "pea: keyword ~s cannot go in a manifest" x))))
+           (write-char #\: out)
+           (write-string (string-downcase nm) out)))
+        ((consp x)
+         (write-char #\( out)
+         (let ((first t))
+           (dolist (e x)
+             (unless first (write-char #\Space out))
+             (setq first nil)
+             (%pea-print e out)))
+         (write-char #\) out))
+        (t (error "pea: ~s cannot go in a manifest" x))))
+
+(defun %pea-manifest-text (plist)
+  "PLIST as manifest text: one key and its value per line."
+  (with-output-to-string (out)
+    (write-char #\( out)
+    (do ((l plist (cddr l)) (first t nil)) ((null l))
+      (unless first (write-char #\Newline out) (write-char #\Space out))
+      (%pea-print (first l) out)
+      (write-char #\Space out)
+      (%pea-print (second l) out))
+    (write-char #\) out)
+    (write-char #\Newline out)))
+
+(defun %pea-check-manifest-datum (x)
+  (cond ((or (null x) (stringp x) (integerp x) (keywordp x)) t)
+        ((consp x) (dolist (e x t) (%pea-check-manifest-datum e)))
+        (t (error "pea: the manifest holds ~s" x))))
+
+(defun %pea-read-manifest (text)
+  (let ((m (let ((*package* (find-package "KEYWORD"))
+                 (*read-eval* nil)
+                 (*read-base* 10))
+             (read-from-string text))))
+    (unless (and (consp m) (eq (first m) :pea))
+      (error "pea: the manifest does not begin with :PEA"))
+    (%pea-check-manifest-datum m)
+    (unless (and (integerp (getf m :pea)) (<= 1 (getf m :pea) (%pea-manifest-version)))
+      (error "pea: manifest version ~s; this image reads up to ~d"
+             (getf m :pea) (%pea-manifest-version)))
+    m))
+
+;;; ------------------------------------------------------------------
+;;; Reading a pea
+;;; ------------------------------------------------------------------
+
+(defstruct (pea (:constructor %make-pea))
+  manifest   ; plist
+  entries    ; (name . octets), sorted
+  table)     ; name -> octets
+
+(defun pea-from-octets (octets)
+  (let* ((entries (pea-decode octets))
+         (table (make-hash-table :test 'equal)))
+    (dolist (e entries) (setf (gethash (car e) table) (cdr e)))
+    (let ((m (gethash "manifest" table)))
+      (unless m (error "pea: no manifest entry"))
+      (%make-pea :manifest (%pea-read-manifest (%pea-string-of-octets m))
+                 :entries entries :table table))))
+
+(defun pea-read (path)
+  "The pea in the file at PATH."
+  (pea-from-octets (%pea-read-file path)))
+
+(defun pea-entry (pea name) (gethash name (pea-table pea)))
+(defun pea-name (pea) (getf (pea-manifest pea) :name))
+(defun pea-id (pea) (getf (pea-manifest pea) :id))
+(defun pea-layers (pea) (getf (pea-manifest pea) :layers))
+
+(defun %pea-prefix-p (prefix s)
+  (and (>= (length s) (length prefix)) (string= prefix s :end2 (length prefix))))
+
+(defun pea-layer-files (pea layer)
+  "The library-relative paths LAYER carries."
+  (let ((root (getf layer :root)) (acc nil))
+    (dolist (e (pea-entries pea) (nreverse acc))
+      (when (and root (%pea-prefix-p root (car e)))
+        (push (subseq (car e) (length root)) acc)))))
+
+(defun pea-source-layer (pea)
+  (find :source (pea-layers pea) :key (lambda (l) (getf l :kind))))
+
+;;; ------------------------------------------------------------------
+;;; Writing a pea
+;;; ------------------------------------------------------------------
+
+(defun pea-build (&key name systems default layers)
+  "The octets of a pea.  SYSTEMS: (:name N :asd A) plists.  LAYERS: a list of
+   (LAYER-PLIST . FILES), FILES being (library-relative-path . octets); every
+   layer's plist gets :ROOT (\"source/\" for the source layer, else what it
+   says).  The source layer must be among them."
+  (let ((entries nil) (plists nil))
+    (unless (find :source layers :key (lambda (l) (getf (car l) :kind)))
+      (error "pea: no source layer"))
+    (dolist (l layers)
+      (let* ((plist (copy-list (car l)))
+             (root (or (getf plist :root)
+                       (if (eq (getf plist :kind) :source)
+                           "source/"
+                           (error "pea: layer ~s has no :root" plist)))))
+        (unless (and (> (length root) 0) (char= (char root (1- (length root))) #\/))
+          (error "pea: layer root ~s does not end in /" root))
+        (setf (getf plist :root) root)
+        (push plist plists)
+        (dolist (f (cdr l))
+          (push (cons (concatenate 'string root (car f)) (cdr f)) entries))))
+    (setq plists (nreverse plists))
+    (let* ((sorted (%pea-sort-entries entries))
+           (manifest (list :pea (%pea-manifest-version)
+                           :name name
+                           :id (%pea-entries-id sorted)
+                           :systems systems
+                           :default (or default (mapcar (lambda (s) (getf s :name)) systems))
+                           :layers plists)))
+      (pea-encode (cons (cons "manifest" (%pea-octets-of-string (%pea-manifest-text manifest)))
+                        sorted)))))
+
+(defun %pea-dirstring (d)
+  (let ((s (if (stringp d) d (namestring d))))
+    (if (and (> (length s) 0) (char= (char s (1- (length s))) #\/)) s
+        (concatenate 'string s "/"))))
+
+(defun %pea-relative (path root)
+  "PATH's namestring below directory string ROOT, or NIL."
+  (let ((s (namestring path)))
+    (and (%pea-prefix-p root s) (subseq s (length root)))))
+
+(defun %pea-tree-files (root sub)
+  "Every file below ROOT/SUB, as paths relative to ROOT, sorted."
+  (let ((acc nil))
+    (dolist (p (directory (concatenate 'string root sub "**/*.*")))
+      (let ((rel (%pea-relative p root)))
+        (when (and rel (pathname-name p)) (push rel acc))))
+    (sort acc #'string<)))
+
+(defun pea-source-files (root &key (include '("src/")) exclude)
+  "The files of the library at ROOT for its source layer: the top level's
+   .asd files, LICENSE* and README*, and everything below each directory in
+   INCLUDE (relative, ending in /) or each file named there, minus any path
+   beginning with a string in EXCLUDE."
+  (let ((root (%pea-dirstring (namestring (truename root)))) (acc nil))
+    (dolist (p (directory (concatenate 'string root "*.*")))
+      (let ((rel (%pea-relative p root)))
+        (when (and rel (pathname-name p)
+                   (or (equal (pathname-type p) "asd")
+                       (%pea-prefix-p "LICENSE" rel) (%pea-prefix-p "README" rel)))
+          (push rel acc))))
+    (dolist (i include)
+      (if (char= (char i (1- (length i))) #\/)
+          (setq acc (append (%pea-tree-files root i) acc))
+          (push i acc)))
+    (setq acc (remove-duplicates acc :test #'string=))
+    (setq acc (remove-if (lambda (f) (some (lambda (x) (%pea-prefix-p x f)) exclude)) acc))
+    (sort acc #'string<)))
+
+(defun pea-pack (out root &key name systems default (include '("src/")) exclude layers)
+  "Write the library at directory ROOT to the pea file OUT, and return OUT.
+   SYSTEMS are system names (their .asd is the primary name's, at ROOT) or
+   (:name N :asd A) plists; DEFAULT is what PEA-LOAD loads (all of SYSTEMS
+   when NIL).  INCLUDE / EXCLUDE choose the source files (PEA-SOURCE-FILES).
+   LAYERS are compiled layers to add, as PEA-BUILD takes them."
+  (let* ((rootd (%pea-dirstring (namestring (truename root))))
+         (files (pea-source-files rootd :include include :exclude exclude))
+         (sys (mapcar (lambda (s)
+                        (if (stringp s)
+                            (let ((primary (subseq s 0 (or (position #\/ s) (length s)))))
+                              (list :name s :asd (concatenate 'string primary ".asd")))
+                            s))
+                      systems)))
+    (dolist (s sys)
+      (unless (member (getf s :asd) files :test #'string=)
+        (error "pea-pack: ~a's ~a is not among the files" (getf s :name) (getf s :asd))))
+    (%pea-write-file
+     out
+     (pea-build :name (or name (getf (first sys) :name))
+                :systems sys :default default
+                :layers (cons (cons (list :kind :source)
+                                    (mapcar (lambda (f)
+                                              (cons f (%pea-read-file (concatenate 'string rootd f))))
+                                            files))
+                              layers)))
+    out))
+
+;;; ------------------------------------------------------------------
+;;; Formats
+;;; ------------------------------------------------------------------
+
+(defvar *pea-formats* nil
+  "FORMAT name -> (:accept FN :load FN :rank N), most recent first.")
+
+(defun pea-define-format (format &key accept load (rank 0))
+  "Teach this image FORMAT.  ACCEPT (layer-plist) -> true when this image can
+   use such a layer; LOAD (octets source-path layer-plist) -> T when it loaded
+   the file, NIL to decline before running anything.  RANK orders the layers
+   an image can use (higher is tried first); a layer's own :RANK wins."
+  (setq *pea-formats*
+        (cons (cons format (list :accept accept :load load :rank rank))
+              (remove format *pea-formats* :key #'car :test #'string=)))
+  format)
+
+(defun pea-forget-format (format)
+  (setq *pea-formats* (remove format *pea-formats* :key #'car :test #'string=)))
+
+(defun %pea-handler (layer)
+  (let ((f (getf layer :format)))
+    (and (stringp f) (cdr (assoc f *pea-formats* :test #'string=)))))
+
+(defun pea-usable-layers (pea)
+  "The pea's compiled layers this image can use, best first."
+  (let ((acc nil))
+    (dolist (l (pea-layers pea))
+      (unless (eq (getf l :kind) :source)
+        (let ((h (%pea-handler l)))
+          (when (and h (getf h :load)
+                     (or (null (getf h :accept)) (funcall (getf h :accept) l)))
+            (push (cons (or (getf l :rank) (getf h :rank) 0) l) acc)))))
+    ;; STABLE on the manifest's order among equal ranks
+    (mapcar #'cdr (stable-sort (nreverse acc) #'> :key #'car))))
+
+;;; ------------------------------------------------------------------
+;;; Loading
+;;; ------------------------------------------------------------------
+
+(defvar *pea-files* nil
+  "Unpacked source path -> (PEA LAYERS RELPATH): the files a loaded pea may
+   serve from a compiled layer.  An EQUAL hash table, made on first use.")
+
+(defvar *pea-stats* nil "(:layer N :source N) files loaded by PEA-LOAD.")
+
+(defun %pea-getenv (name)
+  (cond ((fboundp '%cli-getenv) (ignore-errors (funcall '%cli-getenv name)))
+        ((find-package "UIOP")
+         (ignore-errors (funcall (find-symbol "GETENV" "UIOP") name)))))
+
+(defun pea-cache-directory ()
+  "Where peas unpack: $MODUS_PEA_DIR, else ~/.cache/modus/pea/."
+  (let ((e (%pea-getenv "MODUS_PEA_DIR")))
+    (if (and e (> (length e) 0))
+        (%pea-dirstring e)
+        (concatenate 'string (%pea-dirstring (namestring (user-homedir-pathname)))
+                     ".cache/modus/pea/"))))
+
+(defun %pea-safe-relpath-p (rel)
+  "No absolute path, no .. step, no empty step: an entry cannot write outside
+   the unpack directory."
+  (and (> (length rel) 0)
+       (char/= (char rel 0) #\/)
+       (let ((start 0))
+         (loop
+           (let* ((end (or (position #\/ rel :start start) (length rel)))
+                  (step (subseq rel start end)))
+             (when (or (string= step "") (string= step ".") (string= step "..")
+                       (find #\\ step))
+               (return nil))
+             (when (>= end (length rel)) (return t))
+             (setq start (+ end 1)))))))
+
+(defun pea-unpack (pea &optional (cache (pea-cache-directory)))
+  "Unpack PEA's source layer, once, and return its directory.  The directory
+   is NAME-ID/; a file named .complete is written last, so an unpack cut short
+   is redone."
+  (let* ((src (pea-source-layer pea))
+         (root (getf src :root))
+         (dir (concatenate 'string (%pea-dirstring cache)
+                           (or (pea-name pea) "pea") "-" (or (pea-id pea) "noid") "/"))
+         (marker (concatenate 'string dir ".complete")))
+    (unless src (error "pea: no source layer"))
+    (unless (probe-file marker)
+      (dolist (rel (pea-layer-files pea src))
+        (unless (%pea-safe-relpath-p rel)
+          (error "pea: refusing to unpack ~s" rel))
+        (%pea-write-file (concatenate 'string dir rel)
+                         (pea-entry pea (concatenate 'string root rel))))
+      (%pea-write-file marker (%pea-octets-of-string (or (pea-id pea) ""))))
+    dir))
+
+(defun %pea-file-loader (path)
+  "ASDF::*%FILE-LOADER*: load PATH from a compiled layer of the pea it came
+   from, when one carries it and its format's handler takes it."
+  (let* ((key (namestring path))
+         (hit (and *pea-files* (gethash key *pea-files*))))
+    (when hit
+      (destructuring-bind (pea layers rel) hit
+        (dolist (l layers nil)
+          (let ((octets (pea-entry pea (concatenate 'string (getf l :root) rel))))
+            (when (and octets
+                       (funcall (getf (%pea-handler l) :load) octets key l))
+              (setf (getf *pea-stats* :layer) (+ 1 (or (getf *pea-stats* :layer) 0)))
+              (return t))))))))
+
+(defun %pea-chain-loader (previous)
+  (lambda (path)
+    (or (%pea-file-loader path)
+        (and previous (funcall previous path))
+        (progn (setf (getf *pea-stats* :source) (+ 1 (or (getf *pea-stats* :source) 0)))
+               nil))))
+
+(defun %pea-asdf-symbol (name)
+  (or (and (find-package "ASDF") (find-symbol name "ASDF"))
+      (error "pea: this image has no ASDF interface (~a)" name)))
+
+(defun pea-install (pea &key (cache (pea-cache-directory)))
+  "Unpack PEA, put its systems on ASDF's *CENTRAL-REGISTRY*, and route its
+   files through its usable compiled layers.  Returns the unpack directory.
+   Loads nothing: ASDF:LOAD-SYSTEM (or PEA-LOAD) does."
+  (let* ((dir (pea-unpack pea cache))
+         (layers (pea-usable-layers pea))
+         (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
+         (hook (%pea-asdf-symbol "*%FILE-LOADER*")))
+    (dolist (s (getf (pea-manifest pea) :systems))
+      (let* ((asd (getf s :asd))
+             (slash (position #\/ asd :from-end t))
+             (d (concatenate 'string dir (if slash (subseq asd 0 (+ slash 1)) ""))))
+        (unless (member d (symbol-value reg) :test #'equal)
+          (setf (symbol-value reg) (cons d (symbol-value reg))))))
+    (when layers
+      (unless *pea-files* (setq *pea-files* (make-hash-table :test 'equal)))
+      (let ((files nil))
+        (dolist (l layers) (setq files (union files (pea-layer-files pea l) :test #'string=)))
+        (dolist (rel files)
+          (setf (gethash (concatenate 'string dir rel) *pea-files*)
+                (list pea layers rel))))
+      ;; once per image: the hook stays and answers NIL for paths no pea owns
+      (unless (and (symbol-value hook) (get hook :pea))
+        (setf (symbol-value hook) (%pea-chain-loader (symbol-value hook)))
+        (setf (get hook :pea) t)))
+    dir))
+
+(defun pea-load (source &key systems (cache (pea-cache-directory)))
+  "Load SOURCE (a pea file path, octets, or a PEA) and return its unpack
+   directory.  SYSTEMS: which of its systems to load, else its :DEFAULT.
+   CACHE: where to unpack (PEA-CACHE-DIRECTORY)."
+  (let* ((pea (cond ((pea-p source) source)
+                    ((typep source '(vector (unsigned-byte 8))) (pea-from-octets source))
+                    (t (pea-read source))))
+         (dir (pea-install pea :cache cache)))
+    (dolist (s (or systems (getf (pea-manifest pea) :default)))
+      (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
+    dir))
+
+(defun pea-describe (source &optional (out *standard-output*))
+  "Print a pea's manifest and its entries."
+  (let ((pea (if (pea-p source) source (pea-read source))))
+    (write-string (%pea-manifest-text (pea-manifest pea)) out)
+    (dolist (l (pea-layers pea))
+      (format out "~&layer ~a ~a~@[ ~a~]: ~d files~@[ (usable here)~]~%"
+              (getf l :kind) (getf l :root) (getf l :format)
+              (length (pea-layer-files pea l))
+              (and (not (eq (getf l :kind) :source))
+                   (member l (pea-usable-layers pea) :test #'eq))))
+    pea))

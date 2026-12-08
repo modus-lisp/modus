@@ -8638,6 +8638,15 @@
   ;; whole cost of a declared double loop.
   (when (and (fixnump n) proto (%ieee-float-p proto) (= (obj-subtag proto) #x60))
     (return-from float (%float-from-int n)))
+  ;; A float already in PROTO's format (or any float, with no PROTO): itself, before the general path's
+  ;; %COERCE-FLOAT-TO-TYPE.  (FLOAT X 1.0) on a single-float was ~85 ns of a game engine's every vector.
+  (when (and (%ieee-float-p n) (or (null proto) (and (%ieee-float-p proto) (= (obj-subtag proto) (obj-subtag n)))))
+    (return-from float n))
+  ;; A fixnum to a single-float: one :ITOF and one rounding.  Below 2^53 the double is exact, so the one rounding
+  ;; is the only one (above it, int -> double -> single could round twice: the general path).
+  (when (and (fixnump n) (< -9007199254740992 n 9007199254740992)
+             (or (null proto) (and (%ieee-float-p proto) (= (obj-subtag proto) #x64))))
+    (return-from float (%round-to-single (%float-from-int n))))
   (let ((f (cond
              ((%ieee-float-p n) n)
              ;; %bignum-to-float (cl-types): cvtsi2sd on a bignum POINTER

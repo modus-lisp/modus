@@ -8395,12 +8395,13 @@
         ;; Returns list of (var form) pairs in correct let* order
         (labels ((gen-bindings (pat acc)
                    (cond
-                     ;; Null pattern: no bindings -- but in code compiled at
-                     ;; run time, NIL in a pattern is the empty sub-list and
-                     ;; its value must be NIL (DESTRUCTURING-BIND.ERROR.10)
+                     ;; Null pattern: no bindings -- but NIL in a pattern is
+                     ;; the empty sub-list and its value must be NIL
+                     ;; (DESTRUCTURING-BIND.ERROR.10)
                      ((null pat)
-                      (if (and strict (not (null acc)))
-                          (list (list (%mvm-gensym "DN") `(when ,acc (%signal-program-error))))
+                      (if (not (null acc))
+                          (list (list (%mvm-gensym "DN")
+                                      `(when ,acc (%signal-program-error))))
                           nil))
                      ;; Simple symbol: one binding
                      ((symbolp pat) (list (list pat acc)))
@@ -8571,9 +8572,7 @@
                                        ;; strict: a missing required element is
                                        ;; a PROGRAM-ERROR, not NIL (CLHS 3.4.4)
                                        (setf result
-                                             (append result (gen-bindings elt (if strict
-                                                                                  `(if (consp ,cur) (car ,cur) (%signal-program-error))
-                                                                                  `(car ,cur)))))
+                                             (append result (gen-bindings elt `(if (consp ,cur) (car ,cur) (%signal-program-error)))))
                                        (setf result
                                              (append result (list (list next-cur `(cdr ,cur)))))
                                        (setf cur next-cur)))))
@@ -8586,7 +8585,7 @@
                                       (append result (gen-bindings remaining cur))))
                               ;; strict: elements past a closed pattern are a
                               ;; PROGRAM-ERROR too
-                              (when (and strict (not open-tail))
+                              (unless open-tail
                                 (setf result
                                       (append result
                                               (list (list (%mvm-gensym "DE")
@@ -9043,13 +9042,7 @@
                  ;; package's special is stored under its qualified key, and
                  ;; a SETF of (symbol-value sym) has to hit the same cell a
                  ;; compiled read of that variable does.
-                 `(set-symbol-value
-                    (cond ((integerp ,(cadr place)) ,(cadr place))
-                          ((stringp ,(cadr place))
-                           (compute-name-hash ,(cadr place)))
-                          (t (let ((%q (%sym-global-pkg-key ,(cadr place))))
-                               (if %q %q (compute-name-hash (symbol-name ,(cadr place)))))))
-                    ,value))
+                 `(set-symbol-value (%symbol-value-key ,(cadr place)) ,value))
                 ;; (setf (row-major-aref A I) V) → (aset A I V).  CLHS
                 ;; says row-major-aref accesses a flat 1-D view; Modus's
                 ;; aref/aset already handle 1-D access by index.  Unlocks
@@ -15312,10 +15305,9 @@
    branch to FALSE-LABEL.  Two fixnums compare inline; anything else takes
    the same %CHECKED-xx helper, parked after the RET.  A non-negative fixnum
    literal B is compared as an immediate (one tag test, no temp)."
-  (let ((helper (%strict-cmp-helper
-                 (cond ((eq branch-op :beq) "%CHECKED-EQ") ((eq branch-op :blt) "%CHECKED-LT")
+  (let ((helper (cond ((eq branch-op :beq) "%CHECKED-EQ") ((eq branch-op :blt) "%CHECKED-LT")
                        ((eq branch-op :bgt) "%CHECKED-GT") ((eq branch-op :ble) "%CHECKED-LE")
-                       (t "%CHECKED-GE"))))
+                       (t "%CHECKED-GE")))
         (slow (make-compiler-label)) (through (make-compiler-label)))
     (if (and (integerp b) (%test-literal-word b))
         (progn
@@ -30286,8 +30278,7 @@
     ;; ancestor temps.  Revisit if the layout-stability work makes
     ;; per-call-site growth safe.
     (emit-ir-label slow-label)
-    (let ((helper (%strict-cmp-helper
-                   (cond
+    (let ((helper (cond
                     ;; the %CHECKED- wrappers (cl-types) signal TYPE-ERROR
                     ;; for a non-number operand, as CLHS 12.2 requires
                     ((eq branch-op :beq) "%CHECKED-EQ")
@@ -30295,7 +30286,7 @@
                     ((eq branch-op :bgt) "%CHECKED-GT")
                     ((eq branch-op :ble) "%CHECKED-LE")
                     ((eq branch-op :bge) "%CHECKED-GE")
-                    (t                   "%CHECKED-EQ")))))
+                    (t                   "%CHECKED-EQ"))))
       (emit-ir :mov +vreg-v0+ lhs)
       (emit-ir :mov +vreg-v1+ a-temp)
       (emit-ir :set-nargs 2)
@@ -30960,7 +30951,7 @@
                  (check-arith-nesting 'logand arg) ; backstop — ANF handles the hit
                  (if (or *mvm-eval-runtime-p* (%temps-must-spill-p))
                      (let ((*arith-push-depth* (1+ *arith-push-depth*)))
-                       (%compile-arith-arg-step-e2 arg env dest :and (%strict-cmp-helper "GENERIC-LOGAND") trust (or src1 dest))
+                       (%compile-arith-arg-step-e2 arg env dest :and "GENERIC-LOGAND" trust (or src1 dest))
                        (setq src1 nil))
                      (let ((temp (alloc-temp-reg))
                            (*arith-push-depth* (1+ *arith-push-depth*)))
@@ -30973,7 +30964,7 @@
                        ;; pointer returned garbage.
                        (let ((*arith-trust* trust))
                          (declare (special *arith-trust*))
-                         (emit-arith-pair :and (%strict-cmp-helper "GENERIC-LOGAND") dest temp))
+                         (emit-arith-pair :and "GENERIC-LOGAND" dest temp))
                        (free-temp-reg)))))))))))
 
 (defun compile-logior (args env dest)
@@ -31000,7 +30991,7 @@
                  (check-arith-nesting 'logior arg) ; backstop — ANF handles the hit
                  (if (or *mvm-eval-runtime-p* (%temps-must-spill-p))
                      (let ((*arith-push-depth* (1+ *arith-push-depth*)))
-                       (%compile-arith-arg-step-e2 arg env dest :or (%strict-cmp-helper "GENERIC-LOGIOR") trust (or src1 dest))
+                       (%compile-arith-arg-step-e2 arg env dest :or "GENERIC-LOGIOR" trust (or src1 dest))
                        (setq src1 nil))
                      (let ((temp (alloc-temp-reg))
                            (*arith-push-depth* (1+ *arith-push-depth*)))
@@ -31010,7 +31001,7 @@
                          (unless keep (emit-ir :pop dest)))
                        (let ((*arith-trust* trust))
                          (declare (special *arith-trust*))
-                         (emit-arith-pair :or (%strict-cmp-helper "GENERIC-LOGIOR") dest temp))
+                         (emit-arith-pair :or "GENERIC-LOGIOR" dest temp))
                        (free-temp-reg)))))))))))
 
 (defun compile-logxor (args env dest)
@@ -31036,7 +31027,7 @@
                  (check-arith-nesting 'logxor arg) ; backstop — ANF handles the hit
                  (if (or *mvm-eval-runtime-p* (%temps-must-spill-p))
                      (let ((*arith-push-depth* (1+ *arith-push-depth*)))
-                       (%compile-arith-arg-step-e2 arg env dest :xor (%strict-cmp-helper "GENERIC-LOGXOR") trust (or src1 dest))
+                       (%compile-arith-arg-step-e2 arg env dest :xor "GENERIC-LOGXOR" trust (or src1 dest))
                        (setq src1 nil))
                      (let ((temp (alloc-temp-reg))
                            (*arith-push-depth* (1+ *arith-push-depth*)))
@@ -31046,7 +31037,7 @@
                          (unless keep (emit-ir :pop dest)))
                        (let ((*arith-trust* trust))
                          (declare (special *arith-trust*))
-                         (emit-arith-pair :xor (%strict-cmp-helper "GENERIC-LOGXOR") dest temp))
+                         (emit-arith-pair :xor "GENERIC-LOGXOR" dest temp))
                        (free-temp-reg)))))))))))
 
 (defun %unsigned-small-max (form env)

@@ -2262,6 +2262,11 @@
                             (compute-name-hash
                              (%narrow-copy (concatenate 'string pn "::" nm)))))))))))
 
+(defun %symbol-value-key (x)
+  "The global-value store key (SET-SYMBOL-VALUE) for (SETF (SYMBOL-VALUE X) V)."
+  (let ((q (%sym-global-pkg-key (%check-symbol x))))
+    (if q q (compute-name-hash (symbol-name x)))))
+
 (defun %sym-global-key (sym)
   "Global-value store KEY for SYM: the package-qualified name hash when SYM's
    home package is runtime-born, else the historic bare slot-0 hash.
@@ -2295,9 +2300,10 @@
 (defun symbol-value (name-or-hash)
   "OVERRIDE of prelude.lisp's SYMBOL-VALUE (last-defun-wins) that keys a
    SYMBOL argument through %SYM-GLOBAL-KEY so a runtime-born package's
-   special resolves to its OWN cell (task #241).  An INTEGER argument — what
-   the compiler emits for every compiled global read, i.e. the hot path — is
-   passed through untouched, so this costs nothing there.
+   special resolves to its OWN cell (task #241).  Anything but a symbol is a
+   TYPE-ERROR: an integer once passed for a precomputed key, but compiled
+   global reads go through the GV cache now and nothing in the image or the
+   org's libraries passes one (MODUS_LENIENT_LOG census).
 
    The override lives here rather than in prelude.lisp because prelude ships
    in builds that have NO package system at all (build-mvm,
@@ -2311,11 +2317,9 @@
   (when (null name-or-hash) (return-from symbol-value nil))
   (when (eq name-or-hash t) (return-from symbol-value t))
   ;; A keyword is a constant naming itself (it has no table entry).
-  (when (and (not (integerp name-or-hash)) (keywordp name-or-hash))
+  (when (keywordp name-or-hash)
     (return-from symbol-value name-or-hash))
-  (let ((key (if (integerp name-or-hash)
-                 name-or-hash
-                 (%sym-global-key (%check-symbol name-or-hash)))))
+  (let ((key (%sym-global-key (%check-symbol name-or-hash))))
     ;; THIS THREAD'S OWN DYNAMIC BINDINGS COME FIRST.  Prelude's SYMBOL-VALUE
     ;; carries the same three lines and the same comment; BOTH need them,
     ;; because this override is the one that actually runs in any image with a

@@ -468,10 +468,6 @@
   ;; #306: boot is over — enable the JIT's late-bound call bridge for
   ;; everything the user loads (it stays OFF through boot; see *jit-bridge-on*).
   (setq *jit-bridge-on* t)
-  ;; And NIL is no longer a number: arithmetic on NIL signals TYPE-ERROR from
-  ;; here on (CLHS).  Not during boot -- runtime init code still leans on the
-  ;; raw fallback there; see *%ARITH-STRICT* in mvm/cl-types.lisp.
-  (setq *%arith-strict* t)
   ;; No CONS-based array wrappers exist in this image (MAKE-ARRAY builds the
   ;; #x34 MDA header), so a cons shaped like one is the user's cons.
   (setq *%no-cons-array-wrappers* t)

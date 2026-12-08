@@ -340,6 +340,7 @@
    Looks up by name in *symbol-function-table*; native MVM symbols
    (#x50/#x53) have no recoverable name and route through the hash-
    keyed *native-sym-function-table* instead."
+  (when (stringp sym) (error 'type-error :datum sym :expected-type 'symbol))
   (let ((nh (%sym-name-or-hash sym)))
     (when (null nh)
       (error 'type-error :datum sym :expected-type 'symbol))
@@ -435,6 +436,7 @@
    %cl-sym-name returned NIL on those.  That meant runtime
    (eval `(defgeneric NAME …)) silently failed for NAMEs that read as
    native symbols (most of them), leaving no GF stub behind."
+  (when (stringp sym) (error 'type-error :datum sym :expected-type 'symbol))
   (let ((nh (%sym-name-or-hash sym)))
     (when (null nh)
       (error 'type-error :datum sym :expected-type 'symbol))

@@ -2777,33 +2777,29 @@
 
 
 
-;; When T, arithmetic on NIL -- or on any other non-number: a symbol, a
-;; character, a cons, a string -- signals TYPE-ERROR (CLHS) instead of doing raw
-;; fixnum arithmetic on the tagged word -- (1+ nil) returned a garbage object
-;; that failed somewhere unrelated much later (upstream FORMAT.E.1, via
-;; (1+ (position ...)) on a miss).  Armed by the CLI toplevel once boot is
-;; over: runtime init code still does arithmetic on NIL, and making it an
-;; error from the start broke boot.  Unset (every other image), a compiled
-;; read of it is NIL, so nothing changes there.
-(defvar *%arith-strict* nil)
+;; Arithmetic on a non-number -- NIL, a symbol, a character, a cons, a
+;; string -- signals TYPE-ERROR (CLHS), in the image's own code as in code
+;; compiled at run time.  It used to do raw fixnum arithmetic on the tagged
+;; word ((1+ NIL) returned a garbage object that failed somewhere unrelated
+;; much later, upstream FORMAT.E.1); that was kept for boot, where init code
+;; was said to rely on it, until a census found no such use.
 
 (defun %arith-type-error (a b)
   "Signal the TYPE-ERROR for a generic arithmetic op whose operand A or B is
    not a NUMBER (the first such is the datum).  The slow paths below reach
    their non-number check only after every number they handle, so a
-   fixnum, bignum, ratio, float or complex never gets here.  Only under
-   *%ARITH-STRICT*: before it is armed the old raw fallback stands."
+   fixnum, bignum, ratio, float or complex never gets here."
   (%signal-type-error (if (numberp a) b a) 'number))
 
 (defun %divide-other (a b)
   "COMPILE-DIV's arm for (/ A B) when A and B are neither both integers nor a
    complex: a float divides as floats (contagion and rounding as + - * do,
    %AS-RESULT-FLOAT), a ratio through %RATIONAL-DIVIDE.  A non-number is a
-   TYPE-ERROR under *%ARITH-STRICT* -- the float arm turned a symbol's tagged
-   word into a float, the last a raw truncating divide -- and keeps that old
-   behaviour before it is armed."
+   TYPE-ERROR -- the float arm turned a symbol's tagged word into a float, the
+   last a raw truncating divide."
   (cond
-    ((and *%arith-strict* (not (and (numberp a) (numberp b)))) (%arith-type-error a b))
+    ((not (and (numberp a) (numberp b)))
+     (%arith-type-error a b))
     ((or (%ieee-float-p a) (%ieee-float-p b))
      (%as-result-float (%float-div (%any-to-float a) (%any-to-float b))
                        (%float-result-type a b)))
@@ -3312,7 +3308,8 @@
      (make-ratio-obj (bignum-add (aref a 0) (bignum-mul b (aref a 1))) (aref a 1)))
     ((and (ratiop a) (ratiop b))
      (%rat-add-knuth (aref a 0) (aref a 1) (aref b 0) (aref b 1)))
-    ((and *%arith-strict* (not (and (numberp a) (numberp b)))) (%arith-type-error a b))
+    ((not (and (numberp a) (numberp b)))
+     (%arith-type-error a b))
     ((or (%complex-p a) (%complex-p b)) (complex-add a b))
     ((or (%ieee-float-p a) (%ieee-float-p b))
      (%as-result-float (%float-add (%any-to-float a) (%any-to-float b))
@@ -3373,7 +3370,8 @@
      (%rat-mul-knuth (aref a 0) (aref a 1) b 1))
     ((and (ratiop a) (ratiop b))
      (%rat-mul-knuth (aref a 0) (aref a 1) (aref b 0) (aref b 1)))
-    ((and *%arith-strict* (not (and (numberp a) (numberp b)))) (%arith-type-error a b))
+    ((not (and (numberp a) (numberp b)))
+     (%arith-type-error a b))
     ((or (%complex-p a) (%complex-p b)) (complex-mul a b))
     ;; IEEE float fast path — SSE2 MULSD via %float-mul primop.
     ((or (%ieee-float-p a) (%ieee-float-p b))
@@ -3441,7 +3439,8 @@
      (make-ratio-obj (bignum-sub (aref a 0) (bignum-mul b (aref a 1))) (aref a 1)))
     ((and (ratiop a) (ratiop b))
      (%rat-add-knuth (aref a 0) (aref a 1) (bignum-negate (aref b 0)) (aref b 1)))
-    ((and *%arith-strict* (not (and (numberp a) (numberp b)))) (%arith-type-error a b))
+    ((not (and (numberp a) (numberp b)))
+     (%arith-type-error a b))
     ((or (%complex-p a) (%complex-p b)) (complex-sub a b))
     ;; IEEE float fast path — SSE2 SUBSD via %float-sub primop.
     ((or (%ieee-float-p a) (%ieee-float-p b))
@@ -3481,19 +3480,9 @@
     ((bignump a) (bignum-logand-fixnum a b))
     ((bignump b) (bignum-logand-fixnum b a))
     ((and (integerp a) (integerp b)) (logand a b))
-    ;; Non-integer operand (NIL/char/etc.): replicate the historical raw :and
-    ;; on the tagged words rather than erroring.  compile-logand routes ANY
-    ;; low-bit-set operand here (chars/NIL look the same as bignums to the
-    ;; fixnum tag check), and printer/format code ANDs occasionally-NIL flags.
-    (t (%word-logand a b))))
-
-(defun generic-logand/r (a b)
-  "GENERIC-LOGAND for code compiled at run time (compiler
-   %STRICT-CMP-HELPER): a non-integer operand is a TYPE-ERROR.  The image's
-   own code keeps the raw word op (it hashes object words this way)."
-  (unless (integerp a) (%signal-type-error a 'integer))
-  (unless (integerp b) (%signal-type-error b 'integer))
-  (generic-logand a b))
+    ;; A non-integer is a TYPE-ERROR, in the image's code too: code that
+    ;; means the raw word op on an object says %WORD-LOGAND.
+    (t (%signal-type-error (if (integerp a) b a) 'integer))))
 
 (defun generic-logior (a b)
   (cond
@@ -3503,15 +3492,7 @@
     ((bignump a) (bignum-logior-fixnum a b))
     ((bignump b) (bignum-logior-fixnum b a))
     ((and (integerp a) (integerp b)) (logior a b))
-    (t (%word-logior a b))))
-
-(defun generic-logior/r (a b)
-  "GENERIC-LOGIOR for code compiled at run time (compiler
-   %STRICT-CMP-HELPER): a non-integer operand is a TYPE-ERROR.  The image's
-   own code keeps the raw word op (it hashes object words this way)."
-  (unless (integerp a) (%signal-type-error a 'integer))
-  (unless (integerp b) (%signal-type-error b 'integer))
-  (generic-logior a b))
+    (t (%signal-type-error (if (integerp a) b a) 'integer))))
 
 (defun generic-logxor (a b)
   (cond
@@ -3519,15 +3500,7 @@
     ((bignump a) (bignum-logxor-fixnum a b))
     ((bignump b) (bignum-logxor-fixnum b a))
     ((and (integerp a) (integerp b)) (logxor a b))
-    (t (%word-logxor a b))))
-
-(defun generic-logxor/r (a b)
-  "GENERIC-LOGXOR for code compiled at run time (compiler
-   %STRICT-CMP-HELPER): a non-integer operand is a TYPE-ERROR.  The image's
-   own code keeps the raw word op (it hashes object words this way)."
-  (unless (integerp a) (%signal-type-error a 'integer))
-  (unless (integerp b) (%signal-type-error b 'integer))
-  (generic-logxor a b))
+    (t (%signal-type-error (if (integerp a) b a) 'integer))))
 
 ;;; ============================================================
 ;;; Float inspection helpers
@@ -3958,36 +3931,19 @@
 ;; forever instead of failing (cl-nostr's GENERATE-KEYPAIR against
 ;; secp256k1-fast's *SECP256K1-N*, which only SBCL initialised at load).
 ;;
-;; TWO STRENGTHS, and why.  The functional operators (#'< under FUNCALL /
-;; APPLY / SORT) and one-argument forms check fully with REALP / NUMBERP.  The
-;; COMPILED two-argument slow path (%CHECKED-*) refuses only NIL and T.  The
-;; runtime itself compares RAW MACHINE WORDS with < in places -- an odd code
-;; address read with (MEM-REF .. :U64) carries a character's tag -- and those
-;; reach this slow path as "non-numbers".  Each such site was already wrong
-;; (the old helpers answered NIL, so the test was dead: FUNCTIONP's code-range
-;; arm, the printer's depth guard); a full check turns each into a signal, and
-;; in the ANSI runner one of them recursed into SIGSEGV at startup.  NIL and T
-;; are exact immediates no raw word ever equals, and NIL is the uninitialised-
-;; variable case that actually bites.  Full checking here waits on an audit of
-;; the runtime's raw-word comparisons.
+;; Image code and code compiled at run time get the same check: the image's
+;; own raw-word comparisons (an odd code address read with MEM-REF carries a
+;; character's tag) were found with a census (MODUS_LENIENT_LOG) and rewritten
+;; on raw words, so nothing relies on a non-number comparing false.
 (defun %compare-type-error (x type)
   (error 'type-error :datum x :expected-type type))
 (defun %real-arg (x) (if (realp x) x (%compare-type-error x 'real)))
 (defun %number-arg (x) (if (numberp x) x (%compare-type-error x 'number)))
-(defun %cmp-immediate-check (a b type)
-  (when (or (null a) (eq a t)) (%compare-type-error a type))
-  (when (or (null b) (eq b t)) (%compare-type-error b type)))
-(defun %checked-lt (a b) (%cmp-immediate-check a b 'real) (numeric-value-less-p a b))
-(defun %checked-gt (a b) (%cmp-immediate-check a b 'real) (numeric-value-less-p b a))
-(defun %checked-le (a b) (%cmp-immediate-check a b 'real) (numeric-<= a b))
-(defun %checked-ge (a b) (%cmp-immediate-check a b 'real) (numeric->= a b))
-(defun %checked-eq (a b) (%cmp-immediate-check a b 'number) (numeric-equal-p a b))
-;; the strict helpers code compiled at run time calls (compiler %STRICT-CMP-HELPER)
-(defun %checked-lt/r (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p a b))
-(defun %checked-gt/r (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p b a))
-(defun %checked-le/r (a b) (%real-arg a) (%real-arg b) (numeric-<= a b))
-(defun %checked-ge/r (a b) (%real-arg a) (%real-arg b) (numeric->= a b))
-(defun %checked-eq/r (a b) (%number-arg a) (%number-arg b) (numeric-equal-p a b))
+(defun %checked-lt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p a b))
+(defun %checked-gt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p b a))
+(defun %checked-le (a b) (%real-arg a) (%real-arg b) (numeric-<= a b))
+(defun %checked-ge (a b) (%real-arg a) (%real-arg b) (numeric->= a b))
+(defun %checked-eq (a b) (%number-arg a) (%number-arg b) (numeric-equal-p a b))
 (defun %strict-lt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p a b))
 (defun %strict-gt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p b a))
 (defun %strict-le (a b) (%real-arg a) (%real-arg b) (numeric-<= a b))

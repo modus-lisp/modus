@@ -11537,7 +11537,7 @@
                                (funcall (quote %intern-keyword) (normalize-name kw))))
       (progn
         (emit-li-tagged +vreg-v0+ (normalize-name kw))
-        (when *mvm-emit-halves* (emit-ir :set-nargs 1))  ; mvm-eval bridge needs nargs (see compile-quote symbol case)
+        (emit-ir :set-nargs 1)  ; mvm-eval bridge needs nargs (see compile-quote symbol case)
         (emit-ir :call "%INTERN-KEYWORD" 1)
         (unless (= dest +vreg-vr+)
           (emit-ir :mov dest +vreg-vr+)))))
@@ -14261,7 +14261,7 @@
        (if *static-symbol-one-call*
          (progn
            (emit-li-tagged +vreg-v0+ idx)
-           (when *mvm-emit-halves* (emit-ir :set-nargs 1))
+           (emit-ir :set-nargs 1)
            (emit-ir :call "%STATIC-SYMBOL-REF1" 1)
            (unless (= dest +vreg-vr+)
              (emit-ir :mov dest +vreg-vr+)))
@@ -14287,12 +14287,12 @@
             (emit-li-tagged +vreg-v0+ idx)
             (if *static-symbol-short-miss*
                 (progn
-                  (when *mvm-emit-halves* (emit-ir :set-nargs 1))
+                  (emit-ir :set-nargs 1)
                   (emit-ir :call "%STATIC-SYMBOL-MISS" 1))
                 (progn
                   (emit-li-tagged +vreg-v1+ h)
                   (emit-li-tagged +vreg-v2+ ph)
-                  (when *mvm-emit-halves* (emit-ir :set-nargs 3))
+                  (emit-ir :set-nargs 3)
                   (emit-ir :call "%STATIC-SYMBOL-REF" 3)))
             (unless (= dest +vreg-vr+)
               (emit-ir :mov dest +vreg-vr+))
@@ -14318,7 +14318,7 @@
        ;; read V0/V1 and ignore nargs, so the native path is byte-identical
        ;; without it).  Without this, mvm-eval's quoted symbols interned with stale
        ;; nargs -> wrong args -> empty #:|| symbol (WS4 oracle).
-       (when *mvm-emit-halves* (emit-ir :set-nargs 2))
+       (emit-ir :set-nargs 2)
        (emit-ir :call "%INTERN-SYMBOL-PKG" 2)
        (unless (= dest +vreg-vr+)
          (emit-ir :mov dest +vreg-vr+))))
@@ -14449,7 +14449,7 @@
         (let ((idx (length *constant-table*)))
           (push value *constant-table*)
           (emit-ir :li-const +vreg-v0+ idx)
-          (when *mvm-emit-halves* (emit-ir :set-nargs 1))
+          (emit-ir :set-nargs 1)
           (emit-ir :call "%FRESH-STRING" 1)
           (unless (= dest +vreg-vr+)
             (emit-ir :mov dest +vreg-vr+))))
@@ -19279,7 +19279,7 @@
       (emit-ir-label miss)
       (emit-li-tagged +vreg-v0+ key)
       (emit-li-tagged +vreg-v1+ slot)
-      (when *mvm-emit-halves* (emit-ir :set-nargs 2))
+      (emit-ir :set-nargs 2)
       (emit-ir :call (if save "%GV-SAVE-FILL" "%GV-REF-FILL") 2)
       (unless (= dest +vreg-vr+)
         (emit-ir :mov dest +vreg-vr+))
@@ -19325,7 +19325,7 @@
             ;; *current-condition* type-dispatch, WS3).  Native fixed-arg
             ;; SYMBOL-VALUE ignores nargs, so this is byte-identical for the
             ;; ANSI build — gated on *mvm-emit-halves*.
-            (when *mvm-emit-halves* (emit-ir :set-nargs 1))
+            (emit-ir :set-nargs 1)
             (emit-ir :call "%GV-REF" 1)
             (unless (= dest +vreg-vr+)
               (emit-ir :mov dest +vreg-vr+)))))))
@@ -19411,14 +19411,14 @@
       (if site
           (progn
             (emit-ir :li-const +vreg-v2+ (%e2-const-register site))
-            (when *mvm-emit-halves* (emit-ir :set-nargs 3))
+            (emit-ir :set-nargs 3)
             (emit-ir :call "%E2-SYMBOL-VALUE-SITE" 3))
           ;; The cell is known: the armed read asks only for this thread's
           ;; binding, not the table probe (%GV-CELL was 30% of a threaded
           ;; board's samples).
           (progn
             (emit-ir :li-const +vreg-v2+ (%e2-const-register cell))
-            (when *mvm-emit-halves* (emit-ir :set-nargs 3))
+            (emit-ir :set-nargs 3)
             (emit-ir :call "%E2-SYMBOL-VALUE-CELL" 3)))
       (unless (= dest +vreg-vr+)
         (emit-ir :mov dest +vreg-vr+))
@@ -19517,7 +19517,7 @@
            ;; bridge that wraps an in-module closure for native code, and an
            ;; unarmed image then stores into the cell without a table probe.
            (emit-ir :li-const +vreg-v2+ (%e2-const-register cell))
-           (when *mvm-emit-halves* (emit-ir :set-nargs 3))
+           (emit-ir :set-nargs 3)
            (emit-ir :call "%GV-SET-CELL" 3)
            (unless (= dest +vreg-vr+)
              (emit-ir :mov dest +vreg-vr+))
@@ -19603,14 +19603,14 @@
            (cond
              (slot
               (emit-li-tagged +vreg-v2+ slot)
-              (when *mvm-emit-halves* (emit-ir :set-nargs 3))
+              (emit-ir :set-nargs 3)
               (emit-ir :call "%GV-SET-C" 3))
              (site
               (emit-ir :li-const +vreg-v2+ (%e2-const-register site))
-              (when *mvm-emit-halves* (emit-ir :set-nargs 3))
+              (emit-ir :set-nargs 3)
               (emit-ir :call "%GV-SET-SITE" 3))
              (t
-              (when *mvm-emit-halves* (emit-ir :set-nargs 2))  ; mvm-eval bridge nargs
+              (emit-ir :set-nargs 2)  ; mvm-eval bridge nargs
               (emit-ir :call "%GV-SET" 2))))
          (unless (= dest +vreg-vr+)
            (emit-ir :mov dest +vreg-vr+))
@@ -26114,7 +26114,7 @@
       ;; bridge pulls a STALE count and collects garbage args (see the
       ;; SYMBOL-VALUE sites).  Native fixed-arg fns ignore nargs, so the
       ;; native build is byte-identical without it.
-      (when *mvm-emit-halves* (emit-ir :set-nargs 0))
+      (emit-ir :set-nargs 0)
       (emit-ir :call "%SIGNAL-UNDEFINED-FUNCTION" 0)
       ;; If %signal-undefined-function returns (no handler active),
       ;; fall through to the existing dispatch — the original
@@ -26162,7 +26162,7 @@
       ;; hardware fault -> SIGSEGV-handler longjmp to a stale native frame
       ;; -> every mvm-eval (funcall 'SYM ...) silently unwound to the next
       ;; toplevel form (the asdf-gauntlet form-43 detect-os escape).
-      (when *mvm-emit-halves* (emit-ir :set-nargs 1))
+      (emit-ir :set-nargs 1)
       (emit-ir :call "%NATIVE-SYM-RESOLVE" 1)
       (emit-ir :mov fn-call-reg +vreg-vr+)
       (emit-ir :pop +vreg-v3+)
@@ -26494,7 +26494,7 @@
     ;; NIL-funcall guard.
     (emit-ir :bnnull fn-reg good-fn-label)
     ;; mvm-eval bridge nargs — see compile-funcall's NIL-guard.
-    (when *mvm-emit-halves* (emit-ir :set-nargs 0))
+    (emit-ir :set-nargs 0)
     (emit-ir :call "%SIGNAL-UNDEFINED-FUNCTION" 0)
     (emit-ir-label good-fn-label)
     ;; Native MVM symbol dispatch (subtag #x50).
@@ -26516,7 +26516,7 @@
     (emit-ir :push list-reg)
     (emit-ir :mov +vreg-v0+ fn-reg)
     ;; mvm-eval bridge nargs — see compile-funcall's resolver call.
-    (when *mvm-emit-halves* (emit-ir :set-nargs 1))
+    (emit-ir :set-nargs 1)
     (emit-ir :call "%NATIVE-SYM-RESOLVE" 1)
     (emit-ir :mov fn-reg +vreg-vr+)
     (emit-ir :pop list-reg)
@@ -28036,7 +28036,7 @@
            (unless (= j fd) (emit-ir :fp-spill j (+ s0 2 (* 2 j)) 1)))
          (emit-ir :gc-check)
          (emit-ir :fpd-box +vreg-v0+ fd)
-         (when *mvm-emit-halves* (emit-ir :set-nargs 1))
+         (emit-ir :set-nargs 1)
          (emit-ir :call "%LOG-DOUBLE-REAL" 1)
          (dotimes (j nfp)
            (unless (= j fd) (emit-ir :fp-reload j (+ s0 2 (* 2 j)) 1)))
@@ -28888,7 +28888,7 @@
       ;; NIL fn: signal UNDEFINED-FUNCTION exactly as compile-funcall does.
       (let ((good (make-compiler-label)))
         (emit-ir :bnnull f-reg good)
-        (when *mvm-emit-halves* (emit-ir :set-nargs 0))
+        (emit-ir :set-nargs 0)
         (emit-ir :call "%SIGNAL-UNDEFINED-FUNCTION" 0)
         (emit-ir-label good))
       ;; Closure object (tag object, subtag closure): env via set-cenv, fn = slot 0.
@@ -36761,7 +36761,7 @@
     ;; longjmp unwinds the frame, but the branch keeps the no-handler
     ;; case from running the body on the wrong number of args).
     ;; mvm-eval bridge nargs — see compile-funcall's NIL-guard.
-    (when *mvm-emit-halves* (emit-ir :set-nargs 0))
+    (emit-ir :set-nargs 0)
     (emit-ir :call "%SIGNAL-PROGRAM-ERROR" 0)
     (emit-ir :mov +vreg-vr+ +vreg-vn+)
     (emit-ir :br *function-return-label*)

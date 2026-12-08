@@ -210,6 +210,8 @@
                     (eql (second e) (second (first rest))))
           collect e))
 
+(defvar *desk-last-idle* t "What the last DESK-TURN returned: T when nothing happened.")
+
 (defun desk-turn ()
   "One turn: input, the window manager, the screen.  T when nothing happened
    (no event, nothing painted): an idle turn."
@@ -228,7 +230,7 @@
       (when (or moved (null *under-at*))
         (pointer-hide)
         (pointer-show *mac-mouse-x* *mac-mouse-y*))
-      (not (or events painted)))))
+      (setq *desk-last-idle* (not (or events painted))))))
 
 ;;; --- translation while idle ------------------------------------------------
 ;;; The native tier translates a function at its FIRST CALL (jit-ppc-native
@@ -303,8 +305,20 @@
 
 (defvar *desk-co-yield* nil)
 
+(defvar *desk-yield-at* 0)
+(defvar *desk-busy-yield-ms* 50
+  "While the desk is busy (the last turn had input or painted), the other threads
+   run at most once in this many milliseconds.  Yielding every turn gave the
+   network thread ~10 ms a turn -- as much as a whole drag step took on a G4.")
+
 (defun desk-co-yield ()
-  (when *desk-co-yield* (funcall *desk-co-yield*)))
+  (when *desk-co-yield*
+    (let ((now (get-internal-real-time)))
+      (when (or *desk-last-idle*
+                (> (- now *desk-yield-at*)
+                   (* *desk-busy-yield-ms* (floor internal-time-units-per-second 1000))))
+        (setq *desk-yield-at* now)
+        (funcall *desk-co-yield*)))))
 
 (defun desk-net-start ()
   ;; (not a variable named YIELD: that name is the scheduler's, MODUS-INT's)

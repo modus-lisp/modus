@@ -752,17 +752,30 @@
 (defun %fasl-portable-abi ()
   "The portable record format and the runtime conventions it inlines that the
    class does not list (the name hash, the opcode set and its encoding, the
-   fixed runtime-data slot map).  Changed BY HAND when one of them changes."
-  1)
+   fixed runtime-data slot map).  Changed BY HAND when one of them changes.
+   2: the portable shape (*MVM-PORTABLE-SHAPE*), and the image's vector / FPU
+   switches in the class."
+  2)
 
-(defun fasl-portable-class ()
+(defun fasl-portable-class (&optional (portable *mvm-portable-shape*))
   "This image's bytecode class: a pea's bytecode layer runs here only if its
-   class is EQUAL to this."
-  (flet ((v (thunk) (ignore-errors (funcall thunk))))
-    (list :abi (%fasl-portable-abi)
+   class is EQUAL to this.  PORTABLE: the class of code compiled in the
+   portable shape (*MVM-PORTABLE-SHAPE*), which holds on any FPU and byte
+   order, so names neither -- nor the unboxed-float switch it does not use."
+  (flet ((v (thunk) (ignore-errors (funcall thunk)))
+         (b (thunk) (if (ignore-errors (funcall thunk)) 1 0)))
+    (list* :abi (%fasl-portable-abi)
+          :shape (if portable :portable :native)
           :fixnum-bits (v (lambda () (ct-fixnum-bits)))
-          :big-endian (v (lambda () (ct-target-big-endian)))
-          :soft-float (v (lambda () (ct-target-soft-float)))
+          (append
+           (unless portable
+             (list :big-endian (v (lambda () (ct-target-big-endian)))
+                   :soft-float (v (lambda () (ct-target-soft-float)))
+                   :fpd (b (lambda () (%runtime-has-fpd-p)))))
+           (list
+          ;; packed-vector layouts the compiler emits arms for
+          :vectors (list (b (lambda () (%u32-vectors-p))) (b (lambda () (%f64-vectors-p)))
+                         (b (lambda () (%string32-strings-p))))
           :w32 (if (v (lambda () (ct-w32-capable-p))) 1 0)
           :tail-calls (if (v (lambda () (ct-tail-calls-p))) 1 0)
           :tags (list (v (lambda () (ct-tag-cons))) (v (lambda () (ct-tag-function)))
@@ -774,7 +787,7 @@
           :main-dynb (v (lambda () (%main-dynb-base)))
           :safepoints (if (and (boundp (quote *park-safepoints*)) (symbol-value (quote *park-safepoints*))) 1 0)
           :ir-alloc (if (equal (v (lambda () (%ira-env "MODUS_IR_ALLOC"))) "1") 1 0)
-          :imm-ops (if (v (lambda () (%ir-imm-ops-p))) 1 0))))
+          :imm-ops (if (v (lambda () (%ir-imm-ops-p))) 1 0))))))
 
 (defun %fasl-open-1 (text)
   (let ((sup *fasl-supplied*))
@@ -907,11 +920,14 @@
         (when (consp *fasl-capture*)
           (setf (car *fasl-capture*)
                 (cons (cons (%fasl-hash-string (nth 2 fx)) entries) (car *fasl-capture*))))
+        ;; portable-shape code is for the pea, not this image's cache (its key
+        ;; does not name the shape)
+        (unless *mvm-portable-shape*
         (let* ((t0 (get-internal-real-time))
                (b (prog1 (%fasl-encode (list :modus-fasl 1 (nth 1 fx) entries)) (%fasl-time :close-encode t0)))
                (t1 (get-internal-real-time)))
           (%fasl-put (nth 1 fx) b)
-          (%fasl-time :close-write t1))))
+          (%fasl-time :close-write t1)))))
     (setq *fasl-chain* (%fasl-hash-string (format nil "~a+~a" (or *fasl-chain* "") (nth 1 fx))))))
 
 (defun fasl-stats ()

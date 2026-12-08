@@ -661,10 +661,12 @@
     (unless (and s (fboundp s)) (error "pea: this image has no ~a" name))
     (apply s args)))
 
-(defun pea-image-class ()
-  "This image's MVM bytecode class, or NIL off modus."
+(defun pea-image-class (&optional (portable t))
+  "This image's MVM bytecode class, or NIL off modus.  PORTABLE: the class of
+   its portable-shape code (what PEA-MVM-LAYER makes), which does not name the
+   FPU or the byte order; NIL: of its own code."
   (let ((s (%pea-int "FASL-PORTABLE-CLASS")))
-    (and s (fboundp s) (funcall s))))
+    (and s (fboundp s) (funcall s portable))))
 
 (defun %pea-feature-names ()
   (sort (mapcar (lambda (f) (if (symbolp f) (symbol-name f) (princ-to-string f))) *features*)
@@ -678,7 +680,7 @@
    W32, and a hash of the whole class."
   (format nil "mvm/~d~a~a~a-~a/"
           (or (getf class :fixnum-bits) 0)
-          (if (eql (getf class :big-endian) 1) "be" "le")
+          (case (getf class :big-endian) (1 "be") (0 "le") (t ""))
           (if (eql (getf class :soft-float) 1) "-sf" "")
           (if (eql (getf class :w32) 1) "-w32" "")
           (subseq (let ((st (%pea-hash-state)))
@@ -687,7 +689,7 @@
                   0 8)))
 
 (defun %pea-mvm-accept (layer)
-  (let ((here (pea-image-class)))
+  (let ((here (pea-image-class (eq (getf (getf layer :class) :shape) :portable))))
     (and here (equal (getf layer :class) here))))
 
 (defun %pea-slurp-text (path)
@@ -719,14 +721,18 @@
 
 (pea-define-format "mvm" :rank 10 :accept '%pea-mvm-accept :load '%pea-mvm-load)
 
-(defun pea-mvm-layer (root systems)
+(defun pea-mvm-layer (root systems &key (portable t))
   "Load SYSTEMS (fresh: not yet loaded in this image) from the library at
    ROOT, capturing each component file's record, and return the bytecode
    layer for this image's class, as PEA-BUILD's :LAYERS takes it.  Run it in
-   an image of the class the layer is for."
+   an image of the class the layer is for.  PORTABLE (the default): compile
+   in the portable shape, whose class holds on any FPU and byte order -- one
+   layer for every 32-bit image; NIL: this image's own shape."
   (let* ((rootd (%pea-dirstring (namestring (truename root))))
-         (class (or (pea-image-class) (error "pea-mvm-layer: not a modus image")))
+         (class (or (pea-image-class portable) (error "pea-mvm-layer: not a modus image")))
          (capture (%pea-int "*FASL-CAPTURE*"))
+         (shape (or (%pea-int "*MVM-PORTABLE-SHAPE*")
+                    (error "pea-mvm-layer: this image has no portable shape")))
          (hook (%pea-asdf-symbol "*%FILE-LOADER*"))
          (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
          (files nil) (sensitive nil)
@@ -740,7 +746,8 @@
                        (hash (%pea-int-call "%FASL-HASH-STRING" text))
                        (cell (list nil)))
                   (setf (symbol-value capture) cell)
-                  (unwind-protect (%pea-eval-source text path)
+                  (unwind-protect (progv (list shape) (list (and portable t))
+                                    (%pea-eval-source text path))
                     (setf (symbol-value capture) nil))
                   (let ((rec (assoc hash (car cell) :test #'equal))
                         (rtd (and (%pea-read-time-dependent-p text) t)))

@@ -22,7 +22,7 @@
 
 (defvar *files*
   '(("mvmtest.asd" .
-     "(defsystem \"mvmtest\" :pathname \"src/\" :serial t :components ((:file \"package\") (:file \"core\") (:file \"uses\") (:file \"cond\")))
+     "(defsystem \"mvmtest\" :pathname \"src/\" :serial t :components ((:file \"package\") (:file \"core\") (:file \"uses\") (:file \"cond\") (:file \"num\")))
 ")
     ("src/package.lisp" .
      "(defpackage :mvmtest (:use :cl) (:export #:run #:*depth* #:where))
@@ -49,6 +49,22 @@
     ("src/cond.lisp" .
      "(in-package :mvmtest)
 (defun where () #+modus :modus #-modus :elsewhere)
+")
+    ;; the portable shape: float arithmetic (soft or hard), and :u32 halves
+    ;; (byte order) -- the same bytecode on every 32-bit image
+    ("src/num.lisp" .
+     "(in-package :mvmtest)
+(defun floats (x)
+  (let ((y (* x 1.5d0)) (s (* x 0.5f0)))
+    (list (+ y 0.25d0) (/ y 3) (- y 1) (floor y) (sqrt (* y y)) (+ s 0.25f0) (float x 1.0f0))))
+(defun word-at (a) (mem-ref a :u32))
+(defun bytes-at (a)
+  (let ((b0 (mem-ref a :u8)) (b1 (mem-ref (+ a 1) :u8))
+        (b2 (mem-ref (+ a 2) :u8)) (b3 (mem-ref (+ a 3) :u8)))
+    (if (modus-int::%target-big-endian-p)
+        (+ (ash b0 24) (ash b1 16) (ash b2 8) b3)
+        (+ (ash b3 24) (ash b2 16) (ash b1 8) b0))))
+(defun put-word (a v) (setf (mem-ref a :u32) v))
 ")))
 
 (defvar *pea* (tmp "mvmtest.pea"))
@@ -58,9 +74,13 @@
    (dolist (f *files*)
      (%pea-write-file (tmp (concatenate 'string "lib/" (car f))) (%pea-octets-of-string (cdr f))))
    (let ((layer (pea-mvm-layer (tmp "lib/") '("mvmtest"))))
-     (check "the layer has a record per component file" (= 4 (length (cdr layer))))
-     (check "the layer is tagged with this image's class"
-            (equal (getf (car layer) :class) (pea-image-class)))
+     (check "the layer has a record per component file" (= 5 (length (cdr layer))))
+     (check "the layer is tagged with this image's portable class"
+            (equal (getf (car layer) :class) (pea-image-class t)))
+     (check "the portable class names neither byte order nor FPU"
+            (let ((c (getf (car layer) :class)))
+              (and (eq (getf c :shape) :portable)
+                   (not (member :big-endian c)) (not (member :soft-float c)))))
      (check "cond.lisp marks the layer read-time dependent" (getf (car layer) :features))
      (pea-pack *pea* (tmp "lib/") :systems '("mvmtest") :layers (list layer))
      (format t "~&  wrote ~a, layer ~a~%" *pea* (getf (car layer) :root))))
@@ -76,6 +96,19 @@
               (equal (funcall run 10) '(3 1 2 10 0 1 2 285)))
        (check "(where) => :modus" (eq (funcall where) :modus))
        (check "*depth* is back to 0" (eql (symbol-value (find-symbol "*DEPTH*" "MVMTEST")) 0))
+       (let ((r (funcall (find-symbol "FLOATS" "MVMTEST") 2)))
+         (check (format nil "(floats 2) => ~s" r)
+                (equal r '(3.25d0 1.0d0 2.0d0 3 3.0d0 1.25f0 2.0f0))))
+       ;; a runtime-data word with both halves nonzero, so swapped halves would show
+       (let* ((bytes (find-symbol "BYTES-AT" "MVMTEST"))
+              (a (loop for a from (- (modus-int::%main-dynb-base) #x10000) by 4 repeat 32768
+                       for b = (funcall bytes a)
+                       when (and (> (ldb (byte 16 16) b) 0) (> (ldb (byte 16 0) b) 0)
+                                 (/= (ldb (byte 16 16) b) (ldb (byte 16 0) b)))
+                         return a))
+              (w (and a (funcall (find-symbol "WORD-AT" "MVMTEST") a))))
+         (check (format nil "a :u32 read is its four bytes in this byte order (#x~@[~x~])" w)
+                (and a (eql w (funcall bytes a)))))
        (when (boundp '*expect-layer*)
          (check (format nil "~d files from the layer (~s)" (symbol-value '*expect-layer*) *pea-stats*)
                 (eql (or (getf *pea-stats* :layer) 0) (symbol-value '*expect-layer*))))))))

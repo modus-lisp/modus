@@ -4,8 +4,8 @@
 # Write a pea with an MVM bytecode layer in one fresh image (WRITER) and load
 # it in another (READER, default WRITER).  An image is a command: a modus CLI,
 # or e.g. "qemu-arm-static ./modus-arm32-cli".  With EXPECT, the reader also
-# checks how many files came from the layer: 4 for an image of the writer's
-# class and *features*, 3 for the same class with other *features* (cond.lisp
+# checks how many files came from the layer: 5 for an image of the writer's
+# class and *features*, 4 for the same class with other *features* (cond.lisp
 # reads #+), 0 for another class.
 set -u
 W=$1; R=${2:-$1}; HERE=$(cd "$(dirname "$0")" && pwd)

@@ -192,6 +192,10 @@ def main():
                 "-drive", f"if=pflash,format=raw,file={a.nor},readonly=on"]
     else:
         boot = [a.qemu] + mach + ["-m", str(a.mb), "-kernel", a.image]
+        if a.board == "palmte2":
+            # tosa's RAM is 64 MB whatever -m says: --mb reaches the guest as its ATAG_MEM size
+            # (the word at RAM + #x11C), as vessel tools/iphone/glass-drive.py --ram-mb sets it
+            boot += ["-device", f"loader,addr={R + 0x11C:#x},data={a.mb << 20:#x},data-len=4"]
     q = subprocess.Popen(
         boot + a.qemu_arg + [
          "-device", f"loader,addr={R + 0x1040:#x},data={REQUEST:#x},data-len=4",

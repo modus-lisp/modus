@@ -119,52 +119,74 @@
                      (lambda (acc) (cons 'adjoin (cons g (cons acc keys))))
                      (list (list g val)))))"
 
-    ;; DO and DO* — sequential variable update (technically DO is
-    ;; supposed to be parallel; we approximate as sequential, which
-    ;; matches single-variable forms and most test patterns).
+    ;; DO and DO* (CLHS DO, DO*): DO binds its variables in parallel and steps them
+    ;; in parallel -- every step form sees the values before any is assigned; DO*
+    ;; binds and steps sequentially.  The body is an implicit TAGBODY, so GO works in it.
     "(defmacro do (var-specs end-spec &rest body)
        (let ((test (car end-spec))
              (result-forms (cdr end-spec))
              (vars nil)
-             (steps nil))
-         (let ((cur var-specs))
-           (loop (when (null cur) (return nil))
-             (let ((spec (car cur)))
-               (cond
-                 ((symbolp spec)
-                  (setq vars (cons (list spec nil) vars)))
-                 (t
-                  (setq vars (cons (list (car spec) (cadr spec)) vars))
-                  (when (cddr spec)
-                    (setq steps (cons (list (car spec) (caddr spec)) steps))))))
-             (setq cur (cdr cur))))
-         (let ((step-setqs nil)
-               (rev-steps (nreverse steps)))
-           (dolist (s rev-steps)
-             (setq step-setqs (cons (list 'setq (car s) (cadr s)) step-setqs)))
-           (setq step-setqs (nreverse step-setqs))
-           (let ((result-form (cond
-                                ((null result-forms) nil)
-                                ((null (cdr result-forms)) (car result-forms))
-                                (t (cons 'progn result-forms)))))
-             ;; Leading (declare ...) forms go on the LET*, not into the LOOP
-             ;; body where a declaration is illegal and was silently dropped
-             ;; (so a DO var declared in the body compiled untyped).
-             (let ((decls nil) (rest body))
-               (loop (unless (and rest (consp (car rest)) (symbolp (caar rest))
-                                  (string= (symbol-name (caar rest)) \"DECLARE\"))
-                       (return nil))
-                     (setq decls (cons (car rest) decls))
-                     (setq rest (cdr rest)))
-               (list 'block 'nil
-                     (cons 'let* (cons (nreverse vars)
+             (steps nil)
+             (decls nil)
+             (rest body))
+         (dolist (spec var-specs)
+           (if (symbolp spec)
+               (setq vars (cons (list spec nil) vars))
+               (progn
+                 (setq vars (cons (list (car spec) (cadr spec)) vars))
+                 (when (cddr spec)
+                   (setq steps (cons (list (car spec) (caddr spec)) steps))))))
+         (setq vars (nreverse vars))
+         (setq steps (nreverse steps))
+         ;; Leading (declare ...) forms go on the binding form, not into the body,
+         ;; where a declaration is illegal and was silently dropped.
+         (loop (unless (and rest (consp (car rest)) (symbolp (caar rest))
+                            (string= (symbol-name (caar rest)) \"DECLARE\"))
+                 (return nil))
+               (setq decls (cons (car rest) decls))
+               (setq rest (cdr rest)))
+         (list 'block 'nil
+               (cons 'let
+                     (cons vars
                            (append (nreverse decls)
-                                   (list (cons 'loop
-                                         (cons (list 'when test (list 'return result-form))
-                                               (append rest step-setqs)))))))))))))"
+                                   (list (list 'loop
+                                               (list 'when test (list 'return (cons 'progn result-forms)))
+                                               (cons 'tagbody rest)
+                                               (let ((gs (mapcar (lambda (s) (declare (ignore s)) (gensym \"DO\")) steps)))
+                    (list 'let (mapcar (lambda (g s) (list g (cadr s))) gs steps)
+                          (cons 'setq (apply #'append (mapcar (lambda (s g) (list (car s) g)) steps gs)))))))))))))"
 
     "(defmacro do* (var-specs end-spec &rest body)
-       (cons 'do (cons var-specs (cons end-spec body))))"
+       (let ((test (car end-spec))
+             (result-forms (cdr end-spec))
+             (vars nil)
+             (steps nil)
+             (decls nil)
+             (rest body))
+         (dolist (spec var-specs)
+           (if (symbolp spec)
+               (setq vars (cons (list spec nil) vars))
+               (progn
+                 (setq vars (cons (list (car spec) (cadr spec)) vars))
+                 (when (cddr spec)
+                   (setq steps (cons (list (car spec) (caddr spec)) steps))))))
+         (setq vars (nreverse vars))
+         (setq steps (nreverse steps))
+         ;; Leading (declare ...) forms go on the binding form, not into the body,
+         ;; where a declaration is illegal and was silently dropped.
+         (loop (unless (and rest (consp (car rest)) (symbolp (caar rest))
+                            (string= (symbol-name (caar rest)) \"DECLARE\"))
+                 (return nil))
+               (setq decls (cons (car rest) decls))
+               (setq rest (cdr rest)))
+         (list 'block 'nil
+               (cons 'let*
+                     (cons vars
+                           (append (nreverse decls)
+                                   (list (list 'loop
+                                               (list 'when test (list 'return (cons 'progn result-forms)))
+                                               (cons 'tagbody rest)
+                                               (cons 'setq (apply #'append (mapcar (lambda (s) (list (car s) (cadr s))) steps)))))))))))"
 
     "(defmacro dolist (spec &rest body)
        (let* ((var (car spec))

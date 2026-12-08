@@ -3282,8 +3282,10 @@
     (loop
       (when (null cur) (return nil))
       (when (null (cdr cur)) (return nil))
-      (when (and (eq (car cur) :allow-other-keys) (cadr cur))
-        (setq allow t)
+      ;; the FIRST :ALLOW-OTHER-KEYS decides (CLHS 3.4.1.4.1: the leftmost
+      ;; occurrence of a keyword is the one used; COMPLEMENT.ERROR.6)
+      (when (eq (car cur) :allow-other-keys)
+        (setq allow (cadr cur))
         (return nil))
       (setq cur (cddr cur)))
     (unless allow
@@ -5318,6 +5320,11 @@
    15.5: at least one sequence argument is required — zero seqs
    signals program-error."
   (%require-sequences seqs)
+  (when (consp result-type)
+    (%or-seq-type-check result-type
+                        (let ((n nil))
+                          (dolist (s seqs n)
+                            (let ((l (length s))) (when (or (null n) (< l n)) (setq n l)))))))
   ;; ONE LIST OR SIMPLE-VECTOR into NIL / LIST / VECTOR / SIMPLE-VECTOR -- nearly
   ;; every MAP -- walked directly.  The general path below coerced the input to
   ;; a list (COERCE expanding its type through the DEFTYPE table), APPLYed

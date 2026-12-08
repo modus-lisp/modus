@@ -453,11 +453,11 @@
 
 (defun %check-input-stream (x)
   (unless (and (streamp x) (input-stream-p x))
-    (error 'type-error :datum x :expected-type '(satisfies input-stream-p))))
+    (error 'type-error :datum x :expected-type '(and stream (satisfies input-stream-p)))))
 
 (defun %check-output-stream (x)
   (unless (and (streamp x) (output-stream-p x))
-    (error 'type-error :datum x :expected-type '(satisfies output-stream-p))))
+    (error 'type-error :datum x :expected-type '(and stream (satisfies output-stream-p)))))
 
 (defun %check-stream-designator (x)
   "An output/input stream designator: a stream, T or NIL (CLHS 21.1.1.1)."

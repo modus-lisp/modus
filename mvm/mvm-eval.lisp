@@ -6208,6 +6208,10 @@
    A LAMBDA EXPRESSION is compiled fresh and fully disassembled to MVM
    bytecode.  For a named function there is no retained source or bytecode,
    so we say so plainly instead of printing something misleading."
+  (unless (or (functionp fn) (symbolp fn)
+              (and (consp fn) (or (eq (car fn) 'setf) (eq (car fn) 'lambda))))
+    (error 'type-error :datum fn
+                       :expected-type '(or function symbol (cons (eql setf) (cons symbol null)))))
   (let ((done nil))
     (when (and (consp fn) (symbolp (car fn))
                (string-equal (string (car fn)) "LAMBDA"))

@@ -1983,9 +1983,18 @@
   "X, or a TYPE-ERROR when X is not a pathname designator (a pathname, a
    string or a file stream): the public accessors' check.  %COERCE-TO-PATHNAME
    itself stays lenient (NIL is an empty pathname) for the internal callers."
-  (if (or (%pathname-obj-p x) (stringp x) (streamp x))
+  (if (%pathname-designator-p x)
       x
       (error 'type-error :datum x :expected-type '(or pathname string file-stream))))
+(defun %pathname-designator-p (x)
+  "A pathname, a string, a file stream, or a synonym stream to one (CLHS
+   pathname designator): a two-way or string stream names no file."
+  (or (%pathname-obj-p x) (stringp x)
+      (and (streamp x)
+           (or (typep x 'file-stream)
+               (and (typep x 'synonym-stream)
+                    (%pathname-designator-p
+                     (symbol-value (synonym-stream-symbol x))))))))
 (defun %pathname-component (x i case)
   (let ((v (aref (%coerce-to-pathname (%check-pathname-designator x)) i)))
     (if (eq case :common) (%pathname-common-case v) v)))
@@ -2844,6 +2853,7 @@
 ;;; --- file-write-date ---
 (defun file-write-date (x)
   "Return file modification time as universal time (seconds since 1900-01-01)."
+  (%check-not-wild x)
   (let ((path (%resolve-path (pathname x))))
     ;; Unix epoch (1970-01-01) to CL universal time (1900-01-01) offset:
     ;; 70 years * 365.25 days * 86400 sec ≈ 2208988800
@@ -2851,7 +2861,13 @@
       (if (= mtime 0) nil (+ mtime 2208988800)))))
 
 ;;; --- file-author ---
-(defun file-author (x) nil)
+(defun file-author (x) (%check-not-wild x) nil)
+
+(defun %check-not-wild (x)
+  "A wild pathname names no one file: FILE-ERROR (CLHS 20.1.2;
+   FILE-AUTHOR.ERROR.3-4, FILE-WRITE-DATE.ERROR.3-4)."
+  (when (and (or (pathnamep x) (stringp x)) (wild-pathname-p x))
+    (error 'file-error :pathname x)))
 
 ;;; --- directory ---
 ;;; Linux: open(O_DIRECTORY) + getdents64 (syscall 217) — read dirents

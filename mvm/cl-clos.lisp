@@ -6769,6 +6769,8 @@
      (EGF.5/.6).
    - :argument-precedence-order is applied to the gf's dispatch order
      (EGF.8)."
+  ;; an odd keyword list is a PROGRAM-ERROR (ENSURE-GENERIC-FUNCTION.ERROR.2)
+  (when (oddp (length args)) (%signal-program-error))
   (let ((ll (%egf-plist-get args "LAMBDA-LIST"))
         (apo (%egf-plist-get args "ARGUMENT-PRECEDENCE-ORDER"))
         (ll-given (%egf-plist-has-p args "LAMBDA-LIST")))
@@ -8115,6 +8117,18 @@
     (when (%mda-fp a) (%mda-set-fp b (%mda-fp a)))
     b))
 
+(defun %adjust-array-check-keys (args)
+  "ADJUST-ARRAY's keyword list: an odd length or, unless the FIRST
+   :ALLOW-OTHER-KEYS is true, an unknown keyword is a PROGRAM-ERROR
+   (CLHS 3.4.1.4; ADJUST-ARRAY.ERROR.3-5)."
+  (when (oddp (length args)) (%signal-program-error))
+  (unless (getf args :allow-other-keys)
+    (do ((p args (cddr p))) ((null p))
+      (unless (member (car p) '(:element-type :initial-element :initial-contents
+                                :fill-pointer :displaced-to :displaced-index-offset
+                                :allow-other-keys))
+        (%signal-program-error)))))
+
 (defun adjust-array (a new-size &rest args)
   "Return an array of NEW-SIZE with elements from A.
    When A is adjustable (outer (cons 8765432 ...)), we modify A in place so
@@ -8139,6 +8153,7 @@
   ;; is undisplaced, so it carries the :ADJUSTABLE mark in its offset slot.
   ;; SETQ + UNWIND-PROTECT for the re-entry flag, not a LET: a compiled LET
   ;; of a special is not a reliable dynamic binding in image code.
+  (unless *%bit-adjust-in-place* (%adjust-array-check-keys args))
   (when (and (%mda-p a) (%mda-bit-p a) (not *%bit-adjust-in-place*))
     (if (not (adjustable-array-p a))
         (setq a (%copy-bit-array a))

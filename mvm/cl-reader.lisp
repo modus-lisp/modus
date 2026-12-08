@@ -1880,6 +1880,10 @@
                      (car marker)
                      marker))
                (%reader-error "undefined sharp-label"))))
+        ;; # before whitespace is an error even under *READ-SUPPRESS* (CLHS
+        ;; 2.4.8.22; READ-SUPPRESS.ERROR.3)
+        ((or (= code 32) (= code 9) (= code 10) (= code 12) (= code 13))
+         (%reader-error "# followed by whitespace"))
         ;; #< — unreadable object error
         ((= code 60)  ; <
          (%reader-error "unreadable object"))

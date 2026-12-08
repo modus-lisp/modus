@@ -542,17 +542,26 @@
               (obj (cadr spec))
               (kw (cddr spec))
               (sv (gensym \"PPS\"))
-              (lv (gensym \"PPL\")))
-         `(let ((,sv (%resolve-output-stream ,sym)) (,lv ,obj))
+              (lv (gensym \"PPL\"))
+              (pv (gensym \"PPP\")) (xv (gensym \"PPX\")) (qv (gensym \"PPQ\"))
+              ;; a SUPPLIED :prefix / :suffix / :per-line-prefix must be a
+              ;; string, NIL included (PPRINT-LOGICAL-BLOCK.ERROR.1-3), and is
+              ;; checked before the block opens: %PP-END's own check came
+              ;; before it popped the block, so a bad suffix left the block
+              ;; context behind for every later PPRINT-POP
+              (chk (lambda (k) (if (member k kw) (list '%pp-check-supplied-string (getf kw k)) nil))))
+         `(let ((,sv (%resolve-output-stream ,sym)) (,lv ,obj)
+                (,pv ,(funcall chk :prefix)) (,xv ,(funcall chk :suffix))
+                (,qv ,(funcall chk :per-line-prefix)))
             (%pprint-lb-twice ,sv ,lv
               (lambda ()
                 (if (%pp-level-exceeded-p)
                     (write-string \"#\" ,sv)
                     (if (not (listp ,lv))
                         (write ,lv :stream ,sv)
-                        (let ((,sym (%pprint-lb-begin ,sv ,lv ,(getf kw :prefix) ,(getf kw :per-line-prefix))))
+                        (let ((,sym (%pprint-lb-begin ,sv ,lv ,pv ,qv)))
                           (unwind-protect (catch :%pp-tag (%pp-maybe-skip) ,@body)
-                            (%pprint-lb-end ,sym ,(getf kw :suffix))))))))
+                            (%pprint-lb-end ,sym ,xv)))))))
             nil)))"
 
     "(defmacro pprint-pop () '(%pprint-pop-fn))"

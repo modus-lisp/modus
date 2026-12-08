@@ -5631,7 +5631,11 @@
                  (if (and (%float-non-finite-p r)
                           (not (%float-non-finite-p (%any-to-float x))))
                      (error 'floating-point-overflow :operation 'exp :operands (list x))
-                     r))))))
+                     ;; ... and one whose exponential is below even the
+                     ;; denormals underflows, as SBCL traps it (EXP.ERROR.8-11)
+                     (if (and (floatp r) (zerop r))
+                         (error 'floating-point-underflow :operation 'exp :operands (list x))
+                         r)))))))
 
 ;; ABS — strict 1-arg.  (abs 0 0) / (abs 0 nil nil) → PROGRAM-ERROR.
 ;; Body copies the cl-eval.lisp impl (complex magnitude via sqrt; else

@@ -2152,6 +2152,38 @@
          (t nil))))
     (t nil)))
 
+(defun %vector-type-et-size (m)
+  "Element type and length (NIL: any) of vector type specifier M, or :UNKNOWN."
+  (cond ((member m '(vector simple-vector)) (values t nil))
+        ((member m '(bit-vector simple-bit-vector)) (values 'bit nil))
+        ((member m '(string simple-string base-string simple-base-string)) (values 'character nil))
+        ((and (consp m) (eq (car m) 'vector) (cdr m) (not (eq (cadr m) '*)))
+         (values (cadr m) (if (integerp (caddr m)) (caddr m) nil)))
+        ((and (consp m) (member (car m) '(simple-vector bit-vector simple-bit-vector string simple-string)))
+         (values (cond ((member (car m) '(simple-vector)) t)
+                       ((member (car m) '(bit-vector simple-bit-vector)) 'bit)
+                       (t 'character))
+                 (if (integerp (cadr m)) (cadr m) nil)))
+        (t :unknown)))
+
+(defun %or-seq-type-check (type len)
+  "An (OR ...) of vector types as a result type (MAP, MAKE-SEQUENCE,
+   CONCATENATE): members with different element types name no one sequence
+   type -- an ERROR (CLHS 17.2.1; MAP.ERROR.10, MAKE-SEQUENCE.ERROR.15,
+   CONCATENATE.ERROR.6) -- and when every member fixes a length, LEN must be
+   one of them (MAP.ERROR.11).  Anything else is left to the caller."
+  (when (and (consp type) (eq (car type) 'or) (cdr type))
+    (let ((ets nil) (sizes nil) (all-sized t))
+      (dolist (m (cdr type))
+        (multiple-value-bind (et sz) (%vector-type-et-size m)
+          (when (eq et :unknown) (return-from %or-seq-type-check nil))
+          (unless (member et ets :test #'equal) (setq ets (cons et ets)))
+          (if sz (setq sizes (cons sz sizes)) (setq all-sized nil))))
+      (when (cdr ets)
+        (error "~S does not name a single sequence type" type))
+      (when (and len all-sized (not (member len sizes)))
+        (error 'type-error :datum len :expected-type type)))))
+
 (defun make-sequence (type size &rest args)
   "Make a sequence of TYPE and SIZE.  Supports :initial-element.
    Accepts compound type forms like (VECTOR), (VECTOR *), (VECTOR T 5)
@@ -2161,6 +2193,7 @@
    pins a length (e.g. (VECTOR T 4)) and SIZE disagrees, the call
    must signal type-error.  Unrecognised non-sequence type names
    (SYMBOL, INTEGER, ...) likewise signal type-error."
+  (when (consp type) (%or-seq-type-check type size))
   (when (%bit-seq-type-p type)
     (return-from make-sequence
       (let ((p (member :initial-element args)))
@@ -2627,6 +2660,8 @@
    non-sequence designator (FIXNUM, SYMBOL, etc.), when a
    pinned-length compound spec doesn't match the produced length, or
    when any input is not a sequence."
+  (when (consp result-type)
+    (%or-seq-type-check result-type (let ((n 0)) (dolist (s seqs n) (setq n (+ n (length s)))))))
   (when (%bit-seq-type-p result-type)
     (return-from concatenate
       (let ((v (apply (function concatenate) 'vector seqs)))
@@ -4395,8 +4430,10 @@
     (loop
       (cond
         ((null cur) (return (if default (car default) nil)))
-        ((not (consp cur)) (error 'type-error :datum plist :expected-type 'list))
-        ((not (consp (cdr cur))) (error 'type-error :datum plist :expected-type 'list))
+        ;; the datum is the atom that ends the dotted plist: the plist
+        ;; itself IS of type LIST (upstream GETF.ERROR.4/5 check that)
+        ((not (consp cur)) (error 'type-error :datum cur :expected-type 'list))
+        ((not (consp (cdr cur))) (error 'type-error :datum (cdr cur) :expected-type 'list))
         ((eq (car cur) indicator) (return (cadr cur)))
         (t (setq cur (cddr cur)))))))
 

@@ -2117,6 +2117,11 @@
     (%signal-type-error x 'string))
   x)
 
+(defun %pp-check-supplied-string (x)
+  "X, a PPRINT-LOGICAL-BLOCK :PREFIX / :SUFFIX / :PER-LINE-PREFIX that was
+   supplied: a TYPE-ERROR unless it is a string (NIL is not one)."
+  (if (stringp x) x (%signal-type-error x 'string)))
+
 (defun %pp-list-arg-p (obj)
   "T if OBJ is a proper-or-dotted list (cons) or NIL — i.e. pprint-pop
    should iterate it.  A non-list object is written as-is by the block
@@ -2639,6 +2644,9 @@
   "Implement print-unreadable-object, as SBCL lays it out: \"#<\", the
    TYPE-OF (then a space), the body, \" {id}\" when asked, \">\".  So :TYPE T
    with no body is \"#<NULL >\" (PRINT-UNREADABLE-OBJECT.2)."
+  ;; nothing printed this way reads back (CLHS; PRINT-UNREADABLE-OBJECT.ERROR.1)
+  (when (symbol-value '*print-readably*)
+    (error 'print-not-readable :object obj))
   (let ((s (%resolve-output-stream stream)))
     (%print-char 35 s)  ; #
     (%print-char 60 s)  ; <
@@ -3601,7 +3609,7 @@
       (if (/= (%prim-aref control pos) 126)
           (setq pos (+ pos 1))
           ;; ~ — scan past params/modifiers to the directive char.
-          (let ((p (+ pos 1)) (dch nil))
+          (let ((p (+ pos 1)) (dch nil) (colon nil))
             (loop
               (when (>= p end) (return nil))
               (let ((c (%prim-aref control p)))
@@ -3613,12 +3621,16 @@
                        (= c 45) (= c 44)
                        (= c 118) (= c 86)
                        (= c 35) (= c 58) (= c 64))
+                   (when (= c 58) (setq colon t))
                    (setq p (+ p 1)))
                   (t (setq dch c) (return nil)))))
             (cond
               ((null dch) (setq pos end))
               ;; ~W / ~_ / ~I — the prohibited directives.
               ((or (= dch 87) (= dch 119) (= dch 95) (= dch 73) (= dch 105))
+               (setq found t))
+              ;; ~:T, the pretty tab, likewise (FORMAT.JUSTIFY.ERROR.:T.1-3)
+              ((and colon (or (= dch 84) (= dch 116)))
                (setq found t))
               ;; Skip past nested ~<...~> so an inner directive is ignored.
               ((= dch 60)
@@ -6221,8 +6233,10 @@
 
 (defun %ppd-table-p (x) (and (consp x) (eq (car x) :%ppd-table)))
 
-(defun copy-pprint-dispatch (&optional (table *print-pprint-dispatch*))
+(defun copy-pprint-dispatch (&optional (table *print-pprint-dispatch* table-p))
   "A fresh table with TABLE's entries; NIL means the initial table."
+  (when (and table-p table (not (%ppd-table-p table)))
+    (%signal-type-error table '(or null (satisfies %ppd-table-p))))
   (cons :%ppd-table
         (if (%ppd-table-p table)
             (mapcar (lambda (e) (copy-list e)) (cdr table))
@@ -6232,6 +6246,7 @@
                                                  (table *print-pprint-dispatch*))
   "Make FUNCTION (a function designator, or NIL to remove the entry) print
    objects of TYPE-SPEC in TABLE at PRIORITY.  Returns NIL."
+  (unless (realp priority) (%signal-type-error priority 'real))
   (unless (%ppd-table-p table)
     ;; The initial table is not to be modified; give the current binding a
     ;; table of its own rather than signal.

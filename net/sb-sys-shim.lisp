@@ -101,6 +101,17 @@
            "WITH-LOCKED-HASH-TABLE" "HASH-TABLE-SYNCHRONIZED-P" "POSIX-ENVIRON"
            "*GC-RUN-TIME*" "BYTES-CONSED-BETWEEN-GCS" "*AFTER-GC-HOOKS*"))
 
+;;; EXIT and QUIT are MODUS's (lib/cli-toplevel.lisp exports them at startup, so
+;;; `(exit)' works in CL-USER without installing this file): SB-EXT re-exports
+;;; those symbols rather than its own, so a package using MODUS and SB-EXT has
+;;; no conflict, and SB-EXT:EXIT below defines the one symbol.
+(dolist (n (list "EXIT" "QUIT"))
+  (let ((ms (find-symbol n "MODUS")) (es (find-symbol n "SB-EXT")))
+    (when (and ms (not (eq ms es)))
+      (when es (unintern es "SB-EXT"))
+      (import ms "SB-EXT")
+      (export ms "SB-EXT"))))
+
 ;;; SB-UNICODE: the one name shuttle's regular expressions use (\p{...}).
 (defpackage "SB-UNICODE"
   (:use)

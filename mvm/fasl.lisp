@@ -727,7 +727,67 @@
   (let ((t0 (get-internal-real-time)))
     (prog1 (%fasl-open-1 text) (%fasl-time :open t0))))
 
+;;; ------------------------------------------------------------------
+;;; PORTABLE RECORDS: a file's record carried by a pea (lib/pea.lisp) rather
+;;; than found by key.  The key above names a build; a pea's bytecode layer
+;;; names a CLASS instead -- FASL-PORTABLE-CLASS, every value the compiler
+;;; injects into a compilation (WIDTH-CONSTANTS-SOURCE: fixnum width, tags,
+;;; byte order, soft float, W32, tail calls, the multiple-value slots) plus
+;;; the layout values bytecode inlines (the runtime-data region's delta, the
+;;; dynamic-binding block) and the codegen switches that change bytecode.
+;;; Two images with the same class compile a file to the same bytes: measured
+;;; 2026-12-08, hosted arm32, i386, riscv32 and m68k, and a bare versatilepb
+;;; arm32 board, byte-identical on json-simple and natrium's SHA-256/ChaCha20.
+;;;
+;;; *FASL-SUPPLIED* (TEXT-HASH . ENTRIES): the next %FASL-OPEN of a text with
+;;;   that hash replays ENTRIES, whatever the key and the cache say.
+;;; *FASL-CAPTURE* (LIST NIL): every record made while it is set is pushed onto
+;;;   its CAR as (TEXT-HASH . ENTRIES), and a cached record is not used -- the
+;;;   file is compiled, so what is captured is this image's own compile.
+;;; ------------------------------------------------------------------
+
+(defvar *fasl-supplied* nil)
+(defvar *fasl-capture* nil)
+
+(defun %fasl-portable-abi ()
+  "The portable record format and the runtime conventions it inlines that the
+   class does not list (the name hash, the opcode set and its encoding, the
+   fixed runtime-data slot map).  Changed BY HAND when one of them changes."
+  1)
+
+(defun fasl-portable-class ()
+  "This image's bytecode class: a pea's bytecode layer runs here only if its
+   class is EQUAL to this."
+  (flet ((v (thunk) (ignore-errors (funcall thunk))))
+    (list :abi (%fasl-portable-abi)
+          :fixnum-bits (v (lambda () (ct-fixnum-bits)))
+          :big-endian (v (lambda () (ct-target-big-endian)))
+          :soft-float (v (lambda () (ct-target-soft-float)))
+          :w32 (if (v (lambda () (ct-w32-capable-p))) 1 0)
+          :tail-calls (if (v (lambda () (ct-tail-calls-p))) 1 0)
+          :tags (list (v (lambda () (ct-tag-cons))) (v (lambda () (ct-tag-function)))
+                      (v (lambda () (ct-tag-object))) (v (lambda () (ct-tag-immediate)))
+                      (v (lambda () (ct-tag-forward))) (v (lambda () (ct-t-value)))
+                      (v (lambda () (ct-nil-value))))
+          :mv (list (v (lambda () (ct-mv-count-addr))) (v (lambda () (ct-mv-values-addr))))
+          :conv-delta (let ((d (v (lambda () *conv-delta*)))) (if (integerp d) d 0))
+          :main-dynb (v (lambda () (%main-dynb-base)))
+          :safepoints (if (and (boundp (quote *park-safepoints*)) (symbol-value (quote *park-safepoints*))) 1 0)
+          :ir-alloc (if (equal (v (lambda () (%ira-env "MODUS_IR_ALLOC"))) "1") 1 0)
+          :imm-ops (if (v (lambda () (%ir-imm-ops-p))) 1 0))))
+
 (defun %fasl-open-1 (text)
+  (let ((sup *fasl-supplied*))
+    (when sup
+      (setq *fasl-supplied* nil)
+      (when (and (stringp text) (not *fasl-suspended*) (%mvm-on-main-thread-p)
+                 (not *static-build-p*)
+                 (equal (car sup) (%fasl-hash-string text)))
+        (%fasl-stat 0)
+        (return-from %fasl-open-1 (list :replay (car sup) text 0 nil (cdr sup) t)))))
+  (when (and *fasl-capture* (stringp text) (%fasl-active-p))
+    (%fasl-stat 1)
+    (return-from %fasl-open-1 (list :record (%fasl-key text) text 0 nil nil t)))
   (let ((mode (%fasl-mode)))
     (when (and (stringp text) (%fasl-active-p))
       (let* ((t0 (get-internal-real-time))
@@ -844,6 +904,9 @@
             (format *error-output* "~&FASL-VERIFY ~a: ~d same, ~d differ, ~d vs ~d forms~%"
                     (nth 1 fx) same diff (length entries) (length (nth 5 fx)))))
         (dolist (e entries) (if (nth 2 e) (%fasl-stat 2) (%fasl-stat 3)))
+        (when (consp *fasl-capture*)
+          (setf (car *fasl-capture*)
+                (cons (cons (%fasl-hash-string (nth 2 fx)) entries) (car *fasl-capture*))))
         (let* ((t0 (get-internal-real-time))
                (b (prog1 (%fasl-encode (list :modus-fasl 1 (nth 1 fx) entries)) (%fasl-time :close-encode t0)))
                (t1 (get-internal-real-time)))

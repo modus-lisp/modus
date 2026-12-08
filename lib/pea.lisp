@@ -635,3 +635,124 @@
               (and (not (eq (getf l :kind) :source))
                    (member l (pea-usable-layers pea) :test #'eq))))
     pea))
+
+;;; ------------------------------------------------------------------
+;;; The "mvm" format: MVM bytecode records (mvm/fasl.lisp, PORTABLE RECORDS).
+;;;
+;;; A layer is one bytecode CLASS (FASL-PORTABLE-CLASS: the compiler's target
+;;; constants, the layout values bytecode inlines, the codegen switches), and
+;;; is used only by an image whose class is EQUAL -- whatever its CPU: hosted
+;;; arm32, i386, riscv32 and m68k, and bare arm32 boards, compile to the same
+;;; bytes.  A file's entry is the record of loading it: per toplevel form a
+;;; module or the form's source span, replayed by the image's own loader.
+;;;
+;;; READ-TIME DEPENDENCE.  The record is what the WRITER read.  A file that
+;;; asks the reader about the image (#+ / #-) or runs code while reading (#.)
+;;; carries the writer's *FEATURES*, and loads from its record only where
+;;; *FEATURES* are the same; elsewhere from source.
+;;; ------------------------------------------------------------------
+
+(defun %pea-int (name)
+  "The modus runtime's NAME (they live in MODUS-INT), or NIL off modus."
+  (and (find-package "MODUS-INT") (find-symbol name "MODUS-INT")))
+
+(defun %pea-int-call (name &rest args)
+  (let ((s (%pea-int name)))
+    (unless (and s (fboundp s)) (error "pea: this image has no ~a" name))
+    (apply s args)))
+
+(defun pea-image-class ()
+  "This image's MVM bytecode class, or NIL off modus."
+  (let ((s (%pea-int "FASL-PORTABLE-CLASS")))
+    (and s (fboundp s) (funcall s))))
+
+(defun %pea-feature-names ()
+  (sort (mapcar (lambda (f) (if (symbolp f) (symbol-name f) (princ-to-string f))) *features*)
+        #'string<))
+
+(defun %pea-read-time-dependent-p (text)
+  (or (search "#+" text) (search "#-" text) (search "#." text)))
+
+(defun %pea-class-tag (class)
+  "A short, readable layer root for CLASS: word size, byte order, float,
+   W32, and a hash of the whole class."
+  (format nil "mvm/~d~a~a~a-~a/"
+          (or (getf class :fixnum-bits) 0)
+          (if (eql (getf class :big-endian) 1) "be" "le")
+          (if (eql (getf class :soft-float) 1) "-sf" "")
+          (if (eql (getf class :w32) 1) "-w32" "")
+          (subseq (let ((st (%pea-hash-state)))
+                    (%pea-hash-hex (%pea-hash-update st (%pea-octets-of-string
+                                                         (with-output-to-string (o) (%pea-print class o))))))
+                  0 8)))
+
+(defun %pea-mvm-accept (layer)
+  (let ((here (pea-image-class)))
+    (and here (equal (getf layer :class) here))))
+
+(defun %pea-slurp-text (path)
+  (%pea-int-call "%IT-SLURP-TEXT" path))
+
+(defun %pea-eval-source (text tag)
+  "Load TEXT the way the ASDF interface loads a component file, read errors
+   included."
+  (let ((before (%pea-int-call "%IT-READ-ERRORS")))
+    (%pea-int-call "%IT-EVAL-SOURCE" text tag)
+    (unless (= before (%pea-int-call "%IT-READ-ERRORS"))
+      (error "pea: a form in ~a could not be read (the reader error is printed above)" tag))))
+
+(defun %pea-mvm-load (octets path layer)
+  (let* ((rec (%pea-int-call "%FASL-DECODE" octets))
+         (supplied (%pea-int "*FASL-SUPPLIED*")))
+    (unless (and (consp rec) (eq (first rec) :pea-mvm) (eql (second rec) 1))
+      (error "pea: ~a: not an mvm record" path))
+    (destructuring-bind (hash entries read-time-dependent) (cddr rec)
+      (when (and read-time-dependent
+                 (not (equal (getf layer :features) (%pea-feature-names))))
+        (return-from %pea-mvm-load nil))
+      (let ((text (%pea-slurp-text path)))
+        ;; the record is of THIS text, or the loader ignores it and reads source
+        (setf (symbol-value supplied) (cons hash entries))
+        (unwind-protect (%pea-eval-source text path)
+          (setf (symbol-value supplied) nil))
+        t))))
+
+(pea-define-format "mvm" :rank 10 :accept '%pea-mvm-accept :load '%pea-mvm-load)
+
+(defun pea-mvm-layer (root systems)
+  "Load SYSTEMS (fresh: not yet loaded in this image) from the library at
+   ROOT, capturing each component file's record, and return the bytecode
+   layer for this image's class, as PEA-BUILD's :LAYERS takes it.  Run it in
+   an image of the class the layer is for."
+  (let* ((rootd (%pea-dirstring (namestring (truename root))))
+         (class (or (pea-image-class) (error "pea-mvm-layer: not a modus image")))
+         (capture (%pea-int "*FASL-CAPTURE*"))
+         (hook (%pea-asdf-symbol "*%FILE-LOADER*"))
+         (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
+         (files nil) (sensitive nil)
+         (saved (symbol-value hook)))
+    (setf (symbol-value reg) (cons rootd (symbol-value reg)))
+    (setf (symbol-value hook)
+          (lambda (path)
+            (let ((rel (%pea-relative path rootd)))
+              (when rel
+                (let* ((text (%pea-slurp-text path))
+                       (hash (%pea-int-call "%FASL-HASH-STRING" text))
+                       (cell (list nil)))
+                  (setf (symbol-value capture) cell)
+                  (unwind-protect (%pea-eval-source text path)
+                    (setf (symbol-value capture) nil))
+                  (let ((rec (assoc hash (car cell) :test #'equal))
+                        (rtd (and (%pea-read-time-dependent-p text) t)))
+                    (unless rec (error "pea-mvm-layer: ~a was not recorded (is the FASL cache off?)" rel))
+                    (when rtd (setq sensitive t))
+                    (push (cons rel (%pea-int-call "%FASL-ENCODE"
+                                                   (list :pea-mvm 1 hash (cdr rec) rtd)))
+                          files))
+                  t)))))
+    (unwind-protect
+         (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
+      (setf (symbol-value hook) saved))
+    (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class)
+                  (and sensitive (list :features (%pea-feature-names))))
+          (nreverse files))))

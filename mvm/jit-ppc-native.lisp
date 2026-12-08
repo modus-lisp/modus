@@ -368,6 +368,35 @@
                          (setq pc npc))))))))
     (if bad nil (nreverse out))))
 
+(defconstant +nppc-pool-slots+ 16
+  "Veneer slots in a module's own pool: one per far target (the collector and
+   the handler stubs: three today).")
+
+(defun %nppc-maybe-pool (buf base)
+  "A module that may lie beyond a `bl''s +-32 MB from the routines it calls at
+   the image's end (*NPPC-EXPORTS*) gets a small veneer pool of its own at the
+   front, so PPC-FIXUP-LABELS sends those branches through a slot (translate-ppc,
+   VENEER POOLS) instead of refusing the module.  The area starts within reach,
+   but a 35 MB image puts its end out of it: on a PowerBook (2026-12-08) every
+   module translated past #x034D9BA4 -- the last 73 loaded, closures and
+   handler-cases among them -- failed with \"no veneer pool within reach\" and
+   stayed interpreted (a sound closure: 1.35 ms a sample).  T when one was
+   emitted."
+  (let ((low nil))
+    (dotimes (i (length *nppc-exports*))
+      (let ((a (aref *nppc-exports* i)))
+        (when (and a (or (null low) (< a low))) (setq low a))))
+    ;; 16 MB of slack for the module itself: a module is far smaller
+    (when (and low (> (- (+ base #x01000000) low)
+                      (- (ash 1 25) (* 4 +ppc-pool-slots+ +ppc-veneer-words+))))
+      (let ((n (* +nppc-pool-slots+ +ppc-veneer-words+)))
+        (ppc-emit-word buf (logior (ash 18 26) (* 4 (1+ n))))       ; b over the pool
+        (let ((first (ppc-buffer-word-count buf)))
+          (dotimes (i n) (ppc-emit-word buf #x7FE00008))            ; tw 31,0,0
+          (push (list first +nppc-pool-slots+ (make-hash-table :test (quote eql)) 0)
+                (ppc-buffer-pools buf))))
+      t)))
+
 (defun %nppc-translate-1 (m with-thunk long)
   (setq *nppc-why* nil)
   (let* ((bc (first m)) (ft-list (third m)) (fn-table (fourth m)) (rt (fifth m))
@@ -394,7 +423,8 @@
              (*ppc-long-branch-pcs* long)
              (*ppc-branch14-sites* (make-hash-table))
              (*ppc-branch14-overflow* nil)
-             (entries (%nppc-emit-module buf base bc fns fn-table rt)))
+             (entries (progn (%nppc-maybe-pool buf base)
+                             (%nppc-emit-module buf base bc fns fn-table rt))))
         (when (and entries *ppc-unimpl-opcodes*)
           (setq *nppc-why* (list :unimplemented *ppc-unimpl-opcodes*) entries nil))
         (when entries

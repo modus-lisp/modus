@@ -248,6 +248,16 @@
 (defvar *mac-control* nil)
 (defvar *mac-events* nil "Pending events, oldest first: (:pointer mask x y) or (:key down keysym).")
 
+(defvar *mac-mouse-accel* '((2 . 1) (5 . 2) (10 . 3) (nil . 4))
+  "Pointer acceleration: (LIMIT . FACTOR) pairs -- a report whose larger delta is at
+   most LIMIT counts FACTOR times; NIL, no limit.  The ADB trackpad's raw counts
+   moved the pointer 1:1, slow across a 1024-pixel screen; Mac OS accelerates too.")
+
+(defun mac-mouse-accel (d other)
+  "Delta D, of a report whose other delta is OTHER, as *MAC-MOUSE-ACCEL* scales it."
+  (let ((m (max (abs d) (abs other))))
+    (* d (or (cdr (find-if (lambda (p) (or (null (car p)) (<= m (car p)))) *mac-mouse-accel*)) 1))))
+
 (defun %adb7 (b) (let ((v (logand b #x7F))) (if (>= v 64) (- v 128) v)))
 
 ;; ADB key code -> (keysym shifted-keysym), US layout
@@ -300,7 +310,8 @@
              ;; byte 0 bit 7 clear: button 1 down; byte 1 bit 7 clear: button 2
              ;; (a two-button ADB mouse, QEMU's).  glass.wm's mask: bit 0 left,
              ;; bit 2 right.  A one-button Mac's right click is Control-click.
-             (let* ((dy (%adb7 (first data))) (dx (%adb7 (second data)))
+             (let* ((dy (mac-mouse-accel (%adb7 (first data)) (%adb7 (second data))))
+                    (dx (mac-mouse-accel (%adb7 (second data)) (%adb7 (first data))))
                     (b1 (not (logtest (first data) #x80)))
                     (b2 (not (logtest (second data) #x80)))
                     (mask (cond ((and b1 *mac-control*) 4)

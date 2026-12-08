@@ -14,7 +14,8 @@ holds the build), so the image records them itself, once, under QEMU:
      of the sources, and every boot of IMAGE replays instead of compiling.
 
 Rebuild IMAGE and the fasls must be recorded again (their keys will not match:
-they are skipped, and the boot compiles, as before).  Needs ppcmac-disk.lisp's
+they are skipped, and the boot compiles, as before); a record run removes the
+fasls in FASLDIR it did not record.  Needs ppcmac-disk.lisp's
 environment (CRAM, FS_APPLE) and qemu-system-ppc; macrun.py does the boot.
 """
 import os, re, subprocess, sys, tempfile
@@ -38,7 +39,7 @@ def main():
     subprocess.run(['sbcl', '--script', disk_lisp, image, rec_disk, '--payload', rec_list, '--fasl-record'], check=True)
     subprocess.run([sys.executable, os.path.join(here, 'macrun.py'), rec_disk, script, '--log', log], check=True)
     text = open(log, encoding='latin-1').read()
-    n = 0
+    n, keep = 0, set()
     for m in re.finditer(r'FASL (\S+) (\d+)\n(.*?)\nFASL-END', text, re.S):
         key, length, hexs = m.group(1), int(m.group(2)), re.sub(r'\s', '', m.group(3))
         data = bytes.fromhex(hexs)
@@ -47,8 +48,14 @@ def main():
             continue
         with open(os.path.join(fdir, key + '.mfasl'), 'wb') as f:
             f.write(data)
+        keep.add(key + '.mfasl')
         n += 1
-    print(f'fasl-record: {n} fasls in {fdir}')
+    # A fasl another build recorded can never replay here (its key holds that
+    # build), but ppcmac-disk.lisp packs every one in FASLDIR: rebuild after
+    # rebuild they outgrew the payload's 24 MB.  Only this image's stay.
+    stale = [f for f in os.listdir(fdir) if f.endswith('.mfasl') and f not in keep] if n else []
+    for f in stale: os.remove(os.path.join(fdir, f))
+    print(f'fasl-record: {n} fasls in {fdir}' + (f' ({len(stale)} stale removed)' if stale else ''))
     extra = ['--elf-out', sys.argv[sys.argv.index('--elf-out') + 1]] if '--elf-out' in sys.argv else []
     if '--compress' in sys.argv: extra.append('--compress')
     subprocess.run(['sbcl', '--script', disk_lisp, image, out, '--payload', payload, '--fasls', fdir] + extra, check=True)

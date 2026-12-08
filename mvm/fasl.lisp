@@ -724,8 +724,53 @@
 
 (defun %fasl-open (text)
   "Begin loading TEXT.  NIL when the cache is off (then the caller loads as before)."
+  (%gray-streams-for-text text)
   (let ((t0 (get-internal-real-time)))
     (prog1 (%fasl-open-1 text) (%fasl-time :open t0))))
+
+;;; GRAY STREAMS ON DEMAND, BY WHAT A FILE SAYS.  The shim (net/sb-gray-shim.lisp)
+;;; is installed by CL-USER::%ENSURE-GRAY-STREAMS, which the hosted CLI publishes.
+;;; ASDF:LOAD-SYSTEM used to call it before every system, so the first load of
+;;; ANY library paid for the shim's ~90 CLOS definitions: on hosted arm32 that was
+;;; most of json-simple's cached load (1.9 s of its replay under qemu), a library
+;;; that never touches a Gray stream.  A file that defines or uses one names the
+;;; protocol -- a FUNDAMENTAL-* class, the GRAY-STREAMS / SB-GRAY package -- or
+;;; uses a library that did, and that library's load installed it.  So each file
+;;; LOAD and the ASDF loader open is checked here, before its first form: between
+;;; files, as the old LOAD-SYSTEM call was.  Text with none of the words costs a scan.
+(defvar *%gray-checking* nil)
+
+(defun %ci-at-p (text i needle)
+  "Does NEEDLE (lower case) occur in TEXT at I, ignoring case?"
+  (let ((n (length needle)))
+    (and (<= (+ i n) (length text))
+         (let ((k 0))
+           (loop
+             (when (>= k n) (return t))
+             (unless (char= (char-downcase (char text (+ i k))) (char needle k)) (return nil))
+             (setq k (+ k 1)))))))
+
+(defun %text-names-gray-p (text)
+  (let ((n (length text)) (i 0))
+    (loop
+      (when (>= i n) (return nil))
+      (let ((c (char text i)))
+        (when (or (char= c #\f) (char= c #\F) (char= c #\g) (char= c #\G) (char= c #\s) (char= c #\S))
+          (when (or (%ci-at-p text i "fundamental-") (%ci-at-p text i "gray-stream")
+                    (%ci-at-p text i "sb-gray"))
+            (return t))))
+      (setq i (+ i 1)))))
+
+(defun %gray-streams-for-text (text)
+  ;; Not for the image's own surface source: genera-compat DEFINES the
+  ;; GRAY-STREAMS package, and the SB shims name it.  Those load as kernel
+  ;; source (read in MODUS-INT) or as deferred installs (cache suspended).
+  (when (and (stringp text) (not *%gray-checking*) (not *fasl-suspended*)
+             (not (eq *package* (find-package "MODUS-INT"))))
+    (let ((f (find-symbol "%ENSURE-GRAY-STREAMS" "COMMON-LISP-USER")))
+      (when (and f (fboundp f) (%text-names-gray-p text))
+        (setq *%gray-checking* t)
+        (unwind-protect (funcall f) (setq *%gray-checking* nil))))))
 
 ;;; ------------------------------------------------------------------
 ;;; PORTABLE RECORDS: a file's record carried by a pea (lib/pea.lisp) rather

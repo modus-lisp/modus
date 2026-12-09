@@ -3870,11 +3870,14 @@
   "T iff X is a real number (integer, float, or rational).  Explicitly
    rejects complex numbers — modus's %complex-p check first since
    the underlying #C(1 2) is a 3-slot array sharing subtag #x32 with
-   2-slot modus rational-form floats."
+   2-slot modus rational-form floats.  A fixnum and a boxed float (subtags
+   #x60, #x64..#x66) are never that array, so they are answered first: every
+   checked comparison (%REAL-ARG) asks this of both operands."
   (cond
+    ((fixnump x) t)
+    ((floatp-impl x) t)
     ((%complex-p x) nil)
     ((integerp x) t)
-    ((floatp-impl x) t)
     ((ratiop x) t)
     (t nil)))
 

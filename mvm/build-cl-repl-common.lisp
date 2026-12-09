@@ -5430,6 +5430,7 @@
   (cl-user::mvm-load "boot/boot-linux-arm32.lisp")
   (cl-user::mvm-load "boot/boot-arm32-cl.lisp")
   (cl-user::mvm-load "boot/boot-arm32-palm-loader.lisp")
+  (cl-user::mvm-load "boot/boot-arm32-palm-prc.lisp")
   ;; the crypto-only build's fixed state block (*CRYPTO-ONLY-SOURCE*): the boot
   ;; stub backs it with RAM (64 KB: crypto touches E1000-STATE-BASE + #x5D0 at
   ;; most, FE-SCRATCH-BASE is + #x900)
@@ -6318,7 +6319,20 @@
                                      :if-exists :supersede)
              (write-sequence (coerce bytes '(vector (unsigned-byte 8))) o))
            (format t "~&;; palmte2 second stage: ~A (~D bytes; Cocoboot's kernel, MODUS.BIN on ~
-                      the card's root)~%" loader (length bytes)))))
+                      the card's root)~%" loader (length bytes))
+           ;; ... and the Palm OS application that starts it without Cocoboot: OUT.prc, and its
+           ;; ARM part under QEMU: OUT.prc-test (boot-arm32-palm-prc.lisp)
+           (let* ((arm (funcall (intern "PALMTE2-PRC-ARM-BYTES" "MODUS.MVM") bytes))
+                  (files (list (cons ".prc" (funcall (intern "PALMTE2-PRC-BYTES" "MODUS.MVM") arm))
+                               (cons ".prc-test"
+                                     (funcall (intern "PALMTE2-PRC-HARNESS-BYTES" "MODUS.MVM") arm)))))
+             (loop for (suffix . data) in files
+                   do (with-open-file (o (concatenate 'string (namestring path) suffix)
+                                         :direction :output :element-type '(unsigned-byte 8)
+                                         :if-exists :supersede)
+                        (write-sequence (coerce data '(vector (unsigned-byte 8))) o)))
+             (format t "~&;; palmte2 application: ~A.prc (~D bytes; install it with a HotSync)~%"
+                     (namestring path) (length (cdr (first files))))))))
       (cl-user::*cl-repl-virt-p*
         ;; ---- QEMU virt (fixpoint MMU) ----------------------------------
         ;; Image loads at VA 0x80000 and grows UP; the stack grows DOWN from

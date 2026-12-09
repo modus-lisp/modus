@@ -16,6 +16,7 @@
 
 (defvar *xp-path* (format nil "/tmp/modus-prof-test-~d.samples" (get-universal-time)))
 (defvar *xp-thread-path* (format nil "/tmp/modus-prof-test-~d-thread.samples" (get-universal-time)))
+(defvar *xp-wall-path* (format nil "/tmp/modus-prof-test-~d-wall.samples" (get-universal-time)))
 (defvar *xp-arch-code* (if (member :arm64 *features*) 2 1))
 (defvar *sink* 0)
 (defun xp-spin-heavy (n) (let ((s 0)) (dotimes (i (* 3 n) s) (setq s (logxor s (* i 7))))))
@@ -100,7 +101,17 @@
          (> (count "XP-SPIN-HEAVY" recs :key (lambda (x) (name-of (second x))) :test #'equal)
             (* 1/2 (length recs)))))
 
-(dolist (p (list *xp-path* *xp-thread-path*))
+;;; :WALL T -- real time: a thread asleep for a second is still sampled, where its CPU clock
+;;; would not have moved.
+(modus-int::prof-start *xp-wall-path* :usec 4000 :thread t :wall t)
+(sleep 1)
+(modus-int::prof-stop)
+(let* ((r (read-records *xp-wall-path*))
+       (recs (third r)))
+  (check (format nil ":WALL T samples a sleeping thread (~d samples in a second's sleep)" (length recs))
+         (and (first r) (>= (length recs) 50))))
+
+(dolist (p (list *xp-path* *xp-thread-path* *xp-wall-path*))
   (ignore-errors (delete-file p))
   (ignore-errors (delete-file (concatenate 'string p ".jitmap"))))
 (format t "~&~:[~d FAILED~;ALL PASS~]~%" (zerop *fails*) *fails*)

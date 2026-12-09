@@ -431,7 +431,7 @@
    goes to the expansion branch of %E2-SCAN-PERSIST, which sees the real definitions."
   (and (symbolp head)
        (string-equal (symbol-name head) "DEFUN")
-       (or (eq (symbol-package head) (find-package "COMMON-LISP"))
+       (or (eq (symbol-package head) (%cl-package))
            (not (macro-function head)))))
 
 (defun %e2-scan-persist (f acc depth)

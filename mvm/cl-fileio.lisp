@@ -252,6 +252,13 @@
    LOAD -- hung there, while qemu-i386 answered -ENOSYS and hid it."
   0)
 
+(declaim (overridable %u8-vector-data-offset))
+(defun %u8-vector-data-offset ()
+  "Bytes from (%VAL->WORD V) to element 0 of a (UNSIGNED-BYTE 8) vector V: 7 on
+   x86-64 and aarch64.  Each other CLI's arch slot overrides it (-5 on the 32-bit
+   arches, -1 on riscv64), measured by finding AREF's bytes through MEM-REF."
+  7)
+
 (declaim (overridable %sys-read-raw))
 (defun %sys-read-raw (fd buf-addr count)
   "Read COUNT bytes from FD into buf at BUF-ADDR. Returns bytes read or negative.
@@ -1309,7 +1316,7 @@
         (%fs-oflush stream)
         (loop
           (when (>= i end) (return nil))
-          (let ((n (syscall3 (%sys-read-nr) fd (+ (%val->word seq) 7 i) (min 1048576 (- end i)))))
+          (let ((n (syscall3 (%sys-read-nr) fd (+ (%val->word seq) (%u8-vector-data-offset) i) (min 1048576 (- end i)))))
             (cond ((= n -4))                                   ; EINTR: again
                   ((<= n 0) (return nil))
                   (t (setq i (+ i n))

@@ -182,6 +182,7 @@
 ;; getcwd(2) is syscall 17 here (cl-fileio's %sys-getcwd asks this).
 (defun %sys-getcwd-nr () 17)
 (defun %sys-read-nr () 63)
+(defun %u8-vector-data-offset () -1)
 (defun %sys-read-raw (fd buf-addr count) (syscall3 63 fd buf-addr count))
 (defun %sys-write-raw (fd buf-addr count) (syscall3 64 fd buf-addr count))
 (defun %sys-lseek (fd offset whence) (syscall3 62 fd offset whence))

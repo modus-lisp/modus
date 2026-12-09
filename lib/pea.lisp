@@ -792,8 +792,146 @@
   "This image's MVM bytecode class, or NIL off modus.  PORTABLE: the class of
    its portable-shape code (what PEA-MVM-LAYER makes), which does not name the
    FPU or the byte order; NIL: of its own code."
-  (let ((s (%pea-int "FASL-PORTABLE-CLASS")))
-    (and s (fboundp s) (funcall s portable))))
+  (let* ((s (%pea-int "FASL-PORTABLE-CLASS"))
+         (class (and s (fboundp s) (funcall s portable))))
+    (and class
+         (if portable
+             (append class (list :codegen (%pea-codegen-fingerprint)))
+             class))))
+
+;;; IMPLICIT VERSIONING.  A record is this compiler's output, and the code it
+;;; holds leans on conventions no class entry names: how DEFSTRUCT's
+;;; constructor, SETF, LOOP or HANDLER-CASE expand, inlined into the CALLERS a
+;;; record replays while the definitions themselves are read from source.
+;;; Main's 3cc16ae6 moved a slot initform from a symbol's value to a function
+;;; of it: a pea written before it replayed on a base after it, and every
+;;; replayed constructor call read an unbound variable.  So the class carries
+;;; a hash of what this image's compiler makes of a fixed probe text, in the
+;;; portable shape: a base whose compiler emits the same code for it keeps
+;;; the class (a driver, the GC, the runtime can change freely), and one
+;;; whose compiler moved declines the old layer, which then reads source.
+;;; Not a build hash, and it sees only what the probe exercises: extend the
+;;; probe when a convention it misses breaks a pea; %FASL-PORTABLE-ABI stays
+;;; for deliberate breaks.
+
+(defun %pea-codegen-probe-text ()
+  "The probe: a file of the forms whose expansions callers inline."
+  "(in-package \"%PEA-CODEGEN-PROBE\")
+(defvar *v* 0)
+(defparameter *p* (list 1 2 3))
+(defconstant +k+ 7)
+(defstruct (pt (:constructor make-pt (x &optional (y (* x 2)))))
+  (x 0 :type fixnum) (y 0) (tag (list :a *v*)) (vec (make-array 4 :initial-element 0)))
+(defstruct (pt3 (:include pt) (:copier nil)) (z (cons 1 2) :read-only t))
+(defstruct (bw (:constructor %make-bw))
+  (out (make-array 4 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)) (acc 0))
+(defstruct kw (a (list 1)) (b 2))
+(defun fresh () (list (%make-bw) (make-kw) (make-kw :b 3) (make-pt3)))
+(defun use-pt (a) (let ((p (make-pt a)) (q (make-pt3 :x 1)))
+  (incf (pt-x p)) (push a (pt-tag p)) (setf (aref (pt-vec p) 1) (pt3-z q))
+  (values (pt-p q) (copy-pt p) (pt-y p))))
+(declaim (inline twice))
+(defun twice (x) (* 2 x))
+(defun calls (x &optional (o 1) &rest r &key (k +k+) &allow-other-keys)
+  (list (twice x) o r k (funcall #'twice o) (apply #'+ x r)))
+(defun places (h l v)
+  (setf (gethash :a h) 1) (incf (gethash :b h 0)) (push 1 (getf l :p)) (pop (cdr l))
+  (rotatef (svref v 0) (svref v 1)) (shiftf (car l) 2) (decf *v* 3) l)
+(defun loops (l)
+  (loop for x in l for i from 0 when (oddp x) collect (* x i) into odd
+        else sum x into even finally (return (values odd even)))
+  (loop for (a . b) on l by #'cddr maximize a)
+  (loop for k being the hash-keys of (make-hash-table) using (hash-value v) count v)
+  (dotimes (i 3) (dolist (x l) (when (eql x i) (return)))) (do ((i 0 (1+ i))) ((> i 2) i)))
+(defun control (f)
+  (handler-case (funcall f) (type-error (e) (list :te e)) (error () :err) (:no-error (v) v))
+  (handler-bind ((warning #'muffle-warning)) (warn \"w\"))
+  (restart-case (funcall f) (use (v) v))
+  (catch :t (unwind-protect (throw :t 1) (setq *v* 2)))
+  (block b (tagbody top (when (> *v* 9) (return-from b *v*)) (incf *v*) (go top))))
+(defun binds (l)
+  (multiple-value-bind (q r) (floor 7 2) (destructuring-bind (a &optional (b 2) &key c) l
+    (let ((*v* q)) (flet ((f (x) (+ x r))) (labels ((g (n) (if (< n 1) 0 (g (1- n)))))
+      (list a b c (f *v*) (g 3) (lambda () (setq r a)))))))))
+(defun dispatch (x)
+  (list (case x (1 :one) ((2 3) :few) (t :many)) (typecase x (fixnum :f) (string :s) (t :o))
+        (ecase x (1 1) (2 2)) (cond ((consp x) (car x)) (t x)) (and x (or x 1)) (when x (unless x 1))))
+(defun data (s)
+  (list (format nil \"~a-~d~%\" s 1) (with-output-to-string (o) (write-string s o))
+        (concatenate 'string s \"x\") (char s 0) (coerce 1/3 'double-float) (* 1.5 2) (expt 2 70)
+        (map 'vector #'1+ '(1 2)) (sort (list 3 1 2) #'<) (assoc :a '((:a . 1))) #(1 2) \"lit\" #\\a))
+(defgeneric area (s) (:method ((s pt)) (pt-x s)))
+(defclass shape () ((n :initarg :n :accessor shape-n :initform (list 1))))
+(defclass sq (shape) ((side :initarg :side :reader side)))
+(defmethod area ((s sq)) (* (side s) (call-next-method)))
+(defmethod area :around ((s shape)) (or (call-next-method) 0))
+(defun clos (s) (with-slots (n) s (setf (shape-n s) (list n)) (make-instance 'sq :side 2 :n 1)))
+(define-condition probe-error (error) ((what :initarg :what :reader probe-what)))
+(defmacro with-v ((var) &body b) `(let ((,var *v*)) ,@b))
+(defun uses-macro () (with-v (q) (signal 'probe-error :what q)))
+")
+
+(defvar *pea-codegen-fingerprint* nil)
+
+(defun %pea-codegen-cache-file ()
+  "Where this build's fingerprint is kept between runs, or NIL: named by the
+   FASL cache's build key, a hash of the compiler's source and the build's
+   configuration -- what can change the fingerprint (the class carries the
+   fingerprint itself, never this key).  The probe is 1.7 G instructions on
+   hosted arm32: more than loading a small library's layer."
+  (ignore-errors
+   (let ((key (%pea-int-call "%FASL-BUILD-KEY")))
+     (and (stringp key) (> (length key) 0)
+          (concatenate 'string (pea-cache-directory) "codegen/" key)))))
+
+(defun %pea-codegen-fingerprint ()
+  "The hash of this image's portable-shape compile of the probe: computed once
+   per build (kept in the pea cache directory where there is one, else once
+   per process), in a fresh package, deleted after."
+  (or *pea-codegen-fingerprint*
+      (setq *pea-codegen-fingerprint*
+            (let ((file (%pea-codegen-cache-file)))
+              (or (and file
+                       (ignore-errors
+                        (with-open-file (s file :if-does-not-exist nil)
+                          (and s (let ((l (read-line s nil nil)))
+                                   (and l (> (length l) 0) l))))))
+                  (let ((fp (%pea-codegen-fingerprint-1)))
+                    (when (and file (not (equal fp "none")))
+                      (ignore-errors
+                       (ensure-directories-exist file)
+                       (with-open-file (s file :direction :output :if-exists :supersede)
+                         (write-line fp s))))
+                    fp))))))
+
+(defun %pea-codegen-fingerprint-1 ()
+  (let ((capture (%pea-int "*FASL-CAPTURE*"))
+        (shape (%pea-int "*MVM-PORTABLE-SHAPE*"))
+        (text (%pea-codegen-probe-text))
+        (cell (list nil)))
+    (if (not (and capture shape))
+        "none"
+        (progn
+          (when (find-package "%PEA-CODEGEN-PROBE")
+            (delete-package "%PEA-CODEGEN-PROBE"))
+          (make-package "%PEA-CODEGEN-PROBE" :use '("COMMON-LISP"))
+          (unwind-protect
+               (let ((*gensym-counter* 1))
+                 (setf (symbol-value capture) cell)
+                 (progv (list shape) (list t)
+                   (handler-bind ((warning #'muffle-warning))
+                     (%pea-eval-source text "pea-codegen-probe"))))
+            (setf (symbol-value capture) nil)
+            (delete-package "%PEA-CODEGEN-PROBE"))
+          ;; not recorded (MODUS_FASL=0): "none" matches no layer, so they read source
+          (let ((rec (car (car cell))))
+            (if (null rec)
+                "none"
+                ;; the image's own hash (a runtime loop here is
+                ;; interpreted: 70 KB of it cost most of a second)
+                (%pea-int-call "%FASL-HASH-STRING"
+                               (map 'string #'code-char
+                                    (%pea-int-call "%FASL-ENCODE" (cdr rec))))))))))
 
 (defun %pea-feature-names ()
   (sort (mapcar (lambda (f) (if (symbolp f) (symbol-name f) (princ-to-string f))) *features*)

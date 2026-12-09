@@ -50,26 +50,6 @@
       (= (%float-lo32 a) (%float-lo32 b))
       nil))
 
-(defun %rt-unadj (x)
-  "Peel (cons 8765432 ...) adjustable wrapper if present."
-  (if (and (consp x) (eql (car x) 8765432)) (cdr x) x))
-
-(defun rt-array-wrapper-p (x)
-  "Check if x is a fill-pointer or displaced array wrapper (cons _ string)."
-  (let ((y (%rt-unadj x)))
-    (if (consp y) (if (stringp (cdr y)) t nil) nil)))
-
-(defun rt-wrapper-to-string (w)
-  "Convert an array wrapper to a plain string for comparison."
-  (let ((y (%rt-unadj w)))
-    (let ((len (if (fixnump (car y))
-                   (car y)
-                   (car (car y))))
-          (offset (if (fixnump (car y)) 0 (cdr (car y)))))
-      (let ((s (%make-string-array len)))
-        (dotimes (i len s)
-          (aset s i (aref (cdr y) (+ offset i))))))))
-
 (defun rt-mda-visible-data (m)
   "Return the user-visible data vector of an MDA: the underlying data
    sliced to (length m) — fp if set, else dim product.  For displaced
@@ -107,46 +87,6 @@
             (setq i (+ i 1))))
         nil)))
 
-(defun rt-fp-array-wrapper-p (x)
-  "True if x is a fill-pointer wrapper around a non-string array.
-   Shape: (cons fixnum array) or (cons 8765432 (cons fixnum array))."
-  (let ((y (if (and (consp x) (eql (car x) 8765432)) (cdr x) x)))
-    (if (consp y)
-        (if (fixnump (car y))
-            (if (stringp (cdr y)) nil (rt-arrayp (cdr y)))
-            nil)
-        nil)))
-
-(defun rt-fp-wrapper-to-array (w)
-  "Truncate fp-wrapped array to its fill pointer length."
-  (let ((y (if (and (consp w) (eql (car w) 8765432)) (cdr w) w)))
-    (let ((fp (car y))
-          (arr (cdr y)))
-      (let ((out (make-array fp)))
-        (dotimes (i fp out) (aset out i (aref arr i)))))))
-
-;; Displaced array wrappers around a non-string array.
-;; Shape: (cons (cons SIZE OFFSET) array) — the head cons describes the
-;; declared dimension (size) plus an offset into the underlying base array.
-(defun rt-disp-array-wrapper-p (x)
-  (let ((y (if (and (consp x) (eql (car x) 8765432)) (cdr x) x)))
-    (if (consp y)
-        (if (consp (car y))
-            (if (stringp (cdr y)) nil (rt-arrayp (cdr y)))
-            nil)
-        nil)))
-
-(defun rt-disp-wrapper-to-array (w)
-  "Convert a displaced array wrapper to a plain array of the declared size,
-   slicing offset..offset+size out of the underlying."
-  (let ((y (if (and (consp w) (eql (car w) 8765432)) (cdr w) w)))
-    (let ((size (car (car y)))
-          (off (cdr (car y)))
-          (arr (cdr y)))
-      (let ((out (make-array size)))
-        (dotimes (i size out)
-          (aset out i (aref arr (+ off i))))))))
-
 (defun rt-equal (a b)
   "Structural equality for RT comparisons.
    Flattened to cond so the compiler doesn't run out of registers on
@@ -154,16 +94,6 @@
    when called from a lambda body with lots of ambient special vars)."
   (cond
     ((eql a b) t)
-    ;; Adjustable wrapper (cons 8765432 inner): peel and recurse.
-    ((and (consp a) (eql (car a) 8765432))
-     (rt-equal (cdr a) b))
-    ((and (consp b) (eql (car b) 8765432))
-     (rt-equal a (cdr b)))
-    ;; Multi-dim wrapper (cons 9867654 (cons DIMS FLAT)): peel to flat array.
-    ((and (consp a) (eql (car a) 9867654) (consp (cdr a)))
-     (rt-equal (cddr a) b))
-    ((and (consp b) (eql (car b) 9867654) (consp (cdr b)))
-     (rt-equal a (cddr b)))
     ;; Native MDA (subtag #x34): peel to (%mda-data X) and recurse.
     ;; If both sides are MDA we compare data vectors; if one side is a
     ;; plain vector or string the underlying data still matches.  Note:
@@ -178,21 +108,6 @@
      (rt-equal (rt-mda-visible-data a) b))
     ((and (not (consp b)) (not (fixnump b)) (%mda-p b))
      (rt-equal a (rt-mda-visible-data b)))
-    ;; Cons + wrapper handling.
-    ((and (consp a) (rt-array-wrapper-p a))
-     (rt-equal (rt-wrapper-to-string a) b))
-    ((and (consp b) (rt-array-wrapper-p b))
-     (rt-equal a (rt-wrapper-to-string b)))
-    ;; Fill-pointer-wrapped non-string array (e.g. #(a b x) wrapper)
-    ((and (consp a) (rt-fp-array-wrapper-p a))
-     (rt-equal (rt-fp-wrapper-to-array a) b))
-    ((and (consp b) (rt-fp-array-wrapper-p b))
-     (rt-equal a (rt-fp-wrapper-to-array b)))
-    ;; Displaced array wrapper around a non-string array
-    ((and (consp a) (rt-disp-array-wrapper-p a))
-     (rt-equal (rt-disp-wrapper-to-array a) b))
-    ((and (consp b) (rt-disp-array-wrapper-p b))
-     (rt-equal a (rt-disp-wrapper-to-array b)))
     ;; Plain cons-cell equality.
     ((and (consp a) (consp b))
      (if (rt-equal (car a) (car b))

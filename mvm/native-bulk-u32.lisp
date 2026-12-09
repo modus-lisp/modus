@@ -9,6 +9,11 @@
   (when (> n 0) (%bulk-move dst (* 4 dstart) src (* 4 sstart) (* 4 n) 1))
   dst)
 
+(defun %bulk-copy-f32 (dst dstart src sstart n)
+  ;; a packed single-float vector's lanes sit where a packed u32 vector's do
+  (when (> n 0) (%bulk-move dst (* 4 dstart) src (* 4 sstart) (* 4 n) 1))
+  dst)
+
 (defun %fill-u32 (seq start end item)
   ;; BULK-FILL repeats a byte or a word, not a lane: store the first lane, then double the
   ;; filled span with forward moves of what is already there (log2 N moves, each a memcpy)

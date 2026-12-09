@@ -155,6 +155,32 @@
                (let ((m *sym-qn-memo*)) (and (consp m) (gethash sym m))))))
     (and e (eq (car e) (%cl-sym-package sym)) (cdr e))))
 
+(defvar *%uninterned-fn-keys* nil
+  "Runtime: function-table key string -> the UNINTERNED symbol it was made
+   for (%UNINTERNED-FN-KEY).  The JIT bridge keeps only a callee's key, so an
+   UNDEFINED-FUNCTION for (#:G1) named a string (ansi EVAL.ERROR.3);
+   %RUNTIME-FN-NAME-SYMBOL looks the symbol up here.")
+
+(defvar *%uninterned-fn-key-count* 0)
+
+(defun %uninterned-fn-key (sym)
+  "(KEY . HASH) of uninterned symbol SYM's function cell: \"#:NAME#N\", N
+   unique to SYM, cached on it by %SYM-QN-REMEMBER (whose package check is NIL
+   = NIL while SYM stays uninterned).  NIL -- the bare name, as before --
+   where the cache cannot be written (a worker thread), since a key made
+   again would be a different one.  Every key producer reaches this: the
+   run-time compiler's %RT-FN-NAME as well as SYMBOL-FUNCTION and friends."
+  (or (%sym-qn-recall sym)
+      (let ((nm (%cl-sym-name sym)))
+        (when (and nm (if (= (mem-ref #x10000FF8 :u32) 0) t (if (= (percpu-ref 16) 0) t nil)))
+          (setq *%uninterned-fn-key-count* (+ *%uninterned-fn-key-count* 1))
+          (let ((k (concatenate 'string "#:" nm "#"
+                                (princ-to-string *%uninterned-fn-key-count*))))
+            (unless *%uninterned-fn-keys*
+              (setq *%uninterned-fn-keys* (make-hash-table :test (quote equal))))
+            (setf (gethash k *%uninterned-fn-keys*) sym)
+            (%sym-qn-remember sym (cons k (compute-name-hash k))))))))
+
 (defvar *kernel-fn-names* nil
   "The names of the image's own non-CL functions (EQUAL hash), snapshotted by
    %SNAPSHOT-KERNEL-FN-NAMES at the end of boot's function-table seeding.  A
@@ -265,6 +291,11 @@
     ;; was computed under: a symbol can get its home package after its first
     ;; lookup (ANSI load.15 lost its function cell to a stale bare key).
     ((and (%cl-sym-p sym) (%sym-qn-recall sym)))
+    ;; An UNINTERNED symbol names its own function, not the one of every
+    ;; symbol that shares its name: (SETF (FDEFINITION (MAKE-SYMBOL "FOO")) F)
+    ;; replaced CL-USER::FOO.  It gets a key of its own, made once and kept
+    ;; on the symbol (%UNINTERNED-FN-KEY).
+    ((and (%cl-sym-p sym) (null (%cl-sym-package sym)) (%uninterned-fn-key sym)))
     ((%cl-sym-p sym)
      (let ((nm (%cl-sym-name sym)))
        (when nm
@@ -309,9 +340,10 @@
    Looks up by name in *symbol-function-table*; native MVM symbols
    (#x50/#x53) have no recoverable name and route through the hash-
    keyed *native-sym-function-table* instead."
+  (when (stringp sym) (error 'type-error :datum sym :expected-type 'symbol))
   (let ((nh (%sym-name-or-hash sym)))
     (when (null nh)
-      (error "symbol-function: not a symbol"))
+      (error 'type-error :datum sym :expected-type 'symbol))
     (let* ((name (car nh))
            (hash (cdr nh))
            (cell (and (> (length name) 0) (%seam-cell name)))
@@ -404,9 +436,10 @@
    %cl-sym-name returned NIL on those.  That meant runtime
    (eval `(defgeneric NAME …)) silently failed for NAMEs that read as
    native symbols (most of them), leaving no GF stub behind."
+  (when (stringp sym) (error 'type-error :datum sym :expected-type 'symbol))
   (let ((nh (%sym-name-or-hash sym)))
     (when (null nh)
-      (error "set-symbol-function: not a symbol"))
+      (error 'type-error :datum sym :expected-type 'symbol))
     (let ((name (car nh))
           (hash (cdr nh)))
       (let ((cell (and (> (length name) 0) (%seam-cell name))))
@@ -433,6 +466,8 @@
 (defun %check-setf-function-name (x)
   "A list function name must be (SETF symbol): (SETF 0) is a TYPE-ERROR for
    FBOUNDP, FDEFINITION and FMAKUNBOUND (FBOUNDP.ERROR.10 &c.)."
+  (unless (or (consp x) (symbolp x))
+    (error 'type-error :datum x :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
   (when (and (consp x)
              (not (and (symbolp (car x)) (string= (symbol-name (car x)) "SETF")
                        (consp (cdr x)) (symbolp (cadr x)) (null (cddr x)))))
@@ -458,6 +493,7 @@
         ;; COND, …) or a special operator (IF, SETQ, …) — not only an
         ;; ordinary function.  Without this, (fboundp 'defun) was NIL.
         ;; (fboundp.3 (fboundp 'defun) — a macro.)
+        ((not (symbolp sym)) nil)       ; a (SETF NAME) list is no macro
         ((macro-function sym) t)
         ((special-operator-p sym) t)
         (t nil)))))
@@ -472,7 +508,7 @@
   (%check-setf-function-name sym)
   (let ((nh (%sym-name-or-hash sym)))
     (when (null nh)
-      (error "fmakunbound: not a function name"))
+      (error 'type-error :datum sym :expected-type '(or symbol (cons (eql setf) (cons symbol null)))))
     (let ((name (car nh))
           (hash (cdr nh)))
       ;; mvm-eval installs a module's top-level DEFUNs at BUILD time, before
@@ -2627,7 +2663,17 @@
              (when (null a) (return nil))
              (setq args (cons (%eval-simple (car a)) args))
              (setq a (cdr a)))
-           (apply (fdefinition (car form)) (nreverse args)))))
+           ;; FUNCALL, not APPLY, for the short calls: APPLY hands the callee
+           ;; a pre-packed list, which its arity check lets through, so
+           ;; (EVAL '(SUBSEQ NIL 0 0 0)) ran where a compiled call signals
+           (let ((f (fdefinition (car form))) (args (nreverse args)))
+             (case (length args)
+               (0 (funcall f))
+               (1 (funcall f (car args)))
+               (2 (funcall f (car args) (cadr args)))
+               (3 (funcall f (car args) (cadr args) (caddr args)))
+               (4 (funcall f (car args) (cadr args) (caddr args) (cadddr args)))
+               (t (apply f args)))))))
     ((symbolp form)
      (if (or (null form) (eq form t) (keywordp form)) form (symbol-value form)))
     (t form)))
@@ -3024,21 +3070,8 @@
 (defun %string-coerce (x)
   "Coerce X to a flat string. STRING->itself, CHARACTER->1-char string,
    SYMBOL->name (works for both CL symbols and native MVM subtag-#x50
-   single-slot symbols by looking name up via SYMBOL-NAME).
-   Fill-pointer/displaced array wrappers are flattened to a freshly
-   allocated string of the effective length.
-
-   Wrapper check goes BEFORE stringp because the wrapper-aware stringp
-   added by compile-stringp peel reports T for fp-wrapped strings, which
-   would otherwise skip the wrapper-flattening branch and leave the
-   subsequent (array-length s) returning the underlying-storage length
-   instead of the fill pointer."
+   single-slot symbols by looking name up via SYMBOL-NAME)."
   (cond
-    ((and (consp x) (array-wrapper-p x))
-     (let ((len (wrapper-effective-length x)))
-       (let ((s (%make-string-array len)))
-         (dotimes (i len) (aset s i (wrapper-aref x i)))
-         s)))
     ((%prim-stringp x) x)
     ;; NIL and T are symbols -- string designators for "NIL" and "T" (CLHS
     ;; glossary).  They are immediates, not heap symbols, so no later arm
@@ -3244,7 +3277,7 @@
     (loop (when (null o) (return))
       (when (null (cdr o))
         ;; Odd-length args.
-        (error "string-cmp: odd-length keyword arg list"))
+        (error 'simple-program-error :format-control "odd-length keyword argument list"))
       (let ((k (car o)))
         (cond ((eq k :start1) (setq s1 (cadr o)))
               ((eq k :end1)   (setq e1 (cadr o)))
@@ -3252,7 +3285,7 @@
               ((eq k :end2)   (setq e2 (cadr o)))
               ((eq k :allow-other-keys) nil)
               (allow-other nil)
-              (t (error "string-cmp: bad keyword"))))
+              (t (error 'simple-program-error :format-control "unknown keyword argument ~S" :format-arguments (list k)))))
       (setq o (cddr o)))
     (list s1 e1 s2 e2)))
 
@@ -3351,30 +3384,30 @@
 ;;; threshold.  Pending a deeper fix, accept char-downcase.4 as a fail
 ;;; in exchange for the +5 wins from char-upcase/upper/lower/etc.
 (defun char-upcase (c)
-  (unless (characterp c) (%signal-type-error))
+  (unless (characterp c) (%signal-type-error c 'character))
   (code-char (%code-upcase (%ensure-char-code c))))
 (defun char-downcase (c)
-  (unless (characterp c) (%signal-type-error))   ; CHAR-DOWNCASE.4
+  (unless (characterp c) (%signal-type-error c 'character))   ; CHAR-DOWNCASE.4
   (code-char (%code-downcase (%ensure-char-code c))))
 ;;; The predicates and case maps are Unicode, as SBCL's: prelude.lisp's %CODE-* primitives,
 ;;; over tables generated from SBCL (scripts/gen-unicode-case.lisp).
 (defun upper-case-p (c)
-  (unless (characterp c) (%signal-type-error))
+  (unless (characterp c) (%signal-type-error c 'character))
   (if (%code-upper-p (%ensure-char-code c)) t nil))
 (defun lower-case-p (c)
-  (unless (characterp c) (%signal-type-error))
+  (unless (characterp c) (%signal-type-error c 'character))
   (if (%code-lower-p (%ensure-char-code c)) t nil))
 (defun both-case-p (c)
-  (unless (characterp c) (%signal-type-error))
+  (unless (characterp c) (%signal-type-error c 'character))
   (if (%code-both-case-p (%ensure-char-code c)) t nil))
 (defun alpha-char-p (c)
-  (unless (characterp c) (%signal-type-error))
+  (unless (characterp c) (%signal-type-error c 'character))
   (if (%code-alpha-p (%ensure-char-code c)) t nil))
 (defun digit-char-p (c &optional (radix 10))
   (%code-digit-weight (%ensure-char-code c) radix))
 (defun alphanumericp (c) (if (or (alpha-char-p c) (digit-char-p c)) t nil))
 (defun graphic-char-p (c)
-  (unless (characterp c) (%signal-type-error))
+  (unless (characterp c) (%signal-type-error c 'character))
   ;; Printing characters are 32..126 and everything from 160 up; the C0 and
   ;; C1 controls and Rubout are not (as in SBCL).
   (let ((code (%ensure-char-code c)))
@@ -3382,7 +3415,7 @@
 ;;; CLHS standard-char-p: true for #\Newline and #\Space..#\~.  Newline
 ;;; (code 10) is explicitly standard even though it's not "graphic".
 (defun standard-char-p (c)
-  (unless (characterp c) (%signal-type-error))
+  (unless (characterp c) (%signal-type-error c 'character))
   (let ((code (%ensure-char-code c)))
     (if (= code 10) t (and (>= code 32) (<= code 126)))))
 (defun digit-char (weight &optional (radix 10))
@@ -3491,7 +3524,7 @@
    non-character per CLHS — required by char-name.5 (char-type-error-check).
    With the Unicode table, every character has SBCL's name (U<hex> when Unicode gives none);
    without it, only the non-graphic ones do."
-  (unless (characterp c) (%signal-type-error))
+  (unless (characterp c) (%signal-type-error c 'character))
   (let ((code (%ensure-char-code c)))
     (or (%code-char-name code)
         (if (%ucn-present-p) (%ucn-char-name code) nil))))
@@ -3503,7 +3536,7 @@
 (defun %char2< (a b) (< (%ensure-char-code a) (%ensure-char-code b)))
 (defun %char2<= (a b) (<= (%ensure-char-code a) (%ensure-char-code b)))
 (defun char= (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (car cs)) (rest (cdr cs)))
              (loop (when (null rest) (return t))
@@ -3511,7 +3544,7 @@
                (setq rest (cdr rest)))))))
 (defun char/= (&rest cs)
   ;; Pairwise: all pairs unequal.
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((outer cs))
              (loop (when (null (cdr outer)) (return t))
@@ -3521,7 +3554,7 @@
                    (setq inner (cdr inner))))
                (setq outer (cdr outer)))))))
 (defun char< (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (car cs)) (rest (cdr cs)))
              (loop (when (null rest) (return t))
@@ -3529,7 +3562,7 @@
                (setq a (car rest))
                (setq rest (cdr rest)))))))
 (defun char> (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (car cs)) (rest (cdr cs)))
              (loop (when (null rest) (return t))
@@ -3537,7 +3570,7 @@
                (setq a (car rest))
                (setq rest (cdr rest)))))))
 (defun char<= (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (car cs)) (rest (cdr cs)))
              (loop (when (null rest) (return t))
@@ -3545,7 +3578,7 @@
                (setq a (car rest))
                (setq rest (cdr rest)))))))
 (defun char>= (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (car cs)) (rest (cdr cs)))
              (loop (when (null rest) (return t))
@@ -3556,17 +3589,17 @@
   "The character CHAR-EQUAL and CHAR-LESSP compare C by: CHAR-DOWNCASE of CHAR-UPCASE, as in
    SBCL, so #\\_ sorts before #\\a (by the upcase it sorted after) and the Kelvin sign is not
    CHAR-EQUAL to #\\k."
-  (unless (characterp c) (%signal-type-error))
+  (unless (characterp c) (%signal-type-error c 'character))
   (code-char (%code-fold (%ensure-char-code c))))
 (defun char-equal (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
                (unless (%char2= a (%char-fold (car rest))) (return nil))
                (setq rest (cdr rest)))))))
 (defun char-not-equal (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((outer cs))
              (loop (when (null (cdr outer)) (return t))
@@ -3577,7 +3610,7 @@
                    (setq inner (cdr inner))))
                (setq outer (cdr outer)))))))
 (defun char-lessp (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
@@ -3586,7 +3619,7 @@
                  (setq a b))
                (setq rest (cdr rest)))))))
 (defun char-greaterp (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
@@ -3595,7 +3628,7 @@
                  (setq a b))
                (setq rest (cdr rest)))))))
 (defun char-not-greaterp (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
@@ -3604,7 +3637,7 @@
                  (setq a b))
                (setq rest (cdr rest)))))))
 (defun char-not-lessp (&rest cs)
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "a character comparison needs at least one argument"))
         ((null (cdr cs)) t)
         (t (let ((a (%char-fold (car cs))) (rest (cdr cs)))
              (loop (when (null rest) (return t))
@@ -3646,8 +3679,10 @@
     (loop
       (when (null cur) (return nil))
       (when (null (cdr cur)) (return nil))
-      (when (and (eq (car cur) :allow-other-keys) (cadr cur))
-        (setq allow t)
+      ;; the FIRST :ALLOW-OTHER-KEYS decides (CLHS 3.4.1.4.1: the leftmost
+      ;; occurrence of a keyword is the one used; COMPLEMENT.ERROR.6)
+      (when (eq (car cur) :allow-other-keys)
+        (setq allow (cadr cur))
         (return nil))
       (setq cur (cddr cur)))
     (unless allow
@@ -3655,11 +3690,11 @@
         (loop
           (when (null cur) (return nil))
           (when (null (cdr cur))
-            (error "odd-length keyword argument list"))
+            (error 'simple-program-error :format-control "odd-length keyword argument list"))
           (let ((k (car cur)))
             (unless (or (eq k :allow-other-keys)
                         (%kw-in-list-p k declared))
-              (error "unknown keyword argument: ~S" k)))
+              (error 'simple-program-error :format-control "unknown keyword argument ~S" :format-arguments (list k))))
           (setq cur (cddr cur)))))))
 
 (defun %kw-in-list-p (k lst)
@@ -3675,22 +3710,25 @@
 ;;; Without the guard, char-code on a non-char SARs garbage and returns
 ;;; a fixnum, so catch-type-error never trips and the .3/.4/.5 tests fail.
 (defun char-int (c)
-  (if (characterp c) (char-code c) (progn (%signal-type-error) 0)))
+  (if (characterp c) (char-code c) (progn (%signal-type-error c 'character) 0)))
 ;;; char-code defun: provides a callable for #'char-code (the inline form
 ;;; intercepted in compile-compound-form has no fn-addr).  Body's
 ;;; (char-code c) gets inlined by the compiler — no recursion.
 (defun char-code (c)
-  (if (characterp c) (char-code c) (progn (%signal-type-error) 0)))
-(defun code-char (n) (if (characterp n) n (code-char n)))
+  (if (characterp c) (char-code c) (progn (%signal-type-error c 'character) 0)))
+(defun code-char (n) (code-char n))
 
 
 ;; two arguments without an &rest list (see = in cl-types.lisp)
+;; every argument is a REAL (CLHS MAX): (max nil) and (max 0 #\a) are TYPE-ERRORs
 (defun max (a &optional (b nil bp) &rest more)
-  (if (not bp) a
-      (let ((r (if (> b a) b a))) (dolist (x more r) (when (> x r) (setq r x))))))
+  (if (not bp) (%real-arg a)
+      (let ((r (if (> (%real-arg b) (%real-arg a)) b a)))
+        (dolist (x more r) (when (> (%real-arg x) r) (setq r x))))))
 (defun min (a &optional (b nil bp) &rest more)
-  (if (not bp) a
-      (let ((r (if (< b a) b a))) (dolist (x more r) (when (< x r) (setq r x))))))
+  (if (not bp) (%real-arg a)
+      (let ((r (if (< (%real-arg b) (%real-arg a)) b a)))
+        (dolist (x more r) (when (< (%real-arg x) r) (setq r x))))))
 
 (defun %float-non-finite-p (f)
   "True iff F is an IEEE float whose exponent is all-ones (±inf or NaN).
@@ -3794,6 +3832,7 @@
 
 (defun gcd (&rest args)
   ;; CLHS: (gcd) -> 0, (gcd n) -> |n|, (gcd a b ...) -> fold pairwise.
+  (%check-integers args)
   (cond
     ((null args) 0)
     ((null (cdr args)) (abs (car args)))
@@ -3803,6 +3842,7 @@
                (setq rest (cdr rest)))))))
 (defun lcm (&rest args)
   ;; CLHS: (lcm) -> 1, (lcm n) -> |n|, (lcm a b ...) -> fold pairwise.
+  (%check-integers args)
   (cond
     ((null args) 1)
     ((null (cdr args)) (abs (car args)))
@@ -3866,17 +3906,17 @@
    range or negative (matching CLHS — elt.lsp 17064/17084/17085 etc.
    bind handler-case ERROR expecting a real signal)."
   (when (or (not (integerp idx)) (< idx 0))
-    (error "elt: index out of range"))
+    (error 'type-error :datum idx :expected-type '(integer 0)))
   (cond
     ((consp seq)
      (let ((cell (nthcdr idx seq)))
        (if (consp cell)
            (set-car cell val)
-           (error "elt: index past end of list"))))
+           (error 'type-error :datum idx :expected-type `(integer 0 (,(length seq)))))))
     (t
      (let ((len (length seq)))
        (when (>= idx len)
-         (error "elt: index out of range"))
+         (error 'type-error :datum idx :expected-type `(integer 0 (,len))))
        (aset seq idx val))))
   val)
 
@@ -5066,8 +5106,8 @@
   ;; compiled code arrives here, so this is the check for all of them: a
   ;; float used to go into the limb machinery and SIGSEGV, (ash 1.5 2) killed
   ;; the image instead of signalling.
-  (unless (and (integerp n) (integerp count))
-    (%signal-type-error))
+  (unless (integerp n) (%signal-type-error n 'integer))
+  (unless (integerp count) (%signal-type-error count 'integer))
   (cond
     ((= count 0) n)
     ;; Left shift of a FIXNUM that stays a fixnum: double it with the
@@ -5662,8 +5702,8 @@
     (t (error "CHARACTER: ~S is not a character designator" x))))
 (defun stringp (x) (stringp x))
 
-(defun plusp (x) (> x 0))
-(defun minusp (x) (< x 0))
+(defun plusp (x) (> (%real-arg x) 0))
+(defun minusp (x) (< (%real-arg x) 0))
 (defun map (result-type fn &rest seqs)
   "Map FN over sequences, collecting into RESULT-TYPE.
    Honors atomic and compound result types (list / string / vector /
@@ -5676,6 +5716,12 @@
    length compound spec doesn't match the produced length.  Per CLHS
    15.5: at least one sequence argument is required — zero seqs
    signals program-error."
+  (%require-sequences seqs)
+  (when (consp result-type)
+    (%or-seq-type-check result-type
+                        (let ((n nil))
+                          (dolist (s seqs n)
+                            (let ((l (length s))) (when (or (null n) (< l n)) (setq n l)))))))
   ;; ONE LIST OR SIMPLE-VECTOR into NIL / LIST / VECTOR / SIMPLE-VECTOR -- nearly
   ;; every MAP -- walked directly.  The general path below coerced the input to
   ;; a list (COERCE expanding its type through the DEFTYPE table), APPLYed
@@ -5864,7 +5910,8 @@
     ;; the words directly, which is what this test always meant.
     ((let* ((base (logand (mem-ref #x10000160 :u64) -2))
             (end  (logand (mem-ref #x10000168 :u64) -2))
-            (xs   (logand x -2)))
+            ;; Raw word op: X is any object, not an integer.
+            (xs   (%word-logand x -2)))
        (and (> base 0) (>= xs base) (< xs end))) t)
     ((characterp x) nil)
     ((stringp x) nil)
@@ -6022,7 +6069,7 @@
         ;; packed single floats: the same 4-byte lanes (mill's Slice, Concat and Transpose copy them a row
         ;; at a time; the general path below consed a list of every element first)
         (when (and (%f32-bare-p seq1) (%f32-bare-p seq2))
-          (%bulk-copy-u32 seq1 start1 seq2 start2 count)
+          (%bulk-copy-f32 seq1 start1 seq2 start2 count)
           (return-from %replace-pos seq1))
         (when (%bulk-copy-ok-p seq1 seq2)
           (%bulk-copy seq1 start1 seq2 start2 count)
@@ -6913,6 +6960,7 @@
    same-package literals; the symbol-name fallback covers cross-package
    symbols (CLHS 11.1.2 per-package interning means a CL-TEST-package
    'LET is not EQ to ours) against the canonical CLHS Figure 3-2 set."
+  (%check-symbol symbol)
   (or (member symbol '(let let* if progn setq quote lambda defun defmacro
                        block return-from tagbody go catch throw unwind-protect
                        eval-when locally progv multiple-value-call

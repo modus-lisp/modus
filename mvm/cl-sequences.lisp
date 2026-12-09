@@ -12,22 +12,12 @@
   "Return first non-nil result of FN on elements of SEQ (list or vector).
    Multi-sequence form stops at the shortest sequence (ANSI).
    Accepts a symbol or function as FN per ANSI function designator."
+  (%require-sequence seq) (%require-sequences more-seqs)
+  (%check-function-designator fn)
   (let ((fn (%resolve-fn fn)))
   (cond
     ((null more-seqs)
      (cond
-       ;; Wrapped vector — peel via array-wrapper-p / wrapper-aref
-       ((and (consp seq) (array-wrapper-p seq))
-        (let* ((len (length seq))
-               (string-p (%wrapper-stringp seq))
-               (i 0))
-          (loop
-            (when (>= i len) (return nil))
-            (let* ((raw (%wrapper-aref seq i))
-                   (elem (if (and string-p (integerp raw)) (code-char raw) raw))
-                   (result (funcall fn elem)))
-              (when result (return result)))
-            (setq i (+ i 1)))))
        ((consp seq)
         (let ((cur seq))
           (loop
@@ -89,24 +79,12 @@
   "Return T if FN is true for all elements of SEQ (list or vector).
    Multi-sequence form stops at the shortest sequence (ANSI).
    Accepts a symbol or function as FN per ANSI function designator."
+  (%require-sequence seq) (%require-sequences more-seqs)
+  (%check-function-designator fn)
   (let ((fn (%resolve-fn fn)))
   (cond
     ((null more-seqs)
      (cond
-       ;; Wrapped vector (adj/fp/displaced/multi-dim).  Detected via
-       ;; array-wrapper-p (peels adj wrapper if present).  Use length to
-       ;; honor fill pointer, %wrapper-aref to read through the wrapper.
-       ;; Determine string-ness by checking the underlying storage type.
-       ((and (consp seq) (array-wrapper-p seq))
-        (let* ((len (length seq))
-               (string-p (%wrapper-stringp seq))
-               (i 0))
-          (loop
-            (when (>= i len) (return t))
-            (let* ((raw (%wrapper-aref seq i))
-                   (elem (if (and string-p (integerp raw)) (code-char raw) raw)))
-              (when (null (funcall fn elem)) (return nil)))
-            (setq i (+ i 1)))))
        ((consp seq)
         (let ((cur seq))
           (loop
@@ -155,7 +133,7 @@
 
 (defun nthcdr (n list)
   (when (or (not (fixnump n)) (< n 0))
-    (%signal-type-error))
+    (%signal-type-error n 'unsigned-byte))
   (let ((i 0) (cur list))
     (loop
       (when (= i n) (return cur))
@@ -168,6 +146,7 @@
   "ANSI variadic MAPL: call FN on successive sublists (tails) of the lists,
    for side effects; return the first LIST.  Fast paths for 1/2/3 lists
    avoid apply-of-rest fragility (mirrors mapcar)."
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((cur list))
@@ -196,6 +175,7 @@
 (defun mapcon (fn list &rest more-lists)
   "ANSI variadic mapcon. Fast paths for 1/2/3 lists avoid apply-of-rest
    fragility. fn is called on the cdrs (sublists), and results are nconc'd."
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((result nil) (cur list))
@@ -229,6 +209,7 @@
 (defun mapcan (fn list &rest more-lists)
   "ANSI variadic mapcan. Fast paths for 1/2/3 lists avoid apply-of-rest
    fragility. fn is called on the cars (elements), and results are nconc'd."
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((result nil) (cur list))
@@ -262,6 +243,7 @@
 (defun maplist (fn list &rest more-lists)
   "ANSI variadic MAPLIST: collect (FN sublist1 sublist2 ...) over successive
    tails.  Fast paths for 1/2/3 lists avoid apply-of-rest fragility."
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((result nil) (cur list))
@@ -292,6 +274,7 @@
 ;; elements of all lists for side effects; returns the first LIST.
 ;; Iteration stops at the shortest list.  Fast paths for 1/2/3 lists.
 (defun mapc (fn list &rest more-lists)
+  (%check-list list) (%check-lists more-lists)
   (cond
     ((null more-lists)
      (let ((cur list))
@@ -317,6 +300,14 @@
            (apply fn (mapcar1 #'car lists))
            (setq lists (mapcar1 #'cdr lists)))))))
 
+(defun %check-function-designator (x)
+  "X, or a TYPE-ERROR when X is neither a function nor a symbol (CLHS
+   function designator; SOME/EVERY.ERROR.1 -- a cons or vector reached
+   FUNCALL and came back UNDEFINED-FUNCTION or a memory fault)."
+  (if (or (functionp x) (symbolp x))
+      x
+      (error 'type-error :datum x :expected-type '(or function symbol))))
+
 (defun %resolve-fn (v)
   "If V is a symbol, return its symbol-function (so e.g. :test 'equal
    yields a callable).  Handles BOTH CL symbols and native MVM symbols
@@ -335,15 +326,6 @@
                      nil)))
          (if fn fn v))))
     (t v)))
-
-(defun %require-sequence (seq)
-  "Signal a type-error unless SEQ is a sequence (list, string, array, or
-   array-wrapper).  CLHS requires FIND/POSITION/COUNT/etc. to type-error
-   on a non-sequence SEQUENCE argument (e.g. a bare symbol)."
-  (unless (or (null seq) (listp seq) (stringp seq) (arrayp seq)
-              (array-wrapper-p seq))
-    (error "sequence function: not a sequence"))
-  seq)
 
 (defun parse-test-key (args)
   "Parse :test and :key keyword args. Returns (test-fn . key-fn).
@@ -412,6 +394,7 @@
    inverted test).  Previously the test-not-fn slot was extracted from
    the parse but never used — :test-not silently degraded to default
    EQL, returning the wrong list."
+  (%require-sequence seq)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
          (from-end (cadr parsed))
@@ -692,26 +675,6 @@
       (setq a (cddr a)))
     (cond
       ((null seq) 0)
-      ;; Wrapped vector — use length+wrapper-aref so fp/displaced/adj are honored
-      ((and (consp seq) (array-wrapper-p seq))
-       (let* ((n 0)
-              (string-p (%wrapper-stringp seq))
-              (eff-end (if end end (length seq))))
-         (if from-end
-             (let ((i (- eff-end 1)))
-               (loop (when (< i start) (return n))
-                 (let* ((raw (%wrapper-aref seq i))
-                        (elem (if (and string-p (integerp raw)) (code-char raw) raw))
-                        (v (if key (funcall key elem) elem)))
-                   (when (funcall pred v) (setq n (+ n 1))))
-                 (setq i (- i 1))))
-             (let ((i start))
-               (loop (when (>= i eff-end) (return n))
-                 (let* ((raw (%wrapper-aref seq i))
-                        (elem (if (and string-p (integerp raw)) (code-char raw) raw))
-                        (v (if key (funcall key elem) elem)))
-                   (when (funcall pred v) (setq n (+ n 1))))
-                 (setq i (+ i 1)))))))
       ((consp seq)
        (let ((eff-end (if end end most-positive-fixnum)))
          (if from-end
@@ -755,8 +718,8 @@
    :test/:test-not/:key accept function designators (symbol or function)."
   (%seq-subst-check-kwargs args)
   ;; CLHS: SEQ must be a sequence — type-error otherwise.
-  (unless (or (null seq) (listp seq) (stringp seq) (arrayp seq) (array-wrapper-p seq))
-    (error "count: not a sequence"))
+  (unless (or (null seq) (listp seq) (stringp seq) (arrayp seq))
+    (error 'type-error :datum seq :expected-type 'sequence))
   (let ((test nil) (key nil) (start 0) (end nil) (from-end nil) (a args)
         ;; CLHS §3.4.1.4.1: leftmost occurrence of a repeated keyword wins.
         (test-set nil) (key-set nil) (start-set nil) (end-set nil) (fe-set nil))
@@ -778,18 +741,12 @@
              (setq a (cddr a)))
             (t (setq a (cdr a)))))
     ;; count-if's iteration already presents string elements as CHARACTERS
-    ;; via (elt seq i) on the vector path and (%wrapper-aref + code-char)
-    ;; on the wrapper path, so the lambda just compares item against x as-is.
-    ;; Default :end — array-wrapper-p check MUST precede consp test,
-    ;; because fp/adjustable/displaced wrappers are conses but have a
-    ;; concrete LENGTH; using most-positive-fixnum walks past the array
-    ;; and SIGSEGVs (was the count-test 16963 family fail mode).
+    ;; via (elt seq i), so the lambda just compares item against x as-is.
     (count-if (lambda (x)
                 (if test (funcall test item x) (eql item x)))
               seq
               :start start
               :end (or end (cond ((null seq) 0)
-                                  ((array-wrapper-p seq) (length seq))
                                   ((consp seq) most-positive-fixnum)
                                   (t (length seq))))
               :key key
@@ -811,6 +768,7 @@
 
 (defun logxor (&rest args)
   "Variadic logxor function for use with apply/#'."
+  (%check-integers args)
   (if (null args) 0
       (let ((result (car args)) (rest (cdr args)))
         (loop
@@ -820,6 +778,7 @@
 
 (defun logand (&rest args)
   "Variadic logand function for use with apply/#'."
+  (%check-integers args)
   (if (null args) -1
       (let ((result (car args)) (rest (cdr args)))
         (loop
@@ -829,6 +788,7 @@
 
 (defun logior (&rest args)
   "Variadic logior function for use with apply/#'."
+  (%check-integers args)
   (if (null args) 0
       (let ((result (car args)) (rest (cdr args)))
         (loop
@@ -850,12 +810,13 @@
   "Destructive butlast. Signals PROGRAM-ERROR on extra args; TYPE-ERROR
    on negative or non-fixnum N."
   (when (and n-arg (cdr n-arg))
-    (error "nbutlast: too many arguments"))
+    (%program-error "nbutlast: too many arguments"))
+  (%check-list list)
   ;; N is any non-negative INTEGER (a bignum just means "everything"), and
   ;; LIST may be dotted: count its conses (upstream NBUTLAST.4/.7).
   (let ((n (if n-arg (car n-arg) 1)))
     (when (or (not (integerp n)) (< n 0))
-      (%signal-type-error))
+      (%signal-type-error n 'unsigned-byte))
     (let ((len (%cons-count list)))
       (if (<= len n) nil
         (let ((tail (nthcdr (- len n 1) list)))
@@ -918,25 +879,21 @@
 (defun elt (seq idx)
   ;; Signal TYPE-ERROR for negative or non-fixnum index.
   (when (or (not (fixnump idx)) (< idx 0))
-    (%signal-type-error))
+    (%signal-type-error idx 'unsigned-byte))
   (cond
     ;; (elt nil i) — empty list, always out of range
-    ((null seq) (error "elt: index out of range"))
-    ;; Array wrapper (adj/fp/displaced/multi-dim) — peel via wrapper-aref
-    ((and (consp seq) (array-wrapper-p seq))
-     (let ((v (%wrapper-aref seq idx)))
-       (if (and (%wrapper-stringp seq) (integerp v)) (code-char v) v)))
+    ((null seq) (error 'type-error :datum idx :expected-type '(integer 0 (0))))
     ((consp seq)
-     (when (>= idx (length seq)) (error "elt: index out of range"))
+     (when (>= idx (length seq)) (error 'type-error :datum idx :expected-type `(integer 0 (,(length seq)))))
      (nth idx seq))
     ((or (stringp seq) (arrayp seq))
-     (when (>= idx (length seq)) (error "elt: index out of range"))
+     (when (>= idx (length seq)) (error 'type-error :datum idx :expected-type `(integer 0 (,(length seq)))))
      ;; Public AREF already lifts string elements to CHARACTERs; return it
      ;; directly.  (Compiled (code-char X) is the raw shift-and-tag primop
      ;; with no characterp guard, so wrapping an already-character value
      ;; double-encodes it — the "BBBBBB" bug.)
      (aref seq idx))
-    (t (error "elt: not a sequence"))))
+    (t (error 'type-error :datum seq :expected-type 'sequence))))
 (defun %string-designator (x)
   "Coerce a string designator (string, character, or symbol) to a string."
   (cond
@@ -1160,6 +1117,7 @@
         (setq i (+ i 1))))))
 
 (defun sort (seq pred &rest options)
+  (%require-sequence seq)
   ;; Honors :key.  Dispatches list vs vector.
   (%seq-subst-check-kwargs options)
   (let ((key nil) (a options))
@@ -1172,6 +1130,7 @@
       (t (%sort-vector seq pred key)))))
 
 (defun stable-sort (seq pred &rest options)
+  (%require-sequence seq)
   ;; The merge sort is stable; same impl.
   (%seq-subst-check-kwargs options)
   (let ((key nil) (a options))
@@ -1215,6 +1174,7 @@
   "Non-destructive substitute. Honors :test/:test-not/:key/:start/:end/
    :count/:from-end. Inline vector path so we don't depend on lambda
    capture of OLD across nested apply paths."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1235,17 +1195,6 @@
          (eff-count (%nsubst-effective-count count)))
     (cond
       ((null seq) seq)
-      ;; fp/displaced/adjustable wrapper: flatten to a fresh vector of the
-      ;; effective length, then process via the vector path.  Must come
-      ;; BEFORE (consp seq) since wrappers ARE conses.
-      ((and (consp seq) (array-wrapper-p seq))
-       (let* ((len (length seq))
-              (flat (make-array len)))
-         (let ((i 0))
-           (loop (when (>= i len) (return nil))
-             (aset flat i (%wrapper-aref seq i))
-             (setq i (+ i 1))))
-         (apply #'substitute new old flat args)))
       ;; List + no positional/count kwargs → simple per-element transform.
       ;; Keep this fast path for the bulk of plain (substitute new old list)
       ;; calls so we don't do index-tracking overhead.
@@ -1371,6 +1320,7 @@
    List path inlined (no nested closure) — MVM's capture analysis
    loses bindings across the substitute-if-not → apply → substitute-if
    chain when the inner closure captures pred/key-fn."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1464,6 +1414,7 @@
    Inlined to avoid the apply+closure pattern that MVM's capture
    analysis loses bindings across (was: (apply #'substitute-if new
    (lambda (x) (not (funcall pred x))) seq args))."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1704,6 +1655,7 @@
 
 (defun nsubstitute-if (new pred seq &rest args)
   "Destructive substitute-if."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1758,6 +1710,7 @@
   "Destructive substitute-if-not.
    Inlined list path to bypass the closure-loses-capture pattern in
    (apply #'nsubstitute-if new (lambda (x) (not (funcall pred x))) ...)."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1866,6 +1819,7 @@
   "Destructive substitute. Inline vector path so we don't depend on a
    lambda closure capturing OLD (which can be lost across apply / nested
    funcall when the closure cell is shared with siblings)."
+  (%require-sequence seq)
   (%seq-subst-check-kwargs args)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
@@ -1885,18 +1839,6 @@
     (cond
       ((null seq) seq)
       ((= eff-count 0) seq)
-      ;; fp/displaced/adjustable wrapper: destructive operation on the
-      ;; underlying array.  We route to the non-destructive substitute
-      ;; (which already handles wrappers) and copy the result back via
-      ;; the wrapper-aware aset.  replaced is a plain vector; use aref.
-      ((and (consp seq) (array-wrapper-p seq))
-       (let* ((replaced (apply #'substitute new old seq args))
-              (len (length seq))
-              (i 0))
-         (loop (when (>= i len) (return seq))
-           (let ((v (aref replaced i)))
-             (%wrapper-aset seq i v))
-           (setq i (+ i 1)))))
       ((consp seq)
        ;; Lists: existing list-core works fine, build a small pred
        (%nsubst-list-core
@@ -1976,10 +1918,7 @@
     (count-if (lambda (x) (not (funcall pred x)))
               seq
               :start start
-              ;; array-wrapper-p check before consp — wrappers are conses
-              ;; but have a finite LENGTH; MPF crashes the walker.
               :end (or end (cond ((null seq) 0)
-                                  ((array-wrapper-p seq) (length seq))
                                   ((consp seq) most-positive-fixnum)
                                   (t (length seq))))
               :key key
@@ -2016,7 +1955,7 @@
     ((eql (obj-subtag a) #x17) '(unsigned-byte 32))
     ;; Packed double-float vector (subtag #x18).
     ((eql (obj-subtag a) #x18) 'double-float)
-    (t t)))
+    (t (%check-array a) t)))
 (defun check-type-error (fn args) nil)
 (defun make-array-with-checks (dims &rest args) (if (consp dims) (make-array (car dims)) (make-array dims)))
 (defun %make-array-ic (size contents)
@@ -2131,6 +2070,38 @@
          (t nil))))
     (t nil)))
 
+(defun %vector-type-et-size (m)
+  "Element type and length (NIL: any) of vector type specifier M, or :UNKNOWN."
+  (cond ((member m '(vector simple-vector)) (values t nil))
+        ((member m '(bit-vector simple-bit-vector)) (values 'bit nil))
+        ((member m '(string simple-string base-string simple-base-string)) (values 'character nil))
+        ((and (consp m) (eq (car m) 'vector) (cdr m) (not (eq (cadr m) '*)))
+         (values (cadr m) (if (integerp (caddr m)) (caddr m) nil)))
+        ((and (consp m) (member (car m) '(simple-vector bit-vector simple-bit-vector string simple-string)))
+         (values (cond ((member (car m) '(simple-vector)) t)
+                       ((member (car m) '(bit-vector simple-bit-vector)) 'bit)
+                       (t 'character))
+                 (if (integerp (cadr m)) (cadr m) nil)))
+        (t :unknown)))
+
+(defun %or-seq-type-check (type len)
+  "An (OR ...) of vector types as a result type (MAP, MAKE-SEQUENCE,
+   CONCATENATE): members with different element types name no one sequence
+   type -- an ERROR (CLHS 17.2.1; MAP.ERROR.10, MAKE-SEQUENCE.ERROR.15,
+   CONCATENATE.ERROR.6) -- and when every member fixes a length, LEN must be
+   one of them (MAP.ERROR.11).  Anything else is left to the caller."
+  (when (and (consp type) (eq (car type) 'or) (cdr type))
+    (let ((ets nil) (sizes nil) (all-sized t))
+      (dolist (m (cdr type))
+        (multiple-value-bind (et sz) (%vector-type-et-size m)
+          (when (eq et :unknown) (return-from %or-seq-type-check nil))
+          (unless (member et ets :test #'equal) (setq ets (cons et ets)))
+          (if sz (setq sizes (cons sz sizes)) (setq all-sized nil))))
+      (when (cdr ets)
+        (error "~S does not name a single sequence type" type))
+      (when (and len all-sized (not (member len sizes)))
+        (error 'type-error :datum len :expected-type type)))))
+
 (defun make-sequence (type size &rest args)
   "Make a sequence of TYPE and SIZE.  Supports :initial-element.
    Accepts compound type forms like (VECTOR), (VECTOR *), (VECTOR T 5)
@@ -2140,6 +2111,7 @@
    pins a length (e.g. (VECTOR T 4)) and SIZE disagrees, the call
    must signal type-error.  Unrecognised non-sequence type names
    (SYMBOL, INTEGER, ...) likewise signal type-error."
+  (when (consp type) (%or-seq-type-check type size))
   (when (%bit-seq-type-p type)
     (return-from make-sequence
       (let ((p (member :initial-element args)))
@@ -2423,7 +2395,7 @@
   ;; CLHS: (random limit &optional state).  Extra args after state are
   ;; a program-error.
   (when (and state (cdr state))
-    (error "random: too many arguments"))
+    (%program-error "random: too many arguments"))
   ;; CLHS: LIMIT is a positive integer or a positive float.  (random 0) used
   ;; to return 0 -- a guard against the integer path's division #DE-trapping
   ;; on bare metal, where no IDT entry handles #DE -- and a negative LIMIT
@@ -2456,7 +2428,7 @@
       ;; is NIL, which is what the BOUNDP guard here answered -- at 230 ns, a
       ;; third of every RANDOM (cl-bench MRG32K3A times RANDOM).
       (let* ((rs (if state (car state) *random-state*))
-             (cell (if (and (consp rs) (eql (car rs) 7770005)
+             (cell (if (and (consp rs) (eq (car rs) (%marker :random-state))
                             (consp (cdr rs)) (integerp (cadr rs)))
                        (cdr rs) nil))
              (seed (if cell (car cell) (mem-ref #x10000FD8 :u32)))
@@ -2532,7 +2504,7 @@
   (cond ((null s) 0)
         ((consp s) (length s))
         ((arrayp s) (array-length s))
-        (t (%signal-type-error))))
+        (t (%signal-type-error s 'sequence))))
 
 (defun %concat-result-kind (result-type)
   "Resolve a concatenate RESULT-TYPE designator to one of :LIST,
@@ -2606,6 +2578,8 @@
    non-sequence designator (FIXNUM, SYMBOL, etc.), when a
    pinned-length compound spec doesn't match the produced length, or
    when any input is not a sequence."
+  (when (consp result-type)
+    (%or-seq-type-check result-type (let ((n 0)) (dolist (s seqs n) (setq n (+ n (length s)))))))
   (when (%bit-seq-type-p result-type)
     (return-from concatenate
       (let ((v (apply (function concatenate) 'vector seqs)))
@@ -2692,19 +2666,6 @@
            (dolist (s seqs)
              (cond
                ((null s) nil)
-               ;; Wrapped vector — use length/wrapper-aref
-               ((and (consp s) (array-wrapper-p s))
-                (let ((n (length s)) (i 0)
-                      (string-p (%wrapper-stringp s)))
-                  (loop
-                    (when (>= i n) (return nil))
-                    (let ((raw (%wrapper-aref s i)))
-                      (aset result pos
-                            (cond ((characterp raw) (char-code raw))
-                                  ((and string-p (integerp raw)) raw)
-                                  (t raw))))
-                    (setq pos (+ pos 1))
-                    (setq i (+ i 1)))))
                ((stringp s)
                 ;; PUBLIC AREF/ASET, deliberately.  Two attempts to copy raw
                 ;; codes here both broke FILL-POINTER strings (ANSI
@@ -2718,13 +2679,12 @@
                 ;; exclude wrappers, not assumed to.
                 ;;
                 ;; %BULK-COPY-OK-P is that predicate, and it is measured: it
-                ;; rejects conses (every wrapper), %mda-p, subtag #x11, and
+                ;; rejects conses, %mda-p, subtag #x11, and
                 ;; any string/non-string mismatch, and the copy test exercises
                 ;; fill-pointer strings, adjustable and displaced arrays and
                 ;; u8 vectors against SBCL.  Note the two earlier attempts
                 ;; failed by gating on STRINGP / %PRIM-STRINGP, both of which
-                ;; are TRUE for a fill-pointer string — the CONSP test is what
-                ;; actually excludes wrappers, because a wrapper IS a cons.
+                ;; are TRUE for a fill-pointer string.
                 (if (%bulk-copy-ok-p result s)
                     (let ((n (array-length s)))
                       (%bulk-copy result pos s 0 n)
@@ -2748,19 +2708,6 @@
            (dolist (s seqs)
              (cond
                ((null s) nil)
-               ;; Wrapped vector — use length/wrapper-aref
-               ((and (consp s) (array-wrapper-p s))
-                (let ((n (length s)) (i 0)
-                      (string-p (%wrapper-stringp s)))
-                  (loop
-                    (when (>= i n) (return nil))
-                    (let ((raw (%wrapper-aref s i)))
-                      (aset result pos
-                            (if (and string-p (integerp raw))
-                                (code-char raw)
-                                raw)))
-                    (setq pos (+ pos 1))
-                    (setq i (+ i 1)))))
                ((consp s)
                 (dolist (c s)
                   (aset result pos c) (setq pos (+ pos 1))))
@@ -2926,9 +2873,9 @@
   (progn
     ;; ANSI: :START must be a non-negative integer, :END NIL or non-negative integer.
     (unless (and (integerp start) (>= start 0))
-      (error "fill: :START must be a non-negative integer"))
+      (error 'type-error :datum start :expected-type 'unsigned-byte))
     (unless (or (null end) (and (integerp end) (>= end 0)))
-      (error "fill: :END must be NIL or a non-negative integer"))
+      (error 'type-error :datum end :expected-type '(or null unsigned-byte)))
     (cond
       ((null seq) seq)
       ((consp seq)
@@ -2975,7 +2922,7 @@
             seq)
            ((and (not (stringp seq)) (%bulk-copy-ok-p seq seq))
             ;; plain word-slot array (general or typed-generic, not a
-            ;; string / wrapper / mda): raw slot stores — a VP8 macroblock
+            ;; string / mda): raw slot stores — a VP8 macroblock
             ;; clears 25 coefficient blocks this way
             (%fill-words seq i eff-end store-item)
             seq)
@@ -2983,7 +2930,7 @@
             (loop (when (>= i eff-end) (return seq))
               (aset seq i store-item)
               (setq i (+ i 1)))))))
-      (t (error "fill: not a sequence")))))
+      (t (error 'type-error :datum seq :expected-type 'sequence)))))
 
 (defun map-into (result fn &rest seqs)
   "Apply FN to elements of SEQS, storing each result in successive
@@ -2998,14 +2945,14 @@
      elements actually mapped.
 
    Result-shape dispatch:
-   - cons (a real list, NOT an array wrapper): set-car down the spine.
-   - everything array-ish (plain vector, fp/displaced/adjustable cons
-     wrapper, native MDA, bit/char specialised): store via the generic
-     ASET, which already routes each wrapper/MDA flavour correctly.  The
-     array-wrapper-p check precedes consp so fp/displaced/adjustable
-     wrappers route to aset (NOT set-car on the wrapper's cons cell which
-     would clobber the fill-pointer)."
-  (let* ((cons-p (and (consp result) (not (array-wrapper-p result))))
+   - cons: set-car down the spine.
+   - everything array-ish (plain vector, native MDA, bit/char specialised):
+     store via the generic ASET."
+  ;; a package or stream is a tagged cons underneath: storing down its
+  ;; "spine" wrecked it (MAP-INTO.ERROR.1 took the image down)
+  (%require-sequence result)
+  (%require-sequences seqs)
+  (let* ((cons-p (consp result))
          ;; CLHS: (map-into nil …) returns NIL immediately (the empty list
          ;; result has zero capacity).  NIL is not consp, so without this
          ;; guard cap would route to ARRAY-TOTAL-SIZE → type-error.
@@ -3021,7 +2968,7 @@
                 (let ((sl (length s)))
                   (when (< sl m) (setq m sl))))))
          ;; Character store: ASET on a STRING wants a char-code, but ASET
-         ;; on an MDA/wrapper char-array accepts the character object.
+         ;; on an MDA char-array accepts the character object.
          (str-p (stringp result)))
     (if (null seqs)
         (let ((i 0))
@@ -3050,9 +2997,6 @@
                        dummy)))))
             (setq i (+ i 1)))))
     ;; CLHS: set fill pointer to number of elements mapped, if present.
-    ;; Guard with (not cons-p): a plain list like (6 2 3) has a fixnum
-    ;; car, so array-has-fill-pointer-p / %fp-inner would mis-classify it
-    ;; as an fp-wrapper and set-car position 0 — corrupting the result.
     (when (and (not cons-p) (not nil-p) (array-has-fill-pointer-p result))
       (set-fill-pointer result n))
     result))
@@ -3062,6 +3006,7 @@
 ;;; manually for the common 1- and 2-sequence cases (3+ rare in tests).
 (defun notevery (pred seq &rest more)
   "True if PRED is false for some element."
+  (%require-sequence seq) (%require-sequences more) (%check-function-designator pred)
   (cond
     ((null more)        (not (every pred seq)))
     ((null (cdr more))  (not (every pred seq (car more))))
@@ -3069,6 +3014,7 @@
 
 (defun notany (pred seq &rest more)
   "True if PRED is false for all elements."
+  (%require-sequence seq) (%require-sequences more) (%check-function-designator pred)
   (cond
     ((null more)        (not (some pred seq)))
     ((null (cdr more))  (not (some pred seq (car more))))
@@ -3135,6 +3081,7 @@
 
 (defun nintersection (list1 list2 &rest args)
   "Destructive intersection."
+  (%check-list list1) (%check-list list2)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
          (key-fn (cdr parsed))
@@ -3152,6 +3099,7 @@
    an alias of the head observes the removal, as in SBCL/CCL); copies for
    vectors.  Inlined parsing (same as remove) so we don't go through
    apply-of-rest.  :test-not is wrapped into a negated test-fn."
+  (%require-sequence seq)
   (let* ((parsed (%nsubst-parse-args args))
          (count (car parsed))
          (from-end (cadr parsed))
@@ -3331,6 +3279,7 @@
    :start/:end on lists, vectors, and strings.  We don't truly mutate in
    place (we cons / build a fresh result), which is conformant — DELETE-
    DUPLICATES is permitted to either modify or return a fresh sequence."
+  (%require-sequence seq)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
          (key-fn (cdr parsed))
@@ -3404,6 +3353,9 @@
    negative one — so we never compute 2^index for a huge INDEX (which would
    build an astronomically large bignum and hang, e.g.
    (logbitp most-positive-fixnum 0))."
+  (unless (and (integerp index) (>= index 0))
+    (error 'type-error :datum index :expected-type 'unsigned-byte))
+  (%check-integer integer)
   (if (>= index (integer-length integer))
       (< integer 0)
       (not (zerop (logand integer (ash 1 index))))))
@@ -3448,11 +3400,13 @@
            c))))))
 
 (defun realpart (x)
+  (%number-arg x)
   (cond
     ((%complex-p x) (aref x 1))
     (t x)))
 
 (defun imagpart (x)
+  (%number-arg x)
   ;; CLHS: imagpart of a REAL is (* 0 x) — a rational 0 for rationals, but
   ;; a same-format float ZERO for floats (e.g. (imagpart 1.0) => 0.0).
   (cond
@@ -3563,11 +3517,13 @@
    N routes through its low-limb instead.  Sign-magnitude bignums match
    two's complement bit-for-bit on the LSB (low-limb LSB IS the parity
    bit) so this works for negative bignums too."
+  (%check-integer n)
   (cond
     ((bignump n) (zerop (logand (%bignum-low-limb n) 1)))
     (t (zerop (logand n 1)))))
 
 (defun oddp (n)
+  (%check-integer n)
   (cond
     ((bignump n) (not (zerop (logand (%bignum-low-limb n) 1))))
     (t (not (zerop (logand n 1))))))
@@ -3588,6 +3544,7 @@
    of each duplicate group (so the relative order of survivors is the
    order they last appeared). With :from-end t, keeps the FIRST.
    Honors :test, :key. Default :test is inline `eql`."
+  (%require-sequence seq)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
          (key-fn (cdr parsed))
@@ -3634,23 +3591,6 @@
       (let ((tn test-not))
         (setq test (lambda (a b) (not (funcall tn a b))))))
     (cond
-      ;; Wrapped vector — handled before LISTP since wrappers are conses
-      ((and (consp sequence) (array-wrapper-p sequence))
-       (let ((len (length sequence))
-             (result nil)
-             (string-p (%wrapper-stringp sequence)))
-         (when (null end) (setq end len))
-         (let ((i start))
-           (loop
-             (when (= i end) (return result))
-             (let* ((raw (%wrapper-aref sequence i))
-                    (elem (if (and string-p (integerp raw)) (code-char raw) raw)))
-               (let ((test-val (if key (funcall key elem) elem)))
-                 (when (if test (funcall test item test-val) (eql item test-val))
-                   (if from-end
-                       (setq result elem)
-                       (return elem)))))
-             (setq i (+ i 1))))))
       ((listp sequence)
        ;; List path
        (let ((lst sequence) (i 0) (result nil))
@@ -3724,19 +3664,6 @@
             (t (unless allow-other (%signal-program-error)))))
         (setq cur (cddr cur))))
     (cond
-      ((and (consp sequence) (array-wrapper-p sequence))
-       (let ((len (length sequence)) (result nil)
-             (string-p (%wrapper-stringp sequence)))
-         (when (null end) (setq end len))
-         (let ((i start))
-           (loop
-             (when (= i end) (return result))
-             (let* ((raw (%wrapper-aref sequence i))
-                    (elem (if (and string-p (integerp raw)) (code-char raw) raw)))
-               (let ((test-val (if key (funcall key elem) elem)))
-                 (when (funcall predicate test-val)
-                   (if from-end (setq result elem) (return elem)))))
-             (setq i (+ i 1))))))
       ((listp sequence)
        (let ((lst sequence) (i 0) (result nil))
          (loop
@@ -3800,19 +3727,6 @@
             (t (unless allow-other (%signal-program-error)))))
         (setq cur (cddr cur))))
     (cond
-      ((and (consp sequence) (array-wrapper-p sequence))
-       (let ((len (length sequence)) (result nil)
-             (string-p (%wrapper-stringp sequence)))
-         (when (null end) (setq end len))
-         (let ((i start))
-           (loop
-             (when (= i end) (return result))
-             (let* ((raw (%wrapper-aref sequence i))
-                    (elem (if (and string-p (integerp raw)) (code-char raw) raw))
-                    (test-val (if key (funcall key elem) elem)))
-               (unless (funcall predicate test-val)
-                 (if from-end (setq result elem) (return elem))))
-             (setq i (+ i 1))))))
       ((listp sequence)
        (let ((lst sequence) (i 0) (result nil))
          (loop
@@ -3874,19 +3788,6 @@
             (t (unless allow-other (%signal-program-error)))))
         (setq cur (cddr cur))))
     (cond
-      ((and (consp sequence) (array-wrapper-p sequence))
-       (let ((len (length sequence)) (result nil)
-             (string-p (%wrapper-stringp sequence)))
-         (when (null end) (setq end len))
-         (let ((i start))
-           (loop
-             (when (= i end) (return result))
-             (let* ((raw (%wrapper-aref sequence i))
-                    (elem (if (and string-p (integerp raw)) (code-char raw) raw))
-                    (test-val (if key (funcall key elem) elem)))
-               (when (funcall predicate test-val)
-                 (if from-end (setq result i) (return i))))
-             (setq i (+ i 1))))))
       ((listp sequence)
        (let ((lst sequence) (i 0) (result nil))
          (loop
@@ -3950,19 +3851,6 @@
             (t (unless allow-other (%signal-program-error)))))
         (setq cur (cddr cur))))
     (cond
-      ((and (consp sequence) (array-wrapper-p sequence))
-       (let ((len (length sequence)) (result nil)
-             (string-p (%wrapper-stringp sequence)))
-         (when (null end) (setq end len))
-         (let ((i start))
-           (loop
-             (when (= i end) (return result))
-             (let* ((raw (%wrapper-aref sequence i))
-                    (elem (if (and string-p (integerp raw)) (code-char raw) raw))
-                    (test-val (if key (funcall key elem) elem)))
-               (unless (funcall predicate test-val)
-                 (if from-end (setq result i) (return i))))
-             (setq i (+ i 1))))))
       ((listp sequence)
        (let ((lst sequence) (i 0) (result nil))
          (loop
@@ -4021,21 +3909,6 @@
     ;; Walk inline (don't (apply #'position-if ...) — apply-of-rest
     ;; through a sibling &rest defun is documented as fragile).
     (cond
-      ((and (consp sequence) (array-wrapper-p sequence))
-       (let ((len (length sequence)) (result nil)
-             (string-p (%wrapper-stringp sequence)))
-         (when (null end) (setq end len))
-         (let ((i start))
-           (loop
-             (when (= i end) (return result))
-             (let* ((raw (%wrapper-aref sequence i))
-                    (elem (if (and string-p (integerp raw)) (code-char raw) raw))
-                    (test-val (if key (funcall key elem) elem))
-                    (matched (if test (funcall test item test-val)
-                                 (eql item test-val))))
-               (when matched
-                 (if from-end (setq result i) (return i))))
-             (setq i (+ i 1))))))
       ((listp sequence)
        (let ((lst sequence) (i 0) (result nil))
          (loop
@@ -4119,14 +3992,10 @@
             ((eq k :end2)     (unless e2-set   (setq end2 v)     (setq e2-set t)))
             ((eq k :from-end) (unless fe-set   (setq from-end v) (setq fe-set t)))))
         (setq cur (cddr cur))))
-    ;; Read element through wrappers via %seq-elt (handles list, vector,
-    ;; and wrapper conses uniformly).
+    ;; Read elements via %seq-elt (handles list and vector uniformly).
     (labels ((%seq-elt (seq i)
                (cond
                  ((null seq) nil)
-                 ((and (consp seq) (array-wrapper-p seq))
-                  (let* ((raw (%wrapper-aref seq i)))
-                    (if (and (%wrapper-stringp seq) (integerp raw)) (code-char raw) raw)))
                  ((consp seq) (nth i seq))
                  ((stringp seq) (aref seq i))   ; AREF→char already
                  (t (aref seq i)))))
@@ -4164,6 +4033,7 @@
 (defun reduce (fn seq &rest args)
   "Fold FN over SEQ (list or vector). Honors :initial-value, :from-end,
    :start, :end, :key.  Repeated keywords: leftmost wins (CLHS 3.4.1.4.1)."
+  (%require-sequence seq)
   (%check-kw-allowed args '(:initial-value :from-end :start :end :key))
   (let ((init :no-init) (init-given nil)
         (from-end nil) (start 0) (end nil) (key nil)
@@ -4186,12 +4056,6 @@
     (let* ((elts (let ((lst nil) (i 0)
                        (eff-end (if end end (if seq (length seq) 0))))
                    (cond
-                     ((and (consp seq) (array-wrapper-p seq))
-                      (loop (when (>= i eff-end) (return nil))
-                        (when (>= i start)
-                          (let ((v (if key (funcall key (elt seq i)) (elt seq i))))
-                            (setq lst (cons v lst))))
-                        (setq i (+ i 1))))
                      ((or (null seq) (consp seq))
                       (let ((cur seq))
                         (loop (when (null cur) (return nil))
@@ -4244,10 +4108,9 @@
 (defun reverse (seq)
   (cond
     ((null seq) nil)
-    ((consp seq)
-     ;; List path (covers ordinary lists + chain-tail wrappers — they
-     ;; behave like lists for car/cdr walk; for true wrapper arrays
-     ;; we go through %mda-data below).
+    ;; %CL-LISTP, not CONSP: a package or stream is a tagged cons underneath
+    ((%cl-listp seq)
+     ;; List path.
      (let ((result nil) (cur seq))
        (loop
          (when (null cur) (return result))
@@ -4280,12 +4143,14 @@
          (when (= i len) (return out))
          (aset out i (aref seq (- len i 1)))
          (setq i (+ i 1)))))
-    (t (error "REVERSE: ~S is not a sequence" seq))))
+    (t (error 'type-error :datum seq :expected-type 'sequence))))
 
 (defun nreverse (seq)
   (cond
     ((null seq) nil)
-    ((consp seq)
+    ;; %CL-LISTP, not CONSP: a package is a tagged cons underneath, and
+    ;; reversing it in place wrecked it (NREVERSE.ERROR.1 then ran out of stack)
+    ((%cl-listp seq)
      ;; Destructive list reverse (from prelude).
      (let ((prev nil) (cur seq))
        (loop
@@ -4317,7 +4182,7 @@
            (aset seq j tmp))
          (setq i (+ i 1))
          (setq j (- j 1)))))
-    (t (error "NREVERSE: ~S is not a sequence" seq))))
+    (t (error 'type-error :datum seq :expected-type 'sequence))))
 
 ;; RPLACA + RPLACD early simple versions removed 2026-06-01 — the
 ;; strict-arity, type-checking copies at L3258/L3269 win and are the
@@ -4348,13 +4213,15 @@
    - improperly-terminated (dotted) plist → type-error/program-error
      once the search reaches the dotted tail."
   (when (and default (cdr default))
-    (error "getf: too many arguments"))
+    (%program-error "getf: too many arguments"))
   (let ((cur plist))
     (loop
       (cond
         ((null cur) (return (if default (car default) nil)))
-        ((not (consp cur)) (error "getf: not a proper plist"))
-        ((not (consp (cdr cur))) (error "getf: odd-length plist"))
+        ;; the datum is the atom that ends the dotted plist: the plist
+        ;; itself IS of type LIST (upstream GETF.ERROR.4/5 check that)
+        ((not (consp cur)) (error 'type-error :datum cur :expected-type 'list))
+        ((not (consp (cdr cur))) (error 'type-error :datum (cdr cur) :expected-type 'list))
         ((eq (car cur) indicator) (return (cadr cur)))
         (t (setq cur (cddr cur)))))))
 
@@ -4365,8 +4232,8 @@
   ;; length on a dotted list ((endp <improper-tail>)) reported the wrong
   ;; condition class (proper-list-length.2).
   (cond ((null x) t)
-        ((consp x) nil)
-        (t (%signal-type-error))))
+        ((%cl-listp x) nil)
+        (t (%signal-type-error x 'list))))
 
 ;; NOTE: tree-equal lives in cl-sequences.lisp with full &key support
 ;; (:test / :test-not / :allow-other-keys, leftmost-wins, program-error on
@@ -4531,12 +4398,12 @@
 (defun butlast (list &rest n-arg)
   ;; ANSI: (butlast list &optional (n 1)). Extra args → program-error.
   (when (and n-arg (cdr n-arg))
-    (error "butlast: too many arguments"))
+    (%program-error "butlast: too many arguments"))
   (when (and list (not (consp list)))
-    (error "butlast: argument is not a list"))
+    (error 'type-error :datum list :expected-type 'list))
   (let ((n (if n-arg (car n-arg) 1)))
     (when (or (not (integerp n)) (< n 0))
-      (%signal-type-error))
+      (%signal-type-error n 'unsigned-byte))
     (let ((len (%cons-count list)))
       (if (<= len n) nil
         (let ((result nil) (i 0) (cur list))
@@ -4553,11 +4420,11 @@
    program-error.  Per CLHS, KEYS and DATA must be lists of equal
    length; an atom in place of either is a type-error."
   (when (and alist-arg (cdr alist-arg))
-    (error "pairlis: too many arguments"))
-  (when (and keys (not (consp keys)))
-    (error "pairlis: keys is not a list"))
-  (when (and data (not (consp data)))
-    (error "pairlis: data is not a list"))
+    (%program-error "pairlis: too many arguments"))
+  (when (and keys (not (%cl-listp keys)))
+    (error 'type-error :datum keys :expected-type 'list))
+  (when (and data (not (%cl-listp data)))
+    (error 'type-error :datum data :expected-type 'list))
   (let ((alist (if alist-arg (car alist-arg) nil))
         (k keys) (d data))
     (loop
@@ -4574,13 +4441,13 @@
   ;; are a program-error unless :allow-other-keys t is also present.
   ;; For duplicate keys, first-binding wins.
   (when (or (not (fixnump n)) (< n 0))
-    (error "make-list: size must be a non-negative fixnum"))
+    (error 'type-error :datum n :expected-type 'unsigned-byte))
   ;; Pre-scan for :allow-other-keys so it doesn't have to appear first.
   (let ((allow-other nil) (scan args))
     (loop
       (when (null scan) (return nil))
       (when (null (cdr scan))
-        (error "make-list: odd number of keyword arguments"))
+        (%program-error "make-list: odd number of keyword arguments"))
       (when (eq (car scan) :allow-other-keys)
         (setq allow-other (cadr scan))
         (return nil))
@@ -4595,7 +4462,7 @@
              (setq init-set t)))
           ((eq (car cur) :allow-other-keys) nil)
           (t (unless allow-other
-               (error "make-list: unknown keyword argument"))))
+               (%program-error "make-list: unknown keyword argument"))))
         (setq cur (cddr cur)))
       (let ((result nil) (i 0))
         (loop
@@ -4614,6 +4481,7 @@
   "Return a copy of LIST up to (but not including) OBJ if OBJ is a tail.
    Per CLHS LDIFF: if OBJ isn't a tail (i.e., (tailp OBJ LIST) is false),
    return a copy of LIST including any dotted tail."
+  (%check-list list)
   (let ((result nil) (cur list))
     (loop
       (when (eql cur obj) (return (nreverse result)))
@@ -4644,6 +4512,7 @@
    error instead of spinning a (cdr garbage) loop until SIGALRM kills
    the fork. Improper-list tails (proper-with-dotted-end) are walked
    to NIL or to a non-cons; we only check the initial argument."
+  (%check-list list)
   (unless (listp list)
     (error 'type-error :datum list :expected-type 'list))
   (%subst-check-kwargs args)
@@ -4662,6 +4531,7 @@
   "Return first tail of LIST whose car does NOT satisfy PRED.  Inlined
    instead of `(apply #'member-if (lambda ...) ...)' to avoid the
    apply-of-rest-through-sibling-defun fragility."
+  (%check-list list)
   (unless (listp list)
     (error 'type-error :datum list :expected-type 'list))
   (%subst-check-kwargs args)
@@ -4683,6 +4553,7 @@
   "Find first pair in ALIST whose cdr matches ITEM.
    Skip NIL entries; error on other non-cons alist element.
    :test defaults to inline `eql` (#'eql is unusable in MVM)."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
@@ -4692,7 +4563,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "rassoc: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((val (if key-fn (funcall key-fn (cdr pair)) (cdr pair))))
                    (when (if test-fn (funcall test-fn item val) (eql item val))
                      (return pair))))))
@@ -4701,6 +4572,7 @@
 (defun rassoc-if (pred alist &rest args)
   "Find first pair in ALIST whose cdr satisfies PRED.
    Skip NIL entries (SBCL-compat); error on other non-cons (CLHS)."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (key-fn (cdr parsed))
@@ -4709,7 +4581,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "rassoc-if: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((val (if key-fn (funcall key-fn (cdr pair)) (cdr pair))))
                    (when (funcall pred val)
                      (return pair))))))
@@ -4720,6 +4592,7 @@
    Skip NIL entries (SBCL-compat); error on other non-cons (CLHS).
    Inlined (rather than `(apply #'rassoc-if (lambda ...) ...)') to dodge
    apply-of-rest fragility."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (key-fn (cdr parsed))
@@ -4728,7 +4601,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "rassoc-if-not: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((val (if key-fn (funcall key-fn (cdr pair)) (cdr pair))))
                    (when (not (funcall pred val))
                      (return pair))))))
@@ -4737,6 +4610,7 @@
 (defun assoc-if (pred alist &rest args)
   "Find first pair in ALIST whose car satisfies PRED.
    Skip NIL entries (SBCL-compat); error on other non-cons (CLHS)."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (key-fn (cdr parsed))
@@ -4745,7 +4619,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "assoc-if: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((k (if key-fn (funcall key-fn (car pair)) (car pair))))
                    (when (funcall pred k)
                      (return pair))))))
@@ -4756,6 +4630,7 @@
    Skip NIL entries (SBCL-compat); error on other non-cons (CLHS).
    Inlined (rather than `(apply #'assoc-if (lambda ...) ...)') to dodge
    apply-of-rest fragility."
+  (%check-list alist)
   (%subst-check-kwargs args)
   (let* ((parsed (parse-test-key args))
          (key-fn (cdr parsed))
@@ -4764,7 +4639,7 @@
       (when (null cur) (return nil))
       (let ((pair (car cur)))
         (cond ((null pair) nil)
-              ((not (consp pair)) (error "assoc-if-not: not a cons"))
+              ((not (consp pair)) (error 'type-error :datum pair :expected-type 'list))
               (t (let ((k (if key-fn (funcall key-fn (car pair)) (car pair))))
                    (when (not (funcall pred k))
                      (return pair))))))
@@ -4779,50 +4654,32 @@
 ;;; ============================================================
 ;;; vector-push / vector-push-extend / fill-pointer
 ;;; ============================================================
-;;; Vectors with fill-pointers are represented as (cons fill-pointer underlying-array).
-;;; Regular arrays are just arrays (no fill pointer support).
-
-;; Helper: peel adjustable wrapper if present.  Returns the inner cell
-;; (which is either an array, a fill-pointer wrapper, a displaced wrapper,
-;; or a multi-dim wrapper).
-(defun %fp-inner (arr)
-  (if (and (consp arr) (eql (car arr) 8765432)) (cdr arr) arr))
+;;; A vector with a fill pointer is a native MDA (#x34) whose fp slot is set;
+;;; a simple vector or string has none.
 
 (defun array-has-fill-pointer-p (arr)
-  "True if ARR has a fill pointer.
-   Plain (cons fp underlying) → T.  (cons 8765432 (cons fp underlying)) → T.
-   (cons 8765432 underlying) → NIL (adjustable but no fp).
-   (cons 9867654 (cons dims data)) → NIL (multi-dim wrapper, no fp).
-   Native MDA #x34 → T iff %mda-fp slot is non-NIL."
-  (cond
-    ((%mda-p arr) (not (null (%mda-fp arr))))
-    ;; Multi-dim cons-wrapper has marker 9867654 in head — never has fp.
-    ((and (consp arr) (eql (car arr) 9867654)) nil)
-    (t (let ((y (%fp-inner arr)))
-         (if (consp y) (fixnump (car y)) nil)))))
+  "True if ARR has a fill pointer: a native MDA #x34 whose %mda-fp slot is
+   non-NIL.  TYPE-ERROR if ARR is not an array."
+  (%check-array arr)
+  (if (%mda-p arr) (not (null (%mda-fp arr))) nil))
 
 (defun fill-pointer (arr)
   "Return the fill pointer of ARR.  Per CLHS, signal type-error when
    ARR has no fill pointer (rank>1 array, rank-0 array, plain vector
    created without :fill-pointer, etc.) — required by the test
    suite's signals-error wrappers."
+  (when (%tagged-object-p arr) (%signal-type-error arr '(and vector (satisfies array-has-fill-pointer-p))))
   (cond
     ((%mda-p arr)
      (let ((fp (%mda-fp arr)))
-       (if fp fp (progn (%signal-type-error) nil))))
-    (t (let ((y (%fp-inner arr)))
-         (if (and (consp y) (fixnump (car y)))
-             (car y)
-             (progn (%signal-type-error) nil))))))
+       (if fp fp (progn (%signal-type-error arr '(and vector (satisfies array-has-fill-pointer-p))) nil))))
+    (t (%signal-type-error arr '(and vector (satisfies array-has-fill-pointer-p))) nil)))
 
 (defun set-fill-pointer (arr val)
   "Set fill pointer of ARR to VAL."
   (cond
     ((%mda-p arr) (%mda-set-fp arr val) val)
-    (t (let ((y (%fp-inner arr)))
-         (when (and (consp y) (fixnump (car y)))
-           (set-car y val))
-         val))))
+    (t (%signal-type-error arr '(and vector (satisfies array-has-fill-pointer-p))) val)))
 
 (defun vector (&rest elements)
   "CLHS: return a fresh simple-vector containing the args.
@@ -4845,7 +4702,7 @@
    element); growing allocates a new store and copies through AREF, which
    honours a displacement and leaves the result undisplaced."
   (let ((fp (%mda-fp vector)))
-    (when (null fp) (%signal-type-error))
+    (when (null fp) (%signal-type-error vector '(and vector (satisfies array-has-fill-pointer-p))))
     (let* ((dims (%mda-dims vector))
            (cap (if (consp dims) (car dims) 0)))
       (when (>= fp cap)
@@ -4878,7 +4735,7 @@
      ;; MDA fast path: read fp slot, write into data, advance fp.
      (let ((fp (%mda-fp vector)))
        (cond
-         ((null fp) (%signal-type-error))
+         ((null fp) (%signal-type-error vector '(and vector (satisfies array-has-fill-pointer-p))))
          (t (let* ((arr (%mda-data vector))
                    (off (%mda-offset vector))
                    (dims (%mda-dims vector))
@@ -4891,21 +4748,7 @@
                     (aset arr (+ fp off) store-val)
                     (%mda-set-fp vector (+ fp 1))
                     fp)))))))
-    (t (let ((inner (%fp-inner vector)))
-         (cond
-           ((and (consp inner) (fixnump (car inner)))
-            (let ((fp (car inner))
-                  (arr (cdr inner)))
-              (let ((len (array-length arr)))
-                (if (>= fp len)
-                    nil
-                    (let ((store-val (if (and (stringp arr) (characterp new-element))
-                                         (char-code new-element)
-                                         new-element)))
-                      (aset arr fp store-val)
-                      (set-car inner (+ fp 1))
-                      fp)))))
-           (t (%signal-type-error)))))))
+    (t (%signal-type-error vector '(and vector (satisfies array-has-fill-pointer-p))))))
 
 (defun %vpe-fast (vector new-element)
   "VECTOR-PUSH-EXTEND's common case on MDA header VECTOR: undisplaced, one dimension, room
@@ -4955,7 +4798,7 @@
      ;; MDA fast path: handles fp + auto-extend; displacement aware.
      (let ((fp (%mda-fp vector)))
        (cond
-         ((null fp) (%signal-type-error))
+         ((null fp) (%signal-type-error vector '(and vector (satisfies array-has-fill-pointer-p))))
          (t (let* ((arr (%mda-data vector))
                    (disp (%mda-displaced vector))
                    (off (%mda-offset vector))
@@ -5028,36 +4871,7 @@
                 (aset target-arr target-idx store-val))
               (%mda-set-fp vector (+ fp 1))
               fp)))))
-    (t (let ((inner (%fp-inner vector)))
-         (cond
-           ((and (consp inner) (fixnump (car inner)))
-            (let ((fp (car inner))
-                  (arr (cdr inner)))
-              (let ((len (array-length arr)))
-                (when (>= fp len)
-                  (let* ((hint (cond ((and (consp args) (integerp (car args)) (> (car args) 0)) (car args))
-                                     (t 1)))
-                         (new-len (max (+ len hint) (+ fp 1) (* len 2)))
-                         (new-arr nil))
-                    (if (stringp arr)
-                        (setq new-arr (%make-string-array new-len))
-                        (setq new-arr (if (%prim-u8-vector-p arr)
-                                          (make-array new-len :element-type '(unsigned-byte 8))
-                                          (make-array new-len))))
-                    (let ((i 0))
-                      (loop
-                        (when (>= i len) (return))
-                        (aset new-arr i (aref arr i))
-                        (setq i (+ i 1))))
-                    (set-cdr inner new-arr)
-                    (setq arr new-arr)))
-                (let ((store-val (if (and (stringp arr) (characterp new-element))
-                                     (char-code new-element)
-                                     new-element)))
-                  (aset arr fp store-val))
-                (set-car inner (+ fp 1))
-                fp)))
-           (t (%signal-type-error)))))))
+    (t (%signal-type-error vector '(and vector (satisfies array-has-fill-pointer-p))))))
 
 (defun vector-pop (vector)
   "Pop an element from VECTOR (with fill pointer)."
@@ -5071,15 +4885,7 @@
                  (aref vector new-fp)
                  (aref (%mda-data vector) new-fp)))
            (error "vector-pop: empty vector"))))
-    (t (let ((vector (%fp-inner vector)))
-         (if (and (consp vector) (fixnump (car vector)))
-             (let ((fp (car vector)))
-               (if (> fp 0)
-                   (let ((new-fp (- fp 1)))
-                     (set-car vector new-fp)
-                     (aref (cdr vector) new-fp))
-                   (error "vector-pop: empty vector")))
-             (error "vector-pop: no fill pointer"))))))
+    (t (%signal-type-error vector '(and vector (satisfies array-has-fill-pointer-p))))))
 
 ;;; ============================================================
 ;;; set operations (set-exclusive-or, nset-exclusive-or)
@@ -5121,11 +4927,13 @@
 (defun set-exclusive-or (list1 list2 &rest args)
   "Return symmetric difference of LIST1 and LIST2.
    :test defaults to inline `eql` (#'eql is unusable in MVM)."
+  (%check-list list1) (%check-list list2)
   (%set-exclusive-or-impl list1 list2 args))
 
 (defun nset-exclusive-or (list1 list2 &rest args)
   "Destructive set-exclusive-or. Routes through positional helper to
    dodge apply-of-rest fragility."
+  (%check-list list1) (%check-list list2)
   (%set-exclusive-or-impl list1 list2 args))
 
   ; Stub: return nil (unknown)
@@ -5278,11 +5086,11 @@
 ;;; dereferencing garbage at the symbol's "car slot".
 (defun %safe-car (x)
   (if (consp x) (car x)
-      (if (null x) nil (%signal-type-error))))
+      (if (null x) nil (%signal-type-error x 'list))))
 
 (defun %safe-cdr (x)
   (if (consp x) (cdr x)
-      (if (null x) nil (%signal-type-error))))
+      (if (null x) nil (%signal-type-error x 'list))))
 
 ;; 3-letter cXXr — the 2-letter forms (CAAR/CADR/CDAR/CDDR) are routed
 ;; through %safe-car/%safe-cdr in compile-caar etc. (mvm/compiler.lisp);
@@ -5355,28 +5163,15 @@
 ;;; ============================================================
 (defun array-dimensions (a)
   "Return list of dimensions of array A.
-   First: native MDA (subtag #x34) carries dims directly in slot 1.
-   Otherwise peels (cons 8765432 ...) adjustable wrapper and detects
-   multi-dim (9867654), fill-pointer (cons FP ...), and displaced
-   (cons (cons SIZE OFFSET) ...) wrappers.
+   A native MDA (subtag #x34) carries its dims in slot 1; any other array
+   is a simple vector or string of one dimension.
 
    CLHS: signal TYPE-ERROR on non-array."
   (cond
     ((%mda-p a) (%mda-dims a))
-    (t
-     (let ((a (if (and (consp a) (eql (car a) 8765432)) (cdr a) a)))
-       (cond
-         ((and (consp a) (eql (car a) 9867654) (consp (cdr a)))
-          (cadr a))
-         ((and (consp a) (fixnump (car a)))
-          ;; fill-pointer wrapper — declared dim is underlying length
-          (list (array-length (cdr a))))
-         ((and (consp a) (consp (car a)))
-          ;; displaced wrapper — declared dim is the size in the head cons
-          (list (car (car a))))
-         ((arrayp a) (list (array-length a)))
-         ((stringp a) (list (array-length a)))
-         (t (error "ARRAY-DIMENSIONS: ~S is not an array" a)))))))
+    ((arrayp a) (list (array-length a)))
+    ((stringp a) (list (array-length a)))
+    (t (error 'type-error :datum a :expected-type 'array))))
 
 (defun %element-type-expand (type)
   "TYPE with user DEFTYPEs expanded until its head is not one (bounded), so an
@@ -5697,6 +5492,8 @@
   "Positional helper for set-difference. See set-difference docstring."
   (%validate-test-key-plist args)
   (let ((test-fn (%find-key-arg args :test))
+        ;; :TEST-NOT was ignored: every call answered as if by EQL
+        (test-not (%find-key-arg args :test-not))
         (key-fn  (%find-key-arg args :key))
         (r nil))
     (dolist (item l1 (nreverse r))
@@ -5706,13 +5503,15 @@
         (loop
           (when (or in-l2 (null cur)) (return nil))
           (let ((x-key (if key-fn (funcall key-fn (car cur)) (car cur))))
-            (when (if test-fn (funcall test-fn item-key x-key)
-                              (eql item-key x-key))
+            (when (cond (test-fn (funcall test-fn item-key x-key))
+                        (test-not (not (funcall test-not item-key x-key)))
+                        (t (eql item-key x-key)))
               (setq in-l2 t)))
           (setq cur (cdr cur)))
         (unless in-l2 (setq r (cons item r)))))))
 
 (defun set-difference (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2)
   ;; #'eql is unavailable in the runtime (eql is an inline opcode, not
   ;; a real function), so the previous (or test-fn #'eql) bound a NIL
   ;; or otherwise-unusable function and (funcall actual-test ...)
@@ -5723,6 +5522,7 @@
 
 (defun nset-difference (l1 l2 &rest args)
   "Routes through positional helper to dodge apply-of-rest fragility."
+  (%check-list l1) (%check-list l2)
   (%set-difference-impl l1 l2 args))
 
 ;; -------------------------------------------------------------------

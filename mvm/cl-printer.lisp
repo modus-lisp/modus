@@ -15,11 +15,11 @@
 (defun %print-string-raw (str stream)
   ;; A plain string onto a string-output stream: its code words pushed
   ;; directly (%SOS-PUSH-CODES), not a generic AREF and two calls per char.
-  (when (and (%prim-simple-string-p str) (consp stream) (eql (car stream) 7770001)
+  (when (and (%prim-simple-string-p str) (consp stream) (eq (car stream) (%marker :stream))
              (consp (cdr stream)) (eql (car (cdr stream)) 2))
     (%sos-push-codes (cdr (cdr stream)) str 0 (array-length str))
     (return-from %print-string-raw nil))
-  ;; LENGTH (fp-aware) so fp-wrapped strings print only their active prefix.
+  ;; LENGTH (fp-aware) so fill-pointer strings print only their active prefix.
   (let ((len (length str)) (i 0)
         (file (and (streamp stream) (= (%stream-type stream) 9))))
     (loop
@@ -31,7 +31,7 @@
           (if (= j i) (setq file nil) (setq i j)))
         (when (= i len) (return nil)))
       ;; %print-char wants a raw char-CODE.  Public AREF now lifts string
-      ;; elements to characters (and peels fp/adj/displaced wrappers), so
+      ;; elements to characters, so
       ;; char-code converts back.  %ensure-char-code tolerates either a
       ;; character or a stray fixnum element.
       (%print-char (%ensure-char-code (aref str i)) stream)
@@ -729,7 +729,7 @@
 
 (defun %circ-labelable-p (x)
   "Only what reaches %WRITE-OBJ-1's plain list / vector arms.  Symbols,
-   packages, readtables, restart cells and the array wrappers are tagged
+   packages, readtables and restart cells are tagged
    CONSES here, and conditions / complexes / struct instances / MDAs are
    array-shaped -- none of them may get a #n= label."
   (cond
@@ -739,8 +739,7 @@
     ;; symbol would print with #:.
     ((symbolp x) (null (symbol-package x)))
     ((consp x)
-     (not (or (%pkg-p x) (readtablep x) (%restart-cell-p x)
-              (eql (car x) 8765432) (eql (car x) 9867654))))
+     (not (or (%pkg-p x) (readtablep x) (%restart-cell-p x))))
     ((arrayp x)
      (not (or (stringp x) (%condition-p x) (%complex-p x)
               (%struct-instance-p x))))
@@ -1116,9 +1115,9 @@
               (and plev (>= (or level 0) plev)))
             (%print-char 35 stream))
            (t (%print-struct-default obj stream level escape)))))
-      ;; String  (also matches fp-wrapped strings — wrapper-aware stringp
-      ;; reports T for them.  Use LENGTH (fill-pointer aware) instead of
-      ;; ARRAY-LENGTH so the printed form respects the fp truncation.)
+      ;; String  (also matches fill-pointer MDA strings.  Use LENGTH
+      ;; (fill-pointer aware) instead of ARRAY-LENGTH so the printed form
+      ;; respects the fp truncation.)
       ((stringp obj)
        (if escape
            (progn
@@ -1156,8 +1155,8 @@
                ((stringp report) (%print-string-raw report stream))
                ((functionp report) (funcall report stream))
                (t (%write-obj (car obj) stream level nil))))))
-      ;; PACKAGE and STREAM are marked conses -- (987654321 . data) and
-      ;; (7770001 type . data) -- so without these arms they reached the
+      ;; PACKAGE and STREAM are marked conses -- ((%marker :package) . data)
+      ;; and ((%marker :stream) type . data) -- so without these arms they reached the
       ;; generic CONS arm and printed their INSIDES: (print *package*) walked
       ;; every symbol alist of the package and of every package it uses, at
       ;; printer speed, which looked like a hang.  CLHS 22.1.3.13 / 21.1.1:
@@ -1184,22 +1183,6 @@
                     (t "STREAM")))
             stream))
        (%print-char 62 stream))
-      ;; Adjustable wrapper: (cons 8765432 inner) — peel and recurse
-      ((and (consp obj) (eql (car obj) 8765432) (consp (cdr obj)))
-       (%write-obj (cdr obj) stream level escape))
-      ;; Multi-dim array wrapper: (cons 9867654 (cons DIMS FLAT-ARR))
-      ((and (consp obj) (eql (car obj) 9867654) (consp (cdr obj)))
-       (cond
-         ;; *PRINT-READABLY* wins over *PRINT-ARRAY* (as SBCL): a readable
-         ;; printer must not emit #<Array> (PRINT.ARRAY.0.11, 2.23).
-         ((and (not *print-array*) (not *print-readably*))
-          (%print-char 35 stream)
-          (%print-char 60 stream)
-          (%print-string-raw "Array" stream)
-          (%print-char 62 stream))
-         (t
-          (let ((dims (cadr obj)) (data (cddr obj)))
-            (%print-md-array dims data stream level escape)))))
       ;; Native MDA (subtag #x34) — Phase 4 of multi-dim arrays.
       ;; Rank 1 → use the standard `#(...)` vector emitter (the data
       ;; slot is already a real vector or string); rank ≠ 1 → `#nA(...)`.
@@ -1302,6 +1285,19 @@
        (%print-char 35 stream) (%print-char 60 stream)
        (%print-string-raw "READTABLE" stream)
        (%print-char 62 stream))
+      ;; A RANDOM STATE is a tagged cons too, ((%marker :random-state) seed).
+      ;; Readably (CLHS 22.1.3.10 asks only for similarity) it is a #. form
+      ;; that rebuilds the state from its seed; the symbol goes through the
+      ;; printer so it carries whatever package prefix reads it back.
+      ((random-state-p obj)
+       (cond
+         ((and preadably *read-eval*)
+          (%print-char 35 stream) (%print-char 46 stream)
+          (%write-obj-0 (list '%random-state-from-seed (cadr obj)) stream level t))
+         (preadably (error 'print-not-readable :object obj))
+         (t (%print-string-raw "#<RANDOM-STATE " stream)
+            (%print-string-raw (princ-to-string (cadr obj)) stream)
+            (%print-char 62 stream))))
       ;; A method record is a tagged cons too (%MAKE-METHOD).
       ((%standard-method-p obj)
        (%print-string-raw "#<STANDARD-METHOD " stream)
@@ -2114,8 +2110,13 @@
 (defun %pp-check-string (x)
   "Signal a type-error unless X is a string (or NIL, meaning default)."
   (when (and x (not (stringp x)))
-    (%signal-type-error))
+    (%signal-type-error x 'string))
   x)
+
+(defun %pp-check-supplied-string (x)
+  "X, a PPRINT-LOGICAL-BLOCK :PREFIX / :SUFFIX / :PER-LINE-PREFIX that was
+   supplied: a TYPE-ERROR unless it is a string (NIL is not one)."
+  (if (stringp x) x (%signal-type-error x 'string)))
 
 (defun %pp-list-arg-p (obj)
   "T if OBJ is a proper-or-dotted list (cons) or NIL — i.e. pprint-pop
@@ -2639,6 +2640,9 @@
   "Implement print-unreadable-object, as SBCL lays it out: \"#<\", the
    TYPE-OF (then a space), the body, \" {id}\" when asked, \">\".  So :TYPE T
    with no body is \"#<NULL >\" (PRINT-UNREADABLE-OBJECT.2)."
+  ;; nothing printed this way reads back (CLHS; PRINT-UNREADABLE-OBJECT.ERROR.1)
+  (when (symbol-value '*print-readably*)
+    (error 'print-not-readable :object obj))
   (let ((s (%resolve-output-stream stream)))
     (%print-char 35 s)  ; #
     (%print-char 60 s)  ; <
@@ -3601,7 +3605,7 @@
       (if (/= (%prim-aref control pos) 126)
           (setq pos (+ pos 1))
           ;; ~ — scan past params/modifiers to the directive char.
-          (let ((p (+ pos 1)) (dch nil))
+          (let ((p (+ pos 1)) (dch nil) (colon nil))
             (loop
               (when (>= p end) (return nil))
               (let ((c (%prim-aref control p)))
@@ -3613,12 +3617,16 @@
                        (= c 45) (= c 44)
                        (= c 118) (= c 86)
                        (= c 35) (= c 58) (= c 64))
+                   (when (= c 58) (setq colon t))
                    (setq p (+ p 1)))
                   (t (setq dch c) (return nil)))))
             (cond
               ((null dch) (setq pos end))
               ;; ~W / ~_ / ~I — the prohibited directives.
               ((or (= dch 87) (= dch 119) (= dch 95) (= dch 73) (= dch 105))
+               (setq found t))
+              ;; ~:T, the pretty tab, likewise (FORMAT.JUSTIFY.ERROR.:T.1-3)
+              ((and colon (or (= dch 84) (= dch 116)))
                (setq found t))
               ;; Skip past nested ~<...~> so an inner directive is ignored.
               ((= dch 60)
@@ -5504,7 +5512,7 @@
   ;; serializer's flush.  The general path below validated the plist twice,
   ;; resolved the stream and pushed each character through two calls.
   (let ((sa (car args)))
-    (when (and (consp sa) (eql (car sa) 7770001) (consp (cdr sa)) (eql (car (cdr sa)) 2)
+    (when (and (consp sa) (eq (car sa) (%marker :stream)) (consp (cdr sa)) (eq (car (cdr sa)) 2)
                (%prim-simple-string-p str))
       (let ((kw (cdr args)) (start 0) (end nil) (start-set nil) (end-set nil) (ok t))
         (loop
@@ -5660,7 +5668,7 @@
   (let* ((code (if (characterp ch) (char-code ch) (%ensure-char-code ch))))
     ;; A string-output stream takes the code inline (it went through
     ;; %RESOLVE-OUTPUT-STREAM and %WRITE-CHAR-TO-STREAM's dispatch).
-    (if (and (consp sa) (eql (car sa) 7770001) (consp (cdr sa)) (eql (car (cdr sa)) 2))
+    (if (and (consp sa) (eq (car sa) (%marker :stream)) (consp (cdr sa)) (eq (car (cdr sa)) 2))
         (%sos-add (cdr (cdr sa)) code)
         (%write-char-to-stream code (%resolve-output-stream sa))))
   ch)
@@ -5671,11 +5679,13 @@
   "CLHS: takes at most one argument (the stream).  Extra signal
    program-error.  Modus's stub is a no-op otherwise."
   (when (cdr args) (%signal-program-error))
+  (when args (%check-stream-designator (car args)))
   nil)
 (defun clear-input (&rest args)
   "CLHS: takes at most one argument (the stream).  Extra positional
    args signal program-error.  Modus's stub is a no-op otherwise."
   (when (cdr args) (%signal-program-error))
+  (when args (%check-stream-designator (car args)))
   nil)
 (defun listen (&rest args)
   "Check if input is available on stream."
@@ -5925,6 +5935,7 @@
 
 (defun read-sequence (seq stream &rest args)
   "Read elements from STREAM into SEQ. Returns end position."
+  (%require-sequence seq)
   (let* ((%bounds (%rw-seq-bounds args))
          (start (car %bounds))
          (end (cdr %bounds)))
@@ -5970,6 +5981,7 @@
 (defun write-sequence (seq stream &rest args)
   "Write elements from SEQ to STREAM.  CLHS: &KEY START END — see
    %RW-SEQ-BOUNDS for why these are no longer read positionally."
+  (%require-sequence seq)
   (let* ((%bounds (%rw-seq-bounds args))
          (start (car %bounds))
          (end (cdr %bounds)))
@@ -5978,7 +5990,7 @@
           (s (%resolve-output-stream stream)))
       ;; a plain string onto a string-output stream: its codes appended at once
       ;; (%SOS-PUSH-CODES, as WRITE-STRING), not a dispatched write per character
-      (when (and (%prim-simple-string-p seq) (consp s) (eql (car s) 7770001)
+      (when (and (%prim-simple-string-p seq) (consp s) (eq (car s) (%marker :stream))
                  (consp (cdr s)) (eql (car (cdr s)) 2)
                  (fixnump i) (fixnump actual-end) (<= 0 i) (<= i actual-end)
                  (<= actual-end (array-length seq)))
@@ -6002,7 +6014,11 @@
               (if (streamp s)
                   ;; WRITE-BYTE routes an echo / two-way / broadcast /
                   ;; synonym stream to its output (MAKE-ECHO-STREAM.16)
-                  (if (member (%stream-type s) '(3 4 5 7)) (write-byte e s) (%fs-write-byte e s))
+                  ;; and everything else through WRITE-BYTE too, which
+                  ;; refuses a stream that takes no bytes: a string INPUT
+                  ;; stream went to %FS-WRITE-BYTE, whose fd test on the
+                  ;; string answered false, and the bytes were dropped
+                  (write-byte e s)
                   (write-char-serial e))))
         (setq i (+ i 1)))))
   seq)
@@ -6154,21 +6170,21 @@
    the layout engine (cl-printer.lisp) when that block closes.  Outside a
    logical block, or with *PRINT-PRETTY* false, it does nothing."
   (unless (or (eq kind :linear) (eq kind :fill) (eq kind :miser) (eq kind :mandatory))
-    (%signal-type-error))
+    (%signal-type-error kind '(member :linear :fill :miser :mandatory)))
   (%ppx-op (if args (car args) nil) (list :nl kind)))
 
 (defun pprint-tab (kind colnum colinc &rest args)
   "CLHS 22.4 PPRINT-TAB (:LINE :SECTION :LINE-RELATIVE :SECTION-RELATIVE)."
   (unless (or (eq kind :line) (eq kind :section)
               (eq kind :line-relative) (eq kind :section-relative))
-    (%signal-type-error))
+    (%signal-type-error kind '(member :line :section :line-relative :section-relative)))
   (%ppx-op (if args (car args) nil) (list :tab kind colnum colinc)))
 
 (defun pprint-indent (relative-to n &rest args)
   "CLHS 22.4 PPRINT-INDENT: :BLOCK = N past the block's start column,
    :CURRENT = N past the current column.  Ignored in miser style."
   (unless (or (eq relative-to :block) (eq relative-to :current))
-    (%signal-type-error))
+    (%signal-type-error relative-to '(member :block :current)))
   (%ppx-op (if args (car args) nil) (list :ind relative-to (floor n))))
 
 (defun %pprint-seq (stream object colon-p kind tabsize)
@@ -6217,8 +6233,10 @@
 
 (defun %ppd-table-p (x) (and (consp x) (eq (car x) :%ppd-table)))
 
-(defun copy-pprint-dispatch (&optional (table *print-pprint-dispatch*))
+(defun copy-pprint-dispatch (&optional (table *print-pprint-dispatch* table-p))
   "A fresh table with TABLE's entries; NIL means the initial table."
+  (when (and table-p table (not (%ppd-table-p table)))
+    (%signal-type-error table '(or null (satisfies %ppd-table-p))))
   (cons :%ppd-table
         (if (%ppd-table-p table)
             (mapcar (lambda (e) (copy-list e)) (cdr table))
@@ -6228,6 +6246,7 @@
                                                  (table *print-pprint-dispatch*))
   "Make FUNCTION (a function designator, or NIL to remove the entry) print
    objects of TYPE-SPEC in TABLE at PRIORITY.  Returns NIL."
+  (unless (realp priority) (%signal-type-error priority 'real))
   (unless (%ppd-table-p table)
     ;; The initial table is not to be modified; give the current binding a
     ;; table of its own rather than signal.

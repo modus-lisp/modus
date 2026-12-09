@@ -423,6 +423,10 @@
         (setf modus.mvm::*compile-safety* n)
         (format t ";; MODUS_SAFETY=~D (checks below this level are not emitted)~%" n)))))
 
+;; MODUS_IMAGE_ARITY_CHECK=all|cl|none -- which image functions check their
+;; argument count at entry (*image-arity-check* in compiler.lisp; default all).
+(format t ";; image arity check: ~(~A~)~%" (or modus.mvm::*image-arity-check* "none"))
+
 (format t "~%Compiling generic image (~D chars)...~%"
         (length cl-user::*full-source*))
 

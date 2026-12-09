@@ -2630,11 +2630,12 @@
        (cons t t))
       (t (cons nil t)))))
 
-(defun subtypep (t1 t2)
+(defun subtypep (t1 t2 &optional env)
   "Check subtype relationship with condition type support.
    Returns multi-values (sub valid) per ANSI.
    Note: dropped &rest args because the &rest+MV-tail combination
    was clobbering the MV-COUNT in some call paths."
+  (declare (ignore env))   ; as TYPEP: accepted, types here need no environment
   (let ((r (%subtypep-result t1 t2)))
     (values (car r) (cdr r))))
 
@@ -3008,6 +3009,14 @@
 (defun %aref-index-error (arr idx)
   (%signal-type-error idx (list 'integer 0 (- (%prim-array-length arr) 1))))
 
+;;; Called by the check the compiler emits in front of every CODE-CHAR
+;;; (compiler.lisp COMPILE-CODE-CHAR).  A code at or above CHAR-CODE-LIMIT
+;;; would build a character no reader or CODE-CHAR call may produce -- the
+;;; object markers (%MARKER) live there -- so it is refused, not wrapped.
+;;; If no handler takes the TYPE-ERROR the result is NIL.
+(defun %code-char-error (n)
+  (%signal-type-error n (list 'integer 0 (- #x110000 1))))
+
 (defun %signal-type-error (&optional datum (expected-type nil et-p))
   "Runtime helper: signal a TYPE-ERROR condition for handler-case.
    Used when a CL primitive is called with an argument of the wrong
@@ -3101,8 +3110,6 @@
 
 (defun %init-packages ()
   "Create standard CL packages."
-  (setq *pkg-tag* 987654321)
-  (setq *sym-tag* 123456789)
   (setq *all-packages* nil)
   ;; No package has a local nickname yet — and this must be BOUND before the
   ;; find-package calls below, which run before *package* itself is set.
@@ -3329,13 +3336,27 @@
                          :format-arguments nil)))
 
 (defun %wrong-nargs (name n)
-  "A function compiled at runtime was called with N arguments its lambda list
+  "A checked function (runtime-compiled, or an image function under
+   *IMAGE-ARITY-CHECK*) was called with N arguments its lambda list
    does not accept (the entry check emit-arity-range-check-prologue emits).
    N = 254 is a call with more than 120 (+REST-TAIL-NARGS+, compiler.lisp)."
   (when (eql n 254) (setq n "more than 120"))
+  ;; an image function passes the low 29 bits of its name's hash (compiler.lisp
+  ;; EMIT-ARITY-RANGE-CHECK-PROLOGUE): find a function symbol with that hash
+  (when (integerp name)
+    (let ((h name) (found nil))
+      (dolist (p (list-all-packages))
+        (unless found
+          (do-symbols (s p)
+            (when (and (not found) (fboundp s)
+                       (eql (logand (compute-name-hash (symbol-name s)) #x1FFFFFFF) h))
+              (setq found s)))))
+      (setq name (or found (format nil "a function (name hash ~D)" h)))))
   (if name
       (error 'simple-program-error
-             :format-control "invalid number of arguments to ~S: ~A"
+             :format-control (if (stringp name)
+                                 "invalid number of arguments to ~A: ~A"
+                                 "invalid number of arguments to ~S: ~A")
              :format-arguments (list name n))
       (error 'simple-program-error
              :format-control "invalid number of arguments: ~A"

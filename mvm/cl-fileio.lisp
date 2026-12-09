@@ -1693,7 +1693,7 @@
   ;; CLHS: file-position takes stream + optional position designator
   ;; (1 or 2 args total).  3+ args is a program-error.
   (when (> (list-length args) 1)
-    (error "file-position: too many arguments"))
+    (%program-error "file-position: too many arguments"))
   (if (not (streamp stream))
       nil
       (let ((ty (%stream-type stream)))
@@ -1983,23 +1983,44 @@
   "Coerce X to a pathname object."
   (%coerce-to-pathname x))
 
-(defun pathname-host (x)
-  (let ((p (%coerce-to-pathname x)))
-    (aref p 2)))
-(defun pathname-device (x)
-  (let ((p (%coerce-to-pathname x)))
-    (aref p 3)))
-(defun pathname-directory (x)
-  (let ((p (%coerce-to-pathname x)))
-    (aref p 4)))
-(defun pathname-name (x)
-  (let ((p (%coerce-to-pathname x)))
-    (aref p 5)))
-(defun pathname-type (x)
-  (let ((p (%coerce-to-pathname x)))
-    (aref p 6)))
+;;; :CASE :COMMON (CLHS 19.2.2.1.2.2): a component all in upper case is given
+;;; in the file system's customary case (lower, on every host Modus has) and
+;;; one all in lower case in upper case; mixed case is left alone.  :LOCAL is
+;;; the component as stored.  Directory lists convert each string element.
+(defun %pathname-common-case (c)
+  (cond ((stringp c)
+         (let ((up (some #'upper-case-p c)) (low (some #'lower-case-p c)))
+           (cond ((and up (not low)) (string-downcase c))
+                 ((and low (not up)) (string-upcase c))
+                 (t c))))
+        ((consp c) (mapcar #'%pathname-common-case c))
+        (t c)))
+(defun %check-pathname-designator (x)
+  "X, or a TYPE-ERROR when X is not a pathname designator (a pathname, a
+   string or a file stream): the public accessors' check.  %COERCE-TO-PATHNAME
+   itself stays lenient (NIL is an empty pathname) for the internal callers."
+  (if (%pathname-designator-p x)
+      x
+      (error 'type-error :datum x :expected-type '(or pathname string file-stream))))
+(defun %pathname-designator-p (x)
+  "A pathname, a string, a file stream, or a synonym stream to one (CLHS
+   pathname designator): a two-way or string stream names no file."
+  (or (%pathname-obj-p x) (stringp x)
+      (and (streamp x)
+           (or (typep x 'file-stream)
+               (and (typep x 'synonym-stream)
+                    (%pathname-designator-p
+                     (symbol-value (synonym-stream-symbol x))))))))
+(defun %pathname-component (x i case)
+  (let ((v (aref (%coerce-to-pathname (%check-pathname-designator x)) i)))
+    (if (eq case :common) (%pathname-common-case v) v)))
+(defun pathname-host (x &key (case :local)) (%pathname-component x 2 case))
+(defun pathname-device (x &key (case :local)) (%pathname-component x 3 case))
+(defun pathname-directory (x &key (case :local)) (%pathname-component x 4 case))
+(defun pathname-name (x &key (case :local)) (%pathname-component x 5 case))
+(defun pathname-type (x &key (case :local)) (%pathname-component x 6 case))
 (defun pathname-version (x)
-  (let ((p (%coerce-to-pathname x)))
+  (let ((p (%coerce-to-pathname (%check-pathname-designator x))))
     (aref p 7)))
 
 ;;; --- Namestring construction ---
@@ -2197,15 +2218,15 @@
         (cond
           ((or (eq key :start) (eq key :end))
            (when (null (cdr kw))
-             (error "parse-namestring: missing value for ~S" key))
+             (%program-error "parse-namestring: odd-length keyword arguments"))
            (let ((v (cadr kw)))
              (when (and v (not (integerp v)))
                (error "parse-namestring: ~S must be an integer, got ~S" key v))))
           ((eq key :junk-allowed)
            (when (null (cdr kw))
-             (error "parse-namestring: missing value for :junk-allowed")))
+             (%program-error "parse-namestring: odd-length keyword arguments")))
           (t
-           (error "parse-namestring: unknown keyword argument ~S" key))))
+           (%program-error "parse-namestring: unknown keyword argument"))))
       (setq kw (cddr kw))))
   (let ((p (%coerce-to-pathname thing)))
     (values p (length (namestring p)))))
@@ -2297,6 +2318,7 @@
   (let ((field (if args (car args) nil)))
     ;; CLHS: extra args after field-key are an error.
     (when (and args (cdr args)) (%signal-program-error))
+    (%check-pathname-designator x)
     (let ((p (handler-case (%coerce-to-pathname x) (t (c) nil))))
       (when (null p) (return-from wild-pathname-p nil))
       (cond
@@ -2389,6 +2411,8 @@
 
 (defun pathname-match-p (path wild)
   "T if PATH matches WILD, component by component (CLHS 19.2.2.4)."
+  (%check-pathname-designator path)
+  (%check-pathname-designator wild)
   (let ((p (%coerce-to-pathname (if (stringp path) (coerce path 'simple-string) path)))
         (w (%coerce-to-pathname (if (stringp wild) (coerce wild 'simple-string) wild))))
     (and (%pm-directory-p (pathname-directory p) (pathname-directory w))
@@ -2823,6 +2847,9 @@
 ;;; --- ensure-directories-exist ---
 (defun ensure-directories-exist (pathspec &rest args)
   "Ensure all directories in path exist. Returns (values pathspec created-p)."
+  ;; a wild directory names nothing to create (CLHS: FILE-ERROR)
+  (when (wild-pathname-p pathspec :directory)
+    (error 'file-error :pathname pathspec))
   (let ((path (%resolve-path (pathname pathspec))))
     ;; Simple: try to mkdir -p by creating each component
     (let ((len (length path))
@@ -2842,6 +2869,7 @@
 ;;; --- file-write-date ---
 (defun file-write-date (x)
   "Return file modification time as universal time (seconds since 1900-01-01)."
+  (%check-not-wild x)
   (let ((path (%resolve-path (pathname x))))
     ;; Unix epoch (1970-01-01) to CL universal time (1900-01-01) offset:
     ;; 70 years * 365.25 days * 86400 sec ≈ 2208988800
@@ -2849,7 +2877,13 @@
       (if (= mtime 0) nil (+ mtime 2208988800)))))
 
 ;;; --- file-author ---
-(defun file-author (x) nil)
+(defun file-author (x) (%check-not-wild x) nil)
+
+(defun %check-not-wild (x)
+  "A wild pathname names no one file: FILE-ERROR (CLHS 20.1.2;
+   FILE-AUTHOR.ERROR.3-4, FILE-WRITE-DATE.ERROR.3-4)."
+  (when (and (or (pathnamep x) (stringp x)) (wild-pathname-p x))
+    (error 'file-error :pathname x)))
 
 ;;; --- directory ---
 ;;; Linux: open(O_DIRECTORY) + getdents64 (syscall 217) — read dirents
@@ -3067,6 +3101,16 @@
   (declare (ignore args))
   (when (and (%lp-hosts-p) (not (streamp x)) (%lp-designator x))
     (setq x (translate-logical-pathname x)))
+  ;; :UP or :BACK right after :ABSOLUTE or :WILD-INFERIORS names no directory:
+  ;; a FILE-ERROR (CLHS 19.2.2.4.3; upstream MAKE-PATHNAME-ERROR-*).  "**/.."
+  ;; used to reach the glob walker, which recursed until the stack ran out.
+  (when (pathnamep x)
+    (let ((dir (pathname-directory x)))
+      (when (consp dir)
+        (do ((d dir (cdr d))) ((null (cdr d)))
+          (when (and (member (car d) '(:absolute :wild-inferiors))
+                     (member (cadr d) '(:up :back)))
+            (error 'file-error :pathname x))))))
   (let ((path (handler-case (namestring x) (t (c) nil))))
     (when (null path) (return-from directory nil))
     ;; A RELATIVE pathspec is merged with *DEFAULT-PATHNAME-DEFAULTS* first (CLHS DIRECTORY), as
@@ -3114,12 +3158,12 @@
 (defun read-byte (stream &rest args)
   "Read one byte from stream."
   (when (> (list-length args) 2)
-    (error "read-byte: too many arguments"))
+    (%program-error "read-byte: too many arguments"))
   (let ((eof-error-p (if args (car args) t))
         (eof-value (if (cdr args) (cadr args) nil)))
     (let ((s (if (streamp stream) stream nil)))
       (if (null s)
-          (error "read-byte: not a stream")
+          (error 'type-error :datum stream :expected-type 'stream)
           (let ((ty (%stream-type s)))
             ;; CLHS §read-byte: STREAM must be a BINARY INPUT stream.  A
             ;; non-input stream is a TYPE ERROR on the argument, NOT an
@@ -3166,10 +3210,15 @@
 (defun write-byte (byte stream)
   "Write one byte to stream."
   (unless (streamp stream)
-    (error "write-byte: not a stream"))
+    (error 'type-error :datum stream :expected-type 'stream))
   (let ((ty (%stream-type stream)))
     (cond
-      ((= ty 9) (%fs-write-byte byte stream))
+      ((= ty 9) (%check-output-stream stream) (%fs-write-byte byte stream))
+      ;; a string stream is a CHARACTER stream, and an input-only one takes no
+      ;; output at all: the console arm below printed the byte instead
+      ((or (= ty 1) (= ty 2) (= ty 6))
+       (%check-output-stream stream)
+       (error 'type-error :datum byte :expected-type 'character))
       ;; Echo: write to output side only (no input echo on the write path)
       ((= ty 3) (write-byte byte (cdr (%stream-data stream))))
       ;; Two-way: write to output side
@@ -3446,7 +3495,7 @@
   ;; CLHS: peek-type [stream [eof-error-p [eof-value [recursive-p]]]] —
   ;; up to 5 args.  6+ args is a program-error.
   (when (> (list-length args) 5)
-    (error "peek-char: too many arguments"))
+    (%program-error "peek-char: too many arguments"))
   (let ((peek-type (if args (car args) nil))
         (stream-arg (if (cdr args) (cadr args) nil))
         (eof-error-p (if (cddr args) (caddr args) t))
@@ -3588,7 +3637,7 @@
 (defun %write-char-to-stream (code stream)
   "Write a char code (integer) to a resolved stream. Caller must convert characters first."
   ;; A string-output stream first, inline (STREAMP was a call per character).
-  (when (and (consp stream) (eql (car stream) 7770001) (consp (cdr stream))
+  (when (and (consp stream) (eq (car stream) (%marker :stream)) (consp (cdr stream))
              (eql (car (cdr stream)) 2))
     (%sos-add (cdr (cdr stream)) code)
     (return-from %write-char-to-stream nil))
@@ -3647,7 +3696,7 @@
 ;;; loads after cl-streams.lisp.
 (defun open-stream-p (s)
   (cond
-    ((not (streamp s)) nil)
+    ((not (streamp s)) (%check-stream s))
     ((= (%stream-type s) 9)
      ;; File stream: open iff fd >= 0 (matches cl-streams.lisp).
      (if (>= (%fs-fd s) 0) t nil))
@@ -3670,7 +3719,10 @@
 ;;; Sleep (stub)
 ;;; ============================================================
 (declaim (overridable sleep))
-(defun sleep (n) nil)
+(defun sleep (n)
+  (unless (and (realp n) (>= n 0))
+    (error 'type-error :datum n :expected-type '(real 0)))
+  nil)
 
 ;;; ============================================================
 ;;; Environment introspection

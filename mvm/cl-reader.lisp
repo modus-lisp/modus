@@ -118,15 +118,21 @@
     (aset data 2 dispatch)
     (aset data 3 syntax)
     (aset data 4 nil)
-    (cons 7770003 data)))
+    (cons (%marker :readtable) data)))
 
 (defun readtablep (obj)
   "True if OBJ is a readtable."
   (if (consp obj)
-      (eql (car obj) 7770003)
+      (eq (car obj) (%marker :readtable))
       nil))
 
-(defun %rt-data (rt) (cdr rt))
+(defun %rt-data (rt)
+  ;; Every readtable accessor comes through here.  Other objects are tagged
+  ;; conses too (a package is one), so without the check (SETF (READTABLE-CASE
+  ;; <package>) :UPCASE) wrote into the package's own data vector.
+  (unless (readtablep rt)
+    (error 'type-error :datum rt :expected-type 'readtable))
+  (cdr rt))
 (defun readtable-case (rt) (aref (%rt-data rt) 0))
 (defun %set-readtable-case (rt val)
   (aset (%rt-data rt) 0 val)
@@ -280,8 +286,8 @@
   (declare (ignore char))
   (%read-list stream *readtable* t))
 (defun %rmf-rparen (stream char)
-  (declare (ignore stream char))
-  (%reader-error "unmatched close parenthesis"))
+  (declare (ignore char))
+  (%reader-error "unmatched close parenthesis" stream))
 (defun %rmf-quote (stream char)
   (declare (ignore char))
   (let ((obj (%read-internal stream t nil t)))
@@ -454,14 +460,15 @@
 
 ;;; --- Core reader implementation ---
 
-(defun %reader-error (msg)
+(defun %reader-error (msg &optional stream)
   "Signal a READER-ERROR condition (CLHS 23 / 49.1).  Many ANSI reader
    tests wrap reads in (handler-case ... (reader-error (c) :good)); the
    old (error msg) signalled a SIMPLE-ERROR which those handlers missed,
    so malformed input surfaced as :bad / uncaught instead of :good.
    Build a condition of type READER-ERROR carrying MSG as its
    format-control so the message still prints."
-  (error (make-condition 'reader-error
+  (error (make-condition 'simple-reader-error
+                         :stream stream
                          :format-control msg
                          :format-arguments nil)))
 
@@ -512,7 +519,7 @@
   "Read ch as start of a token.  Invalid-constituent chars signal a
    reader-error per CLHS 2.4.4.4."
   (when (%invalid-constituent-p ch)
-    (%reader-error "invalid character in token"))
+    (%reader-error "invalid character in token" stream))
   (let ((syn (%syntax-type ch rt)))
     (%read-token-from stream ch rt
                       (or (eq syn :single-escape) (eq syn :multiple-escape)))))
@@ -597,7 +604,7 @@
   "Handle common macro character types."
   (cond
     ((eq fn :lparen) (%read-list stream rt nil))
-    ((eq fn :rparen) (%reader-error "unmatched close parenthesis"))
+    ((eq fn :rparen) (%reader-error "unmatched close parenthesis" stream))
     ((eq fn :quote)
      (let ((obj (%read-internal stream t nil t)))
        (if *read-suppress* nil (list 'quote obj))))
@@ -631,10 +638,10 @@
       ((eq syn :multiple-escape)
        (list nil nil t t))
       (t
-       (%token-check-invalid first-char)
+       (%token-check-invalid first-char stream)
        (list (list (char-code first-char)) (list nil) nil nil)))))
 
-(defun %token-check-invalid (ch)
+(defun %token-check-invalid (ch &optional stream)
   "CLHS 2.1.4.2: Backspace, Tab, Newline, Page, Return, Space and Rubout have
    the INVALID constituent trait, so one read unescaped as part of a token is
    a reader error -- what SET-SYNTAX-FROM-CHAR exposes when it makes
@@ -642,7 +649,7 @@
   (let ((c (char-code ch)))
     (when (and (not *read-suppress*)
                (or (= c 8) (= c 9) (= c 10) (= c 12) (= c 13) (= c 32) (= c 127)))
-      (%reader-error "invalid constituent character in a token"))))
+      (%reader-error "invalid constituent character in a token" stream))))
 
 (defun %token-add-char (chars all-escaped ch escaped)
   "Add a character to the token accumulator."
@@ -697,7 +704,7 @@
      (aset st 3 t)
      nil)
     (t
-     (%token-check-invalid ch)
+     (%token-check-invalid ch stream)
      (aset st 0 (cons (char-code ch) (aref st 0)))
      (aset st 1 (cons nil (aref st 1)))
      nil)))
@@ -766,7 +773,7 @@
               (final-has-escape (aref st 3)))
           (if *read-suppress*
               nil
-              (%interpret-token final-chars final-escaped final-has-escape rt)))))))
+              (%interpret-token final-chars final-escaped final-has-escape rt stream)))))))
 
 ;;; --- Token interpretation ---
 
@@ -1179,7 +1186,7 @@
    is effectively dead code."
   arr)
 
-(defun %interpret-token (chars all-escaped has-escape rt)
+(defun %interpret-token (chars all-escaped has-escape rt &optional stream)
   "Interpret a token as a number, symbol, or package-qualified symbol.
    CLHS 2.3.3: a token consisting solely of unescaped dots is reserved
    — `.', `..', `...' etc. signal a reader-error.  (`.' is consumed by
@@ -1194,7 +1201,7 @@
               (unless (= (car cur) 46) (setq only-dots nil) (return nil))
               (setq cur (cdr cur)))
         (when only-dots
-          (%reader-error "token consisting only of dots is reserved"))))
+          (%reader-error "token consisting only of dots is reserved" stream))))
     ;; If no escapes, try as number first
     (if (not has-escape)
         (let ((num (%try-parse-integer cased-chars *read-base*)))
@@ -1204,14 +1211,14 @@
               (let ((flt (%try-parse-float cased-chars)))
                 (if flt flt
                     ;; Try as ratio: N/D
-                    (let ((ratio (%try-parse-ratio cased-chars)))
+                    (let ((ratio (%try-parse-ratio cased-chars stream)))
                       (if ratio ratio
                           ;; It's a symbol
-                          (%interpret-symbol-token cased-chars all-escaped)))))))
+                          (%interpret-symbol-token cased-chars all-escaped stream)))))))
         ;; Has escapes — always a symbol
-        (%interpret-symbol-token cased-chars all-escaped))))
+        (%interpret-symbol-token cased-chars all-escaped stream))))
 
-(defun %try-parse-ratio (codes)
+(defun %try-parse-ratio (codes &optional stream)
   "Try to parse char codes as a ratio N/D. Returns value or nil."
   (let ((slash-pos nil) (i 0) (cur codes))
     (loop
@@ -1244,11 +1251,11 @@
           ;; Both halves parse as integers but denominator is zero —
           ;; CLHS 2.3.2.2 says this is a reader-error, not a symbol.
           ((and num den (= (car den) 0))
-           (%reader-error "ratio with zero denominator"))
+           (%reader-error "ratio with zero denominator" stream))
           ;; Otherwise: not a ratio.  Caller falls through to symbol.
           (t nil))))))
 
-(defun %interpret-symbol-token (cased-chars &optional all-escaped)
+(defun %interpret-symbol-token (cased-chars &optional all-escaped stream)
   "Interpret char codes as a symbol, handling package qualifiers.
    Colons that were escaped (single-escape `\\` or inside `|...|`) are
    treated as constituent chars, not package separators."
@@ -1310,7 +1317,7 @@
                    ;; ANSI gate still signals per CLHS.
                    (*reader-missing-package-lenient*
                     (intern sym-name *package*))
-                   (t (%reader-error "package not found")))
+                   (t (%reader-error "package not found" stream)))
                  ;; Both pkg::sym and pkg:sym intern directly.  The
                  ;; single-colon branch MUST NOT call (find-symbol name
                  ;; pkg): cl-reader compiles before cl-packages, so that
@@ -1381,7 +1388,7 @@
                ;; (fun . more) …)`) signals a spurious reader-error and
                ;; desyncs the stream.
                (when (and (null result) (not *read-suppress*))
-                 (%reader-error "dot at start of list"))
+                 (%reader-error "dot at start of list" stream))
                (unread-char next stream)
                (let ((cdr-val (%read-internal stream t nil t)))
                  ;; Skip to the closing paren.  Whitespace is not all that may
@@ -1398,7 +1405,7 @@
                             (%skip-line-comment stream))   ; as the element loop above
                            (t (unread-char close-ch stream)
                               (unless (eq (%read-internal stream t nil t) *rdr-no-value*)
-                                (%reader-error "more than one object after dot"))))))
+                                (%reader-error "more than one object after dot" stream))))))
                  ;; Set cdr of last cons
                  (if tail (set-cdr tail cdr-val) (setq result (list cdr-val)))
                  (setq dotted t)
@@ -1490,7 +1497,7 @@
   (declare (special *backquote-depth*))
   (when (<= *backquote-depth* 0)
     (unless *read-suppress*
-      (%reader-error "comma outside of a backquote")))
+      (%reader-error "comma outside of a backquote" stream)))
   (let ((*backquote-depth* (- *backquote-depth* 1))
         (next (read-char stream t nil t)))
     (declare (special *backquote-depth*))
@@ -1758,7 +1765,7 @@
          ;; under *READ-SUPPRESS* the radix may be missing (READ-SUPPRESS.SHARP-R.4)
          (if (or arg *read-suppress*)
              (%read-radix-integer stream (or arg 10))
-             (%reader-error "missing radix for #R")))
+             (%reader-error "missing radix for #R" stream)))
         ;; #* — bit vector
         ((= code 42)  ; *
          (%read-bit-vector stream arg))
@@ -1771,7 +1778,7 @@
            (cond
              (*read-suppress* nil)
              ((not *read-eval*)
-              (%reader-error "#. read-time eval disabled by *read-eval*"))
+              (%reader-error "#. read-time eval disabled by *read-eval*" stream))
              ;; EVAL here is mvm-eval, which SETQs *mvm-eval-runtime-p* and
              ;; *mvm-emit-halves* to T for its own compile and leaves them so
              ;; ("mvm-eval-leaked", WS5).  A #. met while READING a source text
@@ -1797,7 +1804,7 @@
            (cond
              (*read-suppress* nil)
              ((not (consp form))
-              (%reader-error "#S: expected (struct-type . initargs)"))
+              (%reader-error "#S: expected (struct-type . initargs)" stream))
              (t
               (%build-sharp-s form)))))
         ;; #NA(initial-contents) — array literal.  CLHS 2.4.8.12.
@@ -1843,7 +1850,7 @@
         ((and (= code 35) *read-suppress*)
          nil)
         ((= code 61)  ; =
-         (when (null arg) (%reader-error "missing label for #="))
+         (when (null arg) (%reader-error "missing label for #=" stream))
          (let ((marker (cons :sharp-label arg)))
            (setq *sharp-labels* (cons (cons arg marker) *sharp-labels*))
            (let ((obj (%read-internal stream t nil t)))
@@ -1857,20 +1864,24 @@
              obj)))
         ;; #N# — return the previously-labelled object.
         ((= code 35)  ; #
-         (when (null arg) (%reader-error "missing label for ##"))
+         (when (null arg) (%reader-error "missing label for ##" stream))
          (let ((entry (assoc arg *sharp-labels*)))
            (if entry
                (let ((marker (cdr entry)))
                  (if (eq (cdr marker) :sharp-resolved)
                      (car marker)
                      marker))
-               (%reader-error "undefined sharp-label"))))
+               (%reader-error "undefined sharp-label" stream))))
+        ;; # before whitespace is an error even under *READ-SUPPRESS* (CLHS
+        ;; 2.4.8.22; READ-SUPPRESS.ERROR.3)
+        ((or (= code 32) (= code 9) (= code 10) (= code 12) (= code 13))
+         (%reader-error "# followed by whitespace" stream))
         ;; #< — unreadable object error
         ((= code 60)  ; <
-         (%reader-error "unreadable object"))
+         (%reader-error "unreadable object" stream))
         ;; #) — error
         ((= code 41)  ; )
-         (%reader-error "unmatched #)"))
+         (%reader-error "unmatched #)" stream))
         ;; Check user dispatch table
         (t
          (let ((sub-table (%get-dispatch-table #\# rt)))
@@ -1880,9 +1891,9 @@
                    (if fn
                        (%call-reader-macro fn stream sub-ch arg)
                        (if *read-suppress* nil
-                           (%reader-error "unknown # dispatch character")))))
+                           (%reader-error "unknown # dispatch character" stream)))))
                (if *read-suppress* nil
-                   (%reader-error "unknown # dispatch character")))))))))
+                   (%reader-error "unknown # dispatch character" stream)))))))))
 
 ;;; --- Sharpsign helpers ---
 
@@ -1977,6 +1988,7 @@
                     ;; simply has no Unicode name table (a bare-metal build)
                     (t (error (make-condition
                                'simple-reader-error
+                               :stream stream
                                :format-control "unknown character name: #\\~A~A"
                                :format-arguments
                                (list name-str
@@ -2006,8 +2018,12 @@
                                                               (caddr first) t))))
       (if *read-suppress*
           nil
-          (make-symbol (%codes-to-string
-                        (%apply-readtable-case (nreverse (aref st 0)) (nreverse (aref st 1)) rt)))))))
+          (let ((codes (nreverse (aref st 0))) (escs (nreverse (aref st 1))))
+            ;; An unescaped package marker: #:a:b is a reader-error (CLHS 2.4.8.5).
+            (do ((c codes (cdr c)) (e escs (cdr e))) ((null c))
+              (when (and (eql (car c) 58) (not (car e)))
+                (%reader-error "#: followed by a token with a package marker" stream)))
+            (make-symbol (%codes-to-string (%apply-readtable-case codes escs rt))))))))
 
 (defun %skip-block-comment (stream)
   "Skip #| ... |# block comment, handling nesting."
@@ -2149,7 +2165,7 @@
             (if ratio ratio
                 (let ((num (%try-parse-integer forward radix)))
                   (if num (car num)
-                      (%reader-error "invalid radix integer")))))))))
+                      (%reader-error "invalid radix integer" stream)))))))))
 
 (defun %try-parse-ratio-radix (codes radix)
   "Try to parse char codes as a ratio N/D in the given RADIX.
@@ -2201,19 +2217,20 @@
         (*read-suppress* nil)
         ((eql ch #\0) (setq bits (cons 0 bits)))
         ((eql ch #\1) (setq bits (cons 1 bits)))
-        (t (%reader-error "invalid bit vector character"))))
+        (t (%reader-error "invalid bit vector character" stream))))
     (if *read-suppress* nil
         (let ((bit-list (nreverse bits)))
           (let ((actual-len (list-length bit-list)))
             (let ((vec-len (if len len actual-len)))
-              ;; CLHS: when LEN > supplied count, the LAST bit repeats.
-              ;; (CLHS 2.4.8.4 — "the last bit ... is used to fill".)
-              ;; When no bits were supplied at all and LEN > 0, the
-              ;; behavior is implementation-defined; fill with 0.
-              ;; CLHS additionally says #1* with no bits and #2*011
-              ;; (excess) should signal reader-error, but adding
-              ;; those checks cascaded ~75 lost tests across the
-              ;; suite — keep the permissive behaviour for now.
+              ;; CLHS 2.4.8.4: when LEN > supplied count, the LAST bit
+              ;; repeats; more bits than LEN, or LEN > 0 with no bits to
+              ;; repeat, is a reader-error (#2*011, #1* X).  (Once tried and
+              ;; backed out as "cascading ~75 tests", from when a reader
+              ;; error carried no STREAM-ERROR-STREAM.)
+              (when (and len (or (> actual-len len) (and (> len 0) (= actual-len 0))))
+                (%reader-error (if (> actual-len len)
+                                   "#n*: more bits than the length"
+                                   "#n*: no bits to fill the length") stream))
               (let ((fill-bit (if bit-list
                                   (car (last bit-list))
                                   0))
@@ -2247,8 +2264,8 @@
             (let ((fn (if (< code 128) (aref sub-table code) nil)))
               (if fn
                   (%call-reader-macro fn stream sub-ch arg)
-                  (%reader-error "unknown dispatch sub-character"))))
-          (%reader-error "not a dispatch macro character")))))
+                  (%reader-error "unknown dispatch sub-character" stream))))
+          (%reader-error "not a dispatch macro character" stream)))))
 
 ;;; --- Public reader API ---
 
@@ -2504,7 +2521,7 @@
       (loop
         (when (null a) (return))
         (when (null (cdr a))
-          (error "parse-integer: odd-length keyword arg list"))
+          (error 'simple-program-error :format-control "odd-length keyword argument list"))
         (let ((k (car a)) (v (cadr a)))
           (cond
             ((eq k :start)       (unless saw-start (setq start v saw-start t)))
@@ -2513,7 +2530,7 @@
             ((eq k :junk-allowed)(unless saw-junk  (setq junk-allowed v saw-junk t)))
             ((eq k :allow-other-keys) nil)
             (allow-other nil)
-            (t (error "parse-integer: bad keyword"))))
+            (t (error 'simple-program-error :format-control "parse-integer: unknown keyword argument"))))
         (setq a (cddr a))))
     ;; The scan below reads raw char codes with %PRIM-AREF, which is right only
     ;; for a SIMPLE string: a fill-pointer / adjustable one is a header object
@@ -2528,8 +2545,10 @@
         (loop
           (when (>= i end) (return))
           ;; %prim-aref → raw char CODE (public aref returns a CHARACTER
-          ;; since e159986; this code compares against fixnum codes).
-          (let ((c (%prim-aref string i)))
+          ;; since e159986; this code compares against fixnum codes) -- or
+          ;; a CHARACTER from some strings, hence %ENSURE-CHAR-CODE: (= #\Space
+          ;; 32) was false, so leading blanks there were not skipped.
+          (let ((c (%ensure-char-code (%prim-aref string i))))
             ;; CL whitespace[2]: Space 32, Tab 9, Newline 10, Page 12, Return 13.
             (when (and (not (= c 32)) (not (= c 9)) (not (= c 10))
                        (not (= c 12)) (not (= c 13)))
@@ -2538,7 +2557,7 @@
         ;; Check for sign
         (let ((sign 1))
           (when (< i end)
-            (let ((c (%prim-aref string i)))
+            (let ((c (%ensure-char-code (%prim-aref string i))))
               (cond
                 ((= c 43) (setq i (+ i 1)))  ; +
                 ((= c 45) (setq sign -1) (setq i (+ i 1))))))  ; -
@@ -2567,7 +2586,7 @@
               (let ((j i))
                 (loop
                   (when (>= j end) (return))
-                  (let ((c (%prim-aref string j)))
+                  (let ((c (%ensure-char-code (%prim-aref string j))))
                     (when (and (not (= c 32)) (not (= c 9)) (not (= c 10))
                                (not (= c 12)) (not (= c 13)))
                       (error (make-condition 'parse-error

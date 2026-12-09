@@ -723,11 +723,17 @@
 
 
 
+(defun %check-integer (x)
+  (if (integerp x) x (error 'type-error :datum x :expected-type 'integer)))
+(defun %check-integers (xs)
+  (loop (when (null xs) (return nil)) (%check-integer (car xs)) (setq xs (cdr xs))))
+
 (defun phase (x)
   "Phase of x.  Per CLHS the result of PHASE is always a float: 0-valued
    float for nonnegative reals (rationals contagion to single-float zero,
    which modus represents as its IEEE double 0.0), and (float) π for
    negative reals."
+  (%number-arg x)
   (cond
     ;; Complex a+bi: phase = atan(b, a) (full -pi..pi range).
     ((%complex-p x) (atan (imagpart x) (realpart x)))
@@ -745,8 +751,7 @@
   (complex (cos x) (sin x)))
 ;; Public AREF/ASET now apply the string code↔char lift themselves, so
 ;; CHAR/SCHAR just forward (no extra code-char) and SET-SCHAR lets ASET
-;; coerce the character to its code.  Wrapped strings are handled by the
-;; aref/aset wrapper trampolines.
+;; coerce the character to its code.
 (defun set-schar (str idx ch) (aset str idx ch) ch)
 (defun schar (str idx) (aref str idx))
 (defun char (str idx) (aref str idx))
@@ -758,7 +763,7 @@
 (defun simple-string-p (x)
   "CLHS: a string that is a SIMPLE-ARRAY -- no fill pointer, not adjustable,
    not displaced.  It used to be STRINGP, so a fill-pointer string (the
-   #x34 MDA header, or a cons wrapper) passed as simple."
+   #x34 MDA header) passed as simple."
   (and (stringp x) (not (consp x))
        ;; a wide (#x31) or narrow (#x13) string object -- the representation is
        ;; storage only; to the type system both are (SIMPLE-ARRAY CHARACTER (n))
@@ -2018,6 +2023,7 @@
 (defun not (x) (if x nil t))
 (defun null (x) (if x nil t))
 (defun zerop (x)
+  (%number-arg x)
   ;; a double compared in register; (= x 0) converted the 0 to a boxed double.
   ;; <= and >= both, so a NaN is not zero.
   (if (and (= (obj-subtag x) #x60) (= (%prim-array-length x) 4))
@@ -2088,8 +2094,10 @@
 ;; #'car / #'cdr resolve to callable function objects (used by reduce
 ;; and similar tests like (reduce #'cons '(a b c))).
 (defun cons (a b) (cons a b))
-(defun car (x) (car x))
-(defun cdr (x) (cdr x))
+;; the funcallable CAR/CDR: a package, stream or hash table is a tagged cons
+;; underneath, and (funcall #'car pkg) must be a TYPE-ERROR (CAR.ERROR.1)
+(defun car (x) (if (%cl-listp x) (car x) (%signal-type-error x 'list)))
+(defun cdr (x) (if (%cl-listp x) (cdr x) (%signal-type-error x 'list)))
 (defun + (&optional (a 0 ap) (b 0 bp) &rest more)
   ;; Variadic + so #'+ is callable (two arguments without a list: see =).
   ;; Inline + opcode requires fixed args.
@@ -2372,10 +2380,11 @@
 ;; ash and lognot are inline opcodes at compile time but have no defun
 ;; fallback for runtime EVAL.  Wrap so SFT lookup finds them.
 (defun ash (n s) (ash n s))
-(defun lognot (n) (lognot n))
+(defun lognot (n) (lognot (%check-integer n)))
 ;; ANSI: for n>=0, count 1-bits.  For n<0, count 0-bits in two's
 ;; complement — equivalently, count 1-bits of (lognot n) = -1-n.
 (defun logcount (n)
+  (%check-integer n)
   (let ((x (if (< n 0) (- -1 n) n)) (c 0))
     (loop
       (when (zerop x) (return c))
@@ -2440,8 +2449,10 @@
         (unless (%set-member-p item-key r test-fn key-fn t)
           (setq r (cons item r)))))))
 
-(defun union (l1 l2 &rest args) (%union-impl l1 l2 args))
-(defun nunion (l1 l2 &rest args) (%union-impl l1 l2 args))
+(defun union (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2) (%union-impl l1 l2 args))
+(defun nunion (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2) (%union-impl l1 l2 args))
 
 ;; intersection/nintersection-with-check: forward to the real
 ;; nintersection in cl-sequences.lisp via direct args, not apply.
@@ -2460,9 +2471,11 @@
         (when (%set-member-p item-key l2 test-fn key-fn)
           (setq r (cons item r)))))))
 
-(defun intersection (l1 l2 &rest args) (%intersection-impl l1 l2 args))
+(defun intersection (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2) (%intersection-impl l1 l2 args))
 (defun nintersection-with-check (l1 l2 &rest args) (%intersection-impl l1 l2 args))
 (defun subsetp (l1 l2 &rest args)
+  (%check-list l1) (%check-list l2)
   (let* ((parsed (parse-test-key args))
          (test-fn (car parsed))
          (key-fn (cdr parsed))
@@ -2630,7 +2643,7 @@
              (cons a d))))
       (t tree))))
 
-(defun logtest (a b) (not (zerop (logand a b))))
+(defun logtest (a b) (not (zerop (logand (%check-integer a) (%check-integer b)))))
 
 ;;; ============================================================
 ;;; Exact division and rational arithmetic for ANSI tests
@@ -2759,37 +2772,33 @@
           (= (obj-subtag n) #x32) (= (array-length n) 2))
      (let ((num (aref n 0)) (den (aref n 1)))
        (if (= den 1) num (%make-rat num den))))
-    (t n)))
+    (t (error 'type-error :datum n :expected-type 'real))))
 
 
 
-;; When T, arithmetic on NIL -- or on any other non-number: a symbol, a
-;; character, a cons, a string -- signals TYPE-ERROR (CLHS) instead of doing raw
-;; fixnum arithmetic on the tagged word -- (1+ nil) returned a garbage object
-;; that failed somewhere unrelated much later (upstream FORMAT.E.1, via
-;; (1+ (position ...)) on a miss).  Armed by the CLI toplevel once boot is
-;; over: runtime init code still does arithmetic on NIL, and making it an
-;; error from the start broke boot.  Unset (every other image), a compiled
-;; read of it is NIL, so nothing changes there.
-(defvar *%arith-strict* nil)
+;; Arithmetic on a non-number -- NIL, a symbol, a character, a cons, a
+;; string -- signals TYPE-ERROR (CLHS), in the image's own code as in code
+;; compiled at run time.  It used to do raw fixnum arithmetic on the tagged
+;; word ((1+ NIL) returned a garbage object that failed somewhere unrelated
+;; much later, upstream FORMAT.E.1); that was kept for boot, where init code
+;; was said to rely on it, until a census found no such use.
 
 (defun %arith-type-error (a b)
   "Signal the TYPE-ERROR for a generic arithmetic op whose operand A or B is
    not a NUMBER (the first such is the datum).  The slow paths below reach
    their non-number check only after every number they handle, so a
-   fixnum, bignum, ratio, float or complex never gets here.  Only under
-   *%ARITH-STRICT*: before it is armed the old raw fallback stands."
+   fixnum, bignum, ratio, float or complex never gets here."
   (%signal-type-error (if (numberp a) b a) 'number))
 
 (defun %divide-other (a b)
   "COMPILE-DIV's arm for (/ A B) when A and B are neither both integers nor a
    complex: a float divides as floats (contagion and rounding as + - * do,
    %AS-RESULT-FLOAT), a ratio through %RATIONAL-DIVIDE.  A non-number is a
-   TYPE-ERROR under *%ARITH-STRICT* -- the float arm turned a symbol's tagged
-   word into a float, the last a raw truncating divide -- and keeps that old
-   behaviour before it is armed."
+   TYPE-ERROR -- the float arm turned a symbol's tagged word into a float, the
+   last a raw truncating divide."
   (cond
-    ((and *%arith-strict* (not (and (numberp a) (numberp b)))) (%arith-type-error a b))
+    ((not (and (numberp a) (numberp b)))
+     (%arith-type-error a b))
     ((or (%ieee-float-p a) (%ieee-float-p b))
      (%as-result-float (%float-div (%any-to-float a) (%any-to-float b))
                        (%float-result-type a b)))
@@ -3242,7 +3251,9 @@
          ((= den 1) (%bignum-to-float num))
          ;; Same [num den] layout as a ratio.
          (t (%ratio-to-double n)))))
-    (t n)))
+    ;; not a number: the transcendentals' argument check (SIN of a string
+    ;; read the string's pointer as a double)
+    (t (error 'type-error :datum n :expected-type 'number))))
 
 (defun generic-add (a b)
   ;; OBJ-SUBTAG is safe on any value (0 for a non-object), so the both-floats
@@ -3307,7 +3318,8 @@
      (make-ratio-obj (bignum-add (aref a 0) (bignum-mul b (aref a 1))) (aref a 1)))
     ((and (ratiop a) (ratiop b))
      (%rat-add-knuth (aref a 0) (aref a 1) (aref b 0) (aref b 1)))
-    ((and *%arith-strict* (not (and (numberp a) (numberp b)))) (%arith-type-error a b))
+    ((not (and (numberp a) (numberp b)))
+     (%arith-type-error a b))
     ((or (%complex-p a) (%complex-p b)) (complex-add a b))
     ((or (%ieee-float-p a) (%ieee-float-p b))
      (%as-result-float (%float-add (%any-to-float a) (%any-to-float b))
@@ -3368,7 +3380,8 @@
      (%rat-mul-knuth (aref a 0) (aref a 1) b 1))
     ((and (ratiop a) (ratiop b))
      (%rat-mul-knuth (aref a 0) (aref a 1) (aref b 0) (aref b 1)))
-    ((and *%arith-strict* (not (and (numberp a) (numberp b)))) (%arith-type-error a b))
+    ((not (and (numberp a) (numberp b)))
+     (%arith-type-error a b))
     ((or (%complex-p a) (%complex-p b)) (complex-mul a b))
     ;; IEEE float fast path — SSE2 MULSD via %float-mul primop.
     ((or (%ieee-float-p a) (%ieee-float-p b))
@@ -3436,7 +3449,8 @@
      (make-ratio-obj (bignum-sub (aref a 0) (bignum-mul b (aref a 1))) (aref a 1)))
     ((and (ratiop a) (ratiop b))
      (%rat-add-knuth (aref a 0) (aref a 1) (bignum-negate (aref b 0)) (aref b 1)))
-    ((and *%arith-strict* (not (and (numberp a) (numberp b)))) (%arith-type-error a b))
+    ((not (and (numberp a) (numberp b)))
+     (%arith-type-error a b))
     ((or (%complex-p a) (%complex-p b)) (complex-sub a b))
     ;; IEEE float fast path — SSE2 SUBSD via %float-sub primop.
     ((or (%ieee-float-p a) (%ieee-float-p b))
@@ -3476,11 +3490,9 @@
     ((bignump a) (bignum-logand-fixnum a b))
     ((bignump b) (bignum-logand-fixnum b a))
     ((and (integerp a) (integerp b)) (logand a b))
-    ;; Non-integer operand (NIL/char/etc.): replicate the historical raw :and
-    ;; on the tagged words rather than erroring.  compile-logand routes ANY
-    ;; low-bit-set operand here (chars/NIL look the same as bignums to the
-    ;; fixnum tag check), and printer/format code ANDs occasionally-NIL flags.
-    (t (%word-logand a b))))
+    ;; A non-integer is a TYPE-ERROR, in the image's code too: code that
+    ;; means the raw word op on an object says %WORD-LOGAND.
+    (t (%signal-type-error (if (integerp a) b a) 'integer))))
 
 (defun generic-logior (a b)
   (cond
@@ -3490,7 +3502,7 @@
     ((bignump a) (bignum-logior-fixnum a b))
     ((bignump b) (bignum-logior-fixnum b a))
     ((and (integerp a) (integerp b)) (logior a b))
-    (t (%word-logior a b))))
+    (t (%signal-type-error (if (integerp a) b a) 'integer))))
 
 (defun generic-logxor (a b)
   (cond
@@ -3498,7 +3510,7 @@
     ((bignump a) (bignum-logxor-fixnum a b))
     ((bignump b) (bignum-logxor-fixnum b a))
     ((and (integerp a) (integerp b)) (logxor a b))
-    (t (%word-logxor a b))))
+    (t (%signal-type-error (if (integerp a) b a) 'integer))))
 
 ;;; ============================================================
 ;;; Float inspection helpers
@@ -3929,30 +3941,19 @@
 ;; forever instead of failing (cl-nostr's GENERATE-KEYPAIR against
 ;; secp256k1-fast's *SECP256K1-N*, which only SBCL initialised at load).
 ;;
-;; TWO STRENGTHS, and why.  The functional operators (#'< under FUNCALL /
-;; APPLY / SORT) and one-argument forms check fully with REALP / NUMBERP.  The
-;; COMPILED two-argument slow path (%CHECKED-*) refuses only NIL and T.  The
-;; runtime itself compares RAW MACHINE WORDS with < in places -- an odd code
-;; address read with (MEM-REF .. :U64) carries a character's tag -- and those
-;; reach this slow path as "non-numbers".  Each such site was already wrong
-;; (the old helpers answered NIL, so the test was dead: FUNCTIONP's code-range
-;; arm, the printer's depth guard); a full check turns each into a signal, and
-;; in the ANSI runner one of them recursed into SIGSEGV at startup.  NIL and T
-;; are exact immediates no raw word ever equals, and NIL is the uninitialised-
-;; variable case that actually bites.  Full checking here waits on an audit of
-;; the runtime's raw-word comparisons.
+;; Image code and code compiled at run time get the same check: the image's
+;; own raw-word comparisons (an odd code address read with MEM-REF carries a
+;; character's tag) were found with a census (MODUS_LENIENT_LOG) and rewritten
+;; on raw words, so nothing relies on a non-number comparing false.
 (defun %compare-type-error (x type)
   (error 'type-error :datum x :expected-type type))
 (defun %real-arg (x) (if (realp x) x (%compare-type-error x 'real)))
 (defun %number-arg (x) (if (numberp x) x (%compare-type-error x 'number)))
-(defun %cmp-immediate-check (a b type)
-  (when (or (null a) (eq a t)) (%compare-type-error a type))
-  (when (or (null b) (eq b t)) (%compare-type-error b type)))
-(defun %checked-lt (a b) (%cmp-immediate-check a b 'real) (numeric-value-less-p a b))
-(defun %checked-gt (a b) (%cmp-immediate-check a b 'real) (numeric-value-less-p b a))
-(defun %checked-le (a b) (%cmp-immediate-check a b 'real) (numeric-<= a b))
-(defun %checked-ge (a b) (%cmp-immediate-check a b 'real) (numeric->= a b))
-(defun %checked-eq (a b) (%cmp-immediate-check a b 'number) (numeric-equal-p a b))
+(defun %checked-lt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p a b))
+(defun %checked-gt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p b a))
+(defun %checked-le (a b) (%real-arg a) (%real-arg b) (numeric-<= a b))
+(defun %checked-ge (a b) (%real-arg a) (%real-arg b) (numeric->= a b))
+(defun %checked-eq (a b) (%number-arg a) (%number-arg b) (numeric-equal-p a b))
 (defun %strict-lt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p a b))
 (defun %strict-gt (a b) (%real-arg a) (%real-arg b) (numeric-value-less-p b a))
 (defun %strict-le (a b) (%real-arg a) (%real-arg b) (numeric-<= a b))
@@ -4104,15 +4105,11 @@
 
 ;; --- Array typep helpers ---
 ;;
-;; Modus stores multi-dim arrays in two shapes:
-;;   1. cons-wrapper MDA: (cons 9867654 (cons DIMS-LIST FLAT-DATA))
-;;      Possibly nested inside an adjustable wrapper (cons 8765432 ...).
-;;      Made by the build-time rewriter for (make-array '(N M ...) ...).
-;;   2. Native MDA (subtag #x34), seven-slot header object.
-;;      Made at runtime by %alloc-mda.  See mvm/cl-clos.lisp.
-;; Both report rank/dims via array-rank / array-dimensions and pass
-;; arrayp.  Plain 1-D vectors (subtag #x31 string, #x32 array) and the
-;; FP/displaced wrappers also pass arrayp; their rank is always 1.
+;; A multi-dimensional, adjustable, fill-pointer or displaced array is a
+;; native MDA (subtag #x34), a seven-slot header object made by %alloc-mda
+;; (see mvm/cl-clos.lisp); it reports rank/dims via array-rank /
+;; array-dimensions.  Plain 1-D vectors (subtag #x31 string, #x32 array,
+;; the packed subtags) have rank 1.  A cons is never an array.
 ;;
 ;; The typep clauses for (array …) / (vector …) / (simple-array …) /
 ;; (simple-vector …) reuse those helpers so they accept any of these
@@ -4426,7 +4423,7 @@
 ;;; #'= x 5) was 40 ns, a two-argument function 4 (cl-bench SEARCH-SEQUENCE).
 ;;; The variadic and one-argument cases are as they were.
 (defun = (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%number-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (eq a b))
         ((null more) (%strict-eq a b))
@@ -4437,7 +4434,7 @@
                (setq rest (cdr rest)))))))
 
 (defun < (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%real-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (< a b))
         ((null more) (%strict-lt a b))
@@ -4449,7 +4446,7 @@
                (setq rest (cdr rest)))))))
 
 (defun > (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%real-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (> a b))
         ((null more) (%strict-gt a b))
@@ -4461,7 +4458,7 @@
                (setq rest (cdr rest)))))))
 
 (defun <= (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%real-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (<= a b))
         ((null more) (%strict-le a b))
@@ -4473,7 +4470,7 @@
                (setq rest (cdr rest)))))))
 
 (defun >= (&optional (a nil ap) (b nil bp) &rest more)
-  (cond ((not ap) t)
+  (cond ((not ap) (%program-error "a numeric comparison needs at least one argument"))
         ((not bp) (%real-arg a) t)
         ((and (null more) (fixnump a) (fixnump b)) (>= a b))
         ((null more) (%strict-ge a b))
@@ -4492,7 +4489,7 @@
       (%n/= (if ap (if bp (list* a0 b0 more) (list a0)) nil))))
 (defun %n/= (cs)
   ;; All-distinct: outer-loop pairs against tail; if any equal, return NIL.
-  (cond ((null cs) t)
+  (cond ((null cs) (%program-error "/= needs at least one argument"))
         ((null (cdr cs)) (%number-arg (car cs)) t)
         (t (let ((outer cs))
              (dolist (x cs) (%number-arg x))
@@ -5051,17 +5048,6 @@
   (cond
     ((eq result-type 'list)
      (cond
-       ;; Wrapped vector — use length+wrapper-aref to read effective contents
-       ((and (consp object) (array-wrapper-p object))
-        (let ((len (length object)) (result nil) (i 0)
-              (string-p (stringp object)))
-          (loop
-            (when (>= i len) (return (nreverse result)))
-            (let ((raw (%wrapper-aref object i)))
-              (setq result (cons (if (and string-p (integerp raw))
-                                     (code-char raw) raw)
-                                 result)))
-            (setq i (+ i 1)))))
        ((consp object) object)
        ((null object) nil)
        ((stringp object)
@@ -5080,16 +5066,6 @@
     ((or (eq result-type 'string) (eq result-type 'simple-string)
          (eq result-type 'base-string) (eq result-type 'simple-base-string))
      (cond
-       ;; Wrapped string — flatten to plain string of effective length
-       ((and (consp object) (array-wrapper-p object) (stringp object))
-        (let* ((len (length object))
-               (s (%make-string-array len))
-               (i 0))
-          (loop
-            (when (>= i len) (return s))
-            (let ((raw (%wrapper-aref object i)))
-              (aset s i (if (integerp raw) raw (char-code raw))))
-            (setq i (+ i 1)))))
        ;; A string that is not SIMPLE -- the header-object arrays a fill-pointer
        ;; or adjustable MAKE-ARRAY returns, which the CONSP arm above does not
        ;; cover -- must be COPIED for a SIMPLE- target (CLHS 4.7: COERCE returns
@@ -5112,10 +5088,7 @@
        ;; (vector #\a #\b #\c).  Without this branch the cond fell through
        ;; to `(t object)' and coerce returned the SOURCE VECTOR unchanged —
        ;; so (coerce #(#\a #\b #\c) 'string) was EQ to its argument and not
-       ;; EQUAL to "abc" (alexandria COPY-SEQUENCE.1).  ARRAYP is true for
-       ;; the cons-shaped adjustable/displaced wrappers too, and AREF/LENGTH
-       ;; both honour the wrapper, so this must precede the CONSP branch
-       ;; (which would otherwise walk a wrapper as if it were a list).
+       ;; EQUAL to "abc" (alexandria COPY-SEQUENCE.1).
        ((arrayp object)
         (let ((len (length object))
               (i 0))
@@ -5155,17 +5128,6 @@
          ;; COERCE already had this arm; this one wins by last-defun-wins.
          (eq result-type 'array) (eq result-type 'simple-array))
      (cond
-       ;; Wrapped vector — flatten to plain vector of effective length
-       ((and (consp object) (array-wrapper-p object))
-        (let* ((len (length object))
-               (v (make-array len))
-               (string-p (stringp object))
-               (i 0))
-          (loop
-            (when (>= i len) (return v))
-            (let ((raw (%wrapper-aref object i)))
-              (aset v i (if (and string-p (integerp raw)) (code-char raw) raw)))
-            (setq i (+ i 1)))))
        ;; a SIMPLE-VECTOR has element type T: a bit vector, an octet vector, a string or any
        ;; other specialized or non-simple array is not one, and is copied (SBCL agrees)
        ((and (eq result-type 'simple-vector) (arrayp object) (not (%prim-simple-vector-p object)))
@@ -5264,12 +5226,13 @@
 ;;; ============================================================
 ;;; Bitwise Logic Extensions
 ;;; ============================================================
-(defun lognand (a b) (lognot (logand a b)))
+(defun lognand (a b) (lognot (logand (%check-integer a) (%check-integer b))))
 
-(defun lognor (a b) (lognot (logior a b)))
+(defun lognor (a b) (lognot (logior (%check-integer a) (%check-integer b))))
 
 (defun logeqv (&rest args)
   "Bitwise EQV — identity -1, n-ary fold of pairwise EQV (CLHS 12.2)."
+  (%check-integers args)
   (cond
     ((null args) -1)
     ((null (cdr args)) (car args))
@@ -5279,13 +5242,13 @@
            (setq acc (lognot (logxor acc (car rest))))
            (setq rest (cdr rest)))))))
 
-(defun logandc1 (a b) (logand (lognot a) b))
+(defun logandc1 (a b) (logand (lognot (%check-integer a)) (%check-integer b)))
 
-(defun logandc2 (a b) (logand a (lognot b)))
+(defun logandc2 (a b) (logand (%check-integer a) (lognot (%check-integer b))))
 
-(defun logorc1 (a b) (logior (lognot a) b))
+(defun logorc1 (a b) (logior (lognot (%check-integer a)) (%check-integer b)))
 
-(defun logorc2 (a b) (logior a (lognot b)))
+(defun logorc2 (a b) (logior (%check-integer a) (lognot (%check-integer b))))
 
 ;;; ============================================================
 ;;; Numeric Functions
@@ -5360,30 +5323,34 @@
 ;;; ============================================================
 ;;; Random State
 ;;; ============================================================
-;;; A random state is (7770005 SEED): a fixnum-tagged cons like a package
-;;; (987654321 ...), stream (7770001 ...) or readtable (7770003 ...), so CONSP
-;;; can tell it from a list.  The old (RANDOM-STATE SEED) shape is still
-;;; recognised.
-(defvar *random-state* (list 7770005 12345))
+;;; A random state is ((%MARKER :RANDOM-STATE) SEED): a marked cons like a
+;;; package, stream or readtable.  The marker is a character no user code can
+;;; make, so no list is ever taken for a random state.
+(defvar *random-state* (list (%marker :random-state) 12345))
 
 (defun random-state-p (x)
-  ;; (7770005 seed).  The old (RANDOM-STATE seed) shape is NOT accepted: it is
+  ;; (marker seed).  The old (RANDOM-STATE seed) shape is NOT accepted: it is
   ;; also an ordinary list whose car is a CL symbol, so any such list read
   ;; back from text was a random state (PRINT.BACKQUOTE.RANDOM.14).
-  (and (consp x) (eql (car x) 7770005)))
+  (and (consp x) (eq (car x) (%marker :random-state))))
+
+(defun %random-state-from-seed (seed)
+  "The random state with SEED: what a readably printed random state reads
+   back as (cl-printer.lisp)."
+  (list (%marker :random-state) (logand seed #x3FFFFFFF)))
 
 (defun make-random-state (&optional state)
   "CLHS: NIL copies the CURRENT state, T makes a fresh randomly seeded one,
    and a random state is copied.  NIL used to make a fresh one."
   (cond
     ((eq state t)
-     (list 7770005 (logand (get-internal-real-time) #x3FFFFFFF)))
+     (list (%marker :random-state) (logand (get-internal-real-time) #x3FFFFFFF)))
     ((null state)
      (let ((cur (if (boundp '*random-state*) *random-state* nil)))
-       (list 7770005 (if (random-state-p cur)
+       (list (%marker :random-state) (if (random-state-p cur)
                                (cadr cur)
                                (mem-ref #x10000FD8 :u32)))))
-    ((random-state-p state) (list 7770005 (cadr state)))
+    ((random-state-p state) (list (%marker :random-state) (cadr state)))
     (t (error 'type-error :datum state
               :expected-type '(or random-state (member nil t))))))
 
@@ -5590,7 +5557,18 @@
                     (ea (%exp-f (%any-to-float a))))
                (complex (%float-mul ea (%cos-f (%any-to-float b)))
                         (%float-mul ea (%sin-f (%any-to-float b))))))
-            (t (%irr-result (%exp-f (%any-to-float x)) x)))))
+            (t (let ((r (%irr-result (%exp-f (%any-to-float x)) x)))
+                 ;; a finite argument whose exponential is past the format's
+                 ;; range overflows (CLHS 12.1.4.3; EXP.ERROR.4-7) rather than
+                 ;; answering infinity
+                 (if (and (%float-non-finite-p r)
+                          (not (%float-non-finite-p (%any-to-float x))))
+                     (error 'floating-point-overflow :operation 'exp :operands (list x))
+                     ;; ... and one whose exponential is below even the
+                     ;; denormals underflows, as SBCL traps it (EXP.ERROR.8-11)
+                     (if (and (floatp r) (zerop r))
+                         (error 'floating-point-underflow :operation 'exp :operands (list x))
+                         r)))))))
 
 ;; ABS — strict 1-arg.  (abs 0 0) / (abs 0 nil nil) → PROGRAM-ERROR.
 ;; Body copies the cl-eval.lisp impl (complex magnitude via sqrt; else
@@ -5664,6 +5642,7 @@
   (if extra
       (%program-error "sqrt requires exactly 1 argument")
       (cond
+        ((not (numberp n)) (error 'type-error :datum n :expected-type 'number))
         ;; Complex argument -> complex sqrt.
         ((%complex-p n) (%complex-sqrt (realpart n) (imagpart n) n))
         ((integerp n)
@@ -5769,6 +5748,10 @@
 
 (defun boole (op a b)
   "Perform bitwise logical operation OP on integers A and B."
+  (%check-integer a)
+  (%check-integer b)
+  (unless (and (fixnump op) (<= 0 op 15))
+    (error 'type-error :datum op :expected-type '(integer 0 15)))
   (cond
     ((= op boole-clr) 0)
     ((= op boole-set) -1)
@@ -5815,6 +5798,7 @@
 (defun integer-length (n &rest extra)
   (if extra
       (%program-error "integer-length requires exactly 1 argument")
+      (progn (%check-integer n)
       ;; Negative: the length of (lognot N) = |N| - 1 (CLHS), small and big
       ;; bignums alike.  BIGNUM-HI of a big (sign-magnitude) bignum is not
       ;; its sign, so a negative big bignum took the magnitude path and
@@ -5823,7 +5807,7 @@
           (if (< n 0)
               (%bignum-integer-length-pos (bignum-1- (bignum-negate n)))
               (%bignum-integer-length-pos n))
-          (%fixnum-integer-length n))))
+          (%fixnum-integer-length n)))))
 
 ;;; INTEGERP — strict 1-arg arity (last-defun-wins)
 (defun integerp (x &rest extra)
@@ -5835,7 +5819,12 @@
 (defun isqrt (n &rest extra)
   (if extra
       (%program-error "isqrt requires exactly 1 argument")
-      (if (<= n 0) 0 (%int-isqrt n))))
+      ;; CLHS: N is a non-negative integer.  The old (<= N 0) took a
+      ;; non-number to the lenient comparison and a negative N to 0.
+      (progn
+        (unless (and (integerp n) (>= n 0))
+          (%signal-type-error n (quote (integer 0 *))))
+        (if (eql n 0) 0 (%int-isqrt n)))))
 
 ;;; RATIONALIZE — strict 1-arg arity (last-defun-wins)
 ;; RATIONALIZE — for IEEE doubles RATIONAL already yields the simplest
@@ -6055,7 +6044,10 @@
   "TYPEP's ARRAY / VECTOR test: ARRAYP or a string, and not a complex."
   (and (or (arrayp obj) (stringp obj)) (not (%complex-p obj))))
 
-(defun typep (obj type)
+(defun typep (obj type &optional env)
+  ;; ENV: CLHS allows NIL or an environment object; types here do not depend
+  ;; on one.  Accepted, not checked (a macro passing its &ENVIRONMENT).
+  (declare (ignore env))
   (when (or (eq type 'values)
             (and (consp type)
                  (or (eq (car type) 'values)
@@ -6187,9 +6179,7 @@
          ;; rank must be checked — `(typep (make-array '(2 2)) 'sequence)' is
          ;; NIL in SBCL/CCL.  With the old unconditional ARRAYP, alexandria's
          ;; PROPER-SEQUENCE (`(or proper-list (and (not list) sequence))')
-         ;; answered T for #2A((1 2) (3 4)).  ARRAYP is checked BEFORE CONSP
-         ;; because Modus' adjustable/displaced array wrappers are themselves
-         ;; cons-shaped and would otherwise skip the rank test.
+         ;; answered T for #2A((1 2) (3 4)).
          ((eq tn 'sequence)      (cond ((stringp obj) t)
                                        ((%complex-p obj) nil)
                                        ((arrayp obj) (= (array-rank obj) 1))
@@ -6376,12 +6366,9 @@
                (let ((sz (and (cdr type) (cadr type))))
                  (or (null sz) (eq sz '*) (eq sz t)
                      (and (integerp sz) (= sz (array-length obj)))))))
-         ;; Native MDA (subtag #x34): the legacy clause below only knows
-         ;; the #x31/#x32 vector subtags and the 9867654/8765432 cons
-         ;; wrappers, so a native multi-dim array (e.g. a #2a(...) reader
-         ;; literal, now built via %alloc-mda) falls through to NIL.
-         ;; Handle it here using array-rank / array-dimensions, which both
-         ;; understand MDA.  Covers (array ELT DIMS) and (vector ELT SIZE).
+         ;; Native MDA (subtag #x34): the clause below only knows the plain
+         ;; vector subtags.  Handle it here using array-rank /
+         ;; array-dimensions.  Covers (array ELT DIMS) and (vector ELT SIZE).
          ((and (or (eq head 'vector) (eq head 'simple-vector)
                    (eq head 'simple-array) (eq head 'array))
                (%mda-p obj))
@@ -6460,17 +6447,6 @@
                (t nil)))))
          ((or (eq head 'vector) (eq head 'simple-vector)
               (eq head 'simple-array) (eq head 'array))
-          (let ((wrapped-dims
-                 (cond
-                   ((and (consp obj) (eql (car obj) 9867654)
-                         (consp (cdr obj)))
-                    (cadr obj))
-                   (t :no-wrapper))))
-          (let ((obj (cond
-                       ((and (consp obj) (eql (car obj) 9867654)
-                             (consp (cdr obj))) (cddr obj))
-                       ((and (consp obj) (eql (car obj) 8765432)) (cdr obj))
-                       (t obj))))
           (and (not (or (fixnump obj) (characterp obj) (consp obj) (null obj)))
                (not (%complex-p obj))
                (or (= (obj-subtag obj) #x31) (= (obj-subtag obj) #x32)
@@ -6578,52 +6554,23 @@
                         ((not sz-given) t)
                         ((eq sz '*) t)
                         ((eq sz t)  t)
-                        ((null sz)
-                         (and (not (eq wrapped-dims :no-wrapper))
-                              (null wrapped-dims)))
+                        ((null sz) nil)
                         ;; Integer third element: for VECTOR / SIMPLE-VECTOR
                         ;; it's the SIZE ((vector elt N) ≡ length N); for
                         ;; ARRAY / SIMPLE-ARRAY it's the RANK ((array elt N)
                         ;; ≡ rank N) per CLHS.  This clause only sees non-MDA
-                        ;; objects (MDAs handled above), so rank is 1 for
-                        ;; vectors/strings, 0 only for the empty wrapped-dims.
+                        ;; objects (MDAs handled above), so rank is 1.
                         ;; (array t 1) on a vector → T; (array t 0) → NIL.
                         ((integerp sz)
                          (if (or (eq head 'vector) (eq head 'simple-vector))
                              (= sz (array-length obj))
-                             (cond
-                               ((eq wrapped-dims :no-wrapper) (= sz 1))
-                               ((consp wrapped-dims) (= sz (length wrapped-dims)))
-                               ((null wrapped-dims) (= sz 0))
-                               (t (= sz 1)))))
+                             (= sz 1)))
                         ((consp sz)
-                         (cond
-                           ((null (cdr sz))
-                            (cond
-                              ((eq wrapped-dims :no-wrapper)
-                               (or (eq (car sz) '*) (eq (car sz) t)
-                                   (and (integerp (car sz))
-                                        (= (car sz) (array-length obj)))))
-                              ((and (consp wrapped-dims)
-                                    (null (cdr wrapped-dims)))
-                               (or (eq (car sz) '*) (eq (car sz) t)
-                                   (and (integerp (car sz))
-                                        (= (car sz) (car wrapped-dims)))))
-                              (t nil)))
-                           (t
-                            (and (consp wrapped-dims)
-                                 (= (length sz) (length wrapped-dims))
-                                 (let ((ok t) (a sz) (b wrapped-dims))
-                                   (loop (when (null a) (return ok))
-                                     (let ((ad (car a)) (bd (car b)))
-                                       (unless (or (eq ad '*) (eq ad t)
-                                                   (and (integerp ad)
-                                                        (integerp bd)
-                                                        (= ad bd)))
-                                         (setq ok nil) (return nil)))
-                                     (setq a (cdr a)) (setq b (cdr b)))
-                                   ok)))))
-                        (t nil))))))))
+                         (and (null (cdr sz))
+                              (or (eq (car sz) '*) (eq (car sz) t)
+                                  (and (integerp (car sz))
+                                       (= (car sz) (array-length obj))))))
+                        (t nil))))))
          ((eq head 'cons)
           (and (consp obj)
                (let ((car-type (and (cdr type) (cadr type)))

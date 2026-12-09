@@ -553,7 +553,7 @@
     (if (> (+ w n) (- (%ar-staging-bytes) 16))
         (progn (spin-unlock (sched-lock-addr)) 0)
         (let ((cell (pool-alloc)))
-          (if (zerop cell)
+          (if (eql cell 0)
               (progn (spin-unlock (sched-lock-addr)) 0)
               (let ((d (+ sb (+ 16 w))))
                 (dotimes (i n) (setf (mem-ref (+ d i) :u8) (aref bytes i)))
@@ -591,11 +591,11 @@
 (defun %ar-dequeue (id)
   "Under the lock: the next cell's staging offset + 1, or 0 when empty."
   (let ((head (actor-get id #x50)))
-    (if (zerop head)
+    (if (eql head 0)
         0
         (let ((off (car head)) (next (cdr head)))
           (actor-set id #x50 next)
-          (if (zerop next) (actor-set id #x58 0) 0)
+          (if (eql next 0) (actor-set id #x58 0) 0)
           (pool-free head)
           (+ off 1)))))
 

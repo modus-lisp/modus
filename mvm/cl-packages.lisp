@@ -27,15 +27,17 @@
 ;;; (cons <sym-tag> <array-3>) form collided with closures in the
 ;;; funcall dispatch and needed day-scale cleanup to migrate.
 
-(defvar *pkg-tag* 987654321)
-(defvar *sym-tag* 123456789)  ; legacy marker — now unused by %cl-sym-p
+
+;;; A package is (cons (%marker :package) data).  The marker is a character
+;;; above CHAR-CODE-LIMIT, which no user code can construct, so a user list
+;;; can never pass for a package.
 
 ;;; --- Package predicates and accessors ---
 
 (defun %pkg-p (x)
   "Check if X is a package object."
   (if (consp x)
-      (eql (car x) *pkg-tag*)
+      (eq (car x) (%marker :package))
       nil))
 
 (defun %pkg-data (pkg) (cdr pkg))
@@ -88,7 +90,7 @@
 ;;; *PACKAGE* only when this is true — during %init-packages, FIND-PACKAGE runs
 ;;; BEFORE `(setq *package* …)`, and an unguarded read of an unbound *PACKAGE*
 ;;; there would break boot (Active Limitation 7).  %init-packages SETQs this
-;;; NIL alongside *pkg-tag* for the same reason.
+;;; NIL at its start for the same reason.
 (defvar *pkg-any-local-nicknames* nil)
 
 (defun %pkg-set-local-nicknames (pkg v)
@@ -280,13 +282,6 @@
           (let ((st (obj-subtag x)))
             (or (= st 80) (= st 83))))
      (symbol-name x))
-    ;; Wrapper array (fill-pointer / displaced) — materialise to a flat
-    ;; string via WRAPPER-AREF.  Modus's print/string routines accept
-    ;; wrappers but our intern-by-name path needs a flat string.
-    ((and (consp x) (stringp (cdr x)))
-     (let ((len (wrapper-effective-length x)))
-       (let ((s (%make-string-array len)))
-         (dotimes (i len s) (aset s i (wrapper-aref x i))))))
     (t (if (stringp x) x ""))))
 
 (defun %pkg-string= (a b)
@@ -475,7 +470,7 @@
   (let ((p (%resolve-package pkg)))
     (if p
         (%pkg-name p)
-        (%signal-type-error))))
+        (%signal-type-error pkg 'package))))
 
 (defun package-nicknames (pkg)
   ;; CLHS: as package-name — a non-package designator signals type-error
@@ -483,7 +478,7 @@
   (let ((p (%resolve-package pkg)))
     (if p
         (%pkg-nicknames p)
-        (%signal-type-error))))
+        (%signal-type-error pkg 'package))))
 
 
 
@@ -801,7 +796,7 @@
     (aset data 7 nil)         ; the name's COMPUTE-NAME-HASH, once asked (%PKG-NAME-HASH)
     (aset data 8 nil)         ; external-symbols hash index (slot 3 + 5)
     (aset data 9 nil)         ; package-local nicknames: ((NAME . PKG) ...)
-    (cons *pkg-tag* data)))
+    (cons (%marker :package) data)))
 
 (defun make-package (name &rest args)
   "Create a new package with NAME.
@@ -1034,6 +1029,11 @@
             key)))))
 
 
+(defun %check-symbol (x)
+  "X, or a TYPE-ERROR when X is not a symbol (the symbol functions' argument
+   check, CLHS SYMBOL-NAME &c.)."
+  (if (symbolp x) x (error 'type-error :datum x :expected-type 'symbol)))
+
 (defun symbol-name (sym)
   "Return the name of a symbol as a string. For Modus's integer-valued
    gensyms (sym is an integer), produce a unique 'G<N>' name so tests
@@ -1046,9 +1046,6 @@
     ((null sym) "NIL")
     ((eq sym t) "T")
     ((%cl-sym-p sym) (%cl-sym-name sym))
-    ((integerp sym)
-     (let ((digs (write-to-string sym)))
-       (concatenate 'string "G" digs)))
     ;; Native MVM symbol (#x50) or keyword (#x53): both single-slot, hash only.
     ((and (not (consp sym)) (not (characterp sym)) (not (stringp sym))
           (let ((st (obj-subtag sym))) (or (= st 80) (= st 83))))
@@ -1068,7 +1065,7 @@
                   (cond ((null pn) "")
                         (exact (%sym-name-memo-put h sym pn))
                         (t pn)))))))))
-    (t "")))
+    (t (error 'type-error :datum sym :expected-type 'symbol))))
 
 (defun symbol-package (sym)
   "Return the home package of a symbol.  Native MVM keywords (#x53)
@@ -1079,12 +1076,13 @@
     ((null sym) (find-package "COMMON-LISP"))
     ((eq sym t) (find-package "COMMON-LISP"))
     ((%cl-sym-p sym) (%cl-sym-package sym))
-    ((or (integerp sym) (consp sym) (characterp sym) (stringp sym)) nil)
+    ((not (symbolp sym)) (error 'type-error :datum sym :expected-type 'symbol))
     ((= (obj-subtag sym) 83) (%keyword-package))   ; #x53 keyword
     (t nil)))
 
 (defun make-symbol (name)
   "Create an uninterned symbol with NAME."
+  (unless (stringp name) (error 'type-error :datum name :expected-type 'string))
   (let ((sym (%make-cl-symbol (%pkg-string-designator name))))
     sym))
 
@@ -1105,15 +1103,19 @@
 ;;; so (funcall (gensym) ...), (symbol-name (gensym)), and the eval/funcall
 ;;; pattern in defmethod tests work.  The earlier integer-returning stub
 ;;; was here because %make-cl-symbol predated this file; now it doesn't.
-(defun gensym (&optional prefix)
+(defun gensym (&optional (prefix nil prefix-p))
   ;; CLHS GENSYM: an INTEGER argument is the suffix itself and leaves
   ;; *GENSYM-COUNTER* alone (upstream GENSYM.12/.13).
+  (unless (or (not prefix-p) (stringp prefix) (and (integerp prefix) (>= prefix 0)))
+    (error 'type-error :datum prefix :expected-type '(or string unsigned-byte)))
   (if (integerp prefix)
       (%make-cl-symbol (format nil "G~D" prefix))
       (let ((p (cond ((stringp prefix) prefix)
                      ((null prefix) "G")
                      (t "G")))
             (n *gensym-counter*))
+        (unless (and (integerp n) (>= n 0))
+          (error 'type-error :datum n :expected-type 'unsigned-byte))
         (let ((name (format nil "~A~D" p n)))
           (setq *gensym-counter* (+ n 1))
           (%make-cl-symbol name)))))
@@ -1507,6 +1509,11 @@
                       (list symbols))))
     (dolist (sym sym-list)
       (let ((name-str (symbol-name sym)))
+        ;; a symbol not accessible in PKG is a PACKAGE-ERROR (CLHS UNEXPORT;
+        ;; upstream UNEXPORT.5)
+        (multiple-value-bind (found status) (find-symbol name-str pkg)
+          (unless (and status (eq found sym))
+            (error 'package-error :package pkg)))
         ;; If in external, move to internal
         (let ((ext-entry (%symtab-find (%pkg-external pkg) name-str)))
           (when ext-entry
@@ -2250,6 +2257,11 @@
                             (compute-name-hash
                              (%narrow-copy (concatenate 'string pn "::" nm)))))))))))
 
+(defun %symbol-value-key (x)
+  "The global-value store key (SET-SYMBOL-VALUE) for (SETF (SYMBOL-VALUE X) V)."
+  (let ((q (%sym-global-pkg-key (%check-symbol x))))
+    (if q q (compute-name-hash (symbol-name x)))))
+
 (defun %sym-global-key (sym)
   "Global-value store KEY for SYM: the package-qualified name hash when SYM's
    home package is runtime-born, else the historic bare slot-0 hash.
@@ -2283,9 +2295,10 @@
 (defun symbol-value (name-or-hash)
   "OVERRIDE of prelude.lisp's SYMBOL-VALUE (last-defun-wins) that keys a
    SYMBOL argument through %SYM-GLOBAL-KEY so a runtime-born package's
-   special resolves to its OWN cell (task #241).  An INTEGER argument — what
-   the compiler emits for every compiled global read, i.e. the hot path — is
-   passed through untouched, so this costs nothing there.
+   special resolves to its OWN cell (task #241).  Anything but a symbol is a
+   TYPE-ERROR: an integer once passed for a precomputed key, but compiled
+   global reads go through the GV cache now and nothing in the image or the
+   org's libraries passes one (MODUS_LENIENT_LOG census).
 
    The override lives here rather than in prelude.lisp because prelude ships
    in builds that have NO package system at all (build-mvm,
@@ -2299,11 +2312,9 @@
   (when (null name-or-hash) (return-from symbol-value nil))
   (when (eq name-or-hash t) (return-from symbol-value t))
   ;; A keyword is a constant naming itself (it has no table entry).
-  (when (and (not (integerp name-or-hash)) (keywordp name-or-hash))
+  (when (keywordp name-or-hash)
     (return-from symbol-value name-or-hash))
-  (let ((key (if (integerp name-or-hash)
-                 name-or-hash
-                 (%sym-global-key name-or-hash))))
+  (let ((key (%sym-global-key (%check-symbol name-or-hash))))
     ;; THIS THREAD'S OWN DYNAMIC BINDINGS COME FIRST.  Prelude's SYMBOL-VALUE
     ;; carries the same three lines and the same comment; BOTH need them,
     ;; because this override is the one that actually runs in any image with a
@@ -2380,9 +2391,7 @@
      (%boundp-by-hash (%sym-global-key sym)))
     ((%native-mvm-sym-p sym)
      (%boundp-by-hash (aref sym 0)))
-    ((integerp sym)
-     (%boundp-by-hash sym))
-    (t nil)))
+    (t (error 'type-error :datum sym :expected-type 'symbol))))
 
 (defun %boundp-by-hash (key)
   "Look KEY up in the global symbol-value HASH TABLE (#x10000080).  Returns
@@ -2582,21 +2591,29 @@
 ;;; symbol list before iteration; bare-metal code can't host a closure-based
 ;;; iterator state.
 
+(defun %loop-package (pkg)
+  "LOOP's FOR x BEING EACH SYMBOL / EXTERNAL-SYMBOL / PRESENT-SYMBOL OF PKG:
+   the package PKG names, or PACKAGE-ERROR when there is none (CLHS 6.1.2.1.7
+   requires a package designator; LOOP.7.18-20)."
+  (or (%resolve-package pkg) (error 'package-error :package pkg)))
+
 (defun %loop-collect-symbols (pkg)
   "All symbols accessible in PKG (internal + external + inherited)."
+  (setq pkg (%loop-package pkg))
   (setq *%sym-list* nil)
   (%do-symbols-fn #'%collect-sym pkg)
   *%sym-list*)
 
 (defun %loop-collect-external-symbols (pkg)
   "External symbols of PKG."
+  (setq pkg (%loop-package pkg))
   (setq *%sym-list* nil)
   (%do-external-symbols-fn #'%collect-sym pkg)
   *%sym-list*)
 
 (defun %loop-collect-present-symbols (pkg)
   "Present (= directly interned: internal + external) symbols of PKG."
-  (let ((p (%resolve-package pkg))
+  (let ((p (%loop-package pkg))
         (acc nil))
     (when p
       (dolist (entry (%symtab-entries (%pkg-internal p)))
@@ -2772,6 +2789,7 @@
 
 (defun get (symbol indicator &optional default)
   "Get property INDICATOR from SYMBOL's property list."
+  (%check-symbol symbol)
   (let ((plist (if (%sym-plist-slot-p symbol)
                    (%word-aref symbol 3)
                    (%symbol-plist-raw symbol))))
@@ -2827,6 +2845,7 @@
    all 16 of its DEFANNOTATION forms died here.
    (setf (get s i DEFAULT) v) reaches here as (SET-GET s i DEFAULT v): the
    value is the LAST argument (upstream GET.6, GET.ORDER.4)."
+  (%check-symbol symbol)
   (let ((value (car (last default-and-value))))
     (%sym-plist-set symbol (%plist-set (%sym-plist symbol) indicator value))
     value))
@@ -2835,6 +2854,7 @@
   "Remove the FIRST INDICATOR property from SYMBOL's property list, in place
    (CLHS REMPROP: destructive, first occurrence only; this used to rebuild
    the list without every occurrence -- upstream REMPROP.4).  T if found."
+  (%check-symbol symbol)
   (let ((plist (%sym-plist symbol)))
     (cond
       ((null plist) nil)
@@ -2853,7 +2873,7 @@
 
 (defun symbol-plist (symbol)
   "Return SYMBOL's property list."
-  (%sym-plist symbol))
+  (%sym-plist (%check-symbol symbol)))
 
 ;; UPDATE-INSTANCE-FOR-REDEFINED-CLASS and UPDATE-INSTANCE-FOR-
 ;; DIFFERENT-CLASS are defined as real GFs at the bottom of this file
@@ -2877,7 +2897,7 @@
   ;; PUTHASH is (KEY TABLE VALUE): this passed the PLIST as the table, so
   ;; (setf (symbol-plist s) l) stored nothing and signalled on GET
   ;; (upstream GET.4, REMPROP.2-4, PSETF.30, ROTATEF.30).
-  (%sym-plist-set symbol plist))
+  (%sym-plist-set (%check-symbol symbol) plist))
 
 (defun set (symbol value)
   "CLHS SET: set SYMBOL's value cell to VALUE.  Equivalent to
@@ -2895,7 +2915,7 @@
                  (let ((q (%sym-global-pkg-key symbol)))
                    (if q q (compute-name-hash (%cl-sym-name symbol)))))
                 ((symbolp symbol) (aref symbol 0))
-                (t (%signal-type-error) 0))))
+                (t (%signal-type-error symbol 'symbol) 0))))
     (set-symbol-value hash value))
   value)
 
@@ -2982,7 +3002,7 @@
   (let* ((needle (cond ((stringp string) string)
                        ((symbolp string) (symbol-name string))
                        ((characterp string) (string string))
-                       (t (%signal-type-error))))
+                       (t (%signal-type-error string 'string))))
          (seen (make-hash-table :test 'eq))
          (acc nil))
     (if package
@@ -3038,6 +3058,11 @@
 (defun gentemp (&rest args)
   (if (and args (cdr args) (cddr args))
       (%program-error "gentemp requires 0, 1, or 2 arguments")
+      (progn
+       (when (and args (not (stringp (car args))))
+         (error 'type-error :datum (car args) :expected-type 'string))
+       (when (and (cdr args) (null (%resolve-package (cadr args))))
+         (error 'type-error :datum (cadr args) :expected-type 'package))
       (let ((actual-prefix (if args (%pkg-string-designator (car args)) "T"))
             (actual-pkg (if (cdr args) (%resolve-package (cadr args)) *package*)))
         (loop
@@ -3048,4 +3073,4 @@
               (let ((sym (%make-cl-symbol name)))
                 (%cl-sym-set-package sym actual-pkg)
                 (%pkg-set-internal actual-pkg (%symtab-add (%pkg-internal actual-pkg) name sym))
-                (return sym))))))))
+                (return sym)))))))))

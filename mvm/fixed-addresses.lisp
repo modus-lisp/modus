@@ -932,6 +932,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:gen-old-hi       #x10000CC8 8 :constants ("MODUS.MVM.X64::+X64-GEN-OLD-HI-ADDR+"
                                               "MODUS-INT::+GC-OLD-HI-ADDR+")
    :doc "Old generation high bound, <<1.")
+  (:arity-census     #x10000CD0 8 :images (:x64-hosted) :owner "net/hosted-backtrace.lisp"
+   :doc "MODUS_ARITY_CENSUS builds: 1 while %ARITY-CENSUS-HIT may record (armed
+   after boot by %ARITY-CENSUS-ARM, 0 while it records), u32.")
   (:a64-fault-budget #x10000CD0 8 :images (:a64) :owner "boot/boot-aarch64.lisp"
    :doc "Fault-storm budget (sync recovery entry 4).")
   (:a64-rescue-budget #x10000CD8 8 :images (:a64) :owner "boot/boot-aarch64.lisp"

@@ -633,22 +633,54 @@
     (t nil)))
 
 ;;; --- Token reader ---
+;;;
+;;; A token is read into a buffer, TB = #(CODES ESCS SCRATCH ANY-ESCAPE WIDE): CODES
+;;; and ESCS are simple vectors, a character code and its escaped flag per
+;;; position, grown by doubling; SCRATCH is a vector of strings by length, for
+;;; looking a symbol up without making its name.  The token used to be two
+;;; lists consed a cell per character, NREVERSEd, case-converted into a third
+;;; list, turned into a string, tried as three kinds of number and handed to
+;;; INTERN, whose three table probes each consed an entry: half of READ's time.
+;;; Now the case is applied in place, a token is tried as a number only when
+;;; it can be one, and a symbol that already exists is found with a reused
+;;; string of its length; a name string is made only for a symbol INTERN must
+;;; create, a package prefix, or a name of codes past 255.
+;;;
+;;; READ and the other entry points bind *%RD-TOK* for one top-level read; a
+;;; nested read uses the binding it finds.  That is safe because a token is
+;;; always finished before anything else runs: a reader macro is dispatched
+;;; between tokens, never inside one.  A token read with no READ around it
+;;; (the reader's own functions called directly) gets a small buffer of its
+;;; own.
 
-;;; Token reading state — stored in a simple list to avoid too many local vars
-;;; State = (chars all-escaped in-escape has-escape)
+(defvar *%rd-tok* nil
+  "The token buffer of the READ in progress on this thread, or NIL.")
 
-(defun %token-process-first (first-char stream rt)
-  "Process the first character of a token. Returns (chars all-escaped in-escape has-escape)."
-  (let ((syn (%syntax-type first-char rt)))
-    (cond
-      ((eq syn :single-escape)
-       (let ((next (%rd-char stream t nil)))
-         (list (list (char-code next)) (list t) nil t)))
-      ((eq syn :multiple-escape)
-       (list nil nil t t))
-      (t
-       (%token-check-invalid first-char stream)
-       (list (list (char-code first-char)) (list nil) nil nil)))))
+(defun %rd-tok-new (n)
+  "A token buffer with room for N characters."
+  (let ((tb (make-array 5)))
+    (%word-aset tb 0 (make-array n))
+    (%word-aset tb 1 (make-array n :initial-element nil))
+    (%word-aset tb 2 nil)
+    (%word-aset tb 3 nil)
+    (%word-aset tb 4 nil)
+    tb))
+
+(defun %rd-tok ()
+  "The buffer for the token about to be read."
+  (or *%rd-tok* (%rd-tok-new 16)))
+
+(defun %rd-tok-grow (tb n)
+  "Double TB's vectors, keeping their first N entries."
+  (let* ((c (%word-aref tb 0)) (e (%word-aref tb 1)) (m (* 2 (%prim-array-length c)))
+         (c2 (make-array m)) (e2 (make-array m :initial-element nil)) (i 0))
+    (loop (when (>= i n) (return nil))
+          (%word-aset c2 i (%word-aref c i))
+          (%word-aset e2 i (%word-aref e i))
+          (setq i (+ i 1)))
+    (%word-aset tb 0 c2)
+    (%word-aset tb 1 e2)
+    tb))
 
 (defun %token-check-invalid (ch &optional stream)
   "CLHS 2.1.4.2: Backspace, Tab, Newline, Page, Return, Space and Rubout have
@@ -660,70 +692,355 @@
                (or (= c 8) (= c 9) (= c 10) (= c 12) (= c 13) (= c 32) (= c 127)))
       (%reader-error "invalid constituent character in a token" stream))))
 
-(defun %token-add-char (chars all-escaped ch escaped)
-  "Add a character to the token accumulator."
-  (cons (cons (char-code ch) chars) (cons (cons escaped all-escaped) nil)))
+(defun %rd-read-token (stream first-char rt tb)
+  "Read the token that begins with FIRST-CHAR into TB; return its length, with
+   TB's ANY-ESCAPE set when any character of it was escaped.
 
-;;; Token state array: [0]=chars, [1]=all-escaped, [2]=in-escape, [3]=has-escape
+   CLHS 2.2: a single escape (\\) takes the next character literally; a
+   multiple escape (|) does so until the next one, and EOF inside it is
+   END-OF-FILE.  Unescaped, whitespace ends the token -- unread only when
+   whitespace is being preserved (step 9) -- and so does a terminating macro
+   character, which is unread.  The readtable's syntax and macro vectors are
+   fetched once per token, and each character classified with one look into
+   each: the tests and the order of %RT-WS-P, %TERMINATING-MACRO-P and
+   %SYNTAX-TYPE.
 
-(defun %token-state-new (chars escaped in-esc has-esc)
-  "Create a token state array."
-  (let ((st (make-array 4)))
-    (aset st 0 chars)
-    (aset st 1 escaped)
-    (aset st 2 in-esc)
-    (aset st 3 has-esc)
-    st))
+   Characters are taken from the stream's own state where %RD-CHAR's fast
+   paths would: a string-input stream with nothing unread (MODE 1: its string
+   and position), or a file stream's buffered ASCII bytes (MODE 9: its buffer,
+   position and count).  The positions live in locals and are written back
+   (SYNC) before anything else can look at the stream -- %RD-CHAR, an error,
+   the return.  A character outside the fast path (end of the string or the
+   buffer, a non-ASCII byte) hands the rest of the token to %RD-CHAR (MODE 0).
+   Unreading the terminating character there is stepping back one."
+  (let* ((syn (%rt-syntax rt)) (mac (%rt-macros rt))
+         (codes (%word-aref tb 0)) (escs (%word-aref tb 1)) (cap (%prim-array-length codes)) (n 0)
+         (anyesc nil) (inesc nil) (wide nil)
+         ;; the readtable case applied as an unescaped character is stored: 1
+         ;; up, 2 down, 0 none (:PRESERVE, and :INVERT, which needs the whole
+         ;; token and is %RD-TOK-CASE's)
+         (cs (let ((rc (readtable-case rt))) (cond ((eq rc :upcase) 1) ((eq rc :downcase) 2) (t 0))))
+         (mode 0)
+         ;; MODE 1: STR, POS (local), SLEN; PC is the stream's (pos . unread) cell
+         ;; MODE 9: BUF, BPOS (local), BLEN, K characters taken; PC (pos ...), BC (bpos blen ...)
+         (str nil) (pos 0) (slen 0) (pc nil)
+         (buf nil) (bpos 0) (blen 0) (k 0) (bc nil))
+    (when (and stream (not (eq stream t)) (streamp stream))
+      (let ((ty (%stream-type stream)))
+        (cond
+          ((eql ty 1)
+           (let ((d (%stream-data stream)))
+             (when (null (cdr (cdr d)))
+               (setq str (car d) pc (cdr d) pos (car pc) slen (length str) mode 1))))
+          ((eql ty 9)
+           ;; data: (fd dir pos buf bpos blen ...)
+           (let ((d (%stream-data stream)))
+             (when (>= (car d) 0)
+               (setq pc (cddr d) bc (cddr pc)
+                     buf (car (cdr pc)) bpos (car bc) blen (car (cdr bc)) mode 9)))))))
+    (macrolet ((put (code esc)
+                 `(let ((c ,code) (e ,esc))
+                    (when (>= n cap)
+                      (%rd-tok-grow tb n)
+                      (setq codes (%word-aref tb 0) escs (%word-aref tb 1) cap (%prim-array-length codes)))
+                    (when (>= c 256) (setq wide t))
+                    (unless (or e (eql cs 0))
+                      (setq c (cond ((>= c 128) (if (eql cs 1) (%code-upcase c) (%code-downcase c)))
+                                    ((eql cs 1) (if (and (>= c 97) (<= c 122)) (- c 32) c))
+                                    (t (if (and (>= c 65) (<= c 90)) (+ c 32) c)))))
+                    (%word-aset codes n c)
+                    (%word-aset escs n e)
+                    (setq n (+ n 1))))
+               (sync ()
+                 '(cond ((eql mode 1) (set-car pc pos))
+                        ((eql mode 9)
+                         (set-car bc bpos)
+                         (set-car pc (+ (car pc) k))
+                         (setq k 0))))
+               (slow ()
+                 ;; leave the fast path for the rest of the token
+                 '(progn (sync) (setq mode 0) (%rd-char stream nil nil)))
+               (next ()
+                 '(cond
+                    ((eql mode 1)
+                     (if (< pos slen)
+                         (let ((c (code-char (%prim-aref str pos)))) (setq pos (+ pos 1)) c)
+                         (slow)))
+                    ((eql mode 9)
+                     (if (< bpos blen)
+                         (let ((b (%prim-aref buf bpos)))
+                           (if (< b #x80)
+                               (progn (setq bpos (+ bpos 1) k (+ k 1)) (code-char b))
+                               (slow)))
+                         (slow)))
+                    (t (%rd-char stream nil nil))))
+               (next-or-eof ()
+                 ;; the character an escape takes: end of file is an error
+                 '(or (next) (progn (sync) (%rd-char stream t nil))))
+               (unread (ch)
+                 `(cond ((eql mode 1) (setq pos (- pos 1)))
+                        ((eql mode 9) (setq bpos (- bpos 1) k (- k 1)))
+                        (t (%rd-unread ,ch stream))))
+               (done ()
+                 '(progn (sync) (%word-aset tb 3 anyesc) (%word-aset tb 4 wide) (return n))))
+      (let ((sy (%syntax-type first-char rt)))
+        (cond ((eq sy :single-escape)
+               (put (char-code (next-or-eof)) t)
+               (setq anyesc t))
+              ((eq sy :multiple-escape)
+               (setq inesc t anyesc t))
+              (t
+               (%token-check-invalid first-char stream)
+               (put (char-code first-char) nil))))
+      (loop
+        (let ((ch (next)))
+          (when (null ch)
+            (when inesc
+              (sync)
+              (%reader-eof stream "end of file inside | ... |"))
+            (done))
+          (let* ((code (char-code ch))
+                 (sy (if (< code 128) (aref syn code) nil)))
+            (if inesc
+                ;; inside |...| only a multiple escape closes it; a single
+                ;; escape takes the next character; anything else is itself
+                (cond ((eq sy :multiple-escape) (setq inesc nil))
+                      ((eq sy :single-escape) (put (char-code (next-or-eof)) t))
+                      (t (put code t)))
+                (let ((m (if (< code 128) (aref mac code) nil)))
+                  (cond
+                    ((and (eq sy :whitespace) (not (consp m)))
+                     (when *reader-preserve-ws* (unread ch))
+                     (done))
+                    ((and (consp m) (not (cdr m)))
+                     (unread ch)
+                     (done))
+                    ((eq sy :single-escape)
+                     (put (char-code (next-or-eof)) t)
+                     (setq anyesc t))
+                    ((eq sy :multiple-escape)
+                     (setq inesc t anyesc t))
+                    (t (put code nil)))))))))))
 
-(defun %token-handle-in-escape (ch stream st rt)
-  "Handle a char while inside multiple escape."
-  (let ((syn (%syntax-type ch rt)))
+(defun %rd-tok-case-map (codes escs n up)
+  "Upcase (UP) or downcase TB's first N unescaped codes, in place."
+  (let ((i 0))
+    (loop (when (>= i n) (return nil))
+          (unless (%word-aref escs i)
+            (let ((c (%word-aref codes i)))
+              (cond ((>= c 128)
+                     (%word-aset codes i (if up (%code-upcase c) (%code-downcase c))))
+                    (up (when (and (>= c 97) (<= c 122)) (%word-aset codes i (- c 32))))
+                    (t (when (and (>= c 65) (<= c 90)) (%word-aset codes i (+ c 32)))))))
+          (setq i (+ i 1)))))
+
+(defun %rd-tok-case (tb n rt)
+  "Apply RT's readtable case to the first N codes of TB, escaped ones excepted
+   (CLHS 23.1.2), where %RD-READ-TOKEN has not: :UPCASE and :DOWNCASE it
+   applies as it stores each character, and :INVERT -- which inverts only when
+   every unescaped letter has the same case -- needs the whole token first."
+  (let ((rc (readtable-case rt)) (codes (%word-aref tb 0)) (escs (%word-aref tb 1)))
     (cond
-      ((eq syn :multiple-escape)
-       (aset st 2 nil))
-      ((eq syn :single-escape)
-       (let ((next (%rd-char stream t nil)))
-         (aset st 0 (cons (char-code next) (aref st 0)))
-         (aset st 1 (cons t (aref st 1)))))
+      ((eq rc :invert)
+       (let ((up nil) (lo nil) (i 0))
+         (loop (when (>= i n) (return nil))
+               (unless (%word-aref escs i)
+                 (let ((c (%word-aref codes i)))
+                   (when (%code-upper-p c) (setq up t))
+                   (when (%code-lower-p c) (setq lo t))))
+               (setq i (+ i 1)))
+         (cond ((and up (not lo)) (%rd-tok-case-map codes escs n nil))
+               ((and lo (not up)) (%rd-tok-case-map codes escs n t)))))
+      (t nil))))
+
+(defun %rd-tok-list (tb start end)
+  "TB's codes START..END as a fresh list, for the number parsers."
+  (let ((codes (%word-aref tb 0)) (acc nil) (i (- end 1)))
+    (loop (when (< i start) (return acc))
+          (setq acc (cons (%word-aref codes i) acc))
+          (setq i (- i 1)))))
+
+(defun %rd-tok-narrow-p (codes start end)
+  "Every code START..END is below 256."
+  (let ((i start))
+    (loop (when (>= i end) (return t))
+          (unless (< (%word-aref codes i) 256) (return nil))
+          (setq i (+ i 1)))))
+
+(defun %rd-tok-fill (s codes start len)
+  "Store CODES START..START+LEN into string S from 0, with S's kind's own store
+   (as %CODES-TO-WIDE-STRING: ASET dispatched on the array per character)."
+  (let ((i 0))
+    (cond ((%prim-base-string-p s)
+           (loop (when (>= i len) (return s))
+                 (%base-string-set s i (%word-aref codes (+ start i)))
+                 (setq i (+ i 1))))
+          ((%prim-string32-p s)
+           (loop (when (>= i len) (return s))
+                 (%c32-set s i (%word-aref codes (+ start i)))
+                 (setq i (+ i 1))))
+          ((= (obj-subtag s) #x13)
+           (loop (when (>= i len) (return s))
+                 (%u8-set s i (%word-aref codes (+ start i)))
+                 (setq i (+ i 1))))
+          (t
+           (loop (when (>= i len) (return s))
+                 (%word-aset s i (%word-aref codes (+ start i)))
+                 (setq i (+ i 1)))))))
+
+(defun %rd-tok-new-string (len narrow)
+  "A string of LEN characters: narrow when NARROW and the build has narrow
+   strings, else the build's string, which holds any code."
+  (if (and narrow (%narrow-strings-p)) (%make-base-string len) (%make-string-array len)))
+
+(defun %rd-tok-string (tb start end)
+  "A fresh string of TB's codes START..END: narrow when the build has narrow
+   strings and every code fits, as %CODES-TO-STRING makes it."
+  (let* ((codes (%word-aref tb 0)) (len (- end start))
+         (s (%rd-tok-new-string len (or (not (%word-aref tb 4)) (%rd-tok-narrow-p codes start end)))))
+    (%rd-tok-fill s codes start len)))
+
+(defun %rd-tok-span-is (tb start end str)
+  "TB's codes START..END spell STR."
+  (let ((codes (%word-aref tb 0)) (len (length str)))
+    (and (= (- end start) len)
+         (let ((i 0))
+           (loop (when (>= i len) (return t))
+                 (unless (= (%word-aref codes (+ start i)) (char-code (char str i))) (return nil))
+                 (setq i (+ i 1)))))))
+
+(defun %rd-symtab-get (table name)
+  "TABLE's symbol for NAME and T, or NIL and NIL: %SYMTAB-FIND without consing
+   an entry to answer with."
+  (cond ((null table) (values nil nil))
+        ((hash-table-p table) (%gethash-string name table))
+        (t (let ((cur table))
+             (loop (when (null cur) (return (values nil nil)))
+                   (when (string= (car (car cur)) name)
+                     (return (values (cdr (car cur)) t)))
+                   (setq cur (cdr cur)))))))
+
+(defun %rd-find-symbol (pkg name)
+  "The symbol NAME names in package PKG, and T -- external, internal, then a
+   used package's external, INTERN's order -- or NIL and NIL."
+  (let ((data (%pkg-data pkg)))
+    (multiple-value-bind (s p) (%rd-symtab-get (aref data 3) name)
+      (if p
+          (values s t)
+          (multiple-value-bind (s2 p2) (%rd-symtab-get (aref data 2) name)
+            (if p2
+                (values s2 t)
+                (let ((use (%pkg-use-list pkg)))
+                  (loop (when (null use) (return (values nil nil)))
+                        (multiple-value-bind (s3 p3)
+                            (%rd-symtab-get (aref (%pkg-data (car use)) 3) name)
+                          (when p3 (return (values s3 t))))
+                        (setq use (cdr use))))))))))
+
+(defun %rd-scratch (tb len)
+  "TB's reusable string of length LEN, of the kind %RD-TOK-STRING makes for a
+   name of codes below 256."
+  (let ((v (%word-aref tb 2)))
+    (when (null v)
+      (setq v (make-array 65 :initial-element nil))
+      (%word-aset tb 2 v))
+    (or (%word-aref v len)
+        (let ((s (%rd-tok-new-string len t))) (%word-aset v len s) s))))
+
+(defun %rd-intern (tb start end pkg)
+  "INTERN TB's codes START..END in PKG.  A name of up to 64 codes below 256 is
+   first looked up in TB's scratch string of its length, which no table keeps:
+   only a symbol INTERN has to create costs a name string.  (Narrow and wide
+   strings of the same characters hash and compare alike, so the scratch's
+   kind need not be the table key's.)"
+  (let ((len (- end start)) (codes (%word-aref tb 0)))
+    (if (and (<= len 64) (%pkg-p pkg)
+             (or (not (%word-aref tb 4)) (%rd-tok-narrow-p codes start end)))
+        (let ((scr (%rd-tok-fill (%rd-scratch tb len) codes start len)))
+          (multiple-value-bind (s found) (%rd-find-symbol pkg scr)
+            (if found s (values (intern (%rd-tok-string tb start end) pkg)))))
+        (values (intern (%rd-tok-string tb start end) pkg)))))
+
+(defun %rd-tok-symbol (tb n stream)
+  "The symbol TB's first N codes name, package qualifier and all.  Colons that
+   were escaped are constituents, not package markers."
+  (let ((codes (%word-aref tb 0)) (escs (%word-aref tb 1)) (anyesc (%word-aref tb 3)) (colon nil) (i 0))
+    (loop (when (>= i n) (return nil))
+          (when (and (= (%word-aref codes i) 58) (not (%word-aref escs i)))
+            (setq colon i)
+            (return nil))
+          (setq i (+ i 1)))
+    (cond
+      ((null colon)
+       ;; NIL and T only when nothing was escaped: `\T' is a symbol named "T"
+       ;; in *PACKAGE*, not the boolean.  Case-sensitive, after the readtable
+       ;; case: under :PRESERVE "t" names |t| (READ-SYMBOL.16-18).
+       (cond ((and (not anyesc) (= n 3) (= (%word-aref codes 0) 78)
+                   (= (%word-aref codes 1) 73) (= (%word-aref codes 2) 76))
+              nil)
+             ((and (not anyesc) (= n 1) (= (%word-aref codes 0) 84)) t)
+             (t (%rd-intern tb 0 n *package*))))
+      ;; a leading colon: a keyword
+      ((= colon 0) (%rd-intern tb 1 n (%keyword-package)))
       (t
-       (aset st 0 (cons (char-code ch) (aref st 0)))
-       (aset st 1 (cons t (aref st 1)))))))
+       (let ((pkg-name (%rd-tok-string tb 0 colon)) (start (+ colon 1)))
+         (when (and (< start n) (= (%word-aref codes start) 58))
+           (setq start (+ start 1)))
+         (let ((pkg (find-package pkg-name)))
+           (cond
+             ((null pkg)
+              ;; CLHS 2.3.2 / 2.4.8.17: under *READ-SUPPRESS* an unknown
+              ;; package must not signal (#+clisp (system::x ...)).
+              ;; *READER-MISSING-PACKAGE-LENIENT*: the self-host's collapsed
+              ;; image interns the bare name in *PACKAGE*.
+              (cond (*read-suppress* nil)
+                    (*reader-missing-package-lenient* (%rd-intern tb start n *package*))
+                    (t (%reader-error "package not found" stream))))
+             ;; COMMON-LISP:T and CL:NIL are the constants, as unqualified
+             ((and (eq pkg (find-package "COMMON-LISP")) (%rd-tok-span-is tb start n "T")) t)
+             ((and (eq pkg (find-package "COMMON-LISP")) (%rd-tok-span-is tb start n "NIL")) nil)
+             ;; pkg:sym and pkg::sym both intern (the single colon is not yet
+             ;; held to external symbols)
+             (t (%rd-intern tb start n pkg)))))))))
 
-(defun %token-handle-normal (ch stream st rt)
-  "Handle a char in normal (non-escape) mode. Returns :done if token ended, nil otherwise."
-  (cond
-    ((%rt-ws-p ch rt)
-     ;; CLHS 2.2 step 9: terminating whitespace is unread only when the
-     ;; caller wants whitespace preserved (read-preserving-whitespace or
-     ;; a recursive read).  Plain `read`/`read-from-string` discards it.
-     (when *reader-preserve-ws*
-       (%rd-unread ch stream))
-     :done)
-    ((%terminating-macro-p ch rt)
-     (%rd-unread ch stream)
-     :done)
-    ((eq (%syntax-type ch rt) :single-escape)
-     (aset st 3 t)
-     (let ((next (%rd-char stream t nil)))
-       (aset st 0 (cons (char-code next) (aref st 0)))
-       (aset st 1 (cons t (aref st 1))))
-     nil)
-    ((eq (%syntax-type ch rt) :multiple-escape)
-     (aset st 2 t)
-     (aset st 3 t)
-     nil)
-    (t
-     (%token-check-invalid ch stream)
-     (aset st 0 (cons (char-code ch) (aref st 0)))
-     (aset st 1 (cons nil (aref st 1)))
-     nil)))
+(defun %rd-tok-interpret (tb n stream rt)
+  "What the token in TB's first N codes reads as: a number, or a symbol.
+   CLHS 2.3.3: unescaped dots alone are reserved.  In a base up to ten an
+   integer, a float and a ratio all begin with a digit, a sign or a dot, so a
+   token that begins otherwise is a symbol without being parsed; above ten a
+   letter can be a digit and every unescaped token is tried."
+  (%rd-tok-case tb n rt)
+  (let ((codes (%word-aref tb 0)) (anyesc (%word-aref tb 3)))
+    (when (and (not anyesc) (> n 0))
+      (let ((i 0))
+        (loop (when (>= i n)
+                (%reader-error "token consisting only of dots is reserved" stream))
+              (unless (= (%word-aref codes i) 46) (return nil))
+              (setq i (+ i 1)))))
+    (if (and (not anyesc) (> n 0)
+             (or (> *read-base* 10)
+                 (let ((c (%word-aref codes 0)))
+                   (or (and (>= c 48) (<= c 57)) (= c 43) (= c 45) (= c 46)))))
+        (let* ((lst (%rd-tok-list tb 0 n))
+               (num (%try-parse-integer lst *read-base*)))
+          (if num
+              (car num)
+              (let ((flt (%try-parse-float lst)))
+                (if flt
+                    flt
+                    (let ((ratio (%try-parse-ratio lst stream)))
+                      (if ratio ratio (%rd-tok-symbol tb n stream)))))))
+        (%rd-tok-symbol tb n stream))))
 
-(defun %token-add-constituent (st ch)
-  "Add a constituent character to token state."
-  (let ((new-chars (cons (char-code ch) (aref st 0))))
-    (let ((dummy (aset st 0 new-chars))) nil))
-  (let ((new-esc (cons nil (aref st 1))))
-    (let ((dummy (aset st 1 new-esc))) nil)))
+(defun %read-token-from (stream first-char rt has-escape)
+  "Read and interpret a token starting with FIRST-CHAR.  (HAS-ESCAPE is the
+   caller's view of FIRST-CHAR's syntax; the token reader sees it itself.)"
+  (declare (ignore has-escape))
+  (let* ((tb (%rd-tok))
+         (n (%rd-read-token stream first-char rt tb)))
+    (if *read-suppress*
+        nil
+        (%rd-tok-interpret tb n stream rt))))
 
 (defun %rd-char (stream eof-error-p eof-value)
   "READ-CHAR for the reader's own use, every character it reads.  The two streams it reads
@@ -780,160 +1097,7 @@
              (return-from %rd-unread nil)))))))
   (unread-char ch stream))
 
-(defun %token-read-char (stream)
-  "Read one char from stream, return nil on EOF."
-  (%rd-char stream nil nil))
-
-(defun %token-read-loop (stream rt st)
-  "Read remaining token characters. Mutates and returns state array ST.
-   Honours single-escape (\\) and multiple-escape (|) mid-token per
-   CLHS 2.2 (Reader Algorithm).  ST[2]=in-multi-escape, ST[3]=has-escape.
-   EOF inside |...| is end-of-file (the multiple-escape was never
-   closed).
-
-   The readtable's syntax and macro vectors are fetched once per token and
-   each character is classified with one look into each -- the same tests,
-   in the same order, as %RT-WS-P, %TERMINATING-MACRO-P and %SYNTAX-TYPE,
-   which each fetched them again through READTABLEP.  The token's character
-   and escape lists live in locals, written back to ST at every exit and
-   around %TOKEN-HANDLE-IN-ESCAPE (which works on ST), not ASET into ST per
-   character.  Per character this was a fifth of READ's time."
-  (let ((syn (%rt-syntax rt)) (mac (%rt-macros rt))
-        (chars (aref st 0)) (escs (aref st 1)) (inesc (aref st 2)))
-    (macrolet ((sync () '(progn (aset st 0 chars) (aset st 1 escs)))
-               (reload () '(setq chars (aref st 0) escs (aref st 1) inesc (aref st 2))))
-      (loop
-        (let ((ch (%rd-char stream nil nil)))
-          (when (null ch)
-            (sync)
-            ;; Unterminated |...| -> end-of-file.
-            (when inesc (%reader-eof stream "end of file inside | ... |"))
-            (return st))
-          (if inesc
-              ;; Inside |...| -- only multiple-escape closes it; single-escape
-              ;; reads next literal; everything else is a literal char.
-              (progn (sync) (%token-handle-in-escape ch stream st rt) (reload))
-              (let* ((code (char-code ch))
-                     (sy (if (< code 128) (aref syn code) nil))
-                     (m (if (< code 128) (aref mac code) nil)))
-                (cond
-                  ;; CLHS 2.2 step 9: a single whitespace char that terminates a
-                  ;; token is DISCARDED by plain read/read-from-string and UNREAD
-                  ;; only when whitespace is being preserved (recursive read or
-                  ;; read-preserving-whitespace).
-                  ((and (eq sy :whitespace) (not (consp m)))
-                   (sync)
-                   (when *reader-preserve-ws*
-                     (%rd-unread ch stream))
-                   (return st))
-                  ;; a terminating macro character
-                  ((and (consp m) (not (cdr m)))
-                   (sync)
-                   (%rd-unread ch stream)
-                   (return st))
-                  ((eq sy :single-escape)
-                   (let ((next (%rd-char stream t nil)))
-                     (setq chars (cons (char-code next) chars))
-                     (setq escs (cons t escs))
-                     (aset st 3 t)))
-                  ((eq sy :multiple-escape)
-                   (setq inesc t)
-                   (aset st 2 t)
-                   (aset st 3 t))
-                  (t
-                   (setq chars (cons code chars))
-                   (setq escs (cons nil escs)))))))))))
-
-(defun %read-token-from (stream first-char rt has-escape)
-  "Read a token starting with FIRST-CHAR. Handle escapes."
-  (let ((first-result (%token-process-first first-char stream rt)))
-    (let ((chars (car first-result))
-          (all-escaped (cadr first-result))
-          (in-escape (caddr first-result))
-          (esc (cadddr first-result)))
-      (when esc (setq has-escape t))
-      (let ((st (%token-read-loop stream rt (%token-state-new chars all-escaped in-escape has-escape))))
-        (let ((final-chars (nreverse (aref st 0)))
-              (final-escaped (nreverse (aref st 1)))
-              (final-has-escape (aref st 3)))
-          (if *read-suppress*
-              nil
-              (%interpret-token final-chars final-escaped final-has-escape rt stream)))))))
-
 ;;; --- Token interpretation ---
-
-(defun %apply-readtable-case (chars all-escaped rt)
-  "Apply readtable case to unescaped characters. Returns new char code list."
-  (let ((rc (readtable-case rt))
-        (result nil))
-    (let ((c-cur chars) (e-cur all-escaped))
-      (loop
-        (when (null c-cur) (return nil))
-        (let ((code (car c-cur))
-              (esc (car e-cur)))
-          (if esc
-              ;; Escaped: preserve case
-              (setq result (cons code result))
-              ;; Unescaped: apply case conversion
-              (cond
-                ((eq rc :upcase)
-                 (setq result (cons (%code-upcase code)
-                                    result)))
-                ((eq rc :downcase)
-                 (setq result (cons (%code-downcase code)
-                                    result)))
-                ((eq rc :preserve)
-                 (setq result (cons code result)))
-                ((eq rc :invert)
-                 ;; Invert: if all unescaped letters are same case, invert all
-                 ;; Handled below in bulk
-                 (setq result (cons code result)))
-                (t (setq result (cons code result))))))
-        (setq c-cur (cdr c-cur))
-        (setq e-cur (cdr e-cur))))
-    (setq result (nreverse result))
-    ;; Handle :invert case separately
-    (when (eq (readtable-case rt) :invert)
-      (let ((has-upper nil) (has-lower nil))
-        (let ((r-cur result) (e-cur all-escaped))
-          (loop
-            (when (null r-cur) (return nil))
-            (unless (car e-cur)
-              (let ((code (car r-cur)))
-                (when (%code-upper-p code) (setq has-upper t))
-                (when (%code-lower-p code) (setq has-lower t))))
-            (setq r-cur (cdr r-cur))
-            (setq e-cur (cdr e-cur))))
-        ;; If all same case, invert
-        (when (and has-upper (not has-lower))
-          ;; All uppercase unescaped → downcase
-          (let ((new-result nil))
-            (let ((r-cur result) (e-cur all-escaped))
-              (loop
-                (when (null r-cur) (return nil))
-                (let ((code (car r-cur)))
-                  (if (car e-cur)
-                      (setq new-result (cons code new-result))
-                      (setq new-result (cons (%code-downcase code)
-                                              new-result))))
-                (setq r-cur (cdr r-cur))
-                (setq e-cur (cdr e-cur))))
-            (setq result (nreverse new-result))))
-        (when (and has-lower (not has-upper))
-          ;; All lowercase unescaped → upcase
-          (let ((new-result nil))
-            (let ((r-cur result) (e-cur all-escaped))
-              (loop
-                (when (null r-cur) (return nil))
-                (let ((code (car r-cur)))
-                  (if (car e-cur)
-                      (setq new-result (cons code new-result))
-                      (setq new-result (cons (%code-upcase code)
-                                              new-result))))
-                (setq r-cur (cdr r-cur))
-                (setq e-cur (cdr e-cur))))
-            (setq result (nreverse new-result))))))
-    result))
 
 (defun %codes-to-string (codes)
   "Convert a list of char codes to a string -- NARROW (a byte per character,
@@ -1280,38 +1444,6 @@
    is effectively dead code."
   arr)
 
-(defun %interpret-token (chars all-escaped has-escape rt &optional stream)
-  "Interpret a token as a number, symbol, or package-qualified symbol.
-   CLHS 2.3.3: a token consisting solely of unescaped dots is reserved
-   — `.', `..', `...' etc. signal a reader-error.  (`.' is consumed by
-   the cons-dot mechanism in list reading; reaching %interpret-token
-   means we're parsing a standalone token.)"
-  ;; Apply readtable case to get the final character codes
-  (let ((cased-chars (%apply-readtable-case chars all-escaped rt)))
-    ;; Reject all-dots tokens when there are no escapes.
-    (when (and (not has-escape) cased-chars)
-      (let ((only-dots t) (cur cased-chars))
-        (loop (when (null cur) (return nil))
-              (unless (= (car cur) 46) (setq only-dots nil) (return nil))
-              (setq cur (cdr cur)))
-        (when only-dots
-          (%reader-error "token consisting only of dots is reserved" stream))))
-    ;; If no escapes, try as number first
-    (if (not has-escape)
-        (let ((num (%try-parse-integer cased-chars *read-base*)))
-          (if num
-              (car num)
-              ;; Try as float
-              (let ((flt (%try-parse-float cased-chars)))
-                (if flt flt
-                    ;; Try as ratio: N/D
-                    (let ((ratio (%try-parse-ratio cased-chars stream)))
-                      (if ratio ratio
-                          ;; It's a symbol
-                          (%interpret-symbol-token cased-chars all-escaped stream)))))))
-        ;; Has escapes — always a symbol
-        (%interpret-symbol-token cased-chars all-escaped stream))))
-
 (defun %try-parse-ratio (codes &optional stream)
   "Try to parse char codes as a ratio N/D. Returns value or nil."
   (let ((slash-pos nil) (i 0) (cur codes))
@@ -1348,94 +1480,6 @@
            (%reader-error "ratio with zero denominator" stream))
           ;; Otherwise: not a ratio.  Caller falls through to symbol.
           (t nil))))))
-
-(defun %interpret-symbol-token (cased-chars &optional all-escaped stream)
-  "Interpret char codes as a symbol, handling package qualifiers.
-   Colons that were escaped (single-escape `\\` or inside `|...|`) are
-   treated as constituent chars, not package separators."
-  (let ((name-str (%codes-to-string cased-chars)))
-    ;; Check for package qualifier — skip escaped colons.
-    (let ((colon-pos nil) (double-colon nil) (i 0) (len (length name-str))
-          (esc-cur all-escaped))
-      ;; Find first UNESCAPED colon
-      (loop
-        (when (>= i len) (return nil))
-        (when (and (= (%prim-aref name-str i) 58)   ; raw code: 58 = #\:
-                   (not (and esc-cur (car esc-cur))))
-          (setq colon-pos i)
-          (return nil))
-        (setq i (+ i 1))
-        (when esc-cur (setq esc-cur (cdr esc-cur))))
-      (cond
-        ;; No colon — intern in *package*
-        ((null colon-pos)
-         ;; Special tokens NIL/T match ONLY when token had no escapes —
-         ;; ANSI: `\T` reads as a symbol named "T" in *package*, not the
-         ;; boolean T.  Detect any escape via the all-escaped flag list.
-         (let ((any-escape nil) (ec all-escaped))
-           (loop (when (null ec) (return nil))
-             (when (car ec) (setq any-escape t) (return nil))
-             (setq ec (cdr ec)))
-           (cond
-             ;; CASE-SENSITIVE, after the readtable case was applied: under
-             ;; :PRESERVE / :DOWNCASE / :INVERT the token "t" names the symbol
-             ;; |t|, not T (upstream READ-SYMBOL.16-18).
-             ((and (not any-escape) (string= name-str "NIL")) nil)
-             ((and (not any-escape) (string= name-str "T")) t)
-             (t (intern name-str *package*)))))
-        ;; Leading colon — keyword
-        ((= colon-pos 0)
-         (let ((kw-name (%substring name-str 1 len)))
-           (intern kw-name (%keyword-package))))
-        ;; Package qualifier
-        (t
-         (let ((pkg-name (%substring name-str 0 colon-pos))
-               (sym-start (+ colon-pos 1)))
-           ;; Check for double colon
-           (when (and (< sym-start len) (= (%prim-aref name-str sym-start) 58))
-             (setq double-colon t)
-             (setq sym-start (+ sym-start 1)))
-           (let ((sym-name (%substring name-str sym-start len))
-                 (pkg (find-package pkg-name)))
-             (if (null pkg)
-                 ;; CLHS 2.3.2 + 2.4.8.17: under *read-suppress* token
-                 ;; interpretation is suppressed — an unknown package
-                 ;; must NOT signal.  ASDF/uiop rely on this constantly:
-                 ;; #+clisp (system::setf-function …) must skip cleanly
-                 ;; on non-clisp.  Result is discarded, NIL suffices.
-                 (cond
-                   (*read-suppress* nil)
-                   ;; WS5 self-host lenient mode: unknown package → intern the
-                   ;; bare NAME in *PACKAGE* (the qualifier is redundant in the
-                   ;; collapsed single-package image).  Default-off, so the
-                   ;; ANSI gate still signals per CLHS.
-                   (*reader-missing-package-lenient*
-                    (intern sym-name *package*))
-                   (t (%reader-error "package not found" stream)))
-                 ;; Both pkg::sym and pkg:sym intern directly.  The
-                 ;; single-colon branch MUST NOT call (find-symbol name
-                 ;; pkg): cl-reader compiles before cl-packages, so that
-                 ;; call site bound against prelude's 1-arg find-symbol
-                 ;; and compile-call baked an UNCONDITIONAL arity
-                 ;; program-error into the branch (last-defun-wins fixes
-                 ;; addresses at link, not compile-time arity decisions).
-                 ;; Every single-colon read — even cl:car — signaled.
-                 ;; intern is find-or-create, which matches the previous
-                 ;; intended fallback ("intern anyway for robustness");
-                 ;; strict external-only enforcement is deferred.
-                 ;;
-                 ;; COMMON-LISP:T / CL:NIL are the boolean constants, not a
-                 ;; symbol named "T" interned in COMMON-LISP: the unqualified
-                 ;; branch above answers T/NIL and this one must agree, or
-                 ;; `(eq type 'common-lisp:t)` compiles to an intern in the
-                 ;; image where the host bakes the constant (COERCE differed
-                 ;; between the SBCL build and the in-image self-compile).
-                 (cond
-                   ((and (eq pkg (find-package "COMMON-LISP"))
-                         (string= sym-name "T")) t)
-                   ((and (eq pkg (find-package "COMMON-LISP"))
-                         (string= sym-name "NIL")) nil)
-                   (t (intern sym-name pkg)))))))))))
 
 ;;; --- List reader ---
 
@@ -1536,8 +1580,14 @@
         ;; *rdr-no-value* elements (trailing #+failed-form / #|comment|#
         ;; before the close paren) are dropped — see %read-internal.
         (when (not (eql ch #\.))
-          (%rd-unread ch stream)
-          (let ((obj (%read-internal stream t nil t)))
+          ;; CH begins the next element: dispatch on it, as %READ-INTERNAL would
+          ;; after skipping to it -- it used to be unread for %READ-INTERNAL to
+          ;; fetch and classify again.  A no-value result (a comment, a false
+          ;; #+) adds nothing either way, and this loop reads on by itself.
+          (let ((obj (let* ((rt2 *readtable*) (mf (%read-check-macro-rt ch rt2)))
+                       (if mf
+                           (%read-macro-dispatch-simple mf ch stream rt2)
+                           (%read-as-token ch stream rt2)))))
             (when (and (not *read-suppress*)
                        (not (eq obj *rdr-no-value*)))
               (let ((new-cons (list obj)))
@@ -2115,21 +2165,22 @@
     (when (or (%rt-ws-p ch rt) (%terminating-macro-p ch rt))
       (%rd-unread ch stream)
       (return-from %read-uninterned-symbol (if *read-suppress* nil (make-symbol ""))))
-    ;; %token-process-first consumes CH as the first char and the loop reads the REST from the
-    ;; stream -- do NOT unread CH, or the first char of the name is doubled (#:foo -> FFOO).
-    ;; HAS-ESCAPE T: what follows #: is a symbol name even when it would read as a number or
-    ;; the consing dot (#:. is the symbol named ".", SYNTAX.SHARP-COLON.7).
-    (let* ((first (%token-process-first ch stream rt))
-           (st (%token-read-loop stream rt (%token-state-new (car first) (cadr first)
-                                                              (caddr first) t))))
+    ;; %RD-READ-TOKEN consumes CH as the first char and reads the REST from the stream -- do
+    ;; NOT unread CH, or the first char of the name is doubled (#:foo -> FFOO).  What follows
+    ;; #: is a symbol name even when it would read as a number or the consing dot (#:. is
+    ;; the symbol named ".", SYNTAX.SHARP-COLON.7): it is never interpreted, only named.
+    (let* ((tb (%rd-tok))
+           (n (%rd-read-token stream ch rt tb)))
       (if *read-suppress*
           nil
-          (let ((codes (nreverse (aref st 0))) (escs (nreverse (aref st 1))))
+          (let ((codes (aref tb 0)) (escs (aref tb 1)) (i 0))
             ;; An unescaped package marker: #:a:b is a reader-error (CLHS 2.4.8.5).
-            (do ((c codes (cdr c)) (e escs (cdr e))) ((null c))
-              (when (and (eql (car c) 58) (not (car e)))
-                (%reader-error "#: followed by a token with a package marker" stream)))
-            (make-symbol (%codes-to-string (%apply-readtable-case codes escs rt))))))))
+            (loop (when (>= i n) (return nil))
+                  (when (and (= (aref codes i) 58) (not (aref escs i)))
+                    (%reader-error "#: followed by a token with a package marker" stream))
+                  (setq i (+ i 1)))
+            (%rd-tok-case tb n rt)
+            (make-symbol (%rd-tok-string tb 0 n)))))))
 
 (defun %skip-block-comment (stream)
   "Skip #| ... |# block comment, handling nesting."
@@ -2381,7 +2432,9 @@
         (eof-error-p (if (cdr args) (cadr args) t))
         (eof-value (if (cddr args) (caddr args) nil))
         (recursive-p (if (cdddr args) (cadddr args) nil)))
-    (let ((s (%resolve-input-stream stream)))
+    (let ((s (%resolve-input-stream stream))
+          (*%rd-tok* (or *%rd-tok* (%rd-tok-new 64))))
+      (declare (special *%rd-tok*))
       (if recursive-p
           (%read-internal s eof-error-p eof-value recursive-p)
           ;; Non-recursive read: discard the single terminating whitespace
@@ -2413,11 +2466,13 @@
       ;; their own value on entry, and wrapping the read in unwind-protect
       ;; perturbs how the signal-handler longjmp reports eof/program-error.
       (setq *reader-preserve-ws* t)
-      (let ((result (if recursive-p
+      (let ((result (let ((*%rd-tok* (or *%rd-tok* (%rd-tok-new 64))))
+                     (declare (special *%rd-tok*))
+                     (if recursive-p
                         (%read-internal s eof-error-p eof-value recursive-p)
                         (let ((*sharp-labels* nil))
                           (declare (special *sharp-labels*))
-                          (%read-internal s eof-error-p eof-value recursive-p)))))
+                          (%read-internal s eof-error-p eof-value recursive-p))))))
         (setq *reader-preserve-ws* nil)
         result))))
 
@@ -2426,7 +2481,9 @@
   (let ((stream (if args (car args) nil))
         (recursive-p (if (cdr args) (cadr args) nil)))
     (let ((s (%resolve-input-stream stream))
-          (result nil))
+          (result nil)
+          (*%rd-tok* (or *%rd-tok* (%rd-tok-new 64))))
+      (declare (special *%rd-tok*))
       (loop
         ;; Skip whitespace AND ; comments (see %read-vector)
         (let ((ch nil))
@@ -2515,6 +2572,7 @@
           ;; reads the GLOBAL *reader-preserve-ws*, so setq+restore it (a
           ;; let-binding of this non-allowlisted special is lexical here).
           (let* ((*sharp-labels* nil)
+                 (*%rd-tok* (or *%rd-tok* (%rd-tok-new 64)))
                  (saved-preserve *reader-preserve-ws*)
                  (result (progn
                            (setq *reader-preserve-ws*
@@ -2522,7 +2580,7 @@
                            (let ((r (%read-internal s eof-error-p eof-value nil)))
                              (setq *reader-preserve-ws* saved-preserve)
                              r))))
-            (declare (special *sharp-labels*))
+            (declare (special *sharp-labels* *%rd-tok*))
             ;; Get position.  CLHS 23.2 read-from-string: the second value
             ;; is the index of the first character not read.  Modus's token
             ;; reader UNREADS whatever char terminated the token — the

@@ -3327,13 +3327,27 @@
                          :format-arguments nil)))
 
 (defun %wrong-nargs (name n)
-  "A function compiled at runtime was called with N arguments its lambda list
+  "A checked function (runtime-compiled, or an image function under
+   *IMAGE-ARITY-CHECK*) was called with N arguments its lambda list
    does not accept (the entry check emit-arity-range-check-prologue emits).
    N = 254 is a call with more than 120 (+REST-TAIL-NARGS+, compiler.lisp)."
   (when (eql n 254) (setq n "more than 120"))
+  ;; an image function passes the low 29 bits of its name's hash (compiler.lisp
+  ;; EMIT-ARITY-RANGE-CHECK-PROLOGUE): find a function symbol with that hash
+  (when (integerp name)
+    (let ((h name) (found nil))
+      (dolist (p (list-all-packages))
+        (unless found
+          (do-symbols (s p)
+            (when (and (not found) (fboundp s)
+                       (eql (logand (compute-name-hash (symbol-name s)) #x1FFFFFFF) h))
+              (setq found s)))))
+      (setq name (or found (format nil "a function (name hash ~D)" h)))))
   (if name
       (error 'simple-program-error
-             :format-control "invalid number of arguments to ~S: ~A"
+             :format-control (if (stringp name)
+                                 "invalid number of arguments to ~A: ~A"
+                                 "invalid number of arguments to ~S: ~A")
              :format-arguments (list name n))
       (error 'simple-program-error
              :format-control "invalid number of arguments: ~A"

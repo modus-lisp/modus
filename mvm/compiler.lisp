@@ -2471,30 +2471,86 @@
    bisection identified as silent-corrupters when called with the
    wrong arg count via :KEY funcalls.")
 
-(defparameter *image-cl-arity-check* t
-  "When T, an IMAGE function named by a COMMON-LISP external symbol (CONS,
-   SORT, MAPCAR, ...) checks its argument count at entry the way runtime-
-   compiled code does (EMIT-ARITY-RANGE-CHECK-PROLOGUE): (FUNCALL #'CONS 1 2 3)
-   signals PROGRAM-ERROR (CLHS 3.5.1.2/3.5.1.3) instead of returning (1 . 2),
-   and (MAPCON #'CONS a b c) no longer loops on what that builds.  Such a
-   function always reads its count, so %NARGS-UNREAD-P keeps every call to it
-   storing one.  Functions taking &REST (and so &KEY) are left to their own
-   prologues.")
+(defparameter *image-arity-check*
+  ;; read on the HOST, at read time: this file is compiled into the image too,
+  ;; and a getenv call in an initializer there runs at boot, before it exists
+  '#.(let ((e (sb-ext:posix-getenv "MODUS_IMAGE_ARITY_CHECK")))
+       (cond ((null e) :all)
+             ((string-equal e "none") nil)
+             ((string-equal e "cl") :cl)
+             (t :all)))
+  "Which IMAGE functions check their argument count at entry, the way
+   runtime-compiled code does (EMIT-ARITY-RANGE-CHECK-PROLOGUE): a wrong count
+   signals PROGRAM-ERROR (CLHS 3.5.1.2/3.5.1.3) instead of running the body on
+   missing or ignored arguments -- (FUNCALL #'CONS 1 2 3) returned (1 . 2).
+     :ALL  every image function (the default)
+     :CL   only those named by a COMMON-LISP external symbol (CONS, SORT ...)
+     NIL   none
+   Build switch: MODUS_IMAGE_ARITY_CHECK=all|cl|none.  Per function, a
+   (DECLARE (OPTIMIZE (SAFETY 0))) in its own body drops its check
+   (%ARITY-CHECK-SAFETY-P), in runtime-compiled code too; a global DECLAIM or
+   MODUS_SAFETY=0 does not.  A checked function always reads its
+   count, so %NARGS-UNREAD-P keeps every call to it storing one.  Functions
+   entered with no count set are never checked (%ARITY-CENSUS-SKIP-P).
+   Functions taking &REST (and so &KEY) check only their minimum.")
+
+(defun %image-cl-function-name-p (name)
+  "Whether NAME (a symbol or string, possibly PKG::-qualified) names a
+   COMMON-LISP external function, or one of the #'EQ / #'EQL / #'EQUAL
+   wrappers."
+  (let* ((key (if (stringp name) name (symbol-name name)))
+         (c (search "::" key :from-end t))
+         (bare (if c (subseq key (+ c 2)) key)))
+    (if (member (string-upcase bare) '("%EQ-FN" "%EQL-FN" "%EQUAL-FN") :test #'string=)
+        t
+        (multiple-value-bind (sym status) (find-symbol (string-upcase bare) "COMMON-LISP")
+          (and sym (eq status :external) (fboundp sym)
+               (not (special-operator-p sym)) (not (macro-function sym)))))))
+
+(defvar *native-entry-names* nil
+  "Upcased names of the functions whose raw address the module being
+   compiled takes with (FN-ADDR NAME): thread and coroutine bodies started
+   by native code with no argument count set.  Collected by MVM-COMPILE-ALL
+   before it compiles, so the build finds them itself.")
+
+(defun %collect-fn-addr-names (forms)
+  "Every symbol named by a (FN-ADDR SYMBOL) anywhere in FORMS, upcased."
+  (let ((out nil))
+    (labels ((walk (x)
+               (loop while (consp x)
+                     do (let ((a (car x)))
+                          (when (and (symbolp a) (string= (symbol-name a) "FN-ADDR")
+                                     (consp (cdr x)) (symbolp (cadr x)) (cadr x))
+                            (pushnew (string-upcase (symbol-name (cadr x))) out :test #'string=))
+                          (when (consp a) (walk a)))
+                        (setq x (cdr x)))))
+      (walk forms))
+    out))
 
 (defun %image-arity-check-name-p (name)
-  "Whether image function NAME gets the *IMAGE-CL-ARITY-CHECK* prologue."
-  (and *image-cl-arity-check*
+  "Whether image function NAME gets the *IMAGE-ARITY-CHECK* prologue (before
+   the per-function SAFETY test, which only the prologue itself can make)."
+  (and *image-arity-check*
        (not *mvm-eval-runtime-p*)
        name
-       (let* ((key (if (stringp name) name (symbol-name name)))
-              (c (search "::" key :from-end t))
-              (bare (if c (subseq key (+ c 2)) key)))
-         ;; the wrappers #'EQ, #'EQL and #'EQUAL resolve to
-         (if (member (string-upcase bare) '("%EQ-FN" "%EQL-FN" "%EQUAL-FN") :test #'string=)
-             t
-         (multiple-value-bind (sym status) (find-symbol (string-upcase bare) "COMMON-LISP")
-           (and sym (eq status :external) (fboundp sym)
-                (not (special-operator-p sym)) (not (macro-function sym))))))))
+       (or (symbolp name) (stringp name))
+       (not (%arity-census-skip-p name))
+       (not (member (let* ((k (if (stringp name) name (symbol-name name)))
+                           (c (search "::" k :from-end t)))
+                      (string-upcase (if c (subseq k (+ c 2)) k)))
+                    *native-entry-names* :test #'string=))
+       (or (eq *image-arity-check* :all)
+           (%image-cl-function-name-p name))))
+
+(defun %arity-check-safety-p (body)
+  "Whether a function with BODY keeps its arity check: unless BODY's own
+   leading declarations say (OPTIMIZE (SAFETY 0)).  A global DECLAIM or
+   PROCLAIM of SAFETY 0 does not drop it -- ansi-test DEFUN.ERROR.4 defines a
+   function under (PROCLAIM '(OPTIMIZE (SAFETY 0))) and still expects a call
+   from safe code with the wrong count to signal -- and the image's own
+   (DECLAIM (OPTIMIZE (SAFETY 0))) regions, there for array bounds, keep it."
+  (let ((level (%body-safety body)))
+    (or (null level) (>= level 1))))
 
 (defun %image-cl-max-args (name)
   "The most arguments COMMON-LISP function NAME takes, when the image defines
@@ -2503,7 +2559,7 @@
    only when that list has no &REST or &KEY.  NIL otherwise.  The host's list
    can only be as wide as CLHS's or wider, so the bound never refuses a
    standard call."
-  (when (%image-arity-check-name-p name)
+  (when (and (%image-arity-check-name-p name) (%image-cl-function-name-p name))
     (let* ((key (if (stringp name) name (symbol-name name)))
            (c (search "::" key :from-end t))
            (bare (if c (subseq key (+ c 2)) key))
@@ -36874,8 +36930,8 @@
     (free-temp-reg)))
 
 (defun emit-arity-range-check-prologue (name min-count max-count)
-  "Runtime-compiled code (*MVM-EVAL-RUNTIME-P*): signal PROGRAM-ERROR at
-   entry unless MIN-COUNT <= NARGS <= MAX-COUNT (CLHS 3.5.1.2/3.5.1.3).
+  "Runtime-compiled code (*MVM-EVAL-RUNTIME-P*) and image functions
+   (*IMAGE-ARITY-CHECK*): signal PROGRAM-ERROR at entry unless MIN-COUNT <= NARGS <= MAX-COUNT (CLHS 3.5.1.2/3.5.1.3).
    Every caller sets the slot -- a direct call to its true count, FUNCALL
    and APPLY to the count they spread -- except a call to a function it
    believed took &rest, which passes the packed sentinel 255 and is let
@@ -36909,9 +36965,22 @@
     ;; COMPILE-QUOTE / COMPILE-NIL themselves: through COMPILE-FORM this one
     ;; constant was a macroexpansion of (QUOTE NAME) in every function compiled
     ;; (2.7% of a REPL DEFUN, call-stack samples on a 68000)
-    (if (and name (or (symbolp name) (stringp name)))
-        (compile-quote name +vreg-v0+)
-        (compile-nil +vreg-v0+))
+    ;; An image function not named by a CL symbol passes the low 29 bits of
+    ;; its name's hash, a fixnum on every target, which %WRONG-NARGS looks up:
+    ;; quoting each one's symbol put names two kernel packages both define
+    ;; into the constant pool (QUOTE-PKG-CHECK), and a string literal is
+    ;; built a character at a time (+13 MB of x64 code, measured).
+    (cond ((not (and name (or (symbolp name) (stringp name))))
+           (compile-nil +vreg-v0+))
+          ((or *mvm-eval-runtime-p* (%image-cl-function-name-p name))
+           (compile-quote name +vreg-v0+))
+          (t (emit-ir :li +vreg-v0+
+                      (ash (logand (compute-name-hash
+                                    (let* ((key (if (stringp name) name (symbol-name name)))
+                                           (c (search "::" key :from-end t)))
+                                      (if c (subseq key (+ c 2)) key)))
+                                   #x1FFFFFFF)
+                           +fixnum-shift+))))
     (emit-ir :pop +vreg-v1+)
     (emit-ir :set-nargs 2)
     (emit-ir :call "%WRONG-NARGS" 2)
@@ -37322,6 +37391,7 @@
     ;; the wrong count must signal, not run on missing or ignored
     ;; arguments.  (&rest / &key functions are left to their own prologues.)
     (when (and (or *mvm-eval-runtime-p* (%image-arity-check-name-p name))
+               (%arity-check-safety-p body)
                (not *compile-arity-check*)
                (null rest-slot)
                ;; mvm-eval's toplevel thunk is entered by the evaluator,
@@ -37438,6 +37508,7 @@
       ;; checked; the 255 pre-packed sentinel is let through.
       (when (and rest-slot
                  (not (and (symbolp name) (name-eq name "%MVM-EVAL-THUNK")))
+                 (%arity-check-safety-p body)
                  (or *mvm-eval-runtime-p* (%image-arity-check-name-p name)))
         (let ((req (- rest-slot (or opt-count 0)))
               ;; an image CL function whose &REST stands in for &OPTIONALs
@@ -40082,6 +40153,9 @@
     ;; (Same reason *init-thunk-names* is not let-bound — see the note below.)
     (setq *mvm-gensym-counter* 0)
     (setq *%defun-deferred* nil)
+    ;; functions entered natively (their address taken with FN-ADDR) take
+    ;; no count, so they get no arity check; host builds only
+    (unless *mvm-eval-runtime-p* (setq *native-entry-names* (%collect-fn-addr-names forms)))
     ;; the build checks read this module's function registry afterwards
     ;; (mvm/build-checks.lisp); host builds only, so no image retains it
     (unless *mvm-eval-runtime-p* (setq *last-compiled-functions* *functions*))

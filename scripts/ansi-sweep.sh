@@ -110,18 +110,35 @@ run_shard() { # index lo hi
   done
 }
 
+# The suite's two tests that check *LOAD-PATHNAME* / *LOAD-TRUENAME* are NIL run
+# at the REPL, outside any LOAD (test/ansi-upstream/outside-load.lisp); shard.lisp
+# removes them, as upstream's doit.lsp does when it is itself being loaded.
+run_outside_load() { # names...
+  local t=$out/trees/outside o=$out/sload.out
+  rm -rf "$t"; cp -a "$pristine" "$t"
+  ( cd "$t" && ONLY="$*" timeout 7200 "$bin" < "$here/test/ansi-upstream/outside-load.lisp" ) > "$o" 2>&1
+  echo "rc=$?" >> "$o"
+}
+outside="LOAD-PATHNAME.1 LOAD-TRUENAME.1"
+if [ -n "$names" ]; then
+  outside=$(for x in $outside; do grep -qix -e "$x" -e "CL-TEST::$x" "$names" && echo "$x"; done)
+fi
+[ -n "$outside" ] && run_outside_load $outside &
+
 if [ -n "$names" ]; then
   run_shard 0 0 0
 else
-  total=21942    # tests the pinned suite defines on Modus (SBCL: 21938 -- it disables the 4
-                 # :open-if-exists-new-version-no-error tests); the last shard runs to the end
+  # Split points only: the drivers' pending list.  ansi-test at $ANSI_COMMIT
+  # defines 21944 tests (the same names on Modus and SBCL); these shards run
+  # 21942, and run_outside_load the other 2.  The last shard runs to the end.
+  total=21942
   per=$(( (total + n - 1) / n ))
   for i in $(seq 0 $((n - 1))); do
     hi=$(( (i + 1) * per )); [ "$i" -eq $((n - 1)) ] && hi=1000000
     run_shard "$i" $((i * per)) "$hi" &
   done
-  wait
 fi
+wait
 
 cat "$out"/s*.out | grep -a "^PASS "  | awk '{print $2}' | sort -u > "$out/pass"
 cat "$out"/s*.out | grep -a "^FAILX " | awk '{print $2}' | sort -u > "$out/fail"

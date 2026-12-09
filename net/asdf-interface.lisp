@@ -170,12 +170,22 @@
 ;;; should grow a process spawner is a decision, not a gap to paper over.
 ;;; =====================================================================
 
+(defun asdf::%surface-pending-p (name)
+  "Is package NAME one a deferred surface (the CLI's SB-*, Genera, ASDF) builds
+   at its first lookup, not yet looked up?"
+  (and (boundp '*%deferred-packages*)
+       (assoc name *%deferred-packages* :test #'string-equal)
+       t))
+
 (defun uiop::getenv (name)
   "The value of environment variable NAME, or NIL -- SB-EXT:POSIX-GETENV's answer
    where the SB surface is installed, so a change made by SB-POSIX:SETENV / PUTENV
    is seen, as on SBCL."
   (let ((n (asdf::%string-of name))
-        (pg (and (find-package "SB-EXT") (find-symbol "POSIX-GETENV" "SB-EXT"))))
+        ;; not while SB-EXT is pending: the lookup would install the SB
+        ;; surface, and nothing can have called SB-POSIX:SETENV before it
+        (pg (and (not (asdf::%surface-pending-p "SB-EXT"))
+                 (find-package "SB-EXT") (find-symbol "POSIX-GETENV" "SB-EXT"))))
     (if (and pg (fboundp pg)) (funcall pg n) (%cli-getenv n))))
 
 (defun uiop::quit (&optional (code 0) (finish-output t))
@@ -1871,10 +1881,11 @@
   ;; SBCL contrib modules whose packages this image provides natively.  On
   ;; SBCL they are ASDF systems (seal's :depends-on ("sb-bsd-sockets")); here
   ;; they are already in the image, so they are registered as loaded -- but
-  ;; only when the package really exists, as it does not on every target.
+  ;; only when the package really exists, as it does not on every target --
+  ;; or will at its first lookup: ASDF can be installed before the SB surface.
   (dolist (pair (list (cons "sb-bsd-sockets" "SB-BSD-SOCKETS")
                       (cons "sb-posix" "SB-POSIX")))
-    (when (find-package (cdr pair))
+    (when (or (asdf::%surface-pending-p (cdr pair)) (find-package (cdr pair)))
       (asdf::%register (car pair) (list 'asdf::defsystem (car pair)) nil t)))
   (asdf::%install-features)
   t)

@@ -5692,7 +5692,7 @@
         ;; packed single floats: the same 4-byte lanes (mill's Slice, Concat and Transpose copy them a row
         ;; at a time; the general path below consed a list of every element first)
         (when (and (%f32-bare-p seq1) (%f32-bare-p seq2))
-          (%bulk-copy-u32 seq1 start1 seq2 start2 count)
+          (%bulk-copy-f32 seq1 start1 seq2 start2 count)
           (return-from %replace-pos seq1))
         (when (%bulk-copy-ok-p seq1 seq2)
           (%bulk-copy seq1 start1 seq2 start2 count)

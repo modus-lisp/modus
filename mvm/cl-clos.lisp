@@ -8311,7 +8311,7 @@
     ;; packed single-float vector (subtag #x12) copies to a packed one
     ((and (not (%mda-p seq)) (eql (obj-subtag seq) #x12))
      (let ((r (%make-f32-vector (length seq))))
-       (%bulk-copy-u32 r 0 seq 0 (length seq))                ; the same 4-byte lanes, one move
+       (%bulk-copy-f32 r 0 seq 0 (length seq))
        r))
     ;; a SPECIALIZED vector copies to one of the same element type: a byte
     ;; vector used to come back as a general vector (element type T)

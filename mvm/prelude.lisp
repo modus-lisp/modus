@@ -771,8 +771,8 @@
   (and x (not (consp x)) (not (%mda-p x)) (eq (obj-subtag x) #x17)))
 
 (defun %f32-bare-p (x)
-  "True for a plain packed SINGLE-FLOAT vector (subtag #x12): no header, no wrapper.  Its lanes are 4 bytes at
-   the same places a packed u32 vector's are, so the u32 lane copy moves them unchanged."
+  "True for a plain packed SINGLE-FLOAT vector (subtag #x12): no header, no wrapper.  Copy its lanes with
+   %BULK-COPY-F32."
   (and x (not (consp x)) (not (%mda-p x)) (eq (obj-subtag x) #x12)))
 
 (defun %bulk-copy-u32-ok-p (dst src)
@@ -795,6 +795,26 @@
         (declare (type fixnum i))
         (loop (when (>= i n) (return dst))
           (%c32-set dst (+ dstart i) (%c32-ref src (+ sstart i)))
+          (setq i (+ i 1))))))
+
+(declaim (overridable %bulk-copy-f32))
+(defun %bulk-copy-f32 (dst dstart src sstart n)
+  "Lane copy between packed SINGLE-FLOAT vectors (#x12), memmove semantics.  Through
+   %F32-BITS-REF / -SET, which know each target's layout -- %C32-REF / -SET address the
+   x64 one (data at byte 16, a 2I index), so the u32 lane loop wrote garbage into an f32
+   vector on i386, arm32, riscv32 and riscv64 (COPY-SEQ.23).  The aarch64 and x64 images
+   replace this with one BULK-MOVE (native-bulk-u32.lisp)."
+  (declare (type fixnum dstart sstart n))
+  (if (and (eq dst src) (> dstart sstart))
+      (let ((i (- n 1)))
+        (declare (type fixnum i))
+        (loop (when (< i 0) (return dst))
+          (%f32-bits-set dst (+ dstart i) (%f32-bits-ref src (+ sstart i)))
+          (setq i (- i 1))))
+      (let ((i 0))
+        (declare (type fixnum i))
+        (loop (when (>= i n) (return dst))
+          (%f32-bits-set dst (+ dstart i) (%f32-bits-ref src (+ sstart i)))
           (setq i (+ i 1))))))
 
 (declaim (overridable %fill-u32))

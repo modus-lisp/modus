@@ -478,6 +478,8 @@
 (defun pea-entry (pea name) (gethash name (pea-table pea)))
 (defun pea-name (pea) (getf (pea-manifest pea) :name))
 (defun pea-id (pea) (getf (pea-manifest pea) :id))
+(defun pea-source-id (pea) (getf (pea-manifest pea) :source-id))
+(defun pea-depends-on (pea) (getf (pea-manifest pea) :depends-on))
 (defun pea-layers (pea) (getf (pea-manifest pea) :layers))
 
 (defun %pea-prefix-p (prefix s)
@@ -497,11 +499,18 @@
 ;;; Writing a pea
 ;;; ------------------------------------------------------------------
 
-(defun pea-build (&key name systems default layers)
+(defun %pea-source-id (entries)
+  "The :SOURCE-ID of a pea with ENTRIES: the hash of its source layer alone --
+   what a layer compiled against this library depends on, whichever compiled
+   layers ride along."
+  (%pea-entries-id (remove-if-not (lambda (e) (%pea-prefix-p "source/" (car e))) entries)))
+
+(defun pea-build (&key name systems default layers depends-on)
   "The octets of a pea.  SYSTEMS: (:name N :asd A) plists.  LAYERS: a list of
    (LAYER-PLIST . FILES), FILES being (library-relative-path . octets); every
    layer's plist gets :ROOT (\"source/\" for the source layer, else what it
-   says).  The source layer must be among them."
+   says).  The source layer must be among them.  DEPENDS-ON: the names of
+   the peas this one needs installed first (the manifest's :DEPENDS-ON)."
   (let ((entries nil) (plists nil))
     (unless (find :source layers :key (lambda (l) (getf (car l) :kind)))
       (error "pea: no source layer"))
@@ -522,6 +531,8 @@
            (manifest (list :pea (%pea-manifest-version)
                            :name name
                            :id (%pea-entries-id sorted)
+                           :source-id (%pea-source-id sorted)
+                           :depends-on depends-on
                            :systems systems
                            :default (or default (mapcar (lambda (s) (getf s :name)) systems))
                            :layers plists)))
@@ -566,7 +577,7 @@
     (setq acc (remove-if (lambda (f) (some (lambda (x) (%pea-prefix-p x f)) exclude)) acc))
     (sort acc #'string<)))
 
-(defun pea-pack (out root &key name systems default (include '("src/")) exclude layers)
+(defun pea-pack (out root &key name systems default (include '("src/")) exclude layers depends-on)
   "Write the library at directory ROOT to the pea file OUT, and return OUT.
    SYSTEMS are system names (their .asd is the primary name's, at ROOT) or
    (:name N :asd A) plists; DEFAULT is what PEA-LOAD loads (all of SYSTEMS
@@ -586,7 +597,7 @@
     (%pea-write-file
      out
      (pea-build :name (or name (getf (first sys) :name))
-                :systems sys :default default
+                :systems sys :default default :depends-on depends-on
                 :layers (cons (cons (list :kind :source)
                                     (mapcar (lambda (f)
                                               (cons f (%pea-read-file (concatenate 'string rootd f))))
@@ -753,6 +764,7 @@
          (dir (pea-install pea :cache cache)))
     (dolist (s (or systems (getf (pea-manifest pea) :default)))
       (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
+    (pea-register pea)
     dir))
 
 (defun pea-describe (source &optional (out *standard-output*))
@@ -792,27 +804,24 @@
   "This image's MVM bytecode class, or NIL off modus.  PORTABLE: the class of
    its portable-shape code (what PEA-MVM-LAYER makes), which does not name the
    FPU or the byte order; NIL: of its own code."
-  (let* ((s (%pea-int "FASL-PORTABLE-CLASS"))
-         (class (and s (fboundp s) (funcall s portable))))
-    (and class
-         (if portable
-             (append class (list :codegen (%pea-codegen-fingerprint)))
-             class))))
+  (let ((s (%pea-int "FASL-PORTABLE-CLASS")))
+    (and s (fboundp s) (funcall s portable))))
 
-;;; IMPLICIT VERSIONING.  A record is this compiler's output, and the code it
-;;; holds leans on conventions no class entry names: how DEFSTRUCT's
-;;; constructor, SETF, LOOP or HANDLER-CASE expand, inlined into the CALLERS a
-;;; record replays while the definitions themselves are read from source.
-;;; Main's 3cc16ae6 moved a slot initform from a symbol's value to a function
-;;; of it: a pea written before it replayed on a base after it, and every
-;;; replayed constructor call read an unbound variable.  So the class carries
-;;; a hash of what this image's compiler makes of a fixed probe text, in the
-;;; portable shape: a base whose compiler emits the same code for it keeps
-;;; the class (a driver, the GC, the runtime can change freely), and one
-;;; whose compiler moved declines the old layer, which then reads source.
-;;; Not a build hash, and it sees only what the probe exercises: extend the
-;;; probe when a convention it misses breaks a pea; %FASL-PORTABLE-ABI stays
-;;; for deliberate breaks.
+;;; THE COMPILER IS A DEPENDENCY.  A record is this compiler's output, and the
+;;; code it holds leans on conventions the class does not name: how
+;;; DEFSTRUCT's constructor, SETF, LOOP or HANDLER-CASE expand, inlined into
+;;; the CALLERS a record replays while the definitions themselves are read
+;;; from source.  Main's 3cc16ae6 moved a slot initform from a symbol's value
+;;; to a function of it: a pea written before it replayed on a base after it,
+;;; and every replayed constructor call read an unbound variable.  So a layer
+;;; is BUILT AGAINST "modus" as against any library it depends on (see
+;;; DEPENDENCIES below), and modus's version is the hash of what this image's
+;;; compiler makes of a fixed probe text, in the portable shape: a base whose
+;;; compiler emits the same code for it matches (a driver, the GC, the
+;;; runtime can change freely), and one whose compiler moved declines the old
+;;; layer, which then reads source.  Not a build hash, and it sees only what
+;;; the probe exercises: extend the probe when a convention it misses breaks
+;;; a pea; %FASL-PORTABLE-ABI stays for deliberate breaks.
 
 (defun %pea-codegen-probe-text ()
   "The probe: a file of the forms whose expansions callers inline."
@@ -955,7 +964,8 @@
 
 (defun %pea-mvm-accept (layer)
   (let ((here (pea-image-class (eq (getf (getf layer :class) :shape) :portable))))
-    (and here (equal (getf layer :class) here))))
+    (and here (equal (getf layer :class) here)
+         (%pea-built-against-holds-p (getf layer :built-against)))))
 
 (defun %pea-slurp-text (path)
   (%pea-int-call "%IT-SLURP-TEXT" path))
@@ -1068,15 +1078,18 @@
 
 (pea-define-format "mvm" :rank 10 :accept '%pea-mvm-accept :load '%pea-mvm-load)
 
-(defun pea-mvm-layer (root systems &key (portable t))
+(defun pea-mvm-layer (root systems &key (portable t) depends-on)
   "Load SYSTEMS (fresh: not yet loaded in this image) from the library at
    ROOT, capturing each component file's record, and return the bytecode
    layer for this image's class, as PEA-BUILD's :LAYERS takes it.  Run it in
    an image of the class the layer is for.  PORTABLE (the default): compile
    in the portable shape, whose class holds on any FPU and byte order -- one
-   layer for every 32-bit image; NIL: this image's own shape."
+   layer for every 32-bit image; NIL: this image's own shape.  DEPENDS-ON:
+   the peas SYSTEMS need, installed here (PEA-INSTALLED): the layer is built
+   against their sources, and against this image's compiler."
   (let* ((rootd (%pea-dirstring (namestring (truename root))))
          (class (or (pea-image-class portable) (error "pea-mvm-layer: not a modus image")))
+         (against (pea-built-against depends-on))
          (capture (%pea-int "*FASL-CAPTURE*"))
          (shape (or (%pea-int "*MVM-PORTABLE-SHAPE*")
                     (error "pea-mvm-layer: this image has no portable shape")))
@@ -1114,6 +1127,217 @@
     (unwind-protect
          (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
       (setf (symbol-value hook) saved))
-    (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class)
+    (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class
+                        :built-against against)
                   (and sensitive (list :features (%pea-feature-names))))
           (nreverse files))))
+
+;;; ------------------------------------------------------------------
+;;; DEPENDENCIES.  A pea names the peas it needs (:DEPENDS-ON) and has a
+;;; :SOURCE-ID, the hash of its source layer.  A compiled layer is BUILT
+;;; AGAINST the exact sources of everything it was compiled with -- its
+;;; dependencies, theirs, and "modus", this image's compiler
+;;; (%PEA-CODEGEN-FINGERPRINT) -- because its code holds their macros' and
+;;; inline functions' expansions and their structs' layouts, not calls to
+;;; them.  It is used only where every one of those is installed at that
+;;; version; anywhere else the pea reads its own source, which is right
+;;; against whatever its dependencies are now.  PEA-INSTALLED is what this
+;;; image has installed through peas (PEA-LOAD, PEA-INSTALL-IN-MEMORY, a
+;;; pod); a library installed any other way is unknown, and a layer built
+;;; against it is declined.
+;;; ------------------------------------------------------------------
+
+(defvar *pea-installed* nil "Name -> (:source-id S :depends-on NAMES), what peas installed here.")
+
+(defun pea-installed (name)
+  "(:SOURCE-ID S :DEPENDS-ON NAMES) of the pea NAME installed here, or NIL."
+  (and *pea-installed* (gethash name *pea-installed*)))
+
+(defun pea-register (pea)
+  "Record that PEA's systems are installed here, at its source."
+  (unless *pea-installed* (setq *pea-installed* (make-hash-table :test 'equal)))
+  (setf (gethash (pea-name pea) *pea-installed*)
+        (list :source-id (pea-source-id pea) :depends-on (pea-depends-on pea))))
+
+(defun %pea-version-here (name)
+  (if (string= name "modus")
+      (%pea-codegen-fingerprint)
+      (getf (pea-installed name) :source-id)))
+
+(defun pea-built-against (depends-on)
+  "((NAME VERSION) ...), sorted: \"modus\" and every pea DEPENDS-ON reaches,
+   at the versions installed here.  Signals when one is not installed through
+   a pea: a layer cannot name what it was built against."
+  (let ((seen nil))
+    (labels ((walk (n)
+               (unless (member n seen :test #'string=)
+                 (push n seen)
+                 (let ((i (pea-installed n)))
+                   (unless (and i (getf i :source-id))
+                     (error "pea: ~a is not installed through a pea, so a layer cannot be built against it" n))
+                   (mapc #'walk (getf i :depends-on))))))
+      (mapc #'walk depends-on))
+    (sort (cons (list "modus" (%pea-codegen-fingerprint))
+                (mapcar (lambda (n) (list n (getf (pea-installed n) :source-id))) seen))
+          #'string< :key #'car)))
+
+(defun %pea-built-against-holds-p (against)
+  "Is everything AGAINST names installed here at that version?  A layer that
+   names nothing -- not even \"modus\" -- predates dependencies: declined."
+  (and (consp against)
+       (assoc "modus" against :test #'equal)
+       (every (lambda (e) (and (consp e) (stringp (car e))
+                               (equal (%pea-version-here (car e)) (second e))))
+              against)))
+
+;;; ------------------------------------------------------------------
+;;; INSTALLING IN MEMORY: for a machine with no files to unpack a pea to (a
+;;; bare board).  The usable layers are preloaded (PEA-PRELOAD) and the source
+;;; layer goes through the image's own tarball installer, which reads each
+;;; file from memory -- and replays it when a layer carries it.
+;;; ------------------------------------------------------------------
+
+(defun %pea-tar (files)
+  "A plain ustar archive of FILES ((path . octets) ...)."
+  (let* ((size (+ 1024 (let ((n 0))
+                         (dolist (f files n)
+                           (setq n (+ n 512 (* 512 (ceiling (length (cdr f)) 512))))))))
+         (out (make-array size :element-type '(unsigned-byte 8) :initial-element 0))
+         (p 0))
+    (flet ((field (off str)
+             (let ((o (%pea-octets-of-string str)))
+               (replace out o :start1 (+ p off))))
+           (octal (off width n)
+             (let ((s (format nil "~v,'0o" (- width 1) n)))
+               (replace out (%pea-octets-of-string s) :start1 (+ p off)))))
+      (dolist (f files)
+        (let ((name (car f)) (data (cdr f)))
+          (when (> (length (%pea-octets-of-string name)) 99)
+            (error "pea: tar name too long: ~a" name))
+          (field 0 name)
+          (octal 100 8 #o644) (octal 108 8 0) (octal 116 8 0)
+          (octal 124 12 (length data)) (octal 136 12 0)
+          (dotimes (k 8) (setf (aref out (+ p 148 k)) 32))
+          (setf (aref out (+ p 156)) (char-code #\0))
+          (field 257 "ustar") (field 263 "00")
+          (let ((sum 0))
+            (dotimes (k 512) (setq sum (+ sum (aref out (+ p k)))))
+            (octal 148 7 sum))
+          (setq p (+ p 512))
+          (replace out data :start1 p)
+          (setq p (+ p (* 512 (ceiling (length data) 512)))))))
+    out))
+
+(defun pea-install-in-memory (source &key systems)
+  "Install SOURCE (octets or a PEA) with no files: preload its layers this
+   image can use (each against the dependencies installed here now), then
+   install its systems from its source layer through
+   INSTALL-TARBALL-FROM-BYTES, which replays every file a layer carries.
+   Its dependencies must be installed first (a pod orders them).  SYSTEMS:
+   which, else its :DEFAULT.  Returns (:NAME N :LAYER-FILES K)."
+  (let* ((pea (if (pea-p source) source (pea-from-octets source)))
+         (name (pea-name pea))
+         (pre (pea-preload pea))
+         (files nil))
+    (dolist (e (pea-entries pea))
+      (when (%pea-prefix-p "source/" (car e))
+        (push (cons (concatenate 'string name "/" (subseq (car e) 7)) (cdr e)) files)))
+    (let ((tar (%pea-tar (nreverse files))))
+      (dolist (s (or systems (getf (pea-manifest pea) :default)))
+        (%pea-int-call "INSTALL-TARBALL-FROM-BYTES" tar s)))
+    (pea-register pea)
+    (list :name name :layer-files (getf pre :files))))
+
+;;; ------------------------------------------------------------------
+;;; A POD: peas that go together -- a desk and every library it is made of --
+;;; in one container (the pea container, entries stored: the peas inside are
+;;; compressed already).  Its manifest names each member, its :ID, :SOURCE-ID
+;;; and :DEPENDS-ON, and the :ROOTS whose systems make the pod's thing:
+;;;
+;;;   (:pod 1 :name "t420-desk" :roots ("t420-desk")
+;;;    :members ((:name "cram" :id "..." :source-id "..." :depends-on ()) ...))
+;;;
+;;; with member M at entry "peas/M.pea".  Members are installed dependencies
+;;; first, in the manifest's order where it leaves a choice.  A member is a
+;;; whole pea: it can be fetched, cached and replaced alone, and a host that
+;;; has it at that :SOURCE-ID already need not install it again.
+;;; ------------------------------------------------------------------
+
+(defun pod-build (&key name members roots)
+  "The octets of a pod.  MEMBERS: pea octets; ROOTS: member names (default:
+   the last member)."
+  (let ((ms nil) (entries nil))
+    (dolist (o members)
+      (let ((p (pea-from-octets o)))
+        (push (list :name (pea-name p) :id (pea-id p) :source-id (pea-source-id p)
+                    :depends-on (pea-depends-on p))
+              ms)
+        (push (cons (concatenate 'string "peas/" (pea-name p) ".pea") o) entries)))
+    (setq ms (nreverse ms))
+    (pea-encode (cons (cons "manifest"
+                            (%pea-octets-of-string
+                             (%pea-manifest-text
+                              (list :pod 1 :name name
+                                    :roots (or roots (list (getf (car (last ms)) :name)))
+                                    :members ms))))
+                      entries)
+                :compress nil)))
+
+(defstruct (pod (:constructor %make-pod)) manifest table)
+
+(defun pod-from-octets (octets)
+  (let ((table (make-hash-table :test 'equal)))
+    (dolist (e (pea-decode octets)) (setf (gethash (car e) table) (cdr e)))
+    (let* ((text (%pea-string-of-octets (or (gethash "manifest" table) (error "pod: no manifest"))))
+           (m (let ((*package* (find-package "KEYWORD")) (*read-eval* nil) (*read-base* 10))
+                (read-from-string text))))
+      (unless (and (consp m) (eq (first m) :pod) (eql (getf m :pod) 1))
+        (error "pod: not a pod manifest"))
+      (%pea-check-manifest-datum m)
+      (%make-pod :manifest m :table table))))
+
+(defun pod-read (path) (pod-from-octets (%pea-read-file path)))
+
+(defun pod-members (pod)
+  "The member plists, each after every member it depends on."
+  (let* ((ms (getf (pod-manifest pod) :members)) (done nil) (out nil))
+    (labels ((visit (m stack)
+               (let ((n (getf m :name)))
+                 (unless (member n done :test #'string=)
+                   (when (member n stack :test #'string=)
+                     (error "pod: a dependency cycle through ~a" n))
+                   (dolist (d (getf m :depends-on))
+                     (let ((dm (find d ms :key (lambda (x) (getf x :name)) :test #'string=)))
+                       (if dm
+                           (visit dm (cons n stack))
+                           (unless (pea-installed d)
+                             (error "pod: ~a needs ~a, which is neither in the pod nor installed" n d)))))
+                   (push n done)
+                   (push m out)))))
+      (dolist (m ms) (visit m nil)))
+    (nreverse out)))
+
+(defun pod-member-pea (pod name)
+  (pea-from-octets (or (gethash (concatenate 'string "peas/" name ".pea") (pod-table pod))
+                       (error "pod: no member ~a" name))))
+
+(defun pod-install-in-memory (source)
+  "Install every member of SOURCE (a pod's octets or a POD) with no files,
+   dependencies first; a member already installed at its :SOURCE-ID is
+   skipped.  Returns one (:NAME N :LAYER-FILES K) per member installed."
+  (let ((pod (if (pod-p source) source (pod-from-octets source))) (acc nil))
+    (dolist (m (pod-members pod) (nreverse acc))
+      (unless (equal (getf (pea-installed (getf m :name)) :source-id) (getf m :source-id))
+        (push (pea-install-in-memory (pod-member-pea pod (getf m :name))) acc)))))
+
+(defun pod-load (source &key (cache (pea-cache-directory)))
+  "Load every member of SOURCE (a pod path, octets or a POD) through
+   PEA-LOAD, dependencies first, skipping one installed at its :SOURCE-ID."
+  (let ((pod (cond ((pod-p source) source)
+                   ((typep source '(vector (unsigned-byte 8))) (pod-from-octets source))
+                   (t (pod-read source))))
+        (acc nil))
+    (dolist (m (pod-members pod) (nreverse acc))
+      (unless (equal (getf (pea-installed (getf m :name)) :source-id) (getf m :source-id))
+        (pea-load (pod-member-pea pod (getf m :name)) :cache cache)
+        (push (getf m :name) acc)))))

@@ -634,7 +634,7 @@
 
 ;;; --- Token reader ---
 ;;;
-;;; A token is read into a buffer, TB = #(CODES ESCS SCRATCH ANY-ESCAPE WIDE): CODES
+;;; A token is read into a buffer, TB = #(CODES ESCS SCRATCH ANY-ESCAPE WIDE BUSY): CODES
 ;;; and ESCS are simple vectors, a character code and its escaped flag per
 ;;; position, grown by doubling; SCRATCH is a vector of strings by length, for
 ;;; looking a symbol up without making its name.  The token used to be two
@@ -646,29 +646,43 @@
 ;;; string of its length; a name string is made only for a symbol INTERN must
 ;;; create, a package prefix, or a name of codes past 255.
 ;;;
-;;; READ and the other entry points bind *%RD-TOK* for one top-level read; a
-;;; nested read uses the binding it finds.  That is safe because a token is
-;;; always finished before anything else runs: a reader macro is dispatched
-;;; between tokens, never inside one.  A token read with no READ around it
-;;; (the reader's own functions called directly) gets a small buffer of its
-;;; own.
+;;; READ and the other entry points bind *%RD-TOK* for one top-level read, and
+;;; a nested read uses the binding it finds -- unless the buffer is BUSY: a
+;;; token being read or interpreted.  A reader macro runs between tokens, but
+;;; interpreting one is not closed: FIND-PACKAGE of its prefix can install a
+;;; package on demand by evaluating source text (SB-EXT's shim), and that READ
+;;; overwrote the codes of the very token asking -- SB-EXT:POSIX-GETENV became
+;;; a symbol named ES*LE-CLASS-.  A busy buffer is never lent: whoever finds
+;;; it so gets a small one of its own, as does a token read with no READ
+;;; around it.  A non-local exit leaves the buffer busy, and the rest of that
+;;; READ takes small ones.
 
 (defvar *%rd-tok* nil
   "The token buffer of the READ in progress on this thread, or NIL.")
 
 (defun %rd-tok-new (n)
   "A token buffer with room for N characters."
-  (let ((tb (make-array 5)))
+  (let ((tb (make-array 6)))
     (%word-aset tb 0 (make-array n))
     (%word-aset tb 1 (make-array n :initial-element nil))
     (%word-aset tb 2 nil)
     (%word-aset tb 3 nil)
     (%word-aset tb 4 nil)
+    (%word-aset tb 5 nil)
     tb))
 
 (defun %rd-tok ()
-  "The buffer for the token about to be read."
-  (or *%rd-tok* (%rd-tok-new 16)))
+  "The buffer for the token about to be read, marked busy: this READ's, unless
+   it is busy, else a small one of the token's own.  %RD-TOK-DONE frees it."
+  (let ((tb *%rd-tok*))
+    (if (and tb (not (%word-aref tb 5)))
+        (progn (%word-aset tb 5 t) tb)
+        (%rd-tok-new 16))))
+
+(defun %rd-tok-done (tb value)
+  "Free TB for the next token; VALUE."
+  (%word-aset tb 5 nil)
+  value)
 
 (defun %rd-tok-grow (tb n)
   "Double TB's vectors, keeping their first N entries."
@@ -1038,9 +1052,9 @@
   (declare (ignore has-escape))
   (let* ((tb (%rd-tok))
          (n (%rd-read-token stream first-char rt tb)))
-    (if *read-suppress*
-        nil
-        (%rd-tok-interpret tb n stream rt))))
+    (%rd-tok-done tb (if *read-suppress*
+                         nil
+                         (%rd-tok-interpret tb n stream rt)))))
 
 (defun %rd-char (stream eof-error-p eof-value)
   "READ-CHAR for the reader's own use, every character it reads.  The two streams it reads
@@ -2171,7 +2185,8 @@
     ;; the symbol named ".", SYNTAX.SHARP-COLON.7): it is never interpreted, only named.
     (let* ((tb (%rd-tok))
            (n (%rd-read-token stream ch rt tb)))
-      (if *read-suppress*
+      (%rd-tok-done tb
+       (if *read-suppress*
           nil
           (let ((codes (aref tb 0)) (escs (aref tb 1)) (i 0))
             ;; An unescaped package marker: #:a:b is a reader-error (CLHS 2.4.8.5).
@@ -2180,7 +2195,7 @@
                     (%reader-error "#: followed by a token with a package marker" stream))
                   (setq i (+ i 1)))
             (%rd-tok-case tb n rt)
-            (make-symbol (%rd-tok-string tb 0 n)))))))
+            (make-symbol (%rd-tok-string tb 0 n))))))))
 
 (defun %skip-block-comment (stream)
   "Skip #| ... |# block comment, handling nesting."

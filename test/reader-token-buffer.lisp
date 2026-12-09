@@ -15,6 +15,13 @@
 
 (defun rd (s) (let ((*package* (find-package :cl-user))) (read-from-string s)))
 
+;; FIRST, before anything names SB-EXT: modus installs that package on demand,
+;; by READing its source, from inside the FIND-PACKAGE that interprets this
+;; token's prefix -- a nested READ that once overwrote the token's own codes
+;; (SB-EXT:POSIX-GETENV read as a symbol named ES*LE-CLASS-).
+(check "a package prefix whose package is made on demand by reading keeps its token"
+       (equal (symbol-name 'sb-ext:posix-getenv) "POSIX-GETENV"))
+
 (check "escapes mid-token keep case and colons"
        (equal (mapcar #'symbol-name (list (rd "ab\\cd") (rd "a|bC|d") (rd "x\\:y") (rd "|a:b|")))
               '("ABcD" "AbCD" "X:Y" "a:b")))

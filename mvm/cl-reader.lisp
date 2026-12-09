@@ -863,7 +863,23 @@
 ;;; --- Token interpretation ---
 
 (defun %apply-readtable-case (chars all-escaped rt)
-  "Apply readtable case to unescaped characters. Returns new char code list."
+  "Apply readtable case to unescaped characters.  Returns the char code list:
+   CHARS itself, changed in place, under :UPCASE, :DOWNCASE and :PRESERVE --
+   both callers hand over a list the reader has just made and nothing else
+   holds -- and a new one under :INVERT.  A token used to cost a second list
+   and an NREVERSE here as well as the reader's own."
+  (let ((rc (readtable-case rt)))
+    (when (or (eq rc :upcase) (eq rc :downcase) (eq rc :preserve))
+      (unless (eq rc :preserve)
+        (let ((c-cur chars) (e-cur all-escaped) (up (eq rc :upcase)))
+          (loop
+            (when (null c-cur) (return nil))
+            (unless (car e-cur)
+              (let ((code (car c-cur)))
+                (set-car c-cur (if up (%code-upcase code) (%code-downcase code)))))
+            (setq c-cur (cdr c-cur))
+            (setq e-cur (cdr e-cur)))))
+      (return-from %apply-readtable-case chars)))
   (let ((rc (readtable-case rt))
         (result nil))
     (let ((c-cur chars) (e-cur all-escaped))
@@ -1296,8 +1312,16 @@
               (setq cur (cdr cur)))
         (when only-dots
           (%reader-error "token consisting only of dots is reserved" stream))))
-    ;; If no escapes, try as number first
-    (if (not has-escape)
+    ;; If no escapes, try as number first -- unless it cannot be one.  In a
+    ;; base up to ten an integer, a float and a ratio all begin with a digit,
+    ;; a sign or a dot, and most tokens are symbols that begin otherwise: each
+    ;; was tried as all three (%TRY-PARSE-FLOAT alone was 2.4% of cortez's
+    ;; reading).  Above ten a letter can be a digit, so every token is tried.
+    (if (and (not has-escape)
+             (or (null cased-chars)
+                 (> *read-base* 10)
+                 (let ((c (car cased-chars)))
+                   (or (and (>= c 48) (<= c 57)) (= c 43) (= c 45) (= c 46)))))
         (let ((num (%try-parse-integer cased-chars *read-base*)))
           (if num
               (car num)
@@ -1309,7 +1333,7 @@
                       (if ratio ratio
                           ;; It's a symbol
                           (%interpret-symbol-token cased-chars all-escaped stream)))))))
-        ;; Has escapes — always a symbol
+        ;; Has escapes, or cannot be a number — a symbol
         (%interpret-symbol-token cased-chars all-escaped stream))))
 
 (defun %try-parse-ratio (codes &optional stream)

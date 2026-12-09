@@ -5176,6 +5176,17 @@
    \"SETF-<NAME>\" function, whose lambda list is (value args…) — CLHS
    3.1.2.1.2.3 argument order, new value FIRST.")
 
+(defvar *setf-function-index* nil
+  "(REGISTRY . TABLE): TABLE maps each key in *SETF-FUNCTION-REGISTRY* to its newest
+   setter, and REGISTRY is the registry it was made from.  %REGISTER-SETF-FUNCTION keeps
+   it current; when it is not -- the registry was replaced, as a restored core or a
+   build does -- %FIND-SETF-FUNCTION makes it again from the alist.
+
+   Without it every lookup walked the alist, and a MISS -- (SETF (AREF ...)), (SETF
+   (CAR ...)), any place that is no (SETF NAME) function, so most of them -- walked all
+   of it.  TI Explorer under cortez defines thousands, and its interpreter expands SETF
+   each time a form runs: %FIND-SETF-FUNCTION was 9% of the whole boot.")
+
 (defun %setf-fn-setter-symbol (name)
   "The symbol to CALL for (defun (setf NAME) …).
 
@@ -5228,8 +5239,13 @@
   (let ((k (%setf-fn-key name)))
     (when k
       (let ((sym (%setf-fn-setter-symbol name)))
-        (setq *setf-function-registry*
-              (cons (cons k sym) *setf-function-registry*))
+        (let ((old *setf-function-registry*)
+              (new (cons (cons k sym) *setf-function-registry*)))
+          (setq *setf-function-registry* new)
+          ;; Keep the index current when it was: the newest entry wins.
+          (when (and (consp *setf-function-index*) (eq (car *setf-function-index*) old))
+            (setf (gethash k (cdr *setf-function-index*)) sym)
+            (setf (car *setf-function-index*) new)))
         sym))))
 
 (defun %setf-place-known-p (name)
@@ -5291,19 +5307,27 @@
     (setf (car site) reg)
     fn))
 
+(defun %setf-function-table ()
+  "The index's table for the registry as it is now."
+  (let ((reg *setf-function-registry*)
+        (ix *setf-function-index*))
+    (if (and (consp ix) (eq (car ix) reg))
+        (cdr ix)
+        (let ((h (make-hash-table :test 'eql)))
+          ;; Oldest first, so a newer registration of the same key overwrites it.
+          (dolist (e (reverse reg))
+            (setf (gethash (car e) h) (cdr e)))
+          (setq *setf-function-index* (cons reg h))
+          h))))
+
 (defun %find-setf-function (name)
   "SETTER-SYMBOL registered for accessor NAME by (defun (setf NAME) …), or
    NIL.  Most-recent registration wins (entries are PUSHed), matching
    last-defun-wins."
   (let ((k (%setf-fn-key name)))
     (and k
-         (let ((cur *setf-function-registry*)
-               (hit nil))
-           (loop
-             (when (or hit (null cur)) (return hit))
-             (when (eql (car (car cur)) k)
-               (setq hit (cdr (car cur))))
-             (setq cur (cdr cur)))))))
+         *setf-function-registry*
+         (values (gethash k (%setf-function-table))))))
 
 (defun %init-thunk-store (name name-hash tmp-var)
   "The STORE half of a generated defvar/defparameter/defconstant init thunk:

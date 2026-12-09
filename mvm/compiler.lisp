@@ -34339,10 +34339,18 @@
                      (%expr-width (car args) env) (%expr-width (cadr args) env)
                      (%pure-simple-expr-p (car args) env)
                      (%pure-simple-expr-p (cadr args) env)))
+               ;; The RESULT's width, not just the operand's: a left shift that can
+               ;; leave the fixnum range compiles to COMPILE-ASH's guarded path, whose
+               ;; overflow arm CALLs BIGNUM-ASH through V0/V1 and saves nothing.  With
+               ;; the left operand kept in V0 (an outgoing argument), that call
+               ;; overwrote it: (f (logior x (ash #x4D4F4450524F46 8))) passed
+               ;; (ash ...) | the shift count.  When the result's width is proven,
+               ;; the overflow arm cannot run.
                ((string= op "ASH")
                 (and (consp args) (consp (cdr args)) (null (cddr args))
                      (integerp (cadr args)) (<= (cadr args) 30) (>= (cadr args) -30)
                      (%expr-width (car args) env)
+                     (%expr-width form env)
                      (%pure-simple-expr-p (car args) env)))
                (t nil))))))
 

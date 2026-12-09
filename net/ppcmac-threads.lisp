@@ -284,12 +284,21 @@
 
 ;;; WAITING.  A thread that waits is skipped by the scheduler until what it
 ;;; waits for is true -- tested here, between switches, so a waiting thread
-;;; costs no turn.  The clock is GET-INTERNAL-REAL-TIME's, kept to 30 bits.
-(defun %co-now () (logand (get-internal-real-time) #x3FFFFFFF))
+;;; costs no turn.  The clock is RDTSC's ticks (the timebase >> 16: 1526 Hz on
+;;; QEMU mac99, ~280 Hz on a PowerBook6,4), kept to 30 bits: a fixnum read in
+;;; one trap.  Not GET-INTERNAL-REAL-TIME: its microseconds are past ppc32's
+;;; fixnums, so every read made bignums -- 0.63 ms under QEMU, and the
+;;; scheduler read it for every waiting thread at every switch.
+(defun %co-now () (logand (rdtsc) #x3FFFFFFF))
+(defun %co-ticks (ms)
+  "MS milliseconds in clock ticks, at least 1 and at most 2^27."
+  (min #x7FFFFFF (max 1 (ceiling (* ms (cntfrq)) 1000))))
+(defun %co-elapsed-ms (start)
+  "Milliseconds since START, a %CO-NOW (fixnums for 5 minutes and more)."
+  (floor (* (logand (- (%co-now) start) #x3FFFFFFF) 1000) (max 1 (cntfrq))))
 (defun %co-deadline (ms)
-  "The deadline MS milliseconds from now (never 0), at most 2^27 units ahead."
-  (let ((d (logand (+ (%co-now) (min #x7FFFFFF (max 1 (ceiling (* ms internal-time-units-per-second) 1000))))
-                   #x3FFFFFFF)))
+  "The deadline MS milliseconds from now (never 0), at most 2^27 ticks ahead."
+  (let ((d (logand (+ (%co-now) (%co-ticks ms)) #x3FFFFFFF)))
     (if (= d 0) 1 d)))
 (defun %co-passed-p (d)
   (and (/= d 0) (< (logand (- (%co-now) d) #x3FFFFFFF) #x20000000)))
@@ -398,14 +407,14 @@
   nil)
 
 (defun co-yield-if-due ()
-  "CO-YIELD when this thread has run 2 ms since the last yield: the board's
-   IO-DELAY calls it, so counted waits stay fast and the others still run."
+  "CO-YIELD when this thread has run 2 ms (at least a tick) since the last
+   yield: the board's IO-DELAY calls it, so counted waits stay fast and the
+   others still run."
   (when (%co-active-p)
-    (let* ((now (logand (get-internal-real-time) #x3FFFFFFF))
-           (last (mem-ref #x07240FF8 :u32)))
-      (when (> (logand (- now last) #x3FFFFFFF) 2000)
+    (let ((now (%co-now)) (last (mem-ref #x07240FF8 :u32)))
+      (when (>= (logand (- now last) #x3FFFFFFF) (%co-ticks 2))
         (co-yield)
-        (setf (mem-ref #x07240FF8 :u32) (logand (get-internal-real-time) #x3FFFFFFF)))))
+        (setf (mem-ref #x07240FF8 :u32) (%co-now)))))
   nil)
 
 (defun %co-free-slot (size)

@@ -166,8 +166,7 @@
                     (null (svref *ac-mbox* slot))
                     (<= (+ (svref *ac-bytes* slot) size) +ac-mailbox-bytes+))
             (return nil))
-          (when (and ms (>= (floor (* (logand (- (%co-now) start) #x3FFFFFFF) 1000)
-                                   internal-time-units-per-second)
+          (when (and ms (>= (%co-elapsed-ms start)
                             ms))
             (if timeout-p
                 (return-from actors-send nil)
@@ -235,8 +234,7 @@
     (let ((start (%co-now)))
       (loop
         (let ((left (and timeout-ms
-                         (- timeout-ms (floor (* (logand (- (%co-now) start) #x3FFFFFFF) 1000)
-                                              internal-time-units-per-second)))))
+                         (- timeout-ms (%co-elapsed-ms start)))))
           (when (and left (<= left 0)) (return (values nil nil)))
           (multiple-value-bind (m ok) (%ac-raw-receive left)
             (unless ok (return (values nil nil)))

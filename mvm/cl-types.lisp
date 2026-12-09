@@ -3523,7 +3523,9 @@
    directly after masking to 32 bits rather than relying on fixnum sign.
    Bit 15 of the top 16-bit chunk is that bit (see %FLOAT-ZERO-P: a fixnum
    test, where the 32-bit half is a bignum on the 30-bit tower)."
-  (logbitp 15 (%prim-aref x 0)))
+  ;; LOGAND, not LOGBITP: the chunk is a fixnum, where the two agree, and LOGBITP's
+  ;; INTEGER-LENGTH and checks were most of a SQRT's sign test (stage's physics).
+  (not (eql 0 (logand (%prim-aref x 0) #x8000))))
 
 (defun %bignum-trunc-doubling (na nb)
   "Return ⌊na/nb⌋ where NA, NB are non-negative integers (fixnum or

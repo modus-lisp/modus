@@ -862,8 +862,11 @@
 (defclass asdf::test-op (asdf::operation) ())
 
 (defun asdf::component-loaded-p (c)
-  "True once C's components have been loaded into this image."
-  (car (asdf::%system-state c)))
+  "True once C's components have been loaded into this image.  C is a system
+   or, as in ASDF, its name; NIL for a name no system has."
+  (let ((sys (cond ((typep c 'asdf::system) c)
+                   ((or (stringp c) (symbolp c)) (asdf::find-system c nil)))))
+    (and sys (car (asdf::%system-state sys)) t)))
 
 (defun asdf::%set-loaded (c v)
   (rplaca (asdf::%system-state c) v)

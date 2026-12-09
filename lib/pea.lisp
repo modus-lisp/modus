@@ -157,7 +157,8 @@
 
 ;;; ------------------------------------------------------------------
 ;;; Hash: SHA-256 (FIPS 180-4), every 32-bit word as two 16-bit halves so no
-;;; intermediate passes 2^20 -- fixnum arithmetic on a 30-bit target too, and
+;;; intermediate passes 2^20 -- fixnum arithmetic on a 30-bit target too (keep
+;;; it so: a bignum here is slow everywhere and wrong on bare i386), and
 ;;; no library: this runs before any is installed.  A pea's :ID and
 ;;; :SOURCE-ID, and every version a layer is built against, are SHA-256s:
 ;;; what decides whether compiled code is used must not be forgeable.
@@ -179,15 +180,17 @@
         (setq i (+ i 1))))))
 
 ;; The high / low half of ROTR(x, N), x = H:L; N a constant.  Past 16 the halves swap.
+;; The bits that move to the other half are MASKED BEFORE the shift left: shifted first, a
+;; half reached 2^30, a bignum on a 30-bit image (and a wrong digest on bare i386).
 (defmacro %ps-rh (n h l)
   (if (>= n 16) `(%ps-rh ,(- n 16) ,l ,h)
-      `(logand (logior (ash ,h ,(- n)) (ash ,l ,(- 16 n))) 65535)))
+      `(logior (ash ,h ,(- n)) (ash (logand ,l ,(1- (ash 1 n))) ,(- 16 n)))))
 (defmacro %ps-rl (n h l)
   (if (>= n 16) `(%ps-rl ,(- n 16) ,l ,h)
-      `(logand (logior (ash ,l ,(- n)) (ash ,h ,(- 16 n))) 65535)))
+      `(logior (ash ,l ,(- n)) (ash (logand ,h ,(1- (ash 1 n))) ,(- 16 n)))))
 ;; SHR(x, N), N < 16
 (defmacro %ps-sh (n h l) (declare (ignore l)) `(ash ,h ,(- n)))
-(defmacro %ps-sl (n h l) `(logand (logior (ash ,l ,(- n)) (ash ,h ,(- 16 n))) 65535))
+(defmacro %ps-sl (n h l) `(logior (ash ,l ,(- n)) (ash (logand ,h ,(1- (ash 1 n))) ,(- 16 n))))
 
 (defun %pea-sha-block (hv wh wl buf off)
   "One 64-octet block of BUF at OFF into the state HV (16 halves, H0 high,

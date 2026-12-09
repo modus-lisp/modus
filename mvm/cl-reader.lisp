@@ -488,17 +488,26 @@
    which has no :semicolon clause — the test files (every ANSI .lsp
    starts with a `;-*- Mode: Lisp -*-' magic line + author comments)
    would have their first form misread."
-  (let ((ch nil) (rt *readtable*))
+  (let* ((ch nil) (rt *readtable*)
+         ;; the vectors once, not through READTABLEP per character (%RT-WS-P)
+         (syn (and (consp rt) (%rt-syntax rt))) (mac (and (consp rt) (%rt-macros rt))))
     (loop
-      (setq ch (read-char stream nil nil nil))
+      (setq ch (%rd-char stream nil nil))
       (when (null ch) (return nil))
       (cond
-        ((%rt-ws-p ch rt) nil)   ; skip whitespace
+        ((if syn
+             (let ((code (char-code ch)))
+               (if (< code 128)
+                   (and (eq (aref syn code) :whitespace) (not (consp (aref mac code))))
+                   (%whitespace-char-p ch)))
+             (%rt-ws-p ch rt))
+         nil)   ; skip whitespace
         ((if (consp rt)
-             (eq (%read-check-macro-rt ch rt) :semicolon)
+             (let ((code (char-code ch)))
+               (and (< code 128) (let ((e (aref mac code))) (and (consp e) (eq (car e) :semicolon)))))
              (eql ch (code-char 59)))         ; #\;
          ;; skip to end-of-line (or EOF)
-         (loop (let ((c (read-char stream nil nil nil)))
+         (loop (let ((c (%rd-char stream nil nil)))
                  (when (or (null c) (eql c (code-char 10)) (eql c (code-char 13)))
                    (return nil)))))
         (t (return ch))))))
@@ -575,9 +584,9 @@
                              (%reader-eof stream "end of file during read")
                              eof-value)))
                 ((eql next #\))
-                 (unread-char next stream)
+                 (%rd-unread next stream)
                  (return *rdr-no-value*))
-                (t (unread-char next stream))))
+                (t (%rd-unread next stream))))
             (return result))))))
 
 (defun %read-after-ws2 (ch stream eof-error-p eof-value)
@@ -633,7 +642,7 @@
   (let ((syn (%syntax-type first-char rt)))
     (cond
       ((eq syn :single-escape)
-       (let ((next (read-char stream t nil t)))
+       (let ((next (%rd-char stream t nil)))
          (list (list (char-code next)) (list t) nil t)))
       ((eq syn :multiple-escape)
        (list nil nil t t))
@@ -673,7 +682,7 @@
       ((eq syn :multiple-escape)
        (aset st 2 nil))
       ((eq syn :single-escape)
-       (let ((next (read-char stream t nil t)))
+       (let ((next (%rd-char stream t nil)))
          (aset st 0 (cons (char-code next) (aref st 0)))
          (aset st 1 (cons t (aref st 1)))))
       (t
@@ -688,14 +697,14 @@
      ;; caller wants whitespace preserved (read-preserving-whitespace or
      ;; a recursive read).  Plain `read`/`read-from-string` discards it.
      (when *reader-preserve-ws*
-       (unread-char ch stream))
+       (%rd-unread ch stream))
      :done)
     ((%terminating-macro-p ch rt)
-     (unread-char ch stream)
+     (%rd-unread ch stream)
      :done)
     ((eq (%syntax-type ch rt) :single-escape)
      (aset st 3 t)
-     (let ((next (read-char stream t nil t)))
+     (let ((next (%rd-char stream t nil)))
        (aset st 0 (cons (char-code next) (aref st 0)))
        (aset st 1 (cons t (aref st 1))))
      nil)
@@ -716,48 +725,124 @@
   (let ((new-esc (cons nil (aref st 1))))
     (let ((dummy (aset st 1 new-esc))) nil)))
 
+(defun %rd-char (stream eof-error-p eof-value)
+  "READ-CHAR for the reader's own use, every character it reads.  The two streams it reads
+   nearly everything from take one call: a file stream (type 9) with an ASCII byte in its
+   buffer, a string-input stream (type 1) with no character unread -- the same cells
+   %FS-READ-BYTE-CODE and %READ-CHAR-FROM-STREAM move, each walked once.  Anything else
+   (a refill, a non-ASCII byte, an unread character, end of file, any other stream) is
+   %READ-CHAR-FROM-STREAM's, as before.  The public READ-CHAR went READ-CHAR ->
+   %RESOLVE-INPUT-STREAM -> %READ-CHAR-FROM-STREAM -> %FS-READ-CHAR -> %FS-READ-BYTE-CODE,
+   each accessor re-walking the stream's state list: a quarter of READ's time."
+  (if (and stream (not (eq stream t)) (streamp stream))
+      (let ((ty (%stream-type stream)))
+        (cond
+          ((eql ty 9)
+           ;; data: (fd dir pos buf bpos blen ...)
+           (let* ((d (%stream-data stream)) (pc (cddr d)) (bc (cddr pc)) (bpos (car bc)))
+             (if (and (>= (car d) 0) (< bpos (car (cdr bc))))
+                 (let ((b (%prim-aref (car (cdr pc)) bpos)))
+                   (if (< b #x80)
+                       (progn (set-car bc (+ bpos 1))
+                              (set-car pc (+ (car pc) 1))
+                              (code-char b))
+                       (%read-char-from-stream stream eof-error-p eof-value)))
+                 (%read-char-from-stream stream eof-error-p eof-value))))
+          ((eql ty 1)
+           ;; data: (string pos . unread)
+           (let* ((d (%stream-data stream)) (str (car d)) (pc (cdr d)) (pos (car pc)))
+             (if (and (null (cdr pc)) (< pos (length str)))
+                 (progn (set-car pc (+ pos 1))
+                        (code-char (%prim-aref str pos)))
+                 (%read-char-from-stream stream eof-error-p eof-value))))
+          (t (%read-char-from-stream (%resolve-input-stream stream) eof-error-p eof-value))))
+      (read-char stream eof-error-p eof-value t)))
+
+(defun %rd-unread (ch stream)
+  "UNREAD-CHAR for the reader's own use: CH, just read from STREAM by %RD-CHAR, put back.
+   A file stream whose buffer still holds CH's byte just before its position, or a string
+   stream whose string holds CH there, steps back one -- the inverse of %RD-CHAR's fast
+   paths.  Anything else is the public UNREAD-CHAR's."
+  (when (and stream (not (eq stream t)) (streamp stream))
+    (let ((ty (%stream-type stream)) (code (char-code ch)))
+      (cond
+        ((and (eql ty 9) (< code #x80))
+         (let* ((d (%stream-data stream)) (pc (cddr d)) (bc (cddr pc)) (bpos (car bc)))
+           (when (and (> bpos 0) (eql (%prim-aref (car (cdr pc)) (- bpos 1)) code))
+             (set-car bc (- bpos 1))
+             (set-car pc (- (car pc) 1))
+             (return-from %rd-unread nil))))
+        ((eql ty 1)
+         (let* ((d (%stream-data stream)) (str (car d)) (pc (cdr d)) (pos (car pc)))
+           (when (and (null (cdr pc)) (> pos 0) (<= pos (length str))
+                      (eql (%prim-aref str (- pos 1)) code))
+             (set-car pc (- pos 1))
+             (return-from %rd-unread nil)))))))
+  (unread-char ch stream))
+
 (defun %token-read-char (stream)
   "Read one char from stream, return nil on EOF."
-  (read-char stream nil nil nil))
+  (%rd-char stream nil nil))
 
 (defun %token-read-loop (stream rt st)
   "Read remaining token characters. Mutates and returns state array ST.
    Honours single-escape (\\) and multiple-escape (|) mid-token per
    CLHS 2.2 (Reader Algorithm).  ST[2]=in-multi-escape, ST[3]=has-escape.
    EOF inside |...| is end-of-file (the multiple-escape was never
-   closed)."
-  (loop
-    (let ((ch (%token-read-char stream)))
-      (when (null ch)
-        ;; Unterminated |...| → end-of-file.
-        (when (aref st 2) (%reader-eof stream "end of file inside | ... |"))
-        (return st))
-      (cond
-        ;; Inside |...| — only multiple-escape closes it; single-escape
-        ;; reads next literal; everything else is a literal char.
-        ((aref st 2)
-         (%token-handle-in-escape ch stream st rt))
-        ;; Normal mode.  CLHS 2.2 step 9: a single whitespace char that
-        ;; terminates a token is DISCARDED by plain read/read-from-string
-        ;; and UNREAD only when whitespace is being preserved (recursive
-        ;; read or read-preserving-whitespace).
-        ((%rt-ws-p ch rt)
-         (when *reader-preserve-ws*
-           (unread-char ch stream))
-         (return st))
-        ((%terminating-macro-p ch rt)
-         (unread-char ch stream)
-         (return st))
-        ((eq (%syntax-type ch rt) :single-escape)
-         (let ((next (read-char stream t nil t)))
-           (aset st 0 (cons (char-code next) (aref st 0)))
-           (aset st 1 (cons t (aref st 1)))
-           (aset st 3 t)))
-        ((eq (%syntax-type ch rt) :multiple-escape)
-         (aset st 2 t)
-         (aset st 3 t))
-        (t
-         (%token-add-constituent st ch))))))
+   closed).
+
+   The readtable's syntax and macro vectors are fetched once per token and
+   each character is classified with one look into each -- the same tests,
+   in the same order, as %RT-WS-P, %TERMINATING-MACRO-P and %SYNTAX-TYPE,
+   which each fetched them again through READTABLEP.  The token's character
+   and escape lists live in locals, written back to ST at every exit and
+   around %TOKEN-HANDLE-IN-ESCAPE (which works on ST), not ASET into ST per
+   character.  Per character this was a fifth of READ's time."
+  (let ((syn (%rt-syntax rt)) (mac (%rt-macros rt))
+        (chars (aref st 0)) (escs (aref st 1)) (inesc (aref st 2)))
+    (macrolet ((sync () '(progn (aset st 0 chars) (aset st 1 escs)))
+               (reload () '(setq chars (aref st 0) escs (aref st 1) inesc (aref st 2))))
+      (loop
+        (let ((ch (%rd-char stream nil nil)))
+          (when (null ch)
+            (sync)
+            ;; Unterminated |...| -> end-of-file.
+            (when inesc (%reader-eof stream "end of file inside | ... |"))
+            (return st))
+          (if inesc
+              ;; Inside |...| -- only multiple-escape closes it; single-escape
+              ;; reads next literal; everything else is a literal char.
+              (progn (sync) (%token-handle-in-escape ch stream st rt) (reload))
+              (let* ((code (char-code ch))
+                     (sy (if (< code 128) (aref syn code) nil))
+                     (m (if (< code 128) (aref mac code) nil)))
+                (cond
+                  ;; CLHS 2.2 step 9: a single whitespace char that terminates a
+                  ;; token is DISCARDED by plain read/read-from-string and UNREAD
+                  ;; only when whitespace is being preserved (recursive read or
+                  ;; read-preserving-whitespace).
+                  ((and (eq sy :whitespace) (not (consp m)))
+                   (sync)
+                   (when *reader-preserve-ws*
+                     (%rd-unread ch stream))
+                   (return st))
+                  ;; a terminating macro character
+                  ((and (consp m) (not (cdr m)))
+                   (sync)
+                   (%rd-unread ch stream)
+                   (return st))
+                  ((eq sy :single-escape)
+                   (let ((next (%rd-char stream t nil)))
+                     (setq chars (cons (char-code next) chars))
+                     (setq escs (cons t escs))
+                     (aset st 3 t)))
+                  ((eq sy :multiple-escape)
+                   (setq inesc t)
+                   (aset st 2 t)
+                   (aset st 3 t))
+                  (t
+                   (setq chars (cons code chars))
+                   (setq escs (cons nil escs)))))))))))
 
 (defun %read-token-from (stream first-char rt has-escape)
   "Read a token starting with FIRST-CHAR. Handle escapes."
@@ -878,11 +963,20 @@
     (let ((s (%make-string-array len))
           (i 0)
           (cur codes))
-      (loop
-        (when (null cur) (return s))
-        (aset s i (car cur))
-        (setq i (+ i 1))
-        (setq cur (cdr cur))))))
+      ;; the kind's own store, chosen once, as MAKE-STRING (ASET dispatched on
+      ;; the array per character: 5% of READ)
+      (cond ((%prim-string32-p s)
+             (loop (when (null cur) (return s))
+               (%c32-set s i (car cur))
+               (setq i (+ i 1) cur (cdr cur))))
+            ((%prim-base-string-p s)
+             (loop (when (null cur) (return s))
+               (%base-string-set s i (car cur))
+               (setq i (+ i 1) cur (cdr cur))))
+            (t
+             (loop (when (null cur) (return s))
+               (%word-aset s i (car cur))
+               (setq i (+ i 1) cur (cdr cur))))))))
 
 (defun %try-parse-integer (codes base)
   "Try to parse char codes as an integer in BASE. Returns (value . t) or nil."
@@ -1347,7 +1441,17 @@
 
 (defun %read-list (stream rt recursive-p)
   "Read a list until closing paren."
-  (let ((result nil) (tail nil) (dotted nil))
+  (let ((result nil) (tail nil) (dotted nil)
+        ;; RT's vectors once: %RT-WS-P and %READ-CHECK-MACRO-RT fetched them through
+        ;; READTABLEP for every character between elements
+        (syn (%rt-syntax rt)) (mac (%rt-macros rt)))
+   (macrolet ((ws-p (c) `(let ((code (char-code ,c)))
+                           (if (< code 128)
+                               (and (eq (aref syn code) :whitespace) (not (consp (aref mac code))))
+                               (%whitespace-char-p ,c))))
+              (semicolon-p (c) `(let ((code (char-code ,c)))
+                                  (and (< code 128)
+                                       (let ((e (aref mac code))) (and (consp e) (eq (car e) :semicolon)))))))
     (loop
       ;; Skip whitespace AND line comments.  Comments must be skipped HERE
       ;; (not delegated to %read-internal) so that a `;'-comment appearing
@@ -1359,11 +1463,11 @@
       ;; `.' as a token and signalled a reader-error (dot context lost).
       (let ((ch nil))
         (loop
-          (setq ch (read-char stream nil nil t))
+          (setq ch (%rd-char stream nil nil))
           (when (null ch) (%reader-eof stream "end of file reading list"))
           (cond
-            ((%rt-ws-p ch rt) nil)               ; keep skipping
-            ((eq (%read-check-macro-rt ch rt) :semicolon)
+            ((ws-p ch) nil)               ; keep skipping
+            ((semicolon-p ch)
              (%skip-line-comment stream))  ; skip comment, keep going
             (t (return nil))))
         ;; Check for close paren
@@ -1374,10 +1478,10 @@
         ;; Check for dot (consing dot)
         (when (eql ch #\.)
           ;; Peek at next char to disambiguate dot from symbol starting with dot
-          (let ((next (read-char stream nil nil t)))
+          (let ((next (%rd-char stream nil nil)))
             (cond
               ((null next) (%reader-eof stream "end of file after dot"))
-              ((or (%rt-ws-p next rt) (eql next #\)) (%terminating-macro-p next rt))
+              ((or (ws-p next) (eql next #\)) (%terminating-macro-p next rt))
                ;; It's the consing dot.  Under *read-suppress* the list
                ;; elements are NOT accumulated (result stays nil even
                ;; after reading items — see the (not *read-suppress*)
@@ -1389,7 +1493,7 @@
                ;; desyncs the stream.
                (when (and (null result) (not *read-suppress*))
                  (%reader-error "dot at start of list" stream))
-               (unread-char next stream)
+               (%rd-unread next stream)
                (let ((cdr-val (%read-internal stream t nil t)))
                  ;; Skip to the closing paren.  Whitespace is not all that may
                  ;; come between: a ; or #| |# comment or a false #+ reads as
@@ -1397,13 +1501,13 @@
                  ;; the no-value sentinel.  `(a . ,b ; why\n)' was a reader-error.
                  (let ((close-ch nil))
                    (loop
-                     (setq close-ch (read-char stream nil nil t))
+                     (setq close-ch (%rd-char stream nil nil))
                      (when (null close-ch) (%reader-eof stream "end of file after dotted pair"))
-                     (cond ((%rt-ws-p close-ch rt) nil)
+                     (cond ((ws-p close-ch) nil)
                            ((eql close-ch #\)) (return nil))
-                           ((eq (%read-check-macro-rt close-ch rt) :semicolon)
+                           ((semicolon-p close-ch)
                             (%skip-line-comment stream))   ; as the element loop above
-                           (t (unread-char close-ch stream)
+                           (t (%rd-unread close-ch stream)
                               (unless (eq (%read-internal stream t nil t) *rdr-no-value*)
                                 (%reader-error "more than one object after dot" stream))))))
                  ;; Set cdr of last cons
@@ -1421,7 +1525,7 @@
                ;; READER-ERROR -- every LOAD through the fasl cache, which
                ;; reads the file's text with READ-FROM-STRING, died on
                ;; ANSI typep.lsp's (&optional (prob .5)).
-               (unread-char next stream)
+               (%rd-unread next stream)
                (let ((obj (%read-as-token ch stream rt)))
                  (when (and (not *read-suppress*)
                             (not (eq obj *rdr-no-value*)))
@@ -1432,23 +1536,23 @@
         ;; *rdr-no-value* elements (trailing #+failed-form / #|comment|#
         ;; before the close paren) are dropped — see %read-internal.
         (when (not (eql ch #\.))
-          (unread-char ch stream)
+          (%rd-unread ch stream)
           (let ((obj (%read-internal stream t nil t)))
             (when (and (not *read-suppress*)
                        (not (eq obj *rdr-no-value*)))
               (let ((new-cons (list obj)))
                 (if tail (progn (set-cdr tail new-cons) (setq tail new-cons))
-                    (progn (setq result new-cons) (setq tail new-cons)))))))))))
-
+                    (progn (setq result new-cons) (setq tail new-cons))))))))))))
 ;;; --- String reader ---
 
 (defun %read-string (stream &optional (delim #\"))
   "Read a string ended by DELIM, the character that opened it.  That is
    not always the double quote: SET-SYNTAX-FROM-CHAR can give another
    character string syntax (upstream SET-SYNTAX-FROM-CHAR.DOUBLE-QUOTE)."
-  (let ((chars nil))
+  (let ((chars nil)
+        (syn (and (consp *readtable*) (%rt-syntax *readtable*))))
     (loop
-      (let ((ch (read-char stream nil nil t)))
+      (let ((ch (%rd-char stream nil nil)))
         (when (null ch) (%reader-eof stream "end of file reading string"))
         (cond
           ((eql ch delim)
@@ -1457,9 +1561,11 @@
                (return (%codes-to-string (nreverse chars)))))
           ;; Any SINGLE ESCAPE character of the readtable, not only the
           ;; backslash (SET-SYNTAX-FROM-CHAR.SINGLE-ESCAPE.2)
-          ((eq (%syntax-type ch *readtable*) :single-escape)
+          ((if syn
+               (let ((code (char-code ch))) (and (< code 128) (eq (aref syn code) :single-escape)))
+               (eq (%syntax-type ch *readtable*) :single-escape))
            ;; Escape: next char is literal
-           (let ((next (read-char stream t nil t)))
+           (let ((next (%rd-char stream t nil)))
              (setq chars (cons (char-code next) chars))))
           (t
            (setq chars (cons (char-code ch) chars))))))))
@@ -1469,7 +1575,7 @@
 (defun %skip-line-comment (stream)
   "Skip to end of line."
   (loop
-    (let ((ch (read-char stream nil nil t)))
+    (let ((ch (%rd-char stream nil nil)))
       (when (null ch) (return nil))
       (when (eql ch #\Newline) (return nil)))))
 
@@ -1499,7 +1605,7 @@
     (unless *read-suppress*
       (%reader-error "comma outside of a backquote" stream)))
   (let ((*backquote-depth* (- *backquote-depth* 1))
-        (next (read-char stream t nil t)))
+        (next (%rd-char stream t nil)))
     (declare (special *backquote-depth*))
     (cond
       ((eql next #\@)
@@ -1511,7 +1617,7 @@
          (if *read-suppress* nil
              (list 'comma-dot obj))))
       (t
-       (unread-char next stream)
+       (%rd-unread next stream)
        (let ((obj (%read-internal stream t nil t)))
          (if *read-suppress* nil
              (list 'comma obj)))))))
@@ -1702,7 +1808,7 @@
 
 (defun %read-sharpsign (stream rt)
   "Read #-dispatched forms."
-  (let ((sub-ch (read-char stream t nil t))
+  (let ((sub-ch (%rd-char stream t nil))
         (arg nil))
     ;; Read optional numeric argument
     (when (and (characterp sub-ch) (digit-char-p sub-ch))
@@ -1711,7 +1817,7 @@
         (let ((d (digit-char-p sub-ch)))
           (if d
               (progn (setq arg (+ (* arg 10) d))
-                     (setq sub-ch (read-char stream t nil t)))
+                     (setq sub-ch (%rd-char stream t nil)))
               (return nil)))))
     ;; Dispatch on sub-char
     (let* ((code (if (characterp sub-ch) (char-code sub-ch) 0))
@@ -1905,7 +2011,7 @@
         ;; Skip whitespace AND ; comments, as %read-list does: a comment ending
         ;; the last line before the ) left %read-internal facing the ) alone.
         (loop
-          (setq ch (read-char stream nil nil t))
+          (setq ch (%rd-char stream nil nil))
           (when (null ch) (%reader-eof stream "end of file reading vector"))
           (cond ((%whitespace-char-p ch) nil)
                 ((eq (%read-check-macro-rt ch *readtable*) :semicolon) (%skip-line-comment stream))
@@ -1932,39 +2038,39 @@
                       (return v)))))))
         ;; Read element — drop *rdr-no-value* (trailing #+failed /
         ;; #|comment|# before the close paren; see %read-internal).
-        (unread-char ch stream)
+        (%rd-unread ch stream)
         (let ((obj (%read-internal stream t nil t)))
           (unless (eq obj *rdr-no-value*)
             (setq elements (cons obj elements))))))))
 
 (defun %read-character (stream)
   "Read #\\ character."
-  (let ((ch (read-char stream t nil t)))
+  (let ((ch (%rd-char stream t nil)))
     (if *read-suppress*
         ;; Suppressed: still consume the whole token (#\boguscharname),
         ;; so reading resumes after it (upstream READ-SUPPRESS.SHARP-SLASH.*).
         (loop
-          (let ((c (read-char stream nil nil t)))
+          (let ((c (%rd-char stream nil nil)))
             (when (or (null c) (%whitespace-char-p c)
                       (%terminating-macro-p c *readtable*))
-              (when c (unread-char c stream))
+              (when c (%rd-unread c stream))
               (return nil))))
         ;; Check for character name
-        (let ((next (read-char stream nil nil t)))
+        (let ((next (%rd-char stream nil nil)))
           (if (or (null next) (%whitespace-char-p next)
                   (%terminating-macro-p next *readtable*))
               (progn
-                (when next (unread-char next stream))
+                (when next (%rd-unread next stream))
                 ch)
               ;; Multi-character name.  Accumulate reversed (chars are
               ;; consed onto the front), so seed with NEXT then CH so the
               ;; final nreverse yields CH NEXT ... in source order.
               (let ((name-chars (list (char-code next) (char-code ch))))
                 (loop
-                  (let ((c (read-char stream nil nil t)))
+                  (let ((c (%rd-char stream nil nil)))
                     (when (or (null c) (%whitespace-char-p c)
                               (%terminating-macro-p c *readtable*))
-                      (when c (unread-char c stream))
+                      (when c (%rd-unread c stream))
                       (return nil))
                     (setq name-chars (cons (char-code c) name-chars))))
                 (let ((name-str (%codes-to-string (nreverse name-chars))))
@@ -2002,12 +2108,12 @@
    copying that one's name: that INTERNED it in *PACKAGE* on the way.  `(import ..)' of a name
    an earlier #:NAME had touched then signalled a conflict -- glass's transports.lisp lists the
    names it imports as #:NAMEs, and on modus the import failed for every one."
-  (let ((ch (read-char stream nil nil t)))
+  (let ((ch (%rd-char stream nil nil)))
     ;; #: at end of file: the token after it is empty, so the symbol is #:|| (SBCL too).
     ;; Likewise when a delimiter ends it at once: "#: x" is #:|| and then X.
     (when (null ch) (return-from %read-uninterned-symbol (if *read-suppress* nil (make-symbol ""))))
     (when (or (%rt-ws-p ch rt) (%terminating-macro-p ch rt))
-      (unread-char ch stream)
+      (%rd-unread ch stream)
       (return-from %read-uninterned-symbol (if *read-suppress* nil (make-symbol ""))))
     ;; %token-process-first consumes CH as the first char and the loop reads the REST from the
     ;; stream -- do NOT unread CH, or the first char of the name is doubled (#:foo -> FFOO).
@@ -2030,21 +2136,21 @@
   (let ((depth 1))
     (loop
       (when (= depth 0) (return nil))
-      (let ((ch (read-char stream nil nil t)))
+      (let ((ch (%rd-char stream nil nil)))
         (when (null ch) (%reader-eof stream "end of file in block comment"))
         (cond
           ((eql ch #\#)
-           (let ((next (read-char stream nil nil t)))
+           (let ((next (%rd-char stream nil nil)))
              (when (and next (eql next #\|))
                (setq depth (+ depth 1)))
              (when (and next (not (eql next #\|)))
-               (unread-char next stream))))
+               (%rd-unread next stream))))
           ((eql ch #\|)
-           (let ((next (read-char stream nil nil t)))
+           (let ((next (%rd-char stream nil nil)))
              (when (and next (eql next #\#))
                (setq depth (- depth 1)))
              (when (and next (not (eql next #\#)))
-               (unread-char next stream)))))))))
+               (%rd-unread next stream)))))))))
 
 (defun %read-feature (stream include-if-present)
   "Read #+feature or #-feature.  CLHS 2.4.8.{17,18}: when the feature
@@ -2152,10 +2258,10 @@
    to integer."
   (let ((codes nil) (ch nil))
     (loop
-      (setq ch (read-char stream nil nil t))
+      (setq ch (%rd-char stream nil nil))
       (when (null ch) (return nil))
       (when (or (%whitespace-char-p ch) (%terminating-macro-p ch *readtable*))
-        (unread-char ch stream)
+        (%rd-unread ch stream)
         (return nil))
       (setq codes (cons (char-code ch) codes)))
     (if *read-suppress* nil
@@ -2205,10 +2311,10 @@
    and the result is NIL."
   (let ((bits nil) (ch nil))
     (loop
-      (setq ch (read-char stream nil nil t))
+      (setq ch (%rd-char stream nil nil))
       (when (null ch) (return nil))
       (when (or (%whitespace-char-p ch) (%terminating-macro-p ch *readtable*))
-        (unread-char ch stream)
+        (%rd-unread ch stream)
         (return nil))
       (cond
         ;; Suppress mode: consume any character without recording or
@@ -2247,7 +2353,7 @@
 (defun %read-user-dispatch (disp-char stream rt)
   "Handle user-installed dispatch macro character."
   ;; Read numeric arg
-  (let ((sub-ch (read-char stream t nil t))
+  (let ((sub-ch (%rd-char stream t nil))
         (arg nil))
     (when (and (characterp sub-ch) (digit-char-p sub-ch))
       (setq arg 0)
@@ -2255,7 +2361,7 @@
         (let ((d (digit-char-p sub-ch)))
           (if d
               (progn (setq arg (+ (* arg 10) d))
-                     (setq sub-ch (read-char stream t nil t)))
+                     (setq sub-ch (%rd-char stream t nil)))
               (return nil)))))
     ;; Look up function
     (let ((sub-table (%get-dispatch-table disp-char rt)))
@@ -2325,7 +2431,7 @@
         ;; Skip whitespace AND ; comments (see %read-vector)
         (let ((ch nil))
           (loop
-            (setq ch (read-char s nil nil t))
+            (setq ch (%rd-char s nil nil))
             (when (null ch) (%reader-eof s "end of file in read-delimited-list"))
             (cond ((%whitespace-char-p ch) nil)
                   ((eq (%read-check-macro-rt ch *readtable*) :semicolon) (%skip-line-comment s))
@@ -2334,7 +2440,7 @@
             (return (nreverse result)))
           ;; Read an object — drop *rdr-no-value* sentinel elements
           ;; (trailing suppressed forms; see %read-internal).
-          (unread-char ch s)
+          (%rd-unread ch s)
           (let ((obj (%read-internal s t nil t)))
             (unless (eq obj *rdr-no-value*)
               (setq result (cons obj result)))))))))

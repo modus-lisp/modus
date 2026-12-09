@@ -234,7 +234,7 @@
 (defun pool-alloc ()
   (let ((ps (pool-state-base)))
     (let ((free (mem-ref (+ ps 16) :u64)))
-      (if (not (zerop free))
+      (if (not (eql free 0))
           (progn
             (setf (mem-ref (+ ps 16) :u64) (cdr free))
             free)
@@ -243,7 +243,7 @@
                 0
                 (progn
                   (setf (mem-ref ps :u64) (+ ptr 16))
-                  (logior (untag ptr) (untag 1)))))))))
+                  (%word-logior (untag ptr) (untag 1)))))))))
 
 ;; Return cell to free list
 (defun pool-free (cell)
@@ -650,12 +650,12 @@
 ;; Dequeue message from actor's mailbox. Returns 0 if empty.
 (defun mailbox-dequeue (id)
   (let ((head (actor-get id #x50)))
-    (if (zerop head)
+    (if (eql head 0)
         0
         (let ((raw-msg (car head)))
           (let ((next (cdr head)))
             (actor-set id #x50 next)
-            (if (zerop next) (actor-set id #x58 0) ())
+            (if (eql next 0) (actor-set id #x58 0) ())
             (pool-free head)
             (if (not (zerop (staging-ptr-p raw-msg)))
                 ;; Staging pointer — decode into receiver's heap
@@ -673,7 +673,7 @@
 ;; Enqueue cell into target's mailbox and wake if blocked
 (defun mailbox-enqueue-and-wake (target-id cell)
   (let ((tail (actor-get target-id #x58)))
-    (if (zerop tail)
+    (if (eql tail 0)
         (progn
           (actor-set target-id #x50 cell)
           (actor-set target-id #x58 cell))
@@ -699,7 +699,7 @@
 (defun send (target-id message)
   (spin-lock (sched-lock-addr))
   (let ((cell (pool-alloc)))
-    (if (zerop cell)
+    (if (eql cell 0)
         (progn (spin-unlock (sched-lock-addr)) 0)
         (if (zerop (needs-staging message))
             ;; Fast path: fixnum/nil

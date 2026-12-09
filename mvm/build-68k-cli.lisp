@@ -100,6 +100,7 @@
 ;; getcwd(2) is syscall 183 on m68k too (cl-fileio's %sys-getcwd asks this;
 ;; its default, x86-64's 79, is settimeofday here).
 (defun %sys-getcwd-nr () 183)
+(defun %sys-read-nr () 3)
 (defun %sys-read-raw (fd buf-addr count) (syscall3 3 fd buf-addr count))
 (defun %sys-write-raw (fd buf-addr count) (syscall3 4 fd buf-addr count))
 (defun %sys-lseek (fd offset whence) (syscall3 19 fd offset whence))

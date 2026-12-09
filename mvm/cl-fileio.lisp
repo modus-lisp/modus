@@ -243,6 +243,15 @@
    temp file paths so parallel shards don't race on a shared name."
   (syscall3 39 0 0 0))
 
+(declaim (overridable %sys-read-nr))
+(defun %sys-read-nr ()
+  "read(2)'s syscall number: 0 on x86-64.  Each other CLI's arch slot overrides
+   it (3 on i386, arm32, ppc32 and m68k; 63 on the generic ABI: aarch64, RISC-V).
+   0 elsewhere is restart_syscall (or io_setup): native i386 Linux answers it
+   -EINTR, which %FS-READ-U8-BULK retries, so READ-SEQUENCE of a file -- every
+   LOAD -- hung there, while qemu-i386 answered -ENOSYS and hid it."
+  0)
+
 (declaim (overridable %sys-read-raw))
 (defun %sys-read-raw (fd buf-addr count)
   "Read COUNT bytes from FD into buf at BUF-ADDR. Returns bytes read or negative.
@@ -1300,7 +1309,7 @@
         (%fs-oflush stream)
         (loop
           (when (>= i end) (return nil))
-          (let ((n (syscall3 0 fd (+ (%val->word seq) 7 i) (min 1048576 (- end i)))))
+          (let ((n (syscall3 (%sys-read-nr) fd (+ (%val->word seq) 7 i) (min 1048576 (- end i)))))
             (cond ((= n -4))                                   ; EINTR: again
                   ((<= n 0) (return nil))
                   (t (setq i (+ i n))

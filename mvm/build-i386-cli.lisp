@@ -207,6 +207,7 @@
 (defun %sys-lseek (fd offset whence) (syscall3 19 fd offset whence))
 ;; getcwd(2) is syscall 183 here (cl-fileio's %sys-getcwd asks this).
 (defun %sys-getcwd-nr () 183)
+(defun %sys-read-nr () 3)
 (defun %sys-unlink (path-str)
   (%string-to-cstr path-str *cstr-scratch*)
   (syscall3 10 *cstr-scratch* 0 0))

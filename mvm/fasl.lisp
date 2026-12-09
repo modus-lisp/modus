@@ -837,6 +837,16 @@
 ;;;   file is compiled, so what is captured is this image's own compile.
 ;;; ------------------------------------------------------------------
 
+(defvar *fasl-supply-table* nil
+  "NIL, or an EQUAL hash table: a file text's %FASL-HASH-STRING -> its record's
+   entries, as *FASL-SUPPLIED* holds them, or a function of no arguments that
+   returns them (or NIL: read the source) the first time that text opens -- a
+   record names symbols of packages its system's own DEFPACKAGE makes, so it
+   cannot be decoded before the files ahead of it have loaded.  Whatever opens a file with that
+   text replays it -- LOAD, ASDF, INSTALL-TARBALL-FROM-BYTES -- so a pea's
+   layer read into memory serves a machine with no files to unpack it to
+   (lib/pea.lisp PEA-PRELOAD).  A file whose text differs reads its source.")
+
 (defvar *fasl-supplied* nil)
 (defvar *fasl-capture* nil)
 
@@ -889,6 +899,17 @@
                  (equal (car sup) (%fasl-hash-string text)))
         (%fasl-stat 0)
         (return-from %fasl-open-1 (list :replay (car sup) text 0 nil (cdr sup) t)))))
+  (let ((tbl *fasl-supply-table*))
+    (when (and tbl (stringp text) (not *fasl-suspended*) (%mvm-on-main-thread-p)
+               (not *static-build-p*))
+      (let* ((h (%fasl-hash-string text)) (entries (gethash h tbl)))
+        (when (functionp entries)
+          (setq entries (catch '%fasl-reject (funcall entries)))
+          (unless (consp entries) (setq entries nil))
+          (setf (gethash h tbl) entries))
+        (when entries
+          (%fasl-stat 0)
+          (return-from %fasl-open-1 (list :replay h text 0 nil entries t))))))
   (when (and *fasl-capture* (stringp text) (%fasl-active-p))
     (%fasl-stat 1)
     (return-from %fasl-open-1 (list :record (%fasl-key text) text 0 nil nil t)))

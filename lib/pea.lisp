@@ -840,18 +840,82 @@
                 (error () nil))
         (return nil)))))
 
-(defun %pea-mvm-load (octets path layer)
-  (let* ((rec (%pea-int-call "%FASL-DECODE" octets))
-         (supplied (%pea-int "*FASL-SUPPLIED*")))
+(defun %pea-read-time-holds-p (read-time layer)
+  "May a record whose read-time dependence is READ-TIME be used here?  NIL
+   (plain text), a log of its reader conditionals (record 2), or T --
+   read-time dependent and not logged: only where *FEATURES* are the writer's."
+  (cond ((null read-time) t)
+        ((consp read-time) (%pea-conditionals-hold-p read-time))
+        (t (equal (getf layer :features) (%pea-feature-names)))))
+
+(defun %pea-mvm-record (octets path)
+  (let ((rec (%pea-int-call "%FASL-DECODE" octets)))
     (unless (and (consp rec) (eq (first rec) :pea-mvm) (member (second rec) '(1 2)))
       (error "pea: ~a: not an mvm record" path))
+    rec))
+
+(defun %pea-mvm-record-hash (octets path)
+  "The text hash of the mvm record OCTETS, decoding only its head -- (:PEA-MVM
+   VERSION HASH ...): the rest names symbols whose packages may not exist yet."
+  (let ((cur (cons octets 0)) (unint (list nil)))
+    (unless (eql (%pea-int-call "%FD-BYTE" cur) 7)
+      (error "pea: ~a: not an mvm record" path))
+    (%pea-int-call "%FD-UINT" cur)
+    (let* ((tag (%pea-int-call "%FASL-DEC" cur unint))
+           (version (%pea-int-call "%FASL-DEC" cur unint))
+           (hash (%pea-int-call "%FASL-DEC" cur unint)))
+      (unless (and (eq tag :pea-mvm) (member version '(1 2)) hash)
+        (error "pea: ~a: not an mvm record" path))
+      hash)))
+
+(defun pea-preload (source)
+  "Read the bytecode layers of SOURCE (a pea path, octets, or a PEA) this image
+   can use into memory, keyed by each file's text: from then on whatever loads
+   a file with that text -- LOAD, ASDF, INSTALL-TARBALL-FROM-BYTES -- replays
+   its record (mvm/fasl.lisp *FASL-SUPPLY-TABLE*), and any other text reads
+   its source.  For a machine with no files to unpack a pea to: a bare board
+   installing a tarball.  Unpacks nothing and loads nothing.  A record is
+   decoded when its file loads, not here: it names symbols of packages the
+   system's own files make.  One whose reader conditionals do not hold here
+   reads its source then.  Returns (:FILES N).  PEA-PRELOAD-CLEAR drops the
+   table (before saving a core)."
+  (let* ((pea (cond ((pea-p source) source)
+                    ((typep source '(vector (unsigned-byte 8))) (pea-from-octets source))
+                    (t (pea-read source))))
+         (tsym (or (%pea-int "*FASL-SUPPLY-TABLE*")
+                   (error "pea: this image cannot replay a preloaded layer")))
+         (n 0))
+    (unless (symbol-value tsym)
+      (setf (symbol-value tsym) (make-hash-table :test 'equal)))
+    (dolist (l (pea-usable-layers pea))
+      (when (equal (getf l :format) "mvm")
+        (dolist (rel (pea-layer-files pea l))
+          (let* ((path (concatenate 'string (getf l :root) rel))
+                 (octets (pea-entry pea path))
+                 (hash (%pea-mvm-record-hash octets path)))
+            (unless (gethash hash (symbol-value tsym))
+              (setf (gethash hash (symbol-value tsym))
+                    (let ((layer l))
+                      (lambda ()
+                        (destructuring-bind (hash entries read-time)
+                            (cddr (%pea-mvm-record octets path))
+                          (declare (ignore hash))
+                          (and (%pea-read-time-holds-p read-time layer) entries))))))
+            (setq n (+ n 1))))))
+    (list :files n)))
+
+(defun pea-preload-clear ()
+  (let ((tsym (%pea-int "*FASL-SUPPLY-TABLE*")))
+    (when tsym (setf (symbol-value tsym) nil))))
+
+(defun %pea-mvm-load (octets path layer)
+  (let* ((rec (%pea-mvm-record octets path))
+         (supplied (%pea-int "*FASL-SUPPLIED*")))
     ;; READ-TIME: NIL (plain text), a log of its reader conditionals (record
     ;; 2), or T -- read-time dependent and not logged: only where *FEATURES*
     ;; are the writer's
     (destructuring-bind (hash entries read-time) (cddr rec)
-      (unless (cond ((null read-time) t)
-                    ((consp read-time) (%pea-conditionals-hold-p read-time))
-                    (t (equal (getf layer :features) (%pea-feature-names))))
+      (unless (%pea-read-time-holds-p read-time layer)
         (return-from %pea-mvm-load nil))
       (let ((text (%pea-slurp-text path)))
         ;; the record is of THIS text, or the loader ignores it and reads source

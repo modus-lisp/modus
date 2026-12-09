@@ -1217,7 +1217,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - package `modus.macho` (vessel/host/build/macho-cc.lisp): `compile-shim` `make-shim-object` `read-shim-file` `shim-object`
 - package `modus.macho-sign` (vessel/host/build/macho-sign.lisp): `certificate-subject` `certificate-validity` `entitlements-der-blob` `plist-xml` `profile` `profile-get` `sign-bundle` `sign-file` `sign-macho`
 - package `hello3d-android-test` (vessel/src/android-hello3d-test.lisp)
-- package `vessel-android` (vessel/src/android-host.lisp): `*density*` `*root*` `frames` `host-call` `install-bridge` `open-host` `screenshot-events`
+- package `vessel-android` (vessel/src/android-host.lisp): `*density*` `*root*` `close-panel` `frames` `host-call` `install-bridge` `open-host` `screenshot-events`
 - package `modus-jni` (vessel/src/android-jni.lisp): `*jni-trace*` `+activity+` `jcall` `jfree` `jget` `jnew` `jni-error` `jni-error-message` `jpoll` `jproxy` `jref` `jref-id` `jref-p` `jset` `jstring-of` `sys-mmap` `ui-reply` `ui-send` `ui-write-all`
 - package `app-windows-test-png` (vessel/src/app-windows-test-png.lisp): `write-test-png`
 - package `app-windows-test` (vessel/src/app-windows-test.lisp)

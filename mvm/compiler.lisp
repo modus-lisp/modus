@@ -33902,6 +33902,30 @@
         (wn (ignore-errors (%decl-int-width new))))
     (if (and wo wn (< wo wn)) old new)))
 
+(defvar *%declaration-specs-checked* nil
+  "The declaration specs %CHECK-DECLARATION-IDENTIFIER has seen lately (EQ):
+   %DECLARED-TYPES reads one body more than once, and one warning per spec
+   is enough.")
+
+(defun %check-declaration-identifier (spec)
+  "In-image compiles only: warn when declaration SPEC's identifier is
+   unknown -- not standard, not proclaimed a DECLARATION, not a type -- as
+   CLHS asks (cl-eval.lisp %WARN-UNKNOWN-DECLARATION).  Upstream ansi-test
+   decides from this warning whether the DECLARATION tests apply at all."
+  (when (and *mvm-eval-runtime-p* (not *static-build-p*)
+             (consp spec) (symbolp (car spec)) (car spec)
+             (not (member (symbol-name (car spec))
+                          '("TYPE" "FTYPE" "IGNORE" "IGNORABLE" "INLINE" "NOTINLINE"
+                            "OPTIMIZE" "SPECIAL" "DYNAMIC-EXTENT" "DECLARATION")
+                          :test #'string=))
+             (not (member spec *%declaration-specs-checked* :test #'eq))
+             (fboundp (quote %warn-unknown-declaration)))
+    (setq *%declaration-specs-checked*
+          (cons spec (if (> (length *%declaration-specs-checked*) 64)
+                         nil
+                         *%declaration-specs-checked*)))
+    (funcall (quote %warn-unknown-declaration) spec)))
+
 (defun %declared-types (body)
   "Alist (VAR . TYPE-FORM) from the leading (declare (type TYPE v1 v2 …) …)
    forms of BODY — the same forms strip-declares removes, including those
@@ -33935,7 +33959,8 @@
              ((and (consp d) (%type-decl-shorthand-p (car d)))
               (let ((ty (%resolve-declared-type (car d))))
                 (dolist (v (cdr d))
-                  (when (symbolp v) (note v ty)))))))
+                  (when (symbolp v) (note v ty)))))
+             (t (%check-declaration-identifier d))))
          (setq b (cdr b)))
         (t (return out)))))))
 

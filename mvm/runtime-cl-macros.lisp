@@ -360,8 +360,17 @@
     ;; and records INLINE / NOTINLINE.  A macro here shadowed it with NIL.
     "(defmacro declaim (&rest decls)
        ;; each spec goes through PROCLAIM, which validates it and records
-       ;; INLINE / NOTINLINE for the runtime compiler
-       (cons 'progn (mapcar (lambda (d) (list 'proclaim (list 'quote d))) decls)))"
+       ;; INLINE / NOTINLINE for the runtime compiler.  A DECLARATION spec also takes effect at
+       ;; compile time (CLHS DECLAIM), so a later (DECLARE (NAME ...)) in the
+       ;; same file compiles without an unknown-declaration warning.
+       (cons 'progn
+             (mapcar (lambda (d)
+                       (if (and (consp d) (symbolp (car d))
+                                (string= (symbol-name (car d)) \"DECLARATION\"))
+                           (list 'eval-when '(:compile-toplevel :load-toplevel :execute)
+                                 (list 'proclaim (list 'quote d)))
+                           (list 'proclaim (list 'quote d))))
+                     decls)))"
     ;; CHECK-TYPE used to expand to NIL — a NO-OP.  Every runtime-eval'd
     ;; library that guards its arguments with CHECK-TYPE therefore ran on with
     ;; the bad value.  That is not merely a missing error: alexandria's

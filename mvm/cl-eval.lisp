@@ -1931,6 +1931,7 @@
    historic bare entry so every lookup that cannot name a package (native
    MVM syms, string heads) keeps resolving exactly as before."
   (%fasl-taint "%runtime-register-deftype")
+  (%check-not-declaration-name tname "type")
   ;; An &OPTIONAL / &KEY parameter with no default defaults to * in a DEFTYPE
   ;; lambda list (CLHS DEFTYPE; DEFTYPE.9).
   (setq params (%deftype-star-defaults params))
@@ -6625,6 +6626,64 @@
 
 
 ;;; ============================================================
+;;; Declaration names: (PROCLAIM '(DECLARATION NAME...))
+;;; ============================================================
+;;; CLHS TYPE: "A symbol cannot be both the name of a type and the name of a
+;;; declaration.  Defining a symbol as the name of a class, structure,
+;;; condition, or type, when the symbol has been declared as a declaration
+;;; name, or vice versa, signals an error."  PROCLAIM used to record nothing
+;;; for DECLARATION, so neither direction signalled (upstream DECLARATION.4-11,
+;;; which the suite defines only where an unknown declaration warns -- see
+;;; %WARN-UNKNOWN-DECLARATIONS in compiler.lisp -- so it never ran them here).
+(defvar *%declaration-names* nil
+  "Symbols proclaimed (DECLARATION NAME...): declaration identifiers the
+   compiler accepts without a warning, and names no type may take.  W32-RAW
+   and OVERRIDABLE are Modus's own.")
+
+(defun %declaration-name-p (s)
+  "Whether S was proclaimed a declaration name (or is one of Modus's own)."
+  (and s (symbolp s)
+       (or (member s *%declaration-names* :test #'eq)
+           (%mll-name-eq s "W32-RAW") (%mll-name-eq s "OVERRIDABLE"))
+       t))
+
+(defun %names-type-p (s)
+  "Whether symbol S names a type: a class (standard, structure, condition,
+   built-in), a DEFTYPE, or a type the type system knows."
+  (and s (symbolp s)
+       (or (find-class s nil) (%deftype-lookup s) (%type-known-p s)
+           (assoc s *condition-type-registry* :test #'eq))
+       t))
+
+(defun %check-not-declaration-name (name what)
+  "Signal an error when NAME, about to be defined as a WHAT (a type, class,
+   structure or condition), was proclaimed a declaration name."
+  (when (%declaration-name-p name)
+    (error "~S is a declaration name (PROCLAIM DECLARATION), so it cannot also name a ~A."
+           name what)))
+
+(defun %warn-unknown-declaration (spec)
+  "Warn that the declaration SPEC's identifier is not one CLHS 3.3.1 defines,
+   not a proclaimed DECLARATION name and not a type (CLHS 3.8.25: an unknown
+   declaration identifier should elicit a warning).  Called by the in-image
+   compiler for each leading declaration it reads."
+  (let ((head (car spec)))
+    (unless (or (%declaration-name-p head) (%names-type-p head))
+      (warn (make-condition 'simple-style-warning
+                            :format-control "unknown declaration ~S, ignored"
+                            :format-arguments (list head))))))
+
+(defun %proclaim-declaration-names (names)
+  "PROCLAIM (DECLARATION . NAMES): record each name, refusing one that names a
+   type already."
+  (dolist (n names)
+    (unless (and n (symbolp n)) (%signal-type-error))
+    (unless (%declaration-name-p n)
+      (when (%names-type-p n)
+        (error "~S names a type, so it cannot also be a declaration name." n))
+      (setq *%declaration-names* (cons n *%declaration-names*)))))
+
+;;; ============================================================
 ;;; PROCLAIM / DECLAIM — stub that respects arity
 ;;; ============================================================
 (defun proclaim (&rest args)
@@ -6658,6 +6717,8 @@
     ;; The spec is well-formed: INLINE / NOTINLINE are acted on (the runtime
     ;; compiler expands calls to a declaimed-inline DEFUN in place; see
     ;; %inline-expansion in compiler.lisp).  Other kinds stay no-ops.
+    (when (and (consp decl) (symbolp (car decl)) (%mll-name-eq (car decl) "DECLARATION"))
+      (%proclaim-declaration-names (cdr decl)))
     (%declaim-note-inline (list 'declaim decl))
     (%declaim-note-type (list 'declaim decl))
     ;; SPECIAL: every later LET/LET* of these names must bind DYNAMICALLY

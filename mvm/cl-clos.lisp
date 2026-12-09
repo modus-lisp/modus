@@ -804,8 +804,10 @@
 
 (defun %register-struct-type (name parent-name slot-names conc-name)
   "Register (or redefine) struct type NAME.  PARENT-NAME is the :include
-   parent (or NIL).  SLOT-NAMES is the EFFECTIVE slot list.  Returns NAME."
+   parent (or NIL).  SLOT-NAMES is the EFFECTIVE slot list.  Returns NAME.
+   A name proclaimed a DECLARATION cannot name a structure (CLHS TYPE)."
   (%fasl-taint "%register-struct-type")
+  (%check-not-declaration-name name "structure")
   (let* ((key (%struct-name-hash name))
          (desc (make-array 5)))
     (aset desc 0 key)
@@ -3133,7 +3135,9 @@
 (defun %defclass-name-check (name)
   "DEFCLASS cannot redefine a built-in class's name (CLHS 4.3.7; upstream
    DEFCLASS.ERROR.24).  Called from the DEFCLASS expansion only: boot code
-   calls %DEFCLASS directly and may promote a proxied name on purpose."
+   calls %DEFCLASS directly and may promote a proxied name on purpose.
+   A name proclaimed a DECLARATION cannot name a class (CLHS TYPE)."
+  (%check-not-declaration-name name "class")
   (when (and (symbolp name) (not (%find-clos-class name))
              (%builtin-class-proxy-p (find-class name nil)))
     (error "DEFCLASS: ~S names a built-in class and cannot be redefined." name))

@@ -113,7 +113,8 @@ run_shard() { # index lo hi
 if [ -n "$names" ]; then
   run_shard 0 0 0
 else
-  total=21934    # tests in the pinned suite on Modus; the last shard runs to the end
+  total=21942    # tests the pinned suite defines on Modus (SBCL: 21938 -- it disables the 4
+                 # :open-if-exists-new-version-no-error tests); the last shard runs to the end
   per=$(( (total + n - 1) / n ))
   for i in $(seq 0 $((n - 1))); do
     hi=$(( (i + 1) * per )); [ "$i" -eq $((n - 1)) ] && hi=1000000

@@ -60,6 +60,7 @@
 
 (defun %define-condition (name parents slot-specs default-initargs report-fn)
   "Register a condition type."
+  (%check-not-declaration-name name "condition type")
   ;; Remove old entry if exists
   (setq *condition-type-registry*
         (let ((new-list nil))

@@ -2505,9 +2505,17 @@
                 (if fork
                     (progn
                       ;; the child: an empty handler stack, a fresh stack, result 0
+                      ;; EMPTY includes the live jmpbuf: left armed it is the
+                      ;; parent's innermost HANDLER-CASE, which the child's first
+                      ;; push stacks as its bottom frame -- so an unwind past the
+                      ;; child's own handlers (or %HC-ARMED-P, which reads word 0)
+                      ;; landed on the parent's stack, running as the child.
                       (ppc-emit-li buf +ppc-r5+ 0)
                       (ppc-emit-li buf +ppc-r6+ (ppc-hdepth-addr))
                       (ppc-emit-stw buf +ppc-r5+ +ppc-r6+ 0)
+                      (ppc-emit-li buf +ppc-r6+ (ppc-jmpbuf-addr))
+                      (dotimes (w +ppc-jmpbuf-words+)
+                        (ppc-emit-stw buf +ppc-r5+ +ppc-r6+ (* 4 w)))
                       (ppc-emit-addi buf +ppc-r1+ +ppc-r12+ -64)
                       (ppc-emit-stw buf +ppc-r5+ +ppc-r1+ 0)                ; back chain 0
                       (ppc-emit-li buf +ppc-r3+ 0))

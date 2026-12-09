@@ -15190,6 +15190,29 @@
         (push (car c) types)))
     (nreverse types)))
 
+(defvar *hc-throw-seeing-functions*
+  '("%MVM-INTERPRET-1"            ; turns a bridged throw into a bytecode LONGJMP
+    "%MVM-EVAL-RUN-TUPLE"         ; restore their state, then pass the throw on
+    "%MVM-EVAL-PUBLISH-AND-RUN"
+    "%THR-RUN-BODY")              ; reports what escaped a thread, throws too
+  "Image functions whose HANDLER-CASE clauses must see a THROW in flight.
+   Every other HANDLER-CASE passes one straight on (the NLX guard in
+   COMPILE-HANDLER-CASE): a throw is not a condition.")
+
+(defun %hc-mentions-catch-active-p (x)
+  (cond ((symbolp x) (and x (name-eq x "*CATCH-ACTIVE*")))
+        ((consp x) (or (%hc-mentions-catch-active-p (car x))
+                       (%hc-mentions-catch-active-p (cdr x))))
+        (t nil)))
+
+(defun %hc-sees-throws-p (clauses)
+  "A build-time HANDLER-CASE whose clauses deal with a throw themselves."
+  (or (and (stringp *current-function-name*)
+           (member *current-function-name* *hc-throw-seeing-functions*
+                   :test #'string=)
+           t)
+      (%hc-mentions-catch-active-p clauses)))
+
 (defun %hc-barrier-wrap (body clauses)
   (let ((prev (%mvm-gensym "HCB")))
     `(let ((,prev (%hc-barrier-push ',(%hc-barrier-types clauses))))
@@ -15221,7 +15244,8 @@
    by another clause.
 
    NLX TRANSPARENCY (probe 8502): when CATCH-FRAME-P is NIL (a real
-   user handler-case) AND this is a RUNTIME mvm-eval compile, the handler
+   user handler-case, or one in the image outside the machinery
+   %HC-SEES-THROWS-P names), the handler
    dispatch first checks whether a BLOCK/TAGBODY non-local exit is in
    flight (*catch-active* with an internal block tag in
    [700000001, 800000000) — see compile-block's
@@ -15323,15 +15347,13 @@
                ;; NLX in flight is NOT a condition — pass it through.
                ;; Inline (no runtime helper) so every build that compiles
                ;; handler-case works without extra runtime source.
-               ;; RUNTIME-COMPILE (mvm-eval) ONLY: build-time first-party
-               ;; handler-cases include CONTROL MACHINERY that must see the
-               ;; "throw" condition — most critically mvm-interpret's
+               ;; Not in CONTROL MACHINERY that must see the "throw" condition
+               ;; (*HC-THROW-SEEING-FUNCTIONS*) — most critically mvm-interpret's
                ;; per-opcode condition bridge, whose (error (c)) clause
                ;; converts a bridged native throw into a bytecode LONGJMP.
                ;; Guarding that frame made the NATIVE %hc-longjmp bypass the
                ;; interpreter entirely (SEGV on the plain cross-unit
-               ;; return-from probe 401/9520 shape).  User code compiled at
-               ;; runtime has no such machinery, so it is safe there.
+               ;; return-from probe 401/9520 shape).
                ;;
                ;; The guard fires whenever *CATCH-ACTIVE* is set — i.e. a
                ;; user CATCH/THROW or a cross-unit RETURN-FROM/BLOCK NLX is
@@ -15345,8 +15367,15 @@
                ;; LOAD-SYSTEM-DEFINITION-ERROR.  Previously the guard only
                ;; passed the internal block-tag fixnum range (700M..800M),
                ;; so user/asdf symbol-tag throws were caught as errors.
+               ;; BUILD TIME as well (not a static build), except in the
+               ;; functions *HC-THROW-SEEING-FUNCTIONS* names and where a clause
+               ;; tests *CATCH-ACTIVE* itself: without it every catch-all in the
+               ;; image took a throw for a condition -- LOAD's last resort
+               ;; swallowed a user handler's RETURN-FROM out of a loaded form.
                (nlx-guard
-                (if (or catch-frame-p (not *mvm-eval-runtime-p*))
+                (if (or catch-frame-p
+                        (and (not *mvm-eval-runtime-p*)
+                             (or *static-build-p* (%hc-sees-throws-p clauses))))
                     nil
                     '(((if *catch-active* t nil)
                        (%hc-longjmp)))))

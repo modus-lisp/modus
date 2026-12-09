@@ -619,7 +619,11 @@
   ;; FIN, then a short wait for the peer's FIN, which is ACKed.  It never was: the peer held
   ;; every connection we closed in LAST-ACK, retransmitting its FIN until it gave up (the
   ;; T420's sshd host: 11 such sockets after 10 connects).  Bounded, and best effort.
-  (let ((state (e1000-state-base)))
+  ;; A PEER THAT CLOSED FIRST (an HTTP/1.0 server: TCP-RECEIVE took its FIN and ACKed it, state 0)
+  ;; sends no FIN again -- only the ACK of ours, which ends the wait.  It used to wait for a FIN
+  ;; there too, the whole second: every HTTP fetch took >= 1 s (kiln t420's 671 pieces, 11 min).
+  (let* ((state (e1000-state-base))
+         (peer-closed (zerop (mem-ref (+ state #x30) :u32))))
     (tcp-send-segment 17 (make-array 0) 0)
     ;; up to a second by the clock (the Pi's sshd: its FIN 10 ms after ours), or 200 polls
     (do ((try 0 (+ try 1)) (start (get-internal-real-time)))
@@ -630,12 +634,15 @@
             (let ((buf (modus.net:nic-rx-buf)))
               (arp-answer buf)
               (when (and (eq (mem-ref (+ buf 12) :u8) #x08) (eq (mem-ref (+ buf 13) :u8) 0)
-                         (eq (mem-ref (+ buf 23) :u8) 6) (tcp-segment-ours-p buf)
-                         (not (zerop (logand (mem-ref (+ buf 47) :u8) 1))))
-                (setf (mem-ref (+ state #x40) :u32)
-                      (logand (+ (buf-read-u32-mem buf 38) (tcp-payload-len buf) 1) #xFFFFFFFF))
-                (tcp-send-segment 16 (make-array 0) 0)
-                (return))))))
+                         (eq (mem-ref (+ buf 23) :u8) 6) (tcp-segment-ours-p buf))
+                (let ((flags (mem-ref (+ buf 47) :u8)))
+                  (cond ((not (zerop (logand flags 1)))
+                         (setf (mem-ref (+ state #x40) :u32)
+                               (logand (+ (buf-read-u32-mem buf 38) (tcp-payload-len buf) 1) #xFFFFFFFF))
+                         (tcp-send-segment 16 (make-array 0) 0)
+                         (return))
+                        ((and peer-closed (not (zerop (logand flags #x10))))
+                         (return)))))))))
     (setf (mem-ref (+ state #x30) :u32) 0)))
 
 ;; ================================================================

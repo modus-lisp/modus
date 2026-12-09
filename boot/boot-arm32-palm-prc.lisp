@@ -417,6 +417,7 @@ on FFUART: PRC! and eight hex digits."
       ;; back: its code on the console
       (arm32-mov buf r4 r0)
       (imm r1 #x40100000)
+      (imm r0 3) (arm32-str buf r0 r1 #x0C) (imm r0 #x40) (arm32-str buf r0 r1 #x04)   ; FFUART on, 8N1
       (dolist (c (coerce (format nil "~%PRC! ") 'list)) (imm r0 (char-code c)) (arm32-str buf r0 r1 0))
       (imm r2 28)
       (let ((top (lbl)) (digit (lbl)))

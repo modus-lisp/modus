@@ -18,6 +18,43 @@
 (defvar *condition-type-registry* nil)
 ;;; alist: (name parents slot-specs default-initargs report-fn)
 
+(defvar *%cond-reg-index* nil
+  "(REGISTRY . TABLE): *CONDITION-TYPE-REGISTRY*'s entries by the name hash
+   %COND-REG-FIND compares, each bucket in registry order, for the REGISTRY
+   list it was made from.  %DEFINE-CONDITION replaces the list, never edits it,
+   so an index for another list is simply made again.  TYPEP and SUBTYPEP of
+   any type name ask %COND-REG-FIND, and a name that is no condition -- most
+   of them -- walked the whole registry: 7% of cortez's boot on modus.")
+
+(defvar *%cond-reg-indexing* nil
+  "T while %COND-REG-INDEX makes a table.  MAKE-HASH-TABLE and GETHASH are
+   runtime functions that may ask TYPEP, which asks %COND-REG-FIND: that inner
+   call walks the list instead of starting a second table.")
+
+(defun %cond-reg-index (reg)
+  "The bucket table for REG, or NIL while one is being made."
+  (let ((ix *%cond-reg-index*))
+    (cond
+      ((and (consp ix) (eq (car ix) reg)) (cdr ix))
+      (*%cond-reg-indexing* nil)
+      (t
+       (setq *%cond-reg-indexing* t)
+       (unwind-protect (%cond-reg-make-index reg)
+         (setq *%cond-reg-indexing* nil))))))
+
+(defun %cond-reg-make-index (reg)
+        (let ((h (make-hash-table :test 'eql)))
+          ;; newest first is the registry's order: push in reverse, so each
+          ;; bucket lists its entries in that order
+          (dolist (entry (reverse reg))
+            (when (consp entry)
+              (let ((k (car entry)))
+                (when (and (symbolp k) (not (null k)) (not (eq k t)))
+                  (let ((nh (aref k 0)))
+                    (setf (gethash nh h) (cons entry (gethash nh h))))))))
+          (setq *%cond-reg-index* (cons reg h))
+          h))
+
 (defun %cond-reg-find (name)
   "Find condition type descriptor by name.  Compares by EQ first, then by
    symbol-name-hash (slot-0 of the symbol object) so a cross-file native
@@ -36,6 +73,12 @@
   (let ((nhash (and (symbolp name) (not (null name)) (not (eq name t))
                     (aref name 0)))
         (cur *condition-type-registry*))
+    ;; A symbol other than NIL and T can only match an entry under its own
+    ;; hash -- an EQ match has it too -- so only that bucket is walked, in the
+    ;; registry's order.  Anything else walks the list, as before.
+    (when (and nhash cur)
+      (let ((h (%cond-reg-index cur)))
+        (when h (setq cur (values (gethash nhash h))))))
     (loop
       (when (null cur) (return nil))
       (let ((entry (car cur)))

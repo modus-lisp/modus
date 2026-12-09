@@ -87,7 +87,7 @@
     v))
 
 (defun %pea-container-version () 2)
-(defun %pea-manifest-version () 1)
+(defun %pea-manifest-version () 2)
 
 (defun %pea-octets-of-string (s)
   "S as UTF-8 octets."
@@ -156,48 +156,156 @@
   path)
 
 ;;; ------------------------------------------------------------------
-;;; Hash: two FNV-1a lanes over octets, each lane as two 16-bit halves so no
-;;; intermediate reaches 2^26 -- fixnum arithmetic on a 30-bit target too.
-;;; The same arithmetic as %FASL-HASH-STRING (mvm/fasl.lisp), over octets
-;;; rather than characters.  An identity for the unpack directory, not a
-;;; security check.
+;;; Hash: SHA-256 (FIPS 180-4), every 32-bit word as two 16-bit halves so no
+;;; intermediate passes 2^20 -- fixnum arithmetic on a 30-bit target too, and
+;;; no library: this runs before any is installed.  A pea's :ID and
+;;; :SOURCE-ID, and every version a layer is built against, are SHA-256s:
+;;; what decides whether compiled code is used must not be forgeable.
 ;;; ------------------------------------------------------------------
 
-(defun %pea-hash-state () (list #x811C #x9DC5 #xDEAD #xBEEF 0))
+(defvar *pea-sha-k*
+  (let ((ks '(#x428a2f98 #x71374491 #xb5c0fbcf #xe9b5dba5 #x3956c25b #x59f111f1 #x923f82a4 #xab1c5ed5
+              #xd807aa98 #x12835b01 #x243185be #x550c7dc3 #x72be5d74 #x80deb1fe #x9bdc06a7 #xc19bf174
+              #xe49b69c1 #xefbe4786 #x0fc19dc6 #x240ca1cc #x2de92c6f #x4a7484aa #x5cb0a9dc #x76f988da
+              #x983e5152 #xa831c66d #xb00327c8 #xbf597fc7 #xc6e00bf3 #xd5a79147 #x06ca6351 #x14292967
+              #x27b70a85 #x2e1b2138 #x4d2c6dfc #x53380d13 #x650a7354 #x766a0abb #x81c2c92e #x92722c85
+              #xa2bfe8a1 #xa81a664b #xc24b8b70 #xc76c51a3 #xd192e819 #xd6990624 #xf40e3585 #x106aa070
+              #x19a4c116 #x1e376c08 #x2748774c #x34b0bcb5 #x391c0cb3 #x4ed8aa4a #x5b9cca4f #x682e6ff3
+              #x748f82ee #x78a5636f #x84c87814 #x8cc70208 #x90befffa #xa4506ceb #xbef9a3f7 #xc67178f2))
+        (v (make-array 128)))
+    (let ((i 0))
+      (dolist (k ks v)
+        (setf (svref v i) (ash k -16) (svref v (+ i 64)) (logand k 65535))
+        (setq i (+ i 1))))))
+
+;; The high / low half of ROTR(x, N), x = H:L; N a constant.  Past 16 the halves swap.
+(defmacro %ps-rh (n h l)
+  (if (>= n 16) `(%ps-rh ,(- n 16) ,l ,h)
+      `(logand (logior (ash ,h ,(- n)) (ash ,l ,(- 16 n))) 65535)))
+(defmacro %ps-rl (n h l)
+  (if (>= n 16) `(%ps-rl ,(- n 16) ,l ,h)
+      `(logand (logior (ash ,l ,(- n)) (ash ,h ,(- 16 n))) 65535)))
+;; SHR(x, N), N < 16
+(defmacro %ps-sh (n h l) (declare (ignore l)) `(ash ,h ,(- n)))
+(defmacro %ps-sl (n h l) `(logand (logior (ash ,l ,(- n)) (ash ,h ,(- 16 n))) 65535))
+
+(defun %pea-sha-block (hv wh wl buf off)
+  "One 64-octet block of BUF at OFF into the state HV (16 halves, H0 high,
+   H0 low, H1 high ...).  WH / WL: the 64-word schedule's halves (scratch)."
+  (let ((k *pea-sha-k*))
+    (dotimes (i 16)
+      (let ((p (+ off (* 4 i))))
+        (setf (svref wh i) (logior (ash (aref buf p) 8) (aref buf (+ p 1)))
+              (svref wl i) (logior (ash (aref buf (+ p 2)) 8) (aref buf (+ p 3))))))
+    (do ((i 16 (+ i 1))) ((>= i 64))
+      (let* ((xh (svref wh (- i 15))) (xl (svref wl (- i 15)))
+             (yh (svref wh (- i 2))) (yl (svref wl (- i 2)))
+             (lo (+ (svref wl (- i 16)) (svref wl (- i 7))
+                    (logxor (%ps-rl 7 xh xl) (%ps-rl 18 xh xl) (%ps-sl 3 xh xl))
+                    (logxor (%ps-rl 17 yh yl) (%ps-rl 19 yh yl) (%ps-sl 10 yh yl)))))
+        (setf (svref wl i) (logand lo 65535)
+              (svref wh i) (logand (+ (ash lo -16) (svref wh (- i 16)) (svref wh (- i 7))
+                                      (logxor (%ps-rh 7 xh xl) (%ps-rh 18 xh xl) (%ps-sh 3 xh xl))
+                                      (logxor (%ps-rh 17 yh yl) (%ps-rh 19 yh yl) (%ps-sh 10 yh yl)))
+                                   65535))))
+    (let ((ah (svref hv 0)) (al (svref hv 1)) (bh (svref hv 2)) (bl (svref hv 3))
+          (ch (svref hv 4)) (cl (svref hv 5)) (dh (svref hv 6)) (dl (svref hv 7))
+          (eh (svref hv 8)) (el (svref hv 9)) (fh (svref hv 10)) (fl (svref hv 11))
+          (gh (svref hv 12)) (gl (svref hv 13)) (hh (svref hv 14)) (hl (svref hv 15)))
+      (dotimes (i 64)
+        (let* ((t1l (+ hl (logxor (%ps-rl 6 eh el) (%ps-rl 11 eh el) (%ps-rl 25 eh el))
+                       (logxor (logand el fl) (logand (logxor el 65535) gl))
+                       (svref k (+ i 64)) (svref wl i)))
+               (t1h (+ (ash t1l -16) hh (logxor (%ps-rh 6 eh el) (%ps-rh 11 eh el) (%ps-rh 25 eh el))
+                       (logxor (logand eh fh) (logand (logxor eh 65535) gh))
+                       (svref k i) (svref wh i)))
+               (t1l (logand t1l 65535))
+               (t2l (+ (logxor (%ps-rl 2 ah al) (%ps-rl 13 ah al) (%ps-rl 22 ah al))
+                       (logxor (logand al bl) (logand al cl) (logand bl cl))))
+               (t2h (+ (ash t2l -16) (logxor (%ps-rh 2 ah al) (%ps-rh 13 ah al) (%ps-rh 22 ah al))
+                       (logxor (logand ah bh) (logand ah ch) (logand bh ch))))
+               (t2l (logand t2l 65535)))
+          (setq hh gh hl gl gh fh gl fl fh eh fl el)
+          (let ((s (+ dl t1l)))
+            (setq el (logand s 65535) eh (logand (+ (ash s -16) dh t1h) 65535)))
+          (setq dh ch dl cl ch bh cl bl bh ah bl al)
+          (let ((s (+ t1l t2l)))
+            (setq al (logand s 65535) ah (logand (+ (ash s -16) t1h t2h) 65535)))))
+      (macrolet ((add (i h l)
+                   `(let ((s (+ (svref hv ,(+ i 1)) ,l)))
+                      (setf (svref hv ,(+ i 1)) (logand s 65535)
+                            (svref hv ,i) (logand (+ (ash s -16) (svref hv ,i) ,h) 65535)))))
+        (add 0 ah al) (add 2 bh bl) (add 4 ch cl) (add 6 dh dl)
+        (add 8 eh el) (add 10 fh fl) (add 12 gh gl) (add 14 hh hl)))))
+
+(defun %pea-hash-state ()
+  "A SHA-256 in progress: (STATE BLOCK FILL COUNT WH WL)."
+  (let ((hv (make-array 16)) (i 0))
+    (dolist (w '(#x6a09 #xe667 #xbb67 #xae85 #x3c6e #xf372 #xa54f #xf53a
+                 #x510e #x527f #x9b05 #x688c #x1f83 #xd9ab #x5be0 #xcd19))
+      (setf (svref hv i) w) (setq i (+ i 1)))
+    (list hv (make-array 64 :element-type '(unsigned-byte 8)) 0 0
+          (make-array 64) (make-array 64))))
 
 (defun %pea-hash-update (st v &optional (start 0) (end (length v)))
-  (let ((ah (first st)) (al (second st)) (bh (third st)) (bl (fourth st)))
-    (do ((i start (+ i 1))) ((>= i end))
-      (let* ((c (aref v i))
-             (xl (logxor al c))
-             (tl (* xl 403)))
-        (setq al (logand tl 65535))
-        (setq ah (logand (+ (* ah 403) (ash tl -16) (ash (logand xl 255) 8)) 65535))
-        (let* ((yl (logxor bl (+ c 41))) (tl2 (* yl 403)))
-          (setq bl (logand tl2 65535))
-          (setq bh (logand (+ (* bh 403) (ash tl2 -16) (ash (logand yl 255) 8)) 65535)))))
-    (setf (first st) ah (second st) al (third st) bh (fourth st) bl)
-    (setf (fifth st) (+ (fifth st) (- end start)))
+  (destructuring-bind (hv blk fill count wh wl) st
+    (let ((i start))
+      ;; a partial block first, then whole blocks straight from V
+      (when (> fill 0)
+        (loop (when (or (>= i end) (= fill 64)) (return))
+              (setf (aref blk fill) (aref v i)) (setq fill (+ fill 1) i (+ i 1)))
+        (when (= fill 64) (%pea-sha-block hv wh wl blk 0) (setq fill 0)))
+      (loop (when (> (+ i 64) end) (return))
+            (%pea-sha-block hv wh wl v i) (setq i (+ i 64)))
+      (loop (when (>= i end) (return))
+            (setf (aref blk fill) (aref v i)) (setq fill (+ fill 1) i (+ i 1))))
+    (setf (third st) fill (fourth st) (+ count (- end start)))
     st))
 
-(defun %pea-hash-hex (st)
-  (format nil "~(~4,'0x~4,'0x~4,'0x~4,'0x-~x~)"
-          (first st) (second st) (third st) (fourth st) (fifth st)))
+(defun %pea-hash-octets (st)
+  "The digest of ST, 32 octets (ST is spent)."
+  (let* ((count (fourth st))
+         (pad (make-array (+ 9 (mod (- 55 count) 64)) :element-type '(unsigned-byte 8) :initial-element 0))
+         (bits (* 8 count))
+         (n (length pad)))
+    (setf (aref pad 0) #x80)
+    (dotimes (k 8) (setf (aref pad (- n 1 k)) (ldb (byte 8 (* 8 k)) bits)))
+    (%pea-hash-update st pad)
+    (let ((hv (first st)) (out (make-array 32 :element-type '(unsigned-byte 8))))
+      (dotimes (i 16 out)
+        (setf (aref out (* 2 i)) (ash (svref hv i) -8)
+              (aref out (+ (* 2 i) 1)) (logand (svref hv i) 255))))))
+
+(defun %pea-hex (octets)
+  (let ((s (make-string (* 2 (length octets)))) (d "0123456789abcdef"))
+    (dotimes (i (length octets) s)
+      (setf (char s (* 2 i)) (char d (ash (aref octets i) -4))
+            (char s (+ (* 2 i) 1)) (char d (logand (aref octets i) 15))))))
+
+(defun %pea-hash-hex (st) (%pea-hex (%pea-hash-octets st)))
+
+(defun pea-sha256 (octets)
+  "SHA-256 of OCTETS, 32 octets."
+  (%pea-hash-octets (%pea-hash-update (%pea-hash-state) octets)))
 
 (defun %pea-u32-octets (n)
   (let ((v (make-array 4 :element-type '(unsigned-byte 8))))
     (dotimes (k 4 v) (setf (aref v k) (ldb (byte 8 (* 8 k)) n)))))
 
+(defun %pea-signature-entry-p (name) (%pea-prefix-p "sig/" name))
+
 (defun %pea-entries-id (entries)
   "The :ID of a pea with ENTRIES ((name . octets) ..., sorted): every entry's
-   name, length and data."
+   name, length and data -- but the signatures (sig/...), which are made of
+   the :ID and so come after it."
   (let ((st (%pea-hash-state)))
     (dolist (e entries)
+     (unless (%pea-signature-entry-p (car e))
       (let ((nm (%pea-octets-of-string (car e))))
         (%pea-hash-update st (%pea-u32-octets (length nm)))
         (%pea-hash-update st nm)
         (%pea-hash-update st (%pea-u32-octets (length (cdr e))))
-        (%pea-hash-update st (cdr e))))
+        (%pea-hash-update st (cdr e)))))
     (%pea-hash-hex st)))
 
 (defun %pea-int (name)
@@ -448,8 +556,8 @@
     (unless (and (consp m) (eq (first m) :pea))
       (error "pea: the manifest does not begin with :PEA"))
     (%pea-check-manifest-datum m)
-    (unless (and (integerp (getf m :pea)) (<= 1 (getf m :pea) (%pea-manifest-version)))
-      (error "pea: manifest version ~s; this image reads up to ~d"
+    (unless (and (integerp (getf m :pea)) (= (getf m :pea) (%pea-manifest-version)))
+      (error "pea: manifest version ~s; this image reads ~d (version 1 named its contents by FNV, which is forgeable: rebuild it)"
              (getf m :pea) (%pea-manifest-version)))
     m))
 
@@ -468,8 +576,15 @@
     (dolist (e entries) (setf (gethash (car e) table) (cdr e)))
     (let ((m (gethash "manifest" table)))
       (unless m (error "pea: no manifest entry"))
-      (%make-pea :manifest (%pea-read-manifest (%pea-string-of-octets m))
-                 :entries entries :table table))))
+      (let* ((manifest (%pea-read-manifest (%pea-string-of-octets m)))
+             (body (%pea-sort-entries (remove "manifest" entries :key #'car :test #'string=))))
+        ;; WHAT IT SAYS IT IS: the :ID and :SOURCE-ID are what decide whether its compiled
+        ;; layers are used and what it satisfies, so they are recomputed, never taken on trust
+        (unless (equal (getf manifest :id) (%pea-id manifest body))
+          (error "pea: ~a's contents do not hash to its :id" (getf manifest :name)))
+        (unless (equal (getf manifest :source-id) (%pea-source-id body))
+          (error "pea: ~a's source does not hash to its :source-id" (getf manifest :name)))
+        (%make-pea :manifest manifest :entries entries :table table)))))
 
 (defun pea-read (path)
   "The pea in the file at PATH."
@@ -498,6 +613,14 @@
 ;;; ------------------------------------------------------------------
 ;;; Writing a pea
 ;;; ------------------------------------------------------------------
+
+(defun %pea-id (manifest body)
+  "The :ID of a pea: its MANIFEST -- what it says its layers are, built against,
+   need -- less the :ID itself, then its BODY entries (sorted, no manifest).
+   A signature of the :ID covers all of it."
+  (let ((m (copy-list manifest)))
+    (remf m :id)
+    (%pea-entries-id (cons (cons "manifest" (%pea-octets-of-string (%pea-manifest-text m))) body))))
 
 (defun %pea-source-id (entries)
   "The :SOURCE-ID of a pea with ENTRIES: the hash of its source layer alone --
@@ -530,12 +653,13 @@
     (let* ((sorted (%pea-sort-entries entries))
            (manifest (list :pea (%pea-manifest-version)
                            :name name
-                           :id (%pea-entries-id sorted)
+                           :id nil
                            :source-id (%pea-source-id sorted)
                            :depends-on depends-on
                            :systems systems
                            :default (or default (mapcar (lambda (s) (getf s :name)) systems))
                            :layers plists)))
+      (setf (getf manifest :id) (%pea-id manifest sorted))
       (pea-encode (cons (cons "manifest" (%pea-octets-of-string (%pea-manifest-text manifest)))
                         sorted)))))
 
@@ -1318,8 +1442,12 @@
     (nreverse out)))
 
 (defun pod-member-pea (pod name)
-  (pea-from-octets (or (gethash (concatenate 'string "peas/" name ".pea") (pod-table pod))
-                       (error "pod: no member ~a" name))))
+  (let ((pea (pea-from-octets (or (gethash (concatenate 'string "peas/" name ".pea") (pod-table pod))
+                                  (error "pod: no member ~a" name))))
+        (m (find name (getf (pod-manifest pod) :members) :key (lambda (x) (getf x :name)) :test #'equal)))
+    (unless (and m (equal (getf m :id) (pea-id pea)))
+      (error "pod: member ~a is not the pea the pod lists" name))
+    pea))
 
 (defun pod-install-in-memory (source)
   "Install every member of SOURCE (a pod's octets or a POD) with no files,

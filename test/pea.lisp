@@ -155,11 +155,12 @@
                                                    (eq :source (getf (first (pea-layers pea)) :kind))))
   (check "manifest: an id" (and (stringp (pea-id pea)) (> (length (pea-id pea)) 8)))
   (check "manifest: no #. at read time"
-         (null (ignore-errors (%pea-read-manifest "(:pea 1 :name #.(error \"ran\"))"))))
+         (null (ignore-errors (%pea-read-manifest "(:pea 2 :name #.(error \"ran\"))"))))
   (check "manifest: only keywords, strings, integers, lists"
-         (null (ignore-errors (%pea-read-manifest "(:pea 1 :name 1.5)"))))
-  (check "manifest: unknown keys pass" (%pea-read-manifest "(:pea 1 :name \"x\" :later (:a \"b\"))"))
-  (check "manifest: a later version refused" (null (ignore-errors (%pea-read-manifest "(:pea 2)"))))
+         (null (ignore-errors (%pea-read-manifest "(:pea 2 :name 1.5)"))))
+  (check "manifest: unknown keys pass" (%pea-read-manifest "(:pea 2 :name \"x\" :later (:a \"b\"))"))
+  (check "manifest: version 1 (FNV ids) refused" (null (ignore-errors (%pea-read-manifest "(:pea 1 :name \"x\")"))))
+  (check "manifest: a later version refused" (null (ignore-errors (%pea-read-manifest "(:pea 3)"))))
   (check "usable layers: the abi-1 test-text only"
          (equal (mapcar (lambda (l) (getf l :root)) (pea-usable-layers pea)) '("tt/1/"))))
 
@@ -205,5 +206,29 @@
 (pea-load (tmp "decline.pea") :cache (tmp "cache/"))
 (check "a declined file loads from source"
        (and *declined* (eq (symbol-value (find-symbol "*DECLINE-FROM*" "COMMON-LISP-USER")) :source)))
+
+;;; WHAT IT SAYS IT IS: the :ID covers the manifest and every entry, and is recomputed on read.
+(let* ((good (%pea-read-file *out*))
+       (p (pea-from-octets good))
+       (body (%pea-sort-entries (remove "manifest" (pea-entries p) :key #'car :test #'string=)))
+       (src (find-if (lambda (e) (%pea-prefix-p "source/" (car e))) body)))
+  (check "the :id is a SHA-256" (= (length (pea-id p)) 64))
+  (check "the SHA-256 of \"abc\""
+         (string= (%pea-hex (pea-sha256 (%pea-octets-of-string "abc")))
+                  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"))
+  (flet ((reencode (manifest entries)
+           (pea-encode (cons (cons "manifest" (%pea-octets-of-string (%pea-manifest-text manifest))) entries))))
+    (let ((flipped (mapcar (lambda (e) (if (eq e src)
+                                            (let ((v (copy-seq (cdr e)))) (setf (aref v 0) (logxor (aref v 0) 1)) (cons (car e) v))
+                                            e))
+                           body)))
+      (check "a changed byte is refused" (null (ignore-errors (pea-from-octets (reencode (pea-manifest p) flipped))))))
+    (let ((m (copy-list (pea-manifest p))))
+      (setf (getf m :depends-on) (list "something-else"))
+      (check "a changed manifest is refused" (null (ignore-errors (pea-from-octets (reencode m body))))))
+    (let ((m (copy-list (pea-manifest p))))
+      (setf (getf m :source-id) (pea-id p))
+      (setf (getf m :id) (%pea-id m body))
+      (check "a :source-id that is not its source's is refused" (null (ignore-errors (pea-from-octets (reencode m body))))))))
 
 (format t "~&~:[~d FAILED~;ALL PASS~]~%" (zerop *fails*) *fails*)

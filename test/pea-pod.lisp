@@ -69,6 +69,8 @@
                           l)
                         l))
                   (getf m :layers)))
+    ;; a well-formed pea -- its :ID recomputed, as anyone can -- that says another compiler
+    (setf (getf m :id) (%pea-id m (%pea-sort-entries entries)))
     (pea-encode (cons (cons "manifest" (%pea-octets-of-string (%pea-manifest-text m))) entries))))
 
 (ecase *pea-mode*

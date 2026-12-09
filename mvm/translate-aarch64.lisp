@@ -3759,6 +3759,12 @@
                                   ;; socket syscalls hid for so long.
                                   (228 . 113)
      (16 . 29)    ; ioctl
+     ;; NOT x86-64's timer calls 222/223/226 (tools/prof/prof.lisp passes the
+     ;; AArch64 numbers itself): 222 and 226 are AArch64's mmap and mprotect,
+     ;; which AArch64-only code passes RAW -- vessel's android-jni.lisp
+     ;; (#-x86-64 222).  Remapped, that mmap became timer_create and the
+     ;; Android app's image jumped to #x400.  A FROM must never be a number
+     ;; anyone passes raw here.
      (298 . 241))) ; perf_event_open
 
 (defun a64-emit-syscall-remap (buf)

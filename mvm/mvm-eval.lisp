@@ -264,35 +264,6 @@
    %jit-translate-page-1 — such a module is INTERPRETED, so every quoted
    constant is read live out of *e2-const-pool* by op-LI-CONST.")
 
-(defvar *jit-name-map* nil
-  "NIL: off (the default; in an image an unbound variable reads as off too).  Otherwise (:ON . ENTRIES), ENTRIES
-   a list of (ADDRESS . NAME), newest first, one for every function the runtime JIT compiles -- the names a
-   sampling profiler needs for the JIT arena, which no build symbol map covers.  Turn it on before the code of
-   interest is loaded: (%jit-name-map-start).  %JIT-NAME-MAP-WRITE writes it out.")
-
-(defun %jit-name-map-start () (setq *jit-name-map* (list :on)))
-
-(defun %jit-name-map-note (base ft-list fn-map)
-  "Record the native address of each function of a module just compiled at BASE (aarch64: FN-MAP is keyed by
-   the MVM offset FT-LIST's (NAME MVM-OFFSET LENGTH) entries carry)."
-  (when (and (boundp (quote *jit-name-map*)) (consp *jit-name-map*))
-    (dolist (e ft-list)
-      (let ((off (gethash (cadr e) fn-map)))
-        (when off (setf (cdr *jit-name-map*) (cons (cons (+ base off) (car e)) (cdr *jit-name-map*))))))))
-
-(defun %jit-name-map-write (path)
-  "Write the JIT name map to PATH in MODUS_SYMMAP's form (hex address, size, 0, name; tab-separated), each
-   function's size the distance to the next one compiled after it (4096 for the last); the count written."
-  (let* ((entries (and (boundp (quote *jit-name-map*)) (consp *jit-name-map*) (cdr *jit-name-map*)))
-         (v (sort (copy-list entries) (function <) :key (function car)))
-         (n 0))
-    (with-open-file (s path :direction :output :if-exists :supersede)
-      (loop for (e . rest) on v
-            do (format s "~x	~d	0	~a~%" (car e)
-                       (if rest (min 1048576 (- (car (car rest)) (car e))) 4096) (cdr e))
-               (setq n (+ n 1))))
-    n))
-
 (defvar *jit-census-on* nil
   "When T the census ALSO records the NAMES/messages behind each blocked
    relocation and translator gap (bounded lists below), not just the tallies.
@@ -3293,6 +3264,33 @@
                           *jit-code-map*))))
           (setq l (cdr l)))))))
 
+;; The aarch64 sibling: its FN-MAP is keyed by MVM offset (FT-LIST's CADR) and
+;; holds native byte offsets directly (see %jit-fn-native-offsets-aarch64).
+;; Without it, every JIT'd function was unnamed on aarch64 -- a sampling
+;; profiler's samples in the arena were bare addresses -- and %FUNCTION-ARITY
+;; answered NIL for all of them.  Unlike x64's, this arena frees a transient
+;; form's page after its call, and a later page can reuse the range; the map
+;; is newest first and every reader takes the first extent that holds an
+;; address, so the live function wins.
+(defun %jit-note-code-aarch64 (base ft-list fn-map nlen)
+  (when (%mvm-on-main-thread-p)
+    (let ((starts nil))
+      (dolist (e ft-list)
+        (let ((p (gethash (car (cdr e)) fn-map)))
+          (when (integerp p) (setq starts (cons (cons p e) starts)))))
+      (setq starts (sort starts (function <) :key (function car)))
+      (let ((l starts))
+        (loop
+          (when (null l) (return nil))
+          (let ((s (car (car l)))
+                (e (if (cdr l) (car (car (cdr l))) nlen)))
+            (when (< s e)
+              (setq *jit-code-map*
+                    (cons (list (+ base s) (+ base e) (car (cdr (car l)))
+                                (car (cdr (cdr (cdr (cdr (car l)))))))
+                          *jit-code-map*))))
+          (setq l (cdr l)))))))
+
 (defun %function-arity (fn)
   "How many arguments FN takes, as (REQUIRED . MAX) with MAX NIL when it takes
    any number more (&rest, &key), or NIL when that is not known: image code,
@@ -3936,7 +3934,7 @@
             ;; 7th = this module's const pool for the cross-page sweep (see the
             ;; x64 creator's comment).
             (progn
-              (%jit-name-map-note base ft-list fn-map)
+              (%jit-note-code-aarch64 base ft-list fn-map nlen)
               (list base eoff cpat (%gc-epoch) psize
                     (%jit-fn-native-offsets-aarch64 ft-list fn-map nlen cpat)
                     *e2-const-pool*))

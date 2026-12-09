@@ -2604,7 +2604,15 @@
               (emit-bytes buf #x49 #x89 #xD2)       ; mov r10, rdx (child_tidptr)
               (emit-bytes buf #xBF)                 ; mov edi, imm32 (flags)
               (emit-u32 buf #x003D0F00)
-              (if (x64-stw-p)
+              ;; *X64-STW* (macos-hosting's protocol, the live one) as well as
+              ;; the dormant X64-STW-P: under it too the spawner leaves the
+              ;; child's base here, and a child cloned without CLONE_SETTLS ran
+              ;; its trampoline's first calls on the SPAWNER's window -- their
+              ;; argument counts landed in the spawner's nargs slot between its
+              ;; store and its callee's read (the image-wide arity check, which
+              ;; reads every count, found it).  The variable is defined further
+              ;; down this file, hence SYMBOL-VALUE.
+              (if (or (x64-stw-p) (and (boundp '*x64-stw*) (symbol-value '*x64-stw*)))
                   ;; HOSTED THREADED: the child is born with ITS OWN window.
                   ;; The spawner leaves the child's FS base in +STW-CLONE-TLS+
                   ;; (net/hosted-sync.lisp); non-zero => CLONE_SETTLS with it,

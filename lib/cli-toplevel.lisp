@@ -146,12 +146,52 @@
             (push (%cli-cstr-at ptr) acc)))
       (setq i (+ i 1)))))
 
+(defun %cli-env-value-at (ptr name nlen)
+  "The value of the envp entry at PTR when it reads NAME=..., else NIL.  NAME's
+   NLEN characters are all codes 1..127, so each is its one UTF-8 byte and a
+   mismatch -- the entry's NUL included -- is found before reading past it."
+  (let ((k 0))
+    (loop
+      (when (>= k nlen)
+        (return (if (= (mem-ref (+ ptr nlen) :u8) 61) (%cli-cstr-at (+ ptr nlen 1)) nil)))
+      (unless (= (mem-ref (+ ptr k) :u8) (char-code (char name k))) (return nil))
+      (setq k (+ k 1)))))
+
+(defun %cli-ascii-name-p (name)
+  (let ((n (length name)) (k 0))
+    (loop
+      (when (>= k n) (return t))
+      (let ((c (char-code (char name k))))
+        (unless (and (>= c 1) (<= c 127) (/= c 61)) (return nil)))
+      (setq k (+ k 1)))))
+
 (declaim (overridable %cli-getenv))
 (defun %cli-getenv (name)
   "Look up environment variable NAME on the initial stack's envp vector
    (which immediately follows argv's NULL terminator).  Returns the value
-   string, or NIL if unset.  Modus's prelude GETENV always returns NIL; this
-   is the hosted-CLI env reader used for HOME (~ expansion of the rc path)."
+   string, or NIL if unset.
+
+   An ASCII NAME is compared with each entry's bytes in place, and only the
+   value found is decoded: every entry used to be decoded into a fresh string,
+   twice over for UTF-8, and SUBSEQed before the comparison -- a program that
+   asks per form (cortez's loader, of every TI Explorer form) spent 1% of its
+   time here.  Any other NAME goes the old way, %CLI-GETENV-DECODED."
+  (if (and (stringp name) (%cli-ascii-name-p name))
+      (let* ((argc (%cli-argc))
+             (base (%cli-argv-base))
+             (envp (+ base (* 8 (+ argc 1))))
+             (nlen (length name))
+             (i 0))
+        (loop
+          (let ((ptr (%cli-read-ptr (+ envp (* 8 i)))))
+            (when (eql ptr 0) (return nil))
+            (let ((v (%cli-env-value-at ptr name nlen)))
+              (when v (return v))))
+          (setq i (+ i 1))))
+      (%cli-getenv-decoded name)))
+
+(defun %cli-getenv-decoded (name)
+  "%CLI-GETENV for any NAME: each entry decoded, then compared."
   (let* ((argc (%cli-argc))
          (base (%cli-argv-base))
          ;; envp starts after argv[0..argc-1] AND the NULL terminator slot.

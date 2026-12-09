@@ -5561,11 +5561,13 @@
   (funcall (intern "INSTALL-X64-TRANSLATOR" "MODUS.MVM.X64"))
   (setf modus.mvm.x64::*x64-linux-mode* nil)
   (setf modus.mvm.x64::*x64-gc-enabled* t)
-  ;; GENERATIONAL GC (docs/generational-gc.md), when asked: MODUS_X64_GEN=1.  The card barrier at
-  ;; every heap store and the tenure / promotion / major arms, inert until (GC-TENURE) -- the desk
-  ;; tenures its restored core at boot, as the Pi board does.  The JIT co-init agrees
-  ;; (build-cli-common's bare block), or a JIT page's stores would hide from the card scan.
-  (setf modus.mvm.x64::*x64-gen-gc* (equal (sb-ext:posix-getenv "MODUS_X64_GEN") "1"))
+  ;; GENERATIONAL GC (docs/generational-gc.md), as hosted x64 has it: the card barrier at every
+  ;; heap store and the tenure / promotion / major arms, inert until (GC-TENURE) -- a desk tenures
+  ;; its restored core at boot, as the Pi board does.  MODUS_X64_GEN=0 builds without it (the
+  ;; control).  The JIT co-init agrees (build-cli-common's bare block), or a JIT page's stores
+  ;; would hide from the card scan; modus --compile-uefi builds it on (build-modus-selfhost), so
+  ;; the DDC fixpoint (test/run-uefi-ddc.sh) holds for a default build.
+  (setf modus.mvm.x64::*x64-gen-gc* (not (equal (sb-ext:posix-getenv "MODUS_X64_GEN") "0")))
   ;; THE JIT CONSTANT VECTOR IS A ROOT OF THIS IMAGE'S COLLECTOR (build-generic-cli's
   ;; rule).  The in-image co-init (%INIT-X64-TRANSLATOR) sets the flag, so JIT
   ;; pages load their thunk constants through the vector at 0x10000F00 -- but

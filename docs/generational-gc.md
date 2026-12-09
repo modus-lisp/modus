@@ -266,6 +266,13 @@ as AArch64, so `mvm/gc.lisp` is shared unchanged; only `translate-x64.lisp` ("GE
 is new.  `*x64-gen-gc*` turns it on (build-generic-cli, and the JIT co-init in
 build-cli-common, which must agree); `MODUS_X64_GEN=0` builds the control.
 
+**Bare x64 (2026-12-09), the UEFI images** (the T420 desk, the attested builder).  The same
+barrier and arms; nothing in them needs Linux (no FS prefix, syscall or mmap: tenure re-carves
+region 0's own span).  On by default as hosted (build-cl-repl-common, the bare JIT co-init, and
+`modus --compile-uefi`, so `test/run-uefi-ddc.sh`'s fixpoint holds); `MODUS_X64_GEN=0` builds
+the control.  Inert until something calls `(gc-tenure)`: the T420 desk does at start-up, and
+there an 80 MB old space left minors of 1-5 ms and the desk at 60 fps through them.
+
 - **Barrier:** INLINE before every store: `push rax`, the slot address, `sub rax,[area]; shr
   rax,9; cmp rax,[ncards]; jae skip; add rax,[cards]; mov byte [rax],0`, `pop rax` (31 bytes
   of mark).  The card COUNT is the on/off switch -- 0 with no card table and under

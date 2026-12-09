@@ -37,8 +37,7 @@
   (if (%cl-listp x) x (%check-list-fail x)))
 (defun %check-lists (xs)
   (loop (when (null xs) (return nil)) (%check-list (car xs)) (setq xs (cdr xs))))
-;; A sequence argument: a list (by %CL-LISTP), string, array or array
-;; wrapper.  CLHS requires FIND/POSITION/SORT/... to type-error on anything
+;; A sequence argument: a list (by %CL-LISTP), string or array.  CLHS requires FIND/POSITION/SORT/... to type-error on anything
 ;; else, including a package or stream, which LISTP in image code accepts.
 ;; (Inline: see the DECLAIM above.)
 (defun %require-sequence-fail (seq)
@@ -46,7 +45,7 @@
 (defun %require-sequence (seq)
   (if (%cl-listp seq)
       seq
-      (if (or (stringp seq) (arrayp seq) (array-wrapper-p seq))
+      (if (or (stringp seq) (arrayp seq))
           seq
           (%require-sequence-fail seq))))
 (defun %require-sequences (seqs)
@@ -346,39 +345,6 @@
       ;; If they meet, it's circular
       (when (eq fast slow) (return nil)))))
 
-(defvar *%no-cons-array-wrappers* nil
-  "T in an image whose arrays are never CONS-based wrappers -- the CLI, where
-   MAKE-ARRAY builds every non-simple array as the #x34 MDA header.  There a
-   cons shaped like a wrapper -- (5 . #(1 2)), ((1 . 2) . #(3)) -- is an
-   ordinary user CONS, but the shape predicates below classified it as a
-   fill-pointer / displaced array: (arrayp (cons 5 (vector 1 2))) => T,
-   (length (cons 5 (vector 1 2 3))) => 5, and the printer read raw memory
-   out of it (the upstream random-printer FAULTs).  NIL (the default, and
-   what an image that never sets it reads) keeps the ANSI gate runner's
-   rewriter-built wrappers working.")
-
-(defun %length-cdr-is-array-tail-p (x)
-  "True if X is a real array, a string, or a one-cons-deep wrapper around
-   one.  Used by LENGTH to disambiguate a fp / displaced wrapper from an
-   ordinary list whose car happens to be a fixnum or cons.
-
-   Bounded at one cons hop (so this is O(1), not O(list-length)) — long
-   ANSI lists like `(make-list 200000)` would otherwise blow the stack.
-   The adjustable wrapper layer (cons 8765432 ...) is peeled by LENGTH
-   before invoking this helper, so we only need to recognise fp / displaced
-   shapes here."
-  (cond
-    ((null x) nil)
-    ((arrayp x) t)
-    ((stringp x) t)
-    ((not (consp x)) nil)
-    (t (let ((cd (cdr x)))
-         (cond
-           ((null cd) nil)
-           ((arrayp cd) t)
-           ((stringp cd) t)
-           (t nil))))))
-
 ;;; ARRAYP AND THE MARKED VECTORS.  A struct, CLOS instance, class, class
 ;;; proxy, generic function, method combination, complex number and condition
 ;;; are all #x32 vectors underneath with a marker symbol in a fixed slot.  CLHS
@@ -402,24 +368,15 @@
 
 (defun %raw-arrayp (x)
   "ARRAYP as it was before marked objects were excluded: any vector shape."
-  (if (consp x) (%wrapper-arrayp x) (%prim-arrayp x)))
+  (if (consp x) nil (%prim-arrayp x)))
 
 (defun length (seq)
-  "Return the length of SEQ (list or array).
-   For array wrappers (commit 7c9a463: adj/fp/displaced/multi-dim wrappers
-   over plain arrays), returns the ANSI length:
-     fp wrapper       → fill pointer
-     adj-only wrapper → length of underlying
-     displaced        → declared size
-     multi-dim        → length of flat backing array
-     native MDA #x34  → fp if present, else array-length of data
-   Plain conses route through list-length as before.
-   A wrapper is disambiguated from an ordinary list by its CDR (chain)
-   eventually pointing at an array/string rather than NIL/list."
+  "Return the length of SEQ (list or array).  A native MDA #x34 answers its
+   fill pointer if it has one, else the product of its dimensions."
   (cond
     ((null seq) 0)
     ;; A simple string or a byte vector: the header count, before the
-    ;; wrapper, MDA and not-a-sequence tests (76 ns -> a load).
+    ;; MDA and not-a-sequence tests (76 ns -> a load).
     ((%prim-simple-string-p seq) (array-length seq))
     ((%prim-u8-vector-p seq) (array-length seq))
     ;; A simple vector that is not a struct / instance / condition / complex
@@ -433,26 +390,9 @@
     ((and (eql (%lowtag seq) 9) (not (eq seq t))
           (let ((st (obj-subtag seq))) (or (eq st #x12) (eq st #x17) (eq st #x13))))
      (array-length seq))
-    ;; No cons-based wrappers in this image: a cons is a list.
     ;; a package / stream / hash table is a cons underneath, not a sequence
     ((%tagged-object-p seq) (%signal-type-error seq 'sequence))
-    ((and (consp seq) *%no-cons-array-wrappers*) (list-length seq))
-    ((consp seq)
-     (cond
-       ;; adjustable wrapper marker — always a wrapper, peel and recurse
-       ((eql (car seq) 8765432)
-        (length (cdr seq)))
-       ;; multi-dim wrapper marker
-       ((and (eql (car seq) 9867654) (consp (cdr seq)))
-        (array-length (cddr seq)))
-       ;; fp / displaced wrapper — disambiguate from list by walking cdr chain
-       ((%length-cdr-is-array-tail-p (cdr seq))
-        (cond
-          ((fixnump (car seq)) (car seq))                  ; fp → fill pointer
-          ((consp (car seq))   (car (car seq)))            ; displaced → size
-          (t (list-length seq))))                          ; defensive
-       ;; ordinary list
-       (t (list-length seq))))
+    ((consp seq) (list-length seq))
     ;; Native MDA (subtag #x34) — fp first, else walk dims.  Cannot use
     ;; (array-length (%mda-data seq)) — for displaced MDAs, data slot
     ;; holds the displaced-to target which may be larger.
@@ -506,9 +446,7 @@
 
    Deliberately conservative — every rejected case falls back to the
    generic element loop, which is slow but correct:
-     • conses are fill-pointer / displaced / adjustable WRAPPERS, whose
-       slots are not the elements (compile-aref routes these to
-       %wrapper-aref for exactly this reason);
+     • conses are lists, not word-slot arrays;
      • %mda-p objects keep their elements in a separate %mda-data store;
      • subtag #x11 is a byte-packed u8 vector, which needs %u8-ref /
        %u8-set — %word-aref would read a whole word across 8 elements;
@@ -763,8 +701,8 @@
       (copy-seq s)))
 
 (defun %u8-bare-p (x)
-  "True for a plain byte-packed (subtag #x11) u8 vector: no fill-pointer /
-   displaced wrapper (a cons) and no %mda-p header."
+  "True for a plain byte-packed (subtag #x11) u8 vector: not a cons and no
+   %mda-p header."
   (and x (not (consp x)) (not (%mda-p x)) (eq (obj-subtag x) #x11)))
 
 (defun %bulk-copy-u8-ok-p (dst src)
@@ -891,8 +829,8 @@
 ;;; ============================================================
 
 (defun %flat-string (s)
-  "A plain #x31 copy of string S (S may be a wrapped/MDA string), char codes
-   normalised — for raw %PRIM-AREF loops that must not see a wrapper."
+  "A plain #x31 copy of string S (S may be an MDA string), char codes
+   normalised — for raw %PRIM-AREF loops that must not see a header."
   (let* ((len (array-length s)) (flat (%make-string-array len)) (i 0))
     (loop
       (when (>= i len) (return flat))
@@ -1632,8 +1570,9 @@
 ;;;   meta = nil                      (legacy: equal test, no metadata)
 ;;;        | (cons %ht-tag (cons test (cons rsize (cons rthresh size))))
 ;;;
-;;; %HT-TAG = 442386510 (= #x1A571A8E) is a fixnum sentinel that lets
-;;; HASH-TABLE-P distinguish a real hash-table from an arbitrary cons.
+;;; %HT-TAG is an object marker (compiler *OBJECT-MARKER-CODES*; it was the
+;;; fixnum 442386510) that lets HASH-TABLE-P tell a real hash table from a cons
+;;; no Lisp datum can be mistaken for.
 ;;; TEST is one of the symbols EQ EQL EQUAL EQUALP.
 ;;; O(n) lookup — sufficient for the small tables ANSI exercises.
 
@@ -1814,7 +1753,20 @@
 
 (defun %ht-h-set-vec   (h v) (set-car h v))
 
-(defun %ht-tag () 442386510)   ; #x1A571A8E
+(defun %ht-tag () (%marker :hash-table))   ; an object marker (compiler *OBJECT-MARKER-CODES*)
+
+(defun %marker (key)
+  "Object marker KEY as a value, for code that calls rather than compiles
+   (%MARKER :KEY) -- which the compiler turns into one LI."
+  (cond ((eq key :package) (%marker :package))
+        ((eq key :stream) (%marker :stream))
+        ((eq key :readtable) (%marker :readtable))
+        ((eq key :random-state) (%marker :random-state))
+        ((eq key :method) (%marker :method))
+        ((eq key :hash-table) (%marker :hash-table))
+        (t (error 'type-error :datum key
+                  :expected-type '(member :package :stream :readtable :random-state
+                                   :method :hash-table)))))
 
 (defun %ht-nohash ()
   "Fixnum sentinel for `key/table is not structurally hashable'.
@@ -2519,15 +2471,15 @@
 (defun %prim-u8-vector-p (x) (%prim-u8-vector-p x))   ; compiled inline (compiler.lisp)
 (defun %prim-simple-vector-p (x) (%prim-simple-vector-p x))   ; compiled inline (compiler.lisp)
 (defun %raw-consp (x) (consp x))   ; image code: CONSP is the raw tag test
-;;; CL's CONSP for runtime-compiled code: not a hash table, nor a package
-;;; (987654321 ...), stream (7770001 ...), readtable (7770003 ...) or random
-;;; state (7770005 ...) or method (7770007 ...).  Keep in step with %RT-CONSP-EXPANSION (compiler).
+;;; CL's CONSP for runtime-compiled code: not a hash table, nor a package,
+;;; stream, readtable, random state or method (an object marker in the CAR:
+;;; compiler *OBJECT-MARKER-CODES*).  Keep in step with %RT-CONSP-EXPANSION.
 (defun %rt-consp (x)
   (and (consp x) (not (hash-table-p x))
        (let ((a (car x)))
-         (not (and (fixnump a)
-                   (or (eql a 987654321) (eql a 7770001)
-                       (eql a 7770003) (eql a 7770005) (eql a 7770007)))))))
+         (not (or (eq a (%marker :package)) (eq a (%marker :stream))
+                  (eq a (%marker :readtable)) (eq a (%marker :random-state))
+                  (eq a (%marker :method)))))))
 (defun %rt-listp (x) (or (null x) (%rt-consp x)))
 (defun %rt-atom (x) (not (%rt-consp x)))
 
@@ -2752,7 +2704,7 @@
 ;;; equal hashes and terminate on anything: at most 8 elements of a list and 3
 ;;; levels of nesting are read, the rest is a constant.  All arithmetic stays
 ;;; below 2^27 (fixnums on a 30-bit port too, as the string hash).  Conses that
-;;; are OTHER objects underneath -- hash tables and array wrappers -- hash to a
+;;; are OTHER objects underneath -- hash tables -- hash to a
 ;;; constant: EQUAL treats them by identity in CL and their contents change
 ;;; while they are keys, so a hash of their structure would go stale.
 (defun %ht-mix (h v) (logand (+ (- (ash h 5) h) v) #x3FFFFF))
@@ -2859,13 +2811,11 @@
           (setq i (+ i 1))))))
 
 (defun %ht-opaque-cons-p (x)
-  "True for a cons that is a hash table or an array wrapper underneath:
-   (alist %HT-TAG . meta), (8765432 . wrapper) adjustable, (fill-pointer .
-   array) / ((dims . offset) . array).  A dotted pair with such a tail is
-   indistinguishable and is treated the same, which only costs spread."
+  "True for a cons whose tail the hash must not walk: a hash table
+   underneath, (alist %HT-TAG . meta), or a dotted tail that has no
+   structural hash.  Treating such a dotted pair as opaque only costs spread."
   (let ((d (cdr x)))
-    (or (eql (car x) 8765432)
-        (and (consp d) (eql (car d) (%ht-tag)))
+    (or (and (consp d) (eql (car d) (%ht-tag)))
         (stringp d)
         (and d (not (consp d)) (eq (%ht-hash d t #x3FFFFF) (%ht-nohash))))))
 

@@ -2693,21 +2693,8 @@
 (defun %string-coerce (x)
   "Coerce X to a flat string. STRING->itself, CHARACTER->1-char string,
    SYMBOL->name (works for both CL symbols and native MVM subtag-#x50
-   single-slot symbols by looking name up via SYMBOL-NAME).
-   Fill-pointer/displaced array wrappers are flattened to a freshly
-   allocated string of the effective length.
-
-   Wrapper check goes BEFORE stringp because the wrapper-aware stringp
-   added by compile-stringp peel reports T for fp-wrapped strings, which
-   would otherwise skip the wrapper-flattening branch and leave the
-   subsequent (array-length s) returning the underlying-storage length
-   instead of the fill pointer."
+   single-slot symbols by looking name up via SYMBOL-NAME)."
   (cond
-    ((and (consp x) (array-wrapper-p x))
-     (let ((len (wrapper-effective-length x)))
-       (let ((s (%make-string-array len)))
-         (dotimes (i len) (aset s i (wrapper-aref x i)))
-         s)))
     ((%prim-stringp x) x)
     ;; NIL and T are symbols -- string designators for "NIL" and "T" (CLHS
     ;; glossary).  They are immediates, not heap symbols, so no later arm
@@ -3352,7 +3339,7 @@
 ;;; (char-code c) gets inlined by the compiler — no recursion.
 (defun char-code (c)
   (if (characterp c) (char-code c) (progn (%signal-type-error c 'character) 0)))
-(defun code-char (n) (if (characterp n) n (code-char n)))
+(defun code-char (n) (code-char n))
 
 
 ;; two arguments without an &rest list (see = in cl-types.lisp)

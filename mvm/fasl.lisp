@@ -208,8 +208,7 @@
   (cond
     ((null v) (%fb-byte fb 0))
     ((eq v t) (%fb-byte fb 1))
-    ;; CONSP FIRST: an image that still honours cons array wrappers calls a
-    ;; (fixnum . string) pair a STRING -- and runtime-call tables are made of them
+    ;; a cons is a list (or a fasl cell)
     ((consp v)
      (let ((key (%fasl-cell-key v)))
        (if key

@@ -3621,7 +3621,7 @@
 (defun %write-char-to-stream (code stream)
   "Write a char code (integer) to a resolved stream. Caller must convert characters first."
   ;; A string-output stream first, inline (STREAMP was a call per character).
-  (when (and (consp stream) (eql (car stream) 7770001) (consp (cdr stream))
+  (when (and (consp stream) (eq (car stream) (%marker :stream)) (consp (cdr stream))
              (eql (car (cdr stream)) 2))
     (%sos-add (cdr (cdr stream)) code)
     (return-from %write-char-to-stream nil))

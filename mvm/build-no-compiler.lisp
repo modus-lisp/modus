@@ -229,9 +229,7 @@
 
 (defparameter *nc-lean-boot-replace*
   '(("%INIT-PACKAGES"
-     . "(progn (setq modus.runtime::*pkg-tag* 987654321)
-       (setq modus.runtime::*sym-tag* 123456789)
-       (setq modus.runtime::*all-packages* nil)
+     . "(progn (setq modus.runtime::*all-packages* nil)
        (setq modus.runtime::*pkg-any-local-nicknames* nil)
        (modus.runtime::%init-pkg-by-hash))"))
   "MODUS_LEAN_BOOT: KERNEL-MAIN steps replaced rather than skipped.

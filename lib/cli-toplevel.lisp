@@ -474,9 +474,6 @@
   ;; look at MODUS_LENIENT_LOG now, writing out what boot noted
   (when (fboundp '%lenient-record) (funcall (symbol-function '%lenient-record) nil))
   (when (fboundp '%arity-census-arm) (funcall (symbol-function '%arity-census-arm)))
-  ;; No CONS-based array wrappers exist in this image (MAKE-ARRAY builds the
-  ;; #x34 MDA header), so a cons shaped like one is the user's cons.
-  (setq *%no-cons-array-wrappers* t)
   ;; Expose the full argv as *posix-argv* (element 0 = program name).
   (setq *posix-argv* (%cli-collect-argv))
   (setq *cli-command-line* *posix-argv*)

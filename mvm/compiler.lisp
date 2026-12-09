@@ -51,6 +51,32 @@
 (defconstant +char-shift+ 8)
 (defconstant +char-tag+ #x05)
 
+;;; OBJECT MARKERS.  A package, stream, readtable, random state, method record
+;;; or hash table is a cons underneath, told apart by a MARKER in its CAR (a hash
+;;; table's: in its CDR's CAR).  The marker is an immediate in the CHARACTER
+;;; format whose code is past CHAR-CODE-LIMIT: no Lisp datum equals it (CODE-CHAR
+;;; refuses such codes and the reader cannot spell one), so a list that merely
+;;; starts with some number is never taken for an object.  The markers used to be
+;;; fixnums, and (secp-mul-point 987654321 g) -- its argument list starting with
+;;; the package marker -- was compiled as a package.  Codes stay below #x400000
+;;; so the word, (code << 8) | 5, is a fixnum on the 32-bit targets too.
+;;; (%MARKER :PACKAGE) loads one: a single LI (COMPILE-MARKER).
+(defparameter *object-marker-codes*
+  '((:package . #x3F0001) (:stream . #x3F0002) (:readtable . #x3F0003)
+    (:random-state . #x3F0004) (:method . #x3F0005) (:hash-table . #x3F0006)))
+
+(defun %marker-word (key)
+  "The raw word of object marker KEY (see *OBJECT-MARKER-CODES*)."
+  (let ((c (cdr (assoc key *object-marker-codes*))))
+    (unless c (error "%MARKER: no object marker ~S" key))
+    (logior (ash c +char-shift+) +char-tag+)))
+
+(defun %object-marker-p (x)
+  "Whether X is an object marker (only ever true in an image: a host
+   character's code is below CHAR-CODE-LIMIT)."
+  (and (characterp x)
+       (let ((c (char-code x))) (and (>= c #x3F0001) (<= c #x3F0006)))))
+
 ;;; Subtag constants for heap objects
 (defconstant +subtag-bignum+ #x30)
 (defconstant +subtag-string+ #x31)
@@ -90,11 +116,8 @@
                                      ; [rank dims fp displaced-to disp-offset
                                      ;  etype data].  Phase 1 foundation for
                                      ; native multi-dim arrays — see
-                                     ; project_multidim_arrays.  Reader fns
-                                     ; (arrayp / array-rank / array-dimensions
-                                     ; / etc.) consult this BEFORE the cons-
-                                     ; wrapper fallback, so an MDA object is
-                                     ; recognized natively.
+                                     ; project_multidim_arrays.  Every non-
+                                     ; simple array is one of these.
 (defconstant +subtag-symbol+ #x50)
 (defconstant +subtag-closure+ #x52)
 ;; #x53 = keyword.  1-slot object, slot 0 = name-hash.  Like +subtag-symbol+
@@ -2344,11 +2367,11 @@
 
 (defparameter *compile-plain-arrays* nil
   "When non-nil, AREF / ASET / ARRAY-LENGTH compile STRAIGHT to the
-   primitive word-slot opcodes instead of the wrapper/MDA-aware runtime
+   primitive word-slot opcodes instead of the MDA-aware runtime
    trampolines.
 
    The trampolines (see compile-aref/compile-aset below) call
-   %MDA-P / %MDA-DATA / %MDA-DISPLACED / %ASET-STORE-VAL / %WRAPPER-ASET
+   %MDA-P / %MDA-DATA / %MDA-DISPLACED / %ASET-STORE-VAL
    / %AREF-MULTI / … , which live in cl-clos.lisp and cl-sequences.lisp.
    An image that does NOT link the CL array runtime — every bare-metal
    net/ image (x64-ssh, aarch64-ssh/actors/isolated, i386-ssh, arm32-ssh,
@@ -11183,16 +11206,20 @@
       ((symbolp form)
        (compile-variable-ref form env dest))
 
-      ;; A cons whose CAR is an INTEGER is never a compound form -- it is
-      ;; one of the runtime's cons-represented OBJECTS spliced into code as
-      ;; a literal: a package (987654321 . #<array>), an adjustable/fill-
-      ;; pointer vector wrapper (8765432 ...), etc.  CLHS 3.1.2.1.3: such
-      ;; objects are SELF-EVALUATING.  Compiled as a call they returned
-      ;; garbage: every def-pprint-test binds (*package* #<PACKAGE CL-TEST>)
-      ;; with the package object itself, and the whole LET evaluated to 0.
+      ;; A cons whose CAR is an object marker (%MARKER) is one of the
+      ;; runtime's cons-represented OBJECTS spliced into code as a literal --
+      ;; a package, stream, readtable, random state, method or hash table.
+      ;; CLHS 3.1.2.1.3: such objects are SELF-EVALUATING.  Compiled as a call
+      ;; they returned garbage: every def-pprint-test binds
+      ;; (*package* #<PACKAGE CL-TEST>) with the package object itself.
       ;; COMPILE-QUOTE keeps identity at runtime (the constant pool), so the
-      ;; package stays EQ.  (CL-symbol wrappers never get here: SYMBOLP is
-      ;; wrapper-aware and is tested above; the tag is excluded anyway.)
+      ;; package stays EQ.  A hash table carries its marker one cell in:
+      ;; (alist (%marker :hash-table) . meta).
+      ((and (consp form)
+            (or (%object-marker-p (car form))
+                (and (consp (cdr form)) (%object-marker-p (cadr form)))))
+       (compile-quote form dest))
+      ;; An integer CAR still self-evaluates, as when the markers were fixnums.
       ((and (consp form) (integerp (car form))
             (not (eql (car form) 123456789)))
        (compile-quote form dest))
@@ -11818,6 +11845,7 @@
    ;; %U8-SET-UNCHECKED %UCAR %UCDR %VAL->WORD %WORD->VAL %WORD-AREF %WORD-ASET CHAR
    ;; CNTFRQ SAFETY-CHECK SCHAR WITH-SIMPLE-RESTART %EXP-D %F64-LOAD %F64-STORE
    ;; %TARGET-FPD-P %CO-SWITCH %CO-FORK %TIMEBASE-RAW %CYCLE-COUNTER %PPCMAC-BLIT
+   ;; %MARKER
     128401437 164901478 125009599 279156048 288867729 462383973 343008121 79476218
     103993613 58414919 121414968 156403790 108856844 9852007 388138896 75164491
     504669726 209633815 344711121 338108280 324903310 33180769 375151373 62768255
@@ -11828,7 +11856,8 @@
     367627940 469097205 84095010 323209429 14355506 434674778 231353088 17781339
     462768251 388046666 260184480 362441329 437115943 483756498 497160708 121290012
     292480825 189301986 429343799 367065803 155426392 228425908 483931868
-    314680310 25021701 141437028 483640953 322861739 91908353 381279739 99532939 105784192 336188361)
+    314680310 25021701 141437028 483640953 322861739 91908353 381279739 99532939 105784192 336188361
+    317621432)
   "The hashes of the names COMPILE-COMPOUND's dispatch tests for that
    *HASH-DISPATCH-NAMES* (made from its bare literals) does not have: the ones
    its clauses spell #.(COMPUTE-NAME-HASH \"NAME\").  The two together are
@@ -13626,11 +13655,10 @@
       ((= op-name 273235092)             (compile-aset-form form env dest))  ; ASET
       ((= op-name 331512983)     (compile-array-length (cadr form) env dest))  ; ARRAY-LENGTH
       ;; %PRIM-AREF / %PRIM-ASET / %PRIM-ARRAY-LENGTH / %PRIM-STRINGP —
-      ;; non-wrapper-peeling variants used internally by the wrapper-aware
-      ;; trampolines emitted by compile-aref/compile-aset/compile-array-length/
-      ;; compile-stringp.  They emit the raw opcodes directly without testing
-      ;; for fp/displaced/adjustable wrappers.  Use these only when the arg
-      ;; is known not to be a wrapper.
+      ;; raw variants used internally by the trampolines emitted by
+      ;; compile-aref/compile-aset/compile-array-length/compile-stringp.
+      ;; They emit the raw opcodes directly, testing for neither a cons nor
+      ;; an MDA header.  Use these only when the arg is known to be neither.
       ;; Value<->word reinterpret (unified-representation WS1: the value/raw-word
       ;; boundary for an aligned interpreter / JIT).  A value V occupies native
       ;; word W; the integer of magnitude W has native representation W<<1, so
@@ -13646,6 +13674,9 @@
        (compile-val-to-word (cdr form) env dest))
       ((= op-name #.(compute-name-hash "%WORD->VAL"))
        (compile-word-to-val (cdr form) env dest))
+      ;; (%MARKER :PACKAGE): an object marker, one LI (*OBJECT-MARKER-CODES*)
+      ((and (= op-name #.(compute-name-hash "%MARKER")) (keywordp (cadr form)))
+       (emit-ir :li dest (%marker-word (cadr form))))
       ;; (%GV-SAVE-CACHED key slot): the LET-special save through the AOT cell
       ;; cache -- see compile-let-with-specials.
       ((= op-name #.(compute-name-hash "%GV-SAVE-CACHED"))
@@ -13674,7 +13705,7 @@
       ((= op-name #.(compute-name-hash "%PRIM-STRINGP"))
        (compile-prim-stringp (cadr form) env dest))
       ;; %RAW-CONSP: the cons TAG test, which is what the compiler's own
-      ;; expansions mean by "is it a wrapper" -- in runtime-compiled code a
+      ;; expansions mean by "is it a cons" -- in runtime-compiled code a
       ;; plain CONSP is CL's (it excludes hash tables, see COMPILE-CONSP), and
       ;; every AREF / ASET / LENGTH / STRINGP there paid a call for it.
       ((= op-name #.(compute-name-hash "%PRIM-SIMPLE-STRING-P"))
@@ -15262,8 +15293,8 @@
   "Fall through when ARG is a cons (or, NIL-TRUE, NIL), else branch.  Runtime-
    compiled code sees CL's CONSP, which excludes the hash-table cons (see
    %RT-CONSP-EXPANSION): a cons whose cdr is a cons whose car is the tag."
-  ;; ... nor a package, stream, readtable or random state: a fixnum tag in
-  ;; the CAR (987654321 / 7770001 / 7770003 / 7770005 / 7770007; see %RT-CONSP).
+  ;; ... nor a package, stream, readtable, random state or method: an object
+  ;; marker in the CAR (*OBJECT-MARKER-CODES*; see %RT-CONSP).
   (let ((temp nil) (temp2 nil) (through (make-compiler-label))
         (carcheck (make-compiler-label)))
     (compile-form arg env dest)
@@ -15281,14 +15312,12 @@
       (emit-ir :cmp-imm temp2 (ash (ct-tag-cons) +fixnum-shift+))
       (emit-ir :bne carcheck)
       (emit-ir :car temp2 temp)
-      (emit-ir :cmp-imm temp2 (ash 442386510 +fixnum-shift+))   ; (%ht-tag)
+      (emit-ir :cmp-imm temp2 (%marker-word :hash-table))      ; (%ht-tag)
       (emit-ir :beq false-label)
       (emit-ir-label carcheck)
       (emit-ir :car temp dest)
-      (emit-ir :test-imm temp 1)
-      (emit-ir :bne through)                                     ; not a fixnum
-      (dolist (tag '(987654321 7770001 7770003 7770005 7770007))
-        (emit-ir :cmp-imm temp (ash tag +fixnum-shift+))
+      (dolist (tag '(:package :stream :readtable :random-state :method))
+        (emit-ir :cmp-imm temp (%marker-word tag))
         (emit-ir :beq false-label))
       (free-temp-reg))
     (emit-ir-label through)
@@ -22998,9 +23027,9 @@
            (push (list idx 0) bindings)
            (push (list var nil) bindings)
            ;; Use LENGTH (fill-pointer-aware) per ANSI 6.1.2.1.4 — iteration
-           ;; bound is the array's "effective length"; for fp-wrappers that's
-           ;; the fill-pointer, not the underlying size. Cache once at entry
-           ;; so we don't pay the wrapper-peel cost per element.
+           ;; bound is the array's "effective length"; for a fill-pointer
+           ;; vector that's the fill-pointer, not the underlying size. Cache
+           ;; once at entry so we don't pay the dispatch per element.
            (push (list lim `(length ,arr)) bindings)
            (push `(if (>= ,idx ,lim) (return-from :%loop-exit nil)) test-forms)
            ;; Public AREF already returns a CHARACTER for strings (conformant
@@ -31393,18 +31422,16 @@
 (defun %rt-consp-expansion (arg)
   (let ((g (%mvm-gensym "CONSP")) (c (%mvm-gensym "CONSPD")))
     ;; Not a hash table ((alist %ht-tag . meta)), nor a package, stream,
-    ;; readtable or random state (a fixnum tag in the CAR; see %RT-CONSP).
+    ;; readtable, random state or method (an object marker in the CAR).
     `(let ((,g ,arg))
        (if (%raw-consp ,g)
            (let ((,c (cdr ,g)))
-             (if (if (%raw-consp ,c) (eql (car ,c) 442386510) nil)   ; (%ht-tag)
+             (if (if (%raw-consp ,c) (eq (car ,c) (%marker :hash-table)) nil)
                  nil
                  (let ((,c (car ,g)))
-                   (if (fixnump ,c)
-                       (not (or (eql ,c 987654321) (eql ,c 7770001)
-                                (eql ,c 7770003) (eql ,c 7770005)
-                                (eql ,c 7770007)))
-                       t))))
+                   (not (or (eq ,c (%marker :package)) (eq ,c (%marker :stream))
+                            (eq ,c (%marker :readtable)) (eq ,c (%marker :random-state))
+                            (eq ,c (%marker :method)))))))
            nil))))
 
 (defun compile-consp (arg env dest)
@@ -31655,9 +31682,7 @@
     (free-temp-reg)))
 
 (defun compile-stringp (arg env dest)
-  "Compile (stringp x).  Routes wrapper inputs (cons-headed arrays) through
-   %wrapper-stringp so adj/fp/displaced wrappers around strings still
-   report STRINGP=T.
+  "Compile (stringp x).  A cons is never a string.
    NOTE: native MDA char-element-typed strings would naturally want a
    third branch through %mda-stringp here, but adding `cond` in this hot
    compile-time stub wedged the build at boot — likely a layout cascade
@@ -31671,12 +31696,7 @@
     (compile-form
      `(let ((,g-arg ,arg))
         (if (%raw-consp ,g-arg)
-            ;; every wrapper's car is a marker fixnum or a cons (%WRAPPER-STRINGP's clauses all
-            ;; ask that first): an ordinary list -- an EQUAL table's (:F32 . 6144) key, asked at
-            ;; each layer of a lookup -- is NIL without the call
-            (if (or (fixnump (car ,g-arg)) (%raw-consp (car ,g-arg)))
-                (%wrapper-stringp ,g-arg)
-                nil)
+            nil
             (if (%prim-simple-string-p ,g-arg)
                 t
                 ;; narrow (#x13) and 32-bit (#x15) strings are simple strings
@@ -31692,13 +31712,14 @@
 
 (defun compile-arrayp (arg env dest)
   "Compile (arrayp x) — true for any object with a string OR array
-   subtag (#x31 or #x32), OR for a multi-dim/adjustable/fp/displaced
-   wrapper cons.  Routes wrapper inputs through %wrapper-arrayp."
+   subtag (#x31 or #x32) or an MDA header; never for a cons."
   (let ((g (%mvm-gensym "ARRAYP")))
     (compile-form
      `(let ((,g ,arg))
-        (if (consp ,g)
-            (%wrapper-arrayp ,g)
+        ;; the cons TAG test: a hash table, package or stream is a cons
+        ;; underneath, and none is an array
+        (if (%raw-consp ,g)
+            nil
             ;; a struct / instance / condition / complex is a marked #x32
             ;; vector, and not an ARRAY (CLHS 4.2.2) -- see %MARKED-VECTOR-P
             (if (%prim-arrayp ,g) (not (%marked-vector-p ,g)) nil)))
@@ -31885,8 +31906,46 @@
 (defun compile-code-char (arg env dest)
   "Compile (code-char n) - create character from code.
    Input: fixnum (code << 1). Output: (code << 8) | #x05.
-   Net shift: left by 7, then OR with char tag."
+   Net shift: left by 7, then OR with char tag.
+   N must be a fixnum in [0, CHAR-CODE-LIMIT): anything else -- a character,
+   a pointer, a code past #x10FFFF, where the object markers live -- goes to
+   the cold %CODE-CHAR-ERROR call, whose value (NIL unless a handler returns
+   one) is the result.  A literal code in range compiles with no check."
   (compile-form arg env dest)
+  (unless (and (integerp arg) (<= 0 arg) (< arg #x110000))
+    (let ((save-count (%call-save-count *temp-reg-counter*))
+          (bad (make-compiler-label))
+          (done (make-compiler-label)))
+      (emit-ir :test-imm dest 1)
+      (emit-ir :bne bad)
+      (emit-ir :cmp-imm dest 0)
+      (emit-ir :blt bad)
+      (emit-ir :cmp-imm dest (ash #x110000 +fixnum-shift+))
+      (emit-ir :bge bad)
+      (emit-deferred-tail
+       (lambda ()
+         (emit-ir-label bad)
+         (when (> save-count 1)
+           (let ((r (+ +vreg-v4+ 1)))
+             (loop (when (>= r (+ +vreg-v4+ save-count)) (return))
+               (unless (= r dest) (emit-ir :push r))
+               (setq r (+ r 1)))))
+         (emit-ir :mov +vreg-v0+ dest)
+         (emit-ir :set-nargs 1)
+         (emit-ir :call "%CODE-CHAR-ERROR" 1)
+         (emit-ir :mov dest +vreg-vr+)
+         (when (> save-count 1)
+           (let ((r (+ +vreg-v4+ save-count -1)))
+             (loop (when (< r (+ +vreg-v4+ 1)) (return))
+               (unless (= r dest) (emit-ir :pop r))
+               (setq r (- r 1)))))
+         (emit-ir :br done)))
+      (%code-char-encode dest)
+      (emit-ir-label done)
+      (return-from compile-code-char nil)))
+  (%code-char-encode dest))
+
+(defun %code-char-encode (dest)
   (emit-ir :shl dest dest (- +char-shift+ +fixnum-shift+))
   (let ((temp (alloc-temp-reg)))
     (emit-ir :li temp +char-tag+)
@@ -33289,7 +33348,7 @@
 
 ;;; DECLARED-TYPE FAST PATH for array access.  compile-aref / compile-aset
 ;;; expand EVERY (aref a i) into a four-way runtime dispatch (%mda-p →
-;;; consp wrapper → %prim-stringp → %prim-aref) so that wrappers, strings and
+;;; consp → %prim-stringp → %prim-aref) so that conses, strings and
 ;;; multi-dim arrays are handled transparently.  On a variable the source has
 ;;; DECLARED `(simple-array ET …)` with ET a generic element type (the array
 ;;; is then a bare tagged-word vector — see %generic-element-type-p and the
@@ -33457,7 +33516,7 @@
 (defvar *decl-fastpath-check* nil
   "DIAGNOSTIC.  When T at compile time, the declared-array fast path emits a
    runtime guard that signals a descriptive error naming the variable if it
-   does not hold a bare word array (cons wrapper / mda / string), instead of
+   does not hold a bare word array (cons / mda / string), instead of
    the raw access — turns a SIGSEGV into 'which declaration lied'.  Set from
    the REPL before loading the library under test; NIL in production.")
 
@@ -34124,10 +34183,10 @@
         (emit-ir :alloc-string dest dest))))
 
 ;;; %PRIM-AREF / %PRIM-ASET / %PRIM-ARRAY-LENGTH — primitive (non-peeling)
-;;; emitters.  These do NOT check for fp/displaced/adjustable wrappers;
+;;; emitters.  These do NOT check for a cons or an MDA header;
 ;;; they emit the raw opcode and assume the array argument is a real array.
 ;;; compile-aref/compile-aset/compile-array-length wrap these in a runtime
-;;; consp check so wrapper inputs route to the helper trampolines.
+;;; consp check so a cons signals TYPE-ERROR rather than reaching them.
 ;;; %WORD-AREF / %WORD-ASET — leaf tagged-WORD element access (the
 ;;; original %prim-aref/%prim-aset behaviour).  These ALWAYS emit the
 ;;; word-slot opcode (obj-ref/aref, obj-set/aset); they perform NO subtag
@@ -34851,25 +34910,18 @@
       (emit-ir-label skip))
     (free-temp-reg) (free-temp-reg) (free-temp-reg) (free-temp-reg) (free-temp-reg)))
 
-;;; AREF / ASET / ARRAY-LENGTH — wrapper-aware front-ends.
+;;; AREF / ASET / ARRAY-LENGTH — generic front-ends.
 ;;;
-;;; Build commit 7c9a463 introduced array wrappers
-;;;   adjustable-only:   (cons 8765432 underlying)
-;;;   adjustable + fp:   (cons 8765432 (cons fp underlying))
-;;;   fp-only:           (cons fp underlying)            (fp = fixnum)
-;;;   displaced:         (cons (cons size offset) underlying)
-;;; that downstream inline ops (AREF/ASET/ARRAY-LEN opcodes, OBJ-REF,
-;;; OBJ-SET) don't peel.  We rewrite each call site to a runtime cons
-;;; check that routes wrapped arrays through %wrapper-aref / %wrapper-aset
-;;; / %wrapper-length helpers (defined in cl-clos.lisp).  Plain (non-cons)
-;;; arrays go straight to the primitive op so the common case stays fast
-;;; (one consp test).
+;;; A cons is never an array: the generic front-ends below signal TYPE-ERROR
+;;; for one rather than handing it to a primitive that would read it as a
+;;; vector.  Plain arrays go straight to the primitive op; an MDA header
+;;; (adjustable, fill-pointer, displaced, multi-dimensional) takes its own arm.
 (defvar *aref-out-of-line* t
   "Whether a generic (undeclared) AREF / ASET keeps only the simple string,
    simple vector and u8 shapes inline and calls cl-clos.lisp's %AREF-SLOW /
    %ASET-SLOW for the rest.  The full inline dispatch it replaces already
-   called into cl-clos.lisp (%WRAPPER-AREF, %AREF-MULTI), so every image that
-   reaches this expansion has them.")
+   called into cl-clos.lisp (%AREF-MULTI), so every image that reaches this
+   expansion has them.")
 
 (defun compile-aref (arr-form idx-form env dest)
   "COMPILE-AREF-1, with a (SAFETY 0) + / - index marked as wrapping."
@@ -34901,7 +34953,7 @@
 
 (defun compile-aref-1 (arr-form idx-form env dest)
   "Compile (aref array index) — the single-subscript fast path.
-   Routes wrapper inputs through %wrapper-aref.  Multi-subscript
+   A cons is a TYPE-ERROR.  Multi-subscript
    forms go via compile-aref-form below."
   (when *compile-plain-arrays*
     ;; Image without the CL array runtime: flat word-slot arrays only.
@@ -34976,9 +35028,7 @@
                       (if (%prim-stringp (%mda-data ,g-arr))
                           (code-char ,g-raw)
                           ,g-raw))))
-                 ((%raw-consp ,g-arr)
-                  (let ((,g-raw (%wrapper-aref ,g-arr ,g-idx)))
-                    (if (%wrapper-stringp ,g-arr) (code-char ,g-raw) ,g-raw)))
+                 ((%raw-consp ,g-arr) (%signal-type-error ,g-arr 'array))
                  ((%prim-stringp ,g-arr) (code-char (%prim-aref ,g-arr ,g-idx)))
                  ;; packed single-float vector (#x12): the PUBLIC aref boxes the
                  ;; lane here, so %prim-aref (header/slot access everywhere in the
@@ -34987,11 +35037,11 @@
                  (t (%prim-aref ,g-arr ,g-idx))))))
     (compile-form
      ;; CL conformance: (aref STRING i) must return a CHARACTER, not the
-     ;; raw char-CODE.  All three storage shapes (native MDA char-data,
-     ;; cons-wrapped string, plain primitive string) read a fixnum byte
-     ;; from the underlying u8 store; wrap that byte in CODE-CHAR when the
-     ;; array is string-typed.  Non-string arrays keep returning the raw
-     ;; element unchanged.  %prim-aref / %wrapper-aref / %aref-multi stay
+     ;; raw char-CODE.  Both storage shapes (native MDA char-data, plain
+     ;; primitive string) read a fixnum byte from the underlying u8 store;
+     ;; wrap that byte in CODE-CHAR when the array is string-typed.
+     ;; Non-string arrays keep returning the raw element unchanged.
+     ;; %prim-aref / %aref-multi stay
      ;; raw — only this public front-end applies the code→char lift.
      `(let* ((,g-arr ,arr-form) (,g-idx ,idx-form)
              ;; ONE SUBTAG LOAD FOR THE WHOLE DISPATCH.  Each %PRIM-...-P below used to
@@ -35119,7 +35169,7 @@
 
 (defun compile-aset-1 (arr-form idx-form val-form env dest &optional unused)
   "Compile (aset array index value) — the single-subscript fast path.
-   Routes wrapper inputs through %wrapper-aset.  Multi-subscript
+   A cons is a TYPE-ERROR.  Multi-subscript
    forms go via compile-aset-form below.  UNUSED: the store is a discarded
    statement (see *unused-value-form*), so an unboxed value is not boxed
    into DEST."
@@ -35318,7 +35368,7 @@
                      (%bit-store-set (%mda-data ,g-arr) ,g-idx ,g-sto)
                      (%prim-aset (%mda-data ,g-arr) ,g-idx ,g-sto))))
            ,g-val)
-          ((%raw-consp ,g-arr) (%wrapper-aset ,g-arr ,g-idx ,g-sto) ,g-val)
+          ((%raw-consp ,g-arr) (%signal-type-error ,g-arr 'array) ,g-val)
           ;; packed single-float vector (#x12): narrow and store the lane
           ((eq (obj-subtag ,g-arr) #x12) (%f32-aset ,g-arr ,g-idx ,g-val))
           (t (%prim-aset ,g-arr ,g-idx ,g-sto) ,g-val))))
@@ -35429,8 +35479,8 @@
              (t (compile-form `(%aset-multi ,arr ,val ,@subs) env dest)))))))))
 
 (defun compile-array-length (arr-form env dest)
-  "Compile (array-length array). Routes wrapper inputs through
-   %wrapper-array-length.  Native MDA: peel to data via %mda-array-length
+  "Compile (array-length array).  A cons is a TYPE-ERROR.
+   Native MDA: peel to data via %mda-array-length
    helper (returns fp if set, else array-length of data) — without this,
    %prim-array-length reads the 7-slot count from the MDA header, which
    breaks sequence ops that loop (dotimes i (array-length s) ...)."
@@ -35444,7 +35494,7 @@
      ;; call was on every ARRAY-LENGTH, LENGTH of a vector included.
      `(let ((,g-arr ,arr-form))
         (if (%raw-consp ,g-arr)
-            (%wrapper-array-length ,g-arr)
+            (%signal-type-error ,g-arr 'array)
             (if (%mda-p ,g-arr)
                 (%mda-array-length ,g-arr)
                 (%prim-array-length ,g-arr))))

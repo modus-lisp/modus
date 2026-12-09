@@ -751,8 +751,7 @@
   (complex (cos x) (sin x)))
 ;; Public AREF/ASET now apply the string code↔char lift themselves, so
 ;; CHAR/SCHAR just forward (no extra code-char) and SET-SCHAR lets ASET
-;; coerce the character to its code.  Wrapped strings are handled by the
-;; aref/aset wrapper trampolines.
+;; coerce the character to its code.
 (defun set-schar (str idx ch) (aset str idx ch) ch)
 (defun schar (str idx) (aref str idx))
 (defun char (str idx) (aref str idx))
@@ -764,7 +763,7 @@
 (defun simple-string-p (x)
   "CLHS: a string that is a SIMPLE-ARRAY -- no fill pointer, not adjustable,
    not displaced.  It used to be STRINGP, so a fill-pointer string (the
-   #x34 MDA header, or a cons wrapper) passed as simple."
+   #x34 MDA header) passed as simple."
   (and (stringp x) (not (consp x))
        ;; a wide (#x31) or narrow (#x13) string object -- the representation is
        ;; storage only; to the type system both are (SIMPLE-ARRAY CHARACTER (n))
@@ -4095,15 +4094,11 @@
 
 ;; --- Array typep helpers ---
 ;;
-;; Modus stores multi-dim arrays in two shapes:
-;;   1. cons-wrapper MDA: (cons 9867654 (cons DIMS-LIST FLAT-DATA))
-;;      Possibly nested inside an adjustable wrapper (cons 8765432 ...).
-;;      Made by the build-time rewriter for (make-array '(N M ...) ...).
-;;   2. Native MDA (subtag #x34), seven-slot header object.
-;;      Made at runtime by %alloc-mda.  See mvm/cl-clos.lisp.
-;; Both report rank/dims via array-rank / array-dimensions and pass
-;; arrayp.  Plain 1-D vectors (subtag #x31 string, #x32 array) and the
-;; FP/displaced wrappers also pass arrayp; their rank is always 1.
+;; A multi-dimensional, adjustable, fill-pointer or displaced array is a
+;; native MDA (subtag #x34), a seven-slot header object made by %alloc-mda
+;; (see mvm/cl-clos.lisp); it reports rank/dims via array-rank /
+;; array-dimensions.  Plain 1-D vectors (subtag #x31 string, #x32 array,
+;; the packed subtags) have rank 1.  A cons is never an array.
 ;;
 ;; The typep clauses for (array …) / (vector …) / (simple-array …) /
 ;; (simple-vector …) reuse those helpers so they accept any of these
@@ -5042,17 +5037,6 @@
   (cond
     ((eq result-type 'list)
      (cond
-       ;; Wrapped vector — use length+wrapper-aref to read effective contents
-       ((and (consp object) (array-wrapper-p object))
-        (let ((len (length object)) (result nil) (i 0)
-              (string-p (stringp object)))
-          (loop
-            (when (>= i len) (return (nreverse result)))
-            (let ((raw (%wrapper-aref object i)))
-              (setq result (cons (if (and string-p (integerp raw))
-                                     (code-char raw) raw)
-                                 result)))
-            (setq i (+ i 1)))))
        ((consp object) object)
        ((null object) nil)
        ((stringp object)
@@ -5071,16 +5055,6 @@
     ((or (eq result-type 'string) (eq result-type 'simple-string)
          (eq result-type 'base-string) (eq result-type 'simple-base-string))
      (cond
-       ;; Wrapped string — flatten to plain string of effective length
-       ((and (consp object) (array-wrapper-p object) (stringp object))
-        (let* ((len (length object))
-               (s (%make-string-array len))
-               (i 0))
-          (loop
-            (when (>= i len) (return s))
-            (let ((raw (%wrapper-aref object i)))
-              (aset s i (if (integerp raw) raw (char-code raw))))
-            (setq i (+ i 1)))))
        ;; A string that is not SIMPLE -- the header-object arrays a fill-pointer
        ;; or adjustable MAKE-ARRAY returns, which the CONSP arm above does not
        ;; cover -- must be COPIED for a SIMPLE- target (CLHS 4.7: COERCE returns
@@ -5103,10 +5077,7 @@
        ;; (vector #\a #\b #\c).  Without this branch the cond fell through
        ;; to `(t object)' and coerce returned the SOURCE VECTOR unchanged —
        ;; so (coerce #(#\a #\b #\c) 'string) was EQ to its argument and not
-       ;; EQUAL to "abc" (alexandria COPY-SEQUENCE.1).  ARRAYP is true for
-       ;; the cons-shaped adjustable/displaced wrappers too, and AREF/LENGTH
-       ;; both honour the wrapper, so this must precede the CONSP branch
-       ;; (which would otherwise walk a wrapper as if it were a list).
+       ;; EQUAL to "abc" (alexandria COPY-SEQUENCE.1).
        ((arrayp object)
         (let ((len (length object))
               (i 0))
@@ -5146,17 +5117,6 @@
          ;; COERCE already had this arm; this one wins by last-defun-wins.
          (eq result-type 'array) (eq result-type 'simple-array))
      (cond
-       ;; Wrapped vector — flatten to plain vector of effective length
-       ((and (consp object) (array-wrapper-p object))
-        (let* ((len (length object))
-               (v (make-array len))
-               (string-p (stringp object))
-               (i 0))
-          (loop
-            (when (>= i len) (return v))
-            (let ((raw (%wrapper-aref object i)))
-              (aset v i (if (and string-p (integerp raw)) (code-char raw) raw)))
-            (setq i (+ i 1)))))
        ;; a SIMPLE-VECTOR has element type T: a bit vector, an octet vector, a string or any
        ;; other specialized or non-simple array is not one, and is copied (SBCL agrees)
        ((and (eq result-type 'simple-vector) (arrayp object) (not (%prim-simple-vector-p object)))
@@ -5350,30 +5310,34 @@
 ;;; ============================================================
 ;;; Random State
 ;;; ============================================================
-;;; A random state is (7770005 SEED): a fixnum-tagged cons like a package
-;;; (987654321 ...), stream (7770001 ...) or readtable (7770003 ...), so CONSP
-;;; can tell it from a list.  The old (RANDOM-STATE SEED) shape is still
-;;; recognised.
-(defvar *random-state* (list 7770005 12345))
+;;; A random state is ((%MARKER :RANDOM-STATE) SEED): a marked cons like a
+;;; package, stream or readtable.  The marker is a character no user code can
+;;; make, so no list is ever taken for a random state.
+(defvar *random-state* (list (%marker :random-state) 12345))
 
 (defun random-state-p (x)
-  ;; (7770005 seed).  The old (RANDOM-STATE seed) shape is NOT accepted: it is
+  ;; (marker seed).  The old (RANDOM-STATE seed) shape is NOT accepted: it is
   ;; also an ordinary list whose car is a CL symbol, so any such list read
   ;; back from text was a random state (PRINT.BACKQUOTE.RANDOM.14).
-  (and (consp x) (eql (car x) 7770005)))
+  (and (consp x) (eq (car x) (%marker :random-state))))
+
+(defun %random-state-from-seed (seed)
+  "The random state with SEED: what a readably printed random state reads
+   back as (cl-printer.lisp)."
+  (list (%marker :random-state) (logand seed #x3FFFFFFF)))
 
 (defun make-random-state (&optional state)
   "CLHS: NIL copies the CURRENT state, T makes a fresh randomly seeded one,
    and a random state is copied.  NIL used to make a fresh one."
   (cond
     ((eq state t)
-     (list 7770005 (logand (get-internal-real-time) #x3FFFFFFF)))
+     (list (%marker :random-state) (logand (get-internal-real-time) #x3FFFFFFF)))
     ((null state)
      (let ((cur (if (boundp '*random-state*) *random-state* nil)))
-       (list 7770005 (if (random-state-p cur)
+       (list (%marker :random-state) (if (random-state-p cur)
                                (cadr cur)
                                (mem-ref #x10000FD8 :u32)))))
-    ((random-state-p state) (list 7770005 (cadr state)))
+    ((random-state-p state) (list (%marker :random-state) (cadr state)))
     (t (error 'type-error :datum state
               :expected-type '(or random-state (member nil t))))))
 
@@ -6196,9 +6160,7 @@
          ;; rank must be checked — `(typep (make-array '(2 2)) 'sequence)' is
          ;; NIL in SBCL/CCL.  With the old unconditional ARRAYP, alexandria's
          ;; PROPER-SEQUENCE (`(or proper-list (and (not list) sequence))')
-         ;; answered T for #2A((1 2) (3 4)).  ARRAYP is checked BEFORE CONSP
-         ;; because Modus' adjustable/displaced array wrappers are themselves
-         ;; cons-shaped and would otherwise skip the rank test.
+         ;; answered T for #2A((1 2) (3 4)).
          ((eq tn 'sequence)      (cond ((stringp obj) t)
                                        ((%complex-p obj) nil)
                                        ((arrayp obj) (= (array-rank obj) 1))
@@ -6385,12 +6347,9 @@
                (let ((sz (and (cdr type) (cadr type))))
                  (or (null sz) (eq sz '*) (eq sz t)
                      (and (integerp sz) (= sz (array-length obj)))))))
-         ;; Native MDA (subtag #x34): the legacy clause below only knows
-         ;; the #x31/#x32 vector subtags and the 9867654/8765432 cons
-         ;; wrappers, so a native multi-dim array (e.g. a #2a(...) reader
-         ;; literal, now built via %alloc-mda) falls through to NIL.
-         ;; Handle it here using array-rank / array-dimensions, which both
-         ;; understand MDA.  Covers (array ELT DIMS) and (vector ELT SIZE).
+         ;; Native MDA (subtag #x34): the clause below only knows the plain
+         ;; vector subtags.  Handle it here using array-rank /
+         ;; array-dimensions.  Covers (array ELT DIMS) and (vector ELT SIZE).
          ((and (or (eq head 'vector) (eq head 'simple-vector)
                    (eq head 'simple-array) (eq head 'array))
                (%mda-p obj))
@@ -6469,17 +6428,6 @@
                (t nil)))))
          ((or (eq head 'vector) (eq head 'simple-vector)
               (eq head 'simple-array) (eq head 'array))
-          (let ((wrapped-dims
-                 (cond
-                   ((and (consp obj) (eql (car obj) 9867654)
-                         (consp (cdr obj)))
-                    (cadr obj))
-                   (t :no-wrapper))))
-          (let ((obj (cond
-                       ((and (consp obj) (eql (car obj) 9867654)
-                             (consp (cdr obj))) (cddr obj))
-                       ((and (consp obj) (eql (car obj) 8765432)) (cdr obj))
-                       (t obj))))
           (and (not (or (fixnump obj) (characterp obj) (consp obj) (null obj)))
                (not (%complex-p obj))
                (or (= (obj-subtag obj) #x31) (= (obj-subtag obj) #x32)
@@ -6587,52 +6535,23 @@
                         ((not sz-given) t)
                         ((eq sz '*) t)
                         ((eq sz t)  t)
-                        ((null sz)
-                         (and (not (eq wrapped-dims :no-wrapper))
-                              (null wrapped-dims)))
+                        ((null sz) nil)
                         ;; Integer third element: for VECTOR / SIMPLE-VECTOR
                         ;; it's the SIZE ((vector elt N) ≡ length N); for
                         ;; ARRAY / SIMPLE-ARRAY it's the RANK ((array elt N)
                         ;; ≡ rank N) per CLHS.  This clause only sees non-MDA
-                        ;; objects (MDAs handled above), so rank is 1 for
-                        ;; vectors/strings, 0 only for the empty wrapped-dims.
+                        ;; objects (MDAs handled above), so rank is 1.
                         ;; (array t 1) on a vector → T; (array t 0) → NIL.
                         ((integerp sz)
                          (if (or (eq head 'vector) (eq head 'simple-vector))
                              (= sz (array-length obj))
-                             (cond
-                               ((eq wrapped-dims :no-wrapper) (= sz 1))
-                               ((consp wrapped-dims) (= sz (length wrapped-dims)))
-                               ((null wrapped-dims) (= sz 0))
-                               (t (= sz 1)))))
+                             (= sz 1)))
                         ((consp sz)
-                         (cond
-                           ((null (cdr sz))
-                            (cond
-                              ((eq wrapped-dims :no-wrapper)
-                               (or (eq (car sz) '*) (eq (car sz) t)
-                                   (and (integerp (car sz))
-                                        (= (car sz) (array-length obj)))))
-                              ((and (consp wrapped-dims)
-                                    (null (cdr wrapped-dims)))
-                               (or (eq (car sz) '*) (eq (car sz) t)
-                                   (and (integerp (car sz))
-                                        (= (car sz) (car wrapped-dims)))))
-                              (t nil)))
-                           (t
-                            (and (consp wrapped-dims)
-                                 (= (length sz) (length wrapped-dims))
-                                 (let ((ok t) (a sz) (b wrapped-dims))
-                                   (loop (when (null a) (return ok))
-                                     (let ((ad (car a)) (bd (car b)))
-                                       (unless (or (eq ad '*) (eq ad t)
-                                                   (and (integerp ad)
-                                                        (integerp bd)
-                                                        (= ad bd)))
-                                         (setq ok nil) (return nil)))
-                                     (setq a (cdr a)) (setq b (cdr b)))
-                                   ok)))))
-                        (t nil))))))))
+                         (and (null (cdr sz))
+                              (or (eq (car sz) '*) (eq (car sz) t)
+                                  (and (integerp (car sz))
+                                       (= (car sz) (array-length obj))))))
+                        (t nil))))))
          ((eq head 'cons)
           (and (consp obj)
                (let ((car-type (and (cdr type) (cadr type)))

@@ -15,11 +15,11 @@
 (defun %print-string-raw (str stream)
   ;; A plain string onto a string-output stream: its code words pushed
   ;; directly (%SOS-PUSH-CODES), not a generic AREF and two calls per char.
-  (when (and (%prim-simple-string-p str) (consp stream) (eql (car stream) 7770001)
+  (when (and (%prim-simple-string-p str) (consp stream) (eq (car stream) (%marker :stream))
              (consp (cdr stream)) (eql (car (cdr stream)) 2))
     (%sos-push-codes (cdr (cdr stream)) str 0 (array-length str))
     (return-from %print-string-raw nil))
-  ;; LENGTH (fp-aware) so fp-wrapped strings print only their active prefix.
+  ;; LENGTH (fp-aware) so fill-pointer strings print only their active prefix.
   (let ((len (length str)) (i 0)
         (file (and (streamp stream) (= (%stream-type stream) 9))))
     (loop
@@ -31,7 +31,7 @@
           (if (= j i) (setq file nil) (setq i j)))
         (when (= i len) (return nil)))
       ;; %print-char wants a raw char-CODE.  Public AREF now lifts string
-      ;; elements to characters (and peels fp/adj/displaced wrappers), so
+      ;; elements to characters, so
       ;; char-code converts back.  %ensure-char-code tolerates either a
       ;; character or a stray fixnum element.
       (%print-char (%ensure-char-code (aref str i)) stream)
@@ -729,7 +729,7 @@
 
 (defun %circ-labelable-p (x)
   "Only what reaches %WRITE-OBJ-1's plain list / vector arms.  Symbols,
-   packages, readtables, restart cells and the array wrappers are tagged
+   packages, readtables and restart cells are tagged
    CONSES here, and conditions / complexes / struct instances / MDAs are
    array-shaped -- none of them may get a #n= label."
   (cond
@@ -739,8 +739,7 @@
     ;; symbol would print with #:.
     ((symbolp x) (null (symbol-package x)))
     ((consp x)
-     (not (or (%pkg-p x) (readtablep x) (%restart-cell-p x)
-              (eql (car x) 8765432) (eql (car x) 9867654))))
+     (not (or (%pkg-p x) (readtablep x) (%restart-cell-p x))))
     ((arrayp x)
      (not (or (stringp x) (%condition-p x) (%complex-p x)
               (%struct-instance-p x))))
@@ -1116,9 +1115,9 @@
               (and plev (>= (or level 0) plev)))
             (%print-char 35 stream))
            (t (%print-struct-default obj stream level escape)))))
-      ;; String  (also matches fp-wrapped strings — wrapper-aware stringp
-      ;; reports T for them.  Use LENGTH (fill-pointer aware) instead of
-      ;; ARRAY-LENGTH so the printed form respects the fp truncation.)
+      ;; String  (also matches fill-pointer MDA strings.  Use LENGTH
+      ;; (fill-pointer aware) instead of ARRAY-LENGTH so the printed form
+      ;; respects the fp truncation.)
       ((stringp obj)
        (if escape
            (progn
@@ -1156,8 +1155,8 @@
                ((stringp report) (%print-string-raw report stream))
                ((functionp report) (funcall report stream))
                (t (%write-obj (car obj) stream level nil))))))
-      ;; PACKAGE and STREAM are marked conses -- (987654321 . data) and
-      ;; (7770001 type . data) -- so without these arms they reached the
+      ;; PACKAGE and STREAM are marked conses -- ((%marker :package) . data)
+      ;; and ((%marker :stream) type . data) -- so without these arms they reached the
       ;; generic CONS arm and printed their INSIDES: (print *package*) walked
       ;; every symbol alist of the package and of every package it uses, at
       ;; printer speed, which looked like a hang.  CLHS 22.1.3.13 / 21.1.1:
@@ -1184,22 +1183,6 @@
                     (t "STREAM")))
             stream))
        (%print-char 62 stream))
-      ;; Adjustable wrapper: (cons 8765432 inner) — peel and recurse
-      ((and (consp obj) (eql (car obj) 8765432) (consp (cdr obj)))
-       (%write-obj (cdr obj) stream level escape))
-      ;; Multi-dim array wrapper: (cons 9867654 (cons DIMS FLAT-ARR))
-      ((and (consp obj) (eql (car obj) 9867654) (consp (cdr obj)))
-       (cond
-         ;; *PRINT-READABLY* wins over *PRINT-ARRAY* (as SBCL): a readable
-         ;; printer must not emit #<Array> (PRINT.ARRAY.0.11, 2.23).
-         ((and (not *print-array*) (not *print-readably*))
-          (%print-char 35 stream)
-          (%print-char 60 stream)
-          (%print-string-raw "Array" stream)
-          (%print-char 62 stream))
-         (t
-          (let ((dims (cadr obj)) (data (cddr obj)))
-            (%print-md-array dims data stream level escape)))))
       ;; Native MDA (subtag #x34) — Phase 4 of multi-dim arrays.
       ;; Rank 1 → use the standard `#(...)` vector emitter (the data
       ;; slot is already a real vector or string); rank ≠ 1 → `#nA(...)`.
@@ -1302,6 +1285,19 @@
        (%print-char 35 stream) (%print-char 60 stream)
        (%print-string-raw "READTABLE" stream)
        (%print-char 62 stream))
+      ;; A RANDOM STATE is a tagged cons too, ((%marker :random-state) seed).
+      ;; Readably (CLHS 22.1.3.10 asks only for similarity) it is a #. form
+      ;; that rebuilds the state from its seed; the symbol goes through the
+      ;; printer so it carries whatever package prefix reads it back.
+      ((random-state-p obj)
+       (cond
+         ((and preadably *read-eval*)
+          (%print-char 35 stream) (%print-char 46 stream)
+          (%write-obj-0 (list '%random-state-from-seed (cadr obj)) stream level t))
+         (preadably (error 'print-not-readable :object obj))
+         (t (%print-string-raw "#<RANDOM-STATE " stream)
+            (%print-string-raw (princ-to-string (cadr obj)) stream)
+            (%print-char 62 stream))))
       ;; A method record is a tagged cons too (%MAKE-METHOD).
       ((%standard-method-p obj)
        (%print-string-raw "#<STANDARD-METHOD " stream)
@@ -5516,7 +5512,7 @@
   ;; serializer's flush.  The general path below validated the plist twice,
   ;; resolved the stream and pushed each character through two calls.
   (let ((sa (car args)))
-    (when (and (consp sa) (eql (car sa) 7770001) (consp (cdr sa)) (eql (car (cdr sa)) 2)
+    (when (and (consp sa) (eq (car sa) (%marker :stream)) (consp (cdr sa)) (eq (car (cdr sa)) 2)
                (%prim-simple-string-p str))
       (let ((kw (cdr args)) (start 0) (end nil) (start-set nil) (end-set nil) (ok t))
         (loop
@@ -5672,7 +5668,7 @@
   (let* ((code (if (characterp ch) (char-code ch) (%ensure-char-code ch))))
     ;; A string-output stream takes the code inline (it went through
     ;; %RESOLVE-OUTPUT-STREAM and %WRITE-CHAR-TO-STREAM's dispatch).
-    (if (and (consp sa) (eql (car sa) 7770001) (consp (cdr sa)) (eql (car (cdr sa)) 2))
+    (if (and (consp sa) (eq (car sa) (%marker :stream)) (consp (cdr sa)) (eq (car (cdr sa)) 2))
         (%sos-add (cdr (cdr sa)) code)
         (%write-char-to-stream code (%resolve-output-stream sa))))
   ch)
@@ -5994,7 +5990,7 @@
           (s (%resolve-output-stream stream)))
       ;; a plain string onto a string-output stream: its codes appended at once
       ;; (%SOS-PUSH-CODES, as WRITE-STRING), not a dispatched write per character
-      (when (and (%prim-simple-string-p seq) (consp s) (eql (car s) 7770001)
+      (when (and (%prim-simple-string-p seq) (consp s) (eq (car s) (%marker :stream))
                  (consp (cdr s)) (eql (car (cdr s)) 2)
                  (fixnump i) (fixnump actual-end) (<= 0 i) (<= i actual-end)
                  (<= actual-end (array-length seq)))

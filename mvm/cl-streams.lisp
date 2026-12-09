@@ -24,14 +24,14 @@
 ;;; Synonym data:       symbol-name-hash
 ;;; Serial-io data:     nil (for bare-metal serial)
 
-(defun %stream-tag () 7770001)
+(defun %stream-tag () (%marker :stream))
 
 (defun %make-stream (type data)
-  (cons 7770001 (cons type data)))
+  (cons (%marker :stream) (cons type data)))
 
 (defun streamp (obj)
   (if (consp obj)
-      (if (eq (car obj) 7770001) t nil)
+      (if (eq (car obj) (%marker :stream)) t nil)
       nil))
 
 ;;; THE RUNTIME'S OWN STREAMS, and only those.  STREAMP answers T for a Gray stream too once
@@ -40,7 +40,7 @@
 ;;; the CAR of an instance: (typep a-gray-stream 'file-stream) signalled "not of type LIST".
 ;;; The subtype predicates below ask this instead; none of them is ever true of a Gray stream.
 (defun %native-stream-p (obj)
-  (if (consp obj) (if (eq (car obj) 7770001) t nil) nil))
+  (if (consp obj) (if (eq (car obj) (%marker :stream)) t nil) nil))
 
 (defun %stream-type (s)
   (car (cdr s)))
@@ -388,41 +388,30 @@
                      (setq i (- i 1)))))))))))
 
 (defun %sis-normalize-string (str)
-  "Coerce STR (which may be a fill-pointer / displaced / adjustable wrapper
-   string, i.e. a cons-based array wrapper) into a fresh SIMPLE string of
-   its logical length.  The string-input read path uses %prim-aref for
-   speed, which only works on a real string object — a cons wrapper would
-   be read as cons memory (garbage / crash).  Simple strings pass through
-   unchanged."
-  (if (and (consp str) (%wrapper-stringp str))
+  "Coerce STR (which may be a fill-pointer / displaced / adjustable MDA
+   string) into a fresh SIMPLE string of its logical length.  The
+   string-input read path uses %prim-aref for speed, which only works on a
+   real string object.  Simple strings pass through unchanged."
+  ;; (Not SIMPLE-STRING-P: it answers T for these.  An ordinary string
+  ;; is subtag #x31; the fill-pointer/adjustable/displaced one is the
+  ;; #x34 MDA header.)
+  (if (and (stringp str) (not (consp str))
+           ;; the simple ones: wide (#x31), narrow (#x13), 32-bit (#x15)
+           (not (= (obj-subtag str) #x31)) (not (= (obj-subtag str) #x13))
+           (not (= (obj-subtag str) #x15)))
+      ;; Any OTHER non-simple string (the MDA representation that
+      ;; fill-pointer / adjustable / displaced MAKE-ARRAY now builds)
+      ;; went through untouched and %PRIM-AREF read its header as
+      ;; characters: every READ-FROM-STRING of one was a READER-ERROR.
+      ;; Copy it through the public accessors.
       (let* ((n (length str))
              (s (%make-string-array n))
              (i 0))
         (loop
           (when (>= i n) (return s))
-          ;; %wrapper-aref returns the raw char CODE; %prim-aset stores it.
-          (%prim-aset s i (%wrapper-aref str i))
+          (%prim-aset s i (char-code (char str i)))
           (setq i (+ i 1))))
-      ;; (Not SIMPLE-STRING-P: it answers T for these.  An ordinary string
-      ;; is subtag #x31; the fill-pointer/adjustable/displaced one is the
-      ;; #x34 MDA header.)
-      (if (and (stringp str) (not (consp str))
-               ;; the simple ones: wide (#x31), narrow (#x13), 32-bit (#x15)
-               (not (= (obj-subtag str) #x31)) (not (= (obj-subtag str) #x13))
-               (not (= (obj-subtag str) #x15)))
-          ;; Any OTHER non-simple string (the MDA representation that
-          ;; fill-pointer / adjustable / displaced MAKE-ARRAY now builds)
-          ;; went through untouched and %PRIM-AREF read its header as
-          ;; characters: every READ-FROM-STRING of one was a READER-ERROR.
-          ;; Copy it through the public accessors.
-          (let* ((n (length str))
-                 (s (%make-string-array n))
-                 (i 0))
-            (loop
-              (when (>= i n) (return s))
-              (%prim-aset s i (char-code (char str i)))
-              (setq i (+ i 1))))
-          str)))
+      str))
 
 (defun make-string-input-stream (str &rest args)
   ;; CLHS: (make-string-input-stream string &optional start end).

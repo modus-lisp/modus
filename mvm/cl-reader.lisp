@@ -125,12 +125,12 @@
     (aset data 2 dispatch)
     (aset data 3 syntax)
     (aset data 4 nil)
-    (cons 7770003 data)))
+    (cons (%marker :readtable) data)))
 
 (defun readtablep (obj)
   "True if OBJ is a readtable."
   (if (consp obj)
-      (eql (car obj) 7770003)
+      (eq (car obj) (%marker :readtable))
       nil))
 
 (defun %rt-data (rt)

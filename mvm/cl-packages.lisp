@@ -27,15 +27,17 @@
 ;;; (cons <sym-tag> <array-3>) form collided with closures in the
 ;;; funcall dispatch and needed day-scale cleanup to migrate.
 
-(defvar *pkg-tag* 987654321)
-(defvar *sym-tag* 123456789)  ; legacy marker — now unused by %cl-sym-p
+
+;;; A package is (cons (%marker :package) data).  The marker is a character
+;;; above CHAR-CODE-LIMIT, which no user code can construct, so a user list
+;;; can never pass for a package.
 
 ;;; --- Package predicates and accessors ---
 
 (defun %pkg-p (x)
   "Check if X is a package object."
   (if (consp x)
-      (eql (car x) *pkg-tag*)
+      (eq (car x) (%marker :package))
       nil))
 
 (defun %pkg-data (pkg) (cdr pkg))
@@ -88,7 +90,7 @@
 ;;; *PACKAGE* only when this is true — during %init-packages, FIND-PACKAGE runs
 ;;; BEFORE `(setq *package* …)`, and an unguarded read of an unbound *PACKAGE*
 ;;; there would break boot (Active Limitation 7).  %init-packages SETQs this
-;;; NIL alongside *pkg-tag* for the same reason.
+;;; NIL at its start for the same reason.
 (defvar *pkg-any-local-nicknames* nil)
 
 (defun %pkg-set-local-nicknames (pkg v)
@@ -280,13 +282,6 @@
           (let ((st (obj-subtag x)))
             (or (= st 80) (= st 83))))
      (symbol-name x))
-    ;; Wrapper array (fill-pointer / displaced) — materialise to a flat
-    ;; string via WRAPPER-AREF.  Modus's print/string routines accept
-    ;; wrappers but our intern-by-name path needs a flat string.
-    ((and (consp x) (stringp (cdr x)))
-     (let ((len (wrapper-effective-length x)))
-       (let ((s (%make-string-array len)))
-         (dotimes (i len s) (aset s i (wrapper-aref x i))))))
     (t (if (stringp x) x ""))))
 
 (defun %pkg-string= (a b)
@@ -801,7 +796,7 @@
     (aset data 7 nil)         ; the name's COMPUTE-NAME-HASH, once asked (%PKG-NAME-HASH)
     (aset data 8 nil)         ; external-symbols hash index (slot 3 + 5)
     (aset data 9 nil)         ; package-local nicknames: ((NAME . PKG) ...)
-    (cons *pkg-tag* data)))
+    (cons (%marker :package) data)))
 
 (defun make-package (name &rest args)
   "Create a new package with NAME.

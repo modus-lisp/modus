@@ -4237,7 +4237,7 @@
 ;; It used to be (qualifier specializer-list . fn), which also made every list
 ;; of that shape a method.
 (defun %make-method (qualifier specializers fn)
-  (cons 7770007 (cons qualifier (cons specializers fn))))
+  (cons (%marker :method) (cons qualifier (cons specializers fn))))
 
 (defun %method-qualifier (m)    (cadr m))
 (defun %method-specializers (m) (caddr m))
@@ -7136,7 +7136,7 @@
 (defun %standard-method-p (x)
   "True if X is a method record, (7770007 qualifier specializers . fn) -- see
    %MAKE-METHOD.  Raw CONSP: this is image code, which sees tagged conses."
-  (and (consp x) (eql (car x) 7770007)))
+  (and (consp x) (eq (car x) (%marker :method))))
 
 ;;; ============================================================
 ;;; Method-combination API + error signalers
@@ -7340,63 +7340,32 @@
 
 (defun nstring-upcase (str &rest args)
   "Destructive upcase — modifies STR in place, with :start/:end support."
-  (if (array-wrapper-p str)
-      (let ((elen (wrapper-effective-length str)))
-        (let ((bounds (nstring-parse-start-end args elen)))
-          (let ((start (car bounds)) (end (cdr bounds)))
-            (if (fp-array-p str)
-                (nstring-upcase-raw (cdr str) start end)
-                (let ((offset (cdr (car str))))
-                  (nstring-upcase-raw (cdr str) (+ offset start) (+ offset end))))))
-        str)
-      (let ((len (array-length str)))
-        (let ((bounds (nstring-parse-start-end args len)))
-          (nstring-upcase-raw str (car bounds) (cdr bounds))
-          str))))
+  (let ((len (array-length str)))
+    (let ((bounds (nstring-parse-start-end args len)))
+      (nstring-upcase-raw str (car bounds) (cdr bounds))
+      str)))
 
 (defun nstring-downcase (str &rest args)
   "Destructive downcase — modifies STR in place, with :start/:end support."
-  (if (array-wrapper-p str)
-      (let ((elen (wrapper-effective-length str)))
-        (let ((bounds (nstring-parse-start-end args elen)))
-          (let ((start (car bounds)) (end (cdr bounds)))
-            (if (fp-array-p str)
-                (nstring-downcase-raw (cdr str) start end)
-                (let ((offset (cdr (car str))))
-                  (nstring-downcase-raw (cdr str) (+ offset start) (+ offset end))))))
-        str)
-      (let ((len (array-length str)))
-        (let ((bounds (nstring-parse-start-end args len)))
-          (nstring-downcase-raw str (car bounds) (cdr bounds))
-          str))))
+  (let ((len (array-length str)))
+    (let ((bounds (nstring-parse-start-end args len)))
+      (nstring-downcase-raw str (car bounds) (cdr bounds))
+      str)))
 
 (defun nstring-capitalize (str &rest args)
   "Destructive capitalize — modifies STR in place, with :start/:end support."
-  (if (array-wrapper-p str)
-      (let ((elen (wrapper-effective-length str)))
-        (let ((bounds (nstring-parse-start-end args elen)))
-          (let ((start (car bounds)) (end (cdr bounds)))
-            (if (fp-array-p str)
-                (nstring-capitalize-raw (cdr str) start end)
-                (let ((offset (cdr (car str))))
-                  (nstring-capitalize-raw (cdr str) (+ offset start) (+ offset end))))))
-        str)
-      (let ((len (array-length str)))
-        (let ((bounds (nstring-parse-start-end args len)))
-          (nstring-capitalize-raw str (car bounds) (cdr bounds))
-          str))))
+  (let ((len (array-length str)))
+    (let ((bounds (nstring-parse-start-end args len)))
+      (nstring-capitalize-raw str (car bounds) (cdr bounds))
+      str)))
 ;;; ============================================================
 ;;; Native multi-dim array (MDA) header — Phase 1 foundation
 ;;;
 ;;; Subtag #x34, 7 slots: [rank dims fp displaced-to disp-offset etype data]
 ;;;
-;;; Replaces the cons-wrapper representations (9867654 / 8765432) used
-;;; by the build-side rewrite-make-array-* passes.  Phase 1 just adds
-;;; the object header + accessors + predicate, and makes the reader fns
-;;; (array-rank / array-dimensions / array-dimension / array-total-size
-;;; / arrayp) recognize it BEFORE falling through to the cons-wrapper
-;;; path.  No make-array call produces these objects yet — that's Phase
-;;; 2.  See project_multidim_arrays.md.
+;;; Every multi-dimensional, adjustable, fill-pointer or displaced array is
+;;; one of these; the cons-based wrappers it replaced are gone, and a cons
+;;; is never an array.
 ;;;
 ;;; Probes 56400+ exercise %alloc-mda + the accessors + reader-fn
 ;;; recognition.
@@ -7482,7 +7451,7 @@
 
 (defun %mda-stringp (x)
   "Called from compile-stringp's emitted cond when the input is neither
-   a cons-headed wrapper nor a primitive string.  Returns T iff X is a
+   a cons nor a primitive string.  Returns T iff X is a
    native MDA whose data slot is a string (char-element-typed).  This
    function is only called on guaranteed non-cons inputs."
   ;; A DISPLACED MDA's storage is its target, which may itself be an MDA
@@ -7505,7 +7474,7 @@
    data with a larger underlying)."
   (cond
     ((%mda-p arr) (%array-raw-length-mda arr))
-    ((consp arr) (%wrapper-array-length arr))
+    ((consp arr) (%signal-type-error arr 'array))
     (t (%prim-array-length arr))))
 
 (defun %array-in-bounds-multi (arr indices)
@@ -7628,8 +7597,7 @@
   "Multi-subscript AREF.  For an MDA (subtag #x34), compute row-major
    index from SUBS + the MDA's dims, then ref the underlying data
    vector (honouring displaced-to + offset if set).  Falls back to
-   the existing single-sub paths (%wrapper-aref / %prim-aref) for
-   non-MDA inputs."
+   the single-sub path (%elt-ref1) for non-MDA inputs."
   (cond
     ((%mda-p a)
      (let* ((dims (%mda-dims a))
@@ -7646,13 +7614,13 @@
            (if (%mda-bit-p a)
                (%bit-store-ref (%mda-data a) idx)
                (%elt-ref1 (%mda-data a) idx)))))
+    ((consp a) (%signal-type-error a 'array))
     ;; Non-MDA — single-sub semantic only.
-    ((null (cdr subs))
-     (if (consp a) (%wrapper-aref a (car subs)) (%elt-ref1 a (car subs))))
+    ((null (cdr subs)) (%elt-ref1 a (car subs)))
     ;; Multi-sub on a non-MDA: shouldn't normally happen.  Take the
     ;; first sub as the index (matches the historical pre-MDA
     ;; behavior where multi-sub forms got the trailing subs dropped).
-    (t (if (consp a) (%wrapper-aref a (car subs)) (%elt-ref1 a (car subs))))))
+    (t (%elt-ref1 a (car subs)))))
 
 ;;; The rank-2 / rank-3 fast paths read the MDA's header slots with %SLOT-REF
 ;;; (one unchecked load; %MDA-P has just proved the header) rather than
@@ -7717,11 +7685,11 @@
    single-subscript public AREF.  Used by compile-aref-form for the 0-sub
    and ≥2-sub cases.  Non-string arrays return the raw element unchanged."
   (let ((raw (apply #'%aref-multi a subs))
-        ;; String-ness: native MDA with string data, cons-wrapped string,
-        ;; or a plain string passed straight through %aref-multi.
+        ;; String-ness: native MDA with string data, or a plain string
+        ;; passed straight through %aref-multi.
         (str-p (cond
                  ((%mda-p a) (%prim-stringp (%mda-data a)))
-                 ((consp a) (%wrapper-stringp a))
+                 ((consp a) nil)
                  ((not (fixnump a)) (%prim-stringp a))
                  (t nil))))
     (if (and str-p (integerp raw)) (code-char raw) raw)))
@@ -7753,14 +7721,10 @@
                (%bit-store-set (%mda-data a) idx sto)
                (%elt-set1 (%mda-data a) idx sto)))
        val))
-    ;; Non-MDA single-sub.
-    ((null (cdr subs))
-     (let ((sto (%aset-store-val a val)))
-       (if (consp a) (%wrapper-aset a (car subs) sto) (%elt-set1 a (car subs) sto)))
-     val)
+    ((consp a) (%signal-type-error a 'array))
+    ;; Non-MDA: single-sub semantic only.
     (t
-     (let ((sto (%aset-store-val a val)))
-       (if (consp a) (%wrapper-aset a (car subs) sto) (%elt-set1 a (car subs) sto)))
+     (%elt-set1 a (car subs) (%aset-store-val a val))
      val)))
 
 (defun array-dimension (a n)
@@ -7773,26 +7737,10 @@
          (when (= i n) (return (car dims)))
          (setq dims (cdr dims))
          (setq i (+ i 1)))))
-    (t
-     (let ((a (if (and (consp a) (eql (car a) 8765432)) (cdr a) a)))
-       (cond
-         ((and (consp a) (eql (car a) 9867654) (consp (cdr a)))
-          (let ((dims (cadr a)) (i 0))
-            (loop
-              (when (null dims) (return 0))
-              (when (= i n) (return (car dims)))
-              (setq dims (cdr dims))
-              (setq i (+ i 1)))))
-         ((and (consp a) (fixnump (car a)))
-          ;; fill-pointer wrapper: dimension 0 is underlying length
-          (if (= n 0) (array-length (cdr a)) 0))
-         ((and (consp a) (consp (car a)))
-          ;; displaced wrapper: dimension 0 is declared size
-          (if (= n 0) (car (car a)) 0))
-         ((= n 0) (array-length a))
-         (t 0))))))
+    ((not (arrayp a)) (%signal-type-error a 'array))
+    ((= n 0) (array-length a))
+    (t (%signal-type-error n '(integer 0 0)))))
 (defun array-total-size (a)
-  (when (%tagged-object-p a) (%signal-type-error a 'array))
   ;; CLHS: signal TYPE-ERROR on non-array.
   (cond
     ((%mda-p a)
@@ -7802,37 +7750,20 @@
        (loop (when (null dims) (return total))
          (setq total (* total (car dims)))
          (setq dims (cdr dims)))))
-    (t
-     (let ((a (if (and (consp a) (eql (car a) 8765432)) (cdr a) a)))
-       (cond
-         ((and (consp a) (eql (car a) 9867654) (consp (cdr a)))
-          (array-length (cddr a)))
-         ((and (consp a) (fixnump (car a)))
-          (array-length (cdr a)))
-         ((and (consp a) (consp (car a)))
-          (car (car a)))
-         ((stringp a) (array-length a))
-         ((arrayp a) (array-length a))
-         (t (error 'type-error :datum a :expected-type 'array)))))))
+    ((stringp a) (array-length a))
+    ((arrayp a) (array-length a))
+    (t (error 'type-error :datum a :expected-type 'array))))
 (defun array-rank (a)
   ;; CLHS: signal TYPE-ERROR if A is not an array (CLHS array-rank).
   ;; Without this guard, (array-rank NIL) silently returned 1 — defeats
   ;; the (handler-case ... (error (c) t)) tests in array-rank.lsp 19851/2.
   (cond
     ((%mda-p a) (%mda-rank a))
-    ((and (consp a) (eql (car a) 8765432))
-     (array-rank (cdr a)))
-    ((and (consp a) (eql (car a) 9867654) (consp (cdr a)))
-     (let ((n 0) (dims (cadr a)))
-       (loop (when (null dims) (return n))
-         (setq n (+ n 1))
-         (setq dims (cdr dims)))))
     ((stringp a) 1)
     ((arrayp a) 1)
     (t (error 'type-error :datum a :expected-type 'array))))
 (defun adjustable-array-p (a)
-  "True iff A was created with :adjustable t.  Detected by the outer
-   marker (cons 8765432 ...) the build-x64-linux rewriter emits.
+  "True iff A is adjustable.
    Native MDA #x34: per CL we can return T (adjustability is allowed)
    but to match the suite's expectations we only return T for MDAs that
    have a fp or were created with explicit adjustable hint.  Pragmatic:
@@ -7846,16 +7777,10 @@
     ((%mda-p a) (if (%mda-bit-p a)
                     (if (or (%mda-fp a) (%mda-displaced a) (eq (%mda-offset a) :adjustable)) t nil)
                     t))
-    ((and (consp a) (eql (car a) 8765432)) t)
-    ;; multi-dim wrapper or fp/displaced wrapper — treat as array
-    ((and (consp a) (eql (car a) 9867654)) nil)
     ((stringp a) nil)
     ((arrayp a) nil)
     (t (error 'type-error :datum a :expected-type 'array))))
 
-(defun %unadj (a)
-  "Peel the (cons 8765432 ...) adjustable wrapper if present."
-  (if (and (consp a) (eql (car a) 8765432)) (cdr a) a))
 
 (defun %check-array (a)
   (if (arrayp a) a (error 'type-error :datum a :expected-type 'array)))
@@ -7868,10 +7793,7 @@
     ((%mda-p a) (if (%mda-displaced a)
                     (values (%mda-displaced a) (%mda-offset a))
                     (values nil 0)))
-    (t (let ((a (%unadj a)))
-         (if (and (consp a) (consp (car a)))
-             (values (cdr a) (cdr (car a)))
-             (values nil 0))))))
+    (t (values nil 0))))
 
 (defun %mda-nd-total (dims)
   "Product of DIMS (a dimension list)."
@@ -8131,11 +8053,9 @@
 
 (defun adjust-array (a new-size &rest args)
   "Return an array of NEW-SIZE with elements from A.
-   When A is adjustable (outer (cons 8765432 ...)), we modify A in place so
-   (eq a (adjust-array a ...)) holds, as required by ANSI for adjustable
-   arrays.  For non-adjustable A, return a fresh array.
-   Handles :displaced-to, :displaced-index-offset, :fill-pointer,
-   :initial-element, :initial-contents.
+   A simple vector or string is not adjustable: a fresh array is returned.
+   Handles :displaced-to, :displaced-index-offset, :initial-element,
+   :initial-contents; :fill-pointer only for an array that has one (an MDA).
 
    Native MDA: always-adjustable.  Rank 0/1 → %adjust-mda-1d; rank ≥ 2 →
    %adjust-mda-nd (reshape dims, preserve common multi-indices per CLHS).
@@ -8199,11 +8119,10 @@
           (t                               (setq cur (cddr cur))))))
     (when (and (not (eq init-contents :unset)) (vectorp init-contents))
       (setq init-contents (coerce init-contents 'list)))
+    (%check-array a)
     ;; A plain (simple) vector displaced elsewhere: a REAL displaced array
-    ;; of the same element type.  The cons wrapper this path used to build
-    ;; is no array to the rest of the runtime -- it printed as
-    ;; ((4 . 2) . #(...)) (upstream ADJUST-ARRAY.12/.13, .STRING.12/.13).
-    (when (and displaced-to (not (consp a)))
+    ;; of the same element type (upstream ADJUST-ARRAY.12/.13, .STRING.12/.13).
+    (when displaced-to
       (return-from adjust-array
         (if (or (eq fp-arg :unset) (null fp-arg))
             (make-array new-size :element-type (array-element-type a)
@@ -8213,24 +8132,16 @@
                         :displaced-to displaced-to
                         :displaced-index-offset displaced-offset
                         :fill-pointer (if (eq fp-arg t) new-size fp-arg)))))
-    (let* ((adj-p (and (consp a) (eql (car a) 8765432)))
-           (inner (if adj-p (cdr a) a))
-           (had-fp (and (consp inner) (fixnump (car inner))))
-           ;; Compute the source plain array & its current length / offset.
-           (src-arr (cond
-                      ((and (consp inner) (consp (car inner))) (cdr inner))   ; displaced
-                      ((consp inner) (cdr inner))                              ; fp wrapper
-                      (t inner)))
-           (src-offset (cond
-                         ((and (consp inner) (consp (car inner))) (cdr (car inner)))
-                         (t 0)))
+    ;; CLHS: a non-NIL :FILL-POINTER needs an array that has one.
+    (when (and fp-arg (not (eq fp-arg :unset)))
+      (error 'simple-error :format-control "ADJUST-ARRAY: ~S has no fill pointer"
+                           :format-arguments (list a)))
+    (let* ((src-arr a)
+           (src-offset 0)
            (src-len (array-length src-arr))
            (string-elt (stringp src-arr)))
       ;; Build the new flat array contents.
       (let ((new-arr (cond
-                       (displaced-to
-                        ;; Displaced: don't allocate; just point at base
-                        nil)
                        ((and (eq init-contents :unset) (eq init-elem :unset))
                         ;; Copy first min(new-size, src-len) from src
                         (let ((nb (cond (string-elt (%make-string-array new-size))
@@ -8271,181 +8182,15 @@
                                 (setq cur (cdr cur)))
                               (setq i (+ i 1)))
                             nb))))))
-        ;; Build the inner shape (fp-wrapper, displaced-wrapper, or plain).
-        (let ((new-inner
-               (cond
-                 (displaced-to
-                  (cons (cons new-size displaced-offset) displaced-to))
-                 (had-fp
-                  ;; preserve / update fill pointer
-                  (let ((new-fp (cond
-                                  ((eq fp-arg :unset) (if (< (car inner) new-size) (car inner) new-size))
-                                  ((eq fp-arg t) new-size)
-                                  ((null fp-arg) (if (< (car inner) new-size) (car inner) new-size))
-                                  (t fp-arg))))
-                    (cons new-fp new-arr)))
-                 ((and (not (eq fp-arg :unset)) fp-arg (not (eq fp-arg nil)))
-                  ;; new fill pointer
-                  (cons (if (eq fp-arg t) new-size fp-arg) new-arr))
-                 (t new-arr))))
-          (cond
-            (adj-p
-             ;; In-place update: mutate the outer cons so EQ holds.
-             (set-cdr a new-inner)
-             a)
-            (t
-             ;; Non-adjustable: return a fresh value.
-             new-inner)))))))
+        new-arr))))
 
 (defun row-major-aref (a idx) (aref a idx))
 (defun set-row-major-aref (a idx val) (aset a idx val) val)
 (defun char-type-error-check (fn x) nil)
-(defun fp-array-p (x)
-  "Check if x is a fill-pointer array wrapper (cons fixnum string).
-   Peels (cons 8765432 ...) adjustable layer first."
-  (let ((y (%unadj x)))
-    (if (consp y)
-        (if (fixnump (car y))
-            (stringp (cdr y))
-            nil)
-        nil)))
-(defun displaced-array-p (x)
-  "Check if x is a displaced array wrapper (cons (cons :displaced offset) string)."
-  (let ((y (%unadj x)))
-    (if (consp y)
-        (if (consp (car y))
-            (stringp (cdr y))
-            nil)
-        nil)))
-(defun array-wrapper-p (x)
-  "Check if x is a fill-pointer or displaced array wrapper.
-   Accepts wrappers around strings AND general arrays."
-  (when *%no-cons-array-wrappers* (return-from array-wrapper-p nil))
-  (let ((y (%unadj x)))
-    (if (consp y)
-        (let ((cdr-y (cdr y)))
-          (cond
-            ((stringp cdr-y) t)
-            ((%prim-arrayp cdr-y) t)
-            (t nil)))
-        nil)))
-(defun wrapper-effective-length (w)
-  "Get effective length of a fill-pointer or displaced array wrapper."
-  (let ((y (%unadj w)))
-    (if (fixnump (car y))
-        (car y)   ; fill-pointer
-        (car (car y)))))
-(defun wrapper-offset (w)
-  "Get offset for displaced array wrapper, 0 for fill-pointer."
-  (let ((y (%unadj w)))
-    (if (fixnump (car y)) 0 (cdr (car y)))))
-(defun wrapper-aref (w i)
-  "AREF on a fill-pointer or displaced array wrapper."
-  (let ((y (%unadj w)))
-    (aref (cdr y) (+ (wrapper-offset y) i))))
-(defun wrapper-aset (w i val)
-  "ASET on a fill-pointer or displaced array wrapper."
-  (let ((y (%unadj w)))
-    (aset (cdr y) (+ (wrapper-offset y) i) val)))
-
-;;; ===========================================================================
-;;; %WRAPPER-AREF / %WRAPPER-ASET / %WRAPPER-ARRAY-LENGTH
-;;;
-;;; Universal wrapper-peeling helpers — handle every array-wrapper variant
-;;; (adjustable / fp / displaced / multi-dim).  Used by the wrapper-aware
-;;; AREF/ASET/ARRAY-LENGTH front-ends in compiler.lisp; they emit a
-;;; (consp arr) test that routes to these helpers when the input is a
-;;; cons-wrapped array.
-;;;
-;;; Each helper accepts ANY value (cons or not) and falls back to the
-;;; primitive op via %prim-aref / %prim-aset / %prim-array-length when the
-;;; input is not a wrapper.  This makes them safe to call directly from
-;;; user code that passes mixed-shape arrays.
-;;; ===========================================================================
-
-;; Disambiguate a (cons fp underlying) or (cons (cons size off) underlying)
-;; wrapper from an ordinary list by checking that CDR (chain) points at a
-;; real array or string within one cons hop.  This is what keeps
-;; `(aref '(1 2 3) 0)` etc. from spuriously routing into the wrapper path.
-;;
-;; Bounded at one cons hop (O(1), not O(list-length)) — recursing through a
-;; long list to reject it would blow the stack on `(length (make-list N))`
-;; for large N.  Adjustable wrappers (car == 8765432) are tested before
-;; this helper is reached, so the deepest legitimate shape we need to
-;; recognise is one cons (fp or displaced) over array/string.
-(defun %cdr-is-array-or-wrapper-p (x)
-  ;; Use %prim-arrayp internally to avoid recursion through arrayp →
-  ;; %wrapper-arrayp → here on every cons cell encountered.
-  (when *%no-cons-array-wrappers* (return-from %cdr-is-array-or-wrapper-p nil))
-  (let ((u (cdr x)))
-    (cond
-      ((null u) nil)
-      ((%prim-stringp u) t)
-      ((%prim-arrayp u) t)
-      ((not (consp u)) nil)
-      ;; one cons deep — recognise nested wrapper terminating in array/string
-      (t (let ((uu (cdr u)))
-           (cond
-             ((null uu) nil)
-             ((%prim-stringp uu) t)
-             ((%prim-arrayp uu) t)
-             (t nil)))))))
-
-(defun %wrapper-arrayp (w)
-  "Return T if W is a wrapper around an array (multi-dim, 0-dim,
-   adjustable, fill-pointer, displaced).  Uses %prim-arrayp internally
-   to avoid recursion through arrayp."
-  (cond
-    (*%no-cons-array-wrappers* nil)
-    ((eql (car w) 8765432) t)
-    ((and (eql (car w) 9867654) (consp (cdr w))) t)
-    ((and (fixnump (car w)) (%cdr-is-array-or-wrapper-p w)) t)
-    ((and (consp (car w)) (%cdr-is-array-or-wrapper-p w)) t)
-    (t nil)))
-
-(defun %wrapper-aref (w i)
-  (cond
-    ;; adjustable wrapper: peel and recurse
-    ((eql (car w) 8765432)
-     (let ((u (cdr w)))
-       (if (consp u) (%wrapper-aref u i) (%prim-aref u i))))
-    ;; multi-dim: index into flat backing array
-    ((and (eql (car w) 9867654) (consp (cdr w)))
-     (%prim-aref (cddr w) i))
-    ;; fp-wrapper: aref underlying
-    ((and (fixnump (car w)) (%cdr-is-array-or-wrapper-p w))
-     (let ((u (cdr w)))
-       (if (consp u) (%wrapper-aref u i) (%prim-aref u i))))
-    ;; displaced wrapper: aref underlying at offset+i
-    ((and (consp (car w)) (%cdr-is-array-or-wrapper-p w))
-     (let ((u (cdr w)) (off (cdr (car w))))
-       (if (consp u)
-           (%wrapper-aref u (+ off i))
-           (%prim-aref u (+ off i)))))
-    ;; not a wrapper — fall back to primitive (caller passed a real list etc.)
-    (t (%prim-aref w i))))
-
-(defun %wrapper-aset (w i val)
-  (cond
-    ((eql (car w) 8765432)
-     (let ((u (cdr w)))
-       (if (consp u) (%wrapper-aset u i val) (%prim-aset u i val))))
-    ((and (eql (car w) 9867654) (consp (cdr w)))
-     (%prim-aset (cddr w) i val))
-    ((and (fixnump (car w)) (%cdr-is-array-or-wrapper-p w))
-     (let ((u (cdr w)))
-       (if (consp u) (%wrapper-aset u i val) (%prim-aset u i val))))
-    ((and (consp (car w)) (%cdr-is-array-or-wrapper-p w))
-     (let ((u (cdr w)) (off (cdr (car w))))
-       (if (consp u)
-           (%wrapper-aset u (+ off i) val)
-           (%prim-aset u (+ off i) val))))
-    (t (%prim-aset w i val))))
-
 ;;; THE OUT-OF-LINE ARMS OF A GENERIC AREF / ASET (compiler.lisp COMPILE-AREF /
 ;;; COMPILE-ASET).  An AREF on an array of unknown shape used to inline the WHOLE
-;;; dispatch -- simple string, simple vector, u8, MDA (displaced or not), cons
-;;; wrapper, primitive string, f32 -- and most arms carried their own bounds
+;;; dispatch -- simple string, simple vector, u8, MDA (displaced or not),
+;;; primitive string, f32 -- and most arms carried their own bounds
 ;;; check and its cold error call: ~6 %AREF-INDEX-ERROR sites and ~6 runtime
 ;;; calls at every site.  Measured on a Zero core: 18,853 inline index-error
 ;;; calls, a quarter of all call sites.  The site now keeps the common shapes
@@ -8492,9 +8237,7 @@
                           (%bit-store-ref (%mda-data a) i)
                           (%prim-aref (%mda-data a) i)))))
          (if (%prim-stringp (%mda-data a)) (code-char raw) raw)))))
-    ((%raw-consp a)
-     (let ((raw (%wrapper-aref a i)))
-       (if (%wrapper-stringp a) (code-char raw) raw)))
+    ((%raw-consp a) (%signal-type-error a 'array))
     ((%prim-stringp a) (code-char (%prim-aref a i)))
     ((eq (obj-subtag a) #x12) (%f32-aref a i))
     (t (%prim-aref a i))))
@@ -8534,56 +8277,15 @@
                  (%bit-store-set (%mda-data a) i sto)
                  (%prim-aset (%mda-data a) i sto)))))
        val)
-      ((%raw-consp a) (%wrapper-aset a i sto) val)
+      ((%raw-consp a) (%signal-type-error a 'array) val)
       ((eq (obj-subtag a) #x12) (%f32-aset a i val))
       (t (%prim-aset a i sto) val)))))
 
-;;; %wrapper-array-length: ARRAY-LENGTH semantics — returns the underlying
-;;; storage size (NOT the fill-pointer).  ARRAY-IN-BOUNDS-P relies on this
-;;; matching the actual array dimension (e.g. fp 5 in length-10 backing →
-;;; in-bounds for indices 0..9).
-(defun %wrapper-array-length (w)
-  (cond
-    ((eql (car w) 8765432)
-     (let ((u (cdr w)))
-       (if (consp u) (%wrapper-array-length u) (%prim-array-length u))))
-    ((and (eql (car w) 9867654) (consp (cdr w)))
-     (%prim-array-length (cddr w)))
-    ((and (fixnump (car w)) (%cdr-is-array-or-wrapper-p w))
-     (let ((u (cdr w)))
-       (if (consp u) (%wrapper-array-length u) (%prim-array-length u))))
-    ((and (consp (car w)) (%cdr-is-array-or-wrapper-p w))
-     ;; displaced wrapper: declared SIZE is car of car
-     (car (car w)))
-    (t (%prim-array-length w))))
-
-;;; %wrapper-stringp: STRINGP semantics — true iff the underlying storage is
-;;; a string.  Handles all wrapper variants by recursing through the layers.
-(defun %wrapper-stringp (w)
-  (cond
-    (*%no-cons-array-wrappers* nil)
-    ((eql (car w) 8765432)
-     (let ((u (cdr w)))
-       (if (consp u) (%wrapper-stringp u) (%prim-stringp u))))
-    ((and (eql (car w) 9867654) (consp (cdr w)))
-     (%prim-stringp (cddr w)))
-    ((and (fixnump (car w)) (%cdr-is-array-or-wrapper-p w))
-     (let ((u (cdr w)))
-       (if (consp u) (%wrapper-stringp u) (%prim-stringp u))))
-    ((and (consp (car w)) (%cdr-is-array-or-wrapper-p w))
-     (let ((u (cdr w)))
-       (if (consp u) (%wrapper-stringp u) (%prim-stringp u))))
-    (t nil)))
 (defun copy-seq (seq)
   (when (%tagged-object-p seq) (%signal-type-error seq 'sequence))
   (cond
     ((null seq) nil)
-    ((consp seq)
-     (if (array-wrapper-p seq)
-         (let ((len (wrapper-effective-length seq)))
-           (let ((r (%make-string-array len)))
-             (dotimes (i len r) (aset r i (wrapper-aref seq i)))))
-         (copy-list seq)))
+    ((consp seq) (copy-list seq))
     ;; NOTE: this SHADOWS prelude.lisp's copy-seq (cl-clos.lisp assembles
     ;; later → last-defun-wins), so the bulk fast path has to be here too.
     ;; Wiring only the prelude copy left copy-seq at its old cost while
@@ -8625,13 +8327,12 @@
   "Compute the raw value to store via ASET for destination array ARR.
    Public (setf (aref STRING i) ch) accepts a CHARACTER; the underlying
    u8 store holds char-CODES, so coerce a character VAL to its code when
-   ARR is string-typed (plain, cons-wrapped, or native MDA with string
-   data).  Non-string destinations — and non-character values (raw codes
+   ARR is string-typed (plain, or native MDA with string data).  Non-string destinations — and non-character values (raw codes
    from internal callers) — store unchanged.  Mirror of compile-aref's
    code→char lift on the read side."
   (if (characterp val)
       (cond
-        ((consp arr) (if (%wrapper-stringp arr) (char-code val) val))
+        ((consp arr) val)
         ((%mda-p arr) (if (%prim-stringp (%mda-data arr)) (char-code val) val))
         ((%prim-stringp arr) (char-code val))
         (t val))

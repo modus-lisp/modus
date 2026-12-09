@@ -3000,6 +3000,14 @@
 (defun %aref-index-error (arr idx)
   (%signal-type-error idx (list 'integer 0 (- (%prim-array-length arr) 1))))
 
+;;; Called by the check the compiler emits in front of every CODE-CHAR
+;;; (compiler.lisp COMPILE-CODE-CHAR).  A code at or above CHAR-CODE-LIMIT
+;;; would build a character no reader or CODE-CHAR call may produce -- the
+;;; object markers (%MARKER) live there -- so it is refused, not wrapped.
+;;; If no handler takes the TYPE-ERROR the result is NIL.
+(defun %code-char-error (n)
+  (%signal-type-error n (list 'integer 0 (- #x110000 1))))
+
 (defun %signal-type-error (&optional datum (expected-type nil et-p))
   "Runtime helper: signal a TYPE-ERROR condition for handler-case.
    Used when a CL primitive is called with an argument of the wrong
@@ -3093,8 +3101,6 @@
 
 (defun %init-packages ()
   "Create standard CL packages."
-  (setq *pkg-tag* 987654321)
-  (setq *sym-tag* 123456789)
   (setq *all-packages* nil)
   ;; No package has a local nickname yet — and this must be BOUND before the
   ;; find-package calls below, which run before *package* itself is set.

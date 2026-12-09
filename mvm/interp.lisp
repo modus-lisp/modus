@@ -2205,12 +2205,24 @@
                       ;; the error escaped to the toplevel LOAD swallow.
                       ;; %interp-inflight-condition is image-side (cl-conditions)
                       ;; and absent host-side, hence the symbol-function probe.
-                      (let* ((f (and (fboundp '%interp-inflight-condition)
-                                     (symbol-function '%interp-inflight-condition)))
-                             (c (and f (funcall f))))
-                        (if c
-                            (%interp-propagate c)
-                            (error "MVM LONGJMP (TRAP #x0511) with no active handler-case"))))))
+                      ;; A THROW or cross-unit RETURN-FROM in flight crosses
+                      ;; the boundary as a throw, never as a condition: a
+                      ;; HANDLER-BIND handler runs in a NESTED state with no
+                      ;; frames of its own, so its (return-from b) landed here,
+                      ;; and re-signalling (the stale condition, or a fresh
+                      ;; SIMPLE-ERROR) let the first (error () ...) clause in
+                      ;; between swallow the exit, leaving *CATCH-ACTIVE* set.
+                      ;; %INTERP-RETHROW returns only when no throw is in flight.
+                      (progn
+                        (let ((rt (and (fboundp '%interp-rethrow)
+                                       (symbol-function '%interp-rethrow))))
+                          (when rt (funcall rt)))
+                        (let* ((f (and (fboundp '%interp-inflight-condition)
+                                       (symbol-function '%interp-inflight-condition)))
+                               (c (and f (funcall f))))
+                          (if c
+                              (%interp-propagate c)
+                              (error "MVM LONGJMP (TRAP #x0511) with no active handler-case")))))))
                ;; CLEAR-HANDLER (#x0512): the body completed normally — pop the
                ;; jmp-buf so a later error doesn't unwind to this (now exited)
                ;; frame.  Pure pop; PC just advances.

@@ -2881,6 +2881,16 @@
   (let ((c *current-condition*))
     (if (%condition-p c) c nil)))
 
+(defun %interp-rethrow ()
+  "Carry a THROW (or cross-unit RETURN-FROM / GO) in flight out of an interp
+   state that has no frame left for it: mark it and longjmp natively to the
+   next armed frame, which passes it on until its CATCH frame takes it.
+   Returns NIL, doing nothing, when no throw is in flight or nothing is armed."
+  (when (and *catch-active* (%error-handler-active-p))
+    (setq *current-condition* :%throw-in-flight)
+    (%hc-longjmp))
+  nil)
+
 (defun %interp-fault-condition ()
   "Build and PUBLISH (as *CURRENT-CONDITION*) a condition standing for a
    HARDWARE FAULT (SIGSEGV/SIGBUS/SIGFPE/SIGILL) that the boot signal stub

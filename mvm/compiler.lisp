@@ -14628,8 +14628,16 @@
              (setq *catch-value* (car %t-vals))
              (setq *catch-values* (cons :%vals %t-vals))
              (setq *catch-active* t)
+             ;; The marker THROW sets too (%THROW-TO): every HANDLER-CASE frame
+             ;; between here and the BLOCK reads *CURRENT-CONDITION* to choose
+             ;; a clause, and without it they read the condition a HANDLER-BIND
+             ;; handler was RETURN-FROMing out of.  An image HANDLER-CASE whose
+             ;; clause matched that condition swallowed the exit: the RETURN-FROM
+             ;; never arrived and *CATCH-ACTIVE* stayed set, so every later
+             ;; signal looked like a throw in flight and passed every handler
+             ;; (the same exit from interpreted code is %INTERP-RETHROW's case).
              (if (%error-handler-active-p)
-                 (%hc-longjmp)
+                 (progn (setq *current-condition* :%throw-in-flight) (%hc-longjmp))
                  (error "throw")))
           env dest)))
 

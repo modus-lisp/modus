@@ -641,7 +641,11 @@
 (defvar *pea-stats* nil "(:layer N :source N) files loaded by PEA-LOAD.")
 
 (defun %pea-getenv (name)
-  (cond ((fboundp '%cli-getenv) (ignore-errors (funcall '%cli-getenv name)))
+  ;; MODUS-INT's, not this package's %CLI-GETENV (never fbound): the fall
+  ;; through to FIND-PACKAGE "UIOP" installed the whole deferred ASDF surface
+  ;; first, 0.6 s on native i386, in every PEA-CACHE-DIRECTORY
+  (cond ((let ((s (%pea-int "%CLI-GETENV"))) (and s (fboundp s)))
+         (ignore-errors (funcall (%pea-int "%CLI-GETENV") name)))
         ((find-package "UIOP")
          (ignore-errors (funcall (find-symbol "GETENV" "UIOP") name)))))
 

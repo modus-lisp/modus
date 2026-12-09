@@ -1652,7 +1652,7 @@
   (let ((pn (%macro-sym-pkg-name sym)))
     (and pn
          (not (string= pn "COMMON-LISP"))
-         (multiple-value-bind (s status) (find-symbol (symbol-name sym) "COMMON-LISP")
+         (multiple-value-bind (s status) (find-symbol (symbol-name sym) (modus-int::%cl-package))
            (declare (ignore s))
            (eq status :external)))))
 
@@ -1767,7 +1767,7 @@
          ;; CL:LAMBDA is a macro: (FUNCTION (LAMBDA ...)) (LAMBDA.MACRO.2)
          ((and (%cl-sym-p (car form))
                (string= (symbol-name (car form)) "LAMBDA")
-               (eq (symbol-package (car form)) (find-package "COMMON-LISP")))
+               (eq (symbol-package (car form)) (modus-int::%cl-package)))
           (values (list 'function form) t))
          ((null mf) (values form nil))
          ;; Compiler-macro marker.  A CL macro the compiler implements expands with
@@ -6259,7 +6259,7 @@
          ;; GET-SETF-EXPANSION.1).
          ((and (symbolp accessor) accessor
                (not (fboundp accessor))
-               (not (eq (symbol-package accessor) (find-package "COMMON-LISP"))))
+               (not (eq (symbol-package accessor) (modus-int::%cl-package))))
           (values temps args (list g)
                   (cons 'funcall (cons (list 'function (list 'setf accessor))
                                        (cons g temps)))
@@ -6358,7 +6358,7 @@
           ;; surface first (%FORCE-DEFERRED-INSTALLS), and a function that exists was
           ;; defined in a package that does.  Measured on a bare arm32 image (the Nokia
           ;; 105, 4 MB): printing #'CAR compiled the surfaces for minutes and ran out of heap.
-          (dolist (p (list* (find-package "COMMON-LISP") *package*
+          (dolist (p (list* (modus-int::%cl-package) *package*
                             (find-package "COMMON-LISP-USER") *all-packages*)
                      first)
             (when p

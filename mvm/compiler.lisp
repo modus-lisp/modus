@@ -6320,6 +6320,12 @@
    real calls on every interpreted instruction.  NIL restores the old output.")
 (defvar *inline-declared* nil "Names (strings) currently declaimed INLINE.")
 (defvar *inline-fn-defs* nil "Alist name-string -> (params . body) for inlinable defuns.")
+(defvar *inline-fn-index* nil
+  "(ALIST . TABLE): *INLINE-FN-DEFS* as an EQUAL hash table, name-string -> its entry,
+   for the ALIST it was made from.  Every compiled call asked ASSOC/STRING= of the
+   whole alist (%INLINE-EXPANSION, %INLINE-CALL-MASK-WIDTH), and TI Explorer declares
+   thousands of inline DEFSUBSTs: 2% of cortez's boot on modus.  Kept current by
+   %INLINE-RECORD-DEFUN; made again from the alist when it has been replaced.")
 (defvar *inline-active* nil "Names whose expansion is being compiled (recursion guard).")
 (defvar *inline-never* nil
   "DIAGNOSTIC: names (strings) never recorded for inlining even when declaimed
@@ -6339,6 +6345,23 @@
          (char= (char nm (- n 1)) #\R)
          (every (lambda (c) (or (char= c #\A) (char= c #\D)))
                 (subseq nm 1 (- n 1))))))
+
+(defun %inline-fn-table ()
+  "*INLINE-FN-INDEX*'s table, made again from *INLINE-FN-DEFS* when the index is for
+   another alist.  The alist's FIRST entry for a name is ASSOC's answer, so it is
+   entered last."
+  (let ((ix *inline-fn-index*) (al *inline-fn-defs*))
+    (if (and (consp ix) (eq (car ix) al))
+        (cdr ix)
+        (let ((h (make-hash-table :test 'equal)))
+          (dolist (e (reverse al)) (setf (gethash (car e) h) e))
+          (setq *inline-fn-index* (cons al h))
+          h))))
+
+(defun %inline-fn-def (k)
+  "(K PARAMS . BODY) for the inlinable DEFUN named by the string K, or NIL:
+   (ASSOC K *INLINE-FN-DEFS* :TEST #'STRING=), through the index."
+  (and k *inline-fn-defs* (values (gethash k (%inline-fn-table)))))
 
 (defun %inline-name-key (name)
   (cond ((stringp name) name)
@@ -6394,9 +6417,15 @@
                                          (not (and (> (length n) 0) (char= (char n 0) #\&))))))
                       params))
       (%fasl-effect :inline-defun name params body)
-      (setq *inline-fn-defs*
-            (cons (cons k (cons params body))
-                  (remove k *inline-fn-defs* :key (function car) :test (function string=)))))))
+      (let ((old *inline-fn-defs*)
+            (new (cons (cons k (cons params body))
+                       (remove k *inline-fn-defs* :key (function car) :test (function string=)))))
+        (setq *inline-fn-defs* new)
+        ;; the index, when it was current: K's entry is the new one, nothing else moved
+        (let ((ix *inline-fn-index*))
+          (when (and (consp ix) (eq (car ix) old))
+            (setf (gethash k (cdr ix)) (car new))
+            (setf (car ix) new)))))))
 
 (defun %tree-has-return-from (tree name)
   (and (consp tree)
@@ -6410,8 +6439,7 @@
   "The LET form that replaces a call (FN . ARGS), or NIL when FN is not
    inlinable here (not recorded, arity mismatch, or already being expanded)."
   (let* ((k (%inline-name-key fn))
-         (def (and k *inline-fn-defs*
-                   (assoc k *inline-fn-defs* :test (function string=)))))
+         (def (%inline-fn-def k)))
     (when (and def (listp args)
                (not (member k *inline-active* :test (function string=)))
                (< (length *inline-active*) 4)
@@ -6458,7 +6486,7 @@
 (defun %inline-pure-op-p (op)
   ;; CL's own functions only: a package may shadow + with a + of its own
   (and (symbolp op)
-       (eq (symbol-package op) (find-package "COMMON-LISP"))
+       (eq (symbol-package op) (%cl-package))
        (member (symbol-name op)
                '("+" "-" "*" "LOGAND" "LOGIOR" "LOGXOR" "LOGNOT" "ASH" "LOGBITP"
                  "1+" "1-" "=" "/=" "<" ">" "<=" ">=" "MIN" "MAX" "ZEROP" "PLUSP"
@@ -6496,7 +6524,7 @@
      (let ((c (assoc form alist :test (function name-equal)))) (if c (cdr c) form)))
     ((atom form) form)
     ((not (symbolp (car form))) :fail)
-    ((not (eq (symbol-package (car form)) (find-package "COMMON-LISP"))) :fail)
+    ((not (eq (symbol-package (car form)) (%cl-package))) :fail)
     ((name-eq (car form) "QUOTE") form)
     ((name-eq (car form) "THE")
      (if (and (consp (cdr form)) (consp (cddr form)) (null (cdddr form)))
@@ -8028,7 +8056,14 @@
               (let ((hi (max hi init)))
                 (and (< (integer-length init) 60) (< (integer-length hi) 60)
                      (list 'type (list 'integer init hi) var)))))))
-(defun %cl-symbol-p (x) (eq (symbol-package x) (find-package "COMMON-LISP")))
+(defvar *%cl-package* nil "The COMMON-LISP package, once %CL-PACKAGE has found it.")
+(defun %cl-package ()
+  "The COMMON-LISP package.  FIND-PACKAGE by name, once: the compiler asks on every form
+   (%CL-SYMBOL-P and the rewrites that test a head is CL's), and FIND-PACKAGE compares
+   name strings against its memo -- 3% of cortez's boot on modus.  The package is never
+   renamed away or deleted, so the first answer stays right."
+  (or *%cl-package* (setq *%cl-package* (find-package "COMMON-LISP"))))
+(defun %cl-symbol-p (x) (eq (symbol-package x) (%cl-package)))
 (defun %do-counter-declares (vars inits steps test results body)
   "(DECLARE (TYPE (INTEGER LO HI) V) ...) for the DO counters %DO-COUNTER-RANGE proves, or NIL.
    A counter the body declares itself, or one declared special, is left as written."
@@ -9506,7 +9541,7 @@
                       (symbolp (car place))
                       (= (length place) 2)
                       (eq (symbol-package (car place))
-                          (find-package "COMMON-LISP"))
+                          (%cl-package))
                       (%cxr-place-name-p (symbol-name (car place))))
                  (let* ((nm (symbol-name (car place)))
                         (inner (intern (concatenate 'string "C" (subseq nm 2))
@@ -9529,7 +9564,7 @@
                 ((and (consp place)
                       (symbolp (car place))
                       (not (eq (symbol-package (car place))
-                               (find-package "COMMON-LISP")))
+                               (%cl-package)))
                       (cdr (%macroexpand-1-mvm-raw place)))
                  `(setf ,(car (%macroexpand-1-mvm-raw place)) ,value))
                 ;; Generic accessor: (setf (foo-bar a1 ... aN) v) → (set-foo-bar a1 ... aN v)
@@ -12470,7 +12505,7 @@
    (%SUBST-CHECK-KWARGS) every time: (member op '(:mov :li ...)) in the compiler's own IR passes was
    a third of loading stave.  NIL otherwise."
   (and (consp form) (symbolp (car form))
-       (eq (symbol-package (car form)) (find-package "COMMON-LISP"))
+       (eq (symbol-package (car form)) (%cl-package))
        (string= (symbol-name (car form)) "MEMBER")
        (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
        (let ((q (caddr form)))
@@ -12498,7 +12533,7 @@
    and a call in a float scope boxes every float in it: DO-VECTORIZED's (MOD N +F32-LANES+) took every lane of
    mill's element-wise kernels off the vector registers.  NIL otherwise."
   (and (consp form) (symbolp (car form))
-       (eq (symbol-package (car form)) (find-package "COMMON-LISP"))
+       (eq (symbol-package (car form)) (%cl-package))
        (string= (symbol-name (car form)) "MOD")
        (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
        (let* ((x (cadr form)) (d (caddr form))
@@ -12513,7 +12548,7 @@
    and X provably a fixnum (as %MOD-POW2-REWRITE asks), else NIL: the width inference's view of
    %FLOOR-POW2-EXPANSION."
   (and (consp form) (symbolp (car form))
-       (eq (symbol-package (car form)) (find-package "COMMON-LISP"))
+       (eq (symbol-package (car form)) (%cl-package))
        (string= (symbol-name (car form)) "FLOOR")
        (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
        (let* ((x (cadr form)) (d (caddr form))
@@ -20208,7 +20243,7 @@
          (and n (>= (length n) 3) (string= n "DEF" :end1 3)
               (or (not *mvm-eval-runtime-p*)
                   (null (symbol-package head))
-                  (eq (symbol-package head) (find-package "COMMON-LISP")))))))
+                  (eq (symbol-package head) (%cl-package)))))))
 
 (defun %cfv-macroexpand (form)
   "One macroexpansion step of FORM for the FREE-VARIABLE walker, or NIL
@@ -30616,7 +30651,7 @@
    ZEROP does the same).  = and /= went through %CHECKED-EQ and the generic NUMERIC-EQUAL-P, a call in the
    middle of the scope: mill's convolutions ask (/= weight 0f0) of every tap at a padded edge."
   (and (consp form) (symbolp (car form)) (car form)
-       (eq (symbol-package (car form)) (find-package "COMMON-LISP"))
+       (eq (symbol-package (car form)) (%cl-package))
        (or (string= (symbol-name (car form)) "=") (string= (symbol-name (car form)) "/="))
        (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
        (let ((a (cadr form)) (b (caddr form)))
@@ -34196,7 +34231,7 @@
    whatever the parameters are bound to, so the inline LET's bindings, which this
    cannot see, do not matter.  Runtime compiles only, like the substitution."
   (let* ((k (and *mvm-eval-runtime-p* (consp form) (%inline-name-key (car form))))
-         (def (and k *inline-fn-defs* (assoc k *inline-fn-defs* :test (function string=)))))
+         (def (%inline-fn-def k)))
     (when (and def (listp (cdr form)) (= (length (cdr form)) (length (cadr def))))
       (let ((last (car (last (cddr def)))))
         (when (and (consp last) (symbolp (car last)) (name-eq (car last) "LOGAND")
@@ -40123,7 +40158,7 @@
                     ;; SET-<ACC> in the accessor's package (STRUCT-TEST-33/7).
                     (push `(defun ,(if (or conc-name (not *mvm-eval-runtime-p*) (not (symbolp slot))
                                            (null (symbol-package slot))
-                                           (eq (symbol-package slot) (find-package "COMMON-LISP")))
+                                           (eq (symbol-package slot) (%cl-package)))
                                        (%defstruct-intern setter-name)
                                        (intern setter-name (symbol-package slot)))
                                (obj val)

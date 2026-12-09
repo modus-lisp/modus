@@ -1566,6 +1566,29 @@
    scan per lookup.  Built from the alist on first use, so an older snapshot
    (alist only) gets one too.")
 
+;; A caller compiled before its callee existed links the callee's thunk under the
+;; name it read, "PKG::F", while a later DEFUN in a build-baked package is keyed
+;; BARE, "F" (%SYM-NAME-OR-HASH), and invalidates that key: the qualified thunk
+;; kept the first definition's native code cached for good (aarch64; x64's
+;; forward calls go through the bridge cache, bumped by *JIT-BRIDGE-GEN*).  So a
+;; redefinition of F also clears the thunks of the qualified names that fall
+;; back to it.
+(defvar *jit-fnaddr-thunk-aliases* nil
+  "EQUAL hash BARE-name -> the package-qualified names with a #'NAME thunk whose
+   %MVM-RUNTIME-FALLBACK-NAME is it.  Built from *JIT-FNADDR-THUNKS* on first use.")
+(defun %jit-fnaddr-thunk-note-alias (name)
+  (let ((bare (and (stringp name) (%mvm-runtime-fallback-name name))))
+    (when bare
+      (let ((old (gethash bare *jit-fnaddr-thunk-aliases*)))
+        (unless (member name old :test (function string=))
+          (setf (gethash bare *jit-fnaddr-thunk-aliases*) (cons name old)))))))
+(defun %jit-fnaddr-thunk-aliases-of (name)
+  "The qualified names with thunks that fall back to the bare NAME."
+  (when (and (stringp name) *jit-fnaddr-thunks*)
+    (when (null *jit-fnaddr-thunk-aliases*)
+      (setq *jit-fnaddr-thunk-aliases* (make-hash-table :test (function equal)))
+      (dolist (e *jit-fnaddr-thunks*) (%jit-fnaddr-thunk-note-alias (car e))))
+    (gethash name *jit-fnaddr-thunk-aliases*)))
 (defun %jit-fnaddr-thunk-entry (name)
   "NAME's (NAME . thunk-address) entry, or NIL."
   (when (and (stringp name) *jit-fnaddr-thunks*)
@@ -1930,6 +1953,11 @@
   (let ((h (%jit-fnaddr-thunk-entry name)))
     (when (and h (%jit-enabled-p))
       (setf (mem-ref (%jit-fnaddr-thunk-cache-slot (cdr h)) :u64) 0)))
+  ;; and the thunks of PKG::NAME linked while NAME was undefined (above)
+  (when (%jit-enabled-p)
+    (dolist (q (%jit-fnaddr-thunk-aliases-of name))
+      (let ((h (%jit-fnaddr-thunk-entry q)))
+        (when h (setf (mem-ref (%jit-fnaddr-thunk-cache-slot (cdr h)) :u64) 0)))))
   ;; x64 native callers reach a runtime DEFUN through its linkage stub: until
   ;; a native definition is installed (which retargets it again), resolve late.
   (when (not (eq *jit-target-arch* :aarch64))
@@ -2003,7 +2031,9 @@
                     (let ((e (cons name a)))
                       (setq *jit-fnaddr-thunks* (cons e *jit-fnaddr-thunks*))
                       (when *jit-fnaddr-thunk-index*
-                        (setf (gethash name *jit-fnaddr-thunk-index*) e)))
+                        (setf (gethash name *jit-fnaddr-thunk-index*) e))
+                      (when *jit-fnaddr-thunk-aliases*
+                        (%jit-fnaddr-thunk-note-alias name)))
                     a)))))))
 
 (defun %jit-reloc-calls (base relocs rt-table)

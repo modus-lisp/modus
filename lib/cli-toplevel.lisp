@@ -360,19 +360,40 @@
                   (when (and c (= (char-code c) #xFEFF)) (read-char in)))
     (t (c) nil)))
 
+(defun %cli-sbcl-exit (&key (code 0) abort timeout)
+  "SB-EXT:EXIT before the SBCL shims are in (net/sb-sys-shim.lisp has the same)."
+  timeout
+  (unless abort
+    (ignore-errors (finish-output *standard-output*))
+    (ignore-errors (finish-output *error-output*)))
+  (%cli-exit code))
+
+(defun %cli-sbcl-quit (&key (unix-status 0) recklessly-p)
+  "SB-EXT:QUIT, the pre-1.0.57 spelling of EXIT."
+  (unless recklessly-p
+    (ignore-errors (finish-output *standard-output*))
+    (ignore-errors (finish-output *error-output*)))
+  (%cli-exit unix-status))
+
 (defun %cli-user-exit-names ()
   "SBCL's CL-USER uses SB-EXT, so `(exit)' ends a session there; ours uses MODUS and CL, and
-   `(exit)' was an undefined function.  Import SB-EXT's EXIT and QUIT, not the package, whose
-   other names (GC, TIMEOUT, WORD ...) would collide with MODUS's.  A CL-USER that already has
-   its own EXIT or QUIT keeps it.  Done at startup: a toplevel form in a baked file does not
-   run in the saved image."
+   `(exit)' was an undefined function.  MODUS exports EXIT and QUIT, and the SB-EXT the shims
+   make (net/sb-sys-shim.lisp) re-exports these same symbols, so using both packages is no
+   conflict.  Not by asking for SB-EXT here: that lookup installs every deferred surface, and
+   did so at every start (1.7 s of an x64 one).  Done at startup: a toplevel form in a baked
+   file does not run in the saved image."
   (handler-case
-      (let ((u (find-package "COMMON-LISP-USER")) (e (find-package "SB-EXT")))
-        (when e
-          (dolist (n '("EXIT" "QUIT"))
-            (let ((s (find-symbol n e)))
-              (when (and s (not (nth-value 1 (find-symbol n u))))
-                (import s u))))))
+      (let ((m (find-package "MODUS")))
+        (when m
+          (dolist (e (list (cons "EXIT" (function %cli-sbcl-exit))
+                           (cons "QUIT" (function %cli-sbcl-quit))))
+            (let ((s (intern (car e) m)))
+              (unless (fboundp s)
+                (set-symbol-function s (cdr e))
+                (when (boundp (quote *symbol-function-table*))
+                  (puthash (concatenate (quote string) "MODUS::" (car e))
+                           *symbol-function-table* (cdr e))))
+              (export s m)))))
     (t (c) nil)))
 
 (declaim (overridable %cli-repl))

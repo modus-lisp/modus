@@ -3331,19 +3331,23 @@
       ;; The fresh array is a plain #x31 string: store the code words
       ;; directly (ASET dispatched on the array type per character).
       ;; (a 32-bit #x15 string in a narrow-strings build: a u32 a code)
-      (cond ((%prim-string32-p s)
-             (loop (when (>= i size) (return s))
-               (%c32-set s i ch)
-               (setq i (+ i 1))))
-            ;; a narrow string (*BASE-STRINGS-ONLY*): a checked byte store
-            ((%prim-base-string-p s)
-             (loop (when (>= i size) (return s))
-               (%base-string-set s i ch)
-               (setq i (+ i 1))))
-            (t
-             (loop (when (>= i size) (return s))
-               (%word-aset s i ch)
-               (setq i (+ i 1))))))))
+      ;; ONE element stored with the kind's own setter, then the filled span doubled by
+      ;; copying what is already there (log2 SIZE moves, each one BULK-MOVE on the
+      ;; native-bulk targets): an element loop was 8 ns a character on x64, and cortez
+      ;; makes a string the size of every source file it reads.
+      (when (> size 0)
+        (cond ((%prim-string32-p s) (%c32-set s 0 ch))
+              ;; a narrow string (*BASE-STRINGS-ONLY*): a checked byte store
+              ((%prim-base-string-p s) (%base-string-set s 0 ch))
+              (t (%word-aset s 0 ch)))
+        (let ((done 1))
+          (loop (when (>= done size) (return nil))
+            (let ((k (min done (- size done))))
+              (cond ((%prim-string32-p s) (%bulk-copy-u32 s done s 0 k))
+                    ((%prim-base-string-p s) (%bulk-copy-u8 s done s 0 k))
+                    (t (%bulk-copy s done s 0 k)))
+              (setq done (+ done k))))))
+      s)))
 
 
 ;;; Numeric

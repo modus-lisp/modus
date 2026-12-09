@@ -6332,15 +6332,15 @@
          (format t "~&;; ppcmac map: image #x10000 .. #x~X (~,1F MB), stack top #x~X, ~
                    heap #x10000000..~%"
                  image-end (/ image-end 1048576.0) stack-top)
-         ;; with its BSS (1 MB), below the native tier's code area at #x02C00000
-         (when (> (+ image-end #x100000) #x02C00000)
+         ;; with its BSS (1 MB), below the native tier's code area at #x02E00000
+         (when (> (+ image-end #x100000) #x02E00000)
            (error "ppcmac layout: the image and its BSS end past #x~X, the native ~
-                   tier's code area at #x02C00000." (+ image-end #x100000)))
+                   tier's code area at #x02E00000." (+ image-end #x100000)))
          ;; a net build carries the cooperative threads, whose stacks start at
-         ;; #x01E00000 (net/ppcmac-threads.lisp %CO-STACK-LOW): the image ends below
-         (when (and cl-user::*net-build-p* (> (+ image-end #x100000) #x01E00000))
+         ;; #x02200000 (net/ppcmac-threads.lisp %CO-STACK-LOW): the image ends below
+         (when (and cl-user::*net-build-p* (> (+ image-end #x100000) #x02200000))
            (error "ppcmac layout: the image and its BSS end past #x~X, the first ~
-                   thread stack at #x01E00000 (net/ppcmac-threads.lisp)."
+                   thread stack at #x02200000 (net/ppcmac-threads.lisp)."
                   (+ image-end #x100000))))
        ;; the first stage, beside the image: OUT.boot (boot-ppcmac.lisp)
        (let ((boot (concatenate 'string path ".boot"))

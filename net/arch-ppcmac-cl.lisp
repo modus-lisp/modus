@@ -12,7 +12,7 @@
 ;;;;   #x07310000..            the SSH connection block
 ;;;;   #x07380000..#x07416000  SSH-IPC (76800 words)
 ;;;; None of it is inside the image (#x10000..~#x1C20000), the native tier's area
-;;;; (#x02C00000..#x04000000), the kind maps' (#x04000000..#x04800000) or the
+;;;; (#x02E00000..#x04000000), the kind maps' (#x04000000..#x04800000) or the
 ;;;; payload (#x04800000..).
 
 (in-package :modus.board)

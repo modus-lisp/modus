@@ -221,10 +221,13 @@
     (let ((folded (+ (logand sum #xFFFF) (ash sum -16))))
       (logand (logxor folded #xFFFF) #xFFFF))))
 
-(defun ip-send (dst-ip proto payload-buf payload-len)
+(defun ip-send-frame (dst-ip proto pkt payload-len)
+  "Send PKT, a frame whose IP payload (PAYLOAD-LEN bytes) already sits at
+   offset 34: fill in the Ethernet and IP headers in place and hand it to the
+   NIC.  A builder that puts its header and data there directly copies the
+   packet once -- into the NIC's buffer."
   (let ((state (e1000-state-base))
-        (total-len (+ 20 payload-len))
-        (pkt (make-array (+ 34 payload-len))))   ; was 1514 slots for every ACK
+        (total-len (+ 20 payload-len)))
     ;; Ethernet header: gateway MAC as destination
     (dotimes (i 6) (aset pkt i (mem-ref (+ state #x28 i) :u8)))
     (dotimes (i 6) (aset pkt (+ 6 i) (mem-ref (+ state #x08 i) :u8)))
@@ -251,25 +254,33 @@
     (let ((csum (ip-checksum pkt 14 20)))
       (aset pkt 24 (logand (ash csum -8) #xFF))
       (aset pkt 25 (logand csum #xFF)))
-    ;; Copy payload
+    (modus.net:nic-send pkt (+ 14 total-len))))
+
+(defun ip-make-frame (payload-len)
+  "A frame for IP-SEND-FRAME, payload at 34, in octets: an untyped vector is
+   8 bytes a slot, 10 KB of garbage for every full-size packet."
+  (make-array (+ 34 payload-len) :element-type '(unsigned-byte 8) :initial-element 0))
+
+(defun ip-send (dst-ip proto payload-buf payload-len)
+  (let ((pkt (ip-make-frame payload-len)))
     (dotimes (i payload-len)
       (aset pkt (+ 34 i) (aref payload-buf i)))
-    (modus.net:nic-send pkt (+ 14 total-len))))
+    (ip-send-frame dst-ip proto pkt payload-len)))
 
 ;; ================================================================
 ;; UDP
 ;; ================================================================
 
 (defun udp-send (dst-ip dst-port src-port data len)
-  (let ((udp-len (+ 8 len))
-        (buf (make-array 1480)))
-    (buf-write-u16 buf 0 src-port)
-    (buf-write-u16 buf 2 dst-port)
-    (buf-write-u16 buf 4 udp-len)
-    (buf-write-u16 buf 6 0)
+  (let* ((udp-len (+ 8 len))
+         (pkt (ip-make-frame udp-len)))
+    (buf-write-u16 pkt 34 src-port)
+    (buf-write-u16 pkt 36 dst-port)
+    (buf-write-u16 pkt 38 udp-len)
+    (buf-write-u16 pkt 40 0)
     (dotimes (i len)
-      (aset buf (+ 8 i) (aref data i)))
-    (ip-send dst-ip 17 buf udp-len)))
+      (aset pkt (+ 42 i) (aref data i)))
+    (ip-send-frame dst-ip 17 pkt udp-len)))
 
 (defun udp-handle (buf ip-offset)
   (let ((state (e1000-state-base))

@@ -2497,26 +2497,164 @@
    entered with no count set are never checked (%ARITY-CENSUS-SKIP-P).
    Functions taking &REST (and so &KEY) check only their minimum.")
 
+(defparameter *cl-function-names*
+  '(
+    "*" "+" "-" "/" "/=" "1+" "1-" "<" "<=" "=" ">" ">=" "ABORT" "ABS" "ACONS"
+    "ACOS" "ACOSH" "ADD-METHOD" "ADJOIN" "ADJUST-ARRAY" "ADJUSTABLE-ARRAY-P"
+    "ALLOCATE-INSTANCE" "ALPHA-CHAR-P" "ALPHANUMERICP" "APPEND" "APPLY"
+    "APROPOS" "APROPOS-LIST" "AREF" "ARITHMETIC-ERROR-OPERANDS"
+    "ARITHMETIC-ERROR-OPERATION" "ARRAY-DIMENSION" "ARRAY-DIMENSIONS"
+    "ARRAY-DISPLACEMENT" "ARRAY-ELEMENT-TYPE" "ARRAY-HAS-FILL-POINTER-P"
+    "ARRAY-IN-BOUNDS-P" "ARRAY-RANK" "ARRAY-ROW-MAJOR-INDEX"
+    "ARRAY-TOTAL-SIZE" "ARRAYP" "ASH" "ASIN" "ASINH" "ASSOC" "ASSOC-IF"
+    "ASSOC-IF-NOT" "ATAN" "ATANH" "ATOM" "BIT" "BIT-AND" "BIT-ANDC1"
+    "BIT-ANDC2" "BIT-EQV" "BIT-IOR" "BIT-NAND" "BIT-NOR" "BIT-NOT" "BIT-ORC1"
+    "BIT-ORC2" "BIT-VECTOR-P" "BIT-XOR" "BOOLE" "BOTH-CASE-P" "BOUNDP" "BREAK"
+    "BROADCAST-STREAM-STREAMS" "BUTLAST" "BYTE" "BYTE-POSITION" "BYTE-SIZE"
+    "CAAAAR" "CAAADR" "CAAAR" "CAADAR" "CAADDR" "CAADR" "CAAR" "CADAAR"
+    "CADADR" "CADAR" "CADDAR" "CADDDR" "CADDR" "CADR" "CAR" "CDAAAR" "CDAADR"
+    "CDAAR" "CDADAR" "CDADDR" "CDADR" "CDAR" "CDDAAR" "CDDADR" "CDDAR"
+    "CDDDAR" "CDDDDR" "CDDDR" "CDDR" "CDR" "CEILING" "CELL-ERROR-NAME"
+    "CERROR" "CHANGE-CLASS" "CHAR" "CHAR-CODE" "CHAR-DOWNCASE" "CHAR-EQUAL"
+    "CHAR-GREATERP" "CHAR-INT" "CHAR-LESSP" "CHAR-NAME" "CHAR-NOT-EQUAL"
+    "CHAR-NOT-GREATERP" "CHAR-NOT-LESSP" "CHAR-UPCASE" "CHAR/=" "CHAR<"
+    "CHAR<=" "CHAR=" "CHAR>" "CHAR>=" "CHARACTER" "CHARACTERP" "CIS"
+    "CLASS-NAME" "CLASS-OF" "CLEAR-INPUT" "CLEAR-OUTPUT" "CLOSE" "CLRHASH"
+    "CODE-CHAR" "COERCE" "COMPILE" "COMPILE-FILE" "COMPILE-FILE-PATHNAME"
+    "COMPILED-FUNCTION-P" "COMPILER-MACRO-FUNCTION" "COMPLEMENT" "COMPLEX"
+    "COMPLEXP" "COMPUTE-APPLICABLE-METHODS" "COMPUTE-RESTARTS" "CONCATENATE"
+    "CONCATENATED-STREAM-STREAMS" "CONJUGATE" "CONS" "CONSP" "CONSTANTLY"
+    "CONSTANTP" "CONTINUE" "COPY-ALIST" "COPY-LIST" "COPY-PPRINT-DISPATCH"
+    "COPY-READTABLE" "COPY-SEQ" "COPY-STRUCTURE" "COPY-SYMBOL" "COPY-TREE"
+    "COS" "COSH" "COUNT" "COUNT-IF" "COUNT-IF-NOT" "DECODE-FLOAT"
+    "DECODE-UNIVERSAL-TIME" "DELETE" "DELETE-DUPLICATES" "DELETE-FILE"
+    "DELETE-IF" "DELETE-IF-NOT" "DELETE-PACKAGE" "DENOMINATOR" "DEPOSIT-FIELD"
+    "DESCRIBE" "DESCRIBE-OBJECT" "DIGIT-CHAR" "DIGIT-CHAR-P" "DIRECTORY"
+    "DIRECTORY-NAMESTRING" "DISASSEMBLE" "DOCUMENTATION" "DPB" "DRIBBLE"
+    "ECHO-STREAM-INPUT-STREAM" "ECHO-STREAM-OUTPUT-STREAM" "ED" "EIGHTH" "ELT"
+    "ENCODE-UNIVERSAL-TIME" "ENDP" "ENOUGH-NAMESTRING"
+    "ENSURE-DIRECTORIES-EXIST" "ENSURE-GENERIC-FUNCTION" "EQ" "EQL" "EQUAL"
+    "EQUALP" "ERROR" "EVAL" "EVENP" "EVERY" "EXP" "EXPORT" "EXPT" "FBOUNDP"
+    "FCEILING" "FDEFINITION" "FFLOOR" "FIFTH" "FILE-AUTHOR"
+    "FILE-ERROR-PATHNAME" "FILE-LENGTH" "FILE-NAMESTRING" "FILE-POSITION"
+    "FILE-STRING-LENGTH" "FILE-WRITE-DATE" "FILL" "FILL-POINTER" "FIND"
+    "FIND-ALL-SYMBOLS" "FIND-CLASS" "FIND-IF" "FIND-IF-NOT" "FIND-METHOD"
+    "FIND-PACKAGE" "FIND-RESTART" "FIND-SYMBOL" "FINISH-OUTPUT" "FIRST"
+    "FLOAT" "FLOAT-DIGITS" "FLOAT-PRECISION" "FLOAT-RADIX" "FLOAT-SIGN"
+    "FLOATP" "FLOOR" "FMAKUNBOUND" "FORCE-OUTPUT" "FORMAT" "FOURTH"
+    "FRESH-LINE" "FROUND" "FTRUNCATE" "FUNCALL" "FUNCTION-KEYWORDS"
+    "FUNCTION-LAMBDA-EXPRESSION" "FUNCTIONP" "GCD" "GENSYM" "GENTEMP" "GET"
+    "GET-DECODED-TIME" "GET-DISPATCH-MACRO-CHARACTER" "GET-INTERNAL-REAL-TIME"
+    "GET-INTERNAL-RUN-TIME" "GET-MACRO-CHARACTER" "GET-OUTPUT-STREAM-STRING"
+    "GET-PROPERTIES" "GET-SETF-EXPANSION" "GET-UNIVERSAL-TIME" "GETF"
+    "GETHASH" "GRAPHIC-CHAR-P" "HASH-TABLE-COUNT" "HASH-TABLE-P"
+    "HASH-TABLE-REHASH-SIZE" "HASH-TABLE-REHASH-THRESHOLD" "HASH-TABLE-SIZE"
+    "HASH-TABLE-TEST" "HOST-NAMESTRING" "IDENTITY" "IMAGPART" "IMPORT"
+    "INITIALIZE-INSTANCE" "INPUT-STREAM-P" "INSPECT" "INTEGER-DECODE-FLOAT"
+    "INTEGER-LENGTH" "INTEGERP" "INTERACTIVE-STREAM-P" "INTERN" "INTERSECTION"
+    "INVALID-METHOD-ERROR" "INVOKE-DEBUGGER" "INVOKE-RESTART"
+    "INVOKE-RESTART-INTERACTIVELY" "ISQRT" "KEYWORDP" "LAST" "LCM" "LDB"
+    "LDB-TEST" "LDIFF" "LENGTH" "LISP-IMPLEMENTATION-TYPE"
+    "LISP-IMPLEMENTATION-VERSION" "LIST" "LIST*" "LIST-ALL-PACKAGES"
+    "LIST-LENGTH" "LISTEN" "LISTP" "LOAD" "LOAD-LOGICAL-PATHNAME-TRANSLATIONS"
+    "LOG" "LOGAND" "LOGANDC1" "LOGANDC2" "LOGBITP" "LOGCOUNT" "LOGEQV"
+    "LOGICAL-PATHNAME" "LOGICAL-PATHNAME-TRANSLATIONS" "LOGIOR" "LOGNAND"
+    "LOGNOR" "LOGNOT" "LOGORC1" "LOGORC2" "LOGTEST" "LOGXOR" "LONG-SITE-NAME"
+    "LOWER-CASE-P" "MACHINE-INSTANCE" "MACHINE-TYPE" "MACHINE-VERSION"
+    "MACRO-FUNCTION" "MACROEXPAND" "MACROEXPAND-1" "MAKE-ARRAY"
+    "MAKE-BROADCAST-STREAM" "MAKE-CONCATENATED-STREAM" "MAKE-CONDITION"
+    "MAKE-DISPATCH-MACRO-CHARACTER" "MAKE-ECHO-STREAM" "MAKE-HASH-TABLE"
+    "MAKE-INSTANCE" "MAKE-INSTANCES-OBSOLETE" "MAKE-LIST" "MAKE-LOAD-FORM"
+    "MAKE-LOAD-FORM-SAVING-SLOTS" "MAKE-PACKAGE" "MAKE-PATHNAME"
+    "MAKE-RANDOM-STATE" "MAKE-SEQUENCE" "MAKE-STRING"
+    "MAKE-STRING-INPUT-STREAM" "MAKE-STRING-OUTPUT-STREAM" "MAKE-SYMBOL"
+    "MAKE-SYNONYM-STREAM" "MAKE-TWO-WAY-STREAM" "MAKUNBOUND" "MAP" "MAP-INTO"
+    "MAPC" "MAPCAN" "MAPCAR" "MAPCON" "MAPHASH" "MAPL" "MAPLIST" "MASK-FIELD"
+    "MAX" "MEMBER" "MEMBER-IF" "MEMBER-IF-NOT" "MERGE" "MERGE-PATHNAMES"
+    "METHOD-COMBINATION-ERROR" "METHOD-QUALIFIERS" "MIN" "MINUSP" "MISMATCH"
+    "MOD" "MUFFLE-WARNING" "NAME-CHAR" "NAMESTRING" "NBUTLAST" "NCONC"
+    "NINTERSECTION" "NINTH" "NO-APPLICABLE-METHOD" "NO-NEXT-METHOD" "NOT"
+    "NOTANY" "NOTEVERY" "NRECONC" "NREVERSE" "NSET-DIFFERENCE"
+    "NSET-EXCLUSIVE-OR" "NSTRING-CAPITALIZE" "NSTRING-DOWNCASE"
+    "NSTRING-UPCASE" "NSUBLIS" "NSUBST" "NSUBST-IF" "NSUBST-IF-NOT"
+    "NSUBSTITUTE" "NSUBSTITUTE-IF" "NSUBSTITUTE-IF-NOT" "NTH" "NTHCDR" "NULL"
+    "NUMBERP" "NUMERATOR" "NUNION" "ODDP" "OPEN" "OPEN-STREAM-P"
+    "OUTPUT-STREAM-P" "PACKAGE-ERROR-PACKAGE" "PACKAGE-NAME"
+    "PACKAGE-NICKNAMES" "PACKAGE-SHADOWING-SYMBOLS" "PACKAGE-USE-LIST"
+    "PACKAGE-USED-BY-LIST" "PACKAGEP" "PAIRLIS" "PARSE-INTEGER"
+    "PARSE-NAMESTRING" "PATHNAME" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY"
+    "PATHNAME-HOST" "PATHNAME-MATCH-P" "PATHNAME-NAME" "PATHNAME-TYPE"
+    "PATHNAME-VERSION" "PATHNAMEP" "PEEK-CHAR" "PHASE" "PLUSP" "POSITION"
+    "POSITION-IF" "POSITION-IF-NOT" "PPRINT" "PPRINT-DISPATCH" "PPRINT-FILL"
+    "PPRINT-INDENT" "PPRINT-LINEAR" "PPRINT-NEWLINE" "PPRINT-TAB"
+    "PPRINT-TABULAR" "PRIN1" "PRIN1-TO-STRING" "PRINC" "PRINC-TO-STRING"
+    "PRINT" "PRINT-NOT-READABLE-OBJECT" "PRINT-OBJECT" "PROBE-FILE" "PROCLAIM"
+    "PROVIDE" "RANDOM" "RANDOM-STATE-P" "RASSOC" "RASSOC-IF" "RASSOC-IF-NOT"
+    "RATIONAL" "RATIONALIZE" "RATIONALP" "READ" "READ-BYTE" "READ-CHAR"
+    "READ-CHAR-NO-HANG" "READ-DELIMITED-LIST" "READ-FROM-STRING" "READ-LINE"
+    "READ-PRESERVING-WHITESPACE" "READ-SEQUENCE" "READTABLE-CASE" "READTABLEP"
+    "REALP" "REALPART" "REDUCE" "REINITIALIZE-INSTANCE" "REM" "REMHASH"
+    "REMOVE" "REMOVE-DUPLICATES" "REMOVE-IF" "REMOVE-IF-NOT" "REMOVE-METHOD"
+    "REMPROP" "RENAME-FILE" "RENAME-PACKAGE" "REPLACE" "REQUIRE" "REST"
+    "RESTART-NAME" "REVAPPEND" "REVERSE" "ROOM" "ROUND" "ROW-MAJOR-AREF"
+    "RPLACA" "RPLACD" "SBIT" "SCALE-FLOAT" "SCHAR" "SEARCH" "SECOND" "SET"
+    "SET-DIFFERENCE" "SET-DISPATCH-MACRO-CHARACTER" "SET-EXCLUSIVE-OR"
+    "SET-MACRO-CHARACTER" "SET-PPRINT-DISPATCH" "SET-SYNTAX-FROM-CHAR"
+    "SEVENTH" "SHADOW" "SHADOWING-IMPORT" "SHARED-INITIALIZE"
+    "SHORT-SITE-NAME" "SIGNAL" "SIGNUM" "SIMPLE-BIT-VECTOR-P"
+    "SIMPLE-CONDITION-FORMAT-ARGUMENTS" "SIMPLE-CONDITION-FORMAT-CONTROL"
+    "SIMPLE-STRING-P" "SIMPLE-VECTOR-P" "SIN" "SINH" "SIXTH" "SLEEP"
+    "SLOT-BOUNDP" "SLOT-EXISTS-P" "SLOT-MAKUNBOUND" "SLOT-MISSING"
+    "SLOT-UNBOUND" "SLOT-VALUE" "SOFTWARE-TYPE" "SOFTWARE-VERSION" "SOME"
+    "SORT" "SPECIAL-OPERATOR-P" "SQRT" "STABLE-SORT" "STANDARD-CHAR-P"
+    "STORE-VALUE" "STREAM-ELEMENT-TYPE" "STREAM-ERROR-STREAM"
+    "STREAM-EXTERNAL-FORMAT" "STREAMP" "STRING" "STRING-CAPITALIZE"
+    "STRING-DOWNCASE" "STRING-EQUAL" "STRING-GREATERP" "STRING-LEFT-TRIM"
+    "STRING-LESSP" "STRING-NOT-EQUAL" "STRING-NOT-GREATERP" "STRING-NOT-LESSP"
+    "STRING-RIGHT-TRIM" "STRING-TRIM" "STRING-UPCASE" "STRING/=" "STRING<"
+    "STRING<=" "STRING=" "STRING>" "STRING>=" "STRINGP" "SUBLIS" "SUBSEQ"
+    "SUBSETP" "SUBST" "SUBST-IF" "SUBST-IF-NOT" "SUBSTITUTE" "SUBSTITUTE-IF"
+    "SUBSTITUTE-IF-NOT" "SUBTYPEP" "SVREF" "SXHASH" "SYMBOL-FUNCTION"
+    "SYMBOL-NAME" "SYMBOL-PACKAGE" "SYMBOL-PLIST" "SYMBOL-VALUE" "SYMBOLP"
+    "SYNONYM-STREAM-SYMBOL" "TAILP" "TAN" "TANH" "TENTH" "TERPRI" "THIRD"
+    "TRANSLATE-LOGICAL-PATHNAME" "TRANSLATE-PATHNAME" "TREE-EQUAL" "TRUENAME"
+    "TRUNCATE" "TWO-WAY-STREAM-INPUT-STREAM" "TWO-WAY-STREAM-OUTPUT-STREAM"
+    "TYPE-ERROR-DATUM" "TYPE-ERROR-EXPECTED-TYPE" "TYPE-OF" "TYPEP"
+    "UNBOUND-SLOT-INSTANCE" "UNEXPORT" "UNINTERN" "UNION" "UNREAD-CHAR"
+    "UNUSE-PACKAGE" "UPDATE-INSTANCE-FOR-DIFFERENT-CLASS"
+    "UPDATE-INSTANCE-FOR-REDEFINED-CLASS" "UPGRADED-ARRAY-ELEMENT-TYPE"
+    "UPGRADED-COMPLEX-PART-TYPE" "UPPER-CASE-P" "USE-PACKAGE" "USE-VALUE"
+    "USER-HOMEDIR-PATHNAME" "VALUES" "VALUES-LIST" "VECTOR" "VECTOR-POP"
+    "VECTOR-PUSH" "VECTOR-PUSH-EXTEND" "VECTORP" "WARN" "WILD-PATHNAME-P"
+    "WRITE" "WRITE-BYTE" "WRITE-CHAR" "WRITE-LINE" "WRITE-SEQUENCE"
+    "WRITE-STRING" "WRITE-TO-STRING" "Y-OR-N-P" "YES-OR-NO-P" "ZEROP")
+  "The COMMON-LISP external symbols that name ordinary functions -- FBOUNDP,
+   neither a special operator nor a macro -- less CALL-METHOD,
+   CALL-NEXT-METHOD, MAKE-METHOD and NEXT-METHOD-P, which CLHS makes local to
+   a method body.  DATA, not a query of the host: it is SBCL's own answer,
+   which the self-hosted compiler cannot give (Modus has IN-PACKAGE fbound
+   where SBCL has a macro, for one), and the two compilers must emit the same
+   image (the DDC checks).  Regenerate from SBCL if CL's functions ever
+   change.")
+
+(defvar *cl-function-name-table* nil
+  "*CL-FUNCTION-NAMES* as an EQUAL hash table, built on first use.")
+
 (defun %image-cl-function-name-p (name)
   "Whether NAME (a symbol or string, possibly PKG::-qualified) names a
-   COMMON-LISP external function, or one of the #'EQ / #'EQL / #'EQUAL
-   wrappers."
+   COMMON-LISP external function (in *CL-FUNCTION-NAMES*, the same on every
+   host), or one of the #'EQ / #'EQL / #'EQUAL wrappers."
   (let* ((key (if (stringp name) name (symbol-name name)))
          (c (search "::" key :from-end t))
          (bare (if c (subseq key (+ c 2)) key)))
     (cond ((member (string-upcase bare) '("%EQ-FN" "%EQL-FN" "%EQUAL-FN") :test #'string=)
            t)
-          ;; Local to a method body by CLHS, never global functions -- but the
-          ;; host decides by its own FBOUNDP / MACRO-FUNCTION, and Modus has
-          ;; them fbound where SBCL does not: answered here, the self-hosted
-          ;; compiler emits the same image as SBCL (the DDC checks).
-          ((member (string-upcase bare) '("CALL-METHOD" "CALL-NEXT-METHOD" "MAKE-METHOD")
-                   :test #'string=)
-           nil)
           (t
-           (multiple-value-bind (sym status) (find-symbol (string-upcase bare) "COMMON-LISP")
-             (and sym (eq status :external) (fboundp sym)
-                  (not (special-operator-p sym)) (not (macro-function sym))))))))
+           (let ((table (or *cl-function-name-table*
+                            (let ((h (make-hash-table :test 'equal)))
+                              (dolist (n *cl-function-names*) (setf (gethash n h) t))
+                              (setq *cl-function-name-table* h)))))
+             (values (gethash (string-upcase bare) table)))))))
 
 (defvar *native-entry-names* nil
   "Upcased names of the functions whose raw address the module being
@@ -2525,15 +2663,17 @@
    before it compiles, so the build finds them itself.")
 
 (defun %collect-fn-addr-names (forms)
-  "Every symbol named by a (FN-ADDR SYMBOL) anywhere in FORMS, upcased."
+  "Every symbol named by a (FN-ADDR SYMBOL) form anywhere in FORMS, upcased:
+   FN-ADDR as a list's operator only, so (EMIT-IR :FN-ADDR DEST ...) in the
+   compiler's own source names nothing."
   (let ((out nil))
     (labels ((walk (x)
+               (when (and (consp x) (symbolp (car x)) (car x)
+                          (string= (symbol-name (car x)) "FN-ADDR")
+                          (consp (cdr x)) (symbolp (cadr x)) (cadr x))
+                 (pushnew (string-upcase (symbol-name (cadr x))) out :test #'string=))
                (loop while (consp x)
-                     do (let ((a (car x)))
-                          (when (and (symbolp a) (string= (symbol-name a) "FN-ADDR")
-                                     (consp (cdr x)) (symbolp (cadr x)) (cadr x))
-                            (pushnew (string-upcase (symbol-name (cadr x))) out :test #'string=))
-                          (when (consp a) (walk a)))
+                     do (when (consp (car x)) (walk (car x)))
                         (setq x (cdr x)))))
       (walk forms))
     out))
@@ -2563,34 +2703,160 @@
   (let ((level (%body-safety body)))
     (or (null level) (>= level 1))))
 
+(defparameter *cl-fixed-max-args*
+  '(
+    ("1+" . 1) ("1-" . 1) ("ABORT" . 1) ("ABS" . 1) ("ACONS" . 3) ("ACOS" . 1)
+    ("ACOSH" . 1) ("ADJUSTABLE-ARRAY-P" . 1) ("ALPHA-CHAR-P" . 1)
+    ("ALPHANUMERICP" . 1) ("APROPOS" . 3) ("APROPOS-LIST" . 3)
+    ("ARITHMETIC-ERROR-OPERANDS" . 1) ("ARITHMETIC-ERROR-OPERATION" . 1)
+    ("ARRAY-DIMENSION" . 2) ("ARRAY-DIMENSIONS" . 1)
+    ("ARRAY-DISPLACEMENT" . 1) ("ARRAY-ELEMENT-TYPE" . 1)
+    ("ARRAY-HAS-FILL-POINTER-P" . 1) ("ARRAY-RANK" . 1)
+    ("ARRAY-TOTAL-SIZE" . 1) ("ARRAYP" . 1) ("ASH" . 2) ("ASIN" . 1)
+    ("ASINH" . 1) ("ATAN" . 2) ("ATANH" . 1) ("ATOM" . 1) ("BIT-AND" . 3)
+    ("BIT-ANDC1" . 3) ("BIT-ANDC2" . 3) ("BIT-EQV" . 3) ("BIT-IOR" . 3)
+    ("BIT-NAND" . 3) ("BIT-NOR" . 3) ("BIT-NOT" . 2) ("BIT-ORC1" . 3)
+    ("BIT-ORC2" . 3) ("BIT-VECTOR-P" . 1) ("BIT-XOR" . 3) ("BOOLE" . 3)
+    ("BOTH-CASE-P" . 1) ("BOUNDP" . 1) ("BROADCAST-STREAM-STREAMS" . 1)
+    ("BUTLAST" . 2) ("BYTE" . 2) ("BYTE-POSITION" . 1) ("BYTE-SIZE" . 1)
+    ("CAAAAR" . 1) ("CAAADR" . 1) ("CAAAR" . 1) ("CAADAR" . 1) ("CAADDR" . 1)
+    ("CAADR" . 1) ("CAAR" . 1) ("CADAAR" . 1) ("CADADR" . 1) ("CADAR" . 1)
+    ("CADDAR" . 1) ("CADDDR" . 1) ("CADDR" . 1) ("CADR" . 1) ("CAR" . 1)
+    ("CDAAAR" . 1) ("CDAADR" . 1) ("CDAAR" . 1) ("CDADAR" . 1) ("CDADDR" . 1)
+    ("CDADR" . 1) ("CDAR" . 1) ("CDDAAR" . 1) ("CDDADR" . 1) ("CDDAR" . 1)
+    ("CDDDAR" . 1) ("CDDDDR" . 1) ("CDDDR" . 1) ("CDDR" . 1) ("CDR" . 1)
+    ("CEILING" . 2) ("CELL-ERROR-NAME" . 1) ("CHAR" . 2) ("CHAR-CODE" . 1)
+    ("CHAR-DOWNCASE" . 1) ("CHAR-INT" . 1) ("CHAR-NAME" . 1)
+    ("CHAR-UPCASE" . 1) ("CHARACTER" . 1) ("CHARACTERP" . 1) ("CIS" . 1)
+    ("CLASS-OF" . 1) ("CLEAR-INPUT" . 1) ("CLEAR-OUTPUT" . 1) ("CLRHASH" . 1)
+    ("CODE-CHAR" . 1) ("COERCE" . 2) ("COMPILE" . 2)
+    ("COMPILED-FUNCTION-P" . 1) ("COMPILER-MACRO-FUNCTION" . 2)
+    ("COMPLEMENT" . 1) ("COMPLEX" . 2) ("COMPLEXP" . 1)
+    ("COMPUTE-RESTARTS" . 1) ("CONCATENATED-STREAM-STREAMS" . 1)
+    ("CONJUGATE" . 1) ("CONS" . 2) ("CONSP" . 1) ("CONSTANTLY" . 1)
+    ("CONSTANTP" . 2) ("CONTINUE" . 1) ("COPY-ALIST" . 1) ("COPY-LIST" . 1)
+    ("COPY-PPRINT-DISPATCH" . 1) ("COPY-READTABLE" . 2) ("COPY-SEQ" . 1)
+    ("COPY-STRUCTURE" . 1) ("COPY-SYMBOL" . 2) ("COPY-TREE" . 1) ("COS" . 1)
+    ("COSH" . 1) ("DECODE-FLOAT" . 1) ("DECODE-UNIVERSAL-TIME" . 2)
+    ("DELETE-FILE" . 1) ("DELETE-PACKAGE" . 1) ("DENOMINATOR" . 1)
+    ("DEPOSIT-FIELD" . 3) ("DESCRIBE" . 2) ("DIGIT-CHAR" . 2)
+    ("DIGIT-CHAR-P" . 2) ("DIRECTORY-NAMESTRING" . 1) ("DPB" . 3)
+    ("ECHO-STREAM-INPUT-STREAM" . 1) ("ECHO-STREAM-OUTPUT-STREAM" . 1)
+    ("ED" . 1) ("EIGHTH" . 1) ("ELT" . 2) ("ENCODE-UNIVERSAL-TIME" . 7)
+    ("ENDP" . 1) ("ENOUGH-NAMESTRING" . 2) ("EQ" . 2) ("EQL" . 2)
+    ("EQUAL" . 2) ("EQUALP" . 2) ("EVAL" . 1) ("EVENP" . 1) ("EXP" . 1)
+    ("EXPORT" . 2) ("EXPT" . 2) ("FBOUNDP" . 1) ("FCEILING" . 2)
+    ("FDEFINITION" . 1) ("FFLOOR" . 2) ("FIFTH" . 1) ("FILE-AUTHOR" . 1)
+    ("FILE-ERROR-PATHNAME" . 1) ("FILE-LENGTH" . 1) ("FILE-NAMESTRING" . 1)
+    ("FILE-POSITION" . 2) ("FILE-STRING-LENGTH" . 2) ("FILE-WRITE-DATE" . 1)
+    ("FILL-POINTER" . 1) ("FIND-ALL-SYMBOLS" . 1) ("FIND-CLASS" . 3)
+    ("FIND-PACKAGE" . 1) ("FIND-RESTART" . 2) ("FIND-SYMBOL" . 2)
+    ("FINISH-OUTPUT" . 1) ("FIRST" . 1) ("FLOAT" . 2) ("FLOAT-DIGITS" . 1)
+    ("FLOAT-PRECISION" . 1) ("FLOAT-RADIX" . 1) ("FLOAT-SIGN" . 2)
+    ("FLOATP" . 1) ("FLOOR" . 2) ("FMAKUNBOUND" . 1) ("FORCE-OUTPUT" . 1)
+    ("FOURTH" . 1) ("FRESH-LINE" . 1) ("FROUND" . 2) ("FTRUNCATE" . 2)
+    ("FUNCTION-LAMBDA-EXPRESSION" . 1) ("FUNCTIONP" . 1) ("GENSYM" . 1)
+    ("GENTEMP" . 2) ("GET" . 3) ("GET-DECODED-TIME" . 0)
+    ("GET-DISPATCH-MACRO-CHARACTER" . 3) ("GET-INTERNAL-REAL-TIME" . 0)
+    ("GET-INTERNAL-RUN-TIME" . 0) ("GET-MACRO-CHARACTER" . 2)
+    ("GET-OUTPUT-STREAM-STRING" . 1) ("GET-PROPERTIES" . 2)
+    ("GET-SETF-EXPANSION" . 2) ("GET-UNIVERSAL-TIME" . 0) ("GETF" . 3)
+    ("GETHASH" . 3) ("GRAPHIC-CHAR-P" . 1) ("HASH-TABLE-COUNT" . 1)
+    ("HASH-TABLE-P" . 1) ("HASH-TABLE-REHASH-SIZE" . 1)
+    ("HASH-TABLE-REHASH-THRESHOLD" . 1) ("HASH-TABLE-SIZE" . 1)
+    ("HASH-TABLE-TEST" . 1) ("HOST-NAMESTRING" . 1) ("IDENTITY" . 1)
+    ("IMAGPART" . 1) ("IMPORT" . 2) ("INSPECT" . 1)
+    ("INTEGER-DECODE-FLOAT" . 1) ("INTEGER-LENGTH" . 1) ("INTEGERP" . 1)
+    ("INTERN" . 2) ("INVOKE-DEBUGGER" . 1)
+    ("INVOKE-RESTART-INTERACTIVELY" . 1) ("ISQRT" . 1) ("KEYWORDP" . 1)
+    ("LAST" . 2) ("LDB" . 2) ("LDB-TEST" . 2) ("LDIFF" . 2) ("LENGTH" . 1)
+    ("LISP-IMPLEMENTATION-TYPE" . 0) ("LISP-IMPLEMENTATION-VERSION" . 0)
+    ("LIST-ALL-PACKAGES" . 0) ("LIST-LENGTH" . 1) ("LISTEN" . 1) ("LISTP" . 1)
+    ("LOAD-LOGICAL-PATHNAME-TRANSLATIONS" . 1) ("LOG" . 2) ("LOGANDC1" . 2)
+    ("LOGANDC2" . 2) ("LOGBITP" . 2) ("LOGCOUNT" . 1) ("LOGICAL-PATHNAME" . 1)
+    ("LOGICAL-PATHNAME-TRANSLATIONS" . 1) ("LOGNAND" . 2) ("LOGNOR" . 2)
+    ("LOGNOT" . 1) ("LOGORC1" . 2) ("LOGORC2" . 2) ("LOGTEST" . 2)
+    ("LONG-SITE-NAME" . 0) ("LOWER-CASE-P" . 1) ("MACHINE-INSTANCE" . 0)
+    ("MACHINE-TYPE" . 0) ("MACHINE-VERSION" . 0) ("MACRO-FUNCTION" . 2)
+    ("MACROEXPAND" . 2) ("MACROEXPAND-1" . 2)
+    ("MAKE-DISPATCH-MACRO-CHARACTER" . 3) ("MAKE-ECHO-STREAM" . 2)
+    ("MAKE-RANDOM-STATE" . 1) ("MAKE-STRING-INPUT-STREAM" . 3)
+    ("MAKE-SYMBOL" . 1) ("MAKE-SYNONYM-STREAM" . 1)
+    ("MAKE-TWO-WAY-STREAM" . 2) ("MAKUNBOUND" . 1) ("MAPHASH" . 2)
+    ("MASK-FIELD" . 2) ("MERGE-PATHNAMES" . 3) ("MINUSP" . 1) ("MOD" . 2)
+    ("MUFFLE-WARNING" . 1) ("NAME-CHAR" . 1) ("NAMESTRING" . 1)
+    ("NBUTLAST" . 2) ("NINTH" . 1) ("NOT" . 1) ("NRECONC" . 2)
+    ("NREVERSE" . 1) ("NTH" . 2) ("NTHCDR" . 2) ("NULL" . 1) ("NUMBERP" . 1)
+    ("NUMERATOR" . 1) ("ODDP" . 1) ("PACKAGE-ERROR-PACKAGE" . 1)
+    ("PACKAGE-NAME" . 1) ("PACKAGE-NICKNAMES" . 1)
+    ("PACKAGE-SHADOWING-SYMBOLS" . 1) ("PACKAGE-USE-LIST" . 1)
+    ("PACKAGE-USED-BY-LIST" . 1) ("PACKAGEP" . 1) ("PAIRLIS" . 3)
+    ("PATHNAME" . 1) ("PATHNAME-MATCH-P" . 2) ("PATHNAME-VERSION" . 1)
+    ("PATHNAMEP" . 1) ("PEEK-CHAR" . 5) ("PHASE" . 1) ("PLUSP" . 1)
+    ("PPRINT" . 2) ("PPRINT-DISPATCH" . 2) ("PPRINT-FILL" . 4)
+    ("PPRINT-INDENT" . 3) ("PPRINT-LINEAR" . 4) ("PPRINT-NEWLINE" . 2)
+    ("PPRINT-TAB" . 4) ("PPRINT-TABULAR" . 5) ("PRIN1" . 2)
+    ("PRIN1-TO-STRING" . 1) ("PRINC" . 2) ("PRINC-TO-STRING" . 1)
+    ("PRINT" . 2) ("PRINT-NOT-READABLE-OBJECT" . 1) ("PROBE-FILE" . 1)
+    ("PROCLAIM" . 1) ("PROVIDE" . 1) ("RANDOM" . 2) ("RANDOM-STATE-P" . 1)
+    ("RATIONAL" . 1) ("RATIONALIZE" . 1) ("RATIONALP" . 1) ("READ" . 4)
+    ("READ-BYTE" . 3) ("READ-CHAR" . 4) ("READ-CHAR-NO-HANG" . 4)
+    ("READ-DELIMITED-LIST" . 3) ("READ-LINE" . 4)
+    ("READ-PRESERVING-WHITESPACE" . 4) ("READTABLE-CASE" . 1)
+    ("READTABLEP" . 1) ("REALP" . 1) ("REALPART" . 1) ("REM" . 2)
+    ("REMHASH" . 2) ("REMPROP" . 2) ("RENAME-FILE" . 2) ("RENAME-PACKAGE" . 3)
+    ("REQUIRE" . 2) ("REST" . 1) ("RESTART-NAME" . 1) ("REVAPPEND" . 2)
+    ("REVERSE" . 1) ("ROOM" . 1) ("ROUND" . 2) ("ROW-MAJOR-AREF" . 2)
+    ("RPLACA" . 2) ("RPLACD" . 2) ("SCALE-FLOAT" . 2) ("SCHAR" . 2)
+    ("SECOND" . 1) ("SET" . 2) ("SET-DISPATCH-MACRO-CHARACTER" . 4)
+    ("SET-MACRO-CHARACTER" . 4) ("SET-PPRINT-DISPATCH" . 4)
+    ("SET-SYNTAX-FROM-CHAR" . 4) ("SEVENTH" . 1) ("SHADOW" . 2)
+    ("SHADOWING-IMPORT" . 2) ("SHORT-SITE-NAME" . 0) ("SIGNUM" . 1)
+    ("SIMPLE-BIT-VECTOR-P" . 1) ("SIMPLE-CONDITION-FORMAT-ARGUMENTS" . 1)
+    ("SIMPLE-CONDITION-FORMAT-CONTROL" . 1) ("SIMPLE-STRING-P" . 1)
+    ("SIMPLE-VECTOR-P" . 1) ("SIN" . 1) ("SINH" . 1) ("SIXTH" . 1)
+    ("SLEEP" . 1) ("SLOT-BOUNDP" . 2) ("SLOT-EXISTS-P" . 2)
+    ("SLOT-MAKUNBOUND" . 2) ("SLOT-VALUE" . 2) ("SOFTWARE-TYPE" . 0)
+    ("SOFTWARE-VERSION" . 0) ("SPECIAL-OPERATOR-P" . 1) ("SQRT" . 1)
+    ("STANDARD-CHAR-P" . 1) ("STORE-VALUE" . 2) ("STREAM-ERROR-STREAM" . 1)
+    ("STREAM-EXTERNAL-FORMAT" . 1) ("STREAMP" . 1) ("STRING" . 1)
+    ("STRING-LEFT-TRIM" . 2) ("STRING-RIGHT-TRIM" . 2) ("STRING-TRIM" . 2)
+    ("STRINGP" . 1) ("SUBSEQ" . 3) ("SUBTYPEP" . 3) ("SVREF" . 2)
+    ("SXHASH" . 1) ("SYMBOL-FUNCTION" . 1) ("SYMBOL-NAME" . 1)
+    ("SYMBOL-PACKAGE" . 1) ("SYMBOL-PLIST" . 1) ("SYMBOL-VALUE" . 1)
+    ("SYMBOLP" . 1) ("SYNONYM-STREAM-SYMBOL" . 1) ("TAILP" . 2) ("TAN" . 1)
+    ("TANH" . 1) ("TENTH" . 1) ("TERPRI" . 1) ("THIRD" . 1) ("TRUENAME" . 1)
+    ("TRUNCATE" . 2) ("TWO-WAY-STREAM-INPUT-STREAM" . 1)
+    ("TWO-WAY-STREAM-OUTPUT-STREAM" . 1) ("TYPE-ERROR-DATUM" . 1)
+    ("TYPE-ERROR-EXPECTED-TYPE" . 1) ("TYPE-OF" . 1) ("TYPEP" . 3)
+    ("UNBOUND-SLOT-INSTANCE" . 1) ("UNEXPORT" . 2) ("UNINTERN" . 2)
+    ("UNREAD-CHAR" . 2) ("UNUSE-PACKAGE" . 2)
+    ("UPGRADED-ARRAY-ELEMENT-TYPE" . 2) ("UPGRADED-COMPLEX-PART-TYPE" . 2)
+    ("UPPER-CASE-P" . 1) ("USE-PACKAGE" . 2) ("USE-VALUE" . 2)
+    ("USER-HOMEDIR-PATHNAME" . 1) ("VALUES-LIST" . 1) ("VECTOR-POP" . 1)
+    ("VECTOR-PUSH" . 2) ("VECTOR-PUSH-EXTEND" . 3) ("VECTORP" . 1)
+    ("WILD-PATHNAME-P" . 2) ("WRITE-BYTE" . 2) ("WRITE-CHAR" . 2)
+    ("ZEROP" . 1))
+  "The most arguments each COMMON-LISP function with a fixed upper bound takes
+   (no &REST or &KEY in its lambda list): %IMAGE-CL-MAX-ARGS's table.  DATA,
+   not a query of the host: it was SBCL's own lambda lists (SB-KERNEL:
+   %FUN-LAMBDA-LIST, generic functions left out), which the self-hosted
+   compiler cannot ask for, and the two compilers must emit the same image
+   (the DDC checks).  SBCL's lists are as wide as CLHS's or wider, so a bound
+   here never refuses a standard call.  Regenerate with that query if CL's
+   functions ever change.")
+
 (defun %image-cl-max-args (name)
   "The most arguments COMMON-LISP function NAME takes, when the image defines
    it with a &REST list standing in for &OPTIONAL parameters (SUBSEQ,
-   COPY-READTABLE, FIND-CLASS ...): read from the host's own lambda list, and
-   only when that list has no &REST or &KEY.  NIL otherwise.  The host's list
-   can only be as wide as CLHS's or wider, so the bound never refuses a
-   standard call."
+   COPY-READTABLE, FIND-CLASS ...) and its standard lambda list has no &REST
+   or &KEY.  NIL otherwise.  From *CL-FIXED-MAX-ARGS*, the same on every
+   host."
   (when (and (%image-arity-check-name-p name) (%image-cl-function-name-p name))
     (let* ((key (if (stringp name) name (symbol-name name)))
            (c (search "::" key :from-end t))
-           (bare (if c (subseq key (+ c 2)) key))
-           (sym (find-symbol (string-upcase bare) "COMMON-LISP"))
-           (getter (and (find-package "SB-KERNEL")
-                        (find-symbol "%FUN-LAMBDA-LIST" "SB-KERNEL")))
-           ;; not a generic function: the host's list for one is its
-           ;; discriminating function's, not the GF's (MAKE-INSTANCE)
-           (ll (and sym getter (fboundp getter)
-                    (not (typep (fdefinition sym) 'generic-function))
-                    (ignore-errors (funcall getter (fdefinition sym))))))
-      (when (and sym getter (fboundp getter) (listp ll)
-                 (not (typep (fdefinition sym) 'generic-function))
-                 (not (member '&rest ll)) (not (member '&key ll))
-                 (not (member '&body ll)) (not (member '&more ll))
-                 (not (member '&environment ll)) (not (member '&whole ll)))
-        (let ((n 0))
-          (dolist (p ll n)
-            (when (eq p '&aux) (return n))
-            (unless (eq p '&optional) (setq n (+ n 1)))))))))
+           (bare (string-upcase (if c (subseq key (+ c 2)) key))))
+      (cdr (assoc bare *cl-fixed-max-args* :test #'string=)))))
 
 (defvar *pending-flet-ir* nil
   "Collects (info . ir) pairs from flet/labels function compilations.

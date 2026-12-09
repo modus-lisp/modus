@@ -1770,6 +1770,21 @@
    (deliberately NOT reset per mvm-eval-forms).  Host builds never populate
    it (*mvm-eval-runtime-p* stays NIL) — byte-identical.")
 
+(defvar *runtime-special-symbols* nil
+  "In-image (mvm-eval): the SYMBOLS proclaimed special at runtime (EQ hash), as
+   *BUILD-SPECIAL-SYMBOLS* is at build time.  CLHS: DEFVAR and (DECLAIM (SPECIAL
+   ..)) proclaim the SYMBOL.  *RUNTIME-SPECIAL-NAMES* alone made every package's
+   X special the moment any package DEFVARed one: TI Explorer DEFVARs BUFFER in a
+   dozen packages, so TV's (SYMBOL-MACROLET ((BUFFER ..)) ..) was refused as
+   binding a special and cortez's boot had no screen.  A registration that knows
+   its symbol goes here only; the name registry keeps the ones that do not (a
+   FASL logged before the symbol was).")
+
+(defun %note-runtime-special-symbol (sym)
+  (unless *runtime-special-symbols*
+    (setq *runtime-special-symbols* (make-hash-table :test 'eq)))
+  (setf (gethash sym *runtime-special-symbols*) t))
+
 (defun %note-runtime-special-entry (name-hash name)
   "Add NAME (a string, or NIL when unknown) under NAME-HASH.  The entry is the
    list of names proclaimed with that hash, or T once one came without a name
@@ -1782,26 +1797,33 @@
                 ((member name e :test #'string=) e)
                 (t (cons name e))))))
 
-(defun %note-runtime-special (name-hash &optional name)
-  "Record NAME-HASH (and the NAME it hashes) as runtime-proclaimed-special
-   (see *runtime-special-names*)."
-  (%fasl-effect :special name-hash name)
+(defun %note-runtime-special (name-hash &optional name sym)
+  "Record SYM, the variable proclaimed special at runtime, or -- when it is not
+   known -- NAME-HASH and the NAME it hashes (see *RUNTIME-SPECIAL-SYMBOLS*)."
+  (%fasl-effect :special name-hash name sym)
   (when *mvm-eval-runtime-p*
-    (%note-runtime-special-entry name-hash name)))
+    (if (and sym (symbolp sym))
+        (%note-runtime-special-symbol sym)
+        (%note-runtime-special-entry name-hash name))))
 
 (defun %proclaim-special-name (sym)
   "PROCLAIM (SPECIAL SYM) at runtime: record SYM in *RUNTIME-SPECIAL-NAMES*.
    Unconditional -- PROCLAIM is a runtime call, not something the compiler
    sees, so it cannot wait for *MVM-EVAL-RUNTIME-P*."
   (%fasl-taint "%proclaim-special-name")
-  (%note-runtime-special-entry (normalize-name sym) (symbol-name sym))
+  (%note-runtime-special-symbol sym)
   sym)
 
 (defun %runtime-special-p (var)
-  "T when VAR was defvar'd/defparameter'd at runtime under mvm-eval."
+  "T when VAR was defvar'd/defparameter'd at runtime under mvm-eval: the
+   symbol itself, or -- for a registration that came without one -- its name."
   (and *mvm-eval-runtime-p*
-       *runtime-special-names*
        (symbolp var)
+       (or (and *runtime-special-symbols* (gethash var *runtime-special-symbols*) t)
+           (%runtime-special-name-p var))))
+
+(defun %runtime-special-name-p (var)
+  (and *runtime-special-names*
        ;; Confirm the NAME on a hash match: the hash is 29 bits, and a
        ;; collision made a LET's own SAVE- gensym "special" -- its restore
        ;; then read the gensym as a global (unbound on a worker thread).
@@ -13095,7 +13117,7 @@
               (name-hash (normalize-name var-name)))
          (%note-global var-name :def)
          (setf (gethash name-hash *globals*) t)
-         (%note-runtime-special name-hash (and (symbolp var-name) (symbol-name var-name)))
+         (%note-runtime-special name-hash (and (symbolp var-name) (symbol-name var-name)) var-name)
          (%note-build-special var-name)
          (when has-initform
            ;; %GLOBAL-NAME-KEY, not NAME-HASH: the STORE key must match what
@@ -39219,7 +39241,7 @@
        ;; Register as global variable
        (%note-global name :def)
        (setf (gethash name-hash *globals*) t)
-       (%note-runtime-special name-hash (and (symbolp name) (symbol-name name)))
+       (%note-runtime-special name-hash (and (symbolp name) (symbol-name name)) name)
        (%note-build-special name)
        ;; Compile as a thunk that initializes the variable
        ;; IMPORTANT: 1) Use raw name-hash (NOT pre-shifted), because
@@ -39267,7 +39289,7 @@
        ;; Register as global variable
        (%note-global name :def)
        (setf (gethash name-hash *globals*) t)
-       (%note-runtime-special name-hash (and (symbolp name) (symbol-name name)))
+       (%note-runtime-special name-hash (and (symbolp name) (symbol-name name)) name)
        (%note-build-special name)
        (when has-initform
          (let ((tmp-var (%mvm-gensym "INIT-TMP"))

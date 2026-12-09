@@ -2478,14 +2478,7 @@
    bisection identified as silent-corrupters when called with the
    wrong arg count via :KEY funcalls.")
 
-(defparameter *image-arity-check*
-  ;; read on the HOST, at read time: this file is compiled into the image too,
-  ;; and a getenv call in an initializer there runs at boot, before it exists
-  '#.(let ((e (sb-ext:posix-getenv "MODUS_IMAGE_ARITY_CHECK")))
-       (cond ((null e) :all)
-             ((string-equal e "none") nil)
-             ((string-equal e "cl") :cl)
-             (t :all)))
+(defparameter *image-arity-check* :all
   "Which IMAGE functions check their argument count at entry, the way
    runtime-compiled code does (EMIT-ARITY-RANGE-CHECK-PROLOGUE): a wrong count
    signals PROGRAM-ERROR (CLHS 3.5.1.2/3.5.1.3) instead of running the body on
@@ -2493,7 +2486,10 @@
      :ALL  every image function (the default)
      :CL   only those named by a COMMON-LISP external symbol (CONS, SORT ...)
      NIL   none
-   Build switch: MODUS_IMAGE_ARITY_CHECK=all|cl|none.  Per function, a
+   Build switch: MODUS_IMAGE_ARITY_CHECK=all|cl|none, applied by
+   lib/load-mvm.lisp once this file is loaded (a getenv initializer would run
+   at the image's boot; a #. one does not read under the self-hosted
+   compiler).  Per function, a
    (DECLARE (OPTIMIZE (SAFETY 0))) in its own body drops its check
    (%ARITY-CHECK-SAFETY-P), in runtime-compiled code too; a global DECLAIM or
    MODUS_SAFETY=0 does not.  A checked function always reads its
@@ -2508,11 +2504,19 @@
   (let* ((key (if (stringp name) name (symbol-name name)))
          (c (search "::" key :from-end t))
          (bare (if c (subseq key (+ c 2)) key)))
-    (if (member (string-upcase bare) '("%EQ-FN" "%EQL-FN" "%EQUAL-FN") :test #'string=)
-        t
-        (multiple-value-bind (sym status) (find-symbol (string-upcase bare) "COMMON-LISP")
-          (and sym (eq status :external) (fboundp sym)
-               (not (special-operator-p sym)) (not (macro-function sym)))))))
+    (cond ((member (string-upcase bare) '("%EQ-FN" "%EQL-FN" "%EQUAL-FN") :test #'string=)
+           t)
+          ;; Local to a method body by CLHS, never global functions -- but the
+          ;; host decides by its own FBOUNDP / MACRO-FUNCTION, and Modus has
+          ;; them fbound where SBCL does not: answered here, the self-hosted
+          ;; compiler emits the same image as SBCL (the DDC checks).
+          ((member (string-upcase bare) '("CALL-METHOD" "CALL-NEXT-METHOD" "MAKE-METHOD")
+                   :test #'string=)
+           nil)
+          (t
+           (multiple-value-bind (sym status) (find-symbol (string-upcase bare) "COMMON-LISP")
+             (and sym (eq status :external) (fboundp sym)
+                  (not (special-operator-p sym)) (not (macro-function sym))))))))
 
 (defvar *native-entry-names* nil
   "Upcased names of the functions whose raw address the module being
@@ -36960,10 +36964,11 @@
   "Functions entered with no count set: generated slow paths (the checked
    arithmetic's GENERIC-ADD / -SUBTRACT / -MULTIPLY, the allocator's %GC-COLLECT
    and %HEAP-EXHAUSTED), boot entries (KERNEL-MAIN, the INIT- and TOPLEVEL-
-   functions, the table seeders), the evaluator's thunk, and the census's own
-   %LENIENT-HIT."
+   functions, the table seeders), the evaluator's thunk, the census's own
+   %LENIENT-HIT, and %UNRESOLVED-FN, where every call to a name the module
+   never defines lands with the caller's arguments."
   (let ((n (if (symbolp name) (symbol-name name) (if (stringp name) name ""))))
-    (or (member n '("%MVM-EVAL-THUNK" "%LENIENT-HIT" "%ARITY-CENSUS-HIT" "GENERIC-ADD" "GENERIC-SUBTRACT"
+    (or (member n '("%MVM-EVAL-THUNK" "%LENIENT-HIT" "%ARITY-CENSUS-HIT" "%UNRESOLVED-FN" "GENERIC-ADD" "GENERIC-SUBTRACT"
                     "GENERIC-MULTIPLY" "%GC-COLLECT" "%HEAP-EXHAUSTED" "KERNEL-MAIN")
                 :test #'string-equal)
         (let ((pre (sb-ext:posix-getenv "MODUS_ARITY_CENSUS_SKIP")))

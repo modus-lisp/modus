@@ -224,6 +224,15 @@
     (set-x64 "*X64-STW-SCAN-MODE*" (if (and v (plusp (length v))) (parse-integer v) 1)))
   (let ((v (sb-ext:posix-getenv "MODUS_STW_VERIFY")))
     (set-x64 "*X64-STW-VERIFY*" (if v t nil))))
+;; MODUS_IMAGE_ARITY_CHECK=all|cl|none: which image functions check their
+;; argument count (compiler.lisp *IMAGE-ARITY-CHECK*, default :ALL).  Set here,
+;; after the compiler is loaded, and not in its initializer: compiler.lisp is
+;; read by the self-hosted compiler too, whose reader has no POSIX-GETENV for a #.
+(let ((v (sb-ext:posix-getenv "MODUS_IMAGE_ARITY_CHECK"))
+      (s (find-symbol "*IMAGE-ARITY-CHECK*" "MODUS.MVM")))
+  (when (and v s)
+    (setf (symbol-value s)
+          (cond ((string-equal v "none") nil) ((string-equal v "cl") :cl) (t :all)))))
 
 ;; The image code that runs the x64 JIT is read in MODUS.MVM (mvm-eval.lisp's
 ;; page translator, the %JIT-BOOT-INIT glue) and calls the assembler and the

@@ -1079,9 +1079,19 @@
    code.")
 
 (defun %jit-bridge-note-site (idx base off)
-  (when (and (>= idx 0) (< idx 4096))
-    (unless (and *jit-bridge-sites* (not (fixnump *jit-bridge-sites*)))
-      (setq *jit-bridge-sites* (make-array 4096 :initial-element nil)))
+  ;; EVERY INDEX, not the first 4096: the vector grows (doubling, to the bridge
+  ;; table's cap).  A site past 4096 went unremembered, so it never patched
+  ;; itself to its callee's native code and paid the bridge on every call --
+  ;; and the T420 desk's core makes 12,700 bridges.
+  (when (and (>= idx 0) (< idx (%jit-bridge-cap)))
+    (let ((v *jit-bridge-sites*))
+      (unless (and v (not (fixnump v)) (< idx (length v)))
+        (let ((new (make-array (min (%jit-bridge-cap)
+                                    (max 4096 (* 2 (if (and v (not (fixnump v))) (length v) 0))
+                                         (+ idx 1)))
+                               :initial-element nil)))
+          (when (and v (not (fixnump v))) (replace new v))
+          (setq *jit-bridge-sites* new))))
     (setf (svref *jit-bridge-sites* idx) (cons base off))))
 
 (defun %jit-bridge-self-patch (idx f)
@@ -1093,7 +1103,7 @@
    at page build on x86-64.  Only on an unarmed image: another thread could
    be executing the instruction."
   (let ((sites *jit-bridge-sites*))
-    (when (and sites (not (fixnump sites)) (< idx 4096)
+    (when (and sites (not (fixnump sites)) (< idx (length sites))
                (eql (mem-ref #x10000DB8 :u32) 0)
                (not (eq *jit-target-arch* :aarch64)))
       (let ((site (svref sites idx)))
@@ -2083,14 +2093,33 @@
         ;; More than 3 arguments (or an unknown count): the any-arity thunk.
         (when (and (= raw 0) name (%jit-bridge-on-p) (not (eq *jit-target-arch* :aarch64)))
           (let* ((na (assoc (car r) *x64-call-reloc-nargs*))
-                 (th (if (and na (cdr na) (<= (cdr na) 3))
-                         (%jit-make-bridge-thunk name (cdr na))
-                         (%jit-make-bridge-any-thunk name))))
+                 (few (and na (cdr na) (<= (cdr na) 3)))
+                 ;; MORE THAN 3 ARGUMENTS: through NAME's
+                 ;; linkage stub, the any-arity bridge behind it until NAME goes
+                 ;; native -- %JIT-INSTALL-NATIVE-FNS then retargets the stub, and
+                 ;; this caller calls the native code.  The bare any-arity thunk
+                 ;; was baked into the site for good (nothing patches it: no
+                 ;; self-patch, unlike the per-site thunks), so a caller built
+                 ;; before its callee -- the usual order in %JIT-EAGER-ALL --
+                 ;; called it through %JIT-BRIDGE-ANY's &REST and APPLY on every
+                 ;; call, forever.  MEASURED on the T420 desk: the station clock's
+                 ;; pixel loops called %SC-BLEND (4 arguments) that way, 80 bytes
+                 ;; of garbage a pixel -- 210 KB a frame, 12 MB/s at 60 fps -- and
+                 ;; the same loops built after %SC-BLEND made none.  The FN-ADDR
+                 ;; path (%KERNEL-REDIRECT-TARGET) has always done this.  Also for
+                 ;; a callee not defined yet: the stub's bridge resolves it when
+                 ;; called, and its first DEFUN retargets the stub.
+                 (st (and (not few) (%kernel-redirect-target name)))
+                 (th (or st
+                         (if few
+                             (%jit-make-bridge-thunk name (cdr na))
+                             (%jit-make-bridge-any-thunk name)))))
             (when th
               (setq raw th)
-              ;; Remember the site, so the bridge can patch it once NAME is
-              ;; native (%JIT-BRIDGE-RESOLVE).
-              (%jit-bridge-note-site (- *jit-bridge-count* 1) base (car r))
+              ;; Remember a per-site thunk's site, so the bridge can patch it
+              ;; once NAME is native (%JIT-BRIDGE-RESOLVE).  A stub needs none.
+              (unless st
+                (%jit-bridge-note-site (- *jit-bridge-count* 1) base (car r)))
               (setq *jit-bridged-sites*
                     (if *jit-bridged-sites* (+ 1 *jit-bridged-sites*) 1)))))
         (if (> raw 0)

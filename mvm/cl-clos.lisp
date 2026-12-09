@@ -8287,6 +8287,13 @@
     (t (%prim-aref a i))))
 
 (defun %aset-slow (a i val)
+  ;; A GENERAL VECTOR BEHIND AN UNDISPLACED HEADER, as %AREF-SLOW's second arm: a fill-pointer or
+  ;; adjustable vector of T (stage's particle array, sorted in place every frame).  The arm below
+  ;; read the header twice through %PRIM-AREF and asked %ASET-STORE-VAL, %MDA-BIT-P and %MDA-DATA
+  ;; per element; the store is the same %PRIM-ASET.  A BIT array's store is a general vector too.
+  (if (and (%mda-p a) (null (%word-aref a 3)) (%prim-simple-vector-p (%word-aref a 6))
+           (not (eq (%word-aref a 5) 'bit)))
+      (progn (%prim-aset (%word-aref a 6) i val) val)
   (if (and (%mda-p a) (null (%word-aref a 3)) (%prim-u8-vector-p (%word-aref a 6)))
       (progn (%u8-set (%word-aref a 6) i val) val)     ; as %AREF-SLOW's first arm
   (let ((sto (%aset-store-val a val)))
@@ -8323,7 +8330,7 @@
        val)
       ((%raw-consp a) (%signal-type-error a 'array) val)
       ((eq (obj-subtag a) #x12) (%f32-aset a i val))
-      (t (%prim-aset a i sto) val)))))
+      (t (%prim-aset a i sto) val))))))
 
 (defun copy-seq (seq)
   (when (%tagged-object-p seq) (%signal-type-error seq 'sequence))

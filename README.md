@@ -77,8 +77,10 @@ on four, and is checked against SBCL byte for byte.
 
 - **ANSI Common Lisp: the whole upstream suite.** The pinned
   [ansi-test](https://gitlab.common-lisp.net/ansi-test/ansi-test) suite passes
-  **21,681 of 21,681** on all six hosted CLIs (x86-64, AArch64, i386, ARM32,
-  RV32, RV64), and every merge is gated on the x86-64 run: CLOS with method
+  **21,942 of 21,942** on all six hosted CLIs (x86-64, AArch64, i386, ARM32,
+  RV32, RV64) -- every test the suite defines, nothing disabled (SBCL defines
+  21,938 of them: it switches off four `OPEN` tests) -- and every merge is
+  gated on the x86-64 run: CLOS with method
   combination, the condition system and restarts, the pretty printer,
   pathnames, `compile-file` with real FASLs, and the full numeric tower, IEEE
   floats included.
@@ -146,11 +148,11 @@ mark at the start of piped input, and REPL values and errors printed as SBCL pri
 
 | CLI | Build | ANSI suite |
 |-----|-------|:----------:|
-| x86-64  | `mvm/build-generic-cli.lisp` (JIT, threads, sockets, SSH) | 21,681 / 21,681 (gated) |
-| AArch64 | `mvm/build-aarch64-cli.lisp` (JIT)                         | 21,681 / 21,681 |
-| i386    | `mvm/build-i386-cli.lisp` (SSE2, x87 or soft-float)        | 21,681 / 21,681 |
-| ARM32   | `mvm/build-arm32-cli.lisp`                                 | 21,681 / 21,681 |
-| RV32 / RV64 | `mvm/build-riscv32-cli.lisp`, `mvm/build-riscv64-cli.lisp` | 21,681 / 21,681 |
+| x86-64  | `mvm/build-generic-cli.lisp` (JIT, threads, sockets, SSH) | 21,942 / 21,942 (gated) |
+| AArch64 | `mvm/build-aarch64-cli.lisp` (JIT)                         | 21,942 / 21,942 |
+| i386    | `mvm/build-i386-cli.lisp` (SSE2, x87 or soft-float)        | 21,942 / 21,942 |
+| ARM32   | `mvm/build-arm32-cli.lisp`                                 | 21,942 / 21,942 |
+| RV32 / RV64 | `mvm/build-riscv32-cli.lisp`, `mvm/build-riscv64-cli.lisp` | 21,942 / 21,942 |
 | 68k     | `mvm/build-68k-cli.lisp` (FPU or soft-float)               | loads alexandria, cl-ppcre |
 | Windows x86-64 | `mvm/build-win64-cli.lisp` (a PE32+ console program, docs/win64.md) | not swept |
 | macOS AArch64  | `mvm/build-aarch64-cli.lisp` with `MODUS_DARWIN=1`, wrapped by vessel's `host/build/build-macos-cli.lisp` (a signed Mach-O, no Apple toolchain, docs/macos-hosting.md) | not swept |

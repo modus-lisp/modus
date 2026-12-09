@@ -92,6 +92,8 @@
 (defun %sys-getpid () (syscall3 20 0 0 0))
 ;; getcwd(2) is syscall 182 on PowerPC (cl-fileio's %sys-getcwd asks this).
 (defun %sys-getcwd-nr () 182)
+(defun %sys-read-nr () 3)
+(defun %u8-vector-data-offset () -5)
 (defun %sys-read-raw (fd buf-addr count) (syscall3 3 fd buf-addr count))
 (defun %sys-write-raw (fd buf-addr count) (syscall3 4 fd buf-addr count))
 (defun %sys-lseek (fd offset whence) (syscall3 19 fd offset whence))

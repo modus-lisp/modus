@@ -819,6 +819,7 @@
         (%aarch64-openat *cstr-scratch* 193 420))))
 ;; getcwd(2) is syscall 17 here (cl-fileio's %sys-getcwd asks this).
 (defun %sys-getcwd-nr () 17)
+(defun %sys-read-nr () 63)
 (defun %sys-unlink (path-str)
   (if (%cab-on)
       (progn (%cab :unlink path-str) 0)

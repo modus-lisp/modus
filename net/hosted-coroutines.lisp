@@ -33,6 +33,7 @@
 ;;;; CONTROL PAGE (raw, mmap'd, outside every heap):
 ;;;;   +0x000 state (1 = started)    +0x008 current id      +0x010 slots made
 ;;;;   +0x018 main's stack top       +0x020 windows base    +0x028 dynb base
+;;;;   +0x030 wide bound-key filters base (4 KB per id)
 ;;;;   +0x050 entry scratch word
 ;;;;   +0x100 + id*64  save area (+0x00 RSP +0x18 RBX +0x28 RIP +0x38 RBP)
 ;;;;   +0x1400 + id*48 parked scan entry (the actor runtime's format)
@@ -74,6 +75,7 @@
 (defun %co-set-state (id v) (%co-set (+ #x2800 (* id 8)) v))
 (defun %co-window (id) (+ (%co-get #x20) (* id #x8000)))
 (defun %co-dynb (id) (+ (%co-get #x28) (* id #x4000)))
+(defun %co-filter (id) (+ (%co-get #x30) (* id #x1000)))
 (defun %co-delta (id) (if (zerop id) 0 (- (%co-window id) #x10000000)))
 
 (defun coroutines-started-p () (and (> *co-ctl* 0) (= (%co-get 0) 1)))
@@ -101,9 +103,10 @@
     (%ha-zero m (+ m #x4000))
     (setq *co-ctl* m))
   (let ((w (%mmap-shared-page (* (%co-max) #x8000)))
-        (d (%mmap-shared-page (* (%co-max) #x4000))))
-    (when (or (< w 4096) (< d 4096)) (error "coroutines-start: could not map windows."))
-    (%co-set #x20 w) (%co-set #x28 d))
+        (d (%mmap-shared-page (* (%co-max) #x4000)))
+        (f (%mmap-shared-page (* (%co-max) #x1000))))
+    (when (or (< w 4096) (< d 4096) (< f 4096)) (error "coroutines-start: could not map windows."))
+    (%co-set #x20 w) (%co-set #x28 d) (%co-set #x30 f))
   (setq *co-fns* (make-array (%co-max) :initial-element nil))
   ;; Id 0, the main computation: running, on the process stack.
   (let ((top (%gc-read64 (+ (%thr-rec 0) #x78))))
@@ -128,6 +131,14 @@
     (%ha-zero b (+ b #x8000))
     (%gc-write64 (+ b #x5600) ext)
     (setf (mem-ref (+ b #xC60) :u64) (%co-dynb id))
+    ;; THE WIDE FILTER, as a thread's (%TLS-PREPARE-BLOCK).  Without it a
+    ;; coroutine fell back to the narrow in-window filter -- 256 counters --
+    ;; and a binding stack a few hundred deep set nearly all of them, so a
+    ;; read of almost any global it had NOT bound walked the whole stack:
+    ;; %DYNB-FIND was 10-15% of TI Explorer's boot under cortez, whose stack
+    ;; groups are coroutines.
+    (setf (mem-ref (+ b #xC70) :u64) (%co-filter id))
+    (%dynb-filter-clear b)
     (%gc-write64 (+ b #x50C0) (%co-stack-top id))
     (%gc-write64 (+ b #x50C8) (- (%co-stack-top id) *co-stack-bytes*))
     (%gc-write64 (+ b #xC30) delta)

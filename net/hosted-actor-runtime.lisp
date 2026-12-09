@@ -32,6 +32,7 @@
 ;;;;   +0x018 region pool (from)    +0x020 pool (to)  +0x028 scheduler threads
 ;;;;   +0x030 windows base          +0x038 dynb base  +0x040 stacks base
 ;;;;   +0x048 main wake word        +0x050 entry scratch  +0x058 staging base
+;;;;   +0x060 wide bound-key filters base (4 KB per id)
 ;;;;   +0x080 scheduler thread slots (16 x 8)
 ;;;;   +0x200 + id*64  actor ID's region control block
 ;;;   +0x1400 + id*48 actor ID's parked-actor scan entry (%AR-MARK-PARKED)
@@ -62,6 +63,7 @@
 (defun %ar-rcb (id) (+ *ar-ctl* (+ #x200 (* id 64))))
 (defun %ar-window (id) (+ (%ar-get #x30) (* id #x8000)))
 (defun %ar-dynb (id) (+ (%ar-get #x38) (* id #x4000)))
+(defun %ar-filter (id) (+ (%ar-get #x60) (* id #x1000)))
 (defun %ar-stack-top (id) (+ (%ar-get #x40) (* (+ id 1) (%ar-stack-bytes))))
 (defun %ar-region-from (id) (+ (%ar-get #x18) (* (- id 2) (%ar-get #x10))))
 (defun %ar-region-to (id) (+ (%ar-get #x20) (* (- id 2) (%ar-get #x10))))
@@ -120,6 +122,9 @@
     (%ha-zero b (+ b #x8000))
     (%gc-write64 (+ b #x5600) ext)
     (setf (mem-ref (+ b #xC60) :u64) (%ar-dynb id))
+    ;; The wide filter, as a thread's: see %CO-PREPARE-WINDOW.
+    (setf (mem-ref (+ b #xC70) :u64) (%ar-filter id))
+    (%dynb-filter-clear b)
     (%gc-write64 (+ b #x5040) (%ar-region-from id))
     (%gc-write64 (+ b #x5048) (%ar-region-to id))
     (%gc-write64 (+ b #x5050) (%ar-get #x10))
@@ -728,6 +733,9 @@
     ;; mprotect(slot bottom, 4096, PROT_NONE) for every slot: see %AR-STACK-BYTES.
     (dotimes (i 64) (syscall3 10 (+ s (* i (%ar-stack-bytes))) 4096 0))
     (%ar-set #x30 w) (%ar-set #x38 d) (%ar-set #x40 s))
+  (let ((f (%mmap-shared-page (* 64 #x1000))))
+    (when (< f 4096) (error "actors-start: could not map binding filters."))
+    (%ar-set #x60 f))
   (let ((st (%mmap-shared-page (* 64 (%ar-staging-bytes)))))
     (when (< st 4096) (error "actors-start: could not map staging."))
     (%ar-set #x58 st))

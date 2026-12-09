@@ -6149,6 +6149,8 @@
   (let ((r (%ucdr args)))
     (cond ((null r) (funcall fn (%ucar args)))
           ((null (cdr r)) (funcall fn (%ucar args) (%ucar r)))
+          ;; three, as stage's draw GFs (backend, thing, frame): APPLY spreads a list each call
+          ((null (cddr r)) (funcall fn (%ucar args) (%ucar r) (%ucar (%ucdr r))))
           (t (apply fn args)))))
 
 (defun %gf-slot-read (plan args)

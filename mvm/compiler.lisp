@@ -11219,10 +11219,14 @@
             (or (%object-marker-p (car form))
                 (and (consp (cdr form)) (%object-marker-p (cadr form)))))
        (compile-quote form dest))
-      ;; An integer CAR still self-evaluates, as when the markers were fixnums.
-      ((and (consp form) (integerp (car form))
-            (not (eql (car form) 123456789)))
-       (compile-quote form dest))
+      ;; Any other cons whose CAR is neither a symbol nor a LAMBDA form is not
+      ;; a form at all (CLHS 3.1.2.1.2): (1 2) or ("f" 1) is an illegal
+      ;; function call.  It signals PROGRAM-ERROR when reached -- it used to
+      ;; evaluate to itself (an integer car) or call through garbage.
+      ((and (consp form) (not (symbolp (car form)))
+            (not (and (consp (car form)) (symbolp (caar form))
+                      (name-eq (caar form) "LAMBDA"))))
+       (compile-form '(%signal-program-error) env dest))
 
       ;; Compound forms (special forms, builtins, calls).  On a W32-capable
       ;; target an integer expression provably 32 bits wide compiles as raw W32

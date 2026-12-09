@@ -2,8 +2,10 @@
 ;;;; compiled into the IMAGE reaches the image's own callers, which call it by a
 ;;;; direct BL / CALL (mvm-eval.lisp, REDEFINING A KERNEL FUNCTION).
 ;;;;   modus --script test/redefine-kernel-callers.lisp   => REDEFINE-KERNEL PASS
-;;;; STRING-UPCASE (kernel) calls LOWER-CASE-P (kernel).  The redefinitions only
-;;;; misreport #\q / #\a, so the reader and printer keep working meanwhile.
+;;;; STRING-CAPITALIZE (kernel) calls ALPHANUMERICP (kernel) per character.  The
+;;;; redefinitions only misreport #\q / #\a, so the reader and printer keep working
+;;;; meanwhile.  (It was STRING-UPCASE and LOWER-CASE-P, until STRING-UPCASE stopped
+;;;; calling LOWER-CASE-P for speed and the test no longer reached a kernel caller.)
 ;;;; Part 4 is the &REST case: LOAD (kernel) calls CLOSE (kernel, &rest) with
 ;;;; its rest list PRE-PACKED by the caller, a convention only the callee knows.
 (defvar *fails* 0)
@@ -11,24 +13,24 @@
   (if (equal got want)
       (format t "ok   ~A~%" name)
       (progn (setq *fails* (+ *fails* 1)) (format t "FAIL ~A: ~S, want ~S~%" name got want))))
-(check "before" (string-upcase "aqb") "AQB")
-(defvar *orig* (fdefinition 'lower-case-p))
+(check "before" (string-capitalize "aqb") "Aqb")
+(defvar *orig* (fdefinition 'alphanumericp))
 (defvar *calls* 0)
 ;; 1. advice: the kernel caller sees it, and the OLD object still runs the old code
-(setf (fdefinition 'lower-case-p)
+(setf (fdefinition 'alphanumericp)
       (lambda (c) (setq *calls* (+ *calls* 1)) (if (char= c #\q) nil (funcall *orig* c))))
-(check "setf fdefinition reaches the kernel caller" (string-upcase "aqb") "AqB")
+(check "setf fdefinition reaches the kernel caller" (string-capitalize "aqb") "AqB")
 (check "the old object runs the original" (funcall *orig* #\q) t)
 (check "the advice ran" (> *calls* 0) t)
 ;; 2. DEFUN: interpreted first, native once hot
-(defun lower-case-p (c) (if (char= c #\a) nil (funcall *orig* c)))
-(check "defun reaches the kernel caller" (string-upcase "aqb") "aQB")
-(dotimes (i 300) (string-upcase "aqb"))
-(check "and still after the hot JIT" (string-upcase "aqb") "aQB")
+(defun alphanumericp (c) (if (char= c #\a) nil (funcall *orig* c)))
+(check "defun reaches the kernel caller" (string-capitalize "aqb") "aQb")
+(dotimes (i 300) (string-capitalize "aqb"))
+(check "and still after the hot JIT" (string-capitalize "aqb") "aQb")
 ;; 3. the original object back
-(setf (fdefinition 'lower-case-p) *orig*)
-(check "restored" (string-upcase "aqb") "AQB")
-(check "restored, called directly" (lower-case-p #\q) t)
+(setf (fdefinition 'alphanumericp) *orig*)
+(check "restored" (string-capitalize "aqb") "Aqb")
+(check "restored, called directly" (alphanumericp #\q) t)
 ;; 4. a kernel function with &rest, which kernel callers call PRE-PACKED
 (defvar *close-orig* (fdefinition 'close))
 (defvar *closes* 0)

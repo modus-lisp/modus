@@ -1160,6 +1160,9 @@
         (setq *x64-stack-top-override* #x20000000)
         (setq *x64-nx-data-enable* t)
         (setq *x64-linux-mode* nil)
+        ;; no generational GC in the attested image: x64-gen-gc-p no longer needs Linux,
+        ;; and the hosted image this runs in has the flag on
+        (setq modus.mvm.x64::*x64-gen-gc* nil)
         (setq *x64-gc-enabled* t)
         ;; STATIC LITERALS, as every SBCL build has them (build-cli-common sets
         ;; both at HOST build time, which an in-image compile never sees -- the
@@ -1229,6 +1232,7 @@
           (setq *mvm-emit-halves* nil)
           (setq *mvm-eval-runtime-p* nil)
           (setq *x64-linux-mode* nil)
+          (setq modus.mvm.x64::*x64-gen-gc* nil)
           (let ((module (compile-source-to-module src :name :probe)))
             (let ((bc (mvm-module-bytecode module)))
               (dolist (fi (mvm-module-function-table module))

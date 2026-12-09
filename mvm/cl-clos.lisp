@@ -1008,13 +1008,19 @@
                      (setq n (+ n 1))
                      (when (= n 64) (%gf-promote-accessor name 2)))
                    (%gf-dispatch-2 name (car args) (cadr args)))))
-              (t (let ((target (list 'setf gf-name)))
+              ;; The SET-NAME every compiled (SETF (NAME obj) v) calls: promoted like the others
+              ;; (%GF-PROMOTE-SETTER).  Unpromoted, each write was the JIT bridge's &REST + APPLY, then
+              ;; %GF-DISPATCH finding the GF by name -- about 500 ns on a Pi, a tenth of stage's physics.
+              (t (let ((target (list 'setf gf-name)) (n 0))
                    (lambda (&rest args)
                      (unless (and (consp args) (consp (cdr args)) (null (cddr args)))
                        (%signal-program-error))
+                     (when (< n 64)
+                       (setq n (+ n 1))
+                       (when (= n 64) (%gf-promote-setter name target)))
                      (%gf-dispatch target (list (cadr args) (car args)))))))))
     (set-symbol-function name fn)
-    (when (and (symbolp name) (not (eq kind ':setter)) (%gf-cache-writable-p))
+    (when (and (symbolp name) (%gf-cache-writable-p))
       (unless *%accessor-closures*
         (setq *%accessor-closures* (make-hash-table :test (quote eq))))
       (puthash name *%accessor-closures* fn))
@@ -6319,7 +6325,16 @@
             (when (and (consp plan) (eq (%ucar plan) :direct) (null (%slot-ref gf 10)))
               (%gf-ic-fill gf entry plan nil))
             (when (and (consp plan) (eq (%ucar plan) :direct))
-              (return-from %gf-dispatch-2g (funcall (%ucdr plan) a b)))))))
+              (return-from %gf-dispatch-2g (funcall (%ucdr plan) a b)))
+            ;; a DEFCLASS writer (new-value, instance): the slot, as %GF-DISPATCH-GENERAL's
+            ;; :SLOT-WRITE does and %GF-DISPATCH-1G's :SLOT-READ reads -- the inline cache keys
+            ;; on the FIRST argument, the new value, so a writer never hits it and every
+            ;; (SETF (ACCESSOR obj) v) consed a list and went round %GF-DISPATCH
+            (when (and (consp plan) (eq (%ucar plan) :slot-write))
+              (let ((l (%slot-ref b 3)))
+                (unless (and (consp l) (null (cdr l)))
+                  (setf (svref (%slot-ref b 2) (%ucar (%ucdr plan))) a)
+                  (return-from %gf-dispatch-2g a))))))))
     (%gf-dispatch name (list a b) gf)))
 
 (defun %gf-fast-entry-2 (gf a b)
@@ -6664,6 +6679,22 @@
     (eval (%gf-stub-form name shape (%find-gf name)))
     (%gf-note-stub name shape)
     (%register-gf-fn (symbol-function name) name)))
+
+(defun %gf-promote-setter (name target)
+  "%GF-PROMOTE-ACCESSOR for a legacy SET-NAME (obj nv): a native two-argument
+   stub calling the (SETF NAME) GF TARGET, its object a constant, with the
+   arguments the other way round.  Not a GF stub: not noted (%GF-INSTALL-STUB
+   would remake it as NAME's own dispatcher) nor registered as a GF."
+  (when (and (symbolp name) (%gf-cache-writable-p) (fboundp name)
+             *%accessor-closures*
+             (eq (symbol-function name) (gethash name *%accessor-closures*)))
+    (let ((gf (%find-gf target)))
+      (when gf
+        (eval (list (quote defun) name (list (quote %gfs-a) (quote %gfs-b))
+                    (list (quote if) (list (quote eq) (list (quote %get-nargs)) 2)
+                          (list (quote %gf-dispatch-2g) (list (quote quote) gf) (list (quote quote) target)
+                                (quote %gfs-b) (quote %gfs-a))
+                          (list (quote %gf-nargs-error) (list (quote quote) name) (list (quote %get-nargs))))))))))
 
 ;;; ============================================================
 ;;; call-next-method / next-method-p

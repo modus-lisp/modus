@@ -754,9 +754,10 @@
     (and (stringp f) (cdr (assoc f *pea-formats* :test #'string=)))))
 
 (defun pea-usable-layers (pea)
-  "The pea's compiled layers this image can use, best first."
+  "The pea's compiled layers this image can use, best first: none from a pea
+   it does not trust (PEA-TRUSTED-P) -- that one reads its source."
   (let ((acc nil))
-    (dolist (l (pea-layers pea))
+    (dolist (l (and (pea-trusted-p pea) (pea-layers pea)))
       (unless (eq (getf l :kind) :source)
         (let ((h (%pea-handler l)))
           (when (and h (getf h :load)
@@ -764,6 +765,172 @@
             (push (cons (or (getf l :rank) (getf h :rank) 0) l) acc)))))
     ;; STABLE on the manifest's order among equal ranks
     (mapcar #'cdr (stable-sort (nreverse acc) #'> :key #'car))))
+
+;;; ------------------------------------------------------------------
+;;; TRUST, AND SIGNATURES NOSTR STYLE.  Source is source: anyone may read it
+;;; before it runs.  A compiled layer is not -- nothing here can tell that its
+;;; code is its source's -- so it is used only from a pea this image trusts:
+;;;
+;;;  - one SIGNED by a key in *PEA-TRUSTED-KEYS*: an entry sig/<PUBKEY> holding
+;;;    a NIP-01 event, kind *PEA-SIGNATURE-KIND*, tagged ["pea" NAME] and
+;;;    ["x" ID], BIP-340 Schnorr over secp256k1 (the library secp256k1-fast,
+;;;    used where it is installed: without it no signature verifies);
+;;;  - one VOUCHED for, its :ID in *PEA-VOUCHED*: its caller checked its bytes
+;;;    against a hash from somewhere it trusts (POD-INSTALL-IN-MEMORY :SHA256);
+;;;  - any, where *PEA-TRUST* is :ANY: a caller whose peas are all its own.
+;;;
+;;; The :ID covers the manifest and every entry but the signatures, so a
+;;; signature of it covers what the layers say they are and were built against.
+;;; ------------------------------------------------------------------
+
+(defvar *pea-trust* :signed
+  ":SIGNED -- compiled layers only from a pea signed by a trusted key or vouched
+   for; :ANY -- from every pea (the peas are this caller's own).")
+(defvar *pea-trusted-keys* nil "x-only public keys, 64 hex digits, whose signed peas are trusted.")
+(defvar *pea-vouched* nil "Pea :IDs whose bytes the caller has checked itself.")
+(defvar *pea-signature-kind* 7473 "The nostr event kind of a pea signature (ours, not a NIP's).")
+(defvar *pea-trusted-cache* nil)
+
+(defun pea-trust-key (pubkey-hex) (pushnew (string-downcase pubkey-hex) *pea-trusted-keys* :test #'string=))
+(defun pea-vouch (id) (pushnew id *pea-vouched* :test #'string=))
+
+;; NIP-01's serialization: JSON, no whitespace, its escapes only
+(defun %pea-json (x out)
+  (cond ((stringp x)
+         (write-char #\" out)
+         (loop for c across x
+               do (case c
+                    (#\" (write-string "\\\"" out)) (#\\ (write-string "\\\\" out))
+                    (#\Newline (write-string "\\n" out)) (#\Return (write-string "\\r" out))
+                    (#\Tab (write-string "\\t" out)) (#\Backspace (write-string "\\b" out))
+                    (#\Page (write-string "\\f" out))
+                    (t (write-char c out))))
+         (write-char #\" out))
+        ((integerp x) (format out "~d" x))
+        ((and (consp x) (eq (car x) :object))
+         (write-char #\{ out)
+         (loop for (k v) on (cdr x) by #'cddr for first = t then nil
+               do (unless first (write-char #\, out)) (%pea-json k out) (write-char #\: out) (%pea-json v out))
+         (write-char #\} out))
+        ((listp x)
+         (write-char #\[ out)
+         (loop for e in x for first = t then nil
+               do (unless first (write-char #\, out)) (%pea-json e out))
+         (write-char #\] out))
+        (t (error "pea: ~s in an event" x))))
+
+(defun %pea-json-text (x) (with-output-to-string (o) (%pea-json x o)))
+
+;; Just enough JSON to read an event back: objects, arrays, strings, integers.
+(defun %pea-json-read (text)
+  (let ((i 0) (n (length text)))
+    (labels ((ws () (loop while (and (< i n) (member (char text i) '(#\Space #\Newline #\Return #\Tab))) do (incf i)))
+             (val ()
+               (ws)
+               (when (>= i n) (error "pea: a short event"))
+               (let ((c (char text i)))
+                 (cond ((char= c #\") (str))
+                       ((char= c #\[) (incf i) (ws)
+                        (if (char= (char text i) #\]) (progn (incf i) nil)
+                            (loop collect (val) do (ws)
+                                  until (char= (char text i) #\]) do (expect #\,)
+                                  finally (incf i))))
+                       ((char= c #\{) (incf i) (ws)
+                        (cons :object
+                              (if (char= (char text i) #\}) (progn (incf i) nil)
+                                  (loop append (let ((k (progn (ws) (str)))) (ws) (expect #\:) (list k (val)))
+                                        do (ws) until (char= (char text i) #\}) do (expect #\,)
+                                        finally (incf i)))))
+                       ((or (digit-char-p c) (char= c #\-))
+                        (let ((j i)) (incf i)
+                          (loop while (and (< i n) (digit-char-p (char text i))) do (incf i))
+                          (parse-integer text :start j :end i)))
+                       (t (error "pea: ~s in an event" c)))))
+             (expect (c) (ws) (unless (and (< i n) (char= (char text i) c)) (error "pea: a malformed event")) (incf i))
+             (str ()
+               (expect #\")
+               (with-output-to-string (o)
+                 (loop (let ((c (char text i))) (incf i)
+                         (cond ((char= c #\") (return))
+                               ((char= c #\\)
+                                (let ((e (char text i))) (incf i)
+                                  (write-char (case e (#\n #\Newline) (#\r #\Return) (#\t #\Tab)
+                                                (#\b #\Backspace) (#\f #\Page) (t e))
+                                              o)))
+                               (t (write-char c o))))))))
+      (prog1 (val) (ws) (unless (= i n) (error "pea: text after an event"))))))
+
+(defun %pea-octets-of-hex (h)
+  (let ((v (make-array (floor (length h) 2) :element-type '(unsigned-byte 8))))
+    (dotimes (i (length v) v) (setf (aref v i) (parse-integer h :start (* 2 i) :end (+ 2 (* 2 i)) :radix 16)))))
+
+(defun %pea-event-id (pubkey created-at kind tags content)
+  "NIP-01: the SHA-256 of [0,PUBKEY,CREATED-AT,KIND,TAGS,CONTENT]."
+  (pea-sha256 (%pea-octets-of-string (%pea-json-text (list 0 pubkey created-at kind tags content)))))
+
+(defun %pea-schnorr (name)
+  (let ((p (find-package "SECP256K1-FAST.SCHNORR")))
+    (and p (let ((s (find-symbol name p))) (and s (fboundp s) s)))))
+
+(defun %pea-unix-time () (- (get-universal-time) 2208988800))
+
+(defun pea-sign (source seckey &key (created-at (%pea-unix-time)) (aux nil))
+  "The octets of SOURCE (octets or a PEA) with its signature by SECKEY (32
+   octets) added: entry sig/<PUBKEY>, a NIP-01 event signing its :ID.  Needs
+   secp256k1-fast.  AUX: BIP-340's 32 octets of auxiliary randomness."
+  (let* ((pea (if (pea-p source) source (pea-from-octets source)))
+         (sign (or (%pea-schnorr "SCHNORR-SIGN") (error "pea-sign: secp256k1-fast is not installed")))
+         (pub (%pea-hex (funcall (%pea-schnorr "PUBKEY-XONLY") seckey)))
+         (tags (list (list "pea" (pea-name pea)) (list "x" (pea-id pea))))
+         (id (%pea-event-id pub created-at *pea-signature-kind* tags ""))
+         (sig (%pea-hex (if aux (funcall sign seckey id aux) (funcall sign seckey id))))
+         (event (list :object "id" (%pea-hex id) "pubkey" pub "created_at" created-at
+                      "kind" *pea-signature-kind* "tags" tags "content" "" "sig" sig))
+         (name (concatenate 'string "sig/" pub)))
+    (pea-encode (cons (cons name (%pea-octets-of-string (%pea-json-text event)))
+                      (remove name (pea-entries pea) :key #'car :test #'string=)))))
+
+(defun %pea-signature-holds-p (pea name octets)
+  "The x-only key that signed PEA in entry NAME, if its event is a good one."
+  (ignore-errors
+   (let* ((ev (cdr (%pea-json-read (%pea-string-of-octets octets))))
+          (pub (%pea-getf ev "pubkey")) (tags (%pea-getf ev "tags")) (sig (%pea-getf ev "sig"))
+          (verify (%pea-schnorr "SCHNORR-VERIFY")))
+     (and verify (stringp pub) (= (length pub) 64) (stringp sig) (= (length sig) 128)
+          (string= name (concatenate 'string "sig/" pub))
+          (eql (%pea-getf ev "kind") *pea-signature-kind*)
+          (integerp (%pea-getf ev "created_at"))
+          (equal (%pea-getf ev "content") "")
+          (member (list "x" (pea-id pea)) tags :test #'equal)
+          (member (list "pea" (pea-name pea)) tags :test #'equal)
+          (let ((id (%pea-event-id pub (%pea-getf ev "created_at") *pea-signature-kind* tags "")))
+            (and (equal (%pea-getf ev "id") (%pea-hex id))
+                 (funcall verify (%pea-octets-of-hex pub) id (%pea-octets-of-hex sig))
+                 pub))))))
+
+(defun %pea-getf (plist key) (loop for (k v) on plist by #'cddr when (equal k key) return v))
+
+(defun pea-signers (pea)
+  "The x-only keys (hex) whose signatures of PEA verify here."
+  (let ((acc nil))
+    (dolist (e (pea-entries pea) (nreverse acc))
+      (when (%pea-signature-entry-p (car e))
+        (let ((k (%pea-signature-holds-p pea (car e) (cdr e))))
+          (when k (push k acc)))))))
+
+(defun pea-trusted-p (pea)
+  "May PEA's compiled layers be used here?  (*PEA-TRUST*, *PEA-VOUCHED*,
+   *PEA-TRUSTED-KEYS*.)  A signature is checked once a pea."
+  (or (eq *pea-trust* :any)
+      (and (member (pea-id pea) *pea-vouched* :test #'string=) t)
+      (and *pea-trusted-keys*
+           (progn
+             (unless *pea-trusted-cache* (setq *pea-trusted-cache* (make-hash-table :test 'equal)))
+             (multiple-value-bind (signers seen) (gethash (pea-id pea) *pea-trusted-cache*)
+               (unless seen
+                 (setq signers (pea-signers pea))
+                 (setf (gethash (pea-id pea) *pea-trusted-cache*) signers))
+               (and (intersection signers *pea-trusted-keys* :test #'string=) t))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Loading
@@ -1449,11 +1616,20 @@
       (error "pod: member ~a is not the pea the pod lists" name))
     pea))
 
-(defun pod-install-in-memory (source)
+(defun pod-install-in-memory (source &key sha256)
   "Install every member of SOURCE (a pod's octets or a POD) with no files,
    dependencies first; a member already installed at its :SOURCE-ID is
-   skipped.  Returns one (:NAME N :LAYER-FILES K) per member installed."
+   skipped.  SHA256: the hex SHA-256 SOURCE's octets must have -- from
+   somewhere this image trusts (its builder): then every member is vouched
+   for (*PEA-VOUCHED*), its compiled layers used unsigned.  Returns one
+   (:NAME N :LAYER-FILES K) per member installed."
+  (when sha256
+    (unless (and (typep source '(vector (unsigned-byte 8)))
+                 (string= (string-downcase sha256) (%pea-hex (pea-sha256 source))))
+      (error "pod: its octets are not the ones vouched for (SHA-256 ~a)" sha256)))
   (let ((pod (if (pod-p source) source (pod-from-octets source))) (acc nil))
+    (when sha256
+      (dolist (m (getf (pod-manifest pod) :members)) (pea-vouch (getf m :id))))
     (dolist (m (pod-members pod) (nreverse acc))
       (unless (equal (getf (pea-installed (getf m :name)) :source-id) (getf m :source-id))
         (push (pea-install-in-memory (pod-member-pea pod (getf m :name))) acc)))))

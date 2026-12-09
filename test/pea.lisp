@@ -15,6 +15,7 @@
 
 (defvar *here* (make-pathname :name nil :type nil :defaults *load-truename*))
 (load (merge-pathnames "../lib/pea.lisp" *here*))
+(setq *pea-trust* :any)   ; its peas are its own (test/pea-sign.lisp: trust)
 (require "asdf")
 
 ;; An image built before the per-file hook: take its two forms from this

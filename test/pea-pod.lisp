@@ -18,6 +18,7 @@
 
 (defvar *here* (make-pathname :name nil :type nil :defaults *load-truename*))
 (load (merge-pathnames "../lib/pea.lisp" *here*))
+(setq *pea-trust* :any)   ; its peas are its own (test/pea-sign.lisp: trust)
 
 (defun tmp (rel) (concatenate 'string *pea-dir* rel))
 

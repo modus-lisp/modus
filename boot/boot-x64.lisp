@@ -37,6 +37,12 @@
 ;; bundle: PML4 / PDPT / PD0..3 / IDT / handlers in 0x10000..0x1A000.
 (defconstant +x64-page-tables-addr+ #x10000)      ; 64KB - PML4 + PDPT + 4xPD (24KB)
 (defconstant +x64-idt-addr+         #x18000)      ; 96KB - IDT + #PF/#GP/PIT ISRs
+(defun x64-pde-addr (va)
+  "The 2 MB page directory entry that maps VA: four contiguous PDs at +X64-PAGE-TABLES-ADDR+ +
+   0x2000.  A function, so a file loaded before this one (boot-uefi-snp.lisp) can use the layout:
+   the self-hosting compiler folds a constant only once it has seen the DEFCONSTANT, and reads
+   one it has not as a global -- NIL in modus-sh."
+  (+ +x64-page-tables-addr+ #x2000 (* 8 (ash va -21))))
 (defconstant +x64-stack-top+        #x800000)     ; 8MB - initial stack top (must stay above page tables, below image growth)
 
 ;; Stack-top override for LARGE images.  The default 0x800000 sits INSIDE any

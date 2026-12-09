@@ -488,7 +488,10 @@
 ;; +x64-page-tables-addr+ + 0x2000, one 8-byte entry per 2 MB (the layout the
 ;; UEFI stub's fill loop writes; net/virtio-net.lisp reads it the same way).
 (defun snp-shared-pde-addr ()
-  (+ +x64-page-tables-addr+ #x2000 (* 8 (ash *snp-shared-base* -21))))
+  ;; through X64-PDE-ADDR, not +X64-PAGE-TABLES-ADDR+: boot-x64.lisp loads after this file, and
+  ;; the self-hosting compiler read the constant here as a NIL global -- `modus-sh --compile-uefi'
+  ;; in SNP mode failed on it ("NIL is not of type NUMBER") from 2026-10-10 to 2026-12-09
+  (x64-pde-addr *snp-shared-base*))
 
 (defun emit-snp-idt-vector29 (a idt-base code-selector)
   "Into the SNP-ASM A: write IDT entry 29 of the table at IDT-BASE -> the

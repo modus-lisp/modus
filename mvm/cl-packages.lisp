@@ -355,7 +355,7 @@
   (cond
     ((null table) nil)
     ((hash-table-p table)
-     (multiple-value-bind (sym present) (gethash name-string table)
+     (multiple-value-bind (sym present) (%gethash-string name-string table)
        (if present (cons name-string sym) nil)))
     (t
      (let ((cur table))

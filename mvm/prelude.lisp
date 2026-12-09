@@ -1979,6 +1979,49 @@
     (values (cond (found-pair (cdr found-pair)) (dict-hit dict-val) (t default))
             (if (or found-pair dict-hit) t nil))))
 
+(defun %gethash-string (key ht)
+  "(GETHASH KEY HT) for a simple string KEY in an EQUAL table: the same hash
+   (%STRING-HASH, masked) and the same probe of the table's compact dict as
+   %HTD-PROBE, STRING= on the stored keys -- without GETHASH's way there
+   through the object-key test, %HT-HASH's type dispatch and %HTD-PROBE's
+   setup, 128 ns for a five-character name (SBCL ~20).  Package symbol
+   tables are such tables and are asked once per symbol a reader reads,
+   up to three times (external, internal, a used package's external).
+   Anything else -- a table not yet indexed, an index too big for two-byte
+   slots, a non-simple string, a 32-bit target's other hash, a miss when
+   cold tables exist -- is GETHASH's."
+  (let ((holder (let ((c (cdr ht)))
+                  (if (and (consp c) (eq (car c) (%ht-tag)))
+                      (car (cdr (cdr (cdr (cdr (cdr c))))))
+                      nil))))
+    (if (and holder
+             (> +fixnum-bits+ 32)
+             (eq (cdr (cdr holder)) t)
+             (consp (car holder))
+             (%prim-stringp key) (not (%mda-p key))
+             (< (%prim-array-length (cdr (car holder))) 131070))
+        (let* ((dict (car holder))
+               (idx (car dict)) (e (cdr dict))
+               (mask (- (ash (%prim-array-length idx) -1) 1))
+               (cap (ash (- (%prim-array-length e) 2) -1))
+               (i (logand (%string-hash key) mask))
+               (n nil))
+          (loop
+            (let* ((b (+ i i))
+                   (sl (+ (%u8-ref idx b) (ash (%u8-ref idx (+ b 1)) 8))))
+              (when (eq sl 0) (return nil))
+              (let ((m (- sl 1)))
+                (when (< m cap)
+                  (let ((k (%word-aref e (+ 2 (+ m m)))))
+                    (when (and (stringp k) (string= k key))
+                      (setq n m)
+                      (return nil))))))
+            (setq i (logand (+ i 1) mask)))
+          (cond (n (values (%word-aref e (+ 3 (+ n n))) t))
+                (*%ht-cold-tables* (gethash key ht))
+                (t (values nil nil))))
+        (gethash key ht))))
+
 (declaim (optimize (safety 1)))
 
 (defun %ht-linear-find (ht key)

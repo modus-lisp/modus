@@ -16,6 +16,11 @@ that thread:
 
     (modus-int::prof-start "/tmp/loop.samples" :thread t :usec 1000)
 
+Where its time goes, waits included -- a blocked read or write is sampled as
+its caller chain -- with `:wall t` (real time instead of the thread's CPU time):
+
+    (modus-int::prof-start "/tmp/loop.samples" :thread t :wall t :usec 1000)
+
 ## Pieces
 
 * `prof.lisp` -- `(prof-start PATH &key (usec 4000) thread)`, `(prof-stop)`,

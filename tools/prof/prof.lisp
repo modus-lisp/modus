@@ -112,16 +112,18 @@
       (syscall6 11 tv 32 0 0 0 0)
       (unless (zerop r) (error "prof: setitimer ~d" r)))))
 
-(defun prof-start-thread-timer (usec)
+(defun prof-start-thread-timer (usec &optional wall)
   "A timer on the calling thread's CPU clock that sends SIGPROF to this thread
-   alone (timer_create(CLOCK_THREAD_CPUTIME_ID, SIGEV_THREAD_ID)); its id."
+   alone (timer_create(CLOCK_THREAD_CPUTIME_ID, SIGEV_THREAD_ID)); its id.
+   WALL true: on CLOCK_MONOTONIC instead, so the thread is sampled while it
+   waits too (a blocked read shows as the read's caller chain)."
   (let ((ev (prof-mmap 4096))
         (tid (syscall6 186 0 0 0 0 0 0)))
     ;; struct sigevent: value 8, signo 4, notify 4, tid 4 (the kernel's own layout)
     (setf (mem-ref (+ ev 8) :u32) 27)                    ; SIGPROF
     (setf (mem-ref (+ ev 12) :u32) 4)                    ; SIGEV_THREAD_ID
     (setf (mem-ref (+ ev 16) :u32) tid)
-    (let ((r (syscall6 (prof-nr 222 107) 3 ev (+ ev 64) 0 0 0)))
+    (let ((r (syscall6 (prof-nr 222 107) (if wall 1 3) ev (+ ev 64) 0 0 0)))
       (unless (zerop r) (syscall6 11 ev 4096 0 0 0 0) (error "prof: timer_create ~d" r))
       (let ((id (mem-ref (+ ev 64) :u32))
             (ts (+ ev 128)))                             ; struct itimerspec: interval, value
@@ -142,9 +144,12 @@
               ((or (eql w -4) (eql w -11)) nil)          ; EINTR (a SIGPROF), EAGAIN
               (t (error "prof: write ~d" w)))))))
 
-(defun prof-start (path &key (usec 4000) thread)
+(defun prof-start (path &key (usec 4000) thread wall)
   "Sample every USEC microseconds of CPU time into PATH until PROF-STOP: the
-   whole process's CPU, or with THREAD true the calling thread's alone."
+   whole process's CPU, or with THREAD true the calling thread's alone.  WALL
+   (with THREAD) samples the thread every USEC of real time, running or not:
+   where its time goes, waits included.  SA_RESTART restarts a read or write
+   the signal interrupts."
   (when *prof-path* (error "prof: already profiling into ~a" *prof-path*))
   (let* ((arch (prof-arch))
          (h (or (assoc arch *prof-handlers*) (error "prof: no handler for ~a" arch)))
@@ -177,7 +182,7 @@
       (syscall6 11 hd 24 0 0 0 0))
     (setq *prof-path* (namestring path))
     (if thread
-        (setq *prof-timer* (prof-start-thread-timer usec))
+        (setq *prof-timer* (prof-start-thread-timer usec wall))
         (prof-set-timer usec))
     path))
 

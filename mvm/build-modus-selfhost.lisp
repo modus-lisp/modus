@@ -595,6 +595,8 @@
     (string #\Newline)
     (mvm-text "mvm/cl-eval.lisp")
     (string #\Newline)
+    (baked-source-defun "%mit-loop-source" "vendor/mit-loop/loop.lisp")
+    (string #\Newline)
     (mvm-text "mvm/cl-clos.lisp")
     (string #\Newline)
     (mvm-text "mvm/cl-types.lisp")

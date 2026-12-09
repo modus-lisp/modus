@@ -1010,6 +1010,367 @@
   (list 'function (car args)))
 
 ;;; ------------------------------------------------------------------
+;;; RUNTIME EXPANDERS FOR THE CL MACROS THE COMPILER IMPLEMENTS ITSELF.
+;;;
+;;; The compiler compiles LOOP, HANDLER-CASE, WITH-OPEN-FILE, PROG and the rest below
+;;; directly, from the form; none had an expander, and MACRO-FUNCTION handed out
+;;; %COMPILER-MACRO-SHIM, which signals.  A program that calls a macro function itself --
+;;; TI Explorer's interpreter does, for every macro it meets -- could not run them.  These
+;;; are CLHS expansions into special operators, functions and macros that do expand, so an
+;;; evaluator that only knows the special operators can run the result.  Compiling a form
+;;; does not use them: the compiler still compiles the form itself.
+;;;
+;;; LOOP's is MIT LOOP (vendor/mit-loop/), evaluated from its source in the image the first
+;;; time a LOOP expansion is asked for.
+
+(defparameter *%cl-std-expander-names*
+  '("DEFSTRUCT" "DEFVAR" "FORMATTER" "HANDLER-BIND" "HANDLER-CASE" "LOOP"
+    "MULTIPLE-VALUE-BIND" "MULTIPLE-VALUE-LIST" "PROG" "PROG*" "RESTART-CASE" "STEP"
+    "WITH-INPUT-FROM-STRING" "WITH-OPEN-FILE" "WITH-OPEN-STREAM" "WITH-OUTPUT-TO-STRING"
+    "WITH-SIMPLE-RESTART" "DEFUN" "DEFMACRO"))
+
+(defvar *%cl-std-expanders* nil)
+
+(defun %cl-std-expander (key)
+  "The expander of the compiler-implemented CL macro named KEY, or NIL: one closure per
+   name, so MACRO-FUNCTION answers the same shim each time."
+  (when (and (stringp key) (member key *%cl-std-expander-names* :test #'string=))
+    (unless *%cl-std-expanders*
+      (setq *%cl-std-expanders* (make-hash-table :test 'equal)))
+    (or (gethash key *%cl-std-expanders*)
+        (setf (gethash key *%cl-std-expanders*)
+              (%make-closure #'%cl-std-expander-fn (cons key nil))))))
+
+(defun %cl-std-expander-fn (form &rest env)
+  "Body of a %CL-STD-EXPANDER closure.  Called with (FORM), as MACRO-FUNCTION's shim and the
+   compiler call an expander, or with (FORM ENV)."
+  ;; Both convention slots first, into locals (see %MACRO-EXPANDER-SHIM).
+  (let* ((key (car (%get-cenv)))
+         (e (if env (car env) (modus-int::%macro-env-read))))
+    (%cl-std-expansion key form e)))
+
+(defun %cle-declare-p (x)
+  (and (consp x) (symbolp (car x)) (car x) (string= (symbol-name (car x)) "DECLARE")))
+
+(defun %cle-split (body)
+  "BODY's leading declarations and the forms after them, as two values."
+  (let ((decls nil))
+    (loop while (and (consp body) (%cle-declare-p (car body)))
+          do (push (pop body) decls))
+    (values (nreverse decls) body)))
+
+(defun %cle-need (ok)
+  "A malformed macro form signals PROGRAM-ERROR, as SBCL's expanders do."
+  (unless ok (%signal-program-error)))
+
+(defvar *%mit-loop-loaded* nil)
+
+(defun %ensure-mit-loop ()
+  "Evaluate MIT LOOP's source (vendor/mit-loop/loop.lisp, baked as %MIT-LOOP-SOURCE) once."
+  (unless *%mit-loop-loaded*
+    (unless (find-package "MODUS-LOOP")
+      (let ((%pkg *package*))
+        (setq *package* (or (find-package "CL-USER") *package*))
+        (unwind-protect (modus-int::%it-eval-source (modus-int::%mit-loop-source) "mit-loop")
+          (setq *package* %pkg))))
+    (setq *%mit-loop-loaded* t)))
+
+(defun %cl-std-expansion (key form env)
+  "The expansion of FORM, a call of the compiler-implemented CL macro named KEY."
+  (%cle-need (listp (cdr form)))
+  (cond
+    ((string= key "LOOP")
+     (%ensure-mit-loop)
+     (funcall (find-symbol "EXPAND-LOOP" "MODUS-LOOP") form env))
+    ((string= key "DEFUN")
+     (%cle-defun form))
+    ((string= key "DEFMACRO")
+     (%cle-defmacro form))
+    ((string= key "MULTIPLE-VALUE-LIST")
+     (%cle-need (and (consp (cdr form)) (null (cddr form))))
+     `(multiple-value-call #'list ,(cadr form)))
+    ((string= key "MULTIPLE-VALUE-BIND")
+     (%cle-need (and (consp (cdr form)) (listp (cadr form)) (consp (cddr form))))
+     (let ((rest (gensym "REST")))
+       `(multiple-value-call
+            (lambda (,@(when (cadr form) (cons '&optional (cadr form))) &rest ,rest)
+              (declare (ignore ,rest))
+              ,@(cdddr form))
+          ,(caddr form))))
+    ((or (string= key "PROG") (string= key "PROG*"))
+     (%cle-need (and (consp (cdr form)) (listp (cadr form))))
+     (multiple-value-bind (decls forms) (%cle-split (cddr form))
+       `(block nil
+          (,(if (string= key "PROG") 'let 'let*) ,(cadr form)
+           ,@decls
+           (tagbody ,@forms)))))
+    ((string= key "STEP")
+     (%cle-need (and (consp (cdr form)) (null (cddr form))))
+     `(let () ,(cadr form)))
+    ((string= key "FORMATTER")
+     (%cle-need (and (consp (cdr form)) (null (cddr form))))
+     `(%formatter-function ,(cadr form)))
+    ((string= key "DEFVAR")
+     (%cle-defvar form))
+    ((string= key "DEFSTRUCT")
+     (%cle-need (consp (cdr form)))
+     `(eval-when (:compile-toplevel :load-toplevel :execute)
+        (%eval-defstruct-form ',form)))
+    ((string= key "HANDLER-BIND")
+     (%cle-need (and (consp (cdr form)) (listp (cadr form))))
+     (let ((entries nil))
+       (dolist (b (cadr form))
+         (%cle-need (and (consp b) (consp (cdr b)) (null (cddr b))))
+         (push `(%hb-handler-entry ',(car b) ,(cadr b)) entries))
+       `(%with-handler-bind (list ,@(nreverse entries)) (lambda () ,@(cddr form)))))
+    ((string= key "HANDLER-CASE")
+     (%cle-handler-case form))
+    ((string= key "RESTART-CASE")
+     (%cle-restart-case form))
+    ((string= key "WITH-SIMPLE-RESTART")
+     (%cle-need (and (consp (cdr form)) (consp (cadr form)) (consp (cdr (cadr form)))))
+     (let* ((spec (cadr form)) (s (gensym "STREAM")))
+       `(restart-case (progn ,@(cddr form))
+          (,(car spec) ()
+           :report (lambda (,s) (format ,s ,@(cdr spec)))
+           (values nil t)))))
+    ((or (string= key "WITH-OPEN-FILE") (string= key "WITH-OPEN-STREAM"))
+     (%cle-need (and (consp (cdr form)) (consp (cadr form)) (consp (cdr (cadr form)))))
+     (let* ((spec (cadr form)) (var (car spec)) (abort (gensym "ABORT")))
+       (multiple-value-bind (decls forms) (%cle-split (cddr form))
+         `(let ((,var ,(if (string= key "WITH-OPEN-FILE")
+                           `(open ,@(cdr spec))
+                           (cadr spec)))
+                (,abort t))
+            ,@decls
+            (unwind-protect
+                 (multiple-value-prog1 (progn ,@forms) (setq ,abort nil))
+              (when ,var (close ,var :abort ,abort)))))))
+    ((string= key "WITH-OUTPUT-TO-STRING")
+     (%cle-with-output-to-string form))
+    ((string= key "WITH-INPUT-FROM-STRING")
+     (%cle-with-input-from-string form))
+    (t (%signal-program-error))))
+
+(defun %cle-doc-and-body (body)
+  "BODY's docstring (or NIL), its declarations, and its forms, as three values."
+  (let ((doc nil) (decls nil))
+    (loop
+      (cond ((and (stringp (car body)) (cdr body) (null doc))
+             (setq doc (pop body)))
+            ((and (consp body) (%cle-declare-p (car body)))
+             (push (pop body) decls))
+            (t (return nil))))
+    (values doc (nreverse decls) body)))
+
+(defun %cle-block-name (name)
+  "The name of the implicit block of function NAME: F for F and for (SETF F)."
+  (if (consp name) (cadr name) name))
+
+(defun %cle-defun (form)
+  ;; (DEFUN name lambda-list [[decl* | doc]] form*): the function made where the DEFUN is
+  ;; evaluated, so it closes over the bindings around it, and stored as NAME's definition.
+  (%cle-need (and (consp (cdr form)) (consp (cddr form)) (listp (caddr form))
+                  (or (and (symbolp (cadr form)) (cadr form))
+                      (and (consp (cadr form)) (eq (car (cadr form)) 'setf)))))
+  (let ((name (cadr form)))
+    (multiple-value-bind (doc decls forms) (%cle-doc-and-body (cdddr form))
+      `(progn
+         (setf (fdefinition ',name)
+               (function (lambda ,(caddr form)
+                 ,@decls
+                 (block ,(%cle-block-name name) ,@forms))))
+         ,@(when doc `((setf (documentation ',name 'function) ,doc)))
+         ',name))))
+
+(defun %cle-defmacro (form)
+  ;; (DEFMACRO name lambda-list [[decl* | doc]] form*): the expander a macro lambda list
+  ;; makes -- &WHOLE takes the whole form, &ENVIRONMENT the environment, the rest
+  ;; destructures the form's arguments -- stored as NAME's macro function.
+  (%cle-need (and (consp (cdr form)) (symbolp (cadr form)) (cadr form)
+                  (consp (cddr form)) (listp (caddr form))))
+  (let* ((name (cadr form))
+         (ll (caddr form))
+         (whole-var nil)
+         (env-var nil)
+         (args nil)
+         (f (gensym "FORM"))
+         (e (gensym "ENV")))
+    (when (and (consp ll) (eq (car ll) '&whole))
+      (setq whole-var (cadr ll) ll (cddr ll)))
+    (let ((cur ll) (acc nil))
+      (loop
+        (cond ((null cur) (return nil))
+              ((atom cur) (setq acc (list* cur '&rest acc)) (return nil))   ; (a . rest)
+              ((eq (car cur) '&environment) (setq env-var (cadr cur) cur (cddr cur)))
+              (t (push (pop cur) acc))))
+      (setq args (nreverse acc)))
+    (multiple-value-bind (doc decls forms) (%cle-doc-and-body (cdddr form))
+      `(progn
+         (setf (macro-function ',name)
+               (function (lambda (,f ,e)
+                 (declare (ignorable ,f ,e))
+                 (let* (,@(when whole-var `((,whole-var ,f)))
+                        ,@(when env-var `((,env-var ,e))))
+                   (destructuring-bind ,args (cdr ,f)
+                     ,@decls
+                     (block ,name ,@forms))))))
+         ,@(when doc `((setf (documentation ',name 'function) ,doc)))
+         ',name))))
+
+(defun %formatter-function (control)
+  "What (FORMATTER CONTROL) expands to calls: FORMATTER's function under a name that is not a
+   macro's, so an evaluator does not expand it again."
+  (formatter control))
+
+(defun %eval-defstruct-form (form)
+  "DEFSTRUCT's expansion: FORM evaluated as the compiler compiles a DEFSTRUCT.  Returns the
+   structure's name."
+  (eval form))
+
+(defun %cle-defvar (form)
+  ;; (DEFVAR name [initial-value [doc]]); DEFPARAMETER's expansion is
+  ;; (DEFVAR name value %DEFPARAMETER-ALWAYS . doc): set it whatever it was.
+  (%cle-need (and (consp (cdr form)) (symbolp (cadr form))))
+  (let* ((name (cadr form))
+         (args (cddr form))
+         (always (and (consp (cdr args)) (symbolp (cadr args)) (cadr args)
+                      (string= (symbol-name (cadr args)) "%DEFPARAMETER-ALWAYS")))
+         (doc (if always (caddr args) (cadr args))))
+    (when always (setq args (cons (car args) (cdddr args))))
+    `(progn
+       (eval-when (:compile-toplevel :load-toplevel :execute)
+         (proclaim '(special ,name)))
+       ,@(when args
+           (if always
+               `((set ',name ,(car args)))
+               `((unless (boundp ',name) (set ',name ,(car args))))))
+       ,@(when (stringp doc)
+           `((setf (documentation ',name 'variable) ,doc)))
+       ',name)))
+
+(defun %cle-handler-case (form)
+  ;; CLHS HANDLER-CASE, the expansion its Notes give.
+  (%cle-need (consp (cdr form)))
+  (let ((expr (cadr form))
+        (clauses (cddr form))
+        (no-error nil)
+        (others nil))
+    (dolist (c clauses)
+      (%cle-need (and (consp c) (consp (cdr c)) (listp (cadr c))))
+      (if (eq (car c) :no-error)
+          (setq no-error c)
+          (push c others)))
+    (setq others (nreverse others))
+    (if no-error
+        (let ((err (gensym "ERROR-RETURN"))
+              (normal (gensym "NORMAL-RETURN")))
+          `(block ,err
+             (multiple-value-call (lambda ,(cadr no-error) ,@(cddr no-error))
+               (block ,normal
+                 (return-from ,err
+                   (handler-case (return-from ,normal ,expr) ,@others))))))
+        (let ((b (gensym "HANDLER-CASE"))
+              (c (gensym "CONDITION"))
+              (bindings nil)
+              (arms nil))
+          (dolist (cl others)
+            (let ((tag (gensym "CLAUSE"))
+                  (tmp (gensym "TEMP")))
+              (push `(,(car cl) (lambda (,tmp) (setq ,c ,tmp) (go ,tag))) bindings)
+              (push tag arms)
+              (push `(return-from ,b
+                       ,(if (cadr cl)
+                            `(let ((,(car (cadr cl)) ,c)) ,@(cddr cl))
+                            `(locally ,@(cddr cl))))
+                    arms)))
+          `(block ,b
+             (let ((,c nil))
+               (declare (ignorable ,c))
+               (tagbody
+                  (return-from ,b (handler-bind ,(nreverse bindings) ,expr))
+                  ,@(nreverse arms))))))))
+
+(defun %cle-restart-case (form)
+  ;; CLHS RESTART-CASE over RESTART-BIND.  (Modus's compiled RESTART-CASE does not associate
+  ;; the restarts with the condition of a SIGNAL/ERROR/CERROR/WARN form either.)
+  (%cle-need (consp (cdr form)))
+  (let ((b (gensym "RESTART-CASE"))
+        (args (gensym "ARGS"))
+        (bindings nil)
+        (arms nil))
+    (dolist (cl (cddr form))
+      (%cle-need (and (consp cl) (symbolp (car cl)) (consp (cdr cl)) (listp (cadr cl))))
+      (let ((tag (gensym "RESTART"))
+            (tmp (gensym "TEMP"))
+            (opts nil)
+            (body (cddr cl)))
+        (loop while (and (consp body) (consp (cdr body))
+                         (member (car body) '(:report :interactive :test)))
+              do (let ((k (pop body)) (v (pop body)))
+                   (cond
+                     ((eq k :report)
+                      (setq opts (list* :report-function
+                                        (if (stringp v)
+                                            (let ((s (gensym "STREAM")))
+                                              `(lambda (,s) (write-string ,v ,s)))
+                                            `(function ,v))
+                                        opts)))
+                     ((eq k :interactive)
+                      (setq opts (list* :interactive-function `(function ,v) opts)))
+                     (t (setq opts (list* :test-function `(function ,v) opts))))))
+        (push `(,(car cl) (lambda (&rest ,tmp) (setq ,args ,tmp) (go ,tag)) ,@opts) bindings)
+        (push tag arms)
+        (push `(return-from ,b (apply (lambda ,(cadr cl) ,@body) ,args)) arms)))
+    `(block ,b
+       (let ((,args nil))
+         (declare (ignorable ,args))
+         (tagbody
+            (return-from ,b (restart-bind ,(nreverse bindings) ,(cadr form)))
+            ,@(nreverse arms))))))
+
+(defun %cle-with-output-to-string (form)
+  ;; (WITH-OUTPUT-TO-STRING (var [string] &key element-type) decl* form*)
+  (%cle-need (and (consp (cdr form)) (consp (cadr form)) (symbolp (car (cadr form)))))
+  (let* ((spec (cadr form))
+         (var (car spec))
+         (target (and (consp (cdr spec)) (cadr spec)))
+         (et-p (and (consp (cdr spec)) (consp (cddr spec))))
+         (et (and et-p (getf (cddr spec) :element-type))))
+    (multiple-value-bind (decls forms) (%cle-split (cddr form))
+      (if target
+          ;; Output goes onto TARGET (a string with a fill pointer); the value is the body's.
+          (let ((tgt (gensym "STRING")) (ch (gensym "CHAR")))
+            `(let ((,tgt ,target))
+               (let ((,var (make-string-output-stream)))
+                 ,@decls
+                 (multiple-value-prog1 (progn ,@forms)
+                   (map nil (lambda (,ch) (vector-push-extend ,ch ,tgt))
+                        (get-output-stream-string ,var))))))
+          `(let ((,var (make-string-output-stream ,@(when et `(:element-type ,et)))))
+             ,@decls
+             ,@forms
+             (get-output-stream-string ,var))))))
+
+(defun %cle-with-input-from-string (form)
+  ;; (WITH-INPUT-FROM-STRING (var string &key index start end) decl* form*)
+  (%cle-need (and (consp (cdr form)) (consp (cadr form)) (consp (cdr (cadr form)))))
+  (let* ((spec (cadr form))
+         (var (car spec))
+         (opts (cddr spec))
+         (index (getf opts :index))
+         (start (getf opts :start))
+         (end (getf opts :end))
+         (st (gensym "START")))
+    (multiple-value-bind (decls forms) (%cle-split (cddr form))
+      `(let ((,st ,(or start 0)))
+         (let ((,var (make-string-input-stream (subseq ,(cadr spec) ,st ,@(when end (list end))))))
+           ,@decls
+           (multiple-value-prog1 (progn ,@forms)
+             ,@(when index
+                 `((setf ,index (+ ,st (modus-int::%string-input-stream-pos ,var)))))))))))
+
+;;; ------------------------------------------------------------------
 ;;; Compiler-internal inlining macros for standard CL FUNCTIONS.
 ;;;
 ;;; mvm/compiler.lisp registers ~85 names with MVM-DEFINE-MACRO.  Most are
@@ -1190,6 +1551,15 @@
         ;; truthful about macro-ness and arity-checks per CLHS.
         ((and (eq raw t) (equal key "LAMBDA"))
          (%make-closure #'%lambda-macro-shim (cons nil nil)))
+        ;; A CL macro the compiler implements, with a runtime expander of its own
+        ;; (%CL-STD-EXPANDER): the shim for it, as for any expander.
+        ((and (eq raw t) (%cl-std-expander key))
+         (%macro-shim-for (%cl-std-expander key) nil))
+        ;; A special operator the compiler also marks (FLET, LABELS, UNWIND-PROTECT) is no
+        ;; macro: NIL, as SBCL answers.  A function that always signals made an evaluator
+        ;; that asks MACRO-FUNCTION first -- TI's *EVAL -- treat it as one and call it.
+        ((and (eq raw t) (ignore-errors (special-operator-p sym)))
+         nil)
         ((eq raw t)
          (%make-closure #'%compiler-macro-shim (cons nil nil)))
         ;; Runtime-defmacro expanders are %interp-closures.  Wrap via
@@ -1364,7 +1734,14 @@
                (eq (symbol-package (car form)) (find-package "COMMON-LISP")))
           (values (list 'function form) t))
          ((null mf) (values form nil))
-         ((eq mf t) (values form nil))   ; compiler-macro marker
+         ;; Compiler-macro marker.  A CL macro the compiler implements expands with
+         ;; its runtime expander, as SBCL's MACROEXPAND-1 expands it; the rest stay.
+         ((eq mf t)
+          (let ((x (and (not (%shadows-cl-name-p (car form)))
+                        (%cl-std-expander (%macro-sym-key (car form))))))
+            (if x
+                (values (%expand-via-hook x :one-or-two form env) t)
+                (values form nil))))
          ((%interp-closure-p mf)
           (values (%expand-via-hook mf :interp form env) t))
          (t

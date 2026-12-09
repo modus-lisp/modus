@@ -325,4 +325,6 @@ See `docs/` for detailed design documents.
 
 ## License
 
-MIT.
+MIT.  `vendor/mit-loop/loop.lisp` (the M.I.T./Symbolics LOOP) is distributed by
+permission of M.I.T. and Symbolics, Inc.; its notices are in
+`vendor/mit-loop/README.md`.

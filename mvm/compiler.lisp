@@ -11679,7 +11679,8 @@
     367627940 469097205 84095010 323209429 14355506 434674778 231353088 17781339
     462768251 388046666 260184480 362441329 437115943 483756498 497160708 121290012
     292480825 189301986 429343799 367065803 155426392 228425908 483931868
-    314680310 25021701 141437028 483640953 322861739 91908353 381279739 99532939 105784192 336188361)
+    314680310 25021701 141437028 483640953 322861739 91908353 381279739 99532939 105784192 336188361
+    525586317)                         ; STEP
   "The hashes of the names COMPILE-COMPOUND's dispatch tests for that
    *HASH-DISPATCH-NAMES* (made from its bare literals) does not have: the ones
    its clauses spell #.(COMPUTE-NAME-HASH \"NAME\").  The two together are
@@ -13726,6 +13727,11 @@
              (decls (%leading-declares (cddr form)))
              (body (nthcdr (length (%leading-declares (cddr form))) (cddr form))))
          (compile-form `(let* ,bindings ,@decls (block nil (tagbody ,@body))) env dest)))
+
+      ;; STEP — (step form): FORM's values; Modus has no stepper.  It had no case here, and
+      ;; compiled as a call of an undefined function STEP.
+      ((= op-name #.(compute-name-hash "STEP"))
+       (compile-form `(let () ,(cadr form)) env dest))
 
       ;; LOOP-FINISH — exit the current loop (like (return) from a loop)
       ((= op-name 377971397)  ; LOOP-FINISH

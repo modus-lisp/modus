@@ -5961,6 +5961,10 @@
                  (%u8-bare-p seq)
                  (let ((spec (%fs-elt-spec in))) (and (= (car spec) 1) (not (cdr spec)))))
         (setq i (%fs-read-u8-bulk in seq i actual-end)))
+      ;; characters from a file into a simple string: in bulk too
+      (when (and char-stream (streamp in) (= (%stream-type in) 9)
+                 (%fs-chars-bulk-target-p seq))
+        (setq i (%fs-read-chars-bulk in seq i actual-end)))
       (loop
         (when (>= i actual-end) (return i))
         (if char-stream

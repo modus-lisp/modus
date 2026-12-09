@@ -1266,6 +1266,90 @@
               (- v (ash 1 sh))
               v)))))
 
+(defun %fs-chars-bulk-target-p (seq)
+  "SEQ is a simple string whose kind %FS-READ-CHARS-BULK stores into: narrow (#x13),
+   32-bit (#x15) or wide (#x31)."
+  (and (%prim-simple-string-p seq)
+       (let ((st (obj-subtag seq))) (or (eq st #x13) (eq st #x15) (eq st #x31)))))
+
+(defun %fs-read-chars-bulk (stream seq start end)
+  "READ-SEQUENCE's bulk path for characters: a type-9 file stream into a simple string
+   (%FS-CHARS-BULK-TARGET-P).  Returns the index reached, at END or at end of file; the
+   caller's element loop carries on from there.
+
+   Bytes come from the stream's own buffer while it has any; once it is drained, from a
+   host file (not a cabinet's, not a socket) they are read(2) into the I/O page and stored
+   from there -- one pass, not %SYS-READ-INTO-BUF's copy into the buffer and a second copy
+   out.  Each byte's code is stored with the string kind's own store, chosen once.  A byte of
+   #x80 or more on a UTF-8 stream goes to %FS-READ-CHAR, with the rest of its read put back
+   in the buffer as a refill would have left it, so decoding (and UNREAD-CHAR, which backs
+   up the buffer) are READ-CHAR's own.
+
+   READ-SEQUENCE read a character file one READ-CHAR at a time -- stream dispatch, a
+   CHARACTER made and lowered again, a generic ASET per byte -- which was 9% of cortez's
+   boot of TI Explorer, reading its 15,000 source files."
+  (let* ((st (obj-subtag seq))
+         (latin-1 (%fs-latin-1-p stream))
+         (fd (%fs-fd stream))
+         (buf (%fs-buf stream))
+         (direct (and (>= fd 0) (not (%cab-fd-p fd)) (not (%net-fd-p fd))))
+         (i start))
+    (when (< fd 0) (return-from %fs-read-chars-bulk i))
+    (macrolet ((put (b)
+                 `(progn (cond ((eq st #x13) (%u8-set seq i ,b))
+                               ((eq st #x15) (%c32-set seq i ,b))
+                               (t (%prim-aset seq i ,b)))
+                         (setq i (+ i 1)))))
+      (loop
+        (when (>= i end) (return i))
+        (let ((bpos (%fs-bpos stream)) (blen (%fs-blen stream)))
+          (cond
+            ;; 1. the buffer's bytes, until it is empty or a byte needs decoding
+            ((< bpos blen)
+             (let ((p bpos))
+               (loop
+                 (when (or (>= p blen) (>= i end)) (return nil))
+                 (let ((b (%prim-aref buf p)))
+                   (when (and (>= b #x80) (not latin-1)) (return nil))
+                   (put b)
+                   (setq p (+ p 1))))
+               (%fs-set-bpos stream p)
+               (%fs-set-pos stream (+ (%fs-pos stream) (- p bpos)))
+               (when (and (< p blen) (< i end))
+                 ;; a UTF-8 sequence: READ-CHAR's decoding
+                 (let ((ch (%fs-read-char stream nil nil)))
+                   (when (null ch) (return i))
+                   (if (and (eq st #x13) (> (char-code ch) 255))
+                       (progn (aset seq i ch) (setq i (+ i 1)))   ; ASET's own refusal
+                       (put (char-code ch)))))))
+            ;; 2. drained, a host file: read(2) into the I/O page, stored from there
+            (direct
+             (let ((n (progn (%fs-oflush stream)
+                             (%sys-read-raw fd (%fs-io-page) (min 4096 (- end i))))))
+               (when (<= n 0) (return i))
+               (let ((io (%fs-io-page)) (k 0))
+                 (loop
+                   (when (>= k n) (return nil))
+                   (let ((b (mem-ref (+ io k) :u8)))
+                     (when (and (>= b #x80) (not latin-1)) (return nil))
+                     (put b)
+                     (setq k (+ k 1))))
+                 (%fs-set-pos stream (+ (%fs-pos stream) k))
+                 (when (< k n)
+                   ;; the rest of this read into the buffer, for step 1 to decode
+                   (let ((j 0))
+                     (loop (when (>= (+ k j) n) (return nil))
+                       (%prim-aset buf j (mem-ref (+ io k j) :u8))
+                       (setq j (+ j 1))))
+                   (%fs-set-bpos stream 0)
+                   (%fs-set-blen stream (- n k))))))
+            ;; 3. drained, a cabinet file or a socket: refill the buffer as READ-CHAR would
+            (t
+             (let ((n (progn (%fs-oflush stream) (%sys-read-into-buf fd buf 4096))))
+               (when (<= n 0) (return i))
+               (%fs-set-bpos stream 0)
+               (%fs-set-blen stream n)))))))))
+
 (defun %fs-read-u8-bulk (stream seq start end)
   "READ-SEQUENCE's bulk path: a type-9 file stream of single unsigned bytes into a packed
    (unsigned-byte 8) SEQ.  Drains the stream's buffer, then -- for a cabinet file -- copies the

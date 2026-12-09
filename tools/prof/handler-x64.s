@@ -1,4 +1,4 @@
-# SIGPROF handler for x64-prof.lisp (hosted x86-64 Linux modus).
+# SIGPROF handler for prof.lisp (hosted x86-64 Linux modus).
 #
 # Entered by the kernel with rdi = signal, rsi = siginfo, rdx = ucontext
 # (SA_SIGINFO).  The kernel restores every register from the ucontext on
@@ -13,8 +13,8 @@
 # pointer that lies ends the walk with an error code, never a fault in a
 # signal handler.
 #
-# Rebuild: tools/x64-prof/make-handler.sh prints the hex and the two offsets
-# x64-prof.lisp needs (the fd placeholder 0x7EADBEEF, the restorer).
+# Rebuild: tools/prof/make-handler.sh x64 prints the hex and the two offsets
+# prof.lisp needs (the fd placeholder 0x7EADBEEF, the restorer).
         .intel_syntax noprefix
         .text
         .globl handler

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Read an x64-prof.lisp profile.
+"""Read a tools/prof/prof.lisp profile (hosted x86-64 or AArch64 modus).
 
-    x64prof.py SAMPLES IMAGE [--jitmap MAP] [--top N] [--tid] [--folded OUT]
-                             [--callers NAME [--depth K]]
+    prof.py SAMPLES IMAGE [--jitmap MAP] [--top N] [--tid] [--folded OUT]
+                          [--callers NAME [--depth K]] [--arch x64|aarch64]
 
-SAMPLES  records from PROF-START: [tid][n][rip][ret 1]..[ret n-1], LE u64s.
+SAMPLES  records from PROF-START, LE u64s: a header [0][1][magic] naming the
+         architecture, then [tid][n][rip][ret 1]..[ret n-1] (x86-64) or
+         [tid][n][pc][lr][ret 1]..[ret n-2] (AArch64).  A file without the
+         header is x86-64 unless --arch says otherwise.
 IMAGE    the modus executable (named through `nm`), or a MODUS_SYMMAP file.
 --jitmap the JIT's functions, MODUS_SYMMAP rows; default SAMPLES.jitmap,
          which PROF-STOP writes.  JIT'd names print with " [jit]".
@@ -30,8 +33,16 @@ def read_symmap(path, suffix=''):
 
 
 def read_nm(exe):
-    out = subprocess.run(['nm', '-n', '-S', exe], capture_output=True, text=True,
-                         check=True).stdout
+    out = None
+    for nm in ('nm', 'aarch64-linux-gnu-nm', 'llvm-nm'):   # a host nm may not know the image's machine
+        try:
+            out = subprocess.run([nm, '-n', '-S', exe], capture_output=True, text=True,
+                                 check=True).stdout
+            break
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    if out is None:
+        sys.exit('prof: no nm here reads %s; give a MODUS_SYMMAP file instead' % exe)
     img = []
     for line in out.splitlines():
         f = line.split()
@@ -65,17 +76,51 @@ def namer(syms):
     return name
 
 
+MAGIC = 0x4D4F4450524F46
+ARCHES = {1: 'x64', 2: 'aarch64'}
+
+
+def header_arch(path):
+    """The architecture the samples file's header names, or None."""
+    with open(path, 'rb') as f:
+        h = f.read(24)
+    if len(h) == 24:
+        tid, n, w = struct.unpack('<QQQ', h)
+        if tid == 0 and n == 1 and w >> 8 == MAGIC:
+            return ARCHES.get(w & 0xFF)
+    return None
+
+
 def records(path):
-    """(tid, (rip, ret1, ...)) for each record of SAMPLES."""
+    """(tid, (pc, word, ...)) for each sample record of SAMPLES."""
     data = open(path, 'rb').read()
     off = 0
     while off + 16 <= len(data):
         tid, n = struct.unpack_from('<QQ', data, off)
         if n < 1 or n > 128 or off + 16 + 8 * n > len(data):
-            sys.stderr.write('x64prof: stopped at a bad record, byte %d of %d\n' % (off, len(data)))
+            sys.stderr.write('prof: stopped at a bad record, byte %d of %d\n' % (off, len(data)))
             break
-        yield tid, struct.unpack_from('<%dQ' % n, data, off + 16)
+        if tid != 0:
+            yield tid, struct.unpack_from('<%dQ' % n, data, off + 16)
         off += 16 + 8 * n
+
+
+def stack_names(words, arch, name):
+    """The sample's functions, innermost first.  On AArch64 the second word is
+    the interrupted LR: the caller of a function stopped before its prologue
+    stored the frame record, which the chain then skips.  It is that only when
+    it names a function other than the PC's (else it is a return into this
+    function from an earlier call) and other than the chain's first (else the
+    record is already there)."""
+    if arch != 'aarch64':
+        return [name(x) for x in words]
+    pc = name(words[0])
+    chain = [name(x) for x in words[2:]]
+    if len(words) > 1:
+        lr = name(words[1])
+        if not lr.startswith('?') and lr != pc and (not chain or lr != chain[0]):
+            chain.insert(0, lr)
+    return [pc] + chain
 
 
 def main():
@@ -88,14 +133,17 @@ def main():
     ap.add_argument('--folded', metavar='OUT')
     ap.add_argument('--callers', metavar='NAME')
     ap.add_argument('--depth', type=int, default=4)
+    ap.add_argument('--arch', choices=('x64', 'aarch64'),
+                    help='the record layout, for a file without a header')
     a = ap.parse_args()
+    arch = header_arch(a.samples) or a.arch or 'x64'
 
     syms = read_nm(a.image) if is_elf(a.image) else read_symmap(a.image)
     jitmap = a.jitmap or a.samples + '.jitmap'
     if os.path.exists(jitmap):
         syms += read_symmap(jitmap, ' [jit]')
     else:
-        sys.stderr.write('x64prof: no %s; JIT code will show as ?ADDRESS\n' % jitmap)
+        sys.stderr.write('prof: no %s; JIT code will show as ?ADDRESS\n' % jitmap)
     name = namer(syms)
 
     selfc, incl, folded, tids, chains = (collections.Counter() for _ in range(5))
@@ -103,7 +151,7 @@ def main():
     for tid, stack in records(a.samples):
         total += 1
         tids[tid] += 1
-        names = [name(x) for x in stack]
+        names = stack_names(stack, arch, name)
         selfc[names[0]] += 1
         for n in set(names):
             incl[n] += 1
@@ -113,9 +161,9 @@ def main():
             ontop += 1
             chains[' <- '.join(names[1:1 + a.depth])] += 1
     if not total:
-        sys.exit('x64prof: no samples in %s' % a.samples)
+        sys.exit('prof: no samples in %s' % a.samples)
 
-    print('%d samples' % total)
+    print('%d samples (%s)' % (total, arch))
     if a.tid:
         for t, c in tids.most_common():
             print('  tid %d: %d' % (t, c))

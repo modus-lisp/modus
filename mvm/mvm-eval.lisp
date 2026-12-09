@@ -3303,6 +3303,13 @@
     (let ((head (ignore-errors (%prim-aref fn 0))))
       (if (and head (member head *%trampoline-codes* :test (function eq)))
           (let ((*%arity-probe* t)) (funcall fn))
+          ;; No JIT code map, no answer -- and nothing to compute first: on a
+          ;; port with no JIT (riscv32/64, arm32) %TLS-SELF-BASE is NIL, so the
+          ;; scratch address below signalled TYPE-ERROR.  %EXPANDER-REFUSES-TWO-P
+          ;; caught it, but only after an outer HANDLER-BIND had seen it: under
+          ;; rt's ERROR handler LOOP's duplicated-variable PROGRAM-ERROR never
+          ;; arrived (LOOP.4.7/4.8, LOOP.5.ERROR.3/4).
+          (when (consp *jit-code-map*)
           (let* ((scratch (+ (%tls-self-base) (%conv-addr #x100050A0)))
                  (w (%gc-word-of fn scratch))
                  (code (if (= (logand w 15) 3)
@@ -3313,7 +3320,7 @@
             (when (and code (consp *jit-code-map*))
               (let ((e (find-if (lambda (e) (and (<= (first e) code) (< code (second e))))
                                 *jit-code-map*)))
-                (and e (= code (first e)) (fourth e)))))))))
+                (and e (= code (first e)) (fourth e))))))))))
 
 ;; translate-x64.lisp's; declared here for the reads below.
 (defvar *x64-jit-shared-gc-tramp*)

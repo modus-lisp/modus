@@ -330,6 +330,13 @@ open-coded form; and the source slurp re-decoding UTF-8 that the image's
 character streams now decode themselves.  Rule and triage recipe: CLAUDE.md,
 "DDC RULE".
 
+**Broken 2026-10-10 .. 2026-12-09, restored again: SNP-mode image md5
+`d1d9c2380aacc66e0f9048ce37386d70`, SBCL and modus-sh identical, generational GC on.**
+baf1bf2f's SNP-SHARED-PDE-ADDR read `+x64-page-tables-addr+`, defined in boot-x64.lisp, which
+lib/load-mvm.lisp loads after boot-uefi-snp.lisp: modus-sh compiled a global read of a NIL and
+`--compile-uefi` stopped in the entry stub.  Mode 0 kept passing, so nothing flagged it.  Now
+through X64-PDE-ADDR (a function, called once both files are loaded).
+
 ## Next
 
 1. A host: kernel ≥ 6.11 with SNP, QEMU ≥ 9.1, a measured-boot firmware; then

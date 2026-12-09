@@ -3216,8 +3216,10 @@
     (%push-feature :genera)
     (%it-eval-kernel-source (%cooperative-atomics-source) \"cooperative-atomics\")
     (%defer-packages (function %install-genera-compat)
+                     ;; every name a lookup may use, nicknames too: SB-GRAY is
+                     ;; GRAY-STREAMS's (glass's listener reads sb-gray:...)
                      (list \"SCL\" \"SYS\" \"SI\" \"PROCESS\" \"CLI\"
-                           \"FUTURE-COMMON-LISP\" \"GRAY-STREAMS\")))
+                           \"FUTURE-COMMON-LISP\" \"GRAY-STREAMS\" \"SB-GRAY\")))
   ;; SBCL surface.  The compiled side effects run now, as they did.
   (unless (%surface-off-p \"MODUS_NO_SB\")
     (%push-feature :sb-thread)

@@ -174,13 +174,19 @@
   (let ((i *co-current*))
     (unless (%co-canary-ok-p i)
       (write-string-serial "co: STACK OVERFLOW in thread ") (print-dec i) (write-char-serial 10))
-    (%co-save-specials i)
-    (%co-park-table j)
-    (setf (mem-ref #x10000058 :u32) (svref *co-tops* j))
-    (setq *co-current* j)
-    (%co-arm j)
-    (%co-restore-specials j)
-    (%co-switch-1 (%co-area i) (%co-area j))
+    ;; Everything that can allocate (and so collect) comes first, while the
+    ;; collector's stack_base (#x10000058) is still this stack's top: a GC with
+    ;; the target's top there scanned the wrong range and lost this stack's
+    ;; roots (objects moved under it: stale vectors, code read as data).  From
+    ;; the stack_base store to the trap nothing allocates.
+    (let ((from (%co-area i)) (to (%co-area j)) (top (svref *co-tops* j)))
+      (%co-save-specials i)
+      (%co-arm j)
+      (%co-park-table j)
+      (%co-restore-specials j)
+      (setq *co-current* j)
+      (setf (mem-ref #x10000058 :u32) top)
+      (%co-switch-1 from to))
     ;; resumed: whoever switched here restored ours and set *CO-CURRENT*
     nil))
 
@@ -193,8 +199,10 @@
 ;; the deadline word's arithmetic: TBL's low 29 bits (%TIMEBASE-RAW), mod 2^29
 (defun %co-slice ()
   "Timebase ticks in a time slice: CO-SLICE-MS milliseconds (+PPC-MAC-TB-RATE+
-   holds rate >> 16, tagged)."
-  (max 1 (floor (* (ash (mem-ref #x07F80118 :u32) -1) 65536 (co-slice-ms)) 1000)))
+   holds rate >> 16, tagged).  Fixnums throughout: rate >> 16 * 65536 * ms was
+   past ppc32's fixnums (a bignum on every switch to a preempted thread), as
+   (rate >> 16) * 8192 / 125 -- ticks per ms -- * ms is not."
+  (max 1 (* (floor (* (ash (mem-ref #x07F80118 :u32) -1) 8192) 125) (co-slice-ms))))
 
 (defun co-slice-ms (&optional ms)
   "A preempted thread's time slice in milliseconds (10 until set); with MS, set
@@ -276,11 +284,13 @@
         (setf (svref *co-tops* k) (%co-stack-top-of k))
         (setf (mem-ref (%co-stack-low k) :u32) #x0CA4A121)
         (%co-save-specials parent)
-        (%co-park-table k)
-        (setf (mem-ref #x10000058 :u32) (%co-stack-top-of k))
-        (setq *co-current* k)
-        (%co-arm k)
-        (%co-start (%co-area parent) (%co-stack-top-of k))
+        ;; as in %CO-SWITCH-TO: what allocates first, stack_base last
+        (let ((area (%co-area parent)) (top (%co-stack-top-of k)))
+          (%co-arm k)
+          (%co-park-table k)
+          (setq *co-current* k)
+          (setf (mem-ref #x10000058 :u32) top)
+          (%co-start area top))
         k))))
 
 (defun %co-child-main ()
@@ -293,7 +303,10 @@
     (catch '%co-kill
       (handler-case (funcall (svref *co-fns* k))
         (error (c) (write-string-serial "co: thread ") (print-dec k)
-                   (write-string-serial " ended by an error") (write-char-serial 10))))
+                   (write-string-serial " ended by an error: ")
+                   (let ((text (ignore-errors (princ-to-string c))))
+                     (write-string-serial (if (stringp text) text "(unprintable)")))
+                   (write-char-serial 10))))
     (setf (svref *co-state* k) 2)
     (setf (svref *co-fns* k) nil)))
 

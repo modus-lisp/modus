@@ -2949,6 +2949,28 @@
     (when (boundp (quote *symbol-function-table*))
       (puthash \"REGISTER-PER-COMPUTATION-SPECIAL\" *symbol-function-table* f))
     t))")
+        ;; THE BARE POWERPC MAC WITH THREADS (a net build: net/ppcmac-threads.lisp and
+        ;; net/ppcmac-actors.lisp): the actor runtime and the registry, published as the hosted
+        ;; image's are, and the shim told its threads are these
+        ((and (boundp 'cl-user::*cl-repl-ppcmac-p*) (symbol-value 'cl-user::*cl-repl-ppcmac-p*)
+              (boundp 'cl-user::*net-build-p*) (symbol-value 'cl-user::*net-build-p*))
+         "(defun %publish-runtime-api ()
+  (let ((pk (find-package \"COMMON-LISP-USER\")))
+    (dolist (e (list (cons \"REGISTER-PER-COMPUTATION-SPECIAL\" (function register-per-computation-special))
+                     (cons \"ACTORS-START\" (function actors-start))
+                     (cons \"ACTORS-STOP\" (function actors-stop))
+                     (cons \"ACTORS-SPAWN\" (function actors-spawn))
+                     (cons \"ACTORS-SEND\" (function actors-send))
+                     (cons \"ACTORS-RECEIVE\" (function actors-receive))
+                     (cons \"ACTORS-RECEIVE-IF\" (function actors-receive-if))
+                     (cons \"ACTORS-YIELD\" (function actors-yield))
+                     (cons \"ACTORS-SELF\" (function actors-self))))
+      (set-symbol-function (intern (car e) pk) (cdr e))
+      (when (boundp (quote *symbol-function-table*))
+        (puthash (car e) *symbol-function-table* (cdr e)))))
+  (pushnew :modus-actor-send-timeout *features*)
+  (%co-sb-shim-installed)
+  t)")
         ;; bare metal, or an image without threads: nothing to publish
         (t "(defun %publish-runtime-api () nil)")) "
 

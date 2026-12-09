@@ -2847,7 +2847,9 @@
             ;; cooperative threads the desk and the SSH server share the CPU by
             (%rpi-net-text "arch-ppcmac-cl.lisp")  (string #\Newline)
             (%rpi-net-text "sungem.lisp")          (string #\Newline)
-            (%rpi-net-text "ppcmac-threads.lisp")  (string #\Newline))
+            (%rpi-net-text "ppcmac-threads.lisp")  (string #\Newline)
+            ;; modus's actor runtime (MODUS:ACTORS-*) on those threads
+            (%rpi-net-text "ppcmac-actors.lisp")   (string #\Newline))
       (if *cl-repl-x64-p*
           (concatenate 'string
             (%rpi-net-text "arch-x86-cl.lisp")     (string #\Newline)

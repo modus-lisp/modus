@@ -7400,9 +7400,12 @@
    Set by Linux x64 builds that include gc.lisp.")
 
 (defun x64-gen-gc-p ()
-  "Generational GC is emitted: hosted Linux, the collector on, BOTH bitmaps
-   (the old-space walks parse objects with them), and the flag."
-  (and *x64-gen-gc* *x64-linux-mode* *x64-gc-enabled* (mcgc-kind-bitmap-on-p) t))
+  "Generational GC is emitted: the collector on, BOTH bitmaps (the old-space walks parse
+   objects with them), and the flag.  Hosted Linux sets the flag by default (build-generic-cli);
+   bare metal only when asked (build-cl-repl-common, MODUS_X64_GEN=1).  Nothing in the barrier or
+   the collector arms needs Linux: no FS prefix, no syscall, no mmap -- tenure re-carves region
+   0's own span, as the bare AArch64 board's does."
+  (and *x64-gen-gc* *x64-gc-enabled* (mcgc-kind-bitmap-on-p) t))
 
 (defvar *x64-gc-debug* nil
   "When non-nil, the native GC trampoline writes diagnostic bytes to fd 1

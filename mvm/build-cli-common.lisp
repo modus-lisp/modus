@@ -795,8 +795,11 @@
    ;; a JIT page (a QEMU watchpoint on the table caught the JIT arena's copy writing
    ;; the forwarding word).
    (if *cli-bare-metal*
-       "  (setq *x64-linux-mode* nil)
-"
+       ;; and generational GC as the bare image was built (build-cl-repl-common: only
+       ;; MODUS_X64_GEN=1), not the hosted default above
+       (format nil "  (setq *x64-linux-mode* nil)
+  (setq modus.mvm.x64::*x64-gen-gc* ~a)
+" (if (equal (sb-ext:posix-getenv "MODUS_X64_GEN") "1") "t" "nil"))
        "")
    (if *cli-bare-metal*
        (format nil "  (setq *ws5-force-no-kindcheck* ~a)~%~a"

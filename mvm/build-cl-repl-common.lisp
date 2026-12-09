@@ -1688,6 +1688,12 @@
     (%core-copy-words addr src len)
     (%gc-write64 fd (+ src padded))
     len))
+;; THE CONS-KIND BITMAP's offset from the object-start bitmap: bare x64 stores it at run time
+;; (#x10000F98, EMIT-X64-ADD-KIND-DELTA), where the hosted CLI bakes a constant.  The Lisp walks
+;; that parse objects -- %CENSUS-CONS-BITMAP, so the generational audits and ROOM -- read it
+;; here; without it they took address 0 for the bitmap and misparsed the first object.  (The
+;; attested builder's lib/bare-build-host.lisp defines the same.)
+(defun %core-kindbitmap-delta () (%gc-read64 #x10000F98))
 "
        ;; THE ATTESTED BUILDER keeps the clock under SNP: its TCP sender's retransmit timer and
        ;; the hot-function JIT's budget need one, and port I/O goes through the #VC handler as
@@ -5550,6 +5556,11 @@
   (funcall (intern "INSTALL-X64-TRANSLATOR" "MODUS.MVM.X64"))
   (setf modus.mvm.x64::*x64-linux-mode* nil)
   (setf modus.mvm.x64::*x64-gc-enabled* t)
+  ;; GENERATIONAL GC (docs/generational-gc.md), when asked: MODUS_X64_GEN=1.  The card barrier at
+  ;; every heap store and the tenure / promotion / major arms, inert until (GC-TENURE) -- the desk
+  ;; tenures its restored core at boot, as the Pi board does.  The JIT co-init agrees
+  ;; (build-cli-common's bare block), or a JIT page's stores would hide from the card scan.
+  (setf modus.mvm.x64::*x64-gen-gc* (equal (sb-ext:posix-getenv "MODUS_X64_GEN") "1"))
   ;; THE JIT CONSTANT VECTOR IS A ROOT OF THIS IMAGE'S COLLECTOR (build-generic-cli's
   ;; rule).  The in-image co-init (%INIT-X64-TRANSLATOR) sets the flag, so JIT
   ;; pages load their thunk constants through the vector at 0x10000F00 -- but

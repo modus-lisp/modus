@@ -38,6 +38,7 @@
 ;;;;                                                       M pink     the card answered ACMD41 but
 ;;;;                                                                  never became ready
 ;;;;   N light grey  no answer to CMD7 (select)    O olive  no answer to CMD16
+;;;;   P dark grey   MODUS.BIN too big: it would reach the loading screen's frame (RAM's last MB)
 ;;;; B is the card silent to ACMD41 (no power, no clock, no card).
 ;;;; Tested under QEMU's tosa (vessel tools/palm/palm-sd.py: the card an -drive if=sd).
 
@@ -45,6 +46,37 @@
 
 (defconstant +palm-loader-scratch+ #x4000 "RAM + this: where the loader runs, its buffers after it.")
 (defconstant +palm-loader-name+ "MODUS   BIN" "The image's 8.3 name, as a FAT directory entry has it.")
+
+(defparameter +palm-loader-font+
+  '((#\M "X...X" "XX.XX" "X.X.X" "X.X.X" "X...X" "X...X" "X...X")
+    (#\O ".XXX." "X...X" "X...X" "X...X" "X...X" "X...X" ".XXX.")
+    (#\D "XXXX." "X...X" "X...X" "X...X" "X...X" "X...X" "XXXX.")
+    (#\U "X...X" "X...X" "X...X" "X...X" "X...X" "X...X" ".XXX.")
+    (#\S ".XXXX" "X...." "X...." ".XXX." "....X" "....X" "XXXX.")
+    (#\L "X...." "X...." "X...." "X...." "X...." "X...." "XXXXX")
+    (#\A ".XXX." "X...X" "X...X" "XXXXX" "X...X" "X...X" "X...X")
+    (#\I ".XXX." "..X.." "..X.." "..X.." "..X.." "..X.." ".XXX.")
+    (#\N "X...X" "XX..X" "X.X.X" "X..XX" "X...X" "X...X" "X...X")
+    (#\G ".XXXX" "X...." "X...." "X.XXX" "X...X" "X...X" ".XXXX"))
+  "The loading screen's letters, 5 x 7: only those it says.")
+
+(defun palm-loader-text-rects (string scale y)
+  "STRING in +PALM-LOADER-FONT+ at SCALE, centred on the 320-pixel screen at row Y, as filled
+rectangles (x y w h): each glyph row's runs, so the loader only ever fills rectangles."
+  (let* ((adv (* 6 scale)) (width (- (* adv (length string)) scale))
+         (x0 (floor (- 320 width) 2)) (out '()))
+    (loop for ch across string for i from 0
+          do (loop for row in (cdr (assoc ch +palm-loader-font+)) for r from 0
+                   do (let ((c 0))
+                        (loop while (< c 5)
+                              do (if (char= (char row c) #\X)
+                                     (let ((start c))
+                                       (loop while (and (< c 5) (char= (char row c) #\X)) do (incf c))
+                                       (push (list (+ x0 (* i adv) (* start scale)) (+ y (* r scale))
+                                                   (* (- c start) scale) scale)
+                                             out))
+                                     (incf c))))))
+    (nreverse out)))
 
 (defun palmte2-sd-loader-bytes ()
   "The second stage's bytes (see the file header)."
@@ -64,7 +96,9 @@
          (puts (mvm-make-label)) (name (mvm-make-label))
          (msg-hello (mvm-make-label)) (msg-load (mvm-make-label)) (msg-go (mvm-make-label))
          (msg-fail (mvm-make-label)) (colours (mvm-make-label))
-         (mark-sub (mvm-make-label)) (block-sub (mvm-make-label)) (bits-sub (mvm-make-label)))
+         (mark-sub (mvm-make-label)) (bits-sub (mvm-make-label))
+         (fill-sub (mvm-make-label)) (rects-sub (mvm-make-label)) (progress-sub (mvm-make-label))
+         (title-rects (mvm-make-label)) (bar-rects (mvm-make-label)))
     (labels ((w (insn) (arm32-emit buf insn))
              (lbl () (mvm-make-label))
              (here (l) (arm32-emit-label buf l))
@@ -175,6 +209,72 @@
       (let ((top (lbl)))                                         ; dump shows only what this run
         (here top) (subs r1 r1 1) (arm32-dp-reg buf +arm-dp-add+ r2 r11 r1 :shift-type +arm-shift-lsl+ :shift-amt 2)
         (arm32-str buf r0 r2 0) (bc +arm-cc-ne+ top))            ; wrote, not Palm OS's leftovers
+      ;; ---- the loading screen.  Palm OS's own frame is inside the load area (#xA0062000 on the
+      ;; device): drawn on, it turns to noise a third of a megabyte into MODUS.BIN and stays noise
+      ;; until the image paints -- minutes, at a slow card clock.  So the display moves first, to
+      ;; a frame at the top of RAM that the image never reaches (E = RAM's end - 1 MB, where the
+      ;; boot stub keeps its own): its size from ATAG_MEM, 16 MB if none is found
+      (imm r2 #x1000000)
+      (let ((walk (lbl)) (next (lbl)) (done (lbl)))
+        (arm32-mov buf r0 r9) (movi r3 16)                       ; at most 16 tags
+        (here walk)
+        (arm32-ldr buf r1 r0 0) (cmpi r1 0) (bc +arm-cc-eq+ done)
+        (arm32-ldr buf r12 r0 4)
+        (imm r3 #x54410002) (arm32-cmp buf r12 r3) (bc +arm-cc-ne+ next)
+        (arm32-ldr buf r2 r0 8) (arm32-b buf done)
+        (here next)
+        (arm32-dp-reg buf +arm-dp-add+ r0 r0 r1 :shift-type +arm-shift-lsl+ :shift-amt 2)
+        (arm32-ldr buf r3 r11 252) (addi r3 r3 1) (arm32-str buf r3 r11 252)
+        (cmpi r3 16) (bc +arm-cc-cc+ walk)
+        (here done))
+      (imm r3 (- R #x100000)) (arm32-add buf r3 r3 r2)
+      (arm32-str buf r3 r11 200)                                 ; E, the frame
+      ;; the frame in the desk's paper colour, and a DMA descriptor after it pointing at itself
+      (imm r0 #xF7BEF7BE) (arm32-mov buf r1 r3) (imm r2 (/ (* 320 320 2) 4))
+      (let ((top (lbl)))
+        (here top) (arm32-str buf r0 r1 0) (addi r1 r1 4) (subs r2 r2 1) (bc +arm-cc-ne+ top))
+      (imm r12 (* 320 320 2)) (arm32-add buf r1 r3 r12)          ; r1 = the descriptor
+      (arm32-str buf r1 r1 0) (arm32-str buf r3 r1 4)
+      (movi r0 0) (arm32-str buf r0 r1 8) (arm32-str buf r12 r1 12)
+      ;; Palm OS's descriptor gets ours as its next: the controller follows the chain at the end of
+      ;; the frame it is drawing, without being stopped.  If it has not by ~100 ms (no display
+      ;; refresh, or not a chain this way), stop it, point FDADR0 at ours and start it again.
+      (imm r2 #x44000200) (arm32-ldr buf r0 r2 0) (dpi +arm-dp-bic+ r0 r0 #xF)
+      (let ((off (lbl)) (wait (lbl)) (on (lbl)) (force (lbl)) (ldd (lbl)) (cold (lbl)))
+        (cmpi r0 0) (bc +arm-cc-eq+ force)                       ; the LCD idle: just start it
+        (arm32-str buf r1 r0 0)
+        (imm r12 #x40A00010) (arm32-ldr buf r0 r12 0)             ; OSCR
+        (here wait)
+        (arm32-ldr buf r3 r2 4) (arm32-ldr buf r12 r11 200) (arm32-cmp buf r3 r12)
+        (bc +arm-cc-eq+ on)                                      ; FSADR0 is our frame
+        (imm r12 #x40A00010) (arm32-ldr buf r3 r12 0) (arm32-sub buf r3 r3 r0)
+        (imm r12 368640) (arm32-cmp buf r3 r12) (bc +arm-cc-cc+ wait)
+        (here force)
+        (imm r2 #x44000000) (arm32-ldr buf r0 r2 0)              ; LCCR0
+        (tsti r0 1) (bc +arm-cc-eq+ cold)                        ; not enabled: set it up
+        (orri r3 r0 #x400) (arm32-str buf r3 r2 0)               ; DIS: stop at the frame's end
+        (imm r12 2000000)
+        (here ldd)
+        (arm32-ldr buf r3 r2 #x38) (tsti r3 1) (bc +arm-cc-ne+ off)   ; LCSR LDD
+        (subs r12 r12 1) (bc +arm-cc-ne+ ldd)
+        (arm32-b buf off)
+        ;; the LCD off (no Palm OS before us: the simulator): the E2 panel's timings, as the boot
+        ;; stub sets them (boot-arm32-cl.lisp)
+        (here cold)
+        (imm r3 #x1B060D3F) (arm32-str buf r3 r2 4)              ; LCCR1
+        (imm r3 #x0705013F) (arm32-str buf r3 r2 8)              ; LCCR2
+        (imm r3 #x04700007) (arm32-str buf r3 r2 12)             ; LCCR3
+        (imm r0 #x003008F8)                                      ; LCCR0, enabled below
+        (here off)
+        (imm r3 #xFFF) (arm32-str buf r3 r2 #x38)                ; LCSR cleared
+        (arm32-str buf r1 r2 #x200)                              ; FDADR0: ours
+        (dpi +arm-dp-bic+ r0 r0 #x400) (orri r0 r0 1)
+        (arm32-str buf r0 r2 0)                                  ; enabled again, as it was set
+        (here on))
+      ;; the title, and the bar's frame, in the desk's ink
+      (imm r0 #x18C318C3) (arm32-str buf r0 r11 204)
+      (arm32-emit-pcrel-addr buf r0 title-rects) (arm32-bl buf rects-sub)
+      (arm32-emit-pcrel-addr buf r0 bar-rects) (arm32-bl buf rects-sub)
       (mark 1)                                                   ; moved to RAM + #x4000
       ;; FFUART on (the unit-enable bit; 8N1) for QEMU's console
       (imm r0 uart)
@@ -350,6 +450,12 @@
         (here lo))
       (addi r0 r7 #x1C) (arm32-bl buf get32) (arm32-mov buf r6 r0)   ; its bytes
       (mark 10)                                                  ; MODUS.BIN found
+      ;; it must end below the frame the loading screen is on
+      (imm r0 image) (arm32-add buf r0 r0 r6) (arm32-ldr buf r1 r11 200)
+      (arm32-cmp buf r0 r1)
+      (let ((fits (lbl))) (bc +arm-cc-ls+ fits) (die 15) (here fits))
+      (arm32-str buf r6 r11 216)                                 ; the bar's whole
+      (imm r0 #x1A711A71) (arm32-str buf r0 r11 204)             ; filled in the desk's accent
       (arm32-emit-pcrel-addr buf r0 msg-load) (arm32-bl buf puts)
       (imm r7 image)
       (let ((clus (lbl)) (sec (lbl)) (done (lbl)) (more (lbl)))
@@ -358,6 +464,7 @@
         (arm32-ldr buf r0 r11 4) (arm32-str buf r0 r11 48)
         (here sec)
         (arm32-mov buf r0 r8) (arm32-mov buf r1 r7) (arm32-bl buf read-sector)
+        (arm32-bl buf progress-sub)                              ; the bar
         (addi r7 r7 512) (addi r8 r8 1)
         (subs r6 r6 512)
         (bc +arm-cc-le+ done)
@@ -365,8 +472,6 @@
         (let ((nodot (lbl)))
           (shift r0 r7 +arm-shift-lsl+ 12) (cmpi r0 0) (bc +arm-cc-ne+ nodot)
           (movi r0 46) (arm32-bl buf putc)
-          (imm r0 image) (arm32-sub buf r0 r7 r0) (shift r0 r0 +arm-shift-lsr+ 20)
-          (arm32-bl buf block-sub)                               ; and a block on the screen
           (here nodot))
         (arm32-ldr buf r0 r11 48) (subs r0 r0 1) (arm32-str buf r0 r11 48)
         (bc +arm-cc-ne+ sec)
@@ -581,18 +686,52 @@
       (let ((top (lbl)))
         (here top) (arm32-str buf r1 r2 0) (addi r2 r2 4) (subs r3 r3 1) (bc +arm-cc-ne+ top))
       (arm32-bx buf lr)
-      (here block-sub)
-      (imm r2 #x44000200) (arm32-ldr buf r2 r2 0) (dpi +arm-dp-bic+ r2 r2 #xF)
-      (cmpi r2 0) (w (logior (ash +arm-cc-eq+ 28) #x012FFF10 14))   ; BXEQ LR
-      (arm32-ldr buf r2 r2 4)
-      (imm r3 20) (arm32-mul buf r12 r0 r3) (arm32-add buf r2 r2 r12)
-      (imm r3 (* 80 640)) (arm32-add buf r2 r2 r3)
-      (imm r1 #xFFFFFFFF) (movi r3 8)
+      ;; ==== FILL-SUB: r0 x, r1 y, r2 w, r3 h: a rectangle on the loading screen's frame (vars
+      ;; 200) in its colour (vars 204).  r0-r3, r12
+      (here fill-sub)
+      (arm32-push buf #x40F0)                                    ; r4-r7, lr
+      (arm32-ldr buf r4 r11 200)
+      (imm r12 640) (arm32-mul buf r5 r1 r12) (arm32-add buf r4 r4 r5)
+      (arm32-dp-reg buf +arm-dp-add+ r4 r4 r0 :shift-type +arm-shift-lsl+ :shift-amt 1)
+      (arm32-ldr buf r5 r11 204)
+      (let ((row (lbl)) (col (lbl)))
+        (here row)
+        (arm32-mov buf r6 r4) (arm32-mov buf r7 r2)
+        (here col)
+        (arm32-strh buf r5 r6 0) (addi r6 r6 2) (subs r7 r7 1) (bc +arm-cc-ne+ col)
+        (addi r4 r4 640) (subs r3 r3 1) (bc +arm-cc-ne+ row))
+      (arm32-pop buf #x80F0)                                     ; r4-r7, pc
+      ;; RECTS-SUB: r0 a table -- a count, then each rectangle as two words, x | y << 16 and
+      ;; w | h << 16 -- filled.  r0-r3, r12
+      (here rects-sub)
+      (arm32-push buf #x4030)                                    ; r4, r5, lr
+      (arm32-ldr buf r5 r0 0) (addi r4 r0 4)
       (let ((top (lbl)))
         (here top)
-        (arm32-str buf r1 r2 0) (arm32-str buf r1 r2 4) (arm32-str buf r1 r2 8) (arm32-str buf r1 r2 12)
-        (imm r12 640) (arm32-add buf r2 r2 r12) (subs r3 r3 1) (bc +arm-cc-ne+ top))
-      (arm32-bx buf lr)
+        (arm32-ldr buf r12 r4 0) (lo16 r0 r12) (shift r1 r12 +arm-shift-lsr+ 16)
+        (arm32-ldr buf r12 r4 4) (lo16 r2 r12) (shift r3 r12 +arm-shift-lsr+ 16)
+        (arm32-bl buf fill-sub)
+        (addi r4 r4 8) (subs r5 r5 1) (bc +arm-cc-ne+ top))
+      (arm32-pop buf #x8030)                                     ; r4, r5, pc
+      ;; PROGRESS-SUB: a sector loaded.  The bar is 260 columns for the file's bytes (vars 216):
+      ;; each sector adds 260 x 512 to an accumulator (vars 208), and every whole file's worth of
+      ;; it is one more column drawn (vars 212) -- no division.  r0-r3, r12
+      (here progress-sub)
+      (arm32-push buf #x40F0)                                    ; r4-r7, lr
+      (arm32-ldr buf r4 r11 208) (arm32-ldr buf r5 r11 212) (arm32-ldr buf r6 r11 216)
+      (let ((top (lbl)) (out (lbl)))
+        (cmpi r6 0) (bc +arm-cc-eq+ out)
+        (imm r12 (* 260 512)) (arm32-add buf r4 r4 r12)
+        (here top)
+        (arm32-cmp buf r4 r6) (bc +arm-cc-cc+ out)
+        (arm32-sub buf r4 r4 r6)
+        (cmpi r5 260) (bc +arm-cc-cs+ top)
+        (addi r0 r5 30) (movi r1 200) (movi r2 1) (movi r3 16)
+        (arm32-bl buf fill-sub)
+        (addi r5 r5 1) (arm32-b buf top)
+        (here out))
+      (arm32-str buf r4 r11 208) (arm32-str buf r5 r11 212)
+      (arm32-pop buf #x80F0)                                     ; r4-r7, pc
 
       ;; ==== FAIL: r0 the step (0 = A ...): its letter on the console, its colour on the screen
       (here fail)
@@ -679,8 +818,17 @@
       ;; ==== data
       (here colours)
       (dolist (c '(#xF800 #xFC00 #xFFE0 #x07E0 #x001F #xF81F #x8410 #xFFFF #x8200
-                   #x07FF #x0010 #x8010 #xFB56 #xC618 #x8400))
+                   #x07FF #x0010 #x8010 #xFB56 #xC618 #x8400 #x4208))
         (w (logior c (ash c 16))))
+      (flet ((table (label rects)
+               (here label)
+               (w (length rects))
+               (dolist (r rects)
+                 (destructuring-bind (x y rw rh) r
+                   (w (logior x (ash y 16))) (w (logior rw (ash rh 16)))))))
+        (table title-rects (append (palm-loader-text-rects "MODUS" 6 100)
+                                   (palm-loader-text-rects "LOADING" 2 160)))
+        (table bar-rects '((29 199 262 1) (29 216 262 1) (29 199 1 18) (290 199 1 18))))
       (here name)
       (let ((s +palm-loader-name+))
         (w (+ (char-code (char s 0)) (ash (char-code (char s 1)) 8)

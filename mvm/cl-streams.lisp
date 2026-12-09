@@ -500,12 +500,20 @@
       (progn (%flush-output-arg (car args)) nil)))
 
 ;;; READ-CHAR — strict at most 4 args
-(defun read-char (&rest args)
-  (if (and args (cdr args) (cddr args) (cdddr args) (cddddr args))
-      (%program-error "read-char requires at most 4 arguments")
-      (let ((stream (if args (car args) nil))
-            ;; eof-errorp: default t when not supplied, use supplied value as-is
-            (eof-errorp (if (cdr args) (cadr args) t))
-            (eof-value (if (cddr args) (caddr args) nil)))
-        (let ((s (%resolve-input-stream stream)))
-          (%read-char-from-stream s eof-errorp eof-value)))))
+(defun read-char (&optional stream (eof-error-p t) eof-value recursive-p &rest more)
+  "CLHS READ-CHAR.  A stream goes to %RD-CHAR, whose fast paths take a file
+   stream's buffered ASCII byte and a string-input stream's next character in
+   one call -- the reader's own route.  Through %RESOLVE-INPUT-STREAM and
+   %READ-CHAR-FROM-STREAM, after consing its arguments into a &REST list, a
+   character cost five calls, each re-walking the stream's state list: 10% of
+   the time cortez spends reading TI Explorer's sources, whose own reader
+   macros call READ-CHAR.  The stream is resolved first when it is a
+   designator (NIL, T); what resolves to no stream object goes the old way."
+  (declare (ignore recursive-p))
+  (when more (%program-error "read-char requires at most 4 arguments"))
+  (let ((s (if (and stream (not (eq stream t)) (streamp stream))
+               stream
+               (%resolve-input-stream stream))))
+    (if (and s (not (eq s t)) (streamp s))
+        (%rd-char s eof-error-p eof-value)
+        (%read-char-from-stream s eof-error-p eof-value))))

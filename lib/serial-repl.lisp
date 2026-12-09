@@ -199,6 +199,8 @@
         (handler-case (setq form (read-from-string *serial-repl-buf* t nil :end n))
           (t (c)
             (setq ok nil)
-            (write-string-serial "READ-ERROR")
+            ;; what the reader said, not just that it failed
+            (write-string-serial "READ-ERROR: ")
+            (%srepl-write-via (function princ-to-string) c 2000)
             (write-char-serial 10)))
         (when ok (%srepl-eval-print form))))))

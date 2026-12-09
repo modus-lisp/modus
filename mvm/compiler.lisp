@@ -13384,7 +13384,8 @@
        (let ((clauses (cddr form)))
          (if (and (consp clauses) (equal (car clauses) '(:%no-barrier)))
              (compile-handler-case (cadr form) (cdr clauses) env dest nil)
-             (if (and *mvm-eval-runtime-p* (%hc-barrier-types clauses))
+             (if (and (%hc-barrier-types clauses)
+                      (or *mvm-eval-runtime-p* (%hc-build-barrier-p clauses)))
                  (compile-form (%hc-barrier-wrap (cadr form) clauses) env dest)
                  (compile-handler-case (cadr form) clauses env dest nil)))))
       ;; HANDLER-BIND — expand to the runtime %with-handler-bind
@@ -15189,6 +15190,41 @@
                            (name-eq (car c) "NO-ERROR"))))
         (push (car c) types)))
     (nreverse types)))
+
+(defvar *hc-transparent-functions*
+  '("%FASL-COMPILE-FILE"          ; COMPILE-FILE's compile-time evaluation
+    "%CORE-RUN-RESTORE-HOOKS"     ; user hooks run at image restore
+    "%BUILD-SHARP-S")             ; #S calls the user's constructor
+  "Image functions whose HANDLER-CASEs on ERROR catch the USER's errors as a
+   fallback, and so are no barrier to the user's handlers (see
+   %HC-BUILD-BARRIER-P).")
+
+(defun %hc-catch-all-type-p (ty)
+  (and (symbolp ty)
+       (or (eq ty t) (name-eq ty "CONDITION") (name-eq ty "SERIOUS-CONDITION"))))
+
+(defun %hc-build-barrier-p (clauses)
+  "Whether a HANDLER-CASE compiled into the image hides an outer HANDLER-BIND
+   from the conditions its clauses take, as one in user code does (CLHS
+   9.1.4.1: the most recent handler is tried first, and HANDLER-CASE's
+   transfers control at once).  Image HANDLER-CASEs pushed no barrier: a user
+   handler around a macroexpansion saw an internal probe's TYPE-ERROR before
+   the probe's own (error () nil) did -- rt's DO-ENTRY marked ANSI LOOP tests
+   aborted on riscv64 that way.
+   Not a barrier: a HANDLER-CASE with a catch-all clause (T, CONDITION,
+   SERIOUS-CONDITION).  In the image that is a last resort around the user's
+   code -- the CLI toplevel, LOAD, the REPL, a thread, an actor, the
+   interpreter's per-opcode bridge, RESTART-CASE's frame -- where the user's
+   handlers must see every condition first, as on SBCL, where nothing catches
+   them at all, and where a SIGNAL nobody handles must return NIL.  Nor the
+   HANDLER-CASEs of *HC-TRANSPARENT-FUNCTIONS*.  Nor any in a static build."
+  (let ((types (%hc-barrier-types clauses)))
+    (and types
+         (not *static-build-p*)
+         (not (some #'%hc-catch-all-type-p types))
+         (not (and (stringp *current-function-name*)
+                   (member *current-function-name* *hc-transparent-functions*
+                           :test #'string=))))))
 
 (defvar *hc-throw-seeing-functions*
   '("%MVM-INTERPRET-1"            ; turns a bridged throw into a bytecode LONGJMP

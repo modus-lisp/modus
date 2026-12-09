@@ -22,6 +22,13 @@
 #                           cache these ports hit a read error while loading
 #                           the suite (open; private caches and a disabled
 #                           cache are both clean)
+#   arm32 riscv32 riscv64   MODUS_ANSI_STALL=2700: with all five ports' 168
+#                           shards at once, a no-JIT port's suite LOAD goes
+#                           quiet for over ansi-sweep's default 900 s (2026-12-09:
+#                           6 arm32 and 9 riscv32 shards killed mid-load, "STALL
+#                           900s" right after define-condition.lsp; the same
+#                           ports swept alone, and 24 loads at once, never
+#                           stalled).  A hung TEST still dies, 45 minutes in.
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORKDIR=${1:-/var/tmp/modus-allarch}
@@ -50,7 +57,7 @@ port() { # arch: build, wrap, sweep
   local n=28 env=
   case $a in
     i386) n=56 ;;
-    arm32|riscv32|riscv64) env="MODUS_FASL=0" ;;
+    arm32|riscv32|riscv64) env="MODUS_FASL=0 MODUS_ANSI_STALL=2700" ;;
   esac
   ( cd "$REPO" && env $env scripts/ansi-sweep.sh -n "$n" "$wrap" "$WORKDIR/sweep-$a" \
       > "$WORKDIR/sweep-$a.log" 2>&1 )

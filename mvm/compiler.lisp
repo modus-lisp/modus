@@ -7190,18 +7190,30 @@
    -- only a PROGRAM-ERROR means the one-argument call was the wrong shape."
   (cond ((eq kind :interp) (%call-interp-closure mf (cdr form)))
         ((eq kind :one) (funcall mf form))
-        (t (block expand
-             (handler-bind
-                 ((program-error
-                    (lambda (c)
-                      (declare (ignore c))
-                      ;; Declined when MF cannot take two: then the PROGRAM-ERROR
-                      ;; came from inside its body, and retrying replaced it with
-                      ;; "invalid number of arguments: 2" to the expander, which
-                      ;; named neither the macro nor what went wrong.
-                      (unless (%expander-refuses-two-p mf)
-                        (return-from expand (funcall mf form nil))))))
-               (funcall mf form))))))
+        ;; The two-argument call is made AFTER the handler has unwound, not
+        ;; inside it.  Made inside, it ran in the handler's dynamic context,
+        ;; and an error it signalled -- LOOP's own PROGRAM-ERROR for a
+        ;; duplicated variable, raised by both calls -- skipped the caller's
+        ;; HANDLER-CASE on the interpreted ports (riscv32/64, arm32): an outer
+        ;; HANDLER-BIND took it and MACROEXPAND returned that handler's
+        ;; non-local exit as its expansion (upstream LOOP.4.7/4.8,
+        ;; LOOP.5.ERROR.3/4).
+        (t (let ((retry nil))
+             (let ((x (block expand
+                        (handler-bind
+                            ((program-error
+                               (lambda (c)
+                                 (declare (ignore c))
+                                 ;; Declined when MF cannot take two: then the
+                                 ;; PROGRAM-ERROR came from inside its body, and
+                                 ;; retrying replaced it with "invalid number of
+                                 ;; arguments: 2" to the expander, which named
+                                 ;; neither the macro nor what went wrong.
+                                 (unless (%expander-refuses-two-p mf)
+                                   (setq retry t)
+                                   (return-from expand nil)))))
+                          (funcall mf form)))))
+               (if retry (funcall mf form nil) x))))))
 
 (defun %expander-refuses-two-p (mf)
   "MF's arity is known, fixed, and excludes two arguments.  Asked only once a

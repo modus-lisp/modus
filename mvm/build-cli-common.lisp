@@ -3062,15 +3062,25 @@
   (dolist (n names)
     (setq *%deferred-packages* (cons (cons n installer) *%deferred-packages*))))
 
-(defun %run-deferred-installs ()
-  \"Install EVERY pending surface, in boot order, exactly as boot used to: one
-   after another, nothing nested.  While it runs the hook answers NIL, so a
-   surface that asks whether a LATER one exists (Genera checks SB-THREAD) gets
-   the answer it got at boot.\"
-  (unless *%deferred-installing*
-    (let ((order *%deferred-order*))
-      (setq *%deferred-order* nil)
-      (setq *%deferred-packages* nil)
+(defun %run-deferred-installs (&optional only)
+  \"Install the pending surface whose installer is ONLY, or with no argument
+   EVERY pending one, in boot order.  Nothing nested: while it runs the hook
+   answers NIL, so a surface that asks whether another exists gets the answer
+   boot gave it.  ONLY because a lookup needs one surface, not all: ASDF alone
+   is 0.6 s of an x64 start, ASDF with the SB and Genera surfaces 1.8 s.  What
+   a surface installed alone could miss is one it followed at boot; ASDF's
+   install counts a pending one as there (net/asdf-interface.lisp).\"
+  (unless (or *%deferred-installing*
+              (and only (not (member only *%deferred-order*))))
+    (let ((order (if only (list only) *%deferred-order*)))
+      (if only
+          (progn
+            (setq *%deferred-order* (remove only *%deferred-order*))
+            (setq *%deferred-packages*
+                  (remove only *%deferred-packages* :key (function cdr))))
+          (progn
+            (setq *%deferred-order* nil)
+            (setq *%deferred-packages* nil)))
       (setq *%deferred-installing* t)
       ;; Boot's context, whatever the trigger's was: CL-USER, the standard
       ;; readtable, and strict package lookup (INSTALL-TARBALL reads .asd
@@ -3118,10 +3128,10 @@
       (loop
         (unless (consp al) (return))
         (when (string-equal (car (car al)) name-str)
-          (setq hit t)
+          (setq hit (cdr (car al)))
           (return))
         (setq al (cdr al)))
-      (when hit (%run-deferred-installs)))))
+      (when hit (%run-deferred-installs hit)))))
 
 (defun %force-deferred-installs ()
   (when (consp (handler-case *%deferred-order* (t (c) nil)))

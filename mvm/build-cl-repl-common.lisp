@@ -3040,7 +3040,10 @@
 ;; +#x13020), as the desk's SERIAL-BYTE-WAITING-P reads it.
 (when (and *net-build-p* *cl-repl-ppcmac-p*)
   (setq *cli-arch-probe-source*
-        (concatenate 'string *cli-arch-probe-source* "
+        (concatenate 'string *cli-arch-probe-source*
+                     ;; the SB-THREAD shim's primitives on those threads, after
+                     ;; net/bare-sync.lisp's single-threaded ones (see its header)
+                     (string #\Newline) (%rpi-net-text "ppcmac-sync.lisp") "
 (defun %console-read-char ()
   (when (%co-active-p)
     (loop (when (logtest (mem-ref #x08013020 :u8) 1) (return nil))

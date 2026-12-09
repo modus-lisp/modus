@@ -45,20 +45,34 @@
 ;;;;   #x07240FEC            1 while preemption is on (CO-PREEMPTION)
 ;;;;   #x07240FF0            1 once CO-INIT has run
 ;;;;   #x07240FF4            the running thread's deadline (0: none), zeroed at boot
-;;;;   #x07241000 + 4K*i     thread i's save area (+PPC-CO-SAVE-BYTES+, 2.2 KB)
-;;;;   #x07260000 + 128K*(i-1)  thread i's handler-frame extension (4096 frames)
-;;;;   [#x01E00000 + 3.5M*(i-1), +3.5M)  thread i's stack (i = 1..4): between the
-;;;;                         image (to ~#x01D20000 with its BSS) and the native
-;;;;                         tier's code (#x02C00000).  No guard page: a canary at the bottom,
-;;;;                         checked at every switch.
+;;;;   #x07241000 + #x900*i  thread i's save area (+PPC-CO-SAVE-BYTES+, #x8A0),
+;;;;                         to #x07265000
+;;;;   THREADS 1..3 ARE BIG, 4..63 SMALL (CO-SPAWN's SIZE):
+;;;;   [#x01E00000 + 2M*(i-1), +2M)        big thread i's stack
+;;;;   [#x02400000 + 128K*(i-4), +128K)    small thread i's stack, to #x02BC0000
+;;;;                         -- between the image (to ~#x01D20000 with its BSS)
+;;;;                         and the native tier's code (#x02C00000).  No guard
+;;;;                         page: a canary at the bottom, checked at every switch;
+;;;;                         the rest is filled with it at spawn, so
+;;;;                         CO-STACK-HIGH-WATER can say how deep a thread went.
+;;;;   #x07268000 + 128K*(i-1)  big thread i's handler-frame extension (4096
+;;;;                         frames), to #x072C8000
+;;;;   #x07420000 + 8K*(i-4)    small thread i's (256 frames), to #x07498000:
+;;;;                         between SSH-IPC (to #x07416000) and the b43's rings
+;;;;                         (#x07500000)
 ;;;; Thread 0's handler extension stays the boot's (#x07000000), its stack the
 ;;;; boot stack.
 
-(defun %co-area (i) (+ #x07241000 (* i #x1000)))
-(defun %co-max () 5)
-(defun %co-stack-low (i) (+ #x01E00000 (* (- i 1) #x380000)))
-(defun %co-stack-top-of (i) (+ #x01E00000 (* i #x380000)))
-(defun %co-ext (i) (+ #x07260000 (* (- i 1) #x20000)))
+(defun %co-max () 64)
+(defun %co-big-p (i) (<= 1 i 3))
+(defun %co-area (i) (+ #x07241000 (* i #x900)))
+(defun %co-stack-low (i)
+  (if (%co-big-p i) (+ #x01E00000 (* (- i 1) #x200000)) (+ #x02400000 (* (- i 4) #x20000))))
+(defun %co-stack-top-of (i)
+  (+ (%co-stack-low i) (if (%co-big-p i) #x200000 #x20000)))
+(defun %co-ext (i)
+  (if (%co-big-p i) (+ #x07268000 (* (- i 1) #x20000)) (+ #x07420000 (* (- i 4) #x2000))))
+(defun %co-ext-frames (i) (if (%co-big-p i) #x1000 #x100))
 (defun %co-active-p () (= (mem-ref #x07240FF0 :u32) 1))
 
 ;; kernel DEFVARs' initforms do not run: CO-INIT sets these
@@ -70,6 +84,11 @@
 (defvar *co-specials*)
 (defvar *co-preempt*)        ; per thread: T when its time slices end
 (defvar *co-kill*)           ; per thread: T once CO-KILL asked it to end
+(defvar *co-wait-on*)        ; per thread: NIL running/runnable, else what it waits for
+(defvar *co-wait-addr*)      ;   (:WORD: until the u32 there is not *CO-WAIT-VAL*;
+(defvar *co-wait-val*)       ;    :CELL: the same of a sync cell's 64-bit word;
+(defvar *co-wait-dl*)        ;    and/or until the deadline, 0 = none; :WAKE: CO-WAKE)
+(defvar *co-registered*)     ; per-computation specials (REGISTER-PER-COMPUTATION-SPECIAL)
 
 (defun %co-special-names ()
   "The specials a thread keeps of its own, by name: they live in COMMON-LISP,
@@ -104,12 +123,52 @@
       (let ((s (%co-find-special n)))
         (when (and s (not (member s out))) (setq out (cons s out)))))))
 
+;;; PER-COMPUTATION SPECIALS.  Specials are shallow-bound here (a LET writes the
+;;; global cell), so a special a thread binds is its own only if the switch saves
+;;; and restores it: the list above, and every symbol registered here -- the
+;;; portable interface hosted threads have (net/hosted-sync.lisp), with the same
+;;; meaning: each thread started afterwards begins with its own NIL.  A thread
+;;; already running keeps seeing the value it saw.  An actor layer's own state
+;;; (a library's *SELF*) belongs here; so does SB-THREAD:*CURRENT-THREAD*.
+(defun register-per-computation-special (symbol)
+  "Declare SYMBOL's value per-computation state: saved and restored at every
+   thread switch, NIL in each thread started from now on.  SYMBOL."
+  (%co-add-special symbol)
+  (unless (member symbol *co-registered*)
+    (setq *co-registered* (cons symbol *co-registered*)))
+  symbol)
+
+(defun %co-add-special (symbol)
+  "Save and restore SYMBOL at every switch, a new thread starting with its
+   spawner's value (as the specials in %CO-SPECIAL-NAMES do).  Every thread's
+   saved vector grows first and the list last, with no slice ending between:
+   a switch in that window saved into a vector one too short."
+  (co-init)
+  (unless (member symbol *co-specials*)
+    (unless (boundp symbol) (setf (symbol-value symbol) nil))
+    (let ((dl (mem-ref #x07240FF4 :u32))
+          (v (symbol-value symbol))
+          (n (+ (length *co-specials*) 1)))
+      (setf (mem-ref #x07240FF4 :u32) 0)          ; no safepoint switches here
+      ;; each thread's saved copy grows by one: what the global holds now (the
+      ;; running thread's is saved at its next switch anyway)
+      (dotimes (i (%co-max))
+        (let ((old (svref *co-saved* i))
+              (new (make-array n :initial-element v)))
+          (dotimes (k (length old)) (setf (svref new k) (svref old k)))
+          (setf (svref *co-saved* i) new)))
+      (setq *co-specials* (append *co-specials* (list symbol)))
+      (setf (mem-ref #x07240FF4 :u32) dl)))
+  symbol)
+
 (defun %co-fresh-state ()
-  "A new thread's condition system and CATCH state: empty."
+  "A new thread's condition system and CATCH state: empty; its registered
+   per-computation specials NIL."
   (dolist (n '("*HANDLER-BIND-STACK*" "*RESTART-STACK*" "*CATCH-ACTIVE*"
                "*CURRENT-CONDITION*" "*CATCH-TAGS*" "*CATCH-TAG*" "*RESTARTS-BEING-INVOKED*"))
     (let ((s (%co-find-special n)))
-      (when s (setf (symbol-value s) nil)))))
+      (when s (setf (symbol-value s) nil))))
+  (dolist (s *co-registered*) (setf (symbol-value s) nil)))
 
 (defun co-init ()
   "Make the running computation thread 0.  Idempotent."
@@ -121,6 +180,11 @@
     (setq *co-specials* (%co-special-list))
     (setq *co-preempt* (make-array (%co-max) :initial-element nil))
     (setq *co-kill* (make-array (%co-max) :initial-element nil))
+    (setq *co-wait-on* (make-array (%co-max) :initial-element nil))
+    (setq *co-wait-addr* (make-array (%co-max) :initial-element 0))
+    (setq *co-wait-val* (make-array (%co-max) :initial-element 0))
+    (setq *co-wait-dl* (make-array (%co-max) :initial-element 0))
+    (setq *co-registered* nil)
     (setf (mem-ref #x07240FF4 :u32) 0)
     (setf (mem-ref #x07240FEC :u32) 1)
     (setq *co-saved* (make-array (%co-max) :initial-element nil))
@@ -154,6 +218,21 @@
         (setq a (+ a 8) n (+ n 1))))
     (setf (mem-ref #x07240000 :u32) n)))
 
+(defun %co-fill-stack (i)
+  "Thread I's stack, below where it starts, filled with the canary word (its
+   lowest word is the one each switch checks)."
+  (let ((a (%co-stack-low i)) (top (- (%co-stack-top-of i) 256)))
+    (loop (when (>= a top) (return nil))
+          (setf (mem-ref a :u32) #x0CA4A121)
+          (setq a (+ a 4)))))
+
+(defun co-stack-high-water (i)
+  "How many bytes of thread I's stack have been used since it was spawned (the
+   canary fill's untouched words are the rest)."
+  (let ((a (+ (%co-stack-low i) 4)) (top (%co-stack-top-of i)))
+    (loop (when (or (>= a top) (/= (mem-ref a :u32) #x0CA4A121)) (return (- top a)))
+          (setq a (+ a 4)))))
+
 (defun %co-canary-ok-p (i)
   (or (= i 0) (= (mem-ref (%co-stack-low i) :u32) #x0CA4A121)))
 
@@ -168,6 +247,8 @@
   (if (eql (%co-fork area top) 0)
       (progn (%co-child-main) (%co-dead-loop) (loop))
       1))
+
+
 
 (defun %co-switch-to (j)
   "Park the running thread, resume J (live, not running)."
@@ -191,10 +272,67 @@
     nil))
 
 (defun %co-next (i)
+  "The next thread after I, round robin, that is live and not waiting; I when
+   there is none."
   (let ((j i))
     (dotimes (k (%co-max) i)
       (setq j (if (< (+ j 1) (%co-max)) (+ j 1) 0))
-      (when (and (/= j i) (= (svref *co-state* j) 1)) (return j)))))
+      (when (and (/= j i) (= (svref *co-state* j) 1) (%co-ready-p j)) (return j)))))
+
+;;; WAITING.  A thread that waits is skipped by the scheduler until what it
+;;; waits for is true -- tested here, between switches, so a waiting thread
+;;; costs no turn.  The clock is GET-INTERNAL-REAL-TIME's, kept to 30 bits.
+(defun %co-now () (logand (get-internal-real-time) #x3FFFFFFF))
+(defun %co-deadline (ms)
+  "The deadline MS milliseconds from now (never 0), at most 2^27 units ahead."
+  (let ((d (logand (+ (%co-now) (min #x7FFFFFF (max 1 (ceiling (* ms internal-time-units-per-second) 1000))))
+                   #x3FFFFFFF)))
+    (if (= d 0) 1 d)))
+(defun %co-passed-p (d)
+  (and (/= d 0) (< (logand (- (%co-now) d) #x3FFFFFFF) #x20000000)))
+
+(defun %co-ready-p (j)
+  (let ((on (svref *co-wait-on* j)))
+    (or (null on)
+        (%co-passed-p (svref *co-wait-dl* j))
+        (and (eq on :word) (/= (mem-ref (svref *co-wait-addr* j) :u32) (svref *co-wait-val* j)))
+        (and (eq on :cell) (/= (%gc-read64 (svref *co-wait-addr* j)) (svref *co-wait-val* j))))))
+
+(defun %co-wait (on addr val deadline)
+  "Park this thread until it is ready (%CO-READY-P) for ON (:WORD, :CELL or
+   :WAKE), ADDR, VAL and DEADLINE (0: none), letting the others run.  T when
+   the wait ended by its condition or CO-WAKE, NIL by the deadline.  With
+   threads off, or no other thread to run, it waits here."
+  (co-init)
+  (let ((i *co-current*))
+    (setf (svref *co-wait-addr* i) addr)
+    (setf (svref *co-wait-val* i) val)
+    (setf (svref *co-wait-dl* i) deadline)
+    (setf (svref *co-wait-on* i) on)
+    (loop
+      (when (or (null (svref *co-wait-on* i))
+                (and (not (eq on :wake)) (%co-ready-p i) (not (%co-passed-p deadline))))
+        (setf (svref *co-wait-on* i) nil)
+        (return t))
+      (when (%co-passed-p deadline)
+        (setf (svref *co-wait-on* i) nil)
+        (return nil))
+      (co-yield))))
+
+(defun co-wake (j)
+  "End thread J's wait (%CO-WAIT), if it is waiting."
+  (when (and (%co-active-p) (integerp j) (< -1 j (%co-max)))
+    (setf (svref *co-wait-on* j) nil))
+  nil)
+
+(defun co-sleep-ms (ms)
+  "Wait MS milliseconds, the other threads running meanwhile."
+  (let ((left (max 0 ms)))
+    (loop (when (<= left 0) (return nil))
+          (let ((step (min left 60000)))
+            (%co-wait :wake 0 0 (%co-deadline step))
+            (setq left (- left step)))))
+  nil)
 
 ;; the deadline word's arithmetic: TBL's low 29 bits (%TIMEBASE-RAW), mod 2^29
 (defun %co-slice ()
@@ -267,22 +405,37 @@
         (setf (mem-ref #x07240FF8 :u32) (logand (get-internal-real-time) #x3FFFFFFF)))))
   nil)
 
-(defun co-spawn (fn &optional (preempt t))
+(defun %co-free-slot (size)
+  "A free thread slot for SIZE: :BIG (1..3 only), :SMALL (4.. first, then a big
+   one) or :ANY (a big one first).  NIL when there is none."
+  (let ((big nil) (small nil))
+    (dotimes (i (%co-max))
+      (when (and (> i 0) (/= (svref *co-state* i) 1))
+        (if (%co-big-p i)
+            (unless big (setq big i))
+            (unless small (setq small i)))))
+    (case size
+      (:big big)
+      (:small (or small big))
+      (t (or big small)))))
+
+(defun co-spawn (fn &optional (preempt t) (size :any))
   "Run FN in a new thread, at once; this one resumes at its next turn.  With
    PREEMPT (the default) the thread is preempted when its time slice is over.
-   The thread's number, or NIL when all are in use."
+   SIZE picks its stack: :BIG (2 MB, three of them), :SMALL (128 KB, 60), or
+   :ANY (a big one while one is free).  The thread's number, or NIL when none
+   is free."
   (co-init)
-  (let ((k nil))
-    (dotimes (i (%co-max))
-      (when (and (null k) (> i 0) (/= (svref *co-state* i) 1)) (setq k i)))
+  (let ((k (%co-free-slot size)))
     (when k
       (let ((parent *co-current*))
         (setf (svref *co-fns* k) fn)
         (setf (svref *co-preempt* k) (and preempt t))
         (setf (svref *co-kill* k) nil)
+        (setf (svref *co-wait-on* k) nil)
         (setf (svref *co-state* k) 1)
         (setf (svref *co-tops* k) (%co-stack-top-of k))
-        (setf (mem-ref (%co-stack-low k) :u32) #x0CA4A121)
+        (%co-fill-stack k)
         (%co-save-specials parent)
         ;; as in %CO-SWITCH-TO: what allocates first, stack_base last
         (let ((area (%co-area parent)) (top (%co-stack-top-of k)))
@@ -298,7 +451,7 @@
   ;; system, its function, and then it is gone
   (let ((k *co-current*))
     (setf (mem-ref #x100009D0 :u32) (%co-ext k))
-    (setf (mem-ref #x100009D8 :u32) #x1000)
+    (setf (mem-ref #x100009D8 :u32) (%co-ext-frames k))
     (%co-fresh-state)
     (catch '%co-kill
       (handler-case (funcall (svref *co-fns* k))
@@ -311,11 +464,11 @@
     (setf (svref *co-fns* k) nil)))
 
 (defun %co-dead-loop ()
-  ;; a finished thread hands the CPU on for good (nothing resumes it: dead)
+  ;; a finished thread hands the CPU on for good (nothing resumes it: dead).
+  ;; It never returns: when every other thread is waiting it waits with them
+  ;; (returning would leave it in %CO-START's LOOP, holding the CPU for ever).
   (loop (let ((j (%co-next *co-current*)))
-          (if (/= j *co-current*)
-              (%co-switch-to j)
-              (return nil)))))
+          (when (/= j *co-current*) (%co-switch-to j)))))
 
 (defun co-kill (k)
   "End thread K (not 0, the desk): at once when K is this thread, else when it
@@ -347,3 +500,6 @@
 ;;; compiled code -- write the primitive.
 (defun %timebase-raw-1 () (%timebase-raw))
 (defun %cycle-counter-1 () (%cycle-counter))
+
+;;; The SB-THREAD shim's primitives on these threads are net/ppcmac-sync.lisp,
+;;; baked after net/bare-sync.lisp (build-cl-repl-common.lisp) so they win.

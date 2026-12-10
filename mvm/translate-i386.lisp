@@ -3660,6 +3660,14 @@ modus: heap exhausted -- this machine needs more RAM
                 (i386-emit-jmp-rel32 buf past)
                 ;; ---- the handler (entered by the kernel, never returns) ----
                 (i386-emit-label buf stub)
+                ;; The kernel enters a handler with a fresh FPU (x87 control
+                ;; word #x037F, 64-bit precision) and we leave by longjmp, not
+                ;; sigreturn, so that state would stay: reload the boot's 53-bit
+                ;; word, or every x87 double after a caught fault rounds twice.
+                (i386-emit-byte buf #x68) (i386-emit-u32 buf #x027F)   ; push #x027F
+                (i386-emit-byte buf #xD9) (i386-emit-byte buf #x2C)
+                (i386-emit-byte buf #x24)                              ; fldcw [esp]
+                (i386-emit-add-reg-imm buf +i386-esp+ 4)
                 (i386-emit-mov-reg-imm buf +scratch0+ *i386-jmpbuf-addr*)
                 (i386-emit-mov-reg-mem buf +scratch1+ +scratch0+ 0)
                 (i386-emit-test-reg-reg buf +scratch1+ +scratch1+)

@@ -107,7 +107,7 @@
   (let ((a (logand (- (%val->word (function %n386-export-table)) 3) -4)) (found nil))
     (loop repeat 1024
           until found
-          do (if (and (%n386-magic-at-p a) (= (%n386-u32 (+ a 8)) 3))
+          do (if (and (%n386-magic-at-p a) (<= 3 (%n386-u32 (+ a 8)) 64))
                  (setq found a)
                  (setq a (+ a 4))))
     (unless found (error "jit-i386-native: no export table in the image"))
@@ -387,6 +387,14 @@
              (modus.mvm.i386::*i386-genadd-label* (fnl "GENERIC-ADD"))
              (modus.mvm.i386::*i386-gensub-label* (fnl "GENERIC-SUBTRACT"))
              (modus.mvm.i386::*i386-genmul-label* (fnl "GENERIC-MULTIPLY"))
+             ;; what reaches the system: the image's stubs, so the code is
+             ;; the same whatever image translates it (translate-i386,
+             ;; *I386-OS-TRAP-CODES*)
+             (modus.mvm.i386::*i386-abort-label* (and (> (length x) 3) (ex 3)))
+             (modus.mvm.i386::*i386-trap-stubs*
+              (loop for c in modus.mvm.i386::*i386-os-trap-codes*
+                    for i from 4 below (length x)
+                    when (aref x i) collect (cons c (ex i))))
              (modus.mvm.i386::*i386-li-const-patches* nil)
              (modus.mvm.i386::*i386-unimpl-ops* nil)
              (modus.mvm.i386::*i386-eax-violations* nil)

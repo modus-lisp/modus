@@ -343,6 +343,34 @@
    handler-case body's result (dest==VR==EAX) and the bracket is exactly what
    preserves it across the pop helper.")
 
+;;; RUNTIME CODE IS THE SAME ON EVERY IMAGE.  What reaches the operating system
+;;; -- or, bare, the machine -- differs between images: a Linux syscall or
+;;; -ENOSYS, rdtsc or the PIT's tick word, write(2)+exit or INT3, the raw
+;;; traps' scratch.  The image translates those inline into its own code; in
+;;; code the native tier translates at run time they are a CALL to a stub the
+;;; image exports (the inline sequence and a RET), so a module's native code
+;;; depends on the image only through the export table.  Traps outside this
+;;; list must translate the same on every image (test/jit-i386-portable).
+(defparameter *i386-os-trap-codes*
+  '(#x0300 #x0310 #x0311 #x0330 #x0331 #x0332 #x0333
+    #x0500 #x0502 #x0503 #x0504 #x050B #x0520 #x0531)
+  "The traps runtime code calls the image's stubs for, in export order.")
+
+(defvar *i386-trap-stubs* nil
+  "Translating runtime code: an alist trap code -> the label of the image's
+   stub for it (*I386-OS-TRAP-CODES*).  NIL: inline (the image's own code).")
+
+(defvar *i386-abort-label* nil
+  "Translating runtime code: the label of the image's abort reporter, which
+   I386-EMIT-ABORT-MSG calls with its record after the call.  NIL: inline.")
+
+(defvar *i386-trap-stub-body* nil
+  "True while the image emits a trap stub: the trap's sequence alone, without
+   the EAX bracket the caller keeps.")
+
+(defvar *i386-export-abort-label* nil "Image build: the abort reporter's label.")
+(defvar *i386-export-stub-labels* nil "Image build: the trap stubs' labels.")
+
 (defun i386-emit-unimpl-trap (buf code)
   "Emit code that NAMES ITSELF when an unimplemented trap is reached.
 
@@ -386,6 +414,17 @@
    structurally impossible state (a longjmp with nothing armed) instead of
    jumping to a null saved IP — the same reasoning that made an unimplemented
    trap say its own number rather than silently no-op."
+  (if *i386-abort-label*
+      ;; runtime code (the native tier): the image's own reporter, so the bytes
+      ;; are the same on every image -- `call' it with the record after it
+      (progn
+        (i386-emit-call-rel32 buf *i386-abort-label*)
+        (i386-emit-u32 buf status)
+        (i386-emit-u32 buf (length msg))
+        (loop for ch across msg do (i386-emit-byte buf (char-code ch))))
+      (i386-emit-abort-msg-inline buf msg status)))
+
+(defun i386-emit-abort-msg-inline (buf msg status)
   (if *i386-linux-mode*
       (let ((do-lbl (i386-make-label))
             (str-lbl (i386-make-label)))
@@ -3476,11 +3515,13 @@ modus: heap exhausted -- this machine needs more RAM
            ;; handler path.  CLEAR-HANDLER (#x0512) keeps the bracket — there
            ;; EAX holds the handler-case BODY's result and must be preserved,
            ;; which is exactly what the bracket does.
-           (let* ((eax-is-result (member code *i386-eax-live-traps*))
+           (let* ((stub (and *i386-trap-stubs* (cdr (assoc code *i386-trap-stubs*))))
+                  (eax-is-result (or *i386-trap-stub-body* (member code *i386-eax-live-traps*)))
                   (after-push (progn (unless eax-is-result
                                        (i386-emit-push-reg buf +i386-eax+))
                                      (i386-buffer-position buf))))
            (cond
+             (stub (i386-emit-call-rel32 buf stub))
              ((frame-enter-code-p code)
               ;; Frame-enter: nparams (the prologue reserved the frame).
               ;; If nparams > 4, copy excess args from caller's stack
@@ -6581,7 +6622,12 @@ modus: heap exhausted -- this machine needs more RAM
                ;; it a few words past that function wherever the build put it
                (when (and *i386-native-tier*
                           (string-equal (first entry) "%N386-EXPORT-TABLE"))
-                 (i386-emit-native-exports buf))))
+                 (setf *i386-export-abort-label* (i386-make-label)
+                       *i386-export-stub-labels*
+                       (mapcar (lambda (c) (declare (ignore c)) (i386-make-label))
+                               *i386-os-trap-codes*))
+                 (i386-emit-native-exports buf)
+                 (i386-emit-trap-stubs buf))))
     (i386-op-bytes-write)
     ;; the collector and the shared routines, unless the boot-only tail came
     ;; first (then they are already in front of it)
@@ -6813,8 +6859,42 @@ modus: heap exhausted -- this machine needs more RAM
 
 (defun i386-native-export-labels ()
   "The image routines the native tier links runtime code to, in the order
-   jit-i386-native.lisp reads them: the collector, handler push, handler pop."
-  (list *i386-gc-collect-label* *i386-handler-push-label* *i386-handler-pop-label*))
+   jit-i386-native.lisp reads them: the collector, handler push, handler pop,
+   the abort reporter, then a stub per *I386-OS-TRAP-CODES*."
+  (list* *i386-gc-collect-label* *i386-handler-push-label* *i386-handler-pop-label*
+         *i386-export-abort-label* *i386-export-stub-labels*))
+
+(defun i386-emit-abort-reporter (buf)
+  "The abort reporter runtime code calls (I386-EMIT-ABORT-MSG): the record
+   after the call is a u32 exit status, a u32 length and the message.  Hosted:
+   write(2) it and exit; bare: INT3, as inline."
+  (if *i386-linux-mode*
+      (progn
+        (i386-emit-pop-reg buf +i386-ecx+)                    ; ecx = &record
+        (i386-emit-push-mem buf +i386-ecx+ 0)                 ; the status
+        (i386-emit-mov-reg-mem buf +i386-edx+ +i386-ecx+ 4)   ; count
+        (i386-emit-byte buf #x83) (i386-emit-byte buf #xC1) (i386-emit-byte buf 8) ; add ecx, 8
+        (i386-emit-mov-reg-imm buf +i386-ebx+ 2)              ; fd = stderr
+        (i386-emit-mov-reg-imm buf +i386-eax+ 4)              ; SYS_write
+        (i386-emit-byte buf #xCD) (i386-emit-byte buf #x80)
+        (i386-emit-pop-reg buf +i386-ebx+)                    ; status
+        (i386-emit-mov-reg-imm buf +i386-eax+ 1)              ; SYS_exit
+        (i386-emit-byte buf #xCD) (i386-emit-byte buf #x80))
+      (i386-emit-int3 buf)))
+
+(defun i386-emit-trap-stubs (buf)
+  "The abort reporter and a stub per *I386-OS-TRAP-CODES* (the trap as this
+   image translates it, then RET), labelled for the export table."
+  (let ((*i386-trap-stubs* nil) (*i386-abort-label* nil))
+    (i386-emit-label buf *i386-export-abort-label*)
+    (i386-emit-abort-reporter buf)
+    (loop for code in *i386-os-trap-codes*
+          for l in *i386-export-stub-labels*
+          do (loop until (zerop (mod (i386-current-pos buf) 4)) do (i386-emit-nop buf))
+             (i386-emit-label buf l)
+             (let ((*i386-trap-stub-body* t))
+               (i386-translate-insn (make-i386-translate-state :buf buf) +op-trap+ (list code) 0))
+             (i386-emit-ret buf))))
 
 (defun i386-emit-native-exports (buf)
   "\"modusJXL\", a count, then per routine its offset from the magic (a

@@ -187,7 +187,7 @@
     ;; bits, its DMA descriptor, the desk's words), the LCD controller, GPIO, FFUART, the AC97
     ;; controller (the touch digitiser, a WM9712, behind it), the clock manager (CKEN), the MMC
     ;; controller (the SD card: the desk's MODUS.DAT), the USB device controller (the card as a USB
-    ;; disk), and the boot
+    ;; disk), the OS timer and the interrupt controller (the desk's idle, asleep), and the boot
     ;; payload, 4 MB in flash at PA 0 (kernel/iphone/iphone-payload.lisp; QEMU's loader puts it there).
     ;; The RAM's size is the ATAGs' (QEMU's 64 MB, the device's 16 from Cocoboot): build with no
     ;; MODUS_ARM32_RAM_MB, and one image runs on both; the top megabyte is the screen's
@@ -200,6 +200,7 @@
                   :low-maps ((#x0E000000 :ram-top) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
                              (#x0E300000 #x40100000) (#x0E400000 #x40500000) (#x0E500000 #x41300000)
                              (#x0E600000 #x41100000) (#x0E700000 #x40600000)
+                             (#x0E800000 #x40A00000) (#x0E900000 #x40D00000)
                              (#x0C000000 #x00000000) (#x0C100000 #x00100000) (#x0C200000 #x00200000)
                              (#x0C300000 #x00300000)))))
 

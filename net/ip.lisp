@@ -605,8 +605,12 @@
                         (when (not (zerop (logand tcp-flags 1)))
                           (let ((their-seq (buf-read-u32-mem buf 38))
                                 (expected (mem-ref (+ state #x40) :u32)))
-                            (if (eq expected
-                                    (logand (+ their-seq data-len) #xFFFFFFFF))
+                            ;; EQL, as the data path above: on i386 a 32-bit seq
+                            ;; at or past 2^30 is a BIGNUM, and CL promises
+                            ;; nothing of EQ on two of them.  (Never seen to
+                            ;; refuse a FIN: 918 fetches all ended on one.)
+                            (if (eql expected
+                                     (logand (+ their-seq data-len) #xFFFFFFFF))
                                 (progn
                                   (setf (mem-ref (+ state #x40) :u32)
                                         (logand (+ expected 1) #xFFFFFFFF))

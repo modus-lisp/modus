@@ -3205,10 +3205,23 @@
             (when (or (>= i n) (zerop (logand (+ data-base i) 3))) (return nil))
             (setf (aref dest (+ dest-off i)) (mem-ref (+ data-base i) :u8))
             (setq i (+ i 1)))
-          (loop
-            (when (> (+ i 4) n) (return nil))
-            (setf (mem-ref (+ da i) :u32) (mem-ref (+ data-base i) :u32))
-            (setq i (+ i 4)))
+          ;; NOTHING MAY CONS BETWEEN TAKING DA AND THE LAST STORE: DA is DEST's
+          ;; raw address, and a collection moves DEST.  On i386 a fixnum is 30
+          ;; bits, so a :U32 load of a word with its top bits set made a BIGNUM
+          ;; -- and when that allocation collected, the rest of the segment went
+          ;; to DEST's old address: a 10.9 MB fetch came back with 1284 zero
+          ;; bytes at 1648976 (the moved array's), and freed memory took the
+          ;; data.  Where a :U32 is not a fixnum, :U16 halves, which never cons.
+          (if (> most-positive-fixnum #xFFFFFFFF)
+              (loop
+                (when (> (+ i 4) n) (return nil))
+                (setf (mem-ref (+ da i) :u32) (mem-ref (+ data-base i) :u32))
+                (setq i (+ i 4)))
+              (loop
+                (when (> (+ i 4) n) (return nil))
+                (setf (mem-ref (+ da i) :u16) (mem-ref (+ data-base i) :u16))
+                (setf (mem-ref (+ da i 2) :u16) (mem-ref (+ data-base i 2) :u16))
+                (setq i (+ i 4))))
           (loop
             (when (>= i n) (return nil))
             (setf (aref dest (+ dest-off i)) (mem-ref (+ data-base i) :u8))

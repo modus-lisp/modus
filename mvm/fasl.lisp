@@ -398,11 +398,12 @@
 (defun %fasl-source-heads ()
   "Toplevel heads always kept as source -- the second guard, for compile-time
    behaviour no registry write announces: DEFPACKAGE's package work,
-   DEFCONSTANT's compile-time EVAL, EVAL-WHEN, DEFSTRUCT's accessor tables,
-   the setf-expander definers, and the macro definers (also tainted).  DEFVAR,
-   DECLAIM, IN-PACKAGE and the CLOS definers are not here: what their compile
-   registers is data (%FASL-EFFECT) or nothing, and the taint catches the rest."
-  '("DEFMACRO" "DEFINE-COMPILER-MACRO" "DEFINE-SYMBOL-MACRO" "DEFSTRUCT"
+   DEFCONSTANT's compile-time EVAL, EVAL-WHEN, the setf-expander definers,
+   and the macro definers (also tainted).  DEFVAR, DECLAIM, IN-PACKAGE,
+   DEFSTRUCT and the CLOS definers are not here: what their compile registers
+   is data (%FASL-EFFECT, %DS-REGISTER) or nothing, and the taint catches the
+   rest."
+  '("DEFMACRO" "DEFINE-COMPILER-MACRO" "DEFINE-SYMBOL-MACRO"
     "DEFSETF" "DEFINE-SETF-EXPANDER" "DEFINE-MODIFY-MACRO" "DEFCONSTANT"
     "DEFPACKAGE" "EVAL-WHEN" "DEFINE-PACKAGE" "DEFSYSTEM"))
 
@@ -552,7 +553,9 @@
           ((eq k :declaim-inline) (%declaim-note-inline (car a)))
           ((eq k :declaim-type) (%declaim-note-type (car a)))
           ((eq k :inline-defun) (%inline-record-defun (car a) (cadr a) (caddr a)))
-          ((eq k :setf-function) (%register-setf-function (car a))))))
+          ((eq k :setf-function) (%register-setf-function (car a)))
+          ;; a runtime DEFSTRUCT's tables (compiler.lisp, %DS-REGISTER)
+          (t (%ds-apply k a)))))
 
 (defun %fasl-run-prepared (p)
   "Called from %MVM-EVAL-FORMS-2 (the marker form): redo the module's logged

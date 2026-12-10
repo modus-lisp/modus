@@ -1516,6 +1516,57 @@
   (setq *fasl-taint-who* who)
   (setq *fasl-taint* (if (integerp *fasl-taint*) (+ *fasl-taint* 1) 1)))
 
+;;; A RUNTIME DEFSTRUCT'S REGISTRATIONS ARE DATA.  Its compile writes the tables
+;;; later forms compile against -- the effective slots, the read-only flags, the
+;;; struct type, the accessor records, the SETF aliases, a keyword constructor's
+;;; macro, the printer -- some of them tainting, some silently, so every
+;;; DEFSTRUCT was a source head (%FASL-SOURCE-HEADS) and recompiled at each
+;;; load: 177 of the T420 desk's, 12 s of its 34 s pod install.  Each is now
+;;; done through %DS-REGISTER, which logs it (%FASL-EFFECT) for the replay to
+;;; redo (%FASL-APPLY-EFFECT) and takes back the taint it raised: logged, it is
+;;; not a registration the record misses.
+(defun %ds-apply (kind args)
+  "Do one runtime-DEFSTRUCT registration (see %DS-REGISTER)."
+  (cond ((eq kind :struct-eff-slots) (%defstruct-eff-slots-put (first args) (second args)))
+        ((eq kind :struct-eff-ro) (%defstruct-eff-ro-put (first args) (second args)))
+        ((eq kind :struct-type) (apply (function %register-struct-type) args))
+        ((eq kind :struct-printer) (apply (function %register-struct-printer) args))
+        ((eq kind :struct-accessor) (apply (function %struct-accessor-note) args))
+        ((eq kind :struct-kw-ctor)
+         (set-macro-function (first args) (apply (function %ds-kw-expander) (rest args))))
+        ((eq kind :struct-setf-alias)
+         (let ((setf-key (first args)))
+           (mvm-define-macro setf-key (lambda (form) (declare (ignore form)) nil))
+           (%mexp-memo-invalidate)
+           (setf (gethash setf-key *macro-table*) (second args))))
+        (t (error "%ds-apply: no registration ~s" kind))))
+
+(defun %ds-register (kind &rest args)
+  (let ((taint *fasl-taint*) (who *fasl-taint-who*))
+    (%ds-apply kind args)
+    (when (consp *fasl-effects*)
+      (apply (function %fasl-effect) kind args)
+      (setq *fasl-taint* taint)
+      (setq *fasl-taint-who* who))
+    nil))
+
+(defun %ds-kw-expander (kw-names ds n ics)
+  "The expander of a keyword constructor (:CONSTRUCTOR foo): KW-NAMES the slots'
+   name hashes, DS their default forms, N their count, ICS the internal
+   all-slots constructor."
+  (lambda (form)
+    (let ((cargs (cdr form))
+          (positional (make-list n :initial-element nil)))
+      (loop for i from 0 for d in ds
+            do (setf (nth i positional) d))
+      (loop while cargs
+            do (let ((idx (position (normalize-name (car cargs))
+                                    kw-names :test #'=)))
+                 (when idx
+                   (setf (nth idx positional) (cadr cargs))))
+               (setf cargs (cddr cargs)))
+      `(,ics ,@positional))))
+
 (declaim (overridable %e2-const-register))
 (defun %e2-const-register (value)
   "Register VALUE in the mvm-eval quote pool; return its index.  The pool is a
@@ -39723,14 +39774,14 @@
             (min-inst-len (+ 2 nslots))
             (forms-to-compile nil))
        ;; Register THIS struct's effective slots so its own children inherit.
-       (%defstruct-eff-slots-put
+       (%ds-register :struct-eff-slots
         struct-key
         (let ((r nil) (ns slot-names) (ds slot-defaults))
           (loop
             (when (null ns) (return (nreverse r)))
             (setq r (cons (cons (car ns) (car ds)) r))
             (setq ns (cdr ns)) (setq ds (cdr ds)))))
-       (%defstruct-eff-ro-put struct-key slot-ro)
+       (%ds-register :struct-eff-ro struct-key slot-ro)
        ;; Constructor
        ;; NOTE: the internal all-slots ctor is named %%STRUCT-CTOR-<name>,
        ;; NOT %MAKE-<name>: a user (:constructor %MAKE-<name> (boa...)) — as
@@ -39848,7 +39899,7 @@
                ;; :include ancestry / #S printing see it — mirrors the
                ;; walker's runtime-DEFSTRUCT registration (cl-eval.lisp).
                ;; Registry-only — independent of which constructors exist.
-               (%register-struct-type struct-name include-parent
+               (%ds-register :struct-type struct-name include-parent
                                       slot-names conc-name))))
 
          ;; Named constructors from (:CONSTRUCTOR name [arg-spec])
@@ -39875,19 +39926,7 @@
                        (ds slot-defaults)
                        (n nslots)
                        (ics internal-ctor-sym)
-                       (expander
-                         (lambda (form)
-                           (let ((cargs (cdr form))
-                                 (positional (make-list n :initial-element nil)))
-                             (loop for i from 0 for d in ds
-                                   do (setf (nth i positional) d))
-                             (loop while cargs
-                                   do (let ((idx (position (normalize-name (car cargs))
-                                                           kw-names :test #'=)))
-                                        (when idx
-                                          (setf (nth idx positional) (cadr cargs))))
-                                      (setf cargs (cddr cargs)))
-                             `(,ics ,@positional)))))
+                       (expander (%ds-kw-expander kw-names ds n ics)))
                   ;; Build time only, for the reason MAKE-<name> gives (NOT A
                   ;; MACRO AT RUNTIME): this table is keyed by the BARE name,
                   ;; so bordeaux-threads v1's (:constructor
@@ -39911,7 +39950,7 @@
                   ;; per-package macro table then had nothing to discriminate
                   ;; on (task #241).
                   (when *mvm-eval-runtime-p*
-                    (set-macro-function ctor-sym expander))))
+                    (%ds-register :struct-kw-ctor ctor-sym kw-names ds n ics))))
                ;; (:CONSTRUCTOR foo (slot1 slot2 ...)) — BOA lambda-list.
                ;; The lambda-list variables ARE slot names (CLHS 3.4.6).  We
                ;; emit a defun whose parameter list IS the BOA arg-spec
@@ -40112,7 +40151,7 @@
            (unless (symbolp fn)
              (push `(defun ,fsym ,@(cdr fn)) forms-to-compile))
            (when *mvm-eval-runtime-p*
-             (%register-struct-printer struct-name fsym (car print-option)))
+             (%ds-register :struct-printer struct-name fsym (car print-option)))
            (push `(%register-struct-printer ',struct-name ',fsym ,(car print-option))
                  forms-to-compile)))
        (loop for slot in slot-names
@@ -40148,7 +40187,7 @@
                         forms-to-compile)
                   ;; compile-time record: a call on an argument DECLARED to be
                   ;; this struct reads the slot in place (see compile-call)
-                  (%struct-accessor-note acc-name (format nil "SET-~A" acc-name)
+                  (%ds-register :struct-accessor acc-name (format nil "SET-~A" acc-name)
                                          struct-str (+ 2 i) (nth i slot-types)
                                          min-inst-len struct-name slot-read-only
                                          (if conc-name (%defstruct-intern acc-name) slot))
@@ -40233,14 +40272,9 @@
                                ,@writer-body)
                             forms-to-compile))
                     (let ((setter-sym (%defstruct-intern setter-name)))
-                      (let ((setf-key (compute-name-hash (format nil "SETF-~A" acc-name))))
-                        (mvm-define-macro setf-key
-                          (lambda (form)
-                            (declare (ignore form))
-                            nil))
-                        (%mexp-memo-invalidate)
-                        (setf (gethash setf-key *macro-table*)
-                              setter-sym))))))
+                      (%ds-register :struct-setf-alias
+                                   (compute-name-hash (format nil "SETF-~A" acc-name))
+                                   setter-sym)))))
 
        ;; Copier — copy all slots including the 2-slot marker prefix.
        ;; COPIER-NAME is :DEFAULT (emit COPY-<NAME>), NIL (emit nothing —

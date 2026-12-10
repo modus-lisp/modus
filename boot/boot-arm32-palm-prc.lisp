@@ -30,7 +30,7 @@
 ;;;; drained (Palm OS may have just copied it from flash: write-back lines not yet in RAM would not
 ;;;; be seen with the cache off); interrupts off; its physical megabyte mapped at the same virtual
 ;;;; address and checked; a jump there; the MMU and data cache off; the interrupt controller, GPIO
-;;;; edge detection, USB and clocks quieted as Cocoboot's setup_xscale_cpu; the ATAGs written at
+;;;; edge detection and USB quieted as Cocoboot's setup_xscale_cpu (but not its clocks: below); the ATAGs written at
 ;;;; RAM + #x100 (16 MB at #xA0000000); and the second stage started at its physical address, r1 =
 ;;;; 844 (Linux's Tungsten|E2), r2 = the ATAGs.  Anything wrong before the point of no return undoes
 ;;;; what it did and returns a code to PceNativeCall -- PilotMain sounds the error beep and returns
@@ -41,8 +41,8 @@
 ;;;; PROGRESS.  The stub paints a band across the top of the screen at each stage, six rows each
 ;;;; (rows of 320 16-bit pixels), so a hang shows where: 0 red, entered; 1 orange, the resource's
 ;;;; pages contiguous; 2 yellow, its cache lines cleaned; 3 green, the identity mapping checked,
-;;;; jumping to it; 4 cyan, the MMU off; 5 blue, quieted, the clocks next (the LCD's goes with them,
-;;;; so the screen keeps what it had), then the second stage, which paints its own.
+;;;; jumping to it; 4 cyan, the MMU off; 5 blue, quieted, then the second stage, which paints its
+;;;; own.
 ;;;;
 ;;;; THE TEST.  PALMTE2-PRC-HARNESS-BYTES is the ARM resource with a few hundred bytes in front that
 ;;;; set up what Palm OS leaves -- RAM at virtual 0 by cacheable sections, client domains, the MMU and
@@ -227,8 +227,9 @@
         (imm r1 a) (arm32-ldr buf r0 r1 0) (arm32-str buf r0 r1 0))   ; ... and what it saw
       (out32 #x40600000 0)                                            ; UDCCR: USB off
       (band 5 #x001F t)
-      (imm r1 #x41300004) (arm32-ldr buf r0 r1 0)
-      (imm r2 #x580200) (arm32-and-r buf r0 r0 r2) (arm32-str buf r0 r1 0)   ; CKEN, Cocoboot's mask
+      ;; CKEN is left alone.  Cocoboot's later source masks it with #x580200 (PXA27x bits): on the
+      ;; PXA255 that stops the LCD's clock and the backlight's PWM, and the device went dark with no
+      ;; backlight here.  Cocoboot 0.3, which started the second stage on the device, does not.
       ;; the ATAGs: CORE, MEM (16 MB at RAM), NONE
       (imm r1 (+ R #x100))
       (loop for v in (list 5 #x54410001 1 4096 0 4 #x54410002 #x1000000 R 0 0)

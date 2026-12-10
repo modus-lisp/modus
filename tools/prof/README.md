@@ -68,6 +68,13 @@ only.  The image's own functions are named through `nm` on the executable
 file given as the image argument -- an AArch64 build writes one with
 `MODUS_SYMMAP=PATH`.
 
+The runtime's stubs after the last function -- the GC trampoline, the
+allocation and collector-bitmap subroutines -- are one x86-64 ELF symbol,
+`%RUNTIME-STUBS`.  An image built before it had them inside the last
+function's size, so its samples there were charged to that function
+(`%STATIC-SYMBOL-REF` on a 2026-12 build: 3.5% of cortez's boot, nearly all
+of it the cons-kind bitmap subroutine's `BTS`).
+
 ## Limits
 
 * Hosted Linux only (the syscall numbers, the ucontext offsets).  vessel's
@@ -88,4 +95,7 @@ file given as the image argument -- an AArch64 build writes one with
 Cortez's TI Explorer boot (2026-12): `%FIND-SETF-FUNCTION` (8.7%, a linear
 alist walk -- now an index) and `%DYNB-FIND` (10-15%: coroutine windows had
 no wide bound-key filter, so reads of globals they never bound walked the
-binding stack -- see `test/coroutine-binding-filter.lisp`).
+binding stack -- see `test/coroutine-binding-filter.lisp`).  Later the same month: the reader's token lists and symbol lookups (now a
+reused buffer and `%GETHASH-STRING`), the condition registry walked by
+every `TYPEP` (now an index), and the collector bitmaps' `BTS` to memory
+(now a load, a register `BTS` and a store).

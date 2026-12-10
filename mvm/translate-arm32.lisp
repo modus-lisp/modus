@@ -2072,6 +2072,14 @@
               (arm32-ldrb buf +arm-r0+ +arm-lr+ (if (eq *arm32-uart-kind* :samsung) #x24 0))
               ;; Tag as fixnum: LSL r0, r0, #1
               (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 1))
+             ((and (= code #x0304) (not *arm32-v7*) (eq *arm32-uart-kind* :pxa))
+              ;; WFI on an XScale (a PXA console means a PXA CPU: the Palm Tungsten|E2's PXA255),
+              ;; which has no WFI -- #xE320F003 is a no-op before ARMv6K: idle mode, PWRMODE
+              ;; (CP14 c7) written 1.  The core's clock stops until an interrupt source asserts;
+              ;; with ICCR DIM 0 any source does, masked in ICMR or not, the CPSR I bit regardless,
+              ;; and execution goes on after the MCR.
+              (arm32-emit buf #xE3A0C001)                ; MOV r12, #1
+              (arm32-emit buf #xEE07CE10))               ; MCR p14, 0, r12, c7, c0, 0
              ((= code #x0304)
               ;; WFI: Wait For Interrupt
               ;; ARM encoding: 0xE320F003 (cond=AL, WFI hint)

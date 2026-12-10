@@ -1940,7 +1940,9 @@
             (when (null c2) (return nil))
             (let ((key (car c2)))
               (unless (%clos-reinit-initarg-valid-p class-name key)
-                (error "reinitialize-instance: invalid initarg ~S" key)))
+                (error 'simple-program-error
+                       :format-control "reinitialize-instance: invalid initarg ~S"
+                       :format-arguments (list key))))
             (setq c2 (cdr (cdr c2)))))))))
 
 (defun %clos-change-class-initarg-valid-p (new-name key)
@@ -2035,7 +2037,9 @@
           (when (null c2) (return nil))
           (let ((key (car c2)))
             (unless (%clos-initarg-key-valid-p class-name key)
-              (error "make-instance: invalid initarg ~S" key)))
+              (error 'simple-program-error
+                     :format-control "make-instance: invalid initarg ~S"
+                     :format-arguments (list key))))
           (setq c2 (cddr c2)))))))
 
 (defun %make-instance-list (args)
@@ -8812,8 +8816,9 @@
                (%clos-change-class-methods-aok-p new-name))
       (setq aok t))
     (when (and bad-key-p (not aok))
-      (error "change-class: invalid initarg ~S for class ~S"
-             bad-key new-name))
+      (error 'simple-program-error
+             :format-control "change-class: invalid initarg ~S for class ~S"
+             :format-arguments (list bad-key new-name)))
     nil))
 
 (defun %change-class-impl (instance new-class initargs)

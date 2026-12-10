@@ -200,13 +200,27 @@
                *symbol-function-table*))
     (setq *kernel-fn-names* h)))
 
+(defvar *%kernel-home-pkg-names* nil
+  "%KERNEL-HOME-PKG-NAMES' answer, once the main thread has asked.")
+
+(defun %kernel-home-pkg-names ()
+  "The names of the packages the image itself defines functions in: the
+   runtime's own and %KERNEL-PACKAGE-SPECS'.  Built once.  The specs are a
+   quoted list of every kernel package's exports, made afresh at each call --
+   12.7 us -- and %KERNEL-PACKAGE-NAME-P made them to compare 11 names: 1% of
+   cortez's boot of TI Explorer, every call through %USER-OWN-FUNCTION-P.
+   Kept by the main thread only, as *RUNTIME-BORN-ANSWERS*."
+  (or *%kernel-home-pkg-names*
+      (let ((names (append (list "MODUS-INT" "COMMON-LISP" "MODUS.ASM" "MODUS.RUNTIME"
+                                 "MODUS.MVM.X64" "MODUS.MVM.I386")
+                           (mapcar (function car) (modus-int::%kernel-package-specs)))))
+        (when (modus-int::%mvm-on-main-thread-p)
+          (setq *%kernel-home-pkg-names* names))
+        names)))
+
 (defun %kernel-home-pkg-name-p (pn)
   "The packages the image itself defines functions in."
-  (and pn (or (member pn (quote ("MODUS-INT" "COMMON-LISP" "MODUS.ASM" "MODUS.RUNTIME"
-                                 "MODUS.MVM.X64" "MODUS.MVM.I386"))
-                     :test (function string=))
-              (%kernel-package-name-p pn))
-       t))
+  (and pn (member pn (%kernel-home-pkg-names) :test (function string=)) t))
 
 (defvar *kernel-home-pkg-memo* nil
   "((PACKAGE NAME . ANSWER) ...): %KERNEL-HOME-PKG-P's answers.")

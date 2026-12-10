@@ -1828,7 +1828,7 @@
     (emit-bytes buf #x48 #x8B #x0C #x25)          ; mov rcx, [abs32] (bitmap_base)
     (emit-u32 buf +mcgc-cfg-bitmap-addr+)
     ;; BTS [rcx], rax  — set bit number RAX counting from [rcx]
-    (emit-bytes buf #x48 #x0F #xAB #x01)          ; bts [rcx], rax
+    (emit-x64-bts-qword buf 'rcx 'rax 'rdx)       ; bts [rcx], rax
     (emit-pop buf 'rdx)
     (emit-pop buf 'rcx)
     (emit-pop buf 'rax)))
@@ -8427,6 +8427,24 @@
   (emit-pop buf 'rdx)
   (emit-jcc buf :nc reject-label))                  ; bit clear → reject
 
+(defun emit-x64-bts-qword (buf base idx tmp)
+  "Set bit IDX counting from address BASE -- what BTS [BASE], IDX does -- as a
+   load, a register BTS and a store of the qword that holds the bit.  The
+   64-bit memory form with a register bit offset reads and writes that same
+   qword, but as microcode, about ten uops: on the cons-kind bit alone, set on
+   every cons, it was 1.3% of cortez's boot of TI Explorer.  Neither form is
+   atomic.  Clobbers BASE, IDX and TMP; all three must be distinct."
+  (emit-mov-reg-reg buf tmp idx)
+  (emit-shr-reg-imm buf tmp 6)                      ; qword index
+  (emit-shl-reg-imm buf tmp 3)
+  (emit-add-reg-reg buf base tmp)                   ; base = the qword's address
+  (emit-byte buf (logior #x48 (if (reg-extended-p idx) #x01 0)))
+  (emit-bytes buf #x83 (logior #xE0 (logand (reg-code idx) 7)) #x3F)   ; and idx, 63
+  (emit-mov-reg-mem buf tmp base 0)                 ; tmp = [base]
+  (emit-byte buf (logior #x48 (if (reg-extended-p idx) #x04 0) (if (reg-extended-p tmp) #x01 0)))
+  (emit-bytes buf #x0F #xAB (logior #xC0 (ash (logand (reg-code idx) 7) 3) (logand (reg-code tmp) 7)))  ; bts tmp, idx
+  (emit-mov-mem-reg buf base tmp 0))                ; [base] = tmp
+
 (defun emit-mcgc-set-copy-bit (buf addr-reg)
   "MCGC stage-3: set the object-start bitmap bit for a survivor COPIED to
    to-space, whose RAW start address is in ADDR-REG (must not be one of
@@ -8443,7 +8461,7 @@
   (emit-shr-reg-imm buf 'rdx 4)                     ; granule
   (emit-bytes buf #x4C #x8B #x04 #x25)              ; mov r8, [abs32] (bitmap_base)
   (emit-u32 buf +mcgc-cfg-bitmap-addr+)
-  (emit-bytes buf #x49 #x0F #xAB #x10)              ; bts [r8], rdx
+  (emit-x64-bts-qword buf 'r8 'rdx 'rax)            ; bts [r8], rdx
   (emit-pop buf 'r8)
   (emit-pop buf 'rdx)
   (emit-pop buf 'rax))
@@ -8465,7 +8483,7 @@
   (emit-bytes buf #x48 #x8B #x0C #x25)          ; mov rcx, [bitmap_base]
   (emit-u32 buf +mcgc-cfg-bitmap-addr+)
   (emit-x64-add-kind-delta buf 'rcx)            ; add rcx, [kind delta]
-  (emit-bytes buf #x48 #x0F #xAB #x01)          ; bts [rcx], rax
+  (emit-x64-bts-qword buf 'rcx 'rax 'rdx)       ; bts [rcx], rax
   (emit-pop buf 'rdx)
   (emit-pop buf 'rcx)
   (emit-pop buf 'rax)
@@ -8498,7 +8516,7 @@
     (emit-bytes buf #x4C #x8B #x04 #x25)          ; mov r8, [bitmap_base]
     (emit-u32 buf +mcgc-cfg-bitmap-addr+)
     (emit-x64-add-kind-delta buf 'r8)             ; add r8, [kind delta]
-    (emit-bytes buf #x49 #x0F #xAB #x10)          ; bts [r8], rdx
+    (emit-x64-bts-qword buf 'r8 'rdx 'rax)        ; bts [r8], rdx
     (emit-pop buf 'r8)
     (emit-pop buf 'rdx)
     (emit-pop buf 'rax)))

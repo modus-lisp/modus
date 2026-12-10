@@ -4302,6 +4302,16 @@
                            (subseq *cli-arch-io-scratch-source* (+ at (length (car pair))))))))))
 
 ;;; :MAC68K: the 68k REPL's size switches, as mvm/build-68k-cli.lisp reads them.
+;;; Every bare 32-bit target: element 0 of an (unsigned-byte 8) vector is 4 bytes
+;;; past a 4-byte header, the object tag 9: -5.  cl-fileio.lisp's default is
+;;; x86-64's 7, which every hosted CLI overrides and no bare image did (the
+;;; i386 SHA-256 routine, handed a bare vector's address 12 bytes late, hashed
+;;; the wrong bytes).
+(when *cl-repl-32-p*
+  (setq *cli-arch-override-source*
+        (concatenate 'string *cli-arch-override-source*
+                     (string #\Newline) "(defun %u8-vector-data-offset () -5)" (string #\Newline))))
+
 ;;; MODUS_NARROW_STRINGS=1: the reader and the name tables make one-byte
 ;;; strings, and pooled literals are narrow (set below, once MODUS.MVM exists).
 ;;; MODUS_SMALL_IMAGE is build-cli-common's own.  Bare i386 and bare arm32 the

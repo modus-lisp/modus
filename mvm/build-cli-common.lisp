@@ -810,12 +810,20 @@
 "
                    ""))
        "")
+   ;; MODUS_X64_THREADS=1 (docs/x64-bare-threads.md): the bare image keeps
+   ;; stop-the-world (spinning) and parks at back-edges, and its JIT pages must too.
    (if *cli-bare-metal*
-       "  (setq *x64-gc-region-percpu* nil)
+       (if (let ((v (sb-ext:posix-getenv "MODUS_X64_THREADS"))) (and v (string= v "1")))
+           "  (setq *x64-gc-region-percpu* nil)
+  (setq *x64-sched-lock-addr* nil)
+  (setq *x64-stw* t)
+  (setq *park-safepoints* t)
+"
+           "  (setq *x64-gc-region-percpu* nil)
   (setq *x64-sched-lock-addr* nil)
   (setq *x64-stw* nil)
   (setq *park-safepoints* nil)
-"
+")
        "")
    (if *cli-win64*
        ;; WIN64-SHIM-VA-PLACEHOLDER is replaced by build-win64-cli with the

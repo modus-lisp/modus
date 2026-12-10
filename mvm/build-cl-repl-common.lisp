@@ -128,6 +128,9 @@
 ;; below the JIT arena), and \CORE.BIN loads at 0x38000000 (just above it).  The machine needs
 ;; RAM to 0x38000000 + the core: ~1.1 GB.  The stack gets 32 MB and an unmapped guard page below
 ;; it (boot-x64 EMIT-X64-STACK-GUARD).  Off, every image is byte-identical to before.
+(defvar *x64-threads-p*
+  (and *cl-repl-x64-p*
+       (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_THREADS"))) (and v (string= v "1")))))
 (defvar *x64-big-heap-p*
   (and *cl-repl-x64-p* *cl-repl-uefi-p*
        (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_BIG_HEAP"))) (and v (string= v "1")))))
@@ -1221,6 +1224,12 @@
 (defun %bt-core-addr () (%core-addr))
 "
               ""))
+        "")
+    ;; MODUS_X64_THREADS=1: preemptive threads on the bare x64 core (docs/x64-bare-threads.md):
+    ;; the Pi's core-0 layer, then its x86-64 map, stubs and runtime lock (last-defun-wins;
+    ;; after the x64 mutex arena above).
+    (if *x64-threads-p*
+        (concatenate 'string (mvm-text "net/bare-threads.lisp") (mvm-text "net/bare-threads-x64.lisp"))
         "")
     ;; The PC console (x86-64): after serial-repl, whose console seams it
     ;; replaces by last-defun-wins.
@@ -5588,6 +5597,16 @@
   (funcall (intern "INSTALL-X64-TRANSLATOR" "MODUS.MVM.X64"))
   (setf modus.mvm.x64::*x64-linux-mode* nil)
   (setf modus.mvm.x64::*x64-gc-enabled* t)
+  ;; MODUS_X64_THREADS=1 (docs/x64-bare-threads.md): the per-thread window (FS) and
+  ;; stop-the-world, as hosted x64 has them, with bare waits that spin; loop
+  ;; back-edges of functions that hold no raw word park (and are where a thread's
+  ;; slice ends).  The threads themselves are vessel's net/bare-threads-x64.lisp.
+  (when cl-user::*x64-threads-p*
+    (setf modus.mvm::*tls-window* t
+          modus.mvm.x64::*x64-tls-window* t
+          modus.mvm.x64::*x64-stw* t
+          modus.mvm::*park-safepoints* t)
+    (format t "~&;; X64 THREADS: per-thread window (FS), stop-the-world (spin), safepoints~%"))
   ;; GENERATIONAL GC (docs/generational-gc.md), as hosted x64 has it: the card barrier at every
   ;; heap store and the tenure / promotion / major arms, inert until (GC-TENURE) -- a desk tenures
   ;; its restored core at boot, as the Pi board does.  MODUS_X64_GEN=0 builds without it (the

@@ -288,12 +288,20 @@
   (emit-byte buf #x25)
   (emit-abs32 buf addr))
 
+(defconstant +stw-r0-count-bare-addr+ #x10000300
+  "BARE METAL (MODUS_X64_THREADS): the same per-thread word, inside the window's
+   first page.  +STW-R0-COUNT-ADDR+ is past it, and the main thread's window IS
+   that page (FS base 0): on bare x64 #x10005010 is a word of the heap.")
+
+(defun x64-r0-count-addr ()
+  (if *x64-linux-mode* +stw-r0-count-addr+ +stw-r0-count-bare-addr+))
+
 (defun emit-x64-r0-count-snapshot (buf scratch)
   "fs:[r0 count] := region 0's collection count.  Taken while this thread is
    still RUNNING, before it publishes that it has stopped: a region-0
    collection cannot begin before then, so none can be missed."
   (emit-mov-reg-abs buf scratch (+ modus.mvm::+gc-region-0-base+ modus.mvm::+gc-off-count+))
-  (emit-fs-store-reg buf +stw-r0-count-addr+ scratch))
+  (emit-fs-store-reg buf (x64-r0-count-addr) scratch))
 
 (defconstant +stw-clone-tls-addr+ #x10005020
   "ABSOLUTE global word: the FS base the next cloned thread is born with (the
@@ -6552,11 +6560,12 @@
          ;; HOSTED WITH THREADS: the stop-the-world poll — a back-edge clamps
          ;; the allocation limit so the next allocation parks (see
          ;; STOP-THE-WORLD FOR REGION 0 (x86-64)).
+         (when (x64-bare-stw-p) (emit-x64-stw-clamp buf))
          (if (or *x64-linux-mode*
                  (null (translate-state-yield-longjmp-label state)))
              (if (and *x64-linux-mode* *x64-stw*)
                  (emit-x64-stw-clamp buf)
-                 (emit-nop buf))
+                 (unless (x64-bare-stw-p) (emit-nop buf)))
              (let ((skip (make-label)))
                ;; cmp qword [0x10000D30], 0
                (emit-bytes buf #x48 #x83 #x3C #x25)
@@ -6572,7 +6581,9 @@
          ;; when a collection is waiting, PARKS HERE instead of at the next
          ;; allocation, which a non-allocating loop never reaches.  Anywhere
          ;; else it is exactly YIELD.
-         (if (translate-state-safepoint-label state)
+         (when (and (translate-state-safepoint-label state) (x64-bare-stw-p))
+           (emit-x64-stw-safepoint buf (translate-state-safepoint-label state)))
+         (if (and (translate-state-safepoint-label state) (not (x64-bare-stw-p)))
              (emit-x64-stw-safepoint buf (translate-state-safepoint-label state))
              (if (or *x64-linux-mode*
                      (null (translate-state-yield-longjmp-label state)))
@@ -8860,6 +8871,38 @@
 (defconstant +x64-stw-flag-addr+ #x10000FC8)
 (defconstant +x64-stw-frame+ 64)
 
+;;; PREEMPTION ON BARE METAL (docs/x64-bare-threads.md, phase 1).  A thread's time
+;;; slice is a TSC deadline in its per-CPU block; the threads layer's timer ISR
+;;; (vessel net/bare-threads-x64.lisp) sets the PREEMPT word when the running
+;;; thread's deadline has passed.  A loop back-edge then clamps R14 as it does for
+;;; a stop-the-world request (EMIT-X64-STW-CLAMP), and the next allocation enters
+;;; the collector's entry, where every register is saved: there the entry calls the
+;;; routine whose address is in the PREEMPT STUB word, which switches to the
+;;; scheduler and back.  Never from inside the interrupt.
+(defconstant +x64-preempt-addr+ #x10000D40
+  "ABSOLUTE word (bare x64 with threads): non-zero when the running thread's time
+   slice is over.  Set by the timer ISR, cleared by the collector entry.")
+(defconstant +x64-preempt-stub-addr+ #x10000D48
+  "ABSOLUTE word (bare x64 with threads): the raw address of the preempt routine,
+   0 until the threads layer installs it.")
+
+(defun x64-bare-stw-p ()
+  "Stop-the-world on BARE METAL (MODUS_X64_THREADS): its waits spin and its
+   back-edges also poll the preempt word."
+  (and *x64-stw* (not *x64-linux-mode*)))
+
+(defun x64-stw-poll (buf hit skip)
+  "The back-edge poll: jump to HIT when a collection has the world stopped or (bare
+   metal) the running thread's slice is over, else to SKIP."
+  (x64-stw-flag-test buf)
+  (emit-jcc buf :ne hit)
+  (when (x64-bare-stw-p)
+    (emit-bytes buf #x48 #x83 #x3C #x25)                    ; cmp qword [preempt], 0
+    (emit-u32 buf +x64-preempt-addr+)
+    (emit-byte buf 0)
+    (emit-jcc buf :ne hit))
+  (emit-jmp buf skip))
+
 (defun x64-stw-rm (buf opcodes regfield base off &key (imm8 nil) (imm32 nil))
   "REX.W <OPCODES> with ModRM reg=REGFIELD (0-15), r/m = [BASE + OFF]."
   (let* ((bc (reg-code base)) (bx (reg-extended-p base))
@@ -8946,7 +8989,14 @@
 
 (defun x64-stw-futex (buf op timeout-ns)
   "futex(RDI, OP, EDX, TIMEOUT-NS ? {0, TIMEOUT-NS} : NULL).  RDI and EDX are
-   the caller's.  Result in RAX.  Clobbers RAX RCX RSI R10 R11."
+   the caller's.  Result in RAX.  Clobbers RAX RCX RSI R10 R11.
+   BARE METAL (no kernel to sleep in): a PAUSE and RAX = 0, i.e. a wait that
+   returned at once.  Every caller re-tests its condition and waits again, so
+   the waits become spins and the wakes cost nothing (docs/x64-bare-threads.md)."
+  (unless *x64-linux-mode*
+    (emit-bytes buf #xF3 #x90)                              ; pause
+    (emit-bytes buf #x31 #xC0)                              ; xor eax, eax
+    (return-from x64-stw-futex nil))
   (when timeout-ns
     (emit-byte buf #x68) (emit-u32 buf timeout-ns)          ; push tv_nsec
     (emit-bytes buf #x6A #x00)                              ; push 0 (tv_sec)
@@ -9081,9 +9131,9 @@
     (emit-cmp-reg-imm buf 'rax modus.mvm::+gc-region-0-base+)
     (emit-jcc buf :ne same)
     (emit-mov-reg-mem buf 'rcx 'rax modus.mvm::+gc-off-count+)
-    (emit-fs-cmp-reg buf 'rcx +stw-r0-count-addr+)
+    (emit-fs-cmp-reg buf 'rcx (x64-r0-count-addr))
     (emit-jcc buf :e same)
-    (emit-fs-store-reg buf +stw-r0-count-addr+ 'rcx)
+    (emit-fs-store-reg buf (x64-r0-count-addr) 'rcx)
     (emit-mov-reg-mem buf 'r12 'rax modus.mvm::+gc-off-saved-alloc+)
     (emit-mov-reg-mem buf 'r14 'rax modus.mvm::+gc-off-saved-limit+)
     (emit-jmp buf changed)
@@ -9110,6 +9160,29 @@
       (emit-call buf park)
       (emit-x64-stw-refresh buf reloaded)
       (emit-label buf no-park)
+      ;; BARE METAL: the slice is over (PREEMPTION ON BARE METAL).  The routine
+      ;; switches this thread out and returns when it is switched back, with R12
+      ;; and R14 region 0's (the other threads allocated meanwhile); on the main
+      ;; thread, which is never preempted, it returns at once.  Then as a reload.
+      (when (x64-bare-stw-p)
+        (let ((no-pre (make-label)) (have-limit (make-label)))
+          (emit-bytes buf #x48 #x83 #x3C #x25)              ; cmp qword [preempt], 0
+          (emit-u32 buf +x64-preempt-addr+)
+          (emit-byte buf 0)
+          (emit-jcc buf :e no-pre)
+          (emit-mov-abs-imm32 buf +x64-preempt-addr+ 0)
+          (emit-mov-reg-abs buf 'rcx +x64-preempt-stub-addr+)
+          (emit-cmp-reg-imm buf 'rcx 0)
+          (emit-jcc buf :e no-pre)
+          (emit-mov-reg-reg buf 'r10 'r12)                  ; R12 before the switch
+          (emit-bytes buf #xFF #xD1)                        ; call rcx
+          (emit-cmp-reg-imm buf 'r14 0)
+          (emit-jcc buf :ne have-limit)
+          (emit-load-gc-region buf 'rax)
+          (emit-mov-reg-mem buf 'r14 'rax modus.mvm::+gc-off-saved-limit+)
+          (emit-label buf have-limit)
+          (emit-jmp buf check)
+          (emit-label buf no-pre)))
       (emit-mov-reg-imm buf 'r10 0)                ; no reload
       (emit-cmp-reg-imm buf 'r14 0)
       (emit-jcc buf :ne skip)
@@ -9354,7 +9427,8 @@
       ;; +0x50C8/+0x50C0; when the parked SP lies inside them, that top is
       ;; the scan's top (operandi's rule, ported here from its own STW scan).
       (let ((tgo (make-label)))
-        (when (logtest *x64-stw-scan-mode* 1)
+        ;; (hosted only: main's window +0x50C0 is a heap word on bare x64)
+        (when (and (logtest *x64-stw-scan-mode* 1) *x64-linux-mode*)
         (emit-mov-reg-mem buf 'rax 'rsi #x38)          ; window delta
         (emit-mov-reg-mem buf 'r8 'rax #x100050C0)     ; context top
         (emit-cmp-reg-imm buf 'r8 0)
@@ -9500,9 +9574,11 @@
       ;; collection's took-the-world gate.  R9/R10 are its scratch; R12/R14
       ;; are saved too, though it no longer uses them (it must not: a gen
       ;; build's copy_object reads them).
-      (emit-push buf 'r9) (emit-push buf 'r10) (emit-push buf 'r12) (emit-push buf 'r14)
-      (emit-stw-scan-parked-actors buf scan-word-label)
-      (emit-pop buf 'r14) (emit-pop buf 'r12) (emit-pop buf 'r10) (emit-pop buf 'r9)
+      ;; (hosted only: the table's word #x100050D0 is a heap word on bare x64)
+      (when *x64-linux-mode*
+        (emit-push buf 'r9) (emit-push buf 'r10) (emit-push buf 'r12) (emit-push buf 'r14)
+        (emit-stw-scan-parked-actors buf scan-word-label)
+        (emit-pop buf 'r14) (emit-pop buf 'r12) (emit-pop buf 'r10) (emit-pop buf 'r9))
       (emit-label buf skip))))
 
 (defvar *x64-stw-verify*
@@ -9684,9 +9760,10 @@
    the active region's saved-limit (unless already clamped) and clamp R14 to
    0, so the next allocation enters the trampoline and parks.  Only RAX is
    used, and it is saved."
-  (let ((skip (make-label)))
-    (x64-stw-flag-test buf)
-    (emit-jcc buf :e skip)
+  (let ((skip (make-label)) (hit (make-label)))
+    (if (x64-bare-stw-p)
+        (progn (x64-stw-poll buf hit skip) (emit-label buf hit))
+        (progn (x64-stw-flag-test buf) (emit-jcc buf :e skip)))
     (emit-cmp-reg-imm buf 'r14 0)
     (emit-jcc buf :e skip)
     (emit-push buf 'rax)
@@ -9705,9 +9782,10 @@
    ran: a worker spinning on (loop (when *flag* (return)) ...) while main
    waited on that collection to set *flag* hung the process
    (test/stw-spinning-worker.lisp)."
-  (let ((skip (make-label)))
-    (x64-stw-flag-test buf)
-    (emit-jcc buf :e skip)
+  (let ((skip (make-label)) (hit (make-label)))
+    (if (x64-bare-stw-p)
+        (progn (x64-stw-poll buf hit skip) (emit-label buf hit))
+        (progn (x64-stw-flag-test buf) (emit-jcc buf :e skip)))
     (emit-call buf sub)
     (emit-label buf skip)))
 
@@ -12778,7 +12856,7 @@
          ;; stays a NOP and the Linux image is byte-identical.
          (yield-longjmp-lbl (unless *x64-linux-mode* (make-label)))
          (park-lbl (when (x64-stw-p) (make-label)))
-         (safepoint-lbl (when (and *x64-linux-mode* *x64-stw*
+         (safepoint-lbl (when (and *x64-stw*
                                    (or page-gc-label gc-trampoline-label))
                           (make-label)))
          (ssg-lbl (when (x64-ssg-p) (make-label)))

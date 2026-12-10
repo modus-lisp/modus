@@ -963,6 +963,19 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:jit-sync-word     #x10000D50 8 :doc "JIT sync word.")
   (:jit-spare-d58     #x10000D58 8 :doc "Zeroed by the virt prologue; no reader found."))
 
+(define-fixed-words (:images (:x64-bare)
+                     :owner "mvm/translate-x64.lisp (MODUS_X64_THREADS), vessel net/bare-threads-x64.lisp")
+  (:x64-preempt      #x10000D40 8 :constants ("MODUS.MVM.X64::+X64-PREEMPT-ADDR+")
+   :doc "Non-zero: the running thread's time slice is over (the threads layer's timer ISR).")
+  (:x64-preempt-stub #x10000D48 8 :constants ("MODUS.MVM.X64::+X64-PREEMPT-STUB-ADDR+")
+   :doc "Raw address of the preempt routine the collector entry calls, 0 = none."))
+
+(define-fixed-word :x64-bare-r0-count #x10000300 8 :space :window :images (:x64-bare)
+  :owner "mvm/translate-x64.lisp (MODUS_X64_THREADS)"
+  :constants ("MODUS.MVM.X64::+STW-R0-COUNT-BARE-ADDR+")
+  :doc "Per thread: region 0's collection count when this thread last stopped (hosted
+   keeps it at window +0x5010, a heap word for the bare main thread).")
+
 (define-fixed-word :main-dynb #x10000D60 8 :images (:low-block)
   :owner "mvm/prelude.lisp (THE MAIN THREAD'S BINDING STACK), net/hosted-sync.lisp, mvm/translate-x64.lisp, mvm/translate-aarch64.lisp"
   :doc "The main thread's binding stack: its block's segment delta, low byte a
@@ -994,7 +1007,7 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
 (define-fixed-word :fork-rescue-budget #x10000D90 8 :images (:x64-bare)
   :owner "boot/boot-x64.lisp" :doc "Rescue budget for the fork-file rescue frame.")
 
-(define-fixed-words (:images (:threads) :owner "net/hosted-sync.lisp, mvm/translate-x64.lisp")
+(define-fixed-words (:images (:threads :x64-bare) :owner "net/hosted-sync.lisp, mvm/translate-x64.lisp, vessel net/bare-threads-x64.lisp")
   (:lock-arena-words #x10000D98 8 :constants ("MODUS.MVM.X64::+X64-LOCK-ARENA-WORDS-SLOT+")
    :doc "Runtime lock arena's word count.")
   (:safepoint-boundary #x10000DA0 8 :images (:x64 :a64 :i386-bare)

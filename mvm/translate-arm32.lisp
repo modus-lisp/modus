@@ -1908,6 +1908,11 @@
                 (when *arm32-v7*
                   (arm32-emit buf #xF57FF04F)                      ; DSB SY
                   (arm32-emit buf #xF57FF06F))))                   ; ISB SY
+             ((= code #x0303)
+              ;; JUMP-TO-ADDRESS: V0 (r0) untagged, branched to; never returns.  Was a SWI gap.
+              (arm32-dp-reg buf +arm-dp-mov+ +arm-r12+ 0 +arm-r0+
+                            :shift-type +arm-shift-asr+ :shift-amt +fixnum-shift+)
+              (arm32-bx buf +arm-r12+))
              ((and (= code #x0330) *arm32-cl-bare*)
               ;; MMIO-DO-READ32, bare: one word load from the raw address at VA #x1300 (the stub's
               ;; variable page, past its variables) into #x1308 -- i386's and the Mac's contract.

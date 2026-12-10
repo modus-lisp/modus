@@ -7904,6 +7904,7 @@
                        (str-data (%make-string-array sz))
                        ;; a packed double store stays one (#x18)
                        ((%f64-bare-p old-data) (%make-f64-vector sz))
+                       ((%u64-bare-p old-data) (%make-u64-vector sz))
                        (t (make-array sz)))))
       (cond
         ;; :initial-contents — flatten nested lists row-major into new-data.
@@ -8008,6 +8009,7 @@
                         (make-array new-size :element-type '(unsigned-byte 8)))
                        ;; ... and a packed double store a packed double store (#x18)
                        ((%f64-bare-p old-data) (%make-f64-vector new-size))
+                       ((%u64-bare-p old-data) (%make-u64-vector new-size))
                        (t (make-array new-size)))))
       (cond
         (displaced-to
@@ -8201,6 +8203,7 @@
                         (let ((nb (cond (string-elt (%make-string-array new-size))
                                         ;; a packed double vector adjusts to one (SBCL)
                                         ((%f64-bare-p src-arr) (%make-f64-vector new-size))
+                                        ((%u64-bare-p src-arr) (%make-u64-vector new-size))
                                         (t (make-array new-size))))
                               (i 0))
                           (loop
@@ -8213,6 +8216,7 @@
                         (let ((nb (cond (string-elt (%make-string-array new-size))
                                         ;; a packed double vector adjusts to one (SBCL)
                                         ((%f64-bare-p src-arr) (%make-f64-vector new-size))
+                                        ((%u64-bare-p src-arr) (%make-u64-vector new-size))
                                         (t (make-array new-size))))
                               (i 0))
                           (loop
@@ -8226,6 +8230,7 @@
                         (let ((nb (cond (string-elt (%make-string-array new-size))
                                         ;; a packed double vector adjusts to one (SBCL)
                                         ((%f64-bare-p src-arr) (%make-f64-vector new-size))
+                                        ((%u64-bare-p src-arr) (%make-u64-vector new-size))
                                         (t (make-array new-size)))))
                           ;; Walk init-contents and aset
                           (let ((i 0) (cur init-contents))
@@ -8368,6 +8373,10 @@
     ;; packed double-float vector (subtag #x18): the lanes, as raw bits
     ((%f64-bare-p seq)
      (let ((r (%make-f64-vector (length seq))))
+       (%bulk-copy-f64 r 0 seq 0 (length seq))))
+    ;; packed (unsigned-byte 64) vector (subtag #x14): the lanes, as raw words
+    ((%u64-bare-p seq)
+     (let ((r (%make-u64-vector (length seq))))
        (%bulk-copy-f64 r 0 seq 0 (length seq))))
     ;; packed single-float vector (subtag #x12) copies to a packed one
     ((and (not (%mda-p seq)) (eql (obj-subtag seq) #x12))

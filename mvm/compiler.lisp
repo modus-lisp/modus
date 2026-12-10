@@ -1395,6 +1395,15 @@
   "Does this build make packed double-float vectors (#x18), and so emit their arms?"
   (if *mvm-eval-runtime-p* (%f64-vectors-p) *f64-vectors-p*))
 
+(defvar *u64-vectors-p* nil
+  "Host flag: this build packs (simple-array (unsigned-byte 64) (*)) as #x14 (a leaf to
+   every collector, which have always listed it).  The image's own compiler asks
+   %U64-VECTORS-P instead.  Set by build-generic-cli and build-aarch64-cli.")
+
+(defun %u64-on-p ()
+  "Does this build make packed (unsigned-byte 64) vectors (#x14), and so emit their arms?"
+  (if *mvm-eval-runtime-p* (%u64-vectors-p) *u64-vectors-p*))
+
 (defvar *string32-p* t
   "With *NARROW-LITERALS-P*: does the AOT build make 32-bit (#x15) strings?
    NIL on the 68k: %C32-ADDRESS and %MAKE-STRING32 assume the 64-bit object
@@ -6833,6 +6842,7 @@
                 ((%u8-simple-array-decl-p ty) ty)
                 ((%u32-simple-array-decl-p ty) ty)
                 ((%f64-packed-decl-p ty) ty)
+                ((%u64-packed-decl-p ty) ty)
                 ((%generic-element-type-p et) ty)
                 ;; the packed single-float vector a declared f32 array is
                 ;; (illatio's f32-dot16 accumulator: every AREF was generic)
@@ -32407,6 +32417,11 @@
       (emit-ir :li temp2 (ash +subtag-f64-vector+ +fixnum-shift+))
       (emit-ir :cmp temp temp2)
       (emit-ir :beq true-label))
+    ;; packed (unsigned-byte 64) vector (subtag #x14), in a build that makes them
+    (when (%u64-on-p)
+      (emit-ir :li temp2 (ash #x14 +fixnum-shift+))
+      (emit-ir :cmp temp temp2)
+      (emit-ir :beq true-label))
     (emit-ir-label false-label)
     (compile-nil dest)
     (emit-ir :br end-label)
@@ -33952,7 +33967,10 @@
                  (and (string= n "UNSIGNED-BYTE")
                       ;; with packed u32 vectors every unsigned width up to 32 upgrades
                       ;; to them (monotonic upgrading), so only 64 stays a word array
-                      (member w (if (%u32-on-p) '(64) '(16 32 64)))))))))
+                      ;; and with packed u64 vectors 33..64 go to those
+                      (member w (if (%u32-on-p)
+                                    (if (%u64-on-p) '() '(64))
+                                    (if (%u64-on-p) '(16 32) '(16 32 64))))))))))
 
 (defun %u32-simple-array-decl-p (ty)
   "True for a declared (simple-array (unsigned-byte 32) ...) in a build that packs it (#x17):
@@ -34237,6 +34255,24 @@
 
 (defun %declared-f64-array-var-p (form env)
   (and form (symbolp form) (%f64-packed-decl-p (%expr-dtype form env))))
+
+(defun %u64-simple-array-decl-p (ty)
+  "TY is (simple-array (unsigned-byte 64) ...)."
+  (and (consp ty) (symbolp (car ty))
+       (name-eq (car ty) "SIMPLE-ARRAY")
+       (consp (cdr ty))
+       (let ((et (cadr ty)))
+         (and (consp et) (symbolp (car et)) (consp (cdr et)) (null (cddr et))
+              (name-eq (car et) "UNSIGNED-BYTE")
+              (eql (cadr et) 64)))))
+
+(defun %u64-packed-decl-p (ty)
+  "True for a declared (simple-array (unsigned-byte 64) (*)) in a build that packs it
+   (#x14): element access is a raw 8-byte lane, not a tagged word."
+  (and (%u64-on-p) (%u64-simple-array-decl-p ty) (not (%not-rank-1-dims-p ty))))
+
+(defun %declared-u64-array-var-p (form env)
+  (and form (symbolp form) (%u64-packed-decl-p (%expr-dtype form env))))
 
 (defun %u8-simple-array-decl-p (ty)
   "True for a declared (simple-array (unsigned-byte 8) …) — the byte-packed
@@ -35087,16 +35123,18 @@
       (compile-form nil env dest))))
 
 ;;; %PRIM-AREF / %PRIM-ASET — subtag-dispatching primitive element access.
-(defun %prim-dispatch-form (g-arr u8-form s32-form u32-form word-form &optional f64-form)
+(defun %prim-dispatch-form (g-arr u8-form s32-form u32-form word-form &optional f64-form u64-form)
   "The subtag dispatch both expand to: byte-packed (#x11 u8 vector, #x13 narrow string),
    then the lane kinds the build makes (#x15 strings: %STRING32-ON-P; #x17 u32
    vectors: %U32-ON-P; #x18 double-float vectors: %F64-ON-P), then the tagged word."
-  (if (not (or (%u32-on-p) (%string32-on-p) (and f64-form (%f64-on-p))))
+  (if (not (or (%u32-on-p) (%string32-on-p) (and f64-form (%f64-on-p)) (and u64-form (%u64-on-p))))
       ;; neither: the historic shape, so such an image compiles exactly as before
       `(if (or (eq (obj-subtag ,g-arr) #x11) (eq (obj-subtag ,g-arr) #x13)) ,u8-form ,word-form)
       (let ((tail word-form))
         ;; a packed double's lane is raw IEEE bits: read as a word it is not a Lisp value
         (when (and f64-form (%f64-on-p)) (setq tail `(if (eq st #x18) ,f64-form ,tail)))
+        ;; a packed u64 lane is a raw word: read as a Lisp word it is garbage
+        (when (and u64-form (%u64-on-p)) (setq tail `(if (eq st #x14) ,u64-form ,tail)))
         (when (%u32-on-p) (setq tail `(if (eq st #x17) ,u32-form ,tail)))
         (when (%string32-on-p) (setq tail `(if (eq st #x15) ,s32-form ,tail)))
         `(let ((st (obj-subtag ,g-arr)))
@@ -35128,7 +35166,8 @@
                               `(%c32-aref ,g-arr ,g-idx)
                               `(%c32-aref ,g-arr ,g-idx)
                               `(%word-aref ,g-arr ,g-idx)
-                              `(%f64-aref ,g-arr ,g-idx)))
+                              `(%f64-aref ,g-arr ,g-idx)
+                              `(%u64-aref ,g-arr ,g-idx)))
      env dest)))
 
 (defun compile-struct-slot (args setp env dest)
@@ -35188,7 +35227,8 @@
                               `(%c32-aset ,g-arr ,g-idx ,g-val)
                               `(%u32-aset ,g-arr ,g-idx ,g-val)
                               `(%word-aset ,g-arr ,g-idx ,g-val)
-                              `(%f64-aset ,g-arr ,g-idx ,g-val)))
+                              `(%f64-aset ,g-arr ,g-idx ,g-val)
+                              `(%u64-aset ,g-arr ,g-idx ,g-val)))
      env dest)))
 
 (defun compile-prim-array-length (arr-form env dest)
@@ -35419,6 +35459,17 @@
           (free-temp-reg))
         (free-temp-reg))))
 
+;;; Packed (unsigned-byte 64) vector (subtag #x14) element access.  A lane is a raw word at
+;;; byte 16 + 8I; it reads as a fixnum below 2^62 and a bignum above.
+(defun compile-u64-load (arr-form idx-form env dest)
+  "Compile (aref A i) of a declared packed u64 vector A: the lane as an integer."
+  (compile-form (list '%u64-aref arr-form idx-form) env dest))
+
+(defun compile-u64-store (arr-form idx-form val-form env dest)
+  "Compile (setf (aref A i) v) of a declared packed u64 vector A: V checked to be an
+   (UNSIGNED-BYTE 64) and stored.  Bound in CL's order -- array, index, value."
+  (compile-form (list '%u64-aset arr-form idx-form val-form) env dest))
+
 (defun compile-fsqrt (val-form env dest)
   "Compile (%fsqrt float) -- a fresh DOUBLE-float box holding the correctly
    rounded square root of the payload (sqrtsd / fsqrt / fsqrt.d / vsqrt).
@@ -35617,7 +35668,7 @@
     (let ((ty (%expr-dtype arr-form env)))
       (and ty
            (or (%u8-simple-array-decl-p ty) (%f32-simple-array-decl-p ty)
-               (%u32-simple-array-decl-p ty) (%f64-packed-decl-p ty)
+               (%u32-simple-array-decl-p ty) (%f64-packed-decl-p ty) (%u64-packed-decl-p ty)
                (%generic-simple-array-decl-p ty))
            ty))))
 
@@ -35658,6 +35709,9 @@
   ;; DECLARED (simple-array double-float …) in a packing build: the 8-byte lane, boxed.
   (when (%declared-f64-array-var-p arr-form env)
     (return-from compile-aref-1 (compile-f64-load arr-form idx-form env dest)))
+  ;; DECLARED (simple-array (unsigned-byte 64) …) in a packing build: the 8-byte lane.
+  (when (%declared-u64-array-var-p arr-form env)
+    (return-from compile-aref-1 (compile-u64-load arr-form idx-form env dest)))
   ;; DECLARED (simple-array <generic> …) variable: raw word-slot access, no
   ;; wrapper/string/mda dispatch.  See %declared-generic-array-var-p.
   (when (%declared-generic-array-var-p arr-form env)
@@ -35792,6 +35846,9 @@
                              ;; a packed double store (#x18): the lane, boxed
                              ((%f64-packed-decl-p (list 'simple-array et (list '*)))
                               (list '%f64-load data idx))
+                             ;; a packed u64 store (#x14): the lane
+                             ((%u64-packed-decl-p (list 'simple-array et (list '*)))
+                              (list '%u64-aref data idx))
                              ;; a word array: %RANK2-ACCESS with the declared
                              ;; dimensions -- each subscript checked against its
                              ;; constant, the index unchecked, the data vector read
@@ -35934,6 +35991,9 @@
               (compile-form split env dest)))))
     (return-from compile-aset-1
       (compile-form (list '%f32-aset arr-form idx-form val-form) env dest)))
+  ;; DECLARED (simple-array (unsigned-byte 64) …) in a packing build: the 8-byte lane.
+  (when (%declared-u64-array-var-p arr-form env)
+    (return-from compile-aset-1 (compile-u64-store arr-form idx-form val-form env dest)))
   ;; DECLARED (simple-array double-float …) in a packing build: an unboxed double tree goes
   ;; straight into the lane (no box at all unless the value is used); any other value is
   ;; checked to be a double unless (SAFETY 0) and its bits stored.
@@ -36403,7 +36463,8 @@
              (or (%declared-generic-array-var-p (car args) env)
                  (%declared-u8-array-var-p (car args) env)
                  (%declared-f32-array-var-p (car args) env)
-                 (%declared-f64-array-var-p (car args) env)))
+                 (%declared-f64-array-var-p (car args) env)
+                 (%declared-u64-array-var-p (car args) env)))
     (return-from compile-call
       (compile-form (list '%prim-array-length (car args)) env dest)))
   (when (and *mvm-eval-runtime-p* (%stl-op-p fn "FILL")

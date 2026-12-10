@@ -388,7 +388,8 @@
     ;; vector: its header count too.  They fell to the not-a-sequence tests at the bottom -- FUNCTIONP
     ;; among them -- on every LENGTH of a float tensor's data (REPLACE asks it of every row mill copies).
     ((and (eql (%lowtag seq) 9) (not (eq seq t))
-          (let ((st (obj-subtag seq))) (or (eq st #x12) (eq st #x17) (eq st #x13))))
+          (let ((st (obj-subtag seq)))
+            (or (eq st #x12) (eq st #x17) (eq st #x13) (eq st #x18) (eq st #x14))))
      (array-length seq))
     ;; a package / stream / hash table is a cons underneath, not a sequence
     ((%tagged-object-p seq) (%signal-type-error seq 'sequence))
@@ -468,6 +469,9 @@
        ;; packed double vectors (#x18): raw IEEE bits, not Lisp words
        (not (eq (obj-subtag dst) #x18))
        (not (eq (obj-subtag src) #x18))
+       ;; packed u64 vectors (#x14): raw 64-bit words, not Lisp words
+       (not (eq (obj-subtag dst) #x14))
+       (not (eq (obj-subtag src) #x14))
        ;; narrow strings (#x13) are byte-packed too
        (not (eq (obj-subtag dst) #x13))
        (not (eq (obj-subtag src) #x13))
@@ -491,6 +495,13 @@
 ;;; it to T (build-generic-cli, build-aarch64-cli).
 (declaim (overridable %f64-vectors-p))
 (defun %f64-vectors-p () nil)
+
+;;; PACKED (UNSIGNED-BYTE 64) VECTORS (runtime/tags.lisp +SUBTAG-U64-VECTOR+, #x14): one raw
+;;; 64-bit word per element at 16 + 8I, no pointers -- sized as a word vector, a LEAF to every
+;;; collector (all of them have always listed #x14).  %U64-VECTORS-P says whether this build
+;;; makes them; the 64-bit little-endian CLI builds override it to T.
+(declaim (overridable %u64-vectors-p))
+(defun %u64-vectors-p () nil)
 
 ;;; NARROW STRINGS (compiler.lisp +SUBTAG-BASE-STRING+, #x13): a byte per
 ;;; character.  %NARROW-STRINGS-P says whether this build makes them; the
@@ -669,6 +680,78 @@
       (loop (when (>= i end) (return nil))
         (%f64-copy-lane seq i seq start)
         (setq i (+ i 1)))))
+  seq)
+
+;;; ---- Packed (unsigned-byte 64) vectors (#x14) ----
+;;; A lane is a raw little-endian word at 16 + 8I.  Read, it is a fixnum when below 2^62
+;;; and a bignum otherwise; stored, it must be an integer in [0, 2^64).  The -RT pair moves
+;;; a lane through :U32 halves (never a raw word in a Lisp register): the reference arm
+;;; for the lane opcodes and what a build without them compiles %U64-LOAD to.
+
+(defun %make-u64-vector (n)
+  "A fresh packed (unsigned-byte 64) vector (#x14) of N zero elements: a zero-filled byte
+   vector of 8N whose header is rewritten to (N << 8) | #x14, as %MAKE-F64-VECTOR."
+  (let* ((s (%alloc-u8 (* 8 n)))
+         (raw (- (%val->word s) +tag-object+)))
+    (setf (mem-ref raw :u32) (logand (logior (ash n 8) #x14) #xFFFFFFFF))
+    (setf (mem-ref (+ raw 4) :u32) (ash n -24))
+    s))
+
+(defun %u64-value-p (x)
+  "X may be stored in a packed u64 vector: an integer in [0, 2^64)."
+  (if (fixnump x)
+      (>= x 0)
+      (and (integerp x) (> x 0) (< x 18446744073709551616))))
+
+(defun %u64-aref-rt (a i)
+  "Lane I of packed u64 vector A as an integer, through :U32 halves."
+  (%f64-lane-check a i)
+  (let* ((raw (+ (- (%val->word a) +tag-object+) 16 (* 8 i)))
+         (lo (mem-ref raw :u32))
+         (hi (mem-ref (+ raw 4) :u32)))
+    (if (< hi 1073741824)
+        (logior (ash hi 32) lo)            ; below 2^62: a fixnum, no bignum arithmetic
+        (+ (* hi 4294967296) lo))))
+
+(defun %u64-aset-rt (a i x)
+  "Store the integer X (in [0, 2^64): the callers' check) into lane I of A."
+  (%f64-lane-check a i)
+  (let ((lo (logand x 4294967295))
+        (hi (logand (ash x -32) 4294967295)))
+    (let ((raw (+ (- (%val->word a) +tag-object+) 16 (* 8 i))))
+      (setf (mem-ref raw :u32) lo)
+      (setf (mem-ref (+ raw 4) :u32) hi)))
+  x)
+
+(defun %u64-aref (a i)
+  "%PRIM-AREF's / AREF's packed u64 arm, out of line."
+  (%u64-aref-rt a i))
+
+(defun %u64-aset (a i x)
+  "%PRIM-ASET's / ASET's packed u64 arm: X must be an (UNSIGNED-BYTE 64).  Returns X."
+  (if (%u64-value-p x)
+      (progn (%u64-aset-rt a i x) x)
+      (error 'type-error :datum x :expected-type '(unsigned-byte 64))))
+
+(defun %u64-bare-p (x)
+  "True for a plain packed (unsigned-byte 64) vector (subtag #x14)."
+  (and x (not (consp x)) (not (%mda-p x)) (eq (obj-subtag x) #x14)))
+
+(defun %bulk-copy-u64-ok-p (dst src)
+  "Both plain packed u64 vectors: lanes move as raw bits through %BULK-COPY-F64 (8-byte
+   lanes either way; it never looks at what they hold)."
+  (and (%u64-bare-p dst) (%u64-bare-p src)))
+
+(defun %fill-u64 (seq start end item)
+  "SEQ[START..END) := ITEM (an (UNSIGNED-BYTE 64)), SEQ a plain packed u64 vector: the
+   first lane, then the filled span doubled by lane copies."
+  (when (< start end)
+    (%u64-aset-rt seq start item)
+    (let ((done 1) (n (- end start)))
+      (loop (when (>= done n) (return nil))
+        (let ((k (min done (- n done))))
+          (%bulk-copy-f64 seq (+ start done) seq start k)
+          (setq done (+ done k))))))
   seq)
 
 (defun %u32-aset (v i x)
@@ -927,7 +1010,7 @@
 (defun %svref-slow (a i)
   "SVREF of anything but a plain simple vector: the generic AREF -- except a packed
    double-float vector, which is not a SIMPLE-VECTOR and is refused, as SBCL does."
-  (if (%f64-bare-p a)
+  (if (or (%f64-bare-p a) (%u64-bare-p a))
       (error 'type-error :datum a :expected-type 'simple-vector)
       (aref a i)))
 
@@ -5345,6 +5428,7 @@
                        ((and (not (consp seq)) (not (%mda-p seq))
                              (eq (obj-subtag seq) #x17)) (%make-u32-vector len))
                        ((%f64-bare-p seq) (%make-f64-vector len))
+                       ((%u64-bare-p seq) (%make-u64-vector len))
                        (t (make-array len)))))
         (let ((i 0))
           (cond
@@ -5358,6 +5442,8 @@
             ((%bulk-copy-u32-ok-p result seq)
              (%bulk-copy-u32 result 0 seq start len) result)
             ((%bulk-copy-f64-ok-p result seq)
+             (%bulk-copy-f64 result 0 seq start len) result)
+            ((%bulk-copy-u64-ok-p result seq)
              (%bulk-copy-f64 result 0 seq start len) result)
             ((%bulk-copy-ok-p result seq)
              (%bulk-copy result 0 seq start len) result)

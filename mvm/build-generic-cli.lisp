@@ -195,6 +195,15 @@
         (concatenate 'string *cli-arch-override-source*
                      (string #\Newline) "(defun %f64-vectors-p () t)" (string #\Newline))))
 
+;; PACKED (UNSIGNED-BYTE 64) VECTORS (prelude.lisp %U64-VECTORS-P, #x14): every collector
+;; has always taken #x14 as a leaf sized as a word vector.  On unless MODUS_U64_VECTORS=0.
+(defvar *cli-u64-vectors*
+  (let ((v (sb-ext:posix-getenv "MODUS_U64_VECTORS"))) (not (and v (string= v "0")))))
+(when *cli-u64-vectors*
+  (setq *cli-arch-override-source*
+        (concatenate 'string *cli-arch-override-source*
+                     (string #\Newline) "(defun %u64-vectors-p () t)" (string #\Newline))))
+
 ;; NARROW STRINGS (prelude.lisp %NARROW-STRINGS-P): x64's collector sizes #x13
 ;; as bytes; MODUS_NARROW_STRINGS=1 has the reader make them in this build.
 (when (let ((v (sb-ext:posix-getenv "MODUS_NARROW_STRINGS"))) (and v (> (length v) 0) (string/= v "0")))
@@ -243,6 +252,8 @@
 (when cl-user::*cli-u32-vectors* (setq *u32-vectors-p* t))
 ;; ... and the packed double-float arms (compiler.lisp *F64-VECTORS-P*).
 (when cl-user::*cli-f64-vectors* (setq *f64-vectors-p* t))
+;; ... and the packed (unsigned-byte 64) arms (compiler.lisp *U64-VECTORS-P*).
+(when cl-user::*cli-u64-vectors* (setq *u64-vectors-p* t))
 
 ;; ... and its AOT string literals narrow too (compiler.lisp *NARROW-LITERALS-P*).
 (when (let ((v (sb-ext:posix-getenv "MODUS_NARROW_STRINGS"))) (and v (> (length v) 0) (string/= v "0")))

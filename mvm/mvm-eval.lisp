@@ -3103,6 +3103,7 @@
   (cond ((equal element-type '(unsigned-byte 8)) (values #x11 1))
         ((member element-type '(single-float short-float)) (values #x12 4))
         ((and (member element-type '(double-float long-float)) (%f64-vectors-p)) (values #x18 8))
+        ((and (equal element-type '(unsigned-byte 64)) (%u64-vectors-p)) (values #x14 8))
         (t (error "MAKE-STATIC-VECTOR: element type ~S is not (UNSIGNED-BYTE 8) or SINGLE-FLOAT"
                   element-type))))
 

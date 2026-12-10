@@ -5790,6 +5790,8 @@
     (return-from map (%seq-u8-copy (apply (function map) 'vector fn seqs))))
   (when (and seqs (%seq-type-f64-p result-type))
     (return-from map (%f64-result result-type (apply (function map) 'vector fn seqs))))
+  (when (and seqs (%seq-type-u64-p result-type))
+    (return-from map (%u64-result result-type (apply (function map) 'vector fn seqs))))
   ;; a bit-vector result: map into a general vector, then the packed array
   (when (and seqs (%bit-seq-type-p result-type))
     (return-from map
@@ -6065,6 +6067,10 @@
                      (return-from %replace-pos seq1))
                     ((eq st #x11)
                      (%bulk-copy-u8 seq1 start1 seq2 start2 count)
+                     (return-from %replace-pos seq1))
+                    ;; 8-byte raw lanes: packed doubles (#x18) and (unsigned-byte 64) (#x14)
+                    ((or (eq st #x18) (eq st #x14))
+                     (%bulk-copy-f64 seq1 start1 seq2 start2 count)
                      (return-from %replace-pos seq1))))))
         ;; Fast path: two plain word-slot arrays of the same element kind.
         ;; %bulk-copy is memmove-correct — it copies DESCENDING when the
@@ -6082,6 +6088,10 @@
           (return-from %replace-pos seq1))
         ;; packed double vectors: the lanes as raw bits
         (when (%bulk-copy-f64-ok-p seq1 seq2)
+          (%bulk-copy-f64 seq1 start1 seq2 start2 count)
+          (return-from %replace-pos seq1))
+        ;; packed u64 vectors: the lanes as raw words
+        (when (%bulk-copy-u64-ok-p seq1 seq2)
           (%bulk-copy-f64 seq1 start1 seq2 start2 count)
           (return-from %replace-pos seq1))
         ;; packed single floats: the same 4-byte lanes (mill's Slice, Concat and Transpose copy them a row
@@ -6105,6 +6115,9 @@
               (%bulk-copy-u32 d1 start1 d2 start2 count)
               (return-from %replace-pos seq1))
             (when (%bulk-copy-f64-ok-p d1 d2)
+              (%bulk-copy-f64 d1 start1 d2 start2 count)
+              (return-from %replace-pos seq1))
+            (when (%bulk-copy-u64-ok-p d1 d2)
               (%bulk-copy-f64 d1 start1 d2 start2 count)
               (return-from %replace-pos seq1))
             (when (%bulk-copy-ok-p d1 d2)

@@ -1909,7 +1909,7 @@
               (et-ok (if f64
                          ;; an element type that upgrades to DOUBLE-FLOAT is decided by
                          ;; upgrading (CLHS 15.1.2.1), certainly, as SBCL does
-                         (eq (upgraded-array-element-type et1) (upgraded-array-element-type et2))
+                         (equal (upgraded-array-element-type et1) (upgraded-array-element-type et2))
                          (%array-etype-equiv-p et1 et2))))
          (cond
            ((and (not et-ok) f64) (values nil t))
@@ -1928,7 +1928,11 @@
   (and (%f64-vectors-p)
        (not (or (eq et1 '*) (%typename-eq et1 '*))) (not (or (eq et2 '*) (%typename-eq et2 '*)))
        (or (eq (upgraded-array-element-type et1) 'double-float)
-           (eq (upgraded-array-element-type et2) 'double-float))))
+           (eq (upgraded-array-element-type et2) 'double-float)
+           ;; ... or to (UNSIGNED-BYTE 64), the packed #x14 vector, likewise
+           (and (%u64-vectors-p)
+                (or (equal (upgraded-array-element-type et1) '(unsigned-byte 64))
+                    (equal (upgraded-array-element-type et2) '(unsigned-byte 64)))))))
 
 (defun %array-etype-equiv-p (et1 et2)
   "True iff array element-type specs ET1 and ET2 should be considered
@@ -4175,6 +4179,10 @@
     ((eql (obj-subtag arr) #x18)
      (or (null elt) (eq elt '*)
          (eq (upgraded-array-element-type elt) 'double-float)))
+    ;; Packed (unsigned-byte 64) vector (subtag #x14): the element types that upgrade to it.
+    ((eql (obj-subtag arr) #x14)
+     (or (null elt) (eq elt '*)
+         (equal (upgraded-array-element-type elt) '(unsigned-byte 64))))
     ((eql (obj-subtag arr) #x12)
      (or (null elt) (eq elt '*)
          (%typename-eq elt 'single-float) (%typename-eq elt 'short-float)
@@ -4206,6 +4214,8 @@
     ;; is DOUBLE-FLOAT: exactly the element types that upgrade to it, as the packed vector.
     ((and (%f64-vectors-p) (%mda-p arr) (eq (array-element-type arr) 'double-float))
      (eq (upgraded-array-element-type elt) 'double-float))
+    ((and (%u64-vectors-p) (%mda-p arr) (equal (array-element-type arr) '(unsigned-byte 64)))
+     (equal (upgraded-array-element-type elt) '(unsigned-byte 64)))
     (t
      ;; Non-string array.  ELT = T or T-equivalent matches.  CHARACTER
      ;; on a non-string array doesn't (since the elt is T, not character).
@@ -4987,6 +4997,13 @@
         (error 'type-error :datum object :expected-type result-type)))
     (return-from coerce
       (if (%f64-bare-p object) object (%seq-f64-copy object))))
+  ;; ... and a packed (unsigned-byte 64) vector type, likewise.
+  (when (%seq-type-u64-p result-type)
+    (let ((n (%f64-type-length result-type)))
+      (when (and n (/= n (length object)))
+        (error 'type-error :datum object :expected-type result-type)))
+    (return-from coerce
+      (if (%u64-bare-p object) object (%seq-u64-copy object))))
   ;; (COMPLEX <float type>): a real becomes a complex of that format with a
   ;; zero imaginary part, a complex has its parts converted (SBCL; the
   ;; upstream ACOSH.3/ASINH.3/ATANH.3 build their zeros this way).
@@ -5955,6 +5972,9 @@
     ;; packed double-float vector (subtag #x18)
     ((and (not (consp obj)) (not (%mda-p obj)) (eql (obj-subtag obj) #x18))
      (list 'simple-array 'double-float (list (length obj))))
+    ;; packed (unsigned-byte 64) vector (subtag #x14)
+    ((and (not (consp obj)) (not (%mda-p obj)) (eql (obj-subtag obj) #x14))
+     (list 'simple-array '(unsigned-byte 64) (list (length obj))))
     ;; Other arrays by their ELEMENT TYPE: a byte vector is
     ;; (SIMPLE-ARRAY (UNSIGNED-BYTE 8) (n)), not SIMPLE-VECTOR (CLHS: a
     ;; simple-vector holds T).  Non-simple (fill pointer) vectors as for strings.
@@ -6421,6 +6441,8 @@
                  ;; types that upgrade to DOUBLE-FLOAT, as SBCL answers
                  ((and (%f64-vectors-p) (eq (array-element-type obj) 'double-float))
                   (eq (upgraded-array-element-type et) 'double-float))
+                 ((and (%u64-vectors-p) (equal (array-element-type obj) '(unsigned-byte 64)))
+                  (equal (upgraded-array-element-type et) '(unsigned-byte 64)))
                  ((eq et t) (not str))
                  ((or (eq et 'character) (eq et 'base-char)
                       (eq et 'standard-char)) str)
@@ -6454,7 +6476,8 @@
                (or (= (obj-subtag obj) #x31) (= (obj-subtag obj) #x32)
                    (= (obj-subtag obj) #x11) (= (obj-subtag obj) #x12)
                    (= (obj-subtag obj) #x13) (= (obj-subtag obj) #x15)
-                   (= (obj-subtag obj) #x17) (= (obj-subtag obj) #x18))
+                   (= (obj-subtag obj) #x17) (= (obj-subtag obj) #x18)
+                   (= (obj-subtag obj) #x14))
                (let* ((et (and (cdr type) (%element-type-expand (cadr type))))
                       (sz-given (and (cddr type) t))
                       (sz (and (cddr type) (caddr type)))
@@ -6472,6 +6495,8 @@
                       (is-u32     (= (obj-subtag obj) #x17))
                       ;; Packed double-float vector (subtag #x18).
                       (is-f64     (= (obj-subtag obj) #x18))
+                      ;; Packed (unsigned-byte 64) vector (subtag #x14).
+                      (is-u64     (= (obj-subtag obj) #x14))
                       (is-bitvec  (and is-array
                                        (> (array-length obj) 0)
                                        (bit-vector-p obj)))
@@ -6511,6 +6536,9 @@
                          (is-f64
                           (or (null et) (eq et '*)
                               (eq (upgraded-array-element-type et) 'double-float)))
+                         (is-u64
+                          (or (null et) (eq et '*)
+                              (equal (upgraded-array-element-type et) '(unsigned-byte 64))))
                          ;; f32 vector: single-float and its float/real/number
                          ;; supertypes; NOT T / character / integer types.
                          (is-f32

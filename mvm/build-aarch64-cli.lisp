@@ -892,6 +892,15 @@
         (concatenate 'string *cli-arch-override-source*
                      (string #\Newline) "(defun %f64-vectors-p () t)" (string #\Newline))))
 
+;; PACKED (UNSIGNED-BYTE 64) VECTORS (prelude.lisp %U64-VECTORS-P, #x14): every collector
+;; has always taken #x14 as a leaf sized as a word vector.  On unless MODUS_U64_VECTORS=0.
+(defvar *cli-u64-vectors*
+  (let ((v (sb-ext:posix-getenv "MODUS_U64_VECTORS"))) (not (and v (string= v "0")))))
+(when *cli-u64-vectors*
+  (setq *cli-arch-override-source*
+        (concatenate 'string *cli-arch-override-source*
+                     (string #\Newline) "(defun %u64-vectors-p () t)" (string #\Newline))))
+
 ;; PACKED (UNSIGNED-BYTE 32) VECTORS (prelude.lisp %U32-VECTORS-P, #x17): aarch64's collectors
 ;; size #x17 as 4-byte lanes, as x64's do (build-generic-cli).  A glass framebuffer is then
 ;; 4 bytes a pixel, not a tagged word -- half the memory a composite moves -- and the hosts'
@@ -1430,6 +1439,8 @@
 
 ;; ... and the compiler emits the packed double-float arms (compiler.lisp *F64-VECTORS-P*).
 (when cl-user::*cli-f64-vectors* (setq *f64-vectors-p* t))
+;; ... and the packed (unsigned-byte 64) arms (compiler.lisp *U64-VECTORS-P*).
+(when cl-user::*cli-u64-vectors* (setq *u64-vectors-p* t))
 ;; ... and the packed (unsigned-byte 32) arms (compiler.lisp *U32-VECTORS-P*).
 (when cl-user::*cli-u32-vectors* (setq *u32-vectors-p* t))
 ;; AOT string literals POOLED (compiler.lisp *NARROW-LITERALS-P*): each evaluation is a

@@ -1955,6 +1955,8 @@
     ((eql (obj-subtag a) #x17) '(unsigned-byte 32))
     ;; Packed double-float vector (subtag #x18).
     ((eql (obj-subtag a) #x18) 'double-float)
+    ;; Packed (unsigned-byte 64) vector (subtag #x14).
+    ((eql (obj-subtag a) #x14) '(unsigned-byte 64))
     (t (%check-array a) t)))
 (defun check-type-error (fn args) nil)
 (defun make-array-with-checks (dims &rest args) (if (consp dims) (make-array (car dims)) (make-array dims)))
@@ -2032,13 +2034,39 @@
       (error 'type-error :datum v :expected-type type)))
   (%seq-f64-copy v))
 
+(defun %seq-type-u64-p (type)
+  "True when TYPE is an array/vector type specifier whose element type upgrades to
+   (UNSIGNED-BYTE 64) (the packed #x14 vector), in a build that has them."
+  (and (consp type) (symbolp (car type))
+       (member (symbol-name (car type)) '("SIMPLE-ARRAY" "ARRAY" "VECTOR") :test #'string=)
+       (consp (cdr type))
+       (%u64-element-type-p (cadr type))))
+
+(defun %seq-u64-copy (seq)
+  "A fresh packed (unsigned-byte 64) vector holding SEQ's elements (each checked)."
+  (let* ((n (length seq))
+         (v (%make-u64-vector n)))
+    (if (listp seq)
+        (let ((i 0)) (dolist (e seq) (setf (aref v i) e) (setq i (+ i 1))))
+        (dotimes (i n) (setf (aref v i) (aref seq i))))
+    v))
+
+(defun %u64-result (type v)
+  "V (a general vector the caller built) as the packed u64 vector TYPE names, its pinned
+   length checked."
+  (let ((n (%f64-type-length type)))
+    (when (and n (/= n (length v)))
+      (error 'type-error :datum v :expected-type type)))
+  (%seq-u64-copy v))
+
 (defun %vector-like (seq len)
   "A fresh simple vector of LEN for REVERSE / REMOVE of the non-string vector SEQ: a packed
    double vector when SEQ's element type is DOUBLE-FLOAT (as SBCL's result is), else a
    general one."
-  (if (and (%f64-vectors-p) (eq (array-element-type seq) 'double-float))
-      (%make-f64-vector len)
-      (make-array len)))
+  (cond ((and (%f64-vectors-p) (eq (array-element-type seq) 'double-float))
+         (%make-f64-vector len))
+        ((and (%u64-vectors-p) (%u64-bare-p seq)) (%make-u64-vector len))
+        (t (make-array len))))
 
 (defun %seq-u8-copy (seq)
   "A fresh packed (unsigned-byte 8) vector holding SEQ's elements."
@@ -2146,6 +2174,24 @@
         (if p
             (make-array size :element-type (cadr type) :initial-element (cadr p))
             (make-array size :element-type (cadr type))))))
+  ;; (VECTOR <an element type that upgrades to (UNSIGNED-BYTE 64)>): the packed #x14
+  ;; vector, as MAKE-ARRAY makes it
+  (when (and (consp type) (member (car type) '(vector simple-array array)) (consp (cdr type))
+             (%u64-element-type-p (cadr type))
+             (or (not (eq (car type) 'vector)) (null (cddr type)) (null (cdddr type))))
+    (let ((n (and (consp (cddr type))
+                  (let ((d (caddr type)))
+                    (cond ((eq (car type) 'vector) d)
+                          ((and (consp d) (null (cdr d))) (car d))
+                          (t d))))))
+      (when (and (integerp n) (not (= n size)))
+        (%signal-type-error)
+        (return-from make-sequence nil)))
+    (return-from make-sequence
+      (let ((p (member :initial-element args)))
+        (if p
+            (make-array size :element-type '(unsigned-byte 64) :initial-element (cadr p))
+            (make-array size :element-type '(unsigned-byte 64))))))
   ;; (VECTOR / SIMPLE-ARRAY / ARRAY <an element type that upgrades to DOUBLE-FLOAT>): the
   ;; packed #x18 vector, as MAKE-ARRAY makes it
   (when (and (consp type) (member (car type) '(vector simple-array array)) (consp (cdr type))
@@ -2588,6 +2634,8 @@
     (return-from concatenate (%seq-u8-copy (apply (function concatenate) 'vector seqs))))
   (when (%seq-type-f64-p result-type)
     (return-from concatenate (%f64-result result-type (apply (function concatenate) 'vector seqs))))
+  (when (%seq-type-u64-p result-type)
+    (return-from concatenate (%u64-result result-type (apply (function concatenate) 'vector seqs))))
   (%concat-check-seqs seqs)
   ;; Reject known non-sequence head types + check pinned-length match.
   (let* ((head (if (consp result-type) (car result-type) result-type)))
@@ -2915,6 +2963,10 @@
            ;; item takes the element loop, whose ASET signals the TYPE-ERROR)
            ((and (%f64-boxed-double-p store-item) (%f64-bare-p seq))
             (%fill-f64 seq i eff-end store-item)
+            seq)
+           ;; packed u64 vector: likewise (a bad item takes the element loop's TYPE-ERROR)
+           ((and (%u64-value-p store-item) (%u64-bare-p seq))
+            (%fill-u64 seq i eff-end store-item)
             seq)
            ;; packed single floats (every new float tensor is zeroed or filled this way)
            ((and (single-float-p store-item) (%f32-bare-p seq))
@@ -4828,6 +4880,7 @@
                                       ;; a packed double store grows into one (its ASETs
                                       ;; box and unbox, so the copy below is right)
                                       ((%f64-bare-p arr) (%make-f64-vector new-cap))
+                                      ((%u64-bare-p arr) (%make-u64-vector new-cap))
                                       (t (make-array new-cap)))))
                   ;; Copy old visible contents (0..cap from old aref-routing)
                   ;; through the MDA's current view so displacement is honored.
@@ -5250,6 +5303,9 @@
     ;; DOUBLE-FLOAT (and LONG-FLOAT, the same format) -- the packed #x18 vector, in a
     ;; build that has it.
     ((%f64-element-type-p type) 'double-float)
+    ;; Any other type of non-negative integers below 2^64 -- the packed #x14 vector, in a
+    ;; build that has it (monotonic, as the u32 arm: (UNSIGNED-BYTE 40) upgrades here too).
+    ((%u64-element-type-p type) '(unsigned-byte 64))
     ;; Everything else is stored as a general (T) element.
     (t t)))
 
@@ -5283,6 +5339,8 @@
     ((eql (obj-subtag x) #x17) nil)
     ;; Packed double-float vector (subtag #x18).
     ((eql (obj-subtag x) #x18) nil)
+    ;; Packed (unsigned-byte 64) vector (subtag #x14).
+    ((eql (obj-subtag x) #x14) nil)
     ;; Native multi-dim header: only rank-1, T-element, plain vectors qualify.
     ((%mda-p x)
      (and (eql (%mda-rank x) 1)
@@ -5648,6 +5706,32 @@
                       (t nil))))
              (t nil))))
 
+(defun %u64-element-type-p (etype)
+  "True if ETYPE upgrades to (UNSIGNED-BYTE 64), the packed #x14 vector: a type of
+   non-negative integers below 2^64 that does not upgrade to a narrower kind, in a build
+   that makes them (%U64-VECTORS-P).  Called after the BIT, byte and u32 arms."
+  (and (%u64-vectors-p)
+       etype (not (eq etype t)) (not (eq etype '*))
+       (not (%u8-element-type-p etype))
+       (not (%u32-element-type-p etype))
+       (not (equal etype '(integer 0 1))) (not (eq etype 'bit)) (not (equal etype '(mod 2)))
+       (cond
+         ((and (consp etype) (symbolp (car etype)))
+          (let ((h (symbol-name (car etype))) (a (cdr etype)))
+            (cond ((string= h "UNSIGNED-BYTE")
+                   (and (consp a) (integerp (car a)) (<= 1 (car a) 64)))
+                  ((string= h "MOD")
+                   (and (consp a) (integerp (car a)) (<= 1 (car a) 18446744073709551616)))
+                  ((string= h "INTEGER")
+                   (and (consp a) (consp (cdr a))
+                        (integerp (car a)) (>= (car a) 0)
+                        (integerp (cadr a)) (<= (cadr a) 18446744073709551615)))
+                  ((member h '("OR" "AND" "MEMBER" "EQL") :test #'string=)
+                   (ignore-errors (values (subtypep etype '(unsigned-byte 64)))))
+                  (t nil))))
+         ((and (symbolp etype) (eq (symbol-package etype) (find-package "COMMON-LISP"))) nil)
+         (t (ignore-errors (values (subtypep etype '(unsigned-byte 64))))))))
+
 (defun %f32-element-type-p (etype)
   "True if ETYPE upgrades to SINGLE-FLOAT (the packed #x12 vector):
    single-float and short-float (which upgrades to single)."
@@ -5812,6 +5896,11 @@
              ;; dispatch #x18 (a worker's store into a main-made matrix is then raw bits
              ;; too).  Not under a displacement: that shares its target's store.
              (f64-elt (and etype-set (not disp) (%f64-element-type-p etype)))
+             ;; Packed (unsigned-byte 64) storage (subtag #x14), a raw word an element:
+             ;; every rank and shape as for double-float (the header's accessors reach it
+             ;; through %PRIM-AREF / %PRIM-ASET, which dispatch #x14).
+             (u64-elt (and etype-set (not disp) (not u8-elt) (not u32-elt)
+                           (%u64-element-type-p etype)))
              ;; BIT: built as the 0/1 words below like any general array,
              ;; then packed eight to a byte under an MDA header (cl-clos.lisp,
              ;; PACKED BIT ARRAYS) -- every rank and shape, so the header's
@@ -5840,6 +5929,7 @@
                                       (f32-elt (%make-f32-vector total))
                                       (u32-elt (%make-u32-vector total))
                                       (f64-elt (%make-f64-vector total))
+                                      (u64-elt (%make-u64-vector total))
                                       (t (make-array total))))
                              (store (if (and char-elt (characterp ie))
                                         (char-code ie) ie))
@@ -5862,6 +5952,9 @@
                           ;; a double vector is zero-filled too: +0.0d0 is nothing to do
                           ((and f64-elt (eql store 0.0d0)) a)
                           ((and f64-elt (%f64-boxed-double-p store)) (%fill-f64 a 0 total store))
+                          ;; a u64 vector is zero-filled too
+                          ((and u64-elt (eql store 0)) a)
+                          ((and u64-elt (%u64-value-p store)) (%fill-u64 a 0 total store))
                           (t
                            (loop (when (>= i total) (return a))
                              (aset a i store)
@@ -5874,6 +5967,7 @@
                                      (f32-elt (%make-f32-vector total))
                                      (u32-elt (%make-u32-vector total))
                                      (f64-elt (%make-f64-vector total))
+                                     (u64-elt (%make-u64-vector total))
                                      (t (make-array total)))))
                         (%mda-fill-contents-flat a ic dim-list)))
                      (char-elt (%make-string-array total))
@@ -5881,6 +5975,7 @@
                      (f32-elt (%make-f32-vector total))
                      (u32-elt (%make-u32-vector total))
                      (f64-elt (%make-f64-vector total))
+                     (u64-elt (%make-u64-vector total))
                      (t (make-array total)))))
         ;; Decide return shape.  Phase 2a: wrap in MDA whenever rank ≠ 1,
         ;; or any non-trivial kwarg appeared, or the dim was passed as
@@ -5911,7 +6006,7 @@
           ((and (= rank 1) (not (consp dim))
                 (not fp) (not adj) (not disp)
                 (or (eq etype t) (and (not char-elt) (not u8-elt) (not f32-elt) (not u32-elt)
-                                      (not f64-elt))))
+                                      (not f64-elt) (not u64-elt))))
            data)
           ;; Plain 1-D single-float vector: the packed #x12 object itself.
           ((and (= rank 1) (not (consp dim))
@@ -5924,6 +6019,10 @@
           ;; ... and the packed double-float one.  (Under a header it is the data below.)
           ((and (= rank 1) (not (consp dim))
                 (not fp) (not adj) (not disp) f64-elt)
+           data)
+          ;; ... and the packed (unsigned-byte 64) one.
+          ((and (= rank 1) (not (consp dim))
+                (not fp) (not adj) (not disp) u64-elt)
            data)
           ;; (VECTOR NIL): see NIL-ELT above.  Only the simple one; a fill
           ;; pointer / adjustable / displaced one takes the general MDA arm

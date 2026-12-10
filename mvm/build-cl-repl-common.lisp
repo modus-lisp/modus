@@ -3660,10 +3660,14 @@
 ;; NET-ACTOR-MAIN's idle step, a SEAM (net/nic.lisp's mechanism): it calls through
 ;; *YIELD-FN*, so a (setf fdefinition) at run time rebinds the compiled callers too.
 ;; A wait by default; the desk (scripts/ppcmac/ppcmac-desk.lisp) makes it a turn of
-;; the desk, so the screen and SSH share the one thread.
+;; the desk, so the screen and SSH share the one thread.  On a thread of its own
+;; (the desk's DESK-NET-START, net/ppcmac-threads.lisp) nothing came in, so the
+;; others' turn at once: IO-DELAY yields only once its 2 ms slice is spent, and an
+;; idle server held the CPU that long at every turn -- every hop between two other
+;; threads paid 2.6 ms of polling under QEMU.
 (defvar *yield-fn* nil)
 (defun yield () (funcall *yield-fn*))
-(defun %idle-wait () (io-delay))
+(defun %idle-wait () (if (= (mem-ref #x07240FF0 :u32) 1) (co-yield) (io-delay)))
 (defun run-net-pipeline ()
   (write-string-serial \"NET-PIPELINE-START\") (write-char-serial 10)
   (modus-int::%define-seam 'yield '*yield-fn*)

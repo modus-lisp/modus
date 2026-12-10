@@ -7,7 +7,9 @@
 ;;;;                      written; A edited (B's layer now stale); and both
 ;;;;                      with layers built against another "modus".
 ;;;;   *PEA-MODE* :READ   installs the pod named by *POD* in memory and
-;;;;                      checks which layers were used and that B works.
+;;;;                      checks which layers were used and that B works;
+;;;;                      with *VOUCH*, as only a pod of the SHA-256 given
+;;;;                      is trusted (its members are not hashed again).
 ;;;; Prints one line per check and ALL PASS or N FAILED last.
 
 (defvar *fails* 0)
@@ -18,7 +20,9 @@
 
 (defvar *here* (make-pathname :name nil :type nil :defaults *load-truename*))
 (load (merge-pathnames "../lib/pea.lisp" *here*))
-(setq *pea-trust* :any)   ; its peas are its own (test/pea-sign.lisp: trust)
+(defvar *vouch* nil)
+;; its peas are its own (test/pea-sign.lisp: trust); a vouched pod is trusted by its SHA-256
+(setq *pea-trust* (if *vouch* :signed :any))
 
 (defun tmp (rel) (concatenate 'string *pea-dir* rel))
 
@@ -85,6 +89,12 @@
                    '("modus" "poda")))
      (%pea-write-file (tmp "same.pod") (pod-build :name "same" :members (list a b)))
      (%pea-write-file (tmp "forged.pod") (pod-build :name "forged" :members (list (forge-modus a) (forge-modus b))))
+     ;; same.pod with B's bytes swapped for another well-formed pea's: its listing unchanged
+     (%pea-write-file (tmp "swapped.pod")
+                      (pea-encode (mapcar (lambda (e)
+                                            (if (string= (car e) "peas/podb.pea") (cons (car e) (forge-modus b)) e))
+                                          (pea-decode (%pea-read-file (tmp "same.pod"))))
+                                  :compress nil))
      ;; A edited: a source-only pea of the new A, B's old layer (built against the old A)
      (write-lib "a2/" (list (first *a*) (cons "src/a.lisp" (concatenate 'string (cdr (second *a*)) ";; edited
 "))))
@@ -95,12 +105,19 @@
             (equal (mapcar (lambda (m) (getf m :name)) (pod-members (pod-read (tmp "same.pod"))))
                    '("poda" "podb")))))
   (:read
-   (let* ((r (pod-install-in-memory (%pea-read-file (tmp *pod*))))
+   (when (string= *pod* "swapped.pod")
+     (let ((o (%pea-read-file (tmp *pod*))))
+       (check (format nil "~a~:[~; (vouched)~]: refused" *pod* *vouch*)
+              (handler-case (progn (pod-install-in-memory o :sha256 (and *vouch* (%pea-hex (pea-sha256 o)))) nil)
+                (error (e) (search "not the pea the pod lists" (princ-to-string e)))))))
+   (unless (string= *pod* "swapped.pod")
+   (let* ((o (%pea-read-file (tmp *pod*)))
+          (r (pod-install-in-memory o :sha256 (and *vouch* (%pea-hex (pea-sha256 o)))))
           (used (mapcar (lambda (x) (getf x :layer-files)) r))
           (run (find-symbol "RUN" "PODB")))
      (check (format nil "~a: layers used ~s, want ~s" *pod* used *expect*) (equal used *expect*))
      (check "B runs" (equal (funcall run) '((5) 42 4)))
      (check "both are registered at their pods' sources"
-            (and (pea-installed "poda") (pea-installed "podb"))))))
+            (and (pea-installed "poda") (pea-installed "podb")))))))
 
 (format t "~&~:[~d FAILED~;ALL PASS~]~%" (zerop *fails*) *fails*)

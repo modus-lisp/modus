@@ -4,15 +4,18 @@
 #   same    both layers used
 #   edited  A changed (source only), so B's layer, built against the old A, is not
 #   forged  both layers built against another "modus" compiler: neither used
+#   same, vouched by its SHA-256 with only signed peas trusted: both used
+#   swapped B's bytes replaced, its listing not: refused, vouched or not
 set -u
 I=$1; HERE=$(cd "$(dirname "$0")" && pwd)
 D=$(mktemp -d "${TMPDIR:-/tmp}/pea-pod.XXXXXX"); trap 'rm -rf "$D"' EXIT
 F="^  (ok|FAIL)|PASS|FAILED|rror"
 $I --non-interactive --eval "(defvar *pea-mode* :write)" --eval "(defvar *pea-dir* \"$D/\")" \
    --load "$HERE/pea-pod.lisp" 2>&1 | grep -E "$F" || exit 1
-for c in "same.pod (1 1)" "edited.pod (0 0)" "forged.pod (0 0)"; do
+for c in "same.pod 1 1 nil" "edited.pod 0 0 nil" "forged.pod 0 0 nil" "same.pod 1 1 t" \
+         "swapped.pod 0 0 nil" "swapped.pod 0 0 t"; do
   set -- $c
   $I --non-interactive --eval "(defvar *pea-mode* :read)" --eval "(defvar *pea-dir* \"$D/\")" \
-     --eval "(defvar *pod* \"$1\")" --eval "(defvar *expect* '$2 $3)" \
+     --eval "(defvar *pod* \"$1\")" --eval "(defvar *expect* '($2 $3))" --eval "(defvar *vouch* $4)" \
      --load "$HERE/pea-pod.lisp" 2>&1 | grep -E "$F"
 done

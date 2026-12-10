@@ -573,20 +573,24 @@
   entries    ; (name . octets), sorted
   table)     ; name -> octets
 
-(defun pea-from-octets (octets)
+(defun pea-from-octets (octets &key (verify t))
+  "The pea in OCTETS.  Its :ID and :SOURCE-ID are recomputed and must match;
+   VERIFY NIL skips that, for octets already checked as a whole against a
+   hash from somewhere trusted (a vouched pod's members)."
   (let* ((entries (pea-decode octets))
          (table (make-hash-table :test 'equal)))
     (dolist (e entries) (setf (gethash (car e) table) (cdr e)))
     (let ((m (gethash "manifest" table)))
       (unless m (error "pea: no manifest entry"))
-      (let* ((manifest (%pea-read-manifest (%pea-string-of-octets m)))
-             (body (%pea-sort-entries (remove "manifest" entries :key #'car :test #'string=))))
+      (let ((manifest (%pea-read-manifest (%pea-string-of-octets m))))
         ;; WHAT IT SAYS IT IS: the :ID and :SOURCE-ID are what decide whether its compiled
         ;; layers are used and what it satisfies, so they are recomputed, never taken on trust
-        (unless (equal (getf manifest :id) (%pea-id manifest body))
-          (error "pea: ~a's contents do not hash to its :id" (getf manifest :name)))
-        (unless (equal (getf manifest :source-id) (%pea-source-id body))
-          (error "pea: ~a's source does not hash to its :source-id" (getf manifest :name)))
+        (when verify
+          (let ((body (%pea-sort-entries (remove "manifest" entries :key #'car :test #'string=))))
+            (unless (equal (getf manifest :id) (%pea-id manifest body))
+              (error "pea: ~a's contents do not hash to its :id" (getf manifest :name)))
+            (unless (equal (getf manifest :source-id) (%pea-source-id body))
+              (error "pea: ~a's source does not hash to its :source-id" (getf manifest :name)))))
         (%make-pea :manifest manifest :entries entries :table table)))))
 
 (defun pea-read (path)
@@ -1611,9 +1615,10 @@
       (dolist (m ms) (visit m nil)))
     (nreverse out)))
 
-(defun pod-member-pea (pod name)
+(defun pod-member-pea (pod name &key (verify t))
   (let ((pea (pea-from-octets (or (gethash (concatenate 'string "peas/" name ".pea") (pod-table pod))
-                                  (error "pod: no member ~a" name))))
+                                  (error "pod: no member ~a" name))
+                              :verify verify))
         (m (find name (getf (pod-manifest pod) :members) :key (lambda (x) (getf x :name)) :test #'equal)))
     (unless (and m (equal (getf m :id) (pea-id pea)))
       (error "pod: member ~a is not the pea the pod lists" name))
@@ -1635,7 +1640,8 @@
       (dolist (m (getf (pod-manifest pod) :members)) (pea-vouch (getf m :id))))
     (dolist (m (pod-members pod) (nreverse acc))
       (unless (equal (getf (pea-installed (getf m :name)) :source-id) (getf m :source-id))
-        (push (pea-install-in-memory (pod-member-pea pod (getf m :name))) acc)))))
+        ;; a vouched pod's bytes are checked whole: its members need not be hashed again
+        (push (pea-install-in-memory (pod-member-pea pod (getf m :name) :verify (not sha256))) acc)))))
 
 (defun pod-load (source &key (cache (pea-cache-directory)))
   "Load every member of SOURCE (a pod path, octets or a POD) through

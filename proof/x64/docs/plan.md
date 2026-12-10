@@ -1,0 +1,98 @@
+# Plan
+
+## 0. Scope of the first slice
+
+The heap-free core: the opcodes whose meaning is a function of registers, flags and the PC.
+
+- arithmetic on tagged fixnums: `:add :sub :neg :inc :dec`, then `:mul`, then `:div :mod`
+  (trap on zero, overflow cases);
+- bitwise and shifts: `:band :bor :bxor :shl :shr :sar :shlv :sarv`, `:and-imm :or-imm :xor-imm`,
+  `:add-imm`;
+- moves and constants: `:mov :li` (immediate classes: 0, imm32, imm64);
+- compare and branch: `:cmp :test :cmp-imm :test-imm`, `:br :beq :bne :blt :bge :ble :bgt`,
+  `:bnull :bnnull`;
+- the overflow pair `:adds`/`:subs` + `:bvs` (the translator relies on the flags surviving
+  from one MVM instruction to the next, through spill moves: the spec needs flags as state).
+
+Out of the slice (later, or never): anything touching memory beyond spill slots (`:car`,
+`:cons`, `:load`, `:obj-ref`...), allocation and GC checks, calls and returns (the frame and
+ABI come with the call opcodes), traps and syscalls, floats, SIMD, atomics.
+
+## 1. The MVM state and spec (Lean)
+
+- State: 23 virtual registers (V0-V15, VR, VA, VL, VN, VSP, VFP, VPC) as 64-bit words, the
+  flags the branch opcodes read, the PC; an outcome `ok | trap code | undefined`.
+- One definition per opcode, with its precondition explicit.  The tag scheme comes from
+  `mvm/target.lisp` and `compiler.lisp` (`+fixnum-shift+` = 1 on x64: a fixnum is `n * 2`,
+  tag 0).  `:add` on two tagged fixnums is word addition; say exactly what it is on non-fixnums
+  (the native behaviour is just the add: the spec should say so, or call it undefined and make
+  it the front end's obligation; record the choice).
+- Check the spec by running it: compare it against Modus's interpreter
+  (`mvm/interp.lisp`) and native code on generated inputs.  `tests/jit-diff.lisp` is the
+  existing JIT-vs-interpreter oracle; its forms are a corpus.
+
+## 2. The x64 model
+
+snpfw's byte-level model (`../snpfw/lean/Snpfw/Fwl/Decode.lean`, `Machine.lean`,
+`X64.lean`) is shaped around FWL's own output: few general reg-reg forms, RBP-relative
+memory only, ZF/CF flags only (unsigned compares).  The translator's templates need more:
+
+- general ModRM reg-reg and reg-imm forms over all 16 registers with REX (`add/sub/and/or/xor/
+  cmp/test`, `mov`, `neg`, `inc/dec`, `shl/shr/sar` by imm and by CL, `imul`, `cqo/idiv`);
+- `[rbp + disp8/disp32]` loads and stores for spill slots (V9-V15 at RBP-40 ... RBP-88);
+- SF and OF as well as ZF and CF, for the signed branches and `:bvs`;
+- the full `jcc` set, rel8 and rel32.
+
+Write it as a new, general decoder + `Exec` in the same style as snpfw's (decode bytes to an
+instruction, an inductive step relation, `Reaches`), so the snpfw proofs can later be
+replayed on it.  Check the decoder against GNU objdump on every template the translator emits
+(snpfw's `test/encoding.sh` does this for FWL's output).
+
+## 3. Enumerate the templates from the real translator
+
+A Lisp script, run in SBCL with modus loaded, calls `translate-single-instruction` for each
+slice opcode over all register patterns (each operand: each of V0-V8 physical, VR/VA/VL/VN, a
+spilled V9-V15; and the aliasing patterns Vd = Va, Vd = Vb, Va = Vb, all equal) and each
+immediate class, and writes the bytes as a Lean data file (`Templates.lean`) plus a hash.
+`emit-alu-rrr` is where aliasing and spills are handled: read it first.
+
+This file is generated, never edited.  The build check (step 6) regenerates it and fails if
+the hash moved without the proofs being rerun.
+
+## 4. Test before proving
+
+Run every template under the Lean model (it is executable) on random register values and
+compare with the spec.  Cheap, and finds the bugs first.  A found bug in the translator: fix
+it in modus (own commit; modus's CI gate before pushing to main).
+
+## 5. Prove
+
+Per opcode family, one theorem over all its templates: starting from an x64 state that
+represents an MVM state (the register mapping `*vreg-to-x64*`, spill slots at RBP offsets),
+every run of the template ends after its last byte in a state that represents the spec's
+result, touching nothing else (other registers, other memory).  Templates are short and
+straight-line; expect `decide`/`simp`/`omega` proofs over bit-vectors.  No `bv_decide` (snpfw
+kept the axioms to the standard three; keep that, check with `#print axioms`).
+
+## 6. The build check
+
+A script that regenerates the templates from the current modus tree and compares with the
+proved `Templates.lean`.  Later, modus's own build could run it (the modus plan's "glue
+check": each function's native code is the concatenation of verified templates and known
+fixups).  Not in this slice.
+
+## Deliverables of the first slice
+
+- `MvmSpec` (state + heap-free opcodes), checked against the interpreter;
+- the general x64 decoder/step, checked against objdump;
+- `Templates.lean` generated from `translate-x64.lisp`, and the generator;
+- per-family theorems, axioms standard;
+- a divergence report: every place spec, interpreter and native disagreed, and what was done.
+
+## Open decisions 
+
+- Undefined vs defined behaviour of arithmetic opcodes on non-fixnum words.
+- Whether `Templates.lean` and the generator live here or in the modus tree
+  (`proof/` there), once the approach works.
+- Whether the snpfw machine should be replaced by the general one (port snpfw's proofs) or
+  the two kept separate.

@@ -195,7 +195,7 @@
     ;; past it, at 11 MB (:JIT-AREA; the default, at 36 MB, would leave no heap): the heap from 15.
     (:palmte2     :v7 nil :ram-pa #xA0000000 :uart-pa #x40100000 :uart :pxa
                   :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x00B00000 #x00400000)
-                  :ram-top-reserve #x100000 :boot-marks :pxa-lcd
+                  :ram-top-reserve #x100000 :boot-marks :pxa-lcd :palm-return t
                   :low-maps ((#x0E000000 :ram-top) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
                              (#x0E300000 #x40100000) (#x0E400000 #x40500000) (#x0E500000 #x41300000)
                              (#x0E600000 #x41100000)
@@ -1595,6 +1595,59 @@
             (arm32-orr-imm buf +arm-r1+ +arm-r1+ 0 #x20)          ; domain 1
             (arm32-str buf +arm-r1+ +arm-r0+ 0))
           (here no)))
+      ;; ---- :PALM-RETURN: the way back to Palm OS (the Tungsten|E2) --------
+      ;; Palm OS keeps its dynamic heap and caches in RAM across a reset; after Modus they are
+      ;; garbage, and a soft reset stops at a Fatal Exception.  So the way back is as if the
+      ;; battery had run out: the RAM Modus was given zeroed, then the watchdog's reset.  This
+      ;; routine does it, and its VA goes to the variables at +228 for the Lisp's
+      ;; (JUMP-TO-ADDRESS (MEM-REF #x10E4 :U32)) -- vessel kernel/palm/.  Entered at its VA (VA 0
+      ;; is PA R), it adds R to the PC: on to its PA, which VA R's identity megabyte maps (the
+      ;; stub is within it).  There: interrupts off; the MMU and the data cache off (nothing in
+      ;; RAM is kept, so nothing is cleaned); RAM zeroed from R to the variables' RAM end and the
+      ;; screen's megabyte above it (:RAM-TOP-RESERVE), but for
+      ;; this routine's own 8 KB; OSMR3 = OSCR + 64 K ticks (18 ms) with OWER's WME; waiting.
+      (when (arm32-cl-board :palm-return)
+        (let ((ret (lbl)) (skip (lbl)) (top (lbl)) (next (lbl)) (enc (arm32-encode-imm R)))
+          (arm32-emit-pcrel-addr buf +arm-r0+ ret)                    ; its PA (the MMU is off)
+          (imm +arm-r1+ R) (arm32-sub buf +arm-r0+ +arm-r0+ +arm-r1+)   ; its VA
+          (arm32-str buf +arm-r0+ +arm-r8+ 228)
+          (arm32-b buf skip)
+          (here ret)
+          (w (logior #xE28FF000 (ash (car enc) 8) (cdr enc)))        ; ADD pc,pc,#R
+          (w #xE1A00000)                                             ; NOP (skipped)
+          (arm32-mrs buf +arm-r0+) (arm32-orr-imm buf +arm-r0+ +arm-r0+ 0 #xC0)
+          (arm32-msr-c buf +arm-r0+)                                 ; interrupts off
+          (w #xEE110F10)                     ; MRC p15,0,r0,c1,c0,0
+          (w #xE3C00005)                     ; BIC r0,r0,#5           M, C off
+          (w #xEE010F10)                     ; MCR p15,0,r0,c1,c0,0
+          (w #xEE120F10) (w #xE1A00000) (w #xE24FF004)   ; CPWAIT
+          (arm32-mov-imm buf +arm-r0+ 0 0)
+          (w #xEE070F16)                     ; MCR p15,0,r0,c7,c6,0   the data cache emptied
+          (w #xEE080F17)                     ; MCR p15,0,r0,c8,c7,0   the TLBs
+          (imm +arm-r1+ (+ R +arm32-cl-vars-va+)) (arm32-ldr buf +arm-r1+ +arm-r1+ 0)   ; RAM end,
+          (let ((top (or (arm32-cl-board :ram-top-reserve) 0)))           ; and the screen's MB
+            (unless (zerop top) (imm +arm-r3+ top) (arm32-add buf +arm-r1+ +arm-r1+ +arm-r3+)))
+          (arm32-emit-pcrel-addr buf +arm-r2+ ret)
+          (arm32-dp-reg buf +arm-dp-mov+ +arm-r2+ 0 +arm-r2+ :shift-type +arm-shift-lsr+ :shift-amt 12)
+          (arm32-dp-reg buf +arm-dp-mov+ +arm-r2+ 0 +arm-r2+ :shift-type +arm-shift-lsl+ :shift-amt 12)
+          (imm +arm-r0+ R)
+          (loop for r from 4 to 11 do (arm32-mov-imm buf r 0 0))
+          (here top)
+          (arm32-cmp buf +arm-r0+ +arm-r2+)
+          (bc +arm-cc-ne+ next)
+          (arm32-add-imm buf +arm-r0+ +arm-r0+ 10 2)                 ; + #x2000: its pages (it may straddle two)
+          (here next)
+          (w #xE8A00FF0)                     ; STMIA r0!,{r4-r11}
+          (arm32-cmp buf +arm-r0+ +arm-r1+)
+          (bc +arm-cc-cc+ top)
+          (imm +arm-r3+ #x40A00000)
+          (arm32-ldr buf +arm-r4+ +arm-r3+ #x10)                     ; OSCR
+          (arm32-add-imm buf +arm-r4+ +arm-r4+ 8 1)                  ; + #x10000
+          (arm32-str buf +arm-r4+ +arm-r3+ #x0C)                     ; OSMR3
+          (arm32-mov-imm buf +arm-r4+ 0 1)
+          (arm32-str buf +arm-r4+ +arm-r3+ #x18)                     ; OWER: WME
+          (let ((wait (lbl))) (here wait) (arm32-b buf wait))
+          (here skip)))
       ;; ---- 6. MMU on, then into VA space ----------------------------------
       (boot-mark 2 #xFFFF00 :pa)                                     ; yellow: tables made
       (arm32-ldr buf +arm-r0+ +arm-r8+ 8)

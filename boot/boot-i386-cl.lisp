@@ -227,7 +227,13 @@
          (list '(#x0F #x20 #xC0 #x25 #xFB #xFF #xFF #xFF      ; cr0: EM=0
                  #x83 #xC8 #x02 #x0F #x22 #xC0)               ;      MP=1
                '(#x0F #x20 #xE0 #x0D #x00 #x06 #x00 #x00      ; cr4: OSFXSR|OSXMMEXCPT
-                 #x0F #x22 #xE0))))
+                 #x0F #x22 #xE0)
+               ;; the x87 at 53 bits too: runtime code uses it (the native
+               ;; tier translates with the x87 arms on every image)
+               '(#xDB #xE3)                                   ; fninit
+               '(#x68 #x7F #x02 #x00 #x00)                    ; push #x027F
+               '(#xD9 #x2C #x24)                              ; fldcw [esp]
+               '(#x83 #xC4 #x04))))
       (list
        (i386cl-abs '(#x89 #x1D) #x500)                        ; mov [0x500], ebx  (the info)
        ;; the command line, to #x8200 before anything is allocated: QEMU puts

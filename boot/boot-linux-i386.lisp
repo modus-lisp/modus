@@ -602,12 +602,12 @@
   ;; --- x87 float arms (translate-i386 *I386-X87*): 53-bit precision, round
   ;; to nearest even, all exceptions masked.  Linux starts a process at
   ;; #x037F (64-bit precision), under which every double result rounds twice.
-  (let ((sym (find-symbol "*I386-X87*" "MODUS.MVM.I386")))
-    (when (and sym (boundp sym) (symbol-value sym))
-      (i386l-bytes buf #xDB #xE3)                   ; fninit
-      (i386l-bytes buf #x68 #x7F #x02 #x00 #x00)    ; push #x027F
-      (i386l-bytes buf #xD9 #x2C #x24)              ; fldcw [esp]
-      (i386l-bytes buf #x83 #xC4 #x04)))            ; add esp, 4
+  ;; In EVERY image, SSE2 too: the native tier translates runtime code with
+  ;; the x87 arms whatever the image's own code uses (jit-i386-native.lisp).
+  (i386l-bytes buf #xDB #xE3)                   ; fninit
+  (i386l-bytes buf #x68 #x7F #x02 #x00 #x00)    ; push #x027F
+  (i386l-bytes buf #xD9 #x2C #x24)              ; fldcw [esp]
+  (i386l-bytes buf #x83 #xC4 #x04)              ; add esp, 4
   ;; --- the heap's size, from --dynamic-space-size (the incoming stack) ---
   (emit-i386-choose-heap-size buf)
   ;; --- argc / argv[1] / argv[2] off the incoming stack ---

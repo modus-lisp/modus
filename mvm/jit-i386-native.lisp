@@ -387,6 +387,12 @@
              (modus.mvm.i386::*i386-genadd-label* (fnl "GENERIC-ADD"))
              (modus.mvm.i386::*i386-gensub-label* (fnl "GENERIC-SUBTRACT"))
              (modus.mvm.i386::*i386-genmul-label* (fnl "GENERIC-MULTIPLY"))
+             ;; floats on the x87 whatever this image's own code uses: every
+             ;; i386 with an FPU has it, and the boot loads its 53-bit control
+             ;; word on all of them.  Measured on hosted: within 2% of SSE2
+             ;; (boxing dominates).  A soft-float image keeps its own setting.
+             (modus.mvm.i386::*i386-x87* (or (not (eql +target-soft-float+ 1))
+                                             modus.mvm.i386::*i386-x87*))
              ;; what reaches the system: the image's stubs, so the code is
              ;; the same whatever image translates it (translate-i386,
              ;; *I386-OS-TRAP-CODES*)

@@ -1,0 +1,1656 @@
+;;;; pea.lisp -- Portable Executable Archives: one file holding a library as
+;;;; source, and as any number of compiled layers, for any image to load.
+;;;;
+;;;; WHY.  Loading from source is a space/time trade.  An x64 host compiles a
+;;;; library from source fast enough that nothing else is worth shipping; an
+;;;; arm32 phone cannot compile it in any reasonable time, and arm32 parts are
+;;;; too varied (v5/v6/v7, VFP or not, Thumb) for one native build to run on
+;;;; all of them.  So a library ships as a PEA: its source, plus the layers that
+;;;; pay off where they pay off -- bytecode for a slow and varied family, native
+;;;; code for a fixed one -- and each image takes the best layer it can use.
+;;;;
+;;;; PORTABLE, NOT BUILD-SPECIFIC.  A layer says what it needs in its metadata:
+;;;; a format, that format's ABI version, a class or target.  It never names
+;;;; the build that wrote it.  The format's handler, in the loading image,
+;;;; decides whether it can use the layer and may still decline a single file
+;;;; (a name it imports is missing, say), and then the next layer down is
+;;;; tried.  Source is the floor and is always there.  The container knows
+;;;; nothing about any format: a format is a name, a handler and metadata, and
+;;;; an image without a handler for one skips it.
+;;;;
+;;;; THE CONTAINER (all integers u32 little-endian):
+;;;;
+;;;;   magic    89 50 45 41 0D 0A 1A 0A      "\x89PEA\r\n\x1a\n", PNG's trick: a
+;;;;                                         text-mode copy or a 7-bit channel
+;;;;                                         breaks the magic, not the payload
+;;;;   version  2
+;;;;   count    N
+;;;;   N x      name-length, name (UTF-8, /-separated), method, data-length,
+;;;;            [raw-length, if method is not 0], data
+;;;;
+;;;; METHOD 0 stores the data; 1 is LZ (%PEA-LZ-DECOMPRESS: LZ4's block format,
+;;;; a byte-copying decoder cheap enough for the slow 32-bit machines bytecode
+;;;; is for).  A writer compresses an entry when that saves an eighth of it,
+;;;; and never the manifest, which stays text.  The :ID is of the RAW entries,
+;;;; so how a pea was compressed is not part of what it is.  Version 1 (no
+;;;; method: every entry stored) is still read.
+;;;;
+;;;; Entries are sorted by name (by octet) and names are unique, so one set of
+;;;; files gives one byte string on every Lisp that writes it.  Two kinds of
+;;;; entry name are reserved: "manifest", and the roots the manifest gives its
+;;;; layers ("source/", "mvm/w32-le/", ...).  A file F of the library is
+;;;; source/F in the source layer and ROOT/F in any other layer that carries it.
+;;;;
+;;;; THE MANIFEST is one plist, printed by %PEA-PRINT (strings, integers,
+;;;; keywords and lists, nothing else) and read back with *READ-EVAL* off into
+;;;; the keyword package:
+;;;;
+;;;;   (:pea 1
+;;;;    :name "natrium"
+;;;;    :id "1a2b3c4d5e6f7081-91f3a2"     ; hash of every other entry
+;;;;    :systems ((:name "natrium" :asd "natrium.asd") ...)
+;;;;    :default ("natrium")              ; what PEA-LOAD loads when not told
+;;;;    :layers ((:kind :source :root "source/")
+;;;;             (:kind :bytecode :format "mvm" :abi 1 :class "w32-le" :root "mvm/w32-le/")
+;;;;             (:kind :native :format "arm64" :abi 1 :root "native/arm64/")))
+;;;;
+;;;; Keys a reader does not know are ignored, so a later writer can add them.
+;;;;
+;;;; LOADING (PEA-LOAD).  The source layer is unpacked once into a directory
+;;;; named by the pea's :id ($MODUS_PEA_DIR, else ~/.cache/modus/pea/), that
+;;;; directory goes on ASDF's *CENTRAL-REGISTRY*, and the systems load through
+;;;; the image's own loader (net/asdf-interface.lisp) -- the same path as a
+;;;; checked-out system, with ASDF:SYSTEM-RELATIVE-PATHNAME and *LOAD-TRUENAME*
+;;;; pointing at real files.  For every file that loader is about to read, the
+;;;; per-file hook ASDF::*%FILE-LOADER* asks the pea's usable layers, best rank
+;;;; first, whether one carries that file; the first whose handler loads it
+;;;; wins, and source is read only when none did.
+;;;;
+;;;; FORMAT HANDLERS (PEA-DEFINE-FORMAT).  ACCEPT is called once per layer with
+;;;; the layer's plist and answers whether this image can use the layer at all
+;;;; (ABI, class, target).  LOAD is called per file with the octets, the
+;;;; unpacked source path and the layer, and answers T when it loaded the file
+;;;; or NIL to decline BEFORE running anything -- the next layer is tried.  An
+;;;; error inside LOAD is the file's error, as a source load's would be: half a
+;;;; file may have run, so nothing falls back silently.
+;;;;
+;;;; Nothing here is in a package of its own: it is modus library code, as
+;;;; lib/tar.lisp and lib/install-tarball.lisp are, under PEA- / %PEA- names.
+
+;;; ------------------------------------------------------------------
+;;; Octets
+;;; ------------------------------------------------------------------
+
+(defun %pea-magic ()
+  (let ((v (make-array 8 :element-type '(unsigned-byte 8))))
+    (replace v '(#x89 #x50 #x45 #x41 #x0D #x0A #x1A #x0A))
+    v))
+
+(defun %pea-container-version () 2)
+(defun %pea-manifest-version () 2)
+
+(defun %pea-octets-of-string (s)
+  "S as UTF-8 octets."
+  (let ((out (make-array (length s) :element-type '(unsigned-byte 8)
+                                    :adjustable t :fill-pointer 0)))
+    (dotimes (i (length s))
+      (let ((c (char-code (char s i))))
+        (cond ((< c #x80) (vector-push-extend c out))
+              ((< c #x800)
+               (vector-push-extend (logior #xC0 (ash c -6)) out)
+               (vector-push-extend (logior #x80 (logand c #x3F)) out))
+              ((< c #x10000)
+               (vector-push-extend (logior #xE0 (ash c -12)) out)
+               (vector-push-extend (logior #x80 (logand (ash c -6) #x3F)) out)
+               (vector-push-extend (logior #x80 (logand c #x3F)) out))
+              (t
+               (vector-push-extend (logior #xF0 (ash c -18)) out)
+               (vector-push-extend (logior #x80 (logand (ash c -12) #x3F)) out)
+               (vector-push-extend (logior #x80 (logand (ash c -6) #x3F)) out)
+               (vector-push-extend (logior #x80 (logand c #x3F)) out)))))
+    (let ((r (make-array (length out) :element-type '(unsigned-byte 8))))
+      (replace r out)
+      r)))
+
+(defun %pea-string-of-octets (v &optional (start 0) (end (length v)))
+  "Octets START..END of V decoded as UTF-8 (strictly: names and the manifest
+   are written by %PEA-OCTETS-OF-STRING)."
+  (let ((out (make-string (- end start))) (i start) (j 0))
+    (loop
+      (when (>= i end) (return (subseq out 0 j)))
+      (let* ((b0 (aref v i))
+             (k (cond ((< b0 #x80) 0)
+                      ((= (logand b0 #xE0) #xC0) 1)
+                      ((= (logand b0 #xF0) #xE0) 2)
+                      ((= (logand b0 #xF8) #xF0) 3)
+                      (t (error "pea: bad UTF-8 at octet ~d" i))))
+             (c (if (= k 0) b0 (logand b0 (ash #x3F (- k))))))
+        (when (> (+ i k) (- end 1)) (when (> k 0) (error "pea: truncated UTF-8 at octet ~d" i)))
+        (dotimes (m k)
+          (let ((b (aref v (+ i m 1))))
+            (unless (= (logand b #xC0) #x80) (error "pea: bad UTF-8 at octet ~d" (+ i m 1)))
+            (setq c (logior (ash c 6) (logand b #x3F)))))
+        (setf (char out j) (code-char c))
+        (setq i (+ i k 1) j (+ j 1))))))
+
+(defun %pea-octet< (a b)
+  "A before B by octet: the entry order, the same on every Lisp (STRING< on
+   characters would agree for ASCII but is not specified for the rest)."
+  (let ((n (min (length a) (length b))))
+    (dotimes (i n (< (length a) (length b)))
+      (let ((x (aref a i)) (y (aref b i)))
+        (cond ((< x y) (return t))
+              ((> x y) (return nil)))))))
+
+(defun %pea-read-file (path)
+  (with-open-file (s path :element-type '(unsigned-byte 8))
+    (let ((v (make-array (file-length s) :element-type '(unsigned-byte 8))))
+      (let ((n (read-sequence v s)))
+        (if (= n (length v)) v (subseq v 0 n))))))
+
+(defun %pea-write-file (path octets)
+  (ensure-directories-exist path)
+  (with-open-file (s path :direction :output :element-type '(unsigned-byte 8)
+                          :if-exists :supersede :if-does-not-exist :create)
+    (write-sequence octets s))
+  path)
+
+;;; ------------------------------------------------------------------
+;;; Hash: SHA-256 (FIPS 180-4), every 32-bit word as two 16-bit halves so no
+;;; intermediate passes 2^20 -- fixnum arithmetic on a 30-bit target too (keep
+;;; it so: a bignum here is slow everywhere and wrong on bare i386), and
+;;; no library: this runs before any is installed.  A pea's :ID and
+;;; :SOURCE-ID, and every version a layer is built against, are SHA-256s:
+;;; what decides whether compiled code is used must not be forgeable.
+;;; ------------------------------------------------------------------
+
+(defvar *pea-sha-k*
+  (let ((ks '(#x428a2f98 #x71374491 #xb5c0fbcf #xe9b5dba5 #x3956c25b #x59f111f1 #x923f82a4 #xab1c5ed5
+              #xd807aa98 #x12835b01 #x243185be #x550c7dc3 #x72be5d74 #x80deb1fe #x9bdc06a7 #xc19bf174
+              #xe49b69c1 #xefbe4786 #x0fc19dc6 #x240ca1cc #x2de92c6f #x4a7484aa #x5cb0a9dc #x76f988da
+              #x983e5152 #xa831c66d #xb00327c8 #xbf597fc7 #xc6e00bf3 #xd5a79147 #x06ca6351 #x14292967
+              #x27b70a85 #x2e1b2138 #x4d2c6dfc #x53380d13 #x650a7354 #x766a0abb #x81c2c92e #x92722c85
+              #xa2bfe8a1 #xa81a664b #xc24b8b70 #xc76c51a3 #xd192e819 #xd6990624 #xf40e3585 #x106aa070
+              #x19a4c116 #x1e376c08 #x2748774c #x34b0bcb5 #x391c0cb3 #x4ed8aa4a #x5b9cca4f #x682e6ff3
+              #x748f82ee #x78a5636f #x84c87814 #x8cc70208 #x90befffa #xa4506ceb #xbef9a3f7 #xc67178f2))
+        (v (make-array 128)))
+    (let ((i 0))
+      (dolist (k ks v)
+        (setf (svref v i) (ash k -16) (svref v (+ i 64)) (logand k 65535))
+        (setq i (+ i 1))))))
+
+;; The high / low half of ROTR(x, N), x = H:L; N a constant.  Past 16 the halves swap.
+;; The bits that move to the other half are MASKED BEFORE the shift left: shifted first, a
+;; half reached 2^30, a bignum on a 30-bit image (and a wrong digest on bare i386).
+(defmacro %ps-rh (n h l)
+  (if (>= n 16) `(%ps-rh ,(- n 16) ,l ,h)
+      `(logior (ash ,h ,(- n)) (ash (logand ,l ,(1- (ash 1 n))) ,(- 16 n)))))
+(defmacro %ps-rl (n h l)
+  (if (>= n 16) `(%ps-rl ,(- n 16) ,l ,h)
+      `(logior (ash ,l ,(- n)) (ash (logand ,h ,(1- (ash 1 n))) ,(- 16 n)))))
+;; SHR(x, N), N < 16
+(defmacro %ps-sh (n h l) (declare (ignore l)) `(ash ,h ,(- n)))
+(defmacro %ps-sl (n h l) `(logior (ash ,l ,(- n)) (ash (logand ,h ,(1- (ash 1 n))) ,(- 16 n))))
+
+(defun %pea-sha-block (hv wh wl buf off)
+  "One 64-octet block of BUF at OFF into the state HV (16 halves, H0 high,
+   H0 low, H1 high ...).  WH / WL: the 64-word schedule's halves (scratch)."
+  (let ((k *pea-sha-k*))
+    (dotimes (i 16)
+      (let ((p (+ off (* 4 i))))
+        (setf (svref wh i) (logior (ash (aref buf p) 8) (aref buf (+ p 1)))
+              (svref wl i) (logior (ash (aref buf (+ p 2)) 8) (aref buf (+ p 3))))))
+    (do ((i 16 (+ i 1))) ((>= i 64))
+      (let* ((xh (svref wh (- i 15))) (xl (svref wl (- i 15)))
+             (yh (svref wh (- i 2))) (yl (svref wl (- i 2)))
+             (lo (+ (svref wl (- i 16)) (svref wl (- i 7))
+                    (logxor (%ps-rl 7 xh xl) (%ps-rl 18 xh xl) (%ps-sl 3 xh xl))
+                    (logxor (%ps-rl 17 yh yl) (%ps-rl 19 yh yl) (%ps-sl 10 yh yl)))))
+        (setf (svref wl i) (logand lo 65535)
+              (svref wh i) (logand (+ (ash lo -16) (svref wh (- i 16)) (svref wh (- i 7))
+                                      (logxor (%ps-rh 7 xh xl) (%ps-rh 18 xh xl) (%ps-sh 3 xh xl))
+                                      (logxor (%ps-rh 17 yh yl) (%ps-rh 19 yh yl) (%ps-sh 10 yh yl)))
+                                   65535))))
+    (let ((ah (svref hv 0)) (al (svref hv 1)) (bh (svref hv 2)) (bl (svref hv 3))
+          (ch (svref hv 4)) (cl (svref hv 5)) (dh (svref hv 6)) (dl (svref hv 7))
+          (eh (svref hv 8)) (el (svref hv 9)) (fh (svref hv 10)) (fl (svref hv 11))
+          (gh (svref hv 12)) (gl (svref hv 13)) (hh (svref hv 14)) (hl (svref hv 15)))
+      (dotimes (i 64)
+        (let* ((t1l (+ hl (logxor (%ps-rl 6 eh el) (%ps-rl 11 eh el) (%ps-rl 25 eh el))
+                       (logxor (logand el fl) (logand (logxor el 65535) gl))
+                       (svref k (+ i 64)) (svref wl i)))
+               (t1h (+ (ash t1l -16) hh (logxor (%ps-rh 6 eh el) (%ps-rh 11 eh el) (%ps-rh 25 eh el))
+                       (logxor (logand eh fh) (logand (logxor eh 65535) gh))
+                       (svref k i) (svref wh i)))
+               (t1l (logand t1l 65535))
+               (t2l (+ (logxor (%ps-rl 2 ah al) (%ps-rl 13 ah al) (%ps-rl 22 ah al))
+                       (logxor (logand al bl) (logand al cl) (logand bl cl))))
+               (t2h (+ (ash t2l -16) (logxor (%ps-rh 2 ah al) (%ps-rh 13 ah al) (%ps-rh 22 ah al))
+                       (logxor (logand ah bh) (logand ah ch) (logand bh ch))))
+               (t2l (logand t2l 65535)))
+          (setq hh gh hl gl gh fh gl fl fh eh fl el)
+          (let ((s (+ dl t1l)))
+            (setq el (logand s 65535) eh (logand (+ (ash s -16) dh t1h) 65535)))
+          (setq dh ch dl cl ch bh cl bl bh ah bl al)
+          (let ((s (+ t1l t2l)))
+            (setq al (logand s 65535) ah (logand (+ (ash s -16) t1h t2h) 65535)))))
+      (macrolet ((add (i h l)
+                   `(let ((s (+ (svref hv ,(+ i 1)) ,l)))
+                      (setf (svref hv ,(+ i 1)) (logand s 65535)
+                            (svref hv ,i) (logand (+ (ash s -16) (svref hv ,i) ,h) 65535)))))
+        (add 0 ah al) (add 2 bh bl) (add 4 ch cl) (add 6 dh dl)
+        (add 8 eh el) (add 10 fh fl) (add 12 gh gl) (add 14 hh hl)))))
+
+(defun %pea-hash-state ()
+  "A SHA-256 in progress: (STATE BLOCK FILL COUNT WH WL)."
+  (let ((hv (make-array 16)) (i 0))
+    (dolist (w '(#x6a09 #xe667 #xbb67 #xae85 #x3c6e #xf372 #xa54f #xf53a
+                 #x510e #x527f #x9b05 #x688c #x1f83 #xd9ab #x5be0 #xcd19))
+      (setf (svref hv i) w) (setq i (+ i 1)))
+    (list hv (make-array 64 :element-type '(unsigned-byte 8)) 0 0
+          (make-array 64) (make-array 64))))
+
+(defun %pea-hash-update (st v &optional (start 0) (end (length v)))
+  (destructuring-bind (hv blk fill count wh wl) st
+    (let ((i start))
+      ;; a partial block first, then whole blocks straight from V
+      (when (> fill 0)
+        (loop (when (or (>= i end) (= fill 64)) (return))
+              (setf (aref blk fill) (aref v i)) (setq fill (+ fill 1) i (+ i 1)))
+        (when (= fill 64) (%pea-sha-block hv wh wl blk 0) (setq fill 0)))
+      (loop (when (> (+ i 64) end) (return))
+            (%pea-sha-block hv wh wl v i) (setq i (+ i 64)))
+      (loop (when (>= i end) (return))
+            (setf (aref blk fill) (aref v i)) (setq fill (+ fill 1) i (+ i 1))))
+    (setf (third st) fill (fourth st) (+ count (- end start)))
+    st))
+
+(defun %pea-hash-octets (st)
+  "The digest of ST, 32 octets (ST is spent)."
+  (let* ((count (fourth st))
+         (pad (make-array (+ 9 (mod (- 55 count) 64)) :element-type '(unsigned-byte 8) :initial-element 0))
+         (bits (* 8 count))
+         (n (length pad)))
+    (setf (aref pad 0) #x80)
+    (dotimes (k 8) (setf (aref pad (- n 1 k)) (ldb (byte 8 (* 8 k)) bits)))
+    (%pea-hash-update st pad)
+    (let ((hv (first st)) (out (make-array 32 :element-type '(unsigned-byte 8))))
+      (dotimes (i 16 out)
+        (setf (aref out (* 2 i)) (ash (svref hv i) -8)
+              (aref out (+ (* 2 i) 1)) (logand (svref hv i) 255))))))
+
+(defun %pea-hex (octets)
+  (let ((s (make-string (* 2 (length octets)))) (d "0123456789abcdef"))
+    (dotimes (i (length octets) s)
+      (setf (char s (* 2 i)) (char d (ash (aref octets i) -4))
+            (char s (+ (* 2 i) 1)) (char d (logand (aref octets i) 15))))))
+
+(defun %pea-hash-hex (st) (%pea-hex (%pea-hash-octets st)))
+
+(defun pea-sha256 (octets)
+  "SHA-256 of OCTETS, 32 octets."
+  (%pea-hash-octets (%pea-hash-update (%pea-hash-state) octets)))
+
+(defun %pea-u32-octets (n)
+  (let ((v (make-array 4 :element-type '(unsigned-byte 8))))
+    (dotimes (k 4 v) (setf (aref v k) (ldb (byte 8 (* 8 k)) n)))))
+
+(defun %pea-signature-entry-p (name) (%pea-prefix-p "sig/" name))
+
+(defun %pea-entries-id (entries)
+  "The :ID of a pea with ENTRIES ((name . octets) ..., sorted): every entry's
+   name, length and data -- but the signatures (sig/...), which are made of
+   the :ID and so come after it."
+  (let ((st (%pea-hash-state)))
+    (dolist (e entries)
+     (unless (%pea-signature-entry-p (car e))
+      (let ((nm (%pea-octets-of-string (car e))))
+        (%pea-hash-update st (%pea-u32-octets (length nm)))
+        (%pea-hash-update st nm)
+        (%pea-hash-update st (%pea-u32-octets (length (cdr e))))
+        (%pea-hash-update st (cdr e)))))
+    (%pea-hash-hex st)))
+
+(defun %pea-int (name)
+  "The modus runtime's NAME (they live in MODUS-INT), or NIL off modus."
+  (and (find-package "MODUS-INT") (find-symbol name "MODUS-INT")))
+
+;;; ------------------------------------------------------------------
+;;; LZ: LZ4's block format.  A sequence is a token (literal count in the high
+;;; nibble, match length - 4 in the low; 15 means more follow, in bytes of 255
+;;; and a last one below), the literals, a 16-bit little-endian offset back into
+;;; the output and the match's extra length bytes.  The last sequence is
+;;; literals only.  MVM bytecode is ~3.5x smaller this way (json-simple's
+;;; layer: 304 KB -> 77 KB); DEFLATE does 4.5x but decodes bit by bit.
+;;; ------------------------------------------------------------------
+
+(defun %pea-lz-decompress-here (in start end raw-length)
+  "%PEA-LZ-DECOMPRESS off Modus."
+  (let ((out (make-array raw-length :element-type '(unsigned-byte 8)))
+        (p start) (o 0))
+    (flet ((byte1 ()
+             (when (>= p end) (error "pea: LZ data truncated"))
+             (prog1 (aref in p) (setq p (+ p 1)))))
+      (loop
+        (let* ((token (byte1)) (lits (ash token -4)))
+          (when (= lits 15)
+            (loop (let ((b (byte1))) (setq lits (+ lits b)) (unless (= b 255) (return)))))
+          (when (or (> (+ p lits) end) (> (+ o lits) raw-length))
+            (error "pea: LZ literals overrun"))
+          (replace out in :start1 o :start2 p :end2 (+ p lits))
+          (setq p (+ p lits) o (+ o lits))
+          (when (>= p end)
+            (unless (= o raw-length) (error "pea: LZ data is ~d octets, not ~d" o raw-length))
+            (return out))
+          (let* ((off (+ (byte1) (ash (byte1) 8)))
+                 (len (+ 4 (logand token 15)))
+                 (from (- o off)))
+            (when (= (logand token 15) 15)
+              (loop (let ((b (byte1))) (setq len (+ len b)) (unless (= b 255) (return)))))
+            (when (or (= off 0) (< from 0) (> (+ o len) raw-length))
+              (error "pea: LZ match out of range"))
+            ;; byte by byte: a match may overlap the octets it is making
+            (dotimes (k len) (setf (aref out (+ o k)) (aref out (+ from k))))
+            (setq o (+ o len))))))))
+
+(defun %pea-lz-decompress (in start end raw-length)
+  "The RAW-LENGTH octets IN[START, END) encodes.  Signals on a corrupt block.
+   A Modus image decodes with its own %LZ4-BLOCK-DECODE (mvm/fasl.lisp): this
+   file's DEFUNs stay bytecode there, too slow for a byte loop."
+  (let ((native (%pea-int "%LZ4-BLOCK-DECODE")))
+    (if (and native (fboundp native))
+        (funcall native in start end raw-length)
+        (%pea-lz-decompress-here in start end raw-length))))
+
+(defun %pea-lz-compress (in)
+  "IN in the block format above: greedy, a 4-octet hash and a chain of 16."
+  (let* ((n (length in))
+         (head (make-array 4096 :initial-element -1))
+         (prev (make-array (max n 1) :initial-element -1))
+         (out (make-array (+ 64 n (ash n -4)) :element-type '(unsigned-byte 8)))
+         (o 0) (i 0) (start 0))
+    (labels ((put (b) (setf (aref out o) b) (setq o (+ o 1)))
+             (ext (r) (loop (when (< r 255) (put r) (return)) (put 255) (setq r (- r 255))))
+             (h (k) (logand (logxor (aref in k) (ash (aref in (+ k 1)) 3)
+                                    (ash (aref in (+ k 2)) 6) (ash (aref in (+ k 3)) 9))
+                            4095))
+             (insert (k) (when (<= (+ k 4) n)
+                           (let ((x (h k))) (setf (aref prev k) (aref head x)) (setf (aref head x) k))))
+             (emit (lend off mlen)
+               (let ((lits (- lend start)) (m (if mlen (- mlen 4) 0)))
+                 (put (logior (ash (min lits 15) 4) (if mlen (min m 15) 0)))
+                 (when (>= lits 15) (ext (- lits 15)))
+                 (replace out in :start1 o :start2 start :end2 lend)
+                 (setq o (+ o lits))
+                 (when mlen
+                   (put (logand off 255)) (put (ash off -8))
+                   (when (>= m 15) (ext (- m 15)))))))
+      (loop
+        (when (>= i n) (return))
+        (let ((best 0) (boff 0))
+          (when (<= (+ i 4) n)
+            (let ((j (aref head (h i))) (c 0))
+              (loop
+                (when (or (< j 0) (> (- i j) 65535) (>= c 16)) (return))
+                (let ((l 0))
+                  (loop (when (or (>= (+ i l) n) (/= (aref in (+ j l)) (aref in (+ i l)))) (return))
+                        (setq l (+ l 1)))
+                  (when (> l best) (setq best l boff (- i j))))
+                (setq j (aref prev j) c (+ c 1)))))
+          (if (>= best 4)
+              (progn (emit i boff best)
+                     (dotimes (k best) (insert (+ i k)))
+                     (setq i (+ i best) start i))
+              (progn (insert i) (setq i (+ i 1))))))
+      (emit n 0 nil)
+      (subseq out 0 o))))
+
+;;; ------------------------------------------------------------------
+;;; The container
+;;; ------------------------------------------------------------------
+
+(defun %pea-sort-entries (entries)
+  "ENTRIES sorted by name octets; an error on a duplicate name."
+  (let* ((keyed (mapcar (lambda (e) (cons (%pea-octets-of-string (car e)) e)) entries))
+         (sorted (sort (copy-list keyed) #'%pea-octet< :key #'car)))
+    (do ((l sorted (cdr l))) ((null (cdr l)))
+      (when (equalp (car (first l)) (car (second l)))
+        (error "pea: two entries named ~s" (car (cdr (first l))))))
+    (mapcar #'cdr sorted)))
+
+(defun %pea-stored-form (name octets compress)
+  "(METHOD DATA RAW-LENGTH) for an entry."
+  (let ((z (and compress (not (string= name "manifest")) (> (length octets) 64)
+                (%pea-lz-compress octets))))
+    (if (and z (<= (length z) (- (length octets) (ash (length octets) -3))))
+        (list 1 z (length octets))
+        (list 0 octets (length octets)))))
+
+(defun pea-encode (entries &key (compress t))
+  "The container octets for ENTRIES, a list of (NAME . OCTETS).  The order
+   ENTRIES come in does not matter.  COMPRESS NIL stores every entry."
+  (let* ((sorted (%pea-sort-entries entries))
+         (forms (mapcar (lambda (e) (%pea-stored-form (car e) (cdr e) compress)) sorted))
+         (size (+ 16 (let ((n 0))
+                       (mapc (lambda (e f)
+                               (setq n (+ n 12 (if (eql (first f) 0) 0 4)
+                                          (length (%pea-octets-of-string (car e)))
+                                          (length (second f)))))
+                             sorted forms)
+                       n)))
+         (out (make-array size :element-type '(unsigned-byte 8)))
+         (p 0))
+    (flet ((put (v) (replace out v :start1 p) (setq p (+ p (length v))))
+           (u32 (n) (replace out (%pea-u32-octets n) :start1 p) (setq p (+ p 4))))
+      (put (%pea-magic))
+      (u32 (%pea-container-version))
+      (u32 (length sorted))
+      (mapc (lambda (e f)
+              (let ((nm (%pea-octets-of-string (car e))))
+                (u32 (length nm)) (put nm)
+                (u32 (first f))
+                (u32 (length (second f)))
+                (unless (eql (first f) 0) (u32 (third f)))
+                (put (second f))))
+            sorted forms))
+    out))
+
+(defun pea-decode (octets)
+  "The entries of container OCTETS as a list of (NAME . OCTETS), in file order.
+   Signals on a bad magic, an unknown container version, a truncated entry or
+   an out-of-order or duplicate name."
+  (let ((p 0) (n (length octets)) (magic (%pea-magic)) (version-1 nil))
+    (labels ((need (k what)
+               (when (> (+ p k) n) (error "pea: truncated (~a at octet ~d)" what p)))
+             (u32 (what)
+               (need 4 what)
+               (let ((v 0))
+                 (dotimes (k 4) (setq v (logior v (ash (aref octets (+ p k)) (* 8 k)))))
+                 (setq p (+ p 4))
+                 v))
+             (take (k what)
+               (need k what)
+               (prog1 (subseq octets p (+ p k)) (setq p (+ p k)))))
+      (need 8 "magic")
+      (unless (equalp (subseq octets 0 8) magic)
+        (error "pea: not a PEA (bad magic)"))
+      (setq p 8)
+      (let ((version (u32 "version")))
+        (unless (<= 1 version (%pea-container-version))
+          (error "pea: container version ~d; this image reads up to ~d"
+                 version (%pea-container-version)))
+        (setq version-1 (= version 1)))
+      (let ((count (u32 "count")) (acc nil) (prev nil))
+        (dotimes (i count)
+          (let* ((nm (take (u32 "name length") "name"))
+                 (method (if version-1 0 (u32 "method")))
+                 (len (u32 "data length"))
+                 (raw (if (eql method 0) len (u32 "raw length")))
+                 (data (progn
+                         (need len "data")
+                         (prog1 (ecase method
+                                  (0 (subseq octets p (+ p len)))
+                                  (1 (%pea-lz-decompress octets p (+ p len) raw)))
+                           (setq p (+ p len))))))
+            (when (and prev (not (%pea-octet< prev nm)))
+              (error "pea: entries out of order or repeated at ~s"
+                     (%pea-string-of-octets nm)))
+            (setq prev nm)
+            (push (cons (%pea-string-of-octets nm) data) acc)))
+        (unless (= p n) (error "pea: ~d octets after the last entry" (- n p)))
+        (nreverse acc)))))
+
+;;; ------------------------------------------------------------------
+;;; The manifest: a plist of strings, integers, keywords and lists.
+;;; ------------------------------------------------------------------
+
+(defun %pea-print (x out)
+  "X to stream OUT in the one syntax the manifest uses, independent of the
+   printer variables and of the Lisp."
+  (cond ((null x) (write-string "()" out))
+        ((stringp x)
+         (write-char #\" out)
+         (dotimes (i (length x))
+           (let ((c (char x i)))
+             (when (or (char= c #\") (char= c #\\)) (write-char #\\ out))
+             (write-char c out)))
+         (write-char #\" out))
+        ((integerp x) (format out "~d" x))
+        ((keywordp x)
+         (let ((nm (symbol-name x)))
+           (dotimes (i (length nm))
+             (let ((c (char nm i)))
+               (unless (or (upper-case-p c) (digit-char-p c) (member c '(#\- #\/ #\. #\_ #\%)))
+                 (error "pea: keyword ~s cannot go in a manifest" x))))
+           (write-char #\: out)
+           (write-string (string-downcase nm) out)))
+        ((consp x)
+         (write-char #\( out)
+         (let ((first t))
+           (dolist (e x)
+             (unless first (write-char #\Space out))
+             (setq first nil)
+             (%pea-print e out)))
+         (write-char #\) out))
+        (t (error "pea: ~s cannot go in a manifest" x))))
+
+(defun %pea-manifest-text (plist)
+  "PLIST as manifest text: one key and its value per line."
+  (with-output-to-string (out)
+    (write-char #\( out)
+    (do ((l plist (cddr l)) (first t nil)) ((null l))
+      (unless first (write-char #\Newline out) (write-char #\Space out))
+      (%pea-print (first l) out)
+      (write-char #\Space out)
+      (%pea-print (second l) out))
+    (write-char #\) out)
+    (write-char #\Newline out)))
+
+(defun %pea-check-manifest-datum (x)
+  (cond ((or (null x) (stringp x) (integerp x) (keywordp x)) t)
+        ((consp x) (dolist (e x t) (%pea-check-manifest-datum e)))
+        (t (error "pea: the manifest holds ~s" x))))
+
+(defun %pea-read-manifest (text)
+  (let ((m (let ((*package* (find-package "KEYWORD"))
+                 (*read-eval* nil)
+                 (*read-base* 10))
+             (read-from-string text))))
+    (unless (and (consp m) (eq (first m) :pea))
+      (error "pea: the manifest does not begin with :PEA"))
+    (%pea-check-manifest-datum m)
+    (unless (and (integerp (getf m :pea)) (= (getf m :pea) (%pea-manifest-version)))
+      (error "pea: manifest version ~s; this image reads ~d (version 1 named its contents by FNV, which is forgeable: rebuild it)"
+             (getf m :pea) (%pea-manifest-version)))
+    m))
+
+;;; ------------------------------------------------------------------
+;;; Reading a pea
+;;; ------------------------------------------------------------------
+
+(defstruct (pea (:constructor %make-pea))
+  manifest   ; plist
+  entries    ; (name . octets), sorted
+  table)     ; name -> octets
+
+(defun pea-from-octets (octets &key (verify t))
+  "The pea in OCTETS.  Its :ID and :SOURCE-ID are recomputed and must match;
+   VERIFY NIL skips that, for octets already checked as a whole against a
+   hash from somewhere trusted (a vouched pod's members)."
+  (let* ((entries (pea-decode octets))
+         (table (make-hash-table :test 'equal)))
+    (dolist (e entries) (setf (gethash (car e) table) (cdr e)))
+    (let ((m (gethash "manifest" table)))
+      (unless m (error "pea: no manifest entry"))
+      (let ((manifest (%pea-read-manifest (%pea-string-of-octets m))))
+        ;; WHAT IT SAYS IT IS: the :ID and :SOURCE-ID are what decide whether its compiled
+        ;; layers are used and what it satisfies, so they are recomputed, never taken on trust
+        (when verify
+          (let ((body (%pea-sort-entries (remove "manifest" entries :key #'car :test #'string=))))
+            (unless (equal (getf manifest :id) (%pea-id manifest body))
+              (error "pea: ~a's contents do not hash to its :id" (getf manifest :name)))
+            (unless (equal (getf manifest :source-id) (%pea-source-id body))
+              (error "pea: ~a's source does not hash to its :source-id" (getf manifest :name)))))
+        (%make-pea :manifest manifest :entries entries :table table)))))
+
+(defun pea-read (path)
+  "The pea in the file at PATH."
+  (pea-from-octets (%pea-read-file path)))
+
+(defun pea-entry (pea name) (gethash name (pea-table pea)))
+(defun pea-name (pea) (getf (pea-manifest pea) :name))
+(defun pea-id (pea) (getf (pea-manifest pea) :id))
+(defun pea-source-id (pea) (getf (pea-manifest pea) :source-id))
+(defun pea-depends-on (pea) (getf (pea-manifest pea) :depends-on))
+(defun pea-layers (pea) (getf (pea-manifest pea) :layers))
+
+(defun %pea-prefix-p (prefix s)
+  (and (>= (length s) (length prefix)) (string= prefix s :end2 (length prefix))))
+
+(defun pea-layer-files (pea layer)
+  "The library-relative paths LAYER carries."
+  (let ((root (getf layer :root)) (acc nil))
+    (dolist (e (pea-entries pea) (nreverse acc))
+      (when (and root (%pea-prefix-p root (car e)))
+        (push (subseq (car e) (length root)) acc)))))
+
+(defun pea-source-layer (pea)
+  (find :source (pea-layers pea) :key (lambda (l) (getf l :kind))))
+
+;;; ------------------------------------------------------------------
+;;; Writing a pea
+;;; ------------------------------------------------------------------
+
+(defun %pea-id (manifest body)
+  "The :ID of a pea: its MANIFEST -- what it says its layers are, built against,
+   need -- less the :ID itself, then its BODY entries (sorted, no manifest).
+   A signature of the :ID covers all of it."
+  (let ((m (copy-list manifest)))
+    (remf m :id)
+    (%pea-entries-id (cons (cons "manifest" (%pea-octets-of-string (%pea-manifest-text m))) body))))
+
+(defun %pea-source-id (entries)
+  "The :SOURCE-ID of a pea with ENTRIES: the hash of its source layer alone --
+   what a layer compiled against this library depends on, whichever compiled
+   layers ride along."
+  (%pea-entries-id (remove-if-not (lambda (e) (%pea-prefix-p "source/" (car e))) entries)))
+
+(defun pea-build (&key name systems default layers depends-on)
+  "The octets of a pea.  SYSTEMS: (:name N :asd A) plists.  LAYERS: a list of
+   (LAYER-PLIST . FILES), FILES being (library-relative-path . octets); every
+   layer's plist gets :ROOT (\"source/\" for the source layer, else what it
+   says).  The source layer must be among them.  DEPENDS-ON: the names of
+   the peas this one needs installed first (the manifest's :DEPENDS-ON)."
+  (let ((entries nil) (plists nil))
+    (unless (find :source layers :key (lambda (l) (getf (car l) :kind)))
+      (error "pea: no source layer"))
+    (dolist (l layers)
+      (let* ((plist (copy-list (car l)))
+             (root (or (getf plist :root)
+                       (if (eq (getf plist :kind) :source)
+                           "source/"
+                           (error "pea: layer ~s has no :root" plist)))))
+        (unless (and (> (length root) 0) (char= (char root (1- (length root))) #\/))
+          (error "pea: layer root ~s does not end in /" root))
+        (setf (getf plist :root) root)
+        (push plist plists)
+        (dolist (f (cdr l))
+          (push (cons (concatenate 'string root (car f)) (cdr f)) entries))))
+    (setq plists (nreverse plists))
+    (let* ((sorted (%pea-sort-entries entries))
+           (manifest (list :pea (%pea-manifest-version)
+                           :name name
+                           :id nil
+                           :source-id (%pea-source-id sorted)
+                           :depends-on depends-on
+                           :systems systems
+                           :default (or default (mapcar (lambda (s) (getf s :name)) systems))
+                           :layers plists)))
+      (setf (getf manifest :id) (%pea-id manifest sorted))
+      (pea-encode (cons (cons "manifest" (%pea-octets-of-string (%pea-manifest-text manifest)))
+                        sorted)))))
+
+(defun %pea-dirstring (d)
+  (let ((s (if (stringp d) d (namestring d))))
+    (if (and (> (length s) 0) (char= (char s (1- (length s))) #\/)) s
+        (concatenate 'string s "/"))))
+
+(defun %pea-relative (path root)
+  "PATH's namestring below directory string ROOT, or NIL."
+  (let ((s (namestring path)))
+    (and (%pea-prefix-p root s) (subseq s (length root)))))
+
+(defun %pea-tree-files (root sub)
+  "Every file below ROOT/SUB, as paths relative to ROOT, sorted."
+  (let ((acc nil))
+    (dolist (p (directory (concatenate 'string root sub "**/*.*")))
+      (let ((rel (%pea-relative p root)))
+        (when (and rel (pathname-name p)) (push rel acc))))
+    (sort acc #'string<)))
+
+(defun pea-source-files (root &key (include '("src/")) exclude)
+  "The files of the library at ROOT for its source layer: the top level's
+   .asd files, LICENSE* and README*, and everything below each directory in
+   INCLUDE (relative, ending in /) or each file named there, minus any path
+   beginning with a string in EXCLUDE."
+  (let ((root (%pea-dirstring (namestring (truename root)))) (acc nil))
+    (dolist (p (directory (concatenate 'string root "*.*")))
+      (let ((rel (%pea-relative p root)))
+        (when (and rel (pathname-name p)
+                   (or (equal (pathname-type p) "asd")
+                       (%pea-prefix-p "LICENSE" rel) (%pea-prefix-p "README" rel)))
+          (push rel acc))))
+    (dolist (i include)
+      (if (char= (char i (1- (length i))) #\/)
+          (setq acc (append (%pea-tree-files root i) acc))
+          (push i acc)))
+    (setq acc (remove-duplicates acc :test #'string=))
+    (setq acc (remove-if (lambda (f) (some (lambda (x) (%pea-prefix-p x f)) exclude)) acc))
+    (sort acc #'string<)))
+
+(defun pea-pack (out root &key name systems default (include '("src/")) exclude layers depends-on)
+  "Write the library at directory ROOT to the pea file OUT, and return OUT.
+   SYSTEMS are system names (their .asd is the primary name's, at ROOT) or
+   (:name N :asd A) plists; DEFAULT is what PEA-LOAD loads (all of SYSTEMS
+   when NIL).  INCLUDE / EXCLUDE choose the source files (PEA-SOURCE-FILES).
+   LAYERS are compiled layers to add, as PEA-BUILD takes them."
+  (let* ((rootd (%pea-dirstring (namestring (truename root))))
+         (files (pea-source-files rootd :include include :exclude exclude))
+         (sys (mapcar (lambda (s)
+                        (if (stringp s)
+                            (let ((primary (subseq s 0 (or (position #\/ s) (length s)))))
+                              (list :name s :asd (concatenate 'string primary ".asd")))
+                            s))
+                      systems)))
+    (dolist (s sys)
+      (unless (member (getf s :asd) files :test #'string=)
+        (error "pea-pack: ~a's ~a is not among the files" (getf s :name) (getf s :asd))))
+    (%pea-write-file
+     out
+     (pea-build :name (or name (getf (first sys) :name))
+                :systems sys :default default :depends-on depends-on
+                :layers (cons (cons (list :kind :source)
+                                    (mapcar (lambda (f)
+                                              (cons f (%pea-read-file (concatenate 'string rootd f))))
+                                            files))
+                              layers)))
+    out))
+
+;;; ------------------------------------------------------------------
+;;; Formats
+;;; ------------------------------------------------------------------
+
+(defvar *pea-formats* nil
+  "FORMAT name -> (:accept FN :load FN :rank N), most recent first.")
+
+(defun pea-define-format (format &key accept load (rank 0))
+  "Teach this image FORMAT.  ACCEPT (layer-plist) -> true when this image can
+   use such a layer; LOAD (octets source-path layer-plist) -> T when it loaded
+   the file, NIL to decline before running anything.  RANK orders the layers
+   an image can use (higher is tried first); a layer's own :RANK wins."
+  (setq *pea-formats*
+        (cons (cons format (list :accept accept :load load :rank rank))
+              (remove format *pea-formats* :key #'car :test #'string=)))
+  format)
+
+(defun pea-forget-format (format)
+  (setq *pea-formats* (remove format *pea-formats* :key #'car :test #'string=)))
+
+(defun %pea-handler (layer)
+  (let ((f (getf layer :format)))
+    (and (stringp f) (cdr (assoc f *pea-formats* :test #'string=)))))
+
+(defun pea-usable-layers (pea)
+  "The pea's compiled layers this image can use, best first: none from a pea
+   it does not trust (PEA-TRUSTED-P) -- that one reads its source."
+  (let ((acc nil))
+    (dolist (l (and (pea-trusted-p pea) (pea-layers pea)))
+      (unless (eq (getf l :kind) :source)
+        (let ((h (%pea-handler l)))
+          (when (and h (getf h :load)
+                     (or (null (getf h :accept)) (funcall (getf h :accept) l)))
+            (push (cons (or (getf l :rank) (getf h :rank) 0) l) acc)))))
+    ;; STABLE on the manifest's order among equal ranks
+    (mapcar #'cdr (stable-sort (nreverse acc) #'> :key #'car))))
+
+;;; ------------------------------------------------------------------
+;;; TRUST, AND SIGNATURES NOSTR STYLE.  Source is source: anyone may read it
+;;; before it runs.  A compiled layer is not -- nothing here can tell that its
+;;; code is its source's -- so it is used only from a pea this image trusts:
+;;;
+;;;  - one SIGNED by a key in *PEA-TRUSTED-KEYS*: an entry sig/<PUBKEY> holding
+;;;    a NIP-01 event, kind *PEA-SIGNATURE-KIND*, tagged ["pea" NAME] and
+;;;    ["x" ID], BIP-340 Schnorr over secp256k1 (the library secp256k1-fast,
+;;;    used where it is installed: without it no signature verifies);
+;;;  - one VOUCHED for, its :ID in *PEA-VOUCHED*: its caller checked its bytes
+;;;    against a hash from somewhere it trusts (POD-INSTALL-IN-MEMORY :SHA256);
+;;;  - any, where *PEA-TRUST* is :ANY: a caller whose peas are all its own.
+;;;
+;;; The :ID covers the manifest and every entry but the signatures, so a
+;;; signature of it covers what the layers say they are and were built against.
+;;; ------------------------------------------------------------------
+
+(defvar *pea-trust* :signed
+  ":SIGNED -- compiled layers only from a pea signed by a trusted key or vouched
+   for; :ANY -- from every pea (the peas are this caller's own).")
+(defvar *pea-trusted-keys* nil "x-only public keys, 64 hex digits, whose signed peas are trusted.")
+(defvar *pea-vouched* nil "Pea :IDs whose bytes the caller has checked itself.")
+(defvar *pea-signature-kind* 7473 "The nostr event kind of a pea signature (ours, not a NIP's).")
+(defvar *pea-trusted-cache* nil)
+
+(defun pea-trust-key (pubkey-hex) (pushnew (string-downcase pubkey-hex) *pea-trusted-keys* :test #'string=))
+(defun pea-vouch (id) (pushnew id *pea-vouched* :test #'string=))
+
+;; NIP-01's serialization: JSON, no whitespace, its escapes only
+(defun %pea-json (x out)
+  (cond ((stringp x)
+         (write-char #\" out)
+         (loop for c across x
+               do (case c
+                    (#\" (write-string "\\\"" out)) (#\\ (write-string "\\\\" out))
+                    (#\Newline (write-string "\\n" out)) (#\Return (write-string "\\r" out))
+                    (#\Tab (write-string "\\t" out)) (#\Backspace (write-string "\\b" out))
+                    (#\Page (write-string "\\f" out))
+                    (t (write-char c out))))
+         (write-char #\" out))
+        ((integerp x) (format out "~d" x))
+        ((and (consp x) (eq (car x) :object))
+         (write-char #\{ out)
+         (loop for (k v) on (cdr x) by #'cddr for first = t then nil
+               do (unless first (write-char #\, out)) (%pea-json k out) (write-char #\: out) (%pea-json v out))
+         (write-char #\} out))
+        ((listp x)
+         (write-char #\[ out)
+         (loop for e in x for first = t then nil
+               do (unless first (write-char #\, out)) (%pea-json e out))
+         (write-char #\] out))
+        (t (error "pea: ~s in an event" x))))
+
+(defun %pea-json-text (x) (with-output-to-string (o) (%pea-json x o)))
+
+;; Just enough JSON to read an event back: objects, arrays, strings, integers.
+(defun %pea-json-read (text)
+  (let ((i 0) (n (length text)))
+    (labels ((ws () (loop while (and (< i n) (member (char text i) '(#\Space #\Newline #\Return #\Tab))) do (incf i)))
+             (val ()
+               (ws)
+               (when (>= i n) (error "pea: a short event"))
+               (let ((c (char text i)))
+                 (cond ((char= c #\") (str))
+                       ((char= c #\[) (incf i) (ws)
+                        (if (char= (char text i) #\]) (progn (incf i) nil)
+                            (loop collect (val) do (ws)
+                                  until (char= (char text i) #\]) do (expect #\,)
+                                  finally (incf i))))
+                       ((char= c #\{) (incf i) (ws)
+                        (cons :object
+                              (if (char= (char text i) #\}) (progn (incf i) nil)
+                                  (loop append (let ((k (progn (ws) (str)))) (ws) (expect #\:) (list k (val)))
+                                        do (ws) until (char= (char text i) #\}) do (expect #\,)
+                                        finally (incf i)))))
+                       ((or (digit-char-p c) (char= c #\-))
+                        (let ((j i)) (incf i)
+                          (loop while (and (< i n) (digit-char-p (char text i))) do (incf i))
+                          (parse-integer text :start j :end i)))
+                       (t (error "pea: ~s in an event" c)))))
+             (expect (c) (ws) (unless (and (< i n) (char= (char text i) c)) (error "pea: a malformed event")) (incf i))
+             (str ()
+               (expect #\")
+               (with-output-to-string (o)
+                 (loop (let ((c (char text i))) (incf i)
+                         (cond ((char= c #\") (return))
+                               ((char= c #\\)
+                                (let ((e (char text i))) (incf i)
+                                  (write-char (case e (#\n #\Newline) (#\r #\Return) (#\t #\Tab)
+                                                (#\b #\Backspace) (#\f #\Page) (t e))
+                                              o)))
+                               (t (write-char c o))))))))
+      (prog1 (val) (ws) (unless (= i n) (error "pea: text after an event"))))))
+
+(defun %pea-octets-of-hex (h)
+  (let ((v (make-array (floor (length h) 2) :element-type '(unsigned-byte 8))))
+    (dotimes (i (length v) v) (setf (aref v i) (parse-integer h :start (* 2 i) :end (+ 2 (* 2 i)) :radix 16)))))
+
+(defun %pea-event-id (pubkey created-at kind tags content)
+  "NIP-01: the SHA-256 of [0,PUBKEY,CREATED-AT,KIND,TAGS,CONTENT]."
+  (pea-sha256 (%pea-octets-of-string (%pea-json-text (list 0 pubkey created-at kind tags content)))))
+
+(defun %pea-schnorr (name)
+  (let ((p (find-package "SECP256K1-FAST.SCHNORR")))
+    (and p (let ((s (find-symbol name p))) (and s (fboundp s) s)))))
+
+(defun %pea-unix-time () (- (get-universal-time) 2208988800))
+
+(defun pea-sign (source seckey &key (created-at (%pea-unix-time)) (aux nil))
+  "The octets of SOURCE (octets or a PEA) with its signature by SECKEY (32
+   octets) added: entry sig/<PUBKEY>, a NIP-01 event signing its :ID.  Needs
+   secp256k1-fast.  AUX: BIP-340's 32 octets of auxiliary randomness."
+  (let* ((pea (if (pea-p source) source (pea-from-octets source)))
+         (sign (or (%pea-schnorr "SCHNORR-SIGN") (error "pea-sign: secp256k1-fast is not installed")))
+         (pub (%pea-hex (funcall (%pea-schnorr "PUBKEY-XONLY") seckey)))
+         (tags (list (list "pea" (pea-name pea)) (list "x" (pea-id pea))))
+         (id (%pea-event-id pub created-at *pea-signature-kind* tags ""))
+         (sig (%pea-hex (if aux (funcall sign seckey id aux) (funcall sign seckey id))))
+         (event (list :object "id" (%pea-hex id) "pubkey" pub "created_at" created-at
+                      "kind" *pea-signature-kind* "tags" tags "content" "" "sig" sig))
+         (name (concatenate 'string "sig/" pub)))
+    (pea-encode (cons (cons name (%pea-octets-of-string (%pea-json-text event)))
+                      (remove name (pea-entries pea) :key #'car :test #'string=)))))
+
+(defun %pea-signature-holds-p (pea name octets)
+  "The x-only key that signed PEA in entry NAME, if its event is a good one."
+  (ignore-errors
+   (let* ((ev (cdr (%pea-json-read (%pea-string-of-octets octets))))
+          (pub (%pea-getf ev "pubkey")) (tags (%pea-getf ev "tags")) (sig (%pea-getf ev "sig"))
+          (verify (%pea-schnorr "SCHNORR-VERIFY")))
+     (and verify (stringp pub) (= (length pub) 64) (stringp sig) (= (length sig) 128)
+          (string= name (concatenate 'string "sig/" pub))
+          (eql (%pea-getf ev "kind") *pea-signature-kind*)
+          (integerp (%pea-getf ev "created_at"))
+          (equal (%pea-getf ev "content") "")
+          (member (list "x" (pea-id pea)) tags :test #'equal)
+          (member (list "pea" (pea-name pea)) tags :test #'equal)
+          (let ((id (%pea-event-id pub (%pea-getf ev "created_at") *pea-signature-kind* tags "")))
+            (and (equal (%pea-getf ev "id") (%pea-hex id))
+                 (funcall verify (%pea-octets-of-hex pub) id (%pea-octets-of-hex sig))
+                 pub))))))
+
+(defun %pea-getf (plist key) (loop for (k v) on plist by #'cddr when (equal k key) return v))
+
+(defun pea-signers (pea)
+  "The x-only keys (hex) whose signatures of PEA verify here."
+  (let ((acc nil))
+    (dolist (e (pea-entries pea) (nreverse acc))
+      (when (%pea-signature-entry-p (car e))
+        (let ((k (%pea-signature-holds-p pea (car e) (cdr e))))
+          (when k (push k acc)))))))
+
+(defun pea-trusted-p (pea)
+  "May PEA's compiled layers be used here?  (*PEA-TRUST*, *PEA-VOUCHED*,
+   *PEA-TRUSTED-KEYS*.)  A signature is checked once a pea."
+  (or (eq *pea-trust* :any)
+      (and (member (pea-id pea) *pea-vouched* :test #'string=) t)
+      (and *pea-trusted-keys*
+           (progn
+             (unless *pea-trusted-cache* (setq *pea-trusted-cache* (make-hash-table :test 'equal)))
+             (multiple-value-bind (signers seen) (gethash (pea-id pea) *pea-trusted-cache*)
+               (unless seen
+                 (setq signers (pea-signers pea))
+                 (setf (gethash (pea-id pea) *pea-trusted-cache*) signers))
+               (and (intersection signers *pea-trusted-keys* :test #'string=) t))))))
+
+;;; ------------------------------------------------------------------
+;;; Loading
+;;; ------------------------------------------------------------------
+
+(defvar *pea-files* nil
+  "Unpacked source path -> (PEA LAYERS RELPATH): the files a loaded pea may
+   serve from a compiled layer.  An EQUAL hash table, made on first use.")
+
+(defvar *pea-stats* nil "(:layer N :source N) files loaded by PEA-LOAD.")
+
+(defun %pea-getenv (name)
+  ;; MODUS-INT's, not this package's %CLI-GETENV (never fbound): the fall
+  ;; through to FIND-PACKAGE "UIOP" installed the whole deferred ASDF surface
+  ;; first, 0.6 s on native i386, in every PEA-CACHE-DIRECTORY
+  (cond ((let ((s (%pea-int "%CLI-GETENV"))) (and s (fboundp s)))
+         (ignore-errors (funcall (%pea-int "%CLI-GETENV") name)))
+        ((find-package "UIOP")
+         (ignore-errors (funcall (find-symbol "GETENV" "UIOP") name)))))
+
+(defun pea-cache-directory ()
+  "Where peas unpack: $MODUS_PEA_DIR, else ~/.cache/modus/pea/."
+  (let ((e (%pea-getenv "MODUS_PEA_DIR")))
+    (if (and e (> (length e) 0))
+        (%pea-dirstring e)
+        (concatenate 'string (%pea-dirstring (namestring (user-homedir-pathname)))
+                     ".cache/modus/pea/"))))
+
+(defun %pea-safe-relpath-p (rel)
+  "No absolute path, no .. step, no empty step: an entry cannot write outside
+   the unpack directory."
+  (and (> (length rel) 0)
+       (char/= (char rel 0) #\/)
+       (let ((start 0))
+         (loop
+           (let* ((end (or (position #\/ rel :start start) (length rel)))
+                  (step (subseq rel start end)))
+             (when (or (string= step "") (string= step ".") (string= step "..")
+                       (find #\\ step))
+               (return nil))
+             (when (>= end (length rel)) (return t))
+             (setq start (+ end 1)))))))
+
+(defun pea-unpack (pea &optional (cache (pea-cache-directory)))
+  "Unpack PEA's source layer, once, and return its directory.  The directory
+   is NAME-ID/; a file named .complete is written last, so an unpack cut short
+   is redone."
+  (let* ((src (pea-source-layer pea))
+         (root (getf src :root))
+         (dir (concatenate 'string (%pea-dirstring cache)
+                           (or (pea-name pea) "pea") "-" (or (pea-id pea) "noid") "/"))
+         (marker (concatenate 'string dir ".complete")))
+    (unless src (error "pea: no source layer"))
+    (unless (probe-file marker)
+      (dolist (rel (pea-layer-files pea src))
+        (unless (%pea-safe-relpath-p rel)
+          (error "pea: refusing to unpack ~s" rel))
+        (%pea-write-file (concatenate 'string dir rel)
+                         (pea-entry pea (concatenate 'string root rel))))
+      (%pea-write-file marker (%pea-octets-of-string (or (pea-id pea) ""))))
+    dir))
+
+(defun %pea-file-loader (path)
+  "ASDF::*%FILE-LOADER*: load PATH from a compiled layer of the pea it came
+   from, when one carries it and its format's handler takes it."
+  (let* ((key (namestring path))
+         (hit (and *pea-files* (gethash key *pea-files*))))
+    (when hit
+      (destructuring-bind (pea layers rel) hit
+        (dolist (l layers nil)
+          (let ((octets (pea-entry pea (concatenate 'string (getf l :root) rel))))
+            (when (and octets
+                       (funcall (getf (%pea-handler l) :load) octets key l))
+              (setf (getf *pea-stats* :layer) (+ 1 (or (getf *pea-stats* :layer) 0)))
+              (return t))))))))
+
+(defun %pea-chain-loader (previous)
+  (lambda (path)
+    (or (%pea-file-loader path)
+        (and previous (funcall previous path))
+        (progn (setf (getf *pea-stats* :source) (+ 1 (or (getf *pea-stats* :source) 0)))
+               nil))))
+
+(defun %pea-asdf-symbol (name)
+  (or (and (find-package "ASDF") (find-symbol name "ASDF"))
+      (error "pea: this image has no ASDF interface (~a)" name)))
+
+(defun pea-install (pea &key (cache (pea-cache-directory)))
+  "Unpack PEA, put its systems on ASDF's *CENTRAL-REGISTRY*, and route its
+   files through its usable compiled layers.  Returns the unpack directory.
+   Loads nothing: ASDF:LOAD-SYSTEM (or PEA-LOAD) does."
+  (let* ((dir (pea-unpack pea cache))
+         (layers (pea-usable-layers pea))
+         (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
+         (hook (%pea-asdf-symbol "*%FILE-LOADER*")))
+    (dolist (s (getf (pea-manifest pea) :systems))
+      (let* ((asd (getf s :asd))
+             (slash (position #\/ asd :from-end t))
+             (d (concatenate 'string dir (if slash (subseq asd 0 (+ slash 1)) ""))))
+        (unless (member d (symbol-value reg) :test #'equal)
+          (setf (symbol-value reg) (cons d (symbol-value reg))))))
+    (when layers
+      (unless *pea-files* (setq *pea-files* (make-hash-table :test 'equal)))
+      (let ((files nil))
+        (dolist (l layers) (setq files (union files (pea-layer-files pea l) :test #'string=)))
+        (dolist (rel files)
+          (setf (gethash (concatenate 'string dir rel) *pea-files*)
+                (list pea layers rel))))
+      ;; once per image: the hook stays and answers NIL for paths no pea owns
+      (unless (and (symbol-value hook) (get hook :pea))
+        (setf (symbol-value hook) (%pea-chain-loader (symbol-value hook)))
+        (setf (get hook :pea) t)))
+    dir))
+
+(defun pea-load (source &key systems (cache (pea-cache-directory)))
+  "Load SOURCE (a pea file path, octets, or a PEA) and return its unpack
+   directory.  SYSTEMS: which of its systems to load, else its :DEFAULT.
+   CACHE: where to unpack (PEA-CACHE-DIRECTORY)."
+  (let* ((pea (cond ((pea-p source) source)
+                    ((typep source '(vector (unsigned-byte 8))) (pea-from-octets source))
+                    (t (pea-read source))))
+         (dir (pea-install pea :cache cache)))
+    (dolist (s (or systems (getf (pea-manifest pea) :default)))
+      (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
+    (pea-register pea)
+    dir))
+
+(defun pea-describe (source &optional (out *standard-output*))
+  "Print a pea's manifest and its entries."
+  (let ((pea (if (pea-p source) source (pea-read source))))
+    (write-string (%pea-manifest-text (pea-manifest pea)) out)
+    (dolist (l (pea-layers pea))
+      (format out "~&layer ~a ~a~@[ ~a~]: ~d files~@[ (usable here)~]~%"
+              (getf l :kind) (getf l :root) (getf l :format)
+              (length (pea-layer-files pea l))
+              (and (not (eq (getf l :kind) :source))
+                   (member l (pea-usable-layers pea) :test #'eq))))
+    pea))
+
+;;; ------------------------------------------------------------------
+;;; The "mvm" format: MVM bytecode records (mvm/fasl.lisp, PORTABLE RECORDS).
+;;;
+;;; A layer is one bytecode CLASS (FASL-PORTABLE-CLASS: the compiler's target
+;;; constants, the layout values bytecode inlines, the codegen switches), and
+;;; is used only by an image whose class is EQUAL -- whatever its CPU: hosted
+;;; arm32, i386, riscv32 and m68k, and bare arm32 boards, compile to the same
+;;; bytes.  A file's entry is the record of loading it: per toplevel form a
+;;; module or the form's source span, replayed by the image's own loader.
+;;;
+;;; READ-TIME DEPENDENCE.  The record is what the WRITER read.  A file that
+;;; asks the reader about the image (#+ / #-) or runs code while reading (#.)
+;;; carries the writer's *FEATURES*, and loads from its record only where
+;;; *FEATURES* are the same; elsewhere from source.
+;;; ------------------------------------------------------------------
+
+(defun %pea-int-call (name &rest args)
+  (let ((s (%pea-int name)))
+    (unless (and s (fboundp s)) (error "pea: this image has no ~a" name))
+    (apply s args)))
+
+(defun pea-image-class (&optional (portable t))
+  "This image's MVM bytecode class, or NIL off modus.  PORTABLE: the class of
+   its portable-shape code (what PEA-MVM-LAYER makes), which does not name the
+   FPU or the byte order; NIL: of its own code."
+  (let ((s (%pea-int "FASL-PORTABLE-CLASS")))
+    (and s (fboundp s) (funcall s portable))))
+
+;;; THE COMPILER IS A DEPENDENCY.  A record is this compiler's output, and the
+;;; code it holds leans on conventions the class does not name: how
+;;; DEFSTRUCT's constructor, SETF, LOOP or HANDLER-CASE expand, inlined into
+;;; the CALLERS a record replays while the definitions themselves are read
+;;; from source.  Main's 3cc16ae6 moved a slot initform from a symbol's value
+;;; to a function of it: a pea written before it replayed on a base after it,
+;;; and every replayed constructor call read an unbound variable.  So a layer
+;;; is BUILT AGAINST "modus" as against any library it depends on (see
+;;; DEPENDENCIES below), and modus's version is the hash of what this image's
+;;; compiler makes of a fixed probe text, in the portable shape: a base whose
+;;; compiler emits the same code for it matches (a driver, the GC, the
+;;; runtime can change freely), and one whose compiler moved declines the old
+;;; layer, which then reads source.  Not a build hash, and it sees only what
+;;; the probe exercises: extend the probe when a convention it misses breaks
+;;; a pea; %FASL-PORTABLE-ABI stays for deliberate breaks.
+
+(defun %pea-codegen-probe-text ()
+  "The probe: a file of the forms whose expansions callers inline."
+  "(in-package \"%PEA-CODEGEN-PROBE\")
+(defvar *v* 0)
+(defparameter *p* (list 1 2 3))
+(defconstant +k+ 7)
+(defstruct (pt (:constructor make-pt (x &optional (y (* x 2)))))
+  (x 0 :type fixnum) (y 0) (tag (list :a *v*)) (vec (make-array 4 :initial-element 0)))
+(defstruct (pt3 (:include pt) (:copier nil)) (z (cons 1 2) :read-only t))
+(defstruct (bw (:constructor %make-bw))
+  (out (make-array 4 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)) (acc 0))
+(defstruct kw (a (list 1)) (b 2))
+(defun fresh () (list (%make-bw) (make-kw) (make-kw :b 3) (make-pt3)))
+(defun use-pt (a) (let ((p (make-pt a)) (q (make-pt3 :x 1)))
+  (incf (pt-x p)) (push a (pt-tag p)) (setf (aref (pt-vec p) 1) (pt3-z q))
+  (values (pt-p q) (copy-pt p) (pt-y p))))
+(declaim (inline twice))
+(defun twice (x) (* 2 x))
+(defun calls (x &optional (o 1) &rest r &key (k +k+) &allow-other-keys)
+  (list (twice x) o r k (funcall #'twice o) (apply #'+ x r)))
+(defun places (h l v)
+  (setf (gethash :a h) 1) (incf (gethash :b h 0)) (push 1 (getf l :p)) (pop (cdr l))
+  (rotatef (svref v 0) (svref v 1)) (shiftf (car l) 2) (decf *v* 3) l)
+(defun loops (l)
+  (loop for x in l for i from 0 when (oddp x) collect (* x i) into odd
+        else sum x into even finally (return (values odd even)))
+  (loop for (a . b) on l by #'cddr maximize a)
+  (loop for k being the hash-keys of (make-hash-table) using (hash-value v) count v)
+  (dotimes (i 3) (dolist (x l) (when (eql x i) (return)))) (do ((i 0 (1+ i))) ((> i 2) i)))
+(defun control (f)
+  (handler-case (funcall f) (type-error (e) (list :te e)) (error () :err) (:no-error (v) v))
+  (handler-bind ((warning #'muffle-warning)) (warn \"w\"))
+  (restart-case (funcall f) (use (v) v))
+  (catch :t (unwind-protect (throw :t 1) (setq *v* 2)))
+  (block b (tagbody top (when (> *v* 9) (return-from b *v*)) (incf *v*) (go top))))
+(defun binds (l)
+  (multiple-value-bind (q r) (floor 7 2) (destructuring-bind (a &optional (b 2) &key c) l
+    (let ((*v* q)) (flet ((f (x) (+ x r))) (labels ((g (n) (if (< n 1) 0 (g (1- n)))))
+      (list a b c (f *v*) (g 3) (lambda () (setq r a)))))))))
+(defun dispatch (x)
+  (list (case x (1 :one) ((2 3) :few) (t :many)) (typecase x (fixnum :f) (string :s) (t :o))
+        (ecase x (1 1) (2 2)) (cond ((consp x) (car x)) (t x)) (and x (or x 1)) (when x (unless x 1))))
+(defun data (s)
+  (list (format nil \"~a-~d~%\" s 1) (with-output-to-string (o) (write-string s o))
+        (concatenate 'string s \"x\") (char s 0) (coerce 1/3 'double-float) (* 1.5 2) (expt 2 70)
+        (map 'vector #'1+ '(1 2)) (sort (list 3 1 2) #'<) (assoc :a '((:a . 1))) #(1 2) \"lit\" #\\a))
+(defgeneric area (s) (:method ((s pt)) (pt-x s)))
+(defclass shape () ((n :initarg :n :accessor shape-n :initform (list 1))))
+(defclass sq (shape) ((side :initarg :side :reader side)))
+(defmethod area ((s sq)) (* (side s) (call-next-method)))
+(defmethod area :around ((s shape)) (or (call-next-method) 0))
+(defun clos (s) (with-slots (n) s (setf (shape-n s) (list n)) (make-instance 'sq :side 2 :n 1)))
+(define-condition probe-error (error) ((what :initarg :what :reader probe-what)))
+(defmacro with-v ((var) &body b) `(let ((,var *v*)) ,@b))
+(defun uses-macro () (with-v (q) (signal 'probe-error :what q)))
+")
+
+(defvar *pea-codegen-fingerprint* nil)
+
+(defun %pea-codegen-cache-file ()
+  "Where this build's fingerprint is kept between runs, or NIL: named by the
+   FASL cache's build key, a hash of the compiler's source and the build's
+   configuration -- what can change the fingerprint (the class carries the
+   fingerprint itself, never this key).  The probe is 1.7 G instructions on
+   hosted arm32: more than loading a small library's layer."
+  (ignore-errors
+   (let ((key (%pea-int-call "%FASL-BUILD-KEY")))
+     (and (stringp key) (> (length key) 0)
+          (concatenate 'string (pea-cache-directory) "codegen/" key)))))
+
+(defun %pea-codegen-fingerprint ()
+  "The hash of this image's portable-shape compile of the probe: computed once
+   per build (kept in the pea cache directory where there is one, else once
+   per process), in a fresh package, deleted after."
+  (or *pea-codegen-fingerprint*
+      (setq *pea-codegen-fingerprint*
+            (let ((file (%pea-codegen-cache-file)))
+              (or (and file
+                       (ignore-errors
+                        (with-open-file (s file :if-does-not-exist nil)
+                          (and s (let ((l (read-line s nil nil)))
+                                   (and l (> (length l) 0) l))))))
+                  (let ((fp (%pea-codegen-fingerprint-1)))
+                    (when (and file (not (equal fp "none")))
+                      (ignore-errors
+                       (ensure-directories-exist file)
+                       (with-open-file (s file :direction :output :if-exists :supersede)
+                         (write-line fp s))))
+                    fp))))))
+
+(defun %pea-codegen-fingerprint-1 ()
+  (let ((capture (%pea-int "*FASL-CAPTURE*"))
+        (shape (%pea-int "*MVM-PORTABLE-SHAPE*"))
+        (text (%pea-codegen-probe-text))
+        (cell (list nil)))
+    (if (not (and capture shape))
+        "none"
+        (progn
+          (when (find-package "%PEA-CODEGEN-PROBE")
+            (delete-package "%PEA-CODEGEN-PROBE"))
+          (make-package "%PEA-CODEGEN-PROBE" :use '("COMMON-LISP"))
+          (unwind-protect
+               (let ((*gensym-counter* 1))
+                 (setf (symbol-value capture) cell)
+                 (progv (list shape) (list t)
+                   (handler-bind ((warning #'muffle-warning))
+                     (%pea-eval-source text "pea-codegen-probe"))))
+            (setf (symbol-value capture) nil)
+            (delete-package "%PEA-CODEGEN-PROBE"))
+          ;; not recorded (MODUS_FASL=0): "none" matches no layer, so they read source
+          (let ((rec (car (car cell))))
+            (if (null rec)
+                "none"
+                ;; the image's own hash (a runtime loop here is
+                ;; interpreted: 70 KB of it cost most of a second)
+                (%pea-int-call "%FASL-HASH-STRING"
+                               (map 'string #'code-char
+                                    (%pea-int-call "%FASL-ENCODE" (cdr rec))))))))))
+
+(defun %pea-feature-names ()
+  (sort (mapcar (lambda (f) (if (symbolp f) (symbol-name f) (princ-to-string f))) *features*)
+        #'string<))
+
+(defun %pea-read-time-dependent-p (text)
+  (or (search "#+" text) (search "#-" text) (search "#." text)))
+
+(defun %pea-class-tag (class)
+  "A short, readable layer root for CLASS: word size, byte order, float,
+   W32, and a hash of the whole class."
+  (format nil "mvm/~d~a~a~a-~a/"
+          (or (getf class :fixnum-bits) 0)
+          (case (getf class :big-endian) (1 "be") (0 "le") (t ""))
+          (if (eql (getf class :soft-float) 1) "-sf" "")
+          (if (eql (getf class :w32) 1) "-w32" "")
+          (subseq (let ((st (%pea-hash-state)))
+                    (%pea-hash-hex (%pea-hash-update st (%pea-octets-of-string
+                                                         (with-output-to-string (o) (%pea-print class o))))))
+                  0 8)))
+
+(defun %pea-mvm-accept (layer)
+  (let ((here (pea-image-class (eq (getf (getf layer :class) :shape) :portable))))
+    (and here (equal (getf layer :class) here)
+         (%pea-built-against-holds-p (getf layer :built-against)))))
+
+(defun %pea-slurp-text (path)
+  (%pea-int-call "%IT-SLURP-TEXT" path))
+
+(defun %pea-eval-source (text tag)
+  "Load TEXT the way the ASDF interface loads a component file, read errors
+   included."
+  (let ((before (%pea-int-call "%IT-READ-ERRORS")))
+    (%pea-int-call "%IT-EVAL-SOURCE" text tag)
+    (unless (= before (%pea-int-call "%IT-READ-ERRORS"))
+      (error "pea: a form in ~a could not be read (the reader error is printed above)" tag))))
+
+(defun %pea-conditionals-hold-p (log)
+  "Would reading the file here make the same #+ / #- choices and #. values
+   LOG (a file's *READ-CONDITIONAL-LOG*, in reading order) records?  A #.
+   that signals here -- a package or function an earlier form of the same
+   file makes -- answers no, and the file is read from source."
+  (let ((featurep (%pea-int "%FEATURE-PRESENT-P")))
+    (dolist (e log t)
+      (unless (handler-case
+                  (ecase (first e)
+                    (:feature (eq (and (funcall featurep (second e)) t) (third e)))
+                    (:eval (equal (let ((*read-eval* t)) (eval (second e))) (third e))))
+                (error () nil))
+        (return nil)))))
+
+(defun %pea-read-time-holds-p (read-time layer)
+  "May a record whose read-time dependence is READ-TIME be used here?  NIL
+   (plain text), a log of its reader conditionals (record 2), or T --
+   read-time dependent and not logged: only where *FEATURES* are the writer's."
+  (cond ((null read-time) t)
+        ((consp read-time) (%pea-conditionals-hold-p read-time))
+        (t (equal (getf layer :features) (%pea-feature-names)))))
+
+(defun %pea-mvm-record (octets path)
+  (let ((rec (%pea-int-call "%FASL-DECODE" octets)))
+    (unless (and (consp rec) (eq (first rec) :pea-mvm) (member (second rec) '(1 2)))
+      (error "pea: ~a: not an mvm record" path))
+    rec))
+
+(defun %pea-mvm-record-hash (octets path)
+  "The text hash of the mvm record OCTETS, decoding only its head -- (:PEA-MVM
+   VERSION HASH ...): the rest names symbols whose packages may not exist yet."
+  (let ((cur (cons octets 0)) (unint (list nil)))
+    (unless (eql (%pea-int-call "%FD-BYTE" cur) 7)
+      (error "pea: ~a: not an mvm record" path))
+    (%pea-int-call "%FD-UINT" cur)
+    (let* ((tag (%pea-int-call "%FASL-DEC" cur unint))
+           (version (%pea-int-call "%FASL-DEC" cur unint))
+           (hash (%pea-int-call "%FASL-DEC" cur unint)))
+      (unless (and (eq tag :pea-mvm) (member version '(1 2)) hash)
+        (error "pea: ~a: not an mvm record" path))
+      hash)))
+
+(defun pea-preload (source)
+  "Read the bytecode layers of SOURCE (a pea path, octets, or a PEA) this image
+   can use into memory, keyed by each file's text: from then on whatever loads
+   a file with that text -- LOAD, ASDF, INSTALL-TARBALL-FROM-BYTES -- replays
+   its record (mvm/fasl.lisp *FASL-SUPPLY-TABLE*), and any other text reads
+   its source.  For a machine with no files to unpack a pea to: a bare board
+   installing a tarball.  Unpacks nothing and loads nothing.  A record is
+   decoded when its file loads, not here: it names symbols of packages the
+   system's own files make.  One whose reader conditionals do not hold here
+   reads its source then.  Returns (:FILES N).  PEA-PRELOAD-CLEAR drops the
+   table (before saving a core)."
+  (let* ((pea (cond ((pea-p source) source)
+                    ((typep source '(vector (unsigned-byte 8))) (pea-from-octets source))
+                    (t (pea-read source))))
+         (tsym (or (%pea-int "*FASL-SUPPLY-TABLE*")
+                   (error "pea: this image cannot replay a preloaded layer")))
+         (n 0))
+    (unless (symbol-value tsym)
+      (setf (symbol-value tsym) (make-hash-table :test 'equal)))
+    (dolist (l (pea-usable-layers pea))
+      (when (equal (getf l :format) "mvm")
+        (dolist (rel (pea-layer-files pea l))
+          (let* ((path (concatenate 'string (getf l :root) rel))
+                 (octets (pea-entry pea path))
+                 (hash (%pea-mvm-record-hash octets path)))
+            (unless (gethash hash (symbol-value tsym))
+              (setf (gethash hash (symbol-value tsym))
+                    (let ((layer l))
+                      (lambda ()
+                        (destructuring-bind (hash entries read-time)
+                            (cddr (%pea-mvm-record octets path))
+                          (declare (ignore hash))
+                          (and (%pea-read-time-holds-p read-time layer) entries))))))
+            (setq n (+ n 1))))))
+    (list :files n)))
+
+(defun pea-preload-clear ()
+  (let ((tsym (%pea-int "*FASL-SUPPLY-TABLE*")))
+    (when tsym (setf (symbol-value tsym) nil))))
+
+(defun %pea-mvm-load (octets path layer)
+  (let* ((rec (%pea-mvm-record octets path))
+         (supplied (%pea-int "*FASL-SUPPLIED*")))
+    ;; READ-TIME: NIL (plain text), a log of its reader conditionals (record
+    ;; 2), or T -- read-time dependent and not logged: only where *FEATURES*
+    ;; are the writer's
+    (destructuring-bind (hash entries read-time) (cddr rec)
+      (unless (%pea-read-time-holds-p read-time layer)
+        (return-from %pea-mvm-load nil))
+      (let ((text (%pea-slurp-text path)))
+        ;; the record is of THIS text, or the loader ignores it and reads source
+        (setf (symbol-value supplied) (cons hash entries))
+        (unwind-protect (%pea-eval-source text path)
+          (setf (symbol-value supplied) nil))
+        t))))
+
+(pea-define-format "mvm" :rank 10 :accept '%pea-mvm-accept :load '%pea-mvm-load)
+
+(defun pea-mvm-layer (root systems &key (portable t) depends-on)
+  "Load SYSTEMS (fresh: not yet loaded in this image) from the library at
+   ROOT, capturing each component file's record, and return the bytecode
+   layer for this image's class, as PEA-BUILD's :LAYERS takes it.  Run it in
+   an image of the class the layer is for.  PORTABLE (the default): compile
+   in the portable shape, whose class holds on any FPU and byte order -- one
+   layer for every 32-bit image; NIL: this image's own shape.  DEPENDS-ON:
+   the peas SYSTEMS need, installed here (PEA-INSTALLED): the layer is built
+   against their sources, and against this image's compiler."
+  (let* ((rootd (%pea-dirstring (namestring (truename root))))
+         (class (or (pea-image-class portable) (error "pea-mvm-layer: not a modus image")))
+         (against (pea-built-against depends-on))
+         (capture (%pea-int "*FASL-CAPTURE*"))
+         (shape (or (%pea-int "*MVM-PORTABLE-SHAPE*")
+                    (error "pea-mvm-layer: this image has no portable shape")))
+         (rlog (%pea-int "*READ-CONDITIONAL-LOG*"))
+         (hook (%pea-asdf-symbol "*%FILE-LOADER*"))
+         (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
+         (files nil) (sensitive nil)
+         (saved (symbol-value hook)))
+    (setf (symbol-value reg) (cons rootd (symbol-value reg)))
+    (setf (symbol-value hook)
+          (lambda (path)
+            (let ((rel (%pea-relative path rootd)))
+              (when rel
+                (let* ((text (%pea-slurp-text path))
+                       (hash (%pea-int-call "%FASL-HASH-STRING" text))
+                       (cell (list nil))
+                       (lcell (list nil)))
+                  (setf (symbol-value capture) cell)
+                  (unwind-protect (progv (if rlog (list shape rlog) (list shape))
+                                         (list (and portable t) lcell)
+                                    (%pea-eval-source text path))
+                    (setf (symbol-value capture) nil))
+                  (let* ((rec (assoc hash (car cell) :test #'equal))
+                         (logged (and rlog (reverse (car lcell))))
+                         ;; the log, when it encodes; else T: features must match
+                         (rtd (cond (logged
+                                     (if (ignore-errors (%pea-int-call "%FASL-ENCODE" logged)) logged t))
+                                    ((and (not rlog) (%pea-read-time-dependent-p text)) t))))
+                    (unless rec (error "pea-mvm-layer: ~a was not recorded (is the FASL cache off?)" rel))
+                    (when (eq rtd t) (setq sensitive t))
+                    (push (cons rel (%pea-int-call "%FASL-ENCODE"
+                                                   (list :pea-mvm 2 hash (cdr rec) rtd)))
+                          files))
+                  t)))))
+    (unwind-protect
+         (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
+      (setf (symbol-value hook) saved))
+    (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class
+                        :built-against against)
+                  (and sensitive (list :features (%pea-feature-names))))
+          (nreverse files))))
+
+;;; ------------------------------------------------------------------
+;;; DEPENDENCIES.  A pea names the peas it needs (:DEPENDS-ON) and has a
+;;; :SOURCE-ID, the hash of its source layer.  A compiled layer is BUILT
+;;; AGAINST the exact sources of everything it was compiled with -- its
+;;; dependencies, theirs, and "modus", this image's compiler
+;;; (%PEA-CODEGEN-FINGERPRINT) -- because its code holds their macros' and
+;;; inline functions' expansions and their structs' layouts, not calls to
+;;; them.  It is used only where every one of those is installed at that
+;;; version; anywhere else the pea reads its own source, which is right
+;;; against whatever its dependencies are now.  PEA-INSTALLED is what this
+;;; image has installed through peas (PEA-LOAD, PEA-INSTALL-IN-MEMORY, a
+;;; pod); a library installed any other way is unknown, and a layer built
+;;; against it is declined.
+;;; ------------------------------------------------------------------
+
+(defvar *pea-installed* nil "Name -> (:source-id S :depends-on NAMES), what peas installed here.")
+
+(defun pea-installed (name)
+  "(:SOURCE-ID S :DEPENDS-ON NAMES) of the pea NAME installed here, or NIL."
+  (and *pea-installed* (gethash name *pea-installed*)))
+
+(defun pea-register (pea)
+  "Record that PEA's systems are installed here, at its source."
+  (unless *pea-installed* (setq *pea-installed* (make-hash-table :test 'equal)))
+  (setf (gethash (pea-name pea) *pea-installed*)
+        (list :source-id (pea-source-id pea) :depends-on (pea-depends-on pea))))
+
+(defun %pea-version-here (name)
+  (if (string= name "modus")
+      (%pea-codegen-fingerprint)
+      (getf (pea-installed name) :source-id)))
+
+(defun pea-built-against (depends-on)
+  "((NAME VERSION) ...), sorted: \"modus\" and every pea DEPENDS-ON reaches,
+   at the versions installed here.  Signals when one is not installed through
+   a pea: a layer cannot name what it was built against."
+  (let ((seen nil))
+    (labels ((walk (n)
+               (unless (member n seen :test #'string=)
+                 (push n seen)
+                 (let ((i (pea-installed n)))
+                   (unless (and i (getf i :source-id))
+                     (error "pea: ~a is not installed through a pea, so a layer cannot be built against it" n))
+                   (mapc #'walk (getf i :depends-on))))))
+      (mapc #'walk depends-on))
+    (sort (cons (list "modus" (%pea-codegen-fingerprint))
+                (mapcar (lambda (n) (list n (getf (pea-installed n) :source-id))) seen))
+          #'string< :key #'car)))
+
+(defun %pea-built-against-holds-p (against)
+  "Is everything AGAINST names installed here at that version?  A layer that
+   names nothing -- not even \"modus\" -- predates dependencies: declined."
+  (and (consp against)
+       (assoc "modus" against :test #'equal)
+       (every (lambda (e) (and (consp e) (stringp (car e))
+                               (equal (%pea-version-here (car e)) (second e))))
+              against)))
+
+;;; ------------------------------------------------------------------
+;;; INSTALLING IN MEMORY: for a machine with no files to unpack a pea to (a
+;;; bare board).  The usable layers are preloaded (PEA-PRELOAD) and the source
+;;; layer goes through the image's own tarball installer, which reads each
+;;; file from memory -- and replays it when a layer carries it.
+;;; ------------------------------------------------------------------
+
+(defun %pea-tar (files)
+  "A plain ustar archive of FILES ((path . octets) ...)."
+  (let* ((size (+ 1024 (let ((n 0))
+                         (dolist (f files n)
+                           (setq n (+ n 512 (* 512 (ceiling (length (cdr f)) 512))))))))
+         (out (make-array size :element-type '(unsigned-byte 8) :initial-element 0))
+         (p 0))
+    (flet ((field (off str)
+             (let ((o (%pea-octets-of-string str)))
+               (replace out o :start1 (+ p off))))
+           (octal (off width n)
+             (let ((s (format nil "~v,'0o" (- width 1) n)))
+               (replace out (%pea-octets-of-string s) :start1 (+ p off)))))
+      (dolist (f files)
+        (let ((name (car f)) (data (cdr f)))
+          (when (> (length (%pea-octets-of-string name)) 99)
+            (error "pea: tar name too long: ~a" name))
+          (field 0 name)
+          (octal 100 8 #o644) (octal 108 8 0) (octal 116 8 0)
+          (octal 124 12 (length data)) (octal 136 12 0)
+          (dotimes (k 8) (setf (aref out (+ p 148 k)) 32))
+          (setf (aref out (+ p 156)) (char-code #\0))
+          (field 257 "ustar") (field 263 "00")
+          (let ((sum 0))
+            (dotimes (k 512) (setq sum (+ sum (aref out (+ p k)))))
+            (octal 148 7 sum))
+          (setq p (+ p 512))
+          (replace out data :start1 p)
+          (setq p (+ p (* 512 (ceiling (length data) 512)))))))
+    out))
+
+(defun pea-install-in-memory (source &key systems)
+  "Install SOURCE (octets or a PEA) with no files: preload its layers this
+   image can use (each against the dependencies installed here now), then
+   install its systems from its source layer through
+   INSTALL-TARBALL-FROM-BYTES, which replays every file a layer carries.
+   Its dependencies must be installed first (a pod orders them).  SYSTEMS:
+   which, else its :DEFAULT.  Returns (:NAME N :LAYER-FILES K)."
+  (let* ((pea (if (pea-p source) source (pea-from-octets source)))
+         (name (pea-name pea))
+         (pre (pea-preload pea))
+         (files nil))
+    (dolist (e (pea-entries pea))
+      (when (%pea-prefix-p "source/" (car e))
+        (push (cons (concatenate 'string name "/" (subseq (car e) 7)) (cdr e)) files)))
+    (let ((tar (%pea-tar (nreverse files))))
+      (dolist (s (or systems (getf (pea-manifest pea) :default)))
+        (%pea-int-call "INSTALL-TARBALL-FROM-BYTES" tar s)))
+    (pea-register pea)
+    (list :name name :layer-files (getf pre :files))))
+
+;;; ------------------------------------------------------------------
+;;; A POD: peas that go together -- a desk and every library it is made of --
+;;; in one container (the pea container, entries stored: the peas inside are
+;;; compressed already).  Its manifest names each member, its :ID, :SOURCE-ID
+;;; and :DEPENDS-ON, and the :ROOTS whose systems make the pod's thing:
+;;;
+;;;   (:pod 1 :name "t420-desk" :roots ("t420-desk")
+;;;    :members ((:name "cram" :id "..." :source-id "..." :depends-on ()) ...))
+;;;
+;;; with member M at entry "peas/M.pea".  Members are installed dependencies
+;;; first, in the manifest's order where it leaves a choice.  A member is a
+;;; whole pea: it can be fetched, cached and replaced alone, and a host that
+;;; has it at that :SOURCE-ID already need not install it again.
+;;; ------------------------------------------------------------------
+
+(defun pod-build (&key name members roots)
+  "The octets of a pod.  MEMBERS: pea octets; ROOTS: member names (default:
+   the last member)."
+  (let ((ms nil) (entries nil))
+    (dolist (o members)
+      (let ((p (pea-from-octets o)))
+        (push (list :name (pea-name p) :id (pea-id p) :source-id (pea-source-id p)
+                    :depends-on (pea-depends-on p))
+              ms)
+        (push (cons (concatenate 'string "peas/" (pea-name p) ".pea") o) entries)))
+    (setq ms (nreverse ms))
+    (pea-encode (cons (cons "manifest"
+                            (%pea-octets-of-string
+                             (%pea-manifest-text
+                              (list :pod 1 :name name
+                                    :roots (or roots (list (getf (car (last ms)) :name)))
+                                    :members ms))))
+                      entries)
+                :compress nil)))
+
+(defstruct (pod (:constructor %make-pod)) manifest table)
+
+(defun pod-from-octets (octets)
+  (let ((table (make-hash-table :test 'equal)))
+    (dolist (e (pea-decode octets)) (setf (gethash (car e) table) (cdr e)))
+    (let* ((text (%pea-string-of-octets (or (gethash "manifest" table) (error "pod: no manifest"))))
+           (m (let ((*package* (find-package "KEYWORD")) (*read-eval* nil) (*read-base* 10))
+                (read-from-string text))))
+      (unless (and (consp m) (eq (first m) :pod) (eql (getf m :pod) 1))
+        (error "pod: not a pod manifest"))
+      (%pea-check-manifest-datum m)
+      (%make-pod :manifest m :table table))))
+
+(defun pod-read (path) (pod-from-octets (%pea-read-file path)))
+
+(defun pod-members (pod)
+  "The member plists, each after every member it depends on."
+  (let* ((ms (getf (pod-manifest pod) :members)) (done nil) (out nil))
+    (labels ((visit (m stack)
+               (let ((n (getf m :name)))
+                 (unless (member n done :test #'string=)
+                   (when (member n stack :test #'string=)
+                     (error "pod: a dependency cycle through ~a" n))
+                   (dolist (d (getf m :depends-on))
+                     (let ((dm (find d ms :key (lambda (x) (getf x :name)) :test #'string=)))
+                       (if dm
+                           (visit dm (cons n stack))
+                           (unless (pea-installed d)
+                             (error "pod: ~a needs ~a, which is neither in the pod nor installed" n d)))))
+                   (push n done)
+                   (push m out)))))
+      (dolist (m ms) (visit m nil)))
+    (nreverse out)))
+
+(defun pod-member-pea (pod name &key (verify t))
+  (let ((pea (pea-from-octets (or (gethash (concatenate 'string "peas/" name ".pea") (pod-table pod))
+                                  (error "pod: no member ~a" name))
+                              :verify verify))
+        (m (find name (getf (pod-manifest pod) :members) :key (lambda (x) (getf x :name)) :test #'equal)))
+    (unless (and m (equal (getf m :id) (pea-id pea)))
+      (error "pod: member ~a is not the pea the pod lists" name))
+    pea))
+
+(defun pod-install-in-memory (source &key sha256)
+  "Install every member of SOURCE (a pod's octets or a POD) with no files,
+   dependencies first; a member already installed at its :SOURCE-ID is
+   skipped.  SHA256: the hex SHA-256 SOURCE's octets must have -- from
+   somewhere this image trusts (its builder): then every member is vouched
+   for (*PEA-VOUCHED*), its compiled layers used unsigned.  Returns one
+   (:NAME N :LAYER-FILES K) per member installed."
+  (when sha256
+    (unless (and (typep source '(vector (unsigned-byte 8)))
+                 (string= (string-downcase sha256) (%pea-hex (pea-sha256 source))))
+      (error "pod: its octets are not the ones vouched for (SHA-256 ~a)" sha256)))
+  (let ((pod (if (pod-p source) source (pod-from-octets source))) (acc nil))
+    (when sha256
+      (dolist (m (getf (pod-manifest pod) :members)) (pea-vouch (getf m :id))))
+    (dolist (m (pod-members pod) (nreverse acc))
+      (unless (equal (getf (pea-installed (getf m :name)) :source-id) (getf m :source-id))
+        ;; a vouched pod's bytes are checked whole: its members need not be hashed again
+        (push (pea-install-in-memory (pod-member-pea pod (getf m :name) :verify (not sha256))) acc)))))
+
+(defun pod-load (source &key (cache (pea-cache-directory)))
+  "Load every member of SOURCE (a pod path, octets or a POD) through
+   PEA-LOAD, dependencies first, skipping one installed at its :SOURCE-ID."
+  (let ((pod (cond ((pod-p source) source)
+                   ((typep source '(vector (unsigned-byte 8))) (pod-from-octets source))
+                   (t (pod-read source))))
+        (acc nil))
+    (dolist (m (pod-members pod) (nreverse acc))
+      (unless (equal (getf (pea-installed (getf m :name)) :source-id) (getf m :source-id))
+        (pea-load (pod-member-pea pod (getf m :name)) :cache cache)
+        (push (getf m :name) acc)))))

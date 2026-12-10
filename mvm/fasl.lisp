@@ -84,6 +84,52 @@
     (format nil "~4,'0x~4,'0x~4,'0x~4,'0x~x" ah al bh bl n)))
 
 ;;; ------------------------------------------------------------------
+;;; LZ4 block decoding, for compressed pea entries (lib/pea.lisp has the
+;;; format and the encoder).  Here, not in lib/pea.lisp, so it is image code:
+;;; a runtime DEFUN stays bytecode, and decoding a layer that way cost ~60x
+;;; the load it was saving on arm32.
+;;; ------------------------------------------------------------------
+
+(defun %lz4-block-decode (in start end raw-length)
+  "The RAW-LENGTH octets IN[START, END) encodes as one LZ4 block.  Signals on
+   a corrupt block."
+  (let ((out (make-array raw-length :element-type '(unsigned-byte 8)))
+        (p start) (o 0) (token 0) (lits 0) (len 0) (off 0) (from 0) (b 0))
+    (loop
+      (when (>= p end) (error "pea: LZ data truncated"))
+      (setq token (aref in p) p (+ p 1) lits (ash token -4))
+      (when (= lits 15)
+        (loop
+          (when (>= p end) (error "pea: LZ data truncated"))
+          (setq b (aref in p) p (+ p 1) lits (+ lits b))
+          (unless (= b 255) (return))))
+      (when (or (> (+ p lits) end) (> (+ o lits) raw-length))
+        (error "pea: LZ literals overrun"))
+      (replace out in :start1 o :start2 p :end2 (+ p lits))
+      (setq p (+ p lits) o (+ o lits))
+      (when (>= p end)
+        (unless (= o raw-length) (error "pea: LZ data is ~d octets, not ~d" o raw-length))
+        (return out))
+      (when (> (+ p 2) end) (error "pea: LZ data truncated"))
+      (setq off (+ (aref in p) (ash (aref in (+ p 1)) 8)) p (+ p 2)
+            len (+ 4 (logand token 15)) from (- o off))
+      (when (= (logand token 15) 15)
+        (loop
+          (when (>= p end) (error "pea: LZ data truncated"))
+          (setq b (aref in p) p (+ p 1) len (+ len b))
+          (unless (= b 255) (return))))
+      (when (or (= off 0) (< from 0) (> (+ o len) raw-length))
+        (error "pea: LZ match out of range"))
+      (if (>= off len)
+          (replace out out :start1 o :start2 from :end2 (+ from len))
+          ;; overlapping: byte by byte, it reads octets it is making
+          (let ((k 0))
+            (loop (when (>= k len) (return))
+                  (setf (aref out (+ o k)) (aref out (+ from k)))
+                  (setq k (+ k 1)))))
+      (setq o (+ o len)))))
+
+;;; ------------------------------------------------------------------
 ;;; A growable byte buffer: (vector . fill).
 ;;; ------------------------------------------------------------------
 
@@ -759,10 +805,149 @@
 
 (defun %fasl-open (text)
   "Begin loading TEXT.  NIL when the cache is off (then the caller loads as before)."
+  (%gray-streams-for-text text)
   (let ((t0 (get-internal-real-time)))
     (prog1 (%fasl-open-1 text) (%fasl-time :open t0))))
 
+;;; GRAY STREAMS ON DEMAND, BY WHAT A FILE SAYS.  The shim (net/sb-gray-shim.lisp)
+;;; is installed by CL-USER::%ENSURE-GRAY-STREAMS, which the hosted CLI publishes.
+;;; ASDF:LOAD-SYSTEM used to call it before every system, so the first load of
+;;; ANY library paid for the shim's ~90 CLOS definitions: on hosted arm32 that was
+;;; most of json-simple's cached load (1.9 s of its replay under qemu), a library
+;;; that never touches a Gray stream.  A file that defines or uses one names the
+;;; protocol -- a FUNDAMENTAL-* class, the GRAY-STREAMS / SB-GRAY package -- or
+;;; uses a library that did, and that library's load installed it.  So each file
+;;; LOAD and the ASDF loader open is checked here, before its first form: between
+;;; files, as the old LOAD-SYSTEM call was.  Text with none of the words costs a scan.
+(defvar *%gray-checking* nil)
+
+(defun %ci-at-p (text i needle)
+  "Does NEEDLE (lower case) occur in TEXT at I, ignoring case?"
+  (let ((n (length needle)))
+    (and (<= (+ i n) (length text))
+         (let ((k 0))
+           (loop
+             (when (>= k n) (return t))
+             (unless (char= (char-downcase (char text (+ i k))) (char needle k)) (return nil))
+             (setq k (+ k 1)))))))
+
+(defun %text-names-gray-p (text)
+  (let ((n (length text)) (i 0))
+    (loop
+      (when (>= i n) (return nil))
+      (let ((c (char text i)))
+        (when (or (char= c #\f) (char= c #\F) (char= c #\g) (char= c #\G) (char= c #\s) (char= c #\S))
+          (when (or (%ci-at-p text i "fundamental-") (%ci-at-p text i "gray-stream")
+                    (%ci-at-p text i "sb-gray"))
+            (return t))))
+      (setq i (+ i 1)))))
+
+(defun %gray-streams-for-text (text)
+  ;; Not for the image's own surface source: genera-compat DEFINES the
+  ;; GRAY-STREAMS package, and the SB shims name it.  Those load as kernel
+  ;; source (read in MODUS-INT) or as deferred installs (cache suspended).
+  (when (and (stringp text) (not *%gray-checking*) (not *fasl-suspended*)
+             (not (eq *package* (find-package "MODUS-INT"))))
+    (let ((f (find-symbol "%ENSURE-GRAY-STREAMS" "COMMON-LISP-USER")))
+      (when (and f (fboundp f) (%text-names-gray-p text))
+        (setq *%gray-checking* t)
+        (unwind-protect (funcall f) (setq *%gray-checking* nil))))))
+
+;;; ------------------------------------------------------------------
+;;; PORTABLE RECORDS: a file's record carried by a pea (lib/pea.lisp) rather
+;;; than found by key.  The key above names a build; a pea's bytecode layer
+;;; names a CLASS instead -- FASL-PORTABLE-CLASS, every value the compiler
+;;; injects into a compilation (WIDTH-CONSTANTS-SOURCE: fixnum width, tags,
+;;; byte order, soft float, W32, tail calls, the multiple-value slots) plus
+;;; the layout values bytecode inlines (the runtime-data region's delta, the
+;;; dynamic-binding block) and the codegen switches that change bytecode.
+;;; Two images with the same class compile a file to the same bytes: measured
+;;; 2026-12-08, hosted arm32, i386, riscv32 and m68k, and a bare versatilepb
+;;; arm32 board, byte-identical on json-simple and natrium's SHA-256/ChaCha20.
+;;;
+;;; *FASL-SUPPLIED* (TEXT-HASH . ENTRIES): the next %FASL-OPEN of a text with
+;;;   that hash replays ENTRIES, whatever the key and the cache say.
+;;; *FASL-CAPTURE* (LIST NIL): every record made while it is set is pushed onto
+;;;   its CAR as (TEXT-HASH . ENTRIES), and a cached record is not used -- the
+;;;   file is compiled, so what is captured is this image's own compile.
+;;; ------------------------------------------------------------------
+
+(defvar *fasl-supply-table* nil
+  "NIL, or an EQUAL hash table: a file text's %FASL-HASH-STRING -> its record's
+   entries, as *FASL-SUPPLIED* holds them, or a function of no arguments that
+   returns them (or NIL: read the source) the first time that text opens -- a
+   record names symbols of packages its system's own DEFPACKAGE makes, so it
+   cannot be decoded before the files ahead of it have loaded.  Whatever opens a file with that
+   text replays it -- LOAD, ASDF, INSTALL-TARBALL-FROM-BYTES -- so a pea's
+   layer read into memory serves a machine with no files to unpack it to
+   (lib/pea.lisp PEA-PRELOAD).  A file whose text differs reads its source.")
+
+(defvar *fasl-supplied* nil)
+(defvar *fasl-capture* nil)
+
+(defun %fasl-portable-abi ()
+  "The portable record format and the runtime conventions it inlines that the
+   class does not list (the name hash, the opcode set and its encoding, the
+   fixed runtime-data slot map).  Changed BY HAND when one of them changes.
+   2: the portable shape (*MVM-PORTABLE-SHAPE*), and the image's vector / FPU
+   switches in the class."
+  2)
+
+(defun fasl-portable-class (&optional (portable *mvm-portable-shape*))
+  "This image's bytecode class: a pea's bytecode layer runs here only if its
+   class is EQUAL to this.  PORTABLE: the class of code compiled in the
+   portable shape (*MVM-PORTABLE-SHAPE*), which holds on any FPU and byte
+   order, so names neither -- nor the unboxed-float switch it does not use."
+  (flet ((v (thunk) (ignore-errors (funcall thunk)))
+         (b (thunk) (if (ignore-errors (funcall thunk)) 1 0)))
+    (list* :abi (%fasl-portable-abi)
+          :shape (if portable :portable :native)
+          :fixnum-bits (v (lambda () (ct-fixnum-bits)))
+          (append
+           (unless portable
+             (list :big-endian (v (lambda () (ct-target-big-endian)))
+                   :soft-float (v (lambda () (ct-target-soft-float)))
+                   :fpd (b (lambda () (%runtime-has-fpd-p)))))
+           (list
+          ;; packed-vector layouts the compiler emits arms for
+          :vectors (list (b (lambda () (%u32-vectors-p))) (b (lambda () (%f64-vectors-p)))
+                         (b (lambda () (%string32-strings-p))))
+          :w32 (if (v (lambda () (ct-w32-capable-p))) 1 0)
+          :tail-calls (if (v (lambda () (ct-tail-calls-p))) 1 0)
+          :tags (list (v (lambda () (ct-tag-cons))) (v (lambda () (ct-tag-function)))
+                      (v (lambda () (ct-tag-object))) (v (lambda () (ct-tag-immediate)))
+                      (v (lambda () (ct-tag-forward))) (v (lambda () (ct-t-value)))
+                      (v (lambda () (ct-nil-value))))
+          :mv (list (v (lambda () (ct-mv-count-addr))) (v (lambda () (ct-mv-values-addr))))
+          :conv-delta (let ((d (v (lambda () *conv-delta*)))) (if (integerp d) d 0))
+          :main-dynb (v (lambda () (%main-dynb-base)))
+          :safepoints (if (and (boundp (quote *park-safepoints*)) (symbol-value (quote *park-safepoints*))) 1 0)
+          :ir-alloc (if (equal (v (lambda () (%ira-env "MODUS_IR_ALLOC"))) "1") 1 0)
+          :imm-ops (if (v (lambda () (%ir-imm-ops-p))) 1 0))))))
+
 (defun %fasl-open-1 (text)
+  (let ((sup *fasl-supplied*))
+    (when sup
+      (setq *fasl-supplied* nil)
+      (when (and (stringp text) (not *fasl-suspended*) (%mvm-on-main-thread-p)
+                 (not *static-build-p*)
+                 (equal (car sup) (%fasl-hash-string text)))
+        (%fasl-stat 0)
+        (return-from %fasl-open-1 (list :replay (car sup) text 0 nil (cdr sup) t)))))
+  (let ((tbl *fasl-supply-table*))
+    (when (and tbl (stringp text) (not *fasl-suspended*) (%mvm-on-main-thread-p)
+               (not *static-build-p*))
+      (let* ((h (%fasl-hash-string text)) (entries (gethash h tbl)))
+        (when (functionp entries)
+          (setq entries (catch '%fasl-reject (funcall entries)))
+          (unless (consp entries) (setq entries nil))
+          (setf (gethash h tbl) entries))
+        (when entries
+          (%fasl-stat 0)
+          (return-from %fasl-open-1 (list :replay h text 0 nil entries t))))))
+  (when (and *fasl-capture* (stringp text) (%fasl-active-p))
+    (%fasl-stat 1)
+    (return-from %fasl-open-1 (list :record (%fasl-key text) text 0 nil nil t)))
   (let ((mode (%fasl-mode)))
     (when (and (stringp text) (%fasl-active-p))
       (let* ((t0 (get-internal-real-time))
@@ -879,11 +1064,17 @@
             (format *error-output* "~&FASL-VERIFY ~a: ~d same, ~d differ, ~d vs ~d forms~%"
                     (nth 1 fx) same diff (length entries) (length (nth 5 fx)))))
         (dolist (e entries) (if (nth 2 e) (%fasl-stat 2) (%fasl-stat 3)))
+        (when (consp *fasl-capture*)
+          (setf (car *fasl-capture*)
+                (cons (cons (%fasl-hash-string (nth 2 fx)) entries) (car *fasl-capture*))))
+        ;; portable-shape code is for the pea, not this image's cache (its key
+        ;; does not name the shape)
+        (unless *mvm-portable-shape*
         (let* ((t0 (get-internal-real-time))
                (b (prog1 (%fasl-encode (list :modus-fasl 1 (nth 1 fx) entries)) (%fasl-time :close-encode t0)))
                (t1 (get-internal-real-time)))
           (%fasl-put (nth 1 fx) b)
-          (%fasl-time :close-write t1))))
+          (%fasl-time :close-write t1)))))
     (setq *fasl-chain* (%fasl-hash-string (format nil "~a+~a" (or *fasl-chain* "") (nth 1 fx))))))
 
 (defun fasl-stats ()

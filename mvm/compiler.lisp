@@ -5317,7 +5317,24 @@
 (defun ct-half-limb-mask () (let ((c *compile-target*)) (if c (compile-target-half-limb-mask c) +half-limb-mask+)))
 (defun ct-target-big-endian () (let ((c *compile-target*)) (if c (compile-target-big-endian c) +target-big-endian+)))
 (defun ct-target-soft-float () (let ((c *compile-target*)) (if c (compile-target-soft-float c) +target-soft-float+)))
-(defun ct-has-fpd-p () (let ((c *compile-target*)) (if c (compile-target-has-fpd c) *target-has-fpd-p*)))
+(defvar *mvm-portable-shape* nil
+  "T while compiling bytecode for a pea's portable 32-bit layer (lib/pea.lisp
+   PEA-MVM-LAYER).  The code must then mean the same on every image of its class
+   whatever the FPU and the byte order: float arithmetic is the boxed MVM float ops
+   (:FADD ... :FSQRT), never %SF-* calls nor the unboxed FP-register trees, which a
+   soft-float or a 32-bit native tier lacks (each image's interpreter runs them all,
+   soft where it has no FPU); and a promoted :U32 access finds its halves through
+   %TARGET-BIG-ENDIAN-P at run time.  FASL-PORTABLE-CLASS then leaves out
+   :BIG-ENDIAN and :SOFT-FLOAT.")
+(defun %ct-soft-float-p ()
+  "Lower float arithmetic to the %SF-* soft-float calls?"
+  (and (not *mvm-portable-shape*) (eql (ct-target-soft-float) 1)))
+(defun %runtime-eval-fpd-p ()
+  "Runtime compile that may use the unboxed FP-register ops?"
+  (and *mvm-eval-runtime-p* (not *mvm-portable-shape*)))
+(defun ct-has-fpd-p ()
+  (and (not *mvm-portable-shape*)
+       (let ((c *compile-target*)) (if c (compile-target-has-fpd c) *target-has-fpd-p*))))
 
 ;; Runtime-compiled code takes the unboxed double path (fpd-*) because what
 ;; runs it -- the interpreter, the x86-64 / aarch64 JIT -- has those ops.  A
@@ -5325,7 +5342,7 @@
 ;; overrides this to NIL, so runtime float code boxes as its image code does.
 (declaim (overridable %runtime-has-fpd-p))
 (defun %runtime-has-fpd-p () t)
-(defun %runtime-fpd-p () (and *mvm-eval-runtime-p* (%runtime-has-fpd-p)))
+(defun %runtime-fpd-p () (and (%runtime-eval-fpd-p) (%runtime-has-fpd-p)))
 (defun ct-w32-capable-p () (let ((c *compile-target*)) (if c (compile-target-w32-capable c) (eql +target-w32+ 1))))
 (defun ct-tail-calls-p () (let ((c *compile-target*)) (if c (compile-target-tail-calls c) (eql +target-tail-calls+ 1))))
 (defun ct-mv-count-addr () (let ((c *compile-target*)) (if c (compile-target-mv-count-addr c) +mv-count-addr+)))
@@ -7393,6 +7410,19 @@
         (%macro-defs-changed)
         (set-macro-function name expander))
       (mvm-define-macro (normalize-name name) expander)))
+
+(defun %mvm-define-local-macro (name expander)
+  "A MACROLET's binding: installed for the body and removed after it, so not
+   the compile-time registration %FASL-TAINT reports.  Through MVM-DEFINE-MACRO
+   it tainted the form, and every DEFUN with a MACROLET in it stayed source in
+   the FASL record -- json-simple's %P-STRING, %SINK-JSON-STRING and %SINK-FLOAT
+   were 91% of its cached load on arm32, recompiled at every load.  What the
+   body registers still taints: only this install is undone."
+  (let ((taint *fasl-taint*) (who *fasl-taint-who*))
+    (mvm-define-macro name expander)
+    (setq *fasl-taint* taint)
+    (setq *fasl-taint-who* who)
+    nil))
 
 (defun mvm-define-macro (name expander)
   "Register a macro with NAME (string or hash) and EXPANDER function.
@@ -13441,7 +13471,7 @@
                   (expander (build-macrolet-expander
                              mparams mbody (%env-visible-symbol-macros env))))
              (push (cons mname old) saved-macros)
-             (mvm-define-macro mname expander)))
+             (%mvm-define-local-macro mname expander)))
          ;; Compile body -- a MACROLET of a name an enclosing FLET bound
          ;; shadows that local function again, and a global SETF expander.
          (let ((*macrolet-names*
@@ -13694,7 +13724,7 @@
       ;; %FLOAT-ADD / -SUB / -MUL / -DIV: 2-arg, both already IEEE-float
       ;; objects; emit the IR op which the per-arch translator implements
       ;; (SSE2 on x64, FPU on AArch64, soft-float helper on others).
-      ((and (= op-name 504441494) (eql (ct-target-soft-float) 1))  ; %FLOAT-ADD, no FPU
+      ((and (= op-name 504441494) (%ct-soft-float-p))  ; %FLOAT-ADD, no FPU
        (when (arity-ok-p form 2 2 env dest)
          (compile-form (list '%sf-add (cadr form) (caddr form)) env dest)))
       ((= op-name 504441494)  ; %FLOAT-ADD
@@ -13707,7 +13737,7 @@
            (emit-ir :gc-check)
            (emit-ir :fadd dest dest temp)
            (free-temp-reg))))
-      ((and (= op-name 99178435) (eql (ct-target-soft-float) 1))  ; %FLOAT-SUB, no FPU
+      ((and (= op-name 99178435) (%ct-soft-float-p))  ; %FLOAT-SUB, no FPU
        (when (arity-ok-p form 2 2 env dest)
          (compile-form (list '%sf-sub (cadr form) (caddr form)) env dest)))
       ((= op-name 99178435)  ; %FLOAT-SUB
@@ -13720,7 +13750,7 @@
            (emit-ir :gc-check)
            (emit-ir :fsub dest dest temp)
            (free-temp-reg))))
-      ((and (= op-name 241991203) (eql (ct-target-soft-float) 1))  ; %FLOAT-MUL, no FPU
+      ((and (= op-name 241991203) (%ct-soft-float-p))  ; %FLOAT-MUL, no FPU
        (when (arity-ok-p form 2 2 env dest)
          (compile-form (list '%sf-mul (cadr form) (caddr form)) env dest)))
       ((= op-name 241991203)  ; %FLOAT-MUL
@@ -13733,7 +13763,7 @@
            (emit-ir :gc-check)
            (emit-ir :fmul dest dest temp)
            (free-temp-reg))))
-      ((and (= op-name 503197892) (eql (ct-target-soft-float) 1))  ; %FLOAT-DIV, no FPU
+      ((and (= op-name 503197892) (%ct-soft-float-p))  ; %FLOAT-DIV, no FPU
        (when (arity-ok-p form 2 2 env dest)
          (compile-form (list '%sf-div (cadr form) (caddr form)) env dest)))
       ((= op-name 503197892)  ; %FLOAT-DIV
@@ -13747,10 +13777,10 @@
            (emit-ir :fdiv dest dest temp)
            (free-temp-reg))))
       ;; %FLOAT-FROM-INT — tagged integer → fresh float object.
-      ((and (= op-name 345394287) (eql (ct-target-soft-float) 1))  ; %FLOAT-FROM-INT, no FPU
+      ((and (= op-name 345394287) (%ct-soft-float-p))  ; %FLOAT-FROM-INT, no FPU
        (when (arity-ok-p form 1 1 env dest)
          (compile-form (list '%sf-itof (cadr form)) env dest)))
-      ((and (= op-name 458033090) (eql (ct-target-soft-float) 1))  ; %FLOAT-TO-INT, no FPU
+      ((and (= op-name 458033090) (%ct-soft-float-p))  ; %FLOAT-TO-INT, no FPU
        (when (arity-ok-p form 1 1 env dest)
          (compile-form (list '%sf-ftoi (cadr form)) env dest)))
       ((= op-name 345394287)  ; %FLOAT-FROM-INT
@@ -14264,7 +14294,7 @@
       ;; (%EMIT-EXP-DOUBLE-FULL); the runtime defun of the same name where
       ;; there are no double FP ops.
       ((and (= op-name #.(compute-name-hash "%EXP-D"))
-            (or *mvm-eval-runtime-p* (ct-has-fpd-p))
+            (or (%runtime-eval-fpd-p) (ct-has-fpd-p))
             (consp (cdr form)) (null (cddr form))
             (let ((n (%fpd-pure-need (cadr form) env)))
               (and n (<= (+ *fp-reg-counter* (max n 8)) +fp-reg-max+))))
@@ -16312,7 +16342,7 @@
                 (when (and (consp mdef) (consp (cdr mdef)))
                   (let ((mname (normalize-name (car mdef))))
                     (push (cons mname (gethash mname *macro-table*)) saved)
-                    (mvm-define-macro mname (build-macrolet-expander
+                    (%mvm-define-local-macro mname (build-macrolet-expander
                                              (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
               (%mexp-memo-invalidate)
               (collect-setq-vars-in-body (cons 'progn (cddr form)) bound-vars mx))
@@ -19362,7 +19392,7 @@
               ;; EBREAK), and baked image code took this branch there: every
               ;; (make-array n :element-type 'single-float :initial-element x)
               ;; trapped.  They take the boxed route below, as before.
-              ((and (or *mvm-eval-runtime-p* (ct-has-fpd-p))
+              ((and (or (%runtime-eval-fpd-p) (ct-has-fpd-p))
                     (%fp-setq-tree-fits-p val env kind))
                (let ((tf (alloc-fp-reg)))
                  (case kind
@@ -20991,7 +21021,7 @@
                      (when (and (consp mdef) (consp (cdr mdef)))
                        (let ((mname (normalize-name (car mdef))))
                          (push (cons mname (gethash mname *macro-table*)) saved)
-                         (mvm-define-macro mname (build-macrolet-expander
+                         (%mvm-define-local-macro mname (build-macrolet-expander
                                                   (cadr mdef) (%block-wrap-body (car mdef) (cddr mdef)) nil)))))
                    (%mexp-memo-invalidate)
                    `(macrolet ,(cadr form)
@@ -27486,7 +27516,7 @@
    operand single-float (caller-checked)."
   ;; Unboxed tree (part 2b): the whole expression in FP registers, boxed
   ;; ONCE at the end instead of twice per pair.
-  (when (eql (ct-target-soft-float) 1)
+  (when (%ct-soft-float-p)
     ;; no FPU: each pair through the soft-float op, then rounded to single
     (let ((fn (cond ((string= op-name "+") '%sf-add) ((string= op-name "-") '%sf-sub)
                     ((string= op-name "*") '%sf-mul) (t '%sf-div)))
@@ -27729,7 +27759,7 @@
     ;; with the result: x held beside the core's 7.  An over-estimate costs
     ;; real code: ten made (/ 1d0 (+ 1d0 (exp ...))) -- a sigmoid -- not fit
     ;; beside its input, and box everything
-    ((and (%fp-exp-arg form) (or *mvm-eval-runtime-p* (ct-has-fpd-p)))
+    ((and (%fp-exp-arg form) (or (%runtime-eval-fpd-p) (ct-has-fpd-p)))
      (let ((n (%fpd-tree-need (%fp-exp-arg form) env)))
        (and n (max n 8))))
     ;; (LOG d) of a double tree: %EMIT-LOG-DOUBLE.  The kernel tree's peak with
@@ -27945,7 +27975,7 @@
           (dolist (h *fpd-hoisted*) (declare (ignore h)) (free-temp-reg))
           (return-from %compile-double-float-arith nil)))
         (setq *fpd-hoisted* saved)))))
-  (when (eql (ct-target-soft-float) 1)
+  (when (%ct-soft-float-p)
     ;; no FPU: each pair through the soft-float op
     (let ((fn (cond ((string= op-name "+") '%sf-add) ((string= op-name "-") '%sf-sub)
                     ((string= op-name "*") '%sf-mul) (t '%sf-div)))
@@ -28144,7 +28174,7 @@
             ;; 7: what %COMPILE-EXP-SINGLE holds at its peak, result included
             (and n (max n 7))))
          ((%fp-tanh-arg form)
-          (let ((n (and (or *mvm-eval-runtime-p* (ct-has-fpd-p))
+          (let ((n (and (or (%runtime-eval-fpd-p) (ct-has-fpd-p))
                         (%fp-tree-need (%fp-tanh-arg form) env))))
             ;; the second EXP's peak with ep and xd held beside it
             (and n (max n 9))))
@@ -28245,7 +28275,7 @@
   (let ((acc nil))
     (dolist (b bindings (nreverse acc))
       (let ((k (cond ((%fp-tree-need (cadr b) env) :single)
-                     ((and (or *mvm-eval-runtime-p* (ct-has-fpd-p))
+                     ((and (or (%runtime-eval-fpd-p) (ct-has-fpd-p))
                            (%fpd-pure-need (cadr b) env))
                       :double))))
         (unless k (return nil))
@@ -28764,8 +28794,8 @@
   ;; :FP-LANE-STORE, :FP-MOV ... exist on x86-64 and aarch64 only, the
   ;; *TARGET-HAS-FPD-P* set): i386, RISC-V, arm32 would trap on them.  A
   ;; runtime compile there runs in the interpreter, which has them all.
-  (unless (or (eql (ct-target-soft-float) 1)
-              (not (or *mvm-eval-runtime-p* (ct-has-fpd-p))))
+  (unless (or (%ct-soft-float-p)
+              (not (or (%runtime-eval-fpd-p) (ct-has-fpd-p))))
     (let ((need (%fp-tree-need form env)))
       (and need (<= (+ *fp-reg-counter* need) +fp-reg-max+)))))
 
@@ -32556,8 +32586,10 @@
       (let* ((asym (%mvm-gensym "MRA"))
              (hsym (%mvm-gensym "MRH"))
              (be (eql (ct-target-big-endian) 1))
-             (hi-off (if be 0 2))
-             (lo-off (if be 2 0))
+             ;; portable shape: the low half's offset, 0 or 2, at run time
+             (osym (and *mvm-portable-shape* (%mvm-gensym "MRO")))
+             (hi-off (cond (osym (list '- 2 osym)) (be 0) (t 2)))
+             (lo-off (cond (osym osym) (be 2) (t 0)))
              (ca (%conv-addr-form addr-form))
              ;; A COMPILE-TIME ADDRESS GETS LITERAL HALF ADDRESSES.  Through
              ;; the variable, `(+ asym 2)' ran at run time, and every low-block
@@ -32567,15 +32599,16 @@
              ;; (#x10000DB8): 13% of BOYER's instructions on the 32-bit web image.
              ;; (Unrebased only: a literal goes through MEM-REF's region rule
              ;; again, and a rebased one must not be rebased twice.)
-             (k (and (eq ca addr-form) (%conv-const-int ca)))
-             (half (lambda (off) (cond (k (+ k off)) ((zerop off) asym) (t (list '+ asym off))))))
+             (k (and (not osym) (eq ca addr-form) (%conv-const-int ca)))
+             (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off))))))
         (return-from compile-mem-ref
           (compile-form
             ;; The halves address a VARIABLE, which the region rule cannot
             ;; prove: rebase the written address here, once, or a moved
             ;; region's :u32 reads the virtual word (measured: the 68k Mac
             ;; faulted on #x10000DB8 in %GV-SET-C).
-            (list 'let (list (list asym (if k 0 ca)))
+            (list 'let (append (list (list asym (if k 0 ca)))
+                               (and osym (list (list osym '(if (%target-big-endian-p) 2 0)))))
                   (list 'let (list (list hsym (list 'mem-ref (funcall half hi-off) :u16)))
                         (list 'if (list '< hsym (ash 1 (- (ct-fixnum-bits) 17)))
                               (list '+ (list 'ash hsym 16)
@@ -32636,18 +32669,21 @@
          (when (%mem-width-promotes-p width needs-untag)
            (let* ((asym (%mvm-gensym "MEMA")) (vsym (%mvm-gensym "MEMV"))
                   (be (eql (ct-target-big-endian) 1))
-                  (hi-off (if be 0 2))
-                  (lo-off (if be 2 0))
+                  ;; portable shape: the low half's offset at run time, as compile-mem-ref
+                  (osym (and *mvm-portable-shape* (%mvm-gensym "MEMO")))
+                  (hi-off (cond (osym (list '- 2 osym)) (be 0) (t 2)))
+                  (lo-off (cond (osym osym) (be 2) (t 0)))
                   (ca (%conv-addr-form addr-form))
                   ;; literal half addresses for a compile-time address, as
                   ;; compile-mem-ref's split (a run-time `(+ asym 2)' on a
                   ;; low-block word goes to GENERIC-ADD on a 30-bit tower)
-                  (k (and (eq ca addr-form) (%conv-const-int ca)))
-                  (half (lambda (off) (cond (k (+ k off)) ((zerop off) asym) (t (list '+ asym off))))))
+                  (k (and (not osym) (eq ca addr-form) (%conv-const-int ca)))
+                  (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off))))))
              (return-from compile-setf
                (compile-form
                  ;; rebased once, as compile-mem-ref's split does
-                 (list 'let (list (list asym (if k 0 ca)) (list vsym value-form))
+                 (list 'let (append (list (list asym (if k 0 ca)) (list vsym value-form))
+                                    (and osym (list (list osym '(if (%target-big-endian-p) 2 0)))))
                        (list 'setf (list 'mem-ref (funcall half lo-off) :u16)
                              (list 'logand vsym 65535))
                        (list 'setf (list 'mem-ref (funcall half hi-off) :u16)
@@ -35181,7 +35217,7 @@
 (defun compile-f32-load (arr-form idx-form env dest)
   "Compile (%f32-load arr idx) — the lane as a fresh boxed single-float
    (native fcvt; allocates the 4-slot box)."
-  (when (eql (ct-target-soft-float) 1)
+  (when (%ct-soft-float-p)
     (return-from compile-f32-load
       (compile-form (list '%sf-f32-load arr-form idx-form) env dest)))
   (let ((arr-reg (alloc-temp-reg))
@@ -35199,7 +35235,7 @@
 (defun compile-f32-store (arr-form idx-form val-form env dest)
   "Compile (%f32-store arr idx float) — narrow the boxed float's payload to
    single precision and store the lane.  Returns FLOAT."
-  (when (eql (ct-target-soft-float) 1)
+  (when (%ct-soft-float-p)
     (return-from compile-f32-store
       (compile-form (list '%sf-f32-store arr-form idx-form val-form) env dest)))
   (let ((val-reg (alloc-temp-reg)))
@@ -35314,7 +35350,7 @@
   "Compile (%fsqrt float) -- a fresh DOUBLE-float box holding the correctly
    rounded square root of the payload (sqrtsd / fsqrt / fsqrt.d / vsqrt).
    The software Newton in %SQRT-F was ~1.1 us a call."
-  (when (eql (ct-target-soft-float) 1)
+  (when (%ct-soft-float-p)
     (return-from compile-fsqrt (compile-form (list '%sf-sqrt val-form) env dest)))
   (compile-form val-form env dest)
   (emit-ir :gc-check)
@@ -35324,7 +35360,7 @@
   "Compile (%fround32 float) — a fresh single-float box holding the payload
    rounded to single precision (cvtsd2ss / fcvt), replacing the Lisp-side
    %round-to-single that every float result went through."
-  (when (eql (ct-target-soft-float) 1)
+  (when (%ct-soft-float-p)
     (return-from compile-fround32 (compile-form (list '%sf-round32 val-form) env dest)))
   (compile-form val-form env dest)
   (emit-ir :gc-check)
@@ -35645,7 +35681,7 @@
           ;; and a packed single-float vector (#x12) is the boxed lane in place: it was
           ;; %AREF-SLOW's LAST arm, a call and a dozen shape tests a read (24 ns where the
           ;; declared spelling takes 4) -- mill's convolution reads its input that way
-          ,@(when (and *mvm-eval-runtime-p* (not (eql (ct-target-soft-float) 1)))
+          ,@(when (and *mvm-eval-runtime-p* (not (%ct-soft-float-p)))
               `(((eq ,g-st #x12) (%f32-load ,g-arr ,g-idx))))
           ,@rest-arms))
      env dest)))

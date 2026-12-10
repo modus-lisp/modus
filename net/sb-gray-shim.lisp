@@ -4,10 +4,11 @@
 ;;; %SB-GRAY-SOURCE) but NOT evaluated at boot: evaluating it there took every
 ;;; script's startup from ~4.1 s to ~7.7 s and pushed the web image's
 ;;; interpreted boot past the gate's budget.  %ENSURE-GRAY-STREAMS evaluates it
-;;; once; ASDF:LOAD-SYSTEM calls that before loading anything, which is how
-;;; every library that subclasses a FUNDAMENTAL-* class (seal, flexi-streams,
-;;; chunga) arrives.  A program defining a Gray stream without ASDF calls
-;;; (%ENSURE-GRAY-STREAMS) itself.
+;;; once; the first file LOAD or ASDF opens that names the protocol (a
+;;; FUNDAMENTAL-* class, GRAY-STREAMS, SB-GRAY) calls it before its first form
+;;; (mvm/fasl.lisp %GRAY-STREAMS-FOR-TEXT), which is how every library that
+;;; subclasses a FUNDAMENTAL-* class (seal, flexi-streams, chunga) arrives.  Code
+;;; that makes a Gray stream from the REPL or --eval calls (%ENSURE-GRAY-STREAMS).
 
 ;;; ============================================================
 ;;; GRAY STREAMS

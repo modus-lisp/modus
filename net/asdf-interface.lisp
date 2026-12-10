@@ -1297,6 +1297,11 @@
                                            ((pathnamep name) (namestring name))
                                            (t (princ-to-string name)))))))
 
+(defvar asdf::*%file-loader* nil
+  "NIL, or a function of a component file's path that answers T when it has
+   loaded that file itself -- from a compiled layer of a pea (lib/pea.lisp)
+   -- so the source is not read.  NIL from it means: read the source.")
+
 (defun asdf::%load-system-files (sys)
   "Load SYS's components, in dependency order, from its source directory."
   (let* ((form (asdf::%system-form sys))
@@ -1310,6 +1315,8 @@
       (dolist (p (%it-ordered-paths form))
         (let ((full (concatenate 'string sys-dir p ".lisp")))
           (cond
+            ;; a compiled layer of a pea has it (lib/pea.lisp)
+            ((and asdf::*%file-loader* (funcall asdf::*%file-loader* full)))
             ((%it-file-exists-p full)
              ;; Named only under *LOAD-VERBOSE*, as LOAD names a file: SBCL's ASDF says
              ;; nothing by default, and a command whose systems load on first use
@@ -1705,9 +1712,9 @@
    KEYS (:force, :verbose, …) are accepted for signature compatibility and
    ignored; see KNOWN DEGENERACIES."
   (declare (ignore keys))
-  ;; Gray streams are installed on first use (net/sb-gray-shim.lisp): a
-  ;; library that subclasses FUNDAMENTAL-* arrives through here.
-  (when (fboundp '%ensure-gray-streams) (%ensure-gray-streams))
+  ;; Gray streams are installed on first use (net/sb-gray-shim.lisp), by the
+  ;; first file that names them (mvm/fasl.lisp %GRAY-STREAMS-FOR-TEXT), not
+  ;; before every system: most libraries never touch one.
   (setq name (asdf::%system-alias name))
   (let* ((sys (asdf::find-system name t))
          (n (asdf::component-name sys)))

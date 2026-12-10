@@ -2972,11 +2972,16 @@
               ;; is 15 rather than 14 when the per-thread window is on.  Get
               ;; this wrong and SETJMP records a resume point one byte off.
               ;; Windows: the store is the TLS-slot sequence (X64-TLS-INSN-LENGTH).
+              ;; BARE METAL COUNTS IT TOO: a MODUS_X64_THREADS image has the
+              ;; window, and a fixed 26 there resumed every longjmp inside the
+              ;; movabs's last byte -- `00 41 5B' decodes as a stray byte store
+              ;; that swallows POP R11, so the stack came back one word off and
+              ;; the arguments a call had pushed before the CATCH were garbage:
+              ;; (list a (catch 'x (throw 'x 7))) => (#<FUNCTION> 7).
               (emit-bytes buf #x48 #x8D #x05
-                          (if *x64-linux-mode*
-                              (+ (x64-tls-insn-length '(#x48 #x89 #x41 #x10)) 10)
-                              #x1A)
-                          #x00 #x00 #x00)            ; lea rax, [rip+14/15/26]
+                          (+ (x64-tls-insn-length '(#x48 #x89 #x41 #x10))
+                             (if *x64-linux-mode* 10 (+ 12 10)))
+                          #x00 #x00 #x00)            ; lea rax, [rip+14/15/26/27]
               ;; mov [rcx+16], rax  — save return IP
               (emit-tls-prefix buf) (emit-bytes buf #x48 #x89 #x41 #x10)
               (if *x64-linux-mode*

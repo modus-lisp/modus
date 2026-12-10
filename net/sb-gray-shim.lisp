@@ -278,7 +278,10 @@
 (unless (and (boundp '*%gray-orig-write*) *%gray-orig-write*)
   (setq *%gray-orig-write* (symbol-function 'write)))
 (defun write (object &rest keys)
-  (let ((stream (getf keys :stream)))
+  ;; An odd keyword list is the original's to refuse, with the PROGRAM-ERROR
+  ;; CLHS 3.5.1.6 asks for: GETF signalled "odd-length plist" (WRITE.ERROR.2
+  ;; failed whenever a file that loaded this shim had run first).
+  (let ((stream (and (evenp (length keys)) (getf keys :stream))))
     (if (%gray-p stream)
         (let ((k (copy-list keys)))
           (remf k :stream)

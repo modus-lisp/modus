@@ -22,6 +22,12 @@
   (check "native: string-stream" (typep (make-string-input-stream "x") 'string-stream) t)
   (check "native: broadcast-stream" (typep (make-broadcast-stream) 'broadcast-stream) t)
   (check "native: file-stream" (with-open-file (f (or *load-truename* *load-pathname*)) (typep f 'file-stream)) t))
+;; The shim replaces WRITE; a bad keyword list is still CLHS 3.5.1.6's PROGRAM-ERROR, not
+;; GETF's "odd-length plist" (ANSI WRITE.ERROR.2, once a file had installed the shim).
+(flet ((err-type (f) (handler-case (progn (funcall f) :no-error)
+                       (program-error () 'program-error) (error (e) (type-of e)))))
+  (check "write: odd keyword list" (err-type (lambda () (write 1 :stream))) 'program-error)
+  (check "write: unknown keyword" (err-type (lambda () (write 1 :foo 2))) 'program-error))
 (format t "~&gray-stream-types: ~d passed, ~d failed~%" *pass* *fail*)
 (finish-output)
 (sb-ext:exit :code (if (zerop *fail*) 0 1))

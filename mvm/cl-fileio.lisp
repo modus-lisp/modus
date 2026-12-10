@@ -841,7 +841,7 @@
 (defun close (stream &rest args)
   "Close a stream. For file streams, closes the fd; for all other stream
    types, records the stream as closed so open-stream-p reports nil."
-  (declare (ignore args))
+  (%check-key-args args '(:abort))
   (when (streamp stream)
     (let ((ty (%stream-type stream)))
       (cond
@@ -2230,6 +2230,7 @@
   "Build a pathname from components.  Recognizes :host :device :directory
    :name :type :version :defaults :case keys.  Defaults come from
    :defaults if supplied (or nil for missing keys)."
+  (%check-key-args args '(:host :device :directory :name :type :version :defaults :case))
   (let ((host nil) (host-p nil)
         (device nil) (device-p nil)
         (directory nil) (directory-p nil)
@@ -2510,8 +2511,9 @@
   "Translate SOURCE matching FROM-WILD using TO-WILD as template.
    Approximation: if SOURCE matches FROM-WILD, return TO-WILD with
    wild parts of TO-WILD literally; full ANSI translation requires
-   reconstruction of wild captures which we don't track."
-  (declare (ignore args))
+   reconstruction of wild captures which we don't track.  No
+   implementation-defined keywords: ARGS takes only :ALLOW-OTHER-KEYS."
+  (%check-key-args args nil)
   (if (pathname-match-p source from-wild)
       to-wild
       source))
@@ -2932,7 +2934,9 @@
 
 ;;; --- ensure-directories-exist ---
 (defun ensure-directories-exist (pathspec &rest args)
-  "Ensure all directories in path exist. Returns (values pathspec created-p)."
+  "Ensure all directories in path exist. Returns (values pathspec created-p).
+   :VERBOSE is accepted and ignored; :MODE too (SBCL's extension)."
+  (%check-key-args args '(:verbose :mode))
   ;; a wild directory names nothing to create (CLHS: FILE-ERROR)
   (when (wild-pathname-p pathspec :directory)
     (error 'file-error :pathname pathspec))
@@ -3183,8 +3187,9 @@
    PATHNAMES of every match, expanding each wild component against the
    real filesystem -- "**" across any depth of subdirectories -- with a
    subdirectory in directory form.  Directory-only matches are requested
-   by a trailing slash."
-  (declare (ignore args))
+   by a trailing slash.  :RESOLVE-SYMLINKS (SBCL's extension) is accepted
+   and ignored."
+  (%check-key-args args '(:resolve-symlinks))
   (when (and (%lp-hosts-p) (not (streamp x)) (%lp-designator x))
     (setq x (translate-logical-pathname x)))
   ;; :UP or :BACK right after :ABSOLUTE or :WILD-INFERIORS names no directory:

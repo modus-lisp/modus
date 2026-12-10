@@ -2299,6 +2299,7 @@
   ;; Skip the two positional optionals (host, default-pathname); the rest
   ;; are keyword/value pairs.
   (let ((kw (cddr args)))
+    (%check-key-args kw '(:start :end :junk-allowed))
     (loop
       (when (null kw) (return nil))
       (let ((key (car kw)))
@@ -2312,8 +2313,9 @@
           ((eq key :junk-allowed)
            (when (null (cdr kw))
              (%program-error "parse-namestring: odd-length keyword arguments")))
-          (t
-           (%program-error "parse-namestring: unknown keyword argument"))))
+          ;; any other key: %CHECK-KEY-ARGS above allowed it
+          ;; (:ALLOW-OTHER-KEYS T)
+          (t nil)))
       (setq kw (cddr kw))))
   (let ((p (%coerce-to-pathname thing)))
     (values p (length (namestring p)))))

@@ -643,8 +643,11 @@
         (external-format nil)
         (if-does-not-exist-set nil)
         (cur args))
-    ;; Parse keyword args from &rest.  Unknown keywords signal
-    ;; program-error per CLHS (no &allow-other-keys on OPEN).
+    ;; Keyword args from &REST: an odd list, or an unknown key without
+    ;; :ALLOW-OTHER-KEYS T, is a PROGRAM-ERROR (CLHS 3.5.1.6).  :CLASS is a
+    ;; permitted implementation extension.
+    (%check-key-args args '(:direction :element-type :if-exists :if-does-not-exist
+                            :external-format :class))
     (loop
       (when (null cur) (return nil))
       (let ((key (car cur))
@@ -658,8 +661,7 @@
           ((eq key :element-type) (setq element-type val))
           ((eq key :external-format) (setq external-format val))
           ((eq key :allow-other-keys) nil) ; accepted, ignored
-          ((eq key :class) nil)            ; permitted impl extension
-          (t (error "open: unknown option ~A" key))))
+          (t nil)))                         ; :CLASS, or allowed by :ALLOW-OTHER-KEYS
       (setq cur (cddr cur)))
     ;; Apply ANSI defaults for :if-does-not-exist based on direction
     ;; AND :if-exists per CLHS OPEN.  When :if-exists is :overwrite or

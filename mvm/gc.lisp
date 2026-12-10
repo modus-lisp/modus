@@ -1834,12 +1834,12 @@
         (setq objs (+ objs 1))
         (if (%census-cons-p a page cbm)
             (progn (slot a) (slot (+ a 8)) (setq a (+ a 16)))
-            (let* ((h (mem-ref a :u32)) (st (logand h 255)) (n (ash h -8))
-                   (size (%census-size st n)))
+            (multiple-value-bind (st n) (%census-header a)
+             (let ((size (%census-size st n)))
               (when (or (> (+ a size) end) (< size 16)) (setq bad a) (return nil))
               (unless (%gc-old-leaf-p st)
                 (dotimes (i n) (slot (+ a 16 (* 8 i)))))
-              (setq a (+ a size))))))
+              (setq a (+ a size)))))))
     (list objs dang bad)))
 
 (defun %gc-old-dangling () (second (%gc-old-audit)))
@@ -1870,8 +1870,8 @@
   "Size in bytes of the old-space object at A (16 for a cons)."
   (if (%census-cons-p a page cbm)
       16
-      (let ((h (mem-ref a :u32)))
-        (%census-size (logand h 255) (ash h -8)))))
+      (multiple-value-bind (st n) (%census-header a)
+        (%census-size st n))))
 
 (defun %gc-gen-ceiling (lo hi)
   "The lowest staging page (*CSTR-SCRATCH*, *IO-BUF-ADDR*) inside [LO, HI), or 0.
@@ -1959,7 +1959,7 @@
           (when (>= a end) (return nil))
           (if (%census-cons-p a page cbm)
               (progn (slot a) (slot (+ a 8)) (setq a (+ a 16)))
-              (let* ((h (mem-ref a :u32)) (st (logand h 255)) (n (ash h -8)))
+              (multiple-value-bind (st n) (%census-header a)
                 (unless (%gc-old-leaf-p st)
                   (dotimes (i n) (slot (+ a 16 (* 8 i)))))
                 (setq a (+ a (%census-size st n)))))))
@@ -2870,21 +2870,52 @@
 ;;; Index 256 of the result vectors is CONSES.
 
 (defun %census-size (subtag count)
-  (let ((n (cond ((or (= subtag #x11) (= subtag #x13)) (+ 16 count))
-                 ((or (= subtag #x12) (= subtag #x15) (= subtag #x17)) (+ 16 (* 4 count)))
-                 (t (+ 16 (* 8 count))))))
+  "Bytes the object with this header occupies, as the target's collector
+   sizes it.  A 32-bit target (i386) has a 4-byte header and 4-byte slots:
+   u8 vectors and narrow strings 4+count, everything else 4*(count+1)
+   (translate-i386.lisp's copy_object).  The 64-bit layout above it in the
+   file comment does not fit there: walking i386 with it lands mid-object."
+  (let ((n (if (> most-positive-fixnum #x3FFFFFFF)
+               (cond ((or (= subtag #x11) (= subtag #x13)) (+ 16 count))
+                     ((or (= subtag #x12) (= subtag #x15) (= subtag #x17)) (+ 16 (* 4 count)))
+                     (t (+ 16 (* 8 count))))
+               (if (or (= subtag #x11) (= subtag #x13))
+                   (+ 4 count)
+                   (* 4 (+ count 1))))))
     (* 16 (ash (+ n 15) -4))))
+
+(defun %census-header (a)
+  "(VALUES subtag count) of the object header at raw address A, allocating
+   nothing.  A 32-bit target reads it as two :U16 halves: a :U32 read of a
+   word >= 2^29 builds a BIGNUM there (compile-mem-ref), and any object of
+   more than ~2^21 elements has such a header -- the image holds multi-MB u8
+   vectors.  That allocation could collect in the middle of a walk, which
+   then read on through the evacuated semispace with its bits cleared
+   (measured: ROOM's census stopped in the other semispace, or faulted).
+   The word-size test compares with #x3FFFFFFF, a fixnum everywhere:
+   #xFFFFFFFF is a bignum constant on i386, consed at every call."
+  (if (> most-positive-fixnum #x3FFFFFFF)
+      (let ((h (mem-ref a :u32))) (values (logand h 255) (ash h -8)))
+      (let* ((be (%target-big-endian-p))
+             (lo (mem-ref (if be (+ a 2) a) :u16))
+             (hi (mem-ref (if be a (+ a 2)) :u16)))
+        (values (logand lo 255) (+ (ash lo -8) (ash hi 8))))))
 
 (defun %census-cons-bitmap ()
   "Base of the cons-kind bitmap, or 0.  aarch64 and the Lisp collector publish it
    at 0x10000E40; Linux x64 keeps it at the object-start bitmap plus a layout
    constant the CLI bakes as %CORE-KINDBITMAP-DELTA.  Read through
    %GC-META-READ: x64 stores these words raw, and a :u64 read halves them."
-  (let* ((k (%gc-meta-scale)) (c (%gc-meta-read (%conv-addr #x10000E40) k)))
-    (if (and (= c 0) (fboundp '%core-kindbitmap-delta))
-        (let ((b (%gc-meta-read (%conv-addr #x10000E18) k)))
-          (if (= b 0) 0 (+ b (%core-kindbitmap-delta))))
-        c)))
+  (let* ((k (%gc-meta-scale)) (c (%gc-meta-read (%conv-addr #x10000E40) k))
+         (r (if (and (= c 0) (fboundp '%core-kindbitmap-delta))
+                (let ((b (%gc-meta-read (%conv-addr #x10000E18) k)))
+                  (if (= b 0) 0 (+ b (%core-kindbitmap-delta))))
+                c)))
+    ;; MEM-REF untags its address with a shift, so an address outside fixnum
+    ;; range (i386 when the kernel put the bitmap above 2^30) reads some other
+    ;; word: every bit then reads clear and a walk takes conses for headers.
+    ;; Answer "no bitmap" rather than walk garbage.
+    (if (typep r 'fixnum) r 0)))
 
 (defun %census-cons-p (a page cbm)
   "Whether the granule at raw address A is a cons start."
@@ -2905,10 +2936,27 @@
           (when (and (> live from) (<= live (+ from size))) (cons from live)))
         (cons from (%gc-meta-read (+ rcb #x30) k)))))
 
+(defun %census-gc-count (rcb) (%gc-meta-read (+ rcb #x20) (%gc-meta-scale)))
+
 (defun %heap-census (&optional (rcb (%gc-region-0)))
   "Walk region RCB (default region 0).  Returns (counts bytes walked bad):
    two 257-slot vectors indexed by subtag (256 = conses), the bytes walked,
-   and the address where a header made no sense (0 if none)."
+   and the address where a header made no sense (0 if none).
+   A WALK THAT A COLLECTION INTERRUPTED IS THROWN AWAY AND REDONE.  The walk
+   allocates nothing, but a target that collects at SAFEPOINTS (i386: a
+   function prologue, once allocation has passed the limit) can collect at
+   its first call: the caller left the pointer past the limit.  The walk then
+   read on through the evacuated semispace, its bits cleared (measured:
+   ROOM stopped at an address in the other semispace, or faulted).  After
+   that collection there is headroom, so one retry is normally enough."
+  (let ((r nil))
+    (loop repeat 4
+          do (let ((n0 (%census-gc-count rcb)))
+               (setq r (%heap-census-1 rcb))
+               (when (= n0 (%census-gc-count rcb)) (return nil))))
+    r))
+
+(defun %heap-census-1 (rcb)
   (when (and (/= (%census-cons-bitmap) 0) (%census-span rcb))
     (let* ((counts (make-array 257 :initial-element 0))
            (bytes (make-array 257 :initial-element 0))
@@ -2921,19 +2969,27 @@
             (progn (setf (svref counts 256) (+ (svref counts 256) 1)
                          (svref bytes 256) (+ (svref bytes 256) 16))
                    (setq a (+ a 16)))
-            (let* ((h (mem-ref a :u32))
-                   (st (logand h 255))
-                   (sz (%census-size st (ash h -8))))
+            (multiple-value-bind (st n) (%census-header a)
+             (let ((sz (%census-size st n)))
               (when (> (+ a sz) end) (setq bad a) (return nil))
               (setf (svref counts st) (+ (svref counts st) 1)
                     (svref bytes st) (+ (svref bytes st) sz))
-              (setq a (+ a sz)))))
+              (setq a (+ a sz))))))
       (list counts bytes (- a (car span)) bad))))
 
 (defun %heap-sample (subtag n &optional (rcb (%gc-region-0)) (min-bytes 0))
   "Up to N objects of SUBTAG (256 = conses) in region RCB at least MIN-BYTES
    long, as Lisp values, the largest first-found -- for looking at what a
-   census says is growing.  Allocates only after the walk."
+   census says is growing.  Allocates only after the walk; a walk a
+   collection interrupted is redone (see %HEAP-CENSUS)."
+  (let ((r nil))
+    (loop repeat 4
+          do (let ((n0 (%census-gc-count rcb)))
+               (setq r (%heap-sample-1 subtag n rcb min-bytes))
+               (when (= n0 (%census-gc-count rcb)) (return nil))))
+    r))
+
+(defun %heap-sample-1 (subtag n rcb min-bytes)
   (when (and (/= (%census-cons-bitmap) 0) (%census-span rcb))
     (let* ((found (make-array n :initial-element 0)) (k 0)
            (cbm (%census-cons-bitmap)) (page (%gc-meta-read (%conv-addr #x10000E00) (%gc-meta-scale)))
@@ -2944,14 +3000,16 @@
             (progn (when (and (= subtag 256) (>= 16 min-bytes))
                      (setf (svref found k) (+ a 1)) (setq k (+ k 1)))
                    (setq a (+ a 16)))
-            (let* ((h (mem-ref a :u32)) (st (logand h 255))
-                   (sz (%census-size st (ash h -8))))
+            (multiple-value-bind (st cnt) (%census-header a)
+             (let ((sz (%census-size st cnt)))
               (when (> (+ a sz) end) (return nil))
               (when (and (= st subtag) (>= sz min-bytes))
                 (setf (svref found k) (+ a 9)) (setq k (+ k 1)))
-              (setq a (+ a sz)))))
+              (setq a (+ a sz))))))
+      ;; objects in the vector first: from here a collection updates them
+      (dotimes (i k) (setf (svref found i) (%word->val (svref found i))))
       (let ((r nil))
-        (dotimes (i k) (push (%word->val (svref found i)) r))
+        (dotimes (i k) (push (svref found i) r))
         (nreverse r)))))
 
 (defun %subtag-name (st)

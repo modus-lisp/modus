@@ -773,8 +773,22 @@
   (i386l-mov-abs-reg buf (+ +linux-i386-globals+ #x18) 1)   ; raw page_base
   (i386l-mov-abs-reg buf #x10000E00 1)                ; raw copy, diagnostics only
 
-  ;; object-start bitmap
-  (i386l-mov-reg-imm buf 3 0)                         ; addr = NULL (any)
+  ;; BOTH BITMAPS ARE ASKED FOR JUST PAST THE HEAP, a hint and not FIXED.
+  ;; With addr = NULL the kernel put them at #xE8F1E000 and up: Lisp holds
+  ;; such an address as a BIGNUM, and MEM-REF untags its address with a
+  ;; shift, so every Lisp-side read of a bit (ROOM's census, the heap
+  ;; walkers in mvm/gc.lisp) read some other word -- measured: no bit was
+  ;; ever seen set, and ROOM walked conses as headers until it faulted.  Just
+  ;; past the default heap is below 2^30, a fixnum.  If the kernel will not
+  ;; give the hint (a heap sized near 1 GB) it places them anywhere, as
+  ;; before; the collector reads the base from a register either way, and
+  ;; the census declines to walk a bitmap it cannot address.
+  ;; object-start bitmap: hint = heap base (EAX) + total + margin, page-rounded
+  (i386l-bytes buf #x89 #xC3)                         ; mov ebx, eax
+  (i386l-bytes buf #x03 #x1D) (i386l-le32 buf +linux-i386-heap-total-addr+)  ; add ebx, [total]
+  (i386l-bytes buf #x03 #x1D) (i386l-le32 buf +linux-i386-heap-margin-addr+) ; add ebx, [margin]
+  (i386l-bytes buf #x81 #xC3) (i386l-le32 buf #xFFF)                         ; add ebx, 4095
+  (i386l-bytes buf #x81 #xE3) (i386l-le32 buf #xFFFFF000)                    ; and ebx, ~4095
   (emit-i386-bitmap-length buf)                       ; ecx = the heap's bitmap size
   (i386l-mov-reg-imm buf 2 3)                         ; PROT_READ|WRITE
   (i386l-mov-reg-imm buf 6 #x22)                      ; PRIVATE|ANON
@@ -785,9 +799,10 @@
   (i386l-mov-abs-reg buf (+ +linux-i386-globals+ #x1C) 0)   ; raw, for codegen
   (i386l-mov-abs-reg buf #x10000E18 0)                ; raw copy, diagnostics only
 
-  ;; cons-kind bitmap
-  (i386l-mov-reg-imm buf 3 0)
+  ;; cons-kind bitmap: hint = just past the object-start bitmap (EAX)
   (emit-i386-bitmap-length buf)                       ; ecx = the heap's bitmap size
+  (i386l-bytes buf #x89 #xC3)                         ; mov ebx, eax
+  (i386l-bytes buf #x01 #xCB)                         ; add ebx, ecx
   (i386l-mov-reg-imm buf 2 3)
   (i386l-mov-reg-imm buf 6 #x22)
   (i386l-mov-reg-imm buf 7 #xFFFFFFFF)

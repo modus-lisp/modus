@@ -184,6 +184,33 @@
       (%fasl-reject "collection during constant check"))
     t))
 
+;; A CONSTANT THAT IS ANOTHER'S TAIL.  (member x '(a b c)) compiles to a COND
+;; that returns the list's own tails (%MEMBER-CONSTANT-REWRITE), each quoted
+;; -- so the constants share conses, and every DEFUN with such a MEMBER was
+;; kept as source: 55 of the T420 desk's, recompiled at each load.  Such a
+;; constant is recorded as (POSITION SOURCE K), written as NIL, and rebuilt on
+;; replay as (NTHCDR K <the constant at SOURCE>): the same conses, as MEMBER
+;; returns.  SOURCE is the longest list holding it, itself no other's tail.
+(defun %fasl-const-tails (consts)
+  "((POSITION SOURCE K) ...): each constant in CONSTS that is the Kth tail,
+   K >= 1, of another constant SOURCE that is not itself such a tail."
+  (let ((acc nil) (j 0))
+    (dolist (c consts (nreverse acc))
+      (when (consp c)
+        (let ((best nil) (i 0))
+          (dolist (o consts)
+            (when (and (/= i j) (consp o))
+              (let ((k 0) (l o))
+                (loop (when (or (not (consp l)) (> k 1000)) (return nil))
+                      (when (and (eq l c) (> k 0))
+                        (when (or (null best) (> k (third best)))
+                          (setq best (list j i k)))
+                        (return nil))
+                      (setq l (cdr l) k (+ k 1)))))
+            (setq i (+ i 1)))
+          (when best (push best acc))))
+      (setq j (+ j 1)))))
+
 (defun %fasl-cell-key (v)
   "V's key when V is the live (key . value) cell of a global variable."
   ;; IGNORE-ERRORS: %GV-CELL signals TYPE-ERROR for an integer that is no name
@@ -463,8 +490,10 @@
                                              (setq k (+ k 1))))
                                   (setq idxs (cons hit idxs))))
                               (%fasl-put-u64 bc2 np (cdr hit)))))))
-                     (let ((consts (reverse objs))
-                           (rt nil) (lam nil))
+                     (let* ((consts (reverse objs))
+                            (tails (%fasl-const-tails consts))
+                            (rt nil) (lam nil))
+                       (dolist (tl tails) (setf (nth (car tl) consts) nil))
                        (%fasl-check-tree consts)
                        ;; the runtime-call names (positive keys; the negative ones
                        ;; are per-process call caches, rebuilt on replay)
@@ -474,7 +503,8 @@
                        (let ((rec (list 1 bc2 entry ft-list fn-table rt lam persist-names
                                        (and (or lam-bearing (%mvm-forms-define-methods-p forms)) t)
                                        consts
-                                       (and (consp *fasl-effects*) (reverse (car *fasl-effects*))))))
+                                       (and (consp *fasl-effects*) (reverse (car *fasl-effects*)))
+                                       tails)))
                          (%fasl-encode rec)))))
                (error (e) (%fasl-reject (format nil "error while recording: ~a"
                                                 (ignore-errors (princ-to-string e)))))))))
@@ -497,7 +527,10 @@
     (unless (and (consp rec) (eql (car rec) 1)) (%fasl-reject "bad record"))
     (let* ((bc (copy-seq (nth 1 rec))) (entry (nth 2 rec)) (ft-list (nth 3 rec))
            (fn-table (nth 4 rec)) (rt (nth 5 rec)) (lam (nth 6 rec))
-           (persist (nth 7 rec)) (lam-bearing (nth 8 rec)) (consts (nth 9 rec))
+           (persist (nth 7 rec)) (lam-bearing (nth 8 rec))
+           (consts (let ((c (nth 9 rec)))
+                     (dolist (tl (nth 11 rec) c)
+                       (setf (nth (first tl) c) (nthcdr (third tl) (nth (second tl) c))))))
            (idx (mapcar (function %e2-const-register) consts))
            (rt-table (make-hash-table)) (lam-offsets (make-hash-table)))
       (%fasl-walk-bc bc

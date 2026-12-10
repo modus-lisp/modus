@@ -85,6 +85,7 @@
 (defvar *co-tops*)           ; per thread: its stack top
 (defvar *co-saved*)          ; per thread: its specials' values while parked
 (defvar *co-specials*)
+(defvar *co-cells*)          ; each special's (key . value) pair, as *co-specials*
 (defvar *co-preempt*)        ; per thread: T when its time slices end
 (defvar *co-kill*)           ; per thread: T once CO-KILL asked it to end
 (defvar *co-wait-on*)        ; per thread: NIL running/runnable, else what it waits for
@@ -160,7 +161,8 @@
               (new (make-array n :initial-element v)))
           (dotimes (k (length old)) (setf (svref new k) (svref old k)))
           (setf (svref *co-saved* i) new)))
-      (setq *co-specials* (append *co-specials* (list symbol)))
+      (setq *co-specials* (append *co-specials* (list symbol))
+            *co-cells* (append *co-cells* (list (%co-cell symbol))))
       (setf (mem-ref #x07240FF4 :u32) dl)))
   symbol)
 
@@ -181,6 +183,7 @@
     (setq *co-fns* (make-array (%co-max) :initial-element nil))
     (setq *co-tops* (make-array (%co-max) :initial-element 0))
     (setq *co-specials* (%co-special-list))
+    (setq *co-cells* (mapcar #'%co-cell *co-specials*))
     (setq *co-preempt* (make-array (%co-max) :initial-element nil))
     (setq *co-kill* (make-array (%co-max) :initial-element nil))
     (setq *co-wait-on* (make-array (%co-max) :initial-element nil))
@@ -199,17 +202,34 @@
     (setf (mem-ref #x07240FF0 :u32) 1))
   t)
 
+;;; THE SWITCH SAVES AND RESTORES THE SPECIALS THROUGH THEIR PAIRS.  A global's
+;;; value is the CDR of its (key . value) pair in the globals table, a pair that
+;;; is never re-consed or removed (prelude SET-SYMBOL-VALUE, %HT-PINNED-P) --
+;;; compiled code caches the same pairs.  SYMBOL-VALUE and SET work out the key
+;;; (package tests, a name hash) and look it up every time: 0.26 ms to save and
+;;; 0.40 ms to restore 51 specials under QEMU, nearly all of a switch.  Through
+;;; the pairs: 0.025 and 0.018 ms.  The pair also carries an unbound value as the
+;;; unbound marker.  Not while the hosted runtime's per-thread bindings are armed
+;;; (#x10000DB8): a value may live elsewhere then; nor for a symbol with no pair.
+(defun %co-cell (symbol)
+  "SYMBOL's (key . value) pair in the globals table, or NIL."
+  (ignore-errors (%gv-cell (modus.runtime::%sym-global-key symbol))))
+
 (defun %co-save-specials (i)
-  (let ((v (svref *co-saved* i)) (k 0))
+  (let ((v (svref *co-saved* i)) (k 0) (direct (eql (mem-ref #x10000DB8 :u32) 0))
+        (cells *co-cells*))
     (dolist (s *co-specials*)
-      (setf (svref v k) (symbol-value s))
-      (setq k (+ k 1)))))
+      (let ((c (car cells)))
+        (setf (svref v k) (if (and direct c) (cdr c) (symbol-value s))))
+      (setq k (+ k 1) cells (cdr cells)))))
 
 (defun %co-restore-specials (i)
-  (let ((v (svref *co-saved* i)) (k 0))
+  (let ((v (svref *co-saved* i)) (k 0) (direct (eql (mem-ref #x10000DB8 :u32) 0))
+        (cells *co-cells*))
     (dolist (s *co-specials*)
-      (setf (symbol-value s) (svref v k))
-      (setq k (+ k 1)))))
+      (let ((c (car cells)))
+        (if (and direct c) (set-cdr c (svref v k)) (setf (symbol-value s) (svref v k))))
+      (setq k (+ k 1) cells (cdr cells)))))
 
 (defun %co-park-table (running)
   "The collector's parked table: every live thread but RUNNING."

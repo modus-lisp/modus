@@ -3212,7 +3212,11 @@
           ;; to DEST's old address: a 10.9 MB fetch came back with 1284 zero
           ;; bytes at 1648976 (the moved array's), and freed memory took the
           ;; data.  Where a :U32 is not a fixnum, :U16 halves, which never cons.
-          (if (> most-positive-fixnum #xFFFFFFFF)
+          ;; The test itself must not cons either: #xFFFFFFFF is a BIGNUM
+          ;; constant on i386, built at every evaluation (measured: 16 bytes
+          ;; per call of a census helper).  #x3FFFFFFF is i386's
+          ;; MOST-POSITIVE-FIXNUM and a fixnum everywhere.
+          (if (> most-positive-fixnum #x3FFFFFFF)
               (loop
                 (when (> (+ i 4) n) (return nil))
                 (setf (mem-ref (+ da i) :u32) (mem-ref (+ data-base i) :u32))

@@ -262,8 +262,8 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
              (trap (n) (w #x4E4F n))
              (code4 (s) (reduce (lambda (a c) (logior (ash a 8) (char-code c))) s :initial-value 0)))
       ;; the frame: appInfoP -4, prevGlobals -8, globals -12, dbID -16, cardNo -18, result -24,
-      ;; the screen's bits -28
-      (w #x4E56 #xFFE4)                       ; link a6,#-28
+      ;; the screen's bits -28, the resource's handle -32
+      (w #x4E56 #xFFE0)                       ; link a6,#-32
       (w #x42AE #xFFE8)                       ; clr.l -24(a6)
       (w #x42AE #xFFE4)                       ; clr.l -28(a6)
       (w #x486E #xFFF4 #x486E #xFFF8 #x486E #xFFFC)   ; pea globals, prevGlobals, appInfoP
@@ -320,6 +320,7 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (w #x5C8F)                              ; addq.l #6,sp
       (w #x2008)                              ; move.l a0,d0
       (branch #x6700 :exit)                   ; no resource
+      (w #x2D48 #xFFE0)                       ; move.l a0,-32(a6): its handle
       (w #x2F08)                              ; move.l a0,-(sp)
       (trap #xA021)                           ; MemHandleLock
       (w #x588F)                              ; addq.l #4,sp
@@ -328,6 +329,9 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (trap #xA45A)                           ; PceNativeCall: back only if the stub could not
       (w #x508F)                              ; addq.l #8,sp
       (w #x2D40 #xFFE8)                       ; move.l d0,-24(a6): its code
+      (w #x2F2E #xFFE0) (trap #xA022) (w #x588F)   ; MemHandleUnlock(the handle): it came back,
+      (w #x2F2E #xFFE0) (trap #xA061) (w #x588F)   ; DmReleaseResource(it)      so let it go
+      (w #x4AAE #xFFE8)                       ; tst.l -24(a6)
       (branch #x6700 :exit)
       (w #x3F3C 3)                            ; move.w #sndError,-(sp)
       (trap #xA234)                           ; SndPlaySystemSound: it could not

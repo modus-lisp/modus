@@ -4126,10 +4126,77 @@
     (if (eql x 0) (+ blk #xC70) x)))
 
 (defun %dynb-capacity (blk)
-  "How many entries this thread's stack holds (see THE EXTENSION).  960, not
-   the 1024 the 16 KB area could hold: its top 1 KB is the INDEX CACHE (see
-   %DYNB-LOOKUP)."
-  (if (eql (mem-ref (+ blk #xC60) :u64) 0) 57 960))
+  "How many entries this thread's stack holds (see THE EXTENSION): 57 in the
+   window, else the word just below the extension's entry 0 (%DYNB-EXT-CAP)."
+  (let ((ext (mem-ref (+ blk #xC60) :u64)))
+    (if (eql ext 0) 57 (%dynb-ext-cap ext))))
+
+;;; AN EXTENSION GROWS.  Each extension holds its capacity in the word just
+;;; below entry 0, and its INDEX CACHE (see %DYNB-LOOKUP) follows its last
+;;; entry: EXT + 16 x capacity.  The first one is 16 KB -- main's 960 entries
+;;; from block+0x1000 (cache at +0x4C00, where the inline paths expect it), a
+;;; worker's 959 from its per-CPU area + 16 (%THR-DYNB-STACK) -- and when it
+;;; fills, %DYNB-GROW maps one four times the size and moves the entries
+;;; there, to 65535 entries (the cache's slots are u16).  SBCL binds 5000
+;;; specials deep without a word; 896 here was "dynamic binding stack
+;;; exhausted" (test/deep-unwind.lisp).
+(defun %dynb-ext-cap (ext) (mem-ref (- ext 8) :u64))
+
+(defun %dynb-cache-slot (ext key)
+  "Address of KEY's u16 slot in the index cache of the extension at EXT."
+  (+ ext (+ (ash (%dynb-ext-cap ext) 4) (ash (logand key 511) 1))))
+
+(defun %dynb-copy-entries (from to n)
+  (let ((i 0))
+    (loop
+      (when (>= i n) (return nil))
+      (setf (mem-ref (+ to (ash i 4)) :u64) (mem-ref (+ from (ash i 4)) :u64))
+      (setf (mem-ref (+ to (+ (ash i 4) 8)) :u64) (mem-ref (+ from (+ (ash i 4) 8)) :u64))
+      (setq i (+ i 1)))))
+
+(defun %dynb-grow (blk)
+  "Move this thread's full extension to a fresh mapping four times its size
+   (see AN EXTENSION GROWS).  T when it did; NIL where it cannot (no extension,
+   65535 entries already, no %DYNB-MAP-PRIVATE in this image (it is
+   net/hosted-sync.lisp's), mmap failed) -- the caller
+   then reports the overflow as before.
+
+   THE VALUES ARE ROOTS WHILE THEY MOVE.  The copy loop has back-edges, where a
+   stop-the-world collection may park this thread and update the entries --
+   the OLD ones, which are still the published stack.  So the copy is redone
+   until no collection of region 0 came between its start and its end, and
+   the new base and next-free are published right after that check, with no
+   back-edge in between.  This thread's own region collects only when it
+   allocates, and the copy does not."
+  (let* ((ext (mem-ref (+ blk #xC60) :u64))
+         (mm (and (not (eql ext 0)) (fboundp '%dynb-map-private)
+                  (symbol-function '%dynb-map-private))))
+    (when mm
+      (let* ((cap (%dynb-ext-cap ext))
+             (ncap (min 65535 (* cap 4))))
+        (when (> ncap cap)
+          (let ((area (funcall mm (logand (+ 16 (ash ncap 4) 1024 4095) (lognot 4095)))))
+            (when (and (integerp area) (> area 65536))
+              (let ((nx (+ area 16)) (d 0) (done nil))
+                (setf (mem-ref (+ area 8) :u64) ncap)
+                (loop
+                  (when done (return nil))
+                  (let ((e (%ht-addr-epoch)))
+                    (setq d (%dynb-depth blk))
+                    (%dynb-copy-entries ext nx d)
+                    (when (eql e (%ht-addr-epoch))
+                      (setf (mem-ref (+ blk #xC60) :u64) nx)
+                      (setf (mem-ref (+ blk #xC50) :u64) (+ nx (ash d 4)))
+                      (setq done t))))
+                ;; The index cache, from the moved entries (indices, not
+                ;; objects: nothing a collection touches).
+                (let ((i 0))
+                  (loop
+                    (when (>= i d) (return nil))
+                    (setf (mem-ref (%dynb-cache-slot nx (mem-ref (+ nx (ash i 4)) :u64)) :u16)
+                          (+ i 1))
+                    (setq i (+ i 1))))
+                t))))))))
 
 (defun %dynb-next (blk)
   "Address of the next free entry's KEY word."
@@ -4261,8 +4328,8 @@
    in its inner loops: secp256k1-fast's WITH-FRESH-CT-SCRATCH binds ~55
    scratch specials per call, so every field operation on a worker walked
    ~27 entries per special read, and BIP-340 verify ran 2.5-3.5x slower on a
-   worker than on main.  So the top 1 KB of the extension area (ext+0x3C00,
-   which is why the capacity is 960 and not 1024) is 512 u16 slots, one per
+   worker than on main.  So 1 KB after the extension's last entry
+   (%DYNB-CACHE-SLOT; ext+0x3C00 in the first 16 KB area) is 512 u16 slots, one per
    (KEY mod 512), each holding the 1-based INDEX of the binding of a key in
    that slot (0 = none).  %DYNBIND writes the slot on every push and a walk
    that finds the key writes it back, so a slot only ever names the innermost
@@ -4275,7 +4342,7 @@
   (let ((ext (mem-ref (+ blk #xC60) :u64)))
     (if (eql ext 0)
         (%dynb-find key (- (%dynb-next blk) 16) (- (%dynb-depth blk) 1) (+ blk #xC70))
-        (let* ((cs (+ ext (+ #x3C00 (ash (logand key 511) 1))))
+        (let* ((cs (%dynb-cache-slot ext key))
                (ix (mem-ref cs :u16))
                (d (mem-ref (+ blk #xC58) :u64)))
           (if (and (> ix 0) (<= ix d)
@@ -4402,7 +4469,10 @@
       (%gv-set key val)
       (if (and (eq (mem-ref #x10000C30 :u32) 0) (eq (mem-ref #x10000C34 :u32) 0)
                (eq (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eq (mem-ref #x10000D64 :u32) 0)
-               ;; %DYNB-MAIN-PUSH, inline
+               ;; %DYNB-MAIN-PUSH, inline -- on the first extension only (a
+               ;; grown one's cache is elsewhere: %DYNB-GROW)
+               (eql (mem-ref (+ (%layout :main-dynb #x10010000) #xC60) :u64)
+                    (+ (%layout :main-dynb #x10010000) #x1000))
                (< (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC58) :u64)) 896))
           (let ((n (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC50) :u64)))
                 (d (the fixnum (mem-ref (+ (%layout :main-dynb #x10010000) #xC58) :u64)))
@@ -4435,7 +4505,10 @@
               (if (or (>= d (%dynb-capacity blk))
                       (and (> (%dynb-capacity blk) 64)
                            (= d (- (%dynb-capacity blk) 64))))
-                  (%dynb-overflow key)
+                  ;; AN EXTENSION GROWS (see %DYNB-EXT-CAP) before it overflows.
+                  (if (%dynb-grow blk)
+                      (%dynbind key val)
+                      (%dynb-overflow key))
                   (progn
                     ;; Entry first, top second — see %DYNB-SET-TOP.
                     (setf (mem-ref a :u64) key)
@@ -4447,8 +4520,7 @@
                         ;; The index cache (see %DYNB-LOOKUP): this push is
                         ;; now KEY's innermost binding, entry D, 1-based D+1.
                         ;; F is non-zero exactly when the extension is.
-                        (setf (mem-ref (+ (mem-ref (+ blk #xC60) :u64)
-                                          (+ #x3C00 (ash (logand key 511) 1)))
+                        (setf (mem-ref (%dynb-cache-slot (mem-ref (+ blk #xC60) :u64) key)
                                        :u16)
                               (+ d 1))))
                     val))))))))
@@ -4601,7 +4673,10 @@
           (setq hi (mem-ref #x10000D64 :u32))
           ;; THE FIXED x86-64 ONE, fused at its constant addresses (see THE
           ;; ARMED MAIN THREAD'S PUSH AND POP): the filter, then the index cache.
-          (when (and (eq lo (+ (%layout :main-dynb #x10010000) -268435456)) (eq hi 0))
+          ;; Not once it has grown (AN EXTENSION GROWS): the general path.
+          (when (and (eq lo (+ (%layout :main-dynb #x10010000) -268435456)) (eq hi 0)
+                     (eq (mem-ref (+ (%layout :main-dynb #x10010000) #xC60) :u64)
+                         (+ (%layout :main-dynb #x10010000) #x1000)))
             (return-from %dynb-value-addr
               (if (eq (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand key 4095)) :u8) 0)
                   0
@@ -4627,7 +4702,7 @@
                     (if (and (not (eq w 0))
                              (eq (mem-ref (+ w (logand key 4095)) :u8) 0))
                         0
-                        (let ((ix (mem-ref (+ ext (+ #x3C00 (ash (logand key 511) 1))) :u16)))
+                        (let ((ix (mem-ref (%dynb-cache-slot ext key) :u16)))
                           (if (and (> ix 0)
                                    (<= ix (mem-ref (+ blk #xC58) :u64))
                                    (eq (mem-ref (+ ext (- (ash ix 4) 16)) :u64) key))

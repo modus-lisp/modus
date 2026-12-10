@@ -55,16 +55,13 @@
 ;;;;   CATCH      N nested CATCHes with distinct tags: a THROW from the bottom
 ;;;;              to a deep tag, a middle one and a shallow one is caught by
 ;;;;              exactly that CATCH, with every cleanup inside it run.  On a
-;;;;              worker a CATCH also holds a dynamic binding (its tag list),
-;;;;              and the worker's binding stack holds 960: past 850 the
-;;;;              worker checks instead that the loud binding-stack error is
-;;;;              an exit that runs every established cleanup.
+;;;;              worker a CATCH also holds a dynamic binding (its tag list).
 ;;;;   SPECIALS   a LET of a special N deep restores the outer value after
-;;;;              each exit kind (the worker symptom).  A worker's binding
-;;;;              stack holds 960 bindings (a fresh worker already has ~60), so past 850
-;;;;              the worker checks
-;;;;              instead that the loud binding-stack error is an exit that
-;;;;              restores the outer value too.
+;;;;              each exit kind (the worker symptom).  The binding stacks
+;;;;              grow (mvm/prelude.lisp AN EXTENSION GROWS): they held 960
+;;;;              and raised "dynamic binding stack exhausted" past ~896 --
+;;;;              on main too, once a thread had run -- where SBCL binds 5000
+;;;;              deep without a word.
 ;;;;   HANDLERS   HANDLER-CASEs nested N deep with alternating condition types
 ;;;;              dispatch to the innermost one of the right type; HANDLER-BIND
 ;;;;              handlers N deep all run, innermost first, and one that exits
@@ -407,45 +404,11 @@
   (let ((r (run-uwp 1500 :throw)))
     (chk (format nil "~A after overflow 1500 deep" where) (second r) (reverse (iota 1501)))))
 
-(defun check-specials-loud (where lim)
-  "A worker's dynamic-binding stack holds 960 bindings (PER-THREAD DYNAMIC
-   BINDINGS, mvm/prelude.lisp): deeper is a LOUD error, not this file's
-   subject -- but it is itself an ERROR exit out of ~960 bindings, so the
-   outer value must come back after it."
-  (let ((v (handler-case (progn (nest-special 0 lim :throw nil) :no-error)
-             (error (e) (if (search "binding stack exhausted" (princ-to-string e))
-                            :binding-stack-exhausted
-                            (princ-to-string e))))))
-    (chk (format nil "~A ~D special: binding stack says so" where lim) v :binding-stack-exhausted)
-    (chk (format nil "~A ~D special restored after the binding-stack error" where lim) *sp* :outer)
-    (chk (format nil "~A ~D special rebinds after it" where lim)
-         (let ((*sp* :again)) *sp*) :again)))
-
-(defun check-catch-loud (where lim)
-  "CATCH keeps a binding per level on a worker (its tag list), so past the
-   binding stack a deep CATCH nest is the same loud error -- an exit that
-   must still run every established level's cleanup, innermost first."
-  (setq *trace* nil)
-  (let* ((d0 (depth))
-         (v (handler-case (nest-catch 0 lim 0)
-              (error (e) (if (search "binding stack exhausted" (princ-to-string e))
-                             :binding-stack-exhausted
-                             (princ-to-string e)))))
-         (tr (nreverse *trace*)))
-    (chk (format nil "~A ~D catch: binding stack says so" where lim) v :binding-stack-exhausted)
-    (chk (format nil "~A ~D catch: established levels' cleanups ran" where lim)
-         tr (reverse (iota (length tr))))
-    (chk (format nil "~A ~D catch: got deep before it" where lim) (> (length tr) 700) t)
-    (chk (format nil "~A ~D catch loud depth" where lim) (= (depth) d0) t)))
-
 (defun run-all (where depths)
   (dolist (lim depths)
     (check-cleanups where lim)
-    (if (and (equal where "worker") (> lim 850))
-        (progn (check-catch-loud where lim)
-               (check-specials-loud where lim))
-        (progn (check-catch where lim)
-               (check-specials where lim)))
+    (check-catch where lim)
+    (check-specials where lim)
     (check-handler-case where lim)
     (check-handler-bind where lim)
     (format t "  ~A ~D: ~D checks so far, ~D failed~%" where lim *checks* *fail*))

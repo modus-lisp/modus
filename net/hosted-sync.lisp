@@ -165,9 +165,32 @@
     (if (zerop p) 0 (+ p (+ #x2000 (* cpu #x1000))))))
 
 (defun %thr-dynb-stack (cpu)
-  "CPU's 16 KB dynamic-binding stack in the thread band, or 0 if unmapped."
+  "CPU's first dynamic-binding extension, in its 16 KB of the thread band: 959
+   entries from area + 16, capacity in the word below them, index cache in the
+   top 1 KB (mvm/prelude.lisp AN EXTENSION GROWS).  0 if unmapped."
   (let ((p (%thr-page)))
-    (if (zerop p) 0 (+ p (+ #x54000 (* cpu #x4000))))))
+    (if (zerop p)
+        0
+        (let ((a (+ p (+ #x54000 (* cpu #x4000)))))
+          (setf (mem-ref (+ a 8) :u64) 959)
+          (+ a 16)))))
+
+(defun %dynb-map-private (bytes)
+  "BYTES of zeroed PRIVATE memory for a grown binding stack (mvm/prelude.lisp
+   %DYNB-GROW), or a value < 4096 on failure.  Private, not %MMAP-SHARED-PAGE:
+   a forked child (fork-file) binding into a SHARED stack would rewrite its
+   parent's.  x86-64 numbering; each target remaps."
+  (syscall6 9 0 bytes 3 #x22 -1 0))
+
+(defun %thr-dynb-ext-for (b cpu)
+  "The extension the thread starting in block B gets: the one its slot's last
+   occupant grew into (%DYNB-GROW), if any -- a mapping nothing else holds, so
+   handing it on is what keeps it from leaking -- else CPU's first one."
+  (let ((old (mem-ref (+ b #xC60) :u64)) (fresh (%thr-dynb-stack cpu)))
+    (if (and (not (eql old 0)) (not (eql fresh 0)) (not (eql old fresh))
+             (> (%dynb-ext-cap old) 959))
+        old
+        fresh)))
 
 (defun %thr-tls-block (cpu)
   "CPU's PER-THREAD WINDOW block, or 0 if the page could not be mapped.
@@ -283,7 +306,7 @@
                 ;; DYNAMIC BINDINGS in mvm/prelude.lisp for the layout.
                 (setf (mem-ref (+ b #xC50) :u64) 0)   ; next-free entry
                 (setf (mem-ref (+ b #xC58) :u64) 0)   ; depth
-                (setf (mem-ref (+ b #xC60) :u64) (%thr-dynb-stack cpu)) ; stack
+                (setf (mem-ref (+ b #xC60) :u64) (%thr-dynb-ext-for b cpu)) ; stack
                 (setf (mem-ref (+ b #xC70) :u64) (%thr-dynb-filter cpu)) ; wide filter
                 (%dynb-filter-clear b)
                 (%tls-set-self-base delta)
@@ -309,7 +332,7 @@
         (let ((delta (- b (%conv-addr #x10000000))))
           (setf (mem-ref (+ b #xC50) :u64) 0)
           (setf (mem-ref (+ b #xC58) :u64) 0)
-          (setf (mem-ref (+ b #xC60) :u64) (%thr-dynb-stack cpu))
+          (setf (mem-ref (+ b #xC60) :u64) (%thr-dynb-ext-for b cpu))
           (setf (mem-ref (+ b #xC70) :u64) (%thr-dynb-filter cpu))
           (%dynb-filter-clear b)
           (%gc-write64 (+ b #x180) 0)
@@ -1979,6 +2002,7 @@ Stopping.
                 (setf (mem-ref (+ m #xC50) :u64) (+ m #x1000)) ; next free
                 (setf (mem-ref (+ m #xC58) :u64) 0)            ; depth
                 (setf (mem-ref (+ m #xC60) :u64) (+ m #x1000)) ; stack
+                (setf (mem-ref (+ m #xFF8) :u64) 960)          ; its capacity
                 (setf (mem-ref (+ m #xC68) :u64) 0)            ; log overflow count
                 (setf (mem-ref (+ m #xC70) :u64) (+ m #x5000)) ; wide filter
                 (%dynb-main-set-word (- m (%conv-addr #x10000000)) 1)
@@ -2038,12 +2062,12 @@ Stopping.
         (%dynb-filter-clear blk)
         (let ((ext (mem-ref (+ blk #xC60) :u64)) (f (%dynb-filter blk)) (i 0)
               (n (%dynb-depth blk)))
-          (%ha-zero (+ ext #x3C00) (+ ext #x4000))
+          (%ha-zero (%dynb-cache-slot ext 0) (+ (%dynb-cache-slot ext 0) 1024))
           (loop
             (when (>= i n) (return nil))
             (let ((k (mem-ref (%dynb-main-entry blk i) :u64)))
               (%dynb-filter-count blk f k)
-              (setf (mem-ref (+ ext (+ #x3C00 (ash (logand k 511) 1))) :u16) (+ i 1)))
+              (setf (mem-ref (%dynb-cache-slot ext k) :u16) (+ i 1)))
             (setq i (+ i 1))))
         (setf (mem-ref (+ blk #xC68) :u64) 0)
         (setf (mem-ref (+ blk #xC50) :u64)
@@ -2079,6 +2103,20 @@ Stopping.
             (setf (mem-ref (+ a 8) :u64) (if found nv (%dynb-main-cell-value k))))
           (setq i (- i 1)))
         (dolist (p inner) (%dynb-main-cell-set (car p) (cdr p)))
+        ;; A GROWN STACK GOES BACK TO THE FIXED LOG (%DYNB-GROW): the inline
+        ;; log push and pop address block+0x1000..+0x4800 by constant.  Its
+        ;; first 896 entries move there; the rest become COUNTED pushes
+        ;; (blk+0xC68, %MLOG-PUSH), which their pops undo -- shallow
+        ;; bindings, as a log that overflowed already keeps them.  No thread
+        ;; runs now, so nothing collects during the copy.
+        (let ((home (+ blk #x1000)))
+          (unless (eql (mem-ref (+ blk #xC60) :u64) home)
+            (let ((n (min d 896)))
+              (%dynb-copy-entries (mem-ref (+ blk #xC60) :u64) home n)
+              (setf (mem-ref (+ blk #xC60) :u64) home)
+              (setf (mem-ref (+ blk #xC68) :u64) (- d n))
+              (setf (mem-ref (+ blk #xC58) :u64) n)
+              (setq d n))))
         (setf (mem-ref (+ blk #xC50) :u64)
               (+ (mem-ref (+ blk #xC60) :u64) (ash d 4)))
         (%dynb-main-set-word (- blk (%conv-addr #x10000000)) 1))))

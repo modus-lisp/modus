@@ -62,7 +62,12 @@
 
 (defun %ar-rcb (id) (+ *ar-ctl* (+ #x200 (* id 64))))
 (defun %ar-window (id) (+ (%ar-get #x30) (* id #x8000)))
-(defun %ar-dynb (id) (+ (%ar-get #x38) (* id #x4000)))
+(defun %ar-dynb (id)
+  "Slot ID's first binding extension: 959 entries from its 16 KB area + 16,
+   capacity in the word below (mvm/prelude.lisp AN EXTENSION GROWS)."
+  (let ((a (+ (%ar-get #x38) (* id #x4000))))
+    (setf (mem-ref (+ a 8) :u64) 959)
+    (+ a 16)))
 (defun %ar-filter (id) (+ (%ar-get #x60) (* id #x1000)))
 (defun %ar-stack-top (id) (+ (%ar-get #x40) (* (+ id 1) (%ar-stack-bytes))))
 (defun %ar-region-from (id) (+ (%ar-get #x18) (* (- id 2) (%ar-get #x10))))

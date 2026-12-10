@@ -74,7 +74,12 @@
 (defun %co-state (id) (%co-get (+ #x2800 (* id 8))))
 (defun %co-set-state (id v) (%co-set (+ #x2800 (* id 8)) v))
 (defun %co-window (id) (+ (%co-get #x20) (* id #x8000)))
-(defun %co-dynb (id) (+ (%co-get #x28) (* id #x4000)))
+(defun %co-dynb (id)
+  "Coroutine ID's first binding extension: 959 entries from its 16 KB area +
+   16, capacity in the word below (mvm/prelude.lisp AN EXTENSION GROWS)."
+  (let ((a (+ (%co-get #x28) (* id #x4000))))
+    (setf (mem-ref (+ a 8) :u64) 959)
+    (+ a 16)))
 (defun %co-filter (id) (+ (%co-get #x30) (* id #x1000)))
 (defun %co-delta (id) (if (zerop id) 0 (- (%co-window id) #x10000000)))
 

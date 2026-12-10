@@ -1404,6 +1404,12 @@
   "Does this build make packed (unsigned-byte 64) vectors (#x14), and so emit their arms?"
   (if *mvm-eval-runtime-p* (%u64-vectors-p) *u64-vectors-p*))
 
+(defconstant +u64-modulus+ 18446744073709551616)
+
+(defvar *u64-leaf-judging* nil
+  "The form %U64-GPR-LEAF-NEED is asking %FP-SCOPE-CALL-FREE-P about: that form is a leaf,
+   not a tree, so the walker's u64-tree clause must not send it back.")
+
 (defvar *string32-p* t
   "With *NARROW-LITERALS-P*: does the AOT build make 32-bit (#x15) strings?
    NIL on the 68k: %C32-ADDRESS and %MAKE-STRING32 assume the 64-bit object
@@ -3891,9 +3897,13 @@
   (case op
     ((:fp-op1 :fp-mov :fpd-add :fpd-sub :fpd-mul :fpd-div :fp-op2 :fp-li :fpd-li :v4-dup
       :fp-add :fp-sub :fp-mul :fp-div
-      :fp-spill :fp-reload)
+      :fp-spill :fp-reload
+      :u64-bin :u64-sh :u64-li)
      '(() ()))
-    ((:fpd-unbox :fp-unbox :fpd-itof :fpd-scale) '((2) ()))
+    ((:fpd-unbox :fp-unbox :fpd-itof :fpd-scale :u64-from-fix) '((2) ()))
+    ((:u64-to-gpr :u64-cmp) '(() (1)))
+    (:u64-lane-load '((2 3) ()))
+    (:u64-lane-store '((1 2) ()))
     ;; a GC check sized by a register (count, kind): reads it; a collection keeps every register
     (:gc-check-r '((1) ()))
     ;; a call through the function object in operand 1 (masks: as CALL, plus that read)
@@ -12731,6 +12741,10 @@
        (compile-form (%mod-pow2-rewrite form env) env dest))
       ((and (symbolp op) (%member-constant-rewrite form))
        (compile-form (%member-constant-rewrite form) env dest))
+      ;; an exact (UNSIGNED-BYTE 64) tree the general compile would cons bignums for: in FP
+      ;; registers, boxed once (%U64-ROOT-P)
+      ((and (symbolp op) (%u64-root-p form env))
+       (compile-u64-root form env dest))
       ;; NOT A NAME ANY CLAUSE BELOW TESTS FOR -- a call to a function, which
       ;; is most compound forms.  Every clause from here to the last tests
       ;; OP-NAME against name hashes (or is %VIL-OP-P), in a chain 300 long
@@ -18629,6 +18643,7 @@
                (and (consp (cdr form)) (null (cddr form)) (symbolp (cadr form))
                     (or (%declared-f32-array-var-p (cadr form) env)
                         (%declared-f64-array-var-p (cadr form) env)
+                        (%declared-u64-array-var-p (cadr form) env)
                         (%declared-u8-array-var-p (cadr form) env)
                         (%declared-generic-array-var-p (cadr form) env))
                     t))
@@ -18664,6 +18679,10 @@
                     (%fpd-pure-need form env))
                t)
               ((%v4-tree-need form env) t)
+              ;; an exact u64 tree a general context computes in FP registers (%U64-ROOT-P)
+              ((and (not (eq form *u64-leaf-judging*)) (%u64-root-head-p op) (%u64-trees-p)
+                    (%u64-op-need form env nil depth) (%u64-tree-worth-p form env))
+               t)
               ((string= n "%F32V-SET")
                (and (consp (cdr form)) (consp (cddr form)) (consp (cdddr form))
                     (%declared-f32-array-var-p (cadr form) env)
@@ -18702,6 +18721,8 @@
                         (%declared-generic-array-var-p (cadr form) env)
                         ;; a packed double's AREF is one lane load and a box
                         (and (%f64-lanes-native-p) (%declared-f64-array-var-p (cadr form) env))
+                        ;; ... and a packed u64's, its box inline (%EMIT-U64-BOX)
+                        (and (%u64-trees-p) (%declared-u64-array-var-p (cadr form) env))
                         ;; a declared byte vector's AREF is one u8 load too (a
                         ;; K-quant kernel reads its scales beside its lanes)
                         (%declared-u8-array-var-p (cadr form) env))
@@ -18737,6 +18758,9 @@
                                  ;; a checked store, whose slow arm is a call)
                                  ((%declared-f64-array-var-p (cadr place) env)
                                   (and (%f64-lanes-native-p) (%fpd-pure-need val env) t))
+                                 ;; an exact u64 tree straight into the lane (else %U64-ASET)
+                                 ((%declared-u64-array-var-p (cadr place) env)
+                                  (and (%u64-trees-p) (%u64-need val env nil (1+ depth)) t))
                                  ((%declared-generic-array-var-p (cadr place) env)
                                   (%fp-scope-call-free-p val env (1+ depth)))
                                  (t nil))))))
@@ -34257,19 +34281,23 @@
   (and form (symbolp form) (%f64-packed-decl-p (%expr-dtype form env))))
 
 (defun %u64-simple-array-decl-p (ty)
-  "TY is (simple-array (unsigned-byte 64) ...)."
-  (and (consp ty) (symbolp (car ty))
-       (name-eq (car ty) "SIMPLE-ARRAY")
-       (consp (cdr ty))
-       (let ((et (cadr ty)))
-         (and (consp et) (symbolp (car et)) (consp (cdr et)) (null (cddr et))
-              (name-eq (car et) "UNSIGNED-BYTE")
-              (eql (cadr et) 64)))))
+  "TY is (simple-array (unsigned-byte 64) ...), through DEFTYPEs of either part (quarry's
+   WORDS is (simple-array u64 (*)), U64 itself a DEFTYPE)."
+  (let ((ty (if (and ty (symbolp ty)) (%resolve-declared-type ty) ty)))
+    (and (consp ty) (symbolp (car ty))
+         (name-eq (car ty) "SIMPLE-ARRAY")
+         (consp (cdr ty))
+         (let ((et (cadr ty)))
+           (when (and et (symbolp et) (not (eq et '*))) (setq et (%resolve-declared-type et)))
+           (and (consp et) (symbolp (car et)) (consp (cdr et)) (null (cddr et))
+                (name-eq (car et) "UNSIGNED-BYTE")
+                (eql (cadr et) 64))))))
 
 (defun %u64-packed-decl-p (ty)
   "True for a declared (simple-array (unsigned-byte 64) (*)) in a build that packs it
    (#x14): element access is a raw 8-byte lane, not a tagged word."
-  (and (%u64-on-p) (%u64-simple-array-decl-p ty) (not (%not-rank-1-dims-p ty))))
+  (and (%u64-on-p) (%u64-simple-array-decl-p ty)
+       (not (%not-rank-1-dims-p (if (and ty (symbolp ty)) (%resolve-declared-type ty) ty)))))
 
 (defun %declared-u64-array-var-p (form env)
   (and form (symbolp form) (%u64-packed-decl-p (%expr-dtype form env))))
@@ -35462,13 +35490,452 @@
 ;;; Packed (unsigned-byte 64) vector (subtag #x14) element access.  A lane is a raw word at
 ;;; byte 16 + 8I; it reads as a fixnum below 2^62 and a bignum above.
 (defun compile-u64-load (arr-form idx-form env dest)
-  "Compile (aref A i) of a declared packed u64 vector A: the lane as an integer."
-  (compile-form (list '%u64-aref arr-form idx-form) env dest))
+  "Compile (aref A i) of a declared packed u64 vector A: the lane as an integer -- one
+   load into an FP register and an inline box (a fixnum, or a small bignum above 2^62)."
+  (if (and (%u64-trees-p) (< *fp-reg-counter* +fp-reg-max+))
+      (let ((fd (alloc-fp-reg)))
+        (%compile-u64-lane-load arr-form idx-form env fd)
+        (%emit-u64-box dest fd 64)
+        (free-fp-reg))
+      (compile-form (list '%u64-aref arr-form idx-form) env dest)))
 
-(defun compile-u64-store (arr-form idx-form val-form env dest)
-  "Compile (setf (aref A i) v) of a declared packed u64 vector A: V checked to be an
-   (UNSIGNED-BYTE 64) and stored.  Bound in CL's order -- array, index, value."
-  (compile-form (list '%u64-aset arr-form idx-form val-form) env dest))
+(defun compile-u64-store (arr-form idx-form val-form env dest &optional unused)
+  "Compile (setf (aref A i) v) of a declared packed u64 vector A.  V an exact u64 tree
+   (%U64-NEED): computed in an FP register and stored, boxed only when the value is
+   wanted.  Anything else checked to be an (UNSIGNED-BYTE 64) and stored by %U64-ASET.
+   Bound in CL's order -- array, index, value."
+  (let ((need (and (%u64-trees-p) (%u64-need val-form env nil))))
+    (if (and need (<= (+ *fp-reg-counter* need) +fp-reg-max+))
+        (let ((ta (alloc-temp-reg)) (ti (alloc-temp-reg)))
+          (compile-form arr-form env ta)
+          (compile-form idx-form env ti)
+          (let ((fd (alloc-fp-reg)))
+            (compile-u64-unboxed val-form env fd nil)
+            (let ((lk (%lane-index-check-begin ta ti)))
+              (emit-ir :u64-lane-store ta ti fd)
+              (%lane-index-check-end lk))
+            (when (and dest (not unused))
+              (%emit-u64-box dest fd (%u64-bits val-form env)))
+            (free-fp-reg))
+          (free-temp-reg) (free-temp-reg))
+        (compile-form (list '%u64-aset arr-form idx-form val-form) env dest))))
+
+;;; ==== UNBOXED (UNSIGNED-BYTE 64) ARITHMETIC ==================================================
+;;; A u64 value lives in an FP register (the low 64 bits of an xmm / D register; in the
+;;; interpreter, the integer itself), where no collector looks, so it is never a bignum while
+;;; it is being computed.  A TREE is a form whose value such registers can compute exactly:
+;;;
+;;;   EXACT context (the form's true value, which must be in [0, 2^64)):
+;;;     integer literals in range; FP-resident u64 locals; variables / AREFs / THEs whose type
+;;;     is a subtype of (UNSIGNED-BYTE 64); lanes of a declared packed u64 vector;
+;;;     (LDB (BYTE s p) x) with s+p <= 64, x MODULAR; (LOGAND ... L ...) with a literal L in
+;;;     range, the rest MODULAR; LOGAND / LOGIOR / LOGXOR of exact trees; (ASH x -k) of an exact
+;;;     x; (ASH (* a b) -k), 64 <= k < 128, of exact a b (a high multiply); (THE (UNSIGNED-BYTE
+;;;     64) x), x MODULAR (the declaration says no bits are lost); the %U64-* intrinsics.
+;;;   MODULAR context (only the value mod 2^64 is wanted), besides all of the above:
+;;;     any integer literal; fixnum / (SIGNED-BYTE 64) values; + - * 1+ 1- LOGNOT; (ASH x k),
+;;;     k > 0; LOGAND / LOGIOR / LOGXOR of modular trees.
+;;;
+;;; A general-valued leaf is compiled as usual into a GPR and unboxed inline -- a fixnum by a
+;;; shift, a small bignum (lo + hi * 2^62) by two slot loads -- and must be call-free (FP
+;;; registers do not survive calls).  A tree's value is boxed the same way back: a fixnum
+;;; below 2^62, else a fresh small bignum, with no call.  Run-time compiles only.
+
+(defun %u64-trees-p ()
+  "u64 trees, lanes and FP-resident u64 locals may be compiled: a run-time compile in a
+   build with packed u64 vectors, for a target with the FP ops (x86-64, aarch64, the
+   interpreter -- the only ones with the :U64-* opcodes)."
+  (and *mvm-eval-runtime-p* (%u64-on-p) (or (%runtime-fpd-p) (ct-has-fpd-p))))
+
+(defun %u64-type-class (ty)
+  ":EXACT for a type of integers in [0, 2^64), :MOD for one of integers in [-2^63, 2^64)
+   (FIXNUM, (SIGNED-BYTE 64) ...: their low 64 bits are what a modular context wants), else
+   NIL."
+  (let ((ty (and ty (%resolve-declared-type ty))))
+    (cond ((null ty) nil)
+          ((symbolp ty)
+           (cond ((name-eq ty "BIT") :exact)
+                 ((name-eq ty "FIXNUM") :mod)
+                 (t nil)))
+          ((and (consp ty) (symbolp (car ty)) (consp (cdr ty)))
+           (let ((h (car ty)) (a (cadr ty)) (b (and (consp (cddr ty)) (caddr ty))))
+             (cond ((name-eq h "UNSIGNED-BYTE") (and (integerp a) (<= 1 a 64) :exact))
+                   ((name-eq h "SIGNED-BYTE") (and (integerp a) (<= 1 a 64) :mod))
+                   ((name-eq h "MOD") (and (integerp a) (<= 1 a +u64-modulus+) :exact))
+                   ((name-eq h "INTEGER")
+                    (and (integerp a) (integerp b)
+                         (cond ((and (>= a 0) (< b +u64-modulus+)) :exact)
+                               ((and (>= a -9223372036854775808) (< b +u64-modulus+)) :mod)
+                               (t nil))))
+                   (t nil))))
+          (t nil))))
+
+(defun %u64-leaf-class (form env)
+  "How FORM, compiled as a general value, may enter a u64 tree (see %U64-TYPE-CLASS)."
+  (cond ((symbolp form)
+         (and form (not (eq form t))
+              (or (%u64-type-class (%var-dtype form env))
+                  (and (%expr-width form env) :mod))))
+        ((not (and (consp form) (symbolp (car form)))) nil)
+        ((and (name-eq (car form) "THE") (consp (cdr form)) (consp (cddr form)))
+         (%u64-type-class (cadr form)))
+        ((and (name-eq (car form) "AREF") (consp (cdr form)) (consp (cddr form)) (null (cdddr form)))
+         (let ((ty (%expr-dtype (cadr form) env)))
+           (when (and ty (symbolp ty)) (setq ty (%resolve-declared-type ty)))
+           (or (and (consp ty) (symbolp (car ty)) (name-eq (car ty) "SIMPLE-ARRAY") (consp (cdr ty))
+                    (%u64-type-class (cadr ty)))
+               (and (%expr-width form env) :mod))))
+        (t (and (%expr-width form env) :mod))))
+
+(defun %u64-gpr-leaf-need (form env mod depth)
+  "FORM as a general-valued leaf: 1 (a fixnum: one move) or 2 (maybe a bignum: its two
+   halves), when its class suits the context and it compiles call-free."
+  (let ((c (%u64-leaf-class form env)))
+    (and c (or mod (eq c :exact))
+         (let ((*u64-leaf-judging* form))
+           (%fp-scope-call-free-p form env (+ depth 1)))
+         (if (%expr-width form env) 1 2))))
+
+(defun %u64-lane-aref-p (form env)
+  "(AREF A i), A a declared packed (simple-array (unsigned-byte 64) (*)), I a call-free index."
+  (and (consp form) (symbolp (car form)) (name-eq (car form) "AREF")
+       (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
+       (%declared-u64-array-var-p (cadr form) env)
+       (%simple-index-form-p (caddr form))))
+
+(defun %u64-mask-literal-p (x)
+  (and (integerp x) (>= x 0) (< x +u64-modulus+)))
+
+(defun %u64-low-mask-width (x)
+  "S when X is the literal 2^S - 1, 1 <= S < 64."
+  (and (integerp x) (> x 0) (< x 9223372036854775808) (= (logand x (+ x 1)) 0)
+       (integer-length x)))
+
+(defun %u64-fold-need (args env mod depth)
+  (let ((worst (%u64-need (car args) env mod depth)))
+    (and worst
+         (dolist (a (cdr args) worst)
+           (let ((n (%u64-need a env mod depth)))
+             (unless n (return nil))
+             (setq worst (max worst (1+ n))))))))
+
+(defun %u64-mulhi-parts (form)
+  "(A B K) when FORM is (ASH (* A B) -K), 64 <= K < 128."
+  (and (consp form) (symbolp (car form)) (name-eq (car form) "ASH")
+       (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
+       (integerp (caddr form)) (<= 64 (- (caddr form)) 127)
+       (let ((m (cadr form)))
+         (and (consp m) (symbolp (car m)) (name-eq (car m) "*")
+              (consp (cdr m)) (consp (cddr m)) (null (cdddr m))
+              (list (cadr m) (caddr m) (- (caddr form)))))))
+
+(defun %u64-op-need (form env mod depth)
+  "The register need of FORM as one of the tree OPERATORS (not as a leaf), or NIL."
+  (let* ((n (symbol-name (car form))) (args (cdr form)) (d (+ depth 1))
+         (nargs (if (listp args) (length args) 0)))
+    (cond
+      ((string= n "LDB")
+       (and (= nargs 2)
+            (let ((bs (car args)))
+              (and (consp bs) (symbolp (car bs)) (name-eq (car bs) "BYTE")
+                   (consp (cdr bs)) (consp (cddr bs)) (null (cdddr bs))
+                   (integerp (cadr bs)) (integerp (caddr bs))
+                   (>= (cadr bs) 1) (>= (caddr bs) 0) (<= (+ (cadr bs) (caddr bs)) 64)
+                   (%u64-need (cadr args) env t d)))))
+      ((string= n "LOGAND")
+       (and (>= nargs 1)
+            (%u64-fold-need args env (or mod (some #'%u64-mask-literal-p args)) d)))
+      ((or (string= n "LOGIOR") (string= n "LOGXOR"))
+       (and (>= nargs 1) (%u64-fold-need args env mod d)))
+      ((string= n "LOGNOT")
+       (and mod (= nargs 1) (let ((x (%u64-need (car args) env t d))) (and x (max x 2)))))
+      ((or (string= n "+") (string= n "*"))
+       (and mod (>= nargs 1) (%u64-fold-need args env t d)))
+      ((string= n "-")
+       (and mod (>= nargs 1)
+            (if (= nargs 1)
+                (let ((x (%u64-need (car args) env t d))) (and x (1+ x)))
+                (%u64-fold-need args env t d))))
+      ((or (string= n "1+") (string= n "1-"))
+       (and mod (= nargs 1) (let ((x (%u64-need (car args) env t d))) (and x (max x 2)))))
+      ((string= n "ASH")
+       (and (= nargs 2) (integerp (cadr args))
+            (let ((k (cadr args)))
+              (cond ((= k 0) (%u64-need (car args) env mod d))
+                    ((> k 0) (and mod (%u64-need (car args) env t d)))
+                    ((%u64-mulhi-parts form)
+                     (let ((p (%u64-mulhi-parts form)))
+                       (%u64-fold-need (list (car p) (cadr p)) env nil d)))
+                    ((> k -64) (%u64-need (car args) env nil d))
+                    (t nil)))))
+      ((string= n "THE")
+       (and (= nargs 2)
+            (let ((c (%u64-type-class (car args))))
+              (and c (or mod (eq c :exact))
+                   (consp (cadr args)) (symbolp (car (cadr args)))
+                   (%u64-op-head-p (car (cadr args)))
+                   (%u64-op-need (cadr args) env t d)))))
+      ((or (string= n "%U64-ROR") (string= n "%U64-ROL") (string= n "%U64-SHL") (string= n "%U64-SHR"))
+       (and (= nargs 2)
+            (if (integerp (cadr args))
+                (%u64-need (car args) env t d)
+                (%u64-fold-need args env t d))))
+      ((or (string= n "%U64-MULHI") (string= n "%U64-SMULHI"))
+       (and (= nargs 2) (%u64-fold-need args env t d)))
+      ((string= n "AREF") (and (%u64-lane-aref-p form env) 1))
+      (t nil))))
+
+(defun %u64-op-head-p (op)
+  "OP names one of the tree operators %U64-OP-NEED knows."
+  (and op (symbolp op)
+       (member (symbol-name op)
+               '("LDB" "LOGAND" "LOGIOR" "LOGXOR" "LOGNOT" "+" "-" "*" "1+" "1-" "ASH" "THE"
+                 "%U64-ROR" "%U64-ROL" "%U64-SHL" "%U64-SHR" "%U64-MULHI" "%U64-SMULHI" "AREF")
+               :test #'string=)))
+
+(defun %u64-need (form env mod &optional (depth 0))
+  "FP registers needed to evaluate FORM as an unboxed u64 tree, or NIL.  MOD: only FORM's
+   value mod 2^64 is wanted; else its exact value, which the tree guarantees in [0, 2^64)."
+  (cond
+    ((> depth 40) nil)
+    ((integerp form) (and (or mod (%u64-mask-literal-p form)) 1))
+    ((symbolp form)
+     (cond ((or (null form) (eq form t)) nil)
+           ((let ((b (env-lookup env form))) (and b (eq (binding-location b) :fpureg))) 1)
+           ((and (not (env-lookup env form)) (%const-int-value form))
+            (%u64-need (%const-int-value form) env mod (+ depth 1)))
+           (t (%u64-gpr-leaf-need form env mod depth))))
+    ((not (and (consp form) (symbolp (car form)))) nil)
+    ((and (%u64-op-head-p (car form)) (%u64-op-need form env mod depth)))
+    (t (%u64-gpr-leaf-need form env mod depth))))
+
+(defun %u64-tree-worth-p (form env)
+  "FORM, a tree, holds something a general compile would make a bignum of (or call for): a
+   u64 variable or lane, a literal >= 2^62, a modular + - * or left shift, an intrinsic."
+  (cond ((integerp form) (or (>= form 4611686018427387904) (< form 0)))
+        ((symbolp form)
+         (and form
+              (let ((b (env-lookup env form)))
+                (or (and b (eq (binding-location b) :fpureg))
+                    (and (eq (%u64-type-class (%var-dtype form env)) :exact)
+                         (not (%expr-width form env)))))))
+        ((not (and (consp form) (symbolp (car form)))) nil)
+        ((not (%u64-op-head-p (car form))) nil)
+        ((%u64-lane-aref-p form env) t)
+        ((member (symbol-name (car form)) '("+" "-" "*" "1+" "1-" "LOGNOT") :test #'string=) t)
+        ((and (name-eq (car form) "ASH") (consp (cdr form)) (consp (cddr form))
+              (integerp (caddr form)) (> (caddr form) 0))
+         t)
+        ((and (> (length (symbol-name (car form))) 5) (string= (subseq (symbol-name (car form)) 0 5) "%U64-")) t)
+        ((name-eq (car form) "THE") (and (consp (cddr form)) (%u64-tree-worth-p (caddr form) env)))
+        (t (some (lambda (a) (%u64-tree-worth-p a env)) (cdr form)))))
+
+(defun %u64-bits (form env)
+  "An upper bound on the bit length of tree FORM's (exact) value."
+  (declare (ignore env))
+  (cond ((integerp form) (integer-length (ldb (byte 64 0) form)))
+        ((not (and (consp form) (symbolp (car form)))) 64)
+        ((and (name-eq (car form) "LDB") (consp (cadr form)) (integerp (cadr (cadr form))))
+         (min 64 (cadr (cadr form))))
+        ((name-eq (car form) "LOGAND")
+         (let ((b 64))
+           (dolist (a (cdr form) b)
+             (when (%u64-mask-literal-p a) (setq b (min b (integer-length a)))))))
+        ((and (name-eq (car form) "ASH") (consp (cddr form)) (integerp (caddr form)) (< (caddr form) 0))
+         (if (%u64-mulhi-parts form)
+             (max 0 (- 128 (- (caddr form))))
+             (max 0 (+ 64 (caddr form)))))
+        ((and (name-eq (car form) "%U64-SHR") (consp (cddr form)) (integerp (caddr form)))
+         (- 64 (logand (caddr form) 63)))
+        (t 64)))
+
+(defun %u64-root-head-p (op)
+  "OP can head an EXACT tree by itself (+ - * are modular only; AREF's declared arm does
+   the lone lane)."
+  (and op (symbolp op)
+       (member (symbol-name op)
+               '("LDB" "LOGAND" "LOGIOR" "LOGXOR" "ASH" "THE"
+                 "%U64-ROR" "%U64-ROL" "%U64-SHL" "%U64-SHR" "%U64-MULHI" "%U64-SMULHI")
+               :test #'string=)))
+
+(defun %u64-root-p (form env)
+  "FORM, in a general-valued context, should be computed as an exact u64 tree and boxed:
+   it is one, it fits the free FP registers, and the general compile would cons for it."
+  (and (consp form) (symbolp (car form))
+       (%u64-root-head-p (car form))
+       (%u64-trees-p)
+       (let ((need (%u64-op-need form env nil 0)))
+         (and need (<= (+ *fp-reg-counter* need) +fp-reg-max+)
+              (%u64-tree-worth-p form env)))))
+
+(defun compile-u64-root (form env dest)
+  "Compile the exact u64 tree FORM (%U64-ROOT-P) and box its value into DEST."
+  (let ((fd (alloc-fp-reg)))
+    (compile-u64-unboxed form env fd nil)
+    (%emit-u64-box dest fd (%u64-bits form env))
+    (free-fp-reg)))
+
+(defun %emit-u64-box (dest fd bits)
+  "DEST := the integer in FP register FD: a fixnum below 2^62, else a fresh small bignum
+   (lo = the low 62 bits, hi = the top two).  BITS bounds its length.  No call."
+  (if (<= bits 62)
+      (emit-ir :u64-to-gpr dest fd 1)
+      (let ((tmp (alloc-temp-reg)) (big (make-compiler-label)) (done (make-compiler-label)))
+        (emit-ir :u64-to-gpr tmp fd 5)
+        (emit-ir :cmp-imm tmp 0)
+        (emit-ir :bne big)
+        (emit-ir :u64-to-gpr dest fd 1)
+        (emit-ir :br done)
+        (emit-ir-label big)
+        ;; built in a temp, not DEST: DEST may be VR, which the x86-64 translator's
+        ;; :U64-TO-GPR uses as its scratch (RAX)
+        (let ((obj (alloc-temp-reg)))
+          (emit-ir :gc-check)
+          (emit-ir :alloc-obj obj 2 +subtag-bignum+)
+          (emit-ir :u64-to-gpr tmp fd 5)
+          (emit-ir :obj-set obj 1 tmp)
+          (emit-ir :u64-to-gpr tmp fd 4)
+          (emit-ir :obj-set obj 0 tmp)
+          (emit-ir :mov dest obj)
+          (free-temp-reg))
+        (emit-ir-label done)
+        (free-temp-reg))))
+
+(defun %u64-emit-li (fd v)
+  (let ((v (ldb (byte 64 0) v)))
+    (emit-ir :u64-li fd (ash v -32) (logand v #xFFFFFFFF))))
+
+(defun %compile-u64-lane-load (arr-form idx-form env fd)
+  (let ((ta (alloc-temp-reg)) (ti (alloc-temp-reg)))
+    (compile-form arr-form env ta)
+    (compile-form idx-form env ti)
+    (let ((lk (%lane-index-check-begin ta ti)))
+      (emit-ir :u64-lane-load fd ta ti)
+      (%lane-index-check-end lk))
+    (free-temp-reg) (free-temp-reg)))
+
+(defun %compile-u64-gpr-leaf (form env fd)
+  "FORM's general value into FD: a fixnum untagged; a small bignum (FORM typed so it is
+   one) as lo + hi * 2^62 from its two slots."
+  (let ((tmp (alloc-temp-reg)))
+    (compile-form form env tmp)
+    (if (%expr-width form env)
+        (emit-ir :u64-from-fix fd tmp)
+        (let ((big (make-compiler-label)) (done (make-compiler-label)))
+          (emit-ir :test-imm tmp 1)
+          (emit-ir :bne big)
+          (emit-ir :u64-from-fix fd tmp)
+          (emit-ir :br done)
+          (emit-ir-label big)
+          (let ((ft (alloc-fp-reg)) (t2 (alloc-temp-reg)))
+            (emit-ir :obj-ref t2 tmp 1)
+            (emit-ir :u64-from-fix ft t2)
+            (emit-ir :u64-sh ft ft 0 62)
+            (emit-ir :obj-ref t2 tmp 0)
+            (emit-ir :u64-from-fix fd t2)
+            (emit-ir :u64-bin fd fd ft 4)
+            (free-temp-reg)
+            (free-fp-reg))
+          (emit-ir-label done)))
+    (free-temp-reg)))
+
+(defun %compile-u64-fold (args env fd mod opk)
+  (compile-u64-unboxed (car args) env fd mod)
+  (dolist (a (cdr args))
+    (let ((ft (alloc-fp-reg)))
+      (compile-u64-unboxed a env ft mod)
+      (emit-ir :u64-bin fd fd ft opk)
+      (free-fp-reg))))
+
+(defun %emit-u64-shift (fd kind n)
+  "FD := FD shifted (KIND 0 left, 1 right) or rotated right (2) by the constant N."
+  (cond ((and (< kind 2) (>= n 64)) (%u64-emit-li fd 0))
+        ((= (logand n 63) 0) nil)
+        (t (emit-ir :u64-sh fd fd kind (logand n 63)))))
+
+(defun compile-u64-unboxed (form env fd mod)
+  "Compile FORM, a u64 tree (%U64-NEED in the same MOD context), into FP register FD."
+  (cond
+    ((integerp form) (%u64-emit-li fd form))
+    ((symbolp form)
+     (let ((b (env-lookup env form)))
+       (cond ((and b (eq (binding-location b) :fpureg))
+              (unless (= (binding-reg b) fd) (emit-ir :fp-mov fd (binding-reg b))))
+             ((and (not b) (%const-int-value form)) (%u64-emit-li fd (%const-int-value form)))
+             (t (%compile-u64-gpr-leaf form env fd)))))
+    ((not (and (%u64-op-head-p (car form)) (%u64-op-need form env mod 0)))
+     (%compile-u64-gpr-leaf form env fd))
+    (t
+     (let ((n (symbol-name (car form))) (args (cdr form)))
+       (cond
+         ((string= n "LDB")
+          (let ((s (cadr (car args))) (p (caddr (car args))))
+            (compile-u64-unboxed (cadr args) env fd t)
+            (if (= (+ s p) 64)
+                (%emit-u64-shift fd 1 p)
+                (progn (%emit-u64-shift fd 0 (- 64 s p))
+                       (%emit-u64-shift fd 1 (- 64 s))))))
+         ((string= n "LOGAND")
+          (let ((cmod (or mod (some #'%u64-mask-literal-p args))))
+            (if (and (= (length args) 2) (%u64-low-mask-width (cadr args)))
+                ;; (logand x 2^s-1): two shifts, no mask register
+                (let ((w (%u64-low-mask-width (cadr args))))
+                  (compile-u64-unboxed (car args) env fd cmod)
+                  (%emit-u64-shift fd 0 (- 64 w))
+                  (%emit-u64-shift fd 1 (- 64 w)))
+                (%compile-u64-fold args env fd cmod 3))))
+         ((string= n "LOGIOR") (%compile-u64-fold args env fd mod 4))
+         ((string= n "LOGXOR") (%compile-u64-fold args env fd mod 2))
+         ((string= n "LOGNOT")
+          (compile-u64-unboxed (car args) env fd t)
+          (let ((ft (alloc-fp-reg)))
+            (%u64-emit-li ft (- +u64-modulus+ 1))
+            (emit-ir :u64-bin fd fd ft 2)
+            (free-fp-reg)))
+         ((string= n "+") (%compile-u64-fold args env fd t 0))
+         ((string= n "*") (%compile-u64-fold args env fd t 5))
+         ((string= n "-")
+          (if (null (cdr args))
+              (progn (%u64-emit-li fd 0)
+                     (let ((ft (alloc-fp-reg)))
+                       (compile-u64-unboxed (car args) env ft t)
+                       (emit-ir :u64-bin fd fd ft 1)
+                       (free-fp-reg)))
+              (%compile-u64-fold args env fd t 1)))
+         ((or (string= n "1+") (string= n "1-"))
+          (compile-u64-unboxed (car args) env fd t)
+          (let ((ft (alloc-fp-reg)))
+            (%u64-emit-li ft 1)
+            (emit-ir :u64-bin fd fd ft (if (string= n "1+") 0 1))
+            (free-fp-reg)))
+         ((string= n "ASH")
+          (let ((k (cadr args)))
+            (cond ((= k 0) (compile-u64-unboxed (car args) env fd mod))
+                  ((> k 0) (compile-u64-unboxed (car args) env fd t)
+                           (%emit-u64-shift fd 0 k))
+                  ((%u64-mulhi-parts form)
+                   (let ((p (%u64-mulhi-parts form)))
+                     (%compile-u64-fold (list (car p) (cadr p)) env fd nil 6)
+                     (%emit-u64-shift fd 1 (- (caddr p) 64))))
+                  (t (compile-u64-unboxed (car args) env fd nil)
+                     (%emit-u64-shift fd 1 (- k))))))
+         ((string= n "THE") (compile-u64-unboxed (cadr args) env fd t))
+         ((or (string= n "%U64-ROR") (string= n "%U64-ROL") (string= n "%U64-SHL") (string= n "%U64-SHR"))
+          (let ((c (cadr args)))
+            (if (integerp c)
+                (let ((c (logand c 63)))
+                  (compile-u64-unboxed (car args) env fd t)
+                  (cond ((string= n "%U64-ROR") (%emit-u64-shift fd 2 c))
+                        ((string= n "%U64-ROL") (%emit-u64-shift fd 2 (logand (- 64 c) 63)))
+                        ((string= n "%U64-SHL") (%emit-u64-shift fd 0 c))
+                        (t (%emit-u64-shift fd 1 c))))
+                (%compile-u64-fold args env fd t
+                                   (cond ((string= n "%U64-ROR") 9) ((string= n "%U64-ROL") 10)
+                                         ((string= n "%U64-SHL") 7) (t 8))))))
+         ((string= n "%U64-MULHI") (%compile-u64-fold args env fd t 6))
+         ((string= n "%U64-SMULHI") (%compile-u64-fold args env fd t 11))
+         ((string= n "AREF") (%compile-u64-lane-load (car args) (cadr args) env fd))
+         (t (%compile-u64-gpr-leaf form env fd)))))))
 
 (defun compile-fsqrt (val-form env dest)
   "Compile (%fsqrt float) -- a fresh DOUBLE-float box holding the correctly
@@ -35993,7 +36460,7 @@
       (compile-form (list '%f32-aset arr-form idx-form val-form) env dest)))
   ;; DECLARED (simple-array (unsigned-byte 64) …) in a packing build: the 8-byte lane.
   (when (%declared-u64-array-var-p arr-form env)
-    (return-from compile-aset-1 (compile-u64-store arr-form idx-form val-form env dest)))
+    (return-from compile-aset-1 (compile-u64-store arr-form idx-form val-form env dest unused)))
   ;; DECLARED (simple-array double-float …) in a packing build: an unboxed double tree goes
   ;; straight into the lane (no box at all unless the value is used); any other value is
   ;; checked to be a double unless (SAFETY 0) and its bits stored.
@@ -38440,6 +38907,14 @@
       (:fpd-box 3)
       (:fpd-lane-load 4)
       (:fpd-lane-store 4)
+      (:u64-bin 5)
+      (:u64-sh 5)
+      (:u64-from-fix 3)
+      (:u64-to-gpr 4)
+      (:u64-li 10)
+      (:u64-lane-load 4)
+      (:u64-lane-store 4)
+      (:u64-cmp 5)
       (:fpd-itof 3)
       (:fpd-lt 4)
       (:fpd-le 4)
@@ -38975,6 +39450,14 @@
           (:fpd-box (mvm-fpd-box buf (second insn) (third insn)))
           (:fpd-lane-load (mvm-fpd-lane-load buf (second insn) (third insn) (fourth insn)))
           (:fpd-lane-store (mvm-fpd-lane-store buf (second insn) (third insn) (fourth insn)))
+          (:u64-bin (mvm-u64-bin buf (second insn) (third insn) (fourth insn) (fifth insn)))
+          (:u64-sh (mvm-u64-sh buf (second insn) (third insn) (fourth insn) (fifth insn)))
+          (:u64-from-fix (mvm-u64-from-fix buf (second insn) (third insn)))
+          (:u64-to-gpr (mvm-u64-to-gpr buf (second insn) (third insn) (fourth insn)))
+          (:u64-li (mvm-u64-li buf (second insn) (third insn) (fourth insn)))
+          (:u64-lane-load (mvm-u64-lane-load buf (second insn) (third insn) (fourth insn)))
+          (:u64-lane-store (mvm-u64-lane-store buf (second insn) (third insn) (fourth insn)))
+          (:u64-cmp (mvm-u64-cmp buf (second insn) (third insn) (fourth insn) (fifth insn)))
           (:fpd-itof (mvm-fpd-itof buf (second insn) (third insn)))
           (:fpd-lt (mvm-fpd-lt buf (second insn) (third insn) (fourth insn)))
           (:fpd-le (mvm-fpd-le buf (second insn) (third insn) (fourth insn)))

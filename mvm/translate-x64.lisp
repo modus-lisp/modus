@@ -5260,8 +5260,10 @@
         ;; ---- packed double-float vector lanes (#x18): MOVSD xmm <-> [arr + 8*idx + 7].
         ;; The tagged index is 2*idx, so the offset is 4*tagged: SHL 2, no untag.  Only
         ;; RAX and R13 (saved) are touched, as EMIT-F32-LANE-ADDR.
-        ((or (op= +op-fpd-lane-load+) (op= +op-fpd-lane-store+))
-         (let* ((ld (op= +op-fpd-lane-load+))
+        ((or (op= +op-fpd-lane-load+) (op= +op-fpd-lane-store+)
+             ;; a packed u64 lane (#x14) is the same 8 bytes at the same place
+             (op= +op-u64-lane-load+) (op= +op-u64-lane-store+))
+         (let* ((ld (or (op= +op-fpd-lane-load+) (op= +op-u64-lane-load+)))
                 (fr (x64-fpp (if ld (first operands) (third operands))))
                 (varr (if ld (second operands) (first operands)))
                 (vidx (if ld (third operands) (second operands))))
@@ -5277,7 +5279,80 @@
                    (emit-pop buf 'r13))))
            (x64-sse-rax7 buf #xF2 (if ld #x10 #x11) fr)))           ; movsd xmmR, [rax+7] / [rax+7], xmmR
 
-        ((or (op= +op-fpd-add+) (op= +op-fpd-sub+) (op= +op-fpd-mul+) (op= +op-fpd-div+))
+        ;; ---- UNBOXED (UNSIGNED-BYTE 64): the raw word in the low half of an xmm register.
+        ;; Add / sub / logic as SSE2 (PADDQ ..., the B operand through xmm0, as the FPD ops);
+        ;; multiply, shifts and rotates in RAX, R13 / RCX / RDX saved around their use.
+        ((op= +op-u64-bin+)
+         (let* ((fd (x64-fpp (first operands))) (fa (x64-fpp (second operands)))
+                (fb (x64-fpp (third operands))) (k (fourth operands)))
+           (if (<= k 4)
+               (progn
+                 (x64-sse-rr buf nil nil #x28 0 fb)                     ; movaps xmm0, xmmB
+                 (unless (= fd fa) (x64-sse-rr buf nil nil #x28 fd fa)) ; movaps xmmD, xmmA
+                 (x64-sse-rr buf #x66 nil (case k (0 #xD4) (1 #xFB) (2 #xEF) (3 #xDB) (t #xEB))
+                             fd 0))                                     ; paddq/psubq/pxor/pand/por
+               (progn
+                 (x64-sse-rr buf #x66 t #x7E fa 0)                      ; movq rax, xmmA
+                 (case k
+                   (5 (emit-push buf 'r13)
+                      (x64-sse-rr buf #x66 t #x7E fb 13)                ; movq r13, xmmB
+                      (emit-bytes buf #x49 #x0F #xAF #xC5)              ; imul rax, r13
+                      (emit-pop buf 'r13))
+                   ((6 11) (emit-push buf 'rdx) (emit-push buf 'r13)
+                      (x64-sse-rr buf #x66 t #x7E fb 13)                ; movq r13, xmmB
+                      (emit-bytes buf #x49 #xF7 (if (= k 6) #xE5 #xED)) ; mul / imul r13: rdx:rax
+                      (emit-bytes buf #x48 #x89 #xD0)                   ; mov rax, rdx
+                      (emit-pop buf 'r13) (emit-pop buf 'rdx))
+                   (t (emit-push buf 'rcx)
+                      (x64-sse-rr buf #x66 t #x7E fb 1)                 ; movq rcx, xmmB
+                      (emit-bytes buf #x48 #xD3 (case k (7 #xE0) (8 #xE8) (9 #xC8) (t #xC0)))  ; shl/shr/ror/rol rax, cl
+                      (emit-pop buf 'rcx)))
+                 (x64-sse-rr buf #x66 t #x6E fd 0)))))                  ; movq xmmD, rax
+        ((op= +op-u64-sh+)
+         (let ((fd (x64-fpp (first operands))) (fa (x64-fpp (second operands)))
+               (k (third operands)) (n (fourth operands)))
+           (x64-sse-rr buf #x66 t #x7E fa 0)                            ; movq rax, xmmA
+           (emit-bytes buf #x48 #xC1 (case k (0 #xE0) (1 #xE8) (t #xC8)) n)   ; shl/shr/ror rax, n
+           (x64-sse-rr buf #x66 t #x6E fd 0)))                          ; movq xmmD, rax
+        ((op= +op-u64-from-fix+)
+         (let ((fd (x64-fpp (first operands))))
+           (emit-load-vreg buf (second operands) 'rax)
+           (emit-sar-reg-imm buf 'rax 1)
+           (x64-sse-rr buf #x66 t #x6E fd 0)))                          ; movq xmmD, rax
+        ((op= +op-u64-to-gpr+)
+         (let ((vd (first operands)) (fs (x64-fpp (second operands))) (k (third operands)))
+           (x64-sse-rr buf #x66 t #x7E fs 0)                            ; movq rax, xmmS
+           (case k
+             (2 (emit-bytes buf #x48 #xC1 #xE8 32))                     ; shr rax, 32
+             (3 (emit-bytes buf #x89 #xC0))                             ; mov eax, eax
+             (4 (emit-bytes buf #x48 #xC1 #xE0 2)                       ; shl rax, 2
+                (emit-bytes buf #x48 #xC1 #xE8 2))                      ; shr rax, 2
+             (5 (emit-bytes buf #x48 #xC1 #xE8 62)))                    ; shr rax, 62
+           (emit-shl-reg-imm buf 'rax 1)
+           (let ((d (dest-phys-or-scratch vd)))
+             (unless (eq d 'rax) (emit-mov-reg-reg buf d 'rax))
+             (maybe-store-scratch buf vd))))
+        ((op= +op-u64-li+)
+         (let ((fd (x64-fpp (first operands))))
+           (emit-mov-reg-imm buf 'rax (logior (ash (logand (second operands) #xFFFFFFFF) 32)
+                                              (logand (third operands) #xFFFFFFFF)))
+           (x64-sse-rr buf #x66 t #x6E fd 0)))                          ; movq xmmD, rax
+        ((op= +op-u64-cmp+)
+         (let ((vd (first operands)) (fa (x64-fpp (second operands)))
+               (fb (x64-fpp (third operands))) (k (fourth operands)))
+           (emit-push buf 'r13)
+           (x64-sse-rr buf #x66 t #x7E fa 0)                            ; movq rax, xmmA
+           (x64-sse-rr buf #x66 t #x7E fb 13)                           ; movq r13, xmmB
+           (emit-bytes buf #x4C #x39 #xE8)                              ; cmp rax, r13
+           (emit-bytes buf #x0F (if (eql k 0) #x94 #x92) #xC0)          ; sete / setb al
+           (emit-pop buf 'r13)
+           (emit-bytes buf #x0F #xB6 #xC0)                              ; movzx eax, al
+           (emit-shl-reg-imm buf 'rax 1)
+           (let ((d (dest-phys-or-scratch vd)))
+             (unless (eq d 'rax) (emit-mov-reg-reg buf d 'rax))
+             (maybe-store-scratch buf vd))))
+
+                ((or (op= +op-fpd-add+) (op= +op-fpd-sub+) (op= +op-fpd-mul+) (op= +op-fpd-div+))
          (let* ((fd (x64-fpp (first operands)))
                 (fa (x64-fpp (second operands)))
                 (fb (x64-fpp (third operands)))

@@ -121,6 +121,10 @@
    #:mvm-fp-unbox #:mvm-fp-box #:mvm-fp-lane-load #:mvm-fp-lane-store
    #:mvm-fp-add #:mvm-fp-sub #:mvm-fp-mul #:mvm-fp-div
    #:+op-fpd-lane-load+ #:+op-fpd-lane-store+ #:mvm-fpd-lane-load #:mvm-fpd-lane-store
+   #:+op-u64-bin+ #:+op-u64-sh+ #:+op-u64-from-fix+ #:+op-u64-to-gpr+ #:+op-u64-li+
+   #:+op-u64-lane-load+ #:+op-u64-lane-store+ #:+op-u64-cmp+
+   #:mvm-u64-bin #:mvm-u64-sh #:mvm-u64-from-fix #:mvm-u64-to-gpr #:mvm-u64-li
+   #:mvm-u64-lane-load #:mvm-u64-lane-store #:mvm-u64-cmp
    #:+op-fpd-unbox+ #:+op-fpd-box+ #:+op-fpd-add+ #:+op-fpd-sub+ #:+op-fpd-mul+ #:+op-fpd-div+ #:+op-fpd-itof+ #:+op-fpd-lt+ #:+op-fpd-le+
    #:mvm-fpd-unbox #:mvm-fpd-box #:mvm-fpd-add #:mvm-fpd-sub #:mvm-fpd-mul #:mvm-fpd-div #:mvm-fpd-itof #:mvm-fpd-lt #:mvm-fpd-le
    #:+op-v4-lane-load+ #:+op-v4-lane-store+ #:+op-v4-dup+ #:+op-v4-dup-lane-load+
@@ -589,6 +593,20 @@
 ;; box, no conversion); x86-64, aarch64 and the interpreter only.
 (defconstant +op-fpd-lane-load+  #x98) ; (fpd-lane-load Fd Varr Vidx)  packed f64 lane -> double in Fd
 (defconstant +op-fpd-lane-store+ #x99) ; (fpd-lane-store Varr Vidx Fs) double in Fs -> packed f64 lane
+;; UNBOXED (UNSIGNED-BYTE 64) in an FP vreg: the raw word in the low 64 bits of an XMM / D
+;; register, where no collector looks.  The interpreter holds the integer itself.  x86-64,
+;; aarch64 and the interpreter only (compiler.lisp %U64-LANES-NATIVE-P).
+(defconstant +op-u64-bin+        #x9A) ; (u64-bin Fd Fa Fb op)  op: 0 add 1 sub 2 xor 3 and 4 or 5 mul 6 umulh
+                                       ;   7 shl 8 shr 9 ror 10 rol (count = Fb mod 64) 11 smulh; all mod 2^64
+(defconstant +op-u64-sh+         #x9B) ; (u64-sh Fd Fa op n)     op: 0 shl 1 shr 2 ror, by the constant N (1..63)
+(defconstant +op-u64-from-fix+   #x9C) ; (u64-from-fix Fd Vs)    Fd <- the fixnum Vs, untagged (mod 2^64)
+(defconstant +op-u64-to-gpr+     #x9D) ; (u64-to-gpr Vd Fs k)    k 1: Fs as a fixnum (Fs < 2^62); 2: its high
+                                       ;   32 bits, 3: its low 32 bits, 4: its low 62, 5: its top 2,
+                                       ;   each a fixnum
+(defconstant +op-u64-li+         #x8E) ; (u64-li Fd hi lo)       Fd <- hi:lo
+(defconstant +op-u64-lane-load+  #x8F) ; (u64-lane-load Fd Varr Vidx)  packed u64 lane (#x14) -> Fd
+(defconstant +op-u64-lane-store+ #x86) ; (u64-lane-store Varr Vidx Fs) Fs -> packed u64 lane
+(defconstant +op-u64-cmp+        #x87) ; (u64-cmp Vd Fa Fb op)   fixnum 1/0: op 0 Fa = Fb, 1 Fa < Fb unsigned
 (defconstant +op-fpd-unbox+ #xEB) ; (fpd-unbox Fd Vsrc)  boxed float payload -> double in Fd
 (defconstant +op-fpd-box+   #xEC) ; (fpd-box Vd Fs)      double in Fs -> fresh boxed double-float (allocates)
 (defconstant +op-fpd-add+   #xED) ; (fpd-add Fd Fa Fb)   double-precision arithmetic
@@ -907,6 +925,14 @@
 (defopcode :fpd-unbox        #xEB (:reg :reg)      "Boxed float -> unboxed double in FP vreg")
 (defopcode :fpd-lane-load    #x98 (:reg :reg :reg) "Packed f64 lane -> double in FP vreg")
 (defopcode :fpd-lane-store   #x99 (:reg :reg :reg) "Double in FP vreg -> packed f64 lane")
+(defopcode :u64-bin          #x9A (:reg :reg :reg :imm8) "u64 in FP vregs: binary op mod 2^64")
+(defopcode :u64-sh           #x9B (:reg :reg :imm8 :imm8) "u64 in FP vreg: shift / rotate by a constant")
+(defopcode :u64-from-fix     #x9C (:reg :reg)      "Tagged fixnum -> u64 in FP vreg")
+(defopcode :u64-to-gpr       #x9D (:reg :reg :imm8) "u64 in FP vreg -> fixnum (whole / high 32 / low 32)")
+(defopcode :u64-li           #x8E (:reg :imm32 :imm32) "FP vreg <- u64 literal (hi, lo)")
+(defopcode :u64-lane-load    #x8F (:reg :reg :reg) "Packed u64 lane -> u64 in FP vreg")
+(defopcode :u64-lane-store   #x86 (:reg :reg :reg) "u64 in FP vreg -> packed u64 lane")
+(defopcode :u64-cmp          #x87 (:reg :reg :reg :imm8) "GPR <- fixnum 1/0: u64 Fa = / < Fb")
 (defopcode :fpd-box          #xEC (:reg :reg)      "Unboxed double in FP vreg -> fresh boxed double-float (allocates)")
 (defopcode :fpd-add          #xED (:reg :reg :reg) "FP vreg double add")
 (defopcode :fpd-sub          #xEE (:reg :reg :reg) "FP vreg double sub")
@@ -1689,6 +1715,14 @@
 (defun mvm-fpd-box (buf vd fs) (encode-instruction buf +op-fpd-box+ vd fs))
 (defun mvm-fpd-lane-load (buf fd varr vidx) (encode-instruction buf +op-fpd-lane-load+ fd varr vidx))
 (defun mvm-fpd-lane-store (buf varr vidx fs) (encode-instruction buf +op-fpd-lane-store+ varr vidx fs))
+(defun mvm-u64-bin (buf fd fa fb op) (encode-instruction buf +op-u64-bin+ fd fa fb op))
+(defun mvm-u64-sh (buf fd fa op n) (encode-instruction buf +op-u64-sh+ fd fa op n))
+(defun mvm-u64-from-fix (buf fd vs) (encode-instruction buf +op-u64-from-fix+ fd vs))
+(defun mvm-u64-to-gpr (buf vd fs k) (encode-instruction buf +op-u64-to-gpr+ vd fs k))
+(defun mvm-u64-li (buf fd hi lo) (encode-instruction buf +op-u64-li+ fd hi lo))
+(defun mvm-u64-lane-load (buf fd varr vidx) (encode-instruction buf +op-u64-lane-load+ fd varr vidx))
+(defun mvm-u64-lane-store (buf varr vidx fs) (encode-instruction buf +op-u64-lane-store+ varr vidx fs))
+(defun mvm-u64-cmp (buf vd fa fb op) (encode-instruction buf +op-u64-cmp+ vd fa fb op))
 (defun mvm-fpd-add (buf fd fa fb) (encode-instruction buf +op-fpd-add+ fd fa fb))
 (defun mvm-fpd-sub (buf fd fa fb) (encode-instruction buf +op-fpd-sub+ fd fa fb))
 (defun mvm-fpd-mul (buf fd fa fb) (encode-instruction buf +op-fpd-mul+ fd fa fb))

@@ -6791,6 +6791,88 @@
              (a64-add-reg buf +a64-x10+ parr pidx 0 2)
              (a64-emit buf (logior #xFC007000 (ash +a64-x10+ 5) fs))))
 
+          ;; ==== UNBOXED (UNSIGNED-BYTE 64): the raw word in D(2+n), where no collector
+          ;; looks.  Each op moves its operands to x9 / x10 (FMOV), works there and moves
+          ;; the result back: one instruction of arithmetic between the moves.
+          ((or (= op +op-u64-lane-load+) (= op +op-u64-lane-store+))
+           ;; a packed u64 lane (#x14): the 8 bytes FPD-LANE-LOAD / -STORE move
+           (if (= op +op-u64-lane-load+)
+               (let* ((fd (fpp (vr 0)))
+                      (parr (ensure-src (vr 1) +a64-x16+))
+                      (pidx (ensure-src (vr 2) +a64-x17+)))
+                 (a64-add-reg buf +a64-x9+ parr pidx 0 2)
+                 (a64-emit buf (logior #xFC407000 (ash +a64-x9+ 5) fd)))       ; ldur Dd, [x9, #7]
+               (let* ((parr (ensure-src (vr 0) +a64-x16+))
+                      (pidx (ensure-src (vr 1) +a64-x17+))
+                      (fs (fpp (vr 2))))
+                 (a64-add-reg buf +a64-x10+ parr pidx 0 2)
+                 (a64-emit buf (logior #xFC007000 (ash +a64-x10+ 5) fs)))))    ; stur Ds, [x10, #7]
+          ((= op +op-u64-bin+)
+           (let ((fd (fpp (vr 0))) (fa (fpp (vr 1))) (fb (fpp (vr 2))) (k (vr 3))
+                 (x9 +a64-x9+) (x10 +a64-x10+))
+             (a64-fmov-x-d buf x9 fa)
+             (a64-fmov-x-d buf x10 fb)
+             (case k
+               (0 (a64-add-reg buf x9 x9 x10 0 0))
+               (1 (a64-sub-reg buf x9 x9 x10 0 0))
+               (2 (a64-eor-reg buf x9 x9 x10))
+               (3 (a64-and-reg buf x9 x9 x10))
+               (4 (a64-orr-reg buf x9 x9 x10))
+               (5 (a64-mul buf x9 x9 x10))
+               (6 (a64-umulh buf x9 x9 x10))
+               (11 (a64-emit buf (logior #x9B407C00 (ash x10 16) (ash x9 5) x9)))  ; smulh
+               (7 (a64-emit buf (logior #x9AC02000 (ash x10 16) (ash x9 5) x9)))    ; lslv
+               (8 (a64-emit buf (logior #x9AC02400 (ash x10 16) (ash x9 5) x9)))    ; lsrv
+               (9 (a64-emit buf (logior #x9AC02C00 (ash x10 16) (ash x9 5) x9)))    ; rorv
+               (t (a64-sub-reg buf x10 +a64-xzr+ x10 0 0)                          ; neg x10
+                  (a64-emit buf (logior #x9AC02C00 (ash x10 16) (ash x9 5) x9))))   ; rorv
+             (a64-fmov-d-x buf fd x9)))
+          ((= op +op-u64-sh+)
+           (let ((fd (fpp (vr 0))) (fa (fpp (vr 1))) (k (vr 2)) (n (vr 3)) (x9 +a64-x9+))
+             (a64-fmov-x-d buf x9 fa)
+             (case k
+               (0 (a64-lsl-imm buf x9 x9 n))
+               (1 (a64-lsr-imm buf x9 x9 n))
+               (t (a64-emit buf (logior #x93C00000 (ash x9 16) (ash n 10) (ash x9 5) x9))))  ; ror = extr
+             (a64-fmov-d-x buf fd x9)))
+          ((= op +op-u64-from-fix+)
+           (let ((fd (fpp (vr 0)))
+                 (ps (ensure-src (vr 1) +a64-x16+)))
+             (a64-asr-imm buf +a64-x9+ ps 1)
+             (a64-fmov-d-x buf fd +a64-x9+)))
+          ((= op +op-u64-to-gpr+)
+           (let* ((vd (vr 0)) (fs (fpp (vr 1))) (k (vr 2))
+                  (pd (or (a64-phys-reg vd) +a64-x16+)))
+             (a64-fmov-x-d buf +a64-x9+ fs)
+             (case k
+               (2 (a64-lsr-imm buf +a64-x9+ +a64-x9+ 32)
+                  (a64-lsl-imm buf pd +a64-x9+ 1))
+               (3 (a64-lsl-imm buf +a64-x9+ +a64-x9+ 32)
+                  (a64-lsr-imm buf pd +a64-x9+ 31))
+               (4 (a64-lsl-imm buf +a64-x9+ +a64-x9+ 2)
+                  (a64-lsr-imm buf pd +a64-x9+ 1))
+               (5 (a64-lsr-imm buf +a64-x9+ +a64-x9+ 62)
+                  (a64-lsl-imm buf pd +a64-x9+ 1))
+               (t (a64-lsl-imm buf pd +a64-x9+ 1)))
+             (unless (a64-phys-reg vd)
+               (store-dst pd vd))))
+          ((= op +op-u64-li+)
+           (let ((fd (fpp (vr 0)))
+                 (bits (logior (ash (logand (vr 1) #xFFFFFFFF) 32) (logand (vr 2) #xFFFFFFFF))))
+             (a64-load-imm64 buf +a64-x9+ bits)
+             (a64-fmov-d-x buf fd +a64-x9+)))
+          ((= op +op-u64-cmp+)
+           (let* ((vd (vr 0)) (fa (fpp (vr 1))) (fb (fpp (vr 2))) (k (vr 3))
+                  (pd (or (a64-phys-reg vd) +a64-x16+)))
+             (a64-fmov-x-d buf +a64-x9+ fa)
+             (a64-fmov-x-d buf +a64-x10+ fb)
+             (a64-cmp-reg buf +a64-x9+ +a64-x10+)
+             ;; CSET x9, EQ / LO == CSINC x9, xzr, xzr, NE / HS
+             (a64-emit buf (logior #x9A9F07E0 (ash (if (eql k 0) 1 2) 12) +a64-x9+))
+             (a64-lsl-imm buf pd +a64-x9+ 1)
+             (unless (a64-phys-reg vd)
+               (store-dst pd vd))))
+
           ;; ---- FPD-LT / FPD-LE Vd, Fa, Fb ----  FCMP Da, Db; CSET x9, MI / LS
           ;; (both false for an unordered pair); tag as a fixnum.
           ((or (= op +op-fpd-lt+) (= op +op-fpd-le+))

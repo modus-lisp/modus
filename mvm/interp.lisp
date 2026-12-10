@@ -70,6 +70,25 @@
   "The :FPD-LT (LT true) / :FPD-LE result for host doubles A and B: 1 or 0."
   (if (if lt (< a b) (<= a b)) 1 0))
 
+(defun %interp-u64-bin (op a b)
+  "The :U64-BIN result for integers A and B in [0, 2^64): OP as the opcode's table."
+  (case op
+    (0 (ldb (byte 64 0) (+ a b)))
+    (1 (ldb (byte 64 0) (- a b)))
+    (2 (logxor a b))
+    (3 (logand a b))
+    (4 (logior a b))
+    (5 (ldb (byte 64 0) (* a b)))
+    (6 (ash (* a b) -64))
+    (11 (flet ((s (x) (if (logbitp 63 x) (- x 18446744073709551616) x)))
+          (ldb (byte 64 0) (ash (* (s a) (s b)) -64))))
+    (7 (ldb (byte 64 0) (ash a (logand b 63))))
+    (8 (ash a (- (logand b 63))))
+    (9 (let ((n (logand b 63)))
+         (logior (ash a (- n)) (ldb (byte 64 0) (ash a (- 64 n))))))
+    (10 (let ((n (logand b 63)))
+          (logior (ldb (byte 64 0) (ash a n)) (ash a (- n 64)))))))
+
 (defun reg-set (regs v w) (setf (svref regs v) (%word->val w)))
 
 ;; Store the NIL / T IMMEDIATES into a register slot WITHOUT going through
@@ -3548,6 +3567,67 @@
                (multiple-value-bind (fs npc3) (%ifetch-reg bc npc2)
                  (%f64-aset-rt (svref regs varr) (svref regs vidx) (svref fregs fs))
                  (setf pc npc3)))))
+          ;; UNBOXED (UNSIGNED-BYTE 64): here the FP vreg holds the integer itself
+          (#.+op-u64-bin+
+           (multiple-value-bind (fd npc) (%ifetch-reg bc pc)
+             (multiple-value-bind (fa npc2) (%ifetch-reg bc npc)
+               (multiple-value-bind (fb npc3) (%ifetch-reg bc npc2)
+                 (multiple-value-bind (op npc4) (%ifetch-byte bc npc3)
+                   (setf (svref fregs fd) (%interp-u64-bin op (svref fregs fa) (svref fregs fb)))
+                   (setf pc npc4))))))
+          (#.+op-u64-sh+
+           (multiple-value-bind (fd npc) (%ifetch-reg bc pc)
+             (multiple-value-bind (fa npc2) (%ifetch-reg bc npc)
+               (multiple-value-bind (op npc3) (%ifetch-byte bc npc2)
+                 (multiple-value-bind (n npc4) (%ifetch-byte bc npc3)
+                   (setf (svref fregs fd)
+                         (%interp-u64-bin (case op (0 7) (1 8) (t 9)) (svref fregs fa) n))
+                   (setf pc npc4))))))
+          (#.+op-u64-from-fix+
+           (multiple-value-bind (fd npc) (%ifetch-reg bc pc)
+             (multiple-value-bind (vs npc2) (%ifetch-reg bc npc)
+               (setf (svref fregs fd) (ldb (byte 64 0) (svref regs vs)))
+               (setf pc npc2))))
+          (#.+op-u64-to-gpr+
+           (multiple-value-bind (vd npc) (%ifetch-reg bc pc)
+             (multiple-value-bind (fs npc2) (%ifetch-reg bc npc)
+               (multiple-value-bind (k npc3) (%ifetch-byte bc npc2)
+                 (let* ((x (svref fregs fs))
+                        (v (cond ((eql k 2) (ash x -32)) ((eql k 3) (ldb (byte 32 0) x))
+                                 ((eql k 4) (ldb (byte 62 0) x)) ((eql k 5) (ash x -62))
+                                 (t x))))
+                   (setf (svref regs vd) v))
+                 (setf pc npc3)))))
+          (#.+op-u64-li+
+           (multiple-value-bind (fd npc) (%ifetch-reg bc pc)
+             (multiple-value-bind (hi npc2) (%ifetch-u32 bc npc)
+               (multiple-value-bind (lo npc3) (%ifetch-u32 bc npc2)
+                 (setf (svref fregs fd) (+ (* hi 4294967296) lo))
+                 (setf pc npc3)))))
+          (#.+op-u64-lane-load+
+           (multiple-value-bind (fd npc) (%ifetch-reg bc pc)
+             (multiple-value-bind (varr npc2) (%ifetch-reg bc npc)
+               (multiple-value-bind (vidx npc3) (%ifetch-reg bc npc2)
+                 (setf (svref fregs fd)
+                       (%u64-aref-rt (svref regs varr) (svref regs vidx)))
+                 (setf pc npc3)))))
+          (#.+op-u64-lane-store+
+           (multiple-value-bind (varr npc) (%ifetch-reg bc pc)
+             (multiple-value-bind (vidx npc2) (%ifetch-reg bc npc)
+               (multiple-value-bind (fs npc3) (%ifetch-reg bc npc2)
+                 (%u64-aset-rt (svref regs varr) (svref regs vidx) (svref fregs fs))
+                 (setf pc npc3)))))
+          (#.+op-u64-cmp+
+           (multiple-value-bind (vd npc) (%ifetch-reg bc pc)
+             (multiple-value-bind (fa npc2) (%ifetch-reg bc npc)
+               (multiple-value-bind (fb npc3) (%ifetch-reg bc npc2)
+                 (multiple-value-bind (op npc4) (%ifetch-byte bc npc3)
+                   (setf (svref regs vd)
+                         (if (if (eql op 0)
+                                 (= (svref fregs fa) (svref fregs fb))
+                                 (< (svref fregs fa) (svref fregs fb)))
+                             1 0))
+                   (setf pc npc4))))))
           ((#.+op-fpd-add+ #.+op-fpd-sub+ #.+op-fpd-mul+ #.+op-fpd-div+)
            (multiple-value-bind (fd npc) (%ifetch-reg bc pc)
              (multiple-value-bind (fa npc2) (%ifetch-reg bc npc)

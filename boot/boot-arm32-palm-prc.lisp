@@ -5,16 +5,19 @@
 ;;;; (boot-arm32-palm-loader.lisp, which reads MODUS.BIN from the SD card).  So the card needs only
 ;;;; MODUS.BIN (and MODUS.DAT); the application is installed in the Palm by a HotSync.
 ;;;;
-;;;; WHEN IT STARTS.  Tapped in the Launcher (sysAppLaunchCmdNormalLaunch), it starts Modus.  At
+;;;; WHEN IT STARTS.  Tapped in the Launcher (sysAppLaunchCmdNormalLaunch), it starts Modus.  With
+;;;; *PALM-PRC-AUTOSTART* (off: on the device the first try froze the reset at the Palm logo, and a
+;;;; warm reset left the Launcher without its database until a soft reset with the app deleted), at
 ;;;; each reset (sysAppLaunchCmdSystemReset) it registers for the end-of-reset notification
 ;;;; (sysNotifyResetFinishedEvent, 'rstf'), and when that comes it starts Modus -- unless a hardware
 ;;;; button is held (KeyCurrentState), which leaves Palm OS up.  A warm reset (the reset button with
 ;;;; the scroll-up button held) sends no reset launch codes, so it always leaves Palm OS up too: the
 ;;;; way back from any trouble, and the way to delete the application.
 ;;;;
-;;;; THE 68K PART is PilotMain and nothing else -- no globals, so no SysAppStartup and no 'data'
-;;;; resource ('code' 0 says so) -- hand-assembled below: DmGetResource('armc', 1), MemHandleLock,
-;;;; PceNativeCall.  Palm OS's 68K calling convention: arguments pushed right to left, 16-bit
+;;;; THE 68K PART is PilotMain and nothing else -- no globals, so no 'data' resource ('code' 0 says
+;;;; so); the launch code from SysAppStartup -- hand-assembled below: the screen's bits
+;;;; (BmpGetBits of the display window's bitmap), DmGetResource('armc', 1), MemHandleLock,
+;;;; PceNativeCall with the screen's bits as its user data.  Palm OS's 68K calling convention: arguments pushed right to left, 16-bit
 ;;;; integers as words; TRAP #15 and the trap's number; results in D0, pointers in A0.  Numbers from
 ;;;; the Palm OS 5 SDK (CoreTraps.h, SystemMgr.h, NotifyMgr.h).
 ;;;;
@@ -35,6 +38,11 @@
 ;;;;   #xC0DE0001  the resource's start has no physical page
 ;;;;   #xC0DE0002  its pages are not physically contiguous (or one has none)
 ;;;;   #xC0DE0003  the identity mapping did not read back the code
+;;;; PROGRESS.  The stub paints a band across the top of the screen at each stage, six rows each
+;;;; (rows of 320 16-bit pixels), so a hang shows where: 0 red, entered; 1 orange, the resource's
+;;;; pages contiguous; 2 yellow, its cache lines cleaned; 3 green, the identity mapping checked,
+;;;; jumping to it; 4 cyan, the MMU off; 5 blue, quieted, the clocks next (the LCD's goes with them,
+;;;; so the screen keeps what it had), then the second stage, which paints its own.
 ;;;;
 ;;;; THE TEST.  PALMTE2-PRC-HARNESS-BYTES is the ARM resource with a few hundred bytes in front that
 ;;;; set up what Palm OS leaves -- RAM at virtual 0 by cacheable sections, client domains, the MMU and
@@ -45,6 +53,8 @@
 
 (defconstant +palm-prc-mach+ 844 "Linux's machine number for the Palm Tungsten|E2.")
 (defconstant +palm-prc-creator+ "Mdus" "The application's creator code.")
+(defvar *palm-prc-autostart* nil
+  "True: MODUS.PRC starts Modus at the end of each reset too (see the file header).")
 
 (defun %palm-cp15 (read crn rd crm opc2)
   "MCR/MRC p15, 0, RD, cCRN, cCRM, OPC2 (READ: MRC) as a word."
@@ -58,7 +68,8 @@
          (r6 +arm-r6+) (r7 +arm-r7+) (r8 +arm-r8+) (r9 +arm-r9+) (r10 +arm-r10+) (r11 +arm-r11+)
          (r12 +arm-r12+) (lr +arm-lr+)
          (entry (mvm-make-label)) (walk (mvm-make-label)) (phys (mvm-make-label))
-         (payload-l (mvm-make-label)) (last-l (mvm-make-label)) (out (mvm-make-label)))
+         (payload-l (mvm-make-label)) (last-l (mvm-make-label)) (out (mvm-make-label))
+         (paint (mvm-make-label)))
     (labels ((w (insn) (arm32-emit buf insn))
              (lbl () (mvm-make-label))
              (here (l) (arm32-emit-label buf l))
@@ -79,14 +90,30 @@
                (shift rd rn +arm-shift-lsr+ bits) (shift rd rd +arm-shift-lsl+ bits))
              (keep-low (rd rn bits)           ; rd = rn's low BITS bits
                (shift rd rn +arm-shift-lsl+ (- 32 bits)) (shift rd rd +arm-shift-lsr+ (- 32 bits)))
-             (out32 (addr value) (imm r1 addr) (imm r0 value) (arm32-str buf r0 r1 0)))
+             (out32 (addr value) (imm r1 addr) (imm r0 value) (arm32-str buf r0 r1 0))
+             (band (n colour physical)        ; band N in COLOUR; the screen from the stack, or r8
+               (imm r0 colour) (imm r1 n)
+               (if physical (arm32-mov buf r2 r8) (arm32-ldr buf r2 +arm-sp+ 4))
+               (arm32-bl buf paint)))
       ;; ---- entry: a NativeFuncType (r0 emulState, r1 user data, r2 call68KFunc) ----
       (here entry)
       (arm32-push buf (logior #x0FF0 (ash 1 lr)))                     ; r4-r11, lr
       (mrc 3 r0 0 0) (arm32-push buf (ash 1 r0))                      ; Palm OS's domains
+      (arm32-push buf (ash 1 r1))                                     ; [sp+4]: the screen, virtual
       (imm r0 #xFFFFFFFF) (mcr 3 r0 0 0) (cpwait)                     ; DACR: every domain manager
       (mrc 2 r4 0 0) (clear-low r4 r4 14)                             ; the page table, physical
       (imm r5 R) (arm32-sub buf r5 r4 r5)                             ; ... and virtual (RAM at 0)
+      (let ((none (lbl)) (have (lbl)))                                ; [sp]: the screen, physical
+        (arm32-ldr buf r0 +arm-sp+ 0) (cmpi r0 0) (bc +arm-cc-eq+ none)
+        (arm32-bl buf walk) (cmpi r0 0) (bc +arm-cc-eq+ none)
+        (arm32-mov buf r9 r0)                                         ; the bands' last word too,
+        (arm32-ldr buf r0 +arm-sp+ 0) (imm r1 (- (* 6 3840) 4)) (arm32-add buf r0 r0 r1)
+        (arm32-bl buf walk) (arm32-sub buf r0 r0 r9) (imm r1 (- (* 6 3840) 4))
+        (arm32-cmp buf r0 r1) (arm32-mov buf r0 r9) (bc +arm-cc-eq+ have)   ; ... contiguous
+        (imm r0 0)
+        (here none) (imm r1 0) (arm32-str buf r1 +arm-sp+ 0)          ; no screen: no bands
+        (here have) (arm32-push buf (ash 1 r0)))
+      (band 0 #xF800 nil)
       (arm32-emit-pcrel-addr buf r6 entry)                            ; r6: the resource, virtual
       (arm32-emit-pcrel-addr buf r7 last-l)                           ; r7: its last word
       (arm32-mov buf r0 r6) (arm32-bl buf walk)
@@ -105,6 +132,7 @@
         (arm32-b buf done)
         (here bad) (fail #xC0DE0002)
         (here done))
+      (band 1 #xFC00 nil)
       ;; its data cache lines cleaned, the write buffer drained
       (let ((top (lbl)))
         (clear-low r0 r6 5)
@@ -112,6 +140,7 @@
         (mcr 7 r0 10 1) (dpi +arm-dp-add+ r0 r0 32)
         (arm32-cmp buf r0 r7) (bc +arm-cc-ls+ top))
       (imm r0 0) (mcr 7 r0 10 4)
+      (band 2 #xFFE0 nil)
       ;; interrupts off
       (arm32-mrs buf r0) (dpi +arm-dp-orr+ r0 r0 #xC0) (arm32-msr-c buf r0)
       ;; r10: PHYS, physical; r9: the payload, physical
@@ -133,9 +162,12 @@
         (arm32-mrs buf r0) (dpi +arm-dp-bic+ r0 r0 #xC0) (arm32-msr-c buf r0)
         (fail #xC0DE0003)
         (here same))
+      (band 3 #x07E0 nil)
+      (arm32-ldr buf r8 +arm-sp+ 0)                                   ; r8: the screen, physical
       (arm32-bx buf r10)
       ;; ---- the error return ----
       (here out)
+      (dpi +arm-dp-add+ +arm-sp+ +arm-sp+ 8)                          ; the screen's two words
       (arm32-pop buf (ash 1 r1)) (mcr 3 r1 0 0) (cpwait)              ; Palm OS's domains back
       (arm32-pop buf (logior #x0FF0 (ash 1 15)))                      ; r4-r11, pc
       ;; ---- WALK: r0 a virtual address -> r0 its physical one, or 0.  r1-r3 ----
@@ -163,6 +195,19 @@
         (clear-low r2 r2 12) (keep-low r1 r0 12) (arm32-orr buf r0 r2 r1) (arm32-bx buf lr)
         (here large)
         (clear-low r2 r2 16) (keep-low r1 r0 16) (arm32-orr buf r0 r2 r1) (arm32-bx buf lr))
+      ;; ---- PAINT: r0 a colour, r1 a band, r2 the screen (0: none).  r0-r3, r12 ----
+      (here paint)
+      (cmpi r2 0) (w #x012FFF1E)                                      ; bxeq lr
+      (arm32-dp-reg buf +arm-dp-orr+ r0 r0 r0 :shift-type +arm-shift-lsl+ :shift-amt 16)
+      (shift r12 r1 +arm-shift-lsl+ 12) (shift r3 r1 +arm-shift-lsl+ 8)
+      (arm32-sub buf r12 r12 r3) (arm32-add buf r2 r2 r12)            ; + band x 6 rows x 640
+      (imm r3 3840) (arm32-add buf r3 r2 r3)
+      (let ((top (lbl)))
+        (here top)
+        (arm32-str buf r0 r2 0) (mcr 7 r2 10 1)                       ; through the data cache
+        (dpi +arm-dp-add+ r2 r2 4) (arm32-cmp buf r2 r3) (bc +arm-cc-cc+ top))
+      (imm r12 0) (mcr 7 r12 10 4)
+      (arm32-bx buf lr)
       ;; ---- PHYS: running at the physical address, the MMU about to go ----
       (here phys)
       (mrc 1 r0 0 0)
@@ -171,6 +216,7 @@
       (mcr 1 r0 0 0) (cpwait)
       (imm r0 0) (mcr 7 r0 5 0) (mcr 8 r0 7 0)                        ; I-cache, BTB, TLBs
       (mcr 7 r0 6 0)          ; the data caches emptied: Palm OS's dirty lines must not come back
+      (band 4 #x07FF t)
       ;; quiet, as Cocoboot's setup_xscale_cpu
       (imm r1 #x4050000C) (arm32-ldr buf r0 r1 0)                     ; GCR: the AC97 link off,
       (dpi +arm-dp-orr+ r0 r0 8) (dpi +arm-dp-bic+ r0 r0 #x100) (arm32-str buf r0 r1 0)  ; no PRIRDY
@@ -180,6 +226,7 @@
       (dolist (a '(#x40E00048 #x40E0004C #x40E00050))
         (imm r1 a) (arm32-ldr buf r0 r1 0) (arm32-str buf r0 r1 0))   ; ... and what it saw
       (out32 #x40600000 0)                                            ; UDCCR: USB off
+      (band 5 #x001F t)
       (imm r1 #x41300004) (arm32-ldr buf r0 r1 0)
       (imm r2 #x580200) (arm32-and-r buf r0 r0 r2) (arm32-str buf r0 r1 0)   ; CKEN, Cocoboot's mask
       ;; the ATAGs: CORE, MEM (16 MB at RAM), NONE
@@ -202,7 +249,7 @@
 
 ;;; ---- the 68K PilotMain -------------------------------------------------------------------------
 
-(defun palmte2-prc-m68k-code ()
+(defun palmte2-prc-m68k-code (&key (autostart *palm-prc-autostart*))
   "PilotMain (see the file header) as 68K code bytes, entered at its first byte.  The launch code and
 its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's startup code get them."
   (let ((words '()) (labels '()) (fixups '()))
@@ -213,9 +260,11 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
              (branch (op name) (w op) (push (cons (pos) name) fixups) (w 0))   ; Bcc.W
              (trap (n) (w #x4E4F n))
              (code4 (s) (reduce (lambda (a c) (logior (ash a 8) (char-code c))) s :initial-value 0)))
-      ;; the frame: appInfoP -4, prevGlobals -8, globals -12, dbID -16, cardNo -18, result -24
-      (w #x4E56 #xFFE8)                       ; link a6,#-24
+      ;; the frame: appInfoP -4, prevGlobals -8, globals -12, dbID -16, cardNo -18, result -24,
+      ;; the screen's bits -28
+      (w #x4E56 #xFFE4)                       ; link a6,#-28
       (w #x42AE #xFFE8)                       ; clr.l -24(a6)
+      (w #x42AE #xFFE4)                       ; clr.l -28(a6)
       (w #x486E #xFFF4 #x486E #xFFF8 #x486E #xFFFC)   ; pea globals, prevGlobals, appInfoP
       (trap #xA08F)                           ; SysAppStartup
       (w #x4FEF 12)                           ; lea 12(sp),sp
@@ -224,8 +273,9 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (w #x206E #xFFFC)                       ; movea.l -4(a6),a0: SysAppInfoType
       (w #x3010)                              ; move.w (a0),d0: cmd
       (branch #x6700 :takeover)               ; sysAppLaunchCmdNormalLaunch (0)
-      (w #x0C40 5) (branch #x6700 :reset)     ; sysAppLaunchCmdSystemReset
-      (w #x0C40 51) (branch #x6700 :notify)   ; sysAppLaunchCmdNotify
+      (when autostart
+        (w #x0C40 5) (branch #x6700 :reset)   ; sysAppLaunchCmdSystemReset
+        (w #x0C40 51) (branch #x6700 :notify)) ; sysAppLaunchCmdNotify
       (branch #x6000 :exit)
       ;; at a reset: register for the end of it
       (here :reset)
@@ -250,8 +300,19 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (trap #xA2A2)                           ; KeyCurrentState
       (w #x4A80)                              ; tst.l d0
       (branch #x6600 :exit)                   ; a button held: Palm OS stays
-      ;; take over: the ARM resource, locked, called
+      ;; take over: a click, the screen's bits, the ARM resource, locked, called
       (here :takeover)
+      (w #x3F3C 6)                            ; move.w #sndConfirmation,-(sp)
+      (trap #xA234)                           ; SndPlaySystemSound
+      (w #x548F)                              ; addq.l #2,sp
+      (trap #xA200)                           ; WinGetDisplayWindow
+      (w #x2008)                              ; move.l a0,d0
+      (branch #x6700 :noscreen)
+      (w #x2F08) (trap #xA3A2) (w #x588F)     ; WinGetBitmap(it)
+      (w #x2008) (branch #x6700 :noscreen)
+      (w #x2F08) (trap #xA376) (w #x588F)     ; BmpGetBits(that)
+      (w #x2D48 #xFFE4)                       ; move.l a0,-28(a6)
+      (here :noscreen)
       (w #x3F3C 1)                            ; move.w #1,-(sp)
       (w #x2F3C) (l32 (code4 "armc"))         ; move.l #'armc',-(sp)
       (trap #xA05F)                           ; DmGetResource
@@ -261,7 +322,7 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (w #x2F08)                              ; move.l a0,-(sp)
       (trap #xA021)                           ; MemHandleLock
       (w #x588F)                              ; addq.l #4,sp
-      (w #x42A7)                              ; clr.l -(sp): userDataP
+      (w #x2F2E #xFFE4)                       ; move.l -28(a6),-(sp): userDataP, the screen
       (w #x2F08)                              ; move.l a0,-(sp): the native function
       (trap #xA45A)                           ; PceNativeCall: back only if the stub could not
       (w #x508F)                              ; addq.l #8,sp
@@ -412,7 +473,7 @@ on FFUART: PRC! and eight hex digits."
       (mrc 2 r0 0 0) (arm32-mov buf r0 r0) (w #xE24FF004)
       ;; called as a native function
       (imm sp #xB00000)
-      (imm r0 0) (imm r1 0) (imm r2 0)
+      (imm r0 0) (imm r1 #xA00000) (imm r2 0)                       ; user data: a "screen" in RAM
       (imm r3 #xC00000) (arm32-mov buf +arm-lr+ +arm-pc+) (arm32-bx buf r3)
       ;; back: its code on the console
       (arm32-mov buf r4 r0)

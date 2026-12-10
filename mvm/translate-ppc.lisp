@@ -2337,6 +2337,15 @@
          (ppc-emit-add buf pd +ppc-r0+ +ppc-r0+)                    ; tag
          (fin 0 pd))))))
 
+;; Defined ahead of PPC-TRANSLATE-INSN, its user: the in-image compiler (the
+;; Mac's native tier is baked from this file) reads a DEFCONSTANT it has not
+;; seen yet as NIL, so `(< n +ppc-gc-check-sized-min+)' signalled and the tier
+;; refused every module with a :GC-CHECK-N in it.
+(defconstant +ppc-gc-check-sized-min+ #x10000
+  "A :GC-CHECK-N of fewer bytes than this keeps the plain VA < VL test: the
+   margin the collector leaves below the copied conses (min(1 MB, a quarter of
+   a semispace)) absorbs it.")
+
 (defun ppc-translate-insn (buf opcode operands mvm-pc label-map function-table)
   "Translate a single MVM instruction to PPC64 native code.
    LABEL-MAP maps MVM bytecode offsets to PPC label IDs.
@@ -4496,11 +4505,6 @@
         (ppc-emit-bl buf *ppc-gc-label*)
         (ppc-emit-tw buf 31 0 0))
     (ppc-emit-label buf ok-label)))
-
-(defconstant +ppc-gc-check-sized-min+ #x10000
-  "A :GC-CHECK-N of fewer bytes than this keeps the plain VA < VL test: the
-   margin the collector leaves below the copied conses (min(1 MB, a quarter of
-   a semispace)) absorbs it.")
 
 (defun ppc-emit-gc-check-bytes (buf)
   "The SIZE-AWARE check, for an allocation of r12 bytes (r11 is clobbered):

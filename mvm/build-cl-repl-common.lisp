@@ -4103,15 +4103,26 @@
     ;; exec page the restore has just overwritten.  (A board reset keeps DRAM:
     ;; the desk faulted executing that page on one load address and drew into
     ;; a dead framebuffer -- the firmware's rainbow square -- on a cold boot.)
-    ;; THE THREAD LAYER'S WORDS ARE NOT IN THE CORE, so a cold boot (a card: firmware, no
-    ;; U-Boot) finds them holding whatever DRAM held -- QEMU zeroes RAM and never showed it.
-    ;; Measured on a Zero: core 0's CPU id (per-CPU block +16) read 0x5555..., and the first
-    ;; kmsg on core 0 (%BT-CORE-ID) faulted through it; a non-zero \"up\" flag would make
-    ;; %BT-INIT skip itself.  Both as a fresh boot has them: CPU 0, threads not started.
-    (when (fboundp (quote %bt-up-p))
+"
+        ;; THE PI'S THREAD LAYER'S WORDS ARE NOT IN THE CORE, so a cold boot (a card:
+        ;; firmware, no U-Boot) finds them holding whatever DRAM held -- QEMU zeroes RAM and
+        ;; never showed it.  Measured on a Zero: core 0's CPU id (per-CPU block +16) read
+        ;; 0x5555..., and the first kmsg on core 0 (%BT-CORE-ID) faulted through it; a non-zero
+        ;; "up" flag would make %BT-INIT skip itself.  Both as a fresh boot has them: CPU 0,
+        ;; threads not started.  PI ONLY: these are the Pi's addresses.  On bare x64 they are
+        ;; heap, and since x64 has a thread layer of its own (vessel net/bare-threads-x64.lisp,
+        ;; which defines %BT-UP-P too) the stores zeroed whatever object the restore had put
+        ;; there -- measured on a T420 desk core: slot 42396 of the JIT constant vector, :CLASS,
+        ;; so the disk driver's (GETF DEV :CLASS) read NIL and the desk lost its disk.  x64's
+        ;; thread words need no reset: its "up" flag is in a table %BT-INIT allocates, and
+        ;; its CPU id is GS-relative.
+        (if *cl-repl-rpi-p*
+            "    (when (fboundp (quote %bt-up-p))
       (setf (mem-ref #x10213008 :u32) 0)
       (setf (mem-ref #x10080010 :u64) 0))
-    (when (fboundp (quote hcon-init))
+"
+            "")
+        "    (when (fboundp (quote hcon-init))
       (handler-case (hcon-init) (t (c) nil)))
     (handler-case (%fdt-after-restore) (t (c) nil))   ; THIS boot's bootargs, not the builder's
     (write-string-serial \"CORE-RESTORED\") (write-char-serial 10)

@@ -4470,7 +4470,12 @@
    interpreted).\"
   (let ((n (mem-ref #x80A8 :u32)))
     (when (zerop n) (error \"jit-i386-native: the boot stub mapped no code area\"))
-    (setq *n386-ptr* +n386-area-addr+ *n386-end* (+ +n386-area-addr+ n))))
+    (setq *n386-ptr* +n386-area-addr+ *n386-end* (+ +n386-area-addr+ n -1024))))
+(defun %n386-fixed-area ()
+  \"The area's top kilobyte, kept out of the tier's allocation (%N386-AREA): for
+   fixed routines (the SHA-256 compression), usable while the tier is off.\"
+  (let ((n (mem-ref #x80A8 :u32)))
+    (and (> n 4096) (+ +n386-area-addr+ n -1024))))
 (defun %n386-allowed-p ()
   \"Not while booting to be saved as a core (SAVECORE, scripts/dos386-core.py):
    the core holds the heap, not the code area, so a function translated now

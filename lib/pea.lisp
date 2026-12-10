@@ -250,6 +250,17 @@
     (list hv (make-array 64 :element-type '(unsigned-byte 8)) 0 0
           (make-array 64) (make-array 64))))
 
+(defvar *pea-sha-native* :unknown)
+
+(defun %pea-sha-native ()
+  "The image's native SHA-256 compression (%SHA256-BLOCKS: HV BUF OFF NBLOCKS
+   -> T, or NIL when it cannot run), or NIL.  Hosted i386 hashes ~4.6 MB/s in
+   the Lisp below, JIT-native; the desk pod's hash was 2.8 s of its install."
+  (when (eq *pea-sha-native* :unknown)
+    (setq *pea-sha-native*
+          (let ((s (%pea-int "%SHA256-BLOCKS"))) (and s (fboundp s) (symbol-function s)))))
+  *pea-sha-native*)
+
 (defun %pea-hash-update (st v &optional (start 0) (end (length v)))
   (destructuring-bind (hv blk fill count wh wl) st
     (let ((i start))
@@ -258,6 +269,12 @@
         (loop (when (or (>= i end) (= fill 64)) (return))
               (setf (aref blk fill) (aref v i)) (setq fill (+ fill 1) i (+ i 1)))
         (when (= fill 64) (%pea-sha-block hv wh wl blk 0) (setq fill 0)))
+      ;; whole blocks: native where the image has it (%SHA256-BLOCKS, i386)
+      (let ((nb (ash (- end i) -6)) (nat (%pea-sha-native)))
+        (when (and nat (> nb 0)
+                   (typep v '(simple-array (unsigned-byte 8) (*)))
+                   (funcall nat hv v i nb))
+          (setq i (+ i (* 64 nb)))))
       (loop (when (> (+ i 64) end) (return))
             (%pea-sha-block hv wh wl v i) (setq i (+ i 64)))
       (loop (when (>= i end) (return))

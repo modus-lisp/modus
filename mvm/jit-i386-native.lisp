@@ -570,3 +570,98 @@
             (dolist (e todo)
               (when (%n386-on-defun (cdr e)) (setq n (+ n 1)))))))
     n))
+
+;;; ---------------------------------------------------------------------------
+;;; SHA-256 compression as native code (pea ids, the pod hash)
+;;;
+;;; FIPS 180-4's compression function, hand-written in i386 (source:
+;;; tools/sha256-i386.s; the bytes below are its .text, assembled with
+;;; `as --32`, position-independent).  The portable Lisp (lib/pea.lisp, 16-bit
+;;; halves) is JIT-native here already and hashes ~4.6 MB/s: 2.8 s of the desk
+;;; pod's 19.9 s hosted install.
+;;;
+;;; Layout, from a 16-aligned BASE: +0..+31 the state H0..H7 (native u32),
+;;; +32 the data address, +36 the block count, +40 the magic "SH2A"; the code
+;;; at +64.  %JIT-CALL calls it: PUSHAD .. POPAD, EAX = 0 (fixnum 0).
+;;; BASE is the tier's code area (bump-allocated once) or the fixed kilobyte a
+;;; bare image keeps at the top of the area (%N386-FIXED-AREA): while a bare
+;;; image boots to be saved as a core the tier is off (the core has no code
+;;; area), and kiln's pod install runs exactly then.  The routine is written
+;;; again whenever its magic is missing: a restored core finds an empty area.
+
+(defun %n386-sha-hex ()
+  (concatenate 'string
+   "60e8000000005d83ed4681ec20010000837d24000f84770100008b752031ff8b04be0fc88904bc4783ff1072f28b44bc"
+   "c489c3c1c80789dac1ca1231d0c1eb0331d88b4cbcf889cbc1c91189dac1ca1331d1c1eb0a31d901c80344bcc00344bc"
+   "e48904bc4783ff4072c331ff8b44bd008984bc000100004783ff0872ef31ff8b84241001000089c3c1cb0689c1c1c90b"
+   "31cb89c1c1c91931cb8b8c241401000021c189c2f7d22394241801000031d101cb039c241c010000031cbc039cbddc01"
+   "00008b84240001000089c1c1c90289c2c1ca0d31d189c2c1ca1631d18b94240401000089d60bb4240801000021c62394"
+   "240801000009d601f18b8424180100008984241c0100008b842414010000898424180100008b84241001000089842414"
+   "0100008b84240c01000001d8898424100100008b8424080100008984240c0100008b842404010000898424080100008b"
+   "842400010000898424040100008d040b898424000100004783ff400f820effffff31ff8b84bc000100000144bd004783"
+   "ff0872ef83452040ff4d240f8589feffff81c4200100006131c0c390982f8a4291443771cffbc0b5a5dbb5e95bc25639"
+   "f111f159a4823f92d55e1cab98aa07d8015b8312be853124c37d0c55745dbe72feb1de80a706dc9b74f19bc1c1699be4"
+   "8647beefc69dc10fcca10c246f2ce92daa84744adca9b05cda88f97652513e986dc631a8c82703b0c77f59bff30be0c6"
+   "4791a7d55163ca0667292914850ab72738211b2efc6d2c4d130d385354730a65bb0a6a762ec9c281852c7292a1e8bfa2"
+   "4b661aa8708b4bc2a3516cc719e892d1240699d685350ef470a06a1016c1a419086c371e4c774827b5bcb034b30c1c39"
+   "4aaad84e4fca9c5bf36f2e68ee828f746f63a5781478c8840802c78cfaffbe90eb6c50a4f7a3f9bef27871c6"))
+
+;; Seam: a kilobyte of the code area outside the tier's bump allocation, for
+;; fixed routines, or NIL (hosted: none; they are bump-allocated).
+(declaim (overridable %n386-fixed-area))
+(defun %n386-fixed-area () nil)
+
+;; The SHA routine's BASE, once written.
+(defvar *n386-sha*)
+
+(defun %n386-sha-present-p (b)
+  (and (= (mem-ref (+ b 40) :u16) #x4853) (= (mem-ref (+ b 42) :u16) #x4132)
+       (= (mem-ref (+ b 64) :u16) #xE860)))
+
+(defun %n386-sha-write (b)
+  (let* ((h (%n386-sha-hex)) (n (ash (length h) -1)))
+    (dotimes (i n)
+      (setf (mem-ref (+ b 64 i) :u8)
+            (+ (* 16 (digit-char-p (char h (* 2 i)) 16))
+               (digit-char-p (char h (+ (* 2 i) 1)) 16))))
+    (setf (mem-ref (+ b 40) :u16) #x4853)
+    (setf (mem-ref (+ b 42) :u16) #x4132)
+    b))
+
+(defun %n386-sha-base ()
+  "Where the SHA-256 routine is, written there if need be; NIL when there is
+   no code area to put it in."
+  (let ((b (and (boundp (quote *n386-sha*)) *n386-sha*)))
+    (if (and (integerp b) (%n386-sha-present-p b))
+        b
+        (let ((nb (or (%n386-fixed-area)
+                      (and (%n386-ready)
+                           (let ((p (logand (+ *n386-ptr* 15) -16))
+                                 (len (+ 64 (ash (length (%n386-sha-hex)) -1))))
+                             (when (<= (+ p len) *n386-end*)
+                               (setq *n386-ptr* (+ p len))
+                               p))))))
+          (when nb
+            (%n386-sha-write nb)
+            (setq *n386-sha* nb))))))
+
+(defun %sha256-blocks (hv buf off nblocks)
+  "Compress NBLOCKS 64-octet blocks of BUF (an (unsigned-byte 8) vector) from
+   OFF into HV, lib/pea.lisp's state: 16 halves, H0 high, H0 low, H1 high ...
+   T, or NIL (nothing done) where the routine has nowhere to go."
+  (let ((b (%n386-sha-base)))
+    (when b
+      (dotimes (i 8)
+        (setf (mem-ref (+ b (* 4 i)) :u16) (svref hv (+ (* 2 i) 1)))
+        (setf (mem-ref (+ b (* 4 i) 2) :u16) (svref hv (* 2 i))))
+      (setf (mem-ref (+ b 36) :u32) nblocks)
+      ;; NOTHING MAY CALL OR CONS FROM TAKING THE DATA ADDRESS TO THE CALL:
+      ;; i386 collects at a call's prologue, and a collection moves BUF.
+      ;; element 0 of a u8 vector: 4 bytes past the 4-byte header, tag 9
+      (let ((entry (+ b 64)))
+        (setf (mem-ref (+ b 32) :u32) (+ (%val->word buf) -5 off))
+        (%jit-call entry))
+      (dotimes (i 8)
+        (setf (svref hv (* 2 i)) (mem-ref (+ b (* 4 i) 2) :u16))
+        (setf (svref hv (+ (* 2 i) 1)) (mem-ref (+ b (* 4 i)) :u16)))
+      t)))

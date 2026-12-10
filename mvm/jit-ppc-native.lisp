@@ -450,12 +450,37 @@
                   (setq *nppc-ptr* (+ base size))))))
         (mapcar (lambda (e) (cons (car e) (%nppc-object (+ base (cdr e) 3)))) entries)))))
 
+(defconstant +nppc-long-guess-bytes+ 8192
+  "A conditional branch spanning this much bytecode is emitted long from the
+   first pass: native code is ~1.5x the bytecode here, so at 4x it would still
+   reach (+-32 KB).")
+
+(defun %nppc-seed-long (m long)
+  "Mark in LONG the MVM pcs of M whose branches span +NPPC-LONG-GUESS-BYTES+ of
+   bytecode or more.  Every pass costs the same, and a module that needed the
+   relaxation retry paid for two or three (%RUN-TIMER's: 2 x 200 ms on the
+   7447); the retry stays, for a guess that falls short."
+  (let ((bc (first m)))
+    (dolist (f (third m))
+      (let ((pc (second f)) (end (+ (second f) (third f))))
+        (loop while (< pc end)
+              do (let* ((d (decode-instruction bc pc)) (op (car d)) (operands (cadr d))
+                        (npc (cddr d)) (info (gethash op *opcode-table*)))
+                   (when info
+                     (let ((types (opcode-info-operands info)))
+                       (when (member :off32 types)
+                         (let ((off (if (member :reg types) (second operands) (first operands))))
+                           (when (>= (abs off) +nppc-long-guess-bytes+)
+                             (setf (gethash pc long) t))))))
+                   (setq pc npc)))))
+    long))
+
 (defun %nppc-translate (m &optional with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...))
    as native PowerPC in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL
    (*NPPC-WHY*).  Nothing is written unless everything resolves."
   (%nppc-init)
-  (let ((long (make-hash-table)))
+  (let ((long (%nppc-seed-long m (make-hash-table))))
     (loop repeat 4
           do (let ((r (%nppc-translate-1 m with-thunk long)))
                (unless (eq r :again) (return r))))))

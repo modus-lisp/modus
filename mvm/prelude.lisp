@@ -3698,10 +3698,38 @@
     (error "define-hash-table-test: ~S is not a function." hash-function))
   name)
 
+(defun %check-key-args (args allowed)
+  "Signal PROGRAM-ERROR unless ARGS is a keyword argument list a lambda list
+   with the &KEY names ALLOWED takes (CLHS 3.4.1.4, 3.5.1.6): even length, and
+   every key one of ALLOWED or :ALLOW-OTHER-KEYS, unless the leftmost
+   :ALLOW-OTHER-KEYS is true.  For functions that parse their keywords from
+   &REST themselves."
+  (let ((scan args) (aok-seen nil) (aok nil))
+    (loop
+      (when (null scan) (return nil))
+      (when (null (cdr scan)) (%signal-program-error) (return nil))
+      (when (and (eq (car scan) :allow-other-keys) (not aok-seen))
+        (setq aok-seen t)
+        (when (cadr scan) (setq aok t)))
+      (setq scan (cddr scan)))
+    (unless aok
+      (let ((scan args))
+        (loop
+          (when (null scan) (return nil))
+          (unless (or (eq (car scan) :allow-other-keys) (member (car scan) allowed))
+            (%signal-program-error)
+            (return nil))
+          (setq scan (cddr scan))))))
+  nil)
+
 (defun make-hash-table-args (options)
   "Internal worker: parse OPTIONS plist (`(:test eq :size 100 ...)`) and
    build a metadata-bearing hash-table.  Defaults: test=eql, rsize=2,
    rthresh=1, size=16."
+  ;; :WEAKNESS, :SYNCHRONIZED and :HASH-FUNCTION are SBCL's, which libraries
+  ;; pass; an odd list or another key used to be ignored without a word.
+  (%check-key-args options '(:test :size :rehash-size :rehash-threshold
+                             :weakness :synchronized :hash-function))
   (let ((test 'eql) (rsize 2) (rthresh 1) (size 16) (sync nil) (cur options))
     (loop
       (when (null cur) (return nil))

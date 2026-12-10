@@ -335,7 +335,35 @@
        *symbol-function-table*
        (or (gethash name *symbol-function-table*)
            (let ((nm (%mvm-runtime-fallback-name name)))
-             (and nm (gethash nm *symbol-function-table*))))))
+             (and nm (gethash nm *symbol-function-table*)))
+           (%mvm-resolve-symbol-fn name))))
+
+;;; A NAME THE TABLE NEVER HAD.  Compiling a call to a baked function under its
+;;; own symbol -- SB-EXT:POSIX-GETENV, defined in the image, in a package that
+;;; exists at boot -- enters PKG::NAME in *SYMBOL-FUNCTION-TABLE* as a side
+;;; effect of the compile.  A FASL replay compiles nothing, so the same module,
+;;; replayed in a fresh process, called a name the table did not hold:
+;;; UNDEFINED-FUNCTION POSIX-GETENV on every warm load after the first (the
+;;; ANSI driver test/ansi-upstream/shard.lisp, a one-line file).  So a miss on
+;;; a qualified name asks the symbol itself -- found, never interned -- and
+;;; enters its function as that compile would have.
+(defun %mvm-resolve-symbol-fn (name)
+  "The function of the symbol PKG::NAME names, entered in *SYMBOL-FUNCTION-TABLE*
+   under NAME; NIL when NAME is not qualified, or its symbol is absent or unbound."
+  (let ((n (length name)) (i 0) (cut nil))
+    (loop
+      (when (>= (+ i 1) n) (return))
+      (when (and (char= (char name i) #\:) (char= (char name (+ i 1)) #\:))
+        (setq cut i) (return))
+      (setq i (+ i 1)))
+    (when (and cut (> cut 0) (< (+ cut 2) n))
+      (let* ((pkg (find-package (subseq name 0 cut)))
+             (sym (and pkg (find-symbol (subseq name (+ cut 2)) pkg)))
+             (fn (and sym (fboundp sym) (not (macro-function sym)) (not (special-operator-p sym))
+                      (symbol-function sym))))
+        (when (functionp fn)
+          (puthash name *symbol-function-table* fn)
+          fn)))))
 
 (defun %mvm-runtime-key (name)
   "The symbol-function-table KEY that %MVM-RESOLVE-RUNTIME-FN resolves NAME

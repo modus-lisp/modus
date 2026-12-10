@@ -68,15 +68,34 @@ The bare image keeps its handler frames FS-relative: 1024 frames at FS:#x0FD0000
 frames at W - #x300000 (+32 KB).  Windows are placed so that range is free.
 
 Main's FS base stays 0: its window is the BSS page [#x10000000, #x10001000).  Window
-words above +#x1000 (hosted-only: the r0-count snapshot +#x5010, the shared-store
-guard +#x5040.., the fault record +#x5610..) are heap addresses for main on bare x64;
-the r0-count is read only after a cross-core park, so it matters from phase 2.
+words above +#x1000 (hosted-only: the shared-store guard +#x5040.., the fault record
++#x5610..) are heap addresses for main on bare x64, so bare keeps the r0-count snapshot
+in the window at #x10000300 (x64-r0-count-addr), not at +#x5010.
+
+### Faults
+
+The boot fault ISR (boot-x64, IDT+0x820, vectors 6/13/14) pops ABSOLUTE handler
+state, and it stores the faulting RIP at #x10000C30.  Once the binding gate is open,
+that word is main's self slot, so the first hardware fault broke every special
+lookup after it.  The symptoms were an uncaught TYPE-ERROR, then a hang, even on main.
+
+%BT-INIT therefore points #GP/#PF/#UD at the stubs' FAULT (stubs.s, S+0x600):
+- It runs the same recovery on the interrupted thread's FS-relative handler state.
+  Main's FS base is 0, so on main these are the same words.
+- It makes no RIP store.
+- It sets the pending-fault word #x10000CB0: 11 for #GP/#PF, 4 for #UD.  The handler
+  therefore gets a MEMORY-FAULT-ERROR or ILLEGAL-INSTRUCTION-ERROR.  The boot ISR
+  leaves the word alone, so there the handler gets a stale *CURRENT-CONDITION*:
+  PROGRAM-ERROR on main, NIL in a thread, which escaped.
+- With no handler armed, it falls to the boot ISR (rescue or halt).
+
+The frame base is read from the boot ISR's own `add r11, imm32`.  When that byte
+pattern is not there, the vectors are left alone.  The pending word is
+process-global: right for one core, where nothing switches between the landing and
+%TAKE-PENDING-FAULT, but phase 2 needs a per-thread one.
 
 ### Known holes (phase 1)
 
-- The fault ISRs use fixed, unprefixed slots (#x10000180.., #x10000D00..): a fault on
-  a slot uses main's handler state.  Fix: FS-prefix them (the ISR runs with the
-  interrupted thread's FS base).
 - The JIT exec-page bump at #x10000FB8 is a plain store: one core only.
 
 ## Phase 2: the second core

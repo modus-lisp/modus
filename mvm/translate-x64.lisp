@@ -5332,6 +5332,51 @@
            (let ((d (dest-phys-or-scratch vd)))
              (unless (eq d 'rax) (emit-mov-reg-reg buf d 'rax))
              (maybe-store-scratch buf vd))))
+        ;; ---- FP-SPILL / FP-RELOAD Fs slot kind: a live FP local's bits around a call, as
+        ;; tagged 32-bit halves so the frame stays scannable (the aarch64 form).  Kind 0 a
+        ;; single (one slot), 1 a double / u64 word (hi in SLOT, lo in SLOT+1).  Kind 2 (a
+        ;; vector) is never emitted here: %FP-SPILL-KINDS-OK-P keeps vector scopes call-free.
+        ((op= +op-fp-spill+)
+         (let ((fs (x64-fpp (first operands))) (slot (second operands)) (kind (third operands)))
+           (flet ((off (n) (+ +frame-slot-base+ (* (+ slot n) -8))))
+             ;; RAX is VR (the call's result after a reload, maybe a live value before):
+             ;; both forms keep it, working in R13 and a pushed RAX
+             (emit-push buf 'rax)
+             (emit-push buf 'r13)
+             (case kind
+               (0 (x64-sse-rr buf #x66 nil #x7E fs 13)                 ; movd r13d, xmmS
+                  (emit-shl-reg-imm buf 'r13 1)
+                  (emit-mov-mem-reg buf 'rbp 'r13 (off 0)))
+               (1 (x64-sse-rr buf #x66 t #x7E fs 13)                   ; movq r13, xmmS
+                  (emit-mov-reg-reg buf 'rax 'r13)
+                  (emit-shr-reg-imm buf 'rax 32)
+                  (emit-shl-reg-imm buf 'rax 1)
+                  (emit-mov-mem-reg buf 'rbp 'rax (off 0))
+                  (emit-shl-reg-imm buf 'r13 32)
+                  (emit-shr-reg-imm buf 'r13 31)
+                  (emit-mov-mem-reg buf 'rbp 'r13 (off 1)))
+               (t (error "x86-64 FP-SPILL kind ~a" kind)))
+             (emit-pop buf 'r13)
+             (emit-pop buf 'rax))))
+        ((op= +op-fp-reload+)
+         (let ((fd (x64-fpp (first operands))) (slot (second operands)) (kind (third operands)))
+           (flet ((off (n) (+ +frame-slot-base+ (* (+ slot n) -8))))
+             (emit-push buf 'rax)
+             (emit-push buf 'r13)
+             (case kind
+               (0 (emit-mov-reg-mem buf 'r13 'rbp (off 0))
+                  (emit-shr-reg-imm buf 'r13 1)
+                  (x64-sse-rr buf #x66 nil #x6E fd 13))                ; movd xmmD, r13d
+               (1 (emit-mov-reg-mem buf 'rax 'rbp (off 0))
+                  (emit-shr-reg-imm buf 'rax 1)
+                  (emit-shl-reg-imm buf 'rax 32)
+                  (emit-mov-reg-mem buf 'r13 'rbp (off 1))
+                  (emit-shr-reg-imm buf 'r13 1)
+                  (emit-bytes buf #x4C #x09 #xE8)                       ; or rax, r13
+                  (x64-sse-rr buf #x66 t #x6E fd 0))                   ; movq xmmD, rax
+               (t (error "x86-64 FP-RELOAD kind ~a" kind)))
+             (emit-pop buf 'r13)
+             (emit-pop buf 'rax))))
         ((op= +op-u64-li+)
          (let ((fd (x64-fpp (first operands))))
            (emit-mov-reg-imm buf 'rax (logior (ash (logand (second operands) #xFFFFFFFF) 32)

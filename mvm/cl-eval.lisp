@@ -6428,7 +6428,11 @@
 
 (defun compile-file-pathname (file &rest args)
   "The pathname COMPILE-FILE would write: FILE with type \"fasl\", merged
-   under :OUTPUT-FILE when one is given."
+   under :OUTPUT-FILE when one is given.  Any key is allowed (CLHS: &ALLOW-
+   OTHER-KEYS), but an odd-length list is a PROGRAM-ERROR, not GETF's
+   TYPE-ERROR."
+  (unless (evenp (length args))
+    (%program-error "compile-file-pathname: odd-length keyword arguments"))
   (let ((out (getf args :output-file))
         (default (make-pathname :type "fasl" :defaults (merge-pathnames file))))
     (if out (merge-pathnames out default) default)))

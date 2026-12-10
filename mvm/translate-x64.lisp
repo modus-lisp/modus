@@ -29,6 +29,13 @@
 ;;; earlier.  Declare them special up front to avoid forward-reference warnings.
 (declaim (special *x64-genadd-label* *x64-genmul-label* *x64-gensub-label*))
 
+(defvar *x64-stubs-offset* nil
+  "Set by the translator: where in the native code the runtime's stubs begin,
+   after the last function (the GC trampoline, the allocation and collector-
+   bitmap subroutines, the fatal messages).  WRAP-IN-ELF64-LE names that
+   region %RUNTIME-STUBS, so a profile does not charge it to the last
+   function.")
+
 (defvar *x64-gc-poison* nil
   "Debugging builds (MODUS_X64_GC_POISON=1): the collector fills each semispace it has just
    evacuated with a faulting pattern (EMIT-GC-TRAMPOLINE).")
@@ -12923,6 +12930,7 @@
                          (return)
                          (emit-nop buf))))))
 
+      (setq *x64-stubs-offset* (code-buffer-position buf))
       ;; Emit GC trampoline (after all functions, before fixup)
       ;; WS5 JIT FIX: a runtime-JIT'd single-form module has NO %GC-COLLECT
       ;; function in its function-table, so gc-collect-label is NIL and the

@@ -208,6 +208,27 @@
          ;; preserve source order on ties.
          (sorted-fns (stable-sort (copy-list function-table)
                                   #'< :key #'mvm-function-info-native-offset))
+         ;; The runtime's stubs follow the last function (the allocation and
+         ;; collector-bitmap subroutines, the fatal messages...) and have no
+         ;; function-table entry: sized to native-end, the last function's
+         ;; symbol took them all, and a profile charged them to it (1.6% of
+         ;; cortez's boot "in" %STATIC-SYMBOL-REF, a handful of instructions).
+         ;; The translator says where they begin (MODUS.MVM.X64::*X64-STUBS-OFFSET*,
+         ;; by name: this file is not the translator's package); past the
+         ;; last function and inside the area, they get a symbol of their own,
+         ;; %RUNTIME-STUBS.
+         (sorted-fns (let* ((lf (car (last sorted-fns)))
+                            (lo (and lf (mvm-function-info-native-offset lf)))
+                            (so (let ((sym (and (find-package "MODUS.MVM.X64")
+                                                (find-symbol "*X64-STUBS-OFFSET*" "MODUS.MVM.X64"))))
+                                  (and sym (boundp sym) (symbol-value sym))))
+                            (lend (and (integerp lo) (integerp so) (> so lo) so)))
+                       (if (and lend (< lend ncl))
+                           (append sorted-fns
+                                   (list (make-mvm-function-info :name "%RUNTIME-STUBS"
+                                                                 :native-offset lend
+                                                                 :native-length (- ncl lend))))
+                           sorted-fns)))
          (fn-sizes (let ((arr (make-array (length sorted-fns) :initial-element 0)))
                      (loop for i from 0 below (length sorted-fns)
                            for fi in sorted-fns
@@ -246,7 +267,7 @@
          (strtab-byte-vec (map 'vector #'char-code strtab-bytes))
          (strtab-len (length strtab-byte-vec))
          ;; Symbol entries: one NULL + one per function
-         (n-syms (1+ (length function-table)))
+         (n-syms (1+ (length sorted-fns)))
          (symtab-len (* n-syms sym-size))
          ;; Layout:
          ;;   ehdr | phdr | raw-bytes | shstrtab | symtab | strtab | shdrs(5*64)

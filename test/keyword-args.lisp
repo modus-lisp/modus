@@ -33,5 +33,36 @@
 (chk :no-error (close (open *null* :colour 'blue :allow-other-keys t)))
 (chk :no-error (close (open *null* :direction :input)))
 
+;;; Found by calling every CL function SBCL gives an &KEY lambda list with an
+;;; unknown key, an odd list and :ALLOW-OTHER-KEYS T, on both (2026-12-10).
+;;; APPLY, so neither compiler sees the bad call.
+(defvar *bogus* '(:colour blue))
+(defvar *odd* '(:colour))
+(defvar *aok* '(:allow-other-keys t :colour blue))
+(chk 'program-error (apply #'close (make-string-output-stream) *bogus*))
+(chk 'program-error (apply #'close (make-string-output-stream) *odd*))
+(chk :no-error (apply #'close (make-string-output-stream) *aok*))
+(chk 'program-error (apply #'make-pathname *bogus*))
+(chk 'program-error (apply #'make-pathname :name "a" *odd*))
+(chk :no-error (apply #'make-pathname :name "a" *aok*))
+(chk 'program-error (apply #'directory "/kw-no-such-dir/*.*" *bogus*))
+(chk 'program-error (apply #'directory "/kw-no-such-dir/*.*" *odd*))
+(chk :no-error (apply #'directory "/kw-no-such-dir/*.*" *aok*))
+(chk 'program-error (apply #'ensure-directories-exist "./" *bogus*))
+(chk 'program-error (apply #'ensure-directories-exist "./" *odd*))
+(chk :no-error (apply #'ensure-directories-exist "./" :verbose nil *aok*))
+(chk 'program-error (apply #'translate-pathname "a.b" "*.b" "*.c" *bogus*))
+(chk 'program-error (apply #'translate-pathname "a.b" "*.b" "*.c" *odd*))
+(chk :no-error (apply #'translate-pathname "a.b" "*.b" "*.c" *aok*))
+(chk 'program-error (apply #'parse-namestring "a.b" nil "a.b" *bogus*))
+(chk :no-error (apply #'parse-namestring "a.b" nil "a.b" *aok*))
+(chk 'program-error (apply #'compile-file-pathname "a.lisp" *odd*))
+(chk :no-error (apply #'compile-file-pathname "a.lisp" *bogus*))
+;;; An invalid initarg is "an error" (CLHS 7.1.2); SBCL's is a PROGRAM-ERROR.
+(defclass kw-test-class () ((a :initarg :a)))
+(chk 'program-error (apply #'make-instance 'kw-test-class *bogus*))
+(chk :no-error (apply #'make-instance 'kw-test-class *aok*))
+(chk 'program-error (apply #'reinitialize-instance (make-instance 'kw-test-class) *bogus*))
+
 (format t "~&~d checks, ~d failed~%" *checks* *fail*)
 (format t "~A~%" (if (zerop *fail*) "KEYWORD-ARGS: PASS" "KEYWORD-ARGS: FAIL"))

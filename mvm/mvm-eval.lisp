@@ -1696,6 +1696,52 @@
             (aset g idx gen))
           f))))
 
+;;; #'NAME READ FROM THE CELL.  A runtime-compiled #'NAME whose value must be the
+;;; cell's own object -- a generic function, a closure stored with (SETF
+;;; FDEFINITION), an interpreted DEFUN (COMPILE-FUNCTION-REF) -- called
+;;; SYMBOL-FUNCTION every time it ran: the name's string, two EQUAL hashes.
+;;; KILN-GPU's (APPLY #'KILN-SWIFT:SWIFT-CALL ...), set by vessel's
+;;; INSTALL-BRIDGE, spent 424 of the Quest's 12018 frame samples there, and
+;;; SYMBOL-FUNCTION as a whole 684 (5.7%).  Each such site gets an index at
+;;; compile time and keeps what it read, valid while *JIT-BRIDGE-GEN* -- bumped
+;;; by every DEFUN, (SETF FDEFINITION) and FMAKUNBOUND -- is unchanged, as the
+;;; bridge function cache above.  The name is kept too, so a site never answers
+;;; for another (two compiles taking one index at once).  Filled on the main
+;;; thread only, and never for a seam, whose binding is a variable's.
+(defvar *sf-site-count* 0)
+(defvar *sf-site-fns* nil)
+(defvar *sf-site-gens* nil)
+(defvar *sf-site-names* nil)
+(defun %sf-site-new ()
+  "A fresh index for a #'NAME site (COMPILE-FUNCTION-REF)."
+  (let ((i (if (integerp *sf-site-count*) *sf-site-count* 0)))
+    (setq *sf-site-count* (+ i 1))
+    i))
+(defun %symbol-function-at (name idx)
+  "(SYMBOL-FUNCTION NAME), cached at site IDX until the next redefinition."
+  (let ((v *sf-site-fns*) (g *sf-site-gens*) (n *sf-site-names*) (gen *jit-bridge-gen*))
+    (if (and v (< idx (length v)) (eql (aref g idx) gen) (eq (aref n idx) name))
+        (aref v idx)
+        (let ((f (symbol-function name)))
+          (when (and (%mvm-on-main-thread-p)
+                     (not (let ((nh (modus.runtime::%sym-name-or-hash name)))
+                            (and nh (> (length (car nh)) 0) (modus.runtime::%seam-cell (car nh))))))
+            (when (or (null v) (>= idx (length v)))
+              (let* ((k (max 256 (* 2 (+ idx 1))))
+                     (nv (make-array k :initial-element nil))
+                     (ng (make-array k :initial-element nil))
+                     (nn (make-array k :initial-element nil)))
+                (when v
+                  (dotimes (i (length v))
+                    (aset nv i (aref v i))
+                    (aset ng i (aref g i))
+                    (aset nn i (aref n i))))
+                (setq *sf-site-fns* nv *sf-site-gens* ng *sf-site-names* nn v nv g ng n nn)))
+            (aset v idx f)
+            (aset n idx name)
+            (aset g idx gen))
+          f))))
+
 ;;; ============================================================
 ;;; REDEFINING A KERNEL FUNCTION
 ;;; ============================================================

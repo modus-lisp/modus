@@ -25502,7 +25502,10 @@
                           (%e2-name-interpreted-p name)
                           (not (%e2-fn-in-module-p resolved-name)))))
             (if (fboundp name)
-                (compile-form (list 'symbol-function (list 'quote name)) env dest)
+                ;; read through a per-site cache (%SYMBOL-FUNCTION-AT, mvm-eval)
+                (if (fboundp (quote %sf-site-new))
+                    (compile-form (list '%symbol-function-at (list 'quote name) (%sf-site-new)) env dest)
+                    (compile-form (list 'symbol-function (list 'quote name)) env dest))
                 ;; NOT DEFINED YET: the baked load, which finds the function
                 ;; once it is defined (a forward reference in the file being
                 ;; loaded -- DDERIV's #'DDERIV, three functions above DDERIV),

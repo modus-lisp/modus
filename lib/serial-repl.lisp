@@ -142,7 +142,19 @@
            ;; End of a complete form?
            (when (= c 10)
              (when (if instr nil (if esc nil (if any (<= depth 0) nil)))
-               (return *serial-repl-len*)))))))))
+               (when (%srepl-form-complete-p *serial-repl-len*)
+                 (return *serial-repl-len*))))))))))
+
+;; Depth alone says a line holding only a prefix -- `#+modus', a quote -- is a whole
+;; form, and the reader then meets end of file before the datum on the next line (a
+;; pasted source file does this at every reader conditional).  So the text must also
+;; READ: end of file means keep reading lines.  A false conditional with no form after
+;; it (`#+sbcl (x)' alone on modus) therefore waits for the next form, and reads as it.
+;; *READ-SUPPRESS*: the trial read interns nothing and runs no #. form.
+(defun %srepl-form-complete-p (n)
+  (handler-case (let ((*read-suppress* t)) (read-from-string *serial-repl-buf* t nil :end n) t)
+    (end-of-file () nil)
+    (t () t)))
 
 ;;; ===========================================================================
 ;;; Eval + print

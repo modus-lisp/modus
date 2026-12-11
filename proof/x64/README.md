@@ -23,8 +23,11 @@ state that represents `step s op`, with VR clobbered only when the destination i
 the flags kept, and RSP, RBP, R13 and memory outside the spill slots unchanged.  The ALU
 family (`add sub adds subs band bor bxor`, `Proofs/Alu.lean`) is proved in the same form
 (`Impl`: against `step`, given two free words below RSP), under one precondition that is
-exactly the aliasing bug: not (Vb lives in Vd's working register and Va ≠ Vb).  Next: shifts,
-neg, cmp/test, the immediate compares, branches.  `docs/plan.md` is the plan;
+exactly the aliasing bug: not (Vb lives in Vd's working register and Va ≠ Vb).  `neg`, `shr`,
+`sar`, and `shl` for counts below 64 (the shl bug) are proved (`Proofs/Unary.lean`), and so
+are `cmp`/`test` (`Proofs/Cmp.lean`), unless one operand is VR and the other spilled (the
+cmp/test bug).  The compare proofs include the flag meaning: ZF is `a == b` and SF ≠ OF is
+signed less, for every pair of words.  Next: the immediate compares, inc/dec, branches.  `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 
 ## The claim (stage 1 of modus's `docs/formal-verification-plan.md`)

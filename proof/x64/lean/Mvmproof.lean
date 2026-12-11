@@ -7,3 +7,5 @@ import Mvmproof.Proofs.Seg
 import Mvmproof.Proofs.Rep
 import Mvmproof.Proofs.Move
 import Mvmproof.Proofs.Alu
+import Mvmproof.Proofs.Unary
+import Mvmproof.Proofs.Cmp

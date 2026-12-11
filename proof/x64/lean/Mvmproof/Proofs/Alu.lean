@@ -17,8 +17,9 @@ namespace Mvmproof
 def Upd (p : Nat) (w : UInt64) (m m' : X) : Prop :=
   m'.reg = upd m.reg p w ∧ m'.mem = m.mem ∧ m'.zf = m.zf ∧ m'.sf = m.sf ∧ m'.cf = m.cf ∧ m'.of = m.of
 
-/-- Memory is unchanged, or a word was pushed below RSP. -/
-def StackW (m m' : X) : Prop := m'.mem = m.mem ∨ ∃ w, m'.mem = write64 m.mem (m.reg 4 - 8) w
+/-- Memory is unchanged, or one or two words were pushed below RSP. -/
+def StackW (m m' : X) : Prop := m'.mem = m.mem ∨ (∃ w, m'.mem = write64 m.mem (m.reg 4 - 8) w) ∨
+  ∃ w1 w2, m'.mem = write64 (write64 m.mem (m.reg 4 - 8) w1) (m.reg 4 - 16) w2
 
 theorem upd_self (f : Nat → UInt64) (p : Nat) : upd f p (f p) = f := by
   funext q; simp only [upd]; split <;> simp_all
@@ -45,9 +46,10 @@ theorem vget_sw {m m' : X} (hst : StackOk m) (h5 : m'.reg 5 = m.reg 5) (hw : Sta
     have hd := hst v (phys_none hv h)
     show read64 m'.mem (m'.reg 5 + _) = read64 m.mem (m'.reg 5 + _)
     rw [h5]
-    rcases hw with hm | ⟨w, hm⟩
+    rcases hw with hm | ⟨w, hm⟩ | ⟨w1, w2, hm⟩
     · rw [hm]
     · rw [hm]; exact read64_write64_dj _ _ hd.1
+    · rw [hm]; exact (read64_write64_dj _ _ hd.2).trans (read64_write64_dj _ _ hd.1)
 
 theorem vrep_congr {k : Nat → Bool} {s : S} {m m' : X} (h : VRep k s m)
     (he : ∀ v, okReg v → vget m' v = vget m v) : VRep k s m' := fun v hv hk => by
@@ -61,15 +63,17 @@ theorem push_room (r x : UInt64) (h : 16 ≤ (x - (r - 16)).toNat) : 8 ≤ (x - 
 theorem Frame.stackw {m m' : X} (h4 : m'.reg 4 = m.reg 4) (h5 : m'.reg 5 = m.reg 5)
     (h13 : m'.reg 13 = m.reg 13) (hw : StackW m m') : Frame m m' := by
   refine ⟨h4, h5, h13, fun x _ hk => ?_⟩
-  rcases hw with hm | ⟨w, hm⟩
+  rcases hw with hm | ⟨w, hm⟩ | ⟨w1, w2, hm⟩
   · rw [hm]
   · rw [hm]; exact write64_other _ _ _ x (push_room _ _ hk)
+  · rw [hm, write64_other _ _ _ x (by omega)]; exact write64_other _ _ _ x (push_room _ _ hk)
 
 theorem StackW.of {m m1 m2 : X} (hm : m1.mem = m.mem) (h4 : m1.reg 4 = m.reg 4) (h : StackW m1 m2) :
     StackW m m2 := by
-  rcases h with h | ⟨w, h⟩
+  rcases h with h | ⟨w, h⟩ | ⟨w1, w2, h⟩
   · exact .inl (h.trans hm)
-  · exact .inr ⟨w, by rw [h, hm, h4]⟩
+  · exact .inr (.inl ⟨w, by rw [h, hm, h4]⟩)
+  · exact .inr (.inr ⟨w1, w2, by rw [h, hm, h4]⟩)
 
 /-! ## The three parts of the template -/
 
@@ -124,7 +128,7 @@ theorem seg_s2s {op : Alu} (hop : op ≠ .cmp) {dd b tmp : Nat} (hdd : dd < 16) 
   have c4 : mC.reg 4 = m1.reg 4 - 8 := by
     rw [rC, upd_ne (Ne.symm hd4), rB, upd_ne (Ne.symm ht4), rA, upd_eq]
   have cmem : mC.mem = write64 m1.mem (m1.reg 4 - 8) (m1.reg tmp) := by rw [memC, memB, memA]
-  refine ⟨?_, by rw [fD, fC, bdd, btmp], .inr ⟨m1.reg tmp, by rw [memD, cmem]⟩⟩
+  refine ⟨?_, by rw [fD, fC, bdd, btmp], .inr (.inl ⟨m1.reg tmp, by rw [memD, cmem]⟩)⟩
   funext q
   rw [rD]
   by_cases hq : q = tmp

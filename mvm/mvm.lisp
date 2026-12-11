@@ -122,9 +122,9 @@
    #:mvm-fp-add #:mvm-fp-sub #:mvm-fp-mul #:mvm-fp-div
    #:+op-fpd-lane-load+ #:+op-fpd-lane-store+ #:mvm-fpd-lane-load #:mvm-fpd-lane-store
    #:+op-u64-bin+ #:+op-u64-sh+ #:+op-u64-from-fix+ #:+op-u64-to-gpr+ #:+op-u64-li+
-   #:+op-u64-lane-load+ #:+op-u64-lane-store+ #:+op-u64-cmp+
+   #:+op-u64-lane-load+ #:+op-u64-lane-store+ #:+op-u64-cmp+ #:+op-u64-cast+
    #:mvm-u64-bin #:mvm-u64-sh #:mvm-u64-from-fix #:mvm-u64-to-gpr #:mvm-u64-li
-   #:mvm-u64-lane-load #:mvm-u64-lane-store #:mvm-u64-cmp
+   #:mvm-u64-lane-load #:mvm-u64-lane-store #:mvm-u64-cmp #:mvm-u64-cast
    #:+op-fpd-unbox+ #:+op-fpd-box+ #:+op-fpd-add+ #:+op-fpd-sub+ #:+op-fpd-mul+ #:+op-fpd-div+ #:+op-fpd-itof+ #:+op-fpd-lt+ #:+op-fpd-le+
    #:mvm-fpd-unbox #:mvm-fpd-box #:mvm-fpd-add #:mvm-fpd-sub #:mvm-fpd-mul #:mvm-fpd-div #:mvm-fpd-itof #:mvm-fpd-lt #:mvm-fpd-le
    #:+op-v4-lane-load+ #:+op-v4-lane-store+ #:+op-v4-dup+ #:+op-v4-dup-lane-load+
@@ -606,6 +606,7 @@
 (defconstant +op-u64-li+         #x8E) ; (u64-li Fd hi lo)       Fd <- hi:lo
 (defconstant +op-u64-lane-load+  #x8F) ; (u64-lane-load Fd Varr Vidx)  packed u64 lane (#x14) -> Fd
 (defconstant +op-u64-lane-store+ #x86) ; (u64-lane-store Varr Vidx Fs) Fs -> packed u64 lane
+(defconstant +op-u64-cast+       #x57) ; (u64-cast Fd Fs k)       k 0: Fd <- the double whose bits are the word Fs; 1: the reverse
 (defconstant +op-u64-cmp+        #x87) ; (u64-cmp Vd Fa Fb op)   fixnum 1/0: op 0 Fa = Fb, 1 Fa < Fb unsigned
 (defconstant +op-fpd-unbox+ #xEB) ; (fpd-unbox Fd Vsrc)  boxed float payload -> double in Fd
 (defconstant +op-fpd-box+   #xEC) ; (fpd-box Vd Fs)      double in Fs -> fresh boxed double-float (allocates)
@@ -622,7 +623,7 @@
 ;; single<->double conversion and ROUND/TRUNCATE/FLOOR/CEILING all left the
 ;; unboxed tree for a generic call: 40-200 ns an element, where the arithmetic
 ;; around them was 5.
-(defconstant +op-fp-op1+    #xF5) ; (fp-op1 Fd Fs sub)     0 fabs.s 1 fabs.d 2 fcvt d<-s 3 fcvt s<-d
+(defconstant +op-fp-op1+    #xF5) ; (fp-op1 Fd Fs sub)     0 fabs.s 1 fabs.d 2 fcvt d<-s 3 fcvt s<-d 4 fsqrt.d
 (defconstant +op-fp-op2+    #xF6) ; (fp-op2 Fd Fa Fb sub)  0 fmax.s 1 fmin.s 2 fmax.d 3 fmin.d
 (defconstant +op-fp-cmp+    #xF7) ; (fp-cmp Vd Fa Fb sub)  fixnum 1 when 0: Fa < Fb  1: Fa <= Fb (singles; NaN -> 0)
 (defconstant +op-fpd-li+    #xFA) ; (fpd-li Fd hi lo)    Fd <- the double with IEEE bits hi:lo
@@ -933,6 +934,7 @@
 (defopcode :u64-lane-load    #x8F (:reg :reg :reg) "Packed u64 lane -> u64 in FP vreg")
 (defopcode :u64-lane-store   #x86 (:reg :reg :reg) "u64 in FP vreg -> packed u64 lane")
 (defopcode :u64-cmp          #x87 (:reg :reg :reg :imm8) "GPR <- fixnum 1/0: u64 Fa = / < Fb")
+(defopcode :u64-cast         #x57 (:reg :reg :imm8) "FP <- FP reinterpreted: 0 word->double, 1 double->word")
 (defopcode :fpd-box          #xEC (:reg :reg)      "Unboxed double in FP vreg -> fresh boxed double-float (allocates)")
 (defopcode :fpd-add          #xED (:reg :reg :reg) "FP vreg double add")
 (defopcode :fpd-sub          #xEE (:reg :reg :reg) "FP vreg double sub")
@@ -1723,6 +1725,7 @@
 (defun mvm-u64-lane-load (buf fd varr vidx) (encode-instruction buf +op-u64-lane-load+ fd varr vidx))
 (defun mvm-u64-lane-store (buf varr vidx fs) (encode-instruction buf +op-u64-lane-store+ varr vidx fs))
 (defun mvm-u64-cmp (buf vd fa fb op) (encode-instruction buf +op-u64-cmp+ vd fa fb op))
+(defun mvm-u64-cast (buf fd fs k) (encode-instruction buf +op-u64-cast+ fd fs k))
 (defun mvm-fpd-add (buf fd fa fb) (encode-instruction buf +op-fpd-add+ fd fa fb))
 (defun mvm-fpd-sub (buf fd fa fb) (encode-instruction buf +op-fpd-sub+ fd fa fb))
 (defun mvm-fpd-mul (buf fd fa fb) (encode-instruction buf +op-fpd-mul+ fd fa fb))

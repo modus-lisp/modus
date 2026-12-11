@@ -3898,7 +3898,7 @@
     ((:fp-op1 :fp-mov :fpd-add :fpd-sub :fpd-mul :fpd-div :fp-op2 :fp-li :fpd-li :v4-dup
       :fp-add :fp-sub :fp-mul :fp-div
       :fp-spill :fp-reload
-      :u64-bin :u64-sh :u64-li)
+      :u64-bin :u64-sh :u64-li :u64-cast)
      '(() ()))
     ((:fpd-unbox :fp-unbox :fpd-itof :fpd-scale :u64-from-fix) '((2) ()))
     ((:u64-to-gpr :u64-cmp) '(() (1)))
@@ -10599,6 +10599,13 @@
           ((null vars) `(values ,val-form))
           ((null (cdr vars)) `(setf ,(car vars) ,val-form))
           ;; (Not via SETF of VALUES: that expands to MULTIPLE-VALUE-SETQ.)
+          ;; Plain variables: bind the values to temporaries (no list
+          ;; consed per call; a VALUES form becomes a LET), then assign.
+          ((every (lambda (v) (and (symbolp v) v (not (eq v t)))) vars)
+           (let ((tmps (mapcar (lambda (v) (declare (ignore v)) (%mvm-gensym "MVS")) vars)))
+             `(multiple-value-bind ,tmps ,val-form
+                (setf ,@(mapcan #'list vars tmps))
+                ,(car tmps))))
           (t
            (let ((sets nil) (i 0))
              (dolist (v vars)
@@ -18880,7 +18887,9 @@
            ;; the expansion may be an atom: (expand-in-current-env (%m 1)) under a
            ;; MACROLET of %M expands to 1 (ANSI LET.21)
            (let ((x (%u64-expand init)))
-             (and (consp x) (%u64-root-head-p (car x))
+             (and (consp x)
+                  ;; a root, or a lone lane: quarry's (let ((w (mem ...))) ...) and ROTATEF's temp
+                  (or (%u64-root-head-p (car x)) (%u64-lane-aref-p x env))
                   (%u64-need init env nil)
                   (%u64-tree-worth-p init env)
                   (not (%form-mentions-any-p (%bindings-before var bindings) init))
@@ -26163,6 +26172,19 @@
   (when (null vars)
     (return-from compile-multiple-value-bind
       (compile-form `(progn ,form ,@body) env dest)))
+  ;; FORM is (or a macro expands it to) (VALUES f1 ... fn) with one form per
+  ;; variable: that is a LET -- no MV count or value slots (quarry's AES
+  ;; rounds are macros returning four VALUES, set by MULTIPLE-VALUE-SETQ).
+  (let ((f form))
+    (dotimes (i 20)
+      (unless (and (consp f) (symbolp (car f)) (not (name-eq (car f) "VALUES"))) (return))
+      (let ((r (handler-case (%macroexpand-1-mvm-raw f) (error () nil))))
+        (if (and (consp r) (cdr r)) (setq f (car r)) (return))))
+    (when (and (consp f) (symbolp (car f)) (name-eq (car f) "VALUES")
+               (listp (cdr f)) (= (length (cdr f)) (length vars))
+               (every (lambda (v) (and (symbolp v) v)) vars))
+      (return-from compile-multiple-value-bind
+        (compile-form (cons 'let (cons (mapcar (function list) vars (cdr f)) body)) env dest))))
   ;; (a) statically single-valued form.
   (when (%mv-tail-cannot-set-count-p form)
     (let ((primary-var (%mvm-gensym "MVPRI")))
@@ -27903,7 +27925,23 @@
    this, (float k 1d0) of an integer -- a log's exponent -- hoisted a call to FLOAT out of the tree, and a call in
    a scope boxes every double in it (an fdlibm log ran 30 times slower than the same code without it)."
   (let ((x (%double-conversion-arg form)))
-    (and x (symbolp x) (env-lookup env x) (%expr-width x env) x)))
+    (and x
+         (if (symbolp x)
+             (and (env-lookup env x) (%expr-width x env) x)
+             ;; a call-free fixnum EXPRESSION too: quarry's (coerce (the (signed-byte 32)
+             ;; (%s32 (ldb (byte 32 0) w))) 'double-float), ten COERCE calls a program
+             (and *mvm-eval-runtime-p* (consp x) (%expr-width x env)
+                  (let ((*u64-leaf-judging* x)) (%fp-scope-call-free-p x env 1))
+                  x)))))
+
+(defun %u64-roots-need (x env)
+  "The most FP registers a u64 root inside the general expression X takes (0 for none)."
+  (cond ((not (and (consp x) (symbolp (car x)))) 0)
+        ((and (%u64-root-head-p (car x)) (%u64-trees-p) (%u64-op-need x env nil 0)
+              (%u64-tree-worth-p x env))
+         (%u64-op-need x env nil 0))
+        ((name-eq (car x) "QUOTE") 0)
+        (t (let ((m 0)) (dolist (a (cdr x) m) (setq m (max m (%u64-roots-need a env))))))))
 
 ;;; A SINGLE-FLOAT LITERAL IN A DOUBLE EXPRESSION is the double of the same value.
 ;;; CL's contagion converts it so, exactly (every single is a double): (> d 4.0),
@@ -27967,10 +28005,17 @@
     ;; a single-float tree widened in register (fcvt d<-s), not a hoisted call
     ((and (%double-conversion-arg form) (%fp-tree-need (%double-conversion-arg form) env))
      (%fp-tree-need (%double-conversion-arg form) env))
-    ;; a fixnum variable widened in register (FPD-ITOF)
-    ((%fpd-int-conversion-var form env) 1)
+    ;; a fixnum variable (or call-free expression) widened in register (FPD-ITOF)
+    ((%fpd-int-conversion-var form env)
+     (+ 1 (%u64-roots-need (%fpd-int-conversion-var form env) env)))
+    ;; the double whose bits are a u64 tree: the tree in the register (U64-CAST)
+    ((and (consp form) (symbolp (car form)) (name-eq (car form) "%F64-FROM-BITS")
+          (consp (cdr form)) (null (cddr form)) (%u64-trees-p))
+     (%u64-need (cadr form) env t))
     ;; an element of a declared double-float array (%FPD-ARRAY-LEAF)
     ((%fpd-array-leaf form env) 1)
+    ;; (SQRT (THE (DOUBLE-FLOAT 0d0) x)): FP-OP1 sub 4 in place (no complex result possible)
+    ((%fpd-sqrt-arg form) (%fpd-tree-need (%fpd-sqrt-arg form) env))
     ;; (EXP d) of a double tree: %EMIT-EXP-DOUBLE-FULL, no call.  Its peak is 8
     ;; with the result: x held beside the core's 7.  An over-estimate costs
     ;; real code: ten made (/ 1d0 (+ 1d0 (exp ...))) -- a sigmoid -- not fit
@@ -27989,7 +28034,28 @@
      (%fp-tree-let-need form env (function %fpd-tree-need)))
     ((%tree-inline form env)
      (%with-tree-inline form (function %fpd-tree-need) env))
+    ;; a USER macro (quarry's MASK-E, %CVT-LO): its expansion
+    ((%fpd-macro-expansion form) (%fpd-tree-need (%fpd-macro-expansion form) env))
     (t nil)))
+
+(defun %fpd-macro-expansion (form)
+  "FORM's expansion when it is a user macro call at a run-time compile, else NIL."
+  (and *mvm-eval-runtime-p* (consp form) (symbolp (car form))
+       (not (%fp-abs-p form)) (not (%fp-minmax-op form))
+       (let ((x (%quiet-macroexpand form)))
+         (and (not (eq x form)) x))))
+
+(defun %fpd-sqrt-arg (form)
+  "X when FORM is (SQRT (THE (DOUBLE-FLOAT lo ...) X)) with LO >= 0, on a target with the
+   u64/FP op set (FP-OP1's sqrt sub)."
+  (and (consp form) (symbolp (car form)) (name-eq (car form) "SQRT")
+       (consp (cdr form)) (null (cddr form)) (%u64-trees-p)
+       (let ((a (cadr form)))
+         (and (consp a) (symbolp (car a)) (name-eq (car a) "THE") (consp (cdr a)) (consp (cddr a))
+              (let ((ty (cadr a)))
+                (and (consp ty) (symbolp (car ty)) (name-eq (car ty) "DOUBLE-FLOAT") (consp (cdr ty))
+                     (let ((lo (cadr ty))) (and (realp lo) (>= lo 0)))))
+              (caddr a)))))
 
 (defun %fpd-lane-aref-p (form env)
   "True for (AREF A i), A a declared (simple-array double-float (*)) in a packing build and
@@ -28078,6 +28144,14 @@
            (emit-ir :fp-op2 fd fd ft (if (eq (%fp-minmax-op form) :max) 2 3))
            (free-fp-reg))
          (return-from compile-double-unboxed nil))
+        ((and (consp form) (symbolp (car form)) (name-eq (car form) "%F64-FROM-BITS"))
+         (compile-u64-unboxed (cadr form) env fd t)
+         (emit-ir :u64-cast fd fd 0)
+         (return-from compile-double-unboxed nil))
+        ((%fpd-sqrt-arg form)
+         (compile-double-unboxed (%fpd-sqrt-arg form) env fd)
+         (emit-ir :fp-op1 fd fd 4)
+         (return-from compile-double-unboxed nil))
         ((%fpd-int-conversion-var form env)                     ; a fixnum variable: FPD-ITOF
          (let ((tmp (alloc-temp-reg)))
            (compile-form (%fpd-int-conversion-var form env) env tmp)
@@ -28116,6 +28190,11 @@
          (return-from compile-double-unboxed nil))
         ((%tree-inline form env)
          (%with-tree-inline form (function compile-double-unboxed) env fd)
+         (return-from compile-double-unboxed nil))
+        ((and (consp form) (symbolp (car form))
+              (not (member (symbol-name (car form)) '("+" "-" "*" "/" "QUOTE") :test #'string=))
+              (%fpd-macro-expansion form))
+         (compile-double-unboxed (%fpd-macro-expansion form) env fd)
          (return-from compile-double-unboxed nil)))
   (if (and (consp form) (not (name-eq (car form) "QUOTE")))
       (let ((op (%fpd-arith-op (symbol-name (car form)))))
@@ -34511,6 +34590,8 @@
 
 (defun %decl-array-elt-width (ty)
   "Element width for a declared (simple-array ET …), or NIL."
+  (when (and ty (symbolp ty))                ; a DEFTYPE name: quarry's U32-TABLE
+    (setq ty (%resolve-declared-type ty)))
   (and (consp ty) (symbolp (car ty)) (name-eq (car ty) "SIMPLE-ARRAY")
        (consp (cdr ty))
        (let ((et (cadr ty)))
@@ -34615,6 +34696,11 @@
                             (and w wc (max w wc))))))))
          ((string= op "THE")
           (and (consp args) (consp (cdr args)) (%decl-int-width (car args))))
+         ;; (LDB (BYTE s p) x) is in [0, 2^s) whatever X is (an integer, or it signals)
+         ((and (string= op "LDB") (consp args) (consp (car args))
+               (symbolp (caar args)) (name-eq (caar args) "BYTE")
+               (consp (cdar args)) (integerp (cadar args)) (>= (cadar args) 0))
+          (+ 1 (cadar args)))
          ;; LENGTH returns a fixnum or does not return (a dotted or circular
          ;; list signals): tag-safe at the full width, which is what a
          ;; (dotimes (i (length v))) count needs for an untagged compare
@@ -34626,7 +34712,15 @@
          ;; the full width (so never trusted not to overflow further).
          ((or (string= op "%FIXNUM-+") (string= op "%FIXNUM--") (string= op "%FIXNUM-*"))
           (ct-fixnum-signed-bits))
-         (t (%inline-call-mask-width form)))))))
+         (t (or (%inline-call-mask-width form)
+                ;; a user MACRO call: its expansion's width.  The width of a LOGXOR is asked of
+                ;; its operands before they are expanded, so quarry's AES round -- a LOGXOR of
+                ;; (%TB ...) table loads -- kept a tag test on every XOR.  Runtime compiles only
+                ;; (like the substitution above); not a name a local FLET/LABELS shadows.
+                (and *mvm-eval-runtime-p* (not (env-lookup-fn env (car form)))
+                     (let ((r (handler-case (%macroexpand-1-mvm-raw form) (error () nil))))
+                       (and (consp r) (cdr r) (not (eq (car r) form))
+                            (%expr-width-1 (car r) env)))))))))))
 
 (defun %inline-call-mask-width (form)
   "The width of a call to an INLINE function whose body ends in (LOGAND MASK ...)
@@ -35747,7 +35841,24 @@
   (and (consp form) (symbolp (car form)) (name-eq (car form) "AREF")
        (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
        (%declared-u64-array-var-p (cadr form) env)
-       (%simple-index-form-p (caddr form))))
+       (%u64-lane-index-need (caddr form) env)))
+
+(defun %u64-lane-index-need (idx env)
+  "FP registers computing lane index IDX takes (0 for a GPR index), or NIL when IDX is no
+   lane index: a simple index; a call-free fixnum expression; or an exact u64 tree under
+   2^61 (quarry's scratchpad address, (ASH (LOGAND (U64+ (AREF R S) IMM) MASK) -3)), which
+   %COMPILE-U64-LANE-LOAD computes as a root and boxes -- a fixnum, so no allocation."
+  (cond ((%simple-index-form-p idx) 0)
+        ((not (and (consp idx) (symbolp (car idx)))) nil)
+        ((and (%u64-root-head-p (car idx)) (%u64-trees-p)
+              (not (eq idx *u64-leaf-judging*))
+              (<= (%u64-bits idx env) 61))
+         (let ((need (%u64-op-need idx env nil 0)))
+           (and need (%u64-tree-worth-p idx env) need)))
+        ((and (%expr-width idx env)
+              (let ((*u64-leaf-judging* idx)) (%fp-scope-call-free-p idx env 1)))
+         0)
+        (t nil)))
 
 (defun %u64-mask-literal-p (x)
   (and (integerp x) (>= x 0) (< x +u64-modulus+)))
@@ -35788,9 +35899,13 @@
                    (integerp (cadr bs)) (integerp (caddr bs))
                    (>= (cadr bs) 1) (>= (caddr bs) 0) (<= (+ (cadr bs) (caddr bs)) 64)
                    (%u64-need (cadr args) env t d)))))
+      ;; LOGAND is exact when ANY operand is (the result is bounded by it): the others
+      ;; then contribute only their low 64 bits -- a fixnum mask from an array, say
       ((string= n "LOGAND")
        (and (>= nargs 1)
-            (%u64-fold-need args env (or mod (some #'%u64-mask-literal-p args)) d)))
+            (%u64-fold-need args env (or mod (some #'%u64-mask-literal-p args)
+                                         (%u64-logand-exact-p args env d))
+                            d)))
       ((or (string= n "LOGIOR") (string= n "LOGXOR"))
        (and (>= nargs 1) (%u64-fold-need args env mod d)))
       ((string= n "LOGNOT")
@@ -35805,6 +35920,10 @@
       ((or (string= n "1+") (string= n "1-"))
        (and (or mod (and (string= n "1+") (%u64-exact-bound-p form env)))
             (= nargs 1) (let ((x (%u64-need (car args) env t d))) (and x (max x 2)))))
+      ((and (string= n "ASH") (= nargs 2) (not (integerp (cadr args))))
+       ;; a variable LEFT shift by a count provably in [0, 63]: %U64-SHL's op
+       (and mod (%u64-shift-count-p (cadr args) env)
+            (%u64-fold-need args env t d)))
       ((string= n "ASH")
        (and (= nargs 2) (integerp (cadr args))
             (let ((k (cadr args)))
@@ -35830,7 +35949,11 @@
                 (%u64-fold-need args env t d))))
       ((or (string= n "%U64-MULHI") (string= n "%U64-SMULHI"))
        (and (= nargs 2) (%u64-fold-need args env t d)))
-      ((string= n "AREF") (and (%u64-lane-aref-p form env) 1))
+      ;; a double's bits: the double tree in the register, read as the word (U64-CAST)
+      ((string= n "%F64-BITS")
+       (and (= nargs 1) (%u64-trees-p) (%fpd-pure-need (car args) env)))
+      ((string= n "AREF") (and (%u64-lane-aref-p form env)
+                               (+ 1 (%u64-lane-index-need (caddr form) env))))
       (t nil))))
 
 (defun %u64-exact-bits (form env &optional (depth 0))
@@ -35903,12 +36026,23 @@
   (let ((b (%u64-exact-bits form env)))
     (and b (<= b 64))))
 
+(defun %u64-logand-exact-p (args env depth)
+  "Some operand of a LOGAND is an exact u64 tree."
+  (declare (ignore depth))
+  (some (lambda (a) (and (not (integerp a)) (%u64-need a env nil) t)) args))
+
+(defun %u64-shift-count-p (form env)
+  "FORM is provably an integer in [0, 63] (a variable shift count)."
+  (let ((b (%u64-exact-bits form env)))
+    (and b (<= b 6))))
+
 (defun %u64-op-head-p (op)
   "OP names one of the tree operators %U64-OP-NEED knows."
   (and op (symbolp op)
        (member (symbol-name op)
                '("LDB" "LOGAND" "LOGIOR" "LOGXOR" "LOGNOT" "+" "-" "*" "1+" "1-" "ASH" "THE"
-                 "%U64-ROR" "%U64-ROL" "%U64-SHL" "%U64-SHR" "%U64-MULHI" "%U64-SMULHI" "AREF")
+                 "%U64-ROR" "%U64-ROL" "%U64-SHL" "%U64-SHR" "%U64-MULHI" "%U64-SMULHI" "AREF"
+                 "%F64-BITS")
                :test #'string=)))
 
 (defun %u64-need (form env mod &optional (depth 0))
@@ -35954,8 +36088,11 @@
          (and form
               (let ((b (env-lookup env form)))
                 (or (and b (member (binding-location b) '(:fpureg :fpuslot)))
-                    (and (eq (%u64-type-class (%var-dtype form env)) :exact)
-                         (not (%expr-width form env)))))))
+                    (let ((ty (%var-dtype form env)))
+                      (and (eq (%u64-type-class ty) :exact)
+                           (not (%expr-width form env))
+                           ;; a deftype'd (UNSIGNED-BYTE 32) is a fixnum all the same
+                           (not (let ((bits (%u64-type-bits ty))) (and bits (<= bits 61))))))))))
         ((not (and (consp form) (symbolp (car form)))) nil)
         ((%u64-expands-p form) (%u64-tree-worth-p (%u64-expand form) env))
         ((not (%u64-op-head-p (car form))) nil)
@@ -35966,6 +36103,8 @@
          t)
         ((and (> (length (symbol-name (car form))) 5) (string= (subseq (symbol-name (car form)) 0 5) "%U64-")) t)
         ((name-eq (car form) "THE") (and (consp (cddr form)) (%u64-tree-worth-p (caddr form) env)))
+        ;; a right shift: the count (a negative literal) is no reason
+        ((name-eq (car form) "ASH") (and (consp (cdr form)) (%u64-tree-worth-p (cadr form) env)))
         (t (some (lambda (a) (%u64-tree-worth-p a env)) (cdr form)))))
 
 (defun %u64-bits (form env)
@@ -35993,7 +36132,7 @@
   (and op (symbolp op)
        (member (symbol-name op)
                '("LDB" "LOGAND" "LOGIOR" "LOGXOR" "ASH" "THE"
-                 "%U64-ROR" "%U64-ROL" "%U64-SHL" "%U64-SHR" "%U64-MULHI" "%U64-SMULHI")
+                 "%U64-ROR" "%U64-ROL" "%U64-SHL" "%U64-SHR" "%U64-MULHI" "%U64-SMULHI" "%F64-BITS")
                :test #'string=)))
 
 (defun %u64-root-p (form env)
@@ -36071,7 +36210,12 @@
 (defun %compile-u64-lane-load (arr-form idx-form env fd)
   (let ((ta (alloc-temp-reg)) (ti (alloc-temp-reg)))
     (compile-form arr-form env ta)
-    (compile-form idx-form env ti)
+    ;; a u64-tree index as a root, whatever the free-register count says: the tree's need
+    ;; counted its registers (%U64-LANE-INDEX-NEED), and the general compile could call
+    (if (and (not (%simple-index-form-p idx-form)) (consp idx-form) (%u64-root-head-p (car idx-form))
+             (%u64-trees-p) (%u64-op-need idx-form env nil 0) (%u64-tree-worth-p idx-form env))
+        (compile-u64-root idx-form env ti)
+        (compile-form idx-form env ti))
     (let ((lk (%lane-index-check-begin ta ti)))
       (emit-ir :u64-lane-load fd ta ti)
       (%lane-index-check-end lk))
@@ -36153,7 +36297,7 @@
                 (progn (%emit-u64-shift fd 0 (- 64 s p))
                        (%emit-u64-shift fd 1 (- 64 s))))))
          ((string= n "LOGAND")
-          (let ((cmod (or mod (some #'%u64-mask-literal-p args))))
+          (let ((cmod (or mod (some #'%u64-mask-literal-p args) (%u64-logand-exact-p args env 0))))
             (if (and (= (length args) 2) (%u64-low-mask-width (cadr args)))
                 ;; (logand x 2^s-1): two shifts, no mask register
                 (let ((w (%u64-low-mask-width (cadr args))))
@@ -36185,6 +36329,8 @@
             (%u64-emit-li ft 1)
             (emit-ir :u64-bin fd fd ft (if (string= n "1+") 0 1))
             (free-fp-reg)))
+         ((and (string= n "ASH") (not (integerp (cadr args))))
+          (%compile-u64-fold args env fd t 7))
          ((string= n "ASH")
           (let ((k (cadr args)))
             (cond ((= k 0) (compile-u64-unboxed (car args) env fd mod))
@@ -36212,6 +36358,9 @@
          ((string= n "%U64-MULHI") (%compile-u64-fold args env fd t 6))
          ((string= n "%U64-SMULHI") (%compile-u64-fold args env fd t 11))
          ((string= n "AREF") (%compile-u64-lane-load (car args) (cadr args) env fd))
+         ((string= n "%F64-BITS")
+          (compile-double-unboxed (car args) env fd)
+          (emit-ir :u64-cast fd fd 1))
          (t (%compile-u64-gpr-leaf form env fd)))))))
 
 (defun compile-fsqrt (val-form env dest)
@@ -39192,6 +39341,7 @@
       (:u64-lane-load 4)
       (:u64-lane-store 4)
       (:u64-cmp 5)
+      (:u64-cast 4)
       (:fpd-itof 3)
       (:fpd-lt 4)
       (:fpd-le 4)
@@ -39735,6 +39885,7 @@
           (:u64-lane-load (mvm-u64-lane-load buf (second insn) (third insn) (fourth insn)))
           (:u64-lane-store (mvm-u64-lane-store buf (second insn) (third insn) (fourth insn)))
           (:u64-cmp (mvm-u64-cmp buf (second insn) (third insn) (fourth insn) (fifth insn)))
+          (:u64-cast (mvm-u64-cast buf (second insn) (third insn) (fourth insn)))
           (:fpd-itof (mvm-fpd-itof buf (second insn) (third insn)))
           (:fpd-lt (mvm-fpd-lt buf (second insn) (third insn) (fourth insn)))
           (:fpd-le (mvm-fpd-le buf (second insn) (third insn) (fourth insn)))

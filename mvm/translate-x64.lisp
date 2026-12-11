@@ -5203,6 +5203,7 @@
                 (emit-bytes buf #x48 #x0F #xBA #xF0 #x3F)          ; btr rax, 63
                 (x64-sse-rr buf #x66 t #x6E fd 0))                 ; movq xmmD, rax
              (2 (x64-sse-rr buf #xF3 nil #x5A fd fs))              ; cvtss2sd xmmD, xmmS
+             (4 (x64-sse-rr buf #xF2 nil #x51 fd fs))              ; sqrtsd xmmD, xmmS
              (t (x64-sse-rr buf #xF2 nil #x5A fd fs)))))           ; cvtsd2ss xmmD, xmmS
         ((op= +op-fp-op2+)
          (let ((fd (x64-fpp (first operands))) (fa (x64-fpp (second operands)))
@@ -5473,6 +5474,11 @@
              (x64-sse-rr buf nil nil #x28 fd fa))                            ; movaps xmmD, xmmA
            (x64-sse-rr buf nil nil sse fd 0)))                               ; opps xmmD, xmm0
 
+        ((op= +op-u64-cast+)
+         ;; the same 64 bits in the same XMM register: a word and a double are one register
+         (let* ((fd (x64-fpp (first operands))) (fs (x64-fpp (second operands))))
+           (unless (= fd fs)
+             (x64-sse-rr buf nil nil #x28 fd fs))))
         ((op= +op-fp-mov+)
          ;; (fp-mov Fd Fs) — movaps xmmD, xmmS (scalar or 4-lane; 128-bit copy)
          (let* ((fd (x64-fpp (first operands))) (fs (x64-fpp (second operands))))

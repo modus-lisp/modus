@@ -6915,7 +6915,7 @@
           ;; ---- FP-OP1 Fd, Fs, sub ----  FABS Sd / FABS Dd / FCVT Dd,Sn / FCVT Sd,Dn
           ((= op +op-fp-op1+)
            (let* ((fd (fpp (vr 0))) (fs (fpp (vr 1))) (sub (vr 2))
-                  (base (case sub (0 #x1E20C000) (1 #x1E60C000) (2 #x1E22C000) (t #x1E624000))))
+                  (base (case sub (0 #x1E20C000) (1 #x1E60C000) (2 #x1E22C000) (4 #x1E61C000) (t #x1E624000))))
              (a64-emit buf (logior base (ash fs 5) fd))))
           ;; ---- FP-OP2 Fd, Fa, Fb, sub ----  FMAX/FMIN, S then D
           ((= op +op-fp-op2+)
@@ -7096,6 +7096,10 @@
              (a64-emit buf (logior base (ash fb 16) (ash fa 5) fd))))
 
           ;; ---- FP-MOV Fd, Fs ----  ORR Vd.16B, Vs.16B, Vs.16B (128-bit copy)
+          ((= op +op-u64-cast+)
+           (let* ((fd (fpp (vr 0))) (fs (fpp (vr 1))))
+             (unless (= fd fs)
+               (a64-emit buf (logior #x4EA01C00 (ash fs 16) (ash fs 5) fd)))))
           ((= op +op-fp-mov+)
            (let* ((fd (fpp (vr 0))) (fs (fpp (vr 1))))
              (unless (= fd fs)

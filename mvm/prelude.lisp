@@ -5654,3 +5654,14 @@
   (unless (and (integerp mode) (<= 0 mode 3))
     (error 'type-error :datum mode :expected-type '(integer 0 3)))
   (%fp-round-swap mode))
+
+(defun %f64-bits (d)
+  "The IEEE-754 bits of the double D as a word (unsigned).  In a u64 tree over a double
+   tree this is no instruction at all: the two share the FP register (U64-CAST)."
+  (let ((d (if (typep d 'double-float) d (float d 1d0))))
+    (logior (ash (%float-hi32 d) 32) (%float-lo32 d))))
+
+(defun %f64-from-bits (u)
+  "The double whose IEEE-754 bits are the low 64 bits of the integer U."
+  (let ((u (ldb (byte 64 0) u)))
+    (%make-typed-float (ldb (byte 32 32) u) (ldb (byte 32 0) u) 'double-float)))

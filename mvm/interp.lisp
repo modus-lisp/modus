@@ -3487,6 +3487,7 @@
                    (setf (svref fregs fd)
                          (cond ((< sub 2) (abs x))                       ; fabs.s / fabs.d
                                ((= sub 2) (coerce x 'double-float))      ; fcvt d<-s
+                               ((= sub 4) (sqrt x))                      ; fsqrt.d (x >= 0)
                                (t (coerce x 'single-float)))))           ; fcvt s<-d
                  (setf pc npc3)))))
           (#.+op-fp-op2+
@@ -3621,6 +3622,13 @@
              (multiple-value-bind (vidx npc2) (%ifetch-reg bc npc)
                (multiple-value-bind (fs npc3) (%ifetch-reg bc npc2)
                  (%u64-aset-rt (svref regs varr) (svref regs vidx) (svref fregs fs))
+                 (setf pc npc3)))))
+          (#.+op-u64-cast+
+           (multiple-value-bind (fd npc) (%ifetch-reg bc pc)
+             (multiple-value-bind (fs npc2) (%ifetch-reg bc npc)
+               (multiple-value-bind (k npc3) (%ifetch-byte bc npc2)
+                 (let ((x (svref fregs fs)))
+                   (setf (svref fregs fd) (if (eql k 0) (%f64-from-bits x) (%f64-bits x))))
                  (setf pc npc3)))))
           (#.+op-u64-cmp+
            (multiple-value-bind (vd npc) (%ifetch-reg bc pc)

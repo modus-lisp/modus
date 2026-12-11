@@ -1,0 +1,149 @@
+import Mvmproof.X64
+
+/-!
+# The MVM, heap-free slice: state and meaning of each opcode
+
+What an MVM instruction does, at the word level, for the opcodes that never touch the heap
+(`docs/plan.md` §0).  Sources: the opcode table `mvm/mvm.lisp`, the interpreter
+`mvm/interp.lisp` (the other executable meaning), the tag scheme (`+fixnum-shift+` 1 on x64: a
+fixnum `n` is the word `2n`, tag 0).
+
+**Words, not values.**  A register holds a 64-bit word.  The arithmetic opcodes are defined on
+every word, as the word operation the native code does (`:add` is addition mod 2^64): on two
+tagged fixnums that is the tagged sum when it does not overflow, and the interpreter computes
+the same wrap (`%mvm-wrap-tagword-add`).  What a sum of a non-fixnum means is the front end's
+business: this spec makes no type distinction.
+
+**Flags.**  The branch opcodes read the result of the last compare: `cc` holds it (`eq`: equal,
+`lt`: signed less), or `none` when the last instruction that set it was not a compare.
+`v` is the overflow bit of the last `:adds`/`:subs`.  An instruction that leaves them
+unspecified sets them to `none`; a branch that reads a `none` is undefined (`Res.undef`), an
+obligation on the front end.  `:mov` and `:li` keep both, as the x64 code does (the front end
+puts them between a compare and its branch).
+
+**Registers.**  V0-V15 are 0-15, VR 16, VA 17, VL 18, VN 19 (NIL), VSP 20, VFP 21, VPC 22.
+The slice's operands are 0-19 (`okReg`): the stack and frame pointers belong to the call opcodes.
+-/
+
+namespace Mvmproof
+
+/-- An operand of a slice opcode: V0-V15, VR, VA, VL, VN. -/
+def okReg (r : Nat) : Prop := r < 20
+
+instance : DecidablePred okReg := fun r => inferInstanceAs (Decidable (r < 20))
+
+/-- The result of a compare: equal, signed less. -/
+structure CC where
+  eq : Bool
+  lt : Bool
+  deriving DecidableEq, Repr
+
+/-- What `:cmp a b` records. -/
+def CC.cmp (a b : UInt64) : CC := ⟨a == b, slt a b⟩
+
+/-- What `:test a b` records: the AND against zero. -/
+def CC.test (a b : UInt64) : CC := ⟨a &&& b == 0, sgn (a &&& b)⟩
+
+structure S where
+  reg : Nat → UInt64
+  cc : Option CC
+  v : Option Bool
+
+inductive Op where
+  | mov (d s : Nat)
+  | li (d : Nat) (imm : UInt64)
+  | add (d a b : Nat)
+  | sub (d a b : Nat)
+  | adds (d a b : Nat)
+  | subs (d a b : Nat)
+  | band (d a b : Nat)
+  | bor (d a b : Nat)
+  | bxor (d a b : Nat)
+  | neg (d s : Nat)
+  | inc (d : Nat)
+  | dec (d : Nat)
+  /-- shift counts are the instruction's imm8 -/
+  | shl (d s : Nat) (n : Nat)
+  | shr (d s : Nat) (n : Nat)
+  | sar (d s : Nat) (n : Nat)
+  | cmp (a b : Nat)
+  | test (a b : Nat)
+  /-- the imm32 field, as an unsigned 32-bit number; it is sign-extended -/
+  | cmpImm (a : Nat) (imm : UInt32)
+  | testImm (a : Nat) (imm : UInt32)
+  | br | beq | bne | blt | bge | ble | bgt | bvs
+  | bnull (s : Nat)
+  | bnnull (s : Nat)
+  deriving DecidableEq, Repr
+
+/-- The outcome of one instruction: on to the next, to the branch target, or undefined. -/
+inductive Res where
+  | next (s : S)
+  | jump (s : S)
+  | undef
+
+def S.set (s : S) (d : Nat) (w : UInt64) : S := { s with reg := upd s.reg d w }
+
+/-- The flags no longer meaningful. -/
+def S.clobber (s : S) : S := { s with cc := none, v := none }
+
+/-- Signed overflow of `a + b`, `a - b`. -/
+def addOv (a b : UInt64) : Bool := sgn a == sgn b && sgn (a + b) != sgn a
+def subOv (a b : UInt64) : Bool := sgn a != sgn b && sgn (a - b) != sgn a
+
+/-- Logical shift left / right by `n`, 0 from 64 up. -/
+def shlW (w : UInt64) (n : Nat) : UInt64 := if n < 64 then w <<< n.toUInt64 else 0
+def shrW (w : UInt64) (n : Nat) : UInt64 := if n < 64 then w >>> n.toUInt64 else 0
+/-- Arithmetic shift right by `n`: from 63 up, the sign everywhere. -/
+def sarW (w : UInt64) (n : Nat) : UInt64 := (w.toInt64 >>> (min n 63).toUInt64.toInt64).toUInt64
+
+/-- A conditional branch on `c`. -/
+def branch (s : S) (c : Option Bool) : Res :=
+  match c with
+  | some true => .jump s
+  | some false => .next s
+  | none => .undef
+
+/-- What one instruction does. -/
+def step (s : S) : Op → Res
+  | .mov d r => .next (s.set d (s.reg r))
+  | .li d imm => .next (s.set d imm)
+  | .add d a b => .next (s.set d (s.reg a + s.reg b)).clobber
+  | .sub d a b => .next (s.set d (s.reg a - s.reg b)).clobber
+  | .adds d a b => .next { s.set d (s.reg a + s.reg b) with cc := none, v := some (addOv (s.reg a) (s.reg b)) }
+  | .subs d a b => .next { s.set d (s.reg a - s.reg b) with cc := none, v := some (subOv (s.reg a) (s.reg b)) }
+  | .band d a b => .next (s.set d (s.reg a &&& s.reg b)).clobber
+  | .bor d a b => .next (s.set d (s.reg a ||| s.reg b)).clobber
+  | .bxor d a b => .next (s.set d (s.reg a ^^^ s.reg b)).clobber
+  | .neg d r => .next (s.set d (0 - s.reg r)).clobber
+  | .inc d => .next (s.set d (s.reg d + 2)).clobber
+  | .dec d => .next (s.set d (s.reg d - 2)).clobber
+  | .shl d r n => .next (s.set d (shlW (s.reg r) n)).clobber
+  | .shr d r n => .next (s.set d (shrW (s.reg r) n)).clobber
+  | .sar d r n => .next (s.set d (sarW (s.reg r) n)).clobber
+  | .cmp a b => .next { s with cc := some (CC.cmp (s.reg a) (s.reg b)), v := none }
+  | .test a b => .next { s with cc := some (CC.test (s.reg a) (s.reg b)), v := none }
+  | .cmpImm a imm => .next { s with cc := some (CC.cmp (s.reg a) (sx32 imm)), v := none }
+  | .testImm a imm => .next { s with cc := some (CC.test (s.reg a) (sx32 imm)), v := none }
+  | .br => .jump s
+  | .beq => branch s (s.cc.map (·.eq))
+  | .bne => branch s (s.cc.map (! ·.eq))
+  | .blt => branch s (s.cc.map (·.lt))
+  | .bge => branch s (s.cc.map (! ·.lt))
+  | .ble => branch s (s.cc.map fun c => c.eq || c.lt)
+  | .bgt => branch s (s.cc.map fun c => !c.eq && !c.lt)
+  | .bvs => branch s s.v
+  | .bnull r => branch s.clobber (some (s.reg r == s.reg 19))
+  | .bnnull r => branch s.clobber (some (s.reg r != s.reg 19))
+
+/-- The registers an instruction reads and writes are slice operands. -/
+def Op.ok : Op → Prop
+  | .mov d s | .neg d s | .shl d s _ | .shr d s _ | .sar d s _ => okReg d ∧ okReg s
+  | .li d _ | .inc d | .dec d => okReg d
+  | .add d a b | .sub d a b | .adds d a b | .subs d a b | .band d a b | .bor d a b | .bxor d a b =>
+    okReg d ∧ okReg a ∧ okReg b
+  | .cmp a b | .test a b => okReg a ∧ okReg b
+  | .cmpImm a _ | .testImm a _ | .bnull a | .bnnull a => okReg a
+  | _ => True
+
+end Mvmproof

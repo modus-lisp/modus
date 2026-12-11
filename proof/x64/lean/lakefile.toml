@@ -1,0 +1,9 @@
+name = "mvmproof"
+defaultTargets = ["Mvmproof", "tmpltest"]
+
+[[lean_lib]]
+name = "Mvmproof"
+
+[[lean_exe]]
+name = "tmpltest"
+root = "TmplTest"

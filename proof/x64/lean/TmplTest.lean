@@ -1,0 +1,200 @@
+import Mvmproof.Emit
+import Std.Data.HashMap
+
+/-!
+# `tmpltest TEMPLATES [SEEDS]`
+
+For every line of `gen/templates.txt` (`name operands : hex bytes`, from the real translator):
+
+1. **bytes**: `emit op` must be exactly the translator's bytes;
+2. **behaviour**: the bytes run on the x64 model (`Mvmproof.run`) from `SEEDS` random states
+   that represent a random MVM state, and the end state must represent the spec's result:
+   every vreg V0-V15, VR, VA, VL, VN (registers and spill slots), the other registers
+   (R13, RSP, RBP) and memory outside the stack below RSP unchanged but for spill slots, the
+   flags the spec defines, and RIP at the end or at the branch target.
+
+A difference in step 2 is reported by kind; "VR clobbered" (the template uses RAX as scratch
+and the spec keeps VR) is counted separately from wrong values.
+-/
+
+open Mvmproof
+
+def parseOp (name : String) (a : List Nat) : Option Op :=
+  match name, a with
+  | "mov", [d, s] => some (.mov d s)
+  | "li", [d, i] => some (.li d (UInt64.ofNat i))
+  | "add", [d, x, y] => some (.add d x y)
+  | "sub", [d, x, y] => some (.sub d x y)
+  | "adds", [d, x, y] => some (.adds d x y)
+  | "subs", [d, x, y] => some (.subs d x y)
+  | "band", [d, x, y] => some (.band d x y)
+  | "bor", [d, x, y] => some (.bor d x y)
+  | "bxor", [d, x, y] => some (.bxor d x y)
+  | "neg", [d, s] => some (.neg d s)
+  | "inc", [d] => some (.inc d)
+  | "dec", [d] => some (.dec d)
+  | "shl", [d, s, n] => some (.shl d s n)
+  | "shr", [d, s, n] => some (.shr d s n)
+  | "sar", [d, s, n] => some (.sar d s n)
+  | "cmp", [x, y] => some (.cmp x y)
+  | "test", [x, y] => some (.test x y)
+  | "cmpimm", [x, i] => some (.cmpImm x (UInt32.ofNat i))
+  | "testimm", [x, i] => some (.testImm x (UInt32.ofNat i))
+  | "br", [] => some .br
+  | "beq", [] => some .beq
+  | "bne", [] => some .bne
+  | "blt", [] => some .blt
+  | "bge", [] => some .bge
+  | "ble", [] => some .ble
+  | "bgt", [] => some .bgt
+  | "bvs", [] => some .bvs
+  | "bnull", [s] => some (.bnull s)
+  | "bnnull", [s] => some (.bnnull s)
+  | _, _ => none
+
+def hexByte (s : String) : Option UInt8 :=
+  let d (c : Char) : Option Nat :=
+    if '0' ≤ c ∧ c ≤ '9' then some (c.toNat - '0'.toNat)
+    else if 'A' ≤ c ∧ c ≤ 'F' then some (c.toNat - 'A'.toNat + 10) else none
+  match s.toList with
+  | [h, l] => do pure (UInt8.ofNat (16 * (← d h) + (← d l)))
+  | _ => none
+
+def parseLine (l : String) : Option (String × Op × List UInt8) := do
+  let [lhs, rhs] := l.splitOn " : " | (match l.splitOn " :" with
+    | [lhs, ""] => (do
+        let (n :: args) := lhs.splitOn " " | none
+        let op ← parseOp n (← args.mapM String.toNat?)
+        pure (lhs, op, []))
+    | _ => none)
+  let (n :: args) := lhs.splitOn " " | none
+  let op ← parseOp n (← args.mapM String.toNat?)
+  let bytes ← (rhs.splitOn " ").mapM hexByte
+  pure (lhs, op, bytes)
+
+/-! ## Random states -/
+
+def mix (x : UInt64) : UInt64 :=
+  let x := (x ^^^ (x >>> 30)) * 0xBF58476D1CE4E5B9
+  let x := (x ^^^ (x >>> 27)) * 0x94D049BB133111EB
+  x ^^^ (x >>> 31)
+
+/-- A word for slot `k` of seed `seed`: often an edge case, often a small fixnum. -/
+def word (seed k : Nat) : UInt64 :=
+  let h := mix (UInt64.ofNat (seed * 1000003 + k * 7919 + 17))
+  match (h % 8).toNat with
+  | 0 => (#[0, 1, 2, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFE,
+          0x4000000000000000, 0xC000000000000000, 0x80, 0xFF, 0x7F] : Array UInt64)[((h >>> 8) % 12).toNat]!
+  | 1 | 2 => ((h >>> 8) % 64) * 2
+  | 3 => ((0 : UInt64) - ((h >>> 8) % 64) * 2)
+  | _ => mix h
+
+def RBP : UInt64 := 0x7FFF0000
+def RSP : UInt64 := 0x7FFEFF00
+def CODE : Nat := 0x400000
+/-- the branch target the test patches into a branch's rel32: 0x100 past the instruction -/
+def JUMP : Int := 0x100
+
+def vregs : List Nat := List.range 20
+
+/-- The x64 state representing MVM registers `r` with flags `f`, other registers from `seed`. -/
+def mkX (seed : Nat) (r : Nat → UInt64) (zf sf cf of : Bool) : X :=
+  let reg0 : Nat → UInt64 := fun q => if q = 4 then RSP else if q = 5 then RBP else word seed (100 + q)
+  let reg := vregs.foldl (fun g v => match phys v with | some p => upd g p (r v) | none => g) reg0
+  let mem0 : Nat → UInt8 := fun a => (mix (UInt64.ofNat (a + seed * 31))).toUInt8
+  let mem := vregs.foldl (fun m v => if spilled v then write64 m (RBP - (256 - (spillDisp v).toNat).toUInt64) (r v) else m) mem0
+  { rip := CODE, reg, zf, sf, cf, of, mem }
+
+/-- What vreg `v` holds in `m`. -/
+def vget (m : X) (v : Nat) : UInt64 :=
+  match phys v with
+  | some p => m.reg p
+  | none => read64 m.mem (RBP - (256 - (spillDisp v).toNat).toUInt64)
+
+/-- Patch a branch's trailing rel32 to `JUMP`. -/
+def patch (op : Op) (b : List UInt8) : List UInt8 :=
+  match op with
+  | .br | .beq | .bne | .blt | .bge | .ble | .bgt | .bvs | .bnull _ | .bnnull _ =>
+    b.take (b.length - 4) ++ le32 JUMP
+  | _ => b
+
+structure Tally where
+  n : Nat := 0
+  byteBad : Nat := 0
+  runBad : Nat := 0
+  vrOnly : Nat := 0
+  ex : Array String := #[]
+
+def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
+  let r : Nat → UInt64 := fun v => word seed v
+  let fl (k : Nat) : Bool := word seed (200 + k) % 2 == 1
+  let x0 := mkX seed r (fl 0) (fl 1) (fl 2) (fl 3)
+  let s0 : S := { reg := r, cc := some ⟨fl 0, fl 1 != fl 3⟩, v := some (fl 3) }
+  match run code CODE 64 x0 with
+  | none => ["no run (decode failure or fuel)"]
+  | some x =>
+    let endA := CODE + code.length
+    let (want, rip) := match step s0 op with
+      | .next s => (some s, endA)
+      | .jump s => (some s, ((endA : Int) + JUMP).toNat)
+      | .undef => (none, 0)
+    match want with
+    | none => ["spec undefined"]
+    | some s =>
+      let e1 := if x.rip = rip then [] else [s!"rip {x.rip - CODE} want {rip - CODE}"]
+      let e2 := vregs.filterMap fun v =>
+        if vget x v = s.reg v then none else some s!"V{v} = {vget x v} want {s.reg v}"
+      let e3 := [13, 4, 5].filterMap fun q =>
+        if x.reg q = x0.reg q then none else some s!"x86 reg {q} changed"
+      -- memory: the spill area and 256 bytes above it, but not below RSP
+      let e4 := ((List.range 48).filterMap fun i =>
+        let a := (RBP - 128).toNat + 4 * i
+        let inSpill := (RBP - 88).toNat ≤ a ∧ a < (RBP - 32).toNat
+        if inSpill ∨ x.mem a = x0.mem a then none else some s!"mem {a} changed").take 1
+      let e5 := match s.cc with
+        | some c => (if x.zf = c.eq then [] else ["ZF"]) ++ (if (x.sf != x.of) = c.lt then [] else ["SF!=OF"])
+        | none => []
+      let e6 := match s.v with
+        | some b => if x.of = b then [] else ["OF"]
+        | none => []
+      e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ e6
+
+def main (args : List String) : IO UInt32 := do
+  let path := args.headD "../gen/templates.txt"
+  let seeds := (args.drop 1).head?.bind String.toNat? |>.getD 50
+  let shard := (args.drop 2).head?.bind String.toNat? |>.getD 0
+  let nshards := (args.drop 3).head?.bind String.toNat? |>.getD 1
+  let lines := ((← IO.FS.lines path).filter (· ≠ "")).toList.zipIdx.filterMap fun (l, i) =>
+    if i % nshards = shard then some l else none
+  let mut tallies : Std.HashMap String Tally := {}
+  let mut bad := 0
+  for l in lines do
+    match parseLine l with
+    | none => IO.println s!"unparsed: {l}"; bad := bad + 1
+    | some (txt, op, bytes) =>
+      let name := (txt.splitOn " ").headD "?"
+      let mut t := tallies.getD name {}
+      t := { t with n := t.n + 1 }
+      if emit op ≠ bytes then
+        t := { t with byteBad := t.byteBad + 1 }
+        if t.ex.size < 6 then t := { t with ex := t.ex.push s!"BYTES {txt}: lean {emit op}" }
+      else
+        let code := patch op bytes
+        let mut errs : List String := []
+        for seed in List.range seeds do
+          let e := check1 op code seed
+          if !e.isEmpty then errs := e; break
+        if !errs.isEmpty then
+          let onlyVR := errs.all (·.startsWith "V16 ")
+          if onlyVR then t := { t with vrOnly := t.vrOnly + 1 }
+          else
+            t := { t with runBad := t.runBad + 1 }
+            if t.ex.size < 6 then t := { t with ex := t.ex.push s!"RUN {txt}: {errs.take 3}" }
+      tallies := tallies.insert name t
+  IO.println "op        templates  bytes-differ  wrong  VR-clobbered-only"
+  for (name, t) in tallies.toList.mergeSort (fun a b => a.1 ≤ b.1) do
+    IO.println s!"{name.pushn ' ' (10 - name.length)}{t.n}\t{t.byteBad}\t{t.runBad}\t{t.vrOnly}"
+  for (_, t) in tallies.toList.mergeSort (fun a b => a.1 ≤ b.1) do
+    for e in t.ex do IO.println s!"  {e}"
+  let total : Nat := tallies.fold (fun acc _ (t : Tally) => acc + t.byteBad) bad
+  return if total = 0 then 0 else 1

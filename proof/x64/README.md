@@ -11,8 +11,13 @@ own (FWL to x86-64) against a byte-level x86 model, using the same Lean toolchai
 reuses the model and the proof machinery, not the compiler: the translator stays in Lisp, and
 what is proved are the templates it emits (translation validation).
 
-Status: nothing built yet.  `docs/plan.md` is the plan; `docs/sources.md` lists what to read
-first and where it is.
+Status (2026-12-11): the MVM spec (`lean/Mvmproof/Spec.lean`), the general x64 model
+(`X64.lean`), the translator's slice emitter in Lean (`Emit.lean`, byte-identical to the real
+translator on all 70,168 enumerated templates), the template generator (`gen/templates.lisp`),
+the test (`lean/TmplTest.lean`) and the encoder/decoder lemmas (`Proofs/EncDec.lean`).  The
+test found four translator bugs, one of them reached by the real build:
+`docs/divergence.md`.  Next: the per-family theorems.  `docs/plan.md` is the plan;
+`docs/sources.md` lists what to read first.
 
 ## The claim (stage 1 of modus's `docs/formal-verification-plan.md`)
 

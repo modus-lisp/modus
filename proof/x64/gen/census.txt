@@ -1,0 +1,37 @@
+# Slice instructions the x64 CLI build translates (build-generic-cli, modus c1aa98b7, 2026-12-10)
+# opcode(hex) count
+10 299620
+11 446160
+12 148646
+13 148600
+14 8970
+20 1960
+21 3594
+22 118
+23 311
+24 309
+25 638
+28 2478
+29 23254
+2A 622
+2B 11273
+2C 102091
+2D 2092
+30 63329
+31 426
+33 197690
+34 78180
+40 195888
+41 133257
+42 168564
+43 16546
+44 17616
+45 3161
+46 476
+47 124851
+48 14193
+# Vd = Vb != Va (emit-alu-rrr overwrites Vb): opcode Vd Va Vb fn
+41 5 0 5 fn=("%FMT-TABULATE" NIL)
+41 10 7 10 fn=("%ADLER32-UPDATE" NIL)
+41 5 16 5 fn=("SSH-MAKE-PACKET" NIL)
+41 5 16 5 fn=("SSH-ENCRYPT-PACKET" NIL)

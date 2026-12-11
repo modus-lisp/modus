@@ -12387,8 +12387,8 @@
    ;; %U8-SET-UNCHECKED %UCAR %UCDR %VAL->WORD %WORD->VAL %WORD-AREF %WORD-ASET CHAR
    ;; CNTFRQ SAFETY-CHECK SCHAR WITH-SIMPLE-RESTART %EXP-D %F64-LOAD %F64-STORE
    ;; %TARGET-FPD-P %CO-SWITCH %CO-FORK %TIMEBASE-RAW %CYCLE-COUNTER %PPCMAC-BLIT
-   ;; %MARKER
-    128401437 164901478 125009599 279156048 288867729 462383973 343008121 79476218
+   ;; %MARKER %FP-ROUND-SWAP
+    186925675 128401437 164901478 125009599 279156048 288867729 462383973 343008121 79476218
     103993613 58414919 121414968 156403790 108856844 9852007 388138896 75164491
     504669726 209633815 344711121 338108280 324903310 33180769 375151373 62768255
     162246308 311697628 249365610 427097303 238433040 518776871 14780442 515927907
@@ -14069,6 +14069,9 @@
       ((= op-name #.(compute-name-hash "%CYCLE-COUNTER"))
        (emit-ir :trap #x0313) (emit-ir :mov dest +vreg-vr+))
       ((= op-name #.(compute-name-hash "CNTFRQ")) (compile-cntfrq dest))
+      ;; (%fp-round-swap mode): the rounding mode set, the previous one returned (TRAP #x0314)
+      ((= op-name #.(compute-name-hash "%FP-ROUND-SWAP"))
+       (compile-fp-round-swap (cadr form) env dest))
 
       ;; --- Wait For Interrupt ---
       ((= op-name 243189679) (compile-wfi dest))  ; WFI
@@ -18872,11 +18875,18 @@
    a bignum for X on every word of every block: 300x SBCL."
   (and init (consp init) (symbolp (car init))
        (%u64-trees-p)
-       (%u64-root-head-p (car (%u64-expand init)))
-       (%u64-need init env nil)
-       (%u64-tree-worth-p init env)
-       (not (%form-mentions-any-p (%bindings-before var bindings) init))
-       (notany (lambda (f) (%form-setqs-var-p var f 0)) body)))
+       ;; any failure in the analysis = not a u64 local (always safe)
+       (handler-case
+           ;; the expansion may be an atom: (expand-in-current-env (%m 1)) under a
+           ;; MACROLET of %M expands to 1 (ANSI LET.21)
+           (let ((x (%u64-expand init)))
+             (and (consp x) (%u64-root-head-p (car x))
+                  (%u64-need init env nil)
+                  (%u64-tree-worth-p init env)
+                  (not (%form-mentions-any-p (%bindings-before var bindings) init))
+                  (notany (lambda (f) (%form-setqs-var-p var f 0)) body)
+                  t))
+         (error () nil))))
 
 (defun %bindings-before (var bindings)
   "The names bound before VAR in BINDINGS."
@@ -33499,6 +33509,17 @@
    Uses TRAP #x0310; result is in VR (RAX)."
   (emit-ir :trap #x0310)
   (emit-ir :mov dest +vreg-vr+))
+
+(defun compile-fp-round-swap (mode-form env dest)
+  "Compile (%fp-round-swap mode): MODE (a fixnum 0..3, x86 MXCSR.RC order) in VR, TRAP
+   #x0314 sets the FP rounding mode and leaves the previous one in VR.  Only targets with
+   the FP ops (x86-64, aarch64, the interpreter) have the trap; elsewhere a call to ERROR."
+  (if (or (%runtime-fpd-p) (ct-has-fpd-p))
+      (progn
+        (compile-form mode-form env +vreg-vr+)
+        (emit-ir :trap #x0314)
+        (emit-ir :mov dest +vreg-vr+))
+      (compile-form '(error "no FP rounding-mode control on this target") env dest)))
 
 (defun compile-cntfrq (dest)
   "Compile (cntfrq) — ticks per second of the counter (rdtsc) reads, or 0 when

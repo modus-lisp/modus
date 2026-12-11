@@ -126,7 +126,7 @@
 
 (defpackage "SB-INT"
   (:use)
-  (:export "WITH-FLOAT-TRAPS-MASKED" "ENCAPSULATE" "UNENCAPSULATE" "ENCAPSULATED-P"
+  (:export "WITH-FLOAT-TRAPS-MASKED" "GET-FLOATING-POINT-MODES" "SET-FLOATING-POINT-MODES" "ENCAPSULATE" "UNENCAPSULATE" "ENCAPSULATED-P"
            "STRERROR"))
 
 ;;; OCTETS-TO-STRING / STRING-TO-OCTETS — SBCL's byte<->text conversions, for
@@ -772,6 +772,24 @@
 (defvar sb-ext:double-float-negative-infinity (%make-typed-float #xFFF00000 0 'double-float))
 (defvar sb-ext:single-float-positive-infinity (%make-typed-float #x7FF00000 0 'single-float))
 (defvar sb-ext:single-float-negative-infinity (%make-typed-float #xFFF00000 0 'single-float))
+
+;;; SBCL's FP mode plist, the part modus has: :ROUNDING-MODE (MXCSR.RC / FPCR.RMode,
+;;; %SET-FP-ROUNDING-MODE).  Traps are always masked here (see WITH-FLOAT-TRAPS-MASKED),
+;;; so :TRAPS reads () and setting it is ignored, as are the other keys.
+(defparameter *%sb-rounding-modes* '(:nearest :negative-infinity :positive-infinity :zero))
+
+(defun sb-int:get-floating-point-modes ()
+  (let ((m (%set-fp-rounding-mode 0)))
+    (%set-fp-rounding-mode m)
+    (list :traps nil :rounding-mode (nth m *%sb-rounding-modes*)
+          :current-exceptions nil :accrued-exceptions nil :fast-mode nil)))
+
+(defun sb-int:set-floating-point-modes (&key (rounding-mode nil rp) &allow-other-keys)
+  (when rp
+    (let ((m (position rounding-mode *%sb-rounding-modes*)))
+      (unless m (error "unknown rounding mode ~s" rounding-mode))
+      (%set-fp-rounding-mode m)))
+  (values))
 
 (defmacro sb-int:with-float-traps-masked ((&rest traps) &body body)
   "BODY.  modus runs with every IEEE exception masked (MXCSR is never unmasked), so an overflow

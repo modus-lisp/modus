@@ -4104,6 +4104,30 @@
                 ;; handing them a wild pointer half the time.  Tag it as a fixnum.
                 (a64-mrs buf +a64-x0+ +sysreg-cntvct-el0+)
                 (a64-lsl-imm buf +a64-x0+ +a64-x0+ 1))
+               ((= code #x0314)
+                ;; FP-ROUND-SWAP: X0 (VR) holds the new mode tagged, in x86 MXCSR.RC
+                ;; order (0 nearest, 1 -inf, 2 +inf, 3 zero); FPCR.RMode (bits 23:22) has
+                ;; the middle two the other way round (1 +inf, 2 -inf), so both directions
+                ;; swap the mode's two bits.  The previous mode comes back tagged in X0.
+                ;; x9..x13 are dead across MVM opcodes.
+                (a64-mrs buf +a64-x9+ #xDA20)                          ; mrs x9, fpcr
+                (a64-lsl-imm buf +a64-x10+ +a64-x9+ 40)                ; x10 = RMode (bits 23:22)
+                (a64-lsr-imm buf +a64-x10+ +a64-x10+ 62)
+                (a64-lsr-imm buf +a64-x11+ +a64-x10+ 1)                ; x11 = swap2(x10)
+                (a64-lsl-imm buf +a64-x12+ +a64-x10+ 63)
+                (a64-lsr-imm buf +a64-x12+ +a64-x12+ 62)
+                (a64-orr-reg buf +a64-x11+ +a64-x11+ +a64-x12+)
+                (a64-lsl-imm buf +a64-x10+ +a64-x0+ 61)                ; x10 = mode (untag, 2 bits)
+                (a64-lsr-imm buf +a64-x10+ +a64-x10+ 62)
+                (a64-lsr-imm buf +a64-x12+ +a64-x10+ 1)                ; x12 = swap2(x10)
+                (a64-lsl-imm buf +a64-x13+ +a64-x10+ 63)
+                (a64-lsr-imm buf +a64-x13+ +a64-x13+ 62)
+                (a64-orr-reg buf +a64-x12+ +a64-x12+ +a64-x13+)
+                (a64-movz buf +a64-x13+ #xC0 1)                        ; x13 = 3 << 22
+                (a64-emit buf (logior #x8A200000 (ash +a64-x13+ 16) (ash +a64-x9+ 5) +a64-x9+)) ; bic x9, x9, x13
+                (a64-emit buf (logior #xAA000000 (ash +a64-x12+ 16) (ash 22 10) (ash +a64-x9+ 5) +a64-x9+)) ; orr x9, x9, x12, lsl #22
+                (a64-msr-sysreg buf #xDA20 +a64-x9+)                   ; msr fpcr, x9
+                (a64-lsl-imm buf +a64-x0+ +a64-x11+ 1))                ; x0 = previous, tagged
                ((= code #x0311)
                 ;; CNTFRQ_EL0: counter ticks per second.  Same tagging rule.
                 ;; Firmware programs this register; it reads 0 if firmware did

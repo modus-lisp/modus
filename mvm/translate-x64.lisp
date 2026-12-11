@@ -2819,6 +2819,25 @@
               (emit-bytes buf #x48 #xD1 #xE0)
               (emit-bytes buf #x5A)            ; pop rdx
               (emit-bytes buf #x59))           ; pop rcx
+             ((= code #x0314)
+              ;; FP-ROUND-SWAP: RAX (VR) holds the new mode tagged (0..3 = MXCSR.RC);
+              ;; MXCSR.RC is set and the previous mode comes back tagged in RAX.  RCX
+              ;; (V5) is saved; the MXCSR image lives in a stack word.
+              (emit-bytes buf #x51)                              ; push rcx
+              (emit-bytes buf #x48 #x83 #xEC #x08)               ; sub rsp, 8
+              (emit-bytes buf #x0F #xAE #x1C #x24)               ; stmxcsr [rsp]
+              (emit-bytes buf #x8B #x0C #x24)                    ; mov ecx, [rsp]
+              (emit-bytes buf #xC1 #xE9 #x0D)                    ; shr ecx, 13
+              (emit-bytes buf #x83 #xE1 #x03)                    ; and ecx, 3
+              (emit-bytes buf #x81 #x24 #x24) (emit-u32 buf #xFFFF9FFF) ; and dword [rsp], ~RC
+              (emit-bytes buf #xD1 #xE8)                         ; shr eax, 1 (untag)
+              (emit-bytes buf #x83 #xE0 #x03)                    ; and eax, 3
+              (emit-bytes buf #xC1 #xE0 #x0D)                    ; shl eax, 13
+              (emit-bytes buf #x09 #x04 #x24)                    ; or [rsp], eax
+              (emit-bytes buf #x0F #xAE #x14 #x24)               ; ldmxcsr [rsp]
+              (emit-bytes buf #x48 #x83 #xC4 #x08)               ; add rsp, 8
+              (emit-bytes buf #x8D #x04 #x09)                    ; lea eax, [rcx+rcx] (tagged)
+              (emit-bytes buf #x59))                             ; pop rcx
              ((and (= code #x0311) *x64-linux-mode*)
               ;; CNTFRQ, hosted: x86 has no architectural "counter Hz" register
               ;; (CPUID leaf 0x15 is often 0, and always so under qemu), so the

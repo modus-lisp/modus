@@ -5644,3 +5644,13 @@
   "The high 64 bits of the product of A's and B's low 64 bits read as signed, mod 2^64."
   (flet ((s (x) (let ((x (ldb (byte 64 0) x))) (if (logbitp 63 x) (- x 18446744073709551616) x))))
     (ldb (byte 64 0) (ash (* (s a) (s b)) -64))))
+
+(defun %set-fp-rounding-mode (mode)
+  "Set the FP rounding mode for this thread -- 0 to nearest (even), 1 toward -infinity,
+   2 toward +infinity, 3 toward zero (x86's MXCSR.RC order, and RandomX's) -- and return
+   the one it replaces.  Every double and single operation the hardware does (the FP
+   trees, boxed arithmetic, SQRT) rounds so until it is set back.  x86-64 and aarch64
+   only (TRAP #x0314); elsewhere it signals."
+  (unless (and (integerp mode) (<= 0 mode 3))
+    (error 'type-error :datum mode :expected-type '(integer 0 3)))
+  (%fp-round-swap mode))

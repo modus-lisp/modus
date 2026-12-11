@@ -2166,6 +2166,11 @@
                 ;; trace, GC pause stats) silently measured nothing.
                 (setf (svref regs +vreg-vr+) (rdtsc))   ; a VALUE, not a word: no reg-set
                 (setf pc npc))
+               ((= code #x0314)
+                ;; FP-ROUND-SWAP: the interpreter's floats are this image's own native
+                ;; operations, so the native primitive sets their mode too
+                (setf (svref regs +vreg-vr+) (%set-fp-rounding-mode (svref regs +vreg-vr+)))
+                (setf pc npc))
                ((= code #x0311)
                 ;; CNTFRQ: the same counter's rate, from the port (0 where the
                 ;; platform cannot say -- x64's TSC -- which callers handle).

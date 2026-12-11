@@ -12174,6 +12174,7 @@
          (:fpreg (%emit-fpreg-box dest binding))
          (:fpdreg (%emit-fpreg-box dest binding))
          (:fpureg (%emit-fpreg-box dest binding))
+         (:fpuslot (%emit-fpreg-box dest binding))
          (:fpvreg (%emit-fpreg-box dest binding))
          (:stack
           ;; Load from stack slot: load [VFP - (slot+1)*8]
@@ -18863,6 +18864,20 @@
        (not (%form-mentions-any-p (%bindings-before var bindings) init))
        (notany (lambda (f) (%form-setqs-var-p var f 0)) body)))
 
+(defun %inferred-u64-local-p (var init bindings body env)
+  "T when an UNDECLARED LET variable VAR is provably an (UNSIGNED-BYTE 64) for its whole
+   scope: INIT is an exact u64 tree a general compile would cons for (a lane, a word
+   literal, modular arithmetic) and nothing in BODY assigns VAR.  Argon2's
+   (let ((x (logxor (aref mem i) (aref mem j)))) (setf (aref r i) x (aref z i) x)) boxed
+   a bignum for X on every word of every block: 300x SBCL."
+  (and init (consp init) (symbolp (car init))
+       (%u64-trees-p)
+       (%u64-root-head-p (car (%u64-expand init)))
+       (%u64-need init env nil)
+       (%u64-tree-worth-p init env)
+       (not (%form-mentions-any-p (%bindings-before var bindings) init))
+       (notany (lambda (f) (%form-setqs-var-p var f 0)) body)))
+
 (defun %bindings-before (var bindings)
   "The names bound before VAR in BINDINGS."
   (let ((acc nil))
@@ -18916,7 +18931,9 @@
                              (cond ((%inferred-single-local-p var (cadr b) others body env)
                                     :scalar)
                                    ((%inferred-vector-local-p var (cadr b) others body env)
-                                    :vector)))))))
+                                    :vector)
+                                   ((%inferred-u64-local-p var (cadr b) others body env)
+                                    :uscalar)))))))
           (when k (setf (aref kinds i) k) (setq any t)))
         (setq i (+ i 1)))
       (let ((ok (and any
@@ -19023,6 +19040,10 @@
     (:fpdreg (emit-ir :gc-check)
              (emit-ir :fpd-box dest (binding-reg binding)))
     (:fpureg (%emit-u64-box dest (binding-reg binding) 64))
+    (:fpuslot (let ((f (alloc-fp-reg)))
+                (emit-ir :fp-reload f (binding-stack-slot binding) 1)
+                (%emit-u64-box dest f 64)
+                (free-fp-reg)))
     (t (emit-ir :gc-check)
        (emit-ir :fp-box dest (binding-reg binding)))))
 
@@ -19096,14 +19117,16 @@
          ;; FP-register-resident float/vector locals (layer 2c)
          (fp-kinds (and (> n-bindings 0) (%let-fp-kinds bindings decl-body body env)))
          (fp-regs (make-array (max n-bindings 1) :initial-element nil))
+         (fp-homes (make-array (max n-bindings 1) :initial-element nil))
          (n-fp 0)
          ;; FP LOCALS ACROSS CALLS: a single spills to its own (unused) slot, a
          ;; double to two consecutive slots past the bindings
          (spill-p (and fp-kinds (%fp-spill-kinds-ok-p (coerce fp-kinds 'list))))
          ;; spill slots beyond the bindings': a double's two halves, a vector's four lanes
-         (n-extra (if spill-p (+ (* 2 (+ (count :dscalar fp-kinds) (count :uscalar fp-kinds)))
-                                 (* 4 (+ (count :vector fp-kinds) (count :ivector fp-kinds))))
-                      0))
+         (n-extra (+ (* 2 (count :uscalar fp-kinds))   ; a u64's two slots: its spill block or home
+                     (if spill-p (+ (* 2 (count :dscalar fp-kinds))
+                                    (* 4 (+ (count :vector fp-kinds) (count :ivector fp-kinds))))
+                         0)))
          (next-extra (+ (compile-env-stack-depth env) n-bindings))
          (*fp-spill-live* *fp-spill-live*))
     ;; Phase 1: Evaluate all values in original env, store to temp regs
@@ -19142,6 +19165,19 @@
               ;; expression inside (add-residual overflowed at five).
               ;; FP-resident local: the init lands unboxed in an FP vreg that
               ;; stays allocated for the whole body (freed at the end below).
+              ;; an (UNSIGNED-BYTE 64): in a register while the pool keeps room for its
+              ;; trees, else at home in its two frame slots (%U64-HOME-INIT)
+              ((and fp-kinds (eq (aref fp-kinds i) :uscalar))
+               (let ((home next-extra))
+                 (setq next-extra (+ next-extra 2))
+                 (if (%u64-register-room-p)
+                     (let ((f (alloc-fp-reg)))
+                       (%compile-init-into-fpreg val reserve-env f :uscalar)
+                       (setf (aref fp-regs i) f)
+                       (setq n-fp (+ n-fp 1))
+                       (when spill-p (push (list f 1 home) *fp-spill-live*)))
+                     (progn (%u64-home-init val reserve-env home)
+                            (setf (aref fp-homes i) home)))))
               ((and fp-kinds (aref fp-kinds i)
                     (< *fp-reg-counter* +fp-reg-max+))
                (let ((f (alloc-fp-reg)))
@@ -19151,7 +19187,7 @@
                  ;; live from here: a later init's call spills it too
                  (when spill-p
                    (case (aref fp-kinds i)
-                     ((:dscalar :uscalar) (push (list f 1 next-extra) *fp-spill-live*)
+                     (:dscalar (push (list f 1 next-extra) *fp-spill-live*)
                       (setq next-extra (+ next-extra 2)))
                      ;; a VECTOR's four lanes, each in a slot of its own (FP-SPILL kind 2): as a
                      ;; single (kind 0) only lane 0 came back, and mill's width-8 convolution was
@@ -19194,6 +19230,10 @@
                                                   :location (%fp-kind-location (aref fp-kinds i))
                                                   :reg (aref fp-regs i)
                                                   :dtype (%fp-kind-dtype (aref fp-kinds i))))
+                                   ((aref fp-homes i)
+                                    (make-binding :name var :location :fpuslot
+                                                  :stack-slot (aref fp-homes i)
+                                                  :dtype '(unsigned-byte 64)))
                                    (reg
                                     (make-binding :name var :location :reg :reg reg))
                                    (t
@@ -19276,9 +19316,10 @@
          ;; FP LOCALS ACROSS CALLS, as in compile-let
          (spill-p (and fp-kinds (%fp-spill-kinds-ok-p (coerce fp-kinds 'list))))
          ;; spill slots beyond the bindings': a double's two halves, a vector's four lanes
-         (n-extra (if spill-p (+ (* 2 (+ (count :dscalar fp-kinds) (count :uscalar fp-kinds)))
-                                 (* 4 (+ (count :vector fp-kinds) (count :ivector fp-kinds))))
-                      0))
+         (n-extra (+ (* 2 (count :uscalar fp-kinds))   ; a u64's two slots: its spill block or home
+                     (if spill-p (+ (* 2 (count :dscalar fp-kinds))
+                                    (* 4 (+ (count :vector fp-kinds) (count :ivector fp-kinds))))
+                         0)))
          (next-extra (+ (compile-env-stack-depth env) n-bindings))
          (*fp-spill-live* *fp-spill-live*)
          (new-env env)
@@ -19308,6 +19349,19 @@
               (val (if (consp binding) (cadr binding) nil))
               (slot (+ (compile-env-stack-depth env) i)))
           (cond
+            ;; an (UNSIGNED-BYTE 64) without a register: at home in two frame slots
+            ((and fp-kinds (eq (aref fp-kinds i) :uscalar) (not (%u64-register-room-p)))
+             (let ((home next-extra))
+               (setq next-extra (+ next-extra 2))
+               (%u64-home-init val new-env home)
+               (setq new-env
+                     (make-compile-env
+                      :bindings (cons (make-binding :name var :location :fpuslot
+                                                    :stack-slot home :dtype '(unsigned-byte 64))
+                                      (compile-env-bindings new-env))
+                      :stack-depth (+ (compile-env-stack-depth env) n-bindings n-extra)
+                      :parent (compile-env-parent new-env)
+                      :fn-names (compile-env-fn-names new-env)))))
             ;; FP/vector-resident binding
             ((and fp-kinds (aref fp-kinds i) (< *fp-reg-counter* +fp-reg-max+))
              (let* ((kind (aref fp-kinds i))
@@ -19315,9 +19369,12 @@
                     (dty (%fp-kind-dtype kind)))
                (%compile-init-into-fpreg val new-env f kind)
                (setq n-fp (+ n-fp 1))
-               (when spill-p
+               (when (eq kind :uscalar)          ; its two slots, used or not
+                 (when spill-p (push (list f 1 next-extra) *fp-spill-live*))
+                 (setq next-extra (+ next-extra 2)))
+               (when (and spill-p (not (eq kind :uscalar)))
                  (case kind
-                   ((:dscalar :uscalar) (push (list f 1 next-extra) *fp-spill-live*)
+                   (:dscalar (push (list f 1 next-extra) *fp-spill-live*)
                     (setq next-extra (+ next-extra 2)))
                    ((:vector :ivector) (push (list f 2 next-extra) *fp-spill-live*)   ; four lanes (LET's note)
                     (setq next-extra (+ next-extra 4)))
@@ -19329,7 +19386,7 @@
                                        :location (%fp-kind-location kind)
                                        :reg f :dtype dty)
                                       (compile-env-bindings new-env))
-                      :stack-depth (if spill-p
+                      :stack-depth (if (> n-extra 0)
                                        ;; the spill slots past the bindings are live
                                        ;; from here: a later init's nested LET must
                                        ;; allocate above all of them
@@ -19365,7 +19422,7 @@
                                          :location :stack
                                          :stack-slot slot))
                                     (compile-env-bindings new-env))
-                    :stack-depth (if spill-p
+                    :stack-depth (if (> n-extra 0)
                                      (+ (compile-env-stack-depth env) n-bindings n-extra)
                                      (+ (compile-env-stack-depth env) (+ i 1)))
                     :parent (compile-env-parent new-env)
@@ -19508,6 +19565,16 @@
   ;; directly; a non-tree value is boxed then unboxed; DEST (the setq
   ;; value) is boxed only when wanted.
   (let ((fb (env-lookup env var)))
+    ;; a u64 at home in its frame slots: the value in a scratch FP register, stored
+    (when (and fb (eq (binding-location fb) :fpuslot))
+      (let ((f (alloc-fp-reg)))
+        (%compile-u64-into-fpreg val env f)
+        (emit-ir :fp-spill f (binding-stack-slot fb) 1)
+        (if (and dest (not *setq-value-unused*))
+            (%emit-u64-box dest f 64)
+            (%fp-diag-bump 5))
+        (free-fp-reg))
+      (return-from compile-setq-1 nil))
     (when (and fb (member (binding-location fb) '(:fpreg :fpdreg :fpvreg :fpureg)))
       (let ((kind (case (binding-location fb)
                     (:fpvreg :vector) (:fpdreg :dscalar) (:fpureg :uscalar) (t :scalar))))
@@ -21020,7 +21087,7 @@
                       (loop for var in captured-vars
                             for b = (env-lookup env var)
                             when (and b (binding-dtype b)
-                                      (member (binding-location b) '(:reg :stack :fpreg :fpdreg :fpvreg :fpureg)))
+                                      (member (binding-location b) '(:reg :stack :fpreg :fpdreg :fpvreg :fpureg :fpuslot)))
                               collect (list 'type (binding-dtype b) var))))
                ;; Wrap body in let* that loads captured values
                (wrapped-body `((let* ,all-bindings
@@ -34274,12 +34341,38 @@
     ((and (consp ty) (symbolp (car ty))
           (member (symbol-name (car ty)) '("DOUBLE-FLOAT" "SINGLE-FLOAT") :test #'string=))
      (car ty))
-    ((and (symbolp ty) ty (fboundp (quote %expand-deftype)))
-     (handler-case
-         (let ((x (funcall (quote %expand-deftype) ty)))
-           (if (consp x) x ty))
-       (error () ty)))
+    ((fboundp (quote %expand-deftype))
+     (%resolve-array-element-type (%resolve-deftype-chain ty)))
     (t ty)))
+
+(defun %user-type-head-p (x)
+  "X (a type specifier's head or name) may be a user DEFTYPE: a symbol not of COMMON-LISP."
+  (and x (symbolp x)
+       (let ((p (symbol-package x)))
+         (and p (not (string= (package-name p) "COMMON-LISP"))))))
+
+(defun %resolve-deftype-chain (ty)
+  "TY expanded while its head names a user DEFTYPE (quarry's (OCTETS 128) is
+   (SIMPLE-ARRAY U8 (128))), at most eight steps; TY itself when it names none."
+  (let ((x ty))
+    (dotimes (i 8 x)
+      (let ((head (if (consp x) (car x) x)))
+        (unless (%user-type-head-p head) (return x))
+        (let ((e (handler-case (funcall (quote %expand-deftype) x) (error () nil))))
+          (if (and e (not (equal e x))) (setq x e) (return x)))))))
+
+(defun %resolve-array-element-type (ty)
+  "An array type whose ELEMENT type names a user DEFTYPE, with that element expanded:
+   (SIMPLE-ARRAY U8 (*)), U8 = (UNSIGNED-BYTE 8), is the packed byte vector it is.  The
+   fast-path predicates compare the element spelling, so the unexpanded U8 matched none
+   of them and quarry's octet vectors were read as words."
+  (if (and (consp ty) (symbolp (car ty))
+           (member (symbol-name (car ty)) '("SIMPLE-ARRAY" "ARRAY") :test #'string=)
+           (consp (cdr ty))
+           (%user-type-head-p (if (consp (cadr ty)) (car (cadr ty)) (cadr ty))))
+      (let ((et (%resolve-deftype-chain (cadr ty))))
+        (if (equal et (cadr ty)) ty (list* (car ty) et (cddr ty))))
+      ty))
 
 (defun %double-constant-p (sym)
   "At a RUNTIME compile, SYM names a DEFCONSTANT whose value is a double: it
@@ -35729,7 +35822,7 @@
     ((symbolp form)
      (and form (not (eq form t))
           (let ((b (env-lookup env form)))
-            (cond ((and b (eq (binding-location b) :fpureg)) 64)
+            (cond ((and b (member (binding-location b) '(:fpureg :fpuslot))) 64)
                   ((and (not b) (%const-int-value form))
                    (%u64-exact-bits (%const-int-value form) env (+ depth 1)))
                   ((eq (%u64-leaf-class form env) :exact)
@@ -35805,7 +35898,7 @@
     ((integerp form) (and (or mod (%u64-mask-literal-p form)) 1))
     ((symbolp form)
      (cond ((or (null form) (eq form t)) nil)
-           ((let ((b (env-lookup env form))) (and b (eq (binding-location b) :fpureg))) 1)
+           ((let ((b (env-lookup env form))) (and b (member (binding-location b) '(:fpureg :fpuslot)))) 1)
            ((and (not (env-lookup env form)) (%const-int-value form))
             (%u64-need (%const-int-value form) env mod (+ depth 1)))
            (t (%u64-gpr-leaf-need form env mod depth))))
@@ -35839,7 +35932,7 @@
         ((symbolp form)
          (and form
               (let ((b (env-lookup env form)))
-                (or (and b (eq (binding-location b) :fpureg))
+                (or (and b (member (binding-location b) '(:fpureg :fpuslot)))
                     (and (eq (%u64-type-class (%var-dtype form env)) :exact)
                          (not (%expr-width form env)))))))
         ((not (and (consp form) (symbolp (car form)))) nil)
@@ -35925,6 +36018,21 @@
         (emit-ir-label done)
         (free-temp-reg))))
 
+(defconstant +u64-tree-reserve+ 5
+  "FP registers an (UNSIGNED-BYTE 64) local leaves free for the trees over it: past
+   +FP-REG-MAX+ less these, a u64 local lives at home in two frame slots instead.")
+
+(defun %u64-register-room-p ()
+  (< *fp-reg-counter* (- +fp-reg-max+ +u64-tree-reserve+)))
+
+(defun %u64-home-init (val env home)
+  "VAL, the init of a u64 local without a register, stored at HOME (two frame slots, the
+   tagged halves FP-SPILL kind 1 leaves) by way of a scratch FP register."
+  (let ((f (alloc-fp-reg)))
+    (%compile-u64-into-fpreg val env f)
+    (emit-ir :fp-spill f home 1)
+    (free-fp-reg)))
+
 (defun %compile-u64-into-fpreg (val env f)
   "Land VAL, the init or new value of an FP-resident (UNSIGNED-BYTE 64) local, in FP
    register F: an exact tree that fits directly, anything else as a general value
@@ -36007,6 +36115,8 @@
      (let ((b (env-lookup env form)))
        (cond ((and b (eq (binding-location b) :fpureg))
               (unless (= (binding-reg b) fd) (emit-ir :fp-mov fd (binding-reg b))))
+             ((and b (eq (binding-location b) :fpuslot))
+              (emit-ir :fp-reload fd (binding-stack-slot b) 1))
              ((and (not b) (%const-int-value form)) (%u64-emit-li fd (%const-int-value form)))
              (t (%compile-u64-gpr-leaf form env fd)))))
     ((not (and (%u64-op-head-p (car form)) (%u64-op-need form env mod 0)))

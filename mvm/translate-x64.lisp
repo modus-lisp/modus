@@ -2052,6 +2052,15 @@
     (when (/= rex 0) (emit-bytes buf (logior #x40 rex))))
   (emit-bytes buf #x0F op (logior #xC0 (ash (logand reg 7) 3) (logand rm 7))))
 
+(defun x64-sse-rbp (buf prefix op reg disp)
+  "Emit [PREFIX] [REX] 0F OP with ModRM [rbp+disp32]: an FP register (0..15, REX.R for
+   8..15) to or from a frame slot."
+  (when prefix (emit-bytes buf prefix))
+  (when (>= reg 8) (emit-bytes buf #x44))
+  (emit-bytes buf #x0F op (logior #x80 (ash (logand reg 7) 3) 5))
+  (let ((d (ldb (byte 32 0) disp)))
+    (emit-bytes buf (ldb (byte 8 0) d) (ldb (byte 8 8) d) (ldb (byte 8 16) d) (ldb (byte 8 24) d))))
+
 (defun x64-sse-rax7 (buf prefix op reg)
   "Emit [PREFIX] [REX] 0F OP with ModRM [rax+7], disp8: the FP lane loads and
    stores.  REG is an xmm number 0..15; REX.R carries its high bit.  Hand-built
@@ -5339,44 +5348,40 @@
         ((op= +op-fp-spill+)
          (let ((fs (x64-fpp (first operands))) (slot (second operands)) (kind (third operands)))
            (flet ((off (n) (+ +frame-slot-base+ (* (+ slot n) -8))))
-             ;; RAX is VR (the call's result after a reload, maybe a live value before):
-             ;; both forms keep it, working in R13 and a pushed RAX
-             (emit-push buf 'rax)
-             (emit-push buf 'r13)
              (case kind
-               (0 (x64-sse-rr buf #x66 nil #x7E fs 13)                 ; movd r13d, xmmS
-                  (emit-shl-reg-imm buf 'r13 1)
-                  (emit-mov-mem-reg buf 'rbp 'r13 (off 0)))
-               (1 (x64-sse-rr buf #x66 t #x7E fs 13)                   ; movq r13, xmmS
-                  (emit-mov-reg-reg buf 'rax 'r13)
-                  (emit-shr-reg-imm buf 'rax 32)
-                  (emit-shl-reg-imm buf 'rax 1)
-                  (emit-mov-mem-reg buf 'rbp 'rax (off 0))
-                  (emit-shl-reg-imm buf 'r13 32)
-                  (emit-shr-reg-imm buf 'r13 31)
-                  (emit-mov-mem-reg buf 'rbp 'r13 (off 1)))
-               (t (error "x86-64 FP-SPILL kind ~a" kind)))
-             (emit-pop buf 'r13)
-             (emit-pop buf 'rax))))
+               (0 ;; RAX is VR (live across the spill): kept, the work done in R13
+                (emit-push buf 'r13)
+                (x64-sse-rr buf #x66 nil #x7E fs 13)                   ; movd r13d, xmmS
+                (emit-shl-reg-imm buf 'r13 1)
+                (emit-mov-mem-reg buf 'rbp 'r13 (off 0))
+                (emit-pop buf 'r13))
+               ;; kind 1: the word's tagged halves, all in SSE (XMM0 is scratch): hi<<1 in
+               ;; SLOT, lo<<1 in SLOT+1 -- a u64 local at home in its slots pays this per store
+               (1 (x64-sse-rr buf nil nil #x28 0 fs)                   ; movaps xmm0, xmmS
+                  (x64-sse-rr buf #x66 nil #x73 2 0) (emit-bytes buf 32) ; psrlq xmm0, 32
+                  (x64-sse-rr buf #x66 nil #x73 6 0) (emit-bytes buf 1)  ; psllq xmm0, 1
+                  (x64-sse-rbp buf #x66 #xD6 0 (off 0))                ; movq [slot], xmm0
+                  (x64-sse-rr buf nil nil #x28 0 fs)                   ; movaps xmm0, xmmS
+                  (x64-sse-rr buf #x66 nil #x73 6 0) (emit-bytes buf 32) ; psllq xmm0, 32
+                  (x64-sse-rr buf #x66 nil #x73 2 0) (emit-bytes buf 31) ; psrlq xmm0, 31
+                  (x64-sse-rbp buf #x66 #xD6 0 (off 1)))               ; movq [slot+1], xmm0
+               (t (error "x86-64 FP-SPILL kind ~a" kind))))))
         ((op= +op-fp-reload+)
          (let ((fd (x64-fpp (first operands))) (slot (second operands)) (kind (third operands)))
            (flet ((off (n) (+ +frame-slot-base+ (* (+ slot n) -8))))
-             (emit-push buf 'rax)
-             (emit-push buf 'r13)
              (case kind
-               (0 (emit-mov-reg-mem buf 'r13 'rbp (off 0))
+               (0 (emit-push buf 'r13)
+                  (emit-mov-reg-mem buf 'r13 'rbp (off 0))
                   (emit-shr-reg-imm buf 'r13 1)
-                  (x64-sse-rr buf #x66 nil #x6E fd 13))                ; movd xmmD, r13d
-               (1 (emit-mov-reg-mem buf 'rax 'rbp (off 0))
-                  (emit-shr-reg-imm buf 'rax 1)
-                  (emit-shl-reg-imm buf 'rax 32)
-                  (emit-mov-reg-mem buf 'r13 'rbp (off 1))
-                  (emit-shr-reg-imm buf 'r13 1)
-                  (emit-bytes buf #x4C #x09 #xE8)                       ; or rax, r13
-                  (x64-sse-rr buf #x66 t #x6E fd 0))                   ; movq xmmD, rax
-               (t (error "x86-64 FP-RELOAD kind ~a" kind)))
-             (emit-pop buf 'r13)
-             (emit-pop buf 'rax))))
+                  (x64-sse-rr buf #x66 nil #x6E fd 13)                 ; movd xmmD, r13d
+                  (emit-pop buf 'r13))
+               (1 (x64-sse-rbp buf #xF3 #x7E 0 (off 0))                ; movq xmm0, [slot]
+                  (x64-sse-rr buf #x66 nil #x73 2 0) (emit-bytes buf 1)  ; psrlq xmm0, 1
+                  (x64-sse-rr buf #x66 nil #x73 6 0) (emit-bytes buf 32) ; psllq xmm0, 32
+                  (x64-sse-rbp buf #xF3 #x7E fd (off 1))               ; movq xmmD, [slot+1]
+                  (x64-sse-rr buf #x66 nil #x73 2 fd) (emit-bytes buf 1) ; psrlq xmmD, 1
+                  (x64-sse-rr buf #x66 nil #xEB fd 0))                 ; por xmmD, xmm0
+               (t (error "x86-64 FP-RELOAD kind ~a" kind))))))
         ((op= +op-u64-li+)
          (let ((fd (x64-fpp (first operands))))
            (emit-mov-reg-imm buf 'rax (logior (ash (logand (second operands) #xFFFFFFFF) 32)

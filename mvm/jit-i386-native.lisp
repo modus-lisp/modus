@@ -502,17 +502,29 @@
   "What NM is until it is first called: a stub that translates NM's module
    (all of NAMES), then forwards -- to NM's native code, or to ORIG, the
    interpreter trampoline, put back when the module will not translate.  A
-   caller that kept the stub object goes on through it."
+   caller that kept the stub object goes on through it.
+
+   Only while the stub is still NM's definition.  A stub first called after NM
+   was redefined -- by another DEFUN, by (SETF FDEFINITION), or by a DEFMETHOD
+   that made NM generic and adopted this object as its default method -- is the
+   OLD definition, and runs ORIG: translating then would build NM's new module
+   and forward to NM's new definition.  The adopted case looped: the generic
+   function called its default method, the stub, which called the generic
+   function (seal's CLOSE methods over the Gray CLOSE wrapper; a segfault at
+   the first CLOSE of a file once seal was loaded)."
   (let ((box (list nil)) (self (list nil)))
     (setf (car self)
           (lambda (&rest args)
             (unless (car box)
-              (%n386-on-defun names)
-              (let ((now (%n386-current-fn nm)))
-                (if (or (null now) (eq now (car self)))
-                    (progn (%n386-install nm orig) (%n386-refresh (list nm))
-                           (setf (car box) orig))
-                    (setf (car box) now))))
+              (if (not (eq (%n386-current-fn nm) (car self)))
+                  (setf (car box) orig)
+                  (progn
+                    (%n386-on-defun names)
+                    (let ((now (%n386-current-fn nm)))
+                      (if (or (null now) (eq now (car self)))
+                          (progn (%n386-install nm orig) (%n386-refresh (list nm))
+                                 (setf (car box) orig))
+                          (setf (car box) now))))))
             (apply (car box) args)))
     (car self)))
 

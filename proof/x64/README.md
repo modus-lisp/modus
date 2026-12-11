@@ -20,8 +20,11 @@ test found four translator bugs, one of them reached by the real build:
 (`Proofs/Seg.lean`), memory and spill-slot lemmas (`Mem.lean`, `Rep.lean`), and the first
 family, `mov` and `li` (`Proofs/Move.lean`), for every operand pattern: the template ends in a
 state that represents `step s op`, with VR clobbered only when the destination is spilled,
-the flags kept, and RSP, RBP, R13 and memory outside the spill slots unchanged.  Next: the ALU
-family.  `docs/plan.md` is the plan;
+the flags kept, and RSP, RBP, R13 and memory outside the spill slots unchanged.  The ALU
+family (`add sub adds subs band bor bxor`, `Proofs/Alu.lean`) is proved in the same form
+(`Impl`: against `step`, given two free words below RSP), under one precondition that is
+exactly the aliasing bug: not (Vb lives in Vd's working register and Va ≠ Vb).  Next: shifts,
+neg, cmp/test, the immediate compares, branches.  `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 
 ## The claim (stage 1 of modus's `docs/formal-verification-plan.md`)

@@ -6,3 +6,4 @@ import Mvmproof.Proofs.Mem
 import Mvmproof.Proofs.Seg
 import Mvmproof.Proofs.Rep
 import Mvmproof.Proofs.Move
+import Mvmproof.Proofs.Alu

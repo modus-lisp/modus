@@ -3339,13 +3339,18 @@
           ;; caught it, but only after an outer HANDLER-BIND had seen it: under
           ;; rt's ERROR handler LOOP's duplicated-variable PROGRAM-ERROR never
           ;; arrived (LOOP.4.7/4.8, LOOP.5.ERROR.3/4).
+          ;; The words come from %VAL->WORD (the register: exact on the 64-bit
+          ;; ports, the only ones with a code map), not %GC-WORD-OF through the
+          ;; window's scratch word +#x50A0.  That word is the hosted window's; on
+          ;; bare x64 the main thread's window is one page and #x100050A0 is a
+          ;; HEAP address, so the store overwrote whatever object lived there
+          ;; with FN.
           (when (consp *jit-code-map*)
-          (let* ((scratch (+ (%tls-self-base) (%conv-addr #x100050A0)))
-                 (w (%gc-word-of fn scratch))
+          (let* ((w (%val->word fn))
                  (code (if (= (logand w 15) 3)
                            (- w 3)
                            (and (functionp head)
-                                (let ((c (%gc-word-of head scratch)))
+                                (let ((c (%val->word head)))
                                   (and (= (logand c 15) 3) (- c 3)))))))
             (when (and code (consp *jit-code-map*))
               (let ((e (find-if (lambda (e) (and (<= (first e) code) (< code (second e))))

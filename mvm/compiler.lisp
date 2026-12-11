@@ -12914,7 +12914,7 @@
       ((= op-name 374453720)  ; %NAMED-LOOP
        (compile-block (cadr form) (cddr form) env dest))
       ((= op-name 232767877)   (compile-return (cadr form) env dest))  ; RETURN
-      ((= op-name 372279278)    (compile-block (cadr form) (cddr form) env dest))  ; BLOCK
+      ((= op-name 372279278)    (compile-block (cadr form) (cddr form) env dest (eq form *unused-value-form*)))  ; BLOCK
       ((= op-name 495377437)  (compile-tagbody (cdr form) env dest))  ; TAGBODY
       ((= op-name 502453647)       (compile-go (cadr form) env dest))  ; GO
       ((= op-name 214205130)  (compile-dotimes (cadr form) (cddr form) env dest))  ; DOTIMES
@@ -13377,8 +13377,13 @@
             ;; run the cleanup of every unwind-protect this RETURN-FROM
             ;; jumps OUT of (innermost first, CLHS 5.2), preserving the
             ;; value across those cleanups, then branch to the block exit.
-            (%compile-lexical-exit (caddr form) (caddr entry)
-                                   (or (cadddr entry) 0) (cadr entry) env))
+            (if (and (nth 4 entry) (consp (caddr form))
+                     (not (%uwp-pending-above (or (cadddr entry) 0))))
+                (let ((*unused-value-form* (caddr form)))
+                  (%compile-lexical-exit (caddr form) (caddr entry)
+                                         (or (cadddr entry) 0) (cadr entry) env))
+                (%compile-lexical-exit (caddr form) (caddr entry)
+                                       (or (cadddr entry) 0) (cadr entry) env)))
            ;; Cross-unit: BLOCK lives in an enclosing function/lambda.
            ((assoc (%block-name-hash bname) *nonlocal-blocks* :test #'=)
             (let ((tag-val (cadr (assoc (%block-name-hash bname)
@@ -18584,7 +18589,10 @@
                    (setf (binding-dtype bb) 'single-float)))
                 ((%inferred-vector-local-p var init (if sequential nil bindings) (strip-declares body) env)
                  (let ((bb (car (compile-env-bindings new))))
-                   (setf (binding-dtype bb) (%fp-kind-dtype :vector))))))))
+                   (setf (binding-dtype bb) (%fp-kind-dtype :vector))))
+                ((%inferred-double-local-p var init (if sequential nil bindings) (strip-declares body) env)
+                 (let ((bb (car (compile-env-bindings new))))
+                   (setf (binding-dtype bb) 'double-float)))))))
     (%apply-declared-types new body)
     new))
 
@@ -18874,6 +18882,21 @@
        (not (%form-mentions-any-p (%bindings-before var bindings) init))
        (notany (lambda (f) (%form-setqs-var-p var f 0)) body)))
 
+(defun %inferred-double-local-p (var init bindings body env)
+  "T when an UNDECLARED LET variable VAR is provably a double-float for its whole scope: INIT
+   is a call-free double tree (a lane of a declared double vector, arithmetic of those) and
+   nothing in BODY assigns VAR.  ROTATEF of two double lanes -- quarry's FSWAP -- boxed both
+   values in its temporaries."
+  (and init (consp init) (symbolp (car init))
+       *mvm-eval-runtime-p* (or (%runtime-fpd-p) (ct-has-fpd-p))
+       (handler-case
+           (and (%expr-double-float-p init env)
+                (%fpd-pure-need init env)
+                (not (%form-mentions-any-p (%bindings-before var bindings) init))
+                (notany (lambda (f) (%form-setqs-var-p var f 0)) body)
+                t)
+         (error () nil))))
+
 (defun %inferred-u64-local-p (var init bindings body env)
   "T when an UNDECLARED LET variable VAR is provably an (UNSIGNED-BYTE 64) for its whole
    scope: INIT is an exact u64 tree a general compile would cons for (a lane, a word
@@ -18952,7 +18975,9 @@
                                    ((%inferred-vector-local-p var (cadr b) others body env)
                                     :vector)
                                    ((%inferred-u64-local-p var (cadr b) others body env)
-                                    :uscalar)))))))
+                                    :uscalar)
+                                   ((%inferred-double-local-p var (cadr b) others body env)
+                                    :dscalar)))))))
           (when k (setf (aref kinds i) k) (setq any t)))
         (setq i (+ i 1)))
       (let ((ok (and any
@@ -24849,7 +24874,7 @@
               (setq cur (cdr cur)))))
     found))
 
-(defun compile-block (name body env dest)
+(defun compile-block (name body env dest &optional unused)
   "Compile (block name forms...).  Stores (NAME LABEL DEST) in
    *block-labels* so RETURN-FROM compiled deep inside the block body can
    write its value into the block's own dest before branching to exit.
@@ -24916,8 +24941,11 @@
         ;; frame) before the :br — the entry's 4th element is consumed by
         ;; the RETURN-FROM lexical branch / compile-return.
         (let* ((exit-label (%note-label-depth (make-compiler-label)))
+               ;; 5th: the BLOCK's value is discarded, so a RETURN-FROM's value is too
+               ;; (CASE's bisection exits its arms by RETURN-FROM: quarry's discarded
+               ;; (setf (aref r d) ...) arms boxed a bignum an op for nothing)
                (*block-labels* (cons (list name exit-label dest
-                                           (%uwp-current-seq))
+                                           (%uwp-current-seq) unused)
                                      *block-labels*)))
           (compile-progn body env dest)
           (emit-ir-label exit-label)))))
@@ -36147,9 +36175,17 @@
         ((and (name-eq (car form) "LDB") (consp (cadr form)) (integerp (cadr (cadr form))))
          (min 64 (cadr (cadr form))))
         ((name-eq (car form) "LOGAND")
+         ;; the narrowest operand bounds an AND (every operand is a u64 in the tree)
          (let ((b 64))
            (dolist (a (cdr form) b)
-             (when (%u64-mask-literal-p a) (setq b (min b (integer-length a)))))))
+             (setq b (min b (if (%u64-mask-literal-p a) (integer-length a) (%u64-bits a env)))))))
+        ((or (name-eq (car form) "LOGXOR") (name-eq (car form) "LOGIOR"))
+         ;; quarry's %S32 (logxor (the (unsigned-byte 32) x) #x80000000) boxed with a bignum arm
+         (let ((b 0))
+           (dolist (a (cdr form) b)
+             (setq b (max b (if (%u64-mask-literal-p a) (integer-length a) (%u64-bits a env)))))))
+        ((and (name-eq (car form) "THE") (consp (cdr form)) (consp (cddr form)))
+         (min (or (%u64-type-bits (cadr form)) 64) (%u64-bits (caddr form) env)))
         ((and (name-eq (car form) "ASH") (consp (cddr form)) (integerp (caddr form)) (< (caddr form) 0))
          (if (%u64-mulhi-parts form)
              (max 0 (- 128 (- (caddr form))))

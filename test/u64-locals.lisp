@@ -125,3 +125,14 @@
   (print (rxops sp r fl))
   (print (mvs 123456 7890 4000000000 99)))
 (terpri)
+
+;;; an int->double conversion of a product in a loop (copy propagation made the x64 MUL's
+;;; destination its own operands: (* i i) came out i^2 untagged, half its value), and an
+;;; undeclared LET of a double tree (ROTATEF of double lanes)
+(defun sqv (n v)
+  (declare (type (integer 0 1000) n) (type (simple-array double-float (*)) v))
+  (dotimes (i n) (let ((x (/ (float (* i i) 1d0) 7d0))) (declare (double-float x)) (setf (aref v i) x)))
+  (rotatef (aref v 0) (aref v 3))
+  (coerce v 'list))
+(print (sqv 5 (make-array 5 :element-type 'double-float)))
+(terpri)

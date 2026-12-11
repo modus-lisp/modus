@@ -3787,19 +3787,23 @@
                 (va (second operands))
                 (vb (third operands))
                 (d (dest-phys-or-scratch vd)))
-           ;; Load Va into d and untag.
-           (emit-load-vreg buf va d)
-           (emit-sar-reg-imm buf d 1)
-           ;; IMUL d, Vb (tagged) → tagged result directly.
+           ;; Load Va into d and untag; IMUL d, Vb (tagged) → tagged result directly.
+           ;; Vb sharing d's register (copy propagation turns (mov v5 v4) (mul v4 v4 v5)
+           ;; into (mul v4 v4 v4)) is read into a scratch BEFORE d is written: loading Va
+           ;; first untagged Vb too, and (* i i) came out i^2 raw -- half its value.
            (let ((pb (vreg-phys vb)))
-             (if pb
-                 (emit-imul-reg-reg buf d pb)
+             (if (and pb (not (eq pb d)))
                  (progn
-                   (let ((tmp (if (eq d 'rax) 'r13 'rax)))
-                     (emit-push buf tmp)
-                     (emit-load-vreg buf vb tmp)
-                     (emit-imul-reg-reg buf d tmp)
-                     (emit-pop buf tmp)))))
+                   (emit-load-vreg buf va d)
+                   (emit-sar-reg-imm buf d 1)
+                   (emit-imul-reg-reg buf d pb))
+                 (let ((tmp (if (or (eq d 'rax) (eq (vreg-phys va) 'rax)) 'r13 'rax)))
+                   (emit-push buf tmp)
+                   (emit-load-vreg buf vb tmp)
+                   (emit-load-vreg buf va d)
+                   (emit-sar-reg-imm buf d 1)
+                   (emit-imul-reg-reg buf d tmp)
+                   (emit-pop buf tmp))))
            (maybe-store-scratch buf vd)))
 
         ((op= +op-mul-checked+)

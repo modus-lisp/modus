@@ -1116,20 +1116,24 @@
     ;; FIX: ssh-receive-packet returns NIL on timeout; (zerop NIL) does NOT
     ;; catch it, so (car NIL) faults.  Each wait is SSH-AWAIT-PACKET: a single
     ;; 50000-try poll was ~15 ms on native x86-64, shorter than a round trip.
+    ;; A packet is (PAYLOAD . LENGTH) or NIL, never a number: NULL is the whole
+    ;; test.  (ZEROP of the cons was false while image code was lenient; since
+    ;; image code type-checks as run-time code does, it signals, and every bare
+    ;; SSH server died at the client's KEXINIT.)
     (let ((cli-kex (ssh-await-packet ssh)))
-      (when (or (null cli-kex) (zerop cli-kex)) (return ()))
+      (when (null cli-kex) (return ()))
       (let ((cli-kex-payload (car cli-kex)))
         (when (not (eq (aref cli-kex-payload 0) 20)) (return ()))
         (ssh-mem-store (+ cb #x1F00) cli-kex-payload (cdr cli-kex))
         (setf (mem-ref (+ ssh #x20) :u32) (cdr cli-kex))
         (let ((kex-init (ssh-await-packet ssh)))
-          (when (or (null kex-init) (zerop kex-init)) (return ()))
+          (when (null kex-init) (return ()))
           (let ((kex-payload (car kex-init)))
             (when (not (eq (aref kex-payload 0) 30)) (return ()))
             (ssh-handle-kex ssh kex-payload (cdr kex-init))
             (ssh-send-newkeys ssh)
             (let ((nk (ssh-await-packet ssh)))
-              (when (or (null nk) (zerop nk)) (return ()))
+              (when (null nk) (return ()))
               (when (not (eq (aref (car nk) 0) 21)) (return ()))
               (ssh-derive-keys ssh)
               (ssh-message-loop ssh))))))))

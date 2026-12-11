@@ -832,6 +832,116 @@
       (b #xFC #xF3 #xA4)                                   ; cld ; rep movsb
       (b #x59 #x5F #x5E))))                                ; pop rcx, rdi, rsi
 
+(defun emit-uefi-dyn-heap-layout (buf)
+  "Right after ExitBootServices (the map in R15, its size and descriptor size at RSP+48 / +64):
+   the heap sized to the machine (boot-x64 *X64-DYN-HEAP*).  R = *X64-DYN-HEAP-BASE*; while a
+   descriptor of a free type -- conventional (7), loader code (1), boot-services code and data
+   (3, 4) -- holds R, R = its end; R at most *X64-DYN-HEAP-CAP*.  The heap's end E leaves a
+   thirty-second of the run for the collector's metadata (which needs ~1/59 of the data), the
+   geometry is boot-linux-x64 X64-HEAP-LAYOUT's, and the block at *X64-DYN-LAYOUT-AT* gets it --
+   or the fixed layout's (X64-STATIC-LAYOUT) when the run is under 64 MB, its semispaces would
+   be no bigger than the fixed ones, or its metadata would not fit.  Registers are preserved."
+  (let ((blk *x64-dyn-layout-at*) (hb *x64-dyn-heap-base*) (fixups nil) (marks nil))
+    (labels ((b (&rest xs) (dolist (x xs) (mvm-emit-byte buf x)))
+             (here (name) (push (cons name (mvm-buffer-position buf)) marks))
+             (jcc (op name)                     ; 0F op rel32; op NIL: E9 jmp rel32
+               (if op (b #x0F op) (b #xE9))
+               (push (cons name (mvm-buffer-position buf)) fixups)
+               (mvm-emit-u32 buf 0))
+             (st (rex modrm off)                ; mov [blk+off], reg
+               (b rex #x89 modrm #x25) (mvm-emit-u32 buf (+ blk off)))
+             (imm64 (rex op v)
+               (b rex op) (mvm-emit-u32 buf (ldb (byte 32 0) v)) (mvm-emit-u32 buf (ldb (byte 32 32) v))))
+      (b #x50 #x53 #x51 #x52 #x56 #x57 #x41 #x50 #x41 #x51 #x41 #x52 #x41 #x53) ; 10 pushes
+      (b #x4C #x8B #x84 #x24) (mvm-emit-u32 buf (+ 80 48))        ; mov r8, [rsp+128]: map bytes
+      (b #x4C #x8B #x8C #x24) (mvm-emit-u32 buf (+ 80 64))        ; mov r9, [rsp+144]: desc size
+      (b #x4D #x85 #xC9) (jcc #x84 :fixed)                        ; test r9, r9 ; jz fixed
+      (imm64 #x49 #xBA hb)                                        ; mov r10, base: R
+      (here :outer)
+      (b #x45 #x31 #xDB)                                          ; xor r11d, r11d: changed
+      (b #x4C #x89 #xFE)                                          ; mov rsi, r15
+      (b #x4B #x8D #x14 #x07)                                     ; lea rdx, [r15+r8]
+      (here :inner)
+      (b #x48 #x39 #xD6) (jcc #x83 :inner-done)                   ; cmp rsi, rdx ; jae
+      (b #x8B #x06)                                               ; mov eax, [rsi]: Type
+      (dolist (ty '(7 1 3 4))
+        (b #x83 #xF8 ty) (jcc #x84 :free))                        ; cmp eax, ty ; je free
+      (jcc nil :next)
+      (here :free)
+      (b #x48 #x8B #x46 #x08)                                     ; mov rax, [rsi+8]: start
+      (b #x4C #x39 #xD0) (jcc #x87 :next)                         ; cmp rax, r10 ; ja next
+      (b #x48 #x8B #x4E #x18)                                     ; mov rcx, [rsi+24]: pages
+      (b #x48 #xC1 #xE1 #x0C)                                     ; shl rcx, 12
+      (b #x48 #x01 #xC1)                                          ; add rcx, rax: end
+      (b #x4C #x39 #xD1) (jcc #x86 :next)                         ; cmp rcx, r10 ; jbe next
+      (b #x49 #x89 #xCA)                                          ; mov r10, rcx
+      (b #x41 #xBB) (mvm-emit-u32 buf 1)                          ; mov r11d, 1
+      (here :next)
+      (b #x4C #x01 #xCE)                                          ; add rsi, r9
+      (jcc nil :inner)
+      (here :inner-done)
+      (b #x45 #x85 #xDB) (jcc #x85 :outer)                        ; test r11d, r11d ; jnz outer
+      ;; R at most the cap; kept at +#x58
+      (imm64 #x48 #xB8 *x64-dyn-heap-cap*)                        ; mov rax, cap
+      (b #x49 #x39 #xC2 #x76 #x03 #x49 #x89 #xC2)                 ; cmp r10, rax ; jbe +3 ; mov r10, rax
+      (st #x4C #x14 #x58)                                         ; mov [blk+58], r10
+      ;; E = base + ((R - base) - (R - base)/32) & -2 MB, for a run of 64 MB or more
+      (b #x4C #x89 #xD0)                                          ; mov rax, r10
+      (imm64 #x48 #xB9 hb)                                        ; mov rcx, base
+      (b #x48 #x29 #xC8) (jcc #x86 :fixed)                        ; sub rax, rcx ; jbe fixed
+      (b #x48 #x3D) (mvm-emit-u32 buf #x4000000) (jcc #x82 :fixed) ; cmp rax, 64 MB ; jb fixed
+      (b #x48 #x89 #xC2 #x48 #xC1 #xEA #x05 #x48 #x29 #xD0)       ; rdx = rax>>5 ; rax -= rdx
+      (b #x48 #x25) (mvm-emit-u32 buf #xFFE00000)                 ; and rax, -2 MB
+      (b #x48 #x01 #xC8)                                          ; add rax, rcx: E
+      (st #x48 #x04 #x20)                                         ; [+20] metadata base = E
+      (b #x48 #x8D #x98) (mvm-emit-u32 buf #xFFFFF000)            ; lea rbx, [rax-#x1000]: data end
+      (st #x48 #x1C #x48)                                         ; [+48]
+      (b #x48 #x8D #xB9) (mvm-emit-u32 buf #x1000)                ; lea rdi, [rcx+#x1000]: from
+      (st #x48 #x3C #x00)                                         ; [+0]
+      ;; size = ((E - 16 MB - from) / 2) & -4 KB, bigger than the fixed layout's or fixed
+      (b #x48 #x8D #x90) (mvm-emit-u32 buf #xFF000000)            ; lea rdx, [rax-16 MB]
+      (b #x48 #x29 #xFA #x48 #xD1 #xEA)                           ; sub rdx, rdi ; shr rdx, 1
+      (b #x48 #x81 #xE2) (mvm-emit-u32 buf #xFFFFF000)            ; and rdx, -4 KB
+      (st #x48 #x14 #x10)                                         ; [+10] size
+      (imm64 #x48 #xBE (third (x64-static-layout)))               ; mov rsi, the fixed size
+      (b #x48 #x39 #xF2) (jcc #x86 :fixed)                        ; cmp rdx, rsi ; jbe fixed
+      (b #x48 #x8D #x34 #x17)                                     ; lea rsi, [rdi+rdx]: to
+      (st #x48 #x34 #x08)                                         ; [+8]
+      ;; limit = to - min(16 MB, size/16)
+      (b #x49 #x89 #xD0 #x49 #xC1 #xE8 #x04)                      ; mov r8, rdx ; shr r8, 4
+      (b #x41 #xB9) (mvm-emit-u32 buf #x1000000)                  ; mov r9d, 16 MB
+      (b #x4D #x39 #xC8 #x76 #x03 #x4D #x89 #xC8)                 ; cmp r8, r9 ; jbe +3 ; mov r8, r9
+      (b #x49 #x89 #xF1 #x4D #x29 #xC1)                           ; mov r9, rsi ; sub r9, r8
+      (st #x4C #x0C #x18)                                         ; [+18] limit
+      ;; pages = (data end - from) >> 12; the start bitmap's bytes = (data end - from) >> 7
+      (b #x49 #x89 #xD8 #x49 #x29 #xF8)                           ; mov r8, rbx ; sub r8, rdi
+      (b #x4D #x89 #xC1 #x49 #xC1 #xE9 #x0C)                      ; mov r9, r8 ; shr r9, 12
+      (st #x4C #x0C #x28)                                         ; [+28] pages
+      (b #x49 #xC1 #xE8 #x07)                                     ; shr r8, 7
+      (b #x4A #x8D #x54 #x08 #x3F #x48 #x83 #xE2 #xC0)            ; rdx = (E + pages + 63) & -64
+      (st #x48 #x14 #x30)                                         ; [+30] bitmap
+      (b #x4A #x8D #x74 #x02 #x3F #x48 #x83 #xE6 #xC0)            ; rsi = (rdx + bm + 63) & -64
+      (st #x48 #x34 #x38)                                         ; [+38] freelist
+      (b #x4A #x8D #x7C #x8E #x3F #x48 #x83 #xE7 #xC0)            ; rdi = (rsi + 4 pages + 63) & -64
+      (b #x48 #x89 #xF9 #x48 #x29 #xD1)                           ; rcx = rdi - rdx
+      (st #x48 #x0C #x40)                                         ; [+40] kind delta
+      (b #x4A #x8D #x8C #x07) (mvm-emit-u32 buf #xFFF)            ; lea rcx, [rdi+r8+#xFFF]
+      (b #x48 #x81 #xE1) (mvm-emit-u32 buf #xFFFFF000)            ; and rcx, -4 KB
+      (st #x48 #x0C #x50)                                         ; [+50] metadata end
+      (b #x4C #x39 #xD1) (jcc #x87 :fixed)                        ; cmp rcx, r10 ; ja fixed
+      (b #x48 #xC7 #x04 #x25) (mvm-emit-u32 buf (+ blk #x60)) (mvm-emit-u32 buf 1)  ; [+60] = 1
+      (jcc nil :done)
+      (here :fixed)
+      (let ((off 0))
+        (dolist (v (x64-static-layout))
+          (imm64 #x48 #xB8 v) (st #x48 #x04 off)                  ; mov rax, v ; mov [blk+off], rax
+          (setq off (+ off 8))))
+      (b #x48 #xC7 #x04 #x25) (mvm-emit-u32 buf (+ blk #x60)) (mvm-emit-u32 buf 2)  ; [+60] = 2
+      (here :done)
+      (b #x41 #x5B #x41 #x5A #x41 #x59 #x41 #x58 #x5F #x5E #x5A #x59 #x5B #x58)
+      (dolist (f fixups)
+        (uefi-patch-rel32 buf (cdr f) (cdr (assoc (car f) marks)))))))
+
 (defun emit-uefi-core-read-file (buf file size mem pages)
   "The opened file at [rsp+FILE]: its size, AllocatePages for it at *UEFI-CORE-ADDR* (else any
    pages below 4 GB, moved after ExitBootServices), Read, Close -- the record's steps 5..10.
@@ -1647,6 +1757,7 @@
       (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x3C) (mvm-emit-byte buf #x25)
       (mvm-emit-u32 buf #x1B0C8)                                                     ; mov [0x1B0C8], rdi
       (when *uefi-memmap-save-at* (emit-uefi-memmap-save buf))
+      (when *x64-dyn-heap* (emit-uefi-dyn-heap-layout buf))
 
 
       ;; ---- No more UEFI calls. We own the machine. ----

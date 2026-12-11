@@ -134,6 +134,34 @@
 (defvar *x64-big-heap-p*
   (and *cl-repl-x64-p* *cl-repl-uefi-p*
        (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_BIG_HEAP"))) (and v (string= v "1")))))
+;; MODUS_X64_DYN_HEAP=1 (with MODUS_X64_BIG_HEAP): the heap sized to the machine's RAM below
+;; 4 GB instead of the fixed ~216 MB semispaces -- from 0x50000000 (above the core's RAM) as far
+;; as the firmware's memory map has free RAM, the collector's metadata after it (boot-x64
+;; *X64-DYN-HEAP*, boot-uefi-x64 EMIT-UEFI-DYN-HEAP-LAYOUT).  A machine with too little there
+;; gets the fixed layout, and then no core restores (its heap base differs).
+(defvar *x64-dyn-heap-p*
+  (and *x64-big-heap-p*
+       (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_DYN_HEAP"))) (and v (string= v "1")))))
+(defvar *x64-dyn-heap-core-source* "
+;; THE SIZED HEAP (MODUS_X64_DYN_HEAP) is ABOVE the core's RAM at %CORE-ADDR: a saved heap fits
+;; when it leaves the collector's 1 MB margin, and the core the stub loaded (its size in the
+;; loader's record at #x1B0F0) ends below the heap the restore copies into.  And a SAVE must not
+;; write past from_start: the live heap is there.
+(defun %core-heap-fits-p (from used)
+  (and (<= used (- (%core-space-size) #x100000))
+       (<= (+ (%core-addr) (mem-ref #x1B0F0 :u32)) from)))
+(defun %core-write-all (fd addr len)
+  (let ((dst (%gc-read64 fd)) (padded (logand (+ len 7) -8)))
+    (when (> (+ dst padded) (%core-from-start))
+      (error \"save-image: the core would run into the heap at from_start\"))
+    (%core-copy-words dst addr len)
+    (%gc-write64 fd (+ dst padded))
+    len))
+;; Where the heap went, from the stub's block at #x6F000 (boot-x64 *X64-DYN-LAYOUT-AT*):
+;; (values sized-p semispace-bytes run-end).
+(defun %x64-heap-layout ()
+  (values (= (mem-ref #x6F060 :u32) 1) (%gc-read64 #x10000050) (%gc-read64 #x6F058)))
+")
 ;; THE ATTESTED BUILDER'S LAYOUT (mvm/build-uefi-builder.lisp binds *X64-BUILDER-HEAP-P* T): it
 ;; fits a 1 GB guest (VPSBG's SEV-SNP VPS), every address fixed and below 1 GB, everything
 ;; identity-mapped (no firmware-page remap of the JIT arena), so the same image runs on any
@@ -1715,6 +1743,7 @@
 ;; attested builder's lib/bare-build-host.lisp defines the same.)
 (defun %core-kindbitmap-delta () (%gc-read64 #x10000F98))
 "
+       (if *x64-dyn-heap-p* *x64-dyn-heap-core-source* "")
        ;; THE ATTESTED BUILDER keeps the clock under SNP: its TCP sender's retransmit timer and
        ;; the hot-function JIT's budget need one, and port I/O goes through the #VC handler as
        ;; the serial console's does (the hypervisor's PIT: an untrusted clock, which is all a
@@ -5636,7 +5665,13 @@
           ;; and a guard under the stack's last 32 MB, its faults on a stack of their own
           ;; (boot-x64 EMIT-X64-STACK-GUARD)
           modus.mvm::*x64-stack-guard* t)
-    (format t "~&;; BIG HEAP: heap to 2C000000, stack top 30000000, core at ~X~%" (cl-user::%x64-core-addr)))
+    (format t "~&;; BIG HEAP: heap to 2C000000, stack top 30000000, core at ~X~%" (cl-user::%x64-core-addr))
+    (when cl-user::*x64-dyn-heap-p*
+      (setf modus.mvm::*x64-dyn-heap* t
+            ;; the firmware's map, kept for a look at what the heap was sized from
+            modus.mvm::*uefi-memmap-save-at* #x70000)
+      (format t "~&;; DYN HEAP: sized at boot from ~X (the fixed layout when RAM there is short)~%"
+              modus.mvm::*x64-dyn-heap-base*)))
   (setf modus.mvm::*x64-nx-data-enable* t)
   (funcall (intern "INSTALL-X64-TRANSLATOR" "MODUS.MVM.X64"))
   (setf modus.mvm.x64::*x64-linux-mode* nil)

@@ -71,6 +71,24 @@
 ;; stack top) -- everything below derives from it, so NIL is byte-identical
 ;; to the historic literals.
 (defvar *x64-heap-end-override* nil)
+;; THE HEAP SIZED TO THE MACHINE (MODUS_X64_DYN_HEAP: UEFI big-heap images).  The fixed layout
+;; gives every machine the same two ~216 MB semispaces, whatever RAM it has.  With this set the
+;; UEFI stub, once ExitBootServices has handed it the machine, reads the memory map and takes
+;; the RAM that runs on unbroken from *X64-DYN-HEAP-BASE* (conventional, loader-code and
+;; boot-services pages, all free by then; the JIT arena's pages and a core's buffer are loader
+;; DATA, so the run stops at them) up to *X64-DYN-HEAP-CAP*: semispaces, guard and collector
+;; metadata all go there (boot-uefi-x64 EMIT-UEFI-DYN-HEAP-LAYOUT).  It leaves the geometry in
+;; a block at *X64-DYN-LAYOUT-AT*, which the kernel entry loads instead of baking; everything
+;; after the entry reads the geometry from the GC words already.  A run that would hold less
+;; than the fixed layout gets the fixed layout (word +#x60 of the block: 1 sized, 2 fixed;
+;; +#x58 is where the run ended).  The base is fixed, so a core saved under QEMU restores on a
+;; machine with any other amount of RAM: save-image wants the same from_start, and only that
+;; the saved heap fit.
+(defvar *x64-dyn-heap* nil)
+(defvar *x64-dyn-heap-base* #x50000000)
+;; below NIL's #xDEAD0001 and the PCI hole; the T420's blit passes 32-bit addresses
+(defvar *x64-dyn-heap-cap* #xDE000000)
+(defvar *x64-dyn-layout-at* #x6F000)
 (defun x64-effective-stack-top ()
   (or *x64-stack-top-override* +x64-stack-top+))
 
@@ -140,6 +158,22 @@
   (logand (+ (x64-mcgc-bitmap-base)
              (ash (- (x64-mcgc-data-end) +x64-mcgc-data-base+) -7) 63)   ; / (* 16 8)
           (lognot 63)))
+(defun x64-kind-delta ()
+  (let ((s (find-symbol "*MCGC-KINDBITMAP-DELTA*" "MODUS.MVM.X64")))
+    (if (and s (boundp s)) (symbol-value s) #xFE4000)))
+(defun x64-mcgc-meta-end ()
+  "One past the fixed layout's collector metadata (the cons-kind bitmap's end), page-rounded."
+  (logand (+ (x64-mcgc-bitmap-base) (x64-kind-delta)
+             (ash (- (x64-mcgc-data-end) +x64-mcgc-data-base+) -7) #xFFF)
+          (lognot #xFFF)))
+(defun x64-static-layout ()
+  "The fixed layout as *X64-DYN-LAYOUT-AT*'s words +0..+#x50: from, to, size, limit, metadata
+   base, page count, bitmap, freelist, kind delta, data end, metadata end -- what the kernel
+   entry bakes when the layout is not sized (see *X64-DYN-HEAP*)."
+  (multiple-value-bind (from to size) (x64-heap-geometry)
+    (list from to size (- to (min #x1000000 (ash size -4)))
+          (x64-mcgc-meta-base) (x64-mcgc-page-count) (x64-mcgc-bitmap-base)
+          (x64-mcgc-freelist-base) (x64-kind-delta) (x64-mcgc-data-end) (x64-mcgc-meta-end))))
 
 ;; Per-CPU structures
 (defconstant +x64-percpu-base+   #x360000)        ; Per-CPU data area
@@ -408,6 +442,16 @@
       (format t "~&;; x64 kernel entry: SPIN POINT at ~A~%" name)
       (mvm-emit-byte buf #xEB) (mvm-emit-byte buf #xFE))))
 
+;; mov REG, [ADDR] (absolute disp32; REX and ModRM pick the register: #x48 #x04 rax, #x4C #x24
+;; r12, #x4C #x34 r14) and [ADDR] -> [TO] through RAX: the sized layout's loads (*X64-DYN-HEAP*).
+(defun x64-emit-load-abs (buf rex modrm addr)
+  (mvm-emit-byte buf rex) (mvm-emit-byte buf #x8B) (mvm-emit-byte buf modrm) (mvm-emit-byte buf #x25)
+  (mvm-emit-u32 buf addr))
+(defun x64-emit-copy-abs (buf from to)
+  (x64-emit-load-abs buf #x48 #x04 from)
+  (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x04) (mvm-emit-byte buf #x25)
+  (mvm-emit-u32 buf to))
+
 (defun emit-x64-kernel64-entry (buf)
   "Emit 64-bit kernel entry point.
    Called after long mode is established by boot32."
@@ -537,25 +581,31 @@
     ;; that outgrew the first semispace and reached the second corrupted it — the
     ;; JIT (heavier allocation) hit this on the alexandria install; the interpreter
     ;; stayed inside the first semispace and never did.
-    ;; mov r12, 0x10001000
-    (mvm-emit-byte buf #x49)          ; REX.WB
-    (mvm-emit-byte buf #xBC)          ; mov r12, imm64
-    (mvm-emit-u32 buf #x10001000)
-    (mvm-emit-u32 buf 0)
+    ;; mov r12, 0x10001000 -- or the sized layout's from (*X64-DYN-HEAP*): mov r12, [block]
+    (if *x64-dyn-heap*
+        (x64-emit-load-abs buf #x4C #x24 *x64-dyn-layout-at*)
+        (progn
+          (mvm-emit-byte buf #x49)          ; REX.WB
+          (mvm-emit-byte buf #xBC)          ; mov r12, imm64
+          (mvm-emit-u32 buf #x10001000)
+          (mvm-emit-u32 buf 0)))
 
     ;; R14 = from-space end (alloc limit) = to_start (see x64-heap-geometry).
-    ;; mov r14, 0x16800000 by default
-    (mvm-emit-byte buf #x49)          ; REX.WB
-    (mvm-emit-byte buf #xBE)          ; mov r14, imm64
-    ;; ...minus the limit headroom: the semispaces are ADJACENT, so a limit AT
-    ;; to_start lets the allocation after a passing gc-check straddle into the
-    ;; to-space the first collection copies into (translate-x64
-    ;; X64-GC-LIMIT-MARGIN / the LIMIT HEADROOM note; the trampoline applies
-    ;; the same min(16 MB, space_size/16) after every flip).
-    (mvm-emit-u32 buf (multiple-value-bind (from to size) (x64-heap-geometry)
-                        (declare (ignore from))
-                        (- to (min #x1000000 (ash size -4)))))
-    (mvm-emit-u32 buf 0)
+    ;; mov r14, 0x16800000 by default; the sized layout's limit: mov r14, [block+#x18]
+    (if *x64-dyn-heap*
+        (x64-emit-load-abs buf #x4C #x34 (+ *x64-dyn-layout-at* #x18))
+        (progn
+          (mvm-emit-byte buf #x49)          ; REX.WB
+          (mvm-emit-byte buf #xBE)          ; mov r14, imm64
+          ;; ...minus the limit headroom: the semispaces are ADJACENT, so a limit AT
+          ;; to_start lets the allocation after a passing gc-check straddle into the
+          ;; to-space the first collection copies into (translate-x64
+          ;; X64-GC-LIMIT-MARGIN / the LIMIT HEADROOM note; the trampoline applies
+          ;; the same min(16 MB, space_size/16) after every flip).
+          (mvm-emit-u32 buf (multiple-value-bind (from to size) (x64-heap-geometry)
+                              (declare (ignore from))
+                              (- to (min #x1000000 (ash size -4)))))
+          (mvm-emit-u32 buf 0)))
 
     ;; Initialize GC metadata at 0x10000040..0x10000058.  The x64 GC
     ;; trampoline (translate-x64.lisp emit-gc-trampoline) reads these
@@ -570,24 +620,31 @@
     ;; ANSI passes on bare-metal x64 by neutralising the
     ;; (make-array '(N)) compile-time bug's runaway allocations.
     ;;
-    ;; Slot 0x10000040 = from_start = 0x10001000
-    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF)
-    (mvm-emit-u32 buf +gc-from-start-addr+) (mvm-emit-u32 buf 0)
-    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xB8)
-    (mvm-emit-u32 buf #x10001000) (mvm-emit-u32 buf 0)
-    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)
-    ;; Slot 0x10000048 = to_start = 0x16800000  (from_start + space_size)
-    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF)
-    (mvm-emit-u32 buf +gc-to-start-addr+) (mvm-emit-u32 buf 0)
-    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xB8)
-    (mvm-emit-u32 buf (nth-value 1 (x64-heap-geometry))) (mvm-emit-u32 buf 0)
-    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)
-    ;; Slot 0x10000050 = space_size = 0x067FF000  (leaves the ~16MB guard)
-    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF)
-    (mvm-emit-u32 buf +gc-space-size-addr+) (mvm-emit-u32 buf 0)
-    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xB8)
-    (mvm-emit-u32 buf (nth-value 2 (x64-heap-geometry))) (mvm-emit-u32 buf 0)
-    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)
+    (if *x64-dyn-heap*
+        ;; the sized layout's from / to / size (block +0 / +8 / +#x10)
+        (progn
+          (x64-emit-copy-abs buf *x64-dyn-layout-at* +gc-from-start-addr+)
+          (x64-emit-copy-abs buf (+ *x64-dyn-layout-at* 8) +gc-to-start-addr+)
+          (x64-emit-copy-abs buf (+ *x64-dyn-layout-at* #x10) +gc-space-size-addr+))
+        (progn
+          ;; Slot 0x10000040 = from_start = 0x10001000
+          (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF)
+          (mvm-emit-u32 buf +gc-from-start-addr+) (mvm-emit-u32 buf 0)
+          (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xB8)
+          (mvm-emit-u32 buf #x10001000) (mvm-emit-u32 buf 0)
+          (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)
+          ;; Slot 0x10000048 = to_start = 0x16800000  (from_start + space_size)
+          (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF)
+          (mvm-emit-u32 buf +gc-to-start-addr+) (mvm-emit-u32 buf 0)
+          (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xB8)
+          (mvm-emit-u32 buf (nth-value 1 (x64-heap-geometry))) (mvm-emit-u32 buf 0)
+          (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)
+          ;; Slot 0x10000050 = space_size = 0x067FF000  (leaves the ~16MB guard)
+          (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF)
+          (mvm-emit-u32 buf +gc-space-size-addr+) (mvm-emit-u32 buf 0)
+          (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xB8)
+          (mvm-emit-u32 buf (nth-value 2 (x64-heap-geometry))) (mvm-emit-u32 buf 0)
+          (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)))
     ;; Slot 0x10000058 = stack_base = top of stack (GC conservative-root
     ;; scan upper bound; must match the effective stack top).
     (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF)
@@ -608,19 +665,25 @@
              (mvm-emit-u32 buf (logand val #xFFFFFFFF))
              (mvm-emit-u32 buf (logand (ash val -32) #xFFFFFFFF))
              (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)))
-      (mcgc-store #x10000E00 +x64-mcgc-data-base+)        ; page_base
-      (mcgc-store #x10000E08 (x64-mcgc-page-count))       ; page_count
-      (mcgc-store #x10000E10 (x64-mcgc-descriptor-base))  ; descriptor
-      (mcgc-store #x10000E18 (x64-mcgc-bitmap-base))      ; bitmap
-      (mcgc-store #x10000E20 (x64-mcgc-freelist-base))    ; freelist
-      (mcgc-store #x10000E28 0)                           ; freelist_count
-      (mcgc-store #x10000E30 0)                           ; alloc_page
-      (mcgc-store #x10000E38 (x64-mcgc-data-end))         ; data_end
-      ;; the cons-kind bitmap's offset from the start bitmap, which translate-x64
-      ;; reads from this word (EMIT-X64-ADD-KIND-DELTA): the default layout's
-      (mcgc-store #x10000F98
-                  (let ((s (find-symbol "*MCGC-KINDBITMAP-DELTA*" "MODUS.MVM.X64")))
-                    (if (and s (boundp s)) (symbol-value s) #xFE4000))))
+      (if *x64-dyn-heap*
+          ;; the sized layout's (the block's words: page_base is from, +0)
+          (loop for (slot off) in '((#x10000E00 0) (#x10000E08 #x28) (#x10000E10 #x20)
+                                    (#x10000E18 #x30) (#x10000E20 #x38) (#x10000E38 #x48)
+                                    (#x10000F98 #x40))
+                do (x64-emit-copy-abs buf (+ *x64-dyn-layout-at* off) slot)
+                finally (mcgc-store #x10000E28 0) (mcgc-store #x10000E30 0))
+          (progn
+            (mcgc-store #x10000E00 +x64-mcgc-data-base+)        ; page_base
+            (mcgc-store #x10000E08 (x64-mcgc-page-count))       ; page_count
+            (mcgc-store #x10000E10 (x64-mcgc-descriptor-base))  ; descriptor
+            (mcgc-store #x10000E18 (x64-mcgc-bitmap-base))      ; bitmap
+            (mcgc-store #x10000E20 (x64-mcgc-freelist-base))    ; freelist
+            (mcgc-store #x10000E28 0)                           ; freelist_count
+            (mcgc-store #x10000E30 0)                           ; alloc_page
+            (mcgc-store #x10000E38 (x64-mcgc-data-end))         ; data_end
+            ;; the cons-kind bitmap's offset from the start bitmap, which translate-x64
+            ;; reads from this word (EMIT-X64-ADD-KIND-DELTA): the default layout's
+            (mcgc-store #x10000F98 (x64-kind-delta)))))
 
     ;; ZERO THE COLLECTOR'S METADATA: descriptors, the object-start bitmap, the
     ;; free list and the CONS-KIND bitmap (at bitmap_base + the translator's
@@ -635,9 +698,18 @@
            (stack-top (x64-effective-stack-top)))
       (when (and (> stack-top lo) (> (+ hi #x800000) stack-top))
         (error "x64 GC metadata/kind bitmap end ~X is within 8 MB of the stack top ~X" hi stack-top))
-      ;; mov rdi, lo ; mov rcx, qwords ; xor eax, eax ; rep stosq
-      (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF) (mvm-emit-u32 buf lo) (mvm-emit-u32 buf 0)
-      (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xB9) (mvm-emit-u32 buf (ash (- hi lo) -3)) (mvm-emit-u32 buf 0)
+      (if *x64-dyn-heap*
+          ;; the sized layout's [metadata base +#x20, metadata end +#x50):
+          ;; mov rdi, [blk+#x20] ; mov rcx, [blk+#x50] ; sub rcx, rdi ; shr rcx, 3 ; xor eax, eax
+          (progn
+            (x64-emit-load-abs buf #x48 #x3C (+ *x64-dyn-layout-at* #x20))
+            (x64-emit-load-abs buf #x48 #x0C (+ *x64-dyn-layout-at* #x50))
+            (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x29) (mvm-emit-byte buf #xF9)
+            (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xC1) (mvm-emit-byte buf #xE9) (mvm-emit-byte buf 3))
+          ;; mov rdi, lo ; mov rcx, qwords ; xor eax, eax ; rep stosq
+          (progn
+            (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF) (mvm-emit-u32 buf lo) (mvm-emit-u32 buf 0)
+            (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xB9) (mvm-emit-u32 buf (ash (- hi lo) -3)) (mvm-emit-u32 buf 0)))
       (mvm-emit-byte buf #x31) (mvm-emit-byte buf #xC0)
       (mvm-emit-byte buf #xF3) (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xAB))
 

@@ -3175,6 +3175,20 @@
     (handler-case (funcall fn)
       (error (e) (format t "~&;; restore hook failed: ~a~%" e)))))
 
+(defun %static-vector-maps-update (w bytes)
+  "Record mapping W (a vector's word) of BYTES on *STATIC-VECTOR-MAPS*, or with
+   BYTES NIL drop it.  ANY THREAD: a worker holds the runtime lock, which makes
+   the shared heap the active one, so the list cells are not worker-region
+   objects held by a global (apothecary's per-thread JIT VMs each map two)."
+  (let ((main (%mvm-on-main-thread-p)))
+    (unless main (%rt-enter))
+    (setq *static-vector-maps*
+          (if bytes
+              (cons (cons w bytes) *static-vector-maps*)
+              (remove (assoc w *static-vector-maps*) *static-vector-maps*)))
+    (unless main (%rt-leave))
+    w))
+
 (defun make-static-vector (n &key (element-type '(unsigned-byte 8)))
   "An N-element (simple-array ELEMENT-TYPE (*)), zero-filled, outside the
    moving heap (see STATIC VECTORS above).  ELEMENT-TYPE is (UNSIGNED-BYTE 8)
@@ -3193,7 +3207,9 @@
             (%store-word-bytes a (logior (ash n 8) subtag))
             (%store-word-bytes (+ a 8) 0)
             ;; static RAM is never freed: only a mapping goes on the list
-            (when (zerop s) (push (cons (+ a 9) bytes) *static-vector-maps*))
+            ;; the list is shared: a worker conses its entry under the runtime
+            ;; lock (the shared heap), or the shared-store guard refuses the push
+            (when (zerop s) (%static-vector-maps-update (+ a 9) bytes))
             (%word->val (+ a 9)))
           (make-array n :element-type element-type
                         :initial-element (cond ((= subtag #x12) 0.0)
@@ -3207,7 +3223,7 @@
   (let* ((w (%val->word v))
          (e (assoc w *static-vector-maps*)))
     (when e
-      (setq *static-vector-maps* (remove e *static-vector-maps*))
+      (%static-vector-maps-update w nil)
       ;; munmap(addr, bytes): x86-64 numbering, as every runtime syscall
       (handler-case (syscall6 11 (- w 9) (cdr e) 0 0 0 0) (error () nil))
       t)))

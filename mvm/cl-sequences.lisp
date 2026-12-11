@@ -2139,6 +2139,7 @@
    pins a length (e.g. (VECTOR T 4)) and SIZE disagrees, the call
    must signal type-error.  Unrecognised non-sequence type names
    (SYMBOL, INTEGER, ...) likewise signal type-error."
+  (setq type (%seq-result-type-expand type))
   (when (consp type) (%or-seq-type-check type size))
   (when (%bit-seq-type-p type)
     (return-from make-sequence
@@ -2616,6 +2617,18 @@
       (unless (or (null s) (consp s) (arrayp s))
         (error 'type-error :datum s :expected-type 'sequence)))))
 
+(defun %seq-result-type-expand (type)
+  "RESULT-TYPE of CONCATENATE / MAP / MERGE / MAKE-SEQUENCE with user DEFTYPEs
+   expanded (top and element type), as COERCE does.  Without it a
+   (deftype octets () '(simple-array (unsigned-byte 8) (*))) result type fell
+   through to the catch-all :VECTOR bucket and came back a SIMPLE-VECTOR -- which
+   (safety 0) code declared OCTETS then read as packed bytes.  The designators
+   real code passes most are standard names with no DEFTYPE, so skip the lookup."
+  (if (or (eq type 'list) (eq type 'string) (eq type 'vector) (eq type 'simple-vector)
+          (eq type 'simple-string) (eq type 'base-string))
+      type
+      (%coerce-expand-type type)))
+
 (defun concatenate (result-type &rest seqs)
   "Concatenate sequences.  Recognises list / string / vector result
    types (atomic and compound forms like (vector * *)).
@@ -2624,6 +2637,7 @@
    non-sequence designator (FIXNUM, SYMBOL, etc.), when a
    pinned-length compound spec doesn't match the produced length, or
    when any input is not a sequence."
+  (setq result-type (%seq-result-type-expand result-type))
   (when (consp result-type)
     (%or-seq-type-check result-type (let ((n 0)) (dolist (s seqs n) (setq n (+ n (length s)))))))
   (when (%bit-seq-type-p result-type)
@@ -2783,6 +2797,11 @@
    compound spec doesn't match the merged length.  Per CLHS 3.4.1.4:
    odd-length kwarg list and unknown keys signal program-error;
    recognised key is :key only."
+  (setq result-type (%seq-result-type-expand result-type))
+  ;; a packed result (octets, u64 or double vector): merge as a list, then pack
+  (when (or (%seq-type-u8-p result-type) (%seq-type-u64-p result-type)
+            (%seq-type-f64-p result-type))
+    (return-from merge (coerce (apply (function merge) 'list s1 s2 pred args) result-type)))
   ;; Kwarg validation: only :key (and :allow-other-keys) recognised.
   (let ((scan args) (allow-other nil))
     (loop (when (or (null scan) (null (cdr scan))) (return))

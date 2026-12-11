@@ -246,5 +246,29 @@
              (unless (= (aref v i) (ldb (byte 64 0) (* (1+ i) 11400714819323198485))) (setq ok nil))))
          t))
 
+;;; Result types spelled through a DEFTYPE come back packed from every sequence
+;;; constructor, as from COERCE (they were SIMPLE-VECTORs, read as bytes under safety 0).
+(deftype dt-octets () '(simple-array (unsigned-byte 8) (*)))
+(deftype dt-words () '(simple-array (unsigned-byte 64) (*)))
+(deftype dt-doubles () '(simple-array double-float (*)))
+(dolist (r (list (concatenate 'dt-octets #(1) #(2)) (map 'dt-octets #'identity #(1 2))
+                 (merge 'dt-octets (list 1) (list 2) #'<) (make-sequence 'dt-octets 2)
+                 (merge '(simple-array (unsigned-byte 8) (*)) (list 1) (list 2) #'<)
+                 (concatenate 'dt-doubles #(1d0)) (map 'dt-words #'identity #(1))
+                 (make-sequence 'dt-words 1) (merge 'dt-words (list 5) (list 4) #'<)))
+  (format t "=> deftype result ~s ~s~%" (type-of r) (coerce r 'list)))
+
+;;; a worker's static vector: the mapping list is shared, so its entry is consed
+;;; in the shared heap (the guard refused the push), and freeing works there too
+#+modus
+(check "worker static vector made and freed"
+       (sb-thread:join-thread
+        (sb-thread:make-thread
+         (lambda ()
+           (let ((v (modus:make-static-vector 4 :element-type '(unsigned-byte 64))))
+             (setf (aref v 3) (ldb (byte 64 0) -1))
+             (list (aref v 3) (modus:free-static-vector v))))))
+       (list (ldb (byte 64 0) -1) t))
+
 #+modus (format t "#M U64-VECTOR ~a ~d / FAIL ~d~%" (if (zerop *fail*) "PASS" "FAIL") *pass* *fail*)
 #+modus (modus-int::sys-exit (if (zerop *fail*) 0 1))

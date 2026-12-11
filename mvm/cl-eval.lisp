@@ -5735,6 +5735,7 @@
    15.5: at least one sequence argument is required — zero seqs
    signals program-error."
   (%require-sequences seqs)
+  (setq result-type (%seq-result-type-expand result-type))
   (when (consp result-type)
     (%or-seq-type-check result-type
                         (let ((n nil))

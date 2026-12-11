@@ -18,7 +18,7 @@ they are skipped, and the boot compiles, as before); a record run removes the
 fasls in FASLDIR it did not record.  Needs ppcmac-disk.lisp's
 environment (CRAM, FS_APPLE) and qemu-system-ppc; macrun.py does the boot.
 """
-import os, re, subprocess, sys, tempfile
+import os, re, shutil, subprocess, sys, tempfile
 
 def main():
     image, payload, out = sys.argv[1:4]
@@ -26,7 +26,16 @@ def main():
     disk_lisp = os.path.join(here, '..', 'ppcmac-disk.lisp')
     fdir = sys.argv[sys.argv.index('--dir') + 1] if '--dir' in sys.argv else out + '.fasls'
     os.makedirs(fdir, exist_ok=True)
+    # The record disk and its boot log (~85 MB) go away however the run ends:
+    # kept, 80 runs filled a 34 GB root disk and the next one stopped at
+    # "No space left on device".
     work = tempfile.mkdtemp(prefix='fasl-record-')
+    try:
+        record(image, payload, out, here, disk_lisp, fdir, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+def record(image, payload, out, here, disk_lisp, fdir, work):
     rec_disk, log, script = (os.path.join(work, n) for n in ('record.dsk', 'boot.log', 'none.script'))
     open(script, 'w').close()
     # The record boot leaves out the LAST .lisp entry -- the desk, which runs the

@@ -16,7 +16,12 @@ Status (2026-12-11): the MVM spec (`lean/Mvmproof/Spec.lean`), the general x64 m
 translator on all 70,168 enumerated templates), the template generator (`gen/templates.lisp`),
 the test (`lean/TmplTest.lean`) and the encoder/decoder lemmas (`Proofs/EncDec.lean`).  The
 test found four translator bugs, one of them reached by the real build:
-`docs/divergence.md`.  Next: the per-family theorems.  `docs/plan.md` is the plan;
+`docs/divergence.md`.  Proved so far: segment triples for each instruction form
+(`Proofs/Seg.lean`), memory and spill-slot lemmas (`Mem.lean`, `Rep.lean`), and the first
+family, `mov` and `li` (`Proofs/Move.lean`), for every operand pattern: the template ends in a
+state that represents `step s op`, with VR clobbered only when the destination is spilled,
+the flags kept, and RSP, RBP, R13 and memory outside the spill slots unchanged.  Next: the ALU
+family.  `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 
 ## The claim (stage 1 of modus's `docs/formal-verification-plan.md`)

@@ -255,7 +255,9 @@ def upd (f : Nat → UInt64) (r : Nat) (v : UInt64) : Nat → UInt64 := fun q =>
 
 /-- The little-endian word at `a`. -/
 def read64 (m : Nat → UInt8) (a : UInt64) : UInt64 :=
-  (List.range 8).foldr (fun i acc => (acc <<< 8) ||| (m (a + UInt64.ofNat i).toNat).toUInt64) 0
+  let b (i : UInt64) : Nat := (m (a + i).toNat).toNat
+  UInt64.ofNat (b 0 + 256 * b 1 + 65536 * b 2 + 16777216 * b 3 + 4294967296 * b 4 +
+    1099511627776 * b 5 + 281474976710656 * b 6 + 72057594037927936 * b 7)
 
 /-- The word `v` at `a`, little-endian (addresses wrap at 2^64). -/
 def write64 (m : Nat → UInt8) (a : UInt64) (v : UInt64) : Nat → UInt8 := fun x =>

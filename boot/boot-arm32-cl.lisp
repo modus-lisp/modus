@@ -197,7 +197,7 @@
     ;; past it, at 11 MB (:JIT-AREA; the default, at 36 MB, would leave no heap): the heap from 15.
     (:palmte2     :v7 nil :ram-pa #xA0000000 :uart-pa #x40100000 :uart :pxa
                   :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x00B00000 #x00400000)
-                  :ram-top-reserve #x100000 :boot-marks :pxa-lcd :palm-return t
+                  :ram-top-reserve #x100000 :boot-marks :pxa-lcd :palm-return t :no-net-block t
                   :low-maps ((#x0E000000 :ram-top) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
                              (#x0E300000 #x40100000) (#x0E400000 #x40500000) (#x0E500000 #x41300000)
                              (#x0E600000 #x41100000) (#x0E700000 #x40600000)
@@ -236,8 +236,11 @@
 (defconstant +arm32-net-block-end+ #x03C00000
   "A network build's net block, VA #x03800000 .. here (vessel kernel/net/arch-arm32-cl.lisp).")
 (defun arm32-cl-net-p ()
-  "MODUS_NET_BUILD=1: the stub keeps the net block out of its page pool."
-  (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1"))
+  "MODUS_NET_BUILD=1: the stub keeps the net block out of its page pool -- unless the board's net
+   state lives elsewhere (:NO-NET-BLOCK: the Palm's 16 MB end below the block, and its Bluetooth
+   PAN link keeps its state in RAM's top megabyte, vessel kernel/palm/palm-net.lisp)."
+  (and (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1")
+       (not (arm32-cl-board :no-net-block))))
 
 (defun arm32-cl-native-tier-p ()
   "MODUS_ARM32_JIT=1: the image carries the native tier (mvm/jit-arm32-native.lisp), whose

@@ -223,8 +223,16 @@
        t)
   "T for a network build on the iPhone 3G or 4: the phone as a USB Ethernet adapter (CDC-ECM) on its
    dock cable, vessel kernel/iphone/iphone-usb.lisp.  The QEMU pipeline (its PCI step a no-op).")
+(defvar *cl-repl-palm-net-p*
+  (and *cl-repl-arm32-p*
+       (string-equal (or (sb-ext:posix-getenv "MODUS_ARM32_BOARD") "") "palmte2")
+       (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1")
+       t)
+  "T for a network build on the Palm Tungsten|E2: Bluetooth PAN (BNEP) as the NIC, vessel
+   kernel/palm/palm-net.lisp over kernel/palm/palm-bt.lisp.  The QEMU pipeline (its PCI step a
+   no-op); the link is the desk's to bring up (PALM-NET-UP), so build it MODUS_NET_NOAUTO=1.")
 (defvar *cl-repl-qemu-p* (or *cl-repl-virt-p* *cl-repl-x64-p* *cl-repl-i386-p* *cl-repl-arm32-virt-p*
-                             *cl-repl-iphone-net-p*)
+                             *cl-repl-iphone-net-p* *cl-repl-palm-net-p*)
   "T for the QEMU machines (virt, pc, and pc on i386): user-mode net, a NIC
    brought up by E1000-PROBE (the E1000 over PCI, or on i386 the NE2000).")
 
@@ -2361,7 +2369,7 @@
 ;; connection inline, the NIC already up from the pipeline -- on the PC images and
 ;; on QEMU virt.  Only the Pi runs the actor/USB shape.
 (defvar *ssh-sync-p* (or *cl-repl-pc-p* *cl-repl-virt-p* *cl-repl-ppcmac-p* *cl-repl-arm32-virt-p*
-                         *cl-repl-iphone-net-p*))
+                         *cl-repl-iphone-net-p* *cl-repl-palm-net-p*))
 
 ;; THE NETWORK SERVICE: a threaded Pi SSH build serves SSH through it (net/net-service.lisp,
 ;; net/ssh-inetd.lisp) -- SSH-BOOT starts the USB I/O core, the service and the server, and
@@ -2520,7 +2528,7 @@
     ;; identity-mapped by L1[1]), clear of the image, heap and DMA rings.
     (*cl-repl-virt-p* "")
     ;; bare arm32 on QEMU virt: net/arch-arm32-cl.lisp's net block holds them
-    ((or *cl-repl-arm32-virt-p* *cl-repl-iphone-net-p*) "")
+    ((or *cl-repl-arm32-virt-p* *cl-repl-iphone-net-p* *cl-repl-palm-net-p*) "")
     ;; :PPCMAC: net/arch-ppcmac-cl.lisp puts them in the free DRAM at #x073..
     (*cl-repl-ppcmac-p* "")
     (*cl-repl-pc-p*
@@ -2826,12 +2834,18 @@
 ;; first mailbox read (HDMI-RD) and, with no abort handler, loops at the vector
 ;; right after "DTB ptr".  Refuse rather than build that image.
 ;; ... and QEMU virt now has one (vessel kernel/net/arch-arm32-cl.lisp: PCI + the E1000).
-(when (and *net-build-p* *cl-repl-arm32-p* (not *cl-repl-arm32-virt-p*) (not *cl-repl-iphone-net-p*))
+(when (and *net-build-p* *cl-repl-arm32-p* (not *cl-repl-arm32-virt-p*) (not *cl-repl-iphone-net-p*)
+           (not *cl-repl-palm-net-p*))
   (error "MODUS_NET_BUILD=1 on :ARM32: only the virt board has a NIC adapter ~
           (vessel kernel/net/arch-arm32-cl.lisp).  For the crypto layer alone: MODUS_CRYPTO_BUILD=1."))
 (defvar *net-nic-source*
   (if (not *net-build-p*)
       ""
+      (if *cl-repl-palm-net-p*
+          ;; the Palm: the arm32 adapter's helpers, then Bluetooth PAN (its blocks in RAM's top megabyte)
+          (concatenate 'string
+            (%rpi-net-text "arch-arm32-cl.lisp")   (string #\Newline)
+            (mvm-text "palm/palm-net.lisp")        (string #\Newline))
       (if *cl-repl-iphone-net-p*
           ;; the iPhone 3G: the arm32 adapter's net block and helpers, then the phone's USB
           ;; device-mode Ethernet (its PCI-ASSIGN-BARS a no-op)
@@ -2954,7 +2968,7 @@
             ;; ... and read-write through the Arasan controller, for a board the firmware
             ;; booted alone (kiln zero's cards): EMMC-INIT, EMMC-READ/WRITE-SECTORS.
             ;; Nothing calls it at boot.
-            (%rpi-net-text "emmc.lisp")          (string #\Newline))))))))))
+            (%rpi-net-text "emmc.lisp")          (string #\Newline)))))))))))
 
 ;; THE NIC INTERFACE (builder packages step 3): net/nic.lisp's MODUS.NET
 ;; NIC-SEND / -RECEIVE / -RX-BUF / -PROBE, which ip.lisp, ssh.lisp and
@@ -3007,6 +3021,18 @@
                (bind "modus.net.e1000:e1000-hw-send" "modus.net.e1000:e1000-hw-receive"
                      "modus.net.e1000:e1000-hw-rx-buf" "%pick-virtio-or-e1000"
                      "modus.net.e1000:e1000-read-reg")))
+      (*cl-repl-palm-net-p*
+       (format nil "~%(defun %bind-nic-seams ()
+  (modus.net::%define-nic-seams)
+~A)~%"
+               (concatenate 'string
+                 (bind "modus.board::palm-bnep-send" "modus.board::palm-bnep-receive"
+                       "modus.board::palm-bnep-rx-buf" "modus.board::palm-bnep-probe"
+                       "modus.net::no-read-reg")
+                 ;; the desk's Bluetooth app finds the stack through this (NIL without it)
+                 "
+  (setq modus-int::*bt-net-fns* (list (function modus.board::palm-net-up) (function modus.board::palm-net-ip)
+                                      (function modus.board::palm-net-ping-gw)))")))
       (*cl-repl-iphone-net-p*
        (format nil "~%(defun %bind-nic-seams ()
   (modus.net::%define-nic-seams)
@@ -3704,7 +3730,7 @@
 ;; than 2500 of the x86 adapter's io-delays (DHCP:F five times, then the OFFERs
 ;; found queued in the RX ring).  Wait longer per attempt; the count only
 ;; matters when no answer comes.
-(defun dhcp-wait-tries () 250000)
+(defun dhcp-wait-tries () " (if *cl-repl-palm-net-p* "8000" "250000") ")
 (defun run-net-pipeline ()
   (write-string-serial \"NET-PIPELINE-START\") (write-char-serial 10)
   ;; 0. Zero the whole fixed e1000-state block (8 KB: NIC/DHCP/ARP/TCP words,

@@ -19189,7 +19189,7 @@
               ((and fp-kinds (eq (aref fp-kinds i) :uscalar))
                (let ((home next-extra))
                  (setq next-extra (+ next-extra 2))
-                 (if (%u64-register-room-p)
+                 (if (%u64-register-room-p (cons bindings body))
                      (let ((f (alloc-fp-reg)))
                        (%compile-init-into-fpreg val reserve-env f :uscalar)
                        (setf (aref fp-regs i) f)
@@ -19369,7 +19369,7 @@
               (slot (+ (compile-env-stack-depth env) i)))
           (cond
             ;; an (UNSIGNED-BYTE 64) without a register: at home in two frame slots
-            ((and fp-kinds (eq (aref fp-kinds i) :uscalar) (not (%u64-register-room-p)))
+            ((and fp-kinds (eq (aref fp-kinds i) :uscalar) (not (%u64-register-room-p (cons bindings body))))
              (let ((home next-extra))
                (setq next-extra (+ next-extra 2))
                (%u64-home-init val new-env home)
@@ -19603,7 +19603,8 @@
         ;; S, and every float accumulator INCF'd came out a*b + a*b.  Else the
         ;; tree goes to a fresh FP register and moves (one FMOV / MOVAPS), or
         ;; with none free, through a box.
-        (cond ((%setq-direct-safe-p var val env)
+        (cond ((or (%setq-direct-safe-p var val env)
+                   (and (eq kind :uscalar) (%u64-setq-direct-p var val)))
                (%compile-init-into-fpreg val env (binding-reg fb) kind))
               ;; a tree that fits beside a fresh register: there, then move.
               ;; Judged BEFORE the register is taken -- taken first, the fit
@@ -19726,6 +19727,35 @@
                    (unless (%leaf-operand-p (car rest) env) (setq ok nil) (return))
                    (setq rest (cdr rest)))
              (and ok (%setq-direct-spine-ok var (cadr f) env))))))
+(defun %u64-setq-direct-p (var val)
+  "True when the u64 tree VAL may be compiled into u64 local VAR's own register: VAR is the
+   leftmost leaf, read first, and no other operand mentions it.  COMPILE-U64-UNBOXED puts an
+   op's FIRST operand in the destination and every other one in a fresh register, so the
+   destination is written only after VAR is read.  The general rule (%SETQ-DIRECT-SAFE-P)
+   wants the other operands to be GPR leaves, which an FP-resident local or a word literal
+   is not: SuperscalarHash's (setf r3 (logxor r3 r5)) was a move out, the op, a move back."
+  (let ((f (%u64-expand val)))
+    (cond ((symbolp f) (and f (name-equal f var)))
+          ((not (and (consp f) (symbolp (car f)) (listp (cdr f)) (consp (cdr f)))) nil)
+          (t
+           (let ((n (symbol-name (car f))) (args (cdr f)))
+             (flet ((others-clear (xs) (every (lambda (a) (= 0 (%setq-direct-count-occ var a))) xs)))
+               (cond
+                 ((string= n "LDB")
+                  (and (consp (cdr args)) (others-clear (list (car args)))
+                       (%u64-setq-direct-p var (cadr args))))
+                 ((string= n "THE")
+                  (and (consp (cdr args)) (%u64-setq-direct-p var (cadr args))))
+                 ((member n '("1+" "1-" "LOGNOT") :test #'string=)
+                  (and (null (cdr args)) (%u64-setq-direct-p var (car args))))
+                 ((member n '("+" "-" "*" "LOGXOR" "LOGIOR" "LOGAND" "ASH" "%U64-ROR" "%U64-ROL"
+                              "%U64-SHL" "%U64-SHR" "%U64-MULHI" "%U64-SMULHI")
+                          :test #'string=)
+                  ;; two or more operands (unary - loads 0 into the destination first)
+                  (and (consp (cdr args)) (others-clear (cdr args))
+                       (%u64-setq-direct-p var (car args))))
+                 (t nil))))))))
+
 (defun %setq-direct-safe-p (var val env)
   "True when VAL may be compiled with VAR's register as its destination.
    VAR occurs at most once in VAL; if it occurs it is the leftmost leaf, and
@@ -25073,7 +25103,9 @@
                        (setq acc (cons (car k) acc))
                        (setq k (cdr k))
                        (setq i (+ i 1))))))
-        `(if (< ,tmp ,(car (car right)))
+        ;; THE FIXNUM: the tree runs under the (FIXNUMP tmp) guard, and an untyped < was a
+        ;; %CHECKED-LT call per level (quarry's 34-way opcode dispatch: five calls an op)
+        `(if (< (the fixnum ,tmp) ,(car (car right)))
              ,(%case-bisect-tree tmp left half other-label)
              ,(%case-bisect-tree tmp right (- n half) other-label)))))
 
@@ -36182,8 +36214,40 @@
   "FP registers an (UNSIGNED-BYTE 64) local leaves free for the trees over it: past
    +FP-REG-MAX+ less these, a u64 local lives at home in two frame slots instead.")
 
-(defun %u64-register-room-p ()
-  (< *fp-reg-counter* (- +fp-reg-max+ +u64-tree-reserve+)))
+(defun %u64-register-room-p (&optional scope)
+  "Room for one more u64 local in an FP register: the pool keeps free what the trees in
+   SCOPE (the LET's bindings and body) are shaped to need -- at least 3, at most
+   +U64-TREE-RESERVE+.  SuperscalarHash's nine locals over two-operand trees had two of
+   them in frame slots under the flat reserve of five: ~1200 spills and reloads an item."
+  (< *fp-reg-counter*
+     (- +fp-reg-max+ (if scope
+                         (max 3 (min +u64-tree-reserve+ (%u64-shape-need scope 0)))
+                         +u64-tree-reserve+))))
+
+(defun %u64-shape-need (form depth)
+  "An over-estimate of the FP registers the deepest arithmetic tree in FORM takes, from its
+   shape alone (the variables need not be bound yet): a leaf 1; an op of operands the most
+   any one of them takes after the ones before it are held; user macros seen through."
+  (cond ((> depth 60) +u64-tree-reserve+)
+        ((atom form) 1)
+        ((not (symbolp (car form)))
+         (let ((m 1)) (dolist (a form m) (setq m (max m (%u64-shape-need a (+ depth 1)))))))
+        ((name-eq (car form) "QUOTE") 1)
+        (t
+         (let ((x (handler-case (%u64-expand form) (error () form))))
+           (cond ((atom x) 1)
+                 ((not (and (symbolp (car x)) (listp (cdr x)))) 1)
+                 ((%u64-op-head-p (car x))
+                  (let ((args (if (or (name-eq (car x) "LDB") (name-eq (car x) "THE")) (cddr x) (cdr x)))
+                        (worst 1) (held 0))
+                    (dolist (a args)
+                      (setq worst (max worst (+ held (%u64-shape-need a (+ depth 1)))))
+                      (setq held 1))
+                    ;; LOGNOT, 1+, unary -: a constant beside the operand
+                    (if (null (cdr args)) (max worst 2) worst)))
+                 (t (let ((m 1))
+                      (dolist (a (cdr x) m)
+                        (setq m (max m (%u64-shape-need a (+ depth 1))))))))))))
 
 (defun %u64-home-init (val env home)
   "VAL, the init of a u64 local without a register, stored at HOME (two frame slots, the

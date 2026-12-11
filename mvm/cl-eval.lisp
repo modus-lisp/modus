@@ -7043,6 +7043,32 @@
    symbols (CLHS 11.1.2 per-package interning means a CL-TEST-package
    'LET is not EQ to ours) against the canonical CLHS Figure 3-2 set."
   (%check-symbol symbol)
+  (and (%special-operator-hash-p symbol)
+       (%special-operator-p-1 symbol)))
+
+;;; The NAME HASHES of every name SPECIAL-OPERATOR-P-1 can answer true for (compute-name-hash of
+;;; the name; a symbol keeps its own at slot 0, see cl-types.lisp %TYPENAME-IS), as literal
+;;; integers: a #.(compute-name-hash ...) is not allowed in image-only sources (cl-types.lisp
+;;; says why).  IMAGE CODE HAS NO LITERAL LISTS -- each quoted list below is built again at
+;;; every evaluation -- so SPECIAL-OPERATOR-P-1 made 24 strings and 47 conses, 2.9 KB, for every
+;;; symbol it was asked about.  FBOUNDP asks it of every name with no function, and guards
+;;; like (FBOUNDP 'ION-ON-P) sit in the network pump: on the T420 the relay links' polls made
+;;; 6-10 MB/s of garbage out of this alone.  A name whose hash is none of these cannot be a
+;;; special operator (the lists below match by name), so the miss allocates nothing; a hit --
+;;; or a collision -- still gets the full answer.
+(defun %special-operator-hash-p (symbol)
+  (and (symbolp symbol) (not (null symbol)) (not (eq symbol t))
+       (let ((h (%word-aref symbol 0)))
+         (or (eql h 372279278)  (eql h 44774594)  (eql h 130912968) (eql h 445617652)  ; BLOCK CATCH EVAL-WHEN FLET
+             (eql h 402801909)  (eql h 502453647) (eql h 463569520) (eql h 417505106)  ; FUNCTION GO IF LABELS
+             (eql h 536263002)  (eql h 431241200) (eql h 394026903) (eql h 131849359)  ; LET LET* LOAD-TIME-VALUE LOCALLY
+             (eql h 309402248)  (eql h 384043574) (eql h 30917607)  (eql h 28734859)   ; MACROLET M-V-CALL M-V-PROG1 PROGN
+             (eql h 187203043)  (eql h 338547669) (eql h 164933334) (eql h 260934892)  ; PROGV QUOTE RETURN-FROM SETQ
+             (eql h 1922347)    (eql h 495377437) (eql h 425658086) (eql h 218356233)  ; SYMBOL-MACROLET TAGBODY THE THROW
+             (eql h 182681998)                                                         ; UNWIND-PROTECT
+             (eql h 238798923)  (eql h 320224650) (eql h 80380232)  (eql h 133791479))))) ; DEFUN DEFMACRO LAMBDA DECLARE
+
+(defun %special-operator-p-1 (symbol)
   (or (member symbol '(let let* if progn setq quote lambda defun defmacro
                        block return-from tagbody go catch throw unwind-protect
                        eval-when locally progv multiple-value-call

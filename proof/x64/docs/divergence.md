@@ -16,6 +16,17 @@ Reported to modus in `X64-ALU-ALIAS-BUG.md` (not fixed).
 | 4 | `:shl` by imm8 ≥ 64: `shl r, n` is masked to `n & 63`; the interpreter and the spec give 0 (`:shr` and `:sar` handle it) | 1338 | no | reported |
 | 5 | Spilled destination (ALU, shifts, neg, li, inc/dec) and spilled→spilled `:mov` use RAX as scratch: VR changes | (counted as "VR clobbered") | yes, by design | the theorems list VR as clobbered for these templates; the front end must not keep VR live across them (not checked yet) |
 
+Each bug is exactly the precondition of a theorem (`lean/Mvmproof/Proofs/`), and the test's
+wrong cases are the cases that precondition excludes:
+
+| # | theorem | precondition |
+|---|---------|--------------|
+| 1 | `add_impl` … `subs_impl` (Alu.lean) | `phys b = some (dest d) → a = b` |
+| 2 | `cmp_impl`, `test_impl` (Cmp.lean) | `¬ (a = 16 ∧ phys b = none) ∧ ¬ (b = 16 ∧ phys a = none)` |
+| 3 | `testImm_impl` (Imm.lean) | `¬ ((phys a).getD 0 = 0 ∧ 128 ≤ imm ∧ imm ≤ 255)` |
+| 4 | `shl_impl` (Unary.lean) | `n < 64` |
+| 5 | every template with a spilled destination | VR is in the clobber set `clob d` |
+
 Spec choices made (recorded, not divergences):
 
 - Arithmetic is on 64-bit words for every word (no fixnum precondition): `:add` is `+` mod 2^64.

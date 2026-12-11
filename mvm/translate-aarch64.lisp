@@ -4309,9 +4309,17 @@
                 ;; generic-ABI argument order, not x86-64's.  Same flags,
                 ;; 0x3D0F00: VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|PARENT_SETTID|
                 ;; CHILD_CLEARTID (the join is the kernel zeroing the tid word).
-                ;; No CLONE_SETTLS: the child is born with the parent's
-                ;; TPIDR_EL0, i.e. the parent's window, until %TLS-INSTALL —
-                ;; exactly x86-64's FS arrangement.
+                ;; CLONE_SETTLS (0x80000) with the delta the spawner left at
+                ;; 0x10005020 (%TLS-PREPARE-BLOCK; translate-x64's
+                ;; +STW-CLONE-TLS-ADDR+), when it left one: the child is born
+                ;; with ITS OWN window in TPIDR_EL0.  Without it the child ran
+                ;; %THR-TRAMPOLINE's first calls on the SPAWNER's window while
+                ;; the spawner's ack loop was calling too -- and on AArch64 the
+                ;; argument count is a window word (0x10000150), so one of the
+                ;; child's calls read the spawner's count, went to
+                ;; %WRONG-NARGS with no heap of its own, and the process died
+                ;; at a garbage PC (every hosted thread living more than a few
+                ;; ms; x86-64 had this fixed, this arm had not).
                 ;;
                 ;; x9 carries the entry into the child: every register but x0
                 ;; and SP is copied.  x4/x5/x8 are saved around this arm
@@ -4322,9 +4330,17 @@
                 (a64-asr-imm buf +a64-x1+ +a64-x1+ 1)          ; newsp
                 (a64-asr-imm buf +a64-x2+ +a64-x2+ 1)          ; parent_tid
                 (a64-mov-reg buf +a64-x4+ +a64-x2+)            ; child_tid
-                (a64-movz buf +a64-x3+ 0 0)                    ; tls: unused
+                (a64-load-conv-addr buf +a64-x3+ #x10005020)   ; tls: the child's delta
+                (a64-ldr-unsigned buf +a64-x3+ +a64-x3+ 0)
                 (a64-movz buf +a64-x0+ #x0F00 0)
                 (a64-movk buf +a64-x0+ #x003D 1)               ; flags
+                (let ((no-tls (incf *mvm-label-counter*)))
+                  (a64-cmp-imm buf +a64-x3+ 0)
+                  (let ((i (a64-current-index buf)))
+                    (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i no-tls :bcond))
+                  (a64-movz buf +a64-x0+ #x8F00 0)               ; | CLONE_SETTLS
+                  (a64-movk buf +a64-x0+ #x003D 1)
+                  (a64-set-label buf no-tls))
                 (a64-movz buf +a64-x8+ 220 0)                  ; SYS_clone
                 (a64-svc buf 0)
                 (let ((child (incf *mvm-label-counter*))

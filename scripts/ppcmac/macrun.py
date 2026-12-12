@@ -11,12 +11,13 @@ SCRIPT is a list of steps, one per line:
 Serial port A is a unix socket; the monitor is another.  The display device is
 on (-g 1024x768x32) but shown nowhere: screendump reads it.
 """
-import os, re, socket, subprocess, sys, time, tempfile
+import atexit, os, re, shutil, socket, subprocess, sys, time, tempfile
 
 def main():
     disk, script = sys.argv[1], sys.argv[2]
     log = open(sys.argv[sys.argv.index('--log') + 1], 'w') if '--log' in sys.argv else sys.stdout
     d = tempfile.mkdtemp(prefix='macrun-')
+    atexit.register(shutil.rmtree, d, True)   # its sockets and QEMU's stderr
     ser, mon = os.path.join(d, 'ser'), os.path.join(d, 'mon')
     # MACRUN_MACHINE (mac99; mac99,via=pmu-adb is a PowerBook's input), MACRUN_CPU, MACRUN_NET,
     # MACRUN_DEPTH (32; 8 and 16 are what a real Mac's firmware may leave), MACRUN_MEM (MB)
@@ -36,10 +37,15 @@ def main():
                           '-monitor', f'unix:{mon},server=on,wait=off'] + net
                          # MACRUN_EXTRA: more QEMU options, e.g. "-global mac-i2s.wav=out.wav"
                          + os.environ.get('MACRUN_EXTRA', '').split(),
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                         stdout=subprocess.DEVNULL, stderr=open(os.path.join(d, 'qemu.err'), 'w'))
     for _ in range(1200):                # 120 s: a loaded host starts QEMU slowly
-        if os.path.exists(ser): break
+        if os.path.exists(ser) or q.poll() is not None: break
         time.sleep(0.1)
+    if not os.path.exists(ser):
+        # say why, rather than a FileNotFoundError from connect()
+        err = open(os.path.join(d, 'qemu.err')).read().strip()
+        sys.exit(f'macrun: QEMU ' + (f'exited {q.returncode}' if q.poll() is not None else 'made no serial socket in 120 s')
+                 + (f': {err}' if err else ''))
     s = socket.socket(socket.AF_UNIX); s.connect(ser); s.settimeout(0.5)
     for _ in range(1200):
         if os.path.exists(mon): break

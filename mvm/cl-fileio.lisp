@@ -126,7 +126,23 @@
 (defvar *cab-fds* nil)           ; alist (fd path . pos)
 (defvar *cab-fd-next* 900)
 
-(defun %cab-on () *cab-call*)
+;;; NO OPERATING SYSTEM.  A bare image has no kernel to take a syscall, so with no filesystem
+;;; installed every file primitive trapped -- (open "/x" :if-does-not-exist nil) included, which
+;;; signalled past HANDLER-CASE.  Where %CAB-NO-OS-P says so (a bare build redefines it to T),
+;;; a file primitive with no *CAB-CALL* asks an EMPTY filesystem instead: nothing exists, "/" is
+;;; an empty directory, and making or changing anything is an error.  Hosted: NIL, syscalls.
+(declaim (overridable %cab-no-os-p))
+(defun %cab-no-os-p () nil)
+
+(defun %cab-empty (op &rest args)
+  (case op
+    ((:exists :size :read :mtime :readdir) nil)
+    (:dir-p (equal (car args) "/"))
+    (t (error "no filesystem on this machine to ~(~a~) ~a" op (car args)))))
+
+(defun %cab-root () (or *cab-call* (function %cab-empty)))
+
+(defun %cab-on () (or *cab-call* (%cab-no-os-p)))
 
 ;;; MOUNTS.  *CAB-CALL* is the ROOT filesystem; another function of the same protocol can
 ;;; be mounted at a directory under it -- a network share at /Volumes/Pi, say -- and every
@@ -139,10 +155,10 @@
 (defvar *cab-mounts* nil)        ; list of (PREFIX . FN), longest PREFIX first; "/a/b", no trailing /
 
 (defun %cab (op &rest args)
-  "Dispatch OP to the cabinet shim.  Never called unless *CAB-CALL* is set."
+  "Dispatch OP to the cabinet shim.  Called only when %CAB-ON."
   (if *cab-mounts*
       (%cab-mounted op args)
-      (apply *cab-call* op args)))
+      (apply (%cab-root) op args)))
 
 (defun %cab-mount-norm (path)
   "PATH absolute, without a trailing slash (\"/\" stays \"/\")."
@@ -207,9 +223,9 @@
       (t
        (let ((kids (and path (member op '(:exists :dir-p :readdir)) (%cab-mount-children path))))
          (cond
-           ((null kids) (apply *cab-call* op args))
+           ((null kids) (apply (%cab-root) op args))
            ((eq op :readdir)
-            (let ((own (handler-case (apply *cab-call* op args) (t (c) nil))) (more nil))
+            (let ((own (handler-case (apply (%cab-root) op args) (t (c) nil))) (more nil))
               (dolist (k kids)
                 (unless (member k own :test (lambda (a b) (string= a (%cab-entry-name b))))
                   (setq more (cons k more))))

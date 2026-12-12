@@ -7329,6 +7329,11 @@
          ;; whole, then replay or record it form by form.
          (text (and (null fx0) (%fasl-stream-text stream)))
          (fx (or fx0 (and text (%fasl-open text))))
+         ;; The text was read off STREAM for the cache, so where the cache then
+         ;; declines it (no fasl directory: bare metal) the forms come from the
+         ;; text.  From STREAM -- drained -- every such LOAD read EOF at once
+         ;; and returned T having evaluated nothing.
+         (stream (if (and text (null fx)) (make-string-input-stream text) stream))
          (read-failed nil))
     (loop
       ;; These T-clauses are the PRACTICAL BOTTOM of the handler-case

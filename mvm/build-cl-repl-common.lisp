@@ -4154,7 +4154,7 @@
                ;; empty one (mvm/cl-fileio.lisp %CAB-NO-OS-P) instead of trapping on a Linux
                ;; syscall.  x64 only for now: the 68k Mac answers some of those syscalls itself.
                (if *cl-repl-x64-p* "
-(defun %cab-no-os-p () t)
+(defun modus.runtime::%cab-no-os-p () t)
 " "")))
 
 ;;; ARCH SLOT: the toplevel entry / probe program.  The hosted CLIs hand off to

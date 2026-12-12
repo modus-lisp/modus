@@ -140,7 +140,7 @@
   ;; a form is evaluated in place, on this thread -- the image's main one
   (glass.wm:wm-register-app *wm* "Lisp" 'glass-repl:repl-app :width 640 :height 400)
   ;; Activity: where the processor goes, the heap, the threads (below, with DESK-PASS)
-  (glass.wm:wm-register-app *wm* "Activity" 'activity-app :width 520 :height 420)
+  (glass.wm:wm-register-app *wm* "Activity" 'activity-app :width 520 :height 480)
   (glass.wm:wm-redraw *wm*)
   *wm*)
 
@@ -217,22 +217,27 @@
 (defun desk-turn ()
   "One turn: input, the window manager, the screen.  T when nothing happened
    (no event, nothing painted): an idle turn."
-  (mac-input-poll)
-  (sound-pump)                          ; ppcmac-sound: refill played periods
-  (incf *desk-turns*)
-  (let ((moved nil) (events nil))
-    (loop for e in (%coalesce-pointer (loop for e = (mac-next-event) while e collect e))
-          do (setq events t)
-             (case (first e)
-               (:pointer (glass.wm:wm-pointer *wm* (second e) (third e) (fourth e)) (setq moved t))
-               (:key (glass.wm:wm-key *wm* (second e) (third e)))))
-    (glass.wm:wm-tick *wm*)
-    (let ((painted (desk-present)))
-      ;; drawn again when it moved or a paint took it down (PAINTED alone: no)
-      (when (or moved (null *under-at*))
-        (pointer-hide)
-        (pointer-show *mac-mouse-x* *mac-mouse-y*))
-      (setq *desk-last-idle* (not (or events painted))))))
+  (let ((t0 (and *act-acc* (%tb))))     ; Activity's split of the turn, when it counts
+    (mac-input-poll)
+    (sound-pump)                          ; ppcmac-sound: refill played periods
+    (incf *desk-turns*)
+    (let ((moved nil) (events nil)
+          (es (%coalesce-pointer (loop for e = (mac-next-event) while e collect e))))
+      (when t0 (%act-add :input (%tb-since t0)) (%act-add :events (length es)) (setq t0 (%tb)))
+      (loop for e in es
+            do (setq events t)
+               (case (first e)
+                 (:pointer (glass.wm:wm-pointer *wm* (second e) (third e) (fourth e)) (setq moved t))
+                 (:key (glass.wm:wm-key *wm* (second e) (third e)))))
+      (glass.wm:wm-tick *wm*)
+      (when t0 (%act-add :tick (%tb-since t0)) (setq t0 (%tb)))
+      (let ((painted (desk-present)))
+        ;; drawn again when it moved or a paint took it down (PAINTED alone: no)
+        (when (or moved (null *under-at*))
+          (pointer-hide)
+          (pointer-show *mac-mouse-x* *mac-mouse-y*))
+        (when t0 (%act-add :show (%tb-since t0)) (when painted (%act-add :frames 1)))
+        (setq *desk-last-idle* (not (or events painted)))))))
 
 ;;; --- translation while idle ------------------------------------------------
 ;;; The native tier translates a function at its FIRST CALL (jit-ppc-native
@@ -271,6 +276,7 @@
   "Translate pending modules for up to *IDLE-JIT-MS*.  T while any remain."
   (when (eq *jit-todo* :unset)
     (setq *jit-todo* (or (ignore-errors (%jit-pending-names)) nil)))
+  (unless *jit-todo* (return-from desk-idle-jit nil))
   (let ((end (+ (get-internal-real-time)
                 (* *idle-jit-ms* (floor internal-time-units-per-second 1000)))))
     (loop while (and *jit-todo* (< (get-internal-real-time) end))
@@ -318,12 +324,32 @@
 
 (defun desk-co-yield ()
   (when *desk-co-yield*
-    (let ((now (get-internal-real-time)))
+    (let ((now (%tb)))                    ; fixnum ticks (Activity's clock, below)
       (when (or *desk-last-idle*
-                (> (- now *desk-yield-at*)
-                   (* *desk-busy-yield-ms* (floor internal-time-units-per-second 1000))))
+                (> (logand (- now *desk-yield-at*) #x1FFFFFFF)
+                   (* *desk-busy-yield-ms* (floor (%tb-hz) 1000))))
         (setq *desk-yield-at* now)
         (funcall *desk-co-yield*)))))
+
+(defvar *desk-idle-wait-ms* 4
+  "After an idle turn the desk waits this long (the other threads run meanwhile)
+   before the next.  Turning again at once, an idle PowerBook desk took ~4500
+   turns a second, consing ~200 bytes each (a 1.2 MB/s sawtooth) and spending a
+   fifth of the processor on the scheduler's switches, for input the trackpad
+   reports every ~14 ms (2026-12-12).")
+
+(defvar *desk-wait-fns* :unset "(%CO-WAIT . %CO-DEADLINE), or NIL without threads.")
+
+(defun desk-idle-wait ()
+  "Wait *DESK-IDLE-WAIT-MS* after an idle turn -- not while a sound plays (its
+   periods are refilled by the turns), nor without the threads."
+  (when (eq *desk-wait-fns* :unset)
+    (let ((w (%kernel-fn "%CO-WAIT")) (d (%kernel-fn "%CO-DEADLINE")))
+      (setq *desk-wait-fns* (and w d (cons w d)))))
+  (when (and *desk-wait-fns* *desk-co-yield* *desk-last-idle* (null *sound-source*)
+             (plusp *desk-idle-wait-ms*))
+    (funcall (car *desk-wait-fns*) :wake 0 0
+             (funcall (cdr *desk-wait-fns*) *desk-idle-wait-ms*))))
 
 (defun desk-net-start ()
   ;; (not a variable named YIELD: that name is the scheduler's, MODUS-INT's)
@@ -337,15 +363,28 @@
 ;;; The kiln desk's Activity window (vessel src/app.lisp) for this desk: the last
 ;;; two minutes, a sample a second, of where the processor went -- the desk's
 ;;; own turns, the other threads (cooperative: their time is the desk loop's
-;;; DESK-CO-YIELD), translation while idle -- and region 0's heap; the threads
+;;; DESK-CO-YIELD), translation while idle -- region 0's heap, the frames shown,
+;;; and the last second's turn split into input, windows and show; the threads
 ;;; and the open windows as they are now.  The loop counts only while an
 ;;; Activity window is open (*ACT-VIEWERS*).
+;;;
+;;; The clock is the timebase's low 29 bits (%TB), differences taken mod 2^29:
+;;; fixnums always.  GET-INTERNAL-REAL-TIME's microseconds pass ppc32's fixnums
+;;; 537 s after boot, and from then every mark made a bignum -- three a turn.
 (defconstant +act-len+ 120)
 (defvar *act* (make-array +act-len+ :initial-element nil) "The samples, a ring.")
 (defvar *act-n* 0 "Samples taken so far.")
 (defvar *act-viewers* 0 "Open Activity windows.")
 (defvar *act-acc* nil "The second being counted: a plist, or NIL when nobody watches.")
-(defvar *act-last* 0 "When the last %ACT-MARK charged its time.")
+(defvar *act-last* 0 "When the last %ACT-MARK charged its time (a %TB).")
+(defvar *act-pass-at* 0 "When this pass began (a %TB).")
+
+(defun %tb () (modus-int::%timebase-raw))
+(defun %tb-since (then) (logand (- (%tb) then) #x1FFFFFFF))
+(defun %tb-hz ()
+  "Timebase ticks a second (the boot info keeps the rate >> 16, tagged)."
+  (max 1 (* (ash (mem-ref #x07F80118 :u32) -1) 65536)))
+(defun %tb-ms (ticks) (floor ticks (max 1 (floor (%tb-hz) 1000))))
 
 (defun %act-sample (k)
   "The Kth newest sample (0 the latest), or NIL."
@@ -353,17 +392,21 @@
        (svref *act* (mod (- *act-n* 1 k) +act-len+))))
 
 (defun %act-start ()
-  (let ((now (get-internal-real-time)))
+  (let ((now (%tb)))
     (setq *act-last* now
           *act-acc* (list :t0 now :desk 0 :threads 0 :jit 0 :idle 0 :turns 0
+                          :input 0 :events 0 :tick 0 :show 0 :frames 0 :max 0
                           :gc (modus-int::%gc-epoch)))))
 
 (defun %act-mark (key)
   "Charge the time since the last mark to KEY."
   (when *act-acc*
-    (let ((now (get-internal-real-time)))
-      (setf (getf *act-acc* key) (+ (getf *act-acc* key) (- now *act-last*)))
+    (let ((now (%tb)))
+      (setf (getf *act-acc* key) (+ (getf *act-acc* key) (logand (- now *act-last*) #x1FFFFFFF)))
       (setq *act-last* now))))
+
+(defun %act-add (key n)
+  (when *act-acc* (setf (getf *act-acc* key) (+ (getf *act-acc* key) n))))
 
 (defun %act-heap-mb ()
   "(values USED SIZE): region 0's from-space, megabytes -- how far allocation has
@@ -390,37 +433,50 @@
   "Once a second's counting is done: its sample into the ring, and a new second."
   (let ((s *act-acc*))
     (when s
-      (let ((us (- (get-internal-real-time) (getf s :t0))))
-        (when (>= us internal-time-units-per-second)
-          (flet ((pc (key) (max 0 (min 100 (round (* 100 (getf s key)) us)))))
-            (multiple-value-bind (used size) (%act-heap-mb)
-              (multiple-value-bind (live waiting) (%act-threads)
-                (let* ((desk (pc :desk)) (threads (pc :threads)) (jit (pc :jit))
-                       (sm (list :desk desk :threads threads :jit jit
-                                 :busy (min 100 (+ desk threads jit))
-                                 :turns (getf s :turns)
-                                 :gc (logand (- (modus-int::%gc-epoch) (getf s :gc)) #xFFFF)
-                                 :used (or used 0) :size (or size 0)
-                                 :heap (if (and used size (plusp size)) (round (* 100 used) size) 0)
-                                 :live live :waiting waiting
-                                 :actors (or (ignore-errors (length (modus-int::actors-status))) 0))))
-                  (setf (svref *act* (mod *act-n* +act-len+)) sm)
-                  (setq *act-n* (+ *act-n* 1))))))
+      (let ((el (%tb-since (getf s :t0))) (hz (%tb-hz)))
+        (when (>= el hz)
+          (let ((per (max 1 (floor el 100))))
+            (flet ((pc (key) (max 0 (min 100 (round (getf s key) per))))
+                   (ms (key) (%tb-ms (getf s key))))
+              (multiple-value-bind (used size) (%act-heap-mb)
+                (multiple-value-bind (live waiting) (%act-threads)
+                  (let* ((desk (pc :desk)) (threads (pc :threads)) (jit (pc :jit))
+                         (sm (list :desk desk :threads threads :jit jit
+                                   :busy (min 100 (+ desk threads jit))
+                                   :turns (getf s :turns)
+                                   :fps (getf s :frames) :max (ms :max)
+                                   :input (ms :input) :events (getf s :events)
+                                   :tick (ms :tick) :show (ms :show)
+                                   :gc (logand (- (modus-int::%gc-epoch) (getf s :gc)) #xFFFF)
+                                   :used (or used 0) :size (or size 0)
+                                   :heap (if (and used size (plusp size)) (round (* 100 used) size) 0)
+                                   :live live :waiting waiting
+                                   :actors (or (ignore-errors (length (modus-int::actors-status))) 0))))
+                    (setf (svref *act* (mod *act-n* +act-len+)) sm)
+                    (setq *act-n* (+ *act-n* 1)))))))
           (%act-start))))))
 
 (defun desk-pass ()
   "One pass of the desk's loop: a turn, translation when it was idle, the other
    threads' turn -- each charged to Activity's second when it counts."
+  (when *act-acc* (setq *act-pass-at* (%tb)))
   (let ((idle (desk-turn)))
     (when *act-acc* (incf (getf *act-acc* :turns)))
     (%act-mark (if idle :idle :desk))
     (when idle (desk-idle-jit) (%act-mark :jit)))
   (desk-co-yield)
   (%act-mark :threads)
+  (when *act-acc*
+    (let ((p (%tb-since *act-pass-at*)))
+      (when (> p (getf *act-acc* :max)) (setf (getf *act-acc* :max) p))))
+  ;; the wait is idle time, though the other threads may run in it
+  (desk-idle-wait)
+  (%act-mark :idle)
   (%act-second))
 
-(defun %act-graph (fb x y w h keys colors)
-  "The samples' KEYS stacked (percentages), newest at the right, as bars in W x H at X Y."
+(defun %act-graph (fb x y w h keys colors &optional (scale 100))
+  "The samples' KEYS stacked, newest at the right, as bars in W x H at X Y; SCALE
+   is the full height's value."
   (glass:fb-rect fb x y w h #x181e27)
   (dotimes (q 4) (glass:fb-hline fb x (+ y (floor (* q h) 4)) w #x222a35))
   (dotimes (k (min *act-n* +act-len+))
@@ -429,7 +485,7 @@
            (x2 (+ x (- w (floor (* k w) +act-len+))))
            (base 0))
       (loop for key in keys for color in colors
-            do (let ((bh (min (- h base) (round (* h (or (getf sm key) 0)) 100))))
+            do (let ((bh (min (- h base) (round (* h (or (getf sm key) 0)) (max 1 scale)))))
                  (when (plusp bh)
                    (glass:fb-rect fb x1 (+ y (- h base bh)) (max 1 (- x2 x1)) bh color)
                    (incf base bh)))))))
@@ -439,7 +495,8 @@
   (ignore-errors (mapcar #'glass.wm::surf-title (glass.wm::wm-surfaces *wm*))))
 
 (defun activity-app (fb)
-  "Activity: the processor, the heap and the threads, redrawn as each second's sample comes."
+  "Activity: the processor, the heap, the display and the threads, redrawn as
+   each second's sample comes."
   (incf *act-viewers*)
   (unless *act-acc* (%act-start))
   (let ((seen -1) (closed nil))
@@ -456,35 +513,52 @@
                     (if (null sm)
                         (glass:fb-text fb 12 12 "Measuring..." :size 14 :color dim)
                         (let ((up (floor (get-internal-real-time) internal-time-units-per-second)))
+                          ;; PROCESSOR
                           (glass:fb-text fb 12 8 "Processor" :size 13 :color dim)
                           (glass:fb-text fb 12 24 (format nil "~D% busy" (getf sm :busy)) :size 22 :color fg)
                           (right 12 (format nil "desk ~D%, threads ~D%, translating ~D%"
                                             (getf sm :desk) (getf sm :threads) (getf sm :jit)))
-                          (right 30 (format nil "~D turns/s" (getf sm :turns)))
+                          (right 30 (format nil "~D turns/s, slowest ~D ms" (getf sm :turns) (getf sm :max)))
                           (%act-graph fb 12 54 gw 64 '(:desk :threads :jit) '(#x5fd38a #x6ab0ff #xffb454))
+                          ;; MEMORY
                           (glass:fb-text fb 12 128 "Memory" :size 13 :color dim)
                           (glass:fb-text fb 12 144 (format nil "~D of ~D MB" (getf sm :used) (getf sm :size))
                                          :size 22 :color fg)
                           (right 148 (format nil "~D collection~:P in the last second" (getf sm :gc)))
-                          (%act-graph fb 12 174 gw 48 '(:heap) '(#x6ab0ff))
-                          (glass:fb-text fb 12 232 "Threads" :size 13 :color dim)
-                          (glass:fb-text fb 12 248
-                                         (format nil "~D live, ~D waiting~@[; ~D actor~:P~]"
-                                                 (getf sm :live) (getf sm :waiting)
-                                                 (and (plusp (getf sm :actors)) (getf sm :actors)))
-                                         :size 14 :color fg)
-                          (glass:fb-text fb 12 272
-                                         (format nil "Up ~D:~2,'0D:~2,'0D~@[, warm at ~D s~]"
-                                                 (floor up 3600) (mod (floor up 60) 60) (mod up 60)
-                                                 *desk-warm-at*)
-                                         :size 12 :color fg)
-                          (let ((y 296) (ws (%act-windows)))
-                            (when ws
-                              (glass:fb-text fb 12 y "Windows" :size 13 :color dim)
-                              (dolist (title ws)
-                                (incf y 17)
-                                (when (> (+ y 14) h) (return))
-                                (glass:fb-text fb 24 y (or title "(untitled)") :size 12 :color fg))))))))
+                          (%act-graph fb 12 174 gw 48 '(:used) '(#x6ab0ff) (max 1 (getf sm :size)))
+                          ;; DISPLAY: frames shown a second -- the desk paints only what
+                          ;; changed, so a still desk is 0 fps (Activity's own redraw counts)
+                          (let ((y 230) (peak 0))
+                            (dotimes (k (min *act-n* +act-len+))
+                              (setq peak (max peak (or (getf (%act-sample k) :fps) 0))))
+                            (let ((top (* 30 (max 1 (ceiling peak 30)))))
+                              (glass:fb-text fb 12 y "Display" :size 13 :color dim)
+                              (glass:fb-text fb 12 (+ y 16) (format nil "~D fps" (getf sm :fps)) :size 22 :color fg)
+                              (right y (format nil "scale ~D fps" top))
+                              (%act-graph fb 12 (+ y 46) gw 40 '(:fps) '(#xffb454) top))
+                            (incf y 96)
+                            (glass:fb-text fb 12 y
+                                           (format nil "Last second: input ~D ms (~D events), windows ~D ms, show ~D ms"
+                                                   (getf sm :input) (getf sm :events) (getf sm :tick) (getf sm :show))
+                                           :size 12 :color fg)
+                            ;; THREADS
+                            (glass:fb-text fb 12 (+ y 18)
+                                           (format nil "Threads: ~D live, ~D waiting~@[; ~D actor~:P~]"
+                                                   (getf sm :live) (getf sm :waiting)
+                                                   (and (plusp (getf sm :actors)) (getf sm :actors)))
+                                           :size 12 :color fg)
+                            (glass:fb-text fb 12 (+ y 36)
+                                           (format nil "Up ~D:~2,'0D:~2,'0D~@[, warm at ~D s~]"
+                                                   (floor up 3600) (mod (floor up 60) 60) (mod up 60)
+                                                   *desk-warm-at*)
+                                           :size 12 :color fg)
+                            (let ((y (+ y 60)) (ws (%act-windows)))
+                              (when ws
+                                (glass:fb-text fb 12 y "Windows" :size 13 :color dim)
+                                (dolist (title ws)
+                                  (incf y 17)
+                                  (when (> (+ y 14) h) (return))
+                                  (glass:fb-text fb 24 y (or title "(untitled)") :size 12 :color fg)))))))))
                 t))
             nil
             (lambda ()

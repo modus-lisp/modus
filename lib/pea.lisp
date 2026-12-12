@@ -1641,24 +1641,42 @@
       (error "pod: member ~a is not the pea the pod lists" name))
     pea))
 
+(defun pod-vouched (octets sha256)
+  "The pod in OCTETS, its every member vouched for (*PEA-VOUCHED*): OCTETS must hash to SHA256,
+   a hex SHA-256 from somewhere this image trusts (its builder).  The pod holds its members on
+   its own, so a caller can drop OCTETS before installing it -- on a small heap, the pod's size
+   again."
+  (unless (and (typep octets '(vector (unsigned-byte 8)))
+               (string= (string-downcase sha256) (%pea-hex (pea-sha256 octets))))
+    (error "pod: its octets are not the ones vouched for (SHA-256 ~a)" sha256))
+  (let ((pod (pod-from-octets octets)))
+    (dolist (m (getf (pod-manifest pod) :members) pod)
+      (pea-vouch (getf m :id)))))
+
 (defun pod-install-in-memory (source &key sha256)
   "Install every member of SOURCE (a pod's octets or a POD) with no files,
    dependencies first; a member already installed at its :SOURCE-ID is
    skipped.  SHA256: the hex SHA-256 SOURCE's octets must have -- from
    somewhere this image trusts (its builder): then every member is vouched
-   for (*PEA-VOUCHED*), its compiled layers used unsigned.  Returns one
-   (:NAME N :LAYER-FILES K) per member installed."
-  (when sha256
-    (unless (and (typep source '(vector (unsigned-byte 8)))
-                 (string= (string-downcase sha256) (%pea-hex (pea-sha256 source))))
-      (error "pod: its octets are not the ones vouched for (SHA-256 ~a)" sha256)))
-  (let ((pod (if (pod-p source) source (pod-from-octets source))) (acc nil))
-    (when sha256
-      (dolist (m (getf (pod-manifest pod) :members)) (pea-vouch (getf m :id))))
+   for (*PEA-VOUCHED*), its compiled layers used unsigned (POD-VOUCHED).
+   Each member's octets leave the pod once it is installed, and its preloaded
+   records with them: the install holds one member at a time, not all of
+   them.  Returns one (:NAME N :LAYER-FILES K) per member installed."
+  (let ((pod (cond ((pod-p source) source)
+                   (sha256 (pod-vouched source sha256))
+                   (t (pod-from-octets source))))
+        (acc nil))
+    (setq source nil)
     (dolist (m (pod-members pod) (nreverse acc))
-      (unless (equal (getf (pea-installed (getf m :name)) :source-id) (getf m :source-id))
-        ;; a vouched pod's bytes are checked whole: its members need not be hashed again
-        (push (pea-install-in-memory (pod-member-pea pod (getf m :name) :verify (not sha256))) acc)))))
+      (let ((key (concatenate 'string "peas/" (getf m :name) ".pea")))
+        (unless (equal (getf (pea-installed (getf m :name)) :source-id) (getf m :source-id))
+          ;; a vouched pod's bytes were checked whole: its members need not be hashed again
+          (push (pea-install-in-memory
+                 (pod-member-pea pod (getf m :name)
+                                 :verify (not (member (getf m :id) *pea-vouched* :test #'equal))))
+                acc)
+          (pea-preload-clear))
+        (remhash key (pod-table pod))))))
 
 (defun pod-load (source &key (cache (pea-cache-directory)))
   "Load every member of SOURCE (a pod path, octets or a POD) through

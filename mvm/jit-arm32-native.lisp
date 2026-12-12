@@ -475,6 +475,31 @@ the image: a DEFVAR's initform does not run there).")
 (defun %narm-done-p (bc)
   (and (member bc *narm-done* :test (function eq)) t))
 
+(defun %narm-native-name-p (name)
+  "NAME reaches code in the area now: its function's word is an address there, tagged 3."
+  (let ((f (%narm-current-fn name)))
+    (and f (let ((a (- (%val->word f) 3)))
+             (and (<= (first *arm32-native-area*) a) (< a *narm-end*))))))
+
+(defun %jit-prune-module-p (bc names)
+  "mvm-eval's JIT-PRUNE seam (overridden here): module BC may go when this tier translated
+   it (*NARM-DONE*, which a refused module joins too) and every one of its NAMES is still
+   that code.  A saved core with libraries loaded kept every module's bytecode and tables:
+   1.4 MB of bytecode in 519 modules after natrium/secp256k1 on the Palm."
+  (and names (%narm-done-p bc)
+       (let ((all t))
+         (dolist (nm names) (unless (%narm-native-name-p nm) (setq all nil)))
+         all)))
+
+(defun %jit-forget-modules (bcs)
+  "mvm-eval's JIT-PRUNE seam (overridden here): BCS are pruned; off the done and whole lists."
+  (when bcs
+    (when (boundp (quote *narm-done*))
+      (setq *narm-done* (remove-if (lambda (bc) (member bc bcs :test (function eq))) *narm-done*)))
+    (when (boundp (quote *narm-ok*))
+      (setq *narm-ok* (remove-if (lambda (bc) (member bc bcs :test (function eq))) *narm-ok*))))
+  nil)
+
 (defun %narm-on-defun (names)
   "Translate the module mvm-eval just installed for NAMES and publish its DEFUNs; on
    any failure they stay interpreted.  T when translated.  A success retries the

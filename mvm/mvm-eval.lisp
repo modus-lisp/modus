@@ -2650,6 +2650,23 @@
           (and *jit-source-links* (gethash name *jit-source-links*)))
       t nil))
 
+(declaim (overridable %jit-forget-modules))
+(defun %jit-forget-modules (bcs)
+  "JIT-PRUNE's second seam: modules BCS (their bytecode) are gone; a native tier drops them
+   from its own lists.  The arm32 tier's done list kept every pruned module's bytecode alive:
+   the registry entries went, the 2 MB of bytecode stayed (natrium/secp256k1 on the Palm)."
+  bcs
+  nil)
+
+(declaim (overridable %jit-prune-module-p))
+(defun %jit-prune-module-p (bc names)
+  "May JIT-PRUNE drop module BC, whose DEFUNs are NAMES: JIT-EAGER built it, and every
+   name still resolves to native code.  A native tier with its own bookkeeping (the arm32
+   one, mvm/jit-arm32-native.lisp) overrides it."
+  (let ((all t))
+    (dolist (nm names) (unless (%jit-fn-native-p nm) (setq all nil)))
+    (and all names (member bc *jit-eager-built* :test (function eq)) t)))
+
 (defun jit-prune ()
   "THE EXPLICIT CLEAN STEP, run before a save (alongside SAVE-AND-DIE's full
    collection).  A runtime DEFUN keeps, for JIT-EAGER, its module's bytecode
@@ -2664,14 +2681,13 @@
    failed, skipped, or replaced since -- is left whole.  Returns
    (:PRUNED modules :NAMES n :KEPT modules :EVAL-CACHE forms), and drops the
    eval cache (below)."
-  (let ((pruned 0) (nnames 0) (kept 0) (mods nil))
+  (let ((pruned 0) (nnames 0) (kept 0) (mods nil) (gone nil))
     (when *jit-module-registry*
       (maphash (lambda (k m) k (unless (member m mods :test (function eq)) (setq mods (cons m mods))))
                *jit-module-registry*)
       (dolist (m mods)
-        (let ((bc (car m)) (names (car (cddr (cddddr m)))) (all t))
-          (dolist (nm names) (unless (%jit-fn-native-p nm) (setq all nil)))
-          (if (and all names (member bc *jit-eager-built* :test (function eq)))
+        (let ((bc (car m)) (names (car (cddr (cddddr m)))))
+          (if (%jit-prune-module-p bc names)
               (progn
                 (dolist (nm names)
                   (remhash nm *jit-module-registry*)
@@ -2679,8 +2695,10 @@
                   (when *jit-trampoline-forwards* (remhash nm *jit-trampoline-forwards*)))
                 (when *jit-page-cache* (remhash bc *jit-page-cache*))
                 (setq *jit-eager-built* (delete bc *jit-eager-built* :test (function eq)))
+                (setq gone (cons bc gone))
                 (setq pruned (+ pruned 1) nnames (+ nnames (length names))))
-              (setq kept (+ kept 1))))))
+              (setq kept (+ kept 1)))))
+      (%jit-forget-modules gone))
     ;; The eval cache (*MVM-EVAL-CACHE*: source forms -> compiled module) is a
     ;; compile-speed cache for forms evaluated again; in a saved core it held
     ;; every top-level form of every library loaded, its bytecode and tables --
@@ -2688,7 +2706,26 @@
     ;; refills itself on demand.
     (let ((forms (if (hash-table-p *mvm-eval-cache*) (hash-table-count *mvm-eval-cache*) 0)))
       (setq *mvm-eval-cache* nil)
-      (list :pruned pruned :names nnames :kept kept :eval-cache forms))))
+      (list :pruned pruned :names nnames :kept kept :eval-cache forms
+            :fn-names (%jit-prune-fn-names)))))
+
+(defun %jit-prune-fn-names ()
+  "JIT-PRUNE's last step: *%FN-NAMES* (function object -> name, for printing) is an EQ table
+   with strong keys, so it kept every interpreter trampoline a runtime DEFUN ever had -- and
+   through it the module's bytecode -- after native code replaced it.  On the Palm, natrium/
+   secp256k1's 827 such entries held 1.9 MB of bytecode in a saved core.  Drop each entry whose
+   name now reaches NATIVE code (tag 3) through another object; a still-interpreted function
+   keeps its name for backtraces.  The number dropped."
+  (let ((gone nil))
+    (when (hash-table-p *%fn-names*)
+      (maphash (lambda (fn name)
+                 (when (stringp name)
+                   (let ((now (%mvm-resolve-runtime-fn name)))
+                     (when (and now (not (eq now fn)) (eql (logand (%val->word now) 15) 3))
+                       (setq gone (cons fn gone))))))
+               *%fn-names*)
+      (dolist (fn gone) (remhash fn *%fn-names*)))
+    (length gone)))
 
 (defun compact-names ()
   "THE OTHER EXPLICIT CLEAN STEP before a save (kiln runs it after JIT-PRUNE):

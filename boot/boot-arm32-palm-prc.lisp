@@ -6,11 +6,15 @@
 ;;;; MODUS.BIN (and MODUS.DAT); the application is installed in the Palm by a HotSync.
 ;;;;
 ;;;; WHEN IT STARTS.  Tapped in the Launcher (sysAppLaunchCmdNormalLaunch), it starts Modus.  With
-;;;; *PALM-PRC-AUTOSTART* (off: on the device the first try froze the reset at the Palm logo, and a
-;;;; warm reset left the Launcher without its database until a soft reset with the app deleted), at
-;;;; each reset (sysAppLaunchCmdSystemReset) it registers for the end-of-reset notification
-;;;; (sysNotifyResetFinishedEvent, 'rstf'), and when that comes it starts Modus -- unless a hardware
-;;;; button is held (KeyCurrentState), which leaves Palm OS up.  A warm reset (the reset button with
+;;;; *PALM-PRC-AUTOSTART* (MODUS_PALM_AUTOSTART=1), at each reset (sysAppLaunchCmdSystemReset) it
+;;;; registers for the end-of-reset notification (sysNotifyResetFinishedEvent, 'rstf'), and when
+;;;; that comes -- unless a hardware button is held (KeyCurrentState), which leaves Palm OS up -- it
+;;;; broadcasts its own notification ('Mdus'), deferred: Palm OS delivers that from the running
+;;;; application's event loop, the reset done, and then it asks for itself as the next application
+;;;; (SysUIAppSwitch), launched as if tapped.  (A first try took over inside the end-of-reset
+;;;; notification itself: the device froze at the Palm logo, and a warm reset then left the
+;;;; Launcher without its database until a soft reset with the app deleted.  A switch asked for
+;;;; inside it did nothing: Palm OS launches its default application after that broadcast.)  A warm reset (the reset button with
 ;;;; the scroll-up button held) sends no reset launch codes, so it always leaves Palm OS up too: the
 ;;;; way back from any trouble, and the way to delete the application.
 ;;;;
@@ -53,8 +57,8 @@
 
 (defconstant +palm-prc-mach+ 844 "Linux's machine number for the Palm Tungsten|E2.")
 (defconstant +palm-prc-creator+ "Mdus" "The application's creator code.")
-(defvar *palm-prc-autostart* nil
-  "True: MODUS.PRC starts Modus at the end of each reset too (see the file header).")
+(defvar *palm-prc-autostart* (equal (sb-ext:posix-getenv "MODUS_PALM_AUTOSTART") "1")
+  "True (MODUS_PALM_AUTOSTART=1): MODUS.PRC starts Modus after each reset too (see the file header).")
 
 (defun %palm-cp15 (read crn rd crm opc2)
   "MCR/MRC p15, 0, RD, cCRN, cCRM, OPC2 (READ: MRC) as a word."
@@ -262,8 +266,8 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
              (trap (n) (w #x4E4F n))
              (code4 (s) (reduce (lambda (a c) (logior (ash a 8) (char-code c))) s :initial-value 0)))
       ;; the frame: appInfoP -4, prevGlobals -8, globals -12, dbID -16, cardNo -18, result -24,
-      ;; the screen's bits -28, the resource's handle -32
-      (w #x4E56 #xFFE0)                       ; link a6,#-32
+      ;; the screen's bits -28, the resource's handle -32, a SysNotifyParamType -52 (18 bytes)
+      (w #x4E56 #xFFCC)                       ; link a6,#-52
       (w #x42AE #xFFE8)                       ; clr.l -24(a6)
       (w #x42AE #xFFE4)                       ; clr.l -28(a6)
       (w #x486E #xFFF4 #x486E #xFFF8 #x486E #xFFFC)   ; pea globals, prevGlobals, appInfoP
@@ -291,16 +295,50 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (w #x3F2E #xFFEE)                       ; move.w cardNo,-(sp)
       (trap #xA353)                           ; SysNotifyRegister
       (w #x4FEF 20)                           ; lea 20(sp),sp
+      (w #x42A7 #x4267 #x42A7)                ; userDataP, priority, callbackP: as above
+      (w #x2F3C) (l32 (code4 +palm-prc-creator+))   ; move.l #'Mdus',-(sp): our own, below
+      (w #x2F2E #xFFF0)                       ; move.l dbID,-(sp)
+      (w #x3F2E #xFFEE)                       ; move.w cardNo,-(sp)
+      (trap #xA353)                           ; SysNotifyRegister
+      (w #x4FEF 20)                           ; lea 20(sp),sp
       (branch #x6000 :exit)
-      ;; a notification: the reset's end, and no button held?
+      ;; a notification: the reset's end (then, no button held, our own, deferred), or our own
       (here :notify)
       (w #x206E #xFFFC)                       ; movea.l -4(a6),a0
       (w #x2068 2)                            ; movea.l 2(a0),a0: cmdPBP, a SysNotifyParamType
-      (w #x0C90) (l32 (code4 "rstf"))         ; cmpi.l #'rstf',(a0): notifyType
+      (w #x0C90) (l32 (code4 +palm-prc-creator+))   ; cmpi.l #'Mdus',(a0): notifyType
+      (branch #x6700 :switch)
+      (w #x0C90) (l32 (code4 "rstf"))         ; cmpi.l #'rstf',(a0)
       (branch #x6600 :exit)
       (trap #xA2A2)                           ; KeyCurrentState
       (w #x4A80)                              ; tst.l d0
       (branch #x6600 :exit)                   ; a button held: Palm OS stays
+      ;; not taken over here, inside the reset's broadcast (that froze the device at the Palm logo,
+      ;; and cost the Launcher its database), nor switched to (Palm OS launches its default
+      ;; application after the broadcast, over a switch asked for in it): our own notification,
+      ;; deferred -- Palm OS delivers it from the running application's event loop, the reset done
+      (w #x2D7C) (l32 (code4 +palm-prc-creator+)) (w #xFFCC)   ; move.l #'Mdus',-52(a6): notifyType
+      (w #x2D7C) (l32 (code4 +palm-prc-creator+)) (w #xFFD0)   ; move.l #'Mdus',-48(a6): broadcaster
+      (w #x42AE #xFFD4 #x42AE #xFFD8)         ; clr.l notifyDetailsP; clr.l userDataP
+      (w #x426E #xFFDC)                       ; clr.w handled, reserved2
+      (w #x4267)                              ; clr.w -(sp): paramSize 0
+      (w #x486E #xFFCC)                       ; pea -52(a6)
+      (trap #xA356)                           ; SysNotifyBroadcastDeferred
+      (w #x5C8F)                              ; addq.l #6,sp
+      (branch #x6000 :exit)
+      ;; our own, from the event loop: this application asked for as the next one -- a normal
+      ;; launch, as a tap in the Launcher
+      (here :switch)
+      (w #x486E #xFFF0 #x486E #xFFEE)         ; pea dbID; pea cardNo
+      (trap #xA0AC)                           ; SysCurAppDatabase(&cardNo, &dbID)
+      (w #x508F)                              ; addq.l #8,sp
+      (w #x42A7)                              ; clr.l -(sp): cmdPBP
+      (w #x4267)                              ; clr.w -(sp): sysAppLaunchCmdNormalLaunch
+      (w #x2F2E #xFFF0)                       ; move.l dbID,-(sp)
+      (w #x3F2E #xFFEE)                       ; move.w cardNo,-(sp)
+      (trap #xA0A7)                           ; SysUIAppSwitch
+      (w #x4FEF 12)                           ; lea 12(sp),sp
+      (branch #x6000 :exit)
       ;; take over: a click, the screen's bits, the ARM resource, locked, called
       (here :takeover)
       (w #x3F3C 6)                            ; move.w #sndConfirmation,-(sp)

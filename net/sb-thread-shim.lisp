@@ -699,6 +699,15 @@ modus: unhandled error in a thread: "))
 (defun sb-thread::grab-mutex (mutex &key (waitp t) timeout)
   "Acquire MUTEX.  T if acquired, NIL if WAITP was NIL and it was held, or if
    TIMEOUT (seconds) expired."
+  (%grab-mutex-3 mutex waitp timeout))
+
+;;; GRAB-MUTEX's body, its arguments POSITIONAL.  A call with keywords conses
+;;; them into a list here (:WAITP T :TIMEOUT NIL: 64 bytes), and WITH-MUTEX is
+;;; on every channel operation: measured on the T420, the gateway's relay
+;;; threads made ~170,000 of these lists in 25 seconds of idling.  WITH-MUTEX,
+;;; WITH-RECURSIVE-LOCK and the channels call this.
+(defun %grab-mutex-3 (mutex waitp timeout)
+  "GRAB-MUTEX, with WAITP and TIMEOUT given in that order."
   (let ((cell (%mutex-cell mutex)))
     (cond
       ((not waitp)
@@ -757,7 +766,7 @@ modus: unhandled error in a thread: "))
       (setq rest (cddr rest)))
     (let ((m (gensym "MUTEX")) (got (gensym "GOT")))
       `(let* ((,m ,mutex)
-              (,got (sb-thread::grab-mutex ,m :waitp ,waitp :timeout ,timeout)))
+              (,got (%grab-mutex-3 ,m ,waitp ,timeout)))
          (if ,got
              (unwind-protect (progn ,@body)
                (sb-thread::release-mutex ,m))
@@ -790,7 +799,7 @@ modus: unhandled error in a thread: "))
              (unwind-protect (progn ,@body)
                (%gc-write64 (+ ,cell #x18)
                             (- (%gc-read64 (+ ,cell #x18)) 1))))
-           (if (sb-thread::grab-mutex ,m :waitp ,waitp :timeout ,timeout)
+           (if (%grab-mutex-3 ,m ,waitp ,timeout)
                (unwind-protect (progn ,@body)
                  (sb-thread::release-mutex ,m))
                nil)))))
@@ -825,13 +834,18 @@ modus: unhandled error in a thread: "))
    without it; this does not, because the sequence counter's increment is a
    plain read-modify-write and this ISA has an unconditional exchange but no
    atomic add.  Signalling without the mutex can lose a wakeup."
-  (let* ((cv (+ (%waitqueue-cell queue) #x08))
-         (mcell (%mutex-cell mutex))
-         (raw (if timeout (truncate (* timeout 1000) 1) 0))
+  (let* ((raw (if timeout (truncate (* timeout 1000) 1) 0))
          ;; A timeout that rounds to zero milliseconds must not become "no
          ;; timeout" — that is an infinite park where the caller asked for a
          ;; brief one.  Floor it at 1 ms.
          (ms (if timeout (if (< raw 1) 1 raw) 0)))
+    (%condition-wait-ms queue mutex ms)))
+
+(defun %condition-wait-ms (queue mutex ms)
+  "CONDITION-WAIT for at most MS milliseconds (a positive integer), or with MS 0
+   for as long as it takes; no keywords and no ratio, for the channels' waits."
+  (let ((cv (+ (%waitqueue-cell queue) #x08))
+        (mcell (%mutex-cell mutex)))
     ;; The owner word is this layer's, not the futex's: %COND-WAIT-MS drops and
     ;; re-takes the raw mutex, so the ownership record has to follow it.
     (%gc-write64 (+ mcell #x10) 0)

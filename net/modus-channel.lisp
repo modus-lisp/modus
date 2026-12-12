@@ -376,12 +376,28 @@
                   :not-empty (sb-thread:make-waitqueue :name "modus channel: not empty")
                   :not-full (sb-thread:make-waitqueue :name "modus channel: not full"))))
 
-(defun %chan-remaining (deadline)
-  "Seconds left before DEADLINE (a %MONOTONIC-NS value), NIL for no deadline."
-  (if deadline (/ (max 0 (- deadline (%monotonic-ns))) 1000000000) nil))
+;;; THE WAITS ALLOCATE AS LITTLE AS THEY CAN.  A relay's reader polls its inbox
+;;; hundreds of times a second (cl-nostr's PUMP: TRY-RECEIVE, then RECEIVE with
+;;; the time left), and each wait used to cons a ratio of seconds, the keyword
+;;; lists of GRAB-MUTEX and CONDITION-WAIT, and the bignum arithmetic between:
+;;; most of an idle T420's 4 MB/s.  Deadlines are integer nanoseconds, waits
+;;; integer milliseconds (%CONDITION-WAIT-MS), the mutex is taken positionally
+;;; (%GRAB-MUTEX-3), and a zero timeout on an empty channel answers at once.
+
+(defun %chan-wait-ms (deadline)
+  "Milliseconds to wait before DEADLINE (a %MONOTONIC-NS value): at least 1
+   while any time is left, 0 for no deadline (wait as long as it takes)."
+  (if deadline (max 1 (ceiling (- deadline (%monotonic-ns)) 1000000)) 0))
+
+(defun %chan-expired-p (deadline)
+  (and deadline (<= deadline (%monotonic-ns))))
 
 (defun %chan-deadline (timeout)
-  (if timeout (+ (%monotonic-ns) (truncate (* timeout 1000000000) 1)) nil))
+  "TIMEOUT seconds from now as a %MONOTONIC-NS value; NIL for none."
+  (cond ((null timeout) nil)
+        ((eql timeout 0) (%monotonic-ns))
+        ((integerp timeout) (+ (%monotonic-ns) (* timeout 1000000000)))
+        (t (+ (%monotonic-ns) (truncate (* timeout 1000000000) 1)))))
 
 (defun modus::channel-send (channel value &key timeout)
   "Copy VALUE into CHANNEL.  T once it is in; NIL if TIMEOUT seconds passed
@@ -397,13 +413,12 @@
     (when (> need cap)
       (error "modus:channel-send: a ~D-byte message does not fit in a ~D-byte channel."
              need cap))
-    (sb-thread:grab-mutex mutex)
+    (%grab-mutex-3 mutex t nil)
     (unwind-protect
          (progn
            (loop while (> need (- cap (%chan-used channel)))
-                 do (when (and deadline (<= (%chan-remaining deadline) 0)) (return nil))
-                    (sb-thread:condition-wait (%chan-not-full channel) mutex
-                                              :timeout (%chan-remaining deadline)))
+                 do (when (%chan-expired-p deadline) (return nil))
+                    (%condition-wait-ms (%chan-not-full channel) mutex (%chan-wait-ms deadline)))
            (when (<= need (- cap (%chan-used channel)))
              (let ((at (mod (+ (%chan-head channel) (%chan-used channel)) cap)))
                (dotimes (i 4)
@@ -420,17 +435,20 @@
   "The next value sent on CHANNEL, as a fresh copy in this thread's heap, and T.
    With TIMEOUT (seconds), NIL and NIL if nothing arrived in time; without,
    wait as long as it takes."
+  ;; nothing there and no wait asked for: answer without the lock (a message
+  ;; landing just now is taken by the next look)
+  (when (and (eql timeout 0) (< (%chan-used channel) 4))
+    (return-from modus::channel-receive (values nil nil)))
   (let* ((cap (%chan-cap channel)) (ring (%chan-ring channel))
          (mutex (%chan-mutex channel))
          (deadline (%chan-deadline timeout))
          (bytes nil))
-    (sb-thread:grab-mutex mutex)
+    (%grab-mutex-3 mutex t nil)
     (unwind-protect
          (progn
            (loop while (< (%chan-used channel) 4)
-                 do (when (and deadline (<= (%chan-remaining deadline) 0)) (return nil))
-                    (sb-thread:condition-wait (%chan-not-empty channel) mutex
-                                              :timeout (%chan-remaining deadline)))
+                 do (when (%chan-expired-p deadline) (return nil))
+                    (%condition-wait-ms (%chan-not-empty channel) mutex (%chan-wait-ms deadline)))
            (when (>= (%chan-used channel) 4)
              (let ((at (%chan-head channel)) (n 0))
                (dotimes (i 4)

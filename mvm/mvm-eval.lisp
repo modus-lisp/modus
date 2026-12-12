@@ -2614,6 +2614,19 @@
    bytecode vector, so a module registered from elsewhere (a cache) never
    picks up another module's instructions.")
 
+(defun %jit-registry-key (name)
+  "*JIT-MODULE-REGISTRY*'s key for function NAME: the key runtime DEFUN made for
+   it (%SYM-NAME-OR-HASH), \"PKG::NAME\" for a runtime-born package's symbol.
+   The tiers' %JIT-EAGER-ALL looked NAME up by (STRING NAME), the bare name, so
+   (compile 'pkg::f) silently translated nothing outside the bare-key packages:
+   a natrium payload's COMPILE pass left every module interpreted."
+  (if (stringp name)
+      name
+      (let ((k (modus.runtime::%sym-name-or-hash name)))
+        (if (and (consp k) (stringp (car k)) (> (length (car k)) 0))
+            (car k)
+            (string name)))))
+
 (defun %jit-register-module (names bc entry ft-list fn-table rt-table lam-offsets)
   (%jit-note-source names)
   (when (and (boundp (quote *%load-depth*)) (eql *%load-depth* 1))

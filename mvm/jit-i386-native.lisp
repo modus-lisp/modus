@@ -567,7 +567,7 @@
     (when (and (not (and (boundp (quote *n386-off*)) *n386-off*)) (%n386-ready)
                *jit-module-registry*)
       (if name
-          (let* ((key (string name)) (m (gethash key *jit-module-registry*)))
+          (let* ((key (%jit-registry-key name)) (m (gethash key *jit-module-registry*)))
             (when (and m (not (%n386-done-p (first m))))
               (let ((names nil))
                 (maphash (lambda (k v) (when (eq v m) (setq names (cons k names))))

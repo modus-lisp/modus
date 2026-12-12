@@ -607,7 +607,7 @@
     (when (and (not (and (boundp (quote *nppc-off*)) *nppc-off*)) (%nppc-ready)
                *jit-module-registry*)
       (if name
-          (let* ((key (string name)) (m (gethash key *jit-module-registry*)))
+          (let* ((key (%jit-registry-key name)) (m (gethash key *jit-module-registry*)))
             (when (and m (not (%nppc-done-p (first m))))
               (let ((names nil))
                 (maphash (lambda (k v) (when (eq v m) (setq names (cons k names))))

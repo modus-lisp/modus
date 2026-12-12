@@ -605,7 +605,7 @@ the image: a DEFVAR's initform does not run there).")
     (when (and (not (and (boundp (quote *narm-off*)) *narm-off*)) (%narm-ready)
                *jit-module-registry*)
       (if name
-          (let* ((key (string name)) (m (gethash key *jit-module-registry*)))
+          (let* ((key (%jit-registry-key name)) (m (gethash key *jit-module-registry*)))
             (when (and m (not (%narm-done-p (first m))))
               (let ((names nil))
                 (maphash (lambda (k v) (when (eq v m) (setq names (cons k names))))

@@ -730,7 +730,7 @@
 
 (defun %t68-defun (name)
   "Translate runtime DEFUN NAME (a symbol) now; T or NIL (*T68-WHY*)."
-  (let* ((key (string name))
+  (let* ((key (%jit-registry-key name))
          (m (and *jit-module-registry* (gethash key *jit-module-registry*)))
          (fns (and m (%t68-translate m))))
     (when fns
@@ -828,7 +828,7 @@
     (when (and (%t68-allowed-p) (not (and (boundp (quote *t68-off*)) *t68-off*))
                (%t68-ready) *jit-module-registry*)
       (if name
-          (let* ((key (string name)) (m (gethash key *jit-module-registry*)))
+          (let* ((key (%jit-registry-key name)) (m (gethash key *jit-module-registry*)))
             (when (and m (not (%t68-done-p (first m))))
               (let ((names nil))
                 (maphash (lambda (k v) (when (eq v m) (setq names (cons k names))))

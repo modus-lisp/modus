@@ -191,6 +191,24 @@
       (mem-ref *screen-base* :u32)
       (and (nv-copy sx sy dx dy w h) (nv-sync)))))
 
+;;; What a remote viewer reads (vessel zero-rfbs, served by ppcmac-net's MAC-VNC-SERVE): the
+;;; same three things the T420's desk keeps -- a draw counter, a stamp per row, and a ring of
+;;; the columns drawn -- so a look with nothing drawn is one compare and an update copies only
+;;; the band that was painted.  Kept by DESK-PRESENT, which sees every rectangle painted.
+(defvar *kz-damage* 0)
+(defvar *kz-row-gen* nil)
+(defvar *kz-rects* (make-array 64 :initial-element 0) "Ring of x0 x1 pairs.")
+(defvar *kz-rect-next* 0)
+
+(defun desk-stamp (x0 y0 x1 y1)
+  "Rows Y0..Y1-1 (columns X0..X1-1) of *FB* were painted."
+  (let ((gens (or *kz-row-gen* (setq *kz-row-gen* (make-array *screen-h* :initial-element 0))))
+        (g (incf *kz-damage*))
+        (k (* 2 (mod *kz-rect-next* (floor (length *kz-rects*) 2)))))
+    (loop for y from (max 0 y0) below (min y1 *screen-h*) do (setf (svref gens y) g))
+    (setf (svref *kz-rects* k) (max 0 x0) (svref *kz-rects* (+ k 1)) (min x1 *screen-w*))
+    (incf *kz-rect-next*)))
+
 (defun desk-present ()
   "Copy what the window manager painted to the screen.  The pointer comes down
    first only when the painted rectangle reaches it: taking it down for every
@@ -203,6 +221,7 @@
           (if (eq d :full)
               (values 0 0 *screen-w* *screen-h*)
               (values (first d) (second d) (third d) (fourth d)))
+        (desk-stamp x0 y0 x1 y1)
         (let ((rects (if (and exact copy (not (eq d :full)) (%desk-copy-on-screen copy))
                          (destructuring-bind (sx sy dx dy w h) copy
                            (declare (ignore sx sy))
@@ -371,10 +390,13 @@
 (defun desk-net-start ()
   ;; (not a variable named YIELD: that name is the scheduler's, MODUS-INT's)
   (let ((pipeline (%kernel-fn "RUN-NET-PIPELINE")) (boot (%kernel-fn "SSH-BOOT"))
+        (serve (%kernel-fn "MAC-NET-SERVE"))      ; ppcmac-net.lisp: the T420's stack
         (spawn (%kernel-fn "CO-SPAWN")) (co-yield-fn (%kernel-fn "CO-YIELD")))
     (when (and pipeline boot spawn co-yield-fn)
       (setq *desk-co-yield* co-yield-fn)
-      (funcall spawn (lambda () (when (funcall pipeline) (funcall boot)))))))
+      (funcall spawn (if serve
+                         (lambda () (funcall serve))
+                         (lambda () (when (funcall pipeline) (funcall boot))))))))
 
 ;;; --- Activity ----------------------------------------------------------------
 ;;; The kiln desk's Activity window (vessel src/app.lisp) for this desk: the last

@@ -81,7 +81,11 @@
     "glass/src/term.lisp"
     "glass/src/repl.lisp"
     ;; Memory: the young space, what fills it and what is in it (the T420 desk's window)
-    "vessel/src/memory-app.lisp")
+    "vessel/src/memory-app.lisp"
+    ;; the network: the T420's TCP (many connections, retransmission, a send window)
+    "vessel/kernel/net/tcp-conns.lisp"
+    ;; the desk over VNC (ppcmac-net's MAC-VNC-SERVE)
+    "vessel/src/zero-rfbs.lisp")
   "REPO/PATH, in load order.")
 
 (defparameter *repos*
@@ -102,6 +106,7 @@
     (dolist (font '("LiberationSans-Regular.ttf" "LiberationSans-Bold.ttf"))
       (format o "~A~C~A~%" font #\Tab (repo-path (concatenate 'string "scribe/fonts/" font))))
     (format o "~A~C~A~%" "IosevkaTerm-Regular.ttf" #\Tab (repo-path "glass/fonts/IosevkaTerm-Regular.ttf"))
-    (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-desk.lisp"))
+    (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-net.lisp"
+                 "ppcmac-desk.lisp"))
       (format o "~A~C~A~%" f #\Tab (namestring (merge-pathnames (concatenate 'string "ppcmac/" f) *scripts*)))))
-  (format t "ppcmac-glass-payload: ~A: ~D entries~%" out (+ (length *files*) 8)))
+  (format t "ppcmac-glass-payload: ~A: ~D entries~%" out (+ (length *files*) 9)))

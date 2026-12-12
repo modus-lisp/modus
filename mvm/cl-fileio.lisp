@@ -128,9 +128,93 @@
 
 (defun %cab-on () *cab-call*)
 
+;;; MOUNTS.  *CAB-CALL* is the ROOT filesystem; another function of the same protocol can
+;;; be mounted at a directory under it -- a network share at /Volumes/Pi, say -- and every
+;;; path at or below that directory goes to it instead, as a path from ITS root ("/" for
+;;; the mount point itself, "/docs/a.txt" below it).  The longest mount prefix wins.
+;;; A mount point and the directories above it are directories whether or not the root
+;;; has them, and a listing of one of those includes the next name down.  A rename across
+;;; two filesystems fails (-1), as rename(2) does.  The table needs a root: on a hosted
+;;; image, where *CAB-CALL* is NIL and paths go to the OS, the OS does its own mounting.
+(defvar *cab-mounts* nil)        ; list of (PREFIX . FN), longest PREFIX first; "/a/b", no trailing /
+
 (defun %cab (op &rest args)
   "Dispatch OP to the cabinet shim.  Never called unless *CAB-CALL* is set."
-  (apply *cab-call* op args))
+  (if *cab-mounts*
+      (%cab-mounted op args)
+      (apply *cab-call* op args)))
+
+(defun %cab-mount-norm (path)
+  "PATH absolute, without a trailing slash (\"/\" stays \"/\")."
+  (let* ((p (if (and (> (length path) 0) (char= (char path 0) #\/)) path (concatenate 'string "/" path)))
+         (n (length p)))
+    (if (and (> n 1) (char= (char p (- n 1)) #\/)) (subseq p 0 (- n 1)) p)))
+
+(defun cab-mount (prefix fn)
+  "Mount FN, a function of the *CAB-CALL* protocol, at directory PREFIX under the root
+   filesystem.  Replaces whatever was mounted there.  Returns PREFIX, normalized."
+  (unless *cab-call* (error "cab-mount: no root filesystem (*CAB-CALL* is NIL) to mount ~A on" prefix))
+  (let ((p (%cab-mount-norm prefix)))
+    (when (string= p "/") (error "cab-mount: the root is *CAB-CALL* itself"))
+    (setq *cab-mounts*
+          (sort (cons (cons p fn) (remove p *cab-mounts* :key #'car :test #'string=))
+                (lambda (a b) (> (length (car a)) (length (car b))))))
+    p))
+
+(defun cab-unmount (prefix)
+  "Take the filesystem mounted at PREFIX away.  T if one was there."
+  (let* ((p (%cab-mount-norm prefix))
+         (had (assoc p *cab-mounts* :test #'string=)))
+    (setq *cab-mounts* (remove p *cab-mounts* :key #'car :test #'string=))
+    (and had t)))
+
+(defun cab-mounts ()
+  "The mount points, longest first."
+  (mapcar #'car *cab-mounts*))
+
+(defun %cab-mount-of (path)
+  "(FN . PATH-FROM-ITS-ROOT) for the mount PATH is at or under, or NIL."
+  (let ((found nil))
+    (dolist (m *cab-mounts* found)
+      (let* ((p (car m)) (n (length p)))
+        (when (and (null found)
+                   (>= (length path) n)
+                   (string= p path :end2 n)
+                   (or (= (length path) n) (char= (char path n) #\/)))
+          (setq found (cons (cdr m) (if (= (length path) n) "/" (subseq path n)))))))))
+
+(defun %cab-mount-children (path)
+  "The names one level below directory PATH that lead to a mount point."
+  (let* ((d (string-right-trim "/" path)) (n (length d)) (out nil))
+    (dolist (m *cab-mounts* out)
+      (let ((p (car m)))
+        (when (and (> (length p) (+ n 1)) (string= d p :end2 n) (char= (char p n) #\/))
+          (let* ((rest (subseq p (+ n 1)))
+                 (name (subseq rest 0 (position #\/ rest))))
+            (unless (member name out :test #'string=) (setq out (cons name out)))))))))
+
+(defun %cab-entry-name (e) (if (consp e) (car e) e))
+
+(defun %cab-mounted (op args)
+  (let* ((path (and args (stringp (car args)) (car args)))
+         (m (and path (%cab-mount-of path))))
+    (cond
+      ((and m (eq op :rename))
+       (let ((m2 (and (stringp (cadr args)) (%cab-mount-of (cadr args)))))
+         (if (and m2 (eq (car m2) (car m))) (funcall (car m) :rename (cdr m) (cdr m2)) -1)))
+      (m (apply (car m) op (cdr m) (cdr args)))
+      ((and (eq op :rename) (stringp (cadr args)) (%cab-mount-of (cadr args))) -1)
+      (t
+       (let ((kids (and path (member op '(:exists :dir-p :readdir)) (%cab-mount-children path))))
+         (cond
+           ((null kids) (apply *cab-call* op args))
+           ((eq op :readdir)
+            (let ((own (handler-case (apply *cab-call* op args) (t (c) nil))) (more nil))
+              (dolist (k kids)
+                (unless (member k own :test (lambda (a b) (string= a (%cab-entry-name b))))
+                  (setq more (cons k more))))
+              (append own (nreverse more))))
+           (t t)))))))
 
 (defun %cab-fd-entry (fd) (assoc fd *cab-fds*))
 ;; inline: asked of every byte written to a file (%FS-WBUF-P), and NIL at once on every hosted image

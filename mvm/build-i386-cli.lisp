@@ -136,8 +136,18 @@
 ;;;       SAR'd back, so any address handed to a syscall must be < 2^30.
 ;;;
 ;;; The free window is 0x10004000..0x10009000 (0x10009000 upward is the boot
-;;; stub's staged argv pointer array and string arena).  cstr gets 16 KiB,
-;;; io-buf the 4 KiB page cl-fileio reads/writes in.
+;;; stub's staged argv pointer array and string arena).  cstr gets 8 KiB (it
+;;; uses 4: cl-fileio's offsets stop at +4096), getdents64 the 4 KiB page at
+;;; 0x10006000, io-buf the 4 KiB page cl-fileio reads/writes in.
+;;;
+;;; The getdents64 page is not optional.  cl-fileio's default
+;;; *%DIRENT-BUF-ADDR* is a fixed #x1DD00000, and on this layout that is INSIDE
+;;; the heap (lower semispace [#x19000000, #x29000000)): every DIRECTORY had
+;;; the kernel write dirent records over whatever lived there.  The 68k, arm32
+;;; and ppc32 CLIs had moved it after the same symptom; i386 had not.  A desk
+;;; install that lists a directory per member corrupted about 1 run in 8 once
+;;; the heap reached that address (conses whose cdr read "6d6b950d...", a
+;;; collector copying a 14 MB "object" whose header was a file name).
 ;;;
 ;;; *scratch-mmapped* is forced T for a THIRD i386 reason: cl-fileio.lisp's
 ;;; %ensure-scratch-mmapped issues `(syscall3 9 ...)', which is mmap on x86-64
@@ -145,6 +155,7 @@
 ;;; EFAULT and is harmless today, but it is not something to leave armed.
 (defvar *cli-arch-io-scratch-source*
 "  (setq *cstr-scratch* #x10004000)  ; i386 BSS window, below 2^30
+  (setq *%dirent-buf-addr* #x10006000) ; getdents64's 4 KiB, NOT the heap
   (setq *io-buf-addr*  #x10008000)  ; one 4 KiB page, ends at the argv arena
   (setq *scratch-mmapped* t)        ; the BSS is already mapped; never mmap
 ")

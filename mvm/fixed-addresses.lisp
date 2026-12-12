@@ -1341,7 +1341,8 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :doc "The saved core's header: magic, Y, three regions as address+length.")
 
 (define-fixed-words (:images (:i386-hosted) :kind :region :owner "mvm/build-i386-cli.lisp, mvm/translate-i386.lisp")
-  (:i386-cstr-scratch #x10004000 #x4000 :doc "*CSTR-SCRATCH* (i386 BSS window, below 2^30).")
+  (:i386-cstr-scratch #x10004000 #x2000 :doc "*CSTR-SCRATCH* (i386 BSS window, below 2^30).")
+  (:i386-dirent-buf   #x10006000 #x1000 :doc "*%DIRENT-BUF-ADDR*: getdents64's page; cl-fileio's #x1DD00000 is i386's heap.")
   (:i386-io-buf       #x10008000 #x1000 :doc "*IO-BUF-ADDR*: one 4 KiB page, ends at the argv arena."))
 
 (define-fixed-words (:images (:i386-hosted :arm32-hosted :rv32-hosted :68k-hosted) :kind :region

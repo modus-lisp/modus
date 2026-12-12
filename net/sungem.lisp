@@ -300,3 +300,9 @@
           (if (logtest (gem-le (+ d 4)) #x40000000) 0 len)))))
 
 (defun gem-rx-buf () (mem-ref (+ (gem-state) 16) :u32))
+
+(defun gem-rx-wait-addr ()
+  "The status word of the RX descriptor GEM-RECEIVE looks at next.  The chip
+   writes it when a frame lands there, so a thread with nothing to do can wait
+   for the word to change (net/ppcmac-threads.lisp %CO-WAIT) instead of polling."
+  (+ (gem-rx-ring) (* (mem-ref (gem-state) :u32) 16)))

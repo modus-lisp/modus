@@ -3785,7 +3785,17 @@
 ;; threads paid 2.6 ms of polling under QEMU.
 (defvar *yield-fn* nil)
 (defun yield () (funcall *yield-fn*))
-(defun %idle-wait () (if (= (mem-ref #x07240FF0 :u32) 1) (co-yield) (io-delay)))
+;; ... and not even polling: the thread waits until the GMAC writes the next RX
+;; descriptor (or 20 ms pass), skipped by the scheduler meanwhile.  A CO-YIELD
+;; per desk turn made the idle PowerBook 40% busy polling an empty ring, at the
+;; desk's ~2000 turns a second (2026-12-12).
+(defun %idle-wait ()
+  (if (= (mem-ref #x07240FF0 :u32) 1)
+      (if (eq (fdefinition 'modus.net:nic-receive) (function modus.net.sungem:gem-receive))
+          (let ((a (modus.net.sungem::gem-rx-wait-addr)))
+            (%co-wait :word a (mem-ref a :u32) (%co-deadline 20)))
+          (co-yield))
+      (io-delay)))
 (defun run-net-pipeline ()
   (write-string-serial \"NET-PIPELINE-START\") (write-char-serial 10)
   (modus-int::%define-seam 'yield '*yield-fn*)

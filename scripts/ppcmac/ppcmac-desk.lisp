@@ -249,6 +249,18 @@
 
 (defvar *idle-jit-ms* 20 "Translation one idle turn may spend, in milliseconds.")
 
+(defvar *idle-jit-reserve* #x400000
+  "Bytes of the native code area the idle translation leaves free, for what is
+   CALLED later: filling it in the registry's order, a PowerBook's desk spent
+   all 18 MB on SBCL shims, cram and cl-transport it never calls, and 323
+   modules called later -- the window manager's pointer accessors among them --
+   stayed interpreted for good (2026-12-12).  What is left past the reserve
+   is translated at its first call.")
+
+(defun %jit-area-free ()
+  "Bytes left in the native code area (a lot, before the tier is up)."
+  (or (ignore-errors (- modus-int::*nppc-end* modus-int::*nppc-ptr*)) #x7FFFFFF))
+
 (defun %jit-pending-names ()
   (let ((todo nil))
     (maphash (lambda (k v) (unless (modus-int::%nppc-done-p (first v)) (push k todo)))
@@ -262,7 +274,9 @@
   (let ((end (+ (get-internal-real-time)
                 (* *idle-jit-ms* (floor internal-time-units-per-second 1000)))))
     (loop while (and *jit-todo* (< (get-internal-real-time) end))
-          do (ignore-errors (modus-int::%jit-eager-all (pop *jit-todo*)))
+          do (if (< (%jit-area-free) *idle-jit-reserve*)
+                 (setq *jit-todo* nil)          ; the rest waits for a first call
+                 (ignore-errors (modus-int::%jit-eager-all (pop *jit-todo*))))
              (unless (or *jit-todo* *desk-warm-at*) (desk-warm))))
   (and *jit-todo* t))
 

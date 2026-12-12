@@ -24,6 +24,7 @@
 (defvar *ssh-no-hw-rng* nil)
 (defvar *ssh-random* nil)
 (defvar *ssh-wait-data* nil)
+(defvar *ssh-transport-send* nil)
 (defvar *pre-compute-host-sign* nil)
 (defvar *ssh-refresh-ephemeral* nil)
 (defvar *ssh-eph-base* nil)
@@ -39,6 +40,7 @@
 (defun ssh-no-hw-rng (b) (funcall *ssh-no-hw-rng* b))
 (defun ssh-random (ssh) (funcall *ssh-random* ssh))
 (defun ssh-wait-data (ssh) (funcall *ssh-wait-data* ssh))
+(defun ssh-transport-send (cb data len) (funcall *ssh-transport-send* cb data len))
 (defun pre-compute-host-sign () (funcall *pre-compute-host-sign*))
 (defun ssh-refresh-ephemeral () (funcall *ssh-refresh-ephemeral*))
 (defun ssh-eph-base (ssh) (funcall *ssh-eph-base* ssh))
@@ -57,6 +59,7 @@
   (modus-int::%define-seam 'ssh-no-hw-rng '*ssh-no-hw-rng*)
   (modus-int::%define-seam 'ssh-random '*ssh-random*)
   (modus-int::%define-seam 'ssh-wait-data '*ssh-wait-data*)
+  (modus-int::%define-seam 'ssh-transport-send '*ssh-transport-send*)
   (modus-int::%define-seam 'pre-compute-host-sign '*pre-compute-host-sign*)
   (modus-int::%define-seam 'ssh-refresh-ephemeral '*ssh-refresh-ephemeral*)
   (modus-int::%define-seam 'ssh-eph-base '*ssh-eph-base*)
@@ -71,6 +74,7 @@
   (setq *ssh-no-hw-rng* (function %ssh-no-hw-rng-default))
   (setq *ssh-random* (function %ssh-random-default))
   (setq *ssh-wait-data* (function %ssh-wait-data-default))
+  (setq *ssh-transport-send* (function %ssh-transport-send-default))
   (setq *pre-compute-host-sign* (function %pre-compute-host-sign-default))
   (setq *ssh-refresh-ephemeral* (function %ssh-refresh-ephemeral-default))
   (setq *ssh-eph-base* (function %ssh-eph-base-default))
@@ -539,10 +543,10 @@
     (if (not (zerop (mem-ref (+ ssh #x0C) :u32)))
         ;; Encrypted
         (let ((enc (ssh-encrypt-packet ssh payload payload-len)))
-          (tcp-send-conn cb (car enc) (cdr enc)))
+          (ssh-transport-send cb (car enc) (cdr enc)))
         ;; Unencrypted - wrap in SSH packet framing
         (let ((pkt (ssh-make-packet ssh payload payload-len)))
-          (tcp-send-conn cb (car pkt) (cdr pkt))
+          (ssh-transport-send cb (car pkt) (cdr pkt))
           ;; Increment server-seq even for unencrypted packets
           (setf (mem-ref (+ ssh #x08) :u32)
                 (+ (mem-ref (+ ssh #x08) :u32) 1))))))
@@ -577,6 +581,11 @@
 ;; the actor RECEIVE it always was.  A hosted image overrides it with a read(2)
 ;; on the connection's socket (net/hosted-ssh.lisp).
 (defun %ssh-wait-data-default (ssh) (ssh-net-poll))
+;; THE TRANSPORT'S SEND SEAM: BYTES out on connection block CB.  Bare metal: net/ip.lisp's
+;; one-connection TCP; an adapter with a TCP of its own (the PowerPC Mac's tcp-conns,
+;; scripts/ppcmac/ppcmac-net.lisp) binds the cell -- a baked caller of TCP-SEND-CONN itself
+;; never sees a runtime (SETF FDEFINITION) on every target.
+(defun %ssh-transport-send-default (cb data len) (tcp-send-conn cb data len))
 
 (defun ssh-receive-packet (ssh timeout)
   (let ((encrypted (mem-ref (+ ssh #x0C) :u32))
@@ -655,7 +664,7 @@
     (aset v 12 115) (aset v 13 95) (aset v 14 49) (aset v 15 46) ; s_1.
     (aset v 16 48)                                               ; 0
     (aset v 17 13) (aset v 18 10)                               ; \r\n
-    (tcp-send-conn (- ssh #x20) v 19)))
+    (ssh-transport-send (- ssh #x20) v 19)))
 
 ;; Receive client version string
 ;; Returns 1 on success, 0 on failure
@@ -1058,13 +1067,21 @@
     (ssh-send-payload ssh reply 5)))
 
 ;; Send CHANNEL_DATA
+;; At most 16 KB a message: OpenSSH drops a connection whose message passes its
+;; 32 KB maximum packet, so a long REPL answer (a 40 KB string, 2026-11-27) ended
+;; the session -- on the PowerBook the server never came back.
 (defun ssh-send-channel-data (ssh cli-chan data data-len)
-  (let ((reply (make-array (+ 9 data-len))))
-    (aset reply 0 94)  ; SSH_MSG_CHANNEL_DATA
-    (ssh-put-u32 reply 1 cli-chan)
-    (ssh-put-u32 reply 5 data-len)
-    (dotimes (i data-len) (aset reply (+ 9 i) (aref data i)))
-    (ssh-send-payload ssh reply (array-length reply))))
+  (let ((off 0))
+    (loop
+      (let* ((n (min 16384 (- data-len off)))
+             (reply (make-array (+ 9 n))))
+        (aset reply 0 94)  ; SSH_MSG_CHANNEL_DATA
+        (ssh-put-u32 reply 1 cli-chan)
+        (ssh-put-u32 reply 5 n)
+        (dotimes (i n) (aset reply (+ 9 i) (aref data (+ off i))))
+        (ssh-send-payload ssh reply (array-length reply))
+        (setq off (+ off n))
+        (when (>= off data-len) (return ()))))))
 
 ;; Send string as channel data (with LF->CRLF translation)
 ;; ssh = per-connection SSH state base

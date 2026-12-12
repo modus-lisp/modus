@@ -10217,10 +10217,24 @@
             ;; reset to 1 before, read after; the proven-single-value tail
             ;; skips the count), and only several -- or zero -- values build
             ;; the list, from the slots, before REST can overwrite them.
-            (if (%mv-tail-cannot-set-count-p first)
+            (cond
+              ((%mv-tail-cannot-set-count-p first)
                 `(let ((,pri ,first))
                    ,@rest
-                   (values ,pri))
+                   (values ,pri)))
+              ;; FIRST a literal (VALUES A ...): the count is known here, so each value is
+              ;; held in a variable of its own -- no list.  glass's FB-TAKE-FRAME returns
+              ;; five this way, every frame, and made 80 bytes of garbage a call.
+              ((and (consp first) (symbolp (car first))
+                    (string= (symbol-name (car first)) "VALUES")
+                    (listp (cdr first)) (null (cdr (last first)))
+                    (<= (length (cdr first)) 16))
+               (let ((vars (mapcar (lambda (x) (declare (ignore x)) (%mvm-gensym "MVP1V"))
+                                   (cdr first))))
+                 `(let* ,(mapcar #'list vars (cdr first))
+                    ,@rest
+                    (values ,@vars))))
+              (t
                 `(let* ((,pri (progn (setf (mem-ref ,(ct-mv-count-addr) :u64) 1) ,first))
                         (,cnt (mem-ref ,(ct-mv-count-addr) :u64))
                         (,tmp (if (= ,cnt 1)
@@ -10235,7 +10249,7 @@
                    ,@rest
                    (if (= ,cnt 1)
                        (values ,pri)
-                       (values-list ,tmp))))
+                       (values-list ,tmp)))))
             ;; Degenerate (multiple-value-prog1 FIRST) — no side-effect
             ;; body; just return FIRST's values.
             first))))

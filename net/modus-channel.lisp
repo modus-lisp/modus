@@ -439,6 +439,11 @@
   ;; landing just now is taken by the next look)
   (when (and (eql timeout 0) (< (%chan-used channel) 4))
     (return-from modus::channel-receive (values nil nil)))
+  (%channel-receive-1 channel timeout))
+
+(defun %channel-receive-1 (channel timeout)
+  "CHANNEL-RECEIVE's work, with TIMEOUT positional: callers that poll (TRY-RECEIVE, every
+   frame) must not pay for a keyword call, whose argument list is consed."
   (let* ((cap (%chan-cap channel)) (ring (%chan-ring channel))
          (mutex (%chan-mutex channel))
          (deadline (%chan-deadline timeout))
@@ -467,7 +472,9 @@
 
 (defun modus::channel-try-receive (channel)
   "CHANNEL-RECEIVE without waiting: the next value and T, or NIL and NIL."
-  (modus::channel-receive channel :timeout 0))
+  (if (< (%chan-used channel) 4)
+      (values nil nil)
+      (%channel-receive-1 channel 0)))
 
 (export (list (intern "CHANNEL" "MODUS") (intern "CHANNEL-P" "MODUS")
               (intern "MAKE-CHANNEL" "MODUS") (intern "CHANNEL-SEND" "MODUS")

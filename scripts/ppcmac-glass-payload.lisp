@@ -11,7 +11,7 @@
 ;;;; ppcmac-desk.lisp (the desk on the screen), which the image evaluates in turn
 ;;;; before its REPL -- natively, with MODUS_PPC_JIT=1.  Each repository is found
 ;;;; as scripts/mac68k-tools.lisp finds fs-apple: $NAME (GLASS, SCRIBE, CRAM,
-;;;; BROTLI_PURE, CL_TRANSPORT), else a sibling checkout.
+;;;; BROTLI_PURE, CL_TRANSPORT, VESSEL), else a sibling checkout.
 
 (load (merge-pathnames "mac68k-tools.lisp" *load-truename*))
 (defpackage #:ppcmac-glass-payload (:use #:cl #:mac68k-tools))
@@ -79,12 +79,14 @@
     "glass/src/wm/rack.lisp"
     ;; the listener: a REPL in a window, for a Mac whose console is its screen
     "glass/src/term.lisp"
-    "glass/src/repl.lisp")
+    "glass/src/repl.lisp"
+    ;; Memory: the young space, what fills it and what is in it (the T420 desk's window)
+    "vessel/src/memory-app.lisp")
   "REPO/PATH, in load order.")
 
 (defparameter *repos*
   '(("glass" . "GLASS") ("scribe" . "SCRIBE") ("cram" . "CRAM")
-    ("brotli-pure" . "BROTLI_PURE") ("cl-transport" . "CL_TRANSPORT")))
+    ("brotli-pure" . "BROTLI_PURE") ("cl-transport" . "CL_TRANSPORT") ("vessel" . "VESSEL")))
 
 (defun repo-path (rel)
   (let* ((slash (position #\/ rel))

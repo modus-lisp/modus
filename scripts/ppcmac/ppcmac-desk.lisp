@@ -141,8 +141,24 @@
   (glass.wm:wm-register-app *wm* "Lisp" 'glass-repl:repl-app :width 640 :height 400)
   ;; Activity: where the processor goes, the heap, the threads (below, with DESK-PASS)
   (glass.wm:wm-register-app *wm* "Activity" 'activity-app :width 520 :height 480)
+  ;; the kiln desk's other windows that come as setup hooks (vessel memory-app.lisp: Memory)
+  (dolist (h *kiln-desk-setup-hooks*)
+    (ignore-errors (funcall h *wm* *screen-w* *screen-h*)))
   (glass.wm:wm-redraw *wm*)
   *wm*)
+
+;;; The kiln desk's app protocol, for its windows that load here (vessel
+;;; memory-app.lisp): a register call, the setup hooks, and the frame queue --
+;;; thunks run one a turn, after the turn's frame is shown (Memory's "Now" shows
+;;; "Walking..." first, then walks).
+(defvar *kiln-desk-setup-hooks* nil)
+(defvar *kiln-frame-queue* nil)
+(defun %kiln-desk-register-app (desk label make-fn &key (width 400) (height 300) density-aware)
+  (declare (ignore density-aware))
+  (glass.wm:wm-register-app desk label make-fn :width width :height height))
+;; Memory's walk reads the collector's kind map (translate-ppc.lisp +PPC-GC-KIND-BIAS+:
+;; the kind byte of A at #x1EC00000 + A/16) -- this collector publishes no cons bitmap
+(when (boundp '*mem-kind-map*) (setq *mem-kind-map* #x1EC00000))
 
 (defvar *desk-accel* nil
   "True: a window move the window manager marked exact goes to the screen as
@@ -237,6 +253,7 @@
           (pointer-hide)
           (pointer-show *mac-mouse-x* *mac-mouse-y*))
         (when t0 (%act-add :show (%tb-since t0)) (when painted (%act-add :frames 1)))
+        (when *kiln-frame-queue* (funcall (pop *kiln-frame-queue*)))
         (setq *desk-last-idle* (not (or events painted)))))))
 
 ;;; --- translation while idle ------------------------------------------------

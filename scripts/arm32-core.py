@@ -56,10 +56,11 @@ BOARDS = {
     "palmte2": (0xA0000000, ["-M", "tosa"]),
 }
 # A board whose native code area is not the default (boot-arm32-cl's :JIT-AREA): (VA, BYTES)
-NATIVE_AREAS = {"palmte2": (0x00B00000, 0x00400000)}
+NATIVE_AREAS = {"palmte2": (0x01000000, 0x00800000)}
 LOW, ALLOC_START, KIND = 0x10000000, 0x28000, 0x1FC00000
 NATIVE_AREA, NATIVE_AREA_SIZE, NATIVE_END_WORD = 0x02400000, 0x01000000, 0x1310
 NATIVE_SLACK = 0x80000     # translate-arm32 +ARM32-NATIVE-SLACK+
+COLD_WORD = 0x1314         # jit-arm32-native +NARM-COLD-WORD+: the cold span's low end
 REQUEST = 0x5A7EC0
 MARGIN_MAX = 0x100000
 
@@ -131,12 +132,24 @@ def make_core(image_path, img, va, vl, vread, native=None):
         tail_lo, tail_hi = pgup(lo), pgdn(hi)
         if tail_hi <= tail_lo:
             tail_lo = tail_hi = 0
-    hdr = struct.pack("<11I", 0x31434F4D, count, obj_lo, obj_hi, cons_lo, cons_hi,
-                      len(kinds), ALLOC_START, B, tail_lo, tail_hi)
-    core = hdr + b"\0" * (4096 - len(hdr)) + low + objs + conses + bytes(kinds)
     code = b""
     area, area_size = native or (NATIVE_AREA, NATIVE_AREA_SIZE)
     code_end = struct.unpack("<I", vread(NATIVE_END_WORD, 4))[0]
+    # the cold span (jit-arm32-native %JIT-PAGE-OUT-BYTECODE): interpreted modules' bytecode
+    # moved to the area's top, [cold_lo, area end), 8 KB-aligned; written where it loads, as the
+    # code is, and named in the header (+52 its VA, +56 its bytes, +60 the area) for the packer
+    cold_lo = struct.unpack("<I", vread(COLD_WORD, 4))[0]
+    cold = b""
+    if area < code_end <= area + area_size and code_end < cold_lo < area + area_size:
+        if cold_lo % 8192:
+            raise CoreError(f"the cold span's low end {cold_lo:#x} is not on an 8 KB page")
+        cold = vread(cold_lo, area + area_size - cold_lo)
+    else:
+        cold_lo = 0
+    hdr = struct.pack("<16I", 0x31434F4D, count, obj_lo, obj_hi, cons_lo, cons_hi,
+                      len(kinds), ALLOC_START, B, tail_lo, tail_hi, 0, 0,
+                      cold_lo, len(cold), area if code_end > area else 0)
+    core = hdr + b"\0" * (4096 - len(hdr)) + low + objs + conses + bytes(kinds)
     if area < code_end <= area + area_size:
         # the code where it ran, then NATIVE_SLACK for code translated after a restore (the
         # stub's limit), then the core: the pool follows the file, so the area's unused rest
@@ -147,8 +160,17 @@ def make_core(image_path, img, va, vl, vread, native=None):
             raise CoreError(f"the image ends at VA {0x10000 + len(img):#x}, past the native code "
                             f"area at {area:#x}")
         off = at + pgup(len(code)) + NATIVE_SLACK
-        body = (b"\0" * (at - len(img)) + code
-                + b"\0" * (off - at - len(code)) + core)
+        if cold:
+            # the cold span where it loads (the stub's slack for new code is below it), then the core
+            cold_at = cold_lo - 0x10000
+            if off > cold_at:
+                raise CoreError(f"the cold span at {cold_lo:#x} is inside the code's slack")
+            off = cold_at + len(cold)
+            body = (b"\0" * (at - len(img)) + code + b"\0" * (cold_at - at - len(code))
+                    + cold + core)
+        else:
+            body = (b"\0" * (at - len(img)) + code
+                    + b"\0" * (off - at - len(code)) + core)
     else:
         off = len(img) + (-len(img) % 4096)
         body = b"\0" * (off - len(img)) + core
@@ -156,7 +178,7 @@ def make_core(image_path, img, va, vl, vread, native=None):
     out = bytearray(img + body + struct.pack("<4I", 0x524F434D, off, len(core), len(code)))
     struct.pack_into("<I", out, 4, total)
     return bytes(out), (f"image {len(img)} + core {len(core)} bytes "
-                        f"+ native code {len(code)} "
+                        f"+ native code {len(code)} + cold bytecode {len(cold)} "
           f"(low {len(low)}, objects {len(objs)} at {obj_lo:#x}, conses {len(conses)} at "
           f"{cons_lo:#x}, kinds {len(kinds)}); {count} collections; handler depth {handlers}; "
           f"boot-only code to the heap: {tail_hi - tail_lo} bytes")

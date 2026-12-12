@@ -500,6 +500,113 @@ the image: a DEFVAR's initform does not run there).")
       (setq *narm-ok* (remove-if (lambda (bc) (member bc bcs :test (function eq))) *narm-ok*))))
   nil)
 
+;;; ---------------------------------------------------------------------------
+;;; COLD BYTECODE.  An interpreted module's bytecode is a u8 vector in the heap, and a saved
+;;; core keeps the heap raw: on the Palm, whose image code is LZ4 pages decoded on demand
+;;; (boot-arm32-cl :PAGED :LZ4), the bytecode a payload left interpreted was the bulk of the
+;;; core (2.4 MB of 5.3 after natrium/secp256k1).
+;;; %JIT-PAGE-OUT-BYTECODE, just before a core save, copies each registered module's bytecode
+;;; to the TOP of the code area, down from its end, and points the module at the copy: the
+;;; registry's holders reach the bytecode through the module list's car, so one store moves it
+;;; for them; an interpreted DEFUN's trampoline holds it itself, and is pointed at the copy too
+;;; (%NARM-RETARGET-TRAMPOLINES).  The heap copy is garbage for the save's collection.  The copies are static objects outside both semispaces, which the collector
+;;; leaves alone.  Bytecode is never written once its module is registered (fasl relocation
+;;; patches it before), so its pages may be clean, evictable ones.  The low end of the cold
+;;; span goes to #x1314 for scripts/arm32-core.py, which writes the span into the file at its
+;;; address; vessel tools/palm/palm-pack.lisp makes its pages paged ones.
+
+(defconstant +narm-cold-word+ #x1314 "Where a core save finds the cold span's low end (0: none).")
+
+(defun %narm-static-p (v)
+  "V is an object in the code area (a cold copy)."
+  (let ((a (logand (%val->word v) -16)))
+    (and (<= (first *arm32-native-area*) a)
+         (< a (+ (first *arm32-native-area*) (second *arm32-native-area*))))))
+
+(defun %narm-cold-u8 (v)
+  "A copy of u8 vector V just below the cold span (*NARM-END*, which moves down past it), or
+   NIL when that would come within 512 KB (+ARM32-NATIVE-SLACK+) of the code: the room a
+   restored core's stub keeps for code translated later."
+  (let* ((n (length v))
+         (lo (- *narm-end* (logand (+ n 4 15) -16)))
+         (bottom (+ (logand (+ *narm-ptr* 4095) -4096) #x80000)))
+    (when (>= lo bottom)
+      ;; the header, n << 8 | #x11, in halves: n << 8 is past a fixnum for long vectors
+      (setf (mem-ref lo :u16) (logior (ash (logand n #xFF) 8) #x11))
+      (setf (mem-ref (+ lo 2) :u16) (ash n -8))
+      (setq *narm-end* lo)
+      (let ((c (%narm-object (+ lo 9))))
+        (replace c v)
+        c))))
+
+(defun %jit-page-out-bytecode ()
+  "Move every registered module's bytecode to the cold span (see above) and record its low
+   end, 8 KB-aligned, for the core save.  (:MODULES n :BYTES b :COLD-LO a :LEFT m), M the
+   modules that did not fit (they stay in the heap).  First the code's end goes up to 8 KB:
+   the packer makes the code's pages paged ones too, so code translated after a restore
+   must start on a page of its own (the slack the stub maps as RAM)."
+  (let ((n 0) (bytes 0) (left 0) (moved nil))
+    (when (and (boundp (quote *narm-ptr*)) (integerp *narm-ptr*))
+      (setq *narm-ptr* (logand (+ *narm-ptr* 8191) -8192)))
+    (when (and (boundp (quote *narm-end*)) (integerp *narm-end*) *jit-module-registry*)
+      (maphash (lambda (k m)
+                 k
+                 (let ((bc (car m)))
+                   (when (and (typep bc (quote (simple-array (unsigned-byte 8) (*))))
+                              (not (%narm-static-p bc)))
+                     (let ((c (%narm-cold-u8 bc)))
+                       (if c
+                           (progn (setf (car m) c) (setq moved (cons (cons bc c) moved))
+                                  (setq n (+ n 1) bytes (+ bytes (length bc))))
+                           (setq left (+ left 1)))))))
+               *jit-module-registry*)
+      (%narm-retarget-trampolines moved)
+      ;; the tiers' lists name modules by their bytecode: the moved ones' copies, so a kept
+      ;; module still reads as tried after a restore; any other's (pruned, or redefined)
+      ;; would only keep its bytecode in the heap
+      (when (boundp (quote *narm-done*)) (setq *narm-done* (%narm-remap-bytecode *narm-done* moved)))
+      (when (boundp (quote *narm-ok*)) (setq *narm-ok* (%narm-remap-bytecode *narm-ok* moved)))
+      (setq *jit-eager-built* (%narm-remap-bytecode *jit-eager-built* moved))
+      (when (> n 0)
+        (setq *narm-end* (logand *narm-end* -8192))
+        (setf (mem-ref +narm-cold-word+ :u16) (logand *narm-end* #xFFFF))
+        (setf (mem-ref (+ +narm-cold-word+ 2) :u16) (ash *narm-end* -16))))
+    (list :modules n :bytes bytes :cold-lo (and (> n 0) *narm-end*) :left left)))
+
+(defun %narm-retarget-trampolines (moved)
+  "An interpreted DEFUN's trampoline (mvm interp %MVM-MAKE-TRAMPOLINE) closes over its
+   module's bytecode itself, not through the module list: its env, word 2 of the closure,
+   is (entry cenv bc ...).  Each such function *%FN-NAMES* knows whose bytecode MOVED
+   ((old . copy) ...) has is pointed at the copy, or the heap bytecode would stay live.
+   The count retargeted."
+  (let ((map (make-hash-table :test (quote eq))) (n 0))
+    (dolist (e moved) (setf (gethash (car e) map) (cdr e)))
+    (when (and (> (hash-table-count map) 0) (hash-table-p *%fn-names*))
+      (maphash (lambda (fn name)
+                 name
+                 (let* ((w (and (functionp fn) (%val->word fn)))
+                        (a (and w (eql (logand w 15) 9) (logand w -16)))
+                        (ew (and a (eql (logand (mem-ref a :u16) #xFF) #x52) (%narm-u32 (+ a 8))))
+                        (env (and ew (eql (logand ew 15) 1) (%narm-object ew))))
+                     (when (and (consp env) (consp (cdr env)))
+                       (let ((cell (cddr env)))
+                         (if (consp cell)
+                             (let ((c (gethash (car cell) map)))
+                               (when c (setf (car cell) c) (setq n (+ n 1))))
+                             (let ((c (gethash cell map)))
+                               (when c (setf (cddr env) c) (setq n (+ n 1)))))))))
+               *%fn-names*))
+    n))
+
+(defun %narm-remap-bytecode (list moved)
+  "LIST's bytecode vectors through MOVED ((old . copy) ...): a moved one as its copy, one
+   not moved (no module of the registry has it any more) dropped."
+  (let ((out nil))
+    (dolist (bc list (nreverse out))
+      (let ((e (assoc bc moved :test (function eq))))
+        (cond (e (setq out (cons (cdr e) out)))
+              ((%narm-static-p bc) (setq out (cons bc out))))))))
+
 (defun %narm-on-defun (names)
   "Translate the module mvm-eval just installed for NAMES and publish its DEFUNs; on
    any failure they stay interpreted.  T when translated.  A success retries the

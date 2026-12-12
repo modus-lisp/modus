@@ -193,13 +193,17 @@
     ;; The RAM's size is the ATAGs' (QEMU's 64 MB, the device's 16 from Cocoboot): build with no
     ;; MODUS_ARM32_RAM_MB, and one image runs on both; the top megabyte is the screen's
     ;; (:RAM-TOP-RESERVE).  Build small, as the Nokia 105 is (MODUS_SHAKE=1 MODUS_SMALL_IMAGE=1
-    ;; MODUS_NARROW_STRINGS=1): a 10.7 MB image, not 16.  The native tier's code area is 4 MB just
-    ;; past it, at 11 MB (:JIT-AREA; the default, at 36 MB, would leave no heap): the heap from 15.
+    ;; MODUS_NARROW_STRINGS=1): a 10.7 MB image, not 16.  The native tier's code area (:JIT-AREA;
+    ;; the default, at 36 MB, would leave no heap) is VA 16 MB, 8 MB, past the image's 13 with the
+    ;; tier: unpaged (the core's save, at 48 MB) it is RAM there, the heap from 24; paged, the stub
+    ;; maps the core's code and the slack after it from RAM wherever the packer and the pool put
+    ;; them, and the area's top -- interpreted modules' bytecode a save moved there (jit-arm32-
+    ;; native %JIT-PAGE-OUT-BYTECODE) -- is paged code, as the image's is.
     ;; :PAGED :LZ4: a MODUS.BIN packed by vessel tools/palm/palm-pack.lisp keeps its code LZ4-
     ;; compressed in RAM and pages it into a cache (7.3 MB, not the core image's 14.7, which still
     ;; boots as is, and is where the core is saved from).  :PTWIN-VA: #x0E700000 is the UDC here.
     (:palmte2    :v7 nil :ram-pa #xA0000000 :uart-pa #x40100000 :uart :pxa
-                  :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x00B00000 #x00400000)
+                  :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x01000000 #x00800000)
                   :ram-top-reserve #x100000 :boot-marks :pxa-lcd :palm-return t :no-net-block t
                   :paged :lz4 :ptwin-va #x0ED00000
                   :low-maps ((#x0E000000 :ram-top) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
@@ -1342,6 +1346,40 @@
             (imm +arm-r7+ (- #xFFF #x200))
             (arm32-add buf +arm-r6+ +arm-r6+ +arm-r7+)
             (round-down +arm-r6+ 12)
+            (when (arm32-cl-native-tier-p)
+              ;; THE NATIVE TIER, paged: the area is not RAM at its VA (the code range's pages
+              ;; come and go below it), so the stub maps it: the core's native code -- the
+              ;; packer's, after the blob, its length the core trailer's last word -- in place,
+              ;; then +ARM32-NATIVE-SLACK+ of RAM right after it (+144 the PA of both, +148 the
+              ;; code's bytes to 4 KB); +176 the end of that.  The pool from there, not past the
+              ;; whole area -- the slack counted here, before the heap is sized from the pool.
+              (imm +arm-r3+ (+ R +arm32-cl-load-va+))
+              (arm32-ldr buf +arm-r2+ +arm-r3+ 4)
+              (arm32-add buf +arm-r3+ +arm-r3+ +arm-r2+)
+              (arm32-ldr buf +arm-r2+ +arm-r3+ -4)                 ; the code's bytes
+              (imm +arm-r3+ #xFFF)
+              (arm32-add buf +arm-r2+ +arm-r2+ +arm-r3+)
+              (round-down +arm-r2+ 12)
+              (arm32-str buf +arm-r6+ +arm-r8+ 144)
+              ;; the descriptor's word 5, when not 0: the packer made the code's pages paged
+              ;; ones, that many bytes (8 KB pages), so nothing is mapped in place (+144 0) and
+              ;; the file holds none of it; the slack follows them
+              (let ((in-file (lbl)) (both (lbl)))
+                (arm32-ldr buf +arm-r3+ +arm-r5+ 20)
+                (arm32-cmp-imm buf +arm-r3+ 0 0)
+                (bc +arm-cc-eq+ in-file)
+                (arm32-mov buf +arm-r2+ +arm-r3+)
+                (arm32-b buf both)
+                (here in-file)
+                (arm32-add buf +arm-r6+ +arm-r6+ +arm-r2+)
+                (here both))
+              (arm32-str buf +arm-r2+ +arm-r8+ 148)
+              (imm +arm-r3+ (+ (first *arm32-native-area*) +arm32-native-slack+))
+              (arm32-add buf +arm-r3+ +arm-r3+ +arm-r2+)
+              (arm32-str buf +arm-r3+ +arm-r8+ 176)
+              (imm +arm-r3+ +arm32-native-slack+)
+              (arm32-add buf +arm-r6+ +arm-r6+ +arm-r3+)
+              (arm32-mov buf +arm-r1+ +arm-r6+))
             (arm32-cmp buf +arm-r6+ +arm-r9+)
             (let ((ok (lbl)))
               (bc +arm-cc-ls+ ok)
@@ -1397,7 +1435,9 @@
       ;; are both inside RAM) + 8 for the stack, NIL, the switch, the extras
       (arm32-ldr buf +arm-r3+ +arm-r8+ 28)
       (arm32-lsr-imm buf +arm-r3+ +arm-r3+ 10)
-      (imm +arm-r4+ (* 1024 (+ 8 extra-mb (if paged 17 0))))
+      (imm +arm-r4+ (* 1024 (+ 8 extra-mb (if paged 17 0) (if (and lz4 (arm32-cl-native-tier-p))
+                                                       (ash (second *arm32-native-area*) -20)
+                                                       0))))
       (arm32-add buf +arm-r3+ +arm-r3+ +arm-r4+)
       (arm32-sub buf +arm-r2+ +arm-r2+ +arm-r3+)                 ; r2 = top of the pages
       ;; the stack: 1 MB, or 256 KB under 32 MB of RAM
@@ -1614,6 +1654,26 @@
             (imm +arm-r3+ (arm32-cl-small-page))
             (arm32-bl buf map-pages)
             (pages +arm32-vectors-va+ (lambda () (imm +arm-r2+ #x1000)))
+            (when (and lz4 (arm32-cl-native-tier-p))
+              ;; the native tier's area: the core's code in place, and its slack after it, from
+              ;; +144; when the code is paged (the descriptor's word 5) only the slack, at its
+              ;; end -- its pages are the pager's
+              (let ((in-file (lbl)) (both (lbl)))
+                (imm +arm-r0+ (first *arm32-native-area*))
+                (arm32-ldr buf +arm-r1+ +arm-r8+ 144)
+                (imm +arm-r2+ +arm32-native-slack+)
+                (arm32-ldr buf +arm-r5+ +arm-r8+ 136)
+                (arm32-ldr buf +arm-r3+ +arm-r5+ 20)
+                (arm32-ldr buf +arm-r12+ +arm-r8+ 148)
+                (arm32-cmp-imm buf +arm-r3+ 0 0)
+                (bc +arm-cc-eq+ in-file)
+                (arm32-add buf +arm-r0+ +arm-r0+ +arm-r12+)          ; the slack's VA
+                (arm32-b buf both)
+                (here in-file)
+                (arm32-add buf +arm-r2+ +arm-r2+ +arm-r12+)          ; code + slack
+                (here both)
+                (imm +arm-r3+ (arm32-cl-small-page))
+                (arm32-bl buf map-pages)))
             (here no)))
         (let ((cold (lbl)) (both (lbl)))
           (arm32-ldr buf +arm-r0+ +arm-r8+ 56)

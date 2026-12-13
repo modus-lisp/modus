@@ -2966,8 +2966,20 @@
            (let ((pd (or (ppc-vreg-phys vd) +ppc-scratch1+)))
              (ppc-emit-shift-right-arith-imm buf +ppc-r0+ pa 1)  ; untag va
              (ppc-emit-shift-right-arith-imm buf +ppc-scratch2+ pb 1) ; untag vb
-             (ppc-emit-mul-word buf pd +ppc-r0+ +ppc-scratch2+)
-             (ppc-emit-shift-right-arith-imm buf pd pd 26) ; >>26
+             (if *ppc-64-bit*
+                 (progn
+                   (ppc-emit-mul-word buf pd +ppc-r0+ +ppc-scratch2+)
+                   (ppc-emit-shift-right-arith-imm buf pd pd 26)) ; >>26
+                 ;; ppc32: two 26-bit operands make up to 52 bits, and MULLW keeps
+                 ;; the low 32 -- bits 26..31 alone, every secp256k1 field product on
+                 ;; the Mac wrong (fe-modus26's MUL26HI).  The high word from MULHWU:
+                 ;; (low >> 26) | (high << 6), logical shifts.
+                 (progn
+                   (ppc-emit-mullw buf pd +ppc-r0+ +ppc-scratch2+)
+                   (ppc-emit-mulhwu buf +ppc-scratch2+ +ppc-r0+ +ppc-scratch2+)
+                   (ppc-emit-rlwinm buf pd pd 6 26 31)                       ; low >> 26
+                   (ppc-emit-rlwinm buf +ppc-scratch2+ +ppc-scratch2+ 6 0 25) ; high << 6
+                   (ppc-emit-or buf pd pd +ppc-scratch2+)))
              ;; Retag: ADD pd, pd, pd (shift left 1)
              (ppc-emit-add buf pd pd pd)
              (unless (ppc-vreg-phys vd)

@@ -16334,9 +16334,15 @@
                                  (name-eq op "PUSHNEW")))
                         (caddr form))
                        (t (cadr form))))
+            ;; the forms besides the place: INCF / DECF's delta, POP none, and PUSH /
+            ;; PUSHNEW's value and keyword arguments -- (push (pop olds) batch) assigns
+            ;; OLDS in its value form
             (rest (apply #'append
                          (mapcar (lambda (f) (collect-setq-vars-in-body f bound-vars))
-                                 (cddr form)))))
+                                 (if (and (symbolp op)
+                                          (or (name-eq op "PUSH") (name-eq op "PUSHNEW")))
+                                     (cons (cadr form) (cdddr form))
+                                     (cddr form))))))
        (cond ((and (symbolp var) (member var bound-vars :test #'name-equal))
               (adjoin var rest :test #'name-equal))
              ;; A non-symbol place ((incf (getf out k 0)), (push x (getf out k)))

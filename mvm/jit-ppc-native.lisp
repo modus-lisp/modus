@@ -574,12 +574,21 @@
     (setf (car self)
           (lambda (&rest args)
             (unless (car box)
-              (%nppc-on-defun names)
-              (let ((now (%nppc-current-fn nm)))
-                (if (or (null now) (eq now (car self)))
-                    (progn (%nppc-install nm orig) (%nppc-refresh (list nm))
-                           (setf (car box) orig))
-                    (setf (car box) now))))
+              ;; Superseded: NM's cell no longer holds this stub (a DEFMETHOD
+              ;; made NM generic and kept the stub as its T method).
+              ;; Translating now would install NM's native code over the
+              ;; generic function, as its dispatcher, and the next call trapped
+              ;; (CLOSE on the Mac after seal's DEFMETHOD CLOSE).  Forward to
+              ;; ORIG; install nothing.
+              (unless (eq (%nppc-current-fn nm) (car self))
+                (setf (car box) orig))
+              (unless (car box)
+                (%nppc-on-defun names)
+                (let ((now (%nppc-current-fn nm)))
+                  (if (or (null now) (eq now (car self)))
+                      (progn (%nppc-install nm orig) (%nppc-refresh (list nm))
+                             (setf (car box) orig))
+                    (setf (car box) now)))))
             (apply (car box) args)))
     (car self)))
 

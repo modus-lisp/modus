@@ -27,8 +27,9 @@
 ;;;;   #x00010000..  the image (35 MB) -- Open Firmware loads the file at its
 ;;;;                 load-base (#x04000000 on OpenBIOS) and copies the segment,
 ;;;;                 so the file's buffer is dead once the stub runs
-;;;;   #x04800000..#x06000000  the boot payload (scripts/ppcmac-disk.lisp), up to 24 MB
-;;;;   #x06000000..#x07000000  the stack, down from +PPCMAC-STACK-TOP+
+;;;;   #x04800000..#x06800000  the boot payload (scripts/ppcmac-disk.lisp), up to 32 MB
+;;;;   #x06800000..#x07000000  the stack, down from +PPCMAC-STACK-TOP+ (8 MB; nothing
+;;;;                           checks its floor)
 ;;;;   #x07000000..#x07200000  the handler-frame extension (fixed, 64K frames)
 ;;;;   #x07800000..#x07820000  NIL's 128 KB BAT block
 ;;;;   #x07A00000..#x07A10000  the first stage (modus-boot.elf), dead once here
@@ -36,7 +37,10 @@
 ;;;;   #x07C00000..#x07D00000  USB's DMA: OHCI's HCCA, descriptors, buffers
 ;;;;   #x07D00000..#x07D10000  the mutex arena (%BARE-SYNC-ARENA)
 ;;;;   #x07E00000, #x07F00000  the CLI's scratch pages
-;;;;   #x10000000..            the heap: +PPCMAC-HEAP-SIZE-G4E+ (128 MB) on a G4e,
+;;;;   #x0C000000..#x10000000  the low window (+PPCMAC-LOW-WINDOW+, DBAT5): with the
+;;;;                           224 MB heap only -- the static region, the gateway's disk
+;;;;   #x10000000..            the heap: +PPCMAC-HEAP-SIZE-G4E-BIG+ (224 MB) on a G4e
+;;;;                           with 640 MB or more, +PPCMAC-HEAP-SIZE-G4E+ (128 MB) on a G4e,
 ;;;;                           +PPCMAC-HEAP-SIZE+ (64 MB) on a G3 / 7400
 ;;;;   #x1FC00000..            the kind map (heap/16: to #x20000000, or #x20400000
 ;;;;                           on a G4e, its top 4 MB through DBAT6)
@@ -65,6 +69,14 @@
    tier's translation ran out.  Its kind map is 8 MB, to #x20400000: DBAT6 maps
    the 4 MB past #x20000000 (only the collector's native code reaches them),
    to PA #x04400000 -- below the payload, beside the small-RAM kind map.")
+(defconstant +ppcmac-heap-size-g4e-big+ #xE000000
+  "224 MB on a G4e whose RAM reaches +PPCMAC-BIG-RAM+ (a PowerBook with its DIMM): the desk
+   with the WebRTC gateway's libraries outgrew 64 MB semispaces (the desk alone keeps ~34 MB).
+   The heap ends at #x1E000000, below the kind map's base; the kind map (14 MB) runs to
+   #x20A00000, its part past #x20000000 identity-mapped by DBAT6 (16 MB).")
+(defconstant +ppcmac-big-ram+ #x28000000
+  "RAM ending here or higher (640 MB) gets +PPCMAC-HEAP-SIZE-G4E-BIG+ on a G4e: its heap and kind
+   map are then real memory at their own addresses.")
 (defconstant +ppcmac-nil-pa+      #x07800000 "PA behind VA #xDEAC0000 (128 KB).")
 (defconstant +ppcmac-fb-va+       #x09000000
   "VA of a framebuffer that is not beside mac-io: DBAT4's 16 MB (a G4e).")
@@ -91,8 +103,16 @@
    the PVR; 1 when Open Firmware's console was a serial port; the device window
    (VA +PPCMAC-DEVICE-VA+): its PA and size; the timebase's frequency; the
    Ethernet's window (VA +PPCMAC-ENET-VA+), its PA and size (0 when the
-   Ethernet is inside the device window, or there is none).  A word
-   each, from +4.")
+   Ethernet is inside the device window, or there is none); at +72 the low
+   window (+PPCMAC-LOW-WINDOW+ when mapped, else 0).  A word each, from +4.")
+
+(defconstant +ppcmac-low-window+ #x0C000000
+  "VA = PA #x0C000000..#x0FFFFFFF: RAM below the heap that the big-heap G4e map
+   (640 MB or more) gives Lisp through DBAT5 for what no collector may move -- the
+   static region and a RAM disk (net/ppcmac-sync.lisp %STATIC-REGION, the gateway).
+   VA #x08000000..#x0BFFFFFF is devices (DBAT3/4/7), so this is the RAM there is.")
+(defconstant +ppcmac-boot-low-window+ 72
+  "The boot info's word for the low window: +PPCMAC-LOW-WINDOW+ when mapped, else 0.")
 
 (defun ppcmac-emit-mfspr (buf rt spr)
   (ppc-emit-word buf (logior (ash 31 26) (ash rt 21) (ash (logand spr 31) 16)
@@ -463,13 +483,22 @@
         (ppc-emit-cmpw buf +ppc-r14+ +ppc-r15+) (ppc-emit-bne buf no)
         (li +ppc-r19+ 1)
         (ppc-emit-label buf no))
-      ;; ---- RAM: /memory's first (base, size)
+      ;; ---- RAM: where /memory's RAM ends -- its first (base, size), or its second bank's
+      ;; base + size when that is higher.  A PowerBook6,4 has 256 MB on the board at 0 and
+      ;; its DIMM (1 GB) at #x10000000: the first size alone made a 1.25 GB machine a 256 MB
+      ;; one, and its heap the small-RAM layout.
       (let ((none (mvm-make-label)))
         (cif "finddevice" (list (list :str "/memory")) 1 +ppc-r28+)
         (ppc-emit-cmpwi buf +ppc-r28+ -1)
         (ppc-emit-beq buf none)
-        (cif "getprop" (list +ppc-r28+ (list :str "reg") (list :buf 0) (list :imm 8)) 1)
+        (cif "getprop" (list +ppc-r28+ (list :str "reg") (list :buf 0) (list :imm 16)) 1 +ppc-r14+)
         (ppc-emit-lwz buf +ppc-r27+ +ppc-r1+ (+ 512 4))
+        (ppc-emit-cmpwi buf +ppc-r14+ 16) (ppc-emit-blt buf none)
+        (ppc-emit-lwz buf +ppc-r15+ +ppc-r1+ (+ 512 8))
+        (ppc-emit-lwz buf +ppc-r3+ +ppc-r1+ (+ 512 12))
+        (ppc-emit-add buf +ppc-r15+ +ppc-r15+ +ppc-r3+)
+        (ppc-emit-cmpl-word buf +ppc-r15+ +ppc-r27+) (ppc-emit-blt buf none)
+        (ppc-emit-mr buf +ppc-r27+ +ppc-r15+)
         (ppc-emit-label buf none))
       ;; ---- the timebase's rate: the first CPU's timebase-frequency, into r28
       ;; (QEMU's 100 MHz when the firmware does not say)
@@ -593,6 +622,9 @@
    less than 512 MB there are no BATs for it: the identity map stands."
   (let ((big (mvm-make-label)) (done (mvm-make-label)) (not-g4e (mvm-make-label)))
     (flet ((li (r v) (ppc-emit-li buf r v)))
+      ;; the low window (+PPCMAC-LOW-WINDOW+): none until the big-heap branch maps it
+      (li +ppc-r3+ +ppcmac-boot-info+) (li +ppc-r4+ 0)
+      (ppc-emit-stw buf +ppc-r4+ +ppc-r3+ +ppcmac-boot-low-window+)
       ;; a G4e's 128 MB heap: its kind map's top 4 MB through DBAT6
       ;; (+PPCMAC-HEAP-SIZE-G4E+)
       (ppc-emit-rlwinm buf +ppc-r3+ +ppc-r16+ 16 16 31)
@@ -604,8 +636,24 @@
       (ppc-emit-oris buf +ppc-r3+ +ppc-r3+ #x0080)
       (ppcmac-mtspr buf 1008 +ppc-r3+)
       (ppc-emit-word buf #x4C00012C)
-      (li +ppc-r3+ #x04400002) (ppcmac-mtspr buf 573 +ppc-r3+)    ; DBAT6L: PA #x04400000
-      (li +ppc-r3+ #x2000007F) (ppcmac-mtspr buf 572 +ppc-r3+)    ; DBAT6U: #x20000000, 4 MB
+      (let ((big6 (mvm-make-label)) (done6 (mvm-make-label)))
+        (li +ppc-r4+ +ppcmac-big-ram+)
+        (ppc-emit-cmpl-word buf +ppc-r27+ +ppc-r4+)
+        (ppc-emit-bge buf big6)
+        (li +ppc-r3+ #x04400002) (ppcmac-mtspr buf 573 +ppc-r3+)  ; DBAT6L: PA #x04400000
+        (li +ppc-r3+ #x2000007F) (ppcmac-mtspr buf 572 +ppc-r3+)  ; DBAT6U: #x20000000, 4 MB
+        (ppc-emit-b buf done6)
+        ;; the big heap's kind map: #x20000000.. identity, 16 MB (+PPCMAC-HEAP-SIZE-G4E-BIG+)
+        (ppc-emit-label buf big6)
+        (li +ppc-r3+ #x20000002) (ppcmac-mtspr buf 573 +ppc-r3+)  ; DBAT6L: PA #x20000000
+        (li +ppc-r3+ #x200001FF) (ppcmac-mtspr buf 572 +ppc-r3+)  ; DBAT6U: #x20000000, 16 MB
+        ;; and the low window, identity, 64 MB, through DBAT5 (which only the small-RAM
+        ;; G4e map below uses): where Lisp keeps what no collector may move
+        (li +ppc-r3+ (logior +ppcmac-low-window+ 2)) (ppcmac-mtspr buf 571 +ppc-r3+)   ; DBAT5L
+        (li +ppc-r3+ (logior +ppcmac-low-window+ #x7FF)) (ppcmac-mtspr buf 570 +ppc-r3+) ; DBAT5U: 64 MB
+        (li +ppc-r3+ +ppcmac-boot-info+) (li +ppc-r4+ +ppcmac-low-window+)
+        (ppc-emit-stw buf +ppc-r4+ +ppc-r3+ +ppcmac-boot-low-window+)
+        (ppc-emit-label buf done6))
       (ppc-emit-label buf not-g4e)
       (ppc-emit-cmpwi buf +ppc-r27+ 0)
       (ppc-emit-beq buf big)
@@ -853,6 +901,13 @@
         (li +ppc-r4+ 5)
         (ppc-emit-cmpl-word buf +ppc-r3+ +ppc-r4+)
         (ppc-emit-bge buf small)
+        (let ((g4e (mvm-make-label)))
+          (li +ppc-r4+ +ppcmac-big-ram+)
+          (ppc-emit-cmpl-word buf +ppc-r27+ +ppc-r4+)
+          (ppc-emit-blt buf g4e)
+          (heap +ppcmac-heap-size-g4e-big+)
+          (ppc-emit-b buf done)
+          (ppc-emit-label buf g4e))
         (heap +ppcmac-heap-size-g4e+)
         (ppc-emit-b buf done)
         (ppc-emit-label buf small)

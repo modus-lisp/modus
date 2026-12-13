@@ -1036,7 +1036,7 @@
     a))
 
 ;;; THE BOOT PAYLOAD (scripts/ppcmac-disk.lisp --payload): a second ELF segment
-;;; Open Firmware loads at #x04800000 (up to 24 MB, below the stack), memory no
+;;; Open Firmware loads at #x04800000 (up to 32 MB, below the stack), memory no
 ;;; layout uses (boot/boot-ppcmac.lisp's map).  \"MDPL\", a count, then per
 ;;; entry a name (u32 length, bytes) and its data (u32 length, bytes, padded to
 ;;; 4).  A .lisp entry is evaluated as LOAD would (%IT-EVAL-SOURCE), in order --
@@ -2366,14 +2366,22 @@
             (concatenate 'string (subseq *cli-arch-io-scratch-source* 0 at) (cdr pair)
                          (subseq *cli-arch-io-scratch-source* (+ at (length (car pair)))))))))
 
-;;; :PPCMAC: the two scratch pages below boot-ppcmac's 128 MB of low RAM.
+;;; :PPCMAC: the two scratch pages below boot-ppcmac's 128 MB of low RAM.  And
+;;; getdents' 1 MB scratch: cl-fileio's #x1DD00000 is inside the 224 MB heap
+;;; (#x10000000..#x1E000000).  The Mac has no getdents (no syscalls at all), so
+;;; nothing should write it; the top MB of the low window (boot-ppcmac.lisp
+;;; +PPCMAC-LOW-WINDOW+) is where a write would at least hurt nothing.
 (when *cl-repl-ppcmac-p*
   (dolist (pair '(("#x0FE00000" . "#x07E00000") ("#x0FF00000" . "#x07F00000")))
     (let ((at (search (car pair) *cli-arch-io-scratch-source*)))
       (unless at (error "ppcmac: ~A moved out of *CLI-ARCH-IO-SCRATCH-SOURCE*" (car pair)))
       (setq *cli-arch-io-scratch-source*
             (concatenate 'string (subseq *cli-arch-io-scratch-source* 0 at) (cdr pair)
-                         (subseq *cli-arch-io-scratch-source* (+ at (length (car pair)))))))))
+                         (subseq *cli-arch-io-scratch-source* (+ at (length (car pair))))))))
+  (setq *cli-arch-io-scratch-source*
+        (concatenate 'string *cli-arch-io-scratch-source*
+                     "  (setq *%dirent-buf-addr* #x0FF00000)
+")))
 
 ;;; :RPI: the two scratch pages were at the top of the old heap; boot-rpi-cl.lisp's
 ;;; memory map puts the thread heaps there now, and the pages in the free RAM above

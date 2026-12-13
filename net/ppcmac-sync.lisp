@@ -109,3 +109,17 @@
 ;;; to reap.
 (defun %ha-layout-p () nil)
 (defun %sb-reap-exited-threads () 0)
+
+;;; ---------------------------------------------------------------------------
+;;; THE STATIC REGION (mvm-eval.lisp %STATIC-ALLOC: memory no collector owns, for
+;;; MAKE-STATIC-VECTOR and natrium's secret arena).  16 MB at the start of the low
+;;; window, VA = PA #x0C000000..#x0FFFFFFF below the heap, which the stub maps (DBAT5)
+;;; with the 224 MB heap on a G4e and says so in the boot info's +72 (boot-ppcmac.lisp
+;;; +PPCMAC-LOW-WINDOW+); without it there is no static region.  The collector leaves
+;;; alone a pointer outside its from-space, so a vector here is never moved.  Here, in
+;;; the probe slot, because lib/save-image.lisp's default (0 0) is baked earlier and
+;;; the last definition wins.
+(defun %ppcmac-low-window () (mem-ref #x07F80048 :u32))
+(defun %static-region ()
+  (let ((w (%ppcmac-low-window)))
+    (if (= w #x0C000000) (values w #x01000000) (values 0 0))))

@@ -163,9 +163,16 @@
                   (append cl-user::*mac-events*
                           (list (list :pointer (if (member type '(1 2)) 1 0) x y)))))))))
 
+(defun mac-rfb-screen ()
+  "zero-rfbs *SCREEN* for the desk's *FB* (ppcmac-gateway sets it too)."
+  (list :geometry #'%mac-vnc-geometry :copy-row #'%mac-vnc-copy-row :row-diff #'%mac-vnc-row-diff))
+
 (defun %mac-vnc-session (c)
-  "Serve viewer C until it goes."
+  "Serve viewer C until it goes.  Its updates are this loop's, not RFBS-TICK's: the client's
+   timer slot is marked, which RFBS-TICK skips -- the gateway's thread ticks the viewers
+   attached through it, and two threads must not update one client."
   (let ((rc (kiln-zero-rfbs:rfbs-attach (lambda (bytes) (tcpc-write c bytes)))))
+    (setf (kiln-zero-rfbs::cl-timer rc) :vnc-thread)
     (unwind-protect
          (loop
            (let ((v (tcpc-read c :max 4096 :timeout-ms 20)))
@@ -173,7 +180,8 @@
              (when (plusp (length v)) (kiln-zero-rfbs:rfbs-input rc v))
              (unless (kiln-zero-rfbs::cl-open rc) (return))
              (%mac-vnc-events)
-             (kiln-zero-rfbs:rfbs-tick)))
+             (when (eq (kiln-zero-rfbs::cl-phase rc) :normal)
+               (kiln-zero-rfbs::%guarded rc #'kiln-zero-rfbs::%sender-tick))))
       (kiln-zero-rfbs:rfbs-detach rc)
       (ignore-errors (tcpc-close c)))))
 
@@ -182,8 +190,7 @@
 (defun mac-vnc-serve ()
   "The desk over RFB on *MAC-VNC-PORT*, one viewer at a time."
   (loop until cl-user::*fb* do (%sleep-ms 500))
-  (setq kiln-zero-rfbs:*screen* (list :geometry #'%mac-vnc-geometry :copy-row #'%mac-vnc-copy-row
-                                      :row-diff #'%mac-vnc-row-diff)
+  (setq kiln-zero-rfbs:*screen* (mac-rfb-screen)
         ;; TRLE first: deflate costs a G4 more than the link does
         kiln-zero-rfbs:*encodings* '(15 16 0))
   (let ((l (tcpc-listen *mac-vnc-port*)))

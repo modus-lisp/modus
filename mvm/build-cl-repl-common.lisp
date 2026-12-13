@@ -1536,7 +1536,9 @@
         ;; board the word is DRAM fill (0x5555...), whose high half sends
         ;; %gc-read64 through bignum arithmetic -- the restore hung there.
         (let ((b (mem-ref slot :u32)) (bh (mem-ref (+ slot 4) :u32)))
-          (if (and (= bh 0) (>= b lo) (< b hi)) b lo))
+          ;; HI ITSELF IS A FULL ARENA, not garbage (#x0531 leaves the bump there when a page ends
+          ;; exactly at the top): taking it for an uninitialised word saved an EMPTY arena.
+          (if (and (= bh 0) (>= b lo) (<= b hi)) b lo))
         0)))
 (defun %core-jit-lossy-p () nil)
 (defun %core-die (msg)

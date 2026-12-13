@@ -3249,8 +3249,10 @@
                 (setf (mem-ref bump :u64) (+ a bytes)))
             (mfence)
             (xchg-mem lock 0)
+            ;; zeroed four bytes at a time: a 32-bit target's :U64 store writes
+            ;; only four (the PowerPC Mac's), and an 8-byte step left half of it
             (unless (zerop a)
-              (do ((p a (+ p 8))) ((>= p (+ a bytes))) (setf (mem-ref p :u64) 0)))
+              (do ((p a (+ p 4))) ((>= p (+ a bytes))) (setf (mem-ref p :u32) 0)))
             a)))))
 
 ;;; RESTORE HOOKS.  What a library keeps outside the heap -- an mmap, the static

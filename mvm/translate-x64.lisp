@@ -2496,11 +2496,17 @@
                 ;; restarts at its base -- aarch64's #x0531 shape.  A page that would
                 ;; pass the top returns 0: the JIT then interprets the form.  One CPU:
                 ;; a plain store.
+                ;; THE TOP ITSELF IS IN RANGE: a page ending exactly at HI leaves the
+                ;; bump word = HI, a FULL arena, not garbage.  Taking it for garbage
+                ;; (JAE) restarted the bump at LO, and every later page was written
+                ;; over live code -- a desk whose saved core filled the arena lost
+                ;; its gateway's functions to the next few pages (ILLEGAL-INSTRUCTION
+                ;; at their entries, a different failure each boot).
                 (let ((have (make-label)) (reset (make-label)) (full (make-label)) (bdone (make-label)))
                   (emit-mov-reg-imm buf 'rdi #x10000FB8)         ; rdi = &bump
                   (emit-mov-reg-mem buf 'rax 'rdi 0)             ; rax = bump
                   (emit-cmp-reg-imm buf 'rax (%x64-bare-jit-lo)) (emit-jcc buf :b reset)
-                  (emit-cmp-reg-imm buf 'rax (%x64-bare-jit-hi)) (emit-jcc buf :ae reset)
+                  (emit-cmp-reg-imm buf 'rax (%x64-bare-jit-hi)) (emit-jcc buf :a reset)
                   (emit-jmp buf have)
                   (emit-label buf reset)
                   (emit-mov-reg-imm buf 'rax (%x64-bare-jit-lo))

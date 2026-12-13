@@ -1673,6 +1673,31 @@
    in.  AArch64 may otherwise make the pointer visible first."
   0)
 
+;;; THE DICT INDEX'S FIXNUM SLOT.  The fold %HT-HASH uses (k ^ k>>8 ^ k>>16) leaves runs of
+;;; consecutive keys in consecutive slots, and the dict index probes LINEARLY: keys that come
+;;; as runs with gaps between them (block numbers: an inode table, a file's extents) put each
+;;; run inside the clusters the others made, and every insert walked a cluster -- 131k such
+;;; keys took 224 s on the x64 CLI (SBCL 0.2 s), fs-ext4's shrink stalled for hours.  At 64
+;;; bits the key, folded to 32, goes through two xorshift-multiply rounds (every product
+;;; below 2^59, a fixnum); at 30 bits the fold stays.  The bucket paths keep the fold:
+;;; their chains do not cluster.  EVERY dict placing and probing of a fixnum key comes here.
+(declaim (inline %htd-fixnum-slot))
+(defun %htd-fixnum-slot (key mask)
+  (let ((k (if (< key 0) (- key) key)))
+    (if (> +fixnum-bits+ 32)
+        (let* ((x (logand (logxor k (ash k -32)) #xFFFFFFFF))
+               (x (logand (* (logxor x (ash x -16)) #x45D9F3B) #xFFFFFFFF))
+               (x (logand (* (logxor x (ash x -16)) #x45D9F3B) #xFFFFFFFF)))
+          (logand (logxor x (ash x -16)) mask))
+        (logand (logxor k (logxor (ash k -8) (ash k -16))) mask))))
+
+(defun %htd-hash (key strcmp? mask)
+  "The dict index slot for KEY: %HTD-FIXNUM-SLOT's for a fixnum (but in an EQUALP table),
+   else %HT-HASH's."
+  (if (and (fixnump key) (not (and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp))))
+      (%htd-fixnum-slot key mask)
+      (%ht-hash key strcmp? mask)))
+
 (defun %ht-get-ro (key ht)
   "The value stored under the FIXNUM KEY in hash table HT, or NIL — WITHOUT the
    runtime lock and WITHOUT writing anything.
@@ -1703,7 +1728,7 @@
              (r nil))
         (when (consp vec)
           ;; compact dict: one probe, no allocation, no address keys (fixnums)
-          (let ((n (%htd-probe vec key nil (%ht-hash key nil (%htd-mask vec)))))
+          (let ((n (%htd-probe vec key nil (%htd-hash key nil (%htd-mask vec)))))
             (return-from %ht-get-ro
               (if (fixnump n) (%word-aref (cdr vec) (+ 3 (+ n n))) nil))))
         (if (and vec (not (eq vec -424242001)))
@@ -1921,8 +1946,7 @@
               (let* ((idx (car vec)) (e (cdr vec))
                      (mask (- (ash (%prim-array-length idx) -1) 1))
                      (cap (ash (- (%prim-array-length e) 2) -1))
-                     (k (if (< key 0) (- key) key))
-                     (i (logand (logxor k (logxor (ash k -8) (ash k -16))) mask)))
+                     (i (%htd-fixnum-slot key mask)))
                 (loop
                   (let* ((b (+ i i))
                          (sl (+ (%u8-ref idx b) (ash (%u8-ref idx (+ b 1)) 8))))
@@ -3348,7 +3372,7 @@
       (when (>= j used) (return nil))
       (let ((k (%word-aref e (+ 2 (+ j j)))))
         (unless (eq k e)
-          (let ((h (%ht-hash k strcmp? mask)))
+          (let ((h (%htd-hash k strcmp? mask)))
             (if (eq h (%ht-nohash))
                 (if addr?
                     (%htd-place-at dict j (%ht-addr-hash k mask))
@@ -3423,10 +3447,7 @@
    cannot hold (the caller turns the table back into an alist)."
   (let ((q (%htd-eq-object-find ht dict key strcmp?)))     ; an object key, in one call
     (unless (eq q t) (return-from %htd-find q)))
-  (let ((h (if (and (fixnump key) (not (and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp))))
-               (let ((k (if (< key 0) (- key) key)))
-                 (logand (logxor k (logxor (ash k -8) (ash k -16))) (%htd-mask dict)))
-               (%ht-hash key strcmp? (%htd-mask dict)))))
+  (let ((h (%htd-hash key strcmp? (%htd-mask dict))))
     (cond
       ((not (eq h (%ht-nohash))) (%htd-probe dict key strcmp? h))
       ((not (%htd-obj-key-p ht key strcmp?)) h)
@@ -3476,11 +3497,8 @@
              (h (if obj?
                     (and (%ht-addr-ok-p) (eql (car (%ht-addr-cell ht)) (%ht-addr-epoch))
                          (%ht-addr-hash key mask))
-                    (if (and (fixnump key) (not (and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp))))
-                        (let ((k (if (< key 0) (- key) key)))
-                          (logand (logxor k (logxor (ash k -8) (ash k -16))) mask))
-                        (let ((hh (%ht-hash key strcmp? mask)))
-                          (and (not (eq hh (%ht-nohash))) hh))))))
+                    (let ((hh (%htd-hash key strcmp? mask)))
+                      (and (not (eq hh (%ht-nohash))) hh)))))
         (when h
           (let ((i h))
             (declare (type (unsigned-byte 56) i mask cap))
@@ -3522,10 +3540,7 @@
             (%htd-place-at dict used (%ht-addr-hash key (%htd-mask dict)))
             (%ht-addr-stale ht))
         (%htd-place-at dict used
-                       (if (and (fixnump key) (not (and strcmp? (not (eq strcmp? t)) (eq strcmp? :equalp))))
-                           (let ((k (if (< key 0) (- key) key)))
-                             (logand (logxor k (logxor (ash k -8) (ash k -16))) (%htd-mask dict)))
-                           (%ht-hash key strcmp? (%htd-mask dict)))))
+                       (%htd-hash key strcmp? (%htd-mask dict))))
     (%ht-vec-set entries 0 (+ used 1))
     (%ht-h-set-count holder (+ (%ht-h-count holder) 1))
     value))

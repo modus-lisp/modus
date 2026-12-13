@@ -3422,8 +3422,18 @@
    fails.  No arena (bump word 0): mmap(NULL) pages, no limit here."
   (let ((bump (%core-jit-arena-bump)))
     (or (= bump 0)
-        (<= (+ bump size 16384)
+        (<= (+ bump size 16384 (%jit-arena-reserve))
             (or *jit-data-next* (%core-jit-arena-hi))))))
+
+(defun %jit-arena-reserve ()
+  "Arena bytes the JIT's own code pages leave free, for pages taken from the arena
+   directly (%MMAP-EXEC-PAGE): above all the bare x64 thread layer's area (vessel
+   kernel/net/bare-threads-x64.lisp %BT-X64-AREA-BYTES, 19 MB), taken at the first
+   MAKE-THREAD -- after a saved core has restored its arena -- and the linkage cells'
+   fallback pages, with a megabyte over.  A desk whose build JITted until the arena
+   was full (loom and weft: 128 MB of code) had nowhere to put them, so its first
+   thread was refused and the gateway never started.  0 without the thread layer."
+  (if (fboundp '%bt-x64-area-bytes) (+ (funcall '%bt-x64-area-bytes) #x100000) 0))
 
 (declaim (overridable %jit-translate-page-1))
 (defun %jit-translate-page-1 (bc ft-list rt-table)

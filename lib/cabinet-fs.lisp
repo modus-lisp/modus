@@ -284,20 +284,29 @@
 ;;; leaves alone (kiln zero uses 0x1B000000..0x1D000000, between the core save
 ;;; area and the I/O buffers).  CABINET-RAM-DISK's sectors live in a byte vector,
 ;;; so a disk the size of a film would be the size of a film INSIDE the heap and
-;;; copied by every collection.  Sectors move four bytes at a time between the
-;;; raw region and pagetree's packed page buffers (byte K of a u8 vector is at
-;;; word+7+K); BASE and every sector are 4-byte aligned.
+;;; copied by every collection.  Sectors move between the raw region and
+;;; pagetree's packed page buffers four bytes at a load on a 64-bit target and two
+;;; on a 32-bit one, where a :U32 of 2^29 or more reads as a bignum and conses.
+;;; Byte K of a u8 vector is at word + %U8-VECTOR-DATA-OFFSET + K (7 on x64, -5 on
+;;; the 32-bit targets); BASE and every sector are 4-byte aligned.
+(defun %raw-wide-p () (> most-positive-fixnum #x3FFFFFFF))
+
+(defun %raw-copy (from to n)
+  (let ((i 0))
+    (if (%raw-wide-p)
+        (loop (when (>= i n) (return nil))
+              (setf (mem-ref (+ to i) :u32) (mem-ref (+ from i) :u32))
+              (setq i (+ i 4)))
+        (loop (when (>= i n) (return nil))
+              (setf (mem-ref (+ to i) :u16) (mem-ref (+ from i) :u16))
+              (setq i (+ i 2))))))
+
 (defun %raw-to-vec (addr vec start n)
-  (let ((d (+ (%val->word vec) 7 start)) (i 0))
-    (loop (when (>= i n) (return vec))
-          (setf (mem-ref (+ d i) :u32) (mem-ref (+ addr i) :u32))
-          (setq i (+ i 4)))))
+  (%raw-copy addr (+ (%val->word vec) (%u8-vector-data-offset) start) n)
+  vec)
 
 (defun %vec-to-raw (vec start addr n)
-  (let ((s (+ (%val->word vec) 7 start)) (i 0))
-    (loop (when (>= i n) (return nil))
-          (setf (mem-ref (+ addr i) :u32) (mem-ref (+ s i) :u32))
-          (setq i (+ i 4)))))
+  (%raw-copy (+ (%val->word vec) (%u8-vector-data-offset) start) addr n))
 
 (defun cabinet-raw-disk (base bytes)
   "A writable device over raw memory [BASE, BASE+BYTES), 512-byte sectors."

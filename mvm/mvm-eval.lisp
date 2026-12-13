@@ -553,7 +553,7 @@
         (progn
           (when (>= *jit-lcell-next* *jit-lcell-end*)
             (let* ((d (%jit-data-page))
-                   (p (if (> d 0) d (%mmap-exec-page 4096)))
+                   (p (if (> d 0) d (%jit-ovf-or (%mmap-exec-page 4096) 4096)))
                    (len (if (> d 0) 16384 4096)))
               (if (< p 4096)
                   (return-from %jit-linkage-cell nil)
@@ -1231,7 +1231,7 @@
   ;; x64's %mmap-exec-page yields a SAP-able page (the page-1 idiom is
   ;; (sap-address (make-sap page))); aarch64's yields the INTEGER address and
   ;; its page path uses it directly — mirror each arch's own idiom.
-  (let ((pg (%mmap-exec-page 4096)))
+  (let ((pg (%jit-ovf-or (%mmap-exec-page 4096) 4096)))
     (let ((base (if (eq *jit-target-arch* :aarch64) pg (sap-address (make-sap pg)))))
       (if (< base 4096)
           nil
@@ -1625,6 +1625,13 @@
                   (ash (- word 3) -1))))))
     (apply f args)))
 
+;; The overflow region's state (see %JIT-OVF-UP-P, by %JIT-ARENA-ROOM-P).
+(defvar *jit-ovf-state* nil
+  "NIL: never (this session builds); :ARMED: a saved core, the region not looked at yet; :UP; :OFF.")
+(defvar *jit-ovf-segs* nil "The region's segments, (LO . HI) each; LO's first word is its next byte.")
+(defparameter *jit-ovf-windows* '((#x12000000 . #x1DC00000) (#x20200000 . #x2B000000))
+  "Where the overflow region may lie: the fixed heap's range, less its scratch addresses.")
+
 (defun %jit-before-save ()
   "Before a snapshot (lib/save-image.lisp): empty every #'NAME thunk's cached
    target.  It is an absolute address in a code page, which a restore at
@@ -1632,6 +1639,12 @@
   (dolist (h *jit-fnaddr-thunks*)
     (setf (mem-ref (%jit-fnaddr-thunk-cache-slot (cdr h)) :u64) 0))
   (setq *native-sym-cache* nil)              ; resolved again after a restore
+  ;; The overflow region's code is not in the core: a session that used it cannot save.  The core
+  ;; this saves takes the region up after its restore (%JIT-OVF-UP-P).
+  (when (and (eq *jit-ovf-state* :up) (> (%jit-ovf-used) 0))
+    (error "save: ~D bytes of JIT code are in the overflow region, which a core does not carry"
+           (%jit-ovf-used)))
+  (setq *jit-ovf-state* :armed *jit-ovf-segs* nil)
   nil)
 
 (defun %jit-after-relocate (l0 l1 d)
@@ -3432,8 +3445,87 @@
    MAKE-THREAD -- after a saved core has restored its arena -- and the linkage cells'
    fallback pages, with a megabyte over.  A desk whose build JITted until the arena
    was full (loom and weft: 128 MB of code) had nowhere to put them, so its first
-   thread was refused and the gateway never started.  0 without the thread layer."
-  (if (fboundp '%bt-x64-area-bytes) (+ (funcall '%bt-x64-area-bytes) #x100000) 0))
+   thread was refused and the gateway never started.  0 without the thread layer,
+   and 0 once the overflow region is up: the thread area goes there."
+  (if (and (fboundp '%bt-x64-area-bytes) (not (%jit-ovf-up-p)))
+      (+ (funcall '%bt-x64-area-bytes) #x100000)
+      0))
+
+;;; THE OVERFLOW REGION (bare x64, the sized heap).  The arena is 128 MB at a fixed address, and a
+;;; desk's build fills it: what was not native by the save ran interpreted for ever -- scribe's
+;;; OpenType shaping, 150 ms a string, and every page of Web waited on it (T420, 2026-12-13).  With
+;;; the sized heap (MODUS_X64_DYN_HEAP: the heap at #x50000000 and up), the fixed layout's heap range
+;;; below the stack is idle RAM, identity-mapped and executable: no heap, no collector metadata, no
+;;; guard there (boot-x64 takes the geometry from the block at #x6F000).  So a restored core takes
+;;; JIT pages from it once the arena is full -- the code translated at a function's first call.
+;;;   ONLY AFTER A RESTORE: code here is not in a core, so a build must never put any here.
+;;; %JIT-BEFORE-SAVE arms the region in the core it saves; the session that saves never has it.
+;;;   ONLY WHAT THE FIRMWARE CALLED FREE: the stub's copy of the UEFI map (#x70000) is read, and only
+;;; conventional and boot-services memory (types 7, 3, 4) inside *JIT-OVF-WINDOWS* is used -- not
+;;; loader data (the arena's own pages, the core), not Sandy Bridge's reserved 0x20000000-0x201FFFFF,
+;;; and not the fixed scratch addresses some libraries keep in that range (0x11xxxxxx, 0x1DD00000+).
+;;;   A SEGMENT'S NEXT FREE BYTE is its own first word, raw memory: a page translated on a worker
+;;; thread bumps it with a plain store, as #x0531 bumps the arena's, not a Lisp store into a global.
+(defun %jit-ovf-capable-p ()
+  "Whether this machine has the overflow region's RAM idle: only a bare x64 image built for the
+   sized heap (build-cl-repl-common *X64-DYN-HEAP-CORE-SOURCE*) defines %X64-HEAP-LAYOUT, whose
+   first value says whether the stub could place the heap above the core -- not when it fell back
+   to the fixed layout, whose heap is there.  Asked at run time, not overridden: this file loads
+   after the core sources, so a DEFUN there was replaced by this one (T420, 2026-12-13)."
+  (and (fboundp '%x64-heap-layout) (values (funcall '%x64-heap-layout))))
+
+(defun %jit-ovf-scan ()
+  "The overflow region's segments from the saved UEFI map: (LO . HI) each, 1 MB or more."
+  (let* ((at #x70000) (bytes (mem-ref at :u32)) (dsz (mem-ref (+ at 8) :u32)) (segs nil))
+    (when (and (> dsz 0) (<= bytes 65536))
+      (dotimes (i (floor bytes dsz))
+        (let* ((d (+ at #x20 (* i dsz))) (ty (mem-ref d :u32)))
+          (when (and (member ty '(3 4 7)) (= (mem-ref (+ d 12) :u32) 0) (= (mem-ref (+ d 28) :u32) 0))
+            (let* ((lo (mem-ref (+ d 8) :u32)) (hi (+ lo (* 4096 (mem-ref (+ d 24) :u32)))))
+              (dolist (w *jit-ovf-windows*)
+                (let ((a (max lo (car w))) (b (min hi (cdr w))))
+                  (when (>= (- b a) #x100000) (setq segs (cons (cons a b) segs))))))))))
+    segs))
+
+(defun %jit-ovf-up-p ()
+  "Whether the overflow region is in use; the first call after a restore looks for it."
+  (when (eq *jit-ovf-state* :armed)
+    (setq *jit-ovf-state* :off)
+    (when (%jit-ovf-capable-p)
+      (let ((segs (%jit-ovf-scan)))
+        (when segs
+          (dolist (s segs) (setf (mem-ref (car s) :u64) (+ (car s) 16)))
+          (setq *jit-ovf-segs* segs *jit-ovf-state* :up)))))
+  (eq *jit-ovf-state* :up))
+
+(defun %jit-ovf-page (size)
+  "SIZE bytes (16-aligned) of the overflow region, or 0: none, or full."
+  (if (not (%jit-ovf-up-p))
+      0
+      (let ((n (max 16 (logand (+ size 15) -16))))
+        (dolist (s *jit-ovf-segs* 0)
+          (let ((p (mem-ref (car s) :u64)))
+            (when (<= (+ p n) (cdr s))
+              (setf (mem-ref (car s) :u64) (+ p n))
+              (return p)))))))
+
+(defun %jit-ovf-addr-p (w)
+  "Whether address W is in the overflow region."
+  (and (eq *jit-ovf-state* :up)
+       (dolist (s *jit-ovf-segs* nil)
+         (when (and (>= w (car s)) (< w (cdr s))) (return t)))))
+
+(defun %jit-ovf-or (p size)
+  "P, a page from the arena; or, when the arena had none (P not an address), SIZE bytes of the
+   overflow region -- still 0 where there is none."
+  (if (< p 4096) (%jit-ovf-page size) p))
+
+(defun %jit-ovf-used ()
+  "Bytes of the overflow region handed out."
+  (let ((n 0))
+    (when (eq *jit-ovf-state* :up)
+      (dolist (s *jit-ovf-segs*) (setq n (+ n (- (mem-ref (car s) :u64) (car s) 16)))))
+    n))
 
 (declaim (overridable %jit-translate-page-1))
 (defun %jit-translate-page-1 (bc ft-list rt-table)
@@ -3609,7 +3701,7 @@
            (psize (if (= (%core-jit-arena-bump) 0)
                       (ash (+ 1 (ash nlen -12)) 12)
                       (max 16 (logand (+ nlen 15) -16))))
-           (page (if (%jit-arena-room-p psize) (%mmap-exec-page psize) 0))
+           (page (%jit-ovf-or (if (%jit-arena-room-p psize) (%mmap-exec-page psize) 0) psize))
            (base (sap-address (make-sap page))))
       ;; SAFE-FLIP GUARD (x64 parity with the aarch64 sibling): mmap failure
       ;; returns -errno, a small/negative integer.  Writing to it would fault;
@@ -3961,7 +4053,7 @@
                  (img (let* ((fn (and name (%mvm-resolve-runtime-fn name)))
                              (w (if fn (%val->word fn) 0))
                              (alo (%core-jit-arena-lo)))
-                        (if (and (eql (logand w 15) 3) (> alo 0) (< w alo)) w nil)))
+                        (if (and (eql (logand w 15) 3) (> alo 0) (< w alo) (not (%jit-ovf-addr-p w))) w nil)))
                  ;; NARGS-GENERIC LATE-BINDING THUNK (see %jit-make-fnaddr-thunk-
                  ;; aarch64): the #'NAME value becomes a stable tag-3 word in the
                  ;; exec thunk page that re-resolves NAME on every call — never a

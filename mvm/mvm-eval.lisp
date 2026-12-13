@@ -3600,8 +3600,15 @@
            ;; those whole shape classes ran interpret-only (native%≈0).  Round
            ;; nlen UP to a 4096-byte multiple (+1 page of slack for the copy's
            ;; tail / alignment) so the full native module fits.
-           (npages (+ 1 (ash nlen -12)))
-           (psize (ash npages 12))
+           ;; WITH AN ARENA (bump word set), EXACT SIZE, 16-aligned, as aarch64:
+           ;; #x0531 bump-allocates 16-aligned blocks there, so a module needs
+           ;; no page of its own.  Page + slack page per module was ~7 KB each --
+           ;; 108 MB of the T420 desk's 128 MB arena for 15k functions, and the
+           ;; desk's own code (loaded last) found it full and interpreted (2.5 s
+           ;; frames).  mmap(NULL) pages (no arena) keep the page rounding.
+           (psize (if (= (%core-jit-arena-bump) 0)
+                      (ash (+ 1 (ash nlen -12)) 12)
+                      (max 16 (logand (+ nlen 15) -16))))
            (page (if (%jit-arena-room-p psize) (%mmap-exec-page psize) 0))
            (base (sap-address (make-sap page))))
       ;; SAFE-FLIP GUARD (x64 parity with the aarch64 sibling): mmap failure

@@ -59,7 +59,9 @@
           elf-name #\Return #\Return #\Return)))
 
 (defconstant +payload-addr+ #x04800000)
-(defconstant +payload-max+ #x01800000 "To #x06000000, the stack's floor.")
+(defconstant +payload-max+ #x02000000
+  "32 MB, to #x06800000: the main stack keeps the 8 MB below #x07000000 (boot/boot-ppcmac.lisp's
+   map).  24 MB was outgrown by the WebRTC gateway's libraries (28 MB of fasls and sources).")
 
 (defun be32 (v n) (dotimes (i 4) (vector-push-extend (ldb (byte 8 (- 24 (* 8 i))) n) v)))
 
@@ -84,8 +86,8 @@
       (dolist (e entries)
         (blob (ascii-bytes (car e)))
         (blob (if (cdr e) (read-bytes (cdr e)) #()))))
-    ;; it ends below the stack (#x06000000; boot/boot-ppcmac.lisp's map)
-    (assert (<= (length v) +payload-max+) () "the payload (~D bytes) is over 24 MB" (length v))
+    ;; it ends below the stack (#x06800000; boot/boot-ppcmac.lisp's map)
+    (assert (<= (length v) +payload-max+) () "the payload (~D bytes) is over 32 MB" (length v))
     (format t "ppcmac-disk: payload: ~D entries, ~D bytes at #x~X~%" (length entries) (length v) +payload-addr+)
     (coerce v '(simple-array (unsigned-byte 8) (*)))))
 

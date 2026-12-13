@@ -47,7 +47,10 @@ def record(image, payload, out, here, disk_lisp, fdir, work):
     open(rec_list, 'w').write('\n'.join(lines[:last] + lines[last + 1:]) + '\n')
     subprocess.run(['sbcl', '--script', disk_lisp, image, rec_disk, '--payload', rec_list, '--fasl-record'], check=True)
     subprocess.run([sys.executable, os.path.join(here, 'macrun.py'), rec_disk, script, '--log', log], check=True)
+    # the boot's log beside the fasls, less the hex: which entries failed, and why
     text = open(log, encoding='latin-1').read()
+    with open(os.path.join(fdir, '..', os.path.basename(fdir.rstrip('/')) + '-record.log'), 'w') as f:
+        f.write(re.sub(r'FASL (\S+) (\d+)\n.*?\nFASL-END', r'FASL \1 \2', text, flags=re.S))
     n, keep = 0, set()
     for m in re.finditer(r'FASL (\S+) (\d+)\n(.*?)\nFASL-END', text, re.S):
         key, length, hexs = m.group(1), int(m.group(2)), re.sub(r'\s', '', m.group(3))

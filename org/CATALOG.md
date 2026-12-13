@@ -876,6 +876,11 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
   depends on: `cram`
 - package `fs-apple` (fs-apple/lib/package.lisp): `apm-boot-checksum` `apm-read` `apm-write-ddm` `apm-write-map` `appledouble-read` `appledouble-write` `ascii-ref` `diskcopy42-read` `hfs-file` `hfs-file-aliastarget` `hfs-file-bkdate` `hfs-file-crdate` `hfs-file-creator` `hfs-file-data` `hfs-file-flags` `hfs-file-mddate` `hfs-file-p` `hfs-file-rsrc` `hfs-file-type` `hfs-file-x` `hfs-file-y` `hfs-folder` `hfs-folder-bkdate` `hfs-folder-crdate` `hfs-folder-entries` `hfs-folder-flags` `hfs-folder-mddate` `hfs-folder-name` `hfs-folder-p` `hfs-folder-x` `hfs-folder-y` `hfs-paths` `hfs-read` `hfs-ref` `hfs-remove` `hfs-set` `hfs-write` `mac-roman-decode` `mac-roman-encode` `macbinary-read` `macbinary-write` `make-hfs-file` `make-hfs-folder` `ndif-read` `packbits` `resource-fork-read` `resource-fork-write` `set-ascii` `set-u16` `set-u32` `u16-ref` `u32-ref` `unpackbits`
 
+## fs-ext4
+
+- system `fs-ext4` -- Pure Common Lisp ext2/ext3/ext4: read, journalled writes, format, shrink, a mount adapter.
+- package `fs-ext4` (fs-ext4/lib/ext4.lisp): `ext4-block-size` `ext4-crc32c` `ext4-delete` `ext4-device-p` `ext4-device-size` `ext4-directory` `ext4-features` `ext4-filesystem` `ext4-format` `ext4-journal-state` `ext4-label` `ext4-largest-shrink` `ext4-link` `ext4-lookup` `ext4-mkdir` `ext4-open` `ext4-read-file` `ext4-read-link` `ext4-rename` `ext4-replay-journal` `ext4-shrink` `ext4-shrink-plan` `ext4-stat` `ext4-symlink` `ext4-sync` `ext4-truncate` `ext4-uuid` `ext4-write-file` `ext4-write-range` `make-ext4-device`
+
 ## fs-fat
 
 - system `fs-fat` -- Pure Common Lisp FAT32 and exFAT readers and writers, with a device layer for crash testing.

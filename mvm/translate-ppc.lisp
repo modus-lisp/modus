@@ -4769,6 +4769,17 @@
         (ppc-emit-mr buf +ppc-r23+ +ppc-r12+)
         (here have))
       (root-range)
+      ;; ---- the CENV slot: a closure's caller stores its environment there and
+      ;; the closure reads it in a LET* around its body, AFTER its lambda list is
+      ;; processed -- so a GC in an &REST list's consing (or an &OPTIONAL
+      ;; default's) came between the two.  The slot is outside the low block
+      ;; (#x00900010), so it kept the moved environment's old address and the
+      ;; closure read its variables out of whatever was copied there next:
+      ;; "#<FUNCTION> is not of type NUMBER" once in ~20 secp256k1 keypairs on
+      ;; the Mac.
+      (ppc-emit-li buf +ppc-r22+ (ppc-cenv-addr))
+      (ppc-emit-addi buf +ppc-r23+ +ppc-r22+ ws)
+      (root-range)
       ;; ---- the LIVE handler frames in the extension (THE HANDLER-FRAME
       ;; STACK HAS NO SILENT CEILING): [ext, ext + (depth - cap) * frame-bytes).
       ;; Their r14..r18 are heap pointers a LONGJMP restores; the in-memory

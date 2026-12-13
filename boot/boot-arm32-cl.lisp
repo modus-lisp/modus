@@ -205,7 +205,7 @@
     (:palmte2    :v7 nil :ram-pa #xA0000000 :uart-pa #x40100000 :uart :pxa
                   :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x01000000 #x00800000)
                   :ram-top-reserve #x100000 :boot-marks :pxa-lcd :palm-return t :no-net-block t
-                  :paged :lz4 :ptwin-va #x0ED00000
+                  :paged :lz4 :ptwin-va #x0ED00000 :fatal-fb #x0E000000
                   :low-maps ((#x0E000000 :ram-top) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
                              (#x0E300000 #x40100000) (#x0E400000 #x40500000) (#x0E500000 #x41300000)
                              (#x0E600000 #x41100000) (#x0E700000 #x40600000)
@@ -437,6 +437,7 @@
          (lz4 (arm32-cl-lz4-p))
          (pager-pabt (mvm-make-label)) (pager-dabt (mvm-make-label)) (pager-undef (mvm-make-label))
          (pager-hang (mvm-make-label))
+         (vec-entries (loop repeat 5 collect (mvm-make-label)))
          (kind-va (+ +linux-arm32-heap-addr+ +linux-arm32-heap-size+ +linux-arm32-gc-guard+))
          (alloc-start +linux-arm32-heap-alloc-start+)
          (extra-bytes (reduce #'+ (mapcar #'cdr *arm32-cl-extra-maps*)))
@@ -674,8 +675,14 @@
       (when paged
         (let ((common (lbl)) (fresh (lbl)) (poll (lbl)) (bad (lbl)) (dinv (lbl))
               (msg-abort (lbl)) (msg-undef (lbl)) (hex (lbl)) (puts (lbl)) (die (lbl))
+              (show (lbl)) (row (lbl)) (whys '())
+              (fb (arm32-cl-board :fatal-fb))
               (uart (arm32-cl-uart-va)))
-          (flet ((tlb-inv (r)
+          (flet ((bad-why (n)
+                   ;; a label that sets r10 = N (why the abort is fatal) and goes to BAD
+                   (or (cdr (assoc n whys))
+                       (let ((l (lbl))) (push (cons n l) whys) l)))
+                 (tlb-inv (r)
                    ;; the TLB entries of the page at R: MCR c8,c7,1 (XScale has none: c8,c5,1 for
                    ;; the I-TLB's, c8,c6,1 for the D-TLB's)
                    (if lz4
@@ -748,7 +755,7 @@
                 (arm32-ldr buf +arm-r1+ +arm-r6+ 120)
                 (arm32-ldr buf +arm-r2+ +arm-r6+ 124)
                 (arm32-cmp buf +arm-r1+ +arm-r2+)
-                (bc +arm-cc-cs+ bad)                                     ; out of pages
+                (bc +arm-cc-cs+ (bad-why 1))                                     ; out of pages
                 (arm32-add-imm buf +arm-r2+ +arm-r1+ 10 1)
                 (arm32-str buf +arm-r2+ +arm-r6+ 120)
                 (arm32-b buf zl)
@@ -796,10 +803,10 @@
             (imm +arm-r3+ +arm32-cl-load-va+)
             (arm32-add buf +arm-r2+ +arm-r2+ +arm-r3+)                 ; the head's end
             (arm32-cmp buf +arm-r0+ +arm-r2+)
-            (bc +arm-cc-cc+ bad)
+            (bc +arm-cc-cc+ (bad-why 2))
             (arm32-ldr buf +arm-r3+ +arm-r1+ 8)                        ; the code's end
             (arm32-cmp buf +arm-r0+ +arm-r3+)
-            (bc +arm-cc-cs+ bad)
+            (bc +arm-cc-cs+ (bad-why 3))
             (imm +arm-r3+ +arm32-cl-load-va+)
             (arm32-sub buf +arm-r4+ +arm-r0+ +arm-r3+)
             (arm32-lsr-imm buf +arm-r4+ +arm-r4+ 13)                   ; r4 = the page
@@ -855,7 +862,7 @@
             (arm32-ldr buf +arm-r2+ +arm-r5+ 0)                        ; the stream's offset
             (arm32-ldr buf +arm-r3+ +arm-r5+ 4)
             (arm32-dp-reg buf +arm-dp-sub+ +arm-r3+ +arm-r3+ +arm-r2+ :s 1) ; its length
-            (bc +arm-cc-eq+ bad)                                       ; a page not there
+            (bc +arm-cc-eq+ (bad-why 4))                                       ; a page not there
             ;; the frame, by CLOCK: the hand takes a frame that is free or soft-unmapped (not
             ;; touched since the hand last passed); a mapped one it soft-unmaps -- entries gone,
             ;; TLB and data-cache lines invalidated, bit 31 set -- and passes over
@@ -925,7 +932,7 @@
                   (arm32-sub buf +arm-r1+ +arm-r1+ +arm-r0+)
                   (imm +arm-r7+ +arm32-page-bytes+)
                   (arm32-cmp buf +arm-r1+ +arm-r7+)
-                  (bc +arm-cc-ne+ bad)                                 ; not a page's bytes
+                  (bc +arm-cc-ne+ (bad-why 5))                                 ; not a page's bytes
                   (arm32-mov buf +arm-r1+ +arm-r0+)
                   (imm +arm-r12+ 256)
                   (let ((top (lbl)))
@@ -962,7 +969,7 @@
                   (arm32-cmp-imm buf +arm-r7+ 0 0)
                   (bc +arm-cc-eq+ poll)
                   (arm32-cmp-imm buf +arm-r7+ 0 1)
-                  (bc +arm-cc-ne+ bad)                                       ; an error bit
+                  (bc +arm-cc-ne+ (bad-why 6))                                       ; an error bit
                   ;; map the page: r0 = its VA (the fault's, down to 8 KB)
                   (arm32-lsr-imm buf +arm-r0+ +arm-r0+ 13)
                   (arm32-lsl-imm buf +arm-r0+ +arm-r0+ 13)
@@ -987,9 +994,12 @@
             (here pager-undef)
             (w #xE24EE004)
             (w #xE92D50FF)
+            (arm32-mov-imm buf +arm-r10+ 0 #x11)
             (arm32-mov buf +arm-r0+ +arm-lr+)
             (arm32-emit-pcrel-addr buf +arm-r1+ msg-undef)
             (arm32-b buf die)
+            (loop for (n . l) in whys
+                  do (here l) (arm32-mov-imm buf +arm-r10+ 0 n) (arm32-b buf bad))
             (here bad)
             (arm32-emit-pcrel-addr buf +arm-r1+ msg-abort)
             (here die)
@@ -1004,8 +1014,91 @@
             (imm +arm-r2+ uart)
             (arm32-mov-imm buf +arm-r1+ 0 10)
             (arm32-str buf +arm-r1+ +arm-r2+ (arm32-uart-tx-off))
+            (arm32-ldr buf +arm-r9+ +arm-sp+ 36)
+            (arm32-b buf show)
+            ;; the other vectors (reset, SWI, reserved, IRQ, FIQ): r10 = #x10 + the vector
+            (loop for l in vec-entries for k in '(0 2 5 6 7)
+                  do (here l)
+                     (arm32-mov buf +arm-r9+ +arm-lr+)
+                     (arm32-mov-imm buf +arm-r10+ 0 (+ #x10 k))
+                     (arm32-b buf show))
+            ;; SHOW: the fatal state on the screen (a :FATAL-FB board: 320 x 16-bit pixels), as
+            ;; rows of 32 bars from bit 31 down, wide = 1 and narrow = 0, for a photo: r10 (why:
+            ;; 1 out of demand-zero pages, 2/3 below/beyond the paged code, 4 a page not there,
+            ;; 5 a stream not a page long, 6 an error bit, #x11 an undefined instruction, #x10+n
+            ;; vector n), r9 (the pc), FAR, FSR, SPSR, CPSR, the faults (+88).  Then stop.
+            (here show)
+            (when fb
+              (w #xE14FB000)                                           ; MRS r11, SPSR
+              (imm +arm-r1+ (+ fb (* 8 640)))
+              (arm32-mov buf +arm-r0+ +arm-r10+) (arm32-bl buf row)
+              (arm32-mov buf +arm-r0+ +arm-r9+) (arm32-bl buf row)
+              (w #xEE160F10) (arm32-bl buf row)                        ; FAR
+              (w #xEE150F10) (arm32-bl buf row)                        ; FSR
+              (arm32-mov buf +arm-r0+ +arm-r11+) (arm32-bl buf row)
+              (w #xE10F0000) (arm32-bl buf row)                        ; CPSR
+              (imm +arm-r0+ (+ +arm32-cl-vars-va+ 88))
+              (arm32-ldr buf +arm-r0+ +arm-r0+ 0) (arm32-bl buf row)
+              ;; out of the data cache to the screen
+              (imm +arm-r0+ fb)
+              (let ((top (lbl)))
+                (here top)
+                (w #xEE070F3A)                                         ; MCR c7,c10,1: clean r0's line
+                (arm32-add-imm buf +arm-r0+ +arm-r0+ 0 32)
+                (arm32-cmp buf +arm-r0+ +arm-r1+)
+                (bc +arm-cc-cc+ top))
+              (arm32-mov-imm buf +arm-r0+ 0 0)
+              (w #xEE070F9A))                                          ; drain the write buffer
             (here pager-hang)
             (arm32-b buf pager-hang)
+            ;; row: r0's 32 bits as bars in 20 lines at r1 (2 white, 16 bars, 2 white), then
+            ;; r1 = 24 lines on; clobbers r2-r8
+            (when fb
+              (here row)
+              (let ((line (lbl)) (bit (lbl)) (nw (lbl)) (blk (lbl)) (wh (lbl)) (whl (lbl)) (nb (lbl)))
+                (arm32-mov-imm buf +arm-r2+ 0 0)
+                (arm32-mov buf +arm-r5+ +arm-r1+)
+                (here line)
+                (arm32-mov buf +arm-r4+ +arm-r0+)
+                (arm32-mov-imm buf +arm-r3+ 0 32)
+                (here bit)
+                (arm32-mov-imm buf +arm-r6+ 0 0)
+                (arm32-cmp-imm buf +arm-r2+ 0 2)
+                (bc +arm-cc-lt+ nw)
+                (arm32-cmp-imm buf +arm-r2+ 0 18)
+                (bc +arm-cc-ge+ nw)
+                (arm32-mov-imm buf +arm-r6+ 0 2)
+                (arm32-dp-reg buf +arm-dp-mov+ +arm-r7+ 0 +arm-r4+ :s 1)
+                (w #x43A06008)                                         ; MOVMI r6, #8
+                (here nw)
+                (arm32-mov-imm buf +arm-r8+ 0 10)
+                (arm32-mov-imm buf +arm-r7+ 0 0)
+                (here blk)
+                (arm32-cmp-imm buf +arm-r6+ 0 0)
+                (bc +arm-cc-eq+ wh)
+                (w #xE0C570B2)                                         ; STRH r7, [r5], #2
+                (arm32-sub-imm buf +arm-r6+ +arm-r6+ 0 1)
+                (arm32-sub-imm buf +arm-r8+ +arm-r8+ 0 1)
+                (arm32-b buf blk)
+                (here wh)
+                (w #xE3E07000)                                         ; MVN r7, #0
+                (here whl)
+                (arm32-cmp-imm buf +arm-r8+ 0 0)
+                (bc +arm-cc-eq+ nb)
+                (w #xE0C570B2)
+                (arm32-sub-imm buf +arm-r8+ +arm-r8+ 0 1)
+                (arm32-b buf whl)
+                (here nb)
+                (arm32-lsl-imm buf +arm-r4+ +arm-r4+ 1)
+                (arm32-sub-imm buf +arm-r3+ +arm-r3+ 0 1)
+                (arm32-cmp-imm buf +arm-r3+ 0 0)
+                (bc +arm-cc-ne+ bit)
+                (arm32-add-imm buf +arm-r2+ +arm-r2+ 0 1)
+                (arm32-cmp-imm buf +arm-r2+ 0 20)
+                (bc +arm-cc-ne+ line)
+                (imm +arm-r2+ (* 24 640))
+                (arm32-add buf +arm-r1+ +arm-r1+ +arm-r2+)
+                (arm32-bx buf +arm-lr+)))
             ;; puts: r1 = a NUL-terminated string; clobbers r1-r3
             (here puts)
             (imm +arm-r2+ uart)
@@ -2011,8 +2104,8 @@
           (imm +arm-r0+ +arm32-vectors-va+)
           (imm +arm-r1+ #xE59FF018)
           (dotimes (i 8) (arm32-str buf +arm-r1+ +arm-r0+ (* 4 i)))
-          (loop for l in (list pager-hang pager-undef pager-hang pager-pabt pager-dabt
-                               pager-hang pager-hang pager-hang)
+          (loop for l in (destructuring-bind (v0 v2 v5 v6 v7) vec-entries
+                           (list v0 pager-undef v2 pager-pabt pager-dabt v5 v6 v7))
                 for i from 0
                 do (arm32-emit-pcrel-addr buf +arm-r1+ l)
                    (arm32-str buf +arm-r1+ +arm-r0+ (+ 32 (* 4 i))))

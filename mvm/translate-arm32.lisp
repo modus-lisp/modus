@@ -1422,6 +1422,11 @@
         (arm32-sub-imm buf +arm-r2+ +arm-r2+ 0 1)
         (arm32-b buf top)
         (arm32-emit-label buf stop)
+        ;; a :FATAL-FB board (the Palm) has no UART to read: an SWI there has its stub draw
+        ;; the stop on the screen (why #x12, the pc just past this SWI)
+        (when (and (fboundp 'arm32-cl-board) (funcall 'arm32-cl-board :fatal-fb))
+          (arm32-load-imm32 buf +arm-r0+ status)
+          (arm32-emit buf (logior #xEF000000 status)))         ; SWI #STATUS
         (arm32-b buf stop)
         (arm32-emit-label buf text)
         (loop for i from 0 below n by 4

@@ -678,10 +678,62 @@
               (show (lbl)) (row (lbl)) (whys '())
               (fb (arm32-cl-board :fatal-fb))
               (uart (arm32-cl-uart-va)))
-          (flet ((bad-why (n)
+          (flet ((sample-unmask ()
+                   ;; :FATAL-FB boards, the sampler on (vars +192): back with FIQ unmasked
+                   (when fb
+                     (imm +arm-r7+ (+ +arm32-cl-vars-va+ 192))
+                     (arm32-ldr buf +arm-r7+ +arm-r7+ 0)
+                     (arm32-cmp-imm buf +arm-r7+ 0 0)
+                     (w #x114F7000)                                     ; MRSNE r7, SPSR
+                     (w #x13C77040)                                     ; BICNE r7, r7, #F
+                     (w #x1161F007)))                                   ; MSRNE SPSR_c, r7
+                 (bad-why (n)
                    ;; a label that sets r10 = N (why the abort is fatal) and goes to BAD
                    (or (cdr (assoc n whys))
                        (let ((l (lbl))) (push (cons n l) whys) l)))
+                 (emit-sampler ()
+                   ;; THE SAMPLER (FIQ: OS timer match 2, routed to FIQ, armed from Lisp with vars
+                   ;; +192 set, which has the pager return with FIQ unmasked): the interrupted pc
+                   ;; drawn as row (count mod 8) of 8, the count as row 8, the SPSR as row 9, in
+                   ;; ROW's bars; OSMR2 = OSCR + 100 ms again.  r0-r7 kept at vars +512.
+                   (w #xE24EE004)                                       ; SUB lr, lr, #4
+                   (arm32-mov buf +arm-r9+ +arm-lr+)
+                   (w #xE14FA000)                                       ; MRS r10, SPSR
+                   (imm +arm-r8+ (+ +arm32-cl-vars-va+ 512))
+                   (w #xE88800FF)                                       ; STMIA r8, {r0-r7}
+                   (imm +arm-r11+ (+ +arm32-cl-vars-va+ 196))
+                   (arm32-ldr buf +arm-r0+ +arm-r11+ 0)
+                   (arm32-add-imm buf +arm-r0+ +arm-r0+ 0 1)
+                   (arm32-str buf +arm-r0+ +arm-r11+ 0)
+                   (arm32-and-imm buf +arm-r2+ +arm-r0+ 0 7)
+                   (imm +arm-r3+ (* 24 640))
+                   (w #xE0040392)                                       ; MUL r4, r2, r3
+                   (imm +arm-r1+ (+ fb (* 8 640)))
+                   (arm32-add buf +arm-r1+ +arm-r1+ +arm-r4+)
+                   (arm32-mov buf +arm-r0+ +arm-r9+) (arm32-bl buf row)
+                   (imm +arm-r1+ (+ fb (* 8 640) (* 8 24 640)))
+                   (arm32-ldr buf +arm-r0+ +arm-r11+ 0) (arm32-bl buf row)
+                   (arm32-mov buf +arm-r0+ +arm-r10+) (arm32-bl buf row)
+                   (imm +arm-r0+ fb)
+                   (let ((top (lbl)))
+                     (here top)
+                     (w #xEE070F3A)                                     ; clean r0's line
+                     (arm32-add-imm buf +arm-r0+ +arm-r0+ 0 32)
+                     (arm32-cmp buf +arm-r0+ +arm-r1+)
+                     (bc +arm-cc-cc+ top))
+                   (arm32-mov-imm buf +arm-r0+ 0 0)
+                   (w #xEE070F9A)                                       ; drain
+                   (imm +arm-r8+ #x0E800000)                            ; the OS timer
+                   (arm32-ldr buf +arm-r0+ +arm-r8+ #x10)
+                   (imm +arm-r1+ 368640)
+                   (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
+                   (arm32-str buf +arm-r0+ +arm-r8+ #x08)               ; OSMR2
+                   (arm32-mov-imm buf +arm-r0+ 0 4)
+                   (arm32-str buf +arm-r0+ +arm-r8+ #x14)               ; OSSR: M2 cleared
+                   (imm +arm-r8+ (+ +arm32-cl-vars-va+ 512))
+                   (w #xE89800FF)                                       ; LDMIA r8, {r0-r7}
+                   (arm32-mov buf +arm-lr+ +arm-r9+)
+                   (w #xE1B0F00E))                                      ; MOVS pc, lr
                  (tlb-inv (r)
                    ;; the TLB entries of the page at R: MCR c8,c7,1 (XScale has none: c8,c5,1 for
                    ;; the I-TLB's, c8,c6,1 for the D-TLB's)
@@ -795,6 +847,7 @@
               (arm32-ldr buf +arm-r7+ +arm-r6+ 128)
               (arm32-add-imm buf +arm-r7+ +arm-r7+ 0 1)
               (arm32-str buf +arm-r7+ +arm-r6+ 128)                       ; demand-zero pages
+              (sample-unmask)
               (w #xE8BD50FF)                     ; LDMFD sp!, {r0-r7, r12, lr}
               (w #xE1B0F00E)                     ; MOVS pc, lr
               (here second))
@@ -844,6 +897,7 @@
                 (arm32-ldr buf +arm-r7+ +arm-r6+ 132)
                 (arm32-add-imm buf +arm-r7+ +arm-r7+ 0 1)
                 (arm32-str buf +arm-r7+ +arm-r6+ 132)                   ; soft faults
+                (sample-unmask)
                 (w #xE8BD50FF)                   ; LDMFD sp!, {r0-r7, r12, lr}
                 (w #xE1B0F00E)                   ; MOVS pc, lr
                 (here next))
@@ -988,6 +1042,7 @@
             (arm32-ldr buf +arm-r7+ +arm-r6+ 88)
             (arm32-add-imm buf +arm-r7+ +arm-r7+ 0 1)
             (arm32-str buf +arm-r7+ +arm-r6+ 88)                       ; faults
+            (sample-unmask)
             (w #xE8BD50FF)                     ; LDMFD sp!, {r0-r7, r12, lr}
             (w #xE1B0F00E)                     ; MOVS pc, lr: back, the CPSR from the SPSR
             ;; ---- fatal: an abort outside the code range, or an undefined instruction
@@ -1019,9 +1074,11 @@
             ;; the other vectors (reset, SWI, reserved, IRQ, FIQ): r10 = #x10 + the vector
             (loop for l in vec-entries for k in '(0 2 5 6 7)
                   do (here l)
-                     (arm32-mov buf +arm-r9+ +arm-lr+)
-                     (arm32-mov-imm buf +arm-r10+ 0 (+ #x10 k))
-                     (arm32-b buf show))
+                     (if (and fb (= k 7))
+                         (emit-sampler)
+                         (progn (arm32-mov buf +arm-r9+ +arm-lr+)
+                                (arm32-mov-imm buf +arm-r10+ 0 (+ #x10 k))
+                                (arm32-b buf show))))
             ;; SHOW: the fatal state on the screen (a :FATAL-FB board: 320 x 16-bit pixels), as
             ;; rows of 32 bars from bit 31 down, wide = 1 and narrow = 0, for a photo: r10 (why:
             ;; 1 out of demand-zero pages, 2/3 below/beyond the paged code, 4 a page not there,

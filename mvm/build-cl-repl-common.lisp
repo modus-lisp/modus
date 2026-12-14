@@ -1763,9 +1763,17 @@
 ;;; DEFVAR initform does not run here).  No PIT answering within ~5 s of TSC
 ;;; (a chipset that gates it off) leaves 0, \"no clock\", the old answer.  Not
 ;;; under SEV-SNP: that guest must not touch legacy ports.
+;;;   KEPT IN A WORD, NOT A SYMBOL (2026-12-14): every GET-INTERNAL-REAL-TIME asks for the rate, and
+;;; BOUNDP + SYMBOL-VALUE of a quoted symbol in image code look the symbol up by name -- 22% of an
+;;; idle T420 desk's samples (vessel bare-perf).  The word is hosted x64's (#x10000CB8, mvm/
+;;; fixed-addresses :X64-TSC-HZ), cleared by the kernel prologue (RAM is not zeroed) and by
+;;; %CORE-POST-RESTORE: a core carries the heap, and with the rate in a symbol the T420 desk ran
+;;; its clocks at the rate measured where its core was built -- a 2.0 GHz build host under
+;;; QEMU, against the T420's 2.49 GHz: every interval 25% short.  Only a plausible rate is
+;;; taken from the word.
 (defun %pc-tsc-hz ()
-  (let ((hz (if (boundp '*pc-tsc-hz*) (symbol-value '*pc-tsc-hz*) nil)))
-    (if (integerp hz)
+  (let ((hz (mem-ref #x10000CB8 :u64)))
+    (if (and (> hz 10000000) (< hz 100000000000))
         hz
         (let ((latch 11932))
           (io-out-byte #x61 (logior (logand (io-in-byte #x61) #xFC) 1))
@@ -1777,8 +1785,9 @@
                              (< (- (rdtsc) t0) cap)))
             (let* ((dt (- (rdtsc) t0))
                    (v (if (< dt cap) (floor (* dt 1193182) latch) 0)))
-              (setf (symbol-value '*pc-tsc-hz*) v)
+              (setf (mem-ref #x10000CB8 :u64) v)
               v))))))
+(defun %core-post-restore () (setf (mem-ref #x10000CB8 :u64) 0) nil)
 (defun get-internal-real-time ()
   (let ((hz (%pc-tsc-hz)))
     (if (> hz 0)
@@ -2024,6 +2033,7 @@
   (setf (mem-ref #x10000C50 :u64) 0)
   (setf (mem-ref #x10000C58 :u64) 0)
   (setf (mem-ref #x10000DA0 :u64) 0)   ; safepoint boundary
+  (setf (mem-ref #x10000CB8 :u64) 0)   ; the TSC's rate (%PC-TSC-HZ): measured on this machine
 "
   (%lisp-spin-form "k-zeroed")
   "  (write-string-serial \"MODUS-CL\")

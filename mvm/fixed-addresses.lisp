@@ -924,7 +924,7 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
    :constants ("MODUS-INT::+68K-PENDING-FAULT-ADDR+")
    :doc "Pending fault code (u32: signal, #x0B0B, #x0F0F handler-stack overflow).
    Process-global; bare RISC-V/ARM32 use their relocated block's +#xCB0/+#x360.")
-  (:x64-tsc-hz       #x10000CB8 8 :images (:x64-hosted) :owner "mvm/translate-x64.lisp"
+  (:x64-tsc-hz       #x10000CB8 8 :images (:x64-hosted :x64-bare) :owner "mvm/translate-x64.lisp; bare: build-cl-repl-common %PC-TSC-HZ"
    :doc "Measured TSC rate, cached TAGGED.")
   (:gen-old-lo       #x10000CC0 8 :constants ("MODUS.MVM.X64::+X64-GEN-OLD-LO-ADDR+"
                                               "MODUS-INT::+GC-OLD-LO-ADDR+")

@@ -73,7 +73,7 @@ macro "dec_tac" : tactic => `(tactic| (
     Option.some.injEq, Prod.mk.injEq, Instr.movRR.injEq, Instr.load.injEq, Instr.store.injEq,
     Instr.alu.injEq, Instr.aluImm.injEq, Instr.test.injEq, Instr.testImm.injEq, Instr.neg.injEq,
     Instr.shImm.injEq, Instr.push.injEq, Instr.pop.injEq, Instr.movImm.injEq, Instr.jcc.injEq,
-    Instr.jmp.injEq, and_true, true_and, memOperand, UInt8.toNat_ofNat', Nat.mod_eq_of_lt,
+    Instr.jmp.injEq, Instr.imul.injEq, Instr.idiv.injEq, and_true, true_and, memOperand, UInt8.toNat_ofNat', Nat.mod_eq_of_lt,
     rd32_le32, rd64_le64, sx8_imm, sx32_imm, sxI32_imm, List.append_nil,
     modrm_reg_field, Nat.reduceDiv, Nat.reduceMod, u8_ofNat_one, Nat.reduceSub, Cc.ofNibble]
   <;> omega))

@@ -77,6 +77,9 @@ def eNeg (r : Nat) : List UInt8 := [rexW 0 r, 0xF7, modrm 3 3 r]
 def eShImm (ext : Nat) (r : Nat) (n : Nat) : List UInt8 :=
   if n = 1 then [rexW 0 r, 0xD1, modrm 3 ext r] else [rexW 0 r, 0xC1, modrm 3 ext r, UInt8.ofNat n]
 
+/-- `emit-imul-reg-reg d s` -/
+def eImul (d s : Nat) : List UInt8 := [rexW d s, 0x0F, 0xAF, modrm 3 d s]
+
 /-- `emit-jcc` / `emit-jmp` to a label (offset left 0) -/
 def eJcc (cc : Nat) : List UInt8 := [0x0F, UInt8.ofNat (0x80 + cc), 0, 0, 0, 0]
 def eJmp : List UInt8 := [0xE9, 0, 0, 0, 0]
@@ -153,6 +156,24 @@ def incDec (ext : Nat) (rax : UInt8) (d : Nat) : List UInt8 :=
   | some p => eAluImm ext rax p 2
   | none => loadV d 0 ++ eAluImm ext rax 0 2 ++ storeV d 0
 
+/-- `:mul`: Va into the destination register, untag it, `imul` by Vb (tagged) -/
+def mulT (d a b : Nat) : List UInt8 :=
+  let dd := dest d
+  loadV a dd ++ eShImm 7 dd 1 ++
+  (match phys b with
+   | some q => eImul dd q
+   | none =>
+     let tmp := if dd = 0 then 13 else 0
+     ePush tmp ++ loadV b tmp ++ eImul dd tmp ++ ePop tmp) ++
+  storeScratch d
+
+/-- `:div` / `:mod`: both operands through the stack into RAX and RCX, untag, `cqo; idiv rcx`,
+retag the quotient (RAX) or remainder (RDX) and store it.  RAX, RCX and RDX are clobbered. -/
+def divT (rem : Bool) (d a b : Nat) : List UInt8 :=
+  let r := if rem then 2 else 0
+  loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ eShImm 7 1 1 ++ ePop 0 ++
+  eShImm 7 0 1 ++ [0x48, 0x99] ++ [0x48, 0xF7, 0xF9] ++ eShImm 4 r 1 ++ storeV d r
+
 /-- What `translate-single-instruction` emits for a slice opcode. -/
 def emit : Op → List UInt8
   | .mov d s => movV d s
@@ -164,6 +185,9 @@ def emit : Op → List UInt8
   | .band d a b => aluRRR 0x21 d a b
   | .bor d a b => aluRRR 0x09 d a b
   | .bxor d a b => aluRRR 0x31 d a b
+  | .mul d a b => mulT d a b
+  | .div d a b => divT false d a b
+  | .mod d a b => divT true d a b
   | .neg d s => loadV s (dest d) ++ eNeg (dest d) ++ storeScratch d
   | .inc d => incDec 0 0x05 d
   | .dec d => incDec 5 0x2D d

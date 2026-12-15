@@ -59,6 +59,10 @@ inductive Op where
   | band (d a b : Nat)
   | bor (d a b : Nat)
   | bxor (d a b : Nat)
+  /-- tagged fixnum multiply, divide (truncating) and remainder (`:mod` is `rem`) -/
+  | mul (d a b : Nat)
+  | div (d a b : Nat)
+  | mod (d a b : Nat)
   | neg (d s : Nat)
   | inc (d : Nat)
   | dec (d : Nat)
@@ -97,6 +101,18 @@ def shrW (w : UInt64) (n : Nat) : UInt64 := if n < 64 then w >>> n.toUInt64 else
 /-- Arithmetic shift right by `n`: from 63 up, the sign everywhere. -/
 def sarW (w : UInt64) (n : Nat) : UInt64 := (w.toInt64 >>> (min n 63).toUInt64.toInt64).toUInt64
 
+/-- A fixnum word's integer: the word shifted right one, arithmetically (its tag dropped). -/
+def untag (w : UInt64) : Int := ival (sarW w 1)
+
+/-- `:mul`: the first operand untagged times the second, mod 2^64 (on two fixnum words, the
+tagged product wrapped to the word). -/
+def mulW (a b : UInt64) : UInt64 := sarW a 1 * b
+
+/-- `:div` / `:mod`: the truncating quotient / remainder of the untagged words, tagged again
+(wrapped to the word: most-negative-fixnum ÷ -1 is most-negative-fixnum). -/
+def divW (a b : UInt64) : UInt64 := wOfInt (2 * (untag a).tdiv (untag b))
+def modW (a b : UInt64) : UInt64 := wOfInt (2 * (untag a).tmod (untag b))
+
 /-- A conditional branch on `c`. -/
 def branch (s : S) (c : Option Bool) : Res :=
   match c with
@@ -115,6 +131,9 @@ def step (s : S) : Op → Res
   | .band d a b => .next (s.set d (s.reg a &&& s.reg b)).clobber
   | .bor d a b => .next (s.set d (s.reg a ||| s.reg b)).clobber
   | .bxor d a b => .next (s.set d (s.reg a ^^^ s.reg b)).clobber
+  | .mul d a b => .next (s.set d (mulW (s.reg a) (s.reg b))).clobber
+  | .div d a b => if untag (s.reg b) = 0 then .undef else .next (s.set d (divW (s.reg a) (s.reg b))).clobber
+  | .mod d a b => if untag (s.reg b) = 0 then .undef else .next (s.set d (modW (s.reg a) (s.reg b))).clobber
   | .neg d r => .next (s.set d (0 - s.reg r)).clobber
   | .inc d => .next (s.set d (s.reg d + 2)).clobber
   | .dec d => .next (s.set d (s.reg d - 2)).clobber
@@ -140,6 +159,7 @@ def step (s : S) : Op → Res
 def Op.ok : Op → Prop
   | .mov d s | .neg d s | .shl d s _ | .shr d s _ | .sar d s _ => okReg d ∧ okReg s
   | .li d _ | .inc d | .dec d => okReg d
+  | .mul d a b | .div d a b | .mod d a b
   | .add d a b | .sub d a b | .adds d a b | .subs d a b | .band d a b | .bor d a b | .bxor d a b =>
     okReg d ∧ okReg a ∧ okReg b
   | .cmp a b | .test a b => okReg a ∧ okReg b

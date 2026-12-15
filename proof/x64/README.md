@@ -26,7 +26,10 @@ interpreter on every fixnum-word case of 4,000 generated programs (`gen/interp.l
 modus CLI; `lean/IntTest.lean`); where they differ on other words is in `docs/divergence.md`.
 `bin/build-check MODUS-DIR` (step 6) regenerates the templates from a modus tree and checks
 they are the proved bytes: modus main c12f3e12 (2026-12-15) passes, all 70,168 identical.
-Next: mul/div/mod.  `docs/plan.md` is the plan;
+**`:mul`, `:div`, `:mod` are proved too** (2026-12-15, `Proofs/MulDiv.lean`; the x64 model
+gained `imul`, `cqo`, `idiv`): 24,000 more templates, byte-identical, and two more latent
+translator bugs (6 and 7 in `docs/divergence.md`), each again exactly a precondition.  The
+build check now covers all 94,168.  `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 
 ## The claim (stage 1 of modus's `docs/formal-verification-plan.md`)

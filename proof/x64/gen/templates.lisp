@@ -1,5 +1,6 @@
 ;;;; templates.lisp — every slice template from the real x64 translator.
-;;;; sbcl --script templates.lisp MODUS-DIR OUT
+;;;; sbcl --script templates.lisp MODUS-DIR OUT [OPS]
+;;;; OPS (optional): comma-separated op names, e.g. "mul,div,mod" -- only those.
 ;;;; One line per instruction: "<opname> <operands...> : <hex bytes>".
 ;;;; Operand registers range over 0-19 (V0-V15, VR, VA, VL, VN).
 (defvar *modus* (second sb-ext:*posix-argv*))
@@ -12,12 +13,22 @@
     (translate-single-instruction op ops nil buf)
     (coerce (translated-code-bytes buf) 'list)))
 (defparameter *regs* (loop for r below 20 collect r))
+(defparameter *only*
+  (let ((a (fourth sb-ext:*posix-argv*)))
+    (when a (loop for start = 0 then (1+ end)
+                  for end = (position #\, a :start start)
+                  collect (string-downcase (subseq a start end))
+                  while end))))
+(defun want (name) (or (null *only*) (member (string-downcase (string name)) *only* :test #'string=)))
 (with-open-file (o (third sb-ext:*posix-argv*) :direction :output :if-exists :supersede)
-  (flet ((out (name ops bytes)
-           (format o "~(~A~)~{ ~D~} :~{ ~2,'0X~}~%" name ops bytes)))
+  (macrolet ((out (name ops bytes)
+               `(let ((n ,name))
+                  (when (want n)
+                    (format o "~(~A~)~{ ~D~} :~{ ~2,'0X~}~%" n ,ops ,bytes)))))
     (dolist (e `((add ,modus.mvm::+op-add+) (sub ,modus.mvm::+op-sub+)
                  (adds ,modus.mvm::+op-adds+) (subs ,modus.mvm::+op-subs+)
-                 (band ,modus.mvm::+op-and+) (bor ,modus.mvm::+op-or+) (bxor ,modus.mvm::+op-xor+)))
+                 (band ,modus.mvm::+op-and+) (bor ,modus.mvm::+op-or+) (bxor ,modus.mvm::+op-xor+)
+                 (mul ,modus.mvm::+op-mul+) (div ,modus.mvm::+op-div+) (mod ,modus.mvm::+op-mod+)))
       (dolist (d *regs*) (dolist (a *regs*) (dolist (b *regs*)
         (out (first e) (list d a b) (tmpl (second e) (list d a b)))))))
     (dolist (e `((mov ,modus.mvm::+op-mov+) (neg ,modus.mvm::+op-neg+)))

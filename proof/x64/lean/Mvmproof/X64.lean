@@ -18,7 +18,8 @@ byte list `code` at address `base` (the templates never write their own code).
 
 Not modelled: PF and AF (no template reads them; `jp`/`jnp` do not decode), segment
 overrides, operand-size and address-size prefixes, faults (no instruction here faults but
-`idiv`, which is not in the model yet).
+`idiv`, whose #DE is the absence of a step: `Exec` has no case for a zero divisor or a quotient
+past 64 bits, so nothing reaches past one).
 -/
 
 namespace Mvmproof
@@ -113,6 +114,12 @@ inductive Instr where
   | push (r : Nat)
   /-- `58+r`, `41 58+r` -/
   | pop (r : Nat)
+  /-- `imul d, s` (REX.W 0F AF, two-operand: low 64 bits of the product) -/
+  | imul (d s : Nat)
+  /-- `cqo`: RDX := the sign of RAX, everywhere -/
+  | cqo
+  /-- `idiv s`: RDX:RAX ÷ s, signed, quotient to RAX, remainder to RDX -/
+  | idiv (s : Nat)
   /-- `0F 80+cc cd` or `70+cc cb` -/
   | jcc (cc : Cc) (target : Int)
   /-- `E9 cd` or `EB cb` -/
@@ -160,7 +167,15 @@ def memOperand (md rm rexB : Nat) (r : List UInt8) : Option (Nat × UInt64 × Na
 /-- After a REX.W prefix (`w`: the R and B bits): the opcode byte `b`, the rest `r`.
 Gives the instruction and its length after the prefix. -/
 def decodeW (rexR rexB : Nat) (b : Nat) (r : List UInt8) : Option (Instr × Nat) :=
-  if 0xB8 ≤ b ∧ b < 0xC0 then (rd64 r).map fun v => (.movImm (b - 0xB8 + 8 * rexB) v, 9)
+  if b = 0x99 then some (.cqo, 1)
+  else if b = 0x0F then
+    match r with
+    | c :: m :: _ =>
+      if c.toNat = 0xAF ∧ m.toNat / 64 = 3 then
+        some (.imul (m.toNat / 8 % 8 + 8 * rexR) (m.toNat % 8 + 8 * rexB), 3)
+      else none
+    | _ => none
+  else if 0xB8 ≤ b ∧ b < 0xC0 then (rd64 r).map fun v => (.movImm (b - 0xB8 + 8 * rexB) v, 9)
   else if (aluOfRax b).isSome then
     (aluOfRax b).bind fun op => (rd32 r).map fun i => (.aluImm op 0 (sx32 i), 5)
   else match r with
@@ -188,6 +203,7 @@ def decodeW (rexR rexB : Nat) (b : Nat) (r : List UInt8) : Option (Instr × Nat)
       if rg = 0 then (rd32 r').map fun i => (.movImm32 B (sx32 i), 6) else none
     else if b = 0xF7 then
       if rg = 3 then some (.neg B, 2)
+      else if rg = 7 then some (.idiv B, 2)
       else if rg = 0 then (rd32 r').map fun i => (.testImm B (sx32 i), 6)
       else none
     else if b = 0xC1 then
@@ -296,6 +312,18 @@ def Cc.holds (c : Cc) (m : X) : Bool :=
   | .l => m.sf != m.of | .ge => m.sf == m.of | .le => m.zf || m.sf != m.of
   | .g => !m.zf && m.sf == m.of
 
+/-- A word as a signed integer. -/
+def ival (w : UInt64) : Int := w.toInt64.toInt
+
+/-- `idiv`'s dividend RDX:RAX, signed. -/
+def dividend (hi lo : UInt64) : Int := ival hi * 2 ^ 64 + lo.toNat
+
+/-- `idiv` does not fault: the divisor is not 0 and the quotient fits 64 bits signed. -/
+def idivOk (hi lo d : UInt64) : Prop :=
+  ival d ≠ 0 ∧ -2 ^ 63 ≤ (dividend hi lo).tdiv (ival d) ∧ (dividend hi lo).tdiv (ival d) < 2 ^ 63
+
+instance (hi lo d : UInt64) : Decidable (idivOk hi lo d) := by unfold idivOk; infer_instance
+
 /-- `m` with the result flags of an ALU operation. -/
 def X.setFlags (m : X) (f : Bool × Bool × Bool × Bool) : X :=
   { m with zf := f.1, sf := f.2.1, cf := f.2.2.1, of := f.2.2.2 }
@@ -338,6 +366,16 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   /-- `pop rsp` is not in the model -/
   | pop {m r} : r ≠ 4 → Exec next (.pop r) m
       { m with rip := next, reg := upd (upd m.reg 4 (m.reg 4 + 8)) r (read64 m.mem (m.reg 4)) }
+  | imul {m d s zf sf cf of} : Exec next (.imul d s) m
+      { m with rip := next, reg := upd m.reg d (m.reg d * m.reg s), zf, sf, cf, of }
+  | cqo {m} : Exec next .cqo m
+      { m with rip := next, reg := upd m.reg 2 (if sgn (m.reg 0) then 0xFFFFFFFFFFFFFFFF else 0) }
+  /-- no case when `idivOk` fails: #DE -/
+  | idiv {m s zf sf cf of} : idivOk (m.reg 2) (m.reg 0) (m.reg s) → Exec next (.idiv s) m
+      (let n := dividend (m.reg 2) (m.reg 0)
+       let dv := ival (m.reg s)
+       { m with rip := next, reg := upd (upd m.reg 0 (wOfInt (n.tdiv dv))) 2 (wOfInt (n.tmod dv)),
+                zf, sf, cf, of })
   | jcc {m cc t} : Exec next (.jcc cc t) m { m with rip := if cc.holds m then t.toNat else next }
   | jmp {m t} : Exec next (.jmp t) m { m with rip := t.toNat }
 
@@ -403,6 +441,14 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .push r, m => some { m with rip := next, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (m.reg r) }
   | .pop r, m => if r = 4 then none
     else some { m with rip := next, reg := upd (upd m.reg 4 (m.reg 4 + 8)) r (read64 m.mem (m.reg 4)) }
+  | .imul d s, m => some { m with rip := next, reg := upd m.reg d (m.reg d * m.reg s) }
+  | .cqo, m => some { m with rip := next, reg := upd m.reg 2 (if sgn (m.reg 0) then 0xFFFFFFFFFFFFFFFF else 0) }
+  | .idiv s, m =>
+    if idivOk (m.reg 2) (m.reg 0) (m.reg s) then
+      let n := dividend (m.reg 2) (m.reg 0)
+      let dv := ival (m.reg s)
+      some { m with rip := next, reg := upd (upd m.reg 0 (wOfInt (n.tdiv dv))) 2 (wOfInt (n.tmod dv)) }
+    else none
   | .jcc cc t, m => some { m with rip := if cc.holds m then t.toNat else next }
   | .jmp t, m => some { m with rip := t.toNat }
 
@@ -423,6 +469,10 @@ theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = som
     split at h
     · cases h
     · cases h; exact .pop (by assumption)
+  case idiv s =>
+    split at h
+    · cases h; exact .idiv (by assumption)
+    · cases h
 
 /-- Run from `m` until RIP leaves `[base, base + code.length)`, at most `fuel` steps.  `none`
 when an instruction does not decode or fuel runs out. -/

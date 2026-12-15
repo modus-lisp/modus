@@ -30,6 +30,9 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "band", [d, x, y] => some (.band d x y)
   | "bor", [d, x, y] => some (.bor d x y)
   | "bxor", [d, x, y] => some (.bxor d x y)
+  | "mul", [d, x, y] => some (.mul d x y)
+  | "div", [d, x, y] => some (.div d x y)
+  | "mod", [d, x, y] => some (.mod d x y)
   | "neg", [d, s] => some (.neg d s)
   | "inc", [d] => some (.inc d)
   | "dec", [d] => some (.dec d)
@@ -118,6 +121,18 @@ def patch (op : Op) (b : List UInt8) : List UInt8 :=
     b.take (b.length - 4) ++ le32 JUMP
   | _ => b
 
+/-- The vreg an op writes. -/
+def opDest : Op → Option Nat
+  | .mov d _ | .li d _ | .add d _ _ | .sub d _ _ | .adds d _ _ | .subs d _ _ | .band d _ _
+  | .bor d _ _ | .bxor d _ _ | .mul d _ _ | .div d _ _ | .mod d _ _ | .neg d _ | .inc d | .dec d
+  | .shl d _ _ | .shr d _ _ | .sar d _ _ => some d
+  | _ => none
+
+/-- Vregs a template is known to clobber beyond the spec (div/mod: RAX, RCX, RDX). -/
+def clobbers : Op → Nat → Bool
+  | .div d _ _, v | .mod d _ _, v => (v == 5 || v == 6 || v == 16) && v != d
+  | _, _ => false
+
 structure Tally where
   n : Nat := 0
   byteBad : Nat := 0
@@ -131,7 +146,7 @@ def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
   let x0 := mkX seed r (fl 0) (fl 1) (fl 2) (fl 3)
   let s0 : S := { reg := r, cc := some ⟨fl 0, fl 1 != fl 3⟩, v := some (fl 3) }
   match run code CODE 64 x0 with
-  | none => ["no run (decode failure or fuel)"]
+  | none => if (step s0 op) matches .undef then [] else ["no run (decode failure, fault or fuel)"]
   | some x =>
     let endA := CODE + code.length
     let (want, rip) := match step s0 op with
@@ -139,11 +154,11 @@ def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
       | .jump s => (some s, ((endA : Int) + JUMP).toNat)
       | .undef => (none, 0)
     match want with
-    | none => ["spec undefined"]
+    | none => []  -- the spec promises nothing (e.g. a zero divisor: the x64 code faults)
     | some s =>
       let e1 := if x.rip = rip then [] else [s!"rip {x.rip - CODE} want {rip - CODE}"]
       let e2 := vregs.filterMap fun v =>
-        if vget x v = s.reg v then none else some s!"V{v} = {vget x v} want {s.reg v}"
+        if vget x v = s.reg v || clobbers op v then none else some s!"V{v} = {vget x v} want {s.reg v}"
       let e3 := [13, 4, 5].filterMap fun q =>
         if x.reg q = x0.reg q then none else some s!"x86 reg {q} changed"
       -- memory: the spill area and 256 bytes above it, but not below RSP
@@ -166,6 +181,8 @@ def main (args : List String) : IO UInt32 := do
   let nshards := (args.drop 3).head?.bind String.toNat? |>.getD 1
   let lines := ((← IO.FS.lines path).filter (· ≠ "")).toList.zipIdx.filterMap fun (l, i) =>
     if i % nshards = shard then some l else none
+  -- TMPLTEST_ALL=1: list every difference, not the first six per op
+  let cap := if (← IO.getEnv "TMPLTEST_ALL").isSome then 1000000 else 6
   let mut tallies : Std.HashMap String Tally := {}
   let mut bad := 0
   for l in lines do
@@ -177,19 +194,24 @@ def main (args : List String) : IO UInt32 := do
       t := { t with n := t.n + 1 }
       if emit op ≠ bytes then
         t := { t with byteBad := t.byteBad + 1 }
-        if t.ex.size < 6 then t := { t with ex := t.ex.push s!"BYTES {txt}: lean {emit op}" }
+        if t.ex.size < cap then t := { t with ex := t.ex.push s!"BYTES {txt}: lean {emit op}" }
       else
         let code := patch op bytes
+        -- a VR-only difference is a clobber unless the op writes VR; keep looking past such
+        -- seeds for a real difference (one seed's operands can hide it: an untagged 0)
+        let vrClob (e : List String) := opDest op != some 16 && e.all (·.startsWith "V16 ")
         let mut errs : List String := []
         for seed in List.range seeds do
           let e := check1 op code seed
-          if !e.isEmpty then errs := e; break
+          if !e.isEmpty then
+            if errs.isEmpty || !vrClob e then errs := e
+            if !vrClob e then break
         if !errs.isEmpty then
-          let onlyVR := errs.all (·.startsWith "V16 ")
+          let onlyVR := vrClob errs
           if onlyVR then t := { t with vrOnly := t.vrOnly + 1 }
           else
             t := { t with runBad := t.runBad + 1 }
-            if t.ex.size < 6 then t := { t with ex := t.ex.push s!"RUN {txt}: {errs.take 3}" }
+            if t.ex.size < cap then t := { t with ex := t.ex.push s!"RUN {txt}: {errs.take 3}" }
       tallies := tallies.insert name t
   IO.println "op        templates  bytes-differ  wrong  VR-clobbered-only"
   for (name, t) in tallies.toList.mergeSort (fun a b => a.1 ≤ b.1) do

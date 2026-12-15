@@ -1010,6 +1010,34 @@
           (mvm-emit-byte buf #x0F) (mvm-emit-byte buf #x84)        ; jz rel32: the fixed address
           (let ((at-fixed (mvm-buffer-position buf)))
             (mvm-emit-u32 buf 0)
+            ;; remapped: first above 4 GB, out of the sized heap's run (AllocateMaxAddress alone
+            ;; is no help: OVMF hands out the top of the RAM BELOW 4 GB) -- AllocateAddress at
+            ;; 4 GB, then every 256 MB to 12 GB -- else any address, below
+            (let ((to-got nil))
+              (when (uefi-core-remap-p)
+                (flet ((b (&rest xs) (dolist (x xs) (mvm-emit-byte buf x)))
+                       (rel-here () (prog1 (mvm-buffer-position buf) (mvm-emit-u32 buf 0))))
+                  (b #xEB 8) (let ((cell (mvm-buffer-position buf)) (to-any nil) (to-have nil))
+                    (dotimes (i 8) (b 0))                        ; the next candidate (0: 4 GB)
+                    (let ((top (mvm-buffer-position buf)))
+                      (b #x48 #x8B #x05) (mvm-emit-u32 buf (ldb (byte 32 0) (- cell (+ (mvm-buffer-position buf) 4)))) ; mov rax, [cell]
+                      (b #x48 #x85 #xC0 #x0F #x85) (setq to-have (rel-here))  ; test rax, rax ; jnz have
+                      (uefi-emit-mov-reg-imm64 buf +rax+ #x100000000)
+                      (uefi-patch-rel32 buf to-have)
+                      (uefi-emit-mov-reg-imm64 buf +r11+ #x300000000)
+                      (b #x4C #x39 #xD8 #x0F #x83) (setq to-any (rel-here))   ; cmp rax, r11 ; jae any
+                      (uefi-emit-mov-mem-reg buf +rsp+ mem +rax+)
+                      (b #x4C #x8D #x98) (mvm-emit-u32 buf #x10000000)       ; lea r11, [rax+256 MB]
+                      (b #x4C #x89 #x1D) (mvm-emit-u32 buf (ldb (byte 32 0) (- cell (+ (mvm-buffer-position buf) 4)))) ; mov [cell], r11
+                      (uefi-emit-mov-reg-imm64 buf +rcx+ 2)              ; AllocateAddress
+                      (uefi-emit-mov-reg-imm64 buf +rdx+ 2)              ; EfiLoaderData
+                      (uefi-emit-mov-reg-mem buf +r8+ +rsp+ pages)
+                      (uefi-emit-lea-rsp buf +r9+ mem)
+                      (uefi-rec-imm32 buf #x1B0E0 12)
+                      (uefi-emit-call-mem buf +r14+ +efi-bs-allocate-pages+)
+                      (b #x48 #x85 #xC0 #x0F #x84) (setq to-got (rel-here))   ; test rax, rax ; jz got
+                      (b #xE9) (mvm-emit-u32 buf (ldb (byte 32 0) (- top (+ (mvm-buffer-position buf) 4))))) ; jmp top
+                    (uefi-patch-rel32 buf to-any))))
             ;; remapped: any address, and 2 MB more to align the start to a page-directory entry
             (uefi-emit-mov-reg-imm64 buf +rax+ (if (uefi-core-remap-p) #xFFFFFFFFFFFFF000 #xFFFFF000))
             (uefi-emit-mov-mem-reg buf +rsp+ mem +rax+)
@@ -1024,13 +1052,14 @@
       (uefi-emit-call-mem buf +r14+ +efi-bs-allocate-pages+)
       (uefi-rec-eax buf #x1B0E8)
             (test-close)
+            (when to-got (uefi-patch-rel32 buf to-got))
             (uefi-emit-mov-reg-mem buf +rax+ +rsp+ mem)
             (when (uefi-core-remap-p)
               (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x05) (mvm-emit-u32 buf #x1FFFFF) ; add rax, 2 MB-1
               (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x25) (mvm-emit-u32 buf #xFFE00000) ; and rax, -2 MB
               (uefi-emit-mov-mem-reg buf +rsp+ mem +rax+))
             (uefi-rec-rax buf #x1B0F8)                             ; the address to move (or map) from
-            (patch (list at-fixed) (mvm-buffer-position buf)))
+            (patch (list at-fixed) (mvm-buffer-position buf))))
           ;; file->Read(file, &size, mem); a failure clears the magic and cancels the move
           (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ file)
           (uefi-emit-lea-rsp buf +rdx+ size)

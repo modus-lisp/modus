@@ -5690,6 +5690,8 @@
   (when (and cl-user::*x64-big-heap-p* (not cl-user::*x64-builder-heap-p*))
     (setf modus.mvm::*x64-heap-end-override* #x2C000000
           modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)
+          ;; a core the firmware will not take there is mapped there (boot-uefi-x64)
+          modus.mvm::*uefi-core-remap* t
           ;; and a guard under the stack's last 32 MB, its faults on a stack of their own
           ;; (boot-x64 EMIT-X64-STACK-GUARD)
           modus.mvm::*x64-stack-guard* t)

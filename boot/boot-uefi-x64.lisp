@@ -552,6 +552,15 @@
 ;; with a larger heap (*X64-HEAP-END-OVERRIDE*, MODUS_X64_BIG_HEAP) moves it above the JIT
 ;; arena; %CORE-ADDR in the image says the same address (build-cl-repl-common).
 (defvar *uefi-core-addr* #x20000000)
+;; THE CORE REMAPPED, not moved (T: the desk's layout).  Firmware on many machines reserves RAM
+;; inside the core's range (Sandy/Ivy Bridge graphics pages at 0x40000000; on Macs often
+;; 0x40000000-0x50000000), and moving the core there wrote over it.  Instead a core the
+;; firmware will not take at *UEFI-CORE-ADDR* is read to any 2 MB-aligned RAM -- the highest
+;; there is, above 4 GB when the machine has it, so not in the sized heap's run -- and the
+;; page directory points the core's virtual range at it (EMIT-UEFI-CORE-REMAP), as the JIT
+;; arena's is.  The image reads it at *UEFI-CORE-ADDR* as ever.  Not under SEV-SNP.
+(defvar *uefi-core-remap* nil)
+(defun uefi-core-remap-p () (and *uefi-core-remap* (not *x64-snp-mode*)))
 ;; The core's file name (the attested builder reads no file: EMIT-UEFI-INPUTS-FROM-IMAGE).
 (defvar *uefi-core-name* "\\CORE.BIN")
 ;; The JIT arena identity-mapped where the layout put RAM for it: no firmware pages, no remap.
@@ -1001,18 +1010,26 @@
           (mvm-emit-byte buf #x0F) (mvm-emit-byte buf #x84)        ; jz rel32: the fixed address
           (let ((at-fixed (mvm-buffer-position buf)))
             (mvm-emit-u32 buf 0)
-            (uefi-emit-mov-reg-imm64 buf +rax+ #xFFFFF000)
+            ;; remapped: any address, and 2 MB more to align the start to a page-directory entry
+            (uefi-emit-mov-reg-imm64 buf +rax+ (if (uefi-core-remap-p) #xFFFFFFFFFFFFF000 #xFFFFF000))
             (uefi-emit-mov-mem-reg buf +rsp+ mem +rax+)
             (uefi-emit-mov-reg-imm64 buf +rcx+ 1)                  ; AllocateMaxAddress
             (uefi-emit-mov-reg-imm64 buf +rdx+ 2)
             (uefi-emit-mov-reg-mem buf +r8+ +rsp+ pages)
+            (when (uefi-core-remap-p)
+              (mvm-emit-byte buf #x49) (mvm-emit-byte buf #x81) (mvm-emit-byte buf #xC0)
+              (mvm-emit-u32 buf 512))                              ; add r8, 512
             (uefi-emit-lea-rsp buf +r9+ mem)
             (uefi-rec-imm32 buf #x1B0E0 11)
       (uefi-emit-call-mem buf +r14+ +efi-bs-allocate-pages+)
       (uefi-rec-eax buf #x1B0E8)
             (test-close)
             (uefi-emit-mov-reg-mem buf +rax+ +rsp+ mem)
-            (uefi-rec-rax buf #x1B0F8)                             ; the address to move from
+            (when (uefi-core-remap-p)
+              (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x05) (mvm-emit-u32 buf #x1FFFFF) ; add rax, 2 MB-1
+              (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x25) (mvm-emit-u32 buf #xFFE00000) ; and rax, -2 MB
+              (uefi-emit-mov-mem-reg buf +rsp+ mem +rax+))
+            (uefi-rec-rax buf #x1B0F8)                             ; the address to move (or map) from
             (patch (list at-fixed) (mvm-buffer-position buf)))
           ;; file->Read(file, &size, mem); a failure clears the magic and cancels the move
           (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ file)
@@ -1041,7 +1058,8 @@
 (defun emit-uefi-core-move (buf)
   "After ExitBootServices: a core EMIT-UEFI-CORE-LOAD had to read elsewhere (its address at
    #x1B0F8, 0 when it read to 0x20000000 itself) is moved to 0x20000000 -- memmove, backward when
-   the two ranges overlap with the source below.  Boot-services memory is ours by now; the core
+   the two ranges overlap with the source below.  Under *UEFI-CORE-REMAP* nothing moves (the
+   record is still copied): EMIT-UEFI-CORE-REMAP maps the core where it was read.  Boot-services memory is ours by now; the core
    was in LoaderData pages, which the firmware no longer touches either.  Size: #x1B0F0."
   (flet ((b (&rest bytes) (dolist (x bytes) (mvm-emit-byte buf x)))
          (rel32-here () (prog1 (mvm-buffer-position buf) (mvm-emit-u32 buf 0)))
@@ -1057,21 +1075,24 @@
     (b #x48 #x8B #x34 #x25) (mvm-emit-u32 buf #x1B0F8)        ; mov rsi, [#x1B0F8]
     (b #x48 #x85 #xF6)                                        ; test rsi, rsi
     (b #x0F #x84)                                             ; jz done
-    (let ((to-done (rel32-here)) (to-fwd1 nil) (to-fwd2 nil) (to-done2 nil))
-      (uefi-emit-mov-reg-imm64 buf +rdi+ *uefi-core-addr*)    ; rdi = where the core goes
-      (b #x48 #x8B #x0C #x25) (mvm-emit-u32 buf #x1B0F0)      ; mov rcx, [#x1B0F0]
-      (b #x48 #x39 #xFE)                                      ; cmp rsi, rdi
-      (b #x0F #x83) (setq to-fwd1 (rel32-here))               ; jae forward
-      (b #x48 #x8D #x04 #x0E)                                 ; lea rax, [rsi+rcx]
-      (b #x48 #x39 #xF8)                                      ; cmp rax, rdi
-      (b #x0F #x86) (setq to-fwd2 (rel32-here))               ; jbe forward
-      (b #x48 #x8D #x74 #x0E #xFF)                            ; lea rsi, [rsi+rcx-1]
-      (b #x48 #x8D #x7C #x0F #xFF)                            ; lea rdi, [rdi+rcx-1]
-      (b #xFD #xF3 #xA4 #xFC)                                 ; std ; rep movsb ; cld
-      (b #xE9) (setq to-done2 (rel32-here))                   ; jmp done
-      (land to-fwd1) (land to-fwd2)
-      (b #xFC #xF3 #xA4)                                      ; forward: cld ; rep movsb
-      (land to-done) (land to-done2))
+    (if (uefi-core-remap-p)
+        ;; nothing to move: EMIT-UEFI-CORE-REMAP maps it where it is
+        (land (rel32-here))
+        (let ((to-done (rel32-here)) (to-fwd1 nil) (to-fwd2 nil) (to-done2 nil))
+          (uefi-emit-mov-reg-imm64 buf +rdi+ *uefi-core-addr*)    ; rdi = where the core goes
+          (b #x48 #x8B #x0C #x25) (mvm-emit-u32 buf #x1B0F0)      ; mov rcx, [#x1B0F0]
+          (b #x48 #x39 #xFE)                                      ; cmp rsi, rdi
+          (b #x0F #x83) (setq to-fwd1 (rel32-here))               ; jae forward
+          (b #x48 #x8D #x04 #x0E)                                 ; lea rax, [rsi+rcx]
+          (b #x48 #x39 #xF8)                                      ; cmp rax, rdi
+          (b #x0F #x86) (setq to-fwd2 (rel32-here))               ; jbe forward
+          (b #x48 #x8D #x74 #x0E #xFF)                            ; lea rsi, [rsi+rcx-1]
+          (b #x48 #x8D #x7C #x0F #xFF)                            ; lea rdi, [rdi+rcx-1]
+          (b #xFD #xF3 #xA4 #xFC)                                 ; std ; rep movsb ; cld
+          (b #xE9) (setq to-done2 (rel32-here))                   ; jmp done
+          (land to-fwd1) (land to-fwd2)
+          (b #xFC #xF3 #xA4)                                      ; forward: cld ; rep movsb
+          (land to-done) (land to-done2)))
     (b #x58 #x59 #x5F #x5E)))                                 ; pop rax, rcx, rdi, rsi
 
 ;;; ============================================================
@@ -1167,6 +1188,32 @@
       (b #xE9) (mvm-emit-u32 buf (ldb (byte 32 0) (- top (+ (mvm-buffer-position buf) 4))))
       (uefi-patch-rel32 buf to-done1) (uefi-patch-rel32 buf to-done2))
     (uefi-emit-add-rsp buf 72)))
+
+(defun emit-uefi-core-remap (buf)
+  "After the identity map is filled, before CR3 is loaded: when the core was read elsewhere
+   (its 2 MB-aligned address at #x1B0F8, its size at #x1B0F0), the page-directory entries of
+   [*UEFI-CORE-ADDR*, + size) onto it -- at most up to the sized heap's base."
+  (flet ((b (&rest bytes) (dolist (x bytes) (mvm-emit-byte buf x))))
+    (let ((max-pdes (ash (- *x64-dyn-heap-base* *uefi-core-addr*) -21)) (to-done nil))
+      (b #x48 #x8B #x34 #x25) (mvm-emit-u32 buf #x1B0F8)     ; mov rsi, [#x1B0F8]
+      (b #x48 #x85 #xF6)                                     ; test rsi, rsi
+      (b #x0F #x84) (setq to-done (mvm-buffer-position buf)) (mvm-emit-u32 buf 0) ; jz done
+      (b #x48 #x8B #x0C #x25) (mvm-emit-u32 buf #x1B0F0)     ; mov rcx, [#x1B0F0]: bytes
+      (b #x48 #x81 #xC1) (mvm-emit-u32 buf #x1FFFFF)         ; add rcx, 2 MB-1
+      (b #x48 #xC1 #xE9 21)                                  ; shr rcx, 21: entries
+      (b #x48 #x81 #xF9) (mvm-emit-u32 buf max-pdes)         ; cmp rcx, max
+      (b #x76 #x05) (b #xB9) (mvm-emit-u32 buf max-pdes)     ; jbe +5 ; mov ecx, max
+      (uefi-emit-mov-reg-imm64 buf +rdi+ (+ +x64-page-tables-addr+ #x2000
+                                            (* 8 (ash *uefi-core-addr* -21))))
+      (let ((top (mvm-buffer-position buf)))
+        (b #x48 #x89 #xF0)                                   ; mov rax, rsi
+        (b #x48 #x0D) (mvm-emit-u32 buf #x83)                ; or rax, 0x83
+        (b #x48 #x89 #x07)                                   ; mov [rdi], rax
+        (b #x48 #x81 #xC6) (mvm-emit-u32 buf #x200000)       ; add rsi, 2 MB
+        (b #x48 #x83 #xC7 8)                                 ; add rdi, 8
+        (b #x48 #xFF #xC9)                                   ; dec rcx
+        (b #x0F #x85) (mvm-emit-u32 buf (ldb (byte 32 0) (- top (+ (mvm-buffer-position buf) 4)))))
+      (uefi-patch-rel32 buf to-done))))
 
 (defun emit-uefi-arena-remap (buf)
   "After the identity map is filled, before CR3 is loaded: the arena's PDEs onto its pages."
@@ -1873,6 +1920,8 @@
 
   ;; the JIT arena's page-directory entries onto the RAM the firmware gave it
   (unless (or *x64-snp-mode* *uefi-arena-identity*) (emit-uefi-arena-remap buf))
+  ;; and the core's onto wherever it was read
+  (when (uefi-core-remap-p) (emit-uefi-core-remap buf))
   (emit-uefi-spin-point buf "pre-cr3")
   ;; Load CR3 (SNP: the PML4 page is encrypted, so CR3 carries the C-bit too)
   (uefi-emit-mov-reg-imm64 buf +rax+ +x64-page-tables-addr+)

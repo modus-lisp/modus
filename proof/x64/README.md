@@ -24,7 +24,9 @@ of the four bugs is exactly one theorem's precondition, and VR is listed as clob
 the destination is spilled (table in `docs/divergence.md`).  The spec agrees with modus's
 interpreter on every fixnum-word case of 4,000 generated programs (`gen/interp.lisp`, run in a
 modus CLI; `lean/IntTest.lean`); where they differ on other words is in `docs/divergence.md`.
-Next: the build check (step 6), then mul/div/mod.  `docs/plan.md` is the plan;
+`bin/build-check MODUS-DIR` (step 6) regenerates the templates from a modus tree and checks
+they are the proved bytes: modus main c12f3e12 (2026-12-15) passes, all 70,168 identical.
+Next: mul/div/mod.  `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 
 ## The claim (stage 1 of modus's `docs/formal-verification-plan.md`)

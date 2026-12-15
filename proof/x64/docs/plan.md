@@ -81,6 +81,11 @@ proved `Templates.lean`.  Later, modus's own build could run it (the modus plan'
 check": each function's native code is the concatenation of verified templates and known
 fixups).  Not in this slice.
 
+Done 2026-12-15: `bin/build-check MODUS-DIR` runs `gen/templates.lisp` on the tree, then
+`tmpltest` with 0 seeds (bytes only); exit 0 = every template is the proved emitter's.  Main at
+c12f3e12 (280 commits past the proved c1aa98b7, 186 changed lines in translate-x64.lisp)
+passes; a one-byte change to one template fails it.  ~35 min, nearly all generation.
+
 ## Deliverables of the first slice
 
 - `MvmSpec` (state + heap-free opcodes), checked against the interpreter;

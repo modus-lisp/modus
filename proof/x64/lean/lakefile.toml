@@ -7,3 +7,7 @@ name = "Mvmproof"
 [[lean_exe]]
 name = "tmpltest"
 root = "TmplTest"
+
+[[lean_exe]]
+name = "inttest"
+root = "IntTest"

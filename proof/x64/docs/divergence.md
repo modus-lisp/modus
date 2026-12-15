@@ -39,4 +39,41 @@ Spec choices made (recorded, not divergences):
 - The x64 CLI build never emits `:adds`/`:subs`/`:bvs`, `:inc`/`:dec`, `:shlv`/`:sarv`, `:ldb`
   or the `-imm` ALU forms (`:add-imm` ... `:xor-imm`, which translate-x64 does not handle).
 
-Not yet compared: the spec against the interpreter (`mvm/interp.lisp`) on generated inputs.
+## The spec against the interpreter
+
+`gen/interp.lisp` runs inside a modus CLI built at c1aa98b7 (the interpreter is image code: it
+does not run on host SBCL).  Each case is a small bytecode program: `:li` each operand, the op,
+then `mov VR, Vd; halt`, or for a compare each of the six conditional branches, one program
+each.  `mvm-interpret` runs it, and `lean/IntTest.lean` (`inttest gen/interp-vectors.txt`)
+checks the outcome against `step`.  4,000 cases (seeds 1-4, 2026-12-15); half draw fixnum
+words (even), half any word.
+
+| operands | cases | agree | differ |
+|----------|-------|-------|--------|
+| every word even (fixnum words) | 2,705 | 2,705 | 0 |
+| some word odd, \|w\| < 2^62 | 867 | 812 | 55: every one a `:cmp`/`:cmp-imm` (I1) |
+| some odd word with \|w\| ≥ 2^62 | 161 | 54 | 107: the `:li` loaded the wrong word (I2) |
+| `:bnull`/`:bnnull` on NIL or a word | 262 | 262 | 0 |
+| interpreter signalled | 5 | | `:cmp` on a non-object odd word (I1) |
+
+The ops covered: mov li add sub band bor bxor neg inc dec shl shr sar (counts below and from
+64), cmp test cmp-imm test-imm, the six conditional branches, bnull bnnull (with VN = NIL).
+
+- **I0.** The interpreter has no arm for `:adds`, `:subs` or `:bvs`: those three are defined only
+  by the spec and the x64 templates.  The x64 build never emits them (above).
+- **I1. `:cmp`/`:cmp-imm` are value-level in the interpreter.**  Two integers compare by `=`/`<`;
+  anything else is equal by `eql` and otherwise "greater" (flags 1), never "less".  `:cmp-imm`
+  with an odd immediate compares words for equality only.  On a word that is not a real object
+  (an odd word like 9), the type check reads through it: "Memory fault in compiled code" (5
+  cases).  The spec and the x64 code compare words (signed).  They agree on fixnums, which is
+  what ordering compares are emitted for; on other words only `beq`/`bne` are meaningful in
+  both.  Equal-valued distinct bignums are another case: `eql` says equal and the words differ
+  (not generated here: the harness has no heap objects).
+- **I2. `:li` of an odd word with |w| ≥ 2^62 drops bit 0.**  Such immediates take
+  `fetch-li-value` (interp.lisp:980), which computes floor(W/2) on the assumption that W is a
+  fixnum's word.  Every later op then sees W - 1 (all 107 wrong ALU/mov/shift/compare
+  results trace back to it).  No real object address is that large; a raw mask such as
+  `#x7FFFFFFFFFFFFFFF` would be.  Whether any front end emits one is not checked.  Not fixed.
+
+On fixnum words the interpreter also agrees with the spec where the x64 template does not:
+`:shl` by 64 and up gives 0 (bug 4 above).

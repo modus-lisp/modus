@@ -21,8 +21,10 @@ axioms only): from a state that represents the MVM state `s`, the template's byt
 x64 model to a state that represents `step s op`, leaving RSP, RBP, R13 and memory outside the
 spill slots and the two words below RSP alone.  Branches hold for every patched rel32.  Each
 of the four bugs is exactly one theorem's precondition, and VR is listed as clobbered where
-the destination is spilled (table in `docs/divergence.md`).  Next: the build check (step 6),
-the spec against the interpreter, then mul/div/mod.  `docs/plan.md` is the plan;
+the destination is spilled (table in `docs/divergence.md`).  The spec agrees with modus's
+interpreter on every fixnum-word case of 4,000 generated programs (`gen/interp.lisp`, run in a
+modus CLI; `lean/IntTest.lean`); where they differ on other words is in `docs/divergence.md`.
+Next: the build check (step 6), then mul/div/mod.  `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 
 ## The claim (stage 1 of modus's `docs/formal-verification-plan.md`)

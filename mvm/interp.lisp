@@ -2089,8 +2089,19 @@
                     ;; 30 bits) is a machine word but not a fixnum VALUE here
                     ;; (+fixnum-min+ is -(2^bits - 1)), so it wraps too.
                     (or (>= top lim) (<= top (- lim))))
-                  (multiple-value-bind (val npc2) (%ifetch-li-value bc npc)
-                    (setf (svref regs vd) val) (setf pc npc2)))
+                  ;; An ODD wide word is no fixnum's: floor(W/2) would drop bit 0
+                  ;; and every later op would see W - 1, where native code loads
+                  ;; W.  Build the register whose bits are W, exactly, as the
+                  ;; word ops do.  No front end emits one today (measured over the
+                  ;; x64 and i386 builds and runtime compiles: the odd LI words are
+                  ;; tags, chars and markers, all narrow, and T, caught above), so
+                  ;; this costs only the even boundary literal one byte test.
+                  (if (oddp (aref bc npc))
+                      (multiple-value-bind (w npc2) (%ifetch-u64 bc npc)
+                        (setf (svref regs vd) (%mvm-word->val (%mvm-wrap-word w)))
+                        (setf pc npc2))
+                      (multiple-value-bind (val npc2) (%ifetch-li-value bc npc)
+                        (setf (svref regs vd) val) (setf pc npc2))))
                  (t
                   (multiple-value-bind (imm npc2) (%ifetch-u64 bc npc)
                     (reg-set regs vd imm) (setf pc npc2)))))))

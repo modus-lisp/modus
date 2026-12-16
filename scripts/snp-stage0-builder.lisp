@@ -1,8 +1,9 @@
 ;;;; snp-stage0-builder.lisp -- the attested builder as the blob scripts/snp-stage0.lisp runs: the
 ;;;; ENTRY SHIM, a flat 64-bit program at #x1000000 that does for the builder's kernel what the
-;;;; UEFI stub (boot/boot-uefi-x64.lisp EMIT-UEFI-ENTRY-STUB + boot/boot-uefi-snp.lisp) does after
-;;;; ExitBootServices, with stage 0's hand-off in place of the firmware (docs/snp-stage0.md,
-;;;; "The builder under stage 0").
+;;;; UEFI stub (boot/boot-uefi-x64.lisp EMIT-UEFI-ENTRY-STUB) does after ExitBootServices, and
+;;;; the SEV-SNP setup (boot/snp-x64.lisp) the stub did for the OVMF route through a0e9422f,
+;;;; with stage 0's hand-off in place of the firmware (docs/snp-stage0.md, "The builder under
+;;;; stage 0").
 ;;;;
 ;;;; THE BLOB (scripts/snp-stage0-blob.py assembles it; stage 0 hashes all of it, so the launch
 ;;;; measurement covers every byte):
@@ -10,8 +11,6 @@
 ;;;;   +PAD      the builder's kernel: the bytes the UEFI builder image (mvm/build-uefi-builder.lisp)
 ;;;;             copies to #x100000 -- taken out of builder.efi unchanged, K bytes
 ;;;;   +PAD+K    the input archive (scripts/make-builder-input.py), to the end of the blob
-;;;; So one build of the builder serves both paths: under OVMF the same kernel is reached through
-;;;; the UEFI stub and the archive through the UKI's .inputs section.
 ;;;;
 ;;;; WHAT THE SHIM DOES, in order (every step under SNP; the plain-machine path skips the
 ;;;; page-state changes and PVALIDATEs and does the rest, so it runs under plain KVM/TCG too):
@@ -22,7 +21,7 @@
 ;;;;   3. the builder's page tables at #x10000 (the UEFI stub's layout: PML4, PDPT, 4 PDs, 2 MB
 ;;;;      pages, the C-bit on every entry but the shared regions'), CR3; SSE on (CR0/CR4)
 ;;;;   4. boot-x64's GDT at #x600 (#x10 = 64-bit code), CS reloaded; the IDT at #x18000 with the
-;;;;      builder's own #VC handler (boot-uefi-snp ASSEMBLE-VC-HANDLER, the same bytes) on
+;;;;      builder's own #VC handler (snp-x64 ASSEMBLE-VC-HANDLER) on
 ;;;;      vector 29, and this shim's fault stubs on the others until the jump
 ;;;;   5. SNP: the builder's 2 MB shared region made SHARED, its GHCB registered and used from
 ;;;;      then on; stage 0's shared region made private again (it lies under the kernel)
@@ -48,8 +47,7 @@
     val))
 
 (defun vc-handler-bytes (shared-base)
-  "The builder's #VC handler, exactly as its UEFI stub installs it: boot-uefi-snp's assembler
-   with the builder's shared region."
+  "The builder's #VC handler: snp-x64's assembler with the builder's shared region."
   (let ((modus.mvm::*snp-shared-base* shared-base)
         (modus.mvm::*x64-snp-mode* :snp))
     (coerce (modus.mvm::assemble-vc-handler :snp) 'list)))
@@ -81,7 +79,7 @@
       (equ idtr ,(layout layout :idtr))
       (equ vc-addr ,(layout layout :vc-handler))
       (equ vmgexit-addr ,(layout layout :vmgexit-routine))
-      (equ st ,(layout layout :snp-status))         ; boot-uefi-snp +SNP-STATUS-BASE+
+      (equ st ,(layout layout :snp-status))         ; snp-x64 +SNP-STATUS-BASE+
       (equ secrets-copy ,(layout layout :secrets-copy))
       (equ fb-info #x1B000)                         ; boot-uefi-x64 +FB-INFO-BASE+ .. +FB-VALID-ADDR+
       (equ fb-valid #x1B020)
@@ -359,7 +357,7 @@
       no-snp-switch
 
       ;; ---------------------------------------------------------------- 6. the stub's words
-      ;; the SNP status block (boot-uefi-snp EMIT-SNP-DETECT, EMIT-SNP-POST-CR3)
+      ;; the SNP status block (snp-x64 +SNP-STATUS-BASE+; the words the kernel reads)
       (mov-ri edi st)
       (alu-rr xor eax eax)
       (mov-ri ecx 9)
@@ -415,7 +413,7 @@
       (store-imm 32 (mem nil (+ memmap #x50)) 7)
       (store-imm 64 (mem nil (+ memmap #x58)) #x100000)
       (store-imm 64 (mem nil (+ memmap #x68)) ,(/ (- (layout layout :ram-end) #x100000) 4096))
-      ;; the loader record (EMIT-UEFI-INPUTS-FROM-IMAGE): step 10 = copied, the size
+      ;; the loader record (the UEFI stub's .inputs reader wrote it through a0e9422f): step 10 = copied, the size
       (mov-ri edi rec)
       (alu-rr xor eax eax)
       (mov-ri ecx 8)

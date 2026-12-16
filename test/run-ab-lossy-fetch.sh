@@ -1,6 +1,7 @@
 #!/bin/bash
 # run-ab-lossy-fetch.sh -- the attested builder's HTTP server over a bad path: boots BUILDER
-# (an mvm/build-uefi-builder.lisp image) under QEMU + OVMF with its virtio-net frames going
+# (an mvm/build-uefi-builder.lisp image, with its .layout file) under stage 0 (scripts/snp-stage0.lisp,
+# the attested builder's launch firmware; plain QEMU, no SNP needed) with its virtio-net frames going
 # through test/lossy-relay.py (loss, delay, jitter, a bottleneck) to QEMU user networking,
 # "builds" one big file with test/ab-big-output.lisp, and fetches it N times with curl,
 # checking every byte.  One line per fetch: try, result, seconds, bytes.
@@ -29,20 +30,18 @@ for i in range(65521):
 out=(bytes(b)*(n//65521+1))[:n]; open(sys.argv[2],"wb").write(out)
 PY
 EXP=$(sha256sum < $W/expected.bin | cut -c1-64)
-printf 'ID=modus\n' > $W/osrel; : > $W/cmdline
-# the archive goes in the UKI as its .inputs section (the image reads no file system)
-python3 scripts/make-uki.py $B $W/uki.efi $W/osrel $W/cmdline --inputs $W/inputs.tar >/dev/null || exit 2
-cp /usr/share/OVMF/OVMF_VARS_4M.fd $W/vars.fd
+# the archive goes in the stage-0 blob after the builder's kernel (the image reads no file system)
+sh scripts/snp-stage0-builder.sh $B $W/inputs.tar $W/builder.blob >/dev/null || exit 2
+sh scripts/snp-stage0.sh $W/builder.blob $W/stage0.rom >/dev/null || exit 2
 PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])")
 coproc RELAY_P { exec python3 -u test/lossy-relay.py ${RELAY:-} --stats $W/relay-stats.txt; }
 RP=$RELAY_P_PID; read -r P0 P1 P2 P3 <&${RELAY_P[0]}
 rm -f $W/serial.txt
-qemu-system-x86_64 -M pc -m 1024 -smp 1 -display none -no-reboot -monitor none \
-  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
-  -drive if=pflash,format=raw,file=$W/vars.fd \
-  -kernel $W/uki.efi -append '' \
+ACCEL=${ACCEL:-$([ -w /dev/kvm ] && echo kvm || echo tcg)}
+${QEMU:-qemu-system-x86_64} -accel $ACCEL -M q35 -m 1024 -smp 1 -display none -no-reboot -monitor none -nodefaults \
+  -bios $W/stage0.rom -fw_cfg name=opt/modus/blob,file=$W/builder.blob \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:8000 \
-  -device virtio-net-pci,netdev=n0,disable-legacy=on \
+  -device virtio-net-pci,netdev=n0,disable-legacy=on,addr=0x3 \
   -chardev socket,id=ga,host=127.0.0.1,port=$P0 -chardev socket,id=gb,host=127.0.0.1,port=$P1 \
   -chardev socket,id=ha,host=127.0.0.1,port=$P2 -chardev socket,id=hb,host=127.0.0.1,port=$P3 \
   -object filter-redirector,id=rg,netdev=n0,queue=rx,outdev=ga,indev=gb \

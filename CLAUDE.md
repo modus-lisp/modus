@@ -1348,11 +1348,18 @@ log says `SSH:WEAK-RNG`).
 sbcl --dynamic-space-size 12288 --script mvm/build-uefi-cl-repl.lisp   # the CL image
 ```
 
+**No SEV-SNP mode here any more.**  The UEFI image is for real hardware and OVMF.  The one
+SEV-SNP image is the attested builder (`mvm/build-uefi-builder.lisp`), and it runs only under
+our own launch firmware, stage 0 (`scripts/stage0-attested-build.sh`, docs/snp-stage0.md):
+its PE file is just the container `snp-stage0-blob.py` cuts the kernel out of.  The OVMF
+measured-direct-boot route (`MODUS_UEFI_SNP`, the UKI `.inputs` section, VPSBG) is gone after
+a0e9422f; why is in docs/attested-release.md.
+
 The UEFI CL image carries `net/pc-console.lisp`: the REPL on COM1 **and** on the
 GOP framebuffer, reading the PS/2 keyboard or COM1, whichever has a character
 first (every `write-char-serial` reaches the screen through the compiler's
 write-char-serial hook, as on the Pi's HDMI console).  On by default for UEFI,
-off under SEV-SNP (its guest must not touch the PS/2 ports); `MODUS_PC_CONSOLE=1`
+off in the attested builder's SEV-SNP mode (its guest must not touch the PS/2 ports); `MODUS_PC_CONSOLE=1`
 puts it in the multiboot `build-x64-cl-repl` image too (VGA text mode), which is
 what `scripts/make-grub-usb.sh` boots.  Font and scancode tables are Lisp data
 copied to low RAM at #x1B100.. by `%console-init`, not written by the boot stub.

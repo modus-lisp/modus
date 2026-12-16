@@ -1,5 +1,14 @@
 # Modus as an AMD SEV-SNP guest
 
+> **HISTORY.  The route this document describes -- the UEFI image as an SNP guest under OVMF's
+> measured direct boot (`MODUS_UEFI_SNP`, VPSBG) -- was removed after a0e9422f; why is in
+> docs/attested-release.md, "The OVMF route, retired".  SEV-SNP now means the attested builder
+> under our own launch firmware: docs/snp-stage0.md.  Still current from here: the guest-message
+> crypto (`crypto/snp-guest.lisp`, `test/snp/fake-psp.py`), the verifiers
+> (`test/snp/verify-report.py`, `kds-fetch.py`, `snp-verify.lisp`), the plain UEFI image's DDC
+> (`test/run-uefi-ddc.sh`, now without an SNP mode) and the EC2 finding.  Scripts and knobs named
+> below that are not in the tree any more are at a0e9422f.**
+
 Status 2026-09-24: **steps 2 and 3 of the plan are built and exercised as far
 as a non-SNP machine allows.  Nothing has run inside a real SNP guest yet.**
 

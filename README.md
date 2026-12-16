@@ -116,9 +116,11 @@ on four, and is checked against SBCL byte for byte.
   release's own builder (`modus-builder-linux-x64`, or the Windows one) builds the
   Linux, Windows and macOS CLIs from this tree with the same bytes SBCL gives, with
   no compiler, C toolchain, Apple tools or network (docs/building.md).
-- **Attested.**  Modus runs as an AWS Nitro enclave and as an AMD SEV-SNP guest,
-  serving SSH whose host key is bound into the attestation document
-  (docs/nitro-enclaves.md, docs/vpsbg-snp-status.md).
+- **Attested.**  Modus runs as an AWS Nitro enclave serving SSH whose host key is
+  bound into the attestation document (docs/nitro-enclaves.md), and its attested
+  builder runs as an AMD SEV-SNP guest under our own launch firmware, stage 0, and
+  builds the x86-64 CLI with SBCL's bytes inside one attestation report
+  (docs/snp-stage0.md).
 - **Everywhere else.**  A saved core boots in seconds (`save-and-die`,
   docs/save-and-die.md); `web/mvm.js` runs Modus in a browser; the 68k image is
   the first big-endian full CL, and 68k and i386 build soft-float images for
@@ -177,7 +179,7 @@ Every bare-metal image runs the same Common Lisp REPL.
 
 The Pi Zero 2 W image is the one [kiln](https://github.com/modus-lisp/kiln)
 deploys to a board (`kiln zero`): netboot, SSH, a desktop on HDMI.  The UEFI image
-boots real PCs from a USB stick and is the one the SEV-SNP guest measures.
+boots real PCs from a USB stick.
 
 ### MVM architectures
 

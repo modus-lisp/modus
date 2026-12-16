@@ -8,11 +8,9 @@
 ;;;;     %BUILDER-BUILD-IMAGE, which lib/load-mvm.lisp's HOST-BUILD-IMAGE calls on a
 ;;;;     modus host.  It needs the runtime JIT, so the JIT is on;
 ;;;;   - a file system for the build: lib/bare-build-host.lisp, a RAM file system
-;;;;     behind cl-fileio's *CAB-CALL* seam, filled from one ustar archive that is a
-;;;;     section of the image's own PE file (.inputs, added by scripts/make-uki.py), so the
-;;;;     launch measurement covers it; the UEFI stub copies it out of its loaded image
-;;;;     before ExitBootServices (boot-uefi-x64 EMIT-UEFI-INPUTS-FROM-IMAGE).  The stub reads
-;;;;     no file system at all;
+;;;;     behind cl-fileio's *CAB-CALL* seam, filled from one ustar archive that follows the
+;;;;     kernel in the stage-0 blob (scripts/snp-stage0-builder.sh), so the launch measurement
+;;;;     covers it; the entry shim copies it to its slot.  No file system is read at all;
 ;;;;   - at boot, before the REPL, the attested round (lib/bare-build-host.lisp's head):
 ;;;;     hash the archive, run its /build/build.conf, write the manifest, ask for the SNP
 ;;;;     report, and serve the results over HTTP.
@@ -23,7 +21,10 @@
 ;;;;
 ;;;;   sbcl --dynamic-space-size 16384 --script mvm/build-uefi-builder.lisp
 ;;;;   MODUS_CL_REPL_OUT  output path (default /tmp/modus-uefi-builder.efi)
-;;;; Run: scripts/attested-build-local.sh (the whole round under QEMU + OVMF).
+;;;; Run: scripts/stage0-attested-build.sh (the whole round under stage 0 on a local SNP host).
+;;;; The PE file is a container: scripts/snp-stage0-blob.py cuts the kernel out of it, and
+;;;; stage 0, not UEFI, starts the builder.  (Booted from UEFI it is a plain, non-SNP boot with
+;;;; no inputs; the OVMF measured-boot route ended after a0e9422f, docs/attested-release.md.)
 
 (defvar *cl-repl-platform* :x64)
 (defvar *cl-repl-uefi-p* t)
@@ -39,11 +40,10 @@
 (defun %builder-setenv-default (name value)
   (unless (sb-ext:posix-getenv name)
     (funcall (find-symbol "SETENV" "SB-POSIX") name value 1)))
-;; An SEV-SNP guest image by default (it runs on a plain machine too: the stub finds no SNP and
-;; the image says "no-snp" where it would ask for a report), with the NIC drivers in but not
-;; started at boot: lib/bare-build-host.lisp brings the network up after the build, with the
-;; address the inputs name, and serves the results.
-(%builder-setenv-default "MODUS_UEFI_SNP" "1")
+;; An SEV-SNP guest image (build-uefi-cl-repl sets SNP mode for the builder; it runs on a
+;; plain machine too: the shim finds no SNP and the image says "no-snp" where it would ask for
+;; a report), with the NIC drivers in but not started at boot: lib/bare-build-host.lisp brings
+;; the network up after the build, with the address the inputs name, and serves the results.
 (%builder-setenv-default "MODUS_NET_BUILD" "1")
 (%builder-setenv-default "MODUS_NET_NOAUTO" "1")
 (%builder-setenv-default "MODUS_NET_NOFETCH" "1")
@@ -102,7 +102,7 @@
   (format t "~&;; BUILDER: image ~D bytes, ends at ~X (layout limit 3000000)~%" size (+ #x100000 size))
   ;; OUT.layout: the addresses the stage-0 entry shim (scripts/snp-stage0-builder.lisp) needs to
   ;; stand in for this image's UEFI stub, as this build set them.  A file beside the image, so
-  ;; the image's bytes (and the UKI's) are the same with or without it.
+  ;; the image's bytes are the same with or without it.
   (with-open-file (o (format nil "~A.layout" out) :direction :output :if-exists :supersede)
     (let ((*print-base* 16) (*print-radix* t))
       (format o "~S~%"

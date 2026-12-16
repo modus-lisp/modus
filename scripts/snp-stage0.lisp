@@ -534,7 +534,8 @@
     (ret)
 
     ;; ------------------------------------------------------------------ SHA-256 (FIPS 180-4)
-    ;; sha256: RCX bytes at RSI -> STATE (eight words, host order).  scripts/snp-stage1.s's.
+    ;; sha256: RCX bytes at RSI -> STATE (eight words, host order).  (First written for the
+    ;; retired first-stage UEFI loader, scripts/snp-stage1.s, through a0e9422f.)
     sha256
     (store (mem nil sha-ptr) rsi)
     (store (mem nil sha-rem) rcx)

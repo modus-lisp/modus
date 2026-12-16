@@ -9,11 +9,11 @@
 ;;;; one, in RAM, behind cl-fileio's *CAB-CALL* seam.
 ;;;;
 ;;;; THE ROUND (%AB-AUTORUN, called by the kernel epilogue before the REPL):
-;;;;   1. the firmware's memory map (the UEFI stub's copy at #x70000) is printed and checked
+;;;;   1. the memory map (the stage-0 entry shim's, at #x70000, in the UEFI stub's shape) is printed and checked
 ;;;;      against the builder's fixed 1 GB layout (%AB-CHECK-MEMMAP);
 ;;;;   2. the baked files are mounted at /image/ and natrium is LOADed from them;
-;;;;   3. the input archive -- the .inputs section of this image's own PE file, which the UEFI
-;;;;      stub copied to the archive slot before ExitBootServices -- is HASHED (SHA-256 over
+;;;;   3. the input archive -- the end of the stage-0 blob, which the entry shim copied to the
+;;;;      archive slot -- is HASHED (SHA-256 over
 ;;;;      exactly the bytes the build will use; informational: the launch measurement already
 ;;;;      commits to them, see below) and mounted at /.  Archive files stay in the archive's
 ;;;;      memory (outside the heap) and are copied out only while read;
@@ -31,15 +31,15 @@
 ;;;;      read-only HTTP/1.0 server (%AB-SERVE) hands out /attest/... and /out/... until
 ;;;;      power-off.  Nothing listens, and no NIC is touched, before the report exists.
 ;;;;
-;;;; THE INPUTS ARE PART OF THE LAUNCH MEASUREMENT.  scripts/make-uki.py puts the archive in
-;;;; the UKI as a PE section, .inputs, next to .osrel and .cmdline.  Under SEV-SNP measured boot
-;;;; the UKI is QEMU's -kernel blob, and the firmware (OVMF AmdSevX64, BlobVerifierLibSevHashes)
-;;;; SHA-256es the WHOLE blob -- every section -- and compares it with the hash in the SEV hashes
-;;;; table, which is part of the launch digest, before it loads it; a mismatch is CpuDeadLoop.
-;;;; So a host that hands the VM a different archive changes the measurement or never runs this
+;;;; THE INPUTS ARE PART OF THE LAUNCH MEASUREMENT.  The archive is the tail of the stage-0
+;;;; blob (scripts/snp-stage0-builder.sh: entry shim + this kernel + archive), and stage 0
+;;;; (scripts/snp-stage0.lisp), whose ROM the PSP measures, SHA-256es the whole blob in private
+;;;; memory and halts unless it is the one hash written into the ROM (docs/snp-stage0.md).  So a
+;;;; host that hands the VM a different archive changes the measurement or never runs this
 ;;;; image at all, and no byte of an unmeasured archive is ever parsed here.  The archive's
 ;;;; size and hash in the manifest say which archive it was, for a reader who has not unpacked
-;;;; the UKI.
+;;;; the blob.  (Through a0e9422f the archive could also be a `.inputs' section of a UKI
+;;;; under OVMF's measured direct boot; that route is gone.)
 ;;;;
 ;;;; THE MANIFEST (/attest/manifest.txt) is ASCII, one record per LF-terminated line, fields
 ;;;; separated by one space, in this order; a path, a script or an env pair is written as it
@@ -77,7 +77,8 @@
 ;;;; ACKs, RFC 6582, for a peer without SACK), window scaling (RFC 7323) so the peer's window
 ;;;; is not capped at 64 KB, the peer's MSS; a connection is dropped (RST) after 120 s with no
 ;;;; ACK progress.
-;;;; test/run-ab-lossy-fetch.sh fetches 40 MB through a lossy, delaying path (test/lossy-relay.py).
+;;;; test/run-ab-lossy-fetch.sh fetches 40 MB through a lossy, delaying path (test/lossy-relay.py),
+;;;; the builder started by stage 0 on a plain machine.
 
 (defvar *ab-files* nil)   ; path -> (DATA . LENGTH); DATA a byte vector or the address of the
                           ; file's bytes in the input archive (copied out only while read)
@@ -330,9 +331,9 @@
 
 (defun %ab-check-memmap ()
   "Print the map and check every range of the layout is RAM the firmware gave up.  The
-   firmware's own window [0x800000, 0x1600000) (OVMF's MEMFD: the SNP secrets and CPUID
-   pages, ACPI NVS) lies under the image, as in every UEFI image since 2026-09; the stub
-   moves the secrets page out of the way first.  -> T when the layout fits."
+   map is the one the stage-0 entry shim writes (the RAM it validated, in the UEFI stub's
+   shape); the secrets page is already copied out of the image's way.  -> T when the layout
+   fits."
   (let ((map (%ab-memmap)) (ok t) (conv 0) (top 0) (lines nil))
     (%ab-say "AB-MEMMAP status=~D entries=~D (ExitBootServices tries ~D, last GetMemoryMap status ~D)"
              (%gc-read64 #x70018) (length map) (%gc-read64 #x1B0C0) (%gc-read64 #x1B0C8))
@@ -405,14 +406,14 @@
 (defconstant +ab-archive-cap+ #x02A00000)   ; 0x03200000..0x05C00000
 
 (defun %ab-input-range ()
-  "(values ADDRESS BYTES WHY-NOT): the input archive the UEFI stub copied out of this image's
-   own .inputs section (boot-uefi-x64 EMIT-UEFI-INPUTS-FROM-IMAGE).  The stub's loader record:
-   #x1B0E0 the last step it reached (10 = copied), #x1B0E8 that step's status, #x1B0F0 the
-   section's size, #x1B0E4 the image's section count, #x1B0EC the index of .inputs."
+  "(values ADDRESS BYTES WHY-NOT): the input archive the stage-0 entry shim copied to its slot
+   (scripts/snp-stage0-builder.lisp), in the loader record the UEFI stub's .inputs reader
+   used to write (gone after a0e9422f): #x1B0E0 the last step (10 = copied), #x1B0E8 its
+   status, #x1B0F0 the archive's size; #x1B0E4 / #x1B0EC are unused (0)."
   (let ((step (mem-ref #x1B0E0 :u32)) (size (mem-ref #x1B0F0 :u32)) (addr (%core-addr)))
     (%ab-say "AB-INPUTS loader step=~D status=~D size=~D sections=~D .inputs=#~D"
              step (mem-ref #x1B0E8 :u32) size (mem-ref #x1B0E4 :u32) (mem-ref #x1B0EC :u32))
-    (cond ((/= step 10) (values nil 0 "the image has no .inputs section the stub could copy"))
+    (cond ((/= step 10) (values nil 0 "no input archive was copied in (the builder runs under stage 0)"))
           ((> size +ab-archive-cap+) (values nil 0 "the archive is larger than its 42 MB slot"))
           ((not (and (> size 512)
                      (= (mem-ref (+ addr 257) :u8) 117)       ; "ustar"

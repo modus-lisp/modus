@@ -252,7 +252,7 @@ AESKEYGENASSIST, PCLMULQDQ, MOV to/from CRn, CPUID), covered by the three-assemb
 - More than one vCPU on real hardware (the ROM parks APs; the measurement for 2 vCPUs is
   predicted offline only).
 - Other hosts: a Genoa/Turin CPU (`--vcpu-type`), other QEMU/kernel versions, a provider's VMM.
-- The stage-0 builder on another host (VPSBG still runs the OVMF route).
+- The stage-0 builder on another host.
 
 ## What the Proxmox host needs (EPYC 7C13, Milan)
 
@@ -276,8 +276,8 @@ for it (`/mnt/data-fast/claude/qemu-snp`).  What it took (it had SEV and SEV-ES 
 `bash scripts/stage0-attested-build.sh WORKDIR` runs the whole attested round on this host's
 SNP, with stage 0 in place of OVMF:
 
-1. the inputs archive (`scripts/make-builder-input.py`; SCRIPT / OUTPUT / ENV as
-   `attested-build-local.sh`);
+1. the inputs archive (`scripts/make-builder-input.py`; SCRIPT / OUTPUT / ENV as the script's
+   header says);
 2. the builder image (`mvm/build-uefi-builder.lisp`, or `BUILDER=` an existing one);
 3. the blob (`scripts/snp-stage0-builder.sh BUILDER.efi INPUTS.tar OUT.blob`) and the ROM for it
    (`snp-stage0.sh`);
@@ -290,7 +290,7 @@ SNP, with stage 0 in place of OVMF:
    SBCL's build of the same tree, byte for byte; the report chains to AMD's ARK, its signature is
    good, MEASUREMENT is the prediction and REPORT_DATA is SHA-512(manifest).  `PASS`, exit 0.
 
-**The same builder image as the UEFI route, unchanged.**  The blob is
+**The builder image, unchanged.**  The blob is
 
 | offset | what |
 |---|---|
@@ -309,8 +309,8 @@ build recorded (`OUT.layout` beside the image, written by `build-uefi-builder.li
 - page tables at `#x10000` with the C-bit on everything but the builder's shared region
   (`#xC000000`, 2 MB), which goes shared by GHCB page-state change; stage 0's shared region
   goes back to private;
-- the builder's own GHCB registered, its #VC handler (`assemble-vc-handler`, the same code the
-  UEFI stub installs) in an IDT, SSE on, a GDT with the stub's selectors;
+- the builder's own GHCB registered, its #VC handler (`assemble-vc-handler`,
+  `boot/snp-x64.lisp`) in an IDT, SSE on, a GDT with the stub's selectors;
 - the SNP status block, a copy of the secrets page, and a UEFI-shaped memory map (two free
   ranges) where the stub's would be, and the loader record the image reads its inputs' size from;
 - PCI: the virtio NIC's BARs assigned (memory from `#xC0000000`, I/O from `#xC000`), which OVMF
@@ -339,5 +339,7 @@ and the image came out with no code ("native 0"), failing later on an index erro
 dropped before the copy now, and the copy says why when it returns nothing.  It failed the same
 under OVMF; a hosted builder (16 GB) never saw it.
 
-The OVMF/UKI route (`attested-build-local.sh`, VPSBG) is unchanged: the builder image is the
-same file, the shim is a separate input to the blob.
+This is the only route now.  The OVMF/UKI route (`attested-build-local.sh`, VPSBG) was removed
+after a0e9422f (docs/attested-release.md, "The OVMF route, retired"); `builder.efi` stays a build
+product, the container `snp-stage0-blob.py` takes the kernel from.  `test/run-ab-lossy-fetch.sh`
+runs the builder's HTTP server through a lossy path under stage 0 on a plain machine.

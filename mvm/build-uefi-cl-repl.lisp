@@ -1,26 +1,24 @@
 ;;;; build-uefi-cl-repl.lisp — the bare-metal x86-64 CL image (build-x64-cl-repl)
-;;;; as a PE32+ EFI application, bootable by OVMF and — with a measured-boot firmware
-;;;; and QEMU -kernel — MEASURED into an SEV-SNP launch digest.
+;;;; as a PE32+ EFI application, for real hardware (the T420) and OVMF.
 ;;;;
 ;;;; THIN HEAD over mvm/build-cl-repl-common.lisp, exactly like
-;;;; build-x64-cl-repl.lisp, plus two knobs:
-;;;;   MODUS_UEFI_SNP   unset/0 = plain UEFI image; test = fake-#VC self-test
-;;;;                    on a plain machine; 1 = real SEV-SNP guest image.
+;;;; build-x64-cl-repl.lisp, plus
 ;;;;   MODUS_CL_REPL_OUT  output path (default /tmp/modus-uefi-cl.efi)
-;;;; plus everything build-x64-cl-repl accepts (MODUS_NET_BUILD=1 for E1000).
+;;;; and everything build-x64-cl-repl accepts (MODUS_NET_BUILD=1 for E1000).
+;;;; mvm/build-uefi-builder.lisp loads it for the attested builder, the one SEV-SNP
+;;;; mode image (boot/snp-x64.lisp; it runs under stage 0, docs/snp-stage0.md).
+;;;; (MODUS_UEFI_SNP, which made this image an SNP guest under OVMF, is gone with
+;;;; that route after a0e9422f.)
 ;;;;
-;;;; Boot: scripts/run-uefi-cl.sh, or by hand with OVMF (see docs/snp-guest.md).
+;;;; Boot: scripts/run-uefi-cl.sh, or by hand with OVMF.
 (defvar *cl-repl-platform* :x64)
 (defvar *cl-repl-uefi-p* t)
 (load (merge-pathnames "../lib/load-mvm.lisp"
                        (directory-namestring (truename *load-truename*))))
-;; SEV-SNP mode + the shared page for THIS image's NIC (net/arch-x86-cl.lisp
-;; puts the E1000 rings at 0x0C000000..0x0C113000).
+;; SEV-SNP mode for the attested builder only, + the shared page for THIS image's NIC
+;; (net/arch-x86-cl.lisp puts the E1000 rings at 0x0C000000..0x0C113000).
 (setq modus.mvm::*x64-snp-mode*
-      (let ((v (sb-ext:posix-getenv "MODUS_UEFI_SNP")))
-        (cond ((or (null v) (string= v "") (string= v "0")) nil)
-              ((string-equal v "test") :test)
-              (t :snp))))
+      (and (boundp 'cl-user::*x64-builder-image-p*) cl-user::*x64-builder-image-p* :snp))
 (setq modus.mvm::*snp-shared-base* #x0C000000)
 ;; DDC triage: MODUS_STATIC_BUILD=1 builds under SBCL with the SAME static-emit
 ;; configuration modus-sh --compile-uefi forces, to separate "in-image compiler

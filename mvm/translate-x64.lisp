@@ -5763,6 +5763,10 @@
          ;; (itof Vd Vs) — tagged integer → freshly-allocated float object.
          (let* ((vd (first operands))
                 (vs (second operands)))
+           ;; RCX/RDX are the homes of V5/V6, live compiler temps: the arm
+           ;; used them as scratch without saving them (a cons held in V5
+           ;; across (%float-from-int x) came back as float bits).
+           (emit-push buf 'rcx) (emit-push buf 'rdx)     ; V5/V6 homes — preserve
            ;; Load tagged int into RAX, untag (SAR 1), CVTSI2SD xmm0, rax
            (emit-load-vreg buf vs 'rax)
            (emit-sar-reg-imm buf 'rax 1)
@@ -5775,15 +5779,21 @@
            (emit-float-store-bits buf 'r12 'rcx 'rdx)
            ;; MCGC object-start bit (R12 still = float base).
            (emit-mcgc-set-start-bit buf 'r12)
+           ;; Result via RAX so RCX/RDX are restored before Vd is written.
+           (emit-lea buf 'rax 'r12 9)
+           (emit-add-reg-imm buf 'r12 48)
+           (emit-pop buf 'rdx) (emit-pop buf 'rcx)
            (let ((d (dest-phys-or-scratch vd)))
-             (emit-lea buf d 'r12 9)
-             (emit-add-reg-imm buf 'r12 48)
+             (unless (eq d 'rax) (emit-mov-reg-reg buf d 'rax))
              (maybe-store-scratch buf vd))))
 
         ((op= +op-ftoi+)
          ;; (ftoi Vd Vs) — float → tagged integer (truncate toward zero).
          (let* ((vd (first operands))
                 (vs (second operands)))
+           ;; RCX/RDX (V5/V6 homes) are float-load-bits' scratch: saved, and
+           ;; restored before Vd is written (Vd may be V5/V6).
+           (emit-push buf 'rcx) (emit-push buf 'rdx)     ; V5/V6 homes — preserve
            ;; Load Vs float bits → xmm0
            (emit-load-vreg buf vs 'rax)
            (emit-float-load-bits buf 'rax 'rcx 'rdx)
@@ -5792,6 +5802,7 @@
            (emit-bytes buf #xF2 #x48 #x0F #x2C #xC0)
            ;; Tag as fixnum: shl rax, 1
            (emit-shl-reg-imm buf 'rax 1)
+           (emit-pop buf 'rdx) (emit-pop buf 'rcx)
            (let ((d (dest-phys-or-scratch vd)))
              (unless (eq d 'rax) (emit-mov-reg-reg buf d 'rax))
              (maybe-store-scratch buf vd))))
@@ -5801,6 +5812,9 @@
          ;; After this, :beq/:blt/:bgt/etc. work (UCOMISD sets ZF/PF/CF).
          (let* ((va (first operands))
                 (vb (second operands)))
+           ;; RCX/RDX (V5/V6 homes) are float-load-bits' scratch: saved
+           ;; first, restored by POP after UCOMISD (POP keeps the flags).
+           (emit-push buf 'rcx) (emit-push buf 'rdx)     ; V5/V6 homes — preserve
            ;; (a Vb in VR after Va: EMIT-X64-STAGE-VREGS)
            (emit-x64-stage-vregs buf (list va vb))
            ;; Vb → xmm1
@@ -5812,7 +5826,8 @@
            (emit-float-load-bits buf 'rax 'rcx 'rdx)
            (emit-bytes buf #x66 #x48 #x0F #x6E #xC1)   ; MOVQ xmm0, rcx
            ;; UCOMISD xmm0, xmm1: 66 0F 2E C1
-           (emit-bytes buf #x66 #x0F #x2E #xC1)))
+           (emit-bytes buf #x66 #x0F #x2E #xC1)
+           (emit-pop buf 'rdx) (emit-pop buf 'rcx)))
 
         ((op= +op-alloc-string+)
          ;; Like alloc-array but with string subtag #x31.

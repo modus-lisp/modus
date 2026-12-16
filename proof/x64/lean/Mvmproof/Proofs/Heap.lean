@@ -277,7 +277,7 @@ theorem objRef_impl {d o idx : Nat} (hd : okReg d) (ho : okReg o) (hi : idx < 25
 
 /-- The ops that write memory; no other changes it. -/
 def Op.isStore : Op → Bool
-  | .setcar .. | .setcdr .. | .objSet .. | .aset .. | .store .. | .cons .. | .allocObj .. => true
+  | .setcar .. | .setcdr .. | .objSet .. | .aset .. | .store .. | .cons .. | .allocObj .. | .allocVec .. => true
   | _ => false
 
 theorem step_mem {s s' : S} {o : Op} (hn : o.isStore = false) (h : step s o = .next s') :

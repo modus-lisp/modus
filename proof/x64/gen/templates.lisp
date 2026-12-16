@@ -91,6 +91,6 @@
     (dolist (d *regs*) (dolist (n '(0 1 2 3 14 15 16)) (dolist (st '(#x32 #x50))
       (out 'allocobj (list d n st) (tmpl modus.mvm::+op-alloc-obj+ (list d n st))))))
     (dolist (e `((allocarray ,modus.mvm::+op-alloc-array+) (allocu8 ,modus.mvm::+op-alloc-u8+)
-                 (allocstring ,modus.mvm::+op-alloc-string+)))
+                 (allocstring ,modus.mvm::+op-alloc-string+) (allocf32 ,modus.mvm::+op-alloc-f32+)))
       (dolist (d *regs*) (dolist (a *regs*)
         (out (first e) (list d a) (tmpl (second e) (list d a))))))))

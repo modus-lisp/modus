@@ -375,6 +375,36 @@ def allocObjT (d n st : Nat) : List UInt8 :=
   eMovImm 0 (objHeader n st) ++ eStoreM 12 0 0 ++ [0x31, 0xC0] ++ zerosT (objWords n) ++
   allocTail d 9 (8 * objWords n + 8 : Nat)
 
+/-- A vreg to RAX, always with a `mov` (`mov rax, rax` for VR) -/
+def movRax (v : Nat) : List UInt8 :=
+  match phys v with
+  | some p => eMovRR 0 p
+  | none => eLoad 0 (spillDisp v)
+
+/-- The object's size from the count in RAX: `esize * n + 16`, rounded up to 16 -/
+def vecSizeT : Vec → List UInt8
+  | .array | .string => eAluImm 0 0x05 0 2 ++ eShImm 4 0 3 ++ eAluImm 0 0x05 0 15 ++ eAluImm 4 0x25 0 (-16)
+  | .u8 => eAluImm 0 0x05 0 16 ++ eAluImm 0 0x05 0 15 ++ eAluImm 4 0x25 0 (-16)
+  | .f32 => eShImm 4 0 2 ++ eAluImm 0 0x05 0 16 ++ eAluImm 0 0x05 0 15 ++ eAluImm 4 0x25 0 (-16)
+
+/-- The header, and R12 moved past the object; RAX := its base -/
+def vecHeadT (k : Vec) (n : Nat) : List UInt8 :=
+  ePush 12 ++ movRax n ++ (if k.tagged then eShImm 7 0 1 else []) ++ ePush 0 ++
+  eShImm 4 0 8 ++ eAluImm 1 0x0D 0 k.subtag ++ eStoreM 12 0 0 ++ ePop 0 ++
+  vecSizeT k ++ eAlu 0x01 12 0 ++ ePop 0
+
+/-- `emit-zero-word-range rcx r12 rdx` -/
+def zeroLoopT : List UInt8 :=
+  eAlu 0x39 1 12 ++ eJccTo 3 12 ++ eStoreM 1 2 0 ++ eAluImm 0 0x05 1 8 ++ eJmpTo (-21)
+
+/-- Zeros from RAX + 8 to R12 -/
+def vecZeroT : List UInt8 :=
+  ePush 1 ++ ePush 2 ++ eLea 1 0 8 ++ eAlu 0x31 2 2 ++ zeroLoopT ++ ePop 2 ++ ePop 1
+
+/-- `:alloc-array`, `:alloc-string`, `:alloc-u8`, `:alloc-f32` -/
+def allocVecT (k : Vec) (d n : Nat) : List UInt8 :=
+  vecHeadT k n ++ (if k = .string then [] else vecZeroT) ++ eLea (dest d) 0 9 ++ storeScratch d
+
 /-- What `translate-single-instruction` emits for a slice opcode. -/
 def emit : Op → List UInt8
   | .mov d s => movV d s
@@ -430,5 +460,6 @@ def emit : Op → List UInt8
   | .allocCons d =>
     eMovRR (dest d) 12 ++ eAluImm 1 0x0D (dest d) 1 ++ eAluImm 0 0x05 12 16 ++ storeScratch d
   | .allocObj d n st => allocObjT d n st
+  | .allocVec k d n => allocVecT k d n
 
 end Mvmproof

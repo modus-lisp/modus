@@ -15,3 +15,4 @@ import Mvmproof.Proofs.MulDiv
 import Mvmproof.Proofs.Heap
 import Mvmproof.Proofs.Store
 import Mvmproof.Proofs.Alloc
+import Mvmproof.Proofs.Vec

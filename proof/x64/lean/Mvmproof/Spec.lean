@@ -60,6 +60,22 @@ structure S where
 /-- T (`+t-value+`): an immediate with the object tag. -/
 def tWord : UInt64 := 0xDEAD1009
 
+/-- The vectors with a run-time element count: `:alloc-array`, `:alloc-string` (a word per
+element, count untagged), `:alloc-u8`, `:alloc-f32` (packed, count a tagged fixnum). -/
+inductive Vec where
+  | array | string | u8 | f32
+  deriving DecidableEq, Repr
+
+def Vec.subtag : Vec → Nat
+  | .array => 0x32 | .string => 0x31 | .u8 => 0x11 | .f32 => 0x12
+def Vec.tagged : Vec → Bool
+  | .array | .string => false | .u8 | .f32 => true
+/-- Bytes per element. -/
+def Vec.esize : Vec → Nat
+  | .array | .string => 8 | .u8 => 1 | .f32 => 4
+/-- The whole object: header, padding word, elements, rounded up to 16 bytes. -/
+def Vec.bytes (k : Vec) (n : Nat) : Nat := 16 * ((k.esize * n + 31) / 16)
+
 inductive Op where
   | mov (d s : Nat)
   | li (d : Nat) (imm : UInt64)
@@ -123,6 +139,8 @@ inductive Op where
   /-- a new object of `n` slots and subtag `st` at VA: header, then zeros to its (16-byte
   aligned) end -/
   | allocObj (d : Nat) (n : Nat) (st : Nat)
+  /-- a new vector at VA whose element count is in `Vn` -/
+  | allocVec (k : Vec) (d n : Nat)
   deriving DecidableEq, Repr
 
 /-- The outcome of one instruction: on to the next, to the branch target, or undefined. -/
@@ -178,6 +196,15 @@ def objWords (n : Nat) : Nat := 2 * ((n + 3) / 2) - 1
 
 /-- Its header word. -/
 def objHeader (n st : Nat) : UInt64 := UInt64.ofNat (256 * n + st)
+
+/-- The element count a count operand stands for. -/
+def Vec.count (k : Vec) (w : UInt64) : Nat := if k.tagged then (sarW w 1).toNat else w.toNat
+
+/-- The memory of a new vector of `n` elements at `a`: the header, then zeros to its end.
+A string's words are not zeroed: they hold what the memory held. -/
+def Vec.mem (k : Vec) (m : Nat → UInt8) (a : UInt64) (n : Nat) : Nat → UInt8 :=
+  let m1 := write64 m a (objHeader n k.subtag)
+  if k = .string then m1 else zeroW m1 (a + 8) (k.bytes n / 8 - 1)
 
 /-- `Vd` := `w`, and the allocation pointer moves `size` bytes. -/
 def S.alloc (s : S) (d : Nat) (w : UInt64) (size : Nat) : S :=
@@ -248,6 +275,13 @@ def step (s : S) : Op → Res
   | .allocObj d n st =>
     .next { s.alloc d (s.reg 17 + 9) (8 * objWords n + 8) with
       mem := zeroW (write64 s.mem (s.reg 17) (objHeader n st)) (s.reg 17 + 8) (objWords n) }
+  /- a count that fits the header, and an object that ends below 2^64 (a negative count does
+  neither) -/
+  | .allocVec k d r =>
+    if k.count (s.reg r) < 2 ^ 56 ∧ (s.reg 17).toNat + k.bytes (k.count (s.reg r)) < 2 ^ 64 then
+      .next { s.alloc d (s.reg 17 + 9) (k.bytes (k.count (s.reg r))) with
+        mem := k.mem s.mem (s.reg 17) (k.count (s.reg r)) }
+    else .undef
 
 /-- The registers an instruction reads and writes are slice operands. -/
 def Op.ok : Op → Prop
@@ -264,6 +298,7 @@ def Op.ok : Op → Prop
   | .cons d a b => okReg d ∧ d ≠ 17 ∧ okReg a ∧ okReg b
   | .allocCons d => okReg d ∧ d ≠ 17
   | .allocObj d n st => okReg d ∧ d ≠ 17 ∧ n < 65536 ∧ st < 256
+  | .allocVec _ d n => okReg d ∧ d ≠ 17 ∧ okReg n
   /- the template reads VN after writing Vd -/
   | .consp d s | .atom d s => okReg d ∧ okReg s ∧ d ≠ 19
   | .li d _ | .inc d | .dec d => okReg d

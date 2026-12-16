@@ -362,6 +362,7 @@ def writes (s : S) : Op → List (UInt64 × Nat)
   | .store a _ w => [(s.reg a, 2 ^ w)]
   | .cons .. => [(s.reg 17, 16)]
   | .allocObj _ n _ => [(s.reg 17, 8 * objWords n + 8)]
+  | .allocVec k _ r => [(s.reg 17, if k = .string then 8 else k.bytes (k.count (s.reg r)))]
   | _ => []
 
 /-- `ImplM` for the ops that write memory: the addresses written are outside the frame's scratch

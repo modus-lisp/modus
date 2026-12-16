@@ -2118,6 +2118,14 @@
   (setf *uefi-size-patch-pos* (mvm-buffer-position buf))
   (mvm-emit-u32 buf 0)  ; placeholder
 
+  ;; where the kernel came from and its size, for the entry's check of the copy (boot-x64.lisp
+  ;; EMIT-X64-EARLY): rsi at #x1D200, ecx at +8, the magic at +C
+  (unless *x64-snp-mode*
+    (dolist (x '(#x48 #x89 #x34 #x25  #x00 #xD2 #x01 #x00          ; mov [0x1D200], rsi
+                 #x89 #x0C #x25  #x08 #xD2 #x01 #x00               ; mov [0x1D208], ecx
+                 #xC7 #x04 #x25  #x0C #xD2 #x01 #x00  #x43 #x52 #x53 #x4B)) ; mov dword [0x1D20C], magic
+      (mvm-emit-byte buf x)))
+
   ;; rep movsb
   (mvm-emit-byte buf #xFC)   ; CLD (clear direction flag, just in case)
   (mvm-emit-byte buf #xF3)   ; REP

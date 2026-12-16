@@ -492,6 +492,9 @@
     (mvm-emit-byte buf #xBC)          ; mov rsp, imm64
     (mvm-emit-u32 buf (x64-effective-stack-top))
     (mvm-emit-u32 buf 0)              ; high 32 bits
+    ;; (not an SNP guest: its measured entry stays as it was, and it has no such devices)
+    (unless (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))
+      (emit-x64-early buf))
 
     ;; ZERO THE WHOLE RUNTIME-METADATA PAGE [0x10000000, 0x10001000) first.
     ;; Hosted, it is ELF BSS and the kernel zero-fills it, and the runtime
@@ -844,19 +847,341 @@
     #x50 #x51 #x52 #xB9 #xB0 #x00 #x00 #x00 #x31 #xC0 #xE8 #x45 #xFF #xFF #xFF #x5A
     #x59 #x58 #x48 #xCF #x5B))
 
-;;; A FAULT WITH NO HANDLER, ON THE SCREEN: appended to the recovery ISR's halt (its byte 346),
-;;; for a machine with no serial port.  When the stub found a screen (fb_valid), two rows of 32
-;;; squares at y 30 and y 50, high bit first, red 1 and white 0: the faulting RIP, and the word below it on
-;;; the stack, which is the error code (not for #UD, which has none).  Then HLT for good.
-(defparameter *x64-fault-screen-code*
-  #(#x83 #x3C #x25 #x20 #xB0 #x01 #x00 #x01 #x75 #x73 #x48 #x8B #x3C #x25 #x00 #xB0
-    #x01 #x00 #x48 #xD1 #xEF #x44 #x8B #x04 #x25 #x08 #xB0 #x01 #x00 #x41 #xC1 #xE0
-    #x02 #x41 #x6B #xC0 #x1E #x48 #x8D #x7C #x07 #x1C #x48 #x8B #x14 #x24 #x41 #xB9
-    #x40 #x00 #x00 #x00 #xB8 #xFF #xFF #xFF #x00 #xD1 #xE2 #x73 #x05 #xB8 #x00 #x00
-    #xFF #x00 #x48 #x89 #xFE #xBB #x0E #x00 #x00 #x00 #xB9 #x0E #x00 #x00 #x00 #xF3
-    #xAB #x4A #x8D #x7C #x07 #xC8 #xFF #xCB #x75 #xF0 #x48 #x8D #x7E #x50 #x41 #xFF
-    #xC9 #x41 #x83 #xF9 #x20 #x75 #x11 #x48 #x8B #x54 #x24 #xF8 #x41 #x6B #xC0 #x14
-    #x48 #x8D #xBC #x07 #x00 #xF6 #xFF #xFF #x45 #x85 #xC9 #x75 #xB7 #xF4 #xEB #xFD))
+;;; THE FIRST MOMENTS, ONE BLOB (boot/x64-early/x64-early.c, built by x64-early.sh there):
+;;;   offset 0, EARLY, called as soon as the stack is set: bus mastering off for USB controllers
+;;;   and wireless cards, whose firmware schedules and rings are still written after
+;;;   ExitBootServices into memory that is ours by then (our drivers turn it on again), and the
+;;;   kernel compared with the copy in the loaded image (the UEFI stub leaves where that is at
+;;;   +X64-EARLY-WORDS+) and put right;
+;;;   offset 8, PANIC, where the recovery ISR goes when a fault has no handler: registers, code,
+;;;   stack, kernel damage, memory map and PCI as text on the stub's screen and on COM1, then HLT.
+(defconstant +x64-early-words+ #x1D200)
+(defparameter *x64-early-code*
+  #(#xE9 #xC7 #x03 #x00 #x00 #x66 #x90 #x90 #x50 #x41 #x57 #x41 #x56 #x41 #x55 #x41
+    #x54 #x41 #x53 #x41 #x52 #x41 #x51 #x41 #x50 #x57 #x56 #x55 #x53 #x52 #x51 #xFC
+    #x48 #x89 #xE7 #x48 #x83 #xE4 #xF0 #xE8 #x63 #x05 #x00 #x00 #xF4 #xEB #xFD #xC1
+    #xE7 #x10 #xC1 #xE2 #x08 #x09 #xCF #xC1 #xE6 #x0B #x09 #xD7 #xBA #xF8 #x0C #x00
+    #x00 #x09 #xF7 #x89 #xF8 #x0D #x00 #x00 #x00 #x80 #xEF #xBA #xFC #x0C #x00 #x00
+    #xED #xC3 #x8B #x47 #x1C #x8B #x57 #x20 #x89 #x47 #x14 #x8B #x47 #x18 #x8D #x44
+    #xD0 #x02 #x89 #x47 #x18 #xC3 #x44 #x8B #x57 #x20 #x89 #xF0 #xBA #xF8 #x03 #x00
+    #x00 #xEE #x4C #x8B #x1F #x42 #x8D #x34 #xD5 #x00 #x00 #x00 #x00 #x4D #x85 #xDB
+    #x0F #x84 #xAF #x00 #x00 #x00 #x8D #x50 #xE0 #x80 #xFA #x5E #x0F #x87 #xA3 #x00
+    #x00 #x00 #x8B #x57 #x18 #x01 #xF2 #x39 #x57 #x10 #x0F #x82 #x95 #x00 #x00 #x00
+    #x8B #x57 #x14 #x01 #xF2 #x39 #x57 #x0C #x0F #x82 #x87 #x00 #x00 #x00 #x0F #xB6
+    #xC0 #x48 #x8D #x15 #xC8 #x0F #x00 #x00 #x41 #x55 #x45 #x31 #xC0 #x83 #xE8 #x20
+    #x41 #x54 #x48 #x98 #x55 #xBD #x80 #x00 #x00 #x00 #x53 #x48 #x8D #x1C #xC2 #x8B
+    #x47 #x14 #x41 #x39 #xF0 #x75 #x0A #x5B #x01 #x77 #x14 #x5D #x41 #x5C #x41 #x5D
+    #xC3 #x8B #x57 #x08 #x44 #x89 #xC1 #x03 #x4F #x18 #x48 #x0F #xAF #xCA #x31 #xD2
+    #x48 #x01 #xC1 #x44 #x89 #xC0 #x41 #xF7 #xF2 #x44 #x0F #xB6 #x24 #x03 #x85 #xF6
+    #x75 #x05 #x41 #xFF #xC0 #xEB #xC8 #x4D #x8D #x2C #x8B #x45 #x31 #xC9 #x44 #x89
+    #xC8 #x31 #xD2 #x41 #xF7 #xF2 #x89 #xEA #x89 #xC1 #x31 #xC0 #xD3 #xFA #x44 #x85
+    #xE2 #x74 #x03 #x8B #x47 #x24 #x43 #x89 #x44 #x8D #x00 #x49 #xFF #xC1 #x41 #x39
+    #xF1 #x72 #xDB #xEB #xCD #x01 #x77 #x14 #xC3 #x55 #xBD #xF8 #x03 #x00 #x00 #x53
+    #x48 #x89 #xF3 #x8A #x03 #x84 #xC0 #x74 #x1B #x3C #x0A #x75 #x0A #x89 #xEA #xEE
+    #xE8 #xFD #xFE #xFF #xFF #xEB #x08 #x0F #xB6 #xF0 #xE8 #x07 #xFF #xFF #xFF #x48
+    #xFF #xC3 #xEB #xDF #x5B #x5D #xC3 #x41 #x54 #x4C #x8D #x25 #x29 #x0D #x00 #x00
+    #x55 #x48 #x89 #xF5 #x53 #x8D #x5A #xFF #x8D #x0C #x9D #x00 #x00 #x00 #x00 #x48
+    #x89 #xE8 #x48 #xD3 #xE8 #x83 #xE0 #x0F #x41 #x0F #xB6 #x34 #x04 #xE8 #xD4 #xFE
+    #xFF #xFF #x83 #xEB #x01 #x73 #xE1 #x5B #x5D #x41 #x5C #xC3 #x41 #x54 #x49 #x89
+    #xF4 #xBE #x20 #x00 #x00 #x00 #x55 #x89 #xCD #x53 #x48 #x89 #xD3 #xE8 #xB4 #xFE
+    #xFF #xFF #x4C #x89 #xE6 #xE8 #x7F #xFF #xFF #xFF #x89 #xEA #x48 #x89 #xDE #x5B
+    #x5D #x41 #x5C #xEB #xA2 #x48 #x8B #x14 #x25 #x00 #xD2 #x01 #x00 #x8B #x04 #x25
+    #x08 #xD2 #x01 #x00 #x31 #xC9 #x8B #x34 #x25 #x0C #xD2 #x01 #x00 #x81 #xFE #x43
+    #x52 #x53 #x4B #x75 #x20 #x48 #x81 #xEA #x00 #x10 #x00 #x00 #xBE #xFF #xEF #xFF
+    #xFF #x48 #x39 #xD6 #x72 #x0F #x2D #x01 #x10 #x00 #x00 #x31 #xC9 #x3D #xFE #xEF
+    #xFF #x0F #x0F #x96 #xC1 #x89 #xC8 #xC3 #x48 #x8B #x04 #x25 #x00 #xD2 #x01 #x00
+    #x41 #x89 #xD1 #x41 #x89 #xF0 #xB9 #x00 #x00 #x10 #x00 #x8B #x14 #x25 #x08 #xD2
+    #x01 #x00 #xC1 #xEA #x02 #x8D #x34 #x95 #x00 #x00 #x00 #x00 #x31 #xD2 #x48 #x01
+    #xC6 #x48 #x39 #xF0 #x74 #x24 #x44 #x8B #x19 #x44 #x39 #x18 #x74 #x12 #x44 #x39
+    #xC2 #x72 #x1A #x45 #x85 #xC9 #x74 #x06 #x44 #x8B #x10 #x44 #x89 #x11 #xFF #xC2
+    #x48 #x83 #xC1 #x04 #x48 #x83 #xC0 #x04 #xEB #xD7 #x89 #xD0 #xC3 #x53 #x6B #xDA
+    #x03 #x89 #x0C #x9F #x49 #x89 #xDA #x8D #x5B #x01 #x44 #x89 #x1C #x9F #x44 #x8B
+    #x18 #x41 #x83 #xC2 #x02 #x46 #x89 #x1C #x97 #x45 #x85 #xC9 #x74 #x06 #x44 #x8B
+    #x10 #x44 #x89 #x11 #xFF #xC2 #x48 #x83 #xC0 #x04 #x48 #x83 #xC1 #x04 #x48 #x39
+    #xF0 #x74 #x0F #x44 #x8B #x19 #x44 #x39 #x18 #x74 #xEB #x44 #x39 #xC2 #x73 #xD9
+    #xEB #xBC #x89 #xD0 #x5B #xC3 #x41 #x56 #x4C #x8D #x35 #xE2 #x0C #x00 #x00 #x41
+    #x55 #x41 #x89 #xD5 #x41 #x54 #x49 #x89 #xF4 #x55 #x31 #xED #x53 #x31 #xDB #x49
+    #x39 #xDD #x74 #x65 #x48 #x85 #xDB #x74 #x0A #xF6 #xC3 #x03 #x75 #x05 #xE8 #x7F
+    #xFD #xFF #xFF #x89 #xE8 #xBA #x08 #x00 #x00 #x00 #x48 #xFF #xC3 #x41 #x8B #x34
+    #x84 #xE8 #x81 #xFE #xFF #xFF #xBE #x3A #x00 #x00 #x00 #xE8 #x76 #xFD #xFF #xFF
+    #x8D #x45 #x01 #xBA #x08 #x00 #x00 #x00 #x41 #x8B #x34 #x84 #xE8 #x66 #xFE #xFF
+    #xFF #xBE #x2F #x00 #x00 #x00 #xE8 #x5B #xFD #xFF #xFF #x8D #x45 #x02 #xBA #x08
+    #x00 #x00 #x00 #x83 #xC5 #x03 #x41 #x8B #x34 #x84 #xE8 #x48 #xFE #xFF #xFF #x4C
+    #x89 #xF6 #xE8 #x12 #xFE #xFF #xFF #xEB #x96 #x5B #x5D #x41 #x5C #x41 #x5D #x41
+    #x5E #xE9 #x1C #xFD #xFF #xFF #x48 #x8B #x34 #x25 #x00 #xB0 #x01 #x00 #x8B #x14
+    #x25 #xD0 #xB0 #x01 #x00 #x85 #xD2 #x75 #x07 #x8B #x14 #x25 #x08 #xB0 #x01 #x00
+    #x89 #x57 #x08 #x8B #x0C #x25 #x24 #xB0 #x01 #x00 #x89 #x4F #x0C #x8B #x04 #x25
+    #x28 #xB0 #x01 #x00 #x89 #x47 #x10 #x44 #x8B #x04 #x25 #x20 #xB0 #x01 #x00 #x31
+    #xC0 #x41 #xFF #xC8 #x75 #x2F #x48 #x89 #xF0 #x41 #xB8 #xFF #xFF #xEF #xFF #x48
+    #xD1 #xE8 #x48 #x8D #xB0 #x00 #x00 #xF0 #xFF #x49 #x39 #xF0 #x41 #x0F #x93 #xC0
+    #x81 #xF9 #x7F #x02 #x00 #x00 #x40 #x0F #x97 #xC6 #x41 #x84 #xF0 #x74 #x04 #x39
+    #xCA #x73 #x02 #x31 #xC0 #x48 #x89 #x07 #x48 #xB8 #x1E #x00 #x00 #x00 #x08 #x00
+    #x00 #x00 #x48 #x89 #x47 #x18 #x48 #xB8 #x01 #x00 #x00 #x00 #xFF #xFF #xFF #x00
+    #xC7 #x47 #x14 #x08 #x00 #x00 #x00 #x48 #x89 #x47 #x20 #xC3 #x55 #x45 #x31 #xD2
+    #xBD #xFC #x0C #x00 #x00 #x53 #x31 #xDB #x48 #x81 #xEC #x90 #x00 #x00 #x00 #x45
+    #x31 #xC9 #x45 #x31 #xC0 #x31 #xC9 #x44 #x89 #xC2 #x44 #x89 #xCE #x44 #x89 #xD7
+    #xE8 #x3A #xFC #xFF #xFF #xFF #xC8 #x83 #xF8 #xFD #x76 #x0E #x45 #x85 #xC0 #x0F
+    #x84 #x93 #x00 #x00 #x00 #xE9 #x81 #x00 #x00 #x00 #xB9 #x08 #x00 #x00 #x00 #x44
+    #x89 #xC2 #x44 #x89 #xCE #x44 #x89 #xD7 #xE8 #x12 #xFC #xFF #xFF #xC1 #xE8 #x10
+    #x3D #x03 #x0C #x00 #x00 #x74 #x07 #x3D #x80 #x02 #x00 #x00 #x75 #x35 #xB9 #x04
+    #x00 #x00 #x00 #x44 #x89 #xC2 #x44 #x89 #xCE #x44 #x89 #xD7 #xE8 #xEE #xFB #xFF
+    #xFF #x41 #x89 #xC3 #xA8 #x04 #x74 #x1B #x44 #x89 #xC2 #x44 #x89 #xCE #x44 #x89
+    #xD7 #xE8 #xD9 #xFB #xFF #xFF #x44 #x89 #xD8 #x89 #xEA #x25 #xFB #xFF #x00 #x00
+    #xEF #xFF #xC3 #x45 #x85 #xC0 #x75 #x23 #x31 #xD2 #xB9 #x0C #x00 #x00 #x00 #x44
+    #x89 #xCE #x44 #x89 #xD7 #xE8 #xB5 #xFB #xFF #xFF #x0F #xBA #xE0 #x17 #x73 #x18
+    #x41 #xB8 #x01 #x00 #x00 #x00 #xE9 #x5A #xFF #xFF #xFF #x41 #xFF #xC0 #x41 #x83
+    #xF8 #x08 #x0F #x85 #x4D #xFF #xFF #xFF #x41 #xFF #xC1 #x41 #x83 #xF9 #x20 #x0F
+    #x85 #x3D #xFF #xFF #xFF #x41 #xFF #xC2 #x41 #x81 #xFA #x00 #x01 #x00 #x00 #x0F
+    #x85 #x2A #xFF #xFF #xFF #x31 #xC0 #x89 #x1C #x25 #x1C #xD2 #x01 #x00 #x89 #x04
+    #x25 #x18 #xD2 #x01 #x00 #x0F #x31 #x48 #xC1 #xE2 #x20 #x89 #xC0 #x48 #x89 #xD1
+    #x48 #x09 #xC1 #x0F #x31 #x48 #xC1 #xE2 #x20 #x89 #xC0 #x48 #x09 #xC2 #x48 #x29
+    #xCA #x48 #x81 #xFA #xFF #x2C #x31 #x01 #x76 #xE9 #xE8 #xD6 #xFC #xFF #xFF #x85
+    #xC0 #x0F #x84 #x8E #x00 #x00 #x00 #x48 #x8D #x6C #x24 #x30 #xBA #x01 #x00 #x00
+    #x00 #xBE #x08 #x00 #x00 #x00 #x48 #x89 #xEF #xE8 #xFA #xFC #xFF #xFF #xBA #x20
+    #xD2 #x01 #x00 #x48 #x8D #xBC #x24 #x10 #x2E #xFE #xFF #x89 #x04 #x25 #x18 #xD2
+    #x01 #x00 #x89 #xC3 #x8D #x34 #x40 #x31 #xC0 #x31 #xC9 #x39 #xF0 #x73 #x03 #x8B
+    #x0C #x17 #xFF #xC0 #x89 #x0A #x48 #x83 #xC2 #x04 #x83 #xF8 #x18 #x75 #xEA #x85
+    #xDB #x74 #x42 #x48 #x8D #x7C #x24 #x08 #xE8 #xE9 #xFD #xFF #xFF #x48 #x8D #x35
+    #x56 #x09 #x00 #x00 #xE8 #xE0 #xFB #xFF #xFF #xBA #x08 #x00 #x00 #x00 #x89 #xDE
+    #xE8 #x02 #xFC #xFF #xFF #x48 #x8D #x35 #x47 #x09 #x00 #x00 #xE8 #xC8 #xFB #xFF
+    #xFF #xB8 #x08 #x00 #x00 #x00 #x48 #x89 #xEE #x39 #xC3 #x0F #x46 #xC3 #x89 #xC2
+    #xE8 #x21 #xFD #xFF #xFF #x48 #x81 #xC4 #x90 #x00 #x00 #x00 #x5B #x5D #xC3 #x41
+    #x57 #x41 #x56 #x41 #x55 #x41 #x54 #x55 #x53 #x48 #x89 #xFB #x48 #x81 #xEC #x10
+    #x01 #x00 #x00 #x48 #x8D #x44 #x24 #x28 #x48 #x89 #xC7 #x48 #x89 #x04 #x24 #xE8
+    #x82 #xFD #xFF #xFF #x48 #x8B #x74 #x24 #x28 #x48 #x85 #xF6 #x74 #x3A #x8B #x7C
+    #x24 #x30 #x44 #x8B #x54 #x24 #x38 #xB9 #x1C #x00 #x00 #x00 #x44 #x8B #x4C #x24
+    #x34 #x48 #x6B #xD7 #x1C #x44 #x39 #xD1 #x73 #x1E #x4C #x8D #x04 #x96 #x31 #xC0
+    #x44 #x39 #xC8 #x73 #x0C #x45 #x31 #xDB #x45 #x89 #x1C #x80 #x48 #xFF #xC0 #xEB
+    #xEF #xFF #xC1 #x48 #x01 #xFA #xEB #xDD #x41 #x0F #x20 #xD7 #x41 #x0F #x20 #xDE
+    #x41 #x0F #x20 #xC5 #x0F #x20 #xE0 #x48 #x8B #x3C #x24 #x48 #x8D #x35 #xE3 #x08
+    #x00 #x00 #x48 #x89 #x44 #x24 #x08 #xC7 #x44 #x24 #x4C #x00 #xFF #xFF #x00 #xE8
+    #x15 #xFB #xFF #xFF #x4C #x8B #x63 #x78 #x48 #x8B #x3C #x24 #xB9 #x10 #x00 #x00
+    #x00 #x48 #x8D #x35 #x09 #x09 #x00 #x00 #xC7 #x44 #x24 #x4C #xFF #xFF #xFF #x00
+    #x4C #x89 #xE2 #xE8 #x54 #xFB #xFF #xFF #x48 #x8B #x53 #x70 #x48 #x8B #x3C #x24
+    #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35 #xEA #x08 #x00 #x00 #xE8 #x3B #xFB #xFF
+    #xFF #x48 #x8B #x93 #x80 #x00 #x00 #x00 #x48 #x8B #x3C #x24 #xB9 #x04 #x00 #x00
+    #x00 #x48 #x8D #x35 #xD5 #x08 #x00 #x00 #xE8 #x1F #xFB #xFF #xFF #x48 #x8B #x93
+    #x88 #x00 #x00 #x00 #x48 #x8B #x3C #x24 #xB9 #x08 #x00 #x00 #x00 #x48 #x8D #x35
+    #xBD #x08 #x00 #x00 #xE8 #x03 #xFB #xFF #xFF #x48 #x8B #xAB #x90 #x00 #x00 #x00
+    #x48 #x8B #x3C #x24 #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35 #xA9 #x08 #x00 #x00
+    #x48 #x89 #xEA #xE8 #xE4 #xFA #xFF #xFF #x48 #x8B #x93 #x98 #x00 #x00 #x00 #x48
+    #x8B #x3C #x24 #xB9 #x04 #x00 #x00 #x00 #x48 #x8D #x35 #x8F #x08 #x00 #x00 #xE8
+    #xC8 #xFA #xFF #xFF #x48 #x8B #x3C #x24 #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35
+    #x7E #x08 #x00 #x00 #xE8 #x69 #xF9 #xFF #xFF #x48 #x8B #x3C #x24 #x4C #x89 #xFA
+    #xE8 #xA7 #xFA #xFF #xFF #x48 #x8B #x3C #x24 #x4C #x89 #xF2 #xB9 #x08 #x00 #x00
+    #x00 #x48 #x8D #x35 #x5F #x08 #x00 #x00 #xE8 #x8F #xFA #xFF #xFF #x48 #x8B #x3C
+    #x24 #x4C #x89 #xEA #xB9 #x08 #x00 #x00 #x00 #x48 #x8D #x35 #x4C #x08 #x00 #x00
+    #xE8 #x77 #xFA #xFF #xFF #x48 #x8B #x54 #x24 #x08 #x48 #x8B #x3C #x24 #xB9 #x08
+    #x00 #x00 #x00 #x48 #x8D #x35 #x37 #x08 #x00 #x00 #xE8 #x5D #xFA #xFF #xFF #x48
+    #x8B #x3C #x24 #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35 #x27 #x08 #x00 #x00 #xE8
+    #xFE #xF8 #xFF #xFF #x48 #x8B #x53 #x10 #x48 #x8B #x3C #x24 #xE8 #x3B #xFA #xFF
+    #xFF #x48 #x8B #x53 #x08 #x48 #x8B #x3C #x24 #xB9 #x10 #x00 #x00 #x00 #x48 #x8D
+    #x35 #x06 #x08 #x00 #x00 #xE8 #x22 #xFA #xFF #xFF #x48 #x8B #x53 #x20 #x48 #x8B
+    #x3C #x24 #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35 #xF2 #x07 #x00 #x00 #xE8 #x09
+    #xFA #xFF #xFF #x48 #x8B #x53 #x28 #x48 #x8B #x3C #x24 #xB9 #x10 #x00 #x00 #x00
+    #x48 #x8D #x35 #xDE #x07 #x00 #x00 #xE8 #xF0 #xF9 #xFF #xFF #x48 #x8B #x3C #x24
+    #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35 #xCE #x07 #x00 #x00 #xE8 #x91 #xF8 #xFF
+    #xFF #x48 #x8B #x53 #x18 #x48 #x8B #x3C #x24 #xE8 #xCE #xF9 #xFF #xFF #x48 #x8B
+    #x53 #x30 #x48 #x8B #x3C #x24 #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35 #xAD #x07
+    #x00 #x00 #xE8 #xB5 #xF9 #xFF #xFF #x48 #x8B #x53 #x38 #x48 #x8B #x3C #x24 #xB9
+    #x10 #x00 #x00 #x00 #x48 #x8D #x35 #x99 #x07 #x00 #x00 #xE8 #x9C #xF9 #xFF #xFF
+    #x48 #x8B #x53 #x40 #x48 #x8B #x3C #x24 #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35
+    #x85 #x07 #x00 #x00 #xE8 #x83 #xF9 #xFF #xFF #x48 #x8B #x3C #x24 #xB9 #x10 #x00
+    #x00 #x00 #x48 #x8D #x35 #x75 #x07 #x00 #x00 #xE8 #x24 #xF8 #xFF #xFF #x48 #x8B
+    #x53 #x48 #x48 #x8B #x3C #x24 #xE8 #x61 #xF9 #xFF #xFF #x48 #x8B #x53 #x50 #x48
+    #x8B #x3C #x24 #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35 #x54 #x07 #x00 #x00 #xE8
+    #x48 #xF9 #xFF #xFF #x48 #x8B #x53 #x58 #x48 #x8B #x3C #x24 #xB9 #x10 #x00 #x00
+    #x00 #x48 #x8D #x35 #x40 #x07 #x00 #x00 #xE8 #x2F #xF9 #xFF #xFF #x48 #x8B #x53
+    #x60 #x48 #x8B #x3C #x24 #xB9 #x10 #x00 #x00 #x00 #x48 #x8D #x35 #x2C #x07 #x00
+    #x00 #xE8 #x16 #xF9 #xFF #xFF #x48 #x8B #x3C #x24 #x48 #x8D #x35 #x21 #x07 #x00
+    #x00 #xE8 #xBC #xF7 #xFF #xFF #x48 #x8B #x3C #x24 #xE8 #x9A #xF8 #xFF #xFF #x49
+    #x8D #x94 #x24 #x00 #xF0 #xFF #xFF #xB9 #xFF #xDF #xFF #xFF #x48 #x39 #xD1 #x72
+    #x4B #x4D #x8D #x6C #x24 #xE0 #x49 #x8D #x5C #x24 #x20 #x4D #x89 #xEC #x44 #x89
+    #xE0 #x44 #x29 #xE8 #x83 #xF8 #x20 #x75 #x09 #x48 #x8B #x3C #x24 #xE8 #x80 #xF7
+    #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x20 #x00 #x00 #x00 #x49 #xFF #xC4 #xE8 #x83
+    #xF7 #xFF #xFF #x41 #x0F #xB6 #x74 #x24 #xFF #x48 #x8B #x3C #x24 #xBA #x02 #x00
+    #x00 #x00 #xE8 #x70 #xF8 #xFF #xFF #x49 #x39 #xDC #x75 #xC2 #x48 #x8B #x3C #x24
+    #x48 #x8D #x35 #xBE #x06 #x00 #x00 #xE8 #x46 #xF7 #xFF #xFF #x48 #x8B #x3C #x24
+    #xE8 #x24 #xF8 #xFF #xFF #x48 #x8D #x85 #x00 #xF0 #xFF #xFF #xBA #xFF #xDF #xFF
+    #xFF #x48 #x39 #xC2 #x72 #x49 #x31 #xDB #x41 #xBC #x06 #x00 #x00 #x00 #x48 #x8B
+    #x3C #x24 #xBE #x20 #x00 #x00 #x00 #xFF #xC3 #x48 #x83 #xC5 #x08 #xE8 #x24 #xF7
+    #xFF #xFF #x48 #x8B #x75 #xF8 #x48 #x8B #x3C #x24 #xBA #x10 #x00 #x00 #x00 #xE8
+    #x13 #xF8 #xFF #xFF #x83 #xFB #x18 #x74 #x16 #x89 #xD8 #x31 #xD2 #x41 #xF7 #xF4
+    #x85 #xD2 #x75 #xCA #x48 #x8B #x3C #x24 #xE8 #xE5 #xF6 #xFF #xFF #xEB #xBF #x48
+    #x8B #x3C #x24 #x48 #x8D #x35 #x53 #x06 #x00 #x00 #xE8 #xD3 #xF6 #xFF #xFF #x48
+    #x8B #x3C #x24 #xE8 #xB1 #xF7 #xFF #xFF #x8B #x34 #x25 #x1C #xD2 #x01 #x00 #x48
+    #x8B #x3C #x24 #xBA #x02 #x00 #x00 #x00 #xE8 #xCA #xF7 #xFF #xFF #x48 #x8B #x3C
+    #x24 #x48 #x8D #x35 #x2D #x06 #x00 #x00 #xE8 #x8C #xF7 #xFF #xFF #x48 #x8B #x3C
+    #x24 #xBA #x08 #x00 #x00 #x00 #x8B #x34 #x25 #x18 #xD2 #x01 #x00 #xE8 #xA5 #xF7
+    #xFF #xFF #x48 #x8B #x3C #x24 #xE8 #x87 #xF6 #xFF #xFF #x8B #x04 #x25 #x18 #xD2
+    #x01 #x00 #x85 #xC0 #x74 #x44 #xB8 #x20 #xD2 #x01 #x00 #x48 #x8D #x94 #x24 #x30
+    #x2E #xFE #xFF #x8B #x08 #x89 #x0C #x02 #x48 #x83 #xC0 #x04 #x48 #x3D #x80 #xD2
+    #x01 #x00 #x75 #xEF #x8B #x04 #x25 #x18 #xD2 #x01 #x00 #xBA #x08 #x00 #x00 #x00
+    #x83 #xF8 #x07 #x77 #x07 #x8B #x14 #x25 #x18 #xD2 #x01 #x00 #x48 #x8B #x3C #x24
+    #x48 #x8D #x74 #x24 #x50 #xE8 #x8C #xF8 #xFF #xFF #xE8 #xA6 #xF7 #xFF #xFF #x85
+    #xC0 #x74 #x59 #x48 #x8D #x6C #x24 #x50 #x31 #xD2 #xBE #x10 #x00 #x00 #x00 #x48
+    #x89 #xEF #xE8 #xD1 #xF7 #xFF #xFF #x48 #x8B #x3C #x24 #x48 #x8D #x35 #xA5 #x05
+    #x00 #x00 #x89 #xC3 #xE8 #xF0 #xF6 #xFF #xFF #x48 #x8B #x3C #x24 #x89 #xDE #xBA
+    #x08 #x00 #x00 #x00 #xE8 #x0E #xF7 #xFF #xFF #x48 #x8B #x3C #x24 #x48 #x89 #xEE
+    #xE8 #xED #xF5 #xFF #xFF #xB8 #x10 #x00 #x00 #x00 #x48 #x8B #x3C #x24 #x39 #xC3
+    #x0F #x46 #xC3 #x89 #xC2 #xE8 #x2C #xF8 #xFF #xFF #xEB #x10 #x48 #x8B #x3C #x24
+    #x48 #x8D #x35 #x6C #x05 #x00 #x00 #xE8 #xAD #xF6 #xFF #xFF #x48 #x8B #x3C #x24
+    #x48 #x8D #x35 #x79 #x05 #x00 #x00 #x31 #xDB #xBD #x00 #xF0 #x06 #x00 #xE8 #x96
+    #xF6 #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x20 #x00 #x00 #x00 #xFF #xC3 #x48 #x83
+    #xC5 #x08 #xE8 #xAF #xF5 #xFF #xFF #x48 #x8B #x75 #xF8 #x48 #x8B #x3C #x24 #xBA
+    #x0A #x00 #x00 #x00 #xE8 #x9E #xF6 #xFF #xFF #x83 #xFB #x0B #x74 #x10 #x83 #xFB
+    #x06 #x75 #xD0 #x48 #x8B #x3C #x24 #xE8 #x76 #xF5 #xFF #xFF #xEB #xC5 #x48 #x8B
+    #x3C #x24 #xB9 #x04 #x00 #x00 #x00 #x48 #x8D #x35 #x2E #x05 #x00 #x00 #xE8 #x5F
+    #xF5 #xFF #xFF #x8B #x14 #x25 #xC0 #xB0 #x01 #x00 #x48 #x8B #x3C #x24 #xE8 #x99
+    #xF6 #xFF #xFF #x48 #x8B #x3C #x24 #x48 #x8B #x14 #x25 #x18 #x00 #x07 #x00 #xB9
+    #x10 #x00 #x00 #x00 #x48 #x8D #x35 #x0C #x05 #x00 #x00 #xE8 #x7C #xF6 #xFF #xFF
+    #x48 #x8B #x3C #x24 #x48 #x8B #x04 #x25 #x00 #x00 #x07 #x00 #xB9 #x08 #x00 #x00
+    #x00 #x4C #x8B #x34 #x25 #x08 #x00 #x07 #x00 #x48 #x8D #x35 #xEF #x04 #x00 #x00
+    #x48 #x89 #xC2 #x48 #x89 #x44 #x24 #x08 #xE8 #x4F #xF6 #xFF #xFF #x48 #x8B #x3C
+    #x24 #x4C #x89 #xF2 #xB9 #x04 #x00 #x00 #x00 #x48 #x8D #x35 #xD4 #x04 #x00 #x00
+    #xE8 #x37 #xF6 #xFF #xFF #x48 #x8B #x3C #x24 #xE8 #xE4 #xF4 #xFF #xFF #x49 #x8D
+    #x46 #xD8 #x48 #x3D #xD7 #x00 #x00 #x00 #x0F #x87 #x2B #x01 #x00 #x00 #x48 #x81
+    #x7C #x24 #x08 #xFF #xFF #x00 #x00 #x0F #x87 #x1C #x01 #x00 #x00 #x31 #xC0 #xBE
+    #x63 #x00 #x00 #x00 #x31 #xED #x45 #x31 #xE4 #x31 #xDB #x4A #x8D #x0C #x30 #x48
+    #x89 #x4C #x24 #x18 #x48 #x39 #x4C #x24 #x08 #x72 #x23 #x44 #x8B #xA8 #x20 #x00
+    #x07 #x00 #x4C #x8B #xB8 #x28 #x00 #x07 #x00 #x48 #x8B #x80 #x38 #x00 #x07 #x00
+    #x48 #xC1 #xE0 #x0C #x4C #x01 #xF8 #x48 #x89 #x44 #x24 #x10 #xEB #x10 #x31 #xC0
+    #x41 #xBD #x62 #x00 #x00 #x00 #x45 #x31 #xFF #x48 #x89 #x44 #x24 #x10 #x44 #x39
+    #xEE #x75 #x1D #x4C #x39 #xFD #x75 #x18 #x41 #x89 #xF5 #x4D #x89 #xE7 #x48 #x8B
+    #x44 #x24 #x18 #x48 #x8B #x6C #x24 #x10 #x44 #x89 #xEE #x4D #x89 #xFC #xEB #x9B
+    #x83 #xFE #x61 #x0F #x87 #x8D #x00 #x00 #x00 #x83 #xFE #x07 #x75 #x0E #x48 #x89
+    #xE8 #x4C #x29 #xE0 #x48 #x3D #xFF #xFF #xFF #x00 #x76 #x7A #x85 #xDB #x74 #x18
+    #xBF #x05 #x00 #x00 #x00 #x89 #xD8 #x31 #xD2 #xF7 #xF7 #x85 #xD2 #x75 #x09 #x48
+    #x8B #x3C #x24 #xE8 #x1A #xF4 #xFF #xFF #x48 #x8B #x3C #x24 #xBA #x01 #x00 #x00
+    #x00 #xFF #xC3 #xE8 #x1F #xF5 #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x3A #x00 #x00
+    #x00 #xE8 #x10 #xF4 #xFF #xFF #x48 #x8B #x3C #x24 #xBA #x09 #x00 #x00 #x00 #x4C
+    #x89 #xE6 #xE8 #x00 #xF5 #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x2D #x00 #x00 #x00
+    #xE8 #xF1 #xF3 #xFF #xFF #x48 #x8B #x3C #x24 #xBA #x09 #x00 #x00 #x00 #x48 #x89
+    #xEE #xE8 #xE1 #xF4 #xFF #xFF #x48 #x8B #x3C #x24 #x48 #x8D #x35 #x00 #x03 #x00
+    #x00 #xE8 #xA3 #xF4 #xFF #xFF #x41 #x83 #xFD #x62 #x0F #x85 #x4E #xFF #xFF #xFF
+    #x48 #x8B #x3C #x24 #xE8 #xA9 #xF3 #xFF #xFF #x45 #x31 #xED #x45 #x31 #xF6 #x44
+    #x89 #x6C #x24 #x10 #x45 #x31 #xE4 #x44 #x89 #x64 #x24 #x08 #x31 #xED #x8B #x74
+    #x24 #x08 #x8B #x7C #x24 #x10 #x31 #xC9 #x89 #xEA #x89 #x6C #x24 #x18 #xE8 #x5C
+    #xF3 #xFF #xFF #x89 #xC3 #x8D #x40 #xFF #x83 #xF8 #xFD #x76 #x0E #x48 #x85 #xED
+    #x0F #x84 #x6B #x01 #x00 #x00 #xE9 #x59 #x01 #x00 #x00 #x8B #x54 #x24 #x18 #x8B
+    #x74 #x24 #x08 #xB9 #x08 #x00 #x00 #x00 #x8B #x7C #x24 #x10 #xE8 #x2E #xF3 #xFF
+    #xFF #xC1 #xE8 #x10 #x41 #x89 #xC7 #x45 #x85 #xF6 #x74 #x19 #xB9 #x05 #x00 #x00
+    #x00 #x44 #x89 #xF0 #x31 #xD2 #xF7 #xF1 #x85 #xD2 #x75 #x09 #x48 #x8B #x3C #x24
+    #xE8 #x2D #xF3 #xFF #xFF #x48 #x8B #x3C #x24 #xBA #x02 #x00 #x00 #x00 #x4C #x89
+    #xEE #x41 #xFF #xC6 #xE8 #x2E #xF4 #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x2E #x00
+    #x00 #x00 #xE8 #x1F #xF3 #xFF #xFF #x48 #x8B #x3C #x24 #xBA #x02 #x00 #x00 #x00
+    #x4C #x89 #xE6 #xE8 #x0F #xF4 #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x2E #x00 #x00
+    #x00 #xE8 #x00 #xF3 #xFF #xFF #x48 #x8B #x3C #x24 #xBA #x01 #x00 #x00 #x00 #x48
+    #x89 #xEE #xE8 #xF0 #xF3 #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x20 #x00 #x00 #x00
+    #xE8 #xE1 #xF2 #xFF #xFF #x48 #x8B #x3C #x24 #x0F #xB7 #xF3 #xBA #x04 #x00 #x00
+    #x00 #xC1 #xEB #x10 #xE8 #xCE #xF3 #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x3A #x00
+    #x00 #x00 #xE8 #xBF #xF2 #xFF #xFF #x48 #x8B #x3C #x24 #xBA #x04 #x00 #x00 #x00
+    #x89 #xDE #xE8 #xB0 #xF3 #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x20 #x00 #x00 #x00
+    #xE8 #xA1 #xF2 #xFF #xFF #x48 #x8B #x3C #x24 #xBA #x04 #x00 #x00 #x00 #x44 #x89
+    #xFE #xE8 #x91 #xF3 #xFF #xFF #x48 #x8B #x3C #x24 #xBE #x20 #x00 #x00 #x00 #xE8
+    #x82 #xF2 #xFF #xFF #x8B #x54 #x24 #x18 #x8B #x74 #x24 #x08 #xB9 #x04 #x00 #x00
+    #x00 #x8B #x7C #x24 #x10 #xE8 #x35 #xF2 #xFF #xFF #x48 #x8B #x3C #x24 #xBA #x04
+    #x00 #x00 #x00 #x0F #xB7 #xF0 #xE8 #x5C #xF3 #xFF #xFF #x48 #x8B #x3C #x24 #x48
+    #x8D #x35 #x7B #x01 #x00 #x00 #xE8 #x1E #xF3 #xFF #xFF #x48 #x85 #xED #x75 #x24
+    #x8B #x74 #x24 #x08 #x8B #x7C #x24 #x10 #x31 #xD2 #xB9 #x0C #x00 #x00 #x00 #xE8
+    #xFB #xF1 #xFF #xFF #x0F #xBA #xE0 #x17 #x73 #x17 #xBD #x01 #x00 #x00 #x00 #xE9
+    #x7A #xFE #xFF #xFF #x48 #xFF #xC5 #x48 #x83 #xFD #x08 #x0F #x85 #x6D #xFE #xFF
+    #xFF #x49 #xFF #xC4 #x49 #x83 #xFC #x20 #x0F #x85 #x59 #xFE #xFF #xFF #x49 #xFF
+    #xC5 #x49 #x81 #xFD #x00 #x01 #x00 #x00 #x0F #x85 #x41 #xFE #xFF #xFF #x48 #x8B
+    #x3C #x24 #x48 #x8D #x35 #xC1 #x01 #x00 #x00 #xE8 #xD4 #xF1 #xFF #xFF #x48 #x8B
+    #x3C #x24 #xE8 #xB2 #xF2 #xFF #xFF #x48 #x81 #xC4 #x10 #x01 #x00 #x00 #x5B #x5D
+    #x41 #x5C #x41 #x5D #x41 #x5E #x41 #x5F #xC3 #x30 #x31 #x32 #x33 #x34 #x35 #x36
+    #x37 #x38 #x39 #x61 #x62 #x63 #x64 #x65 #x66 #x00 #x6B #x65 #x72 #x6E #x65 #x6C
+    #x3A #x20 #x00 #x20 #x77 #x6F #x72 #x64 #x73 #x20 #x77 #x72 #x69 #x74 #x74 #x65
+    #x6E #x20 #x6F #x76 #x65 #x72 #x20 #x61 #x66 #x74 #x65 #x72 #x20 #x74 #x68 #x65
+    #x20 #x63 #x6F #x70 #x79 #x20 #x28 #x61 #x74 #x3A #x66 #x6F #x75 #x6E #x64 #x2F
+    #x77 #x61 #x6E #x74 #x65 #x64 #x29 #x2C #x20 #x70 #x75 #x74 #x20 #x72 #x69 #x67
+    #x68 #x74 #x3A #x0A #x00 #x4D #x4F #x44 #x55 #x53 #x3A #x20 #x61 #x20 #x66 #x61
+    #x75 #x6C #x74 #x20 #x77 #x69 #x74 #x68 #x20 #x6E #x6F #x20 #x68 #x61 #x6E #x64
+    #x6C #x65 #x72 #x20 #x28 #x65 #x72 #x72 #x6F #x72 #x20 #x69 #x73 #x20 #x73 #x74
+    #x61 #x6C #x65 #x20 #x66 #x6F #x72 #x20 #x61 #x6E #x20 #x69 #x6C #x6C #x65 #x67
+    #x61 #x6C #x20 #x69 #x6E #x73 #x74 #x72 #x75 #x63 #x74 #x69 #x6F #x6E #x29 #x0A
+    #x00 #x72 #x69 #x70 #x20 #x00 #x65 #x72 #x72 #x6F #x72 #x20 #x00 #x63 #x73 #x20
+    #x00 #x72 #x66 #x6C #x61 #x67 #x73 #x20 #x00 #x72 #x73 #x70 #x20 #x00 #x73 #x73
+    #x20 #x00 #x63 #x72 #x32 #x20 #x00 #x63 #x72 #x33 #x20 #x00 #x63 #x72 #x30 #x20
+    #x00 #x63 #x72 #x34 #x20 #x00 #x72 #x62 #x78 #x20 #x00 #x72 #x64 #x78 #x20 #x00
+    #x72 #x73 #x69 #x20 #x00 #x72 #x64 #x69 #x20 #x00 #x72 #x62 #x70 #x20 #x00 #x72
+    #x38 #x20 #x20 #x00 #x72 #x39 #x20 #x20 #x00 #x72 #x31 #x30 #x20 #x00 #x72 #x31
+    #x31 #x20 #x00 #x72 #x31 #x32 #x20 #x00 #x72 #x31 #x33 #x20 #x00 #x72 #x31 #x34
+    #x20 #x00 #x63 #x6F #x64 #x65 #x20 #x66 #x72 #x6F #x6D #x20 #x72 #x69 #x70 #x2D
+    #x33 #x32 #x3A #x0A #x00 #x73 #x74 #x61 #x63 #x6B #x3A #x0A #x00 #x71 #x75 #x69
+    #x65 #x74 #x65 #x64 #x00 #x20 #x64 #x61 #x6D #x61 #x67 #x65 #x20 #x61 #x74 #x20
+    #x65 #x6E #x74 #x72 #x79 #x20 #x00 #x64 #x61 #x6D #x61 #x67 #x65 #x20 #x6E #x6F
+    #x77 #x20 #x00 #x6E #x6F #x20 #x6B #x65 #x72 #x6E #x65 #x6C #x20 #x73 #x6F #x75
+    #x72 #x63 #x65 #x20 #x74 #x6F #x20 #x63 #x6F #x6D #x70 #x61 #x72 #x65 #x0A #x00
+    #x68 #x65 #x61 #x70 #x20 #x62 #x6C #x6F #x63 #x6B #x3A #x00 #x65 #x62 #x73 #x20
+    #x74 #x72 #x69 #x65 #x73 #x20 #x00 #x73 #x74 #x61 #x74 #x75 #x73 #x20 #x00 #x6D
+    #x61 #x70 #x20 #x00 #x64 #x65 #x73 #x63 #x20 #x00 #x74 #x68 #x61 #x74 #x20 #x69
+    #x73 #x20 #x61 #x6C #x6C #x3B #x20 #x70 #x6F #x77 #x65 #x72 #x20 #x6F #x66 #x66
+    #x20 #x77 #x69 #x74 #x68 #x20 #x74 #x68 #x65 #x20 #x62 #x75 #x74 #x74 #x6F #x6E
+    #x0A #x00 #x66 #x2E #x0F #x1F #x84 #x00 #x00 #x00 #x00 #x00 #x66 #x2E #x0F #x1F
+    #x84 #x00 #x00 #x00 #x00 #x00 #x66 #x2E #x0F #x1F #x84 #x00 #x00 #x00 #x00 #x00
+    #x00 #x00 #x00 #x00 #x00 #x00 #x00 #x00 #x18 #x3C #x3C #x18 #x18 #x00 #x18 #x00
+    #x6C #x6C #x6C #x00 #x00 #x00 #x00 #x00 #x6C #x6C #xFE #x6C #xFE #x6C #x6C #x00
+    #x18 #x3E #x60 #x3C #x06 #x7C #x18 #x00 #x00 #xC6 #xCC #x18 #x30 #x66 #xC6 #x00
+    #x38 #x6C #x38 #x76 #xDC #xCC #x76 #x00 #x18 #x18 #x30 #x00 #x00 #x00 #x00 #x00
+    #x0C #x18 #x30 #x30 #x30 #x18 #x0C #x00 #x30 #x18 #x0C #x0C #x0C #x18 #x30 #x00
+    #x00 #x66 #x3C #xFF #x3C #x66 #x00 #x00 #x00 #x18 #x18 #x7E #x18 #x18 #x00 #x00
+    #x00 #x00 #x00 #x00 #x00 #x18 #x18 #x30 #x00 #x00 #x00 #x7E #x00 #x00 #x00 #x00
+    #x00 #x00 #x00 #x00 #x00 #x18 #x18 #x00 #x06 #x0C #x18 #x30 #x60 #xC0 #x80 #x00
+    #x3C #x66 #x6E #x76 #x66 #x66 #x3C #x00 #x18 #x38 #x18 #x18 #x18 #x18 #x7E #x00
+    #x3C #x66 #x06 #x1C #x30 #x60 #x7E #x00 #x3C #x66 #x06 #x1C #x06 #x66 #x3C #x00
+    #x0C #x1C #x3C #x6C #xFE #x0C #x0C #x00 #x7E #x60 #x7C #x06 #x06 #x66 #x3C #x00
+    #x1C #x30 #x60 #x7C #x66 #x66 #x3C #x00 #x7E #x06 #x0C #x18 #x30 #x30 #x30 #x00
+    #x3C #x66 #x66 #x3C #x66 #x66 #x3C #x00 #x3C #x66 #x66 #x3E #x06 #x0C #x38 #x00
+    #x00 #x00 #x18 #x00 #x00 #x18 #x00 #x00 #x00 #x00 #x18 #x00 #x00 #x18 #x18 #x30
+    #x0C #x18 #x30 #x60 #x30 #x18 #x0C #x00 #x00 #x00 #x7E #x00 #x7E #x00 #x00 #x00
+    #x30 #x18 #x0C #x06 #x0C #x18 #x30 #x00 #x3C #x66 #x06 #x0C #x18 #x00 #x18 #x00
+    #x3C #x66 #x6E #x6A #x6E #x60 #x3C #x00 #x18 #x3C #x66 #x66 #x7E #x66 #x66 #x00
+    #x7C #x66 #x66 #x7C #x66 #x66 #x7C #x00 #x3C #x66 #x60 #x60 #x60 #x66 #x3C #x00
+    #x78 #x6C #x66 #x66 #x66 #x6C #x78 #x00 #x7E #x60 #x60 #x78 #x60 #x60 #x7E #x00
+    #x7E #x60 #x60 #x78 #x60 #x60 #x60 #x00 #x3C #x66 #x60 #x6E #x66 #x66 #x3E #x00
+    #x66 #x66 #x66 #x7E #x66 #x66 #x66 #x00 #x7E #x18 #x18 #x18 #x18 #x18 #x7E #x00
+    #x06 #x06 #x06 #x06 #x06 #x66 #x3C #x00 #x66 #x6C #x78 #x70 #x78 #x6C #x66 #x00
+    #x60 #x60 #x60 #x60 #x60 #x60 #x7E #x00 #xC6 #xEE #xFE #xD6 #xC6 #xC6 #xC6 #x00
+    #xC6 #xE6 #xF6 #xDE #xCE #xC6 #xC6 #x00 #x3C #x66 #x66 #x66 #x66 #x66 #x3C #x00
+    #x7C #x66 #x66 #x7C #x60 #x60 #x60 #x00 #x3C #x66 #x66 #x66 #x6A #x6C #x36 #x00
+    #x7C #x66 #x66 #x7C #x6C #x66 #x66 #x00 #x3C #x66 #x60 #x3C #x06 #x66 #x3C #x00
+    #x7E #x18 #x18 #x18 #x18 #x18 #x18 #x00 #x66 #x66 #x66 #x66 #x66 #x66 #x3C #x00
+    #x66 #x66 #x66 #x66 #x66 #x3C #x18 #x00 #xC6 #xC6 #xC6 #xD6 #xFE #xEE #xC6 #x00
+    #x66 #x66 #x3C #x18 #x3C #x66 #x66 #x00 #x66 #x66 #x66 #x3C #x18 #x18 #x18 #x00
+    #x7E #x06 #x0C #x18 #x30 #x60 #x7E #x00 #x3C #x30 #x30 #x30 #x30 #x30 #x3C #x00
+    #xC0 #x60 #x30 #x18 #x0C #x06 #x02 #x00 #x3C #x0C #x0C #x0C #x0C #x0C #x3C #x00
+    #x10 #x38 #x6C #xC6 #x00 #x00 #x00 #x00 #x00 #x00 #x00 #x00 #x00 #x00 #x00 #xFE
+    #x30 #x18 #x0C #x00 #x00 #x00 #x00 #x00 #x00 #x00 #x3C #x06 #x3E #x66 #x3E #x00
+    #x60 #x60 #x7C #x66 #x66 #x66 #x7C #x00 #x00 #x00 #x3C #x66 #x60 #x66 #x3C #x00
+    #x06 #x06 #x3E #x66 #x66 #x66 #x3E #x00 #x00 #x00 #x3C #x66 #x7E #x60 #x3C #x00
+    #x1C #x30 #x7C #x30 #x30 #x30 #x30 #x00 #x00 #x00 #x3E #x66 #x66 #x3E #x06 #x3C
+    #x60 #x60 #x7C #x66 #x66 #x66 #x66 #x00 #x18 #x00 #x38 #x18 #x18 #x18 #x3C #x00
+    #x06 #x00 #x0E #x06 #x06 #x66 #x66 #x3C #x60 #x60 #x66 #x6C #x78 #x6C #x66 #x00
+    #x38 #x18 #x18 #x18 #x18 #x18 #x3C #x00 #x00 #x00 #xCC #xFE #xD6 #xC6 #xC6 #x00
+    #x00 #x00 #x7C #x66 #x66 #x66 #x66 #x00 #x00 #x00 #x3C #x66 #x66 #x66 #x3C #x00
+    #x00 #x00 #x7C #x66 #x66 #x7C #x60 #x60 #x00 #x00 #x3E #x66 #x66 #x3E #x06 #x06
+    #x00 #x00 #x7C #x66 #x60 #x60 #x60 #x00 #x00 #x00 #x3E #x60 #x3C #x06 #x7C #x00
+    #x30 #x30 #x7C #x30 #x30 #x30 #x1C #x00 #x00 #x00 #x66 #x66 #x66 #x66 #x3E #x00
+    #x00 #x00 #x66 #x66 #x66 #x3C #x18 #x00 #x00 #x00 #xC6 #xC6 #xD6 #xFE #x6C #x00
+    #x00 #x00 #x66 #x3C #x18 #x3C #x66 #x00 #x00 #x00 #x66 #x66 #x66 #x3E #x06 #x3C
+    #x00 #x00 #x7E #x0C #x18 #x30 #x7E #x00 #x0E #x18 #x18 #x70 #x18 #x18 #x0E #x00
+    #x18 #x18 #x18 #x18 #x18 #x18 #x18 #x00 #x70 #x18 #x18 #x0E #x18 #x18 #x70 #x00
+    #x76 #xDC #x00 #x00 #x00 #x00 #x00 #x00))
+(defun emit-x64-early (buf)
+  (let ((n (length *x64-early-code*)))
+    (mvm-emit-byte buf #xE9) (mvm-emit-u32 buf n)                         ; jmp over it
+    (dotimes (i n) (mvm-emit-byte buf (aref *x64-early-code* i)))
+    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x8D) (mvm-emit-byte buf #x05) ; lea rax, [rip - n - 7]: it
+    (mvm-emit-u32 buf (logand #xFFFFFFFF (- (+ n 7))))
+    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x8D) (mvm-emit-byte buf #x48) (mvm-emit-byte buf 8) ; lea rcx, [rax+8]
+    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x0C) (mvm-emit-byte buf #x25)
+    (mvm-emit-u32 buf (+ +x64-early-words+ #x10))                         ; mov [words+10], rcx: PANIC
+    (mvm-emit-byte buf #xFF) (mvm-emit-byte buf #xD0)))                   ; call rax
+;;; The end of the recovery ISR (its byte 346): mov rax, [rsp-8] (the error code) ; jmp [words+10]
+(defparameter *x64-panic-jump*
+  #(#x48 #x8B #x44 #x24 #xF8 #xFF #x24 #x25 #x10 #xD2 #x01 #x00))
 
 (defun emit-x64-interrupt-setup (buf)
   "Set up PIC remap, PIT timer (~100Hz), and minimal IDT for HLT-based io-delay.
@@ -1332,7 +1657,7 @@
         (setf (aref sg-bytes 346) #xEB (aref sg-bytes 347) #xFE (aref sg-bytes 348) #x90))
       (unless (or (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))
                   (/= (aref sg-bytes 346) #xF4))     ; MODUS_FAULT_SPIN's spin stays a spin
-        (setq sg-bytes (concatenate 'vector (subseq sg-bytes 0 346) *x64-fault-screen-code*))
+        (setq sg-bytes (concatenate 'vector (subseq sg-bytes 0 346) *x64-panic-jump*))
         (assert (<= (+ #x820 (length sg-bytes)) #xA00)))     ; the timer ISR is next
       ;; THE FRAME BASE of the inline pop (byte 90's add r11, imm32: its imm32 is
       ;; bytes 93..96): translate-x64's X64-BARE-HSTACK-BASE, whose rule is decided

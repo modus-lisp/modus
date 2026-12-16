@@ -22,7 +22,7 @@ def st (l : List (Nat × Nat)) : S :=
   { reg := fun r => match l.find? (·.1 == r) with
       | some (_, w) => UInt64.ofNat w
       | none => 0,
-    cc := none, v := none }
+    cc := none, v := none, mem := fun _ => 0 }
 
 def binOp : String → Option (Nat → Nat → Nat → Op)
   | "add" => some .add | "sub" => some .sub | "band" => some .band

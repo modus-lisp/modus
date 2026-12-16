@@ -12,3 +12,4 @@ import Mvmproof.Proofs.Cmp
 import Mvmproof.Proofs.Imm
 import Mvmproof.Proofs.Branch
 import Mvmproof.Proofs.MulDiv
+import Mvmproof.Proofs.Heap

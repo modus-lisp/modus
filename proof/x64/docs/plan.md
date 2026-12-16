@@ -94,6 +94,14 @@ passes; a one-byte change to one template fails it.  ~35 min, nearly all generat
 - per-family theorems, axioms standard;
 - a divergence report: every place spec, interpreter and native disagreed, and what was done.
 
+## Slice 2 (done 2026-12-16): heap reads and type tests
+
+`:car :cdr :obj-ref :aref :load :obj-tag :consp :atom :obj-subtag :array-len`.  Memory in the
+MVM state; `MemRep`, `Readable`, `ImplM` (`Proofs/Heap.lean`); templates with internal jumps
+through `seg_guard2`.  Next slices, by census weight: stores (`:setcar :setcdr :obj-set :aset
+:store`, with the frame-disjointness obligation on the written address), then allocation
+(`:cons`, `:alloc-obj`, `:gc-check`), then calls and frames.
+
 ## Open decisions 
 
 - Undefined vs defined behaviour of arithmetic opcodes on non-fixnum words.

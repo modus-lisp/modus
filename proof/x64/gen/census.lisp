@@ -11,6 +11,8 @@
 ;;;;   cmpvr  OP a b fn        cmp/test: VR against a spilled vreg
 ;;;;   tstal  a imm fn         test-imm through RAX with imm 128..255
 ;;;;   shl64  d s n fn         shl by 64 or more
+;;;;   arefvr d o i fn         aref with the object in VR (the index goes through RAX first)
+;;;;   typvn  OP d s fn        consp/atom writing VN
 (in-package :modus.mvm)
 
 (defvar *census-counts* (make-hash-table))
@@ -48,7 +50,13 @@
              (site "tstal" a imm))))
         ((= op +op-shl+)
          (destructuring-bind (d s n) operands
-           (when (>= n 64) (site "shl64" d s n))))))))
+           (when (>= n 64) (site "shl64" d s n))))
+        ((= op +op-aref+)
+         (destructuring-bind (d o i) operands
+           (when (= o 16) (site "arefvr" d o i))))
+        ((member op (list +op-consp+ +op-atom+))
+         (destructuring-bind (d s) operands
+           (when (= d 19) (site "typvn" (format nil "~2,'0X" op) d s))))))))
 
 (sb-int:encapsulate 'modus.mvm.x64::translate-instruction 'mvmproof-census
   (lambda (f state op operands next)

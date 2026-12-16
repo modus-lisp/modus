@@ -72,6 +72,49 @@ Spec choices made (recorded, not divergences):
 - The x64 CLI build never emits `:adds`/`:subs`/`:bvs`, `:inc`/`:dec`, `:shlv`/`:sarv`, `:ldb`
   or the `-imm` ALU forms (`:add-imm` ... `:xor-imm`, which translate-x64 does not handle).
 
+## Slice 2: heap reads and type tests (2026-12-16)
+
+`:car :cdr :obj-ref :aref :load :obj-tag :consp :atom :obj-subtag :array-len`: 14,400
+templates from modus main 9955f56a (every register pattern; `:obj-ref` index 0, 1, 15, 16,
+255; `:load` widths 0-3), `tmpltest` with 50 seeds.  The census of the x64 CLI build at
+9955f56a: obj-ref 302k sites, load 109k, obj-tag 78k, cdr 28k, car 27k, aref 19k, obj-subtag
+16k, array-len 14k, consp 914.
+
+| # | what | templates | in the build | status |
+|---|------|-----------|--------------|--------|
+| 9 | `:aref` with the object in VR: the scaled index is computed in RAX first, so the object is gone before it is added; `(aref Vd VR Vi)` reads `[8*i + 7]` | 400 of 8,000: exactly `phys o = some 0` | no (0 sites) | fixed on modus branch `x64-aref-vr` (7caab2f6): the address goes through R13 in that case.  **Not on main yet.**  `Emit.lean` and `aref_impl` follow the fix |
+| 10 | `:aref` computes the address in RAX: VR changes unless it is the destination (or the object is VR, the fixed arm) | by design | yes | clobber set `karef d o` |
+| 11 | `:load` with a spilled address or destination uses RAX without saving it | by design | yes | clobber set `kload d a` |
+| 12 | `:consp`/`:atom` with destination VN: the template writes Vd and then reads VN for the other answer | 20 each | no (0 sites) | not a bug: VN is never a destination.  `Op.ok` requires `d ≠ 19`, the theorems assume it, the test checks those bytes only |
+
+Suspected, not tested: `:aset` has the shape of bug 9 (object or value in VR).  It belongs
+to the store slice.
+
+What the slice-2 theorems say (`Proofs/Heap.lean`).  The MVM state has a byte memory, and
+`MemRep s m` says it is the x64 memory everywhere outside the spill slots and the 16 bytes
+below RSP (`Out`).  `ImplM k o`: from a state that represents `s` (registers, `MemRep`,
+`StackOk`) **and in which every address the op reads (`reads s o`) is `Readable`** (outside
+the frame area, no wrap), the bytes run to a state that represents `step s o`, with clobber
+set `k`, the frame untouched and `MemRep` kept.  `Readable` is the obligation on the caller:
+a heap read must not point into the current frame's spill slots or just below RSP.  The older
+theorems lift unchanged (`Impl.toM`).
+
+Spec choices for slice 2:
+
+- Memory is total and there are no faults: `(car x)` of a non-list reads whatever is at
+  `x - 1`.  The x64 model has no fault state either, so "the read faults" is not expressible;
+  what is proved is the value when the read succeeds.
+- The spec is word-level.  `:obj-tag` is `(w & 15) << 1`; `:consp` is "low 4 bits = 1 and
+  w ≠ NIL" giving T (`#xDEAD1009`) or NIL (VN's word), `:atom` the reverse; `:obj-subtag` is
+  the header's low byte, tagged, for a tag-9 word and 0 otherwise (the template guards the
+  read, so `reads` is empty there); `:array-len` is `(header >> 8) << 1` under the same guard.
+  The interpreter is value-level for these (it answers from its own object representation),
+  so it is not compared here: the harness has no heap objects.
+- `:load` is zero-extending at widths 1, 2, 4 and raw at 8, as the x64 code is (no tagging;
+  the front end shifts).  `:car`/`:cdr`/`:obj-ref`/`:load` keep the flags; the others leave
+  them `none`.
+- `:ldb` is left out: the x64 build never emits it.
+
 ## The spec against the interpreter
 
 `gen/interp.lisp` runs inside a modus CLI built at c1aa98b7 (the interpreter is image code: it

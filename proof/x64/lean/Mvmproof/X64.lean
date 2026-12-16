@@ -17,7 +17,8 @@ Memory is bytes at 64-bit addresses (as `Nat`).  The code is not in `mem`: it is
 byte list `code` at address `base` (the templates never write their own code).
 
 Not modelled: PF and AF (no template reads them; `jp`/`jnp` do not decode), segment
-overrides, operand-size and address-size prefixes, faults (no instruction here faults but
+overrides, operand-size and address-size prefixes, page faults (memory is total: a load from
+an unmapped address, which is how `car` of a non-list traps, reads whatever `mem` says), faults (no instruction here faults but
 `idiv`, whose #DE is the absence of a step: `Exec` has no case for a zero divisor or a quotient
 past 64 bits, so nothing reaches past one).
 -/
@@ -94,6 +95,9 @@ inductive Instr where
   | load (d base : Nat) (disp : UInt64)
   /-- `REX.W 89 /r`, memory: `mov [base + disp], s` -/
   | store (base : Nat) (disp : UInt64) (s : Nat)
+  /-- `REX.W 0F B6 /r` (`w` 1), `REX.W 0F B7 /r` (`w` 2), `8B /r` without REX.W (`w` 4), memory:
+  `d` := the `w` bytes at `[base + disp]`, zero-extended -/
+  | loadZ (w : Nat) (d base : Nat) (disp : UInt64)
   /-- `REX.W 01/09/21/29/31/39 /r`, mod 11: `op d, s` -/
   | alu (op : Alu) (d s : Nat)
   /-- `REX.W 83 /n ib` (sign-extended) or `REX.W 81 /n id`, mod 11: `op d, imm` -/
@@ -146,8 +150,9 @@ def shOfExt (n : Nat) : Option Sh :=
   match n with
   | 4 => some .shl | 5 => some .shr | 7 => some .sar | _ => none
 
-/-- A ModRM memory operand with mod 01 or 10 (`[base + disp8]`, `[base + disp32]`; a SIB
-byte `24` when the base is RSP or R12).  `rexB` extends the base.  Gives the base, the
+/-- A ModRM memory operand: mod 01 or 10 (`[base + disp8]`, `[base + disp32]`), or mod 00
+(`[base]`, not for RBP/R13: that encoding is RIP-relative); a SIB byte `24` when the base is
+RSP or R12.  `rexB` extends the base.  Gives the base, the
 sign-extended displacement and the bytes it took after the ModRM byte. -/
 def memOperand (md rm rexB : Nat) (r : List UInt8) : Option (Nat × UInt64 × Nat) :=
   let base := rm + 8 * rexB
@@ -157,12 +162,23 @@ def memOperand (md rm rexB : Nat) (r : List UInt8) : Option (Nat × UInt64 × Na
       if sib.toNat = 0x24 then
         if md = 1 then (match r' with | d :: _ => some (base, sx8 d, 2) | _ => none)
         else if md = 2 then (rd32 r').map fun d => (base, sx32 d, 5)
+        else if md = 0 then some (base, 0, 1)
         else none
       else none
     | _ => none
   else if md = 1 then (match r with | d :: _ => some (base, sx8 d, 1) | _ => none)
   else if md = 2 then (rd32 r).map fun d => (base, sx32 d, 4)
+  else if md = 0 ∧ rm ≠ 5 then some (base, 0, 0)
   else none
+
+/-- `8B /r` without REX.W, memory: a 32-bit load (the upper half of the register is zeroed).
+The bytes after the opcode; gives the instruction and its length from the opcode on. -/
+def decode32 (rexR rexB : Nat) : List UInt8 → Option (Instr × Nat)
+  | m :: r' =>
+    if m.toNat / 64 = 3 then none
+    else (memOperand (m.toNat / 64) (m.toNat % 8) rexB r').map fun (bs, d, n) =>
+      (.loadZ 4 (m.toNat / 8 % 8 + 8 * rexR) bs d, 2 + n)
+  | [] => none
 
 /-- After a REX.W prefix (`w`: the R and B bits): the opcode byte `b`, the rest `r`.
 Gives the instruction and its length after the prefix. -/
@@ -173,6 +189,12 @@ def decodeW (rexR rexB : Nat) (b : Nat) (r : List UInt8) : Option (Instr × Nat)
     | c :: m :: _ =>
       if c.toNat = 0xAF ∧ m.toNat / 64 = 3 then
         some (.imul (m.toNat / 8 % 8 + 8 * rexR) (m.toNat % 8 + 8 * rexB), 3)
+      else if (c.toNat = 0xB6 ∨ c.toNat = 0xB7) ∧ m.toNat / 64 ≠ 3 then
+        match r with
+        | _ :: _ :: r' =>
+          (memOperand (m.toNat / 64) (m.toNat % 8) rexB r').map fun (bs, d, n) =>
+            (.loadZ (if c.toNat = 0xB6 then 1 else 2) (m.toNat / 8 % 8 + 8 * rexR) bs d, 3 + n)
+        | _ => none
       else none
     | _ => none
   else if 0xB8 ≤ b ∧ b < 0xC0 then (rd64 r).map fun v => (.movImm (b - 0xB8 + 8 * rexB) v, 9)
@@ -226,11 +248,19 @@ def decode (here : Nat) : List UInt8 → Option (Instr × Nat)
       | [] => none
     else if b = 0x41 then
       match r with
-      | c :: _ =>
+      | c :: r' =>
         if 0x50 ≤ c.toNat ∧ c.toNat < 0x58 then some (.push (c.toNat - 0x50 + 8), 2)
         else if 0x58 ≤ c.toNat ∧ c.toNat < 0x60 then some (.pop (c.toNat - 0x58 + 8), 2)
+        else if c.toNat = 0x8B then (decode32 0 1 r').map fun (i, n) => (i, n + 1)
         else none
       | [] => none
+    else if 0x40 ≤ b ∧ b < 0x48 then
+      match r with
+      | c :: r' =>
+        if c.toNat = 0x8B then (decode32 (b / 4 % 2) (b % 2) r').map fun (i, n) => (i, n + 1)
+        else none
+      | [] => none
+    else if b = 0x8B then decode32 0 0 r
     else if 0x50 ≤ b ∧ b < 0x58 then some (.push (b - 0x50), 1)
     else if 0x58 ≤ b ∧ b < 0x60 then some (.pop (b - 0x58), 1)
     else if b = 0xA8 then
@@ -278,6 +308,10 @@ def read64 (m : Nat → UInt8) (a : UInt64) : UInt64 :=
 /-- The word `v` at `a`, little-endian (addresses wrap at 2^64). -/
 def write64 (m : Nat → UInt8) (a : UInt64) (v : UInt64) : Nat → UInt8 := fun x =>
   if (UInt64.ofNat x - a).toNat < 8 ∧ x < 2 ^ 64 then (v >>> (8 * (UInt64.ofNat x - a))).toUInt8 else m x
+
+/-- The `w` bytes at `a` (1, 2, 4 or 8), little-endian, zero-extended. -/
+def readZ (m : Nat → UInt8) (a : UInt64) (w : Nat) : UInt64 :=
+  UInt64.ofNat ((List.range w).foldr (fun i acc => (m (a + i.toUInt64).toNat).toNat + 256 * acc) 0)
 
 def Alu.val : Alu → UInt64 → UInt64 → UInt64
   | .add, a, b => a + b
@@ -338,6 +372,8 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
       { m with rip := next, reg := upd m.reg d (read64 m.mem (m.reg base + disp)) }
   | store {m base disp s} : Exec next (.store base disp s) m
       { m with rip := next, mem := write64 m.mem (m.reg base + disp) (m.reg s) }
+  | loadZ {m w d base disp} : Exec next (.loadZ w d base disp) m
+      { m with rip := next, reg := upd m.reg d (readZ m.mem (m.reg base + disp) w) }
   | alu {m op d s} : op ≠ .cmp → Exec next (.alu op d s) m
       ({ m with rip := next, reg := upd m.reg d (op.val (m.reg d) (m.reg s)) }.setFlags
         (op.flags (m.reg d) (m.reg s)))
@@ -423,6 +459,7 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .movImm32 d imm, m => some { m with rip := next, reg := upd m.reg d imm }
   | .load d base disp, m => some { m with rip := next, reg := upd m.reg d (read64 m.mem (m.reg base + disp)) }
   | .store base disp s, m => some { m with rip := next, mem := write64 m.mem (m.reg base + disp) (m.reg s) }
+  | .loadZ w d base disp, m => some { m with rip := next, reg := upd m.reg d (readZ m.mem (m.reg base + disp) w) }
   | .alu op d s, m =>
     if op = .cmp then some ({ m with rip := next }.setFlags (Alu.flags .cmp (m.reg d) (m.reg s)))
     else some ({ m with rip := next, reg := upd m.reg d (op.val (m.reg d) (m.reg s)) }.setFlags

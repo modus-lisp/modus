@@ -53,6 +53,16 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "bvs", [] => some .bvs
   | "bnull", [s] => some (.bnull s)
   | "bnnull", [s] => some (.bnnull s)
+  | "car", [d, s] => some (.car d s)
+  | "cdr", [d, s] => some (.cdr d s)
+  | "objref", [d, o, i] => some (.objRef d o i)
+  | "aref", [d, o, i] => some (.aref d o i)
+  | "load", [d, a, w] => some (.load d a w)
+  | "objtag", [d, s] => some (.objTag d s)
+  | "consp", [d, s] => some (.consp d s)
+  | "atom", [d, s] => some (.atom d s)
+  | "objsubtag", [d, s] => some (.objSubtag d s)
+  | "arraylen", [d, s] => some (.arrayLen d s)
   | _, _ => none
 
 def hexByte (s : String) : Option UInt8 :=
@@ -82,6 +92,9 @@ def mix (x : UInt64) : UInt64 :=
   let x := (x ^^^ (x >>> 27)) * 0x94D049BB133111EB
   x ^^^ (x >>> 31)
 
+/-- The word VN (NIL) holds in seed `seed`. -/
+def nilW (seed : Nat) : UInt64 := mix (UInt64.ofNat (seed * 7907 + 5)) ||| 1
+
 /-- A word for slot `k` of seed `seed`: often an edge case, often a small fixnum. -/
 def word (seed k : Nat) : UInt64 :=
   let h := mix (UInt64.ofNat (seed * 1000003 + k * 7919 + 17))
@@ -90,6 +103,12 @@ def word (seed k : Nat) : UInt64 :=
           0x4000000000000000, 0xC000000000000000, 0x80, 0xFF, 0x7F] : Array UInt64)[((h >>> 8) % 12).toNat]!
   | 1 | 2 => ((h >>> 8) % 64) * 2
   | 3 => ((0 : UInt64) - ((h >>> 8) % 64) * 2)
+  -- pointers: a cons, an object, T, and the word VN holds in this seed (NIL)
+  | 4 => match ((h >>> 8) % 4).toNat with
+    | 0 => (mix h &&& 0xFFFFFFFFF0) ||| 1
+    | 1 => (mix h &&& 0xFFFFFFFFF0) ||| 9
+    | 2 => tWord
+    | _ => nilW seed
   | _ => mix h
 
 def RBP : UInt64 := 0x7FFF0000
@@ -125,13 +144,20 @@ def patch (op : Op) (b : List UInt8) : List UInt8 :=
 def opDest : Op → Option Nat
   | .mov d _ | .li d _ | .add d _ _ | .sub d _ _ | .adds d _ _ | .subs d _ _ | .band d _ _
   | .bor d _ _ | .bxor d _ _ | .mul d _ _ | .div d _ _ | .mod d _ _ | .neg d _ | .inc d | .dec d
-  | .shl d _ _ | .shr d _ _ | .sar d _ _ => some d
+  | .shl d _ _ | .shr d _ _ | .sar d _ _ | .car d _ | .cdr d _ | .objRef d _ _ | .aref d _ _
+  | .load d _ _ | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _ | .arrayLen d _ => some d
   | _ => none
 
 /-- Vregs a template is known to clobber beyond the spec (div/mod: RAX, RCX, RDX). -/
 def clobbers : Op → Nat → Bool
   | .div d _ _, v | .mod d _ _, v => (v == 5 || v == 6 || v == 16) && v != d
   | _, _ => false
+
+/-- Operands outside `Op.ok`: the bytes are still checked, the behaviour is not claimed
+(`:consp`/`:atom` writing VN: the template reads VN after writing Vd). -/
+def excluded : Op → Bool
+  | .consp d _ | .atom d _ => d == 19
+  | _ => false
 
 structure Tally where
   n : Nat := 0
@@ -141,10 +167,10 @@ structure Tally where
   ex : Array String := #[]
 
 def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
-  let r : Nat → UInt64 := fun v => word seed v
+  let r : Nat → UInt64 := fun v => if v = 19 then nilW seed else word seed v
   let fl (k : Nat) : Bool := word seed (200 + k) % 2 == 1
   let x0 := mkX seed r (fl 0) (fl 1) (fl 2) (fl 3)
-  let s0 : S := { reg := r, cc := some ⟨fl 0, fl 1 != fl 3⟩, v := some (fl 3) }
+  let s0 : S := { reg := r, cc := some ⟨fl 0, fl 1 != fl 3⟩, v := some (fl 3), mem := x0.mem }
   match run code CODE 64 x0 with
   | none => if (step s0 op) matches .undef then [] else ["no run (decode failure, fault or fuel)"]
   | some x =>
@@ -195,6 +221,7 @@ def main (args : List String) : IO UInt32 := do
       if emit op ≠ bytes then
         t := { t with byteBad := t.byteBad + 1 }
         if t.ex.size < cap then t := { t with ex := t.ex.push s!"BYTES {txt}: lean {emit op}" }
+      else if excluded op then pure ()
       else
         let code := patch op bytes
         -- a VR-only difference is a clobber unless the op writes VR; keep looking past such

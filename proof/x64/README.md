@@ -33,7 +33,15 @@ build check now covers all 94,168.
 **2026-12-16: the bugs are fixed on modus main** (9955f56a, gated), and the theorems no longer
 need preconditions: every template, every register pattern, proved against the spec.
 `gen/templates.txt` is the fix's output (5371f209, the same commit before its rebase onto main);
-all 94,168 templates are the proved bytes and `tmpltest` finds none wrong.  `docs/plan.md` is the plan;
+all 94,168 templates are the proved bytes and `tmpltest` finds none wrong.  
+**Slice 2 (2026-12-16): heap reads and type tests are proved** (`Proofs/Heap.lean`): `:car
+:cdr :obj-ref :aref :load :obj-tag :consp :atom :obj-subtag :array-len`, 14,400 more templates,
+every register pattern.  The spec and model gained byte memory, `movzx` and 32-bit loads; the
+theorems (`ImplM`) add that the heap is preserved and assume the addresses read are outside
+the frame's spill area.  One more latent translator bug (9: `:aref` with the object in VR),
+fixed on modus branch `x64-aref-vr` and **not yet on main**; the proofs are about the fixed
+template.  Details in `docs/divergence.md`, "Slice 2".
+`docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 
 ## The claim (stage 1 of modus's `docs/formal-verification-plan.md`)

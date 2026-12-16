@@ -21,6 +21,13 @@ unspecified sets them to `none`; a branch that reads a `none` is undefined (`Res
 obligation on the front end.  `:mov` and `:li` keep both, as the x64 code does (the front end
 puts them between a compare and its branch).
 
+**Memory** (slice 2: the opcodes that read the heap).  `mem` is bytes at 64-bit addresses, the
+machine's memory as the MVM program sees it.  A read is defined at every address: `:car` of a
+word is the 8 bytes one below it, whatever the word is.  That a non-list traps (the native code
+faults on an unmapped page; the interpreter signals) is not in this spec: memory here is total,
+so the claim is about the reads that do not fault.  The type tests (`:consp`, `:obj-subtag` ...)
+are word tests: tag 1 is a cons, tag 9 an object, `tWord` is T, and NIL is whatever VN holds.
+
 **Registers.**  V0-V15 are 0-15, VR 16, VA 17, VL 18, VN 19 (NIL), VSP 20, VFP 21, VPC 22.
 The slice's operands are 0-19 (`okReg`): the stack and frame pointers belong to the call opcodes.
 -/
@@ -48,6 +55,10 @@ structure S where
   reg : Nat → UInt64
   cc : Option CC
   v : Option Bool
+  mem : Nat → UInt8
+
+/-- T (`+t-value+`): an immediate with the object tag. -/
+def tWord : UInt64 := 0xDEAD1009
 
 inductive Op where
   | mov (d s : Nat)
@@ -78,6 +89,24 @@ inductive Op where
   | br | beq | bne | blt | bge | ble | bgt | bvs
   | bnull (s : Nat)
   | bnnull (s : Nat)
+  /-- the word at `[Vs - 1]`, `[Vs + 7]` -/
+  | car (d s : Nat)
+  | cdr (d s : Nat)
+  /-- slot `idx` (the imm8) of the object: the word at `[Vo + 8*idx + 7]` -/
+  | objRef (d o : Nat) (idx : Nat)
+  /-- element `Vi` (a fixnum word) of the object: the word at `[Vo + 4*Vi + 7]` -/
+  | aref (d o i : Nat)
+  /-- `2^w` bytes at the raw address `Va`, zero-extended (`w` 0-3) -/
+  | load (d a : Nat) (w : Nat)
+  /-- the low 4 bits, as a fixnum -/
+  | objTag (d s : Nat)
+  /-- T or NIL: a cons (tag 1) that is not NIL / anything else -/
+  | consp (d s : Nat)
+  | atom (d s : Nat)
+  /-- the header's subtag (low byte) / element count (the rest), as a fixnum; 0 when `Vs` is
+  not an object pointer -/
+  | objSubtag (d s : Nat)
+  | arrayLen (d s : Nat)
   deriving DecidableEq, Repr
 
 /-- The outcome of one instruction: on to the next, to the branch target, or undefined. -/
@@ -112,6 +141,15 @@ def mulW (a b : UInt64) : UInt64 := sarW a 1 * b
 (wrapped to the word: most-negative-fixnum ÷ -1 is most-negative-fixnum). -/
 def divW (a b : UInt64) : UInt64 := wOfInt (2 * (untag a).tdiv (untag b))
 def modW (a b : UInt64) : UInt64 := wOfInt (2 * (untag a).tmod (untag b))
+
+/-- An object pointer: tag 9 and not T (which carries the tag but is an immediate). -/
+def isObj (w : UInt64) : Bool := w &&& 0xF == 9 && w != tWord
+
+/-- A cons: tag 1 and not NIL (`nil` is the word VN holds; it carries the cons tag). -/
+def isCons (w nil : UInt64) : Bool := w != nil && w &&& 0xF == 1
+
+/-- An object's header word, at `[w - 9]`. -/
+def header (mem : Nat → UInt8) (w : UInt64) : UInt64 := read64 mem (w - 9)
 
 /-- A conditional branch on `c`. -/
 def branch (s : S) (c : Option Bool) : Res :=
@@ -154,10 +192,28 @@ def step (s : S) : Op → Res
   | .bvs => branch s s.v
   | .bnull r => branch s.clobber (some (s.reg r == s.reg 19))
   | .bnnull r => branch s.clobber (some (s.reg r != s.reg 19))
+  | .car d r => .next (s.set d (read64 s.mem (s.reg r - 1)))
+  | .cdr d r => .next (s.set d (read64 s.mem (s.reg r + 7)))
+  | .objRef d o idx => .next (s.set d (read64 s.mem (s.reg o + UInt64.ofNat (8 * idx + 7))))
+  | .aref d o i => .next (s.set d (read64 s.mem (s.reg o + (s.reg i <<< 2) + 7))).clobber
+  | .load d a w => .next (s.set d (readZ s.mem (s.reg a) (2 ^ w)))
+  | .objTag d r => .next (s.set d ((s.reg r &&& 0xF) <<< 1)).clobber
+  | .consp d r => .next (s.set d (if isCons (s.reg r) (s.reg 19) then tWord else s.reg 19)).clobber
+  | .atom d r => .next (s.set d (if isCons (s.reg r) (s.reg 19) then s.reg 19 else tWord)).clobber
+  | .objSubtag d r =>
+    .next (s.set d (if isObj (s.reg r) then (header s.mem (s.reg r) &&& 0xFF) <<< 1 else 0)).clobber
+  | .arrayLen d r =>
+    .next (s.set d (if isObj (s.reg r) then (header s.mem (s.reg r) >>> 8) <<< 1 else 0)).clobber
 
 /-- The registers an instruction reads and writes are slice operands. -/
 def Op.ok : Op → Prop
   | .mov d s | .neg d s | .shl d s _ | .shr d s _ | .sar d s _ => okReg d ∧ okReg s
+  | .car d s | .cdr d s | .objTag d s | .objSubtag d s | .arrayLen d s => okReg d ∧ okReg s
+  | .objRef d o idx => okReg d ∧ okReg o ∧ idx < 256
+  | .aref d o i => okReg d ∧ okReg o ∧ okReg i
+  | .load d a w => okReg d ∧ okReg a ∧ w < 4
+  /- the template reads VN after writing Vd -/
+  | .consp d s | .atom d s => okReg d ∧ okReg s ∧ d ≠ 19
   | .li d _ | .inc d | .dec d => okReg d
   | .mul d a b | .div d a b | .mod d a b
   | .add d a b | .sub d a b | .adds d a b | .subs d a b | .band d a b | .bor d a b | .bxor d a b =>

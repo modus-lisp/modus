@@ -84,6 +84,29 @@ def eImul (d s : Nat) : List UInt8 := [rexW d s, 0x0F, 0xAF, modrm 3 d s]
 def eJcc (cc : Nat) : List UInt8 := [0x0F, UInt8.ofNat (0x80 + cc), 0, 0, 0, 0]
 def eJmp : List UInt8 := [0xE9, 0, 0, 0, 0]
 
+/-- A branch whose offset field holds `off` (the label fixup's value). -/
+def eJccTo (cc : Nat) (off : Int) : List UInt8 := [0x0F, UInt8.ofNat (0x80 + cc)] ++ le32 off
+def eJmpTo (off : Int) : List UInt8 := [0xE9] ++ le32 off
+
+/-- The ModRM (and SIB, displacement) bytes of `[base + off]` with register field `r`, as
+`emit-mov-reg-mem` chooses them: no displacement for 0 (but RBP/R13, which need a disp8), disp8,
+or disp32; a SIB byte for RSP/R12. -/
+def memEnc (r base : Nat) (off : Int) : List UInt8 :=
+  let sib : List UInt8 := if base % 8 = 4 then [0x24] else []
+  if off = 0 then
+    if base % 8 = 5 then [modrm 1 r base, 0] else [modrm 0 r base] ++ sib
+  else if -128 ≤ off ∧ off ≤ 127 then [modrm 1 r base] ++ sib ++ [UInt8.ofNat (off % 256).toNat]
+  else [modrm 2 r base] ++ sib ++ le32 off
+
+/-- `emit-mov-reg-mem d base off` -/
+def eLoadM (d base : Nat) (off : Int) : List UInt8 := [rexW d base, 0x8B] ++ memEnc d base off
+/-- `emit-movzx-byte` / `emit-movzx-word d base` -/
+def eMovzx (opc : UInt8) (d base : Nat) : List UInt8 := [rexW d base, 0x0F, opc] ++ memEnc d base 0
+/-- `emit-mov-reg32-mem d base`: a REX prefix only for R8-R15 -/
+def eLoad32 (d base : Nat) : List UInt8 :=
+  (if d < 8 ∧ base < 8 then [] else [UInt8.ofNat (0x40 + 4 * (d / 8) + base / 8)]) ++ [0x8B] ++
+    memEnc d base 0
+
 /-! ## The translator's helpers (`mvm/translate-x64.lisp`) -/
 
 /-- `emit-load-vreg v p` -/
@@ -186,6 +209,85 @@ def divT (rem : Bool) (d a b : Nat) : List UInt8 :=
    else loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ ePop 0) ++
   eShImm 7 1 1 ++ eShImm 7 0 1 ++ [0x48, 0x99] ++ [0x48, 0xF7, 0xF9] ++ eShImm 4 r 1 ++ storeV d r
 
+/-! ## Slice 2: heap reads and type tests -/
+
+/-- The temporary a spilled source goes through: RAX, or R13 when the destination is RAX. -/
+def tmpFor (dd : Nat) : Nat := if dd = 0 then 13 else 0
+
+/-- `:car` / `:cdr` / `:obj-ref`: the word at `[Vs + off]` -/
+def readAt (d s : Nat) (off : Int) : List UInt8 :=
+  let dd := dest d
+  (match phys s with
+   | some ps => eLoadM dd ps off
+   | none => ePush (tmpFor dd) ++ loadV s (tmpFor dd) ++ eLoadM dd (tmpFor dd) off ++ ePop (tmpFor dd)) ++
+  storeScratch d
+
+/-- `:aref`: the index times 4 in RAX, plus the object, then `[rax + 7]`.  When the object is
+in RAX (VR), R13 carries the address instead (the index would overwrite the object). -/
+def arefT (d o i : Nat) : List UInt8 :=
+  (if phys o = some 0 then
+    ePush 13 ++ loadV i 13 ++ eShImm 4 13 2 ++ eAlu 0x01 13 0 ++ eLoadM (dest d) 13 7 ++ ePop 13
+   else
+    (match phys i with
+     | some q => eMovRR 0 q
+     | none => loadV i 0) ++
+    eShImm 4 0 2 ++
+    (match phys o with
+     | some po => eAlu 0x01 0 po
+     | none => ePush 13 ++ loadV o 13 ++ eAlu 0x01 0 13 ++ ePop 13) ++
+    eLoadM (dest d) 0 7) ++ storeScratch d
+
+/-- `:load`: a spilled address through RAX (not saved) -/
+def loadT (d a w : Nat) : List UInt8 :=
+  let dd := dest d
+  let pa := (phys a).getD 0
+  (match phys a with
+   | some _ => []
+   | none => loadV a 0) ++
+  (match w with
+   | 0 => eMovzx 0xB6 dd pa
+   | 1 => eMovzx 0xB7 dd pa
+   | 2 => eLoad32 dd pa
+   | _ => eLoadM dd pa 0) ++
+  storeScratch d
+
+/-- `:consp` (`atom` false) / `:atom`: NIL first, then the tag -/
+def conspT (atom : Bool) (d s : Nat) : List UInt8 :=
+  let dd := dest d
+  let andc := eAluImm 4 0x25 dd 15 ++ eAluImm 7 0x3D dd 1
+  let nilc := eMovRR dd 15 ++ eJmpTo 10
+  loadV s dd ++ eAlu 0x39 dd 15 ++
+  (if atom then
+    eJccTo 4 (andc.length + 6 + nilc.length) ++ andc ++ eJccTo 5 nilc.length
+   else
+    eJccTo 4 (andc.length + 6) ++ andc ++ eJccTo 4 nilc.length) ++
+  nilc ++ eMovImm dd tWord ++ storeScratch d
+
+/-- The header field as a fixnum: the element count (`len`) or the subtag byte. -/
+def fieldOps (len : Bool) (dd : Nat) : List UInt8 :=
+  (if len then eShImm 5 dd 8 else eAluImm 4 0x25 dd 255) ++ eShImm 4 dd 1
+
+/-- The guarded header read, the word in `src` (not `dd`): tag 9? not T? then the field of
+`[src - 9]`; otherwise 0. -/
+def hdrBody (len : Bool) (dd src : Nat) : List UInt8 :=
+  let tchk := eMovImm dd tWord ++ eAlu 0x39 src dd
+  let rd := eLoadM dd src (-9) ++ fieldOps len dd
+  eMovRR dd src ++ eAluImm 4 0x25 dd 15 ++ eAluImm 7 0x3D dd 9 ++
+    (eJccTo 5 ((tchk.length + 6 + rd.length + 5 : Nat) : Int) ++ tchk ++
+      eJccTo 4 ((rd.length + 5 : Nat) : Int) ++ rd ++ eJmpTo ((eMovImm dd 0).length : Nat) ++ eMovImm dd 0)
+
+/-- `:obj-subtag` (`len` false) / `:array-len`: the header's low byte / the rest, as a fixnum,
+or 0 when the word is not an object pointer (tag 9, not T).  The source is read in place when
+it has a register other than the destination's; otherwise through a pushed temporary. -/
+def hdrT (len : Bool) (d s : Nat) : List UInt8 :=
+  let dd := dest d
+  let t := tmpFor dd
+  (match phys s with
+   | some ps =>
+     if ps ≠ dd then hdrBody len dd ps else ePush t ++ eMovRR t ps ++ hdrBody len dd t ++ ePop t
+   | none => ePush t ++ loadV s t ++ hdrBody len dd t ++ ePop t) ++
+  storeScratch d
+
 /-- What `translate-single-instruction` emits for a slice opcode. -/
 def emit : Op → List UInt8
   | .mov d s => movV d s
@@ -222,5 +324,15 @@ def emit : Op → List UInt8
   | .bvs => eJcc 0
   | .bnull s => nullT 4 s
   | .bnnull s => nullT 5 s
+  | .car d s => readAt d s (-1)
+  | .cdr d s => readAt d s 7
+  | .objRef d o idx => readAt d o (8 * idx + 7)
+  | .aref d o i => arefT d o i
+  | .load d a w => loadT d a w
+  | .objTag d s => loadV s (dest d) ++ eAluImm 4 0x25 (dest d) 15 ++ eShImm 4 (dest d) 1 ++ storeScratch d
+  | .consp d s => conspT false d s
+  | .atom d s => conspT true d s
+  | .objSubtag d s => hdrT false d s
+  | .arrayLen d s => hdrT true d s
 
 end Mvmproof

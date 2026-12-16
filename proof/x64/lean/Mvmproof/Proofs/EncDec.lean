@@ -154,10 +154,6 @@ theorem decode_shImm (here : Nat) (rest : List UInt8) (k : Sh) {r : Nat} (hr : r
   unfold eShImm
   cases k <;> simp only [Sh.ext] <;> split <;> (try subst_vars) <;> dec_tac
 
-/-- A branch whose offset field holds `off` (the label fixup's value). -/
-def eJccTo (cc : Nat) (off : Int) : List UInt8 := [0x0F, UInt8.ofNat (0x80 + cc)] ++ le32 off
-def eJmpTo (off : Int) : List UInt8 := [0xE9] ++ le32 off
-
 def Cc.nibble : Cc → Nat
   | .o => 0 | .no => 1 | .b => 2 | .ae => 3 | .e => 4 | .ne => 5 | .be => 6 | .a => 7 | .s => 8
   | .ns => 9 | .l => 12 | .ge => 13 | .le => 14 | .g => 15

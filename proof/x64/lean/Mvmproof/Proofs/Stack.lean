@@ -41,12 +41,12 @@ structure ARep (c : Ctx) (k : Nat → Bool) (A : Act) (m : X) : Prop where
   top : c.bp.toNat + 16 + 8 * A.up.length ≤ c.hi
   hi : c.hi < 2 ^ 64
   heap : ∀ x : UInt64, x.toNat < c.lo ∨ c.hi ≤ x.toNat → ¬ c.T x → m.mem x.toNat = A.s.mem x.toNat
-  stk : ∀ j w, A.stack[j]? = some w → ∀ a : UInt64, a.toNat = (m.reg 4).toNat + 8 * j → read64 m.mem a = w
+  stk : ∀ j w, A.stack[j]? = some (some w) → ∀ a : UInt64, a.toNat = (m.reg 4).toNat + 8 * j → read64 m.mem a = w
   slots : ∀ i w, i < c.n → A.slot i = some w → ∀ a : UInt64, a.toNat + 96 + 8 * i = c.bp.toNat →
     read64 m.mem a = w
   rbx : ∀ a : UInt64, a.toNat + 8 = c.bp.toNat → read64 m.mem a = c.rbx
   up : ∀ x : Nat, c.bp.toNat ≤ x → x < c.hi → m.mem x = c.M0 x
-  args : ∀ j w, A.up[j]? = some w → ∀ a : UInt64, a.toNat = c.bp.toNat + 16 + 8 * j → read64 c.M0 a = w
+  args : ∀ j w, A.up[j]? = some (some w) → ∀ a : UInt64, a.toNat = c.bp.toNat + 16 + 8 * j → read64 c.M0 a = w
 
 /-- Bytes free below the pushed words. -/
 def Env.room (c : Env) (m : X) (z : Nat) : Prop := c.lo + z ≤ (m.reg 4).toNat
@@ -189,9 +189,9 @@ theorem ARep.setSlot {d : Nat} {w : UInt64} (h : ARep c k A m) (hd : spilled d =
   · rw [hm, wr_byte _ _ (by omega) (by omega)]; exact h.up x h1 h2
 
 /-- A word pushed. -/
-theorem ARep.push {w : UInt64} (h : ARep c k A m) (hz : c.room m 8) (hr : m'.reg = upd m.reg 4 (m.reg 4 - 8))
+theorem ARep.push {w : UInt64} {o : Option UInt64} (ho : ∀ x, o = some x → x = w) (h : ARep c k A m) (hz : c.room m 8) (hr : m'.reg = upd m.reg 4 (m.reg 4 - 8))
     (hm : m'.mem = write64 m.mem (m.reg 4 - 8) w) (hf : Fl m' = Fl m) :
-    ARep c k { A with stack := w :: A.stack } m' := by
+    ARep c k { A with stack := o :: A.stack } m' := by
   simp only [Fl, Prod.mk.injEq] at hf
   have hg := h.geo; have hb := h.bp_big; have ht := h.top; have hh := h.hi
   unfold frameBytes at hg hb; unfold Env.room at hz
@@ -219,8 +219,7 @@ theorem ARep.push {w : UInt64} (h : ARep c k A m) (hz : c.room m 8) (hr : m'.reg
     cases j with
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hj
-      subst hj
-      rw [show a = m.reg 4 - 8 from u64_eq (by omega), hm, read64_write64]
+      rw [ho _ hj, show a = m.reg 4 - 8 from u64_eq (by omega), hm, read64_write64]
     | succ j =>
       simp only [List.getElem?_cons_succ] at hj
       have hj' := (List.getElem?_eq_some_iff.mp hj).1
@@ -230,11 +229,11 @@ theorem ARep.push {w : UInt64} (h : ARep c k A m) (hz : c.room m 8) (hr : m'.reg
   · rw [hm, wr_byte _ _ (by omega) (by omega)]; exact h.up x h1 h2
 
 /-- The top word, at RSP. -/
-theorem ARep.peek {w : UInt64} {st : List UInt64} (h : ARep c k A m) (hs : A.stack = w :: st) :
+theorem ARep.peek {w : UInt64} {st : List (Option UInt64)} (h : ARep c k A m) (hs : A.stack = some w :: st) :
     read64 m.mem (m.reg 4) = w := h.stk 0 w (by rw [hs]; rfl) _ rfl
 
 /-- RSP moved past the top word. -/
-theorem ARep.drop {w : UInt64} {st : List UInt64} (h : ARep c k A m) (hs : A.stack = w :: st)
+theorem ARep.drop {w : Option UInt64} {st : List (Option UInt64)} (h : ARep c k A m) (hs : A.stack = w :: st)
     (hr : m'.reg = upd m.reg 4 (m.reg 4 + 8)) (hm : m'.mem = m.mem) (hf : Fl m' = Fl m) :
     ARep c k { A with stack := st } m' := by
   simp only [Fl, Prod.mk.injEq] at hf
@@ -254,10 +253,18 @@ theorem ARep.drop {w : UInt64} {st : List UInt64} (h : ARep c k A m) (hs : A.sta
   · rw [r4] at ha; rw [hm]
     exact h.stk (j + 1) w' (by rw [hs]; exact hj) a (by omega)
 
-/-- Frame slot `i` gets `w`. -/
-theorem ARep.setFrame {i : Nat} {w : UInt64} (h : ARep c k A m) (hi : i < c.n) {a : UInt64}
+/-- Vreg `d` holds something; forget what. -/
+theorem ARep.forget {d : Nat} {w : UInt64} (h : ARep c k (A.set d w) m) : ARep c (fun v => k v || v == d) A m :=
+  { h with
+    regs := fun v hv hk => by
+      simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hk
+      rw [h.regs v hv hk.1]; simp [Act.set, S.set, upd, hk.2]
+    flags := h.flags }
+
+/-- Frame slot `i` gets `w`, of which the program knows `o`. -/
+theorem ARep.setFrame {i : Nat} {w : UInt64} {o : Option UInt64} (ho : ∀ x, o = some x → x = w) (h : ARep c k A m) (hi : i < c.n) {a : UInt64}
     (ha : a.toNat + 96 + 8 * i = c.bp.toNat) (hr : m'.reg = m.reg) (hm : m'.mem = write64 m.mem a w)
-    (hf : Fl m' = Fl m) : ARep c k { A with slot := fun j => if j = i then some w else A.slot j } m' := by
+    (hf : Fl m' = Fl m) : ARep c k { A with slot := fun j => if j = i then o else A.slot j } m' := by
   simp only [Fl, Prod.mk.injEq] at hf
   have hg := h.geo; have hb := h.bp_big; have ht := h.top; have hl := h.low; have hh := h.hi
   unfold frameBytes at hg hb
@@ -284,8 +291,7 @@ theorem ARep.setFrame {i : Nat} {w : UInt64} (h : ARep c k A m) (hi : i < c.n) {
   · simp only at hw
     split at hw
     · rename_i e; subst e
-      cases hw
-      rw [show b = a from u64_eq (by omega), hm, read64_write64]
+      rw [ho _ hw, show b = a from u64_eq (by omega), hm, read64_write64]
     · rw [far b (by omega) (by omega)]; exact h.slots j w' hj hw b hb'
   · rw [far b (by omega) (by omega)]; exact h.rbx b hb'
   · rw [hm, wr_byte _ _ (by omega) (by omega)]; exact h.up x h1 h2
@@ -305,25 +311,32 @@ end
 /-! ## The templates -/
 
 /-- The vregs not known after `o`, from those before. -/
-def kF (k : Nat → Bool) : FOp → Nat → Bool
+def kF (k : Nat → Bool) (A : Act) : FOp → Nat → Bool
   | .push r => fun v => k v || (spilled r && v == 16)
-  | .pop d | .slotRef d _ => fun v => (k v || (spilled d && v == 16)) && v != d
+  | .pop d => fun v => (k v || (spilled d && v == 16)) && v != d || (A.stack.head? == some none && v == d)
+  | .slotRef d _ => fun v => (k v || (spilled d && v == 16)) && v != d
   | .slotSet _ _ => k
   | .slotAref d _ => fun v => (k v || v == 16) && v != d
   | .enter np => fun v => k v || (decide (4 < np) && v == 16)
 
-/-- The vregs `o` reads. -/
+/-- The vregs `o` must know. -/
 def usesF : FOp → List Nat
-  | .push r | .slotSet _ r | .slotAref _ r => [r]
+  | .slotAref _ r => [r]
   | _ => []
 
 /-- `emitF o` implements `stepF`, with five words of room. -/
 def ImplF (o : FOp) : Prop :=
-  Seg (emitF o) (fun m m' => ∀ c k A A', ARep c k A m → c.room m 40 → stepF c.n A o = some A' →
-    (∀ v ∈ usesF o, k v = false) → ARep c (kF k o) A' m')
+  Seg (emitF o) (fun m m' => ∀ c k A A', ARep c k A m → c.room m 40 → stepF c.n k A o = some A' →
+    (∀ v ∈ usesF o, k v = false) → ARep c (kF k A o) A' m')
 
 theorem notSpilled {d p : Nat} (h : phys d = some p) (v : Nat) : (spilled d && v == 16) = false := by
   rw [phys_some_not_spilled h]; rfl
+
+theorem known_eq {c : Ctx} {k : Nat → Bool} {A : Act} {m : X} (hA : ARep c k A m) {r : Nat} (hr : okReg r) :
+    ∀ x, known k A.s r = some x → x = vget m r := fun x hx => by
+  unfold known at hx; split at hx
+  · cases hx
+  · rename_i hk; cases hx; exact (hA.regs r hr (Bool.eq_false_iff.mpr hk)).symm
 
 theorem push_impl {r : Nat} (hr : okReg r) : ImplF (.push r) := by
   unfold ImplF
@@ -332,8 +345,7 @@ theorem push_impl {r : Nat} (hr : okReg r) : ImplF (.push r) := by
   | some p =>
     refine (seg_push (phys_lt hp)).mono fun m m' h c k A A' hA hz hs hk => ?_
     simp only [stepF, Option.some.injEq] at hs; subst hs
-    have e : m.reg p = A.s.reg r := by rw [← vget_phys hp]; exact hA.regs r hr (hk r (by simp [usesF]))
-    refine (hA.push (w := A.s.reg r) (by unfold Env.room at *; omega) (by rw [h]) (by rw [h, e]) (by rw [h]; rfl)).mono
+    refine (hA.push (known_eq hA hr) (by unfold Env.room at *; omega) (by rw [h]) (by rw [h, vget_phys hp]) (by rw [h]; rfl)).mono
       fun v _ hv => ?_
     simp only [kF, Bool.or_eq_false_iff] at hv; exact hv.1
   | none =>
@@ -341,11 +353,9 @@ theorem push_impl {r : Nat} (hr : okReg r) : ImplF (.push r) := by
     refine ((seg_load (by decide : R16 0) _).seq (seg_push (by decide : R16 0))).mono
       fun m m2 ⟨m1, h1, h2⟩ c k A A' hA hz hs hk => ?_
     simp only [stepF, Option.some.injEq] at hs; subst hs
-    have e : read64 m.mem (vslot m r) = A.s.reg r := by
-      rw [← vget_spill hp]; exact hA.regs r hr (hk r (by simp [usesF]))
-    have r1 : m1.reg = upd m.reg 0 (A.s.reg r) := by rw [h1, ← e]; rfl
+    have r1 : m1.reg = upd m.reg 0 (vget m r) := by rw [h1, vget_spill hp]; rfl
     have a1 := hA.rax (m' := m1) r1 (by rw [h1]) (by rw [h1]; rfl)
-    refine (a1.push (w := A.s.reg r) ?_ (by rw [h2]) (by rw [h2, r1]; simp [upd]) (by rw [h2]; rfl)).mono
+    refine (a1.push (known_eq hA hr) ?_ (by rw [h2]) (by rw [h2, r1]; simp [upd]) (by rw [h2]; rfl)).mono
       fun v _ hv => ?_
     · have := hA.room_of (m' := m1) (by rw [r1]; simp [upd]) hz
       unfold Env.room at *; omega
@@ -365,29 +375,37 @@ theorem ARep.spill {c : Ctx} {k : Nat → Bool} {A : Act} {m m1 m2 : X} {d : Nat
 theorem pop_impl {d : Nat} (hd : okReg d) : ImplF (.pop d) := by
   unfold ImplF
   simp only [emitF]
-  have inv : ∀ {n : Nat} {A A' : Act}, stepF n A (.pop d) = some A' →
-      ∃ w st, A.stack = w :: st ∧ A' = { A.set d w with stack := st } := by
-    intro n A A' h
-    simp only [stepF] at h
-    split at h
-    · rename_i w st hs; exact ⟨w, st, hs, by cases h; rfl⟩
-    · cases h
+  -- the popped word `w` is in `d`: what the program knows follows
+  have fin : ∀ {c k A A' m m'}, ARep c k A m → stepF c.n k A (.pop d) = some A' →
+      (∀ o st, A.stack = o :: st → ARep c (fun v => (k v || (spilled d && v == 16)) && v != d)
+        { A.set d (read64 m.mem (m.reg 4)) with stack := st } m') → ARep c (kF k A (.pop d)) A' m' := by
+    intro c k A A' m m' hA hs H
+    simp only [stepF] at hs
+    split at hs
+    · rename_i w st hst; cases hs
+      have := H _ _ hst
+      rw [hA.peek hst] at this
+      exact this.mono fun v _ hv => by simpa [kF, hst] using hv
+    · rename_i st hst; cases hs
+      refine (ARep.forget (A := { A with stack := st }) (H _ _ hst)).mono fun v _ hv => ?_
+      simpa [kF, hst] using hv
+    · cases hs
   cases hp : phys d with
   | some p =>
     refine (seg_pop (phys_lt hp) (phys_ne hp).1).mono fun m m' h c k A A' hA _ hs _ => ?_
-    obtain ⟨w, st, hst, rfl⟩ := inv hs
+    refine fin hA hs fun o st hst => ?_
     have a1 := hA.drop (m' := { m with reg := upd m.reg 4 (m.reg 4 + 8) }) hst rfl rfl rfl
-    refine (a1.setReg (m' := m') hp (w := w) (by rw [h, ← hA.peek hst]) (by rw [h]) (by rw [h]; rfl)).mono
+    refine (a1.setReg (m' := m') hp (by rw [h]) (by rw [h]) (by rw [h]; rfl)).mono
       fun v _ hv => ?_
-    simpa [kF, notSpilled hp] using hv
+    simpa [notSpilled hp] using hv
   | none =>
     refine ((seg_pop (by decide : R16 0) (by decide)).seq (seg_storeScratch_spilled hd hp)).mono
       fun m m2 ⟨m1, h1, h2⟩ c k A A' hA _ hs _ => ?_
-    obtain ⟨w, st, hst, rfl⟩ := inv hs
+    refine fin hA hs fun o st hst => ?_
     have a1 := hA.drop (m' := { m with reg := upd m.reg 4 (m.reg 4 + 8) }) hst rfl rfl rfl
-    refine (a1.spill (phys_none hd hp) (w := w) (m1 := m1) (by rw [h1, ← hA.peek hst]) (by rw [h1]) (by rw [h1]; rfl) h2).mono
+    refine (a1.spill (phys_none hd hp) (m1 := m1) (by rw [h1]) (by rw [h1]) (by rw [h1]; rfl) h2).mono
       fun v _ hv => ?_
-    simpa [kF, phys_none hd hp] using hv
+    simpa [phys_none hd hp] using hv
 
 theorem slotDisp_range {n i : Nat} (hi : i < n) (hn : n ≤ 504) : -2^31 ≤ slotDisp i ∧ slotDisp i < 2^31 := by
   unfold slotDisp; omega
@@ -425,9 +443,9 @@ theorem slotSet_impl {i r : Nat} (hr : okReg r) (hi : i < 504) : ImplF (.slotSet
   have hd := slotDisp_range hi (Nat.le_refl _)
   unfold ImplF
   simp only [emitF]
-  have inv : ∀ {n : Nat} {A A' : Act}, stepF n A (.slotSet i r) = some A' →
-      i < n ∧ A' = { A with slot := fun j => if j = i then some (A.s.reg r) else A.slot j } := by
-    intro n A A' h
+  have inv : ∀ {n : Nat} {k} {A A' : Act}, stepF n k A (.slotSet i r) = some A' →
+      i < n ∧ A' = { A with slot := fun j => if j = i then known k A.s r else A.slot j } := by
+    intro n k A A' h
     simp only [stepF] at h
     split at h
     · exact ⟨by assumption, by cases h; rfl⟩
@@ -436,21 +454,18 @@ theorem slotSet_impl {i r : Nat} (hr : okReg r) (hi : i < 504) : ImplF (.slotSet
   | some p =>
     refine (seg_storeM (by decide : 5 < 16) (phys_lt hp) hd.1 hd.2).mono fun m m' h c k A A' hA _ hs hk => ?_
     obtain ⟨hin, rfl⟩ := inv hs
-    have e : m.reg p = A.s.reg r := by rw [← vget_phys hp]; exact hA.regs r hr (hk r (by simp [usesF]))
-    exact hA.setFrame hin (hA.slotAddr hin) h.1 (by rw [h.2.2, e]; rfl) h.2.1
+    exact hA.setFrame (known_eq hA hr) hin (hA.slotAddr hin) h.1 (by rw [h.2.2, vget_phys hp]; rfl) h.2.1
   | none =>
     simp only [loadV, hp]
     refine ((((seg_push (by decide : R16 0)).seq (seg_load (by decide : R16 0) _)).seq
       (seg_storeM (by decide : 5 < 16) (by decide : 0 < 16) hd.1 hd.2)).seq (seg_pop (by decide : R16 0) (by decide))).mono
       fun m m4 ⟨m3, ⟨m2, ⟨m1, h1, h2⟩, h3⟩, h4⟩ c k A A' hA hz hs hk => ?_
     obtain ⟨hin, rfl⟩ := inv hs
-    have a1 := hA.push (m' := m1) (w := m.reg 0) (by unfold Env.room at *; omega) (by rw [h1]) (by rw [h1]) (by rw [h1]; rfl)
-    have e : read64 m1.mem (vslot m1 r) = A.s.reg r := by
-      rw [← vget_spill hp]; exact a1.regs r hr (hk r (by simp [usesF]))
-    have r2 : m2.reg = upd m1.reg 0 (A.s.reg r) := by rw [h2, ← e]; rfl
+    have a1 := hA.push (m' := m1) (w := m.reg 0) (o := some (m.reg 0)) (fun _ h => by cases h; rfl) (by unfold Env.room at *; omega) (by rw [h1]) (by rw [h1]) (by rw [h1]; rfl)
+    have r2 : m2.reg = upd m1.reg 0 (vget m1 r) := by rw [h2, vget_spill hp]; rfl
     have a2 := a1.rax (m' := m2) r2 (by rw [h2]) (by rw [h2]; rfl)
-    have a3 := a2.setFrame hin (a2.slotAddr hin) h3.1 (w := A.s.reg r)
-      (by rw [h3.2.2, show m2.reg 0 = A.s.reg r by rw [r2, upd_eq]]; rfl) h3.2.1
+    have a3 := a2.setFrame (known_eq a1 hr) hin (a2.slotAddr hin) h3.1
+      (by rw [h3.2.2, show m2.reg 0 = vget m1 r by rw [r2, upd_eq]]; rfl) h3.2.1
     have a4 := a3.drop (m' := { m3 with reg := upd m3.reg 4 (m3.reg 4 + 8) }) rfl rfl rfl rfl
     have r4 : m4.reg = upd (upd m3.reg 4 (m3.reg 4 + 8)) 0 (m.reg 0) := by rw [h4, ← a3.peek rfl]
     -- RAX is back
@@ -536,15 +551,16 @@ theorem enterT_ok : ∀ k', 4 + k' ≤ 504 → Seg (enterT k') (fun m m' => ∀ 
     have ea : (m1.reg 5 + wOfInt (16 + 8 * (j : Int))).toNat = c.bp.toNat + 16 + 8 * j := by
       have := off_toNat (b := m1.reg 5) (i := 16 + 8 * (j : Int)) (by omega) (by rw [a1.bp]; omega)
       rw [a1.bp] at this ⊢; omega
-    have e : read64 m1.mem (m1.reg 5 + wOfInt (16 + 8 * (j : Int))) = w := by
-      rw [← hA.args j w hw _ ea]
+    have e : ∀ x, w = some x → x = read64 m1.mem (m1.reg 5 + wOfInt (16 + 8 * (j : Int))) := fun x hx => by
+      rw [← hA.args j x (hx ▸ hw) _ ea]
+      refine Eq.symm ?_
       exact rd_congr (by rw [ea]; omega) fun x hx1 hx2 => a1.up x (by omega) (by omega)
-    have r2 : m2.reg = upd m1.reg 0 w := by rw [h2, ← e]
+    have r2 : m2.reg = upd m1.reg 0 (read64 m1.mem (m1.reg 5 + wOfInt (16 + 8 * (j : Int)))) := by rw [h2]
     have a2 := a1.rax (m' := m2) r2 (by rw [h2]) (by rw [h2]; rfl)
-    have a3 := a2.setFrame (i := 4 + j) (by omega) (a2.slotAddr (by omega)) h3.1 (w := w)
-      (by rw [h3.2.2, show m2.reg 0 = w by rw [r2, upd_eq]]; rfl) h3.2.1
-    have es : (fun i => if i = 4 + j then some w else enterSlots A.up A.slot j i) = enterSlots A.up A.slot (j + 1) := by
-      funext i; simp only [enterSlots, hw]
+    have a3 := a2.setFrame (i := 4 + j) e (by omega) (a2.slotAddr (by omega)) h3.1
+      (by rw [h3.2.2, r2, upd_eq]; rfl) h3.2.1
+    have es : (fun i => if i = 4 + j then w else enterSlots A.up A.slot j i) = enterSlots A.up A.slot (j + 1) := by
+      funext i; simp only [enterSlots, hw, Option.join_some]
     rw [← es]
     exact a3.mono fun v _ hv => by revert hv; cases k v <;> cases (v == 16) <;> simp
 
@@ -582,14 +598,14 @@ theorem emitF_impl {o : FOp} (ho : o.ok) (hi : match o with
 
 /-- What the caller left at a function's first instruction, for a callee of `n` slots: the
 return address at RSP, its pushed words above, the heap outside the stack, and room. -/
-structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List UInt64) (m : X) : Prop where
+structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List (Option UInt64)) (m : X) : Prop where
   regs : VRep k s m
   kspill : ∀ v, spilled v = true → k v = true
   room : E.lo + 8 + frameBytes n ≤ (m.reg 4).toNat
   top : (m.reg 4).toNat + 8 + 8 * up.length ≤ E.hi
   big : E.hi < 2 ^ 64
   heap : ∀ x : UInt64, x.toNat < E.lo ∨ E.hi ≤ x.toNat → ¬ E.T x → m.mem x.toNat = s.mem x.toNat
-  args : ∀ j w, up[j]? = some w → ∀ a : UInt64, a.toNat = (m.reg 4).toNat + 8 + 8 * j → read64 m.mem a = w
+  args : ∀ j w, up[j]? = some (some w) → ∀ a : UInt64, a.toNat = (m.reg 4).toNat + 8 + 8 * j → read64 m.mem a = w
 
 /-- The callee's frame, as the prologue makes it. -/
 def entryCtx (E : Env) (n : Nat) (m : X) : Ctx :=

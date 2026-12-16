@@ -1,0 +1,339 @@
+import Mvmproof.Check
+import Std.Data.HashMap
+
+/-!
+# `imgcheck DUMP`   (also writes `DUMP.flow`)
+
+Reads `DUMP.txt` and `DUMP.bin` (`bin/dump-image`: every instruction of a CLI build's
+translation and its native code), makes the `Img`, and runs `Img.placedB`: exit 0 when it is
+true, so `Placed` holds for the image (`Img.placedB_sound`).  An opcode the spec does not have
+becomes `.other`; the counts of those are printed.  When the check fails, the functions and
+instructions at fault are listed.
+-/
+open Mvmproof
+
+/-- One `i` line: opcode, operands, the bytecode position after it, its native start and end. -/
+structure Raw where
+  opc : Nat
+  args : List Int
+  next : Nat
+  a : Nat
+  b : Nat
+  deriving Inhabited
+
+/-- One `f` line. -/
+structure FRaw where
+  off : Nat
+  len : Nat
+  n : Nat
+  ent : Nat
+  obj : Nat
+  name : String
+  deriving Inhabited
+
+deriving instance Inhabited for Ins
+deriving instance Inhabited for FnI
+
+def w64 (i : Int) : UInt64 := UInt64.ofNat (i % 2^64).toNat
+def w32 (i : Int) : UInt32 := UInt32.ofNat (i % 2^32).toNat
+
+/-- The instruction; `tgt` takes a branch's bytecode target to an instruction, `fn` a call's to
+a function. -/
+def insOf (tgt fn : Int → Option Nat) (ex : Bool) (r : Raw) : Ins :=
+  let other := Ins.other r.opc
+  let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
+  if r.args.isEmpty || r.args.all (0 ≤ ·) then
+    match r.opc, r.args.map Int.toNat with
+    | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100)) else other
+    | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
+    | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
+    | 0x12, [s] => if s < 20 then .fr (.push s) else other
+    | 0x13, [d] => if d < 20 then .fr (.pop d) else other
+    | 0x61, [d, o, i] => if d < 20 && o < 20 then .op (.objRef d o i) else if d < 20 && o = 21 then .fr (.slotRef d i) else other
+    | 0x62, [o, i, s] => if s < 20 && o < 20 then .op (.objSet o i s) else if s < 20 && o = 21 then .fr (.slotSet i s) else other
+    | 0x65, [d, o, i] => if d < 20 && o < 20 && i < 20 then .op (.aref d o i)
+                         else if d < 20 && o = 21 && i < 20 then .fr (.slotAref d i) else other
+    | 0x80, [t] => match fn t with | some g => .call g | none => other
+    | 0x81, [r] => if r < 20 then .callInd r else other
+    | 0x82, [] => .ret
+    | 0x83, [t] => match fn t with | some g => .tail g | none => other
+    | 0x89, [] => .op .gcCheck
+    | 0x8C, [n] => .op (.gcCheckN n ex)
+    | 0x8D, [r, k] => if r < 20 then .op (.gcCheckR r k ex) else other
+    | 0x60, [d, n, st] => if d < 20 then .op (.allocObj d n st) else other
+    | 0x33, [a, i] => if a < 20 then .op (.cmpImm a (UInt32.ofNat i)) else other
+    | 0x34, [a, i] => if a < 20 then .op (.testImm a (UInt32.ofNat i)) else other
+    | 0x47, [s, d] => if s < 20 then br (.bnull s) d else other
+    | 0x48, [s, d] => if s < 20 then br (.bnnull s) d else other
+    | 0x40, [d] => br .br d | 0x41, [d] => br .beq d | 0x42, [d] => br .bne d | 0x43, [d] => br .blt d
+    | 0x44, [d] => br .bge d | 0x45, [d] => br .ble d | 0x46, [d] => br .bgt d | 0xC7, [d] => br .bvs d
+    | 0x2B, [d, s, n] => if d < 20 && s < 20 then .op (.shl d s n) else other
+    | 0x2C, [d, s, n] => if d < 20 && s < 20 then .op (.shr d s n) else other
+    | 0x2D, [d, s, n] => if d < 20 && s < 20 then .op (.sar d s n) else other
+    | 0x70, [d, a, w] => if d < 20 && a < 20 && w < 4 then .op (.load d a w) else other
+    | 0x71, [a, s, w] => if a < 20 && s < 20 && w < 4 then .op (.store a s w) else other
+    | 0x88, [d] => if d < 20 then .op (.allocCons d) else other
+    | opc, args => if args.all (· < 20) then
+        match opc, args with
+        | 0x20, [d, a, b] => .op (.add d a b) | 0x21, [d, a, b] => .op (.sub d a b)
+        | 0x22, [d, a, b] => .op (.mul d a b) | 0x23, [d, a, b] => .op (.div d a b)
+        | 0x24, [d, a, b] => .op (.mod d a b) | 0x25, [d, s] => .op (.neg d s)
+        | 0x26, [d] => .op (.inc d) | 0x27, [d] => .op (.dec d)
+        | 0x28, [d, a, b] => .op (.band d a b) | 0x29, [d, a, b] => .op (.bor d a b)
+        | 0x2A, [d, a, b] => .op (.bxor d a b)
+        | 0x30, [a, b] => .op (.cmp a b) | 0x31, [a, b] => .op (.test a b)
+        | 0x50, [d, s] => .op (.car d s) | 0x51, [d, s] => .op (.cdr d s)
+        | 0x52, [d, a, b] => .op (.cons d a b) | 0x53, [d, s] => .op (.setcar d s) | 0x54, [d, s] => .op (.setcdr d s)
+        | 0x55, [d, s] => .op (.consp d s) | 0x56, [d, s] => .op (.atom d s)
+        | 0x63, [d, s] => .op (.objTag d s) | 0x64, [d, s] => .op (.objSubtag d s)
+        | 0x66, [o, i, s] => .op (.aset o i s) | 0x67, [d, s] => .op (.arrayLen d s)
+        | 0x68, [d, n] => .op (.allocVec .array d n) | 0xB9, [d, n] => .op (.allocVec .string d n)
+        | 0xC8, [d, n] => .op (.allocVec .u8 d n) | 0xCB, [d, n] => .op (.allocVec .f32 d n)
+        | 0xC5, [d, a, b] => .op (.adds d a b) | 0xC6, [d, a, b] => .op (.subs d a b)
+        | _, _ => other
+      else other
+  else match r.opc, r.args with
+    | 0x11, [d, i] => .op (.li d.toNat (w64 i))
+    | 0x33, [a, i] => .op (.cmpImm a.toNat (w32 i))
+    | 0x34, [a, i] => .op (.testImm a.toNat (w32 i))
+    | 0x47, [s, d] => br (.bnull s.toNat) d
+    | 0x48, [s, d] => br (.bnnull s.toNat) d
+    | 0x40, [d] => br .br d | 0x41, [d] => br .beq d | 0x42, [d] => br .bne d | 0x43, [d] => br .blt d
+    | 0x44, [d] => br .bge d | 0x45, [d] => br .ble d | 0x46, [d] => br .bgt d | 0xC7, [d] => br .bvs d
+    | _, _ => other
+
+def parseI (l : String) : Option Raw := do
+  let w := l.splitOn " "
+  let rec go : List String → List Int → Option (List Int × List String)
+    | ">" :: r, acc => some (acc.reverse, r)
+    | x :: r, acc => do go r ((← x.toInt?) :: acc)
+    | [], _ => none
+  let (nums, rest) ← go (w.drop 1) []
+  let opc :: args := nums | none
+  let [n, "@", a, b] := rest | none
+  pure ⟨opc.toNat, args, ← n.toNat?, ← a.toNat?, ← b.toNat?⟩
+
+def parseF (l : String) : Option FRaw := do
+  let _ :: o :: len :: n :: e :: ob :: name := l.splitOn " " | none
+  pure ⟨← o.toNat?, ← len.toNat?, ← n.toNat?, ← e.toNat?, ← ob.toNat?, " ".intercalate name⟩
+
+/-- Function `F`, its instructions the ones in `rs` from index `i`. -/
+def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (ex : Bool) (base : Nat) (F : FRaw) (i : Nat) : FnI := Id.run do
+  let mut j := i
+  let mut posOf : Std.HashMap Nat Nat := {}
+  let mut pos := F.off
+  while j < rs.size && pos < F.off + F.len do
+    posOf := posOf.insert pos (j - i)
+    pos := rs[j]!.next
+    j := j + 1
+  let body := (rs.extract i j).map (insOf (fun p => posOf[p.toNat]?) (fun p => fnAt[p.toNat]?) ex)
+  let adr := (rs.extract i j).map (base + ·.a)
+  pure ⟨F.n, base + F.ent, base + F.obj, body, adr.push (base + (if j = i then F.obj else rs[j-1]!.b))⟩
+
+def hex2 (n : Nat) : String := let d := Nat.toDigits 16 n; String.ofList (if d.length < 2 then '0' :: d else d)
+
+/-! ## The rules of `Runs`, per function
+
+A forward analysis: at each instruction, which vregs and frame slots may hold nothing the
+program put there, and how deep the operand stack is.  It is a report, not a proof: it looks for
+reads `Runs` gives no meaning.  A function in `noReturn` ends the path.  For opcodes without a spec, `roles` says what they read and
+write; the ones not in it count as touching nothing. -/
+
+instance (o : Op) : Decidable o.ok := by
+  cases o <;> (simp only [Op.ok, okReg]; infer_instance)
+
+structure Flow where
+  /-- bit `v`: vreg `v` may be unknown -/
+  k : UInt32
+  /-- bit `i`: slot `i` may be unwritten -/
+  slots : Nat
+  /-- the operand stack, top first: whether each word may be unknown -/
+  stk : List Bool
+  deriving BEq, Inhabited
+
+def kOf (k : UInt32) : Nat → Bool := fun v => v < 32 && (k >>> v.toUInt32) &&& 1 == 1
+def ofK (f : Nat → Bool) : UInt32 := (List.range 20).foldl (fun k v => if f v then k ||| (1 <<< v.toUInt32) else k) 0
+
+/-- What an opcode without a spec reads and writes (vregs). -/
+def roles (r : Raw) : List Nat × List Nat :=
+  match r.opc, r.args.map Int.toNat with
+  | 0x14, d :: _ | 0x15, d :: _ | 0x16, d :: _ | 0xA7, d :: _ | 0xBB, d :: _ | 0xBD, d :: _ | 0xA5, d :: _ | 0xA0, d :: _
+  | 0xEC, d :: _ | 0xD2, d :: _ | 0xF2, d :: _ | 0xF3, d :: _ | 0xF7, d :: _ | 0xF8, d :: _ => ([], [d])
+  | 0xBA, s :: _ | 0x8A, s :: _ | 0xEB, _ :: s :: _ | 0xF1, _ :: s :: _ | 0xD1, _ :: s :: _ | 0xA6, _ :: s :: _ => ([s], [])
+  | 0xAD, [d, a, b] | 0xAE, [d, a, b] | 0xAF, [d, a, b] | 0xBE, [d, a, b] | 0xBF, [d, a, b] | 0xC0, [d, a, b] | 0xC1, [d, a, b]
+  | 0xC9, [d, a, b] | 0xCC, [d, a, b] | 0xCE, [d, a, b] | 0x93, [d, a, b] | 0x2F, [d, a, b] | 0x32, [d, a, b]
+  | 0xB1, [d, a, b] | 0xB2, [d, a, b] | 0xB3, [d, a, b] => ([a, b], [d])
+  | 0xCA, [a, b, c] | 0xCD, [a, b, c] | 0xCF, [a, b, c] | 0xB4, [a, b, c] | 0xB5, [a, b, c] | 0xB6, [a, b, c] => ([a, b, c], [])
+  | 0xC2, [d, s] | 0xC3, [d, s] | 0xF4, [d, s] | 0xD0, [d, s] | 0xB0, [d, s] | 0xB7, [d, s] => ([s], [d])
+  | 0x10, [d, s] => ([s], [d])
+  | 0x2E, d :: s :: _ | 0x35, d :: s :: _ | 0x36, d :: s :: _ | 0x37, d :: s :: _ | 0x38, d :: s :: _ => ([s], [d])
+  | 0xC4, [a, b] => ([a, b], [])
+  | 0x90, [r] => ([r], [r])
+  | 0x91, [r] => ([r], [])
+  | 0x02, [0x543] | 0x02, [0x544] => ([], [0])   -- the result is in V0
+  | 0x02, _ => ([], [16])
+  | 0x96, d :: a :: b :: c :: e :: _ => ([a, b, c, e], [d])
+  | 0x94, a :: b :: c :: d :: e :: _ => ([a, b, c, d, e], [])
+  | 0x95, a :: b :: c :: d :: _ => ([a, b, c, d], [])
+  | _, _ => ([], [])
+
+/-- The effect, and the rules broken. -/
+def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
+  let K := kOf x.k
+  let rd (us : List Nat) := us.filterMap fun v => if v < 20 && K v then some s!"read V{v}" else none
+  match i with
+  | .op (.mov d s) =>
+    ({ x with k := ofK fun v => kAfter (.mov d s) K v || (v == d && K s) }, if K s then ["mov of unknown"] else [])
+  | .op o | .br o _ =>
+    ({ x with k := ofK (kAfter o K) }, rd (uses o) ++ (if o.ok then [] else ["not ok"]))
+  | .fr o =>
+    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, []⟩ o) }
+    let bad := rd (usesF o)
+    match o with
+    | .push r => ({ x' with stk := K r :: x.stk }, [])
+    | .pop d => ({ x' with stk := x.stk.drop 1, k := x'.k ||| ofK fun v => (v == d && x.stk.headD false) },
+        bad ++ if x.stk.isEmpty then ["pop of nothing"] else [])
+    | .slotRef _ i => (x', bad ++ (if x.slots.testBit i then ["read slot"] else []) ++ if i < n then [] else ["slot outside"])
+    | .slotSet i r =>
+      let s := if x.slots.testBit i then x.slots - 2 ^ i else x.slots
+      ({ x' with slots := if K r then s + 2 ^ i else s },
+        if i < n then [] else ["slot outside"])
+    | .slotAref _ _ => (x', bad)
+    | .enter np => ({ x' with slots := (List.range np).foldl (fun s i => if 4 ≤ i && s.testBit i then s - 2 ^ i else s) x.slots },
+        if np ≤ n then bad else bad ++ ["enter outside"])
+  | .call _ | .tail _ => ({ x with k := ofK (kBack K fun _ => false) }, [])
+  | .callInd q => ({ x with k := ofK (kBack (indK q K) fun _ => false) }, rd [q])
+  | .ret => (x, rd [16])
+  | .other _ =>
+    let (us, ds) := roles r
+    -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
+    let x := if r.opc = 2 && r.args = [0x530] then { x with slots := x.slots % 16 } else x
+    let ds' := ds.filter (· < 20)
+    ({ x with k := ofK fun v => (K v || (v == 16 && ds'.any spilled)) && !ds'.contains v }, rd us)
+
+def succs (F : FnI) (pc : Nat) : List Nat :=
+  match F.body[pc]? with
+  | some (.br .br t) => [t]
+  | some (.br _ t) => [pc + 1, t]
+  | some .ret | some (.tail _) | none => []
+  | _ => if pc + 1 < F.body.size then [pc + 1] else []
+
+/-- Vregs known on entry: the arguments the FRAME-ENTER names, and VA, VL, VN. -/
+def flowFn (stop : Nat → Bool) (F : FnI) (rs : Array Raw) (i0 : Nat) : Array (Nat × String) := Id.run do
+  let np := match F.body[0]? with | some (Ins.fr (FOp.enter np)) => np | _ => 0
+  let start : Flow := ⟨ofK fun v => v ≤ 16 && !(v < 4 && v < np), 2 ^ F.n - 1, []⟩
+  let mut st : Array (Option Flow) := Array.replicate F.body.size none
+  if F.body.size = 0 then return #[]
+  st := st.set! 0 (some start)
+  let mut work := [0]
+  -- trap 0x530 is only in functions with a variable argument list
+  let rest := (List.range F.body.size).any fun i => rs[i0 + i]!.opc = 2 && rs[i0 + i]!.args = [0x530]
+  let mut bad : Array (Nat × String) := #[]
+  while true do
+    let pc :: rest := work | break
+    work := rest
+    let some x := st[pc]! | continue
+    let (y, _) := flowStep F.n x F.body[pc]! rs[i0 + pc]!
+    let dead := match F.body[pc]! with | .call g => stop g | _ => false
+    let ts : List Nat := if dead then [] else succs F pc
+    for t in ts do
+      if t < F.body.size then
+        match st[t]! with
+        | none => st := st.set! t (some y); work := t :: work
+        | some z =>
+          let w : Flow := ⟨z.k ||| y.k, z.slots ||| y.slots, if z.stk.length = y.stk.length then z.stk.zipWith (· || ·) y.stk else z.stk⟩
+          if z.stk.length != y.stk.length then bad := bad.push (t, "depths differ")
+          if w != z then st := st.set! t (some w); work := t :: work
+  for pc in [0:F.body.size] do
+    if let some x := st[pc]! then
+      for s in (flowStep F.n x F.body[pc]! rs[i0 + pc]!).2 do
+        bad := bad.push (pc, if rest && s == "read slot" then "read slot (in an &rest function: guarded by nargs)" else s)
+  return bad
+
+def flowReport (fs : Array FRaw) (fns : Array FnI) (rs : Array Raw) (out : IO.FS.Stream) : IO Unit := do
+  let mut tally : Std.HashMap String Nat := {}
+  let mut k := 0
+  let mut nf := 0
+  let noReturn := ["%SIGNAL-UNDEFINED-FUNCTION"]
+  let stop : Array Bool := fs.map fun f => noReturn.contains f.name
+  for f in [0:fns.size] do
+    let bad := flowFn (fun g => stop.getD g false) fns[f]! rs k
+    if bad.size > 0 then nf := nf + 1
+    for (pc, s) in bad do
+      let key := s!"{s} by {hex2 rs[k + pc]!.opc}"
+      let c := tally.getD key 0
+      tally := tally.insert key (c + 1)
+      if c < 40 then out.putStrLn s!"{key}: {fs[f]!.name} ins {pc} args {rs[k + pc]!.args}"
+    k := k + fns[f]!.body.size
+  IO.println s!"FLOW: {nf} functions of {fns.size} with a read the rules do not allow"
+  for (s, c) in tally.toArray.qsort (fun a b => a.2 > b.2) do IO.println s!"  {c}  {s}"
+
+unsafe def main (args : List String) : IO UInt32 := do
+  let dump :: _ := args | IO.eprintln "usage: imgcheck DUMP"; return 2
+  let code : Array UInt8 := (← IO.FS.readBinFile (dump ++ ".bin")).data
+  let mut rs : Array Raw := #[]
+  let mut fs : Array FRaw := #[]
+  let h ← IO.FS.Handle.mk (dump ++ ".txt") .read
+  let mut bad := 0
+  while true do
+    let l ← h.getLine
+    if l.isEmpty then break
+    let l := (l.dropEnd 1).toString
+    if l.startsWith "i " then
+      match parseI l with
+      | some r => rs := rs.push r
+      | none => bad := bad + 1; if bad < 10 then IO.eprintln s!"unparsed: {l}"
+    else if l.startsWith "f " then
+      match parseF l with
+      | some f => if f.len != 0 then fs := fs.push f
+      | none => bad := bad + 1; if bad < 10 then IO.eprintln s!"unparsed: {l}"
+  IO.println s!"{code.size} bytes, {fs.size} functions, {rs.size} instructions, {bad} lines not understood"
+  -- where each function's instructions start: the translator takes the functions in table order
+  let mut fnAt : Std.HashMap Nat Nat := {}
+  for i in [0:fs.size] do fnAt := fnAt.insert fs[i]!.off i
+  let mut fns : Array FnI := #[]
+  let mut k := 0
+  let base := 0x400000
+  for F in fs do
+    let f := mkFn rs fnAt true base F k
+    k := k + f.body.size
+    fns := fns.push f
+  IO.FS.withFile (dump ++ ".flow") .write fun h => flowReport fs fns rs (.ofHandle h)
+  let img : Img := ⟨code, base, true, fns⟩
+  let mut others : Std.HashMap Nat Nat := {}
+  let mut full := 0
+  for f in fns do
+    let mut ok := true
+    for i in f.body do
+      if let .other c := i then ok := false; others := others.insert c (others.getD c 0 + 1)
+    if ok then full := full + 1
+  let nOther := others.fold (fun n _ v => n + v) 0
+  IO.println s!"{k} instructions used; {nOther} have no spec; {full} functions have none of those"
+  for (c, v) in others.toArray.qsort (fun a b => a.2 > b.2) do IO.print s!" {hex2 c}:{v}"
+  IO.println ""
+  if img.placedB && bad == 0 && k == rs.size then
+    IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
+    return 0
+  let mut nb := 0
+  let mut byOp : Std.HashMap String Nat := {}
+  for f in [0:fns.size] do
+    let F := fns[f]!
+    unless img.fnB f F do
+      nb := nb + 1
+      let mut first := true
+      for i in [0:F.body.size] do
+        let a := F.adr.getD i 0
+        let b := F.adr.getD (i + 1) 0
+        unless Img.insB code base true img.ent (img.adr f) a b F.body[i]! do
+          let key := match F.body[i]! with
+            | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .other _ => "other"
+          byOp := byOp.insert key (byOp.getD key 0 + 1)
+          if first && nb ≤ 20 then
+            first := false
+            IO.println s!"{fs[f]!.name} ins {i}: {" ".intercalate ((Img.peekN code base a (b - a)).map fun x => hex2 x.toNat)}"
+            if let .op o := F.body[i]! then
+              IO.println s!"   {repr o}: {" ".intercalate (((emitG 0 0 o).getD (emit o)).map fun x => hex2 x.toNat)}"
+      if first && nb ≤ 20 then IO.println s!"{fs[f]!.name}: prologue or pad, n {F.n}"
+  IO.println s!"NOT PLACED: {nb} functions; instructions at fault: {byOp.toList.map fun (a, b) => s!"{a} {b}"}"
+  return 1

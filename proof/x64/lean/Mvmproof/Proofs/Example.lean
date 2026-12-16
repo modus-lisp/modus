@@ -70,14 +70,14 @@ theorem canAdd {E : Env} {K : Nat → Bool} {s : S} {d a b : Nat} (hd : okReg d)
     (ka : K a = false) (kb : K b = false) : Can false E K s (.add d a b) :=
   ⟨⟨hd, ha, hb⟩, by simp [uses, ka, kb], nofun, nofun, nofun, nofun, nofun⟩
 
-theorem exRuns (E : Env) (s : S) (up : List UInt64) : ∃ r Kr,
+theorem exRuns (E : Env) (s : S) (up : List (Option UInt64)) : ∃ r Kr,
     Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up⟩ exK r Kr ∧ Kr 16 = false ∧
       r.reg 16 = s.reg 0 + s.reg 1 + s.reg 1 + s.reg 0 ∧ r.mem = s.mem := by
-  refine ⟨_, _, .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (0 : Nat) < 20 by decide) (by decide) rfl <|
+  refine ⟨_, _, .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (0 : Nat) < 20 by decide) (fun _ h => nomatch h) rfl <|
     .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <|
     .call rfl (Nat.le_of_ble_eq_true rfl) rfl
       (.op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <| .ret rfl (Nat.le_of_ble_eq_true rfl) rfl) <|
-    .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (1 : Nat) < 20 by decide) (by decide) rfl <|
+    .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (1 : Nat) < 20 by decide) (fun _ h => nomatch h) rfl <|
     .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <|
     .ret rfl (Nat.le_of_ble_eq_true rfl) rfl, rfl, rfl, rfl⟩
 

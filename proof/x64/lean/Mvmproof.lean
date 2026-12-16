@@ -30,3 +30,4 @@ import Mvmproof.Proofs.Lift
 import Mvmproof.Program
 import Mvmproof.Proofs.Call
 import Mvmproof.Proofs.Example
+import Mvmproof.Check

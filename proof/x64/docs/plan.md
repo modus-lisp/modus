@@ -168,11 +168,31 @@ A function made of proved templates returns to its caller (`function_returns`, `
 Not covered: a collection actually happening, the opcodes with no theorem yet (`li-const`, floats,
 SAPs, nargs, the MV count, traps ...), threads.
 
+## The whole image (done 2026-12-16)
+
+`bin/dump-image` writes every instruction of a CLI build with its native bytes; `imgcheck` reads
+that.
+
+1. **`Placed` holds for the whole hosted CLI** (modus d89ca2bb, collector on): 9,137 functions,
+   4,041,166 instructions, 40.9 MB.  The check `Img.placedB` (`Check.lean`) has a proof
+   (`placedB_sound`); the run of it is compiled code, not the kernel.  3,573,846 instructions are
+   proved templates with their branches and calls reaching the right place; the other 467,320
+   (`Ins.other`) have no spec, and `Runs` has no run through them.  The bytes are the translator's,
+   before the constant-pool words are patched in.
+2. **The bytecode keeps `Runs`' rules** on registers and slots, by a dataflow analysis (a report,
+   not a proof), but for one compiler bug it found: `compile-ash` with a constant count called
+   BIGNUM-ASH on its cold path without saving the live temps, so a store's index could change
+   (`(setf (aref v (+ i 1)) (logand (ash x -8) 255))` with a bignum `x`).
+   It also showed that code pushes and stores registers it never set, so the spec's pushed words
+   and slots may be unknown.
+
 ## Next
 
-Does a real image meet the assumptions?  `bin/dump-image` writes every instruction of a CLI build
-with its native bytes, to check (1) `Placed`, for the whole image, and (2) that the bytecode keeps
-`Runs`' rules on registers, slots and the operand stack.
+The 467,320 instructions without a spec.  Nearly every function has one, so `function_returns`
+says little about real functions until these are in: `set-nargs` 207,974, traps 86,615 (most emit
+nothing), `set-mv-count` 70,933, `nop` 23,126, per-thread loads and stores 19,356, `fn-addr`
+10,219, `li-const` 9,826, `yield` 8,659, `get-nargs` 8,568, checked add/sub/mul 10,852, byte
+vectors 6,761, then closures and floats.
 
 ## Open decisions 
 

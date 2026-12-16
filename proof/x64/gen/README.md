@@ -17,7 +17,9 @@
   `f-push,f-pop,f-slotref,f-slotset,f-slotaref,f-enter,f-prologue,f-ret,f-callind,f-call,f-tailcall`.
   Not in the two checked-in files.
 - `dump.lisp` + `../bin/dump-image MODUS-DIR OUT` — every instruction of a CLI build and its native
-  code.
+  code (200 MB).  Check: `cd ../lean && lake build imgcheck && .lake/build/bin/imgcheck OUT.1`
+  (a minute; exit 0 when every instruction is the proved template in its place; the registers and
+  slots read without a known value go to `OUT.1.flow`).
 - `census.txt` — slice opcodes the x64 CLI build translates, and the aliasing pattern's sites (c1aa98b7).
 - `census.lisp` + `../bin/census MODUS-DIR OUT` — redo the census on a modus tree: builds the x64
   CLI with a hook on `translate-instruction` and writes opcode counts and every site of the bug

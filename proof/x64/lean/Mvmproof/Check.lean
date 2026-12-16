@@ -1,0 +1,226 @@
+import Mvmproof.Program
+import Mvmproof.Proofs.Gc
+
+/-!
+# Is a program in memory?  A check, and its proof
+
+`Img` is a whole image as the translator made it (`bin/dump-image`): its native bytes and, for
+each function, its instructions and where each one's code starts.  `placedB` looks at every
+instruction's bytes; when it says `true`, `Placed` holds (`placedB_sound`), so
+`function_returns` is about that image.
+-/
+namespace Mvmproof
+
+structure FnI where
+  n : Nat
+  ent : Nat
+  obj : Nat
+  body : Array Ins
+  /-- one more than `body` -/
+  adr : Array Nat
+
+structure Img where
+  code : Array UInt8
+  base : Nat
+  gc : Bool
+  fns : Array FnI
+
+namespace Img
+
+def prog (I : Img) : Prog where
+  fn f := I.fns[f]?.map fun F => ⟨F.n, F.body.toList⟩
+  ptr w := I.fns.findIdx? fun F => F.obj + 3 == w.toNat
+
+def ent (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.ent)).getD 0
+def obj (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.obj)).getD 0
+def adr (I : Img) (f i : Nat) : Nat := ((I.fns[f]?.map (·.adr)).getD #[]).getD i 0
+
+/-! ## The check -/
+
+/-- The bytes `c` are at index `i`. -/
+def atB (code : Array UInt8) (i : Nat) : List UInt8 → Bool
+  | [] => true
+  | x :: c => code[i]? == some x && atB code (i + 1) c
+
+def hasB (code : Array UInt8) (base a : Nat) (c : List UInt8) (b : Nat) : Bool :=
+  decide (base ≤ a) && b == a + c.length && atB code (a - base) c
+
+/-- The `n` bytes at address `a`, zeros past the end. -/
+def peekN (code : Array UInt8) (base a n : Nat) : List UInt8 := (List.range n).map fun i => code.getD (a - base + i) 0
+
+/-- The signed 32-bit number at address `a`. -/
+def relAt (code : Array UInt8) (base a : Nat) : Int :=
+  let u : Nat := (peekN code base a 4).foldr (fun x n => x.toNat + 256 * n) 0
+  if u < 2^31 then (u : Int) else (u : Int) - 2^32
+
+def rel32B (off : Int) : Bool := decide (-2^31 ≤ off) && decide (off < 2^31)
+
+/-- Where the call in a collector-on template ends. -/
+def callEnd : Op → Nat
+  | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s => (guardT d s 0).length - 5
+  | .cons _ x y => (consPreG x y).length + 5
+  | .allocCons _ => (markT false 12).length + 5
+  | _ => 0
+
+def kindB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
+  let T := ((a + l : Nat) : Int) + k
+  rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) consBitT
+
+def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent adr : Nat → Nat) (a b : Nat) : Ins → Bool
+  | .op .gcCheck => hasB code base a (gcCheckT (peekN code base (a + 9) 5)) b
+  | .op (.gcCheckN n ex) =>
+    let p := (eLea 0 12 n).length + 9
+    hasB code base a (gcCheckNT n (peekN code base (a + p) 5)
+      (if ex then some (peekN code base (a + p + 5 + p) 5) else none)) b
+  | .op (.gcCheckR r kind ex) =>
+    let q := (if phys r = some 0 then 1 else 0) + (checkEndT r kind).length + 9
+    let p := (checkEndT r kind).length + 9
+    hasB code base a (gcCheckRT r kind (peekN code base (a + q) 5)
+      (if ex then some (peekN code base (a + q + 5 + p) 5) else none)) b
+  | .op o =>
+    if gc = true ∧ o.marked = true then
+      let k := relAt code base (a + callEnd o - 4)
+      match emitG k k o with
+      | none => false
+      | some bytes => hasB code base a bytes b && match o with
+        | .cons _ x y => kindB code base a k ((consPreG x y).length + 5)
+        | .allocCons _ => kindB code base a k ((markT false 12).length + 5)
+        | _ => true
+    else hasB code base a (emit o) b
+  | .br o t =>
+    let off : Int := (adr t : Int) - b
+    rel32B off && hasB code base a (brBytes o off) b
+  | .fr o => hasB code base a (emitF o) b
+  | .call g => let off : Int := (ent g : Int) - b
+    rel32B off && hasB code base a (eCallTo off) b
+  | .callInd r => hasB code base a (callIndT r) b
+  | .ret => hasB code base a retT b
+  | .tail g => let off : Int := (ent g : Int) - b
+    rel32B off && hasB code base a (teardownT ++ eJmpTo off) b
+  | .other _ => true
+
+def padB (code : Array UInt8) (base a b : Nat) : Bool :=
+  let x := peekN code base (a + 4) 4
+  let y := peekN code base (a + 12) 4
+  hasB code base a (padT (fun i => x.getD i 0) ++ padT (fun i => y.getD i 0)) b
+
+def fnB (I : Img) (f : Nat) (F : FnI) : Bool :=
+  (F.ent == F.obj || padB I.code I.base F.ent F.obj) &&
+  decide (F.n ≤ 504) && hasB I.code I.base F.obj (prologueT F.n) (F.adr.getD 0 0) &&
+  F.adr.all (· < 2 ^ 64) &&
+  (List.range F.body.size).all fun i => match F.body[i]? with
+    | some x => insB I.code I.base I.gc I.ent (I.adr f) (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x
+    | none => true
+
+def placedB (I : Img) : Bool :=
+  (List.range I.fns.size).all fun f => match I.fns[f]? with
+    | some F => fnB I f F
+    | none => true
+
+/-! ## What it means -/
+
+theorem atB_sound {code : Array UInt8} : ∀ {c : List UInt8} {i : Nat}, atB code i c = true →
+    ∃ rest, code.toList.drop i = c ++ rest
+  | [], _, _ => ⟨_, rfl⟩
+  | x :: c, i, h => by
+    simp only [atB, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rest, hr⟩ := atB_sound h.2
+    have h1 : code.toList[i]? = some x := by rw [Array.getElem?_toList]; exact h.1
+    obtain ⟨hl, hx⟩ := List.getElem?_eq_some_iff.mp h1
+    exact ⟨rest, by rw [List.drop_eq_getElem_cons hl, hx, hr]; rfl⟩
+
+theorem hasB_sound {code : Array UInt8} {base a b : Nat} {c : List UInt8} (h : hasB code base a c b = true) :
+    HasAt code.toList base a c b := by
+  simp only [hasB, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  exact ⟨h.1.1, h.1.2, atB_sound h.2⟩
+
+theorem rel32B_sound {off : Int} (h : rel32B off = true) : rel32 off := by
+  simp only [rel32B, Bool.and_eq_true, decide_eq_true_eq] at h; exact h
+
+theorem peekN_length (code : Array UInt8) (base a n : Nat) : (peekN code base a n).length = n := by
+  simp [peekN]
+
+theorem kindB_sound {code : Array UInt8} {base a l : Nat} {k : Int} (h : kindB code base a k l = true) :
+    rel32 k ∧ ∃ T, ((a + l : Nat) : Int) + k = (T : Nat) ∧ KindAt code.toList base T := by
+  simp only [kindB, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2, atB_sound h.2⟩
+
+theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent adr : Nat → Nat} {a b : Nat} {i : Ins}
+    (h : insB code base gc ent adr a b i = true) : InsAt code.toList base gc ent adr a b i := by
+  have opt : ∀ (ex : Bool) (p : Nat), ∀ c, (if ex then some (peekN code base p 5) else none) = some c → c.length = 5 := by
+    intro ex p c hc; cases ex <;> simp at hc; rw [← hc]; exact peekN_length ..
+  cases i with
+  | op o =>
+    by_cases hgm : gc = true ∧ o.marked = true
+    · cases o
+      case cons d x y =>
+        simp only [insB, if_pos hgm, emitG, Bool.and_eq_true] at h
+        simp only [InsAt, if_pos hgm]
+        exact ⟨0, relAt code base (a + callEnd (.cons d x y) - 4), _, rfl, hasB_sound h.1, kindB_sound h.2⟩
+      case allocCons d =>
+        simp only [insB, if_pos hgm, emitG, Bool.and_eq_true] at h
+        simp only [InsAt, if_pos hgm]
+        exact ⟨0, relAt code base (a + callEnd (.allocCons d) - 4), _, rfl, hasB_sound h.1, kindB_sound h.2⟩
+      all_goals first
+        | exact Bool.noConfusion (show false = true from hgm.2)
+        | (simp only [insB, if_pos hgm, emitG, Bool.and_eq_true] at h
+           simp only [InsAt, if_pos hgm]
+           first
+             | exact ⟨_, 0, _, rfl, hasB_sound h.1, trivial⟩
+             | exact ⟨0, 0, _, rfl, hasB_sound h.1, trivial⟩)
+    · cases o <;> first
+        | exact ⟨_, peekN_length .., hasB_sound h⟩
+        | exact ⟨_, _, peekN_length .., opt _ _, hasB_sound h⟩
+        | (simp only [insB, if_neg hgm] at h; simp only [InsAt, if_neg hgm]; exact hasB_sound h)
+  | br o t =>
+    simp only [insB, Bool.and_eq_true] at h
+    exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
+  | call g | tail g =>
+    simp only [insB, Bool.and_eq_true] at h
+    exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
+  | fr _ | callInd _ | ret => exact hasB_sound h
+  | other _ => trivial
+
+/-- The check is right. -/
+theorem placedB_sound {I : Img} (h : I.placedB = true) :
+    Placed I.prog I.gc I.code.toList I.base I.ent I.obj I.adr := by
+  have key : ∀ {f F}, I.fns[f]? = some F → fnB I f F = true := by
+    intro f F hF
+    have := List.all_eq_true.mp h f (List.mem_range.mpr (Array.getElem?_eq_some_iff.mp hF).1)
+    rw [hF] at this; exact this
+  have adrE : ∀ {f F}, I.fns[f]? = some F → ∀ i, I.adr f i = F.adr.getD i 0 := by
+    intro f F hF i; unfold adr; rw [hF]; rfl
+  refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi => ?_, fun f i => ?_, fun w g hg => ?_⟩
+  case refine_4 =>
+    cases hF : I.fns[f]? with
+    | none => unfold adr; rw [hF]; exact Nat.two_pow_pos 64
+    | some F =>
+      have := key hF
+      simp only [fnB, Bool.and_eq_true] at this
+      rw [adrE hF, Array.getD_eq_getD_getElem?]
+      cases hi : F.adr[i]? with
+      | none => exact Nat.two_pow_pos 64
+      | some x =>
+        obtain ⟨hl, hx⟩ := Array.getElem?_eq_some_iff.mp hi
+        have := Array.all_eq_true.mp this.1.2 i hl
+        rw [hx] at this; exact of_decide_eq_true this
+  case refine_5 =>
+    obtain ⟨hl, hp, _⟩ := Array.findIdx?_eq_some_iff_getElem.mp hg
+    have : w.toNat = (I.fns[g]).obj + 3 := (beq_iff_eq.mp hp).symm
+    rw [this]; unfold obj; rw [Array.getElem?_eq_getElem hl]; rfl
+  all_goals
+    obtain ⟨F, hF, rfl⟩ := Option.map_eq_some_iff.mp hf
+    have hk := key hF
+    simp only [fnB, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq] at hk
+    obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, _⟩, h5⟩ := hk
+    have eE : I.ent f = F.ent := by unfold ent; rw [hF]; rfl
+    have eO : I.obj f = F.obj := by unfold obj; rw [hF]; rfl
+  · rw [eE, eO]; exact h1.imp id fun h => ⟨_, _, hasB_sound h⟩
+  · rw [eO, adrE hF]; exact ⟨h2, hasB_sound h3⟩
+  · have hi' : F.body[pc]? = some i := by rw [← Array.getElem?_toList]; exact hi
+    have := List.all_eq_true.mp h5 pc (List.mem_range.mpr (Array.getElem?_eq_some_iff.mp hi').1)
+    rw [hi'] at this
+    rw [adrE hF, adrE hF]; exact insB_sound this
+
+end Img
+end Mvmproof

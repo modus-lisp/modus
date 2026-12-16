@@ -10,16 +10,21 @@ the fourth are.  A frame slot holds nothing (`none`) until it is written: the na
 not clear a frame, so a program that reads a slot first gets whatever the stack held, and this
 spec gives it no meaning.  (The interpreter's frames start as zeros.)
 
-`stepF n` is the meaning of the frame instructions in a frame of `n` slots; `none` is undefined.
+Compiled code pushes registers nothing put a value in (saves around a call on a cold path), and an
+`&rest` function stores all four argument registers whatever it was passed.  So a pushed word may
+be unknown (`none`) too: `K` says which vregs are, and a word pushed, stored to a slot or popped
+from one of those is unknown in its turn.
+
+`stepF n K` is the meaning of the frame instructions in a frame of `n` slots; `none` is undefined.
 The calls themselves are not here: they need a program.
 -/
 namespace Mvmproof
 
 structure Act where
   s : S
-  stack : List UInt64
+  stack : List (Option UInt64)
   slot : Nat → Option UInt64
-  up : List UInt64
+  up : List (Option UInt64)
 
 inductive FOp where
   | push (r : Nat)
@@ -36,18 +41,22 @@ inductive FOp where
 def Act.set (A : Act) (d : Nat) (w : UInt64) : Act := { A with s := A.s.set d w }
 
 /-- Arguments 4 ... 3+k copied. -/
-def enterSlots (up : List UInt64) (slot : Nat → Option UInt64) : Nat → Nat → Option UInt64
+def enterSlots (up : List (Option UInt64)) (slot : Nat → Option UInt64) : Nat → Nat → Option UInt64
   | 0 => slot
-  | k + 1 => fun i => if i = 4 + k then up[k]? else enterSlots up slot k i
+  | k + 1 => fun i => if i = 4 + k then up[k]?.join else enterSlots up slot k i
 
-def stepF (n : Nat) (A : Act) : FOp → Option Act
-  | .push r => some { A with stack := A.s.reg r :: A.stack }
+/-- What the program knows of vreg `r`. -/
+def known (K : Nat → Bool) (s : S) (r : Nat) : Option UInt64 := if K r then none else some (s.reg r)
+
+def stepF (n : Nat) (K : Nat → Bool) (A : Act) : FOp → Option Act
+  | .push r => some { A with stack := known K A.s r :: A.stack }
   | .pop d => match A.stack with
-    | w :: st => some { A.set d w with stack := st }
+    | some w :: st => some { A.set d w with stack := st }
+    | none :: st => some { A with stack := st }   -- and `d` is unknown after it (`kF`)
     | [] => none
   | .slotRef d i => if i < n then (A.slot i).map (A.set d) else none
   | .slotSet i r =>
-    if i < n then some { A with slot := fun j => if j = i then some (A.s.reg r) else A.slot j } else none
+    if i < n then some { A with slot := fun j => if j = i then known K A.s r else A.slot j } else none
   | .slotAref d r =>
     let i := (A.s.reg r).toNat / 2
     if (A.s.reg r).toNat % 2 = 0 ∧ i < n then

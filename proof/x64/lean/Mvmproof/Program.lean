@@ -9,7 +9,8 @@ with the vregs in `K` unknown, comes to its `:ret` with the state `r`, where the
 are unknown.  It is a big-step relation, so it speaks of the runs that end.  It gives a run no
 meaning when
 
-* an instruction reads a vreg that is unknown (never set, or lost in a call or a template);
+* an instruction computes with a vreg that is unknown (never set, or lost in a call or a
+  template): unknown words may only be pushed, popped and stored to frame slots;
 * it reads a frame slot never written, or pops more than was pushed;
 * it reads or writes memory in the stack or in the collector's tables;
 * a GC check calls the collector;
@@ -34,6 +35,8 @@ inductive Ins where
   | callInd (r : Nat)
   | ret
   | tail (g : Nat)
+  /-- an instruction the spec does not have (its opcode): no run goes through it -/
+  | other (opc : Nat)
 
 structure Fn where
   n : Nat
@@ -45,7 +48,7 @@ structure Prog where
   ptr : UInt64 → Option Nat
 
 /-- The callee's activation. -/
-def Act.enter (A : Act) (up : List UInt64) : Act := ⟨A.s.clobber, [], fun _ => none, up⟩
+def Act.enter (A : Act) (up : List (Option UInt64)) : Act := ⟨A.s.clobber, [], fun _ => none, up⟩
 
 /-- The caller's after the call, `s1` being the callee's last state. -/
 def Act.back (A : Act) (s1 : S) : Act :=
@@ -79,8 +82,8 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       o.isBr = true → o.ok → (∀ v ∈ uses o, K v = false) → step A.s o = .jump s' →
       Runs E P gc f t z { A with s := s' } (kAfter o K) r Kr → Runs E P gc f pc z A K r Kr
   | fr {f pc z A K r Kr F o A'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fr o) →
-      o.ok → (∀ v ∈ usesF o, K v = false) → stepF F.n A o = some A' →
-      Runs E P gc f (pc + 1) z A' (kF K o) r Kr → Runs E P gc f pc z A K r Kr
+      o.ok → (∀ v ∈ usesF o, K v = false) → stepF F.n K A o = some A' →
+      Runs E P gc f (pc + 1) z A' (kF K A o) r Kr → Runs E P gc f pc z A K r Kr
   | call {f pc z A K r Kr F g s1 K1} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) s1 K1 →
       Runs E P gc f (pc + 1) z (A.back s1) (kBack K K1) r Kr → Runs E P gc f pc z A K r Kr
@@ -147,6 +150,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent adr : Nat → Nat) (
   | .callInd r => HasAt code base a (callIndT r) b
   | .ret => HasAt code base a retT b
   | .tail g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (teardownT ++ eJmpTo off) b
+  | .other _ => True
 
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/
 def padT (b : Nat → UInt8) : List UInt8 := [0x0F, 0x1F, 0x84, 0x00, b 0, b 1, b 2, b 3]

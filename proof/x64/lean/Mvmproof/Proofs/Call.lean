@@ -113,7 +113,7 @@ theorem pad_ok {b b' : Nat → UInt8} {a t : Nat} (h : HasAt code base a (padT b
 
 /-- Into a function and back out of it. -/
 theorem enter_ok (hP : Placed P gc code base ent obj adr) {g : Nat} {G : Fn} (hG : P.fn g = some G) {s : S}
-    {up : List UInt64} {K K1 : Nat → Bool} {s1 : S} {z : Nat}
+    {up : List (Option UInt64)} {K K1 : Nat → Bool} {s1 : S} {z : Nat}
     (ih : Good code base E P adr g 0 z ⟨s.clobber, [], fun _ => none, up⟩ K s1 K1) {m1 : X}
     (hE : Entry E G.n K s up m1) (hz : (m1.reg 4).toNat = E.lo + z) (hr : m1.rip = ent g ∨ m1.rip = obj g) :
     Reaches code base (Ret (entryCtx E G.n m1) s1 K1) m1 := by
@@ -297,7 +297,7 @@ theorem br_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent adr : Nat → Na
     refine ⟨fun s' hs => (H.1 s' hs).mono fun m' ⟨r, h⟩ => ⟨by rw [r]; omega, h⟩,
       fun s' hs => (H.2 s' hs).mono fun m' ⟨r, h⟩ => ⟨by rw [r]; omega, h⟩⟩
 
-theorem fr_ok {n : Nat} {A A' : Act} {o : FOp} (hn : n ≤ 504) (ho : o.ok) (hs : stepF n A o = some A') : ImplF o := by
+theorem fr_ok {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (hn : n ≤ 504) (ho : o.ok) (hs : stepF n K A o = some A') : ImplF o := by
   refine emitF_impl ho ?_
   cases o <;> first | trivial | skip
   all_goals
@@ -482,7 +482,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
 address at RSP, `z` bytes of stack free below it). -/
 theorem function_returns {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool} {ent obj : Nat → Nat}
     {adr : Nat → Nat → Nat} (hP : Placed P gc code base ent obj adr) (hap : E.Apart) (hg : gc = true → E.Cfg)
-    {f z : Nat} {F : Fn} (hf : P.fn f = some F) {s r : S} {up : List UInt64} {K Kr : Nat → Bool}
+    {f z : Nat} {F : Fn} (hf : P.fn f = some F) {s r : S} {up : List (Option UInt64)} {K Kr : Nat → Bool}
     (h : Runs E P gc f 0 z ⟨s.clobber, [], fun _ => none, up⟩ K r Kr) {m : X} (hr : m.rip = ent f ∨ m.rip = obj f)
     (hE : Entry E F.n K s up m) (hz : (m.reg 4).toNat = E.lo + z) :
     Reaches code base (fun m' =>

@@ -1875,10 +1875,14 @@
         (if *cl-repl-rpi-p* *cl-repl-rpi-core-source* "")
         ;; a core from a file on the card when the firmware placed none; REBOOT (:TRYBOOT)
         (if *cl-repl-rpi-p* (mvm-text "lib/core-from-card.lisp") "")
-        ;; PACKED (UNSIGNED-BYTE 32) VECTORS ON (prelude.lisp %U32-VECTORS-P), on the Pi only:
-        ;; not in the shared core source above, which the bare x64 images include too and
-        ;; whose compilers do not set *U32-VECTORS-P*
-        (if *cl-repl-rpi-p* (format nil "~%(defun %u32-vectors-p () t)~%") "")
+        ;; PACKED (UNSIGNED-BYTE 32) AND DOUBLE-FLOAT VECTORS ON (prelude.lisp %U32-VECTORS-P,
+        ;; %F64-VECTORS-P), on bare AArch64 (the Pi and QEMU virt): the layout hosted AArch64
+        ;; has (build-aarch64-cli), so a pea's AArch64 layer is one for both.  Not in the
+        ;; shared core source above, which the bare x64 images include too and whose
+        ;; compilers do not set *U32-VECTORS-P*
+        (if (or *cl-repl-rpi-p* *cl-repl-virt-p*)
+            (format nil "~%(defun %u32-vectors-p () t)~%(defun %f64-vectors-p () t)~%")
+            "")
         ;; GPIO / system timer / activity LED (what the mini-Lisp rpi-periph image had).
         (if *cl-repl-rpi-p* (%rpi-net-text "bcm2835-gpio.lisp") "")))))
 
@@ -4025,10 +4029,23 @@
                   ;; (CL-USER::*RPI-THREADS-P*, not boot-rpi-cl's *RPI-CL-THREADS*: that
                   ;; file is loaded AFTER this text is built, so the old test was always
                   ;; false and runtime-JIT'd code on a thread wrote MAIN's window.)
-                  (progn
+                  ;; THE WIDTH MARKS ARE ON WITH OR WITHOUT THREADS, as hosted AArch64
+                  ;; has them (hosted-layout-env LAYOUT-COINIT-TEXT): the per-thread
+                  ;; window bit and the convention-region bit.  With no window
+                  ;; (*A64-TLS-WINDOW* off) the translator masks both, so the code
+                  ;; is unchanged -- but the bytecode is the hosted image's, and a
+                  ;; pea's AArch64 layer written there replays here.  So is the main
+                  ;; binding stack's block, #x10020000 as hosted-layout-env puts it:
+                  ;; here it is only ever NAMED, by inline paths behind the flag word
+                  ;; #x10000D60, which nothing on a bare image sets (its %DYNB-MAIN-INIT
+                  ;; is net/hosted-sync.lisp's) -- #x10020000 is the other threads'
+                  ;; windows on a bare board (fixed-addresses :A64-BARE-OTHER-WINDOWS).
+                  (concatenate 'string "
+  (setq *tls-window* t) (setq *tls-window-a64* t) (setq *conv-relative* t)
+  (setq *hosted-layout* (list* :main-dynb #x10020000 *hosted-layout*))"
                     (if cl-user::*rpi-threads-p*
                         "
-  (setq *a64-tls-window* t) (setq *tls-window* t) (setq *tls-window-a64* t) (setq *a64-tls-tsd-offset* nil)"
+  (setq *a64-tls-window* t) (setq *a64-tls-tsd-offset* nil)"
                         "")))
                 (cond
                   ;; :VIRT — the fixpoint UART VA, NOT a Pi peripheral address.
@@ -5326,8 +5343,10 @@
   (when cl-user::*small-image*
     (setq *pool-coalesce* t
           *nfn-table-p* nil)))
-;; ... and packed u32 vectors' arms (compiler.lisp *U32-VECTORS-P*), with them.
-(when cl-user::*cl-repl-rpi-p* (setq *u32-vectors-p* t))
+;; ... and packed u32 and double-float vectors' arms (compiler.lisp *U32-VECTORS-P*,
+;; *F64-VECTORS-P*), with them.
+(when (or cl-user::*cl-repl-rpi-p* cl-user::*cl-repl-virt-p*)
+  (setq *u32-vectors-p* t *f64-vectors-p* t))
 
 ;;; DIVERGENCE 6/7 (:I386 arm) — the 32-bit x86 boot descriptor and console.
 ;;;

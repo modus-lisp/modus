@@ -1395,6 +1395,10 @@
 ;; NARROW STRINGS ON (prelude.lisp %NARROW-STRINGS-P): the aarch64 collector
 ;; sizes #x13 as bytes, so the reader makes them.  Last definition wins.
 (defun %narrow-strings-p () t)
+;; ... but no 32-bit (#x15) strings, as the AOT build (*STRING32-P* NIL below) and
+;; hosted AArch64: in-image compiles agree with the baked code, and a pea's AArch64
+;; layer is one for both (fasl.lisp class :VECTORS).
+(defun %string32-strings-p () nil)
 (defun %core-cursor-slot () #x10000F60)
 ;; Restore progress (lib/save-image.lisp %CORE-PROGRESS): the phase into a word
 ;; of the Device RAM window (0x111Fxxxx survives a board reset; this word is

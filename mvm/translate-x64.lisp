@@ -5866,6 +5866,20 @@
                 (vobj (second operands))
                 (vidx (third operands))
                 (d (dest-phys-or-scratch vd)))
+           (if (eq (vreg-phys vobj) +scratch-reg+)
+           ;; The OBJECT is in RAX (VR): the index cannot go through RAX, which
+           ;; the arm below does first -- it then added the scaled index to
+           ;; itself and read [8*real_idx + 7].  R13 carries the address here.
+           ;; (No build emits this pattern today; found by mvmproof's template
+           ;; test.)
+           (progn
+             (emit-push buf 'r13)
+             (emit-load-vreg buf vidx 'r13)
+             (emit-shl-reg-imm buf 'r13 2)
+             (emit-add-reg-reg buf 'r13 +scratch-reg+)
+             (emit-mov-reg-mem buf d 'r13 7)
+             (emit-pop buf 'r13))
+           (progn
            ;; Compute address in scratch: Vidx*4  (= real_idx*8)
            (let ((pidx (vreg-phys vidx)))
              (if pidx
@@ -5891,7 +5905,7 @@
                          (emit-load-vreg buf vobj 'r13)
                          (emit-add-reg-reg buf +scratch-reg+ 'r13)
                          (emit-pop buf 'r13))))
-                 (emit-mov-reg-mem buf d +scratch-reg+ 7)))
+                 (emit-mov-reg-mem buf d +scratch-reg+ 7)))))
            (maybe-store-scratch buf vd)))
 
         ((op= +op-aset+)

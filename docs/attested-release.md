@@ -97,7 +97,7 @@ To do:
   - [ ] the web build
 - [ ] the recipe file, and one entry point that runs it
 - [ ] the SNP guest: the builder booting under SEV-SNP with the memory a build needs (done:
-      1 GB, from stage 0), the fetch / check / build / hash loop, the Merkle root in
+      2.5 GB, from stage 0), the fetch / check / build / hash loop, the Merkle root in
       `REPORT_DATA`
 - [ ] a verifier: report chain, `MEASUREMENT` against the DDC'd LTS image, `HOST_DATA`
       against the audited tarball, `REPORT_DATA` against the published outputs

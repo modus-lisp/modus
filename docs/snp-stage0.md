@@ -339,6 +339,31 @@ and the image came out with no code ("native 0"), failing later on an index erro
 dropped before the copy now, and the copy says why when it returns nothing.  It failed the same
 under OVMF; a hosted builder (16 GB) never saw it.
 
+**The size of the guest (2026-12-16).**  The layout was drawn for a 1 GB rented server: two
+324 MB semispaces.  In the first whole release round five of eight targets failed in it.
+linux-arm64 and macos-arm64 ran out of heap; the three `MODUS_BUILDER=1` targets hit a 2-hour
+timeout.  The same builder-linux-x64 blob under plain KVM, its GC words read through the QEMU
+monitor: from the start of translation 6 collections a second, each copying 308 MB, and no
+progress.  What survives a collection, at most, in the 2.5 GB layout (two 1112 MB semispaces):
+
+| target | collections | most survivors |
+|---|---|---|
+| linux-x64 | 18 | 252 MB |
+| builder-linux-x64 | 20 | 263 MB (308 MB in the old layout, which collected at a worse moment) |
+| builder-windows-x64 | 21 | 282 MB |
+| kiln-windows-x64 | 22 | 283 MB |
+| linux-arm64 | 22 | 359 MB |
+| macos-arm64 | 22 | 369 MB |
+
+Those are floors: a collection seldom falls on the peak.  The guest's `-m` comes from the
+builder's layout file (`:RAM-END`), so script and image cannot disagree.
+
+**A failed build is never signed as `ok`.**  The old builder signed `result ok` over
+linux-arm64's missing output: LOAD reported the error and went on.  The build script now runs
+as `modus --script` runs one (the first error ends it), a missing output makes the result
+`failed`, and a translator error ends the build.  `test/run-ab-fail-closed.sh BUILDER.efi DIR`
+checks it on a plain machine.
+
 This is the only route now.  The OVMF/UKI route (`attested-build-local.sh`, VPSBG) was removed
 after a0e9422f (docs/attested-release.md, "The OVMF route, retired"); `builder.efi` stays a build
 product, the container `snp-stage0-blob.py` takes the kernel from.  `test/run-ab-lossy-fetch.sh`

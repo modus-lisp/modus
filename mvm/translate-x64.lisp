@@ -4581,16 +4581,22 @@
            (cond
              ((and pd ps)
               (emit-mov-mem-reg buf pd ps -1))
+             ;; One operand spilled: it goes through RAX -- unless the OTHER one
+             ;; is VR, which is RAX (the load then overwrote it: the store
+             ;; wrote the address into itself, or went to [value + off]).
+             ;; R13 then.
              ((and pd (null ps))
-              (emit-push buf 'rax)
-              (emit-load-vreg buf vs 'rax)
-              (emit-mov-mem-reg buf pd 'rax -1)
-              (emit-pop buf 'rax))
+              (let ((tmp (if (eq pd 'rax) 'r13 'rax)))
+                (emit-push buf tmp)
+                (emit-load-vreg buf vs tmp)
+                (emit-mov-mem-reg buf pd tmp -1)
+                (emit-pop buf tmp)))
              ((and (null pd) ps)
-              (emit-push buf 'rax)
-              (emit-load-vreg buf vd 'rax)
-              (emit-mov-mem-reg buf 'rax ps -1)
-              (emit-pop buf 'rax))
+              (let ((tmp (if (eq ps 'rax) 'r13 'rax)))
+                (emit-push buf tmp)
+                (emit-load-vreg buf vd tmp)
+                (emit-mov-mem-reg buf tmp ps -1)
+                (emit-pop buf tmp)))
              (t
               (emit-push buf 'rax)
               (emit-push buf 'r13)
@@ -4611,16 +4617,22 @@
            (cond
              ((and pd ps)
               (emit-mov-mem-reg buf pd ps 7))
+             ;; One operand spilled: it goes through RAX -- unless the OTHER one
+             ;; is VR, which is RAX (the load then overwrote it: the store
+             ;; wrote the address into itself, or went to [value + off]).
+             ;; R13 then.
              ((and pd (null ps))
-              (emit-push buf 'rax)
-              (emit-load-vreg buf vs 'rax)
-              (emit-mov-mem-reg buf pd 'rax 7)
-              (emit-pop buf 'rax))
+              (let ((tmp (if (eq pd 'rax) 'r13 'rax)))
+                (emit-push buf tmp)
+                (emit-load-vreg buf vs tmp)
+                (emit-mov-mem-reg buf pd tmp 7)
+                (emit-pop buf tmp)))
              ((and (null pd) ps)
-              (emit-push buf 'rax)
-              (emit-load-vreg buf vd 'rax)
-              (emit-mov-mem-reg buf 'rax ps 7)
-              (emit-pop buf 'rax))
+              (let ((tmp (if (eq ps 'rax) 'r13 'rax)))
+                (emit-push buf tmp)
+                (emit-load-vreg buf vd tmp)
+                (emit-mov-mem-reg buf tmp ps 7)
+                (emit-pop buf tmp)))
              (t
               (emit-push buf 'rax)
               (emit-push buf 'r13)
@@ -5741,16 +5753,19 @@
                  (cond
                    ((and po ps)
                     (emit-mov-mem-reg buf po ps offset))
+                   ;; as SETCAR: R13 when the other operand is VR
                    ((and po (null ps))
-                    (emit-push buf 'rax)
-                    (emit-load-vreg buf vs 'rax)
-                    (emit-mov-mem-reg buf po 'rax offset)
-                    (emit-pop buf 'rax))
+                    (let ((tmp (if (eq po 'rax) 'r13 'rax)))
+                      (emit-push buf tmp)
+                      (emit-load-vreg buf vs tmp)
+                      (emit-mov-mem-reg buf po tmp offset)
+                      (emit-pop buf tmp)))
                    ((and (null po) ps)
-                    (emit-push buf 'rax)
-                    (emit-load-vreg buf vobj 'rax)
-                    (emit-mov-mem-reg buf 'rax ps offset)
-                    (emit-pop buf 'rax))
+                    (let ((tmp (if (eq ps 'rax) 'r13 'rax)))
+                      (emit-push buf tmp)
+                      (emit-load-vreg buf vobj tmp)
+                      (emit-mov-mem-reg buf tmp ps offset)
+                      (emit-pop buf tmp)))
                    (t
                     (emit-push buf 'rax)
                     (emit-push buf 'r13)
@@ -5915,6 +5930,39 @@
                 (vidx (second operands))
                 (vs (third operands)))
            (emit-shared-store-guard buf state vobj vs)
+           (if (or (eq (vreg-phys vobj) +scratch-reg+) (eq (vreg-phys vs) +scratch-reg+))
+           ;; The OBJECT or the VALUE is in RAX (VR): the arm below builds the
+           ;; address in RAX, so the object was gone before it was added, or
+           ;; the address was stored as the value.  R13 carries the address
+           ;; here, and a spilled operand goes through a saved RAX.
+           (progn
+             (emit-push buf 'r13)
+             (emit-load-vreg buf vidx 'r13)
+             (emit-shl-reg-imm buf 'r13 2)
+             (let ((pobj (vreg-phys vobj)))
+               (if pobj
+                   (emit-add-reg-reg buf 'r13 pobj)
+                   (progn
+                     (emit-push buf 'rax)
+                     (emit-load-vreg buf vobj 'rax)
+                     (emit-add-reg-reg buf 'r13 'rax)
+                     (emit-pop buf 'rax))))
+             (let ((g (translate-state-card-label state)))
+               (when g
+                 (emit-push buf 'rax)
+                 (emit-lea buf 'rax 'r13 7)
+                 (emit-x64-card-mark-inline buf)
+                 (emit-pop buf 'rax)))
+             (let ((ps (vreg-phys vs)))
+               (if ps
+                   (emit-mov-mem-reg buf 'r13 ps 7)
+                   (progn
+                     (emit-push buf 'rax)
+                     (emit-load-vreg buf vs 'rax)
+                     (emit-mov-mem-reg buf 'r13 'rax 7)
+                     (emit-pop buf 'rax))))
+             (emit-pop buf 'r13))
+           (progn
            ;; Compute address in scratch: Vidx*4
            (let ((pidx (vreg-phys vidx)))
              (if pidx
@@ -5945,7 +5993,7 @@
                    (emit-push buf 'r13)
                    (emit-load-vreg buf vs 'r13)
                    (emit-mov-mem-reg buf +scratch-reg+ 'r13 7)
-                   (emit-pop buf 'r13))))))
+                   (emit-pop buf 'r13))))))))
 
         ((op= +op-array-len+)
          ;; (array-len Vd Vobj) — extract element count from header

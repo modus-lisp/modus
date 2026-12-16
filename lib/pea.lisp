@@ -1136,7 +1136,9 @@
 ;;; runtime can change freely), and one whose compiler moved declines the old
 ;;; layer, which then reads source.  Not a build hash, and it sees only what
 ;;; the probe exercises: extend the probe when a convention it misses breaks
-;;; a pea; %FASL-PORTABLE-ABI stays for deliberate breaks.
+;;; a pea; %FASL-PORTABLE-ABI stays for deliberate breaks.  (It had no
+;;; variable-size allocation, so the count check of modus 13cc9e40 left it
+;;; as it was, and layers without the check went on being replayed.)
 
 (defun %pea-codegen-probe-text ()
   "The probe: a file of the forms whose expansions callers inline."
@@ -1193,6 +1195,17 @@
 (define-condition probe-error (error) ((what :initarg :what :reader probe-what)))
 (defmacro with-v ((var) &body b) `(let ((,var *v*)) ,@b))
 (defun uses-macro () (with-v (q) (signal 'probe-error :what q)))
+(defun allocs (n)
+  (list (make-array n) (make-array n :initial-element n) (make-string n) (make-list n)
+        (make-array n :element-type '(unsigned-byte 8))
+        (make-array n :element-type 'single-float) (make-array (list n 2))))
+(defun accesses (a i v s)
+  (declare (type (simple-array (unsigned-byte 8) (*)) v) (type simple-string s))
+  (setf (aref a i) (aref v i) (aref v i) 1 (svref a i) (schar s i) (char s i) #\\b (elt a i) 2)
+  (list (length a) (length v) (subseq a i) (replace v v :start1 i) (fill v 0)))
+(defun types (x)
+  (list (typep x '(simple-array (unsigned-byte 8) (*))) (typep x 'simple-vector) (typep x '(integer 0 9))
+        (stringp x) (vectorp x) (arrayp x) (the fixnum x)))
 ")
 
 (defvar *pea-codegen-fingerprint* nil)
@@ -1200,13 +1213,14 @@
 (defun %pea-codegen-cache-file ()
   "Where this build's fingerprint is kept between runs, or NIL: named by the
    FASL cache's build key, a hash of the compiler's source and the build's
-   configuration -- what can change the fingerprint (the class carries the
-   fingerprint itself, never this key).  The probe is 1.7 G instructions on
+   configuration -- and by the probe's text, this file's: what can change the
+   fingerprint (the class carries the fingerprint itself, never this key).  The probe is 1.7 G instructions on
    hosted arm32: more than loading a small library's layer."
   (ignore-errors
    (let ((key (%pea-int-call "%FASL-BUILD-KEY")))
      (and (stringp key) (> (length key) 0)
-          (concatenate 'string (pea-cache-directory) "codegen/" key)))))
+          (concatenate 'string (pea-cache-directory) "codegen/" key "-"
+                       (%pea-int-call "%FASL-HASH-STRING" (%pea-codegen-probe-text)))))))
 
 (defun %pea-codegen-fingerprint ()
   "The hash of this image's portable-shape compile of the probe: computed once

@@ -5552,8 +5552,9 @@ modus: heap exhausted -- this machine needs more RAM
          (i386-emit-pop-reg buf +i386-edi+)
          (i386-emit-pop-reg buf +i386-esi+))
 
-        ((op= +op-yield+)
-         ;; Preemption check: stub (NOP)
+        ((or (op= +op-yield+) (op= +op-safepoint+))
+         ;; Preemption check: stub (NOP).  :SAFEPOINT (a pea's portable layer
+         ;; plants it at loop back-edges) is the same here: nothing preempts
          (i386-emit-nop buf))
 
         ((op= +op-atomic-xchg+)

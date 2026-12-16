@@ -517,8 +517,17 @@
         (:yield (setq yields t))))
     ;; *TLS-WINDOW* too: only the hosted threaded images (x86-64, AArch64)
     ;; have it on, and a DDC rebuild of another target from them resets it.
-    (if (or raw (and yields *park-safepoints* (or *tls-window* *bare-safepoints*)))
-        (let ((park (and *park-safepoints* (or *tls-window* *bare-safepoints*) (not raw))) (out nil))
+    ;; THE PORTABLE SHAPE (a pea's layer) ALWAYS PARKS: its code runs on images
+    ;; with preemptive threads and on images with none, and one layer is for
+    ;; both -- where nothing preempts, every back-end makes :SAFEPOINT its YIELD.
+    (if (or raw (and yields (or (and (boundp '*mvm-portable-shape*)
+                                     (symbol-value '*mvm-portable-shape*))
+                                (and *park-safepoints* (or *tls-window* *bare-safepoints*)))))
+        (let ((park (and (not raw)
+                         (or (and (boundp '*mvm-portable-shape*)
+                                  (symbol-value '*mvm-portable-shape*))
+                             (and *park-safepoints* (or *tls-window* *bare-safepoints*)))))
+              (out nil))
           (dolist (insn ir)
             (case (car insn)
               (:raw-mark nil)

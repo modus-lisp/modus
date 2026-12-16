@@ -2777,8 +2777,9 @@
        (rv-emit-load-word buf +rv-s10+ +rv-sp+ 0)
        (rv-emit-addi buf +rv-sp+ +rv-sp+ 96))
 
-      (#.+op-yield+
-       ;; Preemption check, which the compiler plants at EVERY LOOP BACK-EDGE.
+      ((#.+op-yield+ #.+op-safepoint+)
+       ;; Preemption check, which the compiler plants at EVERY LOOP BACK-EDGE
+       ;; (:SAFEPOINT where a pea's portable layer does: the same here).
        ;;
        ;; HOSTED IT IS A NOP, as translate-x64 makes it under *x64-linux-mode*
        ;; ("LINUX: NOP (no scheduler, no deadline)") and as i386, ppc, 68k and

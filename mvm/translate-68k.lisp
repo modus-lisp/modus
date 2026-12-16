@@ -3525,8 +3525,8 @@
        (let ((mask (logior (ash 1 0) (ash 1 1) (ash 1 2) (ash 1 3))))
          (m68k-emit-movem-from-postinc buf mask)))
 
-      (#.+op-yield+
-       ;; Preemption check: NOP stub
+      ((#.+op-yield+ #.+op-safepoint+)
+       ;; Preemption check: NOP stub (:SAFEPOINT, a pea layer's back-edge, too)
        (m68k-emit-nop buf)
        (m68k-emit-nop buf))
 

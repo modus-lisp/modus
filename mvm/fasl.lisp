@@ -921,7 +921,11 @@
           :mv (list (v (lambda () (ct-mv-count-addr))) (v (lambda () (ct-mv-values-addr))))
           :conv-delta (let ((d (v (lambda () *conv-delta*)))) (if (integerp d) d 0))
           :main-dynb (v (lambda () (%main-dynb-base)))
-          :safepoints (if (and (boundp (quote *park-safepoints*)) (symbol-value (quote *park-safepoints*))) 1 0)
+          ;; the portable shape plants :SAFEPOINTs whatever this image's threads
+          ;; (compiler.lisp %IR-SAFEPOINTS), so its class does not depend on them
+          :safepoints (if (or portable
+                              (and (boundp (quote *park-safepoints*)) (symbol-value (quote *park-safepoints*))))
+                          1 0)
           :ir-alloc (if (equal (v (lambda () (%ira-env "MODUS_IR_ALLOC"))) "1") 1 0)
           :imm-ops (if (v (lambda () (%ir-imm-ops-p))) 1 0))))))
 

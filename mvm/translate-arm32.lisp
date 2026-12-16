@@ -3251,8 +3251,8 @@
          (arm32-ldr buf +arm-r2+ +arm-r11+ -12)
          (arm32-ldr buf +arm-r3+ +arm-r11+ -16))
 
-        (#.+op-yield+
-         ;; NOP on all ARM32 variants. WFE halts the CPU on QEMU raspi2b
+        ((#.+op-yield+ #.+op-safepoint+)
+         ;; NOP on all ARM32 variants (:SAFEPOINT, a pea layer's back-edge, too). WFE halts the CPU on QEMU raspi2b
          ;; with no wake event, causing 0% CPU hang in polling loops.  So it is
          ;; nothing at all (a NOP with MODUS_ARM32_NOPS=1).
          (when *arm32-keep-nops* (arm32-nop buf)))

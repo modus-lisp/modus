@@ -4435,7 +4435,13 @@
            (emit-load-vreg buf vs d)
            (when (> pos 0)
              (emit-shr-reg-imm buf d pos))
-           (emit-and-reg-imm buf d mask)
+           ;; AND takes a sign-extended imm32, so a mask of 32 bits or more
+           ;; came out as -1 (or worse): clear the top bits by shifts instead.
+           (cond ((>= size 64))
+                 ((>= size 32)
+                  (emit-shl-reg-imm buf d (- 64 size))
+                  (emit-shr-reg-imm buf d (- 64 size)))
+                 (t (emit-and-reg-imm buf d mask)))
            (maybe-store-scratch buf vd)))
 
         ;; ============================================

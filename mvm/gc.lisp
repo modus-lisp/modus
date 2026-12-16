@@ -2088,6 +2088,15 @@
         (ceiling (%gc-gen-meta-ref 9)))
     (- (if (and (> ceiling (%gc-old-lo)) (< ceiling end)) ceiling end) (%gc-old-hi))))
 
+(defun gc (&key full)
+  "Collect now, as SBCL's SB-EXT:GC: one collection of this thread's active
+   region; with :FULL, where an old space exists (generational heaps), a major
+   collection of it too.  NIL, as SBCL returns."
+  (%gc-collect-here)
+  (when (and full (%gc-old-space-p) (%gc-gen-meta))
+    (gc-major))
+  nil)
+
 (defun gc-gen-report ()
   "(:old MB :promoted MB :majors N :failures N :state S), or NIL."
   (when (%gc-gen-meta)

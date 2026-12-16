@@ -102,10 +102,11 @@
            "*GC-RUN-TIME*" "BYTES-CONSED-BETWEEN-GCS" "*AFTER-GC-HOOKS*"))
 
 ;;; EXIT and QUIT are MODUS's (lib/cli-toplevel.lisp exports them at startup, so
-;;; `(exit)' works in CL-USER without installing this file): SB-EXT re-exports
+;;; `(exit)' works in CL-USER without installing this file), and so is GC
+;;; (mvm/gc.lisp, :FULL included): SB-EXT re-exports
 ;;; those symbols rather than its own, so a package using MODUS and SB-EXT has
 ;;; no conflict, and SB-EXT:EXIT below defines the one symbol.
-(dolist (n (list "EXIT" "QUIT"))
+(dolist (n (list "EXIT" "QUIT" "GC"))
   (let ((ms (find-symbol n "MODUS")) (es (find-symbol n "SB-EXT")))
     (when (and ms (not (eq ms es)))
       (when es (unintern es "SB-EXT"))
@@ -728,14 +729,6 @@
        ,old)))
 (defmacro sb-ext:atomic-incf (place &optional (diff 1)) `(%sb-atomic-add ,place ,diff))
 (defmacro sb-ext:atomic-decf (place &optional (diff 1)) `(%sb-atomic-add ,place (- ,diff)))
-
-(defun sb-ext:gc (&rest options)
-  "Force one collection of THIS thread\'s active region.  :FULL and :GEN are
-   accepted and ignored: modus\'s collector is a single-generation copier per
-   region, so there is no less-than-full collection to ask for."
-  options
-  (%gc-collect-here)
-  nil)
 
 ;;; ---- floats as bits (SB-KERNEL), SBCL's spellings ------------------------------------------
 ;;;

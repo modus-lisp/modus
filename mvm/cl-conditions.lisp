@@ -3241,8 +3241,8 @@
                        "RUN-NET-PIPELINE" "HTTP-FETCH"
                        "PMU-START" "PMU-STOP" "PMU-READ" "PMU-MEASURE" "PMU-PROFILE"
                        "PMU-ANNOTATE"
-                       ;; the generational collector (docs/generational-gc.md), as SB-EXT:GC
-                       "GC-TENURE" "GC-UNTENURE" "GC-MAJOR" "GC-GEN-RESERVE" "GC-GEN-REPORT"
+                       ;; collect now (SB-EXT:GC), and the generational collector (docs/generational-gc.md)
+                       "GC" "GC-TENURE" "GC-UNTENURE" "GC-MAJOR" "GC-GEN-RESERVE" "GC-GEN-REPORT"
                        ;; the JIT's documented settings (as SB-EXT:*EVALUATOR-MODE*)
                        "*JIT-ON*" "*JIT-HOT-ONLY*" "*JIT-HOT-CALLS*"
                        ;; what org libraries (cl-transport, natrium, operandi, seal)

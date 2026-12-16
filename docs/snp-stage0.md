@@ -252,7 +252,7 @@ AESKEYGENASSIST, PCLMULQDQ, MOV to/from CRn, CPUID), covered by the three-assemb
 - More than one vCPU on real hardware (the ROM parks APs; the measurement for 2 vCPUs is
   predicted offline only).
 - Other hosts: a Genoa/Turin CPU (`--vcpu-type`), other QEMU/kernel versions, a provider's VMM.
-- The builder ported from UEFI to stage 0 (below).
+- The stage-0 builder on another host (VPSBG still runs the OVMF route).
 
 ## What the Proxmox host needs (EPYC 7C13, Milan)
 
@@ -271,28 +271,73 @@ for it (`/mnt/data-fast/claude/qemu-snp`).  What it took (it had SEV and SEV-ES 
   `-machine q35,confidential-guest-support=sev0 -object sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1 -cpu EPYC-Milan -smp 1 -m 512 -bios stage0.rom -fw_cfg name=opt/modus/blob,file=BLOB -nodefaults -serial stdio`.
 - **Tools**: sev-snp-measure for the verifier; snpguest (or our verifier) to read the report.
 
-## Porting the builder from UEFI to stage 0
+## The builder under stage 0 (2026-12-16)
 
-The builder is a UEFI application today (`boot/boot-uefi-x64.lisp` + `boot/boot-uefi-snp.lisp`)
-running under OVMF.  Entering it from stage 0 instead:
+`bash scripts/stage0-attested-build.sh WORKDIR` runs the whole attested round on this host's
+SNP, with stage 0 in place of OVMF:
 
-- **Entry**: a flat image linked at `#x1000000`, entered in long mode with RDI = hand-off.  The
-  bare x64 multiboot images (`boot/boot-x64.lisp`) already start from flat long-mode code; the
-  stage-0 entry is that minus the multiboot header and the 32→64-bit switch, plus reading the
-  hand-off instead of the multiboot info.
-- **Memory**: no UEFI memory map and no `AllocatePages`.  Under SNP only the blob is validated,
-  so the heap and stacks must be made private + PVALIDATEd by the builder, with the hand-off's
-  GHCB (the same two calls stage 0 makes per page; 2 MB PVALIDATE would cut them 512-fold).
-  RAM size: from fw_cfg (`etc/e820`) or a fixed layout.  The RMP-side mistakes recorded in
-  `boot-uefi-snp.lisp` (OVMF's already-validated shared page) do not arise: nothing outside the
-  work area, CPUID/secrets pages and the blob was ever validated.
-- **I/O**: serial through the GHCB (stage 0's `io-out`); inputs either concatenated into the
-  blob (they are then covered by the measurement — the strongest option) or read with the same
-  fw_cfg DMA code and hashed by the builder; output over serial or a shared-page region the host
-  reads.
-- **Attestation**: the SNP_GUEST_REQUEST the UEFI builder already makes works unchanged, given
-  the secrets page GPA (hand-off +96) and a shared page for the request/response pair -- the
-  test payload makes exactly that request from stage 0's hand-off (shared region + `#x2000` /
-  `#x3000`), on real hardware.
-- **What goes away**: OVMF, its SEC/PEI/DXE, the PE loader, and UEFI boot services in the
-  trusted path — the measured code becomes stage 0 (~4.3 KB) plus the builder itself.
+1. the inputs archive (`scripts/make-builder-input.py`; SCRIPT / OUTPUT / ENV as
+   `attested-build-local.sh`);
+2. the builder image (`mvm/build-uefi-builder.lisp`, or `BUILDER=` an existing one);
+3. the blob (`scripts/snp-stage0-builder.sh BUILDER.efi INPUTS.tar OUT.blob`) and the ROM for it
+   (`snp-stage0.sh`);
+4. the prediction: `sev-snp-measure --mode snp --vcpus 1 --vcpu-type EPYC-Milan --ovmf ROM`,
+   which must equal `snp-stage0-measure.py`'s;
+5. the launch (`-bios stage0.rom -fw_cfg name=opt/modus/blob,...`, a virtio-net NIC, the guest's
+   port forwarded to an ephemeral port on 127.0.0.1), until the guest says `AB-SERVING`;
+6. it fetches the manifest, the report and the outputs, stops QEMU (by PID), and checks: the
+   manifest's inputs are the archive's; every output is the manifest's hash; every output is
+   SBCL's build of the same tree, byte for byte; the report chains to AMD's ARK, its signature is
+   good, MEASUREMENT is the prediction and REPORT_DATA is SHA-512(manifest).  `PASS`, exit 0.
+
+**The same builder image as the UEFI route, unchanged.**  The blob is
+
+| offset | what |
+|---|---|
+| 0 | the entry shim (`scripts/snp-stage0-builder.lisp`, ~22 KB, padded to 64 KB) |
+| `#x10000` | the kernel: the bytes `builder.efi`'s UEFI stub would copy to `#x100000`, taken out of the PE file (`snp-stage0-blob.py kernel` finds the stub's copy loop and reads its source offset and length) |
+| after it | the inputs archive |
+
+so stage 0's hash of the blob, and so the launch measurement, covers stage 0, the shim, the
+builder and the inputs.  No UEFI service runs; nothing outside the measured blob is executed.
+The builder's own code does not know it was not started by its UEFI stub: the shim leaves the
+machine exactly as the stub leaves it after ExitBootServices, at the addresses the builder's
+build recorded (`OUT.layout` beside the image, written by `build-uefi-builder.lisp`):
+
+- every RAM page of the 1 GB layout below `#x40000000` made private, PVALIDATEd and zeroed,
+  except stage 0's work area, CPUID and secrets pages and the blob itself (already validated);
+- page tables at `#x10000` with the C-bit on everything but the builder's shared region
+  (`#xC000000`, 2 MB), which goes shared by GHCB page-state change; stage 0's shared region
+  goes back to private;
+- the builder's own GHCB registered, its #VC handler (`assemble-vc-handler`, the same code the
+  UEFI stub installs) in an IDT, SSE on, a GDT with the stub's selectors;
+- the SNP status block, a copy of the secrets page, and a UEFI-shaped memory map (two free
+  ranges) where the stub's would be, and the loader record the image reads its inputs' size from;
+- PCI: the virtio NIC's BARs assigned (memory from `#xC0000000`, I/O from `#xC000`), which OVMF
+  did before;
+- then the kernel moved to `#x100000`, the inputs to their slot, the stub's registers, a jump.
+
+Devices are reached as before: serial and PCI config through the #VC handler and the GHCB, the
+NIC's DMA through the shared region, the report through SNP_GUEST_REQUEST with the secrets
+page's VMPCK0.
+
+**Measured (EPYC 7C13, QEMU 11.1.3, 1 vCPU, 1 GB), tree `ccae15ef`:** the builder
+(`0069893010b8c79c…`, 44.8 MB) and the inputs (17.3 MB, `f8d5b690…`) in a 62.1 MB blob;
+launch to `AB-SERVING` in 195 s; `modus-linux-x64` 44,852,568 bytes, SHA-256
+`59509299a0f03dcc401c5e61dd40e6333b06c98939ad0fa37816c49e22c5fc7e`, identical to SBCL's build;
+MEASUREMENT `ffc10551…6700237` = the prediction; REPORT_DATA = SHA-512(manifest); VCEK <- ASK
+<- ARK-Milan, signature good; policy `0x30000` (debug off), VMPL 0.
+The same builder, `SCRIPT=mvm/build-win64-cli.lisp OUTPUT=modus.exe`: serving in 200 s,
+`modus.exe` 54,949,888 bytes, `5aa8a5ab286c8cb0e535789d6603d2320530fbe8921480d96a0ed2add0d2e831`,
+SBCL's bytes; MEASUREMENT `f175f0fe…b39111` = the prediction (another inputs archive, so another
+blob and another measurement); same verdict.
+
+**One defect the round found, in the builder, not here.**  Building the x64 CLI, the builder's
+copy of the 40 MB of native code (`extract-native-bytes`, mvm/cross.lisp) ran out of heap: the
+translator's resolved fixup list, millions of entries, was still live.  The error was swallowed
+and the image came out with no code ("native 0"), failing later on an index error.  The list is
+dropped before the copy now, and the copy says why when it returns nothing.  It failed the same
+under OVMF; a hosted builder (16 GB) never saw it.
+
+The OVMF/UKI route (`attested-build-local.sh`, VPSBG) is unchanged: the builder image is the
+same file, the shim is a separate input to the blob.

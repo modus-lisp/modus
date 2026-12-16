@@ -600,6 +600,11 @@
                            *nppc-done* (cons bc *nppc-done*))
                      nil))))))
 
+(defun %jit-first-call-p ()
+  "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs.  On a hosted image
+   only: a bare board's core is saved after its libraries load, better translated."
+  (and *ppc-linux-mode* (not (and (boundp (quote *nppc-off*)) *nppc-off*)) (%nppc-ready)))
+
 (defun %jit-eager-all (&optional name)
   "COMPILE's seam: (compile 'F) translates F's module now, or with no NAME every
    module not yet tried.  The number translated."

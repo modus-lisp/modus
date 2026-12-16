@@ -2858,6 +2858,13 @@
                                   *jit-eager-failed*))))
                 nil))))))
 
+(declaim (overridable %jit-first-call-p))
+(defun %jit-first-call-p ()
+  "Does this image's tier translate a runtime DEFUN at its first call, so that nothing has
+   to ask for what was loaded to be translated?  Not this JIT; the native tiers of hosted
+   arm32 and ppc32 say T."
+  nil)
+
 (declaim (overridable %jit-eager-all))
 (defun %jit-eager-all (&optional name)
   "Translate every registered runtime DEFUN that is still an interpreter

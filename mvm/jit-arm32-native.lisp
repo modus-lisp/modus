@@ -385,7 +385,15 @@ the image: a DEFVAR's initform does not run there).")
     (if bad nil (nreverse out))))
 
 (defun %narm-translate-1 (m with-thunk)
+  "The module's native functions, or NIL.  One whose bytecode alone is longer than what is
+   left of the area (the code is about twice it) is refused before it is translated: at the
+   area's end that work, 0.1 s a function, was all thrown away."
   (setq *narm-why* nil)
+  (if (> (+ *narm-ptr* (length (first m))) (%narm-limit))
+      (progn (setq *narm-why* :area-full) nil)
+      (%narm-translate-2 m with-thunk)))
+
+(defun %narm-translate-2 (m with-thunk)
   (let* ((bc (first m)) (ft-list (third m)) (fn-table (fourth m)) (rt (fifth m))
          (fns (sort (if with-thunk
                         (copy-list ft-list)
@@ -729,6 +737,12 @@ the image: a DEFVAR's initform does not run there).")
               (progn (setq *narm-refused* (cons (cons :form *narm-why*) *narm-refused*)
                            *narm-done* (cons bc *narm-done*))
                      nil))))))
+
+(defun %jit-first-call-p ()
+  "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs.  On a hosted image
+   only: a bare board's core is saved after its libraries load, and is smaller for holding
+   them translated (NARM-PRUNE)."
+  (and *arm32-linux-mode* (not (and (boundp (quote *narm-off*)) *narm-off*)) (%narm-ready)))
 
 (defun %jit-eager-all (&optional name)
   "COMPILE's seam: (compile 'F) translates F's module now, or with no NAME every module

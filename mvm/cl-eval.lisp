@@ -7267,6 +7267,11 @@
   (when (and (= (%load-depth) 1)
              (handler-case *%jit-pending* (t (c) nil)))
     (setq *%jit-pending* nil)
+    ;; Where a function is translated at its first call (hosted arm32, ppc32), all that a
+    ;; library defines need not be: fifteen peas' 3200 functions took 250 s under qemu-arm
+    ;; and overflowed the code area, so that what was called later ran interpreted.
+    (when (and (fboundp '%jit-first-call-p) (funcall (symbol-function '%jit-first-call-p)))
+      (return-from %maybe-run-pending-jit nil))
     ;; Through EVAL, exactly as a `(jit-eager)' toplevel form of the script
     ;; would run it: called directly from here the same JIT left
     ;; bordeaux-threads' JOIN-THREAD returning a TYPE-ERROR, while the

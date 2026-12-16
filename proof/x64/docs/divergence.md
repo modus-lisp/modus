@@ -157,7 +157,8 @@ Spec choices and scope for slice 3:
 :gc-check-n :gc-check-r`: 9,999 templates (every register pattern; `:alloc-obj` of 0, 1, 2, 3,
 14, 15, 16 slots; `:gc-check-n` of nine sizes; the checks with and without a heap-exhausted
 routine).  Run from the `:cons` fix (modus branch `x64-cons-vr`, a498715c): all byte-identical
-to the Lean emitter, none wrong over 10 seeds.  Against main d88a12b3 only bug 16's 140 differ.
+to the Lean emitter, none wrong over 10 seeds.  Main d89ca2bb: all 130,967 templates of
+slices 1-4 byte-identical.  Against main d88a12b3 only bug 16's 140 differ.
 Census of the x64 CLI build at d88a12b3: no site of bug 16.
 
 | # | what | templates | in the build | status |

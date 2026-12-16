@@ -4109,8 +4109,13 @@
          (let* ((vd (first operands))
                 (va (second operands))
                 (vb (third operands)))
-           ;; Save RDX (V6) — MUL clobbers it
-           (emit-push buf 'rdx)
+           ;; Vb in VR (RAX) is gone once Va is loaded there: MUL commutes, so
+           ;; take VR as the RAX operand.
+           (when (and (eq (vreg-phys vb) 'rax) (not (eq (vreg-phys va) 'rax)))
+             (rotatef va vb))
+           ;; Save RDX (V6) — MUL clobbers it -- unless Vd is V6 (RDX): the
+           ;; restore then overwrote the product.
+           (unless (= vd 6) (emit-push buf 'rdx))
            ;; Load Va into RAX
            (emit-load-vreg buf va 'rax)
            ;; Get Vb into a register for MUL
@@ -4125,7 +4130,7 @@
                    (emit-pop buf 'r13))))
            ;; Result (low 64) is in RAX
            (emit-store-vreg buf vd 'rax)
-           (emit-pop buf 'rdx)))
+           (unless (= vd 6) (emit-pop buf 'rdx))))
 
         ((op= +op-mul64hi+)
          ;; (mul64hi Vd Va Vb) — high 64 bits of raw Va*Vb (no tag/untag)
@@ -4133,6 +4138,10 @@
          (let* ((vd (first operands))
                 (va (second operands))
                 (vb (third operands)))
+           ;; Vb in VR (RAX) is gone once Va is loaded there: MUL commutes, so
+           ;; take VR as the RAX operand.
+           (when (and (eq (vreg-phys vb) 'rax) (not (eq (vreg-phys va) 'rax)))
+             (rotatef va vb))
            ;; Save RDX (V6) unless Vd is V6 (RDX)
            (unless (= vd 6) (emit-push buf 'rdx))
            ;; Load Va into RAX

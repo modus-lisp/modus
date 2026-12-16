@@ -9,8 +9,9 @@ builder under stage 0").
   snp-stage0-blob.py assemble SHIM BUILDER.efi INPUTS.tar OUT.blob [PAD]
       OUT = SHIM zero-padded to PAD (default 0x10000) + the kernel + INPUTS, byte for byte
 
-Nothing here changes a byte of the kernel or the archive: the blob holds the same kernel the
-UKI does, and the same archive its .inputs section does.
+Nothing here changes a byte of the kernel or the archive: the blob holds the kernel exactly as
+builder.efi carries it (the PE file is only its container now) and the archive as
+make-builder-input.py wrote it.
 """
 import struct
 import sys

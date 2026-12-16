@@ -84,7 +84,7 @@
 ;;; --- bare-metal / UEFI x64 boot emitters, for `--compile-uefi` (DDC) ---
 ;; boot/boot-x64.lisp (multiboot header, boot32, kernel64 entry, IDT/PIC/PIT,
 ;; per-CPU layout), boot/boot-uefi-x64.lisp (the UEFI entry stub, PE32+ wrap,
-;; :uefi-x64-cl descriptor) and boot/boot-uefi-snp.lisp (SEV-SNP hooks).  Pure
+;; :uefi-x64-cl descriptor) and boot/snp-x64.lisp (the builder's SEV-SNP pieces).  Pure
 ;; byte emitters over mvm-buffer, same as boot-linux-x64; no name collides with
 ;; anything else baked here (checked 2026-09-24).  Order matters: snp defines
 ;; *x64-snp-mode*, which boot-x64's interrupt setup and the UEFI stub test.
@@ -103,7 +103,7 @@
   (apply #'concatenate 'string
          (mapcar (lambda (k)
                    (concatenate 'string
-                                (mvm-text (cond ((string= k "snp") "boot/boot-uefi-snp.lisp")
+                                (mvm-text (cond ((string= k "snp") "boot/snp-x64.lisp")
                                                 ((string= k "x64") "boot/boot-x64.lisp")
                                                 ((string= k "uefi") "boot/boot-uefi-x64.lisp")
                                                 (t (error "MODUS_SH_BOOT_FILES: ~A" k))))

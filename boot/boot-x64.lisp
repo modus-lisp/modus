@@ -39,7 +39,7 @@
 (defconstant +x64-idt-addr+         #x18000)      ; 96KB - IDT + #PF/#GP/PIT ISRs
 (defun x64-pde-addr (va)
   "The 2 MB page directory entry that maps VA: four contiguous PDs at +X64-PAGE-TABLES-ADDR+ +
-   0x2000.  A function, so a file loaded before this one (boot-uefi-snp.lisp) can use the layout:
+   0x2000.  A function, so a file loaded before this one (snp-x64.lisp) can use the layout:
    the self-hosting compiler folds a constant only once it has seen the DEFCONSTANT, and reads
    one it has not as a global -- NIL in modus-sh."
   (+ +x64-page-tables-addr+ #x2000 (* 8 (ash va -21))))
@@ -430,7 +430,7 @@
               (setf (gethash :jmp64-patch (mvm-buffer-labels buf))
                     (1+ jmp64-pos)))))))))
 
-;;; MODUS_SNP_SPIN_AT points INSIDE the kernel entry (the stub's own points stop at
+;;; MODUS_SNP_SPIN_AT points INSIDE the kernel entry (the UEFI stub's own points stop at
 ;;; pre-kernel, and the first Lisp form is far below this): k-entry, k-segments,
 ;;; k-regs, k-gcmeta, k-idt.  Same knob, nothing emitted when unset (nor in the
 ;;; in-image compiler, which has no SBCL).
@@ -1359,8 +1359,8 @@
     ;; lidt [rsp]
     (mvm-emit-byte buf #x0F) (mvm-emit-byte buf #x01)
     (mvm-emit-byte buf #x1C) (mvm-emit-byte buf #x24)
-    ;; SEV-SNP (boot-uefi-snp.lisp): this LIDT just replaced the UEFI stub's
-    ;; IDT, whose vector 29 (#VC) made every port instruction work.  Put the
+    ;; SEV-SNP (snp-x64.lisp): this LIDT just replaced the IDT the stage-0 entry
+    ;; shim left, whose vector 29 (#VC) made every port instruction work.  Put the
     ;; gate back into THIS table before the next IN/OUT.  Emits nothing when
     ;; *x64-snp-mode* is NIL.
     (emit-snp-readd-vector29 buf idt-base #x10)

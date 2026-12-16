@@ -2,8 +2,7 @@
 # stage0-attested-build.sh WORKDIR -- one whole attested-builder round under our own SEV-SNP
 # firmware, stage 0 (scripts/snp-stage0.lisp), on THIS host's SNP (kvm_amd sev_snp=Y, $QEMU):
 #   1. the input archive (scripts/make-builder-input.py): this tree + build.conf;
-#   2. the builder image (mvm/build-uefi-builder.lisp, the same image the OVMF round boots) and
-#      its layout file;
+#   2. the builder image (mvm/build-uefi-builder.lisp) and its layout file;
 #   3. the blob (scripts/snp-stage0-builder.sh): the entry shim, the builder's kernel, the
 #      archive -- and the 64 KB stage-0 ROM that runs exactly that blob (its SHA-256 is in it);
 #   4. the launch measurement predicted twice: sev-snp-measure and scripts/snp-stage0-measure.py;
@@ -16,7 +15,12 @@
 #
 #   BUILDER=path.efi     use this builder image (needs path.efi.layout) instead of building one
 #   REF=path             SBCL's build of the output (else built here, ~3 min)
-#   SCRIPT, OUTPUT, OUT_VAR, ENV, INPUT_ARGS   as scripts/attested-build-local.sh
+#   SCRIPT=mvm/build-generic-cli.lisp OUTPUT=modus-linux-x64   what the round builds
+#   OUT_VAR=NAME         the variable SCRIPT takes its output path from (default: make-builder-input.py's
+#                        choice for SCRIPT -- MODUS_WIN64_OUT for build-win64-cli, else MODUS_CLI_OUT, ...)
+#   ENV="NAME=VALUE ..." more environment for SCRIPT, in build.conf and for SBCL's build (default:
+#                        MODUS_NO_JIT=1 for build-web.lisp, which refuses to run without it)
+#   INPUT_ARGS="..."     more arguments to make-builder-input.py (--repo NAME=PATH, --also PATH)
 #   QEMU=... CPU=EPYC-Milan MEM=1024 TIMEOUT=7200 (s)
 set -u
 W=${1:?usage: stage0-attested-build.sh WORKDIR}; mkdir -p "$W"; W=$(cd "$W" && pwd)

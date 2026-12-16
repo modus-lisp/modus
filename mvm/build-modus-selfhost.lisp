@@ -1130,16 +1130,16 @@
     (write-string-serial \"modus: prebound \") (print-dec n) (write-string-serial \" constants in MODUS.MVM\") (write-char-serial 10)
     n))
 
-;; ---- DDC: modus --compile-uefi <in.lisp> <out.efi> [snp-mode] ----------------
+;; ---- DDC: modus --compile-uefi <in.lisp> <out.efi> ------------------------------
 ;; Compile the CL image's full source text (dumped by build-cl-repl-common with
 ;; MODUS_DDC_DUMP_SOURCE) to the SAME PE32+ image mvm/build-uefi-cl-repl.lisp
-;; produces under SBCL — the artifact an SEV-SNP launch measures via -kernel.
+;; produces under SBCL (the plain image: the SNP-mode argument went with the OVMF
+;; measured-boot route after a0e9422f).
 ;; The knobs below are build-cl-repl-common's :X64 arm, verbatim, plus the
-;; static-emit trio the hosted --compile forces.  SNP-MODE: \"0\"/absent, \"test\",
-;; or \"1\".  The JIT is switched OFF first: the translator is put into
+;; static-emit trio the hosted --compile forces.  The JIT is switched OFF first: the translator is put into
 ;; bare-metal mode for the OUTPUT, and a JIT'd form compiled meanwhile would
 ;; carry bare-metal traps into THIS Linux process.
-(defun %selfhost-compile-file-uefi (in out mode)
+(defun %selfhost-compile-file-uefi (in out)
   (let ((src (%selfhost-slurp-text in)))
     (if (null src)
         (progn (write-string-serial \"modus --compile-uefi: cannot read \")
@@ -1153,9 +1153,7 @@
         (setq *static-build-p* t)
         (setq *mvm-emit-halves* nil)
         (setq *mvm-eval-runtime-p* nil)
-        (setq *x64-snp-mode* (cond ((or (null mode) (string= mode \"\") (string= mode \"0\")) nil)
-                                   ((string-equal mode \"test\") :test)
-                                   (t :snp)))
+        (setq *x64-snp-mode* nil)
         (setq *snp-shared-base* #x0C000000)
         (setq *x64-stack-top-override* #x20000000)
         (setq *x64-nx-data-enable* t)
@@ -1189,9 +1187,7 @@
         (when (search \"(defun %console-write-char\" src)
           (setq *write-char-serial-hook* (quote %console-write-char)))
         (setq *x64-native-code-offset* (+ 5 (uefi-cl-preamble-length)))
-        (write-string-serial \"modus --compile-uefi: snp-mode \")
-        (write-object *x64-snp-mode*)
-        (write-string-serial \" native offset \")
+        (write-string-serial \"modus --compile-uefi: native offset \")
         (print-dec *x64-native-code-offset*)
         (write-char-serial 10)
         (let ((image (build-image :target :uefi-x64-cl :source-text src)))
@@ -1527,7 +1523,7 @@
     (if (and (consp av) (consp (cdr av)) (stringp (car (cdr av)))
              (string= (car (cdr av)) \"--compile-uefi\"))
         (handler-case
-            (progn (%selfhost-compile-file-uefi (nth 2 av) (nth 3 av) (nth 4 av)) (sys-exit 0))
+            (progn (%selfhost-compile-file-uefi (nth 2 av) (nth 3 av)) (sys-exit 0))
           (t (c) (progn (write-string-serial \"modus --compile-uefi: error at \")
                         (handler-case (write-object *current-source-location*)
                           (t (c3) (write-string-serial \"?loc\")))

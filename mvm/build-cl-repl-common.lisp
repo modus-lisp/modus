@@ -116,9 +116,9 @@
 ;; Same thin-head contract as :VIRT; the x86 arms are marked at each
 ;; DIVERGENCE site below.  *CL-REPL-VIRT-P* keeps its aarch64-only meaning.
 (defvar *cl-repl-x64-p*  (eq *cl-repl-platform* :x64))
-;; :X64 + UEFI — the same image booted through OVMF (mvm/build-uefi-cl-repl.lisp):
+;; :X64 + UEFI — the same image booted through UEFI firmware (mvm/build-uefi-cl-repl.lisp):
 ;; PE32+ wrapper, boot-uefi-x64's entry stub in front of boot-x64's kernel64
-;; entry, optional SEV-SNP hooks (boot/boot-uefi-snp.lisp).  Set by the head.
+;; entry; the attested builder's SEV-SNP mode (boot/snp-x64.lisp).  Set by the head.
 (defvar *cl-repl-uefi-p* nil)
 ;; MODUS_X64_BIG_HEAP=1 (UEFI x64 only): a heap for big workloads -- a web browser's libraries
 ;; and pages did not fit the standard layout (two 104 MB semispaces between 0x10000000 and
@@ -163,13 +163,13 @@
   (values (= (mem-ref #x6F060 :u32) 1) (%gc-read64 #x10000050) (%gc-read64 #x6F058)))
 ")
 ;; THE ATTESTED BUILDER'S LAYOUT (mvm/build-uefi-builder.lisp binds *X64-BUILDER-HEAP-P* T): it
-;; fits a 1 GB guest (VPSBG's SEV-SNP VPS), every address fixed and below 1 GB, everything
+;; fits a 1 GB SEV-SNP guest (stage 0, docs/snp-stage0.md), every address fixed and below 1 GB, everything
 ;; identity-mapped (no firmware-page remap of the JIT arena), so the same image runs on any
 ;; machine with 1 GB or more.  Physical:
 ;;   0x00100000..0x03000000  the image (the stub's copy; 47 MB at most)
 ;;   0x03000000..0x03200000  the static region (MAKE-STATIC-VECTOR: natrium's fixed memory;
 ;;                           every x64 CL image's, from *CL-REPL-RPI-CORE-SOURCE*)
-;;   0x03200000..0x05C00000  the input archive, the UKI's .inputs section (42 MB at most)
+;;   0x03200000..0x05C00000  the input archive, copied in by the stage-0 shim (42 MB at most)
 ;;   0x05C00000..0x09C00000  the JIT arena (64 MB; translate-x64 bumps through it)
 ;;   0x09C00000..0x0C000000  the stack (top 0x0C000000, 32 MB, its guard and IST below)
 ;;   0x0C000000..0x0C600000  the NIC: the SNP shared 2 MB, net and virtio state (arch-x86-cl)
@@ -296,12 +296,11 @@
           ((and v (plusp (length v))) t)
           ;; default: the bare i386 image (a PC without a serial port -- a
           ;; T420 has none -- is its screen and keyboard), and the UEFI image
-          ;; (the T420 boots it from USB), but not in SEV-SNP mode, whose guest
-          ;; must not touch the PS/2 ports
+          ;; (the T420 boots it from USB), but not in SEV-SNP mode (the attested
+          ;; builder), whose guest must not touch the PS/2 ports
           (*cl-repl-i386-p* t)
           (t (and *cl-repl-uefi-p*
-                  (let ((snp (sb-ext:posix-getenv "MODUS_UEFI_SNP")))
-                    (or (null snp) (string= snp "") (string= snp "0")))))))
+                  (not (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*))))))
   "Bake net/pc-console.lisp into a bare x86 image: VGA text + (UEFI) GOP
    output, PS/2 keyboard input, beside COM1.  MODUS_PC_CONSOLE=1 / =0
    overrides the default (on for bare i386, and for UEFI unless SEV-SNP).")
@@ -4058,18 +4057,14 @@
 
 ;; SEV-SNP attestation (docs/snp-guest.md): the guest-message framing over the
 ;; in-tree AES-GCM plus the GHCB/secrets-page platform half.  "" unless the head
-;; set an SNP mode, so every other image is byte-identical.
+;; set SNP mode (the attested builder), so every other image is byte-identical.
 (defvar *snp-attest-source*
   (if (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*)
       (concatenate 'string
         (mvm-text "crypto/aes.lisp")       (string #\Newline)
         (mvm-text "crypto/gcm.lisp")       (string #\Newline)
         (mvm-text "crypto/snp-guest.lisp") (string #\Newline)
-        (mvm-text "net/snp-attest.lisp")   (string #\Newline)
-        ;; The SSH-host-key binding needs both the SNP half and the SSH server
-        ;; (SHA512, the host key slots), so only an SNP+SSH image carries it.
-        (if *ssh-build-p* (mvm-text "net/snp-ssh-attest.lisp") "")
-        (string #\Newline))
+        (mvm-text "net/snp-attest.lisp")   (string #\Newline))
       ""))
 
 ;; MODUS_SSH_AUTH_KEY_HEX (32-byte Ed25519 public key, 64 hex) and
@@ -4097,15 +4092,15 @@
 ;; through the hypervisor) -- under both its users: the virtio NIC and SNP
 ;; attestation.  First in the net source because the MVM compiler folds
 ;; defconstants positionally and snp-attest.lisp uses its +SNP-W-*+ words.
-;; %SNP-BUILD-MODE is the build's *X64-SNP-MODE* as a number (0 plain, 1 :snp,
-;; 2 :test), so a plain image never reads the stub's status block: only an
-;; SNP-mode stub writes it, and bare-metal RAM is not zeroed.
+;; %SNP-BUILD-MODE is the build's *X64-SNP-MODE* as a number (0 plain, 1 :snp),
+;; so a plain image never reads the SNP status block: only an SNP-mode image
+;; (the attested builder) has one written, and bare-metal RAM is not zeroed.
 (defvar *snp-ghcb-source*
   (let ((mode (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*)))
     (if (and *cl-repl-x64-p* (or *net-build-p* mode))
         (concatenate 'string
           (format nil "(defun %snp-build-mode () ~D)~%"
-                  (case mode (:snp 1) (:test 2) (t 0)))
+                  (case mode (:snp 1) (t 0)))
           (%rpi-net-text "snp-ghcb.lisp") (string #\Newline))
         "")))
 
@@ -5661,17 +5656,15 @@
   ;; the stack BELOW the heap (top 0x0C000000), the archive at 0x03200000, the JIT arena at
   ;; 0x05C00000 identity-mapped (*UEFI-ARENA-IDENTITY*: no firmware pages, no remap -- under
   ;; SNP a remapped PDE would also need the C-bit); the kind bitmap's delta covers the start
-  ;; bitmap (heap/128, ~5 MB) and the free list below it.  The stub copies the inputs out of
-  ;; its own loaded image's .inputs section (no file system is read), in SNP mode too, and
-  ;; leaves the firmware's memory map at 0x70000.
+  ;; bitmap (heap/128, ~5 MB) and the free list below it.  Stage 0's entry shim copies the
+  ;; inputs into their slot (no file system is read) and leaves a memory map at 0x70000.
   (when cl-user::*x64-builder-heap-p*
     (setf modus.mvm::*x64-stack-top-override* cl-user::*x64-builder-stack-top*
           modus.mvm::*x64-heap-end-override* cl-user::*x64-builder-heap-end*
           modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)
           modus.mvm::*uefi-arena-va* (cl-user::%x64-jit-arena-lo)
           modus.mvm::*uefi-arena-identity* t
-          ;; the inputs: the image's own .inputs section (scripts/make-uki.py), so measured
-          modus.mvm::*uefi-inputs-section* ".inputs"
+          ;; the inputs' slot: the shim refuses an archive larger than this
           modus.mvm::*uefi-inputs-cap* (- (cl-user::%x64-jit-arena-lo) (cl-user::%x64-core-addr))
           modus.mvm::*uefi-memmap-save-at* #x70000
           modus.mvm.x64::*mcgc-kindbitmap-delta* #x800000

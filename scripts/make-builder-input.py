@@ -17,9 +17,9 @@ natrium for build-macos-cli's code signature, kiln and cairn's closure for kiln'
 --also PATH keeps a file of the modus tree that the exclusions would drop (a script that
 a build loads from scripts/).
 
-It goes INTO the builder's UKI as the PE section .inputs (scripts/make-uki.py --inputs), so the
-SEV-SNP launch measurement covers it: the firmware hashes the whole UKI against the measured hashes
-table before it runs any of it.  The image copies it out of its own loaded image, hashes it
+It goes INTO the stage-0 blob after the builder's kernel (scripts/snp-stage0-builder.sh), so the
+SEV-SNP launch measurement covers it: stage 0 hashes the whole blob before it runs any of it
+(docs/snp-stage0.md).  The entry shim copies it to its slot; the image hashes it
 (SHA-256, into the manifest), mounts it at / and runs build.conf (lib/bare-build-host.lisp).
 The network build.conf names comes up only after the build, the manifest and the report.
 The archive is deterministic: sorted names, mtime 0, uid/gid 0, mode 0644.

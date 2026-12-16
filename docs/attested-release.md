@@ -72,11 +72,11 @@ Exists:
 - DDC of the CLI: SBCL, CCL and ABCL agree;
 - the release zip (`scripts/make-release-zip.lisp`), the same bytes on SBCL and on modus;
 - a trimmed source set (`scripts/make-source-tar.lisp`) with a deterministic tar writer;
-- modus as a measured, attested SEV-SNP guest (VPSBG) and as an attested Nitro enclave.
+- modus as an attested Nitro enclave (docs/nitro-enclaves.md).
 - the builder as a measured SEV-SNP guest under our own launch firmware, no OVMF or UEFI in the
   path: stage 0 hashes one blob of entry shim + builder + inputs, and one report covers them;
   the x86-64 CLI it builds is SBCL's bytes (docs/snp-stage0.md, "The builder under stage 0";
-  `scripts/stage0-attested-build.sh`).
+  `scripts/stage0-attested-build.sh`).  This is the only SEV-SNP route (below).
 
 To do:
 - [ ] a builder release mode: read `H` from its own report's `HOST_DATA`, fetch the tarball,
@@ -97,7 +97,44 @@ To do:
   - [ ] the web build
 - [ ] the recipe file, and one entry point that runs it
 - [ ] the SNP guest: the builder booting under SEV-SNP with the memory a build needs (done:
-      1 GB, from stage 0 or OVMF), the fetch / check / build / hash loop, the Merkle root in
+      1 GB, from stage 0), the fetch / check / build / hash loop, the Merkle root in
       `REPORT_DATA`
 - [ ] a verifier: report chain, `MEASUREMENT` against the DDC'd LTS image, `HOST_DATA`
       against the audited tarball, `REPORT_DATA` against the published outputs
+
+## The OVMF route, retired (last commit that has it: a0e9422f)
+
+Until a0e9422f there was a second way to run the builder as an SEV-SNP guest: the provider's
+**OVMF** measured-direct-boot firmware (VPSBG's `OVMF_SEV_MEASUREDBOOT_4M.fd`, or a local copy
+under QEMU).  The builder was a UKI (`scripts/make-uki.py`) with the input archive as its
+`.inputs` PE section, QEMU's `-kernel`; OVMF hashed the UKI against the SEV hashes table in the
+launch digest, and the UEFI stub itself made the image an SNP guest (`MODUS_UEFI_SNP`,
+`boot/boot-uefi-snp.lisp`: detect, C-bit page tables, page-state change, GHCB, the EFI CC-blob
+secrets page; a `:test` mode ran the #VC handler on a plain machine).  It ran for real on
+VPSBG's EPYC VPS (attested SSH 2026-10-10, attested builds 2026-12-02; the reports stay in
+`test/snp/records/`).  It is gone because:
+
+- **The firmware has a bypass.**  OVMF's `QemuKernelFetchNamedBlobs` fetches every fw_cfg file
+  `etc/boot/*`, `QemuKernelVerifyBlob` checks only `kernel`, `initrd` and `cmdline`, and
+  `QemuLoadKernelImage` tries `LoadImage` of a blob named `shim` FIRST.  A host that adds
+  `-fw_cfg name=etc/boot/shim,file=X` runs X under the launch measurement of our UKI; X has the
+  VMPCKs and gets a report with any `REPORT_DATA`, indistinguishable from ours.  Measured under
+  QEMU with VPSBG's firmware and a 1 KB EFI program (`UNMEASURED SHIM RAN`).  Our image never
+  runs, so nothing in it can detect this.
+- **It meant trusting the provider's firmware**: a large C program we did not write, whose
+  build we could not reproduce, in the measured path, and a launch measurement that named it.
+- **Stage 0 replaces it**: 64 KB of our own firmware, written as Lisp forms and assembled by the
+  tree's encoders (cross-checked by GNU as and llvm-mc), that hashes one blob in private memory
+  and runs only the blob whose SHA-256 is in the ROM.  The measurement names the ROM and so the
+  blob, and nothing in the path is code we did not write (docs/snp-stage0.md).  It runs on our
+  local SNP host (EPYC 7C13) under our QEMU.
+
+Deleted with it: the UEFI image's SNP mode (`MODUS_UEFI_SNP`; the builder's kernel keeps its
+SNP mode, `boot/snp-x64.lisp`, which the stage-0 shim needs), the stub's `.inputs` reader,
+`make-uki.py`, `vpsbg-attested-build.sh` / `-spin-round.sh` / `-ssh-round.sh`,
+`attested-build-local.sh` (the OVMF local round), the first-stage UEFI loader (`snp-stage1.s`,
+docs/snp-stage1.md), `test/snp/sev-hashes-boot.sh` / `sev-hashes-table.py` / `stage1-boot.sh` /
+`tiny-efi.py`, the rental kit (`snp-kit.sh`, `snp-host-bringup.sh`), the SNP attested-SSH
+client and `test/run-uefi-snp-test.sh`, `modus-sh --compile-uefi`'s SNP-mode argument, and
+docs/vpsbg-snp-status.md.  docs/snp-guest.md is that route's history and is kept as such.
+

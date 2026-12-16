@@ -169,9 +169,8 @@
 ;;; a `jmp $' loop instead of continuing, and nowhere else.  On a machine whose
 ;;; console nobody can see, the hypervisor's view still answers one question per
 ;;; boot: a guest still running at ~100% CPU got there; a guest that stopped
-;;; died earlier.  Names, in boot order: entry pre-ebs post-ebs pre-detect
-;;; post-detect pre-cr3 post-cr3 post-snp-setup post-selftest post-core-move
-;;; post-secrets pre-kernel (then boot-x64's k-* inside the kernel entry).
+;;; died earlier.  Names, in boot order: entry pre-ebs post-ebs post-core-move
+;;; pre-cr3 post-cr3 pre-kernel (then boot-x64's k-* inside the kernel entry).
 ;;; Unset (and in the in-image compiler, which has no SBCL) nothing is emitted:
 ;;; the image is byte-identical.
 (defun %uefi-spin-at ()
@@ -561,7 +560,7 @@
 ;; arena's is.  The image reads it at *UEFI-CORE-ADDR* as ever.  Not under SEV-SNP.
 (defvar *uefi-core-remap* nil)
 (defun uefi-core-remap-p () (and *uefi-core-remap* (not *x64-snp-mode*)))
-;; The core's file name (the attested builder reads no file: EMIT-UEFI-INPUTS-FROM-IMAGE).
+;; The core's file name.
 (defvar *uefi-core-name* "\\CORE.BIN")
 ;; The JIT arena identity-mapped where the layout put RAM for it: no firmware pages, no remap.
 (defvar *uefi-arena-identity* nil)
@@ -682,144 +681,13 @@
       (patch fails (mvm-buffer-position buf))
       (uefi-emit-add-rsp buf frame))))
 
-;;; THE ATTESTED BUILDER'S INPUTS: a section of this image's own PE file.  scripts/make-uki.py
-;;; puts the input archive in the UKI as the section *UEFI-INPUTS-SECTION* (".inputs"), so under
-;;; SEV-SNP measured boot it is part of the -kernel blob the firmware hashes against the
-;;; measured SEV hashes table before loading it (OVMF AmdSevX64: QemuKernelLoaderFsDxe ->
-;;; BlobVerifierLibSevHashes VerifyBlob; a mismatch is CpuDeadLoop).  The firmware's PE loader
-;;; copies every section into the image's pages (BasePeCoffLib PeCoffLoaderLoadImage: VirtualSize
-;;; bytes at ImageBase + VirtualAddress, within SizeOfImage), so the archive is in private memory
-;;; at LoadedImage->ImageBase + its VirtualAddress, and nothing is read from any file system.
-;;; HandleProtocol(ImageHandle, LoadedImage) -> ImageBase / ImageSize; the section table (MZ,
-;;; e_lfanew, PE\0\0, NumberOfSections, SizeOfOptionalHeader); the entry named .inputs; then the
-;;; archive slot -- AllocatePages(AllocateAddress, *UEFI-CORE-ADDR*), else any pages below 4 GB
-;;; moved there after ExitBootServices (EMIT-UEFI-CORE-MOVE) -- and a copy into it.  The record:
-;;; #x1B0E0 the step (1 LoadedImage, 2 the PE headers, 3 the section, 8 / 11 AllocatePages, 9 the
-;;; copy, 10 done), #x1B0E8 the status (the call's, or 1 not a PE image, 14 no such section, 2 the
-;;; section is outside the image, 9 larger than *UEFI-INPUTS-CAP*), #x1B0F0 the size, #x1B0E4 the
-;;; image's section count, #x1B0EC the section's index.
-(defvar *uefi-inputs-section* nil "The PE section the builder's inputs are in (NIL: none).")
-(defvar *uefi-inputs-cap* #x02A00000 "The archive slot's size: a larger section is refused.")
-
-(defun emit-uefi-inputs-from-image (buf)
-  (let* ((guid 48) (li 64) (base 72) (isize 80) (src 88) (size 96) (mem 104) (pages 112)
-         ;; 8 pushes leave RSP = 8 mod 16; 120 makes every call below 16-aligned
-         (frame 120)
-         (fails nil)
-         (name (let ((v 0) (cs (map 'list #'char-code *uefi-inputs-section*)))
-                 (assert (<= (length cs) 8))
-                 (loop for c in cs for k from 0 do (setq v (logior v (ash c (* 8 k)))))
-                 v)))
-    (flet ((b (&rest xs) (dolist (x xs) (mvm-emit-byte buf x)))
-           (fail-rel32 () (push (mvm-buffer-position buf) fails) (mvm-emit-u32 buf 0)))
-      ;; the record's home, as EMIT-UEFI-CORE-LOAD's
-      (b #xE9) (mvm-emit-u32 buf 32)
-      (setq *uefi-core-record-at* (mvm-buffer-position buf))
-      (dotimes (i 32) (b 0))
-      (uefi-emit-sub-rsp buf frame)
-      ;; HandleProtocol(ImageHandle, &LoadedImage, &li)
-      (uefi-emit-mov-reg-imm64 buf +rax+ +loaded-image-guid-qw0+) (uefi-emit-mov-mem-reg buf +rsp+ guid +rax+)
-      (uefi-emit-mov-reg-imm64 buf +rax+ +loaded-image-guid-qw1+) (uefi-emit-mov-mem-reg buf +rsp+ (+ guid 8) +rax+)
-      (uefi-emit-mov-reg-reg buf +rcx+ +r12+)
-      (uefi-emit-lea-rsp buf +rdx+ guid)
-      (uefi-emit-lea-rsp buf +r8+ li)
-      (uefi-rec-imm32 buf #x1B0E0 1)
-      (uefi-emit-call-mem buf +r14+ +efi-bs-handle-protocol+)
-      (uefi-rec-eax buf #x1B0E8)
-      (b #x48 #x85 #xC0) (b #x0F #x85) (fail-rel32)                    ; test rax,rax ; jnz fail
-      ;; ImageBase (li+0x40) and ImageSize (li+0x48)
-      (uefi-emit-mov-reg-mem buf +rax+ +rsp+ li)
-      (uefi-emit-mov-reg-mem buf +rcx+ +rax+ #x40)
-      (uefi-emit-mov-mem-reg buf +rsp+ base +rcx+)
-      (uefi-emit-mov-reg-mem buf +rdx+ +rax+ #x48)
-      (uefi-emit-mov-mem-reg buf +rsp+ isize +rdx+)
-      ;; the PE headers, all within the image's first page
-      (uefi-rec-imm32 buf #x1B0E0 2)
-      (uefi-rec-imm32 buf #x1B0E8 1)
-      (b #x0F #xB7 #x01)                                                ; movzx eax, word [rcx]
-      (b #x3D) (mvm-emit-u32 buf #x5A4D)                                ; cmp eax, "MZ"
-      (b #x0F #x85) (fail-rel32)
-      (b #x8B #x41 #x3C)                                                ; mov eax, [rcx+0x3C]
-      (b #x48 #x3D) (mvm-emit-u32 buf #xC00)                            ; cmp rax, 0xC00
-      (b #x0F #x83) (fail-rel32)                                        ; jae fail
-      (b #x81 #x3C #x01) (mvm-emit-u32 buf #x00004550)                  ; cmp dword [rcx+rax], "PE\0\0"
-      (b #x0F #x85) (fail-rel32)
-      (b #x44 #x0F #xB7 #x4C #x01 #x06)                                 ; movzx r9d, word [rcx+rax+6]
-      (b #x44 #x0F #xB7 #x54 #x01 #x14)                                 ; movzx r10d, word [rcx+rax+20]
-      (b #x4C #x8D #x5C #x01 #x18)                                      ; lea r11, [rcx+rax+24]
-      (b #x4D #x01 #xD3)                                                ; add r11, r10: the section table
-      (b #x44 #x89 #xC8)                                                ; mov eax, r9d
-      (uefi-rec-eax buf #x1B0E4)
-      ;; the section named *UEFI-INPUTS-SECTION*
-      (uefi-rec-imm32 buf #x1B0E0 3)
-      (uefi-rec-imm32 buf #x1B0E8 14)
-      (uefi-emit-mov-reg-imm64 buf +r8+ name)
-      (b #x45 #x31 #xD2)                                                ; xor r10d, r10d
-      (let ((top (mvm-buffer-position buf)) (to-found nil))
-        (b #x4D #x39 #xCA)                                              ; cmp r10, r9
-        (b #x0F #x83) (fail-rel32)                                      ; jae fail: not there
-        (b #x4D #x39 #x03)                                              ; cmp [r11], r8
-        (b #x0F #x84) (setq to-found (prog1 (mvm-buffer-position buf) (mvm-emit-u32 buf 0)))
-        (b #x49 #x83 #xC3 40)                                           ; add r11, 40
-        (b #x49 #xFF #xC2)                                              ; inc r10
-        (b #xE9) (mvm-emit-u32 buf (ldb (byte 32 0) (- top (+ (mvm-buffer-position buf) 4))))
-        (uefi-patch-rel32 buf to-found))
-      (b #x44 #x89 #xD0)                                                ; mov eax, r10d
-      (uefi-rec-eax buf #x1B0EC)
-      (b #x41 #x8B #x43 #x08)                                           ; mov eax, [r11+8]  VirtualSize
-      (b #x41 #x8B #x53 #x0C)                                           ; mov edx, [r11+12] VirtualAddress
-      (uefi-rec-imm32 buf #x1B0E8 2)
-      (b #x48 #x8D #x0C #x02)                                           ; lea rcx, [rdx+rax]
-      (b #x48 #x3B #x4C #x24 isize)                                     ; cmp rcx, [rsp+isize]
-      (b #x0F #x87) (fail-rel32)                                        ; ja fail: outside the image
-      (uefi-rec-imm32 buf #x1B0E8 9)
-      (b #x48 #x3D) (mvm-emit-u32 buf *uefi-inputs-cap*)                ; cmp rax, cap
-      (b #x0F #x87) (fail-rel32)                                        ; ja fail: too large
-      (uefi-emit-mov-mem-reg buf +rsp+ size +rax+)
-      (uefi-rec-rax buf #x1B0F0)
-      (b #x48 #x03 #x54 #x24 base)                                      ; add rdx, [rsp+base]
-      (uefi-emit-mov-mem-reg buf +rsp+ src +rdx+)
-      ;; the slot: AllocatePages(AllocateAddress, EfiLoaderData, pages, &mem = *UEFI-CORE-ADDR*)
-      (uefi-emit-mov-reg-mem buf +r8+ +rsp+ size)
-      (b #x49 #x81 #xC0) (mvm-emit-u32 buf 4095)                        ; add r8, 4095
-      (b #x49 #xC1 #xE8 12)                                             ; shr r8, 12
-      (uefi-emit-mov-mem-reg buf +rsp+ pages +r8+)
-      (uefi-emit-mov-reg-imm64 buf +rax+ *uefi-core-addr*)
-      (uefi-emit-mov-mem-reg buf +rsp+ mem +rax+)
-      (uefi-emit-mov-reg-imm64 buf +rcx+ 2)
-      (uefi-emit-mov-reg-imm64 buf +rdx+ 2)
-      (uefi-emit-lea-rsp buf +r9+ mem)
-      (uefi-rec-imm32 buf #x1B0E0 8)
-      (uefi-emit-call-mem buf +r14+ +efi-bs-allocate-pages+)
-      (uefi-rec-eax buf #x1B0E8)
-      (b #x48 #x85 #xC0) (b #x0F #x84)                                  ; jz: the fixed address
-      (let ((at-fixed (prog1 (mvm-buffer-position buf) (mvm-emit-u32 buf 0))))
-        ;; else any pages below 4 GB, moved to the slot after ExitBootServices
-        (uefi-emit-mov-reg-imm64 buf +rax+ #xFFFFF000)
-        (uefi-emit-mov-mem-reg buf +rsp+ mem +rax+)
-        (uefi-emit-mov-reg-imm64 buf +rcx+ 1)                           ; AllocateMaxAddress
-        (uefi-emit-mov-reg-imm64 buf +rdx+ 2)
-        (uefi-emit-mov-reg-mem buf +r8+ +rsp+ pages)
-        (uefi-emit-lea-rsp buf +r9+ mem)
-        (uefi-rec-imm32 buf #x1B0E0 11)
-        (uefi-emit-call-mem buf +r14+ +efi-bs-allocate-pages+)
-        (uefi-rec-eax buf #x1B0E8)
-        (b #x48 #x85 #xC0) (b #x0F #x85) (fail-rel32)
-        (uefi-emit-mov-reg-mem buf +rax+ +rsp+ mem)
-        (uefi-rec-rax buf #x1B0F8)                                      ; the address to move from
-        (uefi-patch-rel32 buf at-fixed))
-      ;; the copy: rep movsb from the section to the slot
-      (uefi-rec-imm32 buf #x1B0E0 9)
-      (b #x56 #x57)                                                     ; push rsi, rdi
-      (b #x48 #x8B #x74 #x24 (+ 16 src))                                ; mov rsi, [rsp+16+src]
-      (b #x48 #x8B #x7C #x24 (+ 16 mem))                                ; mov rdi, [rsp+16+mem]
-      (b #x48 #x8B #x4C #x24 (+ 16 size))                               ; mov rcx, [rsp+16+size]
-      (b #xFC #xF3 #xA4)                                                ; cld ; rep movsb
-      (b #x5F #x5E)                                                     ; pop rdi, rsi
-      (uefi-rec-imm32 buf #x1B0E0 10)
-      (uefi-rec-imm32 buf #x1B0E8 0)
-      (dolist (p fails) (uefi-patch-rel32 buf p))
-      (uefi-emit-add-rsp buf frame))))
+;;; THE ATTESTED BUILDER'S INPUTS slot: [*UEFI-CORE-ADDR*, + *UEFI-INPUTS-CAP*).  The builder
+;;; runs under our own SEV-SNP launch firmware (scripts/snp-stage0.lisp), never under UEFI: the
+;;; stage-0 entry shim (scripts/snp-stage0-builder.lisp) copies the archive here, refusing a
+;;; larger one, and writes its size into the loader record at #x1B0C0.. (docs/snp-stage0.md).
+;;; Through a0e9422f the stub could also copy it out of a `.inputs' PE section under OVMF's
+;;; measured direct boot (EMIT-UEFI-INPUTS-FROM-IMAGE); that route is gone.
+(defvar *uefi-inputs-cap* #x02A00000 "The archive slot's size: a larger archive is refused.")
 
 (defun emit-uefi-memmap-save (buf)
   "Right after ExitBootServices (RAX its status; the map, its size and descriptor size in the
@@ -954,7 +822,7 @@
 (defun emit-uefi-core-read-file (buf file size mem pages)
   "The opened file at [rsp+FILE]: its size, AllocatePages for it at *UEFI-CORE-ADDR* (else any
    pages below 4 GB, moved after ExitBootServices), Read, Close -- the record's steps 5..10.
-   Shared by EMIT-UEFI-CORE-LOAD and EMIT-UEFI-INPUTS-LOAD; the frame offsets are the caller's."
+   EMIT-UEFI-CORE-LOAD's; the frame offsets are the caller's."
   (flet ((patch (positions target)
            (dolist (p positions)
              (let ((rel (- target (+ p 4))) (bytes (mvm-buffer-bytes buf)))
@@ -1738,13 +1606,10 @@
   (emit-uefi-conout-char buf (char-code #\2))
 
   ;; ---- \CORE.BIN, if the boot volume has one, to 0x20000000 ----
-  (cond (*uefi-inputs-section* (emit-uefi-inputs-from-image buf))  ; the builder: SNP mode too
-        ((not *x64-snp-mode*) (emit-uefi-core-load buf)))
+  ;; (not in the attested builder: stage 0 starts its kernel, and this stub never runs)
+  (unless *x64-snp-mode* (emit-uefi-core-load buf))
   ;; ---- the JIT arena's RAM, wherever the firmware has it ----
   (unless (or *x64-snp-mode* *uefi-arena-identity*) (emit-uefi-arena-alloc buf))
-
-  ;; ---- SEV-SNP: locate the secrets page while the system table is live ----
-  (when *x64-snp-mode* (emit-snp-find-secrets buf))
 
   ;; ---- Allocate stack frame ----
   ;; 16384 bytes for memory map + 32 bytes for vars + 48 bytes shadow/5th-arg = 16464
@@ -1841,13 +1706,12 @@
       ;; CLI
       (mvm-emit-byte buf #xFA)
       ;; a core the firmware would not give us 0x20000000 for, moved there now
-      (when (or *uefi-inputs-section* (not *x64-snp-mode*)) (emit-uefi-core-move buf))
+      (unless *x64-snp-mode* (emit-uefi-core-move buf))
       (emit-uefi-spin-point buf "post-core-move")
 
       ;; ---- Diagnostic: Caps Lock LED ON = past ExitBootServices ----
       ;; ---- Diagnostic beep: 2 short beeps = we got past ExitBootServices ----
-      ;; Both are port I/O.  In an SNP build they are skipped: no #VC handler
-      ;; of ours is installed yet (boot-uefi-snp.lisp).
+      ;; Both are port I/O; the SNP-mode build (the attested builder) skips them.
       (unless *x64-snp-mode*
         (emit-uefi-set-kbd-leds buf 4)  ; bit 2 = Caps Lock
         (emit-uefi-beep-pattern buf))
@@ -1861,9 +1725,6 @@
 
   ;; ====== From here: no UEFI, we set up our own world ======
 
-  ;; ---- SEV-SNP: move the secrets page out of the copy's way ----
-  (when *x64-snp-mode* (emit-snp-save-secrets buf))
-  (emit-uefi-spin-point buf "post-secrets")
 
   ;; ---- Copy kernel data to 0x100000 ----
   ;; RSI = source (kernel data within PE image, RIP-relative)
@@ -1888,10 +1749,9 @@
     (emit-uefi-font-data buf)
     (emit-uefi-scancode-tables buf))
 
-  (emit-uefi-spin-point buf "pre-detect")
-  ;; ---- SEV-SNP: detect, learn the C-bit (boot-uefi-snp.lisp) ----
-  (when *x64-snp-mode* (emit-snp-detect buf))
-  (emit-uefi-spin-point buf "post-detect")
+  ;; ---- the attested builder's SNP status block, zeroed: booted from UEFI it is not an SNP
+  ;;      guest (stage 0's entry shim writes the block when it starts the kernel) ----
+  (when *x64-snp-mode* (emit-snp-status-clear buf))
 
   ;; ---- Page tables at +x64-page-tables-addr+: identity-map first 4GB ----
   ;; Clear 28KB (7 pages: PML4 + PDPT + 4×PD)
@@ -1901,12 +1761,9 @@
   (mvm-emit-byte buf #xFC)   ; CLD
   (mvm-emit-byte buf #xF3)   ; REP
   (mvm-emit-byte buf #xAA)   ; STOSB
-  ;; SNP: RBX = C-bit mask (0 when not active), OR'd into every entry below
-  (when *x64-snp-mode* (emit-snp-load-cbit-rbx buf))
 
   ;; PML4[0] = &PDPT | 3 (present + writable)
   (uefi-emit-mov-reg-imm64 buf +rax+ (+ +x64-page-tables-addr+ #x1003))
-  (when *x64-snp-mode* (emit-snp-or-rax-rbx buf))
   (uefi-emit-mov-reg-imm64 buf +rdi+ +x64-page-tables-addr+)
   ;; mov [rdi], rax
   (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)
@@ -1914,7 +1771,6 @@
   ;; PDPT[0..3] = &PD[0..3] | 3
   (dotimes (i 4)
     (uefi-emit-mov-reg-imm64 buf +rax+ (+ +x64-page-tables-addr+ #x2000 (* i #x1000) 3))
-    (when *x64-snp-mode* (emit-snp-or-rax-rbx buf))
     ;; mov [rdi + 0x1000 + i*8], rax
     (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89)
     (mvm-emit-byte buf #x87)  ; ModRM: mod=10, reg=rax, rm=rdi
@@ -1930,8 +1786,6 @@
     (uefi-emit-mov-reg-reg buf +rax+ +rdx+)
     (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x0D)  ; or rax, imm32
     (mvm-emit-u32 buf #x83)
-    ;; SNP: C-bit on every entry except the shared 2MB page
-    (when *x64-snp-mode* (emit-snp-pd-entry-fixup buf))
     ;; mov [rdi], rax
     (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)
     ;; add rdi, 8
@@ -1952,9 +1806,8 @@
   ;; and the core's onto wherever it was read
   (when (uefi-core-remap-p) (emit-uefi-core-remap buf))
   (emit-uefi-spin-point buf "pre-cr3")
-  ;; Load CR3 (SNP: the PML4 page is encrypted, so CR3 carries the C-bit too)
+  ;; Load CR3
   (uefi-emit-mov-reg-imm64 buf +rax+ +x64-page-tables-addr+)
-  (when *x64-snp-mode* (emit-snp-or-rax-rbx buf))
   (mvm-emit-byte buf #x0F) (mvm-emit-byte buf #x22) (mvm-emit-byte buf #xD8) ; mov cr3, rax
   (emit-uefi-spin-point buf "post-cr3")
 
@@ -2017,10 +1870,6 @@
   (mvm-emit-byte buf #x8E) (mvm-emit-byte buf #xE0)  ; mov fs, ax
   (mvm-emit-byte buf #x8E) (mvm-emit-byte buf #xE8)  ; mov gs, ax
 
-  ;; ---- SEV-SNP: shared region, GHCB, #VC handler + IDT ----
-  (emit-uefi-spin-point buf "pre-snp-setup")
-  (when *x64-snp-mode* (emit-snp-post-cr3 buf (uefi-code-selector)))
-  (emit-uefi-spin-point buf "post-snp-setup")
 
   ;; ---- Stack at 0x800000 ----
   (uefi-emit-mov-reg-imm64 buf +rsp+ +x64-stack-top+)
@@ -2032,9 +1881,6 @@
   (emit-x64-out buf #x3F9 #x00)   ; divisor high = 0
   (emit-x64-out buf #x3FB #x03)   ; 8N1, DLAB off
   (emit-x64-out buf #x3FA #xC7)   ; enable FIFO
-  ;; SNP :TEST — drive port I/O through the #VC handler (prints VC+wi5)
-  (when *x64-snp-mode* (emit-snp-selftest buf))
-  (emit-uefi-spin-point buf "post-selftest")
 
   ;; ---- Runtime registers ----
   ;; R15 = NIL

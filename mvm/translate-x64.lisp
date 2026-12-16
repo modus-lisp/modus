@@ -5134,9 +5134,15 @@
                 (vidx (second operands))
                 (vval (third operands)))
            (emit-push buf 'rcx) (emit-push buf 'rdx)     ; V5/V6 homes — preserve
-           (emit-load-vreg buf varr 'rax) (emit-push buf 'rax)   ; save arr ptr
-           (emit-load-vreg buf vidx 'rax) (emit-push buf 'rax)   ; save idx
-           (emit-load-vreg buf vval 'rax)
+           (if (x64-vr-after-rax-load-p (list varr vidx vval))
+               ;; a VR operand after one that is not: EMIT-X64-STAGE-VREGS
+               (progn
+                 (emit-x64-stage-vregs buf (list varr vidx vval))
+                 (emit-pop buf 'rax))
+               (progn
+                 (emit-load-vreg buf varr 'rax) (emit-push buf 'rax)   ; save arr ptr
+                 (emit-load-vreg buf vidx 'rax) (emit-push buf 'rax)   ; save idx
+                 (emit-load-vreg buf vval 'rax)))
            (emit-float-load-bits buf 'rax 'rcx 'rdx)   ; rcx = payload bits
            (emit-bytes buf #x66 #x48 #x0F #x6E #xC1)  ; movq xmm0, rcx
            (emit-bytes buf #xF2 #x0F #x5A #xC0)       ; cvtsd2ss xmm0, xmm0
@@ -5679,11 +5685,8 @@
                                   ((op= +op-fmul+) #x59)   ; MULSD
                                   (t                #x5E)))) ; DIVSD
            (emit-push buf 'rcx) (emit-push buf 'rdx)     ; V5/V6 homes — preserve
-           ;; Stack-save operands.
-           (emit-load-vreg buf va 'rax)
-           (emit-push buf 'rax)
-           (emit-load-vreg buf vb 'rax)
-           (emit-push buf 'rax)
+           ;; Stack-save operands (a Vb in VR after Va: EMIT-X64-STAGE-VREGS).
+           (emit-x64-stage-vregs buf (list va vb))
 
            ;; Pop Vb pointer → load its IEEE bits into xmm1.
            (emit-pop buf 'rax)
@@ -5765,10 +5768,8 @@
          ;; After this, :beq/:blt/:bgt/etc. work (UCOMISD sets ZF/PF/CF).
          (let* ((va (first operands))
                 (vb (second operands)))
-           (emit-load-vreg buf va 'rax)
-           (emit-push buf 'rax)
-           (emit-load-vreg buf vb 'rax)
-           (emit-push buf 'rax)
+           ;; (a Vb in VR after Va: EMIT-X64-STAGE-VREGS)
+           (emit-x64-stage-vregs buf (list va vb))
            ;; Vb → xmm1
            (emit-pop buf 'rax)
            (emit-float-load-bits buf 'rax 'rcx 'rdx)

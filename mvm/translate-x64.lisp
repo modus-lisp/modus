@@ -4545,20 +4545,29 @@
                 (va (second operands))
                 (vb (third operands))
                 (d (dest-phys-or-scratch vd)))
-           ;; Store car
-           (let ((pa (vreg-phys va)))
-             (if pa
-                 (emit-mov-mem-reg buf 'r12 pa 0)
-                 (progn
-                   (emit-load-vreg buf va +scratch-reg+)
-                   (emit-mov-mem-reg buf 'r12 +scratch-reg+ 0))))
-           ;; Store cdr
-           (let ((pb (vreg-phys vb)))
-             (if pb
-                 (emit-mov-mem-reg buf 'r12 pb 8)
-                 (progn
-                   (emit-load-vreg buf vb +scratch-reg+)
-                   (emit-mov-mem-reg buf 'r12 +scratch-reg+ 8))))
+           (if (and (null (vreg-phys va)) (eq (vreg-phys vb) +scratch-reg+))
+               ;; The car is spilled, so it is loaded through RAX -- and the
+               ;; cdr is VR, which IS RAX: store the cdr first, then the car.
+               ;; (Car first made the cdr a copy of the car.)
+               (progn
+                 (emit-mov-mem-reg buf 'r12 +scratch-reg+ 8)
+                 (emit-load-vreg buf va +scratch-reg+)
+                 (emit-mov-mem-reg buf 'r12 +scratch-reg+ 0))
+               (progn
+                 ;; Store car
+                 (let ((pa (vreg-phys va)))
+                   (if pa
+                       (emit-mov-mem-reg buf 'r12 pa 0)
+                       (progn
+                         (emit-load-vreg buf va +scratch-reg+)
+                         (emit-mov-mem-reg buf 'r12 +scratch-reg+ 0))))
+                 ;; Store cdr
+                 (let ((pb (vreg-phys vb)))
+                   (if pb
+                       (emit-mov-mem-reg buf 'r12 pb 8)
+                       (progn
+                         (emit-load-vreg buf vb +scratch-reg+)
+                         (emit-mov-mem-reg buf 'r12 +scratch-reg+ 8))))))
            ;; MCGC object-start bit (R12 still = cons base).
            (emit-mcgc-set-start-bit buf 'r12)
            ;; ...and the CONS-KIND bit (this start IS a cons) — out-of-line

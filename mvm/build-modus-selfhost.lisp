@@ -1465,8 +1465,11 @@
   ;; reads them at read-time (chipz types-and-tables.lisp:
   ;; (deftype index () '(mod #.array-dimension-limit))) got UNBOUND-VARIABLE
   ;; during READ, silently dropping the whole file.
-  (setq array-total-size-limit  (ash 1 24))
-  (setq array-dimension-limit   (ash 1 24))
+  ;; The real limit, which MAKE-ARRAY checks (prelude.lisp %ARRAY-SIZE-LIMIT): 2^56
+  ;; on a 64-bit word, 2^24 on a 32-bit one.  2^24 everywhere understated the 64-bit
+  ;; one by 2^32 -- a 128 MB byte buffer is an ordinary build object.
+  (setq array-total-size-limit  (%array-size-limit))
+  (setq array-dimension-limit   (%array-size-limit))
   (setq array-rank-limit        256)
   ;; No fixed bound: past 120 a call passes the list of the rest (APPLY,
   ;; +REST-TAIL-NARGS+ in compiler.lisp), as SBCL does

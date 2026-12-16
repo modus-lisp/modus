@@ -114,7 +114,11 @@
   (chk "u8 1000000" (length (mk-u8 1000000)) 1000000)
   (chk "string 100000" (length (mk-str 100000)) 100000)
   ;; a wrapped header was a length of 2^56-1; nothing now hands one out
-  (chk "no huge length" (trap (length (mk -1))) :type-error))
+  (chk "no huge length" (trap (length (mk -1))) :type-error)
+  ;; ARRAY-DIMENSION-LIMIT is the first size refused (one below it would be asked of
+  ;; the heap, and exhaust it, so it is not tried here)
+  (chk "array-dimension-limit refused" (trap (mk-funcall array-dimension-limit) t)
+       (list :type-error array-dimension-limit)))
 
 (defun main ()
   (run-all)

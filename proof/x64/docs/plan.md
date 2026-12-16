@@ -135,7 +135,8 @@ With these the proved bytes are the ones the hosted CLI contains (`emitG`, `Proo
 - What each leaves (`GcPost`): the spec's registers and memory, the setting and the config words
   as they were.  NOT the flags: the guard and the barrier destroy them, where the plain stores
   kept them, so a compiler that put a tagged store between a compare and its branch would
-  be wrong in this build only.
+  be wrong in this build only.  It does not: in the x64 CLI build of main d89ca2bb all 385,222
+  conditional branches on flags directly follow their compare (`bin/census`, the `flags` lines).
 
 Not covered: the guard with threads live (its routine reads FS-relative words, which the model
 does not have); that the bits and cards themselves are the right ones for the collector (only

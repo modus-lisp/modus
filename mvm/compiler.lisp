@@ -2276,6 +2276,27 @@
    or 0 when the callee cannot clobber them (*CALL-TEMPS-SURVIVE*)."
   (if (and *call-temps-survive* (not *mvm-eval-runtime-p*)) 0 (min n 12)))
 
+;;; What a cold arm wraps its out-of-line :CALL in.  COUNT is
+;;; (%CALL-SAVE-COUNT *TEMP-REG-COUNTER*) as it was on entry to the emitter, before
+;;; it took temps of its own.  On x64 a push or pop of a spilled temp (V9 up) goes
+;;; through RAX, which is VR: so the arguments are moved into V0.. BEFORE the pushes
+;;; (the value may be in VR), and the result is kept out of VR across the pops.
+(defun %emit-live-temp-pushes (count dest)
+  "Push the caller-saved temps V5..V(4+COUNT-1), except DEST, which gets the result."
+  (let ((r (+ +vreg-v4+ 1)))
+    (loop (when (>= r (+ +vreg-v4+ count)) (return))
+      (unless (= r dest) (emit-ir :push r))
+      (setq r (+ r 1)))))
+(defun %emit-call-result-and-pops (count dest)
+  "Move the call's result from VR to DEST and undo %EMIT-LIVE-TEMP-PUSHES."
+  (let ((res (if (and (= dest +vreg-vr+) (> count 5)) +vreg-v0+ dest))
+        (r (+ +vreg-v4+ count -1)))
+    (unless (= res +vreg-vr+) (emit-ir :mov res +vreg-vr+))
+    (loop (when (< r (+ +vreg-v4+ 1)) (return))
+      (unless (= r dest) (emit-ir :pop r))
+      (setq r (- r 1)))
+    (unless (= res dest) (emit-ir :mov dest res))))
+
 (defvar *elide-fixed-nargs* nil
   "When T (the 68k builds), an image call to a function whose FINAL definition
    (*MULTI-SHAPE-DEFUNS* excludes names defined with different lambda lists)
@@ -32147,16 +32168,18 @@
      (compile-form value-form env dest)
      (let ((fix-label (make-compiler-label))
            (ash-done  (make-compiler-label))
+           (save-count (%call-save-count *temp-reg-counter*)) ; before FX and CHK
            (fx (alloc-temp-reg)))
        ;; fixnum? (tag bit clear)  -> take the inline path
        (emit-ir :test-imm dest 1)
        (emit-ir :beq fix-label)
-       ;; --- cold path: BIGNUM-ASH(value, count) ---
+       ;; --- cold path: BIGNUM-ASH(value, count), the live temps saved ---
        (emit-ir :mov +vreg-v0+ dest)
        (emit-li-tagged +vreg-v1+ count)
+       (%emit-live-temp-pushes save-count dest)
        (emit-ir :set-nargs 2)
        (emit-ir :call "BIGNUM-ASH" 2)
-       (emit-ir :mov dest +vreg-vr+)
+       (%emit-call-result-and-pops save-count dest)
        (emit-ir :br ash-done)
        (emit-ir-label fix-label)
      (if (>= count 0)
@@ -32176,9 +32199,10 @@
            (emit-ir :beq ok)
            (emit-ir :mov +vreg-v0+ chk)
            (emit-li-tagged +vreg-v1+ count)
+           (%emit-live-temp-pushes save-count dest)
            (emit-ir :set-nargs 2)
            (emit-ir :call "BIGNUM-ASH" 2)
-           (emit-ir :mov dest +vreg-vr+)
+           (%emit-call-result-and-pops save-count dest)
            (emit-ir-label ok)
            (free-temp-reg))
          (progn
@@ -34879,7 +34903,7 @@
                      (%pure-simple-expr-p (cadr args) env)))
                ;; The RESULT's width, not just the operand's: a left shift that can
                ;; leave the fixnum range compiles to COMPILE-ASH's guarded path, whose
-               ;; overflow arm CALLs BIGNUM-ASH through V0/V1 and saves nothing.  With
+               ;; overflow arm CALLs BIGNUM-ASH and saves the live temps but not V0-V3.  With
                ;; the left operand kept in V0 (an outgoing argument), that call
                ;; overwrote it: (f (logior x (ash #x4D4F4450524F46 8))) passed
                ;; (ash ...) | the shift count.  When the result's width is proven,

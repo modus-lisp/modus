@@ -29,7 +29,7 @@
 #                      report comes from one chip
 #   CHIP_ID=HEX        that chip's chip_id (report offset 0x1A0, 64 bytes); every report must
 #                      carry it or its round FAILs.  Written to OUTDIR/CHIP_ID.
-#   QEMU, CPU, MEM, TIMEOUT, SNP_STAGE0_CACHE   passed through to stage0-attested-build.sh
+#   QEMU, CPU, MEM, TIMEOUT, SNP_STAGE0_CACHE, VCEK_CACHE   passed through to stage0-attested-build.sh
 #
 # The host-side tools (stage0-attested-build.sh, test/snp/*.py) are this script's tree's; the
 # tree that is built, archived and measured is WORKSPACE/modus (TREE=).

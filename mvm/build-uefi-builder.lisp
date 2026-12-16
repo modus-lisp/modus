@@ -15,9 +15,9 @@
 ;;;;     hash the archive, run its /build/build.conf, write the manifest, ask for the SNP
 ;;;;     report, and serve the results over HTTP.
 ;;;;
-;;;; Memory: a fixed layout for a 1 GB guest (build-cl-repl-common *X64-BUILDER-HEAP-P*):
-;;;; two ~316 MB semispaces, the archive, JIT arena and stack below the heap.  It needs RAM
-;;;; to ~0x3A700000, so QEMU -m 1024 (or more).
+;;;; Memory: a fixed layout for a 2.5 GB guest (build-cl-repl-common *X64-BUILDER-HEAP-P*):
+;;;; two ~1112 MB semispaces, the archive, JIT arena and stack below the heap.  It needs RAM to
+;;;; 0xA0000000, so QEMU -m 2560; OUT.layout says so (:RAM-END), and the round scripts read it.
 ;;;;
 ;;;;   sbcl --dynamic-space-size 16384 --script mvm/build-uefi-builder.lisp
 ;;;;   MODUS_CL_REPL_OUT  output path (default /tmp/modus-uefi-builder.efi)
@@ -111,7 +111,7 @@
                     :inputs-cap modus.mvm::*uefi-inputs-cap*
                     :stack-top modus.mvm::*x64-stack-top-override*
                     :heap-end modus.mvm::*x64-heap-end-override*
-                    :ram-end #x40000000          ; the 1 GB the layout is drawn for
+                    :ram-end cl-user::*x64-builder-ram-end*  ; the RAM the layout is drawn for
                     :snp-shared-base modus.mvm::*snp-shared-base*
                     :snp-shared-size modus.mvm::+snp-shared-size+
                     :page-tables modus.mvm::+x64-page-tables-addr+

@@ -243,7 +243,6 @@
       ;; or bytecode-offset → native-byte-offset (aarch64/riscv/ppc/68k)
       (multiple-value-bind (buf fn-map)
           (let ((table fn-table)
-                (max-retries 1)
                 ;; The checked-arith slow paths' targets (riscv; aarch64 binds
                 ;; its own three offsets in the unified path below).
                 (modus.mvm::*riscv-genarith-offsets*
@@ -267,32 +266,18 @@
                                   :key (lambda (fi) (string (mvm-function-info-name fi)))
                                   :test #'string-equal)))
                     (and fi (mvm-function-info-bytecode-offset fi))))
-            (loop for attempt from 1
-                  do (handler-case (return (funcall translator bytecode table))
-                       (error (e)
-                         (format t "  WARN: translator error #~D: ~A~%" attempt e)
-                         ;; in modus, a fault's condition carries the stack it happened
-                         ;; at: say where, since the translator is about to give up
-                         (let* ((p (find-package "MODUS-INT"))
-                                (f (and p (find-symbol "%PRINT-FAULT-BACKTRACE" p))))
-                           (when (and f (fboundp f))
-                             (ignore-errors (funcall f *standard-output* e))))
-                         (when (>= attempt max-retries)
-                           ;; Give up — return empty buffer
-                           (format t "  WARN: giving up on translator, using partial result~%")
-                           (return (values (modus.asm:make-code-buffer) nil)))
-                         ;; Remove the failing function by name from table
-                         (let ((bad-name (let* ((msg (format nil "~A" e))
-                                               (pos (search "'" msg)))
-                                           (when pos
-                                             (subseq msg (1+ pos)
-                                                     (position #\' msg :start (1+ pos)))))))
-                           (when bad-name
-                             (setf table
-                                   (remove-if (lambda (entry)
-                                                (and (consp entry)
-                                                     (string= (first entry) bad-name)))
-                                              table))))))))
+            (handler-case (funcall translator bytecode table)
+              (error (e)
+                (format t "  translator error: ~A~%" e)
+                ;; in modus, a fault's condition carries the stack it happened at: say where
+                (let* ((p (find-package "MODUS-INT"))
+                       (f (and p (find-symbol "%PRINT-FAULT-BACKTRACE" p))))
+                  (when (and f (fboundp f))
+                    (ignore-errors (funcall f *standard-output* e))))
+                ;; FAIL CLOSED: an image missing the rest of its code is not a build.  (This
+                ;; used to return an empty buffer and go on with a "partial result"; the
+                ;; attested builder then signed a manifest over what came of it.)
+                (error "translator failed (~A): ~A" (target-name target) e))))
         ;; WS4-S3 DIAG: how many out-of-module (synthetic) CALL relocs did the
         ;; image-build translation produce?  Should be 0 for a self-contained
         ;; image module — a nonzero count means unpatched `movabs rax,0;call rax`
@@ -417,11 +402,9 @@
                      (result (make-array len :element-type '(unsigned-byte 8))))
                 (dotimes (i len result)
                   (setf (aref result i) (aref raw i))))))
-         ;; say so: an empty result is an image with no code ("native 0"), and
-         ;; the build then fails far from here on an index error
+         ;; never an empty result: that is an image with no code ("native 0")
          (error (e)
-           (format t "~&  WARN: extract-native-bytes (~A): ~A~%" name e)
-           (make-array 0 :element-type '(unsigned-byte 8))))))))
+           (error "extract-native-bytes (~A): ~A" name e)))))))
 
 ;;; A 32-bit target whose collector sizes #x13 as bytes (68k under
 ;;; MODUS_NARROW_STRINGS) pools a narrow literal as bytes too: header, the

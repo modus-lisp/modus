@@ -50,7 +50,8 @@
 ;;;;     script <path relative to :root>
 ;;;;     env <NAME>=<VALUE>                             one per :env entry, in the given order
 ;;;;     output <path> <size> sha256:<hex>              one per :outputs entry, given order
-;;;;     output-missing <path>                          (instead, when the build made none)
+;;;;     output-missing <path>                          (instead, when the build made none;
+;;;;                                                     the result is then "failed")
 ;;;;     result ok | result failed <one-line condition text>
 ;;;;     end
 ;;;; Nothing in it depends on time or on the machine, so the same inputs give the same
@@ -288,7 +289,7 @@
 
 ;;; ---------------------------------------------------------------- the memory map
 
-;;; The 1 GB layout (build-cl-repl-common *X64-BUILDER-HEAP-P*): [lo, hi) and what it holds.
+;;; The builder's layout (build-cl-repl-common *X64-BUILDER-HEAP-P*): [lo, hi) and what it holds.
 ;;; The heap's end and the metadata above it come from the image's own GC words.
 (defun %ab-layout ()
   (let* ((meta (%gc-read64 #x10000E18))                       ; the start bitmap
@@ -554,8 +555,28 @@
                 (multiple-value-prog1 (apply old args)
                   (%ab-census (concatenate 'string "after " name)))))))))
 
+(defun %ab-load-strict (path)
+  "LOAD PATH as `modus --script' does: the first error in a toplevel form ends the load.  LOAD's
+   default here reports the form and goes on, so a build that ran out of memory \"finished\" with
+   no output (linux-arm64 and macos-arm64, the first release round).  -> NIL, or why it failed."
+  (setq *load-error-condition* nil)
+  (setq *load-abort-on-error* t)
+  (unwind-protect
+      (flet ((text (c) (%ab-one-line (handler-case (format nil "~A" c) (t (c2) c2 "<unprintable>")))))
+        (handler-case (progn (load path)
+                             (if *load-error-condition* (text *load-error-condition*) nil))
+          (t (c) (text c))))
+    (setq *load-abort-on-error* nil)
+    (setq *load-error-condition* nil)))
+
+(defun %ab-missing-output ()
+  "The first output build.conf names that the build did not write, or NIL."
+  (dolist (o (%ab-conf :outputs) nil)
+    (let ((v (ab-file-bytes o)))
+      (unless (and v (> (length v) 0)) (return o)))))
+
 (defun %ab-run-build ()
-  "Set the environment, LOAD the script.  -> NIL, or the condition's text."
+  "Set the environment, LOAD the script.  -> NIL, or why the build failed."
   (let ((script (%ab-conf :script)) (root (%ab-conf :root "/modus/")))
     (dolist (e (%ab-conf :env))
       (funcall (find-symbol "SETENV" "SB-POSIX") (car e) (cdr e) 1))
@@ -573,12 +594,16 @@
     (%ab-say "AB: building ~A" script)
     (let ((t0 (get-internal-real-time)))
       (prog1
-          (handler-case (progn (load (concatenate 'string root script)) nil)
-            (t (c) (%ab-one-line (handler-case (format nil "~A" c) (t (c2) c2 "<unprintable>")))))
+          (%ab-load-strict (concatenate 'string root script))
         (%ab-say "AB: build done in ~D ms; JIT arena used ~D KB" (round (- (get-internal-real-time) t0) 1000)
                  (ash (- (%gc-read64 #x10000FB8) #x05C00000) -10))))))
 
 (defun %ab-manifest-text (failure)
+  ;; FAIL CLOSED: `result ok' is only for a build that wrote every output it was asked for
+  (let ((missing (%ab-missing-output)))
+    (when (and missing (null failure))
+      (setq failure (concatenate 'string "no output " missing))
+      (%ab-say "AB-FAILED: ~A" failure)))
   (with-output-to-string (s)
     (flet ((line (&rest parts)
              (let ((first t))

@@ -33,12 +33,13 @@ EXP=$(sha256sum < $W/expected.bin | cut -c1-64)
 # the archive goes in the stage-0 blob after the builder's kernel (the image reads no file system)
 sh scripts/snp-stage0-builder.sh $B $W/inputs.tar $W/builder.blob >/dev/null || exit 2
 sh scripts/snp-stage0.sh $W/builder.blob $W/stage0.rom >/dev/null || exit 2
+MEM=${MEM:-$(python3 scripts/snp-stage0-blob.py ram-mb $B.layout)} || exit 2
 PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])")
 coproc RELAY_P { exec python3 -u test/lossy-relay.py ${RELAY:-} --stats $W/relay-stats.txt; }
 RP=$RELAY_P_PID; read -r P0 P1 P2 P3 <&${RELAY_P[0]}
 rm -f $W/serial.txt
 ACCEL=${ACCEL:-$([ -w /dev/kvm ] && echo kvm || echo tcg)}
-${QEMU:-qemu-system-x86_64} -accel $ACCEL -M q35 -m 1024 -smp 1 -display none -no-reboot -monitor none -nodefaults \
+${QEMU:-qemu-system-x86_64} -accel $ACCEL -M q35 -m $MEM -smp 1 -display none -no-reboot -monitor none -nodefaults \
   -bios $W/stage0.rom -fw_cfg name=opt/modus/blob,file=$W/builder.blob \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:8000 \
   -device virtio-net-pci,netdev=n0,disable-legacy=on,addr=0x3 \

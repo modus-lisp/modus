@@ -766,7 +766,7 @@
                       (if (and sym (boundp sym)) (symbol-value sym) #xFE4000))
                     (ash (- (x64-mcgc-data-end) +x64-mcgc-data-base+) -7)))
          (pde (+ +x64-page-tables-addr+ #x2000 (* 8 (ash guard -21)))))
-    ;; (a stack BELOW the heap -- the attested builder's 1 GB layout -- is clear of the metadata)
+    ;; (a stack BELOW the heap -- the attested builder's layout -- is clear of the metadata)
     (unless (or (< (+ bm-end #x200000) ist-top) (<= ist-top #x10000000))
       (error "x64 stack guard: the IST stack below ~X would run into the GC metadata ending ~X" ist-top bm-end))
     (flet ((b (&rest xs) (dolist (x xs) (mvm-emit-byte buf x)))

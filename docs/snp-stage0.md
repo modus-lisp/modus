@@ -304,7 +304,7 @@ The builder's own code does not know it was not started by its UEFI stub: the sh
 machine exactly as the stub leaves it after ExitBootServices, at the addresses the builder's
 build recorded (`OUT.layout` beside the image, written by `build-uefi-builder.lisp`):
 
-- every RAM page of the 1 GB layout below `#x40000000` made private, PVALIDATEd and zeroed,
+- every RAM page of the builder's layout (2.5 GB, below `#xA0000000`) made private, PVALIDATEd and zeroed,
   except stage 0's work area, CPUID and secrets pages and the blob itself (already validated);
 - page tables at `#x10000` with the C-bit on everything but the builder's shared region
   (`#xC000000`, 2 MB), which goes shared by GHCB page-state change; stage 0's shared region

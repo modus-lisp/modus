@@ -21,7 +21,9 @@
 #   ENV="NAME=VALUE ..." more environment for SCRIPT, in build.conf and for SBCL's build (default:
 #                        MODUS_NO_JIT=1 for build-web.lisp, which refuses to run without it)
 #   INPUT_ARGS="..."     more arguments to make-builder-input.py (--repo NAME=PATH, --also PATH)
-#   QEMU=... CPU=EPYC-Milan MEM=1024 TIMEOUT=7200 (s)
+#   QEMU=... CPU=EPYC-Milan TIMEOUT=1800 (s)
+#   MEM=MB               the guest's RAM (default: what the builder's layout file asks for)
+#   VCEK_CACHE=DIR       AMD's certificates, kept per chip_id and TCB (test/snp/kds-fetch.py)
 #   SNP_CPUS=96-127,224-255   host CPUs the guest runs on (taskset -c; one socket, so one chip)
 #   CHIP_ID=HEX          the report's chip_id must be this (64 bytes, hex); the round FAILs if not
 #   TREE=path            the modus tree the round builds (default: this script's tree); the
@@ -53,7 +55,8 @@ if [ -z "${BUILDER:-}" ]; then
     sbcl --dynamic-space-size 16384 --script mvm/build-uefi-builder.lisp > $W/builder-build.log 2>&1 \
     || { tail -20 $W/builder-build.log; exit 2; }
 fi
-say "builder $(sha256sum < $BUILDER | cut -c1-64)"
+MEM=${MEM:-$(python3 $TOOLS/scripts/snp-stage0-blob.py ram-mb $BUILDER.layout)} || exit 2
+say "builder $(sha256sum < $BUILDER | cut -c1-64), guest RAM $MEM MB"
 
 # ---- 3. the blob and the ROM
 sh scripts/snp-stage0-builder.sh $BUILDER $W/inputs.tar $W/builder.blob || exit 2
@@ -72,7 +75,7 @@ say "expected launch measurement (stage 0, 1 vCPU, $CPU): $MEAS"
 PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])")
 rm -f $W/serial.txt; : > $W/serial.txt
 taskset -c $SNP_CPUS "$QEMU" -accel kvm -machine q35,confidential-guest-support=sev0 \
-  -object sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1 -cpu $CPU -smp 1 -m ${MEM:-1024} \
+  -object sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1 -cpu $CPU -smp 1 -m $MEM \
   -bios $W/stage0.rom -fw_cfg name=opt/modus/blob,file=$W/builder.blob \
   -nodefaults -display none -no-reboot -monitor none \
   -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:8000 \
@@ -84,10 +87,10 @@ trap cleanup EXIT
 say "qemu pid $QP (host CPUs $SNP_CPUS), results on 127.0.0.1:$PORT"
 while kill -0 $QP 2>/dev/null; do
   grep -aq "AB-SERVING\|AB-NET no\|AB-NET failed\|AB-INPUTS none\|REPL-DIED\|AB-AUTORUN-DIED\|HALT" $W/serial.txt 2>/dev/null && break
-  (( $(date +%s) - T0 > ${TIMEOUT:-7200} )) && { bad "timed out"; break; }
+  (( $(date +%s) - T0 > ${TIMEOUT:-1800} )) && { bad "timed out"; break; }
   sleep 5
 done
-say "round reached serving after $(( $(date +%s) - T0 )) s"
+grep -aq AB-SERVING $W/serial.txt && say "round reached serving after $(( $(date +%s) - T0 )) s"
 tr -d '\r' < $W/serial.txt | grep -a "^stage0\|^snp-stage0\|^AB" | grep -v "^AB-MEMMAP 0" | head -80
 grep -aq AB-SERVING $W/serial.txt || { bad "the image is not serving"; cat $W/qemu.log; exit 1; }
 
@@ -108,6 +111,7 @@ echo "--- manifest"; cat $W/got/manifest.txt
 
 # ---- 7. checks: outputs
 grep -q "^result ok$" $W/got/manifest.txt || bad "the manifest says: $(grep ^result $W/got/manifest.txt)"
+grep -q "^output-missing " $W/got/manifest.txt && bad "the builder wrote no output: $(grep ^output-missing $W/got/manifest.txt)"
 grep -q "^inputs $(stat -c %s $W/inputs.tar) sha256:$(sha256sum < $W/inputs.tar | cut -c1-64)$" $W/got/manifest.txt \
   && say "manifest inputs == the archive in the blob" || bad "manifest inputs != the archive in the blob"
 while read -r kind path size hash; do
@@ -121,13 +125,16 @@ if [ -z "${REF:-}" ]; then
   env MODUS_SOURCE_COMMIT=$COMMIT MODUS_BUILD_ID=$BUILD_ID MODUS_FASL=0 $ENV "$OUT_VAR=$REF" \
     sbcl --dynamic-space-size 16384 --script $SCRIPT > $W/ref-build.log 2>&1 || bad "SBCL's build failed"
 fi
-cmp -s "$REF" "$W/got/$OUTPUT" && say "$OUTPUT == SBCL's build ($(sha256sum < $REF | cut -c1-64))" || bad "$OUTPUT differs from SBCL's build"
+if [ ! -s "$W/got/$OUTPUT" ]; then bad "no output: the round produced no $OUTPUT"
+elif [ ! -s "$REF" ]; then bad "no SBCL reference to compare $OUTPUT with"
+else cmp -s "$REF" "$W/got/$OUTPUT" && say "$OUTPUT == SBCL's build ($(sha256sum < $REF | cut -c1-64))" || bad "$OUTPUT differs from SBCL's build"
+fi
 
 # ---- 7. checks: the report
 if [ -f $W/got/report.bin ]; then
   RD=$(python3 -c "import hashlib,sys;print(hashlib.sha512(open(sys.argv[1],'rb').read()).hexdigest())" $W/got/manifest.txt)
-  mkdir -p $W/kds
-  python3 $TOOLS/test/snp/kds-fetch.py $W/got/report.bin $W/kds > $W/kds.log 2>&1 || { cat $W/kds.log; bad "KDS fetch"; }
+  mkdir -p $W/kds; rm -f $W/kds/*.pem
+  python3 $TOOLS/test/snp/kds-fetch.py $W/got/report.bin $W/kds --cache ${VCEK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modus-vcek} > $W/kds.log 2>&1 || { cat $W/kds.log; bad "KDS fetch"; }
   python3 $TOOLS/test/snp/verify-report.py $W/got/report.bin --vcek $W/kds/vcek.pem --chain $W/kds/chain.pem \
       --measurement $MEAS --report-data $RD ${CHIP_ID:+--chip-id $CHIP_ID} > $W/verify.txt 2>&1 \
     && say "report: chains to AMD's ARK, signature good, MEASUREMENT == prediction, REPORT_DATA == SHA-512(manifest)${CHIP_ID:+, chip_id == CHIP_ID}" \

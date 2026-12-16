@@ -8,11 +8,14 @@ builder under stage 0").
       mov ecx,SIZE; cld; rep movsb), found by that instruction sequence and checked against it
   snp-stage0-blob.py assemble SHIM BUILDER.efi INPUTS.tar OUT.blob [PAD]
       OUT = SHIM zero-padded to PAD (default 0x10000) + the kernel + INPUTS, byte for byte
+  snp-stage0-blob.py ram-mb BUILDER.efi.layout
+      print the RAM the builder's layout is drawn for (:RAM-END), in MB: the guest's -m
 
 Nothing here changes a byte of the kernel or the archive: the blob holds the kernel exactly as
 builder.efi carries it (the PE file is only its container now) and the archive as
 make-builder-input.py wrote it.
 """
+import re
 import struct
 import sys
 
@@ -66,6 +69,11 @@ def main():
         b = open(sys.argv[2], "rb").read()
         off, size = kernel_range(b)
         print(off, size)
+    elif len(sys.argv) == 3 and sys.argv[1] == "ram-mb":
+        m = re.search(r":RAM-END #x([0-9A-Fa-f]+)", open(sys.argv[2]).read())
+        if not m:
+            sys.exit("snp-stage0-blob: no :RAM-END in " + sys.argv[2])
+        print(int(m.group(1), 16) >> 20)
     elif len(sys.argv) in (6, 7) and sys.argv[1] == "assemble":
         shim = open(sys.argv[2], "rb").read()
         b = open(sys.argv[3], "rb").read()

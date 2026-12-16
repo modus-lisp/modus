@@ -17,19 +17,19 @@ bug 1 from ~360 to 380 per op and bug 4 from 1338 to 1600; both are now exactly 
 the theorem's precondition excludes.
 
 Reported to modus in `X64-ALU-ALIAS-BUG.md` and `X64-MULDIV-ALIAS-BUG.md`.
-**Fixed 2026-12-16 on modus branch `x64-template-aliasing`** (5371f209, from main 6f713d8d; a
-worktree, not pushed).  The Lean emitter follows the fix and the theorems no longer have preconditions
+**Fixed 2026-12-16 on modus main, 9955f56a** (acceptance gate: 31 builds, ANSI 21,944/21,944
+at both refs, the three DDCs; kiln/bin/ci 57 passed, 0 failed).  The Lean emitter follows the fix and the theorems no longer have preconditions
 1-4, 6 and 7 (below).  The template counts in this table are from before the fix.
 
 | # | what | templates | in the build | status |
 |---|------|-----------|--------------|--------|
-| 1 | `emit-alu-rrr`: Vd = Vb ≠ Va (or Vd spilled and Vb = VR) overwrites Vb before reading it; `(bor V5 VR V5)` = `mov rcx,rax; or rcx,rcx` | 380 per ALU op (add sub adds subs band bor bxor): exactly `phys b = some (dest d) ∧ a ≠ b` | **yes**: 3 × `bor`, in SSH-ENCRYPT-PACKET, SSH-MAKE-PACKET, %FMT-TABULATE (c1aa98b7 and main c12f3e12) | fixed on the branch |
-| 2 | `:cmp`/`:test` VR against a spilled vreg: both go through RAX, so the spilled value is compared with itself | 14 | no | fixed on the branch |
-| 3 | `:test-imm` through RAX with imm 0..255 is `test al, imm8`: SF is bit 7, not bit 63; blt/bge/ble/bgt differ for imm 128..255 | 8 | no | fixed on the branch |
-| 4 | `:shl` by imm8 ≥ 64: `shl r, n` is masked to `n & 63`; the interpreter and the spec give 0 (`:shr` and `:sar` handle it) | 1600: exactly n ≥ 64 | no | fixed on the branch |
+| 1 | `emit-alu-rrr`: Vd = Vb ≠ Va (or Vd spilled and Vb = VR) overwrites Vb before reading it; `(bor V5 VR V5)` = `mov rcx,rax; or rcx,rcx` | 380 per ALU op (add sub adds subs band bor bxor): exactly `phys b = some (dest d) ∧ a ≠ b` | **yes**: 3 × `bor`, in SSH-ENCRYPT-PACKET, SSH-MAKE-PACKET, %FMT-TABULATE (c1aa98b7 and main c12f3e12) | fixed (main 9955f56a) |
+| 2 | `:cmp`/`:test` VR against a spilled vreg: both go through RAX, so the spilled value is compared with itself | 14 | no | fixed (main 9955f56a) |
+| 3 | `:test-imm` through RAX with imm 0..255 is `test al, imm8`: SF is bit 7, not bit 63; blt/bge/ble/bgt differ for imm 128..255 | 8 | no | fixed (main 9955f56a) |
+| 4 | `:shl` by imm8 ≥ 64: `shl r, n` is masked to `n & 63`; the interpreter and the spec give 0 (`:shr` and `:sar` handle it) | 1600: exactly n ≥ 64 | no | fixed (main 9955f56a) |
 | 5 | Spilled destination (ALU, shifts, neg, li, inc/dec, mul) and spilled→spilled `:mov` use RAX as scratch: VR changes | (counted as "VR clobbered") | yes, by design | the theorems list VR as clobbered for these templates; the front end must not keep VR live across them (not checked yet) |
-| 6 | `:mul`: when Vb's register is the destination's working register, the untag `sar dd,1` halves Vb before `imul` reads it.  `(mul V0 V0 V0)` gives x² for 2x² (tagged): a value off by a factor of 2 | 400: exactly `phys b = some (dest d)` (any a) | no | fixed on the branch |
-| 7 | `:div`/`:mod` with Vb = VR and Va ≠ VR: `loadV a` into RAX overwrites VR before Vb is read, so it divides Va by Va | 380 each | no | fixed on the branch |
+| 6 | `:mul`: when Vb's register is the destination's working register, the untag `sar dd,1` halves Vb before `imul` reads it.  `(mul V0 V0 V0)` gives x² for 2x² (tagged): a value off by a factor of 2 | 400: exactly `phys b = some (dest d)` (any a) | no | fixed (main 9955f56a) |
+| 7 | `:div`/`:mod` with Vb = VR and Va ≠ VR: `loadV a` into RAX overwrites VR before Vb is read, so it divides Va by Va | 380 each | no | fixed (main 9955f56a) |
 | 8 | `:div`/`:mod` use RAX, RCX, RDX (`cqo; idiv rcx`): VR, V5 and V6 change unless one is the destination, whether or not it is spilled | (by design) | yes | clobber set `kdiv d` = {VR, V5, V6} \ {d}; the front end must not keep V5/V6/VR live across a divide (not checked yet) |
 
 Before the fix each bug was exactly the precondition of a theorem (`lean/Mvmproof/Proofs/`),

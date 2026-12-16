@@ -4,9 +4,8 @@
   every slice opcode × register pattern (operands 0-19) × immediate class through
   `translate-single-instruction`; one line `name operands : hex`.  ~15 min.  An optional
   third argument is a comma list of opcodes to generate (`mul,div,mod`).
-- `templates.txt` — its output (94,168) for modus branch `x64-template-aliasing` 5371f209, the
-  translator fix the proofs now follow (main 6f713d8d plus the fix; not on main yet).  Main's
-  templates differ in the 13,212 the fix changed.  Generated; never edit.
+- `templates.txt` — its output (94,168) for modus 5371f209 (main 6f713d8d plus the translator
+  fix, which is on main as 9955f56a).  The fix changed 13,212 of them.  Generated; never edit.
 - `census.txt` — slice opcodes the x64 CLI build translates, and the aliasing pattern's sites (c1aa98b7).
 - `census.lisp` + `../bin/census MODUS-DIR OUT` — redo the census on a modus tree: builds the x64
   CLI with a hook on `translate-instruction` and writes opcode counts and every site of the bug

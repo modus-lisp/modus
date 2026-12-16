@@ -30,11 +30,10 @@ they are the proved bytes: modus main c12f3e12 (2026-12-15) passes, all 70,168 i
 gained `imul`, `cqo`, `idiv`): 24,000 more templates, byte-identical, and two more latent
 translator bugs (6 and 7 in `docs/divergence.md`), each again exactly a precondition.  The
 build check now covers all 94,168.
-**2026-12-16: the bugs are fixed** in a modus branch, `x64-template-aliasing` (5371f209, not on
-main yet), and the theorems no longer need preconditions: every template, every register
-pattern, proved against the spec.  `gen/templates.txt` is that branch's output; all 94,168
-templates are the proved bytes and `tmpltest` finds none wrong.  Until the branch is merged,
-`bin/build-check` on main reports the 13,212 templates the fix changes.  `docs/plan.md` is the plan;
+**2026-12-16: the bugs are fixed on modus main** (9955f56a, gated), and the theorems no longer
+need preconditions: every template, every register pattern, proved against the spec.
+`gen/templates.txt` is the fix's output (5371f209, the same commit before its rebase onto main);
+all 94,168 templates are the proved bytes and `tmpltest` finds none wrong.  `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 
 ## The claim (stage 1 of modus's `docs/formal-verification-plan.md`)

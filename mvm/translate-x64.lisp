@@ -6922,10 +6922,15 @@
          (let* ((port (first operands))
                 (vs (second operands))
                 (width (third operands)))
-           ;; Load port into DX
-           (emit-mov-reg-imm buf 'edx port)
-           ;; Load value into RAX, untag
-           (emit-load-vreg buf vs 'rax)
+           ;; Load port into DX, and the value into RAX and untag it -- the
+           ;; value first when it is V6, which IS RDX: the port replaced it.
+           (if (eq (vreg-phys vs) 'rdx)
+               (progn
+                 (emit-load-vreg buf vs 'rax)
+                 (emit-mov-reg-imm buf 'edx port))
+               (progn
+                 (emit-mov-reg-imm buf 'edx port)
+                 (emit-load-vreg buf vs 'rax)))
            (emit-sar-reg-imm buf 'rax 1)
            ;; OUT instruction
            (ecase width

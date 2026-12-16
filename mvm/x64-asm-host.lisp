@@ -212,6 +212,12 @@
 (defun emit-out-dx (buf size)
   "OUT DX, AL/AX/EAX."
   (ecase size (8 (emit-byte buf #xEE)) (16 (emit-bytes buf #x66 #xEF)) (32 (emit-byte buf #xEF))))
+(defun emit-in-dx (buf size)
+  "IN AL/AX/EAX, DX."
+  (ecase size (8 (emit-byte buf #xEC)) (16 (emit-bytes buf #x66 #xED)) (32 (emit-byte buf #xED))))
+(defun emit-lretq (buf) "LRETQ: pop RIP, then CS." (emit-bytes buf #x48 #xCB))
+(defun emit-cld (buf) (emit-byte buf #xFC))
+(defun emit-std (buf) (emit-byte buf #xFD))
 (defun emit-rdmsr (buf) (emit-bytes buf #x0F #x32))
 (defun emit-wrmsr (buf) (emit-bytes buf #x0F #x30))
 (defun emit-cli (buf) (emit-byte buf #xFA))
@@ -220,6 +226,8 @@
 (defun emit-rep-movsb (buf) (emit-bytes buf #xF3 #xA4))
 (defun emit-rep-stosb (buf) (emit-bytes buf #xF3 #xAA))
 (defun emit-rep-stosd (buf) (emit-bytes buf #xF3 #xAB))
+(defun emit-rep-movsq (buf) (emit-bytes buf #xF3 #x48 #xA5))
+(defun emit-rep-stosq (buf) (emit-bytes buf #xF3 #x48 #xAB))
 (defun emit-repe-cmpsb (buf) (emit-bytes buf #xF3 #xA6))
 (defun emit-vmgexit (buf)
   "VMGEXIT (REP VMMCALL): the SEV-ES/SNP guest's exit to the hypervisor (AMD APM vol 3)."

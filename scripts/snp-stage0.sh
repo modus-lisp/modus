@@ -3,6 +3,9 @@
 # docs/snp-stage0.md) for BLOB: a 64 KB ROM that runs BLOB only if its SHA-256 is BLOB's.
 # snp-stage0.sh --payload OUT.bin -- the test payload (scripts/snp-stage0-payload.lisp).
 # snp-stage0.sh --battery OUT.bin -- the encoder battery (test/snp/asm-host.lisp).
+# snp-stage0.sh --builder-shim LAYOUT KSIZE OUT.bin -- the attested builder's entry shim
+#   (scripts/snp-stage0-builder.lisp) for the image whose layout file is LAYOUT and whose
+#   kernel is KSIZE bytes (scripts/snp-stage0-builder.sh runs this).
 #
 # The forms are assembled with the tree's own encoders (MODUS.ASM, translate-i386.lisp);
 # the same program printed as GNU-as source is assembled by GNU as and by llvm-mc, and OUT is
@@ -19,6 +22,10 @@ tmp=$(mktemp -d); [ -n "$KEEP" ] && echo "keeping $tmp" || trap 'rm -rf "$tmp"' 
 case "$1" in
   --payload) what=payload; hash=-; out=${2:?usage: snp-stage0.sh --payload OUT.bin} ;;
   --battery) what=battery; hash=-; out=${2:?usage: snp-stage0.sh --battery OUT.bin} ;;
+  --builder-shim) what=builder; hash=-
+     SNP_STAGE0_LAYOUT=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); SNP_STAGE0_KSIZE=${3:?usage: snp-stage0.sh --builder-shim LAYOUT KSIZE OUT.bin}
+     export SNP_STAGE0_LAYOUT SNP_STAGE0_KSIZE
+     out=${4:?usage: snp-stage0.sh --builder-shim LAYOUT KSIZE OUT.bin} ;;
   *) blob=${1:?usage: snp-stage0.sh BLOB OUT.rom}; out=${2:?usage: snp-stage0.sh BLOB OUT.rom}
      what=rom; hash=$(sha256sum < "$blob" | cut -c1-64) ;;
 esac

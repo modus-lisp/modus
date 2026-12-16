@@ -99,4 +99,27 @@
        (size (with-open-file (f out :element-type '(unsigned-byte 8)) (file-length f))))
   (when (> (+ #x100000 size) #x03000000)
     (error "builder image ~A is ~D bytes: it would run past 0x03000000 at 0x100000" out size))
-  (format t "~&;; BUILDER: image ~D bytes, ends at ~X (layout limit 3000000)~%" size (+ #x100000 size)))
+  (format t "~&;; BUILDER: image ~D bytes, ends at ~X (layout limit 3000000)~%" size (+ #x100000 size))
+  ;; OUT.layout: the addresses the stage-0 entry shim (scripts/snp-stage0-builder.lisp) needs to
+  ;; stand in for this image's UEFI stub, as this build set them.  A file beside the image, so
+  ;; the image's bytes (and the UKI's) are the same with or without it.
+  (with-open-file (o (format nil "~A.layout" out) :direction :output :if-exists :supersede)
+    (let ((*print-base* 16) (*print-radix* t))
+      (format o "~S~%"
+              (list :kernel-load #x100000
+                    :core-addr modus.mvm::*uefi-core-addr*
+                    :inputs-cap modus.mvm::*uefi-inputs-cap*
+                    :stack-top modus.mvm::*x64-stack-top-override*
+                    :heap-end modus.mvm::*x64-heap-end-override*
+                    :ram-end #x40000000          ; the 1 GB the layout is drawn for
+                    :snp-shared-base modus.mvm::*snp-shared-base*
+                    :snp-shared-size modus.mvm::+snp-shared-size+
+                    :page-tables modus.mvm::+x64-page-tables-addr+
+                    :idt modus.mvm::+snp-idt-addr+
+                    :idtr modus.mvm::+snp-idtr-addr+
+                    :vc-handler modus.mvm::+snp-vc-addr+
+                    :vmgexit-routine modus.mvm::+snp-vmgexit-addr+
+                    :snp-status modus.mvm::+snp-status-base+
+                    :secrets-copy modus.mvm::+snp-secrets-copy-addr+
+                    :memmap modus.mvm::*uefi-memmap-save-at*))))
+  (format t "~&;; BUILDER: layout for the stage-0 shim in ~A.layout~%" out))

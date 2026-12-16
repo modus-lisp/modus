@@ -192,7 +192,13 @@
           (:ret (call "emit-ret") "ret")
           (:out (call "emit-out-dx" (1st))
            (format nil "out %~A,(%dx)" (ecase (1st) (8 "al") (16 "ax") (32 "eax"))))
+          (:in (call "emit-in-dx" (1st))
+           (format nil "in (%dx),%~A" (ecase (1st) (8 "al") (16 "ax") (32 "eax"))))
           (:lidt (call "emit-lidt" (mem64 (1st))) (format nil "lidt ~A" (gas-mem (1st))))
+          (:lgdt (call "emit-lgdt" (mem64 (1st))) (format nil "lgdt ~A" (gas-mem (1st))))
+          (:lretq (call "emit-lretq") "lretq")
+          (:cld (call "emit-cld") "cld")
+          (:std (call "emit-std") "std")
           (:cli (call "emit-cli") "cli")
           (:hlt (call "emit-hlt") "hlt")
           (:rdmsr (call "emit-rdmsr") "rdmsr")
@@ -201,6 +207,8 @@
           (:rep-movsb (call "emit-rep-movsb") "rep movsb")
           (:rep-stosb (call "emit-rep-stosb") "rep stosb")
           (:rep-stosd (call "emit-rep-stosd") "rep stosl")
+          (:rep-movsq (call "emit-rep-movsq") "rep movsq")
+          (:rep-stosq (call "emit-rep-stosq") "rep stosq")
           (:repe-cmpsb (call "emit-repe-cmpsb") "repe cmpsb")
           ;; llvm-mc 14 has no VMGEXIT mnemonic and spells it REP VMMCALL, which GNU as
           ;; refuses: snp-stage0.sh defines LLVM for each.

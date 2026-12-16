@@ -37,6 +37,8 @@
     (sreg ds eax) (sreg ss eax) (sreg es ebx)
     (out 8) (out 16) (out 32) (rdmsr) (wrmsr) (cli) (hlt) (iretq) (rep-movsb) (rep-stosb)
     (rep-stosd) (repe-cmpsb) (vmgexit) (pvalidate) (cpuid)
+    (in 8) (in 16) (in 32) (lgdt (mem nil #x620)) (lgdt (mem rip start)) (lretq) (cld) (std)
+    (rep-movsq) (rep-stosq)
     (mov-rc rax cr4) (mov-rc r9 cr0) (mov-cr cr4 rax) (mov-cr cr3 r12) (mov-rc rsi cr2)
     ;; SSE / AES-NI: low and high XMM registers on both sides, memory operands with
     ;; extended bases and indexes, RSP/R13 bases

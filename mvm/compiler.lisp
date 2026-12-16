@@ -12505,6 +12505,15 @@
                                    (if hi (list (list '<= g hi)) nil)))))
     (list 'if (list 'fixnump g) ftest itest)))
 
+(defun %typep-octets-args-p (args)
+  "True when ARGS are ((UNSIGNED-BYTE 8) (*)), what follows SIMPLE-ARRAY in the octet vector type."
+  (let ((et (and (consp args) (car args))) (dims (and (consp args) (consp (cdr args)) (cadr args))))
+    (and (consp et) (symbolp (car et)) (string= (symbol-name (car et)) "UNSIGNED-BYTE")
+         (consp (cdr et)) (eql (cadr et) 8) (null (cddr et))
+         (consp dims) (null (cdr dims)) (car dims) (symbolp (car dims))
+         (string= (symbol-name (car dims)) "*")
+         (null (cddr args)))))
+
 (defun %typep-inline-test (ty g depth)
   "A form testing variable G as (TYPEP G 'TY) would, as a one-element list, or NIL."
   (setq ty (%typep-expand-deftype ty))
@@ -12562,6 +12571,12 @@
                   ((and (symbolp k) (string= (symbol-name k) "*"))
                    (%typep-inline-test (car ty) g (+ depth 1)))
                   (t nil))))
+         ((and (string= n "SIMPLE-ARRAY") (%typep-octets-args-p args))
+          ;; Octets: a packed byte vector is one, by its tag.  Anything else is TYPEP's to
+          ;; answer; its type argument is a variable here, so this rewrite leaves it alone.
+          (let ((v (%mvm-gensym "TYPE")))
+            (list (list 'or (list '%prim-u8-vector-p g)
+                        (list 'let (list (list v (list 'quote ty))) (list 'typep g v))))))
          (t nil))))))
 
 (defun %typep-constant-rewrite (form)

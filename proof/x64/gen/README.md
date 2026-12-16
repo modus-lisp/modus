@@ -10,6 +10,8 @@
 - `GC=1 sbcl --script templates.lisp MODUS-DIR OUT` — the same with the hosted CLI's settings
   (collector, bitmaps, card barrier, shared-store guard).  The templates these change are named
   `gc-<op>` and checked against `emitG`; the others must be the same as in `templates.txt`.
+- `templates-gc.txt` — its 20,701 `gc-` lines for modus main d89ca2bb (the other 110,267 were
+  identical to `templates.txt`'s).
 - `census.txt` — slice opcodes the x64 CLI build translates, and the aliasing pattern's sites (c1aa98b7).
 - `census.lisp` + `../bin/census MODUS-DIR OUT` — redo the census on a modus tree: builds the x64
   CLI with a hook on `translate-instruction` and writes opcode counts and every site of the bug

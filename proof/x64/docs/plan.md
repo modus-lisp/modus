@@ -114,7 +114,7 @@ barrier and the shared-store guard.
 a check that calls the collector; that a passed check leaves room for the object.  Not covered:
 the bitmaps a GC-enabled build maintains at every allocation.
 
-## Slice 5: what the GC-enabled build adds
+## Slice 5 (done 2026-12-16): what the GC-enabled build adds
 
 With these the proved bytes are the ones the hosted CLI contains (`emitG`, `Proofs/Gc.lean`).
 
@@ -142,6 +142,10 @@ Not covered: the guard with threads live (its routine reads FS-relative words, w
 does not have); that the bits and cards themselves are the right ones for the collector (only
 that they land in the tables; the tests check them); the boot-table fillers, which have the guard
 but no barrier (`x64-barrier-exempt-fn-p`).
+
+Checked 2026-12-16 on main d89ca2bb: all 130,968 templates generated with the hosted CLI's
+settings have the proved bytes, and the 20,701 the collector changes ran right on 4 seeds each,
+marks included (vectors over 8,000 bytes are skipped there; the theorem covers them).
 
 ## Next
 

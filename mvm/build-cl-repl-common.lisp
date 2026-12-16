@@ -4162,8 +4162,11 @@
                *snp-attest-source* *ssh-key-override-source*
                ;; no kernel under it: with no filesystem installed, a file primitive asks an
                ;; empty one (mvm/cl-fileio.lisp %CAB-NO-OS-P) instead of trapping on a Linux
-               ;; syscall.  x64 only for now: the 68k Mac answers some of those syscalls itself.
-               (if *cl-repl-x64-p* "
+               ;; syscall.  x64 and AArch64 (QEMU virt and the Pi): on bare AArch64 the trap
+               ;; escaped IGNORE-ERRORS, so pea's codegen-fingerprint cache write (an
+               ;; ENSURE-DIRECTORIES-EXIST under /root) stopped the REPL form that asked whether
+               ;; a layer is usable.  Not the 68k Mac: it answers some of those syscalls itself.
+               (if (or *cl-repl-x64-p* *cl-repl-virt-p* *cl-repl-rpi-p*) "
 (defun modus.runtime::%cab-no-os-p () t)
 " "")))
 

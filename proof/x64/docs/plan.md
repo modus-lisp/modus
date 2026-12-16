@@ -103,8 +103,8 @@ through `seg_guard2`.  Stores came next (slice 3).
 ## Slice 3 (done 2026-12-16): heap stores
 
 `:setcar :setcdr :obj-set :aset :store` (`Proofs/Store.lean`, `ImplW`): the model gained
-8/16/32-bit stores, the spec `writes`.  Two more latent bugs (13, 14), fixed on modus branch
-`x64-store-vr`; landing it on main needs the gate and the user's go.  Not covered: the card
+8/16/32-bit stores, the spec `writes`.  Two more latent bugs (13, 14), fixed on modus
+main (62b6456c).  Not covered: the card
 barrier and the shared-store guard.  Next: allocation (`:cons`, `:alloc-obj`, `:gc-check`),
 the card-barrier tail of the stores, then calls and frames.
 

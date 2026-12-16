@@ -124,8 +124,8 @@ to the Lean emitter; 878 were wrong.  The census of the x64 CLI build at bd83817
 
 | # | what | templates | in the build | status |
 |---|------|-----------|--------------|--------|
-| 13 | `:setcar`/`:setcdr`/`:obj-set` with one operand spilled and the other in VR: the spilled one is loaded through RAX.  `(setcar V9 VR)` stores the cons's own address into its car; `(setcar VR V9)` stores to `[value - 1]`, a wild write | setcar 14, setcdr 14, obj-set 70 (14 × 5 indexes) | no (0 sites) | fixed on branch `x64-store-vr` (62b6456c, e0e4a784 rebased on main 35ae90a2; gated, **not on main yet**): the temporary is R13 when the other operand is RAX |
-| 14 | `:aset` builds the address in RAX: with the object in VR the object is gone before it is added (400), with the value in VR the address is stored instead of the value (400) | 780 of 8,000 (400 + 400 - 20) | no (0 sites) | same branch: when the object or the value is VR, the address is built in R13 (pushed and popped) and VR is kept |
+| 13 | `:setcar`/`:setcdr`/`:obj-set` with one operand spilled and the other in VR: the spilled one is loaded through RAX.  `(setcar V9 VR)` stores the cons's own address into its car; `(setcar VR V9)` stores to `[value - 1]`, a wild write | setcar 14, setcdr 14, obj-set 70 (14 × 5 indexes) | no (0 sites) | fixed on modus main (62b6456c, on main since 2026-12-16, gated): the temporary is R13 when the other operand is RAX |
+| 14 | `:aset` builds the address in RAX: with the object in VR the object is gone before it is added (400), with the value in VR the address is stored instead of the value (400) | 780 of 8,000 (400 + 400 - 20) | no (0 sites) | same commit: when the object or the value is VR, the address is built in R13 (pushed and popped) and VR is kept |
 | 15 | `:aset` otherwise leaves the address in RAX: VR is lost | by design | yes | clobber set `kaset o v` |
 
 `:store` had no wrong template.  With the fix, 878 templates change and the other 11,522 are
@@ -186,7 +186,7 @@ The ops covered: mov li add sub band bor bxor neg inc dec shl shr sar (counts be
   Every later op then sees W - 1 (all 107 wrong ALU/mov/shift/compare results trace back to
   it).  No front end emits one: a count of every `:li` in the x64 and i386 CLI builds (508k and
   494k) and in a sample of runtime compiles found none.  **Fixed** on modus branch
-  `interp-li-odd` (2905a34a; gated with the store fix, not on main yet).
+  `interp-li-odd` (2905a34a, on main since 2026-12-16, gated).
 - **I3. `:neg` of an odd word with |w| ≥ 2^62 loses the top bit** (the result is 2^63 off), 8
   cases, hidden by I2 until that was fixed.  The arm shifted the word left and back.  **Fixed**
   on the same branch (d88a12b3).  With both fixes the 4,000 vectors agree on every op but

@@ -21,3 +21,35 @@ The measurement (`7a89ccea…`) is of **AWS's UEFI firmware**, not of a modus
 image: EC2 boots its own firmware, so this run proves the verifier against the
 real AMD signing chain, not the DDC'd image.  That still needs a host where we
 supply the OVMF (docs/snp-guest.md, the rental kit).
+
+## 2026-12-16: snp-stage0 on our own host, measurement PREDICTED and MATCHED
+
+| file | what |
+|---|---|
+| `2026-12-16-stage0-epyc7c13.rom` | the stage 0 ROM (`scripts/snp-stage0.sh payload.bin`), sha256 `0f5cb4c0…` |
+| `2026-12-16-stage0-epyc7c13-payload.bin` | the test payload it runs (`--payload`), sha256 `d8095824…` |
+| `2026-12-16-stage0-epyc7c13-report.bin` | the ATTESTATION_REPORT the payload got from the PSP itself (VMPCK0, AES-256-GCM, SNP_GUEST_REQUEST through the GHCB) |
+| `2026-12-16-stage0-epyc7c13-serial.log` | the guest's serial output, the report in hex included |
+| `2026-12-16-stage0-epyc7c13-vcek.pem` | the VCEK from AMD KDS for that chip and reported TCB |
+
+Host: AMD EPYC 7C13 (Milan), Proxmox kernel 6.14.11-9-bpo12-pve (`kvm_amd sev_snp=Y`,
+`debug_swap=Y`), QEMU 11.1.3, `-machine q35,confidential-guest-support=sev0 -object
+sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1 -cpu EPYC-Milan -smp 1 -m 512 -bios ROM`.
+Report version 3, policy `0x30000`, VMPL 0, signed by the VCEK, current TCB `0xd518000000000004`
+(reported `0xd517000000000004`).
+
+    measurement (report, 0x90)    ced04005468f8440670fd6b7b5076dc4721ae699d2a53f6a0f8ca8bb2d261c361271ac853cb0ba450e897d82a61a2910
+    snp-stage0-measure.py ROM     ced04005468f8440670fd6b7b5076dc4721ae699d2a53f6a0f8ca8bb2d261c361271ac853cb0ba450e897d82a61a2910
+    sev-snp-measure --vcpus 1     ced04005468f8440670fd6b7b5076dc4721ae699d2a53f6a0f8ca8bb2d261c361271ac853cb0ba450e897d82a61a2910
+
+Re-verify:
+
+    python3 test/snp/verify-report.py test/snp/records/2026-12-16-stage0-epyc7c13-report.bin \
+        --vcek test/snp/records/2026-12-16-stage0-epyc7c13-vcek.pem --chain test/snp/amd-milan-chain.pem \
+        --measurement "$(sev-snp-measure --mode snp --vcpus 1 --vcpu-type EPYC-Milan --ovmf test/snp/records/2026-12-16-stage0-epyc7c13.rom)" \
+        --report-data "$(python3 -c "print(b'modus snp-stage0 payload: attestation report request'.ljust(64, b'\0').hex())")"
+
+Result: chain VCEK <- ASK <- ARK-Milan, signature valid, measurement and report_data match:
+**PASS**.  Controls (`test/snp/stage0-snp.sh`): one measurement byte changed -> signature
+INVALID; a ROM for another blob (the payload + one zero byte) is predicted `d76c464f…` and the
+PSP measured `d76c464f…`.

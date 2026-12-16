@@ -2,7 +2,7 @@
 ;;;;
 ;;;; More of mvm/x64-asm.lisp's instruction encoder: the same package, the same code
 ;;;; buffer, the same EMIT-BYTE / REG-INFO / label fixups.  It adds what firmware and boot
-;;;; code need and the translator does not -- system instructions (LIDT, segment and MSR
+;;;; code need and the translator does not -- system instructions (LIDT, segment, control-register and MSR
 ;;;; moves, VMGEXIT, PVALIDATE), memory operands with an index, an absolute address or a
 ;;;; RIP-relative label, byte and word stores, and ALU / shift forms at the operand size of
 ;;;; the register named (x64-asm.lisp's own ALU-immediate and shift forms are always 64-bit).
@@ -227,3 +227,71 @@
 (defun emit-pvalidate (buf)
   "PVALIDATE: RAX the page, ECX 0 = 4 KB / 1 = 2 MB, EDX 1 = validate (AMD APM vol 3)."
   (emit-bytes buf #xF2 #x0F #x01 #xFF))
+
+;;; ---- control registers, CPUID
+
+(defun emit-mov-reg-cr (buf reg cr)
+  "MOV reg64, CRn."
+  (when (>= (%reg-num reg) 8) (emit-byte buf (asm-rex-prefix nil nil nil t)))
+  (emit-bytes buf #x0F #x20)
+  (emit-byte buf (asm-modrm #b11 cr (reg-code reg))))
+
+(defun emit-mov-cr-reg (buf cr reg)
+  "MOV CRn, reg64."
+  (when (>= (%reg-num reg) 8) (emit-byte buf (asm-rex-prefix nil nil nil t)))
+  (emit-bytes buf #x0F #x22)
+  (emit-byte buf (asm-modrm #b11 cr (reg-code reg))))
+
+(defun emit-cpuid (buf) (emit-bytes buf #x0F #xA2))
+
+;;; ---- SSE / AES-NI on XMM registers
+;;;
+;;; An XMM register is a symbol XMM0..XMM15 (any package); it is not in *REGISTERS*, which
+;;; x64-asm.lisp bakes into images.  The r/m operand is an XMM register or a memory operand.
+;;; Legacy SSE encoding: mandatory prefix, then REX (W=0), then the opcode, then ModR/M.
+
+(defun xmm-reg-p (x)
+  (and (symbolp x) x
+       (let ((s (symbol-name x)))
+         (and (> (length s) 3) (string= "XMM" s :end2 3)
+              (every #'digit-char-p (subseq s 3))
+              (< (parse-integer s :start 3) 16)))))
+
+(defun %xmm-num (x)
+  (unless (xmm-reg-p x) (error "not an XMM register: ~S" x))
+  (parse-integer (symbol-name x) :start 3))
+
+(defun %emit-sse (buf prefix opcodes reg rm &optional (imm-bytes 0))
+  "PREFIX (or NIL), REX if needed, OPCODES, ModR/M.  REG is an XMM register or an opcode
+   extension 0-7; RM an XMM register or a memory operand."
+  (when prefix (emit-byte buf prefix))
+  (let* ((rn (if (integerp reg) reg (%xmm-num reg)))
+         (r (>= rn 8))
+         (x (and (%mem-p rm) (%mem-index rm) (>= (%reg-num (%mem-index rm)) 8)))
+         (b (if (%mem-p rm)
+                (and (%mem-base rm) (not (eq (%mem-base rm) :rip)) (>= (%reg-num (%mem-base rm)) 8))
+                (>= (%xmm-num rm) 8))))
+    (when (or r x b) (emit-byte buf (asm-rex-prefix nil r x b)))
+    (dolist (o opcodes) (emit-byte buf o))
+    (if (%mem-p rm)
+        (%emit-rm buf (logand rn 7) rm imm-bytes)
+        (emit-byte buf (asm-modrm #b11 (logand rn 7) (logand (%xmm-num rm) 7))))))
+
+(defun emit-movdqu-load (buf xmm mem) "MOVDQU xmm, m128." (%emit-sse buf #xF3 '(#x0F #x6F) xmm mem))
+(defun emit-movdqu-store (buf mem xmm) "MOVDQU m128, xmm." (%emit-sse buf #xF3 '(#x0F #x7F) xmm mem))
+(defun emit-movdqa-reg-reg (buf dst src) "MOVDQA xmm, xmm." (%emit-sse buf #x66 '(#x0F #x6F) dst src))
+(defun emit-pxor (buf dst src) "PXOR xmm, xmm/m128 (m128 16-byte aligned)." (%emit-sse buf #x66 '(#x0F #xEF) dst src))
+(defun emit-pshufd (buf dst src imm)
+  "PSHUFD xmm, xmm/m128, imm8."
+  (%emit-sse buf #x66 '(#x0F #x70) dst src 1) (emit-byte buf (logand imm #xFF)))
+(defun emit-pslldq (buf xmm imm)
+  "PSLLDQ xmm, imm8 (shift left by IMM bytes)."
+  (%emit-sse buf #x66 '(#x0F #x73) 7 xmm 1) (emit-byte buf (logand imm #xFF)))
+(defun emit-aesenc (buf dst src) "AESENC xmm, xmm/m128." (%emit-sse buf #x66 '(#x0F #x38 #xDC) dst src))
+(defun emit-aesenclast (buf dst src) "AESENCLAST xmm, xmm/m128." (%emit-sse buf #x66 '(#x0F #x38 #xDD) dst src))
+(defun emit-aeskeygenassist (buf dst src imm)
+  "AESKEYGENASSIST xmm, xmm/m128, imm8 (the round constant)."
+  (%emit-sse buf #x66 '(#x0F #x3A #xDF) dst src 1) (emit-byte buf (logand imm #xFF)))
+(defun emit-pclmulqdq (buf dst src imm)
+  "PCLMULQDQ xmm, xmm/m128, imm8."
+  (%emit-sse buf #x66 '(#x0F #x3A #x44) dst src 1) (emit-byte buf (logand imm #xFF)))

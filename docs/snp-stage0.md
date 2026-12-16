@@ -12,6 +12,7 @@ sh scripts/snp-stage0.sh --payload payload.bin  # the test blob
 sh scripts/snp-stage0.sh --battery battery.bin  # the encoder battery (test/snp/asm-host.lisp)
 sh test/snp/stage0-boot.sh [DIR]                # boot tests, plain QEMU (TCG + KVM), ~2 min
 sh test/snp/stage0-offline.sh [DIR]             # SNP checks without SNP: QEMU's parsers, measurement
+sh test/snp/stage0-snp.sh [DIR]                 # on an SNP host: report from the PSP, measurement == prediction
 ```
 
 ## What it does
@@ -155,7 +156,7 @@ the source has `.if LLVM` around that one and the script defines `LLVM` for each
 `scripts/snp-stage0.sh --battery OUT` runs the same three-way check over
 `test/snp/asm-host.lisp`: every encoder added for this, over the ModR/M edge cases (RSP/R12 and
 RBP/R13 bases, extended registers, SIL needing a REX, absolute and RIP-relative operands,
-8/16/32/64-bit sizes) -- 242 instructions, 1049 bytes, identical in all three.
+8/16/32/64-bit sizes) -- 336 instructions (SSE / AES-NI, CRn and CPUID among them), 1679 bytes, identical in all three.
 
 Loading the MVM system costs SBCL about two minutes, so `snp-stage0.sh` saves an SBCL core
 with it loaded on first use, keyed by a hash of `lib/`, `mvm/` and `boot/`
@@ -164,7 +165,7 @@ second or two.
 
 Sizes: ROM 65 536 bytes, of which code + tables are `#x0000..#x117C` (~4.5 KB) plus 64 bytes of
 16-bit code, the 52-byte metadata, the hash and the 62-byte table at the end; 674 instructions
-(16/32/64-bit together).  Test payload: 567 bytes, 101 instructions.
+(16/32/64-bit together).  Test payload: 12 240 bytes (8 KB of it zeroed buffers), about 400 instructions.
 
 ## Tests (all pass)
 
@@ -173,6 +174,7 @@ Sizes: ROM 65 536 bytes, of which code + tables are `#x0000..#x117C` (~4.5 KB) p
 | case | result |
 |---|---|
 | honest blob, TCG / KVM / `-machine pc` | runs, payload prints the hand-off, exits 33 |
+| the payload's AES-256-GCM known answer (TCG `-cpu max`, KVM `-cpu host`; skipped without AES-NI) | ok; a control blob with one expected byte changed reports FAIL |
 | one byte flipped | `HALT: hash mismatch -- code 04` |
 | no blob / wrong name / empty file | `HALT: no opt/modus/blob -- code 02` |
 | 96 MB + 1 | `HALT: blob larger than 96 MB -- code 03` |
@@ -205,24 +207,58 @@ without either test key, and `stage0-offline.sh` checks two builds are byte-iden
    equal the report's MEASUREMENT.  That one number now covers the firmware and the blob.
 3. Policy (debug off, …) and REPORT_DATA as the blob defines them.
 
-## Not verified until SNP hardware
+## Verified on real SNP hardware (2026-12-16)
 
-- Everything inside `SEV_STATUS = 7` against a real PSP and CPU: PVALIDATE's behaviour, the
-  hypervisor's real answers to SEV_INFO / page-state change / registration, IOIO through the
-  GHCB, TERMINATE.  The simulation checks the requests stage 0 makes, not the responses.
-- That the C-bit page tables are right (TCG and non-SEV KVM ignore bit 51 only because the
-  simulated build leaves it out; the real build sets it).
-- That KVM's initial VMSA matches sev-snp-measure's model for this host's kernel and QEMU
-  (VMSA features such as DebugSwap change it); compare once against a real report.
-- QEMU ≥ 9.1's SNP path with `-bios` and this ROM end to end (only its parsers were run).
-- The test payload does not yet request an attestation report (needs AES-256-GCM with the
-  VMPCK0 key from the secrets page and an SNP_GUEST_REQUEST through the GHCB; the builder's
-  existing request code is the place to take it from).
+`sh test/snp/stage0-snp.sh [DIR]` -- EPYC 7C13 (Milan), PVE kernel 6.14.11 (`kvm_amd
+sev_snp=Y`), QEMU 11.1.3, `-cpu EPYC-Milan -smp 1 -m 512 -bios stage0.rom`.  Record:
+`test/snp/records/2026-12-16-stage0-epyc7c13-*` (ROM, payload, report, serial log, VCEK).
+
+- **The launch measurement is the predicted one.**  The PSP's MEASUREMENT for the production
+  ROM is `ced04005468f8440…2a61a2910`, equal to `snp-stage0-measure.py` and to
+  `sev-snp-measure --mode snp --vcpus 1 --vcpu-type EPYC-Milan --ovmf ROM`.  Control: a ROM for
+  another blob is predicted `d76c464f…` and measured `d76c464f…`.  So sev-snp-measure's model of
+  KVM's initial VMSA holds for this host: SEV_FEATURES = SNPActive only (`--guest-features`
+  default `0x1`).  `kvm_amd debug_swap=Y` does not enter it: with KVM_SEV_INIT2 the VMSA
+  features are what QEMU asks for, and QEMU 11.1 asks for none.  A QEMU or kernel that turns
+  on DebugSwap (or any other VMSA feature) by default would change the measurement; the
+  prediction would then need `--guest-features`.
+- **Everything inside `SEV_STATUS = 7`**: SEV_STATUS reads 7; the C-bit from the CPUID page
+  (51, mask `0008000000000000`); the C-bit page tables; GHCB SEV_INFO, GPA registration, the
+  page-state changes of the shared region and of each blob page, PVALIDATE; fw_cfg DMA through
+  the shared bounce buffer; IOIO through the GHCB; the hash check on the private copy;
+  TERMINATE at the end.  The guest runs, prints, and stops.
+- **An attestation report from inside the guest.**  The test payload expands VMPCK0 (secrets
+  page + `#x20`, the page's GPA from the hand-off) with AES-NI, builds MSG_REPORT_REQ with
+  seqno = `msg_seqno_0` + 1 (`crypto/snp-guest.lisp`'s format), encrypts it with AES-256-GCM
+  into a shared page, issues SNP_GUEST_REQUEST (GHCB exit `#x80000011`; exit_info_2 came back 0),
+  copies the response into private memory, checks its seqno, type and size, recomputes and
+  compares the tag, and prints the 1184-byte report.  REPORT_DATA is the payload's fixed
+  `"modus snp-stage0 payload: attestation report request"`, zero-padded.
+- **The signature**: `verify-report.py` with the VCEK from AMD KDS (`kds-fetch.py`):
+  VCEK <- ASK <- ARK-Milan, signature valid, measurement and report_data match.  Control: one
+  changed measurement byte -> INVALID.  Report version 3, policy `0x30000` (debug off), VMPL 0.
+
+The cipher code is checked before any of that: the payload runs an AES-256-GCM known-answer
+test (a vector from Python's `cryptography`, partial last block, both directions) on every
+machine with AES-NI -- `stage0-boot.sh`'s TCG `-cpu max` and KVM `-cpu host` cases, with a
+control ROM whose expected ciphertext is one byte off and must report FAIL -- and again under
+SNP before the request.  GHASH is a bit-serial multiply in general registers (a few hundred
+blocks; PCLMULQDQ would buy nothing here).  The SSE/AES-NI encoders are MODUS.ASM's
+(`mvm/x64-asm-host.lisp`: MOVDQU, MOVDQA, PXOR, PSHUFD, PSLLDQ, AESENC, AESENCLAST,
+AESKEYGENASSIST, PCLMULQDQ, MOV to/from CRn, CPUID), covered by the three-assembler battery.
+
+## Still not verified
+
+- More than one vCPU on real hardware (the ROM parks APs; the measurement for 2 vCPUs is
+  predicted offline only).
+- Other hosts: a Genoa/Turin CPU (`--vcpu-type`), other QEMU/kernel versions, a provider's VMM.
+- The builder ported from UEFI to stage 0 (below).
 
 ## What the Proxmox host needs (EPYC 7C13, Milan)
 
-Today the host has SEV and SEV-ES in `/proc/cpuinfo` but **no `sev_snp`**, `kvm_amd` reports
-`sev_es=N`, no `/dev/sev`, kernel `6.8.12-8-pve`.
+Done as of 2026-12-16: kernel `6.14.11-9-bpo12-pve`, `kvm_amd sev_snp=Y`, a QEMU 11.1.3 built
+for it (`/mnt/data-fast/claude/qemu-snp`).  What it took (it had SEV and SEV-ES but no
+`sev_snp`, `sev_es=N`, kernel `6.8.12-8-pve` before):
 
 - **BIOS**: SMEE (memory encryption) on; SEV-SNP support on; SNP memory coverage (RMP table)
   enabled; IOMMU on; a non-zero SEV-ES ASID space (the "SEV-ES ASID space limit" / minimum SEV
@@ -255,6 +291,8 @@ running under OVMF.  Entering it from stage 0 instead:
   fw_cfg DMA code and hashed by the builder; output over serial or a shared-page region the host
   reads.
 - **Attestation**: the SNP_GUEST_REQUEST the UEFI builder already makes works unchanged, given
-  the secrets page GPA (hand-off +96) and a shared page for the request/response pair.
+  the secrets page GPA (hand-off +96) and a shared page for the request/response pair -- the
+  test payload makes exactly that request from stage 0's hand-off (shared region + `#x2000` /
+  `#x3000`), on real hardware.
 - **What goes away**: OVMF, its SEC/PEI/DXE, the PE loader, and UEFI boot services in the
   trusted path — the measured code becomes stage 0 (~4.3 KB) plus the builder itself.

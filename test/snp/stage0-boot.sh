@@ -35,9 +35,20 @@ boot() {
 
 blob() { echo "-fw_cfg name=opt/modus/blob,file=$1"; }
 
-boot honest-tcg good.rom tcg "payload: done" $(blob payload.bin)
-[ -n "$kvm" ] && boot honest-kvm good.rom kvm "payload: done" $(blob payload.bin)
+# the payload runs its AES-256-GCM known-answer test where the CPU has AES-NI (TCG's `max',
+# KVM's `host'), and says it skipped it where it has not (TCG's default qemu64)
+boot honest-tcg good.rom tcg "payload: AES-256-GCM known answer: ok" -cpu max $(blob payload.bin)
+[ -n "$kvm" ] && boot honest-kvm good.rom kvm "payload: AES-256-GCM known answer: ok" -cpu host $(blob payload.bin)
 boot honest-pc good.rom tcg "payload: done" -machine pc $(blob payload.bin)
+boot honest-noaes good.rom tcg "payload: no AES-NI, AES-GCM not run" $(blob payload.bin)
+# control: one byte of the expected ciphertext changed (and a ROM for that blob), so the
+# known-answer test must fail
+python3 -c "
+import sys; b = bytearray(open(sys.argv[1], 'rb').read())
+i = b.find(bytes.fromhex('e3d71445e3330b09')); assert i > 0; b[i + 20] ^= 1
+open(sys.argv[2], 'wb').write(b)" payload.bin katbad.bin
+sh "$here/scripts/snp-stage0.sh" katbad.bin katbad.rom
+boot kat-control katbad.rom tcg "payload: AES-256-GCM known answer: FAIL" -cpu max $(blob katbad.bin)
 
 cp payload.bin flipped.bin
 printf '\001' | dd of=flipped.bin bs=1 seek=300 conv=notrunc 2>/dev/null
@@ -77,7 +88,8 @@ fi
 # made shared, then one PSC-private + one PVALIDATE per 4 KB page of the blob, and every serial
 # byte through the GHCB.  What it cannot check is anything the real PSP or CPU does.
 SNP_STAGE0_TEST_SIMULATE_SNP=1 sh "$here/scripts/snp-stage0.sh" payload.bin sim.rom
-boot sim-honest sim.rom tcg "PSC shared 0000000000000200, PSC private 0000000000000001, PVALIDATE 0000000000000001" $(blob payload.bin)
+pages=$(printf '%016x' $(( ($(stat -c %s payload.bin) + 4095) / 4096 )))
+boot sim-honest sim.rom tcg "PSC shared 0000000000000200, PSC private $pages, PVALIDATE $pages" $(blob payload.bin)
 boot sim-honest-runs sim.rom tcg "C-bit mask 0008000000000000" $(blob payload.bin)
 boot sim-flipped sim.rom tcg "terminate, code 04" $(blob flipped.bin)
 boot sim-missing sim.rom tcg "terminate, code 02"

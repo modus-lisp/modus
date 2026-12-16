@@ -36,7 +36,20 @@
     (mov-rr bl al) (mov-rr r9b cl) (bswap eax) (bswap r12d) (bswap rax) (bswap r15)
     (sreg ds eax) (sreg ss eax) (sreg es ebx)
     (out 8) (out 16) (out 32) (rdmsr) (wrmsr) (cli) (hlt) (iretq) (rep-movsb) (rep-stosb)
-    (rep-stosd) (repe-cmpsb) (vmgexit) (pvalidate)
+    (rep-stosd) (repe-cmpsb) (vmgexit) (pvalidate) (cpuid)
+    (mov-rc rax cr4) (mov-rc r9 cr0) (mov-cr cr4 rax) (mov-cr cr3 r12) (mov-rc rsi cr2)
+    ;; SSE / AES-NI: low and high XMM registers on both sides, memory operands with
+    ;; extended bases and indexes, RSP/R13 bases
+    ,@(loop for (d s) in '((xmm0 xmm1) (xmm8 xmm2) (xmm3 xmm15) (xmm12 xmm9))
+            append `((movdqa ,d ,s) (pxor ,d ,s) (aesenc ,d ,s) (aesenclast ,d ,s)
+                     (pshufd ,d ,s #xFF) (aeskeygenassist ,d ,s #x40) (pclmulqdq ,d ,s #x11)
+                     (pslldq ,d 4)))
+    ,@(loop for m in '((mem rsi 0) (mem r8 16) (mem rsp 32) (mem r13 0) (mem rax 224 r11 8)
+                      (mem nil #x807000))
+            append `((movdqu xmm0 ,m) (movdqu xmm10 ,m) (movdqu ,m xmm7) (movdqu ,m xmm14)
+                     (pxor xmm2 ,m) (aesenc xmm11 ,m) (aesenclast xmm1 ,m) (pshufd xmm9 ,m #x1B)
+                     (aeskeygenassist xmm4 ,m 1)))
+    (movdqu xmm5 (mem rip start)) (pxor xmm13 (mem rip start2))
     start2 (dq 0)
 
     (code32)

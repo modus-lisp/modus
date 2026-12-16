@@ -80,12 +80,17 @@
 ;; metadata all go there (boot-uefi-x64 EMIT-UEFI-DYN-HEAP-LAYOUT).  It leaves the geometry in
 ;; a block at *X64-DYN-LAYOUT-AT*, which the kernel entry loads instead of baking; everything
 ;; after the entry reads the geometry from the GC words already.  A run that would hold less
-;; than the fixed layout gets the fixed layout (word +#x60 of the block: 1 sized, 2 fixed;
+;; than *X64-DYN-MIN-SEMISPACE* a semispace gets the fixed layout (word +#x60 of the block: 1 sized, 2 fixed;
 ;; +#x58 is where the run ended).  The base is fixed, so a core saved under QEMU restores on a
 ;; machine with any other amount of RAM: save-image wants the same from_start, and only that
 ;; the saved heap fit.
 (defvar *x64-dyn-heap* nil)
 (defvar *x64-dyn-heap-base* #x50000000)
+;; The least semispace the sized layout takes, rather than the fixed one: 128 MB.  Not "bigger than
+;; the fixed layout's" (215 MB): a desk's core is saved under the sized layout, so the fixed one
+;; never restores it -- on a machine with 2 GB the fixed layout was a plain REPL where a 190 MB
+;; sized heap holds the desk.  The restore still checks that the saved heap fits.
+(defvar *x64-dyn-min-semispace* #x8000000)
 ;; below NIL's #xDEAD0001 and the PCI hole; the T420's blit passes 32-bit addresses
 (defvar *x64-dyn-heap-cap* #xDE000000)
 (defvar *x64-dyn-layout-at* #x6F000)

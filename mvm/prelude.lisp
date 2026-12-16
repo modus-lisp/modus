@@ -515,6 +515,25 @@
       (%u8-set s i code)
       (error "~S cannot be stored in a narrow (base) string" code)))
 
+(defun %array-size-limit ()
+  "One past the largest count a variable-size allocation takes, and so one past the
+   largest array dimension and total size: the header's count field, 2^56 on a
+   64-bit word and 2^24 on a 32-bit one (compiler.lisp, ALLOCATION COUNTS)."
+  (if (> +fixnum-bits+ 32) (ash 1 56) (ash 1 24)))
+
+(defun %alloc-count-check (n)
+  "The slow side of every variable-size allocation's count check (compiler.lisp,
+   ALLOCATION COUNTS): N failed the one-TEST fast check.  N itself when it is still
+   a count the allocators take -- a fixnum 0 <= N < 2^56 on a 64-bit word (the
+   header's count field), which is past the fast check's 2^30 -- else a TYPE-ERROR
+   whose datum is N.  Returns 0, an empty allocation, if the error returns."
+  (let ((lim (%array-size-limit)))
+    (if (and (fixnump n) (>= n 0) (< n lim))
+        n
+        (progn
+          (error 'type-error :datum n :expected-type (list 'integer 0 (- lim 1)))
+          0))))
+
 (defun %make-base-string (n)
   "A fresh narrow string of N zero bytes: a byte vector whose header's subtag
    is rewritten #x11 -> #x13.  Nothing allocates between the two, so no

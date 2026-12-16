@@ -3305,9 +3305,14 @@
    or unknown keyword (with :allow-other-keys NIL/absent).  Recognised
    keywords are :initial-element and :element-type (the latter is
    accepted but not interpreted — Modus has one string element type).
-   ANSI: requires SIZE as a non-negative integer."
-  (unless (and (integerp size) (>= size 0))
-    (%signal-program-error))
+   ANSI: SIZE is a valid array dimension -- a TYPE-ERROR naming it otherwise
+   (CLHS 1.4.4.3), not the PROGRAM-ERROR this used to signal, and nothing past
+   here runs on it: a fixnum past the header's count field (%ARRAY-SIZE-LIMIT)
+   wrapped the allocation to a string of length 0 or 2^56-1."
+  (let ((lim (%array-size-limit)))
+    (unless (and (fixnump size) (>= size 0) (< size lim))
+      (%signal-type-error size (list 'integer 0 (- lim 1)))
+      (return-from make-string nil)))
   (let ((ch 32) (ie-set nil) (allow-other-keys nil) (aok-set nil))
     ;; Probe :allow-other-keys.  CLHS §3.4.1.4.1.1.2: leftmost wins.
     (let ((p args))
@@ -5700,15 +5705,25 @@
     ;; keyword a static constant-pool object it is a small address and
     ;; (make-array :fill-pointer) quietly built a vector of millions of zeros
     ;; (ADJUST-ARRAY.ERROR.6 then hung filling it).
-    (let ((d dim-list))
+    ;; And below the limit the allocators' headers hold (2^56 a 64-bit word,
+    ;; 2^24 a 32-bit one; prelude.lisp %ALLOC-COUNT-CHECK): a negative or huge
+    ;; fixnum reached the raw allocation and wrapped its header (compiler.lisp,
+    ;; ALLOCATION COUNTS).  The type error names the dimension and returns from
+    ;; here if a handler lets it: nothing below may run on a bad size.
+    (let ((d dim-list) (lim (%array-size-limit)))
       (loop (when (null d) (return nil))
-        (unless (and (fixnump (car d)) (>= (car d) 0))
-          (%signal-type-error))
-        (setq d (cdr d))))
-    (loop (when (null cur) (return nil))
-      (setq total (* total (car cur)))
-      (setq rank (+ rank 1))
-      (setq cur (cdr cur)))
+        (unless (and (fixnump (car d)) (>= (car d) 0) (< (car d) lim))
+          (%signal-type-error (car d) (list 'integer 0 (- lim 1)))
+          (return-from make-array nil))
+        (setq d (cdr d)))
+      (loop (when (null cur) (return nil))
+        (setq total (* total (car cur)))
+        (setq rank (+ rank 1))
+        (setq cur (cdr cur)))
+      ;; every dimension fits, the product need not: (make-array '(65536 65536 65536 65536))
+      (unless (< total lim)
+        (%signal-type-error total (list 'integer 0 (- lim 1)))
+        (return-from make-array nil)))
     ;; Kwarg validation per CLHS 3.4.1.4: odd-length arg list and
     ;; unknown keywords (without :allow-other-keys T) signal
     ;; program-error.  Leftmost :allow-other-keys wins per CLHS
@@ -5840,7 +5855,10 @@
                                       (f32-elt (%make-f32-vector total))
                                       (u32-elt (%make-u32-vector total))
                                       (f64-elt (%make-f64-vector total))
-                                      (t (make-array total))))
+                                      ;; %MAKE-ARRAY-RAW, never (MAKE-ARRAY TOTAL):
+                                      ;; a TOTAL past the inline check's 2^30 would
+                                      ;; call back here for ever (COMPILE-MAKE-ARRAY-1D)
+                                      (t (%make-array-raw total))))
                              (store (if (and char-elt (characterp ie))
                                         (char-code ie) ie))
                              (i 0))
@@ -5874,14 +5892,14 @@
                                      (f32-elt (%make-f32-vector total))
                                      (u32-elt (%make-u32-vector total))
                                      (f64-elt (%make-f64-vector total))
-                                     (t (make-array total)))))
+                                     (t (%make-array-raw total)))))
                         (%mda-fill-contents-flat a ic dim-list)))
                      (char-elt (%make-string-array total))
                      (u8-elt (%make-u8-vector total))
                      (f32-elt (%make-f32-vector total))
                      (u32-elt (%make-u32-vector total))
                      (f64-elt (%make-f64-vector total))
-                     (t (make-array total)))))
+                     (t (%make-array-raw total)))))
         ;; Decide return shape.  Phase 2a: wrap in MDA whenever rank ≠ 1,
         ;; or any non-trivial kwarg appeared, or the dim was passed as
         ;; a list (even a single-element list) — that preserves rank

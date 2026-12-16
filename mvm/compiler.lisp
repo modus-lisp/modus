@@ -12392,7 +12392,8 @@
     292480825 189301986 429343799 367065803 155426392 228425908 483931868
     314680310 25021701 141437028 483640953 322861739 91908353 381279739 99532939 105784192 336188361
     525586317                          ; STEP
-    317621432)                         ; %MARKER
+    317621432                          ; %MARKER
+    533892964)                         ; %ALLOC-COUNT-P
   "The hashes of the names COMPILE-COMPOUND's dispatch tests for that
    *HASH-DISPATCH-NAMES* (made from its bare literals) does not have: the ones
    its clauses spell #.(COMPUTE-NAME-HASH \"NAME\").  The two together are
@@ -14293,7 +14294,11 @@
       ((= op-name #.(compute-name-hash "%MDA-P"))
        (compile-object-subtype-p (cadr form) env dest +subtag-mda+))
       ((= op-name #.(compute-name-hash "%MAKE-ARRAY-RAW"))
-       (compile-make-array-raw (cadr form) env dest))
+       (compile-make-array-raw (cadr form) env dest (eq (caddr form) :checked)))
+      ;; (%ALLOC-COUNT-P X): X is a count every variable-size allocator takes
+      ;; on the fast path -- one TEST of the tagged word.  COMPILE-ALLOC-COUNT-P.
+      ((= op-name #.(compute-name-hash "%ALLOC-COUNT-P"))
+       (when (arity-ok-p form 1 1 env dest) (compile-alloc-count-p (cadr form) env dest)))
       ((= op-name #.(compute-name-hash "%ALLOC-U8"))
        (compile-alloc-u8 (cadr form) env dest))
       ((= op-name #.(compute-name-hash "%U8-REF"))
@@ -16054,6 +16059,11 @@
         ((and one (is "FIXNUMP"))
          (compile-form (car args) env dest)
          (emit-ir :test-imm dest 1)
+         (emit-ir :bne false-label)
+         t)
+        ((and one (is "%ALLOC-COUNT-P"))
+         (compile-form (car args) env dest)
+         (emit-ir :test-imm dest (%alloc-count-mask))
          (emit-ir :bne false-label)
          t)
         ((and one (is "CHARACTERP"))
@@ -32141,6 +32151,62 @@
     (compile-type-predicate-branch dest true-label end-label)
     (free-temp-reg)))
 
+;;; ALLOCATION COUNTS (2026-12-16).  Every variable-size allocator -- :ALLOC-ARRAY,
+;;; :ALLOC-STRING, :ALLOC-U8, :ALLOC-F32 -- builds its header as (COUNT << 8) | subtag
+;;; and advances the heap pointer by a size computed from COUNT, both modulo the word,
+;;; and its :GC-CHECK-R adds that size to the heap pointer with a SIGNED compare.  So a
+;;; count that is negative or huge wraps all three: (make-array -1) on x64 was a vector of
+;;; length 2^56-1 over nothing (AREF took any index), (make-array (expt 2 61)) a vector
+;;; of length 0.  A count is safe for the opcodes when 0 <= N < 2^56 on a 64-bit word
+;;; (the header's count field; N*8 + 32 + the heap pointer then stays far below 2^63)
+;;; and 0 <= N < 2^24 on a 32-bit word (the same field there).
+;;;
+;;; The FAST check is one TEST of the tagged word against a sign-extended imm32: the
+;;; fixnum tag bit and every bit from log2(L) + the fixnum shift up, sign included,
+;;; must be clear, which says "a fixnum in [0, L)" in the instruction that FIXNUMP
+;;; already was.  L is 2^30 on 64-bit words (the widest an imm32 mask allows) and 2^24
+;;; -- the whole limit -- on 32-bit ones.  A count that fails it goes to
+;;; %ALLOC-COUNT-CHECK (prelude.lisp), which hands back a 64-bit count in [2^30, 2^56)
+;;; to allocate after all (a collection then finds room, or the heap-exhausted report
+;;; says it cannot) and signals a TYPE-ERROR naming the count for anything else.
+
+(defun %alloc-count-inline-limit ()
+  "L: a count 0 <= N < L passes the one-TEST fast check (%ALLOC-COUNT-MASK)."
+  (if (> (ct-fixnum-bits) 32) 1073741824 16777216))
+
+(defun %alloc-count-mask ()
+  "The TEST-IMM mask: tag bit 0 and every bit from log2(L) + +FIXNUM-SHIFT+ up.  A
+   tagged word ANDs to zero with it exactly when it is a fixnum in [0, L).  Literals,
+   not (ASH 1 ...) -- each fits a signed imm32, and only the 64-bit one is read on a
+   64-bit target."
+  (if (> (ct-fixnum-bits) 32)
+      -2147483647                       ; 1 | -(2^31): 0 <= n < 2^30
+      -33554431))                       ; 1 | -(2^25): 0 <= n < 2^24
+
+(defun compile-alloc-count-p (arg env dest)
+  "Compile (%alloc-count-p x): T iff X is a fixnum in [0, L) (%ALLOC-COUNT-MASK)."
+  (let ((true-label (make-compiler-label))
+        (end-label (make-compiler-label)))
+    (compile-form arg env dest)
+    (emit-ir :test-imm dest (%alloc-count-mask))
+    (emit-ir :beq true-label)
+    (compile-type-predicate-branch dest true-label end-label)))
+
+(defun %alloc-count-literal-p (n)
+  "N is a literal count the allocators may take with no check at all."
+  (and (integerp n) (>= n 0) (< n (%alloc-count-inline-limit))))
+
+(defun %compile-checked-alloc-count (count-form env dest)
+  "DEST <- COUNT-FORM's value (tagged), made safe for a variable-size allocator: the
+   one-TEST fast check, else %ALLOC-COUNT-CHECK, which returns a valid count or
+   signals.  See ALLOCATION COUNTS above."
+  (if (%alloc-count-literal-p count-form)
+      (compile-form count-form env dest)
+      (let ((g (%mvm-gensym "ACNT")))
+        (compile-form `(let ((,g ,count-form))
+                         (if (%alloc-count-p ,g) ,g (%alloc-count-check ,g)))
+                      env dest))))
+
 (defun compile-atom-p (arg env dest)
   "Compile (atom x) - true if x is not a cons.
    The MVM atom instruction produces a tagged boolean (T or NIL) in dest."
@@ -33766,11 +33832,14 @@
   ;; writing the array header/payload into the adjacent to-space, later
   ;; clobbered by the next collection.  Placed right before each alloc opcode
   ;; (after the size is computed, since the gc-trampoline preserves all regs).
+  ;; A literal size outside [0, L) -- (make-array -1) -- takes the variable path
+  ;; below, which calls MAKE-ARRAY for it: an :ALLOC-OBJ of imm16 count -1 or an
+  ;; :ALLOC-ARRAY of 2^61 is the wrapped allocation ALLOCATION COUNTS describes.
   (cond
-    ((and (integerp size-form) (<= size-form 65535))
+    ((and (%alloc-count-literal-p size-form) (<= size-form 65535))
      (emit-ir :gc-check)
      (emit-ir :alloc-obj dest size-form +subtag-array+))
-    ((integerp size-form)
+    ((%alloc-count-literal-p size-form)
      (emit-ir :li dest size-form)
      (emit-ir :gc-check)
      (emit-ir :alloc-array dest dest))
@@ -33811,19 +33880,30 @@
      ;; cost.  The no-recursion property still holds: %MAKE-ARRAY-RAW is
      ;; reached only for fixnums, and MAKE-ARRAY's own internal
      ;; `(make-array total)` on an integer total keeps taking it.
+     ;; The guard is %ALLOC-COUNT-P, not FIXNUMP (2026-12-16): the same one TEST,
+     ;; but a negative or huge fixnum fails it too, where FIXNUMP sent it to the
+     ;; raw allocator and its wrapped header (ALLOCATION COUNTS).  It reaches
+     ;; MAKE-ARRAY, which signals for a bad size and allocates a big valid one
+     ;; through %MAKE-ARRAY-RAW itself -- never through this inline path, so a
+     ;; size that fails here cannot come back here.  :CHECKED tells
+     ;; %MAKE-ARRAY-RAW the count has been checked already.
      (compile-form
       `(let ((%mar-sz ,size-form))
-         (if (fixnump %mar-sz)
-             (%make-array-raw %mar-sz)
+         (if (%alloc-count-p %mar-sz)
+             (%make-array-raw %mar-sz :checked)
              (funcall (function make-array) %mar-sz)))
       env dest))))
 
-(defun compile-make-array-raw (size-form env dest)
+(defun compile-make-array-raw (size-form env dest &optional checked)
   "Raw 1-D array allocation from an INTEGER size value (already known
    non-cons by the caller's CONSP guard).  This is the old fast path
    split out so the guarded variable path can reach it WITHOUT re-entering
-   compile-make-array (which would loop through the CONSP guard forever)."
-  (compile-form size-form env dest)
+   compile-make-array (which would loop through the CONSP guard forever).
+   The count is range-checked (%COMPILE-CHECKED-ALLOC-COUNT) unless CHECKED:
+   (%make-array-raw n :checked) is COMPILE-MAKE-ARRAY-1D's, whose guard has."
+  (if checked
+      (compile-form size-form env dest)
+      (%compile-checked-alloc-count size-form env dest))
   (emit-ir :sar dest dest +fixnum-shift+)
   (emit-ir :gc-check)
   (emit-ir :alloc-array dest dest))
@@ -34885,15 +34965,15 @@
   (if (%string32-on-p)
       (return-from compile-make-string-array
         (compile-form `(%make-string32 ,size-form) env dest)))
-  (if (and (integerp size-form) (<= size-form 65535))
+  (if (and (%alloc-count-literal-p size-form) (<= size-form 65535))
       (progn
         (emit-ir :gc-check)
         (emit-ir :alloc-obj dest size-form +subtag-string+))
       (progn
-        (if (integerp size-form)
+        (if (%alloc-count-literal-p size-form)
             (emit-ir :li dest size-form)
             (progn
-              (compile-form size-form env dest)
+              (%compile-checked-alloc-count size-form env dest)
               (emit-ir :sar dest dest +fixnum-shift+)))
         ;; ALLOC-ARRAY uses subtag #x32. Use ALLOC-STRING for #x31.
         (emit-ir :gc-check)
@@ -35249,9 +35329,10 @@
 ;;; (cl-sequences.lisp) and the compile-aref/compile-aset u8 branch call
 ;;; them.  Purely additive — only reached for genuine u8 vectors.
 (defun compile-alloc-u8 (count-form env dest)
-  "Compile (%alloc-u8 N) — allocate a byte-packed u8 vector of N bytes."
+  "Compile (%alloc-u8 N) — allocate a byte-packed u8 vector of N bytes.
+   N is range-checked (%COMPILE-CHECKED-ALLOC-COUNT)."
   (let ((cnt-reg (alloc-temp-reg)))
-    (compile-form count-form env cnt-reg)
+    (%compile-checked-alloc-count count-form env cnt-reg)
     (emit-ir :gc-check)
     (emit-ir :alloc-u8 dest cnt-reg)
     (free-temp-reg)))
@@ -35285,9 +35366,10 @@
               n))))
 
 (defun compile-alloc-f32 (count-form env dest)
-  "Compile (%alloc-f32 N) — allocate a packed single-float vector of N lanes."
+  "Compile (%alloc-f32 N) — allocate a packed single-float vector of N lanes.
+   N is range-checked (%COMPILE-CHECKED-ALLOC-COUNT)."
   (let ((cnt-reg (alloc-temp-reg)))
-    (compile-form count-form env cnt-reg)
+    (%compile-checked-alloc-count count-form env cnt-reg)
     (emit-ir :gc-check)
     (emit-ir :alloc-f32 dest cnt-reg)
     (free-temp-reg)))

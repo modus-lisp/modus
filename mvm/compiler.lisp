@@ -14997,6 +14997,7 @@
            (unless (= dest +vreg-vr+)
              (emit-ir :mov dest +vreg-vr+)))
        (let ((miss (make-compiler-label)) (done (make-compiler-label))
+             (save-count (%call-save-count *temp-reg-counter*)) ; before VEC
              (vec (alloc-temp-reg)))
          (emit-li-tagged vec (conv-real #x10000FB0))
          (emit-ir :shr vec vec +fixnum-shift+)
@@ -15015,6 +15016,7 @@
          (emit-deferred-tail
           (lambda ()
             (emit-ir-label miss)
+            (%emit-live-temp-pushes save-count dest)
             (emit-li-tagged +vreg-v0+ idx)
             (if *static-symbol-short-miss*
                 (progn
@@ -15025,8 +15027,7 @@
                   (emit-li-tagged +vreg-v2+ ph)
                   (emit-ir :set-nargs 3)
                   (emit-ir :call "%STATIC-SYMBOL-REF" 3)))
-            (unless (= dest +vreg-vr+)
-              (emit-ir :mov dest +vreg-vr+))
+            (%emit-call-result-and-pops save-count dest)
             (emit-ir :br done)))))))
     ((symbolp value)
      (let* ((pkg (symbol-package value))
@@ -16163,6 +16164,7 @@
   (let ((helper (cond ((eq branch-op :beq) "%CHECKED-EQ") ((eq branch-op :blt) "%CHECKED-LT")
                        ((eq branch-op :bgt) "%CHECKED-GT") ((eq branch-op :ble) "%CHECKED-LE")
                        (t "%CHECKED-GE")))
+        (save-count (%call-save-count *temp-reg-counter*))
         (slow (make-compiler-label)) (through (make-compiler-label)))
     (if (and (integerp b) (%test-literal-word b))
         (progn
@@ -16178,8 +16180,10 @@
              (emit-ir-label slow)
              (emit-ir :mov +vreg-v0+ dest)
              (emit-li-tagged +vreg-v1+ b)
+             (%emit-live-temp-pushes save-count +vreg-vr+)
              (emit-ir :set-nargs 2)
              (emit-ir :call helper 2)
+             (%emit-call-result-and-pops save-count +vreg-vr+)
              (emit-ir :bnull +vreg-vr+ false-label)
              (emit-ir :br through))))
         (let ((a-temp nil) (tag-temp nil) (l-temp nil) (lhs dest))
@@ -16224,8 +16228,10 @@
                (emit-ir-label slow)
                (emit-ir :mov +vreg-v0+ lt)
                (emit-ir :mov +vreg-v1+ at)
+               (%emit-live-temp-pushes save-count +vreg-vr+)
                (emit-ir :set-nargs 2)
                (emit-ir :call helper 2)
+               (%emit-call-result-and-pops save-count +vreg-vr+)
                (emit-ir :bnull +vreg-vr+ false-label)
                (emit-ir :br through))))
           (when l-temp (free-temp-reg))
@@ -31122,6 +31128,7 @@
         ;; PURE-RIGHT path below, where A sits in a temp of its own.
         (lhs        dest)
         (l-temp     nil)
+        (save-count (%call-save-count *temp-reg-counter*))
         (true-label (make-compiler-label))
         (slow-label (make-compiler-label))
         (end-label  (make-compiler-label)))
@@ -31185,15 +31192,8 @@
     (emit-ir branch-op true-label)
     (compile-nil dest)
     (emit-ir :br end-label)
-    ;; Slow path: numeric helper (ratio / float / mixed-type).
-    ;; NB: this :call has the same caller-save hazard as emit-arith-pair
-    ;; (clobbers V5..V8), but adding push/pop here regressed ~10 CLOS
-    ;; tests via the bytecode-layout-shift family — every comparison in
-    ;; the binary grew by a few bytes, tipping fn-addrs into the
-    ;; problem zone elsewhere.  The hazard is benign in practice
-    ;; because comparisons don't tend to nest deeply with live
-    ;; ancestor temps.  Revisit if the layout-stability work makes
-    ;; per-call-site growth safe.
+    ;; Slow path: numeric helper (ratio / float / mixed-type), the live temps
+    ;; saved around it as in emit-arith-pair.
     (emit-ir-label slow-label)
     (let ((helper (cond
                     ;; the %CHECKED- wrappers (cl-types) signal TYPE-ERROR
@@ -31206,9 +31206,10 @@
                     (t                   "%CHECKED-EQ"))))
       (emit-ir :mov +vreg-v0+ lhs)
       (emit-ir :mov +vreg-v1+ a-temp)
+      (%emit-live-temp-pushes save-count dest)
       (emit-ir :set-nargs 2)
       (emit-ir :call helper 2)
-      (emit-ir :mov dest +vreg-vr+)
+      (%emit-call-result-and-pops save-count dest)
       (emit-ir :br end-label))
     (emit-ir-label true-label)
     (compile-t dest)
@@ -31339,7 +31340,8 @@
         ;; the default :test, and %prim-aref's own subtag dispatch.
         (when (or (%eql-immediate-literal-p a) (%eql-immediate-literal-p b))
           (return-from compile-eql (compile-eq args env dest)))
-        (let ((temp (alloc-temp-reg))
+        (let ((save-count (%call-save-count *temp-reg-counter*)) ; before TEMP
+              (temp (alloc-temp-reg))
               (true-label (make-compiler-label))
               (end-label (make-compiler-label)))
           (compile-form a env dest)
@@ -31377,9 +31379,10 @@
           ;; A possible boxed number: call EQL defun for the slot compare.
           (emit-ir :mov +vreg-v0+ dest)
           (emit-ir :mov +vreg-v1+ temp)
+          (%emit-live-temp-pushes save-count dest)
           (emit-ir :set-nargs 2)
           (emit-ir :call "EQL" 2)
-          (emit-ir :mov dest +vreg-vr+)
+          (%emit-call-result-and-pops save-count dest)
           (emit-ir :br end-label)
           ;; Identical: T
           (emit-ir-label true-label)

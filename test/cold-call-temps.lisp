@@ -7,7 +7,8 @@
 ;;;; or for a left shift that leaves the fixnum range.  V5-V8 are caller-saved, and
 ;;;; those calls saved none of them: in (setf (aref v (+ i 1)) (logand (ash x -8) 255))
 ;;;; the index is held in V5 while the shift compiles, and a bignum X stored the byte
-;;;; at the wrong index.  Each function below holds temps across such a call; each is
+;;;; at the wrong index.  The comparisons (%CHECKED-LT ... for a bignum, ratio or
+;;;; float) and EQL (for two boxed numbers) had the same omission.  Each function below holds temps across such a call; each is
 ;;;; run with operands that take the inline arm and with operands that take the call.
 
 (defvar *checks* 0)
@@ -64,8 +65,46 @@
       (let ((d (floor x 16)))
         (chk (list 'deep-let x) (try (deep-let (fresh) 1 x)) (vector 0 0 d d d 0))))))
 
+;;; Comparisons and EQL, in value form (T or NIL) and as an IF's test.
+(defun put-if (v i x y)
+  (declare (type simple-vector v))
+  (setf (aref v (+ i 1)) (if (< x y) :yes :no)) v)
+(defun put-if-const (v i x)
+  (declare (type simple-vector v))
+  (setf (aref v (+ i 1)) (if (< x 5) :yes :no)) v)
+(defun cons-less (l w i x y) (svref w (+ i (progn (setf (car (cdr l)) (< x y)) 1))))
+(defun cons-eql (l w i x y) (svref w (+ i (progn (setf (car (cdr l)) (eql x y)) 1))))
+(defun deep-if (u i x y) (declare (type simple-vector u)) (deep (if (< x y) :yes :no)))
+(defun deep-if-const (u i x) (declare (type simple-vector u)) (deep (if (< x 5) :yes :no)))
+(defun deep-less (u i x y) (declare (type simple-vector u)) (deep (let ((z (<= x y))) z)))
+(defun deep-eql (u i x y) (declare (type simple-vector u)) (deep (let ((z (eql x y))) z)))
+
+(dolist (f '(put-if put-if-const cons-less cons-eql deep-if deep-if-const deep-less deep-eql))
+  (compile f))
+
+(defun run-compare ()
+  (dolist (p (list (list 3 7) (list 7 3) (list 1.5d0 9) (list 9 1.5d0) (list 13/2 1/2)
+                   (list *big* (+ 1 *big*)) (list (+ 0 *big*) (- *big* -0)) (list (- *big*) 2)))
+    (let* ((x (car p)) (y (cadr p))
+           (less (apply '< p)) (le (apply '<= p)) (same (apply 'eql p))
+           (yes (if less :yes :no)) (small (if (funcall '< x 5) :yes :no)))
+      (chk (list 'put-if p) (try (put-if (fresh) 2 x y)) (vector 0 0 0 yes 0 0))
+      (chk (list 'put-if-const p) (try (put-if-const (fresh) 2 x)) (vector 0 0 0 small 0 0))
+      (chk (list 'cons-less p)
+           (try (let ((c (list 1 2))) (list (cons-less c (vector 0 10 20 30 40) 2 x y) c)))
+           (list 30 (list 1 less)))
+      (chk (list 'cons-eql p)
+           (try (let ((c (list 1 2))) (list (cons-eql c (vector 0 10 20 30 40) 2 x y) c)))
+           (list 30 (list 1 same)))
+      (chk (list 'deep-if p) (try (deep-if (fresh) 1 x y)) (vector 0 0 yes yes yes 0))
+      (chk (list 'deep-if-const p) (try (deep-if-const (fresh) 1 x))
+           (vector 0 0 small small small 0))
+      (chk (list 'deep-less p) (try (deep-less (fresh) 1 x y)) (vector 0 0 le le le 0))
+      (chk (list 'deep-eql p) (try (deep-eql (fresh) 1 x y)) (vector 0 0 same same same 0)))))
+
 (defun main ()
   (run-ash)
+  (run-compare)
   (format t "~&cold-call-temps: ~d checks, ~d failed~%" *checks* *fails*)
   (sb-ext:exit :code (if (zerop *fails*) 0 1)))
 

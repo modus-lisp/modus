@@ -60,7 +60,7 @@ def eAluImm (ext : Nat) (rax : UInt8) (r : Nat) (imm : Int) : List UInt8 :=
 
 /-- `emit-test-reg-imm` -/
 def eTestImm (r : Nat) (imm : Int) : List UInt8 :=
-  if r = 0 ∧ 0 ≤ imm ∧ imm ≤ 255 then [0xA8, UInt8.ofNat imm.toNat]
+  if r = 0 ∧ 0 ≤ imm ∧ imm ≤ 127 then [0xA8, UInt8.ofNat imm.toNat]
   else [rexW 0 r, 0xF7, modrm 3 0 r] ++ le32 imm
 
 /-- `emit-push` / `emit-pop` -/
@@ -112,7 +112,8 @@ def movV (d s : Nat) : List UInt8 :=
   | some pd, none => loadV s pd
   | none, none => loadV s 0 ++ storeV d 0
 
-/-- `emit-alu-rrr` with the reg-reg opcode `opc` -/
+/-- `emit-alu-rrr` with the reg-reg opcode `opc`: when Vb lives in Vd's working register and Va
+does not, Vb is saved in R13 first (getting Va there would destroy it). -/
 def aluRRR (opc : UInt8) (d a b : Nat) : List UInt8 :=
   let dd := dest d
   let s1 := match phys a with
@@ -123,15 +124,21 @@ def aluRRR (opc : UInt8) (d a b : Nat) : List UInt8 :=
     | none =>
       let tmp := if dd = 0 then 13 else 0
       ePush tmp ++ loadV b tmp ++ eAlu opc dd tmp ++ ePop tmp
-  s1 ++ s2 ++ storeScratch d
+  (if phys b = some dd ∧ phys a ≠ some dd then
+    ePush 13 ++ eMovRR 13 dd ++ s1 ++ eAlu opc dd 13 ++ ePop 13
+  else s1 ++ s2) ++ storeScratch d
 
-/-- `:cmp` / `:test` (both keep RAX) -/
-def cmpRR (opc : UInt8) (a b : Nat) : List UInt8 :=
+/-- A register-register compare, one spilled operand loaded into the temporary `t` (pushed and
+popped around it) -/
+def cmpRRt (t : Nat) (opc : UInt8) (a b : Nat) : List UInt8 :=
   match phys a, phys b with
   | some pa, some pb => eAlu opc pa pb
-  | some pa, none => ePush 0 ++ loadV b 0 ++ eAlu opc pa 0 ++ ePop 0
-  | none, some pb => ePush 0 ++ loadV a 0 ++ eAlu opc 0 pb ++ ePop 0
+  | some pa, none => ePush t ++ loadV b t ++ eAlu opc pa t ++ ePop t
+  | none, some pb => ePush t ++ loadV a t ++ eAlu opc t pb ++ ePop t
   | none, none => ePush 0 ++ ePush 13 ++ loadV a 0 ++ loadV b 13 ++ eAlu opc 0 13 ++ ePop 13 ++ ePop 0
+
+/-- `:cmp` / `:test` (both keep RAX; a spilled operand goes through R13) -/
+def cmpRR (opc : UInt8) (a b : Nat) : List UInt8 := cmpRRt 13 opc a b
 
 /-- `%imm32-signed` -/
 def imm32s (u : UInt32) : Int := sxI32 u
@@ -156,23 +163,28 @@ def incDec (ext : Nat) (rax : UInt8) (d : Nat) : List UInt8 :=
   | some p => eAluImm ext rax p 2
   | none => loadV d 0 ++ eAluImm ext rax 0 2 ++ storeV d 0
 
-/-- `:mul`: Va into the destination register, untag it, `imul` by Vb (tagged) -/
+/-- `:mul`: Va into the destination register, untag it, `imul` by Vb (tagged); Vb in R13 first
+when it lives in the destination register -/
 def mulT (d a b : Nat) : List UInt8 :=
   let dd := dest d
-  loadV a dd ++ eShImm 7 dd 1 ++
-  (match phys b with
-   | some q => eImul dd q
-   | none =>
-     let tmp := if dd = 0 then 13 else 0
-     ePush tmp ++ loadV b tmp ++ eImul dd tmp ++ ePop tmp) ++
+  (if phys b = some dd then
+    ePush 13 ++ eMovRR 13 dd ++ loadV a dd ++ eShImm 7 dd 1 ++ eImul dd 13 ++ ePop 13
+  else
+    loadV a dd ++ eShImm 7 dd 1 ++
+    (match phys b with
+     | some q => eImul dd q
+     | none =>
+       let tmp := if dd = 0 then 13 else 0
+       ePush tmp ++ loadV b tmp ++ eImul dd tmp ++ ePop tmp)) ++
   storeScratch d
 
 /-- `:div` / `:mod`: both operands through the stack into RAX and RCX, untag, `cqo; idiv rcx`,
 retag the quotient (RAX) or remainder (RDX) and store it.  RAX, RCX and RDX are clobbered. -/
 def divT (rem : Bool) (d a b : Nat) : List UInt8 :=
   let r := if rem then 2 else 0
-  loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ eShImm 7 1 1 ++ ePop 0 ++
-  eShImm 7 0 1 ++ [0x48, 0x99] ++ [0x48, 0xF7, 0xF9] ++ eShImm 4 r 1 ++ storeV d r
+  (if phys b = some 0 ∧ phys a ≠ some 0 then ePush 0 ++ loadV a 0 ++ ePop 1
+   else loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ ePop 0) ++
+  eShImm 7 1 1 ++ eShImm 7 0 1 ++ [0x48, 0x99] ++ [0x48, 0xF7, 0xF9] ++ eShImm 4 r 1 ++ storeV d r
 
 /-- What `translate-single-instruction` emits for a slice opcode. -/
 def emit : Op → List UInt8
@@ -191,7 +203,8 @@ def emit : Op → List UInt8
   | .neg d s => loadV s (dest d) ++ eNeg (dest d) ++ storeScratch d
   | .inc d => incDec 0 0x05 d
   | .dec d => incDec 5 0x2D d
-  | .shl d s n => loadV s (dest d) ++ eShImm 4 (dest d) n ++ storeScratch d
+  | .shl d s n =>
+    loadV s (dest d) ++ (if 64 ≤ n then eMovImm (dest d) 0 else eShImm 4 (dest d) n) ++ storeScratch d
   | .shr d s n =>
     loadV s (dest d) ++ (if 64 ≤ n then eMovImm (dest d) 0 else eShImm 5 (dest d) n) ++ storeScratch d
   | .sar d s n => loadV s (dest d) ++ eShImm 7 (dest d) (min n 63) ++ storeScratch d

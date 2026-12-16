@@ -94,28 +94,29 @@ theorem br_impl : emit .br = eJmpTo 0 ∧
 
 /-! ## `bnull bnnull`: `cmp Vs, r15` then the branch -/
 
-theorem nullT_shape (cc : Nat) (r : Nat) : nullT cc r = cmpRR 0x39 r 19 ++ eJccTo cc 0 := by
-  unfold nullT cmpRR
+theorem nullT_shape (cc : Nat) (r : Nat) : nullT cc r = cmpRRt 0 0x39 r 19 ++ eJccTo cc 0 := by
+  unfold nullT cmpRRt
   cases phys r <;> rfl
 
 theorem null_br {o : Op} {c : Cc} {r : Nat} (hr : okReg r) (f : Bool → Bool)
     (he : emit o = nullT c.nibble r)
     (hs : ∀ s, step s o = branch s.clobber (some (f (s.reg r == s.reg 19))))
-    (hc : ∀ m : X, c.holds m = f m.zf) : BrImpl o (cmpRR 0x39 r 19) c := by
+    (hc : ∀ m : X, c.holds m = f m.zf) : BrImpl o (cmpRRt 0 0x39 r 19) c := by
   refine ⟨by rw [he, nullT_shape], fun off h1 h2 code rest base a hb hd m s hm hrep hst => ?_⟩
-  have hcmp := cmpRR_ok (F := Alu.flags .cmp) (opc := Alu.cmp.opc) (fun _ _ hx hy => seg_cmp hx hy)
-    hr (by decide : okReg 19) (by simp [phys]) code (eJccTo c.nibble off ++ rest) base a hb
+  have hcmp := cmpRR_ok (t := 0) (F := Alu.flags .cmp) (opc := Alu.cmp.opc) (fun _ _ hx hy => seg_cmp hx hy)
+    (by decide) (by decide) (by decide) hr (by decide : okReg 19)
+    (fun _ _ h => by simp [phys] at h) (fun p hp _ => by simp [phys] at hp; omega) code (eJccTo c.nibble off ++ rest) base a hb
     (by rw [hd, List.append_assoc]; rfl) m hm
-  have key : ∀ m1 : X, m1.rip = a + (cmpRR 0x39 r 19).length →
+  have key : ∀ m1 : X, m1.rip = a + (cmpRRt 0 0x39 r 19).length →
       (StackOk m → m1.reg = m.reg ∧ StackW m m1 ∧
         (m1.zf, m1.sf, m1.cf, m1.of) = Alu.flags .cmp (vget m r) (vget m 19)) →
-      Reaches code base (fun m' => m' = { m1 with rip := jccTo c m1 (a + (cmpRR 0x39 r 19).length) off }) m1 ∧
+      Reaches code base (fun m' => m' = { m1 with rip := jccTo c m1 (a + (cmpRRt 0 0x39 r 19).length) off }) m1 ∧
         Rep s.clobber m1 ∧ Frame m m1 ∧
         c.holds m1 = f (s.reg r == s.reg 19) := by
     intro m1 hm1 h
     obtain ⟨hreg, hw, hf⟩ := h hst
-    have hd2 : code.drop (a + (cmpRR 0x39 r 19).length - base) = eJccTo c.nibble off ++ rest := by
-      rw [show a + (cmpRR 0x39 r 19).length - base = (a - base) + (cmpRR 0x39 r 19).length by omega,
+    have hd2 : code.drop (a + (cmpRRt 0 0x39 r 19).length - base) = eJccTo c.nibble off ++ rest := by
+      rw [show a + (cmpRRt 0 0x39 r 19).length - base = (a - base) + (cmpRRt 0 0x39 r 19).length by omega,
         ← List.drop_drop, hd, List.append_assoc, List.drop_left]
     have h5 : m1.reg 5 = m.reg 5 := by rw [hreg]
     refine ⟨reach_jcc c h1 h2 (by omega) hd2 hm1, ⟨vrep_congr hrep.1 fun v hv => by
@@ -131,10 +132,10 @@ theorem null_br {o : Op} {c : Cc} {r : Nat} (hr : okReg r) (f : Bool → Bool)
     simp only [jccTo, hk, hb', Bool.false_eq_true, ↓reduceIte] <;>
     exact ⟨trivial, hrep1.rip _, hfr.trans (Frame.rip _ _)⟩
 
-theorem bnull_impl {r : Nat} (hr : okReg r) : BrImpl (.bnull r) (cmpRR 0x39 r 19) .e :=
+theorem bnull_impl {r : Nat} (hr : okReg r) : BrImpl (.bnull r) (cmpRRt 0 0x39 r 19) .e :=
   null_br hr id rfl (fun _ => rfl) fun _ => rfl
 
-theorem bnnull_impl {r : Nat} (hr : okReg r) : BrImpl (.bnnull r) (cmpRR 0x39 r 19) .ne :=
+theorem bnnull_impl {r : Nat} (hr : okReg r) : BrImpl (.bnnull r) (cmpRRt 0 0x39 r 19) .ne :=
   null_br hr (fun b => !b) rfl (fun _ => rfl) fun _ => rfl
 
 end Mvmproof

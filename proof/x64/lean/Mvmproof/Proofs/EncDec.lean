@@ -130,11 +130,11 @@ theorem decode_aluImm (here : Nat) (rest : List UInt8) (op : Alu) {r : Nat} (hr 
   cases op <;> simp only [Alu.ext, Alu.raxOpc] <;> split <;> (try split) <;> dec_tac
 
 /-- The length of `eTestImm`. -/
-def testImmLen (r : Nat) (imm : Int) : Nat := if r = 0 ∧ 0 ≤ imm ∧ imm ≤ 255 then 2 else 7
+def testImmLen (r : Nat) (imm : Int) : Nat := if r = 0 ∧ 0 ≤ imm ∧ imm ≤ 127 then 2 else 7
 
 /-- `test`-with-immediate: the 8-bit form on AL, or the 64-bit one. -/
 def testImmInstr (r : Nat) (imm : Int) : Instr :=
-  if r = 0 ∧ 0 ≤ imm ∧ imm ≤ 255 then .testAl (UInt8.ofNat imm.toNat) else .testImm r (wOfInt imm)
+  if r = 0 ∧ 0 ≤ imm ∧ imm ≤ 127 then .testAl (UInt8.ofNat imm.toNat) else .testImm r (wOfInt imm)
 
 theorem decode_testImm (here : Nat) (rest : List UInt8) {r : Nat} (hr : r < 16) {imm : Int}
     (h1 : -2^31 ≤ imm) (h2 : imm < 2^31) :

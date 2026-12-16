@@ -4,8 +4,8 @@ import Mvmproof.Proofs.Alu
 # Two-operand ops: `neg shl shr sar`
 
 `loadV s dd ++ body ++ storeScratch d`: Vs into Vd's working register, an in-place operation,
-the spill store.  `shl` by 64 or more is the one wrong case (x64 masks the count to 6 bits,
-the spec gives 0): `shl_impl` assumes `n < 64`.
+the spill store.  A shift of 64 or more is a `mov dd, 0` for `shl` and `shr` (x64 masks the
+count to 6 bits; the translator's `:shl` used to forget it: bug 4 in `docs/divergence.md`).
 -/
 
 namespace Mvmproof
@@ -103,11 +103,15 @@ theorem neg_impl {d r : Nat} (hd : okReg d) (hr : okReg r) : Impl (clob d) (.neg
   unary_impl (f := fun w => 0 - w) hd hr
     ((seg_neg (dest_lt d)).mono fun m m' h => ⟨by rw [h]; rfl, by rw [h]; rfl⟩) rfl fun _ => rfl
 
-theorem shl_impl {d r n : Nat} (hd : okReg d) (hr : okReg r) (hn : n < 64) :
-    Impl (clob d) (.shl d r n) :=
-  unary_impl (f := fun w => shlW w n) hd hr
-    ((seg_shImm .shl (dest_lt d) (by omega)).mono fun m m' h => ⟨by
-      rw [h.1]; simp only [Sh.val, count_ok n hn, shlW, hn, ↓reduceIte], h.2⟩) rfl fun _ => rfl
+theorem shl_impl {d r n : Nat} (hd : okReg d) (hr : okReg r) : Impl (clob d) (.shl d r n) := by
+  by_cases hn : 64 ≤ n
+  · refine unary_impl (f := fun w => shlW w n) hd hr ((seg_movImm (dest_lt d) 0).mono
+      fun m m' h => ⟨by rw [h]; simp [shlW, show ¬ n < 64 by omega], by rw [h]⟩) ?_ fun _ => rfl
+    simp [emit, hn]
+  · refine unary_impl (f := fun w => shlW w n) hd hr ((seg_shImm .shl (dest_lt d) (n := n) (by omega)).mono
+      fun m m' h => ⟨by rw [h.1]; simp only [Sh.val, count_ok n (by omega), shlW,
+        show n < 64 by omega, ↓reduceIte], h.2⟩) ?_ fun _ => rfl
+    simp [emit, hn]; rfl
 
 theorem sar_impl {d r n : Nat} (hd : okReg d) (hr : okReg r) : Impl (clob d) (.sar d r n) :=
   unary_impl (f := fun w => sarW w n) hd hr

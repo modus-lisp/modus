@@ -4,14 +4,14 @@ import Mvmproof.Proofs.Imm
 # `mul div mod`
 
 `mul d a b` is Va into Vd's working register `dd`, `sar dd, 1` (untag), `imul dd, Vb` (Vb
-tagged, so the product comes out tagged), the spill store.  It is wrong whenever Vb lives in
-`dd`, for ANY Va: the untag halves Vb before `imul` reads it (`(mul V0 V0 V0)` squares the
-untagged value).  `mul_impl` assumes `phys b ≠ some (dest d)`.
+tagged, so the product comes out tagged), the spill store.  When Vb lives in `dd` the untag
+would halve Vb before `imul` reads it (bug 6, `docs/divergence.md`), so Vb is saved in R13
+first.
 
 `div`/`mod` push Va and Vb through RAX, pop them into RCX (divisor) and RAX (dividend), untag
 both, `cqo; idiv rcx`, retag RAX (quotient) or RDX (remainder) and store it.  RAX, RCX and RDX
-are clobbered (the front end saves around them).  It is wrong when Vb is VR and Va is not:
-loading Va into RAX overwrites Vb first.  `idiv` faults on a zero divisor, so these templates
+are clobbered (the front end saves around them).  When Vb is VR and Va is not, loading Va into
+RAX would overwrite Vb (bug 7), so Vb is pushed first and Va loaded after.  `idiv` faults on a zero divisor, so these templates
 are proved from every state the spec defines a result for (`SegP`, `ImplP`).
 -/
 
@@ -92,34 +92,100 @@ theorem seg_mulb {dd b : Nat} (hdd : dd < 16) (hd4 : dd ≠ 4) (hb : okReg b) :
         · subst hqd; rw [upd_eq, upd_eq]
         · rw [upd_ne hqd, upd_ne hqd, upd_ne hqt, upd_ne h4]
 
-theorem mul_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
-    (hmb : phys b ≠ some (dest d)) : Impl (clob d) (.mul d a b) := by
+/-- What the `mul` body (before the spill store) does. -/
+def MulOut (dd a b : Nat) (m m2 : X) : Prop :=
+  StackOk m → m2.reg = upd m.reg dd (sarW (vget m a) 1 * vget m b) ∧ StackW m m2
+
+/-- Vb lives in `dd`: saved in R13, Va into `dd`, untag, `imul dd, r13`. -/
+theorem seg_mulAlias {dd a b : Nat} (hdd : dd < 16) (hdn : dd ≠ 4 ∧ dd ≠ 5 ∧ dd ≠ 13) (ha : okReg a)
+    (hb : phys b = some dd) :
+    Seg (ePush 13 ++ eMovRR 13 dd ++ loadV a dd ++ eShImm Sh.sar.ext dd 1 ++ eImul dd 13 ++ ePop 13)
+      (MulOut dd a b) := by
+  have h13 : R16 13 := by decide
+  refine ((((((seg_push h13).seq (seg_movRR h13 hdd)).seq (seg_loadV hdd)).seq
+    (seg_shImm .sar hdd (by decide))).seq (seg_imul hdd h13)).seq (seg_pop h13 (by decide))).mono ?_
+  rintro m m2 ⟨mE, ⟨mD, ⟨mC, ⟨mB, ⟨mA, hA, hB⟩, hC⟩, hD⟩, hE⟩, hF⟩ hst
+  have rA : mA.reg = upd m.reg 4 (m.reg 4 - 8) := by rw [hA]
+  have memA : mA.mem = write64 m.mem (m.reg 4 - 8) (m.reg 13) := by rw [hA]
+  have rB : mB.reg = upd mA.reg 13 (mA.reg dd) := by rw [hB]
+  have memB : mB.mem = mA.mem := by rw [hB]
+  obtain ⟨rC, memC, -⟩ := hC
+  obtain ⟨rD, memD⟩ := hD
+  obtain ⟨rE, memE⟩ := hE
+  have r2 : m2.reg = upd (upd mE.reg 4 (mE.reg 4 + 8)) 13 (read64 mE.mem (mE.reg 4)) := by rw [hF]
+  have mem2 : m2.mem = mE.mem := by rw [hF]
+  have vaB : vget mB a = vget m a := by
+    cases hpa : phys a with
+    | some q =>
+      rw [vget_phys hpa, vget_phys hpa, rB, upd_ne (phys_ne hpa).2.2, rA, upd_ne (phys_ne hpa).1]
+    | none =>
+      rw [vget_spill hpa, vget_spill hpa]
+      unfold vslot
+      rw [memB, memA, rB, upd_ne (by decide), rA, upd_ne (by decide)]
+      exact read64_write64_dj _ _ (hst a (phys_none ha hpa)).1
+  have ddD : mD.reg dd = sarW (vget m a) 1 := by rw [rD, upd_eq, rC, upd_eq, vaB, sar1]
+  have d13 : mD.reg 13 = vget m b := by
+    rw [rD, upd_ne (Ne.symm hdn.2.2), rC, upd_ne (Ne.symm hdn.2.2), rB, upd_eq, rA, upd_ne hdn.1,
+      vget_phys hb]
+  have e4 : mE.reg 4 = m.reg 4 - 8 := by
+    rw [rE, upd_ne (Ne.symm hdn.1), rD, upd_ne (Ne.symm hdn.1), rC, upd_ne (Ne.symm hdn.1), rB,
+      upd_ne (by decide), rA, upd_eq]
+  have memE' : mE.mem = write64 m.mem (m.reg 4 - 8) (m.reg 13) := by
+    rw [memE, memD, memC, memB, memA]
+  refine ⟨?_, .inr (.inl ⟨m.reg 13, by rw [mem2, memE']⟩)⟩
+  funext q
+  rw [r2]
+  by_cases q13 : q = 13
+  · subst q13; rw [upd_eq, upd_ne (Ne.symm hdn.2.2), e4, memE', read64_write64]
+  rw [upd_ne q13]
+  by_cases q4 : q = 4
+  · subst q4; rw [upd_eq, e4, UInt64.sub_add_cancel, upd_ne (Ne.symm hdn.1)]
+  rw [upd_ne q4, rE]
+  by_cases qd : q = dd
+  · subst qd; rw [upd_eq, upd_eq, ddD, d13]
+  rw [upd_ne qd, upd_ne qd, rD, upd_ne qd, rC, upd_ne qd, rB, upd_ne q13, rA, upd_ne q4]
+
+theorem mul_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) :
+    Impl (clob d) (.mul d a b) := by
   have hdl := dest_lt d
   have hdn := dest_ne d
+  have hbody : Seg (if phys b = some (dest d) then
+      ePush 13 ++ eMovRR 13 (dest d) ++ loadV a (dest d) ++ eShImm Sh.sar.ext (dest d) 1 ++
+        eImul (dest d) 13 ++ ePop 13
+    else loadV a (dest d) ++ eShImm Sh.sar.ext (dest d) 1 ++
+      (match phys b with
+       | some q => eImul (dest d) q
+       | none =>
+         let tmp := if dest d = 0 then 13 else 0
+         ePush tmp ++ loadV b tmp ++ eImul (dest d) tmp ++ ePop tmp)) (MulOut (dest d) a b) := by
+    split
+    · rename_i hmb; exact seg_mulAlias hdl hdn ha hmb
+    · rename_i hmb
+      refine (((seg_loadV hdl).seq (seg_shImm .sar hdl (by decide))).seq (seg_mulb hdl hdn.1 hb)).mono ?_
+      rintro m m3 ⟨m2, ⟨m1, ⟨r1, mem1, -⟩, r2, mem2⟩, h3⟩ hso
+      have hst1 : StackOk m1 := hso.of_regs (by rw [r1, upd_ne (Ne.symm hdn.1)])
+        (by rw [r1, upd_ne (Ne.symm hdn.2.1)])
+      have hst2 : StackOk m2 := hst1.of_regs (by rw [r2, upd_ne (Ne.symm hdn.1)])
+        (by rw [r2, upd_ne (Ne.symm hdn.2.1)])
+      obtain ⟨r3, w3⟩ := h3 hst2
+      have r2' : m2.reg = upd m.reg (dest d) (sarW (vget m a) 1) := by
+        rw [r2, r1, upd_eq, upd_upd, sar1]
+      have vb : vget m2 b = vget m b := by
+        rw [vget_of_reg hdn.2.1 r2' (mem2.trans mem1) b]
+        split
+        · rename_i h; exact absurd h hmb
+        · rfl
+      have d2 : m2.reg (dest d) = sarW (vget m a) 1 := by rw [r2', upd_eq]
+      exact ⟨by rw [r3, d2, vb, r2', upd_upd],
+        w3.of (mem2.trans mem1) (by rw [r2', upd_ne (Ne.symm hdn.1)])⟩
   unfold Impl
-  show Seg (loadV a (dest d) ++ eShImm Sh.sar.ext (dest d) 1 ++ _ ++ storeScratch d) _
-  refine ((((seg_loadV hdl).seq (seg_shImm .sar hdl (by decide))).seq (seg_mulb hdl hdn.1 hb)).seq
-    (seg_finish hd)).mono ?_
-  rintro m m4 ⟨m3, ⟨m2, ⟨m1, ⟨r1, mem1, -⟩, r2, mem2⟩, h3⟩, h4⟩ s s' hst hrep hso
+  show Seg (_ ++ storeScratch d) _
+  refine (hbody.seq (seg_finish hd)).mono ?_
+  rintro m m4 ⟨m3, h3, h4⟩ s s' hst hrep hso
   simp only [step, Res.next.injEq] at hst; subst hst
-  have hst1 : StackOk m1 := hso.of_regs (by rw [r1, upd_ne (Ne.symm hdn.1)])
-    (by rw [r1, upd_ne (Ne.symm hdn.2.1)])
-  have hst2 : StackOk m2 := hst1.of_regs (by rw [r2, upd_ne (Ne.symm hdn.1)])
-    (by rw [r2, upd_ne (Ne.symm hdn.2.1)])
-  obtain ⟨r3, w3⟩ := h3 hst2
-  have va : vget m a = s.reg a := hrep.1 a ha rfl
-  have vb : vget m2 b = s.reg b := by
-    have e : vget m2 b = vget m b := by
-      rw [vget_of_reg hdn.2.1 (show m2.reg = upd m.reg (dest d) (sarW (vget m a) 1) by
-        rw [r2, r1, upd_eq, upd_upd, sar1]) (mem2.trans mem1) b]
-      split
-      · rename_i h; exact absurd h hmb
-      · rfl
-    rw [e]; exact hrep.1 b hb rfl
-  have d2 : m2.reg (dest d) = sarW (s.reg a) 1 := by rw [r2, upd_eq, r1, upd_eq, sar1, va]
+  obtain ⟨r3, w3⟩ := h3 hso
   obtain ⟨hv, -, hf⟩ := h4 m s (mulW (s.reg a) (s.reg b)) hrep hso
-    (by rw [r3, d2, vb, r2, r1, upd_upd, upd_upd]; rfl)
-    (w3.of (mem2.trans mem1) (by rw [r2, upd_ne (Ne.symm hdn.1), r1, upd_ne (Ne.symm hdn.1)]))
+    (by rw [r3, hrep.1 a ha rfl, hrep.1 b hb rfl]; rfl) w3
   refine ⟨hv, ?_, hf⟩
   unfold FlagsOk
   exact ⟨fun c hc => by simp [S.clobber] at hc, fun v hv' => by simp [S.clobber] at hv'⟩
@@ -252,93 +318,147 @@ theorem seg_storeV {d p : Nat} (hp : R16 p) :
     refine (seg_store hp _).mono fun m m' h => ?_
     exact ⟨fun q' hq' => (by rw [hq] at hq'; cases hq'), fun _ => ⟨by rw [h], by rw [h]; rfl⟩⟩
 
-/-- Everything before `idiv`: Va and Vb through the stack into RAX and RCX, both untagged,
-RDX the sign of RAX; RSP back where it was, two words written below it. -/
-theorem seg_divPre {a b : Nat} (hb : okReg b) (hab : b = 16 → a = 16) :
-    Seg (loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ eShImm 7 1 1 ++ ePop 0 ++
-      eShImm 7 0 1 ++ [0x48, 0x99])
-    (fun m m1 => StackOk m →
-      m1.reg = upd (upd (upd m.reg 0 (sarW (vget m a) 1)) 1 (sarW (vget m b) 1)) 2
-        (cqoHi (sarW (vget m a) 1)) ∧
-      m1.mem = write64 (write64 m.mem (m.reg 4 - 8) (vget m a)) (m.reg 4 - 16) (vget m b)) := by
-  show Seg (loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ eShImm Sh.sar.ext 1 1 ++
-    ePop 0 ++ eShImm Sh.sar.ext 0 1 ++ [0x48, 0x99]) _
+/-- A slot read is the same after StackW (the slots are clear of the pushes). -/
+theorem StackW.slot {m m' : X} (hw : StackW m m') (hst : StackOk m) {v : Nat} (hv : spilled v = true) :
+    read64 m'.mem (vslot m v) = read64 m.mem (vslot m v) := by
+  rcases hw with h | ⟨w, h⟩ | ⟨w1, w2, h⟩ <;> rw [h]
+  · exact read64_write64_dj _ _ (hst v hv).1
+  · rw [read64_write64_dj _ _ (hst v hv).2, read64_write64_dj _ _ (hst v hv).1]
+
+/-- Va into RAX and Vb into RCX, through the stack; Vb first when it is VR and Va is not. -/
+theorem seg_divLoad {a b : Nat} (ha : okReg a) (hb : okReg b) :
+    Seg (if phys b = some 0 ∧ phys a ≠ some 0 then ePush 0 ++ loadV a 0 ++ ePop 1
+      else loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ ePop 0)
+    (fun m m1 => StackOk m → m1.reg = upd (upd m.reg 0 (vget m a)) 1 (vget m b) ∧ StackW m m1) := by
   have s0 : R16 0 := by decide
   have s1 : R16 1 := by decide
-  refine ((((((((seg_loadV s0).seq (seg_push s0)).seq (seg_loadV s0)).seq (seg_push s0)).seq
-    (seg_pop s1 (by decide))).seq (seg_shImm .sar s1 (by decide))).seq (seg_pop s0 (by decide))).seq
-    (seg_shImm .sar s0 (by decide))).seq seg_cqo |>.mono ?_
-  rintro m m1 ⟨mH, ⟨mG, ⟨mF, ⟨mE, ⟨mD, ⟨mC, ⟨mB, ⟨mA, hA, hB⟩, hC⟩, hD⟩, hE⟩, hF⟩, hG⟩, hH⟩, h1⟩ hst
-  obtain ⟨rA, memA, -⟩ := hA
-  have rB : mB.reg = upd mA.reg 4 (mA.reg 4 - 8) := by rw [hB]
-  have memB : mB.mem = write64 mA.mem (mA.reg 4 - 8) (mA.reg 0) := by rw [hB]
-  obtain ⟨rC, memC, -⟩ := hC
-  have rD : mD.reg = upd mC.reg 4 (mC.reg 4 - 8) := by rw [hD]
-  have memD : mD.mem = write64 mC.mem (mC.reg 4 - 8) (mC.reg 0) := by rw [hD]
-  have rE : mE.reg = upd (upd mD.reg 4 (mD.reg 4 + 8)) 1 (read64 mD.mem (mD.reg 4)) := by rw [hE]
-  have memE : mE.mem = mD.mem := by rw [hE]
-  obtain ⟨rF, memF⟩ := hF
-  have rG : mG.reg = upd (upd mF.reg 4 (mF.reg 4 + 8)) 0 (read64 mF.mem (mF.reg 4)) := by rw [hG]
-  have memG : mG.mem = mF.mem := by rw [hG]
-  obtain ⟨rH, memH⟩ := hH
-  obtain ⟨r1, mem1⟩ := h1
-  -- the values, state by state
-  have a4 : mA.reg 4 = m.reg 4 := by rw [rA, upd_ne (by decide)]
-  have a0 : mA.reg 0 = vget m a := by rw [rA, upd_eq]
-  have b4 : mB.reg 4 = m.reg 4 - 8 := by rw [rB, upd_eq, a4]
-  have mB' : mB.mem = write64 m.mem (m.reg 4 - 8) (vget m a) := by rw [memB, memA, a4, a0]
-  have vbB : vget mB b = vget m b := by
-    cases hpb : phys b with
-    | some p =>
-      rw [vget_phys hpb, vget_phys hpb, rB, upd_ne (phys_ne hpb).1, rA]
-      by_cases hp0 : p = 0
-      · subst hp0
-        have hb16 := phys_zero hpb
-        rw [upd_eq, hab hb16]; exact vget_phys (hb16 ▸ hpb)
-      · rw [upd_ne hp0]
-    | none =>
-      rw [vget_spill hpb, vget_spill hpb]
-      unfold vslot
-      rw [mB', rB, upd_ne (by decide), rA, upd_ne (by decide)]
-      exact read64_write64_dj _ _ (hst b (phys_none hb hpb)).1
-  have c0 : mC.reg 0 = vget m b := by rw [rC, upd_eq, vbB]
-  have c4 : mC.reg 4 = m.reg 4 - 8 := by rw [rC, upd_ne (by decide), b4]
-  have d4 : mD.reg 4 = m.reg 4 - 16 := by rw [rD, upd_eq, c4, sub8_8]
-  have mD' : mD.mem = write64 (write64 m.mem (m.reg 4 - 8) (vget m a)) (m.reg 4 - 16) (vget m b) := by
-    rw [memD, memC, mB', c4, c0, sub8_8]
-  have e1 : mE.reg 1 = vget m b := by rw [rE, upd_eq, mD', d4, read64_write64]
-  have e4 : mE.reg 4 = m.reg 4 - 8 := by rw [rE, upd_ne (by decide), upd_eq, d4, sub16_8]
-  have f1 : mF.reg 1 = sarW (vget m b) 1 := by rw [rF, upd_eq, e1, sar1]
-  have f4 : mF.reg 4 = m.reg 4 - 8 := by rw [rF, upd_ne (by decide), e4]
-  have mF' : mF.mem = write64 (write64 m.mem (m.reg 4 - 8) (vget m a)) (m.reg 4 - 16) (vget m b) := by
-    rw [memF, memE, mD']
-  have g0 : mG.reg 0 = vget m a := by
-    rw [rG, upd_eq, mF', f4, read64_write64_dj _ _ (dj16_8 _), read64_write64]
-  have g1 : mG.reg 1 = sarW (vget m b) 1 := by rw [rG, upd_ne (by decide), upd_ne (by decide), f1]
-  have g4 : mG.reg 4 = m.reg 4 := by rw [rG, upd_ne (by decide), upd_eq, f4, UInt64.sub_add_cancel]
-  have h0 : mH.reg 0 = sarW (vget m a) 1 := by rw [rH, upd_eq, g0, sar1]
-  refine ⟨?_, by rw [mem1, memH, memG, mF']⟩
+  split
+  · rename_i hc
+    refine (((seg_push s0).seq (seg_loadV (by decide : (0:Nat) < 16))).seq (seg_pop s1 (by decide))).mono ?_
+    rintro m m1 ⟨mB, ⟨mA, hA, hB⟩, hC⟩ hst
+    have rA : mA.reg = upd m.reg 4 (m.reg 4 - 8) := by rw [hA]
+    have memA : mA.mem = write64 m.mem (m.reg 4 - 8) (m.reg 0) := by rw [hA]
+    obtain ⟨rB, memB, -⟩ := hB
+    have r1 : m1.reg = upd (upd mB.reg 4 (mB.reg 4 + 8)) 1 (read64 mB.mem (mB.reg 4)) := by rw [hC]
+    have mem1 : m1.mem = mB.mem := by rw [hC]
+    have vaA : vget mA a = vget m a := by
+      cases hpa : phys a with
+      | some q => rw [vget_phys hpa, vget_phys hpa, rA, upd_ne (phys_ne hpa).1]
+      | none =>
+        rw [vget_spill hpa, vget_spill hpa]
+        unfold vslot
+        rw [memA, rA, upd_ne (by decide)]
+        exact read64_write64_dj _ _ (hst a (phys_none ha hpa)).1
+    have b4 : mB.reg 4 = m.reg 4 - 8 := by rw [rB, upd_ne (by decide), rA, upd_eq]
+    have memB' : mB.mem = write64 m.mem (m.reg 4 - 8) (m.reg 0) := by rw [memB, memA]
+    refine ⟨?_, .inr (.inl ⟨m.reg 0, by rw [mem1, memB']⟩)⟩
+    funext q
+    rw [r1]
+    by_cases q1 : q = 1
+    · subst q1; rw [upd_eq, upd_eq, b4, memB', read64_write64, vget_phys hc.1]
+    rw [upd_ne q1, upd_ne q1]
+    by_cases q4 : q = 4
+    · subst q4; rw [upd_eq, b4, UInt64.sub_add_cancel, upd_ne (by decide)]
+    rw [upd_ne q4, rB]
+    by_cases q0 : q = 0
+    · subst q0; rw [upd_eq, upd_eq, vaA]
+    rw [upd_ne q0, upd_ne q0, rA, upd_ne q4]
+  · rename_i hc
+    refine ((((((seg_loadV (by decide : (0:Nat) < 16)).seq (seg_push s0)).seq
+      (seg_loadV (by decide : (0:Nat) < 16))).seq (seg_push s0)).seq (seg_pop s1 (by decide))).seq
+      (seg_pop s0 (by decide))).mono ?_
+    rintro m m1 ⟨mE, ⟨mD, ⟨mC, ⟨mB, ⟨mA, hA, hB⟩, hC⟩, hD⟩, hE⟩, hG⟩ hst
+    obtain ⟨rA, memA, -⟩ := hA
+    have rB : mB.reg = upd mA.reg 4 (mA.reg 4 - 8) := by rw [hB]
+    have memB : mB.mem = write64 mA.mem (mA.reg 4 - 8) (mA.reg 0) := by rw [hB]
+    obtain ⟨rC, memC, -⟩ := hC
+    have rD : mD.reg = upd mC.reg 4 (mC.reg 4 - 8) := by rw [hD]
+    have memD : mD.mem = write64 mC.mem (mC.reg 4 - 8) (mC.reg 0) := by rw [hD]
+    have rE : mE.reg = upd (upd mD.reg 4 (mD.reg 4 + 8)) 1 (read64 mD.mem (mD.reg 4)) := by rw [hE]
+    have memE : mE.mem = mD.mem := by rw [hE]
+    have r1 : m1.reg = upd (upd mE.reg 4 (mE.reg 4 + 8)) 0 (read64 mE.mem (mE.reg 4)) := by rw [hG]
+    have mem1 : m1.mem = mE.mem := by rw [hG]
+    have a4 : mA.reg 4 = m.reg 4 := by rw [rA, upd_ne (by decide)]
+    have a0 : mA.reg 0 = vget m a := by rw [rA, upd_eq]
+    have b4 : mB.reg 4 = m.reg 4 - 8 := by rw [rB, upd_eq, a4]
+    have mB' : mB.mem = write64 m.mem (m.reg 4 - 8) (vget m a) := by rw [memB, memA, a4, a0]
+    have vbB : vget mB b = vget m b := by
+      cases hpb : phys b with
+      | some p =>
+        rw [vget_phys hpb, vget_phys hpb, rB, upd_ne (phys_ne hpb).1, rA]
+        by_cases hp0 : p = 0
+        · subst hp0
+          have hpa : phys a = some 0 := Classical.byContradiction fun h => hc ⟨hpb, h⟩
+          rw [upd_eq]; exact vget_phys hpa
+        · rw [upd_ne hp0]
+      | none =>
+        rw [vget_spill hpb, vget_spill hpb]
+        unfold vslot
+        rw [mB', rB, upd_ne (by decide), rA, upd_ne (by decide)]
+        exact read64_write64_dj _ _ (hst b (phys_none hb hpb)).1
+    have c0 : mC.reg 0 = vget m b := by rw [rC, upd_eq, vbB]
+    have c4 : mC.reg 4 = m.reg 4 - 8 := by rw [rC, upd_ne (by decide), b4]
+    have d4 : mD.reg 4 = m.reg 4 - 16 := by rw [rD, upd_eq, c4, sub8_8]
+    have mD' : mD.mem = write64 (write64 m.mem (m.reg 4 - 8) (vget m a)) (m.reg 4 - 16) (vget m b) := by
+      rw [memD, memC, mB', c4, c0, sub8_8]
+    have e1 : mE.reg 1 = vget m b := by rw [rE, upd_eq, mD', d4, read64_write64]
+    have e4 : mE.reg 4 = m.reg 4 - 8 := by rw [rE, upd_ne (by decide), upd_eq, d4, sub16_8]
+    have mE' : mE.mem = write64 (write64 m.mem (m.reg 4 - 8) (vget m a)) (m.reg 4 - 16) (vget m b) := by
+      rw [memE, mD']
+    refine ⟨?_, .inr (.inr ⟨_, _, by rw [mem1, mE']⟩)⟩
+    funext q
+    rw [r1]
+    by_cases q0 : q = 0
+    · subst q0; rw [upd_eq, upd_ne (by decide), upd_eq, mE', e4,
+        read64_write64_dj _ _ (dj16_8 _), read64_write64]
+    rw [upd_ne q0]
+    by_cases q4 : q = 4
+    · subst q4; rw [upd_eq, e4, UInt64.sub_add_cancel, upd_ne (by decide), upd_ne (by decide)]
+    rw [upd_ne q4]
+    by_cases q1 : q = 1
+    · subst q1; rw [e1, upd_eq]
+    rw [upd_ne q1, upd_ne q0, rE, upd_ne q1, upd_ne q4, rD, upd_ne q4, rC, upd_ne q0, rB, upd_ne q4,
+      rA, upd_ne q0]
+
+/-- Everything before `idiv`: Va and Vb into RAX and RCX, both untagged, RDX the sign of RAX;
+RSP back where it was, one or two words written below it. -/
+theorem seg_divPre {a b : Nat} (ha : okReg a) (hb : okReg b) :
+    Seg ((if phys b = some 0 ∧ phys a ≠ some 0 then ePush 0 ++ loadV a 0 ++ ePop 1
+      else loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ ePop 0) ++
+      eShImm Sh.sar.ext 1 1 ++ eShImm Sh.sar.ext 0 1 ++ [0x48, 0x99])
+    (fun m m1 => StackOk m →
+      m1.reg = upd (upd (upd m.reg 0 (sarW (vget m a) 1)) 1 (sarW (vget m b) 1)) 2
+        (cqoHi (sarW (vget m a) 1)) ∧ StackW m m1) := by
+  refine ((((seg_divLoad ha hb).seq (seg_shImm .sar (by decide : R16 1) (by decide))).seq
+    (seg_shImm .sar (by decide : R16 0) (by decide))).seq seg_cqo).mono ?_
+  rintro m m1 ⟨mC, ⟨mB, ⟨mA, hA, rB, memB⟩, rC, memC⟩, r1, mem1⟩ hst
+  obtain ⟨rA, wA⟩ := hA hst
+  have b1 : mB.reg 1 = sarW (vget m b) 1 := by rw [rB, upd_eq, rA, upd_eq, sar1]
+  have c0 : mC.reg 0 = sarW (vget m a) 1 := by
+    rw [rC, upd_eq, rB, upd_ne (by decide), rA, upd_ne (by decide), upd_eq, sar1]
+  refine ⟨?_, by
+    rcases wA with h | ⟨w, h⟩ | ⟨w1, w2, h⟩
+    · exact .inl (by rw [mem1, memC, memB, h])
+    · exact .inr (.inl ⟨w, by rw [mem1, memC, memB, h]⟩)
+    · exact .inr (.inr ⟨w1, w2, by rw [mem1, memC, memB, h]⟩)⟩
   funext q
   rw [r1]
   by_cases q2 : q = 2
-  · subst q2; rw [upd_eq, upd_eq, h0]
-  rw [upd_ne q2, upd_ne q2]
-  by_cases q1 : q = 1
-  · subst q1; rw [upd_eq, rH, upd_ne (by decide), g1]
-  rw [upd_ne q1, rH]
+  · subst q2; rw [upd_eq, upd_eq, c0]
+  rw [upd_ne q2, upd_ne q2, rC]
   by_cases q0 : q = 0
-  · subst q0; rw [upd_eq, upd_eq, g0, sar1]
-  rw [upd_ne q0, upd_ne q0, rG, upd_ne q0]
-  by_cases q4 : q = 4
-  · subst q4; rw [upd_eq, f4, UInt64.sub_add_cancel]
-  rw [upd_ne q4, rF, upd_ne q1, rE, upd_ne q1, upd_ne q4, rD, upd_ne q4, rC, upd_ne q0, rB,
-    upd_ne q4, rA, upd_ne q0]
+  · subst q0; rw [upd_eq, upd_ne (by decide), upd_eq, sar1, rB, upd_ne (by decide), rA,
+      upd_ne (by decide), upd_eq]
+  rw [upd_ne q0, rB]
+  by_cases q1 : q = 1
+  · subst q1; rw [upd_eq, upd_eq, rA, upd_eq, sar1]
+  rw [upd_ne q1, upd_ne q1, upd_ne q0, rA, upd_ne q1, upd_ne q0]
 
 /-- The clobber set of `div`/`mod`: V5 (RCX), V6 (RDX), VR (RAX), unless one is the destination. -/
 def kdiv (d : Nat) : Nat → Bool := fun v => (v == 5 || v == 6 || v == 16) && v != d
 
 theorem divmod_implP (rem : Bool) {o : Op} {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
-    (hab : b = 16 → a = 16) (he : emit o = divT rem d a b)
+    (he : emit o = divT rem d a b)
     (hs : ∀ s, step s o = if untag (s.reg b) = 0 then .undef else
       .next (s.set d ((if rem then modW else divW) (s.reg a) (s.reg b))).clobber) :
     ImplP (kdiv d) o := by
@@ -346,9 +466,11 @@ theorem divmod_implP (rem : Bool) {o : Op} {d a b : Nat} (hd : okReg d) (ha : ok
   generalize hr : (if rem then 2 else 0) = r
   have hr16 : R16 r := by subst hr; split <;> decide
   have hr02 : r = 0 ∨ r = 2 := by subst hr; split <;> simp
-  show SegP _ (loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ eShImm 7 1 1 ++ ePop 0 ++
-      eShImm 7 0 1 ++ [0x48, 0x99] ++ [0x48, 0xF7, 0xF9] ++ eShImm Sh.shl.ext r 1 ++ storeV d r) _
-  refine ((((seg_divPre hb hab).toP _).seq ?_ segP_idiv).seq (Q := fun _ => True) (fun _ _ _ _ => trivial)
+  show SegP _ ((if phys b = some 0 ∧ phys a ≠ some 0 then ePush 0 ++ loadV a 0 ++ ePop 1
+      else loadV a 0 ++ ePush 0 ++ loadV b 0 ++ ePush 0 ++ ePop 1 ++ ePop 0) ++
+      eShImm Sh.sar.ext 1 1 ++ eShImm Sh.sar.ext 0 1 ++ [0x48, 0x99] ++ [0x48, 0xF7, 0xF9] ++
+      eShImm Sh.shl.ext r 1 ++ storeV d r) _
+  refine ((((seg_divPre ha hb).toP _).seq ?_ segP_idiv).seq (Q := fun _ => True) (fun _ _ _ _ => trivial)
     ((seg_shImm .shl hr16 (by decide)).toP _)).seq (Q := fun _ => True) (fun _ _ _ _ => trivial)
     ((seg_storeV hr16).toP _) |>.mono ?_
   · rintro m m1 ⟨s, s', hst, hrep, hso⟩ h1
@@ -364,7 +486,7 @@ theorem divmod_implP (rem : Bool) {o : Op} {d a b : Nat} (hd : okReg d) (ha : ok
     rw [e0, e1, e2, hrep.1 a ha rfl, hrep.1 b hb rfl]
     exact idivOk_untag hnz
   rintro m m4 - ⟨m3, ⟨m2, ⟨m1, h1, r2, mem2⟩, r3, mem3⟩, h4⟩ s s' hst hrep hso
-  obtain ⟨r1, mem1⟩ := h1 hso
+  obtain ⟨r1, w1⟩ := h1 hso
   rw [hs] at hst
   split at hst
   · cases hst
@@ -390,12 +512,15 @@ theorem divmod_implP (rem : Bool) {o : Op} {d a b : Nat} (hd : okReg d) (ha : ok
     intro p p0 p1 p2
     have pr : p ≠ r := by rcases hr02 with rfl | rfl <;> assumption
     rw [r3, upd_ne pr, r2, upd_ne p2, upd_ne p0, r1, upd_ne p2, upd_ne p1, upd_ne p0]
-  have m3mem : m3.mem = write64 (write64 m.mem (m.reg 4 - 8) (vget m a)) (m.reg 4 - 16) (vget m b) := by
-    rw [mem3, mem2, mem1]
   have h4' : m3.reg 4 = m.reg 4 := oth 4 (by decide) (by decide) (by decide)
   have h5' : m3.reg 5 = m.reg 5 := oth 5 (by decide) (by decide) (by decide)
   have h13' : m3.reg 13 = m.reg 13 := oth 13 (by decide) (by decide) (by decide)
-  have fr3 : Frame m m3 := Frame.stackw h4' h5' h13' (.inr (.inr ⟨_, _, m3mem⟩))
+  have w3 : StackW m m3 := by
+    rcases w1 with h | ⟨w, h⟩ | ⟨w1, w2, h⟩
+    · exact .inl (by rw [mem3, mem2, h])
+    · exact .inr (.inl ⟨w, by rw [mem3, mem2, h]⟩)
+    · exact .inr (.inr ⟨w1, w2, by rw [mem3, mem2, h]⟩)
+  have fr3 : Frame m m3 := Frame.stackw h4' h5' h13' w3
   -- a vreg outside the clobber set, other than d, read through m3's registers or memory
   have keep : ∀ v, okReg v → kdiv d v = false → v ≠ d → (∀ p, phys v = some p → p ≠ 0 ∧ p ≠ 1 ∧ p ≠ 2) := by
     intro v _ hk hvd p hp
@@ -408,7 +533,7 @@ theorem divmod_implP (rem : Bool) {o : Op} {d a b : Nat} (hd : okReg d) (ha : ok
   have slot3 : ∀ v, spilled v = true → read64 m3.mem (vslot m3 v) = read64 m.mem (vslot m v) := by
     intro v hv
     have : vslot m3 v = vslot m v := by unfold vslot; rw [h5']
-    rw [this, m3mem, read64_write64_dj _ _ (hso v hv).2, read64_write64_dj _ _ (hso v hv).1]
+    rw [this, w3.slot hso hv]
   have flags : FlagsOk (s.set d ((if rem then modW else divW) (s.reg a) (s.reg b))).clobber m4 := by
     unfold FlagsOk
     exact ⟨fun c hc => by simp [S.clobber] at hc, fun v hv' => by simp [S.clobber] at hv'⟩
@@ -449,12 +574,12 @@ theorem divmod_implP (rem : Bool) {o : Op} {d a b : Nat} (hd : okReg d) (ha : ok
         have : vslot m4 v = vslot m3 v := by unfold vslot; rw [r4]
         rw [vget_spill hpv, vget_spill hpv, this, mem4, read64_write64_dj _ _ (slot_dj hds hvs (Ne.symm hvd)), slot3 v hvs]
 
-theorem div_implP {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) (hab : b = 16 → a = 16) :
+theorem div_implP {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) :
     ImplP (kdiv d) (.div d a b) :=
-  divmod_implP false hd ha hb hab rfl fun _ => rfl
+  divmod_implP false hd ha hb rfl fun _ => rfl
 
-theorem mod_implP {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) (hab : b = 16 → a = 16) :
+theorem mod_implP {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) :
     ImplP (kdiv d) (.mod d a b) :=
-  divmod_implP true hd ha hb hab rfl fun _ => rfl
+  divmod_implP true hd ha hb rfl fun _ => rfl
 
 end Mvmproof

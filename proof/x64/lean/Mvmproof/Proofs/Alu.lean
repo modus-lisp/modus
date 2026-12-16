@@ -4,9 +4,9 @@ import Mvmproof.Proofs.Move
 # The three-operand ALU family: `add sub adds subs band bor bxor`
 
 `aluRRR opc d a b` is `s1` (Va into `dd`, Vd's register or RAX), `s2` (`op dd, Vb`, through a
-pushed temporary when Vb is spilled) and the spill store.  The template is correct except when
-Vb lives in `dd` and Va is a different vreg: `s1` then overwrites Vb before `s2` reads it (the
-aliasing bug, `docs/divergence.md`).  The theorems assume that case away.
+pushed temporary when Vb is spilled) and the spill store.  When Vb lives in `dd` and Va does
+not, `s1` would overwrite Vb before `s2` reads it (bug 1 in `docs/divergence.md`), so that case
+saves Vb in R13 first (`seg_alias`).
 -/
 
 namespace Mvmproof
@@ -158,42 +158,118 @@ theorem seg_s2 {op : Alu} (hop : op ≠ .cmp) {dd b : Nat} (hdd : dd < 16) (hd4 
     exact seg_s2s hop hdd hd4 (by split <;> decide) (by split <;> decide) (by split <;> decide)
       (by split <;> omega) hq (phys_none hb hq)
 
+/-- What the template body (before the spill store) does: `dd := op Va Vb`. -/
+def BodyOut (op : Alu) (dd a b : Nat) (m m2 : X) : Prop :=
+  StackOk m → m2.reg = upd m.reg dd (op.val (vget m a) (vget m b)) ∧
+    (m2.zf, m2.sf, m2.cf, m2.of) = op.flags (vget m a) (vget m b) ∧ StackW m m2
+
+/-- Vb lives in `dd` and Va does not: Vb is saved in R13, Va moved into `dd`, `dd op= r13`. -/
+theorem seg_alias {op : Alu} (hop : op ≠ .cmp) {dd a b : Nat} (hdd : dd < 16)
+    (hdn : dd ≠ 4 ∧ dd ≠ 5 ∧ dd ≠ 13) (ha : okReg a) (hb : phys b = some dd)
+    (hna : phys a ≠ some dd) :
+    Seg (ePush 13 ++ eMovRR 13 dd ++ (match phys a with
+      | some q => if q = dd then [] else eMovRR dd q
+      | none => loadV a dd) ++ eAlu op.opc dd 13 ++ ePop 13) (BodyOut op dd a b) := by
+  have h13 : R16 13 := by decide
+  refine (((((seg_push h13).seq (seg_movRR h13 hdd)).seq (seg_s1 hdd)).seq
+    (seg_alu hop hdd h13)).seq (seg_pop h13 (by decide))).mono ?_
+  rintro m m2 ⟨mD, ⟨mC, ⟨mB, ⟨mA, hA, hB⟩, hC⟩, hD⟩, hE⟩ hst
+  have rA : mA.reg = upd m.reg 4 (m.reg 4 - 8) := by rw [hA]
+  have memA : mA.mem = write64 m.mem (m.reg 4 - 8) (m.reg 13) := by rw [hA]
+  have rB : mB.reg = upd mA.reg 13 (mA.reg dd) := by rw [hB]
+  have memB : mB.mem = mA.mem := by rw [hB]
+  obtain ⟨rC, memC, -⟩ := hC
+  have rD : mD.reg = upd mC.reg dd (op.val (mC.reg dd) (mC.reg 13)) := by rw [hD]; rfl
+  have memD : mD.mem = mC.mem := by rw [hD]; rfl
+  have fD : (mD.zf, mD.sf, mD.cf, mD.of) = op.flags (mC.reg dd) (mC.reg 13) := by rw [hD]; rfl
+  have r2 : m2.reg = upd (upd mD.reg 4 (mD.reg 4 + 8)) 13 (read64 mD.mem (mD.reg 4)) := by rw [hE]
+  have mem2 : m2.mem = mD.mem := by rw [hE]
+  have f2 : (m2.zf, m2.sf, m2.cf, m2.of) = (mD.zf, mD.sf, mD.cf, mD.of) := by rw [hE]
+  have vb : vget m b = m.reg dd := vget_phys hb
+  have vaB : vget mB a = vget m a := by
+    cases hpa : phys a with
+    | some q =>
+      have q4 := (phys_ne hpa).1
+      have q13 := (phys_ne hpa).2.2
+      rw [vget_phys hpa, vget_phys hpa, rB, upd_ne q13, rA, upd_ne q4]
+    | none =>
+      rw [vget_spill hpa, vget_spill hpa]
+      unfold vslot
+      rw [memB, memA, rB, upd_ne (by decide), rA, upd_ne (by decide)]
+      exact read64_write64_dj _ _ (hst a (phys_none ha hpa)).1
+  have cdd : mC.reg dd = vget m a := by rw [rC, upd_eq, vaB]
+  have c13 : mC.reg 13 = vget m b := by
+    rw [rC, upd_ne (Ne.symm hdn.2.2), rB, upd_eq, rA, upd_ne hdn.1, vb]
+  have d4 : mD.reg 4 = m.reg 4 - 8 := by
+    rw [rD, upd_ne (Ne.symm hdn.1), rC, upd_ne (Ne.symm hdn.1), rB, upd_ne (by decide), rA, upd_eq]
+  have memD' : mD.mem = write64 m.mem (m.reg 4 - 8) (m.reg 13) := by rw [memD, memC, memB, memA]
+  refine ⟨?_, by rw [f2, fD, cdd, c13], .inr (.inl ⟨m.reg 13, by rw [mem2, memD']⟩)⟩
+  funext q
+  rw [r2]
+  by_cases q13 : q = 13
+  · subst q13; rw [upd_eq, upd_ne (Ne.symm hdn.2.2), d4, memD', read64_write64]
+  rw [upd_ne q13]
+  by_cases q4 : q = 4
+  · subst q4; rw [upd_eq, d4, UInt64.sub_add_cancel, upd_ne (Ne.symm hdn.1)]
+  rw [upd_ne q4, rD]
+  by_cases qd : q = dd
+  · subst qd; rw [upd_eq, upd_eq, cdd, c13]
+  rw [upd_ne qd, upd_ne qd, rC, upd_ne qd, rB, upd_ne q13, rA, upd_ne q4]
+
 /-! ## The whole template -/
 
-/-- `aluRRR` computes `op Va Vb` into Vd, clobbering VR at most when Vd is spilled, unless Vb
-lives in Vd's working register and Va is another vreg. -/
+/-- `aluRRR` computes `op Va Vb` into Vd, clobbering VR at most when Vd is spilled. -/
 theorem aluRRR_ok {op : Alu} (hop : op ≠ .cmp) {d a b : Nat} (hd : okReg d) (ha : okReg a)
-    (hb : okReg b) (hal : phys b = some (dest d) → a = b) :
+    (hb : okReg b) :
     Seg (aluRRR op.opc d a b) (fun m m' => ∀ s, Rep s m → StackOk m →
       VRep (clob d) (s.set d (op.val (s.reg a) (s.reg b))) m' ∧
       (m'.zf, m'.sf, m'.cf, m'.of) = op.flags (s.reg a) (s.reg b) ∧ Frame m m') := by
   have hdl := dest_lt d
   have hdn := dest_ne d
-  -- s1 then s2, common to both cases
-  have h12 : ∀ (m m2 : X) (s : S), Rep s m → StackOk m →
-      (∃ m1, Upd (dest d) (vget m a) m m1 ∧ AluOut op (dest d) b m1 m2) →
+  -- the body, either way
+  have hbody : Seg (if phys b = some (dest d) ∧ phys a ≠ some (dest d) then
+      ePush 13 ++ eMovRR 13 (dest d) ++ (match phys a with
+        | some q => if q = dest d then [] else eMovRR (dest d) q
+        | none => loadV a (dest d)) ++ eAlu op.opc (dest d) 13 ++ ePop 13
+    else (match phys a with
+        | some q => if q = dest d then [] else eMovRR (dest d) q
+        | none => loadV a (dest d)) ++ (match phys b with
+        | some q => eAlu op.opc (dest d) q
+        | none =>
+          let tmp := if dest d = 0 then 13 else 0
+          ePush tmp ++ loadV b tmp ++ eAlu op.opc (dest d) tmp ++ ePop tmp))
+      (BodyOut op (dest d) a b) := by
+    split
+    · rename_i hc; exact seg_alias hop hdl hdn ha hc.1 hc.2
+    · rename_i hc
+      refine ((seg_s1 hdl).seq (seg_s2 hop hdl hdn.1 hb)).mono ?_
+      rintro m m2 ⟨m1, ⟨r1, mem1, -, -, -, -⟩, h2⟩ hst
+      have hst1 : StackOk m1 := hst.of_regs (by rw [r1, upd_ne (Ne.symm hdn.1)])
+        (by rw [r1, upd_ne (Ne.symm hdn.2.1)])
+      obtain ⟨r2, f2, w2⟩ := h2 hst1
+      have vb1 : vget m1 b = vget m b := by
+        rw [vget_of_reg hdn.2.1 r1 mem1 b]
+        split
+        · rename_i h
+          have hpa : phys a = some (dest d) := Classical.byContradiction fun h' => hc ⟨h, h'⟩
+          rw [phys_inj h hpa]
+        · rfl
+      have d1 : m1.reg (dest d) = vget m a := by rw [r1, upd_eq]
+      exact ⟨by rw [r2, d1, vb1, r1, upd_upd], by rw [f2, d1, vb1],
+        w2.of mem1 (by rw [r1, upd_ne (Ne.symm hdn.1)])⟩
+  -- in terms of the MVM state
+  have h12 : ∀ (m m2 : X) (s : S), Rep s m → StackOk m → BodyOut op (dest d) a b m m2 →
       m2.reg = upd m.reg (dest d) (op.val (s.reg a) (s.reg b)) ∧
       (m2.zf, m2.sf, m2.cf, m2.of) = op.flags (s.reg a) (s.reg b) ∧ StackW m m2 := by
-    rintro m m2 s ⟨hv, -⟩ hst ⟨m1, ⟨r1, mem1, -, -, -, -⟩, h2⟩
-    have hst1 : StackOk m1 := hst.of_regs (by rw [r1, upd_ne (Ne.symm hdn.1)])
-      (by rw [r1, upd_ne (Ne.symm hdn.2.1)])
-    obtain ⟨r2, f2, w2⟩ := h2 hst1
-    have va : vget m a = s.reg a := hv a ha rfl
-    have vb1 : vget m1 b = s.reg b := by
-      rw [vget_of_reg hdn.2.1 r1 mem1 b]
-      split
-      · rename_i h; rw [← hal h, va]
-      · exact hv b hb rfl
-    have d1 : m1.reg (dest d) = s.reg a := by rw [r1, upd_eq, va]
-    refine ⟨by rw [r2, d1, vb1, r1, upd_upd], by rw [f2, d1, vb1],
-      w2.of mem1 (by rw [r1, upd_ne (Ne.symm hdn.1)])⟩
+    intro m m2 s hr hst h
+    rw [← hr.1 a ha rfl, ← hr.1 b hb rfl]; exact h hst
   unfold aluRRR
   cases hpd : phys d with
   | some pd =>
     have hdd : dest d = pd := by simp [dest, hpd]
     have hss : storeScratch d = [] := by simp [storeScratch, phys_some_not_spilled hpd]
     rw [hss, List.append_nil]
-    refine ((seg_s1 hdl).seq (seg_s2 hop hdl hdn.1 hb)).mono ?_
+    refine hbody.mono ?_
     rintro m m2 h s hr hst
     obtain ⟨r2, f2, w2⟩ := h12 m m2 s hr hst h
     rw [hdd] at r2
@@ -208,8 +284,7 @@ theorem aluRRR_ok {op : Alu} (hop : op ≠ .cmp) {d a b : Nat} (hd : okReg d) (h
     have hdd : dest d = 0 := by simp [dest, hpd]
     have hss : storeScratch d = eStore (spillDisp d) 0 := by simp [storeScratch, storeV, hsd, hpd]
     rw [hss]
-    refine (((seg_s1 hdl).seq (seg_s2 hop hdl hdn.1 hb)).seq
-      (seg_store (by decide : R16 0) _)).mono ?_
+    refine (hbody.seq (seg_store (by decide : R16 0) _)).mono ?_
     rintro m m3 ⟨m2, h, h3⟩ s hr hst
     obtain ⟨r2, f2, w2⟩ := h12 m m2 s hr hst h
     rw [hdd] at r2
@@ -244,43 +319,38 @@ theorem li_impl {d : Nat} (hd : okReg d) (imm : UInt64) : Impl (clob d) (.li d i
 
 /-- The flag-clobbering ALU ops. -/
 theorem alu_clob_impl {o : Op} {aop : Alu} (hop : aop ≠ .cmp) {d a b : Nat} (hd : okReg d)
-    (ha : okReg a) (hb : okReg b) (hal : phys b = some (dest d) → a = b)
+    (ha : okReg a) (hb : okReg b)
     (he : emit o = aluRRR aop.opc d a b)
     (hs : ∀ s, step s o = .next (s.set d (aop.val (s.reg a) (s.reg b))).clobber) :
     Impl (clob d) o := by
   unfold Impl; rw [he]
-  refine (aluRRR_ok hop hd ha hb hal).mono fun m m' h s s' hst hr hso => ?_
+  refine (aluRRR_ok hop hd ha hb).mono fun m m' h s s' hst hr hso => ?_
   rw [hs, Res.next.injEq] at hst; subst hst
   obtain ⟨hv, -, hf⟩ := h s hr hso
   refine ⟨hv, ?_, hf⟩
   unfold FlagsOk
   exact ⟨fun c hc => by simp [S.clobber] at hc, fun v hv' => by simp [S.clobber] at hv'⟩
 
-theorem add_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
-    (hal : phys b = some (dest d) → a = b) : Impl (clob d) (.add d a b) :=
-  alu_clob_impl (aop := .add) (by decide) hd ha hb hal rfl fun _ => rfl
-theorem sub_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
-    (hal : phys b = some (dest d) → a = b) : Impl (clob d) (.sub d a b) :=
-  alu_clob_impl (aop := .sub) (by decide) hd ha hb hal rfl fun _ => rfl
-theorem band_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
-    (hal : phys b = some (dest d) → a = b) : Impl (clob d) (.band d a b) :=
-  alu_clob_impl (aop := .and) (by decide) hd ha hb hal rfl fun _ => rfl
-theorem bor_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
-    (hal : phys b = some (dest d) → a = b) : Impl (clob d) (.bor d a b) :=
-  alu_clob_impl (aop := .or) (by decide) hd ha hb hal rfl fun _ => rfl
-theorem bxor_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
-    (hal : phys b = some (dest d) → a = b) : Impl (clob d) (.bxor d a b) :=
-  alu_clob_impl (aop := .xor) (by decide) hd ha hb hal rfl fun _ => rfl
+theorem add_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) : Impl (clob d) (.add d a b) :=
+  alu_clob_impl (aop := .add) (by decide) hd ha hb rfl fun _ => rfl
+theorem sub_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) : Impl (clob d) (.sub d a b) :=
+  alu_clob_impl (aop := .sub) (by decide) hd ha hb rfl fun _ => rfl
+theorem band_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) : Impl (clob d) (.band d a b) :=
+  alu_clob_impl (aop := .and) (by decide) hd ha hb rfl fun _ => rfl
+theorem bor_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) : Impl (clob d) (.bor d a b) :=
+  alu_clob_impl (aop := .or) (by decide) hd ha hb rfl fun _ => rfl
+theorem bxor_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) : Impl (clob d) (.bxor d a b) :=
+  alu_clob_impl (aop := .xor) (by decide) hd ha hb rfl fun _ => rfl
 
 /-- `adds` / `subs` also define V (OF). -/
 theorem alu_ov_impl {o : Op} {aop : Alu} (hop : aop ≠ .cmp) {d a b : Nat} (hd : okReg d)
-    (ha : okReg a) (hb : okReg b) (hal : phys b = some (dest d) → a = b)
+    (ha : okReg a) (hb : okReg b)
     (he : emit o = aluRRR aop.opc d a b)
     (hs : ∀ s, step s o = .next { s.set d (aop.val (s.reg a) (s.reg b)) with
       cc := none, v := some (aop.flags (s.reg a) (s.reg b)).2.2.2 }) :
     Impl (clob d) o := by
   unfold Impl; rw [he]
-  refine (aluRRR_ok hop hd ha hb hal).mono fun m m' h s s' hst hr hso => ?_
+  refine (aluRRR_ok hop hd ha hb).mono fun m m' h s s' hst hr hso => ?_
   rw [hs, Res.next.injEq] at hst; subst hst
   obtain ⟨hv, hfl, hf⟩ := h s hr hso
   refine ⟨hv, ?_, hf⟩
@@ -288,11 +358,9 @@ theorem alu_ov_impl {o : Op} {aop : Alu} (hop : aop ≠ .cmp) {d a b : Nat} (hd 
   refine ⟨fun c hc => by simp at hc, fun v hv' => ?_⟩
   simp only [Option.some.injEq] at hv'; subst hv'; rw [← hfl]
 
-theorem adds_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
-    (hal : phys b = some (dest d) → a = b) : Impl (clob d) (.adds d a b) :=
-  alu_ov_impl (aop := .add) (by decide) hd ha hb hal rfl fun _ => rfl
-theorem subs_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
-    (hal : phys b = some (dest d) → a = b) : Impl (clob d) (.subs d a b) :=
-  alu_ov_impl (aop := .sub) (by decide) hd ha hb hal rfl fun _ => rfl
+theorem adds_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) : Impl (clob d) (.adds d a b) :=
+  alu_ov_impl (aop := .add) (by decide) hd ha hb rfl fun _ => rfl
+theorem subs_impl {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) : Impl (clob d) (.subs d a b) :=
+  alu_ov_impl (aop := .sub) (by decide) hd ha hb rfl fun _ => rfl
 
 end Mvmproof

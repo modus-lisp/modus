@@ -5,7 +5,7 @@ disagree, and what was done.  Templates: modus c1aa98b7, `gen/templates.txt` (70
 register pattern of the slice), run on the Lean x64 model from 20 random states each
 (`tmpltest`, 2026-12-11).  "In the build" = seen by a logging hook in `translate-instruction`
 during `mvm/build-generic-cli.lisp` (the x64 CLI); `gen/census.txt` has the opcode counts.
-`:mul`/`:div`/`:mod` were added 2026-12-15: `gen/templates-muldiv.txt` (24,000, from modus main
+`:mul`/`:div`/`:mod` were added 2026-12-15: the 24,000 mul/div/mod templates (from modus main
 c12f3e12), same test.  The census was redone at c12f3e12 with `bin/census` (`gen/census.lisp`):
 mul 125, div 312, mod 310 sites, and the three `bor` sites of bug 1 are the only aliasing
 sites of bugs 1, 2, 3, 4, 6 and 7 in the build.
@@ -16,32 +16,36 @@ and a VR-only difference counts as a clobber only when VR is not the destination
 bug 1 from ~360 to 380 per op and bug 4 from 1338 to 1600; both are now exactly the templates
 the theorem's precondition excludes.
 
-Reported to modus in `X64-ALU-ALIAS-BUG.md` (not fixed).
+Reported to modus in `X64-ALU-ALIAS-BUG.md` and `X64-MULDIV-ALIAS-BUG.md`.
+**Fixed 2026-12-16 on modus branch `x64-template-aliasing`** (5371f209, from main 6f713d8d; a
+worktree, not pushed).  The Lean emitter follows the fix and the theorems no longer have preconditions
+1-4, 6 and 7 (below).  The template counts in this table are from before the fix.
 
 | # | what | templates | in the build | status |
 |---|------|-----------|--------------|--------|
-| 1 | `emit-alu-rrr`: Vd = Vb ≠ Va (or Vd spilled and Vb = VR) overwrites Vb before reading it; `(bor V5 VR V5)` = `mov rcx,rax; or rcx,rcx` | 380 per ALU op (add sub adds subs band bor bxor): exactly `phys b = some (dest d) ∧ a ≠ b` | **yes**: 3 × `bor`, in SSH-ENCRYPT-PACKET, SSH-MAKE-PACKET, %FMT-TABULATE (c1aa98b7 and main c12f3e12) | reported |
-| 2 | `:cmp`/`:test` VR against a spilled vreg: both go through RAX, so the spilled value is compared with itself | 14 | no | reported |
-| 3 | `:test-imm` through RAX with imm 0..255 is `test al, imm8`: SF is bit 7, not bit 63; blt/bge/ble/bgt differ for imm 128..255 | 8 | no | reported |
-| 4 | `:shl` by imm8 ≥ 64: `shl r, n` is masked to `n & 63`; the interpreter and the spec give 0 (`:shr` and `:sar` handle it) | 1600: exactly n ≥ 64 | no | reported |
+| 1 | `emit-alu-rrr`: Vd = Vb ≠ Va (or Vd spilled and Vb = VR) overwrites Vb before reading it; `(bor V5 VR V5)` = `mov rcx,rax; or rcx,rcx` | 380 per ALU op (add sub adds subs band bor bxor): exactly `phys b = some (dest d) ∧ a ≠ b` | **yes**: 3 × `bor`, in SSH-ENCRYPT-PACKET, SSH-MAKE-PACKET, %FMT-TABULATE (c1aa98b7 and main c12f3e12) | fixed on the branch |
+| 2 | `:cmp`/`:test` VR against a spilled vreg: both go through RAX, so the spilled value is compared with itself | 14 | no | fixed on the branch |
+| 3 | `:test-imm` through RAX with imm 0..255 is `test al, imm8`: SF is bit 7, not bit 63; blt/bge/ble/bgt differ for imm 128..255 | 8 | no | fixed on the branch |
+| 4 | `:shl` by imm8 ≥ 64: `shl r, n` is masked to `n & 63`; the interpreter and the spec give 0 (`:shr` and `:sar` handle it) | 1600: exactly n ≥ 64 | no | fixed on the branch |
 | 5 | Spilled destination (ALU, shifts, neg, li, inc/dec, mul) and spilled→spilled `:mov` use RAX as scratch: VR changes | (counted as "VR clobbered") | yes, by design | the theorems list VR as clobbered for these templates; the front end must not keep VR live across them (not checked yet) |
-| 6 | `:mul`: when Vb's register is the destination's working register, the untag `sar dd,1` halves Vb before `imul` reads it.  `(mul V0 V0 V0)` gives x² for 2x² (tagged): a value off by a factor of 2 | 400: exactly `phys b = some (dest d)` (any a) | no | reported (`X64-MULDIV-ALIAS-BUG.md`) |
-| 7 | `:div`/`:mod` with Vb = VR and Va ≠ VR: `loadV a` into RAX overwrites VR before Vb is read, so it divides Va by Va | 380 each | no | reported (same note) |
+| 6 | `:mul`: when Vb's register is the destination's working register, the untag `sar dd,1` halves Vb before `imul` reads it.  `(mul V0 V0 V0)` gives x² for 2x² (tagged): a value off by a factor of 2 | 400: exactly `phys b = some (dest d)` (any a) | no | fixed on the branch |
+| 7 | `:div`/`:mod` with Vb = VR and Va ≠ VR: `loadV a` into RAX overwrites VR before Vb is read, so it divides Va by Va | 380 each | no | fixed on the branch |
 | 8 | `:div`/`:mod` use RAX, RCX, RDX (`cqo; idiv rcx`): VR, V5 and V6 change unless one is the destination, whether or not it is spilled | (by design) | yes | clobber set `kdiv d` = {VR, V5, V6} \ {d}; the front end must not keep V5/V6/VR live across a divide (not checked yet) |
 
-Each bug is exactly the precondition of a theorem (`lean/Mvmproof/Proofs/`), and the test's
-wrong cases are the cases that precondition excludes:
+Before the fix each bug was exactly the precondition of a theorem (`lean/Mvmproof/Proofs/`),
+and the test's wrong cases were the cases that precondition excluded.  The fix and what the
+theorems need now:
 
-| # | theorem | precondition |
-|---|---------|--------------|
-| 1 | `add_impl` … `subs_impl` (Alu.lean) | `phys b = some (dest d) → a = b` |
-| 2 | `cmp_impl`, `test_impl` (Cmp.lean) | `¬ (a = 16 ∧ phys b = none) ∧ ¬ (b = 16 ∧ phys a = none)` |
-| 3 | `testImm_impl` (Imm.lean) | `¬ ((phys a).getD 0 = 0 ∧ 128 ≤ imm ∧ imm ≤ 255)` |
-| 4 | `shl_impl` (Unary.lean) | `n < 64` |
-| 5 | every template with a spilled destination | VR is in the clobber set `clob d` |
-| 6 | `mul_impl` (MulDiv.lean) | `phys b ≠ some (dest d)` |
-| 7 | `div_implP`, `mod_implP` (MulDiv.lean) | `b = 16 → a = 16` |
-| 8 | `div_implP`, `mod_implP` | clobber set `kdiv d` |
+| # | theorem | precondition before | the fix (translator and `Emit.lean`) |
+|---|---------|--------------|-----|
+| 1 | `add_impl` … `subs_impl` (Alu.lean) | `phys b = some (dest d) → a = b` | Vb saved in R13 first (`seg_alias`); none now |
+| 2 | `cmp_impl`, `test_impl` (Cmp.lean) | `¬ (a = 16 ∧ phys b = none) ∧ ¬ (b = 16 ∧ phys a = none)` | the spilled operand goes through R13; none now (`:bnull` keeps RAX, which is right there) |
+| 3 | `testImm_impl` (Imm.lean) | `¬ ((phys a).getD 0 = 0 ∧ 128 ≤ imm ∧ imm ≤ 255)` | `test al` only for 0..127; none now |
+| 4 | `shl_impl` (Unary.lean) | `n < 64` | `mov dd, 0` for n ≥ 64, as `:shr`; none now |
+| 5 | every template with a spilled destination | VR is in the clobber set `clob d` | (design; unchanged) |
+| 6 | `mul_impl` (MulDiv.lean) | `phys b ≠ some (dest d)` | Vb saved in R13 first (`seg_mulAlias`); none now |
+| 7 | `div_implP`, `mod_implP` (MulDiv.lean) | `b = 16 → a = 16` | Vb pushed first when it is VR (`emit-divmod-operands`); none now |
+| 8 | `div_implP`, `mod_implP` | clobber set `kdiv d` | (design; unchanged) |
 
 `div`/`mod` theorems are `ImplP`, not `Impl`: they start from states where `step` is defined
 (divisor not 0), because `idiv` by 0 faults (#DE) and the x64 model has no fault state.  The

@@ -4,9 +4,9 @@ import Mvmproof.Proofs.Unary
 # `cmp test` (register-register)
 
 The flags a compare leaves mean what the spec's condition codes say: ZF is `a == b` and
-SF ≠ OF is signed less (`cmp_flags`).  The template is correct except when one operand is VR
-and the other is spilled: it loads the spilled one into RAX and compares RAX with itself
-(`docs/divergence.md`).  `cmpRR_ok` assumes that case away.
+SF ≠ OF is signed less (`cmp_flags`).  A spilled operand is loaded into R13 (pushed and popped
+around it).  It used to go through RAX, which compared a spilled vreg with itself when the
+other operand was VR (bug 2 in `docs/divergence.md`, fixed in the translator).
 -/
 
 namespace Mvmproof
@@ -77,11 +77,12 @@ theorem dj16_8 (r : UInt64) : Dj (r - 16) (r - 8) := by
 theorem cmpRR_ok {opc : UInt8} {F : UInt64 → UInt64 → Bool × Bool × Bool × Bool}
     (hseg : ∀ x y, R16 x → R16 y →
       Seg (eAlu opc x y) (fun m m' => m' = { m with rip := m'.rip }.setFlags (F (m.reg x) (m.reg y))))
-    {a b : Nat} (ha : okReg a) (hb : okReg b)
-    (hal : ¬ (a = 16 ∧ phys b = none) ∧ ¬ (b = 16 ∧ phys a = none)) :
-    Seg (cmpRR opc a b) (fun m m' => StackOk m → m'.reg = m.reg ∧ StackW m m' ∧
+    {t : Nat} (ht : R16 t) (ht4 : t ≠ 4) (ht5 : t ≠ 5) {a b : Nat} (ha : okReg a) (hb : okReg b)
+    (hta : ∀ p, phys a = some p → phys b = none → p ≠ t)
+    (htb : ∀ p, phys b = some p → phys a = none → p ≠ t) :
+    Seg (cmpRRt t opc a b) (fun m m' => StackOk m → m'.reg = m.reg ∧ StackW m m' ∧
       (m'.zf, m'.sf, m'.cf, m'.of) = F (vget m a) (vget m b)) := by
-  unfold cmpRR
+  unfold cmpRRt
   cases hpa : phys a with
   | some pa =>
     cases hpb : phys b with
@@ -91,35 +92,35 @@ theorem cmpRR_ok {opc : UInt8} {F : UInt64 → UInt64 → Bool × Bool × Bool �
       exact ⟨by rw [h]; rfl, .inl (by rw [h]; rfl), by rw [h]; rfl⟩
     | none =>
       have hb' := phys_none hb hpb
-      have hpa0 : pa ≠ 0 := by rintro rfl; exact hal.1 ⟨phys_zero hpa, hpb⟩
+      have hpat : pa ≠ t := hta pa hpa hpb
       simp only [loadV, hpb]
-      refine ((((seg_push (by decide : R16 0)).seq (seg_load (by decide : R16 0) _)).seq
-        (hseg pa 0 (phys_lt hpa) (by decide))).seq (seg_pop (by decide : R16 0) (by decide))).mono ?_
+      refine ((((seg_push ht).seq (seg_load ht _)).seq
+        (hseg pa t (phys_lt hpa) ht)).seq (seg_pop ht ht4)).mono ?_
       rintro m m' ⟨mC, ⟨mB, ⟨mA, hA, hB⟩, hC⟩, hD⟩ hst
       cases mA; st hA; cases mB; st hB; cases mC; st hC; cases m'; st hD
       have hpa4 : pa ≠ 4 := (phys_ne hpa).1
-      have e1 : read64 (write64 m.mem (m.reg 4 - 8) (m.reg 0)) (m.reg 5 + sx8 (spillDisp b)) = vget m b := by
+      have e1 : read64 (write64 m.mem (m.reg 4 - 8) (m.reg t)) (m.reg 5 + sx8 (spillDisp b)) = vget m b := by
         rw [vget_spill hpb]; exact read64_write64_dj _ _ (hst b hb').1
       simp (disch := omega) only [upd_eq, upd_ne, e1, read64_write64, UInt64.sub_add_cancel]
       rw [vget_phys hpa]
-      refine ⟨?_, .inr (.inl ⟨m.reg 0, rfl⟩), rfl⟩
+      refine ⟨?_, .inr (.inl ⟨m.reg t, rfl⟩), rfl⟩
       funext q; simp only [upd]; split <;> (try split) <;> simp_all
   | none =>
     have ha' := phys_none ha hpa
     cases hpb : phys b with
     | some pb =>
-      have hpb0 : pb ≠ 0 := by rintro rfl; exact hal.2 ⟨phys_zero hpb, hpa⟩
+      have hpbt : pb ≠ t := htb pb hpb hpa
       simp only [loadV, hpa]
-      refine ((((seg_push (by decide : R16 0)).seq (seg_load (by decide : R16 0) _)).seq
-        (hseg 0 pb (by decide) (phys_lt hpb))).seq (seg_pop (by decide : R16 0) (by decide))).mono ?_
+      refine ((((seg_push ht).seq (seg_load ht _)).seq
+        (hseg t pb ht (phys_lt hpb))).seq (seg_pop ht ht4)).mono ?_
       rintro m m' ⟨mC, ⟨mB, ⟨mA, hA, hB⟩, hC⟩, hD⟩ hst
       cases mA; st hA; cases mB; st hB; cases mC; st hC; cases m'; st hD
       have hpb4 : pb ≠ 4 := (phys_ne hpb).1
-      have e1 : read64 (write64 m.mem (m.reg 4 - 8) (m.reg 0)) (m.reg 5 + sx8 (spillDisp a)) = vget m a := by
+      have e1 : read64 (write64 m.mem (m.reg 4 - 8) (m.reg t)) (m.reg 5 + sx8 (spillDisp a)) = vget m a := by
         rw [vget_spill hpa]; exact read64_write64_dj _ _ (hst a ha').1
       simp (disch := omega) only [upd_eq, upd_ne, e1, read64_write64, UInt64.sub_add_cancel]
       rw [vget_phys hpb]
-      refine ⟨?_, .inr (.inl ⟨m.reg 0, rfl⟩), rfl⟩
+      refine ⟨?_, .inr (.inl ⟨m.reg t, rfl⟩), rfl⟩
       funext q; simp only [upd]; split <;> (try split) <;> simp_all
     | none =>
       have hb' := phys_none hb hpb
@@ -152,13 +153,13 @@ theorem cmp_like_impl {o : Op} {opc : UInt8} {F : UInt64 → UInt64 → Bool × 
     (hseg : ∀ x y, R16 x → R16 y →
       Seg (eAlu opc x y) (fun m m' => m' = { m with rip := m'.rip }.setFlags (F (m.reg x) (m.reg y))))
     {a b : Nat} (ha : okReg a) (hb : okReg b)
-    (hal : ¬ (a = 16 ∧ phys b = none) ∧ ¬ (b = 16 ∧ phys a = none))
     (he : emit o = cmpRR opc a b) (cc : UInt64 → UInt64 → CC)
     (hs : ∀ s, step s o = .next { s with cc := some (cc (s.reg a) (s.reg b)), v := none })
     (hF : ∀ x y, (F x y).1 = (cc x y).eq ∧ ((F x y).2.1 != (F x y).2.2.2) = (cc x y).lt) :
     Impl (fun _ => false) o := by
   unfold Impl; rw [he]
-  refine (cmpRR_ok hseg ha hb hal).mono fun m m' h s s' hst hr hso => ?_
+  refine (cmpRR_ok hseg (by decide) (by decide) (by decide) ha hb
+    (fun p hp _ => (phys_ne hp).2.2) (fun p hp _ => (phys_ne hp).2.2)).mono fun m m' h s s' hst hr hso => ?_
   rw [hs, Res.next.injEq] at hst; subst hst
   obtain ⟨hreg, hw, hf⟩ := h hso
   have h5 : m'.reg 5 = m.reg 5 := by rw [hreg]
@@ -175,16 +176,14 @@ theorem cmp_like_impl {o : Op} {opc : UInt8} {F : UInt64 → UInt64 → Bool × 
   have ho : m'.of = (F (s.reg a) (s.reg b)).2.2.2 := by rw [← hf]
   rw [hz, hs', ho]; exact hF _ _
 
-theorem cmp_impl {a b : Nat} (ha : okReg a) (hb : okReg b)
-    (hal : ¬ (a = 16 ∧ phys b = none) ∧ ¬ (b = 16 ∧ phys a = none)) :
+theorem cmp_impl {a b : Nat} (ha : okReg a) (hb : okReg b) :
     Impl (fun _ => false) (.cmp a b) :=
-  cmp_like_impl (F := Alu.flags .cmp) (opc := Alu.cmp.opc) (fun _ _ hx hy => seg_cmp hx hy) ha hb hal rfl
+  cmp_like_impl (F := Alu.flags .cmp) (opc := Alu.cmp.opc) (fun _ _ hx hy => seg_cmp hx hy) ha hb rfl
     CC.cmp (fun _ => rfl) fun x y => cmp_flags x y
 
-theorem test_impl {a b : Nat} (ha : okReg a) (hb : okReg b)
-    (hal : ¬ (a = 16 ∧ phys b = none) ∧ ¬ (b = 16 ∧ phys a = none)) :
+theorem test_impl {a b : Nat} (ha : okReg a) (hb : okReg b) :
     Impl (fun _ => false) (.test a b) :=
-  cmp_like_impl (F := Alu.flags .and) (opc := 0x85) (fun _ _ hx hy => seg_test hx hy) ha hb hal rfl
+  cmp_like_impl (F := Alu.flags .and) (opc := 0x85) (fun _ _ hx hy => seg_test hx hy) ha hb rfl
     CC.test (fun _ => rfl) fun x y => test_flags x y
 
 end Mvmproof

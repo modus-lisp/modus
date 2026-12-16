@@ -4,9 +4,8 @@ import Mvmproof.Proofs.Cmp
 # `cmpImm testImm`
 
 `cmp r, imm32` (`83` / `3D` / `81 /7`) and `test r, imm32` (`F7 /0`), or `test al, imm8` (`A8`)
-when the operand is in RAX and the immediate is 0..255.  The 8-bit form sets SF from bit 7,
-so it is wrong for 128..255 (the testimm bug, `docs/divergence.md`); `testImm_impl` assumes
-that case away.
+when the operand is in RAX and the immediate is 0..127.  (The 8-bit form sets SF from bit 7,
+so the translator's old 0..255 was wrong for 128..255: bug 3 in `docs/divergence.md`, fixed.)
 -/
 
 namespace Mvmproof
@@ -48,8 +47,7 @@ theorem and_low8 (x : UInt64) {y : Nat} (hy : y < 256) :
       omega)
     simp [this]
 
-theorem seg_testImm {r : Nat} (hr : R16 r) {imm : Int} (h1 : -2^31 ≤ imm) (h2 : imm < 2^31)
-    (hok : ¬ (r = 0 ∧ 128 ≤ imm ∧ imm ≤ 255)) :
+theorem seg_testImm {r : Nat} (hr : R16 r) {imm : Int} (h1 : -2^31 ≤ imm) (h2 : imm < 2^31) :
     Seg (eTestImm r imm) (fun m m' => m'.reg = m.reg ∧ m'.mem = m.mem ∧
       m'.zf = (m.reg r &&& wOfInt imm == 0) ∧ (m'.sf != m'.of) = sgn (m.reg r &&& wOfInt imm)) := by
   have hl : (eTestImm r imm).length = testImmLen r imm := by
@@ -65,8 +63,7 @@ theorem seg_testImm {r : Nat} (hr : R16 r) {imm : Int} (h1 : -2^31 ≤ imm) (h2 
   unfold testImmInstr at hx
   split at hx
   · rename_i hs
-    obtain ⟨rfl, h0, h255⟩ := hs
-    have h127 : imm ≤ 127 := by omega
+    obtain ⟨rfl, h0, h127⟩ := hs
     cases hx
     have hn : imm.toNat < 128 := by omega
     have hw : wOfInt imm = UInt64.ofNat imm.toNat := by
@@ -151,16 +148,14 @@ theorem cmpImm_impl {a : Nat} (ha : okReg a) (u : UInt32) : Impl (fun _ => false
   have ho : m'.of = (Alu.flags .cmp (m.reg r) (sx32 u)).2.2.2 := by rw [← hf]
   rw [hz, hs, ho]; exact cmp_flags _ _
 
-/-- Correct unless the operand ends up in RAX and the immediate is 128..255. -/
-theorem testImm_impl {a : Nat} (ha : okReg a) (u : UInt32)
-    (hok : ¬ ((phys a).getD 0 = 0 ∧ 128 ≤ imm32s u ∧ imm32s u ≤ 255)) :
+theorem testImm_impl {a : Nat} (ha : okReg a) (u : UInt32) :
     Impl (fun _ => false) (.testImm a u) := by
   refine flagset_impl ha (fun x => CC.test x (sx32 u)) ?_ fun _ => rfl
   show Seg (cmpImmT true a u) _
   refine cmpImmT_ok (test := true) ha (fun x => CC.test x (sx32 u)) fun r hr hra => ?_
   have hi := sxI32_range u
   simp only [↓reduceIte]
-  refine (seg_testImm hr hi.1 hi.2 (by rw [hra]; exact hok)).mono fun m m' ⟨hreg, hm, hz, hs⟩ =>
+  refine (seg_testImm hr hi.1 hi.2).mono fun m m' ⟨hreg, hm, hz, hs⟩ =>
     ⟨hreg, hm, ?_⟩
   simp only [imm32s, wOfInt_sxI32] at hz hs
   exact ⟨hz, hs⟩

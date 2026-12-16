@@ -50,6 +50,7 @@
 (defvar *narm-consts*)
 (defvar *narm-const-slots*)
 (defvar *narm-const-fill*)
+(defvar *narm-bare-names* nil "Bare name -> the qualified names with cells that resolve through it.")
 (defvar *narm-translated*)
 (defvar *narm-refused*)
 (defvar *narm-done*)
@@ -122,12 +123,18 @@ the image: a DEFVAR's initform does not run there).")
    collector forwards in place (the low block is scanned whole)."
   (setf (mem-ref +arm32-native-const-root+ :u32) (%val->word v)))
 
-(defun %narm-grow-consts ()
-  (let* ((n *narm-const-fill*)
-         (new (make-array (* 2 (length *narm-consts*)) :initial-element nil)))
-    (dotimes (i n) (setf (svref new i) (svref *narm-consts* i)))
+(defun %narm-size-consts (size)
+  "*NARM-CONSTS* as a vector of SIZE, holding what it holds now."
+  (let ((new (make-array size :initial-element nil)))
+    (dotimes (i *narm-const-fill*) (setf (svref new i) (svref *narm-consts* i)))
     (setq *narm-consts* new)
     (%narm-root-set new)))
+
+(defun %narm-grow-consts ()
+  ;; by a quarter once it is long: twice a saved core's 20000 slots is 160 KB on a machine
+  ;; whose heap is a few times that
+  (let ((n (length *narm-consts*)))
+    (%narm-size-consts (+ n (if (< n 4096) n (ash n -2))))))
 
 (defun %narm-const-slot (idx)
   "The slot of *NARM-CONSTS* holding pool constant IDX (filled on first use)."
@@ -149,14 +156,25 @@ the image: a DEFVAR's initform does not run there).")
         (when (>= n (length *narm-consts*)) (%narm-grow-consts))
         (setf (svref *narm-consts* n) (%narm-current-fn name))
         (setq *narm-const-fill* (+ n 1))
+        ;; PKG::NAME not there under its own key is what bare NAME is (%MVM-RESOLVE-RUNTIME-FN),
+        ;; now or later: %NARM-REFRESH of NAME finds this cell too
+        (let ((bare (and (not (gethash name *symbol-function-table*))
+                         (%mvm-runtime-fallback-name name))))
+          (when bare
+            (setf (gethash bare *narm-bare-names*) (cons name (gethash bare *narm-bare-names*)))))
         (setf (gethash name *narm-name-slots*) n))))
 
 (defun %narm-refresh (names)
-  "NAMES were (re)defined: their cells, if any, hold what a call reaches now."
+  "NAMES were (re)defined: their cells, if any, hold what a call reaches now -- and the cells
+   of the qualified names that reach them.  A symbol of a system package (MODUS-INT) is
+   defined under its bare name and called as MODUS-INT::NAME; a call translated before the
+   DEFUN kept NIL in its cell for good (\"The function NIL is undefined\")."
   (when (and (boundp (quote *narm-name-slots*)) (hash-table-p *narm-name-slots*))
     (dolist (nm names)
       (let ((slot (gethash nm *narm-name-slots*)))
-        (when slot (setf (svref *narm-consts* slot) (%narm-current-fn nm)))))))
+        (when slot (setf (svref *narm-consts* slot) (%narm-current-fn nm))))
+      (dolist (q (gethash nm *narm-bare-names*))
+        (setf (svref *narm-consts* (gethash q *narm-name-slots*)) (%narm-current-fn q))))))
 
 (defun %narm-init ()
   (unless *narm-ready*
@@ -169,7 +187,8 @@ the image: a DEFVAR's initform does not run there).")
       (setq *jit-module-registry* (make-hash-table :test (function equal))))
     (setq *narm-consts* (make-array 256 :initial-element nil)
           *narm-const-slots* (make-hash-table) *narm-const-fill* 0
-          *narm-name-slots* (make-hash-table :test (function equal)))
+          *narm-name-slots* (make-hash-table :test (function equal))
+          *narm-bare-names* (make-hash-table :test (function equal)))
     (%narm-root-set *narm-consts*)
     (setq *narm-translated* 0 *narm-refused* nil *narm-done* nil *narm-pending* nil
           *narm-forms* (make-hash-table) *narm-forms-translated* 0 *narm-why* nil
@@ -679,6 +698,13 @@ the image: a DEFVAR's initform does not run there).")
       (setq *narm-done* (remove-if (lambda (bc) (member bc gone :test (function eq))) *narm-done*)))
     (setq *narm-ok* nil)
     (when (and (boundp (quote *narm-forms*)) (hash-table-p *narm-forms*)) (clrhash *narm-forms*))
+    ;; Which slot a pool constant has is asked only while translating, and mostly by the module
+    ;; being translated: forgotten, a constant met again takes a second slot.  The table was
+    ;; 530 KB of the Palm Signer's saved core, for 20000 constants; the vector's unused end 48.
+    (when (and (boundp (quote *narm-const-slots*)) (hash-table-p *narm-const-slots*))
+      (setq *narm-const-slots* (make-hash-table))
+      (when (> (length *narm-consts*) (+ *narm-const-fill* 1024))
+        (%narm-size-consts (+ *narm-const-fill* 1024))))
     (list :pruned (length gone) :names names :kept kept)))
 
 (defun %narm-ready ()

@@ -6625,6 +6625,9 @@
                 (d (dest-phys-or-scratch vd))
                 (ps (vreg-phys vsap)))
            ;; Extract raw address from SAP: strip tag, load [obj+8]
+           ;; RCX is V5's home and the offset's scratch here: saved, and
+           ;; restored before Vd is written (Vd may be V5).
+           (emit-push buf 'rcx)
            ;; An offset in VR (RAX) is pushed before RAX becomes the address
            ;; and popped into RCX below (was: the address added to itself).
            (when (eq (vreg-phys voff) 'rax) (emit-push buf 'rax))
@@ -6648,6 +6651,7 @@
            ;; Load u8, zero-extend, tag as fixnum (SHL 1)
            (emit-bytes buf #x0F #xB6 #x00)   ; movzx eax, byte [rax]
            (emit-bytes buf #x48 #x01 #xC0)    ; add rax, rax (tag)
+           (emit-pop buf 'rcx)
            (emit-mov-reg-reg buf d 'rax)
            (maybe-store-scratch buf vd)))
 
@@ -6658,6 +6662,9 @@
                 (voff (third operands))
                 (d (dest-phys-or-scratch vd))
                 (ps (vreg-phys vsap)))
+           ;; RCX is V5's home and the offset's scratch here: saved, and
+           ;; restored before Vd is written (Vd may be V5).
+           (emit-push buf 'rcx)
            ;; An offset in VR (RAX) is pushed before RAX becomes the address
            ;; and popped into RCX below (was: the address added to itself).
            (when (eq (vreg-phys voff) 'rax) (emit-push buf 'rax))
@@ -6672,6 +6679,7 @@
            ;; Load u32, zero-extend to 64-bit, tag as fixnum
            (emit-bytes buf #x8B #x00)         ; mov eax, [rax] (32-bit, zero-extends)
            (emit-bytes buf #x48 #x01 #xC0)    ; add rax, rax (tag)
+           (emit-pop buf 'rcx)
            (emit-mov-reg-reg buf d 'rax)
            (maybe-store-scratch buf vd)))
 
@@ -6682,6 +6690,9 @@
                 (voff (third operands))
                 (d (dest-phys-or-scratch vd))
                 (ps (vreg-phys vsap)))
+           ;; RCX is V5's home and the offset's scratch here: saved, and
+           ;; restored before Vd is written (Vd may be V5).
+           (emit-push buf 'rcx)
            ;; An offset in VR (RAX) is pushed before RAX becomes the address
            ;; and popped into RCX below (was: the address added to itself).
            (when (eq (vreg-phys voff) 'rax) (emit-push buf 'rax))
@@ -6695,6 +6706,7 @@
              (emit-add-reg-reg buf 'rax 'rcx))
            ;; Load raw u64
            (emit-bytes buf #x48 #x8B #x00)    ; mov rax, [rax]
+           (emit-pop buf 'rcx)
            (emit-mov-reg-reg buf d 'rax)
            (maybe-store-scratch buf vd)))
 
@@ -6704,6 +6716,9 @@
                 (voff (second operands))
                 (vval (third operands))
                 (ps (vreg-phys vsap)))
+           ;; RCX/RDX are the homes of V5/V6 and the offset's and value's
+           ;; scratch here: saved first, restored after the store.
+           (emit-push buf 'rcx) (emit-push buf 'rdx)
            ;; A value in VR (RAX) or V5 (RCX) is pushed before the address and
            ;; the offset take those registers, and popped into RDX below.
            (when (member (vreg-phys vval) '(rax rcx)) (emit-push buf (vreg-phys vval)))
@@ -6724,7 +6739,8 @@
              (if (member pv '(rax rcx)) (emit-pop buf 'rdx) (emit-mov-reg-reg buf 'rdx pv))
              (emit-sar-reg-imm buf 'rdx 1)
              ;; mov [rax], dl
-             (emit-bytes buf #x88 #x10))))
+             (emit-bytes buf #x88 #x10))
+           (emit-pop buf 'rdx) (emit-pop buf 'rcx)))
 
         ((op= +op-sap-set32+)
          ;; (sap-set32 Vsap Voff Vval) - store u32 at sap.addr + off
@@ -6732,6 +6748,9 @@
                 (voff (second operands))
                 (vval (third operands))
                 (ps (vreg-phys vsap)))
+           ;; RCX/RDX are the homes of V5/V6 and the offset's and value's
+           ;; scratch here: saved first, restored after the store.
+           (emit-push buf 'rcx) (emit-push buf 'rdx)
            ;; A value in VR (RAX) or V5 (RCX) is pushed before the address and
            ;; the offset take those registers, and popped into RDX below.
            (when (member (vreg-phys vval) '(rax rcx)) (emit-push buf (vreg-phys vval)))
@@ -6751,7 +6770,8 @@
              (if (member pv '(rax rcx)) (emit-pop buf 'rdx) (emit-mov-reg-reg buf 'rdx pv))
              (emit-sar-reg-imm buf 'rdx 1)
              ;; mov [rax], edx
-             (emit-bytes buf #x89 #x10))))
+             (emit-bytes buf #x89 #x10))
+           (emit-pop buf 'rdx) (emit-pop buf 'rcx)))
 
         ((op= +op-sap-set64+)
          ;; (sap-set64 Vsap Voff Vval) - store raw u64 at sap.addr + off
@@ -6759,6 +6779,9 @@
                 (voff (second operands))
                 (vval (third operands))
                 (ps (vreg-phys vsap)))
+           ;; RCX/RDX are the homes of V5/V6 and the offset's and value's
+           ;; scratch here: saved first, restored after the store.
+           (emit-push buf 'rcx) (emit-push buf 'rdx)
            ;; A value in VR (RAX) or V5 (RCX) is pushed before the address and
            ;; the offset take those registers, and popped into RDX below.
            (when (member (vreg-phys vval) '(rax rcx)) (emit-push buf (vreg-phys vval)))
@@ -6781,7 +6804,8 @@
                    ((not (eq pv 'rdx)) (emit-mov-reg-reg buf 'rdx pv)))
              ;; Store raw u64 (no untag)
              ;; mov [rax], rdx
-             (emit-bytes buf #x48 #x89 #x10))))
+             (emit-bytes buf #x48 #x89 #x10))
+           (emit-pop buf 'rdx) (emit-pop buf 'rcx)))
 
         ((op= +op-sap-addr+)
          ;; (sap-addr Vd Vsap) - extract address from SAP → tagged fixnum

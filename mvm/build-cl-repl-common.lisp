@@ -858,6 +858,20 @@
   (halt))
 "))
 
+;; BOOT SQUARES, x64: the stub's (boot-uefi-x64.lisp EMIT-UEFI-SQUARE) go on here in green,
+;; at columns 13 and up, so a machine with no console and no serial port (a Mac) shows how far
+;; it got: 13 the first Lisp, 14 the core restored, 15 the restart hook next.  Source text for the
+;; prologue and the restore below; "" on other targets.
+(defun %x64-boot-square-src (idx)
+  (if (and *cl-repl-x64-p*
+           (not (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*)))
+      (format nil "    (when (= (mem-ref #x1B020 :u32) 1)
+      (let* ((pitch (* 4 (mem-ref #x1B008 :u32)))
+             (b (+ (mem-ref #x1B000 :u64) (* 8 pitch) (* 4 (+ 8 (* 20 ~D))))))
+        (dotimes (y 14) (dotimes (x 14) (setf (mem-ref (+ b (* y pitch) (* 4 x)) :u32) #x00FF00)))))
+" idx)
+      ""))
+
 ;;; ARCH SLOT: baked ahead of kernel-main.  The hosted CLIs put their JIT/argv
 ;;; probe apparatus here; a bare board puts its console and its collector's
 ;;; bitmap reservation, both of which kernel-main calls.
@@ -2057,6 +2071,7 @@
   (setf (mem-ref #x10000CB8 :u64) 0)   ; the TSC's rate (%PC-TSC-HZ): measured on this machine
 "
   (%lisp-spin-form "k-zeroed")
+  (%x64-boot-square-src 13)
   "  (write-string-serial \"MODUS-CL\")
   (write-char-serial 10)
 "
@@ -4237,6 +4252,7 @@
       (setf (mem-ref #x10080010 :u64) 0))
 "
             "")
+        (%x64-boot-square-src 14)
         "    (when (fboundp (quote hcon-init))
       (handler-case (hcon-init) (t (c) nil)))
     (handler-case (%fdt-after-restore) (t (c) nil))   ; THIS boot's bootargs, not the builder's
@@ -4277,6 +4293,7 @@
 "
             "    (setq *use-jit* nil)
 ")
+        (%x64-boot-square-src 15)
         ;; THE RESTART HOOK.  A core saved for a standalone boot (kiln zero
         ;; --sd-image) sets *CORE-RESTART-HOOK* before SAVE-AND-DIE; the restored
         ;; process calls it here -- the desk, say -- and falls into the REPL when

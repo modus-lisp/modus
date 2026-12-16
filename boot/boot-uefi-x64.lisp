@@ -195,7 +195,43 @@
   #+sbcl (let ((v (sb-ext:posix-getenv "MODUS_SNP_SPIN_AT")))
            (and v (plusp (length v)) (string-downcase v)))
   #-sbcl nil)
+;;; BOOT SQUARES: where a boot that shows nothing got to, on the screen itself.  Past
+;;; ExitBootServices there is no console, and a Mac has no serial port, so each of the stub's
+;;; named points (EMIT-UEFI-SPIN-POINT) draws a 14-pixel square straight into GOP's framebuffer,
+;;; left to right along the top: count them.  White in the stub; the image goes on in green
+;;; (build-cl-repl-common's restore) and the desk in blue (vessel's %T4-PHASE).  Only with
+;;; *UEFI-VERBOSE*, and only on a GOP screen (fb_valid = 1).
+(defparameter *uefi-square-points*
+  '(("screen-paused" . 1) ("screen-graphics" . 2) ("screen-marked" . 3) ("pre-ebs" . 4)
+    ("post-ebs" . 5) ("post-core-move" . 6) ("pre-detect" . 7) ("post-detect" . 8)
+    ("pre-cr3" . 9) ("post-cr3" . 10) ("post-selftest" . 11) ("pre-kernel" . 12)))
+
+(defun emit-uefi-square (buf idx rgb)
+  "A 14x14 square of RGB at column IDX (x = 8 + 20*IDX, y = 8) of GOP's screen, when there is one.
+   Saves every register and the flags it touches."
+  (flet ((bytes (&rest xs) (dolist (x xs) (mvm-emit-byte buf x))))
+    (bytes #x9C #x50 #x51 #x52 #x57 #x41 #x50)              ; pushfq; push rax rcx rdx rdi r8
+    (uefi-emit-load-eax-abs32 buf +fb-valid-addr+)
+    (bytes #x83 #xF8 #x01)                                   ; cmp eax, 1
+    (let ((skip (uefi-emit-jcc32 buf #x85)))
+      (bytes #x48 #x8B #x3C #x25) (mvm-emit-u32 buf +fb-info-base+)   ; mov rdi, [fb base]
+      (bytes #x48 #xD1 #xEF)                                 ; shr rdi, 1 (untag)
+      (bytes #x44 #x8B #x04 #x25) (mvm-emit-u32 buf +fb-ppsl-addr+)   ; mov r8d, [ppsl]
+      (bytes #x49 #xC1 #xE0 #x02)                            ; shl r8, 2: bytes a row
+      (bytes #x4C #x89 #xC0 #x48 #xC1 #xE0 #x03 #x48 #x01 #xC7)   ; rdi += 8 rows
+      (bytes #x48 #x81 #xC7) (mvm-emit-u32 buf (* 4 (+ 8 (* 20 idx))))  ; rdi += x
+      (bytes #xFC)                                           ; cld
+      (bytes #xBA 14 0 0 0)                                  ; mov edx, 14
+      (let ((row (mvm-buffer-position buf)))
+        (bytes #x57 #xB9 14 0 0 0 #xB8) (mvm-emit-u32 buf rgb)  ; push rdi; mov ecx,14; mov eax,rgb
+        (bytes #xF3 #xAB #x5F #x4C #x01 #xC7 #xFF #xCA)      ; rep stosd; pop rdi; add rdi,r8; dec edx
+        (bytes #x75 (ldb (byte 8 0) (- row (+ (mvm-buffer-position buf) 2)))))   ; jnz row
+      (emit-x64-patch-jmp32 buf (list skip) (mvm-buffer-position buf)))
+    (bytes #x41 #x58 #x5F #x5A #x59 #x58 #x9D)))             ; pop r8 rdi rdx rcx rax; popfq
+
 (defun emit-uefi-spin-point (buf name)
+  (let ((sq (and *uefi-verbose* (not *x64-snp-mode*) (cdr (assoc name *uefi-square-points* :test #'string=)))))
+    (when sq (emit-uefi-square buf sq #xFFFFFF)))
   (let ((at (%uefi-spin-at)))
     (when (and at (string= at name))
       (format t "~&;; UEFI stub: SPIN POINT at ~A~%" name)
@@ -761,16 +797,20 @@
 (defun uefi-rec-disp (buf field insn-len)
   (- (+ *uefi-core-record-at* (- field #x1B0E0)) (+ (mvm-buffer-position buf) insn-len)))
 (defun uefi-rec-imm32 (buf field imm)
-  "mov dword [record FIELD], IMM"
+  "mov dword [record FIELD], IMM -- and, verbose, the step's name (field #x1B0E0)"
+  (when (and (= field #x1B0E0) (plusp imm))
+    (emit-uefi-say buf (format nil "loader: ~D ~A" imm (or (cdr (assoc imm *uefi-step-names*)) ""))))
   (let ((d (uefi-rec-disp buf field 10)))
     (mvm-emit-byte buf #xC7) (mvm-emit-byte buf #x05)
     (mvm-emit-u32 buf (ldb (byte 32 0) d)) (mvm-emit-u32 buf imm)))
 (defun uefi-rec-eax (buf field)
-  "mov [record FIELD], eax"
+  "mov [record FIELD], eax -- and, verbose, the status (field #x1B0E8)"
+  (when (= field #x1B0E8) (emit-uefi-say buf "loader:   status " t))
   (let ((d (uefi-rec-disp buf field 6)))
     (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x05) (mvm-emit-u32 buf (ldb (byte 32 0) d))))
 (defun uefi-rec-rax (buf field)
-  "mov [record FIELD], rax"
+  "mov [record FIELD], rax -- and, verbose, the value"
+  (emit-uefi-say buf (format nil "loader:   [~X] " field) t)
   (let ((d (uefi-rec-disp buf field 7)))
     (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x05)
     (mvm-emit-u32 buf (ldb (byte 32 0) d))))
@@ -1631,6 +1671,122 @@
 ;;; UEFI ConOut print (diagnostic — before ExitBootServices)
 ;;; ============================================================
 
+;;; ============================================================
+;;; VERBOSE BOOT: what the loader does, on the firmware's console, before ExitBootServices
+;;; ============================================================
+;;; A Mac shows nothing of an EFI application's console while its screen is in graphics mode,
+;;; so a loader that dies there dies in silence (the 11" MacBook Air and a 2009 MacBook Pro did,
+;;; right after the boot picker).  With *UEFI-VERBOSE* the stub puts Apple's console in text mode
+;;; at entry (where there is Apple's console control), says each firmware call it makes and the
+;;; status it got (the core load's record points: UEFI-REC-IMM32 / UEFI-REC-EAX), and on a Mac
+;;; waits 3 s before the screen goes back to graphics for the marker and the desk.
+
+(defvar *uefi-verbose* t
+  "Say the loader's steps on the firmware console (and, on a Mac, show them) before
+   ExitBootServices.")
+
+(defconstant +uefi-apple-console-addr+ #x1B0D4)   ; u32: 1 when Apple's console control was found
+
+(defparameter *uefi-step-names*
+  '((1 . "LoadedImage") (2 . "SimpleFileSystem") (3 . "OpenVolume") (4 . "Open \\CORE.BIN")
+    (5 . "SetPosition end") (6 . "GetPosition") (7 . "SetPosition 0") (8 . "AllocatePages at the core address")
+    (9 . "Read") (10 . "Close") (11 . "AllocatePages below 4 GB") (12 . "AllocatePages by address")))
+
+(defvar *uefi-say-at* nil
+  "Buffer position of the stub's one print routine (EMIT-UEFI-SAY-ROUTINE), or NIL before it is
+   emitted -- EMIT-UEFI-SAY then says nothing.")
+
+(defun emit-uefi-say-routine (buf)
+  "The print routine every EMIT-UEFI-SAY calls, jumped over where it is emitted.  RSI = a flag
+   byte (1: RAX in hex after the text) then ASCII text and a NUL.  Prints it and a newline on
+   ConOut (R13 = SystemTable); saves every register the code around a call may hold (RAX RCX
+   RDX R8-R11, RBX RSI RDI) and aligns the stack itself.  Before ExitBootServices only."
+  (setq *uefi-say-at* nil)
+  (when *uefi-verbose*
+    (let ((jmp (mvm-buffer-position buf)))
+      (mvm-emit-byte buf #xE9) (mvm-emit-u32 buf 0)
+      (setq *uefi-say-at* (mvm-buffer-position buf))
+      (flet ((bytes (&rest xs) (dolist (x xs) (mvm-emit-byte buf x)))
+             (here () (mvm-buffer-position buf))
+             (fix8 (at) (setf (aref (mvm-buffer-bytes buf) at)
+                              (ldb (byte 8 0) (- (mvm-buffer-position buf) (1+ at))))))
+        (bytes #x50 #x51 #x52 #x41 #x50 #x41 #x51 #x41 #x52 #x41 #x53 #x53 #x56 #x57)
+        (bytes #x48 #x89 #xE3)                       ; mov rbx, rsp
+        (bytes #x48 #x83 #xE4 #xF0)                  ; and rsp, -16
+        (uefi-emit-sub-rsp buf 208)
+        (uefi-emit-lea-rsp buf +rdi+ 32)
+        (bytes #x0F #xB6 #x06)                       ; movzx eax, byte [rsi]   the flag
+        (bytes #x41 #x89 #xC2)                       ; mov r10d, eax
+        (bytes #x48 #xFF #xC6)                       ; inc rsi
+        (let ((copy (here)) jz)
+          (bytes #x0F #xB6 #x06)                     ; movzx eax, byte [rsi]
+          (bytes #x85 #xC0)                          ; test eax, eax
+          (bytes #x74 0) (setq jz (1- (here)))       ; jz done
+          (bytes #x66 #x89 #x07)                     ; mov [rdi], ax
+          (bytes #x48 #xFF #xC6)                     ; inc rsi
+          (bytes #x48 #x83 #xC7 #x02)                ; add rdi, 2
+          (bytes #xEB (ldb (byte 8 0) (- copy (+ (here) 2))))    ; jmp copy
+          (fix8 jz))
+        (let (jz)
+          (bytes #x45 #x85 #xD2)                     ; test r10d, r10d
+          (bytes #x74 0) (setq jz (1- (here)))       ; jz no hex
+          (bytes #x48 #x8B #x53 72)                  ; mov rdx, [rbx+72]   the caller's RAX
+          (bytes #xB9 16 0 0 0)                      ; mov ecx, 16
+          (let ((top (here)))
+            (bytes #x48 #xC1 #xC2 #x04  #x89 #xD0  #x83 #xE0 #x0F  #x83 #xF8 #x0A  #x72 #x03
+                   #x83 #xC0 #x27  #x83 #xC0 #x30  #x66 #x89 #x07  #x48 #x83 #xC7 #x02  #xFF #xC9)
+            (bytes #x75 (ldb (byte 8 0) (- top (+ (here) 2)))))  ; jnz top
+          (fix8 jz))
+        ;; CR LF NUL at [rdi]
+        (bytes #x66 #xC7 #x07 #x0D #x00  #x66 #xC7 #x47 #x02 #x0A #x00  #x66 #xC7 #x47 #x04 #x00 #x00)
+        (uefi-emit-mov-reg-mem buf +rcx+ +r13+ #x40)          ; ConOut
+        (uefi-emit-lea-rsp buf +rdx+ 32)
+        (uefi-emit-call-mem buf +rcx+ #x08)                   ; OutputString
+        (bytes #x48 #x89 #xDC)                       ; mov rsp, rbx
+        (bytes #x5F #x5E #x5B #x41 #x5B #x41 #x5A #x41 #x59 #x41 #x58 #x5A #x59 #x58)
+        (bytes #xC3))
+      (emit-x64-patch-jmp32 buf (list (cons jmp 5)) (mvm-buffer-position buf)))))
+
+(defun emit-uefi-say (buf string &optional hexp)
+  "Print STRING (and, with HEXP, RAX in hex) and a newline through the stub's print routine.
+   Anywhere before ExitBootServices with R13 = SystemTable; changes no register."
+  (when *uefi-say-at*
+    (let ((str (subseq string 0 (min (length string) 80))))
+      (mvm-emit-byte buf #x56)                                     ; push rsi
+      (mvm-emit-byte buf #xE8) (mvm-emit-u32 buf (+ (length str) 2)) ; call over the text
+      (mvm-emit-byte buf (if hexp 1 0))
+      (loop for ch across str do (mvm-emit-byte buf (logand (char-code ch) #x7F)))
+      (mvm-emit-byte buf 0)
+      (mvm-emit-byte buf #x5E)                                     ; pop rsi = the text
+      (mvm-emit-byte buf #xE8)
+      (mvm-emit-u32 buf (ldb (byte 32 0) (- *uefi-say-at* (+ (mvm-buffer-position buf) 4))))
+      (mvm-emit-byte buf #x5E))))                                  ; pop rsi
+
+(defun emit-uefi-apple-console (buf mode)
+  "Apple's console control, where there is one: SetMode(This, MODE) -- 0 text, 1 graphics -- and
+   #x1B0D4 = 1.  At the stub's top level (RSP = 8 mod 16), R14 = BootServices."
+  (uefi-emit-sub-rsp buf 104)
+  (uefi-emit-locate buf +apple-cc-guid-qw0+ +apple-cc-guid-qw1+)
+  (let ((skip (uefi-emit-jcc32 buf #x85)))
+    (uefi-emit-store-imm32-abs32 buf +uefi-apple-console-addr+ 1)
+    (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ 48)
+    (mvm-emit-byte buf #xBA) (mvm-emit-u32 buf mode)                                     ; mov edx, MODE
+    (uefi-emit-call-mem buf +rcx+ 8)
+    (emit-x64-patch-jmp32 buf (list skip) (mvm-buffer-position buf)))
+  (uefi-emit-add-rsp buf 104))
+
+(defun emit-uefi-apple-pause (buf microseconds)
+  "BootServices->Stall(MICROSECONDS) where Apple's console control was found (a Mac), so its
+   screen can be read.  Top level (RSP = 8 mod 16)."
+  (uefi-emit-load-eax-abs32 buf +uefi-apple-console-addr+)
+  (mvm-emit-byte buf #x85) (mvm-emit-byte buf #xC0)
+  (let ((skip (uefi-emit-jcc32 buf #x84)))
+    (uefi-emit-sub-rsp buf 40)
+    (mvm-emit-byte buf #xB9) (mvm-emit-u32 buf microseconds)                             ; mov ecx, us
+    (uefi-emit-call-mem buf +r14+ #xF8)                                                  ; Stall
+    (uefi-emit-add-rsp buf 40)
+    (emit-x64-patch-jmp32 buf (list skip) (mvm-buffer-position buf))))
+
 (defun emit-uefi-conout-char (buf ch)
   "Print a single ASCII character via UEFI ConOut->OutputString.
    R13 = SystemTable. Preserves all non-volatile regs."
@@ -1795,15 +1951,20 @@
   (uefi-emit-mov-reg-mem buf +r14+ +r13+ +efi-st-boot-services+)
 
   (emit-uefi-spin-point buf "entry")
+  (emit-uefi-say-routine buf)
+  ;; ---- a Mac's console to text mode, so the verbose lines show ----
+  (uefi-emit-store-imm32-abs32 buf +uefi-apple-console-addr+ 0)
+  (when (and *uefi-verbose* (not *x64-snp-mode*))
+    (emit-uefi-apple-console buf 0))
+  (emit-uefi-say buf "modus: UEFI loader")
   ;; ---- Diagnostic: print "1" via ConOut (EFI app started) ----
   (emit-uefi-conout-char buf (char-code #\1))
 
   ;; ---- Query GOP for framebuffer info (before ExitBootServices) ----
+  (emit-uefi-say buf "loader: GOP")
   (emit-uefi-gop-query buf)
-  ;; ---- no GOP: UGA (Macs before late 2008), then the marker either draws (not under SNP) ----
-  (unless *x64-snp-mode*
-    (emit-uefi-uga-query buf)
-    (emit-uefi-screen-marker buf))
+  (uefi-emit-load-eax-abs32 buf +fb-valid-addr+)
+  (emit-uefi-say buf "loader:   found " t)
 
   ;; ---- Diagnostic: print "2" via ConOut (GOP query survived) ----
   (emit-uefi-conout-char buf (char-code #\2))
@@ -1812,7 +1973,22 @@
   ;; (not in the attested builder: stage 0 starts its kernel, and this stub never runs)
   (unless *x64-snp-mode* (emit-uefi-core-load buf))
   ;; ---- the JIT arena's RAM, wherever the firmware has it ----
+  (emit-uefi-say buf "loader: JIT arena")
   (unless (or *x64-snp-mode* *uefi-arena-identity*) (emit-uefi-arena-alloc buf))
+  ;; ---- the screen, last of all the loader's work (its console writes over the marker): UGA
+  ;; where there is no GOP (Macs before late 2008), a Mac's screen back to graphics, the marker.
+  ;; Not under SNP.  On a Mac, the verbose lines stay up 3 s first. ----
+  (unless *x64-snp-mode*
+    (emit-uefi-say buf "loader: screen, memory map, ExitBootServices")
+    (when *uefi-verbose* (emit-uefi-apple-pause buf 3000000))
+    (emit-uefi-spin-point buf "screen-paused")
+    (emit-uefi-uga-query buf)
+    (when *uefi-verbose* (emit-uefi-apple-console buf 1))
+    (emit-uefi-spin-point buf "screen-graphics")
+    (emit-uefi-screen-marker buf)
+    (emit-uefi-spin-point buf "screen-marked"))
+  ;; nothing past here may print: ExitBootServices takes the console away
+  (setq *uefi-say-at* nil)
 
   ;; ---- Allocate stack frame ----
   ;; 16384 bytes for memory map + 32 bytes for vars + 48 bytes shadow/5th-arg = 16464

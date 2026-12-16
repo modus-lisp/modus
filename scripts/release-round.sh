@@ -25,10 +25,12 @@
 #                      run one at a time
 #   KILN_COMMIT=...    kiln's commit (default below: kiln master whose repos.lock pins a modus
 #                      ancestor of the release commit)
-#   SNP_CPUS=96-127,224-255   the host CPUs every guest runs on (taskset): ONE socket, so every
-#                      report comes from one chip
-#   CHIP_ID=HEX        that chip's chip_id (report offset 0x1A0, 64 bytes); every report must
-#                      carry it or its round FAILs.  Written to OUTDIR/CHIP_ID.
+#   SNP_CPUS=96-127,224-255   the host CPUs every guest runs on (taskset).  This does NOT choose
+#                      the chip that signs: Linux sends every SEV command to one master PSP, so
+#                      on a two-socket host all reports carry socket 0's chip_id whichever socket
+#                      ran the guest (measured 2026-12-16; docs/snp-stage0.md)
+#   CHIP_ID=HEX        the signing chip's chip_id (report offset 0x1A0, 64 bytes); every report
+#                      must carry it or its round FAILs.  Written to OUTDIR/CHIP_ID.
 #   QEMU, CPU, MEM, TIMEOUT, SNP_STAGE0_CACHE, VCEK_CACHE   passed through to stage0-attested-build.sh
 #
 # The host-side tools (stage0-attested-build.sh, test/snp/*.py) are this script's tree's; the
@@ -42,7 +44,7 @@ WS=${1:?usage: release-round.sh WORKSPACE OUTDIR [TARGET ...]}; OUT=${2:?usage: 
 shift 2
 mkdir -p "$WS" "$OUT"; WS=$(cd "$WS" && pwd); OUT=$(cd "$OUT" && pwd)
 KILN_COMMIT=${KILN_COMMIT:-23d2d5cbdef46cbeb92e059144993c911ac23d5b}
-# This host's socket 1 (NUMA node 1) and its chip.
+# This host: CPUs of socket 1 (what this container has), and the master PSP's chip, socket 0.
 SNP_CPUS=${SNP_CPUS:-96-127,224-255}
 CHIP_ID=${CHIP_ID:-b081501a3d2844f1b52bbfed551b50f29704af6feebd05183ccebaefe404d7706ab3060432cf176ba33a2632eb74272ff92f64c47289f113052658472f4d96d6}
 TOOLS=$(cd "$(dirname "$0")/.." && pwd)
@@ -167,7 +169,7 @@ echo $CHIP_ID > "$OUT/CHIP_ID"
   echo
   echo "Every artifact below was built by ONE builder image (sha256 $BUILDER_SHA) running as an"
   echo "AMD SEV-SNP guest under stage 0 (scripts/snp-stage0.lisp), one guest per artifact, on host"
-  echo "CPUs $SNP_CPUS (one socket).  For each, verified (TARGET/verify.txt, TARGET/round.log):"
+  echo "CPUs $SNP_CPUS.  For each, verified (TARGET/verify.txt, TARGET/round.log):"
   echo "the report's signature chains VCEK <- ASK <- ARK (TARGET/vcek.pem, chain.pem, from AMD KDS);"
   echo "MEASUREMENT == the launch measurement predicted offline twice (sev-snp-measure and"
   echo "snp-stage0-measure.py, TARGET/expected-measurement.hex) from the ROM, which names the blob"

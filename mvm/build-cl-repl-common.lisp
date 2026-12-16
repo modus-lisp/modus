@@ -116,6 +116,18 @@
 ;; Same thin-head contract as :VIRT; the x86 arms are marked at each
 ;; DIVERGENCE site below.  *CL-REPL-VIRT-P* keeps its aarch64-only meaning.
 (defvar *cl-repl-x64-p*  (eq *cl-repl-platform* :x64))
+;; Three diagnostic knobs are read by the x64 boot code only under SBCL (boot/boot-x64.lisp,
+;; boot/boot-uefi-x64.lisp: #+sbcl ... #-sbcl nil -- image source, where an edit changes the
+;; image's source hash).  The image records every knob its build read, so a CCL- or ABCL-hosted
+;; image lacked these three and differed from SBCL's by exactly that.  Those hosts read them
+;; here, and refuse one that is set: they would record it and not act on it.
+#-(or sbcl modus)
+(when *cl-repl-x64-p*
+  (dolist (k '("MODUS_DF_GATE" "MODUS_FAULT_SPIN" "MODUS_SNP_SPIN_AT"))
+    (let ((v (sb-ext:posix-getenv k)))
+      (when (and v (plusp (length v)))
+        (error "~A is set, and only an SBCL-hosted build acts on it" k)))))
+
 ;; :X64 + UEFI — the same image booted through UEFI firmware (mvm/build-uefi-cl-repl.lisp):
 ;; PE32+ wrapper, boot-uefi-x64's entry stub in front of boot-x64's kernel64
 ;; entry; the attested builder's SEV-SNP mode (boot/snp-x64.lisp).  Set by the head.
@@ -130,10 +142,10 @@
 ;; it (boot-x64 EMIT-X64-STACK-GUARD).  Off, every image is byte-identical to before.
 (defvar *x64-threads-p*
   (and *cl-repl-x64-p*
-       (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_THREADS"))) (and v (string= v "1")))))
+       (let ((v (sb-ext:posix-getenv "MODUS_X64_THREADS"))) (and v (string= v "1")))))
 (defvar *x64-big-heap-p*
   (and *cl-repl-x64-p* *cl-repl-uefi-p*
-       (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_BIG_HEAP"))) (and v (string= v "1")))))
+       (let ((v (sb-ext:posix-getenv "MODUS_X64_BIG_HEAP"))) (and v (string= v "1")))))
 ;; MODUS_X64_DYN_HEAP=1 (with MODUS_X64_BIG_HEAP): the heap sized to the machine's RAM below
 ;; 4 GB instead of the fixed ~216 MB semispaces -- from 0x50000000 (above the core's RAM) as far
 ;; as the firmware's memory map has free RAM, the collector's metadata after it (boot-x64
@@ -141,7 +153,7 @@
 ;; gets the fixed layout, and then no core restores (its heap base differs).
 (defvar *x64-dyn-heap-p*
   (and *x64-big-heap-p*
-       (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_DYN_HEAP"))) (and v (string= v "1")))))
+       (let ((v (sb-ext:posix-getenv "MODUS_X64_DYN_HEAP"))) (and v (string= v "1")))))
 (defvar *x64-dyn-heap-core-source* "
 ;; THE SIZED HEAP (MODUS_X64_DYN_HEAP) is ABOVE the core's RAM at %CORE-ADDR: a saved heap fits
 ;; when it leaves the collector's 1 MB margin, and the core the stub loaded (its size in the
@@ -726,7 +738,7 @@
     ;; from mmap(2) in linux mode; the bare-metal bump allocator the aarch64
     ;; arm has is not ported yet).  MODUS_X64_JIT=1 opts in for the port work.
     (*cl-repl-x64-p*
-     (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_X64_JIT")))
+     (let ((v (sb-ext:posix-getenv "MODUS_X64_JIT")))
        (and v (string= v "1"))))
     ;; :RPI — JIT on by default; MODUS_RPI_JIT=0 builds it OFF.  The knob
     ;; exists because the aarch64 JIT early-binds `#'NAME' (compile-function-ref
@@ -737,9 +749,9 @@
     ;; native Pi 5 2026-09-04: JIT ON dies in FIND-SYSTEM; JIT OFF completes
     ;; `ql:quickload :alexandria' in 613 s with flatten/curry correct.
     ((not *cl-repl-virt-p*)
-     (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_RPI_JIT")))
+     (let ((v (sb-ext:posix-getenv "MODUS_RPI_JIT")))
        (not (and v (string= v "0")))))
-    (t (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_VIRT_JIT")))
+    (t (let ((v (sb-ext:posix-getenv "MODUS_VIRT_JIT")))
          (not (and v (string= v "0")))))))
 
 ;;; MODUS_YIELD_NOP=1 — translate the YIELD opcode as NOP instead of SEV+WFE.
@@ -749,7 +761,7 @@
 ;;; opcode; QEMU raspi3b already runs NOP (*aarch64-yield-nop* docstring).
 ;;; A/B measurement knob first; if the WFE is the measured wall, the non-actor
 ;;; CL images should default to NOP.
-(let ((v #+sbcl (sb-ext:posix-getenv "MODUS_YIELD_NOP")))
+(let ((v (sb-ext:posix-getenv "MODUS_YIELD_NOP")))
   (when (and v (string= v "1"))
     (setq modus.mvm::*aarch64-yield-nop* t)))
 
@@ -1286,7 +1298,7 @@
     ;; seam defaults, or the defaults win (last-defun-wins).  Read off the
     ;; environment because *NET-BUILD-P* is defined further down.
     (if (and *cl-repl-rpi-p*
-             (equal #+sbcl (sb-ext:posix-getenv "MODUS_NET_BUILD") "1"))
+             (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1"))
         (concatenate 'string "
 (defun %console-init ()
   ;; The screen first, so everything after it (the USB-HID line, the banner)
@@ -1299,8 +1311,8 @@
           ;; The non-blocking serial check must poll the UART READ-CHAR-SERIAL
           ;; reads -- the same choice as the translator's serial co-init below
           ;; (mini UART for a chainloaded board, MODUS_RPI_MINIUART overrides).
-          (if (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_RPI_MINIUART"))
-                    (c #+sbcl (sb-ext:posix-getenv "MODUS_RPI_CHAINLOAD")))
+          (if (let ((v (sb-ext:posix-getenv "MODUS_RPI_MINIUART"))
+                    (c (sb-ext:posix-getenv "MODUS_RPI_CHAINLOAD")))
                 (if (and v (plusp (length v)))
                     (not (string= v "0"))
                     (equal c "1")))
@@ -2013,7 +2025,7 @@
 ;; (*LISP-SPIN-AT* / %LISP-SPIN-FORM: MODUS_LISP_SPIN_AT, described below; defined here
 ;; because the x64 prologue already uses them: k-prologue, k-zeroed, k-serial.)
 (defvar *lisp-spin-at*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_LISP_SPIN_AT")))
+  (let ((v (sb-ext:posix-getenv "MODUS_LISP_SPIN_AT")))
     (and v (plusp (length v)) (string-downcase v))))
 (defun %lisp-spin-form (name)
   (if (equal name *lisp-spin-at*)
@@ -2390,7 +2402,7 @@
 ;;; (ash 1 31) yields 2147483648, CHENA is set, and enumeration proceeds.
 ;;; The DWC2 driver was never broken; it was the runtime under it.
 (defvar *net-build-p*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_NET_BUILD")))
+  (let ((v (sb-ext:posix-getenv "MODUS_NET_BUILD")))
     (and v (string= v "1"))))
 
 ;; MODUS_SSH_BUILD=1 — fold the crypto layer (SHA-256/512, ChaCha20, Poly1305,
@@ -2413,7 +2425,7 @@
 ;; map derived from the QEMU virt layout; until someone writes one, refuse the
 ;; flag loudly rather than build something that cannot work.
 (defvar *ssh-build-p*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_SSH_BUILD")))
+  (let ((v (sb-ext:posix-getenv "MODUS_SSH_BUILD")))
     (and v (string= v "1"))))
 
 ;; The SYNCHRONOUS server -- no actor scheduler, ip.lisp's poll loop serves each
@@ -2514,7 +2526,7 @@
 ;; isolated server -- see net/isolated-cl.lisp.  Threads are the substrate, so
 ;; it is refused without them rather than built half-working.
 (defvar *ssh-isolated-p*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_SSH_ISOLATED")))
+  (let ((v (sb-ext:posix-getenv "MODUS_SSH_ISOLATED")))
     (and v (string= v "1"))))
 (when (and *ssh-isolated-p*
            (not (and *ssh-build-p* (or *cl-repl-rpi-p* *cl-repl-virt-p*)
@@ -2527,7 +2539,7 @@
 ;; the REPL.  The server never returns, so the REPL is not reached.  Used by the
 ;; attested-SSH image: nothing is typed at a console that does not exist.
 (defvar *ssh-autostart-p*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_SSH_AUTOSTART")))
+  (let ((v (sb-ext:posix-getenv "MODUS_SSH_AUTOSTART")))
     (and *ssh-build-p* v (string= v "1"))))
 ;; MODUS_LISP_SPIN_AT=<name> -- a `(loop)' at that one point of the Lisp boot,
 ;; the Lisp-side twin of the UEFI stub's MODUS_SNP_SPIN_AT spin points: on a
@@ -3261,7 +3273,7 @@
         ;; prints the full "FETCHED bytes=" length.  An 88%-zero-filled tarball
         ;; then presents as a wild-pointer data abort deep inside arithmetic.
         (format nil "~%(defun %net-resp-cap () ~D)~%"
-                (or #+sbcl (let ((v (sb-ext:posix-getenv "MODUS_NET_BUFSZ")))
+                (or (let ((v (sb-ext:posix-getenv "MODUS_NET_BUFSZ")))
                              (and v (plusp (length v)) (parse-integer v)))
                     32768))
         ;; Where a byte vector's byte 0 sits relative to its tagged word: the
@@ -3437,19 +3449,19 @@
 (defvar *net-url-source*
   (if *net-build-p*
       (format nil "~%(defun %net-fetch-url () ~S)~%(defun %lib-call-expr () ~S)~%(defun %ql-http-base () ~S)~%"
-              (or #+sbcl (sb-ext:posix-getenv "MODUS_NET_URL")
+              (or (sb-ext:posix-getenv "MODUS_NET_URL")
                   "http://10.0.2.2:8080/sha1.tar")
               ;; #263 rung 3: the expression evaluated AFTER the fetched system
               ;; is installed + loaded.  A STRING, read at runtime — the build
               ;; reader cannot read `sha1:sha1-hex' (no SHA1 package until the
               ;; library loads).  Override with MODUS_LIB_EXPR.
-              (or #+sbcl (sb-ext:posix-getenv "MODUS_LIB_EXPR")
+              (or (sb-ext:posix-getenv "MODUS_LIB_EXPR")
                   "(sha1:sha1-hex \"abc\")")
               ;; Base URL for bare-metal ql:quickload: <base><name>.tar is
               ;; fetched over HTTP and installed from the in-memory bytes.  Also
               ;; a defun (limitation #7).  Default is the :8086 proxy that mirrors
               ;; the Quicklisp dist (sha1.tar, alexandria.tar, ...).
-              (or #+sbcl (sb-ext:posix-getenv "MODUS_QL_BASE")
+              (or (sb-ext:posix-getenv "MODUS_QL_BASE")
                   "http://10.0.2.2:8086/"))
       ""))
 
@@ -3655,7 +3667,7 @@
 ;; own working configuration.  Used to auto-install an app tarball (e.g. reel)
 ;; at boot, before net-actor-main, then drop to the serial REPL.
 (defvar *net-static-p*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_NET_STATIC")))
+  (let ((v (sb-ext:posix-getenv "MODUS_NET_STATIC")))
     (and v (string= v "1"))))
 
 (defvar *net-rpi-addr-block*
@@ -3704,8 +3716,8 @@
 (defvar *net-x64-addr-block*
   (concatenate 'string
    (%lisp-spin-form "post-probe")
-  (let ((ip #+sbcl (sb-ext:posix-getenv "MODUS_NET_IP"))
-        (gw #+sbcl (sb-ext:posix-getenv "MODUS_NET_GW")))
+  (let ((ip (sb-ext:posix-getenv "MODUS_NET_IP"))
+        (gw (sb-ext:posix-getenv "MODUS_NET_GW")))
     (if (and ip gw (plusp (length ip)) (plusp (length gw)))
         (format nil "  (let ((s (e1000-state-base)))
     (setf (mem-ref (+ s #x18) :u32) ~D)    ; ~A
@@ -3875,7 +3887,7 @@
 ;; That turns bring-up for a new NIC from a ~20-minute rebuild per hypothesis
 ;; into a line typed at a live board.
 (defvar *net-noauto-p*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_NET_NOAUTO")))
+  (let ((v (sb-ext:posix-getenv "MODUS_NET_NOAUTO")))
     (and v (string= v "1"))))
 
 ;; Spliced into kernel-main.  "" when the flag is off => zero bytes added.
@@ -3934,10 +3946,10 @@
 ;;; intrinsics diverge, which is why it survived this long.
 (defvar *rpi-jit-coinit-override*
   (if (and *jit-on* (not *cl-repl-x64-p*))
-      (let* ((chain (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_RPI_CHAINLOAD")))
+      (let* ((chain (let ((v (sb-ext:posix-getenv "MODUS_RPI_CHAINLOAD")))
                       (and v (string= v "1"))))
              (mini (and (not *cl-repl-virt-p*)
-                        (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_RPI_MINIUART")))
+                        (let ((v (sb-ext:posix-getenv "MODUS_RPI_MINIUART")))
                           (if (and v (plusp (length v)))
                               (not (string= v "0"))
                               chain)))))
@@ -4027,7 +4039,7 @@
   t)
 "
                 (concatenate 'string
-                  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_RPI_JIT_BITMAP")))
+                  (let ((v (sb-ext:posix-getenv "MODUS_RPI_JIT_BITMAP")))
                     (if (and v (string= v "0"))
                         ";; bitmap-enable OFF (MODUS_RPI_JIT_BITMAP=0 triage build)"
                         "(setq *aarch64-gc-bitmap-enabled* t)"))
@@ -4098,8 +4110,8 @@
 ;; after ssh.lisp (last-defun-wins), and ssh-boot zeroes the SSH state BEFORE it
 ;; calls ssh-use-default-key, so the bake survives the zeroing.
 (defvar *ssh-key-override-source*
-  (let ((auth #+sbcl (sb-ext:posix-getenv "MODUS_SSH_AUTH_KEY_HEX"))
-        (host #+sbcl (sb-ext:posix-getenv "MODUS_SSH_HOST_KEY_HEX")))
+  (let ((auth (sb-ext:posix-getenv "MODUS_SSH_AUTH_KEY_HEX"))
+        (host (sb-ext:posix-getenv "MODUS_SSH_HOST_KEY_HEX")))
     (if (and *ssh-build-p* auth host (= (length auth) 64) (= (length host) 64))
         (flet ((bytes-form (hex)
                  (with-output-to-string (s)
@@ -4138,7 +4150,7 @@
 ;;; not heap memory, so nothing moves it.  test/w32-x25519-bare.py uses it
 ;;; (W32_X25519_ARCH=arm32) for the 30-bit collector check of crypto-fast.
 (defvar *crypto-only-p*
-  (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_CRYPTO_BUILD")))
+  (let ((v (sb-ext:posix-getenv "MODUS_CRYPTO_BUILD")))
     (and v (string= v "1"))))
 (when (and *crypto-only-p* *net-build-p*)
   (error "MODUS_CRYPTO_BUILD=1 is crypto WITHOUT the net stack; MODUS_NET_BUILD=1 ~
@@ -5700,7 +5712,7 @@
           ;; MODUS_STACK_GUARD=1 puts it back (its IST1 stack turns a stack overflow
           ;; from a triple fault, invisible from the host, into a recoverable #PF).
           modus.mvm::*x64-stack-guard*
-          (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_STACK_GUARD"))) (and v (string= v "1"))))
+          (let ((v (sb-ext:posix-getenv "MODUS_STACK_GUARD"))) (and v (string= v "1"))))
     ;; translate-x64's bare #x0531 arm bumps through [%X64-BARE-JIT-LO, -HI); this image's
     ;; emission says the moved arena.  Host-side only: the image's own copy of the
     ;; translator keeps the default, which only a JIT page that itself maps exec pages
@@ -5911,7 +5923,7 @@
                -> PA 09000000 (QEMU virt)~%")
     (progn
       (defvar *rpi-cl-miniuart*
-        (let ((v #+sbcl (sb-ext:posix-getenv "MODUS_RPI_MINIUART")))
+        (let ((v (sb-ext:posix-getenv "MODUS_RPI_MINIUART")))
           (if (and v (plusp (length v)))
               (not (string= v "0"))
               ;; Default: follow the chain-load flag, because chain-loading is
@@ -6017,7 +6029,6 @@
 ;; shipping image is byte-identical.  (Arrived with the thread/region branch on
 ;; the pre-split mvm/build-rpi-cl-repl.lisp; it lives here now, kept :RPI-only
 ;; so the :virt sibling is unchanged.)
-#+sbcl
 (when cl-user::*cl-repl-rpi-p*          ; CL-USER:: — this is past (in-package :modus.mvm)
   (let ((v (sb-ext:posix-getenv "MODUS_RPI_GC_SHIM")))
     (when (and v (> (length v) 0) (not (string= v "0")))
@@ -6051,7 +6062,6 @@
 (setf *aarch64-handler-push-label* nil)
 (setf *aarch64-gc-trampoline-label* nil)
 
-#+sbcl
 (let ((sm (sb-ext:posix-getenv "MODUS_SYMMAP")))
   (when (and sm (> (length sm) 0))
     (setf modus.mvm::*write-symmap-path* sm)))
@@ -6296,7 +6306,6 @@
 ;; reproduce this image from inside Modus (test/run-uefi-ddc.sh compares the
 ;; bytes).  Not build-cli-common's MODUS_DUMP_FULL_SOURCE: that one exits
 ;; before this file appends its own arms, so its text is not what we compile.
-#+sbcl
 (let ((p (sb-ext:posix-getenv "MODUS_DDC_DUMP_SOURCE")))
   (when (and p (plusp (length p)))
     ;; the configuration record, finalized HERE so the dump and this build's own
@@ -6322,7 +6331,7 @@
                                         (cl-user::*cl-repl-mac68k-p* :mac68k)
                                         (t :rpi))
                           :source-text cl-user::*full-source*)))
-  (let ((path (or #+sbcl (sb-ext:posix-getenv "MODUS_CL_REPL_OUT")
+  (let ((path (or (sb-ext:posix-getenv "MODUS_CL_REPL_OUT")
                   (cond (cl-user::*cl-repl-virt-p* "/tmp/modus-aarch64-cl-repl.bin")
                         (cl-user::*cl-repl-uefi-p* "/tmp/modus-uefi-cl.efi")
                         (cl-user::*cl-repl-x64-p* "/tmp/modus-x64-cl-repl.bin")

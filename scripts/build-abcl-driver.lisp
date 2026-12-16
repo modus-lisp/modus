@@ -39,36 +39,55 @@
 ;; (read-all-forms-with-locations used to be O(n^2) and was overridden here;
 ;; it is now O(n) in mvm/cross.lisp itself, so no host-side override is needed.)
 
-;; 2. Skip the build script's re-load of load-mvm (already loaded + compiled).
-(let ((real #'cl:load))
+;; 2. Drive a build script form by form; JVM-compile what it has defined just before the
+;; form that builds the image.
+(defun %build-image-form-p (form)
+  (cond ((symbolp form)
+         (member (symbol-name form) '("BUILD-IMAGE" "HOST-BUILD-IMAGE") :test #'string=))
+        ((consp form)
+         (and (not (member (car form) '(defun defmacro defmethod quote function)))
+              (loop for x = form then (cdr x) while (consp x)
+                    thereis (%build-image-form-p (car x)))))))
+
+(defun %drive (path)
+  (let ((*load-truename* (truename path)) (*load-pathname* (pathname path))
+        (*package* *package*) (*readtable* *readtable*))
+    (with-open-file (s path)
+      (loop for form = (read s nil :eof)
+            until (eq form :eof)
+            do (when (%build-image-form-p form) (%compile-modus "(pre-build)"))
+               (eval form)))
+    t))
+
+;; 3. LOAD, for the build scripts: load-mvm is already loaded and compiled, so it is skipped;
+;; a nested build script (build-uefi-builder -> build-uefi-cl-repl -> build-cl-repl-common) is
+;; driven like the outer one.  A knob read BEFORE the script loads load-mvm is not in the
+;; image's configuration record on the other hosts (load-mvm installs the recorder), so the
+;; first skipped load puts the record back to what load-mvm itself read.
+(let ((real #'cl:load)
+      (reads modus.image-config:*knob-reads*)
+      (at-load-mvm (loop for k being the hash-keys of modus.image-config:*knob-reads*
+                           using (hash-value v) collect (cons k v)))
+      (first t))
   (setf (symbol-function 'cl:load)
         (lambda (f &rest args)
-          (if (search "load-mvm" (namestring (pathname f)))
-              t
-              (apply real f args)))))
-
-;; 3. Drive the build script form-by-form; recompile just before build-image.
-(defun %build-image-form-p (form)
-  (and (consp form) (eq (car form) 'cl:let)
-       (consp (cadr form)) (consp (caadr form))
-       (let ((v (cadr (caadr form))))
-         (and (consp v) (symbolp (car v))
-              (member (symbol-name (car v)) (quote ("BUILD-IMAGE" "HOST-BUILD-IMAGE")) :test (function string=))))))
+          (let ((name (pathname-name (pathname f))))
+            (cond ((equal name "load-mvm")
+                   (when first
+                     (setq first nil)
+                     (clrhash reads)
+                     (loop for (k . v) in at-load-mvm do (setf (gethash k reads) v)))
+                   t)
+                  ((and name (> (length name) 6) (string= "build-" name :end2 6)
+                        (not (equal name "build-checks")))
+                   (%drive f))
+                  (t (apply real f args)))))))
 
 ;; the script the image's configuration record names (lib/image-config.lisp)
 (defparameter *image-build-script*
   (or (ext:getenv "MODUS_ABCL_BUILD_SCRIPT") "mvm/build-generic-cli.lisp"))
 
-(let* ((script (or (ext:getenv "MODUS_ABCL_BUILD_SCRIPT")
-                   "mvm/build-generic-cli.lisp"))
-       (path (merge-pathnames script *default-pathname-defaults*))
-       (*load-truename* (truename path))
-       (*load-pathname* path)
-       (*package* (find-package :cl-user)))
+(let ((*package* (find-package :cl-user)))
   (handler-bind ((warning #'muffle-warning))
-    (with-open-file (s path)
-      (loop for form = (read s nil :eof)
-            until (eq form :eof)
-            do (when (%build-image-form-p form) (%compile-modus "(pre-build)"))
-               (eval form)))))
+    (%drive (merge-pathnames *image-build-script* *default-pathname-defaults*))))
 (ext:quit :status 0)

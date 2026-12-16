@@ -36,7 +36,7 @@
 (defvar *x64-big-heap-p* nil)
 ;; its own memory layout (build-cl-repl-common %X64-CORE-ADDR)
 (defvar *x64-builder-heap-p* t)
-(require :sb-posix)
+#+sbcl (require :sb-posix)   ; CCL and ABCL: lib/*-host-compat.lisp has SB-POSIX:SETENV
 (defun %builder-setenv-default (name value)
   (unless (sb-ext:posix-getenv name)
     (funcall (find-symbol "SETENV" "SB-POSIX") name value 1)))

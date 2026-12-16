@@ -71,13 +71,13 @@
   "Each GC bitmap: 1 bit per 16-byte granule over both semispaces (480 MB /
    128 = 3.75 MB), rounded up.")
 
-(defun i386-stack-top ()   (or *i386-stack-top-override*   +i386-stack-top+))
-(defun i386-cons-base ()   (or *i386-cons-base-override*   +i386-cons-base+))
-(defun i386-general-base () (or *i386-general-base-override* +i386-general-base+))
-
 ;; Memory regions (32-bit addresses)
 (defconstant +i386-cons-base+        #x00800000)   ; 8MB - cons space
 (defconstant +i386-general-base+     #x07800000)   ; 120MB - general heap (cross-compile needs ~70MB for 32-bit arrays)
+
+(defun i386-stack-top ()   (or *i386-stack-top-override*   +i386-stack-top+))
+(defun i386-cons-base ()   (or *i386-cons-base-override*   +i386-cons-base+))
+(defun i386-general-base () (or *i386-general-base-override* +i386-general-base+))
 
 ;; Per-CPU structures
 (defconstant +i386-percpu-base+      #x5B0000)     ; Per-CPU data area (above ssh-ipc extent)

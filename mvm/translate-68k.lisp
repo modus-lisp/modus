@@ -6442,6 +6442,10 @@
                                (error "68k chunks: no label for pc ~D" (car tr)))
                            (third n) token))))))
 
+;; The reload-token records: above their first use, see
+;; test/forward-constants.lisp.
+(defconstant +68k-reload-records+ 256)
+
 (defun m68k-emit-paged-section (buf)
   "Paged: COLD-ENTER, the Mac's loader, the stream table and the home table,
    the descriptor the disk builder finds, then every stream (the section)."
@@ -6671,7 +6675,6 @@
 ;;; (perhaps evicting others the same way) and the thread continues at the same
 ;;; offset.  Records are recycled by marking: before rewriting, every record a
 ;;; root still points at is marked, the rest are free.
-(defconstant +68k-reload-records+ 256)
 
 (defun m68k-reload-token-index ()
   "The RELOAD token's index: one past every shape (M68K-EMIT-THREAD-DISPATCH),

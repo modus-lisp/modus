@@ -64,6 +64,66 @@
   "Bare arm32: MMIO-DO-READ32 / -WRITE32's words, the address at +0 and the value at +8, in the
    boot stub's variable page (boot-arm32-cl's +ARM32-CL-VARS-VA+ #x1000, past its variables).")
 
+;;; CONSTANTS COME BEFORE THEIR FIRST USE in this file.  The native tier bakes it into the
+;;; image, whose compiler reads it once, in order: a constant used above its DEFCONSTANT
+;;; is compiled as a read of a global nothing sets -- NIL.  SBCL never notices.  (The object
+;;; tag sat below ARM32-FLOAT-BOX, and every function with a generic AREF was refused.)
+;;; test/forward-constants.lisp checks it.
+
+;;; ============================================================
+;;; ARM32 Condition Codes
+;;; ============================================================
+
+(defconstant +arm-cc-eq+ #x0)   ; Z=1 (equal)
+(defconstant +arm-cc-ne+ #x1)   ; Z=0 (not equal)
+(defconstant +arm-cc-cs+ #x2)   ; C=1 (unsigned >=)
+(defconstant +arm-cc-cc+ #x3)   ; C=0 (unsigned <)
+(defconstant +arm-cc-mi+ #x4)   ; N=1 (negative)
+(defconstant +arm-cc-pl+ #x5)   ; N=0 (positive/zero)
+(defconstant +arm-cc-hi+ #x8)   ; C=1 & Z=0 (unsigned >)
+(defconstant +arm-cc-ls+ #x9)   ; C=0 | Z=1 (unsigned <=)
+(defconstant +arm-cc-ge+ #xA)   ; N=V (signed >=)
+(defconstant +arm-cc-lt+ #xB)   ; N!=V (signed <)
+(defconstant +arm-cc-gt+ #xC)   ; Z=0 & N=V (signed >)
+(defconstant +arm-cc-le+ #xD)   ; Z=1 | N!=V (signed <=)
+(defconstant +arm-cc-al+ #xE)   ; always
+
+;;; Data-processing opcodes
+(defconstant +arm-dp-and+ #b0000)
+(defconstant +arm-dp-eor+ #b0001)
+(defconstant +arm-dp-sub+ #b0010)
+(defconstant +arm-dp-rsb+ #b0011)
+(defconstant +arm-dp-add+ #b0100)
+(defconstant +arm-dp-tst+ #b1000)
+(defconstant +arm-dp-cmp+ #b1010)
+(defconstant +arm-dp-orr+ #b1100)
+(defconstant +arm-dp-mov+ #b1101)
+(defconstant +arm-dp-bic+ #b1110)
+(defconstant +arm-dp-mvn+ #b1111)
+
+;;; ============================================================
+;;; Object tag
+;;; ============================================================
+
+(defconstant +arm32-object-tag+ 9
+  "Low-nibble tag on an object pointer: 9, +TAG-OBJECT+, as on every other port.
+
+   arm32 used 2.  The shared compiler needs every pointer tag ODD: it tests for
+   a fixnum with the low bit alone (compile-integerp is `test x, 1') and for an
+   array or string by comparing OBJ-TAG with a baked +TAG-OBJECT+ of 9.  With
+   tag 2, (integerp <string>) was T and (stringp <string>) NIL for every object
+   -- r28-object-predicates answered 12 here, exactly as it did on RISC-V before
+   that port moved to 9.  Tag 9 needs 16-byte objects; arm32 already rounds
+   objects to 16 and advances conses by 16, so nothing else had to change.")
+
+;;; ARM EABI system call numbers (see *ARM32-LINUX-MODE*)
+(defconstant +arm-linux-sys-exit+  1)
+(defconstant +arm-linux-sys-read+  3)
+(defconstant +arm-linux-sys-write+ 4)
+(defconstant +arm-linux-sys-mmap2+ 192
+  "mmap2, whose 6th argument is the offset in 4096-byte PAGES, not bytes.
+   Harmless at offset 0, which is all an anonymous mapping needs.")
+
 (defun arm32-uart-tx-off ()
   (case *arm32-uart-kind* (:samsung #x20) (:imx #x40) (t 0)))
 
@@ -189,24 +249,6 @@
   "Compute the frame offset for a spilled virtual register."
   (let ((slot (- vreg +arm32-max-inline+)))
     (+ (- +arm32-spill-base+ (- +arm32-frame-size+ *arm32-frame-bytes*)) (* slot 4))))
-
-;;; ============================================================
-;;; ARM32 Condition Codes
-;;; ============================================================
-
-(defconstant +arm-cc-eq+ #x0)   ; Z=1 (equal)
-(defconstant +arm-cc-ne+ #x1)   ; Z=0 (not equal)
-(defconstant +arm-cc-cs+ #x2)   ; C=1 (unsigned >=)
-(defconstant +arm-cc-cc+ #x3)   ; C=0 (unsigned <)
-(defconstant +arm-cc-mi+ #x4)   ; N=1 (negative)
-(defconstant +arm-cc-pl+ #x5)   ; N=0 (positive/zero)
-(defconstant +arm-cc-hi+ #x8)   ; C=1 & Z=0 (unsigned >)
-(defconstant +arm-cc-ls+ #x9)   ; C=0 | Z=1 (unsigned <=)
-(defconstant +arm-cc-ge+ #xA)   ; N=V (signed >=)
-(defconstant +arm-cc-lt+ #xB)   ; N!=V (signed <)
-(defconstant +arm-cc-gt+ #xC)   ; Z=0 & N=V (signed >)
-(defconstant +arm-cc-le+ #xD)   ; Z=1 | N!=V (signed <=)
-(defconstant +arm-cc-al+ #xE)   ; always
 
 ;;; ============================================================
 ;;; ARM32 Code Buffer
@@ -461,17 +503,6 @@
 ;;; --- Data Processing (register operand) ---
 ;;; cond[31:28] | 00 | 0[25] | opcode[24:21] | S[20] | Rn[19:16] | Rd[15:12] | shift[11:7] | shtype[6:5] | 0[4] | Rm[3:0]
 
-(defconstant +arm-dp-and+ #b0000)
-(defconstant +arm-dp-eor+ #b0001)
-(defconstant +arm-dp-sub+ #b0010)
-(defconstant +arm-dp-rsb+ #b0011)
-(defconstant +arm-dp-add+ #b0100)
-(defconstant +arm-dp-tst+ #b1000)
-(defconstant +arm-dp-cmp+ #b1010)
-(defconstant +arm-dp-orr+ #b1100)
-(defconstant +arm-dp-mov+ #b1101)
-(defconstant +arm-dp-bic+ #b1110)
-(defconstant +arm-dp-mvn+ #b1111)
 
 (defconstant +arm-shift-lsl+ 0)
 (defconstant +arm-shift-lsr+ 1)
@@ -1543,21 +1574,6 @@
                     :shift-type +arm-shift-lsl+ :shift-amt 5)
       (arm32-pop buf (ash 1 +arm-r0+))
       (arm32-bx buf +arm-lr+))))
-
-;;; ============================================================
-;;; Object tag
-;;; ============================================================
-
-(defconstant +arm32-object-tag+ 9
-  "Low-nibble tag on an object pointer: 9, +TAG-OBJECT+, as on every other port.
-
-   arm32 used 2.  The shared compiler needs every pointer tag ODD: it tests for
-   a fixnum with the low bit alone (compile-integerp is `test x, 1') and for an
-   array or string by comparing OBJ-TAG with a baked +TAG-OBJECT+ of 9.  With
-   tag 2, (integerp <string>) was T and (stringp <string>) NIL for every object
-   -- r28-object-predicates answered 12 here, exactly as it did on RISC-V before
-   that port moved to 9.  Tag 9 needs 16-byte objects; arm32 already rounds
-   objects to 16 and advances conses by 16, so nothing else had to change.")
 
 (defun arm32-slot-base (vobj)
   "Byte offset from a TAGGED pointer to its slot 0.  Header word at raw+0,
@@ -4843,15 +4859,8 @@
    ARM EABI PUTS THE SYSCALL NUMBER IN R7, not in the SVC immediate — `svc #0'
    with r7 = number and arguments in r0..r6.  (The obsolete OABI encoded the
    number in the instruction; kernels still accept it but nothing should emit
-   it.)  The numbers below are ARM's own table, close to i386's but not RV64's:
+   it.)  The numbers (+ARM-LINUX-SYS-...+, above) are ARM's own table, close to i386's but not RV64's:
    write is 4 here and 64 there.")
-
-(defconstant +arm-linux-sys-exit+  1)
-(defconstant +arm-linux-sys-read+  3)
-(defconstant +arm-linux-sys-write+ 4)
-(defconstant +arm-linux-sys-mmap2+ 192
-  "mmap2, whose 6th argument is the offset in 4096-byte PAGES, not bytes.
-   Harmless at offset 0, which is all an anonymous mapping needs.")
 
 (defun arm32-svc (buf)
   "SVC #0 — the EABI syscall instruction (0xEF000000)."

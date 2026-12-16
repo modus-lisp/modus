@@ -117,11 +117,11 @@ for d in "$WORKDIR"/mx-fix/*/; do
 done
 echo "builds: $nb at fix, $nbad newly broken"
 
-# Keep the build logs and the two images the gate still needs; the rest is
+# Keep the build logs and the three images the gate still needs; the rest is
 # about a gigabyte per side.
 for side in mx-base mx-fix; do
   for d in "$WORKDIR/$side"/*/; do
-    case $(basename "$d") in x64-cli|web) ;; *) rm -rf "$d/tmp" ;; esac
+    case $(basename "$d") in x64-cli|aarch64-cli|web) ;; *) rm -rf "$d/tmp" ;; esac
   done
 done
 
@@ -143,6 +143,20 @@ if [ -z "${MODUS_GATE_NO_WEB:-}" ] && command -v node > /dev/null 2>&1 && [ -s "
   fi
 else
   echo "web: skipped (MODUS_GATE_NO_WEB, no node, or no web image)"
+fi
+
+# ---- 2b. threads on AArch64 ---------------------------------------------------
+# The sweep below is x64's: an AArch64 release once shipped with MAKE-THREAD
+# crashing two times in three.  Twenty fresh processes, one thread each.
+A64=$(find "$WORKDIR/mx-fix/aarch64-cli/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)
+if [ -n "$A64" ] && command -v qemu-aarch64-static > /dev/null 2>&1; then
+  if "$FIX_WT/test/run-thread-start.sh" "$A64" 20 qemu-aarch64-static > "$WORKDIR/a64-threads.log" 2>&1; then
+    echo "aarch64 threads: PASS ($(tail -1 "$WORKDIR/a64-threads.log"))"
+  else
+    echo "aarch64 threads: FAIL ($(tail -1 "$WORKDIR/a64-threads.log"); see $WORKDIR/a64-threads.log)"; FAIL=1
+  fi
+else
+  echo "aarch64 threads: skipped (no aarch64 CLI, or no qemu-aarch64-static)"
 fi
 
 # ---- 3. conformance -----------------------------------------------------------

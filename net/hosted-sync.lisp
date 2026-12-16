@@ -3425,7 +3425,8 @@ Stopping.
                         (%gc-write64 (%thr-pending-slot) slot)
                         (%gc-write64 (%thr-ack) 0)
                         ;; The child's own window, ready BEFORE it exists; the
-                        ;; clone stub reads the base from 0x10005020.
+                        ;; clone stub (x86-64's and AArch64's) reads its base from
+                        ;; 0x10005020.
                         (%gc-write64 (%conv-addr #x10005020) (%tls-prepare-block slot))
                         (let ((tid (%spawn-thread (%thr-trampoline-entry)
                                                   (+ stk *thr-stack-bytes*)

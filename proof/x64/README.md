@@ -39,8 +39,7 @@ all 94,168 templates are the proved bytes and `tmpltest` finds none wrong.
 every register pattern.  The spec and model gained byte memory, `movzx` and 32-bit loads; the
 theorems (`ImplM`) add that the heap is preserved and assume the addresses read are outside
 the frame's spill area.  One more latent translator bug (9: `:aref` with the object in VR),
-fixed on modus branch `x64-aref-vr` and **not yet on main**; the proofs are about the fixed
-template.  Details in `docs/divergence.md`, "Slice 2".
+fixed on modus main (bd838172, gated 2026-12-16); the proofs are about the fixed template.  Details in `docs/divergence.md`, "Slice 2".
 `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 

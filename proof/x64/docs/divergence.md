@@ -82,7 +82,7 @@ templates from modus main 9955f56a (every register pattern; `:obj-ref` index 0, 
 
 | # | what | templates | in the build | status |
 |---|------|-----------|--------------|--------|
-| 9 | `:aref` with the object in VR: the scaled index is computed in RAX first, so the object is gone before it is added; `(aref Vd VR Vi)` reads `[8*i + 7]` | 400 of 8,000: exactly `phys o = some 0` | no (0 sites) | fixed on modus branch `x64-aref-vr` (7caab2f6): the address goes through R13 in that case.  **Not on main yet.**  `Emit.lean` and `aref_impl` follow the fix |
+| 9 | `:aref` with the object in VR: the scaled index is computed in RAX first, so the object is gone before it is added; `(aref Vd VR Vi)` reads `[8*i + 7]` | 400 of 8,000: exactly `phys o = some 0` | no (0 sites) | fixed on modus main bd838172 (2026-12-16; gate: 31 builds, ANSI 21,944/21,944 at both refs, three DDCs; kiln/bin/ci 57 passed after a glass flake rerun): the address goes through R13 in that case.  `Emit.lean` and `aref_impl` follow the fix |
 | 10 | `:aref` computes the address in RAX: VR changes unless it is the destination (or the object is VR, the fixed arm) | by design | yes | clobber set `karef d o` |
 | 11 | `:load` with a spilled address or destination uses RAX without saving it | by design | yes | clobber set `kload d a` |
 | 12 | `:consp`/`:atom` with destination VN: the template writes Vd and then reads VN for the other answer | 20 each | no (0 sites) | not a bug: VN is never a destination.  `Op.ok` requires `d ≠ 19`, the theorems assume it, the test checks those bytes only |

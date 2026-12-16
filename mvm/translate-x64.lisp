@@ -1917,12 +1917,41 @@
 ;;;   2. Apply ALU op with Vb as source
 ;;;   3. Store result if dest was scratch
 
+(defun emit-divmod-operands (buf va vb)
+  "Va untagged into RAX, Vb untagged into RCX, through the stack (both may be in RAX, RCX
+   or RDX).  Vb = VR is pushed first: loading Va into RAX would destroy it."
+  (cond
+    ((and (eq (vreg-phys vb) 'rax) (not (eq (vreg-phys va) 'rax)))
+     (emit-push buf 'rax)
+     (emit-load-vreg buf va 'rax)
+     (emit-pop buf 'rcx))
+    (t
+     (emit-load-vreg buf va 'rax)
+     (emit-push buf 'rax)
+     (emit-load-vreg buf vb 'rax)
+     (emit-push buf 'rax)
+     (emit-pop buf 'rcx)
+     (emit-pop buf 'rax)))
+  (emit-sar-reg-imm buf 'rcx 1)
+  (emit-sar-reg-imm buf 'rax 1))
+
 (defun emit-alu-rrr (buf emitter vd va vb)
   "Emit a two-operand ALU pattern for (op Vd, Va, Vb).
    EMITTER is (lambda (buf dst-phys src-phys)) that emits the ALU op."
   (let* ((d (dest-phys-or-scratch vd))
          (pa (vreg-phys va))
          (pb (vreg-phys vb)))
+    ;; Vb lives in d and Va does not (Vd = Vb, or Vd spilled and Vb = VR): getting Va
+    ;; into d would destroy Vb, so Vb goes to R13 first.  (mvmproof: (bor V5 VR V5) was
+    ;; mov rcx,rax; or rcx,rcx, in SSH-ENCRYPT-PACKET among others.)
+    (when (and pb (eq pb d) (not (eq pa d)))
+      (emit-push buf 'r13)
+      (emit-mov-reg-reg buf 'r13 d)
+      (if pa (emit-mov-reg-reg buf d pa) (emit-load-vreg buf va d))
+      (funcall emitter buf d 'r13)
+      (emit-pop buf 'r13)
+      (maybe-store-scratch buf vd)
+      (return-from emit-alu-rrr nil))
     ;; Step 1: get Va into d
     (cond
       (pa (unless (eq pa d) (emit-mov-reg-reg buf d pa)))
@@ -3770,11 +3799,18 @@
                 (va (second operands))
                 (vb (third operands))
                 (d (dest-phys-or-scratch vd)))
+           ;; Vb lives in d: untagging Va in d would halve Vb before IMUL reads it
+           ;; ((mul V0 V0 V0) gave n*n/2), so Vb goes to R13 first.
+           (when (eq (vreg-phys vb) d)
+             (emit-push buf 'r13)
+             (emit-mov-reg-reg buf 'r13 d))
            ;; Load Va into d and untag.
            (emit-load-vreg buf va d)
            (emit-sar-reg-imm buf d 1)
            ;; IMUL d, Vb (tagged) → tagged result directly.
            (let ((pb (vreg-phys vb)))
+             (if (eq pb d)
+                 (progn (emit-imul-reg-reg buf d 'r13) (emit-pop buf 'r13))
              (if pb
                  (emit-imul-reg-reg buf d pb)
                  (progn
@@ -3782,7 +3818,7 @@
                      (emit-push buf tmp)
                      (emit-load-vreg buf vb tmp)
                      (emit-imul-reg-reg buf d tmp)
-                     (emit-pop buf tmp)))))
+                     (emit-pop buf tmp))))))
            (maybe-store-scratch buf vd)))
 
         ((op= +op-mul-checked+)
@@ -4131,17 +4167,7 @@
          (let ((vd (first operands))
                (va (second operands))
                (vb (third operands)))
-           ;; Save both operands to stack (safe regardless of physical mapping)
-           (emit-load-vreg buf va 'rax)
-           (emit-push buf 'rax)
-           (emit-load-vreg buf vb 'rax)
-           (emit-push buf 'rax)
-           ;; Pop divisor → RCX, untag
-           (emit-pop buf 'rcx)
-           (emit-sar-reg-imm buf 'rcx 1)
-           ;; Pop dividend → RAX, untag
-           (emit-pop buf 'rax)
-           (emit-sar-reg-imm buf 'rax 1)
+           (emit-divmod-operands buf va vb)
            ;; CQO: sign-extend RAX → RDX:RAX (safe: Vb is in RCX)
            (emit-bytes buf #x48 #x99)
            ;; IDIV RCX: RAX = quotient, RDX = remainder
@@ -4156,14 +4182,7 @@
          (let ((vd (first operands))
                (va (second operands))
                (vb (third operands)))
-           (emit-load-vreg buf va 'rax)
-           (emit-push buf 'rax)
-           (emit-load-vreg buf vb 'rax)
-           (emit-push buf 'rax)
-           (emit-pop buf 'rcx)
-           (emit-sar-reg-imm buf 'rcx 1)
-           (emit-pop buf 'rax)
-           (emit-sar-reg-imm buf 'rax 1)
+           (emit-divmod-operands buf va vb)
            (emit-bytes buf #x48 #x99)         ; CQO
            (emit-bytes buf #x48 #xF7 #xF9)    ; IDIV RCX
            ;; Remainder in RDX → re-tag
@@ -4234,7 +4253,10 @@
                 (count (third operands))
                 (d (dest-phys-or-scratch vd)))
            (emit-load-vreg buf vs d)
-           (emit-shl-reg-imm buf d count)
+           ;; x86 masks the count to 6 bits; a left shift of 64 or more is 0 (as :shr).
+           (if (>= count 64)
+               (emit-mov-reg-imm buf d 0)
+               (emit-shl-reg-imm buf d count))
            (maybe-store-scratch buf vd)))
 
         ((op= +op-shr+)
@@ -4318,16 +4340,16 @@
                 (emit-cmp-reg-reg buf pa pb))
                ;; Va physical, Vb spilled
                ((and pa (null pb))
-                (emit-push buf 'rax)
-                (emit-load-vreg buf vb 'rax)
-                (emit-cmp-reg-reg buf pa 'rax)
-                (emit-pop buf 'rax))
+                (emit-push buf 'r13)          ; not RAX: Va may be VR
+                (emit-load-vreg buf vb 'r13)
+                (emit-cmp-reg-reg buf pa 'r13)
+                (emit-pop buf 'r13))
                ;; Va spilled, Vb physical
                ((and (null pa) pb)
-                (emit-push buf 'rax)
-                (emit-load-vreg buf va 'rax)
-                (emit-cmp-reg-reg buf 'rax pb)
-                (emit-pop buf 'rax))
+                (emit-push buf 'r13)          ; not RAX: Vb may be VR
+                (emit-load-vreg buf va 'r13)
+                (emit-cmp-reg-reg buf 'r13 pb)
+                (emit-pop buf 'r13))
                ;; Both spilled
                (t
                 (emit-push buf 'rax)
@@ -4364,15 +4386,15 @@
                ((and pa pb)
                 (emit-test-reg-reg buf pa pb))
                ((and pa (null pb))
-                (emit-push buf 'rax)
-                (emit-load-vreg buf vb 'rax)
-                (emit-test-reg-reg buf pa 'rax)
-                (emit-pop buf 'rax))
+                (emit-push buf 'r13)          ; not RAX: Va may be VR
+                (emit-load-vreg buf vb 'r13)
+                (emit-test-reg-reg buf pa 'r13)
+                (emit-pop buf 'r13))
                ((and (null pa) pb)
-                (emit-push buf 'rax)
-                (emit-load-vreg buf va 'rax)
-                (emit-test-reg-reg buf 'rax pb)
-                (emit-pop buf 'rax))
+                (emit-push buf 'r13)          ; not RAX: Vb may be VR
+                (emit-load-vreg buf va 'r13)
+                (emit-test-reg-reg buf 'r13 pb)
+                (emit-pop buf 'r13))
                (t
                 (emit-push buf 'rax)
                 (emit-push buf 'r13)

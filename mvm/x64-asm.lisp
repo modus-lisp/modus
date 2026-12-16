@@ -661,9 +661,9 @@
 (defun emit-test-reg-imm (buf reg imm)
   "TEST reg, imm - sets flags based on AND without storing result"
   (cond
-    ;; For small immediates that fit in a byte and only test low bits,
-    ;; we can use TEST AL, imm8 (0xA8) which is simpler
-    ((and (eq reg 'rax) (<= 0 imm 255))
+    ;; TEST AL, imm8 (0xA8) when the byte test gives the same flags: SF is bit 7
+    ;; there and bit 63 of the 64-bit test, so the immediate must be 0..127.
+    ((and (eq reg 'rax) (<= 0 imm 127))
      (emit-byte buf #xA8)
      (emit-byte buf imm))
     ;; General case: TEST r/m64, imm32 uses 0xF7 /0

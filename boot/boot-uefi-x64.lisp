@@ -27,6 +27,24 @@
 ;; As two little-endian qwords:
 (defconstant +gop-guid-qw0+ #x4A3823DC9042A9DE)
 (defconstant +gop-guid-qw1+ #x6A5180D0DE7AFB96)
+;; EFI_UGA_DRAW_PROTOCOL {982C298B-F4FA-41CB-B838-77AA688FB839}: what Macs before late 2008 offer
+;; instead of GOP (rEFIt's notes on Apple's EFI: "all earlier models only expose the UgaDraw
+;; protocol").  Apple's console control {F42F7782-012E-4C12-9956-49F94304F721} puts their screen
+;; in graphics mode.
+(defconstant +uga-guid-qw0+ #x41CBF4FA982C298B)
+(defconstant +uga-guid-qw1+ #x39B88F68AA7738B8)
+(defconstant +apple-cc-guid-qw0+ #x4C12012EF42F7782)
+(defconstant +apple-cc-guid-qw1+ #x21F70443F9495699)
+;; THE SCREEN'S MARKER.  Before ExitBootServices the stub fills column 0 of the screen with this
+;; pixel through the firmware's own Blt (GOP's or UGA's), so the desk can find where the screen
+;; really is in memory and how far apart its rows are -- what UGA never says, and what the 11"
+;; MacBook Air's GOP says wrongly (1366 pixels a row where there are 2048; Linux 97fb8507).
+;; GRUB's efi_uga finds the framebuffer the same way.  vessel src/t420-x64.lisp reads it.
+(defconstant +screen-marker+ #x121314)
+(defconstant +screen-source-addr+ #x1B0B0)  ; u32: 1 GOP, 2 UGA, 0 neither
+(defconstant +screen-marked-addr+ #x1B0B4)  ; u32: 1 when column 0 holds the marker
+(defconstant +screen-proto-addr+  #x1B0B8)  ; u64: the protocol the marker is drawn with
+(defconstant +screen-row-addr+    #x1B0D0)  ; u32: GOP's pixels a row as the marker measured them
 
 ;; Framebuffer info memory layout
 ;; THE FRAMEBUFFER WORDS AND THE FONT LIVE BELOW THE IMAGE, NOT AT 0x600100 /
@@ -361,6 +379,11 @@
 
   ;; Pre-zero fb_valid so it stays 0 on failure
   (uefi-emit-store-imm32-abs32 buf +fb-valid-addr+ 0)
+  (uefi-emit-store-imm32-abs32 buf +screen-source-addr+ 0)
+  (uefi-emit-store-imm32-abs32 buf +screen-marked-addr+ 0)
+  (uefi-emit-store-imm32-abs32 buf +screen-row-addr+ 0)
+  (uefi-emit-store-imm32-abs32 buf +screen-proto-addr+ 0)
+  (uefi-emit-store-imm32-abs32 buf (+ +screen-proto-addr+ 4) 0)
 
   ;; Allocate sub-frame: 104 bytes (shadow=32 + GUID=16 + Interface=8, then
   ;; EMIT-UEFI-GOP-BEST-MODE's five slots at 56..95)
@@ -451,6 +474,11 @@
 
     ;; fb_valid = 1
     (uefi-emit-store-imm32-abs32 buf +fb-valid-addr+ 1)
+    ;; the screen came from GOP, whose Blt draws the marker (EMIT-UEFI-SCREEN-MARKER)
+    (uefi-emit-store-imm32-abs32 buf +screen-source-addr+ 1)
+    (uefi-emit-mov-reg-mem buf +rax+ +rsp+ 48)
+    (uefi-emit-mov-reg-imm64 buf +rdi+ +screen-proto-addr+)
+    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x07)  ; mov [rdi], rax
 
     ;; Patch JNZ to land here
     (let* ((here (mvm-buffer-position buf))
@@ -463,6 +491,155 @@
 
   ;; Deallocate sub-frame
   (uefi-emit-add-rsp buf 104))
+
+;;; UGA, WHERE THERE IS NO GOP: the Macs before late 2008.  UGA Draw has GetMode (width, height,
+;;; depth, refresh) and Blt, and no framebuffer address: the desk finds that from the marker.
+;;; The size goes where GOP's would (#x1B024/#x1B028, the text geometry, pixels a row as a first
+;;; guess), fb_valid stays 0 -- nothing may draw before the desk has found the screen -- and
+;;; #x1B0B0 says 2.  Then Apple's console control, where there is one, to graphics mode, as
+;;; GRUB's efi_uga does before it draws.
+
+(defun uefi-emit-jcc32 (buf cc)
+  "jCC rel32 with a placeholder (CC #x84 = jz, #x85 = jnz).  (position . 6), for EMIT-X64-PATCH-JMP32."
+  (let ((p (mvm-buffer-position buf)))
+    (mvm-emit-byte buf #x0F) (mvm-emit-byte buf cc) (mvm-emit-u32 buf 0)
+    (cons p 6)))
+
+(defun uefi-emit-mov-rsp-qword-imm32 (buf disp imm)
+  "mov qword [rsp+DISP8], IMM32 (sign-extended)."
+  (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xC7) (mvm-emit-byte buf #x44)
+  (mvm-emit-byte buf #x24) (mvm-emit-byte buf disp) (mvm-emit-u32 buf imm))
+
+(defun uefi-emit-locate (buf qw0 qw1)
+  "LocateProtocol(GUID QW0:QW1) into [rsp+48] (zeroed first), the GUID at [rsp+32].  R14 =
+   BootServices; EAX = the status after."
+  (mvm-emit-byte buf #x31) (mvm-emit-byte buf #xC0)              ; xor eax, eax
+  (uefi-emit-mov-mem-reg buf +rsp+ 48 +rax+)
+  (uefi-emit-mov-reg-imm64 buf +rax+ qw0)
+  (uefi-emit-mov-mem-reg buf +rsp+ 32 +rax+)
+  (uefi-emit-mov-reg-imm64 buf +rax+ qw1)
+  (uefi-emit-mov-mem-reg buf +rsp+ 40 +rax+)
+  (uefi-emit-lea-rsp buf +rcx+ 32)
+  (mvm-emit-byte buf #x31) (mvm-emit-byte buf #xD2)              ; xor edx, edx
+  (uefi-emit-lea-rsp buf +r8+ 48)
+  (uefi-emit-call-mem buf +r14+ +efi-bs-locate-protocol+)
+  (mvm-emit-byte buf #x85) (mvm-emit-byte buf #xC0))             ; test eax, eax
+
+(defun emit-uefi-uga-query (buf)
+  "After EMIT-UEFI-GOP-QUERY: when it found nothing, UGA's mode (see above).  R14 = BootServices."
+  (uefi-emit-load-eax-abs32 buf +fb-valid-addr+)
+  (mvm-emit-byte buf #x85) (mvm-emit-byte buf #xC0)              ; test eax, eax
+  (let ((skip (uefi-emit-jcc32 buf #x85)) (out nil))             ; GOP's screen: nothing to do
+    (uefi-emit-sub-rsp buf 104)
+    (uefi-emit-locate buf +uga-guid-qw0+ +uga-guid-qw1+)
+    (push (uefi-emit-jcc32 buf #x85) out)
+    (uefi-emit-mov-reg-mem buf +rbx+ +rsp+ 48)                   ; RBX = UGA
+    ;; GetMode(This, &H [rsp+56], &V [rsp+60], &Depth [rsp+64], &Refresh [rsp+68])
+    (uefi-emit-mov-reg-reg buf +rcx+ +rbx+)
+    (uefi-emit-lea-rsp buf +rdx+ 56)
+    (uefi-emit-lea-rsp buf +r8+ 60)
+    (uefi-emit-lea-rsp buf +r9+ 64)
+    (uefi-emit-lea-rsp buf +rax+ 68)
+    (uefi-emit-mov-mem-reg buf +rsp+ 32 +rax+)
+    (uefi-emit-call-mem buf +rbx+ 0)
+    (mvm-emit-byte buf #x85) (mvm-emit-byte buf #xC0)
+    (push (uefi-emit-jcc32 buf #x85) out)
+    ;; the protocol, for the marker
+    (uefi-emit-mov-reg-imm64 buf +rdi+ +screen-proto-addr+)
+    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x1F)  ; mov [rdi], rbx
+    ;; width: the mode's, pixels a row (a guess the marker corrects), text columns
+    (mvm-emit-byte buf #x8B) (mvm-emit-byte buf #x44) (mvm-emit-byte buf #x24) (mvm-emit-byte buf 56)
+    (uefi-emit-store-eax-abs32 buf #x1B024)
+    (uefi-emit-store-eax-abs32 buf +fb-ppsl-addr+)
+    (uefi-emit-shr-eax-imm buf 3)
+    (uefi-emit-store-eax-abs32 buf +fb-tcols-addr+)
+    ;; height
+    (mvm-emit-byte buf #x8B) (mvm-emit-byte buf #x44) (mvm-emit-byte buf #x24) (mvm-emit-byte buf 60)
+    (uefi-emit-store-eax-abs32 buf #x1B028)
+    (uefi-emit-shr-eax-imm buf 3)
+    (uefi-emit-store-eax-abs32 buf +fb-trows-addr+)
+    ;; UGA's pixel is GOP's PixelBlueGreenRedReserved8BitPerColor
+    (uefi-emit-store-imm32-abs32 buf +fb-pixfmt-addr+ 1)
+    (uefi-emit-store-imm32-abs32 buf +fb-cx-addr+ 0)
+    (uefi-emit-store-imm32-abs32 buf +fb-cy-addr+ 0)
+    (uefi-emit-store-imm32-abs32 buf +screen-source-addr+ 2)
+    ;; Apple's console control, where there is one: SetMode(This, EfiConsoleControlScreenGraphics)
+    (uefi-emit-locate buf +apple-cc-guid-qw0+ +apple-cc-guid-qw1+)
+    (push (uefi-emit-jcc32 buf #x85) out)
+    (uefi-emit-mov-reg-mem buf +rcx+ +rsp+ 48)
+    (mvm-emit-byte buf #xBA) (mvm-emit-u32 buf 1)                ; mov edx, 1
+    (uefi-emit-call-mem buf +rcx+ 8)
+    (emit-x64-patch-jmp32 buf out (mvm-buffer-position buf))
+    (uefi-emit-add-rsp buf 104)
+    (emit-x64-patch-jmp32 buf (list skip) (mvm-buffer-position buf))))
+
+(defun emit-uefi-screen-marker (buf)
+  "Column 0 of the screen, every row, in +SCREEN-MARKER+, through the Blt of the protocol the
+   screen came from (GOP's and UGA's take the same arguments: This, pixel, EfiBltVideoFill = 0,
+   source x y, destination x y, width, height, delta).  #x1B0B4 = 1 when the firmware drew it."
+  (uefi-emit-mov-reg-imm64 buf +rbx+ +screen-proto-addr+)
+  (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x8B) (mvm-emit-byte buf #x1B)      ; mov rbx, [rbx]
+  (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x85) (mvm-emit-byte buf #xDB)      ; test rbx, rbx
+  (let ((skip (uefi-emit-jcc32 buf #x84)) out)
+    (uefi-emit-sub-rsp buf 104)
+    (mvm-emit-byte buf #xC7) (mvm-emit-byte buf #x44) (mvm-emit-byte buf #x24) (mvm-emit-byte buf 88)
+    (mvm-emit-u32 buf +screen-marker+)                           ; the pixel at [rsp+88]
+    (uefi-emit-mov-reg-reg buf +rcx+ +rbx+)
+    (uefi-emit-lea-rsp buf +rdx+ 88)
+    (mvm-emit-byte buf #x45) (mvm-emit-byte buf #x31) (mvm-emit-byte buf #xC0)    ; xor r8d, r8d
+    (mvm-emit-byte buf #x45) (mvm-emit-byte buf #x31) (mvm-emit-byte buf #xC9)    ; xor r9d, r9d
+    (uefi-emit-mov-rsp-qword-imm32 buf 32 0)                     ; source y
+    (uefi-emit-mov-rsp-qword-imm32 buf 40 0)                     ; destination x
+    (uefi-emit-mov-rsp-qword-imm32 buf 48 0)                     ; destination y
+    (uefi-emit-mov-rsp-qword-imm32 buf 56 1)                     ; width
+    (uefi-emit-load-eax-abs32 buf #x1B028)
+    (uefi-emit-mov-mem-reg buf +rsp+ 64 +rax+)                   ; height: every row
+    (uefi-emit-mov-rsp-qword-imm32 buf 72 0)                     ; delta
+    (uefi-emit-call-mem buf +rbx+ #x10)
+    (mvm-emit-byte buf #x85) (mvm-emit-byte buf #xC0)
+    (push (uefi-emit-jcc32 buf #x85) out)
+    (uefi-emit-store-imm32-abs32 buf +screen-marked-addr+ 1)
+    ;; GOP's screen: measure its rows NOW.  After ExitBootServices this stub clears the screen
+    ;; and its console writes at column 0, so the marker does not last until the desk looks.
+    ;; From row 0's marked pixel, the next marked one at or past the width is row 1's.
+    (uefi-emit-load-eax-abs32 buf +screen-source-addr+)
+    (mvm-emit-byte buf #x83) (mvm-emit-byte buf #xF8) (mvm-emit-byte buf 1)        ; cmp eax, 1
+    (push (uefi-emit-jcc32 buf #x85) out)
+    (uefi-emit-mov-reg-imm64 buf +rsi+ +fb-info-base+)
+    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x8B) (mvm-emit-byte buf #x36)      ; mov rsi, [rsi]
+    (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xD1) (mvm-emit-byte buf #xEE)      ; shr rsi, 1 (untag)
+    (uefi-emit-load-eax-abs32 buf #x1B024)
+    (mvm-emit-byte buf #x89) (mvm-emit-byte buf #xC1)                               ; mov ecx, eax
+    (let ((top (mvm-buffer-position buf)) found)
+      ;; eax = [rsi + rcx*4] & #xFFFFFF; a marker, blue-green-red or red-green-blue?
+      (mvm-emit-byte buf #x8B) (mvm-emit-byte buf #x04) (mvm-emit-byte buf #x8E)    ; mov eax, [rsi+rcx*4]
+      (mvm-emit-byte buf #x25) (mvm-emit-u32 buf #xFFFFFF)                          ; and eax, imm32
+      (mvm-emit-byte buf #x3D) (mvm-emit-u32 buf +screen-marker+)                   ; cmp eax, imm32
+      (push (uefi-emit-jcc32 buf #x84) found)
+      (mvm-emit-byte buf #x3D) (mvm-emit-u32 buf #x141312)
+      (push (uefi-emit-jcc32 buf #x84) found)
+      (mvm-emit-byte buf #xFF) (mvm-emit-byte buf #xC1)                             ; inc ecx
+      (mvm-emit-byte buf #x81) (mvm-emit-byte buf #xF9) (mvm-emit-u32 buf 8192)     ; cmp ecx, 8192
+      (let ((p (mvm-buffer-position buf)))                                         ; jbe top
+        (mvm-emit-byte buf #x0F) (mvm-emit-byte buf #x86) (mvm-emit-u32 buf 0)
+        (emit-x64-patch-jmp32 buf (list (cons p 6)) top))
+      (let ((p (mvm-buffer-position buf)))                                         ; jmp out
+        (mvm-emit-byte buf #xE9) (mvm-emit-u32 buf 0)
+        (push (cons p 5) out))
+      (emit-x64-patch-jmp32 buf found (mvm-buffer-position buf))
+      ;; only if row 0's own pixel is marked too (else ECX found something else)
+      (mvm-emit-byte buf #x8B) (mvm-emit-byte buf #x06)                             ; mov eax, [rsi]
+      (mvm-emit-byte buf #x25) (mvm-emit-u32 buf #xFFFFFF)
+      (mvm-emit-byte buf #x3D) (mvm-emit-u32 buf +screen-marker+)
+      (let ((ok (uefi-emit-jcc32 buf #x84)))
+        (mvm-emit-byte buf #x3D) (mvm-emit-u32 buf #x141312)
+        (push (uefi-emit-jcc32 buf #x85) out)
+        (emit-x64-patch-jmp32 buf (list ok) (mvm-buffer-position buf)))
+      (mvm-emit-byte buf #x89) (mvm-emit-byte buf #x0C) (mvm-emit-byte buf #x25)    ; mov [abs32], ecx
+      (mvm-emit-u32 buf +screen-row-addr+))
+    (emit-x64-patch-jmp32 buf out (mvm-buffer-position buf))
+    (uefi-emit-add-rsp buf 104)
+    (emit-x64-patch-jmp32 buf (list skip) (mvm-buffer-position buf))))
 
 ;;; THE MODE THE FIRMWARE LEFT IS NOT ALWAYS THE PANEL'S.  The T420's Lenovo firmware hands an
 ;;; EFI application GOP in 640x480 (measured on the machine: "x64: GOP 640x480"), while OVMF
@@ -1623,6 +1800,10 @@
 
   ;; ---- Query GOP for framebuffer info (before ExitBootServices) ----
   (emit-uefi-gop-query buf)
+  ;; ---- no GOP: UGA (Macs before late 2008), then the marker either draws (not under SNP) ----
+  (unless *x64-snp-mode*
+    (emit-uefi-uga-query buf)
+    (emit-uefi-screen-marker buf))
 
   ;; ---- Diagnostic: print "2" via ConOut (GOP query survived) ----
   (emit-uefi-conout-char buf (char-code #\2))

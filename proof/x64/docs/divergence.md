@@ -163,7 +163,7 @@ Census of the x64 CLI build at d88a12b3: no site of bug 16.
 | # | what | templates | in the build | status |
 |---|------|-----------|--------------|--------|
 | 16 | `:cons` with the car spilled and the cdr in VR: the car is loaded into RAX before the cdr is stored from it, so the cdr becomes a copy of the car | 140 of 8,000 | no (0 sites) | fixed on the modus branch `x64-cons-vr` (the cdr is stored first); not on main yet |
-| 17 | `:gc-check-r` takes `count * 8 + 32 + VA` mod 2^64 and compares signed: a negative or huge count passes the check | (the count, not the template) | yes: `(make-array n)` with n = -1 made a vector of length 2^56-1, with n = 2^61 one of length 0 | the front end must bound the count (`gcCheckR_room`'s hypothesis); being fixed in modus's `make-array` |
+| 17 | `:gc-check-r` takes `count * 8 + 32 + VA` mod 2^64 and compares signed: a negative or huge count passes the check | (the count, not the template) | yes: `(make-array n)` with n = -1 made a vector of length 2^56-1, with n = 2^61 one of length 0 | the front end must bound the count (`gcCheckR_room`'s hypothesis); fixed on the modus branch `make-array-bounds` (every run-time count is checked to be below 2^56; same one-instruction test as before); not on main yet |
 | 18 | `:alloc-obj` and the vectors build through RAX: VR is lost unless it is the destination.  `:cons` and `:alloc-cons` lose it only when an operand or the destination is spilled | by design | yes | clobber set `kalloc` |
 | 19 | `:gc-check-n`, `:gc-check-r` compute in RAX: VR is lost (kept when it is the count and the check goes on) | by design: only emitted before an allocator that loses VR anyway | yes | clobber set `kvr` |
 

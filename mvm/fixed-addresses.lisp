@@ -1405,8 +1405,12 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
    :doc "TEST-ONLY limit."))
 
 (define-fixed-word :i386-sync-arena #x10020000 #x10000 :kind :range :images (:i386-hosted)
-  :owner "mvm/build-cli-common.lisp (hosted i386 %BARE-SYNC-ARENA)"
+  :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"
   :doc "The SB-THREAD shim's mutex cells: +0 count, +8 bare-sync's clock, +10 a timespec, cells from +40.")
+
+(define-fixed-word :hosted-32-sync-arena #x10022000 #x6000 :kind :range :images (:arm32-hosted :ppc-hosted)
+  :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"
+  :doc "The same, on hosted arm32 and ppc32: up to the heap.")
 
 (define-fixed-word :i386-bare-hstack-ext #x10020000 #x10000 :kind :range :images (:i386-bare)
   :owner "boot/boot-i386-cl.lisp (+I386-CL-HEXT-VA+)"
@@ -1473,8 +1477,8 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:68k-hosted-heap   #x10020000 (- #x1FC00000 #x10020000) :images (:68k-hosted)
    :constants ("MODUS-INT::+68K-GC-HEAP-START+")
    :doc "The bump allocator, heap + +LINUX-68K-HEAP-ALLOC-START+ (<= 248 MB).")
-  (:ppc-hosted-heap   #x10002000 (- #x1FC00000 #x10002000) :images (:ppc-hosted)
-   :doc "The bump allocator, heap + +LINUX-PPC-HEAP-ALLOC-START+ (#x2000)."))
+  (:ppc-hosted-heap   #x10028000 (- #x1FC00000 #x10028000) :images (:ppc-hosted)
+   :doc "The bump allocator, heap + +LINUX-PPC-HEAP-ALLOC-START+ (#x28000)."))
 
 (define-fixed-word :gc-kind-map #x1FC00000 #x400000 :kind :region
   :images (:68k-hosted :ppc-hosted :arm32-hosted)

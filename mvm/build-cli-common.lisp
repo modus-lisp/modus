@@ -2338,40 +2338,52 @@
 (defun %cli-spin (name)
   (if (fboundp '%lisp-spin-form) (funcall '%lisp-spin-form name) ""))
 
-;;; HOSTED i386: THE SB-THREAD SHIM'S PRIMITIVES, single-threaded.  The shim is
-;;; boot-evaluated in every image (*SB-SHIM-TEXT*), but its primitives -- %SYNC-CELL,
-;;; %MUTEX-LOCK and the rest -- come from net/hosted-sync.lisp, which only the threaded
-;;; x64 and AArch64 CLIs carry, or net/bare-sync.lisp, which only the bare images carry.
-;;; Hosted i386 had neither, so its first SB-THREAD:MAKE-MUTEX (natrium's *POOL-LOCK*,
-;;; glass/fb's framebuffer locks, loom's page lock) died UNDEFINED-FUNCTION NIL.  It has
-;;; one thread, so bare-sync's answers are the honest ones; what differs is the arena (64
-;;; KB of BSS at #x10020000, boot/boot-linux-i386.lisp, zeroed by exec) and the clock,
-;;; which here is a real one: the process's clock and nanosleep(2), not a busy loop.
+;;; HOSTED i386, arm32, ppc32: THE SB-THREAD SHIM'S PRIMITIVES, single-threaded.  The
+;;; shim is boot-evaluated in every image (*SB-SHIM-TEXT*), but its primitives --
+;;; %SYNC-CELL, %MUTEX-LOCK and the rest -- come from net/hosted-sync.lisp, which only the
+;;; threaded x64 and AArch64 CLIs carry, or net/bare-sync.lisp, which only the bare images
+;;; carry.  These had neither, so the first SB-THREAD:MAKE-MUTEX (natrium's *POOL-LOCK*,
+;;; glass/fb's framebuffer locks, loom's page lock) died UNDEFINED-FUNCTION NIL.  They
+;;; have one thread, so bare-sync's answers are the honest ones; what differs is the arena
+;;; (zeroed memory nothing else uses, mvm/fixed-addresses.lisp) and the clock, which here
+;;; is a real one: the process's clock and nanosleep(2), not a busy loop.
 ;;; Cells go round-robin, as on the bare PCs (build-cl-repl-common): one thread never
 ;;; blocks on a lock, so two mutexes sharing a cell cannot wait on each other, and a long
 ;;; session that keeps making framebuffers does not run the arena out.
-(when (and (eq *cli-arch* :i386) (not *cli-bare-metal*))
-  (setf *cli-arch-probe-source*
-        (concatenate 'string *cli-arch-probe-source* (string #\Newline)
-                     (mvm-text "net/bare-sync.lisp")
-                     "
-(defun %bare-sync-arena () (values #x10020000 #x10030000))
+(defun %hosted-sync-arena ()
+  "The cell arena's (START END) on a hosted single-threaded CLI that has one, or NIL."
+  (and (not *cli-bare-metal*)
+       (case *cli-arch*
+         (:i386 '(#x10020000 #x10030000))            ; BSS, boot/boot-linux-i386.lisp
+         ;; between the handler frames and the heap, in the stub's own mapping
+         ((:arm32 :ppc32) '(#x10022000 #x10028000)))))
+
+(when (%hosted-sync-arena)
+  (destructuring-bind (start end) (%hosted-sync-arena)
+    (setf *cli-arch-probe-source*
+          (concatenate 'string *cli-arch-probe-source* (string #\Newline)
+                       (mvm-text "net/bare-sync.lisp")
+                       (format nil "
+(defun %bare-sync-arena () (values ~D ~D))
 (defun %sync-cell ()
-  (let* ((n (mem-ref #x10020000 :u32))
-         (a (+ #x10020000 64 (* (mod n 1023) 64))))
-    (when (< n 1023) (dotimes (i 8) (%gc-write64 (+ a (* i 8)) 0)))
-    (setf (mem-ref #x10020000 :u32) (+ n 1))
+  (let* ((n (mem-ref ~D :u32))
+         (a (+ ~D (* (mod n ~D) 64))))
+    (when (< n ~D) (dotimes (i 8) (%gc-write64 (+ a (* i 8)) 0)))
+    (setf (mem-ref ~D :u32) (+ n 1))
     a))
 (defun %monotonic-ns ()
   (* (get-internal-real-time) (floor 1000000000 internal-time-units-per-second)))
-;; nanosleep(2) is syscall 162 on i386; the timespec is the arena's words at +16 / +20.
+;; nanosleep(2) is syscall 162 on all three; the timespec is the arena's words at +16 / +20.
 (defun %sleep-ms (ms)
   (let ((ms (max ms 0)))
-    (setf (mem-ref #x10020010 :u32) (floor ms 1000))
-    (setf (mem-ref #x10020014 :u32) (* (mod ms 1000) 1000000))
-    (syscall3 162 #x10020010 0 0))
+    (setf (mem-ref ~D :u32) (floor ms 1000))
+    (setf (mem-ref ~D :u32) (* (mod ms 1000) 1000000))
+    (syscall3 162 ~D 0 0))
   nil)
-")))
+"
+                               start end start (+ start 64)
+                               (1- (floor (- end start) 64)) (1- (floor (- end start) 64))
+                               start (+ start 16) (+ start 20) (+ start 16))))))
 
 (defvar *driver-source*
  (concatenate 'string

@@ -275,14 +275,20 @@ theorem objRef_impl {d o idx : Nat} (hd : okReg d) (ho : okReg o) (hi : idx < 25
 
 /-! ## The earlier theorems, with memory -/
 
-/-- No opcode of the slice writes memory. -/
-theorem step_mem {s s' : S} {o : Op} (h : step s o = .next s') : s'.mem = s.mem := by
-  cases o <;> simp only [step, branch] at h <;> (try split at h) <;> cases h <;> rfl
+/-- The ops that write memory; no other changes it. -/
+def Op.isStore : Op → Bool
+  | .setcar .. | .setcdr .. | .objSet .. | .aset .. | .store .. => true
+  | _ => false
 
-theorem Impl.toM {k : Nat → Bool} {o : Op} (h : Impl k o) : ImplM k o :=
+theorem step_mem {s s' : S} {o : Op} (hn : o.isStore = false) (h : step s o = .next s') :
+    s'.mem = s.mem := by
+  cases o <;> (first | (cases hn; done) | skip) <;>
+    simp only [step, branch] at h <;> (try split at h) <;> cases h <;> rfl
+
+theorem Impl.toM {k : Nat → Bool} {o : Op} (hn : o.isStore = false) (h : Impl k o) : ImplM k o :=
   h.mono fun _ _ H s s' hst hrep hmem hso _ =>
     have ⟨a, b, c⟩ := H s s' hst hrep hso
-    ⟨a, b, c, hmem.frame c (step_mem hst)⟩
+    ⟨a, b, c, hmem.frame c (step_mem hn hst)⟩
 
 /-! ## `obj-tag` -/
 

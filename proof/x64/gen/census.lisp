@@ -13,6 +13,8 @@
 ;;;;   shl64  d s n fn         shl by 64 or more
 ;;;;   arefvr d o i fn         aref with the object in VR (the index goes through RAX first)
 ;;;;   typvn  OP d s fn        consp/atom writing VN
+;;;;   setvr  OP d [idx] s fn  setcar/setcdr/obj-set: one of object, value in VR and the other spilled
+;;;;   asetvr o i s fn         aset with the object or the value in VR
 (in-package :modus.mvm)
 
 (defvar *census-counts* (make-hash-table))
@@ -54,6 +56,13 @@
         ((= op +op-aref+)
          (destructuring-bind (d o i) operands
            (when (= o 16) (site "arefvr" d o i))))
+        ((member op (list +op-setcar+ +op-setcdr+ +op-obj-set+))
+         (let ((d (first operands)) (v (car (last operands))))
+           (when (or (and (= d 16) (census-spilled v)) (and (= v 16) (census-spilled d)))
+             (apply #'site "setvr" (format nil "~2,'0X" op) operands))))
+        ((= op +op-aset+)
+         (destructuring-bind (ob i v) operands
+           (when (or (= ob 16) (= v 16)) (site "asetvr" ob i v))))
         ((member op (list +op-consp+ +op-atom+))
          (destructuring-bind (d s) operands
            (when (= d 19) (site "typvn" (format nil "~2,'0X" op) d s))))))))

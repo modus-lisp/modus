@@ -98,9 +98,15 @@ passes; a one-byte change to one template fails it.  ~35 min, nearly all generat
 
 `:car :cdr :obj-ref :aref :load :obj-tag :consp :atom :obj-subtag :array-len`.  Memory in the
 MVM state; `MemRep`, `Readable`, `ImplM` (`Proofs/Heap.lean`); templates with internal jumps
-through `seg_guard2`.  Next slices, by census weight: stores (`:setcar :setcdr :obj-set :aset
-:store`, with the frame-disjointness obligation on the written address), then allocation
-(`:cons`, `:alloc-obj`, `:gc-check`), then calls and frames.
+through `seg_guard2`.  Stores came next (slice 3).
+
+## Slice 3 (done 2026-12-16): heap stores
+
+`:setcar :setcdr :obj-set :aset :store` (`Proofs/Store.lean`, `ImplW`): the model gained
+8/16/32-bit stores, the spec `writes`.  Two more latent bugs (13, 14), fixed on modus branch
+`x64-store-vr`; landing it on main needs the gate and the user's go.  Not covered: the card
+barrier and the shared-store guard.  Next: allocation (`:cons`, `:alloc-obj`, `:gc-check`),
+the card-barrier tail of the stores, then calls and frames.
 
 ## Open decisions 
 

@@ -107,6 +107,18 @@ def eLoad32 (d base : Nat) : List UInt8 :=
   (if d < 8 ∧ base < 8 then [] else [UInt8.ofNat (0x40 + 4 * (d / 8) + base / 8)]) ++ [0x8B] ++
     memEnc d base 0
 
+/-- `emit-mov-mem-reg base s off` -/
+def eStoreM (base s : Nat) (off : Int) : List UInt8 := [rexW s base, 0x89] ++ memEnc s base off
+/-- `emit-mov-mem-byte` (always a REX prefix), `-word` (`66`), `-dword`: `[base]` := the low bytes of `s` -/
+def eStoreN (w base s : Nat) : List UInt8 :=
+  let rex : List UInt8 := [UInt8.ofNat (0x40 + 4 * (s / 8) + base / 8)]
+  let orex : List UInt8 := if s < 8 ∧ base < 8 then [] else rex
+  match w with
+  | 0 => rex ++ [0x88] ++ memEnc s base 0
+  | 1 => [0x66] ++ orex ++ [0x89] ++ memEnc s base 0
+  | 2 => orex ++ [0x89] ++ memEnc s base 0
+  | _ => eStoreM base s 0
+
 /-! ## The translator's helpers (`mvm/translate-x64.lisp`) -/
 
 /-- `emit-load-vreg v p` -/
@@ -288,6 +300,50 @@ def hdrT (len : Bool) (d s : Nat) : List UInt8 :=
    | none => ePush t ++ loadV s t ++ hdrBody len dd t ++ ePop t) ++
   storeScratch d
 
+/-- `:setcar` / `:setcdr` / `:obj-set`: `Vs` to `[Vd + off]`.  A spilled operand goes through
+RAX, or through R13 when the other operand is in RAX (VR). -/
+def setAt (d s : Nat) (off : Int) : List UInt8 :=
+  match phys d, phys s with
+  | some pd, some ps => eStoreM pd ps off
+  | some pd, none => ePush (tmpFor pd) ++ loadV s (tmpFor pd) ++ eStoreM pd (tmpFor pd) off ++ ePop (tmpFor pd)
+  | none, some ps => ePush (tmpFor ps) ++ loadV d (tmpFor ps) ++ eStoreM (tmpFor ps) ps off ++ ePop (tmpFor ps)
+  | none, none => ePush 0 ++ ePush 13 ++ loadV d 0 ++ loadV s 13 ++ eStoreM 0 13 off ++ ePop 13 ++ ePop 0
+
+/-- `:aset`: the address in RAX (not saved), as `:aref`.  When the object or the value is in
+RAX (VR), R13 carries the address and a spilled operand goes through a saved RAX. -/
+def asetT (o i v : Nat) : List UInt8 :=
+  if phys o = some 0 ∨ phys v = some 0 then
+    ePush 13 ++ loadV i 13 ++ eShImm 4 13 2 ++
+    (match phys o with
+     | some po => eAlu 0x01 13 po
+     | none => ePush 0 ++ loadV o 0 ++ eAlu 0x01 13 0 ++ ePop 0) ++
+    (match phys v with
+     | some ps => eStoreM 13 ps 7
+     | none => ePush 0 ++ loadV v 0 ++ eStoreM 13 0 7 ++ ePop 0) ++
+    ePop 13
+  else
+  (match phys i with
+   | some q => eMovRR 0 q
+   | none => loadV i 0) ++
+  eShImm 4 0 2 ++
+  (match phys o with
+   | some po => eAlu 0x01 0 po
+   | none => ePush 13 ++ loadV o 13 ++ eAlu 0x01 0 13 ++ ePop 13) ++
+  (match phys v with
+   | some ps => eStoreM 0 ps 7
+   | none => ePush 13 ++ loadV v 13 ++ eStoreM 0 13 7 ++ ePop 13)
+
+/-- `:store`: a spilled address through RAX (R13 when the value is VR), a spilled value through R13 -/
+def storeT (a v w : Nat) : List UInt8 :=
+  let atmp : Nat := if phys v = some 0 then 13 else 0
+  let pa := (phys a).getD atmp
+  let ps := (phys v).getD 13
+  (if phys a = none then ePush atmp ++ loadV a atmp else []) ++
+  (if phys v = none then ePush 13 ++ loadV v 13 else []) ++
+  eStoreN w pa ps ++
+  (if phys v = none then ePop 13 else []) ++
+  (if phys a = none then ePop atmp else [])
+
 /-- What `translate-single-instruction` emits for a slice opcode. -/
 def emit : Op → List UInt8
   | .mov d s => movV d s
@@ -334,5 +390,10 @@ def emit : Op → List UInt8
   | .atom d s => conspT true d s
   | .objSubtag d s => hdrT false d s
   | .arrayLen d s => hdrT true d s
+  | .setcar d s => setAt d s (-1)
+  | .setcdr d s => setAt d s 7
+  | .objSet o idx s => setAt o s (8 * idx + 7)
+  | .aset o i s => asetT o i s
+  | .store a s w => storeT a s w
 
 end Mvmproof

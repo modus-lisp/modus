@@ -87,8 +87,7 @@ templates from modus main 9955f56a (every register pattern; `:obj-ref` index 0, 
 | 11 | `:load` with a spilled address or destination uses RAX without saving it | by design | yes | clobber set `kload d a` |
 | 12 | `:consp`/`:atom` with destination VN: the template writes Vd and then reads VN for the other answer | 20 each | no (0 sites) | not a bug: VN is never a destination.  `Op.ok` requires `d ≠ 19`, the theorems assume it, the test checks those bytes only |
 
-Suspected, not tested: `:aset` has the shape of bug 9 (object or value in VR).  It belongs
-to the store slice.
+`:aset` has the shape of bug 9: see slice 3 below (bug 14).
 
 What the slice-2 theorems say (`Proofs/Heap.lean`).  The MVM state has a byte memory, and
 `MemRep s m` says it is the x64 memory everywhere outside the spill slots and the 16 bytes
@@ -114,6 +113,43 @@ Spec choices for slice 2:
   the front end shifts).  `:car`/`:cdr`/`:obj-ref`/`:load` keep the flags; the others leave
   them `none`.
 - `:ldb` is left out: the x64 build never emits it.
+
+## Slice 3: heap stores (2026-12-16)
+
+`:setcar :setcdr :obj-set :aset :store`: 12,400 templates from modus main bd838172 (every
+register pattern; `:obj-set` index 0, 1, 15, 16, 255; `:store` widths 0-3), `tmpltest` with 30
+seeds and a check of the 24 bytes around the written address.  All 12,400 were byte-identical
+to the Lean emitter; 878 were wrong.  The census of the x64 CLI build at bd838172: obj-set
+203,710 sites, store 7,640, setcdr 5,883, aset 2,421, setcar 525.
+
+| # | what | templates | in the build | status |
+|---|------|-----------|--------------|--------|
+| 13 | `:setcar`/`:setcdr`/`:obj-set` with one operand spilled and the other in VR: the spilled one is loaded through RAX.  `(setcar V9 VR)` stores the cons's own address into its car; `(setcar VR V9)` stores to `[value - 1]`, a wild write | setcar 14, setcdr 14, obj-set 70 (14 × 5 indexes) | no (0 sites) | fixed on branch `x64-store-vr` (e0e4a784, on bd838172; **not gated, not on main**): the temporary is R13 when the other operand is RAX |
+| 14 | `:aset` builds the address in RAX: with the object in VR the object is gone before it is added (400), with the value in VR the address is stored instead of the value (400) | 780 of 8,000 (400 + 400 - 20) | no (0 sites) | same branch: when the object or the value is VR, the address is built in R13 (pushed and popped) and VR is kept |
+| 15 | `:aset` otherwise leaves the address in RAX: VR is lost | by design | yes | clobber set `kaset o v` |
+
+`:store` had no wrong template.  With the fix, 878 templates change and the other 11,522 are
+byte-identical; all 12,400 are right on the model, and the theorems are about the fixed bytes.
+
+What the slice-3 theorems say (`Proofs/Store.lean`).  `ImplW k o`: from a state that
+represents `s` (registers, `MemRep`, `StackOk`) in which every address the op reads **or
+writes** (`reads s o ++ writes s o`) is `Readable` (outside the frame's spill slots and the 16
+bytes below RSP, no wrap), the bytes run to a state that represents `step s o` with clobber
+set `k`, RSP, RBP and R13 unchanged (`Keeps`) and `MemRep` kept: the heap is the spec's heap
+after the write, everywhere outside the frame area.  The obligation on the written address is
+the caller's: a store must not point into the current frame.  `ImplM.toW` lifts the older
+theorems.
+
+Spec choices and scope for slice 3:
+
+- `:setcar` writes 8 bytes at `d - 1`, `:setcdr` at `d + 7`, `:obj-set` at `o + 8*idx + 7`,
+  `:aset` at `o + (i << 2) + 7`; `:store` writes the low 1, 2, 4 or 8 bytes of the value at
+  the address word (raw, no untagging: the front end shifts).  All but `:aset` keep the flags.
+- **Not covered: the generational card barrier and the shared-store guard.**  The templates
+  are generated with neither label in the translator state, which is what bare x64 and the
+  barrier-exempt functions emit.  The hosted CLI's stores end in the inline card mark; that
+  tail is a later slice.
+- No faults, as in slice 2: a store to an unmapped address is not expressible.
 
 ## The spec against the interpreter
 

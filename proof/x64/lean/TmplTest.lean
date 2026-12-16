@@ -63,6 +63,11 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "atom", [d, s] => some (.atom d s)
   | "objsubtag", [d, s] => some (.objSubtag d s)
   | "arraylen", [d, s] => some (.arrayLen d s)
+  | "setcar", [d, s] => some (.setcar d s)
+  | "setcdr", [d, s] => some (.setcdr d s)
+  | "objset", [o, i, s] => some (.objSet o i s)
+  | "aset", [o, i, s] => some (.aset o i s)
+  | "store", [a, s, w] => some (.store a s w)
   | _, _ => none
 
 def hexByte (s : String) : Option UInt8 :=
@@ -151,6 +156,7 @@ def opDest : Op → Option Nat
 /-- Vregs a template is known to clobber beyond the spec (div/mod: RAX, RCX, RDX). -/
 def clobbers : Op → Nat → Bool
   | .div d _ _, v | .mod d _ _, v => (v == 5 || v == 6 || v == 16) && v != d
+  | .aset _ _ _, v => v == 16
   | _, _ => false
 
 /-- Operands outside `Op.ok`: the bytes are still checked, the behaviour is not claimed
@@ -198,7 +204,20 @@ def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
       let e6 := match s.v with
         | some b => if x.of = b then [] else ["OF"]
         | none => []
-      e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ e6
+      -- a store: the spec's memory around the written address (and the machine's untouched elsewhere: e4)
+      let wr : Option UInt64 := match op with
+        | .setcar d _ => some (s0.reg d - 1) | .setcdr d _ => some (s0.reg d + 7)
+        | .objSet o idx _ => some (s0.reg o + UInt64.ofNat (8 * idx + 7))
+        | .aset o i _ => some (s0.reg o + (s0.reg i <<< 2) + 7)
+        | .store a _ _ => some (s0.reg a)
+        | _ => none
+      let e7 := match wr with
+        | none => []
+        | some a => ((List.range 24).filterMap fun i =>
+            let x' := (a - 8 + UInt64.ofNat i).toNat
+            let scratch := (RSP - 16).toNat ≤ x' ∧ x' < RSP.toNat
+            if scratch ∨ x.mem x' = s.mem x' then none else some s!"mem at write address {i}-8: {x.mem x'} want {s.mem x'}").take 1
+      e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ e6 ++ e7
 
 def main (args : List String) : IO UInt32 := do
   let path := args.headD "../gen/templates.txt"

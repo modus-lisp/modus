@@ -107,6 +107,15 @@ inductive Op where
   not an object pointer -/
   | objSubtag (d s : Nat)
   | arrayLen (d s : Nat)
+  /-- `Vs` to the word at `[Vd - 1]`, `[Vd + 7]` -/
+  | setcar (d s : Nat)
+  | setcdr (d s : Nat)
+  /-- `Vs` to slot `idx` of the object: the word at `[Vo + 8*idx + 7]` -/
+  | objSet (o : Nat) (idx : Nat) (s : Nat)
+  /-- `Vs` to element `Vi` of the object: the word at `[Vo + 4*Vi + 7]` -/
+  | aset (o i s : Nat)
+  /-- the low `2^w` bytes of `Vs` to the raw address `Va` (`w` 0-3) -/
+  | store (a s : Nat) (w : Nat)
   deriving DecidableEq, Repr
 
 /-- The outcome of one instruction: on to the next, to the branch target, or undefined. -/
@@ -204,6 +213,11 @@ def step (s : S) : Op → Res
     .next (s.set d (if isObj (s.reg r) then (header s.mem (s.reg r) &&& 0xFF) <<< 1 else 0)).clobber
   | .arrayLen d r =>
     .next (s.set d (if isObj (s.reg r) then (header s.mem (s.reg r) >>> 8) <<< 1 else 0)).clobber
+  | .setcar d r => .next { s with mem := write64 s.mem (s.reg d - 1) (s.reg r) }
+  | .setcdr d r => .next { s with mem := write64 s.mem (s.reg d + 7) (s.reg r) }
+  | .objSet o idx r => .next { s with mem := write64 s.mem (s.reg o + UInt64.ofNat (8 * idx + 7)) (s.reg r) }
+  | .aset o i r => .next { s with mem := write64 s.mem (s.reg o + (s.reg i <<< 2) + 7) (s.reg r) }.clobber
+  | .store a r w => .next { s with mem := writeN s.mem (s.reg a) (s.reg r) (2 ^ w) }
 
 /-- The registers an instruction reads and writes are slice operands. -/
 def Op.ok : Op → Prop
@@ -212,6 +226,10 @@ def Op.ok : Op → Prop
   | .objRef d o idx => okReg d ∧ okReg o ∧ idx < 256
   | .aref d o i => okReg d ∧ okReg o ∧ okReg i
   | .load d a w => okReg d ∧ okReg a ∧ w < 4
+  | .setcar d s | .setcdr d s => okReg d ∧ okReg s
+  | .objSet o idx s => okReg o ∧ okReg s ∧ idx < 256
+  | .aset o i s => okReg o ∧ okReg i ∧ okReg s
+  | .store a s w => okReg a ∧ okReg s ∧ w < 4
   /- the template reads VN after writing Vd -/
   | .consp d s | .atom d s => okReg d ∧ okReg s ∧ d ≠ 19
   | .li d _ | .inc d | .dec d => okReg d

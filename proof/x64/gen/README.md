@@ -4,8 +4,8 @@
   every slice opcode × register pattern (operands 0-19) × immediate class through
   `translate-single-instruction`; one line `name operands : hex`.  ~15 min.  An optional
   third argument is a comma list of opcodes to generate (`mul,div,mod`).
-- `templates.txt` — its output (108,568: 94,168 slice 1 + 14,400 slice 2) for modus 7caab2f6
-  (main 9955f56a plus the `:aref` fix, which is on main as bd838172).  Generated; never edit.
+- `templates.txt` — its output (120,968: 94,168 slice 1 + 14,400 slice 2 + 12,400 slice 3) for
+  modus e0e4a784 (main bd838172 plus the store fix, branch `x64-store-vr`).  Generated; never edit.
 - `census.txt` — slice opcodes the x64 CLI build translates, and the aliasing pattern's sites (c1aa98b7).
 - `census.lisp` + `../bin/census MODUS-DIR OUT` — redo the census on a modus tree: builds the x64
   CLI with a hook on `translate-instruction` and writes opcode counts and every site of the bug

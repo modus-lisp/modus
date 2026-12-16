@@ -40,6 +40,13 @@ every register pattern.  The spec and model gained byte memory, `movzx` and 32-b
 theorems (`ImplM`) add that the heap is preserved and assume the addresses read are outside
 the frame's spill area.  One more latent translator bug (9: `:aref` with the object in VR),
 fixed on modus main (bd838172, gated 2026-12-16); the proofs are about the fixed template.  Details in `docs/divergence.md`, "Slice 2".
+**Slice 3 (2026-12-16): heap stores are proved** (`Proofs/Store.lean`): `:setcar :setcdr
+:obj-set :aset :store`, 12,400 more templates, every register pattern (`ImplW`: the heap after
+the bytes is the spec's heap after the write; the written address must be outside the frame's
+spill area).  Two more latent translator bugs (13, 14: a spilled operand loaded over VR; `:aset`
+with the object or value in VR), fixed on modus branch `x64-store-vr` (e0e4a784), **not yet on
+main**; the proofs and `gen/templates.txt` are about the fixed templates.  The card barrier is
+not in this slice.  Details in `docs/divergence.md`, "Slice 3".
 `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 

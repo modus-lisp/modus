@@ -14,6 +14,20 @@
     ;; labels inside the template (consp, obj-subtag ...); a branch's own target stays 0
     (fixup-labels buf)
     (coerce (translated-code-bytes buf) 'list)))
+;; A GC check: it emits nothing without the unit's GC label.  Both routines' labels are
+;; placed after the template, at +#x100 (collector) and +#x200 (heap exhausted, if EX).
+(defun gc-tmpl (op ops ex)
+  (let* ((buf (make-code-buffer)) (gl (make-label)) (el (make-label)) end)
+    ;; as TRANSLATE-SINGLE-INSTRUCTION, with the labels
+    (translate-instruction
+     (make-translate-state :buf buf :gc-label gl :exhausted-label (and ex el)) op ops 0)
+    (setf end (length (translated-code-bytes buf)))
+    (dotimes (i #x100) (emit-bytes buf #x90))
+    (emit-label buf gl)
+    (dotimes (i #x100) (emit-bytes buf #x90))
+    (emit-label buf el)
+    (fixup-labels buf)
+    (subseq (coerce (translated-code-bytes buf) 'list) 0 end)))
 (defparameter *regs* (loop for r below 20 collect r))
 (defparameter *only*
   (let ((a (fourth sb-ext:*posix-argv*)))
@@ -93,4 +107,10 @@
     (dolist (e `((allocarray ,modus.mvm::+op-alloc-array+) (allocu8 ,modus.mvm::+op-alloc-u8+)
                  (allocstring ,modus.mvm::+op-alloc-string+) (allocf32 ,modus.mvm::+op-alloc-f32+)))
       (dolist (d *regs*) (dolist (a *regs*)
-        (out (first e) (list d a) (tmpl (second e) (list d a))))))))
+        (out (first e) (list d a) (tmpl (second e) (list d a))))))
+    ;; GC checks
+    (out 'gccheck nil (gc-tmpl modus.mvm::+op-gc-check+ nil nil))
+    (dolist (n '(16 32 112 127 128 144 4096 #x10000 #x1000000)) (dolist (ex '(0 1))
+      (out 'gcchecksz (list n ex) (gc-tmpl modus.mvm::+op-gc-check-n+ (list n) (= ex 1)))))
+    (dolist (r *regs*) (dolist (kind '(0 1)) (dolist (ex '(0 1))
+      (out 'gccheckr (list r kind ex) (gc-tmpl modus.mvm::+op-gc-check-r+ (list r kind) (= ex 1))))))))

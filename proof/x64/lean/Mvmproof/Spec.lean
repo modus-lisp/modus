@@ -141,12 +141,21 @@ inductive Op where
   | allocObj (d : Nat) (n : Nat) (st : Nat)
   /-- a new vector at VA whose element count is in `Vn` -/
   | allocVec (k : Vec) (d n : Nat)
+  /-- collect unless VA < VL (signed), unless VA + `n` < VL -/
+  | gcCheck
+  | gcCheckN (n : Nat) (ex : Bool)
+  /-- collect unless VA + the size `Vc` asks for < VL; `kind` 0: `Vc` is a count of words, 1: a
+  tagged count of bytes.  `ex` (in both): the code checks again after the collection and calls
+  the heap-exhausted routine when the object still does not fit. -/
+  | gcCheckR (r kind : Nat) (ex : Bool)
   deriving DecidableEq, Repr
 
-/-- The outcome of one instruction: on to the next, to the branch target, or undefined. -/
+/-- The outcome of one instruction: on to the next, to the branch target, to the collector
+(which then comes back here), or undefined. -/
 inductive Res where
   | next (s : S)
   | jump (s : S)
+  | gc (s : S)
   | undef
 
 def S.set (s : S) (d : Nat) (w : UInt64) : S := { s with reg := upd s.reg d w }
@@ -209,6 +218,13 @@ def Vec.mem (k : Vec) (m : Nat → UInt8) (a : UInt64) (n : Nat) : Nat → UInt8
 /-- `Vd` := `w`, and the allocation pointer moves `size` bytes. -/
 def S.alloc (s : S) (d : Nat) (w : UInt64) (size : Nat) : S :=
   ((s.set d w).set 17 (s.reg 17 + UInt64.ofNat size)).clobber
+
+/-- Where a run-time-sized allocation is taken to end. -/
+def checkEnd (va c : UInt64) (kind : Nat) : UInt64 :=
+  (if kind = 0 then c <<< 3 else sarW c 1) + 32 + va
+
+/-- On when `e` is below the limit, else to the collector. -/
+def check (s : S) (e : UInt64) : Res := if slt e (s.reg 18) then .next s.clobber else .gc s.clobber
 
 /-- A conditional branch on `c`. -/
 def branch (s : S) (c : Option Bool) : Res :=
@@ -282,6 +298,9 @@ def step (s : S) : Op → Res
       .next { s.alloc d (s.reg 17 + 9) (k.bytes (k.count (s.reg r))) with
         mem := k.mem s.mem (s.reg 17) (k.count (s.reg r)) }
     else .undef
+  | .gcCheck => check s (s.reg 17)
+  | .gcCheckN n _ => check s (s.reg 17 + UInt64.ofNat n)
+  | .gcCheckR r kind _ => check s (checkEnd (s.reg 17) (s.reg r) kind)
 
 /-- The registers an instruction reads and writes are slice operands. -/
 def Op.ok : Op → Prop
@@ -299,6 +318,8 @@ def Op.ok : Op → Prop
   | .allocCons d => okReg d ∧ d ≠ 17
   | .allocObj d n st => okReg d ∧ d ≠ 17 ∧ n < 65536 ∧ st < 256
   | .allocVec _ d n => okReg d ∧ d ≠ 17 ∧ okReg n
+  | .gcCheckN n _ => 0 < n ∧ n < 2 ^ 31
+  | .gcCheckR r _ _ => okReg r
   /- the template reads VN after writing Vd -/
   | .consp d s | .atom d s => okReg d ∧ okReg s ∧ d ≠ 19
   | .li d _ | .inc d | .dec d => okReg d

@@ -75,6 +75,9 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "allocstring", [d, n] => some (.allocVec .string d n)
   | "allocu8", [d, n] => some (.allocVec .u8 d n)
   | "allocf32", [d, n] => some (.allocVec .f32 d n)
+  | "gccheck", [] => some .gcCheck
+  | "gcchecksz", [n, ex] => some (.gcCheckN n (ex == 1))
+  | "gccheckr", [r, kind, ex] => some (.gcCheckR r kind (ex == 1))
   | _, _ => none
 
 def hexByte (s : String) : Option UInt8 :=
@@ -150,6 +153,10 @@ def patch (op : Op) (b : List UInt8) : List UInt8 :=
   match op with
   | .br | .beq | .bne | .blt | .bge | .ble | .bgt | .bvs | .bnull _ | .bnnull _ =>
     b.take (b.length - 4) ++ le32 JUMP
+  -- the model has no `call`: a jump to a far address stands for each
+  | .gcCheck => gcCheckT (eJmpTo 0x10000)
+  | .gcCheckN n ex => gcCheckNT n (eJmpTo 0x10000) (if ex then some (eJmpTo 0x20000) else none)
+  | .gcCheckR r kind ex => gcCheckRT r kind (eJmpTo 0x10000) (if ex then some (eJmpTo 0x20000) else none)
   | _ => b
 
 /-- The vreg an op writes. -/
@@ -198,7 +205,14 @@ def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
     let (want, rip) := match step s0 op with
       | .next s => (some s, endA)
       | .jump s => (some s, ((endA : Int) + JUMP).toNat)
+      | .gc s => (some s, CODE + 0x10000 + (match op with
+          | .gcCheck => 14
+          | .gcCheckN n _ => (eLea 0 12 n).length + 14
+          | .gcCheckR r kind _ => (if phys r = some 0 then 1 else 0) + (checkEndT r kind).length + 14
+          | _ => 0))
       | .undef => (none, 0)
+    -- `:gc-check-r` on VR calls with the count pushed
+    let pushed : UInt64 := match op, step s0 op with | .gcCheckR 16 _ _, .gc _ => 8 | _, _ => 0
     match want with
     | none => []  -- the spec promises nothing (e.g. a zero divisor: the x64 code faults)
     | some s =>
@@ -206,7 +220,7 @@ def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
       let e2 := vregs.filterMap fun v =>
         if vget x v = s.reg v || clobbers op v then none else some s!"V{v} = {vget x v} want {s.reg v}"
       let e3 := [13, 4, 5].filterMap fun q =>
-        if x.reg q = x0.reg q then none else some s!"x86 reg {q} changed"
+        if x.reg q = x0.reg q - (if q = 4 then pushed else 0) then none else some s!"x86 reg {q} changed"
       -- memory: the spill area and 256 bytes above it, but not below RSP
       let e4 := ((List.range 48).filterMap fun i =>
         let a := (RBP - 128).toNat + 4 * i

@@ -405,6 +405,34 @@ def vecZeroT : List UInt8 :=
 def allocVecT (k : Vec) (d n : Nat) : List UInt8 :=
   vecHeadT k n ++ (if k = .string then [] else vecZeroT) ++ eLea (dest d) 0 9 ++ storeScratch d
 
+/-! ### GC checks
+
+`g`, `e` are the 5-byte calls to the collector and to the heap-exhausted routine. -/
+
+/-- `emit-call` to a label `off` bytes after the call -/
+def eCallTo (off : Int) : List UInt8 := [0xE8] ++ le32 off
+
+/-- `cmp r, r14`, `jl` over the call -/
+def checkT (pre : List UInt8) (r : Nat) (skip : Nat) (g : List UInt8) : List UInt8 :=
+  pre ++ eAlu 0x39 r 14 ++ eJccTo 12 skip ++ g
+
+/-- One check, or two with the second call to the exhausted routine. -/
+def checksT (pre : List UInt8) (g : List UInt8) : Option (List UInt8) → List UInt8
+  | none => checkT pre 0 5 g
+  | some e => checkT pre 0 (5 + (pre.length + 9) + 5) g ++ checkT pre 0 5 e
+
+/-- RAX := where R12 will be after the allocation, from the count in `r`; a count in VR is on
+the stack. -/
+def checkEndT (r kind : Nat) : List UInt8 :=
+  (if phys r = some 0 then eLoadM 0 4 0 else movRax r) ++
+  (if kind = 0 then eShImm 4 0 3 else eShImm 7 0 1) ++ eAluImm 0 0x05 0 32 ++ eAlu 0x01 0 12
+
+def gcCheckT (g : List UInt8) : List UInt8 := checkT [] 12 5 g
+def gcCheckNT (n : Nat) (g : List UInt8) (e : Option (List UInt8)) : List UInt8 := checksT (eLea 0 12 n) g e
+def gcCheckRT (r kind : Nat) (g : List UInt8) (e : Option (List UInt8)) : List UInt8 :=
+  (if phys r = some 0 then ePush 0 else []) ++ checksT (checkEndT r kind) g e ++
+  (if phys r = some 0 then ePop 0 else [])
+
 /-- What `translate-single-instruction` emits for a slice opcode. -/
 def emit : Op → List UInt8
   | .mov d s => movV d s
@@ -461,5 +489,15 @@ def emit : Op → List UInt8
     eMovRR (dest d) 12 ++ eAluImm 1 0x0D (dest d) 1 ++ eAluImm 0 0x05 12 16 ++ storeScratch d
   | .allocObj d n st => allocObjT d n st
   | .allocVec k d n => allocVecT k d n
+  -- the two routines' labels 0x100 and 0x200 bytes after the template (`gen/templates.lisp`)
+  | .gcCheck => gcCheckT (eCallTo 0x100)
+  | .gcCheckN n ex =>
+    let p := (eLea 0 12 n).length + 9
+    if ex then gcCheckNT n (eCallTo (p + 5 + 0x100)) (some (eCallTo 0x200)) else gcCheckNT n (eCallTo 0x100) none
+  | .gcCheckR r kind ex =>
+    let p := (checkEndT r kind).length + 9
+    let q := if phys r = some 0 then 1 else 0   -- the `pop` after the skip label
+    if ex then gcCheckRT r kind (eCallTo (p + 5 + q + 0x100)) (some (eCallTo (q + 0x200)))
+    else gcCheckRT r kind (eCallTo (q + 0x100)) none
 
 end Mvmproof

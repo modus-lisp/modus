@@ -283,7 +283,7 @@ def Op.isStore : Op → Bool
 theorem step_mem {s s' : S} {o : Op} (hn : o.isStore = false) (h : step s o = .next s') :
     s'.mem = s.mem := by
   cases o <;> (first | (cases hn; done) | skip) <;>
-    simp only [step, branch] at h <;> (try split at h) <;> cases h <;> rfl
+    simp only [step, branch, check] at h <;> (try split at h) <;> cases h <;> rfl
 
 theorem Impl.toM {k : Nat → Bool} {o : Op} (hn : o.isStore = false) (h : Impl k o) : ImplM k o :=
   h.mono fun _ _ H s s' hst hrep hmem hso _ =>

@@ -149,6 +149,10 @@ inductive Instr where
   | call (target : Int)
   /-- `C3` -/
   | ret
+  /-- `FF /2`, `41 FF /2`, mod 11: `call r` -/
+  | callReg (r : Nat)
+  /-- `0F 1F 84 00 disp32`: the 8-byte no-op of the call pad -/
+  | nop8
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -349,7 +353,7 @@ def absOperand (rexR : Nat) : List UInt8 → Option (Nat × UInt64)
   | _ => none
 
 /-- The forms only the GC-enabled build's templates use: absolute operands, `bts`, a byte
-store of an immediate, `call rel32`, `ret`. -/
+store of an immediate, `call rel32`, `ret`; and `call r` and the 8-byte no-op. -/
 def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
   | [] => none
   | o :: r =>
@@ -371,6 +375,20 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
           | i :: _ => some (.cmpAbs32 a i, 8)
           | [] => none
         else none
+    else if o.toNat = 0xFF then
+      match r with
+      | m :: _ => if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 2 then some (.callReg (m.toNat % 8), 2) else none
+      | [] => none
+    else if o.toNat = 0x0F then
+      match r with
+      | c :: m :: sib :: _ :: _ :: _ :: _ :: _ =>
+        if c.toNat = 0x1F ∧ m.toNat = 0x84 ∧ sib.toNat = 0x00 then some (.nop8, 8) else none
+      | _ => none
+    else if o.toNat = 0x41 then
+      match r with
+      | c :: m :: _ =>
+        if c.toNat = 0xFF ∧ m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 2 then some (.callReg (m.toNat % 8 + 8), 3) else none
+      | _ => none
     else if 0x48 ≤ o.toNat ∧ o.toNat < 0x50 then
       match r with
       | c :: r' =>
@@ -556,6 +574,10 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
       { m with rip := t.toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
   | ret {m} : Exec next .ret m
       { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := upd m.reg 4 (m.reg 4 + 8) }
+  /-- the target is read before the push (and `call rsp` is not in the model) -/
+  | callReg {m r} : r ≠ 4 → Exec next (.callReg r) m
+      { m with rip := (m.reg r).toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
+  | nop8 {m} : Exec next .nop8 m { m with rip := next }
 
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
@@ -655,6 +677,9 @@ def exec1 (next : Nat) : Instr → X → Option X
     some { m with rip := next, zf := (read64 m.mem a).toUInt32 == (sx8 imm).toUInt32 }
   | .call t, m => some { m with rip := t.toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
   | .ret, m => some { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := upd m.reg 4 (m.reg 4 + 8) }
+  | .callReg r, m => if r = 4 then none
+    else some { m with rip := (m.reg r).toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
+  | .nop8, m => some { m with rip := next }
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') : Exec next i m m' := by
   cases i <;> simp only [exec1] at h
@@ -677,6 +702,10 @@ theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = som
     split at h
     · cases h
     · cases h; exact .pop (by assumption)
+  case callReg r =>
+    split at h
+    · cases h
+    · cases h; exact .callReg (by assumption)
   case idiv s =>
     split at h
     · cases h; exact .idiv (by assumption)

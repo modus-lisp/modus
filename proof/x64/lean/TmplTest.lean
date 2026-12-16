@@ -1,5 +1,7 @@
+import Mvmproof.Program
 import Mvmproof.Emit
 import Mvmproof.Proofs.Gc
+import Mvmproof.Proofs.Stack
 import Std.Data.HashMap
 
 /-!
@@ -20,6 +22,8 @@ and the spec keeps VR) is counted separately from wrong values.
 Lines `gc-name ...` (`GC=1 templates.lisp`) are the hosted CLI's templates, with the collector
 on: the bytes against `emitG`, and the run with the config words in memory, the marks checked
 at the end (the flags are not: these templates lose them).
+
+Lines `f-name ...` are the stack and frame templates (`Mvmproof/Frame.lean`): the bytes only.
 -/
 
 open Mvmproof hiding vget
@@ -198,6 +202,23 @@ def excluded : Op → Bool
   | .cons d _ _ | .allocCons d | .allocObj d _ _ | .allocVec _ d _ => d == 17
   | _ => false
 
+/-- The stack and frame templates. -/
+def frameBytesOf (lhs : String) : Option (List UInt8) := do
+  let (n :: args) := lhs.splitOn " " | none
+  match n, ← args.mapM String.toNat? with
+  | "f-push", [r] => some (emitF (.push r))
+  | "f-pop", [r] => some (emitF (.pop r))
+  | "f-slotref", [d, i] => some (emitF (.slotRef d i))
+  | "f-slotset", [i, r] => some (emitF (.slotSet i r))
+  | "f-slotaref", [d, i] => some (emitF (.slotAref d i))
+  | "f-enter", [np] => some (emitF (.enter np))
+  | "f-prologue", [n] => some (prologueT n)
+  | "f-ret", [] => some retT
+  | "f-callind", [r] => some (callIndT r)
+  | "f-call", [] => some (eCallTo 0)
+  | "f-tailcall", [] => some (teardownT ++ eJmpTo 0)
+  | _, _ => none
+
 structure Tally where
   n : Nat := 0
   byteBad : Nat := 0
@@ -308,6 +329,18 @@ def main (args : List String) : IO UInt32 := do
     if l.startsWith "gc-consbit :" then
       if ((l.drop 13).toString.splitOn " ").mapM hexByte ≠ some consBitT then
         IO.println s!"BYTES {l}"; bad := bad + 1
+      continue
+    if l.startsWith "f-" then
+      let (lhs, rhs) := match l.splitOn " :" with
+        | [a, b] => (a, b.trimAscii.toString)
+        | _ => (l, "?")
+      let got := if rhs = "" then some [] else (rhs.splitOn " ").mapM hexByte
+      let name := (l.splitOn " ").headD "?"
+      let t := tallies.getD name {}
+      let ok := got.isSome && got == frameBytesOf lhs
+      tallies := tallies.insert name { t with
+        n := t.n + 1, byteBad := t.byteBad + (if ok then 0 else 1),
+        ex := if ok || t.ex.size ≥ cap then t.ex else t.ex.push s!"BYTES {lhs}: lean {frameBytesOf lhs}" }
       continue
     match parseLine l with
     | none => IO.println s!"unparsed: {l}"; bad := bad + 1

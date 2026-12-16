@@ -1,0 +1,166 @@
+import Mvmproof.Proofs.Lift
+
+/-!
+# Programs: functions, branches, calls
+
+A program is numbered functions; a function is a frame size and its instructions, branches by
+index.  `Runs E P gc f pc z A K r Kr`: function `f`, at instruction `pc` in the activation `A`
+with the vregs in `K` unknown, comes to its `:ret` with the state `r`, where the vregs in `Kr`
+are unknown.  It is a big-step relation, so it speaks of the runs that end.  It gives a run no
+meaning when
+
+* an instruction reads a vreg that is unknown (never set, or lost in a call or a template);
+* it reads a frame slot never written, or pops more than was pushed;
+* it reads or writes memory in the stack or in the collector's tables;
+* a GC check calls the collector;
+* the stack runs out: `z` is the free bytes below the return address when `f` was entered, and
+  every instruction wants its frame, the pushed words and five words more inside them.
+
+**A call.**  The callee starts with the caller's registers, an empty operand stack, nothing in
+its frame slots, and the caller's pushed words above it.  When it returns the caller has its
+pushed words and its frame again, V4 (RBX, saved by the callee's prologue) and V9-V15 (spill
+slots of the caller's own frame); VR is the result; VA, VL and VN are the callee's.  V0-V3 and
+V5-V8 are unknown: x64 passes them in registers the callee is free to use.
+-/
+namespace Mvmproof
+
+inductive Ins where
+  | op (o : Op)
+  /-- a conditional branch, or `:br`, to instruction `t` -/
+  | br (o : Op) (t : Nat)
+  | fr (o : FOp)
+  | call (g : Nat)
+  /-- `call-ind Vr`: the function whose tagged address `Vr` holds -/
+  | callInd (r : Nat)
+  | ret
+  | tail (g : Nat)
+
+structure Fn where
+  n : Nat
+  body : List Ins
+
+structure Prog where
+  fn : Nat → Option Fn
+  /-- the function a tagged address means -/
+  ptr : UInt64 → Option Nat
+
+/-- The callee's activation. -/
+def Act.enter (A : Act) (up : List UInt64) : Act := ⟨A.s.clobber, [], fun _ => none, up⟩
+
+/-- The caller's after the call, `s1` being the callee's last state. -/
+def Act.back (A : Act) (s1 : S) : Act :=
+  { A with s := ⟨fun v => if v = 4 ∨ spilled v then A.s.reg v else s1.reg v, none, none, s1.mem⟩ }
+
+/-- The vregs unknown after a call. -/
+def kBack (K K1 : Nat → Bool) : Nat → Bool :=
+  fun v => if v = 4 ∨ spilled v then K v else if 16 ≤ v then K1 v else true
+
+def Op.isBr : Op → Bool
+  | .br | .beq | .bne | .blt | .bge | .ble | .bgt | .bvs | .bnull _ | .bnnull _ => true
+  | _ => false
+
+/-- The register `call-ind Vr` destroys: the vreg's own, or RAX. -/
+def indK (r : Nat) (K : Nat → Bool) : Nat → Bool := fun v => K v || v == (if spilled r then 16 else r)
+
+/-- The free bytes a frame of `n` slots and `len` pushed words leave. -/
+def Fits (n len z : Nat) : Prop := frameBytes n + 8 + 8 * len + 40 ≤ z
+
+/-- The free bytes below the return address of a call made from such a frame. -/
+def down (n len z : Nat) : Nat := z - 16 - frameBytes n - 8 * len
+
+inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act → (Nat → Bool) → S → (Nat → Bool) → Prop
+  | op {f pc z A K r Kr F o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
+      o.isBr = false → Can gc E K A.s o → step A.s o = .next s' →
+      Runs E P gc f (pc + 1) z { A with s := outS o s' } (kAfter o K) r Kr → Runs E P gc f pc z A K r Kr
+  | brNext {f pc z A K r Kr F o t s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.br o t) →
+      o.isBr = true → o.ok → (∀ v ∈ uses o, K v = false) → step A.s o = .next s' →
+      Runs E P gc f (pc + 1) z { A with s := s' } (kAfter o K) r Kr → Runs E P gc f pc z A K r Kr
+  | brJump {f pc z A K r Kr F o t s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.br o t) →
+      o.isBr = true → o.ok → (∀ v ∈ uses o, K v = false) → step A.s o = .jump s' →
+      Runs E P gc f t z { A with s := s' } (kAfter o K) r Kr → Runs E P gc f pc z A K r Kr
+  | fr {f pc z A K r Kr F o A'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fr o) →
+      o.ok → (∀ v ∈ usesF o, K v = false) → stepF F.n A o = some A' →
+      Runs E P gc f (pc + 1) z A' (kF K o) r Kr → Runs E P gc f pc z A K r Kr
+  | call {f pc z A K r Kr F g s1 K1} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) s1 K1 →
+      Runs E P gc f (pc + 1) z (A.back s1) (kBack K K1) r Kr → Runs E P gc f pc z A K r Kr
+  | callInd {f pc z A K r Kr F q g s1 K1} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (A.s.reg q) = some g →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) s1 K1 →
+      Runs E P gc f (pc + 1) z (A.back s1) (kBack (indK q K) K1) r Kr → Runs E P gc f pc z A K r Kr
+  | ret {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .ret →
+      Runs E P gc f pc z A K A.s K
+  | tail {f pc z A K r Kr F g} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.tail g) →
+      Runs E P gc g 0 z (A.enter A.up) (fun v => K v || spilled v || v == 4) r Kr → Runs E P gc f pc z A K r Kr
+
+theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {r : S}
+    {Kr : Nat → Bool} (h : Runs E P gc f pc z A K r Kr) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
+  cases h <;> exact ⟨_, by assumption, by assumption⟩
+
+/-! ## The program in memory -/
+
+/-- The bytes `c` are at `a`, and `b` is the address after them. -/
+def HasAt (code : List UInt8) (base a : Nat) (c : List UInt8) (b : Nat) : Prop :=
+  base ≤ a ∧ b = a + c.length ∧ ∃ rest, code.drop (a - base) = c ++ rest
+
+def rel32 (off : Int) : Prop := -2^31 ≤ off ∧ off < 2^31
+
+/-- A conditional branch's compare (for `:bnull`, `:bnnull`) and its condition. -/
+def brParts : Op → List UInt8 × Cc
+  | .beq => ([], .e) | .bne => ([], .ne) | .blt => ([], .l) | .bge => ([], .ge)
+  | .ble => ([], .le) | .bgt => ([], .g) | .bvs => ([], .o)
+  | .bnull r => (cmpRRt 0 0x39 r 19, .e) | .bnnull r => (cmpRRt 0 0x39 r 19, .ne)
+  | _ => ([], .e)
+
+def brBytes (o : Op) (off : Int) : List UInt8 :=
+  if o = .br then eJmpTo off else (brParts o).1 ++ eJccTo (brParts o).2.nibble off
+
+/-- The cons-kind routine is at `T`. -/
+def KindAt (code : List UInt8) (base T : Nat) : Prop :=
+  base ≤ T ∧ ∃ rest, code.drop (T - base) = consBitT ++ rest
+
+/-- `sub p, 3`, `call p`, RAX loaded first for a spilled vreg. -/
+def eCallReg (p : Nat) : List UInt8 := if p < 8 then [0xFF, modrm 3 2 p] else [0x41, 0xFF, modrm 3 2 p]
+def callIndT (r : Nat) : List UInt8 :=
+  (if spilled r then loadV r 0 else []) ++ eAluImm 5 0x2D (dest r) 3 ++ eCallReg (dest r)
+
+/-- The translator's code for one instruction is at `a`, up to `b`: the branch offsets and the
+calls' are the ones that reach their targets.  In a GC check the calls of the collector may go
+anywhere; the spec has no run through them. -/
+def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent adr : Nat → Nat) (a b : Nat) : Ins → Prop
+  | .op .gcCheck => ∃ g, g.length = 5 ∧ HasAt code base a (gcCheckT g) b
+  | .op (.gcCheckN n _) => ∃ g ge, g.length = 5 ∧ (∀ c, ge = some c → c.length = 5) ∧
+      HasAt code base a (gcCheckNT n g ge) b
+  | .op (.gcCheckR r kind _) => ∃ g ge, g.length = 5 ∧ (∀ c, ge = some c → c.length = 5) ∧
+      HasAt code base a (gcCheckRT r kind g ge) b
+  | .op o =>
+    if gc = true ∧ o.marked = true then
+      ∃ g k bytes, emitG g k o = some bytes ∧ HasAt code base a bytes b ∧
+        match o with
+        | .cons _ x y => rel32 k ∧ ∃ T, ((a + (consPreG x y).length + 5 : Nat) : Int) + k = (T : Nat) ∧ KindAt code base T
+        | .allocCons _ => rel32 k ∧ ∃ T, ((a + (markT false 12).length + 5 : Nat) : Int) + k = (T : Nat) ∧ KindAt code base T
+        | _ => True
+    else HasAt code base a (emit o) b
+  | .br o t => ∃ off, rel32 off ∧ (b : Int) + off = adr t ∧ HasAt code base a (brBytes o off) b
+  | .fr o => HasAt code base a (emitF o) b
+  | .call g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (eCallTo off) b
+  | .callInd r => HasAt code base a (callIndT r) b
+  | .ret => HasAt code base a retT b
+  | .tail g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (teardownT ++ eJmpTo off) b
+
+/-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/
+def padT (b : Nat → UInt8) : List UInt8 := [0x0F, 0x1F, 0x84, 0x00, b 0, b 1, b 2, b 3]
+
+/-- The whole program is in memory.  Calls land on `ent f`.  In a built image that is the call
+pad, two no-ops, and the function object's address `obj f` is the byte after them; code compiled
+at run time has no pad and the two are one.  The prologue is at `obj f`, and instruction `i` at
+`adr f i`. -/
+structure Placed (P : Prog) (gc : Bool) (code : List UInt8) (base : Nat) (ent obj : Nat → Nat) (adr : Nat → Nat → Nat) : Prop where
+  pad : ∀ f F, P.fn f = some F → ent f = obj f ∨ ∃ b b', HasAt code base (ent f) (padT b ++ padT b') (obj f)
+  pro : ∀ f F, P.fn f = some F → F.n ≤ 504 ∧ HasAt code base (obj f) (prologueT F.n) (adr f 0)
+  ins : ∀ f F pc i, P.fn f = some F → F.body[pc]? = some i →
+    InsAt code base gc ent (adr f) (adr f pc) (adr f (pc + 1)) i
+  low : ∀ f i, adr f i < 2 ^ 64
+  ptr : ∀ w g, P.ptr w = some g → w.toNat = obj g + 3
+
+end Mvmproof

@@ -142,4 +142,27 @@
     (dolist (n '(16 32 112 127 128 144 4096 #x10000 #x1000000)) (dolist (ex '(0 1))
       (out 'gcchecksz (list n ex) (gc-tmpl modus.mvm::+op-gc-check-n+ (list n) (= ex 1)))))
     (dolist (r *regs*) (dolist (kind '(0 1)) (dolist (ex '(0 1))
-      (out 'gccheckr (list r kind ex) (gc-tmpl modus.mvm::+op-gc-check-r+ (list r kind) (= ex 1))))))))
+      (out 'gccheckr (list r kind ex) (gc-tmpl modus.mvm::+op-gc-check-r+ (list r kind) (= ex 1))))))
+    ;; the stack and the frame (slice 6).  Vreg 21 is VFP.
+    (dolist (r *regs*)
+      (out 'f-push (list r) (tmpl modus.mvm::+op-push+ (list r)))
+      (out 'f-pop (list r) (tmpl modus.mvm::+op-pop+ (list r))))
+    (dolist (r *regs*) (dotimes (i 256)
+      (out 'f-slotref (list r i) (tmpl modus.mvm::+op-obj-ref+ (list r 21 i)))
+      (out 'f-slotset (list i r) (tmpl modus.mvm::+op-obj-set+ (list 21 i r)))))
+    (dolist (d *regs*) (dolist (i *regs*)
+      (out 'f-slotaref (list d i) (tmpl modus.mvm::+op-aref+ (list d 21 i)))))
+    ;; FRAME-ENTER, unsized and sized
+    (dotimes (np 256)
+      (out 'f-enter (list np) (tmpl modus.mvm::+op-trap+ (list np)))
+      (out 'f-enter (list np) (tmpl modus.mvm::+op-trap+ (list (modus.mvm::encode-frame-enter np 504)))))
+    (loop for n from 0 to 504 by 8
+          do (out 'f-prologue (list n)
+                  (let ((buf (make-code-buffer)))
+                    (emit-function-prologue buf n)
+                    (coerce (translated-code-bytes buf) 'list))))
+    (out 'f-ret nil (tmpl modus.mvm::+op-ret+ nil))
+    ;; the calls; with no function table the rel32 is 0
+    (dolist (r *regs*) (out 'f-callind (list r) (tmpl modus.mvm::+op-call-ind+ (list r))))
+    (out 'f-call nil (tmpl modus.mvm::+op-call+ (list 0)))
+    (out 'f-tailcall nil (tmpl modus.mvm::+op-tailcall+ (list 0)))))

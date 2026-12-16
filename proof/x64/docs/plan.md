@@ -147,9 +147,32 @@ Checked 2026-12-16 on main d89ca2bb: all 130,968 templates generated with the ho
 settings have the proved bytes, and the 20,701 the collector changes ran right on 4 seeds each,
 marks included (vectors over 8,000 bytes are skipped there; the theorem covers them).
 
+## Slice 6 (done 2026-12-16): calls and frames
+
+A function made of proved templates returns to its caller (`function_returns`, `Proofs/Call.lean`).
+
+- The spec (`Frame.lean`, `Program.lean`): `Act`, one activation (registers and heap, pushed words,
+  frame slots, the caller's pushed words); `Runs`, a big-step relation over a program's functions,
+  with the vregs whose value is unknown carried along.  `Runs` gives a run no meaning when it reads
+  an unknown vreg or an unwritten slot, pops too much, touches the stack or the collector's tables
+  as memory, calls the collector, or runs out of stack.
+- The single instructions (`Proofs/Stack.lean`): `push`, `pop`, frame slots, FRAME-ENTER,
+  prologue, `ret`.
+- Nothing earlier was proved again: `step_local` (`Proofs/Local.lean`: an instruction depends only
+  on what it reads) carries the theorems of slices 1-5 into an activation (`Proofs/Lift.lean`).
+- `Placed`: the program is in memory, with calls landing on the call pad (two 8-byte no-ops) and
+  function objects pointing past it.
+- `Proofs/Example.lean`: a two-function program that meets every assumption.
+- Checked: the 11,279 `f-` templates are the proved bytes, with the collector off and on.
+
+Not covered: a collection actually happening, the opcodes with no theorem yet (`li-const`, floats,
+SAPs, nargs, the MV count, traps ...), threads.
+
 ## Next
 
-Calls and frames.
+Does a real image meet the assumptions?  `bin/dump-image` writes every instruction of a CLI build
+with its native bytes, to check (1) `Placed`, for the whole image, and (2) that the bytecode keeps
+`Runs`' rules on registers, slots and the operand stack.
 
 ## Open decisions 
 

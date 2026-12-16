@@ -23,3 +23,10 @@ import Mvmproof.Proofs.Coll
 import Mvmproof.Proofs.GcStore
 import Mvmproof.Proofs.GcAlloc
 import Mvmproof.Proofs.Gc
+import Mvmproof.Frame
+import Mvmproof.Proofs.Stack
+import Mvmproof.Proofs.Local
+import Mvmproof.Proofs.Lift
+import Mvmproof.Program
+import Mvmproof.Proofs.Call
+import Mvmproof.Proofs.Example

@@ -2074,8 +2074,11 @@
   (mvm-emit-byte buf #x8E) (mvm-emit-byte buf #xE8)  ; mov gs, ax
 
 
-  ;; ---- Stack at 0x800000 ----
-  (uefi-emit-mov-reg-imm64 buf +rsp+ +x64-stack-top+)
+  ;; ---- The stack: the kernel's own ----
+  ;; The kernel is at 0x100000 by now and, past 7 MB, runs through 0x800000 (+X64-STACK-TOP+):
+  ;; a push there writes over its code.  The boot squares' did (2026-12-16: 56 bytes at 0x7FFFC8,
+  ;; a bytecode interpreter arm, and later faults far away).  SNP keeps its measured layout.
+  (uefi-emit-mov-reg-imm64 buf +rsp+ (if *x64-snp-mode* +x64-stack-top+ (x64-effective-stack-top)))
 
   ;; ---- Serial (COM1 0x3F8, 115200 8N1) ----
   (emit-x64-out buf #x3F9 #x00)   ; disable interrupts

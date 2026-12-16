@@ -151,6 +151,48 @@ Spec choices and scope for slice 3:
   tail is a later slice.
 - No faults, as in slice 2: a store to an unmapped address is not expressible.
 
+## Slice 4: allocation and GC checks (2026-12-16)
+
+`:cons :alloc-cons :alloc-obj :alloc-array :alloc-string :alloc-u8 :alloc-f32 :gc-check
+:gc-check-n :gc-check-r`: 9,999 templates (every register pattern; `:alloc-obj` of 0, 1, 2, 3,
+14, 15, 16 slots; `:gc-check-n` of nine sizes; the checks with and without a heap-exhausted
+routine).  Run from the `:cons` fix (modus branch `x64-cons-vr`, a498715c): all byte-identical
+to the Lean emitter, none wrong over 10 seeds.  Against main d88a12b3 only bug 16's 140 differ.
+Census of the x64 CLI build at d88a12b3: no site of bug 16.
+
+| # | what | templates | in the build | status |
+|---|------|-----------|--------------|--------|
+| 16 | `:cons` with the car spilled and the cdr in VR: the car is loaded into RAX before the cdr is stored from it, so the cdr becomes a copy of the car | 140 of 8,000 | no (0 sites) | fixed on the modus branch `x64-cons-vr` (the cdr is stored first); not on main yet |
+| 17 | `:gc-check-r` takes `count * 8 + 32 + VA` mod 2^64 and compares signed: a negative or huge count passes the check | (the count, not the template) | yes: `(make-array n)` with n = -1 made a vector of length 2^56-1, with n = 2^61 one of length 0 | the front end must bound the count (`gcCheckR_room`'s hypothesis); being fixed in modus's `make-array` |
+| 18 | `:alloc-obj` and the vectors build through RAX: VR is lost unless it is the destination.  `:cons` and `:alloc-cons` lose it only when an operand or the destination is spilled | by design | yes | clobber set `kalloc` |
+| 19 | `:gc-check-n`, `:gc-check-r` compute in RAX: VR is lost (kept when it is the count and the check goes on) | by design: only emitted before an allocator that loses VR anyway | yes | clobber set `kvr` |
+
+What the theorems say.
+
+- `cons_impl`, `allocCons_impl`, `allocObj_impl` (`Proofs/Alloc.lean`): `ImplW`, as for stores.
+  The bytes from VA up to the new VA must be outside the frame's scratch.
+- `allocVec_impl` (`Proofs/Vec.lean`): the four vectors with a run-time count.  These contain a
+  loop, so the claim (`ImplWP`) is from the states where the spec defines a result: count below
+  2^56 (it must fit the header) and end address below 2^64.  It includes that the loop ends.
+- `gcCheck_impl`, `gcCheckN_impl`, `gcCheckR_impl`, `gcCheckR_vr` (`Proofs/GcCheck.lean`): a
+  check that goes on reaches the end of the template, one that does not reaches the `call` of
+  the collector, with the same MVM state (`Res.gc`).  The second check is proved from any state
+  the collector returns.  `:gc-check-r` on VR calls the collector with the count pushed.
+- `gcCheck_room`, `gcCheckN_room`, `gcCheckR_room`: a check that goes on leaves room for the
+  allocation it precedes (`VA + size < VL`), provided the sum does not pass 2^63.  This covers
+  `fuse-gc-checks`' choice of kind for each allocator, `:alloc-f32`'s over-estimate included.
+
+Spec choices and scope for slice 4:
+
+- The result register is never VA itself (`Op.ok`: d ≠ 17).
+- `:alloc-cons` leaves the two words as they were, `:alloc-string` its elements: the spec says
+  so, rather than calling them undefined.
+- **Not covered: the object-start and cons-kind bitmaps.**  The templates are the translator's
+  with the bitmaps off.  A build with the generational collector (the hosted x64 CLI) also emits,
+  after the header store, code that sets the object's start bit, and for a cons a `call` of the
+  cons-kind setter.  Those forms are the next slice; they need `call`/`ret` in the model.
+- The collector itself, and the heap-exhausted routine, are not modelled.
+
 ## The spec against the interpreter
 
 `gen/interp.lisp` runs inside a modus CLI built at c1aa98b7 (the interpreter is image code: it

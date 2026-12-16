@@ -46,6 +46,13 @@ the bytes is the spec's heap after the write; the written address must be outsid
 spill area).  Two more latent translator bugs (13, 14: a spilled operand loaded over VR; `:aset`
 with the object or value in VR), fixed on modus main (62b6456c, gated 2026-12-16); the proofs and `gen/templates.txt` are about the fixed templates.  The card barrier is
 not in this slice.  Details in `docs/divergence.md`, "Slice 3".
+**Slice 4 (2026-12-16): allocation and GC checks are proved** (`Proofs/Alloc.lean`, `Vec.lean`,
+`GcCheck.lean`): `:cons :alloc-cons :alloc-obj`, the vectors with a run-time count
+(`:alloc-array :alloc-string :alloc-u8 :alloc-f32`, a loop), `:gc-check` and its sized forms;
+9,999 more templates.  Also proved: a check that goes on leaves room for the object, as long as
+the count does not wrap, which `make-array` did not ensure (17).  One more latent translator
+bug (16: `:cons`).  Not covered: the start and kind bitmaps of a GC-enabled build.  Details in
+`docs/divergence.md`, "Slice 4".
 `docs/plan.md` is the plan;
 `docs/sources.md` lists what to read first.
 

@@ -105,8 +105,20 @@ through `seg_guard2`.  Stores came next (slice 3).
 `:setcar :setcdr :obj-set :aset :store` (`Proofs/Store.lean`, `ImplW`): the model gained
 8/16/32-bit stores, the spec `writes`.  Two more latent bugs (13, 14), fixed on modus
 main (62b6456c).  Not covered: the card
-barrier and the shared-store guard.  Next: allocation (`:cons`, `:alloc-obj`, `:gc-check`),
-the card-barrier tail of the stores, then calls and frames.
+barrier and the shared-store guard.
+
+## Slice 4 (done 2026-12-16): allocation and GC checks
+
+`:cons :alloc-cons :alloc-obj`, the four run-time-sized vectors, `:gc-check` `-n` `-r`
+(`Proofs/Alloc.lean`, `Vec.lean`, `GcCheck.lean`).  The first template with a loop; `Res.gc` for
+a check that calls the collector; that a passed check leaves room for the object.  Not covered:
+the bitmaps a GC-enabled build maintains at every allocation.
+
+## Slice 5 (next): what the GC-enabled build adds
+
+`call rel32` and `ret` in the model, then the object-start bit after every header store, the
+out-of-line cons-kind setter, and the card barrier at the end of the stores.  With these the
+proved bytes are the ones the hosted CLI contains.  Then calls and frames.
 
 ## Open decisions 
 

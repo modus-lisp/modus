@@ -5169,6 +5169,9 @@
    one string per name across the name tables, the closure-environment slot's last
    environment, and slack in the tables that will not grow.\"
   (setq *mvm-eval-cache* nil)
+  ;; the evaluator's bytecode buffer, as long as the longest form so far made it (256 KB after a
+  ;; payload): a short one, which grows again
+  (setq *mvm-eval-buffer* (make-mvm-buffer :bytes (make-array 16384 :element-type '(unsigned-byte 8))))
   (setq *modus-runtime-macros* nil)
   ;; the native tier's modules translated whole: their bytecode and tables (jit-arm32-native)
   (when (fboundp (quote narm-prune)) (narm-prune))

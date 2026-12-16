@@ -18242,8 +18242,11 @@
                     (eq (symbol-value (quote *jit-target-arch*)) :aarch64))
                ;; PPC32's native tier (mvm/jit-ppc-native.lisp): V9-V15 are r22-r28
                ;; there, callee-saved (translate-ppc PPC-VREG-PHYS).  Only a ppc32
-               ;; image has *NPPC-READY*; it is T once the tier is running.
-               (and (boundp (quote *nppc-ready*)) (symbol-value (quote *nppc-ready*))))
+               ;; image has *NPPC-READY*; it is T once the tier is running.  Not in the
+               ;; portable shape: a pea's 32-bit layer is one for every 32-bit image, and its
+               ;; codegen fingerprint must not depend on whether this image has the tier.
+               (and (not (and (boundp '*mvm-portable-shape*) (symbol-value '*mvm-portable-shape*)))
+                    (boundp (quote *nppc-ready*)) (symbol-value (quote *nppc-ready*))))
            (and *promote-this-function* *compile-target*
                 (eq (compile-target-name *compile-target*) :aarch64)))))
 (defun %local-vregs-active-p ()

@@ -798,9 +798,73 @@
       (b #x48 #xC7 #x04 #x25) (abs32 pde) (abs32 0)           ; mov qword [pde], 0
       (b #x0F #x20 #xD8 #x0F #x22 #xD8))))                    ; mov rax, cr3 ; mov cr3, rax
 
+;;; THE FIRMWARE'S INTERRUPTS, QUIETED before this kernel turns its own on (2026-12-16).  The only
+;;; gates here are the 8259's timer and the faults, so any other vector is a #GP on the IDT's
+;;; limit, and with no handler armed yet the machine halts before its first character.  A firmware
+;;; that keeps time with the local APIC's timer leaves it ticking across ExitBootServices:
+;;; reproduced under OVMF with the timer left on vector 0x68, which stops where a MacBookAir3,1 did
+;;; (past the stub, before the first character).  What it does, position independent, every register but RBX scratch:
+;;;   the 8259s masked (EMIT-X64-INTERRUPT-SETUP programs them next);
+;;;   HPET (0xFED00000, if one answers): legacy replacement and the counter off, so IRQ 0 is the
+;;;   8254's;
+;;;   the IOAPIC (0xFEC00000, if one answers): every pin masked, except an unmasked ExtINT one,
+;;;   which is the 8259 wired through it;
+;;;   the local APIC (by its MSR: skipped when globally off, through MSRs when in x2APIC mode):
+;;;   enabled, timer / thermal / performance / error masked, LINT0 the 8259 unless the IOAPIC has it;
+;;;   an interrupt ALREADY PENDING is not recalled by masking its source: 256 gates that only say
+;;;   EOI are built on the stack and interrupts let in for 20,000 PAUSEs;
+;;;   last, task priority 0xFF, which holds every vector back for good.  ExtINT (the 8259) and NMI
+;;;   do not ask it.  Code that wants a local APIC vector must lower it (0xFEE00080).
+(defparameter *x64-quiet-firmware-code*
+  #(#x53 #xB0 #xFF #xE6 #x21 #xE6 #xA1 #xBF #x00 #x00 #xD0 #xFE #x8B #x07 #xFF #xC0
+    #x83 #xF8 #x01 #x76 #x04 #x83 #x67 #x10 #xFC #x45 #x31 #xC0 #xBE #x00 #x00 #xC0
+    #xFE #xC7 #x06 #x01 #x00 #x00 #x00 #x8B #x4E #x10 #xC1 #xE9 #x10 #x0F #xB6 #xC9
+    #x81 #xF9 #xFF #x00 #x00 #x00 #x74 #x35 #x8D #x3C #x4D #x10 #x00 #x00 #x00 #x89
+    #x3E #x8B #x46 #x10 #x0F #xBA #xE0 #x10 #x72 #x1F #x89 #xC2 #x81 #xE2 #x00 #x07
+    #x00 #x00 #x81 #xFA #x00 #x07 #x00 #x00 #x74 #x09 #x0F #xBA #xE8 #x10 #x89 #x46
+    #x10 #xEB #x06 #x41 #xB8 #x01 #x00 #x00 #x00 #xFF #xC9 #x79 #xCB #xB9 #x1B #x00
+    #x00 #x00 #x0F #x32 #x0F #xBA #xE0 #x0B #x0F #x83 #x26 #x01 #x00 #x00 #x45 #x31
+    #xC9 #x0F #xBA #xE0 #x0A #x41 #x83 #xD1 #x01 #x48 #xC1 #xE2 #x20 #x89 #xC3 #x81
+    #xE3 #x00 #xF0 #xFF #xFF #x48 #x09 #xD3 #x48 #x8D #x35 #x21 #x00 #x00 #x00 #x8B
+    #x0E #x48 #x83 #xC6 #x04 #x0F #xB7 #xC1 #xC1 #xE9 #x10 #x74 #x64 #x3D #x00 #x07
+    #x00 #x00 #x75 #x05 #x45 #x85 #xC0 #x75 #xE6 #xE8 #x26 #x00 #x00 #x00 #xEB #xDF
+    #xFF #x01 #xF0 #x00 #xFE #xFF #x20 #x03 #xFE #xFF #x30 #x03 #xFE #xFF #x40 #x03
+    #xFE #xFF #x70 #x03 #x00 #x07 #x50 #x03 #xFD #xFF #x80 #x03 #xFD #xFF #x80 #x00
+    #x00 #x00 #x00 #x00 #x3D #xFE #xFF #x00 #x00 #x75 #x05 #xB8 #x00 #x00 #x01 #x00
+    #x3D #xFD #xFF #x00 #x00 #x75 #x02 #x31 #xC0 #x41 #x83 #xF9 #x02 #x74 #x04 #x89
+    #x04 #x0B #xC3 #xC1 #xE9 #x04 #x81 #xC1 #x00 #x08 #x00 #x00 #x31 #xD2 #x0F #x30
+    #xC3 #x48 #x81 #xEC #x10 #x10 #x00 #x00 #x48 #x89 #xE7 #x48 #x8D #x15 #x6E #x00
+    #x00 #x00 #xB9 #x00 #x01 #x00 #x00 #x89 #xD0 #x25 #xFF #xFF #x00 #x00 #x0D #x00
+    #x00 #x10 #x00 #x89 #x07 #x89 #xD0 #x66 #xB8 #x00 #x8E #x89 #x47 #x04 #x48 #x89
+    #xD0 #x48 #xC1 #xE8 #x20 #x48 #x89 #x47 #x08 #x48 #x83 #xC7 #x10 #xFF #xC9 #x75
+    #xD6 #x66 #xC7 #x84 #x24 #x00 #x10 #x00 #x00 #xFF #x0F #x48 #x89 #xA4 #x24 #x02
+    #x10 #x00 #x00 #x0F #x01 #x9C #x24 #x00 #x10 #x00 #x00 #xFB #xB9 #x20 #x4E #x00
+    #x00 #xF3 #x90 #xFF #xC9 #x75 #xFA #xFA #x48 #x81 #xC4 #x10 #x10 #x00 #x00 #xB9
+    #x80 #x00 #x00 #x00 #xB8 #xFF #x00 #x00 #x00 #xE8 #x56 #xFF #xFF #xFF #xEB #x14
+    #x50 #x51 #x52 #xB9 #xB0 #x00 #x00 #x00 #x31 #xC0 #xE8 #x45 #xFF #xFF #xFF #x5A
+    #x59 #x58 #x48 #xCF #x5B))
+
+;;; A FAULT WITH NO HANDLER, ON THE SCREEN: appended to the recovery ISR's halt (its byte 346),
+;;; for a machine with no serial port.  When the stub found a screen (fb_valid), two rows of 32
+;;; squares at y 30 and y 50, high bit first, red 1 and white 0: the faulting RIP, and the word below it on
+;;; the stack, which is the error code (not for #UD, which has none).  Then HLT for good.
+(defparameter *x64-fault-screen-code*
+  #(#x83 #x3C #x25 #x20 #xB0 #x01 #x00 #x01 #x75 #x73 #x48 #x8B #x3C #x25 #x00 #xB0
+    #x01 #x00 #x48 #xD1 #xEF #x44 #x8B #x04 #x25 #x08 #xB0 #x01 #x00 #x41 #xC1 #xE0
+    #x02 #x41 #x6B #xC0 #x1E #x48 #x8D #x7C #x07 #x1C #x48 #x8B #x14 #x24 #x41 #xB9
+    #x40 #x00 #x00 #x00 #xB8 #xFF #xFF #xFF #x00 #xD1 #xE2 #x73 #x05 #xB8 #x00 #x00
+    #xFF #x00 #x48 #x89 #xFE #xBB #x0E #x00 #x00 #x00 #xB9 #x0E #x00 #x00 #x00 #xF3
+    #xAB #x4A #x8D #x7C #x07 #xC8 #xFF #xCB #x75 #xF0 #x48 #x8D #x7E #x50 #x41 #xFF
+    #xC9 #x41 #x83 #xF9 #x20 #x75 #x11 #x48 #x8B #x54 #x24 #xF8 #x41 #x6B #xC0 #x14
+    #x48 #x8D #xBC #x07 #x00 #xF6 #xFF #xFF #x45 #x85 #xC9 #x75 #xB7 #xF4 #xEB #xFD))
+
 (defun emit-x64-interrupt-setup (buf)
   "Set up PIC remap, PIT timer (~100Hz), and minimal IDT for HLT-based io-delay.
    After this, STI + HLT will sleep until the next PIT timer tick (~10ms)."
+  ;; (not an SNP guest: its devices are the host's, and its measured entry stays as it was)
+  (unless (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))
+    (dotimes (i (length *x64-quiet-firmware-code*))
+      (mvm-emit-byte buf (aref *x64-quiet-firmware-code* i))))
   ;; === Remap PIC: master IRQ 0x20-0x27, slave IRQ 0x28-0x2F ===
   ;; ICW1: init + ICW4 needed
   (emit-x64-out buf #x20 #x11)   ; master ICW1
@@ -1266,6 +1330,10 @@
         (format t "~&;; x64 fault ISR: no-handler halt SPINS~%")
         (setq sg-bytes (copy-seq sg-bytes))
         (setf (aref sg-bytes 346) #xEB (aref sg-bytes 347) #xFE (aref sg-bytes 348) #x90))
+      (unless (or (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))
+                  (/= (aref sg-bytes 346) #xF4))     ; MODUS_FAULT_SPIN's spin stays a spin
+        (setq sg-bytes (concatenate 'vector (subseq sg-bytes 0 346) *x64-fault-screen-code*))
+        (assert (<= (+ #x820 (length sg-bytes)) #xA00)))     ; the timer ISR is next
       ;; THE FRAME BASE of the inline pop (byte 90's add r11, imm32: its imm32 is
       ;; bytes 93..96): translate-x64's X64-BARE-HSTACK-BASE, whose rule is decided
       ;; here again because this file is read before the translator's package exists.

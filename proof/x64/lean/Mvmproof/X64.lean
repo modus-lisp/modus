@@ -135,6 +135,18 @@ inductive Instr where
   | jcc (cc : Cc) (target : Int)
   /-- `E9 cd` or `EB cb` -/
   | jmp (target : Int)
+  /-- `REX.W 8B /r`, `[disp32]` (SIB 25, no base): `mov d, [a]` -/
+  | loadAbs (d : Nat) (a : UInt64)
+  /-- `REX.W 03/2B/3B /r`, `[disp32]`: `op d, [a]` -/
+  | aluAbs (op : Alu) (d : Nat) (a : UInt64)
+  /-- `REX.W 0F AB /r`, mod 11: `bts d, s` (the bit index is mod 64) -/
+  | bts (d s : Nat)
+  /-- `C6 /0 ib`, memory: `mov byte [base + disp], imm8` -/
+  | storeImm8 (base : Nat) (disp : UInt64) (imm : UInt8)
+  /-- `E8 cd` -/
+  | call (target : Int)
+  /-- `C3` -/
+  | ret
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -325,6 +337,58 @@ def decode (here : Nat) : List UInt8 → Option (Instr × Nat)
       | [] => none
     else none
 
+/-- `[disp32]` with no base or index: ModRM mod 00 rm 100, SIB `25`.  Gives the `reg` field
+(with REX.R) and the sign-extended address.  The bytes from the ModRM byte on. -/
+def absOperand (rexR : Nat) : List UInt8 → Option (Nat × UInt64)
+  | m :: sib :: r =>
+    if m.toNat / 64 = 0 ∧ m.toNat % 8 = 4 ∧ sib.toNat = 0x25 then
+      (rd32 r).map fun d => (m.toNat / 8 % 8 + 8 * rexR, sx32 d)
+    else none
+  | _ => none
+
+/-- The forms only the GC-enabled build's templates use: absolute operands, `bts`, a byte
+store of an immediate, `call rel32`, `ret`. -/
+def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
+  | [] => none
+  | o :: r =>
+    if o.toNat = 0xC3 then some (.ret, 1)
+    else if o.toNat = 0xE8 then (rd32 r).map fun d => (.call (here + 5 + sxI32 d), 5)
+    else if o.toNat = 0xC6 then
+      match r with
+      | m :: r' =>
+        if m.toNat / 64 = 3 ∨ m.toNat / 8 % 8 ≠ 0 then none
+        else (memOperand (m.toNat / 64) (m.toNat % 8) 0 r').bind fun (bs, d, n) =>
+          match r'.drop n with
+          | i :: _ => some (.storeImm8 bs d i, 3 + n)
+          | [] => none
+      | [] => none
+    else if 0x48 ≤ o.toNat ∧ o.toNat < 0x50 then
+      match r with
+      | c :: r' =>
+        if c.toNat = 0x8B then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.loadAbs d a, 8)
+        else if c.toNat = 0x03 then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.aluAbs .add d a, 8)
+        else if c.toNat = 0x2B then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.aluAbs .sub d a, 8)
+        else if c.toNat = 0x3B then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.aluAbs .cmp d a, 8)
+        else if c.toNat = 0x0F then
+          match r' with
+          | c2 :: m :: _ =>
+            if c2.toNat = 0xAB ∧ m.toNat / 64 = 3 then
+              some (.bts (m.toNat % 8 + 8 * (o.toNat % 2)) (m.toNat / 8 % 8 + 8 * (o.toNat / 4 % 2)), 4)
+            else none
+          | _ => none
+        else none
+      | [] => none
+    else none
+
+/-- Decoding: `decode`, and `decodeX` for what that does not know. -/
+def fetch (here : Nat) (l : List UInt8) : Option (Instr × Nat) :=
+  match decode here l with
+  | some r => some r
+  | none => decodeX here l
+
+theorem fetch_of_decode {here : Nat} {l : List UInt8} {r : Instr × Nat} (h : decode here l = some r) :
+    fetch here l = some r := by unfold fetch; rw [h]
+
 /-! ## The machine -/
 
 structure X where
@@ -465,10 +529,25 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
                 zf, sf, cf, of })
   | jcc {m cc t} : Exec next (.jcc cc t) m { m with rip := if cc.holds m then t.toNat else next }
   | jmp {m t} : Exec next (.jmp t) m { m with rip := t.toNat }
+  | loadAbs {m d a} : Exec next (.loadAbs d a) m { m with rip := next, reg := upd m.reg d (read64 m.mem a) }
+  | aluAbs {m op d a} : op ≠ .cmp → Exec next (.aluAbs op d a) m
+      ({ m with rip := next, reg := upd m.reg d (op.val (m.reg d) (read64 m.mem a)) }.setFlags
+        (op.flags (m.reg d) (read64 m.mem a)))
+  | cmpAbs {m d a} : Exec next (.aluAbs .cmp d a) m
+      ({ m with rip := next }.setFlags (Alu.flags .cmp (m.reg d) (read64 m.mem a)))
+  /-- CF is the old bit and ZF is kept, but no template reads them: anything -/
+  | bts {m d s zf sf cf of} : Exec next (.bts d s) m
+      { m with rip := next, reg := upd m.reg d (m.reg d ||| 1 <<< (m.reg s &&& 63)), zf, sf, cf, of }
+  | storeImm8 {m base disp imm} : Exec next (.storeImm8 base disp imm) m
+      { m with rip := next, mem := writeN m.mem (m.reg base + disp) imm.toUInt64 1 }
+  | call {m t} : Exec next (.call t) m
+      { m with rip := t.toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
+  | ret {m} : Exec next .ret m
+      { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := upd m.reg 4 (m.reg 4 + 8) }
 
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
-  ∃ i len, base ≤ m.rip ∧ decode m.rip (code.drop (m.rip - base)) = some (i, len) ∧
+  ∃ i len, base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (i, len) ∧
     Exec (m.rip + len) i m m'
 
 /-- Every run from `m` reaches `P`. -/
@@ -488,9 +567,9 @@ theorem Reaches.mono {code : List UInt8} {base : Nat} {P Q : X → Prop} {m : X}
   h.trans fun m' hp => .done (hpq m' hp)
 
 /-- One instruction at `r`, then `P` from wherever it leads. -/
-theorem Reaches.at {code : List UInt8} {base : Nat} {P : X → Prop} {m : X} {r : Nat}
+theorem Reaches.atF {code : List UInt8} {base : Nat} {P : X → Prop} {m : X} {r : Nat}
     {i : Instr} {len : Nat} (hr : m.rip = r) (hb : base ≤ r)
-    (hd : decode r (code.drop (r - base)) = some (i, len))
+    (hd : fetch r (code.drop (r - base)) = some (i, len))
     (hex : ∃ m', Exec (r + len) i m m')
     (h : ∀ m', Exec (r + len) i m m' → Reaches code base P m') : Reaches code base P m := by
   subst hr
@@ -498,6 +577,13 @@ theorem Reaches.at {code : List UInt8} {base : Nat} {P : X → Prop} {m : X} {r 
   refine .step ⟨m', i, len, hb, hd, hm⟩ fun m'' ⟨i', len', _, hd', hm'⟩ => ?_
   rw [hd] at hd'; cases hd'
   exact h _ hm'
+
+theorem Reaches.at {code : List UInt8} {base : Nat} {P : X → Prop} {m : X} {r : Nat}
+    {i : Instr} {len : Nat} (hr : m.rip = r) (hb : base ≤ r)
+    (hd : decode r (code.drop (r - base)) = some (i, len))
+    (hex : ∃ m', Exec (r + len) i m m')
+    (h : ∀ m', Exec (r + len) i m m' → Reaches code base P m') : Reaches code base P m :=
+  .atF hr hb (fetch_of_decode hd) hex h
 
 /-! ## Running it (for tests)
 
@@ -545,6 +631,16 @@ def exec1 (next : Nat) : Instr → X → Option X
     else none
   | .jcc cc t, m => some { m with rip := if cc.holds m then t.toNat else next }
   | .jmp t, m => some { m with rip := t.toNat }
+  | .loadAbs d a, m => some { m with rip := next, reg := upd m.reg d (read64 m.mem a) }
+  | .aluAbs op d a, m =>
+    if op = .cmp then some ({ m with rip := next }.setFlags (Alu.flags .cmp (m.reg d) (read64 m.mem a)))
+    else some ({ m with rip := next, reg := upd m.reg d (op.val (m.reg d) (read64 m.mem a)) }.setFlags
+      (op.flags (m.reg d) (read64 m.mem a)))
+  | .bts d s, m => some { m with rip := next, reg := upd m.reg d (m.reg d ||| 1 <<< (m.reg s &&& 63)) }
+  | .storeImm8 base disp imm, m =>
+    some { m with rip := next, mem := writeN m.mem (m.reg base + disp) imm.toUInt64 1 }
+  | .call t, m => some { m with rip := t.toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
+  | .ret, m => some { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := upd m.reg 4 (m.reg 4 + 8) }
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') : Exec next i m m' := by
   cases i <;> simp only [exec1] at h
@@ -559,6 +655,10 @@ theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = som
     split at h <;> cases h
     · subst_vars; exact .cmpImm
     · exact .aluImm (by assumption)
+  case aluAbs op d a =>
+    split at h <;> cases h
+    · subst_vars; exact .cmpAbs
+    · exact .aluAbs (by assumption)
   case pop r =>
     split at h
     · cases h
@@ -574,7 +674,7 @@ def run (code : List UInt8) (base : Nat) : Nat → X → Option X
   | 0, _ => none
   | fuel + 1, m =>
     if m.rip < base ∨ base + code.length ≤ m.rip then some m
-    else match decode m.rip (code.drop (m.rip - base)) with
+    else match fetch m.rip (code.drop (m.rip - base)) with
       | some (i, len) => (exec1 (m.rip + len) i m).bind (run code base fuel)
       | none => none
 

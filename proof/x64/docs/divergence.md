@@ -241,3 +241,13 @@ The ops covered: mov li add sub band bor bxor neg inc dec shl shr sar (counts be
 
 On fixnum words the interpreter also agrees with the spec where the x64 template does not:
 `:shl` by 64 and up gives 0 (bug 4 above).
+
+## Found while reviewing the operand audit (outside the proved slices)
+
+20. `itof`, `ftoi`, `fcmp` and the `sap-*` ops use RCX and RDX (V5, V6) as temporaries and do
+    not save them, but V5 and V6 are ordinary compiler temporaries and can hold a live value.
+    `(svref w (+ i (setf (car (cdr v)) (%float-to-int x))))`, compiled, keeps the cons in V5
+    across `:ftoi` and then stores through the clobbered register: a memory fault on x64, the
+    right answer on i386.  Reached only through the internal `%float-from-int` /
+    `%float-to-int`; an IR scan of the hosted CLI found no baked site with V5 or V6 live.
+    Being fixed on modus branch `x64-vr-and-bounds`.

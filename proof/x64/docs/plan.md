@@ -120,6 +120,14 @@ the bitmaps a GC-enabled build maintains at every allocation.
 out-of-line cons-kind setter, and the card barrier at the end of the stores.  With these the
 proved bytes are the ones the hosted CLI contains.  Then calls and frames.
 
+Done so far (`Proofs/Bitmap.lean`): the model has absolute operands, `bts`, a byte store of an
+immediate, `call rel32` and `ret` (`decodeX`, tried where `decode` gives nothing, so the older
+proofs are untouched), and `mark_seg` proves the bit-setting code: every register kept, memory
+changed only by the three pushed words and the bit.  Its bytes equal the translator's for the
+object-start bit (R12, RBX, R13) and for the body of the cons-kind routine.  Left: the `call`
+to that routine and its `ret`, the bit inside the allocation theorems (which then need three
+free words below RSP, not two), and the card barrier.
+
 ## Open decisions 
 
 - Undefined vs defined behaviour of arithmetic opcodes on non-fixnum words.

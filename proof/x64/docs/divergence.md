@@ -182,10 +182,20 @@ The ops covered: mov li add sub band bor bxor neg inc dec shl shr sar (counts be
   both.  Equal-valued distinct bignums are another case: `eql` says equal and the words differ
   (not generated here: the harness has no heap objects).
 - **I2. `:li` of an odd word with |w| ≥ 2^62 drops bit 0.**  Such immediates take
-  `fetch-li-value` (interp.lisp:980), which computes floor(W/2) on the assumption that W is a
-  fixnum's word.  Every later op then sees W - 1 (all 107 wrong ALU/mov/shift/compare
-  results trace back to it).  No real object address is that large; a raw mask such as
-  `#x7FFFFFFFFFFFFFFF` would be.  Whether any front end emits one is not checked.  Not fixed.
+  `fetch-li-value`, which computes floor(W/2) on the assumption that W is a fixnum's word.
+  Every later op then sees W - 1 (all 107 wrong ALU/mov/shift/compare results trace back to
+  it).  No front end emits one: a count of every `:li` in the x64 and i386 CLI builds (508k and
+  494k) and in a sample of runtime compiles found none.  **Fixed** on modus branch
+  `interp-li-odd-word` (e228d489; not gated, not on main).
+- **I3. `:neg` of an odd word with |w| ≥ 2^62 loses the top bit** (the result is 2^63 off), 8
+  cases, hidden by I2 until that was fixed.  The arm shifted the word left and back.  **Fixed**
+  on the same branch (9cfb926c).  With both fixes the 4,000 vectors agree on every op but
+  `:cmp`/`:cmp-imm` (I1), and 8 cases signal instead of 5: three `:cmp` operands that had lost
+  bit 0 now reach the type check as the odd words they are.  The vectors were run on x64 only;
+  i386 is covered by the branch's `test/interp-li-odd-word.lisp`.  The same shift is in the
+  interpreter's `mul64lo`/`mul64hi`/`acc128` arms, which nothing emits: not fixed.
+
+(The table above and `gen/interp-vectors.txt` are the interpreter at c1aa98b7, before both.)
 
 On fixnum words the interpreter also agrees with the spec where the x64 template does not:
 `:shl` by 64 and up gives 0 (bug 4 above).

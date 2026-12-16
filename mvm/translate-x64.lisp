@@ -6581,6 +6581,10 @@
                 (vaddr (second operands))
                 (d (dest-phys-or-scratch vd))
                 (pa (vreg-phys vaddr)))
+           ;; An address in VR (RAX) is stored before RAX takes the header
+           ;; (was: the header word stored as the address).
+           (when (eq pa +scratch-reg+)
+             (emit-mov-mem-reg buf 'r12 pa 8))
            ;; Write header at R12: (1 << 8) | 0x16 = 0x116
            (emit-mov-reg-imm buf +scratch-reg+ #x116)
            (emit-mov-mem-reg buf 'r12 +scratch-reg+ 0)
@@ -6588,7 +6592,8 @@
            (unless pa
              (emit-load-vreg buf vaddr 'rax)
              (setf pa 'rax))
-           (emit-mov-mem-reg buf 'r12 pa 8)
+           (unless (eq (vreg-phys vaddr) +scratch-reg+)
+             (emit-mov-mem-reg buf 'r12 pa 8))
            ;; MCGC object-start bit (R12 still = SAP base).
            (emit-mcgc-set-start-bit buf 'r12)
            ;; Result = R12 | 0x09 (object tag)

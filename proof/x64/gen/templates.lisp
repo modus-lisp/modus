@@ -22,9 +22,10 @@
 (defun want (name) (or (null *only*) (member (string-downcase (string name)) *only* :test #'string=)))
 (with-open-file (o (third sb-ext:*posix-argv*) :direction :output :if-exists :supersede)
   (macrolet ((out (name ops bytes)
-               `(let ((n ,name))
-                  (when (want n)
-                    (format o "~(~A~)~{ ~D~} :~{ ~2,'0X~}~%" n ,ops ,bytes)))))
+               (let ((n (gensym "NAME")))   ; not N: the shift loop's count is N
+                 `(let ((,n ,name))
+                    (when (want ,n)
+                      (format o "~(~A~)~{ ~D~} :~{ ~2,'0X~}~%" ,n ,ops ,bytes))))))
     (dolist (e `((add ,modus.mvm::+op-add+) (sub ,modus.mvm::+op-sub+)
                  (adds ,modus.mvm::+op-adds+) (subs ,modus.mvm::+op-subs+)
                  (band ,modus.mvm::+op-and+) (bor ,modus.mvm::+op-or+) (bxor ,modus.mvm::+op-xor+)

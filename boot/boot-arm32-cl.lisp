@@ -695,7 +695,7 @@
                    ;; THE SAMPLER (FIQ: OS timer match 2, routed to FIQ, armed from Lisp with vars
                    ;; +192 set, which has the pager return with FIQ unmasked): the interrupted pc
                    ;; drawn as row (count mod 8) of 8, the count as row 8, the SPSR as row 9, in
-                   ;; ROW's bars; OSMR2 = OSCR + 100 ms again.  r0-r7 kept at vars +512.
+                   ;; ROW's hex digits; OSMR2 = OSCR + 100 ms again.  r0-r7 kept at vars +512.
                    (w #xE24EE004)                                       ; SUB lr, lr, #4
                    (arm32-mov buf +arm-r9+ +arm-lr+)
                    (w #xE14FA000)                                       ; MRS r10, SPSR
@@ -1080,7 +1080,7 @@
                                 (arm32-mov-imm buf +arm-r10+ 0 (+ #x10 k))
                                 (arm32-b buf show))))
             ;; SHOW: the fatal state on the screen (a :FATAL-FB board: 320 x 16-bit pixels), as
-            ;; rows of 32 bars from bit 31 down, wide = 1 and narrow = 0, for a photo: r10 (why:
+            ;; rows of 8 hex digits, for a photo: r10 (why:
             ;; 1 out of demand-zero pages, 2/3 below/beyond the paged code, 4 a page not there,
             ;; 5 a stream not a page long, 6 an error bit, #x11 an undefined instruction, #x10+n
             ;; vector n), r9 (the pc), FAR, FSR, SPSR, CPSR, the faults (+88).  Then stop.
@@ -1108,54 +1108,83 @@
               (w #xEE070F9A))                                          ; drain the write buffer
             (here pager-hang)
             (arm32-b buf pager-hang)
-            ;; row: r0's 32 bits as bars in 20 lines at r1 (2 white, 16 bars, 2 white), then
-            ;; r1 = 24 lines on; clobbers r2-r8
+;; row: r0 as 8 hex digits (a 5x7 font at 3x: 18 x 24 pixels each) from x 8 of the
+            ;; 24 lines at r1, then r1 = 24 lines on; clobbers r2-r8, r12
             (when fb
-              (here row)
-              (let ((line (lbl)) (bit (lbl)) (nw (lbl)) (blk (lbl)) (wh (lbl)) (whl (lbl)) (nb (lbl)))
-                (arm32-mov-imm buf +arm-r2+ 0 0)
-                (arm32-mov buf +arm-r5+ +arm-r1+)
-                (here line)
+              (let ((gyl (lbl)) (rep (lbl)) (digit (lbl)) (px (lbl)) (font (lbl)))
+                (here row)
+                (arm32-mov-imm buf +arm-r2+ 0 0)                       ; r2 = the glyph row, 0..7
+                (arm32-add-imm buf +arm-r5+ +arm-r1+ 0 16)            ; r5 = the pixel, x 8
+                (here gyl)
+                (arm32-mov-imm buf +arm-r12+ 0 0)                      ; each glyph row 3 lines
+                (here rep)
                 (arm32-mov buf +arm-r4+ +arm-r0+)
-                (arm32-mov-imm buf +arm-r3+ 0 32)
-                (here bit)
-                (arm32-mov-imm buf +arm-r6+ 0 0)
-                (arm32-cmp-imm buf +arm-r2+ 0 2)
-                (bc +arm-cc-lt+ nw)
-                (arm32-cmp-imm buf +arm-r2+ 0 18)
-                (bc +arm-cc-ge+ nw)
-                (arm32-mov-imm buf +arm-r6+ 0 2)
-                (arm32-dp-reg buf +arm-dp-mov+ +arm-r7+ 0 +arm-r4+ :s 1)
-                (w #x43A06008)                                         ; MOVMI r6, #8
-                (here nw)
-                (arm32-mov-imm buf +arm-r8+ 0 10)
-                (arm32-mov-imm buf +arm-r7+ 0 0)
-                (here blk)
-                (arm32-cmp-imm buf +arm-r6+ 0 0)
-                (bc +arm-cc-eq+ wh)
-                (w #xE0C570B2)                                         ; STRH r7, [r5], #2
-                (arm32-sub-imm buf +arm-r6+ +arm-r6+ 0 1)
+                (arm32-mov-imm buf +arm-r3+ 0 8)
+                (here digit)
+                (arm32-lsr-imm buf +arm-r7+ +arm-r4+ 28)
+                (arm32-lsl-imm buf +arm-r7+ +arm-r7+ 3)
+                (arm32-add buf +arm-r7+ +arm-r7+ +arm-r2+)
+                (arm32-emit-pcrel-addr buf +arm-r6+ font)
+                (w #xE7D66007)                                         ; LDRB r6, [r6, r7]
+                (arm32-mov-imm buf +arm-r8+ 0 6)                       ; 5 columns and a gap
+                (here px)
+                (w #xE3160010)                                         ; TST r6, #x10
+                (w #x13A07000)                                         ; MOVNE r7, #0: ink
+                (w #x03E07000)                                         ; MVNEQ r7, #0: paper
+                (w #xE0C570B2) (w #xE0C570B2) (w #xE0C570B2)          ; STRH r7, [r5], #2 x 3
+                (arm32-lsl-imm buf +arm-r6+ +arm-r6+ 1)
                 (arm32-sub-imm buf +arm-r8+ +arm-r8+ 0 1)
-                (arm32-b buf blk)
-                (here wh)
-                (w #xE3E07000)                                         ; MVN r7, #0
-                (here whl)
                 (arm32-cmp-imm buf +arm-r8+ 0 0)
-                (bc +arm-cc-eq+ nb)
-                (w #xE0C570B2)
-                (arm32-sub-imm buf +arm-r8+ +arm-r8+ 0 1)
-                (arm32-b buf whl)
-                (here nb)
-                (arm32-lsl-imm buf +arm-r4+ +arm-r4+ 1)
+                (bc +arm-cc-ne+ px)
+                (arm32-lsl-imm buf +arm-r4+ +arm-r4+ 4)
                 (arm32-sub-imm buf +arm-r3+ +arm-r3+ 0 1)
                 (arm32-cmp-imm buf +arm-r3+ 0 0)
-                (bc +arm-cc-ne+ bit)
+                (bc +arm-cc-ne+ digit)
+                (imm +arm-r8+ (- 640 288))                             ; to the next line
+                (arm32-add buf +arm-r5+ +arm-r5+ +arm-r8+)
+                (arm32-add-imm buf +arm-r12+ +arm-r12+ 0 1)
+                (arm32-cmp-imm buf +arm-r12+ 0 3)
+                (bc +arm-cc-ne+ rep)
                 (arm32-add-imm buf +arm-r2+ +arm-r2+ 0 1)
-                (arm32-cmp-imm buf +arm-r2+ 0 20)
-                (bc +arm-cc-ne+ line)
+                (arm32-cmp-imm buf +arm-r2+ 0 8)
+                (bc +arm-cc-ne+ gyl)
                 (imm +arm-r2+ (* 24 640))
                 (arm32-add buf +arm-r1+ +arm-r1+ +arm-r2+)
-                (arm32-bx buf +arm-lr+)))
+                (arm32-bx buf +arm-lr+)
+                ;; 0-F, 7 rows of 5 bits (bit 4 the left) and a blank eighth
+                (here font)
+                (w #x1513110E)
+                (w #x000E1119)
+                (w #x04040C04)
+                (w #x000E0404)
+                (w #x0201110E)
+                (w #x001F0804)
+                (w #x0204021F)
+                (w #x000E1101)
+                (w #x120A0602)
+                (w #x0002021F)
+                (w #x011E101F)
+                (w #x000E1101)
+                (w #x1E100806)
+                (w #x000E1111)
+                (w #x0402011F)
+                (w #x00080808)
+                (w #x0E11110E)
+                (w #x000E1111)
+                (w #x0F11110E)
+                (w #x000C0201)
+                (w #x1F11110E)
+                (w #x00111111)
+                (w #x1E11111E)
+                (w #x001E1111)
+                (w #x1010110E)
+                (w #x000E1110)
+                (w #x1111121C)
+                (w #x001C1211)
+                (w #x1E10101F)
+                (w #x001F1010)
+                (w #x1E10101F)
+                (w #x00101010)))
             ;; puts: r1 = a NUL-terminated string; clobbers r1-r3
             (here puts)
             (imm +arm-r2+ uart)

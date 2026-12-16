@@ -22,9 +22,14 @@
 #                        MODUS_NO_JIT=1 for build-web.lisp, which refuses to run without it)
 #   INPUT_ARGS="..."     more arguments to make-builder-input.py (--repo NAME=PATH, --also PATH)
 #   QEMU=... CPU=EPYC-Milan MEM=1024 TIMEOUT=7200 (s)
+#   SNP_CPUS=96-127,224-255   host CPUs the guest runs on (taskset -c; one socket, so one chip)
+#   CHIP_ID=HEX          the report's chip_id must be this (64 bytes, hex); the round FAILs if not
+#   TREE=path            the modus tree the round builds (default: this script's tree); the
+#                        host-side checks (test/snp/*.py) are this script's tree's
 set -u
 W=${1:?usage: stage0-attested-build.sh WORKDIR}; mkdir -p "$W"; W=$(cd "$W" && pwd)
-TREE=$(cd "$(dirname "$0")/.." && pwd); cd "$TREE"
+TOOLS=$(cd "$(dirname "$0")/.." && pwd); TREE=$(cd "${TREE:-$TOOLS}" && pwd); cd "$TREE"
+SNP_CPUS=${SNP_CPUS:-96-127,224-255}
 QEMU=${QEMU:-/mnt/data-fast/claude/qemu-snp/build/qemu-system-x86_64}; CPU=${CPU:-EPYC-Milan}
 SCRIPT=${SCRIPT:-mvm/build-generic-cli.lisp}; OUTPUT=${OUTPUT:-modus-linux-x64}
 OUT_VAR=${OUT_VAR:-$(python3 scripts/make-builder-input.py - --script $SCRIPT --print-out-var)} || exit 2
@@ -66,7 +71,7 @@ say "expected launch measurement (stage 0, 1 vCPU, $CPU): $MEAS"
 # ---- 5. boot
 PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])")
 rm -f $W/serial.txt; : > $W/serial.txt
-"$QEMU" -accel kvm -machine q35,confidential-guest-support=sev0 \
+taskset -c $SNP_CPUS "$QEMU" -accel kvm -machine q35,confidential-guest-support=sev0 \
   -object sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1 -cpu $CPU -smp 1 -m ${MEM:-1024} \
   -bios $W/stage0.rom -fw_cfg name=opt/modus/blob,file=$W/builder.blob \
   -nodefaults -display none -no-reboot -monitor none \
@@ -76,7 +81,7 @@ rm -f $W/serial.txt; : > $W/serial.txt
 QP=$!; echo $QP > $W/qemu.pid; T0=$(date +%s)
 cleanup(){ kill $QP 2>/dev/null; wait $QP 2>/dev/null; }
 trap cleanup EXIT
-say "qemu pid $QP, results on 127.0.0.1:$PORT"
+say "qemu pid $QP (host CPUs $SNP_CPUS), results on 127.0.0.1:$PORT"
 while kill -0 $QP 2>/dev/null; do
   grep -aq "AB-SERVING\|AB-NET no\|AB-NET failed\|AB-INPUTS none\|REPL-DIED\|AB-AUTORUN-DIED\|HALT" $W/serial.txt 2>/dev/null && break
   (( $(date +%s) - T0 > ${TIMEOUT:-7200} )) && { bad "timed out"; break; }
@@ -122,10 +127,10 @@ cmp -s "$REF" "$W/got/$OUTPUT" && say "$OUTPUT == SBCL's build ($(sha256sum < $R
 if [ -f $W/got/report.bin ]; then
   RD=$(python3 -c "import hashlib,sys;print(hashlib.sha512(open(sys.argv[1],'rb').read()).hexdigest())" $W/got/manifest.txt)
   mkdir -p $W/kds
-  python3 test/snp/kds-fetch.py $W/got/report.bin $W/kds > $W/kds.log 2>&1 || { cat $W/kds.log; bad "KDS fetch"; }
-  python3 test/snp/verify-report.py $W/got/report.bin --vcek $W/kds/vcek.pem --chain $W/kds/chain.pem \
-      --measurement $MEAS --report-data $RD > $W/verify.txt 2>&1 \
-    && say "report: chains to AMD's ARK, signature good, MEASUREMENT == prediction, REPORT_DATA == SHA-512(manifest)" \
+  python3 $TOOLS/test/snp/kds-fetch.py $W/got/report.bin $W/kds > $W/kds.log 2>&1 || { cat $W/kds.log; bad "KDS fetch"; }
+  python3 $TOOLS/test/snp/verify-report.py $W/got/report.bin --vcek $W/kds/vcek.pem --chain $W/kds/chain.pem \
+      --measurement $MEAS --report-data $RD ${CHIP_ID:+--chip-id $CHIP_ID} > $W/verify.txt 2>&1 \
+    && say "report: chains to AMD's ARK, signature good, MEASUREMENT == prediction, REPORT_DATA == SHA-512(manifest)${CHIP_ID:+, chip_id == CHIP_ID}" \
     || { bad "report verification"; cat $W/verify.txt; }
   sed 's/^/    /' $W/verify.txt | head -8
 else

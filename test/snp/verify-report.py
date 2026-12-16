@@ -2,7 +2,7 @@
 """Verify an SEV-SNP ATTESTATION_REPORT for attested SSH.
 
   verify-report.py <report.bin> [--hostkey FILE | --hostkey-hex HEX | --hostkey-b64 BLOB | --report-data HEX]
-                   [--measurement HEX] [--vcek CERT.pem|DER] [--chain CHAIN.pem]
+                   [--measurement HEX] [--chip-id HEX] [--vcek CERT.pem|DER] [--chain CHAIN.pem]
 
 Checks, each printed and any failure fatal:
   * report_data == SHA-512 of the 32 raw Ed25519 host public key bytes, given as
@@ -10,6 +10,7 @@ Checks, each printed and any failure fatal:
     base64 blob from `ssh-keyscan` / known_hosts / ssh -v ("ssh-ed25519 AAAA...")
     (or == --report-data)
   * measurement == --measurement (the DDC'd image's launch digest)
+  * chip_id (64 bytes at 0x1A0) == --chip-id (pins the report to one CPU socket)
   * ECDSA P-384 signature over bytes 0..0x2A0 with the VCEK (if given);
     r and s are 72-byte little-endian fields at 0x2A0 / 0x2E8.
 Prints chip_id, TCBs and policy so a KDS VCEK fetch can be scripted from them.
@@ -45,6 +46,8 @@ def main():
         want=bytes.fromhex(opts['--report-data']); print("report_data matches:", rd==want); ok&=rd==want
     if '--measurement' in opts:
         want=bytes.fromhex(opts['--measurement']); print("measurement matches:", meas==want); ok&=meas==want
+    if '--chip-id' in opts:
+        want=bytes.fromhex(opts['--chip-id']); print("chip_id matches:", rep[0x1A0:0x1E0]==want); ok&=rep[0x1A0:0x1E0]==want
     if '--vcek' in opts:
         from cryptography import x509
         from cryptography.hazmat.primitives.asymmetric import ec, rsa, padding

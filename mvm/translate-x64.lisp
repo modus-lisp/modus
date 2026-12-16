@@ -4022,23 +4022,36 @@
                 (va (second operands))
                 (vb (third operands))
                 (d (dest-phys-or-scratch vd)))
-           (emit-load-vreg buf va d)
-           (emit-sar-reg-imm buf d 1)        ; untag va
-           (let ((pb (vreg-phys vb)))
-             (if pb
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-mov-reg-reg buf 'r13 pb)
-                   (emit-sar-reg-imm buf 'r13 1)  ; untag vb
-                   (emit-imul-reg-reg buf d 'r13)
-                   (emit-pop buf 'r13))
-                 (progn
-                   (let ((tmp (if (eq d 'rax) 'r13 'rax)))
-                     (emit-push buf tmp)
-                     (emit-load-vreg buf vb tmp)
-                     (emit-sar-reg-imm buf tmp 1)
-                     (emit-imul-reg-reg buf d tmp)
-                     (emit-pop buf tmp)))))
+           (if (eq (vreg-phys vb) d)
+               ;; Vb lives in D (D = RAX for VR or a spilled Vd): loading and
+               ;; untagging Va in D first lost it (with Va = Vb, untagged it
+               ;; twice).  R13 (saved) takes Vb first here.
+               (progn
+                 (emit-push buf 'r13)
+                 (emit-mov-reg-reg buf 'r13 d)
+                 (emit-sar-reg-imm buf 'r13 1)  ; untag vb
+                 (emit-load-vreg buf va d)
+                 (emit-sar-reg-imm buf d 1)     ; untag va
+                 (emit-imul-reg-reg buf d 'r13)
+                 (emit-pop buf 'r13))
+               (progn
+                 (emit-load-vreg buf va d)
+                 (emit-sar-reg-imm buf d 1)        ; untag va
+                 (let ((pb (vreg-phys vb)))
+                   (if pb
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-mov-reg-reg buf 'r13 pb)
+                         (emit-sar-reg-imm buf 'r13 1)  ; untag vb
+                         (emit-imul-reg-reg buf d 'r13)
+                         (emit-pop buf 'r13))
+                       (progn
+                         (let ((tmp (if (eq d 'rax) 'r13 'rax)))
+                           (emit-push buf tmp)
+                           (emit-load-vreg buf vb tmp)
+                           (emit-sar-reg-imm buf tmp 1)
+                           (emit-imul-reg-reg buf d tmp)
+                           (emit-pop buf tmp)))))))
            (emit-and-reg-imm buf d #x3FFFFFF)
            (emit-shl-reg-imm buf d 1)         ; retag
            (maybe-store-scratch buf vd)))
@@ -4050,23 +4063,36 @@
                 (va (second operands))
                 (vb (third operands))
                 (d (dest-phys-or-scratch vd)))
-           (emit-load-vreg buf va d)
-           (emit-sar-reg-imm buf d 1)        ; untag va
-           (let ((pb (vreg-phys vb)))
-             (if pb
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-mov-reg-reg buf 'r13 pb)
-                   (emit-sar-reg-imm buf 'r13 1)  ; untag vb
-                   (emit-imul-reg-reg buf d 'r13)
-                   (emit-pop buf 'r13))
-                 (progn
-                   (let ((tmp (if (eq d 'rax) 'r13 'rax)))
-                     (emit-push buf tmp)
-                     (emit-load-vreg buf vb tmp)
-                     (emit-sar-reg-imm buf tmp 1)
-                     (emit-imul-reg-reg buf d tmp)
-                     (emit-pop buf tmp)))))
+           (if (eq (vreg-phys vb) d)
+               ;; Vb lives in D (D = RAX for VR or a spilled Vd): loading and
+               ;; untagging Va in D first lost it (with Va = Vb, untagged it
+               ;; twice).  R13 (saved) takes Vb first here.
+               (progn
+                 (emit-push buf 'r13)
+                 (emit-mov-reg-reg buf 'r13 d)
+                 (emit-sar-reg-imm buf 'r13 1)  ; untag vb
+                 (emit-load-vreg buf va d)
+                 (emit-sar-reg-imm buf d 1)     ; untag va
+                 (emit-imul-reg-reg buf d 'r13)
+                 (emit-pop buf 'r13))
+               (progn
+                 (emit-load-vreg buf va d)
+                 (emit-sar-reg-imm buf d 1)        ; untag va
+                 (let ((pb (vreg-phys vb)))
+                   (if pb
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-mov-reg-reg buf 'r13 pb)
+                         (emit-sar-reg-imm buf 'r13 1)  ; untag vb
+                         (emit-imul-reg-reg buf d 'r13)
+                         (emit-pop buf 'r13))
+                       (progn
+                         (let ((tmp (if (eq d 'rax) 'r13 'rax)))
+                           (emit-push buf tmp)
+                           (emit-load-vreg buf vb tmp)
+                           (emit-sar-reg-imm buf tmp 1)
+                           (emit-imul-reg-reg buf d tmp)
+                           (emit-pop buf tmp)))))))
            (emit-shr-reg-imm buf d 26)
            (emit-shl-reg-imm buf d 1)         ; retag
            (maybe-store-scratch buf vd)))

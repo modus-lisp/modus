@@ -1398,10 +1398,6 @@
 ;; NARROW STRINGS ON (prelude.lisp %NARROW-STRINGS-P): the aarch64 collector
 ;; sizes #x13 as bytes, so the reader makes them.  Last definition wins.
 (defun %narrow-strings-p () t)
-;; ... but no 32-bit (#x15) strings, as the AOT build (*STRING32-P* NIL below) and
-;; hosted AArch64: in-image compiles agree with the baked code, and a pea's AArch64
-;; layer is one for both (fasl.lisp class :VECTORS).
-(defun %string32-strings-p () nil)
 (defun %core-cursor-slot () #x10000F60)
 ;; Restore progress (lib/save-image.lisp %CORE-PROGRESS): the phase into a word
 ;; of the Device RAM window (0x111Fxxxx survives a board reset; this word is
@@ -1888,7 +1884,10 @@
         ;; shared core source above, which the bare x64 images include too and whose
         ;; compilers do not set *U32-VECTORS-P*
         (if (or *cl-repl-rpi-p* *cl-repl-virt-p*)
-            (format nil "~%(defun %u32-vectors-p () t)~%(defun %f64-vectors-p () t)~%")
+            ;; ... and no 32-bit (#x15) strings in-image, as hosted AArch64 and this build's own
+            ;; compile (*STRING32-P* NIL).  Here, not beside the shared block's %NARROW-STRINGS-P:
+            ;; the bare x64 desk has them, and its pea writer (kiln's x64-desk) with it
+            (format nil "~%(defun %u32-vectors-p () t)~%(defun %f64-vectors-p () t)~%(defun %string32-strings-p () nil)~%")
             "")
         ;; GPIO / system timer / activity LED (what the mini-Lisp rpi-periph image had).
         (if *cl-repl-rpi-p* (%rpi-net-text "bcm2835-gpio.lisp") "")))))

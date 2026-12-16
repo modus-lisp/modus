@@ -239,4 +239,93 @@ theorem mark_seg (kind : Bool) {r : Nat} (hr : r < 16) (hr4 : r ≠ 4) : Seg (ma
   · rw [h2, upd_eq]
   rw [upd_ne h2, upd_ne h4, o4 q h0 h1 h2, k3 q h4]
 
+/-! ## The call of the cons-kind routine -/
+
+theorem fetch_call (here : Nat) (rest : List UInt8) {off : Int} (h1 : -2^31 ≤ off) (h2 : off < 2^31) :
+    fetch here (eCallTo off ++ rest) = some (.call (((here + 5 : Nat) : Int) + off), 5) := by
+  have hn : decode here (eCallTo off ++ rest) = none := rfl
+  have hx : decodeX here (eCallTo off ++ rest) =
+      (rd32 (le32 off ++ rest)).map fun d => (.call (here + 5 + sxI32 d), 5) := rfl
+  unfold fetch
+  rw [hn]
+  show decodeX here _ = _
+  rw [hx, rd32_le32, Option.map_some, sxI32_imm off h1 h2]
+  rfl
+
+theorem fetch_ret (here : Nat) (rest : List UInt8) : fetch here ([0xC3] ++ rest) = some (.ret, 1) := rfl
+
+/-- The four words below RSP (the return address and the routine's three pushes) are none of
+the collector's words, nor the bitmap word. -/
+def CallOk (a : UInt64) (m : X) : Prop :=
+  ∀ k : UInt64, k = 8 ∨ k = 16 ∨ k = 24 ∨ k = 32 → Dj (m.reg 4 - k) pageBaseA ∧ Dj (m.reg 4 - k) bitmapA ∧
+    Dj (m.reg 4 - k) kindDeltaA ∧ Dj (m.reg 4 - k) (bitWord true m.mem a)
+
+/-- The call, as the routine's first instruction finds it. -/
+def called (m : X) (next : Nat) : X :=
+  { m with reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
+
+/-- `call` of the shared cons-kind setter from a cons whose raw address is in R12: it comes
+back to the byte after the call with every register as it was, and memory is the old memory
+with the four words below RSP written and the cons's bit set. -/
+theorem callKind {code rest rest' : List UInt8} {base a T : Nat} {off : Int} (h1 : -2^31 ≤ off)
+    (h2 : off < 2^31) (hb : base ≤ a) (hd : code.drop (a - base) = eCallTo off ++ rest)
+    (hT : ((a + 5 : Nat) : Int) + off = T) (hbT : base ≤ T)
+    (hdT : code.drop (T - base) = markT true 12 ++ ([0xC3] ++ rest')) (ha : a + 5 < 2 ^ 64)
+    {m : X} (hm : m.rip = a) (hok : CallOk (m.reg 12) m) :
+    Reaches code base (fun m' => m'.rip = a + 5 ∧ m'.reg = m.reg ∧
+      m'.mem = write64 (push3 (called m (a + 5))) (bitWord true m.mem (m.reg 12))
+        (read64 m.mem (bitWord true m.mem (m.reg 12)) ||| 1 <<< (granule m.mem (m.reg 12) &&& 63))) m := by
+  refine Reaches.atF hm hb (by rw [hd]; exact fetch_call a rest h1 h2) ⟨_, .call⟩ fun m1 hx => ?_
+  cases hx
+  obtain ⟨p0, b0, d0, w0⟩ := hok 8 (by simp)
+  have c12 : (called m (a + 5)).reg 12 = m.reg 12 := by simp [called, upd]
+  have c4 : (called m (a + 5)).reg 4 = m.reg 4 - 8 := by simp [called, upd]
+  have cm : (called m (a + 5)).mem = write64 m.mem (m.reg 4 - 8) (UInt64.ofNat (a + 5)) := rfl
+  -- the collector's words read through the return address
+  have gr : granule (called m (a + 5)).mem (m.reg 12) = granule m.mem (m.reg 12) := by
+    unfold granule; rw [cm, read64_write64_dj _ _ p0]
+  have bw : bitWord true (called m (a + 5)).mem (m.reg 12) = bitWord true m.mem (m.reg 12) := by
+    unfold bitWord; rw [gr, cm, read64_write64_dj _ _ b0, read64_write64_dj _ _ d0]
+  have bv : read64 (called m (a + 5)).mem (bitWord true m.mem (m.reg 12)) =
+      read64 m.mem (bitWord true m.mem (m.reg 12)) := by rw [cm, read64_write64_dj _ _ w0]
+  have ok1 : MarkOk true (m.reg 12) (called m (a + 5)) := by
+    intro k hk
+    rw [c4, bw, sub_sub']
+    exact hok (8 + k) (by rcases hk with rfl | rfl | rfl <;> decide)
+  -- the routine
+  refine (mark_seg true (r := 12) (by decide) (by decide) code ([0xC3] ++ rest') base T hbT hdT
+    { called m (a + 5) with rip := (((a + 5 : Nat) : Int) + off).toNat } (by rw [hT]; rfl)).trans ?_
+  rintro m2 ⟨r2, hR⟩
+  obtain ⟨g2, e2⟩ := hR (by rw [show (X.reg _) 12 = m.reg 12 from c12]; exact ok1)
+  have e2' : m2.mem = write64 (push3 (called m (a + 5))) (bitWord true m.mem (m.reg 12))
+      (read64 m.mem (bitWord true m.mem (m.reg 12)) ||| 1 <<< (granule m.mem (m.reg 12) &&& 63)) := by
+    rw [e2]
+    show write64 (push3 (called m (a + 5))) (bitWord true (called m (a + 5)).mem ((called m (a + 5)).reg 12))
+      (read64 (called m (a + 5)).mem (bitWord true (called m (a + 5)).mem ((called m (a + 5)).reg 12)) |||
+        1 <<< (granule (called m (a + 5)).mem ((called m (a + 5)).reg 12) &&& 63)) = _
+    rw [c12, bw, gr, bv]
+  have g2' : m2.reg = (called m (a + 5)).reg := g2
+  -- the return address is still there
+  have back : read64 m2.mem (m.reg 4 - 8) = UInt64.ofNat (a + 5) := by
+    obtain ⟨j1, j2, j3⟩ := dj_sub (m.reg 4)
+    have far : ∀ k : UInt64, k = 8 ∨ k = 16 ∨ k = 24 → Dj (m.reg 4 - 8 - k) (m.reg 4 - 8) := by
+      intro k hk
+      have := toNat_lt64 (m.reg 4 - 8)
+      rcases hk with rfl | rfl | rfl <;> constructor <;>
+        simp only [UInt64.toNat_sub (m.reg 4 - 8), UInt64.toNat_sub (_ - _) (m.reg 4 - 8), UInt64.reduceToNat, Nat.reducePow] <;> omega
+    rw [e2', read64_write64_dj _ _ w0.symm]
+    unfold push3
+    rw [c4, read64_write64_dj _ _ (far 24 (by simp)), read64_write64_dj _ _ (far 16 (by simp)),
+      read64_write64_dj _ _ (far 8 (by simp)), cm, read64_write64]
+  refine Reaches.atF r2 (by omega) (by rw [drop_at hbT hdT]; exact fetch_ret _ rest') ⟨_, .ret⟩ fun m3 hx => ?_
+  cases hx
+  have m24 : m2.reg 4 = m.reg 4 - 8 := by rw [g2', c4]
+  refine .done ⟨?_, funext fun q => ?_, e2'⟩
+  · show (read64 m2.mem (m2.reg 4)).toNat = a + 5
+    rw [m24, back, UInt64.toNat_ofNat', Nat.mod_eq_of_lt ha]
+  · show upd m2.reg 4 (m2.reg 4 + 8) q = m.reg q
+    by_cases h4 : q = 4
+    · rw [h4, upd_eq, m24, UInt64.sub_add_cancel]
+    · rw [upd_ne h4, g2']; exact upd_ne h4 _
+
 end Mvmproof

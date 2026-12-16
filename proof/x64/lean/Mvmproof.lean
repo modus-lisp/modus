@@ -18,3 +18,4 @@ import Mvmproof.Proofs.Alloc
 import Mvmproof.Proofs.Vec
 import Mvmproof.Proofs.GcCheck
 import Mvmproof.Proofs.Bitmap
+import Mvmproof.Proofs.Card

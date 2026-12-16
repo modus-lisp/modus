@@ -124,9 +124,12 @@ Done so far (`Proofs/Bitmap.lean`): the model has absolute operands, `bts`, a by
 immediate, `call rel32` and `ret` (`decodeX`, tried where `decode` gives nothing, so the older
 proofs are untouched), and `mark_seg` proves the bit-setting code: every register kept, memory
 changed only by the three pushed words and the bit.  Its bytes equal the translator's for the
-object-start bit (R12, RBX, R13) and for the body of the cons-kind routine.  Left: the `call`
-to that routine and its `ret`, the bit inside the allocation theorems (which then need three
-free words below RSP, not two), and the card barrier.
+object-start bit (R12, RBX, R13) and for the cons-kind routine.  `callKind`: the `call` of
+that routine comes back to the next byte with every register kept (four words below RSP).
+`seg_cardMark` (`Proofs/Card.lean`): the inline card mark loses RAX only and writes at most the
+one card byte; its bytes equal the translator's.  Left: putting these inside the allocation and
+store theorems (which then need three or four free words below RSP, not two), and templates
+generated with the collector on.
 
 ## Open decisions 
 

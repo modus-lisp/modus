@@ -7009,6 +7009,9 @@
                 (port (second operands))
                 (width (third operands))
                 (d (dest-phys-or-scratch vd)))
+           ;; IN takes the port in DX, which is V6's home: saved here and
+           ;; restored before Vd is written (Vd may be V6).
+           (emit-push buf 'rdx)
            ;; Load port number into DX
            (emit-mov-reg-imm buf 'edx port)
            ;; IN instruction
@@ -7025,6 +7028,7 @@
               (emit-bytes buf #xED)))
            ;; Tag as fixnum: SHL RAX, 1
            (emit-shl-reg-imm buf 'rax 1)
+           (emit-pop buf 'rdx)
            ;; Move result to destination
            (unless (eq d 'rax)
              (emit-mov-reg-reg buf d 'rax))
@@ -7036,6 +7040,9 @@
          (let* ((port (first operands))
                 (vs (second operands))
                 (width (third operands)))
+           ;; OUT takes the port in DX, which is V6's home: saved here and
+           ;; restored after the OUT.
+           (emit-push buf 'rdx)
            ;; Load port into DX, and the value into RAX and untag it -- the
            ;; value first when it is V6, which IS RDX: the port replaced it.
            (if (eq (vreg-phys vs) 'rdx)
@@ -7050,7 +7057,8 @@
            (ecase width
              (0 (emit-bytes buf #xEE))       ; OUT DX, AL
              (1 (emit-bytes buf #x66 #xEF))  ; OUT DX, AX
-             (2 (emit-bytes buf #xEF)))))     ; OUT DX, EAX
+             (2 (emit-bytes buf #xEF)))      ; OUT DX, EAX
+           (emit-pop buf 'rdx)))
 
         ((op= +op-halt+)
          ;; HLT: F4

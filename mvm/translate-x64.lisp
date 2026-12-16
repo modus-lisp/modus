@@ -4174,8 +4174,11 @@
            (emit-load-vreg buf vlo 'rax)
            ;; ADD [r13], RAX — sets carry flag
            (emit-add-mem-reg buf 'r13 'rax 0)
-           ;; Load hi
-           (emit-load-vreg buf vhi 'rax)
+           ;; Load hi -- from the pushed RAX when hi is VR and lo was not:
+           ;; RAX holds lo by now.
+           (if (and (eq (vreg-phys vhi) 'rax) (not (eq (vreg-phys vlo) 'rax)))
+               (emit-mov-reg-mem buf 'rax 'rsp 0)
+               (emit-load-vreg buf vhi 'rax))
            ;; ADC [r13+8], RAX — add with carry
            (emit-adc-mem-reg buf 'r13 'rax 8)
            ;; Restore

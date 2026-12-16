@@ -2022,6 +2022,21 @@
   (emit-shr-reg-imm buf tmp 48)
   (emit-or-reg-reg buf acc tmp))
 
+(defun emit-x64-generic-arith-args (buf va vb)
+  "RSI := Va, RDI := Vb, the two arguments of a GENERIC-ADD / -SUBTRACT /
+   -MULTIPLY call from a checked arm's overflow path.  The plain order (RSI
+   first) overwrote a Vb in V0 (RSI) with Va, so that case loads RDI first,
+   and Va in V1 (RDI) with Vb in V0 is an exchange."
+  (let ((pa (vreg-phys va)) (pb (vreg-phys vb)))
+    (cond ((and (eq pb 'rsi) (eq pa 'rdi))
+           (emit-bytes buf #x48 #x87 #xF7))            ; xchg rdi, rsi
+          ((and (eq pb 'rsi) (not (eq pa 'rsi)))
+           (emit-load-vreg buf vb 'rdi)
+           (emit-load-vreg buf va 'rsi))
+          (t
+           (emit-load-vreg buf va 'rsi)
+           (emit-load-vreg buf vb 'rdi)))))
+
 (defun x64-vr-after-rax-load-p (vregs)
   "Does a VR operand in VREGS follow one that is not VR?  Loading each through
    RAX in order then reads VR after RAX was replaced."
@@ -3906,8 +3921,7 @@
                 (emit-push buf 'rcx) (emit-push buf 'rdx)
                 (emit-push buf 'r10) (emit-push buf 'r11)
                 (emit-push buf 'rbx)
-                (emit-load-vreg buf va 'rsi)           ; arg0 = va (still intact)
-                (emit-load-vreg buf vb 'rdi)           ; arg1 = vb
+                (emit-x64-generic-arith-args buf va vb) ; arg0 = va (still intact), arg1 = vb
                 (emit-tls-prefix buf)                  ; nargs is per-thread
                 (emit-bytes buf #xC7 #x04 #x25 #x50 #x01 #x00 #x10 #x02 #x00 #x00 #x00) ; [nargs]=2
                 (if gm-label
@@ -3960,8 +3974,7 @@
                 (emit-push buf 'rcx) (emit-push buf 'rdx)
                 (emit-push buf 'r10) (emit-push buf 'r11)
                 (emit-push buf 'rbx)
-                (emit-load-vreg buf va 'rsi)
-                (emit-load-vreg buf vb 'rdi)
+                (emit-x64-generic-arith-args buf va vb)
                 (emit-tls-prefix buf)                  ; nargs is per-thread
                 (emit-bytes buf #xC7 #x04 #x25 #x50 #x01 #x00 #x10 #x02 #x00 #x00 #x00) ; [nargs]=2
                 (if ga-label
@@ -4015,8 +4028,7 @@
                 (emit-push buf 'rcx) (emit-push buf 'rdx)
                 (emit-push buf 'r10) (emit-push buf 'r11)
                 (emit-push buf 'rbx)
-                (emit-load-vreg buf va 'rsi)
-                (emit-load-vreg buf vb 'rdi)
+                (emit-x64-generic-arith-args buf va vb)
                 (emit-tls-prefix buf)                  ; nargs is per-thread
                 (emit-bytes buf #xC7 #x04 #x25 #x50 #x01 #x00 #x10 #x02 #x00 #x00 #x00) ; [nargs]=2
                 (if gs-label

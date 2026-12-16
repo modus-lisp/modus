@@ -2022,9 +2022,24 @@
   (emit-shr-reg-imm buf tmp 48)
   (emit-or-reg-reg buf acc tmp))
 
+(defun emit-x64-index-vr-array (buf vidx untag shift)
+  "RAX := RAX + ((Vidx >> UNTAG) << SHIFT), for an array operand that is VR.
+   The element arms build the address in RAX from the INDEX first, so an array
+   in VR (RAX) was gone before it was added: the address came out as twice
+   the scaled index.  Here R13 (saved) carries the index; Vidx may be VR too."
+  (emit-push buf 'r13)
+  (emit-load-vreg buf vidx 'r13)
+  (when (plusp untag) (emit-sar-reg-imm buf 'r13 untag))
+  (when (plusp shift) (emit-shl-reg-imm buf 'r13 shift))
+  (emit-add-reg-reg buf +scratch-reg+ 'r13)
+  (emit-pop buf 'r13))
+
 (defun emit-f32-lane-addr (buf varr vidx)
   "RAX ← Varr + 4*idx (the tagged pointer; the lane is at [rax+7]).  Only RAX
    and R13 (saved) are touched, so no live vreg is disturbed."
+  (when (eq (vreg-phys varr) +scratch-reg+)
+    (emit-x64-index-vr-array buf vidx 1 2)
+    (return-from emit-f32-lane-addr nil))
   (emit-load-vreg buf vidx +scratch-reg+)
   (emit-sar-reg-imm buf +scratch-reg+ 1)
   (emit-shl-reg-imm buf +scratch-reg+ 2)
@@ -4937,20 +4952,24 @@
                 (varr (second operands))
                 (vidx (third operands))
                 (d (dest-phys-or-scratch vd)))
-           (let ((pidx (vreg-phys vidx)))
-             (if pidx
-                 (emit-mov-reg-reg buf +scratch-reg+ pidx)
-                 (emit-load-vreg buf vidx +scratch-reg+)))
-           (emit-sar-reg-imm buf +scratch-reg+ 1)
-           (emit-shl-reg-imm buf +scratch-reg+ 2)    ; 4 * real_idx
-           (let ((pobj (vreg-phys varr)))
-             (if pobj
-                 (emit-add-reg-reg buf +scratch-reg+ pobj)
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-load-vreg buf varr 'r13)
-                   (emit-add-reg-reg buf +scratch-reg+ 'r13)
-                   (emit-pop buf 'r13))))
+           (if (eq (vreg-phys varr) +scratch-reg+)
+               ;; the array is VR (RAX): see EMIT-X64-INDEX-VR-ARRAY
+               (emit-x64-index-vr-array buf vidx 1 2)
+               (progn
+                 (let ((pidx (vreg-phys vidx)))
+                   (if pidx
+                       (emit-mov-reg-reg buf +scratch-reg+ pidx)
+                       (emit-load-vreg buf vidx +scratch-reg+)))
+                 (emit-sar-reg-imm buf +scratch-reg+ 1)
+                 (emit-shl-reg-imm buf +scratch-reg+ 2)    ; 4 * real_idx
+                 (let ((pobj (vreg-phys varr)))
+                   (if pobj
+                       (emit-add-reg-reg buf +scratch-reg+ pobj)
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-load-vreg buf varr 'r13)
+                         (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                         (emit-pop buf 'r13))))))
            (emit-bytes buf #x8B #x40 #x07)        ; mov eax, dword [rax+7] (zero-extends)
            (emit-bytes buf #x48 #x01 #xC0)        ; add rax, rax (tag)
            (emit-mov-reg-reg buf d 'rax)
@@ -4962,20 +4981,24 @@
          (let* ((varr (first operands))
                 (vidx (second operands))
                 (vval (third operands)))
-           (let ((pidx (vreg-phys vidx)))
-             (if pidx
-                 (emit-mov-reg-reg buf +scratch-reg+ pidx)
-                 (emit-load-vreg buf vidx +scratch-reg+)))
-           (emit-sar-reg-imm buf +scratch-reg+ 1)
-           (emit-shl-reg-imm buf +scratch-reg+ 2)
-           (let ((pobj (vreg-phys varr)))
-             (if pobj
-                 (emit-add-reg-reg buf +scratch-reg+ pobj)
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-load-vreg buf varr 'r13)
-                   (emit-add-reg-reg buf +scratch-reg+ 'r13)
-                   (emit-pop buf 'r13))))
+           (if (eq (vreg-phys varr) +scratch-reg+)
+               ;; the array is VR (RAX): see EMIT-X64-INDEX-VR-ARRAY
+               (emit-x64-index-vr-array buf vidx 1 2)
+               (progn
+                 (let ((pidx (vreg-phys vidx)))
+                   (if pidx
+                       (emit-mov-reg-reg buf +scratch-reg+ pidx)
+                       (emit-load-vreg buf vidx +scratch-reg+)))
+                 (emit-sar-reg-imm buf +scratch-reg+ 1)
+                 (emit-shl-reg-imm buf +scratch-reg+ 2)
+                 (let ((pobj (vreg-phys varr)))
+                   (if pobj
+                       (emit-add-reg-reg buf +scratch-reg+ pobj)
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-load-vreg buf varr 'r13)
+                         (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                         (emit-pop buf 'r13))))))
            (emit-push buf 'r13)
            (let ((pv (vreg-phys vval)))
              (if pv
@@ -4993,20 +5016,24 @@
                 (varr (second operands))
                 (vidx (third operands)))
            (emit-push buf 'rcx) (emit-push buf 'rdx)     ; V5/V6 homes — preserve
-           (let ((pidx (vreg-phys vidx)))
-             (if pidx
-                 (emit-mov-reg-reg buf +scratch-reg+ pidx)
-                 (emit-load-vreg buf vidx +scratch-reg+)))
-           (emit-sar-reg-imm buf +scratch-reg+ 1)
-           (emit-shl-reg-imm buf +scratch-reg+ 2)
-           (let ((pobj (vreg-phys varr)))
-             (if pobj
-                 (emit-add-reg-reg buf +scratch-reg+ pobj)
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-load-vreg buf varr 'r13)
-                   (emit-add-reg-reg buf +scratch-reg+ 'r13)
-                   (emit-pop buf 'r13))))
+           (if (eq (vreg-phys varr) +scratch-reg+)
+               ;; the array is VR (RAX): see EMIT-X64-INDEX-VR-ARRAY
+               (emit-x64-index-vr-array buf vidx 1 2)
+               (progn
+                 (let ((pidx (vreg-phys vidx)))
+                   (if pidx
+                       (emit-mov-reg-reg buf +scratch-reg+ pidx)
+                       (emit-load-vreg buf vidx +scratch-reg+)))
+                 (emit-sar-reg-imm buf +scratch-reg+ 1)
+                 (emit-shl-reg-imm buf +scratch-reg+ 2)
+                 (let ((pobj (vreg-phys varr)))
+                   (if pobj
+                       (emit-add-reg-reg buf +scratch-reg+ pobj)
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-load-vreg buf varr 'r13)
+                         (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                         (emit-pop buf 'r13))))))
            (emit-bytes buf #x8B #x40 #x07)            ; mov eax, dword [rax+7]
            (emit-bytes buf #x66 #x0F #x6E #xC0)       ; movd xmm0, eax
            (emit-bytes buf #xF3 #x0F #x5A #xC0)       ; cvtss2sd xmm0, xmm0
@@ -5139,17 +5166,21 @@
          (let* ((fd (x64-fpp (first operands)))
                 (varr (second operands))
                 (vidx (third operands)))
-           (emit-load-vreg buf vidx +scratch-reg+)
-           (emit-sar-reg-imm buf +scratch-reg+ 1)
-           (emit-shl-reg-imm buf +scratch-reg+ 2)
-           (let ((pobj (vreg-phys varr)))
-             (if pobj
-                 (emit-add-reg-reg buf +scratch-reg+ pobj)
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-load-vreg buf varr 'r13)
-                   (emit-add-reg-reg buf +scratch-reg+ 'r13)
-                   (emit-pop buf 'r13))))
+           (if (eq (vreg-phys varr) +scratch-reg+)
+               ;; the array is VR (RAX): see EMIT-X64-INDEX-VR-ARRAY
+               (emit-x64-index-vr-array buf vidx 1 2)
+               (progn
+                 (emit-load-vreg buf vidx +scratch-reg+)
+                 (emit-sar-reg-imm buf +scratch-reg+ 1)
+                 (emit-shl-reg-imm buf +scratch-reg+ 2)
+                 (let ((pobj (vreg-phys varr)))
+                   (if pobj
+                       (emit-add-reg-reg buf +scratch-reg+ pobj)
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-load-vreg buf varr 'r13)
+                         (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                         (emit-pop buf 'r13))))))
            (x64-sse-rax7 buf #xF3 #x10 fd)))                                ; movss xmmD, [rax+7]
 
         ((op= +op-fp-lane-store+)
@@ -5157,17 +5188,21 @@
          (let* ((varr (first operands))
                 (vidx (second operands))
                 (fs (x64-fpp (third operands))))
-           (emit-load-vreg buf vidx +scratch-reg+)
-           (emit-sar-reg-imm buf +scratch-reg+ 1)
-           (emit-shl-reg-imm buf +scratch-reg+ 2)
-           (let ((pobj (vreg-phys varr)))
-             (if pobj
-                 (emit-add-reg-reg buf +scratch-reg+ pobj)
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-load-vreg buf varr 'r13)
-                   (emit-add-reg-reg buf +scratch-reg+ 'r13)
-                   (emit-pop buf 'r13))))
+           (if (eq (vreg-phys varr) +scratch-reg+)
+               ;; the array is VR (RAX): see EMIT-X64-INDEX-VR-ARRAY
+               (emit-x64-index-vr-array buf vidx 1 2)
+               (progn
+                 (emit-load-vreg buf vidx +scratch-reg+)
+                 (emit-sar-reg-imm buf +scratch-reg+ 1)
+                 (emit-shl-reg-imm buf +scratch-reg+ 2)
+                 (let ((pobj (vreg-phys varr)))
+                   (if pobj
+                       (emit-add-reg-reg buf +scratch-reg+ pobj)
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-load-vreg buf varr 'r13)
+                         (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                         (emit-pop buf 'r13))))))
            (x64-sse-rax7 buf #xF3 #x11 fs)))                                ; movss [rax+7], xmmS
 
         ((or (op= +op-fp-add+) (op= +op-fp-sub+) (op= +op-fp-mul+) (op= +op-fp-div+))
@@ -5319,16 +5354,20 @@
                 (fr (x64-fpp (if ld (first operands) (third operands))))
                 (varr (if ld (second operands) (first operands)))
                 (vidx (if ld (third operands) (second operands))))
-           (emit-load-vreg buf vidx +scratch-reg+)
-           (emit-shl-reg-imm buf +scratch-reg+ 2)
-           (let ((pobj (vreg-phys varr)))
-             (if pobj
-                 (emit-add-reg-reg buf +scratch-reg+ pobj)
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-load-vreg buf varr 'r13)
-                   (emit-add-reg-reg buf +scratch-reg+ 'r13)
-                   (emit-pop buf 'r13))))
+           (if (eq (vreg-phys varr) +scratch-reg+)
+               ;; the array is VR (RAX): see EMIT-X64-INDEX-VR-ARRAY
+               (emit-x64-index-vr-array buf vidx 0 2)
+               (progn
+                 (emit-load-vreg buf vidx +scratch-reg+)
+                 (emit-shl-reg-imm buf +scratch-reg+ 2)
+                 (let ((pobj (vreg-phys varr)))
+                   (if pobj
+                       (emit-add-reg-reg buf +scratch-reg+ pobj)
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-load-vreg buf varr 'r13)
+                         (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                         (emit-pop buf 'r13))))))
            (x64-sse-rax7 buf #xF2 (if ld #x10 #x11) fr)))           ; movsd xmmR, [rax+7] / [rax+7], xmmR
 
         ((or (op= +op-fpd-add+) (op= +op-fpd-sub+) (op= +op-fpd-mul+) (op= +op-fpd-div+))
@@ -5399,20 +5438,24 @@
                 (vidx (third operands))
                 (d (dest-phys-or-scratch vd)))
            ;; scratch = real_idx = Vidx >> 1
-           (let ((pidx (vreg-phys vidx)))
-             (if pidx
-                 (emit-mov-reg-reg buf +scratch-reg+ pidx)
-                 (emit-load-vreg buf vidx +scratch-reg+)))
-           (emit-sar-reg-imm buf +scratch-reg+ 1)
-           ;; scratch += Varr; effective byte addr = scratch + 7 (= -9+16).
-           (let ((pobj (vreg-phys varr)))
-             (if pobj
-                 (emit-add-reg-reg buf +scratch-reg+ pobj)
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-load-vreg buf varr 'r13)
-                   (emit-add-reg-reg buf +scratch-reg+ 'r13)
-                   (emit-pop buf 'r13))))
+           (if (eq (vreg-phys varr) +scratch-reg+)
+               ;; the array is VR (RAX): see EMIT-X64-INDEX-VR-ARRAY
+               (emit-x64-index-vr-array buf vidx 1 0)
+               (progn
+                 (let ((pidx (vreg-phys vidx)))
+                   (if pidx
+                       (emit-mov-reg-reg buf +scratch-reg+ pidx)
+                       (emit-load-vreg buf vidx +scratch-reg+)))
+                 (emit-sar-reg-imm buf +scratch-reg+ 1)
+                 ;; scratch += Varr; effective byte addr = scratch + 7 (= -9+16).
+                 (let ((pobj (vreg-phys varr)))
+                   (if pobj
+                       (emit-add-reg-reg buf +scratch-reg+ pobj)
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-load-vreg buf varr 'r13)
+                         (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                         (emit-pop buf 'r13))))))
            ;; movzx eax, byte [scratch + 7]; tag (add rax,rax); mov d, rax
            (emit-bytes buf #x0F #xB6 #x40 #x07)   ; movzx eax, byte [scratch+7]
            (emit-bytes buf #x48 #x01 #xC0)        ; add rax, rax (tag as fixnum)
@@ -5437,20 +5480,24 @@
                 (vidx (second operands))
                 (vval (third operands)))
            ;; RAX (scratch) = real_idx = Vidx >> 1
-           (let ((pidx (vreg-phys vidx)))
-             (if pidx
-                 (emit-mov-reg-reg buf +scratch-reg+ pidx)
-                 (emit-load-vreg buf vidx +scratch-reg+)))
-           (emit-sar-reg-imm buf +scratch-reg+ 1)
-           ;; RAX += Varr (effective addr = RAX + 7)
-           (let ((pobj (vreg-phys varr)))
-             (if pobj
-                 (emit-add-reg-reg buf +scratch-reg+ pobj)
-                 (progn
-                   (emit-push buf 'r13)
-                   (emit-load-vreg buf varr 'r13)
-                   (emit-add-reg-reg buf +scratch-reg+ 'r13)
-                   (emit-pop buf 'r13))))
+           (if (eq (vreg-phys varr) +scratch-reg+)
+               ;; the array is VR (RAX): see EMIT-X64-INDEX-VR-ARRAY
+               (emit-x64-index-vr-array buf vidx 1 0)
+               (progn
+                 (let ((pidx (vreg-phys vidx)))
+                   (if pidx
+                       (emit-mov-reg-reg buf +scratch-reg+ pidx)
+                       (emit-load-vreg buf vidx +scratch-reg+)))
+                 (emit-sar-reg-imm buf +scratch-reg+ 1)
+                 ;; RAX += Varr (effective addr = RAX + 7)
+                 (let ((pobj (vreg-phys varr)))
+                   (if pobj
+                       (emit-add-reg-reg buf +scratch-reg+ pobj)
+                       (progn
+                         (emit-push buf 'r13)
+                         (emit-load-vreg buf varr 'r13)
+                         (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                         (emit-pop buf 'r13))))))
            ;; R13 = untagged value (R13 saved/restored so no V-reg is clobbered).
            (emit-push buf 'r13)
            (let ((pv (vreg-phys vval)))

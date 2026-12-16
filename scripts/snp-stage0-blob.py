@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""snp-stage0-blob.py -- the attested builder as a stage-0 blob (docs/snp-stage0.md, "The
+builder under stage 0").
+
+  snp-stage0-blob.py kernel BUILDER.efi
+      print the kernel's file offset and size: the bytes the UEFI builder's stub copies to
+      0x100000 (boot-uefi-x64 EMIT-UEFI-ENTRY-STUB: lea rsi,[rip+K]; mov rdi,0x100000;
+      mov ecx,SIZE; cld; rep movsb), found by that instruction sequence and checked against it
+  snp-stage0-blob.py assemble SHIM BUILDER.efi INPUTS.tar OUT.blob [PAD]
+      OUT = SHIM zero-padded to PAD (default 0x10000) + the kernel + INPUTS, byte for byte
+
+Nothing here changes a byte of the kernel or the archive: the blob holds the same kernel the
+UKI does, and the same archive its .inputs section does.
+"""
+import struct
+import sys
+
+PAD = 0x10000
+BLOB_CAP = 0x6000000          # stage 0 reads at most 96 MB (scripts/snp-stage0.lisp)
+
+
+def pe_sections(b):
+    pe = struct.unpack_from("<I", b, 0x3C)[0]
+    if b[pe:pe + 4] != b"PE\0\0":
+        sys.exit("not a PE image")
+    nsec, = struct.unpack_from("<H", b, pe + 6)
+    optsz, = struct.unpack_from("<H", b, pe + 20)
+    sec = pe + 24 + optsz
+    out = []
+    for i in range(nsec):
+        name = b[sec + 40 * i:sec + 40 * i + 8].rstrip(b"\0").decode()
+        vsize, va, rsize, rptr = struct.unpack_from("<IIII", b, sec + 40 * i + 8)
+        out.append((name, va, vsize, rptr, rsize))
+    return out
+
+
+def kernel_range(b):
+    """(file offset, size) of the kernel in the builder image."""
+    pat = bytes([0x48, 0xBF, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB9])
+    hits = []
+    for name, va, vsize, rptr, rsize in pe_sections(b):
+        if name != ".text":
+            continue
+        stub = b[rptr:rptr + min(rsize, 0x4000)]
+        i = stub.find(pat)
+        while i >= 0:
+            # lea rsi,[rip+rel32] just before: 48 8D 35 rel32
+            if i >= 7 and stub[i - 7:i - 4] == bytes([0x48, 0x8D, 0x35]):
+                rel, = struct.unpack_from("<i", stub, i - 4)
+                src_va = va + i + rel                       # RIP = the next instruction (the mov)
+                size, = struct.unpack_from("<I", stub, i + len(pat))
+                if stub[i + len(pat) + 4:i + len(pat) + 7] == bytes([0xFC, 0xF3, 0xA4]):
+                    hits.append((rptr + (src_va - va), size))
+            i = stub.find(pat, i + 1)
+    if len(hits) != 1:
+        sys.exit("snp-stage0-blob: expected one kernel copy in the stub, found %d" % len(hits))
+    off, size = hits[0]
+    if off + size > len(b):
+        sys.exit("snp-stage0-blob: the kernel runs past the end of the image")
+    return off, size
+
+
+def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == "kernel":
+        b = open(sys.argv[2], "rb").read()
+        off, size = kernel_range(b)
+        print(off, size)
+    elif len(sys.argv) in (6, 7) and sys.argv[1] == "assemble":
+        shim = open(sys.argv[2], "rb").read()
+        b = open(sys.argv[3], "rb").read()
+        inputs = open(sys.argv[4], "rb").read()
+        pad = int(sys.argv[6], 0) if len(sys.argv) == 7 else PAD
+        if len(shim) > pad:
+            sys.exit("snp-stage0-blob: the shim is %d bytes, more than the pad %#x" % (len(shim), pad))
+        off, size = kernel_range(b)
+        blob = shim + bytes(pad - len(shim)) + b[off:off + size] + inputs
+        if len(blob) > BLOB_CAP:
+            sys.exit("snp-stage0-blob: %d bytes, more than stage 0's %d MB" % (len(blob), BLOB_CAP >> 20))
+        open(sys.argv[5], "wb").write(blob)
+        print("%s: %d bytes = shim %d (pad %#x) + kernel %d + inputs %d"
+              % (sys.argv[5], len(blob), len(shim), pad, size, len(inputs)))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

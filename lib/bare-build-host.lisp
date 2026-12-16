@@ -516,9 +516,9 @@
             "unknown"))
     (t (c) c "unknown")))
 
-;; mvm/gc.lisp's census finds the cons-kind bitmap through this (the hosted CLI bakes it):
-;; on bare x64 the stub stores the delta at #x10000F98.
-(defun %core-kindbitmap-delta () (%gc-read64 #x10000F98))
+;; %CORE-KINDBITMAP-DELTA (mvm/gc.lisp's census reads the cons-kind bitmap through it) comes
+;; from the bare x64 image's own save-image text (build-cl-repl-common), which reads the same
+;; word, #x10000F98.
 
 (defun %ab-census (tag)
   "build.conf :census T: collect, then say how much of region 0 is live and in what."

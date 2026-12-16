@@ -301,6 +301,13 @@
                    (symbol-value 'modus.mvm.x64::*x64-call-relocs*))
           (format t "  WS4-S3 DIAG: image-build produced ~D out-of-module call relocs~%"
                   (length (symbol-value 'modus.mvm.x64::*x64-call-relocs*))))
+        ;; x64: the fixup list (a list per rel32 reference -- millions for the CLI) was
+        ;; resolved inside the translator; drop it BEFORE the bytes are copied out, or the
+        ;; copy's allocation finds it still live.  The attested builder (a 316 MB semispace)
+        ;; ran out of heap there building the x64 CLI, and the copy came back empty.
+        (when (and (not into-buf) (eq (target-name target) :x86-64)
+                   (typep buf 'modus.asm::code-buffer))
+          (setf (modus.asm::code-buffer-fixups buf) nil))
         (let ((native-bytes
                ;; When appending into a shared a64-buffer, fixups aren't
                ;; resolved yet — extracting bytes now would yield placeholder
@@ -311,14 +318,12 @@
                (if into-buf
                    (make-array 0 :element-type '(unsigned-byte 8))
                    (extract-native-bytes buf target))))
-          ;; x64: the code buffer (3x the bytecode) and its fixup list (a list
-          ;; per rel32 reference, millions of them for the CLI) are done with
-          ;; once the bytes are out; drop them rather than leave them to
-          ;; whatever stack slot still names BUF.
+          ;; x64: the code buffer (3x the bytecode) is done with once the bytes
+          ;; are out; drop it rather than leave it to whatever stack slot still
+          ;; names BUF.
           (when (and (not into-buf) (eq (target-name target) :x86-64)
                      (typep buf 'modus.asm::code-buffer))
-            (setf (modus.asm::code-buffer-bytes buf) (make-array 0 :element-type '(unsigned-byte 8))
-                  (modus.asm::code-buffer-fixups buf) nil))
+            (setf (modus.asm::code-buffer-bytes buf) (make-array 0 :element-type '(unsigned-byte 8))))
           (if (and fn-map (hash-table-p fn-map))
               ;; Accurate mapping from translator
               (dolist (fn-info fn-list)
@@ -412,8 +417,10 @@
                      (result (make-array len :element-type '(unsigned-byte 8))))
                 (dotimes (i len result)
                   (setf (aref result i) (aref raw i))))))
+         ;; say so: an empty result is an image with no code ("native 0"), and
+         ;; the build then fails far from here on an index error
          (error (e)
-           (declare (ignore e))
+           (format t "~&  WARN: extract-native-bytes (~A): ~A~%" name e)
            (make-array 0 :element-type '(unsigned-byte 8))))))))
 
 ;;; A 32-bit target whose collector sizes #x13 as bytes (68k under

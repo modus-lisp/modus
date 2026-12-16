@@ -13,7 +13,7 @@
 ;;;;   SYMBOL                    a label
 ;;;;   (equ NAME EXPR)           a constant
 ;;;;   (code64) (code32) (code16) (data)   what follows
-;;;;   (org OFFSET) (align N) (db ...) (dw ...) (dd ...) (dq ...)
+;;;;   (org OFFSET) (align N) (space N) (db ...) (dw ...) (dd ...) (dq ...)
 ;;;;   (lit16 "AT&T text" BYTE...)   16-bit code; a BYTE may be (u16 EXPR) or (u32 EXPR)
 ;;;;   (OP ARG...)               an instruction: INSN64 / INSN32 list the OPs
 ;;;; An EXPR is an integer, a character, an EQU, a label (its address) or (+ - * logand
@@ -192,7 +192,13 @@
           (:ret (call "emit-ret") "ret")
           (:out (call "emit-out-dx" (1st))
            (format nil "out %~A,(%dx)" (ecase (1st) (8 "al") (16 "ax") (32 "eax"))))
+          (:in (call "emit-in-dx" (1st))
+           (format nil "in (%dx),%~A" (ecase (1st) (8 "al") (16 "ax") (32 "eax"))))
           (:lidt (call "emit-lidt" (mem64 (1st))) (format nil "lidt ~A" (gas-mem (1st))))
+          (:lgdt (call "emit-lgdt" (mem64 (1st))) (format nil "lgdt ~A" (gas-mem (1st))))
+          (:lretq (call "emit-lretq") "lretq")
+          (:cld (call "emit-cld") "cld")
+          (:std (call "emit-std") "std")
           (:cli (call "emit-cli") "cli")
           (:hlt (call "emit-hlt") "hlt")
           (:rdmsr (call "emit-rdmsr") "rdmsr")
@@ -201,12 +207,46 @@
           (:rep-movsb (call "emit-rep-movsb") "rep movsb")
           (:rep-stosb (call "emit-rep-stosb") "rep stosb")
           (:rep-stosd (call "emit-rep-stosd") "rep stosl")
+          (:rep-movsq (call "emit-rep-movsq") "rep movsq")
+          (:rep-stosq (call "emit-rep-stosq") "rep stosq")
           (:repe-cmpsb (call "emit-repe-cmpsb") "repe cmpsb")
           ;; llvm-mc 14 has no VMGEXIT mnemonic and spells it REP VMMCALL, which GNU as
           ;; refuses: snp-stage0.sh defines LLVM for each.
           (:vmgexit (call "emit-vmgexit")
            (format nil ".if LLVM~%        rep vmmcall~%        .else~%        vmgexit~%        .endif"))
-          (:pvalidate (call "emit-pvalidate") "pvalidate"))))))
+          (:pvalidate (call "emit-pvalidate") "pvalidate")
+          (:cpuid (call "emit-cpuid") "cpuid")
+          (:mov-rc (destructuring-bind (r cr) args
+                     (call "emit-mov-reg-cr" (reg64 r) (parse-integer (name cr) :start 2))
+                     (format nil "mov %~(~A~),~A" (name cr) (gas-reg r))))
+          (:mov-cr (destructuring-bind (cr r) args
+                     (call "emit-mov-cr-reg" (parse-integer (name cr) :start 2) (reg64 r))
+                     (format nil "mov ~A,%~(~A~)" (gas-reg r) (name cr))))
+          ;; SSE / AES-NI: XMM registers are the symbols XMM0..XMM15; an r/m operand may
+          ;; also be (mem ...)
+          (:movdqu (destructuring-bind (d s) args
+                     (if (mem-p d)
+                         (call "emit-movdqu-store" (mem64 d) (xmm s))
+                         (call "emit-movdqu-load" (xmm d) (mem64 s)))
+                     (format nil "movdqu ~A,~A" (xmm-or-mem s) (xmm-or-mem d))))
+          ((:movdqa :pxor :aesenc :aesenclast)
+           (destructuring-bind (d s) args
+             (call (ecase (kw op) (:movdqa "emit-movdqa-reg-reg") (:pxor "emit-pxor")
+                     (:aesenc "emit-aesenc") (:aesenclast "emit-aesenclast"))
+                   (xmm d) (if (mem-p s) (mem64 s) (xmm s)))
+             (format nil "~A ~A,~A" (op-name op) (xmm-or-mem s) (gas-reg d))))
+          ((:pshufd :aeskeygenassist :pclmulqdq)
+           (destructuring-bind (d s imm) args
+             (call (format nil "emit-~A" (name op)) (xmm d) (if (mem-p s) (mem64 s) (xmm s)) (ev imm))
+             (format nil "~A $~A,~A,~A" (op-name op) (gas-expr imm) (xmm-or-mem s) (gas-reg d))))
+          (:pslldq (destructuring-bind (x imm) args
+                     (call "emit-pslldq" (xmm x) (ev imm))
+                     (format nil "pslldq $~A,~A" (gas-expr imm) (gas-reg x)))))))))
+
+(defun xmm (x)
+  (unless (modus.asm::xmm-reg-p x) (error "not an XMM register: ~S" x))
+  x)
+(defun xmm-or-mem (x) (if (mem-p x) (gas-mem x) (gas-reg (xmm x))))
 
 ;;; ------------------------------------------------------------------ 32-bit instructions
 ;;; Through translate-i386.lisp's encoder, into the I386 buffer of the run.
@@ -389,6 +429,9 @@
                           (when (< to at) (error "org #x~X is behind #x~X" to at))
                           (loop repeat (- to at) do (modus.asm:emit-byte *buf* 0))
                           (format nil ".org 0x~(~X~), 0" to)))
+                       (:space (end-run)     ; N zero bytes
+                        (loop repeat (ev (first args)) do (modus.asm:emit-byte *buf* 0))
+                        (format nil ".skip ~D, 0" (ev (first args))))
                        (:align (end-run)
                         (loop until (zerop (mod (pos) (first args))) do (modus.asm:emit-byte *buf* 0))
                         (format nil ".balign ~D, 0" (first args)))

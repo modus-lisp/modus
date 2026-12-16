@@ -73,6 +73,10 @@ Exists:
 - the release zip (`scripts/make-release-zip.lisp`), the same bytes on SBCL and on modus;
 - a trimmed source set (`scripts/make-source-tar.lisp`) with a deterministic tar writer;
 - modus as a measured, attested SEV-SNP guest (VPSBG) and as an attested Nitro enclave.
+- the builder as a measured SEV-SNP guest under our own launch firmware, no OVMF or UEFI in the
+  path: stage 0 hashes one blob of entry shim + builder + inputs, and one report covers them;
+  the x86-64 CLI it builds is SBCL's bytes (docs/snp-stage0.md, "The builder under stage 0";
+  `scripts/stage0-attested-build.sh`).
 
 To do:
 - [ ] a builder release mode: read `H` from its own report's `HOST_DATA`, fetch the tarball,
@@ -92,7 +96,8 @@ To do:
   - [ ] Pi card and other disk images through fs-fat / fs-apple (today mtools)
   - [ ] the web build
 - [ ] the recipe file, and one entry point that runs it
-- [ ] the SNP guest: the builder booting under SEV-SNP with the memory a build needs, the
-      fetch / check / build / hash loop, the Merkle root in `REPORT_DATA`
+- [ ] the SNP guest: the builder booting under SEV-SNP with the memory a build needs (done:
+      1 GB, from stage 0 or OVMF), the fetch / check / build / hash loop, the Merkle root in
+      `REPORT_DATA`
 - [ ] a verifier: report chain, `MEASUREMENT` against the DDC'd LTS image, `HOST_DATA`
       against the audited tarball, `REPORT_DATA` against the published outputs

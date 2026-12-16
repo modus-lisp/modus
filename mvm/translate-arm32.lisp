@@ -2986,8 +2986,10 @@
 
         (#.+op-load+
          ;; (load Vd Vaddr width)
+         ;; widths 4..15 are 0..3 with the thread-window / convention-region
+         ;; marks (mvm/mvm.lisp), which a back-end without them MUST mask
          (let ((vd (vreg 0))
-               (width (vreg 2)))
+               (width (logand (vreg 2) 3)))
            (with-src (pa (vreg 1))
              (ecase width
                (0 (arm32-ldrb buf +arm-r12+ pa 0))   ; byte
@@ -2998,7 +3000,7 @@
 
         (#.+op-store+
          ;; (store Vaddr Vs width)
-         (let ((width (vreg 2)))
+         (let ((width (logand (vreg 2) 3)))   ; the marks: see op-load
            (with-src2 (pa (vreg 0) +arm-r12+) (ps (vreg 1) +arm-lr+)
              (ecase width
                (0 (arm32-strb buf ps pa 0))

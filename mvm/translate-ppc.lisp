@@ -3525,9 +3525,11 @@
 
       ;;; --- Memory (raw) ---
       (#.+op-load+
+       ;; widths 4..15 are 0..3 with the thread-window / convention-region marks
+       ;; (mvm/mvm.lisp), which a back-end without them MUST mask
        (let ((vd (first operands))
              (vaddr (second operands))
-             (width (third operands)))
+             (width (logand (third operands) 3)))
          (let ((paddr (vreg-or-scratch vaddr +ppc-scratch1+)))
            (let ((pd (or (ppc-vreg-phys vd) +ppc-scratch1+)))
              (ecase width
@@ -3541,7 +3543,7 @@
       (#.+op-store+
        (let ((vaddr (first operands))
              (vs (second operands))
-             (width (third operands)))
+             (width (logand (third operands) 3)))   ; the marks: see op-load
          (let ((paddr (vreg-or-scratch vaddr +ppc-scratch1+))
                (ps (vreg-or-scratch vs +ppc-scratch2+)))
            (ecase width

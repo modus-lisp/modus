@@ -2022,6 +2022,33 @@
   (emit-shr-reg-imm buf tmp 48)
   (emit-or-reg-reg buf acc tmp))
 
+(defun x64-vr-after-rax-load-p (vregs)
+  "Does a VR operand in VREGS follow one that is not VR?  Loading each through
+   RAX in order then reads VR after RAX was replaced."
+  (loop for v in vregs
+        for i from 0
+        thereis (and (eq (vreg-phys v) 'rax)
+                     (loop for u in vregs repeat i
+                           thereis (not (eq (vreg-phys u) 'rax))))))
+
+(defun emit-x64-stage-vregs (buf vregs)
+  "Push VREGS in order, each through RAX.  The plain form loads each into RAX
+   and pushes it, which read a VR operand (RAX) after an earlier operand had
+   replaced it.  In that case every slot is pushed from RAX first, so the VR
+   slots hold VR, and the other operands are loaded and written into theirs:
+   the stack ends up the same.  RAX is clobbered either way."
+  (if (x64-vr-after-rax-load-p vregs)
+      (let ((n (length vregs)))
+        (dotimes (i n) (emit-push buf 'rax))
+        (loop for v in vregs
+              for i from 0
+              unless (eq (vreg-phys v) 'rax)
+                do (emit-load-vreg buf v 'rax)
+                   (emit-mov-mem-reg buf 'rsp 'rax (* 8 (- n 1 i)))))
+      (dolist (v vregs)
+        (emit-load-vreg buf v 'rax)
+        (emit-push buf 'rax))))
+
 (defun emit-x64-index-vr-array (buf vidx untag shift)
   "RAX := RAX + ((Vidx >> UNTAG) << SHIFT), for an array operand that is VR.
    The element arms build the address in RAX from the INDEX first, so an array
@@ -7015,7 +7042,7 @@
          ;; r8-r11, all saved but rax (scratch); the result goes to Vd after the restore.
          (let ((kind (sixth operands)) (top (make-label)) (done (make-label)))
            (dolist (r '(rcx rdx rsi rdi r8 r9 r10 r11)) (emit-push buf r))
-           (dolist (v (subseq operands 1 5)) (emit-load-vreg buf v 'rax) (emit-push buf 'rax))
+           (emit-x64-stage-vregs buf (subseq operands 1 5))
            (emit-bytes buf #x59 #x5A #x58 #x5E)               ; pop rcx/rdx/rax/rsi: n val i src
            (cond
              ((= kind 3) (emit-byte-vector buf *x64-kernel-aes-ctr*))
@@ -7088,7 +7115,7 @@
          ;; into the u8 vector DST at byte DI.  A byte payload: no guard, no cards.
          (let ((top (make-label)) (done (make-label)))
            (dolist (r '(rax rcx rdx rsi rdi)) (emit-push buf r))
-           (dolist (v (subseq operands 0 5)) (emit-load-vreg buf v 'rax) (emit-push buf 'rax))
+           (emit-x64-stage-vregs buf (subseq operands 0 5))
            (emit-bytes buf #x59 #x58 #x5E #x5A #x5F)          ; pop rcx/rax/rsi/rdx/rdi: n si src di dst
            (emit-bytes buf #x48 #xD1 #xFA #x48 #x8D #x7C #x17 #x07 ; sar rdx,1; lea rdi,[rdi+rdx+7]
                            #x48 #x8D #x74 #x46 #x07            ; lea rsi,[rsi+rax*2+7]  (lane SI)
@@ -7107,7 +7134,7 @@
          ;; fixnum address, DI a byte offset): the socket page copy.  Forward only --
          ;; a raw page and a heap vector never overlap.  No object written: no guard.
          (dolist (r '(rax rcx rdx rsi rdi)) (emit-push buf r))
-         (dolist (v (subseq operands 0 5)) (emit-load-vreg buf v 'rax) (emit-push buf 'rax))
+         (emit-x64-stage-vregs buf (subseq operands 0 5))
          (emit-bytes buf #x59 #x58 #x5E #x5A #x5F)            ; pop rcx/rax/rsi/rdx/rdi: n si src di dst
          (emit-bytes buf #x48 #xD1 #xFF #x48 #xD1 #xFA         ; sar rdi,1; sar rdx,1
                          #x48 #x01 #xD7                        ; add rdi,rdx
@@ -7120,7 +7147,7 @@
          ;; the RFB Raw pixel row.  No object is written, so no guard or cards.
          (let ((top (make-label)) (done (make-label)))
            (dolist (r '(rax rcx rdx rsi rdi)) (emit-push buf r))
-           (dolist (v (subseq operands 0 5)) (emit-load-vreg buf v 'rax) (emit-push buf 'rax))
+           (emit-x64-stage-vregs buf (subseq operands 0 5))
            (emit-bytes buf #x59 #x58 #x5E #x5A #x5F)          ; pop rcx/rax/rsi/rdx/rdi: n si src di dst
            (emit-bytes buf #x48 #xD1 #xFF #x48 #xD1 #xFA       ; sar rdi,1; sar rdx,1
                            #x48 #x01 #xD7                      ; add rdi,rdx
@@ -7138,7 +7165,7 @@
         ((op= +op-bulk-move+)
          (let ((bytes (= (sixth operands) 1)) (g (translate-state-ssg-label state)))
            (dolist (r '(rax rcx rdx rsi rdi)) (emit-push buf r))
-           (dolist (v (subseq operands 0 5)) (emit-load-vreg buf v 'rax) (emit-push buf 'rax))
+           (emit-x64-stage-vregs buf (subseq operands 0 5))
            (emit-bytes buf #x59 #x58 #x5E #x5A #x5F)          ; pop rcx/rax/rsi/rdx/rdi: n si src di dst
            (if bytes
                (emit-bytes buf #x48 #xD1 #xF8 #x48 #x8D #x74 #x06 #x07   ; sar rax,1; lea rsi,[rsi+rax+7]
@@ -7178,7 +7205,7 @@
         ((op= +op-bulk-fill+)
          (let ((bytes (= (fifth operands) 1)) (g (translate-state-ssg-label state)))
            (dolist (r '(rax rcx rdx rdi)) (emit-push buf r))
-           (dolist (v (subseq operands 0 4)) (emit-load-vreg buf v 'rax) (emit-push buf 'rax))
+           (emit-x64-stage-vregs buf (subseq operands 0 4))
            (emit-bytes buf #x58 #x59 #x5A #x5F)                   ; pop rax/rcx/rdx/rdi: val n i arr
            (if bytes
                (emit-bytes buf #x48 #xD1 #xFA #x48 #x8D #x7C #x17 #x07  ; sar rdx,1; lea rdi,[rdi+rdx+7]

@@ -364,6 +364,18 @@ as `modus --script` runs one (the first error ends it), a missing output makes t
 `failed`, and a translator error ends the build.  `test/run-ab-fail-closed.sh BUILDER.efi DIR`
 checks it on a plain machine.
 
+**Which chip signs (two-socket hosts).**  Not the one the guest runs on.  Linux sends every SEV
+command to one master PSP.  Measured 2026-12-16 on a two-socket EPYC 7C13: guests pinned to CPU 0,
+64 and 96 give the same chip_id and measurement; each launch adds 45 interrupts to the PSP at
+0000:25:00.1 (node 0) and none to 0000:a2:00.1 (node 1), and `/dev/sev`'s GET_ID2 returns that one
+id.  So a pinned CHIP_ID says which chip attested, on a machine that may have two, and nothing
+about which socket ran the guest.
+
+**Three compilers.**  `scripts/ddc-builder.sh` makes the builder, the entry shim and the ROM with
+SBCL, CCL and ABCL and compares them.  The image holds a hash of its whole source text, so a
+release's builder is reproduced only from that commit's image source, untouched; the build host's
+own files (build scripts, `lib/*-host-compat.lisp`) may be newer.
+
 This is the only route now.  The OVMF/UKI route (`attested-build-local.sh`, VPSBG) was removed
 after a0e9422f (docs/attested-release.md, "The OVMF route, retired"); `builder.efi` stays a build
 product, the container `snp-stage0-blob.py` takes the kernel from.  `test/run-ab-lossy-fetch.sh`

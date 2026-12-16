@@ -24,7 +24,7 @@
 #   QEMU=... CPU=EPYC-Milan TIMEOUT=1800 (s)
 #   MEM=MB               the guest's RAM (default: what the builder's layout file asks for)
 #   VCEK_CACHE=DIR       AMD's certificates, kept per chip_id and TCB (test/snp/kds-fetch.py)
-#   SNP_CPUS=96-127,224-255   host CPUs the guest runs on (taskset -c; one socket, so one chip)
+#   SNP_CPUS=96-127,224-255   host CPUs the guest runs on (taskset -c; not what picks the signing chip)
 #   CHIP_ID=HEX          the report's chip_id must be this (64 bytes, hex); the round FAILs if not
 #   TREE=path            the modus tree the round builds (default: this script's tree); the
 #                        host-side checks (test/snp/*.py) are this script's tree's

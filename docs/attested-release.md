@@ -70,6 +70,10 @@ Exists:
   bytes built by SBCL, by the Linux builder and by the Windows builder; the builder builds
   itself (docs/building.md, release `bin/20261123` in the dist repository);
 - DDC of the CLI: SBCL, CCL and ABCL agree;
+- DDC of the bare-metal builder itself, and of stage 0 and the builder's entry shim
+  (`scripts/ddc-builder.sh`): the builder of release round c398bd4f is the same 44,584,448 bytes
+  (SHA-256 `a31365c4d245b675978e0d1fd3c0222df4775d83f625d716f238aba5703edf43`) from SBCL 2.2.9,
+  CCL 1.12.2 and ABCL 1.9.2;
 - the release zip (`scripts/make-release-zip.lisp`), the same bytes on SBCL and on modus;
 - a trimmed source set (`scripts/make-source-tar.lisp`) with a deterministic tar writer;
 - modus as an attested Nitro enclave (docs/nitro-enclaves.md).
@@ -81,7 +85,7 @@ Exists:
 To do:
 - [ ] a builder release mode: read `H` from its own report's `HOST_DATA`, fetch the tarball,
       check it, refuse on mismatch, run the recipe
-- [ ] the first LTS builder, and its DDC published (SBCL, CCL, ABCL)
+- [ ] the first LTS builder (one builder for several releases; its DDC is `scripts/ddc-builder.sh`)
 - [ ] the org tarball as a deterministic artifact (sorted, fixed metadata, every repository at
       a recorded commit), written by modus
 - [ ] the builder carries every translator: i386, 68k, arm32, PowerPC, RV64 beside x86-64,

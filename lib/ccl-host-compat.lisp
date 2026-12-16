@@ -39,6 +39,7 @@
              #:stream-write-char #:stream-write-string
              #:stream-line-column #:stream-force-output
              #:stream-finish-output))
+  (defpackage :sb-posix (:use) (:export #:setenv))
   (defpackage :sb-debug (:use) (:export #:print-backtrace #:list-backtrace)))
 
 ;;; ---- Form 2: define the shimmed operators ------------------------------
@@ -47,6 +48,9 @@
 
   ;; --- SB-EXT: process/environment ---------------------------------------
   (defun sb-ext:posix-getenv (name) (ccl:getenv name))
+
+  (defun sb-posix:setenv (name value overwrite)
+    (ccl:setenv name value (not (eql overwrite 0))))
 
   (defun sb-ext:exit (&key (code 0) &allow-other-keys) (ccl:quit code))
 

@@ -40,6 +40,7 @@
              #:stream-write-char #:stream-write-string
              #:stream-line-column #:stream-force-output
              #:stream-finish-output))
+  (defpackage :sb-posix (:use) (:export #:setenv))
   (defpackage :sb-debug (:use) (:export #:print-backtrace #:list-backtrace)))
 
 ;; NOTE — check-source-parses under ABCL.  Two baked-as-source files
@@ -58,7 +59,14 @@
 (progn
 
   ;; --- SB-EXT: process/environment ---------------------------------------
-  (defun sb-ext:posix-getenv (name) (ext:getenv name))
+  ;; the JVM cannot change its own environment: SETENV's changes are kept here
+  (defvar *environment-changes* (make-hash-table :test 'equal))
+  (defun sb-ext:posix-getenv (name)
+    (or (gethash name *environment-changes*) (ext:getenv name)))
+  (defun sb-posix:setenv (name value overwrite)
+    (when (or (not (eql overwrite 0)) (null (sb-ext:posix-getenv name)))
+      (setf (gethash name *environment-changes*) value))
+    0)
 
   (defun sb-ext:exit (&key (code 0) &allow-other-keys) (ext:quit :status code))
 

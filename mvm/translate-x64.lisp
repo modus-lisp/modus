@@ -6792,6 +6792,17 @@
          (let* ((vd (first operands))
                 (vaddr (second operands))
                 (vs (third operands)))
+           (if (and (eq (vreg-phys vaddr) 'rax) (not (eq (vreg-phys vs) 'rax)))
+           ;; The ADDRESS is VR (RAX), where the value is loaded: loaded
+           ;; first, the value was exchanged with itself as the address.
+           ;; R13 (saved) carries the address here.
+           (progn
+             (emit-push buf 'r13)
+             (emit-mov-reg-reg buf 'r13 'rax)
+             (emit-load-vreg buf vs 'rax)
+             (emit-xchg-mem-reg buf 'r13 'rax)
+             (emit-pop buf 'r13))
+           (progn
            ;; Load Vs into RAX
            (emit-load-vreg buf vs 'rax)
            ;; Get address into a temp
@@ -6804,7 +6815,7 @@
              ;; REX.W 87 /r (ModRM mod=00 for [reg])
              (emit-xchg-mem-reg buf pa 'rax)
              (when (vreg-spills-p vaddr)
-               (emit-pop buf 'r13)))
+               (emit-pop buf 'r13)))))
            ;; Result (old value) is in RAX
            (emit-store-vreg buf vd 'rax)))
 

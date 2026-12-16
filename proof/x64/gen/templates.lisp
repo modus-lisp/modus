@@ -3,12 +3,37 @@
 ;;;; OPS (optional): comma-separated op names, e.g. "mul,div,mod" -- only those.
 ;;;; One line per instruction: "<opname> <operands...> : <hex bytes>".
 ;;;; Operand registers range over 0-19 (V0-V15, VR, VA, VL, VN).
+;;;; GC=1 in the environment: the hosted CLI's settings (collector, both bitmaps, card barrier,
+;;;; shared-store guard).  The ops these change are printed as "gc-<opname>", the others as ever.
 (defvar *modus* (second sb-ext:*posix-argv*))
 (defvar *out* (third sb-ext:*posix-argv*))
 (let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
   (load (concatenate 'string *modus* "/lib/load-mvm.lisp")))
 (in-package :modus.mvm.x64)
+(defparameter *gc* (equal (sb-ext:posix-getenv "GC") "1"))
+(when *gc*
+  ;; as build-generic-cli / build-cli-common set them for the hosted x64 CLI
+  (setf *x64-linux-mode* t *x64-tls-window* t *x64-stw* t *x64-gc-enabled* t *x64-gen-gc* t
+        *mcgc-kind-bitmap-enabled* t *x64-gc-region-percpu* :runtime))
+(defparameter *gc-ops* '(setcar setcdr objset aset cons alloccons allocobj allocarray allocu8 allocstring allocf32))
+(defun gc-name (name)
+  (if (and *gc* (member name *gc-ops* :test #'string-equal)) (format nil "gc-~A" name) name))
+;; With the unit's labels: the guard's routine at +#x100 past the template, the cons-kind
+;; setter at +#x200.  (The card label only says that the barrier is on.)
+(defun labelled-tmpl (op ops)
+  (let* ((buf (make-code-buffer)) (gl (make-label)) (kl (make-label)) end)
+    (let ((*mcgc-cons-bit-label* kl))
+      (translate-instruction (make-translate-state :buf buf :ssg-label gl :card-label (make-label)) op ops 0))
+    (setf end (length (translated-code-bytes buf)))
+    (dotimes (i #x100) (emit-bytes buf #x90))
+    (emit-label buf gl)
+    (dotimes (i #x100) (emit-bytes buf #x90))
+    (emit-label buf kl)
+    (fixup-labels buf)
+    (subseq (coerce (translated-code-bytes buf) 'list) 0 end)))
 (defun tmpl (op ops)
+  (if *gc* (labelled-tmpl op ops) (plain-tmpl op ops)))
+(defun plain-tmpl (op ops)
   (let ((buf (make-code-buffer)))
     (translate-single-instruction op ops nil buf)
     ;; labels inside the template (consp, obj-subtag ...); a branch's own target stays 0
@@ -41,7 +66,11 @@
                (let ((n (gensym "NAME")))   ; not N: the shift loop's count is N
                  `(let ((,n ,name))
                     (when (want ,n)
-                      (format o "~(~A~)~{ ~D~} :~{ ~2,'0X~}~%" ,n ,ops ,bytes))))))
+                      (format o "~(~A~)~{ ~D~} :~{ ~2,'0X~}~%" (gc-name ,n) ,ops ,bytes))))))
+    (when (and *gc* (want 'consbit))
+      (let ((buf (make-code-buffer)))
+        (emit-mcgc-cons-bit-subroutine buf (make-label))
+        (format o "gc-consbit :~{ ~2,'0X~}~%" (coerce (translated-code-bytes buf) 'list))))
     (dolist (e `((add ,modus.mvm::+op-add+) (sub ,modus.mvm::+op-sub+)
                  (adds ,modus.mvm::+op-adds+) (subs ,modus.mvm::+op-subs+)
                  (band ,modus.mvm::+op-and+) (bor ,modus.mvm::+op-or+) (bxor ,modus.mvm::+op-xor+)

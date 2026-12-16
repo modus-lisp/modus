@@ -1,4 +1,5 @@
 import Mvmproof.Emit
+import Mvmproof.Proofs.Gc
 import Std.Data.HashMap
 
 /-!
@@ -15,9 +16,13 @@ For every line of `gen/templates.txt` (`name operands : hex bytes`, from the rea
 
 A difference in step 2 is reported by kind; "VR clobbered" (the template uses RAX as scratch
 and the spec keeps VR) is counted separately from wrong values.
+
+Lines `gc-name ...` (`GC=1 templates.lisp`) are the hosted CLI's templates, with the collector
+on: the bytes against `emitG`, and the run with the config words in memory, the marks checked
+at the end (the flags are not: these templates lose them).
 -/
 
-open Mvmproof
+open Mvmproof hiding vget
 
 def parseOp (name : String) (a : List Nat) : Option Op :=
   match name, a with
@@ -80,6 +85,12 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "gccheckr", [r, kind, ex] => some (.gcCheckR r kind (ex == 1))
   | _, _ => none
 
+/-- `name operands`, and whether it is a collector-on template. -/
+def parseLhs (lhs : String) : Option (Bool × Op) := do
+  let (n :: args) := lhs.splitOn " " | none
+  let a ← args.mapM String.toNat?
+  if n.startsWith "gc-" then pure (true, ← parseOp (n.drop 3).toString a) else pure (false, ← parseOp n a)
+
 def hexByte (s : String) : Option UInt8 :=
   let d (c : Char) : Option Nat :=
     if '0' ≤ c ∧ c ≤ '9' then some (c.toNat - '0'.toNat)
@@ -88,17 +99,23 @@ def hexByte (s : String) : Option UInt8 :=
   | [h, l] => do pure (UInt8.ofNat (16 * (← d h) + (← d l)))
   | _ => none
 
-def parseLine (l : String) : Option (String × Op × List UInt8) := do
+def parseLine (l : String) : Option (String × Bool × Op × List UInt8) := do
   let [lhs, rhs] := l.splitOn " : " | (match l.splitOn " :" with
-    | [lhs, ""] => (do
-        let (n :: args) := lhs.splitOn " " | none
-        let op ← parseOp n (← args.mapM String.toNat?)
-        pure (lhs, op, []))
+    | [lhs, ""] => (parseLhs lhs).map fun (gc, op) => (lhs, gc, op, [])
     | _ => none)
-  let (n :: args) := lhs.splitOn " " | none
-  let op ← parseOp n (← args.mapM String.toNat?)
-  let bytes ← (rhs.splitOn " ").mapM hexByte
-  pure (lhs, op, bytes)
+  let (gc, op) ← parseLhs lhs
+  pure (lhs, gc, op, ← (rhs.splitOn " ").mapM hexByte)
+
+/-- The collector-on template, its labels where `templates.lisp` puts them: the guard's routine
+0x100 bytes past the end, the cons-kind routine 0x200. -/
+def emitGC (op : Op) : List UInt8 :=
+  let n := ((emitG 0 0 op).getD []).length
+  let callEnd := match op with
+    | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s => (guardT d s 0).length - 5
+    | .cons _ a b => (consPreG a b).length + 5
+    | .allocCons _ => (markT false 12).length + 5
+    | _ => 0
+  (emitG (n + 0x100 - callEnd : Nat) (n + 0x200 - callEnd : Nat) op).getD []
 
 /-! ## Random states -/
 
@@ -188,20 +205,48 @@ structure Tally where
   vrOnly : Nat := 0
   ex : Array String := #[]
 
-def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
+/-- The config words: the bases random, every other seed's card count large enough for any
+slot (and the threads word 0). -/
+def cfgMem (seed : Nat) (m : Nat → UInt8) : Nat → UInt8 :=
+  let w (k : Nat) := mix (UInt64.ofNat (seed * 611953 + k))
+  write64 (write64 (write64 (write64 (write64 (write64 (write64 m pageBaseA (w 1)) bitmapA (w 2))
+    kindDeltaA (w 3)) cardsA (w 4)) areaA (w 5)) ncardsA (if seed % 2 = 0 then 0x1000000000000000 else w 6 >>> 12)) livesA 0
+
+/-- The collector's side of a run from `x0` to `x`: what `o` had to mark. -/
+def checkMarks (op : Op) (s0 : S) (x0 x : X) : List String :=
+  let card (a : UInt64) : List String :=
+    let c := (cardIx x0.mem a + read64 x0.mem cardsA).toNat
+    if cardIx x0.mem a < read64 x0.mem ncardsA then (if x.mem c = 0 then [] else ["card not marked"])
+    else if x.mem c = x0.mem c then [] else ["card marked outside the area"]
+  let bit (kind : Bool) : List String :=
+    let b := bitWord kind x0.mem (s0.reg 17)
+    if read64 x.mem b = (read64 x0.mem b ||| 1 <<< (granule x0.mem (s0.reg 17) &&& 63)) then []
+    else [s!"bit (kind {kind}) not set"]
+  match op with
+  | .setcar d _ => card (s0.reg d - 1) | .setcdr d _ => card (s0.reg d + 7)
+  | .objSet o idx _ => card (s0.reg o + UInt64.ofNat (8 * idx + 7))
+  | .aset o i _ => card (s0.reg o + (s0.reg i <<< 2) + 7)
+  | .cons .. | .allocCons _ => bit false ++ bit true
+  | .allocObj .. | .allocVec .. => bit false
+  | _ => []
+
+def check1 (op : Op) (gc : Bool) (code0 : List UInt8) (seed : Nat) : List String :=
+  -- the cons-kind routine where the template's call goes, and a jump out after the template
+  let code := if gc then code0 ++ eJmpTo 0x10000 ++ List.replicate (0x200 - 5) 0x90 ++ consBitT else code0
   let r : Nat → UInt64 := fun v => if v = 19 then nilW seed else word seed v
   let fl (k : Nat) : Bool := word seed (200 + k) % 2 == 1
   let x0 := mkX seed r (fl 0) (fl 1) (fl 2) (fl 3)
+  let x0 := if gc then { x0 with mem := cfgMem seed x0.mem } else x0
   let s0 : S := { reg := r, cc := some ⟨fl 0, fl 1 != fl 3⟩, v := some (fl 3), mem := x0.mem }
   -- a vector of more than 8,000 bytes: too long to run here (the theorem covers every count)
   let big : Bool := match op with
     | .allocVec k _ n => k.bytes (k.count (r n)) > 8000
     | _ => false
   if big then [] else
-  match run code CODE (match op with | .allocVec .. => 6000 | _ => 64) x0 with
+  match run code CODE (match op with | .allocVec .. => 6000 | _ => if gc then 200 else 64) x0 with
   | none => if (step s0 op) matches .undef then [] else ["no run (decode failure, fault or fuel)"]
   | some x =>
-    let endA := CODE + code.length
+    let endA := if gc then CODE + code0.length + 5 + 0x10000 else CODE + code.length
     let (want, rip) := match step s0 op with
       | .next s => (some s, endA)
       | .jump s => (some s, ((endA : Int) + JUMP).toNat)
@@ -226,10 +271,10 @@ def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
         let a := (RBP - 128).toNat + 4 * i
         let inSpill := (RBP - 88).toNat ≤ a ∧ a < (RBP - 32).toNat
         if inSpill ∨ x.mem a = x0.mem a then none else some s!"mem {a} changed").take 1
-      let e5 := match s.cc with
+      let e5 := if gc then [] else match s.cc with
         | some c => (if x.zf = c.eq then [] else ["ZF"]) ++ (if (x.sf != x.of) = c.lt then [] else ["SF!=OF"])
         | none => []
-      let e6 := match s.v with
+      let e6 := if gc then checkMarks op s0 x0 x else match s.v with
         | some b => if x.of = b then [] else ["OF"]
         | none => []
       -- a store: the spec's memory around the written address (and the machine's untouched elsewhere: e4)
@@ -244,7 +289,7 @@ def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
         | none => []
         | some a => ((List.range (match op with | .allocObj _ n _ => 8 * n + 48 | .allocVec .. => 1200 | _ => 32)).filterMap fun i =>
             let x' := (a - 8 + UInt64.ofNat i).toNat
-            let scratch := (RSP - 16).toNat ≤ x' ∧ x' < RSP.toNat
+            let scratch := (RSP - (if gc then 40 else 16)).toNat ≤ x' ∧ x' < RSP.toNat
             if scratch ∨ x.mem x' = s.mem x' then none else some s!"mem at write address {i}-8: {x.mem x'} want {s.mem x'}").take 1
       e1 ++ e2 ++ e3 ++ e4 ++ e5 ++ e6 ++ e7
 
@@ -260,15 +305,20 @@ def main (args : List String) : IO UInt32 := do
   let mut tallies : Std.HashMap String Tally := {}
   let mut bad := 0
   for l in lines do
+    if l.startsWith "gc-consbit :" then
+      if ((l.drop 13).toString.splitOn " ").mapM hexByte ≠ some consBitT then
+        IO.println s!"BYTES {l}"; bad := bad + 1
+      continue
     match parseLine l with
     | none => IO.println s!"unparsed: {l}"; bad := bad + 1
-    | some (txt, op, bytes) =>
+    | some (txt, gc, op, bytes) =>
+      let want := if gc then emitGC op else emit op
       let name := (txt.splitOn " ").headD "?"
       let mut t := tallies.getD name {}
       t := { t with n := t.n + 1 }
-      if emit op ≠ bytes then
+      if want ≠ bytes then
         t := { t with byteBad := t.byteBad + 1 }
-        if t.ex.size < cap then t := { t with ex := t.ex.push s!"BYTES {txt}: lean {emit op}" }
+        if t.ex.size < cap then t := { t with ex := t.ex.push s!"BYTES {txt}: lean {want}" }
       else if excluded op then pure ()
       else
         let code := patch op bytes
@@ -277,7 +327,7 @@ def main (args : List String) : IO UInt32 := do
         let vrClob (e : List String) := opDest op != some 16 && e.all (·.startsWith "V16 ")
         let mut errs : List String := []
         for seed in List.range seeds do
-          let e := check1 op code seed
+          let e := check1 op gc code seed
           if !e.isEmpty then
             if errs.isEmpty || !vrClob e then errs := e
             if !vrClob e then break
@@ -288,9 +338,9 @@ def main (args : List String) : IO UInt32 := do
             t := { t with runBad := t.runBad + 1 }
             if t.ex.size < cap then t := { t with ex := t.ex.push s!"RUN {txt}: {errs.take 3}" }
       tallies := tallies.insert name t
-  IO.println "op        templates  bytes-differ  wrong  VR-clobbered-only"
+  IO.println "op              templates  bytes-differ  wrong  VR-clobbered-only"
   for (name, t) in tallies.toList.mergeSort (fun a b => a.1 ≤ b.1) do
-    IO.println s!"{name.pushn ' ' (10 - name.length)}{t.n}\t{t.byteBad}\t{t.runBad}\t{t.vrOnly}"
+    IO.println s!"{name.pushn ' ' (16 - name.length)}{t.n}\t{t.byteBad}\t{t.runBad}\t{t.vrOnly}"
   for (_, t) in tallies.toList.mergeSort (fun a b => a.1 ≤ b.1) do
     for e in t.ex do IO.println s!"  {e}"
   let total : Nat := tallies.fold (fun acc _ (t : Tally) => acc + t.byteBad) bad

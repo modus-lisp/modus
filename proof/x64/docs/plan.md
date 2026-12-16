@@ -114,22 +114,37 @@ barrier and the shared-store guard.
 a check that calls the collector; that a passed check leaves room for the object.  Not covered:
 the bitmaps a GC-enabled build maintains at every allocation.
 
-## Slice 5 (next): what the GC-enabled build adds
+## Slice 5: what the GC-enabled build adds
 
-`call rel32` and `ret` in the model, then the object-start bit after every header store, the
-out-of-line cons-kind setter, and the card barrier at the end of the stores.  With these the
-proved bytes are the ones the hosted CLI contains.  Then calls and frames.
+With these the proved bytes are the ones the hosted CLI contains (`emitG`, `Proofs/Gc.lean`).
 
-Done so far (`Proofs/Bitmap.lean`): the model has absolute operands, `bts`, a byte store of an
-immediate, `call rel32` and `ret` (`decodeX`, tried where `decode` gives nothing, so the older
-proofs are untouched), and `mark_seg` proves the bit-setting code: every register kept, memory
-changed only by the three pushed words and the bit.  Its bytes equal the translator's for the
-object-start bit (R12, RBX, R13) and for the cons-kind routine.  `callKind`: the `call` of
-that routine comes back to the next byte with every register kept (four words below RSP).
-`seg_cardMark` (`Proofs/Card.lean`): the inline card mark loses RAX only and writes at most the
-one card byte; its bytes equal the translator's.  Left: putting these inside the allocation and
-store theorems (which then need three or four free words below RSP, not two), and templates
-generated with the collector on.
+- The model (`decodeX`, tried where `decode` gives nothing, so the older proofs are untouched):
+  absolute operands, `bts`, a byte store of an immediate, `cmp dword [abs], imm8`, `call rel32`,
+  `ret`.
+- The pieces: `mark_seg` (`Proofs/Bitmap.lean`, the object-start bit and the cons-kind routine),
+  `callKind` (the call of that routine comes back with every register kept), `seg_cardMark`
+  (`Proofs/Card.lean`).
+- The setting (`Proofs/Coll.lean`): `C`, the bytes of the collector's tables.  `Coll C m`: the
+  tables, the spill slots, the seven config words and the 40 bytes below RSP do not overlap
+  (the marks push up to five words, the older proofs needed two).  `MemRepC`: the spec's memory
+  is the machine's outside `C` and the scratch.
+- `Proofs/GcStore.lean`: `:setcar :setcdr :obj-set :aset` = shared-store guard, card barrier,
+  store (`ImplG`).  For a process with one thread (`Single`): the guard is then a compare and a
+  jump.  `Proofs/GcAlloc.lean`: `:alloc-obj` and the vectors (`ImplA`), `:cons` and `:alloc-cons`
+  (`ImplK`: in code that has the cons-kind routine at the call's target).
+- What each leaves (`GcPost`): the spec's registers and memory, the setting and the config words
+  as they were.  NOT the flags: the guard and the barrier destroy them, where the plain stores
+  kept them, so a compiler that put a tagged store between a compare and its branch would
+  be wrong in this build only.
+
+Not covered: the guard with threads live (its routine reads FS-relative words, which the model
+does not have); that the bits and cards themselves are the right ones for the collector (only
+that they land in the tables; the tests check them); the boot-table fillers, which have the guard
+but no barrier (`x64-barrier-exempt-fn-p`).
+
+## Next
+
+Calls and frames.
 
 ## Open decisions 
 

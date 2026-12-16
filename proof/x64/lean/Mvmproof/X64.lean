@@ -143,6 +143,8 @@ inductive Instr where
   | bts (d s : Nat)
   /-- `C6 /0 ib`, memory: `mov byte [base + disp], imm8` -/
   | storeImm8 (base : Nat) (disp : UInt64) (imm : UInt8)
+  /-- `83 /7 ib`, `[disp32]`, no REX: `cmp dword [a], imm8` -/
+  | cmpAbs32 (a : UInt64) (imm : UInt8)
   /-- `E8 cd` -/
   | call (target : Int)
   /-- `C3` -/
@@ -362,6 +364,13 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
           | i :: _ => some (.storeImm8 bs d i, 3 + n)
           | [] => none
       | [] => none
+    else if o.toNat = 0x83 then
+      (absOperand 0 r).bind fun (d, a) =>
+        if d = 7 then
+          match r.drop 6 with
+          | i :: _ => some (.cmpAbs32 a i, 8)
+          | [] => none
+        else none
     else if 0x48 ≤ o.toNat ∧ o.toNat < 0x50 then
       match r with
       | c :: r' =>
@@ -540,6 +549,9 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
       { m with rip := next, reg := upd m.reg d (m.reg d ||| 1 <<< (m.reg s &&& 63)), zf, sf, cf, of }
   | storeImm8 {m base disp imm} : Exec next (.storeImm8 base disp imm) m
       { m with rip := next, mem := writeN m.mem (m.reg base + disp) imm.toUInt64 1 }
+  /-- ZF only: no template reads the others, so they are anything -/
+  | cmpAbs32 {m a imm sf cf of} : Exec next (.cmpAbs32 a imm) m
+      { m with rip := next, zf := (read64 m.mem a).toUInt32 == (sx8 imm).toUInt32, sf, cf, of }
   | call {m t} : Exec next (.call t) m
       { m with rip := t.toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
   | ret {m} : Exec next .ret m
@@ -639,6 +651,8 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .bts d s, m => some { m with rip := next, reg := upd m.reg d (m.reg d ||| 1 <<< (m.reg s &&& 63)) }
   | .storeImm8 base disp imm, m =>
     some { m with rip := next, mem := writeN m.mem (m.reg base + disp) imm.toUInt64 1 }
+  | .cmpAbs32 a imm, m =>
+    some { m with rip := next, zf := (read64 m.mem a).toUInt32 == (sx8 imm).toUInt32 }
   | .call t, m => some { m with rip := t.toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
   | .ret, m => some { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := upd m.reg 4 (m.reg 4 + 8) }
 

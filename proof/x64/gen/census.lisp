@@ -16,10 +16,28 @@
 ;;;;   setvr  OP d [idx] s fn  setcar/setcdr/obj-set: one of object, value in VR and the other spilled
 ;;;;   consvr d a b fn         cons: the car spilled (loaded through RAX first) and the cdr in VR
 ;;;;   asetvr o i s fn         aset with the object or the value in VR
+;;;; and, for every conditional branch on flags, the opcodes between it and the last compare
+;;;; (flag-setting op) before it in the function, as counts: "flags SETTER BRANCH [OP ...] n"
+;;;; -- with the collector on, the tagged stores and the allocations lose the flags.
 (in-package :modus.mvm)
 
 (defvar *census-counts* (make-hash-table))
 (defvar *census-sites* nil)
+
+;; the setter since which nothing but *FLAG-BETWEEN* (newest first) was translated, or NIL
+(defvar *flag-setter* nil)
+(defvar *flag-between* nil)
+(defvar *flag-fn* nil)
+(defvar *flag-seqs* (make-hash-table :test 'equal))
+(defun census-flags (op)
+  (let ((fn modus.mvm.x64::*x64-cur-fn-name*))
+    (unless (eq fn *flag-fn*) (setf *flag-fn* fn *flag-setter* nil *flag-between* nil))
+    (cond
+      ((member op (list +op-cmp+ +op-test+ +op-cmp-imm+ +op-test-imm+ +op-adds+ +op-subs+))
+       (setf *flag-setter* op *flag-between* nil))
+      ((member op (list +op-beq+ +op-bne+ +op-blt+ +op-bge+ +op-ble+ +op-bgt+ +op-bvs+))
+       (incf (gethash (list* *flag-setter* op (reverse *flag-between*)) *flag-seqs* 0)))
+      (t (push op *flag-between*)))))
 
 (defun census-phys (v)
   (case v (0 6) (1 7) (2 8) (3 9) (4 3) (5 1) (6 2) (7 10) (8 11) (16 0) (17 12) (18 14) (19 15)))
@@ -28,6 +46,7 @@
 
 (defun census-note (op operands)
   (incf (gethash op *census-counts* 0))
+  (census-flags op)
   (let ((fn modus.mvm.x64::*x64-cur-fn-name*))
     (flet ((site (&rest l) (push (format nil "~{~(~A~)~^ ~} fn=~S" l fn) *census-sites*)))
       (cond
@@ -83,6 +102,9 @@
           (let ((l nil))
             (maphash (lambda (k v) (push (cons k v) l)) *census-counts*)
             (dolist (p (sort l #'< :key #'car)) (format o "~2,'0X ~D~%" (car p) (cdr p))))
+          (maphash (lambda (k v) (format o "flags ~:[none~;~:*~2,'0X~] ~2,'0X [~{~2,'0X~^ ~}] ~D~%"
+                                         (first k) (second k) (cddr k) v))
+                   *flag-seqs*)
           (format o "# sites of patterns a theorem excludes~%")
           (dolist (s (reverse *census-sites*)) (format o "~A~%" s))))
       sb-ext:*exit-hooks*)

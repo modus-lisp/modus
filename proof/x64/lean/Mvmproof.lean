@@ -19,3 +19,7 @@ import Mvmproof.Proofs.Vec
 import Mvmproof.Proofs.GcCheck
 import Mvmproof.Proofs.Bitmap
 import Mvmproof.Proofs.Card
+import Mvmproof.Proofs.Coll
+import Mvmproof.Proofs.GcStore
+import Mvmproof.Proofs.GcAlloc
+import Mvmproof.Proofs.Gc

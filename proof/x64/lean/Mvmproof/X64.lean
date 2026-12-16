@@ -101,6 +101,10 @@ inductive Instr where
   /-- `REX 88 /r` (`w` 1), `66 [REX] 89 /r` (`w` 2), `[REX] 89 /r` without REX.W (`w` 4), memory:
   the low `w` bytes of `s` to `[base + disp]` -/
   | storeN (w : Nat) (base : Nat) (disp : UInt64) (s : Nat)
+  /-- `REX.W 8D /r`, memory: `lea d, [base + disp]` -/
+  | lea (d base : Nat) (disp : UInt64)
+  /-- `31 /r` without REX, mod 11: `xor d32, s32` (the upper half of `d` is zeroed) -/
+  | xor32 (d s : Nat)
   /-- `REX.W 01/09/21/29/31/39 /r`, mod 11: `op d, s` -/
   | alu (op : Alu) (d s : Nat)
   /-- `REX.W 83 /n ib` (sign-extended) or `REX.W 81 /n id`, mod 11: `op d, imm` -/
@@ -224,6 +228,9 @@ def decodeW (rexR rexB : Nat) (b : Nat) (r : List UInt8) : Option (Instr × Nat)
     else if b = 0x8B then
       if md = 3 then some (.movRR R B, 2)
       else (memOperand md rm rexB r').map fun (bs, d, n) => (.load R bs d, 2 + n)
+    else if b = 0x8D then
+      if md = 3 then none
+      else (memOperand md rm rexB r').map fun (bs, d, n) => (.lea R bs d, 2 + n)
     else if md ≠ 3 then none
     else if b = 0x85 then some (.test B R, 2)
     else if b = 0x83 then
@@ -300,6 +307,10 @@ def decode (here : Nat) : List UInt8 → Option (Instr × Nat)
       | d :: _ => some (.jmp (here + 2 + sxI8 d), 2)
       | [] => none
     else if b = 0x89 then decodeSt 4 0 0 r
+    else if b = 0x31 then
+      match r with
+      | m :: _ => if m.toNat / 64 = 3 then some (.xor32 (m.toNat % 8) (m.toNat / 8 % 8), 2) else none
+      | [] => none
     else if b = 0x66 then
       match r with
       | c :: r' =>
@@ -408,6 +419,12 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
       { m with rip := next, mem := writeN m.mem (m.reg base + disp) (m.reg s) w }
   | loadZ {m w d base disp} : Exec next (.loadZ w d base disp) m
       { m with rip := next, reg := upd m.reg d (readZ m.mem (m.reg base + disp) w) }
+  | lea {m d base disp} : Exec next (.lea d base disp) m
+      { m with rip := next, reg := upd m.reg d (m.reg base + disp) }
+  | xor32 {m d s} : Exec next (.xor32 d s) m
+      ({ m with rip := next, reg := upd m.reg d ((m.reg d ^^^ m.reg s) &&& 0xFFFFFFFF) }.setFlags
+        (let r := (m.reg d ^^^ m.reg s) &&& 0xFFFFFFFF
+         (r == 0, r >>> 31 == 1, false, false)))
   | alu {m op d s} : op ≠ .cmp → Exec next (.alu op d s) m
       ({ m with rip := next, reg := upd m.reg d (op.val (m.reg d) (m.reg s)) }.setFlags
         (op.flags (m.reg d) (m.reg s)))
@@ -495,6 +512,11 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .store base disp s, m => some { m with rip := next, mem := write64 m.mem (m.reg base + disp) (m.reg s) }
   | .storeN w base disp s, m => some { m with rip := next, mem := writeN m.mem (m.reg base + disp) (m.reg s) w }
   | .loadZ w d base disp, m => some { m with rip := next, reg := upd m.reg d (readZ m.mem (m.reg base + disp) w) }
+  | .lea d base disp, m => some { m with rip := next, reg := upd m.reg d (m.reg base + disp) }
+  | .xor32 d s, m =>
+    some ({ m with rip := next, reg := upd m.reg d ((m.reg d ^^^ m.reg s) &&& 0xFFFFFFFF) }.setFlags
+      (let r := (m.reg d ^^^ m.reg s) &&& 0xFFFFFFFF
+       (r == 0, r >>> 31 == 1, false, false)))
   | .alu op d s, m =>
     if op = .cmp then some ({ m with rip := next }.setFlags (Alu.flags .cmp (m.reg d) (m.reg s)))
     else some ({ m with rip := next, reg := upd m.reg d (op.val (m.reg d) (m.reg s)) }.setFlags

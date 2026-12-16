@@ -116,6 +116,13 @@ inductive Op where
   | aset (o i s : Nat)
   /-- the low `2^w` bytes of `Vs` to the raw address `Va` (`w` 0-3) -/
   | store (a s : Nat) (w : Nat)
+  /-- a new cons at VA (the allocation pointer, vreg 17) holding `Va`, `Vb`; VA moves past it -/
+  | cons (d a b : Nat)
+  /-- the same, its two words not written -/
+  | allocCons (d : Nat)
+  /-- a new object of `n` slots and subtag `st` at VA: header, then zeros to its (16-byte
+  aligned) end -/
+  | allocObj (d : Nat) (n : Nat) (st : Nat)
   deriving DecidableEq, Repr
 
 /-- The outcome of one instruction: on to the next, to the branch target, or undefined. -/
@@ -159,6 +166,22 @@ def isCons (w nil : UInt64) : Bool := w != nil && w &&& 0xF == 1
 
 /-- An object's header word, at `[w - 9]`. -/
 def header (mem : Nat → UInt8) (w : UInt64) : UInt64 := read64 mem (w - 9)
+
+/-- `k` zero words from `a`. -/
+def zeroW (m : Nat → UInt8) (a : UInt64) : Nat → Nat → UInt8
+  | 0 => m
+  | k + 1 => write64 (zeroW m a k) (a + UInt64.ofNat (8 * k)) 0
+
+/-- The words of an object of `n` slots after its header: the padding word, the slots, and the
+alignment tail. -/
+def objWords (n : Nat) : Nat := 2 * ((n + 3) / 2) - 1
+
+/-- Its header word. -/
+def objHeader (n st : Nat) : UInt64 := UInt64.ofNat (256 * n + st)
+
+/-- `Vd` := `w`, and the allocation pointer moves `size` bytes. -/
+def S.alloc (s : S) (d : Nat) (w : UInt64) (size : Nat) : S :=
+  ((s.set d w).set 17 (s.reg 17 + UInt64.ofNat size)).clobber
 
 /-- A conditional branch on `c`. -/
 def branch (s : S) (c : Option Bool) : Res :=
@@ -218,6 +241,13 @@ def step (s : S) : Op → Res
   | .objSet o idx r => .next { s with mem := write64 s.mem (s.reg o + UInt64.ofNat (8 * idx + 7)) (s.reg r) }
   | .aset o i r => .next { s with mem := write64 s.mem (s.reg o + (s.reg i <<< 2) + 7) (s.reg r) }.clobber
   | .store a r w => .next { s with mem := writeN s.mem (s.reg a) (s.reg r) (2 ^ w) }
+  | .cons d a b =>
+    .next { s.alloc d (s.reg 17 + 1) 16 with
+      mem := write64 (write64 s.mem (s.reg 17) (s.reg a)) (s.reg 17 + 8) (s.reg b) }
+  | .allocCons d => .next (s.alloc d (s.reg 17 ||| 1) 16)
+  | .allocObj d n st =>
+    .next { s.alloc d (s.reg 17 + 9) (8 * objWords n + 8) with
+      mem := zeroW (write64 s.mem (s.reg 17) (objHeader n st)) (s.reg 17 + 8) (objWords n) }
 
 /-- The registers an instruction reads and writes are slice operands. -/
 def Op.ok : Op → Prop
@@ -230,6 +260,10 @@ def Op.ok : Op → Prop
   | .objSet o idx s => okReg o ∧ okReg s ∧ idx < 256
   | .aset o i s => okReg o ∧ okReg i ∧ okReg s
   | .store a s w => okReg a ∧ okReg s ∧ w < 4
+  /- the result is not the allocation pointer itself -/
+  | .cons d a b => okReg d ∧ d ≠ 17 ∧ okReg a ∧ okReg b
+  | .allocCons d => okReg d ∧ d ≠ 17
+  | .allocObj d n st => okReg d ∧ d ≠ 17 ∧ n < 65536 ∧ st < 256
   /- the template reads VN after writing Vd -/
   | .consp d s | .atom d s => okReg d ∧ okReg s ∧ d ≠ 19
   | .li d _ | .inc d | .dec d => okReg d

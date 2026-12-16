@@ -277,7 +277,7 @@ theorem objRef_impl {d o idx : Nat} (hd : okReg d) (ho : okReg o) (hi : idx < 25
 
 /-- The ops that write memory; no other changes it. -/
 def Op.isStore : Op → Bool
-  | .setcar .. | .setcdr .. | .objSet .. | .aset .. | .store .. => true
+  | .setcar .. | .setcdr .. | .objSet .. | .aset .. | .store .. | .cons .. | .allocObj .. => true
   | _ => false
 
 theorem step_mem {s s' : S} {o : Op} (hn : o.isStore = false) (h : step s o = .next s') :
@@ -362,6 +362,7 @@ macro "dec_z" : tactic => `(tactic| (
     memOperand, Nat.mod_eq_of_lt, modrm_reg_field, Nat.reduceDiv, Nat.reduceMod, Nat.reduceSub]
   <;> (repeat' apply And.intro) <;> first | omega | decide))
 
+set_option maxHeartbeats 1600000 in
 theorem decode_load32 (here : Nat) (rest : List UInt8) {d base : Nat} (hd : d < 16) (hb : base < 16) :
     decode here (eLoad32 d base ++ rest) = some (.loadZ 4 d base 0, (eLoad32 d base).length) := by
   unfold eLoad32 memEnc

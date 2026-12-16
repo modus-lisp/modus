@@ -14,6 +14,7 @@
 ;;;;   arefvr d o i fn         aref with the object in VR (the index goes through RAX first)
 ;;;;   typvn  OP d s fn        consp/atom writing VN
 ;;;;   setvr  OP d [idx] s fn  setcar/setcdr/obj-set: one of object, value in VR and the other spilled
+;;;;   consvr d a b fn         cons: the car spilled (loaded through RAX first) and the cdr in VR
 ;;;;   asetvr o i s fn         aset with the object or the value in VR
 (in-package :modus.mvm)
 
@@ -60,6 +61,9 @@
          (let ((d (first operands)) (v (car (last operands))))
            (when (or (and (= d 16) (census-spilled v)) (and (= v 16) (census-spilled d)))
              (apply #'site "setvr" (format nil "~2,'0X" op) operands))))
+        ((= op +op-cons+)
+         (destructuring-bind (d a b) operands
+           (when (and (census-spilled a) (= b 16)) (site "consvr" d a b))))
         ((= op +op-aset+)
          (destructuring-bind (ob i v) operands
            (when (or (= ob 16) (= v 16)) (site "asetvr" ob i v))))

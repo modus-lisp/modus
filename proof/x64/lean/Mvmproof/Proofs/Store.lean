@@ -360,6 +360,8 @@ def writes (s : S) : Op → List (UInt64 × Nat)
   | .objSet o idx _ => [(s.reg o + UInt64.ofNat (8 * idx + 7), 8)]
   | .aset o i _ => [(s.reg o + (s.reg i <<< 2) + 7, 8)]
   | .store a _ w => [(s.reg a, 2 ^ w)]
+  | .cons .. => [(s.reg 17, 16)]
+  | .allocObj _ n _ => [(s.reg 17, 8 * objWords n + 8)]
   | _ => []
 
 /-- `ImplM` for the ops that write memory: the addresses written are outside the frame's scratch

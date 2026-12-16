@@ -68,6 +68,9 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "objset", [o, i, s] => some (.objSet o i s)
   | "aset", [o, i, s] => some (.aset o i s)
   | "store", [a, s, w] => some (.store a s w)
+  | "cons", [d, a, b] => some (.cons d a b)
+  | "alloccons", [d] => some (.allocCons d)
+  | "allocobj", [d, n, st] => some (.allocObj d n st)
   | _, _ => none
 
 def hexByte (s : String) : Option UInt8 :=
@@ -150,6 +153,7 @@ def opDest : Op → Option Nat
   | .mov d _ | .li d _ | .add d _ _ | .sub d _ _ | .adds d _ _ | .subs d _ _ | .band d _ _
   | .bor d _ _ | .bxor d _ _ | .mul d _ _ | .div d _ _ | .mod d _ _ | .neg d _ | .inc d | .dec d
   | .shl d _ _ | .shr d _ _ | .sar d _ _ | .car d _ | .cdr d _ | .objRef d _ _ | .aref d _ _
+  | .cons d _ _ | .allocCons d | .allocObj d _ _
   | .load d _ _ | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _ | .arrayLen d _ => some d
   | _ => none
 
@@ -163,6 +167,7 @@ def clobbers : Op → Nat → Bool
 (`:consp`/`:atom` writing VN: the template reads VN after writing Vd). -/
 def excluded : Op → Bool
   | .consp d _ | .atom d _ => d == 19
+  | .cons d _ _ | .allocCons d | .allocObj d _ _ => d == 17
   | _ => false
 
 structure Tally where
@@ -210,10 +215,11 @@ def check1 (op : Op) (code : List UInt8) (seed : Nat) : List String :=
         | .objSet o idx _ => some (s0.reg o + UInt64.ofNat (8 * idx + 7))
         | .aset o i _ => some (s0.reg o + (s0.reg i <<< 2) + 7)
         | .store a _ _ => some (s0.reg a)
+        | .cons .. | .allocCons _ | .allocObj .. => some (s0.reg 17)
         | _ => none
       let e7 := match wr with
         | none => []
-        | some a => ((List.range 24).filterMap fun i =>
+        | some a => ((List.range (match op with | .allocObj _ n _ => 8 * n + 48 | _ => 32)).filterMap fun i =>
             let x' := (a - 8 + UInt64.ofNat i).toNat
             let scratch := (RSP - 16).toNat ≤ x' ∧ x' < RSP.toNat
             if scratch ∨ x.mem x' = s.mem x' then none else some s!"mem at write address {i}-8: {x.mem x'} want {s.mem x'}").take 1

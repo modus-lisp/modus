@@ -344,6 +344,37 @@ def storeT (a v w : Nat) : List UInt8 :=
   (if phys v = none then ePop 13 else []) ++
   (if phys a = none then ePop atmp else [])
 
+/-! ## Slice 4: allocation (no start / cons-kind bitmap) -/
+
+/-- `emit-lea d base off` -/
+def eLea (d base : Nat) (off : Int) : List UInt8 := [rexW d base, 0x8D] ++ memEnc d base off
+
+/-- `Vd` := R12 + `tag`, R12 += `size` (`lea`, `add`) -/
+def allocTail (d : Nat) (tag size : Int) : List UInt8 :=
+  eLea (dest d) 12 tag ++ eAluImm 0 0x05 12 size ++ storeScratch d
+
+/-- A vreg to `[r12 + off]`, a spilled one through RAX (not saved). -/
+def stAlloc (v : Nat) (off : Int) : List UInt8 :=
+  match phys v with
+  | some p => eStoreM 12 p off
+  | none => loadV v 0 ++ eStoreM 12 0 off
+
+/-- `:cons`: the car, then the cdr; the cdr first when it is in RAX (VR) and the car is
+spilled (loading the car would overwrite it). -/
+def consT (d a b : Nat) : List UInt8 :=
+  (if phys a = none ∧ phys b = some 0 then stAlloc b 8 ++ stAlloc a 0 else stAlloc a 0 ++ stAlloc b 8) ++
+  allocTail d 1 16
+
+/-- `k` stores of RAX from `[r12 + 8]` up -/
+def zerosT : Nat → List UInt8
+  | 0 => []
+  | k + 1 => zerosT k ++ eStoreM 12 0 (8 * (k + 1 : Nat))
+
+/-- `:alloc-obj`: the header, RAX := 0, the zeros -/
+def allocObjT (d n st : Nat) : List UInt8 :=
+  eMovImm 0 (objHeader n st) ++ eStoreM 12 0 0 ++ [0x31, 0xC0] ++ zerosT (objWords n) ++
+  allocTail d 9 (8 * objWords n + 8 : Nat)
+
 /-- What `translate-single-instruction` emits for a slice opcode. -/
 def emit : Op → List UInt8
   | .mov d s => movV d s
@@ -395,5 +426,9 @@ def emit : Op → List UInt8
   | .objSet o idx s => setAt o s (8 * idx + 7)
   | .aset o i s => asetT o i s
   | .store a s w => storeT a s w
+  | .cons d a b => consT d a b
+  | .allocCons d =>
+    eMovRR (dest d) 12 ++ eAluImm 1 0x0D (dest d) 1 ++ eAluImm 0 0x05 12 16 ++ storeScratch d
+  | .allocObj d n st => allocObjT d n st
 
 end Mvmproof

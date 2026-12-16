@@ -3059,9 +3059,13 @@
            (multiple-value-bind (vd npc) (%ifetch-reg bc pc)
              (multiple-value-bind (vs npc2) (%ifetch-reg bc npc)
                (let ((a (svref regs vs)))
+                 ;; A non-fixnum's word through the exact helpers, as INC/DEC:
+                 ;; the reg-get / reg-set round trip shifts the word left one
+                 ;; bit and back, so a word with |W| >= 2^62 lost its top bit
+                 ;; and the result came out 2^63 off.
                  (if (typep a 'fixnum)
                      (setf (svref regs vd) (%fixnum-- 0 a))
-                     (reg-set regs vd (- (reg-get regs vs)))))
+                     (%mvm-put-word regs vd (%mvm-wrap-word (- (%mvm-word a))))))
                (setf pc npc2))))
 
           (#.+op-inc+ ; tagged +1 = raw +2 -- on the VALUE, wrapping like the word

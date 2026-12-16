@@ -1,5 +1,5 @@
-;;;; test/interp-li-odd-word.lisp -- the interpreter's LI of a word outside the
-;;;; fixnum-word range, ODD as well as even, and boundary literals through EVAL.
+;;;; test/interp-li-odd-word.lisp -- the interpreter's LI and NEG of a word outside
+;;;; the fixnum-word range, ODD as well as even, and boundary literals through EVAL.
 ;;;;
 ;;;;   ./modus --script test/interp-li-odd-word.lisp              (x64, aarch64)
 ;;;;   ./scripts/run-i386.sh exec --script test/interp-li-odd-word.lisp
@@ -55,11 +55,16 @@
 ;;; a 30-bit tower), so it never leaves the program: shift and mask it into a
 ;;; small fixnum first.  LOW: ((W << 1) & #x1FE) is the fixnum W & #xFF, bit 0
 ;;; included.  HIGH: ((W >> (bits-9)) & #x1FE) is the word's top byte.
-(defun lio-low (w)
-  (lio-run (lambda (b) (lio-li b 0 w) (funcall (lio-sym "MVM-SHL") b 1 0 1)
+(defun lio-load (b w neg)
+  "V0 := W, or -W through :NEG when NEG."
+  (if neg
+      (progn (lio-li b 3 w) (funcall (lio-sym "MVM-NEG") b 0 3))
+      (lio-li b 0 w)))
+(defun lio-low (w &optional neg)
+  (lio-run (lambda (b) (lio-load b w neg) (funcall (lio-sym "MVM-SHL") b 1 0 1)
              (lio-li b 2 #x1FE) (funcall (lio-sym "MVM-AND") b 16 1 2))))
-(defun lio-high (w)
-  (lio-run (lambda (b) (lio-li b 0 w) (funcall (lio-sym "MVM-SAR") b 1 0 (- *lio-bits* 9))
+(defun lio-high (w &optional neg)
+  (lio-run (lambda (b) (lio-load b w neg) (funcall (lio-sym "MVM-SAR") b 1 0 (- *lio-bits* 9))
              (lio-li b 2 #x1FE) (funcall (lio-sym "MVM-AND") b 16 1 2))))
 
 ;;; Words past the fixnum-word range for this width (signed), odd and even,
@@ -88,7 +93,12 @@
   (unless (and (= *lio-bits* 32) (= w (- (expt 2 31))))
     (lio-chk (format nil "low byte ~x" w) (lio-low w) (logand w #xFF))
     (lio-chk (format nil "top byte ~x" w) (lio-high w)
-             (logand (ash (mod w *lio-mod*) (- 8 *lio-bits*)) #xFF))))
+             (logand (ash (mod w *lio-mod*) (- 8 *lio-bits*)) #xFF))
+    ;; NEG of the word: -W mod 2^bits.  Its non-fixnum arm went through
+    ;; reg-get / reg-set, which drop a wide word's top bit.
+    (lio-chk (format nil "neg low byte ~x" w) (lio-low w t) (logand (- w) #xFF))
+    (lio-chk (format nil "neg top byte ~x" w) (lio-high w t)
+             (logand (ash (mod (- w) *lio-mod*) (- 8 *lio-bits*)) #xFF))))
 
 ;;; Boundary fixnum literals through EVAL in the interpreter: the wide path's
 ;;; even words, which must still come back as the integers written.

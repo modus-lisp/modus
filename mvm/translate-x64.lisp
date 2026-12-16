@@ -3938,6 +3938,13 @@
                 (emit-mov-reg-reg buf d 'r13)
                 (emit-pop buf 'r13)
                 (maybe-store-scratch buf vd)))
+             ((eq (vreg-phys vb) d)
+              ;; Vb lives in D: loading and untagging Va there lost it (or, with
+              ;; Va = Vb, untagged both factors).  R13 (saved) takes Vb first.
+              (emit-push buf 'r13) (emit-mov-reg-reg buf 'r13 d)
+              (emit-load-vreg buf va d) (emit-sar-reg-imm buf d 1)
+              (emit-imul-reg-reg buf d 'r13) (emit-pop buf 'r13)
+              (maybe-store-scratch buf vd))
              (t
               (emit-load-vreg buf va d) (emit-sar-reg-imm buf d 1)
               (let ((pb (vreg-phys vb)))
@@ -3991,6 +3998,13 @@
                 (emit-mov-reg-reg buf d 'r13)
                 (emit-pop buf 'r13)
                 (maybe-store-scratch buf vd)))
+             ((and (eq (vreg-phys vb) d) (not (eq (vreg-phys va) d)))
+              ;; Vb lives in D and Va does not: loading Va there lost Vb.
+              ;; R13 (saved) takes Vb first (EMIT-ALU-RRR's fix).
+              (emit-push buf 'r13) (emit-mov-reg-reg buf 'r13 d)
+              (emit-load-vreg buf va d)
+              (emit-add-reg-reg buf d 'r13) (emit-pop buf 'r13)
+              (maybe-store-scratch buf vd))
              (t
               (emit-load-vreg buf va d)
               (let ((pb (vreg-phys vb)))
@@ -4045,6 +4059,13 @@
                 (emit-mov-reg-reg buf d 'r13)
                 (emit-pop buf 'r13)
                 (maybe-store-scratch buf vd)))
+             ((and (eq (vreg-phys vb) d) (not (eq (vreg-phys va) d)))
+              ;; Vb lives in D and Va does not: loading Va there lost Vb.
+              ;; R13 (saved) takes Vb first (EMIT-ALU-RRR's fix).
+              (emit-push buf 'r13) (emit-mov-reg-reg buf 'r13 d)
+              (emit-load-vreg buf va d)
+              (emit-sub-reg-reg buf d 'r13) (emit-pop buf 'r13)
+              (maybe-store-scratch buf vd))
              (t
               (emit-load-vreg buf va d)
               (let ((pb (vreg-phys vb)))

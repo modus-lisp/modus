@@ -231,8 +231,28 @@
        (member (symbol-name (car form))
                '("DEFPACKAGE" "IN-PACKAGE" "DEFVAR" "DEFPARAMETER" "DEFCONSTANT"
                  "EVAL-WHEN" "PROGN" "DEFUN" "DEFMACRO" "PUSHNEW" "PUSH"
-                 "SETF" "SETQ" "WHEN" "UNLESS" "LET" "LET*")
+                 "SETF" "SETQ" "WHEN" "UNLESS" "LET" "LET*"
+                 ;; a helper file beside the .asd, as queues' asdf-header.lisp
+                 "LOAD")
                :test #'string=)))
+
+(defun %it-asd-defsystem-expansion (form)
+  "FORM, or -- when it calls a macro the .asd defined itself that expands
+   into a DEFSYSTEM -- that DEFSYSTEM.  queues.asd says (QUICK-DEFSYSTEM
+   :NAME QUEUES ...), a macro from its asdf-header.lisp, and no system was
+   found.  Only macros outside COMMON-LISP and ASDF are expanded, at most a
+   few levels; an expansion that fails leaves FORM as it was."
+  (let ((f form))
+    (dotimes (i 4 form)
+      (unless (and (consp f) (symbolp (car f)) (car f)
+                   (not (member (package-name (symbol-package (car f)))
+                                '("COMMON-LISP" "ASDF") :test #'string=))
+                   (macro-function (car f)))
+        (return form))
+      (setq f (handler-case (macroexpand-1 f) (error (c) (return form))))
+      (when (and (consp f) (symbolp (car f))
+                 (string= (symbol-name (car f)) "DEFSYSTEM"))
+        (return f)))))
 
 (defun %it-read-asd-forms-evaluating (source-string &optional path)
   "Read the forms of a .asd the way LOAD does -- READ one, EVALUATE it, read
@@ -266,6 +286,7 @@
   (loop
     (let ((form (read s nil eof)))
       (when (eq form eof) (return))
+      (setq form (%it-asd-defsystem-expansion form))
       (setq acc (cons form acc))
       (when (%it-asd-form-evaluable-p form)
         (let ((lenient *reader-missing-package-lenient*))

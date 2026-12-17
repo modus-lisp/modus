@@ -7466,6 +7466,9 @@
                   (setq mode p))
                  (t (return nil))))
           ((eq mode :req) (unless (and (symbolp p) p) (return nil)))
+          ;; after &REST or &BODY a list is a pattern, not a (VAR INIT): ALEXANDRIA:IF-LET's
+          ;; &BODY (THEN-FORM &OPTIONAL ELSE-FORM)
+          ((and (consp p) (or (name-eq mode "&REST") (name-eq mode "&BODY"))) (return nil))
           ((consp p) (unless (and (symbolp (car p)) (car p)) (return nil)))
           ((not (and (symbolp p) p)) (return nil))))
       (setq ll (cdr ll)))))

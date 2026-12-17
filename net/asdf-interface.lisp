@@ -827,10 +827,12 @@
   (if (uiop::os-windows-p) #\\ #\/))
 
 (defun uiop::print-backtrace (&key (stream *debug-io*) condition count &allow-other-keys)
-  "UIOP:PRINT-BACKTRACE — modus has no portable frame walker here, so this
-   prints CONDITION (when given) and no frames."
-  (declare (ignore count))
+  "UIOP:PRINT-BACKTRACE — CONDITION (when given), then the frames MODUS:BACKTRACE
+   walks where the image has one (hosted; net/hosted-backtrace.lisp)."
   (when condition (format stream "~&~A~%" condition))
+  (let ((bt (find-symbol "BACKTRACE" "MODUS")))
+    (when (and bt (fboundp bt))
+      (funcall bt stream (or count 60))))
   nil)
 
 (defun uiop::absolute-pathname-p (p)

@@ -12967,7 +12967,12 @@
                 ;; LET-over-DEFUN: the persist path installs the function
                 ;; with an EMPTY environment, so a DEFUN of F reading X inside (let ((x 5)) ...)
                 ;; read X unbound.  A closure captures it.
-                (and env (compile-env-bindings env))))
+                (and env (compile-env-bindings env))
+                ;; FLET/LABELS-over-DEFUN, the same for local FUNCTIONS: the global
+                ;; path compiled the body without the FLET's names, so
+                ;; (flet ((f (x) ..)) (defun g (y) (f y))) called a global F,
+                ;; undefined (Lem's syntax-scan.lisp, parse-partial-sexp.lisp).
+                (and env (compile-env-fn-names env))))
        (let* ((name (cadr form))
               (ll (caddr form))
               (body (cdddr form))

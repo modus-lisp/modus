@@ -24143,8 +24143,15 @@
                  ;; still hold what a call in the body left
                  ;; ((loop ... unless (eql (read-from-string s) 1) collect s)
                  ;; answered ("2") 1).
+                 ;; A MAXIMIZE / MINIMIZE that saw no value answers 0, as SBCL's LOOP
+                 ;; does (CLHS leaves it unspecified): its accumulator's NIL means only
+                 ;; "nothing taken yet".  Lem's (max (loop ... maximize h) ..) over a
+                 ;; line with no objects relies on it.
                  (anon-acc
-                  `(progn ,@collect-fixups ,@finally (values ,anon-acc-var)))
+                  `(progn ,@collect-fixups ,@finally
+                          (values ,(if (member (car anon-acc) '(:maximize :minimize))
+                                       `(or ,anon-acc-var 0)
+                                       anon-acc-var))))
                  ((or accs cond-into)
                   `(progn ,@collect-fixups ,@finally nil))
                  (finally

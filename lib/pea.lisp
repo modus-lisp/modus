@@ -1302,8 +1302,14 @@
 (defun %pea-eval-source (text tag)
   "Load TEXT the way the ASDF interface loads a component file, read errors
    included."
-  (let ((before (%pea-int-call "%IT-READ-ERRORS")))
-    (%pea-int-call "%IT-EVAL-SOURCE" text tag)
+  (let ((before (%pea-int-call "%IT-READ-ERRORS"))
+        (file (and (stringp tag) (probe-file tag))))
+    ;; A #. form may read a file beside its source (cl-mustache's version
+    ;; file), so the load pathnames name this file, as LOAD would.
+    (if file
+        (let ((*load-pathname* (pathname tag)) (*load-truename* file))
+          (%pea-int-call "%IT-EVAL-SOURCE" text tag))
+        (%pea-int-call "%IT-EVAL-SOURCE" text tag))
     (unless (= before (%pea-int-call "%IT-READ-ERRORS"))
       (error "pea: a form in ~a could not be read (the reader error is printed above)" tag))))
 

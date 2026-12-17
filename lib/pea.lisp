@@ -1335,8 +1335,25 @@
         ((consp read-time) (%pea-conditionals-hold-p read-time))
         (t (equal (getf layer :features) (%pea-feature-names)))))
 
+(defun %pea-names-new-package-p (tree packages)
+  "Does TREE (a read-time log) hold a symbol whose package is not in PACKAGES?"
+  (let ((n 0))
+    (labels ((walk (x)
+               (when (> (incf n) 100000) (return-from %pea-names-new-package-p t))
+               (cond ((and (symbolp x) x (symbol-package x))
+                      (unless (member (symbol-package x) packages)
+                        (return-from %pea-names-new-package-p t)))
+                     ((consp x) (walk (car x)) (walk (cdr x)))
+                     ((and (vectorp x) (not (stringp x))) (map nil #'walk x)))))
+      (walk tree)
+      nil)))
+
 (defun %pea-mvm-record (octets path)
-  (let ((rec (%pea-int-call "%FASL-DECODE" octets)))
+  ;; NIL when it cannot be decoded here yet (a symbol in a package not yet
+  ;; made, from a writer before %PEA-NAMES-NEW-PACKAGE-P): the file is read
+  ;; from source
+  (let ((rec (catch (%pea-int "%FASL-REJECT") (%pea-int-call "%FASL-DECODE" octets))))
+    (unless (consp rec) (return-from %pea-mvm-record nil))
     (unless (and (consp rec) (eq (first rec) :pea-mvm) (member (second rec) '(1 2)))
       (error "pea: ~a: not an mvm record" path))
     rec))
@@ -1384,10 +1401,11 @@
               (setf (gethash hash (symbol-value tsym))
                     (let ((layer l))
                       (lambda ()
-                        (destructuring-bind (hash entries read-time)
-                            (cddr (%pea-mvm-record octets path))
-                          (declare (ignore hash))
-                          (and (%pea-read-time-holds-p read-time layer) entries))))))
+                        (let ((rec (%pea-mvm-record octets path)))
+                          (and rec
+                               (destructuring-bind (hash entries read-time) (cddr rec)
+                                 (declare (ignore hash))
+                                 (and (%pea-read-time-holds-p read-time layer) entries))))))))
             (setq n (+ n 1))))))
     (list :files n)))
 
@@ -1396,7 +1414,8 @@
     (when tsym (setf (symbol-value tsym) nil))))
 
 (defun %pea-mvm-load (octets path layer)
-  (let* ((rec (%pea-mvm-record octets path))
+  (let* ((rec (or (%pea-mvm-record octets path)
+                  (return-from %pea-mvm-load nil)))
          (supplied (%pea-int "*FASL-SUPPLIED*")))
     ;; READ-TIME: NIL (plain text), a log of its reader conditionals (record
     ;; 2), or T -- read-time dependent and not logged: only where *FEATURES*
@@ -1441,7 +1460,8 @@
                 (let* ((text (%pea-slurp-text path))
                        (hash (%pea-int-call "%FASL-HASH-STRING" text))
                        (cell (list nil))
-                       (lcell (list nil)))
+                       (lcell (list nil))
+                       (pkgs (list-all-packages)))
                   (setf (symbol-value capture) cell)
                   (unwind-protect (progv (if rlog (list shape rlog) (list shape))
                                          (list (and portable t) lcell)
@@ -1450,7 +1470,11 @@
                   (let* ((rec (assoc hash (car cell) :test #'equal))
                          (logged (and rlog (reverse (car lcell))))
                          ;; the log, when it encodes; else T: features must match
-                         (rtd (cond (logged
+                         ;; A log naming a package this file makes (quri's #. yields
+                         ;; QURI.ENCODE::BYTE) could not be decoded before the file
+                         ;; runs: then T, features must match
+                         (rtd (cond ((and logged (%pea-names-new-package-p logged pkgs)) t)
+                                    (logged
                                      (if (ignore-errors (%pea-int-call "%FASL-ENCODE" logged)) logged t))
                                     ((and (not rlog) (%pea-read-time-dependent-p text)) t))))
                     (unless rec (error "pea-mvm-layer: ~a was not recorded (is the FASL cache off?)" rel))

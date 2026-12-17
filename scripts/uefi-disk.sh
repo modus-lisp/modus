@@ -18,8 +18,8 @@ EFI=$1 CORE=$2 OUT=$3 SECTORS=${4:-0} BEFORE=${5:-0}
 O=1048576
 CORE_BYTES=0
 [ -z "$CORE" ] || CORE_BYTES=$(stat -c %s "$CORE")
-# the files, rounded up to MB, and 8 MB for the FAT's own sectors and slack
-PART_MB=$(( ($(stat -c %s "$EFI") + CORE_BYTES + 1048575) / 1048576 + 8 ))
+# the files, rounded up to MB, and 8 MB (SPARE_MB) for the FAT's own sectors and slack
+PART_MB=$(( ($(stat -c %s "$EFI") + CORE_BYTES + 1048575) / 1048576 + ${SPARE_MB:-8} ))
 [ "$PART_MB" -ge 120 ] || PART_MB=120
 PART_SEC=$(( PART_MB * 2048 ))
 if [ "$BEFORE" -gt 0 ] && [ $(( 2048 + PART_SEC )) -gt "$BEFORE" ]; then

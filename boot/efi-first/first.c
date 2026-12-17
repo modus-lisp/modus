@@ -64,6 +64,37 @@ static st slurp(void *root, const u16 *name, u8 **p, u64 *n) {
   u64 at=0xFFFFF000ULL; if ((s=((fpg)F(bs,40))(1,2,(z+4095)>>12,&at))) return s;
   *p=(u8*)at; *n=z; s=pieces((frd)F(f,32),f,n,*p); ((f1)F(f,16))(f);
   return s ? s : *n==z ? 0 : 0x8000000000000019ULL; }
+/* THE CARD'S OWN FILES, for the desk (vessel src/pc-files.lisp): \CONFIG.TXT and \PEAS\*.PEA, read
+   here because the firmware can read the disk it booted from on every machine and the desk on few.
+   Each is in pages of its own (EfiLoaderData: the kernel's heap keeps off it).  The table: "MODUSFIL",
+   the count (u64), then at +128 an entry of 128 bytes a file -- its address, its size (u64s), its
+   path (ASCII, / between the parts, NUL ended).  0x1D280: "FILE", and at +8 the table's address. */
+#define MAXF 63
+static u8 *tab; static u32 nfiles;
+static int lower(int c) { return c>='A'&&c<='Z' ? c+32 : c; }
+static void one_file(void *root, const u16 *path) {
+  u8 *p=0, *e=tab+128*(nfiles+1); u64 n=0; u32 i=0; st s;
+  if (nfiles>=MAXF) { say(u"first: too many files: "); say(path); say(u" left out\r\n"); return; }
+  while (path[i]) { if (path[i]>126 || i>110) { say(u"first: name not usable: "); say(path); say(u"\r\n"); return; } i++; }
+  if ((s=slurp(root,path,&p,&n))) { if (s!=0x800000000000000EULL) { say(u"first: "); say(path); say(u" not read: "); hex(s); say(u"\r\n"); } return; }
+  *(u64*)e=(u64)p; *(u64*)(e+8)=n; for (i=1;path[i];i++) e[15+i]=path[i]=='\\'?'/':path[i]; e[15+i]=0; nfiles++;
+  say(u"first: "); say(path); say(u" "); num(n); say(u" bytes\r\n"); }
+static void card_files(void *root) {
+  static u16 names[MAXF][112]; static u8 info[1024]; u32 k=0; void *d=0; u64 at=0xFFFFF000ULL;
+  if (((fpg)F(bs,40))(1,2,2,&at)) return;
+  tab=(u8*)at; for (u32 i=0;i<8192;i++) ((volatile u8*)tab)[i]=0;
+  one_file(root,u"\\CONFIG.TXT");
+  if (!((fop)F(root,8))(root,&d,u"\\PEAS",1,0)) {
+    for (;;) { u64 l=sizeof info; st s=((frd)F(d,32))(d,&l,info); if (s||!l) break;
+      const u16 *q=(u16*)(info+80); u32 n=0; while (q[n]) n++;
+      if ((*(u64*)(info+72)&0x10) || n<5 || n>100 || q[0]=='.' || q[n-4]!='.' || lower(q[n-3])!='p' || lower(q[n-2])!='e' || lower(q[n-1])!='a' || k>=MAXF) continue;
+      u16 nm[112]; const u16 *pre=u"\\PEAS\\"; u32 i=0,j=k; for (;pre[i];i++) nm[i]=pre[i]; for (u32 x=0;x<=n;x++) nm[i+x]=q[x];
+      for (;j;j--) { u32 x=0; while (nm[x] && lower(nm[x])==lower(names[j-1][x])) x++;             /* in order of name */
+        if (lower(nm[x])>=lower(names[j-1][x])) break; for (x=0;x<112;x++) names[j][x]=names[j-1][x]; }
+      for (u32 x=0;x<=i+n;x++) names[j][x]=nm[x]; k++; }
+    ((f1)F(d,16))(d); }
+  for (u32 i=0;i<k;i++) one_file(root,names[i]);
+  *(u64*)tab=0x4C49465355444F4DULL; *(u64*)(tab+8)=nfiles; }
 #ifdef DIAG
 /* how much of it the firmware's own LoadImage delivers */
 static void try_firmware(void *ih, void *dev, const u8 *file, u64 size, u32 va, u32 raw, u32 len) {
@@ -110,6 +141,8 @@ API st efi_main(void *ih, void *systab) {
     if ((u64)v+r>isz || (u64)o+r>n) { fail(u"a section's range",i); return 1; }
     u8 *d=im+v; const u8 *x=m+o; u64 c=r; __asm__ volatile("rep movsb":"+D"(d),"+S"(x),"+c"(c)::"memory"); }
   ((f2)F(bs,48))(m,(void*)((n+4095)>>12));                                    /* FreePages */
+  card_files(root);
+  *(volatile u32*)0x1D280=tab?0x454C4946:0; *(volatile u64*)0x1D288=(u64)tab;
   real_vol=(void*)F(sfs,8); F(sfs,8)=(void*)my_vol;
   say(u"first: starting it at "); hex(at); say(u"\r\n");
   return ((f2)(im+start))(ih,systab); }

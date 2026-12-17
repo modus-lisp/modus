@@ -1652,6 +1652,77 @@
         (when budget (decf budget slice-ms))))))
 "))))))
 
+(defun asdf::%quirk-trivial-cltl2 ()
+  "trivial-cltl2 USEs one package per implementation for the CLtL2 environment
+   functions and names none for modus, so TRIVIAL-CLTL2 exported eight undefined
+   names.  trivia's (TRIVIAL-CLTL2:DEFINE-DECLARATION OPTIMIZER ...) was then read
+   as a function call and failed with OPTIMIZER unbound.  Modus keeps no record of
+   lexical declarations an interface could hand back, so these answer the GLOBAL
+   environment and the honest CLtL2 \"nothing known\" for the rest:
+   DECLARATION-INFORMATION of a user declaration is NIL (trivia then uses its
+   default optimizer), VARIABLE-INFORMATION is :CONSTANT, :SPECIAL for a bound
+   global, :SYMBOL-MACRO or NIL; AUGMENT-ENVIRONMENT returns the environment
+   unchanged; ENCLOSE evaluates the lambda; PARSE-MACRO builds the expander
+   lambda with DESTRUCTURING-BIND."
+  (let ((p (find-package "TRIVIAL-CLTL2")))
+    (when p
+      (let ((*package* p))
+        (load (make-string-input-stream "
+(defmacro compiler-let (bindings &body body)
+  (list* 'let bindings
+         (list 'declare (cons 'special (mapcar (lambda (b) (if (consp b) (car b) b)) bindings)))
+         body))
+(defun variable-information (symbol &optional env)
+  (cond ((and (symbolp symbol) (constantp symbol)) (values :constant nil nil))
+        ((and env (macroexpand-1 symbol env) (not (eq (macroexpand-1 symbol env) symbol)))
+         (values :symbol-macro t nil))
+        ((boundp symbol) (values :special nil nil))
+        (t (values nil nil nil))))
+(defun function-information (name &optional env)
+  (cond ((and (symbolp name) (special-operator-p name)) (values :special-form nil nil))
+        ((and (symbolp name) (macro-function name env)) (values :macro nil nil))
+        ((fboundp name) (values :function nil nil))
+        (t (values nil nil nil))))
+(defun declaration-information (name &optional env)
+  (declare (ignore env))
+  (case name
+    (optimize (list (list 'speed 1) (list 'safety 1) (list 'debug 1) (list 'space 1)
+                    (list 'compilation-speed 1)))
+    (t nil)))
+(defun augment-environment (env &rest keys) (declare (ignore keys)) env)
+(defmacro define-declaration (decl-name lambda-list &body body)
+  (declare (ignore lambda-list body))
+  (list 'progn (list 'proclaim (list 'quote (list 'declaration decl-name)))
+        (list 'quote decl-name)))
+(defun parse-macro (name lambda-list body &optional env)
+  (declare (ignore name env))
+  (let ((form (gensym \"FORM\")) (e (gensym \"ENV\")))
+    (list 'lambda (list form e) (list 'declare (list 'ignorable e))
+          (list* 'destructuring-bind lambda-list (list 'cdr form) body))))
+(defun enclose (lambda-expression &optional env)
+  (declare (ignore env))
+  (coerce lambda-expression 'function))
+"))))))
+
+(defun asdf::%quirk-closer-mop ()
+  "closer-mop imports the MOP from one package per implementation and names none for
+   modus, so CLOSER-MOP came up with its own symbols for ENSURE-CLASS,
+   CLASS-DIRECT-SUBCLASSES, CLASS-SLOTS ... all undefined (Lem's modes died at
+   C2MOP:ENSURE-CLASS).  Modus publishes its MOP as SB-MOP (net/sb-mop-shim.lisp);
+   this gives every exported CLOSER-MOP name closer-mop left undefined the definition
+   of the SB-MOP name it spells, function or class.  A name SB-MOP lacks stays
+   undefined: the fix for it belongs in mvm/cl-clos.lisp."
+  (let ((c2 (find-package "CLOSER-MOP"))
+        (mop (find-package "SB-MOP")))
+    (when (and c2 mop)
+      (do-external-symbols (s c2)
+        (multiple-value-bind (m status) (find-symbol (symbol-name s) mop)
+          (when (and status (not (eq m s)))
+            (when (and (fboundp m) (not (fboundp s)) (not (macro-function m)))
+              (setf (fdefinition s) (fdefinition m)))
+            (when (and (find-class m nil) (not (find-class s nil)))
+              (setf (find-class s) (find-class m)))))))))
+
 (defvar asdf::*system-feature-masks*
   '(("usocket" "genera"))
   "System name -> feature names its own components' :IF-FEATURE sees as absent (see
@@ -1660,7 +1731,9 @@
 (defvar asdf::*system-quirks*
   '(("float-features" . asdf::%quirk-float-features)
     ("bordeaux-threads" . asdf::%quirk-bordeaux-threads)
-    ("usocket" . asdf::%quirk-usocket))
+    ("usocket" . asdf::%quirk-usocket)
+    ("closer-mop" . asdf::%quirk-closer-mop)
+    ("trivial-cltl2" . asdf::%quirk-trivial-cltl2))
   "System name -> a function run right after that system loads: the fix-ups
    for libraries that have a branch per implementation and none for modus.")
 

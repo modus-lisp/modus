@@ -21,13 +21,17 @@ CORE_BYTES=0
 # the files, rounded up to MB, and 8 MB (SPARE_MB) for the FAT's own sectors and slack
 PART_MB=$(( ($(stat -c %s "$EFI") + CORE_BYTES + 1048575) / 1048576 + ${SPARE_MB:-8} ))
 [ "$PART_MB" -ge 120 ] || PART_MB=120
+# SECTORS without BEFORE: nothing is kept past the partition, so it takes the disk but its last MB
+if [ "$SECTORS" -gt 0 ] && [ "$BEFORE" -eq 0 ] && [ $(( SECTORS / 2048 - 2 )) -gt "$PART_MB" ]; then
+  PART_MB=$(( SECTORS / 2048 - 2 )); PAST=2
+fi
 PART_SEC=$(( PART_MB * 2048 ))
 if [ "$BEFORE" -gt 0 ] && [ $(( 2048 + PART_SEC )) -gt "$BEFORE" ]; then
   echo "uefi-disk: the EFI System Partition ($PART_MB MB) ends at sector $(( 2048 + PART_SEC )), past sector $BEFORE" >&2
   exit 1
 fi
 # the disk: the partition, the 1 MB before it and room for the backup GPT, or SECTORS
-MB=$(( PART_MB + 8 ))
+MB=$(( PART_MB + ${PAST:-8} ))
 if [ "$SECTORS" -gt 0 ]; then
   S_MB=$(( (SECTORS * 512 + 1048575) / 1048576 ))
   [ "$S_MB" -le "$MB" ] || MB=$S_MB

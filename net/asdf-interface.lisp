@@ -115,7 +115,7 @@
    "MISSING-COMPONENT" "MISSING-DEPENDENCY"
    "MISSING-REQUIRES" "MISSING-PARENT" "MISSING-REQUIRED-BY"
    ;; system definition + lookup
-   "DEFSYSTEM" "FIND-SYSTEM" "REGISTERED-SYSTEM" "REGISTERED-SYSTEMS"
+   "DEFSYSTEM" "FIND-SYSTEM" "REGISTERED-SYSTEM" "REGISTERED-SYSTEMS" "LOAD-ASD"
    "CLEAR-SYSTEM" "COERCE-NAME" "PRIMARY-SYSTEM-NAME" "INITIALIZE-SOURCE-REGISTRY"
    ;; component accessors
    "COMPONENT-NAME" "COMPONENT-LOADED-P" "COMPONENT-VERSION"
@@ -1071,6 +1071,22 @@
     (when (null ds)
       (error 'asdf::missing-component :requires (asdf::coerce-name name)))
     (asdf::%register name ds path nil)))
+
+(defun asdf::load-asd (pathname &key name)
+  "ASDF:LOAD-ASD — register every system the .asd at PATHNAME defines, from
+   that file, replacing what was registered under those names, and load none of
+   them.  NAME, if given, is accepted as ASDF accepts it.  Lem's site-init
+   writes its own .asd and registers it this way."
+  (declare (ignore name))
+  (let* ((path (namestring (merge-pathnames pathname)))
+         (forms (%it-read-asd-forms (%it-slurp-text path) path))
+         (n nil))
+    (dolist (form forms)
+      (when (and (consp form) (symbolp (car form))
+                 (string= (symbol-name (car form)) "DEFSYSTEM"))
+        (setq n (asdf::coerce-name (%it-string-designator (cadr form))))
+        (asdf::%register n form path nil)))
+    t))
 
 (defun asdf::%search-fns-locate (n)
   "Consult ASDF::*SYSTEM-DEFINITION-SEARCH-FUNCTIONS* — the ASDF-2-era

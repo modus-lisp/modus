@@ -1494,8 +1494,17 @@
              ;; is at an unknown offset -- and it used to print "REST OF FILE
              ;; DISCARDED" and go on, so a system with one unreadable form (an SBCL-
              ;; internal symbol, say) lost the rest of that file and reported success.
-             (let ((before (%it-read-errors)))
-               (%it-eval-source (%it-slurp-text full) p)
+             ;; *LOAD-PATHNAME* and *LOAD-TRUENAME* name the file being loaded, as LOAD
+             ;; binds them: cl-mustache reads `#.(... (merge-pathnames "version.lisp-expr"
+             ;; *load-truename*))' and found the OUTER script's directory instead.
+             (let ((before (%it-read-errors))
+                   (saved-lp *load-pathname*)
+                   (saved-lt *load-truename*))
+               (setq *load-pathname* (pathname full))
+               (setq *load-truename* (pathname full))
+               (unwind-protect (%it-eval-source (%it-slurp-text full) p)
+                 (setq *load-pathname* saved-lp)
+                 (setq *load-truename* saved-lt))
                (unless (= before (%it-read-errors))
                  (error "ASDF:LOAD-SYSTEM: ~A: a form in ~A could not be read (the reader error is printed above); the rest of that file was not loaded."
                         (asdf::component-name sys) full))))

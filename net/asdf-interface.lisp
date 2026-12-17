@@ -98,7 +98,15 @@
            "XDG-CACHE-HOME" "XDG-CONFIG-HOME" "XDG-CONFIG-DIRS" "XDG-CONFIG-PATHNAMES"
            "*COMPILE-FILE-WARNINGS-BEHAVIOUR*" "*COMPILE-FILE-FAILURE-BEHAVIOUR*"
            "*IMAGE-RESTORE-HOOK*" "CALL-IMAGE-RESTORE-HOOK" "COMMAND-LINE-ARGUMENTS"
-           "DEFINE-PACKAGE"))
+           "DEFINE-PACKAGE"
+           ;; section 2d: what Lem calls (2026-12-17)
+           "ENSURE-LIST" "STRCAT" "PRINTLN" "DIRECTORY-SEPARATOR-FOR-HOST"
+           "PRINT-BACKTRACE" "ABSOLUTE-PATHNAME-P" "RELATIVE-PATHNAME-P" "FILE-PATHNAME-P"
+           "TRUENAME*" "RESOLVE-SYMLINKS" "PATHNAME-EQUAL" "PATHNAME-ROOT"
+           "ENSURE-ABSOLUTE-PATHNAME" "ENOUGH-PATHNAME" "SUBPATHNAME" "DIRECTORY*"
+           "COLLECT-SUB*DIRECTORIES" "DELETE-EMPTY-DIRECTORY" "READ-FILE-FORMS"
+           "READ-FILE-FORM" "HOSTNAME" "XDG-DATA-HOME" "IF-LET" "APPENDF"
+           "WHILE-COLLECTING" "SUBDIRECTORIES" "DIRECTORY-FILES"))
 
 (defpackage "ASDF"
   (:use "COMMON-LISP" "UIOP")
@@ -799,6 +807,149 @@
   "UIOP:SYMBOL-CALL — call the function named NAME in PACKAGE.  Used by
    .asd :perform clauses (ieee-floats and iterate both end with one)."
   (apply (symbol-function (uiop::find-symbol* name package)) args))
+;;; ---------------------------------------------------------------------
+;;; 2d.  What Lem calls.  Each found missing when Lem's core loaded
+;;;      (2026-12-17), written to UIOP's documented behaviour.
+;;; ---------------------------------------------------------------------
+
+(defun uiop::ensure-list (x) (if (listp x) x (list x)))
+
+(defun uiop::strcat (&rest strings)
+  "UIOP:STRCAT — concatenate STRINGS (characters allowed) into a string."
+  (apply #'concatenate 'string
+         (mapcar (lambda (p) (if (characterp p) (string p) (or p ""))) strings)))
+
+(defun uiop::println (x &optional (stream *standard-output*))
+  (princ x stream) (terpri stream) (values))
+
+(defun uiop::directory-separator-for-host (&optional host)
+  (declare (ignore host))
+  (if (uiop::os-windows-p) #\\ #\/))
+
+(defun uiop::print-backtrace (&key (stream *debug-io*) condition count &allow-other-keys)
+  "UIOP:PRINT-BACKTRACE — modus has no portable frame walker here, so this
+   prints CONDITION (when given) and no frames."
+  (declare (ignore count))
+  (when condition (format stream "~&~A~%" condition))
+  nil)
+
+(defun uiop::absolute-pathname-p (p)
+  (and p (let ((d (pathname-directory (pathname p))))
+           (and (consp d) (eq (car d) :absolute)))
+       t))
+
+(defun uiop::relative-pathname-p (p)
+  (and p (let ((d (pathname-directory (pathname p))))
+           (or (null d) (and (consp d) (eq (car d) :relative))))
+       t))
+
+(defun uiop::file-pathname-p (p)
+  "A pathname with a name (or type): a file, not a directory."
+  (and p (let ((pn (pathname p)))
+           (or (let ((n (pathname-name pn))) (and n (not (equal n ""))))
+               (pathname-type pn)))
+       (pathname p)))
+
+(defun uiop::truename* (p)
+  (and p (handler-case (truename p) (error (c) nil))))
+
+(defun uiop::resolve-symlinks (p) (or (uiop::truename* p) p))
+
+(defun uiop::pathname-equal (a b)
+  (cond ((and (null a) (null b)) t)
+        ((or (null a) (null b)) nil)
+        (t (string= (namestring (pathname a)) (namestring (pathname b))))))
+
+(defun uiop::pathname-root (p)
+  (make-pathname :directory '(:absolute) :name nil :type nil :version nil
+                 :defaults (pathname p)))
+
+(defun uiop::ensure-absolute-pathname (p &optional (defaults *default-pathname-defaults*) on-error)
+  (declare (ignore on-error))
+  (let ((p (pathname p)))
+    (if (uiop::absolute-pathname-p p)
+        p
+        (merge-pathnames p (cond ((functionp defaults) (funcall defaults))
+                                 (defaults defaults)
+                                 (t (uiop::getcwd)))))))
+
+(defun uiop::enough-pathname (maybe-subpath base-pathname)
+  "MAYBE-SUBPATH relative to BASE-PATHNAME's directory, when it is under it."
+  (let ((s (namestring maybe-subpath))
+        (d (and base-pathname
+                (namestring (uiop::pathname-directory-pathname base-pathname)))))
+    (pathname (if (and d (> (length s) (length d)) (string= d s :end2 (length d)))
+                  (subseq s (length d))
+                  s))))
+
+(defun uiop::subpathname (pathname subpath &key type)
+  "UIOP:SUBPATHNAME — SUBPATH (a relative unix namestring) under PATHNAME's
+   directory, with TYPE when given."
+  (let ((sub (if (stringp subpath)
+                 (uiop::parse-unix-namestring subpath :type type)
+                 (pathname subpath))))
+    (merge-pathnames sub (uiop::pathname-directory-pathname pathname))))
+
+(defun uiop::directory* (pathname-spec &rest keys)
+  (declare (ignore keys))
+  (directory pathname-spec))
+
+(defun uiop::collect-sub*directories (directory collectp recursep collector)
+  (labels ((walk (d)
+             (when (funcall collectp d) (funcall collector d))
+             (dolist (s (uiop::subdirectories d))
+               (when (funcall recursep s) (walk s)))))
+    (walk (uiop::ensure-directory-pathname directory))))
+
+(defun uiop::delete-empty-directory (directory)
+  (if (and (null (uiop::directory-files directory)) (null (uiop::subdirectories directory)))
+      (uiop::delete-directory-tree directory :validate t)
+      (error "UIOP:DELETE-EMPTY-DIRECTORY: ~A is not empty" directory)))
+
+(defun uiop::read-file-forms (file &key count &allow-other-keys)
+  (with-open-file (s file)
+    (let ((acc nil) (i 0))
+      (loop
+        (when (and count (>= i count)) (return))
+        (let ((f (read s nil s)))
+          (when (eq f s) (return))
+          (push f acc)
+          (setq i (+ i 1))))
+      (nreverse acc))))
+
+(defun uiop::read-file-form (file &key (at 0) &allow-other-keys)
+  (let ((n (if (integerp at) at 0)))
+    (nth n (uiop::read-file-forms file :count (+ n 1)))))
+
+(defun uiop::hostname () (machine-instance))
+
+(defun uiop::xdg-data-home (&rest more)
+  (%uiop-join (%uiop-env-dir "XDG_DATA_HOME" ".local/share/") more))
+
+(defmacro uiop::if-let (bindings &body (then-form &optional else-form))
+  "UIOP:IF-LET — bind, and take THEN-FORM when every value is true."
+  (let ((bs (if (and (consp bindings) (symbolp (car bindings))) (list bindings) bindings)))
+    `(let ,bs
+       (if (and ,@(mapcar #'car bs)) ,then-form ,else-form))))
+
+(define-modify-macro uiop::appendf (&rest lists) append)
+
+(defmacro uiop::while-collecting ((&rest collectors) &body body)
+  "UIOP:WHILE-COLLECTING — each COLLECTOR is a local function that collects its
+   argument; the form returns each collected list, in order, as values."
+  (let ((vars (mapcar (lambda (c) (gensym (symbol-name c))) collectors)))
+    `(let ,(mapcar #'list vars (make-list (length vars)))
+       (flet ,(mapcar (lambda (c v) `(,c (x) (push x ,v) x)) collectors vars)
+         ,@body)
+       (values ,@(mapcar (lambda (v) `(nreverse ,v)) vars)))))
+
+;;; UIOP's own packages, which libraries also name (uiop/os:getcwd): each
+;;; exports every name UIOP does.
+(dolist (p '("UIOP/OS" "UIOP/PATHNAME" "UIOP/FILESYSTEM" "UIOP/RUN-PROGRAM" "UIOP/UTILITY"
+             "UIOP/STREAM" "UIOP/IMAGE" "UIOP/CONFIGURATION" "UIOP/PACKAGE" "UIOP/DRIVER"
+             "UIOP/LISP-BUILD" "UIOP/LAUNCH-PROGRAM" "UIOP/COMMON-LISP"))
+  (let ((pkg (or (find-package p) (make-package p :use nil))))
+    (do-external-symbols (s "UIOP") (import s pkg) (export s pkg))))
 
 ;;; =====================================================================
 ;;; 3.  Conditions

@@ -12959,7 +12959,13 @@
       ;; thunk: it takes effect when EXECUTED -- install a closure then.
       ((and (= op-name 238798923)   ; DEFUN
             *mvm-eval-runtime-p*
-            (symbolp (cadr form))
+            (or (symbolp (cadr form))
+                ;; (DEFUN (SETF NAME) ...) too: Lem's window.lisp defines
+                ;; (setf not-switchable-buffer-p) inside (let ((key ...)) ...)
+                (and (consp (cadr form)) (symbolp (car (cadr form)))
+                     (name-eq (car (cadr form)) "SETF")
+                     (consp (cdr (cadr form))) (symbolp (cadr (cadr form)))
+                     (null (cddr (cadr form)))))
             (consp (cddr form))
             (or *%defun-deferred*
                 (and (stringp *current-function-name*)
@@ -12977,7 +12983,7 @@
               (ll (caddr form))
               (body (cdddr form))
               (decls nil))
-         (%check-package-lock name "a function")
+         (%check-package-lock (if (consp name) (cadr name) name) "a function")
          ;; leading docstring / declarations stay outside the BLOCK
          (loop
            (cond ((and (stringp (car body)) (cdr body)) (setq body (cdr body)))
@@ -12985,13 +12991,16 @@
                        (name-eq (caar body) "DECLARE"))
                   (setq decls (cons (car body) decls)) (setq body (cdr body)))
                  (t (return nil))))
-         (compile-form
-          (list 'progn
-                (list 'set-symbol-function (list 'quote name)
-                      (append (list 'lambda ll) (reverse decls)
-                              (list (append (list 'block name) body))))
-                (list 'quote name))
-          env dest)))
+         (let ((fn (append (list 'lambda ll) (reverse decls)
+                           (list (append (list 'block (if (consp name) (cadr name) name)) body)))))
+           (compile-form
+            (list 'progn
+                  (if (consp name)
+                      ;; a setf function: as the global path installs one
+                      (list 'setf (list 'fdefinition (list 'quote name)) fn)
+                      (list 'set-symbol-function (list 'quote name) fn))
+                  (list 'quote name))
+            env dest))))
       ((= op-name 238798923)   ; DEFUN
        (let* ((raw-name (cadr form))
               (params   (caddr form))

@@ -349,6 +349,27 @@
       ;; a later REPL DEFUN must not be credited to this file
       (setq *%it-source-file* saved-file))))
 
+(defun %it-situation-p (situations names)
+  (dolist (x situations nil)
+    (when (and (symbolp x) (member (symbol-name x) names :test #'string=)) (return t))))
+
+(defun %it-compiled-situations (form)
+  "FORM, a file's top-level form, as a file that was COMPILED AND LOADED treats it: ASDF does that
+to a system, and this loader stands in for it.  An EVAL-WHEN of :COMPILE-TOPLEVEL or :LOAD-TOPLEVEL
+without :EXECUTE is then run, where loading the source alone skips it (CLHS 3.2.3.1) -- and Lem's
+DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top level goes on there."
+  (cond ((not (and (consp form) (symbolp (car form)))) form)
+        ((and (string= (symbol-name (car form)) "EVAL-WHEN") (consp (cdr form)) (listp (cadr form))
+              (not (%it-situation-p (cadr form) '("EXECUTE" "EVAL")))
+              (%it-situation-p (cadr form) '("LOAD-TOPLEVEL" "LOAD" "COMPILE-TOPLEVEL" "COMPILE")))
+         (cons (car form) (cons (cons :execute (cadr form)) (mapcar #'%it-compiled-situations (cddr form)))))
+        ((or (string= (symbol-name (car form)) "PROGN") (string= (symbol-name (car form)) "EVAL-WHEN"))
+         (let ((same t) (new nil))
+           (dolist (f (cdr form))
+             (let ((g (%it-compiled-situations f))) (unless (eq g f) (setq same nil)) (push g new)))
+           (if same form (cons (car form) (nreverse new)))))
+        (t form)))
+
 (defun %it-eval-source-2 (source-string tag)
   (let ((s (make-string-input-stream source-string))
         (eof (list 'eof))
@@ -404,7 +425,8 @@
           (%fasl-close fx (not read-failed))
           (return count))
         (handler-case
-            (progn (if fx (%fasl-eval fx form) (eval form)) (setq count (+ count 1)))
+            (progn (setq form (%it-compiled-situations form))
+                   (if fx (%fasl-eval fx form) (eval form)) (setq count (+ count 1)))
           (t (c)
             (write-string-serial "  !! form eval error in ")
             (write-string-serial tag) (write-string-serial ": ")

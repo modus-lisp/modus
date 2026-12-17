@@ -2996,8 +2996,9 @@
     (t nil)))
 
 (defun class-direct-subclasses (cls)
-  "Return the direct subclasses of CLS — classes that name CLS in
-   their direct supers."
+  "Return the direct subclasses of CLS — the CLASS OBJECTS that name CLS in
+   their direct supers.  It answered their NAMES, so AMOP code walking the tree
+   (Lem's (find NAME subclasses :key 'class-name)) got symbols back."
   (let* ((name (cond ((%clos-class-p cls) (aref cls 1))
                      ((symbolp cls) cls)
                      (t nil)))
@@ -3006,7 +3007,7 @@
       (dolist (entry *clos-classes*)
         (let ((c (cdr entry)))
           (when (member name (aref c 3) :test #'eq)
-            (setq acc (cons (car entry) acc))))))
+            (setq acc (cons c acc))))))
     acc))
 
 (defun class-direct-slots (cls)
@@ -3055,6 +3056,17 @@
               (parent (and direct (%struct-type-desc-parent desc)
                            (%find-struct-type (%struct-type-desc-parent desc)))))
           (if parent (nthcdr (length (%struct-type-desc-slots parent)) all) all)))))
+
+(defun compute-slots (cls)
+  "MOP: the effective slots of CLS.  Modus computes them once, at %DEFCLASS, so
+   this answers the stored list — the same as CLASS-SLOTS."
+  (class-slots cls))
+
+(defun class-prototype (cls)
+  "MOP: an instance of CLS whose slots need not be initialized, for code that
+   wants to dispatch on the class without making a real one.  A fresh
+   ALLOCATE-INSTANCE (unbound slots), not cached: modus redefines classes in place."
+  (allocate-instance (if (symbolp cls) (find-class cls) cls)))
 
 (defun compute-class-precedence-list (cls)
   "MOP function: recompute the CPL.  We just return the stored CPL."

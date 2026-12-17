@@ -53,7 +53,9 @@
                        'method-generic-function
                        'compute-applicable-methods 'compute-applicable-methods-using-classes
                        'compute-class-precedence-list 'standard-instance-access
-                       'set-funcallable-instance-function)))
+                       'set-funcallable-instance-function
+                       'ensure-class 'class-direct-subclasses 'compute-slots
+                       'class-prototype 'class-direct-default-initargs)))
   ;; check every one before creating anything, so a missing name leaves NO SB-MOP behind
   (dolist (%s %mop-syms)
     (when (not (fboundp %s))

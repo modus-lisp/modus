@@ -6851,6 +6851,14 @@
                 ((%word-element-type-p et) (list 'simple-array t dims))
                 (t nil)))))))
 
+(defun %runtime-upgraded-element-type (et)
+  "At a runtime compile, what the running image's UPGRADED-ARRAY-ELEMENT-TYPE says
+   of ET (DEFTYPEs expanded) -- what MAKE-ARRAY stores it as; else :UNKNOWN."
+  (if (and *mvm-eval-runtime-p* et (fboundp (quote upgraded-array-element-type)))
+      (handler-case (funcall (quote upgraded-array-element-type) et)
+        (error () :unknown))
+      :unknown))
+
 (defun %word-element-type-p (et)
   "At a runtime compile, ET upgrades to T: MAKE-ARRAY stores it as a plain #x32
    word vector.  Asked of the running image, so it is what MAKE-ARRAY does."
@@ -34162,7 +34170,11 @@
              ;; symbol through %AREF-SLOW's whole type chain.  Asked of the
              ;; runtime's own rule, so a declaration and MAKE-ARRAY cannot
              ;; disagree; a runtime compile only (the host has no such rule).
-             (and *mvm-eval-runtime-p* (%u32-element-type-p et))))))
+             ;; Through UPGRADED-ARRAY-ELEMENT-TYPE, not %U32-ELEMENT-TYPE-P: that
+             ;; one expects an expanded type past the byte arm, and a DEFTYPE'd
+             ;; byte -- micros' (deftype octet () '(unsigned-byte 8)) -- passed
+             ;; it, so AREF of a u8 vector read 32-bit lanes.
+             (equal (%runtime-upgraded-element-type et) '(unsigned-byte 32))))))
 
 (defun %declared-u32-array-var-p (form env)
   (and form (symbolp form) (%u32-simple-array-decl-p (%expr-dtype form env))))
@@ -34437,9 +34449,12 @@
        (name-eq (car ty) "SIMPLE-ARRAY")
        (consp (cdr ty))
        (let ((et (cadr ty)))
-         (and (consp et) (symbolp (car et)) (consp (cdr et)) (null (cddr et))
-              (name-eq (car et) "UNSIGNED-BYTE")
-              (eql (cadr et) 8)))))
+         (or (and (consp et) (symbolp (car et)) (consp (cdr et)) (null (cddr et))
+                  (name-eq (car et) "UNSIGNED-BYTE")
+                  (eql (cadr et) 8))
+             ;; any other spelling MAKE-ARRAY stores in the byte vector: a DEFTYPE
+             ;; (micros' OCTET), (mod 256), (integer 0 255)
+             (equal (%runtime-upgraded-element-type et) '(unsigned-byte 8))))))
 
 ;;; TYPED-ARITHMETIC FAST PATH.  emit-arith-pair compiles every + - * as a
 ;;; tag test on BOTH operands (or/li/test/bne, ~4 instrs) followed by the

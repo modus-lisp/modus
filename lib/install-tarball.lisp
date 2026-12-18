@@ -802,6 +802,11 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
   "A *%MEMORY-FILES* function over ENTRIES ((name . octets) ...): a namestring
    that is an entry's name, or ends in /name, answers its text."
   (lambda (name)
+    ;; a bare file name is beside the file being loaded
+    (unless (find #\/ name)
+      (let* ((lp (and *load-pathname* (ignore-errors (namestring *load-pathname*))))
+             (slash (and lp (position #\/ lp :from-end t))))
+        (when slash (setq name (concatenate 'string (subseq lp 0 (1+ slash)) name)))))
     (let ((n (length name)))
       (dolist (e entries nil)
         (let* ((en (car e)) (k (length en)))
@@ -882,7 +887,15 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
                    ;; REL, the file's path in the archive ("cl-nostr/src/relay.lisp"):
                    ;; it names the file in read-error reports and the JIT's source
                    ;; links (*%IT-SOURCE-FILE*), where P ("src/relay") is ambiguous
-                   (%it-eval-source (%it-utf8-bytes-to-string (cdr ent)) rel)))))
+                   ;; the load pathnames name the file, as LOAD's would: a #. that
+                   ;; reads a file beside it (cl-mustache's version file) finds it
+                   (let ((saved-lp *load-pathname*) (saved-lt *load-truename*))
+                     (unwind-protect
+                          (progn (setq *load-pathname* (pathname rel)
+                                       *load-truename* (pathname rel))
+                                 (%it-eval-source (%it-utf8-bytes-to-string (cdr ent)) rel))
+                       (setq *load-pathname* saved-lp
+                             *load-truename* saved-lt)))))))
             ;; 5. announce the system to whoever is keeping the registry.
             ;;    ASDF's LOAD-SYSTEM leaves the system REGISTERED and marked
             ;;    loaded, and mgl-pax's autoload stubs call ASDF:LOAD-SYSTEM

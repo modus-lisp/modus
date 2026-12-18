@@ -716,11 +716,24 @@
           (emit-pop buf 'rax)))))
 
 ;;; The thread table (net/hosted-sync.lisp): its page's RAW address in BSS
-;;; 0x10000DA8, the table at +0x13000, 16 records of 0x80 from +0x100:
+;;; 0x10000DA8, the table at +0x13000, records of 0x80 from +0x100:
 ;;;   +0x00 state (1 live)  +0x08 tid (u32, 0 = gone)  +0x10 stack base
 ;;;   +0x18 stack size      +0x38 FS segment base (0 until the window is set)
+;;; HOW MANY RECORDS: the table's word +0xF8, or 16 while it is 0.  A layer that
+;;; adds records as threads start (bare x64, kernel/net/bare-threads-x64.lisp)
+;;; raises it; one with a fixed table leaves it 0.
 (defconstant +stw-thr-page-slot+ #x10000DA8)
 (defconstant +stw-max-slots+ 16)
+(defconstant +stw-nrecs-off+ #xF8)
+
+(defun emit-stw-load-nrecs (buf reg table-reg)
+  "REG := the thread table's record count (its +0xF8 word, 16 when that is 0)."
+  (let ((have (make-label)))
+    (emit-mov-reg-mem buf reg table-reg +stw-nrecs-off+)
+    (emit-cmp-reg-imm buf reg 0)
+    (emit-jcc buf :ne have)
+    (emit-mov-reg-imm buf reg +stw-max-slots+)
+    (emit-label buf have)))
 
 (defun emit-stw-load-table (buf reg skip-label)
   "REG := the thread table's address, or jump to SKIP-LABEL if there is none."
@@ -779,7 +792,8 @@
     (emit-label buf skip-main)
     (emit-mov-reg-reg buf 'r12 'r11)
     (emit-add-reg-imm buf 'r12 #x180)                ; record 1
-    (emit-bytes buf #x41 #xB8) (emit-u32 buf (- +stw-max-slots+ 1)) ; mov r8d, 15
+    (emit-stw-load-nrecs buf 'r8 'r11)               ; records 1 .. count-1
+    (emit-sub-reg-imm buf 'r8 1)
     (emit-label buf lp)
     (emit-mov-reg-mem buf 'rax 'r12 0)
     (emit-cmp-reg-imm buf 'rax 1)
@@ -939,10 +953,14 @@
     (emit-mov-reg-reg buf 'r12 'r11)
     (emit-add-reg-imm buf 'r12 #x180)                ; record 1
     (emit-label buf lp)
-    ;; stop after record 15: r12 - r11 > 0x100 + 15*0x80
+    ;; stop after the last record: r12 - r11 > 0x100 + (count-1)*0x80
+    ;; = 0x80 + count*0x80 (RSI is free here; it is loaded below)
     (emit-mov-reg-reg buf 'rax 'r12)
     (emit-sub-reg-reg buf 'rax 'r11)
-    (emit-cmp-reg-imm buf 'rax (+ #x100 (* (- +stw-max-slots+ 1) #x80)))
+    (emit-stw-load-nrecs buf 'rsi 'r11)
+    (emit-bytes buf #x48 #xC1 #xE6 #x07)             ; shl rsi, 7
+    (emit-add-reg-imm buf 'rsi #x80)
+    (emit-cmp-reg-reg buf 'rax 'rsi)
     (emit-jcc buf :g ret)
     (emit-mov-reg-mem buf 'rax 'r12 0)
     (emit-cmp-reg-imm buf 'rax 1)

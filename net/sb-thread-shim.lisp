@@ -293,8 +293,15 @@
              ;; decoder per track and never joins the last one walked its
              ;; decoders up the table, 16 MB slot by 16 MB slot, onto the 64 MB
              ;; ones and then past the last region.  Main only: the reap writes
-             ;; the registry, a global.
-             (reaped (and (not worker) (%ha-layout-p) (%sb-reap-exited-threads)))
+             ;; the registry, a global.  Where the table GROWS (bare x64,
+             ;; %BT-GROW) every thread reaps first: there the table is full only
+             ;; at its ceiling, so a dead thread not reaped would keep a record
+             ;; and its 3 MB block, and threads share one heap there (the
+             ;; registry's lock is all the reap needs) -- micros starts its
+             ;; threads from other threads, never from main.
+             (reaped (if (fboundp '%bt-grow)
+                         (%sb-reap-exited-threads)
+                         (and (not worker) (%ha-layout-p) (%sb-reap-exited-threads))))
              (slot (let ((*%thread-heap-want* heap-bytes)) (%make-native-thread body))))
         dummy reaped
         ;; A FULL TABLE MAY BE FULL OF THE DEAD.  SBCL does not require a
@@ -306,7 +313,9 @@
           (setq slot (let ((*%thread-heap-want* heap-bytes)) (%make-native-thread body))))
         (if (< slot 0)
             (error "sb-thread:make-thread: no thread could be started (code ~D). ~
-                    -1 = all 15 thread slots are in use, -2 = the thread page ~
+                    -1 = every thread slot is in use (bare x64 adds slots up ~
+                    to 124 as threads start, while memory lasts; hosted has ~
+                    15), -2 = the thread page ~
                     could not be mapped, -3 = no stack, -4 = clone failed, ~
                     -5 = the child never acknowledged its slot."
                    slot)

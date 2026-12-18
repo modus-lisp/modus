@@ -561,6 +561,16 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
                ((char= (char str (- (length str) 1)) #\/) str)
                (t (concatenate 'string str "/")))))))
 
+(defun %it-strip-dot-dirs (dir)
+  "DIR without its leading \"./\" segments: ASDF reads a module named (or
+   :PATHNAME'd) \".\" as the directory it is in, so warp-media's
+   `(:module \".\" ...)' is the system's own directory.  Kept as \"./\" the
+   files resolved to \"warp-media/./package.lisp\", which is not a tarball
+   entry, and the whole system installed as \"(missing: ...)\"."
+  (loop (if (and (>= (length dir) 2) (char= (char dir 0) #\.) (char= (char dir 1) #\/))
+            (setq dir (subseq dir 2))
+            (return dir))))
+
 (defun %it-collect-components (components prefix acc)
   "Recurse over a :components list, appending it-file structs to ACC (a
    reversed accumulator list) in declared order.  PREFIX is the current
@@ -605,8 +615,9 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
           ((eq kind :module)
            (let* ((sub (%it-plist-get plist :components))
                   (pn (%it-plist-get plist :pathname))
-                  (dir (if pn (%it-dir-prefix pn)
-                           (concatenate 'string name "/")))
+                  (dir (%it-strip-dot-dirs
+                        (if pn (%it-dir-prefix pn)
+                            (concatenate 'string name "/"))))
                   (new-prefix (concatenate 'string prefix dir))
                   (before (length acc)))
              (setq acc (%it-collect-components sub new-prefix acc))

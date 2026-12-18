@@ -790,11 +790,24 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
   (let ((s (find-symbol "%ENSURE-GRAY-STREAMS" "COMMON-LISP-USER")))
     (when (and s (fboundp s)) (funcall s)))
   (let ((saved-package *package*)
-        (saved-readtable *readtable*))
+        (saved-readtable *readtable*)
+        (saved-memory-files modus.runtime::*%memory-files*))
     (unwind-protect
          (%it-install-from-gz-bytes-1 gz sysname)
+      (setq modus.runtime::*%memory-files* saved-memory-files)
       (setq *package* saved-package)
       (setq *readtable* saved-readtable))))
+
+(defun %it-memory-files (entries)
+  "A *%MEMORY-FILES* function over ENTRIES ((name . octets) ...): a namestring
+   that is an entry's name, or ends in /name, answers its text."
+  (lambda (name)
+    (let ((n (length name)))
+      (dolist (e entries nil)
+        (let* ((en (car e)) (k (length en)))
+          (when (and (<= k n) (string= en name :start2 (- n k))
+                     (or (= k n) (char= (char name (- n k 1)) #\/)))
+            (return (%it-utf8-bytes-to-string (cdr e)))))))))
 
 (defun %it-install-from-gz-bytes-1 (gz sysname)
   "Core installer: GZ is a .tar.gz (or plain .tar) byte vector already in
@@ -808,6 +821,7 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
     (write-string-serial " bytes") (write-char-serial 10)
     ;; 2. untar
     (let ((entries (tar-extract tarbytes)))
+      (setq modus.runtime::*%memory-files* (%it-memory-files entries))
       (write-string-serial "  extracted ") (print-dec (length entries))
       (write-string-serial " files") (write-char-serial 10)
       ;; 3. locate the .asd (prefer one matching SYSNAME).  A slash names a
@@ -838,7 +852,8 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
                (asd-dir (let ((slash (%it-last-slash asd-path)))
                           (if slash (subseq asd-path 0 (+ slash 1)) "")))
                (asd-src (%it-utf8-bytes-to-string (cdr asd-entry)))
-               (asd-forms (%it-read-asd-forms asd-src))
+               ;; read with *LOAD-PATHNAME* naming the .asd, as LOAD would
+               (asd-forms (%it-read-asd-forms asd-src asd-path))
                (ds (%it-find-defsystem asd-forms sysname)))
           (when (null ds)
             (error "install-tarball: no defsystem found in asd"))

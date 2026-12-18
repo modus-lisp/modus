@@ -716,8 +716,26 @@
 (defun %file-stream-path (stream)
   (and *%file-stream-paths* (gethash stream *%file-stream-paths*)))
 
+(defvar *%memory-files* nil
+  "NIL, or a function of a namestring answering the text of a file that is
+   only in memory, or NIL.  An archive being installed from memory (a bare
+   image has no disk) sets it to its own entries, so a .asd that reads a
+   file beside it -- str.asd's #.(uiop:read-file-string ... \"README.md\")
+   -- finds it.  Character input only.")
+
+(defun %memory-file-text (filespec args)
+  (and (not (streamp filespec))
+       (evenp (length args))
+       (eq (getf args :direction :input) :input)
+       (member (getf args :element-type 'character) '(character base-char :default))
+       (let ((name (handler-case (namestring filespec) (error () nil))))
+         (and name (funcall *%memory-files* name)))))
+
 (defun open (filespec &rest args)
   "OPEN, remembering which file each stream it returns came from."
+  (when *%memory-files*
+    (let ((text (%memory-file-text filespec args)))
+      (when text (return-from open (make-string-input-stream text)))))
   (let ((s (apply #'%open-1 filespec args)))
     (when (and s (streamp s))
       ;; Bounded: the table would otherwise keep every stream (and its 4 KB

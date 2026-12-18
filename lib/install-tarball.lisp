@@ -751,6 +751,10 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
 ;;; the quiescent value is NIL — which is the value we want — and the ASDF
 ;;; interface SETQs it explicitly when it installs.
 (defvar *it-register-hook* nil)
+(defvar *it-define-hook* nil
+  "NIL, or a function of (NAME DEFSYSTEM-FORM): define a system an archive's .asd
+   defines, not loaded, before its files load -- as ASDF has every system of a
+   .asd defined first.  str asks (ASDF:FIND-SYSTEM \"str\") while it loads.")
 
 (defun install-tarball-from-bytes (gz &optional sysname)
   "Install a Common Lisp system from an in-memory .tar.gz byte vector GZ
@@ -896,6 +900,8 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
               (when (and (consp f) (symbolp (car f)) (consp (cdr f))
                          (string= (symbol-name (car f)) "DEFSYSTEM"))
                 (let ((n (ignore-errors (%it-string-designator (cadr f)))))
+                  (when (and n *it-define-hook*)
+                    (handler-case (funcall *it-define-hook* n f) (error (c) nil)))
                   (when n
                     (setq *it-archive-system-dirs*
                           (cons (cons n asd-dir)

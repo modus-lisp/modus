@@ -1151,6 +1151,12 @@
                                       (asdf::coerce-name name))))
     sys))
 
+(defun asdf::%define-archived (name ds)
+  "*IT-DEFINE-HOOK*: a system an archive's .asd defines, entered not loaded unless the
+   registry has it already (a system of the same archive installed earlier stays loaded)."
+  (unless (assoc (asdf::coerce-name name) asdf::*registered-systems* :test #'string-equal)
+    (asdf::%register name ds nil nil)))
+
 (defun asdf::%register-installed (name ds source-file)
   "*IT-REGISTER-HOOK* — INSTALL-TARBALL calls this when a system's
    components have been loaded out of an archive."
@@ -2143,6 +2149,7 @@
   ;; ASDF:COMPONENT-LOADED-P tell the truth about archive installs and
   ;; mgl-pax's autoload stubs stop re-loading a system that is already in.
   (setq *it-register-hook* (function asdf::%register-installed))
+  (setq *it-define-hook* (function asdf::%define-archived))
   ;; Real ASDF counts itself and UIOP as systems that are already loaded, and
   ;; libraries depend on them by name (a :depends-on ("uiop") is common).
   (dolist (n (list "asdf" "uiop"))

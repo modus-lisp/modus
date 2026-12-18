@@ -511,8 +511,11 @@
   (let ((r (%sys-ftruncate fd length)))
     (if (and (integerp r) (< r 0)) (error 'sb-posix:syscall-error :errno (- 0 r)) 0)))
 
-(defun sb-posix:getuid () (%sbs-getuid))
-(defun sb-posix:getpid () (%sbs-getpid))
+;; On bare metal there are no processes or users: the image is the one, pid 1, uid 0.
+;; %SBS-GETPID and %SBS-GETUID are a hosted image's syscalls (micros' CONNECTION-INFO asks for
+;; the pid; on a bare desk it was an undefined function).
+(defun sb-posix:getuid () (if (fboundp '%sbs-getuid) (funcall '%sbs-getuid) 0))
+(defun sb-posix:getpid () (if (fboundp '%sbs-getpid) (funcall '%sbs-getpid) 1))
 (defconstant sb-posix:enoent 2)
 ;;; ---- termios, and ioctl on a pointer ---------------------------------------------
 ;;;

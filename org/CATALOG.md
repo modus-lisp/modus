@@ -355,7 +355,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `pubkey-xonly`: cl-consensus, secp256k1-fast
 - `publish`: cl-nostr, skep
 - `pull`: cairn, warp
-- `pump`: bobbin, cl-consensus, cl-deposits, cl-nostr
+- `pump`: bobbin, cl-consensus, cl-deposits, cl-nostr, glass-apps
 - `pump-depth`: bobbin, cl-deposits
 - `pump-until`: bobbin, cl-consensus
 - `push-matrix`: modus, modus-lisp.github.io
@@ -407,7 +407,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `run-model`: chord, mill
 - `run-read-loop`: cl-consensus, cl-payments
 - `run-work`: bobbin, cl-deposits
-- `running-p`: cl-marmot, cl-transport, operandi, skep
+- `running-p`: cl-marmot, cl-transport, glass-apps, operandi, skep
 - `sample`: illatio, warp
 - `say`: chord, cl-frpc, operandi-gui
 - `scale`: gesso, modus, modus-lisp.github.io
@@ -465,7 +465,7 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - `spawn`: bobbin, operandi
 - `speaking-p`: glass, operandi-gui
 - `split-text`: emissary, operandi
-- `start`: cl-consensus, cl-marmot, cl-payments, operandi, skep, vessel
+- `start`: cl-consensus, cl-marmot, cl-payments, glass-apps, operandi, skep, vessel
 - `start-audio`: glass-sdl, webrtc-media
 - `start-control-server`: cl-deposits, cl-payments
 - `start-read-loop`: cl-consensus, cl-payments
@@ -900,6 +900,15 @@ deliberate: protocol names, or a repo re-exporting a dependency.)
 - package `glass-term` (glass/src/term.lisp): `kill-terminal` `make-tabbed-terminal` `make-terminal` `on-key` `on-mouse` `render` `resize-terminal` `resize-terminal-px` `run` `start-pump` `tabterm-fb` `tabterm-kill` `tabterm-new` `tabterm-on-key` `tabterm-on-mouse` `tabterm-take-dirty` `term-fonts` `terminal` `terminal-app` `terminal-cell-h` `terminal-cell-w` `terminal-cols` `terminal-exited` `terminal-fb` `terminal-poll` `terminal-rows` `terminal-take-dirty` `terminal-text` `terminal-write`
 - package `glass.web` (glass/src/web.lisp): `*novnc-root*` `make-web-opener` `web-index` `web-root` `ws-stream`
 - package `glass.wm` (glass/src/wm/package.lisp): `*density*` `*drag-adaptive*` `*rack-max-units*` `*rack-min-unit*` `*rack-title-scale*` `*rack-units-landscape*` `*seat*` `*wireframe-lag-ms*` `*wireframe-queue-kb*` `*wm-apps*` `*wm-bg*` `*wm-log*` `*wm-optional-apps*` `*wm-scale*` `*wm-scroll-copyrect*` `*wm-title-scale*` `make-wm` `seat` `seat-clipboard` `seat-drag` `seat-fb` `seat-focus` `seat-home-p` `seat-id` `seat-key` `seat-last-mask` `seat-menu` `seat-px` `seat-py` `seat-view-count` `seat-viewers` `serve-wm` `start-wm` `stop-wm` `wm-actions` `wm-add-seat` `wm-apps` `wm-available-apps` `wm-density` `wm-fb` `wm-find-seat` `wm-focus` `wm-fullscreen` `wm-home` `wm-key` `wm-keyboard-fn` `wm-layout` `wm-obscured` `wm-open` `wm-pointer` `wm-redraw` `wm-register-action` `wm-register-app` `wm-resize-screen` `wm-seat-port` `wm-seats` `wm-session` `wm-session-call` `wm-session-port` `wm-session-seat-clipboard` `wm-session-seat-keys` `wm-set-density` `wm-set-fullscreen` `wm-set-layout` `wm-set-obscured` `wm-surfaces` `wm-tick` `wm-wants-fullscreen`
+
+## glass-apps
+
+- system `glass-apps` -- Glue that puts other people's programs on glass as windows; see the sub-systems.
+- system `glass-apps/lem-grid` -- A Lem frontend on a character grid that a glass window paints.  
+  depends on: `lem/core`, `bordeaux-threads`
+- system `glass-apps/lem` -- Lem as the Editor window of the glass desk.  
+  depends on: `glass-apps/lem-grid`, `glass-term`
+- package `lem-glass` (glass-apps/lem/grid.lisp): `*default-background*` `*default-foreground*` `*grid*` `glass` `grid-call-with-dirty` `grid-cell` `grid-changed-p` `grid-cols` `grid-cursor` `grid-lock` `grid-rows` `grid-take-dirty` `make-grid` `pump` `resize` `running-p` `send-key` `start` `start-here`
 
 ## glass-mcclim
 

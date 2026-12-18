@@ -15345,7 +15345,7 @@
 
 (defvar *hc-last-resort-functions*
   '("LOAD" "%LOAD-FROM-STREAM-1"               ; each form a file evaluates
-    "%THR-RUN-BODY" "%SB-THREAD-BODY-1" "%MAKE-NATIVE-THREAD"   ; a thread's function
+    "%SB-THREAD-BODY-1"                        ; a thread's function (SB-THREAD)
     "%AR-ACTOR-ENTRY" "%CO-ENTRY"              ; an actor's, a coroutine's
     "CLI-TOPLEVEL" "%CLI-REPL" "%CLI-RUN-SCRIPT" ; the command line, its REPL, --script
     "CL-SERIAL-REPL" "%SREPL-EVAL-PRINT"       ; the serial REPL
@@ -15359,9 +15359,15 @@
 (defvar *hc-pass-through-functions*
   '("%MVM-INTERPRET-1"                         ; the interpreter's per-opcode bridge
     "%MVM-EVAL-RUN-TUPLE" "%MVM-EVAL-PUBLISH-AND-RUN"   ; a form's native run
-    "APPLY" "%WITH-RESTARTS")                  ; a frame a condition passes on through
+    "APPLY" "%WITH-RESTARTS"                   ; a frame a condition passes on through
+    ;; a native thread's bottom frame, which runs with the process-wide condition
+    ;; state while the threads gate is closed (%THR-TRAMPOLINE): a marker there is a
+    ;; worker's cons stored into the global *HANDLER-BIND-STACK*, which broke
+    ;; test/hosted-many-threads (wrong closures, TYPE-ERRORs, a SIGSEGV)
+    "%THR-RUN-BODY" "%MAKE-NATIVE-THREAD")
   "Image functions whose catch-all HANDLER-CASE hands what it catches on outward (or runs
-   the user's code a second way): they decide nothing, and push no marker.")
+   the user's code a second way, or must not touch the condition state): they decide
+   nothing, and push no marker.")
 
 (defun %hc-marker-kind (clauses)
   "What a HANDLER-CASE compiled into the image tells an unhandled ERROR about where it will

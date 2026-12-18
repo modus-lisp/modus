@@ -5500,7 +5500,12 @@
   ;; Record the GF being dispatched so CALL-NEXT-METHOD can recompute the
   ;; applicable-method set on replacement args (CLHS 7.6.6.2).  Save/restore
   ;; for nested GF calls from within method bodies.
+  ;; ... and put the caller's back on return: a method body's nested GF call
+  ;; left *%CURRENT-GF* naming THAT GF, and a later checked CALL-NEXT-METHOD
+  ;; compared its arguments against the wrong function's methods.
+  (let ((%outer-gf *%current-gf*))
   (setq *%current-gf* gf)
+  (multiple-value-prog1
   (let ((around-methods nil)
         (before-methods nil)
         (primary-methods nil)
@@ -5579,13 +5584,16 @@
                          (list (%make-method nil '(t) synthetic))))))))
     ;; Build the effective method chain
     (let ((run-primary
-           ;; Accept &rest so when the :around chain wraps run-primary in
-           ;; a primary-sentinel and call-next-method does
-           ;; (apply (method-fn sentinel) actual-args), the runtime args
-           ;; (e.g. the instance) are happily ignored — run-primary
-           ;; already closed over `args' at outer dispatch time.
-           (lambda (&rest _ignored)
-             (declare (ignore _ignored))
+           ;; Accept &rest: the :around chain wraps run-primary in a
+           ;; primary-sentinel and call-next-method does (apply (method-fn
+           ;; sentinel) actual-args).  Those arguments are the ones the
+           ;; :before, primary and :after methods get (CLHS 7.6.6.1): an
+           ;; :around's (call-next-method c (unwrap item)) -- Lem's
+           ;; multi-column-list -- passed the primary the wrapped item.
+           ;; Called with none ((funcall run-primary), no :around), the
+           ;; dispatch-time ones.
+           (lambda (&rest %rp-actual)
+            (let ((args (if %rp-actual %rp-actual args)))
              ;; Run before methods
              (let ((cur before-methods))
                (loop
@@ -5616,7 +5624,7 @@
                    (when (null cur) (return nil))
                    (apply (%method-fn (car cur)) args)
                    (setq cur (cdr cur))))
-               (values-list result-list)))))
+               (values-list result-list))))))
       (if around-methods
         ;; Run around methods wrapping the primary chain.  Modus's LET
         ;; on a defvar doesn't create dynamic scope, so we have to use
@@ -5647,7 +5655,8 @@
                 (setq *%next-methods*    saved-nm)
                 (setq *%current-gf-args* saved-args)))))
         ;; No around: just run primary + before/after
-        (funcall run-primary)))))
+        (funcall run-primary))))
+    (setq *%current-gf* %outer-gf))))
 
 ;;; ============================================================
 ;;; Custom method combination dispatch (short form)
@@ -6740,6 +6749,19 @@
         ((not (eq (car ca) (car cb))) (return nil))
         (t (setq ca (cdr ca)) (setq cb (cdr cb)))))))
 
+(defun %call-next-method-checked (&rest new-args)
+  "CALL-NEXT-METHOD in a method declared (SAFETY 3).  CLHS 7.6.6.2: when it is
+   given replacement arguments, the ordered set of applicable methods for them
+   must be the one for the original arguments, an error otherwise.  Both sets
+   are recomputed from the GF the dispatcher recorded (*%current-gf*) and
+   compared as ordered method-record lists (EQ: the same GF's method table)."
+  (when (and new-args *%current-gf* (%gf-p *%current-gf*))
+    (let ((orig-set (%collect-applicable-methods *%current-gf* *%current-gf-args*))
+          (new-set  (%collect-applicable-methods *%current-gf* new-args)))
+      (unless (%applicable-sets-eq orig-set new-set)
+        (error "call-next-method: changed arguments yield a different set of applicable methods"))))
+  (apply #'call-next-method new-args))
+
 (defun call-next-method (&rest new-args)
   "Call the next method in the applicable method list.
    Uses setq+save/restore around the inner call so the rebinding
@@ -6749,18 +6771,9 @@
    multiple-value-prog1 preserves the next method's MV state so
    (call-next-method) inside a chain of methods returning (values …)
    produces those values, not just the primary."
-  ;; CLHS 7.6.6.2: when CALL-NEXT-METHOD is given replacement arguments,
-  ;; the ordered set of applicable methods for the new arguments must be
-  ;; the same as for the original generic-function arguments; otherwise an
-  ;; error is signaled.  We recompute both applicable lists from the GF
-  ;; recorded by the dispatcher (*%current-gf*) and compare them as ordered
-  ;; method-record lists (EQ on the records — they come from the same GF's
-  ;; method table, so identity is a sound ordered-set comparison).
-  (when (and new-args *%current-gf* (%gf-p *%current-gf*))
-    (let ((orig-set (%collect-applicable-methods *%current-gf* *%current-gf-args*))
-          (new-set  (%collect-applicable-methods *%current-gf* new-args)))
-      (unless (%applicable-sets-eq orig-set new-set)
-        (error "call-next-method: changed arguments yield a different set of applicable methods"))))
+  ;; Replacement arguments are not checked here (CLHS 7.6.6.2 "is an error"):
+  ;; %CALL-NEXT-METHOD-CHECKED checks them, and DEFMETHOD calls it in place of
+  ;; this in safe code only (compiler.lisp %CNM-CHECKED-BODY).
   (let ((next *%next-methods*))
     (if (null next)
       (error "no next method")

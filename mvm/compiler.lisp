@@ -8080,7 +8080,8 @@
   (cond
     ((> depth 200) nil)
     ((symbolp form)
-     (not (member (symbol-name form) '("CALL-NEXT-METHOD" "NEXT-METHOD-P")
+     (not (member (symbol-name form) '("CALL-NEXT-METHOD" "NEXT-METHOD-P"
+                                        "%CALL-NEXT-METHOD-CHECKED")
                   :test #'string=)))
     ((consp form)
      (let ((head (car form)))
@@ -8113,6 +8114,44 @@
            (setq hit (%body-escapes-next-method-fns-p (car x) (+ depth 1)))
            (setq x (cdr x)))
          hit))))
+
+(defun %body-declares-safety-3-p (body)
+  "BODY's leading declarations (past a docstring) include (OPTIMIZE (SAFETY 3))."
+  (let ((x body) (hit nil))
+    (loop
+      (when (or hit (atom x)) (return nil))
+      (let ((f (car x)))
+        (cond ((stringp f))
+              ((and (consp f) (symbolp (car f)) (name-eq (car f) "DECLARE"))
+               (dolist (spec (cdr f))
+                 (when (and (consp spec) (symbolp (car spec)) (name-eq (car spec) "OPTIMIZE"))
+                   (dolist (q (cdr spec))
+                     (when (and (consp q) (symbolp (car q)) (name-eq (car q) "SAFETY")
+                                (consp (cdr q)) (eql (cadr q) 3))
+                       (setq hit t))))))
+              (t (return nil))))
+      (setq x (cdr x)))
+    hit))
+
+(defun %cnm-checked-tree (x depth)
+  "X with each (CALL-NEXT-METHOD ...) call made (%CALL-NEXT-METHOD-CHECKED ...);
+   quoted data left alone."
+  (cond ((or (atom x) (> depth 200)) x)
+        ((and (symbolp (car x)) (or (name-eq (car x) "QUOTE") (name-eq (car x) "FUNCTION"))) x)
+        ((and (symbolp (car x)) (name-eq (car x) "CALL-NEXT-METHOD"))
+         (cons '%call-next-method-checked (%cnm-checked-tree (cdr x) (+ depth 1))))
+        (t (cons (%cnm-checked-tree (car x) (+ depth 1))
+                 (%cnm-checked-tree (cdr x) (+ depth 1))))))
+
+(defun %cnm-checked-body (body)
+  "BODY, a method body.  In safe code (its declarations say (SAFETY 3)) the
+   arguments a CALL-NEXT-METHOD call passes must give the same applicable
+   methods as the original ones, an error otherwise (CLHS 7.6.6.2,
+   upstream CALL-NEXT-METHOD.ERROR.1/2); elsewhere they are not checked,
+   as SBCL does not at default safety.  Lem's multi-column-list :AROUND
+   methods call (call-next-method component (unwrap item)), which drops
+   their own method from the set."
+  (if (%body-declares-safety-3-p body) (%cnm-checked-tree body 0) body))
 
 (defun %wrap-escaping-next-method-fns (body)
   "BODY, a method body, with NEXT-METHOD-P / CALL-NEXT-METHOD bound as local
@@ -10814,6 +10853,7 @@
                     ;; GF (CLHS 7.6.2): (:method () (return-from g 'a) 'b)
                     ;; is A (upstream DEFGENERIC.7).  Leading declarations
                     ;; and a docstring stay outside the block.
+                    (setq body (%cnm-checked-body body))
                     (let ((pre nil) (bname (if (consp gf-name) (cadr gf-name) gf-name)))
                       (loop while (and (cdr body)
                                        (or (stringp (car body))
@@ -10975,7 +11015,7 @@
               ;; next methods, arguments and GF.  The global ones read the
               ;; dynamic state, so the closure answered for whichever method
               ;; ran last (upstream NEXT-METHOD-P.6-9 flipped with test order).
-              (setq body (%wrap-escaping-next-method-fns body))
+              (setq body (%wrap-escaping-next-method-fns (%cnm-checked-body body)))
               (let ((lam `(lambda ,lambda-params
                                             ,(if block-name
                                                  `(block ,block-name ,@body)

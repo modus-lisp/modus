@@ -5750,7 +5750,13 @@
                          nil
                          ;; a seekable file: data iff the offset is short of
                          ;; the end (poll says "ready" at EOF too; LISTEN.7)
-                         (let ((cur (%sys-lseek fd 0 1)))
+                         ;; A socket on bare metal (%NET-FD-P) is never
+                         ;; seekable and must not reach lseek: there it is
+                         ;; a syscall with no OS behind it, which faults
+                         ;; (ILLEGAL-INSTRUCTION-ERROR), and LISTEN on every
+                         ;; desk socket stream did.  Its readiness and its
+                         ;; read below go through *NET-FD-CALL*.
+                         (let ((cur (if (%net-fd-p fd) -1 (%sys-lseek fd 0 1))))
                            (if (and (integerp cur) (>= cur 0))
                                (< cur (%sys-fstat-size fd))
                                ;; a socket or pipe: poll says "ready" at EOF

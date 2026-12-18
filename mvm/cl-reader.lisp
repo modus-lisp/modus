@@ -744,7 +744,7 @@
          ;; MODE 9: BUF, BPOS (local), BLEN, K characters taken; PC (pos ...), BC (bpos blen ...)
          (str nil) (pos 0) (slen 0) (pc nil)
          (buf nil) (bpos 0) (blen 0) (k 0) (bc nil))
-    (when (and stream (not (eq stream t)) (streamp stream))
+    (when (and stream (not (eq stream t)) (%native-stream-p stream))
       (let ((ty (%stream-type stream)))
         (cond
           ((eql ty 1)
@@ -1069,8 +1069,11 @@
    (a refill, a non-ASCII byte, an unread character, end of file, any other stream) is
    %READ-CHAR-FROM-STREAM's, as before.  The public READ-CHAR went READ-CHAR ->
    %RESOLVE-INPUT-STREAM -> %READ-CHAR-FROM-STREAM -> %FS-READ-CHAR -> %FS-READ-BYTE-CODE,
-   each accessor re-walking the stream's state list: a quarter of READ's time."
-  (if (and stream (not (eq stream t)) (streamp stream))
+   each accessor re-walking the stream's state list: a quarter of READ's time.
+   Only for Modus's own streams: a Gray stream is a CLOS instance, STREAMP but no list to take
+   a type from (READ on micros's REPL input stream signalled \"not of type LIST\"), and goes to
+   the public READ-CHAR, which calls its STREAM-READ-CHAR."
+  (if (and stream (not (eq stream t)) (%native-stream-p stream))
       (let ((ty (%stream-type stream)))
         (cond
           ((eql ty 9)
@@ -1099,7 +1102,7 @@
    A file stream whose buffer still holds CH's byte just before its position, or a string
    stream whose string holds CH there, steps back one -- the inverse of %RD-CHAR's fast
    paths.  Anything else is the public UNREAD-CHAR's."
-  (when (and stream (not (eq stream t)) (streamp stream))
+  (when (and stream (not (eq stream t)) (%native-stream-p stream))
     (let ((ty (%stream-type stream)) (code (char-code ch)))
       (cond
         ((and (eql ty 9) (< code #x80))

@@ -351,11 +351,13 @@
       (setq k (+ k 1)))))
 
 (format t "~%-- WHAT IS DELIBERATELY NOT IMPLEMENTED SIGNALS ----------~%")
-(chk "terminate-thread signals"
+;; TERMINATE-THREAD is implemented now, cooperatively (test/terminate-thread.lisp): on
+;; the main thread it does nothing and returns.
+(chk "terminate-thread of the main thread returns"
      (handler-case (progn (sb-thread:terminate-thread sb-thread:*current-thread*)
                           :returned)
        (t (c) c :signalled))
-     :signalled)
+     :returned)
 (chk "interrupt-thread signals"
      (handler-case (progn (sb-thread:interrupt-thread
                            sb-thread:*current-thread* (lambda () nil))

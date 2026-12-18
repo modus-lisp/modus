@@ -220,16 +220,21 @@
   ;; %SBS-GETCWD is AOT code in the hosted floor, reached by NAME (it is not a
   ;; symbol in any package, so FIND-SYMBOL cannot see it); an image without
   ;; the floor answers UNDEFINED-FUNCTION, turned into a plain statement here.
+  ;; With no OS (bare metal) the image's own current directory is
+  ;; *DEFAULT-PATHNAME-DEFAULTS*, which CHDIR below sets there; it was an
+  ;; error, and Lem's REPL (START-LISP-REPL) stopped on it.
   (let ((s (handler-case (%sbs-getcwd) (undefined-function (c) c nil))))
-    (if s
-        (uiop::ensure-directory-pathname s)
-        (error "UIOP:GETCWD: this image cannot ask the OS for its directory"))))
+    (uiop::ensure-directory-pathname
+     (or s (let ((d (namestring *default-pathname-defaults*)))
+             (if (plusp (length d)) d "/"))))))
 
 (defun uiop::chdir (x)
   "Change the process's current directory to X."
   (let ((r (handler-case (%sbs-chdir (if (stringp x) x (namestring x)))
              (undefined-function (c) c
-               (error "UIOP:CHDIR: this image cannot change the OS directory")))))
+               ;; no OS: the directory is the image's own (see GETCWD)
+               (setq *default-pathname-defaults* (uiop::ensure-directory-pathname x))
+               (return-from uiop::chdir t)))))
     (if (< r 0)
         (error "UIOP:CHDIR: cannot change to ~A (errno ~D)" x (- 0 r))
         t)))

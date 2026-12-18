@@ -154,7 +154,23 @@
                    (cond ((member v '(&key &rest &aux)) (return nil))
                          ((eq v '&optional))
                          ((string= (symbol-name v) "STREAM") (return i))
-                         (t (setq i (+ i 1)))))))))
+                         (t (setq i (+ i 1))))))))
+        ;; NIL and T are stream designators for these: the standard stream of
+        ;; their direction, and *TERMINAL-IO*.  Either may be a Gray stream (micros
+        ;; binds all of them to its own), and the original would take it for a
+        ;; native one.
+        (direction
+          (cond ((member (symbol-name name)
+                         '("READ-CHAR" "READ-CHAR-NO-HANG" "UNREAD-CHAR" "PEEK-CHAR"
+                           "READ-LINE" "LISTEN" "CLEAR-INPUT")
+                         :test #'string=)
+                 :input)
+                ((member (symbol-name name)
+                         '("WRITE-CHAR" "WRITE-STRING" "WRITE-LINE" "TERPRI" "FRESH-LINE"
+                           "FINISH-OUTPUT" "FORCE-OUTPUT" "CLEAR-OUTPUT"
+                           "PRINC" "PRIN1" "PRINT" "PPRINT")
+                         :test #'string=)
+                 :output))))
     `(progn
        (defvar ,orig nil)
        ;; A DEFVAR's init does not run on this path (the image's limitation 7),
@@ -171,11 +187,16 @@
        ;; unconditionally it made WRITE-CHAR to a string stream ~27 us once
        ;; Gray streams were installed, 200x the unwrapped call.
        (eval '(defun ,name (&rest args)
-                (if (%gray-p ,(if pos `(nth ,pos args) 'nil))
+                (if ,(cond ((null pos) 'nil)
+                           (direction `(%gray-designated (nth ,pos args) ,direction))
+                           (t `(%gray-p (nth ,pos args))))
                     (destructuring-bind ,lambda-list args
                       (declare (ignorable ,@(remove-if (lambda (x) (member x '(&optional &rest &key)))
                                                        (mapcar (lambda (x) (if (consp x) (car x) x)) lambda-list))))
-                      ,gray-form)
+                      ,(if direction
+                           ;; the designator, resolved: the stream the test found
+                           `(let ((stream (%gray-designated stream ,direction))) ,gray-form)
+                           gray-form))
                     ;; FUNCALL for up to five arguments: APPLY's spread was
                     ;; an eighth of JSON-SIMPLE:STRINGIFY's time.
                     (let ((f ,orig))
@@ -189,6 +210,14 @@
                              (funcall f (car args) (cadr args) (caddr args) (cadddr args)
                                       (car (cddddr args))))
                             (t (apply f args))))))))))
+
+(defun %gray-designated (x direction)
+  "The Gray stream that stream designator X names (X itself; for NIL the standard stream of
+   DIRECTION, :INPUT or :OUTPUT; for T *TERMINAL-IO*), or NIL when that is no Gray stream."
+  (let ((s (cond ((eq x t) *terminal-io*)
+                 ((null x) (if (eq direction :input) *standard-input* *standard-output*))
+                 (t x))))
+    (and (%gray-p s) s)))
 
 (defun %gray-eof (stream eof-error-p eof-value)
   (if eof-error-p (error 'end-of-file :stream stream) eof-value))

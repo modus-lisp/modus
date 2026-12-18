@@ -1140,9 +1140,9 @@
 (defun %flush-output-arg (s)
   "FINISH-OUTPUT / FORCE-OUTPUT on S: flush a buffered file stream (a
    synonym or broadcast stream reaches its file streams)."
-  (cond ((and (streamp s) (= (%stream-type s) 9)) (%fs-flush s))
-        ((and (streamp s) (= (%stream-type s) 5)) (dolist (x (%stream-data s)) (%flush-output-arg x)))
-        ((and (streamp s) (= (%stream-type s) 7))
+  (cond ((and (%native-stream-p s) (= (%stream-type s) 9)) (%fs-flush s))
+        ((and (%native-stream-p s) (= (%stream-type s) 5)) (dolist (x (%stream-data s)) (%flush-output-arg x)))
+        ((and (%native-stream-p s) (= (%stream-type s) 7))
          (let ((tg (%stream-data s))) (when (and (symbolp tg) (boundp tg)) (%flush-output-arg (symbol-value tg)))))
         (t nil)))
 
@@ -1758,7 +1758,7 @@
         (setq a (mod a 65521) b (mod b 65521))))))
 
 (defun %fs-bulk-ok-p (stream seq)
-  (and (streamp stream) (= (%stream-type stream) 9)
+  (and (%native-stream-p stream) (= (%stream-type stream) 9)
        (>= (%fs-fd stream) 0)
        (vectorp seq) (not (stringp seq))
        (equal (array-element-type seq) '(unsigned-byte 8))
@@ -3503,7 +3503,7 @@
 ;;; file-string-length: for file streams, just return string length
 (defun file-string-length (s str)
   ;; An empty broadcast stream answers 1 (CLHS MAKE-BROADCAST-STREAM).
-  (if (and (streamp s) (= (%stream-type s) 5) (null (%stream-data s)))
+  (if (and (%native-stream-p s) (= (%stream-type s) 5) (null (%stream-data s)))
       1
       (if (stringp str) (length str) 1)))
 
@@ -3527,10 +3527,11 @@
    nil -> *standard-input*, t -> *terminal-io* input side."
   (cond
     ((null stream) *standard-input*)
-    ((eq stream t) (if (streamp *terminal-io*)
+    ((eq stream t) (if (and (%native-stream-p *terminal-io*) (= (%stream-type *terminal-io*) 4))
                        (two-way-stream-input-stream *terminal-io*)
                        *terminal-io*))
-    ((streamp stream)
+    ;; a Gray stream is itself (its type word is not there to read)
+    ((%native-stream-p stream)
      (let ((ty (%stream-type stream)))
        (cond
          ((= ty 4) (two-way-stream-input-stream stream))  ;; two-way -> input side
@@ -3546,10 +3547,10 @@
     ;; *TERMINAL-IO* is not always a two-way stream: PPRINT-LOGICAL-BLOCK
     ;; with stream designator T binds it to the block's stream
     ;; (PPRINT-NEWLINE.2, PPRINT-TAB.T.1).
-    ((eq stream t) (if (and (streamp *terminal-io*) (= (%stream-type *terminal-io*) 4))
+    ((eq stream t) (if (and (%native-stream-p *terminal-io*) (= (%stream-type *terminal-io*) 4))
                        (two-way-stream-output-stream *terminal-io*)
                        *terminal-io*))
-    ((streamp stream)
+    ((%native-stream-p stream)
      (let ((ty (%stream-type stream)))
        (cond
          ((= ty 4) (two-way-stream-output-stream stream))  ;; two-way -> output side
@@ -3729,7 +3730,7 @@
         (eof-error-p (if (cddr args) (caddr args) t))
         (eof-value (if (cdddr args) (cadddr args) nil)))
     (let ((resolved (%resolve-input-stream stream-arg)))
-      (let ((echo-p (and (streamp resolved) (= (%stream-type resolved) 3))))
+      (let ((echo-p (and (%native-stream-p resolved) (= (%stream-type resolved) 3))))
         (cond
           ;; nil: just peek at next char.
           ;; For echo streams, read from the input side directly so no
@@ -3781,7 +3782,7 @@
    string-output stream.  Used by PEEK-CHAR on echo streams to undo the
    final echo (the peeked-at character must not appear in the echo
    output, per CLHS 21.1.4.1)."
-  (when (and (streamp out-stream) (= (%stream-type out-stream) 2))
+  (when (and (%native-stream-p out-stream) (= (%stream-type out-stream) 2))
     (%sos-pop-last (%stream-data out-stream))))
 
 (defun %whitespace-p (ch)

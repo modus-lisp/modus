@@ -21,7 +21,7 @@
     (return-from %print-string-raw nil))
   ;; LENGTH (fp-aware) so fill-pointer strings print only their active prefix.
   (let ((len (length str)) (i 0)
-        (file (and (streamp stream) (= (%stream-type stream) 9))))
+        (file (and (%native-stream-p stream) (= (%stream-type stream) 9))))
     (loop
       (when (= i len) (return nil))
       ;; an ASCII run straight into a buffered file's buffer (cl-fileio);
@@ -3009,7 +3009,7 @@
 ;;; not recoverable (non-string-output stream).  The buffer's codes are read
 ;;; back from its end to the last newline (cl-streams.lisp %SOS-COLUMN).
 (defun %stream-column (stream)
-  (if (and (streamp stream) (= (%stream-type stream) 2))
+  (if (and (%native-stream-p stream) (= (%stream-type stream) 2))
       (%sos-column (%stream-data stream))
       nil))
 
@@ -5792,7 +5792,7 @@
         (eof-value (if (cddr args) (caddr args) nil)))
     (let ((s (%resolve-input-stream stream-arg)))
       ;; A file stream with the whole line in its buffer: no per-character loop.
-      (when (and (streamp s) (= (%stream-type s) 9))
+      (when (and (%native-stream-p s) (= (%stream-type s) 9))
         (let ((fast (%fs-read-line-fast s)))
           (unless (eq fast :slow)
             (return-from read-line (values fast nil)))))

@@ -125,6 +125,7 @@
    ;; system definition + lookup
    "DEFSYSTEM" "FIND-SYSTEM" "REGISTERED-SYSTEM" "REGISTERED-SYSTEMS" "LOAD-ASD"
    "CLEAR-SYSTEM" "COERCE-NAME" "PRIMARY-SYSTEM-NAME" "INITIALIZE-SOURCE-REGISTRY"
+   "ENSURE-SOURCE-REGISTRY"
    ;; component accessors
    "COMPONENT-NAME" "COMPONENT-LOADED-P" "COMPONENT-VERSION"
    "SYSTEM-SOURCE-FILE" "SYSTEM-SOURCE-DIRECTORY" "SYSTEM-RELATIVE-PATHNAME"
@@ -1377,6 +1378,46 @@
           (append dirs (remove-if (lambda (x) (member x dirs :test #'equal))
                                   asdf::*central-registry*)))
     dirs))
+
+;;; ASDF/SOURCE-REGISTRY, as upstream ASDF names it: *SOURCE-REGISTRY* is a table from system
+;;; name to its .asd, and ENSURE-SOURCE-REGISTRY fills it.  Tools list what can be loaded from it
+;;; -- micros (Lem's swank) reads the table's keys for its system list, and the file that does
+;;; so did not even read here.  This ASDF finds a system by walking *CENTRAL-REGISTRY*, so the
+;;; table is that walk done for every .asd at once, refilled at each ENSURE-SOURCE-REGISTRY.
+;;; The names are made at load time: the build's source gate reads this file with SBCL, whose
+;;; own ASDF has a package of that name without them.
+(defvar asdf::*%source-registry-table* (make-hash-table :test 'equal)
+  "Primary system name -> the pathname of its .asd, the first on *CENTRAL-REGISTRY*.")
+
+(defun asdf::%fill-source-registry (&optional parameter)
+  "Fill the table from the registry's directories (reading CL_SOURCE_REGISTRY first, once, as a
+   lookup does).  PARAMETER, upstream's, is accepted and ignored."
+  (declare (ignore parameter))
+  (asdf::%ensure-source-registry)
+  (let ((table asdf::*%source-registry-table*))
+    (clrhash table)
+    (dolist (d asdf::*central-registry*)
+      (dolist (f (ignore-errors (directory (concatenate 'string (asdf::%registry-dir d) "*.asd"))))
+        (let ((name (pathname-name f)))
+          (when (and name (null (gethash name table)))
+            (setf (gethash name table) f)))))
+    table))
+
+(defun asdf::%sysdef-source-registry-search (system)
+  "The .asd SYSTEM's primary name is defined in, as a pathname, or NIL."
+  (let ((p (asdf::%locate-asd (asdf::coerce-name system))))
+    (and p (pathname p))))
+
+(let ((p (or (find-package "ASDF/SOURCE-REGISTRY") (make-package "ASDF/SOURCE-REGISTRY" :use '()))))
+  (let ((table (intern "*SOURCE-REGISTRY*" p))
+        (ensure (intern "ENSURE-SOURCE-REGISTRY" p))
+        (search (intern "SYSDEF-SOURCE-REGISTRY-SEARCH" p)))
+    (export (list table ensure search) p)
+    (proclaim (list 'special table))
+    (setf (symbol-value table) asdf::*%source-registry-table*)
+    (setf (fdefinition ensure) (fdefinition 'asdf::%fill-source-registry))
+    (setf (fdefinition search) (fdefinition 'asdf::%sysdef-source-registry-search))
+    (setf (fdefinition 'asdf::ensure-source-registry) (fdefinition 'asdf::%fill-source-registry))))
 
 (defun asdf::component-version (sys)
   "ASDF:COMPONENT-VERSION — the :VERSION string of SYS's definition, or NIL.

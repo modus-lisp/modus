@@ -94,6 +94,14 @@ pattern is not there, the vectors are left alone.  The pending word is
 process-global: right for one core, where nothing switches between the landing and
 %TAKE-PENDING-FAULT, but phase 2 needs a per-thread one.
 
+### Coroutines
+
+The same records carry coroutines of the main thread (vessel
+`kernel/net/bare-coroutines-x64.lisp`, docs/coroutines.md "Bare x86-64").  A coroutine is
+a record in run state 5, which the scheduler never picks.  A transfer re-points record 0
+at the target and parks the leaving computation in its own record (main's own in
+record 1).
+
 ### Known holes (phase 1)
 
 - The JIT exec-page bump at #x10000FB8 is a plain store: one core only.

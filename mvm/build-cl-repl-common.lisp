@@ -1296,7 +1296,9 @@
     ;; the Pi's core-0 layer, then its x86-64 map, stubs and runtime lock (last-defun-wins;
     ;; after the x64 mutex arena above).
     (if *x64-threads-p*
-        (concatenate 'string (mvm-text "net/bare-threads.lisp") (mvm-text "net/bare-threads-x64.lisp"))
+        (concatenate 'string (mvm-text "net/bare-threads.lisp") (mvm-text "net/bare-threads-x64.lisp")
+                     ;; coroutines of the main thread, on the same records and switch
+                     (mvm-text "net/bare-coroutines-x64.lisp"))
         "")
     ;; The PC console (x86-64): after serial-repl, whose console seams it
     ;; replaces by last-defun-wins.

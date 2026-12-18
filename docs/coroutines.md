@@ -1,6 +1,7 @@
 # Coroutines on hosted x86-64
 
 Status: stage 1 implemented (net/hosted-coroutines.lisp, test/hosted-coroutines.lisp).
+Bare x86-64 has the same API on its thread records; see "Bare x86-64" at the end.
 
 ## Why
 
@@ -100,3 +101,39 @@ Consequences:
    stack-group-gate.
 3. TI's scheduler on modus: scheduler-gate, then the relaunch gates and the
    boot to their Listener.
+
+## Bare x86-64
+
+Status: implemented (vessel `kernel/net/bare-coroutines-x64.lisp`, test
+`test/x64-threads/coroutines.l`), in every `MODUS_X64_THREADS=1` image.  The API is
+the one above: `COROUTINES-START`, `COROUTINE-CREATE`, `COROUTINE-TRANSFER`,
+`COROUTINE-CURRENT`, `COROUTINE-DONE-P`.  Only the main thread makes and enters them.
+
+Bare x64 threads (docs/x64-bare-threads.md) already give every thread a stack, a window,
+handler frames and a binding stack in a RECORD, and the collector already roots every
+switched-out record.  A coroutine is such a record that the scheduler never runs (run
+state 5).  Its id is the record's number, and id 0 is main's own computation.
+
+- **Record 0 is whichever of main's computations is running.**  The scheduler and the
+  preempt stub know main only as record 0: a thread that blocks switches to it.  So a
+  transfer re-points record 0's saved SP (+0x70), stack top (+0x78) and window delta
+  (+0x38) at the target, and region 0's stack base with them.  The computation it
+  leaves parks in its own record; main's own computation parks in record 1, which is
+  unused on one core.
+- **The switch is the threads' SWITCH stub**, with FROM = the leaving computation's
+  record and TO = record 0.  It publishes the SP, marks the record SAFE, loads FS from
+  record 0, uses main's per-CPU block for GS and pops the target's registers.  Nothing
+  allocates between re-pointing record 0 and the switch, and main is never preempted, so
+  no collection sees a half-made transfer.
+- **The collector needs nothing new.**  A parked computation is a SAFE record, scanned
+  like a switched-out thread.  The running one is record 0.
+- A coroutine runs with main's per-CPU block, so to everything else it is the main
+  thread.  Its waits (a mutex, a join, `SLEEP`) run the ready threads as main's do, and
+  it is never preempted.
+- A finished coroutine's record is freed by whatever runs next, for a thread or another
+  coroutine.  Stacks are the records' (1 MB in the first block, about 2.8 MB in a grown
+  one), so `SET-COROUTINE-STACK-BYTES` signals.
+- `%CO-SWITCH` is the PPC Mac's compiler intrinsic, which on x64 compiles to a no-op
+  returning 0.  The bare switch is therefore `%BCO-SWITCH`: a definition named
+  `%CO-SWITCH` compiled to nothing.
+

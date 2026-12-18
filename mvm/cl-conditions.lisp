@@ -1040,8 +1040,11 @@
               (progn
                 (when *%escape-trace*
                   (%report-escaping-condition "error-signal-trace"))
+                ;; the debugger's turn, as in SBCL, before anything unwinds
+                (%maybe-call-debugger-hooks cond-obj)
                 (%hc-longjmp))
               (progn
+                (%maybe-call-debugger-hooks cond-obj)
                 (%report-escaping-condition "error-no-armed-handler")
                 (write-string-serial "ERR:")
                 (write-char-serial 10)
@@ -1179,7 +1182,9 @@
                    continue-format))
        (lambda ()
          (%associate-active-restart-frames cond-obj)
-         (%signal-condition cond-obj)))
+         (unless (%signal-condition cond-obj)
+           ;; the debugger's turn, with CONTINUE still there to choose
+           (%maybe-call-debugger-hooks cond-obj))))
       (if continued
           nil
           ;; Unhandled: behave like ERROR (longjmp to handler-case or halt).
@@ -1553,6 +1558,10 @@
               (setq *current-condition* cond-obj)
               (%hc-longjmp)))
           (setq frame nil))
+        ;; A debugger-hook marker (%HC-MARKER-PUSH) handles nothing: it only tells an
+        ;; unhandled ERROR where it will land.
+        (when (eq (car frame) :%hc-mark)
+          (setq frame nil))
         (dolist (handler frame)
           (let ((htype (car handler))
                 (hfn (cadr handler)))
@@ -1604,6 +1613,52 @@
   (let ((prev *handler-bind-stack*))
     (setq *handler-bind-stack* (cons (cons :%hc-barrier types) prev))
     prev))
+
+(defun %hc-marker-push (kind types)
+  "Push a debugger-hook marker for an image HANDLER-CASE on TYPES -- KIND :LAST-RESORT
+   or :QUIET (see %HC-MARKER-KIND in compiler.lisp) -- and return the previous stack.
+   Popped with %HC-BARRIER-POP."
+  (let ((prev *handler-bind-stack*))
+    (setq *handler-bind-stack* (cons (cons :%hc-mark (cons kind types)) prev))
+    prev))
+
+(defun %debugger-hooks-wanted-p (condition)
+  "Whether an ERROR nobody handled should call the debugger hooks before it longjmps: when
+   there is a hook, no THROW is in flight, and the HANDLER-CASE it will land in is a last
+   resort around the user's code -- not an image HANDLER-CASE that catches CONDITION
+   itself (a probe, a fallback).  The innermost marker whose types take CONDITION
+   decides; none at all is the user's code with nothing around it, as SBCL's debugger is."
+  (and (not *catch-active*)
+       (or (%invoke-debugger-hook)
+           (and (boundp '*debugger-hook*) (symbol-value '*debugger-hook*)))
+       (let ((cur *handler-bind-stack*) (answer t))
+         (loop
+           (when (null cur) (return answer))
+           (let ((frame (car cur)))
+             (when (and (consp frame) (eq (car frame) :%hc-mark)
+                        (dolist (ty (cddr frame) nil)
+                          (when (%type-matches-condition-p ty condition) (return t))))
+               (return (eq (cadr frame) :last-resort))))
+           (setq cur (cdr cur))))))
+
+(defun %call-debugger-hooks (condition)
+  "Call SB-EXT:*INVOKE-DEBUGGER-HOOK*, then *DEBUGGER-HOOK*, on CONDITION, each bound to
+   NIL while it runs -- the debugger's entry, before there is any debugger to enter.  A hook
+   that returns leaves CONDITION to whatever comes next."
+  (%call-invoke-debugger-hook condition)
+  (let ((hook (if (boundp '*debugger-hook*) (symbol-value '*debugger-hook*) nil)))
+    (when hook
+      (let ((*debugger-hook* nil))
+        (declare (special *debugger-hook*))
+        (funcall hook condition hook)))))
+
+(defun %maybe-call-debugger-hooks (condition)
+  "An ERROR's last step before it longjmps to a HANDLER-CASE: what SBCL's ERROR does when no
+   handler takes the condition -- INVOKE-DEBUGGER, whose hooks a debugger such as swank's
+   installs -- where %DEBUGGER-HOOKS-WANTED-P says the user would see it."
+  (when (%debugger-hooks-wanted-p condition)
+    (%call-debugger-hooks condition)
+    (setq *current-condition* condition)))
 
 (defun %hc-barrier-pop (prev)
   "Restore *HANDLER-BIND-STACK* to PREV (what %HC-BARRIER-PUSH returned)."
@@ -2740,12 +2795,7 @@
    then, as there is no debugger, signals.  Publishes CONDITION first: the
    longjmp's landing handler-case dispatches on *CURRENT-CONDITION*, and
    leaving the previous one there reported (and matched) a stale condition."
-  (%call-invoke-debugger-hook condition)
-  (let ((hook (if (boundp '*debugger-hook*) (symbol-value '*debugger-hook*) nil)))
-    (when hook
-      (let ((*debugger-hook* nil))
-        (declare (special *debugger-hook*))
-        (funcall hook condition hook))))
+  (%call-debugger-hooks condition)
   (setq *current-condition* condition)
   (if (%error-handler-active-p)
       (progn (when *%escape-trace* (%report-escaping-condition "invoke-debugger-trace"))
@@ -3045,7 +3095,7 @@
   (%associate-active-restart-frames c)
   (let ((handled (%signal-condition c)))
     (cond (handled nil)
-          ((%error-handler-active-p) (%hc-longjmp))
+          ((%error-handler-active-p) (%maybe-call-debugger-hooks c) (%hc-longjmp))
           (t nil))))
 
 (defun %capture-signal-frames (c)

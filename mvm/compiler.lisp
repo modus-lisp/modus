@@ -13491,7 +13491,10 @@
              (if (and (%hc-barrier-types clauses)
                       (or *mvm-eval-runtime-p* (%hc-build-barrier-p clauses)))
                  (compile-form (%hc-barrier-wrap (cadr form) clauses) env dest)
-                 (compile-handler-case (cadr form) clauses env dest nil)))))
+                 (let ((kind (and (not *mvm-eval-runtime-p*) (%hc-marker-kind clauses))))
+                   (if kind
+                       (compile-form (%hc-marker-wrap (cadr form) clauses kind) env dest)
+                       (compile-handler-case (cadr form) clauses env dest nil)))))))
       ;; HANDLER-BIND — expand to the runtime %with-handler-bind
       ;; (cl-conditions.lisp).  Same shape the build-time rewriter
       ;; (build-x64-linux.lisp) and the tree-walker (cl-eval.lisp) use,
@@ -15333,6 +15336,64 @@
          (not (and (stringp *current-function-name*)
                    (member *current-function-name* *hc-transparent-functions*
                            :test #'string=))))))
+
+(defvar *hc-last-resort-functions*
+  '("LOAD" "%LOAD-FROM-STREAM-1"               ; each form a file evaluates
+    "%THR-RUN-BODY" "%SB-THREAD-BODY-1" "%MAKE-NATIVE-THREAD"   ; a thread's function
+    "%AR-ACTOR-ENTRY" "%CO-ENTRY"              ; an actor's, a coroutine's
+    "CLI-TOPLEVEL" "%CLI-REPL" "%CLI-RUN-SCRIPT" ; the command line, its REPL, --script
+    "CL-SERIAL-REPL" "%SREPL-EVAL-PRINT"       ; the serial REPL
+    "SSH-EVAL-LINE"                            ; the SSH REPL
+    "%IT-EVAL-SOURCE-2"                        ; a package's source, evaluated at install
+    "%AB-AUTORUN" "%AB-LOAD-STRICT")           ; files the image runs at boot
+  "Image functions whose catch-all HANDLER-CASE is the last resort around the user's code:
+   what reaches it is what the user left unhandled, where SBCL would enter the debugger.
+   An unhandled ERROR under one calls the debugger hooks first (see %HC-MARKER-KIND).")
+
+(defvar *hc-pass-through-functions*
+  '("%MVM-INTERPRET-1"                         ; the interpreter's per-opcode bridge
+    "%MVM-EVAL-RUN-TUPLE" "%MVM-EVAL-PUBLISH-AND-RUN"   ; a form's native run
+    "APPLY" "%WITH-RESTARTS")                  ; a frame a condition passes on through
+  "Image functions whose catch-all HANDLER-CASE hands what it catches on outward (or runs
+   the user's code a second way): they decide nothing, and push no marker.")
+
+(defun %hc-marker-kind (clauses)
+  "What a HANDLER-CASE compiled into the image tells an unhandled ERROR about where it will
+   land, so that ERROR calls the debugger hooks only where SBCL would (and never for an error
+   the image catches on its own, as a probe): :LAST-RESORT for a catch-all in
+   *HC-LAST-RESORT-FUNCTIONS*; :QUIET for any other catch-all, for the fallbacks of
+   *HC-TRANSPARENT-FUNCTIONS* (no barrier to the user's handlers, but they do catch), and in
+   a static build (which pushes no barriers) for any HANDLER-CASE on types; NIL -- no marker
+   -- for a barrier, which handles what it takes in the signal walk itself, for
+   *HC-PASS-THROUGH-FUNCTIONS*, and for one with no types."
+  (let ((types (%hc-barrier-types clauses))
+        (fn (and (stringp *current-function-name*) *current-function-name*)))
+    (cond ((null types) nil)
+          ((and fn (member fn *hc-pass-through-functions* :test #'string=)) nil)
+          ((and fn (member fn *hc-transparent-functions* :test #'string=)) :quiet)
+          ((not (some #'%hc-catch-all-type-p types))
+           (if *static-build-p* :quiet nil))
+          ((and fn (member fn *hc-last-resort-functions* :test #'string=)) :last-resort)
+          (t :quiet))))
+
+(defun %hc-marker-wrap (body clauses kind)
+  "BODY under a debugger-hook marker of KIND for CLAUSES' types (see %HC-MARKER-KIND):
+   pushed around the HANDLER-CASE, popped on each way out, as %HC-BARRIER-WRAP does."
+  (let ((prev (%mvm-gensym "HCM")))
+    `(let ((,prev (%hc-marker-push ,kind ',(%hc-barrier-types clauses))))
+       (unwind-protect
+           (handler-case ,body
+             (:%no-barrier)
+             ,@(mapcar
+                (lambda (c)
+                  (if (and (consp c)
+                           (not (and (keywordp (car c))
+                                     (name-eq (car c) "NO-ERROR"))))
+                      (multiple-value-bind (decls rest) (%split-body-decls (cddr c))
+                        `(,(car c) ,(cadr c) ,@decls (%hc-barrier-pop ,prev) ,@rest))
+                      c))
+                clauses))
+         (%hc-barrier-pop ,prev)))))
 
 (defvar *hc-throw-seeing-functions*
   '("%MVM-INTERPRET-1"            ; turns a bridged throw into a bytecode LONGJMP

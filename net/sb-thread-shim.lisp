@@ -516,9 +516,12 @@ modus: unhandled error in a thread: "))
           (handler-case
               (let ((v (catch '%sb-abort-thread
                          (%sb-publish-value
-                          (if arguments
-                              (apply function arguments)
-                              (funcall function))))))
+                          ;; an error nothing on the thread handles goes to the debugger
+                          ;; hooks first, as on SBCL, before this HANDLER-CASE ends the thread
+                          (handler-bind ((error #'%maybe-call-debugger-hooks))
+                            (if arguments
+                                (apply function arguments)
+                                (funcall function)))))))
                 (if (eq v :%sb-aborted)
                     (%sb-locked (256) (list :%sb-thread-error (copy-seq "the thread aborted")))
                     v))

@@ -9647,7 +9647,9 @@
       ;; wait for every other live thread
       (emit-mov-reg-imm buf 'rdi 0)
       (emit-label buf next)
-      (emit-cmp-reg-imm buf 'rdi 16)
+      (emit-mov-reg-mem buf 'rax 'rbp -8)              ; records 0 .. count-1
+      (emit-stw-load-nrecs buf 'rax 'rax)
+      (emit-cmp-reg-reg buf 'rdi 'rax)
       (emit-jcc buf :ae evac)
       (emit-mov-reg-reg buf 'rsi 'rdi)
       (emit-shl-reg-imm buf 'rsi 7)
@@ -9788,7 +9790,12 @@
       (x64-stw-store-imm buf 'rbp -32 0)
       (emit-label buf tloop)
       (emit-mov-reg-mem buf 'rdi 'rbp -32)
-      (emit-cmp-reg-imm buf 'rdi 16)
+      ;; every record the table has (EMIT-STW-LOAD-NRECS): with a constant 16 here a
+      ;; bare x64 thread in record 16 or above was stopped but never scanned, so what
+      ;; only its stack held kept its old address (vessel test/x64-threads/many-records.l)
+      (emit-mov-reg-mem buf 'rax 'rbp -8)
+      (emit-stw-load-nrecs buf 'rax 'rax)
+      (emit-cmp-reg-reg buf 'rdi 'rax)
       (emit-jcc buf :ae rloop)
       (emit-mov-reg-reg buf 'rsi 'rdi)
       (emit-shl-reg-imm buf 'rsi 7)

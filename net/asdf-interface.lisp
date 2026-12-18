@@ -1154,7 +1154,9 @@
 (defun asdf::%register-installed (name ds source-file)
   "*IT-REGISTER-HOOK* — INSTALL-TARBALL calls this when a system's
    components have been loaded out of an archive."
-  (asdf::%register name ds source-file t))
+  (prog1 (asdf::%register name ds source-file t)
+    ;; the fix-ups ASDF:LOAD-SYSTEM runs after a system loads, for an archive's too
+    (asdf::%apply-system-quirks (asdf::coerce-name name))))
 
 ;;; =====================================================================
 ;;; 7.  Finding a system on disk
@@ -1443,10 +1445,23 @@
   (asdf::%system-source-file (asdf::%as-system sys)))
 
 (defun asdf::%system-source-dirstring (sys)
-  "The directory of SYS's .asd as a STRING with a trailing \"/\", or NIL for an archive
-   install -- what this file's own path arithmetic concatenates."
-  (let ((f (asdf::system-source-file sys)))
-    (and f (%it-dirname f))))
+  "The directory of SYS's .asd as a STRING with a trailing \"/\" -- for an archive
+   installed from memory, the archive's own directory (*IT-ARCHIVE-SYSTEM-DIRS*), which
+   that archive's files are served from (*%MEMORY-FILES*).  What this file's own path
+   arithmetic concatenates."
+  (let ((f (if (asdf::%archive-dir sys)
+               (ignore-errors (asdf::system-source-file sys))
+               (asdf::system-source-file sys))))
+    (or (and f (%it-dirname f)) (asdf::%archive-dir sys))))
+
+(defun asdf::%archive-dir (sys)
+  (let* ((name (ignore-errors (if (or (stringp sys) (symbolp sys))
+                                  (asdf::coerce-name sys)
+                                  (asdf::component-name sys))))
+         (primary (and name (subseq name 0 (or (position #\/ name) (length name))))))
+    (and primary
+         (cdr (or (assoc name *it-archive-system-dirs* :test #'string-equal)
+                  (assoc primary *it-archive-system-dirs* :test #'string-equal))))))
 
 (defun asdf::system-source-directory (sys)
   "ASDF:SYSTEM-SOURCE-DIRECTORY — the directory of SYS's .asd, as a PATHNAME (ASDF's

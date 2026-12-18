@@ -501,6 +501,11 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
       (when (eq (car cur) key) (return (cadr cur)))
       (setq cur (cddr cur)))))
 
+(defvar *it-archive-system-dirs* nil
+  "(NAME . DIRECTORY) for each system an archive installed from memory defined:
+   the archive-relative directory of its .asd (\"quri/\"), the source directory
+   ASDF:SYSTEM-RELATIVE-PATHNAME answers when there is no .asd on disk.")
+
 (defvar *it-masked-features* nil
   "Feature names (lower case, as %IT-STRING-DESIGNATOR gives them) that a component's
    :IF-FEATURE sees as ABSENT, though they are on *FEATURES*.  ASDF:LOAD-SYSTEM sets it
@@ -791,9 +796,11 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
     (when (and s (fboundp s)) (funcall s)))
   (let ((saved-package *package*)
         (saved-readtable *readtable*)
-        (saved-memory-files modus.runtime::*%memory-files*))
+        (saved-memory-files modus.runtime::*%memory-files*)
+        (saved-masks *it-masked-features*))
     (unwind-protect
          (%it-install-from-gz-bytes-1 gz sysname)
+      (setq *it-masked-features* saved-masks)
       (setq modus.runtime::*%memory-files* saved-memory-files)
       (setq *package* saved-package)
       (setq *readtable* saved-readtable))))
@@ -862,6 +869,13 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
                (ds (%it-find-defsystem asd-forms sysname)))
           (when (null ds)
             (error "install-tarball: no defsystem found in asd"))
+          ;; the system's feature masks, as ASDF:LOAD-SYSTEM applies them, before its
+          ;; components' :IF-FEATUREs are read (usocket must not take its Genera backend)
+          (let ((masks (find-symbol "*SYSTEM-FEATURE-MASKS*" "ASDF")))
+            (setq *it-masked-features*
+                  (and masks (boundp masks)
+                       (cdr (assoc (%it-string-designator (cadr ds)) (symbol-value masks)
+                                   :test #'string-equal)))))
           (let* ((this-sysname (%it-string-designator (cadr ds)))
                  ;; System-level :PATHNAME — the subdirectory the components
                  ;; live in relative to the .asd.  named-readtables declares
@@ -874,6 +888,19 @@ DEFINE-COMMAND helpers, in one, were never defined.  Looked for in PROGN, as top
                  (ordered (%it-ordered-paths ds)))
             (write-string-serial "  system: ") (write-string-serial this-sysname) (write-char-serial 10)
             (write-string-serial "  load order:") (write-char-serial 10)
+            ;; Before any file loads: every system this .asd defines answers
+            ;; ASDF:SYSTEM-RELATIVE-PATHNAME with the archive's directory (quri's
+            ;; etld.lisp reads its data file so at READ time, lem's version.lisp
+            ;; asks for :LEM), which *%MEMORY-FILES* then serves.
+            (dolist (f asd-forms)
+              (when (and (consp f) (symbolp (car f)) (consp (cdr f))
+                         (string= (symbol-name (car f)) "DEFSYSTEM"))
+                (let ((n (ignore-errors (%it-string-designator (cadr f)))))
+                  (when n
+                    (setq *it-archive-system-dirs*
+                          (cons (cons n asd-dir)
+                                (remove n *it-archive-system-dirs*
+                                        :key #'car :test #'string-equal)))))))
             ;; 4. load each file's source, in order
             (dolist (p ordered)
               (let* ((rel (concatenate 'string sys-dir p ".lisp"))

@@ -1227,11 +1227,21 @@
 
 (defun asdf::%register-from-asd (name path)
   "Read the .asd at PATH, find NAME's DEFSYSTEM in it, register it as NOT
-   loaded, and return the SYSTEM."
+   loaded, and return the SYSTEM.  The file's other DEFSYSTEMs are registered
+   too, where their names are not yet, as loading an .asd does in ASDF: an .asd
+   may define a system under another primary name (glass-apps.asd's Modus
+   stand-ins for async-process and dexador), found only once the file is read."
   (let* ((forms (%it-read-asd-forms (%it-slurp-text path) path))
          (ds (%it-find-defsystem forms (asdf::coerce-name name) t)))
     (when (null ds)
       (error 'asdf::missing-component :requires (asdf::coerce-name name)))
+    (dolist (form forms)
+      (when (and (consp form) (symbolp (car form))
+                 (string= (symbol-name (car form)) "DEFSYSTEM")
+                 (not (eq form ds)))
+        (let ((n (asdf::coerce-name (%it-string-designator (cadr form)))))
+          (unless (asdf::registered-system n)
+            (asdf::%register n form path nil)))))
     (asdf::%register name ds path nil)))
 
 (defun asdf::load-asd (pathname &key name)

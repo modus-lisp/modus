@@ -158,7 +158,11 @@
    ;; A CONS the body's return value is stored into.  A cons and not a slot
    ;; because the writer is the OTHER thread: see the note at JOIN-THREAD.
    (box :initarg :box :initform nil :accessor %thread-box)
-   (joined :initform nil :accessor %thread-joined)))
+   (joined :initform nil :accessor %thread-joined)
+   ;; :TERMINATE once TERMINATE-THREAD asked this thread to end.  A keyword and
+   ;; not a closure: the asker is another thread, and only a static value can be
+   ;; stored into an object both see.
+   (pending :initform nil :accessor %thread-pending)))
 
 (defun sb-thread::threadp (x) (typep x 'sb-thread::thread))
 
@@ -644,16 +648,37 @@ modus: unhandled error in a thread: "))
 )))))))
 
 (defun sb-thread::terminate-thread (thread)
-  "NOT IMPLEMENTED, deliberately.  Unwinding another thread means delivering a
-   signal to it and running its unwind handlers on its own stack, and modus has
-   neither a signal handler nor a per-thread unwind entry point.  This SIGNALS
-   rather than returning quietly, because a caller that believes a thread was
-   terminated and it was not is worse off than one that gets an error."
-  thread
-  (error "sb-thread:terminate-thread is not implemented on modus."))
+  "Ask THREAD to end, and return at once.  COOPERATIVE: modus cannot stop
+   another thread where it stands (that needs a signal, and running its unwind
+   handlers on its own stack), so THREAD ends the next time it waits: in
+   CONDITION-WAIT (which a mailbox, a channel or a queue is built on) or
+   WAIT-ON-SEMAPHORE, and at once if it is waiting now.  It unwinds as by
+   ABORT-THREAD.  A thread that never waits is not stopped -- which a server
+   closing a connection (micros, SLIME) does not need: its threads block on
+   their mailboxes.  It used to signal, and a closed connection then kept its
+   threads, so a bare desk ran out of thread slots after a few.  The main
+   thread is never terminated this way."
+  (unless (or (eq thread *sb-main-thread*) (not (sb-thread:thread-alive-p thread)))
+    (setf (%thread-pending thread) :terminate))
+  nil)
+
+;;; A waiting thread looks at its PENDING slot this often.  An indefinite wait is
+;;; a run of waits this long; CONDITION-WAIT may wake spuriously anyway, so a
+;;; caller cannot tell.
+(defconstant +sb-interrupt-poll-ms+ 200)
+
+(defun %sb-check-interrupts ()
+  "End this thread now if TERMINATE-THREAD asked it to."
+  (let ((th sb-thread:*current-thread*))
+    (when (and (not (eq th *sb-main-thread*)) (eq (%thread-pending th) :terminate))
+      (setf (%thread-pending th) nil)
+      (throw '%sb-abort-thread :%sb-aborted))))
 
 (defun sb-thread::interrupt-thread (thread function)
-  "NOT IMPLEMENTED, deliberately.  Same reason as TERMINATE-THREAD."
+  "NOT IMPLEMENTED.  Running FUNCTION in THREAD means handing it a closure made
+   here, and modus threads can only pass static values (TERMINATE-THREAD can,
+   since it passes a keyword).  This signals: a caller that believes FUNCTION ran
+   and it did not is worse off than one that gets an error."
   thread function
   (error "sb-thread:interrupt-thread is not implemented on modus."))
 
@@ -852,8 +877,23 @@ modus: unhandled error in a thread: "))
     ;; The owner word is this layer's, not the futex's: %COND-WAIT-MS drops and
     ;; re-takes the raw mutex, so the ownership record has to follow it.
     (%gc-write64 (+ mcell #x10) 0)
-    (let ((r (%cond-wait-ms cv mcell ms)))
+    ;; Waited in slices, so TERMINATE-THREAD is seen; a slice that ends without
+    ;; a wakeup goes round again, unless the caller's own time is up.  The mutex
+    ;; is held when %SB-CHECK-INTERRUPTS throws, and the caller's WITH-MUTEX
+    ;; lets it go.
+    (let ((r 0) (left ms))
+      (loop
+        (let ((slice (if (and (> left 0) (< left +sb-interrupt-poll-ms+))
+                         left
+                         +sb-interrupt-poll-ms+)))
+          (setq r (%cond-wait-ms cv mcell slice))
+          (when (> left 0) (setq left (- left slice)))
+          (when (or (zerop r) (and (> ms 0) (<= left 0))) (return nil))
+          (%gc-write64 (+ mcell #x10) (+ (%thr-cpu) 1))
+          (%sb-check-interrupts)
+          (%gc-write64 (+ mcell #x10) 0)))
       (%gc-write64 (+ mcell #x10) (+ (%thr-cpu) 1))
+      (when (zerop r) (%sb-check-interrupts))
       (if (zerop r) t nil))))
 
 (defun sb-thread::condition-notify (queue &optional (n 1))
@@ -934,7 +974,11 @@ modus: unhandled error in a thread: "))
         (setq result (%gc-read64 (+ cell #x20)))
         (return nil))
       (when (and deadline (>= (%monotonic-ns) deadline)) (return nil))
-      (%cond-wait-ms (+ cell #x08) cell (if deadline 5 0)))
+      (let ((th sb-thread:*current-thread*))
+        (when (and (not (eq th *sb-main-thread*)) (eq (%thread-pending th) :terminate))
+          (%mutex-unlock cell)
+          (%sb-check-interrupts)))
+      (%cond-wait-ms (+ cell #x08) cell (if deadline 5 +sb-interrupt-poll-ms+)))
     (%mutex-unlock cell)
     result))
 

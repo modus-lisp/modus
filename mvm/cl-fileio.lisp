@@ -731,11 +731,26 @@
        (let ((name (handler-case (namestring filespec) (error () nil))))
          (and name (funcall *%memory-files* name)))))
 
+(defvar *%memory-file-streams* nil
+  "EQ table: a stream OPEN made over a *%MEMORY-FILES* text -> its length, so
+   FILE-LENGTH answers it as it would the file (bt-semaphore.asd sizes its
+   README that way).  Other string streams stay not-a-file-stream.")
+
 (defun open (filespec &rest args)
   "OPEN, remembering which file each stream it returns came from."
   (when *%memory-files*
     (let ((text (%memory-file-text filespec args)))
-      (when text (return-from open (make-string-input-stream text)))))
+      (when text
+        (let ((s (make-string-input-stream text)))
+          (when (or (null *%memory-file-streams*)
+                    (> (hash-table-count *%memory-file-streams*) 64))
+            (setq *%memory-file-streams* (make-hash-table :test 'eq)))
+          (puthash s *%memory-file-streams* (length text))
+          (when (or (null *%file-stream-paths*)
+                    (> (hash-table-count *%file-stream-paths*) 256))
+            (setq *%file-stream-paths* (make-hash-table :test 'eq)))
+          (puthash s *%file-stream-paths* filespec)
+          (return-from open s)))))
   (let ((s (apply #'%open-1 filespec args)))
     (when (and s (streamp s))
       ;; Bounded: the table would otherwise keep every stream (and its 4 KB
@@ -1867,6 +1882,8 @@
 (defun file-length (stream)
   "Return the length of a file stream in bytes."
   ;; TYPE-ERRORs (FILE-LENGTH.ERROR.3): the argument must be a file stream
+  (when (and *%memory-file-streams* (gethash stream *%memory-file-streams*))
+    (return-from file-length (gethash stream *%memory-file-streams*)))
   (if (not (streamp stream))
       (error 'type-error :datum stream :expected-type '(or file-stream broadcast-stream))
       (let ((ty (%stream-type stream)))

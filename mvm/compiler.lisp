@@ -13529,21 +13529,27 @@
       ;; expander that rewrite is redundant.
       ;;
       ;; Standard expansion: a restart-case whose single clause takes no
-      ;; arguments and returns the two values CLHS mandates (NIL and T).  The
-      ;; report is attached only when it is a literal string with no format
-      ;; arguments; a format-control-plus-args report would need a closure, and
-      ;; omitting it costs only the printed description of the restart.
+      ;; arguments and returns the two values CLHS mandates (NIL and T).  A
+      ;; literal string with no arguments is the report as it stands; anything
+      ;; else -- a control string with arguments, or one computed -- is
+      ;; evaluated on entry, as CLHS says, and reported by a closure over it.
+      ;; (That case had no report at all, so micros' RETRY restart, made with
+      ;; (with-simple-restart (retry "~a" msg) ...), described itself as RETRY.)
       ((= op-name 483931868)  ; WITH-SIMPLE-RESTART
        (let* ((spec (cadr form))
               (rname (car spec))
               (rfmt (cadr spec))
               (rbody (cddr form)))
          (compile-form
-          (list 'restart-case
-                (cons 'progn rbody)
-                (if (and (stringp rfmt) (null (cddr spec)))
-                    (list rname '() :report rfmt '(values nil t))
-                    (list rname '() '(values nil t))))
+          (if (and (stringp rfmt) (null (cddr spec)))
+              (list 'restart-case
+                    (cons 'progn rbody)
+                    (list rname '() :report rfmt '(values nil t)))
+              (let ((fc (%mvm-gensym "WSRC")) (fa (%mvm-gensym "WSRA")) (s (%mvm-gensym "WSRS")))
+                `(let ((,fc ,rfmt) (,fa (list ,@(cddr spec))))
+                   (restart-case (progn ,@rbody)
+                     (,rname () :report (lambda (,s) (apply #'format ,s ,fc ,fa))
+                       (values nil t))))))
           env dest)))
       ;; IGNORE-ERRORS — CLHS: (handler-case (progn . body) (error (c) (values nil c))).
       ;; This arm used to compile the body only, so in every AOT-compiled

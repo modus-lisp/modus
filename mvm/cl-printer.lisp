@@ -1067,9 +1067,17 @@
        (%print-object-user obj stream))
       ((and (not preadably) (%condition-p obj))
        (if escape
-           (progn (%print-string-raw "#<" stream)
-                  (%print-string-raw (symbol-name (%condition-type-name obj)) stream)
-                  (%print-char 62 stream))
+           ;; #<SIMPLE-ERROR "boom">, as SBCL prints it: a simple condition
+           ;; shows its format control, which is what tells two apart in a
+           ;; log or a debugger's one-line summary.
+           (let ((fc (and (typep obj 'simple-condition)
+                          (handler-case (simple-condition-format-control obj) (t (e) e nil)))))
+             (%print-string-raw "#<" stream)
+             (%print-string-raw (symbol-name (%condition-type-name obj)) stream)
+             (when (stringp fc)
+               (%print-char 32 stream)
+               (%write-obj-1 fc stream level t))
+             (%print-char 62 stream))
            (%print-condition obj stream)))
       ;; Complex — 3-slot array with %complex-marker in slot 0.  Format
       ;; as #C(REAL IMAG) per CLHS.  Detect BEFORE the generic array

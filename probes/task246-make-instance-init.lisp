@@ -112,4 +112,16 @@
 (defclass ke () ((a :initform (+ 1 2))))
 (chkf "initform-thunk" (lambda () (slot-value (make-instance 'ke) 'a)) 3)
 
+;; --- 14. CALL-NEXT-METHOD with new initargs reaches the standard method with them
+(defclass kf () ((a :initarg :a :reader kf-a) (b :initarg :b :initform 0 :reader kf-b)))
+(defmethod initialize-instance ((x kf) &rest ia &key a &allow-other-keys)
+  (apply #'call-next-method x :a (list a) ia))
+(chkf "cnm-new-initargs" (lambda () (let ((o (make-instance 'kf :a 1 :b 2))) (list (kf-a o) (kf-b o)))) '((1) 2))
+(defclass kg () ((a :initarg :a :reader kg-a)))
+(defmethod shared-initialize ((x kg) sn &rest ia &key a) (declare (ignore ia)) (call-next-method x sn :a (* 10 a)))
+(chkf "cnm-si-new-initargs" (lambda () (kg-a (make-instance 'kg :a 4))) 40)
+(defclass kh () ((a :initarg :a :reader kh-a)))
+(defmethod initialize-instance ((x kh) &key) (call-next-method))
+(chkf "cnm-no-args" (lambda () (kh-a (make-instance 'kh :a 5))) 5)
+
 (format t "BATTERY-DONE~%")

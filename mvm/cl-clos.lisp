@@ -5182,17 +5182,23 @@
     ((null args) nil)
     (t (apply #'%print-object-default args))))
 
-(defun %synthetic-primary-closure-fn (&rest %actual-ignored)
+(defun %synthetic-primary-closure-fn (&rest %actual)
   "Top-level closure body for the synthetic primary built by
    %gf-dispatch-standard when no user primary is applicable.
    Reads (gf-name . (args . nil)) from %get-cenv and forwards to
    %dispatch-default-primary.  Lives at top level so the closure
    captures via heap cells (is-eql-p pattern) rather than the
-   broken naïve let-bound + funcall path."
-  (declare (ignore %actual-ignored))
+   broken naïve let-bound + funcall path.
+
+   The arguments it is called with win over the dispatch-time ones: a
+   user primary's (CALL-NEXT-METHOD instance :items wrapped ...) reaches
+   the standard method with ITS arguments (CLHS 7.6.6.1).  Lem's
+   multi-column-list rewrites :ITEMS that way; the default filled the
+   slots from MAKE-INSTANCE's own initargs.  Called with none (a chain
+   runner that passes nothing), the dispatch-time ones."
   (let* ((env (%get-cenv))
          (gf-name (car env))
-         (args (car (cdr env))))
+         (args (if %actual %actual (car (cdr env)))))
     (%dispatch-default-primary gf-name args)))
 
 (defun %init-method-combinations ()

@@ -546,6 +546,8 @@
       (when (and (> (length name) 0) *symbol-function-table*)
         (%jit-fnaddr-thunk-invalidate name)
         (remhash name *symbol-function-table*)
+        ;; and a cold copy of the entry (a small board's, kept off the heap) stays gone
+        (%ht-cold-forget name *symbol-function-table*)
         ;; A native caller reaches NAME through its linkage stub: point that
         ;; at a bridge that resolves NAME when called (UNDEFINED-FUNCTION
         ;; now), not at the code just unbound.
@@ -6407,6 +6409,8 @@
           (when (hash-table-p *symbol-function-table*)
             (maphash (lambda (k v) (when (and (null key) (stringp k) (eq v fn)) (setq key k)))
                      *symbol-function-table*))
+          (and key (%fn-key-symbol key fn)))
+        (let ((key (%cold-fn-name fn)))
           (and key (%fn-key-symbol key fn)))
         (let ((label (and (fboundp '%bt-fn-label) (ignore-errors (funcall '%bt-fn-label fn)))))
           ;; the runtime's own trampoline makers' code says nothing about which

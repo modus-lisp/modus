@@ -1803,6 +1803,14 @@
 (defvar *%ht-cold-tables* nil)
 (declaim (overridable %ht-cold-miss))
 (defun %ht-cold-miss (key ht) key ht nil)
+(declaim (overridable %cold-fn-name))
+(defun %cold-fn-name (fn)
+  "The function table name of FN when its entry went cold, or NIL (cl-eval's %FUNCTION-NAME asks)."
+  fn nil)
+(declaim (overridable %ht-cold-forget))
+(defun %ht-cold-forget (key ht)
+  "KEY was taken out of HT: a cold copy of its entry must not answer a later miss."
+  key ht nil)
 
 ;;; THE HASH TABLES' SMALL HELPERS, INLINE.  Every GETHASH / PUTHASH / REMHASH went through a dozen of these as
 ;;; calls -- the holder's slots, the address index's cell, region and epoch, the dict index's width, mask and

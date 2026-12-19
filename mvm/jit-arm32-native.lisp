@@ -53,6 +53,11 @@
 (defvar *narm-cold-names-memo* nil)
 (defvar *narm-cold-names-on* t
   "Does %JIT-PAGE-OUT-BYTECODE move *SYM-NAME-TABLE*'s names to the cold span too?")
+(defvar *narm-cold-fns* nil "The cold function pages (a u8 vector in the cold span), or NIL.")
+(defvar *narm-cold-fns-index* nil)
+(defvar *narm-cold-fns-misses* nil)
+(defvar *narm-cold-fns-on* t
+  "Does %JIT-PAGE-OUT-BYTECODE move the image's function-table entries to the cold span too?")
 (defvar *narm-ready*)
 (defvar *narm-exports*)
 (defvar *narm-why*)
@@ -630,6 +635,8 @@ the image: a DEFVAR's initform does not run there).")
     ;; the symbol names first (COLD NAMES, below): the table goes with the bytecode
     (when (and *narm-cold-names-on* (boundp (quote *narm-end*)) (integerp *narm-end*))
       (%narm-cold-names-out))
+    (when (and *narm-cold-fns-on* (boundp (quote *narm-end*)) (integerp *narm-end*))
+      (%narm-cold-fns-out))
     (when (and (boundp (quote *narm-end*)) (integerp *narm-end*) *jit-module-registry*)
       (maphash (lambda (k m)
                  k
@@ -649,11 +656,11 @@ the image: a DEFVAR's initform does not run there).")
       (when (boundp (quote *narm-done*)) (setq *narm-done* (%narm-remap-bytecode *narm-done* moved)))
       (when (boundp (quote *narm-ok*)) (setq *narm-ok* (%narm-remap-bytecode *narm-ok* moved)))
       (setq *jit-eager-built* (%narm-remap-bytecode *jit-eager-built* moved))
-      (when (or (> n 0) *narm-cold-names*)
+      (when (or (> n 0) *narm-cold-names* *narm-cold-fns*)
         (setq *narm-end* (logand *narm-end* -8192))
         (setf (mem-ref +narm-cold-word+ :u16) (logand *narm-end* #xFFFF))
         (setf (mem-ref (+ +narm-cold-word+ 2) :u16) (ash *narm-end* -16))))
-    (list :modules n :bytes bytes :cold-lo (and (or (> n 0) *narm-cold-names*) *narm-end*)
+    (list :modules n :bytes bytes :cold-lo (and (or (> n 0) *narm-cold-names* *narm-cold-fns*) *narm-end*)
           :left left)))
 
 ;;; COLD NAMES (the bare Mac's mvm/mac68k-cold.lisp, the Nokia's vessel kernel/nokia/nokia-cold.lisp),
@@ -738,6 +745,180 @@ the image: a DEFVAR's initform does not run there).")
   "With the table dropped for cold names, every name resolves from them.  (Overrides
    cl-packages' default, as the bare Mac's does.)"
   (if *narm-cold-names* t nil))
+
+;;; COLD FUNCTIONS (the bare Mac's mvm/mac68k-cold.lisp, the Nokia's vessel kernel/nokia/nokia-cold.lisp),
+;;; in the cold span.  The function table (*SYMBOL-FUNCTION-TABLE*, name -> function), *KERNEL-FN-NAMES*
+;;; (most of those names again) and *KERNEL-GLOBAL-NAMES* hold every name of the image's own, of which a
+;;; session asks for a few dozen.  Before the save every entry whose function is compiled code (its word
+;;; never moves: the image's, or this tier's in the code area) leaves those tables as a record -- the
+;;; name's hash (4 bytes, little-endian), the function's word (4; 0 for none), flags (1: bit 0 a kernel
+;;; function name, bit 1 a kernel global's name, bit 2 the record holds a function), the name's length
+;;; (1) and its bytes -- in 512-byte pages sorted by hash (a page ends at a zero hash), with an index of
+;;; each page's first hash.  A miss in one of the tables asks %HT-COLD-MISS (prelude's GETHASH,
+;;; *%HT-COLD-TABLES*), which finds the record and enters the name again; REMHASH on the function table
+;;; cleared the pair a call cell kept, so a cached call resolves through here too.  A walk of a table
+;;; (MAPHASH, APROPOS) sees only what a session added or asked for.
+
+(defun %narm-cold-pages (records)
+  "RECORDS ((hash . bytes) ...), sorted by hash, as (pages . index): u8 vectors, 512-byte pages
+   (an entry never straddles one; a page ends at a zero hash) and each page's first hash."
+  (let ((npages 0) (fill 512))
+    (dolist (r records)
+      (let ((need (length (cdr r))))
+        (when (> (+ fill need 4) 512) (setq npages (+ npages 1) fill 0))
+        (setq fill (+ fill need))))
+    (let ((v (make-array (* 512 npages) :element-type (quote (unsigned-byte 8)) :initial-element 0))
+          (ix (make-array (* 4 npages) :element-type (quote (unsigned-byte 8)) :initial-element 0))
+          (page -1) (fill 512))
+      (dolist (r records)
+        (let* ((b (cdr r)) (need (length b)))
+          (when (> (+ fill need 4) 512)
+            (setq page (+ page 1) fill 0)
+            (dotimes (k 4) (setf (aref ix (+ (* 4 page) k)) (logand (ash (car r) (* -8 k)) 255))))
+          (replace v b :start1 (+ (* 512 page) fill))
+          (setq fill (+ fill need))))
+      (cons v ix))))
+
+(defun %narm-cold-page-of (ix h)
+  "The page of index IX whose entries may hold hash H (the last whose first hash is <= H, one back
+   when that page starts with H: a run of H may begin on the page before), or NIL."
+  (let ((n (ash (length ix) -2)))
+    (when (and (> n 0) (<= (%narm-u32le ix 0) h))
+      (let ((lo 0) (hi (- n 1)))
+        (loop (when (>= lo hi) (return nil))
+          (let ((mid (ash (+ lo hi 1) -1)))
+            (if (<= (%narm-u32le ix (* 4 mid)) h) (setq lo mid) (setq hi (- mid 1)))))
+        (if (and (> lo 0) (eql (%narm-u32le ix (* 4 lo)) h)) (- lo 1) lo)))))
+
+
+(defun %narm-image-function-p (v)
+  "Is V compiled code whose word never moves (the image's own, or this tier's in the area)?"
+  (and (functionp v) (eql (logand (%val->word v) 7) 3)))
+
+(defun %narm-cold-fns-out ()
+  "Before the save: the function and kernel-name tables' entries for compiled code to the cold span
+   (see above).  NIL when there is no room (the tables stay whole); else (:RECORDS n :PAGES p)."
+  (when (and (hash-table-p *symbol-function-table*) (null *narm-cold-fns*))
+    (let ((kfn *kernel-fn-names*) (kgl *kernel-global-names*) (recs nil)
+          (seen (make-hash-table :test (function equal))))
+      (flet ((rec (k fn)
+               (let* ((len (length k))
+                      (kernel (and fn (hash-table-p kfn) (nth-value 1 (gethash k kfn))))
+                      (global (and (hash-table-p kgl) (nth-value 1 (gethash k kgl))))
+                      (h (compute-name-hash k)) (w (if fn (%val->word fn) 0))
+                      (b (make-array (+ 10 len) :element-type (quote (unsigned-byte 8)))))
+                 (dotimes (i 4)
+                   (setf (aref b i) (logand (ash h (* -8 i)) 255)
+                         (aref b (+ 4 i)) (logand (ash w (* -8 i)) 255)))
+                 (setf (aref b 8) (logior (if kernel 1 0) (if global 2 0) (if fn 4 0))
+                       (aref b 9) len)
+                 (dotimes (j len) (setf (aref b (+ 10 j)) (char-code (char k j))))
+                 (setq recs (cons (cons h b) recs)))))
+        (maphash (lambda (k v)
+                   (when (and (stringp k) (> (length k) 0) (< (length k) 256)
+                              (every (lambda (c) (< (char-code c) 256)) k)
+                              (%narm-image-function-p v))
+                     (setf (gethash k seen) t)
+                     (rec k v)))
+                 *symbol-function-table*)
+        ;; a kernel global's name that names no such function: a record with none
+        (when (hash-table-p kgl)
+          (maphash (lambda (k v)
+                     v
+                     (when (and (stringp k) (> (length k) 0) (< (length k) 256)
+                                (every (lambda (c) (< (char-code c) 256)) k)
+                                (not (gethash k seen)))
+                       (rec k nil)))
+                   kgl)))
+      (setq recs (sort recs (function <) :key (function car)))
+      (let* ((pg (%narm-cold-pages recs))
+             (cv (%narm-cold-u8 (car pg))) (cix (and cv (%narm-cold-u8 (cdr pg)))))
+        (when cix
+          (setq *narm-cold-fns* cv *narm-cold-fns-index* cix)
+          (dolist (r recs)
+            (let* ((b (cdr r)) (len (aref b 9)) (k (make-string len)) (flags (aref b 8)))
+              (dotimes (j len) (setf (char k j) (code-char (aref b (+ 10 j)))))
+              (when (logbitp 2 flags) (remhash k *symbol-function-table*))
+              (when (and (logbitp 0 flags) (hash-table-p kfn)) (remhash k kfn))
+              (when (and (logbitp 1 flags) (hash-table-p kgl)) (remhash k kgl))))
+          (setq *%ht-cold-tables* t)
+          (list :records (length recs) :pages (ash (length (cdr pg)) -2)))))))
+
+(defun %narm-cold-fn-find (key)
+  "(VALUE . FLAGS) for the name KEY from the cold function pages, or NIL."
+  (let ((v *narm-cold-fns*) (ix *narm-cold-fns-index*))
+    (when (and v ix (stringp key) (> (length key) 0) (< (length key) 256)
+               (not (and *narm-cold-fns-misses* (gethash key *narm-cold-fns-misses*))))
+      (let* ((h (compute-name-hash key)) (len (length key)) (p (%narm-cold-page-of ix h))
+             (found nil))
+        (when p
+          (let ((i (* p 512)) (end (min (length v) (* (+ p 2) 512))))
+            (loop
+              (when (or found (>= (+ i 10) end)) (return nil))
+              (let ((k (%narm-u32le v i)))
+                (cond ((eql k 0) (setq i (* 512 (+ 1 (floor i 512)))))   ; the page's end
+                      ((> k h) (return nil))
+                      (t (let ((l (aref v (+ i 9))))
+                           (when (and (eql k h) (eql l len)
+                                      (let ((j 0))
+                                        (loop (when (>= j len) (return t))
+                                          (unless (eql (aref v (+ i 10 j)) (char-code (char key j)))
+                                            (return nil))
+                                          (setq j (+ j 1)))))
+                             (let ((w (%narm-u32le v (+ i 4))))
+                               (setq found (cons (if (eql w 0) nil (%word->val w)) (aref v (+ i 8))))))
+                           (setq i (+ i 10 l)))))))))
+        (unless found
+          (unless *narm-cold-fns-misses* (setq *narm-cold-fns-misses* (make-hash-table :test (function equal))))
+          (setf (gethash key *narm-cold-fns-misses*) t))
+        found))))
+
+(defun %ht-cold-miss (key ht)
+  "A miss in a table whose entries went cold (prelude's GETHASH): (VALUE), entered again, or NIL.
+   (Overrides prelude's default.)"
+  (cond ((null *narm-cold-fns*) nil)
+        ((eq ht *symbol-function-table*)
+         (let ((r (and (not (and *narm-cold-fns-gone* (gethash key *narm-cold-fns-gone*)))
+                       (%narm-cold-fn-find key))))
+           (when (and r (logbitp 2 (cdr r))) (setf (gethash key ht) (car r)) (list (car r)))))
+        ((eq ht *kernel-fn-names*)
+         (let ((r (%narm-cold-fn-find key)))
+           (when (and r (logbitp 0 (cdr r))) (setf (gethash key ht) t) (list t))))
+        ((eq ht *kernel-global-names*)
+         (let ((r (%narm-cold-fn-find key)))
+           (when (and r (logbitp 1 (cdr r))) (setf (gethash key ht) t) (list t))))
+        (t nil)))
+
+;; A name taken out of the function table (FMAKUNBOUND) stays out: the cold copy of its entry
+;; must not bring it back on the next miss.  Gone names are few; a later DEFUN's hot entry is
+;; found before the miss path asks.
+(defvar *narm-cold-fns-gone* nil)
+
+(defun %ht-cold-forget (key ht)
+  "(Overrides prelude's default.)"
+  (when (and *narm-cold-fns* (eq ht *symbol-function-table*) (stringp key))
+    (unless *narm-cold-fns-gone* (setq *narm-cold-fns-gone* (make-hash-table :test (function equal))))
+    (setf (gethash key *narm-cold-fns-gone*) t)))
+
+(defun %cold-fn-name (fn)
+  "The function table name of FN from the cold pages, or NIL: a scan of every record, for the
+   printer and FUNCTION-LAMBDA-EXPRESSION, which ask seldom.  (Overrides cl-eval's default.)"
+  (let ((v *narm-cold-fns*))
+    (when (and v (functionp fn))
+      (let ((w (%val->word fn)) (i 0) (n (length v)) (found nil))
+        (loop
+          (when (or found (>= (+ i 10) n)) (return nil))
+          (let ((k (%narm-u32le v i)))
+            (if (eql k 0)
+                (setq i (* 512 (+ 1 (floor i 512))))
+                (let ((l (aref v (+ i 9))))
+                  (when (and (logbitp 2 (aref v (+ i 8))) (eql (%narm-u32le v (+ i 4)) w))
+                    (let ((name (make-string l)))
+                      (dotimes (j l) (setf (char name j) (code-char (aref v (+ i 10 j)))))
+                      (unless (and *narm-cold-fns-gone* (gethash name *narm-cold-fns-gone*))
+                        (setq found name))))
+                  (setq i (+ i 10 l))))))
+        found))))
 
 (defun %narm-retarget-trampolines (moved)
   "An interpreted DEFUN's trampoline (mvm interp %MVM-MAKE-TRAMPOLINE) closes over its

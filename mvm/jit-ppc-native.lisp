@@ -239,14 +239,28 @@
 
 (defun %nppc-emit-load-slot (buf dst slot)
   "DST = the object in slot SLOT of the constant vector the root word holds."
-  (let ((off (- (* 4 (+ slot 1)) +tag-object+)))
-    (ppc-emit-li buf dst +ppc-native-const-root+)
-    (ppc-emit-lwz buf dst dst 0)
-    (if (< off 32768)
-        (ppc-emit-lwz buf dst dst off)
-        (progn (ppc-emit-li buf +ppc-r0+ off)
-               (ppc-emit-add buf dst dst +ppc-r0+)
-               (ppc-emit-lwz buf dst dst 0)))))
+  ;; LIS of the root's high half, its low half in the LWZ; a slot past the first
+  ;; 32 KB is ADDIS of the offset's adjusted high half and LWZ of the signed rest:
+  ;; 3-4 instructions, not 4-7.  (RA = r0 reads as zero, so not for DST r0.)
+  (let* ((off (- (* 4 (+ slot 1)) +tag-object+))
+         (root +ppc-native-const-root+)
+         (root-ha (ash (+ root #x8000) -16))
+         (root-lo (- root (ash root-ha 16)))
+         (off-ha (ash (+ off #x8000) -16))
+         (off-lo (- off (ash off-ha 16))))
+    (cond ((= dst +ppc-r0+)
+           (ppc-emit-li buf dst root)
+           (ppc-emit-lwz buf dst dst 0)
+           (if (< off 32768)
+               (ppc-emit-lwz buf dst dst off)
+               (error "constant slot ~D past 32 KB into r0" slot)))
+          (t
+           (ppc-emit-addis buf dst 0 root-ha)
+           (ppc-emit-lwz buf dst dst root-lo)
+           (if (< off 32768)
+               (ppc-emit-lwz buf dst dst off)
+               (progn (ppc-emit-addis buf dst dst off-ha)
+                      (ppc-emit-lwz buf dst dst off-lo)))))))
 
 (defun %nppc-emit-tail-frame-pop (buf)
   "What +OP-TAILCALL+ does before its branch: callee-saved registers, VFP and LR

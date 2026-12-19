@@ -816,8 +816,12 @@
 ;;;   enabled, timer / thermal / performance / error masked, LINT0 the 8259 unless the IOAPIC has it;
 ;;;   an interrupt ALREADY PENDING is not recalled by masking its source: 256 gates that only say
 ;;;   EOI are built on the stack and interrupts let in for 20,000 PAUSEs;
-;;;   last, task priority 0xFF, which holds every vector back for good.  ExtINT (the 8259) and NMI
-;;;   do not ask it.  Code that wants a local APIC vector must lower it (0xFEE00080).
+;;;   last, task priority 0 (0xFEE00080).  It was 0xFF, to hold every vector back for good, on the
+;;;   reading that ExtINT does not ask it -- true of Intel's hardware, not of KVM: under QEMU/KVM
+;;;   the 8259's timer stayed pending in its IRR, so a VM had no tick (bare threads never
+;;;   preempted, the profiler never sampled).  And no priority could have helped: the 8259's
+;;;   vector 0x20 is class 2, so a priority that lets it in holds back nothing a device can send.
+;;;   The masking above is what keeps the firmware's sources quiet.
 (defparameter *x64-quiet-firmware-code*
   #(#x53 #xB0 #xFF #xE6 #x21 #xE6 #xA1 #xBF #x00 #x00 #xD0 #xFE #x8B #x07 #xFF #xC0
     #x83 #xF8 #x01 #x76 #x04 #x83 #x67 #x10 #xFC #x45 #x31 #xC0 #xBE #x00 #x00 #xC0
@@ -843,7 +847,7 @@
     #xD6 #x66 #xC7 #x84 #x24 #x00 #x10 #x00 #x00 #xFF #x0F #x48 #x89 #xA4 #x24 #x02
     #x10 #x00 #x00 #x0F #x01 #x9C #x24 #x00 #x10 #x00 #x00 #xFB #xB9 #x20 #x4E #x00
     #x00 #xF3 #x90 #xFF #xC9 #x75 #xFA #xFA #x48 #x81 #xC4 #x10 #x10 #x00 #x00 #xB9
-    #x80 #x00 #x00 #x00 #xB8 #xFF #x00 #x00 #x00 #xE8 #x56 #xFF #xFF #xFF #xEB #x14
+    #x80 #x00 #x00 #x00 #xB8 #x00 #x00 #x00 #x00 #xE8 #x56 #xFF #xFF #xFF #xEB #x14
     #x50 #x51 #x52 #xB9 #xB0 #x00 #x00 #x00 #x31 #xC0 #xE8 #x45 #xFF #xFF #xFF #x5A
     #x59 #x58 #x48 #xCF #x5B))
 

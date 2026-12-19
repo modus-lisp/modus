@@ -270,13 +270,20 @@ the image: a DEFVAR's initform does not run there).")
 (defun %narm-emit-load-slot (buf dst slot)
   "DST = the object in slot SLOT of the constant vector the root word holds.  DST may
    be r12; LR is clobbered."
-  (let ((off (- (* 4 (+ slot 1)) +arm32-object-tag+)))
-    (arm32-load-imm32 buf +arm-lr+ +arm32-native-const-root+)
-    (arm32-ldr buf dst +arm-lr+ 0)
-    (if (< off 4096)
-        (arm32-ldr buf dst dst off)
-        (progn (arm32-load-imm32 buf +arm-lr+ off)
-               (arm32-emit-ldr-reg buf dst dst +arm-lr+)))))
+  ;; The root's high part is one MOV (#x10000000) and its low 12 bits ride in the
+  ;; LDR; a slot past the first 4 KB is one ADD of the offset's 4 KB part (a valid
+  ;; rotated immediate below 1 MB) and an LDR of the rest: 3-4 instructions, not 8.
+  (let* ((off (- (* 4 (+ slot 1)) +arm32-object-tag+))
+         (root-lo (logand +arm32-native-const-root+ #xFFF))
+         (off-hi (logand off (lognot #xFFF)))
+         (enc (and (plusp off-hi) (arm32-encode-imm off-hi))))
+    (arm32-load-imm32 buf +arm-lr+ (- +arm32-native-const-root+ root-lo))
+    (arm32-ldr buf dst +arm-lr+ root-lo)
+    (cond ((< off 4096) (arm32-ldr buf dst dst off))
+          (enc (arm32-add-imm buf +arm-lr+ dst (car enc) (cdr enc))
+               (arm32-ldr buf dst +arm-lr+ (logand off #xFFF)))
+          (t (arm32-load-imm32 buf +arm-lr+ off)
+             (arm32-emit-ldr-reg buf dst dst +arm-lr+)))))
 
 (defun %narm-emit-late-call (buf slot undefined-label)
   "CALL through cell SLOT, as FUNCALL dispatches: the object in the cell; NIL ->

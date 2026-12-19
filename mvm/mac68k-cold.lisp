@@ -276,9 +276,18 @@
         (puthash key *cold-fns-misses* t))
       found)))
 
+(defvar *cold-fns-gone* nil
+  "Names FMAKUNBOUND took out of the function table: their cold records stay out.")
+
+(defun %ht-cold-forget (key ht)
+  (when (and (eq ht *symbol-function-table*) (stringp key))
+    (unless *cold-fns-gone* (setq *cold-fns-gone* (make-hash-table :test (function equal))))
+    (puthash key *cold-fns-gone* t)))
+
 (defun %ht-cold-miss (key ht)
   (cond ((eq ht *symbol-function-table*)
-         (let ((r (%cold-fn-find key)))
+         (let ((r (and (not (and *cold-fns-gone* (gethash key *cold-fns-gone*)))
+                       (%cold-fn-find key))))
            (when r (puthash key ht (car r)) (list (car r)))))
         ((eq ht *kernel-fn-names*)
          (let ((r (%cold-fn-find key)))

@@ -3365,6 +3365,10 @@
   (unless (and (integerp index) (>= index 0))
     (error 'type-error :datum index :expected-type 'unsigned-byte))
   (%check-integer integer)
+  ;; A fixnum needs neither INTEGER-LENGTH nor 2^INDEX: shift right, look at bit 0.
+  ;; (Device code polls LOGBITP of register words in tight loops.)
+  (when (and (fixnump integer) (< index 62))
+    (return-from logbitp (/= 0 (logand (ash integer (- index)) 1))))
   (if (>= index (integer-length integer))
       (< integer 0)
       (not (zerop (logand integer (ash 1 index))))))

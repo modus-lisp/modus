@@ -48,6 +48,11 @@
    a stub once written serves every later module; each module wrote its own before
    (~3,800 copies of the nargs store alone in the Palm signer image).")
 
+(defvar *narm-cold-names* nil "The cold name pages (a u8 vector in the cold span), or NIL.")
+(defvar *narm-cold-names-index* nil "Each page's first hash, 4 bytes little-endian (cold span).")
+(defvar *narm-cold-names-memo* nil)
+(defvar *narm-cold-names-on* t
+  "Does %JIT-PAGE-OUT-BYTECODE move *SYM-NAME-TABLE*'s names to the cold span too?")
 (defvar *narm-ready*)
 (defvar *narm-exports*)
 (defvar *narm-why*)
@@ -622,6 +627,9 @@ the image: a DEFVAR's initform does not run there).")
   (let ((n 0) (bytes 0) (left 0) (moved nil))
     (when (and (boundp (quote *narm-ptr*)) (integerp *narm-ptr*))
       (setq *narm-ptr* (logand (+ *narm-ptr* 8191) -8192)))
+    ;; the symbol names first (COLD NAMES, below): the table goes with the bytecode
+    (when (and *narm-cold-names-on* (boundp (quote *narm-end*)) (integerp *narm-end*))
+      (%narm-cold-names-out))
     (when (and (boundp (quote *narm-end*)) (integerp *narm-end*) *jit-module-registry*)
       (maphash (lambda (k m)
                  k
@@ -641,11 +649,95 @@ the image: a DEFVAR's initform does not run there).")
       (when (boundp (quote *narm-done*)) (setq *narm-done* (%narm-remap-bytecode *narm-done* moved)))
       (when (boundp (quote *narm-ok*)) (setq *narm-ok* (%narm-remap-bytecode *narm-ok* moved)))
       (setq *jit-eager-built* (%narm-remap-bytecode *jit-eager-built* moved))
-      (when (> n 0)
+      (when (or (> n 0) *narm-cold-names*)
         (setq *narm-end* (logand *narm-end* -8192))
         (setf (mem-ref +narm-cold-word+ :u16) (logand *narm-end* #xFFFF))
         (setf (mem-ref (+ +narm-cold-word+ 2) :u16) (ash *narm-end* -16))))
-    (list :modules n :bytes bytes :cold-lo (and (> n 0) *narm-end*) :left left)))
+    (list :modules n :bytes bytes :cold-lo (and (or (> n 0) *narm-cold-names*) *narm-end*)
+          :left left)))
+
+;;; COLD NAMES (the bare Mac's mvm/mac68k-cold.lisp, the Nokia's vessel kernel/nokia/nokia-cold.lisp),
+;;; in the cold span.  *SYM-NAME-TABLE* maps the hash of every symbol-shaped name in the source to
+;;; its string, so SYMBOL-NAME can name a symbol that holds only its hash: on the Palm signer core
+;;; 15,517 entries, 266 KB of table and its index, and the strings only it holds -- almost none of
+;;; it read in a session.  Before the save (with %JIT-PAGE-OUT-BYTECODE) the names go to the cold
+;;; span as 512-byte pages sorted by hash -- each entry the hash (4 bytes, little-endian), the
+;;; length (1) and the bytes; a page ends at a zero hash -- with an index of each page's first hash,
+;;; and the table is dropped.  A miss is a binary search of the index and one page scanned (a page
+;;; of the paged code area, loaded on demand); a name read once is kept (*NARM-COLD-NAMES-MEMO*).
+
+
+(defun %narm-u32le (v i)
+  (+ (aref v i) (ash (aref v (+ i 1)) 8) (ash (aref v (+ i 2)) 16) (ash (aref v (+ i 3)) 24)))
+
+(defun %narm-cold-names-out ()
+  "Before the save: *SYM-NAME-TABLE*'s names as cold pages, and the table dropped.  NIL when
+   there is no table or no room (the table stays); else (:NAMES n :PAGES p)."
+  (when (and (hash-table-p *sym-name-table*) (null *narm-cold-names*))
+    (let ((entries nil))
+      (maphash (lambda (h nm)
+                 (when (and (fixnump h) (> h 0) (stringp nm)
+                            (> (length nm) 0) (< (length nm) 256)
+                            (every (lambda (c) (< (char-code c) 256)) nm))
+                   (setq entries (cons (cons h nm) entries))))
+               *sym-name-table*)
+      (setq entries (sort entries (function <) :key (function car)))
+      ;; the page count first, so each vector is made once
+      (let ((pages 0) (fill 512))
+        (dolist (e entries)
+          (let ((need (+ 5 (length (cdr e)))))
+            (when (> (+ fill need 4) 512) (setq pages (+ pages 1) fill 0))
+            (setq fill (+ fill need))))
+        (let ((v (make-array (* 512 pages) :element-type (quote (unsigned-byte 8)) :initial-element 0))
+              (ix (make-array (* 4 pages) :element-type (quote (unsigned-byte 8)) :initial-element 0))
+              (page -1) (fill 512))
+          (dolist (e entries)
+            (let* ((h (car e)) (nm (cdr e)) (need (+ 5 (length nm))))
+              (when (> (+ fill need 4) 512)
+                (setq page (+ page 1) fill 0)
+                (dotimes (k 4) (setf (aref ix (+ (* 4 page) k)) (logand (ash h (* -8 k)) 255))))
+              (let ((at (+ (* 512 page) fill)))
+                (dotimes (k 4) (setf (aref v (+ at k)) (logand (ash h (* -8 k)) 255)))
+                (setf (aref v (+ at 4)) (length nm))
+                (dotimes (k (length nm)) (setf (aref v (+ at 5 k)) (char-code (char nm k)))))
+              (setq fill (+ fill need))))
+          (let* ((cv (%narm-cold-u8 v)) (cix (and cv (%narm-cold-u8 ix))))
+            (when cix
+              (setq *narm-cold-names* cv *narm-cold-names-index* cix *sym-name-table* nil)
+              (list :names (length entries) :pages pages))))))))
+
+(defun %cold-sym-name (h)
+  "The name whose hash is H, from the cold name pages; NIL when there are none or it is not
+   there.  (Overrides cl-packages' default.)"
+  (let ((v *narm-cold-names*) (ix *narm-cold-names-index*))
+    (when (and v ix (fixnump h) (> h 0))
+      (or (and *narm-cold-names-memo* (gethash h *narm-cold-names-memo*))
+          (let ((n (ash (length ix) -2)))
+            (when (and (> n 0) (<= (%narm-u32le ix 0) h))
+              (let ((lo 0) (hi (- n 1)) (found nil))
+                (loop (when (>= lo hi) (return nil))
+                  (let ((mid (ash (+ lo hi 1) -1)))
+                    (if (<= (%narm-u32le ix (* 4 mid)) h) (setq lo mid) (setq hi (- mid 1)))))
+                (let ((base (* lo 512)) (i 0))
+                  (loop
+                    (when (> i 507) (return nil))
+                    (let ((k (%narm-u32le v (+ base i))) (len (aref v (+ base i 4))))
+                      (when (eql k 0) (return nil))
+                      (when (eql k h)
+                        (let ((s (make-string len)))
+                          (dotimes (j len) (setf (char s j) (code-char (aref v (+ base i 5 j)))))
+                          (setq found s))
+                        (return nil))
+                      (setq i (+ i 5 len)))))
+                (when found
+                  (unless *narm-cold-names-memo* (setq *narm-cold-names-memo* (make-hash-table)))
+                  (setf (gethash h *narm-cold-names-memo*) found))
+                found)))))))
+
+(defun %static-symbol-tableless-p ()
+  "With the table dropped for cold names, every name resolves from them.  (Overrides
+   cl-packages' default, as the bare Mac's does.)"
+  (if *narm-cold-names* t nil))
 
 (defun %narm-retarget-trampolines (moved)
   "An interpreted DEFUN's trampoline (mvm interp %MVM-MAKE-TRAMPOLINE) closes over its

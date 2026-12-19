@@ -2640,6 +2640,25 @@
             (car k)
             (string name)))))
 
+;;; A module's runtime table numbers its out-of-module references from #x40000000 (and their
+;;; interpreter cells from minus that): past a 32-bit image's fixnums, so each module made
+;;; its own bignum keys, two per reference -- 7,226 bignums, 115 KB of the Palm signer's
+;;; saved core.  One object per value is enough: an EQL table finds a bignum by value.
+(defvar *rt-key-cache* nil
+  "Simple vector: slot I the shared key #x40000000+I, slot 512+I its negation.")
+
+(defun %rt-canon-key (n)
+  "N, or the object already standing for N's value when N is a bignum runtime-table key."
+  (if (typep n (quote fixnum))
+      n
+      (let* ((neg (< n 0)) (i (- (if neg (- n) n) #x40000000)))
+        (if (or (< i 0) (>= i 512))
+            n
+            (let ((j (if neg (+ i 512) i)))
+              (unless (simple-vector-p *rt-key-cache*)
+                (setq *rt-key-cache* (make-array 1024 :initial-element nil)))
+              (or (svref *rt-key-cache* j) (setf (svref *rt-key-cache* j) n)))))))
+
 (defun %jit-register-module (names bc entry ft-list fn-table rt-table lam-offsets)
   (%jit-note-source names)
   (when (and (boundp (quote *%load-depth*)) (eql *%load-depth* 1))
@@ -2744,8 +2763,8 @@
   "THE OTHER EXPLICIT CLEAN STEP before a save (kiln runs it after JIT-PRUNE):
    one narrow string per name across the image's name tables --
    *SYMBOL-FUNCTION-TABLE*'s keys, *JIT-SOURCE-LINKS*'s keys, *SYM-NAME-TABLE*'s
-   values.  The image fills those from its own literals, a separate copy per
-   table; on a Zero network core that was 9000 entries and 0.4 MB of heap.
+   values, the runtime-table names of the modules *JIT-MODULE-REGISTRY* keeps.
+   The image fills those from its own literals, a separate copy per table; on a Zero network core that was 9000 entries and 0.4 MB of heap.
    The table that matches them up is local and dropped with the call: kept in
    the image, canonicalising as the JIT went, it cost more than it saved.
    Returns how many entries changed."
@@ -2756,7 +2775,19 @@
        (%narrow-table-keys *jit-source-links* canon)
        (%narrow-table-values (if (boundp (quote *sym-name-table*))
                                  *sym-name-table* nil)
-                             canon))))
+                             canon)
+       ;; each kept module's runtime table: the names it calls out to, a copy per
+       ;; module ("%WRONG-NARGS" 415 times in the Palm signer's core)
+       (let ((n 0) (seen nil))
+         (when (hash-table-p *jit-module-registry*)
+           (maphash (lambda (k m)
+                      k
+                      (let ((rt (fifth m)))
+                        (unless (member rt seen :test (function eq))
+                          (setq seen (cons rt seen))
+                          (setq n (+ n (%narrow-table-values rt canon))))))
+                    *jit-module-registry*))
+         n))))
 
 (defun %canonical-name (name canon)
   "NAME's one narrow string in CANON (an EQUAL table), entered on first sight."
@@ -4929,10 +4960,10 @@
               (let ((info (make-function-info :name name :bytecode-offset rt-next
                                               :bytecode-length 0)))
                 (setf (gethash name *functions*) info)
-                (setf (gethash rt-next rt-table) name)
+                (setf (gethash (%rt-canon-key rt-next) rt-table) name)
                 ;; The interpreter's per-stub cache cell (%mvm-rt-cell-fn), made HERE
                 ;; on the compiling thread: an actor running this module only RPLACAs it.
-                (setf (gethash (- rt-next) rt-table) (cons nil 0))
+                (setf (gethash (%rt-canon-key (- rt-next)) rt-table) (cons nil 0))
                 (setq rt-next (+ rt-next 1)))))))
       ;; Pass 2: emit bytecode.
       (dolist (e all-ir)
@@ -5878,10 +5909,10 @@
             (let ((info (make-function-info :name name :bytecode-offset rt-next
                                             :bytecode-length 0)))
               (setf (gethash name *functions*) info)
-              (setf (gethash rt-next rt-table) name)
+              (setf (gethash (%rt-canon-key rt-next) rt-table) name)
               ;; The interpreter's per-stub cache cell (%mvm-rt-cell-fn), made HERE
               ;; on the compiling thread: an actor running this module only RPLACAs it.
-              (setf (gethash (- rt-next) rt-table) (cons nil 0))
+              (setf (gethash (%rt-canon-key (- rt-next)) rt-table) (cons nil 0))
               (setq rt-next (+ rt-next 1)))))))
     ;; Pass 2: emit (CALLs resolve to in-module OR synthetic offsets via *functions*).
     ;; With *JIT-CAPTURE-INSNS*, the encoder also hands back every instruction

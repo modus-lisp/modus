@@ -41,6 +41,13 @@
 
 ;;; THE TIER'S STATE HAS NO INITIAL VALUES, on purpose (see jit-i386-native).
 (defvar *narm-off*)
+(defvar *narm-shared-stubs* nil
+  "An EQUAL hash table, KEY -> the absolute address of a shared stub some earlier module
+   wrote into the code area: (:STORE ADDR VALUE) a SET-NARGS/SET-MV-COUNT store, (:CONS
+   CAR CDR) a CONS entry, (:ROUTINE . KEY) a register routine.  The area only grows, so
+   a stub once written serves every later module; each module wrote its own before
+   (~3,800 copies of the nargs store alone in the Palm signer image).")
+
 (defvar *narm-ready*)
 (defvar *narm-exports*)
 (defvar *narm-why*)
@@ -182,6 +189,7 @@ the image: a DEFVAR's initform does not run there).")
     (unless (integerp *mvm-label-counter*) (setq *mvm-label-counter* 0))
     (%narm-find-exports)
     (%narm-area)
+    (setq *narm-shared-stubs* nil)          ; the area starts empty
     ;; mvm-eval's registry is made lazily, and only while the variable is BOUND
     (unless (hash-table-p *jit-module-registry*)
       (setq *jit-module-registry* (make-hash-table :test (function equal))))
@@ -199,6 +207,36 @@ the image: a DEFVAR's initform does not run there).")
 ;;; Translation
 
 (defvar *narm-veneers*)
+
+(defun %narm-stubs-in-reach (buf base)
+  "Bind this module's stub alists to the shared stubs within a BL's reach of BASE, marked
+   emitted: a site asking for one branches to the copy already in the area."
+  (when (hash-table-p *narm-shared-stubs*)
+    (maphash (lambda (key addr)
+               (when (< (abs (- addr base)) #x1F00000)
+                 (let ((l (%narm-abs-label buf base addr)))
+                   (push l *arm32-stubs-emitted*)
+                   (case (car key)
+                     (:store (push (cons (cons (second key) (third key)) l) *arm32-const-store-stubs*))
+                     (:cons (push (cons (cons (second key) (third key)) l) *arm32-cons-stubs*))
+                     (:routine (push (cons (cdr key) l) *arm32-reg-routines*))))))
+             *narm-shared-stubs*)))
+
+(defun %narm-stubs-record (buf base)
+  "After a module is written at BASE: the stubs it emitted itself, into *NARM-SHARED-STUBS*."
+  (unless (hash-table-p *narm-shared-stubs*)
+    (setq *narm-shared-stubs* (make-hash-table :test (function equal))))
+  (let ((labels (arm32-buffer-labels buf)))
+    (flet ((rec (key l)
+             (let ((i (gethash l labels)))
+               (when (and i (not (gethash key *narm-shared-stubs*)))
+                 (setf (gethash key *narm-shared-stubs*) (+ base (* 4 i)))))))
+      (dolist (e *arm32-const-store-stubs*)
+        (rec (list :store (car (car e)) (cdr (car e))) (cdr e)))
+      (dolist (e *arm32-cons-stubs*)
+        (rec (list :cons (car (car e)) (cdr (car e))) (cdr e)))
+      (dolist (e *arm32-reg-routines*)
+        (rec (cons :routine (car e)) (cdr e))))))
 
 (defun %narm-abs-label (buf base addr)
   "A label a branch from this module reaches absolute ADDR by, for a buffer written at BASE:
@@ -456,7 +494,8 @@ the image: a DEFVAR's initform does not run there).")
              (*arm32-op-bytes* nil)
              (*arm32-bytecode* bc)
              (*arm32-label-map* nil)
-             (entries (%narm-emit-module buf base bc fns fn-table rt)))
+             (entries (progn (%narm-stubs-in-reach buf base)
+                             (%narm-emit-module buf base bc fns fn-table rt))))
         (when (and entries *arm32-unimpl-opcodes*)
           (setq *narm-why* (list :unimplemented *arm32-unimpl-opcodes*) entries nil))
         (when entries
@@ -476,7 +515,8 @@ the image: a DEFVAR's initform does not run there).")
                       (setf (mem-ref (+ a 2) :u16) (ash w -16))))
                   (%jit-icache-flush base size)
                   (setq *narm-words* (+ *narm-words* n))
-                  (setq *narm-ptr* (+ base size))))))
+                  (setq *narm-ptr* (+ base size))
+                  (%narm-stubs-record buf base)))))
         (mapcar (lambda (e) (cons (car e) (%narm-object (+ base (* 4 (cdr e)) 3)))) entries)))))
 
 (defun %narm-translate (m &optional with-thunk)

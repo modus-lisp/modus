@@ -3615,6 +3615,13 @@
     (%ht-addr-stale ht)
     alist))
 
+(defun %ht-dict-entries (ht)
+  "HT's packed entry vector when it is a dict (word 0 the count used, then key, value
+   pairs from word 2; a removed entry's key is the vector itself), else NIL: the
+   MAPHASH expansion walks it in place."
+  (let ((holder (%ht-bucket-holder ht)))
+    (and holder (consp (%ht-h-vec holder)) (cdr (%ht-h-vec holder)))))
+
 (defun %ht-pairs (ht)
   "HT's entries as a fresh alist of (K . V), oldest first (insertion order, see
    MAPHASH): a dict's packed entries, then the keys on the table's alist.  For
@@ -3622,23 +3629,17 @@
   (let ((holder (%ht-bucket-holder ht)))
     (if (and holder (consp (%ht-h-vec holder)))
         (let* ((d (%ht-h-vec holder)) (e (cdr d))
-               (used (%word-aref e 0)) (j 0) (acc nil))
-          ;; ACC is built newest first: the dict's entries, then the alist's
-          ;; (already newest first) in front of them; one NREVERSE at the end
+               (j (- (%word-aref e 0) 1)) (acc (%ht-alist-oldest-first (car ht))))
+          ;; ACC starts as the alist's keys oldest first (the alist is newest first);
+          ;; the dict's entries go in front of them from the last back, so the result
+          ;; is oldest first with no second copy of the spine
           (loop
-            (when (>= j used) (return nil))
+            (when (< j 0) (return nil))
             (let ((k (%word-aref e (+ 2 (+ j j)))))
               (unless (eq k e)
                 (setq acc (cons (cons k (%word-aref e (+ 3 (+ j j)))) acc))))
-            (setq j (+ j 1)))
-          (let ((cur (car ht)) (front nil))
-            (loop
-              (when (null cur) (return nil))
-              (setq front (cons (car cur) front))
-              (setq cur (cdr cur)))
-            ;; FRONT is the alist oldest first; ACC the dict newest first
-            (let ((out (%ht-alist-oldest-first acc)))
-              (if front (nconc out front) out))))
+            (setq j (- j 1)))
+          acc)
         (%ht-alist-oldest-first (car ht)))))
 
 (defun hash-table-count (ht)

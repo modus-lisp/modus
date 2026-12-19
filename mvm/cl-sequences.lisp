@@ -1931,11 +1931,17 @@
    first.  What the compiler turns a non-lambda MAPHASH into, so it must not
    call MAPHASH (that recursed until the stack ran out).  Same walk as
    prelude.lisp MAPHASH."
-  (let ((cur (%ht-pairs ht)))
-    (loop (when (null cur) (return nil))
-      (let ((pair (car cur)))
-        (funcall fn (car pair) (cdr pair)))
-      (setq cur (cdr cur)))))
+  ;; a dict's entries in place (no copy of the table), then its alist's
+  (let* ((e (%ht-dict-entries ht)) (n (if e (%word-aref e 0) 0)) (j 0))
+    (loop (when (>= j n) (return nil))
+      (let ((k (%word-aref e (+ 2 (+ j j)))))
+        (unless (eq k e) (funcall fn k (%word-aref e (+ 3 (+ j j))))))
+      (setq j (+ j 1)))
+    (let ((cur (%ht-alist-oldest-first (car ht))))
+      (loop (when (null cur) (return nil))
+        (let ((pair (car cur)))
+          (funcall fn (car pair) (cdr pair)))
+        (setq cur (cdr cur))))))
 (defun array-element-type (a)
   "Return the element type the array A is specialized to (CLHS 15.2.13).
    For a native multi-dim/specialized array (MDA) consult its stored

@@ -10687,15 +10687,38 @@
                    (ht-tmp (%mvm-gensym "MH-HT"))
                    (cur-tmp (%mvm-gensym "MH-CUR"))
                    (pair-tmp (%mvm-gensym "MH-PAIR")))
-              `(let ((,ht-tmp ,ht-form))
-                 ;; %HT-PAIRS: the table's own alist, or a dict's entries as one
-                 (let ((,cur-tmp (%ht-pairs ,ht-tmp)))
-                   (loop (when (null ,cur-tmp) (return nil))
-                     (let ((,pair-tmp (car ,cur-tmp)))
-                       (let ((,k-var (car ,pair-tmp))
-                             (,v-var (cdr ,pair-tmp)))
-                         ,@body))
-                     (setq ,cur-tmp (cdr ,cur-tmp))))))
+              ;; A dict's packed entries IN PLACE, as prelude's MAPHASH walks them (a
+              ;; REMHASH leaves the vector itself as the key, skipped), then the keys on
+              ;; the table's alist.  It walked %HT-PAIRS, a fresh alist of the whole table
+              ;; -- 48 bytes an entry: on the Palm (16 MB) printing a function MAPHASHes
+              ;; the 7,321-entry function table and that copy, 351 KB, ran out of heap.
+              ;; The body appears once: one loop, the dict's part first.
+              (let ((e-tmp (%mvm-gensym "MH-E")) (n-tmp (%mvm-gensym "MH-N"))
+                    (j-tmp (%mvm-gensym "MH-J")) (k-tmp (%mvm-gensym "MH-K"))
+                    (v-tmp (%mvm-gensym "MH-V")) (a-tmp (%mvm-gensym "MH-A")))
+                `(let* ((,ht-tmp ,ht-form)
+                        (,e-tmp (%ht-dict-entries ,ht-tmp))
+                        (,n-tmp (if ,e-tmp (%word-aref ,e-tmp 0) 0))
+                        (,j-tmp 0) (,cur-tmp nil) (,a-tmp nil) (,k-tmp nil) (,v-tmp nil)
+                        (,pair-tmp nil))
+                   (loop
+                     (setq ,pair-tmp nil)
+                     (if (< ,j-tmp ,n-tmp)
+                         (progn
+                           (setq ,k-tmp (%word-aref ,e-tmp (+ 2 (+ ,j-tmp ,j-tmp))))
+                           (unless (eq ,k-tmp ,e-tmp)
+                             (setq ,v-tmp (%word-aref ,e-tmp (+ 3 (+ ,j-tmp ,j-tmp)))
+                                   ,pair-tmp t))
+                           (setq ,j-tmp (+ ,j-tmp 1)))
+                         (progn
+                           (unless ,a-tmp
+                             (setq ,a-tmp t ,cur-tmp (%ht-alist-oldest-first (car ,ht-tmp))))
+                           (when (null ,cur-tmp) (return nil))
+                           (setq ,k-tmp (car (car ,cur-tmp)) ,v-tmp (cdr (car ,cur-tmp))
+                                 ,pair-tmp t ,cur-tmp (cdr ,cur-tmp))))
+                     (when ,pair-tmp
+                       (let ((,k-var ,k-tmp) (,v-var ,v-tmp))
+                         ,@body))))))
             ;; Non-lambda: delegate to function version
             `(%maphash-impl ,fn-form ,ht-form))))))))
 

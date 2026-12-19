@@ -56,44 +56,57 @@ static API st my_vol(void *sfs, void **root) {
   st s=real_vol(sfs,root);
   if (!s && *root && F(*root,8)!=(void*)my_open) { real_open=(fop)F(*root,8); F(*root,8)=(void*)my_open; }
   return s; }
+static u64 room=~0ULL;                 /* what one_file may still take: \MEDIA's files share a budget */
 static st slurp(void *root, const u16 *name, u8 **p, u64 *n) {
   void *f=0; st s=((fop)F(root,8))(root,&f,name,1,0); if (s) return s;
   if ((s=((fpos)F(f,56))(f,~0ULL))) return s;
   u64 z=0; if ((s=((f2)F(f,48))(f,&z))) return s;
+  if (z>room) { ((f1)F(f,16))(f); return 0x8000000000000009ULL; }
   if ((s=((fpos)F(f,56))(f,0))) return s;
   u64 at=0xFFFFF000ULL; if ((s=((fpg)F(bs,40))(1,2,(z+4095)>>12,&at))) return s;
   *p=(u8*)at; *n=z; s=pieces((frd)F(f,32),f,n,*p); ((f1)F(f,16))(f);
   return s ? s : *n==z ? 0 : 0x8000000000000019ULL; }
-/* THE CARD'S OWN FILES, for the desk (vessel src/pc-files.lisp): \CONFIG.TXT and \PEAS\*.PEA, read
+/* THE CARD'S OWN FILES, for the desk (vessel src/pc-files.lisp): \CONFIG.TXT, \PEAS\*.PEA and \MEDIA\*
+   (Media's folder, up to MEDIA_ROOM bytes in all: the desk drives no disk on most machines), read
    here because the firmware can read the disk it booted from on every machine and the desk on few.
    Each is in pages of its own (EfiLoaderData: the kernel's heap keeps off it).  The table: "MODUSFIL",
    the count (u64), then at +128 an entry of 128 bytes a file -- its address, its size (u64s), its
    path (ASCII, / between the parts, NUL ended).  0x1D280: "FILE", and at +8 the table's address. */
 #define MAXF 63
+#define MEDIA_ROOM (256ULL<<20)
 static u8 *tab; static u32 nfiles;
 static int lower(int c) { return c>='A'&&c<='Z' ? c+32 : c; }
 static void one_file(void *root, const u16 *path) {
   u8 *p=0, *e=tab+128*(nfiles+1); u64 n=0; u32 i=0; st s;
   if (nfiles>=MAXF) { say(u"first: too many files: "); say(path); say(u" left out\r\n"); return; }
   while (path[i]) { if (path[i]>126 || i>110) { say(u"first: name not usable: "); say(path); say(u"\r\n"); return; } i++; }
-  if ((s=slurp(root,path,&p,&n))) { if (s!=0x800000000000000EULL) { say(u"first: "); say(path); say(u" not read: "); hex(s); say(u"\r\n"); } return; }
+  if ((s=slurp(root,path,&p,&n))) { if (s!=0x800000000000000EULL) { say(u"first: "); say(path); say(s==0x8000000000000009ULL ? u" left out: no room\r\n" : u" not read: "); if (s!=0x8000000000000009ULL) { hex(s); say(u"\r\n"); } } return; }
+  if (room!=~0ULL) room-=n;
   *(u64*)e=(u64)p; *(u64*)(e+8)=n; for (i=1;path[i];i++) e[15+i]=path[i]=='\\'?'/':path[i]; e[15+i]=0; nfiles++;
   say(u"first: "); say(path); say(u" "); num(n); say(u" bytes\r\n"); }
+/* The files of directory DIR (\PEAS\ ...) in order of name, those ending in EXT (3 letters, any
+   case) or all when EXT is 0; read with one_file. */
+static void dir_files(void *root, const u16 *dir, const char *ext) {
+  static u16 names[MAXF][112]; static u8 info[1024]; u32 k=0, m=0; void *d=0; u16 dn[16];
+  while (dir[m] && m<14) { dn[m]=dir[m]; m++; } dn[m-1]=0;        /* without its last backslash */
+  if (((fop)F(root,8))(root,&d,dn,1,0)) return;
+  for (;;) { u64 l=sizeof info; st s=((frd)F(d,32))(d,&l,info); if (s||!l) break;
+    const u16 *q=(u16*)(info+80); u32 n=0; while (q[n]) n++;
+    if ((*(u64*)(info+72)&0x10) || n<1 || n>100 || q[0]=='.' || k>=MAXF) continue;
+    if (ext && (n<5 || q[n-4]!='.' || lower(q[n-3])!=ext[0] || lower(q[n-2])!=ext[1] || lower(q[n-1])!=ext[2])) continue;
+    u16 nm[112]; u32 i=0,j=k; for (;dir[i];i++) nm[i]=dir[i]; for (u32 x=0;x<=n;x++) nm[i+x]=q[x];
+    for (;j;j--) { u32 x=0; while (nm[x] && lower(nm[x])==lower(names[j-1][x])) x++;             /* in order of name */
+      if (lower(nm[x])>=lower(names[j-1][x])) break; for (x=0;x<112;x++) names[j][x]=names[j-1][x]; }
+    for (u32 x=0;x<=i+n;x++) names[j][x]=nm[x]; k++; }
+  ((f1)F(d,16))(d);
+  for (u32 i=0;i<k;i++) one_file(root,names[i]); }
 static void card_files(void *root) {
-  static u16 names[MAXF][112]; static u8 info[1024]; u32 k=0; void *d=0; u64 at=0xFFFFF000ULL;
+  u64 at=0xFFFFF000ULL;
   if (((fpg)F(bs,40))(1,2,2,&at)) return;
   tab=(u8*)at; for (u32 i=0;i<8192;i++) ((volatile u8*)tab)[i]=0;
   one_file(root,u"\\CONFIG.TXT");
-  if (!((fop)F(root,8))(root,&d,u"\\PEAS",1,0)) {
-    for (;;) { u64 l=sizeof info; st s=((frd)F(d,32))(d,&l,info); if (s||!l) break;
-      const u16 *q=(u16*)(info+80); u32 n=0; while (q[n]) n++;
-      if ((*(u64*)(info+72)&0x10) || n<5 || n>100 || q[0]=='.' || q[n-4]!='.' || lower(q[n-3])!='p' || lower(q[n-2])!='e' || lower(q[n-1])!='a' || k>=MAXF) continue;
-      u16 nm[112]; const u16 *pre=u"\\PEAS\\"; u32 i=0,j=k; for (;pre[i];i++) nm[i]=pre[i]; for (u32 x=0;x<=n;x++) nm[i+x]=q[x];
-      for (;j;j--) { u32 x=0; while (nm[x] && lower(nm[x])==lower(names[j-1][x])) x++;             /* in order of name */
-        if (lower(nm[x])>=lower(names[j-1][x])) break; for (x=0;x<112;x++) names[j][x]=names[j-1][x]; }
-      for (u32 x=0;x<=i+n;x++) names[j][x]=nm[x]; k++; }
-    ((f1)F(d,16))(d); }
-  for (u32 i=0;i<k;i++) one_file(root,names[i]);
+  dir_files(root,u"\\PEAS\\","pea");
+  room=MEDIA_ROOM; dir_files(root,u"\\MEDIA\\",0); room=~0ULL;
   *(u64*)tab=0x4C49465355444F4DULL; *(u64*)(tab+8)=nfiles; }
 #ifdef DIAG
 /* how much of it the firmware's own LoadImage delivers */

@@ -2112,6 +2112,227 @@
           (emit-add-reg-reg buf +scratch-reg+ 'r13)
           (emit-pop buf 'r13)))))
 
+;;; ---- INTEGER LANE class (SIMD 2b) on x86-64: SSE2 only ---------------------------------
+;;; The F vregs are xmm2..13 (X64-FPP); xmm0, xmm1, xmm14 and xmm15 are this class's
+;;; scratch (nothing else holds a value in them across an instruction).  Every arm is
+;;; the interpreter's reference arm (interp.lisp %VLANE-*) in SSE2, the x86-64 baseline,
+;;; so it runs on every x64 machine: no SSSE3/SSE4.1 (PSHUFB, PMULLD, PMOVSX, PABSW).
+;;; An 8-byte (.8B/.4H/.2S) result zeroes the upper 8 bytes, as NEON's D-register writes
+;;; and the reference do.  RAX is scratch (as for the FP lane loads); R13 is saved.
+
+(defun %xv (buf op d s) (x64-sse-rr buf #x66 nil op d s))          ; 66 0F OP /r
+(defun %xmov (buf d s) (unless (= d s) (%xv buf #x6F d s)))         ; movdqa d, s
+(defun %xzero (buf x) (%xv buf #xEF x x))                            ; pxor x, x
+(defun %xlow64 (buf d s) (x64-sse-rr buf #xF3 nil #x7E d s))         ; movq d, s (upper zeroed)
+(defun %xsh (buf op ext x imm)
+  "66 [REX.B] 0F OP /EXT ib: the immediate shifts (71 w, 72 d, 73 q/dq)."
+  (emit-bytes buf #x66)
+  (when (>= x 8) (emit-bytes buf #x41))
+  (emit-bytes buf #x0F op (logior #xC0 (ash ext 3) (logand x 7)) imm))
+(defun %xshuf (buf prefix op d s imm)
+  "PSHUFD (66 70) / PSHUFLW (F2 70) / PSHUFHW (F3 70) / SHUFPS (NP C6) / PEXTRW (66 C5)."
+  (x64-sse-rr buf prefix nil op d s)
+  (emit-bytes buf imm))
+(defun %xconst (buf x u32)
+  "Every dword lane of xmm X := U32 (R13 saved around it)."
+  (emit-push buf 'r13)
+  (emit-bytes buf #x41 #xBD (ldb (byte 8 0) u32) (ldb (byte 8 8) u32)
+              (ldb (byte 8 16) u32) (ldb (byte 8 24) u32))            ; mov r13d, imm32
+  (x64-sse-rr buf #x66 nil #x6E x 13)                                  ; movd x, r13d
+  (emit-pop buf 'r13)
+  (%xshuf buf #x66 #x70 x x 0))                                        ; pshufd x, x, 0
+(defun %xwords-one (buf x) (%xv buf #x75 x x) (%xsh buf #x71 2 x 15))  ; pcmpeqw; psrlw 15: 1 per word
+(defun %xdwords-one (buf x) (%xv buf #x76 x x) (%xsh buf #x72 2 x 31)) ; 1 per dword
+
+(defun emit-u8-lane-addr (buf varr vidx)
+  "RAX := Varr + (Vidx >> 1): byte index Vidx of a u8 array is at [rax+7]."
+  (if (eq (vreg-phys varr) +scratch-reg+)
+      (emit-x64-index-vr-array buf vidx 1 0)
+      (progn
+        (emit-load-vreg buf vidx +scratch-reg+)
+        (emit-sar-reg-imm buf +scratch-reg+ 1)
+        (let ((pobj (vreg-phys varr)))
+          (if pobj
+              (emit-add-reg-reg buf +scratch-reg+ pobj)
+              (progn (emit-push buf 'r13)
+                     (emit-load-vreg buf varr 'r13)
+                     (emit-add-reg-reg buf +scratch-reg+ 'r13)
+                     (emit-pop buf 'r13)))))))
+
+(defun %x-mulh32 (buf lo hi a b)
+  "xmm LO := the low four s32 products a*b of s16 lanes A, B; HI := the high four."
+  (%xmov buf lo a) (%xv buf #xD5 lo b)                  ; pmullw lo, b
+  (%xmov buf hi a) (%xv buf #xE5 hi b)                  ; pmulhw hi, b
+  (%xmov buf 1 lo)
+  (%xv buf #x61 lo hi)                                  ; punpcklwd lo, hi -> products 0..3
+  (%xv buf #x69 1 hi)                                   ; punpckhwd xmm1, hi -> products 4..7
+  (%xmov buf hi 1))
+
+(defun %x-s16-op (buf sub d a b)
+  "The s16x8 multiply family into xmm0: 0 add 1 sub 2 mul 3 mla 4 mls 5 sqdmulh 6 sqrdmulh,
+   D the destination (its old value the accumulator)."
+  (case sub
+    (0 (%xmov buf 0 a) (%xv buf #xFD 0 b))
+    (1 (%xmov buf 0 a) (%xv buf #xF9 0 b))
+    (2 (%xmov buf 0 a) (%xv buf #xD5 0 b))
+    ((3 4) (%xmov buf 0 a) (%xv buf #xD5 0 b)
+     (%xmov buf 1 0) (%xmov buf 0 d) (%xv buf (if (= sub 3) #xFD #xF9) 0 1))
+    (t ;; (2ab [+2^15]) >> 16 saturated = ((ab [+2^14]) >> 15), packssdw saturates
+     (%x-mulh32 buf 0 14 a b)
+     (when (= sub 6) (%xconst buf 15 #x4000) (%xv buf #xFE 0 15) (%xv buf #xFE 14 15))
+     (%xsh buf #x72 4 0 15) (%xsh buf #x72 4 14 15)    ; psrad 15
+     (%xv buf #x6B 0 14))))                             ; packssdw xmm0, xmm14
+
+(defun emit-x64-vi (buf opcode ops)
+  "One integer-lane instruction (see interp.lisp's arms for each one's meaning)."
+  (macrolet ((f (n) `(x64-fpp (nth ,n ops))))
+    (cond
+      ((= opcode +op-vi-ld+)                                    ; (vi-ld Fd Varr Vidx w)
+       (emit-u8-lane-addr buf (nth 1 ops) (nth 2 ops))
+       (let ((d (f 0)) (w (nth 3 ops)))
+         (cond ((= w 4) (x64-sse-rax7 buf #x66 #x6E d))         ; movd
+               ((= w 8) (x64-sse-rax7 buf #xF3 #x7E d))         ; movq
+               (t (x64-sse-rax7 buf #xF3 #x6F d)))))            ; movdqu
+      ((= opcode +op-vi-st+)                                    ; (vi-st Varr Vidx Fs w)
+       (emit-u8-lane-addr buf (nth 0 ops) (nth 1 ops))
+       (let ((s (f 2)) (w (nth 3 ops)))
+         (cond ((= w 4) (x64-sse-rax7 buf #x66 #x7E s))
+               ((= w 8) (x64-sse-rax7 buf #x66 #xD6 s))
+               (t (x64-sse-rax7 buf #xF3 #x7F s)))))
+      ((= opcode +op-vi-dup+)                                   ; (vi-dup Fd Vsrc kind)
+       (let ((d (f 0)) (kind (nth 2 ops)))
+         (emit-push buf 'r13)
+         (emit-load-vreg buf (nth 1 ops) 'r13)
+         (emit-sar-reg-imm buf 'r13 1)
+         (case kind
+           (1 (emit-bytes buf #x45 #x0F #xB6 #xED                ; movzx r13d, r13b
+                          #x45 #x69 #xED #x01 #x01 #x01 #x01))   ; imul r13d, r13d, 0x01010101
+           (2 (emit-bytes buf #x45 #x0F #xB7 #xED                ; movzx r13d, r13w
+                          #x45 #x69 #xED #x01 #x00 #x01 #x00)))  ; imul r13d, r13d, 0x00010001
+         (x64-sse-rr buf #x66 nil #x6E d 13)                     ; movd d, r13d
+         (emit-pop buf 'r13)
+         (%xshuf buf #x66 #x70 d d 0)))                          ; pshufd d, d, 0
+      ((= opcode +op-vi-movi+)                                  ; (vi-movi Fd kind val)
+       (let* ((kind (nth 1 ops)) (val (nth 2 ops))
+              (u (case kind
+                   (1 (* val #x01010101))
+                   (2 (* val #x00010001))
+                   (3 (* (logand (lognot val) #xFFFF) #x00010001))
+                   (t val))))
+         (%xconst buf (f 0) (logand u #xFFFFFFFF))))
+      ((= opcode +op-vi-un+)                                    ; (vi-un Fd Fs sub)
+       (let ((d (f 0)) (s (f 1)) (sub (nth 2 ops)))
+         (case sub
+           (0 (%xzero buf 1) (%xmov buf 0 s) (%xv buf #x60 0 1) (%xmov buf d 0))       ; uxtl: punpcklbw 0
+           (1 (%xzero buf 1) (%xmov buf 0 s) (%xv buf #x67 0 1) (%xmov buf d 0))       ; sqxtun: packuswb
+           (2 (%xmov buf 0 s) (%xv buf #x61 0 0) (%xsh buf #x72 4 0 16) (%xmov buf d 0)) ; sxtl: punpcklwd; psrad 16
+           ((3 7)                                                                      ; xtn / xtn2
+            (%xmov buf 0 s) (%xsh buf #x72 6 0 16) (%xsh buf #x72 4 0 16)              ; pslld 16; psrad 16
+            (%xzero buf 1) (%xv buf #x6B 0 1)                                         ; packssdw (exact now)
+            (if (= sub 3) (%xmov buf d 0) (%xv buf #x6C d 0)))                         ; xtn2: punpcklqdq d, xmm0
+           ((8 9) (%xzero buf 1) (%xmov buf 0 s) (%xv buf #x6B 0 1)                    ; sqxtn(2): packssdw
+            (if (= sub 8) (%xmov buf d 0) (%xv buf #x6C d 0)))
+           (5 (%xmov buf 0 s) (%xv buf #x69 0 0) (%xsh buf #x72 4 0 16) (%xmov buf d 0)) ; sxtl2: punpckhwd; psrad
+           (6 (%xzero buf 1) (%xmov buf 0 s) (%xv buf #x68 0 1) (%xmov buf d 0))       ; uxtl2: punpckhbw 0
+           (10 (%xmov buf 0 s) (%xv buf #x60 0 0) (%xsh buf #x71 4 0 8) (%xmov buf d 0))  ; sxtl8: low 8 bytes -> 8 words
+           (11 (%xmov buf 0 s) (%xmov buf 1 0) (%xsh buf #x71 4 1 15)                  ; abs: (x^m)-m
+            (%xv buf #xEF 0 1) (%xv buf #xF9 0 1) (%xmov buf d 0))
+           (12 (x64-sse-rr buf nil nil #x5B d s))                                     ; cvtdq2ps
+           (t (%xmov buf d s)))))
+      ((= opcode +op-vi-shift+)                                 ; (vi-shift Fd Fs sub n)
+       (let ((d (f 0)) (s (f 1)) (sub (nth 2 ops)) (n (nth 3 ops)))
+         (case sub
+           ((0 5)                       ; rounding narrow: (x>>n) + ((x>>(n-1))&1), exact, then saturate
+            (let ((sh (if (= sub 0) #x71 #x72)))
+              (%xmov buf 0 s) (%xmov buf 1 s)
+              (%xsh buf sh 4 0 n)
+              (%xsh buf sh 4 1 (- n 1))
+              (if (= sub 0) (%xwords-one buf 15) (%xdwords-one buf 15))
+              (%xv buf #xDB 1 15)                                   ; pand
+              (%xv buf (if (= sub 0) #xFD #xFE) 0 1)                ; paddw / paddd
+              (%xzero buf 1)
+              (%xv buf (if (= sub 0) #x67 #x6B) 0 1)                ; packuswb / packssdw with 0
+              (%xmov buf d 0)))
+           (1 (%xmov buf 0 s) (%xsh buf #x71 4 0 (min n 15)) (%xmov buf d 0))         ; psraw
+           (2 (%xmov buf 0 s) (%xsh buf #x71 6 0 n) (%xmov buf d 0))                  ; psllw
+           (4 (%xmov buf 0 s) (%xsh buf #x72 4 0 (min n 31)) (%xmov buf d 0))         ; psrad
+           (3 (%xmov buf 0 s) (%xmov buf 1 s)                                         ; sshr .16b: via words
+            (%xv buf #x60 0 0) (%xv buf #x68 1 1)                                    ; punpckl/hbw x, x
+            (%xsh buf #x71 4 0 (min 15 (+ 8 n))) (%xsh buf #x71 4 1 (min 15 (+ 8 n)))
+            (%xv buf #x63 0 1) (%xmov buf d 0)))))                                   ; packsswb
+      ((= opcode +op-vi-bin+)                                   ; (vi-bin Fd Fa Fb sub)
+       (let ((d (f 0)) (a (f 1)) (b (f 2)) (sub (nth 3 ops)))
+         (flet ((simple (op) (%xmov buf 0 a) (%xv buf op 0 b)))
+           (cond
+             ((<= sub 6) (%x-s16-op buf sub d a b))
+             ((= sub 7) (%xmov buf 0 a) (%xv buf #xD8 0 b)                          ; uabd: (a-b)+ | (b-a)+
+              (%xmov buf 1 b) (%xv buf #xD8 1 a) (%xv buf #xEB 0 1))
+             ((= sub 8) (%xmov buf 0 a) (%xv buf #xDE 0 b) (%xv buf #x74 0 a))      ; cmhs: max(a,b)==a
+             ((= sub 9) (simple #xDB)) ((= sub 10) (simple #xEB)) ((= sub 11) (simple #xEF))
+             ((= sub 12) (%xmov buf 0 d) (%xv buf #xDB 0 a)                         ; bsl
+              (%xmov buf 1 d) (%xv buf #xDF 1 b) (%xv buf #xEB 0 1))
+             ((= sub 13) (simple #xEC)) ((= sub 14) (simple #xE8))
+             ((= sub 15) (simple #xFC)) ((= sub 16) (simple #xF8))
+             ((= sub 17) (simple #xFE)) ((= sub 18) (simple #xFA))
+             ((= sub 19)                                                           ; mul .4s: two pmuludq
+              (%xmov buf 0 a) (%xv buf #xF4 0 b)
+              (%xmov buf 1 a) (%xsh buf #x73 2 1 32) (%xmov buf 15 b) (%xsh buf #x73 2 15 32)
+              (%xv buf #xF4 1 15)
+              (%xshuf buf #x66 #x70 0 0 #b00001000) (%xshuf buf #x66 #x70 1 1 #b00001000)
+              (%xv buf #x62 0 1))
+             ((= sub 24) (simple #xEA)) ((= sub 25) (simple #xEE))
+             ((= sub 26) (simple #xDA)) ((= sub 27) (simple #xDE))
+             ((= sub 20) (%xshuf buf #xF2 #x70 0 a #b00001000) (%xshuf buf #xF2 #x70 1 b #b00001000) ; trn1 .4h
+              (%xv buf #x61 0 1) (%xlow64 buf 0 0))
+             ((= sub 21) (%xshuf buf #xF2 #x70 0 a #b00001101) (%xshuf buf #xF2 #x70 1 b #b00001101) ; trn2 .4h
+              (%xv buf #x61 0 1) (%xlow64 buf 0 0))
+             ((= sub 22) (simple #x61) (%xlow64 buf 0 0))                            ; zip1 .4h
+             ((= sub 23) (simple #x61) (%xsh buf #x73 3 0 8))                       ; zip2 .4h
+             ((= sub 28) (%xv buf #x75 15 15) (%xsh buf #x71 2 15 8)                ; trn1 .8b
+              (%xmov buf 0 a) (%xv buf #xDB 0 15)
+              (%xmov buf 1 b) (%xsh buf #x71 6 1 8) (%xv buf #xEB 0 1) (%xlow64 buf 0 0))
+             ((= sub 29) (%xv buf #x75 15 15) (%xsh buf #x71 6 15 8)                ; trn2 .8b
+              (%xmov buf 0 a) (%xsh buf #x71 2 0 8)
+              (%xmov buf 1 b) (%xv buf #xDB 1 15) (%xv buf #xEB 0 1) (%xlow64 buf 0 0))
+             ((= sub 30) (simple #x62) (%xlow64 buf 0 0))                            ; trn1 .2s
+             ((= sub 31) (simple #x62) (%xsh buf #x73 3 0 8))                       ; trn2 .2s
+             ((= sub 32)                                                           ; sdot .4s
+              (%xmov buf 0 a) (%xv buf #x60 0 0) (%xsh buf #x71 4 0 8)              ; a lo -> s16
+              (%xmov buf 1 b) (%xv buf #x60 1 1) (%xsh buf #x71 4 1 8)
+              (%xv buf #xF5 0 1)                                                   ; pmaddwd: pairs 0..3
+              (%xmov buf 14 a) (%xv buf #x68 14 14) (%xsh buf #x71 4 14 8)          ; a hi
+              (%xmov buf 1 b) (%xv buf #x68 1 1) (%xsh buf #x71 4 1 8)
+              (%xv buf #xF5 14 1)                                                  ; pairs 4..7
+              (%xmov buf 1 0)
+              (%xshuf buf nil #xC6 0 14 #b10001000) (%xshuf buf nil #xC6 1 14 #b11011101)
+              (%xv buf #xFE 0 1) (%xv buf #xFE 0 d))                               ; + accumulator
+             ((= sub 33) (%xmov buf 0 a) (%xmov buf 1 a)                            ; addp .4s
+              (%xshuf buf nil #xC6 0 b #b10001000) (%xshuf buf nil #xC6 1 b #b11011101)
+              (%xv buf #xFE 0 1))
+             (t (error "MVM x64: vi-bin sub ~D" sub)))
+           (%xmov buf d 0))))
+      ((= opcode +op-vi-umov+)                                  ; (vi-umov Vd Fs kind lane)
+       (let ((s (f 1)) (kind (nth 2 ops)) (lane (nth 3 ops)))
+         (emit-push buf 'r13)
+         (case kind
+           (1 (%xmov buf 0 s) (when (plusp lane) (%xsh buf #x73 3 0 lane))
+            (x64-sse-rr buf #x66 nil #x7E 0 13)                     ; movd r13d, xmm0
+            (emit-bytes buf #x45 #x0F #xB6 #xED))                   ; movzx r13d, r13b
+           (2 (%xshuf buf #x66 #xC5 13 s lane))                     ; pextrw r13d, s, lane
+           (t (%xshuf buf #x66 #x70 0 s lane)
+              (x64-sse-rr buf #x66 nil #x7E 0 13)))
+         (emit-shl-reg-imm buf 'r13 1)
+         (emit-store-vreg buf (nth 0 ops) 'r13)
+         (emit-pop buf 'r13)))
+      ((= opcode +op-vi-lane+)                                  ; (vi-lane Fd Fa Fb sub lane)
+       (let ((d (f 0)) (a (f 1)) (b (f 2)) (sub (nth 3 ops)) (lane (nth 4 ops)))
+         (if (< lane 4)
+             (progn (%xshuf buf #xF2 #x70 15 b (* lane #x55)) (%xv buf #x6C 15 15))
+             (progn (%xshuf buf #xF3 #x70 15 b (* (- lane 4) #x55)) (%xv buf #x6D 15 15)))
+         (%x-s16-op buf (case sub (0 3) (1 4) (2 2) (3 5) (t 6)) d a 15)
+         (%xmov buf d 0)))
+      (t (error "MVM x64: integer-lane opcode #x~X" opcode)))))
+
 (defun emit-float-store-bits (buf base src tmp)
   "Split the 64-bit IEEE bit pattern in SRC into four tagged 16-bit chunks and
    store them into slots 0..3 of the object whose RAW base is BASE (offsets
@@ -7375,11 +7596,9 @@
                  (emit-bytes buf #xF3 #x48 #xAB)))             ; rep stosq
            (emit-bytes buf #x5F #x5A #x59 #x58)))                  ; pop rdi/rdx/rcx/rax
 
-        ;; ---- INTEGER LANE class (SIMD 2b): no SSE arm yet.  SIGNAL, so the
-        ;; runtime JIT's %jit-translate-page returns NIL and the module runs
-        ;; through the interpreter's reference arm — never a runtime trap.
+        ;; ---- INTEGER LANE class (SIMD 2b): SSE2 (EMIT-X64-VI) ----
         ((and (>= opcode +op-vi-ld+) (<= opcode +op-vi-lane+))
-         (error "MVM x64: integer-lane opcode #x~X not implemented (interpret)" opcode))
+         (emit-x64-vi buf opcode operands))
 
         ;; ============================================
         ;; Unknown Opcode

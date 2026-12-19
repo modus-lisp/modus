@@ -181,8 +181,9 @@ The integer-lane ISA is in (`ab6a927`): opcodes `#xE2`–`#xEA`, interpreter
 reference arms, assembler-verified NEON encodings (aarch64-linux-gnu-as), the
 `%vi-*` compiler primitives, and the `VI-PACK` register-resident LET class on
 the existing FP vregs (v2..v7).  A vector value cannot escape (compile error);
-x64 signals so the module falls to the interpreter reference.  `tests/simd/
-vi-probe.lisp`: 13 probes pass on the Pi 5 both JIT (NEON) and MODUS_NO_JIT=1.
+x64 signalled so the module fell to the interpreter reference (until 2026-12-19,
+below).  `tests/simd/vi-probe.lisp`: 13 probes pass on the Pi 5 both JIT (NEON)
+and MODUS_NO_JIT=1.
 
 First kernel: reel's six-tap `mc-filter` (`reel/src/decode/inter-neon.lisp`,
 `#+modus`, last-defun-wins; commit reel `edef631`).  **Bit-exact with the
@@ -197,6 +198,27 @@ fewer instructions — an optimisation, the current form is the correctness
 baseline.  NEXT by profile weight: add-residual + vp8-idct (30 ms/frame), then
 the loop-filter %edge-* kernels (40 ms).  ANSI gate still owed on ab6a927
 before any of Layer 2b nears main.
+
+### Layer 2b on x64 — SSE2 arm (2026-12-19)
+
+translate-x64 now lowers every integer-lane opcode (`emit-x64-vi`) with SSE2
+only, so it runs on any x86-64.  The VI registers are the FP vregs (xmm2..13);
+xmm0/1/14/15 are scratch.  An 8-byte op zeroes the upper half, as the reference
+does.  Ops with no direct SSE2 instruction are built from several:
+- rounding narrows: `(x>>n) + ((x>>(n-1))&1)`;
+- sqdmulh/sqrdmulh: 32-bit products (pmullw/pmulhw + unpack), psrad 15
+  (+2^14 first for the rounding form), packssdw;
+- mul32: two pmuludq;
+- sdot: pmaddwd;
+- addp: shufps.
+
+Before this, reel's `#+modus` NEON kernels ran in the interpreter on x64, with
+each vector held as a bignum (%VLANE-*).  bbb 640x360 VP8 went from 8440 ms to
+7.8 ms per frame (SBCL 6.4), and the Y/U/V hash over 120 frames is identical to
+SBCL's.  `tests/simd/vi-diff.lisp` (227 kernels x 40 random rounds) gives the
+same TOTAL natively as on an interpreting build.  Bare x64 thread switches
+already save xmm0..15 (vessel test/x64-threads/stubs.s), and the boot ISRs do
+not touch xmm.
 
 ### Layer 2b progress + findings (2026-09-16 late)
 

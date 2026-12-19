@@ -1594,7 +1594,11 @@
     (setq *e2-const-count* 0))
   (let* ((idx *e2-const-count*) (holder *e2-const-pool*) (vec (car holder)))
     (when (>= idx (length vec))
-      (let ((new (make-array (* 2 (length vec)) :initial-element nil)) (i 0))
+      ;; twice as long while short, then a quarter longer: the pool is static in a saved core,
+      ;; and doubling past 32768 slots left 120 KB of NILs in the Palm Signer's (16 MB of RAM)
+      (let ((new (make-array (let ((n (length vec))) (if (< n 4096) (* 2 n) (+ n (ash n -2))))
+                             :initial-element nil))
+            (i 0))
         (loop
           (when (>= i idx) (return nil))
           (setf (aref new i) (aref vec i))

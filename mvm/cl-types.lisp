@@ -334,12 +334,54 @@
     (declare (type double-float xd fn r z s w c) (type fixnum q))
     (if (= q 0) s (if (= q 1) c (if (= q 2) (- s) (- c))))))
 
+(defun %trig-medium-f (x shift)
+  "sin X (SHIFT 0) or cos X (SHIFT 1) of a double |X| < 2^20 pi/2: fdlibm's
+   __ieee754_rem_pio2 medium case, pi/2 in three 33-bit parts and their tails, so N times each
+   part is exact and the remainder is good to ~151 bits before its one rounding (its three steps
+   all taken: fdlibm skips the later ones when the first leaves no cancellation).  The remainder,
+   |R| <= pi/4, goes to %TRIG-SMALL-F with the quadrant in SHIFT.  Before it, arguments from 2^16
+   took the exact bignum reduction: ~550 us a call against ~0.15 (a 20 s tone at 1 kHz is
+   2 pi 20000), and those below took a two-part pi/2 that cancelled near its multiples."
+  ;; part bits: pio2_1 #x3FF921FB54400000 pio2_1t #x3DD0B4611A626331 pio2_2 #x3DD0B4611A600000
+  ;; pio2_2t #x3BA3198A2E037073 pio2_3 #x3BA3198A2E000000 pio2_3t #x397B839A252049C1
+  (let* ((xd x)
+         (fn (- (+ (* xd 0.6366197723675814d0) 6755399441055744d0) 6755399441055744d0))
+         (r (- xd (* fn 1.5707963267341256d0)))
+         ;; the second part, over the first's remainder
+         (t2 r)
+         (w2 (* fn 6.077100506303966d-11))
+         (r2 (- t2 w2))
+         (v2 (- (* fn 2.0222662487959506d-21) (- (- t2 r2) w2)))
+         ;; the third, over the second's
+         (t3 r2)
+         (w3 (* fn 2.0222662487111665d-21))
+         (r3 (- t3 w3))
+         (v3 (- (* fn 8.4784276603689d-32) (- (- t3 r3) w3)))
+         (y (- r3 v3)))
+    (declare (type double-float xd fn r t2 w2 r2 v2 t3 w3 r3 v3 y))
+    (%trig-small-f y (+ shift (the fixnum (truncate fn))))))
+
+(defun %trig-exact-f (x shift)
+  "sin X (SHIFT 0) or cos X (SHIFT 1) of a finite double past %TRIG-MEDIUM-F's range: X reduced
+   exactly by pi/2 (to 1200 bits, as %TRIG-REDUCE-EXACT), the quadrant into SHIFT.  By pi/2 and
+   not 2 pi: a remainder by 2 pi near an odd multiple of pi is pi less a little, and its rounding
+   to a double took the little -- (sin 206525.15945433942d0) was 1.00554d-12, not 1.00567d-12."
+  (let* ((ph (%pi-scaled))                         ; pi/2 * 2^1201
+         (xs (* (rational x) (ash 1 1201)))
+         (k (round xs ph)))
+    (%trig-small-f (float (/ (- xs (* k ph)) (ash 1 1201)) 1d0) (+ shift (logand k 3)))))
+
 (defun %trig-f (x shift)
   "sin X (SHIFT 0) or cos X (SHIFT 1) of any double X."
   (cond ((%float-nonfinite-p x) (%float-sub x x))
-        ((let ((xd x)) (declare (type double-float xd)) (< (abs xd) 65536d0))
+        ;; to pi/4 no reduction; to 2^20 pi/2 the three-part one (the two-part one in
+        ;; %TRIG-SMALL-F alone cancelled near the multiples of pi/2: (sin (* 1000 pi)) was
+        ;; millions of ulps out); past that the exact one
+        ((let ((xd x)) (declare (type double-float xd)) (< (abs xd) 0.7853981633974483d0))
          (%trig-small-f x shift))
-        (t (%trig-small-f (%trig-reduce-exact x) shift))))
+        ((let ((xd x)) (declare (type double-float xd)) (< (abs xd) 1647099d0))
+         (%trig-medium-f x shift))
+        (t (%trig-exact-f x shift))))
 
 (defun %sin-f (x)
   "sin of double X (full-range).  The old Taylor series over [-pi, pi] lost two
@@ -5452,11 +5494,10 @@
       (%program-error "tan requires exactly 1 argument")
       (cond ((and (integerp x) (= x 0)) 0)
             ((and (floatp x) (zerop x)) x)
-            (t (let* ((xf (%any-to-float x))
-                      (r (%trig-reduce-f xf))
-                      (sn (%sin-poly-f r))
-                      (cs (%cos-poly-f r)))
-                 (%irr-result (%float-div sn cs) x))))))
+            ;; sin over cos, each reduced once by %TRIG-F: the Taylor pair over a 2 pi reduction
+            ;; took the bignum reduction from 65536 up (~550 us) and lost ulps near pi
+            (t (let ((xf (%any-to-float x)))
+                 (%irr-result (%float-div (%sin-f xf) (%cos-f xf)) x))))))
 
 (defun asin (x &rest extra)
   (if extra

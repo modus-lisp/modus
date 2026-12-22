@@ -1412,6 +1412,14 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"
   :doc "The same, on hosted arm32 and ppc32: up to the heap.")
 
+(define-fixed-word :68k-sync-arena #x10008000 #x1000 :kind :range :images (:68k-hosted)
+  :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"
+  :doc "The same, on hosted 68k: past the card marks, below the staged argv.")
+
+(define-fixed-word :rv-sync-arena #x10026040 #x1FC0 :kind :range :images (:rv-hosted)
+  :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"
+  :doc "The same, on hosted RV32 and RV64: past the handler-frame extension words, up to the heap.")
+
 (define-fixed-word :i386-bare-hstack-ext #x10020000 #x10000 :kind :range :images (:i386-bare)
   :owner "boot/boot-i386-cl.lisp (+I386-CL-HEXT-VA+)"
   :doc "Handler-frame extension: 2048 frames x 24 bytes, mapped by the boot stub; its address

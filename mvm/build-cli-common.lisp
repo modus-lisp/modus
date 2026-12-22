@@ -2338,7 +2338,7 @@
 (defun %cli-spin (name)
   (if (fboundp '%lisp-spin-form) (funcall '%lisp-spin-form name) ""))
 
-;;; HOSTED i386, arm32, ppc32: THE SB-THREAD SHIM'S PRIMITIVES, single-threaded.  The
+;;; HOSTED i386, arm32, ppc32, 68k, RISC-V: THE SB-THREAD SHIM'S PRIMITIVES, single-threaded.  The
 ;;; shim is boot-evaluated in every image (*SB-SHIM-TEXT*), but its primitives --
 ;;; %SYNC-CELL, %MUTEX-LOCK and the rest -- come from net/hosted-sync.lisp, which only the
 ;;; threaded x64 and AArch64 CLIs carry, or net/bare-sync.lisp, which only the bare images
@@ -2351,19 +2351,27 @@
 ;;; blocks on a lock, so two mutexes sharing a cell cannot wait on each other, and a long
 ;;; session that keeps making framebuffers does not run the arena out.
 (defun %hosted-sync-arena ()
-  "The cell arena's (START END) on a hosted single-threaded CLI that has one, or NIL."
+  "The cell arena's (START END SLEEP) on a hosted single-threaded CLI that has one, or NIL.
+   SLEEP: :NANOSLEEP-32 (nanosleep(2), syscall 162, 32-bit timespec) or the clock_nanosleep
+   syscall number with a 64-bit timespec (RISC-V: RV32 has no nanosleep)."
   (and (not *cli-bare-metal*)
        (case *cli-arch*
-         (:i386 '(#x10020000 #x10030000))            ; BSS, boot/boot-linux-i386.lisp
+         (:i386 '(#x10020000 #x10030000 :nanosleep-32))   ; BSS, boot/boot-linux-i386.lisp
          ;; between the handler frames and the heap, in the stub's own mapping
-         ((:arm32 :ppc32) '(#x10022000 #x10028000)))))
+         ((:arm32 :ppc32) '(#x10022000 #x10028000 :nanosleep-32))
+         ;; past the static cards' marks, below the staged argv
+         (:68k '(#x10008000 #x10009000 :nanosleep-32))
+         ;; past the handler-frame extension's two words, up to the heap
+         (:riscv32 '(#x10026040 #x10028000 407))           ; clock_nanosleep_time64
+         (:riscv64 '(#x10026040 #x10028000 115)))))         ; clock_nanosleep
 
 (when (%hosted-sync-arena)
-  (destructuring-bind (start end) (%hosted-sync-arena)
-    (setf *cli-arch-probe-source*
-          (concatenate 'string *cli-arch-probe-source* (string #\Newline)
-                       (mvm-text "net/bare-sync.lisp")
-                       (format nil "
+  (destructuring-bind (start end sleep) (%hosted-sync-arena)
+    (let ((cells (1- (floor (- end start) 64))))
+      (setf *cli-arch-probe-source*
+            (concatenate 'string *cli-arch-probe-source* (string #\Newline)
+                         (mvm-text "net/bare-sync.lisp")
+                         (format nil "
 (defun %bare-sync-arena () (values ~D ~D))
 (defun %sync-cell ()
   (let* ((n (mem-ref ~D :u32))
@@ -2373,17 +2381,28 @@
     a))
 (defun %monotonic-ns ()
   (* (get-internal-real-time) (floor 1000000000 internal-time-units-per-second)))
-;; nanosleep(2) is syscall 162 on all three; the timespec is the arena's words at +16 / +20.
+"
+                                 start end start (+ start 64) cells cells start)
+                         ;; the timespec is the arena's header words from +16
+                         (if (eq sleep :nanosleep-32)
+                             (format nil "
 (defun %sleep-ms (ms)
   (let ((ms (max ms 0)))
     (setf (mem-ref ~D :u32) (floor ms 1000))
     (setf (mem-ref ~D :u32) (* (mod ms 1000) 1000000))
     (syscall3 162 ~D 0 0))
   nil)
-"
-                               start end start (+ start 64)
-                               (1- (floor (- end start) 64)) (1- (floor (- end start) 64))
-                               start (+ start 16) (+ start 20) (+ start 16))))))
+" (+ start 16) (+ start 20) (+ start 16))
+                             (format nil "
+(defun %sleep-ms (ms)
+  (let ((ms (max ms 0)))
+    (setf (mem-ref ~D :u32) (floor ms 1000))
+    (setf (mem-ref ~D :u32) 0)
+    (setf (mem-ref ~D :u32) (* (mod ms 1000) 1000000))
+    (setf (mem-ref ~D :u32) 0)
+    (syscall6 ~D 1 0 ~D 0 0 0))
+  nil)
+" (+ start 16) (+ start 20) (+ start 24) (+ start 28) sleep (+ start 16))))))))
 
 (defvar *driver-source*
  (concatenate 'string

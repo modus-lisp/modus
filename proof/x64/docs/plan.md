@@ -237,8 +237,17 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    have every instruction specified.  `sub-checked` is the same with `sub` (`Ins.addChk true`):
    all 1,541, 15,972 -> 14,431; 6,267 functions.
 
-Left, by count: `u8-ref` 4,740,
-other traps 4,197, `u8-set` 2,031, then the byte-vector, closure and float ops.
+8. **`u8-ref`/`u8-set`** (`Op.u8ref d o i`, `Op.u8set o i v`): real ops now, with `u8a s o i =
+   Vo + (Vi >> 1) + 7` (the index is a fixnum).  `u8-ref` sets Vd to the byte, tagged (`B + B`);
+   `u8-set` writes the low byte of `Vv >> 1`.  The template builds the address in RAX; an object
+   in VR stays in RAX and the halved index comes through R13 (saved), and a value in VR is halved
+   into R13 before RAX becomes the address (`Proofs/U8.lean`: `u8ref_impl`, `u8set_impl`).  VR is
+   lost (`u8-ref`: unless it is Vd).  The x86 model has `movzx r32, byte [m]` without REX.
+   `gen/templates-u8.txt` (16,000, main c1faeb57): no template differs, none wrong at 20 seeds.
+   All 6,771 in the image: 14,431 -> 7,660; 7,191 functions have every instruction specified.
+
+Left, by count: traps (`0x02` other than enter) 4,197, `ba` 1,081, `mul-checked` 987, `bb` 391,
+then a long tail of byte-vector, closure and float ops.
 
 ## Open decisions 
 

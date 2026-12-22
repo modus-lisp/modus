@@ -10,6 +10,7 @@
 - `GC=1 sbcl --script templates.lisp MODUS-DIR OUT` — the same with the hosted CLI's settings
   (collector, bitmaps, card barrier, shared-store guard).  The templates these change are named
   `gc-<op>` and checked against `emitG`; the others must be the same as in `templates.txt`.
+- `templates-u8.txt` — `u8ref,u8set` (16,000) for modus main c1faeb57 (slice 7).
 - `templates-gc.txt` — its 20,701 `gc-` lines for modus main d89ca2bb (the other 110,267 were
   identical to `templates.txt`'s).
 - The `f-` lines (11,279, the same in both settings) are the frame and call templates, compared with

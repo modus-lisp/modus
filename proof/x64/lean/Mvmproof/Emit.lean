@@ -249,6 +249,35 @@ def arefT (d o i : Nat) : List UInt8 :=
      | none => ePush 13 ++ loadV o 13 ++ eAlu 0x01 0 13 ++ ePop 13) ++
     eLoadM (dest d) 0 7) ++ storeScratch d
 
+/-- `:u8-ref`/`:u8-set`'s address less 7 into RAX: the index halved, plus the object.  When the
+object is in RAX (VR), R13 carries the halved index (`emit-x64-index-vr-array`). -/
+def u8AddrT (o i : Nat) : List UInt8 :=
+  if phys o = some 0 then
+    ePush 13 ++ loadV i 13 ++ eShImm 7 13 1 ++ eAlu 0x01 0 13 ++ ePop 13
+  else
+    (match phys i with
+     | some q => eMovRR 0 q
+     | none => loadV i 0) ++
+    eShImm 7 0 1 ++
+    (match phys o with
+     | some po => eAlu 0x01 0 po
+     | none => ePush 13 ++ loadV o 13 ++ eAlu 0x01 0 13 ++ ePop 13)
+
+/-- `:u8-ref`: `movzx eax, byte [rax + 7]`, `add rax, rax` (the tag), to Vd -/
+def u8refT (d o i : Nat) : List UInt8 :=
+  u8AddrT o i ++ [0x0F, 0xB6, 0x40, 0x07] ++ eAlu 0x01 0 0 ++ eMovRR (dest d) 0 ++ storeScratch d
+
+/-- `:u8-set`: the value halved in R13 (saved), `mov [rax + 7], r13b`.  A value in RAX (VR) is taken
+into R13 before the address is built. -/
+def u8setT (o i v : Nat) : List UInt8 :=
+  (if phys v = some 0 then ePush 13 ++ eMovRR 13 0 ++ eShImm 7 13 1 else []) ++
+  u8AddrT o i ++
+  (if phys v = some 0 then [] else
+    ePush 13 ++ (match phys v with
+     | some pv => eMovRR 13 pv
+     | none => loadV v 13) ++ eShImm 7 13 1) ++
+  [0x44, 0x88, 0x68, 0x07] ++ ePop 13
+
 /-- `:load`: a spilled address through RAX (not saved) -/
 def loadT (d a w : Nat) : List UInt8 :=
   let dd := dest d
@@ -473,6 +502,8 @@ def emit : Op → List UInt8
   | .cdr d s => readAt d s 7
   | .objRef d o idx => readAt d o (8 * idx + 7)
   | .aref d o i => arefT d o i
+  | .u8ref d o i => u8refT d o i
+  | .u8set o i v => u8setT o i v
   | .load d a w => loadT d a w
   | .objTag d s => loadV s (dest d) ++ eAluImm 4 0x25 (dest d) 15 ++ eShImm 4 (dest d) 1 ++ storeScratch d
   | .consp d s => conspT false d s

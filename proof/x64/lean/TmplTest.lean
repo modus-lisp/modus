@@ -76,6 +76,8 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "setcdr", [d, s] => some (.setcdr d s)
   | "objset", [o, i, s] => some (.objSet o i s)
   | "aset", [o, i, s] => some (.aset o i s)
+  | "u8ref", [d, o, i] => some (.u8ref d o i)
+  | "u8set", [o, i, s] => some (.u8set o i s)
   | "store", [a, s, w] => some (.store a s w)
   | "cons", [d, a, b] => some (.cons d a b)
   | "alloccons", [d] => some (.allocCons d)
@@ -186,13 +188,15 @@ def opDest : Op → Option Nat
   | .bor d _ _ | .bxor d _ _ | .mul d _ _ | .div d _ _ | .mod d _ _ | .neg d _ | .inc d | .dec d
   | .shl d _ _ | .shr d _ _ | .sar d _ _ | .car d _ | .cdr d _ | .objRef d _ _ | .aref d _ _
   | .cons d _ _ | .allocCons d | .allocObj d _ _ | .allocVec _ d _
-  | .load d _ _ | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _ | .arrayLen d _ => some d
+  | .load d _ _ | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _ | .arrayLen d _
+  | .u8ref d _ _ => some d
   | _ => none
 
 /-- Vregs a template is known to clobber beyond the spec (div/mod: RAX, RCX, RDX). -/
 def clobbers : Op → Nat → Bool
   | .div d _ _, v | .mod d _ _, v => (v == 5 || v == 6 || v == 16) && v != d
-  | .aset _ _ _, v => v == 16
+  | .aset _ _ _, v | .u8set _ _ _, v => v == 16
+  | .u8ref d _ _, v => v == 16 && v != d
   | _, _ => false
 
 /-- Operands outside `Op.ok`: the bytes are still checked, the behaviour is not claimed
@@ -303,6 +307,7 @@ def check1 (op : Op) (gc : Bool) (code0 : List UInt8) (seed : Nat) : List String
         | .setcar d _ => some (s0.reg d - 1) | .setcdr d _ => some (s0.reg d + 7)
         | .objSet o idx _ => some (s0.reg o + UInt64.ofNat (8 * idx + 7))
         | .aset o i _ => some (s0.reg o + (s0.reg i <<< 2) + 7)
+        | .u8set o i _ => some (u8a s0 o i)
         | .store a _ _ => some (s0.reg a)
         | .cons .. | .allocCons _ | .allocObj .. | .allocVec .. => some (s0.reg 17)
         | _ => none

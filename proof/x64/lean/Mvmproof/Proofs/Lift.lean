@@ -1,6 +1,7 @@
 import Mvmproof.Proofs.Stack
 import Mvmproof.Proofs.Local
 import Mvmproof.Proofs.GcCheck
+import Mvmproof.Proofs.U8
 
 /-!
 # The earlier theorems, inside an activation
@@ -33,6 +34,8 @@ def kO : Op → Nat → Bool
   | .load d a _ => kload d a
   | .aref d o _ => karef d o
   | .aset o _ v => kaset o v
+  | .u8ref d _ _ => fun v => v == 16 && v != d
+  | .u8set .. => fun v => v == 16
   | .cons d a b => kalloc (spilled a || spilled b) d
   | .allocCons d => kalloc false d
   | .allocObj d _ _ | .allocVec _ d _ => kalloc true d
@@ -106,6 +109,9 @@ theorem step_writes {s s' : S} {o : Op} (h : step s o = .next s') {x : UInt64}
       simp only [writes, List.mem_singleton, forall_eq] at hx
       cases h; exact write64_other _ _ _ x hx
     | store a r w =>
+      simp only [writes, List.mem_singleton, forall_eq] at hx
+      cases h; exact writeN_other _ _ _ _ x hx
+    | u8set a i r =>
       simp only [writes, List.mem_singleton, forall_eq] at hx
       cases h; exact writeN_other _ _ _ _ x hx
     | cons d a b =>
@@ -273,6 +279,8 @@ theorem emit_implWP {o : Op} (ho : o.ok) (hs : o.straight = true) : ImplWP (kO o
   | setcdr a b => exact (setcdr_impl ho.1 ho.2).toP
   | objSet a i b => exact (objSet_impl ho.1 ho.2.1 ho.2.2).toP
   | aset a i b => exact (aset_impl ho.1 ho.2.1 ho.2.2).toP
+  | u8ref d a i => exact (u8ref_impl ho.1 ho.2.1 ho.2.2).toW.toP
+  | u8set a i b => exact (u8set_impl ho.1 ho.2.1 ho.2.2).toP
   | store a b w => exact (store_impl ho.1 ho.2.1 ho.2.2).toP
   | cons d a b => exact (cons_impl ho.1 ho.2.1 ho.2.2.1 ho.2.2.2).toP
   | allocCons d => exact (allocCons_impl ho.1 ho.2).toP

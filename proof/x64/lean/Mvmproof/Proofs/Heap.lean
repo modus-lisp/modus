@@ -158,6 +158,7 @@ def reads (s : S) : Op → List (UInt64 × Nat)
   | .cdr _ r => [(s.reg r + 7, 8)]
   | .objRef _ o idx => [(s.reg o + UInt64.ofNat (8 * idx + 7), 8)]
   | .aref _ o i => [(s.reg o + (s.reg i <<< 2) + 7, 8)]
+  | .u8ref _ o i => [(u8a s o i, 1)]
   | .load _ a w => [(s.reg a, 2 ^ w)]
   | .objSubtag _ r | .arrayLen _ r => if isObj (s.reg r) then [(s.reg r - 9, 8)] else []
   | _ => []
@@ -277,7 +278,7 @@ theorem objRef_impl {d o idx : Nat} (hd : okReg d) (ho : okReg o) (hi : idx < 25
 
 /-- The ops that write memory; no other changes it. -/
 def Op.isStore : Op → Bool
-  | .setcar .. | .setcdr .. | .objSet .. | .aset .. | .store .. | .cons .. | .allocObj .. | .allocVec .. => true
+  | .setcar .. | .setcdr .. | .objSet .. | .aset .. | .store .. | .cons .. | .allocObj .. | .allocVec .. | .u8set .. => true
   | _ => false
 
 theorem step_mem {s s' : S} {o : Op} (hn : o.isStore = false) (h : step s o = .next s') :

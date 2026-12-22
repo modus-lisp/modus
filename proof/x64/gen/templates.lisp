@@ -124,6 +124,11 @@
       (out 'objset (list ob idx a) (tmpl modus.mvm::+op-obj-set+ (list ob idx a))))))
     (dolist (ob *regs*) (dolist (i *regs*) (dolist (a *regs*)
       (out 'aset (list ob i a) (tmpl modus.mvm::+op-aset+ (list ob i a))))))
+    ;; byte vectors (slice 7)
+    (dolist (d *regs*) (dolist (ob *regs*) (dolist (i *regs*)
+      (out 'u8ref (list d ob i) (tmpl modus.mvm::+op-u8-ref+ (list d ob i))))))
+    (dolist (ob *regs*) (dolist (i *regs*) (dolist (a *regs*)
+      (out 'u8set (list ob i a) (tmpl modus.mvm::+op-u8-set+ (list ob i a))))))
     (dolist (a *regs*) (dolist (v *regs*) (dolist (w '(0 1 2 3))
       (out 'store (list a v w) (tmpl modus.mvm::+op-store+ (list a v w))))))
     ;; allocation (slice 4); the bitmap mode is the translator's default

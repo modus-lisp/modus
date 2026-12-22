@@ -148,6 +148,10 @@ inductive Op where
   tagged count of bytes.  `ex` (in both): the code checks again after the collection and calls
   the heap-exhausted routine when the object still does not fit. -/
   | gcCheckR (r kind : Nat) (ex : Bool)
+  /-- byte `Vi` (a fixnum) of the byte vector: the byte at `[Vo + Vi/2 + 7]`, as a fixnum -/
+  | u8ref (d o i : Nat)
+  /-- the low byte of `Vs`'s fixnum value to byte `Vi` of the byte vector -/
+  | u8set (o i s : Nat)
   deriving DecidableEq, Repr
 
 /-- The outcome of one instruction: on to the next, to the branch target, to the collector
@@ -172,6 +176,9 @@ def shlW (w : UInt64) (n : Nat) : UInt64 := if n < 64 then w <<< n.toUInt64 else
 def shrW (w : UInt64) (n : Nat) : UInt64 := if n < 64 then w >>> n.toUInt64 else 0
 /-- Arithmetic shift right by `n`: from 63 up, the sign everywhere. -/
 def sarW (w : UInt64) (n : Nat) : UInt64 := (w.toInt64 >>> (min n 63).toUInt64.toInt64).toUInt64
+
+/-- The address of byte `Vi` (a fixnum) of the byte vector `Vo`. -/
+def u8a (s : S) (o i : Nat) : UInt64 := s.reg o + sarW (s.reg i) 1 + 7
 
 /-- A fixnum word's integer: the word shifted right one, arithmetically (its tag dropped). -/
 def untag (w : UInt64) : Int := ival (sarW w 1)
@@ -301,6 +308,8 @@ def step (s : S) : Op → Res
   | .gcCheck => check s (s.reg 17)
   | .gcCheckN n _ => check s (s.reg 17 + UInt64.ofNat n)
   | .gcCheckR r kind _ => check s (checkEnd (s.reg 17) (s.reg r) kind)
+  | .u8ref d o i => .next (s.set d (readZ s.mem (u8a s o i) 1 + readZ s.mem (u8a s o i) 1)).clobber
+  | .u8set o i v => .next { s with mem := writeN s.mem (u8a s o i) (sarW (s.reg v) 1) 1 }.clobber
 
 /-- The registers an instruction reads and writes are slice operands. -/
 def Op.ok : Op → Prop
@@ -312,6 +321,8 @@ def Op.ok : Op → Prop
   | .setcar d s | .setcdr d s => okReg d ∧ okReg s
   | .objSet o idx s => okReg o ∧ okReg s ∧ idx < 256
   | .aset o i s => okReg o ∧ okReg i ∧ okReg s
+  | .u8ref d o i => okReg d ∧ okReg o ∧ okReg i
+  | .u8set o i s => okReg o ∧ okReg i ∧ okReg s
   | .store a s w => okReg a ∧ okReg s ∧ w < 4
   /- the result is not the allocation pointer itself -/
   | .cons d a b => okReg d ∧ d ≠ 17 ∧ okReg a ∧ okReg b

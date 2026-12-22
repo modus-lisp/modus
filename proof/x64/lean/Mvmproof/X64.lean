@@ -368,6 +368,15 @@ def absOperand (rexR : Nat) : List UInt8 → Option (Nat × UInt64)
     else none
   | _ => none
 
+/-- `0F B6 /r` without a prefix, memory: `movzx r32, byte [m]` (the upper half zeroed).  The
+bytes after the `0F`; the length from the `0F` on. -/
+def movzx8 : List UInt8 → Option (Instr × Nat)
+  | c :: m :: r' =>
+    if c.toNat = 0xB6 ∧ m.toNat / 64 ≠ 3 then
+      (memOperand (m.toNat / 64) (m.toNat % 8) 0 r').map fun (bs, d, n) => (.loadZ 1 (m.toNat / 8 % 8) bs d, 3 + n)
+    else none
+  | _ => none
+
 /-- After an FS override (`64`): the forms of the window words. -/
 def decodeWin : List UInt8 → Option (Instr × Nat)
   | c :: m :: sib :: r =>
@@ -427,8 +436,12 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
       | [] => none
     else if o.toNat = 0x0F then
       match r with
-      | c :: m :: sib :: _ :: _ :: _ :: _ :: _ =>
-        if c.toNat = 0x1F ∧ m.toNat = 0x84 ∧ sib.toNat = 0x00 then some (.nop8, 8) else none
+      | c :: m :: r' =>
+        if c.toNat = 0x1F then
+          match r' with
+          | sib :: _ :: _ :: _ :: _ :: _ => if m.toNat = 0x84 ∧ sib.toNat = 0x00 then some (.nop8, 8) else none
+          | _ => none
+        else movzx8 (c :: m :: r')
       | _ => none
     else if o.toNat = 0x41 then
       match r with

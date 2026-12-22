@@ -107,6 +107,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
         | 0x68, [d, n] => .op (.allocVec .array d n) | 0xB9, [d, n] => .op (.allocVec .string d n)
         | 0xC8, [d, n] => .op (.allocVec .u8 d n) | 0xCB, [d, n] => .op (.allocVec .f32 d n)
         | 0xC5, [d, a, b] => .op (.adds d a b) | 0xC6, [d, a, b] => .op (.subs d a b)
+        | 0xC9, [d, o, i] => .op (.u8ref d o i) | 0xCA, [o, i, v] => .op (.u8set o i v)
         | _, _ => other
       else other
   else match r.opc, r.args with

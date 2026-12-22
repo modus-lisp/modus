@@ -36,7 +36,7 @@ def unOp (op : String) (d s n : Nat) : Option Op :=
 
 def regOf (d : Nat) : Res → Option UInt64
   | .next s | .jump s => some (s.reg d)
-  | .undef => none
+  | .gc _ | .undef => none
 
 def brs : List Op := [.beq, .bne, .blt, .bge, .ble, .bgt]
 
@@ -44,7 +44,7 @@ def brs : List Op := [.beq, .bne, .blt, .bge, .ble, .bgt]
 def bits (s : S) (op : Op) : String :=
   match step s op with
   | .next s' => String.join (brs.map fun b => match step s' b with
-      | .jump _ => "1" | .next _ => "0" | .undef => "?")
+      | .jump _ => "1" | .next _ => "0" | .gc _ | .undef => "?")
   | _ => "??????"
 
 /-- A line's op, domain, and (spec, interpreter) outcome as strings. -/
@@ -79,7 +79,7 @@ def check (ws : List String) : Option (String × String × String × String) := 
     let [r, wr, wnil] ← nums [r, wr, wnil] | none
     let o := if op == "bnull" then Op.bnull r else Op.bnnull r
     let s := st (if r == 19 then [(19, wnil)] else [(r, wr), (19, wnil)])
-    let sp := match step s o with | .jump _ => "1" | .next _ => "0" | .undef => "?"
+    let sp := match step s o with | .jump _ => "1" | .next _ => "0" | .gc _ | .undef => "?"
     some (op, (if wr == wnil then "nil" else "word"), sp, t)
   | _ => none
 

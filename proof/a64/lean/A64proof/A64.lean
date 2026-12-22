@@ -10,7 +10,7 @@ encoder.
 
 Every instruction is one 32-bit word.  `decode` reads a word's fields as `Nat` divisions and
 remainders, so an encoder that writes fields as sums of disjoint multiples can be shown to
-decode back by `omega`.  The machine is deterministic for these forms, so `exec` and `step`
+decode back by `omega`.  The machine is deterministic for these forms, so `exec` and `mstep`
 are functions.
 
 Registers by number: x0-x30 are `reg 0`-`reg 30`.  Field value 31 is SP or XZR, depending
@@ -236,7 +236,7 @@ def exec (i : I) (m : A) : A :=
 def fetch (code : List UInt32) (base pc : Nat) : Option UInt32 :=
   if base ≤ pc ∧ (pc - base) % 4 = 0 then code[(pc - base) / 4]? else none
 
-def step (code : List UInt32) (base : Nat) (m : A) : Option A := do
+def mstep (code : List UInt32) (base : Nat) (m : A) : Option A := do
   let w ← fetch code base m.pc.toNat
   let i ← decode w.toNat
   some (exec i m)
@@ -244,6 +244,6 @@ def step (code : List UInt32) (base : Nat) (m : A) : Option A := do
 /-- `k` steps. -/
 def run (code : List UInt32) (base : Nat) : Nat → A → Option A
   | 0, m => some m
-  | k + 1, m => (step code base m).bind (run code base k)
+  | k + 1, m => (mstep code base m).bind (run code base k)
 
 end A64proof

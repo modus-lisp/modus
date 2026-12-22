@@ -25,7 +25,7 @@ theorem run_add (code : List UInt32) (base : Nat) (a b : Nat) (m : A) :
   | succ a ih =>
     rw [show a + 1 + b = (a + b) + 1 by omega]
     simp only [run]
-    cases step code base m with
+    cases mstep code base m with
     | none => rfl
     | some m1 => simp only [Option.bind_some]; exact ih m1
 
@@ -63,7 +63,7 @@ theorem seg_one {w : UInt32} {i : I} (hd : decode w.toNat = some i)
     unfold fetch; rw [if_pos (by omega)]
     rw [show (m.pc.toNat - base) / 4 = j by omega]; exact hw
   refine ⟨exec i m, ?_, ?_, rfl⟩
-  · simp only [List.length_singleton, run, step, hf]
+  · simp only [List.length_singleton, run, mstep, hf]
     simp [hd]
   · rw [hpc, toNat_add]; simp only [List.length_singleton, UInt64.reduceToNat] at hb ⊢; omega
 

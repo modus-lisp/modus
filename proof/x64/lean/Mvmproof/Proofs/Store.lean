@@ -194,9 +194,42 @@ theorem seg_wrap0 {t : Nat} (ht : t < 16) (ht4 : t ≠ 4) {cB : List UInt8} {RB 
   exact ⟨mA, mC, by rw [hA], by rw [hA], by rw [hA]; rfl, hRB, by rw [hD], by rw [hD], by rw [hD]; rfl⟩
 
 
+/-- `seg_wrap0`, and the body starts with the FS base. -/
+theorem seg_wrap0F {t : Nat} (ht : t < 16) (ht4 : t ≠ 4) {cB : List UInt8} {RB : X → X → Prop}
+    (hB : Seg cB RB) :
+    Seg (ePush t ++ cB ++ ePop t) (fun m m' => ∃ mA mC,
+      mA.reg = upd m.reg 4 (m.reg 4 - 8) ∧ mA.mem = write64 m.mem (m.reg 4 - 8) (m.reg t) ∧
+      Fl mA = Fl m ∧ mA.fs = m.fs ∧ RB mA mC ∧
+      m'.reg = upd (upd mC.reg 4 (mC.reg 4 + 8)) t (read64 mC.mem (mC.reg 4)) ∧ m'.mem = mC.mem ∧
+      Fl m' = Fl mC) := by
+  refine (((seg_push ht).seq hB).seq (seg_pop ht ht4)).mono ?_
+  rintro m m' ⟨mC, ⟨mA, hA, hRB⟩, hD⟩
+  exact ⟨mA, mC, by rw [hA], by rw [hA], by rw [hA]; rfl, by rw [hA], hRB, by rw [hD], by rw [hD], by rw [hD]; rfl⟩
+
 theorem upd4 (f : Nat → UInt64) (a : UInt64) (t : Nat) (v : UInt64) {q : Nat} (hq : q ≠ 4) :
     upd (upd f 4 a) t v q = upd f t v q := by
   simp only [upd, if_neg hq]
+
+/-- Push `t`, load vreg `x` into it, run a body (from the FS base), pop `t`. -/
+theorem seg_wrap1F {t x : Nat} (ht : t < 16) (ht4 : t ≠ 4) {cB : List UInt8} {RB : X → X → Prop}
+    (hB : Seg cB RB) :
+    Seg (ePush t ++ (loadV x t ++ cB) ++ ePop t) (fun m m' =>
+      (phys x = none → Dj (m.reg 4 - 8) (vslot m x)) → ∃ mB mC,
+      mB.reg = upd (upd m.reg 4 (m.reg 4 - 8)) t (vget m x) ∧
+      mB.mem = write64 m.mem (m.reg 4 - 8) (m.reg t) ∧ Fl mB = Fl m ∧ mB.fs = m.fs ∧ RB mB mC ∧
+      m'.reg = upd (upd mC.reg 4 (mC.reg 4 + 8)) t (read64 mC.mem (mC.reg 4)) ∧ m'.mem = mC.mem ∧
+      Fl m' = Fl mC) := by
+  refine (seg_wrap0F ht ht4 ((seg_loadV ht).keepFs.seq hB)).mono ?_
+  rintro m m' ⟨mA, mC, rA, memA, fA, sA, ⟨mB, ⟨⟨rB, memB, z, s, c, o⟩, sB⟩, hRB⟩, rD, memD, fD⟩ hdj
+  have vx : vget mA x = vget m x := by
+    cases hp : phys x with
+    | some q => rw [vget_phys hp, vget_phys hp, rA, upd_ne (phys_ne hp).1]
+    | none =>
+      rw [vget_spill hp, vget_spill hp]; unfold vslot
+      rw [memA, rA, upd_ne (by decide)]
+      exact read64_write64_dj _ _ (hdj hp)
+  refine ⟨mB, mC, by rw [rB, vx, rA], by rw [memB, memA], ?_, sB.trans sA, hRB, rD, memD, fD⟩
+  rw [← fA]; simp only [Fl, z, s, c, o]
 
 /-- Push `t`, load vreg `x` into it, run a body, pop `t`. -/
 theorem seg_wrap1 {t x : Nat} (ht : t < 16) (ht4 : t ≠ 4) {cB : List UInt8} {RB : X → X → Prop}
@@ -206,35 +239,28 @@ theorem seg_wrap1 {t x : Nat} (ht : t < 16) (ht4 : t ≠ 4) {cB : List UInt8} {R
       mB.reg = upd (upd m.reg 4 (m.reg 4 - 8)) t (vget m x) ∧
       mB.mem = write64 m.mem (m.reg 4 - 8) (m.reg t) ∧ Fl mB = Fl m ∧ RB mB mC ∧
       m'.reg = upd (upd mC.reg 4 (mC.reg 4 + 8)) t (read64 mC.mem (mC.reg 4)) ∧ m'.mem = mC.mem ∧
-      Fl m' = Fl mC) := by
-  refine (seg_wrap0 ht ht4 ((seg_loadV ht).seq hB)).mono ?_
-  rintro m m' ⟨mA, mC, rA, memA, fA, ⟨mB, ⟨rB, memB, z, s, c, o⟩, hRB⟩, rD, memD, fD⟩ hdj
-  have vx : vget mA x = vget m x := by
-    cases hp : phys x with
-    | some q => rw [vget_phys hp, vget_phys hp, rA, upd_ne (phys_ne hp).1]
-    | none =>
-      rw [vget_spill hp, vget_spill hp]; unfold vslot
-      rw [memA, rA, upd_ne (by decide)]
-      exact read64_write64_dj _ _ (hdj hp)
-  refine ⟨mB, mC, by rw [rB, vx, rA], by rw [memB, memA], ?_, hRB, rD, memD, fD⟩
-  rw [← fA]; simp only [Fl, z, s, c, o]
+      Fl m' = Fl mC) :=
+  (seg_wrap1F (x := x) ht ht4 hB).mono fun _ _ H hdj =>
+    let ⟨mB, mC, a, b, c, _, d, e⟩ := H hdj; ⟨mB, mC, a, b, c, d, e⟩
 
 /-- One operand through a pushed temporary `t`, then the store. -/
-theorem seg_st1 {t x B Sx W : Nat} {off : UInt64} {c : List UInt8} (hc : Seg c (StR B off Sx W))
+theorem seg_st1G {t x B Sx W : Nat} {g : UInt64 → UInt64} {c : List UInt8}
+    (hc : Seg c (fun m m' => StR B (g m.fs) Sx W m m'))
     (ht : t < 16) (ht4 : t ≠ 4) (hB4 : B ≠ 4) (hS4 : Sx ≠ 4) :
     Seg (ePush t ++ (loadV x t ++ c) ++ ePop t) (fun m m' =>
       (phys x = none → Dj (m.reg 4 - 8) (vslot m x)) →
-      Clear (upd m.reg t (vget m x) B + off) W (m.reg 4 - 8) →
+      Clear (upd m.reg t (vget m x) B + g m.fs) W (m.reg 4 - 8) →
       m'.reg = m.reg ∧ Fl m' = Fl m ∧
-      m'.mem = writeN (write64 m.mem (m.reg 4 - 8) (m.reg t)) (upd m.reg t (vget m x) B + off)
+      m'.mem = writeN (write64 m.mem (m.reg 4 - 8) (m.reg t)) (upd m.reg t (vget m x) B + g m.fs)
         (upd m.reg t (vget m x) Sx) W) := by
-  refine (seg_wrap1 ht ht4 hc).mono ?_
+  refine (seg_wrap1F ht ht4 hc).mono ?_
   rintro m m' H hdj hcl
-  obtain ⟨mB, mC, rB, memB, fB, ⟨rC, fC, memC⟩, rD, memD, fD⟩ := H hdj
+  obtain ⟨mB, mC, rB, memB, fB, sB, ⟨rC, fC, memC⟩, rD, memD, fD⟩ := H hdj
+  rw [sB] at memC
   have eB : mB.reg B = upd m.reg t (vget m x) B := by rw [rB]; exact upd4 _ _ _ _ hB4
   have eS : mB.reg Sx = upd m.reg t (vget m x) Sx := by rw [rB]; exact upd4 _ _ _ _ hS4
   have memC' : mC.mem = writeN (write64 m.mem (m.reg 4 - 8) (m.reg t))
-      (upd m.reg t (vget m x) B + off) (upd m.reg t (vget m x) Sx) W := by rw [memC, eB, eS, memB]
+      (upd m.reg t (vget m x) B + g m.fs) (upd m.reg t (vget m x) Sx) W := by rw [memC, eB, eS, memB]
   have c4 : mC.reg 4 = m.reg 4 - 8 := by rw [rC, rB, upd_ne (Ne.symm ht4), upd_eq]
   refine ⟨?_, by rw [fD, fC, fB], by rw [memD, memC']⟩
   rw [rD, c4, memC', read64_writeN _ _ hcl, read64_write64, UInt64.sub_add_cancel, rC, rB]
@@ -245,6 +271,16 @@ theorem seg_st1 {t x B Sx W : Nat} {off : UInt64} {c : List UInt8} (hc : Seg c (
     by_cases h4 : q = 4
     · subst h4; rw [upd_eq]
     · rw [upd_ne h4, upd_ne hq, upd_ne h4]
+
+theorem seg_st1 {t x B Sx W : Nat} {off : UInt64} {c : List UInt8} (hc : Seg c (StR B off Sx W))
+    (ht : t < 16) (ht4 : t ≠ 4) (hB4 : B ≠ 4) (hS4 : Sx ≠ 4) :
+    Seg (ePush t ++ (loadV x t ++ c) ++ ePop t) (fun m m' =>
+      (phys x = none → Dj (m.reg 4 - 8) (vslot m x)) →
+      Clear (upd m.reg t (vget m x) B + off) W (m.reg 4 - 8) →
+      m'.reg = m.reg ∧ Fl m' = Fl m ∧
+      m'.mem = writeN (write64 m.mem (m.reg 4 - 8) (m.reg t)) (upd m.reg t (vget m x) B + off)
+        (upd m.reg t (vget m x) Sx) W) :=
+  seg_st1G (g := fun _ => off) hc ht ht4 hB4 hS4
 
 theorem dj_16_8 (r : UInt64) : Dj (r - 16) (r - 8) := by
   have := toNat_lt64 r
@@ -312,17 +348,19 @@ theorem seg_stD {d sv W : Nat} {off : UInt64} {c : List UInt8} (hc : Seg c (StR 
   · rw [fD, fE, fC, ← fA, ← fA2]; simp only [Fl, z2, s2, c2, o2, z1, s1, c1, o1]
 
 /-- Both operands spilled, `:store` order: the address through RAX, then the value through R13. -/
-theorem seg_stD' {a v W : Nat} {c : List UInt8} (hc : Seg c (StR 0 0 13 W))
+theorem seg_stDG {a v W : Nat} {g : UInt64 → UInt64} {c : List UInt8}
+    (hc : Seg c (fun m m' => StR 0 (g m.fs) 13 W m m'))
     (hv : phys v = none) (hvs : spilled v = true) (has : phys a = none → spilled a = true) :
     Seg (ePush 0 ++ (loadV a 0 ++ (ePush 13 ++ (loadV v 13 ++ c) ++ ePop 13)) ++ ePop 0) (fun m m' =>
-      StackOk m → Clear (vget m a + 0) W (m.reg 4 - 8) → Clear (vget m a + 0) W (m.reg 4 - 16) →
-      StOut (fun m => vget m a + 0) (fun m => vget m v) W m m') := by
+      StackOk m → Clear (vget m a + g m.fs) W (m.reg 4 - 8) → Clear (vget m a + g m.fs) W (m.reg 4 - 16) →
+      StOut (fun m => vget m a + g m.fs) (fun m => vget m v) W m m') := by
   have h0 : R16 0 := by decide
   have h13 : R16 13 := by decide
-  refine (seg_wrap1 (x := a) h0 (by decide)
-    (seg_st1 (x := v) hc h13 (by decide) (by decide) (by decide))).mono ?_
+  refine (seg_wrap1F (x := a) h0 (by decide)
+    (seg_st1G (x := v) hc h13 (by decide) (by decide) (by decide))).mono ?_
   rintro m m' H hso hc1 hc2
-  obtain ⟨mB, mC, rB, memB, fB, HB, rD, memD, fD⟩ := H fun hp => (hso a (has hp)).1
+  obtain ⟨mB, mC, rB, memB, fB, sB, HB, rD, memD, fD⟩ := H fun hp => (hso a (has hp)).1
+  rw [sB] at HB
   have b4 : mB.reg 4 = m.reg 4 - 8 := by rw [rB, upd_ne (by decide), upd_eq]
   have b0 : mB.reg 0 = vget m a := by rw [rB, upd_eq]
   have b13 : mB.reg 13 = m.reg 13 := by rw [rB, upd_ne (by decide), upd_ne (by decide)]
@@ -347,6 +385,13 @@ theorem seg_stD' {a v W : Nat} {c : List UInt8} (hc : Seg c (StR 0 0 13 W))
     by_cases q4 : q = 4
     · subst q4; rw [upd_eq]
     · rw [upd_ne q4, upd_ne q0, upd_ne q4]
+
+theorem seg_stD' {a v W : Nat} {c : List UInt8} (hc : Seg c (StR 0 0 13 W))
+    (hv : phys v = none) (hvs : spilled v = true) (has : phys a = none → spilled a = true) :
+    Seg (ePush 0 ++ (loadV a 0 ++ (ePush 13 ++ (loadV v 13 ++ c) ++ ePop 13)) ++ ePop 0) (fun m m' =>
+      StackOk m → Clear (vget m a + 0) W (m.reg 4 - 8) → Clear (vget m a + 0) W (m.reg 4 - 16) →
+      StOut (fun m => vget m a + 0) (fun m => vget m v) W m m') :=
+  seg_stDG (g := fun _ => 0) hc hv hvs has
 
 /-! ## Against the spec -/
 

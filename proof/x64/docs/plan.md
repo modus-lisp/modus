@@ -200,10 +200,17 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    and writes its memory there, when those bytes are the program's.  370,447 -> 76,197; 3,547
    functions have every instruction specified.
 
-Left, by count: `:load` forms not yet covered (fs: loads, widths the check rejects) 18,576,
-`fn-addr` 10,289, `li-const` 10,021 (patched constants: needs the pool), `yield` 8,689 (the
-stop-the-world clamp), `add-checked` 8,387, `u8-ref` 4,740, `:store` 4,263, other traps 4,197, then the
-byte-vector, closure and float ops.
+3. **Window loads and stores** (`TOp.load`, `TOp.store`): `:load`/`:store` with the window bit
+   (width code 4-7), the plain template with one `64` byte before the memory instruction.  The
+   machine decodes `64` + a memory load/store as the FS-relative form (`decodeFs`: those first,
+   then the window words); the spec reads/writes `fs + Va`, when those bytes are the program's
+   and `Va` (and `Vs`) are known.  The push/pop wrappers of the store templates now say the FS
+   base reaches the body (`seg_wrap1F`, `seg_st1G`, `seg_stDG`; the old lemmas are their
+   instances).  76,197 -> 53,358; 3,897 functions have every instruction specified.
+
+Left, by count: `fn-addr` 10,289, `li-const` 10,021 (patched constants: needs the pool), `yield`
+8,689 (the stop-the-world clamp), `add-checked` 8,387, `u8-ref` 4,740, other traps 4,197,
+`u8-set` 2,031, `sub-checked` 1,541, then the byte-vector, closure and float ops.
 
 ## Open decisions 
 

@@ -106,7 +106,8 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       Runs E P gc f (pc + 1) z A K r Kr → Runs E P gc f pc z A K r Kr
   /-- the window's bytes are the program's (not the stack's, not the collector's tables) -/
   | tls {f pc z A K r Kr F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.tls o) →
-      o.ok → (∀ i : Nat, i < o.span.2 → E.O (E.fs + o.span.1 + i.toUInt64)) →
+      o.ok → (∀ v ∈ o.uses, K v = false) →
+      (∀ i : Nat, i < (o.span A.s).2 → E.O (E.fs + (o.span A.s).1 + i.toUInt64)) →
       Runs E P gc f (pc + 1) z { A with s := stepT E.fs A.s o } (kT o K) r Kr → Runs E P gc f pc z A K r Kr
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {r : S}

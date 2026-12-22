@@ -160,6 +160,11 @@ inductive Instr where
   | storeFs (w : Nat) (a : UInt64) (imm : UInt64)
   /-- `64 A1 moffs64`: `mov eax, fs:[a]`, zero-extended -/
   | loadEaxFs (a : UInt64)
+  /-- `64` before a memory `load`/`loadZ`/`store`/`storeN`: the address is FS-relative -/
+  | loadFs (d base : Nat) (disp : UInt64)
+  | loadZFs (w : Nat) (d base : Nat) (disp : UInt64)
+  | storeRFs (base : Nat) (disp : UInt64) (s : Nat)
+  | storeNFs (w : Nat) (base : Nat) (disp : UInt64) (s : Nat)
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -360,7 +365,7 @@ def absOperand (rexR : Nat) : List UInt8 → Option (Nat × UInt64)
   | _ => none
 
 /-- After an FS override (`64`): the forms of the window words. -/
-def decodeFs : List UInt8 → Option (Instr × Nat)
+def decodeWin : List UInt8 → Option (Instr × Nat)
   | c :: m :: sib :: r =>
     if c.toNat = 0xC7 ∧ m.toNat = 0x04 ∧ sib.toNat = 0x25 then
       (rd32 r).bind fun d => (rd32 (r.drop 4)).map fun i => (.storeFs 4 (sx32 d) i.toUInt64, 12)
@@ -374,6 +379,20 @@ def decodeFs : List UInt8 → Option (Instr × Nat)
       | _, _, [] => none
     else none
   | _ => none
+
+/-- A memory load or store, FS-relative. -/
+def segOf : Option (Instr × Nat) → Option (Instr × Nat)
+  | some (.load d b x, n) => some (.loadFs d b x, n + 1)
+  | some (.loadZ w d b x, n) => some (.loadZFs w d b x, n + 1)
+  | some (.store b x v, n) => some (.storeRFs b x v, n + 1)
+  | some (.storeN w b x v, n) => some (.storeNFs w b x v, n + 1)
+  | _ => none
+
+/-- After an FS override: a memory load or store, or a window word's form. -/
+def decodeFs (l : List UInt8) : Option (Instr × Nat) :=
+  match segOf (decode 0 l) with
+  | some r => some r
+  | none => decodeWin l
 
 /-- The forms only the GC-enabled build's templates use: absolute operands, `bts`, a byte
 store of an immediate, `call rel32`, `ret`; and `call r`, the 8-byte no-op and the 1-byte one. -/
@@ -609,6 +628,14 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   | storeFs {m w a imm} : Exec next (.storeFs w a imm) m { m with rip := next, mem := writeN m.mem (m.fs + a) imm w }
   | loadEaxFs {m a} : Exec next (.loadEaxFs a) m
       { m with rip := next, reg := upd m.reg 0 (readZ m.mem (m.fs + a) 4) }
+  | loadFs {m d base disp} : Exec next (.loadFs d base disp) m
+      { m with rip := next, reg := upd m.reg d (read64 m.mem (m.fs + (m.reg base + disp))) }
+  | loadZFs {m w d base disp} : Exec next (.loadZFs w d base disp) m
+      { m with rip := next, reg := upd m.reg d (readZ m.mem (m.fs + (m.reg base + disp)) w) }
+  | storeRFs {m base disp s} : Exec next (.storeRFs base disp s) m
+      { m with rip := next, mem := write64 m.mem (m.fs + (m.reg base + disp)) (m.reg s) }
+  | storeNFs {m w base disp s} : Exec next (.storeNFs w base disp s) m
+      { m with rip := next, mem := writeN m.mem (m.fs + (m.reg base + disp)) (m.reg s) w }
 
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
@@ -727,6 +754,10 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .nop1, m => some { m with rip := next }
   | .storeFs w a imm, m => some { m with rip := next, mem := writeN m.mem (m.fs + a) imm w }
   | .loadEaxFs a, m => some { m with rip := next, reg := upd m.reg 0 (readZ m.mem (m.fs + a) 4) }
+  | .loadFs d base disp, m => some { m with rip := next, reg := upd m.reg d (read64 m.mem (m.fs + (m.reg base + disp))) }
+  | .loadZFs w d base disp, m => some { m with rip := next, reg := upd m.reg d (readZ m.mem (m.fs + (m.reg base + disp)) w) }
+  | .storeRFs base disp s, m => some { m with rip := next, mem := write64 m.mem (m.fs + (m.reg base + disp)) (m.reg s) }
+  | .storeNFs w base disp s, m => some { m with rip := next, mem := writeN m.mem (m.fs + (m.reg base + disp)) (m.reg s) w }
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') : Exec next i m m' := by
   cases i <;> simp only [exec1] at h

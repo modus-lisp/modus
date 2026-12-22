@@ -479,12 +479,13 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     · rw [R.rip a (by rw [bp']; exact ha), M0', rd_other _ _ (by omega) (by omega) (by omega),
         rd_congr (M' := c.M0) (by omega) fun x h1 h2 => hA.up x (by omega) (by omega)]
     · rw [R.up x (by rw [bp']; exact h1) h2, M0', wr_byte _ _ (by omega) (by omega)]; exact hA.up x (by omega) h2
-  | @tls f pc z A K r Kr F o hf hfit hi ho hO _ ih =>
+  | @tls f pc z A K r Kr F o hf hfit hi ho hu hO _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'
+    have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
     exact ((tls_seg ho).at (hP.ins _ _ _ _ hf hi) hm).keepFs.trans
-      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c m' hf ⟨hR c K A hA hfs hO, rfl, hn, hp, e.trans hfs⟩ r'
+      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c m' hf ⟨hR c K A hA hz hfs hu hO, rfl, hn, hp, e.trans hfs⟩ r'
   | @skip f pc z A K r Kr F one hf hfit hi _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'

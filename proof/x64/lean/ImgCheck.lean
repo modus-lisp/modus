@@ -77,8 +77,12 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (r : Raw) : Ins :=
     | 0x2B, [d, s, n] => if d < 20 && s < 20 then .op (.shl d s n) else other
     | 0x2C, [d, s, n] => if d < 20 && s < 20 then .op (.shr d s n) else other
     | 0x2D, [d, s, n] => if d < 20 && s < 20 then .op (.sar d s n) else other
-    | 0x70, [d, a, w] => if d < 20 && a < 20 && w < 4 then .op (.load d a w) else other
-    | 0x71, [a, s, w] => if a < 20 && s < 20 && w < 4 then .op (.store a s w) else other
+    | 0x70, [d, a, w] =>
+      if d < 20 && a < 20 && w < 4 then .op (.load d a w)
+      else if d < 20 && a < 20 && w < 8 then .tls (.load d a (w - 4)) else other
+    | 0x71, [a, s, w] =>
+      if a < 20 && s < 20 && w < 4 then .op (.store a s w)
+      else if a < 20 && s < 20 && w < 8 then .tls (.store a s (w - 4)) else other
     | 0x88, [d] => if d < 20 then .op (.allocCons d) else other
     | opc, args => if args.all (· < 20) then
         match opc, args with
@@ -212,7 +216,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .callInd q => ({ x with k := ofK (kBack (indK q K) fun _ => false) }, rd [q])
   | .ret => (x, rd [16])
   | .skip _ => (x, [])
-  | .tls o => ({ x with k := ofK (kT o K) }, [])
+  | .tls o => ({ x with k := ofK (kT o K) }, rd o.uses)
   | .other _ =>
     let (us, ds) := roles r
     -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on

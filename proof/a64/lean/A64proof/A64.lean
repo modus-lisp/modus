@@ -221,10 +221,12 @@ def exec (i : I) (m : A) : A :=
   | .lsr d n k => m4.wz d (m.rz n >>> k.toUInt64)
   | .asr d n k => m4.wz d (sarW (m.rz n) k)
   | .movz d imm hw => m4.wz d (UInt64.ofNat (imm * 2 ^ (16 * hw)))
-  | .movn d imm hw => m4.wz d (~~~ UInt64.ofNat (imm * 2 ^ (16 * hw)))
+  -- NOT(imm16 << 16*hw), as 2^64 - 1 minus it
+  | .movn d imm hw => m4.wz d (UInt64.ofNat (2 ^ 64 - 1 - imm * 2 ^ (16 * hw)))
+  -- halfword `hw` of Xd replaced by imm16, the rest kept
   | .movk d imm hw =>
-    let mask := UInt64.ofNat (0xFFFF * 2 ^ (16 * hw))
-    m4.wz d ((m.rz d &&& ~~~ mask) ||| UInt64.ofNat (imm * 2 ^ (16 * hw)))
+    let x := (m.rz d).toNat
+    m4.wz d (UInt64.ofNat (x - x / 2 ^ (16 * hw) % 65536 * 2 ^ (16 * hw) + imm * 2 ^ (16 * hw)))
   | .ldr t n off => m4.wz t (read64 m.mem (m.rs n + UInt64.ofNat off))
   | .str t n off => { m4 with mem := write64 m.mem (m.rs n + UInt64.ofNat off) (m.rz t) }
   | .b off => { m with pc := m.pc + UInt64.ofInt (4 * off) }

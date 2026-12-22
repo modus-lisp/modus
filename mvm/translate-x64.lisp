@@ -6812,20 +6812,11 @@
                (emit-nop buf))))
 
         ((op= +op-write-barrier+)
-         ;; (write-barrier Vobj) — mark card table dirty
-         ;; For now emit a stub: the card table is addressed by
-         ;; shifting the object address right by page bits and
-         ;; writing a dirty byte.  This is a placeholder that the
-         ;; runtime GC will configure.
-         (let* ((vobj (first operands))
-                (po (vreg-phys vobj)))
-           (unless po
-             (emit-load-vreg buf vobj 'rax)
-             (setf po 'rax))
-           ;; SHR po, 12 (page bits); then write 1 to card table
-           ;; This is a stub — actual implementation depends on the
-           ;; GC card table base address.
-           (emit-nop buf)))
+         ;; (write-barrier Vobj) -- a stub: there is no card table, so this
+         ;; is one NOP and Vobj is not read.  It must not load a spilled Vobj
+         ;; (V9-V15) into a register to work on: RAX is VR, which is live
+         ;; here (SET-CAR / SET-CDR leave their value in it).
+         (emit-nop buf))
 
         ;; ============================================
         ;; SAP (System Area Pointer)

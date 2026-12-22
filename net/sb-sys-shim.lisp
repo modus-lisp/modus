@@ -644,9 +644,10 @@
 
 (defun sb-posix:setenv (name value overwrite)
   "setenv(3): NAME is VALUE from now on, unless NAME is set and OVERWRITE is 0.
-   Returns 0.  PARTIAL: the change is this image's -- POSIX-GETENV sees it;
-   the process's own environ block, which %CLI-GETENV reads, does not, nor
-   does a child process.  A NAME that is empty or
+   Returns 0.  POSIX-GETENV, UIOP:GETENV and POSIX-ENVIRON see the change, and
+   so does a child that SB-EXT:RUN-PROGRAM or UIOP:RUN-PROGRAM starts (they pass
+   POSIX-ENVIRON as its envp).  PARTIAL: the process's own environ block, which
+   %CLI-GETENV reads, does not change.  A NAME that is empty or
    holds #\\= is refused with EINVAL (22), as setenv(3) refuses it."
   (when (or (zerop (length name)) (find #\= name))
     (error 'sb-posix:syscall-error :errno 22))
@@ -921,7 +922,11 @@
           (setq err (if (>= out 0) out 1))
           (multiple-value-bind (fd pe) (child-fd error :error if-error-exists)
             (setq err fd) (when pe (setq err-s (%sb-fd-stream pe :input external-format)))))
-      (let ((pid (%proc-spawn-2 path (cons program args) environment
+      ;; SBCL's :ENVIRONMENT defaults to (POSIX-ENVIRON): with no SETENV change that
+      ;; is the boot envp, which NIL passes as is; with one, the changed list.
+      (let ((pid (%proc-spawn-2 path (cons program args)
+                                (or environment
+                                    (and sb-posix::*environment-changes* (sb-ext:posix-environ)))
                                 (and directory (namestring directory)) in out err tty)))
         ;; The child holds its own copies now; ours would keep pipes open.
         (dolist (fd closes) (%proc-close fd))
@@ -1181,8 +1186,8 @@
 (defun sb-posix:getgid () (%sbs-getgid))
 
 (defun sb-posix:putenv (string)
-  "putenv(3) of a NAME=VALUE string: SETENV, with SETENV's PARTIAL (POSIX-GETENV
-   and UIOP:GETENV see it, a child process does not)."
+  "putenv(3) of a NAME=VALUE string: SETENV, with SETENV's PARTIAL (POSIX-GETENV,
+   UIOP:GETENV and a child process see it; %CLI-GETENV does not)."
   (let ((i (position #\= string)))
     (unless (and i (plusp i)) (error 'sb-posix:syscall-error :errno 22))
     (sb-posix:setenv (subseq string 0 i) (subseq string (+ i 1)) 1)))

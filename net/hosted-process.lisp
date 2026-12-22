@@ -22,7 +22,10 @@
 ;;;; and clears its signal mask; handled signals reset on exec by themselves.
 ;;;;
 ;;;; ENVIRONMENT: the child gets this process's own envp -- the vector on the
-;;;; initial stack (lib/cli-toplevel.lisp), which fork copies like any memory.
+;;;; initial stack (lib/cli-toplevel.lisp), which fork copies like any memory --
+;;;; unless the caller passes ENV to %PROC-SPAWN-2.  SB-EXT:RUN-PROGRAM and
+;;;; UIOP:RUN-PROGRAM pass SB-EXT:POSIX-ENVIRON once SB-POSIX:SETENV has changed
+;;;; anything, since the boot envp does not hold the change.
 ;;;;
 ;;;; x86-64 syscalls: read 0, write 1, open 2, close 3, poll 7, mmap via
 ;;;; %mmap-shared-page, munmap 11, rt_sigaction 13, rt_sigprocmask 14,

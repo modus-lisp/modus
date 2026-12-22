@@ -197,6 +197,25 @@
                  (find-package "SB-EXT") (find-symbol "POSIX-GETENV" "SB-EXT"))))
     (if (and pg (fboundp pg)) (funcall pg n) (%cli-getenv n))))
 
+(defun (setf uiop::getenv) (value name)
+  "Set environment variable NAME to VALUE, as UIOP's DEFSETF does on SBCL:
+   SB-POSIX:SETENV, overwriting.  UIOP:GETENV sees the change, and so does a
+   child that RUN-PROGRAM / LAUNCH-PROGRAM starts afterwards.  It was undefined:
+   (setf (uiop:getenv ..) ..) called the missing UIOP::SET-GETENV."
+  (funcall (find-symbol "SETENV" "SB-POSIX") (asdf::%string-of name) value 1)
+  value)
+
+(defun %uiop-child-environment ()
+  "The environment a child gets: NIL, meaning this process's own envp as it
+   booted, unless SB-POSIX:SETENV / PUTENV / UNSETENV changed something; then
+   SB-EXT:POSIX-ENVIRON's NAME=VALUE list, which has the changes applied.  Not
+   while the SB surface is pending: nothing can have called SETENV before it."
+  (let ((ch (and (not (asdf::%surface-pending-p "SB-POSIX"))
+                 (find-package "SB-POSIX")
+                 (find-symbol "*ENVIRONMENT-CHANGES*" "SB-POSIX"))))
+    (and ch (boundp ch) (symbol-value ch)
+         (funcall (find-symbol "POSIX-ENVIRON" "SB-EXT")))))
+
 (defun uiop::quit (&optional (code 0) (finish-output t))
   "Exit with CODE, flushing the standard streams first unless FINISH-OUTPUT
    is NIL -- output still buffered at exit_group(2) is lost."
@@ -478,10 +497,14 @@
                 (values (if (< out 0) 1 out) closes -1)
                 (%uiop-out-fd error-output if-error-output-exists closes))
           (setq closes c3)
-          (let ((pid (%proc-spawn prog argv
-                                  (and directory
-                                       (namestring (uiop::ensure-directory-pathname directory)))
-                                  in out err)))
+          (let* ((dir (and directory
+                           (namestring (uiop::ensure-directory-pathname directory))))
+                 (env (%uiop-child-environment))
+                 ;; a changed environment goes to the child as its envp
+                 ;; (SETENV's changes reached no child before: the boot envp went)
+                 (pid (if (and env (fboundp '%proc-spawn-2))
+                          (%proc-spawn-2 prog argv env dir in out err nil)
+                          (%proc-spawn prog argv dir in out err))))
             ;; The child holds its own copies now; ours would keep pipes open.
             (dolist (fd closes) (%proc-close fd))
             (when (< pid 0)

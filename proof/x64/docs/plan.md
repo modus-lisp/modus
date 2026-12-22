@@ -208,9 +208,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    base reaches the body (`seg_wrap1F`, `seg_st1G`, `seg_stDG`; the old lemmas are their
    instances).  76,197 -> 53,358; 3,897 functions have every instruction specified.
 
-Left, by count: `fn-addr` 10,289, `li-const` 10,021 (patched constants: needs the pool), `yield`
-8,689 (the stop-the-world clamp), `add-checked` 8,387, `u8-ref` 4,740, other traps 4,197,
-`u8-set` 2,031, `sub-checked` 1,541, then the byte-vector, closure and float ops.
+4. **`fn-addr`** (`Ins.fnAddr d g`): `lea d, [rip + k]` to the function's object, `or d, 3`,
+   the spill store.  The machine has RIP-relative `lea` (`leaRip`); the spec sets `Vd` to the word
+   `P.ptr` takes to `g` (as `call-ind` reads it) and forgets the flags.  `InsAt` now has the
+   functions' object addresses: the `lea` reaches `obj g`, which is 4-aligned (so the `or` adds 3).
+   All 10,289 in the image: 53,358 -> 43,069; 4,069 functions have every instruction specified.
+
+Left, by count: `li-const` 10,021 (patched constants: needs the pool), `yield` 8,689 (the
+stop-the-world clamp), `add-checked` 8,387, `u8-ref` 4,740, other traps 4,197, `u8-set` 2,031,
+`sub-checked` 1,541, then the byte-vector, closure and float ops.
 
 ## Open decisions 
 

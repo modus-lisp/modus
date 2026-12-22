@@ -42,6 +42,8 @@ inductive Ins where
   | skip (one : Bool)
   /-- a window word's opcode (`Tls.lean`) -/
   | tls (o : TOp)
+  /-- `fn-addr Vd`: function `g`'s tagged address -/
+  | fnAddr (d g : Nat)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
 
@@ -71,6 +73,10 @@ def Op.isBr : Op → Bool
 
 /-- The register `call-ind Vr` destroys: the vreg's own, or RAX. -/
 def indK (r : Nat) (K : Nat → Bool) : Nat → Bool := fun v => K v || v == (if spilled r then 16 else r)
+
+/-- The vregs unknown after `fn-addr Vd`: a spilled destination goes through RAX. -/
+def kFn (d : Nat) (K : Nat → Bool) : Nat → Bool :=
+  fun v => (K v && v != d) || (spilled d && v == 16 && v != d)
 
 /-- The free bytes a frame of `n` slots and `len` pushed words leave. -/
 def Fits (n len z : Nat) : Prop := frameBytes n + 8 + 8 * len + 40 ≤ z
@@ -109,6 +115,10 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       o.ok → (∀ v ∈ o.uses, K v = false) →
       (∀ i : Nat, i < (o.span A.s).2 → E.O (E.fs + (o.span A.s).1 + i.toUInt64)) →
       Runs E P gc f (pc + 1) z { A with s := stepT E.fs A.s o } (kT o K) r Kr → Runs E P gc f pc z A K r Kr
+  /-- `w` is `g`'s tagged address; the `or` that tags it changes the flags -/
+  | fnAddr {f pc z A K r Kr F d g w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fnAddr d g) →
+      okReg d → P.ptr w = some g →
+      Runs E P gc f (pc + 1) z { A with s := (A.s.set d w).clobber } (kFn d K) r Kr → Runs E P gc f pc z A K r Kr
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {r : S}
     {Kr : Nat → Bool} (h : Runs E P gc f pc z A K r Kr) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
@@ -144,10 +154,15 @@ def callIndT (r : Nat) : List UInt8 :=
 /-- A no-op's code. -/
 def skipT (one : Bool) : List UInt8 := if one then [0x90] else []
 
+/-- `fn-addr`: `lea d, [rip + k]` to the function's object, `or d, 3`, the spill store. -/
+def fnAddrT (d : Nat) (k : Int) : List UInt8 :=
+  [rexW (dest d) 0, 0x8D, modrm 0 (dest d) 5] ++ le32 k ++ eAluImm Alu.or.ext Alu.or.raxOpc (dest d) 3 ++
+    storeScratch d
+
 /-- The translator's code for one instruction is at `a`, up to `b`: the branch offsets and the
 calls' are the ones that reach their targets.  In a GC check the calls of the collector may go
 anywhere; the spec has no run through them. -/
-def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent adr : Nat → Nat) (a b : Nat) : Ins → Prop
+def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Nat) (a b : Nat) : Ins → Prop
   | .op .gcCheck => ∃ g, g.length = 5 ∧ HasAt code base a (gcCheckT g) b
   | .op (.gcCheckN n _) => ∃ g ge, g.length = 5 ∧ (∀ c, ge = some c → c.length = 5) ∧
       HasAt code base a (gcCheckNT n g ge) b
@@ -169,6 +184,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent adr : Nat → Nat) (
   | .tail g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (teardownT ++ eJmpTo off) b
   | .skip one => HasAt code base a (skipT one) b
   | .tls o => HasAt code base a (emitT o) b
+  | .fnAddr d g => ∃ k, rel32 k ∧ (a + 7 : Int) + k = obj g ∧ obj g % 4 = 0 ∧ HasAt code base a (fnAddrT d k) b
   | .other _ => True
 
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/
@@ -182,7 +198,7 @@ structure Placed (P : Prog) (gc : Bool) (code : List UInt8) (base : Nat) (ent ob
   pad : ∀ f F, P.fn f = some F → ent f = obj f ∨ ∃ b b', HasAt code base (ent f) (padT b ++ padT b') (obj f)
   pro : ∀ f F, P.fn f = some F → F.n ≤ 504 ∧ HasAt code base (obj f) (prologueT F.n) (adr f 0)
   ins : ∀ f F pc i, P.fn f = some F → F.body[pc]? = some i →
-    InsAt code base gc ent (adr f) (adr f pc) (adr f (pc + 1)) i
+    InsAt code base gc ent obj (adr f) (adr f pc) (adr f (pc + 1)) i
   low : ∀ f i, adr f i < 2 ^ 64
   ptr : ∀ w g, P.ptr w = some g → w.toNat = obj g + 3
 

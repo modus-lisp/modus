@@ -165,6 +165,8 @@ inductive Instr where
   | loadZFs (w : Nat) (d base : Nat) (disp : UInt64)
   | storeRFs (base : Nat) (disp : UInt64) (s : Nat)
   | storeNFs (w : Nat) (base : Nat) (disp : UInt64) (s : Nat)
+  /-- `REX.W 8D /r`, mod 00 r/m 101: `lea d, [rip + disp32]`, `t` the address -/
+  | leaRip (d : Nat) (t : Int)
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -438,6 +440,13 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
         else if c.toNat = 0x03 then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.aluAbs .add d a, 8)
         else if c.toNat = 0x2B then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.aluAbs .sub d a, 8)
         else if c.toNat = 0x3B then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.aluAbs .cmp d a, 8)
+        else if c.toNat = 0x8D then
+          match r' with
+          | m :: r'' =>
+            if m.toNat / 64 = 0 ∧ m.toNat % 8 = 5 then
+              (rd32 r'').map fun k => (.leaRip (m.toNat / 8 % 8 + 8 * (o.toNat / 4 % 2)) (here + 7 + sxI32 k), 7)
+            else none
+          | [] => none
         else if c.toNat = 0x0F then
           match r' with
           | c2 :: m :: _ =>
@@ -636,6 +645,7 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
       { m with rip := next, mem := write64 m.mem (m.fs + (m.reg base + disp)) (m.reg s) }
   | storeNFs {m w base disp s} : Exec next (.storeNFs w base disp s) m
       { m with rip := next, mem := writeN m.mem (m.fs + (m.reg base + disp)) (m.reg s) w }
+  | leaRip {m d t} : Exec next (.leaRip d t) m { m with rip := next, reg := upd m.reg d (UInt64.ofNat t.toNat) }
 
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
@@ -758,6 +768,7 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .loadZFs w d base disp, m => some { m with rip := next, reg := upd m.reg d (readZ m.mem (m.fs + (m.reg base + disp)) w) }
   | .storeRFs base disp s, m => some { m with rip := next, mem := write64 m.mem (m.fs + (m.reg base + disp)) (m.reg s) }
   | .storeNFs w base disp s, m => some { m with rip := next, mem := writeN m.mem (m.fs + (m.reg base + disp)) (m.reg s) w }
+  | .leaRip d t, m => some { m with rip := next, reg := upd m.reg d (UInt64.ofNat t.toNat) }
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') : Exec next i m m' := by
   cases i <;> simp only [exec1] at h

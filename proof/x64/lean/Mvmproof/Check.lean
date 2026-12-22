@@ -66,7 +66,7 @@ def kindB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
   let T := ((a + l : Nat) : Int) + k
   rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) consBitT
 
-def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent adr : Nat → Nat) (a b : Nat) : Ins → Bool
+def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Nat) (a b : Nat) : Ins → Bool
   | .op .gcCheck => hasB code base a (gcCheckT (peekN code base (a + 9) 5)) b
   | .op (.gcCheckN n ex) =>
     let p := (eLea 0 12 n).length + 9
@@ -99,6 +99,9 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent adr : Nat → Nat) (
     rel32B off && hasB code base a (teardownT ++ eJmpTo off) b
   | .skip one => hasB code base a (skipT one) b
   | .tls o => hasB code base a (emitT o) b
+  | .fnAddr d g =>
+    let k : Int := (obj g : Int) - (a + 7)
+    rel32B k && decide (obj g % 4 = 0) && hasB code base a (fnAddrT d k) b
   | .other _ => true
 
 def padB (code : Array UInt8) (base a b : Nat) : Bool :=
@@ -111,7 +114,7 @@ def fnB (I : Img) (f : Nat) (F : FnI) : Bool :=
   decide (F.n ≤ 504) && hasB I.code I.base F.obj (prologueT F.n) (F.adr.getD 0 0) &&
   F.adr.all (· < 2 ^ 64) &&
   (List.range F.body.size).all fun i => match F.body[i]? with
-    | some x => insB I.code I.base I.gc I.ent (I.adr f) (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x
+    | some x => insB I.code I.base I.gc I.ent I.obj (I.adr f) (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x
     | none => true
 
 def placedB (I : Img) : Bool :=
@@ -147,8 +150,8 @@ theorem kindB_sound {code : Array UInt8} {base a l : Nat} {k : Int} (h : kindB c
   simp only [kindB, Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2, atB_sound h.2⟩
 
-theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent adr : Nat → Nat} {a b : Nat} {i : Ins}
-    (h : insB code base gc ent adr a b i = true) : InsAt code.toList base gc ent adr a b i := by
+theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {i : Ins}
+    (h : insB code base gc ent obj adr a b i = true) : InsAt code.toList base gc ent obj adr a b i := by
   have opt : ∀ (ex : Bool) (p : Nat), ∀ c, (if ex then some (peekN code base p 5) else none) = some c → c.length = 5 := by
     intro ex p c hc; cases ex <;> simp at hc; rw [← hc]; exact peekN_length ..
   cases i with
@@ -181,6 +184,9 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent adr : Nat 
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
   | fr _ | callInd _ | ret | skip _ | tls _ => exact hasB_sound h
+  | fnAddr d g =>
+    simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨_, rel32B_sound h.1.1, by omega, h.1.2, hasB_sound h.2⟩
   | other _ => trivial
 
 /-- The check is right. -/

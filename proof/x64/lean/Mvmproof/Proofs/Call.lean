@@ -1,5 +1,5 @@
 import Mvmproof.Program
-import Mvmproof.Proofs.Tls
+import Mvmproof.Proofs.FnAddr
 
 /-!
 # A function returns
@@ -196,8 +196,8 @@ theorem Seg.at {c : List UInt8} {R : X → X → Prop} (h : Seg c R) {code : Lis
 
 theorem outS_plain {o : Op} (h : o.marked = false) (s : S) : outS o s = s := by unfold outS; rw [h]; rfl
 
-theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent adr : Nat → Nat} {a b : Nat} {o : Op}
-    (hI : InsAt code base gc ent adr a b (.op o)) (hbr : o.isBr = false) {c : Ctx} {K : Nat → Bool} {A : Act}
+theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op}
+    (hI : InsAt code base gc ent obj adr a b (.op o)) (hbr : o.isBr = false) {c : Ctx} {K : Nat → Bool} {A : Act}
     {m : X} {s' : S} (hm : m.rip = a) (hb64 : b < 2 ^ 64) (hA : ARep c K A m) (hz : c.room m 40) (hap : c.Apart)
     (hg : gc = true → c.Cfg) (hc : Can gc c.toEnv K A.s o) (hst : step A.s o = .next s') :
     Reaches code base (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := outS o s' } m') m := by
@@ -271,8 +271,8 @@ theorem brParts_impl {o : Op} (hbr : o.isBr = true) (hn : o ≠ .br) (ho : o.ok)
   · exact bnull_impl ho
   · exact bnnull_impl ho
 
-theorem br_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent adr : Nat → Nat} {a b : Nat} {o : Op} {t : Nat}
-    (hI : InsAt code base gc ent adr a b (.br o t)) (hbr : o.isBr = true) (ho : o.ok) {c : Ctx} {K : Nat → Bool} {A : Act}
+theorem br_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {t : Nat}
+    (hI : InsAt code base gc ent obj adr a b (.br o t)) (hbr : o.isBr = true) (ho : o.ok) {c : Ctx} {K : Nat → Bool} {A : Act}
     {m : X} (hm : m.rip = a) (hA : ARep c K A m) (hz : c.room m 40) (hu : ∀ v ∈ uses o, K v = false) :
     (∀ s', step A.s o = .next s' → Reaches code base (fun m' => m'.rip = b ∧
       ARep c (kAfter o K) { A with s := s' } m') m) ∧
@@ -486,6 +486,16 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
     exact ((tls_seg ho).at (hP.ins _ _ _ _ hf hi) hm).keepFs.trans
       fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c m' hf ⟨hR c K A hA hz hfs hu hO, rfl, hn, hp, e.trans hfs⟩ r'
+  | @fnAddr f pc z A K r Kr F d g w hf hfit hi hd hptr _ ih =>
+    intro F' c m hf' H hm
+    rw [hf] at hf'; cases hf'
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
+    obtain ⟨k, hk, ht, h4, hb⟩ := hP.ins _ _ _ _ hf hi
+    have hw := hP.ptr _ _ hptr
+    have eT : ((m.rip : Int) + 7 + k).toNat = obj g := by rw [hm, ht, Int.toNat_natCast]
+    exact ((fnAddr_seg hd hk).at hb hm).keepFs.trans
+      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c m' hf ⟨hR c K A w hA (by rw [eT]; exact hw) (by rw [eT]; exact h4),
+        rfl, hn, hp, e.trans hfs⟩ r'
   | @skip f pc z A K r Kr F one hf hfit hi _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'

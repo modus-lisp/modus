@@ -1303,7 +1303,10 @@
     (if *x64-threads-p*
         (concatenate 'string (mvm-text "net/bare-threads.lisp") (mvm-text "net/bare-threads-x64.lisp")
                      ;; coroutines of the main thread, on the same records and switch
-                     (mvm-text "net/bare-coroutines-x64.lisp"))
+                     (mvm-text "net/bare-coroutines-x64.lisp")
+                     ;; SB-DEBUG:LIST-BACKTRACE's walker (hosted has net/hosted-backtrace.lisp):
+                     ;; micros' debugger lists its frames on the desk
+                     (mvm-text "net/bare-backtrace-x64.lisp"))
         "")
     ;; The PC console (x86-64): after serial-repl, whose console seams it
     ;; replaces by last-defun-wins.

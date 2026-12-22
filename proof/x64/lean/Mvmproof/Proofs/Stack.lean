@@ -25,6 +25,8 @@ structure Env where
   lo : Nat
   hi : Nat
   T : UInt64 → Prop
+  /-- the thread's window base (FS) -/
+  fs : UInt64 := 0
 
 structure Ctx extends Env where
   n : Nat
@@ -606,6 +608,7 @@ structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List (Optio
   big : E.hi < 2 ^ 64
   heap : ∀ x : UInt64, x.toNat < E.lo ∨ E.hi ≤ x.toNat → ¬ E.T x → m.mem x.toNat = s.mem x.toNat
   args : ∀ j w, up[j]? = some (some w) → ∀ a : UInt64, a.toNat = (m.reg 4).toNat + 8 + 8 * j → read64 m.mem a = w
+  fs : m.fs = E.fs
 
 /-- The callee's frame, as the prologue makes it. -/
 def entryCtx (E : Env) (n : Nat) (m : X) : Ctx :=

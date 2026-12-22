@@ -1,4 +1,5 @@
 import Mvmproof.Program
+import Mvmproof.Proofs.Tls
 
 /-!
 # A function returns
@@ -27,6 +28,7 @@ structure Here (E : Env) (n z : Nat) (c : Ctx) (K : Nat → Bool) (A : Act) (m :
   env : c.toEnv = E
   slots : c.n = n
   pos : c.bp.toNat + 8 = E.lo + z
+  fs : m.fs = E.fs
 
 /-- The theorem for one run. -/
 def Good (code : List UInt8) (base : Nat) (E : Env) (P : Prog) (adr : Nat → Nat → Nat)
@@ -126,13 +128,13 @@ theorem enter_ok (hP : Placed P gc code base ent obj adr) {g : Nat} {G : Fn} (hG
       · exact key hE hz (hr.trans he)
       · refine (pad_ok hp hr).trans fun m2 h2 => ?_
         subst h2
-        exact key (m1 := { m1 with rip := obj g }) ⟨hE.regs, hE.kspill, hE.room, hE.top, hE.big, hE.heap, hE.args⟩ hz rfl
+        exact key (m1 := { m1 with rip := obj g }) ⟨hE.regs, hE.kspill, hE.room, hE.top, hE.big, hE.heap, hE.args, hE.fs⟩ hz rfl
     · exact key hE hz hr
   clear hE hz hr m1
   intro m1 hE hz hr
-  refine (prologue_ok hn code rest base (obj g) hb hd m1 hr).trans fun m2 ⟨r2, H⟩ => ?_
+  refine (prologue_ok hn code rest base (obj g) hb hd m1 hr).keepFs.trans fun m2 ⟨⟨r2, H⟩, e⟩ => ?_
   have hroom := hE.room
-  refine ih G _ m2 hG ⟨H E K s up hE, rfl, rfl, ?_⟩ (by rw [r2, hl])
+  refine ih G _ m2 hG ⟨H E K s up hE, rfl, rfl, ?_, e.trans hE.fs⟩ (by rw [r2, hl])
   show (m1.reg 4 - 8).toNat + 8 = _
   rw [sub8_toNat (by omega)]; omega
 
@@ -143,9 +145,9 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) {g : Na
     (hfG : Fits G.n 0 (down n A.stack.length z))
     (ih : Good code base E P adr g 0 (down n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) s1 K1)
     (r1 : m1.reg = upd m.reg 4 (m.reg 4 - 8)) (e1 : m1.mem = write64 m.mem (m.reg 4 - 8) (UInt64.ofNat b))
-    (hr : m1.rip = ent g ∨ m1.rip = obj g) :
+    (f1 : m1.fs = m.fs) (hr : m1.rip = ent g ∨ m1.rip = obj g) :
     Reaches code base (fun m' => m'.rip = b ∧ Here E n z c (kBack K K1) (A.back s1) m') m1 := by
-  obtain ⟨hA, rfl, rfl, hp⟩ := h
+  obtain ⟨hA, rfl, rfl, hp, hfs⟩ := h
   have hg := hA.geo; have hbb := hA.bp_big; have ht := hA.top; have hh := hA.hi
   unfold Fits down at *
   have r40 : c.lo + 40 ≤ (m.reg 4).toNat := by omega
@@ -154,7 +156,7 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) {g : Na
   have r14 : m1.reg 4 = m.reg 4 - 8 := by rw [r1, upd_eq]
   have hE : Entry c.toEnv G.n (fun v => K v || spilled v) A.s A.stack m1 := by
     refine ⟨fun v hv hk => ?_, fun v hv => by simp [hv], by rw [r14, e8]; omega,
-      by rw [r14, e8]; omega, hh, fun x hx hT => ?_, fun j w hj a ha => ?_⟩
+      by rw [r14, e8]; omega, hh, fun x hx hT => ?_, fun j w hj a ha => ?_, f1.trans hfs⟩
     · simp only [Bool.or_eq_false_iff] at hk
       rw [← hA.regs v hv hk.1]
       cases hq : phys v with
@@ -164,13 +166,13 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) {g : Na
     · have hj' := (List.getElem?_eq_some_iff.mp hj).1
       rw [r14, e8] at ha
       rw [e1, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.stk j w hj a (by omega)
-  refine (enter_ok hP hG ih hE (by rw [r14, e8]; omega) hr).mono fun m2 R => ?_
+  refine (enter_ok hP hG ih hE (by rw [r14, e8]; omega) hr).keepFs.mono fun m2 ⟨R, e⟩ => ?_
   -- the callee's frame sits just below the return address
   have b8 : (m1.reg 4 - 8).toNat + 8 = (m1.reg 4).toNat := by rw [sub8_toNat (by rw [r14, e8]; omega)]; rw [r14, e8]; omega
   have bp' : (entryCtx c.toEnv G.n m1).bp = m1.reg 4 - 8 := rfl
   have M0' : (entryCtx c.toEnv G.n m1).M0 = write64 m1.mem (m1.reg 4 - 8) (m1.reg 5) := rfl
   have l1 : (m1.reg 4).toNat + 8 = (m.reg 4).toNat := by rw [r14, e8]; omega
-  refine ⟨?_, hA.back ?_ ?_ ?_ R.regs R.heap (fun x hx1 hx2 => ?_), rfl, rfl, hp⟩
+  refine ⟨?_, hA.back ?_ ?_ ?_ R.regs R.heap (fun x hx1 hx2 => ?_), rfl, rfl, hp, e.trans (f1.trans hfs)⟩
   · rw [R.rip (m1.reg 4) (by rw [bp', b8]), M0', rd_other _ _ (by omega) (by omega) (by omega), r14, e1, read64_write64,
       UInt64.toNat_ofNat']; omega
   · exact u64_eq (by rw [R.rsp, bp']; omega)
@@ -333,30 +335,30 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
-    obtain ⟨hA, rfl, hn, hp⟩ := H
-    exact (op_ok (hP.ins _ _ _ _ hf hi) hbr hm (hP.low _ _) hA hz hap hg hc hst).trans
-      fun m' ⟨r', hA'⟩ => ih _ c m' hf ⟨hA', rfl, hn, hp⟩ r'
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
+    exact (op_ok (hP.ins _ _ _ _ hf hi) hbr hm (hP.low _ _) hA hz hap hg hc hst).keepFs.trans
+      fun m' ⟨⟨r', hA'⟩, e⟩ => ih _ c m' hf ⟨hA', rfl, hn, hp, e.trans hfs⟩ r'
   | brNext hf hfit hi hbr ho hu hst _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
-    obtain ⟨hA, rfl, hn, hp⟩ := H
-    exact ((br_ok (hP.ins _ _ _ _ hf hi) hbr ho hm hA hz hu).1 _ hst).trans
-      fun m' ⟨r', hA'⟩ => ih _ c m' hf ⟨hA', rfl, hn, hp⟩ r'
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
+    exact ((br_ok (hP.ins _ _ _ _ hf hi) hbr ho hm hA hz hu).1 _ hst).keepFs.trans
+      fun m' ⟨⟨r', hA'⟩, e⟩ => ih _ c m' hf ⟨hA', rfl, hn, hp, e.trans hfs⟩ r'
   | brJump hf hfit hi hbr ho hu hst _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
-    obtain ⟨hA, rfl, hn, hp⟩ := H
-    exact ((br_ok (hP.ins _ _ _ _ hf hi) hbr ho hm hA hz hu).2 _ hst).trans
-      fun m' ⟨r', hA'⟩ => ih _ c m' hf ⟨hA', rfl, hn, hp⟩ r'
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
+    exact ((br_ok (hP.ins _ _ _ _ hf hi) hbr ho hm hA hz hu).2 _ hst).keepFs.trans
+      fun m' ⟨⟨r', hA'⟩, e⟩ => ih _ c m' hf ⟨hA', rfl, hn, hp, e.trans hfs⟩ r'
   | fr hf hfit hi ho hu hst _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
-    obtain ⟨hA, rfl, hn, hp⟩ := H
-    exact ((fr_ok (hP.pro _ _ hf).1 ho hst).at (hP.ins _ _ _ _ hf hi) hm).trans
-      fun m' ⟨r', hA'⟩ => ih _ c m' hf ⟨hA' c _ _ _ hA hz (by rw [hn]; exact hst) hu, rfl, hn, hp⟩ r'
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
+    exact ((fr_ok (hP.pro _ _ hf).1 ho hst).at (hP.ins _ _ _ _ hf hi) hm).keepFs.trans
+      fun m' ⟨⟨r', hA'⟩, e⟩ => ih _ c m' hf ⟨hA' c _ _ _ hA hz (by rw [hn]; exact hst) hu, rfl, hn, hp, e.trans hfs⟩ r'
   | call hf hfit hi hrun _ ih1 ih2 =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'
@@ -365,7 +367,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have he : adr _ _ = adr _ _ + 5 := he
     refine Reaches.atF hm hb (by rw [hd]; exact fetch_call _ rest hoff.1 hoff.2) ⟨_, .call⟩ fun m1 hx => ?_
     cases hx
-    refine (call_ok hP hap hG (hP.low _ _) H hfit hfG ih1 rfl (by rw [← he]) ?_).trans
+    refine (call_ok hP hap hG (hP.low _ _) H hfit hfG ih1 rfl (by rw [← he]) (by rfl) ?_).trans
       fun m' ⟨r', H'⟩ => ih2 _ c m' hf H' r'
     refine .inl ?_
     show (_ : Int).toNat = _
@@ -410,7 +412,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
         unfold indK; simpa only [hs, ↓reduceIte] using this
     unfold callIndT at hd he
     rw [List.append_assoc] at hd
-    refine (pre code _ base _ hb hd m hm).trans fun m1 ⟨r1, hR⟩ => ?_
+    refine (pre code _ base _ hb hd m hm).keepFs.trans fun m1 ⟨⟨r1, hR⟩, f1⟩ => ?_
     obtain ⟨hA1, r4, rd⟩ := hR H.rep
     have hd2 := drop_at hb hd
     rw [List.length_append] at he
@@ -418,7 +420,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
       fun m2 hx => ?_
     cases hx
     refine (call_ok hP hap hG (hP.low f (pc + 1)) (m := m1) (A := { A with s := A.s.clobber })
-      ⟨hA1, H.env, H.slots, H.pos⟩ hfit hfG ih1 rfl (by rw [he, Nat.add_assoc]) ?_).trans
+      ⟨hA1, H.env, H.slots, H.pos, f1.trans H.fs⟩ hfit hfG ih1 rfl (by rw [he, Nat.add_assoc]) (by rfl) ?_).trans
       fun m' ⟨r', H'⟩ => ih2 _ c m' hf H' r'
     refine .inr ?_
     show (m1.reg (dest q)).toNat = obj g
@@ -435,9 +437,9 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
     obtain ⟨off, hoff, ht, hb, he, rest, hd⟩ := hP.ins _ _ _ _ hf hi
-    obtain ⟨hA, rfl, hn, hp⟩ := H
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
     rw [List.append_assoc] at hd
-    refine (teardown_ok code _ base _ hb hd m hm).trans fun m1 ⟨r1, hD⟩ => ?_
+    refine (teardown_ok code _ base _ hb hd m hm).keepFs.trans fun m1 ⟨⟨r1, hD⟩, f1⟩ => ?_
     have D := hD c K A hA
     have hd2 := drop_at hb hd
     rw [List.length_append, eJmpTo_length] at he
@@ -448,7 +450,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have rsp := D.rsp
     have hE : Entry c.toEnv G.n (fun v => K v || spilled v || v == 4) A.s A.up
         { m1 with rip := ((adr f pc + teardownT.length + 5 : Nat) + off : Int).toNat } := by
-      refine ⟨fun v hv hk => ?_, fun v hv => by simp [hv], ?_, ?_, hh, fun x hx hT => ?_, fun j w hj a ha => ?_⟩
+      refine ⟨fun v hv hk => ?_, fun v hv => by simp [hv], ?_, ?_, hh, fun x hx hT => ?_, fun j w hj a ha => ?_, f1.trans hfs⟩
       · simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hk
         rw [← hA.regs v hv hk.1.1]
         cases hq : phys v with
@@ -477,6 +479,12 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     · rw [R.rip a (by rw [bp']; exact ha), M0', rd_other _ _ (by omega) (by omega) (by omega),
         rd_congr (M' := c.M0) (by omega) fun x h1 h2 => hA.up x (by omega) (by omega)]
     · rw [R.up x (by rw [bp']; exact h1) h2, M0', wr_byte _ _ (by omega) (by omega)]; exact hA.up x (by omega) h2
+  | @tls f pc z A K r Kr F o hf hfit hi ho hO _ ih =>
+    intro F' c m hf' H hm
+    rw [hf] at hf'; cases hf'
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
+    exact ((tls_seg ho).at (hP.ins _ _ _ _ hf hi) hm).keepFs.trans
+      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c m' hf ⟨hR c K A hA hfs hO, rfl, hn, hp, e.trans hfs⟩ r'
   | @skip f pc z A K r Kr F one hf hfit hi _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'
@@ -486,7 +494,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     | true =>
       refine Reaches.atF hm hb (by rw [hd]; rfl) ⟨_, .nop1⟩ fun m1 hx => ?_
       cases hx
-      exact ih _ c _ hf ⟨H.rep.same rfl rfl rfl, H.env, H.slots, H.pos⟩ (by rw [he]; rfl)
+      exact ih _ c _ hf ⟨H.rep.same rfl rfl rfl, H.env, H.slots, H.pos, H.fs⟩ (by rw [he]; rfl)
 
 /-- The same from outside: the machine is at `f`'s first byte, or its call pad's, just called (`Entry`: the return
 address at RSP, `z` bytes of stack free below it). -/

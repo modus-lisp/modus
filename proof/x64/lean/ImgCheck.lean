@@ -46,7 +46,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
     | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100))
-                   else if c < 0x300 then .skip false else other
+                   else if c < 0x300 then .skip false else if c = 0x530 then .copyArgs else other
     | 0x00, [] => .skip true
     | 0xBC, [n] => if n < 256 then .tls (.setNargs n) else other
     | 0xB8, [n] => if n < 256 then .tls (.setMv n) else other
@@ -233,10 +233,11 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .yield => (x, [])
   | .setCenv q => ({ x with k := ofK fun v => K v || spilled q && v == 16 }, rd [q])
   | .getCenv d => ({ x with k := ofK (kAfter (.li d 0) K) }, [])
+  -- the caller's pushed arguments to the slots from 4 on (to slot 120)
+  | .copyArgs => ({ x with k := ofK (fun v => K v || v == 2 || v == 5 || v == 6 || v == 16), slots := x.slots % 16 },
+      if 121 ≤ n then [] else ["copy outside"])
   | .other _ =>
     let (us, ds) := roles r
-    -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
-    let x := if r.opc = 2 && r.args = [0x530] then { x with slots := x.slots % 16 } else x
     let ds' := ds.filter (· < 20)
     ({ x with k := ofK fun v => (K v || (v == 16 && ds'.any spilled)) && !ds'.contains v }, rd us)
 
@@ -377,7 +378,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

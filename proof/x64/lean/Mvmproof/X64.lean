@@ -174,6 +174,14 @@ inductive Instr where
   | leaRip (d : Nat) (t : Int)
   /-- `REX.W 83 /7 ib`, `[disp32]`: `cmp qword [a], imm8` -/
   | cmpAbs64 (a : UInt64) (imm : UInt8)
+  /-- `83 /n ib`, mod 11, no REX: the 32-bit `op r32, imm8`; a result zero-extended -/
+  | alu32Imm (op : Alu) (d : Nat) (imm : UInt8)
+  /-- `85 /r`, mod 11, no REX: `test r32, r32` -/
+  | test32 (d s : Nat)
+  /-- `FF /1`, mod 11, no REX: `dec r32`, zero-extended -/
+  | dec32 (d : Nat)
+  /-- `B8+r id`, no REX: `mov r32, imm32`, zero-extended -/
+  | movImmZ (d : Nat) (imm : UInt32)
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -413,7 +421,8 @@ def decodeFs (l : List UInt8) : Option (Instr × Nat) :=
   | none => decodeWin l
 
 /-- The forms only the GC-enabled build's templates use: absolute operands, `bts`, a byte
-store of an immediate, `call rel32`, `ret`; and `call r`, the 8-byte no-op and the 1-byte one. -/
+store of an immediate, `call rel32`, `ret`; and `call r`, the 8-byte no-op and the 1-byte one;
+and COPY-OVERFLOW-ARGS's 32-bit ones (`op r32, imm8`, `test r32, r32`, `dec r32`, `mov r32, imm32`). -/
 def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
   | [] => none
   | o :: r =>
@@ -429,15 +438,22 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
           | [] => none
       | [] => none
     else if o.toNat = 0x83 then
-      (absOperand 0 r).bind fun (d, a) =>
-        if d = 7 then
-          match r.drop 6 with
-          | i :: _ => some (.cmpAbs32 a i, 8)
-          | [] => none
-        else none
+      match r with
+      | m :: i :: _ =>
+        if m.toNat / 64 = 3 then (aluOfExt (m.toNat / 8 % 8)).map fun op => (.alu32Imm op (m.toNat % 8) i, 3)
+        else (absOperand 0 r).bind fun (d, a) =>
+          if d = 7 then
+            match r.drop 6 with
+            | i :: _ => some (.cmpAbs32 a i, 8)
+            | [] => none
+          else none
+      | _ => none
     else if o.toNat = 0xFF then
       match r with
-      | m :: _ => if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 2 then some (.callReg (m.toNat % 8), 2) else none
+      | m :: _ =>
+        if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 2 then some (.callReg (m.toNat % 8), 2)
+        else if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 1 then some (.dec32 (m.toNat % 8), 2)
+        else none
       | [] => none
     else if o.toNat = 0x0F then
       match r with
@@ -485,6 +501,11 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
       | [] => none
     else if o.toNat = 0x90 then some (.nop1, 1)
     else if o.toNat = 0x64 then decodeFs r
+    else if o.toNat = 0x85 then
+      match r with
+      | m :: _ => if m.toNat / 64 = 3 then some (.test32 (m.toNat % 8) (m.toNat / 8 % 8), 2) else none
+      | [] => none
+    else if 0xB8 ≤ o.toNat ∧ o.toNat < 0xC0 then (rd32 r).map fun v => (.movImmZ (o.toNat - 0xB8) v, 5)
     else none
 
 /-- Decoding: `decode`, and `decodeX` for what that does not know. -/
@@ -549,6 +570,30 @@ def Alu.flags (op : Alu) (a b : UInt64) : Bool × Bool × Bool × Bool :=
   | .or | .and | .xor =>
     let r := op.val a b
     (r == 0, sgn r, false, false)
+
+/-- The sign bit of a 32-bit word. -/
+def sgn32 (x : UInt32) : Bool := x >>> 31 == 1
+
+def Alu.val32 : Alu → UInt32 → UInt32 → UInt32
+  | .add, a, b => a + b
+  | .or, a, b => a ||| b
+  | .and, a, b => a &&& b
+  | .sub, a, b => a - b
+  | .xor, a, b => a ^^^ b
+  | .cmp, a, _ => a
+
+/-- `Alu.flags` for the 32-bit forms. -/
+def Alu.flags32 (op : Alu) (a b : UInt32) : Bool × Bool × Bool × Bool :=
+  match op with
+  | .add =>
+    let r := a + b
+    (r == 0, sgn32 r, decide (2 ^ 32 ≤ a.toNat + b.toNat), sgn32 a == sgn32 b && sgn32 r != sgn32 a)
+  | .sub | .cmp =>
+    let r := a - b
+    (r == 0, sgn32 r, decide (a < b), sgn32 a != sgn32 b && sgn32 r != sgn32 a)
+  | .or | .and | .xor =>
+    let r := op.val32 a b
+    (r == 0, sgn32 r, false, false)
 
 def Sh.val : Sh → UInt64 → UInt64 → UInt64
   | .shl, a, n => a <<< (n &&& 63)
@@ -677,6 +722,19 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   | leaRip {m d t} : Exec next (.leaRip d t) m { m with rip := next, reg := upd m.reg d (UInt64.ofNat t.toNat) }
   | cmpAbs64 {m a imm} : Exec next (.cmpAbs64 a imm) m
       ({ m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem a) (sx8 imm)))
+  | alu32Imm {m op d imm} : op ≠ .cmp → Exec next (.alu32Imm op d imm) m
+      ({ m with rip := next, reg := upd m.reg d (op.val32 (m.reg d).toUInt32 (sx8 imm).toUInt32).toUInt64 }.setFlags
+        (op.flags32 (m.reg d).toUInt32 (sx8 imm).toUInt32))
+  | cmp32Imm {m d imm} : Exec next (.alu32Imm .cmp d imm) m
+      ({ m with rip := next }.setFlags (Alu.flags32 .cmp (m.reg d).toUInt32 (sx8 imm).toUInt32))
+  | test32 {m d s} : Exec next (.test32 d s) m
+      ({ m with rip := next }.setFlags (Alu.flags32 .and (m.reg d).toUInt32 (m.reg s).toUInt32))
+  /-- CF is kept -/
+  | dec32 {m d} : Exec next (.dec32 d) m
+      (let r := (m.reg d).toUInt32 - 1
+       { m with rip := next, reg := upd m.reg d r.toUInt64, zf := r == 0, sf := sgn32 r,
+                of := (m.reg d).toUInt32 == 0x80000000 })
+  | movImmZ {m d imm} : Exec next (.movImmZ d imm) m { m with rip := next, reg := upd m.reg d imm.toUInt64 }
 
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
@@ -802,6 +860,16 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .storeNFs w base disp s, m => some { m with rip := next, mem := writeN m.mem (m.fs + (m.reg base + disp)) (m.reg s) w }
   | .leaRip d t, m => some { m with rip := next, reg := upd m.reg d (UInt64.ofNat t.toNat) }
   | .cmpAbs64 a imm, m => some ({ m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem a) (sx8 imm)))
+  | .alu32Imm op d imm, m =>
+    if op = .cmp then some ({ m with rip := next }.setFlags (Alu.flags32 .cmp (m.reg d).toUInt32 (sx8 imm).toUInt32))
+    else some ({ m with rip := next, reg := upd m.reg d (op.val32 (m.reg d).toUInt32 (sx8 imm).toUInt32).toUInt64 }.setFlags
+      (op.flags32 (m.reg d).toUInt32 (sx8 imm).toUInt32))
+  | .test32 d s, m => some ({ m with rip := next }.setFlags (Alu.flags32 .and (m.reg d).toUInt32 (m.reg s).toUInt32))
+  | .dec32 d, m =>
+    let r := (m.reg d).toUInt32 - 1
+    some { m with rip := next, reg := upd m.reg d r.toUInt64, zf := r == 0, sf := sgn32 r,
+                  of := (m.reg d).toUInt32 == 0x80000000 }
+  | .movImmZ d imm, m => some { m with rip := next, reg := upd m.reg d imm.toUInt64 }
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') : Exec next i m m' := by
   cases i <;> simp only [exec1] at h
@@ -820,6 +888,10 @@ theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = som
     split at h <;> cases h
     · subst_vars; exact .cmpAbs
     · exact .aluAbs (by assumption)
+  case alu32Imm op d imm =>
+    split at h <;> cases h
+    · subst_vars; exact .cmp32Imm
+    · exact .alu32Imm (by assumption)
   case pop r =>
     split at h
     · cases h

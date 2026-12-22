@@ -57,6 +57,8 @@ inductive Ins where
   | setCenv (s : Nat)
   /-- `get-cenv Vd`: Vd gets the closure environment, at a closure's entry -/
   | getCenv (d : Nat)
+  /-- `trap #x0530` (COPY-OVERFLOW-ARGS) -/
+  | copyArgs
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
 
@@ -112,6 +114,12 @@ def chkAlu (sub : Bool) : Alu := if sub then .sub else .add
 
 /-- The free bytes a frame of `n` slots and `len` pushed words leave. -/
 def Fits (n len z : Nat) : Prop := frameBytes n + 8 + 8 * len + 40 ≤ z
+
+/-- The words COPY-OVERFLOW-ARGS copies, from the nargs dword `w`: none when it is under 5 (as
+a signed dword), else `min w 121 - 4`. -/
+def copyN (w : UInt64) : Nat :=
+  let n := w.toUInt32.toNat
+  if n < 5 ∨ 2 ^ 31 ≤ n then 0 else min n 121 - 4
 
 /-- The free bytes below the return address of a call made from such a frame. -/
 def down (n len z : Nat) : Nat := z - 16 - frameBytes n - 8 * len
@@ -170,6 +178,14 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | getCenv {f pc z A K r Kr F d w s'} : P.fn f = some F → Fits F.n A.stack.length z →
       F.body[pc]? = some (.getCenv d) → okReg d → A.cenv = some w → step A.s (.li d w) = .next s' →
       Runs E P gc f (pc + 1) z { A with s := s' } (kAfter (.li d w) K) r Kr → Runs E P gc f pc z A K r Kr
+  /-- the caller's words past the fourth to the slots from 4, as many as `copyN` of the nargs
+  dword; V2, V5, V6, VR (R8, RCX, RDX, RAX) and the flags are lost -/
+  | copyArgs {f pc z A K r Kr F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .copyArgs →
+      (∀ i : Nat, i < 4 → E.O (E.fs + nargsA + i.toUInt64)) →
+      (copyN (readZ A.s.mem (E.fs + nargsA) 4) ≠ 0 → 4 + copyN (readZ A.s.mem (E.fs + nargsA) 4) ≤ F.n) →
+      Runs E P gc f (pc + 1) z { A with s := A.s.clobber, slot := enterSlots A.up A.slot (copyN (readZ A.s.mem (E.fs + nargsA) 4)) }
+        (fun v => K v || v == 2 || v == 5 || v == 6 || v == 16) r Kr →
+      Runs E P gc f pc z A K r Kr
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {r : S}
     {Kr : Nat → Bool} (h : Runs E P gc f pc z A K r Kr) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
@@ -231,6 +247,20 @@ def chkPreT : Chk → Nat → Nat → List UInt8
   | .sub, a, b => addPreT true a b
   | .mul, a, b => mulPreT a b
 
+/-- `trap #x0530`: `mov eax, fs:[nargs]`, `cmp eax, 5`, `jl done`, `cmp eax, 121`, `jle nocap`,
+`mov eax, 121`; nocap: `sub eax, 4`, `mov rdx, rbp`, `add rdx, 16`, `mov r8, rbp`,
+`sub r8, 128`; loop: `test eax, eax`, `jz done`, `mov rcx, [rdx]`, `mov [r8], rcx`, `add rdx, 8`,
+`sub r8, 8`, `dec eax`, `jmp loop`; done. -/
+def copyArgsT : List UInt8 :=
+  [0x64, 0xA1] ++ le64 nargsA ++
+  [0x83, 0xF8, 0x05, 0x0F, 0x8C, 0x3F, 0, 0, 0, 0x83, 0xF8, 0x79, 0x0F, 0x8E, 0x05, 0, 0, 0,
+   0xB8, 0x79, 0, 0, 0,
+   0x83, 0xE8, 0x04, 0x48, 0x89, 0xEA, 0x48, 0x83, 0xC2, 0x10, 0x49, 0x89, 0xE8,
+   0x49, 0x81, 0xE8, 0x80, 0, 0, 0,
+   0x85, 0xC0, 0x0F, 0x84, 0x15, 0, 0, 0,
+   0x48, 0x8B, 0x0A, 0x49, 0x89, 0x08, 0x48, 0x83, 0xC2, 0x08, 0x49, 0x83, 0xE8, 0x08, 0xFF, 0xC8,
+   0xE9, 0xE3, 0xFF, 0xFF, 0xFF]
+
 /-- `set-cenv Vs`: `mov r13, Vs`, a spilled Vs through RAX. -/
 def setCenvT (q : Nat) : List UInt8 :=
   match phys q with
@@ -279,6 +309,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .yield => ∃ (k : Int) (c : Nat), rel32 k ∧ (c : Int) + k = b ∧ HasAt code base a (yieldT k) c
   | .setCenv q => HasAt code base a (setCenvT q) b
   | .getCenv d => HasAt code base a (getCenvT d) b
+  | .copyArgs => HasAt code base a copyArgsT b
   | .other _ => True
 
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/

@@ -2,6 +2,7 @@ import Mvmproof.Program
 import Mvmproof.Proofs.FnAddr
 import Mvmproof.Proofs.AddChk
 import Mvmproof.Proofs.Cenv
+import Mvmproof.Proofs.CopyArgs
 
 /-!
 # A function returns
@@ -513,6 +514,12 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
       refine Reaches.atF hm hb (by rw [hd]; rfl) ⟨_, .nop1⟩ fun m1 hx => ?_
       cases hx
       exact ih _ c _ hf ⟨H.rep.same rfl rfl rfl, H.env, H.slots, H.pos, H.fs⟩ (by rw [he]; rfl)
+  | @copyArgs f pc z A K r Kr F hf hfit hi hO hn _ ih =>
+    intro F' c m hf' H hm
+    rw [hf] at hf'; cases hf'
+    obtain ⟨hA, rfl, hsl, hp, hfs⟩ := H
+    exact (copy_reach (hP.ins _ _ _ _ hf hi) hA hm hfs hO (by rw [hsl]; exact hn)).keepFs.trans
+      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c m' hf ⟨hR, rfl, hsl, hp, e.trans hfs⟩ r'
   | @setCenv f pc z A K r Kr F q hf hfit hi hq hk _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'

@@ -261,9 +261,19 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    environment (`call-ind`'s callee gets the one its caller set) and returns with none.  All
    1,472: 6,673 -> 5,201; 8,128 functions have every instruction specified.
 
-Left, by count: traps (`0x02` other than enter) 4,197: setjmp 855, longjmp 1,253,
-clear-handler 1,193, copy-overflow-args 432, serial write 215, syscalls 149 and a few more;
-then a long tail of float and other ops.
+11. **COPY-OVERFLOW-ARGS** (`trap #x0530`, `Ins.copyArgs`): the caller's pushed words past the
+   fourth to the slots from 4, `copyN` of the nargs dword many (none under 5 as a signed dword,
+   else `min n 121 - 4`); R8, RCX, RDX, RAX (V2, V5, V6, VR) and the flags are lost.  The first
+   template with a loop: `copy_loop` is an induction on the words left.  The x86 model gained
+   `cmp`/`sub r32, imm8`, `test r32, r32`, `dec r32` and `mov r32, imm32` with the 32-bit flags;
+   their decode and run match this machine's CPU on 19 edge values each (sign boundary, upper
+   garbage).  The flow check counts V2/V5/V6 lost now: no function reads one after the trap; every
+   function with it has 128 slots ("copy outside" otherwise).  All 432: 5,201 -> 4,769; 8,508
+   functions have every instruction specified.
+
+Left, by count: traps (`0x02` other than enter) 3,765: setjmp 855, longjmp 1,253,
+clear-handler 1,193, serial write 215, syscalls 149 and a few more; then a long tail of float
+and other ops.
 
 ## Open decisions 
 

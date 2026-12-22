@@ -26,6 +26,10 @@ V5-V8 are unknown: x64 passes them in registers the callee is free to use.
 -/
 namespace Mvmproof
 
+/-- The checked arithmetic: `add-checked`, `sub-checked`, `mul-checked`. -/
+inductive Chk | add | sub | mul
+  deriving DecidableEq, Repr
+
 inductive Ins where
   | op (o : Op)
   /-- a conditional branch, or `:br`, to instruction `t` -/
@@ -46,9 +50,9 @@ inductive Ins where
   | fnAddr (d g : Nat)
   /-- `yield`: the stop-the-world poll of a loop's back edge -/
   | yield
-  /-- `add-checked Vd Va Vb` (`sub-checked` when `sub`): `add` (`sub`) when the result has no
-  signed overflow; with one, a call of GENERIC-ADD (GENERIC-SUBTRACT), not in the spec -/
-  | addChk (sub : Bool) (d a b : Nat)
+  /-- `add-checked Vd Va Vb` (`sub-`, `mul-checked`): `add` (`sub`, `mul`) when the result has no
+  signed overflow; with one, a call of GENERIC-ADD (-SUBTRACT, -MULTIPLY), not in the spec -/
+  | chk (k : Chk) (d a b : Nat)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
 
@@ -86,10 +90,20 @@ def kFn (d : Nat) (K : Nat → Bool) : Nat → Bool :=
 /-- The hosted runtime's stop-the-world flag: a thread that wants the world stopped sets it. -/
 def stopFlag : UInt64 := 0x10000FC8
 
-/-- `add-checked`'s and `sub-checked`'s operation, ALU op and overflow. -/
-def chkOp (sub : Bool) (d a b : Nat) : Op := if sub then .sub d a b else .add d a b
+/-- The checked ops' operation, value and overflow; `add-checked`'s and `sub-checked`'s ALU op. -/
+def chkOp : Chk → Nat → Nat → Nat → Op
+  | .add, d, a, b => .add d a b
+  | .sub, d, a, b => .sub d a b
+  | .mul, d, a, b => .mul d a b
+def chkVal : Chk → UInt64 → UInt64 → UInt64
+  | .add, x, y => x + y
+  | .sub, x, y => x - y
+  | .mul, x, y => mulW x y
+def chkOv : Chk → UInt64 → UInt64 → Bool
+  | .add, x, y => addOv x y
+  | .sub, x, y => subOv x y
+  | .mul, x, y => mulOv (sarW x 1) y
 def chkAlu (sub : Bool) : Alu := if sub then .sub else .add
-def chkOv (sub : Bool) (x y : UInt64) : Bool := if sub then subOv x y else addOv x y
 
 /-- The free bytes a frame of `n` slots and `len` pushed words leave. -/
 def Fits (n len z : Nat) : Prop := frameBytes n + 8 + 8 * len + 40 ≤ z
@@ -138,10 +152,10 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       read64 A.s.mem stopFlag = 0 → (∀ i : Nat, i < 8 → E.O (stopFlag + i.toUInt64)) →
       Runs E P gc f (pc + 1) z { A with s := A.s.clobber } K r Kr → Runs E P gc f pc z A K r Kr
   /-- no overflow: what `add` (`sub`) does -/
-  | addChk {f pc z A K r Kr F sub d a b s'} : P.fn f = some F → Fits F.n A.stack.length z →
-      F.body[pc]? = some (.addChk sub d a b) → (chkOp sub d a b).ok → (∀ v ∈ uses (chkOp sub d a b), K v = false) →
-      chkOv sub (A.s.reg a) (A.s.reg b) = false → step A.s (chkOp sub d a b) = .next s' →
-      Runs E P gc f (pc + 1) z { A with s := s' } (kAfter (chkOp sub d a b) K) r Kr → Runs E P gc f pc z A K r Kr
+  | chk {f pc z A K r Kr F k d a b s'} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.chk k d a b) → (chkOp k d a b).ok → (∀ v ∈ uses (chkOp k d a b), K v = false) →
+      chkOv k (A.s.reg a) (A.s.reg b) = false → step A.s (chkOp k d a b) = .next s' →
+      Runs E P gc f (pc + 1) z { A with s := s' } (kAfter (chkOp k d a b) K) r Kr → Runs E P gc f pc z A K r Kr
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {r : S}
     {Kr : Nat → Bool} (h : Runs E P gc f pc z A K r Kr) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
@@ -191,7 +205,19 @@ def addPreT (sub : Bool) (a b : Nat) : List UInt8 :=
       let tmp := if (13 : Nat) = 0 then 13 else 0
       ePush tmp ++ loadV b tmp ++ eAlu (chkAlu sub).opc 13 tmp ++ ePop tmp)
 
-/-- Where the `jno` goes: the sum to Vd, R13 back. -/
+/-- `mul-checked`, to its `jno`: R13 saved, `r13 := Va >> 1`, `imul r13, Vb` (a spilled Vb through
+RAX). -/
+def mulPreT (a b : Nat) : List UInt8 :=
+  ePush 13 ++ loadV a 13 ++ eShImm 7 13 1 ++ (match phys b with
+    | some q => eImul 13 q
+    | none => ePush 0 ++ loadV b 0 ++ eImul 13 0 ++ ePop 0)
+
+def chkPreT : Chk → Nat → Nat → List UInt8
+  | .add, a, b => addPreT false a b
+  | .sub, a, b => addPreT true a b
+  | .mul, a, b => mulPreT a b
+
+/-- Where the `jno` goes: the result to Vd, R13 back. -/
 def addPostT (d : Nat) : List UInt8 := eMovRR (dest d) 13 ++ ePop 13 ++ storeScratch d
 
 /-- `fn-addr`: `lea d, [rip + k]` to the function's object, `or d, 3`, the spill store. -/
@@ -225,8 +251,8 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .skip one => HasAt code base a (skipT one) b
   | .tls o => HasAt code base a (emitT o) b
   | .fnAddr d g => ∃ k, rel32 k ∧ (a + 7 : Int) + k = obj g ∧ obj g % 4 = 0 ∧ HasAt code base a (fnAddrT d k) b
-  | .addChk sub d x y => ∃ (k : Int) (c e : Nat), rel32 k ∧ (c : Int) + k = e ∧
-      HasAt code base a (addPreT sub x y ++ eJccTo 1 k) c ∧ HasAt code base e (addPostT d) b
+  | .chk ck d x y => ∃ (k : Int) (c e : Nat), rel32 k ∧ (c : Int) + k = e ∧
+      HasAt code base a (chkPreT ck x y ++ eJccTo 1 k) c ∧ HasAt code base e (addPostT d) b
   | .yield => ∃ (k : Int) (c : Nat), rel32 k ∧ (c : Int) + k = b ∧ HasAt code base a (yieldT k) c
   | .other _ => True
 

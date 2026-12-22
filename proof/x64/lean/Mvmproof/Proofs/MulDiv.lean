@@ -34,7 +34,7 @@ theorem decode_idiv (here : Nat) (rest : List UInt8) :
 theorem seg_imul {d s : Nat} (hd : R16 d) (hs : R16 s) :
     Seg (eImul d s) (fun m m' => m'.reg = upd m.reg d (m.reg d * m.reg s) ∧ m'.mem = m.mem) :=
   Seg.one (fun h r => decode_imul h r hd hs)
-    (fun m => ⟨_, .imul (zf := m.zf) (sf := m.sf) (cf := m.cf) (of := m.of)⟩)
+    (fun m => ⟨_, .imul (zf := m.zf) (sf := m.sf)⟩)
     (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; exact ⟨rfl, rfl⟩)
 
 /-- RDX: the sign of RAX. -/

@@ -30,6 +30,11 @@ namespace Mvmproof
 /-- Bit 63. -/
 def sgn (x : UInt64) : Bool := x >>> 63 == 1
 
+/-- `imul`'s CF and OF: the signed product does not fit the word. -/
+def mulOv (a b : UInt64) : Bool :=
+  let p := a.toInt64.toInt * b.toInt64.toInt
+  decide (p < -2^63 ∨ 2^63 ≤ p)
+
 /-- Signed less-than on 64-bit words. -/
 def slt (a b : UInt64) : Bool := decide (a.toBitVec.slt b.toBitVec)
 
@@ -621,8 +626,10 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   /-- `pop rsp` is not in the model -/
   | pop {m r} : r ≠ 4 → Exec next (.pop r) m
       { m with rip := next, reg := upd (upd m.reg 4 (m.reg 4 + 8)) r (read64 m.mem (m.reg 4)) }
-  | imul {m d s zf sf cf of} : Exec next (.imul d s) m
-      { m with rip := next, reg := upd m.reg d (m.reg d * m.reg s), zf, sf, cf, of }
+  /-- CF and OF say the signed product was cut; ZF and SF are undefined -/
+  | imul {m d s zf sf} : Exec next (.imul d s) m
+      { m with rip := next, reg := upd m.reg d (m.reg d * m.reg s), zf, sf, cf := mulOv (m.reg d) (m.reg s),
+               of := mulOv (m.reg d) (m.reg s) }
   | cqo {m} : Exec next .cqo m
       { m with rip := next, reg := upd m.reg 2 (if sgn (m.reg 0) then 0xFFFFFFFFFFFFFFFF else 0) }
   /-- no case when `idivOk` fails: #DE -/
@@ -760,7 +767,8 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .push r, m => some { m with rip := next, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (m.reg r) }
   | .pop r, m => if r = 4 then none
     else some { m with rip := next, reg := upd (upd m.reg 4 (m.reg 4 + 8)) r (read64 m.mem (m.reg 4)) }
-  | .imul d s, m => some { m with rip := next, reg := upd m.reg d (m.reg d * m.reg s) }
+  | .imul d s, m => some { m with rip := next, reg := upd m.reg d (m.reg d * m.reg s),
+                                  cf := mulOv (m.reg d) (m.reg s), of := mulOv (m.reg d) (m.reg s) }
   | .cqo, m => some { m with rip := next, reg := upd m.reg 2 (if sgn (m.reg 0) then 0xFFFFFFFFFFFFFFFF else 0) }
   | .idiv s, m =>
     if idivOk (m.reg 2) (m.reg 0) (m.reg s) then

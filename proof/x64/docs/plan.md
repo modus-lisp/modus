@@ -246,8 +246,18 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `gen/templates-u8.txt` (16,000, main c1faeb57): no template differs, none wrong at 20 seeds.
    All 6,771 in the image: 14,431 -> 7,660; 7,191 functions have every instruction specified.
 
-Left, by count: traps (`0x02` other than enter) 4,197, `ba` 1,081, `mul-checked` 987, `bb` 391,
-then a long tail of byte-vector, closure and float ops.
+9. **`mul-checked`**: the checked ops are one instruction now, `Ins.chk k d a b` with `k` add, sub
+   or mul (`chkOp`, `chkVal`, `chkOv`, `chkPreT`; `chk_run` is `addChk_run` over any of them).
+   `mul-checked`'s run asks that `(Va >> 1) * Vb` fit the word.  The x86 model's `imul` sets CF
+   and OF to that (`mulOv`, Intel's definition; ZF and SF stay undefined).  The image's template
+   is the one with GENERIC-MULTIPLY's label: `push r13 ; r13 := Va ; sar r13, 1 ; imul r13, Vb`
+   (a spilled Vb through a pushed RAX), the `jno`, and add-checked's tail.  All 987: 7,660 ->
+   6,673; 7,466 functions have every instruction specified.
+
+Left, by count: traps (`0x02` other than enter) 4,197: setjmp 855, longjmp 1,253,
+clear-handler 1,193, copy-overflow-args 432, serial write 215, syscalls 149 and a few more;
+`set-cenv` 1,081 and `get-cenv` 391 (they write and read R13, which every template keeps);
+then a long tail of float and other ops.
 
 ## Open decisions 
 

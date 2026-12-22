@@ -104,11 +104,11 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
     rel32B k && decide (obj g % 4 = 0) && hasB code base a (fnAddrT d k) b
   | .yield => let k : Int := (b : Int) - (a + 15 : Nat)
     rel32B k && hasB code base a (yieldT k) (a + 15)
-  | .addChk sub d x y =>
-    let c := a + (addPreT sub x y).length + 6
+  | .chk ck d x y =>
+    let c := a + (chkPreT ck x y).length + 6
     let k := relAt code base (c - 4)
     let e : Int := (c : Int) + k
-    rel32B k && decide (0 ≤ e) && hasB code base a (addPreT sub x y ++ eJccTo 1 k) c &&
+    rel32B k && decide (0 ≤ e) && hasB code base a (chkPreT ck x y ++ eJccTo 1 k) c &&
       hasB code base e.toNat (addPostT d) b
   | .other _ => true
 
@@ -195,7 +195,7 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
   | fnAddr d g =>
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨_, rel32B_sound h.1.1, by omega, h.1.2, hasB_sound h.2⟩
-  | addChk sub d x y =>
+  | chk ck d x y =>
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨_, _, _, rel32B_sound h.1.1.1, Int.toNat_of_nonneg h.1.1.2 |>.symm, hasB_sound h.1.2, hasB_sound h.2⟩
   | yield =>

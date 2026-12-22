@@ -507,24 +507,24 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
       refine Reaches.atF hm hb (by rw [hd]; rfl) ⟨_, .nop1⟩ fun m1 hx => ?_
       cases hx
       exact ih _ c _ hf ⟨H.rep.same rfl rfl rfl, H.env, H.slots, H.pos, H.fs⟩ (by rw [he]; rfl)
-  | @addChk f pc z A K r Kr F sub d x y s' hf hfit hi hok hu hov hst _ ih =>
+  | @chk f pc z A K r Kr F ck d x y s' hf hfit hi hok hu hov hst _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
     obtain ⟨k, cc, e, hk, hce, h1, h2⟩ := hP.ins _ _ _ _ hf hi
-    have hok' : okReg d ∧ okReg x ∧ okReg y := by cases sub <;> exact hok
-    have vx := hA.regs x hok'.2.1 (hu x (by cases sub <;> simp [chkOp, uses]))
-    have vy := hA.regs y hok'.2.2 (hu y (by cases sub <;> simp [chkOp, uses]))
+    have hok' : okReg d ∧ okReg x ∧ okReg y := by cases ck <;> exact hok
+    have vx := hA.regs x hok'.2.1 (hu x (by cases ck <;> simp [chkOp, uses]))
+    have vy := hA.regs y hok'.2.2 (hu y (by cases ck <;> simp [chkOp, uses]))
     have h16 : 16 ≤ (m.reg 4).toNat := by have := hA.low; unfold Env.room at hz; omega
-    have hov' : chkOv sub (vget m x) (vget m y) = false := by rw [vx, vy]; exact hov
-    have R := lift_next (o := chkOp sub d x y) (by cases sub <;> rfl) hA hz hok hu (by cases sub <;> rfl) hst
+    have hov' : chkOv ck (vget m x) (vget m y) = false := by rw [vx, vy]; exact hov
+    have R := lift_next (o := chkOp ck d x y) (by cases ck <;> rfl) hA hz hok hu (by cases ck <;> rfl) hst
       fun s0' h0 => by
-        have e0 : s0' = ((full A.s m).set d ((chkAlu sub).val (vget m x) (vget m y))).clobber := by
-          cases sub <;> (simp only [chkOp, Bool.false_eq_true, ↓reduceIte, step, Res.next.injEq] at h0; exact h0.symm)
+        have e0 : s0' = ((full A.s m).set d (chkVal ck (vget m x) (vget m y))).clobber := by
+          cases ck <;> (simp only [chkOp, step, Res.next.injEq] at h0; exact h0.symm)
         subst e0
-        rw [show kO (chkOp sub d x y) = clob d by cases sub <;> rfl]
-        exact addChk_run hok'.1 hok'.2.1 hok'.2.2 hk h1 hce h2 hm hA.full_rep (hA.stackOk hz)
+        rw [show kO (chkOp ck d x y) = clob d by cases ck <;> rfl]
+        exact chk_run hok'.1 hok'.2.1 hok'.2.2 hk h1 hce h2 hm hA.full_rep (hA.stackOk hz)
           (fun _ h4 h5 => hA.stackOk8 hz h4 h5) h16 hov'
     exact R.keepFs.trans fun m' ⟨⟨r', hR⟩, e'⟩ => ih _ c m' hf ⟨hR, rfl, hn, hp, e'.trans hfs⟩ r'
   | @yield f pc z A K r Kr F hf hfit hi h0 hO _ ih =>

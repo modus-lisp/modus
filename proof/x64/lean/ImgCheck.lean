@@ -38,8 +38,9 @@ def w64 (i : Int) : UInt64 := UInt64.ofNat (i % 2^64).toNat
 def w32 (i : Int) : UInt32 := UInt32.ofNat (i % 2^32).toNat
 
 /-- The instruction; `tgt` takes a branch's bytecode target to an instruction, `fn` a call's to
-a function. -/
-def insOf (tgt fn : Int → Option Nat) (ex : Bool) (r : Raw) : Ins :=
+a function, `lit` an instruction's start to the word the image put in its `movabs` (a
+`:li-const`'s constant, `DUMP.pat`). -/
+def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool) (r : Raw) : Ins :=
   let other := Ins.other r.opc
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
@@ -54,6 +55,7 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (r : Raw) : Ins :=
     | 0x8A, [r] => if r < 9 || (16 ≤ r && r < 20) then .skip true else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
     | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
+    | 0x14, [d, _] => match lit r.a with | some w => if d < 20 then .op (.li d w) else other | none => other
     | 0x12, [s] => if s < 20 then .fr (.push s) else other
     | 0x13, [d] => if d < 20 then .fr (.pop d) else other
     | 0x61, [d, o, i] => if d < 20 && o < 20 then .op (.objRef d o i) else if d < 20 && o = 21 then .fr (.slotRef d i) else other
@@ -130,7 +132,7 @@ def parseF (l : String) : Option FRaw := do
   pure ⟨← o.toNat?, ← len.toNat?, ← n.toNat?, ← e.toNat?, ← ob.toNat?, " ".intercalate name⟩
 
 /-- Function `F`, its instructions the ones in `rs` from index `i`. -/
-def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (ex : Bool) (base : Nat) (F : FRaw) (i : Nat) : FnI := Id.run do
+def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (lit : Std.HashMap Nat UInt64) (ex : Bool) (base : Nat) (F : FRaw) (i : Nat) : FnI := Id.run do
   let mut j := i
   let mut posOf : Std.HashMap Nat Nat := {}
   let mut pos := F.off
@@ -138,7 +140,7 @@ def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (ex : Bool) (base : Nat) 
     posOf := posOf.insert pos (j - i)
     pos := rs[j]!.next
     j := j + 1
-  let body := (rs.extract i j).map (insOf (fun p => posOf[p.toNat]?) (fun p => fnAt[p.toNat]?) ex)
+  let body := (rs.extract i j).map (insOf (fun p => posOf[p.toNat]?) (fun p => fnAt[p.toNat]?) (fun a => lit[a]?) ex)
   let adr := (rs.extract i j).map (base + ·.a)
   pure ⟨F.n, base + F.ent, base + F.obj, body, adr.push (base + (if j = i then F.obj else rs[j-1]!.b))⟩
 
@@ -285,7 +287,28 @@ def flowReport (fs : Array FRaw) (fns : Array FnI) (rs : Array Raw) (out : IO.FS
 
 unsafe def main (args : List String) : IO UInt32 := do
   let dump :: _ := args | IO.eprintln "usage: imgcheck DUMP"; return 2
-  let code : Array UInt8 := (← IO.FS.readBinFile (dump ++ ".bin")).data
+  let mut code : Array UInt8 := (← IO.FS.readBinFile (dump ++ ".bin")).data
+  -- the constant-pool words the image put in the `:li-const` placeholders
+  let mut lit : Std.HashMap Nat UInt64 := {}
+  if ← System.FilePath.pathExists (dump ++ ".pat") then
+    let mut byIdx : Std.HashMap Nat UInt64 := {}
+    let mut nz := 0
+    let mut clash := 0
+    let mut zero := 0
+    for l in (← IO.FS.lines (dump ++ ".pat")) do
+      let ["p", ps, is, ws] := l.splitOn " " | IO.eprintln s!"unparsed: {l}"
+      let some pos := ps.toNat? | IO.eprintln s!"unparsed: {l}"
+      let some idx := is.toNat? | IO.eprintln s!"unparsed: {l}"
+      let some wn := ws.toNat? | IO.eprintln s!"unparsed: {l}"
+      let w := UInt64.ofNat wn
+      if (List.range 8).any (fun i => code[pos + i]?.getD 1 != 0) then nz := nz + 1
+      for i in [0:8] do code := code.set! (pos + i) (UInt8.ofNat (wn / 256 ^ i % 256))
+      if w == 0 then zero := zero + 1
+      match byIdx[idx]? with
+      | some w' => if w' != w then clash := clash + 1
+      | none => byIdx := byIdx.insert idx w
+      lit := lit.insert (pos - 2) w
+    IO.println s!"{lit.size} li-const words patched in ({byIdx.size} pool entries); {nz} placeholders not 0, {clash} entries with two words, {zero} words 0"
   let mut rs : Array Raw := #[]
   let mut fs : Array FRaw := #[]
   let h ← IO.FS.Handle.mk (dump ++ ".txt") .read
@@ -310,7 +333,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let mut k := 0
   let base := 0x400000
   for F in fs do
-    let f := mkFn rs fnAt true base F k
+    let f := mkFn rs fnAt lit true base F k
     k := k + f.body.size
     fns := fns.push f
   IO.FS.withFile (dump ++ ".flow") .write fun h => flowReport fs fns rs (.ofHandle h)

@@ -9,6 +9,9 @@
 ;;;;   f OFF LEN SLOTS ENT OBJ NAME       one function: bytecode offset and length, frame slots,
 ;;;;                                      where calls land, where its object points
 ;;;;   l NAME POS                         a shared routine (cons-kind, shared-store guard, ...)
+;;;; and, once the image is laid out, OUT.N.pat: one line per LI-CONST of translation N,
+;;;;   p POS IDX WORD                     the immediate's native position, the pool index, and
+;;;;                                      the word APPLY-LI-CONST-PATCHES wrote there
 (in-package :modus.mvm)
 
 (defvar *dump-n* 0)
@@ -45,8 +48,30 @@
                          ("ssg" ,(modus.mvm.x64::translate-state-ssg-label st)))
           when l do (format o "l ~A ~D~%" n (modus.mvm.x64::label-position l)))))
 
+(defun dump-patches (raw-bytes image boot-descriptor)
+  (when (and *dump-out* (plusp *dump-n*)
+             (member (getf boot-descriptor :arch) '(:x86-64 :linux-x64)))
+    (with-open-file (o (format nil "~A.~D.pat" *dump-out* *dump-n*) :direction :output
+                                                                   :if-exists :supersede)
+      (let ((nio (or (kernel-image-native-image-offset image) 0)))
+        (dolist (p modus.mvm.x64::*x64-li-const-patches*)
+          (when (>= (car p) 0)
+            (let ((fp (native-raw-pos nio (car p))) (v 0))
+              (dotimes (i 8) (setf v (logior v (ash (aref raw-bytes (+ fp i)) (* 8 i)))))
+              (format o "p ~D ~D ~D~%" (car p) (cdr p) v))))))))
+
+;; cross.lisp may come after this file: the patch hook goes in at the first translation.
+(defun hook-patches ()
+  (when (and (fboundp 'apply-li-const-patches)
+             (not (sb-int:encapsulated-p 'apply-li-const-patches 'mvmproof-dump)))
+    (sb-int:encapsulate 'apply-li-const-patches 'mvmproof-dump
+      (lambda (f raw-bytes image module boot-descriptor &rest r)
+        (multiple-value-prog1 (apply f raw-bytes image module boot-descriptor r)
+          (dump-patches raw-bytes image boot-descriptor))))))
+
 (sb-int:encapsulate 'modus.mvm.x64::translate-mvm-to-x64 'mvmproof-dump
   (lambda (f bytecode function-table &rest r)
+    (hook-patches)
     (let ((base (format nil "~A.~D" *dump-out* (incf *dump-n*))))
       (with-open-file (o (format nil "~A.txt" base) :direction :output :if-exists :supersede)
         (let* ((*dump-o* o) (*dump-state* nil)

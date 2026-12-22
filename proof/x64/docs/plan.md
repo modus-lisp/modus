@@ -214,9 +214,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    functions' object addresses: the `lea` reaches `obj g`, which is 4-aligned (so the `or` adds 3).
    All 10,289 in the image: 53,358 -> 43,069; 4,069 functions have every instruction specified.
 
-Left, by count: `li-const` 10,021 (patched constants: needs the pool), `yield` 8,689 (the
-stop-the-world clamp), `add-checked` 8,387, `u8-ref` 4,740, other traps 4,197, `u8-set` 2,031,
-`sub-checked` 1,541, then the byte-vector, closure and float ops.
+5. **`li-const`**: a 10-byte `movabs` placeholder that `cross.lisp` patches with the constant's
+   tagged pool address once the pool is laid out: the same bytes as `li`, so it is `Op.li d w`.
+   `gen/dump.lisp` now also writes `OUT.N.pat` (each patch: position, pool index, word, read back
+   from the patched image); imgcheck checks each placeholder was zeros in the dump, puts the word
+   in, and gives the instruction `li d w`.  All 10,021 in the image (925 pool entries, none 0):
+   43,069 -> 33,048; 4,914 functions have every instruction specified.
+
+Left, by count: `yield` 8,689 (the stop-the-world clamp), `add-checked` 8,387, `u8-ref` 4,740,
+other traps 4,197, `u8-set` 2,031, `sub-checked` 1,541, then the byte-vector, closure and float ops.
 
 ## Open decisions 
 

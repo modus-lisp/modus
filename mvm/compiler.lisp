@@ -12202,8 +12202,11 @@
       ;; interned for good, so bake it as a pool constant — a `:foo' literal
       ;; cost a %INTERN-KEYWORD call (a GETHASH) on EVERY evaluation, ~8% of
       ;; a VP8 frame in reel's keyword-argument calls.  Same EQ guarantee.
+      ;; KW itself when the hash gives another keyword: the reader moved KW to
+      ;; another key, as its name's hash is another name's (%KEYWORD-KEY-PROBE).
       (emit-ir :li-const dest (%e2-const-register
-                               (funcall (quote %intern-keyword) (normalize-name kw))))
+                               (let ((k (funcall (quote %intern-keyword) (normalize-name kw))))
+                                 (if (string= (symbol-name k) (symbol-name kw)) k kw))))
       (progn
         (emit-li-tagged +vreg-v0+ (normalize-name kw))
         (emit-ir :set-nargs 1)  ; mvm-eval bridge needs nargs (see compile-quote symbol case)

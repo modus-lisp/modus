@@ -990,13 +990,40 @@
 (declaim (overridable %cold-sym-name))
 (defun %cold-sym-name (h) h nil)
 
-(defun %keyword-key (name-str)
-  "The keyword table key for NAME-STR.  The name hash folds case (the whole
-   compiler relies on that), and the keyword table is keyed by the hash alone,
-   so (intern \"qwerty\" :keyword) answered :QWERTY itself -- and renamed it.
-   A name with a lower-case letter is keyed by the hash of the name with
-   a #\Soh marking each such letter, which no upper-case name can collide
-   with, and that name is recorded for SYMBOL-NAME (DEFPACKAGE.6)."
+(defun %keyword-key-name (key)
+  "The name *SYM-NAME-TABLE* (or the image's cold names) gives KEY, or NIL."
+  (or (and (hash-table-p *sym-name-table*) (gethash key *sym-name-table*))
+      (%cold-sym-name key)))
+
+(defun %keyword-key-probe (name-str hashed register)
+  "The keyword table key for NAME-STR, whose hashed form is HASHED: the name
+   hash of HASHED -- unless *SYM-NAME-TABLE* gives that key to ANOTHER name;
+   then of HASHED behind one #\Stx, two, ... (no name read from source holds
+   one), the first whose name is NAME-STR or none.  REGISTER records NAME-STR
+   under a key that had no name.
+
+   WHY: a keyword carries only its key, and the 29-bit name hash has collisions:
+   \"HELLO\" and \"FOLDED2\" both hash to 247655597, so in a net build (which
+   bakes :FOLDED2) reading :HELLO gave :FOLDED2 itself.  The plain hash stays the
+   key of the name the table holds for it -- the build's keyword literals ask
+   for their keyword by that hash alone -- and a colliding name moves on."
+  (let ((s hashed))
+    (loop
+      (let* ((key (compute-name-hash s))
+             (nm (%keyword-key-name key)))
+        (cond ((null nm)
+               (when (and register (hash-table-p *sym-name-table*))
+                 (setf (gethash key *sym-name-table*) (%narrow-copy name-str)))
+               (return key))
+              ((string= nm name-str) (return key)))
+        (setq s (concatenate 'string (string (code-char 2)) s))))))
+
+(defun %keyword-hashed-name (name-str)
+  "NAME-STR as the keyword key hashes it: the name hash folds case (the whole
+   compiler relies on that), so a name with a lower-case letter is hashed with
+   a #\Soh marking each such letter, which no upper-case name can collide with
+   -- (intern \"qwerty\" :keyword) answered :QWERTY itself, and renamed it
+   (DEFPACKAGE.6).  NAME-STR itself when it has none."
   ;; Codes throughout: whatever string representation NAME-STR has (a
   ;; wrapped base-string's CHAR may hand back the code), the key must not
   ;; depend on it -- two keys for one name made two :|abc| (KEYWORD-BEHAVIOR).
@@ -1007,15 +1034,7 @@
         (when (/= (%code-upcase c) c) (setq lower t)))   ; the letters the hash folds
       (setq i (+ i 1)))
     (if (not lower)
-        ;; Record the name here too.  A keyword carries only its key, so without it
-        ;; SYMBOL-NAME of any keyword interned at run time walked every package's
-        ;; table -- (STRING :LISPM) in cortez's #+ test, on every conditional the
-        ;; corpus reads.  Never over an entry the table already has.
-        (let ((key (compute-name-hash name-str)))
-          (when (and (hash-table-p *sym-name-table*)
-                     (null (gethash key *sym-name-table*)))
-            (setf (gethash key *sym-name-table*) (%narrow-copy name-str)))
-          key)
+        name-str
         (let ((out (make-string-output-stream)) (j 0))
           (loop
             (when (>= j n) (return nil))
@@ -1023,10 +1042,18 @@
               (when (/= (%code-upcase c) c) (write-char (code-char 1) out))
               (write-char (code-char c) out))
             (setq j (+ j 1)))
-          (let ((key (compute-name-hash (get-output-stream-string out))))
-            (when (hash-table-p *sym-name-table*)
-              (setf (gethash key *sym-name-table*) name-str))
-            key)))))
+          (get-output-stream-string out)))))
+
+(defun %keyword-key (name-str)
+  "The keyword table key for NAME-STR (%KEYWORD-KEY-PROBE), with NAME-STR
+   recorded for SYMBOL-NAME under it.  Without the record SYMBOL-NAME of any
+   keyword interned at run time walked every package's table -- (STRING :LISPM)
+   in cortez's #+ test, on every conditional the corpus reads."
+  (%keyword-key-probe name-str (%keyword-hashed-name name-str) t))
+
+(defun %keyword-key-find (name-str)
+  "NAME-STR's keyword key as %KEYWORD-KEY gives it, recording nothing."
+  (%keyword-key-probe name-str (%keyword-hashed-name name-str) nil))
 
 
 (defun %check-symbol (x)
@@ -1185,7 +1212,9 @@
             (let ((kw-existing
                     (and (eq pkg (%keyword-package))
                          (let ((kt (mem-ref #x10000148 :u64)))
-                           (and kt (gethash (compute-name-hash name-str) kt))))))
+                           ;; the key INTERN would use: a name whose hash another
+                           ;; keyword's name holds is not that keyword
+                           (and kt (gethash (%keyword-key-find name-str) kt))))))
             (if kw-existing
                 (values kw-existing :external)
               ;; Check internal symbols

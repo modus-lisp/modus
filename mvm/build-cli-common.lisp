@@ -3859,6 +3859,10 @@
 ;; sym-name-auto: collect every symbol NAME mentioned in source so
 ;; runtime symbol-name can recover the name for a native MVM symbol.
 
+(defvar *scanned-keyword-names* (make-hash-table :test 'equal)
+  "Every bare NAME a `:NAME' token in the scanned source spells: the names the
+   image's keyword literals have.")
+
 (defun scan-symbol-names (text)
   "Return list of distinct symbol-shaped tokens in TEXT."
   (let ((seen (make-hash-table :test 'equal))
@@ -3953,6 +3957,7 @@
                (when (and (> (length token) 1)
                           (char= (char token 0) #\:))
                  (let ((bare (subseq token 1)))
+                   (setf (gethash bare *scanned-keyword-names*) t)
                    (unless (or (gethash bare seen)
                                (zerop (length bare)))
                      (setf (gethash bare seen) t)
@@ -3972,6 +3977,34 @@
                        (scan-symbol-names *deferred-surfaces-source*)))))
 
 (format t "  symbol names found: ~D~%" (length *all-symbol-names*))
+
+;;; KEYWORD NAMES OWN THEIR HASH.  A keyword object carries only its name hash, and
+;;; SYMBOL-NAME reads its name from *SYM-NAME-TABLE*, where a later name with the
+;;; same hash replaces an earlier.  So where a baked keyword's name shares its hash
+;;; with another name, the keyword's goes LAST and keeps the entry; the reader then
+;;; moves the other name's keyword, if one is ever read, to another key
+;;; (cl-packages.lisp %KEYWORD-KEY-PROBE).  Two baked KEYWORD names with one hash
+;;; would be one object -- their literals ask for it by the hash alone -- so that
+;;; stops the build.  None in the hosted CLI's 17,191 names (2026-12-22): the list
+;;; is then unchanged.
+(let ((by-hash (make-hash-table)) (moved nil))
+  (dolist (nm *all-symbol-names*)
+    (pushnew nm (gethash (modus.mvm::compute-name-hash nm) by-hash) :test #'string=))
+  (maphash (lambda (h names)
+             (when (cdr names)
+               (let ((kws (remove-if-not (lambda (n) (gethash n *scanned-keyword-names*)) names)))
+                 (when (cdr kws)
+                   (error "keywords ~{:~A~^ and ~} have one name hash (~D): they would be ~
+                           one keyword.  Rename one." kws h))
+                 ;; said for every group: a keyword a macro makes from a symbol's name
+                 ;; (a DEFSTRUCT slot's) has no `:NAME' token to be known by
+                 (format t "  name hash ~D: ~S~@[; keyword :~A keeps it~]~%" h names (car kws))
+                 (when kws (push (car kws) moved)))))
+           by-hash)
+  (when moved
+    (setq *all-symbol-names*
+          (append (remove-if (lambda (n) (member n moved :test #'string=)) *all-symbol-names*)
+                  moved))))
 
 (defun emit-sym-name-auto (names chunk-size)
   (with-output-to-string (out)

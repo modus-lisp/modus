@@ -16,4 +16,10 @@ Method (translation validation, as in mvmproof):
    the templates use.  The proofs show that running the emitted words on a state that represents
    an MVM state gives one that represents `Mvmproof.step`'s result.
 
-Status: slice 1 (the heap-free core) is being set up.  See `docs/plan.md`.
+Status: **slice 1 (the heap-free core) is proved.**  `A64proof.slice1` (in
+`lean/A64proof/Proofs/Slice1.lean`) covers every well-formed op of the slice, and it depends on
+the standard axioms only (propext, Classical.choice, Quot.sound).  The emitter matches all
+70,388 generated templates word for word.  The decoder agrees with objdump on all 48,279
+distinct words.  The proofs found one translator bug: shifts by 64 or more
+(`docs/divergence.md`).  It is fixed on the modus branch `a64-shift-counts` (not on main yet),
+and the proofs are about the fixed templates.  See `docs/plan.md`.

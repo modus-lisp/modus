@@ -54,6 +54,23 @@ Steps:
 4. `Proofs/Rep.lean`: `vget`, `VRep` with the V0/VR rule, `FlagsOk` over NZCV, `Frame`.
 5. One theorem per opcode family, then `slice1` collecting them.
 
+**Done (2026-12-22).**  Files under `lean/A64proof/Proofs/`:
+
+| file | proves |
+|---|---|
+| `Dec` | every encoder decodes back (objdump agrees on all 48,279 words) |
+| `Word`, `Seg`, `Rep`, `Ops` | word arithmetic, code segments, the representation, one-instruction steps |
+| `Alu` | `add sub adds subs band bor bxor` |
+| `Unary` | `neg shl shr sar inc dec` |
+| `Cmp` | `cmp test`, and `br beq bne blt bge ble bgt bvs bnull bnnull` |
+| `Move` | `mov li`, including the general MOVZ/MOVN + MOVK `load-imm` |
+| `CmpImm` | `cmp-imm` (CMP #i, CMN #-i, or via x17) and `test-imm` (TST #bitmask, or via x17) |
+| `Slice1` | `slice1`: all of the above, collected |
+
+Each theorem has one of four forms: `Impl` (writes a register), `ImplC` (sets `cc`), `BImpl` (a
+conditional branch: the template is a prefix then `b.cond c`, and `c` holds exactly when the
+spec jumps), or the unconditional `b`.
+
 ## 2. Later
 
 As in mvmproof: memory ops, allocation, GC checks, calls and frames, then a whole-image check

@@ -9,3 +9,5 @@ import A64proof.Proofs.Alu
 import A64proof.Proofs.Unary
 import A64proof.Proofs.Cmp
 import A64proof.Proofs.Move
+import A64proof.Proofs.CmpImm
+import A64proof.Proofs.Slice1

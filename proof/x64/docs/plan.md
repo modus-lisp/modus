@@ -234,10 +234,11 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    signed overflow and then does what `add` does (the call, the bignum, is not in the spec); the
    proof hands the fast path to `lift_next` as `add`'s run.  `InsAt` has both pieces: the bytes to
    the `jno`, and those at its target.  All 8,387 in the image: 24,359 -> 15,972; 5,990 functions
-   have every instruction specified.
+   have every instruction specified.  `sub-checked` is the same with `sub` (`Ins.addChk true`):
+   all 1,541, 15,972 -> 14,431; 6,267 functions.
 
 Left, by count: `u8-ref` 4,740,
-other traps 4,197, `u8-set` 2,031, `sub-checked` 1,541, then the byte-vector, closure and float ops.
+other traps 4,197, `u8-set` 2,031, then the byte-vector, closure and float ops.
 
 ## Open decisions 
 

@@ -30,10 +30,10 @@ theorem vget_push13 {m mA : X} (hso : StackOk m) (hr : mA.reg = upd m.reg 4 (m.r
     exact ⟨this, this⟩
 
 /-- To the `jno`: R13 holds the sum, its old value is the word below RSP. -/
-theorem seg_addPre {a b : Nat} (ha : okReg a) (hb : okReg b) :
-    Seg (addPreT a b) (fun m m2 => StackOk m → (∀ m1 : X, m1.reg 4 = m.reg 4 - 8 → m1.reg 5 = m.reg 5 → StackOk m1) →
-      m2.reg = upd (upd m.reg 4 (m.reg 4 - 8)) 13 (vget m a + vget m b) ∧
-      m2.of = addOv (vget m a) (vget m b) ∧
+theorem seg_addPre {sub : Bool} {a b : Nat} (ha : okReg a) (hb : okReg b) :
+    Seg (addPreT sub a b) (fun m m2 => StackOk m → (∀ m1 : X, m1.reg 4 = m.reg 4 - 8 → m1.reg 5 = m.reg 5 → StackOk m1) →
+      m2.reg = upd (upd m.reg 4 (m.reg 4 - 8)) 13 ((chkAlu sub).val (vget m a) (vget m b)) ∧
+      m2.of = chkOv sub (vget m a) (vget m b) ∧
       (m2.mem = write64 m.mem (m.reg 4 - 8) (m.reg 13) ∨
         ∃ w, m2.mem = write64 (write64 m.mem (m.reg 4 - 8) (m.reg 13)) (m.reg 4 - 8 - 8) w)) := by
   have h13 : R16 13 := by decide
@@ -41,12 +41,12 @@ theorem seg_addPre {a b : Nat} (ha : okReg a) (hb : okReg b) :
   have pre := (seg_push h13).seq (seg_s1 (a := a) h13)
   cases hpb : phys b with
   | some q =>
-    have e : addPreT a b = (ePush 13 ++ (match phys a with
+    have e : addPreT sub a b = (ePush 13 ++ (match phys a with
         | some q => if q = 13 then [] else eMovRR 13 q
-        | none => loadV a 13)) ++ eAlu Alu.add.opc 13 q := by
+        | none => loadV a 13)) ++ eAlu (chkAlu sub).opc 13 q := by
       simp only [addPreT, hpb]; rfl
     rw [e]
-    refine (pre.seq (seg_alu (op := .add) (by decide) h13 (phys_lt hpb))).mono ?_
+    refine (pre.seq (seg_alu (op := chkAlu sub) (by cases sub <;> decide) h13 (phys_lt hpb))).mono ?_
     rintro m m2 ⟨m1, ⟨mA, hA, h1⟩, h2⟩ hso _
     have rA : mA.reg = upd m.reg 4 (m.reg 4 - 8) := by rw [hA]
     have memA : mA.mem = write64 m.mem (m.reg 4 - 8) (m.reg 13) := by rw [hA]
@@ -57,19 +57,19 @@ theorem seg_addPre {a b : Nat} (ha : okReg a) (hb : okReg b) :
       rw [r1, upd_ne (pa13 q' hq')]
     have c13 : m1.reg 13 = vget m a := by rw [r1, upd_eq, vaA]
     have cq : m1.reg q = vget m b := by rw [r1, upd_ne q13, rA, upd_ne q4, vget_phys hpb]
-    have r2 : m2.reg = upd m1.reg 13 (Alu.add.val (m1.reg 13) (m1.reg q)) := by rw [h2]; rfl
-    have f2 : m2.of = (Alu.flags .add (m1.reg 13) (m1.reg q)).2.2.2 := by rw [h2]; rfl
+    have r2 : m2.reg = upd m1.reg 13 ((chkAlu sub).val (m1.reg 13) (m1.reg q)) := by rw [h2]; rfl
+    have f2 : m2.of = (Alu.flags (chkAlu sub) (m1.reg 13) (m1.reg q)).2.2.2 := by rw [h2]; rfl
     have mem2 : m2.mem = m1.mem := by rw [h2]; rfl
-    refine ⟨?_, by rw [f2, c13, cq]; rfl, .inl (by rw [mem2, mem1, memA])⟩
-    rw [r2, c13, cq, r1, upd_upd, rA]; rfl
+    refine ⟨?_, by rw [f2, c13, cq]; cases sub <;> rfl, .inl (by rw [mem2, mem1, memA])⟩
+    rw [r2, c13, cq, r1, upd_upd, rA]
   | none =>
     have hbs := phys_none hb hpb
-    have e : addPreT a b = (ePush 13 ++ (match phys a with
+    have e : addPreT sub a b = (ePush 13 ++ (match phys a with
         | some q => if q = 13 then [] else eMovRR 13 q
-        | none => loadV a 13)) ++ (ePush 0 ++ loadV b 0 ++ eAlu Alu.add.opc 13 0 ++ ePop 0) := by
+        | none => loadV a 13)) ++ (ePush 0 ++ loadV b 0 ++ eAlu (chkAlu sub).opc 13 0 ++ ePop 0) := by
       simp only [addPreT, hpb]; rfl
     rw [e]
-    refine (pre.seq (seg_s2sX (op := .add) (by decide) h13 (by decide) (by decide) (by decide)
+    refine (pre.seq (seg_s2sX (op := chkAlu sub) (by cases sub <;> decide) h13 (by decide) (by decide) (by decide)
       (by decide) (by decide) hpb hbs)).mono ?_
     rintro m m2 ⟨m1, ⟨mA, hA, h1⟩, h2⟩ hso hso8
     have rA : mA.reg = upd m.reg 4 (m.reg 4 - 8) := by rw [hA]
@@ -84,10 +84,10 @@ theorem seg_addPre {a b : Nat} (ha : okReg a) (hb : okReg b) :
     obtain ⟨r2, f2, mem2⟩ := h2 (hso8 m1 a4 a5)
     have c13 : m1.reg 13 = vget m a := by rw [r1, upd_eq, vaA]
     refine ⟨?_, ?_, .inr ⟨m1.reg 0, by rw [mem2, mem1, memA, a4]⟩⟩
-    · rw [r2, c13, vb1, r1, upd_upd, rA]; rfl
+    · rw [r2, c13, vb1, r1, upd_upd, rA]
     · have := congrArg (fun t => t.2.2.2) f2
       simp only at this
-      rw [this, c13, vb1]; rfl
+      rw [this, c13, vb1]; cases sub <;> rfl
 
 /-- With room below RSP, a state one word further down still has the two words below its RSP clear of
 the spill slots. -/
@@ -111,14 +111,14 @@ theorem sub88 {r : UInt64} (h : 16 ≤ r.toNat) : r - 8 - 8 = r - 16 :=
   UInt64.toNat_inj.mp (by simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow]; omega)
 
 /-- The fast path, when the sum has no signed overflow. -/
-theorem addChk_run {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) {k : Int} (hk : rel32 k)
-    {code : List UInt8} {base a0 c e b0 : Nat} (h1 : HasAt code base a0 (addPreT a b ++ eJccTo 1 k) c)
+theorem addChk_run {sub : Bool} {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) {k : Int} (hk : rel32 k)
+    {code : List UInt8} {base a0 c e b0 : Nat} (h1 : HasAt code base a0 (addPreT sub a b ++ eJccTo 1 k) c)
     (hce : (c : Int) + k = e) (h2 : HasAt code base e (addPostT d) b0)
     {m : X} (hm : m.rip = a0) {s : S} (hr : Rep s m) (hso : StackOk m)
     (hso8 : ∀ m1 : X, m1.reg 4 = m.reg 4 - 8 → m1.reg 5 = m.reg 5 → StackOk m1) (h16 : 16 ≤ (m.reg 4).toNat)
-    (hov : addOv (s.reg a) (s.reg b) = false) :
-    Reaches code base (fun m' => m'.rip = b0 ∧ VRep (clob d) (s.set d (s.reg a + s.reg b)).clobber m' ∧
-      FlagsOk (s.set d (s.reg a + s.reg b)).clobber m' ∧ Frame m m') m := by
+    (hov : chkOv sub (s.reg a) (s.reg b) = false) :
+    Reaches code base (fun m' => m'.rip = b0 ∧ VRep (clob d) (s.set d ((chkAlu sub).val (s.reg a) (s.reg b))).clobber m' ∧
+      FlagsOk (s.set d ((chkAlu sub).val (s.reg a) (s.reg b))).clobber m' ∧ Frame m m') m := by
   have h13 : R16 13 := by decide
   have hdl := dest_lt d
   have hdn := dest_ne d
@@ -128,16 +128,16 @@ theorem addChk_run {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) {k
   refine (seg_addPre ha hb code (eJccTo 1 k ++ rest) base a0 hb0 (by rw [hd0, List.append_assoc]) m hm).trans ?_
   rintro m2 ⟨hr2, H2⟩
   obtain ⟨r2, of2, mem2⟩ := H2 hso hso8
-  have hd9 : code.drop (a0 + (addPreT a b).length - base) = eJccTo Cc.no.nibble k ++ rest := by
-    rw [show a0 + (addPreT a b).length - base = (a0 - base) + (addPreT a b).length by omega, ← List.drop_drop,
+  have hd9 : code.drop (a0 + (addPreT sub a b).length - base) = eJccTo Cc.no.nibble k ++ rest := by
+    rw [show a0 + (addPreT sub a b).length - base = (a0 - base) + (addPreT sub a b).length by omega, ← List.drop_drop,
       hd0, List.append_assoc, List.drop_left]; rfl
   refine (reach_jcc .no hk.1 hk.2 (by omega) hd9 hr2).trans ?_
   rintro m3 rfl
-  have hl : (addPreT a b ++ eJccTo 1 k).length = (addPreT a b).length + 6 := by simp [eJccTo, le32]
-  have hj : jccTo .no m2 (a0 + (addPreT a b).length) k = e := by
+  have hl : (addPreT sub a b ++ eJccTo 1 k).length = (addPreT sub a b).length + 6 := by simp [eJccTo, le32]
+  have hj : jccTo .no m2 (a0 + (addPreT sub a b).length) k = e := by
     have ho : Cc.holds .no m2 = true := by simp only [Cc.holds, of2, va, vb, hov]; rfl
     simp only [jccTo, ho, ite_true]
-    rw [show a0 + (addPreT a b).length + 6 = c by rw [hc, hl]; omega, hce, Int.toNat_natCast]
+    rw [show a0 + (addPreT sub a b).length + 6 = c by rw [hc, hl]; omega, hce, Int.toNat_natCast]
   -- after the jump: `mov dd, r13 ; pop r13`
   have hlt := toNat_lt64 (m.reg 4)
   have rd13 : read64 m2.mem (m.reg 4 - 8) = m.reg 13 := by
@@ -156,14 +156,14 @@ theorem addChk_run {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) {k
   have post : ∀ m3 m5 : X, m3.reg = m2.reg → m3.mem = m2.mem →
       (∃ m4 : X, m4 = { m3 with rip := m4.rip, reg := upd m3.reg (dest d) (m3.reg 13) } ∧
       m5 = { m4 with rip := m5.rip, reg := upd (upd m4.reg 4 (m4.reg 4 + 8)) 13 (read64 m4.mem (m4.reg 4)) }) →
-      m5.reg = upd m.reg (dest d) (s.reg a + s.reg b) ∧ StackW m m5 := by
+      m5.reg = upd m.reg (dest d) ((chkAlu sub).val (s.reg a) (s.reg b)) ∧ StackW m m5 := by
     rintro m3 m5 r3 mem3 ⟨m4, h4, h5⟩
     have r4 : m4.reg = upd m2.reg (dest d) (m2.reg 13) := by rw [h4]; simp only; rw [r3]
     have mem4 : m4.mem = m2.mem := by rw [h4]; exact mem3
     have r5 : m5.reg = upd (upd m4.reg 4 (m4.reg 4 + 8)) 13 (read64 m4.mem (m4.reg 4)) := by rw [h5]
     have mem5 : m5.mem = m4.mem := by rw [h5]
     have e4 : m4.reg 4 = m.reg 4 - 8 := by rw [r4, upd_ne (Ne.symm hdn.1), r2, upd_ne (by decide), upd_eq]
-    have e13 : m2.reg 13 = s.reg a + s.reg b := by rw [r2, upd_eq, va, vb]
+    have e13 : m2.reg 13 = (chkAlu sub).val (s.reg a) (s.reg b) := by rw [r2, upd_eq, va, vb]
     have sw5 : StackW m m5 := by
       unfold StackW at sw ⊢; rw [mem5, mem4]; exact sw
     refine ⟨?_, sw5⟩
@@ -209,8 +209,8 @@ theorem addChk_run {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b) {k
     rw [hdd] at r5
     have h5 : m5.reg 5 = m.reg 5 := by rw [r5, upd_ne (by decide)]
     have r6 : m6.reg = m5.reg := by rw [h6]
-    have mem6 : m6.mem = write64 m5.mem (vslot m5 d) (s.reg a + s.reg b) := by
-      have e0 : m5.reg 0 = s.reg a + s.reg b := by rw [r5, upd_eq]
+    have mem6 : m6.mem = write64 m5.mem (vslot m5 d) ((chkAlu sub).val (s.reg a) (s.reg b)) := by
+      have e0 : m5.reg 0 = (chkAlu sub).val (s.reg a) (s.reg b) := by rw [r5, upd_eq]
       rw [h6]; show write64 _ _ (m5.reg 0) = _; rw [e0]; rfl
     have hv5 := vrep_congr (vrep_clob (m' := { m with reg := m5.reg }) hr.1
       (show phys 16 = some 0 from rfl) r5 rfl) fun v hv => vget_sw hso h5 w5 hv

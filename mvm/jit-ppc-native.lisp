@@ -97,7 +97,7 @@
     (loop repeat 64
           until found
           do (setq a (- a 4))
-             (when (and (%nppc-magic-at-p a) (= (%nppc-u32 (+ a 8)) 3))
+             (when (and (%nppc-magic-at-p a) (= (%nppc-u32 (+ a 8)) 4))
                (setq found a)))
     (unless found (error "jit-ppc-native: no export table in the image"))
     (let* ((k (%nppc-u32 (+ found 8))) (v (make-array k :initial-element nil)))
@@ -434,6 +434,7 @@
              (*ppc-gc-label* (ex 0))
              (*ppc-hstack-push-slow-label* (ex 1))
              (*ppc-hstack-pop-ext-label* (ex 2))
+             (*ppc-exhausted-label* (ex 3))
              (*ppc-li-const-patches* nil)
              ;; :SAFEPOINT's call when a time slice is over (net/ppcmac-threads.lisp)
              (*ppc-preempt-target* (%nppc-image-fn-addr "%CO-PREEMPT"))

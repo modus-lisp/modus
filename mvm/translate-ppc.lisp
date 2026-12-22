@@ -1387,7 +1387,8 @@
 
 (defun ppc-native-export-labels ()
   "The routines jit-ppc-native.lisp calls by address, in its order."
-  (list *ppc-gc-label* *ppc-hstack-push-slow-label* *ppc-hstack-pop-ext-label*))
+  (list *ppc-gc-label* *ppc-hstack-push-slow-label* *ppc-hstack-pop-ext-label*
+        *ppc-exhausted-label*))
 
 (defun ppc-emit-native-exports (buf)
   (let ((magic (ppc-buffer-position buf)) (labels (ppc-native-export-labels)))
@@ -4447,6 +4448,10 @@
   "Label of the hosted collector while translating a hosted module, else NIL
    (then :gc-check is the old TW trap and no allocation marks are emitted).")
 
+(defvar *ppc-exhausted-label* nil
+  "The collector's \"heap exhausted\" exit, where an allocation that still does not fit
+   after a collection goes (PPC-EMIT-GC-CHECK-BYTES), or NIL.  Bound with *PPC-GC-LABEL*.")
+
 (defun ppc-log2-ws () (if *ppc-64-bit* 3 2))
 
 (defun ppc-emit-srli (buf ra rs n)
@@ -4533,8 +4538,12 @@
         (ppc-emit-blt buf die)
         (ppc-emit-cmpl-word buf +ppc-r11+ +ppc-r20+)
         (ppc-emit-blt buf ok)
+        ;; the collector's message and exit: a bare TW here was qemu's "Tried to
+        ;; call a TRAP" or a SIGTRAP when fifteen peas outgrew a 128 MB heap
         (ppc-emit-label buf die)
-        (ppc-emit-tw buf 31 0 0)
+        (if *ppc-exhausted-label*
+            (ppc-emit-b buf *ppc-exhausted-label*)
+            (ppc-emit-tw buf 31 0 0))
         (ppc-emit-label buf ok))))
 
 (defun ppc-emit-die (buf message status)
@@ -4898,6 +4907,7 @@
         (ppc-emit-addi buf +ppc-r1+ +ppc-r1+ fs)
         (ppc-emit-blr buf)
         (here exhausted)
+        (when *ppc-exhausted-label* (here *ppc-exhausted-label*))
         (ppc-emit-die buf (format nil "modus: heap exhausted (raise --dynamic-space-size)~%") 3))
       ;; ================= SCAN (r3 = slot address) =================
       (let ((ret (lbl)) (isptr (lbl)) (kobj (lbl)) (kok (lbl)) (notfwd (lbl))
@@ -5021,6 +5031,7 @@
          (*ppc-gc-label* (and *ppc-linux-mode* (mvm-make-label)))
          (*ppc-hstack-push-slow-label* (mvm-make-label))
          (*ppc-hstack-pop-ext-label* (and *ppc-linux-mode* (mvm-make-label)))
+         (*ppc-exhausted-label* (and *ppc-linux-mode* (mvm-make-label)))
          (fn-entries (make-hash-table :test 'eql))
          (fn-locals nil)
          (buf (make-ppc-buffer))

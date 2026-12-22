@@ -186,13 +186,24 @@ that.
    It also showed that code pushes and stores registers it never set, so the spec's pushed words
    and slots may be unknown.
 
-## Next
+## Slice 7 (under way, 2026-12-22): the opcodes without a spec
 
-The 467,320 instructions without a spec.  Nearly every function has one, so `function_returns`
-says little about real functions until these are in: `set-nargs` 207,974, traps 86,615 (most emit
-nothing), `set-mv-count` 70,933, `nop` 23,126, per-thread loads and stores 19,356, `fn-addr`
-10,219, `li-const` 9,826, `yield` 8,659, `get-nargs` 8,568, checked add/sub/mul 10,852, byte
-vectors 6,761, then closures and floats.
+On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
+
+1. **Instructions that do nothing** (`Ins.skip`, a37dc98c): `:nop`, `:write-barrier` (a stub), the
+   frame-alloc and frame-free traps `#x100`-`#x2FF`.  One-byte NOP or no code.  A write barrier
+   on a spilled vreg is left out: its template loaded the vreg into RAX, over VR (divergence 21;
+   fixed on branch `ash-saves-temps`, b8be322e).  479,228 -> 370,447 without a spec.
+2. **The window words** (`Ins.tls`, 8dbd82d4): `:set-nargs`, `:set-mv-count`, `:get-nargs`, which
+   the hosted CLI keeps fs:-relative in the thread's window.  The machine has its FS base
+   (`X.fs`, kept by every instruction), the environment the window's (`Env.fs`); the spec reads
+   and writes its memory there, when those bytes are the program's.  370,447 -> 76,197; 3,547
+   functions have every instruction specified.
+
+Left, by count: `:load` forms not yet covered (fs: loads, widths the check rejects) 18,576,
+`fn-addr` 10,289, `li-const` 10,021 (patched constants: needs the pool), `yield` 8,689 (the
+stop-the-world clamp), `ae` 8,387, `c9` 4,740, `:store` 4,263, other traps 4,197, then the
+byte-vector, closure and float ops.
 
 ## Open decisions 
 

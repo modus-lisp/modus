@@ -260,3 +260,18 @@ overflow calls of the checked arithmetic.  Afterwards every template was run in 
 with a distinct value in each register and spill slot: no op changes one that is not its
 destination, apart from VR (the scratch register) and what calls and context switches change
 by contract.  `ldb` of 32 bits or more had a truncated mask; nothing emits it.
+
+## Found in slice 7
+
+21. `:write-barrier` is a stub (one NOP), but with the object in a spill slot (V9-V15) the
+    x64 arm loaded it into RAX first.  RAX is VR, and `compile-set-car`/`compile-set-cdr`
+    (every `(setf (car x) v)`, `(setf (cdr x) v)`) leave the value in VR when they emit the
+    barrier on the cell temp: eight nested `(setf (car ..))` returned a cell instead of 42, and
+    the spilled cells held the next cell.  Not in the hosted CLI image (all 2,042 barriers are
+    on register vregs); the spec treats the op as `Ins.skip` and leaves the spilled form
+    unspecified until the fix lands.  Fix: branch `ash-saves-temps`, b8be322e (x64 arm emits
+    only the NOP); `test/x64-write-barrier-spilled.lisp`.  The other translators shift in a
+    scratch register no vreg maps to, or emit nothing.
+
+22. (aarch64, from a64proof, the AArch64 proofs) `:shl`/`:shr`/`:sar` by an imm ≥ 64 use the count mod 64
+    (the UBFM/SBFM fields are masked): bug 4's class, on all three shifts.  Being fixed there.

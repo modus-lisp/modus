@@ -27,7 +27,7 @@ theorem ARep.raxF {w : UInt64} (h : ARep c k A m) (hr : m'.reg = upd m.reg 0 w) 
 theorem ARep.setRegF {d p : Nat} {w : UInt64} (h : ARep c k A m) (hp : phys d = some p)
     (hr : m'.reg = upd m.reg p w) (hm : m'.mem = m.mem) :
     ARep c (fun v => k v && v != d) { A with s := (A.s.set d w).clobber } m' := by
-  refine h.regw ⟨(phys_ne hp).1, (phys_ne hp).2.1⟩ hr hm (fun v hv hk => ?_) (FlagsOk.clob _ _) rfl
+  refine h.regw (phys_ne hp) hr hm (fun v hv hk => ?_) (FlagsOk.clob _ _) rfl
   simp only [Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hk
   rw [vget_of_reg (phys_ne hp).2.1 hr hm v]
   simp only [S.clobber, S.set, upd]
@@ -66,7 +66,7 @@ theorem ARep.window {a v : UInt64} {n : Nat} (h : ARep c k A m) (hO : ∀ i : Na
       show m'.mem x.toNat = _; rw [hm]; simp only [writeN]; split
       · rfl
       · exact h.heap x hx.1 hx.2, rfl, rfl⟩
-    (fun _ _ _ => rfl) (h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2) (by rw [hr]) (by rw [hr]) (fun _ _ => rfl)
+    (fun _ _ _ => rfl) (h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2) (by rw [hr]) (by rw [hr]) (by rw [hr]) (fun _ _ => rfl)
     (fun x hx => by rw [hm]; exact writeN_stack hO (by have := hx.1; omega) hx.2.1)
   exact F.mono fun u _ hu => by simpa [kdef] using hu
 end
@@ -239,7 +239,7 @@ theorem ARep.windowJ {a v : UInt64} {n : Nat} {M : Nat → UInt8} (h : ARep c k 
       show m'.mem x.toNat = _; rw [hm]; simp only [writeN]; split
       · rfl
       · rw [hj x (red16 (h.out hz hx.1).2)]; exact h.heap x hx.1 hx.2, rfl, rfl⟩
-    (fun _ _ _ => rfl) (h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2) (by rw [hr]) (by rw [hr]) (fun _ _ => rfl)
+    (fun _ _ _ => rfl) (h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2) (by rw [hr]) (by rw [hr]) (by rw [hr]) (fun _ _ => rfl)
     (fun x hx => by
       rw [hm, writeN_stack hO (by have := hx.1; omega) hx.2.1]; exact hj x (red16 (hx.red h hz)))
   exact F.mono fun u _ hu => by simpa [kdef] using hu

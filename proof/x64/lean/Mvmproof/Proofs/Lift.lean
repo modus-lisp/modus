@@ -159,7 +159,7 @@ theorem ARep.slotFar (h : ARep c K A m) {x : UInt64} (hx : x.toNat + 88 < c.bp.t
 /-- The end of a step: `s0'` is what the machine holds, `s'` what the program knows of it. -/
 theorem ARep.finish (h : ARep c K A m) {m' : X} {s' s0' : S} {ds : List Nat} {k : Nat → Bool}
     (ha : Agree (kdef ds K) c.O s' s0') (hv : VRep k s0' m') (hf : FlagsOk s' m')
-    (h4 : m'.reg 4 = m.reg 4) (h5 : m'.reg 5 = m.reg 5)
+    (h4 : m'.reg 4 = m.reg 4) (h5 : m'.reg 5 = m.reg 5) (h13 : m'.reg 13 = m.reg 13)
     (hO : ∀ x, c.O x → m'.mem x.toNat = s0'.mem x.toNat) (hH : ∀ x, Held c m x → m'.mem x.toNat = m.mem x.toNat) :
     ARep c (fun v => kdef ds K v || k v) { A with s := s' } m' := by
   have hg := h.geo; have hb := h.bp_big; have ht := h.top; have hh := h.hi; have hl := h.low
@@ -173,7 +173,7 @@ theorem ARep.finish (h : ARep c K A m) {m' : X} {s' s0' : S} {ds : List Nat} {k 
     exact ⟨by omega, by omega, h.slotFar (by omega)⟩
   refine ⟨fun v hv' hk => ?_, hf, by rw [h5]; exact h.bp, by rw [h4]; exact h.geo, by rw [h4]; exact hl, ht, hh,
     fun x hx hT => by rw [hO x ⟨hx, hT⟩, ha.mem x ⟨hx, hT⟩], fun j w hj a e => ?_, fun i w hi hw a e => ?_,
-    fun a e => ?_, fun x h1 h2 => ?_, h.args⟩
+    fun a e => ?_, fun x h1 h2 => ?_, h.args, fun w hw => by rw [h13]; exact h.cenv w hw⟩
   · simp only [Bool.or_eq_false_iff] at hk
     rw [hv v hv' hk.2, ha.reg v hv' hk.1]
   · have hj' := (List.getElem?_eq_some_iff.mp hj).1
@@ -359,7 +359,7 @@ theorem lift_plain {o : Op} (ho : o.ok) (hs : o.straight = true) :
     have out : ∀ x, ((∀ v, spilled v = true → 8 ≤ (x - vslot m v).toNat) ∧ 40 ≤ (x - (m.reg 4 - 40)).toNat) →
         m'.mem x.toNat = s0'.mem x.toNat := fun x hx =>
       M x ⟨fun v hv => by rw [vslot_regs Ke.2.1]; exact hx.1 v hv, by rw [Ke.1]; exact red16 hx.2⟩
-    exact hA.finish (ag.out o) (fun v hv hk => by rw [outS_reg]; exact V v hv hk) (F.sub ag.cc ag.v).out Ke.1 Ke.2.1
+    exact hA.finish (ag.out o) (fun v hv hk => by rw [outS_reg]; exact V v hv hk) (F.sub ag.cc ag.v).out Ke.1 Ke.2.1 Ke.2.2
       (fun x hx => by rw [outS_mem]; exact out x (hA.out hz hx.1))
       (fun x hx => by rw [out x ⟨hx.2.2, hx.red hA hz⟩]; exact held x hx)
 
@@ -430,7 +430,7 @@ theorem ARep.gcPost (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) {o : Op
   have out : ∀ x, ((∀ v, spilled v = true → 8 ≤ (x - vslot m v).toNat) ∧ 40 ≤ (x - (m.reg 4 - 40)).toNat) →
       ¬ c.T x → m'.mem x.toNat = s0'.mem x.toNat := fun x hx hT =>
     hp.mem x ⟨by rw [hp.keeps.1]; exact hx.2, hT⟩ fun v hv => by rw [vslot_regs hp.keeps.2.1]; exact hx.1 v hv
-  refine h.finish (ag.out o) (fun v hv hk => by rw [outS_reg]; exact hp.regs v hv hk) ?_ hp.keeps.1 hp.keeps.2.1
+  refine h.finish (ag.out o) (fun v hv hk => by rw [outS_reg]; exact hp.regs v hv hk) ?_ hp.keeps.1 hp.keeps.2.1 hp.keeps.2.2
     (fun x hx => by rw [outS_mem]; exact out x (h.out hz hx.1) hx.2)
     (fun x hx => ?_)
   · unfold outS; rw [hm]; exact clobbered _ _
@@ -472,7 +472,7 @@ theorem ARep.frame {c : Ctx} {K : Nat → Bool} {A : Act} {m m' : X} {s' s0' : S
     (h : ARep c K A m) (hz : c.room m 40) (ag : Agree (kdef ds K) c.O s' s0') (hm : s0'.mem = m.mem)
     (hv : VRep k s0' m') (hf : FlagsOk s0' m') (hfr : Frame m m') :
     ARep c (fun v => kdef ds K v || k v) { A with s := s' } m' :=
-  h.finish ag hv (hf.sub ag.cc ag.v) hfr.1 hfr.2.1
+  h.finish ag hv (hf.sub ag.cc ag.v) hfr.1 hfr.2.1 hfr.2.2.1
     (fun x hx => by have := h.out hz hx.1; rw [hm]; exact hfr.2.2.2 x this.1 (red16 this.2))
     (fun x hx => hfr.2.2.2 x hx.2.2 (red16 (hx.red h hz)))
 

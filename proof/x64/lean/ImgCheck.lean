@@ -69,6 +69,8 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0xAF, [d, a, b] => if d < 20 && a < 20 && b < 20 then .chk .sub d a b else other
     | 0xAD, [d, a, b] => if d < 20 && a < 20 && b < 20 then .chk .mul d a b else other
     | 0xA7, [d, t] => match fn t with | some g => if d < 20 then .fnAddr d g else other | none => other
+    | 0xBA, [q] => if q < 20 then .setCenv q else other
+    | 0xBB, [d] => if d < 20 then .getCenv d else other
     | 0x82, [] => .ret
     | 0x83, [t] => match fn t with | some g => .tail g | none => other
     | 0x89, [] => .op .gcCheck
@@ -208,7 +210,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .chk ck d a b =>
     ({ x with k := ofK (kAfter (chkOp ck d a b) K) }, rd [a, b] ++ (if (chkOp ck d a b).ok then [] else ["not ok"]))
   | .fr o =>
-    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, []⟩ o) }
+    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none⟩ o) }
     let bad := rd (usesF o)
     match o with
     | .push r => ({ x' with stk := K r :: x.stk }, [])
@@ -229,6 +231,8 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .tls o => ({ x with k := ofK (kT o K) }, rd o.uses)
   | .fnAddr d _ => ({ x with k := ofK (kFn d K) }, [])
   | .yield => (x, [])
+  | .setCenv q => ({ x with k := ofK fun v => K v || spilled q && v == 16 }, rd [q])
+  | .getCenv d => ({ x with k := ofK (kAfter (.li d 0) K) }, [])
   | .other _ =>
     let (us, ds) := roles r
     -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
@@ -373,7 +377,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

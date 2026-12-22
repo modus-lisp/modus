@@ -25,6 +25,8 @@ structure Act where
   stack : List (Option UInt64)
   slot : Nat → Option UInt64
   up : List (Option UInt64)
+  /-- the closure environment (R13), when known: `set-cenv` sets it, a call forgets it -/
+  cenv : Option UInt64
 
 inductive FOp where
   | push (r : Nat)

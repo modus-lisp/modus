@@ -49,6 +49,7 @@ structure ARep (c : Ctx) (k : Nat → Bool) (A : Act) (m : X) : Prop where
   rbx : ∀ a : UInt64, a.toNat + 8 = c.bp.toNat → read64 m.mem a = c.rbx
   up : ∀ x : Nat, c.bp.toNat ≤ x → x < c.hi → m.mem x = c.M0 x
   args : ∀ j w, A.up[j]? = some (some w) → ∀ a : UInt64, a.toNat = c.bp.toNat + 16 + 8 * j → read64 c.M0 a = w
+  cenv : ∀ w, A.cenv = some w → m.reg 13 = w
 
 /-- Bytes free below the pushed words. -/
 def Env.room (c : Env) (m : X) (z : Nat) : Prop := c.lo + z ≤ (m.reg 4).toNat
@@ -124,24 +125,25 @@ theorem ARep.same (h : ARep c k A m) (hr : m'.reg = m.reg) (hm : m'.mem = m.mem)
   simp only [Fl, Prod.mk.injEq] at hf
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [hr]; exact h.bp, by rw [hr]; exact h.geo,
     by rw [hr]; exact h.low, h.top, h.hi, by rw [hm]; exact h.heap, by rw [hr, hm]; exact h.stk, by rw [hm]; exact h.slots,
-    by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args⟩
+    by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args, fun w hw => by rw [hr]; exact h.cenv w hw⟩
   rw [← h.regs v hv hk]; unfold vget vslot; rw [hr, hm]
 
 /-- A write to register `p`, not RSP or RBP: the vregs are the caller's business. -/
 theorem ARep.regw {k' : Nat → Bool} {s' : S} {p : Nat} {w : UInt64} (h : ARep c k A m)
-    (hp : p ≠ 4 ∧ p ≠ 5) (hr : m'.reg = upd m.reg p w) (hm : m'.mem = m.mem)
+    (hp : p ≠ 4 ∧ p ≠ 5 ∧ p ≠ 13) (hr : m'.reg = upd m.reg p w) (hm : m'.mem = m.mem)
     (hv : VRep k' s' m') (hf : FlagsOk s' m') (hs : s'.mem = A.s.mem) : ARep c k' { A with s := s' } m' := by
   have r4 : m'.reg 4 = m.reg 4 := by rw [hr, upd_ne (Ne.symm hp.1)]
-  have r5 : m'.reg 5 = m.reg 5 := by rw [hr, upd_ne (Ne.symm hp.2)]
+  have r5 : m'.reg 5 = m.reg 5 := by rw [hr, upd_ne (Ne.symm hp.2.1)]
   exact ⟨hv, hf, r5 ▸ h.bp, r4 ▸ h.geo, r4 ▸ h.low, h.top, h.hi, fun x hx ht => by rw [hm, hs]; exact h.heap x hx ht,
-    by rw [r4, hm]; exact h.stk, by rw [hm]; exact h.slots, by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args⟩
+    by rw [r4, hm]; exact h.stk, by rw [hm]; exact h.slots, by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args,
+    fun w' hw => by rw [hr, upd_ne (Ne.symm hp.2.2)]; exact h.cenv w' hw⟩
 
 /-- The register of vreg `d` gets `w`. -/
 theorem ARep.setReg {d p : Nat} {w : UInt64} (h : ARep c k A m) (hp : phys d = some p)
     (hr : m'.reg = upd m.reg p w) (hm : m'.mem = m.mem) (hf : Fl m' = Fl m) :
     ARep c (fun v => k v && v != d) (A.set d w) m' := by
   simp only [Fl, Prod.mk.injEq] at hf
-  refine h.regw ⟨(phys_ne hp).1, (phys_ne hp).2.1⟩ hr hm (fun v hv hk => ?_) (h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2) rfl
+  refine h.regw (phys_ne hp) hr hm (fun v hv hk => ?_) (h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2) rfl
   simp only [Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hk
   rw [vget_of_reg (phys_ne hp).2.1 hr hm v]
   simp only [S.set, upd]
@@ -174,7 +176,7 @@ theorem ARep.setSlot {d : Nat} {w : UInt64} (h : ARep c k A m) (hd : spilled d =
     rw [hm]; exact rd_other _ _ (by omega) ha (by omega)
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [hr]; exact h.bp, by rw [hr]; exact h.geo,
     by rw [hr]; exact h.low, h.top, h.hi, fun x hx hT => ?_, fun j w' hj a ha => ?_, fun i w' hi hw a ha => ?_,
-    fun a ha => ?_, fun x h1 h2 => ?_, h.args⟩
+    fun a ha => ?_, fun x h1 h2 => ?_, h.args, fun w' hw => by rw [hr]; exact h.cenv w' hw⟩
   · simp only [Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hk
     rw [vget_of_slot hd hr hm hv]
     simp only [Act.set, S.set, upd]
@@ -205,7 +207,7 @@ theorem ARep.push {w : UInt64} {o : Option UInt64} (ho : ∀ x, o = some x → x
     rw [hm]; exact rd_other _ _ (by omega) ha (by omega)
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [r5]; exact h.bp, ?_,
     by rw [r4]; omega, h.top, h.hi, fun x hx hT => ?_, fun j w' hj a ha => ?_, fun i w' hi hw a ha => ?_,
-    fun a ha => ?_, fun x h1 h2 => ?_, h.args⟩
+    fun a ha => ?_, fun x h1 h2 => ?_, h.args, fun w' hw => by rw [hr, upd_ne (by decide)]; exact h.cenv w' hw⟩
   · rw [← h.regs v hv hk]
     cases hp : phys v with
     | some p => rw [vget_phys hp, vget_phys hp, hr, upd_ne (phys_ne hp).1]
@@ -246,7 +248,7 @@ theorem ARep.drop {w : Option UInt64} {st : List (Option UInt64)} (h : ARep c k 
   have r5 : m'.reg 5 = m.reg 5 := by rw [hr, upd_ne (by decide)]
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [r5]; exact h.bp, ?_,
     by rw [r4]; omega, h.top, h.hi, by rw [hm]; exact h.heap, fun j w' hj a ha => ?_, by rw [hm]; exact h.slots,
-    by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args⟩
+    by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args, fun w' hw => by rw [hr, upd_ne (by decide)]; exact h.cenv w' hw⟩
   · rw [← h.regs v hv hk]
     cases hp : phys v with
     | some p => rw [vget_phys hp, vget_phys hp, hr, upd_ne (phys_ne hp).1]
@@ -275,7 +277,7 @@ theorem ARep.setFrame {i : Nat} {w : UInt64} {o : Option UInt64} (ho : ∀ x, o 
     rw [hm]; exact rd_other _ _ (by omega) hb (by omega)
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [hr]; exact h.bp, by rw [hr]; exact h.geo,
     by rw [hr]; exact h.low, h.top, h.hi, fun x hx hT => ?_, fun j w' hj b hb' => ?_, fun j w' hj hw b hb' => ?_,
-    fun b hb' => ?_, fun x h1 h2 => ?_, h.args⟩
+    fun b hb' => ?_, fun x h1 h2 => ?_, h.args, fun w' hw => by rw [hr]; exact h.cenv w' hw⟩
   · rw [← h.regs v hv hk]
     cases hp : phys v with
     | some p => rw [vget_phys hp, vget_phys hp, hr]
@@ -614,14 +616,14 @@ structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List (Optio
 def entryCtx (E : Env) (n : Nat) (m : X) : Ctx :=
   ⟨E, n, m.reg 4 - 8, m.reg 3, write64 m.mem (m.reg 4 - 8) (m.reg 5)⟩
 
-theorem prologue_ok {n : Nat} (hn : n ≤ 504) : Seg (prologueT n) (fun m m' => ∀ E k s up,
-    Entry E n k s up m →
-    ARep (entryCtx E n m) k ⟨s.clobber, [], fun _ => none, up⟩ m') := by
+theorem prologue_ok {n : Nat} (hn : n ≤ 504) : Seg (prologueT n) (fun m m' => ∀ E k s up cv,
+    Entry E n k s up m → (∀ w, cv = some w → m.reg 13 = w) →
+    ARep (entryCtx E n m) k ⟨s.clobber, [], fun _ => none, up, cv⟩ m') := by
   unfold prologueT
   refine ((((seg_push (by decide : R16 5)).seq (seg_movRR (by decide : R16 5) (by decide : R16 4))).seq
     (seg_aluImm (op := .sub) (by decide) (by decide : R16 4) (imm := (frameBytes n : Int))
       (by unfold frameBytes; omega) (by unfold frameBytes; omega))).seq (seg_store (by decide : R16 3) 0xF8)).mono
-    fun m m4 ⟨m3, ⟨m2, ⟨m1, h1, h2⟩, h3⟩, h4⟩ E k s up hE => ?_
+    fun m m4 ⟨m3, ⟨m2, ⟨m1, h1, h2⟩, h3⟩, h4⟩ E k s up cv hE hcv => ?_
   have hr := hE.room; have ht := hE.top; have hh := hE.big
   unfold frameBytes at hr
   have e8 := sub8_toNat (r := m.reg 4) (by omega)
@@ -647,7 +649,8 @@ theorem prologue_ok {n : Nat} (hn : n ≤ 504) : Seg (prologueT n) (fun m m' => 
     have hl := toNat_lt64 (m.reg 4)
     rw [r4, UInt64.toNat_sub, this, e8]; unfold frameBytes; omega
   refine ⟨fun v hv hk => ?_, clobbered _ _, r5, ?_, by unfold frameBytes at esp; show E.lo ≤ _; omega, ?_, hh, fun x hx hT => ?_,
-    fun j w hj => by simp at hj, fun i w _ hw => by simp at hw, fun a ha => ?_, fun x hx1 hx2 => ?_, fun j w hj a ha => ?_⟩
+    fun j w hj => by simp at hj, fun i w _ hw => by simp at hw, fun a ha => ?_, fun x hx1 hx2 => ?_, fun j w hj a ha => ?_,
+    fun w hw => by rw [rr, r3, upd_ne (by decide), r2, upd_ne (by decide), upd_ne (by decide)]; exact hcv w hw⟩
   · show vget m4 v = s.reg v
     rw [← hE.regs v hv hk]
     cases hp : phys v with

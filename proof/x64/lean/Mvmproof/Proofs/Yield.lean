@@ -40,7 +40,8 @@ theorem ARep.clobF {c : Ctx} {k : Nat → Bool} {A : Act} {m m' : X} (h : ARep c
     (hr : m'.reg = m.reg) (hm : m'.mem = m.mem) : ARep c k { A with s := A.s.clobber } m' := by
   refine ⟨fun v hv hk => ?_, clobbered _ _, by rw [hr]; exact h.bp, by rw [hr]; exact h.geo,
     by rw [hr]; exact h.low, h.top, h.hi, by rw [hm]; exact h.heap, by rw [hr, hm]; exact h.stk,
-    by rw [hm]; exact h.slots, by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args⟩
+    by rw [hm]; exact h.slots, by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args,
+    fun w hw => by rw [hr]; exact h.cenv w hw⟩
   show _ = A.s.reg v
   rw [← h.regs v hv hk]; unfold vget vslot; rw [hr, hm]
 

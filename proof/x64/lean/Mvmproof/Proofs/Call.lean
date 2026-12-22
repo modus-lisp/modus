@@ -1,6 +1,7 @@
 import Mvmproof.Program
 import Mvmproof.Proofs.FnAddr
 import Mvmproof.Proofs.AddChk
+import Mvmproof.Proofs.Cenv
 
 /-!
 # A function returns
@@ -62,7 +63,7 @@ theorem ARep.back {c : Ctx} {K K1 : Nat → Bool} {A : Act} {m m2 : X} {s1 : S} 
     fun a h1 h2 => rd_congr (by omega) fun x hx1 hx2 => up x (by omega) (by omega)
   refine ⟨fun v hv hk => ?_, ⟨fun _ h => by simp [Act.back] at h, fun _ h => by simp [Act.back] at h⟩, by rw [r5]; exact h.bp,
     by rw [r4]; exact h.geo, by rw [r4]; exact hl, ht, hh, fun x hx hT => heap x ⟨hx, hT⟩, fun j w hj a e => ?_,
-    fun i w hi hw a e => ?_, fun a e => ?_, fun x h1 h2 => ?_, h.args⟩
+    fun i w hi hw a e => ?_, fun a e => ?_, fun x h1 h2 => ?_, h.args, fun _ hw => by simp [Act.back] at hw⟩
   · show vget m2 v = if v = 4 ∨ spilled v then A.s.reg v else s1.reg v
     unfold kBack at hk
     by_cases h4 : v = 4 ∨ spilled v = true
@@ -116,26 +117,28 @@ theorem pad_ok {b b' : Nat → UInt8} {a t : Nat} (h : HasAt code base a (padT b
 
 /-- Into a function and back out of it. -/
 theorem enter_ok (hP : Placed P gc code base ent obj adr) {g : Nat} {G : Fn} (hG : P.fn g = some G) {s : S}
-    {up : List (Option UInt64)} {K K1 : Nat → Bool} {s1 : S} {z : Nat}
-    (ih : Good code base E P adr g 0 z ⟨s.clobber, [], fun _ => none, up⟩ K s1 K1) {m1 : X}
-    (hE : Entry E G.n K s up m1) (hz : (m1.reg 4).toNat = E.lo + z) (hr : m1.rip = ent g ∨ m1.rip = obj g) :
+    {up : List (Option UInt64)} {cv : Option UInt64} {K K1 : Nat → Bool} {s1 : S} {z : Nat}
+    (ih : Good code base E P adr g 0 z ⟨s.clobber, [], fun _ => none, up, cv⟩ K s1 K1) {m1 : X}
+    (hE : Entry E G.n K s up m1) (hcv : ∀ w, cv = some w → m1.reg 13 = w) (hz : (m1.reg 4).toNat = E.lo + z)
+    (hr : m1.rip = ent g ∨ m1.rip = obj g) :
     Reaches code base (Ret (entryCtx E G.n m1) s1 K1) m1 := by
   obtain ⟨hn, hb, hl, rest, hd⟩ := hP.pro g G hG
   -- through the pad, if that is where the call landed
-  suffices key : ∀ {m1 : X}, Entry E G.n K s up m1 → (m1.reg 4).toNat = E.lo + z → m1.rip = obj g →
-      Reaches code base (Ret (entryCtx E G.n m1) s1 K1) m1 by
+  suffices key : ∀ {m1 : X}, Entry E G.n K s up m1 → (∀ w, cv = some w → m1.reg 13 = w) →
+      (m1.reg 4).toNat = E.lo + z → m1.rip = obj g → Reaches code base (Ret (entryCtx E G.n m1) s1 K1) m1 by
     rcases hr with hr | hr
     · rcases hP.pad g G hG with he | ⟨b, b', hp⟩
-      · exact key hE hz (hr.trans he)
+      · exact key hE hcv hz (hr.trans he)
       · refine (pad_ok hp hr).trans fun m2 h2 => ?_
         subst h2
-        exact key (m1 := { m1 with rip := obj g }) ⟨hE.regs, hE.kspill, hE.room, hE.top, hE.big, hE.heap, hE.args, hE.fs⟩ hz rfl
-    · exact key hE hz hr
-  clear hE hz hr m1
-  intro m1 hE hz hr
+        exact key (m1 := { m1 with rip := obj g }) ⟨hE.regs, hE.kspill, hE.room, hE.top, hE.big, hE.heap, hE.args, hE.fs⟩
+          hcv hz rfl
+    · exact key hE hcv hz hr
+  clear hE hcv hz hr m1
+  intro m1 hE hcv hz hr
   refine (prologue_ok hn code rest base (obj g) hb hd m1 hr).keepFs.trans fun m2 ⟨⟨r2, H⟩, e⟩ => ?_
   have hroom := hE.room
-  refine ih G _ m2 hG ⟨H E K s up hE, rfl, rfl, ?_, e.trans hE.fs⟩ (by rw [r2, hl])
+  refine ih G _ m2 hG ⟨H E K s up cv hE hcv, rfl, rfl, ?_, e.trans hE.fs⟩ (by rw [r2, hl])
   show (m1.reg 4 - 8).toNat + 8 = _
   rw [sub8_toNat (by omega)]; omega
 
@@ -167,7 +170,8 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) {g : Na
     · have hj' := (List.getElem?_eq_some_iff.mp hj).1
       rw [r14, e8] at ha
       rw [e1, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.stk j w hj a (by omega)
-  refine (enter_ok hP hG ih hE (by rw [r14, e8]; omega) hr).keepFs.mono fun m2 ⟨R, e⟩ => ?_
+  refine (enter_ok hP hG ih hE (fun w hw => by rw [r1, upd_ne (by decide)]; exact hA.cenv w hw)
+    (by rw [r14, e8]; omega) hr).keepFs.mono fun m2 ⟨R, e⟩ => ?_
   -- the callee's frame sits just below the return address
   have b8 : (m1.reg 4 - 8).toNat + 8 = (m1.reg 4).toNat := by rw [sub8_toNat (by rw [r14, e8]; omega)]; rw [r14, e8]; omega
   have bp' : (entryCtx c.toEnv G.n m1).bp = m1.reg 4 - 8 := rfl
@@ -395,7 +399,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
         have e : m1.reg p = A.s.reg q := by rw [← vget_phys hpq]; exact hA.regs q hq hkq
         have r' : m'.reg = upd m1.reg p (A.s.reg q - 3) := by rw [h2.1, e]; rfl
         refine ⟨?_, by rw [r', upd_ne (Ne.symm (phys_ne hpq).1)], by rw [r', upd_eq]⟩
-        refine hA.regw ⟨(phys_ne hpq).1, (phys_ne hpq).2.1⟩ r' h2.2 ?_ (clobbered _ _) rfl
+        refine hA.regw (phys_ne hpq) r' h2.2 ?_ (clobbered _ _) rfl
         have := vrep_clob (s := A.s.clobber) hA.regs hpq r' h2.2
         unfold indK; simpa only [hns, Bool.false_eq_true, ↓reduceIte] using this
       | none =>
@@ -468,7 +472,9 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
         show read64 m1.mem a = w
         rw [D.mem, rd_congr (M' := c.M0) (by omega) fun x h1 h2 => hA.up x (by omega) (by omega)]
         exact hA.args j w hj a (by omega)
-    refine (enter_ok hP hG ih hE (by show (m1.reg 4).toNat = _; omega) ?_).mono fun m3 R => ?_
+    refine (enter_ok hP hG ih hE (fun w hw => by
+      show m1.reg 13 = w; rw [D.regs 13 (by decide) (by decide) (by decide)]; exact hA.cenv w hw)
+      (by show (m1.reg 4).toNat = _; omega) ?_).mono fun m3 R => ?_
     · refine .inl ?_; show (_ : Int).toNat = _; omega
     have e8 : m1.reg 4 - 8 = c.bp := u64_eq (by rw [sub8_toNat (by omega)]; omega)
     have bp' : (entryCtx c.toEnv G.n { m1 with rip := ((adr f pc + teardownT.length + 5 : Nat) + off : Int).toNat }).bp = c.bp := e8
@@ -507,6 +513,23 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
       refine Reaches.atF hm hb (by rw [hd]; rfl) ⟨_, .nop1⟩ fun m1 hx => ?_
       cases hx
       exact ih _ c _ hf ⟨H.rep.same rfl rfl rfl, H.env, H.slots, H.pos, H.fs⟩ (by rw [he]; rfl)
+  | @setCenv f pc z A K r Kr F q hf hfit hi hq hk _ ih =>
+    intro F' c m hf' H hm
+    rw [hf] at hf'; cases hf'
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
+    exact ((setCenv_seg hq).at (hP.ins _ _ _ _ hf hi) hm).keepFs.trans
+      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c m' hf ⟨hR c K A hA hk, rfl, hn, hp, e.trans hfs⟩ r'
+  | @getCenv f pc z A K r Kr F d w s' hf hfit hi hd hw hst _ ih =>
+    intro F' c m hf' H hm
+    rw [hf] at hf'; cases hf'
+    have hz := H.room hfit
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
+    have hb := hP.ins _ _ _ _ hf hi
+    have R := lift_next (o := .li d w) rfl hA hz hd (by simp [uses]) rfl hst fun s0' h0 => by
+      simp only [step, Res.next.injEq] at h0; subst h0
+      refine ((getCenv_seg hd).at hb hm).mono fun m' ⟨r', H'⟩ => ?_
+      exact ⟨r', H' _ w hA.full_rep (hA.stackOk hz) (hA.cenv w hw)⟩
+    exact R.keepFs.trans fun m' ⟨⟨r', hR⟩, e'⟩ => ih _ c m' hf ⟨hR, rfl, hn, hp, e'.trans hfs⟩ r'
   | @chk f pc z A K r Kr F ck d x y s' hf hfit hi hok hu hov hst _ ih =>
     intro F' c m hf' H hm
     rw [hf] at hf'; cases hf'
@@ -541,9 +564,10 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
 address at RSP, `z` bytes of stack free below it). -/
 theorem function_returns {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool} {ent obj : Nat → Nat}
     {adr : Nat → Nat → Nat} (hP : Placed P gc code base ent obj adr) (hap : E.Apart) (hg : gc = true → E.Cfg)
-    {f z : Nat} {F : Fn} (hf : P.fn f = some F) {s r : S} {up : List (Option UInt64)} {K Kr : Nat → Bool}
-    (h : Runs E P gc f 0 z ⟨s.clobber, [], fun _ => none, up⟩ K r Kr) {m : X} (hr : m.rip = ent f ∨ m.rip = obj f)
-    (hE : Entry E F.n K s up m) (hz : (m.reg 4).toNat = E.lo + z) :
+    {f z : Nat} {F : Fn} (hf : P.fn f = some F) {s r : S} {up : List (Option UInt64)} {cv : Option UInt64}
+    {K Kr : Nat → Bool} (h : Runs E P gc f 0 z ⟨s.clobber, [], fun _ => none, up, cv⟩ K r Kr) {m : X}
+    (hr : m.rip = ent f ∨ m.rip = obj f) (hE : Entry E F.n K s up m)
+    (hcv : ∀ w, cv = some w → m.reg 13 = w) (hz : (m.reg 4).toNat = E.lo + z) :
     Reaches code base (fun m' =>
       -- back at the return address, which is popped
       m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧
@@ -556,7 +580,7 @@ theorem function_returns {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {
       (∀ x : Nat, (m.reg 4).toNat ≤ x → x < E.hi → m'.mem x = m.mem x)) m := by
   have h1 := hE.room; have h2 := hE.top; have h3 := hE.big
   have e8 := sub8_toNat (r := m.reg 4) (by omega)
-  refine (enter_ok hP hf (runs_ok hP hap hg h) hE hz hr).mono fun m' R => ?_
+  refine (enter_ok hP hf (runs_ok hP hap hg h) hE hcv hz hr).mono fun m' R => ?_
   have bp' : (entryCtx E F.n m).bp = m.reg 4 - 8 := rfl
   have M0' : (entryCtx E F.n m).M0 = write64 m.mem (m.reg 4 - 8) (m.reg 5) := rfl
   refine ⟨?_, u64_eq ?_, ?_, R.rbx, R.regs, R.heap, fun x hx1 hx2 => ?_⟩

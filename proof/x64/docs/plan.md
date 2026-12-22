@@ -254,9 +254,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    (a spilled Vb through a pushed RAX), the `jno`, and add-checked's tail.  All 987: 7,660 ->
    6,673; 7,466 functions have every instruction specified.
 
+10. **The closure environment**: an activation has `cenv : Option UInt64`, the environment when
+   known.  `set-cenv Vq` makes it `Vq` (`mov r13, Vq`, a spilled Vq through RAX); `get-cenv Vd`
+   needs it known and writes it to Vd (`mov Vd, r13` and the scratch store).  `ARep.cenv`: a known
+   environment is R13.  Every template keeps R13 (`Frame`), a call enters with the caller's
+   environment (`call-ind`'s callee gets the one its caller set) and returns with none.  All
+   1,472: 6,673 -> 5,201; 8,128 functions have every instruction specified.
+
 Left, by count: traps (`0x02` other than enter) 4,197: setjmp 855, longjmp 1,253,
 clear-handler 1,193, copy-overflow-args 432, serial write 215, syscalls 149 and a few more;
-`set-cenv` 1,081 and `get-cenv` 391 (they write and read R13, which every template keeps);
 then a long tail of float and other ops.
 
 ## Open decisions 

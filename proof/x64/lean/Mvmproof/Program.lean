@@ -53,6 +53,10 @@ inductive Ins where
   /-- `add-checked Vd Va Vb` (`sub-`, `mul-checked`): `add` (`sub`, `mul`) when the result has no
   signed overflow; with one, a call of GENERIC-ADD (-SUBTRACT, -MULTIPLY), not in the spec -/
   | chk (k : Chk) (d a b : Nat)
+  /-- `set-cenv Vs`: the closure environment (R13) gets Vs, before an indirect call -/
+  | setCenv (s : Nat)
+  /-- `get-cenv Vd`: Vd gets the closure environment, at a closure's entry -/
+  | getCenv (d : Nat)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
 
@@ -65,12 +69,13 @@ structure Prog where
   /-- the function a tagged address means -/
   ptr : UInt64 → Option Nat
 
-/-- The callee's activation. -/
-def Act.enter (A : Act) (up : List (Option UInt64)) : Act := ⟨A.s.clobber, [], fun _ => none, up⟩
+/-- The callee's activation: the closure environment is the caller's. -/
+def Act.enter (A : Act) (up : List (Option UInt64)) : Act := ⟨A.s.clobber, [], fun _ => none, up, A.cenv⟩
 
-/-- The caller's after the call, `s1` being the callee's last state. -/
+/-- The caller's after the call, `s1` being the callee's last state.  The callee may have set
+the closure environment. -/
 def Act.back (A : Act) (s1 : S) : Act :=
-  { A with s := ⟨fun v => if v = 4 ∨ spilled v then A.s.reg v else s1.reg v, none, none, s1.mem⟩ }
+  { A with s := ⟨fun v => if v = 4 ∨ spilled v then A.s.reg v else s1.reg v, none, none, s1.mem⟩, cenv := none }
 
 /-- The vregs unknown after a call. -/
 def kBack (K K1 : Nat → Bool) : Nat → Bool :=
@@ -156,6 +161,15 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       F.body[pc]? = some (.chk k d a b) → (chkOp k d a b).ok → (∀ v ∈ uses (chkOp k d a b), K v = false) →
       chkOv k (A.s.reg a) (A.s.reg b) = false → step A.s (chkOp k d a b) = .next s' →
       Runs E P gc f (pc + 1) z { A with s := s' } (kAfter (chkOp k d a b) K) r Kr → Runs E P gc f pc z A K r Kr
+  /-- a spilled Vs comes through RAX: VR is lost -/
+  | setCenv {f pc z A K r Kr F q} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.setCenv q) →
+      okReg q → K q = false →
+      Runs E P gc f (pc + 1) z { A with cenv := some (A.s.reg q) } (fun v => K v || spilled q && v == 16) r Kr →
+      Runs E P gc f pc z A K r Kr
+  /-- the environment known: what `li Vd w` does -/
+  | getCenv {f pc z A K r Kr F d w s'} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.getCenv d) → okReg d → A.cenv = some w → step A.s (.li d w) = .next s' →
+      Runs E P gc f (pc + 1) z { A with s := s' } (kAfter (.li d w) K) r Kr → Runs E P gc f pc z A K r Kr
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {r : S}
     {Kr : Nat → Bool} (h : Runs E P gc f pc z A K r Kr) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
@@ -217,6 +231,15 @@ def chkPreT : Chk → Nat → Nat → List UInt8
   | .sub, a, b => addPreT true a b
   | .mul, a, b => mulPreT a b
 
+/-- `set-cenv Vs`: `mov r13, Vs`, a spilled Vs through RAX. -/
+def setCenvT (q : Nat) : List UInt8 :=
+  match phys q with
+  | some p => eMovRR 13 p
+  | none => loadV q 0 ++ eMovRR 13 0
+
+/-- `get-cenv Vd`: `mov Vd, r13`, the spill store. -/
+def getCenvT (d : Nat) : List UInt8 := eMovRR (dest d) 13 ++ storeScratch d
+
 /-- Where the `jno` goes: the result to Vd, R13 back. -/
 def addPostT (d : Nat) : List UInt8 := eMovRR (dest d) 13 ++ ePop 13 ++ storeScratch d
 
@@ -254,6 +277,8 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .chk ck d x y => ∃ (k : Int) (c e : Nat), rel32 k ∧ (c : Int) + k = e ∧
       HasAt code base a (chkPreT ck x y ++ eJccTo 1 k) c ∧ HasAt code base e (addPostT d) b
   | .yield => ∃ (k : Int) (c : Nat), rel32 k ∧ (c : Int) + k = b ∧ HasAt code base a (yieldT k) c
+  | .setCenv q => HasAt code base a (setCenvT q) b
+  | .getCenv d => HasAt code base a (getCenvT d) b
   | .other _ => True
 
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/

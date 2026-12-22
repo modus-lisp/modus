@@ -71,7 +71,7 @@ theorem canAdd {E : Env} {K : Nat → Bool} {s : S} {d a b : Nat} (hd : okReg d)
   ⟨⟨hd, ha, hb⟩, by simp [uses, ka, kb], nofun, nofun, nofun, nofun, nofun⟩
 
 theorem exRuns (E : Env) (s : S) (up : List (Option UInt64)) : ∃ r Kr,
-    Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up⟩ exK r Kr ∧ Kr 16 = false ∧
+    Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none⟩ exK r Kr ∧ Kr 16 = false ∧
       r.reg 16 = s.reg 0 + s.reg 1 + s.reg 1 + s.reg 0 ∧ r.mem = s.mem := by
   refine ⟨_, _, .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (0 : Nat) < 20 by decide) (fun _ h => nomatch h) rfl <|
     .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <|
@@ -87,7 +87,7 @@ theorem ex_ok {E : Env} (hap : E.Apart) {s : S} {m : X} (hr : m.rip = 0x400000) 
       m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧
       m'.reg 0 = m.reg 6 + m.reg 7 + m.reg 7 + m.reg 6) m := by
   obtain ⟨r, Kr, h, hk, hv, _⟩ := exRuns E s []
-  refine (function_returns exPlaced hap nofun rfl h (.inl hr) hE hz).mono fun m' ⟨h1, h2, _, _, h5, _⟩ => ⟨h1, h2, ?_⟩
+  refine (function_returns exPlaced hap nofun rfl h (.inl hr) hE nofun hz).mono fun m' ⟨h1, h2, _, _, h5, _⟩ => ⟨h1, h2, ?_⟩
   rw [h5 16 0 rfl (by decide) hk, hv, ← hE.regs 0 (by decide) rfl, ← hE.regs 1 (by decide) rfl]; rfl
 
 end Mvmproof

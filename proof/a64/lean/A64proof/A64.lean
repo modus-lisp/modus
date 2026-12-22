@@ -1,0 +1,247 @@
+import Mvmproof.Spec
+
+/-!
+# An AArch64 model for the translator's templates
+
+The decoder and one-step semantics for the 64-bit A64 instruction forms that
+`mvm/translate-aarch64.lisp` emits for the heap-free MVM opcodes.  It is written from the Arm
+ARM (DDI 0487, "A64 base instructions": the encodings and their pseudocode), not from modus's
+encoder.
+
+Every instruction is one 32-bit word.  `decode` reads a word's fields as `Nat` divisions and
+remainders, so an encoder that writes fields as sums of disjoint multiples can be shown to
+decode back by `omega`.  The machine is deterministic for these forms, so `exec` and `step`
+are functions.
+
+Registers by number: x0-x30 are `reg 0`-`reg 30`.  Field value 31 is SP or XZR, depending
+on the operand: `rz` reads it as zero (XZR), `rs` reads it as SP.  Memory is bytes at 64-bit
+addresses (as `Nat`), the same as mvmproof's x64 model, whose `read64`/`write64` are reused.
+The code is not in `mem`: it is a word list `code` fetched at address `base`.
+
+Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, optionally
+shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
+UBFM/SBFM in their LSL/LSR/ASR forms; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
+offset); B; B.cond.  Any other word does not decode, so it has no step.
+
+Not modelled: the 32-bit (`sf = 0`) forms, nonzero shift amounts in register operands,
+alignment checks (SP alignment, unaligned access), faults, PSTATE beyond NZCV.
+-/
+
+namespace A64proof
+open Mvmproof
+
+/-! ## Machine state -/
+
+structure A where
+  pc : UInt64
+  reg : Nat → UInt64
+  sp : UInt64
+  n : Bool
+  z : Bool
+  c : Bool
+  v : Bool
+  mem : Nat → UInt8
+
+/-- Register field `r` as a source where 31 is XZR. -/
+def A.rz (m : A) (r : Nat) : UInt64 := if r = 31 then 0 else m.reg r
+/-- Register field `r` as a source where 31 is SP. -/
+def A.rs (m : A) (r : Nat) : UInt64 := if r = 31 then m.sp else m.reg r
+/-- Write `w` to field `r`, where 31 is XZR (the write is discarded). -/
+def A.wz (m : A) (r : Nat) (w : UInt64) : A := if r = 31 then m else { m with reg := upd m.reg r w }
+/-- Write `w` to field `r`, where 31 is SP. -/
+def A.ws (m : A) (r : Nat) (w : UInt64) : A :=
+  if r = 31 then { m with sp := w } else { m with reg := upd m.reg r w }
+
+/-! ## Instructions -/
+
+inductive LOp where
+  | and | orr | eor | ands
+  deriving DecidableEq, Repr
+
+/-- The second operand of an add/sub or logical instruction. -/
+inductive Op2 where
+  /-- a register, XZR for 31, LSL #0 -/
+  | reg (m : Nat)
+  /-- an immediate (already widened: imm12, maybe shifted by 12, or a bitmask) -/
+  | imm (w : UInt64)
+  deriving DecidableEq, Repr
+
+inductive I where
+  /-- ADD/SUB/ADDS/SUBS.  `sub`: subtract; `s`: set flags. -/
+  | addsub (sub s : Bool) (d n : Nat) (o : Op2)
+  /-- AND/ORR/EOR/ANDS -/
+  | logic (op : LOp) (d n : Nat) (o : Op2)
+  /-- LSL/LSR/ASR by an immediate (UBFM/SBFM aliases) -/
+  | lsl (d n k : Nat)
+  | lsr (d n k : Nat)
+  | asr (d n k : Nat)
+  /-- MOVZ/MOVN/MOVK: `imm16` at half-word `hw` -/
+  | movz (d imm hw : Nat)
+  | movn (d imm hw : Nat)
+  | movk (d imm hw : Nat)
+  /-- LDR/STR Xt, [Xn|SP, #off] (`off` in bytes) -/
+  | ldr (t n off : Nat)
+  | str (t n off : Nat)
+  /-- B / B.cond: `off` in words from this instruction -/
+  | b (off : Int)
+  | bcond (cond : Nat) (off : Int)
+  deriving DecidableEq, Repr
+
+/-! ## Bit fields and immediates -/
+
+/-- Bits `[lo, lo+len)` of `w`. -/
+def fld (w lo len : Nat) : Nat := w / 2 ^ lo % 2 ^ len
+
+/-- A two's-complement field of `len` bits. -/
+def sext (x len : Nat) : Int := if x < 2 ^ (len - 1) then x else (x : Int) - 2 ^ len
+
+/-- The highest set bit of `x` (`x < 128`), or none. -/
+def hsb (x : Nat) : Option Nat :=
+  (List.range 7).reverse.find? fun i => x / 2 ^ i % 2 = 1
+
+/-- `Replicate(ROR(Ones(s+1), r, e), 64/e)`, the bitmask immediate's value. -/
+def bitmask (e s r : Nat) : Nat :=
+  let elem := 2 ^ (s + 1) - 1
+  let rot := (elem / 2 ^ r + elem * 2 ^ (e - r)) % 2 ^ e
+  (List.range (64 / e)).foldl (fun acc i => acc + rot * 2 ^ (e * i)) 0
+
+/-- `DecodeBitMasks(N, imms, immr, TRUE)` for 64-bit operations: the bitmask, or none
+for the reserved encodings. -/
+def decodeBitMasks (nb imms immr : Nat) : Option UInt64 := do
+  let len ← hsb (nb * 64 + (63 - imms))
+  guard (1 ≤ len)
+  let levels := 2 ^ len - 1
+  let s := imms % 2 ^ len
+  let r := immr % 2 ^ len
+  guard (s ≠ levels)
+  some (UInt64.ofNat (bitmask (2 ^ len) s r))
+
+/-! ## The decoder -/
+
+def lopOf : Nat → LOp
+  | 0 => .and | 1 => .orr | 2 => .eor | _ => .ands
+
+/-- Decode one word (`sf = 1` forms only). -/
+def decode (w : Nat) : Option I :=
+  let d := fld w 0 5
+  let n := fld w 5 5
+  let top8 := fld w 24 8
+  -- ADD/SUB (shifted register): sf op S 01011 shift 0 Rm imm6 Rn Rd, shift = 0, imm6 = 0
+  if fld w 24 5 = 0b01011 ∧ fld w 31 1 = 1 ∧ fld w 21 3 = 0 ∧ fld w 10 6 = 0 then
+    some (.addsub (fld w 30 1 = 1) (fld w 29 1 = 1) d n (.reg (fld w 16 5)))
+  -- ADD/SUB (immediate): sf op S 100010 sh imm12 Rn Rd
+  else if fld w 23 6 = 0b100010 ∧ fld w 31 1 = 1 then
+    let imm := fld w 10 12 * (if fld w 22 1 = 1 then 4096 else 1)
+    some (.addsub (fld w 30 1 = 1) (fld w 29 1 = 1) d n (.imm (UInt64.ofNat imm)))
+  -- logical (shifted register): sf opc 01010 shift N Rm imm6 Rn Rd, shift = 0, N = 0, imm6 = 0
+  else if fld w 24 5 = 0b01010 ∧ fld w 31 1 = 1 ∧ fld w 21 3 = 0 ∧ fld w 10 6 = 0 then
+    some (.logic (lopOf (fld w 29 2)) d n (.reg (fld w 16 5)))
+  -- logical (immediate): sf opc 100100 N immr imms Rn Rd
+  else if fld w 23 6 = 0b100100 ∧ fld w 31 1 = 1 then
+    (decodeBitMasks (fld w 22 1) (fld w 10 6) (fld w 16 6)).map fun imm =>
+      .logic (lopOf (fld w 29 2)) d n (.imm imm)
+  -- bitfield: sf opc 100110 N immr imms Rn Rd, N = 1
+  else if fld w 23 9 = 0b110100110 then   -- UBFM (sf=1 opc=10), N = 1
+    let immr := fld w 16 6
+    let imms := fld w 10 6
+    if fld w 22 1 = 1 ∧ imms = 63 then some (.lsr d n immr)
+    else if fld w 22 1 = 1 ∧ imms + 1 = immr then some (.lsl d n (63 - imms))
+    else none
+  else if fld w 23 9 = 0b100100110 then   -- SBFM (sf=1 opc=00), N = 1
+    if fld w 22 1 = 1 ∧ fld w 10 6 = 63 then some (.asr d n (fld w 16 6)) else none
+  -- move wide: sf opc 100101 hw imm16 Rd
+  else if fld w 23 9 = 0b100100101 then some (.movn d (fld w 5 16) (fld w 21 2))
+  else if fld w 23 9 = 0b110100101 then some (.movz d (fld w 5 16) (fld w 21 2))
+  else if fld w 23 9 = 0b111100101 then some (.movk d (fld w 5 16) (fld w 21 2))
+  -- LDR/STR (immediate, unsigned offset), 64-bit: 11 111 0 01 opc imm12 Rn Rt
+  else if fld w 22 10 = 0b1111100101 then some (.ldr d n (fld w 10 12 * 8))
+  else if fld w 22 10 = 0b1111100100 then some (.str d n (fld w 10 12 * 8))
+  -- B: 000101 imm26
+  else if fld w 26 6 = 0b000101 then some (.b (sext (fld w 0 26) 26))
+  -- B.cond: 01010100 imm19 0 cond
+  else if top8 = 0b01010100 ∧ fld w 4 1 = 0 then some (.bcond (fld w 0 4) (sext (fld w 5 19) 19))
+  else none
+
+/-! ## Semantics -/
+
+/-- `AddWithCarry(x, y, carry)`: the result and N, Z, C, V. -/
+def addWithCarry (x y : UInt64) (carry : Bool) : UInt64 × (Bool × Bool × Bool × Bool) :=
+  let ci := if carry then 1 else 0
+  let r := x + y + UInt64.ofNat ci
+  let us := x.toNat + y.toNat + ci
+  let ss := ival x + ival y + ci
+  (r, (sgn r, r == 0, decide (2 ^ 64 ≤ us), decide (ival r ≠ ss)))
+
+def A.setNZCV (m : A) (f : Bool × Bool × Bool × Bool) : A :=
+  { m with n := f.1, z := f.2.1, c := f.2.2.1, v := f.2.2.2 }
+
+def Op2.val (m : A) : Op2 → UInt64
+  | .reg r => m.rz r
+  | .imm w => w
+
+def LOp.val : LOp → UInt64 → UInt64 → UInt64
+  | .and | .ands => (· &&& ·)
+  | .orr => (· ||| ·)
+  | .eor => (· ^^^ ·)
+
+/-- `ConditionHolds(cond)`. -/
+def A.cond (m : A) (c : Nat) : Bool :=
+  let base := match c / 2 with
+    | 0 => m.z
+    | 1 => m.c
+    | 2 => m.n
+    | 3 => m.v
+    | 4 => m.c && !m.z
+    | 5 => m.n == m.v
+    | 6 => m.n == m.v && !m.z
+    | _ => true
+  if c % 2 = 1 ∧ c ≠ 15 then !base else base
+
+/-- One instruction at `m.pc`; the next instruction is at `m.pc + 4`. -/
+def exec (i : I) (m : A) : A :=
+  let m4 := { m with pc := m.pc + 4 }
+  match i with
+  | .addsub sub s d n o =>
+    -- register forms read Rn as XZR; immediate forms read it as SP
+    let x := match o with | .reg _ => m.rz n | .imm _ => m.rs n
+    let y := o.val m
+    let (r, f) := if sub then addWithCarry x (~~~ y) true else addWithCarry x y false
+    let m1 := if s then m4.setNZCV f else m4
+    -- Rd: XZR when setting flags or for register forms, SP for non-flag immediate forms
+    match o, s with
+    | .imm _, false => m1.ws d r
+    | _, _ => m1.wz d r
+  | .logic op d n o =>
+    let r := op.val (m.rz n) (o.val m)
+    match op, o with
+    | .ands, _ => (m4.setNZCV (sgn r, r == 0, false, false)).wz d r
+    | _, .imm _ => m4.ws d r
+    | _, .reg _ => m4.wz d r
+  | .lsl d n k => m4.wz d (m.rz n <<< k.toUInt64)
+  | .lsr d n k => m4.wz d (m.rz n >>> k.toUInt64)
+  | .asr d n k => m4.wz d (sarW (m.rz n) k)
+  | .movz d imm hw => m4.wz d (UInt64.ofNat (imm * 2 ^ (16 * hw)))
+  | .movn d imm hw => m4.wz d (~~~ UInt64.ofNat (imm * 2 ^ (16 * hw)))
+  | .movk d imm hw =>
+    let mask := UInt64.ofNat (0xFFFF * 2 ^ (16 * hw))
+    m4.wz d ((m.rz d &&& ~~~ mask) ||| UInt64.ofNat (imm * 2 ^ (16 * hw)))
+  | .ldr t n off => m4.wz t (read64 m.mem (m.rs n + UInt64.ofNat off))
+  | .str t n off => { m4 with mem := write64 m.mem (m.rs n + UInt64.ofNat off) (m.rz t) }
+  | .b off => { m with pc := m.pc + UInt64.ofInt (4 * off) }
+  | .bcond c off => if m.cond c then { m with pc := m.pc + UInt64.ofInt (4 * off) } else m4
+
+/-- The word at `pc`, if `pc` is in the code. -/
+def fetch (code : List UInt32) (base pc : Nat) : Option UInt32 :=
+  if base ≤ pc ∧ (pc - base) % 4 = 0 then code[(pc - base) / 4]? else none
+
+def step (code : List UInt32) (base : Nat) (m : A) : Option A := do
+  let w ← fetch code base m.pc.toNat
+  let i ← decode w.toNat
+  some (exec i m)
+
+/-- `k` steps. -/
+def run (code : List UInt32) (base : Nat) : Nat → A → Option A
+  | 0, m => some m
+  | k + 1, m => (step code base m).bind (run code base k)
+
+end A64proof

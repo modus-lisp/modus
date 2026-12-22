@@ -1,0 +1,70 @@
+;;;; templates.lisp — slice templates from the real AArch64 translator.
+;;;; sbcl --script templates.lisp MODUS-DIR OUT [OPS]
+;;;; OPS (optional): comma-separated op names, e.g. "add,sub" -- only those.
+;;;; One line per instruction: "<opname> <operands...> : <hex words>", each word the
+;;;; instruction as a 32-bit number (big-endian hex, as the manual writes encodings).
+;;;; Operand registers range over 0-19 (V0-V15, VR, VA, VL, VN).
+;;;; Settings: the hosted AArch64 CLI's build-time translation (build-aarch64-cli.lisp).
+(defvar *modus* (second sb-ext:*posix-argv*))
+(defvar *out* (third sb-ext:*posix-argv*))
+(let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
+  (load (concatenate 'string *modus* "/lib/load-mvm.lisp")))
+(in-package :modus.mvm)
+(setf *aarch64-stack-align-16* t *aarch64-linux-mode* t *aarch64-yield-nop* t
+      *aarch64-fn-align-offset* 120 *aarch64-gc-bitmap-enabled* t *aarch64-gc-native-mcgc* t)
+(defparameter *buf* (make-a64-buffer))
+(defun reset-buf ()
+  (setf (a64-buffer-position *buf*) 0 (a64-buffer-fixups *buf*) nil (a64-buffer-fixup-fill *buf*) 0)
+  (clrhash (a64-buffer-labels *buf*))
+  (a64-slot-cache-flush))
+;; One instruction at MVM offset 0.  A branch's own target is left unresolved (offset field 0);
+;; labels inside the template are resolved.
+(defun tmpl (op ops &key branch)
+  (reset-buf)
+  (translate-mvm-insn (make-decoded-mvm-insn :offset 0 :opcode op :operands ops :size 0)
+                      *buf* (make-hash-table))
+  (unless branch (a64-resolve-fixups *buf*))
+  (loop for i below (a64-buffer-position *buf*) collect (aref (a64-buffer-code *buf*) i)))
+(defparameter *regs* (loop for r below 20 collect r))
+(defparameter *only*
+  (let ((a (fourth sb-ext:*posix-argv*)))
+    (when a (loop for start = 0 then (1+ end)
+                  for end = (position #\, a :start start)
+                  collect (string-downcase (subseq a start end))
+                  while end))))
+(defun want (name) (or (null *only*) (member (string-downcase (string name)) *only* :test #'string=)))
+(with-open-file (o cl-user::*out* :direction :output :if-exists :supersede)
+  (macrolet ((out (name ops words)
+               (let ((n (gensym "NAME")))
+                 `(let ((,n ,name))
+                    (when (want ,n)
+                      (format o "~(~A~)~{ ~D~} :~{ ~8,'0X~}~%" ,n ,ops ,words))))))
+    (dolist (e `((add ,+op-add+) (sub ,+op-sub+) (adds ,+op-adds+) (subs ,+op-subs+)
+                 (band ,+op-and+) (bor ,+op-or+) (bxor ,+op-xor+)))
+      (dolist (d *regs*) (dolist (a *regs*) (dolist (b *regs*)
+        (out (first e) (list d a b) (tmpl (second e) (list d a b)))))))
+    (dolist (e `((mov ,+op-mov+) (neg ,+op-neg+)))
+      (dolist (d *regs*) (dolist (a *regs*)
+        (out (first e) (list d a) (tmpl (second e) (list d a))))))
+    (dolist (e `((cmp ,+op-cmp+) (test ,+op-test+)))
+      (dolist (a *regs*) (dolist (b *regs*)
+        (out (first e) (list a b) (tmpl (second e) (list a b))))))
+    (dolist (e `((inc ,+op-inc+) (dec ,+op-dec+)))
+      (dolist (d *regs*) (out (first e) (list d) (tmpl (second e) (list d)))))
+    (dolist (e `((bnull ,+op-bnull+) (bnnull ,+op-bnnull+)))
+      (dolist (d *regs*) (out (first e) (list d) (tmpl (second e) (list d 0) :branch t))))
+    ;; li: immediate classes (MOVZ/MOVK/MOVN choices)
+    (dolist (d *regs*)
+      (dolist (imm (list 0 1 2 #xFFFF #x10000 #x7FFFFFFF #x80000000 #xFFFFFFFF #x100000000
+                         #xFFFF0000FFFF #x123456789ABCDEF0 #xFFFFFFFFFFFFFFFF #xFFFFFFFFFFFF0000
+                         #x8000000000000000 #xDEAD1009))
+        (out 'li (list d imm) (tmpl +op-li+ (list d imm)))))
+    (dolist (e `((shl ,+op-shl+) (shr ,+op-shr+) (sar ,+op-sar+)))
+      (dolist (d *regs*) (dolist (a *regs*) (dolist (n '(0 1 2 31 62 63 64 65 127 255))
+        (out (first e) (list d a n) (tmpl (second e) (list d a n)))))))
+    (dolist (e `((cmpimm ,+op-cmp-imm+) (testimm ,+op-test-imm+)))
+      (dolist (a *regs*) (dolist (imm '(0 1 2 127 128 4095 4096 #x7FFFFFFF #x80000000 #xFFFFFFFF))
+        (out (first e) (list a imm) (tmpl (second e) (list a imm))))))
+    (dolist (e `((br ,+op-br+) (beq ,+op-beq+) (bne ,+op-bne+) (blt ,+op-blt+) (bge ,+op-bge+)
+                 (ble ,+op-ble+) (bgt ,+op-bgt+) (bvs ,+op-bvs+)))
+      (out (first e) nil (tmpl (second e) (list 0) :branch t)))))

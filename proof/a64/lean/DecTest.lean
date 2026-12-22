@@ -1,0 +1,41 @@
+import A64proof.A64
+open A64proof
+
+/-! `dectest WORDS`: print each word's decoding in a normal form that `gen/dec-check.py`
+compares with objdump's. -/
+
+def op2s : Op2 → String
+  | .reg r => s!"reg {r}"
+  | .imm w => s!"imm {w.toNat}"
+
+def lops : LOp → String
+  | .and => "and" | .orr => "orr" | .eor => "eor" | .ands => "ands"
+
+def showI (i : I) : String :=
+  match i with
+  | .addsub sub s d n o => s!"{if sub then "sub" else "add"}{if s then "s" else ""} {d} {n} {op2s o}"
+  | .logic op d n o => s!"{lops op} {d} {n} {op2s o}"
+  | .lsl d n k => s!"lsl {d} {n} {k}"
+  | .lsr d n k => s!"lsr {d} {n} {k}"
+  | .asr d n k => s!"asr {d} {n} {k}"
+  | .movz d imm hw => s!"movi {d} {imm * 2 ^ (16 * hw)}"
+  | .movn d imm hw => s!"movi {d} {(~~~ UInt64.ofNat (imm * 2 ^ (16 * hw))).toNat}"
+  | .movk d imm hw => s!"movk {d} {imm} {hw}"
+  | .ldr t n off => s!"ldr {t} {n} {off}"
+  | .str t n off => s!"str {t} {n} {off}"
+  | .b off => s!"b {off}"
+  | .bcond c off => s!"bcond {c} {off}"
+
+def hexVal (s : String) : Nat :=
+  s.foldl (fun acc ch =>
+    let d := if ch.isDigit then ch.toNat - '0'.toNat
+      else if 'a' ≤ ch ∧ ch ≤ 'f' then ch.toNat - 'a'.toNat + 10 else ch.toNat - 'A'.toNat + 10
+    acc * 16 + d) 0
+
+def main (args : List String) : IO Unit := do
+  let ls ← IO.FS.lines (args.headD "words.txt")
+  for l in ls do
+    let l := l.trimAscii.toString
+    if l.isEmpty then continue
+    let w := hexVal l
+    IO.println s!"{l} {match decode w with | some i => showI i | none => "none"}"

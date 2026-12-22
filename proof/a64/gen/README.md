@@ -1,0 +1,10 @@
+# gen
+
+- `templates.lisp`: `sbcl --script templates.lisp MODUS-DIR templates.txt [OPS]`.  It loads the
+  AArch64 translator (`lib/load-mvm.lisp`) with the hosted CLI's settings and writes one line
+  per (opcode, operands): `<op> <operands> : <words>`.  A branch's own target is left
+  unresolved, so its offset field is 0.  The slot cache is flushed before each template.
+- `templates.txt`: its output from modus c1aa98b7 (70,388 templates; 48,279 distinct words).
+- `dec-check.py`: `python3 -I dec-check.py templates.txt ../lean/.lake/build/bin/dectest DIR`.
+  It decodes every distinct word with `A64.lean`'s decoder (`dectest`) and with
+  `aarch64-linux-gnu-objdump`, and compares normal forms.  Result: 0 mismatches.

@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Check A64proof's decoder against objdump on every distinct word in templates.txt.
+python3 -I dec-check.py TEMPLATES DECTEST-EXE SCRATCH-DIR"""
+import struct, subprocess, sys, re, os
+tmpl, exe, scratch = sys.argv[1:4]
+words = sorted({int(w, 16) for l in open(tmpl) for w in l.split(':')[1].split()})
+binf = os.path.join(scratch, 'words.bin'); txtf = os.path.join(scratch, 'words.txt')
+open(binf, 'wb').write(b''.join(struct.pack('<I', w) for w in words))
+open(txtf, 'w').write(''.join('%08X\n' % w for w in words))
+lean = {}
+for l in subprocess.run([exe, txtf], capture_output=True, text=True, check=True).stdout.splitlines():
+    h, rest = l.split(' ', 1); lean[int(h, 16)] = rest
+dis = subprocess.run(['aarch64-linux-gnu-objdump', '-D', '-b', 'binary', '-m', 'aarch64', binf],
+                     capture_output=True, text=True, check=True).stdout
+M = (1 << 64) - 1
+def reg(s, sp):
+    s = s.strip()
+    if s in ('xzr', 'sp'): return 31
+    assert s[0] == 'x', s
+    return int(s[1:])
+def imm(s):
+    s = s.strip().lstrip('#'); return int(s, 0)
+def norm(addr, w, mn, ops):
+    a = [o.strip() for o in re.split(r',(?![^\[]*\])', ops)] if ops else []
+    def immop(xs):
+        v = imm(xs[0])
+        if len(xs) > 1 and xs[1] == 'lsl #12': v <<= 12
+        return 'imm %d' % (v & M)
+    if mn in ('add', 'sub', 'adds', 'subs'):
+        o = 'reg %d' % reg(a[2], 0) if a[2].startswith('x') or a[2] == 'xzr' else immop(a[2:])
+        return '%s %d %d %s' % (mn, reg(a[0], 1), reg(a[1], 1), o)
+    if mn in ('cmp', 'cmn'):
+        o = 'reg %d' % reg(a[1], 0) if a[1][0] == 'x' else immop(a[1:])
+        return '%s 31 %d %s' % ('subs' if mn == 'cmp' else 'adds', reg(a[0], 1), o)
+    if mn in ('neg', 'negs'):
+        return '%s %d 31 reg %d' % ('sub' if mn == 'neg' else 'subs', reg(a[0], 0), reg(a[1], 0))
+    if mn in ('and', 'orr', 'eor', 'ands'):
+        o = 'reg %d' % reg(a[2], 0) if a[2][0] == 'x' else 'imm %d' % (imm(a[2]) & M)
+        return '%s %d %d %s' % (mn, reg(a[0], 1), reg(a[1], 0), o)
+    if mn == 'tst':
+        o = 'reg %d' % reg(a[1], 0) if a[1][0] == 'x' else 'imm %d' % (imm(a[1]) & M)
+        return 'ands 31 %d %s' % (reg(a[0], 0), o)
+    if mn == 'mov':
+        if a[1][0] == '#':
+            v = imm(a[1]) & M
+            if (w >> 23) & 0x3F == 0b100100: return 'orr %d 31 imm %d' % (reg(a[0], 1), v)
+            return 'movi %d %d' % (reg(a[0], 0), v)
+        if 'sp' in (a[0], a[1]): return 'add %d %d imm 0' % (reg(a[0], 1), reg(a[1], 1))
+        return 'orr %d 31 reg %d' % (reg(a[0], 0), reg(a[1], 0))
+    if mn == 'movk':
+        hw = int(a[2].split('#')[1]) // 16 if len(a) > 2 else 0
+        return 'movk %d %d %d' % (reg(a[0], 0), imm(a[1]), hw)
+    if mn in ('lsl', 'lsr', 'asr'):
+        return '%s %d %d %d' % (mn, reg(a[0], 0), reg(a[1], 0), imm(a[2]))
+    if mn in ('ldr', 'str'):
+        m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
+        return '%s %d %d %d' % (mn, reg(a[0], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
+    if mn == 'b' or mn.startswith('b.'):
+        off = (int(a[0].split()[0], 16) - addr) // 4
+        if mn == 'b': return 'b %d' % off
+        cc = ['eq','ne','cs','cc','mi','pl','vs','vc','hi','ls','ge','lt','gt','le','al','nv']
+        return 'bcond %d %d' % (cc.index(mn[2:]), off)
+    return '?? ' + mn + ' ' + ops
+bad = 0; n = 0
+for l in dis.splitlines():
+    m = re.match(r'\s+([0-9a-f]+):\t([0-9a-f]{8}) \t(\S+)\s*(.*)$', l)
+    if not m: continue
+    addr = int(m.group(1), 16); w = int(m.group(2), 16)
+    ours = lean[w]; theirs = norm(addr, w, m.group(3), m.group(4).split('//')[0].strip())
+    # objdump prints a branch target as an address: compare the offset field
+    n += 1
+    if ours != theirs:
+        bad += 1
+        if bad <= 30: print('MISMATCH %08X  lean: %s  objdump: %s %s -> %s' % (w, ours, m.group(3), m.group(4), theirs))
+print('%d words, %d mismatches' % (n, bad))
+sys.exit(1 if bad else 0)

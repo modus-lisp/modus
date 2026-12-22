@@ -269,7 +269,7 @@ by contract.  `ldb` of 32 bits or more had a truncated mask; nothing emits it.
     barrier on the cell temp: eight nested `(setf (car ..))` returned a cell instead of 42, and
     the spilled cells held the next cell.  Not in the hosted CLI image (all 2,042 barriers are
     on register vregs); the spec treats the op as `Ins.skip` and leaves the spilled form
-    unspecified until the fix lands.  Fix: branch `ash-saves-temps`, b8be322e (x64 arm emits
+    unspecified until the fix lands.  Fixed on main c1faeb57 (2026-12-22; x64 arm emits
     only the NOP); `test/x64-write-barrier-spilled.lisp`.  The other translators shift in a
     scratch register no vreg maps to, or emit nothing.
 

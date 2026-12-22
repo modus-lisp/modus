@@ -193,7 +193,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 1. **Instructions that do nothing** (`Ins.skip`, a37dc98c): `:nop`, `:write-barrier` (a stub), the
    frame-alloc and frame-free traps `#x100`-`#x2FF`.  One-byte NOP or no code.  A write barrier
    on a spilled vreg is left out: its template loaded the vreg into RAX, over VR (divergence 21;
-   fixed on branch `ash-saves-temps`, b8be322e).  479,228 -> 370,447 without a spec.
+   fixed on main b9c1b6d7..c1faeb57, 2026-12-22).  479,228 -> 370,447 without a spec.
 2. **The window words** (`Ins.tls`, 8dbd82d4): `:set-nargs`, `:set-mv-count`, `:get-nargs`, which
    the hosted CLI keeps fs:-relative in the thread's window.  The machine has its FS base
    (`X.fs`, kept by every instruction), the environment the window's (`Env.fs`); the spec reads

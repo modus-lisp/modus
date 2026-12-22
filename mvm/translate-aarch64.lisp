@@ -3002,6 +3002,17 @@
   "Pseudo-syscall number the Darwin host shim answers by storing x0 in the
    reserved pthread key (vessel's host/macos/modus-shim.c).  Past every Linux number.")
 
+(defun a64-emit-set-thread-delta (buf)
+  "This thread's per-thread-window delta := x0 (raw).  Clobbers x0 and x8."
+  (cond
+    ((and *a64-tls-tsd-offset* *a64-tls-tsd-tpidr*)
+     (a64-mrs buf +a64-x8+ +sysreg-tpidr-el0+)
+     (a64-str-unsigned buf +a64-x0+ +a64-x8+ *a64-tls-tsd-offset*))
+    (*a64-tls-tsd-offset*
+     (a64-movz buf +a64-x8+ +a64-darwin-sys-set-thread-delta+ 0)
+     (a64-svc buf 0))
+    (t (a64-msr-sysreg buf +sysreg-tpidr-el0+ +a64-x0+))))
+
 (defconstant +a64-stw-flag-addr+ #x10000FC8
   "The region-0 stop-the-world flag: 0, or the collecting thread's token.
    See STOP-THE-WORLD FOR REGION 0.")
@@ -4285,9 +4296,16 @@
                 ;; generic-ABI argument order, not x86-64's.  Same flags,
                 ;; 0x3D0F00: VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|PARENT_SETTID|
                 ;; CHILD_CLEARTID (the join is the kernel zeroing the tid word).
-                ;; No CLONE_SETTLS: the child is born with the parent's
-                ;; TPIDR_EL0, i.e. the parent's window, until %TLS-INSTALL —
-                ;; exactly x86-64's FS arrangement.
+                ;; THE CHILD TAKES ITS OWN WINDOW BEFORE IT RUNS ANY LISP.  It is
+                ;; born with the parent's delta, and a child that called its
+                ;; trampoline that way stored argument counts in the PARENT's
+                ;; nargs slot between the parent's store and its callee's read:
+                ;; with the image-wide arity check, MAKE-THREAD faulted on the
+                ;; parent in two runs of three.  The spawner leaves the child's
+                ;; prepared delta at #x10005020 (x64's +STW-CLONE-TLS-ADDR+, which
+                ;; x64 hands to CLONE_SETTLS) until the child acknowledges; 0 =
+                ;; none prepared.  Set here and not by CLONE_SETTLS, so that Linux,
+                ;; Darwin's pthread key and the host shim's slot are one path.
                 ;;
                 ;; x9 carries the entry into the child: every register but x0
                 ;; and SP is copied.  x4/x5/x8 are saved around this arm
@@ -4318,6 +4336,15 @@
                   (a64-set-label buf child)
                   (a64-movz buf +a64-x29+ 0 0)
                   (a64-movz buf +a64-x30+ 0 0)
+                  (when *a64-tls-window*
+                    (let ((none (incf *mvm-label-counter*)))
+                      (a64-load-conv-addr buf +a64-x17+ #x10005020)
+                      (a64-ldr-unsigned buf +a64-x0+ +a64-x17+ 0)
+                      (a64-cmp-imm buf +a64-x0+ 0)
+                      (let ((i (a64-current-index buf)))
+                        (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i none :bcond))
+                      (a64-emit-set-thread-delta buf)
+                      (a64-set-label buf none)))
                   (a64-blr buf +a64-x9+)
                   (a64-movz buf +a64-x0+ 0 0)
                   (a64-movz buf +a64-x8+ 93 0)                 ; SYS_exit (thread)
@@ -4429,13 +4456,7 @@
                 ;; (+A64-DARWIN-SYS-SET-THREAD-DELTA+).  Host shim: the host
                 ;; thread's TLS slot, written here directly.  Returns 0.
                 (a64-asr-imm buf +a64-x0+ +a64-x0+ 1)
-                (cond
-                  ((and *a64-tls-tsd-offset* *a64-tls-tsd-tpidr*)
-                   (a64-mrs buf +a64-x8+ +sysreg-tpidr-el0+)
-                   (a64-str-unsigned buf +a64-x0+ +a64-x8+ *a64-tls-tsd-offset*))
-                  (*a64-tls-tsd-offset* (a64-movz buf +a64-x8+ +a64-darwin-sys-set-thread-delta+ 0)
-                           (a64-svc buf 0))
-                  (t (a64-msr-sysreg buf +sysreg-tpidr-el0+ +a64-x0+)))
+                (a64-emit-set-thread-delta buf)
                 (a64-movz buf +a64-x0+ 0 0))
                ((and *aarch64-linux-mode* (= code #x0505))
                 ;; LINUX-ALARM: AArch64 setitimer(ITIMER_REAL, &new, NULL).

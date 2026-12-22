@@ -5843,7 +5843,9 @@
                   (ps (ensure-src (vr 1) +a64-x16+))
                   (amt (vr 2))
                   (pd (or (a64-phys-reg vd) +a64-x16+)))
-             (a64-lsl-imm buf pd ps amt)
+             ;; LSL's fields hold the count mod 64; a shift of 64 or more is 0 (as in the
+             ;; interpreter and on x64).
+             (if (>= amt 64) (a64-movz buf pd 0 0) (a64-lsl-imm buf pd ps amt))
              (unless (a64-phys-reg vd)
                (store-dst pd vd))))
 
@@ -5853,7 +5855,7 @@
                   (ps (ensure-src (vr 1) +a64-x16+))
                   (amt (vr 2))
                   (pd (or (a64-phys-reg vd) +a64-x16+)))
-             (a64-lsr-imm buf pd ps amt)
+             (if (>= amt 64) (a64-movz buf pd 0 0) (a64-lsr-imm buf pd ps amt))   ; 0 from 64 up
              (unless (a64-phys-reg vd)
                (store-dst pd vd))))
 
@@ -5863,7 +5865,7 @@
                   (ps (ensure-src (vr 1) +a64-x16+))
                   (amt (vr 2))
                   (pd (or (a64-phys-reg vd) +a64-x16+)))
-             (a64-asr-imm buf pd ps amt)
+             (a64-asr-imm buf pd ps (min amt 63))   ; the sign everywhere from 63 up
              (unless (a64-phys-reg vd)
                (store-dst pd vd))))
 

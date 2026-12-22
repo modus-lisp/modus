@@ -1,5 +1,6 @@
 import Mvmproof.Program
 import Mvmproof.Proofs.FnAddr
+import Mvmproof.Proofs.Yield
 
 /-!
 # A function returns
@@ -506,6 +507,15 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
       refine Reaches.atF hm hb (by rw [hd]; rfl) ⟨_, .nop1⟩ fun m1 hx => ?_
       cases hx
       exact ih _ c _ hf ⟨H.rep.same rfl rfl rfl, H.env, H.slots, H.pos, H.fs⟩ (by rw [he]; rfl)
+  | @yield f pc z A K r Kr F hf hfit hi h0 hO _ ih =>
+    intro F' c m hf' H hm
+    rw [hf] at hf'; cases hf'
+    obtain ⟨hA, rfl, hn, hp, hfs⟩ := H
+    obtain ⟨k, cc, hk, hkb, hb⟩ := hP.ins _ _ _ _ hf hi
+    have hr0 : read64 m.mem stopFlag = 0 := by
+      rw [← h0]; exact read64_agree fun i hi => hA.heap _ (hO i hi).1 (hO i hi).2
+    exact (yield_reach hk hb hm hr0).trans fun m' ⟨er, em, ef, erip⟩ =>
+      ih _ c m' hf ⟨hA.clobF er em, rfl, hn, hp, ef.trans hfs⟩ (by rw [erip, hkb, Int.toNat_natCast])
 
 /-- The same from outside: the machine is at `f`'s first byte, or its call pad's, just called (`Entry`: the return
 address at RSP, `z` bytes of stack free below it). -/

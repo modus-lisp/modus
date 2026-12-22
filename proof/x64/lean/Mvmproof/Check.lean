@@ -102,6 +102,8 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .fnAddr d g =>
     let k : Int := (obj g : Int) - (a + 7)
     rel32B k && decide (obj g % 4 = 0) && hasB code base a (fnAddrT d k) b
+  | .yield => let k : Int := (b : Int) - (a + 15 : Nat)
+    rel32B k && hasB code base a (yieldT k) (a + 15)
   | .other _ => true
 
 def padB (code : Array UInt8) (base a b : Nat) : Bool :=
@@ -187,6 +189,9 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
   | fnAddr d g =>
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨_, rel32B_sound h.1.1, by omega, h.1.2, hasB_sound h.2⟩
+  | yield =>
+    simp only [insB, Bool.and_eq_true] at h
+    exact ⟨_, _, rel32B_sound h.1, by omega, hasB_sound h.2⟩
   | other _ => trivial
 
 /-- The check is right. -/

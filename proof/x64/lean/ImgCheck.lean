@@ -64,6 +64,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
                          else if d < 20 && o = 21 && i < 20 then .fr (.slotAref d i) else other
     | 0x80, [t] => match fn t with | some g => .call g | none => other
     | 0x81, [r] => if r < 20 then .callInd r else other
+    | 0x92, [] => .yield
     | 0xA7, [d, t] => match fn t with | some g => if d < 20 then .fnAddr d g else other | none => other
     | 0x82, [] => .ret
     | 0x83, [t] => match fn t with | some g => .tail g | none => other
@@ -221,6 +222,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .skip _ => (x, [])
   | .tls o => ({ x with k := ofK (kT o K) }, rd o.uses)
   | .fnAddr d _ => ({ x with k := ofK (kFn d K) }, [])
+  | .yield => (x, [])
   | .other _ =>
     let (us, ds) := roles r
     -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
@@ -365,7 +367,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .other _ => "other"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

@@ -167,6 +167,8 @@ inductive Instr where
   | storeNFs (w : Nat) (base : Nat) (disp : UInt64) (s : Nat)
   /-- `REX.W 8D /r`, mod 00 r/m 101: `lea d, [rip + disp32]`, `t` the address -/
   | leaRip (d : Nat) (t : Int)
+  /-- `REX.W 83 /7 ib`, `[disp32]`: `cmp qword [a], imm8` -/
+  | cmpAbs64 (a : UInt64) (imm : UInt8)
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -454,6 +456,13 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
               some (.bts (m.toNat % 8 + 8 * (o.toNat % 2)) (m.toNat / 8 % 8 + 8 * (o.toNat / 4 % 2)), 4)
             else none
           | _ => none
+        else if c.toNat = 0x83 then
+          (absOperand (o.toNat / 4 % 2) r').bind fun (d, a) =>
+            if d = 7 then
+              match r'.drop 6 with
+              | i :: _ => some (.cmpAbs64 a i, 9)
+              | [] => none
+            else none
         else none
       | [] => none
     else if o.toNat = 0x90 then some (.nop1, 1)
@@ -646,6 +655,8 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   | storeNFs {m w base disp s} : Exec next (.storeNFs w base disp s) m
       { m with rip := next, mem := writeN m.mem (m.fs + (m.reg base + disp)) (m.reg s) w }
   | leaRip {m d t} : Exec next (.leaRip d t) m { m with rip := next, reg := upd m.reg d (UInt64.ofNat t.toNat) }
+  | cmpAbs64 {m a imm} : Exec next (.cmpAbs64 a imm) m
+      ({ m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem a) (sx8 imm)))
 
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
@@ -769,6 +780,7 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .storeRFs base disp s, m => some { m with rip := next, mem := write64 m.mem (m.fs + (m.reg base + disp)) (m.reg s) }
   | .storeNFs w base disp s, m => some { m with rip := next, mem := writeN m.mem (m.fs + (m.reg base + disp)) (m.reg s) w }
   | .leaRip d t, m => some { m with rip := next, reg := upd m.reg d (UInt64.ofNat t.toNat) }
+  | .cmpAbs64 a imm, m => some ({ m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem a) (sx8 imm)))
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') : Exec next i m m' := by
   cases i <;> simp only [exec1] at h

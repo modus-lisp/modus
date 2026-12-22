@@ -44,6 +44,8 @@ inductive Ins where
   | tls (o : TOp)
   /-- `fn-addr Vd`: function `g`'s tagged address -/
   | fnAddr (d g : Nat)
+  /-- `yield`: the stop-the-world poll of a loop's back edge -/
+  | yield
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
 
@@ -77,6 +79,9 @@ def indK (r : Nat) (K : Nat → Bool) : Nat → Bool := fun v => K v || v == (if
 /-- The vregs unknown after `fn-addr Vd`: a spilled destination goes through RAX. -/
 def kFn (d : Nat) (K : Nat → Bool) : Nat → Bool :=
   fun v => (K v && v != d) || (spilled d && v == 16 && v != d)
+
+/-- The hosted runtime's stop-the-world flag: a thread that wants the world stopped sets it. -/
+def stopFlag : UInt64 := 0x10000FC8
 
 /-- The free bytes a frame of `n` slots and `len` pushed words leave. -/
 def Fits (n len z : Nat) : Prop := frameBytes n + 8 + 8 * len + 40 ≤ z
@@ -119,6 +124,11 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | fnAddr {f pc z A K r Kr F d g w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fnAddr d g) →
       okReg d → P.ptr w = some g →
       Runs E P gc f (pc + 1) z { A with s := (A.s.set d w).clobber } (kFn d K) r Kr → Runs E P gc f pc z A K r Kr
+  /-- no thread holds the stop flag (a word of the program's): the poll goes on, and its
+  compare changes the flags -/
+  | yield {f pc z A K r Kr F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .yield →
+      read64 A.s.mem stopFlag = 0 → (∀ i : Nat, i < 8 → E.O (stopFlag + i.toUInt64)) →
+      Runs E P gc f (pc + 1) z { A with s := A.s.clobber } K r Kr → Runs E P gc f pc z A K r Kr
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {r : S}
     {Kr : Nat → Bool} (h : Runs E P gc f pc z A K r Kr) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
@@ -154,6 +164,9 @@ def callIndT (r : Nat) : List UInt8 :=
 /-- A no-op's code. -/
 def skipT (one : Bool) : List UInt8 := if one then [0x90] else []
 
+/-- `cmp qword [stopFlag], 0 ; je k`: over the clamp, `k` bytes, that runs when the flag is held -/
+def yieldT (k : Int) : List UInt8 := [0x48, 0x83, 0x3C, 0x25, 0xC8, 0x0F, 0x00, 0x10, 0x00] ++ eJccTo 4 k
+
 /-- `fn-addr`: `lea d, [rip + k]` to the function's object, `or d, 3`, the spill store. -/
 def fnAddrT (d : Nat) (k : Int) : List UInt8 :=
   [rexW (dest d) 0, 0x8D, modrm 0 (dest d) 5] ++ le32 k ++ eAluImm Alu.or.ext Alu.or.raxOpc (dest d) 3 ++
@@ -185,6 +198,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .skip one => HasAt code base a (skipT one) b
   | .tls o => HasAt code base a (emitT o) b
   | .fnAddr d g => ∃ k, rel32 k ∧ (a + 7 : Int) + k = obj g ∧ obj g % 4 = 0 ∧ HasAt code base a (fnAddrT d k) b
+  | .yield => ∃ (k : Int) (c : Nat), rel32 k ∧ (c : Int) + k = b ∧ HasAt code base a (yieldT k) c
   | .other _ => True
 
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/

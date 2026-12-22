@@ -221,7 +221,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    in, and gives the instruction `li d w`.  All 10,021 in the image (925 pool entries, none 0):
    43,069 -> 33,048; 4,914 functions have every instruction specified.
 
-Left, by count: `yield` 8,689 (the stop-the-world clamp), `add-checked` 8,387, `u8-ref` 4,740,
+6. **`yield`** (`Ins.yield`): the hosted stop-the-world poll, `cmp qword [stopFlag], 0`, `je` over
+   the clamp.  The machine has the 64-bit absolute compare (`cmpAbs64`, all four flags).  The spec
+   asks that the flag word (the program's) be 0, i.e. no thread wants the world stopped; then the
+   branch is taken, the clamp never runs, and only the flags change.  `InsAt` fixes the compare and
+   the `je`, whose target is the next instruction.  All 8,689 in the image: 33,048 -> 24,359;
+   5,409 functions have every instruction specified.  (With the flag held the clamp runs: that is
+   the multi-thread story, not in the spec.)
+
+Left, by count: `add-checked` 8,387, `u8-ref` 4,740,
 other traps 4,197, `u8-set` 2,031, `sub-checked` 1,541, then the byte-vector, closure and float ops.
 
 ## Open decisions 

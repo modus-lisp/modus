@@ -49,6 +49,8 @@ the result to modus.
 | AES, ChaCha20-Poly1305, X25519, Ed25519, random bytes | `natrium` | `make-aes-key` (key in fixed memory: `gossamer:fixed-copy`), `aes-cbc-*`, `aes-ctr-xor-into`, `make-aes-ctr-stream` / `make-aes-cfb-stream` + `aes-stream-xor` (position carries across calls); `x25519`, `ed25519-verify`; `random-bytes` -- never `(random 256)` for anything secret |
 | secp256k1, BIP340 Schnorr | `secp256k1-fast` | |
 | OpenTimestamps proofs (.ots): read, write, stamp, upgrade, verify against block headers | `cl-consensus/ots` | `parse-ots`, `serialize-ots`, `stamp`, `upgrade`, `verify`, `info`; the command `bin/ots` |
+| Remote attestation: AMD SEV-SNP reports (the ARK -> ASK -> VCEK chain, policy, TCB), SEV-SNP launch measurements, Tinfoil bundles, AWS Nitro documents | `cl-sev-snp` | `parse-snp-report`, `verify-snp-report`, `snp-launch-measurement`, `verify-tinfoil-bundle`, `verify-nitro-doc` |
+| SEV-SNP guest firmware: measured direct boot of a Linux kernel, with a Lean 4 proof about the ROM's bytes (not a Lisp system) | `snpfw` (github.com/modus-lisp/snpfw) | `rom/build.sh` writes the ROM; `rom/verify.lisp` checks a guest's report with `cl-sev-snp` |
 | CRC-32, CRC-32C, Adler-32, CRC-16 | `cram` | `crc32`, `crc32-update` (streaming register), `crc32c`, `adler32`; `crc16`, `crc16-update` (XMODEM by default, `:init` / `:poly` for the other variants) |
 | LZMA, Apple ADC | `cram` | `lzma-compress`, `lzma-decompress`; `adc-decompress` (NDIF image chunks) |
 | DEFLATE / zlib / gzip, compress and decompress | `cram` | `zlib-compress`, `zlib-decompress`, `zlib-inflate-stream` (READ/SINK, never holds the stream), `make-zstream` |

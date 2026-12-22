@@ -529,12 +529,24 @@ modus: unhandled error in a thread: "))
           (handler-case
               (let ((v (catch '%sb-abort-thread
                          (%sb-publish-value
-                          ;; an error nothing on the thread handles goes to the debugger
-                          ;; hooks first, as on SBCL, before this HANDLER-CASE ends the thread
-                          (handler-bind ((error #'%maybe-call-debugger-hooks))
-                            (if arguments
-                                (apply function arguments)
-                                (funcall function)))))))
+                          ;; THE THREAD'S ABORT RESTART, as SBCL's: (ABORT) on a thread ends
+                          ;; the thread, as ABORT-THREAD does.  Without it ABORT found no
+                          ;; restart and signalled CONTROL-ERROR -- from inside the handler
+                          ;; that called it: micros' panic handler closes the connection and
+                          ;; then (ABORT CONDITION), so its control thread fell into the
+                          ;; debugger hook, whose report needs *SEND-COUNTER* (bound only on
+                          ;; worker threads), and closed the connection again and again
+                          ;; until the binding stack overflowed.
+                          (restart-case
+                              ;; an error nothing on the thread handles goes to the debugger
+                              ;; hooks first, as on SBCL, before this HANDLER-CASE ends the thread
+                              (handler-bind ((error #'%maybe-call-debugger-hooks))
+                                (if arguments
+                                    (apply function arguments)
+                                    (funcall function)))
+                            (abort ()
+                              :report "Abort thread."
+                              (throw '%sb-abort-thread :%sb-aborted)))))))
                 (if (eq v :%sb-aborted)
                     (%sb-locked (256) (list :%sb-thread-error (copy-seq "the thread aborted")))
                     v))

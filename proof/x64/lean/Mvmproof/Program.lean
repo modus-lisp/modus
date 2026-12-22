@@ -46,6 +46,9 @@ inductive Ins where
   | fnAddr (d g : Nat)
   /-- `yield`: the stop-the-world poll of a loop's back edge -/
   | yield
+  /-- `add-checked Vd Va Vb`: `add` when the sum has no signed overflow; with one, a call of
+  GENERIC-ADD (not in the spec) -/
+  | addChk (d a b : Nat)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
 
@@ -129,6 +132,11 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | yield {f pc z A K r Kr F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .yield →
       read64 A.s.mem stopFlag = 0 → (∀ i : Nat, i < 8 → E.O (stopFlag + i.toUInt64)) →
       Runs E P gc f (pc + 1) z { A with s := A.s.clobber } K r Kr → Runs E P gc f pc z A K r Kr
+  /-- no overflow: what `add` does -/
+  | addChk {f pc z A K r Kr F d a b s'} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.addChk d a b) → (Op.add d a b).ok → (∀ v ∈ uses (.add d a b), K v = false) →
+      addOv (A.s.reg a) (A.s.reg b) = false → step A.s (.add d a b) = .next s' →
+      Runs E P gc f (pc + 1) z { A with s := s' } (kAfter (.add d a b) K) r Kr → Runs E P gc f pc z A K r Kr
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {r : S}
     {Kr : Nat → Bool} (h : Runs E P gc f pc z A K r Kr) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
@@ -167,6 +175,19 @@ def skipT (one : Bool) : List UInt8 := if one then [0x90] else []
 /-- `cmp qword [stopFlag], 0 ; je k`: over the clamp, `k` bytes, that runs when the flag is held -/
 def yieldT (k : Int) : List UInt8 := [0x48, 0x83, 0x3C, 0x25, 0xC8, 0x0F, 0x00, 0x10, 0x00] ++ eJccTo 4 k
 
+/-- `add-checked`, to its `jno`: R13 saved, `r13 := Va`, `r13 += Vb` (a spilled Vb through RAX). -/
+def addPreT (a b : Nat) : List UInt8 :=
+  ePush 13 ++ (match phys a with
+    | some q => if q = 13 then [] else eMovRR 13 q
+    | none => loadV a 13) ++ (match phys b with
+    | some q => eAlu Alu.add.opc 13 q
+    | none =>
+      let tmp := if (13 : Nat) = 0 then 13 else 0
+      ePush tmp ++ loadV b tmp ++ eAlu Alu.add.opc 13 tmp ++ ePop tmp)
+
+/-- Where the `jno` goes: the sum to Vd, R13 back. -/
+def addPostT (d : Nat) : List UInt8 := eMovRR (dest d) 13 ++ ePop 13 ++ storeScratch d
+
 /-- `fn-addr`: `lea d, [rip + k]` to the function's object, `or d, 3`, the spill store. -/
 def fnAddrT (d : Nat) (k : Int) : List UInt8 :=
   [rexW (dest d) 0, 0x8D, modrm 0 (dest d) 5] ++ le32 k ++ eAluImm Alu.or.ext Alu.or.raxOpc (dest d) 3 ++
@@ -198,6 +219,8 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .skip one => HasAt code base a (skipT one) b
   | .tls o => HasAt code base a (emitT o) b
   | .fnAddr d g => ∃ k, rel32 k ∧ (a + 7 : Int) + k = obj g ∧ obj g % 4 = 0 ∧ HasAt code base a (fnAddrT d k) b
+  | .addChk d x y => ∃ (k : Int) (c e : Nat), rel32 k ∧ (c : Int) + k = e ∧
+      HasAt code base a (addPreT x y ++ eJccTo 1 k) c ∧ HasAt code base e (addPostT d) b
   | .yield => ∃ (k : Int) (c : Nat), rel32 k ∧ (c : Int) + k = b ∧ HasAt code base a (yieldT k) c
   | .other _ => True
 

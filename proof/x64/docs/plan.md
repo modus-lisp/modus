@@ -229,7 +229,14 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    5,409 functions have every instruction specified.  (With the flag held the clamp runs: that is
    the multi-thread story, not in the spec.)
 
-Left, by count: `add-checked` 8,387, `u8-ref` 4,740,
+7. **`add-checked`** (`Ins.addChk d a b`): R13 saved, `r13 := Va + Vb`, `jno` over the GENERIC-ADD
+   call to `mov Vd, r13 ; pop r13` and the spill store.  The spec's run asks that the sum have no
+   signed overflow and then does what `add` does (the call, the bignum, is not in the spec); the
+   proof hands the fast path to `lift_next` as `add`'s run.  `InsAt` has both pieces: the bytes to
+   the `jno`, and those at its target.  All 8,387 in the image: 24,359 -> 15,972; 5,990 functions
+   have every instruction specified.
+
+Left, by count: `u8-ref` 4,740,
 other traps 4,197, `u8-set` 2,031, `sub-checked` 1,541, then the byte-vector, closure and float ops.
 
 ## Open decisions 

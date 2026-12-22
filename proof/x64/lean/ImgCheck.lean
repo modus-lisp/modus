@@ -65,6 +65,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0x80, [t] => match fn t with | some g => .call g | none => other
     | 0x81, [r] => if r < 20 then .callInd r else other
     | 0x92, [] => .yield
+    | 0xAE, [d, a, b] => if d < 20 && a < 20 && b < 20 then .addChk d a b else other
     | 0xA7, [d, t] => match fn t with | some g => if d < 20 then .fnAddr d g else other | none => other
     | 0x82, [] => .ret
     | 0x83, [t] => match fn t with | some g => .tail g | none => other
@@ -201,6 +202,8 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
     ({ x with k := ofK fun v => kAfter (.mov d s) K v || (v == d && K s) }, if K s then ["mov of unknown"] else [])
   | .op o | .br o _ =>
     ({ x with k := ofK (kAfter o K) }, rd (uses o) ++ (if o.ok then [] else ["not ok"]))
+  | .addChk d a b =>
+    ({ x with k := ofK (kAfter (.add d a b) K) }, rd [a, b] ++ (if (Op.add d a b).ok then [] else ["not ok"]))
   | .fr o =>
     let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, []⟩ o) }
     let bad := rd (usesF o)
@@ -367,7 +370,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .other _ => "other"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .addChk .. => "addchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

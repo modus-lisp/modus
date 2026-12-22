@@ -102,11 +102,15 @@ def AluOut (op : Alu) (dd b : Nat) (m1 m2 : X) : Prop :=
   StackOk m1 → m2.reg = upd m1.reg dd (op.val (m1.reg dd) (vget m1 b)) ∧
     (m2.zf, m2.sf, m2.cf, m2.of) = op.flags (m1.reg dd) (vget m1 b) ∧ StackW m1 m2
 
-/-- `s2` with Vb spilled: push a temporary, load Vb into it, operate, pop it back. -/
-theorem seg_s2s {op : Alu} (hop : op ≠ .cmp) {dd b tmp : Nat} (hdd : dd < 16) (hd4 : dd ≠ 4)
+/-- `s2` with Vb spilled: push a temporary, load Vb into it, operate, pop it back.  The memory
+is the start's with the temporary's word below RSP. -/
+theorem seg_s2sX {op : Alu} (hop : op ≠ .cmp) {dd b tmp : Nat} (hdd : dd < 16) (hd4 : dd ≠ 4)
     (ht : tmp < 16) (ht4 : tmp ≠ 4) (ht5 : tmp ≠ 5) (htd : tmp ≠ dd) (hb : phys b = none)
     (hbs : spilled b = true) :
-    Seg (ePush tmp ++ loadV b tmp ++ eAlu op.opc dd tmp ++ ePop tmp) (AluOut op dd b) := by
+    Seg (ePush tmp ++ loadV b tmp ++ eAlu op.opc dd tmp ++ ePop tmp) (fun m1 m2 =>
+      StackOk m1 → m2.reg = upd m1.reg dd (op.val (m1.reg dd) (vget m1 b)) ∧
+      (m2.zf, m2.sf, m2.cf, m2.of) = op.flags (m1.reg dd) (vget m1 b) ∧
+      m2.mem = write64 m1.mem (m1.reg 4 - 8) (m1.reg tmp)) := by
   simp only [loadV, hb]
   refine ((((seg_push ht).seq (seg_load ht _)).seq (seg_alu hop hdd ht)).seq (seg_pop ht ht4)).mono ?_
   rintro m1 m2 ⟨mC, ⟨mB, ⟨mA, hA, hB⟩, hC⟩, hD⟩ hst
@@ -128,7 +132,7 @@ theorem seg_s2s {op : Alu} (hop : op ≠ .cmp) {dd b tmp : Nat} (hdd : dd < 16) 
   have c4 : mC.reg 4 = m1.reg 4 - 8 := by
     rw [rC, upd_ne (Ne.symm hd4), rB, upd_ne (Ne.symm ht4), rA, upd_eq]
   have cmem : mC.mem = write64 m1.mem (m1.reg 4 - 8) (m1.reg tmp) := by rw [memC, memB, memA]
-  refine ⟨?_, by rw [fD, fC, bdd, btmp], .inr (.inl ⟨m1.reg tmp, by rw [memD, cmem]⟩)⟩
+  refine ⟨?_, by rw [fD, fC, bdd, btmp], by rw [memD, cmem]⟩
   funext q
   rw [rD]
   by_cases hq : q = tmp
@@ -140,6 +144,13 @@ theorem seg_s2s {op : Alu} (hop : op ≠ .cmp) {dd b tmp : Nat} (hdd : dd < 16) 
       by_cases hqd : q = dd
       · subst hqd; rw [upd_eq, upd_eq, bdd, btmp]
       · rw [upd_ne hqd, upd_ne hqd, rB, upd_ne hq, rA, upd_ne h4]
+
+theorem seg_s2s {op : Alu} (hop : op ≠ .cmp) {dd b tmp : Nat} (hdd : dd < 16) (hd4 : dd ≠ 4)
+    (ht : tmp < 16) (ht4 : tmp ≠ 4) (ht5 : tmp ≠ 5) (htd : tmp ≠ dd) (hb : phys b = none)
+    (hbs : spilled b = true) :
+    Seg (ePush tmp ++ loadV b tmp ++ eAlu op.opc dd tmp ++ ePop tmp) (AluOut op dd b) :=
+  (seg_s2sX hop hdd hd4 ht ht4 ht5 htd hb hbs).mono fun _ _ h hst =>
+    let ⟨r, f, mm⟩ := h hst; ⟨r, f, .inr (.inl ⟨_, mm⟩)⟩
 
 /-- `s2`. -/
 theorem seg_s2 {op : Alu} (hop : op ≠ .cmp) {dd b : Nat} (hdd : dd < 16) (hd4 : dd ≠ 4)

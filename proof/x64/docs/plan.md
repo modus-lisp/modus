@@ -202,7 +202,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
 Left, by count: `:load` forms not yet covered (fs: loads, widths the check rejects) 18,576,
 `fn-addr` 10,289, `li-const` 10,021 (patched constants: needs the pool), `yield` 8,689 (the
-stop-the-world clamp), `ae` 8,387, `c9` 4,740, `:store` 4,263, other traps 4,197, then the
+stop-the-world clamp), `add-checked` 8,387, `u8-ref` 4,740, `:store` 4,263, other traps 4,197, then the
 byte-vector, closure and float ops.
 
 ## Open decisions 

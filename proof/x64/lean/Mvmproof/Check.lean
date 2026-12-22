@@ -97,6 +97,7 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent adr : Nat → Nat) (
   | .ret => hasB code base a retT b
   | .tail g => let off : Int := (ent g : Int) - b
     rel32B off && hasB code base a (teardownT ++ eJmpTo off) b
+  | .skip one => hasB code base a (skipT one) b
   | .other _ => true
 
 def padB (code : Array UInt8) (base a b : Nat) : Bool :=
@@ -178,7 +179,7 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent adr : Nat 
   | call g | tail g =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
-  | fr _ | callInd _ | ret => exact hasB_sound h
+  | fr _ | callInd _ | ret | skip _ => exact hasB_sound h
   | other _ => trivial
 
 /-- The check is right. -/

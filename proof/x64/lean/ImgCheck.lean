@@ -44,7 +44,11 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (r : Raw) : Ins :=
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
-    | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100)) else other
+    | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100))
+                   else if c < 0x300 then .skip false else other
+    | 0x00, [] => .skip true
+    -- a spilled vreg is loaded into RAX first, over VR
+    | 0x8A, [r] => if r < 9 || (16 ≤ r && r < 20) then .skip true else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
     | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
     | 0x12, [s] => if s < 20 then .fr (.push s) else other
@@ -204,6 +208,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .call _ | .tail _ => ({ x with k := ofK (kBack K fun _ => false) }, [])
   | .callInd q => ({ x with k := ofK (kBack (indK q K) fun _ => false) }, rd [q])
   | .ret => (x, rd [16])
+  | .skip _ => (x, [])
   | .other _ =>
     let (us, ds) := roles r
     -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
@@ -327,7 +332,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .other _ => "other"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

@@ -477,6 +477,16 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     · rw [R.rip a (by rw [bp']; exact ha), M0', rd_other _ _ (by omega) (by omega) (by omega),
         rd_congr (M' := c.M0) (by omega) fun x h1 h2 => hA.up x (by omega) (by omega)]
     · rw [R.up x (by rw [bp']; exact h1) h2, M0', wr_byte _ _ (by omega) (by omega)]; exact hA.up x (by omega) h2
+  | @skip f pc z A K r Kr F one hf hfit hi _ ih =>
+    intro F' c m hf' H hm
+    rw [hf] at hf'; cases hf'
+    obtain ⟨hb, he, rest, hd⟩ := hP.ins _ _ _ _ hf hi
+    cases one with
+    | false => exact ih _ c m hf H (by rw [hm, he]; rfl)
+    | true =>
+      refine Reaches.atF hm hb (by rw [hd]; rfl) ⟨_, .nop1⟩ fun m1 hx => ?_
+      cases hx
+      exact ih _ c _ hf ⟨H.rep.same rfl rfl rfl, H.env, H.slots, H.pos⟩ (by rw [he]; rfl)
 
 /-- The same from outside: the machine is at `f`'s first byte, or its call pad's, just called (`Entry`: the return
 address at RSP, `z` bytes of stack free below it). -/

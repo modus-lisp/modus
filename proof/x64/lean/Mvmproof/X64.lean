@@ -153,6 +153,8 @@ inductive Instr where
   | callReg (r : Nat)
   /-- `0F 1F 84 00 disp32`: the 8-byte no-op of the call pad -/
   | nop8
+  /-- `90`: the one-byte no-op -/
+  | nop1
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -353,7 +355,7 @@ def absOperand (rexR : Nat) : List UInt8 → Option (Nat × UInt64)
   | _ => none
 
 /-- The forms only the GC-enabled build's templates use: absolute operands, `bts`, a byte
-store of an immediate, `call rel32`, `ret`; and `call r` and the 8-byte no-op. -/
+store of an immediate, `call rel32`, `ret`; and `call r`, the 8-byte no-op and the 1-byte one. -/
 def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
   | [] => none
   | o :: r =>
@@ -405,6 +407,7 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
           | _ => none
         else none
       | [] => none
+    else if o.toNat = 0x90 then some (.nop1, 1)
     else none
 
 /-- Decoding: `decode`, and `decodeX` for what that does not know. -/
@@ -578,6 +581,7 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   | callReg {m r} : r ≠ 4 → Exec next (.callReg r) m
       { m with rip := (m.reg r).toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
   | nop8 {m} : Exec next .nop8 m { m with rip := next }
+  | nop1 {m} : Exec next .nop1 m { m with rip := next }
 
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
@@ -680,6 +684,7 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .callReg r, m => if r = 4 then none
     else some { m with rip := (m.reg r).toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
   | .nop8, m => some { m with rip := next }
+  | .nop1, m => some { m with rip := next }
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') : Exec next i m m' := by
   cases i <;> simp only [exec1] at h

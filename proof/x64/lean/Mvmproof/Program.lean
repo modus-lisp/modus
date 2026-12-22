@@ -35,6 +35,10 @@ inductive Ins where
   | callInd (r : Nat)
   | ret
   | tail (g : Nat)
+  /-- an instruction that does nothing: `:nop`, `:write-barrier` (a stub), and the frame-alloc and
+  frame-free traps (`#x100`-`#x2FF`, the frame is allocated whole at entry).  `one`: the
+  translator emits a one-byte no-op for it, else no code at all. -/
+  | skip (one : Bool)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
 
@@ -95,6 +99,8 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       Runs E P gc f pc z A K A.s K
   | tail {f pc z A K r Kr F g} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.tail g) →
       Runs E P gc g 0 z (A.enter A.up) (fun v => K v || spilled v || v == 4) r Kr → Runs E P gc f pc z A K r Kr
+  | skip {f pc z A K r Kr F one} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.skip one) →
+      Runs E P gc f (pc + 1) z A K r Kr → Runs E P gc f pc z A K r Kr
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {r : S}
     {Kr : Nat → Bool} (h : Runs E P gc f pc z A K r Kr) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
@@ -127,6 +133,9 @@ def eCallReg (p : Nat) : List UInt8 := if p < 8 then [0xFF, modrm 3 2 p] else [0
 def callIndT (r : Nat) : List UInt8 :=
   (if spilled r then loadV r 0 else []) ++ eAluImm 5 0x2D (dest r) 3 ++ eCallReg (dest r)
 
+/-- A no-op's code. -/
+def skipT (one : Bool) : List UInt8 := if one then [0x90] else []
+
 /-- The translator's code for one instruction is at `a`, up to `b`: the branch offsets and the
 calls' are the ones that reach their targets.  In a GC check the calls of the collector may go
 anywhere; the spec has no run through them. -/
@@ -150,6 +159,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent adr : Nat → Nat) (
   | .callInd r => HasAt code base a (callIndT r) b
   | .ret => HasAt code base a retT b
   | .tail g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (teardownT ++ eJmpTo off) b
+  | .skip one => HasAt code base a (skipT one) b
   | .other _ => True
 
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/

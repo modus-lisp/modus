@@ -211,6 +211,11 @@
 ;; (MODUS_NET_BUILD=1) is the NE2000 ISA card: net/ne2000.lisp + the adapter
 ;; net/arch-i386-cl.lisp, run by the QEMU pipeline as on :X64.
 (defvar *cl-repl-i386-p* (eq *cl-repl-platform* :i386))
+;; Bare i386's native tier (mvm/jit-i386-native.lisp): ON by default since 2026-12-22, as
+;; the CLI's is since 2026-11-24; MODUS_I386_JIT=0 builds it off.  Without it every runtime
+;; DEFUN is interpreted -- a pea's SHA-256 check ran at ~2.7 ms per byte (20 min per 100 KB).
+(defvar *cl-repl-i386-jit*
+  (and *cl-repl-i386-p* (not (equal (sb-ext:posix-getenv "MODUS_I386_JIT") "0"))))
 ;; :ARM32 — the bare-metal ARMv7 QEMU-virt image (mvm/build-arm32-cl-repl.lisp).
 ;; Its boot stub (boot/boot-arm32-cl.lisp) maps the HOSTED arm32 address picture
 ;; onto virt's RAM with the MMU, and the translator runs bare traps over the
@@ -4612,10 +4617,10 @@
       (format t "~&;; split-dispatch: COMPILE-COMPOUND -> ~D handlers over ~D keys~%"
               handlers keys))))
 
-;;; Bare i386 + MODUS_I386_JIT=1: the native tier (mvm/jit-i386-native.lisp) in
-;;; build-cli-common's late arch slot, its code area the one the boot stub maps
-;;; (a bare PC has no mmap): %N386-AREA, by last-defun-wins.
-(when (and *cl-repl-i386-p* (equal (sb-ext:posix-getenv "MODUS_I386_JIT") "1"))
+;;; Bare i386 with the native tier (*CL-REPL-I386-JIT*, MODUS_I386_JIT=0 off): the tier
+;;; (mvm/jit-i386-native.lisp) in build-cli-common's late arch slot, its code area the one
+;;; the boot stub maps (a bare PC has no mmap): %N386-AREA, by last-defun-wins.
+(when *cl-repl-i386-jit*
   (defvar cl-user::*cli-arch-late-source*
     (concatenate 'string (mvm-text "mvm/jit-i386-native.lisp") "
 (defun %n386-area ()
@@ -5423,11 +5428,11 @@
            (symbol-value (intern "+LINUX-I386-HEAP-MARGIN-ADDR+" "MODUS.MVM"))
            ;; the clock: the PIT's ticks (a 486 has no RDTSC)
            (symbol-value (intern "+I386-CL-TICK-ADDR+" "MODUS.MVM")))
-  ;; MODUS_I386_JIT=1: the native tier (mvm/jit-i386-native.lisp), as on the
+  ;; The native tier (*CL-REPL-I386-JIT*: on unless MODUS_I386_JIT=0), as on the
   ;; hosted CLI -- the image carries the export table and the constant root,
   ;; and the boot stub maps its code area (boot-i386-cl.lisp +I386-CL-V-JITSZ+)
   (setf (symbol-value (intern "*I386-NATIVE-TIER*" "MODUS.MVM.I386"))
-        (equal (sb-ext:posix-getenv "MODUS_I386_JIT") "1"))
+        cl-user::*cl-repl-i386-jit*)
   ;; MODUS_I386_FP=x87: floats on the x87 (a 486DX has no SSE2, nor a CR4 to
   ;; enable it with), as build-i386-cli.lisp reads it
   (let ((v (sb-ext:posix-getenv "MODUS_I386_FP")))

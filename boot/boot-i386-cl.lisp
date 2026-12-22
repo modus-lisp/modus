@@ -119,7 +119,7 @@
   "scripts/pcboot2.s's boot record: 'PCBT', PM_READ, the image's first sector,
    the drive.")
 (defconstant +i386-cl-v-jitsz+ #x80A8
-  "The native tier's code area (mvm/jit-i386-native.lisp, MODUS_I386_JIT=1): its
+  "The native tier's code area (mvm/jit-i386-native.lisp; MODUS_I386_JIT=0 builds none): its
    size, mapped at +I386-CL-JIT-AREA+ from RAM before the heap is sized -- a
    sixteenth of the RAM, 256 KB to +I386-CL-JIT-MAX+ (all the VA below the stack).  0: no area (no native tier).")
 (defconstant +i386-cl-jit-max+ (- #x18700000 #x12000000)

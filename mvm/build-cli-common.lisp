@@ -123,18 +123,18 @@
                          (directory-namestring (truename *load-truename*)))))
 
 ;;; THE RUNTIME NATIVE TIERS on the CLIs that have one: i386 (mvm/jit-i386-native.lisp)
-;;; and 68k (mvm/jit-68k.lisp, jit-68k-native.lisp).  OPT-IN: MODUS_I386_JIT=1 /
-;;; MODUS_68K_JIT=1.  Not default-safe yet (CLAUDE.md: the i386 sweep with it on is
-;;; 21653/21681), and a default here also reached the bare i386 images, which build
-;;; through this file with *CLI-ARCH* :I386.  The bare Mac keeps its own rule.
+;;; and 68k (mvm/jit-68k.lisp, jit-68k-native.lisp).  68k's is OPT-IN (MODUS_68K_JIT=1);
+;;; i386's is on by default (below; MODUS_I386_JIT=0 off), and the bare i386 images, which
+;;; build through this file with *CLI-ARCH* :I386, decide theirs in build-cl-repl-common.
+;;; The bare Mac keeps its own rule.
 (defun %cli-tier-knob (name)
   (let ((v (sb-ext:posix-getenv name)))
     (and v (string= v "1"))))
 (defvar *cli-68k-jit*
   (and (boundp '*cli-arch*) (eq *cli-arch* :68k) (%cli-tier-knob "MODUS_68K_JIT")))
 ;; The i386 CLI's native tier is ON by default (2026-11-24: its ANSI sweep with the tier on was
-;; 21681/21681); MODUS_I386_JIT=0 builds it off.  The bare i386 images keep their own opt-in
-;; (build-cl-repl-common), measured so far only on the T420.
+;; 21681/21681); MODUS_I386_JIT=0 builds it off.  The bare i386 images decide theirs in
+;; build-cl-repl-common (*CL-REPL-I386-JIT*: on by default too since 2026-12-22).
 (defvar *cli-i386-jit*
   (and (boundp '*cli-arch*) (eq *cli-arch* :i386)
        (not (equal (sb-ext:posix-getenv "MODUS_I386_JIT") "0"))))

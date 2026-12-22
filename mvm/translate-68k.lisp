@@ -2672,7 +2672,9 @@
          (if (<= 1 amt 8)
              (m68k-emit-lsl-imm buf +68k-d0+ amt)
              (progn
-               (m68k-emit-moveq buf +68k-d1+ amt)
+               ;; a register count is taken mod 64, and MOVEQ sign-extends
+               ;; 128-255: 32 gives what every count from 32 up means
+               (m68k-emit-moveq buf +68k-d1+ (min amt 32))
                (m68k-emit-lsl-dn buf +68k-d1+ +68k-d0+)))
          (m68k-store-vreg buf vd +68k-d0+))))))
 
@@ -2684,7 +2686,8 @@
          (if (<= 1 amt 8)
              (m68k-emit-lsr-imm buf +68k-d0+ amt)
              (progn
-               (m68k-emit-moveq buf +68k-d1+ amt)
+               ;; 32 up: as in :shl
+               (m68k-emit-moveq buf +68k-d1+ (min amt 32))
                (m68k-emit-lsr-dn buf +68k-d1+ +68k-d0+)))
          (m68k-store-vreg buf vd +68k-d0+)))
 
@@ -2696,7 +2699,8 @@
          (if (<= 1 amt 8)
              (m68k-emit-asr-imm buf +68k-d0+ amt)
              (progn
-               (m68k-emit-moveq buf +68k-d1+ amt)
+               ;; 32 up: as in :shl
+               (m68k-emit-moveq buf +68k-d1+ (min amt 32))
                (m68k-emit-asr-dn buf +68k-d1+ +68k-d0+)))
          (m68k-store-vreg buf vd +68k-d0+)))
 

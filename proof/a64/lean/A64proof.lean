@@ -7,3 +7,5 @@ import A64proof.Proofs.Rep
 import A64proof.Proofs.Ops
 import A64proof.Proofs.Alu
 import A64proof.Proofs.Unary
+import A64proof.Proofs.Cmp
+import A64proof.Proofs.Move

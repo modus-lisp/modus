@@ -28,6 +28,14 @@ The emitter matches all 15,200 generated templates (`gen/templates2.txt`), and t
 with objdump on their 4,146 distinct words.  The theorems are about reads that do not fault, and
 whose addresses are outside the frame's two spill slots (`Readable`).
 
+**Slice 3 (heap stores) is proved, without the barriers.**  `A64proof.slice3` (`Proofs/Stores.lean`)
+covers `setcar setcdr obj-set aset store`, with the same axioms: the word lands, every vreg and
+all other memory stay.  13,200 templates match (`gen/templates3.txt`), and their 3,318 distinct
+words decode as objdump says.  The builds modus ships put a card mark after each tagged store, and
+in threaded builds a shared-store guard before it.  Those are not covered yet, so for the four
+tagged stores this is a proof of the store inside the template, not of the shipped template.
+`store` has neither and is complete.
+
 The work found two translator bugs (`docs/divergence.md`): shifts by 64 or more (fixed on modus
 main, 84b71a4a) and `array-len` without a tag check (fixed on modus main,
 6091a3af).  The proofs are about the fixed templates.  See

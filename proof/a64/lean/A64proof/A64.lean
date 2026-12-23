@@ -20,7 +20,7 @@ The code is not in `mem`: it is a word list `code` fetched at address `base`.
 
 Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, optionally
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
-UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k; CSEL; LDUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
+UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k; CSEL; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
 offset); B; B.cond.  Any other word does not decode, so it has no step.
 
 Not modelled: the 32-bit (`sf = 0`) forms, other shifts in register operands,
@@ -83,6 +83,8 @@ inductive I where
   | csel (d n m cond : Nat)
   /-- LDUR (unscaled): `2 ^ sz` bytes at [Xn|SP, #off], zero-extended into Xt -/
   | ldur (sz t n : Nat) (off : Int)
+  /-- STUR (unscaled): the low `2 ^ sz` bytes of Xt at [Xn|SP, #off] -/
+  | stur (sz t n : Nat) (off : Int)
   /-- MOVZ/MOVN/MOVK: `imm16` at half-word `hw` -/
   | movz (d imm hw : Nat)
   | movn (d imm hw : Nat)
@@ -175,6 +177,8 @@ def decode (w : Nat) : Option I :=
   else if fld w 21 11 = 0b10011010100 ∧ fld w 10 2 = 0 then some (.csel d n (fld w 16 5) (fld w 12 4))
   -- LDUR: size 111000 01 0 imm9 00 Rn Rt
   else if fld w 21 9 = 0b111000010 ∧ fld w 10 2 = 0 then some (.ldur (fld w 30 2) d n (sext (fld w 12 9) 9))
+  -- STUR: size 111000 00 0 imm9 00 Rn Rt
+  else if fld w 21 9 = 0b111000000 ∧ fld w 10 2 = 0 then some (.stur (fld w 30 2) d n (sext (fld w 12 9) 9))
   else none
 
 /-! ## Semantics -/
@@ -239,6 +243,7 @@ def exec (i : I) (m : A) : A :=
   | .addlsl d n r k => m4.wz d (m.rz n + (m.rz r <<< k.toUInt64))
   | .csel d n r c => m4.wz d (if m.cond c then m.rz n else m.rz r)
   | .ldur sz t n off => m4.wz t (readZ m.mem (m.rs n + UInt64.ofInt off) (2 ^ sz))
+  | .stur sz t n off => { m4 with mem := writeN m.mem (m.rs n + UInt64.ofInt off) (m.rz t) (2 ^ sz) }
   | .movz d imm hw => m4.wz d (UInt64.ofNat (imm * 2 ^ (16 * hw)))
   -- NOT(imm16 << 16*hw), as 2^64 - 1 minus it
   | .movn d imm hw => m4.wz d (UInt64.ofNat (2 ^ 64 - 1 - imm * 2 ^ (16 * hw)))

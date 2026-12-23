@@ -85,7 +85,23 @@ spec jumps), or the unconditional `b`.
 `consp` and `atom` also use x9, x10 and x14, and read NIL from VN (`Op.ok` rules out VN as the
 destination).
 
-## 3. Later
+## 3. Slice 3: heap stores
 
-As in mvmproof: memory writes, allocation, GC checks, calls and frames, then a whole-image check
+`setcar setcdr obj-set aset store`.  **The plain stores: done (2026-12-23)**, `Proofs/Stores.lean`,
+form `ImplW` with `slice3` collecting them.  A store's bytes must be outside the spill slots.  The
+templates are generated with `*a64-card-barrier*` NIL and no TLS window.
+
+**Next: the barriers.**  Shipped builds have, around each tagged store:
+
+- the card mark (`a64-emit-card-mark`): load the card table's base into x12, `cbz` past a `bl` to the
+  marking routine;
+- in threaded builds, the shared-store guard (`a64-emit-shared-store-guard`): value and target to
+  x10/x11, load the threads-live gate, `cbz` past a `bl`.
+
+Steps: CBZ, BL, RET, ADRP in the model; the gate-closed case of both (no call); the marking routine
+(it writes card bytes only, and x9-x15); the guard for a process with one thread.
+
+## 4. Later
+
+As in mvmproof: allocation, GC checks, calls and frames, then a whole-image check
 (`Placed`) of the hosted AArch64 CLI.

@@ -12,3 +12,5 @@
   `array-len` tag check (`docs/divergence.md` 2; on main since 6091a3af).
 - `mkcore.sh MODUS-DIR CORE`: saves an SBCL core with the translator loaded (loading it is most
   of the time).  Then `sbcl --core CORE --script templates.lisp MODUS-DIR OUT OPS`.
+- `templates3.txt`: slice 3, 13,200 templates, 3,318 distinct words, from modus main 6091a3af's
+  translator with `*a64-card-barrier*` NIL.

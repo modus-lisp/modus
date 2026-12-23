@@ -59,6 +59,11 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "objref", [d, o, i] => some (.objRef d o i)
   | "load", [d, a, w] => some (.load d a w)
   | "aref", [d, o, i] => some (.aref d o i)
+  | "setcar", [d, r] => some (.setcar d r)
+  | "setcdr", [d, r] => some (.setcdr d r)
+  | "objset", [o, i, r] => some (.objSet o i r)
+  | "store", [a, r, w] => some (.store a r w)
+  | "aset", [o, i, r] => some (.aset o i r)
   | _, _ => none
 
 def hexVal (s : String) : Nat :=
@@ -129,7 +134,17 @@ def runTo (code : List UInt32) (base stop : Nat) : Nat → A → Option A
 /-- `consp` and `atom` also compute in x9, x10 and x14. -/
 def temps : Op → List Nat
   | .consp .. | .atom .. => [9, 10, 14]
+  | .objSet .. => [9]
   | _ => []
+
+/-- Where a store writes. -/
+def target (s : S) : Op → Option UInt64
+  | .setcar d _ => some (s.reg d - 1)
+  | .setcdr d _ => some (s.reg d + 7)
+  | .objSet o i _ => some (s.reg o + UInt64.ofNat (8 * i + 7))
+  | .aset o i _ => some (s.reg o + (s.reg i <<< 2) + 7)
+  | .store a _ _ => some (s.reg a)
+  | _ => none
 
 def internal : Op → Bool
   | .objSubtag .. | .arrayLen .. => true
@@ -177,7 +192,11 @@ def check (o : Op) (code : List UInt32) (seed : UInt64) : List String := Id.run 
   for k in (List.range 160) do
     let a := (m.reg 29).toNat + 900 + k
     if slots.any fun o => (m.reg 29).toNat + o ≤ a ∧ a < (m.reg 29).toNat + o + 8 then continue
-    if m'.mem a != m.mem a then errs := s!"mem {a}" :: errs
+    if m'.mem a != s'.mem a then errs := s!"mem {a}" :: errs
+  if let some t := target s o then
+    for k in (List.range 24) do
+      let a := (t - 8 + UInt64.ofNat k).toNat
+      if m'.mem a != s'.mem a then errs := s!"stored mem +{k}-8" :: errs
   return errs
 
 def main (args : List String) : IO UInt32 := do

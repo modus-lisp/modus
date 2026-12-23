@@ -14,3 +14,4 @@ import A64proof.Proofs.Slice1
 import A64proof.Proofs.Heap
 import A64proof.Proofs.Reads
 import A64proof.Proofs.Slice2
+import A64proof.Proofs.Stores

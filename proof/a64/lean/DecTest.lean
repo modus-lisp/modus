@@ -22,6 +22,7 @@ def showI (i : I) : String :=
   | .addlsl d n m k => s!"addlsl {d} {n} {m} {k}"
   | .csel d n m c => s!"csel {d} {n} {m} {c}"
   | .ldur sz t n off => s!"ldur{sz} {t} {n} {off}"
+  | .stur sz t n off => s!"stur{sz} {t} {n} {off}"
   | .movz d imm hw => s!"movi {d} {imm * 2 ^ (16 * hw)}"
   | .movn d imm hw => s!"movi {d} {(~~~ UInt64.ofNat (imm * 2 ^ (16 * hw))).toNat}"
   | .movk d imm hw => s!"movk {d} {imm} {hw}"

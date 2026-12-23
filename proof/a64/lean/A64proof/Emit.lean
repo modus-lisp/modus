@@ -68,6 +68,9 @@ def eCsel (d n m c : Nat) : UInt32 := enc (0x9A800000 + m * 65536 + c * 4096 + n
 /-- LDUR of `2 ^ sz` bytes; `off9` is the offset's 9-bit field. -/
 def eLdur (sz t n off9 : Nat) : UInt32 :=
   enc (0x38400000 + sz * 1073741824 + off9 * 4096 + n * 32 + t)
+/-- STUR of `2 ^ sz` bytes. -/
+def eStur (sz t n off9 : Nat) : UInt32 :=
+  enc (0x38000000 + sz * 1073741824 + off9 * 4096 + n * 32 + t)
 
 def eMovReg (d m : Nat) : UInt32 := eOrrReg d 31 m
 def eLsl (d n k : Nat) : UInt32 :=
@@ -157,6 +160,10 @@ def objRefBody (idx pd p : Nat) : List UInt32 :=
   if 8 * idx + 7 ≤ 255 then [eLdur 3 pd p (8 * idx + 7)]
   else loadImm 17 (8 * idx + 7) ++ [eAddReg 17 p 17, eLdur 3 pd 17 0]
 
+def objSetTail (idx ps po : Nat) : List UInt32 :=
+  if 8 * idx + 7 ≤ 255 then [eStur 3 ps po (8 * idx + 7)]
+  else loadImm 9 (8 * idx + 7) ++ [eAddReg 9 po 9, eStur 3 ps 9 0]
+
 def emit : Op → List UInt32
   | .mov d r => let (c, p) := ensureSrc r 16; c ++ storeDst p d
   | .li d imm =>
@@ -219,6 +226,14 @@ def emit : Op → List UInt32
   | .arrayLen d r => rrB 16 (objBody fun pd => [eLsr 17 17 8, eLsl pd 17 1]) d r
   | .aref d o i =>
     (ensureSrc i 17).1 ++ rrB 16 (fun pd p => [eAddLsl 16 p (ensureSrc i 17).2 2, eLdur 3 pd 16 7]) d o
+  -- the stores, without the card mark and the shared-store guard (`docs/plan.md` 3)
+  | .setcar d r => (ensureSrc d 16).1 ++ (ensureSrc r 17).1 ++ [eStur 3 (ensureSrc r 17).2 (ensureSrc d 16).2 511]
+  | .setcdr d r => (ensureSrc d 16).1 ++ (ensureSrc r 17).1 ++ [eStur 3 (ensureSrc r 17).2 (ensureSrc d 16).2 7]
+  | .store a r w => (ensureSrc a 16).1 ++ (ensureSrc r 17).1 ++ [eStur w (ensureSrc r 17).2 (ensureSrc a 16).2 0]
+  | .objSet o idx r => (ensureSrc r 17).1 ++ (ensureSrc o 16).1 ++ objSetTail idx (ensureSrc r 17).2 (ensureSrc o 16).2
+  | .aset o i r => (ensureSrc o 16).1 ++ (ensureSrc i 17).1 ++
+      ([eAddImm 16 (ensureSrc o 16).2 7, eAddLsl 16 16 (ensureSrc i 17).2 2] ++
+        ((ensureSrc r 17).1 ++ [eStur 3 (ensureSrc r 17).2 16 0]))
   | _ => []
 
 end A64proof

@@ -1,6 +1,6 @@
 ;;;; ppcmac-glass-payload.lisp -- the boot payload list that runs glass.wm on a PowerPC Mac.
 ;;;;
-;;;;   sbcl --script scripts/ppcmac-glass-payload.lisp OUT.list
+;;;;   sbcl --script scripts/ppcmac-glass-payload.lisp OUT.list [--gateway]
 ;;;;   sbcl --script scripts/ppcmac-disk.lisp IMAGE.elf DISK --payload OUT.list
 ;;;;
 ;;;; OUT.list is scripts/ppcmac-disk.lisp's --payload list (NAME<tab>PATH a line):
@@ -12,6 +12,10 @@
 ;;;; before its REPL -- natively, with MODUS_PPC_JIT=1.  Each repository is found
 ;;;; as scripts/mac68k-tools.lisp finds fs-apple: $NAME (GLASS, SCRIBE, CRAM,
 ;;;; BROTLI_PURE, CL_TRANSPORT, VESSEL), else a sibling checkout.
+;;;;
+;;;; --gateway adds the nostr/WebRTC gateway (scripts/ppcmac/ppcmac-gateway.lisp) and what it stands
+;;;; on: natrium, seal, cl-nostr, webrtc-data, glass-webrtc, cabinet; a CA bundle ($CA_BUNDLE, else
+;;;; this machine's) and the browser client ($KILN_PAYLOAD, else ~/.kiln/payload.js, and its .gz).
 
 (load (merge-pathnames "mac68k-tools.lisp" *load-truename*))
 (defpackage #:ppcmac-glass-payload (:use #:cl #:mac68k-tools))
@@ -88,25 +92,222 @@
     "vessel/src/zero-rfbs.lisp")
   "REPO/PATH, in load order.")
 
+(defparameter *gateway-files*
+  '(("glass/src/repl.lisp"
+     "ql/alexandria/alexandria-1/package.lisp"
+     "ql/alexandria/alexandria-1/definitions.lisp"
+     "ql/alexandria/alexandria-1/binding.lisp"
+     "ql/alexandria/alexandria-1/strings.lisp"
+     "ql/alexandria/alexandria-1/conditions.lisp"
+     "ql/alexandria/alexandria-1/symbols.lisp"
+     "ql/alexandria/alexandria-1/macros.lisp"
+     "ql/alexandria/alexandria-1/functions.lisp"
+     "ql/alexandria/alexandria-1/lists.lisp"
+     "ql/alexandria/alexandria-1/types.lisp"
+     "ql/alexandria/alexandria-1/io.lisp"
+     "ql/alexandria/alexandria-1/hash-tables.lisp"
+     "ql/alexandria/alexandria-1/control-flow.lisp"
+     "ql/alexandria/alexandria-1/arrays.lisp"
+     "ql/alexandria/alexandria-1/sequences.lisp"
+     "ql/alexandria/alexandria-1/numbers.lisp"
+     "ql/alexandria/alexandria-1/features.lisp"
+     "ql/alexandria/alexandria-2/package.lisp"
+     "ql/alexandria/alexandria-2/arrays.lisp"
+     "ql/alexandria/alexandria-2/control-flow.lisp"
+     "ql/alexandria/alexandria-2/sequences.lisp"
+     "ql/alexandria/alexandria-2/lists.lisp"
+     "ql/global-vars/global-vars.lisp"
+     "ql/trivial-features/src/tf-genera.lisp"
+     "ql/trivial-garbage/trivial-garbage.lisp"
+     "vessel/src/zero-bt.lisp"
+     "natrium/src/gossamer.lisp"
+     "natrium/src/packages.lisp"
+     "natrium/src/util.lisp"
+     "natrium/src/limb16.lisp"
+     "natrium/src/sha256.lisp"
+     "natrium/src/sha512.lisp"
+     "natrium/src/hmac.lisp"
+     "natrium/src/hkdf.lisp"
+     "natrium/src/entropy.lisp"
+     "natrium/src/drbg.lisp"
+     "natrium/src/chacha20.lisp"
+     "natrium/src/x25519.lisp"
+     "natrium/src/fe25519-26.lisp"
+     "natrium/src/x25519-ct.lisp"
+     "natrium/src/digests.lisp"
+     "natrium/src/blake3.lisp"
+     "natrium/src/blake2b.lisp"
+     "natrium/src/argon2.lisp"
+     "natrium/src/pbkdf2.lisp"
+     "natrium/src/poly1305.lisp"
+     "natrium/src/aead.lisp"
+     "natrium/src/aes.lisp"
+     "natrium/src/ed25519.lisp"
+     "natrium/src/ed25519-ct.lisp"
+     "natrium/src/noise.lisp"
+     "cl-transport/src/sockets.lisp"
+     "seal/src/packages.lisp"
+     "seal/src/port.lisp"
+     "seal/src/conditions.lisp"
+     "seal/src/crypto/natrium-bridge.lisp"
+     "seal/src/crypto/des.lisp"
+     "seal/src/crypto/hkdf.lisp"
+     "seal/src/crypto/aes.lisp"
+     "seal/src/crypto/gcm.lisp"
+     "seal/src/crypto/hpke.lisp"
+     "seal/src/crypto/ehbp.lisp"
+     "seal/src/crypto/bigint.lisp"
+     "seal/src/crypto/rsa.lisp"
+     "seal/src/crypto/ecdsa.lisp"
+     "seal/src/crypto/ecmont.lisp"
+     "seal/src/x509.lisp"
+     "seal/src/verify.lisp"
+     "seal/src/transport.lisp"
+     "seal/src/tls13.lisp"
+     "seal/src/tls12.lisp"
+     "seal/src/dtls.lisp"
+     "seal/src/dtls-server.lisp"
+     "seal/src/stream.lisp"
+     "cl-transport/src/loop.lisp"
+     "cl-transport/src/ice-packages.lisp"
+     "cl-transport/src/stun.lisp"
+     "cl-transport/src/turn.lisp"
+     "cl-transport/src/ice.lisp"
+     "cl-transport/src/ice-loop.lisp"
+     "bobbin/src/package.lisp"
+     "bobbin/src/plain.lisp"
+     "bobbin/src/channel.lisp"
+     "bobbin/src/actor.lisp"
+     "bobbin/src/owner.lisp"
+     "webrtc-data/src/packages.lisp"
+     "webrtc-data/src/util.lisp"
+     "webrtc-data/src/sdp.lisp"
+     "webrtc-data/src/dtls.lisp"
+     "webrtc-data/src/sctp.lisp"
+     "webrtc-data/src/loop.lisp"
+     "webrtc-data/src/client.lisp"
+     "natrium/secp256k1/src/packages.lisp"
+     "natrium/secp256k1/src/sha256.lisp"
+     "natrium/secp256k1/src/hmac.lisp"
+     "natrium/secp256k1/src/field.lisp"
+     "natrium/secp256k1/src/scalar.lisp"
+     "natrium/secp256k1/src/point.lisp"
+     "natrium/secp256k1/src/ecdsa.lisp"
+     "natrium/secp256k1/src/schnorr.lisp"
+     "natrium/secp256k1/src/fe-modus26.lisp"
+     "natrium/secp256k1/src/field-limb.lisp"
+     "natrium/secp256k1/src/ct.lisp"
+     "natrium/secp256k1/src/threadsafe.lisp"
+     "natrium/secp256k1/src/ecdh.lisp"
+     "natrium/secp256k1/src/secret.lisp"
+     "json-simple/src/package.lisp"
+     "json-simple/src/float.lisp"
+     "json-simple/src/parse.lisp"
+     "json-simple/src/write.lisp"
+     "cl-nostr/src/packages-core.lisp"
+     "cl-nostr/src/util.lisp"
+     "cl-nostr/src/keys.lisp"
+     "cl-nostr/src/bech32.lisp"
+     "cl-nostr/src/event.lisp"
+     "cl-nostr/src/filter.lisp"
+     "seal/src/http.lisp"
+     "ql/cl-base64/package.lisp"
+     "ql/cl-base64/encode.lisp"
+     "ql/cl-base64/decode.lisp"
+     "seal/src/websocket.lisp"
+     "cl-nostr/src/packages-nip44.lisp"
+     "cl-nostr/src/nip44.lisp"
+     "cl-nostr/src/packages-nip46.lisp"
+     "cl-nostr/src/nip46.lisp"
+     "cl-nostr/src/packages.lisp"
+     "cl-nostr/src/util-threads.lisp"
+     "cl-nostr/src/relay.lisp"
+     "cl-nostr/src/udp.lisp"
+     "cl-nostr/src/pool.lisp"
+     "cl-nostr/src/nip59.lisp"
+     "cl-nostr/src/double-ratchet.lisp"
+     "cl-nostr/src/blossom.lisp"
+     "cl-nostr/src/nsite.lisp"
+     "cl-nostr/src/nip05.lisp"
+     "cl-nostr/src/cli.lisp"
+     "glass/src/nostr.lisp"
+     "glass-webrtc/lean-feature.lisp"
+     "glass-webrtc/media-hooks.lisp"
+     "glass-webrtc/video-profiles.lisp"
+     "glass-webrtc/payload-channel.lisp"
+     "glass-webrtc/pointer-channel.lisp"
+     "glass-webrtc/gateway-nostr.lisp")
+    ("vessel/kernel/net/tcp-conns.lisp"
+     "vessel/kernel/net/bare-sockets.lisp")
+    ("vessel/src/zero-rfbs.lisp"
+     "pagetree/src/packages.lisp"
+     "pagetree/src/device.lisp"
+     "pagetree/src/device-file.lisp"
+     "pagetree/src/device-sector.lisp"
+     "pagetree/src/pager.lisp"
+     "pagetree/src/node.lisp"
+     "pagetree/src/btree.lisp"
+     "pagetree/src/store.lisp"
+     "cabinet/src/packages.lisp"
+     "cabinet/src/utf8.lisp"
+     "cabinet/src/codec.lisp"
+     "cabinet/src/fs.lisp"
+     "modus/lib/cabinet-fs.lisp"
+     "vessel/src/zero-gateway.lisp"))
+  "--gateway: the nostr/WebRTC gateway's files, (AFTER FILE...): FILEs follow *FILES*'s AFTER.
+   \"ql/NAME/...\" is a Quicklisp release, NAME-<date>-git.")
+
 (defparameter *repos*
   '(("glass" . "GLASS") ("scribe" . "SCRIBE") ("cram" . "CRAM")
-    ("brotli-pure" . "BROTLI_PURE") ("cl-transport" . "CL_TRANSPORT") ("vessel" . "VESSEL")))
+    ("brotli-pure" . "BROTLI_PURE") ("cl-transport" . "CL_TRANSPORT") ("vessel" . "VESSEL")
+    ("natrium" . "NATRIUM") ("seal" . "SEAL") ("bobbin" . "BOBBIN") ("webrtc-data" . "WEBRTC_DATA")
+    ("json-simple" . "JSON_SIMPLE") ("cl-nostr" . "CL_NOSTR") ("glass-webrtc" . "GLASS_WEBRTC")
+    ("pagetree" . "PAGETREE") ("cabinet" . "CABINET")))
+
+(defun ql-path (rel)
+  "REL is \"ql/NAME/PATH\": PATH in the Quicklisp release of NAME ($QUICKLISP, else ~/quicklisp/)."
+  (let* ((s1 (position #\/ rel)) (s2 (position #\/ rel :start (1+ s1)))
+         (name (subseq rel (1+ s1) s2))
+         (ql (or (sb-ext:posix-getenv "QUICKLISP") (namestring (merge-pathnames "quicklisp/" (user-homedir-pathname)))))
+         (dirs (directory (format nil "~A/dists/quicklisp/software/~A-*-git/" (string-right-trim "/" ql) name))))
+    (unless dirs (error "no Quicklisp release of ~A under ~A (set QUICKLISP)" name ql))
+    (namestring (merge-pathnames (subseq rel (1+ s2)) (car (last (sort dirs #'string< :key #'namestring)))))))
 
 (defun repo-path (rel)
   (let* ((slash (position #\/ rel))
          (repo (subseq rel 0 slash)))
+    (cond ((string= repo "ql") (return-from repo-path (ql-path rel)))
+          ((string= repo "modus")
+           (return-from repo-path (namestring (merge-pathnames (concatenate 'string "../" (subseq rel (1+ slash))) *scripts*)))))
     (namestring (merge-pathnames (subseq rel (1+ slash))
                                  (mac68k-tools::sibling-dir repo (cdr (assoc repo *repos* :test #'string=)))))))
 
-(let ((out (first (argv))))
+(defun env-file (var default)
+  (let ((p (or (sb-ext:posix-getenv var) default)))
+    (unless (and p (probe-file p)) (error "--gateway: no ~A (~A names one)" p var))
+    (namestring (truename p))))
+
+(let* ((args (argv)) (out (first args)) (gateway (member "--gateway" args :test #'string=)) (n 0))
   (with-open-file (o out :direction :output :if-exists :supersede)
-    (dolist (f *files*)
-      (format o "~A~C~A~%" f #\Tab (repo-path f)))
-    ;; (DESK-FONTS falls back to the regular face for bold when this has none)
-    (dolist (font '("LiberationSans-Regular.ttf" "LiberationSans-Bold.ttf"))
-      (format o "~A~C~A~%" font #\Tab (repo-path (concatenate 'string "scribe/fonts/" font))))
-    (format o "~A~C~A~%" "IosevkaTerm-Regular.ttf" #\Tab (repo-path "glass/fonts/IosevkaTerm-Regular.ttf"))
-    (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-net.lisp"
-                 "ppcmac-desk.lisp"))
-      (format o "~A~C~A~%" f #\Tab (namestring (merge-pathnames (concatenate 'string "ppcmac/" f) *scripts*)))))
-  (format t "ppcmac-glass-payload: ~A: ~D entries~%" out (+ (length *files*) 9)))
+    (labels ((entry (name path) (incf n) (format o "~A~C~A~%" name #\Tab path))
+             (mine (f) (entry f (namestring (merge-pathnames (concatenate 'string "ppcmac/" f) *scripts*)))))
+      (when gateway (mine "ppcmac-features.lisp"))
+      (dolist (f *files*)
+        (entry f (repo-path f))
+        (when gateway
+          (dolist (g (rest (assoc f *gateway-files* :test #'string=))) (entry g (repo-path g)))))
+      (when gateway
+        ;; the roots TLS trusts, and the page's client (kiln's built one: glass-webrtc tools/mksplit.lisp)
+        (entry "ca-bundle.pem" (env-file "CA_BUNDLE" "/etc/ssl/certs/ca-certificates.crt"))
+        (let ((pay (env-file "KILN_PAYLOAD" (namestring (merge-pathnames ".kiln/payload.js" (user-homedir-pathname))))))
+          (entry "payload.js" pay)
+          (entry "payload.js.gz" (env-file "KILN_PAYLOAD_GZ" (concatenate 'string pay ".gz"))))
+        (mine "ppcmac-gateway.lisp"))
+      ;; (DESK-FONTS falls back to the regular face for bold when this has none)
+      (dolist (font '("LiberationSans-Regular.ttf" "LiberationSans-Bold.ttf"))
+        (entry font (repo-path (concatenate 'string "scribe/fonts/" font))))
+      (entry "IosevkaTerm-Regular.ttf" (repo-path "glass/fonts/IosevkaTerm-Regular.ttf"))
+      (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-net.lisp"
+                   "ppcmac-desk.lisp"))
+        (mine f))))
+  (format t "ppcmac-glass-payload: ~A: ~D entries~%" out n))

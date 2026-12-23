@@ -7464,7 +7464,7 @@
              ;; are both inside STUR's signed 9-bit range.
              (a64-stur buf +a64-xzr+ +a64-x24+ 0)
              (a64-stur buf +a64-xzr+ +a64-x24+ 8)
-             (a64-mov-reg buf pd +a64-x24+)
+             (a64-add-imm buf pd +a64-x24+ 1)       ; tagged as a cons, like :cons
              (a64-add-imm buf +a64-x24+ +a64-x24+ 16)
              (unless (a64-phys-reg vd)
                (store-dst pd vd))))

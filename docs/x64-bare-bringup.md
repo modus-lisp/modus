@@ -19,7 +19,8 @@ Done and committed on branch `perf-specials-306` (commit `28dc451`, not pushed):
   function set as `net/arch-aarch64-cl.lisp` (verified with `comm`): port-I/O PCI
   config at 0xCF8/0xCFC, BARs left as SeaBIOS assigned, E1000 DMA region at
   `0x0C000000..0x0C113000`, single-threaded actor stubs.
-- JIT is OFF by default on this platform. `MODUS_X64_JIT=1` opts in (untested).
+- JIT is OFF by default on this platform. `MODUS_X64_JIT=1` opts in; give
+  QEMU 1 GB or more (`-m 1024`): the code arena is at 768-896 MB.  `test/x64-bare-jit.py IMAGE` checks it.
 
 Verified under TCG:
 

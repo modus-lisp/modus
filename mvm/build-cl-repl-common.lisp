@@ -5822,6 +5822,12 @@
       (format t "~&;; DYN HEAP: sized at boot from ~X (the fixed layout when RAM there is short)~%"
               modus.mvm::*x64-dyn-heap-base*)))
   (setf modus.mvm::*x64-nx-data-enable* t)
+  ;; the JIT's arena is above the heap base too, and has to stay executable when the image
+  ;; boots by multiboot (UEFI keeps the firmware's page tables).  The builder's arena is
+  ;; below the no-execute line: nothing to emit, and its measured bytes stay as they are.
+  (when (and cl-user::*jit-on* (>= (cl-user::%x64-jit-arena-lo) #x10000000))
+    (setf modus.mvm::*x64-nx-exec-range*
+          (cons (cl-user::%x64-jit-arena-lo) (cl-user::%x64-jit-arena-hi))))
   (funcall (intern "INSTALL-X64-TRANSLATOR" "MODUS.MVM.X64"))
   (setf modus.mvm.x64::*x64-linux-mode* nil)
   (setf modus.mvm.x64::*x64-gc-enabled* t)

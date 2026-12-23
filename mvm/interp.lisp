@@ -3034,7 +3034,7 @@
                  ;; which would re-overflow the quotient/remainder word).
                  (let ((a (svref regs va)) (b (svref regs vb)))
                    (when (and (integerp b) (zerop b))
-                     (error "MVM: division by zero at PC ~D" (1- pc)))
+                     (error (quote division-by-zero) :operation (quote truncate) :operands (list a b)))
                    (setf (svref regs vd) (truncate a b)))
                  (setf pc npc3)))))
 

@@ -962,7 +962,9 @@
 
 (defvar *pea-files* nil
   "Unpacked source path -> (PEA LAYERS RELPATH): the files a loaded pea may
-   serve from a compiled layer.  An EQUAL hash table, made on first use.")
+   serve from a compiled layer.  An EQUAL hash table, made on first use.  A
+   file leaves it when it is loaded: an entry holds its whole PEA, and an i386
+   image (256 MB of live data at most) that kept 15 of them ran out of heap.")
 
 (defvar *pea-stats* nil "(:layer N :source N) files loaded by PEA-LOAD.")
 
@@ -1023,6 +1025,9 @@
   (let* ((key (namestring path))
          (hit (and *pea-files* (gethash key *pea-files*))))
     (when hit
+      ;; asked for once; a second load of the file reads its source, unless
+      ;; PEA-INSTALL (so PEA-LOAD) has routed it again
+      (remhash key *pea-files*)
       (destructuring-bind (pea layers rel) hit
         (dolist (l layers nil)
           (let ((octets (pea-entry pea (concatenate 'string (getf l :root) rel))))

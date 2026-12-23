@@ -104,6 +104,8 @@
               (= (if other-class 0 1) (length (pea-usable-layers pea)))))
      (setq *pea-stats* nil)
      (pea-load pea :cache (tmp "cache/"))
+    (check "a loaded pea is not kept whole: its files left *PEA-FILES*"
+           (zerop (if *pea-files* (hash-table-count *pea-files*) 0)))
      (let ((run (find-symbol "RUN" "MVMTEST")) (where (find-symbol "WHERE" "MVMTEST")))
        (check "(run 10) => (3 1 2 10 0 1 2 285)"
               (equal (funcall run 10) '(3 1 2 10 0 1 2 285)))

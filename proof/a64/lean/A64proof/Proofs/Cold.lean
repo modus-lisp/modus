@@ -63,6 +63,7 @@ theorem Line.le {l : List SIns} {B B' : Act} {K K' : Nat → Bool} (h : Line E D
     obtain ⟨w, e⟩ := pop_stk hs
     rw [e, List.length_cons] at h0; exact ih (by omega)
   | mov _ _ _ _ ih => exact ih h0
+  | movU _ _ _ _ ih => exact ih h0
   | nargs _ _ _ ih => exact ih h0
 
 /-- Words under its own change nothing. -/
@@ -76,6 +77,7 @@ theorem Line.app {l : List SIns} {B B' : Act} {K K' : Nat → Bool} (h : Line E 
     refine .pop h1 e.1 ?_
     rw [e.2]; exact ih
   | mov h1 h2 h3 _ ih => exact .mov h1 h2 h3 ih
+  | movU h1 h2 h3 _ ih => exact .movU h1 h2 h3 ih
   | nargs h1 h2 _ ih => exact .nargs h1 h2 ih
 end
 
@@ -90,6 +92,42 @@ theorem can_mov {d s : Nat} (hd : okReg d) (hs : okReg s) (hk : K s = false) : C
   wr := fun p hp => by cases hp
   new := fun h => by cases h
   chk := fun h => by cases h
+
+/-! ### A move of an unknown vreg
+
+The machine has some word there.  Of the state that knows it the move's theorem speaks; then both are forgotten. -/
+
+/-- `K`, but Vs known. -/
+def know (K : Nat → Bool) (s : Nat) : Nat → Bool := fun v => K v && v != s
+
+theorem ARep.guess (h : ARep c K B m) (s : Nat) : ARep c (know K s) (B.set s (vget m s)) m :=
+  { h with
+    regs := fun v hv hk => by
+      show vget m v = upd B.s.reg s (vget m s) v
+      unfold upd
+      by_cases e : v = s
+      · rw [if_pos e, e]
+      · rw [if_neg e]; exact h.regs v hv (by simpa [know, e] using hk)
+    flags := h.flags
+    heap := h.heap }
+
+theorem ARep.unmov {d s : Nat} {w x : UInt64} (hk : K s = true) (h : ARep c (kAfter (.mov d s) (know K s)) ((B.set s w).set d x) m) :
+    ARep c (kU K d) B m :=
+  { h with
+    regs := fun v hv hu => by
+      have e1 : v ≠ d := fun e => by simp [kU, e] at hu
+      have e2 : v ≠ other d := fun e => by simp [kU, e] at hu
+      have e3 : K v = false := by simpa [kU, e1, e2] using hu
+      have e4 : v ≠ s := fun e => by rw [e, hk] at e3; cases e3
+      have := h.regs v hv (by
+        unfold kAfter kO kdef
+        simp only [Mvmproof.defs]
+        split <;> simp [know, A64proof.kill, e1, e2, e3])
+      rw [this]
+      show upd (upd B.s.reg s w) d x v = _
+      simp [upd, e1, e4]
+    flags := h.flags
+    heap := h.heap }
 
 theorem ARep.room (h : ARep c K B m) (hD : B.stack.length ≤ D) (hz : c.lo + 16 * (D + 1) + Loc.L + 112 ≤ c.e.sp.toNat) :
     c.lo + 16 ≤ m.sp.toNat := by
@@ -124,6 +162,13 @@ theorem line_ok {l : List SIns} (h : Line c.toEnv D l B K B' K') (hz : c.lo + 16
     rw [List.length_append, ← Nat.add_assoc] at hb ⊢
     refine (plain_ok (o := .mov d s) rfl hA (can_mov h1 h2 h3) rfl ⟨rfl, (List.prefix_append _ _).trans hI⟩ (by omega) hp).trans' fun m1 hp1 h t1 => ?_
     exact ih hD h (t1.trans ht) (prefix_right hI) hb hp1
+  | @movU B K d s l B' K' h1 h2 h3 _ ih =>
+    intro i m hD hA ht hI hb hp
+    have hl : lineT (.mov d s :: l) = emit (.mov d s) ++ lineT l := rfl
+    rw [hl] at hI hb ⊢
+    rw [List.length_append, ← Nat.add_assoc] at hb ⊢
+    refine (plain_ok (o := .mov d s) rfl (hA.guess s) (can_mov h1 h2 (by simp [know])) rfl ⟨rfl, (List.prefix_append _ _).trans hI⟩ (by omega) hp).trans' fun m1 hp1 h t1 => ?_
+    exact ih hD (ARep.unmov h3 h) (t1.trans ht) (prefix_right hI) hb hp1
   | @nargs B K n l B' K' h1 h2 _ ih =>
     intro i m hD hA ht hI hb hp
     have hl : lineT (.nargs n :: l) = emitX (.tls (.setNargs n)) ++ lineT l := rfl

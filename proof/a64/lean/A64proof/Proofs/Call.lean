@@ -179,6 +179,12 @@ theorem CInv.x {C : Cache} {B : Act} {K : Nat → Bool} {o : XOp} (h : CInv C B 
     obtain ⟨h4, h5⟩ := h e h1 x hx
     exact ⟨by unfold kX; rw [hd]; exact kill_keep h4 h2 h3, (reg _ (by rw [hd]; intro d' h; cases h; exact h2)).trans h5⟩
 
+theorem CInv.movU {C : Cache} {B : Act} {K : Nat → Bool} {d : Nat} (h : CInv C B K) (s : Nat) :
+    CInv (C.op (.mov d s)) B (kU K d) := fun e he x hx => by
+  obtain ⟨h1, h2, h3⟩ := Cache.mem_kill.mp (show e ∈ C.kill d from he)
+  obtain ⟨h4, h5⟩ := h e h1 x hx
+  exact ⟨by simp [kU, h2, h3, h4], h5⟩
+
 /-- The machine is at a point of `f`'s run. -/
 structure Here (E : Env) (n : Nat) (h : n ≤ 256) (z : Nat) (c : Ctx) (K : Nat → Bool) (B : Act) (m : A) : Prop where
   rep : @ARep (Loc.of n h) c K B m
@@ -323,6 +329,15 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi hc.cov
     exact Here.on ((op_ok (hI) (hP.end_low hN) hA hc hst hm).tp.mono fun m' ⟨hA', h1⟩ => ⟨hA', rfl, hp, h1.trans ht0⟩) hN (hP.low _ _)
       fun m' hm' h => ih _ hn c m' hf h ((hC.op (.inl hst)).outS.sub (hP.cchN _ _ _ _ hf hi hc.cov)) hm'
+  | @movU f pc z B K r Kr F d s hf hfit hi h1 h2 hk _ ih =>
+    intro F' hn c m hf' H hC hm
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    obtain ⟨hA, rfl, hp, ht0⟩ := H
+    obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
+    exact Here.on ((op_ok (hI) (hP.end_low hN) (hA.guess s) (can_mov h1 h2 (by simp [know])) rfl hm).tp.mono
+        fun m' ⟨hA', h1⟩ => ⟨ARep.unmov hk hA', rfl, hp, h1.trans ht0⟩) hN (hP.low _ _)
+      fun m' hm' h => ih _ hn c m' hf h (CInv.sub (hC.movU s) (hP.cchN _ _ _ _ hf hi rfl)) hm'
   | brNext hf hfit hi hbr ho hu hst _ ih =>
     intro F' hn c m hf' H hC hm
     rw [hf] at hf'; cases hf'

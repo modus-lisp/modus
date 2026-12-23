@@ -334,7 +334,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   let rd (us : List Nat) := us.filterMap fun v => if v < 20 && K v then some s!"read V{v}" else none
   match i with
   | .op (.mov d s) =>
-    ({ x with k := ofK fun v => kAfter (.mov d s) K v || (v == d && K s) }, if K s then ["mov of unknown"] else [])
+    ({ x with k := ofK (if K s then kU K d else kAfter (.mov d s) K) }, [])   -- `Runs.movU`
   | .op o | .br o _ =>
     ({ x with k := ofK (kAfter o K) }, rd (Mvmproof.uses o) ++ (if o.ok then [] else ["not ok"]))
   | .bchk i d a _ =>

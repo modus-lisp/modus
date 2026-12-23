@@ -234,5 +234,6 @@ What the theorems need of the rest of the system:
    `longjmp`, copying an argument list); block operations, floating point and the rest, 991 together, each under 150.
 2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
 3. The shared-store guard's routine, for more than one thread.
-4. A `mov` of a register that may hold nothing has no meaning in `Runs`, and 4,245 places do that (`docs/divergence.md`).
-   A push of one already has: the same rule would do for `mov`.
+
+(A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
+some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

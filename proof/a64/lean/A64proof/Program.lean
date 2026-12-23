@@ -11,7 +11,7 @@ are unknown.  It is a big-step relation, so it speaks of the runs that end.  It 
 meaning when
 
 * an instruction computes with a vreg that is unknown (never set, or lost in a call or a
-  template): unknown words may only be pushed, popped and stored to frame slots;
+  template): unknown words may only be moved, pushed, popped and stored to frame slots;
 * it reads a frame slot never written, or pops more than was pushed;
 * it reads or writes memory in the stack or among the system's addresses;
 * a GC check calls the collector;
@@ -102,6 +102,9 @@ inductive Line (E : Env) (D : Nat) : List SIns → Act → (Nat → Bool) → Ac
       Line E D l B1 (kF K B (.pop d)) B' K' → Line E D (.pop d :: l) B K B' K'
   | mov {B K d s l B' K'} : okReg d → okReg s → K s = false →
       Line E D l { B with s := B.s.set d (B.s.reg s) } (kAfter (.mov d s) K) B' K' → Line E D (.mov d s :: l) B K B' K'
+  /-- of a vreg that may hold nothing: then so may Vd -/
+  | movU {B K d s l B' K'} : okReg d → okReg s → K s = true →
+      Line E D l B (kU K d) B' K' → Line E D (.mov d s :: l) B K B' K'
   | nargs {B K n l B' K'} : n < 256 → (∀ i : Nat, i < 4 → E.O (E.fs + nargsA + i.toUInt64)) →
       Line E D l { B with s := stepX E.fs B.s (.tls (.setNargs n)) } K B' K' → Line E D (.nargs n :: l) B K B' K'
 
@@ -109,6 +112,10 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | op {f pc z B K r Kr F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) →
       Can E K B.s o → step B.s o = .next s' →
       Runs E P f (pc + 1) z { B with s := outS o B.s s' } (kAfter o K) r Kr → Runs E P f pc z B K r Kr
+  /-- a move of a vreg that may hold nothing: then so may Vd -/
+  | movU {f pc z B K r Kr F d s} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op (.mov d s)) →
+      okReg d → okReg s → K s = true →
+      Runs E P f (pc + 1) z B (kU K d) r Kr → Runs E P f pc z B K r Kr
   | brNext {f pc z B K r Kr F o t s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.br o t) →
       o.isBr = true → o.ok → (∀ v ∈ uses o, K v = false) → step B.s o = .next s' →
       Runs E P f (pc + 1) z { B with s := s' } (kAfter o K) r Kr → Runs E P f pc z B K r Kr

@@ -25,8 +25,9 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
   - 12 reads of V1 or V2 after a cold `BIGNUM-ASH` call that does not save them.  `%pure-simple-expr-p` allows it
     only where the shift's width is proven, so the call cannot run.  13,095 expressions of this kind, compiled on
     the CLI under qemu, all gave SBCL's answer (the November CLI, before modus 87e43ad1, got 8 wrong).
-  - 4,245 moves of a register that may hold nothing: functions that shift all their arguments whatever their number.
-    A real use of the value would be reported at the use, except as a call's argument, which is not checked.
+  - Moves of a register that may hold nothing (4,245: functions that shift all their arguments whatever their number)
+    are no longer reported: `Runs.movU` gives them a meaning, and Vd may then hold nothing too.  A real use of the
+    value is reported at the use, except as a call's argument, which is not checked.
   - 1,736 slot reads in `&rest` functions, which test the argument count first.
   - 4 about the depth of the stack in one function that pushes a run-time number of arguments.
 - **After an allocation the program goes on with the template's memory** (`outS`), which differs from the

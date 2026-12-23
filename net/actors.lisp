@@ -647,7 +647,8 @@
 ;;; Mailbox operations
 ;;; ============================================================
 
-;; Dequeue message from actor's mailbox. Returns 0 if empty.
+;; Dequeue message from actor's mailbox. Returns 0 if empty.  A message may be any
+;; object, so its callers test for 0 with EQL: ZEROP of a list signals.
 (defun mailbox-dequeue (id)
   (let ((head (actor-get id #x50)))
     (if (eql head 0)
@@ -740,7 +741,7 @@
   (spin-lock (sched-lock-addr))
   (let ((cur-id (get-current-actor)))
     (let ((msg (mailbox-dequeue cur-id)))
-      (if (not (zerop msg))
+      (if (not (eql msg 0))
           (progn (spin-unlock (sched-lock-addr)) msg)
           ;; Block until message arrives
           (let ((cur-addr (actor-struct-addr cur-id)))
@@ -789,7 +790,7 @@
     (spin-lock (sched-lock-addr))
     (let ((msg (mailbox-dequeue cur-id)))
       (spin-unlock (sched-lock-addr))
-      (if (not (zerop msg))
+      (if (not (eql msg 0))
           msg
           (let ((count 0))
             (loop
@@ -797,7 +798,7 @@
               (spin-lock (sched-lock-addr))
               (let ((m (mailbox-dequeue (get-current-actor))))
                 (spin-unlock (sched-lock-addr))
-                (if (not (zerop m))
+                (if (not (eql m 0))
                     (return m)
                     (progn
                       (setq count (+ count 1))

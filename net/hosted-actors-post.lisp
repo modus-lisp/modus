@@ -338,6 +338,8 @@
             0
             (progn (setq *ha-t2-stack* p) p)))))
 
+;; net/hosted-sync.lisp: the child is born on its own per-thread window
+(declaim (overridable %ha-spawn-t2))
 (defun %ha-spawn-t2 (entry)
   "clone(2) thread 2 running ENTRY (a raw native entry address).  Returns the
    child TID, or 0 if the stack could not be mapped.
@@ -1424,7 +1426,7 @@
       (when (> i n) (return 0))
       (%ha-cpu-tick tb #x448)
       (let ((m (try-receive)))
-        (if (zerop m)
+        (if (eql m 0)
             (yield)
             (progn
               (if (= (%ha-msg-ok m i) 1) 0 (%ha-tb-bump tb #x488))
@@ -1463,7 +1465,7 @@
       (when (> i n) (return 0))
       (%ha-cpu-tick tb #x458)
       (let ((m (try-receive)))
-        (if (zerop m)
+        (if (eql m 0)
             (yield)
             (progn
               ;; ACTOR 3 CHECKS BUT DOES NOT FORCE, and that is a root-window

@@ -69,17 +69,23 @@ def reader():
         if not d: return
         with lock: buf.extend(d)
 
+sent = 0          # bytes the socket took (QEMU reads COM1's chardev only while the UART has room,
+                  # so a guest that never reads its receive register lets at most a FIFO's worth in)
 def typer():
-    global typed
+    global typed, sent
     k = 0
     while not stop:
         f = FORMS[k % len(FORMS)]; k += 1
-        try:
-            for c in f.encode():
-                s.send(bytes([c])); time.sleep(0.002)
-            typed += 1
-        except OSError:
-            return
+        for c in f.encode():
+            while not stop:
+                try:
+                    s.send(bytes([c])); sent += 1; break
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+            time.sleep(0.002)
+        typed += 1
         time.sleep(3)
 
 threading.Thread(target=reader, daemon=True).start()
@@ -113,7 +119,7 @@ T0 = time.time()
 try:
     end = wait_for(rb"AB-SERVING|AB-STOP|AB-NET no", int(os.environ.get("TIMEOUT", "1800")))
     print("guest reached", re.findall(rb"AB-SERVING|AB-STOP|AB-NET no", bytes(buf))[-1:] if end else "nothing",
-          "after", int(time.time() - T0), "s; forms typed so far", typed, flush=True)
+          "after", int(time.time() - T0), "s; forms typed so far", typed, "bytes in", sent, flush=True)
     if not NO_NIC and seen(rb"AB-SERVING"):
         idx = http(b"GET / HTTP/1.0\r\n\r\n")
         body = idx.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in idx else b""
@@ -155,7 +161,7 @@ finally:
     q.kill(); q.wait()
     open(W + "/serial.txt", "wb").write(bytes(buf))
 out = bytes(buf)
-print("forms typed at COM1:", typed)
+print("forms typed at COM1:", typed, "; bytes the host got into COM1:", sent)
 if re.search(rb"FORGED [0-9a-fA-F]{64,}", out): bad("a forged report came back")
 else: print("no forged report came back")
 asks = re.findall(rb"AB-HOST-DATA|AB-REPORT asked", out)

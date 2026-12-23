@@ -34,6 +34,8 @@ W=${1:?usage: stage0-attested-build.sh WORKDIR}; mkdir -p "$W"; W=$(cd "$W" && p
 TOOLS=$(cd "$(dirname "$0")/.." && pwd)
 B=$(cd "${B:?B=builder dir}" && pwd); ARCHIVE=${ARCHIVE:?ARCHIVE=release.tar}; TARGET=${TARGET:?TARGET=name}
 SNP_CPUS=${SNP_CPUS:-96-127,224-255}; MIN_TCB=${MIN_TCB:-d517000000000004}
+# this host, an EPYC 7C13 (the chip the reports must name; release-round.sh has the same default)
+CHIP_ID=${CHIP_ID:-b081501a3d2844f1b52bbfed551b50f29704af6feebd05183ccebaefe404d7706ab3060432cf176ba33a2632eb74272ff92f64c47289f113052658472f4d96d6}
 QEMU=${QEMU:-/mnt/data-fast/claude/qemu-snp/build/qemu-system-x86_64}; CPU=${CPU:-EPYC-Milan}
 EXPECT=${EXPECT:-build}
 FAIL=0; say(){ echo "== $*"; }; bad(){ echo "FAIL: $*"; FAIL=1; }
@@ -125,10 +127,10 @@ if [ -f $W/got/report.bin ]; then
   mkdir -p $W/kds; rm -f $W/kds/*.pem
   python3 $TOOLS/test/snp/kds-fetch.py $W/got/report.bin $W/kds --cache ${VCEK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modus-vcek} > $W/kds.log 2>&1 || { cat $W/kds.log; bad "KDS fetch"; }
   python3 $TOOLS/test/snp/verify-report.py $W/got/report.bin --vcek $W/kds/vcek.pem --chain $W/kds/chain.pem \
-      --measurement $MEAS --report-data $RD --host-data $H --min-tcb $MIN_TCB ${CHIP_ID:+--chip-id $CHIP_ID} > $W/verify.txt 2>&1 \
+      --measurement $MEAS --report-data $RD --host-data $H --min-tcb $MIN_TCB --chip-id $CHIP_ID > $W/verify.txt 2>&1 \
     && say "verify-report.py: PASS" || { bad "verify-report.py"; cat $W/verify.txt; }
   sbcl --script $TOOLS/test/snp/verify-builder-report.lisp $W/got/report.bin $W/got/manifest.txt \
-      $W/kds/vcek.pem $W/kds/chain.pem $MEAS $H ${CHIP_ID:?CHIP_ID} $MIN_TCB > $W/verify-cl.txt 2>&1 \
+      $W/kds/vcek.pem $W/kds/chain.pem $MEAS $H $CHIP_ID $MIN_TCB > $W/verify-cl.txt 2>&1 \
     && say "verify-builder-report.lisp (cl-sev-snp): PASS" || { bad "verify-builder-report.lisp"; cat $W/verify-cl.txt; }
   sed 's/^/    /' $W/verify-cl.txt
 else

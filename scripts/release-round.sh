@@ -38,7 +38,7 @@ tar -xOf $W/release.tar build/recipe.sexp > $W/recipe.sexp
 python3 - $W/recipe.sexp > $W/recipe.tsv <<'EOF'
 import re, sys
 t = open(sys.argv[1]).read()
-for m in re.finditer(r'\("([^"]+)" :script "([^"]+)" :root "/modus/"\s+:env \((.*?)\)\)\s+:outputs \("([^"]+)"\)\)', t, re.S):
+for m in re.finditer(r'\("([^"]+)" :script "([^"]+)" :root "/modus/"\s+:env \((.*?)\)\s+:outputs \("([^"]+)"\)\)', t, re.S):
     env = " ".join("%s=%s" % kv for kv in re.findall(r'\("([^"]+)" \. "([^"]*)"\)', m.group(3)))
     print("%s|%s|%s|%s" % (m.group(1), m.group(2), m.group(4), env))
 EOF
@@ -65,6 +65,7 @@ for t in $SEL; do
   running=$((running + 1)); if [ $running -ge $JOBS ]; then wait -n; running=$((running - 1)); fi
 done
 wait
+for t in $SEL; do [ -f $W/refs/$t/ok ] || { say "SBCL reference $t failed: $W/refs/$t.log"; exit 2; }; done
 
 # ---- 3. one guest per target
 running=0

@@ -1555,7 +1555,12 @@
       (setf (symbol-value hook) saved))
     (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class
                         :built-against against
-                        :needs (list :functions (%pea-keys fns #'string<)
+                        ;; FP-SPILL / FP-RELOAD (#xFC, #xFD): every image lists them, but the x86-64
+                        ;; translator has them only where this function exists
+                        :needs (list :functions (progn
+                                                  (when (or (gethash #xFC ops) (gethash #xFD ops))
+                                                    (setf (gethash "%FP-SPILL-TRANSLATED-P" fns) t))
+                                                  (%pea-keys fns #'string<))
                                      :variables (%pea-keys vars #'string<)
                                      :opcodes (%pea-keys ops #'<)))
                   (and sensitive (list :features (%pea-feature-names))))

@@ -2387,6 +2387,57 @@
     (when (/= rex 0) (emit-bytes buf (logior #x40 rex))))
   (emit-bytes buf #x0F op (logior #xC0 (ash (logand reg 7) 3) (logand rm 7))))
 
+;;; FP-SPILL / FP-RELOAD run around every call made while float locals are live: between SET-NARGS and
+;;; the CALL, where RAX is the argument count and RCX.. hold arguments, and right after it, where RAX is
+;;; the value.  So they use no general register and no flag -- the halves are cut and joined by shifts in
+;;; xmm0 / xmm1, which hold no FP vreg (X64-FPP).
+
+(defun x64-sse-shift (buf left xmm n)
+  "PSLLQ (LEFT) or PSRLQ XMM, N: both 64-bit lanes."
+  (x64-sse-rr buf #x66 nil #x73 (if left 6 2) xmm)
+  (emit-byte buf n))
+
+(defun x64-sse-slot (buf store xmm slot)
+  "MOVQ between the low 64 bits of XMM and frame slot SLOT (a load clears the high 64)."
+  (emit-byte buf (if store #x66 #xF3))
+  (when (>= xmm 8) (emit-byte buf #x44))
+  (emit-bytes buf #x0F (if store #xD6 #x7E) (logior #x85 (ash (logand xmm 7) 3)))   ; [rbp + disp32]
+  (emit-u32 buf (logand (+ +frame-slot-base+ (* slot -8)) #xFFFFFFFF)))
+
+(defun x64-fp-spill (buf fs slot kind)
+  "xmm FS's bits into frame slots as fixnums of 32-bit halves: KIND 0 a single (one slot), 1 a double (high
+   half, low half), 2 four lanes."
+  (flet ((low-half (n)                    ; xmm0's low 32 bits, shifted left one, into slot N
+           (x64-sse-shift buf t 0 32)
+           (x64-sse-shift buf nil 0 31)
+           (x64-sse-slot buf t 0 n)))
+    (case kind
+      (0 (x64-sse-rr buf nil nil #x28 0 fs) (low-half slot))
+      (1 (x64-sse-rr buf nil nil #x28 0 fs)
+         (x64-sse-shift buf nil 0 32)
+         (x64-sse-shift buf t 0 1)
+         (x64-sse-slot buf t 0 slot)
+         (x64-sse-rr buf nil nil #x28 0 fs)
+         (low-half (+ slot 1)))
+      (t (dotimes (i 4)
+           (x64-sse-rr buf #x66 nil #x70 0 fs) (emit-byte buf i)   ; pshufd xmm0, xmmS, i
+           (low-half (+ slot i)))))))
+
+(defun x64-fp-reload (buf fd slot kind)
+  "xmm FD from what X64-FP-SPILL left."
+  (flet ((lane (xmm n) (x64-sse-slot buf nil xmm n) (x64-sse-shift buf nil xmm 1)))
+    (case kind
+      (0 (lane fd slot))
+      (1 (x64-sse-slot buf nil fd slot)
+         (x64-sse-shift buf t fd 31)
+         (lane 0 (+ slot 1))
+         (x64-sse-rr buf #x66 nil #xEB fd 0))        ; por
+      (t (lane fd slot) (lane 0 (+ slot 1))
+         (x64-sse-rr buf #x66 nil #x62 fd 0)         ; punpckldq: lanes 0 1
+         (lane 0 (+ slot 2)) (lane 1 (+ slot 3))
+         (x64-sse-rr buf #x66 nil #x62 0 1)          ; lanes 2 3
+         (x64-sse-rr buf #x66 nil #x6C fd 0)))))     ; punpcklqdq
+
 (defun x64-sse-rax7 (buf prefix op reg)
   "Emit [PREFIX] [REX] 0F OP with ModRM [rax+7], disp8: the FP lane loads and
    stores.  REG is an xmm number 0..15; REX.R carries its high bit.  Hand-built
@@ -5841,6 +5892,11 @@
            (x64-sse-rr buf #x66 t #x6E fd 0)                    ; movq xmmD, rax
            (when (op= +op-fp-li+)
              (x64-sse-rr buf #xF2 nil #x5A fd fd))))            ; cvtsd2ss xmmD, xmmD
+
+        ((op= +op-fp-spill+)
+         (x64-fp-spill buf (x64-fpp (first operands)) (second operands) (third operands)))
+        ((op= +op-fp-reload+)
+         (x64-fp-reload buf (x64-fpp (first operands)) (second operands) (third operands)))
 
         ((op= +op-fpd-scale+)
          ;; (fpd-scale Fd Vk) -- Fd *= 2^k: rax = ((k >> 1) + 1023) << 52,

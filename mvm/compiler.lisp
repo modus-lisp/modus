@@ -3635,7 +3635,7 @@
 (defun %rt-a64-p ()
   "A run-time compile whose output is this aarch64 image's alone.  Not in the portable shape: a pea's 64-bit
    layer is one for x86-64 and aarch64, so it takes none of the choices that hold only where the translator is
-   aarch64's (its dedicated local registers, immediate operations, VR free, FP locals across calls)."
+   aarch64's (its dedicated local registers, immediate operations, VR free)."
   (and *mvm-eval-runtime-p*
        (not (and (boundp '*mvm-portable-shape*) (symbol-value '*mvm-portable-shape*)))
        (boundp (quote *jit-target-arch*)) (eq (symbol-value (quote *jit-target-arch*)) :aarch64)))
@@ -4887,8 +4887,15 @@
 
 (defun %fp-spill-capable-p ()
   "Scalar FP locals may live across calls (spilled around each one): a run-time
-   compile for aarch64.  Elsewhere a scope holding them must be call-free."
-  (%rt-a64-p))
+   compile on a 64-bit image, whose translator (x86-64, aarch64) and interpreter have
+   FP-SPILL and FP-RELOAD.  Elsewhere a scope holding them must be call-free."
+  (and *mvm-eval-runtime-p* (> (ct-fixnum-bits) 32) (%runtime-fpd-p)))
+
+(defun %fp-spill-translated-p ()
+  "FP-SPILL and FP-RELOAD are translated here whatever the machine.  Every image lists the two opcodes, but
+   the x86-64 translators before this function know them only as a trap, so a pea's layer that uses them
+   names it in its :NEEDS (lib/pea.lisp)."
+  t)
 
 ;;; FP LOCALS ACROSS CALLS.  Every FP register is caller-saved, so a scope kept
 ;;; its float locals in them only when it called nothing at all -- and one call

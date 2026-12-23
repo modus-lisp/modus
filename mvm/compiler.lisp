@@ -15538,7 +15538,7 @@
    of a 10 ns HANDLER-CASE on hosted x64."
   (let ((prev (%mvm-gensym "HCP")))
     `(let ((,prev (%hc-frame-push ,(%hc-frame-form kind (%hc-barrier-types clauses)))))
-       (handler-case (multiple-value-prog1 ,body (%hc-barrier-pop ,prev))
+       (handler-case ,body
          (:%pushed ,prev)
          ,@clauses))))
 
@@ -15718,10 +15718,14 @@
                                ;; Use typep check on *current-condition*
                                `(typep ,cc-sym ',type-spec))))
                            ;; Build handler body with variable binding
+                           ;; one value from a single-valued clause, as from the body
+                           ;; (see the normal path): (error () (progn (floor 7 2) 'y))
+                           ;; came back as (Y 1)
                            (handler-expr
-                            (if var
-                                `(let ((,var ,cc-sym)) ,@hbody)
-                                `(progn ,@hbody))))
+                            (let ((e (if var
+                                         `(let ((,var ,cc-sym)) ,@hbody)
+                                         `(progn ,@hbody))))
+                              (if (tail-form-is-values-p hbody) e `(values ,e)))))
                       (push (list type-check handler-expr) result)))
                   (nreverse result)))
                ;; NLX-transparency guard clause (see docstring): a block
@@ -15813,9 +15817,32 @@
                                               (and pop-var
                                                    (list `(%hc-barrier-pop ,pop-var))))
                                        *uwp-cleanups*)))
-            (compile-form body-form env dest))
+            (compile-form body-form env dest)
+            ;; A single-valued body ends with ONE value, as a function's epilogue
+            ;; makes sure: the count a call inside it left stood, and
+            ;; (handler-case (progn (floor 7 2) 'x)) came back as (X 1).
+            (unless (tail-form-is-values-p (list body-form))
+              (emit-ir :set-mv-count 1)))
           (emit-ir :trap #x0512)
           (%emit-setjmp-pops saved-temps)               ; the normal path's copies, discarded
+          ;; POP-VAR: the body's values stay where they are -- %HC-BARRIER-POP writes
+          ;; no value slot -- so only the primary and the count are kept across it.
+          ;; A MULTIPLE-VALUE-PROG1 here expanded to a consing loop in every
+          ;; HANDLER-CASE: +159 KB of native code in the Palm desk.
+          (when pop-var
+            (emit-ir :push dest)
+            (let ((tmp (alloc-temp-reg)))
+              (emit-li-addr tmp (conv-real (ct-mv-count-addr)))
+              (emit-ir :load tmp tmp (%mv-width))
+              (emit-ir :push tmp)
+              (free-temp-reg))
+            (compile-form `(%hc-barrier-pop ,pop-var) env +vreg-vr+)
+            (let ((tmp (alloc-temp-reg)) (addr (alloc-temp-reg)))
+              (emit-ir :pop tmp)
+              (emit-li-addr addr (conv-real (ct-mv-count-addr)))
+              (emit-ir :store addr tmp (%mv-width))
+              (free-temp-reg) (free-temp-reg))
+            (emit-ir :pop dest))
           (emit-ir :br end-label)
           ;; === Handler path: dispatch on condition type ===
           (emit-ir-label handler-label)

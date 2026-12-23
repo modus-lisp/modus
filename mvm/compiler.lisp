@@ -6456,6 +6456,24 @@
          (every (lambda (c) (or (char= c #\A) (char= c #\D)))
                 (subseq nm 1 (- n 1))))))
 
+(defvar *inline-declared-index* nil
+  "(LIST . TABLE): the names of *INLINE-DECLARED* in an EQUAL table, while that list is LIST.")
+
+(defun %inline-declared-p (k)
+  "The string K is declaimed INLINE: (MEMBER K *INLINE-DECLARED* :TEST #'STRING=), through an
+   index.  Every DEFUN asks, and most answers are no -- a STRING= against each name."
+  (let ((ix *inline-declared-index*) (l *inline-declared*))
+    (when (null l) (return-from %inline-declared-p nil))
+    (unless (and (consp ix) (eq (car ix) l))
+      (if (and (consp ix) (eq (car ix) (cdr l)))       ; one name more, the usual change
+          (progn (setf (gethash (car l) (cdr ix)) t)
+                 (setf (car ix) l))
+          (let ((h (make-hash-table :test 'equal)))
+            (dolist (n l) (setf (gethash n h) t))
+            (setq ix (cons l h))
+            (setq *inline-declared-index* ix))))
+    (values (gethash k (cdr ix)))))
+
 (defun %inline-fn-table ()
   "*INLINE-FN-INDEX*'s table, made again from *INLINE-FN-DEFS* when the index is for
    another alist.  The alist's FIRST entry for a name is ASSOC's answer, so it is
@@ -6505,7 +6523,7 @@
           ((name-eq (car s) "INLINE")
            (dolist (f (cdr s))
              (let ((k (%inline-name-key f)))
-               (when (and k (not (member k *inline-declared* :test (function string=))))
+               (when (and k (not (%inline-declared-p k)))
                  (setq *inline-declared* (cons k *inline-declared*))))))
           ((name-eq (car s) "NOTINLINE")
            (dolist (f (cdr s))
@@ -6519,7 +6537,7 @@
   "DEFUN of a declaimed-inline NAME with only required params: keep its
    definition for call-site expansion (the newest definition wins)."
   (let ((k (%inline-name-key name)))
-    (when (and k (member k *inline-declared* :test (function string=))
+    (when (and k (%inline-declared-p k)
                (not (member k *inline-never* :test (function string=)))
                (listp params)
                (every (lambda (p) (and (symbolp p) p

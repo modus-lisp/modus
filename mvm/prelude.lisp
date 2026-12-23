@@ -1080,10 +1080,6 @@
   "X is a string of any kind, itself and not an array header over one."
   (or (%prim-base-string-p x) (%prim-string32-p x) (%prim-simple-string-p x)))
 
-(defun %plain-base-string-p (x)
-  "X is a plain narrow string: a #x13 object, not an array header over one."
-  (and (%prim-base-string-p x) (not (%mda-p x))))
-
 (defun equal (a b)
   "Structural equality: EQL for atoms, recursive for conses,
    case-SENSITIVE element-wise for strings.  ANSI: EQUAL on strings
@@ -1110,7 +1106,7 @@
                  (if (and (%prim-simple-string-p a) (%prim-simple-string-p b))
                      (%simple-string= a b)
                      (cond
-                       ((and (%plain-base-string-p a) (%plain-base-string-p b))
+                       ((and (%prim-base-string-p a) (%prim-base-string-p b))
                         (%base-string= a b))
                        ((and (%prim-string32-p a) (or (%prim-string32-p b) (%prim-base-string-p b)))
                         (%string32= a b))

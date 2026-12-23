@@ -18753,8 +18753,24 @@
               (null (collect-setq-vars-in-body scope (list var)))
               ty))))
 
-(defun %fp-scope-extend-let (env bindings body &optional sequential calls-ok (depth 0))
-  "A scratch env with the LET's variables as frame bindings carrying their
+;;; THE POOL IS TWELVE REGISTERS, and a tree that does not fit beside the locals held in
+;;; it is compiled boxed, by calls: six double locals and one (setq s (+ s (exp a)))
+;;; called EXP with five of them live.  So the walk counts what the scope will hold, in
+;;; *FP-REG-COUNTER* as the compile does, and a tree that lacks room is a call to it.
+;;; Not where locals are spilled around their calls (%FP-SPILL-CAPABLE-P).
+(defvar *fp-scope-over* 0
+  "How many FP registers the tree that failed %FP-SCOPE-FITS-P lacked, 0 when none did.")
+
+(defun %fp-scope-fits-p (need)
+  "T when a tree needing NEED FP registers (NIL: not a tree) fits where it is."
+  (and need
+       (or (%fp-spill-capable-p)
+           (let ((over (- (+ *fp-reg-counter* need) +fp-reg-max+)))
+             (or (<= over 0)
+                 (progn (setq *fp-scope-over* over) nil))))))
+
+(defun %fp-scope-extend-let (env bindings body &optional sequential calls-ok (depth 0) kinds)
+  "(ENV . HELD): a scratch env with the LET's variables as bindings carrying their
    declared types (and FIXNUM for an integer-literal / width-typed init),
    so the walker can judge arithmetic on them.  SEQUENTIAL (a LET*): each init
    is judged with the bindings before it in scope, as it is evaluated.
@@ -18764,16 +18780,16 @@
    fixnum compare of whatever it held.
    CALLS-OK, a count: NIL is returned instead when an init after the first
    CALLS-OK is not call-free (%FP-SCOPE-CALL-FREE-P, at DEPTH) where it is
-   evaluated."
-  (let ((new env) (own 0) (types (%declared-types body)))
+   evaluated.
+   HELD is how many of the variables will be in an FP register: those of a kind in
+   KINDS (%LET-FP-KINDS'), or without it every one of a float type.  A vector held is
+   located in one, being an operand read in place (%V4-TREE-NEED)."
+  (let ((new env) (own 0) (held 0) (types (%declared-types body)))
     (dolist (b bindings)
       (let* ((var (if (consp b) (car b) b))
              (init (if (and (consp b) (consp (cdr b))) (cadr b) nil))
              (declared (assoc var types :test #'equal))
              (env (if sequential new env)))
-        (when (and calls-ok (>= own calls-ok)
-                   (not (%fp-scope-call-free-p init env depth)))
-          (return-from %fp-scope-extend-let nil))
         ;; env-extend-stack returns (NEW-ENV . SLOT) — a cons, despite its
         ;; docstring's "values"; the image's checked accessors caught the
         ;; mismatch (the host's unchecked ones did not).
@@ -18800,8 +18816,23 @@
                    (setf (binding-dtype bb) (%fp-kind-dtype :vector)))))
           (when declared
             (setf (binding-dtype (car (compile-env-bindings new))) (cdr declared)))
+          (let* ((bb (car (compile-env-bindings new)))
+                 (kind (cond ((%fp-spill-capable-p) nil)
+                             (kinds (aref kinds own))
+                             ((binding-dtype bb) (%fp-type-kind (binding-dtype bb))))))
+            (when (and calls-ok (>= own calls-ok)
+                       ;; a single's or a vector's own register is taken before its init
+                       ;; is asked whether it fits (%COMPILE-INIT-INTO-FPREG)
+                       (not (let ((*fp-reg-counter*
+                                    (+ *fp-reg-counter* held (if (and kind (not (eq kind :dscalar))) 1 0))))
+                              (%fp-scope-call-free-p init env depth))))
+              (return-from %fp-scope-extend-let nil))
+            (when kind
+              (setq held (+ held 1))
+              (when (eq kind :vector)
+                (setf (binding-location bb) :fpvreg (binding-reg bb) 0))))
           (setq own (+ own 1)))))
-    (%apply-declared-types new body own)))
+    (cons (%apply-declared-types new body own) held)))
 
 (defun %fp-scope-call-free-p (form env depth)
   "T when FORM compiles to code that executes no CALL (conservative whitelist)."
@@ -18829,11 +18860,13 @@
               ;; a comparison of two float trees compiles to fp-cmp / fpd-lt
               ((and (member n '("<" ">" "<=" ">=") :test #'string=)
                     (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
-                    (or (and (%fp-tree-need (cadr form) env) (%fp-tree-need (caddr form) env))
-                        (and (%fpd-pure-need (cadr form) env) (%fpd-pure-need (caddr form) env))
-                        ;; a single literal against a double tree (%FPD-WIDENS-P)
-                        (and (%single-literal-p (cadr form)) (%fpd-pure-need (caddr form) env))
-                        (and (%single-literal-p (caddr form)) (%fpd-pure-need (cadr form) env))))
+                    ;; both held at once, as %FP-COMPARE-KIND counts them
+                    (flet ((fits (a b) (and a b (%fp-scope-fits-p (max a (1+ b))))))
+                      (or (fits (%fp-tree-need (cadr form) env) (%fp-tree-need (caddr form) env))
+                          (fits (%fpd-pure-need (cadr form) env) (%fpd-pure-need (caddr form) env))
+                          ;; a single literal against a double tree (%FPD-WIDENS-P)
+                          (and (%single-literal-p (cadr form)) (fits 1 (%fpd-pure-need (caddr form) env)))
+                          (and (%single-literal-p (caddr form)) (fits (%fpd-pure-need (cadr form) env) 1)))))
                t)
               ((member n *fp-scope-transparent-ops* :test #'string=)
                (every (lambda (f) (%fp-scope-call-free-p f env (1+ depth))) (cdr form)))
@@ -18842,8 +18875,9 @@
                     (let ((inner (%fp-scope-extend-let env (cadr form) (cddr form) (string= n "LET*")
                                                        0 (1+ depth))))
                       (and inner
-                           (every (lambda (f) (%fp-scope-call-free-p f inner (1+ depth)))
-                                  (strip-declares (cddr form)))))))
+                           (let ((*fp-reg-counter* (+ *fp-reg-counter* (cdr inner))))
+                             (every (lambda (f) (%fp-scope-call-free-p f (car inner) (1+ depth)))
+                                    (strip-declares (cddr form))))))))
               ;; The simple LOOP (every subform a cons — no loop keywords) is
               ;; compiled natively; walk its body.  An extended LOOP (for /
               ;; sum …) is judged by its expansion, which is what compiles.
@@ -18892,11 +18926,11 @@
                           (and (or (and count (symbolp count)) (consp count))
                                (%expr-width count env)
                                (%fp-scope-call-free-p count env (1+ depth)))))
-                    (let ((inner (%fp-scope-extend-let
-                                  env (list (list (caadr form) 0))
-                                  ;; the counter's width is the count's (see compile-dotimes)
-                                  (let ((ty (%dotimes-counter-type (cadadr form) env)))
-                                    (and ty (list (list 'declare (list 'type ty (caadr form)))))))))
+                    (let ((inner (car (%fp-scope-extend-let
+                                       env (list (list (caadr form) 0))
+                                       ;; the counter's width is the count's (see compile-dotimes)
+                                       (let ((ty (%dotimes-counter-type (cadadr form) env)))
+                                         (and ty (list (list 'declare (list 'type ty (caadr form))))))))))
                       (every (lambda (f) (%fp-scope-call-free-p f inner (1+ depth)))
                              (append (cddadr form) (strip-declares (cddr form)))))))
               ;; (LENGTH v) of a declared simple array is one ARRAY-LEN (a
@@ -18933,29 +18967,27 @@
                     (consp (cddr form)) (null (cdddr form))
                     (%fp-scope-call-free-p (caddr form) env (1+ depth))))
               ;; float / vector trees compile inline (all-float operands)
-              ((%fp-tree-need form env) t)
+              ((%fp-scope-fits-p (%fp-tree-need form env)) t)
               ;; a double tree too, where the FPD ops exist (no conversion
               ;; calls: %FPD-PURE-NEED hoists nothing)
               ((and (or (%runtime-fpd-p) (ct-has-fpd-p))
-                    (%fpd-pure-need form env))
+                    (%fp-scope-fits-p (%fpd-pure-need form env)))
                t)
-              ((%v4-tree-need form env) t)
+              ((%fp-scope-fits-p (%v4-tree-need form env)) t)
               ((string= n "%F32V-SET")
                (and (consp (cdr form)) (consp (cddr form)) (consp (cdddr form))
                     (%declared-f32-array-var-p (cadr form) env)
                     (%simple-index-form-p (caddr form) env)
-                    (%v4-tree-need (cadddr form) env)
-                    t))
+                    (%fp-scope-fits-p (%v4-tree-need (cadddr form) env))))
               ;; integer-lane stores / lane extracts compile inline (2b)
               ((%vil-lookup n *vi-st-ops*)
                (and (consp (cdr form)) (consp (cddr form)) (consp (cdddr form)) (null (cddddr form))
                     (%declared-u8-array-var-p (cadr form) env)
                     (%simple-index-form-p (caddr form) env)
-                    (%vil-tree-need (cadddr form) env)
-                    t))
+                    (%fp-scope-fits-p (%vil-tree-need (cadddr form) env))))
               ((%vil-lookup n *vi-umov-ops*)
                (and (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
-                    (integerp (caddr form)) (%vil-tree-need (cadr form) env) t))
+                    (integerp (caddr form)) (%fp-scope-fits-p (%vil-tree-need (cadr form) env))))
               ;; (%F32-BITS-REF A i) / (%F32-BITS-SET A i bits) of a declared single-float array: one F32-REF /
               ;; F32-SET -- where a fixnum holds 32 bits; a narrower tower calls %F32-BITS-REF-NARROW &c.  A float
               ;; kernel that splits a single into exponent and mantissa had every double in its scope boxed.
@@ -19008,11 +19040,11 @@
                            (consp (cdr place)) (consp (cddr place)) (null (cdddr place))
                            (symbolp (cadr place)) (%simple-index-form-p (caddr place) env)
                            (cond ((%declared-f32-array-var-p (cadr place) env)
-                                  (and (%fp-tree-need val env) t))
+                                  (%fp-scope-fits-p (%fp-tree-need val env)))
                                  ;; a double tree goes straight into the lane (else
                                  ;; a checked store, whose slow arm is a call)
                                  ((%declared-f64-array-var-p (cadr place) env)
-                                  (and (%f64-lanes-native-p) (%fpd-pure-need val env) t))
+                                  (and (%f64-lanes-native-p) (%fp-scope-fits-p (%fpd-pure-need val env))))
                                  ((%declared-generic-array-var-p (cadr place) env)
                                   (%fp-scope-call-free-p val env (1+ depth)))
                                  (t nil))))))
@@ -19131,7 +19163,7 @@
            (any nil) (i 0) (outer env))
       (dolist (b bindings)
         (let* ((env (if sequential
-                        (%fp-scope-extend-let outer (subseq bindings 0 i) decl-body t)
+                        (car (%fp-scope-extend-let outer (subseq bindings 0 i) decl-body t))
                         env))
                (var (if (consp b) (car b) b))
                (pair (find var pairs :key #'car :test #'equal))
@@ -19147,37 +19179,58 @@
                                     :vector)))))))
           (when k (setf (aref kinds i) k) (setq any t)))
         (setq i (+ i 1)))
-      ;; The LET's code runs with the locals bound so far in their registers: its body
-      ;; with them all, and each init with those before it.  Only the inits up to and
-      ;; including the first such local's may call; one after it did, unasked, and
-      ;; (let* ((a (* x 2d0)) (q (f x)) (r (+ a 1d0))) ...) read A as F left its register.
-      (let ((ok (and any
-                     ;; any failure in the analysis = not eligible (always safe)
-                     (handler-case
-                         (let* ((scope (%fp-scope-extend-let env bindings decl-body sequential))
-                                (first (position-if-not #'null kinds))
-                                (body-free (every (lambda (f) (%fp-scope-call-free-p f scope 0)) body)))
-                           (or (and body-free
-                                    (%fp-scope-extend-let env bindings decl-body sequential (+ first 1))
-                                    t)
-                               ;; calls, but the locals can be spilled around them (FP LOCALS
-                               ;; ACROSS CALLS): scalars only in a body that calls, and nothing
-                               ;; that re-enters the scope by a non-local exit (a CATCH or handler
-                               ;; landing in it would find the registers clobbered) or closes over
-                               ;; a local, in the body or in an init past the first local's
-                               (and (%fp-spill-capable-p)
-                                    (or body-free
-                                        (every (lambda (k) (or (null k) (eq k :scalar) (eq k :dscalar)))
-                                               kinds))
-                                    (let ((*promote-walk-loop-seen* nil))
-                                      (%promote-walk
-                                       (cons 'progn
-                                             (append (mapcar (lambda (b) (if (consp b) (cadr b) nil))
-                                                             (nthcdr (+ first 1) bindings))
-                                                     body))
-                                       0)))))
-                       (error (e) (list :error e))))))
-        (and (eq ok t) kinds)))))
+      (loop
+        (setq *fp-scope-over* 0)
+        ;; any failure in the analysis = not eligible (always safe)
+        (when (or (not any)
+                  (eq t (handler-case (%fp-kinds-call-free-p kinds bindings decl-body body env sequential)
+                          (error () nil))))
+          (return (and any kinds)))
+        ;; too few registers for them all (never where they spill): the last ones go to the
+        ;; frame, boxed, and the rest are asked again
+        (setq any (and (> *fp-scope-over* 0)
+                       (%fp-kinds-drop kinds bindings pairs *fp-scope-over*)))))))
+
+(defun %fp-kinds-drop (kinds bindings pairs n)
+  "Clear the last N of KINDS that may live boxed: a DECLARED variable's (PAIRS), which
+   its frame binding still types, and no integer vector, which has no box.  T when that
+   cleared any and left any."
+  (let ((dropped nil))
+    (loop for i from (- (length kinds) 1) downto 0
+          while (> n 0)
+          do (let ((b (nth i bindings)))
+               (when (and (aref kinds i) (not (eq (aref kinds i) :ivector))
+                          (assoc (if (consp b) (car b) b) pairs :test #'equal))
+                 (setf (aref kinds i) nil)
+                 (setq n (- n 1) dropped t))))
+    (and dropped (some #'identity kinds) t)))
+
+(defun %fp-kinds-call-free-p (kinds bindings decl-body body env sequential)
+  "T when the LET's locals of KINDS can live in FP registers: nothing it runs while one
+   is there calls, or the calls can be spilled around.  The body runs with them all there
+   and an init with those before it, so only the inits up to and including the first such
+   local's may call; one after it did, unasked, and
+   (let* ((a (* x 2d0)) (q (f x)) (r (+ a 1d0))) ...) read A as F left its register."
+  (let* ((scope (%fp-scope-extend-let env bindings decl-body sequential nil 0 kinds))
+         (first (position-if-not #'null kinds))
+         (body-free (let ((*fp-reg-counter* (+ *fp-reg-counter* (cdr scope))))
+                      (every (lambda (f) (%fp-scope-call-free-p f (car scope) 0)) body))))
+    (or (and body-free
+             (%fp-scope-extend-let env bindings decl-body sequential (+ first 1) 0 kinds)
+             t)
+        ;; calls, but the locals can be spilled around them (FP LOCALS ACROSS CALLS):
+        ;; scalars only in a body that calls, and nothing that re-enters the scope by a
+        ;; non-local exit (a CATCH or handler landing in it would find the registers
+        ;; clobbered) or closes over a local, in the body or an init after the first local's
+        (and (%fp-spill-capable-p)
+             (or body-free
+                 (every (lambda (k) (or (null k) (eq k :scalar) (eq k :dscalar))) kinds))
+             (let ((*promote-walk-loop-seen* nil))
+               (%promote-walk
+                (cons 'progn (append (mapcar (lambda (b) (if (consp b) (cadr b) nil))
+                                             (nthcdr (+ first 1) bindings))
+                                     body))
+                0))))))
 
 (defun %fp-kind-dtype (kind)
   "The binding dtype of an FP-resident local of KIND."
@@ -19225,7 +19278,8 @@
    which would clobber FP registers) directly, one with conversions hoisted
    where FP locals survive calls, anything else boxed by the generic path and
    unboxed."
-  (cond ((%fpd-pure-need val env)
+  (cond ((let ((n (%fpd-pure-need val env)))         ; F, one of N, is taken already
+           (and n (<= (+ *fp-reg-counter* n -1) +fp-reg-max+)))
          (compile-double-unboxed val env f))
         ((%compile-double-hoisted val env f))
         (t

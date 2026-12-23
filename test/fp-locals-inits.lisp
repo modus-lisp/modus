@@ -4,7 +4,7 @@
 ;;;; A LET's float locals live in FP registers, every one caller-saved, when nothing the LET runs
 ;;;; while they are there calls a function (or, at run time on aarch64, when each call is spilled
 ;;;; around).  Each shape here had a call the compiler did not see: a later binding's init, a
-;;;; DOTIMES count, an INCF delta, a symbol macro.
+;;;; DOTIMES count, an INCF delta, a symbol macro, a float tree with no registers left for it.
 ;;;; CLOBBER writes many FP registers, so a local lost to it comes back as another number.  Every
 ;;;; answer is SBCL's.
 (defvar *fails* 0)
@@ -140,6 +140,46 @@
     (declare (double-float a) (fixnum i n))
     (if (= n 1) (+ a i) 0d0)))
 (check "shadowed" (shadowed 3d0 2.5d0) 11d0)
+
+;;; --- more than the FP registers hold -------------------------------------------------------
+(defmacro def-exp-beside-six (name type exp eps)
+  (flet ((f (x) (coerce x type)))
+    `(defun ,name (x n)
+       (declare (type ,type x) (fixnum n))
+       (let ((a (* x ,(f 1))) (b (* x ,(f 2))) (c (* x ,(f 3))) (d (* x ,(f 4))) (e (* x ,(f 5))) (s (* x ,(f 6))))
+         (declare (type ,type a b c d e s))
+         (setq s (+ s (,exp a)))
+         ,@(loop for v in '(a b c d e) for k from 1 for bit = (ash 1 k)
+                 collect `(if (< (abs (- ,v ,(f k))) ,(f eps)) (setq n (+ n ,bit)) nil))
+         (if (> s ,(f 6)) (setq n (+ n 1)) nil)
+         n))))
+(def-exp-beside-six exp-doubles double-float exp 1/1024)
+(def-exp-beside-six exp-singles single-float exp 1/1024)
+(def-exp-beside-six tanh-singles single-float tanh 1/1024)
+(check "exp beside six doubles" (exp-doubles 1d0 0) 63)
+(check "exp beside six singles" (exp-singles 1.0 0) 63)
+(check "tanh beside six singles" (tanh-singles 1.0 0) 63)
+
+(defmacro def-many (name type n)        ; N locals live at once, then their sum
+  (let ((vs (loop for k below n collect (intern (format nil "V~D" k)))))
+    `(defun ,name (x out)
+       (declare (type ,type x) (type (simple-array ,type (*)) out))
+       (let (,@(loop for v in vs for k from 1 collect `(,v (* x ,(coerce k type)))))
+         (declare (type ,type ,@vs))
+         (setf (aref out 0) ,(reduce (lambda (a b) `(+ ,a ,b)) vs))
+         (setf (aref out 1) ,(first vs))
+         out))))
+(def-many doubles-11 double-float 11) (def-many singles-11 single-float 11)
+(def-many doubles-12 double-float 12) (def-many singles-12 single-float 12)
+(def-many doubles-14 double-float 14) (def-many singles-14 single-float 14)
+(flet ((run (fn type) (coerce (funcall fn (coerce 1 type) (make-array 2 :element-type type :initial-element (coerce 0 type)))
+                              'list)))
+  (check "11 doubles" (run #'doubles-11 'double-float) '(66d0 1d0))
+  (check "12 doubles" (run #'doubles-12 'double-float) '(78d0 1d0))
+  (check "14 doubles" (run #'doubles-14 'double-float) '(105d0 1d0))
+  (check "11 singles" (run #'singles-11 'single-float) '(66.0 1.0))
+  (check "12 singles" (run #'singles-12 'single-float) '(78.0 1.0))
+  (check "14 singles" (run #'singles-14 'single-float) '(105.0 1.0)))
 
 ;;; --- an init left by a non-local exit: spilled around a call, a local is reloaded after it,
 ;;; --- and an exit that lands in the init does not pass there

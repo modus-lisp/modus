@@ -1,5 +1,5 @@
 #!/bin/bash
-# acceptance-gate.sh — may FIX merge?  Compares it against BASE three ways.
+# acceptance-gate.sh — may FIX merge?  Compares it against BASE.
 #
 #   scripts/acceptance-gate.sh BASE-REF FIX-REF [WORKDIR]
 #
@@ -14,6 +14,8 @@
 #    time is reported as a flake; one that passes on BASE and fails on FIX
 #    again fails the gate.  A shard that does not finish at FIX but did at
 #    BASE fails it too.
+#    Before it, threads: starting one on AArch64 (under qemu), and on x64 the
+#    hosted threading and actor tests, 4 runs each (test/run-hosted-threads.sh).
 # 4. DDC -- x64, AArch64 and RV32 -- at both refs, in the background from the
 #    start (about 14 minutes, so it overlaps 1-3): the self-hosted compiler
 #    must rebuild the UEFI x64 image byte-for-byte as SBCL built it
@@ -157,6 +159,15 @@ if [ -n "$A64" ] && command -v qemu-aarch64-static > /dev/null 2>&1; then
   fi
 else
   echo "aarch64 threads: skipped (no aarch64 CLI, or no qemu-aarch64-static)"
+fi
+
+# ---- 2c. threads on x64 --------------------------------------------------------
+# ansi-test starts no thread: 96278f52 and 3587e5da each broke actors or the two-thread
+# path at every run, and both passed this gate.
+if "$FIX_WT/test/run-hosted-threads.sh" "$CLI_FIX" 4 > "$WORKDIR/x64-threads.log" 2>&1; then
+  echo "x64 threads: PASS ($(tail -1 "$WORKDIR/x64-threads.log"))"
+else
+  echo "x64 threads: FAIL ($(tail -1 "$WORKDIR/x64-threads.log"); see $WORKDIR/x64-threads.log)"; FAIL=1
 fi
 
 # ---- 3. conformance -----------------------------------------------------------

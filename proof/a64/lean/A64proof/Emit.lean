@@ -23,11 +23,23 @@ def phys : Nat → Option Nat
   | 16 => some 0 | 17 => some 24 | 18 => some 25 | 19 => some 26
   | _ => none
 
-/-- `*a64-locals-bytes*` at its default, `+a64-locals-frame-size+`. -/
-def localsBytes : Nat := 1024
+/-- `*a64-locals-bytes*` of the function being translated: the bytes from x29 up to the saved
+registers.  Its FRAME-ENTER sets it (`Frame.lean`); 1024 before any. -/
+class Loc where
+  L : Nat
+  lo : 80 ≤ L
+  hi : L ≤ 2128
+  al : L % 8 = 0
 
-/-- `a64-spill-slot-offset`: V14 at x29+976, V15 at x29+968. -/
-def slotOff (v : Nat) : Nat := localsBytes - 8 - 8 * (v - 9)
+variable [Loc]
+
+/-- `a64-spill-slot-offset`: V14 and V15. -/
+def slotOff (v : Nat) : Nat := Loc.L - 8 - 8 * (v - 9)
+
+omit [Loc] in
+theorem Loc.off [Loc] {v : Nat} (h : v = 14 ∨ v = 15) : slotOff v < 32768 ∧ slotOff v % 8 = 0 := by
+  have := Loc.lo; have := Loc.hi; have := Loc.al
+  unfold slotOff; rcases h with rfl | rfl <;> omega
 
 /-! ## Encoders (`a64-add-reg` ...) -/
 

@@ -15,6 +15,8 @@ leave the alignment word after an odd count of slots, which the spec zeroes.
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 variable {code : List UInt32} {base i j : Nat} {m : A}
 
 /-! ## What each one does -/

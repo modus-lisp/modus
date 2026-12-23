@@ -21,7 +21,7 @@ The code is not in `mem`: it is a word list `code` fetched at address `base`.
 Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, optionally
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
 UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k; CSEL; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
-offset); LDP; 32-bit LDR and STRB
+offset); LDP; STP pre-indexed and LDP post-indexed; 32-bit LDR and STRB
 (unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR.  Any other word does not decode, so it has no step.
 
 Not modelled: the 32-bit (`sf = 0`) forms, other shifts in register operands,
@@ -111,6 +111,9 @@ inductive I where
   | ldrb (t n off : Nat)
   /-- STP Xt, Xt2, [Xn|SP, #off] -/
   | stp (t t2 n : Nat) (off : Int)
+  /-- STP Xt, Xt2, [Xn|SP, #off]! and LDP Xt, Xt2, [Xn|SP], #off -/
+  | stpPre (t t2 n : Nat) (off : Int)
+  | ldpPost (t t2 n : Nat) (off : Int)
   /-- ADR Xd: the address of this instruction plus `off` bytes -/
   | adr (d : Nat) (off : Int)
   /-- LSLV: Xn << (Xm mod 64) -/
@@ -223,6 +226,9 @@ def decode (w : Nat) : Option I :=
   -- BR, BLR
   else if fld w 10 22 = 0b1101011000011111000000 ∧ d = 0 then some (.brr n)
   else if fld w 10 22 = 0b1101011000111111000000 ∧ d = 0 then some (.blr n)
+  -- STP (pre-index): 1010100110 imm7 Rt2 Rn Rt; LDP (post-index): 1010100011 imm7 Rt2 Rn Rt
+  else if fld w 22 10 = 0b1010100110 then some (.stpPre d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
+  else if fld w 22 10 = 0b1010100011 then some (.ldpPost d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
   else none
 
 /-- The instructions that may set the PC. -/
@@ -316,6 +322,12 @@ def exec (i : I) (m : A) : A :=
   | .stp t t2 n off =>
     let a := m.rs n + UInt64.ofInt off
     { m4 with mem := write64 (write64 m.mem a (m.rz t)) (a + 8) (m.rz t2) }
+  | .stpPre t t2 n off =>
+    let a := m.rs n + UInt64.ofInt off
+    { m4 with mem := write64 (write64 m.mem a (m.rz t)) (a + 8) (m.rz t2) }.ws n a
+  | .ldpPost t t2 n off =>
+    let a := m.rs n
+    ((m4.wz t (read64 m.mem a)).wz t2 (read64 m.mem (a + 8))).ws n (a + UInt64.ofInt off)
   | .adr d off => m4.wz d (m.pc + UInt64.ofInt off)
   | .lslv d n r => m4.wz d (m.rz n <<< (m.rz r &&& 63))
   | .brr n => { m with pc := m.rz n }

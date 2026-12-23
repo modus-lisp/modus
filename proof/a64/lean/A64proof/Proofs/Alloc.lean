@@ -10,6 +10,8 @@ spill slot, when it has one); the scratch registers x9-x17 and the flags are los
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 variable {m : A}
 
 /-! ## Instructions -/

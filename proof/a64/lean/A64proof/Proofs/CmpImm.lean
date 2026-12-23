@@ -12,6 +12,8 @@ else x17 and `tst x17`.  Either way Z and N ≠ V are `CC.cmp` / `CC.test` again
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 /-! ## The TST bitmask -/
 
 theorem dec_tstImm {n immr imms : Nat} (hn : n < 32) (hr : immr < 64) (hs : imms < 64) :

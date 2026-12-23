@@ -14,6 +14,8 @@ for a fixed state and place, which is what calls, returns and loops need.
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 /-! ## The instructions -/
 
 macro "dec1" : tactic => `(tactic| (

@@ -11,6 +11,8 @@ template implements `Mvmproof.step` in one of four forms: `Impl` (writes a regis
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 def InSlice : Op → Bool
   | .mov .. | .li .. | .add .. | .sub .. | .adds .. | .subs .. | .band .. | .bor .. | .bxor ..
   | .neg .. | .shl .. | .shr .. | .sar .. | .inc .. | .dec ..

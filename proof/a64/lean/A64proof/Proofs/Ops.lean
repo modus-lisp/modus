@@ -13,6 +13,8 @@ its other name dead.
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 def A.put (m : A) (d : Nat) (w : UInt64) : A := { m with pc := m.pc + 4, reg := upd m.reg d w }
 def A.fl (m : A) : Bool × Bool × Bool × Bool := (m.n, m.z, m.c, m.v)
 def A.next (m : A) : A := { m with pc := m.pc + 4 }
@@ -114,7 +116,7 @@ theorem seg_ensure {v sc : Nat} (hv : okReg v) (hsc : sc = 16 ∨ sc = 17) :
   | none =>
     simp only
     have h14 := phys_none hv hp
-    have hoff : slotOff v < 32768 ∧ slotOff v % 8 = 0 := by rcases h14 with rfl | rfl <;> decide
+    have hoff : slotOff v < 32768 ∧ slotOff v % 8 = 0 := Loc.off h14
     refine (seg_w (dec_ldr (by omega) (by decide) hoff.1 hoff.2)).mono fun m m' h => ?_
     subst h; rw [ex_ldr (by omega) (by decide)]
     refine ⟨?_, ?_, rfl, rfl, rfl⟩
@@ -131,7 +133,7 @@ theorem seg_store {d : Nat} (hd : okReg d) :
   | none =>
     simp only [Option.isNone_none, if_true, storeDst, hp]
     have h14 := phys_none hd hp
-    have hoff : slotOff d < 32768 ∧ slotOff d % 8 = 0 := by rcases h14 with rfl | rfl <;> decide
+    have hoff : slotOff d < 32768 ∧ slotOff d % 8 = 0 := Loc.off h14
     refine (seg_w (dec_str (by omega) (by decide) hoff.1 hoff.2)).mono fun m m' h => ?_
     subst h; rw [ex_str (by omega) (by decide)]
     exact ⟨rfl, rfl, rfl, rfl⟩

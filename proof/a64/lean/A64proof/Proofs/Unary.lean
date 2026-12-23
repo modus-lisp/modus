@@ -11,6 +11,8 @@ import A64proof.Proofs.Alu
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 /-- An instruction that writes `f x` to `dd` from `pa`; flags kept. -/
 def OpRR (e : Nat → Nat → UInt32) (f : UInt64 → UInt64) : Prop :=
   ∀ dd pa, dd < 27 → pa < 27 → Seg [e dd pa] (fun m m' => m' = m.put dd (f (m.reg pa)))

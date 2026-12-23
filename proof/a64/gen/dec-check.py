@@ -71,6 +71,12 @@ def norm(addr, w, mn, ops):
     if mn == 'bl': return 'bl %d' % (rel(int(a[0].split()[0], 16), addr))
     if mn in ('br', 'blr'): return '%s %d' % (mn, reg(a[0], 0))
     if mn == 'adr': return 'adr %d %d' % (reg(a[0], 0), (lambda d: d - (d >> 63 << 64))((int(a[1].split()[0], 16) - addr) & M))
+    if mn == 'stp' and ops.endswith('!'):
+        m = re.match(r'\[(\w+), #(-?\w+)\]!$', a[2])
+        return 'stppre %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(m.group(1), 1), int(m.group(2), 0))
+    if mn == 'ldp' and len(a) > 3:
+        return 'ldppost %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2][1:-1], 1), imm(a[3]))
+    if mn == 'svc': return 'none'
     if mn in ('ldp', 'stp'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[2])
         return mn + ' %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))

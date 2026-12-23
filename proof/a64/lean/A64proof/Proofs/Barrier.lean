@@ -19,6 +19,8 @@ card is among those marked, for pointers with the usual tags.
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 variable {code : List UInt32} {base i j : Nat} {m : A} {Q Q' : A → Prop}
 
 /-! ## The call -/

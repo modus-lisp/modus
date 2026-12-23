@@ -12,6 +12,8 @@ and the spill slots.  The addresses the op reads must be outside the frame's two
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 def InSlice2 : Op → Bool
   | .car .. | .cdr .. | .objRef .. | .aref .. | .load .. | .objTag .. | .consp .. | .atom ..
   | .objSubtag .. | .arrayLen .. => true

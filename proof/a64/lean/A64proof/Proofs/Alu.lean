@@ -11,6 +11,8 @@ writes `f Va Vb` to Vd and leaves the flags `g` says.  `Impl o`: the template im
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 /-- `emit o` implements `o`: from any state that represents `s`, with the operands `o` reads
 live, it runs to its end, and there the state represents the spec's result, with the
 destination (if any) live and its other name dead. -/

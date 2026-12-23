@@ -12,6 +12,8 @@ spec's result and condition `c` holds exactly when the spec jumps.
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 /-- An instruction that sets the flags to `g x y` from `pa`, `pb` and writes nothing. -/
 def OpF (e : Nat → Nat → UInt32) (g : UInt64 → UInt64 → Bool × Bool × Bool × Bool) : Prop :=
   ∀ pa pb, pa < 27 → pb < 27 → Seg [e pa pb] (fun m m' => m' = m.next.setNZCV (g (m.reg pa) (m.reg pb)))

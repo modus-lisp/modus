@@ -13,6 +13,8 @@ which the translator puts around them in builds that have those (`docs/plan.md` 
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 /-! ## The store instruction -/
 
 theorem dec_stur {sz t n o : Nat} (hs : sz < 4) (ht : t < 32) (hn : n < 32) (ho : o < 512) :

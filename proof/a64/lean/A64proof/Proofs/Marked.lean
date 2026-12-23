@@ -7,6 +7,8 @@ import A64proof.Proofs.BarrierOps
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 /-! ## The slot's card is marked -/
 
 /-- An op's pointers have the usual tags: a cons 1, an object 9, in 16 bytes. -/

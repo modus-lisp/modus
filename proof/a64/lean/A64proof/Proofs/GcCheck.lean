@@ -11,6 +11,8 @@ of memory as they were.  What the trampoline then does is not part of this slice
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 variable {code : List UInt32} {base i j : Nat} {m : A}
 
 def InCheck : Op → Bool

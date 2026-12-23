@@ -14,6 +14,8 @@ not disturb.
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 def vslot (m : A) (v : Nat) : UInt64 := m.reg 29 + UInt64.ofNat (slotOff v)
 
 def vget (m : A) (v : Nat) : UInt64 :=
@@ -80,14 +82,12 @@ theorem dreg_ok (v : Nat) : dreg v < 27 ∧ dreg v ≠ 17 ∧ ¬ keep (dreg v) :
   | none => decide
   | some p => have := phys_ok h; exact ⟨this.1, this.2.2.1, this.2.2.2⟩
 
-theorem slotOff_14 : slotOff 14 = 976 := rfl
-theorem slotOff_15 : slotOff 15 = 968 := rfl
-
 /-- The two spill slots do not overlap. -/
 theorem slot_dj (m : A) : Dj (vslot m 14) (vslot m 15) := by
-  unfold Dj vslot; rw [slotOff_14, slotOff_15]
-  have e1 : (UInt64.ofNat 976).toNat = 976 := rfl
-  have e2 : (UInt64.ofNat 968).toNat = 968 := rfl
+  have h1 := Loc.lo; have h2 := Loc.hi
+  unfold Dj vslot slotOff
+  have e1 : (UInt64.ofNat (Loc.L - 8 - 8 * (14 - 9))).toNat = Loc.L - 48 := by rw [UInt64.toNat_ofNat']; omega
+  have e2 : (UInt64.ofNat (Loc.L - 8 - 8 * (15 - 9))).toNat = Loc.L - 56 := by rw [UInt64.toNat_ofNat']; omega
   simp only [toNat_sub, toNat_add, e1, e2]
   have := (m.reg 29).toNat_lt
   constructor <;> omega

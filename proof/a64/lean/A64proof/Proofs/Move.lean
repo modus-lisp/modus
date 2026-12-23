@@ -11,6 +11,8 @@ or the spill store).  Neither touches the flags, which the spec keeps for `mov` 
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 theorem upd_same (f : Nat → UInt64) (p : Nat) (w : UInt64) (h : f p = w) : upd f p w = f := by
   funext q; simp only [upd]; split <;> simp_all
 
@@ -226,7 +228,7 @@ theorem seg_storeDst {p d : Nat} (hp : p < 27) (hp17 : p ≠ 17) (hd : okReg d) 
       · rw [hq] at hp'; cases hp'; exact ⟨by simp [A.put, upd], rfl⟩
   | none =>
     have h14 := phys_none hd hq
-    have hoff : slotOff d < 32768 ∧ slotOff d % 8 = 0 := by rcases h14 with rfl | rfl <;> decide
+    have hoff : slotOff d < 32768 ∧ slotOff d % 8 = 0 := Loc.off h14
     simp only
     refine (seg_w (dec_str (by omega) (by decide) hoff.1 hoff.2)).mono fun m m' e => ?_
     subst e; rw [ex_str (by omega) (by decide)]

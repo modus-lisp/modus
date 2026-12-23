@@ -18,6 +18,8 @@ the arm does.  Bodies may use x9, x10, x14, x16 and x17 (`free`).
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 /-! ## Decoding -/
 
 theorem dec_tagBits {d n w : Nat} (hd : d < 32) (hn : n < 32) (h0 : 0 < w) (hw : w < 63) :
@@ -309,7 +311,7 @@ theorem seg_rrB {sc : Nat} (hsc : sc = 16 ∨ sc = 17) {body : Nat → Nat → L
     | none =>
       simp only [Option.isNone_none, if_true, storeDst, hp]
       have h14 := phys_none hd hp
-      have hoff : slotOff d < 32768 ∧ slotOff d % 8 = 0 := by rcases h14 with rfl | rfl <;> decide
+      have hoff : slotOff d < 32768 ∧ slotOff d % 8 = 0 := Loc.off h14
       refine (seg_w (dec_str (by omega) (by decide) hoff.1 hoff.2)).mono fun m m' h => ?_
       subst h; rw [ex_str (by omega) (by decide)]
       exact ⟨rfl, rfl, rfl, rfl⟩

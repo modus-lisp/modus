@@ -1,4 +1,4 @@
-import A64proof.Emit
+import A64proof.Frame
 
 /-!
 # `tmpltest TEMPLATES [SEEDS]`
@@ -16,7 +16,11 @@ For every line of `gen/templates.txt` (`name operands : hex words`, from the rea
 Differences in step 2 are counted by kind, with the first few printed.
 -/
 
-open A64proof Mvmproof
+open A64proof
+open Mvmproof hiding phys emit emitF prologueT retT teardownT enterT
+
+/-- The templates outside a function: `*a64-locals-bytes*` at its default. -/
+instance : Loc := ⟨1024, by decide, by decide, by decide⟩
 
 def parseOp (name : String) (a : List Nat) : Option Op :=
   match name, a with
@@ -360,73 +364,81 @@ def checkA (o : Op) (seed : UInt64) : List String := Id.run do
       if m'.mem a != want then errs := s!"bit byte {i}" :: errs
   return errs
 
+/-! ## Frames
+
+`fNAME N operands`: a template in a function of `N` slots.  Words only: what these do is proved
+(`Proofs/Stack.lean`), and there is no one-instruction meaning in `Mvmproof.step` to compare with. -/
+
+def fWords (name : String) (a : List Nat) : Option (List UInt32) :=
+  match a with
+  | [] => none
+  | n :: a => if h : n ≤ 256 then
+      letI := Loc.of n h
+      match name, a with
+      | "fenter", [np] => some (prologueT ++ emitF (.enter np))
+      | "fret", [] => some retT
+      | "ftail", [] => some (tailT ++ [eB26 0])
+      | "fcall", [] => some [eBl 0]
+      | "fpush", [r] => some (emitF (.push r))
+      | "fpop", [d] => some (emitF (.pop d))
+      | "fcallind", [r] => some (callIndT r)
+      | "fslotref", [d, i] => some (emitF (.slotRef d i))
+      | "fslotset", [i, r] => some (emitF (.slotSet i r))
+      | "fslotaref", [d, i] => some (emitF (.slotAref d i))
+      | "fmov", [d, r] => some (emit (.mov d r))
+      | "fadd", [d, x, y] => some (emit (.add d x y))
+      | _, _ => none
+    else none
+
+def hex (e : List UInt32) : String :=
+  toString ((e.take 30).map fun w => String.ofList (Nat.toDigits 16 w.toNat))
+
+/-- One template: its words, then `seeds` random runs, until one differs.  (word mismatches,
+behaviour failures) -/
+def one (l : String) (words : List Nat) (e : List UInt32) (seeds : Nat) (run : Nat → List String) :
+    IO (Nat × Nat) := do
+  if e.map (·.toNat) != words then
+    IO.println s!"WORDS {l.take 200}\n   lean: {hex e}"
+    return (1, 0)
+  for k in List.range seeds do
+    let errs := run k
+    if !errs.isEmpty then
+      IO.println s!"BEHAVIOUR {l.take 80} seed {k}: {errs.take 4}"
+      return (0, 1)
+  return (0, 0)
+
+def line (seeds n : Nat) (l : String) : IO (Nat × Nat) := do
+  let parts := l.splitOn " : "
+  let lhs := (parts.headD "").splitOn " "
+  let words := ((parts.drop 1).headD "").splitOn " " |>.filter (· ≠ "") |>.map hexVal
+  let name := lhs.headD ""
+  let args := (lhs.drop 1).filterMap String.toNat?
+  let sd (k : Nat) := UInt64.ofNat (k * 7919 + n)
+  if name = "cardsub" then return ← one l words cardSub 0 fun _ => []
+  if name = "bitsub" then return ← one l words (bitSub (args.headD 0)) 0 fun _ => []
+  if let some e := fWords name args then return ← one l words e 0 fun _ => []
+  if let some o := aOp name args then
+    return ← one l words (if isCheck o then emitC o else emitA 0 0 o) seeds fun k => checkA o (sd k)
+  if let some o := gOp name args then
+    if args.getLast? != some (cardTarget o) then
+      IO.println s!"WORDS {l.take 200}\n   card target {cardTarget o}"
+      return (1, 0)
+    return ← one l words (emitG 0 0 o) seeds fun k => checkG o (sd k)
+  if let some o := parseOp name args then
+    return ← one l words (emit o) seeds fun k => check o (emit o) (sd k)
+  IO.println s!"unparsed: {l.take 200}"
+  return (1, 0)
+
 def main (args : List String) : IO UInt32 := do
   let ls ← IO.FS.lines (args.headD "../gen/templates.txt")
   let seeds := (args.drop 1).head?.bind String.toNat? |>.getD 20
   let mut n := 0
   let mut bad := 0
   let mut beh := 0
-  let mut shown := 0
   for l in ls do
-    let parts := l.splitOn " : "
-    let lhs := (parts.headD "").splitOn " "
-    let words := ((parts.drop 1).headD "").splitOn " " |>.filter (· ≠ "") |>.map hexVal
-    let args := (lhs.drop 1).filterMap String.toNat?
-    if lhs.headD "" = "cardsub" then
-      n := n + 1
-      if cardSub.map (·.toNat) != words then
-        bad := bad + 1
-        IO.println s!"WORDS cardsub"
-      continue
-    if lhs.headD "" = "bitsub" then
-      n := n + 1
-      if (bitSub (args.headD 0)).map (·.toNat) != words then
-        bad := bad + 1
-        IO.println s!"WORDS {l}"
-      continue
-    if let some o := aOp (lhs.headD "") args then
-      n := n + 1
-      let e := if isCheck o then emitC o else emitA 0 0 o
-      if e.map (·.toNat) != words then
-        bad := bad + 1
-        if bad ≤ 10 then
-          IO.println s!"WORDS {l.take 200}\n   lean: {(e.take 30).map fun w => (Nat.toDigits 16 w.toNat).asString}"
-        continue
-      for k in List.range seeds do
-        let errs := checkA o (UInt64.ofNat (k * 7919 + n))
-        if !errs.isEmpty then
-          beh := beh + 1
-          if beh ≤ 40 then IO.println s!"BEHAVIOUR {lhs} seed {k}: {errs.take 4}"
-          break
-      continue
-    if let some o := gOp (lhs.headD "") args then
-      n := n + 1
-      if (emitG 0 0 o).map (·.toNat) != words || args.getLast? != some (cardTarget o) then
-        bad := bad + 1
-        if bad ≤ 20 then
-          IO.println s!"WORDS {l}\n   lean: {(emitG 0 0 o).map fun w => (Nat.toDigits 16 w.toNat).asString} {cardTarget o}"
-        continue
-      for k in List.range seeds do
-        let errs := checkG o (UInt64.ofNat (k * 7919 + n))
-        if !errs.isEmpty then
-          beh := beh + 1
-          if beh ≤ 40 then IO.println s!"BEHAVIOUR {lhs} seed {k}: {errs.take 4}"
-          break
-      continue
-    let some o := parseOp (lhs.headD "") args | do IO.println s!"unparsed: {l}"; bad := bad + 1
     n := n + 1
-    let e := emit o
-    if e.map (·.toNat) != words then
-      bad := bad + 1
-      if bad ≤ 20 then IO.println s!"WORDS {l}\n   lean: {e.map fun w => (Nat.toDigits 16 w.toNat).asString}"
-      continue
-    for k in List.range seeds do
-      let errs := check o e (UInt64.ofNat (k * 7919 + n))
-      if !errs.isEmpty then
-        beh := beh + 1
-        if shown < 1000000 then
-          shown := shown + 1
-          IO.println s!"BEHAVIOUR {lhs} seed {k}: {errs.take 4}"
-        break
+    let (b, h) ← line seeds n l
+    bad := bad + b
+    beh := beh + h
   IO.println s!"{n} templates, {bad} word mismatches, {beh} behaviour failures"
   return if bad = 0 ∧ beh = 0 then 0 else 1

@@ -7,6 +7,8 @@ import A64proof.Proofs.Barrier
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 variable {code : List UInt32} {base i j : Nat} {m : A} {Q Q' : A → Prop}
 
 /-! ## The four stores -/

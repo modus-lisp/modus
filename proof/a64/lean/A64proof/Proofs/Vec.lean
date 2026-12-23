@@ -10,6 +10,8 @@ The zero loop, and the two templates around it: a word per element (`:alloc-arra
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 variable {code : List UInt32} {base i j : Nat} {m : A}
 
 /-! ## The loop -/

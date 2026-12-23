@@ -10,6 +10,8 @@ the op reads is `Readable`, the template runs to a state that represents `step s
 namespace A64proof
 open Mvmproof
 
+variable [Loc]
+
 /-- The addresses an instruction reads, with their widths in bytes. -/
 def reads (s : S) : Op → List (UInt64 × Nat)
   | .car _ r => [(s.reg r - 1, 8)]

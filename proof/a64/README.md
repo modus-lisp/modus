@@ -47,7 +47,21 @@ Assumed, not proved: the guard's gate word is 0 (more than one thread is not cov
 offsets the fixup pass fills in point at the routine; and nothing after a tagged store relies on
 the flags or x30 (the spec keeps the flags, the routine does not).
 
-The work found two translator bugs (`docs/divergence.md`): shifts by 64 or more (fixed on modus
-main, 84b71a4a) and `array-len` without a tag check (fixed on modus main,
-6091a3af).  The proofs are about the fixed templates.  See
+**Slice 5 (allocation and the GC checks) is proved.**  Same axioms.
+
+- `alloc_impl` (`Proofs/AllocOps.lean`): `cons alloc-cons alloc-obj` and the four `alloc-vec` kinds.  The
+  result, the moved allocation pointer, the object's words, the other vregs and all other memory are
+  right, with the collector's mark routine included.  `start_bit_set` and `cons_bit_set` say that the
+  object's bit is set in the bitmaps.
+- `check_impl` (`Proofs/GcCheck.lean`): `gc-check gc-check-n gc-check-r`.  With room, on to the next word;
+  without, the machine is at x28, the collector's trampoline, with every vreg and all memory intact.
+
+9,801 templates match (`gen/templates5.txt`), and their 616 distinct words decode as objdump says.
+Assumed, not proved: the mark sites point at the routines; the bitmaps are apart from the program's
+memory; what the trampoline does; and addresses are below 2^63 in the checks.  Some words of a new
+object differ from the spec's (`docs/divergence.md`).
+
+The work found three translator bugs (`docs/divergence.md`): shifts by 64 or more (fixed on modus
+main, 84b71a4a), `array-len` without a tag check (fixed on modus main, 6091a3af), and `alloc-cons`
+without the tag (nothing emits it; fixed on the local branch `a64-alloc-cons-tag`, 60eacd6a, not pushed).  The proofs are about the fixed templates.  See
 `docs/plan.md`.

@@ -18,3 +18,6 @@
   window on, 12,000 templates) and the card-marking routine (`cardsub`); 2,501 distinct words, same
   translator.  Both calls are unresolved (offset 0); a template's last operand is the word of the
   routine its mark calls.
+- `templates5.txt`: slice 5, the allocators, the GC checks and the two mark routines (`bitsub`), TLS window on;
+  9,801 templates, 616 distinct words, from modus branch `a64-alloc-cons-tag` (main f1cd24de + 60eacd6a).
+  The mark sites' `B`s are unresolved (offset 0).

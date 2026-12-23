@@ -120,7 +120,34 @@ What the theorem needs of the rest of the system:
 **Not covered:** the guard's routine, which runs once a second thread has started.  It needs a spec for
 its refusal (a trap) first.
 
-## 5. Later
+## 5. Slice 5: allocation and the GC checks
 
-As in mvmproof: allocation, GC checks, calls and frames, then a whole-image check
-(`Placed`) of the hosted AArch64 CLI.
+**Done (2026-12-23).**
+
+| file | proves |
+|---|---|
+| `Bits` | the collector's mark routine (19 words, `BR x15`) and its call site; what a mark changes |
+| `Alloc` | the straight code: conses, fixed-size objects, moving VA, the spill store |
+| `Vec` | the zero loop, the word and packed vector templates, the size arithmetic |
+| `AllocOps` | each allocator against the spec, `alloc_impl`, and that the bits are set |
+| `GcCheck` | the three checks, `check_impl` |
+
+What the theorems need of the rest of the system:
+
+- `LinkedA`: each site's `B` goes to a copy of the right routine (start bit, then cons bit).  For the image check.
+- `GcOk`, which `alloc_impl` also keeps: x18 is the convention base; the bitmaps' bytes (`C`), the three config
+  words and the frame's spill slots are apart; every place an object may start (`H`) has its byte in `C`.
+- The new object lies outside all of those, its start is 16-byte aligned, and VA's vreg is live.  The spec
+  allocates without a check, so this is what a GC check before it has to give.
+- The bit theorems need the two bitmaps' bytes for the object to be different.
+- `check_impl`: the end asked for, the limit and (for a run-time count in fixnum form) the count are below 2^63.
+  The template compares unsigned and shifts with LSR, the spec signed and with SAR.
+- After a failed check the machine is at the trampoline with x30 at the word after the check.  It is not
+  run again, so the trampoline must return only when the object fits.  Not proved.
+- `alloc_impl` gives memory equal to the spec's except at `Loose` bytes.  To chain ops, those go into the
+  set of bytes the program may not read before it writes them.
+
+## 6. Later
+
+As in mvmproof: calls and frames (which should settle x30), then a whole-image check (`Placed`) of the
+hosted AArch64 CLI: every template and every `Linked`/`LinkedA` site.

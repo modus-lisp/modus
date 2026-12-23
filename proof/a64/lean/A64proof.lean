@@ -19,3 +19,8 @@ import A64proof.Proofs.Card
 import A64proof.Proofs.Barrier
 import A64proof.Proofs.BarrierOps
 import A64proof.Proofs.Marked
+import A64proof.Proofs.Bits
+import A64proof.Proofs.Alloc
+import A64proof.Proofs.Vec
+import A64proof.Proofs.AllocOps
+import A64proof.Proofs.GcCheck

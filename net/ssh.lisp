@@ -1056,7 +1056,9 @@
     (ssh-put-u32 reply 1 cli-chan)
     (ssh-put-u32 reply 5 srv-chan)
     (ssh-put-u32 reply 9 65536)   ; initial window size
-    (ssh-put-u32 reply 13 32768)  ; max packet size
+    ;; max packet size: a whole packet (this, its headers, padding and MAC) has to fit the
+    ;; 4096-byte recv-buf, or SSH-RECEIVE-PACKET waits for the rest of it forever
+    (ssh-put-u32 reply 13 2048)
     (ssh-send-payload ssh reply 17)))
 
 ;; Send CHANNEL_SUCCESS

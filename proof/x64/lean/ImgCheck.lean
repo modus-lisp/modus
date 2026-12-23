@@ -60,7 +60,11 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
                    else if c = 0x502 then .sys .three else if c = 0x50B then .sys .six
                    else if c = 0x504 then .sys .mapS else if c = 0x503 then .sys .raw
                    -- the instruction-cache flush and the page free of the JIT: nothing to do on x64
-                   else if c = 0x533 || c = 0x534 then .skip true else other
+                   else if c = 0x533 || c = 0x534 then .skip true
+                   else if c = 0x532 then .callInd true 0
+                   else if c = 0x311 then .trap .hz else if c = 0x531 then .trap .page
+                   else if c = 0x542 then .trap (.safe false) else if c = 0x543 then .trap (.safe true)
+                   else if c = 0x310 then .clock else other
     | 0x00, [] => .skip true
     | 0xBC, [n] => if n < 256 then .tls (.setNargs n) else other
     | 0xB8, [n] => if n < 256 then .tls (.setMv n) else other
@@ -69,12 +73,14 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0xA6, [off, v] => if v < 20 && off < 65536 then .tls (.cpuSet off v) else other
     | 0x93, [d, a, v] => if d < 20 && a < 20 && v < 20 then .tls (.xchg d a v) else other
     | 0x72, [] => .tls .fence
+    | 0xB7, [d, s] => if d < 20 && s < 20 then .tls (.sapAddr d s) else other
+    | 0xB0, [d, a] => if d < 20 && a < 20 then .op (.sapNew d a) else other
     | 0x94, [d, di, s, si, n, k] => blk (.move d di s si n k)
     | 0x95, [a, i, n, v, k] => blk (.fill a i n v k)
     | 0x96, [d, s, i, v, n, k] => blk (.kern d s i v n k)
     -- a spilled vreg is loaded into RAX first, over VR
     | 0x8A, [r] => if r < 9 || (16 ≤ r && r < 20) then .skip true else other
-    | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
+    | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else if d < 20 && s = 21 && !spilled d then .fr (.frameAddr d) else other
     | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
     | 0x14, [d, _] => match lit r.a with | some w => if d < 20 then .op (.li d w) else other | none => other
     | 0x12, [s] => if s < 20 then .fr (.push s) else other
@@ -84,7 +90,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0x65, [d, o, i] => if d < 20 && o < 20 && i < 20 then .op (.aref d o i)
                          else if d < 20 && o = 21 && i < 20 then .fr (.slotAref d i) else other
     | 0x80, [t] => match fn t with | some g => .call g | none => other
-    | 0x81, [r] => if r < 20 then .callInd r else other
+    | 0x81, [r] => if r < 20 then .callInd false r else other
     | 0x92, [] => .yield
     | 0xAE, [d, a, b] => if d < 20 && a < 20 && b < 20 then .chk .add d a b else other
     | 0xAF, [d, a, b] => if d < 20 && a < 20 && b < 20 then .chk .sub d a b else other
@@ -268,11 +274,11 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
       let s := if x.slots.testBit i then x.slots - 2 ^ i else x.slots
       ({ x' with slots := if K r then s + 2 ^ i else s },
         if i < n then [] else ["slot outside"])
-    | .slotAref _ _ => (x', bad)
+    | .slotAref _ _ | .frameAddr _ => (x', bad)
     | .enter np => ({ x' with slots := (List.range np).foldl (fun s i => if 4 ≤ i && s.testBit i then s - 2 ^ i else s) x.slots },
         if np ≤ n then bad else bad ++ ["enter outside"])
   | .call _ | .tail _ => ({ x with k := ofK (kBack K fun _ => false), fp := fpAll }, [])
-  | .callInd q => ({ x with k := ofK (kBack (indK q K) fun _ => false), fp := fpAll }, rd [q])
+  | .callInd _ q => ({ x with k := ofK (kBack (indK q K) fun _ => false), fp := fpAll }, rd [q])
   | .ret => (x, rd [16])
   | .skip _ => (x, [])
   | .tls o => ({ x with k := ofK (kT o K) }, rd o.uses)
@@ -291,6 +297,8 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .sys k => ({ x with k := ofK (fun v => K v && v != 0 && v != 16), fp := fpAll }, rd (List.range k.nargs))
   | .serial => ({ x with k := ofK (fun v => K v || v == 0 || v == 16), fp := fpAll }, rd [0])
   | .exit => (x, rd [0])
+  | .trap o => ({ x with k := ofK (kTr o K) }, rd o.uses)
+  | .clock => ({ x with k := ofK (fun v => K v && v != 16), fp := fpAll }, [])
   | .fp o =>
     let bad f := (x.fp >>> f.toUInt32) &&& 1 == 1
     let fp := match o with
@@ -379,7 +387,7 @@ def regionThrows (stop : Nat → Bool) (F : FnI) (rs : Array Raw) (i0 pc : Nat) 
   for q in [0:F.body.size] do
     if let some (t, d, _) := st[q]! then
       match F.body[q]! with
-      | .call _ | .callInd _ => out := t :: out
+      | .call _ | .callInd .. => out := t :: out
       | .longjmp => if d = 1 then out := t :: out
       | _ => pure ()
   return out
@@ -528,7 +536,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .blk _ => "blk" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd .. => "callind" | .trap _ => "trap" | .clock => "clock" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .blk _ => "blk" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

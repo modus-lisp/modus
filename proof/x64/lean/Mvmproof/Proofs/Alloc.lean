@@ -314,6 +314,75 @@ theorem cons_impl {d a b : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a) 
       rw [r 12 (by decide), h12]; rfl)
   exact ⟨A, ⟨fun c hc => by simp [S.alloc, S.clobber] at hc, fun v hv' => by simp [S.alloc, S.clobber] at hv'⟩, B, C⟩
 
+/-! ## `sap-new` -/
+
+theorem seg_sapBody {a : Nat} (ha : okReg a) : Seg (sapBodyT a) (fun m m1 => Readable m (m.reg 12) 16 →
+    m1.mem = write64 (write64 m.mem (m.reg 12) sapHeader) (m.reg 12 + 8) (vget m a) ∧ ∀ q, q ≠ 0 → m1.reg q = m.reg q) := by
+  have w0 : wOfInt 0 = 0 := by decide
+  have w8 : wOfInt 8 = 8 := by decide
+  have hdr := ((seg_movImm (by decide : R16 0) sapHeader).seq
+    (seg_storeM (base := 12) (s := 0) (off := 0) (by decide) (by decide) (by decide) (by decide))).mono
+    (R' := fun m m1 => m1.mem = write64 m.mem (m.reg 12) sapHeader ∧ m1.reg = upd m.reg 0 sapHeader) (by
+      rintro m m1 ⟨mA, hA, r, -, e⟩
+      have rA : mA.reg = upd m.reg 0 sapHeader := by rw [hA]
+      have eA : mA.mem = m.mem := by rw [hA]
+      refine ⟨?_, by rw [r, rA]⟩
+      rw [e, rA, eA, upd_eq, upd_ne (by decide), w0, UInt64.add_zero, write64_eq_writeN])
+  have st := seg_stAlloc (v := a) (off := 8) (by decide) (by decide)
+  unfold sapBodyT
+  split
+  · refine (st.seq hdr).mono ?_
+    rintro m m1 ⟨mA, ⟨eA, rA, -⟩, e, r⟩ -
+    refine ⟨?_, fun q hq => by rw [r, upd_ne hq, rA q hq]⟩
+    rw [e, eA, rA 12 (by decide), w8]
+    exact (write64_comm _ _ _ (add8_dj _)).symm
+  · rename_i hp0
+    refine (hdr.seq st).mono ?_
+    rintro m m1 ⟨mA, ⟨eA, rA⟩, e, r, -⟩ hrd
+    have va : vget mA a = vget m a := by
+      cases hp : phys a with
+      | some p => rw [vget_phys hp, vget_phys hp, rA, upd_ne fun h => hp0 (by rw [hp, h])]
+      | none =>
+        rw [vget_spill hp, vget_spill hp]; unfold vslot
+        rw [eA, rA, upd_ne (by decide)]
+        have := hrd.dj (k := 0) (by decide) (by decide) (phys_none ha hp)
+        rw [show m.reg 12 + UInt64.ofNat 0 = m.reg 12 from UInt64.add_zero _] at this
+        exact read64_write64_dj _ _ this
+    exact ⟨by rw [e, va, eA, rA, upd_ne (by decide), w8], fun q hq => by rw [r q hq, rA, upd_ne hq]⟩
+
+theorem sapNew_impl {d a : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a) :
+    ImplW (kalloc true d) (.sapNew d a) := by
+  unfold ImplW
+  show Seg (sapNewT d a) _
+  refine ((seg_sapBody ha).seq (seg_allocTail hd (by decide) (by decide) (by decide) (by decide)
+    (by decide))).mono ?_
+  rintro m m' ⟨m1, hB, m2, r2, e2, r', e1', e2'⟩ s s' hst hrep hmem hso hrd
+  simp only [step, Res.next.injEq] at hst; subst hst
+  have h12 : m.reg 12 = s.reg 17 := hrep.1 17 (by decide) rfl
+  have hR : Readable m (m.reg 12) 16 := by
+    rw [h12]; exact hrd (s.reg 17, 16) (List.mem_singleton.mpr rfl)
+  obtain ⟨e, r⟩ := hB hR
+  rw [hrep.1 a ha rfl] at e
+  have d0 : ∀ v, spilled v = true → Dj (m.reg 12) (vslot m v) := fun v hv => by
+    have := hR.dj (k := 0) (by decide) (by decide) hv
+    rwa [show m.reg 12 + UInt64.ofNat 0 = m.reg 12 from UInt64.add_zero _] at this
+  have d8 : ∀ v, spilled v = true → Dj (m.reg 12 + 8) (vslot m v) := fun v hv =>
+    hR.dj (k := 8) (by decide) (by decide) hv
+  obtain ⟨A, B, C⟩ := alloc_finish (s' := { s.alloc d (s.reg 17 + 9) 16 with
+      mem := write64 (write64 s.mem (s.reg 17) sapHeader) (s.reg 17 + 8) (s.reg a) })
+    (c := true) hd hd17 hrep
+    (fun x ho => by
+      rw [e, h12]
+      show write64 _ _ _ _ = write64 _ _ _ _
+      rw [write64_eq_writeN, write64_eq_writeN, write64_eq_writeN, write64_eq_writeN]
+      exact writeN_congr _ _ _ _ (writeN_congr _ _ _ _ (hmem x ho)))
+    r (fun h => by cases h)
+    (fun v hv => by rw [e, read64_write64_dj _ _ (d8 v hv), read64_write64_dj _ _ (d0 v hv)])
+    r2 e2 r' e1' e2' (by
+      show upd (upd s.reg d _) 17 _ = _
+      rw [r 12 (by decide), h12]; rfl)
+  exact ⟨A, ⟨fun c hc => by simp [S.alloc, S.clobber] at hc, fun v hv' => by simp [S.alloc, S.clobber] at hv'⟩, B, C⟩
+
 /-! ## `alloc-cons` -/
 
 theorem allocCons_impl {d : Nat} (hd : okReg d) (hd17 : d ≠ 17) :

@@ -88,17 +88,6 @@ theorem ARep.put (hA : ARep c K A m) (hz : c.room m 40) {a v : UInt64} {n : Nat}
     ARep c (fun v => K v || v == 16) { A with s := A.s.put a v n } m2 :=
   (hA.scratch (m' := { m2 with mem := M }) hz hr hM).window (m' := m2) hO rfl rfl hm
 
-/-- RAX to Vd by a move that is always there. -/
-theorem toDest_seg {d : Nat} (hd : okReg d) : Seg (eMovRR (dest d) 0 ++ storeScratch d) (fun m m' => ∀ c K A, ARep c K A m →
-    ARep c (fun v => (K v || v == 16) && v != d) (A.set d (m.reg 0)) m') := by
-  by_cases h : dest d = 0
-  · refine ((seg_movRR (by decide : R16 0) (by decide : R16 0)).seq (fromRax_seg hd)).cast (by unfold fromRax; rw [h]; rfl) |>.mono ?_
-    intro m m' ⟨m1, h1, h2⟩ c K A hA
-    have r1 : m1.reg = m.reg := by rw [h1]; exact upd_self _ _
-    rw [← r1]
-    exact h2 c K A (hA.same r1 (by rw [h1]) (by rw [h1]; rfl))
-  · exact (fromRax_seg hd).cast (by unfold fromRax; rw [if_neg h])
-
 end
 
 /-! ## In a template that saved RCX and RDX -/

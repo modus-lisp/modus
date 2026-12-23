@@ -15,7 +15,7 @@
   ;; as build-generic-cli / build-cli-common set them for the hosted x64 CLI
   (setf *x64-linux-mode* t *x64-tls-window* t *x64-stw* t *x64-gc-enabled* t *x64-gen-gc* t
         *mcgc-kind-bitmap-enabled* t *x64-gc-region-percpu* :runtime))
-(defparameter *gc-ops* '(setcar setcdr objset aset cons alloccons allocobj allocarray allocu8 allocstring allocf32))
+(defparameter *gc-ops* '(setcar setcdr objset aset cons alloccons allocobj sapnew allocarray allocu8 allocstring allocf32))
 (defun gc-name (name)
   (if (and *gc* (member name *gc-ops* :test #'string-equal)) (format nil "gc-~A" name) name))
 ;; With the unit's labels: the guard's routine at +#x100 past the template, the cons-kind
@@ -208,6 +208,15 @@
           (out 'f-fptoi (list v f) (tmpl modus.mvm::+op-fp-toi+ (list v f 5)))
           (out 'f-fpscale (list f v) (tmpl modus.mvm::+op-fpd-scale+ (list f v)))))
       (dotimes (d 12) (dotimes (s 12) (out 'f-fpabs (list d s) (tmpl modus.mvm::+op-fp-op1+ (list d s 1))))))
+    ;; system-area pointers and the small traps (slice 7t)
+    (dolist (d *regs*) (dolist (a *regs*)
+      (out 'sapnew (list d a) (tmpl modus.mvm::+op-sap-new+ (list d a)))
+      (unless *gc* (out 'f-sapaddr (list d a) (tmpl modus.mvm::+op-sap-addr+ (list d a))))))
+    (when *gc*                          ; the hosted CLI's forms
+      (dolist (d '(0 1 2 3 4 5 6 7 8 16 17 18 19))
+        (out 'f-frameaddr (list d) (tmpl modus.mvm::+op-mov+ (list d 21))))
+      (dolist (e '((f-jitcall #x532) (f-hz #x311) (f-page #x531) (f-gcenter #x542) (f-gcleave #x543) (f-clock #x310)))
+        (out (first e) nil (tmpl modus.mvm::+op-trap+ (list (second e))))))
     ;; the CPU's words, the exchange, the fences (slice 7q)
     (unless *gc*
       (dolist (d *regs*) (dolist (a *regs*) (dolist (v *regs*)

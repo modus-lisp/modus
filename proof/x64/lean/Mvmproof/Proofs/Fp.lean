@@ -129,28 +129,6 @@ theorem ARep.scratch (h : ARep c K A m) {n : Nat} (hz : c.room m n) (hr : ∀ p,
 
 theorem ARep.room0 (h : ARep c K A m) : c.room m 0 := h.low
 
-/-- RAX goes to Vd. -/
-theorem fromRax_seg {d : Nat} (hd : okReg d) : Seg (fromRax d) (fun m m' => ∀ c K A, ARep c K A m →
-    ARep c (fun v => (K v || v == 16) && v != d) (A.set d (m.reg 0)) m') := by
-  unfold fromRax
-  cases hp : phys d with
-  | some p =>
-    have hdp : dest d = p := by simp [dest, hp]
-    rw [hdp, show storeScratch d = [] by simp [storeScratch, phys_some_not_spilled hp], List.append_nil]
-    have k1 : ∀ K : Nat → Bool, ∀ v, okReg v → ((K v || v == 16) && v != d) = false → (K v && v != d) = false := by
-      intro K v _ h; revert h; cases K v <;> simp
-    split
-    · rename_i e0
-      refine Seg.nil.mono fun m m' h c K A hA => ?_
-      subst h
-      exact (hA.setReg hp (w := m'.reg 0) (by rw [e0]; exact (upd_self _ _).symm) rfl rfl).mono (k1 K)
-    · refine (seg_movRR (phys_lt hp) (by decide : R16 0)).mono fun m m' h c K A hA => ?_
-      exact (hA.setReg hp ((congrArg X.reg h).trans rfl) ((congrArg X.mem h).trans rfl) ((congrArg Fl h).trans rfl)).mono (k1 K)
-  | none =>
-    have hs := phys_none hd hp
-    rw [show dest d = 0 by simp [dest, hp], show storeScratch d = storeV d 0 by simp [storeScratch, hs]]
-    exact (seg_storeScratch_spilled hd hp).mono fun m m' h c K A hA => hA.spill hs (upd_self _ _).symm rfl rfl h
-
 end
 
 /-! ## Compares -/

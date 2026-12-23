@@ -41,7 +41,7 @@ def kO : Op → Nat → Bool
   | .u8set .. => fun v => v == 16
   | .cons d a b => kalloc (spilled a || spilled b) d
   | .allocCons d => kalloc false d
-  | .allocObj d _ _ | .allocVec _ d _ => kalloc true d
+  | .allocObj d _ _ | .sapNew d _ | .allocVec _ d _ => kalloc true d
   | .gcCheckN .. => kvr
   | .gcCheckR r _ _ => fun v => r != 16 && v == 16
   | _ => fun _ => false
@@ -51,7 +51,7 @@ def kAfter (o : Op) (K : Nat → Bool) : Nat → Bool := fun v => kdef (defs o) 
 
 /-- The ops whose templates differ with the collector on. -/
 def Op.marked : Op → Bool
-  | .setcar .. | .setcdr .. | .objSet .. | .aset .. | .cons .. | .allocCons _ | .allocObj .. | .allocVec .. => true
+  | .setcar .. | .setcdr .. | .objSet .. | .aset .. | .cons .. | .allocCons _ | .allocObj .. | .sapNew .. | .allocVec .. => true
   | _ => false
 
 /-- The state after `o`: with the collector on a store loses the flags, so none of the builds
@@ -117,7 +117,7 @@ theorem step_writes {s s' : S} {o : Op} (h : step s o = .next s') {x : UInt64}
     | u8set a i r =>
       simp only [writes, List.mem_singleton, forall_eq] at hx
       cases h; exact writeN_other _ _ _ _ x hx
-    | cons d a b =>
+    | cons d a b | sapNew d a =>
       simp only [writes, List.mem_singleton, forall_eq] at hx
       cases h
       show write64 (write64 _ _ _) _ _ _ = _
@@ -290,6 +290,7 @@ theorem emit_implWP {o : Op} (ho : o.ok) (hs : o.straight = true) : ImplWP (kO o
   | cons d a b => exact (cons_impl ho.1 ho.2.1 ho.2.2.1 ho.2.2.2).toP
   | allocCons d => exact (allocCons_impl ho.1 ho.2).toP
   | allocObj d n st => exact (allocObj_impl ho.1 ho.2.1 ho.2.2.1).toP
+  | sapNew d a => exact (sapNew_impl ho.1 ho.2.1 ho.2.2).toP
   | allocVec k d n => exact allocVec_impl ho.1 ho.2.1 ho.2.2
   | _ => cases hs
 
@@ -429,6 +430,7 @@ theorem ARep.gcPre (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.
     · rw [e _ (by simp [uses]) ok.1, e _ (List.mem_cons_of_mem _ (.head _)) ok.2.1]; exact mk.congr cr
     · rw [e 17 (by simp [uses]) (by decide)]; exact ⟨mk.1.congr cr, mk.2.congr cr⟩
     · rw [e 17 (by simp [uses]) (by decide)]; exact ⟨mk.1.congr cr, mk.2.congr cr⟩
+    · rw [e 17 (by simp [uses]) (by decide)]; exact mk.congr cr
     · rw [e 17 (by simp [uses]) (by decide)]; exact mk.congr cr
     · rw [e 17 (by simp [uses]) (by decide)]; exact mk.congr cr
   · unfold Single; rw [cr _ (by simp [cfgWords])]; exact hc.one rfl

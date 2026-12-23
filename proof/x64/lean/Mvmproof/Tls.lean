@@ -11,7 +11,7 @@ the interpreter has the MV count at `#x10000090` (and its nargs in a state field
 
 The CPU's own words (`:percpu-ref`, `:percpu-set`) are the same with the GS base; and here too
 are `:atomic-xchg`, an exchange of a register with a word of the program's (one thread's run, so
-no other's store comes between), and `:fence`, which one thread does not see.
+no other's store comes between), `:fence`, which one thread does not see, and `:sap-addr`.
 -/
 namespace Mvmproof
 
@@ -35,6 +35,8 @@ inductive TOp where
   | cpuSet (off v : Nat)
   /-- `(atomic-xchg Vd Va Vs)`: Vd gets the word at `Va`, that gets `Vs` -/
   | xchg (d a v : Nat)
+  /-- `(sap-addr Vd Vs)`: the address a system-area pointer holds, as a fixnum -/
+  | sapAddr (d s : Nat)
   /-- `(fence)` -/
   | fence
   deriving Inhabited, DecidableEq
@@ -47,6 +49,7 @@ def TOp.ok : TOp → Prop
   | .cpuRef d off => okReg d ∧ off < 65536
   | .cpuSet off v => okReg v ∧ off < 65536
   | .xchg d a v => okReg d ∧ okReg a ∧ okReg v
+  | .sapAddr d s => okReg d ∧ okReg s
   | .fence => True
 
 /-- The vregs it reads. -/
@@ -54,6 +57,7 @@ def TOp.uses : TOp → List Nat
   | .load _ a _ => [a]
   | .store a v _ | .xchg _ a v => [a, v]
   | .cpuSet _ v => [v]
+  | .sapAddr _ s => [s]
   | _ => []
 
 /-- The bytes it reads or writes, in state `s`: address, count. -/
@@ -63,6 +67,7 @@ def TOp.span (fs gs : UInt64) (s : S) : TOp → UInt64 × Nat
   | .load _ a w | .store a _ w => (fs + s.reg a, 2 ^ w)
   | .cpuRef _ off | .cpuSet off _ => (gs + UInt64.ofNat off, 8)
   | .xchg _ a _ => (s.reg a, 8)
+  | .sapAddr _ p => (s.reg p - 1, 8)
   | .fence => (0, 0)
 
 /-- What it does, the window at `fs`, the CPU's words at `gs`. -/
@@ -75,6 +80,7 @@ def stepT (fs gs : UInt64) (s : S) : TOp → S
   | .cpuRef d off => s.set d (readZ s.mem (gs + UInt64.ofNat off) 8)
   | .cpuSet off v => { s with mem := writeN s.mem (gs + UInt64.ofNat off) (s.reg v) 8 }
   | .xchg d a v => { s.set d (readZ s.mem (s.reg a) 8) with mem := writeN s.mem (s.reg a) (s.reg v) 8 }
+  | .sapAddr d p => (s.set d (readZ s.mem (s.reg p - 1) 8 <<< 1)).clobber
   | .fence => s
 
 /-- The vregs unknown after it: `:get-nargs` goes through RAX, so VR is lost; so does a load
@@ -85,7 +91,7 @@ def kT (o : TOp) (K : Nat → Bool) : Nat → Bool :=
   | .load d a _ => fun v => (K v && v != d) || ((spilled d || spilled a) && v == 16 && v != d)
   | .cpuRef d _ => fun v => (K v || (spilled d && v == 16)) && v != d
   | .cpuSet _ s => fun v => K v || (spilled s && v == 16)
-  | .xchg d _ _ => fun v => (K v || v == 16) && v != d
+  | .xchg d _ _ | .sapAddr d _ => fun v => (K v || v == 16) && v != d
   | _ => K
 
 /-- `emit-xchg-mem-reg base s` -/
@@ -99,6 +105,9 @@ def xchgT (a v : Nat) : List UInt8 :=
     (match phys a with
      | some p => eXchgM p 0
      | none => ePush 13 ++ (loadV a 13 ++ eXchgM 13 0) ++ ePop 13)
+
+/-- `:sap-addr`'s first: the object's address, untagged, to RAX. -/
+def loadSapT (s : Nat) : List UInt8 := (if phys s = none then loadV s 0 else []) ++ eLea 0 ((phys s).getD 0) (-9)
 
 /-- The translator's code (`emit-tls-prefix` on). -/
 def emitT : TOp → List UInt8
@@ -128,6 +137,7 @@ def emitT : TOp → List UInt8
     (if phys v = none then loadV v 0 else []) ++
       ([0x65, rexW ((phys v).getD 0) 0, 0x89, modrm 0 ((phys v).getD 0) 4, 0x25] ++ le32 off)
   | .xchg d a v => xchgT a v ++ storeV d 0
+  | .sapAddr d s => loadSapT s ++ eLoadM 0 0 8 ++ eAlu 0x01 0 0 ++ (eMovRR (dest d) 0 ++ storeScratch d)
   | .fence => [0x0F, 0xAE, 0xF0]
 
 end Mvmproof

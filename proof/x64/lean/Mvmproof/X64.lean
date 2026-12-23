@@ -273,6 +273,12 @@ inductive Instr where
   | cmovl (d s : Nat)
   /-- `0F 05`.  No `Exec` rule: what it does is the kernel's (`Kernel.lean`) -/
   | syscall
+  /-- `0F 01 F9`: `rdtscp`.  Its values come from outside too (`Kernel.lean`) -/
+  | rdtscp
+  /-- `F0 REX.W 0F C1 /r`, `[disp32]`: `lock xadd [a], s` -/
+  | xaddAbs (a : UInt64) (s : Nat)
+  /-- `REX.W 83 /7 ib`, memory: `cmp qword [base + disp], imm8` -/
+  | cmpMI (base : Nat) (disp : UInt64) (imm : UInt8)
   /-- A float instruction.  No `Exec` rule either: it has its own step (`StepK`), so that what
   `Exec` runs is seen to leave the XMM registers alone -/
   | sse (i : FI)
@@ -577,6 +583,7 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
           | _ => none
         else if c.toNat = 0x05 then some (.syscall, 2)
         else if c.toNat = 0xAE ∧ m.toNat = 0xF0 then some (.mfence, 3)
+        else if c.toNat = 0x01 ∧ m.toNat = 0xF9 then some (.rdtscp, 3)
         else movzx8 (c :: m :: r')
       | [c] => if c.toNat = 0x05 then some (.syscall, 2) else none
       | [] => none
@@ -624,12 +631,23 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
             else none
           | [] => none
         else if c.toNat = 0x83 then
-          (absOperand (o.toNat / 4 % 2) r').bind fun (d, a) =>
+          match absOperand (o.toNat / 4 % 2) r' with
+          | some (d, a) =>
             if d = 7 then
               match r'.drop 6 with
               | i :: _ => some (.cmpAbs64 a i, 9)
               | [] => none
             else none
+          | none =>
+            match r' with
+            | m :: r'' =>
+              if m.toNat / 64 ≠ 3 ∧ m.toNat / 8 % 8 = 7 then
+                (memOperand (m.toNat / 64) (m.toNat % 8) (o.toNat % 2) r'').bind fun (bs, d, n) =>
+                  match r''.drop n with
+                  | i :: _ => some (.cmpMI bs d i, 4 + n)
+                  | [] => none
+              else none
+            | [] => none
         else if c.toNat = 0x87 then
           match r' with
           | m :: _ =>
@@ -659,6 +677,13 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
         else none
       | _ => none
     else if o.toNat = 0x65 then decodeGs r
+    else if o.toNat = 0xF0 then
+      match r with
+      | x :: z :: c :: r' =>
+        if x.toNat = 0x48 ∧ z.toNat = 0x0F ∧ c.toNat = 0xC1 then
+          (absOperand 0 r').map fun (d, a) => (.xaddAbs a d, 10)
+        else none
+      | _ => none
     else none
 
 /-- The float instructions, register forms, after a prefix `p` (0: none), and a REX one if
@@ -1138,6 +1163,11 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
       (let n := udividend (m.reg 2) (m.reg 0)
        let dv := (m.reg s).toNat
        { m with rip := next, reg := upd (upd m.reg 0 (UInt64.ofNat (n / dv))) 2 (UInt64.ofNat (n % dv)), zf, sf, cf, of })
+  | xaddAbs {m a s} : Exec next (.xaddAbs a s) m
+      ({ m with rip := next, reg := upd m.reg s (read64 m.mem a), mem := write64 m.mem a (read64 m.mem a + m.reg s) }.setFlags
+        (Alu.flags .add (read64 m.mem a) (m.reg s)))
+  | cmpMI {m b x imm} : Exec next (.cmpMI b x imm) m
+      ({ m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem (m.reg b + x)) (sx8 imm)))
   | cmovl {m d s} : Exec next (.cmovl d s) m
       { m with rip := next, reg := upd m.reg d (if m.sf != m.of then m.reg s else m.reg d) }
 
@@ -1376,7 +1406,12 @@ def exec1 (next : Nat) : Instr → X → Option X
       some { m with rip := next, reg := upd (upd m.reg 0 (UInt64.ofNat (n / dv))) 2 (UInt64.ofNat (n % dv)) }
     else none
   | .cmovl d s, m => some { m with rip := next, reg := upd m.reg d (if m.sf != m.of then m.reg s else m.reg d) }
+  | .xaddAbs a s, m =>
+    some ({ m with rip := next, reg := upd m.reg s (read64 m.mem a), mem := write64 m.mem a (read64 m.mem a + m.reg s) }.setFlags
+      (Alu.flags .add (read64 m.mem a) (m.reg s)))
+  | .cmpMI b x imm, m => some ({ m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem (m.reg b + x)) (sx8 imm)))
   | .syscall, _ => none
+  | .rdtscp, _ => none
   | .sse i, m => some (i.exec next m)
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') (hi : ∀ j, i ≠ .sse j) :

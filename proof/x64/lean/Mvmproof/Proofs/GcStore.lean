@@ -192,7 +192,7 @@ def MarksIn (C : UInt64 → Prop) (s : S) (M : Nat → UInt8) : Op → Prop
   | .objSet o idx _ => CardIn C M (s.reg o + UInt64.ofNat (8 * idx + 7))
   | .aset o i _ => CardIn C M (s.reg o + (s.reg i <<< 2) + 7)
   | .cons .. | .allocCons _ => BitIn C false M (s.reg 17) ∧ BitIn C true M (s.reg 17)
-  | .allocObj .. | .allocVec .. => BitIn C false M (s.reg 17)
+  | .allocObj .. | .sapNew .. | .allocVec .. => BitIn C false M (s.reg 17)
   | _ => True
 
 /-- The start of every theorem here. -/

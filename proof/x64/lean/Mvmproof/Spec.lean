@@ -139,6 +139,8 @@ inductive Op where
   /-- a new object of `n` slots and subtag `st` at VA: header, then zeros to its (16-byte
   aligned) end -/
   | allocObj (d : Nat) (n : Nat) (st : Nat)
+  /-- a system-area pointer at VA: an object of one word, `Va` as it is; VA moves past it -/
+  | sapNew (d a : Nat)
   /-- a new vector at VA whose element count is in `Vn` -/
   | allocVec (k : Vec) (d n : Nat)
   /-- collect unless VA < VL (signed), unless VA + `n` < VL -/
@@ -209,6 +211,9 @@ def zeroW (m : Nat → UInt8) (a : UInt64) : Nat → Nat → UInt8
 /-- The words of an object of `n` slots after its header: the padding word, the slots, and the
 alignment tail. -/
 def objWords (n : Nat) : Nat := 2 * ((n + 3) / 2) - 1
+
+/-- A system-area pointer's header word: one word, subtag #x16. -/
+def sapHeader : UInt64 := 0x116
 
 /-- Its header word. -/
 def objHeader (n st : Nat) : UInt64 := UInt64.ofNat (256 * n + st)
@@ -298,6 +303,9 @@ def step (s : S) : Op → Res
   | .allocObj d n st =>
     .next { s.alloc d (s.reg 17 + 9) (8 * objWords n + 8) with
       mem := zeroW (write64 s.mem (s.reg 17) (objHeader n st)) (s.reg 17 + 8) (objWords n) }
+  | .sapNew d a =>
+    .next { s.alloc d (s.reg 17 + 9) 16 with
+      mem := write64 (write64 s.mem (s.reg 17) sapHeader) (s.reg 17 + 8) (s.reg a) }
   /- a count that fits the header, and an object that ends below 2^64 (a negative count does
   neither) -/
   | .allocVec k d r =>
@@ -328,6 +336,7 @@ def Op.ok : Op → Prop
   | .cons d a b => okReg d ∧ d ≠ 17 ∧ okReg a ∧ okReg b
   | .allocCons d => okReg d ∧ d ≠ 17
   | .allocObj d n st => okReg d ∧ d ≠ 17 ∧ n < 65536 ∧ st < 256
+  | .sapNew d a => okReg d ∧ d ≠ 17 ∧ okReg a
   | .allocVec _ d n => okReg d ∧ d ≠ 17 ∧ okReg n
   | .gcCheckN n _ => 0 < n ∧ n < 2 ^ 31
   | .gcCheckR r _ _ => okReg r

@@ -3,6 +3,7 @@
    random registers, FP registers, spill slots and boxes in; what the spec (Fp.lean, stepFp) says
    checked after, and everything else unchanged.  And the block operations' (templates-blk.txt; Block.lean,
    stepB): objects at random places of one arena, so spans overlap; with the collector on, the exact cards.
+   And sap-new, sap-addr and the small traps (templates-trap.txt) on the paths the spec has.
    Operand lists where one vreg is both a pointer and a number are skipped, and counted.
    gcc -O1 -no-pie -w -o fptmpl fptmpl.c && ./fptmpl ../gen/templates-fp.txt [TRIALS] [SEED]   exit 0 = all right */
 #include <stdio.h>
@@ -152,6 +153,23 @@ static int blk(const char*nm,u64*a,int len){ int g=nm[2]=='g', op=!strcmp(nm+2+g
  if(g){ memset(page+len+1,0xCC,0x1ff); memcpy(page+len+0x200,cr,crn); if(!none&&W) for(u64 i=0;i<wl;i++){ u64 x=(u64)W+i; if(x>=org&&(x-org)>>9<nc) card0[(x-org)>>9]=0; } }
  tramp(); int b=0; for(int i=0;i<16;i++) if(i!=4&&!(i==0&&op==2&&res!=16)&&out[i]!=re[i]) b=1;
  if(memcmp(xin,xout,sizeof xin)) b=2; if(memcmp(fr,fr0,sizeof fr)||memcmp(area,ar0,AR)) b=3; if(memcmp(card,card0,sizeof card)) b=5; if(sp0!=sp1) b=4; if(flg>>10&1) b=6; return b; }
+/* sap-new, sap-addr, the frame's address and the small traps (templates-trap.txt; Spec.lean, Tls.lean, Frame.lean, Traps.lean) */
+static u64 tab[0x13200/8]; static u64 tsc(void){ unsigned l,h,c; __asm__("rdtscp":"=a"(l),"=d"(h),"=c"(c)); return (u64)h<<32|l; }
+static int trapop(const char*nm,u64*a){ static const char*ks[]={"sapnew","gc-sapnew","f-sapaddr","f-frameaddr","f-jitcall","f-hz","f-page","f-gcenter","f-gcleave","f-clock"}; int k;
+ for(k=0;k<10&&strcmp(nm,ks[k]);k++); if(k==10) return -1; if(k<2&&a[0]==17) return -2;                       /* outside Op.ok */
+ for(int i=0;i<16;i++){ in[i]=rnd(); hp[i]=rnd(); } for(int i=0;i<64;i++){ fr[i]=rnd(); bm[i]=rnd()&rnd(); } for(int i=0;i<4;i++) wd[i]=rnd(); for(int i=0;i<32;i++) xin[i]=rnd();
+ in[5]=(u64)(fr+48); if(k<2) in[12]=(u64)hp; u64 pb=(u64)hp-16*(rnd()%4000); u64*const HZ=(void*)0x10000CB8,*const BU=(void*)0x10000FB8,*const TB=(void*)0x10000DA8;
+ *(u64*)0x10000E00=pb; *(u64*)0x10000E18=(u64)bm; *HZ=rnd()|1; *BU=((u64)rnd()>>16&~15ULL)|16; *TB=rnd()%2?(u64)tab:0; for(int i=0;i<64;i++) tab[(0x13050-256)/8+i]=rnd(); tab[0x13050/8]=0;
+ if(k==2) setv(a[1],(u64)wd+9+8*(rnd()%3)); if(k==4){ in[6]=2*(u64)(page+0x800); memcpy(page+0x800,"\x48\xc7\xc0\x34\x12\0\0\xc3",8); }
+ if(k==6&&rnd()%2) in[6]=2*(rnd()%100000);
+ memcpy(fr0,fr,sizeof fr); memcpy(hp0,hp,sizeof hp); memcpy(wd0,wd,sizeof wd); memcpy(bm0,bm,sizeof bm); u64 re[16],w=0,hz=*HZ,bu=*BU,tb=*TB,t0=0,t1; memcpy(re,in,sizeof re); int d=-1,rax=1;
+ if(k<2){ d=a[0]; hp0[0]=0x116; hp0[1]=getv(a[1]); re[12]+=16; w=(u64)hp+9; rax=0; if(k==1){ u64 b=((u64)hp-pb)>>4; bm0[b/64]|=1ULL<<(b%64); } }
+ else if(k==2){ d=a[0]; memcpy(&w,(void*)(getv(a[1])-1),8); w*=2; rax=0; } else if(k==3){ d=a[0]; w=in[5]; }
+ else if(k==4){ rax=0; } else if(k==5) re[0]=hz; else if(k==6){ re[6]=2*bu; bu+=(((int64_t)in[6]>>1)+15)&~15ULL; rax=0; } else if(k<9) re[6]=in[15]; else rax=0;
+ if(d>=0){ int q=phys(d); if(q>=0) re[q]=w; else fr0[48-4-(d-8)]=w; if(q==0) rax=1; }
+ if(k==4) re[6]=in[6]/2; if(k==9) t0=tsc(); tramp(); int b=0; if(k==9){ t1=tsc(); if(out[0]&1||out[0]/2<t0||out[0]/2>t1) b=7; } if(k==4&&out[0]!=0x1234) b=7;
+ for(int i=0;i<16;i++) if(i!=4&&(i!=0||rax)&&out[i]!=re[i]) b=1; if(memcmp(xin,xout,sizeof xin)) b=2; if(sp0!=sp1) b=4; if(memcmp(bm,bm0,sizeof bm)) b=5;
+ if(memcmp(fr,fr0,sizeof fr)||memcmp(hp,hp0,sizeof hp)||memcmp(wd,wd0,sizeof wd)||*HZ!=hz||*BU!=bu||*TB!=tb||tab[0x13050/8]) b=3; return b; }
 int main(int ac,char**av){ FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):8; if(ac>3) s^=(u64)atoi(av[3])*0x9E3779B97F4A7C15ULL;
  page=mmap(0,4096,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
  mmap((void*)0x10000000,4096,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
@@ -160,7 +178,7 @@ int main(int ac,char**av){ FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):
  while(fgets(line,sizeof line,f)){ char*c=strstr(line," :"); char nm[32]; u64 a[6]={0}; if(!c){bad++;continue;} *c=0;
   sscanf(line,"%31s %lu %lu %lu %lu %lu %lu",nm,a,a+1,a+2,a+3,a+4,a+5); int len=0,k; unsigned v; for(char*p=c+2;sscanf(p," %2x%n",&v,&k)==1;p+=k) page[len++]=v; page[len]=0xC3; if(!strcmp(nm,"f-cardrange")) continue; n++;
   for(int t=0;t<trials;t++){
-   { int b=blk(nm,a,len); if(b==-3) continue; if(b==-2){ skip++; break; } if(b<0) b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b<0){ b=lane(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } } if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu %lu %lu %lu\n",b,nm,a[0],a[1],a[2],a[3],a[4],a[5]); continue; } } runs++;
+   { int b=trapop(nm,a); if(b==-1) b=blk(nm,a,len); if(b==-3) continue; if(b==-2){ skip++; break; } if(b<0) b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b<0){ b=lane(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } } if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu %lu %lu %lu\n",b,nm,a[0],a[1],a[2],a[3],a[4],a[5]); continue; } } runs++;
    for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=dbl();
    for(int i=0;i<8;i++) box[i]=rnd(); in[5]=(u64)(fr+48);
    int un=!strcmp(nm,"f-fpdunbox"), it=!strcmp(nm,"f-fpditof"), cm=!strncmp(nm,"f-fpdl",6)&&strcmp(nm,"f-fpdli");

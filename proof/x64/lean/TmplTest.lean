@@ -85,6 +85,7 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "cons", [d, a, b] => some (.cons d a b)
   | "alloccons", [d] => some (.allocCons d)
   | "allocobj", [d, n, st] => some (.allocObj d n st)
+  | "sapnew", [d, a] => some (.sapNew d a)
   | "allocarray", [d, n] => some (.allocVec .array d n)
   | "allocstring", [d, n] => some (.allocVec .string d n)
   | "allocu8", [d, n] => some (.allocVec .u8 d n)
@@ -190,7 +191,7 @@ def opDest : Op → Option Nat
   | .mov d _ | .li d _ | .add d _ _ | .sub d _ _ | .adds d _ _ | .subs d _ _ | .band d _ _
   | .bor d _ _ | .bxor d _ _ | .mul d _ _ | .div d _ _ | .mod d _ _ | .neg d _ | .inc d | .dec d
   | .shl d _ _ | .shr d _ _ | .sar d _ _ | .car d _ | .cdr d _ | .objRef d _ _ | .aref d _ _
-  | .cons d _ _ | .allocCons d | .allocObj d _ _ | .allocVec _ d _
+  | .cons d _ _ | .allocCons d | .allocObj d _ _ | .sapNew d _ | .allocVec _ d _
   | .load d _ _ | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _ | .arrayLen d _
   | .u8ref d _ _ => some d
   | _ => none
@@ -206,7 +207,7 @@ def clobbers : Op → Nat → Bool
 (`:consp`/`:atom` writing VN: the template reads VN after writing Vd). -/
 def excluded : Op → Bool
   | .consp d _ | .atom d _ => d == 19
-  | .cons d _ _ | .allocCons d | .allocObj d _ _ | .allocVec _ d _ => d == 17
+  | .cons d _ _ | .allocCons d | .allocObj d _ _ | .sapNew d _ | .allocVec _ d _ => d == 17
   | _ => false
 
 def gcBlk (o : BOp) : List UInt8 :=
@@ -225,7 +226,15 @@ def frameBytesOf (lhs : String) : Option (List UInt8) := do
   | "f-enter", [np] => some (emitF (.enter np))
   | "f-prologue", [n] => some (prologueT n)
   | "f-ret", [] => some retT
-  | "f-callind", [r] => some (callIndT r)
+  | "f-callind", [r] => some (callIndT false r)
+  | "f-jitcall", [] => some (callIndT true 0)
+  | "f-frameaddr", [d] => if spilled d then none else some (emitF (.frameAddr d))
+  | "f-hz", [] => some (emitTr .hz)
+  | "f-page", [] => some (emitTr .page)
+  | "f-gcenter", [] => some (emitTr (.safe false))
+  | "f-gcleave", [] => some (emitTr (.safe true))
+  | "f-clock", [] => some clockT
+  | "f-sapaddr", [d, s] => some (emitT (.sapAddr d s))
   | "f-call", [] => some (eCallTo 0)
   | "f-tailcall", [] => some (teardownT ++ eJmpTo 0)
   | "f-xchg", [d, a, v] => some (emitT (.xchg d a v))
@@ -310,7 +319,7 @@ def checkMarks (op : Op) (s0 : S) (x0 x : X) : List String :=
   | .objSet o idx _ => card (s0.reg o + UInt64.ofNat (8 * idx + 7))
   | .aset o i _ => card (s0.reg o + (s0.reg i <<< 2) + 7)
   | .cons .. | .allocCons _ => bit false ++ bit true
-  | .allocObj .. | .allocVec .. => bit false
+  | .allocObj .. | .sapNew .. | .allocVec .. => bit false
   | _ => []
 
 def check1 (op : Op) (gc : Bool) (code0 : List UInt8) (seed : Nat) : List String :=
@@ -367,7 +376,7 @@ def check1 (op : Op) (gc : Bool) (code0 : List UInt8) (seed : Nat) : List String
         | .aset o i _ => some (s0.reg o + (s0.reg i <<< 2) + 7)
         | .u8set o i _ => some (u8a s0 o i)
         | .store a _ _ => some (s0.reg a)
-        | .cons .. | .allocCons _ | .allocObj .. | .allocVec .. => some (s0.reg 17)
+        | .cons .. | .allocCons _ | .allocObj .. | .sapNew .. | .allocVec .. => some (s0.reg 17)
         | _ => none
       let e7 := match wr with
         | none => []

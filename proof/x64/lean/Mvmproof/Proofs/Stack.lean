@@ -344,6 +344,7 @@ def kF (k : Nat → Bool) (A : Act) : FOp → Nat → Bool
   | .slotSet _ _ => k
   | .slotAref d _ => fun v => (k v || v == 16) && v != d
   | .enter np => fun v => k v || (decide (4 < np) && v == 16)
+  | .frameAddr d => fun v => k v || v == d
 
 /-- The vregs `o` must know. -/
 def usesF : FOp → List Nat
@@ -610,6 +611,22 @@ theorem enter_impl {np : Nat} (hn : np ≤ 504) : ImplF (.enter np) := by
       simp only [kF, h1, h2] at hv ⊢; exact hv
     · cases hs
 
+theorem frameAddr_impl {d : Nat} (hd : okReg d) (hs : spilled d = false) : ImplF (.frameAddr d) := by
+  unfold ImplF
+  obtain ⟨p, hp⟩ : ∃ p, phys d = some p := by
+    cases h : phys d with
+    | some p => exact ⟨p, rfl⟩
+    | none => rw [phys_none hd h] at hs; cases hs
+  have hdp : dest d = p := by simp [dest, hp]
+  refine (seg_movRR (dest_lt d) (by decide : R16 5)).mono fun m m' h c k A A' hA _ hst _ => ?_
+  cases hst
+  have r' : m'.reg = upd m.reg p (m.reg 5) := by rw [h, hdp]
+  have hm : m'.mem = m.mem := by rw [h]
+  refine hA.regw (s' := A.s) (phys_ne hp) r' hm (fun v hv hk => ?_) (hA.flags.same rfl rfl (by rw [h]) (by rw [h]) (by rw [h])) rfl
+  simp only [kF, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hk
+  rw [vget_of_reg (phys_ne hp).2.1 r' hm v, if_neg fun h' => hk.2 (phys_inj h' hp)]
+  exact hA.regs v hv hk.1
+
 theorem emitF_impl {o : FOp} (ho : o.ok) (hi : match o with
     | .slotRef _ i | .slotSet i _ => i < 504 | .enter np => np ≤ 504 | _ => True) : ImplF o := by
   cases o with
@@ -619,6 +636,7 @@ theorem emitF_impl {o : FOp} (ho : o.ok) (hi : match o with
   | slotSet => exact slotSet_impl ho hi
   | slotAref => exact slotAref_impl ho.1 ho.2
   | enter => exact enter_impl hi
+  | frameAddr => exact frameAddr_impl ho.1 ho.2
 
 /-! ## Into a function and out -/
 

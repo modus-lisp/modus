@@ -103,7 +103,7 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .fr o => hasB code base a (emitF o) b
   | .call g => let off : Int := (ent g : Int) - b
     rel32B off && hasB code base a (eCallTo off) b
-  | .callInd r => hasB code base a (callIndT r) b
+  | .callInd j r => hasB code base a (callIndT j r) b
   | .ret => hasB code base a retT b
   | .tail g => let off : Int := (ent g : Int) - b
     rel32B off && hasB code base a (teardownT ++ eJmpTo off) b
@@ -140,6 +140,8 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .sys k => hasB code base a (sysT k) b
   | .serial => hasB code base a serialT b
   | .exit => hasB code base a exitT b
+  | .trap o => hasB code base a (emitTr o) b
+  | .clock => hasB code base a clockT b
   | .fp o => hasB code base a (emitFp gc o) b
   | .other _ => true
 
@@ -227,7 +229,7 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
   | call g | tail g =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
-  | fr _ | callInd _ | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ => exact hasB_sound h
+  | fr _ | callInd _ _ | trap _ | clock | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ => exact hasB_sound h
   | blk o =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, _, hasB_sound h.1, fun h1 h2 => by

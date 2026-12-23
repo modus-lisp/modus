@@ -32,7 +32,9 @@ def slStep (sp : UInt64) (cap : Nat) : Instr → SL → Option SL
   | .leaX d b i s x, (R, st) => if d ≠ 4 ∧ b ≠ 4 ∧ i ≠ 4 then some (upd R d (R b + (R i <<< UInt64.ofNat s) + x), st) else none
   | .leaI d i s x, (R, st) => if d ≠ 4 ∧ i ≠ 4 then some (upd R d ((R i <<< UInt64.ofNat s) + x), st) else none
   | .and32 d i, (R, st) => if d ≠ 4 then some (upd R d ((R d).toUInt32 &&& i).toUInt64, st) else none
-  | .aluImm op d i, (R, _ :: st) => if op = .add ∧ d = 4 ∧ i = 8 then some (R, st) else none
+  | .movImm d i, (R, st) => if d ≠ 4 then some (upd R d i, st) else none
+  | .aluImm op d i, (R, st) => if op ≠ .cmp ∧ d ≠ 4 then some (upd R d (op.val (R d) i), st) else
+      if op = .add ∧ d = 4 ∧ i = 8 ∧ st ≠ [] then some (R, st.tail) else none
   -- the third word down
   | .load d b i, (R, x :: y :: w :: st) => if d ≠ 4 ∧ b = 4 ∧ i = 16 then some (upd R d w, x :: y :: w :: st) else none
   | .lea d b i, (R, x :: y :: w :: st) => if d ≠ 4 ∧ b = 4 ∧ i = 16 then
@@ -63,6 +65,15 @@ structure SAt (sp : UInt64) (M0 : Nat → UInt8) (cap : Nat) (x : SL) (m : X) : 
   words : Words m.mem sp x.2
   len : x.2.length ≤ cap
   oth : ∀ a : Nat, a + 8 * cap < sp.toNat ∨ sp.toNat ≤ a → m.mem a = M0 a
+
+theorem SAt.reg {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} {R : Nat → UInt64} {st : List UInt64} {m m' : X} (h : SAt sp M0 cap (R, st) m)
+    {d : Nat} {v : UInt64} (hd : d ≠ 4) (hr : m'.reg = upd m.reg d v) (hm : m'.mem = m.mem) : SAt sp M0 cap (upd R d v, st) m' :=
+  ⟨fun p hp => by rw [hr]; simp only [upd]; split <;> first | rfl | exact h.regs p hp,
+    by rw [hr, upd_ne (Ne.symm hd)]; exact h.rsp, by rw [hm]; exact h.words, h.len, by rw [hm]; exact h.oth⟩
+
+theorem SAt.same {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} {x : SL} {m m' : X} (h : SAt sp M0 cap x m)
+    (hr : m'.reg = m.reg) (hm : m'.mem = m.mem) : SAt sp M0 cap x m' :=
+  ⟨by rw [hr]; exact h.regs, by rw [hr]; exact h.rsp, by rw [hm]; exact h.words, h.len, by rw [hm]; exact h.oth⟩
 
 theorem down_toNat {sp : UInt64} {n : Nat} (h : n ≤ sp.toNat) : (sp - UInt64.ofNat n).toNat = sp.toNat - n := by
   have := toNat_lt64 sp
@@ -223,14 +234,25 @@ theorem sl_step {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} (hc : 8 * cap ≤
         · exact regs s h.2
         · exact regs p hp
     · show upd (upd _ _ _) _ _ 4 = _; rw [upd_ne (Ne.symm h.2), upd_ne (Ne.symm h.1)]; exact rsp
+  case movImm d i =>
+    split at hx <;> cases hx
+    rename_i h
+    exact ⟨⟨_, .movImm⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h rfl rfl rfl⟩⟩
   case aluImm op d i =>
+    split at hx
+    · rename_i h
+      cases hx
+      exact ⟨⟨_, .aluImm h.1⟩, fun m' h' => by
+        cases h' with
+        | aluImm => exact ⟨rfl, reg1 h.2 (by rw [regs d h.2]) rfl rfl⟩
+        | cmpImm => exact absurd rfl h.1⟩
+    split at hx <;> cases hx
+    rename_i h
     cases st with
-    | nil => cases hx
+    | nil => exact absurd rfl h.2.2.2
     | cons w st =>
-      simp only at hx
-      split at hx <;> cases hx
-      rename_i h
-      obtain ⟨rfl, rfl, rfl⟩ := h
+      obtain ⟨rfl, rfl, rfl, -⟩ := h
+      dsimp only [List.tail_cons] at *
       refine ⟨⟨_, .aluImm (by decide)⟩, fun m' h' => ?_⟩
       cases h'
       simp only [List.length_cons] at rsp len
@@ -406,7 +428,7 @@ theorem sys_run {k : SysK} (hh : HasAt code base a (sysT k) b) (hm : m.rip = a) 
     (hn : nrOk (k.call (fun v => m.reg ((phys v).getD 0))).nr = true)
     (hw : ∀ x, x < (m.reg 4).toNat → (m.reg 4).toNat ≤ x + 64 → (κ l.length).wr x = none) :
     ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.fs = m.fs ∧
-      (∃ M, (∀ x, Below m 64 x → M x = m.mem x) ∧ l' = ⟨k.call (fun v => m.reg ((phys v).getD 0)), M⟩ :: l) ∧
+      (∃ M, (∀ x, Below m 64 x → M x = m.mem x) ∧ l' = .sys (k.call (fun v => m.reg ((phys v).getD 0))) M :: l) ∧
       m'.reg 0 = k.res (κ l.length).ret ∧ m'.reg 6 = k.res (κ l.length).ret ∧
       (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧ ∀ x, Below m 64 x → m'.mem x = (κ l.length).put m.mem x) m l := by
   obtain ⟨hb, he, rest, hd⟩ := hh
@@ -473,7 +495,7 @@ theorem Words.last {M : Nat → UInt8} {sp w : UInt64} : ∀ {st : List UInt64},
 theorem serial_run (hh : HasAt code base a serialT b) (hm : m.rip = a) (hsp : 40 ≤ (m.reg 4).toNat)
     (hw : ∀ x, (κ l.length).wr x = none) :
     ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.fs = m.fs ∧
-      (∃ e, (e.c.nr = 1 ∧ e.c.a1 = 1 ∧ e.c.a3 = 1 ∧ e.mem e.c.a2.toNat = (sarW (m.reg 6) 1).toUInt8) ∧ l' = e :: l) ∧
+      (∃ e, EvOk (fun _ => True) (.out (sarW (m.reg 6) 1).toUInt8) e ∧ l' = e :: l) ∧
       (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧ ∀ x, Below m 40 x → m'.mem x = m.mem x) m l := by
   obtain ⟨hb, he, rest, hd⟩ := hh
   unfold serialT at he hd
@@ -493,7 +515,7 @@ theorem serial_run (hh : HasAt code base a serialT b) (hm : m.rip = a) (hsp : 40
     have h2 : code.drop (a + serialPre.length - base) = syscallT ++ (serialPost ++ rest) := hd1
     exact drop_at (by omega) h2
   refine (sl_run (cap := 5) hsp serialPost_dec e3 (by omega) hd2 (by show m1.rip + 2 = _; rw [r1]) s2).keepFs.monoK
-    fun m' ⟨⟨r', s'⟩, f'⟩ => ⟨?_, f'.trans f1, ⟨_, ⟨x0, (s1.regs 7 (by decide)).trans q7, (s1.regs 2 (by decide)).trans q2, ?_⟩, rfl⟩,
+    fun m' ⟨⟨r', s'⟩, f'⟩ => ⟨?_, f'.trans f1, ⟨.sys _ _, ⟨x0, (s1.regs 7 (by decide)).trans q7, (s1.regs 2 (by decide)).trans q2, ?_⟩, rfl⟩,
       fun p h0 h6 => ?_, fun x hx => s'.oth x hx⟩
   · rw [r', he]; rfl
   · show m1.mem (m1.reg 6).toNat = _

@@ -467,15 +467,34 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    pointer, or the new box goes to VA (790), are compared but not run.  18 instructions: 98 -> 80; 9,160 of 9,209 functions have
    every instruction specified.  No bug found in the translator.
 
-Left, by count (80), in 49 functions:
+19. **SAPs and the small traps** (`Traps.lean`): `sap-new` (`Op`, a two-word object under the header
+   `#x116`, with the collector's start bit), `sap-addr` (`TOp`), `mov` of the frame's address
+   (`FOp.frameAddr`: a register gets it, and the rules then know nothing of that register), the clock
+   (`trap #x0310`, `Ins.clock`), `#x0532` (call a JIT page: `callInd true`), and `#x0311`, `#x0531`,
+   `#x0542`, `#x0543` (`Ins.trap`).
+
+   The counter's value comes from the kernel answers `κ`, as a system call's does (`KEv.tsc`), and is
+   an event of the program (`Ev.clock`): nothing is assumed of it, not even that it grows.
+
+   Three traps are specified on one path each, and the rule's premise (`TrOp.fine`) says which:
+   the rate of the counter already measured; the code arena there; no other live thread at a safe
+   region.  The other paths (measuring with `nanosleep`, `mmap`, telling or waiting for a collector in
+   another thread) are bytes of the template, compared with the translator's and not proved.
+
+   Checked: 1,219 templates, none different (this found the Lean `sap-addr` short of the
+   `mov rax, rax` the translator writes for a spilled destination; the image has none of those); 3.5
+   million runs on the CPU on the paths above, none wrong; 24 planted errors, all caught.
+   29 instructions: 80 -> 51; 9,180 of 9,209 functions have every instruction specified.  No bug
+   found in the translator.
+
+Left, by count (51), in 29 functions:
 
 - 37 context switches (`save-ctx` 12, `restore-ctx` 25: actors and coroutines).  A run here has
   one stack; these need several.
-- 30 traps: `#x0531` 7 (a page for the JIT), `#x0311` 5 and `rdtscp` 3 (clocks), `#x0542`/`#x0543` 7
-  (safe regions of the stop-the-world), `#x0544` 2 (collect now), `#x0540` 2 (`clone`), `#x0532` 2
-  (call a JIT page), `#x0520`, `#x0400`.
+- 6 traps: `#x0544` 2 (collect now), `#x0540` 2 (`clone`), `#x0520` (signal handlers), `#x0400`
+  (AP-SCHEDULER).
 - 5 `kernel`s: AES-CTR, GHASH, `cpuid`.
-- 4 `sap-new`/`sap-addr`, 3 privileged (`hlt`, `cli`, `sti`), and 1 `mov` from the frame pointer.
+- 3 privileged (`hlt`, `cli`, `sti`).
 
 ## Open decisions 
 

@@ -54,6 +54,8 @@ inductive FOp where
   | slotAref (d i : Nat)
   /-- the FRAME-ENTER trap: arguments 4 ... np-1 from the caller's pushed words to their slots -/
   | enter (np : Nat)
+  /-- `mov Vd VFP`: the frame's address, which the spec does not say -/
+  | frameAddr (d : Nat)
   deriving DecidableEq, Repr
 
 def Act.set (A : Act) (d : Nat) (w : UInt64) : Act := { A with s := A.s.set d w }
@@ -81,11 +83,13 @@ def stepF (n : Nat) (K : Nat → Bool) (A : Act) : FOp → Option Act
       (A.slot i).map fun w => { A.set d w with s := (A.s.set d w).clobber } else none
   | .enter np =>
     if np - 4 ≤ A.up.length ∧ np ≤ n then some { A with slot := enterSlots A.up A.slot (np - 4) } else none
+  | .frameAddr _ => some A   -- `d` is unknown after it (`kF`)
 
 def FOp.ok : FOp → Prop
   | .push r | .pop r | .slotRef r _ | .slotSet _ r => okReg r
   | .slotAref d i => okReg d ∧ okReg i
   | .enter _ => True
+  | .frameAddr d => okReg d ∧ spilled d = false
 
 /-! ## The templates -/
 
@@ -115,6 +119,7 @@ def emitF : FOp → List UInt8
     (match phys i with | some p => eMovRR 0 p | none => loadV i 0) ++ eShImm 4 0 2 ++ eNeg 0 ++
       eAlu 0x01 0 5 ++ eLoadM (dest d) 0 (-96) ++ storeScratch d
   | .enter np => enterT (np - 4)
+  | .frameAddr d => eMovRR (dest d) 5
 
 /-- `emit-function-prologue` for `n` frame slots: RBX saved at `[rbp - 8]` -/
 def prologueT (n : Nat) : List UInt8 :=

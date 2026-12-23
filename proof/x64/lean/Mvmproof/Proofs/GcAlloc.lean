@@ -27,6 +27,8 @@ def allocObjG (d n st : Nat) : List UInt8 :=
   eMovImm 0 (objHeader n st) ++ eStoreM 12 0 0 ++ [0x31, 0xC0] ++ zerosT (objWords n) ++ markT false 12 ++
   allocTail d 9 (8 * objWords n + 8 : Nat)
 
+def sapNewG (d a : Nat) : List UInt8 := sapBodyT a ++ markT false 12 ++ allocTail d 9 16
+
 def vecHeadG (k : Vec) (n : Nat) : List UInt8 :=
   ePush 12 ++ movRax n ++ (if k.tagged then eShImm 7 0 1 else []) ++ ePush 0 ++
   eShImm 4 0 8 ++ eAluImm 1 0x0D 0 k.subtag ++ eStoreM 12 0 0 ++ markT false 12 ++ ePop 0 ++
@@ -282,6 +284,41 @@ theorem allocObjG_impl {d n st : Nat} (hd : okReg d) (hd17 : d ≠ 17) (hn : n <
   refine zeroW_congr _ _ ?_ _
   rw [write64_eq_writeN, write64_eq_writeN]
   exact writeN_congr _ _ _ _ (hp.mem x hx hs)
+
+/-! ## `sap-new` -/
+
+theorem sapNewG_impl {d a : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a) :
+    ImplA (kalloc true d) (.sapNew d a) (sapNewG d a) := by
+  unfold sapNewG
+  have hS := ((seg_sapBody ha).seq mark0).seq
+    (seg_allocTail hd (tag := 9) (size := 16) (by decide) (by decide) (by decide) (by decide) (by decide))
+  refine (hS.toP _).mono ?_
+  rintro m m' - ⟨mK, ⟨m1, hB, hK⟩, m2, r2, e2, r', e1', e2'⟩ C s s' hst hp
+  simp only [step, Res.next.injEq] at hst; subst hst
+  have hc := hp.coll
+  have h12 : m.reg 12 = s.reg 17 := hp.rep.1 17 (by decide) rfl
+  have hH : ∀ i : Nat, i < 16 → Heapy C m (m.reg 12 + i.toUInt64) := by
+    rw [h12]; exact hp.heap (s.reg 17, 16) (List.mem_singleton.mpr rfl)
+  obtain ⟨e, r⟩ := hB (Heapy.readable hH)
+  rw [hp.rep.1 a ha rfl] at e
+  have kept : ∀ b, Kept m b → read64 m1.mem b = read64 m.mem b := fun b hb => by
+    have cl := Heapy.clear hH hb
+    rw [e, read64_write64_dj _ _ (show Dj (m.reg 12 + 8) b from cl.dj (k := 8) (by decide) (by decide)),
+      read64_write64_dj _ _ (cl.dj0 (by decide) (by decide))]
+  have r12 := r 12 (by decide)
+  obtain ⟨gK, fK⟩ := hK C m hc (r 4 (by decide))
+    (by rw [r12, h12]; exact BitIn.congr (fun a ha => kept a (.inr ha)) hp.marks)
+  have kept2 : ∀ b, Kept m b → read64 mK.mem b = read64 m.mem b := fun b hb => by
+    rw [← kept b hb]; exact read64_agree fun i hi => fK _ (hc.keptFar hb i hi)
+  refine gcPost_of (M := mK.mem) hc (alloc_finish (c := true) (d := d) (w := s.reg 17 + 9)
+    (size := 16) (s := s) (m := m) (m1 := mK) (m2 := m2) hd hd17 hp.rep
+    (fun _ _ => rfl) (fun q hq => by rw [gK, r q hq]) (fun h => by cases h)
+    (fun v hv => kept2 _ (.inl ⟨v, hv, rfl⟩)) (by rw [r2, gK, r12, h12]; rfl) e2 r' e1' e2' rfl)
+    (fun x hx hs => ?_) (fun a ha => kept2 a (.inr ha))
+  rw [fK x hx, e, h12]
+  show write64 _ _ _ _ = write64 _ _ _ _
+  rw [write64_eq_writeN, write64_eq_writeN, write64_eq_writeN, write64_eq_writeN]
+  exact writeN_congr _ _ _ _ (writeN_congr _ _ _ _ (hp.mem x hx hs))
 
 /-! ## The vectors -/
 

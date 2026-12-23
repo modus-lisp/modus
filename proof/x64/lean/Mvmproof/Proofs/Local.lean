@@ -24,6 +24,7 @@ def uses : Op → List Nat
   | .cmpImm a _ | .testImm a _ => [a]
   | .aset o i s | .u8set o i s => [o, i, s]
   | .cons _ a b => [a, b, 17]
+  | .sapNew _ a => [a, 17]
   | .allocCons _ | .allocObj .. => [17]
   | .allocVec _ _ n => [n, 17]
   | .gcCheck | .gcCheckN .. => [17, 18]
@@ -35,7 +36,7 @@ def defs : Op → List Nat
   | .bor d _ _ | .bxor d _ _ | .mul d _ _ | .div d _ _ | .mod d _ _ | .neg d _ | .inc d | .dec d
   | .shl d _ _ | .shr d _ _ | .sar d _ _ | .car d _ | .cdr d _ | .objRef d _ _ | .aref d _ _ | .u8ref d _ _
   | .load d _ _ | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _ | .arrayLen d _ => [d]
-  | .cons d _ _ | .allocCons d | .allocObj d _ _ | .allocVec _ d _ => [d, 17]
+  | .cons d _ _ | .allocCons d | .allocObj d _ _ | .sapNew d _ | .allocVec _ d _ => [d, 17]
   | _ => []
 
 /-- `K` without the vregs in `ds`. -/
@@ -193,6 +194,10 @@ theorem step_local {K : Nat → Bool} {O : UInt64 → Prop} {s s0 : S} (h : Agre
     have e17 := r17 (hu 17 (by simp [uses]))
     rw [step, step, h.reg a ho.2.2.1 (hu a (by simp [uses])), h.reg b ho.2.2.2 (hu b (by simp [uses])), e17]
     exact (h.alloc e17 d _ _).setMem fun x hx => writeN_congr _ _ _ _ (writeN_congr _ _ _ _ (h.mem x hx))
+  | sapNew d a =>
+    have e17 := r17 (hu 17 (by simp [uses]))
+    rw [step, step, h.reg a ho.2.2 (hu a (by simp [uses])), e17]
+    exact (h.alloc e17 d _ _).setMem fun x hx => writeN_congr _ _ _ _ (writeN_congr _ _ _ _ (h.mem x hx))
   | allocCons d =>
     have e17 := r17 (hu 17 (by simp [uses]))
     rw [step, step, e17]; exact h.alloc e17 d _ _
@@ -236,7 +241,7 @@ theorem reads_local {K : Nat → Bool} {O : UInt64 → Prop} {s s0 : S} (h : Agr
     simp only [reads, writes, h.reg a ho.1 (hu a (by simp [uses])), and_self]
   | aset a i b =>
     simp only [reads, writes, h.reg a ho.1 (hu a (by simp [uses])), h.reg i ho.2.1 (hu i (by simp [uses])), and_self]
-  | cons d a b | allocObj d n st => simp only [reads, writes, r17 (hu 17 (by simp [uses])), and_self]
+  | cons d a b | allocObj d n st | sapNew d a => simp only [reads, writes, r17 (hu 17 (by simp [uses])), and_self]
   | allocVec k d n =>
     simp only [reads, writes, r17 (hu 17 (by simp [uses])), h.reg n ho.2.2 (hu n (by simp [uses])), and_self]
   | u8ref d a i =>

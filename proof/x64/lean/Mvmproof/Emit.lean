@@ -373,6 +373,9 @@ def storeT (a v w : Nat) : List UInt8 :=
   (if phys v = none then ePop 13 else []) ++
   (if phys a = none then ePop atmp else [])
 
+/-- RAX to Vd. -/
+def fromRax (d : Nat) : List UInt8 := (if dest d = 0 then [] else eMovRR (dest d) 0) ++ storeScratch d
+
 /-! ## Slice 4: allocation (no start / cons-kind bitmap) -/
 
 /-- `emit-lea d base off` -/
@@ -403,6 +406,13 @@ def zerosT : Nat → List UInt8
 def allocObjT (d n st : Nat) : List UInt8 :=
   eMovImm 0 (objHeader n st) ++ eStoreM 12 0 0 ++ [0x31, 0xC0] ++ zerosT (objWords n) ++
   allocTail d 9 (8 * objWords n + 8 : Nat)
+
+/-- `:sap-new`: the header and the word, the word first when it is in RAX (VR). -/
+def sapBodyT (a : Nat) : List UInt8 :=
+  let hdr := eMovImm 0 sapHeader ++ eStoreM 12 0 0
+  if phys a = some 0 then stAlloc a 8 ++ hdr else hdr ++ stAlloc a 8
+
+def sapNewT (d a : Nat) : List UInt8 := sapBodyT a ++ allocTail d 9 16
 
 /-- A vreg to RAX, always with a `mov` (`mov rax, rax` for VR) -/
 def movRax (v : Nat) : List UInt8 :=
@@ -519,6 +529,7 @@ def emit : Op → List UInt8
   | .allocCons d =>
     eMovRR (dest d) 12 ++ eAluImm 1 0x0D (dest d) 1 ++ eAluImm 0 0x05 12 16 ++ storeScratch d
   | .allocObj d n st => allocObjT d n st
+  | .sapNew d a => sapNewT d a
   | .allocVec k d n => allocVecT k d n
   -- the two routines' labels 0x100 and 0x200 bytes after the template (`gen/templates.lisp`)
   | .gcCheck => gcCheckT (eCallTo 0x100)

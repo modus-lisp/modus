@@ -408,6 +408,7 @@ def writes (s : S) : Op → List (UInt64 × Nat)
   | .u8set o i _ => [(u8a s o i, 1)]
   | .cons .. => [(s.reg 17, 16)]
   | .allocObj _ n _ => [(s.reg 17, 8 * objWords n + 8)]
+  | .sapNew .. => [(s.reg 17, 16)]
   | .allocVec k _ r => [(s.reg 17, if k = .string then 8 else k.bytes (k.count (s.reg r)))]
   | _ => []
 

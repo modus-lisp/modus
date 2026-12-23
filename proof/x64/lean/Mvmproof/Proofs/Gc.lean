@@ -17,6 +17,7 @@ def emitG (g k : Int) : Op → Option (List UInt8)
   | .cons d a b => some (consG d a b k)
   | .allocCons d => some (allocConsG d k)
   | .allocObj d n st => some (allocObjG d n st)
+  | .sapNew d a => some (sapNewG d a)
   | .allocVec v d n => some (allocVecG v d n)
   | _ => none
 
@@ -28,7 +29,7 @@ theorem emitG_stores {o : Op} {c : List UInt8} (g k : Int) (ho : o.ok) (he : emi
     match o with
     | .setcar .. | .setcdr .. | .objSet .. => ImplG (fun _ => false) o c
     | .aset ob _ v => ImplG (kaset ob v) o c
-    | .allocObj d _ _ | .allocVec _ d _ => ImplA (kalloc true d) o c
+    | .allocObj d _ _ | .sapNew d _ | .allocVec _ d _ => ImplA (kalloc true d) o c
     | _ => True := by
   cases o <;> first | trivial | (simp only [emitG, Option.some.injEq] at he; subst he; simp only [Op.ok] at ho)
   · exact setcarG_impl g ho.1 ho.2
@@ -36,6 +37,7 @@ theorem emitG_stores {o : Op} {c : List UInt8} (g k : Int) (ho : o.ok) (he : emi
   · exact objSetG_impl g ho.1 ho.2.1 ho.2.2
   · exact asetG_impl g ho.1 ho.2.1 ho.2.2
   · exact allocObjG_impl ho.1 ho.2.1 ho.2.2.1
+  · exact sapNewG_impl ho.1 ho.2.1 ho.2.2
   · exact allocVecG_impl ho.1 ho.2.1 ho.2.2
 
 end Mvmproof

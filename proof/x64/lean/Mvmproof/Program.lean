@@ -1,3 +1,4 @@
+import Mvmproof.Traps
 import Mvmproof.Proofs.Lift
 import Mvmproof.Tls
 import Mvmproof.Block
@@ -64,8 +65,9 @@ inductive Ins where
   | br (o : Op) (t : Nat)
   | fr (o : FOp)
   | call (g : Nat)
-  /-- `call-ind Vr`: the function whose tagged address `Vr` holds -/
-  | callInd (r : Nat)
+  /-- `call-ind Vr`: the function whose tagged address `Vr` holds; `jit`: `trap #x0532`
+  (%JIT-CALL), the address in V0 a fixnum -/
+  | callInd (jit : Bool) (r : Nat)
   | ret
   | tail (g : Nat)
   /-- an instruction that does nothing: `:nop`, `:write-barrier` (a stub), and the frame-alloc and
@@ -101,6 +103,10 @@ inductive Ins where
   | serial
   /-- `trap #x0500`: `exit_group(V0 >> 1)` -/
   | exit
+  /-- `trap #x0311`, `#x0531`, `#x0542`, `#x0543` (`Traps.lean`) -/
+  | trap (o : TrOp)
+  /-- `trap #x0310`: VR gets the time-stamp counter, a fixnum -/
+  | clock
   /-- a double-float instruction on the FP registers (`Fp.lean`) -/
   | fp (o : FpOp)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
@@ -131,6 +137,9 @@ def kBack (K K1 : Nat → Bool) : Nat → Bool :=
 def Op.isBr : Op → Bool
   | .br | .beq | .bne | .blt | .bge | .ble | .bgt | .bvs | .bnull _ | .bnnull _ => true
   | _ => false
+
+/-- A called function's tagged address, from the word in the vreg. -/
+def tgt (jit : Bool) (w : UInt64) : UInt64 := if jit then sarW w 1 + 3 else w
 
 /-- The register `call-ind Vr` destroys: the vreg's own, or RAX. -/
 def indK (r : Nat) (K : Nat → Bool) : Nat → Bool := fun v => K v || v == (if spilled r then 16 else r)
@@ -229,8 +238,8 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | call {f pc z A K R F g s1 K1 w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.ret s1 K1 w) →
       Runs E P gc f (pc + 1) z (A.back s1 w) (kBack K K1) R → Runs E P gc f pc z A K R
-  | callInd {f pc z A K R F q g s1 K1 w} : P.fn f = some F → Fits F.n A.stack.length z →
-      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (A.s.reg q) = some g →
+  | callInd {f pc z A K R F j q g s1 K1 w} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.ret s1 K1 w) →
       Runs E P gc f (pc + 1) z (A.back s1 w) (kBack (indK q K) K1) R → Runs E P gc f pc z A K R
   /-- a longjmp out of the callee to a handler of the caller's or further out: the caller leaves
@@ -238,16 +247,16 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | callT {f pc z A K F g d s Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.thr d s Kt B KB w) →
       Runs E P gc f pc z A K (.thr d s Kt A K w)
-  | callIndT {f pc z A K F q g d s Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
-      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (A.s.reg q) = some g →
+  | callIndT {f pc z A K F j q g d s Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.thr d s Kt B KB w) →
       Runs E P gc f pc z A K (.thr d s Kt A K w)
   /-- the callee exits -/
   | callX {f pc z A K F g c s w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.exit c s w) →
       Runs E P gc f pc z A K (.exit c s w)
-  | callIndX {f pc z A K F q g c s w} : P.fn f = some F → Fits F.n A.stack.length z →
-      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (A.s.reg q) = some g →
+  | callIndX {f pc z A K F j q g c s w} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.exit c s w) →
       Runs E P gc f pc z A K (.exit c s w)
   /-- with the handlers it armed disarmed -/
@@ -337,6 +346,16 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       Runs E P gc f (pc + 1) z { A with s := A.s.clobber, w := .out (sarW (A.s.reg 0) 1).toUInt8 :: A.w, fp := fun _ => none }
         (fun v => K v || v == 0 || v == 16) R →
       Runs E P gc f pc z A K R
+  /-- one of the small traps on its described path (`TrOp.fine`), its words the program's -/
+  | trap {f pc z A K R F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.trap o) →
+      Fits F.n (A.stack.length + o.extra) z → (∀ v ∈ o.uses, K v = false) → o.fine A.s.mem →
+      (∀ a ∈ o.words A.s.mem, ∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) →
+      Runs E P gc f (pc + 1) z { A with s := stepTr A.s o } (kTr o K) R → Runs E P gc f pc z A K R
+  /-- the clock read: what it says comes from outside, as the kernel's answers do -/
+  | clock {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clock →
+      Runs E P gc f (pc + 1) z { A with s := (A.s.set 16 ((E.kern A.w.length).ret <<< 1)).clobber, w := .clock :: A.w, fp := fun _ => none }
+        (fun v => K v && v != 16) R →
+      Runs E P gc f pc z A K R
   | exit {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .exit →
       K 0 = false → Runs E P gc f pc z A K (.exit (sarW (A.s.reg 0) 1) A.s A.w)
 
@@ -376,6 +395,7 @@ theorem stepF_w {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF n
     · obtain ⟨w, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
     · cases h
   · split at h <;> cases h; rfl
+  · cases h; rfl
 
 theorem stepF_fp {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF n K A o = some A') : A'.fp = A.fp := by
   cases o <;> simp only [stepF] at h
@@ -389,6 +409,7 @@ theorem stepF_fp {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF 
     · obtain ⟨w, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
     · cases h
   · split at h <;> cases h; rfl
+  · cases h; rfl
 
 theorem stepF_hd {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF n K A o = some A') :
     A'.hd = A.hd ∧ A'.hd0 = A.hd0 := by
@@ -403,6 +424,7 @@ theorem stepF_hd {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF 
     · obtain ⟨w, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact ⟨rfl, rfl⟩
     · cases h
   · split at h <;> cases h; exact ⟨rfl, rfl⟩
+  · cases h; exact ⟨rfl, rfl⟩
 
 /-- A run longjmps to no handler deeper than the ones armed at its start. -/
 theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
@@ -414,7 +436,7 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
   | fp _ _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepFp_same hs).2.1] at this; exact this
-  | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ _ ih => exact fun e => ih e
+  | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ _ ih | trap _ _ _ _ _ _ _ _ ih | clock _ _ _ _ ih => exact fun e => ih e
   | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih => intro d s Kt B KB w e; cases e; exact ih rfl
   | ret | callX | callIndX | exit | sysX => intro _ _ _ _ _ _ e; cases e
   | tail _ _ _ _ _ ih => exact fun e => ih e
@@ -449,10 +471,10 @@ def brBytes (o : Op) (off : Int) : List UInt8 :=
 def KindAt (code : List UInt8) (base T : Nat) : Prop :=
   base ≤ T ∧ ∃ rest, code.drop (T - base) = consBitT ++ rest
 
-/-- `sub p, 3`, `call p`, RAX loaded first for a spilled vreg. -/
+/-- `sub p, 3` (for the JIT's call `sar p, 1`), `call p`, RAX loaded first for a spilled vreg. -/
 def eCallReg (p : Nat) : List UInt8 := if p < 8 then [0xFF, modrm 3 2 p] else [0x41, 0xFF, modrm 3 2 p]
-def callIndT (r : Nat) : List UInt8 :=
-  (if spilled r then loadV r 0 else []) ++ eAluImm 5 0x2D (dest r) 3 ++ eCallReg (dest r)
+def callIndT (jit : Bool) (r : Nat) : List UInt8 :=
+  (if spilled r then loadV r 0 else []) ++ (if jit then eShImm 7 (dest r) 1 else eAluImm 5 0x2D (dest r) 3) ++ eCallReg (dest r)
 
 /-- A no-op's code. -/
 def skipT (one : Bool) : List UInt8 := if one then [0x90] else []
@@ -655,7 +677,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .br o t => ∃ off, rel32 off ∧ (b : Int) + off = adr t ∧ HasAt code base a (brBytes o off) b
   | .fr o => HasAt code base a (emitF o) b
   | .call g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (eCallTo off) b
-  | .callInd r => HasAt code base a (callIndT r) b
+  | .callInd j r => HasAt code base a (callIndT j r) b
   | .ret => HasAt code base a retT b
   | .tail g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (teardownT ++ eJmpTo off) b
   | .skip one => HasAt code base a (skipT one) b
@@ -679,6 +701,8 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .sys k => HasAt code base a (sysT k) b
   | .serial => HasAt code base a serialT b
   | .exit => HasAt code base a exitT b
+  | .trap o => HasAt code base a (emitTr o) b
+  | .clock => HasAt code base a clockT b
   | .fp o => HasAt code base a (emitFp gc o) b
   | .other _ => True
 

@@ -5,6 +5,7 @@ import Mvmproof.Proofs.Cenv
 import Mvmproof.Proofs.CopyArgs
 import Mvmproof.Proofs.HandlerRun
 import Mvmproof.Proofs.Syscall
+import Mvmproof.Proofs.Traps
 import Mvmproof.Proofs.FpSeg
 import Mvmproof.Proofs.BlkRep
 
@@ -124,6 +125,14 @@ theorem Here.room64 {E : Env} {n z : Nat} {c : Ctx} {K : Nat → Bool} {A : Act}
   rw [h.slots] at hg
   unfold Fits at hf; unfold Env.room
   show c.lo + 64 ≤ _; omega
+
+theorem Here.roomN {E : Env} {n z k : Nat} {c : Ctx} {K : Nat → Bool} {A : Act} {L : List Hfr} {m : X}
+    (h : Here E n z c K A L m) (hf : Fits n (A.stack.length + k) z) : c.room m (40 + 8 * k) := by
+  have hg := h.rep.geo; have hp := h.pos
+  have e : c.lo = E.lo := by rw [← h.env]
+  rw [h.slots] at hg
+  unfold Fits at hf; unfold Env.room
+  show c.lo + (40 + 8 * k) ≤ _; omega
 
 theorem phys_4 {v : Nat} (h : phys v = some 3) : v = 4 := phys_inj h (show phys 4 = some 3 from rfl)
 
@@ -343,6 +352,7 @@ theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat �
       · obtain ⟨hk, T, hT, hkT⟩ := hx; obtain ⟨hb, he, rest, hd⟩ := hh
         exact runK (allocConsG_impl hok.1 hok.2) hk hT hkT hb he hd
       · exact run (allocObjG_impl hok.1 hok.2.1 hok.2.2.1).toG hh
+      · exact run (sapNewG_impl hok.1 hok.2.1 hok.2.2).toG hh
       · exact run (allocVecG_impl hok.1 hok.2.1 hok.2.2).toG hh
     · have hh : HasAt code base a (emit o) b := by
         cases o <;> first | (cases hs; done) | (simp only [InsAt, if_neg hgm] at hI; exact hI)
@@ -438,9 +448,9 @@ theorem ARep.ret {c : Ctx} {K : Nat → Bool} {A : Act} {m m' : X} (h : ARep c K
 
 /-- An indirect call up to the callee's first byte: the address to a register, the call. -/
 theorem callInd_go {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat → Nat} {E : Env} {n z : Nat}
-    {c : Ctx} {K : Nat → Bool} {A : Act} {L : List Hfr} {a b q g : Nat} {m : X} {Q : X → List KEv → Prop} {l : List KEv}
-    (hI : InsAt code base gc ent obj adr a b (.callInd q)) (hb64 : b < 2 ^ 64) (hq : okReg q) (hkq : K q = false)
-    (hw : (A.s.reg q).toNat = obj g + 3) (H : Here E n z c K A L m) (hm : m.rip = a)
+    {c : Ctx} {K : Nat → Bool} {A : Act} {L : List Hfr} {a b q g : Nat} {j : Bool} {m : X} {Q : X → List KEv → Prop} {l : List KEv}
+    (hI : InsAt code base gc ent obj adr a b (.callInd j q)) (hb64 : b < 2 ^ 64) (hq : okReg q) (hkq : K q = false)
+    (hw : (tgt j (A.s.reg q)).toNat = obj g + 3) (H : Here E n z c K A L m) (hm : m.rip = a)
     (k : ∀ m1 m2 : X, Here E n z c (indK q K) { A with s := A.s.clobber } L m1 → m1.reg 4 = m.reg 4 →
       m1.mem = m.mem → m2.reg = upd m1.reg 4 (m1.reg 4 - 8) →
       m2.mem = write64 m1.mem (m1.reg 4 - 8) (UInt64.ofNat b) → m2.fs = m1.fs ∧ m2.gs = m1.gs → m2.rip = obj g →
@@ -449,19 +459,28 @@ theorem callInd_go {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : N
   obtain ⟨hb, he, rest, hd⟩ := hI
   have hd4 := (dest_ne q).1
   -- the register holds the function's address
-  have pre : Seg ((if spilled q then loadV q 0 else []) ++ eAluImm 5 0x2D (dest q) 3) (fun m m' =>
+  have pre : Seg ((if spilled q then loadV q 0 else []) ++ (if j then eShImm 7 (dest q) 1 else eAluImm 5 0x2D (dest q) 3)) (fun m m' =>
       ARep c K A m → ARep c (indK q K) { A with s := A.s.clobber } m' ∧ m'.reg 4 = m.reg 4 ∧
-        m'.reg (dest q) = A.s.reg q - 3 ∧ m'.mem = m.mem) := by
-    have hsub := seg_aluImm (op := .sub) (by decide) (dest_lt q) (imm := 3) (by decide) (by decide)
+        m'.reg (dest q) = tgt j (A.s.reg q) - 3 ∧ m'.mem = m.mem) := by
+    have hsub : Seg (if j then eShImm 7 (dest q) 1 else eAluImm 5 0x2D (dest q) 3) (fun m m' =>
+        m'.reg = upd m.reg (dest q) (tgt j (m.reg (dest q)) - 3) ∧ m'.mem = m.mem) := by
+      cases j with
+      | false => exact seg_aluImm (op := .sub) (by decide) (dest_lt q) (imm := 3) (by decide) (by decide)
+      | true =>
+        refine (seg_shImm .sar (dest_lt q) (n := 1) (by decide)).mono fun m m' h => ⟨?_, h.2⟩
+        rw [h.1]; congr 1
+        show sarW _ 1 = sarW _ 1 + 3 - 3
+        rw [UInt64.add_sub_cancel]
     cases hpq : phys q with
     | some p =>
       have hns := phys_some_not_spilled hpq
       have hdq : dest q = p := by simp [dest, hpq]
-      simp only [hns, hdq, Bool.false_eq_true, ↓reduceIte] at hsub ⊢
+      rw [hdq] at hsub ⊢
+      simp only [hns, Bool.false_eq_true, if_false]
       refine (Seg.nil.seq hsub).mono fun m m' ⟨m1, h1, h2⟩ hA => ?_
       subst h1
       have e : m1.reg p = A.s.reg q := by rw [← vget_phys hpq]; exact hA.regs q hq hkq
-      have r' : m'.reg = upd m1.reg p (A.s.reg q - 3) := by rw [h2.1, e]; rfl
+      have r' : m'.reg = upd m1.reg p (tgt j (A.s.reg q) - 3) := by rw [h2.1, e]
       refine ⟨?_, by rw [r', upd_ne (Ne.symm (phys_ne hpq).1)], by rw [r', upd_eq], h2.2⟩
       refine hA.regw (phys_ne hpq) r' h2.2 ?_ (clobbered _ _) rfl
       have := vrep_clob (s := A.s.clobber) hA.regs hpq r' h2.2
@@ -469,11 +488,12 @@ theorem callInd_go {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : N
     | none =>
       have hs := phys_none hq hpq
       have hdq : dest q = 0 := by simp [dest, hpq]
-      simp only [hs, hdq, ↓reduceIte, loadV, hpq] at hsub ⊢
+      rw [hdq] at hsub ⊢
+      simp only [hs, if_true, loadV, hpq]
       refine ((seg_load (by decide : R16 0) _).seq hsub).mono fun m m' ⟨m1, h1, h2⟩ hA => ?_
       have e : read64 m.mem (vslot m q) = A.s.reg q := by rw [← vget_spill hpq]; exact hA.regs q hq hkq
       have r1 : m1.reg = upd m.reg 0 (A.s.reg q) := by rw [h1, ← e]; rfl
-      have r' : m'.reg = upd m.reg 0 (A.s.reg q - 3) := by rw [h2.1, r1, upd_eq, upd_upd]; rfl
+      have r' : m'.reg = upd m.reg 0 (tgt j (A.s.reg q) - 3) := by rw [h2.1, r1, upd_eq, upd_upd]
       have mm : m'.mem = m.mem := by rw [h2.2, h1]
       refine ⟨?_, by rw [r', upd_ne (by decide)], by rw [r', upd_eq], mm⟩
       refine hA.regw (by decide) r' mm ?_ (clobbered _ _) rfl
@@ -492,7 +512,7 @@ theorem callInd_go {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : N
     (by rw [he, Nat.add_assoc]) ⟨by rfl, by rfl⟩ ?_
   show (m1.reg (dest q)).toNat = obj g
   rw [rd, UInt64.toNat_sub, hw]
-  have := toNat_lt64 (A.s.reg q)
+  have := toNat_lt64 (tgt j (A.s.reg q))
   simp only [UInt64.reduceToNat, Nat.reducePow]; omega
 
 /-! ## The handler traps -/
@@ -664,7 +684,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     refine .inl ?_
     show (_ : Int).toNat = _
     rw [← he, ht]; rfl
-  | @callInd f pc z A K R F q g s1 K1 w hf hfit hi hq hkq hptr hrun _ ih1 ih2 =>
+  | @callInd f pc z A K R F j q g s1 K1 w hf hfit hi hq hkq hptr hrun _ ih1 ih2 =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
@@ -674,7 +694,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
       l4.symm lm.symm r1 e1 f1 (.inr hr) hlg).trans fun m' l' ⟨o, h1, _⟩ => ?_
     obtain ⟨r', H'⟩ := h1 _ _ _ rfl
     exact (ih2 _ _ L m' l' hf H' r' o.1).mono fun _ _ h => ⟨h.1.ctx, h.2⟩
-  | @callIndT f pc z A K F q g d s Kt B KB w hf hfit hi hq hkq hptr hrun ih =>
+  | @callIndT f pc z A K F j q g d s Kt B KB w hf hfit hi hq hkq hptr hrun ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
@@ -695,7 +715,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     refine .inl ?_
     show (_ : Int).toNat = _
     rw [← he, ht]; rfl
-  | @callIndX f pc z A K F q g cd s w hf hfit hi hq hkq hptr hrun ih =>
+  | @callIndX f pc z A K F j q g cd s w hf hfit hi hq hkq hptr hrun ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
@@ -1001,7 +1021,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hl := hlg.length
     rw [← hl] at hO ih
     exact (sys_run (hP.ins _ _ _ _ hf hi) hm (hA.sp64 hz) (by rw [ec]; exact hnr) (hA.wrOut hz hO)).keepGs.trans
-      fun m' l' ⟨⟨r', el, ⟨M, eM, el'⟩, h⟩, eg⟩ => el' ▸ ih _ c L m' (⟨_, M⟩ :: l) hf ⟨hA.sysd hz hO h, rfl, hn, hp, ⟨el.trans hfs.1, .lost _, eg.trans hfs.2.2⟩, hL, h0, hcp, hW⟩ r'
+      fun m' l' ⟨⟨r', el, ⟨M, eM, el'⟩, h⟩, eg⟩ => el' ▸ ih _ c L m' (.sys _ M :: l) hf ⟨hA.sysd hz hO h, rfl, hn, hp, ⟨el.trans hfs.1, .lost _, eg.trans hfs.2.2⟩, hL, h0, hcp, hW⟩ r'
         ⟨⟨ec, fun x hx => (eM _ (hA.sOut hz hx.1)).trans (hA.heap x hx.1 hx.2)⟩, hlg⟩
   | @sysX f pc z A K F k hf hfit hi hfit3 hu hnr =>
     intro F' c L m l hf' H hm hlg
@@ -1021,7 +1041,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     rw [← hl] at hwr
     exact (serial_run (hP.ins _ _ _ _ hf hi) hm (hA.sp40 hz) hwr).keepGs.trans
       fun m' l' ⟨⟨r', el, ⟨e, he, el'⟩, h⟩, eg⟩ => el' ▸ ih _ c L m' (e :: l) hf ⟨hA.serial hz h, rfl, hn, hp, ⟨el.trans hfs.1, .lost _, eg.trans hfs.2.2⟩, hL, h0, hcp, hW⟩ r'
-        ⟨by rw [← hA.regs 0 (by decide) hk]; exact he, hlg⟩
+        ⟨by rw [← hA.regs 0 (by decide) hk]; cases e <;> exact he, hlg⟩
   | @fp f pc z A K R F o A' hf hfit hi hok hu hO hB hst _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
@@ -1034,6 +1054,22 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have := ih _ c L m' _ hf ⟨hA', rfl, hn, hp, ⟨ef.trans hfs.1, hF, eg.trans hfs.2.2⟩, by rw [e1]; exact hL, by rw [e1, e2]; exact h0,
       by rw [e1]; exact hcp, hW⟩ r' (by rw [ew]; exact hlg)
     rwa [e2] at this
+  | @trap f pc z A K R F o hf hfit hi hfit' hu hfine hO _ ih =>
+    intro F' c L m l hf' H hm hlg
+    rw [hf] at hf'; cases hf'
+    have hz : c.room m (40 + 8 * o.extra) := H.roomN hfit'
+    obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
+    exact (trap_run (hP.ins _ _ _ _ hf hi) hm hA hz hu hfine hO).keepX.transK fun m' ⟨⟨r', hR⟩, ef⟩ =>
+      ih _ c L m' l hf ⟨hR, rfl, hn, hp, ef.trans hfs, hL, h0, hcp, hW⟩ r' hlg
+  | @clock f pc z A K R F hf hfit hi _ ih =>
+    intro F' c L m l hf' H hm hlg
+    rw [hf] at hf'; cases hf'
+    have hz := H.room hfit
+    obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
+    have hl := hlg.length
+    rw [← hl] at ih
+    exact (clock_run (hP.ins _ _ _ _ hf hi) hm (hA.sp40 hz)).keepGs.trans fun m' l' ⟨⟨r', el, el', h⟩, eg⟩ =>
+      el' ▸ ih _ c L m' (.tsc :: l) hf ⟨hA.clock hz h, rfl, hn, hp, ⟨el.trans hfs.1, .lost _, eg.trans hfs.2.2⟩, hL, h0, hcp, hW⟩ r' ⟨trivial, hlg⟩
   | @exit f pc z A K F hf hfit hi hk =>
     intro F' c L m l hf' H hm hlg
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H

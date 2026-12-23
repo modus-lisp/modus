@@ -30,6 +30,7 @@ import Mvmproof.Proofs.Local
 import Mvmproof.Proofs.Lift
 import Mvmproof.Ieee
 import Mvmproof.Fp
+import Mvmproof.Traps
 import Mvmproof.Program
 import Mvmproof.Proofs.Fp
 import Mvmproof.Proofs.FpBox
@@ -50,6 +51,7 @@ import Mvmproof.Proofs.BlkKern
 import Mvmproof.Proofs.BlkGc
 import Mvmproof.Proofs.BlkAgree
 import Mvmproof.Proofs.BlkRep
+import Mvmproof.Proofs.Traps
 import Mvmproof.Proofs.Call
 import Mvmproof.Proofs.Example
 import Mvmproof.Check

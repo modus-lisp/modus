@@ -15538,7 +15538,7 @@
    of a 10 ns HANDLER-CASE on hosted x64."
   (let ((prev (%mvm-gensym "HCP")))
     `(let ((,prev (%hc-frame-push ,(%hc-frame-form kind (%hc-barrier-types clauses)))))
-       (handler-case (multiple-value-prog1 ,body (%hc-barrier-pop ,prev))
+       (handler-case ,body
          (:%pushed ,prev)
          ,@clauses))))
 
@@ -15825,6 +15825,24 @@
               (emit-ir :set-mv-count 1)))
           (emit-ir :trap #x0512)
           (%emit-setjmp-pops saved-temps)               ; the normal path's copies, discarded
+          ;; POP-VAR: the body's values stay where they are -- %HC-BARRIER-POP writes
+          ;; no value slot -- so only the primary and the count are kept across it.
+          ;; A MULTIPLE-VALUE-PROG1 here expanded to a consing loop in every
+          ;; HANDLER-CASE: +159 KB of native code in the Palm desk.
+          (when pop-var
+            (emit-ir :push dest)
+            (let ((tmp (alloc-temp-reg)))
+              (emit-li-addr tmp (conv-real (ct-mv-count-addr)))
+              (emit-ir :load tmp tmp (%mv-width))
+              (emit-ir :push tmp)
+              (free-temp-reg))
+            (compile-form `(%hc-barrier-pop ,pop-var) env +vreg-vr+)
+            (let ((tmp (alloc-temp-reg)) (addr (alloc-temp-reg)))
+              (emit-ir :pop tmp)
+              (emit-li-addr addr (conv-real (ct-mv-count-addr)))
+              (emit-ir :store addr tmp (%mv-width))
+              (free-temp-reg) (free-temp-reg))
+            (emit-ir :pop dest))
           (emit-ir :br end-label)
           ;; === Handler path: dispatch on condition type ===
           (emit-ir-label handler-label)

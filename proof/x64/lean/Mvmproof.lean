@@ -51,6 +51,14 @@ import Mvmproof.Proofs.BlkKern
 import Mvmproof.Proofs.BlkGc
 import Mvmproof.Proofs.BlkAgree
 import Mvmproof.Proofs.BlkRep
+import Mvmproof.Xmm
+import Mvmproof.Crypt
+import Mvmproof.Proofs.VRun
+import Mvmproof.Proofs.XvBytes
+import Mvmproof.Proofs.AesCtr
+import Mvmproof.Proofs.Gf
+import Mvmproof.Proofs.Ghash
+import Mvmproof.Proofs.CryptRep
 import Mvmproof.Proofs.Traps
 import Mvmproof.Proofs.Ctx
 import Mvmproof.Proofs.Ask

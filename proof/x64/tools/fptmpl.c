@@ -5,6 +5,7 @@
    stepB): objects at random places of one arena, so spans overlap; with the collector on, the exact cards.
    And sap-new, sap-addr and the small traps (templates-trap.txt) on the paths the spec has.
    And save-ctx, both ways through it, and restore-ctx to a place of ours (templates-ctx.txt).
+   And AES in counter mode and GHASH (templates-crypt.txt; Crypt.lean, stepCr).
    And the kernels round cpuid (templates-ask.txt; Ask.lean), the same question put to the CPU beside them.
    Operand lists where one vreg is both a pointer and a number are skipped, and counted.
    gcc -O1 -no-pie -w -o fptmpl fptmpl.c && ./fptmpl ../gen/templates-fp.txt [TRIALS] [SEED]   exit 0 = all right */
@@ -157,6 +158,28 @@ static int blk(const char*nm,u64*a,int len){ int g=nm[2]=='g', op=!strcmp(nm+2+g
  if(g){ memset(page+len+1,0xCC,0x1ff); memcpy(page+len+0x200,cr,crn); if(!none&&W) for(u64 i=0;i<wl;i++){ u64 x=(u64)W+i; if(x>=org&&(x-org)>>9<nc) card0[(x-org)>>9]=0; } }
  tramp(); int b=0; for(int i=0;i<16;i++) if(i!=4&&!(i==0&&op==2&&res!=16)&&out[i]!=re[i]) b=1;
  if(memcmp(xin,xout,sizeof xin)) b=2; if(memcmp(fr,fr0,sizeof fr)||memcmp(area,ar0,AR)) b=3; if(memcmp(card,card0,sizeof card)) b=5; if(sp0!=sp1) b=4; if(flg>>10&1) b=6; return b; }
+/* AES in counter mode, GHASH (templates-crypt.txt; Crypt.lean, stepCr), against the plain code here: the S-box by the
+   field's inverse, the products bit by bit.  The state, the input and the output at random places of the arena. */
+typedef unsigned char u8;
+static u8 xt(u8 a){ return a<<1^(a>>7?0x1b:0); } static u8 gm(u8 a,u8 b){ u8 r=0; for(;b;b>>=1,a=xt(a)) if(b&1) r^=a; return r; }
+static u8 sbx[256]; static void sbi(void){ for(int a=0;a<256;a++){ int b=0; if(a) for(b=1;gm(a,b)!=1;b++); u8 x=b; sbx[a]=x^(x<<1|x>>7)^(x<<2|x>>6)^(x<<3|x>>5)^(x<<4|x>>4)^0x63; } }
+static void enc(const u8*k,int R,u8*x){ u8 t[16]; for(int i=0;i<16;i++) x[i]^=k[i];
+ for(int r=1;r<=R;r++){ k+=16; for(int i=0;i<16;i++) t[i]=sbx[x[(i+4*(i%4))%16]]; for(int i=0;i<16;i++){ int c=i&12; x[i]=(r==R?t[i]:gm(t[i],2)^gm(t[c+(i+1)%4],3)^t[c+(i+2)%4]^t[c+(i+3)%4])^k[i]; } } }
+static void gfm(u8*y,const u8*h){ u8 z[16]={0},v[16]; memcpy(v,h,16); for(int i=0;i<128;i++){ if(y[i/8]>>(7-i%8)&1) for(int j=0;j<16;j++) z[j]^=v[j]; int l=v[15]&1; for(int j=15;j;j--) v[j]=v[j]>>1|v[j-1]<<7; v[0]>>=1; if(l) v[0]^=0xE1; } memcpy(y,z,16); }
+static int crypt_(const char*nm,u64*a){ if(strcmp(nm,"f-crypt")) return -1; if(!sbx[0]) sbi(); int d=a[0],st=a[1],i=a[2],o=a[3],n=a[4],gh=a[5]==4;
+ if(n==st||n==i||n==o||st==i||st==o||(i==o&&gh)) return -2;                                 /* in place: i==o */
+ for(int k=0;k<16;k++) in[k]=rnd(); for(int k=0;k<64;k++) fr[k]=rnd(); for(int k=0;k<32;k++) xin[k]=rnd(); for(int k=0;k<AR;k++) area[k]=rnd()>>23; in[5]=(u64)(fr+48);
+ int R=rnd()%4?10+2*(rnd()%3):2+rnd()%14; u64 len=rnd()%4?rnd()%100:rnd()%1500; if(gh) len=16*(rnd()%5?rnd()%8:rnd()%60);
+ u64 s0=(u64)area+rnd()%700, p=(u64)area+4000+rnd()%700, q=rnd()%3?p-rnd()%600:(u64)area+9000+rnd()%700; if(rnd()%3==0) q=p;
+ if(rnd()%4==0) q=s0-len>=(u64)area&&s0>=len?s0-len:q;                                   /* up to the state */
+ setv(st,s0-7); setv(i,p-7); if(o!=i) setv(o,q-7); else q=p; setv(n,2*(gh?len:16*len+R)+(rnd()&1));
+ u8*S=(void*)s0; if(!gh&&rnd()%2) memset(S+12,0xff,4),S[15]-=rnd()%5; if(gh) for(int k=0;k<16;k++) S[32+k]=15-k;
+ memcpy(ar0,area,AR); u8*A0=ar0+(s0-(u64)area);
+ if(gh){ u8*y=A0+16; for(u64 k=0;k<len;k+=16){ for(int j=0;j<16;j++) y[j]^=((u8*)p)[k+j]; gfm(y,A0); } }
+ else { unsigned c=S[12]<<24|S[13]<<16|S[14]<<8|S[15]; u8 b[16]; for(u64 k=0;k<len;k++){ if(k%16==0){ c++; memcpy(b,S,12); b[12]=c>>24; b[13]=c>>16; b[14]=c>>8; b[15]=c; enc(S+16,R,b); } ar0[q-(u64)area+k]=((u8*)p)[k]^b[k%16]; } }
+ memcpy(fr0,fr,sizeof fr); u64 re[16]; memcpy(re,in,sizeof re); int h=phys(d); if(h>=0) re[h]=0; else fr0[48-4-(d-8)]=0;
+ tramp(); int b=0; for(int k=0;k<16;k++) if(k!=4&&(k||h==0)&&out[k]!=re[k]) b=1;
+ if(memcmp(xin,xout,sizeof xin)) b=2; if(memcmp(fr,fr0,sizeof fr)||memcmp(area,ar0,AR)) b=3; if(sp0!=sp1) b=4; if(flg>>10&1) b=6; return b; }
 /* sap-new, sap-addr, the frame's address and the small traps (templates-trap.txt; Spec.lean, Tls.lean, Frame.lean, Traps.lean) */
 static u64 tab[0x13200/8]; static u64 tsc(void){ unsigned l,h,c; __asm__("rdtscp":"=a"(l),"=d"(h),"=c"(c)); return (u64)h<<32|l; }
 static int trapop(const char*nm,u64*a){ static const char*ks[]={"sapnew","gc-sapnew","f-sapaddr","f-frameaddr","f-jitcall","f-hz","f-page","f-gcenter","f-gcleave","f-clock"}; int k;
@@ -207,7 +230,7 @@ int main(int ac,char**av){ cpu_set_t one; CPU_ZERO(&one); CPU_SET(sched_getcpu()
   sscanf(line,"%31s %lu %lu %lu %lu %lu %lu",nm,a,a+1,a+2,a+3,a+4,a+5); int len=0,k; unsigned v; for(char*p=c+2;sscanf(p," %2x%n",&v,&k)==1;p+=k) page[len++]=v; page[len]=0xC3; if(!strcmp(nm,"f-cardrange")) continue;
   { static const char*no[]={"f-clone","f-signals","f-hlt","f-cli","f-sti","f-badtrap","f-collect"}; int k=0; while(k<7&&strcmp(nm,no[k])) k++; if(k<7) continue; } n++; /* systraps.c */
   for(int t=0;t<trials;t++){
-   { int b=idop(nm,a); if(b==-1) b=ctxop(nm,a); if(b==-1) b=trapop(nm,a); if(b==-1) b=blk(nm,a,len); if(b==-3) continue; if(b==-2){ skip++; break; } if(b<0) b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b<0){ b=lane(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } } if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu %lu %lu %lu\n",b,nm,a[0],a[1],a[2],a[3],a[4],a[5]); continue; } } runs++;
+   { int b=idop(nm,a); if(b==-1) b=ctxop(nm,a); if(b==-1) b=trapop(nm,a); if(b==-1) b=blk(nm,a,len); if(b==-1) b=crypt_(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } if(b<0) b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b<0){ b=lane(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } } if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu %lu %lu %lu\n",b,nm,a[0],a[1],a[2],a[3],a[4],a[5]); continue; } } runs++;
    for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=dbl();
    for(int i=0;i<8;i++) box[i]=rnd(); in[5]=(u64)(fr+48);
    int un=!strcmp(nm,"f-fpdunbox"), it=!strcmp(nm,"f-fpditof"), cm=!strncmp(nm,"f-fpdl",6)&&strcmp(nm,"f-fpdli");

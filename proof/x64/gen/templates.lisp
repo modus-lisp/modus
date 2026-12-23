@@ -256,7 +256,10 @@
       (unless *gc*
         ;; Vd after the four it reads
         (dotimes (k 3) (let ((ops (append (last l) (butlast l) (list k))))
-          (out 'f-kern ops (tmpl modus.mvm::+op-kernel+ ops))))))
+          (out 'f-kern ops (tmpl modus.mvm::+op-kernel+ ops))))
+        ;; AES in counter mode, GHASH (slice 7y)
+        (dolist (k '(3 4)) (let ((ops (append (last l) (butlast l) (list k))))
+          (out 'f-crypt ops (tmpl modus.mvm::+op-kernel+ ops))))))
     (dolist (l (blk-operands 4))
       (dotimes (k 2) (out (if *gc* 'f-gfill 'f-fill) (append l (list k)) (tmpl modus.mvm::+op-bulk-fill+ (append l (list k))))))
     (when (and *gc* (want 'f-cardrange))

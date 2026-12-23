@@ -56,6 +56,8 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
     exact .blk a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun i hi => hO (a9 i hi))
       (fun g b => ⟨(a10 g b).1, fun i hi => ((a10 g b).2 i hi).imp hG⟩) ih
+  | crypt a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
+    exact .crypt a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun i hi => hO (a9 i hi)) (fun i hi => hO (a10 i hi)) ih
   | fnAddr a1 a2 a3 a4 a5 _ ih => exact .fnAddr a1 a2 a3 a4 a5 ih
   | yield a1 a2 a3 a4 a5 _ ih => exact .yield a1 a2 a3 a4 (fun i hi => hO (a5 i hi)) ih
   | chk a1 a2 a3 a4 a5 a6 a7 _ ih => exact .chk a1 a2 a3 a4 a5 a6 a7 ih
@@ -132,6 +134,19 @@ theorem stepB_out {O : UInt64 → Prop} {s : S} {o : BOp} (ho : o.ok) (hO : ∀ 
   rw [this]
   exact BOp.mem_out ho (toNat_lt64 x) fun i hi e => hx (by
     have := hO i hi; rwa [u64_eq (a := (o.wr s.reg).1 + i.toUInt64) (b := x) e] at this)
+
+theorem stepCr_out {O : UInt64 → Prop} {s : S} {o : COp} (hO : ∀ i : Nat, i < (o.wr s.reg).2 → O ((o.wr s.reg).1 + i.toUInt64))
+    {x : UInt64} (hx : ¬ O x) : (stepCr s o).mem x.toNat = s.mem x.toNat := by
+  show (o.out s.reg s.mem x.toNat).getD _ = _
+  unfold COp.out
+  dsimp only
+  split
+  · rename_i h
+    have := hO _ h.1
+    rw [show ((UInt64.ofNat x.toNat - (o.wr s.reg).1).toNat).toUInt64 = UInt64.ofNat x.toNat - (o.wr s.reg).1 from UInt64.ofNat_toNat, UInt64.add_comm, UInt64.sub_add_cancel,
+      UInt64.ofNat_toNat] at this
+    exact absurd this hx
+  · rfl
 
 theorem stepTr_out {O : UInt64 → Prop} {s : S} {o : TrOp} (hO : ∀ a ∈ o.words s.mem, ∀ i : Nat, i < 8 → O (a + i.toUInt64))
     {x : UInt64} (hx : ¬ O x) : (stepTr s o).mem x.toNat = s.mem x.toNat := by
@@ -227,6 +242,7 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | ret | longjmp | sysX | exit | stop => exact hs
   | tls a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x hx => stepT_out a6 hx)
   | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepB_out a5 a8 hx)
+  | crypt a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepCr_out a8 hx)
   | chk a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x _ => by rw [step_mem (chk_plain _ _ _ _) a7])
   | getCenv a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x _ => by rw [step_mem rfl a6])
   | caught a1 a2 a3 a4 a5 _ a6 _ ih1 ih2 => exact ih2 (ih1 hs)

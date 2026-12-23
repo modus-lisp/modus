@@ -589,7 +589,37 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `tools/systraps.c` starts 100 threads through the trap, installs the handlers 20 times and reads them
    back, and sees the four refused.  The image: every instruction but three has a spec.
 
-Left (3), in 2 functions, all `kernel`s: AES-CTR 2 (`%AES-CTR-XOR`), GHASH 1 (`%GHASH-UPDATE`).
+24. **AES in counter mode and GHASH** (`Xmm.lean`, `Crypt.lean`; `Proofs/VRun.lean`, `XvBytes.lean`, `AesCtr.lean`,
+   `Gf.lean`, `Ghash.lean`, `CryptRep.lean`).  The last three instructions with no spec: `kernel` 3, twice, and
+   `kernel` 4, on the CPU's AES and carry-less multiply.
+
+   The machine has the vector instructions the two use (`VOp`, `VSh`, and a few on bytes and dwords): `aesenc`
+   is FIPS 197's ShiftRows, SubBytes and MixColumns, the S-box computed from the field's inverse, and
+   `pclmulqdq` is the product of polynomials.
+
+   The spec (`COp`) is the standards':
+   - counter mode: each byte of the output is the input's with a byte of the key stream, which is AES, with the
+     rounds asked for, of the counter block with its last four bytes counted up from the one after the state's;
+   - GHASH: SP 800-38D's, the product in GF(2^128) bit by bit as it is defined there.
+
+   Both give 0 and keep the FP registers.  A program may ask for them when (`COp.fine`):
+   - no operand wraps round the address space, and all of it is the program's;
+   - AES has at least two rounds, the output is clear of the counter block and the round keys, and it does not
+     start inside the input after its first byte (in place is fine);
+   - GHASH has whole blocks, and the state's last 16 bytes are the mask that turns a block's bytes round.
+
+   How GHASH is proved: the kernel's multiply (four carry-less products, a shift by one, a reduction by shifts)
+   and the standard's are both linear over GF(2), so they agree when they agree on single bits.  The kernel of Lean
+   checks those, 254 of them.
+
+   **What it does not cover:** that the round keys are a key's (the expansion is seal's Lisp), and time: nothing is
+   said of how long anything takes.
+
+   Checked: `gen/templates-crypt.txt` against the translator (1,240); the templates on this CPU against plain C,
+   150,150 runs; `vectest`, `Xmm.lean` against this CPU on 136,440 cases (`tools/vecvec.c`), and the spec itself on
+   FIPS 197's examples (C.1 to C.3) and GCM's test case 4: ciphertext, hash and tag.
+
+The image has no instruction left without a spec.
 
 ## Open decisions 
 

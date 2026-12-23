@@ -30,6 +30,7 @@
 - `templates-ask.txt` — `f-cpuid`, then with `GC=1` `f-clone,f-signals,f-hlt,f-cli,f-sti,f-badtrap,f-collect`
   (1,247; slice 7x) for modus main c1faeb57.  `tmpltest FILE 0`; `tools/fptmpl.c` runs the `cpuid`s,
   `tools/systraps.c FILE` the others but the collector's call.
+- `templates-crypt.txt` — `f-crypt` (1,240; slice 7y) for modus main c1faeb57.  The same two checks.
 - `templates-gc.txt` — its 20,701 `gc-` lines for modus main d89ca2bb (the other 110,267 were
   identical to `templates.txt`'s).
 - The `f-` lines (11,279, the same in both settings) are the frame and call templates, compared with

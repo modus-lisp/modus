@@ -119,6 +119,7 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
     let l := (o.pre gc g).length
     let r := relAt code base (a + l + 1)
     hasB code base a (emitB gc g r o) b && (!(gc && o.barrier) || rangeB code base a r (l + 5))
+  | .crypt o => hasB code base a (emitC o) b
   | .fnAddr d g =>
     let k : Int := (obj g : Int) - (a + 7)
     rel32B k && decide (obj g % 4 = 0) && hasB code base a (fnAddrT d k) b
@@ -239,7 +240,7 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
   | call g | tail g =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
-  | fr _ | callInd _ _ | trap _ | cpu _ | clone | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ | saveCtx _ | restoreCtx _ => exact hasB_sound h
+  | fr _ | callInd _ _ | trap _ | cpu _ | clone | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ | saveCtx _ | restoreCtx _ | crypt _ => exact hasB_sound h
   | blk o =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, _, hasB_sound h.1, fun h1 h2 => by

@@ -1,3 +1,4 @@
+import Mvmproof.Proofs.CryptRep
 import Mvmproof.Proofs.Ask
 import Mvmproof.Program
 import Mvmproof.Proofs.FnAddr
@@ -1005,6 +1006,13 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨g, r, hb, hT⟩ := hP.ins _ _ _ _ hf hi
     exact (blk_ok ho hA hz hap hg hu hfine hw hrd hM (fun h1 h2 => by have := hT h1 h2; rw [h1] at this; exact this) hb (hP.low _ _) hm).keepX.transK
       fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c L m' l hf ⟨hR, rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
+  | @crypt f pc z A K R F o hf hfit hi hfit29 ho hu hfine hw hr1 hr2 _ ih =>
+    intro F' c L m l hf' H hm hlg
+    rw [hf] at hf'; cases hf'
+    have hz : c.room m (40 + 8 * 29) := H.roomN hfit29
+    obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
+    exact (crypt_ok ho hA hz hu hfine hw hr1 hr2 (hP.ins _ _ _ _ hf hi) hm).trans
+      fun m' l' ⟨r', e, el, hR⟩ => el ▸ ih _ c L m' l hf ⟨hR, rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
   | @fnAddr f pc z A K R F d g w hf hfit hi hd hptr _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'

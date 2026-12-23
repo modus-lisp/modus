@@ -1,4 +1,5 @@
 import Mvmproof.Ieee
+import Mvmproof.Xmm
 
 /-!
 # A general x86-64 model for the translator's templates
@@ -95,6 +96,17 @@ inductive FAr where
   | add | sub | mul | div
   deriving DecidableEq, Repr
 
+/-- The vector instructions of two registers. -/
+inductive VOp where
+  | pxor | por | aesenc | aesenclast | pshufb
+  /-- `pclmulqdq` with its immediate -/
+  | clmul (n : UInt8)
+  deriving DecidableEq, Repr
+/-- The shifts by an immediate: 32-bit lanes, the 16 bytes. -/
+inductive VSh where
+  | slld | srld | slldq | srldq
+  deriving DecidableEq, Repr
+
 /-- The instructions only the float templates use, XMM registers by number (0-15) too. -/
 inductive FI where
   /-- `0F 28 /r`, mod 11: `movaps d, s` -/
@@ -129,6 +141,22 @@ inductive FI where
   | loadSd (d b : Nat) (off : UInt64)
   /-- `F2 0F 11 /r` (`F3`), mod 01: `movsd [b + d8], xmm s` (`movss`): `w` bytes, 8 or 4 -/
   | storeS (w b : Nat) (off : UInt64) (s : Nat)
+  /-- `F3 0F 6F /r`: `movdqu xmm d, [b + off]`; `F3 0F 7F /r`: `movdqu [b + off], xmm s` -/
+  | loadV (d b : Nat) (off : UInt64)
+  | storeV (b : Nat) (off : UInt64) (s : Nat)
+  /-- `66 0F .. /r`, mod 11: `d := d op s` -/
+  | vv (o : VOp) (d s : Nat)
+  /-- `66 0F 72` (`73`) `/6` (`/2`, `/7`, `/3`) `ib`: `d` shifted -/
+  | vsh (o : VSh) (d : Nat) (n : UInt8)
+  /-- `66 0F 3A 22 /r 03`: `pinsrd xmm d, r32, 3` -/
+  | pinsrd (d r : Nat)
+  /-- The AES kernel's own: `0F C8+r`: `bswap r32`; `FF /0`: `inc r32`; `0F B6 /r`: `movzx r32, byte [b + i]`;
+  `32 /r`: `xor r8, byte [b + i + off]`; `88 /r`: `mov byte [b + i], r8` (`d` and `s` from 8 on) -/
+  | bswap (r : Nat)
+  | inc32 (r : Nat)
+  | loadBX (d b i : Nat)
+  | xorBX (d b i : Nat) (off : UInt64)
+  | storeBX (b i s : Nat)
   deriving DecidableEq, Repr
 
 /-- The instructions, registers by number. -/
@@ -908,8 +936,91 @@ def decodeSys : List UInt8 → Option (Instr × Nat)
     else if o.toNat = 0x89 ∨ o.toNat = 0x0F then decodeRR32 0 0 (o :: r)
     else none
 
+/-- `66`, a REX prefix or none (`rexR`, `rexB`), `0F`: from the byte after. -/
+def decodeV66 (rexR rexB : Nat) : List UInt8 → Option (FI × Nat)
+  | c :: m :: r =>
+    let R := m.toNat / 8 % 8 + 8 * rexR
+    let B := m.toNat % 8 + 8 * rexB
+    if c.toNat = 0x38 ∨ c.toNat = 0x3A then
+      match r with
+      | n :: r' =>
+        if n.toNat / 64 ≠ 3 then none
+        else
+          let R := n.toNat / 8 % 8 + 8 * rexR
+          let B := n.toNat % 8 + 8 * rexB
+          if c.toNat = 0x38 then
+            if m.toNat = 0x00 then some (.vv .pshufb R B, 3)
+            else if m.toNat = 0xDC then some (.vv .aesenc R B, 3)
+            else if m.toNat = 0xDD then some (.vv .aesenclast R B, 3)
+            else none
+          else
+            match r' with
+            | i :: _ =>
+              if m.toNat = 0x44 then some (.vv (.clmul i) R B, 4)
+              else if m.toNat = 0x22 ∧ i.toNat = 3 then some (.pinsrd R B, 4)
+              else none
+            | [] => none
+      | [] => none
+    else if m.toNat / 64 ≠ 3 then none
+    else if c.toNat = 0x6F then some (.movaps R B, 2)
+    else if c.toNat = 0xEF then some (.vv .pxor R B, 2)
+    else if c.toNat = 0xEB then some (.vv .por R B, 2)
+    else if c.toNat = 0x72 ∨ c.toNat = 0x73 then
+      match r with
+      | n :: _ =>
+        if c.toNat = 0x72 ∧ m.toNat / 8 % 8 = 6 then some (.vsh .slld B n, 3)
+        else if c.toNat = 0x72 ∧ m.toNat / 8 % 8 = 2 then some (.vsh .srld B n, 3)
+        else if c.toNat = 0x73 ∧ m.toNat / 8 % 8 = 7 then some (.vsh .slldq B n, 3)
+        else if c.toNat = 0x73 ∧ m.toNat / 8 % 8 = 3 then some (.vsh .srldq B n, 3)
+        else none
+      | [] => none
+    else none
+  | _ => none
+
+/-- `F3`, a REX prefix or none, `0F`: `movdqu` from and to memory. -/
+def decodeVF3 (rexR rexB : Nat) : List UInt8 → Option (FI × Nat)
+  | c :: m :: r =>
+    if (c.toNat = 0x6F ∨ c.toNat = 0x7F) ∧ m.toNat / 64 ≠ 3 then
+      (memOperand (m.toNat / 64) (m.toNat % 8) rexB r).map fun (b, d, n) =>
+        (if c.toNat = 0x6F then .loadV (m.toNat / 8 % 8 + 8 * rexR) b d else .storeV b d (m.toNat / 8 % 8 + 8 * rexR), 2 + n)
+    else none
+  | _ => none
+
+/-- The AES-CTR and GHASH kernels' forms. -/
+def decodeVec : List UInt8 → Option (FI × Nat)
+  | p :: o :: c :: r =>
+    if p.toNat = 0x66 ∨ p.toNat = 0xF3 then
+      let f := if p.toNat = 0x66 then decodeV66 else decodeVF3
+      if o.toNat = 0x0F then (f 0 0 (c :: r)).map fun (i, n) => (i, n + 2)
+      -- REX.W and REX.X clear
+      else if 0x40 ≤ o.toNat ∧ o.toNat < 0x48 ∧ o.toNat / 2 % 2 = 0 ∧ c.toNat = 0x0F then
+        (f (o.toNat / 4 % 2) (o.toNat % 2) r).map fun (i, n) => (i, n + 3)
+      else none
+    else if p.toNat = 0x41 then
+      if o.toNat = 0x0F ∧ 0xC8 ≤ c.toNat ∧ c.toNat < 0xD0 then some (.bswap (c.toNat - 0xC8 + 8), 3)
+      else if o.toNat = 0xFF ∧ 0xC0 ≤ c.toNat ∧ c.toNat < 0xC8 then some (.inc32 (c.toNat - 0xC0 + 8), 3)
+      else none
+    -- REX.R and REX.X: the byte register and the index are R8 to R15
+    else if p.toNat = 0x46 then
+      match r with
+      | s :: r' =>
+        if o.toNat = 0x0F ∧ c.toNat = 0xB6 ∧ s.toNat / 64 = 0 ∧ s.toNat % 8 = 4 then
+          match r' with
+          | sib :: _ => if sib.toNat / 64 = 0 ∧ sib.toNat % 8 ≠ 5 then some (.loadBX (s.toNat / 8 % 8 + 8) (sib.toNat % 8) (sib.toNat / 8 % 8 + 8), 5) else none
+          | [] => none
+        else if o.toNat = 0x32 ∧ c.toNat / 64 = 1 ∧ c.toNat % 8 = 4 ∧ s.toNat / 64 = 0 then
+          match r' with
+          | d :: _ => some (.xorBX (c.toNat / 8 % 8 + 8) (s.toNat % 8) (s.toNat / 8 % 8 + 8) (sx8 d), 5)
+          | [] => none
+        else if o.toNat = 0x88 ∧ c.toNat / 64 = 0 ∧ c.toNat % 8 = 4 ∧ s.toNat / 64 = 0 ∧ s.toNat % 8 ≠ 5 then
+          some (.storeBX (s.toNat % 8) (s.toNat / 8 % 8 + 8) (c.toNat / 8 % 8 + 8), 4)
+        else none
+      | [] => none
+    else none
+  | _ => none
+
 /-- Decoding: `decode`, `decodeX` for what that does not know, then the float instructions, the
-block operations' forms and `decodeSys`. -/
+block operations' forms, `decodeSys` and the vector instructions. -/
 def fetch (here : Nat) (l : List UInt8) : Option (Instr × Nat) :=
   match decode here l with
   | some r => some r
@@ -922,7 +1033,10 @@ def fetch (here : Nat) (l : List UInt8) : Option (Instr × Nat) :=
       | none =>
         match decodeBlk l with
         | some r => some r
-        | none => decodeSys l
+        | none =>
+          match decodeSys l with
+          | some r => some r
+          | none => (decodeVec l).map fun (i, n) => (.sse i, n)
 
 theorem fetch_of_decode {here : Nat} {l : List UInt8} {r : Instr × Nat} (h : decode here l = some r) :
     fetch here l = some r := by unfold fetch; rw [h]
@@ -931,11 +1045,6 @@ theorem fetch_of_decodeX {here : Nat} {l : List UInt8} {r : Instr × Nat} (h0 : 
     (h : decodeX here l = some r) : fetch here l = some r := by unfold fetch; rw [h0]; show (match decodeX here l with | some r => _ | none => _) = _; rw [h]
 
 /-! ## The machine -/
-
-/-- An XMM register: its low and high 64 bits. -/
-structure XV where
-  lo : UInt64
-  hi : UInt64
 
 structure X where
   rip : Nat
@@ -1258,6 +1367,20 @@ def FAr.val : FAr → UInt64 → UInt64 → UInt64
 
 def X.setX (m : X) (d : Nat) (v : XV) : X := { m with xmm := fun q => if q = d then v else m.xmm q }
 
+def VOp.val : VOp → XV → XV → XV
+  | .pxor, a, b => a ^^^ b
+  | .por, a, b => a ||| b
+  | .aesenc, a, b => Mvmproof.aesenc a b
+  | .aesenclast, a, b => Mvmproof.aesenclast a b
+  | .pshufb, a, b => Mvmproof.pshufb a b
+  | .clmul n, a, b => pclmul a b n
+def VSh.val : VSh → XV → UInt8 → XV
+  | .slld => pslld | .srld => psrld | .slldq => pslldq | .srldq => psrldq
+
+/-- Sixteen bytes of memory. -/
+def read128 (m : Nat → UInt8) (a : UInt64) : XV := ⟨read64 m a, read64 m (a + 8)⟩
+def write128 (m : Nat → UInt8) (a : UInt64) (v : XV) : Nat → UInt8 := write64 (write64 m a v.lo) (a + 8) v.hi
+
 /-- What a float instruction does; `next` is the address after it.  The scalar ones keep the
 high half of their destination, `movq` clears it. -/
 def FI.exec (next : Nat) (i : FI) (m : X) : X :=
@@ -1285,6 +1408,20 @@ def FI.exec (next : Nat) (i : FI) (m : X) : X :=
   | .sqrtsd d s => { m.setX d ⟨Ieee.sqrt (m.xmm s).lo, (m.xmm d).hi⟩ with rip := next }
   | .loadSd d b off => { m.setX d ⟨read64 m.mem (m.reg b + off), 0⟩ with rip := next }
   | .storeS w b off s => { m with rip := next, mem := writeN m.mem (m.reg b + off) (m.xmm s).lo w }
+  | .loadV d b off => { m.setX d (read128 m.mem (m.reg b + off)) with rip := next }
+  | .storeV b off s => { m with rip := next, mem := write128 m.mem (m.reg b + off) (m.xmm s) }
+  | .vv o d s => { m.setX d (o.val (m.xmm d) (m.xmm s)) with rip := next }
+  | .vsh o d n => { m.setX d (o.val (m.xmm d) n) with rip := next }
+  | .pinsrd d r => { m.setX d (pinsrd3 (m.xmm d) (m.reg r)) with rip := next }
+  | .bswap r => { m with rip := next, reg := upd m.reg r (bswap32 (m.reg r).toUInt32).toUInt64 }
+  | .inc32 r =>
+    let w := (m.reg r).toUInt32 + 1
+    { m with rip := next, reg := upd m.reg r w.toUInt64, zf := w == 0, sf := sgn32 w, of := (m.reg r).toUInt32 == 0x7FFFFFFF }
+  | .loadBX d b i => { m with rip := next, reg := upd m.reg d (m.mem (m.reg b + m.reg i).toNat).toUInt64 }
+  | .xorBX d b i off =>
+    let w := (m.reg d).toUInt8 ^^^ m.mem (m.reg b + m.reg i + off).toNat
+    { m with rip := next, reg := upd m.reg d (m.reg d &&& 0xFFFFFFFFFFFFFF00 ||| w.toUInt64), zf := w == 0, sf := w >>> 7 == 1, cf := false, of := false }
+  | .storeBX b i s => { m with rip := next, mem := writeN m.mem (m.reg b + m.reg i) (m.reg s) 1 }
 
 theorem FI.fs_eq (next : Nat) (i : FI) (m : X) : (i.exec next m).fs = m.fs := by cases i <;> rfl
 

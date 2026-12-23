@@ -25,7 +25,7 @@ at the end (the flags are not: these templates lose them).
 
 Lines `f-name ...` are the stack and frame templates (`Mvmproof/Frame.lean`) and, `f-fp...`, the
 float ones (`Mvmproof/Fp.lean`), and `f-xchg`, `f-cpu...`, `f-fence` (`Mvmproof/Tls.lean`), and `f-move`,
-`f-fill`, `f-kern` (`Mvmproof/Block.lean`): the bytes only.
+`f-fill`, `f-kern` (`Mvmproof/Block.lean`), `f-crypt` (`Mvmproof/Crypt.lean`): the bytes only.
 `tools/fptmpl.c` runs these last ones on the CPU.
 -/
 
@@ -254,6 +254,8 @@ def frameBytesOf (lhs : String) : Option (List UInt8) := do
   -- the block operations; with the collector on, the guard 0x100 past the end, the card-range routine 0x200
   | "f-move", [d, di, s, si, n, k] => some (emitB false 0 0 (.move d di s si n k))
   | "f-fill", [a, i, n, v, k] => some (emitB false 0 0 (.fill a i n v k))
+  | "f-crypt", [d, s, i, v, n, 3] => some (emitC ⟨false, d, s, i, v, n⟩)
+  | "f-crypt", [d, s, i, v, n, 4] => some (emitC ⟨true, d, s, i, v, n⟩)
   | "f-kern", [d, s, i, v, n, k] => some (emitB false 0 0 (.kern d s i v n k))
   | "f-gmove", [d, di, s, si, n, k] => some (gcBlk (.move d di s si n k))
   | "f-gfill", [a, i, n, v, k] => some (gcBlk (.fill a i n v k))

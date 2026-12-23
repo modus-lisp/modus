@@ -2,6 +2,7 @@ import Mvmproof.Traps
 import Mvmproof.Proofs.Lift
 import Mvmproof.Tls
 import Mvmproof.Block
+import Mvmproof.Crypt
 import Mvmproof.Ask
 import Mvmproof.Fp
 
@@ -79,6 +80,8 @@ inductive Ins where
   | tls (o : TOp)
   /-- `bulk-move`, `bulk-fill`, and the kernels that are plain loops (`Block.lean`) -/
   | blk (o : BOp)
+  /-- the kernels that are AES in counter mode and GHASH (`Crypt.lean`) -/
+  | crypt (o : COp)
   /-- `fn-addr Vd`: function `g`'s tagged address -/
   | fnAddr (d g : Nat)
   /-- `yield`: the stop-the-world poll of a loop's back edge -/
@@ -372,6 +375,14 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       (gc = true → o.barrier = true → (read64 A.s.mem livesA).toUInt32 = 0 ∧
         ∀ i : Nat, i < (o.wr A.s.reg).2 → CardIn E.G A.s.mem ((o.wr A.s.reg).1 + UInt64.ofNat i)) →
       Runs E P gc f (pc + 1) z { A with s := stepB A.s o } (kB o K) R → Runs E P gc f pc z A K R
+  /-- what it reads and writes is the program's.  The code saves eight registers and what it uses of the vector
+  registers on the stack, 34 words at most.  What the FP registers hold is kept. -/
+  | crypt {f pc z A K R F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.crypt o) →
+      Fits F.n (A.stack.length + 29) z → o.ok → (∀ v ∈ o.uses, K v = false) → o.fine A.s.reg A.s.mem →
+      (∀ i : Nat, i < (o.wr A.s.reg).2 → E.O ((o.wr A.s.reg).1 + i.toUInt64)) →
+      (∀ i : Nat, i < (o.rdS A.s.reg).2 → E.O ((o.rdS A.s.reg).1 + i.toUInt64)) →
+      (∀ i : Nat, i < (o.rdI A.s.reg).2 → E.O ((o.rdI A.s.reg).1 + i.toUInt64)) →
+      Runs E P gc f (pc + 1) z { A with s := stepCr A.s o } (kCr o K) R → Runs E P gc f pc z A K R
   /-- `w` is `g`'s tagged address; the `or` that tags it changes the flags -/
   | fnAddr {f pc z A K R F d g w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fnAddr d g) →
       okReg d → P.ptr w = some g →
@@ -596,7 +607,7 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
     (h : Runs E P gc f pc z A K R) : ∀ {d s g Kt B KB w}, R = .thr d s g Kt B KB w → d ≤ A.hd := by
   induction h with
   | op _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
-  | tls _ _ _ _ _ _ _ ih | blk _ _ _ _ _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
+  | tls _ _ _ _ _ _ _ ih | blk _ _ _ _ _ _ _ _ _ _ _ ih | crypt _ _ _ _ _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
   | setCenv _ _ _ _ _ _ ih | getCenv _ _ _ _ _ _ _ ih | copyArgs _ _ _ _ _ _ ih
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
@@ -875,6 +886,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   -- the guard's call may go anywhere
   | .blk o => ∃ g r : Int, HasAt code base a (emitB gc g r o) b ∧ (gc = true → o.barrier = true → rel32 r ∧
       ∃ T : Nat, ((a + (o.pre gc g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T)
+  | .crypt o => HasAt code base a (emitC o) b
   | .fnAddr d g => ∃ k, rel32 k ∧ (a + 7 : Int) + k = obj g ∧ obj g % 4 = 0 ∧ HasAt code base a (fnAddrT d k) b
   | .chk ck d x y => ∃ (k : Int) (c e : Nat), rel32 k ∧ (c : Int) + k = e ∧
       HasAt code base a (chkPreT ck x y ++ eJccTo 1 k) c ∧ HasAt code base e (addPostT d) b

@@ -338,6 +338,8 @@
             0
             (progn (setq *ha-t2-stack* p) p)))))
 
+;; net/hosted-sync.lisp: the child is born on its own per-thread window
+(declaim (overridable %ha-spawn-t2))
 (defun %ha-spawn-t2 (entry)
   "clone(2) thread 2 running ENTRY (a raw native entry address).  Returns the
    child TID, or 0 if the stack could not be mapped.

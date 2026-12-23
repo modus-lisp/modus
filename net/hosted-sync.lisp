@@ -377,6 +377,29 @@
           (%gc-write64 (+ b #xC30) delta)
           delta))))
 
+;;; THE TWO-THREAD PATH'S CHILD IS BORN ON ITS OWN WINDOW TOO, as %MAKE-NATIVE-THREAD's
+;;; is.  A last-defun-wins override of net/hosted-actors-post.lisp's definition, here
+;;; because %TLS-PREPARE-BLOCK is.  Without it the child's first calls, up to its
+;;; %TLS-INSTALL or %HA-PERCPU-INIT-CPU, stored their argument counts in the SPAWNER's
+;;; nargs slot between the spawner's store and its callee's read.  Once every image
+;;; function read its count (3587e5da) the spawner signalled PROGRAM-ERROR out of the
+;;; middle of the selftest, with a carved region still its active heap, and died of that
+;;; anywhere later: a SIGSEGV, an exhausted stack, garbage in the loader.
+(defun %ha-spawn-t2 (entry)
+  "clone(2) thread 2 running ENTRY, a raw native entry address, on window block 1.
+   Returns the child TID, or 0 if the stack could not be mapped.  The TID word at
+   thread-block +0x88 is the join: see net/hosted-actors-post.lisp."
+  (let ((stk (%ha-thread-stack))
+        (tb (%ha-thread-block)))
+    (if (zerop stk)
+        0
+        (progn
+          ;; the clone stub reads the child's base from here.  Left in place:
+          ;; AArch64's child reads it after it is born, this path has no
+          ;; acknowledgement to wait for, and both spawners store their own first
+          (%gc-write64 (%conv-addr #x10005020) (%tls-prepare-block 1))
+          (%spawn-thread entry (+ stk *ha-t2-stack-size*) (+ tb #x88))))))
+
 (defun %tls-installed-p ()
   "1 when this thread has its own window, 0 when it is still using the
    process-wide one.  Reads the self slot THROUGH the window, so a thread that
@@ -2674,8 +2697,8 @@ Stopping.
 ;;; thread's own region, counted.
 ;;;
 ;;; AND THE NEGATIVE CONTROL IS ONE WORD, IN THE SAME BINARY, ON THE SAME
-;;; WORKLOAD.  MODE 1 makes thread 2 SKIP %TLS-INSTALL, so it keeps the FS
-;;; base it was cloned with — base 0, the main thread's window.  That is this
+;;; WORKLOAD.  MODE 1 puts thread 2 back on FS base 0, the main thread's
+;;; window, before the workload.  That is this
 ;;; fix removed, exactly and only: the same code, the same collections, the
 ;;; same iteration count, one segment base not installed.  It lives in its own
 ;;; script (test/hosted-mv-handler-unsync.lisp) because a longjmp onto another
@@ -2797,6 +2820,10 @@ Stopping.
     (set-current-actor 0)
     (set-idle-flag 0)
     (%ha-thread-adopt-region (%gc-read64 (+ tb #x4D0)) (%gc-read64 (+ tb #x340)))
+    ;; THE CONTROL GOES BACK TO THE MAIN THREAD'S WINDOW, here and not by leaving
+    ;; %TLS-INSTALL out: the clone and %HA-PERCPU-INIT-CPU each give a thread its own
+    ;; now, and the control had been running with one -- clean every time.
+    (if (= (%gc-read64 (+ ctl #x10)) 1) (%arch-set-thread-delta 0) 0)
     (%gc-write64 (+ ctl #x28) 1)
     (%gc-write64 (+ ctl #x48) (%mvhc-barrier ctl 400000000))
     (%mvhc-run 1)

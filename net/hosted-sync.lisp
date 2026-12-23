@@ -236,13 +236,13 @@
 ;;; has to have happened before the first MULTIPLE-VALUE-BIND (which happens
 ;;; during boot, well before any of this code could run).
 ;;;
-;;; A WORKER THREAD INSTALLS ITS OWN AND MUST DO IT FIRST.  It is born with
-;;; the parent's FS base (clone is issued without CLONE_SETTLS), i.e. sharing
-;;; the main thread's window, so every instruction it executes before
-;;; %TLS-INSTALL is still racing the main thread's values and handler frames.
-;;; That window is a handful of instructions and it is stated rather than
-;;; hidden: put %TLS-INSTALL first in a thread body, ahead of the per-CPU and
-;;; region setup, because those allocate nothing but they do return values.
+;;; A WORKER THREAD INSTALLS ITS OWN AND MUST DO IT FIRST.  It is born on the
+;;; base its spawner prepared (%TLS-PREPARE-BLOCK, the word at 0x10005020), or,
+;;; when that word is 0, on the PARENT'S: then every instruction it executes
+;;; before %TLS-INSTALL races the parent's values and handler frames.  Both
+;;; spawners prepare one.  Still, put %TLS-INSTALL first in a thread body,
+;;; ahead of the per-CPU and region setup, because those allocate nothing but
+;;; they do return values.
 
 (defun %tls-self-base ()
   "This thread's segment base as the EXACT machine word, read from the self
@@ -2490,9 +2490,9 @@ Stopping.
    yet."
   (let ((tb (%ha-thread-block))
         (ctl (%tl-ctl)))
-    ;; ITS OWN PER-THREAD WINDOW, FIRST.  Until this returns, this thread's
-    ;; multiple values and handler-case frames are the MAIN THREAD'S — it was
-    ;; cloned without CLONE_SETTLS, so it inherited FS base 0.  Everything
+    ;; ITS OWN PER-THREAD WINDOW, FIRST.  %HA-SPAWN-T2 prepared it and this
+    ;; thread was born on it; had it not, this thread's multiple values and
+    ;; handler-case frames would be its PARENT'S until this returns.  Everything
     ;; below returns values and arms handler-cases; none of it may do so into
     ;; somebody else's buffer.
     (%gc-write64 (+ ctl #x50) (%tls-install 1))
@@ -3261,8 +3261,8 @@ Stopping.
          (slot (%gc-read64 tt))
          (rec (%thr-rec slot)))
     ;; 1. ITS OWN WINDOW, BEFORE ANYTHING THAT RETURNS A VALUE OR ARMS A
-    ;;    HANDLER.  It was cloned without CLONE_SETTLS, so right now its
-    ;;    multiple values and handler frames are still the spawner's.
+    ;;    HANDLER.  The spawner prepared it and this thread was born on it (the
+    ;;    clone stub); had it not, they would still be the spawner's here.
     (%tls-install slot)
     (%gc-write64 (+ rec #x38) (%tls-self-base))
     ;; Its alternate signal stack, so that running off the end of this one

@@ -1,8 +1,8 @@
 #!/bin/bash
 # test/run-hosted-threads.sh MODUS [RUNS] [WRAPPER...] -- the hosted x86-64 threading tests, RUNS times
 # each (default 4), every run a fresh process, eight at once: threads, their heaps, actors on two
-# threads, handlers and multiple values under collection.  The failures here are races: one run says
-# little.  Then the negative control, which takes thread 2's own window away: a batch of it that comes
+# threads, handlers and multiple values under collection, the window a clone is born on.  The failures
+# here are races: one run says little.  Then the negative control, which takes thread 2's own window away: a batch of it that comes
 # back clean means hosted-mv-handler is not testing anything.
 #   test/run-hosted-threads.sh ./modus
 # Exit 0 when every run of every test passed and the control was caught.
@@ -12,7 +12,7 @@ BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
 cd "$(dirname "$0")" || exit 2
 TESTS="hosted-threads hosted-thread-regions hosted-thread-gc hosted-thread-gc-concurrent
 hosted-thread-gc-stress hosted-thread-lisp hosted-thread-actors hosted-blocking-receive
-hosted-mv-handler hosted-many-threads hosted-sb-thread sb-thread-handlers-gc"
+hosted-mv-handler hosted-many-threads hosted-sb-thread sb-thread-handlers-gc clone-tls"
 OUT=$(mktemp -d) || exit 2
 trap 'rm -rf "$OUT"' EXIT
 export BIN OUT

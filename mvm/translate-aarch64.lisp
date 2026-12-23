@@ -4441,8 +4441,10 @@
                 ;;
                 ;; clone(flags, newsp, parent_tid, tls, child_tid) — the
                 ;; generic-ABI argument order, not x86-64's.  Same flags,
-                ;; 0x3D0F00: VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|PARENT_SETTID|
+                ;; 0x350F00: VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|PARENT_SETTID|
                 ;; CHILD_CLEARTID (the join is the kernel zeroing the tid word).
+                ;; Never CLONE_SETTLS (0x80000): the tls passed is 0, and the
+                ;; flag would zero the child's TPIDR_EL0.
                 ;; THE CHILD TAKES ITS OWN WINDOW BEFORE IT RUNS ANY LISP.  It is
                 ;; born with the parent's delta, and a child that called its
                 ;; trampoline that way stored argument counts in the PARENT's
@@ -4451,8 +4453,9 @@
                 ;; parent in two runs of three.  The spawner leaves the child's
                 ;; prepared delta at #x10005020 (x64's +STW-CLONE-TLS-ADDR+, which
                 ;; x64 hands to CLONE_SETTLS) until the child acknowledges; 0 =
-                ;; none prepared.  Set here and not by CLONE_SETTLS, so that Linux,
-                ;; Darwin's pthread key and the host shim's slot are one path.
+                ;; none prepared, and it stays on the parent's.  Set here and not
+                ;; by CLONE_SETTLS, so that Linux, Darwin's pthread key and the
+                ;; host shim's slot are one path.
                 ;;
                 ;; x9 carries the entry into the child: every register but x0
                 ;; and SP is copied.  x4/x5/x8 are saved around this arm
@@ -4465,7 +4468,7 @@
                 (a64-mov-reg buf +a64-x4+ +a64-x2+)            ; child_tid
                 (a64-movz buf +a64-x3+ 0 0)                    ; tls: unused
                 (a64-movz buf +a64-x0+ #x0F00 0)
-                (a64-movk buf +a64-x0+ #x003D 1)               ; flags
+                (a64-movk buf +a64-x0+ #x0035 1)               ; flags
                 (a64-movz buf +a64-x8+ 220 0)                  ; SYS_clone
                 (a64-svc buf 0)
                 (let ((child (incf *mvm-label-counter*))

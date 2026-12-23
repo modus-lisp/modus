@@ -3133,7 +3133,7 @@
               ;; SYS_exit (60) AND NOT SYS_exit_group (231): 60 terminates the
               ;; CALLING THREAD; 231 would take the whole process down with it.
               ;;
-              ;; FLAGS = 0x3D0F00:
+              ;; FLAGS = 0x350F00, plus CLONE_SETTLS when there is a base to set:
               ;;   CLONE_VM 0x100 | CLONE_FS 0x200 | CLONE_FILES 0x400 |
               ;;   CLONE_SIGHAND 0x800 | CLONE_THREAD 0x10000 |
               ;;   CLONE_SYSVSEM 0x40000 | CLONE_PARENT_SETTID 0x100000 |
@@ -3145,11 +3145,16 @@
               ;; in and ZEROES it on the way out, so a caller can observe
               ;; "thread has actually exited" without a futex.
               ;;
-              ;; CLONE_SETTLS IS DELIBERATELY ABSENT.  On x86-64 the tls
-              ;; argument sets the FS base, and Modus's per-CPU storage is GS
-              ;; (translate-x64 emits `GS:[disp32]' for PERCPU-REF/-SET).  A new
-              ;; thread therefore sets its OWN GS base with arch_prctl as its
-              ;; first act, which is a Lisp-level call, not a clone flag.
+              ;; CLONE_SETTLS (0x80000) IS NOT IN THE CONSTANT.  On x86-64 the
+              ;; tls argument sets the FS base, the per-thread window's.  The
+              ;; flag is ORed in below when the spawner left the child a base
+              ;; at +STW-CLONE-TLS-ADDR+; with that word 0 the child inherits
+              ;; its parent's.  In the constant (0x3D0F00) it set FS to 0
+              ;; instead: the main thread's window, whoever the parent was
+              ;; (test/clone-tls.lisp).  The per-CPU storage is GS
+              ;; (`GS:[disp32]' for PERCPU-REF/-SET), which no clone flag sets:
+              ;; it is inherited until the new thread sets its own with
+              ;; arch_prctl.
               ;;
               ;; RBX CARRIES THE ENTRY ACROSS THE SYSCALL because RCX and R11
               ;; are destroyed by SYSCALL itself (return RIP / RFLAGS), and the
@@ -3172,7 +3177,7 @@
               (emit-bytes buf #x48 #xD1 #xFA)       ; sar rdx, 1   (parent_tidptr)
               (emit-bytes buf #x49 #x89 #xD2)       ; mov r10, rdx (child_tidptr)
               (emit-bytes buf #xBF)                 ; mov edi, imm32 (flags)
-              (emit-u32 buf #x003D0F00)
+              (emit-u32 buf #x00350F00)
               ;; *X64-STW* (macos-hosting's protocol, the live one) as well as
               ;; the dormant X64-STW-P: under it too the spawner leaves the
               ;; child's base here, and a child cloned without CLONE_SETTLS ran

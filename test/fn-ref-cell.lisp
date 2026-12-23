@@ -66,7 +66,7 @@
        (equal '(:flet :labels) (list (flet ((frc-a (x) x :flet)) (funcall #'frc-a 1)) (labels ((frc-a (x) x :labels)) (funcall #'frc-a 1)))))
 
 ;; through a compiled file, loaded twice: the site's memory is not part of the file
-(let* ((src "/tmp/modus-fn-ref-cell-src.lisp"))
+(let* ((src (format nil "/tmp/modus-fn-ref-cell-~36r.lisp" (random (expt 2 60) (make-random-state t)))))
   (with-open-file (o src :direction :output :if-exists :supersede)
     (format o "(in-package \"COMMON-LISP-USER\")~%(defun frc-f () #'frc-b)~%(dotimes (i 20) (frc-f))~%"))
   (let ((fasl (compile-file src)))

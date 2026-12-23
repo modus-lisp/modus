@@ -276,7 +276,12 @@
     (error "ppcmac-gateway: the network is not up"))
   (let ((args (list owner relays turn stun login-ttl login-url-base)))
     (setf *state* :starting
-          *thread* (funcall (intern "CO-SPAWN" "MODUS-INT") (lambda () (%run args)))))
+          *thread* (funcall (intern "CO-SPAWN" "MODUS-INT")
+                            ;; A thread begins with its starter's streams, and the gateway's
+                            ;; threads pass theirs on.  Started from an SSH command, that is the
+                            ;; string the command's output was collected in, which nobody reads
+                            ;; again: every "@@ signal error" went there.  The console instead.
+                            (lambda () (let ((*standard-output* *terminal-io*)) (%run args))))))
   *state*)
 
 (defun status ()

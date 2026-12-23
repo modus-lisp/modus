@@ -93,6 +93,7 @@ What that does not say:
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.
   `imgcheck` compares each `fn-addr`'s word with its function's entry (9,934 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
+- The numbers are for one build.  The CLI from a newer main with the fix below is `PLACED` too (3,797,654 of 3,828,586).
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

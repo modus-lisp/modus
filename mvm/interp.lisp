@@ -1576,13 +1576,14 @@
 (defun %mvm-collect-mv-secs (state mvc)
   "Read the MVC-1 SECONDARY values (indices 0..MVC-2) from the simulated
    MV-value slots (#x10000098 + i*8), in order.  Reads back-to-front so
-   each element prepends — no reverse needed.  Same word decoding op-load
-   uses (%word->val of the stored word)."
+   each element prepends — no reverse needed.  Read as VALUES, as op-load
+   does: a word round trip (%val->word, then %word->val) loses bit 30 where
+   a fixnum is 31 bits -- 2^29 came back as -2^29 on ppc32."
   (let ((secs nil)
         (i (- mvc 2)))
     (loop
       (when (< i 0) (return secs))
-      (setq secs (cons (%word->val (mem-read state (+ (%conv-addr #x10000098) (* i 8)) 3))
+      (setq secs (cons (mem-read-value state (+ (%conv-addr #x10000098) (* i 8)) 3)
                        secs))
       (setq i (- i 1)))))
 
@@ -2780,8 +2781,8 @@
                       (mem-write state (%conv-addr #x10000090) (%val->word nvals) 3)
                       (let ((i 0))
                         (dolist (v (cdr vals))
-                          (mem-write state (+ (%conv-addr #x10000098) (* i 8))
-                                     (%val->word v) 3)
+                          (mem-write-value state (+ (%conv-addr #x10000098) (* i 8))
+                                           v 3)
                           (incf i))))
                     (setf pc npc)))
                  (t

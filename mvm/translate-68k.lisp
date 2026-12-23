@@ -3698,13 +3698,24 @@
            (m68k-load-vreg buf +68k-d0+ vobj)
            (m68k-emit-bsr buf *68k-array-len-label*)
            (m68k-store-vreg buf vd +68k-d0+))
-         (progn
+         ;; Tag-safe, as OBJ-SUBTAG above: 0 for anything but a heap object.
+         (let ((zero (mvm-make-label)) (done (mvm-make-label)))
          (m68k-load-vreg buf +68k-d0+ vobj)
+         (m68k-emit-cmpi buf +68k-d0+ +t-value+)
+         (m68k-emit-beq buf zero)
+         (m68k-emit-moveq buf +68k-d1+ (m68k-tag-mask))
+         (m68k-emit-and-dn-dn buf +68k-d0+ +68k-d1+)
+         (m68k-emit-cmpi-byte buf +68k-d1+ +tag-object+)
+         (m68k-emit-bne buf zero)
          (m68k-emit-move-dn-an buf +68k-d0+ +68k-a0+)
          (m68k-emit-move-disp-dn buf +68k-a0+ (- +tag-object+) +68k-d0+)
          (m68k-emit-lsr-imm buf +68k-d0+ 8)
          (m68k-emit-andi buf +68k-d0+ #xFFFFFF)
          (m68k-emit-lsl-imm buf +68k-d0+ 1)            ; tag as fixnum
+         (m68k-emit-bra buf done)
+         (m68k-emit-label buf zero)
+         (m68k-emit-moveq buf +68k-d0+ 0)
+         (m68k-emit-label buf done)
          (m68k-store-vreg buf vd +68k-d0+)))))
 
       ;;; --- Byte vectors and strings ---
@@ -4446,15 +4457,25 @@
     (m68k-emit-rts buf)))
 
 (defun m68k-emit-array-len-helper (buf)
-  "The shared ARRAY-LEN: D0 = an object in; D0 = its header's count, tagged.
-   Clobbers A0."
-  (m68k-emit-label buf *68k-array-len-label*)
-  (m68k-emit-move-dn-an buf +68k-d0+ +68k-a0+)
-  (m68k-emit-move-disp-dn buf +68k-a0+ (- +tag-object+) +68k-d0+)
-  (m68k-emit-lsr-imm buf +68k-d0+ 8)
-  (m68k-emit-andi buf +68k-d0+ #xFFFFFF)
-  (m68k-emit-lsl-imm buf +68k-d0+ 1)
-  (m68k-emit-rts buf))
+  "The shared ARRAY-LEN: D0 = any value in; D0 = its header's count, tagged,
+   for a real heap object, else 0 (T included).  Clobbers D1 and A0."
+  (let ((zero (mvm-make-label)))
+    (m68k-emit-label buf *68k-array-len-label*)
+    (m68k-emit-cmpi buf +68k-d0+ +t-value+)
+    (m68k-emit-beq buf zero)
+    (m68k-emit-moveq buf +68k-d1+ (m68k-tag-mask))
+    (m68k-emit-and-dn-dn buf +68k-d0+ +68k-d1+)
+    (m68k-emit-cmpi-byte buf +68k-d1+ +tag-object+)
+    (m68k-emit-bne buf zero)
+    (m68k-emit-move-dn-an buf +68k-d0+ +68k-a0+)
+    (m68k-emit-move-disp-dn buf +68k-a0+ (- +tag-object+) +68k-d0+)
+    (m68k-emit-lsr-imm buf +68k-d0+ 8)
+    (m68k-emit-andi buf +68k-d0+ #xFFFFFF)
+    (m68k-emit-lsl-imm buf +68k-d0+ 1)
+    (m68k-emit-rts buf)
+    (m68k-emit-label buf zero)
+    (m68k-emit-moveq buf +68k-d0+ 0)
+    (m68k-emit-rts buf)))
 
 (defvar *68k-alloc-obj-label* nil
   "Label of the shared ALLOC-OBJ sequence while translating, else NIL.")

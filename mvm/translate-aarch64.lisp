@@ -693,6 +693,12 @@
   (setf (gethash label-id (a64-buffer-labels buf))
         (a64-buffer-position buf)))
 
+(defun a64-set-local-label (buf label-id)
+  "A64-SET-LABEL for a forward label inside ONE arm: reached only from that arm's own
+   branches, all taken with the frame-slot cache as it is here, so the cache survives."
+  (setf (gethash label-id (a64-buffer-labels buf))
+        (a64-buffer-position buf)))
+
 (defun a64-add-fixup (buf index label-id type)
   "Record a branch fixup: INDEX is the instruction to patch,
    LABEL-ID is the target, TYPE is :b/:bcond/:bl."
@@ -3316,7 +3322,8 @@
 ;;;
 ;;; The cache is PURELY BLOCK-LOCAL and invalidation is deliberately blunt:
 ;;; only opcodes on *A64-SLOT-CACHE-SAFE-OPS* -- each audited to write exactly
-;;; one vreg (operand 0) and to emit no branch, label or call -- keep it alive,
+;;; one vreg (operand 0) and to emit no branch, label or call (ARRAY-LEN's two
+;;; are A64-SET-LOCAL-LABELs: both paths rejoin) -- keep it alive,
 ;;; and everything else, plus every label, prologue and epilogue, drops the
 ;;; whole thing.  Entries name VREGS, never scratch registers, so a value the
 ;;; translator parked in x16/x17 is never claimed to survive.
@@ -3375,7 +3382,7 @@
         +op-car+ +op-cdr+ +op-obj-tag+ +op-array-len+
         +op-pop+ +op-obj-ref+ +op-obj-set+)
   "Opcodes whose aarch64 arm writes at most operand 0's vreg and emits no
-   branch, label or call.  Every OTHER opcode flushes the slot cache.")
+   branch, label or call, but for A64-SET-LOCAL-LABEL's.  Every OTHER opcode flushes the slot cache.")
 
 (defparameter *a64-slot-cache-noder-ops* (list +op-cmp+ +op-test+ +op-cmp-imm+ +op-test-imm+ +op-push+)
   "Opcodes that write NO vreg at all: they only set flags or touch the
@@ -6519,9 +6526,9 @@
              (let ((idx (a64-current-index buf)))
                (a64-emit buf (ash #b000101 26))
                (a64-add-fixup buf idx done-label :b))
-             (a64-set-label buf fail-label)
+             (a64-set-local-label buf fail-label)
              (a64-movz buf pd 0 0)
-             (a64-set-label buf done-label)
+             (a64-set-local-label buf done-label)
              (unless (a64-phys-reg vd)
                (store-dst pd vd))))
 

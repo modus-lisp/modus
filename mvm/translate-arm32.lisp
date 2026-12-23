@@ -2942,19 +2942,25 @@
            (arm32-bl buf *arm32-array-len-label*)
            (arm32-store-vreg buf +arm-r12+ (vreg 0))
            (return-from arm32-translate-insn nil))
-         (let ((vd (vreg 0)))
-           (with-src (ps (vreg 1))
-             ;; SUB R12, Vobj, #tag (strip object tag)
-             (arm32-sub-imm buf +arm-r12+ ps 0 +arm32-object-tag+)
-             ;; LDR R12, [R12] (load header word)
-             (arm32-ldr buf +arm-r12+ +arm-r12+ 0)
-             ;; LSR R12, R12, #8 (count = header >> 8)
-             (arm32-lsr-imm buf +arm-r12+ +arm-r12+ 8)
-             ;; BIC R12, R12, #0xFF000000 (mask to 24 bits — clear top byte)
-             (arm32-bic-imm buf +arm-r12+ +arm-r12+ 4 #xFF)
-             ;; LSL R12, R12, #1 (tag as fixnum)
-             (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 1)
-             (arm32-store-vreg buf +arm-r12+ vd))))
+         ;; Tag-safe, as OBJ-SUBTAG below and translate-x64: 0 for a word that is not an
+         ;; object, or is T, so the bounds check of a non-array signals.
+         (let ((vd (vreg 0))
+               (done (mvm-make-label)))
+           (arm32-load-vreg buf +arm-lr+ (vreg 1))            ; LR = value
+           (arm32-load-imm32 buf +arm-r12+ +t-value+)
+           (arm32-cmp buf +arm-lr+ +arm-r12+)                  ; T?
+           (arm32-mov-imm-cond buf +arm-cc-al+ +arm-r12+ 0 0)  ; answer 0 (MOV keeps flags)
+           (arm32-b-cond buf +arm-cc-eq+ done)
+           (arm32-and-imm buf +arm-r12+ +arm-lr+ 0 #xF)
+           (arm32-cmp-imm buf +arm-r12+ 0 +arm32-object-tag+)  ; an object?
+           (arm32-mov-imm-cond buf +arm-cc-al+ +arm-r12+ 0 0)
+           (arm32-b-cond buf +arm-cc-ne+ done)
+           (arm32-ldr buf +arm-r12+ +arm-lr+ (- +arm32-object-tag+)) ; header
+           (arm32-lsr-imm buf +arm-r12+ +arm-r12+ 8)           ; count = header >> 8
+           (arm32-bic-imm buf +arm-r12+ +arm-r12+ 4 #xFF)      ; mask to 24 bits
+           (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 1)           ; TAGGED
+           (arm32-emit-label buf done)
+           (arm32-store-vreg buf +arm-r12+ vd)))
 
         (#.+op-obj-tag+
          ;; Low 4 bits, returned as a TAGGED fixnum -- translate-x64 and i386 both
@@ -4001,11 +4007,22 @@
          (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4))))
     (:array-len
      (destructuring-bind (src dest) (rest key)
-       (arm32-ldr buf dest src (- +arm32-object-tag+))
-       (arm32-lsr-imm buf dest dest 8)
-       (arm32-bic-imm buf dest dest 4 #xFF)
-       (arm32-lsl-imm buf dest dest 1)
-       (arm32-bx buf +arm-lr+)))))
+       (let ((zero (mvm-make-label)))
+         (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
+         (arm32-load-imm32 buf +arm-lr+ +t-value+)
+         (arm32-cmp buf src +arm-lr+)                       ; T?
+         (arm32-b-cond buf +arm-cc-eq+ zero)
+         (arm32-and-imm buf +arm-lr+ src 0 #xF)
+         (arm32-cmp-imm buf +arm-lr+ 0 +arm32-object-tag+)   ; an object?
+         (arm32-b-cond buf +arm-cc-ne+ zero)
+         (arm32-ldr buf dest src (- +arm32-object-tag+))
+         (arm32-lsr-imm buf dest dest 8)
+         (arm32-bic-imm buf dest dest 4 #xFF)
+         (arm32-lsl-imm buf dest dest 1)
+         (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4)
+         (arm32-emit-label buf zero)
+         (arm32-mov-imm buf dest 0 0)
+         (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4))))))
 
 (defun arm32-emit-const-store-stubs (buf)
   ;; a :CONS stub can ask for a :CONS-BODY made after it: loop until none is new
@@ -4654,8 +4671,8 @@
 (defun arm32-emit-shared-routines (buf)
   "The shared CONS / OBJ-SUBTAG / ARRAY-LEN routines (*ARM32-SHARED*): the
    inline arms' instructions, with r12 for the operand and the result.  Only
-   r12 and LR are touched; CONS and OBJ-SUBTAG need LR as a second scratch,
-   so they keep the return address on the stack."
+   r12 and LR are touched; all three need LR as a second scratch, so they
+   keep the return address on the stack."
   ;; CONS: car in r12, cdr pushed by the site.  The heap check first (the
   ;; site's GC-CHECK fused away), then mark, store, tag, bump.
   (arm32-emit-label buf *arm32-cons-label*)
@@ -4689,14 +4706,24 @@
     (arm32-emit-label buf zero)
     (arm32-mov-imm buf +arm-r12+ 0 0)
     (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4))
-  ;; ARRAY-LEN: the header's count, tagged
-  (arm32-emit-label buf *arm32-array-len-label*)
-  (arm32-sub-imm buf +arm-r12+ +arm-r12+ 0 +arm32-object-tag+)
-  (arm32-ldr buf +arm-r12+ +arm-r12+ 0)
-  (arm32-lsr-imm buf +arm-r12+ +arm-r12+ 8)
-  (arm32-bic-imm buf +arm-r12+ +arm-r12+ 4 #xFF)
-  (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 1)
-  (arm32-bx buf +arm-lr+))
+  ;; ARRAY-LEN: the header's count TAGGED for a real heap object, else 0
+  (let ((zero (mvm-make-label)))
+    (arm32-emit-label buf *arm32-array-len-label*)
+    (arm32-str-pre buf +arm-lr+ +arm-sp+ -4)
+    (arm32-load-imm32 buf +arm-lr+ +t-value+)
+    (arm32-cmp buf +arm-r12+ +arm-lr+)                     ; T?
+    (arm32-b-cond buf +arm-cc-eq+ zero)
+    (arm32-and-imm buf +arm-lr+ +arm-r12+ 0 #xF)
+    (arm32-cmp-imm buf +arm-lr+ 0 +arm32-object-tag+)       ; an object?
+    (arm32-b-cond buf +arm-cc-ne+ zero)
+    (arm32-ldr buf +arm-r12+ +arm-r12+ (- +arm32-object-tag+))
+    (arm32-lsr-imm buf +arm-r12+ +arm-r12+ 8)
+    (arm32-bic-imm buf +arm-r12+ +arm-r12+ 4 #xFF)
+    (arm32-lsl-imm buf +arm-r12+ +arm-r12+ 1)
+    (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4)
+    (arm32-emit-label buf zero)
+    (arm32-mov-imm buf +arm-r12+ 0 0)
+    (arm32-ldr-post buf +arm-pc+ +arm-sp+ 4)))
 
 (defun translate-mvm-to-arm32 (bytecode function-table &key (v7 nil))
   "Translate MVM bytecode to ARM32 native code.

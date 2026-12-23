@@ -2936,8 +2936,17 @@
       (#.+op-array-len+
        ;; count = (header >> 8) & 0xFFFFFF, returned TAGGED.
        (let* ((vd (vreg 0))
-              (robj (resolve (vreg 1))))
-         (rv-emit-load-word buf +rv-t0+ robj (- (rv-object-tag)))
+              (rs (resolve (vreg 1))))
+         ;; Tag-safe, as OBJ-SUBTAG above and translate-x64: 0 for a word that is not an
+         ;; object, or is T, so the bounds check of a non-array signals.
+         (rv-emit-li buf +rv-t3+ (ct-t-value))
+         (rv-emit-andi buf +rv-t1+ rs #x0F)
+         (rv-emit-mv buf +rv-t4+ rs)                  ; keep RS: it may be t0
+         (rv-emit-addi buf +rv-t2+ +rv-x0+ (rv-object-tag))
+         (rv-emit-addi buf +rv-t0+ +rv-x0+ 0)         ; default: length 0
+         (rv-emit-bne buf +rv-t1+ +rv-t2+ 28)         ; not an object -> 0
+         (rv-emit-beq buf +rv-t4+ +rv-t3+ 24)         ; T -> 0
+         (rv-emit-load-word buf +rv-t0+ +rv-t4+ (- (rv-object-tag)))
          (rv-emit-srli buf +rv-t0+ +rv-t0+ 8)
          (rv-emit-slli buf +rv-t0+ +rv-t0+ (rv-mask24-shift))  ; mask to 24 bits
          (rv-emit-srli buf +rv-t0+ +rv-t0+ (rv-mask24-shift))

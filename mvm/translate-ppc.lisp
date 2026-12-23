@@ -4108,6 +4108,15 @@
               (ws (ppc-word-size))
               (bits (* 8 ws))
               (pd (or (ppc-vreg-phys vd) +ppc-scratch1+)))
+        ;; Tag-safe, as OBJ-SUBTAG above and translate-x64: 0 for a word that is not an
+        ;; object, or is T, so the bounds check of a non-array signals.
+        (let ((zero (mvm-make-label)) (done (mvm-make-label)))
+         (ppc-emit-li buf +ppc-scratch2+ +t-value+)
+         (ppc-emit-cmp-word buf pobj +ppc-scratch2+)
+         (ppc-emit-beq buf zero)
+         (ppc-emit-andi-dot buf +ppc-scratch2+ pobj 15)
+         (ppc-emit-cmpi-word buf +ppc-scratch2+ +tag-object+)
+         (ppc-emit-bne buf zero)
          (ppc-emit-addi buf +ppc-scratch2+ pobj
                         (logand (- +tag-object+) #xFFFF))
          (ppc-emit-load-word buf pd +ppc-scratch2+ 0)
@@ -4120,6 +4129,10 @@
                (ppc-emit-shl-const buf pd pd 1 +ppc-r0+))   ; tag as fixnum
              ;; ((h >> 8) & #xFFFFFF) << 1 = (h >> 7) & #x01FFFFFE: one RLWINM
              (ppc-emit-rlwinm buf pd pd 25 7 30))
+         (ppc-emit-b buf done)
+         (ppc-emit-label buf zero)
+         (ppc-emit-li buf pd 0)
+         (ppc-emit-label buf done))
          (unless (ppc-vreg-phys vd)
            (ppc-store-vreg buf vd pd))))
 

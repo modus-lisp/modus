@@ -301,8 +301,43 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    the report is as before.  All 3,301: 4,769 -> 1,468; 8,827 functions have every instruction
    specified.
 
-Left, by count: traps (`0x02` other than enter and the handler traps) 464: serial write 215,
-syscalls 149 and a few more; then a long tail of float and other ops.
+13. **System calls and the serial port** (`trap #x0502` three arguments, `#x050B` six, `#x0504`
+   a shared `mmap`, `#x0503` raw: `Ins.sys k`; `#x0300` a character out: `Ins.serial`; `#x0500`
+   `exit_group`: `Ins.exit`; `#x0533` and `#x0534`, one-byte no-ops on x64: `Ins.skip`).
+
+   The kernel (`Kernel.lean`): the machine has no rule for `syscall`.  `StepK κ` adds one, `κ i`
+   being the answer to the `i`-th call: the word in RAX and the bytes the kernel writes.  The
+   answers are settled in advance and the theorem holds for all of them, so it holds for what
+   the kernel does.  RCX, R11 and the flags come back as anything; the other registers, FS and
+   the rest of memory as they were.  `ReachesK` is `Reaches` with that step and a log of the
+   calls (number, six arguments, memory then); a run without calls lifts to it
+   (`Reaches.transK`), so the proofs of the other templates did not change.
+
+   The spec: `Act.w` is what the program has asked so far (`Ev.call`, or `Ev.out b` for a
+   character).  `Runs.sys` goes on with the result in V0 and VR and the kernel's bytes in the
+   heap.  It asks that the call is one that returns here (`nrOk`), that the kernel writes only
+   the program's bytes, and for 64 bytes of stack (the other instructions want 40).
+   `Runs.exit` and `Runs.sysX` end the run in `Ends.exit`; `callX`, `callIndX` pass it out.
+   `function_returns` now also says that the kernel was asked what the spec says, in that order.
+
+   Not covered by the rules: `rt_sigreturn`, `clone`, `vfork`, `clone3`, `exit`, `arch_prctl`.
+   In the image `clone` is called at 2 places and `arch_prctl` at 4; at 11 of the 177 places the
+   number is computed.  A signal handler, or another thread writing memory, is not in the model.
+
+   The proof (`Proofs/Syscall.lean`): the traps are straight lines of pushes, moves and pops.
+   `slRun` computes such a line's effect on the registers and pushed words, and `sl_run` says
+   the machine does it, once for all lines.
+
+   The serial trap overwrites its saved V0's low byte with the character, so V0 is lost after it.
+   No function of the image reads V0 there.
+
+   Checked on the CPU and the real kernel: the traps' exact bytes, random registers, 820 checks
+   (`pread64`, `mmap`, `close`'s error, all 256 characters, exit codes).  433 instructions:
+   1,468 -> 1,035; 9,011 functions have every instruction specified.
+
+Left, by count: the float ops (`fp-mov` 139, `fpd-unbox` 112, `fpd-li` 106, `fpd-mul` 69 ...),
+the per-CPU words, `save-ctx`/`restore-ctx`, atomics, `bulk-move`, and 31 traps (`#x0531` 7,
+`#x0311` 5, `#x0543` 4, `rdtscp` 3, `#x0542` 3 ...).
 
 ## Open decisions 
 

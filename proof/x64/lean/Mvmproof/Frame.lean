@@ -1,4 +1,5 @@
 import Mvmproof.Emit
+import Mvmproof.Kernel
 
 /-!
 # One activation of a function: the operand stack and the frame slots
@@ -32,6 +33,8 @@ structure Act where
   hd : Nat
   /-- the depth at the activation's entry: it pops no handler of its callers', and returns with it -/
   hd0 : Nat
+  /-- what the program has asked of the kernel, the last first -/
+  w : List Ev
 
 inductive FOp where
   | push (r : Nat)

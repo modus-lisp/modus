@@ -1,4 +1,5 @@
 import Mvmproof.X64
+import Mvmproof.Kernel
 import Mvmproof.Spec
 import Mvmproof.Emit
 import Mvmproof.Proofs.EncDec

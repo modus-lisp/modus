@@ -47,7 +47,12 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     match r.opc, r.args.map Int.toNat with
     | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100))
                    else if c < 0x300 then .skip false else if c = 0x530 then .copyArgs
-                   else if c = 0x510 then .setjmp else if c = 0x511 then .longjmp else if c = 0x512 then .clearH else other
+                   else if c = 0x510 then .setjmp else if c = 0x511 then .longjmp else if c = 0x512 then .clearH
+                   else if c = 0x300 then .serial else if c = 0x500 then .exit
+                   else if c = 0x502 then .sys .three else if c = 0x50B then .sys .six
+                   else if c = 0x504 then .sys .mapS else if c = 0x503 then .sys .raw
+                   -- the instruction-cache flush and the page free of the JIT: nothing to do on x64
+                   else if c = 0x533 || c = 0x534 then .skip true else other
     | 0x00, [] => .skip true
     | 0xBC, [n] => if n < 256 then .tls (.setNargs n) else other
     | 0xB8, [n] => if n < 256 then .tls (.setMv n) else other
@@ -211,7 +216,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .chk ck d a b =>
     ({ x with k := ofK (kAfter (chkOp ck d a b) K) }, rd [a, b] ++ (if (chkOp ck d a b).ok then [] else ["not ok"]))
   | .fr o =>
-    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none, 0, 0⟩ o) }
+    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none, 0, 0, []⟩ o) }
     let bad := rd (usesF o)
     match o with
     | .push r => ({ x' with stk := K r :: x.stk }, [])
@@ -241,6 +246,9 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .setjmp => ({ x with k := ofK fun v => K v && v != 16 }, [])
   | .longjmp => (x, [])
   | .clearH => (x, [])
+  | .sys k => ({ x with k := ofK fun v => K v && v != 0 && v != 16 }, rd (List.range k.nargs))
+  | .serial => ({ x with k := ofK fun v => K v || v == 0 || v == 16 }, rd [0])
+  | .exit => (x, rd [0])
   | .other _ =>
     let (us, ds) := roles r
     let ds' := ds.filter (· < 20)
@@ -250,7 +258,7 @@ def succs (F : FnI) (pc : Nat) : List Nat :=
   match F.body[pc]? with
   | some (.br .br t) => [t]
   | some (.br _ t) => [pc + 1, t]
-  | some .ret | some (.tail _) | some .longjmp | none => []
+  | some .ret | some (.tail _) | some .longjmp | some .exit | none => []
   | _ => if pc + 1 < F.body.size then [pc + 1] else []
 
 def joinF (z y : Flow) : Flow :=
@@ -456,7 +464,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

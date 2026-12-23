@@ -18608,7 +18608,10 @@
    initial form sits OUTSIDE the simple LOOP (so it is weighted as read once,
    not as read every iteration)."
   (and (consp f) (symbolp (car f)) (name-eq (car f) "LOOP")
-       (consp (cdr f)) (not (every #'consp (cdr f)))
+       ;; %COMPILE-LOOP-2's own test: a simple LOOP's body can hold an atom once its macros
+       ;; are expanded (one that expands to NIL), and the expansion of THAT holds it too --
+       ;; the walkers then expanded it forever
+       (consp (cdr f)) (cl-loop-keyword-p (cadr f))
        ;; the walkers ask once per node and once per candidate variable:
        ;; keep the last few expansions, keyed by the (unchanging) source form
        (let ((hit (assoc f *extended-loop-expansions* :test #'eq)))
@@ -18911,11 +18914,11 @@
                            (let ((*fp-reg-counter* (+ *fp-reg-counter* (cdr inner))))
                              (every (lambda (f) (%fp-scope-call-free-p f (car inner) (1+ depth)))
                                     (strip-declares (cddr form))))))))
-              ;; The simple LOOP (every subform a cons — no loop keywords) is
-              ;; compiled natively; walk its body.  An extended LOOP (for /
+              ;; The simple LOOP (its first form no loop keyword, as %COMPILE-LOOP-2
+              ;; asks) is compiled natively; walk its body.  An extended LOOP (for /
               ;; sum …) is judged by its expansion, which is what compiles.
               ((string= n "LOOP")
-               (if (every #'consp (cdr form))
+               (if (not (and (consp (cdr form)) (cl-loop-keyword-p (cadr form))))
                    (every (lambda (f) (%fp-scope-call-free-p f env (1+ depth))) (cdr form))
                    (let ((x (handler-case (expand-cl-loop (cdr form)) (error () nil))))
                      (and x (%fp-scope-call-free-p x env (1+ depth))))))

@@ -3275,12 +3275,12 @@
 ;; unresolved call in every image that bakes the JIT.
 
 (defun a64-locals-bytes (slots)
-  "Locals region for SLOTS frame slots: slot N is at top-64-8N.  The unsized
-   frame keeps its 1024 bytes (slots 0..120).  64+8*SLOTS is 16-aligned since
-   SLOTS is a multiple of 8.  Plus 16 for the frame record at the bottom."
-  (+ (if (= slots +frame-legacy-slots+)
-         +a64-locals-frame-size+
-         (+ 64 (* 8 slots)))
+  "Locals region for SLOTS frame slots: slot N is at top-64-8N.  64+8*SLOTS is
+   16-aligned since SLOTS is a multiple of 8.  Plus 16 for the frame record at
+   the bottom.  128 slots, sized or not, get all 128: the unsized frame's old
+   1024 bytes held slots 0..120 only, and a sized one of 121..128 slots (the
+   same number here) had its last slots in the frame record and below SP."
+  (+ 64 (* 8 slots)
      (if (a64-frame-records-p) 16 0)))
 
 (defun a64-fp-off (top-relative-offset)

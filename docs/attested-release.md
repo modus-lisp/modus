@@ -106,6 +106,51 @@ To do:
 - [ ] a verifier: report chain, `MEASUREMENT` against the DDC'd LTS image, `HOST_DATA`
       against the audited tarball, `REPORT_DATA` against the published outputs
 
+## The LTS builder under stage 0 (2026-12)
+
+`scripts/make-attested-builder.sh DIR` makes the builder ONCE: `builder.efi`, the stage-0 blob
+(entry shim + builder kernel, nothing release-specific), the 64 KB ROM that runs exactly that blob,
+and the launch measurement, predicted twice (sev-snp-measure, `snp-stage0-measure.py`).  A release
+is one deterministic archive, `scripts/make-release-archive.py` (every checkout the eight targets
+read, from git objects at recorded commits, and `build/recipe.sexp` naming each target's script,
+environment and output); its SHA-256 `H` is the guest's `HOST_DATA` (QEMU `sev-snp-guest,host-data=`),
+the archive itself goes in over fw_cfg (`opt/modus/inputs`), and so does the target's name
+(`opt/modus/target`).  One guest per target: `scripts/stage0-attested-build.sh`,
+`scripts/release-round.sh`.
+
+What the guest does (lib/bare-build-host.lisp): asks the PSP once for a report to read `HOST_DATA`
+(REPORT_DATA a fixed text); refuses if it is zero; copies the archive into private memory and
+refuses unless its SHA-256 is `HOST_DATA`, before reading anything in it; refuses a target the
+recipe does not have (or one over 64 printable characters, or an archive over the 128 MB slot);
+builds; writes the manifest (it names `H`, the target, the script, the environment, each output's
+hash); asks the PSP the second and last time, over SHA-512(manifest); then erases every copy of
+VMPCK0..3 (the secrets page, the vector each request is built with, AES-GCM's key schedule) and
+scans all of RAM for them, the scan before the erase being its own positive control (it must find
+the secrets page).  Only if none is left does a NIC come up, and the server answers GET of its
+results and nothing else.  A refusal or any error halts for good.  There is no REPL and nothing
+reads the serial port: through 20261222 the builders dropped into the CL REPL on COM1 after the
+round, and the host, which owns COM1, could ask for a report with any REPORT_DATA under the
+builder's measurement.  `test/snp/builder-hole-test.py` types that attack at COM1 for the guest's
+whole life and probes the server.
+
+The verifier: `test/snp/verify-builder-report.lisp` (cl-sev-snp: chain, signature, validity,
+chip_id/TCB against the VCEK, debug off, VMPL 0; plus MEASUREMENT == the builder's, HOST_DATA ==
+`H`, REPORT_DATA == SHA-512(manifest), chip_id, reported TCB >= a minimum) and, independently,
+`test/snp/verify-report.py --host-data H --min-tcb T`.
+
+**What compiles is the builder's compiler.**  On a modus host `mvm-load` does not load `mvm/` or
+`boot/` (lib/load-mvm.lisp): the running image's compiler compiles the archive's source.  So an
+LTS builder's output for release N+1 equals SBCL's build of N+1 only while N+1's compiler (mvm/,
+boot/, the translators) emits what the builder's does.  Measured: the SNP builder at 2ac795c2 building
+modus 257d1314's linux-x64 gives 46,015,565 bytes (sha256 80b9a83c...) where SBCL's build of
+257d1314 is 45,973,613 (d6245a82..., the published one); the hosted builder CLI with the same
+compiler (6857f08e) building 257d1314 gives 80b9a83c too, and the published hosted builder of
+257d1314 gives d6245a82.  So both are reproducible and the difference is the compiler commits
+between them (the bare builder's own changes are not in mvm/ or boot/).  "Point 2" above (the LTS builder is one more
+Common Lisp to N+1's scripts) is therefore wrong as stated; until the builder compiles with the
+archive's compiler, a release's compiler must be its LTS builder's, and the manifest's `builder`
+line says which that was.
+
 ## The OVMF route, retired (last commit that has it: a0e9422f)
 
 Until a0e9422f there was a second way to run the builder as an SEV-SNP guest: the provider's

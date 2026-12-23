@@ -31,10 +31,21 @@ whose addresses are outside the frame's two spill slots (`Readable`).
 **Slice 3 (heap stores) is proved, without the barriers.**  `A64proof.slice3` (`Proofs/Stores.lean`)
 covers `setcar setcdr obj-set aset store`, with the same axioms: the word lands, every vreg and
 all other memory stay.  13,200 templates match (`gen/templates3.txt`), and their 3,318 distinct
-words decode as objdump says.  The builds modus ships put a card mark after each tagged store, and
-in threaded builds a shared-store guard before it.  Those are not covered yet, so for the four
-tagged stores this is a proof of the store inside the template, not of the shipped template.
-`store` has neither and is complete.
+words decode as objdump says.
+
+**Slice 4 (the write barriers) is proved for a process with one thread.**  Builds with threads put
+a shared-store guard before each tagged store and a card mark after it.  `A64proof.barrier_impl`
+(`Proofs/BarrierOps.lean`) covers `setcar setcdr obj-set aset` with both, same axioms:
+
+- card table off: neither call is made, and the flags stay;
+- card table on: the mark calls the card-marking routine (all 137 words of it, proved in
+  `Proofs/Card.lean`), which zeroes exactly the cards of the range it is given and returns.
+
+`slot_marked` says the stored slot's own card is among them.  12,000 templates and the routine
+match word for word (`gen/templates4.txt`), and their 2,501 distinct words decode as objdump says.
+Assumed, not proved: the guard's gate word is 0 (more than one thread is not covered); the call
+offsets the fixup pass fills in point at the routine; and nothing after a tagged store relies on
+the flags or x30 (the spec keeps the flags, the routine does not).
 
 The work found two translator bugs (`docs/divergence.md`): shifts by 64 or more (fixed on modus
 main, 84b71a4a) and `array-len` without a tag check (fixed on modus main,

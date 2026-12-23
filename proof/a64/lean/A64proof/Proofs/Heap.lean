@@ -96,10 +96,9 @@ end
 
 /-- One more straight-line instruction in front. -/
 theorem seg_cons {w : UInt32} {i : I} {c : List UInt32} {R : A → A → Prop} (hd : decode w.toNat = some i)
-    (h : Seg c R) (hb : ∀ off, i ≠ .b off := by intro _ h; cases h)
-    (hc : ∀ c off, i ≠ .bcond c off := by intro _ _ h; cases h) :
+    (h : Seg c R) (hb : i.isBr = false := by rfl) :
     Seg (w :: c) (fun m m' => R (exec i m) m') :=
-  ((seg_w hd hb hc).seq h).mono fun _ _ ⟨_, e, hr⟩ => e ▸ hr
+  ((seg_w hd hb).seq h).mono fun _ _ ⟨_, e, hr⟩ => e ▸ hr
 
 theorem ofInt_nat (n : Nat) : UInt64.ofInt (n : Int) = UInt64.ofNat n := by
   apply UInt64.toNat_inj.mp

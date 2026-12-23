@@ -30,6 +30,12 @@ def showI (i : I) : String :=
   | .str t n off => s!"str {t} {n} {off}"
   | .b off => s!"b {off}"
   | .bcond c off => s!"bcond {c} {off}"
+  | .cbz t off => s!"cbz {t} {off}"
+  | .bl off => s!"bl {off}"
+  | .ret n => s!"ret {n}"
+  | .ldp t t2 n off => s!"ldp {t} {t2} {n} {off}"
+  | .ldrw t n off => s!"ldrw {t} {n} {off}"
+  | .strb t n off => s!"strb {t} {n} {off}"
 
 def hexVal (s : String) : Nat :=
   s.foldl (fun acc ch =>

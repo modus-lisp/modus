@@ -69,11 +69,14 @@ theorem seg_one {w : UInt32} {i : I} (hd : decode w.toNat = some i)
 
 /-! ## The PC after an instruction that is not a branch -/
 
-theorem exec_pc_of {i : I} (hb : ∀ off, i ≠ .b off) (hc : ∀ c off, i ≠ .bcond c off) (m : A) :
-    (exec i m).pc = m.pc + 4 := by
+theorem exec_pc_of {i : I} (hb : i.isBr = false) (m : A) : (exec i m).pc = m.pc + 4 := by
   cases i with
-  | b off => exact absurd rfl (hb off)
-  | bcond c off => exact absurd rfl (hc c off)
+  | b off => cases hb
+  | bcond c off => cases hb
+  | cbz t off => cases hb
+  | bl off => cases hb
+  | ret n => cases hb
+  | ldp t t2 n off => simp only [exec, A.wz]; split <;> split <;> rfl
   | addsub sub s d n o =>
     simp only [exec]; cases o <;> cases s <;> simp only [A.ws, A.wz, A.setNZCV] <;> split <;> rfl
   | logic op d n o =>

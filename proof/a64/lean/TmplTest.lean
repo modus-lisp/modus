@@ -199,6 +199,72 @@ def check (o : Op) (code : List UInt32) (seed : UInt64) : List String := Id.run 
       if m'.mem a != s'.mem a then errs := s!"stored mem +{k}-8" :: errs
   return errs
 
+/-! ## Barriers
+
+`gsetcar gsetcdr gobjset gaset`: the store with its guard and card mark.  The last operand is
+the word of the card-marking routine that the mark calls.  The words are checked with both
+calls unresolved.  The behaviour is checked with the guard's gate closed (one thread), and the
+card gate closed (even seeds) or open (odd seeds) with the routine behind the template. -/
+
+def cardsAt : UInt64 := 0x300000000
+
+def checkG (o : Op) (seed : UInt64) : List String := Id.run do
+  let base := 0x400000
+  let opn := seed % 2 = 1
+  let len := (emitG 0 0 o).length
+  -- the mark's BL is the template's last word; the routine starts two words after it
+  let code := emitG 0 ((cardTarget o : Int) + 3) o ++ [0, 0] ++ cardSub
+  let m := randA seed base
+  let area : UInt64 := 0x200000000
+  let n : UInt64 := if opn then 64 else 0
+  -- a tagged pointer (16-byte aligned; cons 1, object 9): in the area, past its end, or well below it
+  let tag := match o with | .setcar .. | .setcdr .. => 1 | _ => 9
+  let r40 := rnd seed 40
+  let near := (if r40 % 8 = 0 then area - 0x10000 else area) + (r40 / 8 % 0x900) * 16 + tag
+  let tgt := match o with | .setcar d _ | .setcdr d _ | .objSet d .. | .aset d .. => d | _ => 0
+  let hdr := 0x10000CE0
+  let mem0 := m.mem
+  let put8 (f : Nat → UInt8) (a : Nat) (v : UInt64) := write64 f (UInt64.ofNat a) v
+  let mem1 := put8 (put8 (put8 mem0 hdr (if opn then cardsAt else 0)) (hdr + 8) area) (hdr + 16) n
+  let mem2 := put8 mem1 0x10000DB8 0
+  let mem3 := fun a => if cardsAt.toNat - 8 ≤ a ∧ a < cardsAt.toNat + 80 then 0xFF else mem2 a
+  let m := { m with reg := upd (match phys tgt with | some p => upd m.reg p near | none => m.reg) 18 0x10000000, mem := mem3 }
+  let m := if (phys tgt).isNone then { m with mem := write64 m.mem (m.reg 29 + UInt64.ofNat (slotOff tgt)) near } else m
+  let s := toS m
+  let .next s' := step s o | return []
+  let some t := target s o | return ["no target"]
+  let some m' := runTo code base (base + 4 * len) 600 m | return ["no run"]
+  let mut errs : List String := []
+  for v in List.range 20 do
+    if vget m' v != s'.reg v then errs := s!"V{v}" :: errs
+  for r in [18, 27, 28, 29] ++ (if opn then [] else [13, 14, 15, 30]) do
+    if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
+  if m'.sp != m.sp then errs := "sp changed" :: errs
+  if !opn && (m'.n != m.n || m'.z != m.z || m'.c != m.c || m'.v != m.v) then errs := "flags" :: errs
+  for k in List.range 24 do
+    let a := (t - 8 + UInt64.ofNat k).toNat
+    if m'.mem a != s'.mem a then errs := s!"stored mem +{k}-8" :: errs
+  for a in (List.range 24).map (hdr + ·) do
+    if m'.mem a != m.mem a then errs := "header" :: errs
+  -- the slot's card is marked when the slot is in the area; only 0xFF or 0 bytes, none outside
+  if opn then
+    let sc := (t - area) >>> 9
+    if sc < n && m'.mem (cardsAt + sc).toNat != 0 then errs := s!"card {sc} not marked" :: errs
+    for k in List.range 64 do
+      let b := m'.mem (cardsAt.toNat + k)
+      if b != 0xFF && (b != 0 || k + 1 < sc.toNat || k > sc.toNat + 1) then errs := s!"card {k} is {b}" :: errs
+    for a in (List.range 8).map (cardsAt.toNat - 8 + ·) ++ (List.range 16).map (cardsAt.toNat + 64 + ·) do
+      if m'.mem a != 0xFF then errs := "past the table" :: errs
+  return errs
+
+def gOp (name : String) (a : List Nat) : Option Op :=
+  match name, a with
+  | "gsetcar", [d, r, _] => some (.setcar d r)
+  | "gsetcdr", [d, r, _] => some (.setcdr d r)
+  | "gobjset", [o, i, r, _] => some (.objSet o i r)
+  | "gaset", [o, i, r, _] => some (.aset o i r)
+  | _, _ => none
+
 def main (args : List String) : IO UInt32 := do
   let ls ← IO.FS.lines (args.headD "../gen/templates.txt")
   let seeds := (args.drop 1).head?.bind String.toNat? |>.getD 20
@@ -211,6 +277,26 @@ def main (args : List String) : IO UInt32 := do
     let lhs := (parts.headD "").splitOn " "
     let words := ((parts.drop 1).headD "").splitOn " " |>.filter (· ≠ "") |>.map hexVal
     let args := (lhs.drop 1).filterMap String.toNat?
+    if lhs.headD "" = "cardsub" then
+      n := n + 1
+      if cardSub.map (·.toNat) != words then
+        bad := bad + 1
+        IO.println s!"WORDS cardsub"
+      continue
+    if let some o := gOp (lhs.headD "") args then
+      n := n + 1
+      if (emitG 0 0 o).map (·.toNat) != words || args.getLast? != some (cardTarget o) then
+        bad := bad + 1
+        if bad ≤ 20 then
+          IO.println s!"WORDS {l}\n   lean: {(emitG 0 0 o).map fun w => (Nat.toDigits 16 w.toNat).asString} {cardTarget o}"
+        continue
+      for k in List.range seeds do
+        let errs := checkG o (UInt64.ofNat (k * 7919 + n))
+        if !errs.isEmpty then
+          beh := beh + 1
+          if beh ≤ 40 then IO.println s!"BEHAVIOUR {lhs} seed {k}: {errs.take 4}"
+          break
+      continue
     let some o := parseOp (lhs.headD "") args | do IO.println s!"unparsed: {l}"; bad := bad + 1
     n := n + 1
     let e := emit o

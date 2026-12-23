@@ -13,6 +13,10 @@ for l in subprocess.run([exe, txtf], capture_output=True, text=True, check=True)
 dis = subprocess.run(['aarch64-linux-gnu-objdump', '-D', '-b', 'binary', '-m', 'aarch64', binf],
                      capture_output=True, text=True, check=True).stdout
 M = (1 << 64) - 1
+def rel(t, addr):
+    'word offset of a branch target, negative ones wrapped by objdump'
+    d = (t - addr) & M
+    return (d - (d >> 63 << 64)) // 4
 def reg(s, sp):
     s = s.strip()
     if s in ('xzr', 'sp'): return 31
@@ -61,11 +65,20 @@ def norm(addr, w, mn, ops):
         return 'movk %d %d %d' % (reg(a[0], 0), imm(a[1]), hw)
     if mn in ('lsl', 'lsr', 'asr'):
         return '%s %d %d %d' % (mn, reg(a[0], 0), reg(a[1], 0), imm(a[2]))
+    if mn == 'ret': return 'ret %d' % (reg(a[0], 0) if a else 30)
+    if mn == 'cbz' and a[0][0] == 'x': return 'cbz %d %d' % (reg(a[0], 0), rel(int(a[1].split()[0], 16), addr))
+    if mn == 'bl': return 'bl %d' % (rel(int(a[0].split()[0], 16), addr))
+    if mn == 'ldp':
+        m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[2])
+        return 'ldp %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
+    if mn == 'strb' or (mn == 'ldr' and a[0][0] == 'w'):
+        m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
+        return '%s %d %d %d' % ('ldrw' if mn == 'ldr' else mn, reg(a[0].replace('w', 'x'), 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
     if mn in ('ldr', 'str'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
         return '%s %d %d %d' % (mn, reg(a[0], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
     if mn == 'b' or mn.startswith('b.'):
-        off = (int(a[0].split()[0], 16) - addr) // 4
+        off = rel(int(a[0].split()[0], 16), addr)
         if mn == 'b': return 'b %d' % off
         cc = ['eq','ne','cs','cc','mi','pl','vs','vc','hi','ls','ge','lt','gt','le','al','nv']
         return 'bcond %d %d' % (cc.index(mn[2:]), off)

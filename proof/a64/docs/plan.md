@@ -91,17 +91,36 @@ destination).
 form `ImplW` with `slice3` collecting them.  A store's bytes must be outside the spill slots.  The
 templates are generated with `*a64-card-barrier*` NIL and no TLS window.
 
-**Next: the barriers.**  Shipped builds have, around each tagged store:
+## 4. Slice 4: the write barriers
 
-- the card mark (`a64-emit-card-mark`): load the card table's base into x12, `cbz` past a `bl` to the
-  marking routine;
-- in threaded builds, the shared-store guard (`a64-emit-shared-store-guard`): value and target to
-  x10/x11, load the threads-live gate, `cbz` past a `bl`.
+**Done for one thread (2026-12-23).**  Around each tagged store, a build with threads has the
+shared-store guard (value and target to x10/x11, load the gate at `#x10000DB8`, `cbz` past a
+`bl`) and the card mark (load the card table's address from `#x10000CE0`, `cbz` past a `bl`).
 
-Steps: CBZ, BL, RET, ADRP in the model; the gate-closed case of both (no call); the marking routine
-(it writes card bytes only, and x9-x15); the guard for a process with one thread.
+| file | proves |
+|---|---|
+| `Card` | CBZ BL RET LDP LDRW STRB; `Reach` (a run from a fixed place: calls, returns, loops); the marking routine from `common2` to its `ret` |
+| `Barrier` | the routine's entries, the call and return, both gates, the store and the mark together |
+| `BarrierOps` | each of the four stores, and `barrier_impl` |
+| `Marked` | `slot_marked`: the slot's own card is marked |
 
-## 4. Later
+What the theorem needs of the rest of the system:
+
+- `BarOk`, which it also keeps: x18 is the convention base, the guard's gate is 0, and the card table is
+  apart from the words that describe it and from the frame's spill slots.
+- `Linked`: the mark's `bl` goes to the right entry of a copy of the routine.  The image check has
+  to show this for every site.
+- The spec's flags survive `setcar setcdr obj-set`; the machine's do not when the table is on.  The
+  theorem gives `s'.clobber`, so no branch may use flags from before a tagged store.
+- x30 is lost.  The translator says every function saves it in its prologue; the calls-and-frames slice
+  has to show it.
+- `slot_marked`: cons pointers have tag 1, and the area's start is 16-byte aligned.  512 is not
+  promised (a semispace's size is not a multiple of it) and not needed.
+
+**Not covered:** the guard's routine, which runs once a second thread has started.  It needs a spec for
+its refusal (a trap) first.
+
+## 5. Later
 
 As in mvmproof: allocation, GC checks, calls and frames, then a whole-image check
 (`Placed`) of the hosted AArch64 CLI.

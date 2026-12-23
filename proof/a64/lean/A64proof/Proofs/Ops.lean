@@ -91,13 +91,10 @@ end
 
 /-! ## One-word segments -/
 
-theorem nb_pc {i : I} (hb : ∀ off, i ≠ .b off) (hc : ∀ c off, i ≠ .bcond c off) :
-    ∀ m, (exec i m).pc = m.pc + 4 := exec_pc_of hb hc
-
 /-- A one-word segment from its decode lemma. -/
 theorem seg_w {w : UInt32} {i : I} (hd : decode w.toNat = some i)
-    (hb : ∀ off, i ≠ .b off := by intro _ h; cases h) (hc : ∀ c off, i ≠ .bcond c off := by intro _ _ h; cases h) :
-    Seg [w] (fun m m' => m' = exec i m) := seg_one hd (nb_pc hb hc)
+    (hb : i.isBr = false := by rfl) :
+    Seg [w] (fun m m' => m' = exec i m) := seg_one hd (exec_pc_of hb)
 
 /-! ## Operands -/
 

@@ -14,3 +14,7 @@
   of the time).  Then `sbcl --core CORE --script templates.lisp MODUS-DIR OUT OPS`.
 - `templates3.txt`: slice 3, 13,200 templates, 3,318 distinct words, from modus main 6091a3af's
   translator with `*a64-card-barrier*` NIL.
+- `templates4.txt`: slice 4, the tagged stores with both barriers (`gsetcar gsetcdr gobjset gaset`, TLS
+  window on, 12,000 templates) and the card-marking routine (`cardsub`); 2,501 distinct words, same
+  translator.  Both calls are unresolved (offset 0); a template's last operand is the word of the
+  routine its mark calls.

@@ -90,13 +90,13 @@ theorem seg_rrr {e : Nat → Nat → Nat → UInt32} {f : UInt64 → UInt64 → 
 
 theorem opR {e : Nat → Nat → Nat → UInt32} {i : Nat → Nat → Nat → I}
     (hd : ∀ dd pa pb, dd < 32 → pa < 32 → pb < 32 → decode (e dd pa pb).toNat = some (i dd pa pb))
-    (hb : ∀ dd pa pb off, i dd pa pb ≠ .b off) (hc : ∀ dd pa pb c off, i dd pa pb ≠ .bcond c off)
+    (hb : ∀ dd pa pb, (i dd pa pb).isBr = false)
     {f : UInt64 → UInt64 → UInt64}
     {g : UInt64 → UInt64 → Bool × Bool × Bool × Bool → Bool × Bool × Bool × Bool}
     (hx : ∀ dd pa pb m, dd < 27 → pa < 27 → pb < 27 →
       exec (i dd pa pb) m = (m.put dd (f (m.reg pa) (m.reg pb))).setNZCV (g (m.reg pa) (m.reg pb) m.fl)) :
     OpRRR e f g := fun dd pa pb h1 h2 h3 =>
-  (seg_one (hd dd pa pb (by omega) (by omega) (by omega)) (exec_pc_of (hb dd pa pb) (hc dd pa pb))).mono
+  (seg_one (hd dd pa pb (by omega) (by omega) (by omega)) (exec_pc_of (hb dd pa pb))).mono
     fun m m' h => by rw [h, hx dd pa pb m h1 h2 h3]
 
 /-- Flags kept. -/
@@ -105,25 +105,25 @@ def keepF : UInt64 → UInt64 → Bool × Bool × Bool × Bool → Bool × Bool 
 theorem put_fl (m : A) (d : Nat) (w : UInt64) : (m.put d w).setNZCV m.fl = m.put d w := rfl
 
 theorem op_add : OpRRR eAddReg (· + ·) keepF :=
-  opR (fun _ _ _ h1 h2 h3 => dec_addReg h1 h2 h3) (by intros; simp) (by intros; simp)
+  opR (fun _ _ _ h1 h2 h3 => dec_addReg h1 h2 h3) (by intros; rfl)
     fun dd pa pb m h1 h2 h3 => by rw [ex_addR (by omega), rz_of (by omega), rz_of (by omega)]; rfl
 theorem op_sub : OpRRR eSubReg (· - ·) keepF :=
-  opR (fun _ _ _ h1 h2 h3 => dec_subReg h1 h2 h3) (by intros; simp) (by intros; simp)
+  opR (fun _ _ _ h1 h2 h3 => dec_subReg h1 h2 h3) (by intros; rfl)
     fun dd pa pb m h1 h2 h3 => by rw [ex_subR (by omega), rz_of (by omega), rz_of (by omega)]; rfl
 theorem op_and : OpRRR eAndReg (· &&& ·) keepF :=
-  opR (fun _ _ _ h1 h2 h3 => dec_andReg h1 h2 h3) (by intros; simp) (by intros; simp)
+  opR (fun _ _ _ h1 h2 h3 => dec_andReg h1 h2 h3) (by intros; rfl)
     fun dd pa pb m h1 h2 h3 => by rw [ex_andR (by omega), rz_of (by omega), rz_of (by omega)]; rfl
 theorem op_orr : OpRRR eOrrReg (· ||| ·) keepF :=
-  opR (fun _ _ _ h1 h2 h3 => dec_orrReg h1 h2 h3) (by intros; simp) (by intros; simp)
+  opR (fun _ _ _ h1 h2 h3 => dec_orrReg h1 h2 h3) (by intros; rfl)
     fun dd pa pb m h1 h2 h3 => by rw [ex_orrR (by omega), rz_of (by omega), rz_of (by omega)]; rfl
 theorem op_eor : OpRRR eEorReg (· ^^^ ·) keepF :=
-  opR (fun _ _ _ h1 h2 h3 => dec_eorReg h1 h2 h3) (by intros; simp) (by intros; simp)
+  opR (fun _ _ _ h1 h2 h3 => dec_eorReg h1 h2 h3) (by intros; rfl)
     fun dd pa pb m h1 h2 h3 => by rw [ex_eorR (by omega), rz_of (by omega), rz_of (by omega)]; rfl
 theorem op_adds : OpRRR eAddsReg (· + ·) (fun x y _ => addF x y) :=
-  opR (fun _ _ _ h1 h2 h3 => dec_addsReg h1 h2 h3) (by intros; simp) (by intros; simp)
+  opR (fun _ _ _ h1 h2 h3 => dec_addsReg h1 h2 h3) (by intros; rfl)
     fun dd pa pb m h1 h2 h3 => by rw [ex_addsR (by omega), rz_of (by omega), rz_of (by omega)]
 theorem op_subs : OpRRR eSubsReg (· - ·) (fun x y _ => subF x y) :=
-  opR (fun _ _ _ h1 h2 h3 => dec_subsReg h1 h2 h3) (by intros; simp) (by intros; simp)
+  opR (fun _ _ _ h1 h2 h3 => dec_subsReg h1 h2 h3) (by intros; rfl)
     fun dd pa pb m h1 h2 h3 => by rw [ex_subsR (by omega), rz_of (by omega), rz_of (by omega)]
 
 /-- The flag-clobbering ops: the result in Vd, the flags undefined. -/

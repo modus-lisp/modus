@@ -71,6 +71,15 @@ def eLdur (sz t n off9 : Nat) : UInt32 :=
 /-- STUR of `2 ^ sz` bytes. -/
 def eStur (sz t n off9 : Nat) : UInt32 :=
   enc (0x38000000 + sz * 1073741824 + off9 * 4096 + n * 32 + t)
+/-- CBZ over `k` words, BL by `off` words (its 26-bit field), RET. -/
+def eCbzTo (t k : Nat) : UInt32 := enc (0xB4000000 + k * 32 + t)
+def eBl (off : Int) : UInt32 := enc (0x94000000 + (off % 2 ^ 26).toNat)
+def eRet : UInt32 := enc 0xD65F03C0
+def eLdp0 (t t2 n : Nat) : UInt32 := enc (0xA9400000 + t2 * 1024 + n * 32 + t)
+def eLdrw0 (t n : Nat) : UInt32 := enc (0xB9400000 + n * 32 + t)
+def eStrb0 (t n : Nat) : UInt32 := enc (0x39000000 + n * 32 + t)
+/-- B.cond back over `k` words. -/
+def eBcondBack (c k : Nat) : UInt32 := enc (0x54000000 + (2 ^ 19 - k) * 32 + c)
 
 def eMovReg (d m : Nat) : UInt32 := eOrrReg d 31 m
 def eLsl (d n k : Nat) : UInt32 :=
@@ -235,5 +244,64 @@ def emit : Op → List UInt32
       ([eAddImm 16 (ensureSrc o 16).2 7, eAddLsl 16 16 (ensureSrc i 17).2 2] ++
         ((ensureSrc r 17).1 ++ [eStur 3 (ensureSrc r 17).2 16 0]))
   | _ => []
+
+/-! ## The write barriers (`a64-emit-card-mark`, `a64-emit-shared-store-guard`)
+
+What a build with threads puts around a tagged store.  Each asks its gate at the site and calls
+its routine only when the gate is open.  `g` and `c` are the BL offsets of the two calls. -/
+
+/-- The gate at offset `o` of the convention block (x18): load it, CBZ past the call. -/
+def gateT (wide : Bool) (o : Nat) (off : Int) : List UInt32 :=
+  [eAddImm 12 18 o, if wide then eLdr 12 12 0 else eLdrw0 12 12, eCbzTo 12 2, eBl off]
+
+def guardT (pv pt : Nat) (g : Int) : List UInt32 :=
+  [eMovReg 10 pv, eMovReg 11 pt] ++ gateT false 0xDB8 g
+
+def markT (c : Int) : List UInt32 := gateT true 0xCE0 c
+
+/-- The guard with its operands: the value (vreg `r`), the target (vreg `t`). -/
+def guardV (r t : Nat) (g : Int) : List UInt32 :=
+  (ensureSrc r 17).1 ++ (ensureSrc t 16).1 ++ guardT (ensureSrc r 17).2 (ensureSrc t 16).2 g
+
+/-- The tagged stores as a build with threads has them. -/
+def emitG (g c : Int) : Op → List UInt32
+  | .setcar d r => guardV r d g ++ (emit (.setcar d r) ++ markT c)
+  | .setcdr d r => guardV r d g ++ (emit (.setcdr d r) ++ markT c)
+  | .aset o i r => guardV r o g ++ (emit (.aset o i r) ++ markT c)
+  | .objSet o idx r => (ensureSrc r 17).1 ++ (guardV r o g ++
+      ((ensureSrc o 16).1 ++ (objSetTail idx (ensureSrc r 17).2 (ensureSrc o 16).2 ++
+        ((if 8 * idx + 7 ≤ 255 then [] else [eMovReg 10 9]) ++ markT c))))
+  | _ => []
+
+/-! ## The card-marking routine (`a64-emit-card-mark-sub`) -/
+
+/-- The registers with entries of their own. -/
+def cardRegs : List Nat := [0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+
+def cardLoop : List UInt32 :=
+  [eAddReg 12 13 10, eStrb0 31 12, eAddImm 10 10 1, eSubsReg 31 10 11, eBcondBack 9 4]
+def cardT2 : List UInt32 :=
+  [eSubReg 11 11 14, eLsr 11 11 9, eSubsReg 31 11 15, eBcondTo 3 2, eSubImm 11 15 1] ++ cardLoop
+def cardT1 : List UInt32 :=
+  [eLdr 15 12 16, eSubReg 10 10 14, eLsr 10 10 9, eSubsReg 31 10 15, eBcondTo 2 11] ++ cardT2
+def cardBody : List UInt32 :=
+  [eAddImm 12 18 0xCE0, eLdp0 13 14 12, eSubsImm 31 13 0, eBcondTo 0 16] ++ cardT1
+
+/-- Entry `n`, for register `r`: x10 := r; or x10 := r, x11 := r + 263. -/
+def cardEntry (n r : Nat) : List UInt32 :=
+  [eMovReg 10 r, eBTo (114 - 5 * n), eAddImm 11 r 263, eMovReg 10 r, eBTo (112 - 5 * n)]
+
+def cardSub : List UInt32 :=
+  (cardRegs.zipIdx.map fun p => cardEntry p.2 p.1).flatten ++ (eMovReg 11 10 :: (cardBody ++ [eRet]))
+
+/-- Where the entries for register `r` are. -/
+def cardIdx (r : Nat) : Nat := if r < 9 then r else if r < 18 then r - 7 else r - 8
+
+/-- The word of `cardSub` an op's mark calls. -/
+def cardTarget : Op → Nat
+  | .setcar d _ | .setcdr d _ => 5 * cardIdx (ensureSrc d 16).2
+  | .aset .. => 5 * cardIdx 16
+  | .objSet o idx _ => if 8 * idx + 7 ≤ 255 then 5 * cardIdx (ensureSrc o 16).2 + 2 else 115
+  | _ => 0
 
 end A64proof

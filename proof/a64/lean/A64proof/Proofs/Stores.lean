@@ -163,16 +163,22 @@ theorem ens_lt (v : Nat) {sc : Nat} (h : sc = 16 ∨ sc = 17) : (ensureSrc v sc)
 theorem seg_st {d r sz o : Nat} {off : UInt64} (hd : okReg d) (hr : okReg r) (hs : sz < 4) (ho : o < 512)
     (e : UInt64.ofInt (sext o 9) = off) :
     Seg ((ensureSrc d 16).1 ++ (ensureSrc r 17).1 ++ [eStur sz (ensureSrc r 17).2 (ensureSrc d 16).2 o])
-      (fun m m' => WrM (vget m d + off) (vget m r) (2 ^ sz) m m') := by
+      (fun m m' => WrM (vget m d + off) (vget m r) (2 ^ sz) m m' ∧ m'.reg (ensureSrc d 16).2 = vget m d) := by
   have h1 := ens_lt d (Or.inl rfl); have h2 := ens_lt r (Or.inr rfl)
   refine ((seg_two hd hr (Or.inl ⟨rfl, rfl⟩)).seq (seg_w (dec_stur hs (by omega) (by omega) ho))).mono ?_
   rintro m m2 ⟨m1, ⟨a1, a2, a3, a4, a5, a6⟩, rfl⟩
   rw [ex_stur h2 h1, a1, a2, e, a4]
-  exact ⟨fun q hq => a3 q (fun e => hq (by unfold free; omega)) (fun e => hq (by unfold free; omega)), a5, a6, rfl⟩
+  exact ⟨⟨fun q hq => a3 q (fun e => hq (by unfold free; omega)) (fun e => hq (by unfold free; omega)), a5, a6, rfl⟩, rfl⟩
+
+/-- `seg_st` without where the pointer is. -/
+theorem seg_st1 {d r sz o : Nat} {off : UInt64} (hd : okReg d) (hr : okReg r) (hs : sz < 4) (ho : o < 512)
+    (e : UInt64.ofInt (sext o 9) = off) :
+    Seg ((ensureSrc d 16).1 ++ (ensureSrc r 17).1 ++ [eStur sz (ensureSrc r 17).2 (ensureSrc d 16).2 o])
+      (fun m m' => WrM (vget m d + off) (vget m r) (2 ^ sz) m m') := (seg_st hd hr hs ho e).mono fun _ _ h => h.1
 
 theorem setcar_impl {d r : Nat} (hd : okReg d) (hr : okReg r) : ImplW (.setcar d r) [d, r] :=
   arm_implW (a' := fun s => s.reg d - 1) (v' := fun s => s.reg r)
-    (seg_st (off := UInt64.ofInt (-1)) hd hr (sz := 3) (by decide) (by decide) (by decide)) (fun _ => rfl)
+    (seg_st1 (off := UInt64.ofInt (-1)) hd hr (sz := 3) (by decide) (by decide) (by decide)) (fun _ => rfl)
     (fun s => ⟨_, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩)
     fun k s m hv hk => by
       rw [hv d hd (hk d (by simp)), hv r hr (hk r (by simp)), show UInt64.ofInt (-1) = -1 by decide,
@@ -181,14 +187,14 @@ theorem setcar_impl {d r : Nat} (hd : okReg d) (hr : okReg r) : ImplW (.setcar d
 
 theorem setcdr_impl {d r : Nat} (hd : okReg d) (hr : okReg r) : ImplW (.setcdr d r) [d, r] :=
   arm_implW (a' := fun s => s.reg d + 7) (v' := fun s => s.reg r)
-    (seg_st (off := 7) hd hr (sz := 3) (by decide) (by decide) (by decide)) (fun _ => rfl)
+    (seg_st1 (off := 7) hd hr (sz := 3) (by decide) (by decide) (by decide)) (fun _ => rfl)
     (fun s => ⟨_, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩)
     fun k s m hv hk => by
       rw [hv d hd (hk d (by simp)), hv r hr (hk r (by simp))]; exact ⟨rfl, rfl⟩
 
 theorem store_impl {a r w : Nat} (ha : okReg a) (hr : okReg r) (hw : w < 4) : ImplW (.store a r w) [a, r] :=
   arm_implW (a' := fun s => s.reg a) (v' := fun s => s.reg r)
-    (seg_st (off := 0) ha hr hw (by decide) (by decide)) (fun _ => rfl)
+    (seg_st1 (off := 0) ha hr hw (by decide) (by decide)) (fun _ => rfl)
     (fun s => ⟨_, rfl, rfl, rfl, .inl ⟨rfl, rfl⟩⟩)
     fun k s m hv hk => by
       rw [hv a ha (hk a (by simp)), hv r hr (hk r (by simp)), UInt64.add_zero]; exact ⟨rfl, rfl⟩
@@ -197,7 +203,8 @@ theorem store_impl {a r w : Nat} (ha : okReg a) (hr : okReg r) (hw : w < 4) : Im
 
 theorem seg_objSetTail {idx ps po : Nat} (hi : idx < 256) (h1 : ps < 31) (h2 : po < 31) (h1' : ps ≠ 9) (h2' : po ≠ 9) :
     Seg (objSetTail idx ps po) (fun m m' =>
-      WrM (m.reg po + UInt64.ofNat (8 * idx + 7)) (m.reg ps) 8 m m') := by
+      WrM (m.reg po + UInt64.ofNat (8 * idx + 7)) (m.reg ps) 8 m m' ∧ (∀ q, q ≠ 9 → m'.reg q = m.reg q) ∧
+      (¬ 8 * idx + 7 ≤ 255 → m'.reg 9 = m.reg po + UInt64.ofNat (8 * idx + 7))) := by
   unfold objSetTail
   split
   · refine (seg_w (dec_stur (sz := 3) (by decide) (by omega) (by omega) (by omega))).mono fun m m' h => ?_
@@ -206,13 +213,13 @@ theorem seg_objSetTail {idx ps po : Nat} (hi : idx < 256) (h1 : ps < 31) (h2 : p
     have : UInt64.ofInt (sext (8 * idx + 7) 9) = UInt64.ofNat (8 * idx + 7) := by
       unfold sext; rw [if_pos (by omega)]; exact ofInt_nat _
     rw [this]
-    exact ⟨fun _ _ => rfl, rfl, rfl, rfl⟩
+    exact ⟨⟨fun _ _ => rfl, rfl, rfl, rfl⟩, fun _ _ => rfl, fun h => absurd (by assumption) h⟩
   · refine ((seg_loadImm (rd := 9) (v := 8 * idx + 7) (by decide) (by omega)).seq
       (seg_cons (dec_addReg (by decide) (by omega) (by decide))
         (seg_w (dec_stur (sz := 3) (by decide) (by omega) (by decide) (by decide))))).mono ?_
     rintro m m' ⟨m1, ⟨a1, a2, a3, a4⟩, rfl⟩
     rw [ex_addR (by decide), rz_of h2, rz_of (by decide), ex_stur h1 (by decide)]
-    refine ⟨fun q hq => ?_, a3, a4, ?_⟩
+    refine ⟨⟨fun q hq => ?_, a3, a4, ?_⟩, fun q hq => by simp [A.put, a1, upd, hq], fun _ => by simp [A.put, a1, upd, h2']⟩
     · have : q ≠ 9 := fun e => hq (by unfold free; omega)
       simp [A.put, a1, upd, this]
     · simp only [A.put, upd, a1, a2, h1', h2', if_true, if_false]
@@ -231,19 +238,16 @@ theorem objSet_impl {o idx r : Nat} (ho : okReg o) (hr : okReg r) (hi : idx < 25
       rw [hv o ho (hk o (by simp)), hv r hr (hk r (by simp))]; exact ⟨rfl, rfl⟩
   refine ((seg_two hr ho (Or.inr ⟨rfl, rfl⟩)).seq (seg_objSetTail hi (ens_lt r (Or.inr rfl)) (ens_lt o (Or.inl rfl))
     (ens_ne9 r (Or.inr rfl)) (ens_ne9 o (Or.inl rfl)))).mono ?_
-  rintro m m2 ⟨m1, ⟨a1, a2, a3, a4, a5, a6⟩, b1, b2, b3, b4⟩
+  rintro m m2 ⟨m1, ⟨a1, a2, a3, a4, a5, a6⟩, ⟨b1, b2, b3, b4⟩, -⟩
   rw [a1, a2, a4] at b4
   exact ⟨fun q hq => by rw [b1 q hq, a3 q (fun e => hq (by unfold free; omega)) (fun e => hq (by unfold free; omega))],
     by rw [b2, a5], by rw [b3, a6], b4⟩
 
 /-! ## `aset` -/
 
-theorem aset_impl {o i r : Nat} (ho : okReg o) (hi : okReg i) (hr : okReg r) : ImplW (.aset o i r) [o, i, r] := by
-  refine arm_implW (w := 8) (a := fun m => vget m o + (vget m i <<< 2) + 7) (v := fun m => vget m r)
-    (a' := fun s => s.reg o + (s.reg i <<< 2) + 7) (v' := fun s => s.reg r) ?_ (fun _ => rfl)
-    (fun s => ⟨_, rfl, rfl, rfl, .inr ⟨rfl, rfl⟩⟩)
-    fun k s m hv hk => by
-      rw [hv o ho (hk o (by simp)), hv i hi (hk i (by simp)), hv r hr (hk r (by simp))]; exact ⟨rfl, rfl⟩
+theorem seg_aset {o i r : Nat} (ho : okReg o) (hi : okReg i) (hr : okReg r) :
+    Seg (emit (.aset o i r)) (fun m m' => WrM (vget m o + (vget m i <<< 2) + 7) (vget m r) 8 m m' ∧
+      m'.reg 16 = vget m o + (vget m i <<< 2) + 7) := by
   have h1 := ens_lt o (Or.inl rfl); have h2 := ens_lt i (Or.inr rfl); have h3 := ens_lt r (Or.inr rfl)
   have h2' : (ensureSrc i 17).2 ≠ 16 := by
     rcases ensure_reg i 17 with e | e
@@ -273,14 +277,22 @@ theorem aset_impl {o i r : Nat} (ho : okReg o) (hi : okReg i) (hr : okReg r) : I
     · have := phys_ok hp
       simp [A.put, upd, this.2.1, a3 p this.2.1 this.2.2.1]
   have em : m3.mem = m.mem := by rw [b3]; exact a4
-  refine ⟨fun q hq => ?_, (show _ = m3.sp from rfl).trans (b4.trans a5),
-    (show _ = m3.fl from rfl).trans (b5.trans a6), ?_⟩
+  refine ⟨⟨fun q hq => ?_, (show _ = m3.sp from rfl).trans (b4.trans a5),
+    (show _ = m3.fl from rfl).trans (b5.trans a6), ?_⟩, e16⟩
   · have q16 : q ≠ 16 := fun e => hq (by unfold free; omega)
     have q17 : q ≠ 17 := fun e => hq (by unfold free; omega)
     show m3.reg q = m.reg q
     rw [b2 q q17]; simp [A.put, upd, q16, a3 q q16 q17]
   · show writeN m3.mem (m3.reg 16 + _) _ _ = _
     rw [e16, er, em, show UInt64.ofInt (sext 0 9) = 0 by decide, UInt64.add_zero]
+
+theorem aset_impl {o i r : Nat} (ho : okReg o) (hi : okReg i) (hr : okReg r) : ImplW (.aset o i r) [o, i, r] :=
+  arm_implW (w := 8) (a := fun m => vget m o + (vget m i <<< 2) + 7) (v := fun m => vget m r)
+    (a' := fun s => s.reg o + (s.reg i <<< 2) + 7) (v' := fun s => s.reg r)
+    ((seg_aset ho hi hr).mono fun _ _ h => h.1) (fun _ => rfl)
+    (fun s => ⟨_, rfl, rfl, rfl, .inr ⟨rfl, rfl⟩⟩)
+    fun k s m hv hk => by
+      rw [hv o ho (hk o (by simp)), hv i hi (hk i (by simp)), hv r hr (hk r (by simp))]; exact ⟨rfl, rfl⟩
 
 /-! ## The slice -/
 

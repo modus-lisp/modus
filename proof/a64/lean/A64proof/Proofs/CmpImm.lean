@@ -141,10 +141,9 @@ theorem seg_f1 {a : Nat} (ha : okReg a) {t : List UInt32} {g : UInt64 → Bool �
 
 /-- One flag-setting instruction is `Same`. -/
 theorem seg_fw {w : UInt32} {i : I} {g : A → Bool × Bool × Bool × Bool} (hd : decode w.toNat = some i)
-    (he : ∀ m, exec i m = m.next.setNZCV (g m)) (hb : ∀ off, i ≠ .b off := by intro _ h; cases h)
-    (hc : ∀ c off, i ≠ .bcond c off := by intro _ _ h; cases h) :
+    (he : ∀ m, exec i m = m.next.setNZCV (g m)) (hb : i.isBr = false := by rfl) :
     Seg [w] (fun m m' => Same m m' ∧ m'.fl = g m) :=
-  (seg_w hd hb hc).mono fun m m' e => by subst e; rw [he]; exact ⟨⟨fun _ _ _ => rfl, rfl, rfl⟩, rfl⟩
+  (seg_w hd hb).mono fun m m' e => by subst e; rw [he]; exact ⟨⟨fun _ _ _ => rfl, rfl, rfl⟩, rfl⟩
 
 /-- The immediate into x17, then a two-register flag op. -/
 theorem seg_viaLoad {e : Nat → Nat → UInt32} {g : UInt64 → UInt64 → Bool × Bool × Bool × Bool} (he : OpF e g)

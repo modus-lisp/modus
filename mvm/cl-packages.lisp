@@ -48,6 +48,97 @@
 ;; FIND-SYMBOL.)
 (defvar *%find-package-cache* nil)
 
+;;; THE PACKAGE OVERLAY: a second set of packages under the image's own names.
+;;; The builder (mvm/builder.lisp %BUILDER-WITH-TREE-COMPILER) loads a release
+;;; tree's compiler -- MODUS-INT, MODUS.ASM, MODUS.MVM.X64 ... -- from source, as
+;;; SBCL does, while this image's own compiler, evaluator and JIT, homed in
+;;; packages of the SAME names, keep running underneath it.  While the overlay
+;;; is ON, a package made is made afresh under an internal name ("%TREE%" + its
+;;; name), so its symbols, function keys and global cells are its own; and
+;;; FIND-PACKAGE, PACKAGE-NAME and PACKAGE-NICKNAMES answer the names the tree
+;;; gave it.  FIND-PACKAGE finds those first, and hides this image's own MODUS*
+;;; packages (but MODUS-LOOP, whose expander this image's LOOP macro calls): the
+;;; tree asks (FIND-PACKAGE "MODUS-INT") before it makes its own, and under SBCL
+;;; the answer is NIL.  CL, CL-USER, KEYWORD and the SB-* surfaces are this
+;;; image's.  So the tree's source reads, compiles and hashes the names SBCL's does.  The image itself
+;;; names its packages by their internal names (%PKG-NAME, the package-by-hash
+;;; table), which the overlay does not touch.  Off (the default, and in every
+;;; image that never builds): one EQ test per call.
+(defvar *%pkg-overlay* nil
+  "((PACKAGE NAME . NICKNAMES) ...): the overlay's packages, by the names the tree gave them.")
+(defvar *%pkg-overlay-on* nil "T while the overlay is ON.  Tested with EQ T.")
+
+(defun %pkg-overlay-on-p () (eq *%pkg-overlay-on* t))
+
+(defun %overlay-internal-name (s) (concatenate 'string "%TREE%" s))
+
+(defun %overlay-entry (pkg)
+  (let ((c *%pkg-overlay*))
+    (loop (unless (consp c) (return nil))
+          (when (eq (car (car c)) pkg) (return (car c)))
+          (setq c (cdr c)))))
+
+(defun %overlay-lookup (str)
+  "The overlay's package named (or nicknamed) STR, or NIL."
+  (let ((c *%pkg-overlay*))
+    (loop (unless (consp c) (return nil))
+          (let ((e (car c)))
+            (when (string= (cadr e) str) (return (car e)))
+            (dolist (n (cddr e))
+              (when (string= n str) (return-from %overlay-lookup (car e)))))
+          (setq c (cdr c)))))
+
+(defun %overlay-host-visible-p (pkg)
+  "Is the image's package PKG one the tree may see while the overlay is on?
+   All but this image's own MODUS* packages (MODUS-LOOP aside: the image's LOOP
+   macro expands through it) -- those are the tree's to make."
+  (or (%overlay-entry pkg)
+      (let ((n (%pkg-name pkg)))
+        (and (stringp n)
+             (or (string= n "MODUS-LOOP")
+                 (not (and (>= (length n) 5) (string= (subseq n 0 5) "MODUS"))))
+             (not (and (>= (length n) 6) (string= (subseq n 0 6) "%TREE%")))))))
+
+(defun %overlay-find-package (name)
+  (if (%pkg-p name)
+      name
+      (let ((s (%pkg-string-designator name)))
+        (or (and (stringp s) (%overlay-lookup s))
+            ;; this image's own packages, under the overlay, by a name no tree uses:
+            ;; %IMAGE%MODUS-INT (for looking at the builder from a build)
+            (and (stringp s) (> (length s) 7) (string= (subseq s 0 7) "%IMAGE%")
+                 (find-package-1 (subseq s 7)))
+            (let ((p (%find-package-uncached name)))
+              (and p (%overlay-host-visible-p p) p))))))
+
+(defun %overlay-sym-p (sym)
+  "Is SYM a symbol of one of the overlay's packages (the builder's tree)?"
+  (and (consp *%pkg-overlay*) (%cl-sym-p sym)
+       (let ((p (%cl-sym-package sym))) (and p (%overlay-entry p) t))))
+
+(defun %find-package-internal (name)
+  "FIND-PACKAGE of a name taken from an INTERNAL key (a function or global key,
+   PKG::NAME by %PKG-NAME): by the packages' own names, never through the
+   overlay.  Under the overlay the tree's MODUS-INT is called MODUS-INT; a key
+   saying MODUS-INT means the image's."
+  (if (and (%pkg-overlay-on-p) (stringp name))
+      (find-package-1 name)
+      (find-package name)))
+
+(defun %overlay-register (pkg name nicknames)
+  (setq *%pkg-overlay* (cons (cons pkg (cons name nicknames)) *%pkg-overlay*)))
+
+(defun %overlay-start ()
+  "Turn the overlay ON, with no packages of its own yet."
+  (setq *%pkg-overlay* nil)
+  (setq *%find-package-cache* nil)
+  (setq *%pkg-overlay-on* t))
+
+(defun %overlay-stop ()
+  "Turn it OFF.  Its packages stay, under their internal names."
+  (setq *%pkg-overlay-on* nil)
+  (setq *%find-package-cache* nil))
+
 (defun %pkg-name (pkg) (aref (%pkg-data pkg) 0))
 (defun %pkg-nicknames (pkg) (aref (%pkg-data pkg) 1))
 (defun %pkg-internal (pkg) (aref (%pkg-data pkg) 2))
@@ -469,7 +560,8 @@
   ;; error — package-name.5/.6/.6a accept type-error or package-error.
   (let ((p (%resolve-package pkg)))
     (if p
-        (%pkg-name p)
+        (let ((e (and (%pkg-overlay-on-p) (%overlay-entry p))))
+          (if e (cadr e) (%pkg-name p)))
         (%signal-type-error pkg 'package))))
 
 (defun package-nicknames (pkg)
@@ -477,7 +569,8 @@
   ;; (package-nicknames.9/.9a: (package-nicknames 10) => type-error).
   (let ((p (%resolve-package pkg)))
     (if p
-        (%pkg-nicknames p)
+        (let ((e (and (%pkg-overlay-on-p) (%overlay-entry p))))
+          (if e (cddr e) (%pkg-nicknames p)))
         (%signal-type-error pkg 'package))))
 
 
@@ -510,7 +603,9 @@
   ;; just have not been built yet.  LIST-ALL-PACKAGES must not be the one
   ;; observer that can tell.
   (%force-deferred-installs)
-  *all-packages*)
+  (if (%pkg-overlay-on-p)
+      (remove-if-not (function %overlay-host-visible-p) *all-packages*)
+      *all-packages*))
 
 (defun %cl-test-alias-installed-p ()
   "T only when %INIT-ANSI-TEST-SCAFFOLDING (the BAKED ANSI gate runners) has
@@ -546,6 +641,7 @@
    which would regress if we polluted the nicknames slot."
   (cond
     ((%pkg-p name) name)
+    ((%pkg-overlay-on-p) (%overlay-find-package name))
     ((and name (or (symbolp name) (stringp name)) (%pln-free-p))
      (let ((c *%find-package-cache*) (cell nil) (str (stringp name)))
        (loop (unless (consp c) (return))
@@ -863,10 +959,13 @@
                 :report "Use the existing package."
                 (return-from make-package existing))))))
     ;; Create package
-    (let ((pkg (%make-package-object name-str)))
+    (let* ((overlay (%pkg-overlay-on-p))
+           (nick-strs (%mapcar-pkg-string-designator nicknames))
+           (pkg (%make-package-object (if overlay (%overlay-internal-name name-str) name-str))))
       ;; Set nicknames (coerce to strings)
       (%pkg-set-nicknames pkg
-        (%mapcar-pkg-string-designator nicknames))
+        (if overlay (mapcar (function %overlay-internal-name) nick-strs) nick-strs))
+      (when overlay (%overlay-register pkg name-str nick-strs))
       ;; Register
       (setq *all-packages* (cons pkg *all-packages*))
       ;; Setup use-list
@@ -928,9 +1027,18 @@
   (let ((p (%resolve-package pkg))
         (new-nicks (if new-nicknames-arg (car new-nicknames-arg) nil)))
     (when p
-      (%pkg-set-name p (%pkg-string-designator new-name))
-      (%pkg-set-nicknames p
-        (%mapcar-pkg-string-designator new-nicks))
+      (let ((e (%overlay-entry p))
+            (nm (%pkg-string-designator new-name))
+            (nicks (%mapcar-pkg-string-designator new-nicks)))
+        (if e
+            (progn
+              (setf (cdr e) (cons nm nicks))
+              (%pkg-set-name p (%overlay-internal-name nm))
+              (%pkg-set-nicknames p (mapcar (function %overlay-internal-name) nicks)))
+            (progn
+              (%pkg-set-name p nm)
+              (%pkg-set-nicknames p nicks))))
+      (setq *%find-package-cache* nil)
       p)))
 
 ;;; --- Symbol operations ---

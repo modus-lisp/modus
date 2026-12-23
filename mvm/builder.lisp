@@ -177,6 +177,7 @@
                 ((and sym dflt)
                  (setq pairs (cons (cons sym (cdr dflt)) pairs)))))))
     (setq *jit-host-flags* pairs))
+  (setq *cli-script-wrapper* (function %builder-with-tree-compiler))
   t)
 
 (defun %builder-prepare-target (target)
@@ -339,3 +340,54 @@
             *hc-fault-fixup* s-hc-fixup
             *mvm-eval-runtime-p* s-runtime-p *mvm-emit-halves* s-halves
             *static-build-p* s-static))))
+
+;;; THE TREE'S OWN COMPILER (default).  A release is the output of ITS compiler,
+;;; not this image's: lib/load-mvm.lisp on a modus host leaves mvm/ and boot/
+;;; unloaded and the build runs on the compiler baked in here, so a builder built
+;;; from one tree reproduces SBCL's output only for trees whose compiler is its
+;;; own.  So the builder runs a build script the way SBCL does -- as a generic CL
+;;; host that loads the tree's compiler from source -- with the PACKAGE OVERLAY on
+;;; (cl-packages.lisp): the tree's MODUS-INT, MODUS.ASM, MODUS.MVM.X64 ... are
+;;; packages of their own under internal names, so loading them replaces nothing
+;;; this image's evaluator and JIT run on, and the tree sees its own packages and
+;;; what an SBCL --script sees (CL, CL-USER, KEYWORD, SB-*).  And without :MODUS on
+;;; *FEATURES* (nor :GENERA, nor this image's :MODUS-* marks), so the tree's
+;;; #-modus host paths -- load the compiler, call its own BUILD-IMAGE -- are taken,
+;;; as under CCL.  MODUS_BUILDER_COMPILER=own keeps the old route: the tree's
+;;; lib/load-mvm.lisp sees :MODUS and builds on this image's compiler (faster, and
+;;; right only when the tree's compiler is this image's).
+(defun %builder-tree-compiler-p ()
+  (not (equal (%cli-getenv "MODUS_BUILDER_COMPILER") "own")))
+
+(defun %builder-host-feature-p (f)
+  "Is F a feature of THIS image that an SBCL host does not have?"
+  (and (symbolp f)
+       (let ((n (symbol-name f)))
+         (or (string= n "GENERA")
+             (and (>= (length n) 5) (string= (subseq n 0 5) "MODUS"))))))
+
+(defun %builder-with-tree-compiler (thunk)
+  "Call THUNK (a build script's LOAD) with the tree's compiler: overlay on,
+   :MODUS off.  Everything is put back on the way out."
+  (if (not (%builder-tree-compiler-p))
+      (funcall thunk)
+      (let ((features *features*)
+            (pkg *package*)
+            (getenv (let ((s (find-symbol "POSIX-GETENV" "SB-EXT")))
+                      (and s (fboundp s) (fdefinition s)))))
+        ;; what the tree may see must exist before the overlay hides the rest:
+        ;; the deferred SB-* surfaces and the LOOP expander
+        (%force-deferred-installs)
+        (let ((g (find-symbol "%ENSURE-GRAY-STREAMS" "COMMON-LISP-USER")))   ; SB-GRAY
+          (when (and g (fboundp g)) (funcall g)))
+        (%ensure-mit-loop)
+        (setq *features* (remove-if (function %builder-host-feature-p) *features*))
+        (setq *package* (find-package "COMMON-LISP-USER"))
+        (%overlay-start)
+        (unwind-protect (funcall thunk)
+          (%overlay-stop)
+          (setq *features* features)
+          (setq *package* pkg)
+          ;; the tree's lib/image-config.lisp wraps POSIX-GETENV to record knobs
+          (when getenv
+            (setf (fdefinition (find-symbol "POSIX-GETENV" "SB-EXT")) getenv))))))

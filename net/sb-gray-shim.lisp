@@ -287,9 +287,13 @@
 (unless (and (boundp '*%gray-orig-format*) *%gray-orig-format*)
   (setq *%gray-orig-format* (symbol-function 'format)))
 (defun format (destination control &rest args)
-  (if (%gray-p destination)
+  ;; T is *STANDARD-OUTPUT* (CLHS 22.3), which may be a Gray stream: the
+  ;; build checks' tee binds it to one around a whole build.
+  (if (or (%gray-p destination)
+          (and (eq destination t) (%gray-p *standard-output*)))
       (progn (gray-streams:stream-write-string
-              destination (apply *%gray-orig-format* nil control args))
+              (if (eq destination t) *standard-output* destination)
+              (apply *%gray-orig-format* nil control args))
              nil)
       (apply *%gray-orig-format* destination control args)))
 (%gray-wrap princ (object &optional stream)

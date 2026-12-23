@@ -195,9 +195,21 @@
         (concatenate 'string *cli-arch-override-source*
                      (string #\Newline) "(defun %f64-vectors-p () t)" (string #\Newline))))
 
+;; THE IN-IMAGE COMPILER'S x64 SHAPE whether or not the JIT starts (prelude.lisp
+;; %IMAGE-TLS-WIDTH-P, %IMAGE-HC-FAULT-FIXUP-P): the JIT's co-init sets the same flags.
+(setq *cli-arch-override-source*
+      (concatenate 'string *cli-arch-override-source*
+                   (string #\Newline) "(defun %image-tls-width-p () t)"
+                   (string #\Newline) "(defun %image-hc-fault-fixup-p () t)" (string #\Newline)))
+
 ;; NARROW STRINGS (prelude.lisp %NARROW-STRINGS-P): x64's collector sizes #x13
-;; as bytes; MODUS_NARROW_STRINGS=1 has the reader make them in this build.
-(when (let ((v (sb-ext:posix-getenv "MODUS_NARROW_STRINGS"))) (and v (> (length v) 0) (string/= v "0")))
+;; as bytes; the reader makes them, and mutable strings are 32-bit (#x15,
+;; %STRING32-STRINGS-P).  ON by default since 2026-12-22, as the bare x64 desk has
+;; them, so one x64 pea layer is for both (the class's :VECTORS); MODUS_NARROW_STRINGS=0
+;; off (wide #x31 strings, a word a character).
+(defvar *cli-narrow-strings*
+  (not (equal (sb-ext:posix-getenv "MODUS_NARROW_STRINGS") "0")))
+(when *cli-narrow-strings*
   (setq *cli-arch-override-source*
         (concatenate 'string *cli-arch-override-source*
                      (string #\Newline) "(defun %narrow-strings-p () t)" (string #\Newline))))
@@ -245,7 +257,7 @@
 (when cl-user::*cli-f64-vectors* (setq *f64-vectors-p* t))
 
 ;; ... and its AOT string literals narrow too (compiler.lisp *NARROW-LITERALS-P*).
-(when (let ((v (sb-ext:posix-getenv "MODUS_NARROW_STRINGS"))) (and v (> (length v) 0) (string/= v "0")))
+(when cl-user::*cli-narrow-strings*
   (setq *narrow-literals-p* t))
 
 ;; a modus host registered its targets at boot (mvm/builder.lisp %BUILDER-BOOT-INIT)

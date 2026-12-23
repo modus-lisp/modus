@@ -508,6 +508,16 @@
 (declaim (overridable %base-strings-only-p))
 (defun %base-strings-only-p () nil)
 
+;; What the image's own compiler emits whether or not its JIT has started (the JIT's
+;; co-init sets compiler.lisp *TLS-WINDOW* / *HC-FAULT-FIXUP*, which an image that never
+;; starts it does not see): the thread-local width bit, and HANDLER-CASE's fault fix-up
+;; call.  On on every x64 image (build-generic-cli, build-cl-repl-common), so one x64
+;; pea layer is for all of them.
+(declaim (overridable %image-tls-width-p))
+(defun %image-tls-width-p () nil)
+(declaim (overridable %image-hc-fault-fixup-p))
+(defun %image-hc-fault-fixup-p () nil)
+
 (defun %base-string-set (s i code)
   "Store character CODE at I of narrow string S: a code that does not fit a
    byte is refused, never truncated (as %ASET-SLOW's narrow arm)."

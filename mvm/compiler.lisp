@@ -540,7 +540,15 @@
   "Emit LOAD/STORE of per-thread-window slots with the thread-local width bit.
    NIL — every image that has not opted in — emits the historic width, so the
    bytecode is unchanged.  Set by builds whose target back-end implements the
-   bit (hosted x86-64).")
+   bit (hosted x86-64).  In-image, %TLS-WIDTH-ON-P asks the image too.")
+
+(defun %tls-width-on-p ()
+  "Emit the thread-local width bit?  *TLS-WINDOW*, or in-image what the IMAGE says
+   (prelude %IMAGE-TLS-WIDTH-P): set at host build time and by the JIT's co-init, the
+   flag left an image that never started its JIT (a bare x64 REPL) compiling without the
+   bit, so a pea layer written there differed from the same class's elsewhere.  A
+   translator without a window masks the bit (translate-x64 EMIT-TLS-PREFIX)."
+  (or *tls-window* (and *mvm-eval-runtime-p* (%image-tls-width-p))))
 
 ;;; Maximum number of register arguments
 (defconstant +max-reg-args+ 4)
@@ -843,7 +851,7 @@
               (cons (list *current-function-name* addr-form (if conv t nil))
                     (cdr *conv-audit*))))
     (logior width
-            (if (and *tls-window* (%tls-window-addr-form-p addr-form))
+            (if (and (%tls-width-on-p) (%tls-window-addr-form-p addr-form))
                 +width-tls-bit+
                 0)
             (if conv +width-conv-bit+ 0))))
@@ -855,7 +863,7 @@
    an immediate rather than as a MEM-REF form, so they ask for the bits here
    instead of going through %TLS-WIDTH.  The MV buffer is in the runtime-data
    region, so it carries the convention bit too."
-  (logior (if *tls-window* +width-u64-tls+ +width-u64+)
+  (logior (if (%tls-width-on-p) +width-u64-tls+ +width-u64+)
           (if *conv-relative* +width-conv-bit+ 0)))
 
 
@@ -15501,7 +15509,8 @@
 
 (defvar *hc-fault-fixup* nil
   "When T, every HANDLER-CASE handler path first calls %HC-FAULT-FIXUP (see
-   compile-handler-case).  Set by the hosted x64 CLI build only.")
+   compile-handler-case).  Set by the hosted x64 CLI build only.  In-image the image
+   is asked too (prelude %IMAGE-HC-FAULT-FIXUP-P), as for %TLS-WIDTH-ON-P.")
 
 (defun compile-handler-case (body-form clauses env dest catch-frame-p)
   "Compile (handler-case body (type (var) handler-forms...))
@@ -15707,7 +15716,7 @@
           ;; by a SIMPLE-ERROR clause).  One word load when nothing is pending.
           ;; Hosted x64 first runs %HC-FAULT-FIXUP, which owns the fault COUNT
           ;; and the shared-store guard's own condition.
-          (compile-form (if *hc-fault-fixup*
+          (compile-form (if (or *hc-fault-fixup* (and *mvm-eval-runtime-p* (%image-hc-fault-fixup-p)))
                             `(progn (%hc-fault-fixup) (%take-pending-fault) ,cond-form)
                             `(progn (%take-pending-fault) ,cond-form))
                         env dest)

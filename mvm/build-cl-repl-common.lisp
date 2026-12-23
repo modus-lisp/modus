@@ -1922,7 +1922,7 @@
         (if (or *cl-repl-rpi-p* *cl-repl-virt-p*)
             ;; ... and no 32-bit (#x15) strings in-image, as hosted AArch64 and this build's own
             ;; compile (*STRING32-P* NIL).  Here, not beside the shared block's %NARROW-STRINGS-P:
-            ;; the bare x64 desk has them, and its pea writer (kiln's x64-desk) with it
+            ;; the bare x64 images have them, as hosted x64 does
             (format nil "~%(defun %u32-vectors-p () t)~%(defun %f64-vectors-p () t)~%(defun %string32-strings-p () nil)~%")
             "")
         ;; GPIO / system timer / activity LED (what the mini-Lisp rpi-periph image had).
@@ -4474,6 +4474,22 @@
         (concatenate 'string *cli-arch-override-source*
                      (string #\Newline) "(defun %u8-vector-data-offset () -5)" (string #\Newline))))
 
+;;; PACKED (UNSIGNED-BYTE 32) AND DOUBLE-FLOAT VECTORS ON on bare x64 (prelude.lisp
+;;; %U32-VECTORS-P, %F64-VECTORS-P; 2026-12-22): the layout hosted x64 has (build-generic-cli),
+;;; so one x64 pea layer is for hosted, Windows, the REPL and the desk.  The x64 collectors
+;;; are hosted x64's (#x17 4-byte lanes, #x18 a leaf; gc.lisp's leaf table has both).  The
+;;; compiler's arms for them: *U32-VECTORS-P* / *F64-VECTORS-P* below.
+(when *cl-repl-x64-p*
+  (setq *cli-arch-override-source*
+        (concatenate 'string *cli-arch-override-source*
+                     (string #\Newline) "(defun %u32-vectors-p () t)"
+                     (string #\Newline) "(defun %f64-vectors-p () t)"
+                     ;; ... and the in-image compiler's x64 shape, JIT or no JIT (prelude.lisp
+                     ;; %IMAGE-TLS-WIDTH-P: the bare x64 REPL, which never starts its JIT, wrote
+                     ;; width 3 where every other x64 image writes 7, and no fault fix-up call)
+                     (string #\Newline) "(defun %image-tls-width-p () t)"
+                     (string #\Newline) "(defun %image-hc-fault-fixup-p () t)" (string #\Newline))))
+
 ;;; MODUS_NARROW_STRINGS=1: the reader and the name tables make one-byte
 ;;; strings, and pooled literals are narrow (set below, once MODUS.MVM exists).
 ;;; MODUS_SMALL_IMAGE is build-cli-common's own.  Bare i386 and bare arm32 the
@@ -5392,8 +5408,11 @@
     (setq *pool-coalesce* t
           *nfn-table-p* nil)))
 ;; ... and packed u32 and double-float vectors' arms (compiler.lisp *U32-VECTORS-P*,
-;; *F64-VECTORS-P*), with them.
-(when (or cl-user::*cl-repl-rpi-p* cl-user::*cl-repl-virt-p*)
+;; *F64-VECTORS-P*), with them -- on bare AArch64 and, since 2026-12-22, bare x64 (the
+;; layout hosted x64 has, so one x64 pea layer is for hosted, Windows, the REPL and the
+;; desk).  The UEFI DDC's in-image compile sets the same (build-modus-selfhost
+;; --compile-uefi).
+(when (or cl-user::*cl-repl-rpi-p* cl-user::*cl-repl-virt-p* cl-user::*cl-repl-x64-p*)
   (setq *u32-vectors-p* t *f64-vectors-p* t))
 
 ;;; DIVERGENCE 6/7 (:I386 arm) — the 32-bit x86 boot descriptor and console.

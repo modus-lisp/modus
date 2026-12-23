@@ -1158,6 +1158,10 @@
         (setq *x64-stack-top-override* #x20000000)
         (setq *x64-nx-data-enable* t)
         (setq *x64-linux-mode* nil)
+        ;; packed u32 and double-float vectors' arms, as build-cl-repl-common sets them for
+        ;; bare x64 at host build time (*U32-VECTORS-P* / *F64-VECTORS-P*: the DDC rule)
+        (setq *u32-vectors-p* t)
+        (setq *f64-vectors-p* t)
         ;; generational GC, as SBCL builds a bare image by default (build-cl-repl-common;
         ;; MODUS_X64_GEN=0 there is a control this does not reproduce)
         (setq modus.mvm.x64::*x64-gen-gc* t)
@@ -1228,6 +1232,8 @@
           (setq *mvm-emit-halves* nil)
           (setq *mvm-eval-runtime-p* nil)
           (setq *x64-linux-mode* nil)
+          (setq *u32-vectors-p* t)
+          (setq *f64-vectors-p* t)
           (setq modus.mvm.x64::*x64-gen-gc* t)
           (let ((module (compile-source-to-module src :name :probe)))
             (let ((bc (mvm-module-bytecode module)))

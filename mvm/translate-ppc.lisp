@@ -184,7 +184,8 @@
   (fixups nil)      ; list of (word-index label-id type)
   (position 0)      ; byte position (always word-aligned)
   (word-count 0)    ; word index (position / 4)
-  (pools nil))      ; veneer pools: (first-word-idx nslots slot-hash next-free)
+  (pools nil)       ; veneer pools: (first-word-idx nslots slot-hash next-free)
+  (split nil))      ; T: WORDS holds two 16-bit halves a word, high first
 
 ;;; VENEER POOLS.  A PowerPC `b'/`bl' reaches +-32 MB, and a CL image is more
 ;;; native code than that (34 MB, 2026-11-23), so a call from its end to a
@@ -221,8 +222,7 @@
 (defun ppc-veneer-for (buf insn-pos label-id target)
   "The byte position of a veneer slot, reachable by a branch at INSN-POS, that
    jumps to TARGET (label LABEL-ID)."
-  (let ((words (ppc-buffer-words buf))
-        (reach (- (ash 1 25) (* 4 +ppc-pool-slots+ +ppc-veneer-words+))))
+  (let ((reach (- (ash 1 25) (* 4 +ppc-pool-slots+ +ppc-veneer-words+))))
     (dolist (pool (ppc-buffer-pools buf)
                   (error "PPC: no veneer pool within reach of a branch at ~D" insn-pos))
       (destructuring-bind (first nslots slots next) pool
@@ -239,18 +239,20 @@
                      (r (- target base))
                      (ha (logand (ash (+ r #x8000) -16) #xFFFF))
                      (lo (logand r #xFFFF)))
-                (setf (aref words w)        #x9421FFF0      ; stwu r1,-16(r1)
-                      (aref words (+ w 1))  #x91810008      ; stw r12,8(r1)
-                      (aref words (+ w 2))  #x7C0802A6      ; mflr r0
-                      (aref words (+ w 3))  #x48000005      ; bl .+4
-                      (aref words (+ w 4))  #x7D8802A6      ; mflr r12
-                      (aref words (+ w 5))  #x7C0803A6      ; mtlr r0
-                      (aref words (+ w 6))  (logior #x3D8C0000 ha)  ; addis r12,r12,ha
-                      (aref words (+ w 7))  (logior #x398C0000 lo)  ; addi r12,r12,lo
-                      (aref words (+ w 8))  #x7D8903A6      ; mtctr r12
-                      (aref words (+ w 9))  #x81810008      ; lwz r12,8(r1)
-                      (aref words (+ w 10)) #x38210010      ; addi r1,r1,16
-                      (aref words (+ w 11)) #x4E800420)))   ; bctr
+                (loop for (hi . half) in (list '(#x9421 . #xFFF0)      ; stwu r1,-16(r1)
+                                               '(#x9181 . #x0008)      ; stw r12,8(r1)
+                                               '(#x7C08 . #x02A6)      ; mflr r0
+                                               '(#x4800 . #x0005)      ; bl .+4
+                                               '(#x7D88 . #x02A6)      ; mflr r12
+                                               '(#x7C08 . #x03A6)      ; mtlr r0
+                                               (cons #x3D8C ha)        ; addis r12,r12,ha
+                                               (cons #x398C lo)        ; addi r12,r12,lo
+                                               '(#x7D89 . #x03A6)      ; mtctr r12
+                                               '(#x8181 . #x0008)      ; lwz r12,8(r1)
+                                               '(#x3821 . #x0010)      ; addi r1,r1,16
+                                               '(#x4E80 . #x0420))     ; bctr
+                      for k from w
+                      do (ppc-set-halves buf k hi half))))
             (return (* 4 (+ first (* slot +ppc-veneer-words+))))))))))
 
 ;;; PREEMPTION (the bare Mac, net/ppcmac-threads.lisp).  A thread's time slice
@@ -341,6 +343,9 @@
   (let ((idx (ppc-buffer-word-count buf)))
     ;; DOUBLE ON OVERFLOW, as arm32's buffer does.  It was a fixed 32768 words
     ;; (128 KB of code): every ladder image fits, a CL image does not.
+    (when (ppc-buffer-split buf)
+      (return-from ppc-emit-word
+        (ppc-emit-halves buf (logand (ash word -16) #xFFFF) (logand word #xFFFF))))
     (when (>= idx (length (ppc-buffer-words buf)))
       (let ((new (make-array (* 2 (length (ppc-buffer-words buf))))))
         (replace new (ppc-buffer-words buf))
@@ -348,6 +353,74 @@
     (setf (aref (ppc-buffer-words buf) idx) (logand word #xFFFFFFFF))
     (setf (ppc-buffer-word-count buf) (+ idx 1))
     (incf (ppc-buffer-position buf) 4)))
+
+;;; AN INSTRUCTION AS TWO HALVES.  A 32-bit word is a bignum where a fixnum is
+;;; 31 bits, so on the Mac itself every LOGIOR of a field and every store of a
+;;; word consed: about a third of the time a function took to translate there
+;;; (2.3 s for a stream cipher's, 2026-12-23).  The run-time tier's buffer is
+;;; SPLIT: the emitters below hand it (high, low), each 16 bits, and no whole
+;;; word is ever formed.  The image build's buffer keeps whole words.
+(defun ppc-emit-halves (buf hi lo)
+  "Emit the instruction word whose halves are HI and LO (16 bits each)."
+  (if (ppc-buffer-split buf)
+      (let* ((idx (ppc-buffer-word-count buf)) (words (ppc-buffer-words buf)) (i (* 2 idx)))
+        (when (>= (+ i 1) (length words))
+          (let ((new (make-array (* 2 (length words)))))
+            (replace new words)
+            (setf (ppc-buffer-words buf) new words new)))
+        (setf (aref words i) hi
+              (aref words (+ i 1)) lo
+              (ppc-buffer-word-count buf) (+ idx 1)
+              (ppc-buffer-position buf) (+ (ppc-buffer-position buf) 4)))
+      (ppc-emit-word buf (logior (ash hi 16) lo))))
+
+(defun ppc-word-hi (buf i)
+  (if (ppc-buffer-split buf)
+      (aref (ppc-buffer-words buf) (* 2 i))
+      (logand (ash (aref (ppc-buffer-words buf) i) -16) #xFFFF)))
+
+(defun ppc-word-lo (buf i)
+  (if (ppc-buffer-split buf)
+      (aref (ppc-buffer-words buf) (+ (* 2 i) 1))
+      (logand (aref (ppc-buffer-words buf) i) #xFFFF)))
+
+(defun ppc-set-halves (buf i hi lo)
+  "Word I of BUF := the halves HI, LO."
+  (let ((words (ppc-buffer-words buf)))
+    (if (ppc-buffer-split buf)
+        (setf (aref words (* 2 i)) hi (aref words (+ (* 2 i) 1)) lo)
+        (setf (aref words i) (logior (ash hi 16) lo)))
+    nil))
+
+(defun ppc-half-hi (opcode rt ra)
+  "The high half every form shares: opcode:6, two 5-bit fields."
+  (logior (ash (logand opcode #x3F) 10) (ash (logand rt #x1F) 5) (logand ra #x1F)))
+
+;; PPC-<X>-FORM's encodings (below), emitted.
+(defun ppc-emit-d-form (buf opcode rt ra d)
+  (ppc-emit-halves buf (ppc-half-hi opcode rt ra) (logand d #xFFFF)))
+
+(defun ppc-emit-x-form (buf opcode rt ra rb xo &optional (rc 0))
+  (ppc-emit-halves buf (ppc-half-hi opcode rt ra)
+                   (logior (ash (logand rb #x1F) 11) (ash (logand xo #x3FF) 1) (logand rc 1))))
+
+(defun ppc-emit-xo-form (buf opcode rt ra rb xo &optional (oe 0) (rc 0))
+  (ppc-emit-halves buf (ppc-half-hi opcode rt ra)
+                   (logior (ash (logand rb #x1F) 11) (ash (logand oe 1) 10)
+                           (ash (logand xo #x1FF) 1) (logand rc 1))))
+
+(defun ppc-emit-xl-form (buf opcode bo bi xo &optional (lk 0))
+  (ppc-emit-halves buf (ppc-half-hi opcode bo bi)
+                   (logior (ash (logand xo #x3FF) 1) (logand lk 1))))
+
+(defun ppc-emit-i-form (buf opcode li &optional (aa 0) (lk 0))
+  (let ((v (logand li #xFFFFFF)))
+    (ppc-emit-halves buf (logior (ash (logand opcode #x3F) 10) (ash v -14))
+                     (logior (ash (logand v #x3FFF) 2) (ash (logand aa 1) 1) (logand lk 1)))))
+
+(defun ppc-emit-b-form (buf opcode bo bi bd &optional (aa 0) (lk 0))
+  (ppc-emit-halves buf (ppc-half-hi opcode bo bi)
+                   (logior (ash (logand bd #x3FFF) 2) (ash (logand aa 1) 1) (logand lk 1))))
 
 (defun ppc-current-offset (buf)
   "Current byte offset in the code buffer."
@@ -369,18 +442,18 @@
    immediate fits before encoding; over-range silently truncates.
    :branch24 = ±2^25 bytes (signed 26-bit byte offset, LI shifted)
    :branch14 = ±2^15 bytes (signed 16-bit byte offset, BD shifted)"
-  (let ((words (ppc-buffer-words buf)))
+  (progn
     (dolist (fixup (ppc-buffer-fixups buf))
       (destructuring-bind (word-idx label-id fixup-type) fixup
         (let* ((target (gethash label-id (ppc-buffer-labels buf)))
                (insn-pos (* word-idx 4))
-               (rel (- target insn-pos))
-               (word (aref words word-idx)))
+               (rel (- target insn-pos)))
           (unless target
             (error "PPC: undefined label ~D" label-id))
           (when (consp fixup-type)
             ;; (:DIFF32 . ANCHOR): the word is TARGET - ANCHOR (the export table)
-            (setf (aref words word-idx) (logand (- target (cdr fixup-type)) #xFFFFFFFF))
+            (let ((d (- target (cdr fixup-type))))
+              (ppc-set-halves buf word-idx (logand (ash d -16) #xFFFF) (logand d #xFFFF)))
             (setq fixup-type :done))
           (ecase fixup-type
             (:done nil)
@@ -393,11 +466,10 @@
             (:pcrel-ha
              (let* ((r (- target (* (1- word-idx) 4)))
                     (ha (logand (ash (+ r #x8000) -16) #xFFFF)))
-               (setf (aref words word-idx) (logior (logand word #xFFFF0000) ha))))
+               (ppc-set-halves buf word-idx (ppc-word-hi buf word-idx) ha)))
             (:pcrel-lo
              (let ((r (- target (* (- word-idx 2) 4))))
-               (setf (aref words word-idx)
-                     (logior (logand word #xFFFF0000) (logand r #xFFFF)))))
+               (ppc-set-halves buf word-idx (ppc-word-hi buf word-idx) (logand r #xFFFF))))
             (:branch24
              ;; I-form: bits 6-29 hold offset/4, bit 30=AA, bit 31=LK
              ;; The offset is sign-extended 26-bit, shifted right 2
@@ -409,9 +481,10 @@
                        word-idx ~D — would silently truncate"
                       rel word-idx))
              (let ((field (logand (ash rel -2) #xFFFFFF)))
-               (setf (aref words word-idx)
-                     (logior (logand word #xFC000003)
-                             (ash field 2)))))
+               (ppc-set-halves buf word-idx
+                               (logior (logand (ppc-word-hi buf word-idx) #xFC00) (ash field -14))
+                               (logior (logand (ppc-word-lo buf word-idx) 3)
+                                       (ash (logand field #x3FFF) 2)))))
             (:branch14
              ;; B-form: bits 16-29 hold offset/4, bit 30=AA, bit 31=LK
              ;; Out of reach from an MVM instruction: noted, to be emitted long
@@ -425,21 +498,20 @@
                        word-idx ~D — would silently truncate"
                       rel word-idx))
              (let ((field (logand (ash rel -2) #x3FFF)))
-               (setf (aref words word-idx)
-                     (logior (logand word #xFFFF0003)
-                             (ash field 2)))))))))))
+               (ppc-set-halves buf word-idx (ppc-word-hi buf word-idx)
+                               (logior (logand (ppc-word-lo buf word-idx) 3) (ash field 2)))))))))))
 
 (defun ppc-buffer-to-bytes (buf)
   "Convert the PPC word buffer to a big-endian byte vector."
   (let* ((nwords (ppc-buffer-word-count buf))
          (bytes (make-array (* nwords 4))))
     (dotimes (i nwords bytes)
-      (let ((w (aref (ppc-buffer-words buf) i)))
+      (let ((hi (ppc-word-hi buf i)) (lo (ppc-word-lo buf i)))
         ;; Big-endian: MSB first
-        (setf (aref bytes (+ (* i 4) 0)) (logand (ash w -24) #xFF)
-              (aref bytes (+ (* i 4) 1)) (logand (ash w -16) #xFF)
-              (aref bytes (+ (* i 4) 2)) (logand (ash w -8) #xFF)
-              (aref bytes (+ (* i 4) 3)) (logand w #xFF))))))
+        (setf (aref bytes (+ (* i 4) 0)) (ash hi -8)
+              (aref bytes (+ (* i 4) 1)) (logand hi #xFF)
+              (aref bytes (+ (* i 4) 2)) (ash lo -8)
+              (aref bytes (+ (* i 4) 3)) (logand lo #xFF))))))
 
 ;;; ============================================================
 ;;; PPC64 Instruction Encoding
@@ -557,106 +629,106 @@
 
 (defun ppc-emit-lwz (buf rt ra offset)
   "LWZ rt, offset(ra) - 32-bit unsigned load"
-  (ppc-emit-word buf (ppc-d-form 32 rt ra offset)))
+  (ppc-emit-d-form buf 32 rt ra offset))
 
 (defun ppc-emit-stw (buf rs ra offset)
   "STW rs, offset(ra) - 32-bit store"
-  (ppc-emit-word buf (ppc-d-form 36 rs ra offset)))
+  (ppc-emit-d-form buf 36 rs ra offset))
 
 (defun ppc-emit-lhz (buf rt ra offset)
   "LHZ rt, offset(ra) - 16-bit unsigned load"
-  (ppc-emit-word buf (ppc-d-form 40 rt ra offset)))
+  (ppc-emit-d-form buf 40 rt ra offset))
 
 (defun ppc-emit-sth (buf rs ra offset)
   "STH rs, offset(ra) - 16-bit store"
-  (ppc-emit-word buf (ppc-d-form 44 rs ra offset)))
+  (ppc-emit-d-form buf 44 rs ra offset))
 
 (defun ppc-emit-lbz (buf rt ra offset)
   "LBZ rt, offset(ra) - 8-bit unsigned load"
-  (ppc-emit-word buf (ppc-d-form 34 rt ra offset)))
+  (ppc-emit-d-form buf 34 rt ra offset))
 
 (defun ppc-emit-stb (buf rs ra offset)
   "STB rs, offset(ra) - 8-bit store"
-  (ppc-emit-word buf (ppc-d-form 38 rs ra offset)))
+  (ppc-emit-d-form buf 38 rs ra offset))
 
 ;;; --- Arithmetic ---
 
 (defun ppc-emit-add (buf rt ra rb)
   "ADD rt, ra, rb (XO-form, opcode 31, XO=266)"
-  (ppc-emit-word buf (ppc-xo-form 31 rt ra rb 266)))
+  (ppc-emit-xo-form buf 31 rt ra rb 266))
 
 (defun ppc-emit-addi (buf rt ra si)
   "ADDI rt, ra, si - add immediate (D-form, opcode 14)
    When RA=0, this loads the sign-extended immediate into RT."
-  (ppc-emit-word buf (ppc-d-form 14 rt ra (logand si #xFFFF))))
+  (ppc-emit-d-form buf 14 rt ra (logand si #xFFFF)))
 
 (defun ppc-emit-addis (buf rt ra si)
   "ADDIS rt, ra, si - add immediate shifted (D-form, opcode 15)"
-  (ppc-emit-word buf (ppc-d-form 15 rt ra (logand si #xFFFF))))
+  (ppc-emit-d-form buf 15 rt ra (logand si #xFFFF)))
 
 (defun ppc-emit-subf (buf rt ra rb)
   "SUBF rt, ra, rb - subtract from: rt = rb - ra (XO-form, opcode 31, XO=40)"
-  (ppc-emit-word buf (ppc-xo-form 31 rt ra rb 40)))
+  (ppc-emit-xo-form buf 31 rt ra rb 40))
 
 (defun ppc-emit-neg (buf rt ra)
   "NEG rt, ra (XO-form, opcode 31, XO=104)"
-  (ppc-emit-word buf (ppc-xo-form 31 rt ra 0 104)))
+  (ppc-emit-xo-form buf 31 rt ra 0 104))
 
 (defun ppc-emit-mullw (buf rt ra rb)
   "MULLW rt, ra, rb - multiply low word (XO-form, opcode 31, XO=235)"
-  (ppc-emit-word buf (ppc-xo-form 31 rt ra rb 235)))
+  (ppc-emit-xo-form buf 31 rt ra rb 235))
 
 (defun ppc-emit-mulld (buf rt ra rb)
   "MULLD rt, ra, rb - multiply low doubleword (XO-form, opcode 31, XO=233)"
-  (ppc-emit-word buf (ppc-xo-form 31 rt ra rb 233)))
+  (ppc-emit-xo-form buf 31 rt ra rb 233))
 
 (defun ppc-emit-divd (buf rt ra rb)
   "DIVD rt, ra, rb - divide doubleword (XO-form, opcode 31, XO=489)"
-  (ppc-emit-word buf (ppc-xo-form 31 rt ra rb 489)))
+  (ppc-emit-xo-form buf 31 rt ra rb 489))
 
 ;;; --- Logical ---
 
 (defun ppc-emit-and (buf ra rs rb)
   "AND ra, rs, rb (X-form, opcode 31, XO=28)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 28)))
+  (ppc-emit-x-form buf 31 rs ra rb 28))
 
 (defun ppc-emit-or (buf ra rs rb)
   "OR ra, rs, rb (X-form, opcode 31, XO=444)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 444)))
+  (ppc-emit-x-form buf 31 rs ra rb 444))
 
 (defun ppc-emit-xor (buf ra rs rb)
   "XOR ra, rs, rb (X-form, opcode 31, XO=316)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 316)))
+  (ppc-emit-x-form buf 31 rs ra rb 316))
 
 (defun ppc-emit-andi-dot (buf ra rs ui)
   "ANDI. ra, rs, ui - AND immediate with record (D-form, opcode 28)"
-  (ppc-emit-word buf (ppc-d-form 28 rs ra (logand ui #xFFFF))))
+  (ppc-emit-d-form buf 28 rs ra (logand ui #xFFFF)))
 
 (defun ppc-emit-ori (buf ra rs ui)
   "ORI ra, rs, ui - OR immediate (D-form, opcode 24)"
-  (ppc-emit-word buf (ppc-d-form 24 rs ra (logand ui #xFFFF))))
+  (ppc-emit-d-form buf 24 rs ra (logand ui #xFFFF)))
 
 (defun ppc-emit-oris (buf ra rs ui)
   "ORIS ra, rs, ui - OR immediate shifted (D-form, opcode 25)"
-  (ppc-emit-word buf (ppc-d-form 25 rs ra (logand ui #xFFFF))))
+  (ppc-emit-d-form buf 25 rs ra (logand ui #xFFFF)))
 
 (defun ppc-emit-xori (buf ra rs ui)
   "XORI ra, rs, ui (D-form, opcode 26)"
-  (ppc-emit-word buf (ppc-d-form 26 rs ra (logand ui #xFFFF))))
+  (ppc-emit-d-form buf 26 rs ra (logand ui #xFFFF)))
 
 ;;; --- Shift ---
 
 (defun ppc-emit-sld (buf ra rs rb)
   "SLD ra, rs, rb - shift left doubleword (X-form, opcode 31, XO=27)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 27)))
+  (ppc-emit-x-form buf 31 rs ra rb 27))
 
 (defun ppc-emit-srd (buf ra rs rb)
   "SRD ra, rs, rb - shift right doubleword (X-form, opcode 31, XO=539)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 539)))
+  (ppc-emit-x-form buf 31 rs ra rb 539))
 
 (defun ppc-emit-srad (buf ra rs rb)
   "SRAD ra, rs, rb - shift right algebraic doubleword (X-form, opcode 31, XO=794)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 794)))
+  (ppc-emit-x-form buf 31 rs ra rb 794))
 
 (defun ppc-emit-sradi (buf ra rs sh)
   "SRADI ra, rs, sh - shift right algebraic doubleword immediate
@@ -679,16 +751,16 @@
 (defun ppc-emit-cmpd (buf ra rb)
   "CMPD cr0, ra, rb - compare doubleword signed (X-form, opcode 31, XO=0)
    BF=0 (cr0), L=1 (64-bit)"
-  (ppc-emit-word buf (ppc-x-form 31 1 ra rb 0)))  ; BF=0,L=1 -> RT field = 1
+  (ppc-emit-x-form buf 31 1 ra rb 0))  ; BF=0,L=1 -> RT field = 1
 
 (defun ppc-emit-cmpdi (buf ra si)
   "CMPDI cr0, ra, si - compare doubleword immediate (D-form, opcode 11)
    BF=0, L=1"
-  (ppc-emit-word buf (ppc-d-form 11 1 ra (logand si #xFFFF))))  ; BF=0,L=1 -> RT=1
+  (ppc-emit-d-form buf 11 1 ra (logand si #xFFFF)))  ; BF=0,L=1 -> RT=1
 
 (defun ppc-emit-cmpld (buf ra rb)
   "CMPLD cr0, ra, rb - compare logical doubleword unsigned (X-form, opcode 31, XO=32)"
-  (ppc-emit-word buf (ppc-x-form 31 1 ra rb 32)))  ; BF=0,L=1
+  (ppc-emit-x-form buf 31 1 ra rb 32))  ; BF=0,L=1
 
 ;;; --- Branch ---
 
@@ -709,13 +781,13 @@
 
 (defun ppc-emit-b (buf &optional label-id)
   "B target - unconditional branch (I-form, opcode 18)"
-  (ppc-emit-word buf (ppc-i-form 18 0))
+  (ppc-emit-i-form buf 18 0)
   (when label-id
     (ppc-emit-fixup buf label-id :branch24)))
 
 (defun ppc-emit-bl (buf &optional label-id)
   "BL target - branch and link (I-form, opcode 18, LK=1)"
-  (ppc-emit-word buf (ppc-i-form 18 0 0 1))
+  (ppc-emit-i-form buf 18 0 0 1)
   (when label-id
     (ppc-emit-fixup buf label-id :branch24)))
 
@@ -738,10 +810,10 @@
            (member bo (list +ppc-bo-true+ +ppc-bo-false+)))
       ;; long: bc !cond, .+8 ; b target
       (progn
-        (ppc-emit-word buf (ppc-b-form 16 (if (= bo +ppc-bo-true+) +ppc-bo-false+ +ppc-bo-true+) bi 2))
+        (ppc-emit-b-form buf 16 (if (= bo +ppc-bo-true+) +ppc-bo-false+ +ppc-bo-true+) bi 2)
         (ppc-emit-b buf label-id))
       (progn
-        (ppc-emit-word buf (ppc-b-form 16 bo bi 0))
+        (ppc-emit-b-form buf 16 bo bi 0)
         (when label-id
           (when (and *ppc-cur-mvm-pc* *ppc-branch14-sites*)
             (setf (gethash (1- (ppc-buffer-word-count buf)) *ppc-branch14-sites*) *ppc-cur-mvm-pc*))
@@ -782,15 +854,15 @@
 
 (defun ppc-emit-blr (buf)
   "BLR - branch to link register (return) (XL-form, opcode 19, XO=16)"
-  (ppc-emit-word buf (ppc-xl-form 19 +ppc-bo-always+ 0 16)))
+  (ppc-emit-xl-form buf 19 +ppc-bo-always+ 0 16))
 
 (defun ppc-emit-bctr (buf)
   "BCTR - branch to count register (XL-form, opcode 19, XO=528)"
-  (ppc-emit-word buf (ppc-xl-form 19 +ppc-bo-always+ 0 528)))
+  (ppc-emit-xl-form buf 19 +ppc-bo-always+ 0 528))
 
 (defun ppc-emit-bctrl (buf)
   "BCTRL - branch to CTR and link (XL-form, opcode 19, XO=528, LK=1)"
-  (ppc-emit-word buf (ppc-xl-form 19 +ppc-bo-always+ 0 528 1)))
+  (ppc-emit-xl-form buf 19 +ppc-bo-always+ 0 528 1))
 
 ;;; --- Move to/from Special Registers ---
 
@@ -799,27 +871,15 @@
   ;; mfspr encoding: opcode=31, XO=339, SPR=8 (LR) encoded split
   ;; SPR field: bits 11-15 = spr[0:4], bits 16-20 = spr[5:9]
   ;; LR = SPR 8 = 0b0000001000 -> lo=01000=8, hi=00000=0
-  (ppc-emit-word buf (logior (ash 31 26)
-                             (ash (logand rt #x1F) 21)
-                             (ash 8 16)    ; SPR lo bits
-                             (ash 0 11)    ; SPR hi bits
-                             (ash 339 1))))
+  (ppc-emit-x-form buf 31 rt 8 0 339))        ; the SPR, low five bits first
 
 (defun ppc-emit-mtlr (buf rs)
   "MTLR rs - move to link register (X-form: mtspr 8, rs)"
-  (ppc-emit-word buf (logior (ash 31 26)
-                             (ash (logand rs #x1F) 21)
-                             (ash 8 16)    ; SPR lo bits
-                             (ash 0 11)    ; SPR hi bits
-                             (ash 467 1))))
+  (ppc-emit-x-form buf 31 rs 8 0 467))        ; the SPR, low five bits first
 
 (defun ppc-emit-mtctr (buf rs)
   "MTCTR rs - move to count register (mtspr 9, rs)"
-  (ppc-emit-word buf (logior (ash 31 26)
-                             (ash (logand rs #x1F) 21)
-                             (ash 9 16)    ; SPR lo: CTR=9
-                             (ash 0 11)
-                             (ash 467 1))))
+  (ppc-emit-x-form buf 31 rs 9 0 467))        ; the SPR, low five bits first
 
 ;;; --- Move Register (simplified mnemonics) ---
 
@@ -837,86 +897,79 @@
 
 (defun ppc-emit-tw (buf to ra rb)
   "TW to, ra, rb - trap word (X-form, opcode 31, XO=4)"
-  (ppc-emit-word buf (ppc-x-form 31 to ra rb 4)))
+  (ppc-emit-x-form buf 31 to ra rb 4))
 
 (defun ppc-emit-twi (buf to ra si)
   "TWI to, ra, si - trap word immediate (D-form, opcode 3)"
-  (ppc-emit-word buf (ppc-d-form 3 to ra (logand si #xFFFF))))
+  (ppc-emit-d-form buf 3 to ra (logand si #xFFFF)))
 
 (defun ppc-emit-eieio (buf)
   "EIEIO - enforce in-order execution of I/O (memory barrier)"
-  (ppc-emit-word buf (ppc-x-form 31 0 0 0 854)))
+  (ppc-emit-x-form buf 31 0 0 0 854))
 
 (defun ppc-emit-sync (buf)
   "SYNC - memory barrier (X-form, opcode 31, XO=598)"
-  (ppc-emit-word buf (ppc-x-form 31 0 0 0 598)))
+  (ppc-emit-x-form buf 31 0 0 0 598))
 
 (defun ppc-emit-lwarx (buf rt ra rb)
   "LWARX rt, ra, rb - load word and reserve (X-form, opcode 31, XO=20)"
-  (ppc-emit-word buf (ppc-x-form 31 rt ra rb 20)))
+  (ppc-emit-x-form buf 31 rt ra rb 20))
 
 (defun ppc-emit-ldarx (buf rt ra rb)
   "LDARX rt, ra, rb - load doubleword and reserve (X-form, opcode 31, XO=84)"
-  (ppc-emit-word buf (ppc-x-form 31 rt ra rb 84)))
+  (ppc-emit-x-form buf 31 rt ra rb 84))
 
 (defun ppc-emit-stdcx-dot (buf rs ra rb)
   "STDCX. rs, ra, rb - store doubleword conditional (X-form, opcode 31, XO=214, Rc=1)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 214 1)))
+  (ppc-emit-x-form buf 31 rs ra rb 214 1))
 
 (defun ppc-emit-stwcx-dot (buf rs ra rb)
   "STWCX. rs, ra, rb - store word conditional (X-form, opcode 31, XO=150, Rc=1)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 150 1)))
+  (ppc-emit-x-form buf 31 rs ra rb 150 1))
 
 ;;; --- PPC32-specific instructions ---
 
 (defun ppc-emit-stwu (buf rs ra offset)
   "STWU rs, offset(ra) - store word with update (D-form, opcode 37)"
-  (ppc-emit-word buf (ppc-d-form 37 rs ra (logand offset #xFFFF))))
+  (ppc-emit-d-form buf 37 rs ra (logand offset #xFFFF)))
 
 (defun ppc-emit-divw (buf rt ra rb)
   "DIVW rt, ra, rb - divide word (XO-form, opcode 31, XO=491)"
-  (ppc-emit-word buf (ppc-xo-form 31 rt ra rb 491)))
+  (ppc-emit-xo-form buf 31 rt ra rb 491))
 
 (defun ppc-emit-slw (buf ra rs rb)
   "SLW ra, rs, rb - shift left word (X-form, opcode 31, XO=24)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 24)))
+  (ppc-emit-x-form buf 31 rs ra rb 24))
 
 (defun ppc-emit-srw (buf ra rs rb)
   "SRW ra, rs, rb - shift right word (X-form, opcode 31, XO=536)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 536)))
+  (ppc-emit-x-form buf 31 rs ra rb 536))
 
 (defun ppc-emit-sraw (buf ra rs rb)
   "SRAW ra, rs, rb - shift right algebraic word (X-form, opcode 31, XO=792)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 792)))
+  (ppc-emit-x-form buf 31 rs ra rb 792))
 
 (defun ppc-emit-srawi (buf ra rs sh)
   "SRAWI ra, rs, sh - shift right algebraic word immediate (X-form, opcode 31, XO=824)"
-  (ppc-emit-word buf (logior (ash 31 26)
-                             (ash (logand rs #x1F) 21)
-                             (ash (logand ra #x1F) 16)
-                             (ash (logand sh #x1F) 11)
-                             (ash 824 1))))
+  (ppc-emit-x-form buf 31 rs ra sh 824))
 
 (defun ppc-emit-rlwinm (buf ra rs sh mb me)
   "RLWINM ra, rs, sh, mb, me - rotate left word then AND mask (M-form, opcode 21)"
-  (ppc-emit-word buf (logior (ash 21 26)
-                             (ash (logand rs #x1F) 21)
-                             (ash (logand ra #x1F) 16)
-                             (ash (logand sh #x1F) 11)
-                             (ash (logand mb #x1F) 6)
-                             (ash (logand me #x1F) 1))))
+  (ppc-emit-halves buf (ppc-half-hi 21 rs ra)
+                   (logior (ash (logand sh #x1F) 11) (ash (logand mb #x1F) 6)
+                           (ash (logand me #x1F) 1))))
 
 (defun ppc-emit-cmpw (buf ra rb)
   "CMPW cr0, ra, rb - compare word signed (X-form, opcode 31, XO=0, L=0)"
-  (ppc-emit-word buf (ppc-x-form 31 0 ra rb 0)))
+  (ppc-emit-x-form buf 31 0 ra rb 0))
 
 (defun ppc-emit-cmpwi (buf ra si)
   "CMPWI cr0, ra, si - compare word immediate (D-form, opcode 11, L=0)"
-  (ppc-emit-word buf (ppc-d-form 11 0 ra (logand si #xFFFF))))
+  (ppc-emit-d-form buf 11 0 ra (logand si #xFFFF)))
 
 (defun ppc-emit-cmplw (buf ra rb)
   "CMPLW cr0, ra, rb - compare logical word unsigned (X-form, opcode 31, XO=32, L=0)"
-  (ppc-emit-word buf (ppc-x-form 31 0 ra rb 32)))
+  (ppc-emit-x-form buf 31 0 ra rb 32))
 
 ;;; --- Width-dispatching helpers (select 32 or 64 based on *ppc-64-bit*) ---
 
@@ -1151,9 +1204,9 @@
 
 (defun ppc-emit-rlwinm-dot (buf ra rs sh mb me)
   "RLWINM. -- RLWINM recording into CR0."
-  (ppc-emit-word buf (logior (ash 21 26) (ash (logand rs 31) 21) (ash (logand ra 31) 16)
-                             (ash (logand sh 31) 11) (ash (logand mb 31) 6)
-                             (ash (logand me 31) 1) 1)))
+  (ppc-emit-halves buf (ppc-half-hi 21 rs ra)
+                   (logior (ash (logand sh 31) 11) (ash (logand mb 31) 6)
+                           (ash (logand me 31) 1) 1)))
 
 (defun ppc-emit-bdnz (buf label)
   (ppc-emit-bc buf 16 0 label))
@@ -2064,7 +2117,8 @@
      (ppc-emit-addi buf rt 0 0)
      (ppc-emit-ori buf rt rt (logand imm #xFFFF)))
     ;; 32-bit value
-    ((<= -2147483648 imm #xFFFFFFFF)
+    ((or (<= #x-40000000 imm #x3FFFFFFF)         ; no bignum compare on a 31-bit fixnum
+         (<= -2147483648 imm #xFFFFFFFF))
      (let ((hi (logand (ash imm -16) #xFFFF))
            (lo (logand imm #xFFFF)))
        ;; LIS rt, hi (= ADDIS rt, 0, hi)
@@ -2216,6 +2270,7 @@
 (defun ppc-translate-fp (buf opcode operands)
   "Emit OPCODE when it is an FP-register-class op: T, else NIL (not one)."
   (cond
+    ((< opcode +op-fp-unbox+) nil)       ; the lowest of either list
     ((member opcode *ppc-fp-unimplemented-ops*)
      (pushnew opcode *ppc-unimpl-opcodes*) (ppc-emit-tw buf 31 0 0) t)
     ((not (member opcode *ppc-fp-class-ops*)) nil)
@@ -3175,7 +3230,7 @@
          (let ((pa (vreg-or-scratch va +ppc-scratch1+))
                (pb (vreg-or-scratch vb +ppc-scratch2+)))
            ;; AND and set CR0: AND. r0, pa, pb
-           (ppc-emit-word buf (ppc-x-form 31 pa +ppc-r0+ pb 28 1)))))
+           (ppc-emit-x-form buf 31 pa +ppc-r0+ pb 28 1))))
 
       ;; (cmp-imm / test-imm Va imm32): the sign-extended immediate into
       ;; scratch2, then as CMP / TEST
@@ -3194,7 +3249,7 @@
          (if (<= 0 imm 65535)
              (ppc-emit-andi-dot buf +ppc-r0+ pa imm)                 ; andi. r0,pa,imm
              (progn (ppc-emit-li buf +ppc-scratch2+ imm)
-                    (ppc-emit-word buf (ppc-x-form 31 pa +ppc-r0+ +ppc-scratch2+ 28 1))))))
+                    (ppc-emit-x-form buf 31 pa +ppc-r0+ +ppc-scratch2+ 28 1)))))
 
       ;;; --- Branches ---
       (#.+op-br+
@@ -4352,15 +4407,15 @@
 ;;; on 68k.  The compares read CR0 back with MFCR.
 (defun ppc-emit-mulhwu (buf rt ra rb)
   "MULHWU rt, ra, rb - multiply high word unsigned (XO-form, opcode 31, XO=11)"
-  (ppc-emit-word buf (ppc-xo-form 31 rt ra rb 11)))
+  (ppc-emit-xo-form buf 31 rt ra rb 11))
 
 (defun ppc-emit-nor (buf ra rs rb)
   "NOR ra, rs, rb (X-form, opcode 31, XO=124)"
-  (ppc-emit-word buf (ppc-x-form 31 rs ra rb 124)))
+  (ppc-emit-x-form buf 31 rs ra rb 124))
 
 (defun ppc-emit-mfcr (buf rt)
   "MFCR rt (opcode 31, XO=19)"
-  (ppc-emit-word buf (ppc-x-form 31 rt 0 0 19)))
+  (ppc-emit-x-form buf 31 rt 0 0 19))
 
 (defun ppc32-translate-w32 (buf op o0 o1 o2)
   (let ((r0 +ppc-r0+) (s1 +ppc-scratch1+) (s2 +ppc-scratch2+))
@@ -5235,10 +5290,9 @@
 (defun ppc-disassemble-native (buf &key (start 0) (end nil))
   "Print a hex dump of PPC64 native code for debugging.
    Each line shows one 32-bit instruction word (big-endian)."
-  (let* ((words (ppc-buffer-words buf))
-         (limit (or end (ppc-buffer-word-count buf))))
+  (let* ((limit (or end (ppc-buffer-word-count buf))))
     (loop for i from start below limit
-          do (format t "  ~4,'0X: ~8,'0X~%" (* i 4) (aref words i)))))
+          do (format t "  ~4,'0X: ~4,'0X~4,'0X~%" (* i 4) (ppc-word-hi buf i) (ppc-word-lo buf i)))))
 
 (defun ppc-set-linux-mode (on)
   "Turn hosted mode on or off, moving the convention slots with it.  One

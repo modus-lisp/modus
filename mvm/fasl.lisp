@@ -898,8 +898,9 @@
    class is EQUAL to this.  PORTABLE: the class of code compiled in the
    portable shape (*MVM-PORTABLE-SHAPE*), which holds on any FPU and byte
    order, so names neither -- nor the unboxed-float switch it does not use."
-  (flet ((v (thunk) (ignore-errors (funcall thunk)))
-         (b (thunk) (if (ignore-errors (funcall thunk)) 1 0)))
+  (let ((wide (and portable (> (ct-fixnum-bits) 32))))
+   (flet ((v (thunk) (ignore-errors (funcall thunk)))
+          (b (thunk) (if (ignore-errors (funcall thunk)) 1 0)))
     (list* :abi (%fasl-portable-abi)
           :shape (if portable :portable :native)
           :fixnum-bits (v (lambda () (ct-fixnum-bits)))
@@ -910,24 +911,27 @@
                    :fpd (b (lambda () (%runtime-has-fpd-p)))))
            (list
           ;; packed-vector layouts the compiler emits arms for
+          ;; (the portable 64-bit shape has the string arm and tail calls everywhere: %PORTABLE-64-P)
           :vectors (list (b (lambda () (%u32-vectors-p))) (b (lambda () (%f64-vectors-p)))
-                         (b (lambda () (%string32-strings-p))))
+                         (b (lambda () (or wide (%string32-strings-p)))))
           :w32 (if (v (lambda () (ct-w32-capable-p))) 1 0)
-          :tail-calls (if (v (lambda () (ct-tail-calls-p))) 1 0)
+          :tail-calls (if (or wide (v (lambda () (ct-tail-calls-p)))) 1 0)
           :tags (list (v (lambda () (ct-tag-cons))) (v (lambda () (ct-tag-function)))
                       (v (lambda () (ct-tag-object))) (v (lambda () (ct-tag-immediate)))
                       (v (lambda () (ct-tag-forward))) (v (lambda () (ct-t-value)))
                       (v (lambda () (ct-nil-value))))
           :mv (list (v (lambda () (ct-mv-count-addr))) (v (lambda () (ct-mv-values-addr))))
           :conv-delta (let ((d (v (lambda () *conv-delta*)))) (if (integerp d) d 0))
-          :main-dynb (v (lambda () (%main-dynb-base)))
+          ;; 32-bit code never names the block (%MLOG-P); its class keeps the value it was first
+          ;; written with, or every 32-bit layer there is would be declined
+          :main-dynb (if (> (ct-fixnum-bits) 32) (v (lambda () (%main-dynb-base))) #x10010000)
           ;; the portable shape plants :SAFEPOINTs whatever this image's threads
           ;; (compiler.lisp %IR-SAFEPOINTS), so its class does not depend on them
           :safepoints (if (or portable
                               (and (boundp (quote *park-safepoints*)) (symbol-value (quote *park-safepoints*))))
                           1 0)
           :ir-alloc (if (equal (v (lambda () (%ira-env "MODUS_IR_ALLOC"))) "1") 1 0)
-          :imm-ops (if (v (lambda () (%ir-imm-ops-p))) 1 0))))))
+          :imm-ops (if (and (not portable) (v (lambda () (%ir-imm-ops-p)))) 1 0)))))))
 
 (defun %fasl-open-1 (text)
   (let ((sup *fasl-supplied*))

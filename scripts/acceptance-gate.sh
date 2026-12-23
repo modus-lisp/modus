@@ -8,6 +8,9 @@
 #    are expected to change; their bytes are not compared here — use
 #    build-matrix-compare.sh for a change that claims to be byte-identical.)
 # 2. WEB.  FIX's JS-MVM image must boot under node and evaluate (* 6 7).
+#    2b: threads on FIX's AArch64 CLI (test/run-thread-start.sh).  2c: layers
+#    written by OLDER compilers must still run on FIX's x64, i386 and AArch64
+#    CLIs (test/pea-old.sh), and division by zero must signal on each.
 # 3. CONFORMANCE.  scripts/ansi-sweep.sh runs the upstream ansi-test suite
 #    on both refs' x64 CLI.  Pass sets are compared BY TEST NAME.  Every test
 #    lost is re-run alone on both binaries: one that passes on FIX the second
@@ -119,11 +122,11 @@ for d in "$WORKDIR"/mx-fix/*/; do
 done
 echo "builds: $nb at fix, $nbad newly broken"
 
-# Keep the build logs and the three images the gate still needs; the rest is
+# Keep the build logs and the four images the gate still needs; the rest is
 # about a gigabyte per side.
 for side in mx-base mx-fix; do
   for d in "$WORKDIR/$side"/*/; do
-    case $(basename "$d") in x64-cli|aarch64-cli|web) ;; *) rm -rf "$d/tmp" ;; esac
+    case $(basename "$d") in x64-cli|i386-cli|aarch64-cli|web) ;; *) rm -rf "$d/tmp" ;; esac
   done
 done
 
@@ -161,7 +164,31 @@ else
   echo "aarch64 threads: skipped (no aarch64 CLI, or no qemu-aarch64-static)"
 fi
 
-# ---- 2c. threads on x64 --------------------------------------------------------
+# ---- 2c. layers from older compilers --------------------------------------------
+# A published pea is used by every later compiler that has what it names, so a change
+# of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
+old_peas() { # name image-dir runner class
+  local img; img=$(find "$WORKDIR/mx-fix/$2/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)
+  if [ -z "$img" ] || { [ -n "$3" ] && ! command -v "$3" > /dev/null 2>&1; }; then
+    echo "old peas $1: skipped (no $2, or no $3)" > "$WORKDIR/old-$1.verdict"; return
+  fi
+  if TMPDIR=$WORKDIR timeout 900 "$FIX_WT/test/pea-old.sh" "$3 $img" "$4" > "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
+     timeout 300 $3 "$img" --non-interactive --load "$FIX_WT/test/division-by-zero.lisp" >> "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
+     [ "$(tail -1 "$WORKDIR/old-$1.log")" = "ALL PASS" ]; then
+    echo "old peas $1: $(grep '^PASS' "$WORKDIR/old-$1.log")" > "$WORKDIR/old-$1.verdict"
+  else
+    echo "old peas $1: FAIL (see $WORKDIR/old-$1.log)" > "$WORKDIR/old-$1.verdict"
+  fi
+}
+rm -f "$WORKDIR"/old-*.verdict
+if [ -x "$FIX_WT/test/pea-old.sh" ]; then
+  old_peas x64 x64-cli "" 64 & p1=$!; old_peas i386 i386-cli "" i386 & p2=$!; old_peas aarch64 aarch64-cli qemu-aarch64-static 64 & p3=$!
+  wait $p1 $p2 $p3
+  cat "$WORKDIR"/old-*.verdict
+  ! grep -q FAIL "$WORKDIR"/old-*.verdict || FAIL=1
+fi
+
+# ---- 2d. threads on x64 --------------------------------------------------------
 # ansi-test starts no thread: 96278f52 and 3587e5da each broke actors or the two-thread
 # path at every run, and both passed this gate.
 if "$FIX_WT/test/run-hosted-threads.sh" "$CLI_FIX" 4 > "$WORKDIR/x64-threads.log" 2>&1; then

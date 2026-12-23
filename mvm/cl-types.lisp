@@ -2718,7 +2718,7 @@
    emit-arith-pair) — that wrap is what made gcd over power-of-two
    bignums loop forever / crash.  Here every step uses the bignum-aware
    %integer-truncate / generic-multiply / generic-subtract."
-  (when (eql b 0) (error "divide by zero"))
+  (when (eql b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
   (if (and (not (bignump a)) (not (bignump b)))
       (generic-subtract a (generic-multiply (%integer-truncate a b) b))
       (multiple-value-bind (q r) (%int-truncate2 a b)
@@ -3665,7 +3665,7 @@
    we route the fast bignum/small-fixnum case through it.  The general
    case is %bignum-divide-knuth, which likewise works digit by digit in
    fixnums and never touches a bignum's bits directly."
-  (when (= b 0) (error "divide by zero"))
+  (when (= b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
   (when (and (not (bignump a)) (not (bignump b)))
     (return-from %integer-truncate (truncate a b)))
   (when (and (not (bignump a)) (bignump b))
@@ -3692,12 +3692,15 @@
    after %any-to-float."
   (cond
     ((and (integerp a) (integerp b))
+     ;; first: the compiler's own TRUNCATE sends a zero divisor here
+     (when (eql b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
      (when (and (not (bignump a)) (not (bignump b)))
        (return-from %truncate2-generic (truncate a b)))
-     (when (eql b 0) (error "divide by zero"))
      ;; quotient AND remainder from one division (the kernel's Algorithm D
      ;; leaves the remainder behind; a - q*b was a second multiply)
      (%int-truncate2 a b))
+    ;; before the division: a float by zero is an infinity, which TRUNCATE then refuses
+    ((= b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
     (t
      (let* ((q (truncate (/ a b)))
             (r (- a (* q b))))

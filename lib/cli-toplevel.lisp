@@ -497,7 +497,9 @@
             ;; abort + re-signal (WS5 #203 gap 3), so a script whose Nth form
             ;; dies stops there and exits nonzero instead of running on to the
             ;; end and exiting 0.
-            (%cli-load-file path)))
+            (if *cli-script-wrapper*
+                (funcall *cli-script-wrapper* (lambda () (%cli-load-file path)))
+                (%cli-load-file path))))
         (%cli-exit 0))
     (t (c)
       (%cli-msg "Modus: unhandled error in --script")

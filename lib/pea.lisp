@@ -253,12 +253,14 @@
 (defvar *pea-sha-native* :unknown)
 
 (defun %pea-sha-native ()
-  "The image's native SHA-256 compression (%SHA256-BLOCKS: HV BUF OFF NBLOCKS
-   -> T, or NIL when it cannot run), or NIL.  Hosted i386 hashes ~4.6 MB/s in
-   the Lisp below, JIT-native; the desk pod's hash was 2.8 s of its install."
+  "The image's own SHA-256 compressions, HV BUF OFF NBLOCKS -> T, or NIL when one cannot run:
+   %SHA256-BLOCKS (i386's machine code), then %SHA256-BLOCKS-LISP (mvm/sha256.lisp, compiled into
+   every image since 2026-12-23).  The Lisp below is loaded at run time, so interpreted where
+   there is no native tier."
   (when (eq *pea-sha-native* :unknown)
     (setq *pea-sha-native*
-          (let ((s (%pea-int "%SHA256-BLOCKS"))) (and s (fboundp s) (symbol-function s)))))
+          (loop for n in '("%SHA256-BLOCKS" "%SHA256-BLOCKS-LISP")
+                for s = (%pea-int n) when (and s (fboundp s)) collect (symbol-function s))))
   *pea-sha-native*)
 
 (defun %pea-hash-update (st v &optional (start 0) (end (length v)))
@@ -269,11 +271,11 @@
         (loop (when (or (>= i end) (= fill 64)) (return))
               (setf (aref blk fill) (aref v i)) (setq fill (+ fill 1) i (+ i 1)))
         (when (= fill 64) (%pea-sha-block hv wh wl blk 0) (setq fill 0)))
-      ;; whole blocks: native where the image has it (%SHA256-BLOCKS, i386)
+      ;; whole blocks: the image's own compiled code, where it has some
       (let ((nb (ash (- end i) -6)) (nat (%pea-sha-native)))
         (when (and nat (> nb 0)
                    (typep v '(simple-array (unsigned-byte 8) (*)))
-                   (funcall nat hv v i nb))
+                   (some (lambda (f) (funcall f hv v i nb)) nat))
           (setq i (+ i (* 64 nb)))))
       (loop (when (> (+ i 64) end) (return))
             (%pea-sha-block hv wh wl v i) (setq i (+ i 64)))
@@ -1127,23 +1129,29 @@
   (let ((s (%pea-int "FASL-PORTABLE-CLASS")))
     (and s (fboundp s) (funcall s portable))))
 
-;;; THE COMPILER IS A DEPENDENCY.  A record is this compiler's output, and the
-;;; code it holds leans on conventions the class does not name: how
-;;; DEFSTRUCT's constructor, SETF, LOOP or HANDLER-CASE expand, inlined into
-;;; the CALLERS a record replays while the definitions themselves are read
-;;; from source.  Main's 3cc16ae6 moved a slot initform from a symbol's value
-;;; to a function of it: a pea written before it replayed on a base after it,
-;;; and every replayed constructor call read an unbound variable.  So a layer
-;;; is BUILT AGAINST "modus" as against any library it depends on (see
-;;; DEPENDENCIES below), and modus's version is the hash of what this image's
-;;; compiler makes of a fixed probe text, in the portable shape: a base whose
-;;; compiler emits the same code for it matches (a driver, the GC, the
-;;; runtime can change freely), and one whose compiler moved declines the old
-;;; layer, which then reads source.  Not a build hash, and it sees only what
-;;; the probe exercises: extend the probe when a convention it misses breaks
-;;; a pea; %FASL-PORTABLE-ABI stays for deliberate breaks.  (It had no
-;;; variable-size allocation, so the count check of modus 13cc9e40 left it
-;;; as it was, and layers without the check went on being replayed.)
+;;; WHAT A LAYER NEEDS OF THE IMAGE.  A record is a compiler's output, and any
+;;; image whose runtime still offers what that output uses can run it: a newer
+;;; compiler that emits better code does not make older code wrong.  So a layer
+;;; lists its :NEEDS -- the runtime functions the compiler put calls to
+;;; (%CHECKED-LT, %FUNCALL-IC-2 ...), the runtime's own variables, and the
+;;; opcodes -- and is used where all of them exist.  The list is short: about 50
+;;; functions, 20 symbols and 100 opcodes over every library in the org.
+;;; Names a source file spells itself (CL's, UIOP's) are not in it: the source
+;;; would want them too.
+;;;
+;;; What the list cannot see is a changed MEANING: an opcode, a helper's
+;;; arguments, a structure's layout, or a name DEFSTRUCT or CLOS derives, which
+;;; replayed callers and definitions read from source must agree on (modus
+;;; 3cc16ae6 changed one).  Such a change raises %FASL-PORTABLE-ABI (mvm/fasl.lisp)
+;;; BY HAND; the class carries it, so every older layer is then declined.
+;;; test/pea-old.sh is the guard: layers written by older compilers, kept in
+;;; test/pea-old/, run on this one.  When it fails, keep the old meaning or
+;;; raise the number.
+;;;
+;;; THE FINGERPRINT.  A layer with no :NEEDS (written before 2026-12-23) is used
+;;; only on an image whose compiler makes the same code of a fixed probe text, in
+;;; the portable shape.  Layers still record it, as "modus" in :BUILT-AGAINST: it
+;;; says which compiler wrote them, and images from before :NEEDS go by it.
 
 (defun %pea-codegen-probe-text ()
   "The probe: a file of the forms whose expansions callers inline."
@@ -1297,9 +1305,56 @@
                   0 8)))
 
 (defun %pea-mvm-accept (layer)
-  (let ((here (pea-image-class (eq (getf (getf layer :class) :shape) :portable))))
+  (let ((here (pea-image-class (eq (getf (getf layer :class) :shape) :portable)))
+        (against (getf layer :built-against)) (needs (getf layer :needs)))
     (and here (equal (getf layer :class) here)
-         (%pea-built-against-holds-p (getf layer :built-against)))))
+         (if needs
+             (and (%pea-built-against-holds-p against :compiler nil)
+                  (null (pea-missing-needs needs)))
+             (%pea-built-against-holds-p against)))))
+
+(defun %pea-runtime-fn-p (name)
+  (or (%pea-int-call "%MVM-RESOLVE-RUNTIME-FN" name)
+      (let ((s (find-symbol name "MODUS-INT"))) (and s (fboundp s)))))
+
+(defun pea-missing-needs (needs)
+  "What of a layer's :NEEDS this image lacks: a list of names and opcodes, NIL when it has all."
+  (let ((ops (symbol-value (%pea-int "*OPCODE-TABLE*"))))
+    (append (remove-if #'%pea-runtime-fn-p (getf needs :functions))
+            (remove-if (lambda (n) (let ((s (find-symbol n "MODUS-INT"))) (and s (boundp s))))
+                       (getf needs :variables))
+            (remove-if (lambda (op) (gethash op ops)) (getf needs :opcodes)))))
+
+(defun %pea-collect-needs (entries before fns vars ops)
+  "Add what ENTRIES -- one file's records -- need of the image to the tables FNS, VARS and OPS.
+   BEFORE holds the runtime's function names as they were before the library loaded."
+  (let ((int (find-package "MODUS-INT")) (cl (find-package "COMMON-LISP")))
+    (labels ((variables (x depth)
+               (cond ((null x) nil)
+                     ((> depth 60) nil)
+                     ((symbolp x) (when (and (eq (symbol-package x) int) (boundp x))
+                                    (setf (gethash (symbol-name x) vars) t)))
+                     ((consp x) (loop while (consp x) do (variables (pop x) (+ depth 1)))
+                                (variables x (+ depth 1)))
+                     ((simple-vector-p x) (dotimes (i (length x)) (variables (svref x i) (+ depth 1)))))))
+      (dolist (e entries)
+        (let ((bytes (and (consp e) (find-if (lambda (x) (typep x '(vector (unsigned-byte 8)))) e))))
+          (when bytes                   ; none: a form kept as source
+            (let ((rec (%pea-int-call "%FASL-DECODE" bytes)))
+              (variables (nth 9 rec) 0) ; constants
+              (variables (nth 10 rec) 0) ; compile-time effects
+              (dolist (c (nth 5 rec))   ; runtime calls, by name
+                (let ((n (cdr c)))
+                  (when (and (stringp n) (gethash n before) (not (search "::" n))
+                             (not (find-symbol n cl)))
+                    (setf (gethash n fns) t))))
+              (%pea-int-call "%FASL-WALK-BC" (nth 1 rec)
+                             (lambda (op operands np)
+                               (declare (ignore operands np))
+                               (setf (gethash op ops) t))))))))))
+
+(defun %pea-keys (table predicate)
+  (sort (loop for k being the hash-keys of table collect k) predicate))
 
 (defun %pea-slurp-text (path)
   (%pea-int-call "%IT-SLURP-TEXT" path))
@@ -1453,6 +1508,12 @@
          (shape (or (%pea-int "*MVM-PORTABLE-SHAPE*")
                     (error "pea-mvm-layer: this image has no portable shape")))
          (rlog (%pea-int "*READ-CONDITIONAL-LOG*"))
+         (fns (make-hash-table :test 'equal)) (vars (make-hash-table :test 'equal))
+         (ops (make-hash-table))
+         (before (let ((h (make-hash-table :test 'equal)))
+                   (maphash (lambda (k v) (declare (ignore v)) (setf (gethash k h) t))
+                            (symbol-value (%pea-int "*SYMBOL-FUNCTION-TABLE*")))
+                   h))
          (hook (%pea-asdf-symbol "*%FILE-LOADER*"))
          (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
          (files nil) (sensitive nil)
@@ -1484,6 +1545,7 @@
                                     ((and (not rlog) (%pea-read-time-dependent-p text)) t))))
                     (unless rec (error "pea-mvm-layer: ~a was not recorded (is the FASL cache off?)" rel))
                     (when (eq rtd t) (setq sensitive t))
+                    (%pea-collect-needs (cdr rec) before fns vars ops)
                     (push (cons rel (%pea-int-call "%FASL-ENCODE"
                                                    (list :pea-mvm 2 hash (cdr rec) rtd)))
                           files))
@@ -1492,7 +1554,10 @@
          (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
       (setf (symbol-value hook) saved))
     (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class
-                        :built-against against)
+                        :built-against against
+                        :needs (list :functions (%pea-keys fns #'string<)
+                                     :variables (%pea-keys vars #'string<)
+                                     :opcodes (%pea-keys ops #'<)))
                   (and sensitive (list :features (%pea-feature-names))))
           (nreverse files))))
 
@@ -1500,10 +1565,9 @@
 ;;; DEPENDENCIES.  A pea names the peas it needs (:DEPENDS-ON) and has a
 ;;; :SOURCE-ID, the hash of its source layer.  A compiled layer is BUILT
 ;;; AGAINST the exact sources of everything it was compiled with -- its
-;;; dependencies, theirs, and "modus", this image's compiler
-;;; (%PEA-CODEGEN-FINGERPRINT) -- because its code holds their macros' and
+;;; dependencies and theirs -- because its code holds their macros' and
 ;;; inline functions' expansions and their structs' layouts, not calls to
-;;; them.  It is used only where every one of those is installed at that
+;;; them.  (Of modus itself it has :NEEDS, above.)  It is used only where every one of those is installed at that
 ;;; version; anywhere else the pea reads its own source, which is right
 ;;; against whatever its dependencies are now.  PEA-INSTALLED is what this
 ;;; image has installed through peas (PEA-LOAD, PEA-INSTALL-IN-MEMORY, a
@@ -1545,13 +1609,15 @@
                 (mapcar (lambda (n) (list n (getf (pea-installed n) :source-id))) seen))
           #'string< :key #'car)))
 
-(defun %pea-built-against-holds-p (against)
-  "Is everything AGAINST names installed here at that version?  A layer that
-   names nothing -- not even \"modus\" -- predates dependencies: declined."
+(defun %pea-built-against-holds-p (against &key (compiler t))
+  "Is everything AGAINST names installed here at that version?  COMPILER: and is \"modus\", this
+   image's compiler, the one it names?  A layer that names nothing -- not even \"modus\" --
+   predates dependencies: declined."
   (and (consp against)
        (assoc "modus" against :test #'equal)
        (every (lambda (e) (and (consp e) (stringp (car e))
-                               (equal (%pea-version-here (car e)) (second e))))
+                               (or (and (not compiler) (equal (car e) "modus"))
+                                   (equal (%pea-version-here (car e)) (second e)))))
               against)))
 
 ;;; ------------------------------------------------------------------

@@ -1557,6 +1557,9 @@
       ;; A symbol shadowing a CL name with no macro of its own has none: every
       ;; bare-name entry below is CL's (see MACRO-FUNCTION).
       ((%shadows-cl-name-p sym) nil)
+      ;; a symbol of the builder's tree (the package overlay) has only its own
+      ;; package's macros: the bare entries below are this image's
+      ((%overlay-sym-p sym) nil)
       ((and *macro-function-table* (gethash key *macro-function-table*)))
       ((%macro-table-visible-expander key))
       ((and (stringp key) (%compiler-macro-p key)) t)
@@ -1605,6 +1608,7 @@
              ;; a call: "The variable FOR is unbound".  The compiler's
              ;; %MACRO-EXPANDER already says this (d329695).
              ((%shadows-cl-name-p sym) nil)
+             ((%overlay-sym-p sym) nil)
              ((and *macro-function-table* (gethash key *macro-function-table*)))
              ;; Compiler inlining macros over standard CL FUNCTIONS are
              ;; filtered here — see %MACRO-TABLE-VISIBLE-EXPANDER.
@@ -2319,8 +2323,8 @@
                (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
                    ;; main's own stack: the cell is right while main holds no
                    ;; binding of the key (its filter counter, fixed address)
-                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
-                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10020000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10020000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (let ((c (%gv-site-cell hash site)))
         (if (and c (not (eq (cdr c) (%word->val #x0BADB0B5))))
             (cdr c)
@@ -2343,8 +2347,8 @@
                (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
                    ;; main's own stack: the cell is right while main holds no
                    ;; binding of the key (its filter counter, fixed address)
-                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
-                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand hash 4095)) :u8) 0)))))
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10020000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10020000) #x5000) (logand hash 4095)) :u8) 0)))))
       (let ((c (%gv-site-cell hash site)))
         (if c
             (progn (set-cdr c val) val)
@@ -2371,8 +2375,8 @@
                (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
                    ;; main's own stack: the cell is right while main holds no
                    ;; binding of the key (its filter counter, fixed address)
-                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
-                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10020000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10020000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (let ((c (%gv-site-cell hash site))) (if c (cdr c) (%word->val #x0BADB0B5)))
       (%gv-save hash)))
 
@@ -5677,7 +5681,7 @@
   "Truncate division: returns the quotient floor(|a|/|b|) with the
    sign of a/b.  Handles bignum-by-bignum via shift-and-subtract
    (long division on binary digits).  O(|a|.bits)."
-  (when (= b 0) (error "divide by zero"))
+  (when (= b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
   ;; Fixnum / fixnum: native.
   (when (and (not (bignump a)) (not (bignump b)))
     (return-from bignum-truncate (truncate a b)))
@@ -6397,7 +6401,7 @@
    a bare name preferring a symbol whose function IS FN."
   (let ((sep (search "::" key)))
     (if sep
-        (let ((p (find-package (subseq key 0 sep))))
+        (let ((p (%find-package-internal (subseq key 0 sep))))
           (and p (find-symbol (subseq key (+ sep 2)) p)))
         (let ((first nil))
           ;; the packages there ARE, not LIST-ALL-PACKAGES: that builds every deferred
@@ -7270,6 +7274,11 @@
 (defvar *load-error-condition* nil
   "The condition that escaped a toplevel form during the last LOAD, or NIL.
    Set by %load-from-stream; cleared by the caller before it loads.")
+
+(defvar *cli-script-wrapper* nil
+  "NIL, or a function of one argument, a thunk that LOADs a --script FILE
+   (lib/cli-toplevel.lisp %CLI-RUN-SCRIPT), which calls it: the builder's runs it on
+   the tree's own compiler (mvm/builder.lisp %BUILDER-WITH-TREE-COMPILER).")
 
 (defvar *load-abort-on-error* nil
   "When true, %load-from-stream stops at the first toplevel form that

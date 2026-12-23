@@ -3915,6 +3915,48 @@
       (a64-brk buf 0)
       (a64-set-label buf linux))))
 
+(defun a64-emit-jit-extern-target (buf target-offset)
+  "Load x16 with the address of the out-of-module function TARGET-OFFSET (a runtime JIT's), patched
+   at link time; the caller branches to it: BLR for CALL, BR for TAILCALL."
+  (let ((site-byte-off (* (- (a64-current-index buf)
+                             (or *aarch64-translated-start-idx* 0))
+                          4)))
+    (push (cons site-byte-off target-offset) *aarch64-call-relocs*)
+    (push (cons site-byte-off *aarch64-last-set-nargs*) *aarch64-call-reloc-nargs*))
+  ;; LINKAGE CELL (the shipping configuration): the callee is
+  ;; reached through a stable per-name u64 cell, so a later
+  ;; redefinition that repoints the cell is seen here.  The cell
+  ;; lives in the same %mmap-exec-page arena as this code page, so
+  ;; it is reachable PC-relatively:
+  ;;     ADRP x16, page(cell)
+  ;;     LDR  x16, [x16, #lo12(cell)]
+  ;;     BLR  x16                     (BR for a tail call)
+  ;; THREE instructions where this used to spend SIX (a MOVZ/MOVK
+  ;; quad materialising the cell's absolute address, then the same
+  ;; LDR and BLR).  Calls are the densest thing in JIT'd code and
+  ;; the A53 stalls 30% of its cycles on instruction fetch, so the
+  ;; three words saved at every site are paid back twice: fewer
+  ;; instructions retired and less icache pressure.  ADRP reaches
+  ;; ±4 GB, which is four orders of magnitude more than the
+  ;; distance between two pages of one arena; %JIT-WRITE-CALL-ADRP
+  ;; still CHECKS it and rejects the page (→ interpret) rather
+  ;; than emit a wild branch if that ever stops being true.
+  ;;
+  ;; Cells OFF is early binding with the callee's code address
+  ;; baked in — a main-image address, which is NOT within ADRP
+  ;; range of an mmap'd page — so that mode keeps the absolute
+  ;; MOVZ/MOVK quad.  Emit and patch read the same
+  ;; *jit-linkage-cells* within one page, so they agree.
+  (if (and (boundp (quote *jit-linkage-cells*)) *jit-linkage-cells*)
+      (progn
+        (a64-adrp buf +a64-x16+ 0)              ; placeholder page delta
+        (a64-ldr-unsigned buf +a64-x16+ +a64-x16+ 0)) ; placeholder lo12
+      (progn
+        (a64-movz buf +a64-x16+ 0 0)   ; placeholder addr[15:0]  LSL 0
+        (a64-movk buf +a64-x16+ 0 1)   ; placeholder addr[31:16] LSL 16
+        (a64-movk buf +a64-x16+ 0 2)   ; placeholder addr[47:32] LSL 32
+        (a64-movk buf +a64-x16+ 0 3)))) ; placeholder addr[63:48] LSL 48
+
 (defun translate-mvm-insn (insn buf mvm-to-native-label)
   "Translate a single decoded MVM instruction, emitting AArch64
    native code into BUF. MVM-TO-NATIVE-LABEL maps MVM byte offsets
@@ -7304,44 +7346,7 @@
                ;; as the BL label path).  Args/nargs are already staged by the
                ;; compiler's preceding IR, exactly as for the label path.
                ((and *aarch64-jit-mode* (>= target-offset #x40000000))
-                (let ((site-byte-off (* (- (a64-current-index buf)
-                                           (or *aarch64-translated-start-idx* 0))
-                                        4)))
-                  (push (cons site-byte-off target-offset) *aarch64-call-relocs*)
-                  (push (cons site-byte-off *aarch64-last-set-nargs*) *aarch64-call-reloc-nargs*))
-                ;; LINKAGE CELL (the shipping configuration): the callee is
-                ;; reached through a stable per-name u64 cell, so a later
-                ;; redefinition that repoints the cell is seen here.  The cell
-                ;; lives in the same %mmap-exec-page arena as this code page, so
-                ;; it is reachable PC-relatively:
-                ;;     ADRP x16, page(cell)
-                ;;     LDR  x16, [x16, #lo12(cell)]
-                ;;     BLR  x16
-                ;; THREE instructions where this used to spend SIX (a MOVZ/MOVK
-                ;; quad materialising the cell's absolute address, then the same
-                ;; LDR and BLR).  Calls are the densest thing in JIT'd code and
-                ;; the A53 stalls 30% of its cycles on instruction fetch, so the
-                ;; three words saved at every site are paid back twice: fewer
-                ;; instructions retired and less icache pressure.  ADRP reaches
-                ;; ±4 GB, which is four orders of magnitude more than the
-                ;; distance between two pages of one arena; %JIT-WRITE-CALL-ADRP
-                ;; still CHECKS it and rejects the page (→ interpret) rather
-                ;; than emit a wild branch if that ever stops being true.
-                ;;
-                ;; Cells OFF is early binding with the callee's code address
-                ;; baked in — a main-image address, which is NOT within ADRP
-                ;; range of an mmap'd page — so that mode keeps the absolute
-                ;; MOVZ/MOVK quad.  Emit and patch read the same
-                ;; *jit-linkage-cells* within one page, so they agree.
-                (if (and (boundp (quote *jit-linkage-cells*)) *jit-linkage-cells*)
-                    (progn
-                      (a64-adrp buf +a64-x16+ 0)              ; placeholder page delta
-                      (a64-ldr-unsigned buf +a64-x16+ +a64-x16+ 0)) ; placeholder lo12
-                    (progn
-                      (a64-movz buf +a64-x16+ 0 0)   ; placeholder addr[15:0]  LSL 0
-                      (a64-movk buf +a64-x16+ 0 1)   ; placeholder addr[31:16] LSL 16
-                      (a64-movk buf +a64-x16+ 0 2)   ; placeholder addr[47:32] LSL 32
-                      (a64-movk buf +a64-x16+ 0 3))) ; placeholder addr[63:48] LSL 48
+                (a64-emit-jit-extern-target buf target-offset)
                 (a64-blr buf +a64-x16+))
                (t
                 (format t "~&  AARCH64 CALL: NO LABEL for target-offset=~D — emitting SVC #x0511 trap~%"
@@ -7425,7 +7430,10 @@
           ((= op +op-tailcall+)
            (let* ((target-offset (vr 0))
                   (label (gethash target-offset mvm-to-native-label)))
-             (when label
+             (unless (or label (and *aarch64-jit-mode* (>= target-offset #x40000000)))
+               ;; no such function: CALL's trap
+               (a64-svc buf #x0511))
+             (when (or label (and *aarch64-jit-mode* (>= target-offset #x40000000)))
                ;; Deallocate spill/frame-slot area and restore callee-saved regs
                ;; x24/x25/x26 are global state — NOT restored
                (a64-add-imm buf +a64-sp+ +a64-sp+ *a64-locals-bytes*)
@@ -7441,7 +7449,12 @@
                ;; +/-128MB reach in the >128MB image; x30 already restored so
                ;; the callee returns to OUR caller).  x16 is dead after the
                ;; frame restore; args stay in x0-x3.
-               (a64-emit-call-label buf label t))))
+               (if label
+                   (a64-emit-call-label buf label t)
+                   ;; an out-of-module callee under the runtime JIT: CALL's
+                   ;; patched load of x16, jumped to
+                   (progn (a64-emit-jit-extern-target buf target-offset)
+                          (a64-br buf +a64-x16+))))))
 
           ;; ---- ALLOC-CONS Vd ----
           ;; Bump-allocate 16 bytes, return untagged pointer in Vd
@@ -8005,8 +8018,12 @@
                 (a64-movk buf pd 0 2)   ; placeholder addr[47:32] LSL 32
                 (a64-movk buf pd 0 3))  ; placeholder addr[63:48] LSL 48
                (t
-                ;; Unknown target: load 0 (NIL/sentinel)
-                (a64-movz buf pd 0 0)
+                ;; Unknown target (the compiler's #xFFFFFFF0 undefined-name
+                ;; sentinel): load NIL, so that FUNCALL's NIL guard signals
+                ;; UNDEFINED-FUNCTION -- translate-x64's contract, and riscv's
+                ;; and arm32's.  This loaded 0, a fixnum, which the guard lets
+                ;; by and an IF takes for true.
+                (a64-mov-reg buf pd +a64-x26+)
                 ;; Pad with NOP so all fn-addr sites are 8 bytes.
                 (a64-emit buf #xD503201F)))
              (unless (a64-phys-reg vd)

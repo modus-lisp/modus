@@ -119,21 +119,30 @@
 ;;; the tcp-conns connection's write) rather than a socket of its own, fed what the viewer sends,
 ;;; and ticked by whoever drives it -- here a co-thread per viewer, one at a time.  The desk keeps
 ;;; the T420's row stamps (ppcmac-desk DESK-STAMP), so an update copies only the band painted.
-;;; Pixels: the viewer's rows are B,G,R,X in memory; *FB* holds #xRRGGBB, stored as two 16-bit
-;;; halves -- a 32-bit value with B in its top byte is no fixnum on ppc32.
+;;; Pixels: the viewer's rows are B,G,R,X in memory; *FB* holds #xRRGGBB.
 
 (defvar cl-user::*fb* nil)                 ; the desk's (ppcmac-desk.lisp, loaded after this)
 
 (defun %mac-vnc-geometry ()
   (values nil nil (glass::fb-width cl-user::*fb*) (glass::fb-height cl-user::*fb*)))
 
-(defun %mac-vnc-copy-row (y addr bytes)
-  "*FB*'s row Y to ADDR as BYTES/4 B,G,R,X pixels.  Allocates nothing (ADDR is a vector's)."
-  (let* ((fb cl-user::*fb*) (px (glass::fb-pixels fb)) (w (glass::fb-width fb)) (base (* y w)))
-    (dotimes (i (min w (floor bytes 4)))
-      (let ((p (aref px (+ base i))) (a (+ addr (* 4 i))))
-        (setf (mem-ref a :u16) (logior (ash (logand p 255) 8) (logand (ash p -8) 255)))
-        (setf (mem-ref (+ a 2) :u16) (ash (logand (ash p -16) 255) 8))))))
+(defun %mac-vnc-fill-row (y row)
+  "*FB*'s row Y into the byte vector ROW as B,G,R,X pixels.  Into the vector, never
+   its address: a thread's slice can end in this loop and another's allocation then
+   move ROW, and the rest of a copy to where it had been was lost -- black to the
+   row's end on the viewer."
+  (declare (type (simple-array (unsigned-byte 8) (*)) row) (fixnum y)
+           (optimize (speed 3) (safety 0)))
+  (let* ((fb cl-user::*fb*) (px (glass::fb-pixels fb)) (w (glass::fb-width fb))
+         (n (min w (floor (length row) 4))) (k (* y w)) (o 0))
+    (declare (type (simple-array (unsigned-byte 32) (*)) px) (fixnum w n k o))
+    (dotimes (i n)
+      (let ((p (aref px k)))
+        (setf (aref row o) (logand p 255)
+              (aref row (+ o 1)) (logand (ash p -8) 255)
+              (aref row (+ o 2)) (logand (ash p -16) 255)
+              (aref row (+ o 3)) 0))
+      (setq k (+ k 1) o (+ o 4)))))
 
 (defun %mac-vnc-px= (a b k)
   (let ((o (* 4 k)))
@@ -165,7 +174,7 @@
 
 (defun mac-rfb-screen ()
   "zero-rfbs *SCREEN* for the desk's *FB* (ppcmac-gateway sets it too)."
-  (list :geometry #'%mac-vnc-geometry :copy-row #'%mac-vnc-copy-row :row-diff #'%mac-vnc-row-diff))
+  (list :geometry #'%mac-vnc-geometry :fill-row #'%mac-vnc-fill-row :row-diff #'%mac-vnc-row-diff))
 
 (defun %mac-vnc-session (c)
   "Serve viewer C until it goes.  Its updates are this loop's, not RFBS-TICK's: the client's

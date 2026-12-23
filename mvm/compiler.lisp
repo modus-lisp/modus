@@ -15547,6 +15547,12 @@
                        (%hc-mentions-catch-active-p (cdr x))))
         (t nil)))
 
+(defun %hc-mentions-name-p (x name)
+  (cond ((symbolp x) (and x (name-eq x name)))
+        ((consp x) (or (%hc-mentions-name-p (car x) name)
+                       (%hc-mentions-name-p (cdr x) name)))
+        (t nil)))
+
 (defun %hc-sees-throws-p (clauses)
   "A build-time HANDLER-CASE whose clauses deal with a throw themselves."
   (or (and (stringp *current-function-name*)
@@ -15719,8 +15725,14 @@
                         (and (not *mvm-eval-runtime-p*)
                              (or *static-build-p* (%hc-sees-throws-p clauses))))
                     nil
-                    '(((if *catch-active* t nil)
-                       (%hc-longjmp)))))
+                    ;; A RESTART-CASE transfer is no condition either (%RC-TRANSFER-P),
+                    ;; except to the RESTART-CASE frame itself, whose clause asks
+                    ;; %RC-INVOKED-P (COMPILE-RESTART-CASE).  One call asks both:
+                    ;; %HC-PASS-ON-P (smaller than the inline *CATCH-ACTIVE* test).
+                    (if (or *static-build-p* (%hc-mentions-name-p clauses "%RC-INVOKED-P"))
+                        '(((if *catch-active* t nil)
+                           (%hc-longjmp)))
+                        '(((%hc-pass-on-p) (%hc-longjmp))))))
                ;; Build the full cond dispatch.
                ;; The T tail calls %MAYBE-REPORT-UNHANDLED-HC before the
                ;; re-longjmp: if NO outer frame is armed the longjmp is a

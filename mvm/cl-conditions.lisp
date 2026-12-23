@@ -1622,6 +1622,20 @@
     (setq *handler-bind-stack* (cons (cons :%hc-barrier types) prev))
     prev))
 
+(defun %rc-transfer-p ()
+  "True while INVOKE-RESTART carries a transfer to an in-image RESTART-CASE frame: the
+   %RC-INVOCATION it leaves in *CURRENT-CONDITION* (an ERROR subtype only so the
+   interpreter's bridge passes it on) is control flow, not a condition, and a
+   HANDLER-CASE in between must not take it -- (restart-case (handler-case
+   (invoke-restart 'r 5) (error () :e)) (r (x) (* x 2))) is 10 (COMPILE-HANDLER-CASE)."
+  (let ((c *current-condition*))
+    (and (%condition-p c) (eq (%condition-type-name c) '%rc-invocation))))
+
+(defun %hc-pass-on-p ()
+  "What a HANDLER-CASE's landing asks first (COMPILE-HANDLER-CASE's NLX guard): a THROW
+   or a cross-unit RETURN-FROM in flight, or a RESTART-CASE transfer, goes on outward."
+  (if *catch-active* t (%rc-transfer-p)))
+
 (defun %hc-frame-push (frame)
   "Push FRAME (what %HC-FRAME-FORM in compiler.lisp makes) for a HANDLER-CASE; return
    the previous stack, which %HC-BARRIER-POP puts back."

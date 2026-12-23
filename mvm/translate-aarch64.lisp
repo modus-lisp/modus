@@ -3388,6 +3388,100 @@
   "Opcodes that write NO vreg at all: they only set flags or touch the
    operand stack, so the cache survives them untouched.")
 
+;;; --- Register homes for frame slots (run-time translation only) ---
+;;;
+;;; A pea's 64-bit layer is one bytecode for x64 and aarch64, and x64 has no registers for V9-V13: they are
+;;; memory there, so the layer keeps every local in a frame slot.  Every aarch64 prologue saves the five
+;;; registers they are here, whether or not the function names them.  So a function's hottest slots, uses
+;;; weighted by loop depth, get the registers it leaves unused: a slot's OBJ-SET / OBJ-REF is a MOV to or
+;;; from its home, and the slot's memory is never touched.  Which locals live in registers is the
+;;; translator's decision, not the bytecode's.
+;;;
+;;; A register can stand for a slot only when nothing reaches the slot's memory another way and nothing
+;;; comes back into the frame behind the register's back.  So a function is left alone when it
+;;;   - holds a TRAP other than FRAME-ENTER and the frame-alloc / frame-free markers: a SETJMP landing would find the registers of the throw,
+;;;     and the &rest prologue (#x0530) writes slots by address;
+;;;   - switches coroutines (SAVE-CTX / RESTORE-CTX keep SP, FP, x19 and x27 only);
+;;;   - names VFP or VSP other than as the base of a constant-index OBJ-REF / OBJ-SET;
+;;; and a slot FP-SPILL / FP-RELOAD touches stays in memory.
+
+(defvar *a64-homes* nil
+  "Simple vector: frame slot -> physical register, for the function being translated; or NIL.  SETQ'd.")
+(defvar *a64-homes-count* 0 "Functions given homes since the last reset (diagnostics).")
+
+(defun a64-homes-on-p ()
+  "Homes are given in run-time translation.  MODUS_A64_HOMES=0 turns them off."
+  (and *aarch64-jit-mode*
+       (not (equal (and (fboundp (quote %ira-env)) (funcall (quote %ira-env) "MODUS_A64_HOMES")) "0"))))
+
+(defun a64-home (slot)
+  (let ((h *a64-homes*)) (and h (< slot (length h)) (svref h slot))))
+
+;; What the pre-pass knows of the function it is in: #(OK USED-REGISTERS USES LOOPS BAD-SLOTS), USES a list
+;; of (POSITION . SLOT) and LOOPS of (TARGET . BRANCH-POSITION).
+(defun %a64-homes-start () (vector t 0 nil nil nil))
+
+(defun %a64-homes-note (st insn)
+  "Add INSN to ST."
+  (let ((op (decoded-mvm-insn-opcode insn)) (args (decoded-mvm-insn-operands insn))
+        (pos (decoded-mvm-insn-offset insn)))
+    (when (svref st 0)
+      (cond
+        ((= op +op-trap+)
+         (unless (or (frame-enter-code-p (car args))
+                     (< (car args) #x0300))      ; frame-alloc / frame-free: no code here
+           (setf (svref st 0) nil)))
+        ((or (= op +op-save-ctx+) (= op +op-restore-ctx+)) (setf (svref st 0) nil))
+        ((or (= op +op-fp-spill+) (= op +op-fp-reload+))
+         (dotimes (i 4) (setf (svref st 4) (cons (+ (cadr args) i) (svref st 4)))))
+        (t
+         (let ((slot (cond ((and (= op +op-obj-ref+) (= (cadr args) +vreg-vfp+)) (caddr args))
+                           ((and (= op +op-obj-set+) (= (car args) +vreg-vfp+)) (cadr args))
+                           (t nil)))
+               (info (gethash op *opcode-table*)))
+           (when slot (setf (svref st 2) (cons (cons pos slot) (svref st 2))))
+           (do ((ty (and info (opcode-info-operands info)) (cdr ty)) (a args (cdr a)) (vfp slot))
+               ((or (null ty) (null a)) nil)
+             (when (eq (car ty) :reg)
+               (let ((r (car a)))
+                 (cond ((or (= r +vreg-vfp+) (= r +vreg-vsp+))
+                        ;; once, as the base of the slot access; anything else is an address
+                        (if (and vfp (= r +vreg-vfp+)) (setq vfp nil) (setf (svref st 0) nil)))
+                       ((and (>= r +vreg-v9+) (<= r +vreg-v13+))
+                        (setf (svref st 1) (logior (svref st 1) (ash 1 r))))))))
+           ;; a branch back closes a loop
+           (when (and (>= op +op-br+) (<= op +op-bnnull+))
+             (let* ((off (if (or (= op +op-bnull+) (= op +op-bnnull+)) (cadr args) (car args)))
+                    (target (+ pos (decoded-mvm-insn-size insn) off)))
+               (when (<= target pos)
+                 (setf (svref st 3) (cons (cons target pos) (svref st 3))))))))))))
+
+(defun %a64-homes-plan (st)
+  "The homes vector for the function ST describes, or NIL."
+  (let ((uses (svref st 2)) (n 0) (weight nil) (homes nil))
+    (when (and (svref st 0) uses)
+      (dolist (u uses) (when (>= (cdr u) n) (setq n (+ (cdr u) 1))))
+      (setq weight (make-array n :initial-element 0))
+      (dolist (u uses)
+        (let ((w 1) (depth 0))
+          (dolist (l (svref st 3))
+            (when (and (< depth 5) (<= (car l) (car u)) (<= (car u) (cdr l)))
+              (setq depth (+ depth 1) w (* w 8))))
+          (setf (svref weight (cdr u)) (+ (svref weight (cdr u)) w))))
+      (dolist (b (svref st 4)) (when (< b n) (setf (svref weight b) 0)))
+      (dolist (r (list +vreg-v9+ +vreg-v10+ +vreg-v11+ +vreg-v12+ +vreg-v13+))
+        (unless (logbitp r (svref st 1))
+          (let ((best nil))
+            (dotimes (s n)
+              (when (and (> (svref weight s) 0) (or (null best) (> (svref weight s) (svref weight best))))
+                (setq best s)))
+            (when best
+              (unless homes (setq homes (make-array n :initial-element nil)))
+              (setf (svref homes best) (a64-phys-reg r))
+              (setf (svref weight best) 0))))))
+    (when homes (setq *a64-homes-count* (+ 1 *a64-homes-count*)))
+    homes))
+
 (defun a64-frame-slot-offset (idx)
   "x29-relative byte offset of frame slot IDX."
   (a64-fp-off (+ +a64-frame-slot-base+ (* idx -8))))
@@ -4046,8 +4140,12 @@
                           ;; x17 (ADD/SUB imm12, ample for any real arity) when
                           ;; the offset is outside imm9, exactly as the obj-ref/
                           ;; obj-set wide path does.  x16 is the value temp.
-                          do (a64-fp-load buf +a64-x16+ src-offset)
-                             (a64-fp-store buf +a64-x16+ dst-offset +a64-x17+)))))
+                          do (let ((home (a64-home i)))
+                               (if home
+                                   (a64-fp-load buf home src-offset)
+                                   (progn
+                                     (a64-fp-load buf +a64-x16+ src-offset)
+                                     (a64-fp-store buf +a64-x16+ dst-offset +a64-x17+))))))))
                ((< code #x0300)
                 ;; Frame-alloc/frame-free: NOP for now
                 nil)
@@ -6372,6 +6470,7 @@
                      ((and cp vdp)                            ; move, not load
                       (setq *a64-slot-cache-mov* (+ 1 *a64-slot-cache-mov*))
                       (a64-mov-reg buf vdp cp))
+                     ((a64-home idx) (a64-mov-reg buf pd (a64-home idx)))
                      (t (a64-fp-load buf pd (a64-frame-slot-offset idx))))
                    ;; The destination register just changed, so whatever slot
                    ;; the cache thought IT held is stale -- this has to happen
@@ -6405,7 +6504,9 @@
                  ;; The stored register now holds the slot, so a following
                  ;; read of it needs no load at all.
                  (progn
-                   (a64-fp-store buf ps (a64-frame-slot-offset idx))
+                   (if (a64-home idx)
+                       (a64-mov-reg buf (a64-home idx) ps)
+                       (a64-fp-store buf ps (a64-frame-slot-offset idx)))
                    (a64-slot-cache-drop idx nil)
                    (a64-slot-cache-put idx (vr 2)))
                  ;; Normal object slot store — tag=9 layout, slot N at +N*8+7.
@@ -11745,6 +11846,8 @@
          (fn-bc-offsets (make-hash-table :test 'eql))
          ;; targets of backward branches (loop headers), aligned to 16 bytes in pass 1
          (loop-headers (make-hash-table :test 'eql))
+         ;; function entry -> its slots' register homes (%A64-HOMES-PLAN)
+         (fn-homes (make-hash-table :test 'eql))
          (align-loops (not (equal (and (fboundp (quote %ira-env)) (funcall (quote %ira-env) "MODUS_ALIGN_LOOPS"))
                                   "0"))))
 
@@ -11767,12 +11870,18 @@
     ;; SAFEPOINT or YIELD -- the front end ends every loop's back edge that way.  Not every
     ;; backward branch: an out-of-line slow path branching back into a loop's body is one too, and
     ;; padding its target put NOPs in the middle of the hot path.
-    (let ((prev-op nil) (pos 0))
+    (setq *a64-homes* nil)
+    (let ((prev-op nil) (pos 0) (homes-on (and function-table (a64-homes-on-p))) (st nil) (st-at 0))
     (loop
+      (when (and st (or (>= pos limit) (gethash pos fn-bc-offsets)))
+        (let ((h (%a64-homes-plan st))) (when h (setf (gethash st-at fn-homes) h)))
+        (setq st nil))
       (when (>= pos limit) (return nil))
+      (when (and homes-on (gethash pos fn-bc-offsets)) (setq st (%a64-homes-start) st-at pos))
       (let* ((insn (%a64-decode-one bytecode pos))
              (op (decoded-mvm-insn-opcode insn))
              (operands (decoded-mvm-insn-operands insn)))
+        (when st (%a64-homes-note st insn))
         (setq pos (+ pos (decoded-mvm-insn-size insn)))
         (when (and (>= op #x40) (<= op #x48))  ; BR through BNNULL
           (let* ((off-idx (if (or (= op #x47) (= op #x48)) 1 0))  ; BNULL/BNNULL have Vs first
@@ -11802,6 +11911,7 @@
         ;; the previous function's out-of-line overflow calls go before this one begins
         (when (gethash mvm-off fn-bc-offsets)
           (a64-flush-slow-tails buf)
+          (setq *a64-homes* (gethash mvm-off fn-homes))
           (setq *a64-fn-start-idx* (a64-current-index buf)))
         ;; Function-entry alignment.  Fn pointers are tagged with
         ;; +tag-function+ (3) at LI-FUNC patch time (see cross.lisp

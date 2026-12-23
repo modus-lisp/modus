@@ -42,8 +42,8 @@
 (defstruct (modus::channel (:constructor %make-channel) (:conc-name %chan-)
                            (:predicate modus::channel-p))
   (name nil)
-  (ring nil)                 ; (unsigned-byte 8) vector in shared memory
-  (cap 0)
+  (ring nil)                 ; (unsigned-byte 8) vector in shared memory; replaced under MUTEX
+  (cap 0)                    ; the most bytes RING may be (*CHANNEL-RING-START*)
   (head 0)                   ; read offset
   (used 0)                   ; bytes in the ring
   (mutex nil)
@@ -360,6 +360,35 @@
     (dotimes (i (- n first)) (setf (aref bytes (+ first i)) (aref ring i)))
     (if (< first n) (- n first) (let ((e (+ at n))) (if (= e cap) 0 e)))))
 
+(defvar *channel-ring-start* (%layout-if :co-log 4096 nil)
+  "NIL: a channel's ring is its whole capacity from the start -- right where rings come from an
+   arena nothing reclaims.  An integer, where every thread shares one collected heap (the PowerPC
+   Mac, layout key :CO-LOG): a ring starts at that many bytes, doubles as messages need it up
+   to the capacity, and is let go once it is empty again and past *CHANNEL-RING-KEEP*.  bobbin's
+   and cl-nostr's channels are a megabyte or more each and mostly empty: 26 MB of the Mac's 112 MB
+   semispace, copied by every collection.")
+(defvar *channel-ring-keep* 262144)
+
+(defun %chan-new-ring (n) (modus::make-shared-array n :element-type '(unsigned-byte 8)))
+
+(defun %chan-first-ring (capacity)
+  (%chan-new-ring (if *channel-ring-start* (min capacity (max 64 *channel-ring-start*)) capacity)))
+
+(defun %chan-grow (channel need)
+  "CHANNEL's mutex is held: a ring with room for NEED more bytes, what is queued moved to its start."
+  (let* ((old (%chan-ring channel)) (used (%chan-used channel))
+         (new (%chan-new-ring (min (%chan-cap channel) (max (+ used need) (* 2 (length old)))))))
+    (%chan-copy-out old (length old) (%chan-head channel) new used)
+    (setf (%chan-ring channel) new
+          (%chan-head channel) 0)))
+
+(defun %chan-trim (channel)
+  "CHANNEL's mutex is held: a big ring that is empty again gives way to a first one."
+  (when (and *channel-ring-start* (= (%chan-used channel) 0)
+             (> (length (%chan-ring channel)) *channel-ring-keep*))
+    (setf (%chan-ring channel) (%chan-first-ring (%chan-cap channel))
+          (%chan-head channel) 0)))
+
 (defun modus::make-channel (&key (capacity 1048576) name)
   "A channel between threads: CHANNEL-SEND copies a value in, CHANNEL-RECEIVE
    copies it out into the receiving thread's own heap.  CAPACITY is the size of
@@ -370,7 +399,7 @@
            capacity))
   (modus::share
    (%make-channel :name name
-                  :ring (modus::make-shared-array capacity :element-type '(unsigned-byte 8))
+                  :ring (%chan-first-ring capacity)
                   :cap capacity
                   :mutex (sb-thread:make-mutex :name "modus channel")
                   :not-empty (sb-thread:make-waitqueue :name "modus channel: not empty")
@@ -406,7 +435,7 @@
    header) or does not fit in the channel at all."
   (let* ((out (%chan-encode value))
          (bytes (car out)) (n (cdr out)) (need (+ n 4))
-         (cap (%chan-cap channel)) (ring (%chan-ring channel))
+         (cap (%chan-cap channel))
          (mutex (%chan-mutex channel))
          (deadline (%chan-deadline timeout))
          (ok nil))
@@ -420,11 +449,14 @@
                  do (when (%chan-expired-p deadline) (return nil))
                     (%condition-wait-ms (%chan-not-full channel) mutex (%chan-wait-ms deadline)))
            (when (<= need (- cap (%chan-used channel)))
-             (let ((at (mod (+ (%chan-head channel) (%chan-used channel)) cap)))
+             (when (> need (- (length (%chan-ring channel)) (%chan-used channel)))
+               (%chan-grow channel need))
+             (let* ((ring (%chan-ring channel)) (size (length ring))
+                    (at (mod (+ (%chan-head channel) (%chan-used channel)) size)))
                (dotimes (i 4)
                  (setf (aref ring at) (logand (ash n (* -8 i)) 255))
-                 (setq at (if (= (+ at 1) cap) 0 (+ at 1))))
-               (%chan-copy-in ring cap at bytes n))
+                 (setq at (if (= (+ at 1) size) 0 (+ at 1))))
+               (%chan-copy-in ring size at bytes n))
              (setf (%chan-used channel) (+ (%chan-used channel) need))
              (sb-thread:condition-broadcast (%chan-not-empty channel))
              (setq ok t)))
@@ -444,8 +476,7 @@
 (defun %channel-receive-1 (channel timeout)
   "CHANNEL-RECEIVE's work, with TIMEOUT positional: callers that poll (TRY-RECEIVE, every
    frame) must not pay for a keyword call, whose argument list is consed."
-  (let* ((cap (%chan-cap channel)) (ring (%chan-ring channel))
-         (mutex (%chan-mutex channel))
+  (let* ((mutex (%chan-mutex channel))
          (deadline (%chan-deadline timeout))
          (bytes nil))
     (%grab-mutex-3 mutex t nil)
@@ -455,14 +486,16 @@
                  do (when (%chan-expired-p deadline) (return nil))
                     (%condition-wait-ms (%chan-not-empty channel) mutex (%chan-wait-ms deadline)))
            (when (>= (%chan-used channel) 4)
-             (let ((at (%chan-head channel)) (n 0))
+             (let* ((at (%chan-head channel)) (n 0)
+                    (ring (%chan-ring channel)) (size (length ring)))
                (dotimes (i 4)
                  (setq n (+ n (ash (aref ring at) (* 8 i))))
-                 (setq at (if (= (+ at 1) cap) 0 (+ at 1))))
+                 (setq at (if (= (+ at 1) size) 0 (+ at 1))))
                (setq bytes (make-array n :element-type '(unsigned-byte 8)))
-               (setq at (%chan-copy-out ring cap at bytes n))
+               (setq at (%chan-copy-out ring size at bytes n))
                (setf (%chan-head channel) at)
                (setf (%chan-used channel) (- (%chan-used channel) (+ n 4)))
+               (%chan-trim channel)
                (sb-thread:condition-broadcast (%chan-not-full channel)))))
       (sb-thread:release-mutex mutex))
     (if bytes

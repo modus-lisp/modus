@@ -99,9 +99,9 @@ What that does not say:
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a
 proof.  See `docs/divergence.md` for what it found.
 
-The work found five translator bugs (`docs/divergence.md`).  Four are fixed on modus main: shifts by 64 or more
+The work found five translator bugs (`docs/divergence.md`).  All are fixed on modus main: shifts by 64 or more
 (84b71a4a), `array-len` without a tag check (6091a3af), `alloc-cons` without the tag (nothing emits it;
 32c4b5f3), and frames of 121 to 128 slots, whose last slots lay on the spill words and the saved registers
-(a14c5b98; 80c5cfd5 is the same change before its rebase).  The fifth, `#'name` of an undefined name, is
-fixed on a branch.  The proofs are about the fixed templates.  See
+(a14c5b98; 80c5cfd5 is the same change before its rebase).  The fifth is `#'name` of an undefined
+name, which was 0 instead of NIL (10d157ca).  The proofs are about the fixed templates.  See
 `docs/plan.md`.

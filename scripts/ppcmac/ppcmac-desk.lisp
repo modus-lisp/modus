@@ -236,13 +236,20 @@
               (desk-blit *fb* rx0 ry0 rx1 ry1)))))
       t)))
 
+(defvar *desk-buttons* 0 "The buttons of the last pointer event %COALESCE-POINTER saw.")
+
 (defun %coalesce-pointer (events)
-  "EVENTS less every pointer event the next one supersedes: a pointer event followed
-   by another with the same buttons is only a position on the way.  A drag step costs
-   the window manager tens of milliseconds on a G4; taken one per queued event, a fast
-   drag fell behind the pointer.  Button changes and keys keep their order."
+  "EVENTS less every pointer event the next one supersedes: one with the buttons of
+   the event before it and of the one after is only a position on the way.  A drag
+   step costs the window manager tens of milliseconds on a G4; taken one per queued
+   event, a fast drag fell behind the pointer.  Button changes and keys keep their
+   order -- and a PRESS keeps its place: dropped for the motion after it, a quick
+   drag pressed where the pointer had got to, off the title bar it began on."
   (loop for (e . rest) on events
-        unless (and (eq (first e) :pointer) rest
+        for pointer = (eq (first e) :pointer)
+        for changed = (and pointer (not (eql (second e) *desk-buttons*)))
+        when pointer do (setq *desk-buttons* (second e))
+        unless (and pointer (not changed) rest
                     (eq (first (first rest)) :pointer)
                     (eql (second e) (second (first rest))))
           collect e))

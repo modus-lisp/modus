@@ -997,6 +997,13 @@
                          (and sym (boundp sym) (symbol-value sym))))
                   (values #x10000090 #x10000098)
                   (values #x80700010 #x80700018)))
+    ;; OpenRISC on the HX3302B (the RV32 translator's or1k mode): the slots of
+    ;; translate-or1k.lisp's convention block, inside its 2 MiB of RAM.
+    (:riscv32 (let ((sym (and (find-package "MODUS.MVM")
+                              (find-symbol "*RV-OR1K*" "MODUS.MVM"))))
+                (if (and sym (boundp sym) (symbol-value sym))
+                    (values #x021E0010 #x021E0018)
+                    (values #x10000090 #x10000098))))
     ;; ppc32/ppc64 BARE vs HOSTED, the same split riscv64 has and for the same
     ;; reason: RESOLVE-TARGET-ARCH maps :linux-ppc32 to :ppc32, so (target-name
     ;; ...) cannot tell them apart, and the bare addresses are not mapped under

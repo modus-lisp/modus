@@ -104,7 +104,17 @@
   (bytes (make-array 131072 :element-type '(unsigned-byte 8) :initial-element 0))
   (position 0)
   (labels (make-hash-table :test 'eql))
-  (fixups nil))    ; list of (byte-position label-id type)
+  (fixups nil)     ; list of (byte-position label-id type)
+  ;; OpenRISC output (translate-or1k.lisp).  POSITION stays VIRTUAL -- four
+  ;; bytes per RISC-V instruction -- and RPOS is where the OpenRISC code has
+  ;; reached; the rest map one onto the other.  Unused on RISC-V.
+  (rpos 0)
+  (vmap nil) (vwords nil) (pending nil) (fixat nil) (auipcs nil) (auipc-open nil))
+
+(defvar *rv-or1k* nil
+  "T when this translator's output is OpenRISC 1000 rather than RISC-V: every
+   word RV-EMIT-U32 is given is translated by translate-or1k.lisp.  Set by
+   INSTALL-OR1K-TRANSLATOR, cleared by the RISC-V installers.")
 
 (defun rv-emit-u32 (buf word)
   "Emit a 32-bit instruction word (little-endian), DOUBLING the byte array when
@@ -120,6 +130,8 @@
    Same fix, same class, as ARM32-EMIT's 262144 cliff (fixed earlier in this
    campaign) and A64-EMIT's.  Four spare bytes of headroom because one call
    writes four."
+  (when *rv-or1k*
+    (return-from rv-emit-u32 (or1k-emit-rv buf word)))
   (let ((bytes (rv-buffer-bytes buf))
         (pos (rv-buffer-position buf)))
     (when (>= (+ pos 4) (length bytes))
@@ -134,6 +146,22 @@
     (setf (aref bytes (+ pos 3)) (logand (ash word -24) #xFF))
     (setf (rv-buffer-position buf) (+ pos 4))))
 
+(defun rv-read-insn (buf pos)
+  "The RISC-V word emitted at POS (virtual on OpenRISC)."
+  (if *rv-or1k*
+      (or1k-read-word buf pos)
+      (let ((bytes (rv-buffer-bytes buf)))
+        (logior (aref bytes pos) (ash (aref bytes (+ pos 1)) 8)
+                (ash (aref bytes (+ pos 2)) 16) (ash (aref bytes (+ pos 3)) 24)))))
+
+(defun rv-write-insn (buf pos w)
+  "Replace the RISC-V word at POS (re-translated in place on OpenRISC)."
+  (if *rv-or1k*
+      (or1k-rewrite-word buf pos w)
+      (let ((bytes (rv-buffer-bytes buf)))
+        (dotimes (i 4)
+          (setf (aref bytes (+ pos i)) (logand (ash w (* i -8)) #xFF))))))
+
 (defun rv-patch-branch-here (buf branch-pos)
   "Back-patch the B-type branch at BRANCH-POS to land at the CURRENT position.
 
@@ -145,13 +173,9 @@
 
    B-type scrambles the immediate: imm[12|10:5] in bits 31..25 and
    imm[4:1|11] in bits 11..7, with imm[0] always zero."
-  (let* ((bytes (rv-buffer-bytes buf))
-         (target (rv-buffer-position buf))
+  (let* ((target (rv-buffer-position buf))
          (off (- target branch-pos))
-         (w (logior (aref bytes branch-pos)
-                    (ash (aref bytes (+ branch-pos 1)) 8)
-                    (ash (aref bytes (+ branch-pos 2)) 16)
-                    (ash (aref bytes (+ branch-pos 3)) 24))))
+         (w (rv-read-insn buf branch-pos)))
     (assert (and (>= off -4096) (< off 4096) (evenp off)) ()
             "rv-patch-branch-here: offset ~D out of B-type range" off)
     ;; clear the two immediate fields, then re-scatter
@@ -161,20 +185,15 @@
                     (ash (logand (ash off -5) #x3F) 25)
                     (ash (logand (ash off -1) #xF) 8)
                     (ash (logand (ash off -11) #x1) 7)))
-    (dotimes (i 4)
-      (setf (aref bytes (+ branch-pos i)) (logand (ash w (* i -8)) #xFF)))))
+    (rv-write-insn buf branch-pos w)))
 
 (defun rv-patch-jal-here (buf jal-pos)
   "Back-patch the J-type JAL at JAL-POS to land at the CURRENT position.
    J-type immediate: imm[20|10:1|11|19:12] — the same scramble cross.lisp's
    entry jump builds by hand."
-  (let* ((bytes (rv-buffer-bytes buf))
-         (target (rv-buffer-position buf))
+  (let* ((target (rv-buffer-position buf))
          (off (- target jal-pos))
-         (w (logior (aref bytes jal-pos)
-                    (ash (aref bytes (+ jal-pos 1)) 8)
-                    (ash (aref bytes (+ jal-pos 2)) 16)
-                    (ash (aref bytes (+ jal-pos 3)) 24))))
+         (w (rv-read-insn buf jal-pos)))
     (assert (and (>= off -1048576) (< off 1048576) (evenp off)) ()
             "rv-patch-jal-here: offset ~D out of J-type range" off)
     (setf w (logand w #x00000FFF))
@@ -183,20 +202,14 @@
                     (ash (logand (ash off -1) #x3FF) 21)
                     (ash (logand (ash off -11) #x1) 20)
                     (ash (logand (ash off -12) #xFF) 12)))
-    (dotimes (i 4)
-      (setf (aref bytes (+ jal-pos i)) (logand (ash w (* i -8)) #xFF)))))
+    (rv-write-insn buf jal-pos w)))
 
 (defun rv-patch-addi-imm (buf pos imm12)
   "Rewrite the I-type immediate of the instruction at POS.  Used to fill in an
    AUIPC+ADDI pair's low half once the target offset is known."
-  (let* ((bytes (rv-buffer-bytes buf))
-         (w (logior (aref bytes pos)
-                    (ash (aref bytes (+ pos 1)) 8)
-                    (ash (aref bytes (+ pos 2)) 16)
-                    (ash (aref bytes (+ pos 3)) 24))))
+  (let ((w (rv-read-insn buf pos)))
     (setf w (logior (logand w #x000FFFFF) (ash (logand imm12 #xFFF) 20)))
-    (dotimes (i 4)
-      (setf (aref bytes (+ pos i)) (logand (ash w (* i -8)) #xFF)))))
+    (rv-write-insn buf pos w)))
 
 (defun rv-current-offset (buf)
   "Return the current emission offset in bytes."
@@ -209,6 +222,8 @@
 
 (defun rv-patch-u32 (buf byte-pos word)
   "Overwrite 4 bytes at BYTE-POS with WORD (little-endian)."
+  (when *rv-or1k*
+    (return-from rv-patch-u32 (or1k-rewrite-word buf byte-pos word)))
   (let ((bytes (rv-buffer-bytes buf)))
     (setf (aref bytes byte-pos)       (logand word #xFF))
     (setf (aref bytes (+ byte-pos 1)) (logand (ash word -8) #xFF))
@@ -2793,8 +2808,10 @@
        ;; paying a kernel round trip through qemu's syscall layer per iteration.
        ;;
        ;; Bare metal keeps the ecall: there it traps to the machine-mode handler
-       ;; the bare boot installs, and the bare gate passes with it.
-       (if *riscv-linux-mode*
+       ;; the bare boot installs, and the bare gate passes with it.  OpenRISC
+       ;; (translate-or1k.lisp) has no scheduler and no syscall vector, so it
+       ;; is a NOP there too: an l.sys with nothing at #xC00 runs off into SRAM.
+       (if (or *riscv-linux-mode* *rv-or1k*)
            (rv-emit-nop buf)
            (progn
              (rv-emit-addi buf +rv-a7+ +rv-x0+ #x0A)  ; yield trap number
@@ -3480,7 +3497,9 @@
     (let ((over (rv-current-offset buf)))
       (rv-emit-jal buf +rv-x0+ 0)
       (loop for (b0 b1 b2 b3) on padded by #'cddddr
-            do (rv-emit-u32 buf (logior b0 (ash b1 8) (ash b2 16) (ash b3 24))))
+            do (let ((w (logior b0 (ash b1 8) (ash b2 16) (ash b3 24))))
+                 ;; DATA, not an instruction: OpenRISC copies it verbatim
+                 (if *rv-or1k* (or1k-emit-data buf w) (rv-emit-u32 buf w))))
       (rv-patch-jal-here buf over))
     (rv-emit-addi buf +rv-a0+ +rv-x0+ 2)
     (rv-emit-li buf +rv-a2+ (length bytes))
@@ -4251,7 +4270,8 @@
    Depends only on the buffer offset, so both passes pad identically."
   (when (and *rv-fn-starts* (gethash mvm-pc *rv-fn-starts*))
     (loop until (zerop (mod (rv-current-offset buf) 16))
-          do (rv-emit-nop buf))))
+          do (rv-emit-nop buf))
+    (when *rv-or1k* (or1k-align-real buf 16))))
 
 (defun translate-mvm-to-riscv (bytecode function-table)
   "Translate MVM bytecode to RISC-V native code.
@@ -4402,6 +4422,7 @@
                        (when native-offset
                          (setf (gethash mvm-offset fn-map) native-offset))))
                    function-table))
+        (when *rv-or1k* (or1k-finish-translation final-buf fn-map))
         (values final-buf fn-map)))))
 
 ;;; ============================================================
@@ -4428,6 +4449,8 @@
 
 (defun rv-buffer-to-bytes (buf)
   "Convert a RISC-V code buffer to a simple byte vector."
+  (when *rv-or1k*
+    (return-from rv-buffer-to-bytes (or1k-buffer-to-bytes buf)))
   (let* ((raw (rv-buffer-bytes buf))
          (len (rv-buffer-position buf))
          (result (make-array len)))
@@ -4484,7 +4507,7 @@
 (defun install-riscv-translator ()
   "Install the RISC-V translator into the target descriptor.
    Sets translate-fn, emit-prologue, and emit-epilogue on *target-riscv64*."
-  (setf *riscv-64-bit* t)
+  (setf *riscv-64-bit* t *rv-or1k* nil)
   (setf (target-translate-fn *target-riscv64*) #'translate-mvm-to-riscv)
   (setf (target-emit-prologue *target-riscv64*) #'riscv-emit-prologue-fn)
   (setf (target-emit-epilogue *target-riscv64*) #'riscv-emit-epilogue-fn)
@@ -4496,7 +4519,7 @@
    installs RV32 cannot later emit an RV64 instruction by accident -- and
    INSTALL-RISCV-TRANSLATOR sets the flag back, so the two installers are
    order-independent."
-  (setf *riscv-64-bit* nil)
+  (setf *riscv-64-bit* nil *rv-or1k* nil)
   (setf (target-translate-fn *target-riscv32*) #'translate-mvm-to-riscv)
   (setf (target-emit-prologue *target-riscv32*) #'riscv-emit-prologue-fn)
   (setf (target-emit-epilogue *target-riscv32*) #'riscv-emit-epilogue-fn)

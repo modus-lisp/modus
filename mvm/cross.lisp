@@ -1094,6 +1094,11 @@
     (setf (aref raw-bytes (+ file-pos 2)) (logand (ash patched -16) #xFF))
     (setf (aref raw-bytes (+ file-pos 3)) (logand (ash patched -24) #xFF))))
 
+(defun rv-or1k-mode-p ()
+  "Is the RISC-V translator emitting OpenRISC (translate-or1k.lisp)?"
+  (let ((s (find-symbol "*RV-OR1K*" "MODUS.MVM")))
+    (and s (boundp s) (symbol-value s))))
+
 (defun patch-riscv-addi-imm12 (raw-bytes pos imm12)
   "Write IMM12 into the I-type immediate field of the 4-byte little-endian
    RISC-V instruction at POS.  The immediate is bits 31..20; everything below is
@@ -1253,12 +1258,22 @@
                (unless (< tagged-addr (ash 1 32))
                  (error "riscv li-const: pool address #x~X exceeds the 32 bits ~
                          the patch chain carries" tagged-addr))
+               (if (rv-or1k-mode-p)
+                   ;; OpenRISC: the chain translated one-for-one, so the three
+                   ;; l.addi words are at the same +0/+8/+16, imm16 in bits 15..0.
+                   (loop for (off val) in (list (list 0 (logand (ash tagged-addr -21) #x7FF))
+                                                (list 8 (logand (ash tagged-addr -10) #x7FF))
+                                                (list 16 (logand tagged-addr #x3FF)))
+                         do (let ((pos (+ file-pos off)))
+                              (setf (aref raw-bytes pos) (logand val #xFF)
+                                    (aref raw-bytes (+ pos 1)) (ash val -8))))
+               (progn
                (patch-riscv-addi-imm12 raw-bytes file-pos
                                        (logand (ash tagged-addr -21) #x7FF))
                (patch-riscv-addi-imm12 raw-bytes (+ file-pos 8)
                                        (logand (ash tagged-addr -10) #x7FF))
                (patch-riscv-addi-imm12 raw-bytes (+ file-pos 16)
-                                       (logand tagged-addr #x3FF)))
+                                       (logand tagged-addr #x3FF)))))
               ((member arch '(:ppc64 :ppc32))
                ;; PowerPC: LIS rT,hi16 at +0 and ORI rT,rT,lo16 at +4.  Both
                ;; immediates are the LOW halfword of a BIG-ENDIAN instruction
@@ -1618,6 +1633,20 @@
               ;; end.  (That is why a one-function probe reached its stores on
               ;; ppc32 and a two-function one did not.)  Each arch gets the
               ;; same single PC-relative branch x86 and ARM already had.
+              ;; OpenRISC (the RISC-V translator's or1k mode, translate-or1k.lisp):
+              ;; one l.j, whose 26-bit word offset reaches +/-128 MB, then l.nop
+              ;; padding to the 16-byte boundary native code starts on.
+              ((and (member arch '(:riscv32)) (rv-or1k-mode-p))
+               (let* ((hdr (wrap-header-size-for-boot boot-descriptor))
+                      (pad (mod (- 16 (mod (+ hdr (mvm-buffer-position final-buf) 4) 16)) 16))
+                      (n (/ (+ entry-native-offset 4 pad) 4)))
+                 (dolist (insn (cons (logand n #x3FFFFFF)
+                                     (make-list (floor pad 4) :initial-element #x15000000)))
+                   (mvm-emit-byte final-buf (logand insn #xFF))
+                   (mvm-emit-byte final-buf (logand (ash insn -8) #xFF))
+                   (mvm-emit-byte final-buf (logand (ash insn -16) #xFF))
+                   (mvm-emit-byte final-buf (logand (ash insn -24) #xFF)))
+                 (setq jmp-size (+ 4 pad))))
               ((member arch '(:riscv64 :riscv32))
                ;; (Native code must START on a 16-byte boundary: the translator
                ;; aligns every function entry to 16 relative to it, so that a
@@ -2146,6 +2175,9 @@
     (:linux-aarch64 :aarch64)
     (:linux-riscv :riscv64)
     (:linux-riscv32 :riscv32)
+    ;; HX-Tech HX3302B (OpenRISC, little-endian): the RV32 translator's or1k
+    ;; mode, boot/boot-hx3302b.lisp.
+    (:hx3302b :riscv32)
     ;; The big-endian hosted ports.  No new ELF wrapper: their descriptors
     ;; carry :elf-machine/:elf-class and fall through to the GENERIC arm of the
     ;; wrapper dispatch, which is big-endian already.
@@ -2273,6 +2305,7 @@
     (:linux-aarch64 (linux-aarch64-boot-descriptor))
     (:linux-riscv (linux-riscv-boot-descriptor))
     (:linux-riscv32 (linux-riscv32-boot-descriptor))
+    (:hx3302b (funcall 'hx3302b-boot-descriptor))
     (:linux-ppc64 (linux-ppc64-boot-descriptor))
     (:linux-ppc32 (linux-ppc32-boot-descriptor))
     (:linux-68k (linux-68k-boot-descriptor))

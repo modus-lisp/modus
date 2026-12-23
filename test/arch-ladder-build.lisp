@@ -24,6 +24,7 @@
     (:aarch64   (install-aarch64-translator))
     (:i386      (funcall (intern "INSTALL-I386-TRANSLATOR" :modus.mvm.i386)))
     (:riscv64   (install-riscv-translator))
+    (:hx3302b   (install-or1k-translator))
     (:ppc64     (install-ppc-translator))
     (:ppc32     (install-ppc32-translator))
     (:68k       (install-68k-translator))
@@ -44,6 +45,12 @@
                 (let ((b (make-string (file-length s))))
                   (subseq b 0 (read-sequence b s))))))
     (ladder-install-translator arch)
+    ;; NO FPU on the HX3302B: floats lower to mvm/softfloat.lisp, baked in
+    ;; ahead of the rung, as a soft-float CLI build does (build-cli-common).
+    (when (eq arch :hx3302b)
+      (setf +target-soft-float+ 1)
+      (setf text (concatenate 'string (cl-user::mvm-text "mvm/softfloat.lisp")
+                              (string #\Newline) text)))
     (let ((image (build-image :target arch :source-text text)))
       (format t "entry=~A native=~D boot=~D~%"
               (kernel-image-entry-point image)

@@ -52,6 +52,9 @@ ARCHES = {
   "riscv64": ("riscv64",   "qemu-system-riscv64", ["-machine","virt","-m","512"],                 0x80300000, 0x80300010),
   "ppc64":   ("ppc64",     "qemu-system-ppc64",   ["-M","powernv","-m","2G"],                     0x20800000, 0x20800010),
   "ppc32":   ("ppc32",     "qemu-system-ppc",     ["-M","ppce500","-m","512"],                    0x00800000, 0x00800010),
+  # OpenRISC LE, our QEMU fork's HX3302B board (github.com/ynniv/qemu-hx330x);
+  # 2 MiB of RAM, so the answer sits at the top of it (boot-hx3302b.lisp's map).
+  "or1k":    ("hx3302b",   "qemu-system-or1k",    ["-M","hx3302b"],                               0x021F0000, 0x021F0010),
   "68k":     ("68k",       "qemu-system-m68k",    ["-M","virt","-m","512"],                       0x00700000, 0x00700010),
 }
 

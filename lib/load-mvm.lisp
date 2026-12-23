@@ -206,6 +206,9 @@
 ;; Architecture translators
 (mvm-load "mvm/translate-x64.lisp")
 (mvm-load "mvm/translate-riscv.lisp")
+;; OpenRISC: the RISC-V translator's or1k output, and the HX3302B board
+(mvm-load "mvm/translate-or1k.lisp")
+(mvm-load "boot/boot-hx3302b.lisp")
 (mvm-load "mvm/translate-aarch64.lisp")
 (mvm-load "mvm/translate-ppc.lisp")
 (mvm-load "mvm/translate-i386.lisp")

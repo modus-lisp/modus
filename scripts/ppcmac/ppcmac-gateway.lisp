@@ -186,7 +186,12 @@
           kiln-zero-rfbs:*encodings* '(15 16 0))
     ;; glass's identity and admission here, with no socket (t420-gateway %ADMISSION-HERE)
     (%call "GLASS" "REFRESH-NOSTR-ALLOW")
-    (%log "gateway: owner resolved")
+    ;; an owner that did not resolve (a NIP-05 lookup that failed) leaves the list empty, and
+    ;; then nobody is admitted: say which it was
+    (let ((allow (symbol-value (find-symbol "*NOSTR-ALLOW*" "GLASS"))))
+      (if allow
+          (%log "gateway: owner resolved")
+          (%log "gateway: OWNER NOT RESOLVED: nobody is admitted until it is")))
     (%call "GLASS" "LOAD-ENROLMENTS")
     (%set "GLASS" "*SESSION-ADMISSION-SERVICE*"
           (funcall (find-symbol "%MAKE-ADMISSION-SERVICE" "GLASS") :port 0 :running t))

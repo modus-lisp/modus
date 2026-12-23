@@ -1,3 +1,5 @@
+import A64proof.Check
+import A64proof.Proofs.Cache
 import A64proof.Proofs.Call
 import A64proof.Proofs.Lift
 import A64proof.Proofs.Entry

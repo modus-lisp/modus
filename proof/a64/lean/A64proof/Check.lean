@@ -1,0 +1,310 @@
+import A64proof.Proofs.Call
+
+/-!
+# Is a program in memory?  A check, and its proof
+
+`Img` is a whole image as the translator made it (`bin/dump-image`): its native words and, for each
+function, its instructions, where each one's words start, and what the slot cache may hold there.
+`placedB` looks at every instruction's words; when it says `true`, `Placed` holds (`placedB_sound`),
+so `function_returns` is about that image.
+-/
+namespace A64proof
+open Mvmproof
+
+structure FnI where
+  n : Nat
+  ent : Nat
+  obj : Nat
+  body : Array Ins
+  /-- one more than `body` -/
+  adr : Array Nat
+  cch : Array Cache
+  deriving Inhabited
+
+structure Img where
+  code : Array UInt32
+  base : Nat
+  fns : Array FnI
+
+namespace Img
+
+def prog (I : Img) : Prog where
+  fn f := I.fns[f]?.map fun F => ⟨F.n, F.body.toList⟩
+  ptr w := I.fns.findIdx? fun F => I.base + 4 * F.obj + 3 == w.toNat
+
+def ent (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.ent)).getD 0
+def obj (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.obj)).getD 0
+def adr (I : Img) (f i : Nat) : Nat := ((I.fns[f]?.map (·.adr)).getD #[]).getD i 0
+def cch (I : Img) (f i : Nat) : Cache := ((I.fns[f]?.map (·.cch)).getD #[]).getD i []
+
+/-! ## The check -/
+
+/-- The words `c` are at index `i`. -/
+def atB (code : Array UInt32) (i : Nat) : List UInt32 → Bool
+  | [] => true
+  | x :: c => code[i]? == some x && atB code (i + 1) c
+
+/-- The words `t` from `a`, then NOPs up to `b`. -/
+def fitB (code : Array UInt32) (a : Nat) (t : List UInt32) (b : Nat) : Bool :=
+  let j := a + t.length
+  decide (j ≤ b) && atB code a t && atB code j (List.replicate (b - j) eNop)
+
+/-- The signed 26-bit offset in the word at `p`. -/
+def off26 (code : Array UInt32) (p : Nat) : Int := sext ((code.getD p 0).toNat % 2 ^ 26) 26
+
+def r26 (k : Int) : Bool := decide (-2 ^ 25 ≤ k) && decide (k < 2 ^ 25)
+def r19 (k : Int) : Bool := decide (-2 ^ 18 ≤ k) && decide (k < 2 ^ 18)
+
+/-- The routine `sub` is `e` words before where a branch at `p` by `k` goes. -/
+def linkB (code : Array UInt32) (base p e : Nat) (k : Int) (sub : List UInt32) : Bool :=
+  let j := ((p : Int) + k - e).toNat
+  r26 k && decide ((p : Int) + k = j + e) && decide (base + 4 * (j + sub.length) < 2 ^ 64) && atB code j sub
+
+def opB [Loc] (code : Array UInt32) (base a b : Nat) (o : Op) : Bool :=
+  if InBarrier o then
+    let l := (emitG 0 0 o).length
+    let k := off26 code (a + l - 1)
+    let p := (match o with | .objSet _ _ r => (ensureSrc r 17).1.length | _ => 0) +
+      (match o with | .setcar d r | .setcdr d r | .objSet d _ r | .aset d _ r => (guardV r d 0).length | _ => 0)
+    let t := emitG (off26 code (a + p - 1)) k o
+    fitB code a t b && linkB code base (a + t.length - 1) (cardTarget o) k cardSub
+  else if InAlloc o then
+    let s := off26 code (a + siteAt o + 1)
+    let k := off26 code (a + siteAt o + 3)
+    fitB code a (emitA s k o) b && linkB code base (a + siteAt o + 1) 0 s (bitSub 0xE18) &&
+      (!isConsA o || linkB code base (a + siteAt o + 3) 0 k (bitSub 0xE40))
+  else fitB code a (if InCheck o then emitC o else emit o) b
+
+def slotB [Loc] (code : Array UInt32) (C : Cache) (a b d s : Nat) : Bool :=
+  fitB code a (emitF (.slotRef d s)) b ||
+    C.any fun e => e.1 == s && decide (okReg e.2) && (phys e.2).isSome && (phys d).isSome && fitB code a (slotCT d e.2) b
+
+def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : Cache) (a b : Nat) : Ins → Bool
+  | .op o => opB code base a b o
+  | .br o t =>
+    let off : Int := (adr t : Int) - (a + (brT o 0).length - 1 : Nat)
+    let T := brT o off
+    r19 off && decide (((a + T.length : Nat) : Int) - 1 + off = adr t) && fitB code a T b
+  | .bchk x d v t =>
+    let off : Int := (adr t : Int) - (a + (bchkT x d v 0).length - 1 : Nat)
+    let T := bchkT x d v off
+    r19 off && decide (((a + T.length : Nat) : Int) - 1 + off = adr t) && fitB code a T b
+  | .fr (.slotRef d s) => slotB code C a b d s
+  | .fr o => fitB code a (emitF o) b
+  | .call g => let off : Int := (ent g : Int) - a
+    r26 off && fitB code a [eBl off] b
+  | .callInd r => fitB code a (callIndT r) b
+  | .ret => fitB code a retT b
+  | .other _ => false
+
+def padB (code : Array UInt32) (a b : Nat) : Bool :=
+  let n := (code.getD (a + 3) 0).toNat / 32 % 65536 - 0x5200
+  b == a + 4 && (atB code a (padT none) || (decide (n < 256) && atB code a (padT (some n))))
+
+def tgtB (cch : Nat → Cache) : Ins → Bool
+  | .br _ t | .bchk _ _ _ t => (cch t).isEmpty
+  | _ => true
+
+def fnB (I : Img) (f : Nat) (F : FnI) : Bool :=
+  if h : F.n ≤ 256 then
+    letI := Loc.of F.n h
+    (F.ent == F.obj || padB I.code F.ent F.obj) && (I.base + 4 * F.obj) % 16 == 0 &&
+    F.adr.getD 0 0 == F.obj + prologueT.length && atB I.code F.obj prologueT &&
+    F.adr.all (fun a => decide (I.base + 4 * a < 2 ^ 64)) && (F.cch.getD 0 []).isEmpty &&
+    (List.range F.body.size).all fun i => match F.body[i]? with
+      | some x => !x.spec || (insB I.code I.base I.ent (I.adr f) (F.cch.getD i []) (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x &&
+          tgtB (I.cch f) x && (F.cch.getD (i + 1) []).all fun e => ((F.cch.getD i []).next x).contains e)
+      | none => true
+  else false
+
+def placedB (I : Img) : Bool :=
+  decide (I.base < 2 ^ 64) && (List.range I.fns.size).all fun f => match I.fns[f]? with
+    | some F => fnB I f F
+    | none => true
+
+/-! ## What it means -/
+
+theorem atB_sound {code : Array UInt32} : ∀ {c : List UInt32} {i : Nat}, atB code i c = true → c <+: code.toList.drop i
+  | [], _, _ => List.nil_prefix
+  | x :: c, i, h => by
+    simp only [atB, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨rest, hr⟩ := atB_sound h.2
+    have h1 : code.toList[i]? = some x := by rw [Array.getElem?_toList]; exact h.1
+    obtain ⟨hl, hx⟩ := List.getElem?_eq_some_iff.mp h1
+    exact ⟨rest, by rw [List.drop_eq_getElem_cons hl, hx, ← hr]; rfl⟩
+
+/-- Words, then NOPs. -/
+def Fit (code : List UInt32) (a : Nat) (t : List UInt32) (b : Nat) : Prop :=
+  HasAt code a t (a + t.length) ∧ ∃ k, HasAt code (a + t.length) (List.replicate k eNop) b
+
+theorem fitB_sound {code : Array UInt32} {a b : Nat} {t : List UInt32} (h : fitB code a t b = true) : Fit code.toList a t b := by
+  simp only [fitB, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨⟨rfl, atB_sound h.1.2⟩, _, by rw [List.length_replicate]; omega, atB_sound h.2⟩
+
+theorem r26_sound {k : Int} (h : r26 k = true) : -2 ^ 25 ≤ k ∧ k < 2 ^ 25 := by
+  simpa only [r26, Bool.and_eq_true, decide_eq_true_eq] using h
+theorem r19_sound {k : Int} (h : r19 k = true) : -2 ^ 18 ≤ k ∧ k < 2 ^ 18 := by
+  simpa only [r19, Bool.and_eq_true, decide_eq_true_eq] using h
+
+theorem linkB_sound {code : Array UInt32} {base p e : Nat} {k : Int} {sub : List UInt32} (h : linkB code base p e k sub = true) :
+    ∃ j : Nat, sub <+: code.toList.drop j ∧ base + 4 * (j + sub.length) < 2 ^ 64 ∧ (p : Int) + k = j + e ∧ -2 ^ 25 ≤ k ∧ k < 2 ^ 25 := by
+  simp only [linkB, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  have h5 := r26_sound h1
+  exact ⟨((p : Int) + k - e).toNat, atB_sound h4, h3, h2, h5.1, h5.2⟩
+
+/-- An instruction's words, then NOPs. -/
+def InsFit [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : Cache) (a b : Nat) (i : Ins) : Prop :=
+  ∃ j k, InsAt code base ent adr C a j i ∧ HasAt code j (List.replicate k eNop) b
+
+set_option maxRecDepth 8000 in
+theorem cardSub_len : cardSub.length = 136 := by decide
+
+theorem opB_sound [Loc] {code : Array UInt32} {base a b : Nat} {o : Op} (h : opB code base a b o = true) :
+    ∃ j k, OpAt code.toList base a j o ∧ HasAt code.toList j (List.replicate k eNop) b := by
+  unfold opB at h; unfold OpAt opT
+  by_cases h1 : InBarrier o = true
+  · rw [if_pos h1] at h
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨⟨x, k, y⟩, z⟩ := h.imp fitB_sound linkB_sound
+    rw [cardSub_len] at z
+    refine ⟨_, k, ⟨_, _, by rw [if_pos h1]; exact x, fun _ => (by unfold Linked; exact z), fun h2 => ?_⟩, y⟩
+    cases o <;> first | (cases h1; done) | (cases h2; done)
+  · rw [if_neg h1] at h
+    by_cases h2 : InAlloc o = true
+    · rw [if_pos h2] at h
+      simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+      obtain ⟨⟨h3, h4⟩, h5⟩ := h
+      obtain ⟨x, k, y⟩ := fitB_sound h3
+      refine ⟨_, k, ⟨_, _, by rw [if_neg h1, if_pos h2]; exact x, fun h => absurd h h1, fun _ => ⟨linkB_sound h4, fun hc => ?_⟩⟩, y⟩
+      rcases h5 with h5 | h5
+      · rw [hc] at h5; cases h5
+      · exact linkB_sound h5
+    · rw [if_neg h2] at h
+      obtain ⟨x, k, y⟩ := fitB_sound h
+      exact ⟨_, k, ⟨0, 0, by rw [if_neg h1, if_neg h2]; exact x, fun h => absurd h h1, fun h => absurd h h2⟩, y⟩
+
+theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → Nat} {C : Cache} {a b : Nat} {i : Ins}
+    (h : insB code base ent adr C a b i = true) : InsFit code.toList base ent adr C a b i := by
+  have F : ∀ {t}, Fit code.toList a t b → (∀ j, HasAt code.toList a t j → InsAt code.toList base ent adr C a j i) →
+      InsFit code.toList base ent adr C a b i := fun ⟨x, k, y⟩ hh => ⟨_, k, hh _ x, y⟩
+  cases i with
+  | op o =>
+    obtain ⟨j, k, x, y⟩ := opB_sound h
+    exact ⟨j, k, x, y⟩
+  | br o t =>
+    simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨x, k, y⟩ := fitB_sound h.2
+    have := r19_sound h.1.1
+    exact ⟨_, k, ⟨_, this.1, this.2, h.1.2, x⟩, y⟩
+  | bchk x d v t =>
+    simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨x, k, y⟩ := fitB_sound h.2
+    have := r19_sound h.1.1
+    exact ⟨_, k, ⟨_, this.1, this.2, h.1.2, x⟩, y⟩
+  | fr o =>
+    cases o with
+    | slotRef d s =>
+      simp only [insB, slotB, Bool.or_eq_true, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+      rcases h with h | ⟨⟨i, v⟩, he, ⟨⟨⟨rfl, h2⟩, h3⟩, h4⟩, h5⟩
+      · exact F (fitB_sound h) fun j x => .inl x
+      · exact F (fitB_sound h5) fun j x => .inr ⟨v, he, h2, h3, h4, x⟩
+    | push _ | pop _ | slotSet _ _ | slotAref _ _ | enter _ => exact F (fitB_sound h) fun j x => x
+  | call g =>
+    simp only [insB, Bool.and_eq_true] at h
+    have := r26_sound h.1
+    exact F (fitB_sound h.2) fun j x => ⟨_, this.1, this.2, by omega, x⟩
+  | callInd _ | ret => exact F (fitB_sound h) fun j x => x
+  | other _ => cases h
+
+theorem padB_sound {code : Array UInt32} {a b : Nat} (h : padB code a b = true) :
+    ∃ n, (∀ k, n = some k → k < 256) ∧ HasAt code.toList a (padT n) b := by
+  unfold padB at h
+  generalize (code.getD (a + 3) 0).toNat / 32 % 65536 - 0x5200 = n at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨rfl, h | ⟨h1, h2⟩⟩ := h
+  · exact ⟨none, (fun _ h => nomatch h), by simp [padT], atB_sound h⟩
+  · exact ⟨some n, (fun k e => by cases e; exact h1), by simp [padT], atB_sound h2⟩
+
+/-- The check is right. -/
+theorem placedB_sound {I : Img} (h : I.placedB = true) :
+    Placed I.prog I.code.toList I.base I.ent I.obj I.adr I.cch := by
+  simp only [placedB, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hbase, h⟩ := h
+  have key : ∀ {f F}, I.fns[f]? = some F → fnB I f F = true := by
+    intro f F hF
+    have := List.all_eq_true.mp h f (List.mem_range.mpr (Array.getElem?_eq_some_iff.mp hF).1)
+    rw [hF] at this; exact this
+  have adrE : ∀ {f F}, I.fns[f]? = some F → ∀ i, I.adr f i = F.adr.getD i 0 := by
+    intro f F hF i; unfold adr; rw [hF]; rfl
+  have cchE : ∀ {f F}, I.fns[f]? = some F → ∀ i, I.cch f i = F.cch.getD i [] := by
+    intro f F hF i; unfold cch; rw [hF]; rfl
+  have un : ∀ {f F}, I.fns[f]? = some F → ∃ h : F.n ≤ 256, letI := Loc.of F.n h
+      (F.ent = F.obj ∨ padB I.code F.ent F.obj = true) ∧ (I.base + 4 * F.obj) % 16 = 0 ∧ F.adr.getD 0 0 = F.obj + prologueT.length ∧
+      atB I.code F.obj prologueT = true ∧ (∀ i, I.base + 4 * F.adr.getD i 0 < 2 ^ 64) ∧ F.cch.getD 0 [] = [] ∧
+      ∀ (i : Nat) x, F.body[i]? = some x → x.spec = true →
+        insB I.code I.base I.ent (I.adr f) (F.cch.getD i []) (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x = true ∧
+        tgtB (I.cch f) x = true ∧ ∀ e ∈ F.cch.getD (i + 1) [], e ∈ (F.cch.getD i []).next x := by
+    intro f F hF
+    have hk := key hF
+    unfold fnB at hk
+    split at hk
+    · rename_i hn
+      refine ⟨hn, ?_⟩
+      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.isEmpty_iff] at hk
+      obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := hk
+      refine ⟨h1, h2, h3, h4, fun i => ?_, h6, fun i x hx hs => ?_⟩
+      · rw [Array.getD_eq_getD_getElem?]
+        cases hi : F.adr[i]? with
+        | none => simpa using hbase
+        | some y =>
+          obtain ⟨hl, hy⟩ := Array.getElem?_eq_some_iff.mp hi
+          have := Array.all_eq_true.mp h5 i hl
+          rw [hy] at this; exact of_decide_eq_true this
+      · have := List.all_eq_true.mp h7 i (List.mem_range.mpr (Array.getElem?_eq_some_iff.mp hx).1)
+        rw [hx] at this
+        simp only [hs, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at this
+        exact ⟨this.1.1, this.1.2, this.2⟩
+    · cases hk
+  have fnE : ∀ {f F'}, I.prog.fn f = some F' → ∃ F, I.fns[f]? = some F ∧ F' = ⟨F.n, F.body.toList⟩ := fun hf => by
+    obtain ⟨F, hF, e⟩ := Option.map_eq_some_iff.mp hf; exact ⟨F, hF, e.symm⟩
+  refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi hs => ?_, fun f => ?_, fun f F' pc i hf hi hs => ?_,
+    fun f F' pc i t hf hi hs => ?_, fun f i => ?_, fun w g hg => ?_⟩
+  · obtain ⟨F, hF, rfl⟩ := fnE hf; exact (un hF).1
+  · obtain ⟨F, hF, rfl⟩ := fnE hf
+    have eE : I.ent f = F.ent := by unfold ent; rw [hF]; rfl
+    have eO : I.obj f = F.obj := by unfold obj; rw [hF]; rfl
+    obtain ⟨_, h1, _⟩ := un hF
+    rw [eE, eO]; exact h1.imp id padB_sound
+  · obtain ⟨F, hF, rfl⟩ := fnE hf
+    have eO : I.obj f = F.obj := by unfold obj; rw [hF]; rfl
+    obtain ⟨_, _, _, h3, h4, _⟩ := un hF
+    rw [eO, adrE hF]; exact ⟨h3, atB_sound h4⟩
+  · obtain ⟨F, hF, rfl⟩ := fnE hf
+    obtain ⟨h0, _, _, _, _, _, _, h7⟩ := un hF
+    letI := Loc.of F.n h0
+    have := (h7 pc i (by rw [← Array.getElem?_toList]; exact hi) hs).1
+    rw [adrE hF, adrE hF, cchE hF]; exact insB_sound this
+  · cases hF : I.fns[f]? with
+    | none => unfold cch; rw [hF]; rfl
+    | some F => obtain ⟨_, _, _, _, _, _, h6, _⟩ := un hF; rw [cchE hF]; exact h6
+  · obtain ⟨F, hF, rfl⟩ := fnE hf
+    obtain ⟨_, _, _, _, _, _, _, h7⟩ := un hF
+    have := (h7 pc i (by rw [← Array.getElem?_toList]; exact hi) hs).2.2
+    rw [cchE hF, cchE hF]; exact this
+  · obtain ⟨F, hF, rfl⟩ := fnE hf
+    obtain ⟨_, _, _, _, _, _, _, h7⟩ := un hF
+    have := (h7 pc i (by rw [← Array.getElem?_toList]; exact hi) (by rcases hs with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl)).2.1
+    rcases hs with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ <;> exact List.isEmpty_iff.mp this
+  · cases hF : I.fns[f]? with
+    | none => unfold adr; rw [hF]; simpa using hbase
+    | some F => obtain ⟨_, _, _, _, _, h5, _⟩ := un hF; rw [adrE hF]; exact h5 i
+  · obtain ⟨hl, hp, _⟩ := Array.findIdx?_eq_some_iff_getElem.mp hg
+    have e : w.toNat = I.base + 4 * (I.fns[g]).obj + 3 := (beq_iff_eq.mp hp).symm
+    have hF := Array.getElem?_eq_getElem hl
+    have eO : I.obj g = (I.fns[g]).obj := by unfold obj; rw [hF]; rfl
+    obtain ⟨_, _, h2, _⟩ := un hF
+    rw [eO]; exact ⟨e, h2⟩
+
+end Img
+end A64proof

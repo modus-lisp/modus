@@ -17,3 +17,7 @@ root = "TmplTest"
 [[lean_exe]]
 name = "dectest"
 root = "DecTest"
+
+[[lean_exe]]
+name = "imgcheck"
+root = "ImgCheck"

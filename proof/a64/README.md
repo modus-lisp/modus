@@ -38,7 +38,7 @@ a shared-store guard before each tagged store and a card mark after it.  `A64pro
 (`Proofs/BarrierOps.lean`) covers `setcar setcdr obj-set aset` with both, same axioms:
 
 - card table off: neither call is made, and the flags stay;
-- card table on: the mark calls the card-marking routine (all 137 words of it, proved in
+- card table on: the mark calls the card-marking routine (all 136 words of it, proved in
   `Proofs/Card.lean`), which zeroes exactly the cards of the range it is given and returns.
 
 `slot_marked` says the stored slot's own card is among them.  12,000 templates and the routine
@@ -67,6 +67,27 @@ and the spec has a run of a function to its `:ret` (`Runs`, `Program.lean`), the
 to the address in x30 with SP and the callee-saved registers as they were, the result in VR and the heap,
 and the caller's stack untouched.  Runs go through every proved op, branches, direct and indirect calls,
 recursion, pushes, pops and frame slots.  10,771 templates match (`gen/templates6.txt`).
+
+**The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
+CLI and writes down everything the translator did; `imgcheck OUT.1` rebuilds each function's words from
+the proved emitters and compares.  `Img.placedB_sound` (`Check.lean`, same axioms) says that the answer
+`PLACED` means `Placed`.  On modus 80c5cfd5 it is `PLACED` for all 9,403 functions, 7,923,840 words, in
+about 13 seconds.  The slot cache, the padding before loop heads and the merged bounds checks are
+modelled and proved.  Each of 22 single-bit changes to the words, one per kind of instruction, was caught.
+
+What that does not say:
+
+- Of 3,918,310 instructions, 3,292,972 (84%) have a theorem.  The other 625,338 are opcodes the spec does not
+  have (`set-nargs`, thread-local loads and stores, traps, `set-mv-count`, `yield`, checked arithmetic...).
+  `Runs` gives them no meaning, and every function has at least one, so `function_returns` does not yet
+  apply to a whole real function.
+- The words are the translator's buffer before the build fills in the addresses of `li-const` and `fn-addr`.
+  The finished file differs from it there, in the address loads of the out-of-line overflow tails, and in a few
+  boot words, and nowhere else.
+- That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
+
+`imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a
+proof.  See `docs/divergence.md` for what it found.
 
 The work found four translator bugs (`docs/divergence.md`): shifts by 64 or more (fixed on modus
 main, 84b71a4a), `array-len` without a tag check (6091a3af), `alloc-cons` without the tag (nothing

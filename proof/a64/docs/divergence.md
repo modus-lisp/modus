@@ -13,14 +13,21 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
 
 ## Not divergences, but obligations
 
-- **V0 and VR are both x0.**  A template that writes one changes the other.  The theorems say
-  so (the other is in the clobber set afterwards).  Code that keeps V0 and VR live with
-  different values at once would be miscompiled; that's the front end's obligation (not
-  checked yet).
-- **The slot cache** (`*a64-slot-cache*`): the templates here are cold-cache.  A warm cache
-  changes the frame-slot `obj-ref` arm (not in slice 1).
-- **Frame slots are cold-cache too.**  In a function the cache may answer a slot read with a `mov`, or with
-  nothing.  Those words are not `emitF`'s, so `Placed` does not hold of them (`docs/plan.md` 6).
+- **V0 and VR are both x0.**  A template that writes one changes the other.  The theorems say so (the other
+  is in the clobber set afterwards; a move between the two leaves both good).  Code that needs different values in
+  V0 and VR at once would be miscompiled.  `imgcheck --flow` finds no such read in the CLI.
+- **The slot cache** (`*a64-slot-cache*`) is modelled: `Placed` carries it from instruction to instruction, and
+  `Proofs/Cache.lean` proves that a slot read answered from it is right.
+- **The merged bounds check** leaves the length in its register where the five instructions it replaces leave
+  something else, on the way to the error.  Nobody reads that register there (`--flow`).
+- **What else `--flow` reports in the CLI**, none of it a bug:
+  - 12 reads of V1 or V2 after a cold `BIGNUM-ASH` call that does not save them.  `%pure-simple-expr-p` allows it
+    only where the shift's width is proven, so the call cannot run.  13,095 expressions of this kind, compiled on
+    the CLI under qemu, all gave SBCL's answer (the November CLI, before modus 87e43ad1, got 8 wrong).
+  - 4,245 moves of a register that may hold nothing: functions that shift all their arguments whatever their number.
+    A real use of the value would be reported at the use, except as a call's argument, which is not checked.
+  - 1,736 slot reads in `&rest` functions, which test the argument count first.
+  - 4 about the depth of the stack in one function that pushes a run-time number of arguments.
 - **After an allocation the program goes on with the template's memory** (`outS`), which differs from the
   spec's at the `Loose` bytes of row 4.
 - **Tail calls** are not covered; the CLI is built with them off (`*tail-calls*` NIL).  The template finds the

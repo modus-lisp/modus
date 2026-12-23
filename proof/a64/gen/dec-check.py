@@ -77,6 +77,7 @@ def norm(addr, w, mn, ops):
     if mn == 'ldp' and len(a) > 3:
         return 'ldppost %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2][1:-1], 1), imm(a[3]))
     if mn == 'svc': return 'none'
+    if mn == 'nop': return 'nop'
     if mn in ('ldp', 'stp'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[2])
         return mn + ' %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))

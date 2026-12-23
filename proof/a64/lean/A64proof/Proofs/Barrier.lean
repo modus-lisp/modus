@@ -41,7 +41,7 @@ theorem common_at (h : cardSub <+: code.drop j) : (eMovReg 11 10 :: (cardBody ++
 theorem body_at (h : cardSub <+: code.drop j) : (cardBody ++ [eRet]) <+: code.drop (j + 116) :=
   prefix_right (t := [eMovReg 11 10]) (common_at h)
 
-theorem bnd {k : Nat} (hk : k ≤ 137) (hb : base + 4 * (j + 137) < 2 ^ 64) : base + 4 * (j + k) < 2 ^ 64 := by omega
+theorem bnd {k : Nat} (hk : k ≤ 136) (hb : base + 4 * (j + 136) < 2 ^ 64) : base + 4 * (j + k) < 2 ^ 64 := by omega
 
 /-- `reach_1` for the `ret`. -/
 theorem reach_ret (hp : m.pc.toNat = base + 4 * i) (hc : [eRet] <+: code.drop i) (hj : (m.reg 30).toNat = base + 4 * j) :
@@ -57,7 +57,7 @@ theorem reach_mov {d r : Nat} {w : UInt32} {c : List UInt32} (hd : d < 31) (hr :
   rw [ex_mov hd hr] at h; exact h
 
 /-- The word at `common`: x11 := x10. -/
-theorem reach_common (hc : cardSub <+: code.drop j) (hb : base + 4 * (j + 137) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * (j + 115)) :
+theorem reach_common (hc : cardSub <+: code.drop j) (hb : base + 4 * (j + 136) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * (j + 115)) :
     Reach code base (j + 116) m (· = m.put 11 (m.reg 10)) :=
   reach_mov (i := j + 115) (d := 11) (r := 10) (w := eMovReg 11 10) (c := cardBody ++ [eRet]) (by decide) (by decide) rfl hp (bnd (k := 116) (by decide) hb) (common_at hc)
 
@@ -68,7 +68,7 @@ theorem reach_b {w : UInt32} {k : Nat} {c : List UInt32} (hk : k < 1024) (hw : w
   exact (reach_1 (j := i + k) (dec_bTo hk) hp hc (pc_jump hp hb)).mono fun m1 e => by rw [e]; rfl
 
 /-- From an entry to `common2`. -/
-theorem reach_entry {e : Nat} {lo hi : UInt64} (hc : cardSub <+: code.drop j) (hb : base + 4 * (j + 137) < 2 ^ 64)
+theorem reach_entry {e : Nat} {lo hi : UInt64} (hc : cardSub <+: code.drop j) (hb : base + 4 * (j + 136) < 2 ^ 64)
     (hp : m.pc.toNat = base + 4 * (j + e)) (he : Ent m e lo hi) :
     Reach code base (j + 116) m (fun m' => m'.reg 10 = lo ∧ m'.reg 11 = hi ∧ (∀ r, r ≠ 10 → r ≠ 11 → m'.reg r = m.reg r) ∧
       m'.sp = m.sp ∧ m'.mem = m.mem) := by
@@ -115,7 +115,7 @@ theorem reach_entry {e : Nat} {lo hi : UInt64} (hc : cardSub <+: code.drop j) (h
 
 /-- The BL at word `i` with offset `c` goes to word `e` of a copy of the routine. -/
 def Linked (code : List UInt32) (base i e : Nat) (c : Int) : Prop :=
-  ∃ j, cardSub <+: code.drop j ∧ base + 4 * (j + 137) < 2 ^ 64 ∧ (i : Int) + c = j + e ∧ -2 ^ 25 ≤ c ∧ c < 2 ^ 25
+  ∃ j, cardSub <+: code.drop j ∧ base + 4 * (j + 136) < 2 ^ 64 ∧ (i : Int) + c = j + e ∧ -2 ^ 25 ≤ c ∧ c < 2 ^ 25
 
 theorem Ent.lt {e : Nat} {lo hi : UInt64} (h : Ent m e lo hi) : e < 116 := by
   rcases h with ⟨rfl, -, -⟩ | ⟨n, r, hn, -, -, h⟩

@@ -1,0 +1,459 @@
+import A64proof.Check
+import Std.Data.HashMap
+
+/-!
+# `imgcheck DUMP [--flow]`
+
+Reads `DUMP.txt` and `DUMP.bin` (`bin/dump-image`: every instruction of a CLI build's translation
+and its native words), makes the `Img`, and runs `Img.placedB`: exit 0 when it is true, so `Placed`
+holds for the image (`Img.placedB_sound`).  An opcode the spec does not have becomes `.other`, and
+so does a shared cold call; the counts are printed.  When the check fails, the functions and
+instructions at fault are listed.
+
+`--flow`: instead, whether the program keeps the rules of `Runs` (below), to `DUMP.flow`.
+
+What it reads is not trusted: a wrong dump can only make the check fail, or be about other code
+than the image's.  (What the dump is of: the words before `li-const`'s and `fn-addr`'s are patched in.)
+-/
+open A64proof
+open Mvmproof (Op FOp)
+
+/-- One `i` line: opcode, operands, the bytecode position after it, its native start and end. -/
+structure Raw where
+  opc : Nat
+  args : List Int
+  next : Nat
+  /-- its words' start and end; none when the translator merged it with others -/
+  at? : Option (Nat × Nat)
+  deriving Inhabited
+
+/-- One `f` line. -/
+structure FRaw where
+  off : Nat
+  len : Nat
+  n : Nat
+  ent : Nat
+  obj : Nat
+  deriving Inhabited
+
+/-- A shared cold call: its instructions, its words. -/
+structure Cold where
+  count : Nat
+  a : Nat
+  b : Nat
+  deriving Inhabited
+
+def w64 (i : Int) : UInt64 := UInt64.ofNat (i % 2^64).toNat
+def w32 (i : Int) : UInt32 := UInt32.ofNat (i % 2^32).toNat
+
+/-- The instruction; `tgt` takes a branch's bytecode target to an instruction, `fn` a call's to
+a function. -/
+def insOf (tgt fn : Int → Option Nat) (ex : Bool) (r : Raw) : Ins :=
+  let other := Ins.other r.opc
+  let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
+  if r.args.isEmpty || r.args.all (0 ≤ ·) then
+    match r.opc, r.args.map Int.toNat with
+    | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100)) else other
+    | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
+    | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
+    | 0x12, [s] => if s < 20 then .fr (.push s) else other
+    | 0x13, [d] => if d < 20 then .fr (.pop d) else other
+    | 0x61, [d, o, i] => if d < 20 && o < 20 then .op (.objRef d o i) else if d < 20 && o = 21 then .fr (.slotRef d i) else other
+    | 0x62, [o, i, s] => if s < 20 && o < 20 then .op (.objSet o i s) else if s < 20 && o = 21 then .fr (.slotSet i s) else other
+    | 0x65, [d, o, i] => if d < 20 && o < 20 && i < 20 then .op (.aref d o i)
+                         else if d < 20 && o = 21 && i < 20 then .fr (.slotAref d i) else other
+    | 0x80, [t] => match fn t with | some g => .call g | none => other
+    | 0x81, [r] => if r < 20 then .callInd r else other
+    | 0x82, [] => .ret
+    | 0x83, [_] => other
+    | 0x89, [] => .op .gcCheck
+    | 0x8C, [n] => .op (.gcCheckN n ex)
+    | 0x8D, [r, k] => if r < 20 then .op (.gcCheckR r k ex) else other
+    | 0x60, [d, n, st] => if d < 20 then .op (.allocObj d n st) else other
+    | 0x33, [a, i] => if a < 20 then .op (.cmpImm a (UInt32.ofNat i)) else other
+    | 0x34, [a, i] => if a < 20 then .op (.testImm a (UInt32.ofNat i)) else other
+    | 0x47, [s, d] => if s < 20 then br (.bnull s) d else other
+    | 0x48, [s, d] => if s < 20 then br (.bnnull s) d else other
+    | 0x40, [d] => br .br d | 0x41, [d] => br .beq d | 0x42, [d] => br .bne d | 0x43, [d] => br .blt d
+    | 0x44, [d] => br .bge d | 0x45, [d] => br .ble d | 0x46, [d] => br .bgt d | 0xC7, [d] => br .bvs d
+    | 0x2B, [d, s, n] => if d < 20 && s < 20 then .op (.shl d s n) else other
+    | 0x2C, [d, s, n] => if d < 20 && s < 20 then .op (.shr d s n) else other
+    | 0x2D, [d, s, n] => if d < 20 && s < 20 then .op (.sar d s n) else other
+    | 0x70, [d, a, w] => if d < 20 && a < 20 && w < 4 then .op (.load d a w) else other
+    | 0x71, [a, s, w] => if a < 20 && s < 20 && w < 4 then .op (.store a s w) else other
+    | 0x88, [d] => if d < 20 then .op (.allocCons d) else other
+    | opc, args => if args.all (· < 20) then
+        match opc, args with
+        | 0x20, [d, a, b] => .op (.add d a b) | 0x21, [d, a, b] => .op (.sub d a b)
+        | 0x22, [d, a, b] => .op (.mul d a b) | 0x23, [d, a, b] => .op (.div d a b)
+        | 0x24, [d, a, b] => .op (.mod d a b) | 0x25, [d, s] => .op (.neg d s)
+        | 0x26, [d] => .op (.inc d) | 0x27, [d] => .op (.dec d)
+        | 0x28, [d, a, b] => .op (.band d a b) | 0x29, [d, a, b] => .op (.bor d a b)
+        | 0x2A, [d, a, b] => .op (.bxor d a b)
+        | 0x30, [a, b] => .op (.cmp a b) | 0x31, [a, b] => .op (.test a b)
+        | 0x50, [d, s] => .op (.car d s) | 0x51, [d, s] => .op (.cdr d s)
+        | 0x52, [d, a, b] => .op (.cons d a b) | 0x53, [d, s] => .op (.setcar d s) | 0x54, [d, s] => .op (.setcdr d s)
+        | 0x55, [d, s] => .op (.consp d s) | 0x56, [d, s] => .op (.atom d s)
+        | 0x63, [d, s] => .op (.objTag d s) | 0x64, [d, s] => .op (.objSubtag d s)
+        | 0x66, [o, i, s] => .op (.aset o i s) | 0x67, [d, s] => .op (.arrayLen d s)
+        | 0x68, [d, n] => .op (.allocVec .array d n) | 0xB9, [d, n] => .op (.allocVec .string d n)
+        | 0xC8, [d, n] => .op (.allocVec .u8 d n) | 0xCB, [d, n] => .op (.allocVec .f32 d n)
+        | 0xC5, [d, a, b] => .op (.adds d a b) | 0xC6, [d, a, b] => .op (.subs d a b)
+        | _, _ => other
+      else other
+  else match r.opc, r.args with
+    | 0x11, [d, i] => .op (.li d.toNat (w64 i))
+    | 0x33, [a, i] => .op (.cmpImm a.toNat (w32 i))
+    | 0x34, [a, i] => .op (.testImm a.toNat (w32 i))
+    | 0x47, [s, d] => br (.bnull s.toNat) d
+    | 0x48, [s, d] => br (.bnnull s.toNat) d
+    | 0x40, [d] => br .br d | 0x41, [d] => br .beq d | 0x42, [d] => br .bne d | 0x43, [d] => br .blt d
+    | 0x44, [d] => br .bge d | 0x45, [d] => br .ble d | 0x46, [d] => br .bgt d | 0xC7, [d] => br .bvs d
+    | _, _ => other
+
+def parseI (l : String) : Option Raw := do
+  let w := l.splitOn " "
+  let rec go : List String → List Int → Option (List Int × List String)
+    | ">" :: r, acc => some (acc.reverse, r)
+    | x :: r, acc => do go r ((← x.toInt?) :: acc)
+    | [], _ => none
+  let (nums, rest) ← go (w.drop 1) []
+  let opc :: args := nums | none
+  let [n, "@", a, b] := rest | none
+  let nx ← n.toNat?
+  if a = "-" then return ⟨opc.toNat, args, nx, none⟩
+  let a ← a.toNat?
+  let b ← b.toNat?
+  return ⟨opc.toNat, args, nx, some (a, b)⟩
+
+def nats (l : String) : Option (List Nat) := ((l.splitOn " ").drop 1).mapM (·.toNat?)
+
+/-- The opcodes put for what the translator does as one: a cold call. -/
+def coldOp : Nat := 1000
+
+/-- After an instruction without a spec no run goes on, so what the cache holds there is free: keep
+all but its first operand. -/
+def nextC (C : Cache) (i : Ins) (r : Raw) : Cache :=
+  match i with
+  | .other _ => match r.args with
+    | d :: _ => if 0 ≤ d then C.kill d.toNat else C
+    | [] => C
+  | _ => C.next i
+
+/-- Function `F`, its instructions the ones in `rs` from index `i`; and the index after it. -/
+def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (cold : Std.HashMap Nat Cold) (F : FRaw) (i0 : Nat) : FnI × Array Raw × Nat := Id.run do
+  -- group the instructions: (index of the first, how many)
+  let mut i := i0
+  let mut pos := F.off
+  let mut groups : Array (Nat × Nat × Nat × Raw) := #[]   -- first, count, native start, the raw one
+  let mut posOf : Std.HashMap Nat Nat := {}
+  while i < rs.size && pos < F.off + F.len do
+    let r := rs[i]!
+    posOf := posOf.insert pos groups.size
+    let cnt := match cold[pos]?, r.at? with
+      | some c, _ => c.count
+      | none, none => if r.opc = 0x33 then 5 else 1   -- 1: inside a cold call, taken apart
+      | none, some _ => 1
+    let a := match cold[pos]?, r.at? with
+      | some c, _ => c.a
+      | none, some (a, _) => a
+      | none, none => (rs[i + 2]!.at?.map (·.1)).getD 0
+    groups := groups.push (i, cnt, a, if cold.contains pos then { r with opc := coldOp, args := [] } else r)
+    for k in [0:cnt] do pos := rs[i + k]!.next
+    i := i + cnt
+  let tgt := fun p : Int => if p < 0 then none else posOf[p.toNat]?
+  let mut body : Array Ins := #[]
+  let mut adr : Array Nat := #[]
+  for (k, cnt, a, r) in groups do
+    let ins := if r.opc = coldOp then .other coldOp
+      else if cnt = 5 then
+        match r.args, rs[k + 1]!.args, rs[k + 2]!.args with
+        | [x, _], [o], [d, v] => match tgt (rs[k + 1]!.next + o) with
+          | some t => .bchk x.toNat d.toNat v.toNat t
+          | none => .other 1001
+        | _, _, _ => .other 1001
+      else insOf tgt (fun p => fnAt[p.toNat]?) true r
+    body := body.push ins
+    -- the first instruction is the FRAME-ENTER: the prologue's words come before its own
+    adr := adr.push (if adr.isEmpty && F.n ≠ 100000 then a + 11 else a)
+  let fin := if h : groups.size > 0 then
+      let (k, cnt, _, r) := groups[groups.size - 1]
+      if r.opc = coldOp then ((cold.toList.find? fun c => c.2.a = groups[groups.size - 1].2.2.1).map (·.2.b)).getD 0
+      else (rs[k + cnt - 1]!.at?.map (·.2)).getD ((rs[k + cnt - 2]!.at?.map (·.2 + 1)).getD 0)
+    else F.obj
+  adr := adr.push fin
+  -- the slot cache: empty where a branch goes
+  let mut isT : Array Bool := Array.replicate (body.size + 1) false
+  for x in body do
+    match x with
+    | .br _ t | .bchk _ _ _ t => isT := isT.setIfInBounds t true
+    | _ => pure ()
+  let mut cch : Array Cache := #[[]]
+  for k in [0:body.size] do
+    let C := if isT[k + 1]! then [] else nextC cch[k]! body[k]! groups[k]!.2.2.2
+    cch := cch.push C
+  return (⟨F.n, F.ent, F.obj, body, adr, cch⟩, groups.map (·.2.2.2), i)
+
+/-- One instruction's part of `Img.fnB`, and the words expected. -/
+def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
+  if h : F.n ≤ 256 then
+    letI := Loc.of F.n h
+    let C := F.cch.getD i []
+    !x.spec || (Img.insB I.code I.base I.ent (I.adr f) C (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x && Img.tgtB (I.cch f) x &&
+      (F.cch.getD (i + 1) []).all fun e => (C.next x).contains e)
+  else false
+
+def want (n : Nat) (x : Ins) : List UInt32 :=
+  if h : n ≤ 256 then
+    letI := Loc.of n h
+    match x with | .op o => opT 0 0 o | .fr o => emitF o | _ => []
+  else []
+
+def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
+
+/-! ## The rules of `Runs`, per function
+
+A forward analysis: at each instruction, which vregs and frame slots may hold nothing the
+program put there, and how deep the operand stack is.  It is a report, not a proof: it looks for
+reads `Runs` gives no meaning.  A function in `noReturn` ends the path.  For opcodes without a spec, `roles` says what they read and
+write; the ones not in it count as touching nothing. -/
+
+instance (o : Op) : Decidable o.ok := by
+  cases o <;> (simp only [Mvmproof.Op.ok, Mvmproof.okReg]; infer_instance)
+
+structure Flow where
+  /-- bit `v`: vreg `v` may be unknown -/
+  k : UInt32
+  /-- bit `i`: slot `i` may be unwritten -/
+  slots : Nat
+  /-- the operand stack, top first: whether each word may be unknown -/
+  stk : List Bool
+  deriving BEq, Inhabited
+
+def kOf (k : UInt32) : Nat → Bool := fun v => v < 32 && (k >>> v.toUInt32) &&& 1 == 1
+def ofK (f : Nat → Bool) : UInt32 := (List.range 20).foldl (fun k v => if f v then k ||| (1 <<< v.toUInt32) else k) 0
+
+/-- What an opcode without a spec reads and writes (vregs). -/
+def roles (r : Raw) : List Nat × List Nat :=
+  match r.opc, r.args.map Int.toNat with
+  | 0x14, d :: _ | 0x15, d :: _ | 0x16, d :: _ | 0xA7, d :: _ | 0xBB, d :: _ | 0xBD, d :: _ | 0xA5, d :: _ | 0xA0, d :: _
+  | 0xEC, d :: _ | 0xD2, d :: _ | 0xF2, d :: _ | 0xF3, d :: _ | 0xF7, d :: _ | 0xF8, d :: _ => ([], [d])
+  | 0xBA, s :: _ | 0x8A, s :: _ | 0xEB, _ :: s :: _ | 0xF1, _ :: s :: _ | 0xD1, _ :: s :: _ | 0xA6, _ :: s :: _ => ([s], [])
+  | 0xAD, [d, a, b] | 0xAE, [d, a, b] | 0xAF, [d, a, b] | 0xBE, [d, a, b] | 0xBF, [d, a, b] | 0xC0, [d, a, b] | 0xC1, [d, a, b]
+  | 0xC9, [d, a, b] | 0xCC, [d, a, b] | 0xCE, [d, a, b] | 0x93, [d, a, b] | 0x2F, [d, a, b] | 0x32, [d, a, b]
+  | 0xB1, [d, a, b] | 0xB2, [d, a, b] | 0xB3, [d, a, b] => ([a, b], [d])
+  | 0xCA, [a, b, c] | 0xCD, [a, b, c] | 0xCF, [a, b, c] | 0xB4, [a, b, c] | 0xB5, [a, b, c] | 0xB6, [a, b, c] => ([a, b, c], [])
+  | 0xC2, [d, s] | 0xC3, [d, s] | 0xF4, [d, s] | 0xD0, [d, s] | 0xB0, [d, s] | 0xB7, [d, s] => ([s], [d])
+  | 0x10, [d, s] => ([s], [d])
+  | 0x2E, d :: s :: _ | 0x35, d :: s :: _ | 0x36, d :: s :: _ | 0x37, d :: s :: _ | 0x38, d :: s :: _ => ([s], [d])
+  | 0xC4, [a, b] => ([a, b], [])
+  | 0x90, [r] => ([r], [r])
+  | 0x91, [r] => ([r], [])
+  | 0x02, [c] => if c < 0x300 then ([], []) else ([], [0, 16])   -- below 0x300 no words; the result is in x0, by both names
+  | 0x70, [d, a, _] => ([a], [d])
+  | 0x71, [a, s, _] => ([a, s], [])
+  | 0x96, d :: a :: b :: c :: e :: _ => ([a, b, c, e], [d])
+  | 0x94, a :: b :: c :: d :: e :: _ => ([a, b, c, d, e], [])
+  | 0x95, a :: b :: c :: d :: _ => ([a, b, c, d], [])
+  | _, _ => ([], [])
+
+/-- The effect, and the rules broken. -/
+def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
+  let K := kOf x.k
+  let rd (us : List Nat) := us.filterMap fun v => if v < 20 && K v then some s!"read V{v}" else none
+  match i with
+  | .op (.mov d s) =>
+    ({ x with k := ofK fun v => kAfter (.mov d s) K v || (v == d && K s) }, if K s then ["mov of unknown"] else [])
+  | .op o | .br o _ =>
+    ({ x with k := ofK (kAfter o K) }, rd (Mvmproof.uses o) ++ (if o.ok then [] else ["not ok"]))
+  | .bchk i d a _ =>
+    let o := Op.arrayLen d a
+    ({ x with k := ofK (kAfter o K) }, rd [i, a] ++ if i ≠ d && i ≠ other d then [] else ["index is the length"])
+  | .fr o =>
+    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, []⟩ o) }
+    let bad := rd (Mvmproof.usesF o)
+    match o with
+    | .push r => ({ x' with stk := K r :: x.stk }, [])
+    | .pop d => ({ x' with stk := x.stk.drop 1, k := x'.k ||| ofK fun v => (v == d && x.stk.headD false) },
+        bad ++ if x.stk.isEmpty then ["pop of nothing"] else [])
+    | .slotRef _ i => (x', bad ++ (if x.slots.testBit i then ["read slot"] else []) ++ if i < n then [] else ["slot outside"])
+    | .slotSet i r =>
+      let s := if x.slots.testBit i then x.slots - 2 ^ i else x.slots
+      ({ x' with slots := if K r then s + 2 ^ i else s },
+        if i < n then [] else ["slot outside"])
+    | .slotAref _ _ => (x', bad)
+    | .enter np => ({ x' with slots := (List.range np).foldl (fun s i => if 4 ≤ i && s.testBit i then s - 2 ^ i else s) x.slots },
+        if np ≤ n then bad else bad ++ ["enter outside"])
+  | .call _ => ({ x with k := ofK (kBack K fun _ => false) }, [])
+  | .callInd q => ({ x with k := ofK (kBack K fun _ => false) }, rd [q])
+  | .ret => (x, rd [16])
+  | .other _ =>
+    let (us, ds) := roles r
+    -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
+    let x := if r.opc = 2 && r.args = [0x530] then { x with slots := x.slots % 16 } else x
+    let ds' := ds.filter (· < 20)
+    ({ x with k := ofK fun v => (K v || (r.opc != coldOp && ds'.any (other · == v))) && !ds'.contains v }, rd us)
+
+def succs (F : FnI) (pc : Nat) : List Nat :=
+  match F.body[pc]? with
+  | some (.br .br t) => [t]
+  | some (.other 0x83) => []   -- a tail call
+  | some (.br _ t) => [pc + 1, t]
+  | some (.bchk _ _ _ t) => [pc + 1, t]
+  | some .ret | none => []
+  | _ => if pc + 1 < F.body.size then [pc + 1] else []
+
+/-- Vregs known on entry: the arguments the FRAME-ENTER names, and VA, VL, VN. -/
+def flowFn (stop : Nat → Bool) (F : FnI) (rs : Nat → Raw) : Array (Nat × String) := Id.run do
+  let np := match F.body[0]? with | some (Ins.fr (FOp.enter np)) => np | _ => 0
+  let start : Flow := ⟨ofK fun v => v ≤ 16 && !(v < 4 && v < np), 2 ^ F.n - 1, []⟩
+  let mut st : Array (Option Flow) := Array.replicate F.body.size none
+  if F.body.size = 0 then return #[]
+  st := st.set! 0 (some start)
+  let mut work := [0]
+  -- trap 0x530 is only in functions with a variable argument list
+  let rest := (List.range F.body.size).any fun i => (rs i).opc = 2 && (rs i).args = [0x530]
+  let mut bad : Array (Nat × String) := #[]
+  while true do
+    let pc :: rest := work | break
+    work := rest
+    let some x := st[pc]! | continue
+    let (y, _) := flowStep F.n x F.body[pc]! (rs pc)
+    let dead := match F.body[pc]! with | .call g => stop g | _ => false
+    let ts : List Nat := if dead then [] else succs F pc
+    for t in ts do
+      -- to `bad` a merged check goes with the length register changed: nobody may read it there
+      let y := match F.body[pc]! with
+        | .bchk _ d _ t' => if t = t' then { y with k := y.k ||| (1 <<< d.toUInt32) } else y
+        | _ => y
+      if t < F.body.size then
+        match st[t]! with
+        | none => st := st.set! t (some y); work := t :: work
+        | some z =>
+          let w : Flow := ⟨z.k ||| y.k, z.slots ||| y.slots, if z.stk.length = y.stk.length then z.stk.zipWith (· || ·) y.stk else z.stk⟩
+          if z.stk.length != y.stk.length then bad := bad.push (t, "depths differ")
+          if w != z then st := st.set! t (some w); work := t :: work
+  for pc in [0:F.body.size] do
+    if let some x := st[pc]! then
+      for s in (flowStep F.n x F.body[pc]! (rs pc)).2 do
+        bad := bad.push (pc, if rest && s == "read slot" then "read slot (in an &rest function: guarded by nargs)" else s)
+  return bad
+
+def flowReport (fns : Array (FnI × Array Raw)) (stop : Array Bool) (offs : Array Nat) (out : IO.FS.Stream) : IO Unit := do
+  let mut tally : Std.HashMap String Nat := {}
+  let mut nf := 0
+  for f in [0:fns.size] do
+    let (F, rs) := fns[f]!
+    let bad := flowFn (fun g => stop.getD g false) F fun i => rs.getD i default
+    if bad.size > 0 then nf := nf + 1
+    for (pc, s) in bad do
+      let key := s!"{s} by {match F.body[pc]! with | .bchk .. => "bchk" | _ => hex (rs.getD pc default).opc}"
+      let c := tally.getD key 0
+      tally := tally.insert key (c + 1)
+      if c < 40 then out.putStrLn s!"{key}: fn {f} (bytecode {offs[f]!}) ins {pc} args {(rs.getD pc default).args}"
+  IO.println s!"FLOW: {nf} functions of {fns.size} with a read the rules do not allow"
+  for (s, c) in tally.toArray.qsort (fun a b => a.2 > b.2) do IO.println s!"  {c}  {s}"
+
+unsafe def main (args : List String) : IO UInt32 := do
+  let dump :: _ := args | IO.eprintln "usage: imgcheck DUMP"; return 2
+  let bytes ← IO.FS.readBinFile (dump ++ ".bin")
+  let mut code : Array UInt32 := Array.mkEmpty (bytes.size / 4)
+  for i in [0:bytes.size / 4] do
+    let b := fun k => (bytes.get! (4 * i + k)).toUInt32
+    code := code.push (b 0 ||| (b 1 <<< 8) ||| (b 2 <<< 16) ||| (b 3 <<< 24))
+  let mut rs : Array Raw := #[]
+  let mut fs : Array FRaw := #[]
+  let mut cold : Std.HashMap Nat Cold := {}
+  let h ← IO.FS.Handle.mk (dump ++ ".txt") .read
+  let mut bad := 0
+  while true do
+    let l ← h.getLine
+    if l.isEmpty then break
+    let l := (l.dropEnd 1).toString
+    let mut ok := true
+    if l.startsWith "i " then
+      match parseI l with
+      | some r => rs := rs.push r
+      | none => ok := false
+    else if l.startsWith "f " then
+      match (l.splitOn " ").drop 1 |>.mapM (·.toInt?) with
+      | some [o, len, n, e, ob] => if len ≠ 0 then fs := fs.push ⟨o.toNat, len.toNat, if n < 0 then 100000 else n.toNat, e.toNat, ob.toNat⟩
+      | _ => ok := false
+    else if l.startsWith "c " then
+      match nats l with
+      | some [o, c, a, b, _] => cold := cold.insert o ⟨c, a, b⟩
+      | _ => ok := false
+    unless ok do bad := bad + 1; if bad < 10 then IO.eprintln s!"unparsed: {l}"
+  IO.println s!"{code.size} words, {fs.size} functions, {rs.size} instructions, {cold.size} cold calls, {bad} lines not understood"
+  let mut fnAt : Std.HashMap Nat Nat := {}
+  for i in [0:fs.size] do fnAt := fnAt.insert fs[i]!.off i
+  let mut fns : Array FnI := #[]
+  let mut k := 0
+  for F in fs do
+    let (f, _, k') := mkFn rs fnAt cold F k
+    k := k'
+    fns := fns.push f
+  if args.contains "--flow" then
+    let mut gs : Array (FnI × Array Raw) := #[]
+    k := 0
+    for F in fs do
+      let (f, r, k') := mkFn rs fnAt {} F k
+      k := k'
+      gs := gs.push (f, r)
+    IO.FS.withFile (dump ++ ".flow") .write fun h => flowReport gs #[] (fs.map (·.off)) (.ofHandle h)
+    return 0
+  let img : Img := ⟨code, 0x400078, fns⟩
+  let mut others : Std.HashMap Nat Nat := {}
+  let mut total := 0
+  let mut proved := 0
+  let mut full := 0
+  let mut merged := 0
+  for f in fns do
+    let mut ok := true
+    total := total + f.body.size
+    for i in f.body do
+      if i.spec then proved := proved + 1 else
+        ok := false
+        let c := match i with | .other c => c | .op (.mul ..) => 0x22 | .op (.div ..) => 0x23 | .op (.mod ..) => 0x24 | _ => 999
+        others := others.insert c (others.getD c 0 + 1)
+      if let .bchk .. := i then merged := merged + 1
+    if ok then full := full + 1
+  IO.println s!"{k} instructions used, {total} after merging ({merged} bounds checks); {proved} proved, {total - proved} not; {full} functions have none of those"
+  for (c, v) in others.toArray.qsort (fun a b => a.2 > b.2) do IO.print s!" {if c = coldOp then "cold" else hex c}:{v}"
+  IO.println ""
+  if img.placedB && bad == 0 && k == rs.size then
+    IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
+    return 0
+  let mut nb := 0
+  let mut byOp : Std.HashMap String Nat := {}
+  for f in [0:fns.size] do
+    let F := fns[f]!
+    if F.n > 256 then
+      nb := nb + 1
+      byOp := byOp.insert "no frame" (byOp.getD "no frame" 0 + 1)
+      if byOp.getD "no frame" 0 ≤ 3 then IO.println s!"fn {f} (bytecode {fs[f]!.off}): no frame"
+      continue
+    if img.fnB f F then continue
+    nb := nb + 1
+    let mut first := true
+    for i in [0:F.body.size] do
+      let x := F.body[i]!
+      if insOk img f F i x then continue
+      let a := F.adr.getD i 0
+      let b := F.adr.getD (i + 1) 0
+      let key := match x with
+        | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
+        | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
+        | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .other _ => "other"
+      let c := byOp.getD key 0
+      byOp := byOp.insert key (c + 1)
+      first := false
+      if c < 3 then
+        IO.println s!"fn {f} (bytecode {fs[f]!.off}) ins {i} {key} at {a}-{b}: {" ".intercalate ((List.range (b - a)).map fun x => hex (code.getD (a + x) 0).toNat)}"
+        let r := match x with | .op o => toString (repr o) | .fr o => toString (repr o) | _ => ""
+        IO.println s!"   {r}: {" ".intercalate ((want F.n x).map fun x => hex x.toNat)}  cache {F.cch.getD i []}"
+    if first then
+      byOp := byOp.insert "prologue" (byOp.getD "prologue" 0 + 1)
+      if byOp.getD "prologue" 0 ≤ 3 then IO.println s!"fn {f} (bytecode {fs[f]!.off}): prologue or pad, n {F.n} ent {F.ent} obj {F.obj}"
+  IO.println s!"NOT PLACED: {nb} functions; at fault: {byOp.toList.map fun (a, b) => s!"{a} {b}"}"
+  return 1

@@ -22,7 +22,7 @@ Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, 
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
 UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k; CSEL; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
 offset); LDP; STP pre-indexed and LDP post-indexed; 32-bit LDR and STRB
-(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR.  Any other word does not decode, so it has no step.
+(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP.  Any other word does not decode, so it has no step.
 
 Not modelled: the 32-bit (`sf = 0`) forms, other shifts in register operands,
 alignment checks (SP alignment, unaligned access), faults, PSTATE beyond NZCV.
@@ -121,6 +121,7 @@ inductive I where
   /-- BR Xn; BLR Xn -/
   | brr (n : Nat)
   | blr (n : Nat)
+  | nop
   deriving DecidableEq, Repr
 
 /-! ## Bit fields and immediates -/
@@ -229,6 +230,7 @@ def decode (w : Nat) : Option I :=
   -- STP (pre-index): 1010100110 imm7 Rt2 Rn Rt; LDP (post-index): 1010100011 imm7 Rt2 Rn Rt
   else if fld w 22 10 = 0b1010100110 then some (.stpPre d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
   else if fld w 22 10 = 0b1010100011 then some (.ldpPost d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
+  else if w = 0xD503201F then some .nop
   else none
 
 /-- The instructions that may set the PC. -/
@@ -332,6 +334,7 @@ def exec (i : I) (m : A) : A :=
   | .lslv d n r => m4.wz d (m.rz n <<< (m.rz r &&& 63))
   | .brr n => { m with pc := m.rz n }
   | .blr n => { m with pc := m.rz n, reg := upd m.reg 30 (m.pc + 4) }
+  | .nop => m4
 
 /-- The word at `pc`, if `pc` is in the code. -/
 def fetch (code : List UInt32) (base pc : Nat) : Option UInt32 :=

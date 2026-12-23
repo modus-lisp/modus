@@ -44,6 +44,7 @@ def showI (i : I) : String :=
   | .lslv d n r => s!"lslv {d} {n} {r}"
   | .brr n => s!"br {n}"
   | .blr n => s!"blr {n}"
+  | .nop => "nop"
 
 def hexVal (s : String) : Nat :=
   s.foldl (fun acc ch =>

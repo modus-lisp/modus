@@ -164,10 +164,27 @@ What the theorems need of the rest of the system:
 - It settles x30: the prologue saves it, the epilogue restores it, and nothing between relies on it.
 - `Runs` gives each function what its frame and its pushes need of the stack, so there is no overflow.
 - A run through `mul div mod`, a tail call, a failed GC check, or an op the spec lacks has no meaning yet.
-- `Placed` is a hypothesis about a build.  The image check is to show it.  The slot cache and the padding
-  before loop heads are in the way: real code has words there that `emitF` and `Placed` do not have.
+- `Placed` is a hypothesis about a build.  Section 7 shows it for one.
 
-## 7. Later
+## 7. The whole image
 
-A whole-image check (`Placed`) of the hosted AArch64 CLI: every template and every `Linked`/`LinkedA` site.
-Then the guard's routine for more than one thread.
+**Done (2026-12-23)** for the hosted AArch64 CLI built from modus 80c5cfd5: `PLACED`.
+
+| file | does |
+|---|---|
+| `Cache` | the slot cache: `CInv`, that every op keeps it, slot reads through it; the merged bounds check (`bchk_ok`); NOPs |
+| `Program` | `Ins`, with the merged check and instructions the spec lacks (`other`); `Placed` with the cache and padding |
+| `Check` | `Img`, `placedB`, `placedB_sound` |
+| `ImgCheck` | the program: reads the dump, runs `placedB`, counts, `--flow` |
+
+- The check also covers the `Linked` sites (card marks) and `LinkedA` sites (mark routines): their branches
+  are compared with the words of the routines' real places.
+- `other` instructions take their place in the image, but `Runs` stops at them.
+
+## 8. Next
+
+1. The opcodes without a spec, by count: `set-nargs` 205,757; thread-local load 123,957; traps 90,904;
+   `set-mv-count` 77,600; NOP 23,631; cold calls 20,824; `li-const` 18,480; `fn-addr` 9,950; `yield` 8,862;
+   `get-nargs` 8,710; `or-imm` 7,710; `add-checked` 7,580; thread-local store 6,537; `u8-ref` 4,498.
+   mvmproof's spec has some of these in newer versions, so this starts with moving the pin.
+2. The shared-store guard's routine, for more than one thread.

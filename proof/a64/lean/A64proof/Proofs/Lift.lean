@@ -22,10 +22,15 @@ open Mvmproof
 
 variable [Loc]
 
-/-- The vregs a template loses: the other name of Vd's register. -/
+/-- A move between the two names of x0. -/
+def aliasMov : Op → Bool
+  | .mov d a => a == other d
+  | _ => false
+
+/-- The vregs a template loses: the other name of Vd's register, unless it was moved from there. -/
 def kO (o : Op) : Nat → Bool :=
   match defs o with
-  | d :: _ => kill (fun _ => false) d
+  | d :: _ => if aliasMov o then fun _ => false else kill (fun _ => false) d
   | [] => fun _ => false
 
 def kAfter (o : Op) (K : Nat → Bool) : Nat → Bool := fun v => kdef (defs o) K v || kO o v
@@ -130,7 +135,37 @@ theorem plain_eff (hpl : Plain o = true) (hok : o.ok) {s s' : S} (hst : step s o
       obtain ⟨a, b, f, g⟩ := h hv (fun x _ => by rw [hm]) (by rw [hr]; exact hrd) hf
       exact ⟨hk ▸ a, b, fun r hr => f.1 r (r3 hr).1 (r3 hr).2, f.2.1, g⟩
   cases o with
-  | mov d a => exact F (d := some _) rfl rfl (mov_impl hok.1 hok.2)
+  | mov d a =>
+    by_cases ha : a = other d
+    · refine ((mov_impl hok.1 hok.2) (fun _ => false) s s' hst fun _ _ => rfl).mono fun m m' h hv hm hf _ _ => ?_
+      obtain ⟨x, b, f⟩ := h hv hf
+      have e29 := f.1 29 (by decide)
+      refine ⟨fun v hv' _ => ?_, b, fun r hr => f.1 r (r3 hr).1, f.2.1, fun x hx => by
+        rw [step_mem rfl hst, hm]; rw [out_eq e29] at hx; exact f.2.2 x hx.1 hx.2⟩
+      by_cases hvo : v = other d
+      · -- the other name: the same register, and the word was there
+        have hd := x d hok.1 (by simp [kill])
+        have e1 : vget m' v = vget m' d := by
+          have := hok.2
+          unfold okReg at this
+          subst hvo; subst ha
+          unfold other at this ⊢
+          split at this
+          · subst d; rfl
+          · split at this
+            · subst d; rfl
+            · omega
+        simp only [step, Res.next.injEq] at hst; subst hst
+        rw [e1, hd]
+        have hne : v ≠ d := by
+          intro e
+          have h1 : d = other d := e ▸ hvo
+          have : ∀ d, d < 100 → d = other d → d = 99 := by decide
+          have h2 := hok.1; unfold okReg at h2
+          have := this d (by omega) h1; omega
+        simp [S.set, upd, hne, hvo, ha]
+      · exact x v hv' (by simp [kill, hvo])
+    · exact F (d := some _) rfl (by simp [kO, defs, aliasMov, ha]) (mov_impl hok.1 hok.2)
   | li d i => exact F (d := some _) rfl rfl (li_impl hok i)
   | add d a b => exact F (d := some _) rfl rfl (add_impl hok.1 hok.2.1 hok.2.2)
   | sub d a b => exact F (d := some _) rfl rfl (sub_impl hok.1 hok.2.1 hok.2.2)

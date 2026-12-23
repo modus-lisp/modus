@@ -74,6 +74,7 @@
 ;; Name lists of modules refused only because a callee was still interpreted
 ;; (:NOT-NATIVE / :NO-CALLEE): retried after each module that does translate.
 (defvar *n386-pending*)
+(defvar *n386-stubs*)   ; name -> (STUB . BOX), first-call stubs not yet told of native code (%N386-TELL-STUB)
 
 (defun %n386-coinit ()
   "The emitter's configuration as this image was translated with it."
@@ -212,6 +213,7 @@
           *n386-bare-names* (make-hash-table :test (function equal)))
     (%n386-root-set *n386-consts*)
     (setq *n386-translated* 0 *n386-refused* nil *n386-done* nil *n386-pending* nil
+          *n386-stubs* (make-hash-table :test (quote equal))
           *n386-forms* (make-hash-table) *n386-forms-translated* 0 *n386-why* nil
           *n386-at* nil *n386-ready* t))
   t)
@@ -476,6 +478,17 @@
         (unless progress (return))))
     t))
 
+(defun %n386-tell-stub (nm fn)
+  "NM's module has native code FN: its first-call stub, which others may hold (#'NM
+   taken before the first call, a generic function's adopted default method), goes on
+   to it.  T when FN is to be NM's definition too: not once NM was redefined."
+  (let ((e (gethash nm *n386-stubs*)))
+    (if (null e)
+        t
+        (progn (setf (car (cdr e)) fn)
+               (remhash nm *n386-stubs*)
+               (eq (%n386-current-fn nm) (car e))))))
+
 (defun %n386-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
     (when (and m (not (%n386-done-p (first m))))
@@ -487,7 +500,8 @@
               (setq *n386-translated* (+ *n386-translated* 1)
                     *n386-done* (cons (first m) *n386-done*))
               (dolist (f fns)
-                (when (member (car f) names :test (function string=))
+                (when (and (member (car f) names :test (function string=))
+                           (%n386-tell-stub (car f) (cdr f)))
                   (%n386-install (car f) (cdr f))))
               (%n386-refresh names)
               t)
@@ -515,34 +529,33 @@
   (and (boundp (quote *n386-ready*)) *n386-ready* t))
 
 (defun %n386-first-call-stub (nm names orig)
-  "What NM is until it is first called: a stub that translates NM's module
-   (all of NAMES), then forwards -- to NM's native code, or to ORIG, the
-   interpreter trampoline, put back when the module will not translate.  A
-   caller that kept the stub object goes on through it.
+  "What NM is until it is first called: a stub that translates NM's module (all of
+   NAMES), then forwards -- to NM's native code, or to ORIG, the interpreter
+   trampoline, put back when the module will not translate.
 
-   Only while the stub is still NM's definition.  A stub first called after NM
-   was redefined -- by another DEFUN, by (SETF FDEFINITION), or by a DEFMETHOD
-   that made NM generic and adopted this object as its default method -- is the
-   OLD definition, and runs ORIG: translating then would build NM's new module
-   and forward to NM's new definition.  The adopted case looped: the generic
-   function called its default method, the stub, which called the generic
-   function (seal's CLOSE methods over the Gray CLOSE wrapper; a segfault at
-   the first CLOSE of a file once seal was loaded)."
-  (let ((box (list nil)) (self (list nil)))
-    (setf (car self)
+   A caller that kept the stub object goes on through it, so it must learn of
+   native code made without it (while idle, by COMPILE, by another name of the
+   module): %N386-TELL-STUB sets BOX.  It used to look at NM's definition, find
+   native code there instead of itself, take itself for superseded and run ORIG
+   for good: the Mac desk's VNC row copy, held as #'NAME, stayed interpreted
+   (147 ms a row).  Once NM is redefined -- another DEFUN, (SETF FDEFINITION), a
+   DEFMETHOD that made NM generic and adopted this object as its default method --
+   the stub is still the OLD definition: its own module's code or ORIG, never
+   NM's new one (seal's CLOSE methods looped so)."
+  (let* ((box (list nil)) (entry (cons nil box)))
+    (setf (car entry)
           (lambda (&rest args)
             (unless (car box)
-              (if (not (eq (%n386-current-fn nm) (car self)))
-                  (setf (car box) orig)
-                  (progn
-                    (%n386-on-defun names)
-                    (let ((now (%n386-current-fn nm)))
-                      (if (or (null now) (eq now (car self)))
-                          (progn (%n386-install nm orig) (%n386-refresh (list nm))
-                                 (setf (car box) orig))
-                          (setf (car box) now))))))
+              (when (eq (gethash nm *n386-stubs*) entry) (%n386-on-defun names))
+              (unless (car box)
+                ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
+                ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
+                (when (eq (%n386-current-fn nm) (car entry))
+                  (%n386-install nm orig) (%n386-refresh (list nm)))
+                (setf (car entry) orig (car box) orig)))
             (apply (car box) args)))
-    (car self)))
+    (puthash nm *n386-stubs* entry)
+    (car entry)))
 
 (defun %runtime-defun-hook (names)
   "mvm-eval's hook (overridden here, last DEFUN wins): a runtime DEFUN is

@@ -72,6 +72,7 @@
 (defvar *narm-refused*)
 (defvar *narm-done*)
 (defvar *narm-pending*)
+(defvar *narm-stubs*)   ; name -> (STUB . BOX), first-call stubs not yet told of native code (%NARM-TELL-STUB)
 (defvar *narm-name-slots*)
 (defvar *narm-forms*)
 (defvar *narm-forms-translated*)
@@ -214,6 +215,7 @@ the image: a DEFVAR's initform does not run there).")
           *narm-bare-names* (make-hash-table :test (function equal)))
     (%narm-root-set *narm-consts*)
     (setq *narm-translated* 0 *narm-refused* nil *narm-done* nil *narm-pending* nil
+          *narm-stubs* (make-hash-table :test (quote equal))
           *narm-forms* (make-hash-table) *narm-forms-translated* 0 *narm-why* nil
           *narm-at* nil *narm-words* 0 *narm-ready* t))
   t)
@@ -972,6 +974,17 @@ the image: a DEFVAR's initform does not run there).")
         (unless progress (return))))
     t))
 
+(defun %narm-tell-stub (nm fn)
+  "NM's module has native code FN: its first-call stub, which others may hold (#'NM
+   taken before the first call, a generic function's adopted default method), goes on
+   to it.  T when FN is to be NM's definition too: not once NM was redefined."
+  (let ((e (gethash nm *narm-stubs*)))
+    (if (null e)
+        t
+        (progn (setf (car (cdr e)) fn)
+               (remhash nm *narm-stubs*)
+               (eq (%narm-current-fn nm) (car e))))))
+
 (defun %narm-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
     (when (and m (not (%narm-done-p (first m))))
@@ -984,7 +997,8 @@ the image: a DEFVAR's initform does not run there).")
                     *narm-done* (cons (first m) *narm-done*)
                     *narm-ok* (cons (first m) (if (boundp (quote *narm-ok*)) *narm-ok* nil)))
               (dolist (f fns)
-                (when (member (car f) names :test (function string=))
+                (when (and (member (car f) names :test (function string=))
+                           (%narm-tell-stub (car f) (cdr f)))
                   (%narm-install (car f) (cdr f))))
               (%narm-refresh names)
               t)
@@ -1043,19 +1057,31 @@ the image: a DEFVAR's initform does not run there).")
 (defun %narm-first-call-stub (nm names orig)
   "What NM is until it is first called: a stub that translates NM's module (all of
    NAMES), then forwards -- to NM's native code, or to ORIG, the interpreter
-   trampoline, put back when the module will not translate."
-  (let ((box (list nil)) (self (list nil)))
-    (setf (car self)
+   trampoline, put back when the module will not translate.
+
+   A caller that kept the stub object goes on through it, so it must learn of
+   native code made without it (while idle, by COMPILE, by another name of the
+   module): %NARM-TELL-STUB sets BOX.  It used to look at NM's definition, find
+   native code there instead of itself, take itself for superseded and run ORIG
+   for good: the Mac desk's VNC row copy, held as #'NAME, stayed interpreted
+   (147 ms a row).  Once NM is redefined -- another DEFUN, (SETF FDEFINITION), a
+   DEFMETHOD that made NM generic and adopted this object as its default method --
+   the stub is still the OLD definition: its own module's code or ORIG, never
+   NM's new one (seal's CLOSE methods looped so)."
+  (let* ((box (list nil)) (entry (cons nil box)))
+    (setf (car entry)
           (lambda (&rest args)
             (unless (car box)
-              (%narm-on-defun names)
-              (let ((now (%narm-current-fn nm)))
-                (if (or (null now) (eq now (car self)))
-                    (progn (%narm-install nm orig) (%narm-refresh (list nm))
-                           (setf (car box) orig))
-                    (setf (car box) now))))
+              (when (eq (gethash nm *narm-stubs*) entry) (%narm-on-defun names))
+              (unless (car box)
+                ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
+                ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
+                (when (eq (%narm-current-fn nm) (car entry))
+                  (%narm-install nm orig) (%narm-refresh (list nm)))
+                (setf (car entry) orig (car box) orig)))
             (apply (car box) args)))
-    (car self)))
+    (puthash nm *narm-stubs* entry)
+    (car entry)))
 
 (defun %runtime-defun-hook (names)
   "mvm-eval's hook (overridden here, last DEFUN wins): a runtime DEFUN is translated

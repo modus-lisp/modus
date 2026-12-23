@@ -72,6 +72,7 @@
 (defvar *nppc-refused*)
 (defvar *nppc-done*)
 (defvar *nppc-pending*)
+(defvar *nppc-stubs*)   ; name -> (STUB . BOX), first-call stubs not yet told of native code (%NPPC-TELL-STUB)
 (defvar *nppc-name-slots*)
 (defvar *nppc-bare-names* nil "Bare name -> the qualified names with cells that resolve through it.")
 (defvar *nppc-forms*)
@@ -207,6 +208,7 @@
           *nppc-bare-names* (make-hash-table :test (function equal)))
     (%nppc-root-set *nppc-consts*)
     (setq *nppc-translated* 0 *nppc-refused* nil *nppc-done* nil *nppc-pending* nil
+          *nppc-stubs* (make-hash-table :test (quote equal))
           *nppc-forms* (make-hash-table) *nppc-forms-translated* 0 *nppc-why* nil
           *nppc-at* nil *nppc-ready* t))
   t)
@@ -592,6 +594,17 @@
         (unless progress (return))))
     t))
 
+(defun %nppc-tell-stub (nm fn)
+  "NM's module has native code FN: its first-call stub, which others may hold (#'NM
+   taken before the first call, a generic function's adopted default method), goes on
+   to it.  T when FN is to be NM's definition too: not once NM was redefined."
+  (let ((e (gethash nm *nppc-stubs*)))
+    (if (null e)
+        t
+        (progn (setf (car (cdr e)) fn)
+               (remhash nm *nppc-stubs*)
+               (eq (%nppc-current-fn nm) (car e))))))
+
 (defun %nppc-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
     (when (and m (not (%nppc-done-p (first m))))
@@ -603,7 +616,8 @@
               (setq *nppc-translated* (+ *nppc-translated* 1)
                     *nppc-done* (cons (first m) *nppc-done*))
               (dolist (f fns)
-                (when (member (car f) names :test (function string=))
+                (when (and (member (car f) names :test (function string=))
+                           (%nppc-tell-stub (car f) (cdr f)))
                   (%nppc-install (car f) (cdr f))))
               (%nppc-refresh names)
               t)
@@ -623,30 +637,33 @@
   (and (boundp (quote *nppc-ready*)) *nppc-ready* t))
 
 (defun %nppc-first-call-stub (nm names orig)
-  "What NM is until it is first called: a stub that translates NM's module (all
-   of NAMES), then forwards -- to NM's native code, or to ORIG, the interpreter
-   trampoline, put back when the module will not translate."
-  (let ((box (list nil)) (self (list nil)))
-    (setf (car self)
+  "What NM is until it is first called: a stub that translates NM's module (all of
+   NAMES), then forwards -- to NM's native code, or to ORIG, the interpreter
+   trampoline, put back when the module will not translate.
+
+   A caller that kept the stub object goes on through it, so it must learn of
+   native code made without it (while idle, by COMPILE, by another name of the
+   module): %NPPC-TELL-STUB sets BOX.  It used to look at NM's definition, find
+   native code there instead of itself, take itself for superseded and run ORIG
+   for good: the Mac desk's VNC row copy, held as #'NAME, stayed interpreted
+   (147 ms a row).  Once NM is redefined -- another DEFUN, (SETF FDEFINITION), a
+   DEFMETHOD that made NM generic and adopted this object as its default method --
+   the stub is still the OLD definition: its own module's code or ORIG, never
+   NM's new one (seal's CLOSE methods looped so)."
+  (let* ((box (list nil)) (entry (cons nil box)))
+    (setf (car entry)
           (lambda (&rest args)
             (unless (car box)
-              ;; Superseded: NM's cell no longer holds this stub (a DEFMETHOD
-              ;; made NM generic and kept the stub as its T method).
-              ;; Translating now would install NM's native code over the
-              ;; generic function, as its dispatcher, and the next call trapped
-              ;; (CLOSE on the Mac after seal's DEFMETHOD CLOSE).  Forward to
-              ;; ORIG; install nothing.
-              (unless (eq (%nppc-current-fn nm) (car self))
-                (setf (car box) orig))
+              (when (eq (gethash nm *nppc-stubs*) entry) (%nppc-on-defun names))
               (unless (car box)
-                (%nppc-on-defun names)
-                (let ((now (%nppc-current-fn nm)))
-                  (if (or (null now) (eq now (car self)))
-                      (progn (%nppc-install nm orig) (%nppc-refresh (list nm))
-                             (setf (car box) orig))
-                    (setf (car box) now)))))
+                ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
+                ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
+                (when (eq (%nppc-current-fn nm) (car entry))
+                  (%nppc-install nm orig) (%nppc-refresh (list nm)))
+                (setf (car entry) orig (car box) orig)))
             (apply (car box) args)))
-    (car self)))
+    (puthash nm *nppc-stubs* entry)
+    (car entry)))
 
 (defun %runtime-defun-hook (names)
   "mvm-eval's hook (overridden here, last DEFUN wins): a runtime DEFUN is

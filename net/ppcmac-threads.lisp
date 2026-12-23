@@ -513,12 +513,66 @@
   (let ((d (mem-ref #x07240FF4 :u32)))
     (and (/= d 0) (not (logbitp 28 (logand (- (%timebase-raw) d) #x1FFFFFFF))))))
 
-(defun %co-preempt ()
-  "A safepoint found the time slice over: the next thread's turn, then a fresh
-   slice (also when there was nobody to switch to)."
+(defun %co-preempt-1 ()
   (co-yield)
   (when (%co-active-p) (%co-arm *co-current*))
   nil)
+
+(defun %co-preempt ()
+  "A safepoint found the time slice over: the next thread's turn, then a fresh
+   slice (also when there was nobody to switch to).
+   THE MULTIPLE VALUES STAY PUT.  A safepoint can stand between a VALUES and the
+   loop that collects it (MULTIPLE-VALUE-LIST's own back-edge), and the buffer
+   (#x10000098, 8 bytes a value, 20 of them; the count at #x10000090) is shared
+   by every thread and by the scheduler itself: %CO-SLICE's FLOOR left its
+   remainder as the interrupted code's second value, whoever ran next aside.  So
+   the live ones are locals across the switch (a stack is a root, moved values
+   and all), one variable each: nothing here may call before they are read."
+  (let ((n (mem-ref #x10000090 :u64)))
+    (if (> n 1)
+        (let* ((v1 (if (> n 1) (mem-ref #x10000098 :u64) 0))
+               (v2 (if (> n 2) (mem-ref #x100000A0 :u64) 0))
+               (v3 (if (> n 3) (mem-ref #x100000A8 :u64) 0))
+               (v4 (if (> n 4) (mem-ref #x100000B0 :u64) 0))
+               (v5 (if (> n 5) (mem-ref #x100000B8 :u64) 0))
+               (v6 (if (> n 6) (mem-ref #x100000C0 :u64) 0))
+               (v7 (if (> n 7) (mem-ref #x100000C8 :u64) 0))
+               (v8 (if (> n 8) (mem-ref #x100000D0 :u64) 0))
+               (v9 (if (> n 9) (mem-ref #x100000D8 :u64) 0))
+               (v10 (if (> n 10) (mem-ref #x100000E0 :u64) 0))
+               (v11 (if (> n 11) (mem-ref #x100000E8 :u64) 0))
+               (v12 (if (> n 12) (mem-ref #x100000F0 :u64) 0))
+               (v13 (if (> n 13) (mem-ref #x100000F8 :u64) 0))
+               (v14 (if (> n 14) (mem-ref #x10000100 :u64) 0))
+               (v15 (if (> n 15) (mem-ref #x10000108 :u64) 0))
+               (v16 (if (> n 16) (mem-ref #x10000110 :u64) 0))
+               (v17 (if (> n 17) (mem-ref #x10000118 :u64) 0))
+               (v18 (if (> n 18) (mem-ref #x10000120 :u64) 0))
+               (v19 (if (> n 19) (mem-ref #x10000128 :u64) 0)))
+          (%co-preempt-1)
+          (when (> n 1) (setf (mem-ref #x10000098 :u64) v1))
+          (when (> n 2) (setf (mem-ref #x100000A0 :u64) v2))
+          (when (> n 3) (setf (mem-ref #x100000A8 :u64) v3))
+          (when (> n 4) (setf (mem-ref #x100000B0 :u64) v4))
+          (when (> n 5) (setf (mem-ref #x100000B8 :u64) v5))
+          (when (> n 6) (setf (mem-ref #x100000C0 :u64) v6))
+          (when (> n 7) (setf (mem-ref #x100000C8 :u64) v7))
+          (when (> n 8) (setf (mem-ref #x100000D0 :u64) v8))
+          (when (> n 9) (setf (mem-ref #x100000D8 :u64) v9))
+          (when (> n 10) (setf (mem-ref #x100000E0 :u64) v10))
+          (when (> n 11) (setf (mem-ref #x100000E8 :u64) v11))
+          (when (> n 12) (setf (mem-ref #x100000F0 :u64) v12))
+          (when (> n 13) (setf (mem-ref #x100000F8 :u64) v13))
+          (when (> n 14) (setf (mem-ref #x10000100 :u64) v14))
+          (when (> n 15) (setf (mem-ref #x10000108 :u64) v15))
+          (when (> n 16) (setf (mem-ref #x10000110 :u64) v16))
+          (when (> n 17) (setf (mem-ref #x10000118 :u64) v17))
+          (when (> n 18) (setf (mem-ref #x10000120 :u64) v18))
+          (when (> n 19) (setf (mem-ref #x10000128 :u64) v19))
+          nil)
+        (%co-preempt-1))
+    (setf (mem-ref #x10000090 :u64) n)
+    nil))
 
 (defun %co-check-kill ()
   "A thread back from a switch: end it here when CO-KILL asked."

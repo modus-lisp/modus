@@ -4400,13 +4400,14 @@
   "(values Q QN R RN): quotient and remainder of digits U0[0..M+N-1] by
    V0[0..N-1], N >= 2, top digit of V0 nonzero, M+N >= N.  Knuth, TAOCP 2,
    4.3.1, Algorithm D, normalising by D = floor(B/(V[n-1]+1)) (D1, no shift)."
+  (declare (type simple-vector u0 v0))
   (let* ((m (- m+n n))
          (base (%fixnum-+ +half-limb-mask+ 1))
          (d (truncate base (%fixnum-+ (aref v0 (- n 1)) 1)))
          (u (make-array (+ m+n 1)))
          (v (make-array n))
          (q (make-array (+ m 1))))
-    (declare (type simple-vector u0 v0 u v q))
+    (declare (type simple-vector u v q))
     ;; D1: U*D (one digit longer), V*D (its top digit is now >= B/2)
     (let ((carry 0) (i 0))
       (loop (when (>= i m+n) (return nil))

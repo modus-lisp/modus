@@ -18757,12 +18757,17 @@
   "A scratch env with the LET's variables as frame bindings carrying their
    declared types (and FIXNUM for an integer-literal / width-typed init),
    so the walker can judge arithmetic on them.  SEQUENTIAL (a LET*): each init
-   is judged with the bindings before it in scope, as it is evaluated."
-  (let ((new env))
+   is judged with the bindings before it in scope, as it is evaluated.
+   Only the LET's OWN bindings are stamped (%APPLY-DECLARED-TYPES' OWN): ENV's
+   are the real compile's.  Stamped too, an outer I took the type declared for
+   the I this LET* had yet to bind, and the outer one's (< i 3) compiled as a
+   fixnum compare of whatever it held."
+  (let ((new env) (own 0) (types (%declared-types body)))
     (dolist (b bindings)
       (let* ((var (if (consp b) (car b) b))
              (init (if (and (consp b) (consp (cdr b))) (cadr b) nil))
-             (env (if sequential (%apply-declared-types new body) env)))
+             (declared (assoc var types :test #'equal))
+             (env (if sequential new env)))
         ;; env-extend-stack returns (NEW-ENV . SLOT) — a cons, despite its
         ;; docstring's "values"; the image's checked accessors caught the
         ;; mismatch (the host's unchecked ones did not).
@@ -18786,9 +18791,11 @@
                    (setf (binding-dtype bb) 'single-float)))
                 ((%inferred-vector-local-p var init (if sequential nil bindings) (strip-declares body) env)
                  (let ((bb (car (compile-env-bindings new))))
-                   (setf (binding-dtype bb) (%fp-kind-dtype :vector))))))))
-    (%apply-declared-types new body)
-    new))
+                   (setf (binding-dtype bb) (%fp-kind-dtype :vector)))))
+          (when declared
+            (setf (binding-dtype (car (compile-env-bindings new))) (cdr declared)))
+          (setq own (+ own 1)))))
+    (%apply-declared-types new body own)))
 
 (defun %fp-scope-call-free-p (form env depth)
   "T when FORM compiles to code that executes no CALL (conservative whitelist)."

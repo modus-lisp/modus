@@ -6,9 +6,9 @@ import Mvmproof.X64
 `X64.lean`'s machine has no rule for `syscall`: what one does is up to the kernel.  Here the
 kernel is a list of answers settled in advance, `κ i` the answer to the `i`-th call: the word it
 leaves in RAX and the bytes it writes.  What is proved for every `κ` is proved for whatever the
-kernel does, as long as it returns to the instruction after the call with the other registers,
-the FS base and the rest of memory as they were.  The calls that do not (`nrOk`) the machine
-does not get past.
+kernel does, as long as it returns to the instruction after the call with the other registers and
+the rest of memory as they were, and the FS and GS bases too unless the call was to set one
+(`Bases.after`).  The calls that do not (`KCall.ok`) the machine does not get past.
 
 `rdtscp` is such a call too: the time stamp comes from outside, the answer's word.
 
@@ -35,21 +35,35 @@ structure KCall where
   deriving DecidableEq, Repr
 
 /-- The kernel's answer: the result, and the bytes it writes.  After a switch away: the bytes the others
-wrote, and the registers as the jump back leaves them. -/
+wrote, and the registers and the FS and GS bases as the jump back leaves them. -/
 structure Ans where
   ret : UInt64
   wr : Nat → Option UInt8 := fun _ => none
   reg : Nat → UInt64 := fun _ => 0
+  fs : UInt64 := 0
+  gs : UInt64 := 0
+
+/-- The segment bases: the window FS is on, and the CPU's own words. -/
+structure Bases where
+  fs : UInt64
+  gs : UInt64
 
 /-- Memory after the kernel's writes. -/
 def Ans.put (a : Ans) (M : Nat → UInt8) : Nat → UInt8 := fun x => (a.wr x).getD (M x)
 
-/-- The calls that return to the next instruction, the registers but RAX, RCX and R11, the FS
-base and the stack kept: not `rt_sigreturn`, `clone`, `vfork` and `clone3` (a child on another
-stack, or on ours), `exit`, `arch_prctl` (it can move FS) and `exit_group`.  (`execve` returns
+/-- The calls that return to the next instruction, the registers but RAX, RCX and R11, the FS and GS
+bases and the stack kept: not `rt_sigreturn`, `clone`, `vfork` and `clone3` (a child on another
+stack, or on ours), `exit`, `arch_prctl` (it can move them) and `exit_group`.  (`execve` returns
 only when it fails; after `fork` both processes go on, each with its own answers.) -/
 def nrOk (nr : UInt64) : Bool :=
   !(nr == 15 || nr == 56 || nr == 58 || nr == 60 || nr == 158 || nr == 231 || nr == 435)
+
+/-- Those, and `arch_prctl(ARCH_SET_GS, _)`, `arch_prctl(ARCH_SET_FS, _)`. -/
+def KCall.ok (c : KCall) : Bool := nrOk c.nr || (c.nr == 158 && (c.a1 == 0x1001 || c.a1 == 0x1002))
+
+/-- The bases after the call `c` answered `ret`: `arch_prctl` sets one, unless it fails. -/
+def Bases.after (b : Bases) (c : KCall) (ret : UInt64) : Bases :=
+  if c.nr = 158 ∧ ret = 0 then (if c.a1 = 0x1002 then { b with fs := c.a2 } else { b with gs := c.a2 }) else b
 
 /-- One call as the machine made it: the call, and memory then; or a reading of the time-stamp
 counter; or a switch away, through the save area at `a`, and memory then. -/
@@ -57,6 +71,8 @@ inductive KEv where
   | sys (c : KCall) (mem : Nat → UInt8)
   | tsc
   | away (a : UInt64) (mem : Nat → UInt8)
+
+def X.sb (m : X) : Bases := ⟨m.fs, m.gs⟩
 
 def X.kcall (m : X) : KCall := ⟨m.reg 0, m.reg 7, m.reg 6, m.reg 2, m.reg 10, m.reg 8, m.reg 9⟩
 
@@ -94,10 +110,11 @@ def SysAt (code : List UInt8) (base : Nat) (m : X) (len : Nat) : Prop :=
   base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (.syscall, len)
 
 /-- Back from a call answered `a`: RAX the answer, RCX the next instruction's address, R11 (the
-flags word) and the flags anything. -/
+flags word) and the flags anything, the bases what the call made them. -/
 def X.back (m : X) (len : Nat) (a : Ans) (r11 : UInt64) (zf sf cf of : Bool) : X :=
   { m with rip := m.rip + len, zf := zf, sf := sf, cf := cf, of := of, mem := a.put m.mem,
-           reg := upd (upd (upd m.reg 1 (UInt64.ofNat (m.rip + len))) 11 r11) 0 a.ret }
+           reg := upd (upd (upd m.reg 1 (UInt64.ofNat (m.rip + len))) 11 r11) 0 a.ret,
+           fs := (m.sb.after m.kcall a.ret).fs, gs := (m.sb.after m.kcall a.ret).gs }
 
 /-- RIP is at an `rdtscp`. -/
 def TscAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
@@ -112,10 +129,9 @@ def X.ticked (m : X) (w aux : UInt64) : X :=
 def JmpAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
   base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (.jmpReg 0, 2)
 
-/-- After another context's `jmp rax` back: its registers and memory, RIP its RAX, the bases of FS and
-GS as they were here.  The flags and the FP registers are anything (`j`'s). -/
+/-- After another context's `jmp rax` back: its registers, bases and memory, RIP its RAX.  The flags and the FP registers are anything (`j`'s). -/
 def X.landed (m : X) (a : Ans) (j : X) : X :=
-  { j with rip := (a.reg 0).toNat, reg := a.reg, mem := a.put m.mem, fs := m.fs, gs := m.gs }
+  { j with rip := (a.reg 0).toNat, reg := a.reg, mem := a.put m.mem, fs := a.fs, gs := a.gs }
 
 /-- RIP is at the float instruction `i`, `len` bytes. -/
 def SseAt (code : List UInt8) (base : Nat) (m : X) (i : FI) (len : Nat) : Prop :=
@@ -124,7 +140,7 @@ def SseAt (code : List UInt8) (base : Nat) (m : X) (i : FI) (len : Nat) : Prop :
 /-- One step with the kernel: an instruction (a float one apart), or a call. -/
 inductive StepK (κ : Nat → Ans) (code : List UInt8) (base : Nat) : X → List KEv → X → List KEv → Prop
   | step {m m' l} : Step code base m m' → StepK κ code base m l m' l
-  | sys {m l len r11 zf sf cf of} : SysAt code base m len → nrOk (m.reg 0) = true →
+  | sys {m l len r11 zf sf cf of} : SysAt code base m len → m.kcall.ok = true →
       StepK κ code base m l (m.back len (κ l.length) r11 zf sf cf of) (.sys m.kcall m.mem :: l)
   | tsc {m l aux} : TscAt code base m → StepK κ code base m l (m.ticked (κ l.length).ret aux) (.tsc :: l)
   | sse {m l i len} : SseAt code base m i len → StepK κ code base m l (i.exec (m.rip + len) m) l
@@ -150,33 +166,7 @@ theorem ReachesK.trans {P Q : X → List KEv → Prop} {m : X} {l : List KEv} (h
 theorem ReachesK.mono {P Q : X → List KEv → Prop} {m : X} {l : List KEv} (h : ReachesK κ code base P m l)
     (hpq : ∀ m' l', P m' l' → Q m' l') : ReachesK κ code base Q m l := h.trans fun m' l' hp => .done (hpq m' l' hp)
 
-theorem StepK.fs_eq {m m' : X} {l l' : List KEv} (h : StepK κ code base m l m' l') : m'.fs = m.fs := by
-  cases h with
-  | step h => exact h.fs_eq
-  | sys => rfl
-  | tsc => rfl
-  | sse => exact FI.fs_eq _ _ _
-
-theorem ReachesK.keepFs {P : X → List KEv → Prop} {m : X} {l : List KEv} (h : ReachesK κ code base P m l) :
-    ReachesK κ code base (fun m' l' => P m' l' ∧ m'.fs = m.fs) m l := by
-  induction h with
-  | done hp => exact .done ⟨hp, rfl⟩
-  | step he _ ih => exact .step he fun m' l' hs => (ih m' l' hs).mono fun _ _ ⟨hp, e⟩ => ⟨hp, e.trans hs.fs_eq⟩
-  | away hj _ ih => exact .away hj ih
-
-theorem StepK.gs_eq {m m' : X} {l l' : List KEv} (h : StepK κ code base m l m' l') : m'.gs = m.gs := by
-  cases h with
-  | step h => obtain ⟨_, _, _, _, hx⟩ := h; exact hx.same.2.2
-  | sys => rfl
-  | tsc => rfl
-  | sse => exact FI.gs_eq _ _ _
-
-theorem ReachesK.keepGs {P : X → List KEv → Prop} {m : X} {l : List KEv} (h : ReachesK κ code base P m l) :
-    ReachesK κ code base (fun m' l' => P m' l' ∧ m'.gs = m.gs) m l := by
-  induction h with
-  | done hp => exact .done ⟨hp, rfl⟩
-  | step he _ ih => exact .step he fun m' l' hs => (ih m' l' hs).mono fun _ _ ⟨hp, e⟩ => ⟨hp, e.trans hs.gs_eq⟩
-  | away hj _ ih => exact .away hj ih
+theorem Same.sb {m m' : X} (h : Same m m') : m'.sb = m.sb := by unfold X.sb; rw [h.1, h.2.2]
 
 /-- An instruction that `Exec` knows is not a call. -/
 theorem Step.stepK {m m' m'' : X} {l l' : List KEv} (h : Step code base m m') (h' : StepK κ code base m l m'' l') :
@@ -209,7 +199,7 @@ theorem ReachesK.atF {P : X → List KEv → Prop} {m : X} {l : List KEv} {r : N
 
 /-- One system call. -/
 theorem ReachesK.sys {P : X → List KEv → Prop} {m : X} {l : List KEv} {len : Nat} (hs : SysAt code base m len)
-    (hn : nrOk (m.reg 0) = true)
+    (hn : m.kcall.ok = true)
     (h : ∀ r11 zf sf cf of, ReachesK κ code base P (m.back len (κ l.length) r11 zf sf cf of) (.sys m.kcall m.mem :: l)) : ReachesK κ code base P m l := by
   refine .step ⟨_, _, .sys (r11 := 0) (zf := false) (sf := false) (cf := false) (of := false) hs hn⟩ fun m' l' h' => ?_
   cases h' with

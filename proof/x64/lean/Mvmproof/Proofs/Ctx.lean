@@ -160,12 +160,12 @@ theorem leave_run {q : Nat} (hh : HasAt code base a (ctxLoadT q) b) (hm : m.rip 
     rw [g6, g5, g4, g3, g2, e1]
 
 /-- Where a switch back lands: `B` at `ml` the activation as it left, `m'` right after the jump back. -/
-theorem ARep.back2 {c : Ctx} {KB : Nat → Bool} {B : Act} {ml m' : X} {HM HMl M : Nat → UInt8} {r : Nat → UInt64} {len h : Nat} {w : List Ev}
+theorem ARep.back2 {c : Ctx} {KB : Nat → Bool} {B : Act} {ml m' : X} {HM HMl M : Nat → UInt8} {r : Nat → UInt64} {len h : Nat} {b : Bases} {w : List Ev}
     (hB : ARep { c with HM := HMl } KB B ml) (hle : len ≤ B.stack.length)
     (hag : ∀ x : Nat, (ml.reg 4).toNat ≤ x → x < c.hi → m'.mem x = ml.mem x)
     (hr : m'.reg = r) (r5 : r 5 = c.bp) (r4 : (r 4).toNat + frameBytes c.n + 8 * len = c.bp.toNat)
     (heap : ∀ x, c.O x → m'.mem x.toNat = M x.toNat) (hH : ∀ x, c.H x → m'.mem x.toNat = HM x.toNat) :
-    ARep { c with HM := HM } (kBack2 KB) (B.back2 r M len h w) m' := by
+    ARep { c with HM := HM } (kBack2 KB) (B.back2 r M b len h w) m' := by
   have hgB := hB.geo; have hbB := hB.bp; have htB := hB.top; have hhB := hB.hi; have hlB := hB.low
   dsimp only at hgB hbB htB hhB hlB
   unfold frameBytes at hgB r4

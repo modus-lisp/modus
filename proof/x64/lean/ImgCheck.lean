@@ -265,7 +265,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .chk ck d a b =>
     ({ x with k := ofK (kAfter (chkOp ck d a b) K) }, rd [a, b] ++ (if (chkOp ck d a b).ok then [] else ["not ok"]))
   | .fr o =>
-    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none, 0, 0, [], fun _ => none⟩ o) }
+    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none, 0, 0, [], fun _ => none, ⟨0, 0⟩⟩ o) }
     let bad := rd (usesF o)
     match o with
     | .push r => ({ x' with stk := K r :: x.stk }, [])

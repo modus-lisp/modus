@@ -286,12 +286,12 @@ theorem halves (w : UInt64) : (w &&& (0xFFFFFFFF : UInt64)) ||| (w >>> 32) <<< 3
   simp only [Nat.shiftLeft_eq, Nat.reducePow]; omega
 
 theorem clock_run {κ : Nat → Ans} {l : List KEv} (hh : HasAt code base a clockT b) (hm : m.rip = a) (hsp : 40 ≤ (m.reg 4).toNat) :
-    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.fs = m.fs ∧ l' = .tsc :: l ∧ m'.reg 0 = (κ l.length).ret <<< 1 ∧
+    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ l' = .tsc :: l ∧ m'.reg 0 = (κ l.length).ret <<< 1 ∧
       (∀ p, p ≠ 0 → m'.reg p = m.reg p) ∧ ∀ x, Below m 40 x → m'.mem x = m.mem x) m l := by
   obtain ⟨hb, he, rest, hd⟩ := hh
   unfold clockT at he hd
   simp only [List.append_assoc] at hd
-  refine (sl_run (is := [.push 1, .push 2]) (cap := 5) hsp (by unfold clockPre; dec) (x := (m.reg, [])) rfl hb hd hm (.start m 5)).keepFs.transK fun m1 ⟨⟨r1, s1⟩, f1⟩ => ?_
+  refine (sl_run (is := [.push 1, .push 2]) (cap := 5) hsp (by unfold clockPre; dec) (x := (m.reg, [])) rfl hb hd hm (.start m 5)).keepX.transK fun m1 ⟨⟨r1, s1⟩, f1⟩ => ?_
   have hd1 := drop_at hb hd
   refine ReachesK.tsc ⟨by omega, by rw [r1, hd1]; rfl⟩ fun aux => ?_
   have s2 := ((s1.reg (m' := { m1 with reg := upd m1.reg 1 aux }) (by decide) rfl rfl).reg
@@ -299,7 +299,7 @@ theorem clock_run {κ : Nat → Ans} {l : List KEv} (hh : HasAt code base a cloc
     (m' := m1.ticked (κ l.length).ret aux) (by decide) rfl rfl
   have hd2 : code.drop (a + clockPre.length + 3 - base) = clockPost ++ rest := drop_at (by omega) hd1
   refine (sl_run (is := [.shImm .shl 2 32, .alu .or 0 2, .shImm .shl 0 1, .pop 2, .pop 1]) hsp (by unfold clockPost; dec) rfl (by omega) hd2
-    (by show m1.rip + 3 = _; rw [r1]) s2).keepFs.monoK fun m' ⟨⟨r', s'⟩, f'⟩ => ⟨?_, f'.trans f1, rfl, ?_, fun p p0 => ?_, fun x hx => s'.oth x hx⟩
+    (by show m1.rip + 3 = _; rw [r1]) s2).keepX.monoK fun m' ⟨⟨r', s'⟩, f'⟩ => ⟨?_, f'.sb.trans f1.sb, rfl, ?_, fun p p0 => ?_, fun x hx => s'.oth x hx⟩
   · rw [r', he]; rfl
   · rw [s'.regs 0 (by decide)]
     show (((κ l.length).ret &&& (0xFFFFFFFF : UInt64)) ||| ((κ l.length).ret >>> 32) <<< 32) <<< 1 = _
@@ -351,7 +351,7 @@ theorem trap_run {o : TrOp} (hh : HasAt code base a (emitTr o) b) (hm : m.rip = 
     refine (page_run hh hm (by unfold Env.room at hz'; omega) (hA.wout hz' hO) (by rw [e]; exact hf)).mono fun m' ⟨r, h1, h2, h3⟩ => ⟨r, ?_⟩
     rw [e] at h1 h3
     rw [x6] at h3
-    have := hA.io (m' := m') hz' (an := oneWr bumpA (read64 A.s.mem bumpA + pgSize (A.s.reg 0))) (w := A.w) (fp := A.fp)
+    have := hA.io (m' := m') hz' (an := oneWr bumpA (read64 A.s.mem bumpA + pgSize (A.s.reg 0))) (w := A.w) (fp := A.fp) (sb := A.sb)
       (K' := kTr .page K) (r' := (A.s.set 0 (read64 A.s.mem bumpA + read64 A.s.mem bumpA)).reg) (fun x hx => ?_) h2
       (fun x hx => by rw [oneWr_put]; exact h3 x hx) (fun _ => h1) (fun hk => by simp [kTr] at hk)
       (fun v v0 v16 hk => ⟨by simpa [kTr, v0, v16] using hk, by simp [S.set, upd, v0]⟩)
@@ -376,7 +376,7 @@ theorem trap_run {o : TrOp} (hh : HasAt code base a (emitTr o) b) (hm : m.rip = 
       · exact .inl h0
       · have h5 := hO (read64 A.s.mem tblA + liveOff) (by unfold TrOp.words; rw [if_neg h0]; simp)
         exact .inr ⟨hA.wout hz' h5, (hA.rdO h5).trans (hf.resolve_left h0)⟩
-    · exact hA.io (m' := m') hz' (an := { ret := 0 }) (w := A.w) (fp := A.fp) (K' := kTr (.safe lv) K)
+    · exact hA.io (m' := m') hz' (an := { ret := 0 }) (w := A.w) (fp := A.fp) (sb := A.sb) (K' := kTr (.safe lv) K)
         (r' := (A.s.set 0 (A.s.reg 19)).reg) (fun _ h => absurd rfl h) (fun p _ h6 => h3 p h6) h4 (fun _ => by rw [h2, x15]; rfl)
         (fun hk => by
           rw [h3 0 (by decide), ← vget_phys (m := m) (show phys 16 = some 0 from rfl)]

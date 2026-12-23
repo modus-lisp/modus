@@ -298,17 +298,17 @@ theorem copy_tail {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - b
 set_option maxHeartbeats 1000000 in
 /-- COPY-OVERFLOW-ARGS from the template's start to its end. -/
 theorem copy_reach {code : List UInt8} {base a b : Nat} (hh : HasAt code base a copyArgsT b)
-    {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} (hA : ARep c K A m) (hm : m.rip = a) (hfs : m.fs = c.fs)
-    (hO : ∀ i : Nat, i < 4 → c.O (c.fs + nargsA + i.toUInt64))
-    (hn : copyN (readZ A.s.mem (c.fs + nargsA) 4) ≠ 0 → 4 + copyN (readZ A.s.mem (c.fs + nargsA) 4) ≤ c.n) :
+    {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} {fs : UInt64} (hA : ARep c K A m) (hm : m.rip = a) (hfs : m.fs = fs)
+    (hO : ∀ i : Nat, i < 4 → c.O (fs + nargsA + i.toUInt64))
+    (hn : copyN (readZ A.s.mem (fs + nargsA) 4) ≠ 0 → 4 + copyN (readZ A.s.mem (fs + nargsA) 4) ≤ c.n) :
     Reaches code base (fun m' => m'.rip = b ∧ ARep c (kCopy K)
-      { A with s := A.s.clobber, slot := enterSlots A.up A.slot (copyN (readZ A.s.mem (c.fs + nargsA) 4)) } m') m := by
+      { A with s := A.s.clobber, slot := enterSlots A.up A.slot (copyN (readZ A.s.mem (fs + nargsA) 4)) } m') m := by
   obtain ⟨hb, hc, rest, hd⟩ := hh
   have hl : b = a + 82 := by rw [hc]; rfl
   subst hl
-  have val : readZ m.mem (m.fs + nargsA) 4 = readZ A.s.mem (c.fs + nargsA) 4 := by
+  have val : readZ m.mem (m.fs + nargsA) 4 = readZ A.s.mem (fs + nargsA) 4 := by
     rw [hfs]; exact readZ_congr fun i hi => hA.heap _ (hO i hi).1 (hO i hi).2
-  generalize readZ A.s.mem (c.fs + nargsA) 4 = N at hn val ⊢
+  generalize readZ A.s.mem (fs + nargsA) 4 = N at hn val ⊢
   have hk : copyN N ≤ 117 := by unfold copyN; dsimp only; split <;> omega
   have hn32 := N.toUInt32.toNat_lt
   refine stepC hd hb (by omega) (o := 0) (fC0 _ _) (by simpa using hm) ⟨_, .loadEaxFs⟩ fun m1 hx => ?_

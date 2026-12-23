@@ -26,10 +26,9 @@ structure Env where
   lo : Nat
   hi : Nat
   T : UInt64 → Prop
-  /-- the thread's window base (FS) -/
+  /-- the window this stack's handler frames are in: FS when it began, and whenever it runs a handler
+  instruction -/
   fs : UInt64 := 0
-  /-- the CPU's own words' base (GS) -/
-  gs : UInt64 := 0
   /-- the kernel's answers, `kern i` the `i`-th call's -/
   kern : Nat → Ans := fun _ => { ret := 0 }
 
@@ -665,7 +664,7 @@ theorem emitF_impl {o : FOp} (ho : o.ok) (hi : match o with
 
 /-- What the caller left at a function's first instruction, for a callee of `n` slots: the
 return address at RSP, its pushed words above, the heap outside the stack, and room. -/
-structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List (Option UInt64)) (m : X) : Prop where
+structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List (Option UInt64)) (b : Bases) (m : X) : Prop where
   regs : VRep k s m
   kspill : ∀ v, spilled v = true → k v = true
   room : E.lo + 8 + frameBytes n ≤ (m.reg 4).toNat
@@ -673,21 +672,21 @@ structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List (Optio
   big : E.hi < 2 ^ 64
   heap : ∀ x : UInt64, x.toNat < E.lo ∨ E.hi ≤ x.toNat → ¬ E.T x → m.mem x.toNat = s.mem x.toNat
   args : ∀ j w, up[j]? = some (some w) → ∀ a : UInt64, a.toNat = (m.reg 4).toNat + 8 + 8 * j → read64 m.mem a = w
-  fs : m.fs = E.fs
-  gs : m.gs = E.gs
+  fs : m.fs = b.fs
+  gs : m.gs = b.gs
 
 /-- The callee's frame, as the prologue makes it. -/
 def entryCtx (E : Env) (n : Nat) (m : X) : Ctx :=
   ⟨E, n, m.reg 4 - 8, m.reg 3, write64 m.mem (m.reg 4 - 8) (m.reg 5), m.mem⟩
 
-theorem prologue_ok {n : Nat} (hn : n ≤ 504) : Seg (prologueT n) (fun m m' => ∀ E k s up cv h h0 lg fp,
-    Entry E n k s up m → (∀ w, cv = some w → m.reg 13 = w) →
-    ARep (entryCtx E n m) k ⟨s.clobber, [], fun _ => none, up, cv, h, h0, lg, fp⟩ m') := by
+theorem prologue_ok {n : Nat} (hn : n ≤ 504) : Seg (prologueT n) (fun m m' => ∀ E k s up cv h h0 lg fp b,
+    Entry E n k s up b m → (∀ w, cv = some w → m.reg 13 = w) →
+    ARep (entryCtx E n m) k ⟨s.clobber, [], fun _ => none, up, cv, h, h0, lg, fp, b⟩ m') := by
   unfold prologueT
   refine ((((seg_push (by decide : R16 5)).seq (seg_movRR (by decide : R16 5) (by decide : R16 4))).seq
     (seg_aluImm (op := .sub) (by decide) (by decide : R16 4) (imm := (frameBytes n : Int))
       (by unfold frameBytes; omega) (by unfold frameBytes; omega))).seq (seg_store (by decide : R16 3) 0xF8)).mono
-    fun m m4 ⟨m3, ⟨m2, ⟨m1, h1, h2⟩, h3⟩, h4⟩ E k s up cv _ _ _ _ hE hcv => ?_
+    fun m m4 ⟨m3, ⟨m2, ⟨m1, h1, h2⟩, h3⟩, h4⟩ E k s up cv _ _ _ _ _ hE hcv => ?_
   have hr := hE.room; have ht := hE.top; have hh := hE.big
   unfold frameBytes at hr
   have e8 := sub8_toNat (r := m.reg 4) (by omega)

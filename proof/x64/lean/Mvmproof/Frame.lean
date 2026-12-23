@@ -43,6 +43,8 @@ structure Act where
   w : List Ev
   /-- what is known of the FP vregs (`Fp.lean`) -/
   fp : Nat → Option FV
+  /-- the FS and GS bases: a system call can move them, and a switch back may be on another thread -/
+  sb : Bases
 
 inductive FOp where
   | push (r : Nat)

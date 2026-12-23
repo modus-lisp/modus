@@ -1,6 +1,6 @@
 /* The system-call traps' bytes (Program.lean: sysT, serialT, exitT) on this CPU and kernel:
    random registers in, the registers out and what the call did checked.
-   gcc -no-pie -w -o systraps systraps.c && ./systraps    (writes f.bin here; exit 0 = all as the spec says) */
+   gcc -no-pie -fno-stack-protector -w -o systraps systraps.c && ./systraps    (writes f.bin here; exit 0 = all as the spec says) */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdint.h>
@@ -37,6 +37,13 @@ static void rnd(void){ for(int i=0;i<16;i++) in[i]=((uint64_t)random()<<33)^((ui
 static void same(const char*nm,int skip0){ for(int i=0;i<16;i++){ if(i==4||i==0||i==6) continue; if(in[i]!=out[i]){bad++;printf("BAD %s r%d %lx %lx\n",nm,i,in[i],out[i]);} }
   if(sp0!=sp1){bad++;printf("BAD %s rsp\n",nm);} }
 #define CK(c) do{ if(!(c)){bad++;printf("BAD line %d\n",__LINE__);} else ok++; }while(0)
+/* arch_prctl(op, w) through the trap; the bases before and after.  No libc call while FS is moved. */
+static long prctl_(long c,void*a){ long r; __asm__ volatile("syscall":"=a"(r):"0"(158L),"D"(c),"S"(a):"rcx","r11","memory"); return r; }
+static uint64_t b0[2],b1[2];
+static void __attribute__((noinline)) setb(uint64_t op,uint64_t w){
+  prctl_(0x1003,&b0[0]); prctl_(0x1004,&b0[1]);
+  in[6]=2*158; in[7]=2*op; in[8]=2*w; tramp();
+  prctl_(0x1003,&b1[0]); prctl_(0x1004,&b1[1]); prctl_(0x1002,(void*)b0[0]); prctl_(0x1001,(void*)b0[1]); }
 int main(int ac,char**av){ int ok=0;
  page=mmap(0,4096,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
  
@@ -44,6 +51,10 @@ int main(int ac,char**av){ int ok=0;
  load(H[1]); /* three */
  for(int k=0;k<20;k++){ rnd(); in[6]=2*SYS_pread64; in[7]=2*fd; in[8]=(uint64_t)rb*2; in[9]=2*(k+1); memset(rb,0,64); tramp(); same("three",0); CK(out[0]==2*(k+1)&&out[6]==out[0]); CK(!memcmp(rb,buf,k+1)&&rb[k+1]==0); }
  rnd(); in[6]=2*SYS_close; in[7]=2*999; tramp(); same("three-err",0); CK((int64_t)out[6]==2*-9);
+ /* the bases: the one asked for set and the other kept, or on an address that is none both kept (Kernel.lean: Bases.after) */
+ for(int k=0;k<200;k++){ int g=k&1, e=(k>>1)%8==7; uint64_t w=e? 0x0800000000000000ULL+k : ((uint64_t)random()<<16)&0x7fffffffffffULL;
+   rnd(); setb(g?0x1001:0x1002,w); same("bases",0); CK(out[0]==out[6]); CK(e? (int64_t)out[0]==-2 : out[0]==0);
+   CK(b1[g]==(e?b0[g]:w)); CK(b1[!g]==b0[!g]); }
  load(H[2]); /* six: mmap(0,4096,PROT_READ,MAP_SHARED,fd,4096) */
  { rnd(); in[6]=2*SYS_mmap; in[7]=0; in[8]=2*4096; in[9]=2*PROT_READ; in[3]=2*MAP_SHARED; in[1]=2*fd; in[2]=2*4096; tramp(); same("six",0); CK(out[0]==out[6]); char*p=(char*)(out[0]>>1); CK((int64_t)out[0]>0&&!memcmp(p,buf+4096,4096)); }
  load(H[3]); /* mapS */

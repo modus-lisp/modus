@@ -320,7 +320,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `Runs.exit` and `Runs.sysX` end the run in `Ends.exit`; `callX`, `callIndX` pass it out.
    `function_returns` now also says that the kernel was asked what the spec says, in that order.
 
-   Not covered by the rules: `rt_sigreturn`, `clone`, `vfork`, `clone3`, `exit`, `arch_prctl`.
+   Not covered by the rules: `rt_sigreturn`, `clone`, `vfork`, `clone3`, `exit` (`arch_prctl`: item 21).
    In the image `clone` is called at 2 places and `arch_prctl` at 4; at 11 of the 177 places the
    number is computed.  A signal handler, or another thread writing memory, is not in the model.
 
@@ -403,7 +403,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    What the rules say and do not: the words are the program's (outside the stack and the tables),
    so a run that reads per-CPU words needs a GS base that points at such words.  A thread sets its
-   GS base with `arch_prctl`, a system call the model leaves out: the theorem starts after it.  `atomic-xchg` and
+   GS base with `arch_prctl`, a system call the model left out then (item 21 has it): the theorem starts after it.  `atomic-xchg` and
    `fence` are one thread's: the exchange is a load and a store with nothing between, the fence
    nothing.  That other CPUs see it so is not stated.
 
@@ -505,13 +505,10 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    **Assumed, not proved:**
    - that something switches back as described: `Runs.resume`'s premises on the answer (the address,
      RBP and RSP of a context saved in this frame);
-   - that the others write nothing of this stack or of its handler window (`Env.aside`), and leave FS and
-     GS as they were (`X.landed`).
+   - that the others write nothing of this stack or of its handler window (`Env.aside`).
    A theorem that weaves several stacks' runs into one run of the machine would discharge these; it is
    not written.
-   **Not covered:** `%co-enter` (net/hosted-coroutines.lisp) calls `arch_prctl(SET_FS)` just before its
-   `restore-context`, each coroutine having its own handler window.  `nrOk` has no rule for that call,
-   so no run goes through the hosted coroutines' own switch yet, though every instruction of it has a spec.
+   `%co-enter`'s own `arch_prctl(SET_FS)` just before its `restore-context` is item 21.
 
    Checked: 40 templates, none different; 200,000 runs on the CPU (the way in, the way back, the switch
    away), none wrong; 17 planted errors, all caught by both.  The flow check gives each `save-ctx` its
@@ -521,7 +518,22 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    37 instructions: 51 -> 14; 9,200 of 9,209 functions have every instruction specified.  No bug found
    in the translator.
 
-Left: the weave theorem and the `SET_FS` rule above; and by count (14), in 9 functions:
+21. **FS and GS as they run** (`Kernel.lean`: `Bases`, `Bases.after`, `KCall.ok`; `Act.sb`).  The bases
+   were fixed for a whole run.  They are not: `%co-enter` moves FS to the next coroutine's window before it
+   leaves; `%ar-set-fs` and `%arch-set-thread-delta` return with FS moved; an actor may be resumed on another
+   thread, with another GS.  So the bases are part of an activation's state, a call returns them
+   (`Ends.ret`), and a switch back lands with the ones it was made with.  `arch_prctl` with `SET_FS` or
+   `SET_GS` sets one when the kernel answers 0 and neither when it does not.
+
+   `E.fs` is now only the window where this stack's handler frames are.  The four handler instructions
+   (`setjmp`, its landing, `clear-handler`, `longjmp`) want FS there; everything else goes by where FS is.
+
+   Checked: the full build, the templates and the image as before (no template changed); `tools/systraps.c`
+   sets each base through the trap on the real kernel, some of them to an address it refuses: 200 calls,
+   none wrong.  `fs_ok` (`Example.lean`) is `%ar-set-fs`'s shape: it returns with FS moved.
+   No instruction more has a spec: every instruction of `%co-enter` had one, and no run could go through it.
+
+Left: the weave theorem above; and by count (14), in 9 functions:
 
 - 6 traps: `#x0544` 2 (collect now), `#x0540` 2 (`clone`), `#x0520` (signal handlers), `#x0400`
   (AP-SCHEDULER).

@@ -46,7 +46,7 @@ theorem FRep.set {fp : Nat → Option FV} {m m' : X} (h : FRep fp m) {d : Nat} {
 def FSeg (c : List UInt8) (R : X → X → Prop) : Prop :=
   ∀ (κ : Nat → Ans) (code rest : List UInt8) (base a : Nat), base ≤ a → code.drop (a - base) = c ++ rest →
     ∀ (m : X) (l : List KEv), m.rip = a →
-      ReachesK κ code base (fun m' l' => l' = l ∧ m'.rip = a + c.length ∧ m'.fs = m.fs ∧ R m m') m l
+      ReachesK κ code base (fun m' l' => l' = l ∧ m'.rip = a + c.length ∧ m'.sb = m.sb ∧ R m m') m l
 
 theorem FSeg.mono {c : List UInt8} {R R' : X → X → Prop} (h : FSeg c R) (hr : ∀ m m', R m m' → R' m m') : FSeg c R' :=
   fun κ code rest base a hb hd m l hm => (h κ code rest base a hb hd m l hm).mono
@@ -54,7 +54,7 @@ theorem FSeg.mono {c : List UInt8} {R R' : X → X → Prop} (h : FSeg c R) (hr 
 
 theorem Seg.toF {c : List UInt8} {R : X → X → Prop} (h : Seg c R) : FSeg c (fun m m' => R m m' ∧ m'.xmm = m.xmm) :=
   fun _ code rest base a hb hd m _ hm => (h code rest base a hb hd m hm).keepX.monoK
-    fun _ ⟨⟨r, h⟩, s⟩ => ⟨rfl, r, s.1, h, s.2.1⟩
+    fun _ ⟨⟨r, h⟩, s⟩ => ⟨rfl, r, s.sb, h, s.2.1⟩
 
 theorem FSeg.seq {c1 c2 : List UInt8} {R1 R2 : X → X → Prop} (h1 : FSeg c1 R1) (h2 : FSeg c2 R2) :
     FSeg (c1 ++ c2) (fun m m'' => ∃ m', R1 m m' ∧ R2 m' m'') := by
@@ -73,11 +73,11 @@ theorem FSeg.sse {c : List UInt8} {i : FI} (hd : ∀ here rest, fetch here (c ++
   intro κ code rest base a hb hdrop m l hm
   subst hm
   exact .sse (i := i) (len := c.length) ⟨hb, by rw [hdrop]; exact hd _ rest⟩
-    (.done ⟨rfl, FI.rip_eq _ _ _, FI.fs_eq _ _ _, _, rfl⟩)
+    (.done ⟨rfl, FI.rip_eq _ _ _, by unfold X.sb; rw [FI.fs_eq, FI.gs_eq], _, rfl⟩)
 
 theorem FSeg.at {c : List UInt8} {R : X → X → Prop} (h : FSeg c R) {κ : Nat → Ans} {code : List UInt8} {base a b : Nat}
     (hh : HasAt code base a c b) {m : X} {l : List KEv} (hm : m.rip = a) :
-    ReachesK κ code base (fun m' l' => l' = l ∧ m'.rip = b ∧ m'.fs = m.fs ∧ R m m') m l := by
+    ReachesK κ code base (fun m' l' => l' = l ∧ m'.rip = b ∧ m'.sb = m.sb ∧ R m m') m l := by
   obtain ⟨hb, rfl, rest, hd⟩ := hh
   exact h κ code rest base a hb hd m l hm
 
@@ -121,7 +121,7 @@ theorem ARep.fpw (h : ARep c K A m) (fp : Nat → Option FV) : ARep c K { A with
 theorem ARep.scratch (h : ARep c K A m) {n : Nat} (hz : c.room m n) (hr : ∀ p, p ≠ 0 → m'.reg p = m.reg p)
     (hm : ∀ x, Below m n x → m'.mem x = m.mem x) :
     ARep c (fun v => K v || v == 16) { A with s := A.s.clobber } m' :=
-  h.io hz (an := { ret := 0 }) (w := A.w) (fp := A.fp) (fun _ h => absurd rfl h) (fun p h0 _ => hr p h0) hm
+  h.io hz (an := { ret := 0 }) (w := A.w) (fp := A.fp) (sb := A.sb) (fun _ h => absurd rfl h) (fun p h0 _ => hr p h0) hm
     (fun hk => by
       rw [hr 6 (by decide), ← vget_phys (m := m) (show phys 0 = some 6 from rfl)]
       exact h.regs 0 (by decide) (by simpa using hk))

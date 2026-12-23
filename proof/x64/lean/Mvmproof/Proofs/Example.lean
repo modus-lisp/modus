@@ -71,8 +71,8 @@ theorem canAdd {E : Env} {K : Nat → Bool} {s : S} {d a b : Nat} (hd : okReg d)
     (ka : K a = false) (kb : K b = false) : Can false E K s (.add d a b) :=
   ⟨⟨hd, ha, hb⟩, by simp [uses, ka, kb], nofun, nofun, nofun, nofun, nofun⟩
 
-theorem exRuns (E : Env) (s : S) (up : List (Option UInt64)) : ∃ r Kr,
-    Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none⟩ exK (.ret r Kr []) ∧ Kr 16 = false ∧
+theorem exRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) : ∃ r Kr,
+    Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none, b⟩ exK (.ret r Kr b []) ∧ Kr 16 = false ∧
       r.reg 16 = s.reg 0 + s.reg 1 + s.reg 1 + s.reg 0 ∧ r.mem = s.mem := by
   refine ⟨_, _, .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (0 : Nat) < 20 by decide) (fun _ h => nomatch h) rfl <|
     .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <|
@@ -84,15 +84,81 @@ theorem exRuns (E : Env) (s : S) (up : List (Option UInt64)) : ∃ r Kr,
 
 /-- Called with `a` in RSI and `b` in RDI, 400 bytes of stack and no handler armed, the code returns
 with `2a + 2b` in RAX, the kernel not asked for anything. -/
-theorem ex_ok {E : Env} (hap : E.Apart) (hw : E.Hw) {s : S} {m : X} (hr : m.rip = 0x400000)
-    (hE : Entry E 8 exK s [] m) (hz : (m.reg 4).toNat = E.lo + 400) (h0 : read64 m.mem (E.fs + hDepth) = 0) : ReachesK E.kern exCode 0x400000 (fun m' l =>
+theorem ex_ok {E : Env} (hap : E.Apart) (hw : E.Hw) {s : S} {b : Bases} {m : X} (hr : m.rip = 0x400000)
+    (hE : Entry E 8 exK s [] b m) (hz : (m.reg 4).toNat = E.lo + 400) (h0 : read64 m.mem (E.fs + hDepth) = 0) : ReachesK E.kern exCode 0x400000 (fun m' l =>
       l = [] ∧ m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧
       m'.reg 0 = m.reg 6 + m.reg 7 + m.reg 7 + m.reg 6) m [] := by
-  obtain ⟨r, Kr, h, hk, hv, _⟩ := exRuns E s []
+  obtain ⟨r, Kr, h, hk, hv, _⟩ := exRuns E s [] b
   refine (function_returns exPlaced hap hw nofun rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
     rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ (l := []) trivial).mono
       fun m' l' ⟨hl, h1, h2, _, _, h5, _⟩ => ⟨List.eq_nil_of_length_eq_zero hl.length, h1, h2, ?_⟩
   rw [h5 16 0 rfl (by decide) hk, hv, ← hE.regs 0 (by decide) rfl, ← hE.regs 1 (by decide) rfl]; rfl
+
+/-! ## A function that moves FS
+
+    0: trap 0x502;  ret
+
+Called with 158, 0x1002 and a window's base (fixnums) it is `%ar-set-fs`: it returns with FS there. -/
+
+def fsProg : Prog where
+  fn
+    | 0 => some ⟨0, [.sys .three, .ret]⟩
+    | _ => none
+  ptr _ := none
+
+def fsCode : List UInt8 := prologueT 0 ++ sysT .three ++ retT
+
+def fsAdr (_ i : Nat) : Nat := 0x400000 + [12, 77, 86].getD i 0
+
+set_option maxRecDepth 8000 in
+theorem fsPlaced : Placed fsProg false fsCode 0x400000 (fun _ => 0x400000) (fun _ => 0x400000) fsAdr where
+  pad _ _ _ := .inl rfl
+  lab _ _ _ h := by cases h
+  pro f F h := by
+    match f, h with
+    | 0, h => cases h; exact ⟨by decide, by decide, by decide, fsCode.drop 12, by decide⟩
+  ins f F pc i h hi := by
+    match f, h with
+    | 0, h =>
+      cases h
+      match pc, hi with
+      | 0, hi => cases hi; exact ⟨by decide, by decide, fsCode.drop 77, by decide⟩
+      | 1, hi => cases hi; exact ⟨by decide, by decide, fsCode.drop 86, by decide⟩
+  low f i := by
+    unfold fsAdr
+    have : ∀ l : List Nat, (∀ x ∈ l, x < 200) → l.getD i 0 < 200 := fun l h => by
+      rw [List.getD_eq_getElem?_getD]
+      cases e : l[i]? with
+      | none => decide
+      | some x => exact h x (List.mem_of_getElem? e)
+    have := this [12, 77, 86] (by decide)
+    omega
+  ptr w g h := by cases h
+
+/-- V0-V3 are known. -/
+def fsK : Nat → Bool := fun v => !decide (v < 4)
+
+/-- The kernel answering 0, the function returns with FS at `w` and GS where it was. -/
+theorem fs_ok {E : Env} (hap : E.Apart) (hw : E.Hw) {s : S} {b : Bases} {w : UInt64} {m : X} (hr : m.rip = 0x400000)
+    (hE : Entry E 0 fsK s [] b m) (hz : (m.reg 4).toNat = E.lo + 400) (h0 : read64 m.mem (E.fs + hDepth) = 0)
+    (r0 : s.reg 0 = 2 * 158) (r1 : s.reg 1 = 2 * 0x1002) (r2 : sarW (s.reg 2) 1 = w)
+    (k0 : (E.kern 0).ret = 0) (kw : ∀ x, (E.kern 0).wr x = none) :
+    ReachesK E.kern fsCode 0x400000 (fun m' _ =>
+      m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧ m'.fs = w ∧ m'.gs = b.gs) m [] := by
+  have fit : Fits 0 ([] : List (Option UInt64)).length 400 := Nat.le_of_ble_eq_true rfl
+  have hc : SysK.three.call s.clobber.reg = ⟨158, 0x1002, w, sarW (s.reg 3) 1, 0, 0, 0⟩ := by
+    show (⟨sarW (s.reg 0) 1, sarW (s.reg 1) 1, sarW (s.reg 2) 1, sarW (s.reg 3) 1, 0, 0, 0⟩ : KCall) = _
+    rw [r0, r1, r2]; rfl
+  have h : Runs E fsProg false 0 0 400 ⟨s.clobber, [], fun _ => none, [], none, 0, 0, [], fun _ => none, b⟩ fsK
+      (.ret _ _ (b.after (SysK.three.call s.clobber.reg) (E.kern 0).ret) _) :=
+    .sys rfl fit rfl (Nat.le_of_ble_eq_true rfl) (fun v hv => by have : v < 4 := hv; simp [fsK, this]) (by rw [hc]; rfl)
+      (fun x hx => absurd (kw x) hx) <| .ret rfl fit rfl rfl
+  refine (function_returns fsPlaced hap hw nofun rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
+    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ (l := []) trivial).mono
+      fun m' l' ⟨_, h1, h2, _, _, _, _, _, _, hb⟩ => ?_
+  rw [hc, k0] at hb
+  have e := X.sb_eq hb
+  exact ⟨h1, h2, e.1, e.2⟩
 
 /-! ## A switch away and back
 
@@ -151,11 +217,11 @@ def swK : Nat → Bool := fun v => !(v == 1 || v == 4)
 
 /-- With 400 bytes of stack, V4 naming an area of the program's, and the outside switching back to
 what `save-ctx` put there, the function returns 2. -/
-theorem swRuns (E : Env) (s : S) (up : List (Option UInt64)) (hlo : E.lo + 400 < 2 ^ 64)
+theorem swRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) (hlo : E.lo + 400 < 2 ^ 64)
     (hO : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 4 + o + i.toUInt64))
     (hl : ∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) (ha : E.aside (E.kern 0))
     (h0 : (E.kern 0).reg 0 = 0x400034) (h5 : (E.kern 0).reg 5 = UInt64.ofNat (E.lo + 392)) (h4 : (E.kern 0).reg 4 = UInt64.ofNat (E.lo + 296)) :
-    ∃ r Kr w, Runs E swProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none⟩ swK (.ret r Kr w) ∧
+    ∃ r Kr w, Runs E swProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none, b⟩ swK (.ret r Kr ⟨(E.kern 0).fs, (E.kern 0).gs⟩ w) ∧
       Kr 16 = false ∧ r.reg 16 = 2 := by
   have e2 : (UInt64.ofNat (E.lo + 392)).toNat = E.lo + 392 := by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
   have e6 : (UInt64.ofNat (E.lo + 296)).toNat = E.lo + 296 := by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
@@ -177,15 +243,15 @@ theorem swRuns (E : Env) (s : S) (up : List (Option UInt64)) (hlo : E.lo + 400 <
 
 /-- The bytes, run: called with 400 bytes of stack and no handler armed, V4 naming the area, the code
 switches away once and returns 2. -/
-theorem sw_ok {E : Env} (hap : E.Apart) (hw : E.Hw) {s : S} {m : X} (hr : m.rip = 0x400000)
-    (hE : Entry E 0 swK s [] m) (hz : (m.reg 4).toNat = E.lo + 400) (h0 : read64 m.mem (E.fs + hDepth) = 0)
+theorem sw_ok {E : Env} (hap : E.Apart) (hw : E.Hw) {s : S} {b : Bases} {m : X} (hr : m.rip = 0x400000)
+    (hE : Entry E 0 swK s [] b m) (hz : (m.reg 4).toNat = E.lo + 400) (h0 : read64 m.mem (E.fs + hDepth) = 0)
     (hO : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 4 + o + i.toUInt64))
     (hl : ∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) (ha : E.aside (E.kern 0))
     (k0 : (E.kern 0).reg 0 = 0x400034) (k5 : (E.kern 0).reg 5 = UInt64.ofNat (E.lo + 392)) (k4 : (E.kern 0).reg 4 = UInt64.ofNat (E.lo + 296)) :
     ReachesK E.kern swCode 0x400000 (fun m' _ =>
       m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧ m'.reg 0 = 2) m [] := by
   have hlo : E.lo + 400 < 2 ^ 64 := by have := toNat_lt64 (m.reg 4); omega
-  obtain ⟨r, Kr, w, h, hk, hv⟩ := swRuns E s [] hlo hO hl ha k0 k5 k4
+  obtain ⟨r, Kr, w, h, hk, hv⟩ := swRuns E s [] b hlo hO hl ha k0 k5 k4
   refine (function_returns swPlaced hap hw nofun rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
     rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ (l := []) trivial).mono
       fun m' l' ⟨_, h1, h2, _, _, h5, _⟩ => ⟨h1, h2, ?_⟩

@@ -2743,6 +2743,8 @@
 (defun %string-hash (key)
   "The 32-bit hash of plain string KEY's characters (see above)."
   (declare (optimize (speed 3)))
+  ;; the character FIRST in each LOGXOR: the lane, a variable, then loads beside it; the
+  ;; other way round the lane was pushed and popped around the character's load
   (let* ((len (array-length key)) (end (- len (logand len 3))) (i 0)
          (a 2166136261) (b 3735928559) (c 1103515245) (d 2654435769))
     (declare (type (unsigned-byte 56) len end i)
@@ -2751,39 +2753,39 @@
         (progn
           (loop
             (when (>= i end) (return nil))
-            (setq a (logand (* (logxor a (the (unsigned-byte 32) (%u8-ref key i))) 16777619) #xFFFFFFFF))
-            (setq b (logand (* (logxor b (the (unsigned-byte 32) (%u8-ref key (+ i 1)))) 16777619) #xFFFFFFFF))
-            (setq c (logand (* (logxor c (the (unsigned-byte 32) (%u8-ref key (+ i 2)))) 16777619) #xFFFFFFFF))
-            (setq d (logand (* (logxor d (the (unsigned-byte 32) (%u8-ref key (+ i 3)))) 16777619) #xFFFFFFFF))
+            (setq a (logand (* (logxor (the (unsigned-byte 32) (%u8-ref key i)) a) 16777619) #xFFFFFFFF))
+            (setq b (logand (* (logxor (the (unsigned-byte 32) (%u8-ref key (+ i 1))) b) 16777619) #xFFFFFFFF))
+            (setq c (logand (* (logxor (the (unsigned-byte 32) (%u8-ref key (+ i 2))) c) 16777619) #xFFFFFFFF))
+            (setq d (logand (* (logxor (the (unsigned-byte 32) (%u8-ref key (+ i 3))) d) 16777619) #xFFFFFFFF))
             (setq i (+ i 4)))
           (loop
             (when (>= i len) (return nil))
-            (setq a (logand (* (logxor a (the (unsigned-byte 32) (%u8-ref key i))) 16777619) #xFFFFFFFF))
+            (setq a (logand (* (logxor (the (unsigned-byte 32) (%u8-ref key i)) a) 16777619) #xFFFFFFFF))
             (setq i (+ i 1))))
         (if (%prim-string32-p key)
             (progn
               (loop
                 (when (>= i end) (return nil))
-                (setq a (logand (* (logxor a (the (unsigned-byte 32) (%c32-ref key i))) 16777619) #xFFFFFFFF))
-                (setq b (logand (* (logxor b (the (unsigned-byte 32) (%c32-ref key (+ i 1)))) 16777619) #xFFFFFFFF))
-                (setq c (logand (* (logxor c (the (unsigned-byte 32) (%c32-ref key (+ i 2)))) 16777619) #xFFFFFFFF))
-                (setq d (logand (* (logxor d (the (unsigned-byte 32) (%c32-ref key (+ i 3)))) 16777619) #xFFFFFFFF))
+                (setq a (logand (* (logxor (the (unsigned-byte 32) (%c32-ref key i)) a) 16777619) #xFFFFFFFF))
+                (setq b (logand (* (logxor (the (unsigned-byte 32) (%c32-ref key (+ i 1))) b) 16777619) #xFFFFFFFF))
+                (setq c (logand (* (logxor (the (unsigned-byte 32) (%c32-ref key (+ i 2))) c) 16777619) #xFFFFFFFF))
+                (setq d (logand (* (logxor (the (unsigned-byte 32) (%c32-ref key (+ i 3))) d) 16777619) #xFFFFFFFF))
                 (setq i (+ i 4)))
               (loop
                 (when (>= i len) (return nil))
-                (setq a (logand (* (logxor a (the (unsigned-byte 32) (%c32-ref key i))) 16777619) #xFFFFFFFF))
+                (setq a (logand (* (logxor (the (unsigned-byte 32) (%c32-ref key i)) a) 16777619) #xFFFFFFFF))
                 (setq i (+ i 1))))
             (progn
               (loop
                 (when (>= i end) (return nil))
-                (setq a (logand (* (logxor a (the (unsigned-byte 32) (%word-aref key i))) 16777619) #xFFFFFFFF))
-                (setq b (logand (* (logxor b (the (unsigned-byte 32) (%word-aref key (+ i 1)))) 16777619) #xFFFFFFFF))
-                (setq c (logand (* (logxor c (the (unsigned-byte 32) (%word-aref key (+ i 2)))) 16777619) #xFFFFFFFF))
-                (setq d (logand (* (logxor d (the (unsigned-byte 32) (%word-aref key (+ i 3)))) 16777619) #xFFFFFFFF))
+                (setq a (logand (* (logxor (the (unsigned-byte 32) (%word-aref key i)) a) 16777619) #xFFFFFFFF))
+                (setq b (logand (* (logxor (the (unsigned-byte 32) (%word-aref key (+ i 1))) b) 16777619) #xFFFFFFFF))
+                (setq c (logand (* (logxor (the (unsigned-byte 32) (%word-aref key (+ i 2))) c) 16777619) #xFFFFFFFF))
+                (setq d (logand (* (logxor (the (unsigned-byte 32) (%word-aref key (+ i 3))) d) 16777619) #xFFFFFFFF))
                 (setq i (+ i 4)))
               (loop
                 (when (>= i len) (return nil))
-                (setq a (logand (* (logxor a (the (unsigned-byte 32) (%word-aref key i))) 16777619) #xFFFFFFFF))
+                (setq a (logand (* (logxor (the (unsigned-byte 32) (%word-aref key i)) a) 16777619) #xFFFFFFFF))
                 (setq i (+ i 1))))))
     (setq a (logand (* (logxor a b) 16777619) #xFFFFFFFF))
     (setq a (logand (* (logxor a c) 16777619) #xFFFFFFFF))

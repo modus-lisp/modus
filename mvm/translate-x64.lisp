@@ -1879,6 +1879,8 @@
   (test-of nil)
   (test-kind nil)
   (test-armed nil)
+  ;; the position after a POP whose PUSH was not emitted: see %X64-IDLE-PUSH-END
+  (idle-pop nil)
   (buf nil)                    ; code-buffer from x64-asm
   (mvm-bytes nil)              ; raw MVM bytecode vector
   (mvm-length 0)               ; length of bytecode region
@@ -2525,6 +2527,24 @@
   (emit-byte buf (modrm #b01 (reg-code dst) (reg-code base)))
   (emit-byte buf (logand disp #xFF)))
 
+(defun emit-li-short (buf reg imm)
+  "MOV reg, imm in the shortest form that leaves the flags alone: 5-6 bytes for a constant
+   below 2^32 (a 32-bit MOV clears the upper half), 7 for a small negative one, else the
+   10-byte MOVABS.  Not for a constant something patches later: that needs all 8 bytes
+   (EMIT-MOV-REG-IMM)."
+  (let ((v (logand imm #xFFFFFFFFFFFFFFFF)) (ext (reg-extended-p reg)))
+    (cond
+      ((< v #x100000000)
+       (when ext (emit-byte buf #x41))
+       (emit-byte buf (+ #xB8 (logand (reg-code reg) 7)))
+       (emit-u32 buf v))
+      ((>= v #xFFFFFFFF80000000)
+       (emit-byte buf (rex-prefix t nil nil ext))
+       (emit-byte buf #xC7)
+       (emit-byte buf (modrm #b11 0 (reg-code reg)))
+       (emit-u32 buf (logand v #xFFFFFFFF)))
+      (t (emit-mov-reg-imm buf reg imm)))))
+
 (defun %x64-header-part (buf d base disp part)
   "D := the PART (:SUBTAG or :LENGTH) of the header at [BASE + DISP], a tagged fixnum."
   (if (and (eq part :subtag) (<= -128 disp 127))
@@ -2570,8 +2590,32 @@
              (%x64-header-part buf d src -9 part))
          (emit-jmp buf done)
          (emit-label buf fail)
-         (emit-mov-reg-imm buf d 0)
+         (emit-li-short buf d 0)
          (emit-label buf done))))))
+
+(defun %x64-idle-push-end (state vreg pos)
+  "A PUSH of VREG ends at POS.  When what follows is one to three loads into other
+   registers and then the POP of VREG, the position after that POP, else NIL: neither the
+   PUSH nor the POP is needed.  A load here is LI, LI-CONST, MOV or a frame-slot read into a
+   register of its own, which the translator does without a scratch register.  No branch
+   may land in between."
+  (let ((bytes (translate-state-mvm-bytes state))
+        (limit (+ (translate-state-mvm-offset state) (translate-state-mvm-length state)))
+        (labels-at (translate-state-position-labels state)))
+    (when (and bytes (vreg-phys vreg))
+      (dotimes (k 4 nil)
+        (when (or (>= pos limit) (gethash pos labels-at)) (return nil))
+        (multiple-value-bind (op operands next) (decode-instruction-mv bytes pos)
+          (let ((vd (first operands)))
+            (cond
+              ((= op +op-pop+)
+               (return (and (> k 0) (eql vd vreg) next)))
+              ((and (or (= op +op-li+) (= op +op-li-const+) (= op +op-mov+)
+                        (and (= op +op-obj-ref+) (eql (second operands) +vreg-vfp+)))
+                    (vreg-phys vd)
+                    (not (eq (vreg-phys vd) (vreg-phys vreg))))
+               (setq pos next))
+              (t (return nil)))))))))
 
 (defun %x64-fact-about (state vreg)
   "What is known of VREG here: :OBJECT, :TAGGED or NIL."
@@ -4047,7 +4091,7 @@
          (let ((vd (first operands))
                (imm (second operands)))
            (let ((d (dest-phys-or-scratch vd)))
-             (emit-mov-reg-imm buf d imm)
+             (emit-li-short buf d imm)
              (maybe-store-scratch buf vd))))
 
         ((op= +op-li-const+)
@@ -4141,22 +4185,25 @@
         ((op= +op-push+)
          ;; (push Vs)
          (let* ((vs (first operands))
-                (phys (vreg-phys vs)))
-           (if phys
-               (emit-push buf phys)
-               (progn
-                 (emit-load-vreg buf vs +scratch-reg+)
-                 (emit-push buf +scratch-reg+)))))
+                (phys (vreg-phys vs))
+                (idle (%x64-idle-push-end state vs mvm-next-pos)))
+           (cond
+             (idle (setf (translate-state-idle-pop state) idle))
+             (phys (emit-push buf phys))
+             (t (emit-load-vreg buf vs +scratch-reg+)
+                (emit-push buf +scratch-reg+)))))
 
         ((op= +op-pop+)
          ;; (pop Vd)
          (let* ((vd (first operands))
                 (phys (vreg-phys vd)))
-           (if phys
-               (emit-pop buf phys)
-               (progn
-                 (emit-pop buf +scratch-reg+)
-                 (emit-store-vreg buf vd +scratch-reg+)))))
+           (cond
+             ;; its PUSH was left out
+             ((eql (translate-state-idle-pop state) mvm-next-pos)
+              (setf (translate-state-idle-pop state) nil))
+             (phys (emit-pop buf phys))
+             (t (emit-pop buf +scratch-reg+)
+                (emit-store-vreg buf vd +scratch-reg+)))))
 
         ;; ============================================
         ;; Arithmetic (tagged fixnum)
@@ -5162,7 +5209,7 @@
            (emit-jmp buf end-label)
            ;; Is a cons: load T
            (emit-label buf true-label)
-           (emit-mov-reg-imm buf d #xDEAD1009)
+           (emit-li-short buf d #xDEAD1009)
            (emit-label buf end-label)
            (maybe-store-scratch buf vd)))
 
@@ -5186,7 +5233,7 @@
            (emit-jmp buf end-label)
            ;; Not a cons (or nil) → atom returns T
            (emit-label buf true-label)
-           (emit-mov-reg-imm buf d #xDEAD1009)
+           (emit-li-short buf d #xDEAD1009)
            (emit-label buf end-label)
            (maybe-store-scratch buf vd)))
 
@@ -5940,10 +5987,9 @@
                          (emit-load-vreg buf varr 'r13)
                          (emit-add-reg-reg buf +scratch-reg+ 'r13)
                          (emit-pop buf 'r13))))))
-           ;; movzx eax, byte [scratch + 7]; tag (add rax,rax); mov d, rax
-           (emit-bytes buf #x0F #xB6 #x40 #x07)   ; movzx eax, byte [scratch+7]
-           (emit-bytes buf #x48 #x01 #xC0)        ; add rax, rax (tag as fixnum)
-           (emit-mov-reg-reg buf d 'rax)
+           ;; movzx d, byte [scratch + 7]; add d, d (tag)
+           (emit-movzx-byte-disp buf d +scratch-reg+ 7)
+           (emit-add-reg-reg buf d d)
            (maybe-store-scratch buf vd)))
 
         ((op= +op-u8-set+)
@@ -9046,10 +9092,10 @@
    atomic.  Clobbers BASE, IDX and TMP; all three must be distinct."
   (emit-mov-reg-reg buf tmp idx)
   (emit-shr-reg-imm buf tmp 6)                      ; qword index
-  (emit-shl-reg-imm buf tmp 3)
-  (emit-add-reg-reg buf base tmp)                   ; base = the qword's address
-  (emit-byte buf (logior #x48 (if (reg-extended-p idx) #x01 0)))
-  (emit-bytes buf #x83 (logior #xE0 (logand (reg-code idx) 7)) #x3F)   ; and idx, 63
+  (emit-byte buf (logior #x48 (if (reg-extended-p base) #x05 0) (if (reg-extended-p tmp) #x02 0)))
+  (emit-bytes buf #x8D (logior #x04 (ash (logand (reg-code base) 7) 3))   ; lea base, [base+tmp*8]
+              (logior #xC0 (ash (logand (reg-code tmp) 7) 3) (logand (reg-code base) 7)))
+  ;; a register BTS takes the bit number modulo 64 by itself
   (emit-mov-reg-mem buf tmp base 0)                 ; tmp = [base]
   (emit-byte buf (logior #x48 (if (reg-extended-p idx) #x04 0) (if (reg-extended-p tmp) #x01 0)))
   (emit-bytes buf #x0F #xAB (logior #xC0 (ash (logand (reg-code idx) 7) 3) (logand (reg-code tmp) 7)))  ; bts tmp, idx

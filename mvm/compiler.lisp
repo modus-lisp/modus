@@ -16062,6 +16062,10 @@
   "Compile TEST so that control falls through when it is true and branches
    to FALSE-LABEL when it is false.  DEST is scratch."
   (cond
+    ;; T and NIL themselves, as an inner test: (if (cond (a b) (t t)) ...) loaded T and
+    ;; asked whether it was NIL
+    ((eq test t) nil)
+    ((null test) (emit-ir :br false-label))
     ;; NOT ONE OF OURS: COMPILE-COMPOUND's shadowing guards, applied here too.
     ;; Every clause below matches the head by NAME (NOT, ZEROP, EQ, AND, OR,
     ;; and %COMPILE-PREDICATE-BRANCH's CHARACTERP, CONSP ...), so a head that
@@ -27292,12 +27296,10 @@
       (let ((check-reg (alloc-temp-reg))
             (cmp-reg   (alloc-temp-reg)))
         (emit-ir :obj-tag check-reg fn-call-reg)
-        (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-        (emit-ir :cmp check-reg cmp-reg)
+        (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
         (emit-ir :bne after-sym-label)
         (emit-ir :obj-subtag check-reg fn-call-reg)
-        (emit-ir :li cmp-reg (ash #x50 +fixnum-shift+))
-        (emit-ir :cmp check-reg cmp-reg)
+        (emit-ir :cmp-imm check-reg (ash #x50 +fixnum-shift+))
         (emit-ir :bne after-sym-label)
         (free-temp-reg)   ; free cmp-reg
         (free-temp-reg)) ; free check-reg
@@ -27329,13 +27331,11 @@
         ;; obj-tag check first — skips non-objects (fixnums, immediates, cons
         ;; cells) without dereferencing.
         (emit-ir :obj-tag check-reg fn-call-reg)
-        (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-        (emit-ir :cmp check-reg cmp-reg)
+        (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
         (emit-ir :bne direct-call-label)
         ;; Object-tag confirmed — now check subtag.
         (emit-ir :obj-subtag check-reg fn-call-reg)
-        (emit-ir :li cmp-reg (ash +subtag-closure+ +fixnum-shift+))
-        (emit-ir :cmp check-reg cmp-reg)
+        (emit-ir :cmp-imm check-reg (ash +subtag-closure+ +fixnum-shift+))
         (emit-ir :bne direct-call-label)
         (free-temp-reg)   ; free cmp-reg
         (free-temp-reg)) ; free check-reg
@@ -27381,8 +27381,7 @@
               (fn-save   (alloc-temp-reg))
               (not-ic-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-cons) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-cons) +fixnum-shift+))
           (emit-ir :bne not-ic-label)
           ;; cons fn → save fn, shift V0..V_{nargs-1} → V1..V_{nargs},
           ;; put fn → V0, call %FUNCALL-IC-<nargs> with (1+ nargs) args.
@@ -27419,8 +27418,7 @@
               (cmp-reg   (alloc-temp-reg))
               (not-ic-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-cons) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-cons) +fixnum-shift+))
           (emit-ir :bne not-ic-label)
           (emit-ir :push +vreg-v3+)
           (emit-ir :mov +vreg-v3+ +vreg-v2+)
@@ -27448,12 +27446,10 @@
               (fn-save   (alloc-temp-reg))
               (not-gf-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :obj-subtag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash +subtag-array+ +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash +subtag-array+ +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :mov fn-save fn-call-reg)
           (loop for i from nargs downto 1
@@ -27477,12 +27473,10 @@
               (cmp-reg   (alloc-temp-reg))
               (not-gf-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :obj-subtag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash +subtag-array+ +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash +subtag-array+ +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :push +vreg-v3+)
           (emit-ir :mov +vreg-v3+ +vreg-v2+)
@@ -27513,12 +27507,10 @@
               (cmp-reg   (alloc-temp-reg))
               (not-gf-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :obj-subtag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash +subtag-array+ +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash +subtag-array+ +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           ;; fn-call-reg = GF struct; load slot 8 = &rest stub closure and go
           ;; back through the ONE closure-call sequence above, rather than a
@@ -27652,12 +27644,10 @@
     (let ((check-reg (alloc-temp-reg))
           (cmp-reg   (alloc-temp-reg)))
       (emit-ir :obj-tag check-reg fn-reg)
-      (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-      (emit-ir :cmp check-reg cmp-reg)
+      (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
       (emit-ir :bne after-sym-label)
       (emit-ir :obj-subtag check-reg fn-reg)
-      (emit-ir :li cmp-reg (ash #x50 +fixnum-shift+))
-      (emit-ir :cmp check-reg cmp-reg)
+      (emit-ir :cmp-imm check-reg (ash #x50 +fixnum-shift+))
       (emit-ir :bne after-sym-label)
       (free-temp-reg)
       (free-temp-reg))
@@ -27676,12 +27666,10 @@
     (let ((check-reg (alloc-temp-reg))
           (cmp-reg   (alloc-temp-reg)))
       (emit-ir :obj-tag check-reg fn-reg)
-      (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-      (emit-ir :cmp check-reg cmp-reg)
+      (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
       (emit-ir :bne direct-call-label)
       (emit-ir :obj-subtag check-reg fn-reg)
-      (emit-ir :li cmp-reg (ash +subtag-closure+ +fixnum-shift+))
-      (emit-ir :cmp check-reg cmp-reg)
+      (emit-ir :cmp-imm check-reg (ash +subtag-closure+ +fixnum-shift+))
       (emit-ir :bne direct-call-label)
       (free-temp-reg)
       (free-temp-reg))
@@ -38007,8 +37995,7 @@
         (cmp-reg (alloc-temp-reg)))
     ;; :get-nargs returns tagged (already shifted left by +fixnum-shift+).
     (emit-ir :get-nargs nargs-reg)
-    (emit-ir :li cmp-reg (ash required-count +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash required-count +fixnum-shift+))
     (emit-ir :beq ok-label)
     ;; Mismatch: signal PROGRAM-ERROR.  %signal-program-error longjmps
     ;; when a handler-case is armed; otherwise it returns NIL and we
@@ -38058,11 +38045,9 @@
         (nargs-reg (alloc-temp-reg))
         (cmp-reg (alloc-temp-reg)))
     (emit-ir :get-nargs nargs-reg)
-    (emit-ir :li cmp-reg (ash count +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash count +fixnum-shift+))
     (emit-ir :beq ok-label)
-    (emit-ir :li cmp-reg (ash 255 +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash 255 +fixnum-shift+))
     (emit-ir :beq ok-label)
     (loop for i from 0 below +max-reg-args+ do (emit-ir :push (+ +vreg-v0+ i)))
     (emit-ir :get-cenv cmp-reg)
@@ -38093,19 +38078,16 @@
     ;; The accepted count(s) first, so a good call costs one or two
     ;; compares; the 255 sentinel is only tested on the way out.
     (emit-ir :get-nargs nargs-reg)
-    (emit-ir :li cmp-reg (ash min-count +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash min-count +fixnum-shift+))
     (if (= min-count max-count)
         (emit-ir :beq ok-label)
         (progn
           (emit-ir :blt bad-label)
-          (emit-ir :li cmp-reg (ash max-count +fixnum-shift+))
-          (emit-ir :cmp nargs-reg cmp-reg)
+          (emit-ir :cmp-imm nargs-reg (ash max-count +fixnum-shift+))
           (emit-ir :bgt bad-label)
           (emit-ir :br ok-label)))
     (emit-ir-label bad-label)
-    (emit-ir :li cmp-reg (ash 255 +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash 255 +fixnum-shift+))
     (emit-ir :beq ok-label)
     ;; The name's load may call (and set the nargs slot), so the count rides
     ;; the stack across it.
@@ -38168,14 +38150,12 @@
       ;; Read nargs (already tagged by :get-nargs translator).
       (emit-ir :get-nargs nargs-reg)
       ;; Sentinel check: if nargs == 255-tagged, skip — caller pre-packed.
-      (emit-ir :li cmp-reg sentinel-tag)
-      (emit-ir :cmp nargs-reg cmp-reg)
+      (emit-ir :cmp-imm nargs-reg sentinel-tag)
       (emit-ir :beq skip-label)
       ;; nargs == req: rest list is nil.  Write nil to slot[req].
       (let ((case-req-label (make-compiler-label))
             (built-label    (make-compiler-label)))
-        (emit-ir :li cmp-reg (ash req 1))   ; +fixnum-shift+ == 1; inline :shl (see above)
-        (emit-ir :cmp nargs-reg cmp-reg)
+        (emit-ir :cmp-imm nargs-reg (ash req 1))   ; +fixnum-shift+ == 1; inline :shl (see above)
         (emit-ir :bne case-req-label)
         ;; nargs == req — empty rest list.  NIL lives in +vreg-vn+
         ;; (R15 by convention); load via :mov, not :li 0.
@@ -38199,8 +38179,7 @@
         ;; +MAX-REG-ARGS+ or fewer there is nothing to copy, and the trap was
         ;; most of a small &rest call (30 ns against 4 for a plain call).
         (let ((no-copy (make-compiler-label)))
-          (emit-ir :li cmp-reg (ash (+ +max-reg-args+ 1) 1))   ; tagged, inline :shl
-          (emit-ir :cmp nargs-reg cmp-reg)
+          (emit-ir :cmp-imm nargs-reg (ash (+ +max-reg-args+ 1) 1))   ; tagged, inline :shl
           (emit-ir :blt no-copy)
           (emit-ir :trap #x0530)
           (emit-ir-label no-copy))
@@ -38229,8 +38208,7 @@
                 do (push k cases))
           (dolist (k cases)
             (let ((next-label (make-compiler-label)))
-              (emit-ir :li cmp-reg (ash (+ req k) 1))   ; +fixnum-shift+ == 1; inline :shl
-              (emit-ir :cmp nargs-reg cmp-reg)
+              (emit-ir :cmp-imm nargs-reg (ash (+ req k) 1))   ; +fixnum-shift+ == 1; inline :shl
               (emit-ir :bne next-label)
               ;; Build (cons slot[req] (cons slot[req+1] … nil)) for k rest args.
               (emit-ir :mov list-reg +vreg-vn+)   ; NIL
@@ -38263,8 +38241,7 @@
             ;; LITERALS on this path, not +REST-TAIL-NARGS+ / +APPLY-SPREAD-MAX+:
             ;; it also runs in the image's runtime compiler, where a
             ;; DEFCONSTANT's value is not there (NIL -> TYPE-ERROR at boot)
-            (emit-ir :li cmp-reg (ash 254 1))
-            (emit-ir :cmp nargs-reg cmp-reg)
+            (emit-ir :cmp-imm nargs-reg (ash 254 1))
             (emit-ir :beq tail-label)
             (emit-ir :mov list-reg +vreg-vn+)            ; list = NIL
             (emit-ir :sub nargs-reg nargs-reg one-reg)   ; idx = nargs - 1
@@ -38302,8 +38279,7 @@
           (after-sentinel (make-compiler-label))
           (sentinel-tag  (ash 255 1)))   ; +fixnum-shift+ == 1; inline :shl (avoid bignum-ash clobber)
       (emit-ir :get-nargs nargs-reg)
-      (emit-ir :li cmp-reg sentinel-tag)
-      (emit-ir :cmp nargs-reg cmp-reg)
+      (emit-ir :cmp-imm nargs-reg sentinel-tag)
       (emit-ir :bne after-sentinel)
       ;; NIL-init ALL unsupplied optional slots, NOT just the register-resident
       ;; ones (i < +max-reg-args+).  Slot i is the local frame slot RBP-96-i*8
@@ -38323,8 +38299,7 @@
             below (+ opt-start opt-count)
             do
             (let ((skip-slot (make-compiler-label)))
-              (emit-ir :li cmp-reg (ash (+ i 1) 1))   ; +fixnum-shift+ == 1; inline :shl
-              (emit-ir :cmp nargs-reg cmp-reg)
+              (emit-ir :cmp-imm nargs-reg (ash (+ i 1) 1))   ; +fixnum-shift+ == 1; inline :shl
               (emit-ir :bge skip-slot)
               (emit-ir :stack-store +vreg-vn+ i)
               (emit-ir-label skip-slot)))

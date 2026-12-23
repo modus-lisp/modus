@@ -8,7 +8,8 @@
 ;;;; where SHIM takes the Linux number in RAX and the arguments in RDI RSI RDX
 ;;;; R10 R8 R9, dispatches to kernel32 through the import address table, and
 ;;;; returns a Linux-style result (-errno on failure).  It preserves every
-;;;; register a Linux syscall preserves (all but RAX, RCX and R11), and like
+;;;; register a Linux syscall preserves (all but RAX, RCX and R11; XMM0-5 too,
+;;;; which Win32 calls may overwrite: float locals live there), and like
 ;;;; SYSCALL it leaves the Lisp stack alone: Win32 runs on the shim's own stack
 ;;;; and the call site steps over the red zone.  docs/win64.md is the overview.
 ;;;;
@@ -458,6 +459,16 @@
     (:bytes ,@(loop for (w . e) in *win64-wsa-errno* append (append (w64-le32 w) (w64-le32 e)))
             0 0 0 0 0 0 0 0)))
 
+;; XMM0-5 are volatile to a Win32 call and preserved by a Linux syscall.  Compiled code relies on the second:
+;; a loop whose float locals are in XMM2.. parks at a SAFEPOINT (a futex wait) for another thread's
+;; collection, and no spill surrounds that (test/fp-parked-threads.lisp: WaitOnAddress changed them).  Saved
+;; below the pushed registers on the Lisp stack, addressed from RBP, so a callback that enters the shim
+;; again has its own.
+(defun w64-xmm-items (store)
+  "MOVUPS XMM0-5 to (STORE) or from [rbp-152+16i]."
+  (loop for i below 6
+        collect `(:bytes #x0F ,(if store #x11 #x10) ,(logior #x85 (ash i 3)) ,@(w64-le32 (+ -152 (* 16 i))))))
+
 (defun win64-shim-items ()
   (let ((dispatch '((0 . :h-read) (1 . :h-write) (3 . :h-close) (8 . :h-lseek)
                     (9 . :h-mmap) (11 . :h-munmap) (79 . :h-getcwd)
@@ -476,6 +487,7 @@
     `((:label :shim)
       ;; push rbp; mov rbp,rsp; push rdi,rsi,rdx,r10,r8,r9,rax
       (:bytes #x55 #x48 #x89 #xE5 #x57 #x56 #x52 #x41 #x52 #x41 #x50 #x41 #x51 #x50)
+      ,@(w64-xmm-items t)
       ;; Onto this thread's Win32 stack (16-aligned; TLS slot STACK), then
       ;; sub rsp,0x40; mov rax,[rbp-56].  LEAVE in the epilogue restores the
       ;; Lisp RSP from RBP.
@@ -1136,8 +1148,9 @@
               #x48 #x8B #x55 #xE8                  ; mov rdx,[rbp-24]
               #x4C #x8B #x55 #xE0                  ; mov r10,[rbp-32]
               #x4C #x8B #x45 #xD8                  ; mov r8,[rbp-40]
-              #x4C #x8B #x4D #xD0                  ; mov r9,[rbp-48]
-              #xC9 #xC3))))                        ; leave; ret
+              #x4C #x8B #x4D #xD0)                 ; mov r9,[rbp-48]
+      ,@(w64-xmm-items nil)
+      (:bytes #xC9 #xC3))))                        ; leave; ret
 
 ;;; ============================================================
 ;;; The prologue and the stub.

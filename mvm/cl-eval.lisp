@@ -7321,11 +7321,14 @@
 ;;; after its first expensive call -- but that call runs to the end interpreted
 ;;; (there is no on-stack replacement), and for a script that call is often the
 ;;; whole program: a 4096-step loop took 64 ms its first time and 43 us after.
-;;; So when toplevel forms of the OUTERMOST load register new modules, the JIT
+;;; So when toplevel forms of a LOAD register new modules, the JIT
 ;;; runs before the next toplevel form that is not itself a definition: a run of
 ;;; DEFUNs is translated as one batch and the call after it -- (main) -- finds
-;;; them native.  Between two toplevel forms nothing loaded is executing (see
-;;; DEFERRED JIT above).  MODUS_NO_LOAD_JIT=1 turns it off with the loader's.
+;;; them native.  At any depth of LOAD: a file loaded by a file waited for its
+;;; functions' second call (a sieve's first took 6.9 s, not 15 ms).  Unlike JIT-EAGER
+;;; (DEFERRED JIT above) this touches only the names just defined, whose code no
+;;; frame is running, and their callees through their forwarding boxes, as a hot
+;;; promotion does in the middle of a call.  ASDF's loads cost no more by it.  MODUS_NO_LOAD_JIT=1 turns it off with the loader's.
 (defvar *jit-script-defs* t
   "NIL turns off the batch JIT of a script's own DEFUNs (%MAYBE-JIT-SCRIPT-DEFS);
    so does *JIT-HOT-CALLS* = 0.  Boots NIL in an image that skips DEFVAR
@@ -7341,7 +7344,7 @@
                :test #'string=)))
 
 (defun %maybe-jit-script-defs (form)
-  (when (and (= (%load-depth) 1)
+  (when (and (> (%load-depth) 0)
              (handler-case (eq *jit-script-defs* t) (t (c) nil))
              (not (handler-case (eql *jit-hot-calls* 0) (t (c) nil)))
              (not (%definition-form-p form))

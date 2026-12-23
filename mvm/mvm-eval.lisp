@@ -2583,8 +2583,7 @@
    (defvars don't init); %jit-register-module creates it lazily.")
 
 (defvar *jit-script-def-names* nil
-  "Names registered by toplevel forms of the OUTERMOST load (load depth 1),
-   not yet handed to %JIT-BUILD-SCRIPT-DEFS.  See cl-eval.lisp, A SCRIPT'S
+  "Names registered by toplevel forms of a LOAD, at any depth, not yet handed to %JIT-BUILD-SCRIPT-DEFS.  See cl-eval.lisp, A SCRIPT'S
    OWN DEFUNS START NATIVE.")
 
 (defvar *jit-source-links* nil
@@ -2661,7 +2660,7 @@
 
 (defun %jit-register-module (names bc entry ft-list fn-table rt-table lam-offsets)
   (%jit-note-source names)
-  (when (and (boundp (quote *%load-depth*)) (eql *%load-depth* 1))
+  (when (and (boundp (quote *%load-depth*)) (integerp *%load-depth*) (> *%load-depth* 0))
     (setq *jit-script-def-names* (append names (if (consp *jit-script-def-names*)
                                                    *jit-script-def-names*
                                                    nil))))

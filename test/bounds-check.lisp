@@ -27,6 +27,10 @@
      (type-error () :type-error)
      (error () :other-error)))
 
+;;; The condition's own name: a MEMORY-FAULT-ERROR is caught by TYPE-ERROR too.
+(defmacro trap-name (form)
+  `(handler-case ,form (error (c) (type-of c))))
+
 ;;; One function per access shape, so each is compiled through its own path.
 (defun rd (v i) (aref v i))
 (defun wr (v i x) (setf (aref v i) x))
@@ -89,6 +93,16 @@
     (chk "f32 in range" (rd f 1) 1.5)
     (chk "f32 rd 2" (trap (rd f 2)) :type-error)
     (chk "f32 wr 2" (trap (wr f 2 2.5)) :type-error))
+  ;; Not an array at all: the length of a fixnum, T, NIL, a cons or a character is 0, so
+  ;; the check signals.  AArch64 read a header at [V-9] without looking at the tag: a
+  ;; MEMORY-FAULT-ERROR for most, and a declared AREF of a cons returned a word (2026-12-22).
+  (dolist (v (list 5 t nil (cons 1 2) #\a))
+    (chk (list "aref of" v) (trap-name (rd v 0)) 'type-error)
+    (chk (list "svref of" v) (trap-name (rd-sv v 0)) 'type-error)
+    (chk (list "declared aref of" v) (trap-name (rd-gen v 0)) 'type-error)
+    (chk (list "const aref of" v) (trap-name (rd-k7 v)) 'type-error)
+    (chk (list "setf aref of" v) (trap-name (wr v 0 1)) 'type-error)
+    (chk (list "length of" v) (trap-name (modus-int::%prim-array-length v)) 0))
   (list *checks* *fails*))
 
 (defvar *result* (if *interp* (run-all) (jit-eager '(run-all))))

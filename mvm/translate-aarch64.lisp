@@ -6496,10 +6496,32 @@
           ((= op +op-array-len+)
            (let* ((vd (vr 0))
                   (ps (ensure-src (vr 1) +a64-x16+))
-                  (pd (or (a64-phys-reg vd) +a64-x16+)))
+                  (pd (or (a64-phys-reg vd) +a64-x16+))
+                  (fail-label (incf *mvm-label-counter*))
+                  (done-label (incf *mvm-label-counter*)))
+             ;; Tag-safety, as +op-obj-subtag+ above and translate-x64: a word that is not an
+             ;; object (low nibble not 9, or T) has length 0.  Without it (SVREF 5 0) and
+             ;; (AREF T 0) loaded from [Vs-9] and faulted; with it the length 0 fails the
+             ;; bounds check, which signals the TYPE-ERROR.
+             (a64-ubfm buf +a64-x17+ ps 63 3)  ; x17 = (Vs & 0xF) << 1
+             (a64-cmp-imm buf +a64-x17+ 18)
+             (let ((idx (a64-current-index buf)))
+               (a64-bcond buf +cc-ne+ 0)
+               (a64-add-fixup buf idx fail-label :bcond))
+             (a64-load-imm64 buf +a64-x17+ #xDEAD1009)
+             (a64-cmp-reg buf ps +a64-x17+)
+             (let ((idx (a64-current-index buf)))
+               (a64-bcond buf +cc-eq+ 0)
+               (a64-add-fixup buf idx fail-label :bcond))
              (a64-ldur buf +a64-x17+ ps -9)
              (a64-lsr-imm buf +a64-x17+ +a64-x17+ 8)
              (a64-lsl-imm buf pd +a64-x17+ 1)
+             (let ((idx (a64-current-index buf)))
+               (a64-emit buf (ash #b000101 26))
+               (a64-add-fixup buf idx done-label :b))
+             (a64-set-label buf fail-label)
+             (a64-movz buf pd 0 0)
+             (a64-set-label buf done-label)
              (unless (a64-phys-reg vd)
                (store-dst pd vd))))
 

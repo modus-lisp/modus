@@ -5677,7 +5677,7 @@
   "Truncate division: returns the quotient floor(|a|/|b|) with the
    sign of a/b.  Handles bignum-by-bignum via shift-and-subtract
    (long division on binary digits).  O(|a|.bits)."
-  (when (= b 0) (error "divide by zero"))
+  (when (= b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
   ;; Fixnum / fixnum: native.
   (when (and (not (bignump a)) (not (bignump b)))
     (return-from bignum-truncate (truncate a b)))

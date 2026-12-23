@@ -8874,7 +8874,7 @@
           (let ((a (%mvm-gensym "FA")) (b (%mvm-gensym "FB"))
                 (q (%mvm-gensym "FQ")) (r (%mvm-gensym "FR")))
             `(let ((,a ,(cadr form)) (,b ,(caddr form)))
-               (if (and (fixnump ,a) (fixnump ,b))
+               (if ,(%inline-division-test a b (caddr form))
                    (multiple-value-bind (,q ,r) (%fixnum-truncate2 ,a ,b)
                      (if (and (not (eql ,r 0)) (if (< ,b 0) (> ,r 0) (< ,r 0)))
                          (values (- ,q 1) (+ ,r ,b))
@@ -8894,7 +8894,7 @@
              (let ((a (%mvm-gensym "CA")) (b (%mvm-gensym "CB"))
                    (q (%mvm-gensym "CQ")) (r (%mvm-gensym "CR")))
                `(let ((,a ,(cadr form)) (,b ,(caddr form)))
-                  (if (and (fixnump ,a) (fixnump ,b))
+                  (if ,(%inline-division-test a b (caddr form))
                       (multiple-value-bind (,q ,r) (%fixnum-truncate2 ,a ,b)
                         (if (and (not (eql ,r 0)) (if (< ,b 0) (< ,r 0) (> ,r 0)))
                             (values (+ ,q 1) (- ,r ,b))
@@ -12802,6 +12802,14 @@
          (and (integerp dv) (> dv 0) (= (logand dv (- dv 1)) 0)
               (or (integerp x) (and (or (and x (symbolp x)) (consp x)) (%expr-width x env)))
               (list 'logand x (- dv 1))))))
+
+(defun %inline-division-test (a b divisor)
+  "The test for dividing the values of the variables A and B with the machine's own divide: two
+   fixnums, and B not zero -- only x86 traps on that; Arm answers 0, RISC-V -1.  The generic
+   path signals it.  DIVISOR is B's form: a constant is not asked."
+  (if (and (integerp divisor) (not (eql divisor 0)))
+      (list 'and (list 'fixnump a) (list 'fixnump b))
+      (list 'and (list 'fixnump a) (list 'fixnump b) (list 'not (list 'eq b 0)))))
 
 (defun %floor-pow2-divisor (form env)
   "K when FORM is (CL:FLOOR X D) with D = 2^K, K >= 1 -- a literal, or a constant whose value is one --
@@ -30937,9 +30945,9 @@
            `(let ((,a-sym ,a) (,b-sym ,b))
               ;; Two fixnums first: the gate below is six tests, two of
               ;; them calls (%IEEE-FLOAT-P), on every fixnum division.
-              (if (and (fixnump ,a-sym) (fixnump ,b-sym))
+              (if ,(%inline-division-test a-sym b-sym b)
                   (%fixnum-truncate2 ,a-sym ,b-sym)
-                  (if (or (%ieee-float-p ,a-sym) (%ieee-float-p ,b-sym)
+                  (if (or (eq ,b-sym 0) (%ieee-float-p ,a-sym) (%ieee-float-p ,b-sym)
                           (ratiop ,a-sym) (ratiop ,b-sym)
                           (bignump ,a-sym) (bignump ,b-sym))
                       (%truncate2-generic ,a-sym ,b-sym)

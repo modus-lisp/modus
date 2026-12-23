@@ -1,0 +1,18 @@
+;;;; Every integer-valued division by zero is a DIVISION-BY-ZERO, whatever the operands and
+;;;; however the code runs.  modus: ./modus --non-interactive --load test/division-by-zero.lisp
+(defvar *bad* 0)
+(defun by-zero-p (f) (handler-case (progn (funcall f) nil) (division-by-zero () t) (error () nil)))
+(defun check (name f) (unless (by-zero-p f) (incf *bad*) (format t "~&  FAIL ~a~%" name)))
+(defun tests (z fz)
+  (dolist (n (list 17 -9 (expt 2 80) 1/2 17.5 17.5d0))
+    (dolist (d (list z fz))
+      (check (list 'truncate n d) (lambda () (truncate n d))) (check (list 'floor n d) (lambda () (floor n d)))
+      (check (list 'ceiling n d) (lambda () (ceiling n d))) (check (list 'round n d) (lambda () (round n d)))
+      (check (list 'mod n d) (lambda () (mod n d))) (check (list 'rem n d) (lambda () (rem n d))))))
+(defun fixnums (a b)
+  (declare (fixnum a b))
+  (list (handler-case (truncate a b) (division-by-zero () :z)) (handler-case (mod a b) (division-by-zero () :z))
+        (handler-case (truncate a 0) (division-by-zero () :z)) (handler-case (+ a :x) (type-error () :t))))
+(dotimes (i 3) (tests 0 0.0))
+(dotimes (i 200) (unless (equal (fixnums 17 0) '(:z :z :z :t)) (incf *bad*)))
+(format t "~&~:[~d FAILED~;ALL PASS~]~%" (zerop *bad*) *bad*)

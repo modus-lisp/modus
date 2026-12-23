@@ -22,7 +22,8 @@ abbrev SL := (Nat → UInt64) × List UInt64
 def slStep (sp : UInt64) (cap : Nat) : Instr → SL → Option SL
   | .push r, (R, st) => if r ≠ 4 ∧ st.length < cap then some (R, R r :: st) else none
   | .pop r, (R, w :: st) => if r ≠ 4 then some (upd R r w, st) else none
-  | .movRR d s, (R, st) => if d ≠ 4 ∧ s ≠ 4 then some (upd R d (R s), st) else none
+  | .movRR d s, (R, st) => if d ≠ 4 ∧ s ≠ 4 then some (upd R d (R s), st) else
+      if d ≠ 4 then some (upd R d (sp - UInt64.ofNat (8 * st.length)), st) else none
   | .shImm k d n, (R, st) => if d ≠ 4 then some (upd R d (k.val (R d) n.toUInt64), st) else none
   | .movImm32 d i, (R, st) => if d ≠ 4 then some (upd R d i, st) else none
   | .movImmZ d i, (R, st) => if d ≠ 4 then some (upd R d i.toUInt64, st) else none
@@ -34,9 +35,16 @@ def slStep (sp : UInt64) (cap : Nat) : Instr → SL → Option SL
   | .and32 d i, (R, st) => if d ≠ 4 then some (upd R d ((R d).toUInt32 &&& i).toUInt64, st) else none
   | .movImm d i, (R, st) => if d ≠ 4 then some (upd R d i, st) else none
   | .aluImm op d i, (R, st) => if op ≠ .cmp ∧ d ≠ 4 then some (upd R d (op.val (R d) i), st) else
-      if op = .add ∧ d = 4 ∧ i = 8 ∧ st ≠ [] then some (R, st.tail) else none
+      if op = .add ∧ d = 4 ∧ i = 8 ∧ st ≠ [] then some (R, st.tail) else
+      if op = .add ∧ d = 4 ∧ i = 32 ∧ 4 ≤ st.length then some (R, st.drop 4) else none
+  | .mov32 d s, (R, st) => if d ≠ 4 ∧ s ≠ 4 then some (upd R d (R s &&& 0xFFFFFFFF), st) else none
+  -- a word of those pushed
+  | .load d b i, (R, st) => if d ≠ 4 ∧ b = 4 ∧ i.toNat % 8 = 0 then st[i.toNat / 8]?.map fun w => (upd R d w, st) else none
+  | .store b i s, (R, st) => if b = 4 ∧ s ≠ 4 ∧ i.toNat % 8 = 0 ∧ i.toNat / 8 < st.length then
+      some (R, st.set (i.toNat / 8) (R s)) else none
+  | .storeI b i v, (R, st) => if b = 4 ∧ i.toNat % 8 = 0 ∧ i.toNat / 8 < st.length then
+      some (R, st.set (i.toNat / 8) v) else none
   -- the third word down
-  | .load d b i, (R, x :: y :: w :: st) => if d ≠ 4 ∧ b = 4 ∧ i = 16 then some (upd R d w, x :: y :: w :: st) else none
   | .lea d b i, (R, x :: y :: w :: st) => if d ≠ 4 ∧ b = 4 ∧ i = 16 then
       some (upd R d (sp - UInt64.ofNat (8 * (st.length + 1))), x :: y :: w :: st) else none
   | .storeN n b i s, (R, x :: y :: w :: st) => if n = 1 ∧ b = 4 ∧ i = 16 ∧ s ≠ 4 then
@@ -128,6 +136,75 @@ theorem writeN1_other (M : Nat → UInt8) (a v : UInt64) {x : Nat} (h : x ≠ a.
   simp only [UInt64.toNat_sub, UInt64.toNat_ofNat', Nat.reducePow] at h1 h2
   omega
 
+/-- The word at depth `xs.length` written over. -/
+theorem Words.setAt {M : Nat → UInt8} {sp y w : UInt64} : ∀ {xs ys : List UInt64}, 8 * (xs.length + ys.length + 1) ≤ sp.toNat →
+    Words M sp (xs ++ y :: ys) → Words (write64 M (sp - UInt64.ofNat (8 * (ys.length + 1))) w) sp (xs ++ w :: ys)
+  | [], ys, hl, h => by
+    have := toNat_lt64 sp
+    have e := down_toNat (sp := sp) (n := 8 * (ys.length + 1)) (by simp only [List.length_nil] at hl; omega)
+    simp only [List.length_nil] at hl
+    refine ⟨read64_write64 _ _ _, Words.congr (by omega) (fun a h1 h2 => ?_) h.2⟩
+    exact wr_byte _ _ (by omega) (by omega)
+  | x :: xs, ys, hl, h => by
+    have := toNat_lt64 sp
+    simp only [List.length_cons] at hl
+    have e := down_toNat (sp := sp) (n := 8 * (ys.length + 1)) (by omega)
+    have e2 := down_toNat (sp := sp) (n := 8 * ((xs ++ y :: ys).length + 1)) (by simp only [List.length_append, List.length_cons]; omega)
+    have e4 : (xs ++ y :: ys).length = xs.length + (ys.length + 1) := by simp only [List.length_append, List.length_cons]
+    refine ⟨?_, Words.setAt (by omega) h.2⟩
+    have e3 : (xs ++ w :: ys).length = (xs ++ y :: ys).length := by simp only [List.length_append, List.length_cons]
+    show read64 _ (sp - UInt64.ofNat (8 * ((xs ++ w :: ys).length + 1))) = x
+    rw [e3, rd_other _ _ (by omega) (by omega) (by omega)]; exact h.1
+
+theorem SAt.setAt {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {m m' : X} {R : Nat → UInt64} {xs ys : List UInt64} {y w : UInt64} (hc : 8 * cap ≤ sp.toNat) (h : SAt sp M cap (R, xs ++ y :: ys) m)
+    (hr : m'.reg = m.reg) (hm : m'.mem = write64 m.mem (m.reg 4 + UInt64.ofNat (8 * xs.length)) w) :
+    SAt sp M cap (R, xs ++ w :: ys) m' := by
+  have hl := h.len
+  have hsp := h.rsp
+  have := toNat_lt64 sp
+  simp only [List.length_append, List.length_cons] at hl hsp
+  have ea : m.reg 4 + UInt64.ofNat (8 * xs.length) = sp - UInt64.ofNat (8 * (ys.length + 1)) := by
+    rw [hsp]; apply u64_eq
+    rw [UInt64.toNat_add, down_toNat (by omega), down_toNat (by omega), UInt64.toNat_ofNat']
+    omega
+  rw [ea] at hm
+  have e := down_toNat (sp := sp) (n := 8 * (ys.length + 1)) (by omega)
+  refine ⟨fun p hp => by rw [hr]; exact h.regs p hp, by simp only [List.length_append, List.length_cons]; rw [hr]; exact hsp,
+    by rw [hm]; exact Words.setAt (by omega) h.words, by simp only [List.length_append, List.length_cons]; exact hl, fun a ha => ?_⟩
+  rw [hm, wr_byte _ _ (by omega) (by omega)]; exact h.oth a ha
+
+theorem list_split {α : Type} : ∀ {st : List α} {k : Nat}, (h : k < st.length) → st = st.take k ++ st[k] :: st.drop (k + 1)
+  | _ :: _, 0, _ => rfl
+  | x :: st, k + 1, h => congrArg (x :: ·) (list_split (st := st) (k := k) (by simpa using h))
+theorem list_set {α : Type} {w : α} : ∀ {st : List α} {k : Nat}, k < st.length → st.set k w = st.take k ++ w :: st.drop (k + 1)
+  | _ :: _, 0, _ => rfl
+  | x :: st, k + 1, h => congrArg (x :: ·) (list_set (st := st) (k := k) (by simpa using h))
+
+/-- The `k`-th word from the top. -/
+theorem Words.get {M : Nat → UInt8} {sp w : UInt64} : ∀ {st : List UInt64} {k : Nat}, 8 * st.length ≤ sp.toNat → Words M sp st →
+    st[k]? = some w → read64 M (sp - UInt64.ofNat (8 * st.length) + UInt64.ofNat (8 * k)) = w
+  | x :: st, 0, _, h, e => by
+    cases e; rw [show UInt64.ofNat (8 * 0) = 0 from rfl, UInt64.add_zero]; exact h.1
+  | x :: st, k + 1, hl, h, e => by
+    simp only [List.length_cons] at hl ⊢
+    have := toNat_lt64 sp
+    rw [show sp - UInt64.ofNat (8 * (st.length + 1)) + UInt64.ofNat (8 * (k + 1)) = sp - UInt64.ofNat (8 * st.length) + UInt64.ofNat (8 * k) by
+      apply UInt64.toNat_inj.mp
+      rw [UInt64.toNat_add, UInt64.toNat_add, down_toNat (by omega), down_toNat (by omega), UInt64.toNat_ofNat', UInt64.toNat_ofNat']
+      omega]
+    exact Words.get (by omega) h.2 (by simpa using e)
+
+/-- `sub rsp, 32`: four words, whatever they are. -/
+theorem SAt.sub32 {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} {R : Nat → UInt64} {st : List UInt64} {m m' : X} (hc : 8 * cap ≤ sp.toNat)
+    (h : SAt sp M0 cap (R, st) m) (hl : st.length + 4 ≤ cap) (hr : m'.reg = upd m.reg 4 (m.reg 4 - 32)) (hm : m'.mem = m.mem) :
+    ∃ w0 w1 w2 w3, SAt sp M0 cap (R, w0 :: w1 :: w2 :: w3 :: st) m' := by
+  refine ⟨read64 m'.mem (sp - UInt64.ofNat (8 * (st.length + 4))), read64 m'.mem (sp - UInt64.ofNat (8 * (st.length + 3))), read64 m'.mem (sp - UInt64.ofNat (8 * (st.length + 2))), read64 m'.mem (sp - UInt64.ofNat (8 * (st.length + 1))),
+    fun p hp => by rw [hr, upd_ne hp]; exact h.regs p hp, ?_, ?_, by simp only [List.length_cons]; omega, fun a ha => by rw [hm]; exact h.oth a ha⟩
+  · rw [hr, upd_eq, h.rsp, sub_sub']
+    simp only [List.length_cons]
+    rw [show 8 * (st.length + 1 + 1 + 1 + 1) = 8 * st.length + 32 by omega, UInt64.ofNat_add]; rfl
+  · exact ⟨rfl, rfl, rfl, rfl, hm ▸ h.words⟩
+
 /-- One instruction of a line. -/
 theorem sl_step {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} (hc : 8 * cap ≤ sp.toNat) {i : Instr} {x x' : SL} {m : X}
     (hx : slStep sp cap i x = some x') (h : SAt sp M0 cap x m) (next : Nat) :
@@ -183,9 +260,46 @@ theorem sl_step {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} (hc : 8 * cap ≤
           ← sub_sub']
         exact UInt64.sub_add_cancel _ _
   case movRR d s =>
+    split at hx
+    · rename_i h
+      cases hx
+      exact ⟨⟨_, .movRR⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h.1 (regs s h.2) rfl rfl⟩⟩
+    · rename_i h
+      split at hx <;> cases hx
+      rename_i h1
+      have : s = 4 := Classical.byContradiction fun h2 => h ⟨h1, h2⟩
+      subst this
+      exact ⟨⟨_, .movRR⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h1 rsp rfl rfl⟩⟩
+  case mov32 d s =>
     split at hx <;> cases hx
     rename_i h
-    exact ⟨⟨_, .movRR⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h.1 (regs s h.2) rfl rfl⟩⟩
+    exact ⟨⟨_, .mov32⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h.1 (by rw [regs s h.2]) rfl rfl⟩⟩
+  case store b i s =>
+    split at hx <;> cases hx
+    rename_i h
+    obtain ⟨rfl, h4, h8, hk⟩ := h
+    refine ⟨⟨_, .store⟩, fun m' h' => ?_⟩
+    cases h'
+    refine ⟨rfl, ?_⟩
+    have hS : SAt sp M0 cap (R, st) m := ⟨regs, rsp, words, len, oth⟩
+    rw [list_split hk] at hS
+    have := hS.setAt (m' := { m with rip := next, mem := write64 m.mem (m.reg 4 + i) (m.reg s) }) (w := m.reg s) hc rfl (by
+      show write64 _ _ _ = _
+      rw [List.length_take, Nat.min_eq_left (Nat.le_of_lt hk), show 8 * (i.toNat / 8) = i.toNat by omega, UInt64.ofNat_toNat])
+    rw [list_set hk, ← regs s h4]; exact this
+  case storeI b i v =>
+    split at hx <;> cases hx
+    rename_i h
+    obtain ⟨rfl, h8, hk⟩ := h
+    refine ⟨⟨_, .storeI⟩, fun m' h' => ?_⟩
+    cases h'
+    refine ⟨rfl, ?_⟩
+    have hS : SAt sp M0 cap (R, st) m := ⟨regs, rsp, words, len, oth⟩
+    rw [list_split hk] at hS
+    have := hS.setAt (m' := { m with rip := next, mem := write64 m.mem (m.reg 4 + i) v }) (w := v) hc rfl (by
+      show write64 _ _ _ = _
+      rw [List.length_take, Nat.min_eq_left (Nat.le_of_lt hk), show 8 * (i.toNat / 8) = i.toNat by omega, UInt64.ofNat_toNat])
+    rw [list_set hk]; exact this
   case shImm k d n =>
     split at hx <;> cases hx
     rename_i h
@@ -246,7 +360,22 @@ theorem sl_step {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} (hc : 8 * cap ≤
         cases h' with
         | aluImm => exact ⟨rfl, reg1 h.2 (by rw [regs d h.2]) rfl rfl⟩
         | cmpImm => exact absurd rfl h.1⟩
-    split at hx <;> cases hx
+    split at hx
+    rotate_left
+    · split at hx <;> cases hx
+      rename_i h
+      obtain ⟨rfl, rfl, rfl, hl⟩ := h
+      refine ⟨⟨_, .aluImm (by decide)⟩, fun m' h' => ?_⟩
+      cases h'
+      match st, hl with
+      | _ :: _ :: _ :: _ :: st, _ =>
+        simp only [List.length_cons] at rsp len
+        refine ⟨rfl, fun p hp => ?_, ?_, words.2.2.2.2, by simp only [List.drop_succ_cons, List.drop_zero]; omega, oth⟩
+        · show upd m.reg 4 (m.reg 4 + 32) p = _; rw [upd_ne hp]; exact regs p hp
+        · show upd m.reg 4 (m.reg 4 + 32) 4 = _
+          rw [upd_eq, rsp, show 8 * (st.length + 1 + 1 + 1 + 1) = 8 * st.length + 32 by omega, UInt64.ofNat_add, ← sub_sub']
+          exact UInt64.sub_add_cancel _ _
+    cases hx
     rename_i h
     cases st with
     | nil => exact absurd rfl h.2.2.2
@@ -262,13 +391,14 @@ theorem sl_step {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} (hc : 8 * cap ≤
         rw [upd_eq, rsp, show 8 * (st.length + 1) = 8 * st.length + 8 by omega, UInt64.ofNat_add, ← sub_sub']
         exact UInt64.sub_add_cancel _ _
   case load d base i =>
-    rcases st with _ | ⟨x, _ | ⟨y, _ | ⟨w, st⟩⟩⟩ <;> first | (cases hx; done) | skip
-    simp only at hx
-    split at hx <;> cases hx
-    rename_i h
-    have e16 := e16 st rsp
-    obtain ⟨h, rfl, rfl⟩ := h
-    exact ⟨⟨_, .load⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h (by rw [e16]; exact words.2.2.1) rfl rfl⟩⟩
+    split at hx
+    · rename_i h
+      obtain ⟨h, rfl, h8⟩ := h
+      obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.mp hx
+      have := words.get (by omega) hw
+      rw [← rsp, show 8 * (i.toNat / 8) = i.toNat by omega, UInt64.ofNat_toNat] at this
+      exact ⟨⟨_, .load⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h this rfl rfl⟩⟩
+    · cases hx
   case lea d base i =>
     rcases st with _ | ⟨x, _ | ⟨y, _ | ⟨w, st⟩⟩⟩ <;> first | (cases hx; done) | skip
     simp only at hx
@@ -446,7 +576,7 @@ theorem sys_run {k : SysK} (hh : HasAt code base a (sysT k) b) (hm : m.rip = a) 
     exact ⟨s1.regs 0 (by decide), s1.regs 7 (by decide), s1.regs 6 (by decide), s1.regs 2 (by decide),
       s1.regs 10 (by decide), s1.regs 8 (by decide), s1.regs 9 (by decide)⟩
   have hs : SysAt code base m1 2 := ⟨by omega, by rw [r1, hd1]; exact fetch_syscall _ _⟩
-  refine ReachesK.sys hs (by rw [kc, ec]; exact hn) fun r11 zf sf cf of => ?_
+  refine ReachesK.sys hs (by rw [kc, ec]; exact KCall.ok.comes hn) fun r11 zf sf cf of => ?_
   obtain ⟨R2, e3, q0, q6, qp⟩ := e2 (UInt64.ofNat (m1.rip + 2)) r11 (κ l.length).ret
   have s2 := s1.call hsp (fun x h1 h2 => Ans.on_wr (c := m1.kcall) (hw x h1 h2)) (c := UInt64.ofNat (m1.rip + 2)) (r11 := r11)
     (m' := m1.back 2 (κ l.length) r11 zf sf cf of) (by rw [Ans.on_ret]; rfl) rfl
@@ -513,7 +643,7 @@ theorem serial_run (hh : HasAt code base a serialT b) (hm : m.rip = a) (hsp : 40
   have pw : ∀ x, ((κ l.length).on m1.kcall).wr x = none := fun x => by
     unfold Ans.on; rw [if_pos (show m1.kcall.nr = 1 from x0)]
   have pe : ∀ M, ((κ l.length).on m1.kcall).put M = M := fun M => by funext x; unfold Ans.put; rw [pw x]; rfl
-  refine ReachesK.sys hs (by rw [KCall.ok, show m1.kcall.nr = 1 from x0]; rfl) fun r11 zf sf cf of => ?_
+  refine ReachesK.sys hs (KCall.ok.comes (by rw [KCall.ok, show m1.kcall.nr = 1 from x0]; rfl)) fun r11 zf sf cf of => ?_
   obtain ⟨R2, e3, qp⟩ := e2 (UInt64.ofNat (m1.rip + 2)) r11 (κ l.length).ret
   have s2 := s1.call hsp (fun x _ _ => pw x) (c := UInt64.ofNat (m1.rip + 2)) (r11 := r11)
     (m' := m1.back 2 (κ l.length) r11 zf sf cf of) (by rw [Ans.on_ret]; rfl) rfl

@@ -63,6 +63,9 @@ theorem exPlaced : Placed exProg false exCode 0x400000 exEnt exEnt exAdr where
       (by split <;> decide)
     omega
   ptr w g h := by cases h
+  sig f F p h hi := by
+    have hm := List.mem_of_getElem? hi
+    rcases f with _ | _ | f <;> first | (cases h; done) | (cases h; simp at hm)
 
 /-- V0 and V1 are the arguments; nothing else is known. -/
 def exK : Nat → Bool := fun v => !(v == 0 || v == 1)
@@ -134,6 +137,9 @@ theorem fsPlaced : Placed fsProg false fsCode 0x400000 (fun _ => 0x400000) (fun 
     have := this [12, 77, 86] (by decide)
     omega
   ptr w g h := by cases h
+  sig f F p h hi := by
+    have hm := List.mem_of_getElem? hi
+    rcases f with _ | _ | f <;> first | (cases h; done) | (cases h; simp at hm)
 
 /-- V0-V3 are known. -/
 def fsK : Nat → Bool := fun v => !decide (v < 4)
@@ -206,6 +212,9 @@ theorem swPlaced : Placed swProg false swCode 0x400000 (fun _ => 0x400000) (fun 
     have := this [12, 65, 69, 75, 107, 110, 119] (by decide)
     omega
   ptr w g h := by cases h
+  sig f F p h hi := by
+    have hm := List.mem_of_getElem? hi
+    rcases f with _ | _ | f <;> first | (cases h; done) | (cases h; simp at hm)
   lab w f p h := by
     unfold swProg at h; dsimp only at h
     split at h

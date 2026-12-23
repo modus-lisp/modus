@@ -35,6 +35,8 @@ deriving instance Inhabited for Ins
 
 instance (o : FpOp) : Decidable o.ok := by
   cases o <;> (simp only [FpOp.ok, okReg]; infer_instance)
+instance (o : CpuOp) : Decidable o.ok := by
+  cases o <;> (simp only [CpuOp.ok, okReg]; infer_instance)
 instance (o : BOp) : Decidable o.ok := by
   cases o <;> (simp only [BOp.ok, okReg]; infer_instance)
 deriving instance Inhabited for FnI
@@ -49,6 +51,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
   let other := Ins.other r.opc
   let fp (o : FpOp) : Ins := if o.ok then .fp o else other
   let blk (o : BOp) : Ins := if o.ok then .blk o else other
+  let cpu (o : CpuOp) : Ins := if o.ok then .cpu o else other
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
@@ -64,8 +67,13 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
                    else if c = 0x532 then .callInd true 0
                    else if c = 0x311 then .trap .hz else if c = 0x531 then .trap .page
                    else if c = 0x542 then .trap (.safe false) else if c = 0x543 then .trap (.safe true)
-                   else if c = 0x310 then .clock else other
+                   else if c = 0x310 then .cpu .clock else if c = 0x520 then .signals else if c = 0x540 then .clone
+                   -- the collector's entry; `int 0x30`, for bare metal
+                   else if c = 0x544 then .stop .collect else if c = 0x400 then .stop (.trap 0x400) else other
     | 0x00, [] => .skip true
+    | 0xA2, [] => .stop .hlt
+    | 0xA3, [] => .stop .cli
+    | 0xA4, [] => .stop .sti
     | 0xBC, [n] => if n < 256 then .tls (.setNargs n) else other
     | 0xB8, [n] => if n < 256 then .tls (.setMv n) else other
     | 0xBD, [d] => if d < 20 then .tls (.getNargs d) else other
@@ -77,6 +85,8 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0xB0, [d, a] => if d < 20 && a < 20 then .op (.sapNew d a) else other
     | 0x94, [d, di, s, si, n, k] => blk (.move d di s si n k)
     | 0x95, [a, i, n, v, k] => blk (.fill a i n v k)
+    | 0x96, [d, s, i, v, n, 5] => cpu (.id true d s i v n)
+    | 0x96, [d, s, i, v, n, 6] => cpu (.id false d s i v n)
     | 0x96, [d, s, i, v, n, k] => blk (.kern d s i v n k)
     -- a spilled vreg is loaded into RAX first, over VR
     | 0x8A, [r] => if r < 9 || (16 ≤ r && r < 20) then .skip true else other
@@ -303,7 +313,10 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .serial => ({ x with k := ofK (fun v => K v || v == 0 || v == 16), fp := fpAll }, rd [0])
   | .exit => (x, rd [0])
   | .trap o => ({ x with k := ofK (kTr o K) }, rd o.uses)
-  | .clock => ({ x with k := ofK (fun v => K v && v != 16), fp := fpAll }, [])
+  | .cpu o => ({ x with k := ofK (kCpu o K), fp := fpAll }, rd o.uses)
+  | .stop o => ({ x with k := ofK (kStop o K) }, [])
+  | .clone => ({ x with k := ofK (kClone K), fp := fpAll }, rd [0, 1, 2])
+  | .signals => ({ x with k := ofK (fun v => (K v || v == 16) && v != 0), fp := fpAll }, rd [19])
   | .fp o =>
     let bad f := (x.fp >>> f.toUInt32) &&& 1 == 1
     let fp := match o with
@@ -335,7 +348,7 @@ def succs (F : FnI) (pc : Nat) : List Nat :=
   match F.body[pc]? with
   | some (.br .br t) => [t]
   | some (.br _ t) => [pc + 1, t]
-  | some .ret | some (.tail _) | some .longjmp | some (.restoreCtx _) | some .exit | none => []
+  | some .ret | some (.tail _) | some .longjmp | some (.restoreCtx _) | some .exit | some (.stop _) | none => []
   | _ => if pc + 1 < F.body.size then [pc + 1] else []
 
 def joinF (z y : Flow) : Flow :=
@@ -576,7 +589,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd .. => "callind" | .trap _ => "trap" | .clock => "clock" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .blk _ => "blk" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd .. => "callind" | .trap _ => "trap" | .cpu _ => "cpu" | .stop _ => "stop" | .clone => "clone" | .signals => "signals" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .blk _ => "blk" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

@@ -34,6 +34,7 @@ def prog (I : Img) : Prog where
     match F.body[p]? with
     | some (Ins.saveCtx q) => if w.toNat = F.adr.getD p 0 + contOff q then some (f, p) else none
     | _ => none
+  sig f p := (UInt64.ofNat (((I.fns[f]?.map (·.adr)).getD #[]).getD p 0 + 5), UInt64.ofNat (((I.fns[f]?.map (·.adr)).getD #[]).getD p 0 + 5 + sigRest))
 
 def ent (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.ent)).getD 0
 def obj (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.obj)).getD 0
@@ -145,7 +146,10 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .serial => hasB code base a serialT b
   | .exit => hasB code base a exitT b
   | .trap o => hasB code base a (emitTr o) b
-  | .clock => hasB code base a clockT b
+  | .cpu o => hasB code base a (emitCpu o) b
+  | .stop o => hasB code base a (stopT (peekN code base (a + 1) 4) o) b
+  | .clone => hasB code base a cloneT b
+  | .signals => decide (a + 5 + sigRest < 2 ^ 64) && hasB code base a (sigT (peekN code base (a + 5 + sigStub1.length) 4)) b
   | .fp o => hasB code base a (emitFp gc o) b
   | .saveCtx q => hasB code base a (ctxSaveT q) b
   | .restoreCtx q => hasB code base a (ctxLoadT q) b
@@ -235,7 +239,7 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
   | call g | tail g =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
-  | fr _ | callInd _ _ | trap _ | clock | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ | saveCtx _ | restoreCtx _ => exact hasB_sound h
+  | fr _ | callInd _ _ | trap _ | cpu _ | clone | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ | saveCtx _ | restoreCtx _ => exact hasB_sound h
   | blk o =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, _, hasB_sound h.1, fun h1 h2 => by
@@ -254,6 +258,8 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
   | setjmp | longjmp | clearH =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1.1, hasB_sound h.1.2, _, hasB_sound h.2⟩
+  | stop o => exact ⟨_, peekN_length .., hasB_sound h⟩
+  | signals => simp only [insB, Bool.and_eq_true] at h; exact ⟨_, peekN_length .., hasB_sound h.2⟩
   | other _ => trivial
 
 /-- The check is right. -/
@@ -265,7 +271,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     rw [hF] at this; exact this
   have adrE : ∀ {f F}, I.fns[f]? = some F → ∀ i, I.adr f i = F.adr.getD i 0 := by
     intro f F hF i; unfold adr; rw [hF]; rfl
-  refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi => ?_, fun f i => ?_, fun w g hg => ?_, fun w f p hl => ?_⟩
+  refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi => ?_, fun f i => ?_, fun w g hg => ?_, fun w f p hl => ?_, fun f F' p hf hi => ?_⟩
   case refine_4 =>
     cases hF : I.fns[f]? with
     | none => unfold adr; rw [hF]; exact Nat.two_pow_pos 64
@@ -295,6 +301,19 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
         exact ⟨_, q, by show Option.map _ _ = _; rw [hF]; rfl, by rw [← hq]; exact Array.getElem?_toList, by rw [adrE hF]; exact hw⟩
       · cases h3
     · cases h3
+  case refine_7 =>
+    obtain ⟨F, hF, rfl⟩ := Option.map_eq_some_iff.mp hf
+    have hk := key hF
+    simp only [fnB, Bool.and_eq_true] at hk
+    have hi' : F.body[p]? = some .signals := by rw [← Array.getElem?_toList]; exact hi
+    have := List.all_eq_true.mp hk.2 p (List.mem_range.mpr (Array.getElem?_eq_some_iff.mp hi').1)
+    rw [hi'] at this
+    simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at this
+    have h1 := this.1
+    rw [← adrE hF] at h1
+    show (UInt64.ofNat (I.adr f p + 5)).toNat = _ ∧ (UInt64.ofNat (I.adr f p + 5 + sigRest)).toNat = _
+    rw [UInt64.toNat_ofNat', UInt64.toNat_ofNat']
+    exact ⟨Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt h1⟩
   all_goals
     obtain ⟨F, hF, rfl⟩ := Option.map_eq_some_iff.mp hf
     have hk := key hF

@@ -37,7 +37,8 @@ theorem JmpAt.no_step (hj : JmpAt code base m) {m' : X} {l' : List KEv} : ¬ Ste
   | step h =>
     obtain ⟨i, len, _, hf, hx⟩ := h
     rw [hj.2] at hf; cases hf; cases hx; rename_i h; exact h rfl
-  | sys h | tsc h | sse h => have := hj.2.symm.trans h.2; cases this
+  | sys h | sse h => have := hj.2.symm.trans h.2; cases this
+  | @cpu _ q _ h => have := hj.2.symm.trans h.2.1; cases q <;> cases this
 
 /-- A run that says `P` at its end and, seen another way, `D k`: both, the log's length telling the end. -/
 theorem ReachesK.all {σ : Type} {P : X → List KEv → Prop} {D : σ → List KEv → Prop} {N : Nat}
@@ -71,13 +72,13 @@ theorem ReachesK.all {σ : Type} {P : X → List KEv → Prop} {D : σ → List 
 /-! ## The machine -/
 
 /-- One step: an instruction; a switch's `jmp rax`; a system call that comes back, the kernel writing bytes of
-`O` only; a reading of the clock. -/
+`O` only (after a `clone`, as the parent); a question to the CPU. -/
 inductive Mv (O : UInt64 → Prop) (code : List UInt8) (base : Nat) : X → X → Prop
   | step {m m' : X} : Step code base m m' → Mv O code base m m'
   | jmp {m : X} : JmpAt code base m → Mv O code base m { m with rip := (m.reg 0).toNat }
-  | sys {m : X} {len : Nat} {a : Ans} {r11 : UInt64} {zf sf cf of : Bool} : SysAt code base m len → m.kcall.ok = true →
+  | sys {m : X} {len : Nat} {a : Ans} {r11 : UInt64} {zf sf cf of : Bool} : SysAt code base m len → m.kcall.comes a.ret = true →
       (∀ x, a.wr x ≠ none → ∃ y, O y ∧ y.toNat = x) → Mv O code base m (m.back len a r11 zf sf cf of)
-  | tsc {m : X} {w aux : UInt64} : TscAt code base m → Mv O code base m (m.ticked w aux)
+  | cpu {m : X} {a : Ans} {aux : UInt64} {q : CpuQ} : CpuAt code base m q → Mv O code base m (m.told a aux q)
   | sse {m : X} {i : FI} {len : Nat} : SseAt code base m i len → Mv O code base m (i.exec (m.rip + len) m)
 
 /-- A run: whenever the machine has a step, it takes one. -/
@@ -199,9 +200,9 @@ structure WS (ι : Type) where
 /-- `a` is the kernel's answer that takes `m` to `m'`. -/
 def IsSys (O : UInt64 → Prop) (code : List UInt8) (base : Nat) (m m' : X) (a : Ans) : Prop :=
   (∀ x, a.wr x ≠ none → ∃ y, O y ∧ y.toNat = x) ∧ (∀ x, a.oth x = none) ∧
-    ∃ len r11 zf sf cf of, SysAt code base m len ∧ m' = m.back len a r11 zf sf cf of
+    m.kcall.comes a.ret = true ∧ ∃ len r11 zf sf cf of, SysAt code base m len ∧ m' = m.back len a r11 zf sf cf of
 
-def IsTsc (m m' : X) (a : Ans) : Prop := (∀ x, a.wr x = none) ∧ (∀ x, a.oth x = none) ∧ ∃ aux, m' = m.ticked a.ret aux
+def IsCpu (q : CpuQ) (m m' : X) (a : Ans) : Prop := (∀ x, a.wr x = none) ∧ (∀ x, a.oth x = none) ∧ ∃ aux, m' = m.told a aux q
 
 /-- The answer to a switch away at `p` that comes back at `m'`. -/
 def backA (p m' : X) : Ans :=
@@ -231,9 +232,9 @@ noncomputable def WS.next (m m' : X) (w : WS ι) : WS ι :=
   if ∃ len, SysAt code base m len then
     { w with log := put1 w.log w.cur (.sys m.kcall m.mem :: w.log w.cur)
              ans := put1 w.ans w.cur (pick (fun a => Y.Good w.cur a ∧ IsSys Y.O code base m m' a) :: w.ans w.cur) }
-  else if TscAt code base m then
-    { w with log := put1 w.log w.cur (.tsc :: w.log w.cur)
-             ans := put1 w.ans w.cur (pick (fun a => Y.Good w.cur a ∧ IsTsc m m' a) :: w.ans w.cur) }
+  else if h : ∃ q, CpuAt code base m q then
+    { w with log := put1 w.log w.cur (.cpu h.choose :: w.log w.cur)
+             ans := put1 w.ans w.cur (pick (fun a => Y.Good w.cur a ∧ IsCpu h.choose m m' a) :: w.ans w.cur) }
   else if JmpAt code base m then
     let j := goes Y m w.cur
     let left := put1 w.left w.cur m
@@ -400,9 +401,11 @@ structure Along (Y : Lay ι) (code : List UInt8) (base : Nat) (run : Nat → X) 
 theorem sysAt_no {m : X} {i : Instr} {len len' : Nat} (hf : fetch m.rip (code.drop (m.rip - base)) = some (i, len))
     (hi : i ≠ .syscall) : ¬ ∃ len, SysAt code base m len := fun ⟨_, h⟩ => by
   have := hf.symm.trans h.2; cases this; exact hi rfl
-theorem tscAt_no {m : X} {i : Instr} {len : Nat} (hf : fetch m.rip (code.drop (m.rip - base)) = some (i, len))
-    (hi : i ≠ .rdtscp) : ¬ TscAt code base m := fun h => by
-  have := hf.symm.trans h.2; cases this; exact hi rfl
+theorem cpuAt_no {m : X} {i : Instr} {len : Nat} (hf : fetch m.rip (code.drop (m.rip - base)) = some (i, len))
+    (hi : i ≠ .rdtscp) (hi' : i ≠ .cpuid) : ¬ ∃ q, CpuAt code base m q := fun ⟨q, h⟩ => by
+  have := hf.symm.trans h.2.1; cases q <;> cases this
+  · exact hi rfl
+  · exact hi' rfl
 theorem jmpAt_no {m : X} {i : Instr} {len : Nat} (hf : fetch m.rip (code.drop (m.rip - base)) = some (i, len))
     (hi : i ≠ .jmpReg 0) : ¬ JmpAt code base m := fun h => by
   have := hf.symm.trans h.2; cases this; exact hi rfl
@@ -426,8 +429,8 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
       rw [e]; obtain ⟨m', l', hs⟩ := he
       cases hs with
       | step h => exact ⟨_, .step h⟩
-      | sys h1 h2 => exact ⟨_, .sys (a := { ret := 0 }) (r11 := 0) (zf := false) (sf := false) (cf := false) (of := false) h1 h2 fun _ h => absurd rfl h⟩
-      | tsc h => exact ⟨_, .tsc (w := 0) (aux := 0) h⟩
+      | sys h1 h2 => exact ⟨_, .sys (a := { ret := (kap Y code base run i0 i l.length).ret }) (r11 := 0) (zf := false) (sf := false) (cf := false) (of := false) h1 h2 fun _ h => absurd rfl h⟩
+      | cpu h => exact ⟨_, .cpu (a := { ret := 0 }) (aux := 0) h⟩
       | sse h => exact ⟨_, .sse h⟩)
     have wsE : ws Y code base run i0 (n + 1) = (ws Y code base run i0 n).next Y code base m (run (n + 1)) := by rw [← e]; rfl
     suffices key : ∃ es, Along Y code base run i0 i n (n + 1) es ∧
@@ -439,26 +442,26 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
       rcases List.mem_append.mp he with h | h
       · exact b.no e h
       · exact a.no e h
-    have quiet : (¬ ∃ len, SysAt code base m len) → ¬ TscAt code base m → ¬ JmpAt code base m →
+    have quiet : (¬ ∃ len, SysAt code base m len) → (¬ ∃ q, CpuAt code base m q) → ¬ JmpAt code base m →
         ws Y code base run i0 (n + 1) = ws Y code base run i0 n := fun h1 h2 h3 => by
-      rw [wsE]; unfold WS.next; rw [if_neg h1, if_neg h2, if_neg h3]
+      rw [wsE]; unfold WS.next; rw [if_neg h1, dif_neg h2, if_neg h3]
     obtain ⟨m2, hm2⟩ : ∃ m2, m2 = run (n + 1) := ⟨_, rfl⟩
     rw [← hm2] at mv
     cases mv with
     | step hs =>
       obtain ⟨i', len, hb, hf, hexec⟩ := hs
-      have q := quiet (sysAt_no (len' := 0) hf (by rintro rfl; cases hexec)) (tscAt_no hf (by rintro rfl; cases hexec))
+      have q := quiet (sysAt_no (len' := 0) hf (by rintro rfl; cases hexec)) (cpuAt_no hf (by rintro rfl; cases hexec) (by rintro rfl; cases hexec))
         (jmpAt_no hf (by rintro rfl; cases hexec; rename_i h; exact h rfl))
       exact ⟨[], ⟨by rw [q]; exact hc, by rw [q], by rw [q], fun _ _ => by rw [q], by rw [q]; rfl, fun _ h => nomatch h⟩,
         by rw [q, hl, ← hm2]; exact .step ⟨i', len, hb, hf, hexec⟩⟩
     | jmp hj => obtain ⟨_, _, h⟩ := he; exact absurd h hj.no_step
     | sse hs =>
-      have q := quiet (sysAt_no (len' := 0) hs.2 nofun) (tscAt_no hs.2 nofun) (jmpAt_no hs.2 nofun)
+      have q := quiet (sysAt_no (len' := 0) hs.2 nofun) (cpuAt_no hs.2 nofun nofun) (jmpAt_no hs.2 nofun)
       exact ⟨[], ⟨by rw [q]; exact hc, by rw [q], by rw [q], fun _ _ => by rw [q], by rw [q]; rfl, fun _ h => nomatch h⟩,
         by rw [q, hl, ← hm2]; exact .sse hs⟩
     | @sys len a r11 zf sf cf of hs hok hwr =>
       have ha : Y.Good i { a with oth := fun _ => none } ∧ IsSys Y.O code base m (run (n + 1)) { a with oth := fun _ => none } := by
-        refine ⟨⟨hwr, fun _ h => absurd rfl h⟩, hwr, fun _ => rfl, len, r11, zf, sf, cf, of, hs, ?_⟩
+        refine ⟨⟨hwr, fun _ h => absurd rfl h⟩, hwr, fun _ => rfl, hok, len, r11, zf, sf, cf, of, hs, ?_⟩
         rw [← hm2]; unfold X.back Ans.on Ans.put; split <;> rfl
       have hw : ws Y code base run i0 (n + 1) = { ws Y code base run i0 n with
           log := put1 (ws Y code base run i0 n).log i (.sys m.kcall m.mem :: l)
@@ -467,26 +470,29 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
         rw [wsE]; unfold WS.next; rw [if_pos ⟨len, hs⟩, hc, hl]; dsimp only; rw [hc]
       have hk := kap_eq (Y := Y) (code := code) (base := base) (run := run) (i0 := i0) (n := n + 1) (j := i) (by rw [hw]; exact put1_eq)
       rw [ws_len, hl] at hk
-      obtain ⟨_, _, len', r', z', s', c', o', hs', e'⟩ := (pick_spec (p := fun a => Y.Good i a ∧ IsSys Y.O code base m (run (n + 1)) a) ha).2
+      obtain ⟨_, _, hok', len', r', z', s', c', o', hs', e'⟩ := (pick_spec (p := fun a => Y.Good i a ∧ IsSys Y.O code base m (run (n + 1)) a) ha).2
       refine ⟨[.sys m.kcall m.mem], ⟨by rw [hw]; exact hc, by rw [hw], by rw [hw], fun k hk => by rw [hw]; exact put1_ne hk,
         by rw [hw, hl]; exact put1_eq, fun e h => by rw [List.mem_singleton.mp h]; exact id⟩, ?_⟩
       rw [show (ws Y code base run i0 (n + 1)).log i = .sys m.kcall m.mem :: l by rw [hw]; exact put1_eq, e', ← hk]
-      exact .sys hs' hok
-    | @tsc wd aux hs =>
-      have ha : Y.Good i { ret := wd } ∧ IsTsc m (run (n + 1)) { ret := wd } :=
-        ⟨⟨fun _ h => absurd rfl h, fun _ h => absurd rfl h⟩, fun _ => rfl, fun _ => rfl, aux, hm2.symm⟩
+      exact .sys hs' (by rw [hk]; exact hok')
+    | @cpu a aux q hs =>
+      have hq : ∃ q, CpuAt code base m q := ⟨q, hs⟩
+      have eq : hq.choose = q := hs.uniq hq.choose_spec
+      have ha : Y.Good i { a with wr := fun _ => none, oth := fun _ => none } ∧
+          IsCpu q m (run (n + 1)) { a with wr := fun _ => none, oth := fun _ => none } :=
+        ⟨⟨fun _ h => absurd rfl h, fun _ h => absurd rfl h⟩, fun _ => rfl, fun _ => rfl, aux, by rw [← hm2]; cases q <;> rfl⟩
       have hw : ws Y code base run i0 (n + 1) = { ws Y code base run i0 n with
-          log := put1 (ws Y code base run i0 n).log i (.tsc :: l)
+          log := put1 (ws Y code base run i0 n).log i (.cpu q :: l)
           ans := put1 (ws Y code base run i0 n).ans i
-            (pick (fun a => Y.Good i a ∧ IsTsc m (run (n + 1)) a) :: (ws Y code base run i0 n).ans i) } := by
-        rw [wsE]; unfold WS.next; rw [if_neg (sysAt_no (len' := 0) hs.2 nofun), if_pos hs, hc, hl]; dsimp only; rw [hc]
+            (pick (fun a => Y.Good i a ∧ IsCpu q m (run (n + 1)) a) :: (ws Y code base run i0 n).ans i) } := by
+        rw [wsE]; unfold WS.next; rw [if_neg (sysAt_no (len' := 0) hs.2.1 (by cases q <;> nofun)), dif_pos hq, hc, hl]; dsimp only; rw [hc, eq]
       have hk := kap_eq (Y := Y) (code := code) (base := base) (run := run) (i0 := i0) (n := n + 1) (j := i) (by rw [hw]; exact put1_eq)
       rw [ws_len, hl] at hk
-      obtain ⟨_, _, aux', e'⟩ := (pick_spec (p := fun a => Y.Good i a ∧ IsTsc m (run (n + 1)) a) ha).2
-      refine ⟨[.tsc], ⟨by rw [hw]; exact hc, by rw [hw], by rw [hw], fun k hk => by rw [hw]; exact put1_ne hk,
+      obtain ⟨_, _, aux', e'⟩ := (pick_spec (p := fun a => Y.Good i a ∧ IsCpu q m (run (n + 1)) a) ha).2
+      refine ⟨[.cpu q], ⟨by rw [hw]; exact hc, by rw [hw], by rw [hw], fun k hk => by rw [hw]; exact put1_ne hk,
         by rw [hw, hl]; exact put1_eq, fun e h => by rw [List.mem_singleton.mp h]; exact id⟩, ?_⟩
-      rw [show (ws Y code base run i0 (n + 1)).log i = .tsc :: l by rw [hw]; exact put1_eq, e', ← hk]
-      exact .tsc hs
+      rw [show (ws Y code base run i0 (n + 1)).log i = .cpu q :: l by rw [hw]; exact put1_eq, e', ← hk]
+      exact .cpu hs
 
 end
 

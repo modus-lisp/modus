@@ -286,17 +286,17 @@ theorem halves (w : UInt64) : (w &&& (0xFFFFFFFF : UInt64)) ||| (w >>> 32) <<< 3
   simp only [Nat.shiftLeft_eq, Nat.reducePow]; omega
 
 theorem clock_run {κ : Nat → Ans} {l : List KEv} (hh : HasAt code base a clockT b) (hm : m.rip = a) (hsp : 40 ≤ (m.reg 4).toNat) :
-    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ l' = .tsc :: l ∧ m'.reg 0 = (κ l.length).ret <<< 1 ∧
+    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ l' = .cpu .tsc :: l ∧ m'.reg 0 = (κ l.length).ret <<< 1 ∧
       (∀ p, p ≠ 0 → m'.reg p = m.reg p) ∧ ∀ x, Below m 40 x → m'.mem x = m.mem x) m l := by
   obtain ⟨hb, he, rest, hd⟩ := hh
   unfold clockT at he hd
   simp only [List.append_assoc] at hd
   refine (sl_run (is := [.push 1, .push 2]) (cap := 5) hsp (by unfold clockPre; dec) (x := (m.reg, [])) rfl hb hd hm (.start m 5)).keepX.transK fun m1 ⟨⟨r1, s1⟩, f1⟩ => ?_
   have hd1 := drop_at hb hd
-  refine ReachesK.tsc ⟨by omega, by rw [r1, hd1]; rfl⟩ fun aux => ?_
+  refine ReachesK.cpu (q := .tsc) ⟨by omega, by rw [r1, hd1]; rfl, trivial⟩ fun aux => ?_
   have s2 := ((s1.reg (m' := { m1 with reg := upd m1.reg 1 aux }) (by decide) rfl rfl).reg
     (m' := { m1 with reg := upd (upd m1.reg 1 aux) 2 ((κ l.length).ret >>> 32) }) (by decide) rfl rfl).reg
-    (m' := m1.ticked (κ l.length).ret aux) (by decide) rfl rfl
+    (m' := m1.told (κ l.length) aux .tsc) (by decide) rfl rfl
   have hd2 : code.drop (a + clockPre.length + 3 - base) = clockPost ++ rest := drop_at (by omega) hd1
   refine (sl_run (is := [.shImm .shl 2 32, .alu .or 0 2, .shImm .shl 0 1, .pop 2, .pop 1]) hsp (by unfold clockPost; dec) rfl (by omega) hd2
     (by show m1.rip + 3 = _; rw [r1]) s2).keepX.monoK fun m' ⟨⟨r', s'⟩, f'⟩ => ⟨?_, f'.sb.trans f1.sb, rfl, ?_, fun p p0 => ?_, fun x hx => s'.oth x hx⟩

@@ -1,6 +1,6 @@
-/* The system-call traps' bytes (Program.lean: sysT, serialT, exitT) on this CPU and kernel:
+/* The system-call traps' bytes (Program.lean: sysT, serialT, exitT; Ask.lean: cloneT, sigT) on this CPU and kernel:
    random registers in, the registers out and what the call did checked.
-   gcc -no-pie -fno-stack-protector -w -o systraps systraps.c && ./systraps    (writes f.bin here; exit 0 = all as the spec says) */
+   gcc -no-pie -fno-stack-protector -w -o systraps systraps.c && ./systraps ../gen/templates-ask.txt    (writes f.bin here; exit 0 = all as the spec says) */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdint.h>
@@ -11,6 +11,7 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
+#include <signal.h>
 /* regs by number; 4 (rsp) skipped */
 uint64_t in[16], out[16]; void *codep; uint64_t sp0, sp1;
 __asm__(".text\n.globl tramp\ntramp:\n push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n push %r15\n"
@@ -44,8 +45,12 @@ static void __attribute__((noinline)) setb(uint64_t op,uint64_t w){
   prctl_(0x1003,&b0[0]); prctl_(0x1004,&b0[1]);
   in[6]=2*158; in[7]=2*op; in[8]=2*w; tramp();
   prctl_(0x1003,&b1[0]); prctl_(0x1004,&b1[1]); prctl_(0x1002,(void*)b0[0]); prctl_(0x1001,(void*)b0[1]); }
+/* the bytes of a template by its name, from the file */
+static void loadt(const char*file,const char*nm){ FILE*f=fopen(file,"r"); static char l[1<<16]; int n=0,k=strlen(nm);
+  while(f&&fgets(l,sizeof l,f)) if(!strncmp(l,nm,k)&&l[k]==' '){ unsigned v; int j; for(char*p=strchr(l,':')+1;sscanf(p," %2x%n",&v,&j)==1;p+=j) page[n++]=v; }
+  if(!n){ bad++; printf("BAD no %s\n",nm); } page[n]=0xC3; }
 int main(int ac,char**av){ int ok=0;
- page=mmap(0,4096,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
+ page=mmap(0,8192,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
  
  int fd=open("f.bin",O_RDWR|O_CREAT|O_TRUNC,0600); static char buf[8192],rb[64]; for(int i=0;i<8192;i++) buf[i]=i*7+i/256; write(fd,buf,8192);
  load(H[1]); /* three */
@@ -65,4 +70,22 @@ int main(int ac,char**av){ int ok=0;
  { int p[2]; pipe(p); int o=dup(1); fflush(stdout); for(int k=0;k<256;k++){ rnd(); in[6]=(in[6]&~0x1ffULL)|(2*k); dup2(p[1],1); tramp(); dup2(o,1); same("serial",0); unsigned char c; read(p[0],&c,1); CK(c==k); CK(out[0]==1); CK(out[6]==((in[6]&~0xffULL)|k)); } }
  load(H[5]); /* exit */
  for(int k=0;k<5;k++){ int st; if(!fork()){ rnd(); in[6]=2*(40+k); tramp(); _exit(1);} wait(&st); CK(WIFEXITED(st)&&WEXITSTATUS(st)==40+k); }
+loadt(av[1],"f-clone");
+ { volatile uint64_t*const W=mmap((void*)0x10005000,4096,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0); static unsigned char ch[]=   /* the thread: its FS base, RSP and RBP */
+   "\xBF\x03\x10\0\0\xBE\0\x51\0\x10\xB8\x9E\0\0\0\x0F\x05\x48\x89\x24\x25\x08\x51\0\x10\x48\x89\x2C\x25\x10\x51\0\x10\xC3";
+   unsigned char*c=page+4096; memcpy(c,ch,sizeof ch); char*st=mmap(0,65536,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); static uint64_t tls[8];
+   for(int k=0;k<100;k++){ volatile uint32_t*tid=(void*)(W+0x200/8+k%8); uint64_t w=k&1?(uint64_t)tls:0, top=(uint64_t)st+65536-16*(k%9); W[0x100/8]=W[0x108/8]=W[0x110/8]=77; W[0x20/8]=w; *tid=0;
+     rnd(); in[6]=2*(uint64_t)c; in[7]=2*top; in[8]=2*(uint64_t)tid; tramp();
+     for(int i=0;i<16;i++) if(i!=4&&i!=0&&i!=6&&i!=1&&i!=11) CK(in[i]==out[i]); CK(sp0==sp1); CK(out[0]==out[6]&&(int64_t)out[0]>0&&!(out[0]&1));
+     for(int j=0;j<2000000&&*tid;j++) usleep(1); CK(*tid==0); /* it has ended */
+     CK(W[0x100/8]==w&&W[0x108/8]==top-8&&W[0x110/8]==0); CK(W[0x20/8]==w); }
+   rnd(); in[6]=2*(uint64_t)c; in[7]=2*((uint64_t)st+65536); in[8]=2*0x4000; tramp(); /* a bad word for the number: the thread starts all the same, or an error */
+   CK(out[0]==out[6]); usleep(1000); }
+ loadt(av[1],"f-signals");
+ for(int k=0;k<20;k++){ int st; fflush(stdout); if(!fork()){ bad=0; rnd(); tramp(); same("signals",0); CK(out[6]==in[15]);
+     int nr[4]={11,7,8,4}; for(int j=0;j<4;j++){ uint64_t a[4]={0}; syscall(SYS_rt_sigaction,nr[j],0,a,8); CK(a[0]==(uint64_t)page+5&&a[1]==0x4C000004&&a[2]==(uint64_t)page+5+3094&&a[3]==0); }
+     uint64_t ss[3]; syscall(SYS_sigaltstack,0,ss); CK(ss[0]&&!(ss[0]&4095)&&(int)ss[1]==0&&ss[2]==0x10000); ((volatile char*)ss[0])[65535]=1; _exit(bad!=0); }
+   wait(&st); CK(WIFEXITED(st)&&WEXITSTATUS(st)==0); }
+ /* the four instructions that end a run: refused, each with a signal */
+ { static const char*nm[]={"f-hlt","f-cli","f-sti","f-badtrap"}; for(int k=0;k<4;k++){ int st; loadt(av[1],nm[k]); fflush(stdout); if(!fork()){ rnd(); tramp(); _exit(1); } wait(&st); CK(WIFSIGNALED(st)&&WTERMSIG(st)==SIGSEGV); } }
  printf("%d checks ok, %d bad\n",ok,bad); return bad; }

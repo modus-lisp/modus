@@ -77,7 +77,11 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | sysX a1 a2 a3 a4 a5 a6 => exact .sysX a1 a2 a3 a4 a5 a6
   | serial a1 a2 a3 a4 _ ih => exact .serial a1 a2 a3 a4 ih
   | trap a1 a2 a3 a4 a5 a6 a7 _ ih => exact .trap a1 a2 a3 a4 a5 a6 (fun a ha i hi => hO (a7 a ha i hi)) ih
-  | clock a1 a2 a3 _ ih => exact .clock a1 a2 a3 ih
+  | cpu a1 a2 a3 a4 a5 a6 _ ih => exact .cpu a1 a2 a3 a4 a5 a6 ih
+  | stop a1 a2 a3 => exact .stop a1 a2 a3
+  | clone a1 a2 a3 a4 a5 a6 a7 a8 a9 _ ih =>
+    exact .clone a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun x hx => let ⟨a, h, e⟩ := a9 x hx; ⟨a, hO h, e⟩) ih
+  | signals a1 a2 a3 a4 a5 a6 _ ih => exact .signals a1 a2 a3 a4 a5 (fun i hi x hx => let ⟨a, h, e⟩ := a6 i hi x hx; ⟨a, hO h, e⟩) ih
   | exit a1 a2 a3 a4 => exact .exit a1 a2 a3 a4
   | fp a1 a2 a3 a4 a5 a6 a7 a8 _ ih => exact .fp a1 a2 a3 a4 a5 (fun p hp i hi => hO (a6 p hp i hi)) (fun b => hB (a7 b)) a8 ih
 
@@ -100,7 +104,7 @@ def KeptM (O : UInt64 → Prop) (κ : Nat → Ans) (M0 M : Nat → UInt8) (w : L
   (∀ x : UInt64, ¬ O x → M x.toNat = lastM κ M0 w x.toNat) ∧ KeptL O κ M0 w
 
 def KeptE (O : UInt64 → Prop) (κ : Nat → Ans) (M0 : Nat → UInt8) : Ends → Prop
-  | .ret s _ _ w | .thr _ s _ _ _ _ w | .exit _ s w => KeptM O κ M0 s.mem w
+  | .ret s _ _ w | .thr _ s _ _ _ _ w | .exit _ s w | .stop _ s _ w => KeptM O κ M0 s.mem w
   | .away _ _ _ _ M _ _ _ w => KeptM O κ M0 M w
   | .off w => KeptL O κ M0 w
 
@@ -182,6 +186,29 @@ theorem br_memJ {s s' : S} {o : Op} (ho : o.isBr = true) (h : step s o = .jump s
     | (simp only [step] at h; first | (rw [hb h]; done) | (rw [hb h]; rfl) | (cases h; rfl))
 theorem chk_plain (k : Chk) (d a b : Nat) : (chkOp k d a b).isStore = false := by cases k <;> rfl
 
+theorem put_out {O : UInt64 → Prop} {a : Ans} (h : ∀ x, a.wr x ≠ none → ∃ y, O y ∧ y.toNat = x) {M : Nat → UInt8} {x : UInt64} (hx : ¬ O x) :
+    a.put M x.toNat = M x.toNat := by
+  unfold Ans.put
+  rw [show a.wr x.toNat = none from Classical.byContradiction fun hn => by
+    obtain ⟨y, h, e⟩ := h _ hn; exact hx (UInt64.toNat_inj.mp e ▸ h)]
+  rfl
+
+theorem askS_kept {O : UInt64 → Prop} {κ : Nat → Ans} {M0 : Nat → UInt8} {x : (Nat → UInt8) × List Ev} {nr : UInt64} {args : List Arg}
+    (h : KeptM O κ M0 x.1 x.2) (hO : ∀ y, (κ x.2.length).wr y ≠ none → ∃ a, O a ∧ a.toNat = y) :
+    KeptM O κ M0 (askS κ x nr args).1 (askS κ x nr args).2 := h.to fun _ hx => put_out hO hx
+
+theorem sigS_kept {O : UInt64 → Prop} {κ : Nat → Ans} {M0 M : Nat → UInt8} {w : List Ev} {h r : UInt64}
+    (hs : KeptM O κ M0 M w) (hO : ∀ i, i < 6 → ∀ x, (κ (w.length + i)).wr x ≠ none → ∃ a, O a ∧ a.toNat = x) :
+    KeptM O κ M0 (sigS κ h r (M, w)).1 (sigS κ h r (M, w)).2 := by
+  have h5 := askS_kept (nr := 9) (args := altMap) (askS_kept (nr := 13) (args := sigArgs h r 4) (askS_kept (nr := 13) (args := sigArgs h r 8)
+    (askS_kept (nr := 13) (args := sigArgs h r 7) (askS_kept (x := (M, w)) (nr := 13) (args := sigArgs h r 11) hs (hO 0 (by decide)))
+      (hO 1 (by decide))) (hO 2 (by decide))) (hO 3 (by decide))) (hO 4 (by decide))
+  unfold sigS
+  dsimp only
+  split
+  · exact askS_kept h5 (hO 5 (by decide))
+  · exact h5
+
 /-- **A run writes the program's bytes only.** -/
 theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : KeptM E.O E.kern M0 A.s.mem A.w) :
     KeptE E.O E.kern M0 R := by
@@ -196,8 +223,8 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | callT a1 a2 a3 _ ih | callIndT a1 a2 a3 a4 a5 a6 _ ih | callA a1 a2 a3 _ ih | callIndA a1 a2 a3 a4 a5 a6 _ ih
   | callX a1 a2 a3 _ _ ih | callIndX a1 a2 a3 a4 a5 a6 _ _ ih | tail a1 a2 a3 a4 _ ih | skip a1 a2 a3 _ ih
   | fnAddr a1 a2 a3 a4 a5 _ ih | yield a1 a2 a3 a4 a5 _ ih | setCenv a1 a2 a3 a4 a5 _ ih | copyArgs a1 a2 a3 a4 a5 _ ih
-  | setjmp a1 a2 a3 a4 a5 _ hn ih | serial a1 a2 a3 a4 _ ih | clock a1 a2 a3 _ ih => exact ih hs
-  | ret | longjmp | sysX | exit => exact hs
+  | setjmp a1 a2 a3 a4 a5 _ hn ih | serial a1 a2 a3 a4 _ ih | cpu a1 a2 a3 a4 a5 a6 _ ih => exact ih hs
+  | ret | longjmp | sysX | exit | stop => exact hs
   | tls a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x hx => stepT_out a6 hx)
   | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepB_out a5 a8 hx)
   | chk a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x _ => by rw [step_mem (chk_plain _ _ _ _) a7])
@@ -226,6 +253,8 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
     obtain ⟨a, h, e⟩ := a7 _ hn
     exact hx (UInt64.toNat_inj.mp e ▸ h)
   | trap a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x hx => stepTr_out a7 hx)
+  | clone a1 a2 a3 a4 a5 a6 a7 a8 a9 _ ih => exact ih (hs.to fun x hx => put_out a9 hx)
+  | signals a1 a2 a3 a4 a5 a6 _ ih => exact ih (sigS_kept hs a6)
   | fp a1 a2 a3 a4 a5 a6 a7 a8 _ ih =>
     exact ih (by rw [(stepFp_same a8).1]; exact hs.to fun x hx => stepFp_out a6 a7 a8 hx)
 
@@ -236,7 +265,7 @@ theorem Runs.off_away (h : Runs E P gc f pc z A K R) : ∀ {w}, R = .off w → �
   | @clearH _ _ _ _ _ _ R0 _ _ _ _ _ _ _ e0 ih =>
     intro w e; subst e
     exact ih (by cases R0 <;> first | exact e0.symm | cases e0)
-  | ret | callT | callIndT | callA | callIndA | restoreCtx | longjmp | sysX | exit => intro w e; cases e
+  | ret | callT | callIndT | callA | callIndA | restoreCtx | longjmp | sysX | exit | stop => intro w e; cases e
   | _ => first | (rename_i ih; exact ih) | (rename_i ih _; exact ih)
 
 end Mvmproof

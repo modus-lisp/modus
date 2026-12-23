@@ -236,6 +236,14 @@ def frameBytesOf (lhs : String) : Option (List UInt8) := do
   | "f-savectx", [q] => some (ctxSaveT q)
   | "f-restorectx", [q] => some (ctxLoadT q)
   | "f-clock", [] => some clockT
+  | "f-cpuid", [d, s, i, v, n, k] => some (emitCpu (.id (k == 5) d s i v n))
+  | "f-clone", [] => some cloneT
+  | "f-signals", [] => some (sigT [0xEE, 0x08, 0, 0])
+  | "f-hlt", [] => some (stopT [] .hlt)
+  | "f-cli", [] => some (stopT [] .cli)
+  | "f-sti", [] => some (stopT [] .sti)
+  | "f-badtrap", [c] => some (stopT [] (.trap (UInt64.ofNat c)))
+  | "f-collect", [] => some (stopT [0x03, 0x01, 0, 0] .collect)
   | "f-sapaddr", [d, s] => some (emitT (.sapAddr d s))
   | "f-call", [] => some (eCallTo 0)
   | "f-tailcall", [] => some (teardownT ++ eJmpTo 0)

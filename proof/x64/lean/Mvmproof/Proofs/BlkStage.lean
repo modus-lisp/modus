@@ -11,43 +11,6 @@ namespace Mvmproof
 section
 variable {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {st : List UInt64} {m m' m0 : X}
 
-/-- The word at depth `xs.length` written over. -/
-theorem Words.setAt {M : Nat → UInt8} {sp y w : UInt64} : ∀ {xs ys : List UInt64}, 8 * (xs.length + ys.length + 1) ≤ sp.toNat →
-    Words M sp (xs ++ y :: ys) → Words (write64 M (sp - UInt64.ofNat (8 * (ys.length + 1))) w) sp (xs ++ w :: ys)
-  | [], ys, hl, h => by
-    have := toNat_lt64 sp
-    have e := down_toNat (sp := sp) (n := 8 * (ys.length + 1)) (by simp only [List.length_nil] at hl; omega)
-    simp only [List.length_nil] at hl
-    refine ⟨read64_write64 _ _ _, Words.congr (by omega) (fun a h1 h2 => ?_) h.2⟩
-    exact wr_byte _ _ (by omega) (by omega)
-  | x :: xs, ys, hl, h => by
-    have := toNat_lt64 sp
-    simp only [List.length_cons] at hl
-    have e := down_toNat (sp := sp) (n := 8 * (ys.length + 1)) (by omega)
-    have e2 := down_toNat (sp := sp) (n := 8 * ((xs ++ y :: ys).length + 1)) (by simp only [List.length_append, List.length_cons]; omega)
-    have e4 : (xs ++ y :: ys).length = xs.length + (ys.length + 1) := by simp only [List.length_append, List.length_cons]
-    refine ⟨?_, Words.setAt (by omega) h.2⟩
-    have e3 : (xs ++ w :: ys).length = (xs ++ y :: ys).length := by simp only [List.length_append, List.length_cons]
-    show read64 _ (sp - UInt64.ofNat (8 * ((xs ++ w :: ys).length + 1))) = x
-    rw [e3, rd_other _ _ (by omega) (by omega) (by omega)]; exact h.1
-
-theorem SAt.setAt {R : Nat → UInt64} {xs ys : List UInt64} {y w : UInt64} (hc : 8 * cap ≤ sp.toNat) (h : SAt sp M cap (R, xs ++ y :: ys) m)
-    (hr : m'.reg = m.reg) (hm : m'.mem = write64 m.mem (m.reg 4 + UInt64.ofNat (8 * xs.length)) w) :
-    SAt sp M cap (R, xs ++ w :: ys) m' := by
-  have hl := h.len
-  have hsp := h.rsp
-  have := toNat_lt64 sp
-  simp only [List.length_append, List.length_cons] at hl hsp
-  have ea : m.reg 4 + UInt64.ofNat (8 * xs.length) = sp - UInt64.ofNat (8 * (ys.length + 1)) := by
-    rw [hsp]; apply u64_eq
-    rw [UInt64.toNat_add, down_toNat (by omega), down_toNat (by omega), UInt64.toNat_ofNat']
-    omega
-  rw [ea] at hm
-  have e := down_toNat (sp := sp) (n := 8 * (ys.length + 1)) (by omega)
-  refine ⟨fun p hp => by rw [hr]; exact h.regs p hp, by simp only [List.length_append, List.length_cons]; rw [hr]; exact hsp,
-    by rw [hm]; exact Words.setAt (by omega) h.words, by simp only [List.length_append, List.length_cons]; exact hl, fun a ha => ?_⟩
-  rw [hm, wr_byte _ _ (by omega) (by omega)]; exact h.oth a ha
-
 /-- A vreg reads the same while the registers but RAX, and memory from RSP up, are the start's. -/
 theorem SAt.vget0 {a : UInt64} (h : SAt (m0.reg 4) m0.mem cap (upd m0.reg 0 a, st) m) (hs : SlotsUp m0) {v : Nat} (hv : okReg v)
     (ha : a = m0.reg 0 ∨ v ≠ 16) : vget m v = vget m0 v := by

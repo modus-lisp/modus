@@ -2,6 +2,7 @@ import Mvmproof.Traps
 import Mvmproof.Proofs.Lift
 import Mvmproof.Tls
 import Mvmproof.Block
+import Mvmproof.Ask
 import Mvmproof.Fp
 
 /-!
@@ -105,8 +106,14 @@ inductive Ins where
   | exit
   /-- `trap #x0311`, `#x0531`, `#x0542`, `#x0543` (`Traps.lean`) -/
   | trap (o : TrOp)
-  /-- `trap #x0310`: VR gets the time-stamp counter, a fixnum -/
-  | clock
+  /-- `trap #x0310`, and the `:kernel`s that are `cpuid` (`Ask.lean`) -/
+  | cpu (o : CpuOp)
+  /-- an instruction the CPU refuses, or the call of the collector: the run ends there -/
+  | stop (o : Stop)
+  /-- `trap #x0540` (%SPAWN-THREAD): V0 the thread's number, a fixnum -/
+  | clone
+  /-- `trap #x0520` (%INIT-SIGNAL-HANDLING): NIL in V0 -/
+  | signals
   /-- a double-float instruction on the FP registers (`Fp.lean`) -/
   | fp (o : FpOp)
   /-- `save-ctx Vq`: this context (RSP, RBX, RBP, where to go on) to the area whose address, untagged,
@@ -127,6 +134,8 @@ structure Prog where
   ptr : UInt64 → Option Nat
   /-- the `save-ctx` (function, index) that a saved context's address goes on at -/
   lab : UInt64 → Option (Nat × Nat) := fun _ => none
+  /-- the addresses of the signal handler and its restorer that a `trap #x0520` (function, index) has in it -/
+  sig : Nat → Nat → UInt64 × UInt64 := fun _ _ => (0, 0)
 
 /-- The callee's activation: the closure environment is the caller's. -/
 def Act.enter (A : Act) (up : List (Option UInt64)) : Act :=
@@ -193,15 +202,17 @@ inductive Ends where
   | thr (d : Nat) (s : S) (g : UInt64) (Kt : Nat → Bool) (B : Act) (KB : Nat → Bool) (w : List Ev)
   | exit (c : UInt64) (s : S) (w : List Ev)
   | away (n lo h : Nat) (r : Nat → UInt64) (M : Nat → UInt8) (b : Bases) (B : Act) (KB : Nat → Bool) (w : List Ev)
+  /-- at an instruction the CPU refuses, or at the call of the collector, in the state `s`, the vregs in `K` unknown -/
+  | stop (o : Stop) (s : S) (K : Nat → Bool) (w : List Ev)
   /-- not followed past the switch away at the head of `w`: the way back is not one this run goes on from -/
   | off (w : List Ev)
 
 def Ends.log : Ends → List Ev
-  | .ret _ _ _ w | .thr _ _ _ _ _ _ w | .exit _ _ w | .away _ _ _ _ _ _ _ _ w | .off w => w
+  | .ret _ _ _ w | .thr _ _ _ _ _ _ w | .exit _ _ w | .away _ _ _ _ _ _ _ _ w | .stop _ _ _ w | .off w => w
 
 /-- The ends that pass out through every caller. -/
 def Ends.quits : Ends → Prop
-  | .exit .. | .off _ => True
+  | .exit .. | .stop .. | .off _ => True
   | _ => False
 
 /-- The same end, `d` handlers armed at some time on the way. -/
@@ -254,6 +265,17 @@ that was the call. -/
 def Act.sysd (A : Act) (k : SysK) (a : Ans) : Act :=
   { A with s := ⟨fun v => if v = 0 ∨ v = 16 then k.res a.ret else A.s.reg v, none, none, (a.on (k.call A.s.reg)).put A.s.mem⟩,
            w := .call (k.call A.s.reg) A.s.mem :: A.w, fp := fun _ => none, sb := A.sb.after (k.call A.s.reg) a.ret }
+
+/-- After the call `nr args` answered `a`: the kernel's bytes written. -/
+def askS (κ : Nat → Ans) (x : (Nat → UInt8) × List Ev) (nr : UInt64) (args : List Arg) : (Nat → UInt8) × List Ev :=
+  ((κ x.2.length).put x.1, .callW nr args x.1 :: x.2)
+
+/-- After `trap #x0520`'s calls: the four handlers; the `mmap`; and the alternate stack, if there is one. -/
+def sigS (κ : Nat → Ans) (h r : UInt64) (x : (Nat → UInt8) × List Ev) : (Nat → UInt8) × List Ev :=
+  let x4 := sigNrs.foldl (fun x n => askS κ x 13 (sigArgs h r n)) x
+  let x5 := askS κ x4 9 altMap
+  let p := (κ x4.2.length).ret
+  if p < 0xFFFFFFFFFFFFF000 then askS κ x5 131 (altArgs p) else x5
 
 /-- What the program knows of the registers at the `jmp rax` of a `restore-ctx` from the area at `a`: the
 address, RBX, RSP and RBP it loads, and VA, VL, VN. -/
@@ -447,10 +469,31 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       Fits F.n (A.stack.length + o.extra) z → (∀ v ∈ o.uses, K v = false) → o.fine A.s.mem →
       (∀ a ∈ o.words A.s.mem, ∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) →
       Runs E P gc f (pc + 1) z { A with s := stepTr A.s o } (kTr o K) R → Runs E P gc f pc z A K R
-  /-- the clock read: what it says comes from outside, as the kernel's answers do -/
-  | clock {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clock →
-      Runs E P gc f (pc + 1) z { A with s := (A.s.set 16 ((E.kern A.w.length).ret <<< 1)).clobber, w := .clock :: A.w, fp := fun _ => none }
-        (fun v => K v && v != 16) R →
+  /-- the clock read, `cpuid`: what they say comes from outside, as the kernel's answers do -/
+  | cpu {f pc z A K R F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.cpu o) →
+      Fits F.n (A.stack.length + o.extra) z → o.ok → (∀ v ∈ o.uses, K v = false) →
+      Runs E P gc f (pc + 1) z { A with s := (A.s.set o.dst (o.res A.s.reg (E.kern A.w.length))).clobber, w := .cpu (o.q A.s.reg) :: A.w, fp := fun _ => none }
+        (kCpu o K) R →
+      Runs E P gc f pc z A K R
+  /-- it goes no further.  (The collector is not in the spec, nor what a signal's handler does.) -/
+  | stop {f pc z A K F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.stop o) →
+      Runs E P gc f pc z A K (.stop o A.s (kStop o K) A.w)
+  /-- the thread has a stack; the answer is the parent's, its number or an error -/
+  | clone {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clone →
+      Fits F.n (A.stack.length + 3) z → (∀ v, v < 3 → K v = false) → sarW (A.s.reg 1) 1 ≠ 0 → (E.kern A.w.length).ret ≠ 0 →
+      (∀ i : Nat, i < 8 → E.O (cloneTls + i.toUInt64)) → (∀ x, (E.kern A.w.length).wr x ≠ none → ∃ a, E.O a ∧ a.toNat = x) →
+      Runs E P gc f (pc + 1) z
+        { A with s := ⟨fun v => if v = 0 ∨ v = 16 then (E.kern A.w.length).ret + (E.kern A.w.length).ret else A.s.reg v, none, none, (E.kern A.w.length).put A.s.mem⟩,
+                 w := .callW 56 (cloneArgs A.s.reg (read64 A.s.mem cloneTls)) A.s.mem :: A.w, fp := fun _ => none } (kClone K) R →
+      Runs E P gc f pc z A K R
+  /-- five or six calls (`sigS`) -/
+  | signals {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .signals →
+      Fits F.n (A.stack.length + 6) z → K 19 = false →
+      (∀ i, i < 6 → ∀ x, (E.kern (A.w.length + i)).wr x ≠ none → ∃ a, E.O a ∧ a.toNat = x) →
+      Runs E P gc f (pc + 1) z
+        (let x := sigS E.kern (P.sig f pc).1 (P.sig f pc).2 (A.s.mem, A.w)
+         { A with s := ({ A.s with mem := x.1 }.set 0 (A.s.reg 19)).clobber, w := x.2, fp := fun _ => none })
+        (fun v => (K v || v == 16) && v != 0) R →
       Runs E P gc f pc z A K R
   | exit {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .exit →
       K 0 = false → Runs E P gc f pc z A K (.exit (sarW (A.s.reg 0) 1) A.s A.w)
@@ -558,12 +601,13 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
   | fp _ _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepFp_same hs).2.1] at this; exact this
-  | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ ih | trap _ _ _ _ _ _ _ _ ih | clock _ _ _ _ ih => exact fun e => ih e
+  | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ ih | trap _ _ _ _ _ _ _ _ ih | cpu _ _ _ _ _ _ _ ih
+  | clone _ _ _ _ _ _ _ _ _ _ ih | signals _ _ _ _ _ _ _ ih => exact fun e => ih e
   | saveCtx _ _ _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | restoreCtx | callA | callIndA => intro _ _ _ _ _ _ _ e; cases e
   | resume _ _ _ _ _ _ _ _ _ _ _ _ hd => exact fun e => hd _ _ _ _ _ _ _ e
   | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih => intro d s g Kt B KB w e; cases e; exact ih rfl
-  | ret | exit | sysX | restoreOff => intro _ _ _ _ _ _ _ e; cases e
+  | ret | exit | sysX | stop | restoreOff => intro _ _ _ _ _ _ _ e; cases e
   | callX _ _ _ _ hq | callIndX _ _ _ _ _ _ _ hq => intro _ _ _ _ _ _ _ e; subst e; exact hq.elim
   | tail _ _ _ _ _ ih => exact fun e => ih e
   | setjmp _ _ _ _ _ _ hn ih =>
@@ -848,7 +892,11 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .serial => HasAt code base a serialT b
   | .exit => HasAt code base a exitT b
   | .trap o => HasAt code base a (emitTr o) b
-  | .clock => HasAt code base a clockT b
+  | .cpu o => HasAt code base a (emitCpu o) b
+  -- the collector's call may go anywhere
+  | .stop o => ∃ g : List UInt8, g.length = 4 ∧ HasAt code base a (stopT g o) b
+  | .clone => HasAt code base a cloneT b
+  | .signals => ∃ g : List UInt8, g.length = 4 ∧ HasAt code base a (sigT g) b
   | .fp o => HasAt code base a (emitFp gc o) b
   | .saveCtx q => HasAt code base a (ctxSaveT q) b
   | .restoreCtx q => HasAt code base a (ctxLoadT q) b
@@ -869,5 +917,8 @@ structure Placed (P : Prog) (gc : Bool) (code : List UInt8) (base : Nat) (ent ob
   low : ∀ f i, adr f i < 2 ^ 64
   ptr : ∀ w g, P.ptr w = some g → w.toNat = obj g + 3
   lab : ∀ w f p, P.lab w = some (f, p) → ∃ F q, P.fn f = some F ∧ F.body[p]? = some (.saveCtx q) ∧ w.toNat = adr f p + contOff q
+  /-- the handler is the byte after the jump over it -/
+  sig : ∀ f F p, P.fn f = some F → F.body[p]? = some .signals →
+    (P.sig f p).1.toNat = adr f p + 5 ∧ (P.sig f p).2.toNat = adr f p + 5 + sigRest
 
 end Mvmproof

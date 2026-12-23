@@ -10,7 +10,11 @@ kernel does, as long as it returns to the instruction after the call with the ot
 the rest of memory as they were, and the FS and GS bases too unless the call was to set one
 (`Bases.after`).  The calls that do not (`KCall.ok`) the machine does not get past.
 
-`rdtscp` is such a call too: the time stamp comes from outside, the answer's word.
+`rdtscp` and `cpuid` are such calls too (`CpuQ`): the time stamp, and what the CPU says of itself, come from
+outside, in the answer.
+
+`clone` comes back twice, once in each thread.  The machine here goes on as the parent, where the answer is not 0
+(`KCall.comes`); the child is another machine, which nothing here says anything of.
 
 A context switch leaves the stack: `restore-ctx` ends in a `jmp rax` into another context, on another
 stack, and this one goes on when something, some time, jumps back to a context saved here.  What
@@ -72,20 +76,40 @@ def nrOk (nr : UInt64) : Bool :=
 /-- Those, and `arch_prctl(ARCH_SET_GS, _)`, `arch_prctl(ARCH_SET_FS, _)`. -/
 def KCall.ok (c : KCall) : Bool := nrOk c.nr || (c.nr == 158 && (c.a1 == 0x1001 || c.a1 == 0x1002))
 
+/-- The calls that return so when the answer is `ret`: those; and in the parent, the `clone` of a child with a stack
+of its own. -/
+def KCall.comes (c : KCall) (ret : UInt64) : Bool := c.ok || (c.nr == 56 && c.a2 != 0 && ret != 0)
+
+theorem KCall.ok.comes {c : KCall} {ret : UInt64} (h : c.ok = true) : c.comes ret = true := by unfold KCall.comes; rw [h]; rfl
+
+/-- Its `i`-th argument, from 0. -/
+def KCall.arg (c : KCall) : Nat → UInt64
+  | 0 => c.a1 | 1 => c.a2 | 2 => c.a3 | 3 => c.a4 | 4 => c.a5 | _ => c.a6
+
+/-- What the program asks the CPU: the time-stamp counter, or `cpuid`'s leaf and subleaf. -/
+inductive CpuQ where
+  | tsc
+  | id (leaf sub : UInt64)
+  deriving DecidableEq, Repr
+
 /-- The bases after the call `c` answered `ret`: `arch_prctl` sets one, unless it fails. -/
 def Bases.after (b : Bases) (c : KCall) (ret : UInt64) : Bases :=
   if c.nr = 158 ∧ ret = 0 then (if c.a1 = 0x1002 then { b with fs := c.a2 } else { b with gs := c.a2 }) else b
 
-/-- One call as the machine made it: the call, and memory then; or a reading of the time-stamp
-counter; or a switch away, and the machine at its `jmp rax`: the registers loaded, R11 the save area. -/
+/-- One call as the machine made it: the call, and memory then; or a question to the CPU; or a switch away, and the machine at its `jmp rax`: the registers loaded, R11 the save area. -/
 inductive KEv where
   | sys (c : KCall) (mem : Nat → UInt8)
-  | tsc
+  | cpu (q : CpuQ)
   | away (m : X)
 
 def X.sb (m : X) : Bases := ⟨m.fs, m.gs⟩
 
 def X.kcall (m : X) : KCall := ⟨m.reg 0, m.reg 7, m.reg 6, m.reg 2, m.reg 10, m.reg 8, m.reg 9⟩
+
+/-- An argument of a call: its value; or it is the address of these words. -/
+inductive Arg where
+  | val (v : UInt64)
+  | ptr (ws : List UInt64)
 
 /-- What the spec's program asked of the kernel: a call, the memory then being `M`; or a byte
 written to standard output (the serial port of a hosted build: `write(1, a, 1)`, the byte at
@@ -93,8 +117,10 @@ written to standard output (the serial port of a hosted build: `write(1, a, 1)`,
 inductive Ev where
   | call (c : KCall) (M : Nat → UInt8)
   | out (b : UInt8)
-  /-- the clock read (`trap #x0310`) -/
-  | clock
+  /-- a call of which this much is said: the first arguments, one for each of `args` -/
+  | callW (nr : UInt64) (args : List Arg) (M : Nat → UInt8)
+  /-- the clock read (`trap #x0310`), `cpuid` -/
+  | cpu (q : CpuQ)
   /-- `restore-ctx` of the area at `a`: what the program knows of the registers (by number) at the jump, the
   memory and the bases then -/
   | away (a : UInt64) (r : Nat → Option UInt64) (M : Nat → UInt8) (b : Bases)
@@ -103,7 +129,10 @@ inductive Ev where
 def EvOk (O : UInt64 → Prop) : Ev → KEv → Prop
   | .call c M, .sys c' M' => c' = c ∧ ∀ x, O x → M' x.toNat = M x.toNat
   | .out b, .sys c' M' => c'.nr = 1 ∧ c'.a1 = 1 ∧ c'.a3 = 1 ∧ M' c'.a2.toNat = b
-  | .clock, .tsc => True
+  | .callW nr args M, .sys c' M' => c'.nr = nr ∧ (∀ i v, args[i]? = some (.val v) → c'.arg i = v) ∧
+      (∀ i ws, args[i]? = some (.ptr ws) → ∀ j w, ws[j]? = some w → read64 M' (c'.arg i + UInt64.ofNat (8 * j)) = w) ∧
+      ∀ x, O x → M' x.toNat = M x.toNat
+  | .cpu q, .cpu q' => q' = q
   | .away a r M b, .away m => m.reg 11 = a ∧ (∀ p w, r p = some w → m.reg p = w) ∧
       (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b
   | _, _ => False
@@ -129,14 +158,31 @@ def X.back (m : X) (len : Nat) (a : Ans) (r11 : UInt64) (zf sf cf of : Bool) : X
            reg := upd (upd (upd m.reg 1 (UInt64.ofNat (m.rip + len))) 11 r11) 0 a.ret,
            fs := (m.sb.after m.kcall a.ret).fs, gs := (m.sb.after m.kcall a.ret).gs }
 
-/-- RIP is at an `rdtscp`. -/
-def TscAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
-  base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (.rdtscp, 3)
+def CpuQ.ins : CpuQ → Instr
+  | .tsc => .rdtscp | .id .. => .cpuid
+def CpuQ.len : CpuQ → Nat
+  | .tsc => 3 | .id .. => 2
+/-- The registers ask it: `cpuid`'s leaf is EAX, the subleaf ECX. -/
+def CpuQ.of (m : X) : CpuQ → Prop
+  | .tsc => True | .id l s => l = m.reg 0 &&& 0xFFFFFFFF ∧ s = m.reg 1 &&& 0xFFFFFFFF
 
-/-- After an `rdtscp` that read `w`: RAX its low half, RDX its high half, RCX the CPU's number
-(anything). -/
-def X.ticked (m : X) (w aux : UInt64) : X :=
-  { m with rip := m.rip + 3, reg := upd (upd (upd m.reg 1 aux) 2 (w >>> 32)) 0 (w &&& 0xFFFFFFFF) }
+/-- RIP is at an `rdtscp` or a `cpuid`, the registers asking `q`. -/
+def CpuAt (code : List UInt8) (base : Nat) (m : X) (q : CpuQ) : Prop :=
+  base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (q.ins, q.len) ∧ q.of m
+
+theorem CpuAt.uniq {code : List UInt8} {base : Nat} {m : X} {q q' : CpuQ} (h : CpuAt code base m q) (h' : CpuAt code base m q') : q' = q := by
+  have := h.2.1.symm.trans h'.2.1
+  cases q <;> cases q' <;> first | rfl | (cases this; done) | skip
+  have h1 := h.2.2; have h2 := h'.2.2
+  dsimp only [CpuQ.of] at h1 h2
+  rw [h1.1, h1.2, h2.1, h2.2]
+
+/-- After an `rdtscp` that read `a`'s word: RAX its low half, RDX its high half, RCX the CPU's number
+(anything).  After a `cpuid`: EAX, EBX, ECX and EDX are `a`'s registers', the upper halves 0. -/
+def X.told (m : X) (a : Ans) (aux : UInt64) : CpuQ → X
+  | .tsc => { m with rip := m.rip + 3, reg := upd (upd (upd m.reg 1 aux) 2 (a.ret >>> 32)) 0 (a.ret &&& 0xFFFFFFFF) }
+  | .id .. => { m with rip := m.rip + 2, reg := upd (upd (upd (upd m.reg 3 (a.reg 3 &&& 0xFFFFFFFF)) 2 (a.reg 2 &&& 0xFFFFFFFF))
+      1 (a.reg 1 &&& 0xFFFFFFFF)) 0 (a.reg 0 &&& 0xFFFFFFFF) }
 
 /-- RIP is at a `jmp rax`. -/
 def JmpAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
@@ -153,9 +199,9 @@ def SseAt (code : List UInt8) (base : Nat) (m : X) (i : FI) (len : Nat) : Prop :
 /-- One step with the kernel: an instruction (a float one apart), or a call. -/
 inductive StepK (κ : Nat → Ans) (code : List UInt8) (base : Nat) : X → List KEv → X → List KEv → Prop
   | step {m m' l} : Step code base m m' → StepK κ code base m l m' l
-  | sys {m l len r11 zf sf cf of} : SysAt code base m len → m.kcall.ok = true →
+  | sys {m l len r11 zf sf cf of} : SysAt code base m len → m.kcall.comes (κ l.length).ret = true →
       StepK κ code base m l (m.back len (κ l.length) r11 zf sf cf of) (.sys m.kcall m.mem :: l)
-  | tsc {m l aux} : TscAt code base m → StepK κ code base m l (m.ticked (κ l.length).ret aux) (.tsc :: l)
+  | cpu {m l q aux} : CpuAt code base m q → StepK κ code base m l (m.told (κ l.length) aux q) (.cpu q :: l)
   | sse {m l i len} : SseAt code base m i len → StepK κ code base m l (i.exec (m.rip + len) m) l
 
 /-- Every run from `m`, the calls of `l` made, reaches `P`; at a `jmp rax` it may go on from where the
@@ -186,9 +232,12 @@ theorem Step.stepK {m m' m'' : X} {l l' : List KEv} (h : Step code base m m') (h
     Step code base m m'' ∧ l' = l := by
   cases h' with
   | step h => exact ⟨h, rfl⟩
-  | sys hs _ | sse hs | tsc hs =>
+  | sys hs _ | sse hs =>
     obtain ⟨i, len, _, hf, hx⟩ := h
     rw [hs.2] at hf; cases hf; cases hx
+  | @cpu _ q _ hs =>
+    obtain ⟨i, len, _, hf, hx⟩ := h
+    rw [hs.2.1] at hf; cases q <;> (cases hf; cases hx)
 
 /-- A run without calls, and on. -/
 theorem Reaches.transK {P : X → Prop} {Q : X → List KEv → Prop} {m : X} {l : List KEv} (h : Reaches code base P m)
@@ -212,7 +261,7 @@ theorem ReachesK.atF {P : X → List KEv → Prop} {m : X} {l : List KEv} {r : N
 
 /-- One system call. -/
 theorem ReachesK.sys {P : X → List KEv → Prop} {m : X} {l : List KEv} {len : Nat} (hs : SysAt code base m len)
-    (hn : m.kcall.ok = true)
+    (hn : m.kcall.comes (κ l.length).ret = true)
     (h : ∀ r11 zf sf cf of, ReachesK κ code base P (m.back len (κ l.length) r11 zf sf cf of) (.sys m.kcall m.mem :: l)) : ReachesK κ code base P m l := by
   refine .step ⟨_, _, .sys (r11 := 0) (zf := false) (sf := false) (cf := false) (of := false) hs hn⟩ fun m' l' h' => ?_
   cases h' with
@@ -223,7 +272,8 @@ theorem ReachesK.sys {P : X → List KEv → Prop} {m : X} {l : List KEv} {len :
     have := hs.2.symm.trans hs'.2
     cases this
     exact h ..
-  | sse hs' | tsc hs' => have := hs.2.symm.trans hs'.2; cases this
+  | sse hs' => have := hs.2.symm.trans hs'.2; cases this
+  | @cpu _ q _ hs' => have := hs.2.symm.trans hs'.2.1; cases q <;> cases this
 
 /-- One float instruction. -/
 theorem ReachesK.sse {P : X → List KEv → Prop} {m : X} {l : List KEv} {i : FI} {len : Nat} (hs : SseAt code base m i len)
@@ -233,18 +283,27 @@ theorem ReachesK.sse {P : X → List KEv → Prop} {m : X} {l : List KEv} {i : F
   | step h' =>
     obtain ⟨i, len', _, hf, hx⟩ := h'
     rw [hs.2] at hf; cases hf; cases hx
-  | sys hs' _ | tsc hs' => have := hs.2.symm.trans hs'.2; cases this
+  | sys hs' _ => have := hs.2.symm.trans hs'.2; cases this
+  | @cpu _ q _ hs' => have := hs.2.symm.trans hs'.2.1; cases q <;> cases this
   | sse hs' => have := hs.2.symm.trans hs'.2; cases this; exact h
 
-/-- One reading of the time-stamp counter. -/
-theorem ReachesK.tsc {P : X → List KEv → Prop} {m : X} {l : List KEv} (hs : TscAt code base m)
-    (h : ∀ aux, ReachesK κ code base P (m.ticked (κ l.length).ret aux) (.tsc :: l)) : ReachesK κ code base P m l := by
-  refine .step ⟨_, _, .tsc (aux := 0) hs⟩ fun m' l' h' => ?_
+/-- One question to the CPU. -/
+theorem ReachesK.cpu {P : X → List KEv → Prop} {m : X} {l : List KEv} {q : CpuQ} (hs : CpuAt code base m q)
+    (h : ∀ aux, ReachesK κ code base P (m.told (κ l.length) aux q) (.cpu q :: l)) : ReachesK κ code base P m l := by
+  refine .step ⟨_, _, .cpu (aux := 0) hs⟩ fun m' l' h' => ?_
   cases h' with
   | step h' =>
     obtain ⟨i, len', _, hf, hx⟩ := h'
-    rw [hs.2] at hf; cases hf; cases hx
-  | sys hs' _ | sse hs' => have := hs.2.symm.trans hs'.2; cases this
-  | tsc _ => exact h _
+    rw [hs.2.1] at hf; cases q <;> (cases hf; cases hx)
+  | sys hs' _ | sse hs' => have := hs.2.1.symm.trans hs'.2; cases q <;> cases this
+  | cpu hs' => cases hs.uniq hs'; exact h _
+
+/-- An instruction the CPU refuses: the machine has no step. -/
+theorem StepK.refused {m m' : X} {l l' : List KEv} {i : Instr} {len : Nat} (hf : fetch m.rip (code.drop (m.rip - base)) = some (i, len))
+    (hi : i = .hlt ∨ i = .cli ∨ i = .sti ∨ ∃ n, i = .int n) : ¬ StepK κ code base m l m' l' := fun h => by
+  cases h with
+  | step h => obtain ⟨i', len', _, hf', hx⟩ := h; rw [hf] at hf'; cases hf'; rcases hi with rfl | rfl | rfl | ⟨n, rfl⟩ <;> cases hx
+  | sys hs _ | sse hs => have := hf.symm.trans hs.2; rcases hi with rfl | rfl | rfl | ⟨n, rfl⟩ <;> cases this
+  | @cpu _ q _ hs => have := hf.symm.trans hs.2.1; rcases hi with rfl | rfl | rfl | ⟨n, rfl⟩ <;> cases q <;> cases this
 
 end Mvmproof

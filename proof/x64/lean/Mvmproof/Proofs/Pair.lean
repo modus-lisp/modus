@@ -66,6 +66,9 @@ theorem pairPlaced : Placed pairProg false pairCode 0x400000 pairEnt pairEnt pai
     have := this (match f with | 0 => [12, 65, 69, 75, 107, 110, 119] | 1 => [140, 172] | _ => []) (by split <;> decide)
     omega
   ptr w g h := by cases h
+  sig f F p h hi := by
+    have hm := List.mem_of_getElem? hi
+    rcases f with _ | _ | f <;> first | (cases h; done) | (cases h; simp at hm)
   lab w f p h := by
     unfold pairProg at h; dsimp only at h
     split at h

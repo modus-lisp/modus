@@ -7,9 +7,15 @@
 ;;;; shared-store guard).  The ops these change are printed as "gc-<opname>", the others as ever.
 (defvar *modus* (second sb-ext:*posix-argv*))
 (defvar *out* (third sb-ext:*posix-argv*))
-(let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
-  (load (concatenate 'string *modus* "/lib/load-mvm.lisp")))
+;; Not when it is in the core already: loading compiles the translator, a minute or two.
+;; To save one: sbcl --non-interactive --load MODUS-DIR/lib/load-mvm.lisp --eval '(save-lisp-and-die "x64.core")',
+;; then sbcl --core x64.core --script templates.lisp ...
+(unless (find-package "MODUS.MVM.X64")
+  (let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
+    (load (concatenate 'string *modus* "/lib/load-mvm.lisp"))))
 (in-package :modus.mvm.x64)
+;; The default buffer is 96 MB, one for every template.
+(defun small-buffer () (make-code-buffer :bytes (make-array 65536 :element-type '(unsigned-byte 8) :initial-element 0)))
 (defparameter *gc* (equal (sb-ext:posix-getenv "GC") "1"))
 (when *gc*
   ;; as build-generic-cli / build-cli-common set them for the hosted x64 CLI
@@ -19,23 +25,25 @@
 (defun gc-name (name)
   (if (and *gc* (member name *gc-ops* :test #'string-equal)) (format nil "gc-~A" name) name))
 ;; With the unit's labels: the guard's routine at +#x100 past the template, the cons-kind
-;; setter and the card-range routine at +#x200.  (The card label only says that the barrier is on.)
+;; setter, the card-range routine and the handler stack's pop at +#x200.  (The card label only says that the barrier is on.)
 (defun labelled-tmpl (op ops)
-  (let* ((buf (make-code-buffer)) (gl (make-label)) (kl (make-label)) (cl (make-label)) end)
+  (let* ((buf (small-buffer)) (gl (make-label)) (kl (make-label)) (cl (make-label)) (pl (make-label)) end)
     (let ((*mcgc-cons-bit-label* kl))
-      (translate-instruction (make-translate-state :buf buf :ssg-label gl :card-label (make-label) :card-range-label cl) op ops 0))
+      (translate-instruction (make-translate-state :buf buf :ssg-label gl :card-label (make-label) :card-range-label cl
+                                                  :handler-pop-label pl) op ops 0))
     (setf end (length (translated-code-bytes buf)))
     (dotimes (i #x100) (emit-bytes buf #x90))
     (emit-label buf gl)
     (dotimes (i #x100) (emit-bytes buf #x90))
     (emit-label buf kl)
     (emit-label buf cl)
+    (emit-label buf pl)
     (fixup-labels buf)
     (subseq (coerce (translated-code-bytes buf) 'list) 0 end)))
 (defun tmpl (op ops)
   (if *gc* (labelled-tmpl op ops) (plain-tmpl op ops)))
 (defun plain-tmpl (op ops)
-  (let ((buf (make-code-buffer)))
+  (let ((buf (small-buffer)))
     (translate-single-instruction op ops nil buf)
     ;; labels inside the template (consp, obj-subtag ...); a branch's own target stays 0
     (fixup-labels buf)
@@ -43,7 +51,7 @@
 ;; A GC check: it emits nothing without the unit's GC label.  Both routines' labels are
 ;; placed after the template, at +#x100 (collector) and +#x200 (heap exhausted, if EX).
 (defun gc-tmpl (op ops ex)
-  (let* ((buf (make-code-buffer)) (gl (make-label)) (el (make-label)) end)
+  (let* ((buf (small-buffer)) (gl (make-label)) (el (make-label)) end)
     ;; as TRANSLATE-SINGLE-INSTRUCTION, with the labels
     (translate-instruction
      (make-translate-state :buf buf :gc-label gl :exhausted-label (and ex el)) op ops 0)
@@ -80,7 +88,7 @@
                     (when (want ,n)
                       (format o "~(~A~)~{ ~D~} :~{ ~2,'0X~}~%" (gc-name ,n) ,ops ,bytes))))))
     (when (and *gc* (want 'consbit))
-      (let ((buf (make-code-buffer)))
+      (let ((buf (small-buffer)))
         (emit-mcgc-cons-bit-subroutine buf (make-label))
         (format o "gc-consbit :~{ ~2,'0X~}~%" (coerce (translated-code-bytes buf) 'list))))
     (dolist (e `((add ,modus.mvm::+op-add+) (sub ,modus.mvm::+op-sub+)
@@ -175,7 +183,7 @@
       (out 'f-enter (list np) (tmpl modus.mvm::+op-trap+ (list (modus.mvm::encode-frame-enter np 504)))))
     (loop for n from 0 to 504 by 8
           do (out 'f-prologue (list n)
-                  (let ((buf (make-code-buffer)))
+                  (let ((buf (small-buffer)))
                     (emit-function-prologue buf n)
                     (coerce (translated-code-bytes buf) 'list))))
     (out 'f-ret nil (tmpl modus.mvm::+op-ret+ nil))
@@ -215,8 +223,18 @@
     (when *gc*                          ; the hosted CLI's forms
       (dolist (d '(0 1 2 3 4 5 6 7 8 16 17 18 19))
         (out 'f-frameaddr (list d) (tmpl modus.mvm::+op-mov+ (list d 21))))
-      (dolist (e '((f-jitcall #x532) (f-hz #x311) (f-page #x531) (f-gcenter #x542) (f-gcleave #x543) (f-clock #x310)))
-        (out (first e) nil (tmpl modus.mvm::+op-trap+ (list (second e))))))
+      (dolist (e '((f-jitcall #x532) (f-hz #x311) (f-page #x531) (f-gcenter #x542) (f-gcleave #x543) (f-clock #x310)
+                   (f-clone #x540) (f-signals #x520)))   ; slice 7x
+        (out (first e) nil (tmpl modus.mvm::+op-trap+ (list (second e)))))
+      (out 'f-hlt nil (tmpl modus.mvm::+op-halt+ nil))
+      (out 'f-cli nil (tmpl modus.mvm::+op-cli+ nil))
+      (out 'f-sti nil (tmpl modus.mvm::+op-sti+ nil))
+      (out 'f-badtrap '(#x400) (tmpl modus.mvm::+op-trap+ '(#x400)))
+      ;; the collector at +#x100
+      (out 'f-collect nil (gc-tmpl modus.mvm::+op-trap+ '(#x544) nil)))
+    (unless *gc*                        ; the kernels round CPUID, Vd after the four they are given
+      (dolist (l (blk-operands 5)) (dolist (k '(5 6)) (let ((ops (append (last l) (butlast l) (list k))))
+        (out 'f-cpuid ops (tmpl modus.mvm::+op-kernel+ ops))))))
     ;; the context switches (slice 7u), with the hosted CLI's lock word
     (when *gc*
       (let ((*x64-sched-lock-addr* #x10000FC0))
@@ -242,7 +260,7 @@
     (dolist (l (blk-operands 4))
       (dotimes (k 2) (out (if *gc* 'f-gfill 'f-fill) (append l (list k)) (tmpl modus.mvm::+op-bulk-fill+ (append l (list k))))))
     (when (and *gc* (want 'f-cardrange))
-      (let ((buf (make-code-buffer)))
+      (let ((buf (small-buffer)))
         (emit-x64-card-range-sub buf (make-label))
         (fixup-labels buf)
         (format o "f-cardrange :~{ ~2,'0X~}~%" (coerce (translated-code-bytes buf) 'list))))

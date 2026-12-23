@@ -561,12 +561,35 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    others' (`oth`) apart; a `restore-ctx` needs its area to be the program's; a run may stop at a switch it
    does not follow (`Ends.off`).  No template changed.  Checked: the full build, templates, image and CPU runs as before.
 
-Left, by count (14), in 9 functions:
+23. **What is asked of the outside, and what is refused** (`Ask.lean`; `Proofs/Ask.lean`, `Proofs/AskRun.lean`).
+   Eleven instructions:
+   - `cpuid`, two `kernel`s (`CpuOp.id`).  The CPU's answer comes from outside, as the clock's does; the
+     result is the register asked for, of the leaf asked for.
+   - `hlt`, `cli`, `sti` and trap `#x0400` (`Stop`), all in AP-SCHEDULER, which is for bare metal.  A
+     program may not execute them: the run ends there.  The machine has no step (`StepK.refused`).
+   - `#x0544`, the call of the collector.  The run ends there too: the collector is not proved, so nothing
+     is said of what comes after it.
+   - `#x0540`, `clone`, as the parent sees it: the flags, the child's stack, the word for its number and
+     its window are the ones given, and the parent goes on with the number.
+   - `#x0520`, the signal handlers: which four signals, the handler's address, the flags, and a stack of
+     64 KiB for them if the `mmap` gave one.
 
-- 6 traps: `#x0544` 2 (collect now), `#x0540` 2 (`clone`), `#x0520` (signal handlers), `#x0400`
-  (AP-SCHEDULER).
-- 5 `kernel`s: AES-CTR, GHASH, `cpuid`.
-- 3 privileged (`hlt`, `cli`, `sti`).
+   **What it does not cover:** the collector; what the signal handler does when a signal comes (its 3,101
+   bytes are in the template, and only that); the child thread.
+
+   Found on the way, and not fixed yet: the constant for `clone`'s flags, `#x3D0F00`, has `CLONE_SETTLS`
+   in it, which the comment above it says is left out on purpose.  So the `or` of that bit when there is a
+   window does nothing, and a thread made with no window gets FS base 0, not its parent's.  No harm while
+   the window is always given.  The AArch64 translator has the same constant.
+
+   Also seen: `clone`'s trap does not save RCX and R11 (V5, V8), as every other system call's does.  The spec
+   makes them unknown after it, and the image check shows that neither function reads them there.
+
+   Checked: `gen/templates-ask.txt` against the translator; `cpuid` 124,000 times on this CPU;
+   `tools/systraps.c` starts 100 threads through the trap, installs the handlers 20 times and reads them
+   back, and sees the four refused.  The image: every instruction but three has a spec.
+
+Left (3), in 2 functions, all `kernel`s: AES-CTR 2 (`%AES-CTR-XOR`), GHASH 1 (`%GHASH-UPDATE`).
 
 ## Open decisions 
 

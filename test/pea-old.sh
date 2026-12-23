@@ -11,6 +11,7 @@
 # would run wrong.  Either keep the old meaning (preferred), or raise %FASL-PORTABLE-ABI (mvm/fasl.lisp),
 # which declines every older layer, and replace the peas here:
 #   test/pea-old.sh --write IMAGE NAME      write test/pea-old/NAME.pea with IMAGE
+#   (NAME ends in the class; scripts/acceptance-gate.sh runs this on x64, i386 and AArch64)
 # New peas may be added at any time; do not edit the library, whose text the old layers go with.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)

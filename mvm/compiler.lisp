@@ -15607,7 +15607,6 @@
         (other-clauses nil))
     (dolist (clause clauses)
       (cond
-        ((and (consp clause) (consp (car clause))) nil)  ; skip malformed
         ((and (consp clause) (keywordp (car clause))
               (name-eq (car clause) "NO-ERROR"))
          (setf no-error-clause clause))

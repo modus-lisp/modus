@@ -181,10 +181,24 @@ What the theorems need of the rest of the system:
   are compared with the words of the routines' real places.
 - `other` instructions take their place in the image, but `Runs` stops at them.
 
-## 8. Next
+## 8. Slice 7: the opcodes without a spec, first part
 
-1. The opcodes without a spec, by count: `set-nargs` 205,757; thread-local load 123,957; traps 90,904;
-   `set-mv-count` 77,600; NOP 23,631; cold calls 20,824; `li-const` 18,480; `fn-addr` 9,950; `yield` 8,862;
-   `get-nargs` 8,710; `or-imm` 7,710; `add-checked` 7,580; thread-local store 6,537; `u8-ref` 4,498.
-   mvmproof's spec has some of these in newer versions, so this starts with moving the pin.
-2. The shared-store guard's routine, for more than one thread.
+**Done (2026-12-23).**  mvmproof's pin is now c7f2a1c2 (its slice 7r), for `TOp` and `stepT`.
+
+| file | does |
+|---|---|
+| `Ext` | `XOp`: for each opcode the words, the meaning, what it reads and touches, when it may run |
+| `ExtBase` | the new instructions (`mrs tpidr_el0`, `dmb`, `add` with ASR), the thread window's address, `ImplX` |
+| `Ext` (Proofs) | a lemma per opcode, and `emitX_ok` |
+
+- The machine has TPIDR_EL0 (`A.tp`), which no instruction here writes (`run_tp`); a run's thread window is `Env.fs`.
+- The widths of `load` and `store`: bit 2 is the thread window, bit 3 (a convention-region address) changes nothing.
+- The slow ways (`yield`'s stop, the overflow call) are outside: `XOp.pre` says when an instruction goes the other way.
+
+## 9. Next
+
+1. The rest without a theorem, by count: shared cold calls 20,824; traps 4,362 (system calls, `setjmp` and
+   `longjmp`, copying an argument list); `set-cenv` 1,558 and `get-cenv` 416 (x27); `mul-checked` 828; `add-imm` 424;
+   `div` 365, `mod` 363, `mul` 129; block operations and floating point, each under 150.
+2. The slow ways of `add-checked`, `sub-checked` and `yield`.
+3. The shared-store guard's routine, for more than one thread.

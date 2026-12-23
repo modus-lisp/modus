@@ -2,7 +2,7 @@ import A64proof.Check
 import Std.Data.HashMap
 
 /-!
-# `imgcheck DUMP [--flow]`
+# `imgcheck DUMP [--elf FILE] [--flow]`
 
 Reads `DUMP.txt` and `DUMP.bin` (`bin/dump-image`: every instruction of a CLI build's translation
 and its native words), makes the `Img`, and runs `Img.placedB`: exit 0 when it is true, so `Placed`
@@ -13,7 +13,8 @@ instructions at fault are listed.
 `--flow`: instead, whether the program keeps the rules of `Runs` (below), to `DUMP.flow`.
 
 What it reads is not trusted: a wrong dump can only make the check fail, or be about other code
-than the image's.  (What the dump is of: the words before `li-const`'s and `fn-addr`'s are patched in.)
+than the image's.  The dump's words are from before
+`li-const`'s and `fn-addr`'s are filled in; with `--elf` the words are the finished file's.
 -/
 open A64proof
 open Mvmproof (Op FOp)
@@ -46,10 +47,55 @@ structure Cold where
 def w64 (i : Int) : UInt64 := UInt64.ofNat (i % 2^64).toNat
 def w32 (i : Int) : UInt32 := UInt32.ofNat (i % 2^32).toNat
 
+/-- The 16-bit half-words of `n` moves from word `a` on. -/
+def halves (code : Array UInt32) (a n : Nat) : UInt64 :=
+  (List.range n).foldl (fun v k => v ||| (UInt64.ofNat ((code.getD (a + k) 0).toNat / 32 % 65536) <<< UInt64.ofNat (16 * k))) 0
+
+/-- The offset of the first `b.CC` in the instruction's words (its slow way is not in the dump's text). -/
+def slowOff (code : Array UInt32) (cc : Nat) (r : Raw) : Int :=
+  match r.at? with
+  | none => 0
+  | some (a, b) => match (List.range (b - a)).find? fun k => let w := (code.getD (a + k) 0).toNat; w / 2 ^ 24 = 0x54 ∧ w % 32 = cc with
+    | some k => let o := (code.getD (a + k) 0).toNat / 32 % 524288; if o < 262144 then Int.ofNat o else Int.ofNat o - 524288
+    | none => 0
+
+/-- The instructions of `XOp` (`load` and `store` of a slot in the thread's window: bit 2 of the
+width, `+width-tls-bit+`; bit 3 changes nothing here).  What it takes from the words, a constant or an offset, is then checked by `placedB`. -/
+def xOf (code : Array UInt32) (r : Raw) : Option XOp :=
+  let a := (r.at?.map (·.1)).getD 0
+  let o? : Option XOp := match r.opc, r.args.map (fun i => (i % 2^64).toNat) with
+    | 0x00, [] => some (.skip false)
+    | 0x02, [c] => if 0x100 ≤ c ∧ c < 0x300 then some (.skip false) else none
+    | 0x8A, [_] => some (.skip true)
+    | 0x72, [] => some (.tls .fence)
+    | 0xBC, [n] => some (.tls (.setNargs n))
+    | 0xB8, [n] => some (.tls (.setMv n))
+    | 0xBD, [d] => some (.tls (.getNargs d))
+    | 0x70, [d, a, w] => if w / 4 % 2 = 1 then some (.tls (.load d a (w % 4))) else none
+    | 0x71, [a, v, w] => if w / 4 % 2 = 1 then some (.tls (.store a v (w % 4))) else none
+    | 0x14, d :: _ => some (.lic d (halves code a 4) true)
+    | 0xA7, d :: _ => some (.lic d (halves code a 2) false)
+    | 0x36, [d, a, w] => some (.logi .and d a (UInt64.ofNat w))
+    | 0x37, [d, a, w] => some (.logi .or d a (UInt64.ofNat w))
+    | 0x38, [d, a, w] => some (.logi .xor d a (UInt64.ofNat w))
+    | 0x92, [] => some (.poll (slowOff code 1 r))
+    | 0xAE, [d, a, b] => some (.chk false d a b (slowOff code 6 r))
+    | 0xAF, [d, a, b] => some (.chk true d a b (slowOff code 6 r))
+    | 0xC9, [d, a, i] => some (.u8ref d a i)
+    | 0xCA, [a, i, v] => some (.u8set a i v)
+    | _, _ => none
+  o?.filter fun o => decide o.ok
+
 /-- The instruction; `tgt` takes a branch's bytecode target to an instruction, `fn` a call's to
 a function. -/
-def insOf (tgt fn : Int → Option Nat) (ex : Bool) (r : Raw) : Ins :=
+def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : Raw) : Ins :=
   let other := Ins.other r.opc
+  -- `fn-addr` of a name the build has no function for: NIL (`mov`), or in a build before that fix
+  -- the constant 0, which no template here is
+  if r.opc = 0xA7 ∧ r.args.drop 1 = [0xFFFFFFF0] then
+    let d := (r.args.headD 20).toNat
+    if d < 14 ∧ (code.getD ((r.at?.map (·.1)).getD 0) 0) >>> 24 = 0xAA then .op (.mov d 19) else other else
+  if let some x := xOf code r then .x x else
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
@@ -79,8 +125,8 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (r : Raw) : Ins :=
     | 0x2B, [d, s, n] => if d < 20 && s < 20 then .op (.shl d s n) else other
     | 0x2C, [d, s, n] => if d < 20 && s < 20 then .op (.shr d s n) else other
     | 0x2D, [d, s, n] => if d < 20 && s < 20 then .op (.sar d s n) else other
-    | 0x70, [d, a, w] => if d < 20 && a < 20 && w < 4 then .op (.load d a w) else other
-    | 0x71, [a, s, w] => if a < 20 && s < 20 && w < 4 then .op (.store a s w) else other
+    | 0x70, [d, a, w] => if d < 20 && a < 20 then .op (.load d a (w % 4)) else other
+    | 0x71, [a, s, w] => if a < 20 && s < 20 then .op (.store a s (w % 4)) else other
     | 0x88, [d] => if d < 20 then .op (.allocCons d) else other
     | opc, args => if args.all (· < 20) then
         match opc, args with
@@ -141,7 +187,7 @@ def nextC (C : Cache) (i : Ins) (r : Raw) : Cache :=
   | _ => C.next i
 
 /-- Function `F`, its instructions the ones in `rs` from index `i`; and the index after it. -/
-def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (cold : Std.HashMap Nat Cold) (F : FRaw) (i0 : Nat) : FnI × Array Raw × Nat := Id.run do
+def mkFn (code : Array UInt32) (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (cold : Std.HashMap Nat Cold) (F : FRaw) (i0 : Nat) : FnI × Array Raw × Nat := Id.run do
   -- group the instructions: (index of the first, how many)
   let mut i := i0
   let mut pos := F.off
@@ -172,7 +218,7 @@ def mkFn (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (cold : Std.HashMap Nat C
           | some t => .bchk x.toNat d.toNat v.toNat t
           | none => .other 1001
         | _, _, _ => .other 1001
-      else insOf tgt (fun p => fnAt[p.toNat]?) true r
+      else insOf tgt (fun p => fnAt[p.toNat]?) true code r
     body := body.push ins
     -- the first instruction is the FRAME-ENTER: the prologue's words come before its own
     adr := adr.push (if adr.isEmpty && F.n ≠ 100000 then a + 11 else a)
@@ -206,8 +252,12 @@ def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
 def want (n : Nat) (x : Ins) : List UInt32 :=
   if h : n ≤ 256 then
     letI := Loc.of n h
-    match x with | .op o => opT 0 0 o | .fr o => emitF o | _ => []
+    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | _ => []
   else []
+
+def xName : XOp → String
+  | .skip _ => "skip" | .tls _ => "tls" | .lic .. => "lic" | .logi .. => "logi" | .poll _ => "poll" | .chk .. => "chk"
+  | .u8ref .. => "u8ref" | .u8set .. => "u8set"
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
@@ -270,7 +320,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
     let o := Op.arrayLen d a
     ({ x with k := ofK (kAfter o K) }, rd [i, a] ++ if i ≠ d && i ≠ other d then [] else ["index is the length"])
   | .fr o =>
-    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, []⟩ o) }
+    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none, 0, 0, [], fun _ => none⟩ o) }
     let bad := rd (Mvmproof.usesF o)
     match o with
     | .push r => ({ x' with stk := K r :: x.stk }, [])
@@ -287,6 +337,8 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .call _ => ({ x with k := ofK (kBack K fun _ => false) }, [])
   | .callInd q => ({ x with k := ofK (kBack K fun _ => false) }, rd [q])
   | .ret => (x, rd [16])
+  | .x o =>
+    ({ x with k := ofK (kX o K) }, rd o.uses)
   | .other _ =>
     let (us, ds) := roles r
     -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
@@ -361,6 +413,16 @@ unsafe def main (args : List String) : IO UInt32 := do
   for i in [0:bytes.size / 4] do
     let b := fun k => (bytes.get! (4 * i + k)).toUInt32
     code := code.push (b 0 ||| (b 1 <<< 8) ||| (b 2 <<< 16) ||| (b 3 <<< 24))
+  -- the words of the finished file instead, when it is given: its one segment is at 0x400000, the code at +0x78
+  if let some file := (args.dropWhile (· ≠ "--elf")).drop 1 |>.head? then
+    let elf ← IO.FS.readBinFile file
+    let mut diff := 0
+    for i in [0:code.size] do
+      let b := fun k => (elf.get! (0x78 + 4 * i + k)).toUInt32
+      let w := b 0 ||| (b 1 <<< 8) ||| (b 2 <<< 16) ||| (b 3 <<< 24)
+      if w ≠ code[i]! then diff := diff + 1
+      code := code.set! i w
+    IO.println s!"words of {file}: {diff} are not the dump's"
   let mut rs : Array Raw := #[]
   let mut fs : Array FRaw := #[]
   let mut cold : Std.HashMap Nat Cold := {}
@@ -390,19 +452,30 @@ unsafe def main (args : List String) : IO UInt32 := do
   let mut fns : Array FnI := #[]
   let mut k := 0
   for F in fs do
-    let (f, _, k') := mkFn rs fnAt cold F k
+    let (f, _, k') := mkFn code rs fnAt cold F k
     k := k'
     fns := fns.push f
   if args.contains "--flow" then
     let mut gs : Array (FnI × Array Raw) := #[]
     k := 0
     for F in fs do
-      let (f, r, k') := mkFn rs fnAt {} F k
+      let (f, r, k') := mkFn code rs fnAt {} F k
       k := k'
       gs := gs.push (f, r)
     IO.FS.withFile (dump ++ ".flow") .write fun h => flowReport gs #[] (fs.map (·.off)) (.ofHandle h)
     return 0
   let img : Img := ⟨code, 0x400078, fns⟩
+  -- each `fn-addr`'s word against the entry of the function it names (`XOp.lic` says only which word it is)
+  if args.contains "--elf" then
+    let mut good := 0; let mut undef := 0; let mut wrong := 0
+    for r in rs do
+      if r.opc = 0xA7 then
+        match r.args, r.at? with
+        | [_, t], some (a, _) => match fnAt[t.toNat]? with
+          | some f => if (halves code a 2).toNat = 0x400078 + 4 * fs[f]!.obj + 3 then good := good + 1 else wrong := wrong + 1
+          | none => undef := undef + 1
+        | _, _ => wrong := wrong + 1
+    IO.println s!"fn-addr: {good} hold their function's entry, tag 3; {undef} name no function; {wrong} wrong"
   let mut others : Std.HashMap Nat Nat := {}
   let mut total := 0
   let mut proved := 0
@@ -444,7 +517,7 @@ unsafe def main (args : List String) : IO UInt32 := do
       let key := match x with
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
-        | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .other _ => "other"
+        | .x o => "x " ++ xName o | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

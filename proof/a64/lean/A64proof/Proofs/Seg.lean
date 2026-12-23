@@ -87,4 +87,41 @@ theorem exec_pc_of {i : I} (hb : i.isBr = false) (m : A) : (exec i m).pc = m.pc 
     simp only [exec]; cases op <;> cases o <;> simp only [A.ws, A.wz, A.setNZCV] <;> split <;> rfl
   | _ => simp only [exec, A.wz] <;> (try split) <;> (try rfl)
 
+/-! ## The thread's register stays -/
+
+theorem exec_tp (i : I) (m : A) : (exec i m).tp = m.tp := by
+  cases i with
+  | b off => rfl
+  | bl off => rfl
+  | ret n => rfl
+  | brr n => rfl
+  | blr n => rfl
+  | bcond c off => simp only [exec]; split <;> rfl
+  | cbz t off => simp only [exec]; split <;> rfl
+  | ldp t t2 n off => simp only [exec, A.wz]; split <;> split <;> rfl
+  | stpPre t t2 n off => simp only [exec, A.ws]; split <;> rfl
+  | ldpPost t t2 n off => simp only [exec, A.wz, A.ws]; split <;> split <;> split <;> rfl
+  | addsub sub s d n o =>
+    simp only [exec]; cases o <;> cases s <;> simp only [A.ws, A.wz, A.setNZCV] <;> split <;> rfl
+  | logic op d n o =>
+    simp only [exec]; cases op <;> cases o <;> simp only [A.ws, A.wz, A.setNZCV] <;> split <;> rfl
+  | _ => simp only [exec, A.wz] <;> (try split) <;> (try rfl)
+
+theorem run_tp {code : List UInt32} {base : Nat} : ∀ {n : Nat} {m m' : A}, run code base n m = some m' → m'.tp = m.tp
+  | 0, m, m', h => by simp only [run, Option.some.injEq] at h; rw [h]
+  | n + 1, m, m', h => by
+    simp only [run, Option.bind_eq_some_iff] at h
+    obtain ⟨m1, h1, h2⟩ := h
+    rw [run_tp h2]
+    unfold mstep at h1
+    simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at h1
+    obtain ⟨w, _, i, _, rfl⟩ := h1
+    exact exec_tp i m
+
+/-- A segment keeps it. -/
+theorem Seg.tp {c : List UInt32} {R : A → A → Prop} (h : Seg c R) : Seg c (fun m m' => R m m' ∧ m'.tp = m.tp) :=
+  fun code base i m hp hb hc => by
+    obtain ⟨n, m', hr, hp', hR⟩ := h code base i m hp hb hc
+    exact ⟨n, m', hr, hp', hR, run_tp hr⟩
+
 end A64proof

@@ -4,7 +4,7 @@ defaultTargets = ["A64proof", "tmpltest"]
 [[require]]
 name = "mvmproof"
 git = "https://github.com/modus-lisp/modus"
-rev = "2a201f834392c8108075766514f357002c603354"
+rev = "c7f2a1c215dee6dce9b90d6529613ccdf382bdb7"
 subDir = "proof/x64/lean"
 
 [[lean_lib]]

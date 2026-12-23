@@ -162,6 +162,40 @@
               (out 'fslotaref (list n r a) (tmpl +op-aref+ (list r +vreg-vfp+ a)))
               (out 'fmov (list n r a) (tmpl +op-mov+ (list r a)))
               (out (quote fadd) (list n r a 14) (tmpl +op-add+ (list r a 14))))))))
+    ;; slice 7: XOp.  Threads on; the ways to GENERIC-ADD and to the stop are left unresolved.
+    (let ((*a64-tls-window* t) (*aarch64-genadd-bytecode-offset* 77) (*aarch64-gensub-bytecode-offset* 77)
+          (*aarch64-li-const-patches* nil) (*aarch64-fn-addr-patches* nil))
+      (dolist (c '(#x100 #x101 #x1FF #x200 #x201 #x2FF)) (out 'xskip (list c 0) (tmpl +op-trap+ (list c))))
+      (out 'xfence nil (tmpl +op-fence+ nil))
+      (out 'xpoll nil (tmpl +op-yield+ nil :branch t))
+      (dotimes (n 256) (out 'xsetnargs (list n) (tmpl +op-set-nargs+ (list n)))
+                       (out 'xsetmv (list n) (tmpl +op-set-mv-count+ (list n))))
+      (dolist (d *regs*)
+        (out 'xskip (list d 1) (tmpl +op-write-barrier+ (list d)))
+        (out 'xgetnargs (list d) (tmpl +op-get-nargs+ (list d)))
+        (out 'xlic (list d 0 1) (tmpl +op-li-const+ (list d 5)))
+        (let ((h (make-hash-table)))          ; a function of the image: the two words are filled in later
+          (setf (gethash 77 h) 999998)
+          (reset-buf)
+          (translate-mvm-insn (make-decoded-mvm-insn :offset 0 :opcode +op-fn-addr+ :operands (list d 77) :size 0) *buf* h)
+          (out 'xlic (list d 0 0) (loop for i below (a64-buffer-position *buf*) collect (aref (a64-buffer-code *buf*) i))))
+        (dolist (a *regs*)
+          (dotimes (w 4)
+            (out 'load (list d a w) (tmpl +op-load+ (list d a (+ 8 w))))     ; +width-conv-bit+ changes nothing
+            (out 'store (list d a w) (tmpl +op-store+ (list d a (+ 8 w))))
+            (out 'xload (list d a w) (tmpl +op-load+ (list d a (+ 4 w))))
+            (out 'xstore (list d a w) (tmpl +op-store+ (list d a (+ 4 w)))))
+          (loop for op in (list +op-and-imm+ +op-or-imm+ +op-xor-imm+) for k from 0 do
+            (dolist (w '(0 1 2 3 7 8 9 15 16 255 256 510 4095 #xFFF0 #xFFFF #x10001 #x7FFFFFFF #xFFFFFFFF
+                         #x5555555555555555 #x3333333333333333 #x00FF00FF00FF00FF #x0101010101010101 #x8000000000000001
+                         #x123456789ABCDEF0 #xFFFFFFFFFFFFFFF0 #xFFFFFFFFFFFFFFFE #xFFFFFFFF00000000
+                         #x7FFFFFFFFFFFFFFF #x8000000000000000 #xFFFFFFFFFFFFFFFF #xE00000000000000F))
+              (out 'xlogi (list k d a w) (tmpl op (list d a w)))))
+          (dolist (b *regs*)
+            (out 'xchk (list 0 d a b) (tmpl +op-add-checked+ (list d a b) :branch t))
+            (out 'xchk (list 1 d a b) (tmpl +op-sub-checked+ (list d a b) :branch t))
+            (out 'xu8ref (list d a b) (tmpl +op-u8-ref+ (list d a b)))
+            (out 'xu8set (list d a b) (tmpl +op-u8-set+ (list d a b)))))))
     (dolist (e `((br ,+op-br+) (beq ,+op-beq+) (bne ,+op-bne+) (blt ,+op-blt+) (bge ,+op-bge+)
                  (ble ,+op-ble+) (bgt ,+op-bgt+) (bvs ,+op-bvs+)))
       (out (first e) nil (tmpl (second e) (list 0) :branch t)))))

@@ -20,9 +20,9 @@ The code is not in `mem`: it is a word list `code` fetched at address `base`.
 
 Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, optionally
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
-UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k; CSEL; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
+UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k or ASR #k; CSEL; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
 offset); LDP; STP pre-indexed and LDP post-indexed; 32-bit LDR and STRB
-(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP.  Any other word does not decode, so it has no step.
+(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH.  Any other word does not decode, so it has no step.
 
 Not modelled: the 32-bit (`sf = 0`) forms, other shifts in register operands,
 alignment checks (SP alignment, unaligned access), faults, PSTATE beyond NZCV.
@@ -42,6 +42,8 @@ structure A where
   c : Bool
   v : Bool
   mem : Nat → UInt8
+  /-- TPIDR_EL0, the thread's register; no instruction here writes it -/
+  tp : UInt64
 
 /-- Register field `r` as a source where 31 is XZR. -/
 def A.rz (m : A) (r : Nat) : UInt64 := if r = 31 then 0 else m.reg r
@@ -80,6 +82,8 @@ inductive I where
   | ubfiz (d n lsb w : Nat)
   /-- ADD Xd, Xn, Xm, LSL #k (k > 0) -/
   | addlsl (d n m k : Nat)
+  /-- ADD Xd, Xn, Xm, ASR #k -/
+  | addasr (d n m k : Nat)
   /-- CSEL Xd, Xn, Xm, cond -/
   | csel (d n m cond : Nat)
   /-- LDUR (unscaled): `2 ^ sz` bytes at [Xn|SP, #off], zero-extended into Xt -/
@@ -122,6 +126,10 @@ inductive I where
   | brr (n : Nat)
   | blr (n : Nat)
   | nop
+  /-- MRS Xt, TPIDR_EL0 -/
+  | mrsTp (t : Nat)
+  /-- DMB ISH: one thread sees nothing -/
+  | dmb
   deriving DecidableEq, Repr
 
 /-! ## Bit fields and immediates -/
@@ -231,6 +239,11 @@ def decode (w : Nat) : Option I :=
   else if fld w 22 10 = 0b1010100110 then some (.stpPre d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
   else if fld w 22 10 = 0b1010100011 then some (.ldpPost d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
   else if w = 0xD503201F then some .nop
+  -- ADD (shifted register), ASR #imm6
+  else if fld w 21 11 = 0b10001011100 then some (.addasr d n (fld w 16 5) (fld w 10 6))
+  -- MRS: 1101010100111 011 1101 0000 010 Rt
+  else if fld w 5 27 = 0b110101010011101111010000010 then some (.mrsTp d)
+  else if w = 0xD5033BBF then some .dmb
   else none
 
 /-- The instructions that may set the PC. -/
@@ -298,6 +311,7 @@ def exec (i : I) (m : A) : A :=
   | .asr d n k => m4.wz d (sarW (m.rz n) k)
   | .ubfiz d n lsb w => m4.wz d (UInt64.ofNat ((m.rz n).toNat % 2 ^ w * 2 ^ lsb))
   | .addlsl d n r k => m4.wz d (m.rz n + (m.rz r <<< k.toUInt64))
+  | .addasr d n r k => m4.wz d (m.rz n + sarW (m.rz r) k)
   | .csel d n r c => m4.wz d (if m.cond c then m.rz n else m.rz r)
   | .ldur sz t n off => m4.wz t (readZ m.mem (m.rs n + UInt64.ofInt off) (2 ^ sz))
   | .stur sz t n off => { m4 with mem := writeN m.mem (m.rs n + UInt64.ofInt off) (m.rz t) (2 ^ sz) }
@@ -335,6 +349,8 @@ def exec (i : I) (m : A) : A :=
   | .brr n => { m with pc := m.rz n }
   | .blr n => { m with pc := m.rz n, reg := upd m.reg 30 (m.pc + 4) }
   | .nop => m4
+  | .mrsTp t => m4.wz t m.tp
+  | .dmb => m4
 
 /-- The word at `pc`, if `pc` is in the code. -/
 def fetch (code : List UInt32) (base pc : Nat) : Option UInt32 :=

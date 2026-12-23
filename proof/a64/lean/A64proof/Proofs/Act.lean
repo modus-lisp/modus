@@ -30,6 +30,8 @@ structure Env where
   C : UInt64 → Prop
   /-- where an object may start -/
   H : UInt64 → Prop
+  /-- the thread's window: what TPIDR_EL0 holds -/
+  fs : UInt64
   /-- what the config words hold -/
   g : Nat → UInt8
 

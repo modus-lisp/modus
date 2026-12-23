@@ -32,6 +32,7 @@ def norm(addr, w, mn, ops):
         return 'imm %d' % (v & M)
     CC = ['eq','ne','cs','cc','mi','pl','vs','vc','hi','ls','ge','lt','gt','le','al','nv']
     if mn == 'add' and len(a) > 3 and a[2][0] == 'x':
+        if a[3].startswith('asr'): return 'addasr %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), imm(a[3].replace('asr', '')))
         return 'addlsl %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), imm(a[3].replace('lsl', '')))
     if mn == 'ubfiz': return 'ubfiz %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), imm(a[2]), imm(a[3]))
     if mn == 'csel': return 'csel %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), CC.index(a[3]))
@@ -78,6 +79,8 @@ def norm(addr, w, mn, ops):
         return 'ldppost %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2][1:-1], 1), imm(a[3]))
     if mn == 'svc': return 'none'
     if mn == 'nop': return 'nop'
+    if mn == 'mrs' and a[1] == 'tpidr_el0': return 'mrstp %d' % reg(a[0], 0)
+    if mn == 'dmb' and a[0] == 'ish': return 'dmb'
     if mn in ('ldp', 'stp'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[2])
         return mn + ' %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))

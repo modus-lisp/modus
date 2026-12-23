@@ -26,9 +26,13 @@ structure Entry (E : Env) (K : Nat → Bool) (s : S) (up : List (Option UInt64))
   cfg : ∀ x : UInt64, Cfg x → m.mem x.toNat = E.g x.toNat
   args : ∀ j w, up[j]? = some (some w) → ∀ a : UInt64, a.toNat = m.sp.toNat + 16 * j → read64 m.mem a = w
 
-theorem prologue_ok : Seg prologueT (fun m m' => ∀ E K s up, Entry E K s up m →
-    ARep ⟨E, m⟩ K ⟨s.clobber, [], fun _ => none, up⟩ m') := by
-  refine seg_prologue.mono fun m m' ⟨h1, h2, h3, _, h5⟩ E K s up hE => ?_
+/-- The activation of a function just called. -/
+def start (s : S) (up : List (Option UInt64)) (ce : Option UInt64 := none) (hd hd0 : Nat := 0) (w : List Ev := [])
+    (fp : Nat → Option UInt64 := fun _ => none) : Act := ⟨s.clobber, [], fun _ => none, up, ce, hd, hd0, w, fp⟩
+
+theorem prologue_ok : Seg prologueT (fun m m' => ∀ E K s up ce hd hd0 w fp, Entry E K s up m →
+    ARep ⟨E, m⟩ K (start s up ce hd hd0 w fp) m') := by
+  refine seg_prologue.mono fun m m' ⟨h1, h2, h3, _, h5⟩ E K s up ce hd hd0 w fp hE => ?_
   have hr := hE.room; have ht := hE.top; have hh := hE.env.hi; have hL := Loc.lo; have hL' := Loc.hi
   have e1 : (m.sp - 112).toNat = m.sp.toNat - 112 := by
     rw [toNat_sub, show (112 : UInt64).toNat = 112 from rfl]; have := m.sp.toNat_lt; omega

@@ -23,7 +23,11 @@
   The mark sites' `B`s are unresolved (offset 0).
 - `templates6.txt`: slice 6, frames, calls, pushes, pops and frame slots, 10,771 templates, from modus
   branch `a64-frame-128` (80c5cfd5).  The slot cache is flushed before each.
+- `templates7.txt`: slice 7, 79,400 templates, 30,873 distinct words, from modus main a14c5b98, TLS window on; `load` and
+  `store` again with width bit 3 set.  The branches to the slow ways are unresolved, and so are `li-const`'s and
+  `fn-addr`'s half-words (0).
 - `dump.lisp`: loaded into a build by `../bin/dump-image MODUS-DIR OUT` (about 3 minutes).  It writes `OUT.1.txt`
   (each instruction with its native words' place, the shared cold calls, the functions, the shared
   routines), `OUT.1.bin` (the words, branches resolved), `OUT.modus` (the CLI) and `OUT.log`.
-  Then `../lean/.lake/build/bin/imgcheck OUT.1 [--flow]`; `--flow` writes `OUT.1.flow`.
+  Then `../lean/.lake/build/bin/imgcheck OUT.1 --elf OUT.modus [--flow]`; `--elf` takes the
+  finished file's words, `--flow` writes `OUT.1.flow`.

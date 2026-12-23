@@ -45,6 +45,9 @@ def showI (i : I) : String :=
   | .brr n => s!"br {n}"
   | .blr n => s!"blr {n}"
   | .nop => "nop"
+  | .mrsTp t => s!"mrstp {t}"
+  | .dmb => "dmb"
+  | .addasr d n m k => s!"addasr {d} {n} {m} {k}"
 
 def hexVal (s : String) : Nat :=
   s.foldl (fun acc ch =>

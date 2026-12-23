@@ -1,4 +1,5 @@
 import A64proof.Proofs.Cache
+import A64proof.Ext
 
 /-!
 # Programs: functions, branches, calls
@@ -14,6 +15,7 @@ meaning when
 * it reads a frame slot never written, or pops more than was pushed;
 * it reads or writes memory in the stack or among the system's addresses;
 * a GC check calls the collector;
+* a checked sum overflows, or a thread asks for the world to stop (`XOp.pre`);
 * it comes to an instruction no slice has: `mul div mod`, or one the spec lacks;
 * the stack runs out: `z` is the free bytes below SP when `f` was entered, and every instruction
   wants its frame, the pushed words and one pushed word more inside them.
@@ -39,6 +41,8 @@ inductive Ins where
   /-- `call-ind Vr`: the function whose tagged address `Vr` holds -/
   | callInd (r : Nat)
   | ret
+  /-- slice 7's family (`Ext.lean`) -/
+  | x (o : XOp)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
   deriving Inhabited
@@ -47,6 +51,7 @@ inductive Ins where
 def Ins.spec : Ins → Bool
   | .other _ => false
   | .op o => Covered o
+  | .x o => decide o.ok
   | _ => true
 
 structure Fn where
@@ -58,7 +63,8 @@ structure Prog where
   /-- the function a tagged address means -/
   ptr : UInt64 → Option Nat
 
-/-- The caller's activation after the call, `s1` being the callee's last state. -/
+/-- The caller's activation after the call, `s1` being the callee's last state.  (The closure
+environment is not in this spec yet, so it says nothing of it.) -/
 def backA (B : Act) (s1 : S) : Act :=
   { B with s := ⟨fun v => if 4 ≤ v ∧ v ≤ 15 then B.s.reg v else s1.reg v, none, none, s1.mem⟩ }
 
@@ -100,6 +106,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (B.s.reg q) = some g →
       Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) s1 K1 →
       Runs E P f (pc + 1) z (backA B s1) (kBack K K1) r Kr → Runs E P f pc z B K r Kr
+  | x {f pc z B K r Kr F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.x o) →
+      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ i : Nat, i < (o.span E.fs B.s).2 → E.O ((o.span E.fs B.s).1 + i.toUInt64)) → o.pre B.s →
+      Runs E P f (pc + 1) z { B with s := stepX E.fs B.s o } (kX o K) r Kr → Runs E P f pc z B K r Kr
   | ret {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .ret →
       Runs E P f pc z B K B.s K
 
@@ -114,6 +123,9 @@ def Cache.next (C : Cache) : Ins → Cache
   | .op o | .br o _ => C.op o
   | .bchk _ d a _ => C.op (.arrayLen d a)
   | .fr o => C.fr o
+  | .x o => match o.dst with
+    | some d => C.kill d
+    | none => C
   | _ => []
 
 /-- A read of frame slot `i`: a load, or from a register that holds it. -/
@@ -132,6 +144,7 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .call g => ∃ off : Int, -2 ^ 25 ≤ off ∧ off < 2 ^ 25 ∧ (i : Int) + off = ent g ∧ HasAt code i [eBl off] j
   | .callInd r => HasAt code i (callIndT r) j
   | .ret => HasAt code i retT j
+  | .x o => HasAt code i (emitX o) j
   | .other _ => True
 
 /-- The call pad of a function in a built image: three `mov x17,x17`, and a fourth or a `movz x17` that

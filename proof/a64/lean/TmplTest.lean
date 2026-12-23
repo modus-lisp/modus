@@ -1,4 +1,5 @@
 import A64proof.Frame
+import A64proof.Ext
 
 /-!
 # `tmpltest TEMPLATES [SEEDS]`
@@ -106,16 +107,17 @@ def randA (seed : UInt64) (base : Nat) : A :=
     sp := 0x7F0000100000
     n := rnd seed 90 % 2 = 0, z := rnd seed 91 % 2 = 0, c := rnd seed 92 % 2 = 0
     v := rnd seed 93 % 2 = 0
+    tp := rnd seed 94 % 0x1000000000000
     mem := fun x => (rnd seed (x + 5000)).toUInt8 }
 
 /-- What vreg `v` holds in `m`. -/
-def vget (m : A) (v : Nat) : UInt64 :=
+def vregOf (m : A) (v : Nat) : UInt64 :=
   match phys v with
   | some p => m.reg p
   | none => read64 m.mem (m.reg 29 + UInt64.ofNat (slotOff v))
 
 def toS (m : A) : S :=
-  { reg := fun v => vget m v
+  { reg := fun v => vregOf m v
     cc := some ⟨m.z, m.n != m.v⟩
     v := some m.v
     mem := m.mem }
@@ -178,7 +180,7 @@ def check (o : Op) (code : List UInt32) (seed : UInt64) : List String := Id.run 
   let killed := (dests o).filterMap alias
   for v in (List.range 20) do
     if killed.contains v then continue
-    if vget m' v != s'.reg v then errs := s!"V{v} {vget m' v} want {s'.reg v}" :: errs
+    if vregOf m' v != s'.reg v then errs := s!"V{v} {vregOf m' v} want {s'.reg v}" :: errs
   for r in [9, 10, 11, 12, 13, 14, 15, 18, 27, 28, 29, 30] do
     if (temps o).contains r then continue
     if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
@@ -215,9 +217,9 @@ def cardsAt : UInt64 := 0x300000000
 def checkG (o : Op) (seed : UInt64) : List String := Id.run do
   let base := 0x400000
   let opn := seed % 2 = 1
-  let len := (emitG 0 0 o).length
+  let len := (A64proof.emitG 0 0 o).length
   -- the mark's BL is the template's last word; the routine starts two words after it
-  let code := emitG 0 ((cardTarget o : Int) + 3) o ++ [0, 0] ++ cardSub
+  let code := A64proof.emitG 0 ((cardTarget o : Int) + 3) o ++ [0, 0] ++ cardSub
   let m := randA seed base
   let area : UInt64 := 0x200000000
   let n : UInt64 := if opn then 64 else 0
@@ -240,7 +242,7 @@ def checkG (o : Op) (seed : UInt64) : List String := Id.run do
   let some m' := runTo code base (base + 4 * len) 600 m | return ["no run"]
   let mut errs : List String := []
   for v in List.range 20 do
-    if vget m' v != s'.reg v then errs := s!"V{v}" :: errs
+    if vregOf m' v != s'.reg v then errs := s!"V{v}" :: errs
   for r in [18, 27, 28, 29] ++ (if opn then [] else [13, 14, 15, 30]) do
     if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
   if m'.sp != m.sp then errs := "sp changed" :: errs
@@ -320,7 +322,7 @@ def checkA (o : Op) (seed : UInt64) : List String := Id.run do
     | _ => m
   let m := match o with
     | .gcCheckN n _ => { m with reg := upd m.reg 25 (va + UInt64.ofNat n + rnd seed 42 % 3 - 1) }
-    | .gcCheckR r k _ => { m with reg := upd m.reg 25 (checkEnd va (vget m r) k + rnd seed 42 % 3 - 1) }
+    | .gcCheckR r k _ => { m with reg := upd m.reg 25 (checkEnd va (vregOf m r) k + rnd seed 42 % 3 - 1) }
     | .gcCheck => { m with reg := upd m.reg 25 (va + rnd seed 42 % 3 - 1) }
     | _ => m
   if isCheck o then
@@ -331,7 +333,7 @@ def checkA (o : Op) (seed : UInt64) : List String := Id.run do
     let some m' := runTo code base stop (len + 1) m | return [s!"no run gc={gc}"]
     let mut errs : List String := []
     for v in List.range 20 do
-      if vget m' v != s'.reg v then errs := s!"V{v}" :: errs
+      if vregOf m' v != s'.reg v then errs := s!"V{v}" :: errs
     for r in [9, 10, 11, 12, 13, 14, 15, 17, 18, 27, 28, 29] ++ (if gc then [] else [30]) do
       if m'.reg r != m.reg r then errs := s!"x{r}" :: errs
     if gc && m'.reg 30 != UInt64.ofNat (base + 4 * len) then errs := "x30" :: errs
@@ -346,7 +348,7 @@ def checkA (o : Op) (seed : UInt64) : List String := Id.run do
   let mut errs : List String := []
   for v in List.range 20 do
     if some v == alias d then continue
-    if vget m' v != s'.reg v then errs := s!"V{v} {vget m' v} want {s'.reg v}" :: errs
+    if vregOf m' v != s'.reg v then errs := s!"V{v} {vregOf m' v} want {s'.reg v}" :: errs
   for r in [14, 18, 27, 28, 29, 30] do
     if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
   if m'.sp != m.sp then errs := "sp" :: errs
@@ -362,6 +364,58 @@ def checkA (o : Op) (seed : UInt64) : List String := Id.run do
       let a := t.toNat + g / 8 + i - 2
       let want := if on && k && i = 2 then m.mem a ||| (1 <<< (g % 8)).toUInt8 else m.mem a
       if m'.mem a != want then errs := s!"bit byte {i}" :: errs
+  return errs
+
+/-! ## The opcodes of `XOp`
+
+The branch to the slow way is left unresolved, so the runs are the ones that do not take it. -/
+
+def xOp (name : String) (a : List Nat) : Option XOp :=
+  match name, a with
+  | "xskip", [_, b] => some (.skip (b = 1))
+  | "xfence", [] => some (.tls .fence)
+  | "xsetnargs", [n] => some (.tls (.setNargs n))
+  | "xsetmv", [n] => some (.tls (.setMv n))
+  | "xgetnargs", [d] => some (.tls (.getNargs d))
+  | "xload", [d, r, w] => some (.tls (.load d r w))
+  | "xstore", [r, v, w] => some (.tls (.store r v w))
+  | "xlic", [d, w, four] => some (.lic d (UInt64.ofNat w) (four = 1))
+  | "xlogi", [k, d, r, w] => some (.logi ([.and, .or, .xor].getD k .and) d r (UInt64.ofNat w))
+  | "xpoll", [] => some (.poll 0)
+  | "xchk", [sub, d, x, y] => some (.chk (sub = 1) d x y 0)
+  | "xu8ref", [d, r, i] => some (.u8ref d r i)
+  | "xu8set", [r, i, v] => some (.u8set r i v)
+  | _, _ => none
+
+def xpre (s : S) (o : XOp) : Bool := match o with
+  | .chk sub _ a b _ => !(if sub then subOv (s.reg a) (s.reg b) else addOv (s.reg a) (s.reg b))
+  | _ => true
+
+def checkX (o : XOp) (code : List UInt32) (seed : UInt64) : List String := Id.run do
+  let base := 0x400000
+  let m := randA seed base
+  let m := { m with reg := upd m.reg 18 0x10000000 }
+  let m := match o with | .poll _ => { m with mem := writeN m.mem stopFlag 0 4 } | _ => m
+  let s := toS m
+  unless xpre s o do return []
+  let s' := stepX m.tp s o
+  let some m' := run code base code.length m | return ["no run"]
+  let mut errs : List String := []
+  for v in List.range 20 do
+    if o.dst.bind alias == some v then continue
+    if vregOf m' v != s'.reg v then errs := s!"V{v} {vregOf m' v} want {s'.reg v}" :: errs
+  for r in [12, 13, 15, 18, 27, 28, 29, 30] do
+    if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
+  if m'.sp != m.sp || m'.tp != m.tp then errs := "sp or tp changed" :: errs
+  if let some c := s'.cc then
+    if m'.z != c.eq || (m'.n != m'.v) != c.lt then errs := "cc" :: errs
+  if m'.pc.toNat != base + 4 * code.length then errs := "pc" :: errs
+  -- around what it touches, and the thread's window and the shared one
+  let slot (a : Nat) := [slotOff 14, slotOff 15].any fun k => (m.reg 29).toNat + k ≤ a ∧ a < (m.reg 29).toNat + k + 8
+  for t in [(o.span m.tp s).1, nargsA, nargsA + m.tp, mvA, mvA + m.tp] do
+    for k in List.range 24 do
+      let a := (t - 8 + UInt64.ofNat k).toNat
+      if !slot a && m'.mem a != s'.mem a then errs := s!"mem {a}" :: errs
   return errs
 
 /-! ## Frames
@@ -419,11 +473,13 @@ def line (seeds n : Nat) (l : String) : IO (Nat × Nat) := do
   if let some e := fWords name args then return ← one l words e 0 fun _ => []
   if let some o := aOp name args then
     return ← one l words (if isCheck o then emitC o else emitA 0 0 o) seeds fun k => checkA o (sd k)
+  if let some o := xOp name args then
+    return ← one l words (emitX o) seeds fun k => checkX o (emitX o) (sd k)
   if let some o := gOp name args then
     if args.getLast? != some (cardTarget o) then
       IO.println s!"WORDS {l.take 200}\n   card target {cardTarget o}"
       return (1, 0)
-    return ← one l words (emitG 0 0 o) seeds fun k => checkG o (sd k)
+    return ← one l words (A64proof.emitG 0 0 o) seeds fun k => checkG o (sd k)
   if let some o := parseOp name args then
     return ← one l words (emit o) seeds fun k => check o (emit o) (sd k)
   IO.println s!"unparsed: {l.take 200}"

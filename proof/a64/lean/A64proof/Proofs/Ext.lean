@@ -1,0 +1,369 @@
+import A64proof.Proofs.ExtBase
+
+/-!
+# Slice 7: the templates of `XOp`
+
+`emitX_ok`: each template, run from a machine that represents an activation, ends in one that
+represents the activation after it.
+-/
+
+namespace A64proof
+open Mvmproof
+
+variable [Loc] {c : Ctx} {K : Nat → Bool} {B : Act} {m m' m1 : A}
+
+theorem win_nargs : (0x10000000 : UInt64) + UInt64.ofNat 0x150 = nargsA := by decide
+theorem win_mv : (0x10000000 : UInt64) + UInt64.ofNat 0x90 = mvA := by decide
+theorem win_stop : (0x10000000 : UInt64) + UInt64.ofNat 0xFC8 = stopFlag := by decide
+
+/-- `ARep.store` with the state after spelled out. -/
+theorem ARep.storeK (h : ARep c K B m) {a v : UInt64} {w : Nat} {s' : S} (hO : ∀ i : Nat, i < w → c.O (a + i.toUInt64))
+    (hr : ∀ r, Live r → m'.reg r = m.reg r) (hsp : m'.sp = m.sp) (hm : m'.mem = writeN m.mem a v w) (hf : m'.fl = m.fl)
+    (e : s' = { B.s with mem := writeN B.s.mem a v w }) : ARep c K { B with s := s' } m' := by
+  have hx : FlagsOk s' m' := flagsOk_keep (s := B.s) (by rw [e]) (by rw [e]) hf h.flags
+  exact h.store hO hr hsp hm hx (by rw [e]) (by rw [e])
+
+theorem stepX_setNargs (fs : UInt64) (s : S) (n : Nat) : stepX fs s (.tls (.setNargs n)) =
+    { s with mem := writeN s.mem (fs + nargsA) (UInt64.ofNat n) 4 } := rfl
+theorem stepX_setMv (fs : UInt64) (s : S) (n : Nat) : stepX fs s (.tls (.setMv n)) =
+    { s with mem := writeN s.mem (fs + mvA) (UInt64.ofNat (2 * n)) 8 } := rfl
+
+theorem skip_ok (b : Bool) : ImplX (.skip b) := by
+  refine ImplX.of ?_
+  have key : ∀ m m' : A, (∀ r, m'.reg r = m.reg r) → m'.sp = m.sp → m'.mem = m.mem → m'.fl = m.fl → ∀ c K B, Pre c K B (.skip b) m →
+      ARep c (kX (.skip b) K) { B with s := stepX c.fs B.s (.skip b) } m' := fun m m' h1 h2 h3 h4 c K B hp =>
+    hp.rep.same (fun r _ => h1 r) h2 h3 (flagsOk_keep rfl rfl h4 hp.rep.flags) rfl rfl
+  cases b with
+  | false => exact seg_nil.mono fun m m' h => key m m' (by subst h; exact fun _ => rfl) (by rw [h]) (by rw [h]) (by rw [h])
+  | true =>
+    refine (seg_w dec_dmb).mono fun m m' h => ?_
+    rw [ex_dmb] at h; exact key m m' (by subst h; exact fun _ => rfl) (by rw [h]; rfl) (by rw [h]; rfl) (by rw [h]; rfl)
+
+theorem fence_ok : ImplX (.tls .fence) := by
+  refine ImplX.of ?_
+  refine (seg_w dec_dmb).mono fun m m' h c K B hp => ?_
+  rw [ex_dmb] at h; subst h
+  exact hp.rep.same (fun _ _ => rfl) rfl rfl (flagsOk_keep rfl rfl rfl hp.rep.flags) rfl rfl
+
+theorem setNargs_ok {n : Nat} (hn : n < 256) : ImplX (.tls (.setNargs n)) := by
+  refine ImplX.of ?_
+  refine (seg_cons (dec_movz (d := 16) (i := n) (hw := 0) (by decide) (by omega) (by decide)) <|
+    (seg_win (off := 0x150) (by decide)).seq (seg_sturS (sz := 2) (t := 16) (n := 17) (by decide) (by decide) (by decide))).mono ?_
+  rintro m m' ⟨m1, h, e⟩ c K B hp
+  rw [ex_movz (by decide)] at h
+  obtain ⟨a1, a2, a3, a4, a5⟩ := h
+  simp only [A.put, A.fl] at a3 a4 a5
+  have r17 : m1.reg 17 = c.fs + nargsA := by
+    simp only [A.put, upd, Nat.reduceEqDiff, if_false, hp.tp, hp.rep.r18] at a1
+    rw [a1, win_nargs]
+  have r16 : m1.reg 16 = UInt64.ofNat n := by
+    rw [a2 16 (by decide) (by decide)]; simp [A.put, upd]
+  subst e
+  refine hp.rep.storeK (a := c.fs + nargsA) (v := UInt64.ofNat n) (w := 4) hp.span (fun r hr => ?_) a4 ?_
+    (by simp only [A.st, A.fl]; exact a5) (stepX_setNargs _ _ _)
+  · obtain ⟨h1, _, _, h2, h3⟩ := lf hr
+    show m1.reg r = _; rw [a2 r h1 h3]; simp [A.put, upd, h2]
+  · show writeN m1.mem (m1.reg 17) (m1.reg 16) (2 ^ 2) = _
+    rw [r17, r16, a3]
+
+theorem setMv_ok {n : Nat} (hn : n < 256) : ImplX (.tls (.setMv n)) := by
+  refine ImplX.of ?_
+  refine (seg_cons (dec_movz (d := 16) (i := 2 * n) (hw := 0) (by decide) (by omega) (by decide)) <|
+    (seg_win (off := 0x90) (by decide)).seq (seg_w (dec_str (t := 16) (n := 17) (off := 0) (by decide) (by decide) (by decide) (by decide)))).mono ?_
+  rintro m m' ⟨m1, h, e⟩ c K B hp
+  rw [ex_movz (by decide)] at h
+  obtain ⟨a1, a2, a3, a4, a5⟩ := h
+  simp only [A.put, A.fl] at a3 a4 a5
+  have r17 : m1.reg 17 = c.fs + mvA := by
+    simp only [A.put, upd, Nat.reduceEqDiff, if_false, hp.tp, hp.rep.r18] at a1
+    rw [a1, win_mv]
+  have r16 : m1.reg 16 = UInt64.ofNat (2 * n) := by
+    rw [a2 16 (by decide) (by decide)]; simp [A.put, upd]
+  rw [ex_str' (by decide) (by decide)] at e
+  subst e
+  refine hp.rep.storeK (a := c.fs + mvA) (v := UInt64.ofNat (2 * n)) (w := 8) hp.span (fun r hr => ?_) a4 ?_
+    (by simp only [A.st, A.fl]; exact a5) (stepX_setMv _ _ _)
+  · obtain ⟨h1, _, _, h2, h3⟩ := lf hr
+    show m1.reg r = _; rw [a2 r h1 h3]; simp [A.put, upd, h2]
+  · show write64 m1.mem (m1.reg 17 + UInt64.ofNat 0) (m1.reg 16) = _
+    rw [r17, r16, a3, show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero, writeN_8]
+
+theorem getNargs_ok {d : Nat} (hd : okReg d) : ImplX (.tls (.getNargs d)) := by
+  refine ImplX.of ?_
+  have hl := dregS_lt (Or.inl rfl) d
+  refine dst_arm (Or.inl rfl) hd rfl ((seg_win (off := 0x150) (by decide)).seq ((seg_ldurS (sz := 2) (t := dregS 16 d) (n := 17) (by decide) hl (by decide)).seq
+    (seg_w (dec_lsl (d := dregS 16 d) (n := dregS 16 d) (k := 1) (by omega) (by omega) (by decide) (by decide))))) ?_
+  rintro c K B m m' hp ⟨m1, ⟨a1, a2, a3, a4, a5⟩, m2, e2, e⟩
+  rw [ex_lsl hl, rz_of hl] at e
+  have r17 : m1.reg 17 = c.fs + nargsA := by rw [a1, hp.tp, hp.rep.r18, win_nargs]
+  have hr := hp.rep.readO (a := c.fs + nargsA) (w := 4) hp.span
+  subst e2; subst e
+  refine ⟨readZ B.s.mem (c.fs + nargsA) 4 <<< 1, ⟨?_, fun q h1 h2 => ?_, a3, a4⟩, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
+  · simp only [A.put, upd, if_true]; rw [r17, a3, ← hr]; rfl
+  · obtain ⟨q1, _, _, q4⟩ := nf h1
+    simp [A.put, upd, h2]; exact a2 q q1 q4
+
+theorem tlsLoad_ok {d a w : Nat} (hd : okReg d) (ha : okReg a) (hw : w < 4) : ImplX (.tls (.load d a w)) := by
+  refine ImplX.of ?_
+  have hl := dregS_lt (Or.inr rfl) d
+  obtain ⟨p1, p2, _⟩ := ens_ne a (Or.inl rfl)
+  refine dst_arm (Or.inr rfl) hd rfl ((seg_ensure ha (Or.inl rfl)).tp.seq (seg_cons (dec_mrsTp (t := 9) (by decide)) <|
+    seg_cons (dec_addReg (d := 9) (n := 9) (m := (ensureSrc a 16).2) (by decide) (by decide) (by omega)) <|
+    seg_ldurS (sz := w) (t := dregS 17 d) (n := 9) hw hl (by decide))) ?_
+  rintro c K B m m' hp ⟨m1, ⟨⟨a1, a2, a3, a4, a5⟩, a6⟩, e⟩
+  rw [ex_mrsTp (by decide), ex_addR (by decide)] at e
+  have tp1 : m1.tp = c.fs := a6.trans hp.tp
+  have ra : vget m a = B.s.reg a := hp.rep.regs a ha (hp.uses a (.head _))
+  have hr := hp.rep.readO (a := c.fs + B.s.reg a) (w := 2 ^ w) hp.span
+  subst e
+  refine ⟨readZ B.s.mem (c.fs + B.s.reg a) (2 ^ w), ⟨?_, fun q h1 h2 => ?_, a3, a4⟩, rfl, rfl, .inr ⟨rfl, rfl, a5⟩⟩
+  · simp only [A.put, upd, A.rz, if_true, Nat.reduceEqDiff, if_false, if_neg (show (ensureSrc a 16).2 ≠ 31 by omega), if_neg p2]
+    rw [a1, ra, a3, tp1, ← hr]
+  · obtain ⟨q1, _, q3, _⟩ := nf h1
+    simp [A.put, upd, h2, q1]; exact a2 q q3
+
+/-- Two operands, then more. -/
+theorem two_regs {a b : Nat} (h : Two a b (ensureSrc a 16).2 (ensureSrc b 17).2 m m1) (hp : ARep c K B m) (ha : okReg a) (hb : okReg b)
+    (ka : K a = false) (kb : K b = false) : m1.reg (ensureSrc a 16).2 = B.s.reg a ∧ m1.reg (ensureSrc b 17).2 = B.s.reg b :=
+  ⟨h.1.trans (hp.regs a ha ka), h.2.1.trans (hp.regs b hb kb)⟩
+
+theorem tlsStore_ok {a v w : Nat} (ha : okReg a) (hv : okReg v) (hw : w < 4) : ImplX (.tls (.store a v w)) := by
+  refine ImplX.of ?_
+  obtain ⟨p1, p2, _⟩ := ens_ne a (Or.inl rfl)
+  obtain ⟨q1, q2, _⟩ := ens_ne v (Or.inr rfl)
+  refine ((seg_two ha hv (Or.inl ⟨rfl, rfl⟩)).tp.seq (seg_cons (dec_mrsTp (t := 9) (by decide)) <|
+    seg_cons (dec_addReg (d := 9) (n := 9) (m := (ensureSrc a 16).2) (by decide) (by decide) (by omega)) <|
+    seg_sturS (sz := w) (t := (ensureSrc v 17).2) (n := 9) hw q1 (by decide))).mono ?_
+  rintro m m' ⟨m1, ⟨h2, a6⟩, e⟩ c K B hp
+  obtain ⟨ra, rv⟩ := two_regs h2 hp.rep ha hv (hp.uses a (by simp [XOp.uses, TOp.uses])) (hp.uses v (by simp [XOp.uses, TOp.uses]))
+  obtain ⟨_, _, a3, a4, a5, a7⟩ := h2
+  rw [ex_mrsTp (by decide), ex_addR (by decide)] at e
+  have tp1 : m1.tp = c.fs := a6.trans hp.tp
+  subst e
+  refine hp.rep.store (a := c.fs + B.s.reg a) (v := B.s.reg v) (w := 2 ^ w) hp.span (fun r hr => ?_) a5 ?_
+    (flagsOk_keep rfl rfl a7 hp.rep.flags) rfl rfl
+  · obtain ⟨h1, _, _, h2, h3⟩ := lf hr
+    simp [A.st, A.put, upd, h1]; exact a3 r h2 h3
+  · simp only [A.st, A.put, upd, A.rz, if_true, Nat.reduceEqDiff, if_false, if_neg (show (ensureSrc a 16).2 ≠ 31 by omega), if_neg p2, if_neg q2]
+    rw [ra, rv, a4, tp1]
+
+theorem u8ref_ok {d a i : Nat} (hd : okReg d) (ha : okReg a) (hi : okReg i) : ImplX (.u8ref d a i) := by
+  refine ImplX.of ?_
+  have hl := dregS_lt (Or.inl rfl) d
+  obtain ⟨p1, p2, _⟩ := ens_ne a (Or.inl rfl)
+  obtain ⟨q1, q2, _⟩ := ens_ne i (Or.inr rfl)
+  refine dst_arm (Or.inl rfl) hd rfl ((seg_two ha hi (Or.inl ⟨rfl, rfl⟩)).seq
+    (seg_cons (dec_addAsr (d := 9) (n := (ensureSrc a 16).2) (m := (ensureSrc i 17).2) (k := 1) (by decide) (by omega) (by omega) (by decide)) <|
+    seg_cons (dec_ldrbI (t := dregS 16 d) (n := 9) (o := 7) (by omega) (by decide) (by decide)) <|
+    seg_w (dec_lsl (d := dregS 16 d) (n := dregS 16 d) (k := 1) (by omega) (by omega) (by decide) (by decide)))) ?_
+  rintro c K B m m' hp ⟨m1, h2, e⟩
+  obtain ⟨ra, ri⟩ := two_regs h2 hp.rep ha hi (hp.uses a (by simp [XOp.uses])) (hp.uses i (by simp [XOp.uses]))
+  obtain ⟨_, _, a3, a4, a5, _⟩ := h2
+  rw [ex_addAsr (by decide) p1 q1, ex_ldrb hl (by decide), ex_lsl hl, rz_of hl, ra, ri] at e
+  have hr := hp.rep.readO (a := u8a B.s a i) (w := 1) hp.span
+  subst e
+  refine ⟨readZ B.s.mem (u8a B.s a i) 1 <<< 1, ⟨?_, fun q h1 h2 => ?_, a4, a5⟩, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
+  · simp only [A.put, upd, if_true]; rw [a4, ← hr]; rfl
+  · obtain ⟨q1, _, q3, q4⟩ := nf h1
+    simp [A.put, upd, h2, q1]; exact a3 q q3 q4
+
+theorem u8set_ok {a i v : Nat} (ha : okReg a) (hi : okReg i) (hv : okReg v) : ImplX (.u8set a i v) := by
+  refine ImplX.of ?_
+  obtain ⟨p1, p2, p3⟩ := ens_ne a (Or.inl rfl)
+  obtain ⟨q1, q2, q3⟩ := ens_ne i (Or.inr rfl)
+  obtain ⟨r1, r2⟩ := ens9_ne v
+  refine (((seg_two ha hi (Or.inl ⟨rfl, rfl⟩)).seq (seg_ensure9 hv)).seq
+    (seg_cons (dec_addAsr (d := 10) (n := (ensureSrc a 16).2) (m := (ensureSrc i 17).2) (k := 1) (by decide) (by omega) (by omega) (by decide)) <|
+    seg_cons (dec_asr (d := 11) (n := (ensureSrc v 9).2) (k := 1) (by decide) (by omega) (by decide)) <|
+    seg_w (dec_strbI (t := 11) (n := 10) (o := 7) (by decide) (by decide) (by decide)))).mono ?_
+  rintro m m' ⟨m2, ⟨m1, h2, b1, b2, b3, b4, b5⟩, e⟩ c K B hp
+  obtain ⟨ra, ri⟩ := two_regs h2 hp.rep ha hi (hp.uses a (by simp [XOp.uses])) (hp.uses i (by simp [XOp.uses]))
+  obtain ⟨_, _, a3, a4, a5, a7⟩ := h2
+  have rv : m2.reg (ensureSrc v 9).2 = B.s.reg v := by
+    rw [b1, ← hp.rep.regs v hv (hp.uses v (by simp [XOp.uses]))]
+    exact vget_congr a4 (a3 29 (by decide) (by decide)) fun p hp' => a3 p (phys_ok hp').2.1 (phys_ok hp').2.2.1
+  rw [← b2 _ p2] at ra; rw [← b2 _ q2] at ri
+  rw [ex_addAsr (by decide) p1 q1, ex_asr (by decide), ex_strb (by decide) (by decide), ra, ri] at e
+  subst e
+  refine hp.rep.store (a := u8a B.s a i) (v := sarW (B.s.reg v) 1) (w := 1) hp.span (fun r hr => ?_) (b4.trans a5) ?_
+    (flagsOk_none _ rfl rfl) rfl rfl
+  · obtain ⟨h1, h2, h3, h4, h5⟩ := lf hr
+    simp [A.st, A.put, upd, h2, h3]; rw [b2 r h1]; exact a3 r h4 h5
+  · simp only [A.st, A.put, upd, A.rz, if_true, Nat.reduceEqDiff, if_false, if_neg (show (ensureSrc v 9).2 ≠ 31 by omega), if_neg r2]
+    rw [rv, b3, a4]; rfl
+
+theorem lic_ok {d : Nat} {w : UInt64} {four : Bool} (hd : okReg d) (hw : four = false → w.toNat < 2 ^ 32) :
+    ImplX (.lic d w four) := by
+  refine ImplX.of ?_
+  have hl := dregS_lt (Or.inl rfl) d
+  have hl' : dregS 16 d < 27 := (dst_ok (Or.inl rfl) d).1
+  have hb : ∀ j, w.toNat / 2 ^ (16 * j) % 65536 < 65536 := fun j => Nat.mod_lt _ (by decide)
+  have hv := val_chunks w.toNat_lt
+  let cs : List (Nat × Nat) := if four then [(1, w.toNat / 2 ^ (16 * 1) % 65536), (2, w.toNat / 2 ^ (16 * 2) % 65536), (3, w.toNat / 2 ^ (16 * 3) % 65536)]
+    else [(1, w.toNat / 2 ^ (16 * 1) % 65536)]
+  have hs : UInt64.ofNat (w.toNat / 2 ^ (16 * 0) % 65536 * hwv 0 + val cs) = w := by
+    rw [show w.toNat / 2 ^ (16 * 0) % 65536 * hwv 0 + val cs = w.toNat from ?_, UInt64.ofNat_toNat]
+    cases four with
+    | true =>
+      refine Eq.trans ?_ hv
+      show w.toNat / 1 % 65536 * hwv 0 + _ = _
+      rw [Nat.div_one]; rfl
+    | false =>
+      have := hw rfl
+      show w.toNat / 2 ^ 0 % 65536 * 1 + (w.toNat / 2 ^ 16 % 65536 * 65536 + 0) = w.toNat
+      omega
+  have hc : ∀ p ∈ cs, 1 ≤ p.1 ∧ p.1 < 4 ∧ p.2 < 65536 := by
+    intro p hp
+    cases four with
+    | true =>
+      have hp : p ∈ [(1, w.toNat / 2 ^ (16 * 1) % 65536), (2, w.toNat / 2 ^ (16 * 2) % 65536), (3, w.toNat / 2 ^ (16 * 3) % 65536)] := hp
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+      rcases hp with rfl | rfl | rfl <;> exact ⟨by simp, by simp, hb _⟩
+    | false =>
+      have hp : p ∈ [(1, w.toNat / 2 ^ (16 * 1) % 65536)] := hp
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hp
+      subst hp; exact ⟨by simp, by simp, hb _⟩
+  have ho : cs.Pairwise (·.1 < ·.1) := by cases four <;> simp [cs]
+  have h0 : w.toNat / 2 ^ (16 * 0) % 65536 * hwv 0 < hwv 1 := by have := hb 0; show _ * 1 < 65536; omega
+  refine dst_arm (Or.inl rfl) hd rfl ((seg_movz_one (j := 0) hl' (by decide) (hb 0)).seq (seg_movks hl' cs 1 _ h0 (by decide) hc ho)) ?_
+  rintro c K B m m' hp ⟨m1, ⟨a1, a2, a3, a4⟩, h⟩
+  obtain ⟨b1, b2, b3, b4⟩ := h (by
+    rw [a1]; simp only [upd, if_true]; rw [UInt64.toNat_ofNat']
+    have := hb 0; exact Nat.mod_eq_of_lt (by show _ * 1 < _; omega))
+  rw [hs] at b1
+  refine ⟨w, ⟨by rw [b1]; simp [upd], fun q _ h2 => ?_, b2.trans a2, b3.trans a3⟩, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
+  rw [b1, a1]; simp [upd, h2]
+
+theorem logi_ok {k : LogK} {d a : Nat} {w : UInt64} (hd : okReg d) (ha : okReg a) : ImplX (.logi k d a w) := by
+  refine ImplX.of ?_
+  have hl := dregS_lt (Or.inl rfl) d
+  obtain ⟨p1, _, _⟩ := ens_ne a (Or.inl rfl)
+  have p17 := (ensure_ne17 a).1
+  -- the operation, either way
+  have key : Seg (match bmImm w with
+      | some f => [eLogi k (dregS 16 d) (ensureSrc a 16).2 f.1 f.2.1 f.2.2]
+      | none => loadImm 17 w.toNat ++ [k.eReg (dregS 16 d) (ensureSrc a 16).2 17])
+      (fun m m' => m'.reg (dregS 16 d) = k.val (m.reg (ensureSrc a 16).2) w ∧
+        (∀ q, q ≠ 17 → q ≠ dregS 16 d → m'.reg q = m.reg q) ∧ m'.mem = m.mem ∧ m'.sp = m.sp) := by
+    cases hf : bmImm w with
+    | some f =>
+      obtain ⟨f1, f2, f3, f4⟩ := bmImm_ok hf
+      refine (seg_w (dec_logi (by omega) (by omega) f1 f2 f3 f4) (by cases k <;> rfl)).mono fun m m' e => ?_
+      rw [ex_logI hl p1] at e; subst e
+      exact ⟨by simp [A.put, upd], fun q _ h => by simp [A.put, upd, h], rfl, rfl⟩
+    | none =>
+      refine ((seg_loadImm (rd := 17) (by decide) w.toNat_lt).seq (seg_w (dec_logR (k := k) (d := dregS 16 d) (n := (ensureSrc a 16).2) (m := 17)
+        (by omega) (by omega) (by decide)) (by cases k <;> rfl))).mono ?_
+      rintro m m' ⟨m1, ⟨a1, a2, a3, _⟩, e⟩
+      rw [ex_logR hl p1 (by decide)] at e; subst e
+      rw [UInt64.ofNat_toNat] at a1
+      refine ⟨?_, fun q h1 h => ?_, a2, a3⟩
+      · simp only [A.put, upd, if_true]; rw [a1]; simp [upd, p17]
+      · simp only [A.put, upd, if_neg h]; rw [a1]; simp [upd, h1]
+  refine dst_arm (Or.inl rfl) hd rfl ((seg_ensure ha (Or.inl rfl)).seq key) ?_
+  rintro c K B m m' hp ⟨m1, ⟨a1, a2, a3, a4, _⟩, b1, b2, b3, b4⟩
+  refine ⟨k.val (B.s.reg a) w, ⟨?_, fun q h1 h2 => ?_, b3.trans a3, b4.trans a4⟩, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
+  · rw [b1, a1, hp.rep.regs a ha (hp.uses a (.head _))]
+  · obtain ⟨_, _, q3, q4⟩ := nf h1
+    rw [b2 q q4 h2, a2 q q3]
+
+theorem poll_ok {off : Int} (ho : r19' off) : ImplX (.poll off) := by
+  intro code base i c K B m hp h1 h2 h3
+  have hs : Seg [eAddImm 16 18 0xFC8, eLdur 2 16 16 0, eSubsImm 31 16 0] (fun m m' => (∀ r, r ≠ 16 → m'.reg r = m.reg r) ∧ m'.mem = m.mem ∧
+      m'.sp = m.sp ∧ m'.fl = subF (readZ m.mem (m.reg 18 + UInt64.ofNat 0xFC8) 4) 0) :=
+    (seg_cons (dec_addImm (d := 16) (n := 18) (i := 0xFC8) (by decide) (by decide) (by decide)) <|
+      (seg_ldurS (sz := 2) (t := 16) (n := 16) (by decide) (by decide) (by decide)).seq
+      (seg_w (dec_subsImm (d := 31) (n := 16) (i := 0) (by decide) (by decide) (by decide)))).mono fun m m' h => by
+        obtain ⟨m1, e1, e⟩ := h
+        rw [ex_addI (by decide) (by decide)] at e1
+        rw [ex_cmpI (by decide)] at e
+        subst e1; subst e
+        refine ⟨fun r hr => by simp [A.put, A.next, A.setNZCV, upd, hr], rfl, rfl, ?_⟩
+        simp only [A.put, A.next, A.setNZCV, A.fl, upd, if_true]; rfl
+  change base + 4 * (i + (3 + 1)) < 2 ^ 64 at h2
+  refine (hs.reach h1 (by show base + 4 * (i + 3) < 2 ^ 64; omega) ((List.prefix_append [_, _, _] [_]).trans h3)).trans fun m1 hp1 ⟨a1, a2, a3, a4⟩ => ?_
+  have hz : readZ m.mem (m.reg 18 + UInt64.ofNat 0xFC8) 4 = 0 := by
+    rw [hp.rep.r18, win_stop]; exact (hp.rep.readO (a := stopFlag) (w := 4) hp.span).trans hp.pre
+  rw [hz] at a4
+  have hc : m1.cond 1 = false := by
+    have h0 := cond_0 a4
+    have : m1.cond 1 = !m1.cond 0 := by simp [A.cond]
+    rw [this, h0]; rfl
+  refine (reach_bcond (j := i + 4) (cc := 1) (off := off) (dec_bcondOff (by decide) ho.1 ho.2) hp1
+    (prefix_right (t := [eAddImm 16 18 0xFC8, eLdur 2 16 16 0, eSubsImm 31 16 0]) h3) (by rw [hc]; simp; omega) (by omega)).mono fun m2 e => ?_
+  rw [e]
+  exact hp.rep.same (fun r hr => a1 r (lf hr).2.2.2.1) a3 a2 (flagsOk_none _ rfl rfl) rfl rfl
+
+theorem chk_ok {sub : Bool} {d a b : Nat} {off : Int} (hd : okReg d) (ha : okReg a) (hb : okReg b) (ho : r19' off) :
+    ImplX (.chk sub d a b off) := by
+  intro code base i c K B m hp h1 h2 h3
+  obtain ⟨p1, _, _⟩ := ens_ne a (Or.inl rfl)
+  obtain ⟨q1, _, _⟩ := ens_ne b (Or.inr rfl)
+  -- the sum in x16
+  have hs : Seg (((ensureSrc a 16).1 ++ (ensureSrc b 17).1) ++ [(if sub then eSubsReg else eAddsReg) 16 (ensureSrc a 16).2 (ensureSrc b 17).2])
+      (fun m m' => ∃ m1, Two a b (ensureSrc a 16).2 (ensureSrc b 17).2 m m1 ∧ (∀ r, r ≠ 16 → m'.reg r = m1.reg r) ∧ m'.mem = m1.mem ∧ m'.sp = m1.sp ∧
+        m'.reg 16 = (if sub then m1.reg (ensureSrc a 16).2 - m1.reg (ensureSrc b 17).2 else m1.reg (ensureSrc a 16).2 + m1.reg (ensureSrc b 17).2) ∧
+        m'.v = (if sub then subOv (m1.reg (ensureSrc a 16).2) (m1.reg (ensureSrc b 17).2) else addOv (m1.reg (ensureSrc a 16).2) (m1.reg (ensureSrc b 17).2))) := by
+    refine (seg_two ha hb (Or.inl ⟨rfl, rfl⟩)).seq ?_ |>.mono fun m m' h => h
+    cases sub with
+    | true =>
+      refine (seg_w (dec_subsReg (d := 16) (n := (ensureSrc a 16).2) (m := (ensureSrc b 17).2) (by decide) (by omega) (by omega))).mono fun m m' e => ?_
+      rw [ex_subsR (by decide), rz_of p1, rz_of q1] at e; subst e
+      refine ⟨fun r hr => by simp [A.put, A.setNZCV, upd, hr], rfl, rfl, by simp [A.put, A.setNZCV, upd], ?_⟩
+      simp only [A.setNZCV, subF, awc_sub, if_true]; exact sub_ov _ _
+    | false =>
+      refine (seg_w (dec_addsReg (d := 16) (n := (ensureSrc a 16).2) (m := (ensureSrc b 17).2) (by decide) (by omega) (by omega))).mono fun m m' e => ?_
+      rw [ex_addsR (by decide), rz_of p1, rz_of q1] at e; subst e
+      refine ⟨fun r hr => by simp [A.put, A.setNZCV, upd, hr], rfl, rfl, by simp [A.put, A.setNZCV, upd], ?_⟩
+      simp only [A.setNZCV, addF, awc_add]; exact add_ov _ _
+  have em : emitX (.chk sub d a b off) = (((ensureSrc a 16).1 ++ (ensureSrc b 17).1) ++
+      [(if sub then eSubsReg else eAddsReg) 16 (ensureSrc a 16).2 (ensureSrc b 17).2]) ++ (eBcondOff 6 off :: storeDst 16 d) := rfl
+  rw [em] at h2 h3 ⊢
+  generalize ((ensureSrc a 16).1 ++ (ensureSrc b 17).1) ++
+      [(if sub then eSubsReg else eAddsReg) 16 (ensureSrc a 16).2 (ensureSrc b 17).2] = T at hs h2 h3 ⊢
+  simp only [List.length_append, List.length_cons] at h2 ⊢
+  refine (hs.reach h1 (by omega) ((List.prefix_append _ _).trans h3)).trans fun m2 hp2 ⟨m1, ht, b1, b2, b3, b4, b5⟩ => ?_
+  obtain ⟨ra, rb⟩ := two_regs ht hp.rep ha hb (hp.uses a (by simp [XOp.uses])) (hp.uses b (by simp [XOp.uses]))
+  obtain ⟨_, _, a3, a4, a5, _⟩ := ht
+  rw [ra, rb] at b4 b5
+  have hpre : m2.v = false := b5.trans hp.pre
+  have hc : m2.cond 6 = false := by simp [A.cond, hpre]
+  have h4 := prefix_right h3
+  refine (reach_bcond (j := i + T.length + 1) (cc := 6) (off := off) (dec_bcondOff (by decide) ho.1 ho.2) hp2 h4 (by rw [hc]; simp) (by omega)).trans
+    fun m3 hp3 e => ?_
+  have h5 := prefix_right (t := [eBcondOff 6 off]) h4
+  rw [show i + (T.length + ((storeDst 16 d).length + 1)) = i + T.length + 1 + (storeDst 16 d).length by omega]
+  refine ((seg_storeDst (p := 16) (d := d) (by decide) (by decide) hd).reach hp3 (by omega) h5).mono fun m4 ⟨W, _⟩ => ?_
+  have W0 : Wr d (m3.reg 16) m2 m4 := Wr.of_load (fun r _ => by rw [e]) (by rw [e]) (by rw [e]) W
+  have r16 : m3.reg 16 = if sub then B.s.reg a - B.s.reg b else B.s.reg a + B.s.reg b := by rw [e]; exact b4
+  rw [r16] at W0
+  have H := W0.toH hd
+  have W1 : WrH d (if sub then B.s.reg a - B.s.reg b else B.s.reg a + B.s.reg b) m m4 := by
+    refine ⟨fun r hr hd' => ?_, H.2.1.trans (b3.trans a5), fun p hp' => ⟨(H.2.2.1 p hp').1, (H.2.2.1 p hp').2.trans (b2.trans a4)⟩, fun hn => ?_⟩
+    · obtain ⟨_, _, q3, q4⟩ := nf hr
+      rw [H.1 r hr hd', b1 r q3, a3 r q3 q4]
+    · have e29 : vslot m2 d = vslot m d := vslot_eq (by rw [b1 29 (by decide), a3 29 (by decide) (by decide)]) d
+      rw [H.2.2.2 hn, b2, a4, e29]
+  exact hp.rep.wrh hd W1 (flagsOk_none _ rfl rfl) rfl rfl
+
+/-- **Every template of the family.** -/
+theorem emitX_ok {o : XOp} (ho : o.ok) : ImplX o := by
+  cases o with
+  | skip b => exact skip_ok b
+  | tls o =>
+    cases o with
+    | setNargs n => exact setNargs_ok ho
+    | setMv n => exact setMv_ok ho
+    | getNargs d => exact getNargs_ok ho
+    | load d a w => exact tlsLoad_ok ho.1 ho.2.1 ho.2.2
+    | store a v w => exact tlsStore_ok ho.1 ho.2.1 ho.2.2
+    | fence => exact fence_ok
+    | cpuRef _ _ | cpuSet _ _ | xchg _ _ _ => exact ho.elim
+  | lic d w four => exact lic_ok ho.1 ho.2
+  | logi k d a w => exact logi_ok ho.1 ho.2
+  | poll off => exact poll_ok ho
+  | chk sub d a b off => exact chk_ok ho.1 ho.2.1 ho.2.2.1 ho.2.2.2
+  | u8ref d a i => exact u8ref_ok ho.1 ho.2.1 ho.2.2
+  | u8set a i v => exact u8set_ok ho.1 ho.2.1 ho.2.2
+
+end A64proof

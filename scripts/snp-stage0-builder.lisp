@@ -9,8 +9,10 @@
 ;;;; measurement covers every byte):
 ;;;;   +0        this shim, zero-padded to PAD
 ;;;;   +PAD      the builder's kernel: the bytes the UEFI builder image (mvm/build-uefi-builder.lisp)
-;;;;             copies to #x100000 -- taken out of builder.efi unchanged, K bytes
-;;;;   +PAD+K    the input archive (scripts/make-builder-input.py), to the end of the blob
+;;;;             copies to #x100000 -- taken out of builder.efi unchanged, to the blob's end
+;;;; No inputs: the kernel reads its input archive from fw_cfg itself and runs nothing of it until
+;;;; its SHA-256 is the HOST_DATA of the guest's own report (lib/bare-build-host.lisp), so one
+;;;; blob, one ROM and one launch measurement serve every release.
 ;;;;
 ;;;; WHAT THE SHIM DOES, in order (every step under SNP; the plain-machine path skips the
 ;;;; page-state changes and PVALIDATEs and does the rest, so it runs under plain KVM/TCG too):
@@ -28,10 +30,10 @@
 ;;;;   6. the words the UEFI stub leaves for the kernel: the SNP status block (#x1A000), the
 ;;;;      VMGEXIT routine, the secrets page copied to #x1C000, no framebuffer, a memory map at
 ;;;;      #x70000 (the RAM this shim gave the image, as one conventional range), the loader
-;;;;      record at #x1B0C0.. (inputs copied, their size)
+;;;;      record at #x1B0C0.. (zero: nothing was loaded)
 ;;;;   7. PCI: no firmware assigned the virtio devices' BARs, so this does, on bus 0
-;;;;   8. a 100-byte tail copied to #x1E000 moves the kernel to #x100000 and the archive to its
-;;;;      slot (both overlap the blob), sets the registers the UEFI stub sets, and jumps
+;;;;   8. a short tail copied to #x1E000 moves the kernel to #x100000 (it overlaps the blob),
+;;;;      zeroes what is left of the blob, sets the registers the UEFI stub sets, and jumps
 ;;;; Any failure prints a line and, under SNP, asks the host to end the guest (GHCB TERMINATE,
 ;;;; reason set #xB, the code) -- stage 0's convention with its own reason set.
 ;;;;
@@ -65,8 +67,6 @@
     `((equ pad ,pad)
       (equ ksize ,kernel-size)
       (equ kload ,(layout layout :kernel-load))
-      (equ core ,(layout layout :core-addr))
-      (equ core-cap ,(layout layout :inputs-cap))
       (equ ram-end ,(layout layout :ram-end))
       (equ heap-end ,(layout layout :heap-end))
       (equ stack-top ,(layout layout :stack-top))
@@ -135,21 +135,12 @@
       (call puts)
       (mov-ri eax ksize)
       (call puthex64)
-      ;; the archive: whatever follows the kernel
-      (load rax (mem nil (+ ho 56)))
-      (alu sub rax (+ pad ksize))
-      (jcc b fail-size)
-      (alu cmp rax core-cap)
-      (jcc a fail-size)
-      (store (mem nil isize) rax)
-      (lea rsi (mem rip msg-inputs))
-      (call puts)
-      (load rax (mem nil isize))
-      (call puthex64)
       (lea rsi (mem rip msg-crlf))
       (call puts)
-      (alu-mi cmp 64 (mem nil isize) 512)
-      (jcc b fail-size)
+      ;; the blob is this shim and the kernel, and nothing else: no inputs are in it
+      (load rax (mem nil (+ ho 56)))
+      (alu cmp rax (+ pad ksize))
+      (jcc ne fail-size)
 
       ;; ---------------------------------------------------------------- 2. RAM
       ;; the ranges not to touch: [lo, hi) pairs, zero-terminated
@@ -413,14 +404,11 @@
       (store-imm 32 (mem nil (+ memmap #x50)) 7)
       (store-imm 64 (mem nil (+ memmap #x58)) #x100000)
       (store-imm 64 (mem nil (+ memmap #x68)) ,(/ (- (layout layout :ram-end) #x100000) 4096))
-      ;; the loader record (the UEFI stub's .inputs reader wrote it through a0e9422f): step 10 = copied, the size
+      ;; the UEFI stub's loader record: all zero, nothing was loaded
       (mov-ri edi rec)
       (alu-rr xor eax eax)
       (mov-ri ecx 8)
       (rep-stosq)
-      (store-imm 32 (mem nil (+ rec #x20)) 10)
-      (load rax (mem nil isize))
-      (store (mem nil (+ rec #x30)) rax)
 
       ;; ---------------------------------------------------------------- 7. PCI
       (call pci-assign)
@@ -443,29 +431,18 @@
       (mov-ri esi (+ entry pad))                    ; the kernel in the blob
       (mov-ri edi kload)
       (mov-ri ecx ksize)
-      (mov-ri r8d (+ entry pad ksize))              ; the archive in the blob
-      (mov-ri r9d core)
-      (load r10 (mem nil isize))
       (mov-ri eax tail-addr)
       (jmp-reg rax)
 
-      ;; Position-independent: it runs at TAIL-ADDR, below everything it moves.  Both moves
-      ;; overlap their source: the kernel goes down (a forward copy is safe), the archive
-      ;; forward when it goes down and backward when it goes up.
+      ;; Position-independent: it runs at TAIL-ADDR, below everything it moves.  The kernel's
+      ;; new place overlaps its old one below it (a forward copy is safe); what the blob leaves
+      ;; behind above the kernel's end is zeroed, like the rest of RAM.
       tail
       (cld)
       (rep-movsb)
-      (mov-rr rsi r8)
-      (mov-rr rdi r9)
-      (mov-rr rcx r10)
-      (alu-rr cmp r8 r9)
-      (jcc ae tail-forward)
-      (lea rsi (mem r8 -1 r10 1))
-      (lea rdi (mem r9 -1 r10 1))
-      (std)
-      tail-forward
-      (rep-movsb)
-      (cld)
+      (alu-rr xor eax eax)
+      (mov-ri ecx (- (+ entry pad) kload))
+      (rep-stosb)
       (mov-ri r15d nil-word)                        ; the UEFI stub's registers at the jump
       (mov-ri r12d alloc-start)
       (mov-ri r14d heap-end)
@@ -889,14 +866,13 @@
       msg-hello     (db "stage0-builder: SEV_STATUS " 0)
       msg-blob      (db " blob " 0)
       msg-kernel    (db " kernel " 0)
-      msg-inputs    (db " inputs " 0)
       msg-ram       (db "stage0-builder: RAM: " 0)
       msg-pages     (db " pages taken" 13 10 0)
       msg-ghcb      (db "stage0-builder: the builder's GHCB is registered; stage 0's shared region is private" 13 10 0)
       msg-pci       (db "stage0-builder: PCI 00:" 0)
       msg-pci-id    (db ".0 " 0)
       msg-bar       (db " BAR" 0)
-      msg-jump      (db "stage0-builder: kernel to #x100000, inputs to their slot, jump" 13 10 0)
+      msg-jump      (db "stage0-builder: kernel to #x100000, jump" 13 10 0)
       msg-handoff   (db "stage0-builder: HALT: not stage 0's hand-off" 0)
       msg-size      (db "stage0-builder: HALT: the blob's sizes do not fit the layout" 0)
       msg-snp       (db "stage0-builder: HALT: GHCB registration refused" 0)
@@ -909,7 +885,6 @@
       (align 8)
       snp (dq 0)                                    ; 1 under SNP
       ghcb-cur (dq 0)                               ; the GHCB port I/O goes through, or 0
-      isize (dq 0)
       pages (dq 0)
       sbase-var (dq sbase)
       pci-mem-next (dq pci-mem-base)

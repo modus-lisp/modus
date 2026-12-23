@@ -3,6 +3,7 @@
 
   verify-report.py <report.bin> [--hostkey FILE | --hostkey-hex HEX | --hostkey-b64 BLOB | --report-data HEX]
                    [--measurement HEX] [--chip-id HEX] [--vcek CERT.pem|DER] [--chain CHAIN.pem]
+                   [--host-data HEX] [--min-tcb HEX]
 
 Checks, each printed and any failure fatal:
   * report_data == SHA-512 of the 32 raw Ed25519 host public key bytes, given as
@@ -13,6 +14,10 @@ Checks, each printed and any failure fatal:
   * chip_id (64 bytes at 0x1A0) == --chip-id (pins the report to one CPU socket)
   * ECDSA P-384 signature over bytes 0..0x2A0 with the VCEK (if given);
     r and s are 72-byte little-endian fields at 0x2A0 / 0x2E8.
+  * host_data (32 bytes at 0xC0) == --host-data (the attested builder: SHA-256 of the release archive)
+  * always: policy DEBUG (bit 19) off, VMPL 0, signed by a VCEK with ECDSA P-384 (algo 1)
+  * reported_tcb >= --min-tcb in every component byte (Milan/Genoa layout: byte 0 boot loader,
+    1 TEE, 6 SNP, 7 microcode; the report's own little-endian u64)
 Prints chip_id, TCBs and policy so a KDS VCEK fetch can be scripted from them.
 """
 import sys, struct, hashlib
@@ -29,6 +34,16 @@ def main():
     rd=rep[0x50:0x90]; meas=rep[0x90:0xC0]
     print("report_data", rd.hex()); print("measurement", meas.hex())
     ok=True
+    dbg=(u64(rep,8)>>19)&1; print("policy debug off:", dbg==0); ok&=dbg==0
+    print("vmpl 0:", u32(rep,0x30)==0); ok&=u32(rep,0x30)==0
+    sb=(u32(rep,0x48)>>2)&7; print("signed by a VCEK, ECDSA P-384:", sb==0 and u32(rep,0x34)==1); ok&=(sb==0 and u32(rep,0x34)==1)
+    if '--host-data' in opts:
+        want=bytes.fromhex(opts['--host-data']); hd=rep[0xC0:0xE0]
+        print("host_data", hd.hex()); print("host_data matches:", hd==want and any(want)); ok&=(hd==want and any(want))
+    if '--min-tcb' in opts:
+        mt=struct.pack('<Q',int(opts['--min-tcb'],16)); rt=rep[0x180:0x188]
+        tok=all(rt[k]>=mt[k] for k in (0,1,6,7))
+        print("reported_tcb >= min_tcb (%s):" % opts['--min-tcb'], tok); ok&=tok
     hk=None
     if '--hostkey' in opts: hk=open(opts['--hostkey'],'rb').read()
     if '--hostkey-hex' in opts: hk=bytes.fromhex(opts['--hostkey-hex'])

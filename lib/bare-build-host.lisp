@@ -8,45 +8,71 @@
 ;;;; with OPEN and writes its output with OPEN, and a bare image has no file system: here is
 ;;;; one, in RAM, behind cl-fileio's *CAB-CALL* seam.
 ;;;;
-;;;; THE ROUND (%AB-AUTORUN, called by the kernel epilogue before the REPL):
-;;;;   1. the memory map (the stage-0 entry shim's, at #x70000, in the UEFI stub's shape) is printed and checked
-;;;;      against the builder's fixed 1 GB layout (%AB-CHECK-MEMMAP);
-;;;;   2. the baked files are mounted at /image/ and natrium is LOADed from them;
-;;;;   3. the input archive -- the end of the stage-0 blob, which the entry shim copied to the
-;;;;      archive slot -- is HASHED (SHA-256 over
-;;;;      exactly the bytes the build will use; informational: the launch measurement already
-;;;;      commits to them, see below) and mounted at /.  Archive files stay in the archive's
-;;;;      memory (outside the heap) and are copied out only while read;
-;;;;   4. /build/build.conf -- DATA, read with *READ-EVAL* NIL -- says what to build:
-;;;;        (:script "mvm/build-generic-cli.lisp" :root "/modus/"
-;;;;         :env (("MODUS_SOURCE_COMMIT" . "...") ...)
-;;;;         :outputs ("/out/modus-linux-x64")
-;;;;         :net (:ip "a.b.c.d" :gw "a.b.c.d" :port 80)    ; or (:dhcp t :port 80)
-;;;;         :test-vmpck "64 hex")                          ; tests only, see below
-;;;;      and the image sets the environment and LOADs the script;
-;;;;   5. each output's size and SHA-256 go into the MANIFEST (format below);
-;;;;   6. report_data = SHA-512(manifest bytes) goes to the PSP (net/snp-attest.lisp
-;;;;      SNP-ATTESTATION-REPORT) when this is an SNP guest;
-;;;;   7. only then does the network come up (virtio-net or E1000, static address or DHCP) and a
-;;;;      read-only HTTP/1.0 server (%AB-SERVE) hands out /attest/... and /out/... until
-;;;;      power-off.  Nothing listens, and no NIC is touched, before the report exists.
+;;;; ONE BUILDER, MANY RELEASES.  Nothing here, and nothing in the image, names a release: the
+;;;; launch measurement covers stage 0, the entry shim and this kernel, and is the same for every
+;;;; build.  WHICH source was built is the report's HOST_DATA: 32 bytes the host sets at
+;;;; SNP_LAUNCH_START, which the guest cannot change and every report carries.  The host sets it
+;;;; to the SHA-256 of the input archive; this image asks the PSP what it was set to and builds
+;;;; from no other archive (docs/attested-release.md).
 ;;;;
-;;;; THE INPUTS ARE PART OF THE LAUNCH MEASUREMENT.  The archive is the tail of the stage-0
-;;;; blob (scripts/snp-stage0-builder.sh: entry shim + this kernel + archive), and stage 0
-;;;; (scripts/snp-stage0.lisp), whose ROM the PSP measures, SHA-256es the whole blob in private
-;;;; memory and halts unless it is the one hash written into the ROM (docs/snp-stage0.md).  So a
-;;;; host that hands the VM a different archive changes the measurement or never runs this
-;;;; image at all, and no byte of an unmeasured archive is ever parsed here.  The archive's
-;;;; size and hash in the manifest say which archive it was, for a reader who has not unpacked
-;;;; the blob.  (Through a0e9422f the archive could also be a `.inputs' section of a UKI
-;;;; under OVMF's measured direct boot; that route is gone.)
+;;;; THE ROUND (%AB-AUTORUN, which the kernel runs INSTEAD of a REPL):
+;;;;   1. the memory map (the stage-0 entry shim's, at #x70000, in the UEFI stub's shape) is
+;;;;      printed and checked against the builder's fixed layout (%AB-CHECK-MEMMAP);
+;;;;   2. the baked files are mounted at /image/ and natrium is LOADed from them;
+;;;;   3. HOST_DATA, from a report of this guest's own (its REPORT_DATA is a fixed text no
+;;;;      verifier accepts, and it is never shown to the host).  All zero: refused;
+;;;;   4. the input archive, fw_cfg file opt/modus/inputs, is HOSTILE until step 5: its size is
+;;;;      checked against the slot before a byte is read, it is copied through shared memory to
+;;;;      the slot, which is private, and only the private copy is used from then on;
+;;;;   5. the SHA-256 of the private copy must be HOST_DATA.  Not one byte of the archive is
+;;;;      parsed before that.  Then it is mounted at /.  Archive files stay in the archive's
+;;;;      memory (outside the heap) and are copied out only while read;
+;;;;   6. /build/recipe.sexp -- DATA, read with *READ-EVAL* NIL -- says how each target is built:
+;;;;        (:modus-release-recipe 1
+;;;;         :repos (("modus" "<commit>") ...)
+;;;;         :targets
+;;;;         (("linux-x64" :script "mvm/build-generic-cli.lisp" :root "/modus/"
+;;;;           :env (("MODUS_SOURCE_COMMIT" . "...") ...)
+;;;;           :outputs ("/out/modus-linux-x64"))
+;;;;          ...))
+;;;;      and fw_cfg file opt/modus/target, which the unmeasured host writes, says which one to
+;;;;      build.  It can only pick an entry of the measured recipe; the manifest records it, and
+;;;;      a name the recipe does not have is refused.  The image sets that target's environment
+;;;;      and LOADs its script.  One guest builds one target: nothing sees another's leftovers;
+;;;;   7. each output's size and SHA-256 go into the MANIFEST (format below);
+;;;;   8. report_data = SHA-512(manifest bytes) goes to the PSP (%AB-PSP-REPORT: the second and
+;;;;      last request of the boot) when this is an SNP guest; then every copy of the PSP keys is
+;;;;      erased and RAM is scanned to show none is left (%AB-ERASE-KEYS).  If one is, nothing is
+;;;;      served.  From here on no code in this guest can ask the PSP for anything;
+;;;;   9. only then does the network come up (virtio-net or E1000, the address in fw_cfg file
+;;;;      opt/modus/net: "ip=A.B.C.D gw=A.B.C.D port=N" or "dhcp port=N") and a read-only
+;;;;      HTTP/1.0 server (%AB-SERVE) hands out /attest/... and /out/... until power-off.
+;;;;      Nothing listens, and no NIC is touched, before the report exists.
+;;;; REFUSED (%AB-REFUSE) and every other way out (%AB-STOP) end the same way: the PSP keys are
+;;;; erased and the CPU halts for good.  There is no REPL: the serial port is the host's, and
+;;;; through 257d1314 a host that gave the guest no NIC got one, with the PSP behind it.  Nothing
+;;;; reads the serial port at all (%CONSOLE-READ-CHAR, the one reader, stops the machine).
+;;;;
+;;;; WHAT THE HOST CAN SAY, after the launch: fw_cfg's directory and three files -- the archive
+;;;; (taken only if its SHA-256 is HOST_DATA), the target's name (taken only if the recipe has
+;;;; it, and recorded) and, once the keys are gone, the address to serve on; then the network,
+;;;; to which the image answers only GET of its results.  Interrupts, CPUID and the clock are the
+;;;; host's too; they can stop a build or slow it, and an output's hash says whether it changed.
+;;;;
+;;;; ON A MACHINE THAT IS NOT AN SNP GUEST (stage 0 on plain KVM; the tests) there is no PSP,
+;;;; so there is no HOST_DATA to check and no report: the build runs, the manifest says
+;;;; "host-data none" and the report status "no-snp".  An SNP guest cannot be told it is not
+;;;; one: stage 0 and the shim read SEV_STATUS, which the hypervisor cannot intercept.
 ;;;;
 ;;;; THE MANIFEST (/attest/manifest.txt) is ASCII, one record per LF-terminated line, fields
 ;;;; separated by one space, in this order; a path, a script or an env pair is written as it
 ;;;; is given (they contain no LF):
-;;;;     modus-attested-build 1
+;;;;     modus-attested-build 2
 ;;;;     builder measured-by-launch <source commit the image was built from>[+dirty] | unknown
 ;;;;     inputs <size> sha256:<hex>                    the archive bytes the build used
+;;;;     host-data <hex>                               the HOST_DATA they were checked against
+;;;;                                                     ("none": not an SNP guest)
+;;;;     target <name>                                 the recipe entry the host asked for
 ;;;;     script <path relative to :root>
 ;;;;     env <NAME>=<VALUE>                             one per :env entry, in the given order
 ;;;;     output <path> <size> sha256:<hex>              one per :outputs entry, given order
@@ -62,15 +88,11 @@
 ;;;; THE REPORT: /attest/report.bin (1184 bytes, the PSP's ATTESTATION_REPORT) when there is
 ;;;; one, and /attest/report-status.txt always: "ok", or why not ("no-snp" on a machine that
 ;;;; is not an SNP guest, "no-snp-build" for an image built without SNP support, or the
-;;;; status net/snp-attest.lisp gave).  TEST PSP: with :test-vmpck in build.conf and no PSP,
-;;;; the image builds the encrypted MSG_REPORT_REQ with that key (crypto/snp-guest.lisp,
-;;;; exactly the real path's bytes) as /attest/psp-request.bin and waits for a POST of the
-;;;; response to /attest/psp-response.bin -- test/snp/fake-psp.py answers it -- then opens
-;;;; it as it would the PSP's.  Its report-status says "test-psp".
+;;;; status net/snp-attest.lisp gave).
 ;;;;
 ;;;; WHAT IS SERVED: GET / (an index: name size sha256 per file), GET /attest/<file>,
-;;;; GET /out/<file> (also one byte range, "Range: bytes=A-[B]", to resume with); POST /attest/psp-response.bin in test-PSP mode only.  Nothing else, and
-;;;; nothing is written but that one file.  HTTP/1.0, Connection: close, up to 16 connections
+;;;; GET /out/<file> (also one byte range, "Range: bytes=A-[B]", to resume with).  Nothing else, and
+;;;; nothing is written.  HTTP/1.0, Connection: close, up to 16 connections
 ;;;; at once (one slow download does not keep a second client from connecting).  The TCP is
 ;;;; this file's own, because the shared net/ip.lisp sends without retransmitting, which a
 ;;;; 40 MB transfer over the Internet cannot survive: RFC 6298 retransmission timer, RFC 5681
@@ -298,12 +320,12 @@
          (top (+ kind (ash data -7))))
     (list (list #x00100000 #x03000000 "image")
           (list #x03000000 #x03200000 "static region")
-          (list #x03200000 #x05C00000 "input archive")
           (list #x05C00000 #x09C00000 "JIT arena")
           (list #x09C00000 #x0C000000 "stack")
           (list #x0C000000 #x0C600000 "NIC / SNP shared")
           (list #x0FD00000 #x10000000 "handler frames, I/O pages")
-          (list #x10000000 top "heap and GC metadata"))))
+          (list #x10000000 top "heap and GC metadata")
+          (list (%core-addr) (+ (%core-addr) +ab-archive-cap+) "input archive"))))
 
 (defun %ab-memmap-type-name (ty)
   (let ((names '("Reserved" "LoaderCode" "LoaderData" "BSCode" "BSData" "RTCode" "RTData"
@@ -404,24 +426,256 @@
 
 ;;; ---------------------------------------------------------------- the archive
 
-(defconstant +ab-archive-cap+ #x02A00000)   ; 0x03200000..0x05C00000
+(defun %ab-stop ()
+  "The end of the image: the PSP keys are erased and the CPU halts, for good.  Never a REPL."
+  (handler-case (%ab-erase-keys) (t (c) c (%ab-zero-secrets)))
+  (write-string-serial "AB-STOP") (write-char-serial 10)
+  (loop (halt)))
 
-(defun %ab-input-range ()
-  "(values ADDRESS BYTES WHY-NOT): the input archive the stage-0 entry shim copied to its slot
-   (scripts/snp-stage0-builder.lisp), in the loader record the UEFI stub's .inputs reader
-   used to write (gone after a0e9422f): #x1B0E0 the last step (10 = copied), #x1B0E8 its
-   status, #x1B0F0 the archive's size; #x1B0E4 / #x1B0EC are unused (0)."
-  (let ((step (mem-ref #x1B0E0 :u32)) (size (mem-ref #x1B0F0 :u32)) (addr (%core-addr)))
-    (%ab-say "AB-INPUTS loader step=~D status=~D size=~D sections=~D .inputs=#~D"
-             step (mem-ref #x1B0E8 :u32) size (mem-ref #x1B0E4 :u32) (mem-ref #x1B0EC :u32))
-    (cond ((/= step 10) (values nil 0 "no input archive was copied in (the builder runs under stage 0)"))
-          ((> size +ab-archive-cap+) (values nil 0 "the archive is larger than its 42 MB slot"))
-          ((not (and (> size 512)
-                     (= (mem-ref (+ addr 257) :u8) 117)       ; "ustar"
-                     (= (mem-ref (+ addr 258) :u8) 115)
-                     (= (mem-ref (+ addr 259) :u8) 116)))
-           (values nil 0 "not a ustar archive"))
-          (t (values addr size nil)))))
+;;; THE PSP, AT MOST TWICE.  A report is asked for through SNP_GUEST_REQUEST, encrypted with a
+;;; VMPCK from the secrets page; with no VMPCK anywhere in the guest's memory, no request can be
+;;; made by any code at all, ours or not.  So the image asks exactly twice -- HOST_DATA at the
+;;; start (%AB-LEARN-HOST-DATA), the manifest at the end (%AB-ATTEST) -- and then erases every
+;;; copy of the keys: the secrets page, the one vector the request is built with (wiped as soon
+;;; as the exchange is over; crypto/gcm.lisp wipes its key schedule the same way), and it then
+;;; SCANS ALL OF RAM for VMPCK0 and serves nothing unless none is left (%AB-ERASE-KEYS).  A third
+;;; request is refused.  Nothing that runs after the erase -- the NIC, the HTTP server, anything a
+;;; peer could make it do -- can get a report, whatever it does.
+;;;
+;;; What runs BETWEEN the two requests is the build: code from the input archive, whose SHA-256 is
+;;; HOST_DATA.  It runs with the guest's full privileges (there is one VMPL here), so a report says
+;;; "the builder with this measurement ran THIS archive's recipe"; it is worth exactly the
+;;; archive's audit, which the verifier names by H.
+
+(defvar *ab-psp-asks* 0)
+(defvar *ab-keys-erased* nil)
+
+(defun %ab-zero-secrets ()
+  (when (and (snp-active-p) (not (zerop (snp-secrets-gpa))))
+    (%snp-zero (snp-secrets-gpa) +snp-page-size+))
+  (setq *ab-keys-erased* t))
+
+(defun %ab-psp-report (report-data)
+  "An ATTESTATION_REPORT over the 64 bytes REPORT-DATA, or NIL (*SNP-LAST-STATUS* says why).
+   net/snp-attest.lisp SNP-ATTESTATION-REPORT's exchange, with the copy of VMPCK0 it is made
+   with wiped as soon as it is over, and at most twice in a boot."
+  (cond
+    ((not (snp-active-p)) (setq *snp-last-status* (list :no-snp)) nil)
+    ((or *ab-keys-erased* (>= *ab-psp-asks* 2)) (%ab-refuse "a third request to the PSP"))
+    ((zerop (snp-secrets-gpa)) (setq *snp-last-status* (list :no-secrets)) nil)
+    (t
+     (setq *ab-psp-asks* (+ *ab-psp-asks* 1))
+     ;; collect first, so no collection runs mid-exchange and leaves a copy of a key vector
+     ;; behind in the space it evacuated (the request allocates a few KB of a 1 GB semispace)
+     (%gc-collect-here)
+     (let ((rd (make-array 64 :element-type '(unsigned-byte 8) :initial-element 0))
+           (vmpck (snp-vmpck0)))
+       (dotimes (i (min 64 (length report-data))) (setf (aref rd i) (aref report-data i)))
+       (unwind-protect
+            (let* ((seqno (+ (snp-seqno-counter) 1))
+                   (req (snp-report-request-page seqno rd vmpck 0)))
+              (%snp-write-bytes (snp-req-page) req)
+              (%snp-zero (snp-resp-page) +snp-page-size+)
+              (let ((st (snp-guest-request (snp-req-page) (snp-resp-page))))
+                (if (/= st 0)
+                    (progn (setq *snp-last-status* (list :vmm st)) nil)
+                    (multiple-value-bind (report status why)
+                        (snp-report-open (%snp-read-bytes (snp-resp-page) +snp-page-size+) seqno vmpck)
+                      (snp-set-seqno-counter (+ seqno 1))
+                      (cond (report (setq *snp-last-status* (list :ok)) report)
+                            (t (setq *snp-last-status* (list (if why :open :psp) (or why status)))
+                               nil))))))
+         (fill vmpck 0))))))
+
+(defun %ab-key-fingerprints ()
+  "For each of VMPCK0..3 that is not all zero: (N K0 K1 K2 K3), its first 16 bytes as four
+   little-endian u32 (fixnums, so the list is no copy of a key).  NIL when there is no key."
+  (when (and (snp-active-p) (not (zerop (snp-secrets-gpa))) (not *ab-keys-erased*))
+    (let ((out nil))
+      (dotimes (n 4 (nreverse out))
+        (let* ((a (+ (snp-secrets-gpa) +snp-secrets-vmpck0-off+ (* 32 n)))
+               (k (list (mem-ref a :u32) (mem-ref (+ a 4) :u32) (mem-ref (+ a 8) :u32) (mem-ref (+ a 12) :u32))))
+          (unless (and (zerop (first k)) (zerop (second k)) (zerop (third k)) (zerop (fourth k))
+                       (zerop (mem-ref (+ a 16) :u32)) (zerop (mem-ref (+ a 20) :u32))
+                       (zerop (mem-ref (+ a 24) :u32)) (zerop (mem-ref (+ a 28) :u32)))
+            (setq out (cons (cons n k) out))))))))
+
+(defun %ab-scan-range (lo hi fps counts zero-p)
+  "Count, into COUNTS (a vector indexed by key number), the 4-aligned places in [LO, HI) that hold
+   one of FPS's 16-byte prefixes; ZERO-P: zero 32 bytes there."
+  (let ((a lo) (end (- hi 16)))
+    (loop
+      (when (>= a end) (return counts))
+      (let ((w (mem-ref a :u32)))
+        (dolist (f fps)
+          (when (and (= w (second f)) (= (mem-ref (+ a 4) :u32) (third f))
+                     (= (mem-ref (+ a 8) :u32) (fourth f)) (= (mem-ref (+ a 12) :u32) (fifth f)))
+            (setf (svref counts (first f)) (+ (svref counts (first f)) 1))
+            (when (<= (svref counts (first f)) 8) (%ab-say "AB-KEYSCAN   VMPCK~D at ~X" (first f) a))
+            (when zero-p (%snp-zero a 32)))))
+      (setq a (+ a 4)))))
+
+(defun %ab-key-scan (fps zero-p)
+  "Copies of the VMPCKs anywhere in the guest's RAM: [4 KB, 640 KB) and [1 MB, the archive slot's
+   end, which is the end of RAM: +AB-ARCHIVE-CAP+ past %CORE-ADDR, spelled out because a constant
+   is folded only after its DEFCONSTANT).  -> a vector of 4 counts."
+  (let ((counts (vector 0 0 0 0)) (t0 (%ab-uptime-ms)))
+    (%ab-scan-range #x1000 #xA0000 fps counts zero-p)
+    (%ab-scan-range #x100000 (+ (%core-addr) #x08000000) fps counts zero-p)
+    (%ab-say "AB-KEYSCAN scanned ~D MB in ~D ms" (ash (+ (%core-addr) #x08000000) -20) (- (%ab-uptime-ms) t0))
+    counts))
+
+(defun %ab-erase-keys ()
+  "Erase every copy of the PSP keys and prove it: -> T when no copy of any VMPCK is left in RAM (or
+   there never was one).  The scan before the erase is the instrument's positive control: it must
+   find VMPCK0 in the secrets page, or the scan proves nothing and the answer is NIL."
+  (let ((fps (%ab-key-fingerprints)))
+    (if (null fps)
+        t
+        (let ((before (%ab-key-scan fps nil)))
+          (%ab-zero-secrets)
+          (let* ((after (%ab-key-scan fps t))
+                 (left (+ (svref after 0) (svref after 1) (svref after 2) (svref after 3))))
+            (%ab-say "AB-KEYSCAN keys ~{VMPCK~D~^ ~}" (mapcar (function first) fps))
+            (%ab-say "AB-KEYSCAN VMPCK0 in RAM: ~D before the erase, ~D after" (svref before 0) (svref after 0))
+            (%ab-say "AB-KEYSCAN all VMPCKs in RAM: ~D before the erase, ~D after"
+                     (+ (svref before 0) (svref before 1) (svref before 2) (svref before 3)) left)
+            (and (> (svref before 0) 0) (zerop left)))))))
+
+(defun %ab-refuse (control &rest args)
+  "What the host supplied is not what the guest was launched for: say so, build nothing, stop."
+  (handler-case (%ab-say "AB-REFUSED: ~A" (%ab-one-line (apply (function format) nil control args)))
+    (t (c) c (write-string-serial "AB-REFUSED") (write-char-serial 10)))
+  (%ab-stop))
+
+;;; fw_cfg, QEMU's way to hand a guest named files, by its DMA interface.  The device writes
+;;; only shared memory: the first MB of the shared region is the bounce buffer and the access
+;;; struct follows it (the NIC's rings are there later; it is not up yet).  Everything is copied
+;;; to private memory before it is looked at.
+
+(defun %ab-bounce () #x0C000000)
+(defconstant +ab-bounce-size+ #x100000)
+
+(defun %ab-put-be32 (addr v)
+  (setf (mem-ref addr :u8) (logand (ash v -24) 255) (mem-ref (+ addr 1) :u8) (logand (ash v -16) 255)
+        (mem-ref (+ addr 2) :u8) (logand (ash v -8) 255) (mem-ref (+ addr 3) :u8) (logand v 255)))
+
+(defun %ab-be (v off n)
+  (let ((x 0)) (dotimes (i n x) (setq x (+ (* x 256) (aref v (+ off i)))))))
+
+(defun %ab-fwcfg-dma (key n)
+  "The next N bytes (at most the bounce buffer) of the item KEY selects, or of the one already
+   selected when KEY is NIL, into the bounce buffer.  -> T, or NIL when the device failed."
+  (let ((a (+ (%ab-bounce) +ab-bounce-size+)))
+    (%ab-put-be32 a (if key (+ (* key 65536) 10) 2))          ; READ, and SELECT with KEY
+    (%ab-put-be32 (+ a 4) n)
+    (%ab-put-be32 (+ a 8) 0)
+    (%ab-put-be32 (+ a 12) (%ab-bounce))
+    (io-out-dword #x514 0)
+    ;; the struct's address, big-endian: writing it starts the transfer
+    (io-out-dword #x518 (+ (ash (logand a 255) 24) (ash (logand (ash a -8) 255) 16)
+                           (ash (logand (ash a -16) 255) 8) (logand (ash a -24) 255)))
+    (let ((tries 0))
+      (loop
+        (let ((b3 (mem-ref (+ a 3) :u8)))
+          (when (and (zerop b3) (zerop (mem-ref (+ a 2) :u8)) (zerop (mem-ref (+ a 1) :u8))
+                     (zerop (mem-ref a :u8)))
+            (return t))
+          (when (= b3 1) (return nil))                        ; the error bit alone
+          (setq tries (+ tries 1))
+          (when (> tries 100000000) (return nil)))))))
+
+(defun %ab-copy-mem (from to n)
+  (let ((i 0) (words (- n 3)))
+    (loop (when (>= i words) (return))
+          (setf (mem-ref (+ to i) :u32) (mem-ref (+ from i) :u32))
+          (setq i (+ i 4)))
+    (loop (when (>= i n) (return))
+          (setf (mem-ref (+ to i) :u8) (mem-ref (+ from i) :u8))
+          (setq i (+ i 1)))))
+
+(defun %ab-fwcfg-vector (key n)
+  "N bytes (at most the bounce buffer) of the item KEY (NIL: go on in the selected one) as a
+   private vector."
+  (unless (%ab-fwcfg-dma key n) (%ab-refuse "fw_cfg: the transfer failed"))
+  (%ab-mem-bytes (%ab-bounce) n))
+
+(defvar *ab-fwcfg* nil)       ; the files the host offers: a list of (NAME KEY SIZE)
+
+(defun %ab-fwcfg-dir ()
+  "Read fw_cfg's directory (item #x19: a count, then 64-byte entries: size, key, name)."
+  (let ((count (%ab-be (%ab-fwcfg-vector #x19 4) 0 4)) (out nil))
+    (when (> count 1024) (%ab-refuse "fw_cfg: a directory of ~D files" count))
+    (when (> count 0)
+      (let ((v (%ab-fwcfg-vector nil (* count 64))))
+        (dotimes (i count)
+          (let* ((at (* i 64)) (n 0))
+            (loop (when (or (>= n 56) (zerop (aref v (+ at 8 n)))) (return)) (setq n (+ n 1)))
+            (let ((name (make-string n)))
+              (dotimes (k n) (setf (char name k) (code-char (logand 127 (aref v (+ at 8 k))))))
+              (setq out (cons (list name (%ab-be v (+ at 4) 2) (%ab-be v at 4)) out)))))))
+    (setq *ab-fwcfg* (nreverse out))))
+
+(defun %ab-fwcfg-file (name)
+  (assoc name *ab-fwcfg* :test (function string=)))
+
+(defun %ab-fwcfg-line (name max)
+  "The one-line text file NAME, at most MAX bytes of printable ASCII, or NIL if there is none.
+   Anything else is refused."
+  (let ((f (%ab-fwcfg-file name)))
+    (when f
+      (let ((n (third f)))
+        (when (or (zerop n) (> n max)) (%ab-refuse "~A is ~D bytes; 1 to ~D are allowed" name n max))
+        (let* ((v (%ab-fwcfg-vector (second f) n)) (s (make-string n)))
+          (dotimes (i n s)
+            (unless (<= 32 (aref v i) 126) (%ab-refuse "~A is not one line of printable ASCII" name))
+            (setf (char s i) (code-char (aref v i)))))))))
+
+(defconstant +ab-archive-cap+ #x08000000)   ; the slot: build-cl-repl-common's builder layout
+
+(defvar *ab-host-data* nil)   ; the report's HOST_DATA, or NIL when this is no SNP guest
+
+(defun %ab-learn-host-data ()
+  "HOST_DATA, from a report of our own.  Its REPORT_DATA is this fixed text, not a SHA-512 of a
+   manifest, and the report goes nowhere."
+  (when (snp-active-p)
+    (let ((r (%ab-psp-report (%ab-ascii "modus attested builder: asking for its own HOST_DATA"))))
+      (unless r (%ab-refuse "the PSP gave no report to read HOST_DATA from: ~S" *snp-last-status*))
+      (let ((h (snp-report-host-data r)))
+        (%ab-say "AB-HOST-DATA ~A" (%ab-hex h))
+        (when (every (function zerop) h)
+          (%ab-refuse "HOST_DATA is zero: the host named no input archive"))
+        (setq *ab-host-data* h)))))
+
+(defun %ab-same-bytes (a b)
+  (and (= (length a) (length b))
+       (dotimes (i (length a) t) (unless (= (aref a i) (aref b i)) (return nil)))))
+
+(defun %ab-take-inputs ()
+  "Copy the archive the host offers to the private slot, hash the copy, and require HOST_DATA.
+   -> (values ADDRESS BYTES).  Nothing in it has been looked at when this returns."
+  (let ((f (%ab-fwcfg-file "opt/modus/inputs")) (addr (%core-addr)))
+    (unless f (%ab-refuse "the host offers no opt/modus/inputs"))
+    (let ((size (third f)) (key (second f)) (off 0) (t0 (get-internal-real-time)))
+      (when (> size +ab-archive-cap+)
+        (%ab-refuse "the input archive is ~D bytes; the slot holds ~D" size +ab-archive-cap+))
+      (when (< size 1024) (%ab-refuse "the input archive is ~D bytes" size))
+      (loop
+        (when (>= off size) (return))
+        (let ((n (min +ab-bounce-size+ (- size off))))
+          (unless (%ab-fwcfg-dma (if (zerop off) key nil) n)
+            (%ab-refuse "fw_cfg: the transfer failed at ~D of ~D bytes" off size))
+          (%ab-copy-mem (%ab-bounce) (+ addr off) n)
+          (setq off (+ off n))))
+      (setq *ab-inputs-size* size
+            *ab-inputs-sha256* (%ab-sha256-mem addr size))
+      (%ab-say "AB-INPUTS ~D bytes sha256 ~A (~D ms)" size (%ab-hex *ab-inputs-sha256*)
+               (round (- (get-internal-real-time) t0) 1000))
+      (when (snp-active-p)
+        (unless (and *ab-host-data* (%ab-same-bytes *ab-inputs-sha256* *ab-host-data*))
+          (%ab-refuse "the input archive is not the one HOST_DATA names"))
+        (%ab-say "AB-INPUTS match HOST_DATA"))
+      (values addr size))))
 
 (defun %ab-mem-string (addr len)
   "The NUL-terminated (or LEN-bounded) ASCII at ADDR."
@@ -479,34 +733,34 @@
   (let ((key (%ab-norm path)))
     (and (%ab-entry key) (%ab-bytes key))))
 
-(defun ab-expose (bytes addr)
-  "Copy BYTES to physical ADDR (for a debugger or QMP to read back); prints and
-   returns the range.  Nothing else in the image uses that memory."
-  (let ((n (length bytes)) (i 0))
-    (loop (when (>= i n) (return))
-          (setf (mem-ref (+ addr i) :u8) (aref bytes i))
-          (setq i (+ i 1)))
-    (write-string-serial "AB-EXPOSED addr=") (print-dec addr)
-    (write-string-serial " len=") (print-dec n) (write-char-serial 10)
-    n))
-
 ;;; ---------------------------------------------------------------- the build
 
 (defvar *ab-inputs-size* 0)
 (defvar *ab-inputs-sha256* nil)
 (defvar *ab-conf* nil)
 (defvar *ab-manifest* nil)
-(defvar *ab-test-vmpck* nil)
-(defvar *ab-test-seqno* 1)
+(defvar *ab-target* nil)      ; the name the host asked for
 
 (defun %ab-conf (key &optional default)
   (let ((tail (member key *ab-conf*)))
     (if tail (cadr tail) default)))
 
-(defun %ab-read-conf ()
-  (with-open-file (s "/build/build.conf")
-    (let ((*read-eval* nil) (*package* (find-package "COMMON-LISP-USER")))
-      (read s))))
+(defun %ab-choose-target ()
+  "The recipe's entry for the target the host names becomes *AB-CONF*; anything else is refused."
+  (let ((name (%ab-fwcfg-line "opt/modus/target" 64))
+        (recipe (handler-case
+                    (with-open-file (s "/build/recipe.sexp")
+                      (let ((*read-eval* nil) (*package* (find-package "COMMON-LISP-USER")))
+                        (read s)))
+                  (t (c) (%ab-refuse "/build/recipe.sexp: ~A" c)))))
+    (unless name (%ab-refuse "the host names no target (opt/modus/target)"))
+    (unless (and (consp recipe) (eql (getf recipe :modus-release-recipe) 1))
+      (%ab-refuse "/build/recipe.sexp is not a version 1 recipe"))
+    (let ((entry (assoc name (getf recipe :targets) :test (function string=))))
+      (unless entry (%ab-refuse "the recipe has no target ~S" name))
+      (setq *ab-target* name
+            *ab-conf* (cdr entry))
+      (%ab-say "AB-TARGET ~A" name))))
 
 (defun %ab-source-commit ()
   (handler-case
@@ -523,7 +777,7 @@
 ;; word, #x10000F98.
 
 (defun %ab-census (tag)
-  "build.conf :census T: collect, then say how much of region 0 is live and in what."
+  "A target's :census T: collect, then say how much of region 0 is live and in what."
   (handler-case
       (progn
         (%gc-collect-here)
@@ -570,7 +824,7 @@
     (setq *load-error-condition* nil)))
 
 (defun %ab-missing-output ()
-  "The first output build.conf names that the build did not write, or NIL."
+  "The first output the target names that the build did not write, or NIL."
   (dolist (o (%ab-conf :outputs) nil)
     (let ((v (ab-file-bytes o)))
       (unless (and v (> (length v) 0)) (return o)))))
@@ -612,10 +866,12 @@
                  (setq first nil)
                  (write-string p s)))
              (write-char (code-char 10) s)))
-      (line "modus-attested-build" "1")
+      (line "modus-attested-build" "2")
       (line "builder" "measured-by-launch" (%ab-source-commit))
       (line "inputs" (format nil "~D" *ab-inputs-size*)
             (concatenate 'string "sha256:" (%ab-hex *ab-inputs-sha256*)))
+      (line "host-data" (if *ab-host-data* (%ab-hex *ab-host-data*) "none"))
+      (line "target" *ab-target*)
       (line "script" (or (%ab-conf :script) "none"))
       (dolist (e (%ab-conf :env))
         (line "env" (concatenate 'string (car e) "=" (cdr e))))
@@ -632,49 +888,27 @@
 
 ;;; ---------------------------------------------------------------- the report
 
-(defun %ab-kfn (name) (let ((s (find-symbol name "MODUS-INT"))) (and s (fboundp s) s)))
-
 (defun %ab-set-status (st)
   (%ab-say "AB-REPORT-STATUS ~A" st)
   (%ab-put "/attest/report-status.txt" (%ab-ascii (format nil "~A~%" st)))
   st)
 
 (defun %ab-attest ()
-  "Ask for the report binding SHA-512(manifest).  Writes /attest/report-status.txt and, when
-   there is one, /attest/report.bin.  In test-PSP mode, writes the request and returns; the
-   response arrives by POST (%AB-TEST-PSP-RESPONSE)."
+  "Ask for the report binding SHA-512(manifest), then erase the key.  Writes
+   /attest/report-status.txt and, when there is one, /attest/report.bin."
   (let ((rd (%ab-sha512 *ab-manifest*)))
     (%ab-say "AB-REPORT-DATA ~A" (%ab-hex rd))
-    (cond
-      ((not (%ab-kfn "SNP-ATTESTATION-REPORT")) (%ab-set-status "no-snp-build"))
-      ((funcall (%ab-kfn "SNP-ACTIVE-P"))
-       (let* ((t0 (get-internal-real-time))
-              (r (funcall (%ab-kfn "SNP-ATTESTATION-REPORT") rd)))
-         (%ab-say "AB-REPORT asked the PSP in ~D ms" (round (- (get-internal-real-time) t0) 1000))
-         (if r
-             (progn (%ab-put "/attest/report.bin" r)
-                    (%ab-say "AB-REPORT ~D bytes, measurement ~A" (length r)
-                             (%ab-hex (funcall (%ab-kfn "SNP-REPORT-MEASUREMENT") r)))
-                    (%ab-set-status "ok"))
-             (%ab-set-status (%ab-one-line (format nil "failed ~S"
-                                                   (symbol-value (find-symbol "*SNP-LAST-STATUS*" "MODUS-INT"))))))))
-      (*ab-test-vmpck*
-       (%ab-put "/attest/psp-request.bin"
-                (funcall (%ab-kfn "SNP-REPORT-REQUEST-PAGE") *ab-test-seqno* rd *ab-test-vmpck* 0))
-       (%ab-set-status "test-psp-waiting"))
-      (t (%ab-set-status "no-snp")))))
-
-(defun %ab-test-psp-response (page)
-  "The test PSP's answer to /attest/psp-request.bin: open it as the real path would."
-  (multiple-value-bind (report status why)
-      (funcall (%ab-kfn "SNP-REPORT-OPEN") page *ab-test-seqno* *ab-test-vmpck*)
-    (when report (%ab-put "/attest/report.bin" report))
-    (%ab-set-status (if report "test-psp" (%ab-one-line (format nil "test-psp-failed ~S ~S" status why))))))
-
-(defun %ab-hex-bytes (s)
-  (let ((v (make-array (floor (length s) 2) :element-type '(unsigned-byte 8))))
-    (dotimes (i (length v) v)
-      (setf (aref v i) (parse-integer s :start (* 2 i) :end (+ 2 (* 2 i)) :radix 16)))))
+    (if (not (snp-active-p))
+        (%ab-set-status "no-snp")
+        (let* ((t0 (get-internal-real-time))
+               (r (%ab-psp-report rd)))
+          (%ab-say "AB-REPORT asked the PSP in ~D ms" (round (- (get-internal-real-time) t0) 1000))
+          (if r
+              (progn (%ab-put "/attest/report.bin" r)
+                     (%ab-say "AB-REPORT ~D bytes, measurement ~A" (length r)
+                              (%ab-hex (snp-report-measurement r)))
+                     (%ab-set-status "ok"))
+              (%ab-set-status (%ab-one-line (format nil "failed ~S" *snp-last-status*))))))))
 
 ;;; ---------------------------------------------------------------- the network
 
@@ -726,10 +960,29 @@
     out))
 
 (defvar *ab-net-state* nil)   ; NIL not tried, :up, :failed
-(defvar *ab-net-from* nil)    ; the :net plist the address came from
+(defvar *ab-net-from* nil)    ; the plist the address came from
 
-(defun %ab-net-up (&optional (net (%ab-conf :net)))
-  "The network, once, with the address the inputs name: the first call brings it up, later
+(defun %ab-net-conf ()
+  "opt/modus/net as a plist: \"ip=A.B.C.D gw=A.B.C.D port=N\" or \"dhcp port=N\".  NIL without one.
+   The host's word, read only when the report exists: it says where the results are served, and
+   nothing in the manifest or the build has seen it."
+  (let ((s (%ab-fwcfg-line "opt/modus/net" 128)) (out nil) (start 0))
+    (when s
+      (loop
+        (let* ((end (or (position #\Space s :start start) (length s)))
+               (w (subseq s start end))
+               (eq (position #\= w))
+               (val (if eq (subseq w (+ eq 1)) nil))
+               (key (if eq (subseq w 0 eq) w)))
+          (cond ((string= key "ip") (setq out (list* :ip val out)))
+                ((string= key "gw") (setq out (list* :gw val out)))
+                ((string= key "port") (setq out (list* :port (parse-integer val) out)))
+                ((string= key "dhcp") (setq out (list* :dhcp t out))))
+          (when (>= end (length s)) (return out))
+          (setq start (+ end 1)))))))
+
+(defun %ab-net-up (net)
+  "The network, once, with the address the host names: the first call brings it up, later
    calls answer how that went.  Called only after the manifest and the report exist."
   (when (null *ab-net-state*)
     (setq *ab-net-from* net
@@ -1277,11 +1530,9 @@
                                 a (- end 1) (length b) (code-char 13) (code-char 10)))
           (%ab-response 200 "OK" b "application/octet-stream" "Accept-Ranges: bytes")))))
 
-(defun %ab-handle (method path body &optional (head ""))
+(defun %ab-handle (method path &optional (head ""))
   (let ((key (%ab-norm (let ((q (position #\? path))) (if q (subseq path 0 q) path)))))
     (cond
-      ((and (string= method "POST") (string= key "/attest/psp-response.bin") *ab-test-vmpck*)
-       (%ab-response 200 "OK" (%ab-ascii (format nil "~A~%" (%ab-test-psp-response body))) "text/plain"))
       ((not (string= method "GET"))
        (%ab-response 405 "Method Not Allowed" (%ab-ascii (format nil "GET only~%")) "text/plain"))
       ((string= key "/")
@@ -1300,7 +1551,8 @@
 (defun %ab-respond (c now)
   "C's request is whole: make the response and start sending it."
   (multiple-value-bind (method path body head) (%ab-request-complete c)
-    (let ((resp (handler-case (%ab-handle method path body head)
+    body                                 ; GET only: a body is read and dropped
+    (let ((resp (handler-case (%ab-handle method path head)
                   (t (e) (%ab-response 500 "Internal Server Error"
                                        (%ab-ascii (%ab-one-line (format nil "~A~%" e))) "text/plain"))))
           (mss (abc-mss c)))
@@ -1407,58 +1659,55 @@
 ;;; ---------------------------------------------------------------- the round
 
 (defun %ab-autorun ()
-  "Called before the REPL: the whole attested round (see the head of this file)."
+  "What the kernel runs instead of a REPL: the whole attested round (see the head of this file)."
+  ;; nothing here reads the serial port, and nothing may: it is the host's.  Anything that tries
+  ;; (a debugger, a REPL some later code starts) stops the machine instead of waiting for input.
+  (setf (fdefinition '%console-read-char) (lambda () (%ab-stop)))
   (setq *ab-log* (make-string-output-stream))
   (setq *ab-log-text* "")
   (%ab-init-fs)
   (%ab-install-tee)
   (%ab-say "AB-CLOCK tsc-hz ~D uptime ~D ms" (%pc-tsc-hz) (%ab-uptime-ms))
   (setq *ab-phase* "memmap")
-  (let ((fits (handler-case (%ab-check-memmap)
-                (t (c) (%ab-say "AB-MEMMAP check failed: ~A" c) nil)))
-        (failure nil))
-    (%ab-mount-baked)
-    (setq *ab-phase* "natrium")
-    (let ((t0 (%ab-uptime-ms)))
-      (handler-case (%ab-load-natrium)
-        (t (c) (%ab-say "AB: natrium did not load: ~A" c)))
-      (%ab-say "AB: natrium loaded in ~D ms" (- (%ab-uptime-ms) t0)))
-    (setq *ab-phase* "inputs")
-    (multiple-value-bind (addr size why) (%ab-input-range)
-      (cond
-        ((null addr)
-         ;; nothing names an address, and nothing is served: the console says why
-         (%ab-say "AB-INPUTS none: ~A" why)
-         (setq failure (concatenate 'string "no inputs: " why)))
-        (t
-         (let ((t0 (get-internal-real-time)))
-           (setq *ab-inputs-size* size
-                 *ab-inputs-sha256* (%ab-sha256-mem addr size))
-           (%ab-say "AB-INPUTS ~D bytes sha256 ~A (~D ms)" size (%ab-hex *ab-inputs-sha256*)
-                    (round (- (get-internal-real-time) t0) 1000)))
-         (multiple-value-bind (files bytes) (%ab-mount-tar addr size "")
-           (%ab-say "AB: mounted ~D files, ~D bytes from the input archive (uptime ~D ms)" files bytes (%ab-uptime-ms)))
-         (setq *ab-conf* (handler-case (%ab-read-conf)
-                           (t (c) (%ab-say "AB: /build/build.conf: ~A" c) nil)))
-         (when (%ab-conf :test-vmpck)
-           (setq *ab-test-vmpck* (%ab-hex-bytes (%ab-conf :test-vmpck))))
-         (setq *ab-phase* "build")
-         (cond ((null *ab-conf*) (setq failure "no /build/build.conf"))
-               ((not fits) (setq failure "the memory map does not fit the builder layout"))
-               (t (setq failure (%ab-run-build)))))))
+  (unless (handler-case (%ab-check-memmap)
+            (t (c) (%ab-say "AB-MEMMAP check failed: ~A" c) nil))
+    (%ab-refuse "the memory map does not fit the builder's layout"))
+  (%ab-mount-baked)
+  (setq *ab-phase* "natrium")
+  (let ((t0 (%ab-uptime-ms)))
+    (handler-case (%ab-load-natrium)
+      (t (c) (%ab-refuse "natrium did not load: ~A" c)))
+    (%ab-say "AB: natrium loaded in ~D ms" (- (%ab-uptime-ms) t0)))
+  (setq *ab-phase* "inputs")
+  (handler-case
+      (progn
+        (%ab-learn-host-data)
+        (%ab-fwcfg-dir)
+        (multiple-value-bind (addr size) (%ab-take-inputs)
+          (multiple-value-bind (files bytes) (%ab-mount-tar addr size "")
+            (%ab-say "AB: mounted ~D files, ~D bytes from the input archive (uptime ~D ms)" files bytes
+                     (%ab-uptime-ms))))
+        (%ab-choose-target))
+    (t (c) (%ab-refuse "error ~A" c)))
+  (setq *ab-phase* "build")
+  (let ((failure (%ab-run-build)))
     (setq *ab-phase* "manifest")
     (when failure (%ab-say "AB-FAILED: ~A" failure))
-    (when *ab-inputs-sha256*
-      (setq *ab-manifest* (%ab-ascii (%ab-manifest-text failure)))
-      (%ab-put "/attest/manifest.txt" *ab-manifest*)
-      (%ab-say "AB-MANIFEST ~D bytes sha256 ~A" (length *ab-manifest*) (%ab-hex (%ab-sha256 *ab-manifest*)))
-      (setq *ab-phase* "attest")
-      (handler-case (%ab-attest)
-        (t (c) (%ab-set-status (%ab-one-line (format nil "error ~A" c))))))
-    ;; only now, with the manifest written and the report asked for, does a NIC exist
-    (setq *ab-phase* "served")
-    (%ab-say "AB-END")
-    (when (and *ab-conf* (%ab-conf :net))
-      (if (handler-case (%ab-net-up) (t (c) (%ab-say "AB-NET failed: ~A" c) nil))
-          (%ab-serve)
-          (%ab-say "AB-NET no address; not serving")))))
+    (setq *ab-manifest* (%ab-ascii (%ab-manifest-text failure)))
+    (%ab-put "/attest/manifest.txt" *ab-manifest*)
+    (%ab-say "AB-MANIFEST ~D bytes sha256 ~A" (length *ab-manifest*) (%ab-hex (%ab-sha256 *ab-manifest*))))
+  (setq *ab-phase* "attest")
+  (handler-case (%ab-attest)
+    (t (c) (%ab-set-status (%ab-one-line (format nil "error ~A" c)))))
+  ;; the keys go before any NIC does, and if a copy could not be shown gone, no NIC comes up
+  (setq *ab-phase* "erase")
+  (unless (handler-case (%ab-erase-keys) (t (c) (%ab-say "AB-KEYSCAN failed: ~A" c) nil))
+    (%ab-say "AB-KEYS NOT SHOWN ERASED; not serving")
+    (%ab-stop))
+  ;; only now, with the manifest written and the report asked for, does a NIC exist
+  (setq *ab-phase* "served")
+  (%ab-say "AB-END")
+  (let ((net (handler-case (%ab-net-conf) (t (c) (%ab-say "AB-NET opt/modus/net: ~A" c) nil))))
+    (if (and net (handler-case (%ab-net-up net) (t (c) (%ab-say "AB-NET failed: ~A" c) nil)))
+        (%ab-serve)
+        (%ab-say "AB-NET no address; not serving"))))

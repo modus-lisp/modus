@@ -109,6 +109,9 @@
          (j0 (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
          (pt-len (length plaintext))
          (ciphertext (make-array pt-len :element-type '(unsigned-byte 8))))
+    ;; the round keys are the VMPCK in another form (the schedule inverts): wiped on the way out
+    (unwind-protect
+     (progn
 
     ;; Set up J0 from 12-byte nonce: nonce || 0x00000001
     (dotimes (i 12)
@@ -164,7 +167,8 @@
         (let ((j0-encrypted (aes-encrypt-block j0 expanded-key rounds)))
           (dotimes (i 16)
             (setf (aref s i) (logxor (aref s i) (aref j0-encrypted i))))
-          (cons ciphertext s))))))
+          (cons ciphertext s)))))
+      (fill expanded-key 0))))
 
 ;;; AES-GCM decryption
 (defun aes-gcm-decrypt (key nonce ciphertext aad tag)
@@ -182,6 +186,8 @@
          (j0 (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
          (ct-len (length ciphertext))
          (plaintext (make-array ct-len :element-type '(unsigned-byte 8))))
+    (unwind-protect
+     (progn
 
     ;; Set up J0 from 12-byte nonce
     (dotimes (i 12)
@@ -239,4 +245,5 @@
               (setf (aref plaintext (+ i j))
                     (logxor (aref ciphertext (+ i j)) (aref keystream j))))))))
 
-    plaintext))
+    plaintext)
+      (fill expanded-key 0))))

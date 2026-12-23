@@ -761,11 +761,18 @@
    %SYM-GLOBAL-PKG-KEY."
   (if *runtime-born-pkgs* t nil))
 
+(defvar *%runtime-born-last* nil
+  "(ANSWERS . ENTRY): the entry of *RUNTIME-BORN-ANSWERS* the main thread found last, while
+   that list is still ANSWERS.  A load asks about one package's symbols many times over,
+   and the list is every package yet asked about.")
+
 (defun %runtime-born-pkg-p (name-string)
   "T if package NAME-STRING was born at runtime (fold its symbols' fn
    keys), NIL for system / build-baked packages (bare keys)."
   (and *runtime-born-pkgs*
-       (let ((cur *runtime-born-answers*))
+       (let ((cur *runtime-born-answers*) (last *%runtime-born-last*))
+         (when (and last cur (eq (car last) cur) (eq (car (cdr last)) name-string))
+           (return-from %runtime-born-pkg-p (cdr (cdr last))))
          (loop
            (when (null cur)
              (let ((ans (and (not (%fn-key-system-pkg-name-p name-string))
@@ -779,7 +786,11 @@
                  (setq *runtime-born-answers*
                        (cons (cons name-string ans) *runtime-born-answers*)))
                (return ans)))
-           (when (eq (car (car cur)) name-string) (return (cdr (car cur))))
+           (when (eq (car (car cur)) name-string)
+             ;; a fresh cons, published whole: a worker reading it sees one or the other
+             (when (modus-int::%mvm-on-main-thread-p)
+               (setq *%runtime-born-last* (cons *runtime-born-answers* (car cur))))
+             (return (cdr (car cur))))
            (setq cur (cdr cur))))))
 
 (defun %make-package-object (name-string)

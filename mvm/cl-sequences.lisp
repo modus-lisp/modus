@@ -921,7 +921,7 @@
    :allow-other-keys T precedes)."
   (when (and (null options) (%prim-simple-string-p a) (%prim-simple-string-p b))
     (return-from string= (%simple-string= a b)))
-  (when (and (null options) (%plain-base-string-p a) (%plain-base-string-p b))
+  (when (and (null options) (%prim-base-string-p a) (%prim-base-string-p b))
     (return-from string= (%base-string= a b)))
   (when (null options)
     (when (and (%prim-string32-p a) (or (%prim-string32-p b) (%prim-base-string-p b)))
@@ -3991,6 +3991,47 @@
   (lambda (&rest args)
     (not (apply fn args))))
 
+(declaim (optimize (safety 0)))     ; the caller has checked the bounds
+(defun %string-search (p p0 plen s from last from-end fold)
+  "Where in plain string S (%PLAIN-STRING-P), from FROM to LAST inclusive, the PLEN
+   characters of plain string P at P0 occur: the first index, or with FROM-END the
+   last; or NIL.  By code, or with FOLD as CHAR-EQUAL -- P is then ASCII, and no
+   other character folds to an ASCII one.  PLEN is at least 1."
+  (declare (optimize (speed 3)) (type fixnum p0 plen from last))
+  (let* ((c0 (%prim-aref p p0))
+         (a (if fold (%code-upcase c0) c0))
+         (b (if fold (%code-downcase c0) c0))
+         (i from) (result nil))
+    (declare (type fixnum a b i))
+    (macrolet ((scan (ref)
+                 `(loop
+                    (when (> i last) (return result))
+                    (let ((c (,ref s i)))
+                      (declare (type fixnum c))
+                      (when (or (eq c a) (eq c b))
+                        (let ((j 1))
+                          (declare (type fixnum j))
+                          (loop
+                            (when (>= j plen)
+                              (if from-end (setq result i) (return-from %string-search i))
+                              (return nil))
+                            (let ((x (%prim-aref p (+ p0 j))) (y (,ref s (+ i j))))
+                              (unless (or (eq x y)
+                                          (and fold (< y 128) (eq (%code-upcase x) (%code-upcase y))))
+                                (return nil)))
+                            (setq j (+ j 1))))))
+                    (setq i (+ i 1)))))
+      (cond ((%prim-string32-p s) (scan %c32-ref))
+            ((%prim-base-string-p s) (scan %u8-ref))
+            (t (scan %word-aref))))))
+(declaim (optimize (safety 1)))
+
+(defun %ascii-codes-p (s start end)
+  "Every character of plain string S from START to END is below 128."
+  (loop (when (>= start end) (return t))
+        (unless (< (%prim-aref s start) 128) (return nil))
+        (setq start (+ start 1))))
+
 (defun search (seq1 seq2 &rest args)
   "Search for SEQ1 as a subsequence of SEQ2. Return index or nil.
    :test defaults to inline `eql` (#'eql is unusable in MVM).
@@ -4027,6 +4068,20 @@
                  (t (aref seq i)))))
       (when (null end1) (setq end1 (length seq1)))
       (when (null end2) (setq end2 (length seq2)))
+      ;; One string in another by EQL, CHAR= or CHAR-EQUAL: by code (%STRING-SEARCH).  The
+      ;; loop below made two calls to fetch and one to compare, through a &REST list for
+      ;; CHAR-EQUAL, per character: 5% of cortez's boot of TI Explorer, which looks for
+      ;; "defpackage" in each of 2,379 files.
+      (when (and (null key) (%plain-string-p seq1) (%plain-string-p seq2)
+                 (fixnump start1) (fixnump end1) (fixnump start2) (fixnump end2)
+                 (<= 0 start1) (< start1 end1) (<= end1 (array-length seq1))
+                 (<= 0 start2) (<= start2 end2) (<= end2 (array-length seq2)))
+        (let ((fold (and test (eq test (function char-equal)))))
+          (when (or (null test) (eq test (function eql)) (eq test (function char=))
+                    (and fold (%ascii-codes-p seq1 start1 end1)))
+            (return-from search
+              (%string-search seq1 start1 (- end1 start1) seq2 start2 (- end2 (- end1 start1))
+                              from-end fold)))))
       (let ((len1 (- end1 start1))
             (result nil))
         (let ((i start2))

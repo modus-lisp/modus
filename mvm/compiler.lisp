@@ -1433,7 +1433,10 @@
   "Does this build make #x15 strings (and so emit their arms)?  The AOT build
    says so with *NARROW-LITERALS-P* and *STRING32-P*; in-image,
    %STRING32-STRINGS-P does (%NARROW-STRINGS-P unless a build overrides it)."
-  (if *mvm-eval-runtime-p* (%string32-strings-p) (and *narrow-literals-p* *string32-p*)))
+  (if *mvm-eval-runtime-p*
+      (or (%string32-strings-p)
+          (and (boundp '*mvm-portable-shape*) (symbol-value '*mvm-portable-shape*) (> (ct-fixnum-bits) 32)))
+      (and *narrow-literals-p* *string32-p*)))
 
 (defun %maybe-narrow (s)
   "A name key, narrow in-image (prelude.lisp %NARROW-COPY); the host build,
@@ -3629,6 +3632,14 @@
     ((:call :ret) '(() ()))
     (t :unknown)))
 
+(defun %rt-a64-p ()
+  "A run-time compile whose output is this aarch64 image's alone.  Not in the portable shape: a pea's 64-bit
+   layer is one for x86-64 and aarch64, so it takes none of the choices that hold only where the translator is
+   aarch64's (its dedicated local registers, immediate operations, VR free, FP locals across calls)."
+  (and *mvm-eval-runtime-p*
+       (not (and (boundp '*mvm-portable-shape*) (symbol-value '*mvm-portable-shape*)))
+       (boundp (quote *jit-target-arch*)) (eq (symbol-value (quote *jit-target-arch*)) :aarch64)))
+
 (defvar *irdf-wide* nil
   "Set by %IR-DATAFLOW (a SETQ): this compile is an aarch64 run-time one, where %IRA-SHAPE's
    float and lane entries -- read off the aarch64 translator -- hold.")
@@ -3829,8 +3840,7 @@
 (defun %ir-imm-ops-p ()
   (and (not (equal (%ira-env "MODUS_IR_IMM") "0"))
        (if *mvm-eval-runtime-p*
-           (and (boundp (quote *jit-target-arch*))
-                (eq (symbol-value (quote *jit-target-arch*)) :aarch64))
+           (%rt-a64-p)
            (and *compile-target* (eq (compile-target-name *compile-target*) :aarch64)))))
 
 (defun %ir-li-word (insn)
@@ -3873,8 +3883,7 @@
       ir
       (let ((v (coerce (if (%ir-imm-ops-p) (%ir-fold-immediates ir) ir) 'vector)))
         (setq *irdf-vr-is-v0* (%irdf-vr-is-v0-p))
-        (setq *irdf-wide* (and *mvm-eval-runtime-p* (boundp (quote *jit-target-arch*))
-                               (eq (symbol-value (quote *jit-target-arch*)) :aarch64)
+        (setq *irdf-wide* (and (%rt-a64-p)
                                (not (equal (%ira-env "MODUS_IRDF_WIDE") "0"))))
         (loop repeat 6
               do (multiple-value-bind (v1 c1) (%irdf-forward v)
@@ -4001,9 +4010,7 @@
 (defun %ira-enabled-p ()
   "Off by default until the web allocator replaces slot promotion (docs/ir-rework.md: on stave it
    changed ~900 functions and moved no measurement).  MODUS_IR_ALLOC=1 turns it on."
-  (and *mvm-eval-runtime-p*
-       (boundp (quote *jit-target-arch*)) (eq (symbol-value (quote *jit-target-arch*)) :aarch64)
-       (equal (%ira-env "MODUS_IR_ALLOC") "1")))
+  (and (%rt-a64-p) (equal (%ira-env "MODUS_IR_ALLOC") "1")))
 
 (defun %ira-trace (fmt &rest args)
   "MODUS_IR_ALLOC_TRACE=1: why each function was or was not changed, on *ERROR-OUTPUT*."
@@ -4881,9 +4888,7 @@
 (defun %fp-spill-capable-p ()
   "Scalar FP locals may live across calls (spilled around each one): a run-time
    compile for aarch64.  Elsewhere a scope holding them must be call-free."
-  (and *mvm-eval-runtime-p*
-       (boundp (quote *jit-target-arch*))
-       (eq (symbol-value (quote *jit-target-arch*)) :aarch64)))
+  (%rt-a64-p))
 
 ;;; FP LOCALS ACROSS CALLS.  Every FP register is caller-saved, so a scope kept
 ;;; its float locals in them only when it called nothing at all -- and one call
@@ -5360,20 +5365,25 @@
 (defun ct-target-big-endian () (let ((c *compile-target*)) (if c (compile-target-big-endian c) +target-big-endian+)))
 (defun ct-target-soft-float () (let ((c *compile-target*)) (if c (compile-target-soft-float c) +target-soft-float+)))
 (defvar *mvm-portable-shape* nil
-  "T while compiling bytecode for a pea's portable 32-bit layer (lib/pea.lisp
-   PEA-MVM-LAYER).  The code must then mean the same on every image of its class
+  "T while compiling bytecode for a pea's portable layer (lib/pea.lisp
+   PEA-MVM-LAYER).  The 64-bit shape: %PORTABLE-64-P, %RT-A64-P.  The 32-bit one:  The code must then mean the same on every image of its class
    whatever the FPU and the byte order: float arithmetic is the boxed MVM float ops
    (:FADD ... :FSQRT), never %SF-* calls nor the unboxed FP-register trees, which a
    soft-float or a 32-bit native tier lacks (each image's interpreter runs them all,
    soft where it has no FPU); and a promoted :U32 access finds its halves through
    %TARGET-BIG-ENDIAN-P at run time.  FASL-PORTABLE-CLASS then leaves out
    :BIG-ENDIAN and :SOFT-FLOAT.")
+(defun %portable-64-p ()
+  "Compiling a pea's portable 64-bit layer?  One for x86-64 and aarch64: it has tail calls and an arm for each
+   packed vector and string kind, whichever of them this image makes itself."
+  (and *mvm-portable-shape* (> (ct-fixnum-bits) 32)))
 (defun %ct-soft-float-p ()
   "Lower float arithmetic to the %SF-* soft-float calls?"
   (and (not *mvm-portable-shape*) (eql (ct-target-soft-float) 1)))
 (defun %runtime-eval-fpd-p ()
-  "Runtime compile that may use the unboxed FP-register ops?"
-  (and *mvm-eval-runtime-p* (not *mvm-portable-shape*)))
+  "Runtime compile that may use the unboxed FP-register ops?  Not in the portable 32-bit shape, whose
+   images may lack them; x86-64 and aarch64 both have them (boxed, a float loop is 12x slower)."
+  (and *mvm-eval-runtime-p* (or (not *mvm-portable-shape*) (%portable-64-p))))
 (defun ct-has-fpd-p ()
   (and (not *mvm-portable-shape*)
        (let ((c *compile-target*)) (if c (compile-target-has-fpd c) *target-has-fpd-p*))))
@@ -6333,7 +6343,7 @@
                (when (cdr y) (setq stack (cons (cdr y) stack)))))))))
 
 (defun %tail-call-mark-p ()
-  (and *tail-calls* (ct-tail-calls-p)))
+  (and *tail-calls* (or (ct-tail-calls-p) (%portable-64-p))))
 
 (defun %self-tail-loop-body (name params body)
   "BODY of function NAME (PARAMS) with its self tail calls as a loop and its
@@ -18060,10 +18070,9 @@
 
 (defun %main-dynb-base ()
   "Virtual address of the main thread's binding-stack block (prelude, THE MAIN
-   THREAD'S BINDING STACK): the layout's :MAIN-DYNB (hosted AArch64 sets it,
-   hosted-layout-env.lisp ENABLE-LAYOUT-THREADS), else x86-64 hosted's
-   #x10010000.  The inline forms below and the gate add fixed offsets to it."
-  (hosted-layout :main-dynb #x10010000))
+   THREAD'S BINDING STACK): the layout's :MAIN-DYNB, else #x10020000, the same
+   on hosted x86-64 and AArch64 so that one portable layer serves both.  The inline forms below and the gate add fixed offsets to it."
+  (hosted-layout :main-dynb #x10020000))
 
 (defun %mlog-push-form (k sv)
   "Main's binding LOG (prelude, THE MAIN THREAD'S BINDING STACK): while the
@@ -18074,7 +18083,7 @@
    LET of three specials 3.4x dearer, a checked ASH/+ one 1.35x.  The entry is
    written before the depth that publishes it (the collector scans DEPTH
    entries).  A full log (next-free at block+0x4800, 896 entries) goes to
-   %MLOG-PUSH.  The block is %MAIN-DYNB-BASE (x86-64 #x10010000)."
+   %MLOG-PUSH.  The block is %MAIN-DYNB-BASE (#x10020000)."
   (if (%co-log-p)
       ;; the flag's low byte, big-endian; the log is a Lisp vector, pushed out of line
       (return-from %mlog-push-form
@@ -18567,8 +18576,7 @@
    whole image promoted the run-time way miscompiled at boot (not yet isolated)."
   (and *promote-locals*
        (if *mvm-eval-runtime-p*
-           (or (and (boundp (quote *jit-target-arch*))
-                    (eq (symbol-value (quote *jit-target-arch*)) :aarch64))
+           (or (%rt-a64-p)
                ;; PPC32's native tier (mvm/jit-ppc-native.lisp): V9-V15 are r22-r28
                ;; there, callee-saved (translate-ppc PPC-VREG-PHYS).  Only a ppc32
                ;; image has *NPPC-READY*; it is T once the tier is running.  Not in the
@@ -32327,8 +32335,7 @@
     ;; (ash x (- 0 n))) compiles to the register shift SHLV / SARV instead of
     ;; the runtime bignum-ash call.  libvpx-style bool decoding is
     ;; `range <<= norm[range]` — a variable shift per decoded bit.
-    ((and (null count) *mvm-eval-runtime-p*
-          (boundp (quote *jit-target-arch*)) (eq (symbol-value (quote *jit-target-arch*)) :aarch64)
+    ((and (null count) (%rt-a64-p)
           (%cg-on-p (quote *cg-typed-ash*))
           (%var-shift-plan value-form count-form env))
      (let* ((plan (%var-shift-plan value-form count-form env))
@@ -35025,7 +35032,7 @@
 (defun %vr-scratch-free-p ()
   "VR is not the translator's scratch register: aarch64, at run time or in an image."
   (if *mvm-eval-runtime-p*
-      (and (boundp (quote *jit-target-arch*)) (eq (symbol-value (quote *jit-target-arch*)) :aarch64))
+      (%rt-a64-p)
       (%image-aarch64-p)))
 
 (defun %image-aarch64-p ()
@@ -36266,9 +36273,11 @@
           ;; With 32-bit strings (%STRING32-ON-P) the mutable string is #x15 and
           ;; #x31 is left to non-Latin-1 literals: #x15 takes #x31's inline arm,
           ;; and #x31 goes to the rest (%AREF-SLOW's first arm).
-          ,(if (%string32-on-p)
-               `((eq ,g-st ,+subtag-string32+) (code-char (%c32-ref ,g-arr ,g-idx)))
-               `((eq ,g-st ,+subtag-string+) (code-char (%word-aref ,g-arr ,g-idx))))
+          ;; A pea's 64-bit layer meets images whose mutable strings are either: both arms.
+          ,@(if (%string32-on-p)
+                `(((eq ,g-st ,+subtag-string32+) (code-char (%c32-ref ,g-arr ,g-idx)))))
+          ,@(if (or (not (%string32-on-p)) (%portable-64-p))
+                `(((eq ,g-st ,+subtag-string+) (code-char (%word-aref ,g-arr ,g-idx)))))
           ((eq ,g-st ,+subtag-array+) (%word-aref ,g-arr ,g-idx))
           ;; Byte-packed (unsigned-byte 8) vector: the interpreter's bytecode
           ;; (every FETCH-* reads it), octet buffers.

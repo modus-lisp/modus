@@ -165,12 +165,12 @@ fi
 # ---- 2c. layers from older compilers --------------------------------------------
 # A published pea is used by every later compiler that has what it names, so a change
 # of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
-old_peas() { # class image-dir runner
+old_peas() { # name image-dir runner class
   local img; img=$(find "$WORKDIR/mx-fix/$2/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)
   if [ -z "$img" ] || { [ -n "$3" ] && ! command -v "$3" > /dev/null 2>&1; }; then
     echo "old peas $1: skipped (no $2, or no $3)" > "$WORKDIR/old-$1.verdict"; return
   fi
-  if TMPDIR=$WORKDIR timeout 900 "$FIX_WT/test/pea-old.sh" "$3 $img" "$1" > "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
+  if TMPDIR=$WORKDIR timeout 900 "$FIX_WT/test/pea-old.sh" "$3 $img" "$4" > "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
      timeout 300 $3 "$img" --non-interactive --load "$FIX_WT/test/division-by-zero.lisp" >> "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
      [ "$(tail -1 "$WORKDIR/old-$1.log")" = "ALL PASS" ]; then
     echo "old peas $1: $(grep '^PASS' "$WORKDIR/old-$1.log")" > "$WORKDIR/old-$1.verdict"
@@ -180,7 +180,7 @@ old_peas() { # class image-dir runner
 }
 rm -f "$WORKDIR"/old-*.verdict
 if [ -x "$FIX_WT/test/pea-old.sh" ]; then
-  old_peas x64 x64-cli "" & p1=$!; old_peas i386 i386-cli "" & p2=$!; old_peas aarch64 aarch64-cli qemu-aarch64-static & p3=$!
+  old_peas x64 x64-cli "" 64 & p1=$!; old_peas i386 i386-cli "" i386 & p2=$!; old_peas aarch64 aarch64-cli qemu-aarch64-static 64 & p3=$!
   wait $p1 $p2 $p3
   cat "$WORKDIR"/old-*.verdict
   ! grep -q FAIL "$WORKDIR"/old-*.verdict || FAIL=1

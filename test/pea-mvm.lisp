@@ -119,7 +119,7 @@
                 (equal r '(3.25d0 1.0d0 2.0d0 3 3.0d0 1.25f0 2.0f0))))
        ;; a runtime-data word with both halves nonzero, so swapped halves would show
        (let* ((bytes (find-symbol "BYTES-AT" "MVMTEST"))
-              (a (loop for a from (- (modus-int::%main-dynb-base) #x10000) by 4 repeat 32768
+              (a (loop for a from #x10000000 by 4 repeat 32768
                        for b = (funcall bytes a)
                        when (and (> (ldb (byte 16 16) b) 0) (> (ldb (byte 16 0) b) 0)
                                  (/= (ldb (byte 16 16) b) (ldb (byte 16 0) b)))

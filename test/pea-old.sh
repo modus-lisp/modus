@@ -1,6 +1,6 @@
 #!/bin/sh
-# test/pea-old.sh IMAGE [CLASS] -- layers written by OLDER compilers still run on this one.  CLASS (i386, x64,
-# aarch64: the end of a file name in test/pea-old) reads only those: a slow image spends minutes on each pea.
+# test/pea-old.sh IMAGE [CLASS] -- layers written by OLDER compilers still run on this one.  CLASS (i386: every
+# 32-bit image; 64: x64 and aarch64; the end of a file name in test/pea-old) reads only those: a slow image spends minutes on each pea.
 #
 # test/pea-old/*.pea hold one small library (test/pea-old/lib) compiled by past images; its functions
 # lean on every convention compiled code has with the runtime (structures, calls, conditions, CLOS,
@@ -11,7 +11,7 @@
 # would run wrong.  Either keep the old meaning (preferred), or raise %FASL-PORTABLE-ABI (mvm/fasl.lisp),
 # which declines every older layer, and replace the peas here:
 #   test/pea-old.sh --write IMAGE NAME      write test/pea-old/NAME.pea with IMAGE
-#   (NAME ends in the class; scripts/acceptance-gate.sh runs this on x64, i386 and AArch64)
+#   (NAME ends in the class, i386 or 64; scripts/acceptance-gate.sh runs this on x64, i386 and AArch64)
 # New peas may be added at any time; do not edit the library, whose text the old layers go with.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)

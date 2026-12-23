@@ -1,0 +1,38 @@
+#!/bin/bash
+# test/run-hosted-threads.sh MODUS [RUNS] [WRAPPER...] -- the hosted x86-64 threading tests, RUNS times
+# each (default 4), every run a fresh process, eight at once: threads, their heaps, actors on two
+# threads, handlers and multiple values under collection.  The failures here are races: one run says
+# little.  Then the negative control, which takes thread 2's own window away: a batch of it that comes
+# back clean means hosted-mv-handler is not testing anything.
+#   test/run-hosted-threads.sh ./modus
+# Exit 0 when every run of every test passed and the control was caught.
+BIN=$1; RUNS=${2:-4}; shift; shift
+[ -x "$BIN" ] || { echo "run-hosted-threads: no executable $BIN"; exit 2; }
+BIN=$(cd "$(dirname "$BIN")" && pwd)/$(basename "$BIN")
+cd "$(dirname "$0")" || exit 2
+TESTS="hosted-threads hosted-thread-regions hosted-thread-gc hosted-thread-gc-concurrent
+hosted-thread-gc-stress hosted-thread-lisp hosted-thread-actors hosted-blocking-receive
+hosted-mv-handler hosted-many-threads hosted-sb-thread sb-thread-handlers-gc"
+OUT=$(mktemp -d) || exit 2
+trap 'rm -rf "$OUT"' EXIT
+export BIN OUT
+one() { # NAME RUN WRAPPER...
+  local t=$1 i=$2; shift; shift
+  MODUS_FASL=0 timeout 300 "$@" "$BIN" --script "$t.lisp" < /dev/null 2>&1 | tr -d '\0' > "$OUT/$t.$i"
+}
+export -f one
+for i in $(seq "$RUNS"); do for t in $TESTS hosted-mv-handler-unsync; do echo "$t $i"; done; done |
+  xargs -P 8 -L 1 bash -c 'one "${@: -2}" "${@:1:$#-2}"' _ "$@"
+bad=0 n=0
+for t in $TESTS; do
+  ok=$(grep -a -l -E '^ALL PASS$|: PASS( |$)' "$OUT/$t".* 2>/dev/null | wc -l); n=$((n + RUNS))
+  if [ "$ok" != "$RUNS" ]; then
+    bad=$((bad + RUNS - ok))
+    f=$(grep -a -L -E '^ALL PASS$|: PASS( |$)' "$OUT/$t".* | head -1)
+    echo "$t: $ok of $RUNS; one that failed ends: $(grep -a . "$f" | tail -1 | cut -c1-160)"
+  fi
+done
+clean=$(grep -a -l 'THE CONTROL CAME BACK CLEAN' "$OUT"/hosted-mv-handler-unsync.* 2>/dev/null | wc -l)
+if [ "$clean" = "$RUNS" ]; then echo "hosted-mv-handler-unsync: clean in all $RUNS runs; the control controls nothing"; bad=$((bad + 1)); fi
+echo "hosted-threads: $((n - bad)) of $n, control caught $((RUNS - clean)) of $RUNS"
+[ "$bad" = 0 ]

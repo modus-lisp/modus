@@ -1015,6 +1015,11 @@
       (%pkg-set-shadowing p nil)
       ;; Remove from global registry
       (setq *all-packages* (%remove-eq-item p *all-packages*))
+      ;; and from the builder's package overlay, whose names FIND-PACKAGE asks first
+      (when (consp *%pkg-overlay*)
+        (let ((e (%overlay-entry p)))
+          (when e (setq *%pkg-overlay* (%remove-eq-item e *%pkg-overlay*)))))
+      (setq *%find-package-cache* nil)
       t)))
 
 (defun rename-package (pkg new-name &rest new-nicknames-arg)

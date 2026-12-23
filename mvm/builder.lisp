@@ -373,6 +373,7 @@
       (funcall thunk)
       (let ((features *features*)
             (pkg *package*)
+            (hot-only *jit-hot-only*)
             (getenv (let ((s (find-symbol "POSIX-GETENV" "SB-EXT")))
                       (and s (fboundp s) (fdefinition s)))))
         ;; what the tree may see must exist before the overlay hides the rest:
@@ -383,9 +384,13 @@
         (%ensure-mit-loop)
         (setq *features* (remove-if (function %builder-host-feature-p) *features*))
         (setq *package* (find-package "COMMON-LISP-USER"))
+        ;; JIT every form the tree LOADs: its compiler runs as native code from its
+        ;; first call (measured, 257d1314's linux-x64: 187 s against ~1350 s hot-only)
+        (setq *jit-hot-only* nil)
         (%overlay-start)
         (unwind-protect (funcall thunk)
           (%overlay-stop)
+          (setq *jit-hot-only* hot-only)
           (setq *features* features)
           (setq *package* pkg)
           ;; the tree's lib/image-config.lisp wraps POSIX-GETENV to record knobs

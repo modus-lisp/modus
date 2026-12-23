@@ -3315,10 +3315,11 @@
                     32768))
         ;; Where a byte vector's byte 0 sits relative to its tagged word: the
         ;; object tag is 9 and the payload follows a 16-byte header on a 64-bit
-        ;; target (+7) but a 4-byte header on i386 (+4 - 9 = -5).  TCP-RX-COPY's
-        ;; word copy writes there; a literal +7 put every i386 body 12 bytes
-        ;; late (and 12 bytes past the vector's end).
-        (format nil "~%(defun %u8-data-delta () ~D)~%" (if (or *cl-repl-i386-p* *cl-repl-ppcmac-p*) -5 7))
+        ;; target (+7) but a 4-byte header on a 32-bit one (+4 - 9 = -5).
+        ;; TCP-RX-COPY's word copy writes there; +7 put every i386 body, and
+        ;; until 2026-12-23 every arm32 one, 12 bytes late (and 12 bytes past
+        ;; the vector's end).
+        (format nil "~%(defun %u8-data-delta () ~D)~%" (if *cl-repl-32-p* -5 7))
         "
 (defun tcp-rx-copy (dest dest-off)
   (let ((buf (modus.net:nic-rx-buf)))

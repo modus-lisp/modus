@@ -18753,7 +18753,7 @@
               (null (collect-setq-vars-in-body scope (list var)))
               ty))))
 
-(defun %fp-scope-extend-let (env bindings body &optional sequential)
+(defun %fp-scope-extend-let (env bindings body &optional sequential calls-ok (depth 0))
   "A scratch env with the LET's variables as frame bindings carrying their
    declared types (and FIXNUM for an integer-literal / width-typed init),
    so the walker can judge arithmetic on them.  SEQUENTIAL (a LET*): each init
@@ -18761,13 +18761,19 @@
    Only the LET's OWN bindings are stamped (%APPLY-DECLARED-TYPES' OWN): ENV's
    are the real compile's.  Stamped too, an outer I took the type declared for
    the I this LET* had yet to bind, and the outer one's (< i 3) compiled as a
-   fixnum compare of whatever it held."
+   fixnum compare of whatever it held.
+   CALLS-OK, a count: NIL is returned instead when an init after the first
+   CALLS-OK is not call-free (%FP-SCOPE-CALL-FREE-P, at DEPTH) where it is
+   evaluated."
   (let ((new env) (own 0) (types (%declared-types body)))
     (dolist (b bindings)
       (let* ((var (if (consp b) (car b) b))
              (init (if (and (consp b) (consp (cdr b))) (cadr b) nil))
              (declared (assoc var types :test #'equal))
              (env (if sequential new env)))
+        (when (and calls-ok (>= own calls-ok)
+                   (not (%fp-scope-call-free-p init env depth)))
+          (return-from %fp-scope-extend-let nil))
         ;; env-extend-stack returns (NEW-ENV . SLOT) — a cons, despite its
         ;; docstring's "values"; the image's checked accessors caught the
         ;; mismatch (the host's unchecked ones did not).
@@ -18801,7 +18807,10 @@
   "T when FORM compiles to code that executes no CALL (conservative whitelist)."
   (cond
     ((> depth 80) nil)
-    ((atom form) t)
+    ;; a symbol macro is what it expands to: (setq n k), K a call, was "no call"
+    ((atom form)
+     (let ((x (and form (not (keywordp form)) (%symbol-macro-place-expansion form env))))
+       (or (null x) (%fp-scope-call-free-p (car x) env (1+ depth)))))
     ((%aref-see-through form) (%fp-scope-call-free-p (%aref-see-through form) env depth))
     (t
      (let ((op (car form)))
@@ -18830,11 +18839,9 @@
                (every (lambda (f) (%fp-scope-call-free-p f env (1+ depth))) (cdr form)))
               ((or (string= n "LET") (string= n "LET*"))
                (and (consp (cdr form))
-                    (let ((inner (%fp-scope-extend-let env (cadr form) (cddr form) (string= n "LET*"))))
-                      (and (every (lambda (b)
-                                    (or (atom b) (null (cdr b))
-                                        (%fp-scope-call-free-p (cadr b) (if (string= n "LET*") inner env) (1+ depth))))
-                                  (cadr form))
+                    (let ((inner (%fp-scope-extend-let env (cadr form) (cddr form) (string= n "LET*")
+                                                       0 (1+ depth))))
+                      (and inner
                            (every (lambda (f) (%fp-scope-call-free-p f inner (1+ depth)))
                                   (strip-declares (cddr form)))))))
               ;; The simple LOOP (every subform a cons — no loop keywords) is
@@ -18845,6 +18852,14 @@
                    (every (lambda (f) (%fp-scope-call-free-p f env (1+ depth))) (cdr form))
                    (let ((x (handler-case (expand-cl-loop (cdr form)) (error () nil))))
                      (and x (%fp-scope-call-free-p x env (1+ depth))))))
+              ;; an assignment to a symbol macro is one to the place it names
+              ((and (member n '("SETQ" "SETF" "INCF" "DECF") :test #'string=)
+                    (consp (cdr form)) (symbolp (cadr form)) (null (cdddr form))
+                    (%symbol-macro-place-expansion (cadr form) env))
+               (%fp-scope-call-free-p
+                (list* (if (string= n "SETQ") 'setf (car form))
+                       (car (%symbol-macro-place-expansion (cadr form) env)) (cddr form))
+                env (1+ depth)))
               ;; INCF / DECF of a lexical width-typed variable by an integer or
               ;; width-typed delta compiles inline.  Of any other place they are
               ;; judged by their expansion (the macro clause below): this clause
@@ -18856,8 +18871,10 @@
                     (or (and (%expr-width (cadr form) env)
                              (or (null (cddr form))
                                  (let ((d (caddr form)))
+                                   ;; a width is no promise of no call: (the (mod 9) (f x))
                                    (or (integerp d)
-                                       (and (or (and d (symbolp d)) (consp d)) (%expr-width d env))))))
+                                       (and (or (and d (symbolp d)) (consp d)) (%expr-width d env)
+                                            (%fp-scope-call-free-p d env (1+ depth)))))))
                         ;; anything else is its SETQ: (incf s x) of a float accumulator
                         (and (consp (cddr form)) (null (cdddr form))
                              (%fp-scope-call-free-p
@@ -18873,7 +18890,8 @@
                     (let ((count (cadadr form)))
                       (or (integerp count)
                           (and (or (and count (symbolp count)) (consp count))
-                               (%expr-width count env))))
+                               (%expr-width count env)
+                               (%fp-scope-call-free-p count env (1+ depth)))))
                     (let ((inner (%fp-scope-extend-let
                                   env (list (list (caadr form) 0))
                                   ;; the counter's width is the count's (see compile-dotimes)
@@ -18925,14 +18943,14 @@
               ((string= n "%F32V-SET")
                (and (consp (cdr form)) (consp (cddr form)) (consp (cdddr form))
                     (%declared-f32-array-var-p (cadr form) env)
-                    (%simple-index-form-p (caddr form))
+                    (%simple-index-form-p (caddr form) env)
                     (%v4-tree-need (cadddr form) env)
                     t))
               ;; integer-lane stores / lane extracts compile inline (2b)
               ((%vil-lookup n *vi-st-ops*)
                (and (consp (cdr form)) (consp (cddr form)) (consp (cdddr form)) (null (cddddr form))
                     (%declared-u8-array-var-p (cadr form) env)
-                    (%simple-index-form-p (caddr form))
+                    (%simple-index-form-p (caddr form) env)
                     (%vil-tree-need (cadddr form) env)
                     t))
               ((%vil-lookup n *vi-umov-ops*)
@@ -18945,7 +18963,7 @@
                     (>= (ct-fixnum-bits) 32))
                (and (consp (cdr form)) (consp (cddr form)) (symbolp (cadr form))
                     (%declared-f32-array-var-p (cadr form) env)
-                    (%simple-index-form-p (caddr form))
+                    (%simple-index-form-p (caddr form) env)
                     (if (string= n "%F32-BITS-SET")
                         (and (consp (cdddr form)) (null (cddddr form))
                              (let ((v (cadddr form)))
@@ -18963,7 +18981,7 @@
                         ;; a declared byte vector's AREF is one u8 load too (a
                         ;; K-quant kernel reads its scales beside its lanes)
                         (%declared-u8-array-var-p (cadr form) env))
-                    (%simple-index-form-p (caddr form))))
+                    (%simple-index-form-p (caddr form) env)))
               ;; (setf var v) is (setq var v): SETF of a lexical variable (INCF
               ;; expands to it) boxed every float accumulator a SETQ kept in a
               ;; register (mill's dot products, 10x)
@@ -18988,7 +19006,7 @@
                     (let ((place (cadr form)) (val (caddr form)))
                       (and (consp place) (symbolp (car place)) (name-eq (car place) "AREF")
                            (consp (cdr place)) (consp (cddr place)) (null (cdddr place))
-                           (symbolp (cadr place)) (%simple-index-form-p (caddr place))
+                           (symbolp (cadr place)) (%simple-index-form-p (caddr place) env)
                            (cond ((%declared-f32-array-var-p (cadr place) env)
                                   (and (%fp-tree-need val env) t))
                                  ;; a double tree goes straight into the lane (else
@@ -19129,20 +19147,35 @@
                                     :vector)))))))
           (when k (setf (aref kinds i) k) (setq any t)))
         (setq i (+ i 1)))
+      ;; The LET's code runs with the locals bound so far in their registers: its body
+      ;; with them all, and each init with those before it.  Only the inits up to and
+      ;; including the first such local's may call; one after it did, unasked, and
+      ;; (let* ((a (* x 2d0)) (q (f x)) (r (+ a 1d0))) ...) read A as F left its register.
       (let ((ok (and any
                      ;; any failure in the analysis = not eligible (always safe)
                      (handler-case
-                         (let ((scope (%fp-scope-extend-let env bindings decl-body sequential)))
-                           (or (every (lambda (f) (%fp-scope-call-free-p f scope 0)) body)
+                         (let* ((scope (%fp-scope-extend-let env bindings decl-body sequential))
+                                (first (position-if-not #'null kinds))
+                                (body-free (every (lambda (f) (%fp-scope-call-free-p f scope 0)) body)))
+                           (or (and body-free
+                                    (%fp-scope-extend-let env bindings decl-body sequential (+ first 1))
+                                    t)
                                ;; calls, but the locals can be spilled around them (FP LOCALS
-                               ;; ACROSS CALLS): scalars only, and nothing that re-enters the
-                               ;; scope by a non-local exit (a CATCH or handler landing in it
-                               ;; would find the registers clobbered) or closes over a local
+                               ;; ACROSS CALLS): scalars only in a body that calls, and nothing
+                               ;; that re-enters the scope by a non-local exit (a CATCH or handler
+                               ;; landing in it would find the registers clobbered) or closes over
+                               ;; a local, in the body or in an init past the first local's
                                (and (%fp-spill-capable-p)
-                                    (every (lambda (k) (or (null k) (eq k :scalar) (eq k :dscalar)))
-                                           kinds)
+                                    (or body-free
+                                        (every (lambda (k) (or (null k) (eq k :scalar) (eq k :dscalar)))
+                                               kinds))
                                     (let ((*promote-walk-loop-seen* nil))
-                                      (%promote-walk (cons 'progn body) 0)))))
+                                      (%promote-walk
+                                       (cons 'progn
+                                             (append (mapcar (lambda (b) (if (consp b) (cadr b) nil))
+                                                             (nthcdr (+ first 1) bindings))
+                                                     body))
+                                       0)))))
                        (error (e) (list :error e))))))
         (and (eq ok t) kinds)))))
 
@@ -28130,7 +28163,7 @@
        (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
        (%f64-lanes-native-p)
        (%declared-f64-array-var-p (cadr form) env)
-       (%simple-index-form-p (caddr form))))
+       (%simple-index-form-p (caddr form) env)))
 
 (defun %fpd-array-leaf (form env)
   "FORM when it is (AREF V I) or (SVREF V I) of a variable V declared a
@@ -28366,19 +28399,21 @@
 (defun free-fp-reg ()
   (when (> *fp-reg-counter* 0) (decf *fp-reg-counter*)))
 
-(defun %simple-index-form-p (f)
-  "An index form that compiles call-free: a variable, an integer, or
-   + - * 1+ 1- LOGAND ASH of those."
-  (cond ((symbolp f) t)
+(defun %simple-index-form-p (f env)
+  "An index form that compiles call-free in ENV: a variable, an integer, or
+   + - * 1+ 1- LOGAND ASH of those (a symbol macro is its expansion)."
+  (cond ((symbolp f)
+         (let ((x (and f (%symbol-macro-place-expansion f env))))
+           (or (null x) (%simple-index-form-p (car x) env))))
         ((integerp f) t)
         ((and (consp f) (symbolp (car f)))
          (cond
            ;; (THE type index) — mill writes every index as (the dim ...)
            ((and (name-eq (car f) "THE") (consp (cdr f)) (consp (cddr f)))
-            (%simple-index-form-p (caddr f)))
+            (%simple-index-form-p (caddr f) env))
            (t (and (member (symbol-name (car f)) '("+" "-" "*" "1+" "1-" "LOGAND" "ASH")
                            :test #'string=)
-                   (every #'%simple-index-form-p (cdr f))))))
+                   (every (lambda (a) (%simple-index-form-p a env)) (cdr f))))))
         (t nil)))
 
 (defun %fp-unary-normalize (form)
@@ -28498,7 +28533,7 @@
          ((name-eq (car form) "AREF")
           (and (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
                (%declared-f32-array-var-p (cadr form) env)
-               (%simple-index-form-p (caddr form))
+               (%simple-index-form-p (caddr form) env)
                1))
          ((and (member (symbol-name (car form)) '("+" "-" "*" "/") :test #'string=)
                (consp (cdr form)) (consp (cddr form)))
@@ -29041,7 +29076,7 @@
              ((symbolp x) (let ((w (and x (%expr-width x env)))) (and w (<= w 53) 1)))
              ;; call-free integer arithmetic of width-typed operands (the
              ;; index-form shapes): (float (- isum (* 32 imins)) 1.0)
-             ((and (consp x) (%simple-index-form-p x)
+             ((and (consp x) (%simple-index-form-p x env)
                    (let ((w (%expr-width x env))) (and w (<= w 53))))
               1)
              (t (let ((plan (%fp-toi-plan x env))
@@ -29182,12 +29217,12 @@
          ((string= n "%F32V-REF")
           (and (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
                (%declared-f32-array-var-p (cadr form) env)
-               (%simple-index-form-p (caddr form))
+               (%simple-index-form-p (caddr form) env)
                1))
          ((string= n "%F32V-BROADCAST-REF")
           (and (consp (cdr form)) (consp (cddr form)) (null (cdddr form))
                (%declared-f32-array-var-p (cadr form) env)
-               (%simple-index-form-p (caddr form))
+               (%simple-index-form-p (caddr form) env)
                1))
          ((string= n "%F32V-BROADCAST")
           (and (consp (cdr form)) (null (cddr form))
@@ -29306,7 +29341,7 @@
            ;; index side-effect-free, so this order is unobservable), then
            ;; index, then the array variable — never two temps held across
            ;; the tree recursion.
-           (if (%simple-index-form-p (caddr form))
+           (if (%simple-index-form-p (caddr form) env)
                ;; call-free index: the tree cannot be clobbered by a call in
                ;; the index, so nothing is held across the tree recursion
                (let ((fd (alloc-fp-reg)))
@@ -29416,8 +29451,8 @@
        (let* ((n (symbol-name (car form))) (a (cdr form)) (na (length a)))
          (cond
            ((%vil-lookup n *vi-ld-ops*)
-            (and (= na 2) (%declared-u8-array-var-p (car a) env) (%simple-index-form-p (cadr a)) 1))
-           ((%vil-lookup n *vi-dup-ops*) (and (= na 1) (%simple-index-form-p (car a)) 1))
+            (and (= na 2) (%declared-u8-array-var-p (car a) env) (%simple-index-form-p (cadr a) env) 1))
+           ((%vil-lookup n *vi-dup-ops*) (and (= na 1) (%simple-index-form-p (car a) env) 1))
            ((%vil-lookup n *vi-movi-ops*) (and (= na 1) (integerp (car a)) (<= 0 (car a) 255) 1))
            ((%vil-lookup n *vi-un-ops*) (and (= na 1) (%vil-tree-need (car a) env)))
            ((%vil-lookup n *vi-un2-ops*)
@@ -29550,7 +29585,7 @@
        (unless (and (= (length a) 3) (%declared-u8-array-var-p (car a) env)
                     (%vil-tree-fits-p (caddr a) env))
          (error "~A: needs a declared u8 array, a call-free index and a fitting vector tree: ~S" n form))
-       (if (%simple-index-form-p (cadr a))
+       (if (%simple-index-form-p (cadr a) env)
            (let ((fd (alloc-fp-reg)))                  ; tree first (nothing held), then index, then array
              (compile-vi-unboxed (caddr a) env fd)
              (let ((ti (alloc-temp-reg)))
@@ -36227,7 +36262,7 @@
     ;; compiled first so the value tree runs with no FP register live
     ;; across a possibly-calling index form.
     (when (%fp-tree-fits-p val-form env)
-      (if (%simple-index-form-p idx-form)
+      (if (%simple-index-form-p idx-form env)
           ;; call-free index: value tree FIRST with nothing held, then index,
           ;; then the array variable (spill-gate discipline: never two temps
           ;; held across the tree recursion)

@@ -800,7 +800,7 @@ theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (h
   cases hx
   refine stepH hd70 (by omega) (by rw [lPost]; omega) (fJ36 _ _) rfl ⟨_, .movImmZ⟩ fun m3 hx => ?_
   cases hx
-  refine stepH hd70 (by omega) (by rw [lPost]; omega) (fJ41 _ _) rfl ⟨_, .jmpReg⟩ fun m3 hx => ?_
+  refine stepH hd70 (by omega) (by rw [lPost]; omega) (fJ41 _ _) rfl ⟨_, .jmpReg (by decide)⟩ fun m3 hx => ?_
   cases hx
   refine .done ⟨?_, ?_, ?_, ?_, rfl, fun p p0 p1 p2 p3 p4 p5 => ?_, a5, ?_, ?_⟩
   · simp only [upd, ↓reduceIte, Nat.reduceEqDiff, i16]

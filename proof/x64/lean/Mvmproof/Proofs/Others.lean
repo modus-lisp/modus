@@ -1,0 +1,242 @@
+import Mvmproof.Proofs.Call
+import Mvmproof.Proofs.BlkAgree
+
+/-!
+# What a run says of the bytes that are not the program's
+
+`Runs.mono_T`: a run stays one when fewer bytes are kept from the program (`T` smaller), so the machine
+theorem holds with other stacks' bytes counted as the program's, and then says what they are.
+`Runs.kept`: they are as they were, but for what the others wrote while this stack was switched away.
+Together: a run writes no byte of another stack.
+-/
+namespace Mvmproof
+
+variable {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
+
+theorem BitIn.imp {C C' : UInt64 → Prop} {k : Bool} {M : Nat → UInt8} {a : UInt64} (h : ∀ x, C x → C' x) (hb : BitIn C k M a) :
+    BitIn C' k M a := fun i hi => h _ (hb i hi)
+theorem CardIn.imp {C C' : UInt64 → Prop} {M : Nat → UInt8} {a : UInt64} (h : ∀ x, C x → C' x) (hb : CardIn C M a) :
+    CardIn C' M a := fun hi => h _ (hb hi)
+theorem MarksIn.imp {C C' : UInt64 → Prop} {s : S} {M : Nat → UInt8} {o : Op} (h : ∀ x, C x → C' x) (hb : MarksIn C s M o) :
+    MarksIn C' s M o := by
+  cases o <;> first
+    | trivial
+    | exact CardIn.imp h hb
+    | exact BitIn.imp h hb
+    | exact ⟨BitIn.imp h hb.1, BitIn.imp h hb.2⟩
+
+/-- Fewer bytes kept from the program, the collector's among them still. -/
+theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : ∀ x, E.tab x → E.T x → T' x)
+    (h : Runs E P gc f pc z A K R) : Runs { E with T := T' } P gc f pc z A K R := by
+  have hO : ∀ {x}, E.O x → ({ E with T := T' } : Env).O x := fun h => ⟨h.1, fun hx => h.2 (h1 _ hx)⟩
+  have hH : ∀ {x}, ({ E with T := T' } : Env).H x → E.H x := fun h => ⟨h1 _ h.1, h.2⟩
+  have hG : ∀ x, E.G x → ({ E with T := T' } : Env).G x := fun x h => ⟨h2 _ h.2.2 h.1, fun hx => h.2.1 (hH hx), h.2.2⟩
+  have hC : ∀ {K s o}, Can gc E K s o → Can gc { E with T := T' } K s o := fun h =>
+    ⟨h.ok, h.uses, fun p hp i hi => hO (h.rd p hp i hi), fun p hp i hi => hO (h.wr p hp i hi), h.cfg, fun g => (h.marks g).imp hG, h.one⟩
+  have hB : ∀ {s}, BoxOk gc E s → BoxOk gc { E with T := T' } s := fun h =>
+    ⟨fun i hi => hO (h.1 i hi), fun g => ⟨(h.2 g).1, (h.2 g).2.imp hG⟩⟩
+  have hA : ∀ {a}, E.aside a → ({ E with T := T' } : Env).aside a := fun h x hx => ⟨(h x hx).1, fun y hy hh => (h x hx).2 y hy (hH hh)⟩
+  induction h with
+  | op a1 a2 a3 a4 a5 a6 _ ih => exact .op a1 a2 a3 a4 (hC a5) a6 ih
+  | brNext a1 a2 a3 a4 a5 a6 a7 _ ih => exact .brNext a1 a2 a3 a4 a5 a6 a7 ih
+  | brJump a1 a2 a3 a4 a5 a6 a7 _ ih => exact .brJump a1 a2 a3 a4 a5 a6 a7 ih
+  | fr a1 a2 a3 a4 a5 a6 _ ih => exact .fr a1 a2 a3 a4 a5 a6 ih
+  | call a1 a2 a3 _ _ ih1 ih2 => exact .call a1 a2 a3 ih1 ih2
+  | callInd a1 a2 a3 a4 a5 a6 _ _ ih1 ih2 => exact .callInd a1 a2 a3 a4 a5 a6 ih1 ih2
+  | callT a1 a2 a3 _ ih => exact .callT a1 a2 a3 ih
+  | callIndT a1 a2 a3 a4 a5 a6 _ ih => exact .callIndT a1 a2 a3 a4 a5 a6 ih
+  | callA a1 a2 a3 _ ih => exact .callA a1 a2 a3 ih
+  | callIndA a1 a2 a3 a4 a5 a6 _ ih => exact .callIndA a1 a2 a3 a4 a5 a6 ih
+  | callX a1 a2 a3 _ hq ih => exact .callX a1 a2 a3 ih hq
+  | callIndX a1 a2 a3 a4 a5 a6 _ hq ih => exact .callIndX a1 a2 a3 a4 a5 a6 ih hq
+  | ret a1 a2 a3 a4 => exact .ret a1 a2 a3 a4
+  | tail a1 a2 a3 a4 _ ih => exact .tail a1 a2 a3 a4 ih
+  | skip a1 a2 a3 _ ih => exact .skip a1 a2 a3 ih
+  | tls a1 a2 a3 a4 a5 a6 _ ih => exact .tls a1 a2 a3 a4 a5 (fun i hi => hO (a6 i hi)) ih
+  | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
+    exact .blk a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun i hi => hO (a9 i hi))
+      (fun g b => ⟨(a10 g b).1, fun i hi => ((a10 g b).2 i hi).imp hG⟩) ih
+  | fnAddr a1 a2 a3 a4 a5 _ ih => exact .fnAddr a1 a2 a3 a4 a5 ih
+  | yield a1 a2 a3 a4 a5 _ ih => exact .yield a1 a2 a3 a4 (fun i hi => hO (a5 i hi)) ih
+  | chk a1 a2 a3 a4 a5 a6 a7 _ ih => exact .chk a1 a2 a3 a4 a5 a6 a7 ih
+  | setCenv a1 a2 a3 a4 a5 _ ih => exact .setCenv a1 a2 a3 a4 a5 ih
+  | getCenv a1 a2 a3 a4 a5 a6 _ ih => exact .getCenv a1 a2 a3 a4 a5 a6 ih
+  | copyArgs a1 a2 a3 a4 a5 _ ih => exact .copyArgs a1 a2 a3 (fun i hi => hO (a4 i hi)) a5 ih
+  | setjmp a1 a2 a3 a4 a5 _ hn ih => exact .setjmp a1 a2 a3 a4 a5 ih hn
+  | caught a1 a2 a3 a4 a5 _ a6 _ ih1 ih2 => exact .caught a1 a2 a3 a4 a5 ih1 a6 ih2
+  | clearH a1 a2 a3 a4 a5 _ a6 ih => exact .clearH a1 a2 a3 a4 a5 ih a6
+  | saveCtx a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact .saveCtx a1 a2 a3 a4 a5 a6 (fun o ho i hi => hO (a7 o ho i hi)) a8 a9 a10 ih
+  | restoreCtx a1 a2 a3 a4 a5 a6 a7 a8 =>
+    exact .restoreCtx a1 a2 a3 a4 a5 (fun o ho i hi => hO (a6 o ho i hi)) (fun i hi => hO (a7 i hi)) (hA a8)
+  | restoreOff a1 a2 a3 a4 a5 a6 a7 =>
+    exact .restoreOff a1 a2 a3 a4 a5 (fun o ho i hi => hO (a6 o ho i hi)) (fun i hi => hO (a7 i hi))
+  | resume a1 a2 _ a3 a4 a5 a6 a7 a8 a9 a10 _ a11 ih1 ih2 => exact .resume a1 a2 ih1 a3 a4 a5 a6 a7 a8 a9 a10 ih2 a11
+  | longjmp a1 a2 a3 a4 a5 => exact .longjmp a1 a2 a3 a4 a5
+  | sys a1 a2 a3 a4 a5 a6 a7 _ ih =>
+    exact .sys a1 a2 a3 a4 a5 a6 (fun x hx => let ⟨a, h, e⟩ := a7 x hx; ⟨a, hO h, e⟩) ih
+  | sysX a1 a2 a3 a4 a5 a6 => exact .sysX a1 a2 a3 a4 a5 a6
+  | serial a1 a2 a3 a4 _ ih => exact .serial a1 a2 a3 a4 ih
+  | trap a1 a2 a3 a4 a5 a6 a7 _ ih => exact .trap a1 a2 a3 a4 a5 a6 (fun a ha i hi => hO (a7 a ha i hi)) ih
+  | clock a1 a2 a3 _ ih => exact .clock a1 a2 a3 ih
+  | exit a1 a2 a3 a4 => exact .exit a1 a2 a3 a4
+  | fp a1 a2 a3 a4 a5 a6 a7 a8 _ ih => exact .fp a1 a2 a3 a4 a5 (fun p hp i hi => hO (a6 p hp i hi)) (fun b => hB (a7 b)) a8 ih
+
+/-! ## The bytes a run does not write -/
+
+/-- The memory the program last got back from the others, `M0` if it was never away. -/
+def lastM (κ : Nat → Ans) (M0 : Nat → UInt8) : List Ev → Nat → UInt8
+  | [] => M0
+  | .away _ _ M _ :: w => (κ w.length).oput M
+  | _ :: w => lastM κ M0 w
+
+/-- At each switch away the bytes outside `O` are as this stack last found them. -/
+def KeptL (O : UInt64 → Prop) (κ : Nat → Ans) (M0 : Nat → UInt8) : List Ev → Prop
+  | [] => True
+  | .away _ _ M _ :: w => (∀ x, ¬ O x → M x.toNat = lastM κ M0 w x.toNat) ∧ KeptL O κ M0 w
+  | _ :: w => KeptL O κ M0 w
+
+/-- And in the memory `M` now. -/
+def KeptM (O : UInt64 → Prop) (κ : Nat → Ans) (M0 M : Nat → UInt8) (w : List Ev) : Prop :=
+  (∀ x : UInt64, ¬ O x → M x.toNat = lastM κ M0 w x.toNat) ∧ KeptL O κ M0 w
+
+def KeptE (O : UInt64 → Prop) (κ : Nat → Ans) (M0 : Nat → UInt8) : Ends → Prop
+  | .ret s _ _ w | .thr _ s _ _ _ _ w | .exit _ s w => KeptM O κ M0 s.mem w
+  | .away _ _ _ _ M _ _ _ w => KeptM O κ M0 M w
+  | .off w => KeptL O κ M0 w
+
+theorem KeptE.log {O : UInt64 → Prop} {κ : Nat → Ans} {M0 : Nat → UInt8} (h : KeptE O κ M0 R) : KeptL O κ M0 R.log := by
+  cases R <;> first | exact h.2 | exact h
+
+theorem KeptM.to {O : UInt64 → Prop} {κ : Nat → Ans} {M0 M M' : Nat → UInt8} {w : List Ev} (h : KeptM O κ M0 M w)
+    (hm : ∀ x : UInt64, ¬ O x → M' x.toNat = M x.toNat) : KeptM O κ M0 M' w :=
+  ⟨fun x hx => (hm x hx).trans (h.1 x hx), h.2⟩
+
+theorem writeN_out {O : UInt64 → Prop} {M : Nat → UInt8} {a v : UInt64} {n : Nat} (hO : ∀ i : Nat, i < n → O (a + i.toUInt64))
+    {x : UInt64} (hx : ¬ O x) : writeN M a v n x.toNat = M x.toNat :=
+  writeN_other _ _ _ _ x (outside fun i hi e => hx (e ▸ hO i hi))
+theorem write64_out {O : UInt64 → Prop} {M : Nat → UInt8} {a v : UInt64} (hO : ∀ i : Nat, i < 8 → O (a + i.toUInt64))
+    {x : UInt64} (hx : ¬ O x) : write64 M a v x.toNat = M x.toNat :=
+  write64_other _ _ _ x (outside fun i hi e => hx (e ▸ hO i hi))
+
+theorem stepT_out {O : UInt64 → Prop} {fs gs : UInt64} {s : S} {o : TOp} (hO : ∀ i : Nat, i < (o.span fs gs s).2 → O ((o.span fs gs s).1 + i.toUInt64))
+    {x : UInt64} (hx : ¬ O x) : (stepT fs gs s o).mem x.toNat = s.mem x.toNat := by
+  cases o <;> first | rfl | exact writeN_out hO hx
+
+theorem stepB_out {O : UInt64 → Prop} {s : S} {o : BOp} (ho : o.ok) (hO : ∀ i : Nat, i < (o.wr s.reg).2 → O ((o.wr s.reg).1 + i.toUInt64))
+    {x : UInt64} (hx : ¬ O x) : (stepB s o).mem x.toNat = s.mem x.toNat := by
+  have : (stepB s o).mem = o.mem s.reg s.mem := by unfold stepB; split <;> rfl
+  rw [this]
+  exact BOp.mem_out ho (toNat_lt64 x) fun i hi e => hx (by
+    have := hO i hi; rwa [u64_eq (a := (o.wr s.reg).1 + i.toUInt64) (b := x) e] at this)
+
+theorem stepTr_out {O : UInt64 → Prop} {s : S} {o : TrOp} (hO : ∀ a ∈ o.words s.mem, ∀ i : Nat, i < 8 → O (a + i.toUInt64))
+    {x : UInt64} (hx : ¬ O x) : (stepTr s o).mem x.toNat = s.mem x.toNat := by
+  cases o <;> first | rfl | exact write64_out (hO bumpA (by simp [TrOp.words])) hx
+
+theorem stepFp_out {A A' : Act} {o : FpOp} (hO : ∀ p ∈ o.reads A.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64))
+    (hB : o.boxes = true → BoxOk gc E A.s) (h : stepFp A o = some A') {x : UInt64} (hx : ¬ E.O x) :
+    A'.s.mem x.toNat = A.s.mem x.toNat := by
+  have bx : ∀ {sg d w}, BoxOk gc E A.s → (A.box sg d w).s.mem x.toNat = A.s.mem x.toNat := fun hB =>
+    boxMem_other _ _ _ (outside fun i hi e => hx (e ▸ hB.1 i hi))
+  have wr : ∀ {a v n}, (a, n) ∈ o.reads A.s → writeN A.s.mem a v n x.toNat = A.s.mem x.toNat := fun h => writeN_out (hO _ h) hx
+  clear hO
+  cases o
+  case laneSt four o i f =>
+    cases four <;> simp only [stepFp] at h <;> obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h <;> cases h
+    · exact wr (List.mem_singleton.mpr rfl)
+    · exact wr (List.mem_singleton.mpr rfl)
+  case setS => simp only [stepFp] at h; cases h; exact wr (List.mem_singleton.mpr rfl)
+  case storeS => simp only [stepFp] at h; cases h; exact wr (List.mem_cons_of_mem _ (List.mem_singleton.mpr rfl))
+  all_goals
+    simp only [stepFp] at h
+    (try rw [Option.map_eq_some_iff] at h)
+    first
+      | (cases h; exact bx (hB rfl))
+      | (obtain ⟨_, _, h⟩ := h; cases h; exact bx (hB rfl))
+      | (cases h; rfl)
+      | (split at h <;> cases h <;> rfl)
+      | (obtain ⟨_, _, h⟩ := h; cases h; rfl)
+
+theorem stepF_mem {n : Nat} {A' : Act} {o : FOp} (h : stepF n K A o = some A') : A'.s.mem = A.s.mem := by
+  cases o <;> simp only [stepF] at h
+  · cases h; rfl
+  · split at h <;> cases h <;> rfl
+  · split at h
+    · obtain ⟨w, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
+    · cases h
+  · split at h <;> cases h; rfl
+  · split at h
+    · obtain ⟨w, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
+    · cases h
+  · split at h <;> cases h; rfl
+  · cases h; rfl
+
+theorem br_mem {s s' : S} {o : Op} (ho : o.isBr = true) (h : step s o = .next s') : s'.mem = s.mem :=
+  step_mem (by cases o <;> first | rfl | cases ho) h
+theorem br_memJ {s s' : S} {o : Op} (ho : o.isBr = true) (h : step s o = .jump s') : s'.mem = s.mem := by
+  have hb : ∀ {t c}, branch t c = .jump s' → s' = t := fun {t c} h => by
+    match c, h with
+    | some true, h => cases h; rfl
+  cases o <;> first
+    | (cases ho; done)
+    | (simp only [step] at h; first | (rw [hb h]; done) | (rw [hb h]; rfl) | (cases h; rfl))
+theorem chk_plain (k : Chk) (d a b : Nat) : (chkOp k d a b).isStore = false := by cases k <;> rfl
+
+/-- **A run writes the program's bytes only.** -/
+theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : KeptM E.O E.kern M0 A.s.mem A.w) :
+    KeptE E.O E.kern M0 R := by
+  induction h with
+  | op a1 a2 a3 a4 a5 a6 _ ih =>
+    exact ih (hs.to fun x hx => (show (outS _ _).mem _ = _ by unfold outS; split <;> rfl).trans
+      (step_writes a6 fun p hp => outside fun i hi e => hx (e ▸ a5.wr p hp i hi)))
+  | brNext a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x _ => by rw [br_mem a4 a7])
+  | brJump a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x _ => by rw [br_memJ a4 a7])
+  | fr a1 a2 a3 a4 a5 a6 _ ih => exact ih (by rw [stepF_mem a6, stepF_w a6]; exact hs)
+  | call a1 a2 a3 _ _ ih1 ih2 | callInd a1 a2 a3 a4 a5 a6 _ _ ih1 ih2 => exact ih2 (ih1 hs)
+  | callT a1 a2 a3 _ ih | callIndT a1 a2 a3 a4 a5 a6 _ ih | callA a1 a2 a3 _ ih | callIndA a1 a2 a3 a4 a5 a6 _ ih
+  | callX a1 a2 a3 _ _ ih | callIndX a1 a2 a3 a4 a5 a6 _ _ ih | tail a1 a2 a3 a4 _ ih | skip a1 a2 a3 _ ih
+  | fnAddr a1 a2 a3 a4 a5 _ ih | yield a1 a2 a3 a4 a5 _ ih | setCenv a1 a2 a3 a4 a5 _ ih | copyArgs a1 a2 a3 a4 a5 _ ih
+  | setjmp a1 a2 a3 a4 a5 _ hn ih | serial a1 a2 a3 a4 _ ih | clock a1 a2 a3 _ ih => exact ih hs
+  | ret | longjmp | sysX | exit => exact hs
+  | tls a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x hx => stepT_out a6 hx)
+  | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepB_out a5 a8 hx)
+  | chk a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x _ => by rw [step_mem (chk_plain _ _ _ _) a7])
+  | getCenv a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x _ => by rw [step_mem rfl a6])
+  | caught a1 a2 a3 a4 a5 _ a6 _ ih1 ih2 => exact ih2 (ih1 hs)
+  | @clearH _ _ _ _ _ _ R0 _ a1 a2 a3 a4 a5 _ a6 ih => subst a6; have := ih hs; cases R0 <;> exact this
+  | saveCtx a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
+    refine ih (hs.to fun x hx => ?_)
+    have o0 := a7 0 (by simp); simp only [UInt64.add_zero] at o0
+    show ctxWords _ _ _ _ _ _ _ = _
+    unfold ctxWords
+    rw [write64_out (a7 _ (by simp)) hx, write64_out (a7 _ (by simp)) hx, write64_out (a7 _ (by simp)) hx, write64_out o0 hx]
+  | restoreCtx a1 a2 a3 a4 a5 a6 a7 a8 =>
+    have := hs.to fun x hx => write64_out (v := 0) a7 hx
+    exact ⟨fun _ _ => rfl, this.1, this.2⟩
+  | restoreOff a1 a2 a3 a4 a5 a6 a7 =>
+    have := hs.to fun x hx => write64_out (v := 0) a7 hx
+    exact ⟨this.1, this.2⟩
+  | resume a1 a2 _ a3 a4 a5 a6 a7 a8 a9 a10 _ a11 ih1 ih2 => exact ih2 (ih1 hs)
+  | sys a1 a2 a3 a4 a5 a6 a7 _ ih =>
+    refine ih (hs.to fun x hx => ?_)
+    show (Ans.on _ _).put _ _ = _
+    unfold Ans.put
+    rw [Ans.on_wr]; · rfl
+    refine Classical.byContradiction fun hn => ?_
+    obtain ⟨a, h, e⟩ := a7 _ hn
+    exact hx (UInt64.toNat_inj.mp e ▸ h)
+  | trap a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x hx => stepTr_out a7 hx)
+  | fp a1 a2 a3 a4 a5 a6 a7 a8 _ ih =>
+    exact ih (by rw [(stepFp_same a8).1]; exact hs.to fun x hx => stepFp_out a6 a7 a8 hx)
+
+/-- A run is left only at a switch away. -/
+theorem Runs.off_away (h : Runs E P gc f pc z A K R) : ∀ {w}, R = .off w → ∃ a r M b w', w = .away a r M b :: w' := by
+  induction h with
+  | restoreOff => intro w e; cases e; exact ⟨_, _, _, _, _, rfl⟩
+  | @clearH _ _ _ _ _ _ R0 _ _ _ _ _ _ _ e0 ih =>
+    intro w e; subst e
+    exact ih (by cases R0 <;> first | exact e0.symm | cases e0)
+  | ret | callT | callIndT | callA | callIndA | restoreCtx | longjmp | sysX | exit => intro w e; cases e
+  | _ => first | (rename_i ih; exact ih) | (rename_i ih _; exact ih)
+
+end Mvmproof

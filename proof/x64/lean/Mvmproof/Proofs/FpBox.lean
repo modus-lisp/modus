@@ -423,7 +423,7 @@ theorem ARep.boxed {sg : Bool} (h : ARep c K A m) (hz : c.room m 40) (hap : c.Ap
     exact out x (fun ho => by have := ho.1; omega) (fun hg => by have := hap x hg.1; omega) (.inr hx.1)
   refine (h1.finish (s' := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem sg A.s.mem (A.s.reg 17) w⟩) (ds := []) (k := fun _ => false) (s0' := ⟨vget m', none, none, m'.mem⟩) ⟨fun v hv hk' => ?_, fun x hx => ?_, rfl, rfl⟩
     (fun _ _ _ => rfl) ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩ o4 o5 (hb.regs 13 (by decide) (by decide)) (fun _ _ => rfl) held
-    fun x hx => out x (fun ho => ho.2 hx.1) (fun hg => hg.2 hx) (h.sOut hz hx.2.2)).mono fun v _ hv => ?_
+    fun x hx => out x (fun ho => ho.2 hx.1) (fun hg => hg.2.1 hx) (h.sOut hz hx.2.2)).mono fun v _ hv => ?_
   · have k' : K v = false ∧ v ≠ 16 := by simpa [kdef] using hk'
     show vget m' v = upd A.s.reg 17 _ v
     cases hp : phys v with

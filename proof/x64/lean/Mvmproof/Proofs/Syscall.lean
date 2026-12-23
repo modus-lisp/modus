@@ -422,6 +422,8 @@ theorem SAt.call {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} {R : Nat → UIn
     rw [hm]; unfold Ans.put; rw [hw x h2 (by omega)]; rfl
   · rw [hm]; unfold Ans.put; rw [h.oth x hx]
 
+theorem Ans.on_ret {a : Ans} {c : KCall} : (a.on c).ret = a.ret := by unfold Ans.on; split <;> rfl
+
 /-- The four system-call traps: the call `k` makes, with the memory as it was but for the 64 bytes
 below RSP; then the kernel's bytes, V0 and VR the result, the other registers back. -/
 theorem sys_run {k : SysK} (hh : HasAt code base a (sysT k) b) (hm : m.rip = a) (hsp : 64 ≤ (m.reg 4).toNat)
@@ -431,7 +433,8 @@ theorem sys_run {k : SysK} (hh : HasAt code base a (sysT k) b) (hm : m.rip = a) 
       m'.sb = m.sb.after (k.call (fun v => m.reg ((phys v).getD 0))) (κ l.length).ret ∧
       (∃ M, (∀ x, Below m 64 x → M x = m.mem x) ∧ l' = .sys (k.call (fun v => m.reg ((phys v).getD 0))) M :: l) ∧
       m'.reg 0 = k.res (κ l.length).ret ∧ m'.reg 6 = k.res (κ l.length).ret ∧
-      (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧ ∀ x, Below m 64 x → m'.mem x = (κ l.length).put m.mem x) m l := by
+      (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧ ∀ x, Below m 64 x →
+        m'.mem x = ((κ l.length).on (k.call (fun v => m.reg ((phys v).getD 0)))).put m.mem x) m l := by
   obtain ⟨hb, he, rest, hd⟩ := hh
   unfold sysT at he hd
   rw [List.append_assoc] at hd
@@ -445,8 +448,9 @@ theorem sys_run {k : SysK} (hh : HasAt code base a (sysT k) b) (hm : m.rip = a) 
   have hs : SysAt code base m1 2 := ⟨by omega, by rw [r1, hd1]; exact fetch_syscall _ _⟩
   refine ReachesK.sys hs (by rw [kc, ec]; exact hn) fun r11 zf sf cf of => ?_
   obtain ⟨R2, e3, q0, q6, qp⟩ := e2 (UInt64.ofNat (m1.rip + 2)) r11 (κ l.length).ret
-  have s2 := s1.call hsp hw (c := UInt64.ofNat (m1.rip + 2)) (r11 := r11)
-    (m' := m1.back 2 (κ l.length) r11 zf sf cf of) rfl rfl
+  have s2 := s1.call hsp (fun x h1 h2 => Ans.on_wr (c := m1.kcall) (hw x h1 h2)) (c := UInt64.ofNat (m1.rip + 2)) (r11 := r11)
+    (m' := m1.back 2 (κ l.length) r11 zf sf cf of) (by rw [Ans.on_ret]; rfl) rfl
+  rw [kc, ec, Ans.on_ret] at s2
   have hd2 : code.drop (a + k.pre.length + 2 - base) = k.post ++ rest := by
     have h2 : code.drop (a + k.pre.length - base) = syscallT ++ (k.post ++ rest) := hd1
     exact drop_at (by omega) h2
@@ -494,8 +498,7 @@ theorem Words.last {M : Nat → UInt8} {sp w : UInt64} : ∀ {st : List UInt64},
   | _ :: _, h => Words.last h.2
 
 /-- `trap #x0300`: a `write` of one byte, V0's character, to descriptor 1. -/
-theorem serial_run (hh : HasAt code base a serialT b) (hm : m.rip = a) (hsp : 40 ≤ (m.reg 4).toNat)
-    (hw : ∀ x, (κ l.length).wr x = none) :
+theorem serial_run (hh : HasAt code base a serialT b) (hm : m.rip = a) (hsp : 40 ≤ (m.reg 4).toNat) :
     ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧
       (∃ e, EvOk (fun _ => True) (.out (sarW (m.reg 6) 1).toUInt8) e ∧ l' = e :: l) ∧
       (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧ ∀ x, Below m 40 x → m'.mem x = m.mem x) m l := by
@@ -507,12 +510,14 @@ theorem serial_run (hh : HasAt code base a serialT b) (hm : m.rip = a) (hsp : 40
   have hd1 := drop_at hb hd
   have hs : SysAt code base m1 2 := ⟨by omega, by rw [r1, hd1]; exact fetch_syscall _ _⟩
   have x0 : m1.reg 0 = 1 := (s1.regs 0 (by decide)).trans q0
-  have pe : ∀ M, (κ l.length).put M = M := fun M => by funext x; unfold Ans.put; rw [hw x]; rfl
+  have pw : ∀ x, ((κ l.length).on m1.kcall).wr x = none := fun x => by
+    unfold Ans.on; rw [if_pos (show m1.kcall.nr = 1 from x0)]
+  have pe : ∀ M, ((κ l.length).on m1.kcall).put M = M := fun M => by funext x; unfold Ans.put; rw [pw x]; rfl
   refine ReachesK.sys hs (by rw [KCall.ok, show m1.kcall.nr = 1 from x0]; rfl) fun r11 zf sf cf of => ?_
   obtain ⟨R2, e3, qp⟩ := e2 (UInt64.ofNat (m1.rip + 2)) r11 (κ l.length).ret
-  have s2 := s1.call hsp (fun x _ _ => hw x) (c := UInt64.ofNat (m1.rip + 2)) (r11 := r11)
-    (m' := m1.back 2 (κ l.length) r11 zf sf cf of) rfl rfl
-  rw [pe] at s2
+  have s2 := s1.call hsp (fun x _ _ => pw x) (c := UInt64.ofNat (m1.rip + 2)) (r11 := r11)
+    (m' := m1.back 2 (κ l.length) r11 zf sf cf of) (by rw [Ans.on_ret]; rfl) rfl
+  rw [pe, Ans.on_ret] at s2
   have hd2 : code.drop (a + serialPre.length + 2 - base) = serialPost ++ rest := by
     have h2 : code.drop (a + serialPre.length - base) = syscallT ++ (serialPost ++ rest) := hd1
     exact drop_at (by omega) h2
@@ -633,10 +638,10 @@ theorem ARep.io (h : ARep c K A m) {n : Nat} (hz : c.room m n) {an : Ans} (hO : 
 
 theorem ARep.sysd (h : ARep c K A m) (hz : c.room m 64) {k : SysK} {an : Ans} (hO : ∀ x, an.wr x ≠ none → ∃ a, c.O a ∧ a.toNat = x)
     {m' : X} (H : m'.reg 0 = k.res an.ret ∧ m'.reg 6 = k.res an.ret ∧ (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧
-      ∀ x, Below m 64 x → m'.mem x = an.put m.mem x) :
+      ∀ x, Below m 64 x → m'.mem x = (an.on (k.call A.s.reg)).put m.mem x) :
     ARep c (fun v => K v && v != 0 && v != 16) (A.sysd k an) m' := by
   obtain ⟨r0, r6, rr, hm⟩ := H
-  refine h.io hz hO rr hm (fun _ => r6) (fun _ => r0) fun v h0 h16 hk => ⟨?_, by simp [h0, h16]⟩
+  refine h.io hz (an := an.on (k.call A.s.reg)) (fun x hx => hO x fun e => hx (Ans.on_wr e)) rr hm (fun _ => r6) (fun _ => r0) fun v h0 h16 hk => ⟨?_, by simp [h0, h16]⟩
   simpa [h0, h16] using hk
 
 theorem ARep.serial (h : ARep c K A m) (hz : c.room m 40) {m' : X} {w : List Ev} {fp : Nat → Option FV}

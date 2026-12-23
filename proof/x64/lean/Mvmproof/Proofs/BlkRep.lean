@@ -123,7 +123,7 @@ theorem ARep.block (h : ARep c K A m) (hz : c.room m 96) (hap : c.Apart) {o : BO
   refine (h1.finish (m' := m') (s' := ⟨A.s.reg, none, none, o.mem A.s.reg A.s.mem⟩) (ds := []) (s0' := ⟨vget m', none, none, m'.mem⟩)
     (k := fun _ => false) ⟨fun v hv hk' => ?_, fun x hx => ?_, rfl, rfl⟩ (fun _ _ _ => rfl) ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩
     r4 r5 (rg 13 (by decide) (fun _ => by decide))
-    (fun _ _ => rfl) (fun x hx => stack x hx.1 hx.2.1) fun x hx => out x (fun ho => ho.2 hx.1) (fun hg => hg.2 hx) (h.offO hz (hap x hx.1))).mono fun v _ hv => ?_
+    (fun _ _ => rfl) (fun x hx => stack x hx.1 hx.2.1) fun x hx => out x (fun ho => ho.2 hx.1) (fun hg => hg.2.1 hx) (h.offO hz (hap x hx.1))).mono fun v _ hv => ?_
   · have k' : K v = false ∧ (o.kn = true → v ≠ 16) := by simpa [kdef] using hk'
     show vget m' v = A.s.reg v
     cases hp : phys v with

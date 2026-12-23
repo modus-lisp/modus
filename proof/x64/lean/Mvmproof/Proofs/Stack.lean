@@ -31,6 +31,8 @@ structure Env where
   fs : UInt64 := 0
   /-- the kernel's answers, `kern i` the `i`-th call's -/
   kern : Nat → Ans := fun _ => { ret := 0 }
+  /-- which of `T` the collector's tables may be in: it writes there without the program's asking -/
+  tab : UInt64 → Prop := fun _ => True
 
 structure Ctx extends Env where
   n : Nat

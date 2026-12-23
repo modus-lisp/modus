@@ -19,7 +19,7 @@ namespace Mvmproof
 def Env.O (c : Env) (x : UInt64) : Prop := (x.toNat < c.lo ∨ c.hi ≤ x.toNat) ∧ ¬ c.T x
 
 /-- The collector's own tables: the handler stack's bytes are not the collector's. -/
-def Env.G (c : Env) (x : UInt64) : Prop := c.T x ∧ ¬ c.H x
+def Env.G (c : Env) (x : UInt64) : Prop := c.T x ∧ ¬ c.H x ∧ c.tab x
 
 /-- The collector's tables are outside the stack. -/
 def Env.Apart (c : Env) : Prop := ∀ x, c.T x → x.toNat < c.lo ∨ c.hi ≤ x.toNat
@@ -445,7 +445,7 @@ theorem ARep.gcPost (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) {o : Op
     hp.mem x ⟨by rw [hp.keeps.1]; exact hx.2, hT⟩ fun v hv => by rw [vslot_regs hp.keeps.2.1]; exact hx.1 v hv
   refine h.finish (ag.out o) (fun v hv hk => by rw [outS_reg]; exact hp.regs v hv hk) ?_ hp.keeps.1 hp.keeps.2.1 hp.keeps.2.2
     (fun x hx => by rw [outS_mem]; exact out x (h.out hz hx.1) fun g => hx.2 g.1)
-    (fun x hx => ?_) (fun x hx => by rw [out x (h.out hz hx.2.2) fun g => g.2 hx]; exact hT x hx.1)
+    (fun x hx => ?_) (fun x hx => by rw [out x (h.out hz hx.2.2) fun g => g.2.1 hx]; exact hT x hx.1)
   · unfold outS; rw [hm]; exact clobbered _ _
   · have hl := h.low
     rw [out x ⟨hx.2.2, hx.red h hz⟩ fun ht => by have := ha x ht.1; have := hx.1; have := hx.2.1; omega]

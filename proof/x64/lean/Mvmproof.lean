@@ -55,4 +55,8 @@ import Mvmproof.Proofs.Traps
 import Mvmproof.Proofs.Ctx
 import Mvmproof.Proofs.Call
 import Mvmproof.Proofs.Example
+import Mvmproof.Proofs.Others
+import Mvmproof.Proofs.Path
+import Mvmproof.Proofs.Weave
+import Mvmproof.Proofs.Pair
 import Mvmproof.Check

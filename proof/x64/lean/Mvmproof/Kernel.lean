@@ -16,7 +16,8 @@ A context switch leaves the stack: `restore-ctx` ends in a `jmp rax` into anothe
 stack, and this one goes on when something, some time, jumps back to a context saved here.  What
 runs between is outside too: its answer is the registers and the memory at that jump back
 (`X.landed`).  `ReachesK` may pass such a jump that way (`away`); a run that did has an `away` in
-its log, and a run without one is the machine's own, step by step.
+its log, and a run without one is the machine's own, step by step.  `weave` (`Proofs/Weave.lean`) puts
+several stacks' runs together into one run of the machine that passes nothing.
 
 The machine's `log` has what the kernel was asked, the last call first: the number, the six
 arguments, and the memory at the time (what a `write` writes is there).
@@ -34,11 +35,12 @@ structure KCall where
   a6 : UInt64
   deriving DecidableEq, Repr
 
-/-- The kernel's answer: the result, and the bytes it writes.  After a switch away: the bytes the others
-wrote, and the registers and the FS and GS bases as the jump back leaves them. -/
+/-- An answer from outside.  The kernel's: the result, and the bytes it writes (`wr`).  After a switch away:
+the bytes the others wrote (`oth`), and the registers and the FS and GS bases as the jump back leaves them. -/
 structure Ans where
   ret : UInt64
   wr : Nat → Option UInt8 := fun _ => none
+  oth : Nat → Option UInt8 := fun _ => none
   reg : Nat → UInt64 := fun _ => 0
   fs : UInt64 := 0
   gs : UInt64 := 0
@@ -50,6 +52,15 @@ structure Bases where
 
 /-- Memory after the kernel's writes. -/
 def Ans.put (a : Ans) (M : Nat → UInt8) : Nat → UInt8 := fun x => (a.wr x).getD (M x)
+
+/-- Memory after the others ran. -/
+def Ans.oput (a : Ans) (M : Nat → UInt8) : Nat → UInt8 := fun x => (a.oth x).getD (M x)
+
+/-- The answer to the call `c`: a `write` writes no memory. -/
+def Ans.on (a : Ans) (c : KCall) : Ans := if c.nr = 1 then { a with wr := fun _ => none } else a
+
+theorem Ans.on_wr {a : Ans} {c : KCall} {x : Nat} (h : a.wr x = none) : (a.on c).wr x = none := by
+  unfold Ans.on; split <;> first | rfl | exact h
 
 /-- The calls that return to the next instruction, the registers but RAX, RCX and R11, the FS and GS
 bases and the stack kept: not `rt_sigreturn`, `clone`, `vfork` and `clone3` (a child on another
@@ -66,11 +77,11 @@ def Bases.after (b : Bases) (c : KCall) (ret : UInt64) : Bases :=
   if c.nr = 158 ∧ ret = 0 then (if c.a1 = 0x1002 then { b with fs := c.a2 } else { b with gs := c.a2 }) else b
 
 /-- One call as the machine made it: the call, and memory then; or a reading of the time-stamp
-counter; or a switch away, through the save area at `a`, and memory then. -/
+counter; or a switch away, and the machine at its `jmp rax`: the registers loaded, R11 the save area. -/
 inductive KEv where
   | sys (c : KCall) (mem : Nat → UInt8)
   | tsc
-  | away (a : UInt64) (mem : Nat → UInt8)
+  | away (m : X)
 
 def X.sb (m : X) : Bases := ⟨m.fs, m.gs⟩
 
@@ -84,15 +95,17 @@ inductive Ev where
   | out (b : UInt8)
   /-- the clock read (`trap #x0310`) -/
   | clock
-  /-- `restore-ctx` of the area at `a`, the memory then `M` -/
-  | away (a : UInt64) (M : Nat → UInt8)
+  /-- `restore-ctx` of the area at `a`: what the program knows of the registers (by number) at the jump, the
+  memory and the bases then -/
+  | away (a : UInt64) (r : Nat → Option UInt64) (M : Nat → UInt8) (b : Bases)
 
 /-- The machine's call is the spec's: the memories agree on the program's bytes, `O`. -/
 def EvOk (O : UInt64 → Prop) : Ev → KEv → Prop
   | .call c M, .sys c' M' => c' = c ∧ ∀ x, O x → M' x.toNat = M x.toNat
   | .out b, .sys c' M' => c'.nr = 1 ∧ c'.a1 = 1 ∧ c'.a3 = 1 ∧ M' c'.a2.toNat = b
   | .clock, .tsc => True
-  | .away a M, .away a' M' => a' = a ∧ ∀ x, O x → M' x.toNat = M x.toNat
+  | .away a r M b, .away m => m.reg 11 = a ∧ (∀ p w, r p = some w → m.reg p = w) ∧
+      (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b
   | _, _ => False
 
 /-- The machine made the spec's calls. -/
@@ -112,7 +125,7 @@ def SysAt (code : List UInt8) (base : Nat) (m : X) (len : Nat) : Prop :=
 /-- Back from a call answered `a`: RAX the answer, RCX the next instruction's address, R11 (the
 flags word) and the flags anything, the bases what the call made them. -/
 def X.back (m : X) (len : Nat) (a : Ans) (r11 : UInt64) (zf sf cf of : Bool) : X :=
-  { m with rip := m.rip + len, zf := zf, sf := sf, cf := cf, of := of, mem := a.put m.mem,
+  { m with rip := m.rip + len, zf := zf, sf := sf, cf := cf, of := of, mem := (a.on m.kcall).put m.mem,
            reg := upd (upd (upd m.reg 1 (UInt64.ofNat (m.rip + len))) 11 r11) 0 a.ret,
            fs := (m.sb.after m.kcall a.ret).fs, gs := (m.sb.after m.kcall a.ret).gs }
 
@@ -131,7 +144,7 @@ def JmpAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
 
 /-- After another context's `jmp rax` back: its registers, bases and memory, RIP its RAX.  The flags and the FP registers are anything (`j`'s). -/
 def X.landed (m : X) (a : Ans) (j : X) : X :=
-  { j with rip := (a.reg 0).toNat, reg := a.reg, mem := a.put m.mem, fs := a.fs, gs := a.gs }
+  { j with rip := (a.reg 0).toNat, reg := a.reg, mem := a.oput m.mem, fs := a.fs, gs := a.gs }
 
 /-- RIP is at the float instruction `i`, `len` bytes. -/
 def SseAt (code : List UInt8) (base : Nat) (m : X) (i : FI) (len : Nat) : Prop :=
@@ -152,7 +165,7 @@ inductive ReachesK (κ : Nat → Ans) (code : List UInt8) (base : Nat) (P : X �
   | step {m l} : (∃ m' l', StepK κ code base m l m' l') →
       (∀ m' l', StepK κ code base m l m' l' → ReachesK κ code base P m' l') → ReachesK κ code base P m l
   | away {m l} : JmpAt code base m →
-      (∀ j, ReachesK κ code base P (m.landed (κ l.length) j) (.away (m.reg 11) m.mem :: l)) → ReachesK κ code base P m l
+      (∀ j, ReachesK κ code base P (m.landed (κ l.length) j) (.away m :: l)) → ReachesK κ code base P m l
 
 variable {κ : Nat → Ans} {code : List UInt8} {base : Nat}
 

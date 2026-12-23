@@ -492,7 +492,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    system call is: `restore-ctx` runs for real up to its last instruction, `jmp rax`, and there
    `ReachesK.away` goes to the state right after some other context's `jmp rax` back to a context
    saved on this stack.  What the others left (registers, memory) is one of the kernel's answers
-   (`Ans.reg`, `Ans.wr`), and the switch is an event of the log (`KEv.away`, `Ev.away`).  A run with no
+   (`Ans.reg`, `Ans.oth`), and the switch is an event of the log (`KEv.away`, `Ev.away`).  A run with no
    `away` in its log is a run of this machine, step by step.
 
    A run can end switched away (`Ends.away`): that end passes out through calls and tail calls, as a
@@ -502,12 +502,10 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    they were left; not the other registers (`kBack2`).  `Prog.lab` ties a saved address to its
    `save-ctx`, and `Placed.lab` to the bytes; imgcheck looks the address up.
 
-   **Assumed, not proved:**
+   **Assumed in `function_returns`, which is about one stack** (item 22 is about several):
    - that something switches back as described: `Runs.resume`'s premises on the answer (the address,
      RBP and RSP of a context saved in this frame);
    - that the others write nothing of this stack or of its handler window (`Env.aside`).
-   A theorem that weaves several stacks' runs into one run of the machine would discharge these; it is
-   not written.
    `%co-enter`'s own `arch_prctl(SET_FS)` just before its `restore-context` is item 21.
 
    Checked: 40 templates, none different; 200,000 runs on the CPU (the way in, the way back, the switch
@@ -533,7 +531,37 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    none wrong.  `fs_ok` (`Example.lean`) is `%ar-set-fs`'s shape: it returns with FS moved.
    No instruction more has a spec: every instruction of `%co-enter` had one, and no run could go through it.
 
-Left: the weave theorem above; and by count (14), in 9 functions:
+22. **Several stacks, one machine** (`weave`, `Proofs/Weave.lean`; `Others.lean`, `Path.lean`).  Item 20's
+   answers from outside are settled in advance; here they are what the other stacks did.  `Exe` is any run
+   of the machine with nothing outside but the kernel and the clock: `jmp rax` goes where RAX says.
+   The theorem: such a run gets to a step where the running stack's function is at its end, and that end is
+   the one its spec gives (`Post`, the statement of `function_returns`).
+
+   What its user shows is about the specs only (`Weave`).  `Chain` is where the specs' own switches can lead,
+   each handing on the registers, memory and bases the last one left.  From there:
+   - each function has a run (`runs`);
+   - a switch's RSP and address are those of a stack not yet begun, or it is into one that is away (`to`);
+   - the stack entered goes on from it (`stays`).
+
+   Not asked, but proved: that nobody wrote on a stack, or in its handler window, while it was away.  A run
+   holds whichever bytes are counted as the program's (`Runs.mono_T`), so it holds with another stack's
+   counted, and then says they are as they were (`Runs.kept`).
+
+   `pair_ok` (`Pair.lean`) is two stacks that switch to each other, from a start that exists (`pairStart`):
+   every run of the bytes returns 2, nothing assumed of the outside.
+
+   **What it does not cover:**
+   - threads running at once: it is one CPU, and nothing interrupts it (no signals);
+   - making a stack on the way: all of them, and their windows, are there at the start;
+   - stacks that share a handler window.  Coroutines and hosted actors have one each; the bare actors
+     (`net/actors.lisp`) were not checked;
+   - modus's own scheduler: `Weave` has been shown for the example only.
+
+   Changed on the way: `Exec` has no rule for `jmp rax`; an answer keeps the kernel's bytes (`wr`) and the
+   others' (`oth`) apart; a `restore-ctx` needs its area to be the program's; a run may stop at a switch it
+   does not follow (`Ends.off`).  No template changed.  Checked: the full build, templates, image and CPU runs as before.
+
+Left, by count (14), in 9 functions:
 
 - 6 traps: `#x0544` 2 (collect now), `#x0540` 2 (`clone`), `#x0520` (signal handlers), `#x0400`
   (AP-SCHEDULER).

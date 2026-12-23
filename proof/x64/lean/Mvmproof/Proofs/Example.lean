@@ -215,10 +215,11 @@ theorem swPlaced : Placed swProg false swCode 0x400000 (fun _ => 0x400000) (fun 
 /-- V1 and V4 are known. -/
 def swK : Nat → Bool := fun v => !(v == 1 || v == 4)
 
-/-- With 400 bytes of stack, V4 naming an area of the program's, and the outside switching back to
+/-- With 400 bytes of stack, V4 and V1 naming areas of the program's, and the outside switching back to
 what `save-ctx` put there, the function returns 2. -/
 theorem swRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) (hlo : E.lo + 400 < 2 ^ 64)
     (hO : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 4 + o + i.toUInt64))
+    (hT : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 1 + o + i.toUInt64))
     (hl : ∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) (ha : E.aside (E.kern 0))
     (h0 : (E.kern 0).reg 0 = 0x400034) (h5 : (E.kern 0).reg 5 = UInt64.ofNat (E.lo + 392)) (h4 : (E.kern 0).reg 4 = UInt64.ofNat (E.lo + 296)) :
     ∃ r Kr w, Runs E swProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none, b⟩ swK (.ret r Kr ⟨(E.kern 0).fs, (E.kern 0).gs⟩ w) ∧
@@ -234,24 +235,25 @@ theorem swRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) (hlo : 
     (.saveCtx (ip := 0x400034) (bp := UInt64.ofNat (E.lo + 392)) (sp := UInt64.ofNat (E.lo + 296)) rfl fit rfl (by decide) rfl rfl hO rfl
       (by rw [e2]) (by rw [e2, e6]; rfl) <|
       .op rfl fit rfl rfl (cn _ _ rfl) rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
-      .restoreCtx rfl fit rfl (by decide) rfl hl ha)
+      .restoreCtx rfl fit rfl (by decide) rfl hT hl ha)
     (Nat.le_refl _) rfl rfl (by decide) (show swProg.lab ((E.kern 0).reg 0) = _ by rw [h0]; rfl)
     (show ((E.kern 0).reg 5).toNat + 8 = _ by rw [h5, e2]) (Nat.le_refl _)
     (show ((E.kern 0).reg 4).toNat + frameBytes 0 + 8 * 0 = ((E.kern 0).reg 5).toNat by rw [h4, h5, e2, e6]; rfl)
     (.op rfl fit rfl rfl (cn _ _ rfl) rfl <| .brJump rfl fit rfl rfl trivial (by simp [uses]) rfl <|
       .op rfl fit rfl rfl (cm _ _ rfl) rfl <| .ret rfl fit rfl rfl) nofun, rfl, rfl⟩
 
-/-- The bytes, run: called with 400 bytes of stack and no handler armed, V4 naming the area, the code
+/-- The bytes, run: called with 400 bytes of stack and no handler armed, V4 and V1 naming the areas, the code
 switches away once and returns 2. -/
 theorem sw_ok {E : Env} (hap : E.Apart) (hw : E.Hw) {s : S} {b : Bases} {m : X} (hr : m.rip = 0x400000)
     (hE : Entry E 0 swK s [] b m) (hz : (m.reg 4).toNat = E.lo + 400) (h0 : read64 m.mem (E.fs + hDepth) = 0)
     (hO : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 4 + o + i.toUInt64))
+    (hT : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 1 + o + i.toUInt64))
     (hl : ∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) (ha : E.aside (E.kern 0))
     (k0 : (E.kern 0).reg 0 = 0x400034) (k5 : (E.kern 0).reg 5 = UInt64.ofNat (E.lo + 392)) (k4 : (E.kern 0).reg 4 = UInt64.ofNat (E.lo + 296)) :
     ReachesK E.kern swCode 0x400000 (fun m' _ =>
       m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧ m'.reg 0 = 2) m [] := by
   have hlo : E.lo + 400 < 2 ^ 64 := by have := toNat_lt64 (m.reg 4); omega
-  obtain ⟨r, Kr, w, h, hk, hv⟩ := swRuns E s [] b hlo hO hl ha k0 k5 k4
+  obtain ⟨r, Kr, w, h, hk, hv⟩ := swRuns E s [] b hlo hO hT hl ha k0 k5 k4
   refine (function_returns swPlaced hap hw nofun rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
     rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ (l := []) trivial).mono
       fun m' l' ⟨_, h1, h2, _, _, h5, _⟩ => ⟨h1, h2, ?_⟩

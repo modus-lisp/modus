@@ -193,9 +193,16 @@ inductive Ends where
   | thr (d : Nat) (s : S) (g : UInt64) (Kt : Nat → Bool) (B : Act) (KB : Nat → Bool) (w : List Ev)
   | exit (c : UInt64) (s : S) (w : List Ev)
   | away (n lo h : Nat) (r : Nat → UInt64) (M : Nat → UInt8) (b : Bases) (B : Act) (KB : Nat → Bool) (w : List Ev)
+  /-- not followed past the switch away at the head of `w`: the way back is not one this run goes on from -/
+  | off (w : List Ev)
 
 def Ends.log : Ends → List Ev
-  | .ret _ _ _ w | .thr _ _ _ _ _ _ w | .exit _ _ w | .away _ _ _ _ _ _ _ _ w => w
+  | .ret _ _ _ w | .thr _ _ _ _ _ _ w | .exit _ _ w | .away _ _ _ _ _ _ _ _ w | .off w => w
+
+/-- The ends that pass out through every caller. -/
+def Ends.quits : Ends → Prop
+  | .exit .. | .off _ => True
+  | _ => False
 
 /-- The same end, `d` handlers armed at some time on the way. -/
 def Ends.low (d : Nat) : Ends → Ends
@@ -230,7 +237,7 @@ def schedLock : UInt64 := 0x10000FC0
 
 /-- What the outside may write while this stack waits: not the stack, not its handler frames. -/
 def Env.aside (E : Env) (a : Ans) : Prop :=
-  ∀ x, a.wr x ≠ none → (x < E.lo ∨ E.hi ≤ x) ∧ ∀ y : UInt64, y.toNat = x → ¬ E.H y
+  ∀ x, a.oth x ≠ none → (x < E.lo ∨ E.hi ≤ x) ∧ ∀ y : UInt64, y.toNat = x → ¬ E.H y
 
 /-- Where a switch back lands, `B` the activation as it left: the registers are the switch's (RBX the
 one saved), the spill slots and the frame slots as they were, the bases `b`, the operand stack its `len` words of
@@ -245,8 +252,20 @@ def kBack2 (KB : Nat → Bool) : Nat → Bool := fun v => if spilled v then KB v
 /-- After a system call answered `a`: V0 and VR the result, the kernel's bytes written, the bases moved if
 that was the call. -/
 def Act.sysd (A : Act) (k : SysK) (a : Ans) : Act :=
-  { A with s := ⟨fun v => if v = 0 ∨ v = 16 then k.res a.ret else A.s.reg v, none, none, a.put A.s.mem⟩,
+  { A with s := ⟨fun v => if v = 0 ∨ v = 16 then k.res a.ret else A.s.reg v, none, none, (a.on (k.call A.s.reg)).put A.s.mem⟩,
            w := .call (k.call A.s.reg) A.s.mem :: A.w, fp := fun _ => none, sb := A.sb.after (k.call A.s.reg) a.ret }
+
+/-- What the program knows of the registers at the `jmp rax` of a `restore-ctx` from the area at `a`: the
+address, RBX, RSP and RBP it loads, and VA, VL, VN. -/
+def leftR (K : Nat → Bool) (s : S) (a : UInt64) : Nat → Option UInt64
+  | 0 => some (read64 s.mem (a + 0x28)) | 3 => some (read64 s.mem (a + 0x18))
+  | 4 => some (read64 s.mem a) | 5 => some (read64 s.mem (a + 0x38))
+  | 12 => known K s 17 | 14 => known K s 18 | 15 => known K s 19
+  | _ => none
+
+/-- The switch away as an event: the lock released. -/
+def Act.leave (A : Act) (K : Nat → Bool) (q : Nat) : Ev :=
+  .away (A.s.reg q) (leftR K A.s (A.s.reg q)) (write64 A.s.mem schedLock 0) A.sb
 
 /-- The words COPY-OVERFLOW-ARGS copies, from the nargs dword `w`: none when it is under 5 (as
 a signed dword), else `min w 121 - 4`. -/
@@ -300,14 +319,14 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.away n lo h r M b B KB w) →
       Runs E P gc f pc z A K (.away F.n lo h r M b A K w)
-  /-- the callee exits -/
-  | callX {f pc z A K F g c s w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.exit c s w) →
-      Runs E P gc f pc z A K (.exit c s w)
-  | callIndX {f pc z A K F j q g c s w} : P.fn f = some F → Fits F.n A.stack.length z →
+  /-- the callee exits, or is not followed -/
+  | callX {f pc z A K F g R} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) R → R.quits →
+      Runs E P gc f pc z A K R
+  | callIndX {f pc z A K F j q g R} : P.fn f = some F → Fits F.n A.stack.length z →
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.exit c s w) →
-      Runs E P gc f pc z A K (.exit c s w)
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) R → R.quits →
+      Runs E P gc f pc z A K R
   /-- with the handlers it armed disarmed -/
   | ret {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .ret →
       A.hd = A.hd0 → Runs E P gc f pc z A K (.ret A.s K A.sb A.w)
@@ -387,9 +406,14 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       Runs E P gc f pc z A K R
   /-- the others run, `E.kern`'s answer being what they leave -/
   | restoreCtx {f pc z A K F q} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.restoreCtx q) →
-      okReg q → K q = false → (∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) → E.aside (E.kern A.w.length) →
+      okReg q → K q = false → (∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (A.s.reg q + o + i.toUInt64)) →
+      (∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) → E.aside (E.kern A.w.length) →
       Runs E P gc f pc z A K (.away F.n A.hd A.hd (E.kern A.w.length).reg
-        ((E.kern A.w.length).put (write64 A.s.mem schedLock 0)) ⟨(E.kern A.w.length).fs, (E.kern A.w.length).gs⟩ A K (.away (A.s.reg q) (write64 A.s.mem schedLock 0) :: A.w))
+        ((E.kern A.w.length).oput (write64 A.s.mem schedLock 0)) ⟨(E.kern A.w.length).fs, (E.kern A.w.length).gs⟩ A K (A.leave K q :: A.w))
+  /-- the same, the run not followed past it -/
+  | restoreOff {f pc z A K F q} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.restoreCtx q) →
+      okReg q → K q = false → (∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (A.s.reg q + o + i.toUInt64)) →
+      (∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) → Runs E P gc f pc z A K (.off (A.leave K q :: A.w))
   /-- a run of this activation that switched away, and the switch back is to the `save-ctx` at `p`, in this
   frame: on from there, Vq 2 -/
   | resume {f pc z A K R F p q len lo h r M b B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
@@ -412,9 +436,9 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       Fits F.n (A.stack.length + 3) z → (∀ v, v < k.nargs → K v = false) → (k.call A.s.reg).nr = 231 →
       Runs E P gc f pc z A K (.exit (k.call A.s.reg).a1 A.s A.w)
   /-- a character out: V0 (its word gets the character's byte) and VR (the kernel's result) are
-  lost.  A `write` writes no memory -/
+  lost.  A `write` writes no memory (`Ans.on`) -/
   | serial {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .serial →
-      K 0 = false → (∀ x, (E.kern A.w.length).wr x = none) →
+      K 0 = false →
       Runs E P gc f (pc + 1) z { A with s := A.s.clobber, w := .out (sarW (A.s.reg 0) 1).toUInt8 :: A.w, fp := fun _ => none }
         (fun v => K v || v == 0 || v == 16) R →
       Runs E P gc f pc z A K R
@@ -534,12 +558,13 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
   | fp _ _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepFp_same hs).2.1] at this; exact this
-  | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ _ ih | trap _ _ _ _ _ _ _ _ ih | clock _ _ _ _ ih => exact fun e => ih e
+  | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ ih | trap _ _ _ _ _ _ _ _ ih | clock _ _ _ _ ih => exact fun e => ih e
   | saveCtx _ _ _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | restoreCtx | callA | callIndA => intro _ _ _ _ _ _ _ e; cases e
   | resume _ _ _ _ _ _ _ _ _ _ _ _ hd => exact fun e => hd _ _ _ _ _ _ _ e
   | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih => intro d s g Kt B KB w e; cases e; exact ih rfl
-  | ret | callX | callIndX | exit | sysX => intro _ _ _ _ _ _ _ e; cases e
+  | ret | exit | sysX | restoreOff => intro _ _ _ _ _ _ _ e; cases e
+  | callX _ _ _ _ hq | callIndX _ _ _ _ _ _ _ hq => intro _ _ _ _ _ _ _ e; subst e; exact hq.elim
   | tail _ _ _ _ _ ih => exact fun e => ih e
   | setjmp _ _ _ _ _ _ hn ih =>
     intro d s g Kt B KB w e

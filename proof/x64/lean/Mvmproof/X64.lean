@@ -1132,7 +1132,8 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   | dec {m d} : Exec next (.dec d) m
       (let r := m.reg d - 1
        { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x8000000000000000 })
-  | jmpReg {m r} : Exec next (.jmpReg r) m { m with rip := (m.reg r).toNat }
+  /-- `jmp rax` ends a context switch: it leaves the stack, and has no rule here (`Kernel.lean`) -/
+  | jmpReg {m r} : r ≠ 0 → Exec next (.jmpReg r) m { m with rip := (m.reg r).toNat }
   | xchg {m d s} : Exec next (.xchg d s) m { m with rip := next, reg := upd (upd m.reg d (m.reg s)) s (m.reg d) }
   | xchgM {m b x s} : Exec next (.xchgM b x s) m
       { m with rip := next, reg := upd m.reg s (read64 m.mem (m.reg b + x)), mem := write64 m.mem (m.reg b + x) (m.reg s) }
@@ -1378,7 +1379,7 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .dec d, m =>
     let r := m.reg d - 1
     some { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x8000000000000000 }
-  | .jmpReg r, m => some { m with rip := (m.reg r).toNat }
+  | .jmpReg r, m => if r = 0 then none else some { m with rip := (m.reg r).toNat }
   | .xchg d s, m => some { m with rip := next, reg := upd (upd m.reg d (m.reg s)) s (m.reg d) }
   | .xchgM b x s, m => some { m with rip := next, reg := upd m.reg s (read64 m.mem (m.reg b + x)), mem := write64 m.mem (m.reg b + x) (m.reg s) }
   | .loadGsAbs d a, m => some { m with rip := next, reg := upd m.reg d (read64 m.mem (m.gs + a)) }
@@ -1452,6 +1453,10 @@ theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = som
     split at h
     · cases h
     · cases h; exact .callReg (by assumption)
+  case jmpReg r =>
+    split at h
+    · cases h
+    · cases h; exact .jmpReg (by assumption)
   case sse i => exact absurd rfl (hi i)
   case idiv s =>
     split at h

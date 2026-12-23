@@ -137,7 +137,10 @@ theorem unlock_seg : Seg unlockT (fun m m' => m' = { m with rip := m'.rip, mem :
 
 /-- `restore-ctx` up to the jump: R11 the area, the lock released. -/
 theorem leave_run {q : Nat} (hh : HasAt code base a (ctxLoadT q) b) (hm : m.rip = a) :
-    Reaches code base (fun m' => JmpAt code base m' ∧ m'.reg 11 = vget m q ∧ m'.mem = write64 m.mem schedLock 0) m := by
+    Reaches code base (fun m' => JmpAt code base m' ∧ m'.reg 11 = vget m q ∧ m'.mem = write64 m.mem schedLock 0 ∧
+      m'.reg 0 = read64 m.mem (vget m q + 0x28) ∧ m'.reg 3 = read64 m.mem (vget m q + 0x18) ∧
+      m'.reg 4 = read64 m.mem (vget m q) ∧ m'.reg 5 = read64 m.mem (vget m q + 0x38) ∧
+      ∀ p, p ≠ 0 → p ≠ 3 → p ≠ 4 → p ≠ 5 → p ≠ 11 → m'.reg p = m.reg p) m := by
   obtain ⟨hb, he, rest, hd⟩ := hh
   unfold ctxLoadT at hd
   have ld : ∀ {d : Nat} (off : Int), R16 d → -2^31 ≤ off → off < 2^31 → Seg (eLoadM d 11 off) _ := fun off hd h1 h2 =>
@@ -149,15 +152,22 @@ theorem leave_run {q : Nat} (hh : HasAt code base a (ctxLoadT q) b) (hm : m.rip 
     (ld (d := 4) 0 (by decide) (by decide) (by decide))).seq unlock_seg code _ base a hb hd m hm).mono ?_
   rintro m6 ⟨r6, m5, ⟨m4, ⟨m3, ⟨m2, ⟨m1, ⟨r1, e1, -⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩
   have hd6 := drop_at hb hd
-  refine ⟨⟨by omega, by rw [r6, hd6]; rfl⟩, ?_, ?_⟩
-  · have g6 := congrArg X.reg h6; have g5 := congrArg X.reg h5; have g4 := congrArg X.reg h4
-    have g3 := congrArg X.reg h3; have g2 := congrArg X.reg h2
-    dsimp only at g6 g5 g4 g3 g2
-    rw [g6, g5, upd_ne (by decide), g4, upd_ne (by decide), g3, upd_ne (by decide), g2, upd_ne (by decide), r1, upd_eq]
-  · have g6 := congrArg X.mem h6; have g5 := congrArg X.mem h5; have g4 := congrArg X.mem h4
-    have g3 := congrArg X.mem h3; have g2 := congrArg X.mem h2
-    dsimp only at g6 g5 g4 g3 g2
-    rw [g6, g5, g4, g3, g2, e1]
+  have g6 := congrArg X.reg h6; have g5 := congrArg X.reg h5; have g4 := congrArg X.reg h4
+  have g3 := congrArg X.reg h3; have g2 := congrArg X.reg h2
+  have e6 := congrArg X.mem h6; have e5 := congrArg X.mem h5; have e4 := congrArg X.mem h4
+  have e3 := congrArg X.mem h3; have e2 := congrArg X.mem h2
+  dsimp only at g6 g5 g4 g3 g2 e6 e5 e4 e3 e2
+  have z : ∀ w : UInt64, w + wOfInt 0 = w := fun w => UInt64.add_zero w
+  have r2 : m2.reg 11 = vget m q := by rw [g2, upd_ne (by decide), r1, upd_eq]
+  have r3 : m3.reg 11 = vget m q := by rw [g3, upd_ne (by decide), r2]
+  have r4 : m4.reg 11 = vget m q := by rw [g4, upd_ne (by decide), r3]
+  have r5 : m5.reg 11 = vget m q := by rw [g5, upd_ne (by decide), r4]
+  refine ⟨⟨by omega, by rw [r6, hd6]; rfl⟩, by rw [g6, r5], by rw [e6, e5, e4, e3, e2, e1], ?_, ?_, ?_, ?_, fun p p0 p3 p4 p5 p11 => ?_⟩
+  · rw [g6, g5, upd_ne (by decide), g4, upd_ne (by decide), g3, upd_ne (by decide), g2, upd_eq, r1, upd_eq, e1]; rfl
+  · rw [g6, g5, upd_ne (by decide), g4, upd_ne (by decide), g3, upd_eq, r2, e2, e1]; rfl
+  · rw [g6, g5, upd_eq, r4, e4, e3, e2, e1, z]
+  · rw [g6, g5, upd_ne (by decide), g4, upd_eq, r3, e3, e2, e1]; rfl
+  · rw [g6, g5, upd_ne p4, g4, upd_ne p5, g3, upd_ne p3, g2, upd_ne p0, r1, upd_ne p11]
 
 /-- Where a switch back lands: `B` at `ml` the activation as it left, `m'` right after the jump back. -/
 theorem ARep.back2 {c : Ctx} {KB : Nat → Bool} {B : Act} {ml m' : X} {HM HMl M : Nat → UInt8} {r : Nat → UInt64} {len h : Nat} {b : Bases} {w : List Ev}

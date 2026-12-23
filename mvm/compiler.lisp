@@ -15718,10 +15718,14 @@
                                ;; Use typep check on *current-condition*
                                `(typep ,cc-sym ',type-spec))))
                            ;; Build handler body with variable binding
+                           ;; one value from a single-valued clause, as from the body
+                           ;; (see the normal path): (error () (progn (floor 7 2) 'y))
+                           ;; came back as (Y 1)
                            (handler-expr
-                            (if var
-                                `(let ((,var ,cc-sym)) ,@hbody)
-                                `(progn ,@hbody))))
+                            (let ((e (if var
+                                         `(let ((,var ,cc-sym)) ,@hbody)
+                                         `(progn ,@hbody))))
+                              (if (tail-form-is-values-p hbody) e `(values ,e)))))
                       (push (list type-check handler-expr) result)))
                   (nreverse result)))
                ;; NLX-transparency guard clause (see docstring): a block
@@ -15813,7 +15817,12 @@
                                               (and pop-var
                                                    (list `(%hc-barrier-pop ,pop-var))))
                                        *uwp-cleanups*)))
-            (compile-form body-form env dest))
+            (compile-form body-form env dest)
+            ;; A single-valued body ends with ONE value, as a function's epilogue
+            ;; makes sure: the count a call inside it left stood, and
+            ;; (handler-case (progn (floor 7 2) 'x)) came back as (X 1).
+            (unless (tail-form-is-values-p (list body-form))
+              (emit-ir :set-mv-count 1)))
           (emit-ir :trap #x0512)
           (%emit-setjmp-pops saved-temps)               ; the normal path's copies, discarded
           (emit-ir :br end-label)

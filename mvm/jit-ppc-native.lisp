@@ -45,7 +45,17 @@
    the dead buffer Open Firmware read the file into.")
 (defconstant +nppc-area-size+ #x01200000
   "18 MB, to #x04000000: a bare Mac's desk, every module translated, used 10.8 MB
-   (2026-12-09).  A full area only stops translation; the code still runs.")
+   (2026-12-09).  A full area only stops translation -- and what is refused then
+   is interpreted for good: see +NPPC-AREA2-ADDR+.")
+(defconstant +nppc-area2-addr+ #x0F000000
+  "The second code area, for when the first is full: the last 16 MB of the PowerPC
+   Mac's low window (boot-ppcmac.lisp +PPCMAC-LOW-WINDOW+), above the static
+   region and the gateway's RAM disk; IBAT5 makes it executable.  A desk with the
+   nostr gateway filled the first area in the middle of a TLS handshake, and the
+   record layer, interpreted, was too slow for any relay (2026-12-23).  Only where
+   the boot stub mapped the window.")
+(defconstant +nppc-area2-size+ #x00F00000
+  "15 MB: the window's top MB is build-cl-repl-common.lisp's *%DIRENT-BUF-ADDR*.")
 
 ;;; THE TIER'S STATE HAS NO INITIAL VALUES, on purpose (see jit-i386-native).
 (defvar *nppc-off*)
@@ -115,6 +125,17 @@
       (unless (eql a +nppc-area-addr+)
         (error "jit-ppc-native: mmap at #x~X failed: ~S" +nppc-area-addr+ a))))
   (setq *nppc-ptr* +nppc-area-addr+ *nppc-end* (+ +nppc-area-addr+ +nppc-area-size+)))
+
+(defun %nppc-next-area ()
+  "The first area is full: go on in the second.  NIL when there is none, or it
+   is the one that is full."
+  (when (and *ppc-mac-mode*
+             (< *nppc-end* +nppc-area2-addr+)
+             ;; the boot info's word for the window (+PPCMAC-BOOT-LOW-WINDOW+)
+             (= (mem-ref #x07F80048 :u32) #x0C000000))
+    (setq *nppc-ptr* +nppc-area2-addr+
+          *nppc-end* (+ +nppc-area2-addr+ +nppc-area2-size+))
+    t))
 
 (defun %nppc-root-set (v)
   "Point the root word at constant vector V: its raw (tagged) word, which the
@@ -472,6 +493,8 @@
             (return-from %nppc-translate-1 :again))
           (let* ((n (ppc-buffer-word-count buf)) (size (* 4 n))
                  (words (ppc-buffer-words buf)))
+            (when (and (> (+ base size) *nppc-end*) (%nppc-next-area))
+              (return-from %nppc-translate-1 :again))        ; at its address there
             (if (> (+ base size) *nppc-end*)
                 (setq *nppc-why* :area-full entries nil)
                 (progn
@@ -512,7 +535,7 @@
          (decoded (mapcar (lambda (f) (%nppc-decode (first m) (second f) (+ (second f) (third f))))
                           fns))
          (long (%nppc-seed-long decoded (make-hash-table))))
-    (loop repeat 4
+    (loop repeat 5
           do (let ((r (%nppc-translate-1 m fns decoded long)))
                (unless (eq r :again) (return r))))))
 

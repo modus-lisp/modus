@@ -37,8 +37,9 @@
 ;;;;   #x07C00000..#x07D00000  USB's DMA: OHCI's HCCA, descriptors, buffers
 ;;;;   #x07D00000..#x07D10000  the mutex arena (%BARE-SYNC-ARENA)
 ;;;;   #x07E00000, #x07F00000  the CLI's scratch pages
-;;;;   #x0C000000..#x10000000  the low window (+PPCMAC-LOW-WINDOW+, DBAT5): with the
-;;;;                           224 MB heap only -- the static region, the gateway's disk
+;;;;   #x0C000000..#x10000000  the low window (+PPCMAC-LOW-WINDOW+, DBAT5 + IBAT5): with
+;;;;                           the 224 MB heap only -- the static region (16 MB), the
+;;;;                           gateway's disk (32 MB), the second native code area (15 MB)
 ;;;;   #x10000000..            the heap: +PPCMAC-HEAP-SIZE-G4E-BIG+ (224 MB) on a G4e
 ;;;;                           with 640 MB or more, +PPCMAC-HEAP-SIZE-G4E+ (128 MB) on a G4e,
 ;;;;                           +PPCMAC-HEAP-SIZE+ (64 MB) on a G3 / 7400
@@ -651,6 +652,10 @@
         ;; G4e map below uses): where Lisp keeps what no collector may move
         (li +ppc-r3+ (logior +ppcmac-low-window+ 2)) (ppcmac-mtspr buf 571 +ppc-r3+)   ; DBAT5L
         (li +ppc-r3+ (logior +ppcmac-low-window+ #x7FF)) (ppcmac-mtspr buf 570 +ppc-r3+) ; DBAT5U: 64 MB
+        ;; and executable (IBAT5, the same pair): its last 16 MB is the native tier's
+        ;; second code area (jit-ppc-native.lisp +NPPC-AREA2-ADDR+)
+        (li +ppc-r3+ (logior +ppcmac-low-window+ 2)) (ppcmac-mtspr buf 563 +ppc-r3+)   ; IBAT5L
+        (li +ppc-r3+ (logior +ppcmac-low-window+ #x7FF)) (ppcmac-mtspr buf 562 +ppc-r3+) ; IBAT5U
         (li +ppc-r3+ +ppcmac-boot-info+) (li +ppc-r4+ +ppcmac-low-window+)
         (ppc-emit-stw buf +ppc-r4+ +ppc-r3+ +ppcmac-boot-low-window+)
         (ppc-emit-label buf done6))

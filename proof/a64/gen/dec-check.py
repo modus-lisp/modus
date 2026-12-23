@@ -26,6 +26,15 @@ def norm(addr, w, mn, ops):
         v = imm(xs[0])
         if len(xs) > 1 and xs[1] == 'lsl #12': v <<= 12
         return 'imm %d' % (v & M)
+    CC = ['eq','ne','cs','cc','mi','pl','vs','vc','hi','ls','ge','lt','gt','le','al','nv']
+    if mn == 'add' and len(a) > 3 and a[2][0] == 'x':
+        return 'addlsl %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), imm(a[3].replace('lsl', '')))
+    if mn == 'ubfiz': return 'ubfiz %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), imm(a[2]), imm(a[3]))
+    if mn == 'csel': return 'csel %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), CC.index(a[3]))
+    if mn in ('ldur', 'ldurb', 'ldurh'):
+        m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
+        sz = {'ldurb': 0, 'ldurh': 1}.get(mn, 2 if a[0][0] == 'w' else 3)
+        return 'ldur%d %d %d %d' % (sz, reg(a[0].replace('w', 'x'), 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
     if mn in ('add', 'sub', 'adds', 'subs'):
         o = 'reg %d' % reg(a[2], 0) if a[2].startswith('x') or a[2] == 'xzr' else immop(a[2:])
         return '%s %d %d %s' % (mn, reg(a[0], 1), reg(a[1], 1), o)

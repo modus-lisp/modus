@@ -71,7 +71,21 @@ Each theorem has one of four forms: `Impl` (writes a register), `ImplC` (sets `c
 conditional branch: the template is a prefix then `b.cond c`, and `c` holds exactly when the
 spec jumps), or the unconditional `b`.
 
-## 2. Later
+## 2. Slice 2: heap reads and type tests
 
-As in mvmproof: memory ops, allocation, GC checks, calls and frames, then a whole-image check
+`car cdr obj-ref aref load obj-tag consp atom obj-subtag array-len`.  **Done (2026-12-23).**
+
+| file | proves |
+|---|---|
+| `Seg` | `Seg` now says "in some number of steps", so a template can jump forward inside itself |
+| `Heap` | the new instructions, `seg_bif`/`seg_skip` (internal jumps), `MemRep` (the MVM's memory is the machine's outside the spill slots), `seg_rrB` (the arm around a body) |
+| `Reads` | one theorem per op, in the form `ImplH` |
+| `Slice2` | `slice2`: all of them, with the vregs each reads and writes |
+
+`consp` and `atom` also use x9, x10 and x14, and read NIL from VN (`Op.ok` rules out VN as the
+destination).
+
+## 3. Later
+
+As in mvmproof: memory writes, allocation, GC checks, calls and frames, then a whole-image check
 (`Placed`) of the hosted AArch64 CLI.

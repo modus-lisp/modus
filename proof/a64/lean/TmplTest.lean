@@ -49,6 +49,16 @@ def parseOp (name : String) (a : List Nat) : Option Op :=
   | "bvs", [] => some .bvs
   | "bnull", [r] => some (.bnull r)
   | "bnnull", [r] => some (.bnnull r)
+  | "car", [d, r] => some (.car d r)
+  | "cdr", [d, r] => some (.cdr d r)
+  | "objtag", [d, r] => some (.objTag d r)
+  | "consp", [d, r] => some (.consp d r)
+  | "atom", [d, r] => some (.atom d r)
+  | "objsubtag", [d, r] => some (.objSubtag d r)
+  | "arraylen", [d, r] => some (.arrayLen d r)
+  | "objref", [d, o, i] => some (.objRef d o i)
+  | "load", [d, a, w] => some (.load d a w)
+  | "aref", [d, o, i] => some (.aref d o i)
   | _, _ => none
 
 def hexVal (s : String) : Nat :=
@@ -77,6 +87,8 @@ def pick (seed : UInt64) (i : Nat) : UInt64 :=
   | 2 => 0x8000000000000000 + r % 4
   | 3 => 0x7FFFFFFFFFFFFFFF - r % 4
   | 4 => 0 - r % 8
+  | 5 => 0xDEAD1009
+  | 6 => (r / 16) * 16 + (if r % 2 = 0 then 9 else 1)
   | _ => r
 
 def randA (seed : UInt64) (base : Nat) : A :=
@@ -105,25 +117,51 @@ def alias (d : Nat) : Option Nat := if d = 0 then some 16 else if d = 16 then so
 def dests : Op → List Nat
   | .mov d _ | .li d _ | .add d _ _ | .sub d _ _ | .adds d _ _ | .subs d _ _ | .band d _ _
   | .bor d _ _ | .bxor d _ _ | .neg d _ | .inc d | .dec d | .shl d _ _ | .shr d _ _
-  | .sar d _ _ => [d]
+  | .sar d _ _ | .car d _ | .cdr d _ | .objTag d _ | .consp d _ | .atom d _ | .objSubtag d _
+  | .arrayLen d _ | .objRef d _ _ | .load d _ _ | .aref d _ _ => [d]
   | _ => []
+
+/-- Run until the PC is at `stop` (a template may jump over some of its words). -/
+def runTo (code : List UInt32) (base stop : Nat) : Nat → A → Option A
+  | 0, m => if m.pc.toNat = stop then some m else none
+  | k + 1, m => if m.pc.toNat = stop then some m else (mstep code base m).bind (runTo code base stop k)
+
+/-- `consp` and `atom` also compute in x9, x10 and x14. -/
+def temps : Op → List Nat
+  | .consp .. | .atom .. => [9, 10, 14]
+  | _ => []
+
+def internal : Op → Bool
+  | .objSubtag .. | .arrayLen .. => true
+  | _ => false
 
 def check (o : Op) (code : List UInt32) (seed : UInt64) : List String := Id.run do
   let base := 0x400000
   let m := randA seed base
+  -- a source equal to NIL now and then (VN is x26)
+  let m := match o with
+    | .consp _ r | .atom _ r => if seed % 4 = 0 then
+        (match phys r with | some p => { m with reg := fun q => if q = p then m.reg 26 else m.reg q } | none => m) else m
+    | _ => m
   let s := toS m
   let (s', jumped) := match step s o with
     | .next s' => (s', false)
     | .jump s' => (s', true)
     | _ => (s, false)
   if (match step s o with | .next _ | .jump _ => false | _ => true) then return []
-  let some m' := run code base code.length m | return ["no run"]
+  let some m' := (if internal o then runTo code base (base + 4 * code.length) code.length m
+    else run code base code.length m) | return ["no run"]
+  -- NIL's own register is not a destination (`Op.ok`)
+  match o with
+  | .consp 19 _ | .atom 19 _ => return []
+  | _ => pure ()
   let mut errs : List String := []
   let killed := (dests o).filterMap alias
   for v in (List.range 20) do
     if killed.contains v then continue
     if vget m' v != s'.reg v then errs := s!"V{v} {vget m' v} want {s'.reg v}" :: errs
   for r in [9, 10, 11, 12, 13, 14, 15, 18, 27, 28, 29, 30] do
+    if (temps o).contains r then continue
     if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
   if m'.sp != m.sp then errs := "sp changed" :: errs
   match s'.cc with

@@ -3,10 +3,10 @@ import A64proof.Proofs.Word
 import Mvmproof.Proofs.Mem
 
 /-!
-# Straight-line code
+# Code segments
 
-`Seg c R`: wherever the words `c` sit in the code, a state at the first runs `c.length`
-steps to the word after the last, and `R` holds between the two states.  Composed with
+`Seg c R`: wherever the words `c` sit in the code, a state at the first runs, in some number of
+steps, to the word after the last, and `R` holds between the two states.  Composed with
 `Seg.seq`; one instruction is `seg_one` (from its decode lemma).
 -/
 
@@ -16,7 +16,7 @@ open Mvmproof
 def Seg (c : List UInt32) (R : A → A → Prop) : Prop :=
   ∀ (code : List UInt32) (base i : Nat) (m : A), m.pc.toNat = base + 4 * i →
     base + 4 * (i + c.length) < 2 ^ 64 → c <+: code.drop i →
-    ∃ m', run code base c.length m = some m' ∧ m'.pc.toNat = base + 4 * (i + c.length) ∧ R m m'
+    ∃ n m', run code base n m = some m' ∧ m'.pc.toNat = base + 4 * (i + c.length) ∧ R m m'
 
 theorem run_add (code : List UInt32) (base : Nat) (a b : Nat) (m : A) :
     run code base (a + b) m = (run code base a m).bind (run code base b) := by
@@ -31,23 +31,23 @@ theorem run_add (code : List UInt32) (base : Nat) (a b : Nat) (m : A) :
 
 theorem Seg.mono {c : List UInt32} {R Q : A → A → Prop} (h : Seg c R) (hq : ∀ m m', R m m' → Q m m') :
     Seg c Q := fun code base i m hp hb hc => by
-  obtain ⟨m', hr, hp', hR⟩ := h code base i m hp hb hc
-  exact ⟨m', hr, hp', hq _ _ hR⟩
+  obtain ⟨n, m', hr, hp', hR⟩ := h code base i m hp hb hc
+  exact ⟨n, m', hr, hp', hq _ _ hR⟩
 
 theorem seg_nil : Seg [] (fun m m' => m' = m) := fun code base i m hp _ _ =>
-  ⟨m, rfl, by simpa using hp, rfl⟩
+  ⟨0, m, rfl, by simpa using hp, rfl⟩
 
 theorem Seg.seq {c1 c2 : List UInt32} {R1 R2 : A → A → Prop} (h1 : Seg c1 R1) (h2 : Seg c2 R2) :
     Seg (c1 ++ c2) (fun m m'' => ∃ m', R1 m m' ∧ R2 m' m'') := fun code base i m hp hb hc => by
   simp only [List.length_append] at hb ⊢
   have hc1 : c1 <+: code.drop i := (List.prefix_append c1 c2).trans hc
-  obtain ⟨m1, hr1, hp1, hR1⟩ := h1 code base i m hp (by omega) hc1
+  obtain ⟨n1, m1, hr1, hp1, hR1⟩ := h1 code base i m hp (by omega) hc1
   have hc2 : c2 <+: code.drop (i + c1.length) := by
     obtain ⟨t, ht⟩ := hc
     refine ⟨t, ?_⟩
     rw [← List.drop_drop, ← ht, List.append_assoc, List.drop_left]
-  obtain ⟨m2, hr2, hp2, hR2⟩ := h2 code base (i + c1.length) m1 hp1 (by omega) hc2
-  refine ⟨m2, ?_, by rw [hp2]; omega, m1, hR1, hR2⟩
+  obtain ⟨n2, m2, hr2, hp2, hR2⟩ := h2 code base (i + c1.length) m1 hp1 (by omega) hc2
+  refine ⟨n1 + n2, m2, ?_, by rw [hp2]; omega, m1, hR1, hR2⟩
   rw [run_add, hr1]; exact hr2
 
 /-- One instruction that falls through. -/
@@ -62,8 +62,8 @@ theorem seg_one {w : UInt32} {i : I} (hd : decode w.toNat = some i)
   have hf : fetch code base m.pc.toNat = some w := by
     unfold fetch; rw [if_pos (by omega)]
     rw [show (m.pc.toNat - base) / 4 = j by omega]; exact hw
-  refine ⟨exec i m, ?_, ?_, rfl⟩
-  · simp only [List.length_singleton, run, mstep, hf]
+  refine ⟨1, exec i m, ?_, ?_, rfl⟩
+  · simp only [run, mstep, hf]
     simp [hd]
   · rw [hpc, toNat_add]; simp only [List.length_singleton, UInt64.reduceToNat] at hb ⊢; omega
 

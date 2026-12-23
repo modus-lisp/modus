@@ -58,6 +58,16 @@ def eTstImm (n immr imms : Nat) : UInt32 :=
 /-- B / B.cond with an unresolved (zero) offset. -/
 def eB : UInt32 := enc 0x14000000
 def eBcond (c : Nat) : UInt32 := enc (0x54000000 + c)
+/-- B / B.cond over `k` words from here: the jumps inside a template. -/
+def eBTo (k : Nat) : UInt32 := enc (0x14000000 + k)
+def eBcondTo (c k : Nat) : UInt32 := enc (0x54000000 + k * 32 + c)
+/-- UBFIZ Xd, Xn, #1, #w: the low `w` bits, as a fixnum. -/
+def eTagBits (d n w : Nat) : UInt32 := eUbfm d n 63 (w - 1)
+def eAddLsl (d n m k : Nat) : UInt32 := enc (0x8B000000 + m * 65536 + k * 1024 + n * 32 + d)
+def eCsel (d n m c : Nat) : UInt32 := enc (0x9A800000 + m * 65536 + c * 4096 + n * 32 + d)
+/-- LDUR of `2 ^ sz` bytes; `off9` is the offset's 9-bit field. -/
+def eLdur (sz t n off9 : Nat) : UInt32 :=
+  enc (0x38400000 + sz * 1073741824 + off9 * 4096 + n * 32 + t)
 
 def eMovReg (d m : Nat) : UInt32 := eOrrReg d 31 m
 def eLsl (d n k : Nat) : UInt32 :=
@@ -124,6 +134,29 @@ def tstMask (i : Nat) : Option (Nat × Nat) :=
     if m < 64 then some (0, m - 1) else none
   else none
 
+/-- Vd's register, or `sc`. -/
+def dregS (sc v : Nat) : Nat := (phys v).getD sc
+
+/-- Vs into x16 if spilled, then `body pd ps`, then the store; a spilled Vd is computed in `sc`. -/
+def rrB (sc : Nat) (body : Nat → Nat → List UInt32) (d r : Nat) : List UInt32 :=
+  (ensureSrc r 16).1 ++ body (dregS sc d) (ensureSrc r 16).2 ++
+    (if (phys d).isNone then storeDst sc d else [])
+
+/-- `consp` (`c` = 0, EQ) and `atom` (`c` = 1, NE). -/
+def typeBody (c pd p : Nat) : List UInt32 :=
+  [eMovz 10 15 0, eAndReg 9 p 10, eSubsReg 31 p 26, eCsel 9 31 9 0, eSubsImm 31 9 1,
+   eMovz 14 0x1009 0, eMovk 14 0xDEAD 1, eCsel pd 14 26 c]
+
+/-- The tag guard of `obj-subtag` and `array-len`: `rd` when `p` is an object, else 0. -/
+def objBody (rd : Nat → List UInt32) (pd p : Nat) : List UInt32 :=
+  let r := rd pd
+  [eTagBits 17 p 4, eSubsImm 31 17 18, eBcondTo 1 (r.length + 7), eMovz 17 0x1009 0, eMovk 17 0xDEAD 1,
+   eSubsReg 31 p 17, eBcondTo 0 (r.length + 3), eLdur 3 17 p 503] ++ r ++ [eBTo 2, eMovz pd 0 0]
+
+def objRefBody (idx pd p : Nat) : List UInt32 :=
+  if 8 * idx + 7 ≤ 255 then [eLdur 3 pd p (8 * idx + 7)]
+  else loadImm 17 (8 * idx + 7) ++ [eAddReg 17 p 17, eLdur 3 pd 17 0]
+
 def emit : Op → List UInt32
   | .mov d r => let (c, p) := ensureSrc r 16; c ++ storeDst p d
   | .li d imm =>
@@ -174,6 +207,18 @@ def emit : Op → List UInt32
   | .bvs => [eBcond 6]
   | .bnull r => let (c, p) := ensureSrc r 16; c ++ [eSubsReg 31 p 26, eBcond 0]
   | .bnnull r => let (c, p) := ensureSrc r 16; c ++ [eSubsReg 31 p 26, eBcond 1]
+  | .car d r => rrB 16 (fun pd p => [eLdur 3 pd p 511]) d r
+  | .cdr d r => rrB 16 (fun pd p => [eLdur 3 pd p 7]) d r
+  | .objTag d r => rrB 16 (fun pd p => [eTagBits pd p 4]) d r
+  | .load d a w => rrB 17 (fun pd p => [eLdur w pd p 0]) d a
+  | .objRef d o idx => rrB 17 (objRefBody idx) d o
+  | .consp d r => rrB 17 (typeBody 0) d r
+  | .atom d r => rrB 17 (typeBody 1) d r
+  | .objSubtag d r => rrB 16 (objBody fun pd => [eTagBits pd 17 8]) d r
+  -- the tag guard: modus branch a64-array-len-guard
+  | .arrayLen d r => rrB 16 (objBody fun pd => [eLsr 17 17 8, eLsl pd 17 1]) d r
+  | .aref d o i =>
+    (ensureSrc i 17).1 ++ rrB 16 (fun pd p => [eAddLsl 16 p (ensureSrc i 17).2 2, eLdur 3 pd 16 7]) d o
   | _ => []
 
 end A64proof

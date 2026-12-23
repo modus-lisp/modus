@@ -11,3 +11,6 @@ import A64proof.Proofs.Cmp
 import A64proof.Proofs.Move
 import A64proof.Proofs.CmpImm
 import A64proof.Proofs.Slice1
+import A64proof.Proofs.Heap
+import A64proof.Proofs.Reads
+import A64proof.Proofs.Slice2

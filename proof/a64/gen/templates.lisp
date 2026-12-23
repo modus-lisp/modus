@@ -7,8 +7,10 @@
 ;;;; Settings: the hosted AArch64 CLI's build-time translation (build-aarch64-cli.lisp).
 (defvar *modus* (second sb-ext:*posix-argv*))
 (defvar *out* (third sb-ext:*posix-argv*))
-(let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
-  (load (concatenate 'string *modus* "/lib/load-mvm.lisp")))
+;; Skipped when this runs in a core that has it already (mkcore.sh).
+(unless (find-package :modus.mvm)
+  (let ((*standard-output* (make-broadcast-stream)) (*error-output* (make-broadcast-stream)))
+    (load (concatenate 'string *modus* "/lib/load-mvm.lisp"))))
 (in-package :modus.mvm)
 (setf *aarch64-stack-align-16* t *aarch64-linux-mode* t *aarch64-yield-nop* t
       *aarch64-fn-align-offset* 120 *aarch64-gc-bitmap-enabled* t *aarch64-gc-native-mcgc* t)
@@ -65,6 +67,16 @@
     (dolist (e `((cmpimm ,+op-cmp-imm+) (testimm ,+op-test-imm+)))
       (dolist (a *regs*) (dolist (imm '(0 1 2 127 128 4095 4096 #x7FFFFFFF #x80000000 #xFFFFFFFF))
         (out (first e) (list a imm) (tmpl (second e) (list a imm))))))
+    ;; slice 2: heap reads and type tests
+    (dolist (e `((car ,+op-car+) (cdr ,+op-cdr+) (objtag ,+op-obj-tag+) (consp ,+op-consp+)
+                 (atom ,+op-atom+) (objsubtag ,+op-obj-subtag+) (arraylen ,+op-array-len+)))
+      (dolist (d *regs*) (dolist (a *regs*)
+        (out (first e) (list d a) (tmpl (second e) (list d a))))))
+    (dolist (d *regs*) (dolist (a *regs*)
+      (dolist (i '(0 1 15 16 31 32 255))
+        (out 'objref (list d a i) (tmpl +op-obj-ref+ (list d a i))))
+      (dotimes (w 4) (out 'load (list d a w) (tmpl +op-load+ (list d a w))))
+      (dolist (i *regs*) (out 'aref (list d a i) (tmpl +op-aref+ (list d a i))))))
     (dolist (e `((br ,+op-br+) (beq ,+op-beq+) (bne ,+op-bne+) (blt ,+op-blt+) (bge ,+op-bge+)
                  (ble ,+op-ble+) (bgt ,+op-bgt+) (bvs ,+op-bvs+)))
       (out (first e) nil (tmpl (second e) (list 0) :branch t)))))

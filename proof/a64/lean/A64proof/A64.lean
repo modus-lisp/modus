@@ -20,10 +20,10 @@ The code is not in `mem`: it is a word list `code` fetched at address `base`.
 
 Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, optionally
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
-UBFM/SBFM in their LSL/LSR/ASR forms; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
+UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k; CSEL; LDUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
 offset); B; B.cond.  Any other word does not decode, so it has no step.
 
-Not modelled: the 32-bit (`sf = 0`) forms, nonzero shift amounts in register operands,
+Not modelled: the 32-bit (`sf = 0`) forms, other shifts in register operands,
 alignment checks (SP alignment, unaligned access), faults, PSTATE beyond NZCV.
 -/
 
@@ -75,6 +75,14 @@ inductive I where
   | lsl (d n k : Nat)
   | lsr (d n k : Nat)
   | asr (d n k : Nat)
+  /-- UBFIZ: the low `w` bits of Xn at bit `lsb`, zeros elsewhere (a UBFM alias) -/
+  | ubfiz (d n lsb w : Nat)
+  /-- ADD Xd, Xn, Xm, LSL #k (k > 0) -/
+  | addlsl (d n m k : Nat)
+  /-- CSEL Xd, Xn, Xm, cond -/
+  | csel (d n m cond : Nat)
+  /-- LDUR (unscaled): `2 ^ sz` bytes at [Xn|SP, #off], zero-extended into Xt -/
+  | ldur (sz t n : Nat) (off : Int)
   /-- MOVZ/MOVN/MOVK: `imm16` at half-word `hw` -/
   | movz (d imm hw : Nat)
   | movn (d imm hw : Nat)
@@ -146,6 +154,7 @@ def decode (w : Nat) : Option I :=
     let imms := fld w 10 6
     if fld w 22 1 = 1 ∧ imms = 63 then some (.lsr d n immr)
     else if fld w 22 1 = 1 ∧ imms + 1 = immr then some (.lsl d n (63 - imms))
+    else if fld w 22 1 = 1 ∧ imms < immr then some (.ubfiz d n (64 - immr) (imms + 1))
     else none
   else if fld w 23 9 = 0b100100110 then   -- SBFM (sf=1 opc=00), N = 1
     if fld w 22 1 = 1 ∧ fld w 10 6 = 63 then some (.asr d n (fld w 16 6)) else none
@@ -160,6 +169,12 @@ def decode (w : Nat) : Option I :=
   else if fld w 26 6 = 0b000101 then some (.b (sext (fld w 0 26) 26))
   -- B.cond: 01010100 imm19 0 cond
   else if top8 = 0b01010100 ∧ fld w 4 1 = 0 then some (.bcond (fld w 0 4) (sext (fld w 5 19) 19))
+  -- ADD (shifted register), LSL #imm6, not 0 (that is the first case)
+  else if fld w 21 11 = 0b10001011000 then some (.addlsl d n (fld w 16 5) (fld w 10 6))
+  -- CSEL: 1 00 11010100 Rm cond 00 Rn Rd
+  else if fld w 21 11 = 0b10011010100 ∧ fld w 10 2 = 0 then some (.csel d n (fld w 16 5) (fld w 12 4))
+  -- LDUR: size 111000 01 0 imm9 00 Rn Rt
+  else if fld w 21 9 = 0b111000010 ∧ fld w 10 2 = 0 then some (.ldur (fld w 30 2) d n (sext (fld w 12 9) 9))
   else none
 
 /-! ## Semantics -/
@@ -220,6 +235,10 @@ def exec (i : I) (m : A) : A :=
   | .lsl d n k => m4.wz d (m.rz n <<< k.toUInt64)
   | .lsr d n k => m4.wz d (m.rz n >>> k.toUInt64)
   | .asr d n k => m4.wz d (sarW (m.rz n) k)
+  | .ubfiz d n lsb w => m4.wz d (UInt64.ofNat ((m.rz n).toNat % 2 ^ w * 2 ^ lsb))
+  | .addlsl d n r k => m4.wz d (m.rz n + (m.rz r <<< k.toUInt64))
+  | .csel d n r c => m4.wz d (if m.cond c then m.rz n else m.rz r)
+  | .ldur sz t n off => m4.wz t (readZ m.mem (m.rs n + UInt64.ofInt off) (2 ^ sz))
   | .movz d imm hw => m4.wz d (UInt64.ofNat (imm * 2 ^ (16 * hw)))
   -- NOT(imm16 << 16*hw), as 2^64 - 1 minus it
   | .movn d imm hw => m4.wz d (UInt64.ofNat (2 ^ 64 - 1 - imm * 2 ^ (16 * hw)))

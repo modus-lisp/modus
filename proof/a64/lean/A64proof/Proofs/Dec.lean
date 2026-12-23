@@ -90,7 +90,7 @@ theorem dec_asr {k : Nat} (hd : d < 32) (hn : n < 32) (hk : k < 64) :
 theorem dec_ubfm {immr imms : Nat} (hd : d < 32) (hn : n < 32) (hr : immr < 64) (hs : imms < 64) :
     decode (eUbfm d n immr imms).toNat =
       if imms = 63 then some (.lsr d n immr) else if imms + 1 = immr then some (.lsl d n (63 - imms))
-      else none := by
+      else if imms < immr then some (.ubfiz d n (64 - immr) (imms + 1)) else none := by
   unfold eUbfm
   rw [enc_toNat (by omega)]
   unfold decode

@@ -31,7 +31,7 @@ structure Env where
   /-- the CPU's own words' base (GS) -/
   gs : UInt64 := 0
   /-- the kernel's answers, `kern i` the `i`-th call's -/
-  kern : Nat → Ans := fun _ => ⟨0, fun _ => none⟩
+  kern : Nat → Ans := fun _ => { ret := 0 }
 
 structure Ctx extends Env where
   n : Nat
@@ -93,6 +93,29 @@ theorem rd_other (M : Nat → UInt8) {a b : UInt64} (v : UInt64) (ha : a.toNat +
 theorem rd_congr {M M' : Nat → UInt8} {a : UInt64} (ha : a.toNat + 8 ≤ 2 ^ 64)
     (h : ∀ x, a.toNat ≤ x → x < a.toNat + 8 → M x = M' x) : read64 M a = read64 M' a :=
   read64_agree fun i hi => h _ (by rw [UInt64.toNat_add, toU hi]; omega) (by rw [UInt64.toNat_add, toU hi]; omega)
+
+/-- A word written back over itself changes nothing. -/
+theorem write64_same (M : Nat → UInt8) (a : UInt64) : write64 M a (read64 M a) = M := by
+  funext x
+  unfold write64
+  split
+  · next h =>
+    obtain ⟨h1, h2⟩ := h
+    have hx : (a + (UInt64.ofNat x - a)).toNat = x := by
+      rw [show a + (UInt64.ofNat x - a) = UInt64.ofNat x by rw [UInt64.add_comm, UInt64.sub_add_cancel], UInt64.toNat_ofNat',
+        Nat.mod_eq_of_lt h2]
+    generalize UInt64.ofNat x - a = i at h1 hx
+    rw [← hx]
+    have hb : ∀ j : UInt64, (M (a + j).toNat).toNat < 256 := fun j => (M _).toNat_lt
+    have h0 := hb 0; have h1' := hb 1; have h2' := hb 2; have h3 := hb 3
+    have h4 := hb 4; have h5 := hb 5; have h6 := hb 6; have h7 := hb 7
+    have hi : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5 ∨ i = 6 ∨ i = 7 := by
+      simp only [← UInt64.toNat_inj, UInt64.reduceToNat]; omega
+    apply UInt8.toNat_inj.mp
+    rcases hi with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      simp only [read64, UInt64.reduceMul, UInt64.toNat_toUInt8, UInt64.toNat_shiftRight, UInt64.toNat_ofNat',
+        Nat.shiftRight_eq_div_pow, UInt64.reduceToNat, Nat.reducePow, Nat.reduceMod, Nat.pow_zero, Nat.div_one] <;> omega
+  · rfl
 
 theorem u64_eq {a b : UInt64} (h : a.toNat = b.toNat) : a = b := UInt64.toNat_inj.mp h
 

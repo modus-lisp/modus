@@ -319,7 +319,9 @@ section
 variable {c : Ctx} {K : Nat → Bool} {A : Act}
 
 /-- One word stored, as a kernel's answer. -/
-def oneWr (w v : UInt64) : Ans := ⟨0, fun x => if (UInt64.ofNat x - w).toNat < 8 ∧ x < 2 ^ 64 then some (v >>> (8 * (UInt64.ofNat x - w))).toUInt8 else none⟩
+def oneWr (w v : UInt64) : Ans where
+  ret := 0
+  wr := fun x => if (UInt64.ofNat x - w).toNat < 8 ∧ x < 2 ^ 64 then some (v >>> (8 * (UInt64.ofNat x - w))).toUInt8 else none
 
 theorem oneWr_put (w v : UInt64) (M : Nat → UInt8) : (oneWr w v).put M = write64 M w v := by
   funext x; unfold Ans.put oneWr write64; dsimp only; split <;> rfl
@@ -374,7 +376,7 @@ theorem trap_run {o : TrOp} (hh : HasAt code base a (emitTr o) b) (hm : m.rip = 
       · exact .inl h0
       · have h5 := hO (read64 A.s.mem tblA + liveOff) (by unfold TrOp.words; rw [if_neg h0]; simp)
         exact .inr ⟨hA.wout hz' h5, (hA.rdO h5).trans (hf.resolve_left h0)⟩
-    · exact hA.io (m' := m') hz' (an := ⟨0, fun _ => none⟩) (w := A.w) (fp := A.fp) (K' := kTr (.safe lv) K)
+    · exact hA.io (m' := m') hz' (an := { ret := 0 }) (w := A.w) (fp := A.fp) (K' := kTr (.safe lv) K)
         (r' := (A.s.set 0 (A.s.reg 19)).reg) (fun _ h => absurd rfl h) (fun p _ h6 => h3 p h6) h4 (fun _ => by rw [h2, x15]; rfl)
         (fun hk => by
           rw [h3 0 (by decide), ← vget_phys (m := m) (show phys 16 = some 0 from rfl)]
@@ -384,7 +386,7 @@ theorem trap_run {o : TrOp} (hh : HasAt code base a (emitTr o) b) (hm : m.rip = 
 theorem ARep.clock (h : ARep c K A m) (hz : c.room m 40) {m' : X} {t : UInt64} {w : List Ev} {fp : Nat → Option FV}
     (H : m'.reg 0 = t ∧ (∀ p, p ≠ 0 → m'.reg p = m.reg p) ∧ ∀ x, Below m 40 x → m'.mem x = m.mem x) :
     ARep c (fun v => K v && v != 16) { A with s := (A.s.set 16 t).clobber, w := w, fp := fp } m' :=
-  h.io hz (an := ⟨0, fun _ => none⟩) (r' := (A.s.set 16 t).reg) (fun _ h => absurd rfl h) (fun p h0 _ => H.2.1 p h0) H.2.2
+  h.io hz (an := { ret := 0 }) (r' := (A.s.set 16 t).reg) (fun _ h => absurd rfl h) (fun p h0 _ => H.2.1 p h0) H.2.2
     (fun hk => by
       rw [H.2.1 6 (by decide), ← vget_phys (m := m) (show phys 0 = some 6 from rfl)]
       exact h.regs 0 (by decide) (by simpa using hk))

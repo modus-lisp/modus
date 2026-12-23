@@ -25,6 +25,8 @@
 - `templates-trap.txt` — `sapnew,f-sapaddr`, then with `GC=1`
   `sapnew,f-frameaddr,f-jitcall,f-hz,f-page,f-gcenter,f-gcleave,f-clock` (1,219; slice 7t) for modus main
   c1faeb57.  The same two checks; `tools/fptmpl.c` runs the traps on the paths the spec has.
+- `templates-ctx.txt` — with `GC=1` `f-savectx,f-restorectx` (40; slice 7u) for modus main c1faeb57.  The same two
+  checks; `tools/fptmpl.c` runs a `save-ctx` both ways, and a `restore-ctx` to a place of its own.
 - `templates-gc.txt` — its 20,701 `gc-` lines for modus main d89ca2bb (the other 110,267 were
   identical to `templates.txt`'s).
 - The `f-` lines (11,279, the same in both settings) are the frame and call templates, compared with

@@ -30,6 +30,10 @@ namespace Img
 def prog (I : Img) : Prog where
   fn f := I.fns[f]?.map fun F => ⟨F.n, F.body.toList⟩
   ptr w := I.fns.findIdx? fun F => F.obj + 3 == w.toNat
+  lab w := (List.range I.fns.size).findSome? fun f => I.fns[f]?.bind fun F => (List.range F.body.size).findSome? fun p =>
+    match F.body[p]? with
+    | some (Ins.saveCtx q) => if w.toNat = F.adr.getD p 0 + contOff q then some (f, p) else none
+    | _ => none
 
 def ent (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.ent)).getD 0
 def obj (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.obj)).getD 0
@@ -143,6 +147,8 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .trap o => hasB code base a (emitTr o) b
   | .clock => hasB code base a clockT b
   | .fp o => hasB code base a (emitFp gc o) b
+  | .saveCtx q => hasB code base a (ctxSaveT q) b
+  | .restoreCtx q => hasB code base a (ctxLoadT q) b
   | .other _ => true
 
 def padB (code : Array UInt8) (base a b : Nat) : Bool :=
@@ -229,7 +235,7 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
   | call g | tail g =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
-  | fr _ | callInd _ _ | trap _ | clock | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ => exact hasB_sound h
+  | fr _ | callInd _ _ | trap _ | clock | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ | saveCtx _ | restoreCtx _ => exact hasB_sound h
   | blk o =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, _, hasB_sound h.1, fun h1 h2 => by
@@ -259,7 +265,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     rw [hF] at this; exact this
   have adrE : ∀ {f F}, I.fns[f]? = some F → ∀ i, I.adr f i = F.adr.getD i 0 := by
     intro f F hF i; unfold adr; rw [hF]; rfl
-  refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi => ?_, fun f i => ?_, fun w g hg => ?_⟩
+  refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi => ?_, fun f i => ?_, fun w g hg => ?_, fun w f p hl => ?_⟩
   case refine_4 =>
     cases hF : I.fns[f]? with
     | none => unfold adr; rw [hF]; exact Nat.two_pow_pos 64
@@ -277,6 +283,18 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     obtain ⟨hl, hp, _⟩ := Array.findIdx?_eq_some_iff_getElem.mp hg
     have : w.toNat = (I.fns[g]).obj + 3 := (beq_iff_eq.mp hp).symm
     rw [this]; unfold obj; rw [Array.getElem?_eq_getElem hl]; rfl
+  case refine_6 =>
+    obtain ⟨f', _, h1⟩ := List.exists_of_findSome?_eq_some hl
+    obtain ⟨F, hF, h2⟩ := Option.bind_eq_some_iff.mp h1
+    obtain ⟨p', _, h3⟩ := List.exists_of_findSome?_eq_some h2
+    split at h3
+    · rename_i q hq
+      split at h3
+      · rename_i hw
+        cases h3
+        exact ⟨_, q, by show Option.map _ _ = _; rw [hF]; rfl, by rw [← hq]; exact Array.getElem?_toList, by rw [adrE hF]; exact hw⟩
+      · cases h3
+    · cases h3
   all_goals
     obtain ⟨F, hF, rfl⟩ := Option.map_eq_some_iff.mp hf
     have hk := key hF

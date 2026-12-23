@@ -277,6 +277,8 @@ inductive Instr where
   | rdtscp
   /-- `F0 REX.W 0F C1 /r`, `[disp32]`: `lock xadd [a], s` -/
   | xaddAbs (a : UInt64) (s : Nat)
+  /-- `mov qword [disp32], imm32` (sign-extended) -/
+  | storeAbsI (a : UInt64) (imm : UInt64)
   /-- `REX.W 83 /7 ib`, memory: `cmp qword [base + disp], imm8` -/
   | cmpMI (base : Nat) (disp : UInt64) (imm : UInt8)
   /-- A float instruction.  No `Exec` rule either: it has its own step (`StepK`), so that what
@@ -648,6 +650,9 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
                   | [] => none
               else none
             | [] => none
+        else if c.toNat = 0xC7 then
+          (absOperand 0 r').bind fun (d, a) =>
+            if d = 0 then (rd32 (r'.drop 6)).map fun i => (.storeAbsI a (sx32 i), 12) else none
         else if c.toNat = 0x87 then
           match r' with
           | m :: _ =>
@@ -1166,6 +1171,7 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   | xaddAbs {m a s} : Exec next (.xaddAbs a s) m
       ({ m with rip := next, reg := upd m.reg s (read64 m.mem a), mem := write64 m.mem a (read64 m.mem a + m.reg s) }.setFlags
         (Alu.flags .add (read64 m.mem a) (m.reg s)))
+  | storeAbsI {m a imm} : Exec next (.storeAbsI a imm) m { m with rip := next, mem := write64 m.mem a imm }
   | cmpMI {m b x imm} : Exec next (.cmpMI b x imm) m
       ({ m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem (m.reg b + x)) (sx8 imm)))
   | cmovl {m d s} : Exec next (.cmovl d s) m
@@ -1406,6 +1412,7 @@ def exec1 (next : Nat) : Instr → X → Option X
       some { m with rip := next, reg := upd (upd m.reg 0 (UInt64.ofNat (n / dv))) 2 (UInt64.ofNat (n % dv)) }
     else none
   | .cmovl d s, m => some { m with rip := next, reg := upd m.reg d (if m.sf != m.of then m.reg s else m.reg d) }
+  | .storeAbsI a imm, m => some { m with rip := next, mem := write64 m.mem a imm }
   | .xaddAbs a s, m =>
     some ({ m with rip := next, reg := upd m.reg s (read64 m.mem a), mem := write64 m.mem a (read64 m.mem a + m.reg s) }.setFlags
       (Alu.flags .add (read64 m.mem a) (m.reg s)))

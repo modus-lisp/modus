@@ -217,6 +217,12 @@
         (out 'f-frameaddr (list d) (tmpl modus.mvm::+op-mov+ (list d 21))))
       (dolist (e '((f-jitcall #x532) (f-hz #x311) (f-page #x531) (f-gcenter #x542) (f-gcleave #x543) (f-clock #x310)))
         (out (first e) nil (tmpl modus.mvm::+op-trap+ (list (second e))))))
+    ;; the context switches (slice 7u), with the hosted CLI's lock word
+    (when *gc*
+      (let ((*x64-sched-lock-addr* #x10000FC0))
+        (dolist (q *regs*)
+          (out 'f-savectx (list q) (tmpl modus.mvm::+op-save-ctx+ (list q)))
+          (out 'f-restorectx (list q) (tmpl modus.mvm::+op-restore-ctx+ (list q))))))
     ;; the CPU's words, the exchange, the fences (slice 7q)
     (unless *gc*
       (dolist (d *regs*) (dolist (a *regs*) (dolist (v *regs*)

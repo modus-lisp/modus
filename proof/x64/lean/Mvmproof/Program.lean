@@ -109,6 +109,11 @@ inductive Ins where
   | clock
   /-- a double-float instruction on the FP registers (`Fp.lean`) -/
   | fp (o : FpOp)
+  /-- `save-ctx Vq`: this context (RSP, RBX, RBP, where to go on) to the area whose address, untagged,
+  is in Vq; Vq is 0, and 2 (the fixnum 1) when a switch comes back to it -/
+  | saveCtx (q : Nat)
+  /-- `restore-ctx Vq`: to the context in the area whose address is in Vq -/
+  | restoreCtx (q : Nat)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
 
@@ -120,6 +125,8 @@ structure Prog where
   fn : Nat → Option Fn
   /-- the function a tagged address means -/
   ptr : UInt64 → Option Nat
+  /-- the `save-ctx` (function, index) that a saved context's address goes on at -/
+  lab : UInt64 → Option (Nat × Nat) := fun _ => none
 
 /-- The callee's activation: the closure environment is the caller's. -/
 def Act.enter (A : Act) (up : List (Option UInt64)) : Act :=
@@ -176,15 +183,24 @@ def nilWord : UInt64 := 0xDEAD0001
 `thr d s Kt B KB`: by a longjmp to the handler at depth `d` (the one armed last), `s` the state
 then (its memory; VA, VL and VN, `Kt` saying which are unknown), and `B` the activation of the
 handler's owner as that left it last (at the longjmp, or at the call the longjmp came out of),
-`KB` its unknown vregs.  `exit c s`: by `exit_group(c)`, in the state `s`.  `w` is what the
+`KB` its unknown vregs.  `away n lo h r M B KB`: by a switch away, at the moment some other context
+switches to one that is on this stack (the registers `r` and the memory `M` are that switch's); `B` is
+the activation as it left last (at the `restore-ctx`, or the call it came out of), its frame `n` slots;
+`h` handlers were armed at the switch, and never fewer than `lo` since the run began.  `exit c s`: by `exit_group(c)`, in the state `s`.  `w` is what the
 kernel was asked by then. -/
 inductive Ends where
   | ret (r : S) (Kr : Nat → Bool) (w : List Ev)
   | thr (d : Nat) (s : S) (Kt : Nat → Bool) (B : Act) (KB : Nat → Bool) (w : List Ev)
   | exit (c : UInt64) (s : S) (w : List Ev)
+  | away (n lo h : Nat) (r : Nat → UInt64) (M : Nat → UInt8) (B : Act) (KB : Nat → Bool) (w : List Ev)
 
 def Ends.log : Ends → List Ev
-  | .ret _ _ w | .thr _ _ _ _ _ w | .exit _ _ w => w
+  | .ret _ _ w | .thr _ _ _ _ _ w | .exit _ _ w | .away _ _ _ _ _ _ _ w => w
+
+/-- The same end, `d` handlers armed at some time on the way. -/
+def Ends.low (d : Nat) : Ends → Ends
+  | .away n lo h r M B KB w => .away n (min lo d) h r M B KB w
+  | R => R
 
 /-- After `setjmp`, on the way in: VR is NIL, one handler more. -/
 def Act.arm (A : Act) : Act := { A with s := (A.s.set 16 nilWord).clobber, hd := A.hd + 1, fp := fun _ => none }
@@ -201,6 +217,30 @@ def Act.land (A : Act) (s : S) (B : Act) (w : List Ev) : Act :=
 
 def kLand (K Kt KB : Nat → Bool) : Nat → Bool :=
   fun v => if v = 4 then K v else if v = 16 then false else if spilled v then KB v else if 17 ≤ v then Kt v else true
+
+/-- The words `save-ctx` leaves in the area at `a`. -/
+def ctxWords (M : Nat → UInt8) (a sp bx bp ip : UInt64) : Nat → UInt8 :=
+  write64 (write64 (write64 (write64 M a sp) (a + 0x18) bx) (a + 0x38) bp) (a + 0x28) ip
+
+/-- The vregs unknown after a `save-ctx`: V8 and VR (R11, RAX) are its scratch. -/
+def kSave (q : Nat) (K : Nat → Bool) : Nat → Bool := fun v => (K v || v == 8 || v == 16) && v != q
+
+/-- The scheduler's lock: `restore-ctx` releases it on the way out. -/
+def schedLock : UInt64 := 0x10000FC0
+
+/-- What the outside may write while this stack waits: not the stack, not its handler frames. -/
+def Env.aside (E : Env) (a : Ans) : Prop :=
+  ∀ x, a.wr x ≠ none → (x < E.lo ∨ E.hi ≤ x) ∧ ∀ y : UInt64, y.toNat = x → ¬ E.H y
+
+/-- Where a switch back lands, `B` the activation as it left: the registers are the switch's (RBX the
+one saved), the spill slots and the frame slots as they were, the operand stack its `len` words of
+the time of the `save-ctx`. -/
+def Act.back2 (B : Act) (r : Nat → UInt64) (M : Nat → UInt8) (len h : Nat) (w : List Ev) : Act :=
+  { B with s := ⟨fun v => match phys v with | some p => r p | none => B.s.reg v, none, none, M⟩,
+           stack := B.stack.drop (B.stack.length - len), cenv := none, hd := h, w := w, fp := fun _ => none }
+
+/-- V4, VA, VL and VN are known then, and what was known of the spilled ones. -/
+def kBack2 (KB : Nat → Bool) : Nat → Bool := fun v => if spilled v then KB v else !(v == 4 || decide (17 ≤ v))
 
 /-- After a system call answered `a`: V0 and VR the result, the kernel's bytes written. -/
 def Act.sysd (A : Act) (k : SysK) (a : Ans) : Act :=
@@ -251,6 +291,14 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.thr d s Kt B KB w) →
       Runs E P gc f pc z A K (.thr d s Kt A K w)
+  /-- a switch away in the callee, and back to a context of the caller's or further out -/
+  | callA {f pc z A K F g n lo h r M B KB w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.away n lo h r M B KB w) →
+      Runs E P gc f pc z A K (.away F.n lo h r M A K w)
+  | callIndA {f pc z A K F j q g n lo h r M B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.away n lo h r M B KB w) →
+      Runs E P gc f pc z A K (.away F.n lo h r M A K w)
   /-- the callee exits -/
   | callX {f pc z A K F g c s w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.exit c s w) →
@@ -323,9 +371,30 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       A.stack.length ≤ B.stack.length →
       Runs E P gc f (pc + 1) z (A.land s B w) (kLand K Kt KB) R → Runs E P gc f pc z A K R
   /-- a handler of this activation's own -/
-  | clearH {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clearH →
-      A.hd0 < A.hd → Runs E P gc f (pc + 1) z { A with s := A.s.clobber, hd := A.hd - 1, fp := fun _ => none } K R →
+  | clearH {f pc z A K R R0 F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clearH →
+      A.hd0 < A.hd → Runs E P gc f (pc + 1) z { A with s := A.s.clobber, hd := A.hd - 1, fp := fun _ => none } K R0 →
+      R = R0.low (A.hd - 1) → Runs E P gc f pc z A K R
+  /-- V4 known (it is saved), the area the program's; `sp`, `bp` and `ip` are where this frame is and
+  this instruction's second way out -/
+  | saveCtx {f pc z A K R F q sp bp ip} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.saveCtx q) →
+      okReg q → K q = false → K 4 = false → (∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (A.s.reg q + o + i.toUInt64)) →
+      P.lab ip = some (f, pc) → bp.toNat + 8 = E.lo + z → sp.toNat + frameBytes F.n + 8 * A.stack.length = bp.toNat →
+      Runs E P gc f (pc + 1) z
+        { A with s := ({ A.s with mem := ctxWords A.s.mem (A.s.reg q) sp (A.s.reg 4) bp ip }.set q 0).clobber } (kSave q K) R →
       Runs E P gc f pc z A K R
+  /-- the others run, `E.kern`'s answer being what they leave -/
+  | restoreCtx {f pc z A K F q} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.restoreCtx q) →
+      okReg q → K q = false → (∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) → E.aside (E.kern A.w.length) →
+      Runs E P gc f pc z A K (.away F.n A.hd A.hd (E.kern A.w.length).reg
+        ((E.kern A.w.length).put (write64 A.s.mem schedLock 0)) A K (.away (A.s.reg q) (write64 A.s.mem schedLock 0) :: A.w))
+  /-- a run of this activation that switched away, and the switch back is to the `save-ctx` at `p`, in this
+  frame: on from there, Vq 2 -/
+  | resume {f pc z A K R F p q len lo h r M B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
+      Runs E P gc f pc z A K (.away F.n lo h r M B KB w) → A.hd ≤ lo → B.hd0 = A.hd0 →
+      F.body[p]? = some (.saveCtx q) → okReg q → P.lab (r 0) = some (f, p) → (r 5).toNat + 8 = E.lo + z → len ≤ B.stack.length →
+      (r 4).toNat + frameBytes F.n + 8 * len = (r 5).toNat →
+      Runs E P gc f (p + 1) z ((B.back2 r M len h w).set q 2) (fun v => (kBack2 KB v || v == 16) && v != q) R →
+      (∀ d s Kt B KB w, R = .thr d s Kt B KB w → d ≤ A.hd) → Runs E P gc f pc z A K R
   | longjmp {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .longjmp →
       0 < A.hd → Runs E P gc f pc z A K (.thr A.hd A.s K A K A.w)
   /-- a system call that returns (`nrOk`), the kernel writing the program's bytes only.  It wants
@@ -437,6 +506,9 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
   | fp _ _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepFp_same hs).2.1] at this; exact this
   | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ _ ih | trap _ _ _ _ _ _ _ _ ih | clock _ _ _ _ ih => exact fun e => ih e
+  | saveCtx _ _ _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
+  | restoreCtx | callA | callIndA => intro _ _ _ _ _ _ e; cases e
+  | resume _ _ _ _ _ _ _ _ _ _ _ _ hd => exact fun e => hd _ _ _ _ _ _ e
   | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih => intro d s Kt B KB w e; cases e; exact ih rfl
   | ret | callX | callIndX | exit | sysX => intro _ _ _ _ _ _ e; cases e
   | tail _ _ _ _ _ ih => exact fun e => ih e
@@ -446,7 +518,10 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
     have : d ≠ _ := fun h => hn s Kt B KB w (by rw [e, h])
     show d ≤ _; simp only [Act.arm] at *; omega
   | caught _ _ _ _ _ _ _ _ ih => exact fun e => ih e
-  | clearH _ _ _ _ _ ih => intro d s Kt B KB w e; have := ih e; simp only at this; omega
+  | @clearH _ _ _ _ _ _ R0 _ _ _ _ _ _ e0 ih =>
+    intro d s Kt B KB w e
+    have := ih (show R0 = .thr d s Kt B KB w by rw [e] at e0; cases R0 <;> first | exact e0.symm | cases e0)
+    simp only at this; omega
   | longjmp => intro d s Kt B KB w e; cases e; exact Nat.le_refl _
 
 /-! ## The program in memory -/
@@ -597,6 +672,23 @@ def longjmpT (k : Int) : List UInt8 :=
 /-- `trap #x0512`: `call __handler_pop`. -/
 def clearT (k : Int) : List UInt8 := [0xE8] ++ le32 k
 
+/-- `save-ctx`: R11 the area; RSP, RBX, RBP stored. -/
+def saveStT (q : Nat) : List UInt8 :=
+  loadV q 11 ++ (eStoreM 11 4 0 ++ (eStoreM 11 3 0x18 ++ eStoreM 11 5 0x38))
+/-- And the second way's address (`lea rax, [rip + 19]`); RAX 0.  Then it jumps over the second way in. -/
+def savePreT (q : Nat) : List UInt8 :=
+  saveStT q ++ (([rexW 0 0, 0x8D, modrm 0 0 5] ++ le32 19) ++ (eStoreM 11 0 0x28 ++ eMovImm 0 0))
+/-- The second way in: RAX 2; and for both, RAX to Vq. -/
+def ctxSaveT (q : Nat) : List UInt8 := savePreT q ++ (eJmpTo 10 ++ (eMovImm 0 2 ++ fromRax q))
+/-- Where in it the second way in is. -/
+def contOff (q : Nat) : Nat := (savePreT q).length + 5
+
+/-- `mov qword [schedLock], 0` -/
+def unlockT : List UInt8 := [0x48, 0xC7, 0x04, 0x25, 0xC0, 0x0F, 0x00, 0x10, 0, 0, 0, 0]
+/-- `restore-ctx`: R11 the area; RAX, RBX, RBP and RSP from it; the lock released; `jmp rax`. -/
+def ctxLoadT (q : Nat) : List UInt8 :=
+  loadV q 11 ++ (eLoadM 0 11 0x28 ++ (eLoadM 3 11 0x18 ++ (eLoadM 5 11 0x38 ++ (eLoadM 4 11 0 ++ (unlockT ++ [0xFF, 0xE0])))))
+
 /-- The system-call traps up to their `syscall`, and after it. -/
 def SysK.pre : SysK → List UInt8
   -- push rsi, rdi, rdx, r8, r9; rax, rdi, rsi, rdx := V0-V3 >> 1; push r10; r10d, r8d, r9d := 0; push rcx, r11
@@ -704,6 +796,8 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .trap o => HasAt code base a (emitTr o) b
   | .clock => HasAt code base a clockT b
   | .fp o => HasAt code base a (emitFp gc o) b
+  | .saveCtx q => HasAt code base a (ctxSaveT q) b
+  | .restoreCtx q => HasAt code base a (ctxLoadT q) b
   | .other _ => True
 
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/
@@ -720,5 +814,6 @@ structure Placed (P : Prog) (gc : Bool) (code : List UInt8) (base : Nat) (ent ob
     InsAt code base gc ent obj (adr f) (adr f pc) (adr f (pc + 1)) i
   low : ∀ f i, adr f i < 2 ^ 64
   ptr : ∀ w g, P.ptr w = some g → w.toNat = obj g + 3
+  lab : ∀ w f p, P.lab w = some (f, p) → ∃ F q, P.fn f = some F ∧ F.body[p]? = some (.saveCtx q) ∧ w.toNat = adr f p + contOff q
 
 end Mvmproof

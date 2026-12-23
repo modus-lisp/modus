@@ -638,7 +638,7 @@ theorem ARep.sysd (h : ARep c K A m) (hz : c.room m 64) {k : SysK} {an : Ans} (h
 theorem ARep.serial (h : ARep c K A m) (hz : c.room m 40) {m' : X} {w : List Ev} {fp : Nat → Option FV}
     (H : (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧ ∀ x, Below m 40 x → m'.mem x = m.mem x) :
     ARep c (fun v => K v || v == 0 || v == 16) { A with s := A.s.clobber, w := w, fp := fp } m' :=
-  h.io hz (an := ⟨0, fun _ => none⟩) (fun _ h => absurd rfl h) H.1 H.2 (fun h => by simp at h) (fun h => by simp at h)
+  h.io hz (an := { ret := 0 }) (fun _ h => absurd rfl h) H.1 H.2 (fun h => by simp at h) (fun h => by simp at h)
     fun v h0 h16 hk => ⟨by simpa [h0, h16] using hk, rfl⟩
 
 end

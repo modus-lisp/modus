@@ -487,10 +487,42 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    29 instructions: 80 -> 51; 9,180 of 9,209 functions have every instruction specified.  No bug
    found in the translator.
 
-Left, by count (51), in 29 functions:
+20. **The context switches** (`save-ctx`, `restore-ctx`: actors and coroutines; `Ins.saveCtx`,
+   `Ins.restoreCtx`, `Proofs/Ctx.lean`).  A run is still one stack's.  Switching away is treated as a
+   system call is: `restore-ctx` runs for real up to its last instruction, `jmp rax`, and there
+   `ReachesK.away` goes to the state right after some other context's `jmp rax` back to a context
+   saved on this stack.  What the others left (registers, memory) is one of the kernel's answers
+   (`Ans.reg`, `Ans.wr`), and the switch is an event of the log (`KEv.away`, `Ev.away`).  A run with no
+   `away` in its log is a run of this machine, step by step.
 
-- 37 context switches (`save-ctx` 12, `restore-ctx` 25: actors and coroutines).  A run here has
-  one stack; these need several.
+   A run can end switched away (`Ends.away`): that end passes out through calls and tail calls, as a
+   throw does, until the activation whose `save-ctx` the switch back names takes it up (`Runs.resume`)
+   and goes on after that `save-ctx` with Vq 2.  The activations inside it are dropped.  A context may be
+   gone back to any number of times.  Known then: V4, VA, VL, VN, Vq, the spill slots and frame slots as
+   they were left; not the other registers (`kBack2`).  `Prog.lab` ties a saved address to its
+   `save-ctx`, and `Placed.lab` to the bytes; imgcheck looks the address up.
+
+   **Assumed, not proved:**
+   - that something switches back as described: `Runs.resume`'s premises on the answer (the address,
+     RBP and RSP of a context saved in this frame);
+   - that the others write nothing of this stack or of its handler window (`Env.aside`), and leave FS and
+     GS as they were (`X.landed`).
+   A theorem that weaves several stacks' runs into one run of the machine would discharge these; it is
+   not written.
+   **Not covered:** `%co-enter` (net/hosted-coroutines.lisp) calls `arch_prctl(SET_FS)` just before its
+   `restore-context`, each coroutine having its own handler window.  `nrOk` has no rule for that call,
+   so no run goes through the hosted coroutines' own switch yet, though every instruction of it has a spec.
+
+   Checked: 40 templates, none different; 200,000 runs on the CPU (the way in, the way back, the switch
+   away), none wrong; 17 planted errors, all caught by both.  The flow check gives each `save-ctx` its
+   landing, from every call and `restore-ctx` that can follow it: its report is as before, so no function
+   reads after a switch back what the switch loses.  `sw_ok` (`Example.lean`) runs a function that
+   switches away, is come back to, and returns.
+   37 instructions: 51 -> 14; 9,200 of 9,209 functions have every instruction specified.  No bug found
+   in the translator.
+
+Left: the weave theorem and the `SET_FS` rule above; and by count (14), in 9 functions:
+
 - 6 traps: `#x0544` 2 (collect now), `#x0540` 2 (`clone`), `#x0520` (signal handlers), `#x0400`
   (AP-SCHEDULER).
 - 5 `kernel`s: AES-CTR, GHASH, `cpuid`.

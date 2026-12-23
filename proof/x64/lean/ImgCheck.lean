@@ -92,6 +92,8 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0x80, [t] => match fn t with | some g => .call g | none => other
     | 0x81, [r] => if r < 20 then .callInd false r else other
     | 0x92, [] => .yield
+    | 0x90, [q] => if q < 20 then .saveCtx q else other
+    | 0x91, [q] => if q < 20 then .restoreCtx q else other
     | 0xAE, [d, a, b] => if d < 20 && a < 20 && b < 20 then .chk .add d a b else other
     | 0xAF, [d, a, b] => if d < 20 && a < 20 && b < 20 then .chk .sub d a b else other
     | 0xAD, [d, a, b] => if d < 20 && a < 20 && b < 20 then .chk .mul d a b else other
@@ -293,6 +295,9 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   -- the way in (VR NIL); `flowFn` adds the landings
   | .setjmp => ({ x with k := ofK (fun v => K v && v != 16), fp := fpAll }, [])
   | .longjmp => (x, [])
+  -- the way on (Vq 0); `flowFn` adds the way back in
+  | .saveCtx q => ({ x with k := ofK (kSave q K) }, rd [q, 4])
+  | .restoreCtx q => (x, rd [q])
   | .clearH => ({ x with fp := fpAll }, [])
   | .sys k => ({ x with k := ofK (fun v => K v && v != 0 && v != 16), fp := fpAll }, rd (List.range k.nargs))
   | .serial => ({ x with k := ofK (fun v => K v || v == 0 || v == 16), fp := fpAll }, rd [0])
@@ -330,7 +335,7 @@ def succs (F : FnI) (pc : Nat) : List Nat :=
   match F.body[pc]? with
   | some (.br .br t) => [t]
   | some (.br _ t) => [pc + 1, t]
-  | some .ret | some (.tail _) | some .longjmp | some .exit | none => []
+  | some .ret | some (.tail _) | some .longjmp | some (.restoreCtx _) | some .exit | none => []
   | _ => if pc + 1 < F.body.size then [pc + 1] else []
 
 def joinF (z y : Flow) : Flow :=
@@ -345,6 +350,31 @@ def landF (x t : Flow) : Flow :=
   let Kt := kOf t.k
   ⟨ofK fun v => if v = 4 then K v else if v = 16 then false else if spilled v then Kt v else if 17 ≤ v then false else true,
     t.slots, if x.stk.length ≤ t.stk.length then t.stk.drop (t.stk.length - x.stk.length) else x.stk.map fun _ => true, fpAll⟩
+
+/-- A switch back to the `save-ctx q` at state `x`, the activation having left at state `t` (a call or
+a `restore-ctx` of its own): V4, VA, VL, VN and Vq known, the spill slots, frame slots and the words up
+to the save's depth as at `t`, the other vregs unknown (`Act.back2`, `kBack2`). -/
+def backF (q : Nat) (x t : Flow) : Flow :=
+  let Kt := kOf t.k
+  ⟨ofK fun v => (kBack2 Kt v || v == 16) && v != q, t.slots,
+    if x.stk.length ≤ t.stk.length then t.stk.drop (t.stk.length - x.stk.length) else x.stk.map fun _ => true, fpAll⟩
+
+/-- The calls and `restore-ctx`s that can be reached from `pc`: where the activation can have left when
+it is switched back to there. -/
+def leaves (stop : Nat → Bool) (F : FnI) (pc : Nat) : List Nat := Id.run do
+  let mut seen : Array Bool := Array.replicate F.body.size false
+  let mut work := [pc]
+  let mut out : List Nat := []
+  while true do
+    let q :: rest := work | break
+    work := rest
+    if q < F.body.size && !seen[q]! then
+      seen := seen.set! q true
+      match F.body[q]! with
+      | .call g => out := q :: out; unless stop g do work := (q + 1) :: work
+      | .callInd .. | .restoreCtx _ => out := q :: out; work := succs F q ++ work
+      | _ => work := succs F q ++ work
+  return out
 
 /-- The states at the calls and longjmps a longjmp to the handler that the setjmp at `pc` (at
 state `x`) arms can come out of: a forward analysis from the way in, the handler depth counted,
@@ -404,6 +434,8 @@ def flowFn (stop : Nat → Bool) (F : FnI) (rs : Array Raw) (i0 : Nat) : Array (
   let rest := (List.range F.body.size).any fun i => rs[i0 + i]!.opc = 2 && rs[i0 + i]!.args = [0x530]
   let mut bad : Array (Nat × String) := #[]
   let sets := (List.range F.body.size).filter fun q => (match F.body[q]! with | .setjmp => true | _ => false) && q + 1 < F.body.size
+  let ctxs := (List.range F.body.size).filterMap fun q => match F.body[q]! with
+    | .saveCtx v => if q + 1 < F.body.size then some (q, v, leaves stop F (q + 1)) else none | _ => none
   let mut more := true
   while more do
     while true do
@@ -432,6 +464,14 @@ def flowFn (stop : Nat → Bool) (F : FnI) (rs : Array Raw) (i0 : Nat) : Array (
         | some z =>
           let w := joinF z y
           if w != z then st := st.set! (pc + 1) (some w); work := (pc + 1) :: work; more := true
+    -- the switches back to each `save-ctx`
+    for (pc, v, ls) in ctxs do
+      let some x := st[pc]! | continue
+      for l in ls do
+        let some t := st[l]! | continue
+        let some z := st[pc + 1]! | continue
+        let w := joinF z (backF v x t)
+        if w != z then st := st.set! (pc + 1) (some w); work := (pc + 1) :: work; more := true
   for pc in [0:F.body.size] do
     if let some x := st[pc]! then
       for s in (flowStep F.n x F.body[pc]! rs[i0 + pc]!).2 do
@@ -536,7 +576,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd .. => "callind" | .trap _ => "trap" | .clock => "clock" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .blk _ => "blk" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd .. => "callind" | .trap _ => "trap" | .clock => "clock" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .blk _ => "blk" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

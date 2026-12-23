@@ -52,6 +52,7 @@ import Mvmproof.Proofs.BlkGc
 import Mvmproof.Proofs.BlkAgree
 import Mvmproof.Proofs.BlkRep
 import Mvmproof.Proofs.Traps
+import Mvmproof.Proofs.Ctx
 import Mvmproof.Proofs.Call
 import Mvmproof.Proofs.Example
 import Mvmproof.Check

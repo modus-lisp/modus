@@ -121,7 +121,7 @@ theorem ARep.fpw (h : ARep c K A m) (fp : Nat → Option FV) : ARep c K { A with
 theorem ARep.scratch (h : ARep c K A m) {n : Nat} (hz : c.room m n) (hr : ∀ p, p ≠ 0 → m'.reg p = m.reg p)
     (hm : ∀ x, Below m n x → m'.mem x = m.mem x) :
     ARep c (fun v => K v || v == 16) { A with s := A.s.clobber } m' :=
-  h.io hz (an := ⟨0, fun _ => none⟩) (w := A.w) (fp := A.fp) (fun _ h => absurd rfl h) (fun p h0 _ => hr p h0) hm
+  h.io hz (an := { ret := 0 }) (w := A.w) (fp := A.fp) (fun _ h => absurd rfl h) (fun p h0 _ => hr p h0) hm
     (fun hk => by
       rw [hr 6 (by decide), ← vget_phys (m := m) (show phys 0 = some 6 from rfl)]
       exact h.regs 0 (by decide) (by simpa using hk))

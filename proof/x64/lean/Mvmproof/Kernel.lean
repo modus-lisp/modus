@@ -12,6 +12,12 @@ does not get past.
 
 `rdtscp` is such a call too: the time stamp comes from outside, the answer's word.
 
+A context switch leaves the stack: `restore-ctx` ends in a `jmp rax` into another context, on another
+stack, and this one goes on when something, some time, jumps back to a context saved here.  What
+runs between is outside too: its answer is the registers and the memory at that jump back
+(`X.landed`).  `ReachesK` may pass such a jump that way (`away`); a run that did has an `away` in
+its log, and a run without one is the machine's own, step by step.
+
 The machine's `log` has what the kernel was asked, the last call first: the number, the six
 arguments, and the memory at the time (what a `write` writes is there).
 -/
@@ -28,10 +34,12 @@ structure KCall where
   a6 : UInt64
   deriving DecidableEq, Repr
 
-/-- The kernel's answer: the result, and the bytes it writes. -/
+/-- The kernel's answer: the result, and the bytes it writes.  After a switch away: the bytes the others
+wrote, and the registers as the jump back leaves them. -/
 structure Ans where
   ret : UInt64
   wr : Nat → Option UInt8 := fun _ => none
+  reg : Nat → UInt64 := fun _ => 0
 
 /-- Memory after the kernel's writes. -/
 def Ans.put (a : Ans) (M : Nat → UInt8) : Nat → UInt8 := fun x => (a.wr x).getD (M x)
@@ -44,10 +52,11 @@ def nrOk (nr : UInt64) : Bool :=
   !(nr == 15 || nr == 56 || nr == 58 || nr == 60 || nr == 158 || nr == 231 || nr == 435)
 
 /-- One call as the machine made it: the call, and memory then; or a reading of the time-stamp
-counter. -/
+counter; or a switch away, through the save area at `a`, and memory then. -/
 inductive KEv where
   | sys (c : KCall) (mem : Nat → UInt8)
   | tsc
+  | away (a : UInt64) (mem : Nat → UInt8)
 
 def X.kcall (m : X) : KCall := ⟨m.reg 0, m.reg 7, m.reg 6, m.reg 2, m.reg 10, m.reg 8, m.reg 9⟩
 
@@ -59,12 +68,15 @@ inductive Ev where
   | out (b : UInt8)
   /-- the clock read (`trap #x0310`) -/
   | clock
+  /-- `restore-ctx` of the area at `a`, the memory then `M` -/
+  | away (a : UInt64) (M : Nat → UInt8)
 
 /-- The machine's call is the spec's: the memories agree on the program's bytes, `O`. -/
 def EvOk (O : UInt64 → Prop) : Ev → KEv → Prop
   | .call c M, .sys c' M' => c' = c ∧ ∀ x, O x → M' x.toNat = M x.toNat
   | .out b, .sys c' M' => c'.nr = 1 ∧ c'.a1 = 1 ∧ c'.a3 = 1 ∧ M' c'.a2.toNat = b
   | .clock, .tsc => True
+  | .away a M, .away a' M' => a' = a ∧ ∀ x, O x → M' x.toNat = M x.toNat
   | _, _ => False
 
 /-- The machine made the spec's calls. -/
@@ -96,6 +108,15 @@ def TscAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
 def X.ticked (m : X) (w aux : UInt64) : X :=
   { m with rip := m.rip + 3, reg := upd (upd (upd m.reg 1 aux) 2 (w >>> 32)) 0 (w &&& 0xFFFFFFFF) }
 
+/-- RIP is at a `jmp rax`. -/
+def JmpAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
+  base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (.jmpReg 0, 2)
+
+/-- After another context's `jmp rax` back: its registers and memory, RIP its RAX, the bases of FS and
+GS as they were here.  The flags and the FP registers are anything (`j`'s). -/
+def X.landed (m : X) (a : Ans) (j : X) : X :=
+  { j with rip := (a.reg 0).toNat, reg := a.reg, mem := a.put m.mem, fs := m.fs, gs := m.gs }
+
 /-- RIP is at the float instruction `i`, `len` bytes. -/
 def SseAt (code : List UInt8) (base : Nat) (m : X) (i : FI) (len : Nat) : Prop :=
   base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (.sse i, len)
@@ -108,11 +129,14 @@ inductive StepK (κ : Nat → Ans) (code : List UInt8) (base : Nat) : X → List
   | tsc {m l aux} : TscAt code base m → StepK κ code base m l (m.ticked (κ l.length).ret aux) (.tsc :: l)
   | sse {m l i len} : SseAt code base m i len → StepK κ code base m l (i.exec (m.rip + len) m) l
 
-/-- Every run from `m`, the calls of `l` made, reaches `P`. -/
+/-- Every run from `m`, the calls of `l` made, reaches `P`; at a `jmp rax` it may go on from where the
+outside comes back. -/
 inductive ReachesK (κ : Nat → Ans) (code : List UInt8) (base : Nat) (P : X → List KEv → Prop) : X → List KEv → Prop where
   | done {m l} : P m l → ReachesK κ code base P m l
   | step {m l} : (∃ m' l', StepK κ code base m l m' l') →
       (∀ m' l', StepK κ code base m l m' l' → ReachesK κ code base P m' l') → ReachesK κ code base P m l
+  | away {m l} : JmpAt code base m →
+      (∀ j, ReachesK κ code base P (m.landed (κ l.length) j) (.away (m.reg 11) m.mem :: l)) → ReachesK κ code base P m l
 
 variable {κ : Nat → Ans} {code : List UInt8} {base : Nat}
 
@@ -121,6 +145,7 @@ theorem ReachesK.trans {P Q : X → List KEv → Prop} {m : X} {l : List KEv} (h
   induction h with
   | done hp => exact hq _ _ hp
   | step he _ ih => exact .step he ih
+  | away hj _ ih => exact .away hj ih
 
 theorem ReachesK.mono {P Q : X → List KEv → Prop} {m : X} {l : List KEv} (h : ReachesK κ code base P m l)
     (hpq : ∀ m' l', P m' l' → Q m' l') : ReachesK κ code base Q m l := h.trans fun m' l' hp => .done (hpq m' l' hp)
@@ -137,6 +162,7 @@ theorem ReachesK.keepFs {P : X → List KEv → Prop} {m : X} {l : List KEv} (h 
   induction h with
   | done hp => exact .done ⟨hp, rfl⟩
   | step he _ ih => exact .step he fun m' l' hs => (ih m' l' hs).mono fun _ _ ⟨hp, e⟩ => ⟨hp, e.trans hs.fs_eq⟩
+  | away hj _ ih => exact .away hj ih
 
 theorem StepK.gs_eq {m m' : X} {l l' : List KEv} (h : StepK κ code base m l m' l') : m'.gs = m.gs := by
   cases h with
@@ -150,6 +176,7 @@ theorem ReachesK.keepGs {P : X → List KEv → Prop} {m : X} {l : List KEv} (h 
   induction h with
   | done hp => exact .done ⟨hp, rfl⟩
   | step he _ ih => exact .step he fun m' l' hs => (ih m' l' hs).mono fun _ _ ⟨hp, e⟩ => ⟨hp, e.trans hs.gs_eq⟩
+  | away hj _ ih => exact .away hj ih
 
 /-- An instruction that `Exec` knows is not a call. -/
 theorem Step.stepK {m m' m'' : X} {l l' : List KEv} (h : Step code base m m') (h' : StepK κ code base m l m'' l') :

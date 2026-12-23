@@ -1557,6 +1557,9 @@
       ;; A symbol shadowing a CL name with no macro of its own has none: every
       ;; bare-name entry below is CL's (see MACRO-FUNCTION).
       ((%shadows-cl-name-p sym) nil)
+      ;; a symbol of the builder's tree (the package overlay) has only its own
+      ;; package's macros: the bare entries below are this image's
+      ((%overlay-sym-p sym) nil)
       ((and *macro-function-table* (gethash key *macro-function-table*)))
       ((%macro-table-visible-expander key))
       ((and (stringp key) (%compiler-macro-p key)) t)
@@ -1605,6 +1608,7 @@
              ;; a call: "The variable FOR is unbound".  The compiler's
              ;; %MACRO-EXPANDER already says this (d329695).
              ((%shadows-cl-name-p sym) nil)
+             ((%overlay-sym-p sym) nil)
              ((and *macro-function-table* (gethash key *macro-function-table*)))
              ;; Compiler inlining macros over standard CL FUNCTIONS are
              ;; filtered here — see %MACRO-TABLE-VISIBLE-EXPANDER.
@@ -6397,7 +6401,7 @@
    a bare name preferring a symbol whose function IS FN."
   (let ((sep (search "::" key)))
     (if sep
-        (let ((p (find-package (subseq key 0 sep))))
+        (let ((p (%find-package-internal (subseq key 0 sep))))
           (and p (find-symbol (subseq key (+ sep 2)) p)))
         (let ((first nil))
           ;; the packages there ARE, not LIST-ALL-PACKAGES: that builds every deferred
@@ -7270,6 +7274,11 @@
 (defvar *load-error-condition* nil
   "The condition that escaped a toplevel form during the last LOAD, or NIL.
    Set by %load-from-stream; cleared by the caller before it loads.")
+
+(defvar *cli-script-wrapper* nil
+  "NIL, or a function of one argument, a thunk that LOADs a --script FILE
+   (lib/cli-toplevel.lisp %CLI-RUN-SCRIPT), which calls it: the builder's runs it on
+   the tree's own compiler (mvm/builder.lisp %BUILDER-WITH-TREE-COMPILER).")
 
 (defvar *load-abort-on-error* nil
   "When true, %load-from-stream stops at the first toplevel form that

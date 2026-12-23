@@ -6962,6 +6962,16 @@
 ;;; every compound form COMPILE-COMPOUND sees (a quarter of the 12% that name
 ;;; resolution was of compiling a DEFUN on the 68k).  Resolved once, here.
 (defvar *%shadows-cl-fn* nil)
+(defvar *%overlay-sym-fn* nil)
+(defun %overlay-op-p (op)
+  "(%OVERLAY-SYM-P OP) where the runtime has it (the builder image), else NIL."
+  (let ((f (and (boundp (quote *%overlay-sym-fn*)) *%overlay-sym-fn*)))
+    (unless f
+      (when (fboundp '%overlay-sym-p)
+        (setq f (symbol-function '%overlay-sym-p))
+        (setq *%overlay-sym-fn* f)))
+    (and f (symbolp op) (funcall f op) t)))
+
 (defun %shadows-cl-p (op)
   "(%SHADOWS-CL-NAME-P OP) where the runtime has it, else NIL."
   (let ((f (and (boundp '*%shadows-cl-fn*) *%shadows-cl-fn*)))
@@ -7454,7 +7464,12 @@
   (or (and *shadowing-macro-table* (symbolp op)
            (gethash op *shadowing-macro-table*))
       (and (%macro-name-confirmed-p op hash)
-           (let ((e (%macro-table-ref hash)))
+           (let ((e (if (%overlay-op-p op)
+                        ;; the builder's tree (cl-packages' package overlay): its
+                        ;; own DEFMACROs and MACROLETs, never this image's
+                        ;; bootstrap macros (EMIT-BYTES is a function there)
+                        (gethash hash *macro-table*)
+                        (%macro-table-ref hash))))
              (and e
                   (not (and (symbolp op) (%shadows-cl-p op)))
                   e)))))

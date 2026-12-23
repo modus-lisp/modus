@@ -59,8 +59,9 @@
     (pea-register (pea-read out))
     (%pea-read-file out)))
 
-(defun forge-modus (octets)
-  "OCTETS with every layer's \"modus\" version replaced: built against another compiler."
+(defun forge-modus (octets how)
+  "OCTETS with every compiled layer changed: HOW :COMPILER, it names another compiler; :LACKS, it
+   also needs a runtime function no image has; :OLD, it names another compiler and lists no :NEEDS."
   (let* ((p (pea-from-octets octets))
          (m (copy-list (pea-manifest p)))
          (entries (remove "manifest" (pea-entries p) :key #'car :test #'string=)))
@@ -71,6 +72,12 @@
                           (setf (getf l :built-against)
                                 (mapcar (lambda (e) (if (string= (car e) "modus") (list "modus" "0000") e))
                                         (getf l :built-against)))
+                          (ecase how
+                            (:compiler)
+                            (:lacks (setf (getf l :needs)
+                                          (list* :functions (cons "%NO-SUCH-RUNTIME-FN" (getf (getf l :needs) :functions))
+                                                 (getf l :needs))))
+                            (:old (remf l :needs)))
                           l)
                         l))
                   (getf m :layers)))
@@ -88,11 +95,12 @@
             (equal (mapcar #'car (getf (second (pea-layers (pea-from-octets b))) :built-against))
                    '("modus" "poda")))
      (%pea-write-file (tmp "same.pod") (pod-build :name "same" :members (list a b)))
-     (%pea-write-file (tmp "forged.pod") (pod-build :name "forged" :members (list (forge-modus a) (forge-modus b))))
+     (loop for (file how) in '(("compiler.pod" :compiler) ("lacks.pod" :lacks) ("old.pod" :old))
+           do (%pea-write-file (tmp file) (pod-build :name "forged" :members (list (forge-modus a how) (forge-modus b how)))))
      ;; same.pod with B's bytes swapped for another well-formed pea's: its listing unchanged
      (%pea-write-file (tmp "swapped.pod")
                       (pea-encode (mapcar (lambda (e)
-                                            (if (string= (car e) "peas/podb.pea") (cons (car e) (forge-modus b)) e))
+                                            (if (string= (car e) "peas/podb.pea") (cons (car e) (forge-modus b :compiler)) e))
                                           (pea-decode (%pea-read-file (tmp "same.pod"))))
                                   :compress nil))
      ;; A edited: a source-only pea of the new A, B's old layer (built against the old A)

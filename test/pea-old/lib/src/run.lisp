@@ -1,0 +1,15 @@
+;;;; DO NOT EDIT: see defs.lisp.
+(in-package :peaold)
+(defun run ()
+  "((NAME . RESULT) ...), printable and the same on every Lisp."
+  (list (cons :structs (structs)) (cons :calls (calls)) (cons :places (places)) (cons :loops (loops))
+        (cons :control (list (control (lambda () 1)) (control (lambda () (car 1))) (control (lambda () (error "e")))))
+        (cons :binds (list (binds '(1)) (binds '(1 5 :c 6)))) (cons :closures (closures))
+        (cons :dispatch (mapcar #'dispatch (list 1 3 nil "s" '(a) 1.5)))
+        (cons :arith (list (arith 17 5) (arith -9 4))) (cons :floats (list (floats 2) (floats 7)))
+        (cons :data (data "abc")) (cons :clos (clos)) (cons :conditions (conditions))
+        (cons :allocs (allocs 3)) (cons :accesses (accesses))
+        (cons :types (mapcar #'types (list 1 -1 "s" #(1) '(1) nil :k 'x #'car #\a 1.5 (expt 2 80)
+                                           (make-array 2 :element-type '(unsigned-byte 8))
+                                           (make-hash-table) (make-array '(2 2)))))
+        (cons :values (values-and-apply))))

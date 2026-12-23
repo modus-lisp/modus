@@ -32,6 +32,8 @@ OP(addsd) OP(subsd) OP(mulsd) OP(divsd)
 static u do_lt(u a, u b) { unsigned char c; __asm__("movq %1, %%xmm0\n\tmovq %2, %%xmm1\n\tucomisd %%xmm0, %%xmm1\n\tseta %0" : "=r"(c) : "r"(a), "r"(b) : "xmm0", "xmm1", "cc"); return c; }
 static u do_le(u a, u b) { unsigned char c; __asm__("movq %1, %%xmm0\n\tmovq %2, %%xmm1\n\tucomisd %%xmm0, %%xmm1\n\tsetae %0" : "=r"(c) : "r"(a), "r"(b) : "xmm0", "xmm1", "cc"); return c; }
 static u do_itof(u a) { __asm__("cvtsi2sdq %1, %%xmm0\n\tmovq %%xmm0, %0" : "=r"(a) : "r"(a) : "xmm0"); return a; }
+static u do_toi(u a) { __asm__("movq %1, %%xmm0\n\tcvttsd2siq %%xmm0, %0" : "=r"(a) : "r"(a) : "xmm0"); return a; }
+static u do_abs(u a) { __asm__("btrq $63, %0" : "+r"(a) : : "cc"); return a; }
 static void put(const char *o, u a, u b, u r) { printf("%s %lx %lx %lx\n", o, a, b, r); }
 static void all(u a, u b) {
   put("add", a, b, do_addsd(a, b)); put("sub", a, b, do_subsd(a, b)); put("mul", a, b, do_mulsd(a, b));
@@ -41,10 +43,17 @@ int main(int c, char **v) {
   s ^= strtoull(v[1], 0, 0) * 0x1234567890ABCDEFull; long n = atol(v[2]);
   for (unsigned i = 0; i < 2 * NSP; i++) for (unsigned j = 0; j < 2 * NSP; j++)
     all(sp[i / 2] ^ ((u)(i & 1) << 63), sp[j / 2] ^ ((u)(j & 1) << 63));
+  for (unsigned i = 0; i < 2 * NSP; i++) { u a = sp[i / 2] ^ ((u)(i & 1) << 63); put("toi", a, 0, do_toi(a)); put("abs", a, 0, do_abs(a)); }
+  { u e[] = {0x43E0000000000000ull, 0x43DFFFFFFFFFFFFFull, 0xC3E0000000000000ull, 0xC3E0000000000001ull, 0xC3DFFFFFFFFFFFFFull};
+    for (int i = 0; i < 5; i++) put("toi", e[i], 0, do_toi(e[i])); }
   for (long i = 0; i < n; i++) {
     u a = pick(rnd()), b = pick(a); all(a, b);
     /* a quotient near a tie: a = b * q rounded */
     put("div", do_mulsd(a, b), b, do_divsd(do_mulsd(a, b), b));
     u k = rnd() >> (rnd() % 64); if (rnd() & 1) k = -k; put("itof", k, 0, do_itof(k));
+    put("toi", a, 0, do_toi(a)); put("abs", a, 0, do_abs(a));
+    /* integers and halves, and the edge of 64 bits */
+    u h = ((1023 + rnd() % 70) << 52) | (rnd() >> 12) | (rnd() & (1ull << 63)); if (rnd() & 1) h &= ~0ull << (rnd() % 52);
+    put("toi", h, 0, do_toi(h));
   }
 }

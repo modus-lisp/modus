@@ -1,4 +1,4 @@
-/* The float templates' bytes (gen/templates-fp.txt, from the real translator) on this CPU:
+/* The float templates' bytes (gen/templates-fp.txt and templates-box.txt, from the real translator) on this CPU:
    random registers, FP registers, spill slots and boxes in; what the spec (Fp.lean, stepFp) says
    checked after, and everything else unchanged.
    gcc -O1 -no-pie -w -o fptmpl fptmpl.c && ./fptmpl ../gen/templates-fp.txt [TRIALS] [SEED]   exit 0 = all right */
@@ -33,16 +33,49 @@ static int phys(int v){ static const int p[]={6,7,8,9,3,1,2,10,11}; return v<9?p
 static u64 ar(char o,u64 a,u64 b){ double x,y; memcpy(&x,&a,8); memcpy(&y,&b,8);
  if(o=='a') __asm__("addsd %1,%0":"+x"(x):"x"(y)); else if(o=='s') __asm__("subsd %1,%0":"+x"(x):"x"(y));
  else if(o=='m') __asm__("mulsd %1,%0":"+x"(x):"x"(y)); else __asm__("divsd %1,%0":"+x"(x):"x"(y)); memcpy(&a,&x,8); return a; }
+/* The boxed ops, and the small ones after them.  A new box goes to R12 (`hp`); with the collector on
+   ("f-g...") its start bit to the bitmap, both found through the two words at #x10000E00, #x10000E18. */
+static u64 hp[16] __attribute__((aligned(16))), hp0[16], bx[2][8] __attribute__((aligned(16))), bx0[2][8], bm[64], bm0[64];
+static u64 fr[64], fr0[64];
+#define SLOT(v) fr[48-4-((v)-8)]
+static u64 getv(int v){ int q=phys(v); return q>=0?in[q]:SLOT(v); }
+static void setv(int v,u64 w){ int q=phys(v); if(q>=0) in[q]=w; else SLOT(v)=w; }
+static u64 fb(u64 p){ u64 w=0,x; for(int i=0;i<4;i++){ memcpy(&x,(char*)p+7+8*i,8); w=w<<16|((x>>1)&0xffff); } return w; }
+static u64 cvtt(u64 a){ __asm__("movq %1,%%xmm0\n cvttsd2si %%xmm0,%0":"=r"(a):"r"(a):"xmm0"); return a; }
+static int boxed(const char*nm,u64*a){ static const char*ks[]={"box","itof","fadd","fsub","fmul","fdiv","ftoi","fptoi","fpabs","fpscale"}; int g=0,k; const char*p=nm+2;
+ for(k=0;k<10&&strcmp(p,ks[k]);k++); if(k==10&&*p=='g'){ g=1; for(p++,k=0;k<10&&strcmp(p,ks[k]);k++); } if(k==10) return -1;
+ int mk=k<6; if(mk&&a[0]==17) return -2;                       /* outside FpOp.ok */
+ for(int i=0;i<16;i++){ in[i]=rnd(); hp[i]=rnd(); } for(int i=0;i<64;i++){ fr[i]=rnd(); bm[i]=rnd()&rnd(); } for(int i=0;i<32;i++) xin[i]=dbl();
+ for(int j=0;j<2;j++){ u64 w=dbl(); for(int i=0;i<8;i++) bx[j][i]=rnd(); if(rnd()%4) for(int i=0;i<4;i++) bx[j][2+i]=((w>>(48-16*i))&0xffff)<<1; }
+ in[5]=(u64)(fr+48); in[12]=(u64)hp; u64 pb=(u64)hp-16*(rnd()%4000); *(u64*)0x10000E00=pb; *(u64*)0x10000E18=(u64)bm;
+ if(k>=2&&k<6){ if(a[1]!=17) setv(a[1],(u64)bx[0]+9); if(a[2]!=17) setv(a[2],(u64)bx[1]+9); }
+ if(k==6) setv(a[1],(u64)bx[0]+9);
+ if(k==9||(k==1&&a[1]!=17&&rnd()%2)) setv(a[1],2*((rnd()%2200)-1100));
+ memcpy(fr0,fr,sizeof fr); memcpy(hp0,hp,sizeof hp); memcpy(bx0,bx,sizeof bx); memcpy(bm0,bm,sizeof bm);
+ u64 xe[32],re[16],w=0; memcpy(xe,xin,sizeof xe); memcpy(re,in,sizeof re); int rax=0,hi=-1; double x;
+ if(k==0) w=xin[2*a[1]+4]; else if(k==1){ x=(double)((int64_t)getv(a[1])>>1); memcpy(&w,&x,8); }
+ else if(k<6) w=ar("asmd"[k-2],fb(getv(a[1])),fb(getv(a[2])));
+ else if(k==6) w=cvtt(fb(getv(a[1])))<<1; else if(k==7) w=cvtt(xin[2*a[1]+4])<<1;
+ else if(k==8){ hi=2*a[0]+5; xe[hi-1]=xin[2*a[1]+4]&~(1ULL<<63); }
+ else { hi=2*a[0]+5; xe[hi-1]=ar('m',xin[hi-1],(u64)(((int64_t)getv(a[1])>>1)+1023)<<52); }
+ if(mk){ hp0[0]=0x460; for(int i=0;i<4;i++) hp0[2+i]=((w>>(48-16*i))&0xffff)<<1; re[12]+=48; if(g){ u64 b=((u64)hp-pb)>>4; bm0[b/64]|=1ULL<<(b%64); } w=(u64)hp+9; }
+ if(k<8){ int q=phys(a[0]); if(q>=0) re[q]=w; else fr0[48-4-(a[0]-8)]=w; rax=q==0; }
+ tramp(); int b=0;
+ for(int i=0;i<16;i++) if(i!=4&&(i!=0||rax)&&out[i]!=re[i]) b=1;
+ for(int i=4;i<32;i++) if(xout[i]!=xe[i]&&i!=hi) b=2;
+ if(memcmp(fr,fr0,sizeof fr)||memcmp(hp,hp0,sizeof hp)||memcmp(bx,bx0,sizeof bx)) b=3; if(memcmp(bm,bm0,sizeof bm)) b=5; if(sp0!=sp1) b=4;
+ return b; }
 int main(int ac,char**av){ FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):8; if(ac>3) s^=(u64)atoi(av[3])*0x9E3779B97F4A7C15ULL;
  unsigned char*page=mmap(0,4096,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
- static u64 fr[64], fr0[64], box[8] __attribute__((aligned(16))), box0[8]; static char line[4096]; long n=0,runs=0,bad=0;
+ mmap((void*)0x10000000,4096,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
+ static u64 box[8] __attribute__((aligned(16))), box0[8]; static char line[4096]; long n=0,runs=0,bad=0;
  while(fgets(line,sizeof line,f)){ char*c=strstr(line," :"); char nm[32]; u64 a[3]={0,0,0}; if(!c){bad++;continue;} *c=0;
   sscanf(line,"%31s %lu %lu %lu",nm,a,a+1,a+2); int len=0,k; unsigned v; for(char*p=c+2;sscanf(p," %2x%n",&v,&k)==1;p+=k) page[len++]=v; page[len]=0xC3; n++;
-  for(int t=0;t<trials;t++){ runs++;
+  for(int t=0;t<trials;t++){
+   { int b=boxed(nm,a); if(b==-2) break; if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu\n",b,nm,a[0],a[1],a[2]); continue; } } runs++;
    for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=dbl();
    for(int i=0;i<8;i++) box[i]=rnd(); in[5]=(u64)(fr+48);
    int un=!strcmp(nm,"f-fpdunbox"), it=!strcmp(nm,"f-fpditof"), cm=!strncmp(nm,"f-fpdl",6)&&strcmp(nm,"f-fpdli");
-   #define SLOT(v) fr[48-4-((v)-8)]
    if(un){ u64 p=(u64)box+9; int q=phys(a[1]); if(q>=0) in[q]=p; else SLOT(a[1])=p; }
    else if(it&&rnd()%3==0){ u64 w=2*((rnd()%200)-100); int q=phys(a[1]); if(q>=0) in[q]=w; else SLOT(a[1])=w; }
    memcpy(fr0,fr,sizeof fr); memcpy(box0,box,sizeof box);

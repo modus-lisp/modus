@@ -101,4 +101,15 @@ def le (a b : UInt64) : Bool := !isNaN a && !isNaN b && decide (key a ≤ key b)
 /-- A signed 64-bit integer as a double. -/
 def ofInt (i : Int) : UInt64 := if i = 0 then 0 else pack (i < 0) i.natAbs 0
 
+/-- `w &&& 2^63-1`: the sign cleared, a NaN's too. -/
+def abs (w : UInt64) : UInt64 := w &&& 0x7FFFFFFFFFFFFFFF
+
+/-- `cvttsd2si`: toward zero; what does not fit 64 bits signed, and a NaN, give the "integer
+indefinite", `8000000000000000`. -/
+def toInt (w : UInt64) : UInt64 :=
+  if isNaN w ∨ isInf w then 0x8000000000000000
+  else
+    let n := if 0 ≤ expo w then mant w * 2 ^ (expo w).toNat else mant w / 2 ^ (-expo w).toNat
+    if n < 2 ^ 63 then (if isNeg w then 0 - UInt64.ofNat n else UInt64.ofNat n) else 0x8000000000000000
+
 end Mvmproof.Ieee

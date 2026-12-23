@@ -204,6 +204,12 @@ def copyN (w : UInt64) : Nat :=
 /-- The free bytes below the return address of a call made from such a frame. -/
 def down (n len z : Nat) : Nat := z - 16 - frameBytes n - 8 * len
 
+/-- A new box's 48 bytes are the program's; with the collector on they are not the words that say
+where its tables are, and the box's start bit is in the tables. -/
+def BoxOk (gc : Bool) (E : Env) (s : S) : Prop :=
+  (∀ i : Nat, i < 48 → E.O (s.reg 17 + i.toUInt64)) ∧
+  (gc = true → (∀ i : Nat, i < 48 → ∀ a ∈ cfgWords, 8 ≤ (s.reg 17 + i.toUInt64 - a).toNat) ∧ BitIn E.G false s.mem (s.reg 17))
+
 inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act → (Nat → Bool) → Ends → Prop
   | op {f pc z A K R F o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
       o.isBr = false → Can gc E K A.s o → step A.s o = .next s' →
@@ -321,14 +327,19 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | exit {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .exit →
       K 0 = false → Runs E P gc f pc z A K (.exit (sarW (A.s.reg 0) 1) A.s A.w)
 
-  /-- the FP registers computed with are known, and the bytes read are the program's -/
+  /-- the FP registers computed with are known, the bytes read are the program's, and so is a new
+  box (`BoxOk`) -/
   | fp {f pc z A K R F o A'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fp o) →
-      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ i : Nat, i < (o.span A.s).2 → E.O ((o.span A.s).1 + i.toUInt64)) →
-      stepFp A o = some A' → Runs E P gc f (pc + 1) z A' (kFp o K) R → Runs E P gc f pc z A K R
+      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads A.s, ∀ i : Nat, i < 32 → E.O (p + 7 + i.toUInt64)) →
+      (o.boxes = true → BoxOk gc E A.s) → stepFp A o = some A' → Runs E P gc f (pc + 1) z A' (kFp o K) R → Runs E P gc f pc z A K R
 
 theorem stepFp_same {A A' : Act} {o : FpOp} (h : stepFp A o = some A') : A'.w = A.w ∧ A'.hd = A.hd ∧ A'.hd0 = A.hd0 ∧
     A'.stack = A.stack := by
-  cases o <;> simp only [stepFp] at h <;> (try split at h) <;> cases h <;> exact ⟨rfl, rfl, rfl, rfl⟩
+  cases o <;> simp only [stepFp] at h <;> (try rw [Option.map_eq_some_iff] at h) <;>
+    first
+      | (cases h; exact ⟨rfl, rfl, rfl, rfl⟩)
+      | (split at h <;> cases h <;> exact ⟨rfl, rfl, rfl, rfl⟩)
+      | (obtain ⟨_, _, h⟩ := h; cases h; exact ⟨rfl, rfl, rfl, rfl⟩)
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
     (h : Runs E P gc f pc z A K R) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
@@ -383,7 +394,7 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | setCenv _ _ _ _ _ _ ih | getCenv _ _ _ _ _ _ _ ih | copyArgs _ _ _ _ _ _ ih
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
-  | fp _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepFp_same hs).2.1] at this; exact this
+  | fp _ _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepFp_same hs).2.1] at this; exact this
   | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ _ ih => exact fun e => ih e
   | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih => intro d s Kt B KB w e; cases e; exact ih rfl
   | ret | callX | callIndX | exit | sysX => intro _ _ _ _ _ _ e; cases e
@@ -646,7 +657,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .sys k => HasAt code base a (sysT k) b
   | .serial => HasAt code base a serialT b
   | .exit => HasAt code base a exitT b
-  | .fp o => HasAt code base a (emitFp o) b
+  | .fp o => HasAt code base a (emitFp gc o) b
   | .other _ => True
 
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/

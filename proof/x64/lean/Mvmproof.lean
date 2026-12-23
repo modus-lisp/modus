@@ -32,6 +32,8 @@ import Mvmproof.Ieee
 import Mvmproof.Fp
 import Mvmproof.Program
 import Mvmproof.Proofs.Fp
+import Mvmproof.Proofs.FpBox
+import Mvmproof.Proofs.FpSeg
 import Mvmproof.Proofs.Call
 import Mvmproof.Proofs.Example
 import Mvmproof.Check

@@ -113,6 +113,10 @@ inductive FI where
   | setcc (cc : Cc) (r : Nat)
   /-- `0F B6 /r`, mod 11: `movzx d32, s8` (the upper half of `d` is zeroed) -/
   | movzx8 (d s : Nat)
+  /-- `F2 REX.W 0F 2C /r`, mod 11: `cvttsd2si r, xmm s` -/
+  | cvttsd2si (r s : Nat)
+  /-- `REX.W 0F BA /6 ib`, mod 11: `btr r, n` (no float instruction, but the FP templates' own) -/
+  | btr (r : Nat) (n : UInt8)
   deriving DecidableEq, Repr
 
 /-- The instructions, registers by number. -/
@@ -603,7 +607,7 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
 /-- The float instructions, register forms, after a prefix `p` (0: none), and a REX one if
 `rex`: its W, R and B bits.  From the `0F` on. -/
 def decodeSseR (p : Nat) (rex : Bool) (w rexR rexB : Nat) : List UInt8 → Option (FI × Nat)
-  | z :: c :: m :: _ =>
+  | z :: c :: m :: t =>
     let R := m.toNat / 8 % 8 + 8 * rexR
     let B := m.toNat % 8 + 8 * rexB
     -- without a REX prefix, byte registers 4-7 are AH-BH
@@ -628,7 +632,14 @@ def decodeSseR (p : Nat) (rex : Bool) (w rexR rexB : Nat) : List UInt8 → Optio
         else if c.toNat = 0x5E then some (.ar .div R B, 3)
         else none
       else if p = 0xF2 ∧ w = 1 then
-        if c.toNat = 0x2A then some (.cvtsi2sd R B, 3) else none
+        if c.toNat = 0x2A then some (.cvtsi2sd R B, 3)
+        else if c.toNat = 0x2C then some (.cvttsd2si R B, 3) else none
+      else if p = 0 ∧ w = 1 then
+        if c.toNat = 0xBA ∧ m.toNat / 8 % 8 = 6 then
+          match t with
+          | n :: _ => some (.btr B n, 4)
+          | [] => none
+        else none
       else none
     else none
   | _ => none
@@ -928,6 +939,11 @@ def FI.exec (next : Nat) (i : FI) (m : X) : X :=
     { m with rip := next, zf := f.1, cf := f.2, sf := false, of := false }
   | .setcc cc r => { m with rip := next, reg := upd m.reg r (m.reg r &&& 0xFFFFFFFFFFFFFF00 ||| if cc.holds m then 1 else 0) }
   | .movzx8 d s => { m with rip := next, reg := upd m.reg d (m.reg s &&& 0xFF) }
+  | .cvttsd2si r s => { m with rip := next, reg := upd m.reg r (Ieee.toInt (m.xmm s).lo) }
+  -- SF and OF are undefined after it: the spec promises no flags there
+  | .btr r n =>
+    let b : UInt64 := 1 <<< (n.toUInt64 &&& 63)
+    { m with rip := next, reg := upd m.reg r (m.reg r &&& ~~~b), cf := m.reg r &&& b != 0 }
 
 theorem FI.fs_eq (next : Nat) (i : FI) (m : X) : (i.exec next m).fs = m.fs := by cases i <;> rfl
 

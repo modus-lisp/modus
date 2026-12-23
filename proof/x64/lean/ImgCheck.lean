@@ -109,6 +109,11 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0xEB, [d, v] => fp (.unbox d v)
     | 0xED, [d, a, b] => fp (.ar .add d a b) | 0xEE, [d, a, b] => fp (.ar .sub d a b)
     | 0xEF, [d, a, b] => fp (.ar .mul d a b) | 0xF0, [d, a, b] => fp (.ar .div d a b)
+    | 0xEC, [v, f] => fp (.box v f)
+    | 0xBE, [d, a, b] => fp (.arB .add d a b) | 0xBF, [d, a, b] => fp (.arB .sub d a b)
+    | 0xC0, [d, a, b] => fp (.arB .mul d a b) | 0xC1, [d, a, b] => fp (.arB .div d a b)
+    | 0xC2, [d, v] => fp (.itofB d v) | 0xC3, [d, v] => fp (.ftoi d v)
+    | 0xF5, [d, s, 1] => fp (.abs d s) | 0xF8, [v, f, 5] => fp (.toi v f) | 0xF9, [d, v] => fp (.scale d v)
     | 0xF2, [v, a, b] => fp (.cmp false v a b) | 0xF3, [v, a, b] => fp (.cmp true v a b)
     | opc, args => if args.all (· < 20) then
         match opc, args with
@@ -272,8 +277,8 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
     let bad f := (x.fp >>> f.toUInt32) &&& 1 == 1
     let fp := match o with
       | .mov d s => fpSet x.fp d (bad s)
-      | .li d _ | .itof d _ | .ar _ d _ _ | .unbox d _ => fpSet x.fp d false
-      | .cmp .. => x.fp
+      | .li d _ | .itof d _ | .ar _ d _ _ | .unbox d _ | .abs d _ | .scale d _ => fpSet x.fp d false
+      | .cmp .. | .box .. | .arB .. | .itofB .. | .ftoi .. | .toi .. => x.fp
     ({ x with k := ofK (kFp o K), fp := fp }, rd o.uses ++ o.usesX.filterMap fun f => if bad f then some s!"read F{f}" else none)
   | .other _ =>
     let (us, ds) := roles r

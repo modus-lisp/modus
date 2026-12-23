@@ -366,9 +366,39 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `test/fp-locals-inits.lisp`; the image of that fix has none of the three reads, and every template
    is placed.
 
-Left, by count (445): the boxed floats (`fmul` 55, `fdiv` 45, `fpd-box` 41, `itof` 32,
-`fadd` 26, `fsub` 19 ...), the per-CPU words, `save-ctx`/`restore-ctx`, atomics, `bulk-move`,
-and 31 traps (`#x0531` 7, `#x0311` 5, `#x0543` 4, `rdtscp` 3, `#x0542` 3 ...).
+15. **Boxed doubles** (more of `FpOp`: `fpd-box`, `fadd` `fsub` `fmul` `fdiv`, `itof`, `ftoi`; and
+   the three small FP-register ones left in the image, `fp-op1` 1 (`abs`), `fp-toi` 5 (toward zero)
+   and `fpd-scale`).
+
+   A box is 48 bytes at the allocation pointer: a header, a padding word that keeps what it held,
+   and the double as four tagged 16-bit chunks (`boxMem`).  `fbits_boxMem`: what goes in is what
+   `fbits` reads back.  The rule asks that the operands' boxes and the new box's 48 bytes are the
+   program's and, with the collector on, that the box is clear of the words describing the tables
+   and its start bit is in them (`BoxOk`).  The templates make no heap check of their own, so
+   nothing here says the box is below the limit: that is the GC checks' business.
+
+   `emitFp` takes the collector setting: with it on, a new box gets its start bit.
+
+   The proof (`Proofs/FpBox.lean`, `FpSeg.lean`): `Scr m k m1` is the machine inside such a
+   template (RCX and RDX saved, `k` bytes pushed, the rest of `m` kept); `box_seg` is the shared
+   last part, proved once, and `ARep.boxed` the activation after it.  `rlRun` now computes lines
+   that store, push and pop.
+
+   The new arithmetic: `Ieee.toInt` (`cvttsd2si`, with its indefinite value for a NaN or what does
+   not fit) and `Ieee.abs`; 40,051 and 20,046 cases against the CPU, none wrong.
+
+   Checked: every operand of each template (every destination too, but for the arithmetic only four of
+   `fsub`'s, `fmul`'s and `fdiv`'s), with the collector on or off, 16,704 templates, none different from the Lean emitter's; run on the CPU with random boxes, a heap and a
+   bitmap (`tools/fptmpl.c`), 649,600 runs, none wrong; planted errors in the chunk offsets,
+   the operation and the bit index are caught.  238 instructions: 445 -> 207; 9,088 of 9,209 functions
+   have every instruction specified (modus main 6091a3af and the float fix), and no FP register is
+   read without a known double any more.
+
+   `fcmp` is not in the image and has no spec.
+
+Left, by count (207): the per-CPU words 68 (`#xA5`, `#xA6`), 31 traps (`#x0531` 7, `#x0311` 5, `#x0543` 4,
+`rdtscp` 3, `#x0542` 3 ...), `restore-ctx` 25, `atomic-xchg` 19, `save-ctx` 12, `bulk-move` 11 and its
+kin, and singles.
 
 ## Open decisions 
 

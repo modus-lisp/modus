@@ -24,6 +24,8 @@ def fpOp : String → Option (UInt64 → UInt64 → UInt64)
   | "div" => some Ieee.div
   | "lt" => some fun a b => b2w (Ieee.lt a b)
   | "le" => some fun a b => b2w (Ieee.le a b)
+  | "toi" => some fun a _ => Ieee.toInt a
+  | "abs" => some fun a _ => Ieee.abs a
   | "itof" => some fun a _ => Ieee.ofInt a.toInt64.toInt
   | _ => none
 

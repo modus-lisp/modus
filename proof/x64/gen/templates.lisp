@@ -188,4 +188,21 @@
         (out 'f-fpddiv (list d a b) (tmpl modus.mvm::+op-fpd-div+ (list d a b))))))
     (dolist (v *regs*) (dotimes (a 12) (dotimes (b 12)
       (out 'f-fpdlt (list v a b) (tmpl modus.mvm::+op-fpd-lt+ (list v a b)))
-      (out 'f-fpdle (list v a b) (tmpl modus.mvm::+op-fpd-le+ (list v a b))))))))
+      (out 'f-fpdle (list v a b) (tmpl modus.mvm::+op-fpd-le+ (list v a b))))))
+    (unless *gc*
+      (dolist (v *regs*)
+        (dolist (a *regs*) (out 'f-ftoi (list v a) (tmpl modus.mvm::+op-ftoi+ (list v a))))
+        (dotimes (f 12)
+          (out 'f-fptoi (list v f) (tmpl modus.mvm::+op-fp-toi+ (list v f 5)))
+          (out 'f-fpscale (list f v) (tmpl modus.mvm::+op-fpd-scale+ (list f v)))))
+      (dotimes (d 12) (dotimes (s 12) (out 'f-fpabs (list d s) (tmpl modus.mvm::+op-fp-op1+ (list d s 1))))))
+    ;; boxed doubles (slice 7p); "f-g..." with the collector on.  The four arithmetic ops share
+    ;; all but one byte, so not every triple: every pair of operands, with a few destinations.
+    (flet ((g (name) (if *gc* (intern (concatenate 'string "F-G" (subseq (string name) 2)) :modus.mvm.x64) name)))
+      (dolist (v *regs*)
+        (dotimes (f 12) (out (g 'f-box) (list v f) (tmpl modus.mvm::+op-fpd-box+ (list v f))))
+        (dolist (a *regs*) (out (g 'f-itof) (list v a) (tmpl modus.mvm::+op-itof+ (list v a)))))
+      (dolist (e `((f-fadd ,modus.mvm::+op-fadd+ (0 5 9 16)) (f-fsub ,modus.mvm::+op-fsub+ (6))
+                   (f-fmul ,modus.mvm::+op-fmul+ (15)) (f-fdiv ,modus.mvm::+op-fdiv+ (2))))
+        (dolist (d (third e)) (dolist (a *regs*) (dolist (b *regs*)
+          (out (g (first e)) (list d a b) (tmpl (second e) (list d a b))))))))))

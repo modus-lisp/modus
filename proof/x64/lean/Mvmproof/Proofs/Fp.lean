@@ -1,9 +1,10 @@
 import Mvmproof.Proofs.Syscall
 import Mvmproof.Proofs.Tls
 import Mvmproof.Proofs.MulDiv
+import Mvmproof.Program
 
 /-!
-# The float templates that make no box
+# Segments with float instructions
 
 `FSeg` is `Seg` for code with float instructions: a triple over `ReachesK`, the kernel not
 called.  What an ordinary segment does keeps the FP registers (`Seg.toF`).
@@ -165,29 +166,45 @@ theorem ucomi_ae (x y : UInt64) : (!(ucomi y x).2) = Ieee.le x y := by
 
 /-! ## A box's bits -/
 
-/-- One instruction on the registers that may read `M`. -/
-def rlStep (M : Nat → UInt8) : Instr → (Nat → UInt64) → Option (Nat → UInt64)
-  | .load d b i, R => some (upd R d (read64 M (R b + i)))
-  | .shImm k d n, R => some (upd R d (k.val (R d) n.toUInt64))
-  | .alu .or d s, R => some (upd R d (R d ||| R s))
+/-- One instruction on the registers and the memory. -/
+def rlStep : Instr → (Nat → UInt64) × (Nat → UInt8) → Option ((Nat → UInt64) × (Nat → UInt8))
+  | .load d b i, s => some (upd s.1 d (read64 s.2 (s.1 b + i)), s.2)
+  | .store b i r, s => some (s.1, write64 s.2 (s.1 b + i) (s.1 r))
+  | .movRR d r, s => some (upd s.1 d (s.1 r), s.2)
+  | .movImm d i, s => some (upd s.1 d i, s.2)
+  | .shImm k d n, s => some (upd s.1 d (k.val (s.1 d) n.toUInt64), s.2)
+  | .alu .or d r, s => some (upd s.1 d (s.1 d ||| s.1 r), s.2)
+  | .aluImm .add d i, s => some (upd s.1 d (s.1 d + i), s.2)
+  | .lea d b i, s => some (upd s.1 d (s.1 b + i), s.2)
+  | .push r, s => some (upd s.1 4 (s.1 4 - 8), write64 s.2 (s.1 4 - 8) (s.1 r))
+  | .pop r, s => if r ≠ 4 then some (upd (upd s.1 4 (s.1 4 + 8)) r (read64 s.2 (s.1 4)), s.2) else none
   | _, _ => none
 
-def rlRun (M : Nat → UInt8) : List Instr → (Nat → UInt64) → Option (Nat → UInt64)
-  | [], R => some R
-  | i :: is, R => (rlStep M i R).bind (rlRun M is)
+def rlRun : List Instr → (Nat → UInt64) × (Nat → UInt8) → Option ((Nat → UInt64) × (Nat → UInt8))
+  | [], s => some s
+  | i :: is, s => (rlStep i s).bind (rlRun is)
 
-theorem rl_run {code : List UInt8} {base : Nat} : ∀ {is : List Instr} {l : List UInt8} {R' : Nat → UInt64} {m : X} {a : Nat}
-    {rest : List UInt8}, Dec l is → rlRun m.mem is m.reg = some R' → base ≤ a → code.drop (a - base) = l ++ rest → m.rip = a →
-    Reaches code base (fun m' => m'.rip = a + l.length ∧ m'.reg = R' ∧ m'.mem = m.mem) m
+theorem rl_run {code : List UInt8} {base : Nat} : ∀ {is : List Instr} {l : List UInt8} {s' : (Nat → UInt64) × (Nat → UInt8)} {m : X} {a : Nat}
+    {rest : List UInt8}, Dec l is → rlRun is (m.reg, m.mem) = some s' → base ≤ a → code.drop (a - base) = l ++ rest → m.rip = a →
+    Reaches code base (fun m' => m'.rip = a + l.length ∧ m'.reg = s'.1 ∧ m'.mem = s'.2) m
   | [], _, _, _, _, _, .nil, hx, _, _, hm => by cases hx; exact .done ⟨hm, rfl, rfl⟩
-  | i :: is, l, R', m, a, rest, .cons n hn hf hd, hx, hb, hc', hm => by
-    obtain ⟨R1, hy, hx⟩ := Option.bind_eq_some_iff.mp hx
+  | i :: is, l, s', m, a, rest, .cons n hn hf hd, hx, hb, hc', hm => by
+    obtain ⟨s1, hy, hx⟩ := Option.bind_eq_some_iff.mp hx
     have ln : (l.take n).length = n := by rw [List.length_take]; omega
     have hc2 : code.drop (a - base) = l.take n ++ (l.drop n ++ rest) := by
       rw [← List.append_assoc, List.take_append_drop]; exact hc'
-    have st : (∃ m', Exec (a + n) i m m') ∧ ∀ m', Exec (a + n) i m m' → m'.rip = a + n ∧ m'.reg = R1 ∧ m'.mem = m.mem := by
+    have st : (∃ m', Exec (a + n) i m m') ∧ ∀ m', Exec (a + n) i m m' → m'.rip = a + n ∧ m'.reg = s1.1 ∧ m'.mem = s1.2 := by
       cases i <;> simp only [rlStep] at hy <;> first | (cases hy; done) | skip
       case load => cases hy; exact ⟨⟨_, .load⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
+      case store => cases hy; exact ⟨⟨_, .store⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
+      case movRR => cases hy; exact ⟨⟨_, .movRR⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
+      case movImm => cases hy; exact ⟨⟨_, .movImm⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
+      case lea => cases hy; exact ⟨⟨_, .lea⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
+      case push => cases hy; exact ⟨⟨_, .push⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
+      case pop r =>
+        split at hy <;> cases hy
+        rename_i h4
+        exact ⟨⟨_, .pop h4⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
       case shImm =>
         cases hy
         exact ⟨⟨_, .shImm (zf := false) (sf := false) (cf := false) (of := false)⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
@@ -195,12 +212,23 @@ theorem rl_run {code : List UInt8} {base : Nat} : ∀ {is : List Instr} {l : Lis
         cases op <;> simp only at hy <;> first | (cases hy; done) | skip
         cases hy
         exact ⟨⟨_, .alu (by decide)⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
+      case aluImm op d i =>
+        cases op <;> simp only at hy <;> first | (cases hy; done) | skip
+        cases hy
+        exact ⟨⟨_, .aluImm (by decide)⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
     refine Reaches.atF hm hb (by rw [hc2]; exact hf _ _) st.1 fun m1 h1 => ?_
     obtain ⟨r1, e1, e2⟩ := st.2 m1 h1
     have := drop_at hb hc2
     rw [ln] at this
-    refine (rl_run hd (by rw [e1, e2]; exact hx) (by omega) this r1).mono fun m' ⟨r', h1, h2⟩ => ⟨?_, h1, h2.trans e2⟩
+    refine (rl_run hd (by rw [e1, e2]; exact hx) (by omega) this r1).mono fun m' ⟨r', h⟩ => ⟨?_, h⟩
     rw [r', List.length_drop]; omega
+
+/-- A line that always runs, and what is true of its ends. -/
+theorem rl_seg {l : List UInt8} {is : List Instr} (hd : Dec l is) {Q : (Nat → UInt64) × (Nat → UInt8) → (Nat → UInt64) × (Nat → UInt8) → Prop}
+    (h : ∀ s, ∃ s', rlRun is s = some s' ∧ Q s s') : Seg l (fun m m' => Q (m.reg, m.mem) (m'.reg, m'.mem)) := by
+  intro code rest base a hb hdr m hm
+  obtain ⟨s', e, q⟩ := h (m.reg, m.mem)
+  exact (rl_run hd e hb hdr hm).mono fun m' ⟨r, h1, h2⟩ => ⟨r, by show Q _ (m'.reg, m'.mem); rw [h1, h2]; exact q⟩
 
 def bitsI : List Instr := [.load 1 0 (sx8 0x07), .shImm .sar 1 1, .shImm .shl 1 48,
   .load 2 0 (sx8 0x0F), .shImm .sar 2 1, .shImm .shl 2 48, .shImm .shr 2 16, .alu .or 1 2,
@@ -224,9 +252,10 @@ theorem ch3 (s : UInt64) : s <<< (48 &&& 63) >>> (48 &&& 63) = s &&& 0xFFFF := b
   apply UInt64.toNat_inj.mp
   simp only [UInt64.toNat_shiftLeft, UInt64.toNat_shiftRight, and16, Nat.shiftLeft_eq, Nat.shiftRight_eq_div_pow, UInt64.reduceToNat, UInt64.reduceAnd, Nat.reduceMod, Nat.reducePow]; omega
 
-theorem bits_eval (M : Nat → UInt8) (R : Nat → UInt64) : ∃ R', rlRun M bitsI R = some R' ∧ R' 1 = fbits M (R 0) ∧
-    ∀ p, p ≠ 1 → p ≠ 2 → R' p = R p := by
-  refine ⟨_, rfl, ?_, fun p h1 h2 => ?_⟩
+theorem bits_seg : Seg bitsT (fun m m' => m'.reg 1 = fbits m.mem (m.reg 0) ∧ (∀ p, p ≠ 1 → p ≠ 2 → m'.reg p = m.reg p) ∧
+    m'.mem = m.mem) := by
+  refine (rl_seg bits_dec (Q := fun s s' => s'.1 1 = fbits s.2 (s.1 0) ∧ (∀ p, p ≠ 1 → p ≠ 2 → s'.1 p = s.1 p) ∧ s'.2 = s.2)
+    fun ⟨R, M⟩ => ⟨_, rfl, ?_, fun p h1 h2 => ?_, rfl⟩).mono fun _ _ h => h
   · show ((sarW (read64 M (R 0 + 7)) 1 <<< (48 &&& 63) ||| sarW (read64 M (R 0 + 15)) 1 <<< (48 &&& 63) >>> (16 &&& 63)) |||
       sarW (read64 M (R 0 + 23)) 1 <<< (48 &&& 63) >>> (32 &&& 63)) ||| sarW (read64 M (R 0 + 31)) 1 <<< (48 &&& 63) >>> (48 &&& 63) = _
     rw [ch0, ch1, ch2, ch3]; rfl
@@ -251,158 +280,5 @@ theorem fbits_congr {M M' : Nat → UInt8} {p : UInt64} (h : ∀ i : Nat, i < 32
   unfold fbits
   rw [k 0 _ (by omega) (UInt64.add_zero _).symm, k 8 _ (by omega) (by rw [UInt64.add_assoc]; rfl),
     k 16 _ (by omega) (by rw [UInt64.add_assoc]; rfl), k 24 _ (by omega) (by rw [UInt64.add_assoc]; rfl)]
-
-/-! ## The templates -/
-
-/-- `movaps` between vregs. -/
-theorem movaps_seg {d s : Nat} (hd : d < 12) (hs : s < 12) : FSeg (movaps d s) (fun m m' =>
-    m'.reg = m.reg ∧ m'.mem = m.mem ∧ Fl m' = Fl m ∧ m'.xmm (xp d) = m.xmm (xp s) ∧ ∀ q, q ≠ xp d → m'.xmm q = m.xmm q) := by
-  unfold movaps
-  split
-  · rename_i e; subst e
-    exact Seg.nil.toF.mono fun m m' ⟨h, _⟩ => by subst h; exact ⟨rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
-  · refine (FSeg.sse (f_movaps hd hs)).mono fun m m' ⟨n, h⟩ => ?_
-    subst h
-    exact ⟨rfl, rfl, rfl, by simp [FI.exec, X.setX], fun q hq => by simp [FI.exec, X.setX, hq]⟩
-
-theorem fp_seg {o : FpOp} (ho : o.ok) : FSeg (emitFp o) (fun m m' => ∀ c K A A', ARep c K A m → c.room m 40 → FRep A.fp m →
-    (∀ v ∈ o.uses, K v = false) → (∀ i : Nat, i < (o.span A.s).2 → c.O ((o.span A.s).1 + i.toUInt64)) →
-    stepFp A o = some A' → ARep c (kFp o K) A' m' ∧ FRep A'.fp m') := by
-  cases o with
-  | mov d s =>
-    refine (movaps_seg ho.1 ho.2).mono fun m m' ⟨h1, h2, h3, h4, h5⟩ c K A A' hA _ hF _ _ hst => ?_
-    simp only [stepFp, Option.some.injEq] at hst; subst hst
-    exact ⟨(hA.same h1 h2 h3).fpw _, hF.set (fun w e => by rw [h4]; exact hF s w e) fun q hq _ => h5 q hq⟩
-  | li d w =>
-    refine ((seg_movImm (by decide : R16 0) w).toF.seq (.sse (f_movqX ho (.inl rfl)))).mono
-      fun m m' ⟨m1, ⟨h1, x1⟩, n, h2⟩ c K A A' hA _ hF _ _ hst => ?_
-    simp only [stepFp, Option.some.injEq] at hst; subst hst
-    subst h2
-    have r1 : m1.reg = upd m.reg 0 w := by rw [h1]
-    have a1 := (hA.rax (m' := m1) r1 (by rw [h1]) (by rw [h1]; rfl)).same (m' := (FI.movqX (xp d) 0).exec n m1) rfl rfl rfl
-    refine ⟨a1.fpw _, hF.set (fun w' e => ?_) fun q hq _ => ?_⟩
-    · cases e; simp [FI.exec, X.setX, r1, upd]
-    · simp [FI.exec, X.setX, hq, x1]
-  | itof d v =>
-    refine ((seg_loadV (v := v) (by decide : R16 0)).toF.seq ((seg_shImm .sar (by decide : R16 0) (n := 1) (by decide)).toF.seq
-      (.sse (f_cvt ho.1)))).mono fun m m' ⟨m1, ⟨h1, x1⟩, m2, ⟨h2, x2⟩, n, h3⟩ c K A A' hA _ hF hu _ hst => ?_
-    simp only [stepFp, Option.some.injEq] at hst; subst hst
-    subst h3
-    have va : vget m v = A.s.reg v := hA.regs v ho.2 (hu v (by simp [FpOp.uses]))
-    have r2 : m2.reg = upd m.reg 0 (sarW (A.s.reg v) 1) := by rw [h2.1, h1.1, upd_eq, upd_upd, va]; rfl
-    refine ⟨(hA.scratch hA.room0 (fun p hp => by show m2.reg p = _; rw [r2, upd_ne hp])
-      fun x _ => by show m2.mem x = _; rw [h2.2, h1.2.1]).fpw _, hF.set (fun w' e => ?_) fun q hq _ => ?_⟩
-    · cases e; simp [FI.exec, X.setX, r2, upd, untag]
-    · simp [FI.exec, X.setX, hq, x2, x1]
-  | ar o d a b =>
-    refine ((FSeg.sse (f_movaps0 ho.2.2)).seq ((movaps_seg ho.1 ho.2.1).seq (.sse (f_ar o ho.1)))).mono
-      fun m m' ⟨m1, ⟨n1, h1⟩, m2, ⟨r2, mm2, f2, d2, q2⟩, n, h3⟩ c K A A' hA _ hF _ _ hst => ?_
-    subst h1; subst h3
-    simp only [stepFp] at hst
-    split at hst <;> cases hst
-    rename_i x y hx hy
-    have a1 := hA.same (m' := (FI.ar o (xp d) 0).exec n m2) r2 mm2 f2
-    refine ⟨a1.fpw _, hF.set (fun w' e => ?_) fun q hq h0 => ?_⟩
-    · cases e
-      have e1 : (m2.xmm (xp d)).lo = x := by
-        have ne : ¬ xp a = 0 := by unfold xp; omega
-        rw [d2]; simp only [FI.exec, X.setX, ne, ↓reduceIte]; exact hF a x hx
-      have e0 : (m2.xmm 0).lo = y := by
-        rw [q2 0 (by unfold xp; omega)]; exact hF b y hy
-      simp [FI.exec, X.setX, e1, e0]
-    · exact (if_neg hq).trans ((q2 q hq).trans (if_neg h0))
-  | cmp le v a b =>
-    have hset : ∀ here rest, fetch here ([0x0F, if le then 0x93 else 0x97, 0xC0] ++ rest) =
-        some (.sse (.setcc (if le then .ae else .a) 0), 3) := by intro here rest; cases le <;> rfl
-    have hzx : ∀ here rest, fetch here ([0x0F, 0xB6, 0xC0] ++ rest) = some (.sse (.movzx8 0 0), 3) := fun _ _ => rfl
-    refine ((FSeg.sse (f_ucomi ho.2.2 ho.2.1)).seq ((FSeg.sse hset).seq ((FSeg.sse hzx).seq
-      ((seg_shImm .shl (by decide : R16 0) (n := 1) (by decide)).toF.seq (fromRax_seg ho.1).toF)))).mono
-      fun m m' ⟨m1, ⟨n1, h1⟩, m2, ⟨n2, h2⟩, m3, ⟨n3, h3⟩, m4, ⟨h4, x4⟩, h5, x5⟩ c K A A' hA _ hF _ _ hst => ?_
-    subst h1; subst h2; subst h3
-    simp only [stepFp] at hst
-    split at hst <;> cases hst
-    rename_i x y hx hy
-    have ex := hF a x hx
-    have ey := hF b y hy
-    have q4 : ∀ p, p ≠ 0 → m4.reg p = m.reg p := fun p hp => by
-      rw [h4.1, upd_ne hp]; show upd (upd _ _ _) _ _ p = _; rw [upd_ne hp, upd_ne hp]; rfl
-    have low : ∀ (t : Bool) (z : UInt64), ((z &&& 0xFFFFFFFFFFFFFF00 ||| if t then 1 else 0) &&& 0xFF) <<< (1 &&& 63) = if t then 2 else 0 := by
-      intro t z
-      rw [or_and8 _ _ (by cases t <;> decide)]; cases t <;> rfl
-    have r0 : m4.reg 0 = if fcmp le x y then 2 else 0 := by
-      rw [h4.1, upd_eq]
-      refine (low _ _).trans ?_
-      congr 2
-      cases le
-      · show (!(ucomi _ _).2 && !(ucomi _ _).1) = Ieee.lt x y
-        rw [ex, ey]; exact ucomi_a x y
-      · show (!(ucomi _ _).2) = Ieee.le x y
-        rw [ex, ey]; exact ucomi_ae x y
-    have hA4 := h5 c _ _ (hA.scratch (m' := m4) hA.room0 q4 fun x _ => by rw [h4.2]; rfl)
-    rw [r0] at hA4
-    refine ⟨hA4.mono fun v' _ hk => ?_, hF.same (x5.trans x4)⟩
-    simpa only [kFp, Bool.or_assoc, Bool.or_self] using hk
-  | unbox d v =>
-    have hbits : Seg bitsT (fun m m' => m'.reg 1 = fbits m.mem (m.reg 0) ∧ (∀ p, p ≠ 1 → p ≠ 2 → m'.reg p = m.reg p) ∧
-        m'.mem = m.mem) := by
-      intro code rest base a hb hd m hm
-      obtain ⟨R', e, e1, e2⟩ := bits_eval m.mem m.reg
-      exact (rl_run bits_dec e hb hd hm).mono fun m' ⟨r, h1, h2⟩ => ⟨r, by rw [h1]; exact e1, fun p h h' => by rw [h1]; exact e2 p h h', h2⟩
-    refine ((seg_loadV (v := v) (by decide : R16 0)).toF.seq ((seg_push (by decide : R16 1)).toF.seq ((seg_push (by decide : R16 2)).toF.seq
-      (hbits.toF.seq ((FSeg.sse (f_movqX ho.1 (.inr rfl))).seq ((seg_pop (by decide : R16 2) (by decide)).toF.seq
-        (seg_pop (by decide : R16 1) (by decide)).toF)))))).mono
-      fun m m' ⟨m1, ⟨h1, x1⟩, m2, ⟨h2, x2⟩, m3, ⟨h3, x3⟩, m4, ⟨h4, x4⟩, m5, ⟨n5, h5⟩, m6, ⟨h6, x6⟩, h7, x7⟩ c K A A' hA hz hF hu hO hst => ?_
-    simp only [stepFp, Option.some.injEq] at hst; subst hst
-    subst h5
-    have va : vget m v = A.s.reg v := hA.regs v ho.2 (hu v (by simp [FpOp.uses]))
-    have hsp : 16 ≤ (m.reg 4).toNat := by unfold Env.room at hz; omega
-    have r1 : m1.reg = upd m.reg 0 (A.s.reg v) := by rw [h1.1, va]
-    have r14 : m1.reg 4 = m.reg 4 := by rw [r1, upd_ne (by decide)]
-    have r2 : m2.reg = upd m1.reg 4 (m.reg 4 - 8) := by rw [h2, r14]
-    have mm2 : m2.mem = write64 m.mem (m.reg 4 - 8) (m.reg 1) := by
-      rw [h2]; show write64 m1.mem (m1.reg 4 - 8) (m1.reg 1) = _; rw [r14, h1.2.1, r1, upd_ne (by decide)]
-    have r3 : m3.reg = upd m1.reg 4 (m.reg 4 - 8 - 8) := by rw [h3]; show upd m2.reg 4 (m2.reg 4 - 8) = _; rw [r2, upd_eq, upd_upd]
-    have mm3 : m3.mem = write64 m2.mem (m.reg 4 - 8 - 8) (m.reg 2) := by
-      rw [h3]; show write64 m2.mem (m2.reg 4 - 8) (m2.reg 2) = _
-      rw [r2, upd_eq, upd_ne (by decide), r1, upd_ne (by decide)]
-    have e8 := sub8_toNat (r := m.reg 4) (by omega)
-    have e16 := sub8_toNat (r := m.reg 4 - 8) (by omega)
-    have hlt := toNat_lt64 (m.reg 4)
-    have r44 : m4.reg 4 = m.reg 4 - 8 - 8 := by rw [h4.2.1 4 (by decide) (by decide), r3, upd_eq]
-    have r6 : m6.reg = upd (upd m4.reg 4 (m.reg 4 - 8)) 2 (m.reg 2) := by
-      rw [h6]; show upd (upd m4.reg 4 (m4.reg 4 + 8)) 2 (read64 m4.mem (m4.reg 4)) = _
-      rw [r44, h4.2.2, mm3, read64_write64, UInt64.sub_add_cancel]
-    have mm6 : m6.mem = m3.mem := by rw [h6]; exact h4.2.2
-    have r7 : m'.reg = upd (upd m6.reg 4 (m.reg 4)) 1 (m.reg 1) := by
-      rw [h7]; show upd (upd m6.reg 4 (m6.reg 4 + 8)) 1 (read64 m6.mem (m6.reg 4)) = _
-      have : m6.reg 4 = m.reg 4 - 8 := by rw [r6, upd_ne (by decide), upd_eq]
-      rw [this, mm6, mm3, rd_other _ _ (by omega) (by omega) (by omega), mm2, read64_write64, UInt64.sub_add_cancel]
-    have oth : ∀ x, Below m 40 x → m3.mem x = m.mem x := fun x hx => by
-      unfold Below at hx
-      rw [mm3, wr_byte _ _ (by omega) (by omega), mm2, wr_byte _ _ (by omega) (by omega)]
-    have rr : ∀ p, p ≠ 0 → m'.reg p = m.reg p := fun p hp => by
-      rw [r7]; simp only [upd]
-      split
-      · rename_i e; rw [e]
-      split
-      · rename_i e; rw [e]
-      rename_i p1 p4
-      rw [r6]; simp only [upd, p4, ↓reduceIte]
-      split
-      · rename_i e; rw [e]
-      rename_i p2
-      rw [h4.2.1 p p1 p2, r3, upd_ne p4, r1, upd_ne hp]
-    have m7 : m'.mem = m3.mem := by rw [h7]; exact mm6
-    have p0 : m3.reg 0 = A.s.reg v := by rw [r3, upd_ne (by decide), r1, upd_eq]
-    have bits : fbits m3.mem (m3.reg 0) = fbits A.s.mem (A.s.reg v) := by
-      rw [p0]
-      refine fbits_congr fun i hi => ?_
-      have h := hO i hi
-      exact (oth _ (hA.sOut hz h.1)).trans (hA.heap _ h.1 h.2)
-    have xx : ∀ q, m'.xmm q = if q = xp d then ⟨m4.reg 1, 0⟩ else m.xmm q := fun q => by
-      rw [x7, x6]; show (if q = xp d then _ else m4.xmm q : XV) = _; rw [x4, x3, x2, x1]
-    refine ⟨(hA.scratch hz rr fun x hx => by rw [m7]; exact oth x hx).fpw _, hF.set (fun w' e => ?_) fun q hq _ => ?_⟩
-    · cases e; rw [xx, if_pos rfl]; exact h4.1.trans bits
-    · rw [xx, if_neg hq]
 
 end Mvmproof

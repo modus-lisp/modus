@@ -5,7 +5,7 @@ import Mvmproof.Proofs.Cenv
 import Mvmproof.Proofs.CopyArgs
 import Mvmproof.Proofs.HandlerRun
 import Mvmproof.Proofs.Syscall
-import Mvmproof.Proofs.Fp
+import Mvmproof.Proofs.FpSeg
 
 /-!
 # A function returns
@@ -1005,15 +1005,15 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     exact (serial_run (hP.ins _ _ _ _ hf hi) hm (hA.sp40 hz) hwr).trans
       fun m' l' ⟨r', el, ⟨e, he, el'⟩, h⟩ => el' ▸ ih _ c L m' (e :: l) hf ⟨hA.serial hz h, rfl, hn, hp, ⟨el.trans hfs.1, .lost _⟩, hL, h0, hcp, hW⟩ r'
         ⟨by rw [← hA.regs 0 (by decide) hk]; exact he, hlg⟩
-  | @fp f pc z A K R F o A' hf hfit hi hok hu hO hst _ ih =>
+  | @fp f pc z A K R F o A' hf hfit hi hok hu hO hB hst _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     obtain ⟨ew, e1, e2, _⟩ := stepFp_same hst
-    refine ((fp_seg hok).at (hP.ins _ _ _ _ hf hi) hm).trans fun m' l' ⟨el, r', ef, hR⟩ => ?_
+    refine ((fp_seg (gc := gc) hok).at (hP.ins _ _ _ _ hf hi) hm).trans fun m' l' ⟨el, r', ef, hR⟩ => ?_
     subst el
-    obtain ⟨hA', hF⟩ := hR c K A A' hA hz hfs.2 hu hO hst
+    obtain ⟨hA', hF⟩ := hR c K A A' hA hz hap hg hfs.2 hu hO hB hst
     have := ih _ c L m' _ hf ⟨hA', rfl, hn, hp, ⟨ef.trans hfs.1, hF⟩, by rw [e1]; exact hL, by rw [e1, e2]; exact h0,
       by rw [e1]; exact hcp, hW⟩ r' (by rw [ew]; exact hlg)
     rwa [e2] at this

@@ -125,7 +125,7 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .sys k => hasB code base a (sysT k) b
   | .serial => hasB code base a serialT b
   | .exit => hasB code base a exitT b
-  | .fp o => hasB code base a (emitFp o) b
+  | .fp o => hasB code base a (emitFp gc o) b
   | .other _ => true
 
 def padB (code : Array UInt8) (base a b : Nat) : Bool :=

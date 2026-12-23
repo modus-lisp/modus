@@ -412,14 +412,44 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    caught by both.  93 instructions: 207 -> 114; 9,131 of 9,209 functions have every instruction
    specified.
 
-Left, by count (114), in 78 functions:
+17. **The block operations** (`Ins.blk`, `Block.lean`): `bulk-move` (words, bytes, u32 lanes to raw
+   memory, bytes to raw memory, u32 lanes to 3-byte pixels), `bulk-fill` (words, bytes), and the
+   three `kernel`s that are plain loops (the run of equal lanes, Adler-32, the rebase of a word
+   vector).  The AES-CTR, GHASH and CPUID kernels have no spec: their instructions are not in the
+   machine.
+
+   What the rule asks: the operands known, both spans the program's and not over the end of memory
+   (so a negative count is outside it), a word move's count a fixnum, and a raw byte copy, which
+   only goes up, not into the middle of its source.  With the collector on, a move or fill of words
+   also asks that each word has its card, and that no other threads run: with them each word goes to
+   the shared-store guard first, which may refuse it, and that is not in the spec.  The code pushes
+   up to eleven words, so the rule asks for that room (`room96`).
+
+   The machine has `rep movsb`, `rep stos`, and `std; rep movsb; cld` as one instruction: it has no
+   direction flag.
+
+   The proof: Hoare triples over a stack of pushed words (`SAt`, `Blk.lean`); each loop and the
+   card-range routine once (`BlkLoop` to `BlkCard`), the templates from them (`BlkTmpl`, `BlkKern`,
+   `BlkGc`), `blk_core` for all of them on the machine, `blk_ok` from the program's state to the
+   program's state (`BlkRep.lean`).  The routine's call is proved with its body: `RangeAt` says it is
+   in the image, and `imgcheck` checks its bytes at every such call's target.
+
+   Checked: 10,244 templates and the routine (each operand over all twenty vregs among a few
+   others, VR in every set of places, 300 mixed lists), none different from the Lean emitter's; run on
+   the CPU with overlapping objects and a card table (`tools/fptmpl.c`: memory, registers, the exact
+   cards, the direction flag), 1.3 million runs, none wrong; planted errors in the constants, the card
+   shift and the `cld` are caught.  Lists where one vreg is both a pointer and a number (1,941) are
+   compared but not run.  16 instructions: 114 -> 98; 9,147 of 9,209 functions have every
+   instruction specified.  No bug found in the translator.
+
+Left, by count (98), in 62 functions:
 
 - 37 context switches (`save-ctx` 12, `restore-ctx` 25: actors and coroutines).  A run here has
   one stack; these need several.
 - 30 traps: `#x0531` 7 (a page for the JIT), `#x0311` 5 and `rdtscp` 3 (clocks), `#x0542`/`#x0543` 7
   (safe regions of the stop-the-world), `#x0544` 2 (collect now), `#x0540` 2 (`clone`), `#x0532` 2
   (call a JIT page), `#x0520`, `#x0400`.
-- 21 block operations: `bulk-move` 11, `bulk-fill` 2, `kernel` 8 (loops, AES, GHASH, `cpuid`).
+- 5 `kernel`s: AES-CTR, GHASH, `cpuid`.
 - 18 single-float and lane instructions, `fsqrt` among them.
 - 4 `sap-new`/`sap-addr`, 3 privileged (`hlt`, `cli`, `sti`), and 1 `mov` from the frame pointer.
 

@@ -6,6 +6,7 @@ import Mvmproof.Proofs.CopyArgs
 import Mvmproof.Proofs.HandlerRun
 import Mvmproof.Proofs.Syscall
 import Mvmproof.Proofs.FpSeg
+import Mvmproof.Proofs.BlkRep
 
 /-!
 # A function returns
@@ -107,6 +108,14 @@ theorem Here.room {E : Env} {n z : Nat} {c : Ctx} {K : Nat → Bool} {A : Act} {
   rw [h.slots] at hg
   unfold Fits at hf; unfold Env.room
   show c.lo + 40 ≤ _; omega
+
+theorem Here.room96 {E : Env} {n z : Nat} {c : Ctx} {K : Nat → Bool} {A : Act} {L : List Hfr} {m : X}
+    (h : Here E n z c K A L m) (hf : Fits n (A.stack.length + 7) z) : c.room m 96 := by
+  have hg := h.rep.geo; have hp := h.pos
+  have e : c.lo = E.lo := by rw [← h.env]
+  rw [h.slots] at hg
+  unfold Fits at hf; unfold Env.room
+  show c.lo + 96 ≤ _; omega
 
 theorem Here.room64 {E : Env} {n z : Nat} {c : Ctx} {K : Nat → Bool} {A : Act} {L : List Hfr} {m : X}
     (h : Here E n z c K A L m) (hf : Fits n (A.stack.length + 3) z) : c.room m 64 := by
@@ -771,6 +780,14 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     exact ((tls_seg ho).at (hP.ins _ _ _ _ hf hi) hm).keepX.transK
       fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c L m' l hf ⟨hR c K A hA hz hfs.1 hu hfs.2.2 hO, rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
+  | @blk f pc z A K R F o hf hfit hi hfit7 ho hu hfine hw hrd hM _ ih =>
+    intro F' c L m l hf' H hm hlg
+    rw [hf] at hf'; cases hf'
+    have hz := H.room96 hfit7
+    obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
+    obtain ⟨g, r, hb, hT⟩ := hP.ins _ _ _ _ hf hi
+    exact (blk_ok ho hA hz hap hg hu hfine hw hrd hM (fun h1 h2 => by have := hT h1 h2; rw [h1] at this; exact this) hb (hP.low _ _) hm).keepX.transK
+      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c L m' l hf ⟨hR, rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
   | @fnAddr f pc z A K R F d g w hf hfit hi hd hptr _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'

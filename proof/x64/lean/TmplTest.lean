@@ -1,4 +1,4 @@
-import Mvmproof.Program
+import Mvmproof.Check
 import Mvmproof.Emit
 import Mvmproof.Proofs.Gc
 import Mvmproof.Proofs.Stack
@@ -24,7 +24,8 @@ on: the bytes against `emitG`, and the run with the config words in memory, the 
 at the end (the flags are not: these templates lose them).
 
 Lines `f-name ...` are the stack and frame templates (`Mvmproof/Frame.lean`) and, `f-fp...`, the
-float ones (`Mvmproof/Fp.lean`), and `f-xchg`, `f-cpu...`, `f-fence` (`Mvmproof/Tls.lean`): the bytes only.
+float ones (`Mvmproof/Fp.lean`), and `f-xchg`, `f-cpu...`, `f-fence` (`Mvmproof/Tls.lean`), and `f-move`,
+`f-fill`, `f-kern` (`Mvmproof/Block.lean`): the bytes only.
 `tools/fptmpl.c` runs these last ones on the CPU.
 -/
 
@@ -208,6 +209,10 @@ def excluded : Op → Bool
   | .cons d _ _ | .allocCons d | .allocObj d _ _ | .allocVec _ d _ => d == 17
   | _ => false
 
+def gcBlk (o : BOp) : List UInt8 :=
+  let l := (emitB true 0 0 o).length
+  emitB true (l + 0x100 - (Img.guardAt o + 4 : Nat)) (l + 0x200 - ((o.pre true 0).length + 5 : Nat)) o
+
 /-- The stack and frame templates. -/
 def frameBytesOf (lhs : String) : Option (List UInt8) := do
   let (n :: args) := lhs.splitOn " " | none
@@ -227,6 +232,13 @@ def frameBytesOf (lhs : String) : Option (List UInt8) := do
   | "f-cpuref", [d, off] => some (emitT (.cpuRef d off))
   | "f-cpuset", [off, v] => some (emitT (.cpuSet off v))
   | "f-fence", [] => some (emitT .fence)
+  -- the block operations; with the collector on, the guard 0x100 past the end, the card-range routine 0x200
+  | "f-move", [d, di, s, si, n, k] => some (emitB false 0 0 (.move d di s si n k))
+  | "f-fill", [a, i, n, v, k] => some (emitB false 0 0 (.fill a i n v k))
+  | "f-kern", [d, s, i, v, n, k] => some (emitB false 0 0 (.kern d s i v n k))
+  | "f-gmove", [d, di, s, si, n, k] => some (gcBlk (.move d di s si n k))
+  | "f-gfill", [a, i, n, v, k] => some (gcBlk (.fill a i n v k))
+  | "f-cardrange", [] => some cardRangeT
   | "f-fpmov", [d, s] => some (emitFp false (.mov d s))
   | "f-fpdli", [d, hi, lo] => some (emitFp false (.li d (UInt64.ofNat (hi * 2 ^ 32 + lo))))
   | "f-fpditof", [d, v] => some (emitFp false (.itof d v))

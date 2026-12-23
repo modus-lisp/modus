@@ -18,6 +18,8 @@
   `f-gbox,f-gitof,f-gfadd,f-gfsub,f-gfmul,f-gfdiv`.  The same two checks.
 - `templates-mem.txt` — `f-xchg,f-cpuref,f-cpuset,f-fence` (8,642; slice 7q) for modus main
   c1faeb57.  The same two checks.
+- `templates-blk.txt` — `f-move,f-fill,f-kern`, then with `GC=1` `f-gmove,f-gfill,f-cardrange`
+  (10,245; slice 7r) for modus main c1faeb57.  The same two checks.
 - `templates-gc.txt` — its 20,701 `gc-` lines for modus main d89ca2bb (the other 110,267 were
   identical to `templates.txt`'s).
 - The `f-` lines (11,279, the same in both settings) are the frame and call templates, compared with

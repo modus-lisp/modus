@@ -103,7 +103,9 @@ theorem sse_fs (r : List UInt8) : decodeSse (100 :: r) = none := by
   rcases r with _ | ⟨c, _ | ⟨m, r⟩⟩ <;> rfl
 
 theorem fetch_fs (here : Nat) (r : List UInt8) : fetch here (0x64 :: r) = decodeFs r := by
-  show (match decodeFs r with | some r => some r | none => decodeSse (0x64 :: r)) = _
+  show (match decodeFs r with
+    | some r => some r
+    | none => match decodeSse (0x64 :: r) with | some r => some r | none => decodeBlk (0x64 :: r)) = _
   rw [show (0x64 : UInt8) = 100 from rfl, sse_fs]
   cases decodeFs r <;> rfl
 

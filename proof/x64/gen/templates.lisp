@@ -19,16 +19,17 @@
 (defun gc-name (name)
   (if (and *gc* (member name *gc-ops* :test #'string-equal)) (format nil "gc-~A" name) name))
 ;; With the unit's labels: the guard's routine at +#x100 past the template, the cons-kind
-;; setter at +#x200.  (The card label only says that the barrier is on.)
+;; setter and the card-range routine at +#x200.  (The card label only says that the barrier is on.)
 (defun labelled-tmpl (op ops)
-  (let* ((buf (make-code-buffer)) (gl (make-label)) (kl (make-label)) end)
+  (let* ((buf (make-code-buffer)) (gl (make-label)) (kl (make-label)) (cl (make-label)) end)
     (let ((*mcgc-cons-bit-label* kl))
-      (translate-instruction (make-translate-state :buf buf :ssg-label gl :card-label (make-label)) op ops 0))
+      (translate-instruction (make-translate-state :buf buf :ssg-label gl :card-label (make-label) :card-range-label cl) op ops 0))
     (setf end (length (translated-code-bytes buf)))
     (dotimes (i #x100) (emit-bytes buf #x90))
     (emit-label buf gl)
     (dotimes (i #x100) (emit-bytes buf #x90))
     (emit-label buf kl)
+    (emit-label buf cl)
     (fixup-labels buf)
     (subseq (coerce (translated-code-bytes buf) 'list) 0 end)))
 (defun tmpl (op ops)
@@ -54,6 +55,17 @@
     (fixup-labels buf)
     (subseq (coerce (translated-code-bytes buf) 'list) 0 end)))
 (defparameter *regs* (loop for r below 20 collect r))
+;; Operand lists of length N for the block operations, too many to print all: each operand over
+;; all the vregs among a few others, VR in every set of places, and 300 mixed ones.
+(defun blk-operands (n)
+  (let ((out nil) (x 12345))
+    (dolist (base '((4 5 6 7 8) (9 0 16 3 15) (16 1 2 12 19)))
+      (dotimes (i n) (dolist (r *regs*)
+        (let ((l (subseq base 0 n))) (setf l (copy-list l) (nth i l) r) (push l out)))))
+    (dotimes (s (ash 1 n)) (push (loop for i below n collect (if (logbitp i s) 16 (nth i '(6 9 1 13 2)))) out))
+    (dotimes (k 300)
+      (push (loop repeat n collect (progn (setf x (mod (+ (* x 1103515245) 12345) (ash 1 31))) (mod (ash x -12) 20))) out))
+    (remove-duplicates (nreverse out) :test #'equal)))
 (defparameter *only*
   (let ((a (fourth sb-ext:*posix-argv*)))
     (when a (loop for start = 0 then (1+ end)
@@ -205,6 +217,20 @@
         (out 'f-cpuset (list off v) (tmpl modus.mvm::+op-percpu-set+ (list off v)))))
       (out 'f-fence nil (tmpl modus.mvm::+op-fence+ nil))
       (out 'f-fence nil (tmpl modus.mvm::+op-trap+ (list #x302))))
+    ;; the block operations (slice 7r); "f-g..." with the collector on
+    (dolist (l (blk-operands 5))
+      (dotimes (k 5) (out (if *gc* 'f-gmove 'f-move) (append l (list k)) (tmpl modus.mvm::+op-bulk-move+ (append l (list k)))))
+      (unless *gc*
+        ;; Vd after the four it reads
+        (dotimes (k 3) (let ((ops (append (last l) (butlast l) (list k))))
+          (out 'f-kern ops (tmpl modus.mvm::+op-kernel+ ops))))))
+    (dolist (l (blk-operands 4))
+      (dotimes (k 2) (out (if *gc* 'f-gfill 'f-fill) (append l (list k)) (tmpl modus.mvm::+op-bulk-fill+ (append l (list k))))))
+    (when (and *gc* (want 'f-cardrange))
+      (let ((buf (make-code-buffer)))
+        (emit-x64-card-range-sub buf (make-label))
+        (fixup-labels buf)
+        (format o "f-cardrange :~{ ~2,'0X~}~%" (coerce (translated-code-bytes buf) 'list))))
     ;; boxed doubles (slice 7p); "f-g..." with the collector on.  The four arithmetic ops share
     ;; all but one byte, so not every triple: every pair of operands, with a few destinations.
     (flet ((g (name) (if *gc* (intern (concatenate 'string "F-G" (subseq (string name) 2)) :modus.mvm.x64) name)))

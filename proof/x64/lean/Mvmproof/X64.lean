@@ -235,6 +235,30 @@ inductive Instr where
   | storeGsAbs (a : UInt64) (s : Nat)
   /-- `0F AE F0`: `mfence` -/
   | mfence
+  /-- `REX.W 8D /r` with a SIB byte: `lea d, [base + index * 2^s + disp]` -/
+  | leaX (d base index s : Nat) (disp : UInt64)
+  /-- `REX.W 8D /r`, mod 00, SIB base 101: `lea d, [index * 2^s + disp32]` -/
+  | leaI (d index s : Nat) (disp : UInt64)
+  /-- `F3 A4`: `rep movsb` with DF clear.  The model has no DF: it is clear at every entry (the
+  ABI's rule) and the only instructions that set it are `std` and `popf`, which do not decode,
+  but for the `std` of the next form -/
+  | repMovsb
+  /-- `FD F3 A4 FC`: `std ; rep movsb ; cld`, taken as one -/
+  | repMovsbD
+  /-- `F3 AA` (`w` 1), `F3 48 AB` (`w` 8): `rep stosb`, `rep stosq`, DF clear -/
+  | repStos (w : Nat)
+  /-- `25 id`, `41 81 /4 id`: `and r32, imm32`, zero-extended -/
+  | and32 (d : Nat) (imm : UInt32)
+  /-- `C1 /5 ib`, mod 11, no REX: `shr r32, imm8`, zero-extended -/
+  | shr32 (d : Nat) (n : UInt8)
+  /-- `39 /r` with a SIB byte, no REX: `cmp dword [base + index * 2^s], r32` -/
+  | cmpMX (base index s r : Nat)
+  /-- `C6 /0 ib` with a SIB byte: `mov byte [base + index * 2^s], imm8` -/
+  | storeImm8X (base index s : Nat) (imm : UInt8)
+  /-- `REX.W F7 /6`, mod 11: `div s`, RDX:RAX ÷ s unsigned, quotient to RAX, remainder to RDX -/
+  | div (s : Nat)
+  /-- `REX.W 0F 4C /r`, mod 11: `cmovl d, s` -/
+  | cmovl (d s : Nat)
   /-- `0F 05`.  No `Exec` rule: what it does is the kernel's (`Kernel.lean`) -/
   | syscall
   /-- A float instruction.  No `Exec` rule either: it has its own step (`StepK`), so that what
@@ -680,14 +704,94 @@ def decodeSse : List UInt8 → Option (Instr × Nat)
     if o.toNat = 0x66 ∨ o.toNat = 0xF2 then (decodeSseP o.toNat r).map fun (i, n) => (.sse i, n + 1)
     else (decodeSseP 0 (o :: r)).map fun (i, n) => (.sse i, n)
 
-/-- Decoding: `decode`, `decodeX` for what that does not know, and then the float instructions. -/
+/-- A SIB byte with an index (REX.X clear, so not RSP) and a base, no RBP/R13 base under mod 00. -/
+def sibOk (md : Nat) (sib : UInt8) : Prop := sib.toNat / 8 % 8 ≠ 4 ∧ (sib.toNat % 8 ≠ 5 ∨ md = 1)
+instance (md : Nat) (sib : UInt8) : Decidable (sibOk md sib) := by unfold sibOk; infer_instance
+
+/-- The forms only the block operations (`:bulk-move`, `:bulk-fill`, `:kernel`) use. -/
+def decodeBlk : List UInt8 → Option (Instr × Nat)
+  | [] => none
+  | o :: r =>
+    if o.toNat = 0xF3 then
+      match r with
+      | b :: r' =>
+        if b.toNat = 0xA4 then some (.repMovsb, 2)
+        else if b.toNat = 0xAA then some (.repStos 1, 2)
+        else if b.toNat = 0x48 then
+          match r' with
+          | c :: _ => if c.toNat = 0xAB then some (.repStos 8, 3) else none
+          | [] => none
+        else none
+      | [] => none
+    else if o.toNat = 0xFD then
+      match r with
+      | a :: b :: c :: _ => if a.toNat = 0xF3 ∧ b.toNat = 0xA4 ∧ c.toNat = 0xFC then some (.repMovsbD, 4) else none
+      | _ => none
+    else if o.toNat = 0x25 then (rd32 r).map fun i => (.and32 0 i, 5)
+    else if o.toNat = 0xC1 then
+      match r with
+      | m :: n :: _ => if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 5 then some (.shr32 (m.toNat % 8) n, 3) else none
+      | _ => none
+    else if o.toNat = 0x39 then
+      match r with
+      | m :: sib :: _ =>
+        if m.toNat / 64 = 0 ∧ m.toNat % 8 = 4 ∧ sibOk 0 sib then
+          some (.cmpMX (sib.toNat % 8) (sib.toNat / 8 % 8) (sib.toNat / 64) (m.toNat / 8 % 8), 3)
+        else none
+      | _ => none
+    else if o.toNat = 0xC6 then
+      match r with
+      | m :: sib :: i :: _ =>
+        if m.toNat = 0x04 ∧ sibOk 0 sib then
+          some (.storeImm8X (sib.toNat % 8) (sib.toNat / 8 % 8) (sib.toNat / 64) i, 4)
+        else none
+      | _ => none
+    else if o.toNat = 0x41 then
+      match r with
+      | c :: m :: r' =>
+        if c.toNat = 0x81 ∧ m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 4 then
+          (rd32 r').map fun i => (.and32 (m.toNat % 8 + 8) i, 7)
+        else none
+      | _ => none
+    else if 0x48 ≤ o.toNat ∧ o.toNat < 0x50 ∧ o.toNat / 2 % 2 = 0 then
+      let R := 8 * (o.toNat / 4 % 2)
+      let B := 8 * (o.toNat % 2)
+      match r with
+      | c :: m :: r' =>
+        if c.toNat = 0x8D ∧ m.toNat % 8 = 4 then
+          match r' with
+          | sib :: t =>
+            if m.toNat / 64 = 1 ∧ sibOk 1 sib then
+              match t with
+              | d :: _ => some (.leaX (m.toNat / 8 % 8 + R) (sib.toNat % 8 + B) (sib.toNat / 8 % 8) (sib.toNat / 64) (sx8 d), 5)
+              | [] => none
+            else if m.toNat / 64 = 0 ∧ sibOk 0 sib then
+              some (.leaX (m.toNat / 8 % 8 + R) (sib.toNat % 8 + B) (sib.toNat / 8 % 8) (sib.toNat / 64) 0, 4)
+            else if m.toNat / 64 = 0 ∧ sib.toNat % 8 = 5 ∧ sib.toNat / 8 % 8 ≠ 4 then
+              (rd32 t).map fun d => (.leaI (m.toNat / 8 % 8 + R) (sib.toNat / 8 % 8) (sib.toNat / 64) (sx32 d), 8)
+            else none
+          | [] => none
+        else if c.toNat = 0xF7 ∧ m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 6 then some (.div (m.toNat % 8 + B), 3)
+        else if c.toNat = 0x0F ∧ m.toNat = 0x4C then
+          match r' with
+          | n :: _ => if n.toNat / 64 = 3 then some (.cmovl (n.toNat / 8 % 8 + R) (n.toNat % 8 + B), 4) else none
+          | [] => none
+        else none
+      | _ => none
+    else none
+
+/-- Decoding: `decode`, `decodeX` for what that does not know, then the float instructions and
+the block operations' forms. -/
 def fetch (here : Nat) (l : List UInt8) : Option (Instr × Nat) :=
   match decode here l with
   | some r => some r
   | none =>
     match decodeX here l with
     | some r => some r
-    | none => decodeSse l
+    | none =>
+      match decodeSse l with
+      | some r => some r
+      | none => decodeBlk l
 
 theorem fetch_of_decode {here : Nat} {l : List UInt8} {r : Instr × Nat} (h : decode here l = some r) :
     fetch here l = some r := by unfold fetch; rw [h]
@@ -808,6 +912,30 @@ instance (hi lo d : UInt64) : Decidable (idivOk hi lo d) := by unfold idivOk; in
 /-- `m` with the result flags of an ALU operation. -/
 def X.setFlags (m : X) (f : Bool × Bool × Bool × Bool) : X :=
   { m with zf := f.1, sf := f.2.1, cf := f.2.2.1, of := f.2.2.2 }
+
+/-! ### The string instructions -/
+
+/-- `rep movsb`, DF clear: `n` times, the byte at `s` to `d`, both one up. -/
+def movsUp (m : Nat → UInt8) (d s : UInt64) : Nat → (Nat → UInt8)
+  | 0 => m
+  | n + 1 => movsUp (writeN m d (m s.toNat).toUInt64 1) (d + 1) (s + 1) n
+
+/-- DF set: both one down. -/
+def movsDown (m : Nat → UInt8) (d s : UInt64) : Nat → (Nat → UInt8)
+  | 0 => m
+  | n + 1 => movsDown (writeN m d (m s.toNat).toUInt64 1) (d - 1) (s - 1) n
+
+/-- `rep stos`, DF clear: `n` times the low `w` bytes of `v`, one after the other from `a`. -/
+def stosUp (m : Nat → UInt8) (a v : UInt64) (w : Nat) : Nat → (Nat → UInt8)
+  | 0 => m
+  | n + 1 => stosUp (writeN m a v w) (a + UInt64.ofNat w) v w n
+
+/-- `div`'s dividend RDX:RAX, unsigned. -/
+def udividend (hi lo : UInt64) : Nat := hi.toNat * 2 ^ 64 + lo.toNat
+
+/-- `div` does not fault: the divisor is not 0 and the quotient fits 64 bits. -/
+def divOk (hi lo d : UInt64) : Prop := d.toNat ≠ 0 ∧ udividend hi lo / d.toNat < 2 ^ 64
+instance (hi lo d : UInt64) : Decidable (divOk hi lo d) := by unfold divOk; infer_instance
 
 /-- What one instruction does; `next` is the address after it.  Shifts leave the flags
 anything (the manual defines them, but no template reads them). -/
@@ -944,6 +1072,36 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   | storeGsAbs {m a s} : Exec next (.storeGsAbs a s) m { m with rip := next, mem := write64 m.mem (m.gs + a) (m.reg s) }
   -- one CPU's accesses are in order anyway
   | mfence {m} : Exec next .mfence m { m with rip := next }
+  | leaX {m d b i s x} : Exec next (.leaX d b i s x) m
+      { m with rip := next, reg := upd m.reg d (m.reg b + (m.reg i <<< UInt64.ofNat s) + x) }
+  | leaI {m d i s x} : Exec next (.leaI d i s x) m
+      { m with rip := next, reg := upd m.reg d ((m.reg i <<< UInt64.ofNat s) + x) }
+  | repMovsb {m} : Exec next .repMovsb m
+      { m with rip := next, reg := upd (upd (upd m.reg 6 (m.reg 6 + m.reg 1)) 7 (m.reg 7 + m.reg 1)) 1 0,
+               mem := movsUp m.mem (m.reg 7) (m.reg 6) (m.reg 1).toNat }
+  | repMovsbD {m} : Exec next .repMovsbD m
+      { m with rip := next, reg := upd (upd (upd m.reg 6 (m.reg 6 - m.reg 1)) 7 (m.reg 7 - m.reg 1)) 1 0,
+               mem := movsDown m.mem (m.reg 7) (m.reg 6) (m.reg 1).toNat }
+  | repStos {m w} : Exec next (.repStos w) m
+      { m with rip := next, reg := upd (upd m.reg 7 (m.reg 7 + UInt64.ofNat w * m.reg 1)) 1 0,
+               mem := stosUp m.mem (m.reg 7) (m.reg 0) w (m.reg 1).toNat }
+  | and32 {m d imm} : Exec next (.and32 d imm) m
+      ({ m with rip := next, reg := upd m.reg d ((m.reg d).toUInt32 &&& imm).toUInt64 }.setFlags
+        (Alu.flags32 .and (m.reg d).toUInt32 imm))
+  | shr32 {m d n zf sf cf of} : Exec next (.shr32 d n) m
+      { m with rip := next, reg := upd m.reg d ((m.reg d).toUInt32 >>> (n.toUInt32 &&& 31)).toUInt64, zf, sf, cf, of }
+  | cmpMX {m b i s r} : Exec next (.cmpMX b i s r) m
+      ({ m with rip := next }.setFlags
+        (Alu.flags32 .cmp (readZ m.mem (m.reg b + (m.reg i <<< UInt64.ofNat s)) 4).toUInt32 (m.reg r).toUInt32))
+  | storeImm8X {m b i s imm} : Exec next (.storeImm8X b i s imm) m
+      { m with rip := next, mem := writeN m.mem (m.reg b + (m.reg i <<< UInt64.ofNat s)) imm.toUInt64 1 }
+  /-- no case when `divOk` fails: #DE -/
+  | div {m s zf sf cf of} : divOk (m.reg 2) (m.reg 0) (m.reg s) → Exec next (.div s) m
+      (let n := udividend (m.reg 2) (m.reg 0)
+       let dv := (m.reg s).toNat
+       { m with rip := next, reg := upd (upd m.reg 0 (UInt64.ofNat (n / dv))) 2 (UInt64.ofNat (n % dv)), zf, sf, cf, of })
+  | cmovl {m d s} : Exec next (.cmovl d s) m
+      { m with rip := next, reg := upd m.reg d (if m.sf != m.of then m.reg s else m.reg d) }
 
 /-- `ucomisd`'s ZF and CF: both for a NaN; else equal, and less. -/
 def ucomi (a b : UInt64) : Bool × Bool :=
@@ -1144,6 +1302,34 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .loadGsAbs d a, m => some { m with rip := next, reg := upd m.reg d (read64 m.mem (m.gs + a)) }
   | .storeGsAbs a s, m => some { m with rip := next, mem := write64 m.mem (m.gs + a) (m.reg s) }
   | .mfence, m => some { m with rip := next }
+  | .leaX d b i s x, m => some { m with rip := next, reg := upd m.reg d (m.reg b + (m.reg i <<< UInt64.ofNat s) + x) }
+  | .leaI d i s x, m => some { m with rip := next, reg := upd m.reg d ((m.reg i <<< UInt64.ofNat s) + x) }
+  | .repMovsb, m => some { m with
+      rip := next, reg := upd (upd (upd m.reg 6 (m.reg 6 + m.reg 1)) 7 (m.reg 7 + m.reg 1)) 1 0,
+      mem := movsUp m.mem (m.reg 7) (m.reg 6) (m.reg 1).toNat }
+  | .repMovsbD, m => some { m with
+      rip := next, reg := upd (upd (upd m.reg 6 (m.reg 6 - m.reg 1)) 7 (m.reg 7 - m.reg 1)) 1 0,
+      mem := movsDown m.mem (m.reg 7) (m.reg 6) (m.reg 1).toNat }
+  | .repStos w, m => some { m with
+      rip := next, reg := upd (upd m.reg 7 (m.reg 7 + UInt64.ofNat w * m.reg 1)) 1 0,
+      mem := stosUp m.mem (m.reg 7) (m.reg 0) w (m.reg 1).toNat }
+  | .and32 d imm, m =>
+    some ({ m with rip := next, reg := upd m.reg d ((m.reg d).toUInt32 &&& imm).toUInt64 }.setFlags
+      (Alu.flags32 .and (m.reg d).toUInt32 imm))
+  | .shr32 d n, m =>
+    some { m with rip := next, reg := upd m.reg d ((m.reg d).toUInt32 >>> (n.toUInt32 &&& 31)).toUInt64 }
+  | .cmpMX b i s r, m =>
+    some ({ m with rip := next }.setFlags
+      (Alu.flags32 .cmp (readZ m.mem (m.reg b + (m.reg i <<< UInt64.ofNat s)) 4).toUInt32 (m.reg r).toUInt32))
+  | .storeImm8X b i s imm, m =>
+    some { m with rip := next, mem := writeN m.mem (m.reg b + (m.reg i <<< UInt64.ofNat s)) imm.toUInt64 1 }
+  | .div s, m =>
+    if divOk (m.reg 2) (m.reg 0) (m.reg s) then
+      let n := udividend (m.reg 2) (m.reg 0)
+      let dv := (m.reg s).toNat
+      some { m with rip := next, reg := upd (upd m.reg 0 (UInt64.ofNat (n / dv))) 2 (UInt64.ofNat (n % dv)) }
+    else none
+  | .cmovl d s, m => some { m with rip := next, reg := upd m.reg d (if m.sf != m.of then m.reg s else m.reg d) }
   | .syscall, _ => none
   | .sse i, m => some (i.exec next m)
 
@@ -1182,6 +1368,10 @@ theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = som
   case idiv s =>
     split at h
     · cases h; exact .idiv (by assumption)
+    · cases h
+  case div s =>
+    split at h
+    · cases h; exact .div (by assumption)
     · cases h
 
 /-- Run from `m` until RIP leaves `[base, base + code.length)`, at most `fuel` steps.  `none`

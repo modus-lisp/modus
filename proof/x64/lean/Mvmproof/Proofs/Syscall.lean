@@ -29,6 +29,9 @@ def slStep (sp : UInt64) (cap : Nat) : Instr → SL → Option SL
   | .xor32 d s, (R, st) => if d ≠ 4 ∧ s ≠ 4 then some (upd R d ((R d ^^^ R s) &&& 0xFFFFFFFF), st) else none
   | .alu op d s, (R, st) => if op ≠ .cmp ∧ d ≠ 4 ∧ s ≠ 4 then some (upd R d (op.val (R d) (R s)), st) else none
   | .xchg d s, (R, st) => if d ≠ 4 ∧ s ≠ 4 then some (upd (upd R d (R s)) s (R d), st) else none
+  | .leaX d b i s x, (R, st) => if d ≠ 4 ∧ b ≠ 4 ∧ i ≠ 4 then some (upd R d (R b + (R i <<< UInt64.ofNat s) + x), st) else none
+  | .leaI d i s x, (R, st) => if d ≠ 4 ∧ i ≠ 4 then some (upd R d ((R i <<< UInt64.ofNat s) + x), st) else none
+  | .and32 d i, (R, st) => if d ≠ 4 then some (upd R d ((R d).toUInt32 &&& i).toUInt64, st) else none
   | .aluImm op d i, (R, _ :: st) => if op = .add ∧ d = 4 ∧ i = 8 then some (R, st) else none
   -- the third word down
   | .load d b i, (R, x :: y :: w :: st) => if d ≠ 4 ∧ b = 4 ∧ i = 16 then some (upd R d w, x :: y :: w :: st) else none
@@ -196,6 +199,18 @@ theorem sl_step {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} (hc : 8 * cap ≤
       cases h' with
       | alu => exact ⟨rfl, reg1 h.2.1 (by rw [regs d h.2.1, regs s h.2.2]) rfl rfl⟩
       | cmp => exact absurd rfl h.1⟩
+  case leaX d b i s y =>
+    split at hx <;> cases hx
+    rename_i h
+    exact ⟨⟨_, .leaX⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h.1 (by rw [regs b h.2.1, regs i h.2.2]) rfl rfl⟩⟩
+  case leaI d i s y =>
+    split at hx <;> cases hx
+    rename_i h
+    exact ⟨⟨_, .leaI⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h.1 (by rw [regs i h.2]) rfl rfl⟩⟩
+  case and32 d i =>
+    split at hx <;> cases hx
+    rename_i h
+    exact ⟨⟨_, .and32⟩, fun m' h' => by cases h'; exact ⟨rfl, reg1 h (by rw [regs d h]) rfl rfl⟩⟩
   case xchg d s =>
     split at hx <;> cases hx
     rename_i h

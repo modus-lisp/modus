@@ -1,5 +1,6 @@
 import Mvmproof.Proofs.Lift
 import Mvmproof.Tls
+import Mvmproof.Block
 import Mvmproof.Fp
 
 /-!
@@ -73,6 +74,8 @@ inductive Ins where
   | skip (one : Bool)
   /-- a window or CPU word's opcode, `atomic-xchg`, `fence` (`Tls.lean`) -/
   | tls (o : TOp)
+  /-- `bulk-move`, `bulk-fill`, and the kernels that are plain loops (`Block.lean`) -/
+  | blk (o : BOp)
   /-- `fn-addr Vd`: function `g`'s tagged address -/
   | fnAddr (d g : Nat)
   /-- `yield`: the stop-the-world poll of a loop's back edge -/
@@ -260,6 +263,16 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       o.ok → (∀ v ∈ o.uses, K v = false) →
       (∀ i : Nat, i < (o.span E.fs E.gs A.s).2 → E.O ((o.span E.fs E.gs A.s).1 + i.toUInt64)) →
       Runs E P gc f (pc + 1) z { A with s := stepT E.fs E.gs A.s o } (kT o K) R → Runs E P gc f pc z A K R
+  /-- what it reads and writes is the program's.  With the collector on, a move or fill of words
+  is of an object's (each word has its card), and no other threads run: with them, each word goes
+  to the shared-store guard first, which may refuse it.  The code pushes up to eleven words. -/
+  | blk {f pc z A K R F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.blk o) →
+      Fits F.n (A.stack.length + 7) z → o.ok → (∀ v ∈ o.uses, K v = false) → o.fine A.s.reg →
+      (∀ i : Nat, i < (o.wr A.s.reg).2 → E.O ((o.wr A.s.reg).1 + i.toUInt64)) →
+      (∀ i : Nat, i < (o.rd A.s.reg).2 → E.O ((o.rd A.s.reg).1 + i.toUInt64)) →
+      (gc = true → o.barrier = true → (read64 A.s.mem livesA).toUInt32 = 0 ∧
+        ∀ i : Nat, i < (o.wr A.s.reg).2 → CardIn E.G A.s.mem ((o.wr A.s.reg).1 + UInt64.ofNat i)) →
+      Runs E P gc f (pc + 1) z { A with s := stepB A.s o } (kB o K) R → Runs E P gc f pc z A K R
   /-- `w` is `g`'s tagged address; the `or` that tags it changes the flags -/
   | fnAddr {f pc z A K R F d g w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fnAddr d g) →
       okReg d → P.ptr w = some g →
@@ -390,7 +403,7 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
     (h : Runs E P gc f pc z A K R) : ∀ {d s Kt B KB w}, R = .thr d s Kt B KB w → d ≤ A.hd := by
   induction h with
   | op _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
-  | tls _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
+  | tls _ _ _ _ _ _ _ ih | blk _ _ _ _ _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
   | setCenv _ _ _ _ _ _ ih | getCenv _ _ _ _ _ _ _ ih | copyArgs _ _ _ _ _ _ ih
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
@@ -641,6 +654,9 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .tail g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (teardownT ++ eJmpTo off) b
   | .skip one => HasAt code base a (skipT one) b
   | .tls o => HasAt code base a (emitT o) b
+  -- the guard's call may go anywhere
+  | .blk o => ∃ g r : Int, HasAt code base a (emitB gc g r o) b ∧ (gc = true → o.barrier = true → rel32 r ∧
+      ∃ T : Nat, ((a + (o.pre gc g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T)
   | .fnAddr d g => ∃ k, rel32 k ∧ (a + 7 : Int) + k = obj g ∧ obj g % 4 = 0 ∧ HasAt code base a (fnAddrT d k) b
   | .chk ck d x y => ∃ (k : Int) (c e : Nat), rel32 k ∧ (c : Int) + k = e ∧
       HasAt code base a (chkPreT ck x y ++ eJccTo 1 k) c ∧ HasAt code base e (addPostT d) b

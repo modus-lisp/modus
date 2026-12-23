@@ -1,7 +1,9 @@
 /* The float templates' bytes (gen/templates-fp.txt and templates-box.txt, from the real translator), and
    the exchange's, the CPU words' and the fence's (templates-mem.txt; Tls.lean, stepT), on this CPU:
    random registers, FP registers, spill slots and boxes in; what the spec (Fp.lean, stepFp) says
-   checked after, and everything else unchanged.
+   checked after, and everything else unchanged.  And the block operations' (templates-blk.txt; Block.lean,
+   stepB): objects at random places of one arena, so spans overlap; with the collector on, the exact cards.
+   Operand lists where one vreg is both a pointer and a number are skipped, and counted.
    gcc -O1 -no-pie -w -o fptmpl fptmpl.c && ./fptmpl ../gen/templates-fp.txt [TRIALS] [SEED]   exit 0 = all right */
 #include <stdio.h>
 #include <stdint.h>
@@ -10,7 +12,7 @@
 #include <sys/mman.h>
 typedef uint64_t u64;
 u64 in[16], out[16]; u64 xin[32] __attribute__((aligned(16))), xout[32] __attribute__((aligned(16)));
-void *codep; u64 sp0, sp1;
+void *codep; u64 sp0, sp1, flg;
 __asm__(".text\n.globl tramp\ntramp:\n push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n push %r15\n"
  " sub $264,%rsp\n mov %rsp,sp0(%rip)\n"
  ".irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n movaps xin+16*\\n(%rip),%xmm\\n\n.endr\n"
@@ -20,7 +22,7 @@ __asm__(".text\n.globl tramp\ntramp:\n push %rbx\n push %rbp\n push %r12\n push 
  " mov %rax,out+0(%rip)\n mov %rcx,out+8(%rip)\n mov %rdx,out+16(%rip)\n mov %rbx,out+24(%rip)\n mov %rbp,out+40(%rip)\n mov %rsi,out+48(%rip)\n mov %rdi,out+56(%rip)\n"
  " mov %r8,out+64(%rip)\n mov %r9,out+72(%rip)\n mov %r10,out+80(%rip)\n mov %r11,out+88(%rip)\n mov %r12,out+96(%rip)\n mov %r13,out+104(%rip)\n mov %r14,out+112(%rip)\n mov %r15,out+120(%rip)\n"
  ".irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n movaps %xmm\\n,xout+16*\\n(%rip)\n.endr\n"
- " mov %rsp,sp1(%rip)\n add $264,%rsp\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n pop %rbx\n ret\n");
+ " mov %rsp,sp1(%rip)\n pushfq\n popq flg(%rip)\n add $264,%rsp\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n pop %rbx\n ret\n");
 void tramp(void);
 static u64 s=88172645463325252ULL;
 static u64 rnd(void){ s^=s<<13; s^=s>>7; s^=s<<17; return s; }
@@ -80,14 +82,53 @@ static int memop(const char*nm,u64*a){ int k=!strcmp(nm,"f-xchg")?0:!strcmp(nm,"
  tramp(); int b=0; for(int i=0;i<16;i++) if(i!=4&&(i!=0||rax)&&out[i]!=re[i]) b=1;
  if(memcmp(xin,xout,sizeof xin)) b=2; if(memcmp(fr,fr0,sizeof fr)||memcmp(wd,wd0,sizeof wd)) b=3; if(memcmp(cpu,cpu0,sizeof cpu)) b=5; if(sp0!=sp1) b=4;
  if(b) memcpy(cpu0,cpu,sizeof cpu); return b; }
+/* bulk-move, bulk-fill, kernel.  With the collector on ("f-g...") the page has int3 where the shared-store guard is. */
+#define AR 20000
+static unsigned char ar0[AR], area[AR] __attribute__((aligned(4096))), card[256], card0[256], cr[256]; static int crn; static unsigned char*page;
+static int blk(const char*nm,u64*a,int len){ int g=nm[2]=='g', op=!strcmp(nm+2+g,"move")?0:!strcmp(nm+2+g,"fill")?1:!strcmp(nm,"f-kern")?2:-1; if(op<0) return -1;
+ int d=-1,di=-1,sr=-1,si=-1,n,val=-1,k,res=-1; if(op==0){ d=a[0];di=a[1];sr=a[2];si=a[3];n=a[4];k=a[5]; } else if(op==1){ d=a[0];di=a[1];n=a[2];val=a[3];k=a[4]; } else { res=a[0];sr=a[1];si=a[2];val=a[3];n=a[4];k=a[5]; }
+ int raw=op==0&&(k==2||k==3); int num[4]={di,si,n,val};
+ for(int i=0;i<4;i++) if(num[i]>=0&&(num[i]==sr||(num[i]==d&&!raw))) return -2; if(raw&&(d==sr||d==di||d==si||d==n)) return -2;
+ for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=rnd(); in[5]=(u64)(fr+48);
+ for(int i=0;i<AR;i++) area[i]=rnd()>>23; memset(card,1,sizeof card);
+ u64 cnt=rnd()%4?rnd()%40:rnd()%4, I=rnd()%24, J=rnd()%24, V=rnd(); if(op==2&&k==1){ if(rnd()%4==0) cnt=5540+rnd()%6000; V=2*(rnd()%65521<<16|rnd()%65521); }
+ if(op==2&&k==0){ V=2*(rnd()&0xffffffff); if(rnd()%8==0) V=(u64)((int64_t)(V<<31)>>31); }
+ if(op==2&&k==2) V=2*((rnd()%200)-100);
+ u64 D=(u64)area+16*(rnd()%40)+9, Q=(u64)area+16*(rnd()%40)+9; if(raw) D=2*((u64)area+rnd()%600);
+ if(di>=0) setv(di,2*I); if(si>=0) setv(si,2*J); if(val>=0) setv(val,V); setv(n,2*cnt); if(d>=0) setv(d,D); if(sr>=0) setv(sr,Q);
+ if(di>=0) I=getv(di)/2; if(si>=0) J=getv(si)/2; if(val>=0) V=getv(val); if(sr>=0) Q=getv(sr); if(d>=0) D=getv(d);
+ if(op==2&&k==1&&V>>1>>16>=65521) V=0,setv(val,0),J=getv(si)/2;
+ cnt=getv(n)/2; if(cnt>12000||I>200||(J>200&&(op!=2||k!=1))||J+cnt>18000) return -3;
+ unsigned char*q=(void*)(Q+7),*w=(void*)(D+7); u64 r=0;
+ if(op==2){ if(k==0){ int m=rnd()%2?cnt:rnd()%(cnt+1); q+=4*J; for(int i=0;i<m;i++){ unsigned v=(int64_t)V>>1; memcpy(q+4*i,&v,4); } }
+  else if(k==1) q+=J; else { q+=8*J; for(u64 i=0;i<cnt;i++) if(rnd()%4){ u64 v=2*((rnd()%400)-200); memcpy(q+8*i,&v,8); } } }
+ memcpy(ar0,area,AR); unsigned char*W=0; u64 wl=0;
+#define Z(x) (ar0+((unsigned char*)(x)-area))
+ if(op==0){ static unsigned char t[AR];
+  if(k==0){ q+=8*J; w+=8*I; wl=8*cnt; memcpy(t,Z(q),wl); memcpy(Z(w),t,wl); W=w; }
+  else if(k==1){ q+=J; w+=I; memcpy(t,Z(q),cnt); memcpy(Z(w),t,cnt); }
+  else if(k==2){ q+=4*J; w=(void*)(D/2+I); for(u64 i=0;i<cnt;i++){ unsigned v; memcpy(&v,Z(q+4*i),4); v&=0xffffff; memcpy(Z(w+4*i),&v,4); } }
+  else if(k==3){ q+=J; w=(void*)(D/2+I); if(w>q&&w<q+cnt) return -3; for(u64 i=0;i<cnt;i++) *Z(w+i)=*Z(q+i); }
+  else { q+=4*J; w+=I; for(u64 i=0;i<cnt;i++){ unsigned v; memcpy(&v,Z(q+4*i),4); memcpy(Z(w+3*i),&v,3); } } }
+ else if(op==1){ if(k==0){ w+=8*I; wl=8*cnt; W=w; for(u64 i=0;i<cnt;i++) memcpy(Z(w+8*i),&V,8); } else memset(Z(w+I),(unsigned char)((int64_t)V>>1),cnt); }
+ else if(k==0){ unsigned v=(int64_t)V>>1; while(r<cnt&&!memcmp(Z(q+4*r),&v,4)) r++; }
+ else if(k==1){ u64 x=V>>1&0xffff,y=V>>17; for(u64 i=0;i<cnt;i++){ x=(x+*Z(q+i))%65521; y=(y+x)%65521; } r=y<<16|x; }
+ else for(u64 i=0;i<cnt;i++){ int64_t v; memcpy(&v,Z(q+8*i),8); v=v<(int64_t)V?-2:v-(int64_t)V; memcpy(Z(q+8*i),&v,8); }
+ memcpy(fr0,fr,sizeof fr); memset(card0,1,sizeof card0); u64 re[16]; memcpy(re,in,sizeof re); if(res>=0){ int p=phys(res); if(p>=0) re[p]=2*r; else fr0[48-4-(res-8)]=2*r; }
+ u64 org=(u64)area+512*((int)(rnd()%5)-2)+8*(rnd()%3), nc=rnd()%3?100:1+rnd()%4; int none=rnd()%8==0;
+ *(u64*)0x10000CE0=none?0:(u64)card; *(u64*)0x10000CE8=org; *(u64*)0x10000CF0=nc; *(u64*)0x10000DB8=rnd()<<32;
+ if(g){ memset(page+len+1,0xCC,0x1ff); memcpy(page+len+0x200,cr,crn); if(!none&&W) for(u64 i=0;i<wl;i++){ u64 x=(u64)W+i; if(x>=org&&(x-org)>>9<nc) card0[(x-org)>>9]=0; } }
+ tramp(); int b=0; for(int i=0;i<16;i++) if(i!=4&&!(i==0&&op==2&&res!=16)&&out[i]!=re[i]) b=1;
+ if(memcmp(xin,xout,sizeof xin)) b=2; if(memcmp(fr,fr0,sizeof fr)||memcmp(area,ar0,AR)) b=3; if(memcmp(card,card0,sizeof card)) b=5; if(sp0!=sp1) b=4; if(flg>>10&1) b=6; return b; }
 int main(int ac,char**av){ FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):8; if(ac>3) s^=(u64)atoi(av[3])*0x9E3779B97F4A7C15ULL;
- unsigned char*page=mmap(0,4096,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
+ page=mmap(0,4096,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
  mmap((void*)0x10000000,4096,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
- static u64 box[8] __attribute__((aligned(16))), box0[8]; static char line[4096]; long n=0,runs=0,bad=0;
- while(fgets(line,sizeof line,f)){ char*c=strstr(line," :"); char nm[32]; u64 a[3]={0,0,0}; if(!c){bad++;continue;} *c=0;
-  sscanf(line,"%31s %lu %lu %lu",nm,a,a+1,a+2); int len=0,k; unsigned v; for(char*p=c+2;sscanf(p," %2x%n",&v,&k)==1;p+=k) page[len++]=v; page[len]=0xC3; n++;
+ static u64 box[8] __attribute__((aligned(16))), box0[8]; static char line[4096]; long n=0,runs=0,bad=0,skip=0;
+ while(fgets(line,sizeof line,f)) if(!strncmp(line,"f-cardrange :",13)){ int k; unsigned v; for(char*p=line+13;sscanf(p," %2x%n",&v,&k)==1;p+=k) cr[crn++]=v; } rewind(f);
+ while(fgets(line,sizeof line,f)){ char*c=strstr(line," :"); char nm[32]; u64 a[6]={0}; if(!c){bad++;continue;} *c=0;
+  sscanf(line,"%31s %lu %lu %lu %lu %lu %lu",nm,a,a+1,a+2,a+3,a+4,a+5); int len=0,k; unsigned v; for(char*p=c+2;sscanf(p," %2x%n",&v,&k)==1;p+=k) page[len++]=v; page[len]=0xC3; if(!strcmp(nm,"f-cardrange")) continue; n++;
   for(int t=0;t<trials;t++){
-   { int b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu\n",b,nm,a[0],a[1],a[2]); continue; } } runs++;
+   { int b=blk(nm,a,len); if(b==-3) continue; if(b==-2){ skip++; break; } if(b<0) b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu %lu %lu %lu\n",b,nm,a[0],a[1],a[2],a[3],a[4],a[5]); continue; } } runs++;
    for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=dbl();
    for(int i=0;i<8;i++) box[i]=rnd(); in[5]=(u64)(fr+48);
    int un=!strcmp(nm,"f-fpdunbox"), it=!strcmp(nm,"f-fpditof"), cm=!strncmp(nm,"f-fpdl",6)&&strcmp(nm,"f-fpdli");
@@ -110,4 +151,4 @@ int main(int ac,char**av){ FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):
    if(memcmp(fr,fr0,sizeof fr)||memcmp(box,box0,sizeof box)) b=3; if(sp0!=sp1) b=4;
    if(b){ if(bad++<20) printf("BAD %d %s %lu %lu %lu\n",b,nm,a[0],a[1],a[2]); }
   } }
- printf("%ld templates, %ld runs, %ld bad\n",n,runs,bad); return bad!=0; }
+ printf("%ld templates (%ld skipped), %ld runs, %ld bad\n",n,skip,runs,bad); return bad!=0; }

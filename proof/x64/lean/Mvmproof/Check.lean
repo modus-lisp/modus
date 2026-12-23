@@ -66,6 +66,16 @@ def kindB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
   let T := ((a + l : Nat) : Int) + k
   rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) consBitT
 
+/-- Where the rel32 of the call of the shared-store guard is. -/
+def guardAt (o : BOp) : Nat :=
+  match o with
+  | .move .. => (o.pre false 0).length + 23
+  | _ => (o.pre false 0).length + 9
+
+def rangeB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
+  let T := ((a + l : Nat) : Int) + k
+  rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) cardRangeT
+
 def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Nat) (a b : Nat) : Ins → Bool
   | .op .gcCheck => hasB code base a (gcCheckT (peekN code base (a + 9) 5)) b
   | .op (.gcCheckN n ex) =>
@@ -99,6 +109,11 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
     rel32B off && hasB code base a (teardownT ++ eJmpTo off) b
   | .skip one => hasB code base a (skipT one) b
   | .tls o => hasB code base a (emitT o) b
+  | .blk o =>
+    let g := relAt code base (a + guardAt o)
+    let l := (o.pre gc g).length
+    let r := relAt code base (a + l + 1)
+    hasB code base a (emitB gc g r o) b && (!(gc && o.barrier) || rangeB code base a r (l + 5))
   | .fnAddr d g =>
     let k : Int := (obj g : Int) - (a + 7)
     rel32B k && decide (obj g % 4 = 0) && hasB code base a (fnAddrT d k) b
@@ -174,6 +189,11 @@ theorem kindB_sound {code : Array UInt8} {base a l : Nat} {k : Int} (h : kindB c
   simp only [kindB, Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2, atB_sound h.2⟩
 
+theorem rangeB_sound {code : Array UInt8} {base a l : Nat} {k : Int} (h : rangeB code base a k l = true) :
+    rel32 k ∧ ∃ T, ((a + l : Nat) : Int) + k = (T : Nat) ∧ RangeAt code.toList base T := by
+  simp only [rangeB, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2, atB_sound h.2⟩
+
 theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {i : Ins}
     (h : insB code base gc ent obj adr a b i = true) : InsAt code.toList base gc ent obj adr a b i := by
   have opt : ∀ (ex : Bool) (p : Nat), ∀ c, (if ex then some (peekN code base p 5) else none) = some c → c.length = 5 := by
@@ -208,6 +228,12 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
   | fr _ | callInd _ | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ => exact hasB_sound h
+  | blk o =>
+    simp only [insB, Bool.and_eq_true] at h
+    exact ⟨_, _, hasB_sound h.1, fun h1 h2 => by
+      have := h.2
+      simp only [h1, h2, Bool.and_self, Bool.not_true, Bool.false_or] at this
+      rw [h1]; exact rangeB_sound this⟩
   | fnAddr d g =>
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨_, rel32B_sound h.1.1, by omega, h.1.2, hasB_sound h.2⟩

@@ -35,6 +35,8 @@ deriving instance Inhabited for Ins
 
 instance (o : FpOp) : Decidable o.ok := by
   cases o <;> (simp only [FpOp.ok, okReg]; infer_instance)
+instance (o : BOp) : Decidable o.ok := by
+  cases o <;> (simp only [BOp.ok, okReg]; infer_instance)
 deriving instance Inhabited for FnI
 
 def w64 (i : Int) : UInt64 := UInt64.ofNat (i % 2^64).toNat
@@ -46,6 +48,7 @@ a function, `lit` an instruction's start to the word the image put in its `movab
 def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool) (r : Raw) : Ins :=
   let other := Ins.other r.opc
   let fp (o : FpOp) : Ins := if o.ok then .fp o else other
+  let blk (o : BOp) : Ins := if o.ok then .blk o else other
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
@@ -66,6 +69,9 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0xA6, [off, v] => if v < 20 && off < 65536 then .tls (.cpuSet off v) else other
     | 0x93, [d, a, v] => if d < 20 && a < 20 && v < 20 then .tls (.xchg d a v) else other
     | 0x72, [] => .tls .fence
+    | 0x94, [d, di, s, si, n, k] => blk (.move d di s si n k)
+    | 0x95, [a, i, n, v, k] => blk (.fill a i n v k)
+    | 0x96, [d, s, i, v, n, k] => blk (.kern d s i v n k)
     -- a spilled vreg is loaded into RAX first, over VR
     | 0x8A, [r] => if r < 9 || (16 ≤ r && r < 20) then .skip true else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
@@ -264,6 +270,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .ret => (x, rd [16])
   | .skip _ => (x, [])
   | .tls o => ({ x with k := ofK (kT o K) }, rd o.uses)
+  | .blk o => ({ x with k := ofK (kB o K) }, rd o.uses)
   | .fnAddr d _ => ({ x with k := ofK (kFn d K) }, [])
   | .yield => (x, [])
   | .setCenv q => ({ x with k := ofK fun v => K v || spilled q && v == 16 }, rd [q])
@@ -512,7 +519,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .blk _ => "blk" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

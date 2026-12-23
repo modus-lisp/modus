@@ -3,7 +3,9 @@
 ;;;; *CHANNEL-RING-START* (net/modus-channel.lisp) is set by the PowerPC Mac; set here, so any CLI
 ;;;; checks it.  Random sends and receives against a model queue: every message must arrive, in
 ;;;; order, across growth, wrap-around and trimming; the bound must stay the capacity.
+;;;; First what THIS image gives a 1 MB channel (the Mac: 4096; elsewhere all of it).
 ;;;; Prints CHANNEL-RING-GROWTH PASS (grown trimmed full), or FAIL and what.
+(format t "A 1 MB CHANNEL'S FIRST RING: ~D~%" (length (svref (modus:make-channel :capacity 1048576) 3)))
 (modus:make-channel :capacity 64)       ; installs the file, and so its variables, where it is not yet
 (let* ((sym (find-symbol "*CHANNEL-RING-START*" "MODUS-INT"))
        (keep (find-symbol "*CHANNEL-RING-KEEP*" "MODUS-INT"))

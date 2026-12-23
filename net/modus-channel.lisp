@@ -360,19 +360,27 @@
     (dotimes (i (- n first)) (setf (aref bytes (+ first i)) (aref ring i)))
     (if (< first n) (- n first) (let ((e (+ at n))) (if (= e cap) 0 e)))))
 
-(defvar *channel-ring-start* (%layout-if :co-log 4096 nil)
+(defvar *channel-ring-start* :layout
   "NIL: a channel's ring is its whole capacity from the start -- right where rings come from an
    arena nothing reclaims.  An integer, where every thread shares one collected heap (the PowerPC
    Mac, layout key :CO-LOG): a ring starts at that many bytes, doubles as messages need it up
    to the capacity, and is let go once it is empty again and past *CHANNEL-RING-KEEP*.  bobbin's
    and cl-nostr's channels are a megabyte or more each and mostly empty: 26 MB of the Mac's 112 MB
-   semispace, copied by every collection.")
+   semispace, copied by every collection.
+   :LAYOUT: as the running image is, asked when a channel is made (this file is installed before
+   the Mac's boot sets the key).")
 (defvar *channel-ring-keep* 262144)
 
 (defun %chan-new-ring (n) (modus::make-shared-array n :element-type '(unsigned-byte 8)))
 
+(defun %chan-ring-start ()
+  (if (eq *channel-ring-start* :layout)
+      (if (eql (hosted-layout :co-log 0) 1) 4096 nil)
+      *channel-ring-start*))
+
 (defun %chan-first-ring (capacity)
-  (%chan-new-ring (if *channel-ring-start* (min capacity (max 64 *channel-ring-start*)) capacity)))
+  (let ((start (%chan-ring-start)))
+    (%chan-new-ring (if start (min capacity (max 64 start)) capacity))))
 
 (defun %chan-grow (channel need)
   "CHANNEL's mutex is held: a ring with room for NEED more bytes, what is queued moved to its start."
@@ -384,8 +392,9 @@
 
 (defun %chan-trim (channel)
   "CHANNEL's mutex is held: a big ring that is empty again gives way to a first one."
-  (when (and *channel-ring-start* (= (%chan-used channel) 0)
-             (> (length (%chan-ring channel)) *channel-ring-keep*))
+  (when (and (= (%chan-used channel) 0)
+             (> (length (%chan-ring channel)) *channel-ring-keep*)
+             (%chan-ring-start))
     (setf (%chan-ring channel) (%chan-first-ring (%chan-cap channel))
           (%chan-head channel) 0)))
 

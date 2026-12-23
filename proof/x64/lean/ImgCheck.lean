@@ -32,6 +32,9 @@ structure FRaw where
   deriving Inhabited
 
 deriving instance Inhabited for Ins
+
+instance (o : FpOp) : Decidable o.ok := by
+  cases o <;> (simp only [FpOp.ok, okReg]; infer_instance)
 deriving instance Inhabited for FnI
 
 def w64 (i : Int) : UInt64 := UInt64.ofNat (i % 2^64).toNat
@@ -42,6 +45,7 @@ a function, `lit` an instruction's start to the word the image put in its `movab
 `:li-const`'s constant, `DUMP.pat`). -/
 def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool) (r : Raw) : Ins :=
   let other := Ins.other r.opc
+  let fp (o : FpOp) : Ins := if o.ok then .fp o else other
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
@@ -99,6 +103,13 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
       if a < 20 && s < 20 && w < 4 then .op (.store a s w)
       else if a < 20 && s < 20 && w < 8 then .tls (.store a s (w - 4)) else other
     | 0x88, [d] => if d < 20 then .op (.allocCons d) else other
+    | 0xE1, [d, s] => fp (.mov d s)
+    | 0xFA, [d, hi, lo] => fp (.li d (UInt64.ofNat (hi % 2^32 * 2^32 + lo % 2^32)))
+    | 0xF1, [d, v] => fp (.itof d v)
+    | 0xEB, [d, v] => fp (.unbox d v)
+    | 0xED, [d, a, b] => fp (.ar .add d a b) | 0xEE, [d, a, b] => fp (.ar .sub d a b)
+    | 0xEF, [d, a, b] => fp (.ar .mul d a b) | 0xF0, [d, a, b] => fp (.ar .div d a b)
+    | 0xF2, [v, a, b] => fp (.cmp false v a b) | 0xF3, [v, a, b] => fp (.cmp true v a b)
     | opc, args => if args.all (· < 20) then
         match opc, args with
         | 0x20, [d, a, b] => .op (.add d a b) | 0x21, [d, a, b] => .op (.sub d a b)
@@ -127,6 +138,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0x48, [s, d] => br (.bnnull s.toNat) d
     | 0x40, [d] => br .br d | 0x41, [d] => br .beq d | 0x42, [d] => br .bne d | 0x43, [d] => br .blt d
     | 0x44, [d] => br .bge d | 0x45, [d] => br .ble d | 0x46, [d] => br .bgt d | 0xC7, [d] => br .bvs d
+    | 0xFA, [d, hi, lo] => fp (.li d.toNat (UInt64.ofNat ((hi % 2^32).toNat * 2^32 + (lo % 2^32).toNat)))
     | _, _ => other
 
 def parseI (l : String) : Option Raw := do
@@ -176,7 +188,14 @@ structure Flow where
   slots : Nat
   /-- the operand stack, top first: whether each word may be unknown -/
   stk : List Bool
+  /-- bit `f`: FP vreg `f` may hold no double the spec knows -/
+  fp : UInt32
   deriving BEq, Inhabited
+
+def fpAll : UInt32 := 0xFFF
+def fpSet (x : UInt32) (d : Nat) (bad : Bool) : UInt32 :=
+  let b : UInt32 := 1 <<< d.toUInt32
+  if bad then x ||| b else x &&& ~~~b
 
 def kOf (k : UInt32) : Nat → Bool := fun v => v < 32 && (k >>> v.toUInt32) &&& 1 == 1
 def ofK (f : Nat → Bool) : UInt32 := (List.range 20).foldl (fun k v => if f v then k ||| (1 <<< v.toUInt32) else k) 0
@@ -216,7 +235,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .chk ck d a b =>
     ({ x with k := ofK (kAfter (chkOp ck d a b) K) }, rd [a, b] ++ (if (chkOp ck d a b).ok then [] else ["not ok"]))
   | .fr o =>
-    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none, 0, 0, []⟩ o) }
+    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none, 0, 0, [], fun _ => none⟩ o) }
     let bad := rd (usesF o)
     match o with
     | .push r => ({ x' with stk := K r :: x.stk }, [])
@@ -230,8 +249,8 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
     | .slotAref _ _ => (x', bad)
     | .enter np => ({ x' with slots := (List.range np).foldl (fun s i => if 4 ≤ i && s.testBit i then s - 2 ^ i else s) x.slots },
         if np ≤ n then bad else bad ++ ["enter outside"])
-  | .call _ | .tail _ => ({ x with k := ofK (kBack K fun _ => false) }, [])
-  | .callInd q => ({ x with k := ofK (kBack (indK q K) fun _ => false) }, rd [q])
+  | .call _ | .tail _ => ({ x with k := ofK (kBack K fun _ => false), fp := fpAll }, [])
+  | .callInd q => ({ x with k := ofK (kBack (indK q K) fun _ => false), fp := fpAll }, rd [q])
   | .ret => (x, rd [16])
   | .skip _ => (x, [])
   | .tls o => ({ x with k := ofK (kT o K) }, rd o.uses)
@@ -243,16 +262,35 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .copyArgs => ({ x with k := ofK (fun v => K v || v == 2 || v == 5 || v == 6 || v == 16), slots := x.slots % 16 },
       if 121 ≤ n then [] else ["copy outside"])
   -- the way in (VR NIL); `flowFn` adds the landings
-  | .setjmp => ({ x with k := ofK fun v => K v && v != 16 }, [])
+  | .setjmp => ({ x with k := ofK (fun v => K v && v != 16), fp := fpAll }, [])
   | .longjmp => (x, [])
-  | .clearH => (x, [])
-  | .sys k => ({ x with k := ofK fun v => K v && v != 0 && v != 16 }, rd (List.range k.nargs))
-  | .serial => ({ x with k := ofK fun v => K v || v == 0 || v == 16 }, rd [0])
+  | .clearH => ({ x with fp := fpAll }, [])
+  | .sys k => ({ x with k := ofK (fun v => K v && v != 0 && v != 16), fp := fpAll }, rd (List.range k.nargs))
+  | .serial => ({ x with k := ofK (fun v => K v || v == 0 || v == 16), fp := fpAll }, rd [0])
   | .exit => (x, rd [0])
+  | .fp o =>
+    let bad f := (x.fp >>> f.toUInt32) &&& 1 == 1
+    let fp := match o with
+      | .mov d s => fpSet x.fp d (bad s)
+      | .li d _ | .itof d _ | .ar _ d _ _ | .unbox d _ => fpSet x.fp d false
+      | .cmp .. => x.fp
+    ({ x with k := ofK (kFp o K), fp := fp }, rd o.uses ++ o.usesX.filterMap fun f => if bad f then some s!"read F{f}" else none)
   | .other _ =>
     let (us, ds) := roles r
     let ds' := ds.filter (· < 20)
-    ({ x with k := ofK fun v => (K v || (v == 16 && ds'.any spilled)) && !ds'.contains v }, rd us)
+    -- the FP opcodes without a spec: their first operand may be an FP register they set, to what the spec does not know
+    let fp := match r.opc, r.args.map Int.toNat with
+      | 0xD1, d :: _ | 0xD3, d :: _ | 0xD5, d :: _ | 0xD6, d :: _ | 0xD7, d :: _ | 0xD8, d :: _ | 0xD9, d :: _ | 0xDB, d :: _
+      | 0xDC, d :: _ | 0xDD, d :: _ | 0xDE, d :: _ | 0xDF, d :: _ | 0xE0, d :: _ | 0xF5, d :: _ | 0xF6, d :: _ | 0xFB, d :: _
+        => if d < 12 then fpSet x.fp d true else x.fp
+      -- these leave a double
+      | 0x98, d :: _ | 0xF9, d :: _ | 0xFD, d :: _ => if d < 12 then fpSet x.fp d false else x.fp
+      | _, _ => x.fp
+    ({ x with k := ofK (fun v => (K v || (v == 16 && ds'.any spilled)) && !ds'.contains v), fp := fp }, rd us ++
+      -- `fpd-box` and `fpd-scale` read a double
+      match r.opc, r.args.map Int.toNat with
+      | 0xEC, [_, f] | 0xF9, f :: _ => if (x.fp >>> f.toUInt32) &&& 1 == 1 then [s!"read F{f}"] else []
+      | _, _ => [])
 
 def succs (F : FnI) (pc : Nat) : List Nat :=
   match F.body[pc]? with
@@ -262,7 +300,7 @@ def succs (F : FnI) (pc : Nat) : List Nat :=
   | _ => if pc + 1 < F.body.size then [pc + 1] else []
 
 def joinF (z y : Flow) : Flow :=
-  ⟨z.k ||| y.k, z.slots ||| y.slots, if z.stk.length = y.stk.length then z.stk.zipWith (· || ·) y.stk else z.stk⟩
+  ⟨z.k ||| y.k, z.slots ||| y.slots, if z.stk.length = y.stk.length then z.stk.zipWith (· || ·) y.stk else z.stk, z.fp ||| y.fp⟩
 
 /-- A longjmp's landing after the setjmp at state `x`, the owner having left it at state `t` (a
 call or a longjmp of its own): V4 as at the setjmp, VR known (T), VA, VL and VN known (the
@@ -272,7 +310,7 @@ def landF (x t : Flow) : Flow :=
   let K := kOf x.k
   let Kt := kOf t.k
   ⟨ofK fun v => if v = 4 then K v else if v = 16 then false else if spilled v then Kt v else if 17 ≤ v then false else true,
-    t.slots, if x.stk.length ≤ t.stk.length then t.stk.drop (t.stk.length - x.stk.length) else x.stk.map fun _ => true⟩
+    t.slots, if x.stk.length ≤ t.stk.length then t.stk.drop (t.stk.length - x.stk.length) else x.stk.map fun _ => true, fpAll⟩
 
 /-- The states at the calls and longjmps a longjmp to the handler that the setjmp at `pc` (at
 state `x`) arms can come out of: a forward analysis from the way in, the handler depth counted,
@@ -323,7 +361,7 @@ def regionThrows (stop : Nat → Bool) (F : FnI) (rs : Array Raw) (i0 pc : Nat) 
 /-- Vregs known on entry: the arguments the FRAME-ENTER names, and VA, VL, VN. -/
 def flowFn (stop : Nat → Bool) (F : FnI) (rs : Array Raw) (i0 : Nat) : Array (Nat × String) := Id.run do
   let np := match F.body[0]? with | some (Ins.fr (FOp.enter np)) => np | _ => 0
-  let start : Flow := ⟨ofK fun v => v ≤ 16 && !(v < 4 && v < np), 2 ^ F.n - 1, []⟩
+  let start : Flow := ⟨ofK fun v => v ≤ 16 && !(v < 4 && v < np), 2 ^ F.n - 1, [], fpAll⟩
   let mut st : Array (Option Flow) := Array.replicate F.body.size none
   if F.body.size = 0 then return #[]
   st := st.set! 0 (some start)
@@ -464,7 +502,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

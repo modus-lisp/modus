@@ -1,5 +1,6 @@
 import Mvmproof.Proofs.Lift
 import Mvmproof.Tls
+import Mvmproof.Fp
 
 /-!
 # Programs: functions, branches, calls
@@ -97,6 +98,8 @@ inductive Ins where
   | serial
   /-- `trap #x0500`: `exit_group(V0 >> 1)` -/
   | exit
+  /-- a double-float instruction on the FP registers (`Fp.lean`) -/
+  | fp (o : FpOp)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
 
@@ -111,12 +114,12 @@ structure Prog where
 
 /-- The callee's activation: the closure environment is the caller's. -/
 def Act.enter (A : Act) (up : List (Option UInt64)) : Act :=
-  ⟨A.s.clobber, [], fun _ => none, up, A.cenv, A.hd, A.hd, A.w⟩
+  ⟨A.s.clobber, [], fun _ => none, up, A.cenv, A.hd, A.hd, A.w, fun _ => none⟩
 
 /-- The caller's after the call, `s1` being the callee's last state and `w` what the kernel was
 asked by then.  The callee may have set the closure environment. -/
 def Act.back (A : Act) (s1 : S) (w : List Ev) : Act :=
-  { A with s := ⟨fun v => if v = 4 ∨ spilled v then A.s.reg v else s1.reg v, none, none, s1.mem⟩, cenv := none, w := w }
+  { A with s := ⟨fun v => if v = 4 ∨ spilled v then A.s.reg v else s1.reg v, none, none, s1.mem⟩, cenv := none, w := w, fp := fun _ => none }
 
 /-- The vregs unknown after a call. -/
 def kBack (K K1 : Nat → Bool) : Nat → Bool :=
@@ -172,7 +175,7 @@ def Ends.log : Ends → List Ev
   | .ret _ _ w | .thr _ _ _ _ _ w | .exit _ _ w => w
 
 /-- After `setjmp`, on the way in: VR is NIL, one handler more. -/
-def Act.arm (A : Act) : Act := { A with s := (A.s.set 16 nilWord).clobber, hd := A.hd + 1 }
+def Act.arm (A : Act) : Act := { A with s := (A.s.set 16 nilWord).clobber, hd := A.hd + 1, fp := fun _ => none }
 
 /-- Where a longjmp to `A`'s handler lands, `A` being the activation at the setjmp: RBX (V4) is
 the setjmp's, VR is T, the spill slots and frame slots are the owner's as it left them (`B`), the
@@ -182,7 +185,7 @@ the closure environment are lost. -/
 def Act.land (A : Act) (s : S) (B : Act) (w : List Ev) : Act :=
   { A with s := ⟨fun v => if v = 4 then A.s.reg 4 else if v = 16 then tWord else if spilled v then B.s.reg v
                     else s.reg v, none, none, s.mem⟩,
-           stack := B.stack.drop (B.stack.length - A.stack.length), slot := B.slot, cenv := none, w := w }
+           stack := B.stack.drop (B.stack.length - A.stack.length), slot := B.slot, cenv := none, w := w, fp := fun _ => none }
 
 def kLand (K Kt KB : Nat → Bool) : Nat → Bool :=
   fun v => if v = 4 then K v else if v = 16 then false else if spilled v then KB v else if 17 ≤ v then Kt v else true
@@ -190,7 +193,7 @@ def kLand (K Kt KB : Nat → Bool) : Nat → Bool :=
 /-- After a system call answered `a`: V0 and VR the result, the kernel's bytes written. -/
 def Act.sysd (A : Act) (k : SysK) (a : Ans) : Act :=
   { A with s := ⟨fun v => if v = 0 ∨ v = 16 then k.res a.ret else A.s.reg v, none, none, a.put A.s.mem⟩,
-           w := .call (k.call A.s.reg) A.s.mem :: A.w }
+           w := .call (k.call A.s.reg) A.s.mem :: A.w, fp := fun _ => none }
 
 /-- The words COPY-OVERFLOW-ARGS copies, from the nargs dword `w`: none when it is under 5 (as
 a signed dword), else `min w 121 - 4`. -/
@@ -293,7 +296,7 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       Runs E P gc f (pc + 1) z (A.land s B w) (kLand K Kt KB) R → Runs E P gc f pc z A K R
   /-- a handler of this activation's own -/
   | clearH {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clearH →
-      A.hd0 < A.hd → Runs E P gc f (pc + 1) z { A with s := A.s.clobber, hd := A.hd - 1 } K R →
+      A.hd0 < A.hd → Runs E P gc f (pc + 1) z { A with s := A.s.clobber, hd := A.hd - 1, fp := fun _ => none } K R →
       Runs E P gc f pc z A K R
   | longjmp {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .longjmp →
       0 < A.hd → Runs E P gc f pc z A K (.thr A.hd A.s K A K A.w)
@@ -312,17 +315,39 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   lost.  A `write` writes no memory -/
   | serial {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .serial →
       K 0 = false → (∀ x, (E.kern A.w.length).wr x = none) →
-      Runs E P gc f (pc + 1) z { A with s := A.s.clobber, w := .out (sarW (A.s.reg 0) 1).toUInt8 :: A.w }
+      Runs E P gc f (pc + 1) z { A with s := A.s.clobber, w := .out (sarW (A.s.reg 0) 1).toUInt8 :: A.w, fp := fun _ => none }
         (fun v => K v || v == 0 || v == 16) R →
       Runs E P gc f pc z A K R
   | exit {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .exit →
       K 0 = false → Runs E P gc f pc z A K (.exit (sarW (A.s.reg 0) 1) A.s A.w)
+
+  /-- the FP registers computed with are known, and the bytes read are the program's -/
+  | fp {f pc z A K R F o A'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fp o) →
+      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ i : Nat, i < (o.span A.s).2 → E.O ((o.span A.s).1 + i.toUInt64)) →
+      stepFp A o = some A' → Runs E P gc f (pc + 1) z A' (kFp o K) R → Runs E P gc f pc z A K R
+
+theorem stepFp_same {A A' : Act} {o : FpOp} (h : stepFp A o = some A') : A'.w = A.w ∧ A'.hd = A.hd ∧ A'.hd0 = A.hd0 ∧
+    A'.stack = A.stack := by
+  cases o <;> simp only [stepFp] at h <;> (try split at h) <;> cases h <;> exact ⟨rfl, rfl, rfl, rfl⟩
 
 theorem Runs.fits {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
     (h : Runs E P gc f pc z A K R) : ∃ F, P.fn f = some F ∧ Fits F.n A.stack.length z := by
   cases h <;> exact ⟨_, by assumption, by assumption⟩
 
 theorem stepF_w {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF n K A o = some A') : A'.w = A.w := by
+  cases o <;> simp only [stepF] at h
+  · cases h; rfl
+  · split at h <;> cases h <;> rfl
+  · split at h
+    · obtain ⟨w, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
+    · cases h
+  · split at h <;> cases h; rfl
+  · split at h
+    · obtain ⟨w, _, rfl⟩ := Option.map_eq_some_iff.mp h; rfl
+    · cases h
+  · split at h <;> cases h; rfl
+
+theorem stepF_fp {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF n K A o = some A') : A'.fp = A.fp := by
   cases o <;> simp only [stepF] at h
   · cases h; rfl
   · split at h <;> cases h <;> rfl
@@ -358,6 +383,7 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | setCenv _ _ _ _ _ _ ih | getCenv _ _ _ _ _ _ _ ih | copyArgs _ _ _ _ _ _ ih
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
   | fr _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepF_hd hs).1] at this; exact this
+  | fp _ _ _ _ _ _ hs _ ih => exact fun e => by have := ih e; rw [(stepFp_same hs).2.1] at this; exact this
   | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ _ ih => exact fun e => ih e
   | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih => intro d s Kt B KB w e; cases e; exact ih rfl
   | ret | callX | callIndX | exit | sysX => intro _ _ _ _ _ _ e; cases e
@@ -620,6 +646,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .sys k => HasAt code base a (sysT k) b
   | .serial => HasAt code base a serialT b
   | .exit => HasAt code base a exitT b
+  | .fp o => HasAt code base a (emitFp o) b
   | .other _ => True
 
 /-- One 8-byte no-op of the call pad, with the four bytes the redefinition code looks for. -/

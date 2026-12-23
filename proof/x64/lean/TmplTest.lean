@@ -23,7 +23,8 @@ Lines `gc-name ...` (`GC=1 templates.lisp`) are the hosted CLI's templates, with
 on: the bytes against `emitG`, and the run with the config words in memory, the marks checked
 at the end (the flags are not: these templates lose them).
 
-Lines `f-name ...` are the stack and frame templates (`Mvmproof/Frame.lean`): the bytes only.
+Lines `f-name ...` are the stack and frame templates (`Mvmproof/Frame.lean`) and, `f-fp...`, the
+float ones (`Mvmproof/Fp.lean`): the bytes only.  `tools/fptmpl.c` runs the float ones on the CPU.
 -/
 
 open Mvmproof hiding vget
@@ -221,6 +222,16 @@ def frameBytesOf (lhs : String) : Option (List UInt8) := do
   | "f-callind", [r] => some (callIndT r)
   | "f-call", [] => some (eCallTo 0)
   | "f-tailcall", [] => some (teardownT ++ eJmpTo 0)
+  | "f-fpmov", [d, s] => some (emitFp (.mov d s))
+  | "f-fpdli", [d, hi, lo] => some (emitFp (.li d (UInt64.ofNat (hi * 2 ^ 32 + lo))))
+  | "f-fpditof", [d, v] => some (emitFp (.itof d v))
+  | "f-fpdunbox", [d, v] => some (emitFp (.unbox d v))
+  | "f-fpdadd", [d, a, b] => some (emitFp (.ar .add d a b))
+  | "f-fpdsub", [d, a, b] => some (emitFp (.ar .sub d a b))
+  | "f-fpdmul", [d, a, b] => some (emitFp (.ar .mul d a b))
+  | "f-fpddiv", [d, a, b] => some (emitFp (.ar .div d a b))
+  | "f-fpdlt", [v, a, b] => some (emitFp (.cmp false v a b))
+  | "f-fpdle", [v, a, b] => some (emitFp (.cmp true v a b))
   | _, _ => none
 
 structure Tally where

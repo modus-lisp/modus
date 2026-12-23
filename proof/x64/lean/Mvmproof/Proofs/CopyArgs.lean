@@ -236,7 +236,7 @@ theorem copy_loop {code rest : List UInt8} {base a : Nat} (hd : code.drop (a - b
       rw [h8]; exact ofNat_sub8 _ _
     · have es : enterSlots A.up A.slot (j + 1) =
           fun i => if i = 4 + j then A.up[j]?.join else enterSlots A.up A.slot j i := rfl
-      rw [es]
+      simp only [es]
       exact a1.junkC (fun v _ h => kCopy_kCopy h)
         (fun p p0 p1 p2 p8 => by simp only [X.setFlags, upd, p0, p1, p2, p8, if_false]) rfl
 

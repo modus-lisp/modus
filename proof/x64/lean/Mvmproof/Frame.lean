@@ -35,6 +35,8 @@ structure Act where
   hd0 : Nat
   /-- what the program has asked of the kernel, the last first -/
   w : List Ev
+  /-- the doubles in the FP vregs (`Fp.lean`), when known -/
+  fp : Nat → Option UInt64
 
 inductive FOp where
   | push (r : Nat)

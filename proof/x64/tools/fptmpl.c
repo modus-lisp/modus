@@ -1,0 +1,65 @@
+/* The float templates' bytes (gen/templates-fp.txt, from the real translator) on this CPU:
+   random registers, FP registers, spill slots and boxes in; what the spec (Fp.lean, stepFp) says
+   checked after, and everything else unchanged.
+   gcc -O1 -no-pie -w -o fptmpl fptmpl.c && ./fptmpl ../gen/templates-fp.txt [TRIALS] [SEED]   exit 0 = all right */
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+typedef uint64_t u64;
+u64 in[16], out[16]; u64 xin[32] __attribute__((aligned(16))), xout[32] __attribute__((aligned(16)));
+void *codep; u64 sp0, sp1;
+__asm__(".text\n.globl tramp\ntramp:\n push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n push %r15\n"
+ " sub $264,%rsp\n mov %rsp,sp0(%rip)\n"
+ ".irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n movaps xin+16*\\n(%rip),%xmm\\n\n.endr\n"
+ " mov in+0(%rip),%rax\n mov in+8(%rip),%rcx\n mov in+16(%rip),%rdx\n mov in+24(%rip),%rbx\n mov in+40(%rip),%rbp\n mov in+48(%rip),%rsi\n mov in+56(%rip),%rdi\n"
+ " mov in+64(%rip),%r8\n mov in+72(%rip),%r9\n mov in+80(%rip),%r10\n mov in+88(%rip),%r11\n mov in+96(%rip),%r12\n mov in+104(%rip),%r13\n mov in+112(%rip),%r14\n mov in+120(%rip),%r15\n"
+ " call *codep(%rip)\n"
+ " mov %rax,out+0(%rip)\n mov %rcx,out+8(%rip)\n mov %rdx,out+16(%rip)\n mov %rbx,out+24(%rip)\n mov %rbp,out+40(%rip)\n mov %rsi,out+48(%rip)\n mov %rdi,out+56(%rip)\n"
+ " mov %r8,out+64(%rip)\n mov %r9,out+72(%rip)\n mov %r10,out+80(%rip)\n mov %r11,out+88(%rip)\n mov %r12,out+96(%rip)\n mov %r13,out+104(%rip)\n mov %r14,out+112(%rip)\n mov %r15,out+120(%rip)\n"
+ ".irp n,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15\n movaps %xmm\\n,xout+16*\\n(%rip)\n.endr\n"
+ " mov %rsp,sp1(%rip)\n add $264,%rsp\n pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %rbp\n pop %rbx\n ret\n");
+void tramp(void);
+static u64 s=88172645463325252ULL;
+static u64 rnd(void){ s^=s<<13; s^=s>>7; s^=s<<17; return s; }
+static const u64 edge[]={0,1ULL<<63,0x3ff0000000000000,0xbff0000000000000,0x7ff0000000000000,0xfff0000000000000,
+ 0x7ff8000000000000,0xfff8000000000001,0x7ff0000000000001,1,0x000fffffffffffff,0x0010000000000000,0x7fefffffffffffff,0x4330000000000000,0x3fe0000000000000};
+static u64 dbl(void){ u64 r=rnd(); switch(r%4){ case 0: return edge[(r>>8)%15];
+  case 1: return rnd(); case 2: return (rnd()&0x800fffffffffffffULL)|((0x3f0+(rnd()&31))<<52);
+  default: { double d=(double)((int64_t)(rnd()%2001)-1000); u64 b; memcpy(&b,&d,8); return b; } } }
+/* the vregs: number of the register, or -1 and the offset from RBP */
+static int phys(int v){ static const int p[]={6,7,8,9,3,1,2,10,11}; return v<9?p[v]:v>=16&&v<20?(int[]){0,12,14,15}[v-16]:-1; }
+static u64 ar(char o,u64 a,u64 b){ double x,y; memcpy(&x,&a,8); memcpy(&y,&b,8);
+ if(o=='a') __asm__("addsd %1,%0":"+x"(x):"x"(y)); else if(o=='s') __asm__("subsd %1,%0":"+x"(x):"x"(y));
+ else if(o=='m') __asm__("mulsd %1,%0":"+x"(x):"x"(y)); else __asm__("divsd %1,%0":"+x"(x):"x"(y)); memcpy(&a,&x,8); return a; }
+int main(int ac,char**av){ FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):8; if(ac>3) s^=(u64)atoi(av[3])*0x9E3779B97F4A7C15ULL;
+ unsigned char*page=mmap(0,4096,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
+ static u64 fr[64], fr0[64], box[8] __attribute__((aligned(16))), box0[8]; static char line[4096]; long n=0,runs=0,bad=0;
+ while(fgets(line,sizeof line,f)){ char*c=strstr(line," :"); char nm[32]; u64 a[3]={0,0,0}; if(!c){bad++;continue;} *c=0;
+  sscanf(line,"%31s %lu %lu %lu",nm,a,a+1,a+2); int len=0,k; unsigned v; for(char*p=c+2;sscanf(p," %2x%n",&v,&k)==1;p+=k) page[len++]=v; page[len]=0xC3; n++;
+  for(int t=0;t<trials;t++){ runs++;
+   for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=dbl();
+   for(int i=0;i<8;i++) box[i]=rnd(); in[5]=(u64)(fr+48);
+   int un=!strcmp(nm,"f-fpdunbox"), it=!strcmp(nm,"f-fpditof"), cm=!strncmp(nm,"f-fpdl",6)&&strcmp(nm,"f-fpdli");
+   #define SLOT(v) fr[48-4-((v)-8)]
+   if(un){ u64 p=(u64)box+9; int q=phys(a[1]); if(q>=0) in[q]=p; else SLOT(a[1])=p; }
+   else if(it&&rnd()%3==0){ u64 w=2*((rnd()%200)-100); int q=phys(a[1]); if(q>=0) in[q]=w; else SLOT(a[1])=w; }
+   memcpy(fr0,fr,sizeof fr); memcpy(box0,box,sizeof box);
+   u64 src=0; if(un||it){ int q=phys(a[1]); src=q>=0?in[q]:SLOT(a[1]); }
+   /* the spec */
+   u64 xe[32]; memcpy(xe,xin,sizeof xe); u64 re[16]; memcpy(re,in,sizeof re); int rax=1, hi=1; int d=a[0]+2;
+   if(!strcmp(nm,"f-fpmov")){ xe[2*d]=xin[2*a[1]+4]; xe[2*d+1]=xin[2*a[1]+5]; }
+   else if(!strcmp(nm,"f-fpdli")){ xe[2*d]=a[1]<<32|a[2]; rax=0; hi=0; }
+   else if(it){ double x=(double)((int64_t)src>>1); memcpy(xe+2*d,&x,8); rax=0; hi=0; }
+   else if(un){ u64 w=0; for(int i=0;i<4;i++) w=w<<16|((box0[2+i]>>1)&0xffff); xe[2*d]=w; rax=0; hi=0; }
+   else if(cm){ double x,y; memcpy(&x,xin+2*a[1]+4,8); memcpy(&y,xin+2*a[2]+4,8); u64 r=2*(nm[6]=='t'?x<y:x<=y); int q=phys(a[0]);
+     if(q>=0) re[q]=r; else fr0[48-4-(a[0]-8)]=r; rax=q==0; d=0; }
+   else { xe[2*d]=ar(nm[5],xin[2*a[1]+4],xin[2*a[2]+4]); hi=0; }
+   tramp(); int b=0;
+   for(int i=0;i<16;i++) if(i!=4&&(i!=0||rax)&&out[i]!=re[i]) b=1;
+   for(int i=2;i<32;i++) if(i/2!=0&&xout[i]!=xe[i]&&!(i==2*d+1&&!hi)) b=2;   /* a double op's high half is not the spec's */
+   if(memcmp(fr,fr0,sizeof fr)||memcmp(box,box0,sizeof box)) b=3; if(sp0!=sp1) b=4;
+   if(b){ if(bad++<20) printf("BAD %d %s %lu %lu %lu\n",b,nm,a[0],a[1],a[2]); }
+  } }
+ printf("%ld templates, %ld runs, %ld bad\n",n,runs,bad); return bad!=0; }

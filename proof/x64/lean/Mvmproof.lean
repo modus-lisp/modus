@@ -28,7 +28,10 @@ import Mvmproof.Frame
 import Mvmproof.Proofs.Stack
 import Mvmproof.Proofs.Local
 import Mvmproof.Proofs.Lift
+import Mvmproof.Ieee
+import Mvmproof.Fp
 import Mvmproof.Program
+import Mvmproof.Proofs.Fp
 import Mvmproof.Proofs.Call
 import Mvmproof.Proofs.Example
 import Mvmproof.Check

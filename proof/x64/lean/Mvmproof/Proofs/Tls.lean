@@ -99,7 +99,13 @@ theorem rd32_le32n (n : Nat) (h : n < 2 ^ 32) (rest : List UInt8) :
   have : (n : Int) % 2 ^ 32 = n := Int.emod_eq_of_lt (by omega) (by omega)
   rw [this]; rfl
 
-theorem fetch_fs (here : Nat) (r : List UInt8) : fetch here (0x64 :: r) = decodeFs r := rfl
+theorem sse_fs (r : List UInt8) : decodeSse (100 :: r) = none := by
+  rcases r with _ | ⟨c, _ | ⟨m, r⟩⟩ <;> rfl
+
+theorem fetch_fs (here : Nat) (r : List UInt8) : fetch here (0x64 :: r) = decodeFs r := by
+  show (match decodeFs r with | some r => some r | none => decodeSse (0x64 :: r)) = _
+  rw [show (0x64 : UInt8) = 100 from rfl, sse_fs]
+  cases decodeFs r <;> rfl
 
 theorem decodeFs_win {l : List UInt8} {r : Instr × Nat} (hs : segOf (decode 0 l) = none)
     (h : decodeWin l = some r) : decodeFs l = some r := by

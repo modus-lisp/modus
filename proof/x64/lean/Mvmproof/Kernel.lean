@@ -80,11 +80,16 @@ def X.back (m : X) (len : Nat) (a : Ans) (r11 : UInt64) (zf sf cf of : Bool) : X
   { m with rip := m.rip + len, zf := zf, sf := sf, cf := cf, of := of, mem := a.put m.mem,
            reg := upd (upd (upd m.reg 1 (UInt64.ofNat (m.rip + len))) 11 r11) 0 a.ret }
 
-/-- One step with the kernel: an instruction, or a call. -/
+/-- RIP is at the float instruction `i`, `len` bytes. -/
+def SseAt (code : List UInt8) (base : Nat) (m : X) (i : FI) (len : Nat) : Prop :=
+  base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (.sse i, len)
+
+/-- One step with the kernel: an instruction (a float one apart), or a call. -/
 inductive StepK (κ : Nat → Ans) (code : List UInt8) (base : Nat) : X → List KEv → X → List KEv → Prop
   | step {m m' l} : Step code base m m' → StepK κ code base m l m' l
   | sys {m l len r11 zf sf cf of} : SysAt code base m len → nrOk (m.reg 0) = true →
       StepK κ code base m l (m.back len (κ l.length) r11 zf sf cf of) (⟨m.kcall, m.mem⟩ :: l)
+  | sse {m l i len} : SseAt code base m i len → StepK κ code base m l (i.exec (m.rip + len) m) l
 
 /-- Every run from `m`, the calls of `l` made, reaches `P`. -/
 inductive ReachesK (κ : Nat → Ans) (code : List UInt8) (base : Nat) (P : X → List KEv → Prop) : X → List KEv → Prop where
@@ -107,6 +112,7 @@ theorem StepK.fs_eq {m m' : X} {l l' : List KEv} (h : StepK κ code base m l m' 
   cases h with
   | step h => exact h.fs_eq
   | sys => rfl
+  | sse => exact FI.fs_eq _ _ _
 
 theorem ReachesK.keepFs {P : X → List KEv → Prop} {m : X} {l : List KEv} (h : ReachesK κ code base P m l) :
     ReachesK κ code base (fun m' l' => P m' l' ∧ m'.fs = m.fs) m l := by
@@ -119,7 +125,7 @@ theorem Step.stepK {m m' m'' : X} {l l' : List KEv} (h : Step code base m m') (h
     Step code base m m'' ∧ l' = l := by
   cases h' with
   | step h => exact ⟨h, rfl⟩
-  | sys hs _ =>
+  | sys hs _ | sse hs =>
     obtain ⟨i, len, _, hf, hx⟩ := h
     rw [hs.2] at hf; cases hf; cases hx
 
@@ -156,5 +162,17 @@ theorem ReachesK.sys {P : X → List KEv → Prop} {m : X} {l : List KEv} {len :
     have := hs.2.symm.trans hs'.2
     cases this
     exact h ..
+  | sse hs' => have := hs.2.symm.trans hs'.2; cases this
+
+/-- One float instruction. -/
+theorem ReachesK.sse {P : X → List KEv → Prop} {m : X} {l : List KEv} {i : FI} {len : Nat} (hs : SseAt code base m i len)
+    (h : ReachesK κ code base P (i.exec (m.rip + len) m) l) : ReachesK κ code base P m l := by
+  refine .step ⟨_, _, .sse hs⟩ fun m' l' h' => ?_
+  cases h' with
+  | step h' =>
+    obtain ⟨i, len', _, hf, hx⟩ := h'
+    rw [hs.2] at hf; cases hf; cases hx
+  | sys hs' _ => have := hs.2.symm.trans hs'.2; cases this
+  | sse hs' => have := hs.2.symm.trans hs'.2; cases this; exact h
 
 end Mvmproof

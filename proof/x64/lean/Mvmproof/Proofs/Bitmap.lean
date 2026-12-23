@@ -246,11 +246,7 @@ theorem fetch_call (here : Nat) (rest : List UInt8) {off : Int} (h1 : -2^31 ≤ 
   have hn : decode here (eCallTo off ++ rest) = none := rfl
   have hx : decodeX here (eCallTo off ++ rest) =
       (rd32 (le32 off ++ rest)).map fun d => (.call (here + 5 + sxI32 d), 5) := rfl
-  unfold fetch
-  rw [hn]
-  show decodeX here _ = _
-  rw [hx, rd32_le32, Option.map_some, sxI32_imm off h1 h2]
-  rfl
+  exact fetch_of_decodeX hn (by rw [hx, rd32_le32, Option.map_some, sxI32_imm off h1 h2]; rfl)
 
 theorem fetch_ret (here : Nat) (rest : List UInt8) : fetch here ([0xC3] ++ rest) = some (.ret, 1) := rfl
 

@@ -23,7 +23,7 @@ theorem fetch_leaRip (here : Nat) {dd : Nat} (hdd : dd < 16) {k : Int} (hk : rel
     rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       exact ⟨rfl, rfl⟩
   rw [e]
-  simp only [fetch, key.1, key.2, rd32_le32, Option.map_some, sxI32_imm k hk.1 hk.2]
+  exact fetch_of_decodeX key.1 (by rw [key.2, rd32_le32, Option.map_some, sxI32_imm k hk.1 hk.2])
 
 theorem seg_leaRip {dd : Nat} (hdd : dd < 16) {k : Int} (hk : rel32 k) :
     Seg (leaRipB dd k) (fun m m' =>

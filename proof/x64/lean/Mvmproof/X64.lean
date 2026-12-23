@@ -1,3 +1,5 @@
+import Mvmproof.Ieee
+
 /-!
 # A general x86-64 model for the translator's templates
 
@@ -87,6 +89,31 @@ def Cc.ofNibble (n : Nat) : Option Cc :=
   | 0 => some .o | 1 => some .no | 2 => some .b | 3 => some .ae | 4 => some .e | 5 => some .ne
   | 6 => some .be | 7 => some .a | 8 => some .s | 9 => some .ns | 12 => some .l | 13 => some .ge
   | 14 => some .le | 15 => some .g | _ => none
+
+/-- Scalar double arithmetic. -/
+inductive FAr where
+  | add | sub | mul | div
+  deriving DecidableEq, Repr
+
+/-- The instructions only the float templates use, XMM registers by number (0-15) too. -/
+inductive FI where
+  /-- `0F 28 /r`, mod 11: `movaps d, s` -/
+  | movaps (d s : Nat)
+  /-- `66 REX.W 0F 6E /r`, mod 11: `movq xmm d, r` -/
+  | movqX (d r : Nat)
+  /-- `66 REX.W 0F 7E /r`, mod 11: `movq r, xmm s` -/
+  | movqR (r s : Nat)
+  /-- `F2 0F 58/5C/59/5E /r`, mod 11: `addsd`, `subsd`, `mulsd`, `divsd` `d, s` -/
+  | ar (o : FAr) (d s : Nat)
+  /-- `F2 REX.W 0F 2A /r`, mod 11: `cvtsi2sd xmm d, r` -/
+  | cvtsi2sd (d r : Nat)
+  /-- `66 0F 2E /r`, mod 11: `ucomisd a, b` -/
+  | ucomisd (a b : Nat)
+  /-- `0F 93` (`setae`), `0F 97` (`seta`), mod 11: the low byte of `r` -/
+  | setcc (cc : Cc) (r : Nat)
+  /-- `0F B6 /r`, mod 11: `movzx d32, s8` (the upper half of `d` is zeroed) -/
+  | movzx8 (d s : Nat)
+  deriving DecidableEq, Repr
 
 /-- The instructions, registers by number. -/
 inductive Instr where
@@ -198,6 +225,9 @@ inductive Instr where
   | xchg (d s : Nat)
   /-- `0F 05`.  No `Exec` rule: what it does is the kernel's (`Kernel.lean`) -/
   | syscall
+  /-- A float instruction.  No `Exec` rule either: it has its own step (`StepK`), so that what
+  `Exec` runs is seen to leave the XMM registers alone -/
+  | sse (i : FI)
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -570,16 +600,75 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
       | _ => none
     else none
 
-/-- Decoding: `decode`, and `decodeX` for what that does not know. -/
+/-- The float instructions, register forms, after a prefix `p` (0: none), and a REX one if
+`rex`: its W, R and B bits.  From the `0F` on. -/
+def decodeSseR (p : Nat) (rex : Bool) (w rexR rexB : Nat) : List UInt8 → Option (FI × Nat)
+  | z :: c :: m :: _ =>
+    let R := m.toNat / 8 % 8 + 8 * rexR
+    let B := m.toNat % 8 + 8 * rexB
+    -- without a REX prefix, byte registers 4-7 are AH-BH
+    let lo8 := rex = true ∨ m.toNat % 8 < 4
+    if z.toNat = 0x0F ∧ m.toNat / 64 = 3 then
+      if p = 0 ∧ w = 0 then
+        if c.toNat = 0x28 then some (.movaps R B, 3)
+        else if c.toNat = 0x93 ∧ lo8 then some (.setcc .ae B, 3)
+        else if c.toNat = 0x97 ∧ lo8 then some (.setcc .a B, 3)
+        else if c.toNat = 0xB6 ∧ lo8 then some (.movzx8 R B, 3)
+        else none
+      else if p = 0x66 ∧ w = 0 then
+        if c.toNat = 0x2E then some (.ucomisd R B, 3) else none
+      else if p = 0x66 ∧ w = 1 then
+        if c.toNat = 0x6E then some (.movqX R B, 3)
+        else if c.toNat = 0x7E then some (.movqR B R, 3)
+        else none
+      else if p = 0xF2 ∧ w = 0 then
+        if c.toNat = 0x58 then some (.ar .add R B, 3)
+        else if c.toNat = 0x59 then some (.ar .mul R B, 3)
+        else if c.toNat = 0x5C then some (.ar .sub R B, 3)
+        else if c.toNat = 0x5E then some (.ar .div R B, 3)
+        else none
+      else if p = 0xF2 ∧ w = 1 then
+        if c.toNat = 0x2A then some (.cvtsi2sd R B, 3) else none
+      else none
+    else none
+  | _ => none
+
+/-- A REX prefix (REX.X clear) or none, then `decodeSseR`. -/
+def decodeSseP (p : Nat) : List UInt8 → Option (FI × Nat)
+  | [] => none
+  | o :: r =>
+    if 0x40 ≤ o.toNat ∧ o.toNat < 0x50 then
+      if o.toNat / 2 % 2 = 1 then none
+      else (decodeSseR p true (o.toNat / 8 % 2) (o.toNat / 4 % 2) (o.toNat % 2) r).map fun (i, n) => (i, n + 1)
+    else decodeSseR p false 0 0 0 (o :: r)
+
+def decodeSse : List UInt8 → Option (Instr × Nat)
+  | [] => none
+  | o :: r =>
+    if o.toNat = 0x66 ∨ o.toNat = 0xF2 then (decodeSseP o.toNat r).map fun (i, n) => (.sse i, n + 1)
+    else (decodeSseP 0 (o :: r)).map fun (i, n) => (.sse i, n)
+
+/-- Decoding: `decode`, `decodeX` for what that does not know, and then the float instructions. -/
 def fetch (here : Nat) (l : List UInt8) : Option (Instr × Nat) :=
   match decode here l with
   | some r => some r
-  | none => decodeX here l
+  | none =>
+    match decodeX here l with
+    | some r => some r
+    | none => decodeSse l
 
 theorem fetch_of_decode {here : Nat} {l : List UInt8} {r : Instr × Nat} (h : decode here l = some r) :
     fetch here l = some r := by unfold fetch; rw [h]
 
+theorem fetch_of_decodeX {here : Nat} {l : List UInt8} {r : Instr × Nat} (h0 : decode here l = none)
+    (h : decodeX here l = some r) : fetch here l = some r := by unfold fetch; rw [h0]; show (match decodeX here l with | some r => _ | none => _) = _; rw [h]
+
 /-! ## The machine -/
+
+/-- An XMM register: its low and high 64 bits. -/
+structure XV where
+  lo : UInt64
+  hi : UInt64
 
 structure X where
   rip : Nat
@@ -591,6 +680,7 @@ structure X where
   mem : Nat → UInt8
   /-- The FS segment base: the thread's window.  No instruction here changes it. -/
   fs : UInt64 := 0
+  xmm : Nat → XV := fun _ => ⟨0, 0⟩
 
 def upd (f : Nat → UInt64) (r : Nat) (v : UInt64) : Nat → UInt64 := fun q => if q = r then v else f q
 
@@ -815,6 +905,32 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   | jmpReg {m r} : Exec next (.jmpReg r) m { m with rip := (m.reg r).toNat }
   | xchg {m d s} : Exec next (.xchg d s) m { m with rip := next, reg := upd (upd m.reg d (m.reg s)) s (m.reg d) }
 
+/-- `ucomisd`'s ZF and CF: both for a NaN; else equal, and less. -/
+def ucomi (a b : UInt64) : Bool × Bool :=
+  if Ieee.isNaN a || Ieee.isNaN b then (true, true) else (Ieee.key a == Ieee.key b, decide (Ieee.key a < Ieee.key b))
+
+def FAr.val : FAr → UInt64 → UInt64 → UInt64
+  | .add => Ieee.add | .sub => Ieee.sub | .mul => Ieee.mul | .div => Ieee.div
+
+def X.setX (m : X) (d : Nat) (v : XV) : X := { m with xmm := fun q => if q = d then v else m.xmm q }
+
+/-- What a float instruction does; `next` is the address after it.  The scalar ones keep the
+high half of their destination, `movq` clears it. -/
+def FI.exec (next : Nat) (i : FI) (m : X) : X :=
+  match i with
+  | .movaps d s => { m.setX d (m.xmm s) with rip := next }
+  | .movqX d r => { m.setX d ⟨m.reg r, 0⟩ with rip := next }
+  | .movqR r s => { m with rip := next, reg := upd m.reg r (m.xmm s).lo }
+  | .ar o d s => { m.setX d ⟨o.val (m.xmm d).lo (m.xmm s).lo, (m.xmm d).hi⟩ with rip := next }
+  | .cvtsi2sd d r => { m.setX d ⟨Ieee.ofInt (ival (m.reg r)), (m.xmm d).hi⟩ with rip := next }
+  | .ucomisd a b =>
+    let f := ucomi (m.xmm a).lo (m.xmm b).lo
+    { m with rip := next, zf := f.1, cf := f.2, sf := false, of := false }
+  | .setcc cc r => { m with rip := next, reg := upd m.reg r (m.reg r &&& 0xFFFFFFFFFFFFFF00 ||| if cc.holds m then 1 else 0) }
+  | .movzx8 d s => { m with rip := next, reg := upd m.reg d (m.reg s &&& 0xFF) }
+
+theorem FI.fs_eq (next : Nat) (i : FI) (m : X) : (i.exec next m).fs = m.fs := by cases i <;> rfl
+
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
   ∃ i len, base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (i, len) ∧
@@ -849,6 +965,22 @@ theorem Reaches.keepFs {code : List UInt8} {base : Nat} {P : X → Prop} {m : X}
   | done hp => exact .done ⟨hp, rfl⟩
   | step he _ ih => exact .step he fun m' hs => (ih m' hs).mono fun _ ⟨hp, e⟩ => ⟨hp, e.trans hs.fs_eq⟩
 
+/-- What every instruction `Exec` has leaves alone. -/
+def Same (m m' : X) : Prop := m'.fs = m.fs ∧ m'.xmm = m.xmm
+
+theorem Same.rfl {m : X} : Same m m := ⟨Eq.refl _, Eq.refl _⟩
+theorem Same.next {m m1 m2 : X} (h : Same m1 m2) (h' : Same m m1) : Same m m2 := ⟨h.1.trans h'.1, h.2.trans h'.2⟩
+
+theorem Exec.same {next : Nat} {i : Instr} {m m' : X} (h : Exec next i m m') : Same m m' := by
+  cases h <;> exact ⟨_root_.rfl, _root_.rfl⟩
+
+theorem Reaches.keepX {code : List UInt8} {base : Nat} {P : X → Prop} {m : X}
+    (h : Reaches code base P m) : Reaches code base (fun m' => P m' ∧ Same m m') m := by
+  induction h with
+  | done hp => exact .done ⟨hp, .rfl⟩
+  | step he _ ih =>
+    exact .step he fun m' hs => (ih m' hs).mono fun _ ⟨hp, e⟩ => ⟨hp, let ⟨_, _, _, _, hx⟩ := hs; e.next hx.same⟩
+
 /-- One instruction at `r`, then `P` from wherever it leads. -/
 theorem Reaches.atF {code : List UInt8} {base : Nat} {P : X → Prop} {m : X} {r : Nat}
     {i : Instr} {len : Nat} (hr : m.rip = r) (hb : base ≤ r)
@@ -871,7 +1003,7 @@ theorem Reaches.at {code : List UInt8} {base : Nat} {P : X → Prop} {m : X} {r 
 /-! ## Running it (for tests)
 
 `run` executes deterministically, choosing for each undefined flag the value it had (any
-choice is one of `Exec`'s runs). -/
+choice is one of `Exec`'s runs; a float instruction's step is `StepK`'s). -/
 
 def exec1 (next : Nat) : Instr → X → Option X
   | .movRR d s, m => some { m with rip := next, reg := upd m.reg d (m.reg s) }
@@ -962,8 +1094,10 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .jmpReg r, m => some { m with rip := (m.reg r).toNat }
   | .xchg d s, m => some { m with rip := next, reg := upd (upd m.reg d (m.reg s)) s (m.reg d) }
   | .syscall, _ => none
+  | .sse i, m => some (i.exec next m)
 
-theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') : Exec next i m m' := by
+theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') (hi : ∀ j, i ≠ .sse j) :
+    Exec next i m m' := by
   cases i <;> simp only [exec1] at h
   all_goals first
     | (cases h; done)
@@ -993,6 +1127,7 @@ theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = som
     split at h
     · cases h
     · cases h; exact .callReg (by assumption)
+  case sse i => exact absurd rfl (hi i)
   case idiv s =>
     split at h
     · cases h; exact .idiv (by assumption)

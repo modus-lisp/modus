@@ -335,9 +335,38 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    (`pread64`, `mmap`, `close`'s error, all 256 characters, exit codes).  433 instructions:
    1,468 -> 1,035; 9,011 functions have every instruction specified.
 
-Left, by count: the float ops (`fp-mov` 139, `fpd-unbox` 112, `fpd-li` 106, `fpd-mul` 69 ...),
-the per-CPU words, `save-ctx`/`restore-ctx`, atomics, `bulk-move`, and 31 traps (`#x0531` 7,
-`#x0311` 5, `#x0543` 4, `rdtscp` 3, `#x0542` 3 ...).
+14. **Doubles in the FP registers** (`Ins.fp`, `Fp.lean`: `fp-mov`, `fpd-li`, `fpd-itof`,
+   `fpd-add` `-sub` `-mul` `-div`, `fpd-lt` `-le`, `fpd-unbox`; no box is made).
+
+   The arithmetic is `Ieee.lean`: binary64 on bit patterns, round to nearest even, NaNs as x64
+   makes them, all defined by integer arithmetic (no `Float`, no axiom).  `fptest` checks it
+   against the CPU: 4 seeds of 412,696 cases, none wrong.  It assumes the default MXCSR.
+
+   The machine has XMM registers now.  `Exec` has no rule for an SSE instruction, as for
+   `syscall`; `StepK` has one (`FI.exec`), so all that `Exec` runs keeps them (`Exec.same`) and
+   the proofs of the other templates did not change.  `FSeg` is `Seg` with such steps.
+
+   The spec: `Act.fp` says which of the twelve FP vregs hold a known double, and its bits.
+   Arithmetic and compares ask that their operands are known.  A call, a landing, a handler trap
+   and a system call lose all twelve, since the callee may use them; YIELD keeps them.  Single
+   floats, and doubles written by an instruction without a spec, are unknown.  `fpd-unbox` asks
+   that the box's 32 bytes are the program's.
+
+   Checked on the CPU: the translator's bytes for every FP register and vreg, 13,488 templates,
+   none different from the Lean emitter's; run on random registers, spill slots and boxes
+   (`tools/fptmpl.c`), 1.08 million runs, none wrong.  590 instructions: 1,035 -> 445; 9,015
+   functions have every instruction specified.
+
+   **What the flow check found.**  It now follows the FP registers too.  Five reads are of an
+   `abs` (`fp-op1`, no spec yet).  Three, in `%TRIG-SMALL-F`, are of a double held across a call,
+   and that is a miscompile: the compiler keeps float locals in registers when the scope makes no
+   call, but looked only at a LET's body, not at its inits.  `(let* ((a (* x 2d0)) (q (g x)) (r (+
+   a 1d0))) ...)` with the types declared gave `g`'s leavings plus one.  In `%TRIG-SMALL-F` itself the
+   calls are slow paths its callers do not reach.  Being fixed in modus.
+
+Left, by count (445): the boxed floats (`fmul` 55, `fdiv` 45, `fpd-box` 41, `itof` 32,
+`fadd` 26, `fsub` 19 ...), the per-CPU words, `save-ctx`/`restore-ctx`, atomics, `bulk-move`,
+and 31 traps (`#x0531` 7, `#x0311` 5, `#x0543` 4, `rdtscp` 3, `#x0542` 3 ...).
 
 ## Open decisions 
 

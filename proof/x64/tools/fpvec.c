@@ -1,0 +1,50 @@
+/* Test vectors for lean/Mvmproof/Ieee.lean: SSE2 operations on this CPU, MXCSR at its default.
+     gcc -O1 -msse2 -o fpvec fpvec.c && ./fpvec SEED N > FILE
+   Each line: operation, operands, result, in hex. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+typedef uint64_t u;
+static u s = 88172645463325252ull;
+static u rnd(void) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s * 0x9E3779B97F4A7C15ull; }
+static u sp[] = {0, 1, 2, 3, 0x000FFFFFFFFFFFFFull, 0x0010000000000000ull, 0x0010000000000001ull, 0x001FFFFFFFFFFFFFull,
+  0x3FF0000000000000ull, 0x3FF0000000000001ull, 0x3FEFFFFFFFFFFFFFull, 0x4000000000000000ull, 0x3FE0000000000000ull,
+  0x7FEFFFFFFFFFFFFFull, 0x7FF0000000000000ull, 0x7FF0000000000001ull, 0x7FF8000000000000ull, 0x7FFFFFFFFFFFFFFFull,
+  0x4340000000000000ull, 0x433FFFFFFFFFFFFFull, 0x3CA0000000000000ull, 0x3CB0000000000000ull, 0x7FE0000000000000ull};
+#define NSP (sizeof sp / sizeof *sp)
+static u pick(u near) {
+  u r = rnd(), k = rnd() % 8, x;
+  if (k == 0) x = sp[r % NSP];
+  else if (k == 1) x = rnd();
+  else if (k == 2) x = rnd() & 0x001FFFFFFFFFFFFFull;                              /* denormals */
+  else if (k == 3) x = (near + (rnd() % 7) - 3);                                   /* neighbours */
+  else if (k == 4) x = (near & 0x7FF0000000000000ull) ^ (rnd() & 0x003FFFFFFFFFFFFFull); /* near exponents */
+  else if (k == 5) x = ((1023 + (rnd() % 120) - 60) << 52) | ((rnd() & 0xFFFFF) << (rnd() % 33));  /* short fractions: ties */
+  else if (k == 6) x = ((1023 + (rnd() % 120) - 60) << 52) | (rnd() >> 12);
+  else x = ((0x7FE - rnd() % 60) << 52) | (rnd() >> 12);                            /* large */
+  return (r >> 60) & 1 ? x ^ (1ull << 63) : x;
+}
+#define OP(name) static u do_##name(u a, u b) { \
+  __asm__("movq %1, %%xmm0\n\tmovq %2, %%xmm1\n\t" #name " %%xmm1, %%xmm0\n\tmovq %%xmm0, %0" : "=r"(a) : "r"(a), "r"(b) : "xmm0", "xmm1"); return a; }
+OP(addsd) OP(subsd) OP(mulsd) OP(divsd)
+/* the templates' compares: ucomisd B, A; seta / setae */
+static u do_lt(u a, u b) { unsigned char c; __asm__("movq %1, %%xmm0\n\tmovq %2, %%xmm1\n\tucomisd %%xmm0, %%xmm1\n\tseta %0" : "=r"(c) : "r"(a), "r"(b) : "xmm0", "xmm1", "cc"); return c; }
+static u do_le(u a, u b) { unsigned char c; __asm__("movq %1, %%xmm0\n\tmovq %2, %%xmm1\n\tucomisd %%xmm0, %%xmm1\n\tsetae %0" : "=r"(c) : "r"(a), "r"(b) : "xmm0", "xmm1", "cc"); return c; }
+static u do_itof(u a) { __asm__("cvtsi2sdq %1, %%xmm0\n\tmovq %%xmm0, %0" : "=r"(a) : "r"(a) : "xmm0"); return a; }
+static void put(const char *o, u a, u b, u r) { printf("%s %lx %lx %lx\n", o, a, b, r); }
+static void all(u a, u b) {
+  put("add", a, b, do_addsd(a, b)); put("sub", a, b, do_subsd(a, b)); put("mul", a, b, do_mulsd(a, b));
+  put("div", a, b, do_divsd(a, b)); put("lt", a, b, do_lt(a, b)); put("le", a, b, do_le(a, b));
+}
+int main(int c, char **v) {
+  s ^= strtoull(v[1], 0, 0) * 0x1234567890ABCDEFull; long n = atol(v[2]);
+  for (unsigned i = 0; i < 2 * NSP; i++) for (unsigned j = 0; j < 2 * NSP; j++)
+    all(sp[i / 2] ^ ((u)(i & 1) << 63), sp[j / 2] ^ ((u)(j & 1) << 63));
+  for (long i = 0; i < n; i++) {
+    u a = pick(rnd()), b = pick(a); all(a, b);
+    /* a quotient near a tie: a = b * q rounded */
+    put("div", do_mulsd(a, b), b, do_divsd(do_mulsd(a, b), b));
+    u k = rnd() >> (rnd() % 64); if (rnd() & 1) k = -k; put("itof", k, 0, do_itof(k));
+  }
+}

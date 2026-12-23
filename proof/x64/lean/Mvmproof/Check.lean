@@ -125,6 +125,7 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .sys k => hasB code base a (sysT k) b
   | .serial => hasB code base a serialT b
   | .exit => hasB code base a exitT b
+  | .fp o => hasB code base a (emitFp o) b
   | .other _ => true
 
 def padB (code : Array UInt8) (base a b : Nat) : Bool :=
@@ -206,7 +207,7 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
   | call g | tail g =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
-  | fr _ | callInd _ | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit => exact hasB_sound h
+  | fr _ | callInd _ | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ => exact hasB_sound h
   | fnAddr d g =>
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨_, rel32B_sound h.1.1, by omega, h.1.2, hasB_sound h.2⟩

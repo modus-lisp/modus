@@ -71,7 +71,7 @@ theorem canAdd {E : Env} {K : Nat → Bool} {s : S} {d a b : Nat} (hd : okReg d)
   ⟨⟨hd, ha, hb⟩, by simp [uses, ka, kb], nofun, nofun, nofun, nofun, nofun⟩
 
 theorem exRuns (E : Env) (s : S) (up : List (Option UInt64)) : ∃ r Kr,
-    Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, []⟩ exK (.ret r Kr []) ∧ Kr 16 = false ∧
+    Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none⟩ exK (.ret r Kr []) ∧ Kr 16 = false ∧
       r.reg 16 = s.reg 0 + s.reg 1 + s.reg 1 + s.reg 0 ∧ r.mem = s.mem := by
   refine ⟨_, _, .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (0 : Nat) < 20 by decide) (fun _ h => nomatch h) rfl <|
     .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <|

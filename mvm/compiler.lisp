@@ -13563,15 +13563,26 @@
       ;; HANDLER-CASE — setjmp/longjmp error catching
       ((= op-name 319400726)  ; HANDLER-CASE
        (let ((clauses (cddr form)))
-         (if (and (consp clauses) (equal (car clauses) '(:%no-barrier)))
-             (compile-handler-case (cadr form) (cdr clauses) env dest nil)
-             (if (and (%hc-barrier-types clauses)
-                      (or *mvm-eval-runtime-p* (%hc-build-barrier-p clauses)))
-                 (compile-form (%hc-barrier-wrap (cadr form) clauses) env dest)
-                 (let ((kind (and (not *mvm-eval-runtime-p*) (%hc-marker-kind clauses))))
-                   (if kind
-                       (compile-form (%hc-marker-wrap (cadr form) clauses kind) env dest)
-                       (compile-handler-case (cadr form) clauses env dest nil)))))))
+         (cond
+           ((and (consp clauses) (equal (car clauses) '(:%no-barrier)))
+            (compile-handler-case (cadr form) (cdr clauses) env dest nil))
+           ;; (:%PUSHED PREV): %HC-PUSHED-WRAP's, which pushed the frame; this pops it
+           ((and (consp clauses) (consp (car clauses)) (eq (car (car clauses)) :%pushed))
+            (compile-handler-case (cadr form) (cdr clauses) env dest nil (cadr (car clauses))))
+           ((and (%hc-barrier-types clauses)
+                 (or *mvm-eval-runtime-p* (%hc-build-barrier-p clauses)))
+            (compile-form (if (%hc-no-error-p clauses)
+                              (%hc-barrier-wrap (cadr form) clauses)
+                              (%hc-pushed-wrap (cadr form) clauses :barrier))
+                          env dest))
+           (t
+            (let ((kind (and (not *mvm-eval-runtime-p*) (%hc-marker-kind clauses))))
+              (if kind
+                  (compile-form (if (%hc-no-error-p clauses)
+                                    (%hc-marker-wrap (cadr form) clauses kind)
+                                    (%hc-pushed-wrap (cadr form) clauses kind))
+                                env dest)
+                  (compile-handler-case (cadr form) clauses env dest nil)))))))
       ;; HANDLER-BIND — expand to the runtime %with-handler-bind
       ;; (cl-conditions.lisp).  Same shape the build-time rewriter
       ;; (build-x64-linux.lisp) and the tree-walker (cl-eval.lisp) use,
@@ -15466,6 +15477,42 @@
           ((and fn (member fn *hc-last-resort-functions* :test #'string=)) :last-resort)
           (t :quiet))))
 
+(defun %hc-frame-form (kind types)
+  "The form that makes the *HANDLER-BIND-STACK* frame of a HANDLER-CASE on TYPES: KIND
+   :BARRIER for a barrier (%HC-BARRIER-WRAP), else the marker kind (%HC-MARKER-KIND).
+   The two shapes almost every HANDLER-CASE has need no consing at all, which matters
+   because image code has no literal lists -- a quoted type list is rebuilt per entry:
+   a barrier on ONE type symbol is that symbol, and a marker on a catch-all is the
+   keyword :%HC-QUIET or :%HC-LAST-RESORT (any ERROR matches a catch-all, so the
+   types tell %DEBUGGER-HOOKS-WANTED-P nothing more).  The signal walk and
+   %DEBUGGER-HOOKS-WANTED-P read both; anything else keeps the consed frames."
+  (cond ((and (eq kind :barrier) (= (length types) 1)
+              (car types) (symbolp (car types)) (not (keywordp (car types))))
+         `(quote ,(car types)))
+        ((eq kind :barrier) `(cons :%hc-barrier (quote ,types)))
+        ((some #'%hc-catch-all-type-p types)
+         (if (eq kind :last-resort) :%hc-last-resort :%hc-quiet))
+        (t `(cons :%hc-mark (cons ,kind (quote ,types))))))
+
+(defun %hc-pushed-wrap (body clauses kind)
+  "BODY as a HANDLER-CASE on CLAUSES under its *HANDLER-BIND-STACK* frame (see
+   %HC-FRAME-FORM), with ONE setjmp frame: the HANDLER-CASE pops the frame itself
+   (COMPILE-HANDLER-CASE's POP-VAR) -- after the body, on a lexical exit out of it
+   (its cleanup entry), and first thing on its landing, which every longjmp through
+   it reaches before going on outward.  It was an UNWIND-PROTECT around the
+   HANDLER-CASE: a second setjmp, five multiple-value slots saved and restored, and
+   the pop compiled into every clause -- with the consed frame, 60 ns and 32 bytes
+   of a 10 ns HANDLER-CASE on hosted x64."
+  (let ((prev (%mvm-gensym "HCP")))
+    `(let ((,prev (%hc-frame-push ,(%hc-frame-form kind (%hc-barrier-types clauses)))))
+       (handler-case (multiple-value-prog1 ,body (%hc-barrier-pop ,prev))
+         (:%pushed ,prev)
+         ,@clauses))))
+
+(defun %hc-no-error-p (clauses)
+  (some (lambda (c) (and (consp c) (keywordp (car c)) (name-eq (car c) "NO-ERROR")))
+        clauses))
+
 (defun %hc-marker-wrap (body clauses kind)
   "BODY under a debugger-hook marker of KIND for CLAUSES' types (see %HC-MARKER-KIND):
    pushed around the HANDLER-CASE, popped on each way out, as %HC-BARRIER-WRAP does."
@@ -15530,7 +15577,7 @@
    compile-handler-case).  Set by the hosted x64 CLI build only.  In-image the image
    is asked too (prelude %IMAGE-HC-FAULT-FIXUP-P), as for %TLS-WIDTH-ON-P.")
 
-(defun compile-handler-case (body-form clauses env dest catch-frame-p)
+(defun compile-handler-case (body-form clauses env dest catch-frame-p &optional pop-var)
   "Compile (handler-case body (type (var) handler-forms...))
    Uses setjmp/longjmp: saves state, runs body, catches errors.
    Multi-clause: dispatches on *current-condition* type at runtime.
@@ -15714,8 +15761,14 @@
           ;; window, so a long enough run (a background git sync: ~300
           ;; frames per repository) overwrote that thread's MV buffer and
           ;; binding-stack words, and the board faulted.
+          ;; POP-VAR (%HC-PUSHED-WRAP): a lexical exit out of the body puts the
+          ;; *HANDLER-BIND-STACK* frame back as it pops this setjmp frame -- the
+          ;; cleanup entry's one form; the body itself pops it on a normal exit.
           (let* ((my-seq (incf *uwp-seq-counter*))
-                 (*uwp-cleanups* (cons (list* my-seq env nil) *uwp-cleanups*)))
+                 (*uwp-cleanups* (cons (list* my-seq env
+                                              (and pop-var
+                                                   (list `(%hc-barrier-pop ,pop-var))))
+                                       *uwp-cleanups*)))
             (compile-form body-form env dest))
           (emit-ir :trap #x0512)
           (%emit-setjmp-pops saved-temps)               ; the normal path's copies, discarded
@@ -15734,9 +15787,15 @@
           ;; by a SIMPLE-ERROR clause).  One word load when nothing is pending.
           ;; Hosted x64 first runs %HC-FAULT-FIXUP, which owns the fault COUNT
           ;; and the shared-store guard's own condition.
-          (compile-form (if (or *hc-fault-fixup* (and *mvm-eval-runtime-p* (%image-hc-fault-fixup-p)))
-                            `(progn (%hc-fault-fixup) (%take-pending-fault) ,cond-form)
-                            `(progn (%take-pending-fault) ,cond-form))
+          ;; POP-VAR: every longjmp through this frame lands here first -- one a
+          ;; clause takes, one that goes on outward, a throw passing by -- so the
+          ;; *HANDLER-BIND-STACK* frame %HC-PUSHED-WRAP pushed comes off here, once.
+          (compile-form (let ((land (if (or *hc-fault-fixup* (and *mvm-eval-runtime-p* (%image-hc-fault-fixup-p)))
+                                        `(progn (%hc-fault-fixup) (%take-pending-fault) ,cond-form)
+                                        `(progn (%take-pending-fault) ,cond-form))))
+                          (if pop-var
+                              `(progn (%hc-barrier-pop ,pop-var) ,land)
+                              land))
                         env dest)
           (emit-ir-label end-label)))))
 

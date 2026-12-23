@@ -1548,6 +1548,14 @@
           (if p (setq cur (cdr p)) (return nil))))
       (when (null cur) (return nil))
       (let ((frame (car cur)))
+        ;; A frame that is a SYMBOL (%HC-FRAME-FORM in compiler.lisp): a keyword is
+        ;; a catch-all's debugger-hook marker, which handles nothing; any other is
+        ;; a HANDLER-CASE barrier on that one type.  (NIL is an empty HANDLER-BIND.)
+        (when (and frame (symbolp frame))
+          (when (and (not (keywordp frame)) (%type-matches-condition-p frame cond-obj))
+            (setq *current-condition* cond-obj)
+            (%hc-longjmp))
+          (setq frame nil))
         ;; A HANDLER-CASE barrier (see %HC-BARRIER-WRAP in compiler.lisp):
         ;; if its clauses take this condition, it is the most recent
         ;; applicable handler -- transfer to it now; the older frames below
@@ -1614,6 +1622,13 @@
     (setq *handler-bind-stack* (cons (cons :%hc-barrier types) prev))
     prev))
 
+(defun %hc-frame-push (frame)
+  "Push FRAME (what %HC-FRAME-FORM in compiler.lisp makes) for a HANDLER-CASE; return
+   the previous stack, which %HC-BARRIER-POP puts back."
+  (let ((prev *handler-bind-stack*))
+    (setq *handler-bind-stack* (cons frame prev))
+    prev))
+
 (defun %hc-marker-push (kind types)
   "Push a debugger-hook marker for an image HANDLER-CASE on TYPES -- KIND :LAST-RESORT
    or :QUIET (see %HC-MARKER-KIND in compiler.lisp) -- and return the previous stack.
@@ -1635,6 +1650,9 @@
          (loop
            (when (null cur) (return answer))
            (let ((frame (car cur)))
+             ;; a catch-all's marker as a keyword (%HC-FRAME-FORM): it takes any ERROR
+             (when (eq frame :%hc-last-resort) (return t))
+             (when (eq frame :%hc-quiet) (return nil))
              (when (and (consp frame) (eq (car frame) :%hc-mark)
                         (dolist (ty (cddr frame) nil)
                           (when (%type-matches-condition-p ty condition) (return t))))

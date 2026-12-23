@@ -1871,6 +1871,14 @@
 ;;; ============================================================
 
 (defstruct translate-state
+  ;; What a type test just proved of one virtual register, and the test being followed: see
+  ;; %X64-NOTE-FACT.  TEST-REG holds the tag / subtag of TEST-OF; ARMED, the compare is done.
+  (fact-reg nil)
+  (fact nil)
+  (test-reg nil)
+  (test-of nil)
+  (test-kind nil)
+  (test-armed nil)
   (buf nil)                    ; code-buffer from x64-asm
   (mvm-bytes nil)              ; raw MVM bytecode vector
   (mvm-length 0)               ; length of bytecode region
@@ -2491,6 +2499,126 @@
   "exit_group code of a fault with no handler armed on the faulting thread
    (hosted threaded images: they say what and where first).  Not 139, which
    a shell cannot tell from the kernel's own SIGSEGV kill.")
+
+;;; ============================================================
+;;; Header reads, and what a test just proved
+;;; ============================================================
+;;;
+;;; OBJ-SUBTAG and ARRAY-LEN read [Vs-9] and must answer 0 for what is not a heap object:
+;;; a word whose low nibble is not 9, and T (#xDEAD1009), whose nibble is 9 with nothing
+;;; mapped at T-9.  R15 is NIL (#xDEAD0001) and T is NIL + #x1008, so T needs no constant.
+;;;
+;;; A type test is OBJ-TAG, compare, branch, then OBJ-SUBTAG, compare, branch, and often an
+;;; ARRAY-LEN: each asked again what the one before had settled.  So the translator keeps
+;;; one FACT about one virtual register, learned from OBJ-TAG / OBJ-SUBTAG + CMP-IMM + BNE
+;;; on the fall-through path:
+;;;   :TAGGED  its low nibble is 9 (a heap object, or T)
+;;;   :OBJECT  it is a heap object
+;;; %X64-NOTE-FACT drops it at any instruction not listed there, at a write of the register,
+;;; and the translation loops drop it at every branch target.  A fact is about the VALUE in
+;;; the virtual register, so a collection moving the object does not disturb it.
+
+(defun emit-movzx-byte-disp (buf dst base disp)
+  "MOVZX dst, BYTE [base + disp8], zero-extended to 64 bits.  BASE is not RSP / R12."
+  (emit-byte buf (rex-prefix t (reg-extended-p dst) nil (reg-extended-p base)))
+  (emit-bytes buf #x0F #xB6)
+  (emit-byte buf (modrm #b01 (reg-code dst) (reg-code base)))
+  (emit-byte buf (logand disp #xFF)))
+
+(defun %x64-header-part (buf d base disp part)
+  "D := the PART (:SUBTAG or :LENGTH) of the header at [BASE + DISP], a tagged fixnum."
+  (if (and (eq part :subtag) (<= -128 disp 127))
+      (emit-movzx-byte-disp buf d base disp)
+      (progn
+        (emit-mov-reg-mem buf d base disp)
+        (if (eq part :subtag)
+            (emit-and-reg-imm buf d #xFF)
+            (emit-shr-reg-imm buf d 8))))
+  (emit-shl-reg-imm buf d 1))
+
+(defun emit-x64-header-read (buf vs d part fact)
+  "D := the PART of the header of the object in virtual register VS, or 0 when VS holds no
+   object.  Uses no register but D.  FACT is what is known of VS (see above)."
+  (let ((src (or (vreg-phys vs) d)))
+    (unless (vreg-phys vs) (emit-load-vreg buf vs d))
+    (cond
+      ((eq fact :object)
+       (%x64-header-part buf d src -9 part))
+      ((and (eq fact :tagged) (not (eq src d)))
+       ;; T leaves 0 in D by the subtraction itself
+       (let ((done (make-label)))
+         (emit-lea buf d src (- #x1008))
+         (emit-sub-reg-reg buf d 'r15)
+         (emit-jcc buf :e done)
+         (%x64-header-part buf d src -9 part)
+         (emit-label buf done)))
+      (t
+       (let ((fail (make-label)) (done (make-label)))
+         (unless (eq fact :tagged)
+           (emit-lea buf d src -9)
+           (emit-test-reg-imm buf d #x0F)
+           (emit-jcc buf :ne fail)
+           (if (eq src d)
+               (emit-sub-reg-imm buf d #xFFF)          ; VS - #x1008
+               (emit-lea buf d src (- #x1008))))
+         (when (eq fact :tagged)                       ; in place
+           (emit-sub-reg-imm buf d #x1008))
+         (emit-cmp-reg-reg buf d 'r15)
+         (emit-jcc buf :e fail)
+         (if (eq src d)
+             (%x64-header-part buf d d #xFFF part)     ; VS - 9
+             (%x64-header-part buf d src -9 part))
+         (emit-jmp buf done)
+         (emit-label buf fail)
+         (emit-mov-reg-imm buf d 0)
+         (emit-label buf done))))))
+
+(defun %x64-fact-about (state vreg)
+  "What is known of VREG here: :OBJECT, :TAGGED or NIL."
+  (and (eql (translate-state-fact-reg state) vreg)
+       (translate-state-fact state)))
+
+(defun %x64-forget-facts (state)
+  (setf (translate-state-fact-reg state) nil
+        (translate-state-fact state) nil
+        (translate-state-test-reg state) nil
+        (translate-state-test-armed state) nil))
+
+(defun %x64-note-fact (state opcode operands)
+  "Keep STATE's fact up to date after the instruction OPCODE OPERANDS."
+  (let ((a (first operands)) (b (second operands)) (armed (translate-state-test-armed state)))
+    (setf (translate-state-test-armed state) nil)
+    (cond
+      ((or (= opcode +op-obj-tag+) (= opcode +op-obj-subtag+) (= opcode +op-array-len+)
+           (= opcode +op-mov+) (= opcode +op-li+))
+       ;; writes A and nothing else
+       (when (eql a (translate-state-fact-reg state))
+         (setf (translate-state-fact-reg state) nil (translate-state-fact state) nil))
+       (when (or (eql a (translate-state-test-reg state)) (eql a (translate-state-test-of state)))
+         (setf (translate-state-test-reg state) nil))
+       (when (and (or (= opcode +op-obj-tag+) (= opcode +op-obj-subtag+)) (not (eql a b)))
+         (setf (translate-state-test-reg state) a
+               (translate-state-test-of state) b
+               (translate-state-test-kind state) (if (= opcode +op-obj-tag+) :tagged :object))))
+      ((= opcode +op-cmp-imm+)
+       (when (and (translate-state-test-reg state) (eql a (translate-state-test-reg state))
+                  (if (eq (translate-state-test-kind state) :tagged)
+                      (= (%imm32-signed b) 18)          ; the object tag, 9, as a fixnum
+                      (not (zerop (%imm32-signed b))))) ; a subtag: 0 is "no object"
+         (setf (translate-state-test-armed state) t)))
+      ((= opcode +op-bne+)
+       (when armed
+         (let ((of (translate-state-test-of state)))
+           (unless (and (eql of (translate-state-fact-reg state))
+                        (eq (translate-state-fact state) :object))
+             (setf (translate-state-fact-reg state) of
+                   (translate-state-fact state) (translate-state-test-kind state))))))
+      ;; these write no virtual register
+      ((or (= opcode +op-beq+) (= opcode +op-blt+) (= opcode +op-bge+)
+           (= opcode +op-cmp+) (= opcode +op-test+) (= opcode +op-test-imm+)
+           (= opcode +op-push+))
+       nil)
+      (t (%x64-forget-facts state)))))
 
 (defun translate-instruction (state opcode operands mvm-next-pos)
   "Translate a single MVM instruction into x86-64 code.
@@ -6216,86 +6344,11 @@
            (maybe-store-scratch buf vd)))
 
         ((op= +op-obj-subtag+)
-         ;; (obj-subtag Vd Vs) — extract subtag from header word
-         ;; Header is at [Vs - 9] (untag object pointer).
-         ;;
-         ;; Tag-safety: only deref if Vs is actually a heap pointer.  Two
-         ;; ways the deref can crash:
-         ;;
-         ;;   1. Vs's low nibble is not 9 (it's a fixnum, cons, immediate,
-         ;;      or forward).  [Vs - 9] is then off by some random offset
-         ;;      and may land in unmapped memory.
-         ;;
-         ;;   2. Vs IS T (= +t-value+ = #xDEAD1009) — low nibble 9 looks
-         ;;      like a heap pointer, but T is an immediate.  [T - 9] =
-         ;;      #xDEAD1000, one byte past the 4KB NIL-page mmap, and
-         ;;      SIGSEGVs.  The crash surfaces from process-of-elimination
-         ;;      cond chains in cl-types (cos/sin/exp/cosh/...) whose
-         ;;      guards (fixnump/consp/null) don't catch T, and from
-         ;;      rt-floatp called via rt-equal whenever a test returns T
-         ;;      and expected something else.
-         ;;
-         ;; Result on tag mismatch: dest = 0 (subtag 0, falsifies any
-         ;; specific-subtag comparison the caller does — e.g. (= subtag
-         ;; #x32) returns NIL, (= subtag #x50) returns NIL, etc.).
-         ;;
-         ;; NIL = #xDEAD0001 has low nibble 1 (cons) so the nibble check
-         ;; catches it; we only need the explicit T-check for T.
-         (let* ((vd (first operands))
-                (vs (second operands))
-                (d (dest-phys-or-scratch vd)))
-           (let* ((ps (vreg-phys vs))
-                  (fail-label (make-label))
-                  (done-label (make-label))
-                  ;; tmp must be distinct from d.  d ∈ {V-phys-regs, rax};
-                  ;; r13 isn't a V-phys-reg, so r13 is always disjoint
-                  ;; except when d is rax — in that case use r13 ourselves.
-                  (tmp (if (eq d 'rax) 'r13 'rax)))
-             (if (and ps (not (eq ps d)))
-                 ;; The source in a register other than D: read it in place,
-                 ;; no PUSH/MOV/POP of a copy (a subtype test sits under every
-                 ;; %PRIM-AREF, %MDA-P, STRINGP ...).
-                 (progn
-                   (emit-mov-reg-reg buf d ps)
-                   (emit-and-reg-imm buf d #x0F)
-                   (emit-cmp-reg-imm buf d 9)
-                   (emit-jcc buf :ne fail-label)
-                   (emit-mov-reg-imm buf d #xDEAD1009)
-                   (emit-cmp-reg-reg buf ps d)
-                   (emit-jcc buf :e fail-label)
-                   (emit-mov-reg-mem buf d ps -9)
-                   (emit-and-reg-imm buf d #xFF)
-                   (emit-shl-reg-imm buf d 1)
-                   (emit-jmp buf done-label)
-                   (emit-label buf fail-label)
-                   (emit-mov-reg-imm buf d 0)
-                   (emit-label buf done-label))
-                 (progn
-                 (emit-push buf tmp)
-                 ;; Load vs into tmp — preserves the source through clobbers.
-                 (if ps
-                     (emit-mov-reg-reg buf tmp ps)
-                     (emit-load-vreg buf vs tmp))
-                 ;; Tag check: low nibble of tmp == 9 ?  d is scratch for AND.
-                 (emit-mov-reg-reg buf d tmp)
-                 (emit-and-reg-imm buf d #x0F)
-                 (emit-cmp-reg-imm buf d 9)
-                 (emit-jcc buf :ne fail-label)
-                 ;; T-immediate check — T (#xDEAD1009) shares tag-9 with real
-                 ;; heap pointers but [T-9] is unmapped.  d still scratch.
-                 (emit-mov-reg-imm buf d #xDEAD1009)
-                 (emit-cmp-reg-reg buf tmp d)
-                 (emit-jcc buf :e fail-label)
-                 ;; Real heap object — extract subtag from header at [tmp-9].
-                 (emit-mov-reg-mem buf d tmp -9)
-                 (emit-and-reg-imm buf d #xFF)
-                 (emit-shl-reg-imm buf d 1)
-                 (emit-jmp buf done-label)
-                 (emit-label buf fail-label)
-                 ;; subtag = 0 — falsifies any caller's specific-subtag cmp.
-                 (emit-mov-reg-imm buf d 0)
-                 (emit-label buf done-label)
-                 (emit-pop buf tmp))))
+         ;; (obj-subtag Vd Vs) — the header's low byte, tagged; 0 when Vs is no object
+         ;; (0 equals no subtag a caller compares with).  See EMIT-X64-HEADER-READ.
+         (let ((vd (first operands)) (vs (second operands)))
+           (emit-x64-header-read buf vs (dest-phys-or-scratch vd) :subtag
+                                 (%x64-fact-about state vs))
            (maybe-store-scratch buf vd)))
 
         ;; ============================================
@@ -6425,71 +6478,11 @@
                    (emit-pop buf 'r13))))))))
 
         ((op= +op-array-len+)
-         ;; (array-len Vd Vobj) — extract element count from header
-         ;; Header at [Vobj - 9], count = header >> 8, tagged = count << 1.
-         ;;
-         ;; Same tag-safety hazard as +op-obj-subtag+: T (= #xDEAD1009)
-         ;; passes the implicit tag-9 check by sharing the low nibble,
-         ;; but T is an immediate and [T - 9] = #xDEAD1000 is one byte
-         ;; past the NIL-page mmap → SIGSEGV.  Predicates that gate on
-         ;; obj-subtag now succeed-but-return-zero for T (post-fix), but
-         ;; %clos-instance-p / %gf-p then proceed to (>= (array-length x) 1)
-         ;; which crashes here.  This was the residual layout-fragility
-         ;; for the CLOS family at N=1 even after the obj-subtag fix.
-         ;;
-         ;; Fix mirror: tag-check, then T-check; on either fail, return
-         ;; tagged fixnum 0 (no real array has length 0 normally; callers
-         ;; like `(>= (array-length x) 1)' yield NIL on zero, which is
-         ;; the correct "not an array of N+ slots" answer).
-         (let* ((vd (first operands))
-                (vobj (second operands))
-                (d (dest-phys-or-scratch vd)))
-           (let* ((po (vreg-phys vobj))
-                  (fail-label (make-label))
-                  (done-label (make-label))
-                  ;; tmp must differ from d; r13 isn't a V-phys-reg.
-                  (tmp (if (eq d 'rax) 'r13 'rax)))
-             (if (and po (not (eq po d)))
-                 ;; Source in a register other than D: read it in place (see
-                 ;; +op-obj-subtag+).
-                 (progn
-                   (emit-mov-reg-reg buf d po)
-                   (emit-and-reg-imm buf d #x0F)
-                   (emit-cmp-reg-imm buf d 9)
-                   (emit-jcc buf :ne fail-label)
-                   (emit-mov-reg-imm buf d #xDEAD1009)
-                   (emit-cmp-reg-reg buf po d)
-                   (emit-jcc buf :e fail-label)
-                   (emit-mov-reg-mem buf d po -9)
-                   (emit-shr-reg-imm buf d 8)
-                   (emit-shl-reg-imm buf d 1)
-                   (emit-jmp buf done-label)
-                   (emit-label buf fail-label)
-                   (emit-mov-reg-imm buf d 0)
-                   (emit-label buf done-label))
-                 (progn
-                 (emit-push buf tmp)
-                 (if po
-                     (emit-mov-reg-reg buf tmp po)
-                     (emit-load-vreg buf vobj tmp))
-                 ;; Tag check.
-                 (emit-mov-reg-reg buf d tmp)
-                 (emit-and-reg-imm buf d #x0F)
-                 (emit-cmp-reg-imm buf d 9)
-                 (emit-jcc buf :ne fail-label)
-                 ;; T-immediate check.
-                 (emit-mov-reg-imm buf d #xDEAD1009)
-                 (emit-cmp-reg-reg buf tmp d)
-                 (emit-jcc buf :e fail-label)
-                 ;; Real heap object — read header at [tmp-9], count = h >> 8, tag.
-                 (emit-mov-reg-mem buf d tmp -9)
-                 (emit-shr-reg-imm buf d 8)
-                 (emit-shl-reg-imm buf d 1)
-                 (emit-jmp buf done-label)
-                 (emit-label buf fail-label)
-                 (emit-mov-reg-imm buf d 0)
-                 (emit-label buf done-label)
-                 (emit-pop buf tmp))))
+         ;; (array-len Vd Vobj) — the header's count (header >> 8), tagged; 0 when Vobj
+         ;; is no object, so a bounds check or (>= (array-length x) 1) fails.
+         (let ((vd (first operands)) (vobj (second operands)))
+           (emit-x64-header-read buf vobj (dest-phys-or-scratch vd) :length
+                                 (%x64-fact-about state vobj))
            (maybe-store-scratch buf vd)))
 
         ;; ============================================
@@ -7978,11 +7971,13 @@
                  ;; If there is a label at this MVM position, emit it
                  (let ((label (gethash pos (translate-state-position-labels state))))
                    (when label
+                     (%x64-forget-facts state)
                      (emit-label buf label)))
                  ;; Decode and translate
                  (multiple-value-bind (opcode operands new-pos)
                      (decode-instruction-mv bytecode pos)
                    (translate-instruction state opcode operands new-pos)
+                   (%x64-note-fact state opcode operands)
                    (setf pos new-pos)))))
     ;; Resolve label fixups
     (fixup-labels buf)
@@ -13602,6 +13597,7 @@
                               (let ((label (gethash pos
                                                     (translate-state-position-labels state))))
                                 (when label
+                                  (%x64-forget-facts state)
                                   (emit-label buf label)))
                               ;; Decode and translate
                               (multiple-value-bind (opcode operands new-pos)
@@ -13614,6 +13610,7 @@
                                                 :opcode opcode :operands operands))
                                     (error "~A (fn ~D '~A' mvm-pos ~D opcode ~D operands ~S)"
                                            c i name pos opcode operands)))
+                                (%x64-note-fact state opcode operands)
                                 (setf pos new-pos)))))
                  ;; Function entry alignment.  Functions are tagged
                  ;; with +tag-function+ (= 3) at LI-FUNC time

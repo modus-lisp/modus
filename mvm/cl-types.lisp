@@ -307,9 +307,13 @@
   ;; lo #x3DD0B4611A626331; the kernels' S1..S6 and C1..C6 are fdlibm's.
   ;; N = X 2/pi to the nearest integer, as a double: 1.5 2^52 added and taken
   ;; away (|X 2/pi| < 2^51 here).
+  ;; Q is N + SHIFT mod 4, each masked first: SHIFT is a fixnum of any size (%TRIG-MEDIUM-F
+  ;; adds its own N), and a sum of two fixnums, or a LOGAND of what is not known to be one,
+  ;; has a generic call beside it -- with XD and FN in FP registers.
   (let* ((xd x)
+         (sh shift)
          (fn (- (+ (* xd 0.6366197723675814d0) 6755399441055744d0) 6755399441055744d0))
-         (q (logand (+ (the fixnum (truncate fn)) shift) 3))
+         (q (logand (+ (logand (the fixnum (truncate fn)) 3) (logand sh 3)) 3))
          (r (- (- xd (* fn 1.5707963267341256d0)) (* fn 6.077100506506192d-11)))
          (z (* r r))
          ;; __kernel_sin: r + r z (S1 + z (S2 + z (S3 + z (S4 + z (S5 + z S6)))))
@@ -331,7 +335,7 @@
                         z)
                      z))
                w)))
-    (declare (type double-float xd fn r z s w c) (type fixnum q))
+    (declare (type double-float xd fn r z s w c) (type fixnum sh q))
     (if (= q 0) s (if (= q 1) c (if (= q 2) (- s) (- c))))))
 
 (defun %trig-medium-f (x shift)

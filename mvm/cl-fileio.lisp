@@ -1404,8 +1404,9 @@
 (defun %fs-chars-bulk-target-p (seq)
   "SEQ is a simple string whose kind %FS-READ-CHARS-BULK stores into: narrow (#x13),
    32-bit (#x15) or wide (#x31)."
-  (and (%prim-simple-string-p seq)
-       (let ((st (obj-subtag seq))) (or (eq st #x13) (eq st #x15) (eq st #x31)))))
+  ;; %PRIM-SIMPLE-STRING-P is the wide kind alone: asked first, it refused the
+  ;; other two, and a build that makes them read files a READ-CHAR at a time.
+  (or (%prim-simple-string-p seq) (%prim-string32-p seq) (%prim-base-string-p seq)))
 
 (defun %fs-read-chars-bulk (stream seq start end)
   "READ-SEQUENCE's bulk path for characters: a type-9 file stream into a simple string
@@ -3484,6 +3485,9 @@
         (lb (length b)))
     (let ((result (%make-string-array (+ la lb)))
           (i 0))
+      (when (and (%string-bulk-copy result 0 a 0 la)
+                 (%string-bulk-copy result la b 0 lb))
+        (return-from concatenate-strings result))
       (loop
         (when (>= i la) (return nil))
         (aset result i (aref a i))

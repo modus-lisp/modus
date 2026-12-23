@@ -6094,6 +6094,9 @@
         (when (%bulk-copy-ok-p seq1 seq2)
           (%bulk-copy seq1 start1 seq2 start2 count)
           (return-from %replace-pos seq1))
+        ;; packed strings (32-bit, narrow)
+        (when (%string-bulk-copy seq1 start1 seq2 start2 count)
+          (return-from %replace-pos seq1))
         ;; An adjustable or fill-pointer vector is an MDA header over one plain store, its
         ;; element I at the store's I: copy between the stores.  Without this every byte of
         ;; a REPLACE into cram's window took the general path below -- a cons per byte, then
@@ -6111,6 +6114,8 @@
               (return-from %replace-pos seq1))
             (when (%bulk-copy-ok-p d1 d2)
               (%bulk-copy d1 start1 d2 start2 count)
+              (return-from %replace-pos seq1))
+            (when (%string-bulk-copy d1 start1 d2 start2 count)
               (return-from %replace-pos seq1))))
         ;; CLHS REPLACE: when SEQ1 and SEQ2 are the same object and the
         ;; source/destination regions overlap, the result is as if the

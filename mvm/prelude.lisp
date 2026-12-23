@@ -384,11 +384,11 @@
     ;; through SYMBOLP, CHARACTERP, NUMBERP and FUNCTIONP first.
     ((%prim-simple-vector-p seq)
      (if (%marked-vector-p seq) (%signal-type-error seq 'sequence) (array-length seq)))
-    ;; ... and a packed single-float (#x12), (unsigned-byte 32) (#x17) or narrow-string (#x13)
+    ;; ... and a packed single-float (#x12), (unsigned-byte 32) (#x17), narrow-string (#x13) or 32-bit string (#x15)
     ;; vector: its header count too.  They fell to the not-a-sequence tests at the bottom -- FUNCTIONP
     ;; among them -- on every LENGTH of a float tensor's data (REPLACE asks it of every row mill copies).
     ((and (eql (%lowtag seq) 9) (not (eq seq t))
-          (let ((st (obj-subtag seq))) (or (eq st #x12) (eq st #x17) (eq st #x13))))
+          (let ((st (obj-subtag seq))) (or (eq st #x12) (eq st #x17) (eq st #x13) (eq st #x15))))
      (array-length seq))
     ;; a package / stream / hash table is a cons underneath, not a sequence
     ((%tagged-object-p seq) (%signal-type-error seq 'sequence))
@@ -809,6 +809,38 @@
    slots are not words)."
   (and (%u32-bare-p dst) (%u32-bare-p src)))
 
+(defun %string-bulk-copy (dst dstart src sstart n)
+  "Copy N characters between two plain packed strings and answer T, or answer
+   NIL having copied nothing: 32-bit (#x15) or narrow (#x13) into 32-bit, narrow
+   into narrow.  Every other pair -- a wide string, a header, a 32-bit source
+   whose codes may not fit a byte -- is the caller's.  %BULK-COPY-OK-P answers
+   NIL for both kinds (their characters are not words), so in a build that makes
+   them every SUBSEQ, REPLACE, COPY-SEQ and CONCATENATE of a string went through
+   a generic AREF and ASET per character.  Memmove semantics, as %BULK-COPY-U8.
+   Caller must have checked the bounds."
+  (declare (type fixnum dstart sstart n))
+  (cond ((%prim-string32-p dst)
+         (cond ((%prim-string32-p src)
+                (if (and (< n 16) (not (eq dst src)))
+                    (let ((i 0))
+                      (declare (type fixnum i))
+                      (loop (when (>= i n) (return nil))
+                        (%c32-set dst (+ dstart i) (%c32-ref src (+ sstart i)))
+                        (setq i (+ i 1))))
+                    (%bulk-copy-u32 dst dstart src sstart n))
+                t)
+               ((%prim-base-string-p src)
+                (let ((i 0))
+                  (declare (type fixnum i))
+                  (loop (when (>= i n) (return t))
+                    (%c32-set dst (+ dstart i) (%u8-ref src (+ sstart i)))
+                    (setq i (+ i 1)))))
+               (t nil)))
+        ((and (%prim-base-string-p dst) (%prim-base-string-p src))
+         (%bulk-copy-u8 dst dstart src sstart n)
+         t)
+        (t nil)))
+
 (declaim (overridable %bulk-copy-u32))
 (defun %bulk-copy-u32 (dst dstart src sstart n)
   "Lane copy SRC[sstart...] -> DST[dstart...], memmove semantics like %BULK-COPY-U8.  A lane at a
@@ -1014,6 +1046,40 @@
              (unless (eq (%u8-ref a i) (%u8-ref b i)) (return nil)))))))
 (declaim (optimize (safety 1)))
 
+(declaim (optimize (safety 0)))     ; the index is below both lengths
+(defun %string32= (a b)
+  "A plain 32-bit (#x15) string and a plain 32-bit or narrow (#x13) one with the
+   same characters: lengths, then the codes, from the end as %SIMPLE-STRING=.
+   Where fresh strings are 32-bit, a name just built against a stored one is
+   this pair; it took STRING='s general path, 600 ns for 40 characters."
+  (declare (optimize (speed 3)))
+  (let* ((n (array-length a)) (i n) (stop (logand n 3)))
+    (declare (type (unsigned-byte 56) n i stop))
+    (and (= n (array-length b))
+         (if (%prim-string32-p b)
+             (progn
+               (loop
+                 (when (<= i stop) (return nil))
+                 (setq i (- i 4))
+                 (unless (and (eq (%c32-ref a (+ i 3)) (%c32-ref b (+ i 3)))
+                              (eq (%c32-ref a (+ i 2)) (%c32-ref b (+ i 2)))
+                              (eq (%c32-ref a (+ i 1)) (%c32-ref b (+ i 1)))
+                              (eq (%c32-ref a i) (%c32-ref b i)))
+                   (return-from %string32= nil)))
+               (loop
+                 (when (eq i 0) (return t))
+                 (setq i (- i 1))
+                 (unless (eq (%c32-ref a i) (%c32-ref b i)) (return nil))))
+             (loop
+               (when (eq i 0) (return t))
+               (setq i (- i 1))
+               (unless (eq (%c32-ref a i) (%u8-ref b i)) (return nil)))))))
+(declaim (optimize (safety 1)))
+
+(defun %plain-string-p (x)
+  "X is a string of any kind, itself and not an array header over one."
+  (or (%prim-base-string-p x) (%prim-string32-p x) (%prim-simple-string-p x)))
+
 (defun %plain-base-string-p (x)
   "X is a plain narrow string: a #x13 object, not an array header over one."
   (and (%prim-base-string-p x) (not (%mda-p x))))
@@ -1043,13 +1109,16 @@
                  nil
                  (if (and (%prim-simple-string-p a) (%prim-simple-string-p b))
                      (%simple-string= a b)
-                     (if (and (%plain-base-string-p a) (%plain-base-string-p b))
-                         (%base-string= a b)
-                         (if (stringp a)
-                             (if (stringp b)
-                                 (string= a b)
-                                 nil)
-                             (%equal-other a b)))))))))))
+                     (cond
+                       ((and (%plain-base-string-p a) (%plain-base-string-p b))
+                        (%base-string= a b))
+                       ((and (%prim-string32-p a) (or (%prim-string32-p b) (%prim-base-string-p b)))
+                        (%string32= a b))
+                       ((and (%prim-string32-p b) (%prim-base-string-p a))
+                        (%string32= b a))
+                       ((stringp a)
+                        (if (stringp b) (string= a b) nil))
+                       (t (%equal-other a b)))))))))))
 
 (defun %equal-other (a b)
   "EQUAL's remaining CLHS cases, off the cons/string fast path: BIT VECTORS
@@ -5315,6 +5384,15 @@
           (loop (when (>= i len) (return-from subseq r))
             (%u8-set r i (%u8-ref seq (+ start i)))
             (setq i (+ i 1)))))))
+  ;; A packed string where fresh strings are 32-bit (%STRING32-STRINGS-P).
+  (when (and (%string32-strings-p)
+             (or (%prim-string32-p seq) (%prim-base-string-p seq)))
+    (let* ((n (array-length seq))
+           (end (if (and end-arg (car end-arg)) (car end-arg) n)))
+      (when (and (fixnump start) (fixnump end) (<= 0 start) (<= start end) (<= end n))
+        (let ((r (%make-string-array (- end start))))
+          (when (%string-bulk-copy r 0 seq start (- end start))
+            (return-from subseq r))))))
   ;; A simple string with fixnum bounds in range: the code words copied
   ;; directly (the general path below asked LENGTH twice and the bulk-copy
   ;; predicates; JSON-SIMPLE:PARSE spent a fifth of its time here).

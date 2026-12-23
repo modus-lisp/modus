@@ -8005,8 +8005,12 @@
                 (a64-movk buf pd 0 2)   ; placeholder addr[47:32] LSL 32
                 (a64-movk buf pd 0 3))  ; placeholder addr[63:48] LSL 48
                (t
-                ;; Unknown target: load 0 (NIL/sentinel)
-                (a64-movz buf pd 0 0)
+                ;; Unknown target (the compiler's #xFFFFFFF0 undefined-name
+                ;; sentinel): load NIL, so that FUNCALL's NIL guard signals
+                ;; UNDEFINED-FUNCTION -- translate-x64's contract, and riscv's
+                ;; and arm32's.  This loaded 0, a fixnum, which the guard lets
+                ;; by and an IF takes for true.
+                (a64-mov-reg buf pd +a64-x26+)
                 ;; Pad with NOP so all fn-addr sites are 8 bytes.
                 (a64-emit buf #xD503201F)))
              (unless (a64-phys-reg vd)

@@ -1217,7 +1217,7 @@
       (loop
         (when (%sched-stop-p) (return 0))
         (let ((m (if (zerop mode) (receive) (try-receive))))
-          (if (zerop m)
+          (if (eql m 0)
               (yield)
               (progn
                 (if (consp m) 0 (%gc-write64 (+ s #x220)
@@ -2447,7 +2447,7 @@ Stopping.
         (%gc-write64 (+ me #x78) 4)
         ;; 4. a global of my own, written and read back
         (set-symbol-value (%tl-global-hash slot i) (* i 3))
-        (if (= (symbol-value (%tl-global-hash slot i)) (* i 3))
+        (if (eql (modus.runtime::%gv-ref (%tl-global-hash slot i)) (* i 3))
             0 (%tl-bump me #x28))
         (%gc-write64 (+ me #x78) 5)
         ;; 5. a function under a FRESHLY CONSTRUCTED name in the shared

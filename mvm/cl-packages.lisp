@@ -2744,6 +2744,10 @@
       ;; shallow binding with the value it replaces, as a compiled LET does.
       (unless (eql (mem-ref #x10000D60 :u8) 0)
         (let ((h (%progv-hash (car vc)))) (%mlog-push h (%gv-save h))))
+      ;; the PowerPC Mac's log (net/ppcmac-threads.lisp, BINDINGS)
+      (%layout-if :co-log
+                  (let ((h (%progv-hash (car vc)))) (modus-int::%co-log-push h (%gv-save h)))
+                  nil)
       (if (null vlc)
           (%dynbind (%progv-hash (car vc)) (%unbound-marker))
           (progn (%dynbind (%progv-hash (car vc)) (car vlc))
@@ -2760,7 +2764,8 @@
         ;; top entry when it is this variable's, so the restores run innermost
         ;; first.
         (unless (eql (mem-ref #x10000D60 :u8) 0) (%mlog-pop (car p)))
-        (%dynunbind (car p) (cdr p)))
+        (%dynunbind (car p) (cdr p))
+        (%layout-if :co-log (modus-int::%co-log-pop (car p) (cdr p)) nil))
       (setq cur (cdr cur)))))
 
 

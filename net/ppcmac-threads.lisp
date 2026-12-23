@@ -24,10 +24,9 @@
 ;;;; PER-THREAD STATE: the handler state (in the save area, by the trap), a
 ;;;; stack, a handler-frame extension region, and the specials in *CO-SPECIALS*
 ;;;; -- the printer and stream variables and the runtime's per-computation state
-;;;; (the list net/bare-threads.lisp binds for a Pi thread).  Specials are
-;;;; SHALLOW-bound on ppc32: a LET writes the global cell, so these are saved
-;;;; and restored at every switch.  Any other special a thread binds is seen by
-;;;; the others while it is bound.
+;;;; (the list net/bare-threads.lisp binds for a Pi thread), saved and restored
+;;;; at every switch whether bound or only set.  Every other special a thread
+;;;; BINDS is its own through the binding log (BINDINGS, below).
 ;;;;
 ;;;; PREEMPTION.  A spawned thread (CO-SPAWN's PREEMPT, T by default) gets a
 ;;;; time slice: the switch to it writes a deadline (TBL's low 29 bits, + CO-SLICE-MS, 10 ms)
@@ -143,8 +142,9 @@
   symbol)
 
 (defun %co-add-special (symbol)
-  "Save and restore SYMBOL at every switch, a new thread starting with its
-   spawner's value (as the specials in %CO-SPECIAL-NAMES do).  Every thread's
+  "Save and restore SYMBOL at every switch, a new thread starting with the value
+   it has outside its spawner's bindings (as the specials in %CO-SPECIAL-NAMES
+   do).  Every thread's
    saved vector grows first and the list last, with no slice ending between:
    a switch in that window saved into a vector one too short."
   (co-init)
@@ -163,6 +163,7 @@
           (setf (svref *co-saved* i) new)))
       (setq *co-specials* (append *co-specials* (list symbol))
             *co-cells* (append *co-cells* (list (%co-cell symbol))))
+      (%co-log-pairs-clear)               ; its bindings are not swapped any more
       (setf (mem-ref #x07240FF4 :u32) dl)))
   symbol)
 
@@ -196,6 +197,12 @@
     (setq *co-saved* (make-array (%co-max) :initial-element nil))
     (dotimes (i (%co-max))
       (setf (svref *co-saved* i) (make-array (length *co-specials*) :initial-element nil)))
+    (setq *co-logs* (make-array (%co-max) :initial-element nil))
+    (setq *co-log-ns* (make-array (%co-max) :initial-element 0))
+    (setq *co-log-pairs* (make-array 256 :initial-element nil))
+    (setq *co-log-kept* (make-array 256 :initial-element nil))
+    (setq *co-log* (make-array 384 :initial-element nil) *co-log-n* 0)
+    (setf (mem-ref #x10000D60 :u32) 1)      ; from here on bindings are logged
     (setf (svref *co-state* 0) 1)
     (setf (svref *co-tops* 0) (mem-ref #x10000058 :u32))   ; the boot stack's base
     (setf (mem-ref #x07240000 :u32) 0)
@@ -230,6 +237,116 @@
       (let ((c (car cells)))
         (if (and direct c) (set-cdr c (svref v k)) (setf (symbol-value s) (svref v k))))
       (setq k (+ k 1) cells (cdr cells)))))
+
+;;; BINDINGS.  Specials are shallow-bound here: a LET or PROGV writes the global's
+;;; pair and puts the old value back when it is left.  A thread switched away from
+;;; inside one left its value for the others to read -- secp256k1's per-call scratch
+;;; buffers were then shared by whoever ran next ("ECDH produced the point at
+;;; infinity", a public key that is not on the curve).  So every binding is logged
+;;; (mvm/compiler.lisp %CO-LOG-P: pushed before the bind, popped after its cleanup's
+;;; restore), and a switch swaps the leaving thread's values out, last binding
+;;; first, and the coming thread's in, first binding first.  While a thread is
+;;; parked its log holds the values it bound, and the globals hold the global ones.
+;;; The cost is the live bindings', not the program's specials'.
+;;;
+;;; AN ENTRY IS THREE WORDS: the key (a name hash); OUT, the value outside the
+;;; binding -- what the LET saved, or what another thread has set the global to
+;;; since -- and, while parked, the bound value instead; and the value the LET
+;;; saved, by which its cleanup knows the entry for its own.
+;;;
+;;; THE SPECIALS IN *CO-SPECIALS* ARE NOT SWAPPED: a switch writes every one of them
+;;; from the coming thread's saved vector anyway, and what it finds there is the
+;;; leaving thread's, not the global.  A new thread starts outside its spawner's
+;;; bindings, of those too (%CO-LOG-LEAVE).
+(defvar *co-log*)            ; the running thread's log ...
+(defvar *co-log-n*)          ; ... and how much of it is used, in words
+(defvar *co-logs*)           ; per thread, while parked
+(defvar *co-log-ns*)
+(defvar *co-log-pairs*)      ; key -> its pair, direct-mapped (a pair never leaves its table)
+(defvar *co-log-kept*)       ; the same slot: T when the pair is one of *CO-CELLS*
+
+(defun %co-log-push (key saved)
+  "A LET or PROGV is about to bind the global KEY, which holds SAVED."
+  (when (%co-active-p)
+    (let ((v *co-log*) (n *co-log-n*))
+      (when (>= (+ n 3) (length v))
+        (let ((new (make-array (* 2 (length v)) :initial-element nil)))
+          (dotimes (k n) (setf (svref new k) (svref v k)))
+          (setq v new *co-log* new)))
+      (setf (svref v n) key)
+      (setf (svref v (+ n 1)) saved)
+      (setf (svref v (+ n 2)) saved)
+      (setq *co-log-n* (+ n 3))))
+  saved)
+
+(defun %co-log-pop (key saved)
+  "The cleanup of the binding of KEY that saved SAVED, which it has restored.  A
+   LET* that was left before it bound KEY finds another's entry on top, or none."
+  (when (%co-active-p)
+    (let ((v *co-log*) (n (- *co-log-n* 3)))
+      (when (and (>= n 0) (eq (svref v n) key) (eq (svref v (+ n 2)) saved))
+        (let ((out (svref v (+ n 1))))
+          (setf (svref v (+ n 1)) nil)
+          (setf (svref v (+ n 2)) nil)
+          (setq *co-log-n* n)
+          ;; set by another thread meanwhile: that is the global value now
+          (unless (eq out saved)
+            (let ((p (%gv-cell key))) (when p (set-cdr p out))))))))
+  saved)
+
+(defun %co-log-pairs-clear ()
+  (dotimes (i 256) (setf (svref *co-log-pairs* i) nil)))
+
+(defun %co-log-pair (key)
+  "KEY's pair, or NIL; *CO-LOG-KEPT*'s slot says whether the switch keeps it itself."
+  (let* ((k (logand key 255)) (p (svref *co-log-pairs* k)))
+    (if (and p (eq (car p) key))
+        p
+        (let ((c (%gv-cell key)) (kept nil))
+          (when c
+            (dolist (x *co-cells*) (when (eq x c) (setq kept t)))
+            (setf (svref *co-log-kept* k) kept)
+            (setf (svref *co-log-pairs* k) c))
+          c))))
+
+(defun %co-log-swap (v k)
+  "The value of entry K of log V and its global change places."
+  (let ((p (%co-log-pair (svref v k))))
+    (when (and p (not (svref *co-log-kept* (logand (svref v k) 255))))
+      (let ((now (cdr p)))
+        (set-cdr p (svref v (+ k 1)))
+        (setf (svref v (+ k 1)) now)))))
+
+(defun %co-log-park (i)
+  "The running thread I's bindings out, last first, and its log put away."
+  (let ((v *co-log*) (k (- *co-log-n* 3)))
+    (loop (when (< k 0) (return nil))
+          (%co-log-swap v k)
+          (setq k (- k 3))))
+  (setf (svref *co-logs* i) *co-log*)
+  (setf (svref *co-log-ns* i) *co-log-n*))
+
+(defun %co-log-resume (j)
+  "Thread J's log, its bindings back in, first first."
+  (setq *co-log* (svref *co-logs* j) *co-log-n* (svref *co-log-ns* j))
+  (let ((v *co-log*) (n *co-log-n*) (k 0))
+    (loop (when (>= k n) (return nil))
+          (%co-log-swap v k)
+          (setq k (+ k 3)))))
+
+(defun %co-log-leave (i)
+  "For a thread the parked thread I spawns: the specials the switch keeps, as they
+   are outside I's bindings."
+  (let ((v (svref *co-logs* i)) (k (- (svref *co-log-ns* i) 3)))
+    (loop (when (< k 0) (return nil))
+          (let ((p (%co-log-pair (svref v k))))
+            (when (and p (svref *co-log-kept* (logand (svref v k) 255)))
+              (set-cdr p (svref v (+ k 2)))))
+          (setq k (- k 3)))))
+
+(defun co-bindings ()
+  "How many bindings the running thread is inside."
+  (if (%co-active-p) (floor *co-log-n* 3) 0))
 
 (defun %co-park-table (running)
   "The collector's parked table: every live thread but RUNNING."
@@ -285,8 +402,10 @@
     ;; the stack_base store to the trap nothing allocates.
     (let ((from (%co-area i)) (to (%co-area j)) (top (svref *co-tops* j)))
       (%co-save-specials i)
+      (%co-log-park i)
       (%co-arm j)
       (%co-park-table j)
+      (%co-log-resume j)
       (%co-restore-specials j)
       (setq *co-current* j)
       (setf (mem-ref #x10000058 :u32) top)
@@ -469,6 +588,11 @@
         (setf (svref *co-tops* k) (%co-stack-top-of k))
         (%co-fill-stack k)
         (%co-save-specials parent)
+        (%co-log-park parent)
+        (%co-log-leave parent)
+        (setf (svref *co-logs* k) (make-array 384 :initial-element nil))
+        (setf (svref *co-log-ns* k) 0)
+        (%co-log-resume k)
         ;; as in %CO-SWITCH-TO: what allocates first, stack_base last
         (let ((area (%co-area parent)) (top (%co-stack-top-of k)))
           (%co-arm k)

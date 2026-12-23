@@ -17968,7 +17968,13 @@
   "Emit main's binding log at all?  Only on a 64-bit target (the log is a
    hosted x86-64 / threaded AArch64 feature: prelude, THE MAIN THREAD'S
    BINDING STACK) and not where the shallow-thread gate is compiled out."
-  (and *shallow-thread-gate* (> (ct-fixnum-bits) 32)))
+  (or (%co-log-p) (and *shallow-thread-gate* (> (ct-fixnum-bits) 32))))
+
+(defun %co-log-p ()
+  "The bare PowerPC Mac's log (layout key :CO-LOG; net/ppcmac-threads.lisp, BINDINGS):
+   its threads share one CPU and bind shallowly, and every binding is logged so that a
+   switch can take the leaving thread's bindings out and put the coming one's back."
+  (eql (hosted-layout :co-log 0) 1))
 
 (defun %main-dynb-base ()
   "Virtual address of the main thread's binding-stack block (prelude, THE MAIN
@@ -17987,6 +17993,10 @@
    written before the depth that publishes it (the collector scans DEPTH
    entries).  A full log (next-free at block+0x4800, 896 entries) goes to
    %MLOG-PUSH.  The block is %MAIN-DYNB-BASE (x86-64 #x10010000)."
+  (if (%co-log-p)
+      ;; the flag's low byte, big-endian; the log is a Lisp vector, pushed out of line
+      (return-from %mlog-push-form
+        `(if (eql (mem-ref #x10000D63 :u8) 0) nil (%co-log-push ,k ,sv))))
   (if (%mlog-p)
       (let ((n (%mvm-gensym "MLN")) (b (%main-dynb-base)))
         `(if (eql (mem-ref #x10000D60 :u8) 0)
@@ -18084,8 +18094,13 @@
                             `(%dynbind-site ,k ,tmp (quote ,site))))
           (t `(%dynbind ,k ,tmp)))))
 
-(defun %mlog-pop-wrap (k form)
-  (if (%mlog-p) `(progn ,(%mlog-pop-form k) ,form) form))
+(defun %mlog-pop-wrap (k form sv)
+  "FORM, which restores key K to the value of variable SV, with the log's pop.  The Mac's
+   comes after: it corrects the restore when another thread has set the global since."
+  (cond ((%co-log-p)
+         `(progn ,form (if (eql (mem-ref #x10000D63 :u8) 0) nil (%co-log-pop ,k ,sv))))
+        ((%mlog-p) `(progn ,(%mlog-pop-form k) ,form))
+        (t form)))
 
 (defun %let-special-fast (spec)
   "How a LET of special SPEC reaches its value cell without a call: a form
@@ -18139,7 +18154,7 @@
                         cells temps routes keys saves))
          ;; reverse order: an armed thread's %DYNUNBIND pops only the top entry
          (restores (reverse (mapcar (lambda (c sv r k)
-                                      (%mlog-pop-wrap k `(if ,c (set-cdr ,c ,sv) ,(funcall (fourth r) sv))))
+                                      (%mlog-pop-wrap k `(if ,c (set-cdr ,c ,sv) ,(funcall (fourth r) sv)) sv))
                                     cells saves routes keys)))
          (stripped (or (%special-shadow-body declared env (strip-declares body)) (list nil))))
     (flet ((pos (var)
@@ -18284,7 +18299,7 @@
                (nreverse acc)))
            (restore-forms
              (mapcar (lambda (sv spec)
-                       (%mlog-pop-wrap (%global-var-bind-key spec) (%special-restore-form spec sv)))
+                       (%mlog-pop-wrap (%global-var-bind-key spec) (%special-restore-form spec sv) sv))
                      ;; REVERSE binding order: the innermost entry is undone first, so each
                      ;; restore finds its own entry on top of the thread's binding stack
                      ;; (%DYNB-UNWIND pops only the top).  On the shallow path the order is

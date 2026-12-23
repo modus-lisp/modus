@@ -1155,6 +1155,9 @@
   (setf (mem-ref #x07240FF4 :u32) 0)
   (setq *park-safepoints* t)
   (setq *bare-safepoints* t)
+  ;; ... and logs its special bindings, from before the first of them
+  ;; (net/ppcmac-threads.lisp BINDINGS; the image's own code does already)
+  (%layout-if :co-log (progn (setq *hosted-layout* (list :co-log 1)) (co-init)) nil)
   (let ((a #x04800000))
     (unless (boundp (quote *fasl-mem*)) (setq *fasl-mem* nil))
     (when (and (= (mem-ref a :u16) #x4D44) (= (mem-ref (+ a 2) :u16) #x504C))
@@ -6108,6 +6111,11 @@
                  (mvm/gc.lisp %GC-COLLECT) runs via the aarch64 shim~%"))))
 
 (setf *aarch64-sched-lock-addr* nil)
+
+;; THE POWERPC MAC'S THREADS log every special binding (net/ppcmac-threads.lisp, BINDINGS): the
+;; image's own code here, the in-image compiler's through the same key (its co-init, below).
+(when (and cl-user::*cl-repl-ppcmac-p* cl-user::*net-build-p*)
+  (setf *hosted-layout* (list* :co-log 1 *hosted-layout*)))
 
 ;; SMP PHASE 2 (opt-in): the per-thread window on the bare Pi image, as hosted aarch64 has it
 ;; (hosted-layout-env.lisp APPLY-LAYOUT-HOST), with the window delta in TPIDR_EL0.  The

@@ -8,7 +8,7 @@
 - `dec-check.py`: `python3 -I dec-check.py templates.txt ../lean/.lake/build/bin/dectest DIR`.
   It decodes every distinct word with `A64.lean`'s decoder (`dectest`) and with
   `aarch64-linux-gnu-objdump`, and compares normal forms.  Result: 0 mismatches.
-- `templates2.txt`: slice 2, 15,200 templates, 4,146 distinct words, from modus branch
-  `a64-array-len-guard` (main 95c115ec + the `array-len` tag check, `docs/divergence.md` 2).
+- `templates2.txt`: slice 2, 15,200 templates, 4,146 distinct words, from modus with the
+  `array-len` tag check (`docs/divergence.md` 2; on main since 6091a3af).
 - `mkcore.sh MODUS-DIR CORE`: saves an SBCL core with the translator loaded (loading it is most
   of the time).  Then `sbcl --core CORE --script templates.lisp MODUS-DIR OUT OPS`.

@@ -29,6 +29,6 @@ with objdump on their 4,146 distinct words.  The theorems are about reads that d
 whose addresses are outside the frame's two spill slots (`Readable`).
 
 The work found two translator bugs (`docs/divergence.md`): shifts by 64 or more (fixed on modus
-main, 84b71a4a) and `array-len` without a tag check (fixed on the modus branch
-`a64-array-len-guard`, not on main yet).  The proofs are about the fixed templates.  See
+main, 84b71a4a) and `array-len` without a tag check (fixed on modus main,
+6091a3af).  The proofs are about the fixed templates.  See
 `docs/plan.md`.

@@ -401,6 +401,11 @@
 (format t "~%Compiling i386 CLI image (~D chars)...~%"
         (length cl-user::*full-source*))
 
+;; MODUS_SYMMAP=FILE: the image's symbol map, as the other CLI builds write it
+(let ((sm (sb-ext:posix-getenv "MODUS_SYMMAP")))
+  (when (and sm (> (length sm) 0))
+    (setf *write-symmap-path* sm)))
+
 (let ((image (build-image :target :linux-i386
                           :source-text cl-user::*full-source*)))
   (format t "  boot code:   ~D bytes~%" (length (kernel-image-boot-code image)))

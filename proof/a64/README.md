@@ -79,24 +79,29 @@ function's activation): 44,040 templates (`gen/templates8.txt`), 13,759 distinct
 when another thread asks for a stop, a checked sum or product that does not fit (the call of `GENERIC-ADD` and its
 siblings), and `div` or `mod` by zero or of words that are not fixnums.
 
+**The shared cold calls are proved** (`Proofs/Cold.lean`, a case of `function_returns`, same axioms).  The translator
+puts a cold call's instructions (pushes, moves, `set-nargs`, the call, pops) once behind the program, in a stub, and
+leaves `adr x15, back; b stub` at each place.  A cold call means its instructions one by one, except that the callee finds one
+more word, unknown to it, under the caller's own pushes: the stub keeps x15 there.
+
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
 the proved emitters and compares them with the words of the finished file.  `Img.placedB_sound` (`Check.lean`, same axioms)
 says that the answer `PLACED` means `Placed`.  On modus 80c5cfd5 it is `PLACED` for all 9,403 functions, 7,923,840 words, in
 about 16 seconds.  The slot cache, the padding before loop heads and the merged bounds checks are
-modelled and proved.  Each of 37 single-bit changes to the words, one per kind of instruction, was caught.
+modelled and proved.  Each of 45 single-bit changes to the words was caught: one per kind of instruction, and eight in a cold call's site and stub.
 
 What that does not say:
 
-- Of 3,918,310 instructions, 3,892,133 (99.3%) have a theorem, and 6,052 of the 9,403 functions have nothing else.
-  The other 26,177 are 20,824 shared cold calls, 4,362 traps (system calls, `setjmp`, argument lists...), and 991 block
+- Of 3,918,310 instructions, 3,912,957 (99.86%) have a theorem, and 8,371 of the 9,403 functions have nothing else.
+  The other 5,353 are 4,362 traps (system calls, `setjmp`, argument lists...), and 991 block
   operations, floating point and other rare opcodes.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.
   `imgcheck` compares each `fn-addr`'s word with its function's entry (9,934 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
-- The numbers are for one build.  The CLI from a newer main with the fix below was `PLACED` too, before slice 7's second part.
+- The numbers are for one build.  The CLI from a newer main with the fix below was `PLACED` too, before slice 7's second part and the cold calls.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

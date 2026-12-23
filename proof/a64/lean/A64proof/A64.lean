@@ -22,7 +22,7 @@ Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, 
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
 UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k or ASR #k; CSEL; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
 offset); LDP; STP pre-indexed and LDP post-indexed; 32-bit LDR and STRB
-(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH; MADD, MSUB, SMULH, SDIV; SUBS with ASR #k.  Any other word does not decode, so it has no step.
+(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH; MADD, MSUB, SMULH, SDIV; SUBS with ASR #k; STR pre-indexed and LDR post-indexed, of one register, on SP.  Any other word does not decode, so it has no step.
 
 Not modelled: the 32-bit (`sf = 0`) forms, other shifts in register operands,
 alignment checks (SP alignment, unaligned access), faults, PSTATE beyond NZCV.
@@ -92,6 +92,9 @@ inductive I where
   | sdiv (d n m : Nat)
   /-- SUBS Xd, Xn, Xm, ASR #k -/
   | subsasr (d n m k : Nat)
+  /-- STR Xt, [SP, #off]!; LDR Xt, [SP], #off -/
+  | strPre (t : Nat) (off : Int)
+  | ldrPost (t : Nat) (off : Int)
   /-- CSEL Xd, Xn, Xm, cond -/
   | csel (d n m cond : Nat)
   /-- LDUR (unscaled): `2 ^ sz` bytes at [Xn|SP, #off], zero-extended into Xt -/
@@ -259,6 +262,9 @@ def decode (w : Nat) : Option I :=
   else if fld w 21 11 = 0b10011010110 ∧ fld w 10 6 = 0b000011 then some (.sdiv d n (fld w 16 5))
   -- SUBS (shifted register), ASR #imm6
   else if fld w 21 11 = 0b11101011100 then some (.subsasr d n (fld w 16 5) (fld w 10 6))
+  -- STR (pre-index), LDR (post-index): 11111000000 imm9 11 Rn Rt; 11111000010 imm9 01 Rn Rt
+  else if fld w 21 11 = 0b11111000000 ∧ fld w 10 2 = 3 ∧ n = 31 then some (.strPre d (sext (fld w 12 9) 9))
+  else if fld w 21 11 = 0b11111000010 ∧ fld w 10 2 = 1 ∧ n = 31 then some (.ldrPost d (sext (fld w 12 9) 9))
   else none
 
 /-- The instructions that may set the PC. -/
@@ -333,6 +339,10 @@ def exec (i : I) (m : A) : A :=
   | .subsasr d n r k =>
     let (x, f) := addWithCarry (m.rz n) (~~~ sarW (m.rz r) k) true
     (m4.setNZCV f).wz d x
+  | .strPre t off =>
+    let a := m.sp + UInt64.ofInt off
+    { m4 with mem := write64 m.mem a (m.rz t), sp := a }
+  | .ldrPost t off => { m4.wz t (read64 m.mem m.sp) with sp := m.sp + UInt64.ofInt off }
   | .csel d n r c => m4.wz d (if m.cond c then m.rz n else m.rz r)
   | .ldur sz t n off => m4.wz t (readZ m.mem (m.rs n + UInt64.ofInt off) (2 ^ sz))
   | .stur sz t n off => { m4 with mem := writeN m.mem (m.rs n + UInt64.ofInt off) (m.rz t) (2 ^ sz) }

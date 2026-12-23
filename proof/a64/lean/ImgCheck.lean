@@ -7,7 +7,7 @@ import Std.Data.HashMap
 Reads `DUMP.txt` and `DUMP.bin` (`bin/dump-image`: every instruction of a CLI build's translation
 and its native words), makes the `Img`, and runs `Img.placedB`: exit 0 when it is true, so `Placed`
 holds for the image (`Img.placedB_sound`).  An opcode the spec does not have becomes `.other`, and
-so does a shared cold call; the counts are printed.  When the check fails, the functions and
+the counts are printed.  When the check fails, the functions and
 instructions at fault are listed.
 
 `--flow`: instead, whether the program keeps the rules of `Runs` (below), to `DUMP.flow`.
@@ -191,6 +191,22 @@ def nextC (C : Cache) (i : Ins) (r : Raw) : Cache :=
     | [] => C
   | _ => C.next i
 
+/-- A shared cold call's instructions: those before the call, the function, those after it, where it goes. -/
+def coldOf (tgt fn : Int → Option Nat) (rs : List Raw) : Ins := Id.run do
+  let sins (r : Raw) : Option SIns := match r.opc, r.args.map Int.toNat with
+    | 0x12, [s] => some (.push s)
+    | 0x13, [d] => some (.pop d)
+    | 0x10, [d, s] => some (.mov d s)
+    | 0xBC, [n] => some (.nargs n)
+    | _, _ => none
+  let (pre, rest) := rs.span (·.opc != 0x80)
+  let (post, last) := (rest.drop 1).span (·.opc != 0x40)
+  match pre.mapM sins, rest.head?.bind (fun c => c.args.head?.bind fn), post.mapM sins, last with
+  | some p, some g, some q, [b] => match tgt (b.next + b.args.headD 0) with
+    | some t => return .cold p g q t
+    | none => return .other coldOp
+  | _, _, _, _ => return .other coldOp
+
 /-- Function `F`, its instructions the ones in `rs` from index `i`; and the index after it. -/
 def mkFn (code : Array UInt32) (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (cold : Std.HashMap Nat Cold) (F : FRaw) (i0 : Nat) : FnI × Array Raw × Nat := Id.run do
   -- group the instructions: (index of the first, how many)
@@ -216,7 +232,7 @@ def mkFn (code : Array UInt32) (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (co
   let mut body : Array Ins := #[]
   let mut adr : Array Nat := #[]
   for (k, cnt, a, r) in groups do
-    let ins := if r.opc = coldOp then .other coldOp
+    let ins := if r.opc = coldOp then coldOf tgt (fun p => fnAt[p.toNat]?) ((List.range cnt).map fun q => rs[k + q]!)
       else if cnt = 5 then
         match r.args, rs[k + 1]!.args, rs[k + 2]!.args with
         | [x, _], [o], [d, v] => match tgt (rs[k + 1]!.next + o) with
@@ -237,7 +253,7 @@ def mkFn (code : Array UInt32) (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (co
   let mut isT : Array Bool := Array.replicate (body.size + 1) false
   for x in body do
     match x with
-    | .br _ t | .bchk _ _ _ t => isT := isT.setIfInBounds t true
+    | .br _ t | .bchk _ _ _ t | .cold _ _ _ t => isT := isT.setIfInBounds t true
     | _ => pure ()
   let mut cch : Array Cache := #[[]]
   for k in [0:body.size] do
@@ -346,6 +362,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
     ({ x with k := ofK (kX o K) }, rd o.uses)
   | .setCenv q => (x, rd [q])
   | .getCenv d => ({ x with k := ofK (kill K d) }, [])
+  | .cold .. => (x, ["a cold call"])   -- `--flow` reads them taken apart
   | .other _ =>
     let (us, ds) := roles r
     -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
@@ -359,6 +376,7 @@ def succs (F : FnI) (pc : Nat) : List Nat :=
   | some (.other 0x83) => []   -- a tail call
   | some (.br _ t) => [pc + 1, t]
   | some (.bchk _ _ _ t) => [pc + 1, t]
+  | some (.cold _ _ _ t) => [t]
   | some .ret | none => []
   | _ => if pc + 1 < F.body.size then [pc + 1] else []
 
@@ -525,7 +543,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
         | .x o => "x " ++ xName o | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
-        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .other _ => "other"
+        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

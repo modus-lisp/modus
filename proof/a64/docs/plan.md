@@ -180,6 +180,7 @@ What the theorems need of the rest of the system:
 - The check also covers the `Linked` sites (card marks) and `LinkedA` sites (mark routines): their branches
   are compared with the words of the routines' real places.
 - `other` instructions take their place in the image, but `Runs` stops at them.
+- Cold calls were `other` here; section 10 has them.
 
 ## 8. Slice 7: the opcodes without a spec, first part
 
@@ -212,9 +213,26 @@ What the theorems need of the rest of the system:
   nothing in the CLI: each of its 416 `get-cenv`s is on its function's way in.  392 have a call before them in the code, all
   in the argument count's error arm, which returns; no function sets the environment before it reads its own.
 
-## 10. Next
+## 10. The shared cold calls
 
-1. The rest without a theorem, by count: shared cold calls 20,824; traps 4,362 (system calls, `setjmp` and
+**Done (2026-12-23).**  20,824 places, 627 stubs.
+
+| file | does |
+|---|---|
+| `Program` | `Ins.cold`; `Line`, the instructions around the call; `Runs.cold`; `stubT`, a stub's words |
+| `Cold` | the site, the stub's push and pop of x15, `line_ok`; `Line.app`: words under its own do not change a line |
+| `Call` | the case in `runs_ok`; `call_ok` now lets the callee know less of the caller's pushed words than the caller does |
+
+- In a run the stub's word is unknown (`none`) to the callee.  The proof knows it: it is the way back, and the callee
+  returns the caller's stack as it was (`Ret.up`).
+- There is no template file for these.  `imgcheck` compares every site and stub with the emitter's words, and the
+  stubs' 6,682 distinct words decode as objdump says.
+
+## 11. Next
+
+1. The rest without a theorem, by count: traps 4,362 (system calls, `setjmp` and
    `longjmp`, copying an argument list); block operations, floating point and the rest, 991 together, each under 150.
 2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
 3. The shared-store guard's routine, for more than one thread.
+4. A `mov` of a register that may hold nothing has no meaning in `Runs`, and 4,245 places do that (`docs/divergence.md`).
+   A push of one already has: the same rule would do for `mov`.

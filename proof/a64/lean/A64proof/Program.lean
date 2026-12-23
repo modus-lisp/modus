@@ -31,6 +31,14 @@ unknown.
 namespace A64proof
 open Mvmproof
 
+/-- What a cold call is made of, but for the call (below). -/
+inductive SIns where
+  | push (r : Nat)
+  | pop (d : Nat)
+  | mov (d s : Nat)
+  | nargs (n : Nat)
+  deriving Repr, Inhabited
+
 inductive Ins where
   | op (o : Op)
   /-- a conditional branch, or `:br`, to instruction `t` -/
@@ -47,6 +55,9 @@ inductive Ins where
   /-- the closure environment gets Vr, before a call; Vd gets it, at a closure's entry -/
   | setCenv (r : Nat)
   | getCenv (d : Nat)
+  /-- a shared cold call (`a64-cold-call-match`): `pre`, a call of `g`, `post`, and to instruction `t`.
+  The translator puts these instructions once behind the program for all the places that have the same ones -/
+  | cold (pre : List SIns) (g : Nat) (post : List SIns) (t : Nat)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
   deriving Inhabited
@@ -81,6 +92,18 @@ def Fits (n len z : Nat) : Prop := 112 + localsOf n + 16 * len + 16 ≤ z
 
 /-- The free bytes below SP at a call made from such a frame. -/
 def down (n len z : Nat) : Nat := z - 112 - localsOf n - 16 * len
+
+/-- The instructions around a cold call's call, one after the other, with at most `D` words pushed. -/
+inductive Line (E : Env) (D : Nat) : List SIns → Act → (Nat → Bool) → Act → (Nat → Bool) → Prop
+  | nil {B K} : Line E D [] B K B K
+  | push {B K r l B' K'} : okReg r → B.stack.length < D →
+      Line E D l { B with stack := known K B.s r :: B.stack } K B' K' → Line E D (.push r :: l) B K B' K'
+  | pop {B K d l B1 B' K'} : okReg d → stepF 0 K B (.pop d) = some B1 →
+      Line E D l B1 (kF K B (.pop d)) B' K' → Line E D (.pop d :: l) B K B' K'
+  | mov {B K d s l B' K'} : okReg d → okReg s → K s = false →
+      Line E D l { B with s := B.s.set d (B.s.reg s) } (kAfter (.mov d s) K) B' K' → Line E D (.mov d s :: l) B K B' K'
+  | nargs {B K n l B' K'} : n < 256 → (∀ i : Nat, i < 4 → E.O (E.fs + nargsA + i.toUInt64)) →
+      Line E D l { B with s := stepX E.fs B.s (.tls (.setNargs n)) } K B' K' → Line E D (.nargs n :: l) B K B' K'
 
 inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → Bool) → S → (Nat → Bool) → Prop
   | op {f pc z B K r Kr F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) →
@@ -119,6 +142,14 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | getCenv {f pc z B K r Kr F d w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.getCenv d) →
       okReg d → B.cenv = some w →
       Runs E P f (pc + 1) z { B with s := B.s.set d w } (kill K d) r Kr → Runs E P f pc z B K r Kr
+  /-- its instructions one by one.  They start with no pushed word of their own and leave none, and the callee
+  finds one unknown word between theirs and the ones that were there: where the stub keeps the way back -/
+  | cold {f pc z B K r Kr F pre g post t D B1 K1 s1 K2 B2 K3} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z →
+      Line E D pre { B with stack := [] } K B1 K1 →
+      Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.enter (B1.stack ++ none :: B.stack)) (kIn K1) s1 K2 →
+      Line E D post (backA B1 s1) (kBack K1 K2) B2 K3 → B2.stack = [] →
+      Runs E P f t z { B2 with stack := B.stack } K3 r Kr → Runs E P f pc z B K r Kr
   | ret {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .ret →
       Runs E P f pc z B K B.s K
 
@@ -145,6 +176,24 @@ def SlotAt [Loc] (code : List UInt32) (C : Cache) (i j d s : Nat) : Prop :=
   HasAt code i (emitF (.slotRef d s)) j ∨
     ∃ v, (s, v) ∈ C ∧ okReg v ∧ (phys v).isSome ∧ (phys d).isSome ∧ HasAt code i (slotCT d v) j
 
+def SIns.emit [Loc] : SIns → List UInt32
+  | .push r => emitF (.push r)
+  | .pop d => emitF (.pop d)
+  | .mov d s => A64proof.emit (.mov d s)
+  | .nargs n => emitX (.tls (.setNargs n))
+
+def lineT [Loc] (l : List SIns) : List UInt32 := l.flatMap SIns.emit
+
+/-- `ADR Xd` over `off` words -/
+def eAdr (d : Nat) (off : Int) : UInt32 := enc (0x10000000 + (off % 2 ^ 19).toNat * 32 + d)
+/-- `str x15,[sp,#-16]!`, `ldr x15,[sp],#16` -/
+def eStr15 : UInt32 := enc 0xF81F0FEF
+def eLdr15 : UInt32 := enc 0xF84107EF
+
+/-- A shared cold call's own words: x15 is the way back. -/
+def stubT [Loc] (pre post : List SIns) (k : Int) : List UInt32 :=
+  eStr15 :: (lineT pre ++ eBl k :: (lineT post ++ [eLdr15, eBr 15]))
+
 /-- The translator's words for one instruction are at word `i`, up to `j`: the offsets of the
 branches and the calls are the ones that reach their targets.  `C`: the slot cache before it. -/
 def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : Cache) (i j : Nat) : Ins → Prop
@@ -159,6 +208,9 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .x o => HasAt code i (emitX o) j
   | .setCenv r => HasAt code i (setCenvT r) j
   | .getCenv d => HasAt code i (getCenvT d) j
+  | .cold pre g post t => ∃ (off so k : Int) (s : Nat), (-2 ^ 18 ≤ off ∧ off < 2 ^ 18) ∧ (-2 ^ 25 ≤ so ∧ so < 2 ^ 25) ∧ (-2 ^ 25 ≤ k ∧ k < 2 ^ 25) ∧
+      (i : Int) + off = adr t ∧ (i : Int) + 1 + so = s ∧ (s : Int) + (1 + (lineT pre).length : Nat) + k = ent g ∧
+      stubT pre post k <+: code.drop s ∧ base + 4 * (s + (stubT pre post k).length) < 2 ^ 64 ∧ HasAt code i [eAdr 15 off, eB26 so] j
   | .other _ => True
 
 /-- The call pad of a function in a built image: three `mov x17,x17`, and a fourth or a `movz x17` that
@@ -181,7 +233,7 @@ structure Placed (P : Prog) (code : List UInt32) (base : Nat) (ent obj : Nat →
       HasAt code j (List.replicate k eNop) (adr f (pc + 1))
   cch0 : ∀ f, cch f 0 = []
   cchN : ∀ f (F : Fn) (pc : Nat) (i : Ins), P.fn f = some F → F.body[pc]? = some i → i.spec = true → ∀ e ∈ cch f (pc + 1), e ∈ (cch f pc).next i
-  cchB : ∀ f (F : Fn) (pc : Nat) (i : Ins) (t : Nat), P.fn f = some F → F.body[pc]? = some i → (∃ o, i = Ins.br o t) ∨ (∃ x d a, i = Ins.bchk x d a t) → cch f t = []
+  cchB : ∀ f (F : Fn) (pc : Nat) (i : Ins) (t : Nat), P.fn f = some F → F.body[pc]? = some i → (∃ o, i = Ins.br o t) ∨ (∃ x d a, i = Ins.bchk x d a t) ∨ (∃ p g q, i = Ins.cold p g q t) → cch f t = []
   low : ∀ f i, base + 4 * adr f i < 2 ^ 64
   /-- a function's tagged address: 3 more than its own, which is 16-byte aligned -/
   ptr : ∀ w g, P.ptr w = some g → w.toNat = base + 4 * obj g + 3 ∧ (base + 4 * obj g) % 16 = 0

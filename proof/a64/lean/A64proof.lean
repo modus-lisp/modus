@@ -5,6 +5,7 @@ import A64proof.Proofs.MulDiv
 import A64proof.Proofs.Ext
 import A64proof.Proofs.Cache
 import A64proof.Proofs.Call
+import A64proof.Proofs.Cold
 import A64proof.Proofs.Lift
 import A64proof.Proofs.Entry
 import A64proof.Proofs.Act

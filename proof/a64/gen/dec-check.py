@@ -92,6 +92,9 @@ def norm(addr, w, mn, ops):
     if mn in ('strb', 'ldrb') or (mn == 'ldr' and a[0][0] == 'w'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
         return '%s %d %d %d' % ('ldrw' if mn == 'ldr' else mn, reg(a[0].replace('w', 'x'), 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
+    if mn == 'str' and ops.endswith('!'):
+        m = re.match(r'\[sp, #(-?\w+)\]!$', a[1]); return 'strpre %d %d' % (reg(a[0], 0), int(m.group(1), 0))
+    if mn == 'ldr' and len(a) > 2 and a[1] == '[sp]': return 'ldrpost %d %d' % (reg(a[0], 0), imm(a[2]))
     if mn in ('ldr', 'str'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
         return '%s %d %d %d' % (mn, reg(a[0], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))

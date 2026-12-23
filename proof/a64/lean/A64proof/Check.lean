@@ -98,6 +98,14 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .x o => fitB code a (emitX o) b
   | .setCenv r => fitB code a (setCenvT r) b
   | .getCenv d => fitB code a (getCenvT d) b
+  | .cold pre g post t =>
+    let off : Int := (adr t : Int) - a
+    let so := off26 code (a + 1)
+    let s := ((a : Int) + 1 + so).toNat
+    let k := off26 code (s + (1 + (lineT pre).length))
+    let T := stubT pre post k
+    r19 off && r26 so && r26 k && decide ((a : Int) + 1 + so = s) && decide ((s : Int) + (1 + (lineT pre).length : Nat) + k = ent g) &&
+      atB code s T && decide (base + 4 * (s + T.length) < 2 ^ 64) && fitB code a [eAdr 15 off, eB26 so] b
   | .other _ => false
 
 def padB (code : Array UInt32) (a b : Nat) : Bool :=
@@ -105,7 +113,7 @@ def padB (code : Array UInt32) (a b : Nat) : Bool :=
   b == a + 4 && (atB code a (padT none) || (decide (n < 256) && atB code a (padT (some n))))
 
 def tgtB (cch : Nat → Cache) : Ins → Bool
-  | .br _ t | .bchk _ _ _ t => (cch t).isEmpty
+  | .br _ t | .bchk _ _ _ t | .cold _ _ _ t => (cch t).isEmpty
   | _ => true
 
 def fnB (I : Img) (f : Nat) (F : FnI) : Bool :=
@@ -218,6 +226,10 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     have := r26_sound h.1
     exact F (fitB_sound h.2) fun j x => ⟨_, this.1, this.2, by omega, x⟩
   | callInd _ | ret | x _ | setCenv _ | getCenv _ => exact F (fitB_sound h) fun j x => x
+  | cold pre g post t =>
+    simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
+    exact F (fitB_sound h8) fun j x => ⟨_, _, _, _, r19_sound h1, r26_sound h2, r26_sound h3, by omega, h4, h5, atB_sound h6, h7, x⟩
   | other _ => cases h
 
 theorem padB_sound {code : Array UInt32} {a b : Nat} (h : padB code a b = true) :
@@ -297,8 +309,8 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     rw [cchE hF, cchE hF]; exact this
   · obtain ⟨F, hF, rfl⟩ := fnE hf
     obtain ⟨_, _, _, _, _, _, _, h7⟩ := un hF
-    have := (h7 pc i (by rw [← Array.getElem?_toList]; exact hi) (by rcases hs with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl)).2.1
-    rcases hs with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ <;> exact List.isEmpty_iff.mp this
+    have := (h7 pc i (by rw [← Array.getElem?_toList]; exact hi) (by rcases hs with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl)).2.1
+    rcases hs with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> exact List.isEmpty_iff.mp this
   · cases hF : I.fns[f]? with
     | none => unfold adr; rw [hF]; simpa using hbase
     | some F => obtain ⟨_, _, _, _, _, h5, _⟩ := un hF; rw [adrE hF]; exact h5 i

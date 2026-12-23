@@ -1,0 +1,197 @@
+import A64proof.Program
+import A64proof.Proofs.Ext
+
+/-!
+# The shared cold calls
+
+The site of a cold call is `adr x15, back; b stub`.  The stub, one for all the places that have the
+same instructions, pushes x15, has the instructions, pops x15 and goes there.  So the program's
+pushed words have one more under them while the stub runs; the instructions do not see it (`Line.app`).
+-/
+
+namespace A64proof
+open Mvmproof
+
+/-- One run after another; no instruction writes the thread's base. -/
+theorem Reach.trans' {code : List UInt32} {base i j : Nat} {m : A} {Q Q' : A → Prop} (h : Reach code base i m Q)
+    (h' : ∀ m1, m1.pc.toNat = base + 4 * i → Q m1 → m1.tp = m.tp → Reach code base j m1 Q') : Reach code base j m Q' := by
+  obtain ⟨n, m1, hr, hp, hq⟩ := h
+  obtain ⟨n2, m2, hr2, hp2, hq2⟩ := h' m1 hp hq (run_tp hr)
+  exact ⟨n + n2, m2, by rw [run_add, hr]; exact hr2, hp2, hq2⟩
+
+/-! ## The new words -/
+
+theorem dec_str15 : decode eStr15.toNat = some (.strPre 15 (-16)) := by decide
+theorem dec_ldr15 : decode eLdr15.toNat = some (.ldrPost 15 16) := by decide
+
+theorem dec_adr {off : Int} (h1 : -2 ^ 18 ≤ off) (h2 : off < 2 ^ 18) : decode (eAdr 15 off).toNat = some (.adr 15 (4 * off)) := by
+  unfold eAdr
+  have h3 : (off % 2 ^ 19).toNat < 2 ^ 19 := by omega
+  have h4 : ((off % 2 ^ 19).toNat : Int) = off % 2 ^ 19 := by omega
+  generalize (off % 2 ^ 19).toNat = k at *
+  dec1
+  rw [show fld (0x10000000 + k * 32 + 15) 5 19 = k by simp only [fld_def]; omega,
+    show fld (0x10000000 + k * 32 + 15) 29 2 = 0 by simp only [fld_def]; omega,
+    show fld (0x10000000 + k * 32 + 15) 0 5 = 15 by simp only [fld_def]; omega]
+  congr 2; unfold sext; split <;> omega
+
+/-! ## The instructions around the call -/
+
+section
+variable {E : Env} {D : Nat}
+
+theorem pop_stk {n : Nat} {K : Nat → Bool} {B B1 : Act} {d : Nat} (h : stepF n K B (.pop d) = some B1) : ∃ w, B.stack = w :: B1.stack := by
+  obtain ⟨_, st, _, _, _, _, _, _, _⟩ := B
+  cases st with
+  | nil => cases h
+  | cons w st => cases w <;> cases h <;> exact ⟨_, rfl⟩
+
+theorem pop_app {n : Nat} {K : Nat → Bool} {B B1 : Act} {d : Nat} (h : stepF n K B (.pop d) = some B1) (q : List (Option UInt64)) :
+    stepF n K { B with stack := B.stack ++ q } (.pop d) = some { B1 with stack := B1.stack ++ q } ∧
+      kF K { B with stack := B.stack ++ q } (.pop d) = kF K B (.pop d) := by
+  obtain ⟨_, st, _, _, _, _, _, _, _⟩ := B
+  cases st with
+  | nil => cases h
+  | cons w st => cases w <;> cases h <;> exact ⟨rfl, rfl⟩
+
+theorem Line.le {l : List SIns} {B B' : Act} {K K' : Nat → Bool} (h : Line E D l B K B' K') (h0 : B.stack.length ≤ D) :
+    B'.stack.length ≤ D := by
+  induction h with
+  | nil => exact h0
+  | push _ h1 _ ih => exact ih h1
+  | @pop B K d l B1 B' K' _ hs _ ih =>
+    obtain ⟨w, e⟩ := pop_stk hs
+    rw [e, List.length_cons] at h0; exact ih (by omega)
+  | mov _ _ _ _ ih => exact ih h0
+  | nargs _ _ _ ih => exact ih h0
+
+/-- Words under its own change nothing. -/
+theorem Line.app {l : List SIns} {B B' : Act} {K K' : Nat → Bool} (h : Line E D l B K B' K') (q : List (Option UInt64)) :
+    Line E (D + q.length) l { B with stack := B.stack ++ q } K { B' with stack := B'.stack ++ q } K' := by
+  induction h with
+  | nil => exact .nil
+  | push h1 h2 _ ih => exact .push h1 (by simp only [List.length_append]; omega) ih
+  | @pop B K d l B1 B' K' h1 hs _ ih =>
+    have e := pop_app hs q
+    refine .pop h1 e.1 ?_
+    rw [e.2]; exact ih
+  | mov h1 h2 h3 _ ih => exact .mov h1 h2 h3 ih
+  | nargs h1 h2 _ ih => exact .nargs h1 h2 ih
+end
+
+section
+variable [Loc] {code : List UInt32} {base : Nat} {c : Ctx} {K K' : Nat → Bool} {B B' : Act} {m : A} {D : Nat}
+
+theorem can_mov {d s : Nat} (hd : okReg d) (hs : okReg s) (hk : K s = false) : Can c.toEnv K B.s (.mov d s) where
+  ok := ⟨hd, hs⟩
+  cov := rfl
+  uses := fun v hv => by simp only [Mvmproof.uses, List.mem_singleton] at hv; subst hv; exact hk
+  rd := fun p hp => by cases hp
+  wr := fun p hp => by cases hp
+  new := fun h => by cases h
+  chk := fun h => by cases h
+
+theorem ARep.room (h : ARep c K B m) (hD : B.stack.length ≤ D) (hz : c.lo + 16 * (D + 1) + Loc.L + 112 ≤ c.e.sp.toNat) :
+    c.lo + 16 ≤ m.sp.toNat := by
+  have := h.fp; have := h.geo; omega
+
+/-- The instructions, wherever they are. -/
+theorem line_ok {l : List SIns} (h : Line c.toEnv D l B K B' K') (hz : c.lo + 16 * (D + 1) + Loc.L + 112 ≤ c.e.sp.toNat) :
+    ∀ {i : Nat} {m : A}, B.stack.length ≤ D → ARep c K B m → m.tp = c.fs → lineT l <+: code.drop i → base + 4 * (i + (lineT l).length) < 2 ^ 64 →
+      m.pc.toNat = base + 4 * i → Reach code base (i + (lineT l).length) m (fun m' => ARep c K' B' m' ∧ m'.tp = c.fs) := by
+  induction h with
+  | nil => intro i m _ hA ht _ _ hp; exact ⟨0, m, rfl, hp, hA, ht⟩
+  | @push B K r l B' K' h1 h2 _ ih =>
+    intro i m hD hA ht hI hb hp
+    have hl : lineT (.push r :: l) = emitF (.push r) ++ lineT l := rfl
+    rw [hl] at hI hb ⊢
+    rw [List.length_append, ← Nat.add_assoc] at hb ⊢
+    refine ((push_impl h1).reach hp (by omega) ((List.prefix_append _ _).trans hI)).trans' fun m1 hp1 h t1 => ?_
+    exact ih h2 (h c K B _ hA (hA.room hD hz) rfl (by simp [usesF])) (t1.trans ht) (prefix_right hI) hb hp1
+  | @pop B K d l B1 B' K' h1 hs hL ih =>
+    intro i m hD hA ht hI hb hp
+    have hl : lineT (.pop d :: l) = emitF (.pop d) ++ lineT l := rfl
+    rw [hl] at hI hb ⊢
+    rw [List.length_append, ← Nat.add_assoc] at hb ⊢
+    refine ((pop_impl h1).reach hp (by omega) ((List.prefix_append _ _).trans hI)).trans' fun m1 hp1 h t1 => ?_
+    refine ih ?_ (h c K B _ hA (hA.room hD hz) hs (by simp [usesF])) (t1.trans ht) (prefix_right hI) hb hp1
+    obtain ⟨w, e⟩ := pop_stk hs
+    rw [e, List.length_cons] at hD; omega
+  | @mov B K d s l B' K' h1 h2 h3 _ ih =>
+    intro i m hD hA ht hI hb hp
+    have hl : lineT (.mov d s :: l) = emit (.mov d s) ++ lineT l := rfl
+    rw [hl] at hI hb ⊢
+    rw [List.length_append, ← Nat.add_assoc] at hb ⊢
+    refine (plain_ok (o := .mov d s) rfl hA (can_mov h1 h2 h3) rfl ⟨rfl, (List.prefix_append _ _).trans hI⟩ (by omega) hp).trans' fun m1 hp1 h t1 => ?_
+    exact ih hD h (t1.trans ht) (prefix_right hI) hb hp1
+  | @nargs B K n l B' K' h1 h2 _ ih =>
+    intro i m hD hA ht hI hb hp
+    have hl : lineT (.nargs n :: l) = emitX (.tls (.setNargs n)) ++ lineT l := rfl
+    rw [hl] at hI hb ⊢
+    rw [List.length_append, ← Nat.add_assoc] at hb ⊢
+    refine (setNargs_ok h1 ⟨hA, ht, h1, (fun v hv => by cases hv), h2, trivial⟩ hp (by omega) ((List.prefix_append _ _).trans hI)).trans'
+      fun m1 hp1 h t1 => ?_
+    exact ih hD h (t1.trans ht) (prefix_right hI) hb hp1
+
+/-! ## The way back -/
+
+/-- `adr x15, back; b stub` -/
+theorem site_ok {i j s t : Nat} {off so : Int} (h1 : -2 ^ 18 ≤ off ∧ off < 2 ^ 18) (h2 : -2 ^ 25 ≤ so ∧ so < 2 ^ 25)
+    (e1 : (i : Int) + off = t) (e2 : (i : Int) + 1 + so = s) (hI : HasAt code i [eAdr 15 off, eB26 so] j) (hj : base + 4 * j < 2 ^ 64)
+    (ht : base + 4 * t < 2 ^ 64) (hs : base + 4 * s < 2 ^ 64) (hA : ARep c K B m) (hp : m.pc.toNat = base + 4 * i) :
+    Reach code base s m (fun m' => ARep c K B m' ∧ (m'.reg 15).toNat = base + 4 * t) := by
+  obtain ⟨rfl, hI⟩ := hI
+  simp only [List.length_cons, List.length_nil] at hj
+  refine (reach_1 (j := i + 1) (dec_adr h1.1 h1.2) hp hI (by simp only [exec, A.wz]; exact pc_next hp (by omega))).trans fun m1 hp1 e => ?_
+  have r1 : ∀ r, r ≠ 15 → m1.reg r = m.reg r := fun r hr => by rw [e]; simp [exec, A.wz, upd, hr]
+  have r15 : (m1.reg 15).toNat = base + 4 * t := by
+    have : m1.reg 15 = m.pc + UInt64.ofInt (4 * off) := by rw [e]; simp [exec, A.wz, upd]
+    rw [this]; exact pc_off hp e1 ht
+  have A1 : ARep c K B m1 := hA.same (s' := B.s) (fun r hr => r1 r (by unfold Live at hr; omega)) (by rw [e]; rfl) (by rw [e]; rfl)
+    (flagsOk_keep rfl rfl (by rw [e]; rfl) hA.flags) rfl rfl
+  refine (reach_1 (j := s) (dec_b26 h2.1 h2.2) hp1 (prefix_right (t := [eAdr 15 off]) hI) (pc_off hp1 (by omega) hs)).mono fun m2 e => ?_
+  rw [e]; exact ⟨A1.pc _, r15⟩
+
+theorem str15_seg : Seg [eStr15] (fun m m' => ∀ (c : Ctx) K B, ARep c K B m → c.lo + 16 ≤ m.sp.toNat →
+    ARep c K { B with stack := some (m.reg 15) :: B.stack } m') := by
+  refine (seg_w dec_str15).mono fun m m' h c K B hA hz => ?_
+  have ex : exec (.strPre 15 (-16)) m = { m with pc := m.pc + 4, mem := write64 m.mem (m.sp - 16) (m.reg 15), sp := m.sp - 16 } := by
+    have e : m.sp + UInt64.ofInt (-16) = m.sp - 16 := by rw [show UInt64.ofInt (-16) = -16 by decide, UInt64.sub_eq_add_neg]
+    simp only [exec, rz_of (show 15 < 31 by decide), e]
+  rw [ex] at h
+  have f1 := hA.fp; have f2 := hA.top; have f3 := hA.geo; have f4 := hA.env.hi; have f5 := Loc.lo; have f6 := hA.low
+  have e0 : (m.sp - 16).toNat = m.sp.toNat - 16 := by rw [toNat_sub]; have := m.sp.toNat_lt; simp; omega
+  have hsp : m'.sp = m.sp - 16 := by rw [h]
+  have hm : m'.mem = write64 m.mem (m.sp - 16) (m.reg 15) := by rw [h]
+  refine hA.put8 (st := some (m.reg 15) :: B.stack) (sl := B.slot) (fun q _ _ => by rw [h]) (by rw [h]; rfl) hm
+    (by rw [hsp]; exact Nat.le_refl _) (by omega) (by rw [hsp, List.length_cons]; omega) (by rw [hsp]; omega)
+    (fun j w' hj b hb => ?_) (fun i w' hi hw b hb => ?_)
+  · rw [hsp, e0] at hb
+    cases j with
+    | zero =>
+      have : b = m.sp - 16 := u64_eq (by omega)
+      rw [hm, this, read64_write64]
+      simpa using hj
+    | succ j =>
+      have hj : B.stack[j]? = some (some w') := by simpa using hj
+      have hj' := (List.getElem?_eq_some_iff.mp hj).1
+      rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.stk j w' hj b (by omega)
+  · have : 8 * i + 80 < Loc.L := by unfold nslots at hi; omega
+    rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.slots i w' hi hw b hb
+
+theorem ldr15_seg : Seg [eLdr15] (fun m m' => ∀ (c : Ctx) K B w st, ARep c K B m → B.stack = some w :: st →
+    ARep c K { B with stack := st } m' ∧ m'.reg 15 = w) := by
+  refine (seg_w dec_ldr15).mono fun m m' h c K B w st hA hst => ?_
+  have ex : exec (.ldrPost 15 16) m = { m with pc := m.pc + 4, reg := upd m.reg 15 (read64 m.mem m.sp), sp := m.sp + 16 } := by
+    simp only [exec, A.wz, if_neg (show ¬ (15 : Nat) = 31 by decide)]; rfl
+  rw [ex] at h
+  have h15 : m'.reg 15 = w := by
+    rw [h]; simp only [upd, if_true]; exact hA.stk 0 w (by rw [hst]; rfl) m.sp rfl
+  refine ⟨?_, h15⟩
+  have D := hA.drop hst (pc := m.pc)
+  refine D.same (s' := B.s) (fun r hr => ?_) (by rw [h]) (by rw [h]) (flagsOk_keep rfl rfl (by rw [h]; rfl) D.flags) rfl rfl
+  have h1 : r ≠ 15 := by unfold Live at hr; omega
+  rw [h]; simp [upd, h1]
+end
+
+end A64proof

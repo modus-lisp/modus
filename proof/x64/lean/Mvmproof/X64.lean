@@ -182,6 +182,18 @@ inductive Instr where
   | dec32 (d : Nat)
   /-- `B8+r id`, no REX: `mov r32, imm32`, zero-extended -/
   | movImmZ (d : Nat) (imm : UInt32)
+  /-- `64 REX.W 8B /r`, `[disp32]`: `mov d, fs:[a]` -/
+  | loadFsAbs (d : Nat) (a : UInt64)
+  /-- `64 REX.W 89 /r`, `[disp32]`: `mov fs:[a], s` -/
+  | storeFsAbs (a : UInt64) (s : Nat)
+  /-- `REX.W 6B /r ib`, mod 11: `imul d, s, simm8` -/
+  | imulImm (d s : Nat) (imm : UInt64)
+  /-- `REX.W FF /0`, mod 11: `inc d` -/
+  | inc (d : Nat)
+  /-- `REX.W FF /1`, mod 11: `dec d` -/
+  | dec (d : Nat)
+  /-- `FF /4`, mod 11, no REX: `jmp r` -/
+  | jmpReg (r : Nat)
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -396,6 +408,10 @@ def decodeWin : List UInt8 → Option (Instr × Nat)
     if c.toNat = 0xC7 ∧ m.toNat = 0x04 ∧ sib.toNat = 0x25 then
       (rd32 r).bind fun d => (rd32 (r.drop 4)).map fun i => (.storeFs 4 (sx32 d) i.toUInt64, 12)
     else if c.toNat = 0xA1 then (rd64 (m :: sib :: r)).map fun a => (.loadEaxFs a, 10)
+    else if 0x48 ≤ c.toNat ∧ c.toNat < 0x50 ∧ c.toNat / 2 % 2 = 0 ∧ m.toNat = 0x8B then
+      (absOperand (c.toNat / 4 % 2) (sib :: r)).map fun (d, a) => (.loadFsAbs d a, 9)
+    else if 0x48 ≤ c.toNat ∧ c.toNat < 0x50 ∧ c.toNat / 2 % 2 = 0 ∧ m.toNat = 0x89 then
+      (absOperand (c.toNat / 4 % 2) (sib :: r)).map fun (d, a) => (.storeFsAbs a d, 9)
     else if c.toNat = 0x48 then
       match m, sib, r with
       | m', s', sib' :: r' =>
@@ -422,8 +438,9 @@ def decodeFs (l : List UInt8) : Option (Instr × Nat) :=
 
 /-- The forms only the GC-enabled build's templates use: absolute operands, `bts`, a byte
 store of an immediate, `call rel32`, `ret`; and `call r`, the 8-byte no-op and the 1-byte one;
-and COPY-OVERFLOW-ARGS's 32-bit ones (`op r32, imm8`, `test r32, r32`, `dec r32`, `mov r32, imm32`).
-With REX.X set a SIB index of 100 is R12, not none: such a REX.W form is not decoded. -/
+and COPY-OVERFLOW-ARGS's 32-bit ones (`op r32, imm8`, `test r32, r32`, `dec r32`, `mov r32, imm32`);
+and the handler stack's (`imul r, r, imm8`, `inc r`, `dec r`, `jmp r`).  With REX.X set a SIB
+index of 100 is R12, not none: such a REX.W form is not decoded. -/
 def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
   | [] => none
   | o :: r =>
@@ -454,6 +471,7 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
       | m :: _ =>
         if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 2 then some (.callReg (m.toNat % 8), 2)
         else if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 1 then some (.dec32 (m.toNat % 8), 2)
+        else if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 4 then some (.jmpReg (m.toNat % 8), 2)
         else none
       | [] => none
     else if o.toNat = 0x0F then
@@ -492,6 +510,20 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
               some (.bts (m.toNat % 8 + 8 * (o.toNat % 2)) (m.toNat / 8 % 8 + 8 * (o.toNat / 4 % 2)), 4)
             else none
           | _ => none
+        else if c.toNat = 0x6B then
+          match r' with
+          | m :: i :: _ =>
+            if m.toNat / 64 = 3 then
+              some (.imulImm (m.toNat / 8 % 8 + 8 * (o.toNat / 4 % 2)) (m.toNat % 8 + 8 * (o.toNat % 2)) (sx8 i), 4)
+            else none
+          | _ => none
+        else if c.toNat = 0xFF then
+          match r' with
+          | m :: _ =>
+            if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 0 then some (.inc (m.toNat % 8 + 8 * (o.toNat % 2)), 3)
+            else if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 1 then some (.dec (m.toNat % 8 + 8 * (o.toNat % 2)), 3)
+            else none
+          | [] => none
         else if c.toNat = 0x83 then
           (absOperand (o.toNat / 4 % 2) r').bind fun (d, a) =>
             if d = 7 then
@@ -737,6 +769,22 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
        { m with rip := next, reg := upd m.reg d r.toUInt64, zf := r == 0, sf := sgn32 r,
                 of := (m.reg d).toUInt32 == 0x80000000 })
   | movImmZ {m d imm} : Exec next (.movImmZ d imm) m { m with rip := next, reg := upd m.reg d imm.toUInt64 }
+  | loadFsAbs {m d a} : Exec next (.loadFsAbs d a) m
+      { m with rip := next, reg := upd m.reg d (read64 m.mem (m.fs + a)) }
+  | storeFsAbs {m a s} : Exec next (.storeFsAbs a s) m
+      { m with rip := next, mem := write64 m.mem (m.fs + a) (m.reg s) }
+  /-- CF and OF say the signed product was cut; ZF and SF are undefined -/
+  | imulImm {m d s imm zf sf} : Exec next (.imulImm d s imm) m
+      { m with rip := next, reg := upd m.reg d (m.reg s * imm), zf, sf, cf := mulOv (m.reg s) imm,
+               of := mulOv (m.reg s) imm }
+  /-- CF is kept -/
+  | inc {m d} : Exec next (.inc d) m
+      (let r := m.reg d + 1
+       { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x7FFFFFFFFFFFFFFF })
+  | dec {m d} : Exec next (.dec d) m
+      (let r := m.reg d - 1
+       { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x8000000000000000 })
+  | jmpReg {m r} : Exec next (.jmpReg r) m { m with rip := (m.reg r).toNat }
 
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
@@ -872,6 +920,17 @@ def exec1 (next : Nat) : Instr → X → Option X
     some { m with rip := next, reg := upd m.reg d r.toUInt64, zf := r == 0, sf := sgn32 r,
                   of := (m.reg d).toUInt32 == 0x80000000 }
   | .movImmZ d imm, m => some { m with rip := next, reg := upd m.reg d imm.toUInt64 }
+  | .loadFsAbs d a, m => some { m with rip := next, reg := upd m.reg d (read64 m.mem (m.fs + a)) }
+  | .storeFsAbs a s, m => some { m with rip := next, mem := write64 m.mem (m.fs + a) (m.reg s) }
+  | .imulImm d s imm, m => some { m with rip := next, reg := upd m.reg d (m.reg s * imm), cf := mulOv (m.reg s) imm,
+                                         of := mulOv (m.reg s) imm }
+  | .inc d, m =>
+    let r := m.reg d + 1
+    some { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x7FFFFFFFFFFFFFFF }
+  | .dec d, m =>
+    let r := m.reg d - 1
+    some { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x8000000000000000 }
+  | .jmpReg r, m => some { m with rip := (m.reg r).toNat }
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') : Exec next i m m' := by
   cases i <;> simp only [exec1] at h

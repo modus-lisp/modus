@@ -17,6 +17,7 @@ A stack is the bytes `[lo, hi)`.  An activation whose frame has `n` slots and wh
 
 `ARep c k A m`: `m` represents `A`, but for the vregs in `k`.  The heap of the spec is the
 machine's memory outside `[lo, hi)` and `c.T` (the collector's tables, if any); everything from `bp` up is as it was in `c.M0`.
+The handler stack's bytes in the thread's window (`Env.H`, among `c.T`) are as in `c.HM`.
 -/
 namespace Mvmproof
 
@@ -33,6 +34,18 @@ structure Ctx extends Env where
   bp : UInt64
   rbx : UInt64
   M0 : Nat → UInt8
+  /-- the handler stack's bytes, since the last `setjmp`, `clear-handler`, call or landing -/
+  HM : Nat → UInt8
+
+/-- Offsets in the window of the handler stack's bytes: the armed frame, the depth, the
+longjmp's scratch words, the 512 frames. -/
+def hByte (o : Nat) : Prop :=
+  (0x10000180 ≤ o ∧ o < 0x100001A0) ∨ (0x10000400 ≤ o ∧ o < 0x10000408) ∨
+  (0x10000C10 ≤ o ∧ o < 0x10000C30) ∨ (0x10001000 ≤ o ∧ o < 0x10005000)
+
+/-- A byte of the handler stack: in the tables (not the program's), outside the stack. -/
+def Env.H (c : Env) (x : UInt64) : Prop :=
+  c.T x ∧ hByte (x - c.fs).toNat ∧ (x.toNat < c.lo ∨ c.hi ≤ x.toNat)
 
 structure ARep (c : Ctx) (k : Nat → Bool) (A : Act) (m : X) : Prop where
   regs : VRep k A.s m
@@ -50,6 +63,7 @@ structure ARep (c : Ctx) (k : Nat → Bool) (A : Act) (m : X) : Prop where
   up : ∀ x : Nat, c.bp.toNat ≤ x → x < c.hi → m.mem x = c.M0 x
   args : ∀ j w, A.up[j]? = some (some w) → ∀ a : UInt64, a.toNat = c.bp.toNat + 16 + 8 * j → read64 c.M0 a = w
   cenv : ∀ w, A.cenv = some w → m.reg 13 = w
+  hw : ∀ x : UInt64, c.H x → m.mem x.toNat = c.HM x.toNat
 
 /-- Bytes free below the pushed words. -/
 def Env.room (c : Env) (m : X) (z : Nat) : Prop := c.lo + z ≤ (m.reg 4).toNat
@@ -125,7 +139,7 @@ theorem ARep.same (h : ARep c k A m) (hr : m'.reg = m.reg) (hm : m'.mem = m.mem)
   simp only [Fl, Prod.mk.injEq] at hf
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [hr]; exact h.bp, by rw [hr]; exact h.geo,
     by rw [hr]; exact h.low, h.top, h.hi, by rw [hm]; exact h.heap, by rw [hr, hm]; exact h.stk, by rw [hm]; exact h.slots,
-    by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args, fun w hw => by rw [hr]; exact h.cenv w hw⟩
+    by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args, fun w hw => by rw [hr]; exact h.cenv w hw, by rw [hm]; exact h.hw⟩
   rw [← h.regs v hv hk]; unfold vget vslot; rw [hr, hm]
 
 /-- A write to register `p`, not RSP or RBP: the vregs are the caller's business. -/
@@ -136,7 +150,7 @@ theorem ARep.regw {k' : Nat → Bool} {s' : S} {p : Nat} {w : UInt64} (h : ARep 
   have r5 : m'.reg 5 = m.reg 5 := by rw [hr, upd_ne (Ne.symm hp.2.1)]
   exact ⟨hv, hf, r5 ▸ h.bp, r4 ▸ h.geo, r4 ▸ h.low, h.top, h.hi, fun x hx ht => by rw [hm, hs]; exact h.heap x hx ht,
     by rw [r4, hm]; exact h.stk, by rw [hm]; exact h.slots, by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args,
-    fun w' hw => by rw [hr, upd_ne (Ne.symm hp.2.2)]; exact h.cenv w' hw⟩
+    fun w' hw => by rw [hr, upd_ne (Ne.symm hp.2.2)]; exact h.cenv w' hw, by rw [hm]; exact h.hw⟩
 
 /-- The register of vreg `d` gets `w`. -/
 theorem ARep.setReg {d p : Nat} {w : UInt64} (h : ARep c k A m) (hp : phys d = some p)
@@ -176,7 +190,8 @@ theorem ARep.setSlot {d : Nat} {w : UInt64} (h : ARep c k A m) (hd : spilled d =
     rw [hm]; exact rd_other _ _ (by omega) ha (by omega)
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [hr]; exact h.bp, by rw [hr]; exact h.geo,
     by rw [hr]; exact h.low, h.top, h.hi, fun x hx hT => ?_, fun j w' hj a ha => ?_, fun i w' hi hw a ha => ?_,
-    fun a ha => ?_, fun x h1 h2 => ?_, h.args, fun w' hw => by rw [hr]; exact h.cenv w' hw⟩
+    fun a ha => ?_, fun x h1 h2 => ?_, h.args, fun w' hw => by rw [hr]; exact h.cenv w' hw,
+    fun x hx => by have := hx.2.2; rw [hm, wr_byte _ _ (by omega) (by omega)]; exact h.hw x hx⟩
   · simp only [Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hk
     rw [vget_of_slot hd hr hm hv]
     simp only [Act.set, S.set, upd]
@@ -207,7 +222,8 @@ theorem ARep.push {w : UInt64} {o : Option UInt64} (ho : ∀ x, o = some x → x
     rw [hm]; exact rd_other _ _ (by omega) ha (by omega)
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [r5]; exact h.bp, ?_,
     by rw [r4]; omega, h.top, h.hi, fun x hx hT => ?_, fun j w' hj a ha => ?_, fun i w' hi hw a ha => ?_,
-    fun a ha => ?_, fun x h1 h2 => ?_, h.args, fun w' hw => by rw [hr, upd_ne (by decide)]; exact h.cenv w' hw⟩
+    fun a ha => ?_, fun x h1 h2 => ?_, h.args, fun w' hw => by rw [hr, upd_ne (by decide)]; exact h.cenv w' hw,
+    fun x hx => by have := hx.2.2; rw [hm, wr_byte _ _ (by omega) (by omega)]; exact h.hw x hx⟩
   · rw [← h.regs v hv hk]
     cases hp : phys v with
     | some p => rw [vget_phys hp, vget_phys hp, hr, upd_ne (phys_ne hp).1]
@@ -248,7 +264,8 @@ theorem ARep.drop {w : Option UInt64} {st : List (Option UInt64)} (h : ARep c k 
   have r5 : m'.reg 5 = m.reg 5 := by rw [hr, upd_ne (by decide)]
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [r5]; exact h.bp, ?_,
     by rw [r4]; omega, h.top, h.hi, by rw [hm]; exact h.heap, fun j w' hj a ha => ?_, by rw [hm]; exact h.slots,
-    by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args, fun w' hw => by rw [hr, upd_ne (by decide)]; exact h.cenv w' hw⟩
+    by rw [hm]; exact h.rbx, by rw [hm]; exact h.up, h.args, fun w' hw => by rw [hr, upd_ne (by decide)]; exact h.cenv w' hw,
+    by rw [hm]; exact h.hw⟩
   · rw [← h.regs v hv hk]
     cases hp : phys v with
     | some p => rw [vget_phys hp, vget_phys hp, hr, upd_ne (phys_ne hp).1]
@@ -277,7 +294,8 @@ theorem ARep.setFrame {i : Nat} {w : UInt64} {o : Option UInt64} (ho : ∀ x, o 
     rw [hm]; exact rd_other _ _ (by omega) hb (by omega)
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, by rw [hr]; exact h.bp, by rw [hr]; exact h.geo,
     by rw [hr]; exact h.low, h.top, h.hi, fun x hx hT => ?_, fun j w' hj b hb' => ?_, fun j w' hj hw b hb' => ?_,
-    fun b hb' => ?_, fun x h1 h2 => ?_, h.args, fun w' hw => by rw [hr]; exact h.cenv w' hw⟩
+    fun b hb' => ?_, fun x h1 h2 => ?_, h.args, fun w' hw => by rw [hr]; exact h.cenv w' hw,
+    fun x hx => by have := hx.2.2; rw [hm, wr_byte _ _ (by omega) (by omega)]; exact h.hw x hx⟩
   · rw [← h.regs v hv hk]
     cases hp : phys v with
     | some p => rw [vget_phys hp, vget_phys hp, hr]
@@ -614,16 +632,16 @@ structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List (Optio
 
 /-- The callee's frame, as the prologue makes it. -/
 def entryCtx (E : Env) (n : Nat) (m : X) : Ctx :=
-  ⟨E, n, m.reg 4 - 8, m.reg 3, write64 m.mem (m.reg 4 - 8) (m.reg 5)⟩
+  ⟨E, n, m.reg 4 - 8, m.reg 3, write64 m.mem (m.reg 4 - 8) (m.reg 5), m.mem⟩
 
-theorem prologue_ok {n : Nat} (hn : n ≤ 504) : Seg (prologueT n) (fun m m' => ∀ E k s up cv,
+theorem prologue_ok {n : Nat} (hn : n ≤ 504) : Seg (prologueT n) (fun m m' => ∀ E k s up cv h h0,
     Entry E n k s up m → (∀ w, cv = some w → m.reg 13 = w) →
-    ARep (entryCtx E n m) k ⟨s.clobber, [], fun _ => none, up, cv⟩ m') := by
+    ARep (entryCtx E n m) k ⟨s.clobber, [], fun _ => none, up, cv, h, h0⟩ m') := by
   unfold prologueT
   refine ((((seg_push (by decide : R16 5)).seq (seg_movRR (by decide : R16 5) (by decide : R16 4))).seq
     (seg_aluImm (op := .sub) (by decide) (by decide : R16 4) (imm := (frameBytes n : Int))
       (by unfold frameBytes; omega) (by unfold frameBytes; omega))).seq (seg_store (by decide : R16 3) 0xF8)).mono
-    fun m m4 ⟨m3, ⟨m2, ⟨m1, h1, h2⟩, h3⟩, h4⟩ E k s up cv hE hcv => ?_
+    fun m m4 ⟨m3, ⟨m2, ⟨m1, h1, h2⟩, h3⟩, h4⟩ E k s up cv _ _ hE hcv => ?_
   have hr := hE.room; have ht := hE.top; have hh := hE.big
   unfold frameBytes at hr
   have e8 := sub8_toNat (r := m.reg 4) (by omega)
@@ -650,7 +668,8 @@ theorem prologue_ok {n : Nat} (hn : n ≤ 504) : Seg (prologueT n) (fun m m' => 
     rw [r4, UInt64.toNat_sub, this, e8]; unfold frameBytes; omega
   refine ⟨fun v hv hk => ?_, clobbered _ _, r5, ?_, by unfold frameBytes at esp; show E.lo ≤ _; omega, ?_, hh, fun x hx hT => ?_,
     fun j w hj => by simp at hj, fun i w _ hw => by simp at hw, fun a ha => ?_, fun x hx1 hx2 => ?_, fun j w hj a ha => ?_,
-    fun w hw => by rw [rr, r3, upd_ne (by decide), r2, upd_ne (by decide), upd_ne (by decide)]; exact hcv w hw⟩
+    fun w hw => by rw [rr, r3, upd_ne (by decide), r2, upd_ne (by decide), upd_ne (by decide)]; exact hcv w hw,
+    fun x hx => ?_⟩
   · show vget m4 v = s.reg v
     rw [← hE.regs v hv hk]
     cases hp : phys v with
@@ -670,6 +689,8 @@ theorem prologue_ok {n : Nat} (hn : n ≤ 504) : Seg (prologueT n) (fun m m' => 
     have hj' : j < up.length := (List.getElem?_eq_some_iff.mp hj).1
     show read64 (write64 m.mem (m.reg 4 - 8) (m.reg 5)) a = w
     rw [rd_other _ _ (by omega) (by omega) (by omega)]; exact hE.args j w hj a (by omega)
+  · have hx : x.toNat < E.lo ∨ E.hi ≤ x.toNat := hx.2.2
+    rw [mm, wr_byte _ _ (by omega) (by omega), wr_byte _ _ (by omega) (by omega)]; rfl
 
 /-- The frame is gone: RSP at the return address, the caller's RBP and RBX back. -/
 structure Down (c : Ctx) (m m' : X) : Prop where

@@ -90,7 +90,7 @@ theorem ARep.junkC {c : Ctx} {k k' : Nat → Bool} {A : Act} {m m' : X} (h : ARe
   have r13 := hr 13 (by decide) (by decide) (by decide) (by decide)
   refine ⟨fun v hv hk' => ?_, clobbered _ _, r5 ▸ h.bp, r4 ▸ h.geo, r4 ▸ h.low, h.top, h.hi,
     by rw [hm]; exact h.heap, by rw [r4, hm]; exact h.stk, by rw [hm]; exact h.slots, by rw [hm]; exact h.rbx,
-    by rw [hm]; exact h.up, h.args, fun w hw => by rw [r13]; exact h.cenv w hw⟩
+    by rw [hm]; exact h.up, h.args, fun w hw => by rw [r13]; exact h.cenv w hw, by rw [hm]; exact h.hw⟩
   have hc := hk v hv hk'
   simp only [kCopy, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hc
   obtain ⟨⟨⟨⟨hkv, h2⟩, h5⟩, h6⟩, h16⟩ := hc

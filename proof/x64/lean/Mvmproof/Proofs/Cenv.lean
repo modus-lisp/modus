@@ -18,7 +18,7 @@ theorem ARep.setR13 {c : Ctx} {k : Nat → Bool} {A : Act} {m m' : X} {w : UInt6
   have r5 : m'.reg 5 = m.reg 5 := by rw [hr, upd_ne (by decide)]
   refine ⟨fun v hv hk => ?_, h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2, r5 ▸ h.bp, r4 ▸ h.geo, r4 ▸ h.low, h.top,
     h.hi, by rw [hm]; exact h.heap, by rw [r4, hm]; exact h.stk, by rw [hm]; exact h.slots, by rw [hm]; exact h.rbx,
-    by rw [hm]; exact h.up, h.args, fun w' hw => ?_⟩
+    by rw [hm]; exact h.up, h.args, fun w' hw => ?_, by rw [hm]; exact h.hw⟩
   · show vget m' v = A.s.reg v
     rw [← h.regs v hv hk, vget_of_reg (by decide) hr hm v, if_neg fun e => (phys_ne e).2.2 rfl]
   · simp only [Option.some.injEq] at hw

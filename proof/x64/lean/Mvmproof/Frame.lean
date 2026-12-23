@@ -27,6 +27,11 @@ structure Act where
   up : List (Option UInt64)
   /-- the closure environment (R13), when known: `set-cenv` sets it, a call forgets it -/
   cenv : Option UInt64
+  /-- the handlers armed: the depth of the thread's handler stack (`setjmp` pushes, `clear-handler`
+  and `longjmp` pop) -/
+  hd : Nat
+  /-- the depth at the activation's entry: it pops no handler of its callers', and returns with it -/
+  hd0 : Nat
 
 inductive FOp where
   | push (r : Nat)

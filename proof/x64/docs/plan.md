@@ -271,9 +271,38 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    function with it has 128 slots ("copy outside" otherwise).  All 432: 5,201 -> 4,769; 8,508
    functions have every instruction specified.
 
-Left, by count: traps (`0x02` other than enter) 3,765: setjmp 855, longjmp 1,253,
-clear-handler 1,193, serial write 215, syscalls 149 and a few more; then a long tail of float
-and other ops.
+12. **The handler traps** (`trap #x0510` SETJMP, `#x0511` LONGJMP, `#x0512` CLEAR-HANDLER:
+   `Ins.setjmp`, `Ins.longjmp`, `Ins.clearH`), as full non-local exits.  The thread's handler
+   stack is in its window (FS): the armed frame (RSP, RBP, resume address, RBX), the depth, the
+   longjmp's scratch words and 512 frames of 32 bytes; `__handler_push` and `__handler_pop`
+   (104 and 219 bytes) are called helpers, and `InsAt` places them.  The spec: an activation
+   counts the handlers armed (`Act.hd`) and the count at its entry (`Act.hd0`); a run ends in
+   `ret` (with `hd = hd0`) or in `thr d s Kt B KB`, a longjmp to the handler at depth `d`, with
+   the thrower's state `s` and `B`, the handler's owner as it left it (at the longjmp, or at the
+   call the longjmp came out of: `callT`, `callIndT`).  `setjmp` has two rules: the way in (VR
+   NIL, one more handler) when the body's run does not longjmp to this handler, and `caught`
+   when it does, going on from the landing (`Act.land`: V4 the setjmp's, VR T, the spill
+   slots, frame slots and words to the setjmp's depth `B`'s, VA, VL, VN the thrower's, the rest
+   lost).  `Runs.thr_le`: a run longjmps to no handler deeper than the ones armed at its start.
+   The proof (`Proofs/Handler.lean`, `HandlerRun.lean`, `Call.lean`): `Win fs L M` says the
+   window holds the handler stack `L`; the frame's `ARep` keeps the window's bytes in `Ctx.HM`
+   (they are the tables', outside the stack: `Env.Hw`), and each trap changes memory only in
+   the 32 bytes below RSP and the window (`Chg`).  `push_run`, `pop_run`, `setjmp_run`,
+   `longjmp_run`, `clear_run` run the bytes; `runs_ok` now ends in `Fin` (`Ret` or `Thrown`,
+   with the caller's stack kept or, for the owner's own handler, `Snap`, the stack as `B`'s
+   machine had it), and `Fin.prefix` moves it between handler stacks that agree below the depths
+   it names.  `function_returns` gains the longjmp case.  The x86 model gained `mov r,
+   fs:[disp32]` and its store, `imul r, r, imm8`, `inc`/`dec r` and `jmp r`; imul's CF/OF and
+   inc/dec's flags (CF kept) match this machine's CPU on 19 edge values each.  The decoder's
+   absolute forms now refuse REX.X (a SIB index of 100 is then R12; own commit).  imgcheck:
+   every helper and trap in the image is the proved bytes.  The flow check gives a setjmp its
+   landing (from the calls and longjmps of its body, a forward analysis from the way in to the
+   clear-handler, VR's NIL test after the setjmp taken the NIL way) and a longjmp no successor;
+   the report is as before.  All 3,301: 4,769 -> 1,468; 8,827 functions have every instruction
+   specified.
+
+Left, by count: traps (`0x02` other than enter and the handler traps) 464: serial write 215,
+syscalls 149 and a few more; then a long tail of float and other ops.
 
 ## Open decisions 
 

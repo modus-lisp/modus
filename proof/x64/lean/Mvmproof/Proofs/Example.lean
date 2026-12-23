@@ -71,23 +71,25 @@ theorem canAdd {E : Env} {K : Nat → Bool} {s : S} {d a b : Nat} (hd : okReg d)
   ⟨⟨hd, ha, hb⟩, by simp [uses, ka, kb], nofun, nofun, nofun, nofun, nofun⟩
 
 theorem exRuns (E : Env) (s : S) (up : List (Option UInt64)) : ∃ r Kr,
-    Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none⟩ exK r Kr ∧ Kr 16 = false ∧
+    Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0⟩ exK (.ret r Kr) ∧ Kr 16 = false ∧
       r.reg 16 = s.reg 0 + s.reg 1 + s.reg 1 + s.reg 0 ∧ r.mem = s.mem := by
   refine ⟨_, _, .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (0 : Nat) < 20 by decide) (fun _ h => nomatch h) rfl <|
     .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <|
     .call rfl (Nat.le_of_ble_eq_true rfl) rfl
-      (.op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <| .ret rfl (Nat.le_of_ble_eq_true rfl) rfl) <|
+      (.op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <| .ret rfl (Nat.le_of_ble_eq_true rfl) rfl rfl) <|
     .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (1 : Nat) < 20 by decide) (fun _ h => nomatch h) rfl <|
     .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <|
-    .ret rfl (Nat.le_of_ble_eq_true rfl) rfl, rfl, rfl, rfl⟩
+    .ret rfl (Nat.le_of_ble_eq_true rfl) rfl rfl, rfl, rfl, rfl⟩
 
-/-- Called with `a` in RSI and `b` in RDI and 400 bytes of stack, the code returns with `2a + 2b` in RAX. -/
-theorem ex_ok {E : Env} (hap : E.Apart) {s : S} {m : X} (hr : m.rip = 0x400000) (hE : Entry E 8 exK s [] m)
-    (hz : (m.reg 4).toNat = E.lo + 400) : Reaches exCode 0x400000 (fun m' =>
+/-- Called with `a` in RSI and `b` in RDI, 400 bytes of stack and no handler armed, the code returns
+with `2a + 2b` in RAX. -/
+theorem ex_ok {E : Env} (hap : E.Apart) (hw : E.Hw) {s : S} {m : X} (hr : m.rip = 0x400000)
+    (hE : Entry E 8 exK s [] m) (hz : (m.reg 4).toNat = E.lo + 400) (h0 : read64 m.mem (E.fs + hDepth) = 0) : Reaches exCode 0x400000 (fun m' =>
       m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧
       m'.reg 0 = m.reg 6 + m.reg 7 + m.reg 7 + m.reg 6) m := by
   obtain ⟨r, Kr, h, hk, hv, _⟩ := exRuns E s []
-  refine (function_returns exPlaced hap nofun rfl h (.inl hr) hE nofun hz).mono fun m' ⟨h1, h2, _, _, h5, _⟩ => ⟨h1, h2, ?_⟩
+  refine (function_returns exPlaced hap hw nofun rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
+    rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩).mono fun m' ⟨h1, h2, _, _, h5, _⟩ => ⟨h1, h2, ?_⟩
   rw [h5 16 0 rfl (by decide) hk, hv, ← hE.regs 0 (by decide) rfl, ← hE.regs 1 (by decide) rfl]; rfl
 
 end Mvmproof

@@ -46,7 +46,8 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
     | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100))
-                   else if c < 0x300 then .skip false else if c = 0x530 then .copyArgs else other
+                   else if c < 0x300 then .skip false else if c = 0x530 then .copyArgs
+                   else if c = 0x510 then .setjmp else if c = 0x511 then .longjmp else if c = 0x512 then .clearH else other
     | 0x00, [] => .skip true
     | 0xBC, [n] => if n < 256 then .tls (.setNargs n) else other
     | 0xB8, [n] => if n < 256 then .tls (.setMv n) else other
@@ -210,7 +211,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .chk ck d a b =>
     ({ x with k := ofK (kAfter (chkOp ck d a b) K) }, rd [a, b] ++ (if (chkOp ck d a b).ok then [] else ["not ok"]))
   | .fr o =>
-    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none⟩ o) }
+    let x' := { x with k := ofK (kF K ⟨⟨fun _ => 0, none, none, fun _ => 0⟩, [], fun _ => none, [], none, 0, 0⟩ o) }
     let bad := rd (usesF o)
     match o with
     | .push r => ({ x' with stk := K r :: x.stk }, [])
@@ -236,6 +237,10 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   -- the caller's pushed arguments to the slots from 4 on (to slot 120)
   | .copyArgs => ({ x with k := ofK (fun v => K v || v == 2 || v == 5 || v == 6 || v == 16), slots := x.slots % 16 },
       if 121 ≤ n then [] else ["copy outside"])
+  -- the way in (VR NIL); `flowFn` adds the landings
+  | .setjmp => ({ x with k := ofK fun v => K v && v != 16 }, [])
+  | .longjmp => (x, [])
+  | .clearH => (x, [])
   | .other _ =>
     let (us, ds) := roles r
     let ds' := ds.filter (· < 20)
@@ -245,8 +250,67 @@ def succs (F : FnI) (pc : Nat) : List Nat :=
   match F.body[pc]? with
   | some (.br .br t) => [t]
   | some (.br _ t) => [pc + 1, t]
-  | some .ret | some (.tail _) | none => []
+  | some .ret | some (.tail _) | some .longjmp | none => []
   | _ => if pc + 1 < F.body.size then [pc + 1] else []
+
+def joinF (z y : Flow) : Flow :=
+  ⟨z.k ||| y.k, z.slots ||| y.slots, if z.stk.length = y.stk.length then z.stk.zipWith (· || ·) y.stk else z.stk⟩
+
+/-- A longjmp's landing after the setjmp at state `x`, the owner having left it at state `t` (a
+call or a longjmp of its own): V4 as at the setjmp, VR known (T), VA, VL and VN known (the
+thrower's, taken as known as after a call), the spill slots, frame slots and the words up to the
+setjmp's depth as at `t`, the other vregs unknown (`Act.land`, `kLand`). -/
+def landF (x t : Flow) : Flow :=
+  let K := kOf x.k
+  let Kt := kOf t.k
+  ⟨ofK fun v => if v = 4 then K v else if v = 16 then false else if spilled v then Kt v else if 17 ≤ v then false else true,
+    t.slots, if x.stk.length ≤ t.stk.length then t.stk.drop (t.stk.length - x.stk.length) else x.stk.map fun _ => true⟩
+
+/-- The states at the calls and longjmps a longjmp to the handler that the setjmp at `pc` (at
+state `x`) arms can come out of: a forward analysis from the way in, the handler depth counted,
+to the clear-handlers that disarm it.  On the way in VR is NIL: the vregs known to be NIL (VR,
+and the ones a `mov` copies it to, up to the next other instruction) take a `bnull`/`bnnull` on
+them the NIL way only, so the catch code after a setjmp is not part of the way in.  The landings
+of the setjmps inside are left out. -/
+def regionThrows (stop : Nat → Bool) (F : FnI) (rs : Array Raw) (i0 pc : Nat) (x : Flow) : List Flow := Id.run do
+  if F.body.size ≤ pc + 1 then return []
+  let (y0, _) := flowStep F.n x F.body[pc]! rs[i0 + pc]!
+  let mut st : Array (Option (Flow × Nat × List Nat)) := Array.replicate F.body.size none
+  st := st.set! (pc + 1) (some (y0, 1, [16]))
+  let mut work := [pc + 1]
+  while true do
+    let q :: rest := work | break
+    work := rest
+    let some (x, d, nl) := st[q]! | continue
+    let (y, _) := flowStep F.n x F.body[q]! rs[i0 + q]!
+    let d' := match F.body[q]! with | .setjmp => min (d + 1) 600 | .clearH => d - 1 | _ => d
+    let nl' := match F.body[q]! with
+      | .setjmp => [16]
+      | .op (.mov a b) => if nl.contains b then a :: nl.erase a else nl.erase a
+      | .br (.bnull _) _ | .br (.bnnull _) _ => nl
+      | _ => []
+    let dead := match F.body[q]! with | .call g => stop g | _ => false
+    let ts : List Nat := if dead || d' = 0 then [] else match F.body[q]! with
+      | .br (.bnull a) t => if nl.contains a then [t] else succs F q
+      | .br (.bnnull a) _ => if nl.contains a then [q + 1] else succs F q
+      | _ => succs F q
+    for t in ts do
+      if t < F.body.size then
+        match st[t]! with
+        | none => st := st.set! t (some (y, d', nl')); work := t :: work
+        | some (z, e, nz) =>
+          let w := joinF z y
+          let nw := nz.filter nl'.contains
+          if w != z || e < d' || nw.length != nz.length then
+            st := st.set! t (some (w, max e d', nw)); work := t :: work
+  let mut out : List Flow := []
+  for q in [0:F.body.size] do
+    if let some (t, d, _) := st[q]! then
+      match F.body[q]! with
+      | .call _ | .callInd _ => out := t :: out
+      | .longjmp => if d = 1 then out := t :: out
+      | _ => pure ()
+  return out
 
 /-- Vregs known on entry: the arguments the FRAME-ENTER names, and VA, VL, VN. -/
 def flowFn (stop : Nat → Bool) (F : FnI) (rs : Array Raw) (i0 : Nat) : Array (Nat × String) := Id.run do
@@ -259,21 +323,35 @@ def flowFn (stop : Nat → Bool) (F : FnI) (rs : Array Raw) (i0 : Nat) : Array (
   -- trap 0x530 is only in functions with a variable argument list
   let rest := (List.range F.body.size).any fun i => rs[i0 + i]!.opc = 2 && rs[i0 + i]!.args = [0x530]
   let mut bad : Array (Nat × String) := #[]
-  while true do
-    let pc :: rest := work | break
-    work := rest
-    let some x := st[pc]! | continue
-    let (y, _) := flowStep F.n x F.body[pc]! rs[i0 + pc]!
-    let dead := match F.body[pc]! with | .call g => stop g | _ => false
-    let ts : List Nat := if dead then [] else succs F pc
-    for t in ts do
-      if t < F.body.size then
-        match st[t]! with
-        | none => st := st.set! t (some y); work := t :: work
+  let sets := (List.range F.body.size).filter fun q => (match F.body[q]! with | .setjmp => true | _ => false) && q + 1 < F.body.size
+  let mut more := true
+  while more do
+    while true do
+      let pc :: rest := work | break
+      work := rest
+      let some x := st[pc]! | continue
+      let (y, _) := flowStep F.n x F.body[pc]! rs[i0 + pc]!
+      let dead := match F.body[pc]! with | .call g => stop g | _ => false
+      let ts : List Nat := if dead then [] else succs F pc
+      for t in ts do
+        if t < F.body.size then
+          match st[t]! with
+          | none => st := st.set! t (some y); work := t :: work
+          | some z =>
+            let w := joinF z y
+            if z.stk.length != y.stk.length then bad := bad.push (t, "depths differ")
+            if w != z then st := st.set! t (some w); work := t :: work
+    -- the landings, from the calls and longjmps in each setjmp's body, until nothing changes
+    more := false
+    for pc in sets do
+      let some x := st[pc]! | continue
+      for t in regionThrows stop F rs i0 pc x do
+        let y := landF x t
+        match st[pc + 1]! with
+        | none => st := st.set! (pc + 1) (some y); work := (pc + 1) :: work; more := true
         | some z =>
-          let w : Flow := ⟨z.k ||| y.k, z.slots ||| y.slots, if z.stk.length = y.stk.length then z.stk.zipWith (· || ·) y.stk else z.stk⟩
-          if z.stk.length != y.stk.length then bad := bad.push (t, "depths differ")
-          if w != z then st := st.set! t (some w); work := t :: work
+          let w := joinF z y
+          if w != z then st := st.set! (pc + 1) (some w); work := (pc + 1) :: work; more := true
   for pc in [0:F.body.size] do
     if let some x := st[pc]! then
       for s in (flowStep F.n x F.body[pc]! rs[i0 + pc]!).2 do
@@ -378,7 +456,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

@@ -18,6 +18,9 @@ namespace Mvmproof
 /-- A byte of the program's own memory: not in the stack, not in the collector's tables. -/
 def Env.O (c : Env) (x : UInt64) : Prop := (x.toNat < c.lo ∨ c.hi ≤ x.toNat) ∧ ¬ c.T x
 
+/-- The collector's own tables: the handler stack's bytes are not the collector's. -/
+def Env.G (c : Env) (x : UInt64) : Prop := c.T x ∧ ¬ c.H x
+
 /-- The collector's tables are outside the stack. -/
 def Env.Apart (c : Env) : Prop := ∀ x, c.T x → x.toNat < c.lo ∨ c.hi ≤ x.toNat
 
@@ -63,7 +66,7 @@ structure Can (gc : Bool) (c : Env) (K : Nat → Bool) (s : S) (o : Op) : Prop w
   rd : ∀ p ∈ reads s o, ∀ i : Nat, i < p.2 → c.O (p.1 + i.toUInt64)
   wr : ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → c.O (p.1 + i.toUInt64)
   cfg : gc = true → ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → ∀ a ∈ cfgWords, 8 ≤ (p.1 + i.toUInt64 - a).toNat
-  marks : gc = true → MarksIn c.T s s.mem o
+  marks : gc = true → MarksIn c.G s s.mem o
   one : gc = true → (read64 s.mem livesA).toUInt32 = 0
 
 /-! ## What an instruction leaves alone -/
@@ -160,7 +163,8 @@ theorem ARep.slotFar (h : ARep c K A m) {x : UInt64} (hx : x.toNat + 88 < c.bp.t
 theorem ARep.finish (h : ARep c K A m) {m' : X} {s' s0' : S} {ds : List Nat} {k : Nat → Bool}
     (ha : Agree (kdef ds K) c.O s' s0') (hv : VRep k s0' m') (hf : FlagsOk s' m')
     (h4 : m'.reg 4 = m.reg 4) (h5 : m'.reg 5 = m.reg 5) (h13 : m'.reg 13 = m.reg 13)
-    (hO : ∀ x, c.O x → m'.mem x.toNat = s0'.mem x.toNat) (hH : ∀ x, Held c m x → m'.mem x.toNat = m.mem x.toNat) :
+    (hO : ∀ x, c.O x → m'.mem x.toNat = s0'.mem x.toNat) (hH : ∀ x, Held c m x → m'.mem x.toNat = m.mem x.toNat)
+    (hW : ∀ x, c.H x → m'.mem x.toNat = m.mem x.toNat) :
     ARep c (fun v => kdef ds K v || k v) { A with s := s' } m' := by
   have hg := h.geo; have hb := h.bp_big; have ht := h.top; have hh := h.hi; have hl := h.low
   unfold frameBytes at hg hb
@@ -173,7 +177,8 @@ theorem ARep.finish (h : ARep c K A m) {m' : X} {s' s0' : S} {ds : List Nat} {k 
     exact ⟨by omega, by omega, h.slotFar (by omega)⟩
   refine ⟨fun v hv' hk => ?_, hf, by rw [h5]; exact h.bp, by rw [h4]; exact h.geo, by rw [h4]; exact hl, ht, hh,
     fun x hx hT => by rw [hO x ⟨hx, hT⟩, ha.mem x ⟨hx, hT⟩], fun j w hj a e => ?_, fun i w hi hw a e => ?_,
-    fun a e => ?_, fun x h1 h2 => ?_, h.args, fun w hw => by rw [h13]; exact h.cenv w hw⟩
+    fun a e => ?_, fun x h1 h2 => ?_, h.args, fun w hw => by rw [h13]; exact h.cenv w hw,
+    fun x hx => (hW x hx).trans (h.hw x hx)⟩
   · simp only [Bool.or_eq_false_iff] at hk
     rw [hv v hv' hk.2, ha.reg v hv' hk.1]
   · have hj' := (List.getElem?_eq_some_iff.mp hj).1
@@ -319,19 +324,23 @@ theorem full_step {gc : Bool} {o : Op} {c : Ctx} {K : Nat → Bool} {A : Act} {m
     (hc : Can gc c.toEnv K A.s o) (hs : step A.s o = .next s') :
     ∃ s0', step (full A.s m) o = .next s0' ∧ Agree (kdef (defs o) K) c.O s' s0' ∧
       reads (full A.s m) o = reads A.s o ∧ writes (full A.s m) o = writes A.s o ∧
-      ∀ x, Held c m x → s0'.mem x.toNat = m.mem x.toNat := by
+      (∀ x, Held c m x → s0'.mem x.toNat = m.mem x.toNat) ∧ ∀ x, c.T x → s0'.mem x.toNat = m.mem x.toNat := by
   have hl := step_local hA.agree hc.ok hc.uses hc.rd
   obtain ⟨r1, r2⟩ := reads_local hA.agree hc.ok hc.uses
   rw [hs] at hl
   cases h0 : step (full A.s m) o with
   | next s0' =>
     rw [h0] at hl
-    refine ⟨s0', rfl, hl, r1, r2, fun x hx => ?_⟩
-    refine step_writes h0 fun p hp => outside fun i hi e => ?_
-    have := hc.wr p (r2 ▸ hp) i hi
-    rw [e] at this
-    have h1 := hx.1; have h2 := hx.2.1; have hl := hA.low
-    have := this.1; omega
+    refine ⟨s0', rfl, hl, r1, r2, fun x hx => ?_, fun x hx => ?_⟩
+    · refine step_writes h0 fun p hp => outside fun i hi e => ?_
+      have := hc.wr p (r2 ▸ hp) i hi
+      rw [e] at this
+      have h1 := hx.1; have h2 := hx.2.1; have hl := hA.low
+      have := this.1; omega
+    · refine step_writes h0 fun p hp => outside fun i hi e => ?_
+      have := hc.wr p (r2 ▸ hp) i hi
+      rw [e] at this
+      exact this.2 hx
   | jump _ => rw [h0] at hl; exact hl.elim
   | gc _ => rw [h0] at hl; exact hl.elim
   | undef => rw [h0] at hl; exact hl.elim
@@ -353,7 +362,7 @@ theorem lift_plain {o : Op} (ho : o.ok) (hs : o.straight = true) :
     exact ⟨_, _, h0, a, b, d, e⟩
   refine I.mono fun m m' _ H c K A s' hA hz _ _ hc hst => ?_
   · obtain ⟨s0', h0, a, b, d, e⟩ := key hA hz hc hst
-    obtain ⟨s1, h1, ag, _, _, held⟩ := full_step hA hc hst
+    obtain ⟨s1, h1, ag, _, _, held, hT⟩ := full_step hA hc hst
     rw [h0] at h1; cases h1
     obtain ⟨V, F, Ke, M⟩ := H _ _ h0 a b d e
     have out : ∀ x, ((∀ v, spilled v = true → 8 ≤ (x - vslot m v).toNat) ∧ 40 ≤ (x - (m.reg 4 - 40)).toNat) →
@@ -362,6 +371,7 @@ theorem lift_plain {o : Op} (ho : o.ok) (hs : o.straight = true) :
     exact hA.finish (ag.out o) (fun v hv hk => by rw [outS_reg]; exact V v hv hk) (F.sub ag.cc ag.v).out Ke.1 Ke.2.1 Ke.2.2
       (fun x hx => by rw [outS_mem]; exact out x (hA.out hz hx.1))
       (fun x hx => by rw [out x ⟨hx.2.2, hx.red hA hz⟩]; exact held x hx)
+      (fun x hx => by rw [out x (hA.out hz hx.2.2)]; exact hT x hx.1)
 
 /-! ## With the collector on -/
 
@@ -372,16 +382,16 @@ theorem ARep.cfgRead (h : ARep c K A m) (hg : c.Cfg) {a : UInt64} (ha : a ∈ cf
     read64 m.mem a = read64 A.s.mem a :=
   read64_agree fun i hi => h.heap _ (hg a ha i hi).1 (hg a ha i hi).2
 
-theorem ARep.coll (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.Cfg) : Coll c.T m := by
-  refine ⟨fun a h1 i hi => ?_, fun v hv i hi => ?_, fun a h1 v hv => ?_, fun x hx => (h.out hz (ha x hx)).2⟩
+theorem ARep.coll (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.Cfg) : Coll c.G m := by
+  refine ⟨fun a h1 i hi => ?_, fun v hv i hi => ?_, fun a h1 v hv => ?_, fun x hx => (h.out hz (ha x hx.1)).2⟩
   · have := hg a h1 i hi
-    exact ⟨(h.out hz this.1).2, this.2⟩
+    exact ⟨(h.out hz this.1).2, fun g => this.2 g.1⟩
   · have ⟨l, u⟩ := h.slotIn hv hi
     have hh := h.hi; have hl := h.low
     refine ⟨?_, fun ht => ?_⟩
     · unfold Env.room at hz
       simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow]; omega
-    · have := ha _ ht; omega
+    · have := ha _ ht.1; omega
   · constructor
     · -- the config word's first byte in the slot, or the slot's in the word
       refine Classical.byContradiction fun hc => ?_
@@ -399,7 +409,7 @@ theorem ARep.coll (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.C
       have hl := h.low; omega
 
 theorem ARep.gcPre (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.Cfg) {o : Op}
-    (hc : Can true c.toEnv K A.s o) (hm : o.marked = true) : GcPre c.T o (full A.s m) m ∧ Single m := by
+    (hc : Can true c.toEnv K A.s o) (hm : o.marked = true) : GcPre c.G o (full A.s m) m ∧ Single m := by
   have hr : reads A.s o = [] := by cases o <;> first | rfl | cases hm
   obtain ⟨r1, r2⟩ := reads_local h.agree hc.ok hc.uses
   have cr : ∀ b ∈ cfgWords, read64 m.mem b = read64 A.s.mem b := fun b hb => h.cfgRead hg hb
@@ -407,7 +417,7 @@ theorem ARep.gcPre (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.
   · rw [r1, r2, hr, List.nil_append] at hp
     have w := hc.wr p hp i hi
     have := h.out hz w.1
-    exact ⟨⟨this.2, w.2⟩, this.1, hc.cfg rfl p hp i hi⟩
+    exact ⟨⟨this.2, fun g => w.2 g.1⟩, this.1, hc.cfg rfl p hp i hi⟩
   · have mk := hc.marks rfl
     have e : ∀ v, v ∈ uses o → okReg v → vget m v = A.s.reg v := fun v hv ho => h.regs v ho (hc.uses v hv)
     have ok := hc.ok
@@ -425,17 +435,18 @@ theorem ARep.gcPre (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.
 
 theorem ARep.gcPost (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) {o : Op} {s' s0' : S} {m' : X}
     (hm : o.marked = true) (ag : Agree (kdef (defs o) K) c.O s' s0')
-    (held : ∀ x, Held c m x → s0'.mem x.toNat = m.mem x.toNat) (hp : GcPost c.T (kO o) s0' m m') :
+    (held : ∀ x, Held c m x → s0'.mem x.toNat = m.mem x.toNat) (hT : ∀ x, c.T x → s0'.mem x.toNat = m.mem x.toNat)
+    (hp : GcPost c.G (kO o) s0' m m') :
     ARep c (kAfter o K) { A with s := outS o s' } m' := by
   have out : ∀ x, ((∀ v, spilled v = true → 8 ≤ (x - vslot m v).toNat) ∧ 40 ≤ (x - (m.reg 4 - 40)).toNat) →
-      ¬ c.T x → m'.mem x.toNat = s0'.mem x.toNat := fun x hx hT =>
+      ¬ c.G x → m'.mem x.toNat = s0'.mem x.toNat := fun x hx hT =>
     hp.mem x ⟨by rw [hp.keeps.1]; exact hx.2, hT⟩ fun v hv => by rw [vslot_regs hp.keeps.2.1]; exact hx.1 v hv
   refine h.finish (ag.out o) (fun v hv hk => by rw [outS_reg]; exact hp.regs v hv hk) ?_ hp.keeps.1 hp.keeps.2.1 hp.keeps.2.2
-    (fun x hx => by rw [outS_mem]; exact out x (h.out hz hx.1) hx.2)
-    (fun x hx => ?_)
+    (fun x hx => by rw [outS_mem]; exact out x (h.out hz hx.1) fun g => hx.2 g.1)
+    (fun x hx => ?_) (fun x hx => by rw [out x (h.out hz hx.2.2) fun g => g.2 hx]; exact hT x hx.1)
   · unfold outS; rw [hm]; exact clobbered _ _
   · have hl := h.low
-    rw [out x ⟨hx.2.2, hx.red h hz⟩ fun ht => by have := ha x ht; have := hx.1; have := hx.2.1; omega]
+    rw [out x ⟨hx.2.2, hx.red h hz⟩ fun ht => by have := ha x ht.1; have := hx.1; have := hx.2.1; omega]
     exact held x hx
 end
 
@@ -444,10 +455,10 @@ theorem lift_gc {o : Op} {code : List UInt8} (hm : o.marked = true) (hI : ImplG 
   have I := SegP.pre (P' := LiftPre true o) hI fun m ⟨c, K, A, s', hA, hz, ha, hg, hc, hst⟩ => by
     obtain ⟨s0', h0, _⟩ := full_step hA hc hst
     have := hA.gcPre hz ha (hg rfl) hc hm
-    exact ⟨this.2, c.T, _, _, h0, this.1⟩
+    exact ⟨this.2, c.G, _, _, h0, this.1⟩
   refine I.mono fun m m' _ H c K A s' hA hz ha hg hc hst => ?_
-  obtain ⟨s0', h0, ag, _, _, held⟩ := full_step hA hc hst
-  exact hA.gcPost hz ha hm ag held (H _ _ _ h0 (hA.gcPre hz ha (hg rfl) hc hm).1)
+  obtain ⟨s0', h0, ag, _, _, held, hT⟩ := full_step hA hc hst
+  exact hA.gcPost hz ha hm ag held hT (H _ _ _ h0 (hA.gcPre hz ha (hg rfl) hc hm).1)
 
 theorem ImplA.toG {k : Nat → Bool} {o : Op} {code : List UInt8} (h : ImplA k o code) : ImplG k o code :=
   SegP.pre h fun _ hp => hp.2
@@ -461,9 +472,9 @@ theorem lift_gcK {o : Op} {pre post : List UInt8} (hm : o.marked = true) (hI : I
     (hap : c.Apart) (hg : c.Cfg) (hc : Can true c.toEnv K A.s o) (hst : step A.s o = .next s') :
     Reaches code base (fun m' => m'.rip = a + (pre ++ eCallTo off ++ post).length ∧
       ARep c (kAfter o K) { A with s := outS o s' } m') m := by
-  obtain ⟨s0', h0, ag, _, _, held⟩ := full_step hA hc hst
-  exact (hI off code rest rest' base a T h1 h2 hb hd hT hbT hdT ha m c.T _ s0' hr h0 (hA.gcPre hz hap hg hc hm).1).mono
-    fun m' ⟨r, H⟩ => ⟨r, hA.gcPost hz hap hm ag held H⟩
+  obtain ⟨s0', h0, ag, _, _, held, hT'⟩ := full_step hA hc hst
+  exact (hI off code rest rest' base a T h1 h2 hb hd hT hbT hdT ha m c.G _ s0' hr h0 (hA.gcPre hz hap hg hc hm).1).mono
+    fun m' ⟨r, H⟩ => ⟨r, hA.gcPost hz hap hm ag held hT' H⟩
 
 /-! ## Branches and checks -/
 
@@ -475,6 +486,7 @@ theorem ARep.frame {c : Ctx} {K : Nat → Bool} {A : Act} {m m' : X} {s' s0' : S
   h.finish ag hv (hf.sub ag.cc ag.v) hfr.1 hfr.2.1 hfr.2.2.1
     (fun x hx => by have := h.out hz hx.1; rw [hm]; exact hfr.2.2.2 x this.1 (red16 this.2))
     (fun x hx => hfr.2.2.2 x hx.2.2 (red16 (hx.red h hz)))
+    (fun x hx => by have := h.out hz hx.2.2; exact hfr.2.2.2 x this.1 (red16 this.2))
 
 theorem branch_mem {s s' : S} {o : Op} (hn : o.isStore = false) (h : step s o = .next s' ∨ step s o = .jump s') :
     s'.mem = s.mem := by

@@ -41,6 +41,11 @@ theorem writeN_stack {M : Nat → UInt8} {a v : UInt64} {n : Nat} (hO : ∀ i : 
     {x : UInt64} (hx1 : c.lo ≤ x.toNat) (hx2 : x.toNat < c.hi) : writeN M a v n x.toNat = M x.toNat :=
   writeN_other _ _ _ _ x (outside fun i hi e => by have := (hO i hi).1; rw [e] at this; omega)
 
+/-- A write of the program's bytes misses the tables. -/
+theorem writeN_T {M : Nat → UInt8} {a v : UInt64} {n : Nat} (hO : ∀ i : Nat, i < n → c.O (a + i.toUInt64))
+    {x : UInt64} (hx : c.T x) : writeN M a v n x.toNat = M x.toNat :=
+  writeN_other _ _ _ _ x (outside fun i hi e => by have := (hO i hi).2; rw [e] at this; exact this hx)
+
 /-- A store of `n` of the program's bytes at `a`: the spec's memory gets the same store. -/
 theorem ARep.window {a v : UInt64} {n : Nat} (h : ARep c k A m) (hO : ∀ i : Nat, i < n → c.O (a + i.toUInt64))
     (hr : m'.reg = m.reg) (hf : Fl m' = Fl m) (hm : m'.mem = writeN m.mem a v n) :
@@ -68,6 +73,7 @@ theorem ARep.window {a v : UInt64} {n : Nat} (h : ARep c k A m) (hO : ∀ i : Na
       · exact h.heap x hx.1 hx.2, rfl, rfl⟩
     (fun _ _ _ => rfl) (h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2) (by rw [hr]) (by rw [hr]) (by rw [hr]) (fun _ _ => rfl)
     (fun x hx => by rw [hm]; exact writeN_stack hO (by have := hx.1; omega) hx.2.1)
+    (fun x hx => by rw [hm]; exact writeN_T hO hx.1)
   exact F.mono fun u _ hu => by simpa [kdef] using hu
 end
 
@@ -242,6 +248,7 @@ theorem ARep.windowJ {a v : UInt64} {n : Nat} {M : Nat → UInt8} (h : ARep c k 
     (fun _ _ _ => rfl) (h.flags.same rfl rfl hf.1 hf.2.1 hf.2.2.2) (by rw [hr]) (by rw [hr]) (by rw [hr]) (fun _ _ => rfl)
     (fun x hx => by
       rw [hm, writeN_stack hO (by have := hx.1; omega) hx.2.1]; exact hj x (red16 (hx.red h hz)))
+    (fun x hx => by rw [hm, writeN_T hO hx.1]; exact hj x (red16 (h.out hz hx.2.2).2))
   exact F.mono fun u _ hu => by simpa [kdef] using hu
 end
 

@@ -113,6 +113,15 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .setCenv q => hasB code base a (setCenvT q) b
   | .getCenv d => hasB code base a (getCenvT d) b
   | .copyArgs => hasB code base a copyArgsT b
+  | .setjmp => let k := relAt code base (a + 6)
+    let t := ((a : Int) + 10 + k).toNat
+    rel32B k && hasB code base a (setjmpT k) b && hasB code base t hPushT (t + hPushT.length)
+  | .longjmp => let k := relAt code base (a + 66)
+    let t := ((a : Int) + 70 + k).toNat
+    rel32B k && hasB code base a (longjmpT k) b && hasB code base t hPopT (t + hPopT.length)
+  | .clearH => let k := relAt code base (a + 1)
+    let t := ((a : Int) + 5 + k).toNat
+    rel32B k && hasB code base a (clearT k) b && hasB code base t hPopT (t + hPopT.length)
   | .other _ => true
 
 def padB (code : Array UInt8) (base a b : Nat) : Bool :=
@@ -204,6 +213,9 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
   | yield =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, _, rel32B_sound h.1, by omega, hasB_sound h.2⟩
+  | setjmp | longjmp | clearH =>
+    simp only [insB, Bool.and_eq_true] at h
+    exact ⟨_, rel32B_sound h.1.1, hasB_sound h.1.2, _, hasB_sound h.2⟩
   | other _ => trivial
 
 /-- The check is right. -/

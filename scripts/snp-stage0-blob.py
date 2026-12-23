@@ -6,14 +6,14 @@ builder under stage 0").
       print the kernel's file offset and size: the bytes the UEFI builder's stub copies to
       0x100000 (boot-uefi-x64 EMIT-UEFI-ENTRY-STUB: lea rsi,[rip+K]; mov rdi,0x100000;
       mov ecx,SIZE; cld; rep movsb), found by that instruction sequence and checked against it
-  snp-stage0-blob.py assemble SHIM BUILDER.efi INPUTS.tar OUT.blob [PAD]
-      OUT = SHIM zero-padded to PAD (default 0x10000) + the kernel + INPUTS, byte for byte
+  snp-stage0-blob.py assemble SHIM BUILDER.efi OUT.blob [PAD]
+      OUT = SHIM zero-padded to PAD (default 0x10000) + the kernel, byte for byte
   snp-stage0-blob.py ram-mb BUILDER.efi.layout
       print the RAM the builder's layout is drawn for (:RAM-END), in MB: the guest's -m
 
-Nothing here changes a byte of the kernel or the archive: the blob holds the kernel exactly as
-builder.efi carries it (the PE file is only its container now) and the archive as
-make-builder-input.py wrote it.
+Nothing here changes a byte of the kernel: the blob holds it exactly as builder.efi carries it
+(the PE file is only its container now).  A release's inputs are not in the blob: the builder
+reads them from fw_cfg and checks them against HOST_DATA (lib/bare-build-host.lisp).
 """
 import re
 import struct
@@ -74,20 +74,19 @@ def main():
         if not m:
             sys.exit("snp-stage0-blob: no :RAM-END in " + sys.argv[2])
         print(int(m.group(1), 16) >> 20)
-    elif len(sys.argv) in (6, 7) and sys.argv[1] == "assemble":
+    elif len(sys.argv) in (5, 6) and sys.argv[1] == "assemble":
         shim = open(sys.argv[2], "rb").read()
         b = open(sys.argv[3], "rb").read()
-        inputs = open(sys.argv[4], "rb").read()
-        pad = int(sys.argv[6], 0) if len(sys.argv) == 7 else PAD
+        pad = int(sys.argv[5], 0) if len(sys.argv) == 6 else PAD
         if len(shim) > pad:
             sys.exit("snp-stage0-blob: the shim is %d bytes, more than the pad %#x" % (len(shim), pad))
         off, size = kernel_range(b)
-        blob = shim + bytes(pad - len(shim)) + b[off:off + size] + inputs
+        blob = shim + bytes(pad - len(shim)) + b[off:off + size]
         if len(blob) > BLOB_CAP:
             sys.exit("snp-stage0-blob: %d bytes, more than stage 0's %d MB" % (len(blob), BLOB_CAP >> 20))
-        open(sys.argv[5], "wb").write(blob)
-        print("%s: %d bytes = shim %d (pad %#x) + kernel %d + inputs %d"
-              % (sys.argv[5], len(blob), len(shim), pad, size, len(inputs)))
+        open(sys.argv[4], "wb").write(blob)
+        print("%s: %d bytes = shim %d (pad %#x) + kernel %d"
+              % (sys.argv[4], len(blob), len(shim), pad, size))
     else:
         sys.exit(__doc__)
 

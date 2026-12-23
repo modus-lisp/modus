@@ -899,9 +899,8 @@
       (uefi-emit-add-rsp buf frame))))
 
 ;;; THE ATTESTED BUILDER'S INPUTS slot: [*UEFI-CORE-ADDR*, + *UEFI-INPUTS-CAP*).  The builder
-;;; runs under our own SEV-SNP launch firmware (scripts/snp-stage0.lisp), never under UEFI: the
-;;; stage-0 entry shim (scripts/snp-stage0-builder.lisp) copies the archive here, refusing a
-;;; larger one, and writes its size into the loader record at #x1B0C0.. (docs/snp-stage0.md).
+;;; runs under our own SEV-SNP launch firmware (scripts/snp-stage0.lisp), never under UEFI; its
+;;; own code copies the archive here from fw_cfg, refusing a larger one (lib/bare-build-host.lisp).
 ;;; Through a0e9422f the stub could also copy it out of a `.inputs' PE section under OVMF's
 ;;; measured direct boot (EMIT-UEFI-INPUTS-FROM-IMAGE); that route is gone.
 (defvar *uefi-inputs-cap* #x02A00000 "The archive slot's size: a larger archive is refused.")

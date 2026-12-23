@@ -175,8 +175,8 @@
   (values (= (mem-ref #x6F060 :u32) 1) (%gc-read64 #x10000050) (%gc-read64 #x6F058)))
 ")
 ;; THE ATTESTED BUILDER'S LAYOUT (mvm/build-uefi-builder.lisp binds *X64-BUILDER-HEAP-P* T): it
-;; a 2.5 GB SEV-SNP guest (stage 0, docs/snp-stage0.md), every address fixed, everything
-;; identity-mapped (no firmware-page remap of the JIT arena).  2.5 GB, because q35 gives RAM in
+;; a 2.6 GB SEV-SNP guest (stage 0, docs/snp-stage0.md), every address fixed, everything
+;; identity-mapped (no firmware-page remap of the JIT arena).  That size, because q35 gives RAM in
 ;; one run from 0 only up to 2.75 GB (its MMCONFIG window is at 0xB0000000; with more, RAM below
 ;; 4 GB stops at 2 GB).  Until 2026-12-16 it was 1 GB (two 316 MB semispaces, a rented server's
 ;; size): five of the eight release artifacts ran out of heap or collected for two hours in it.
@@ -184,25 +184,27 @@
 ;;   0x00100000..0x03000000  the image (the stub's copy; 47 MB at most)
 ;;   0x03000000..0x03200000  the static region (MAKE-STATIC-VECTOR: natrium's fixed memory;
 ;;                           every x64 CL image's, from *CL-REPL-RPI-CORE-SOURCE*)
-;;   0x03200000..0x05C00000  the input archive, copied in by the stage-0 shim (42 MB at most)
+;;   0x03200000..0x05C00000  unused (the input archive's slot until it moved above the heap)
 ;;   0x05C00000..0x09C00000  the JIT arena (64 MB; translate-x64 bumps through it)
 ;;   0x09C00000..0x0C000000  the stack (top 0x0C000000, 32 MB, its guard and IST below)
 ;;   0x0C000000..0x0C600000  the NIC: the SNP shared 2 MB, net and virtio state (arch-x86-cl)
 ;;   0x0FD00000..0x10000000  handler frames and the I/O scratch pages (as every x64 image)
 ;;   0x10000000..0x9C000000  the heap: two ~1112 MB semispaces under a 16 MB guard
 ;;   0x9C000000..~0x9EA10000 the collector's metadata (page descriptors, start + kind bitmaps)
-;;   0xA0000000              the end of RAM (*X64-BUILDER-RAM-END*: the shim's, and QEMU's -m)
+;;   0xA0000000..0xA8000000  the input archive (128 MB at most), copied in from fw_cfg and checked
+;;                           against HOST_DATA by the image (lib/bare-build-host %AB-TAKE-INPUTS)
+;;   0xA8000000              the end of RAM (*X64-BUILDER-RAM-END*: the shim's, and QEMU's -m)
 ;; The image checks the map it was handed against this table before it builds
 ;; (lib/bare-build-host %AB-CHECK-MEMMAP).
 (defvar *x64-builder-heap-p* nil)
 ;; ... and its image: the builder tooling, the RAM file system, the autorun (set by the head)
 (defvar *x64-builder-image-p* nil)
 (defun %x64-core-addr ()
-  (cond (*x64-builder-heap-p* #x03200000) (*x64-big-heap-p* #x38000000) (t #x20000000)))
+  (cond (*x64-builder-heap-p* #xA0000000) (*x64-big-heap-p* #x38000000) (t #x20000000)))
 (defun %x64-jit-arena-lo () (if *x64-builder-heap-p* #x05C00000 #x30000000))
 (defun %x64-jit-arena-hi () (+ (%x64-jit-arena-lo) (if *x64-builder-heap-p* #x04000000 #x08000000)))
 (defvar *x64-builder-heap-end* #x9C000000)
-(defvar *x64-builder-ram-end* #xA0000000)
+(defvar *x64-builder-ram-end* #xA8000000)
 (defvar *x64-builder-stack-top* #x0C000000)
 ;; :I386 — the bare-metal 32-bit x86 QEMU-pc image (mvm/build-i386-cl-repl.lisp).
 ;; Same thin-head contract as :X64, and the same console: translate-i386's bare
@@ -4420,9 +4422,10 @@
 "
                        (subseq *cli-arch-kernel-epilogue* at)))))
 
-;;; THE ATTESTED BUILDER (mvm/build-uefi-builder.lisp sets *X64-BUILDER-IMAGE-P*): before
-;;; the REPL, mount the input archive the UEFI stub read and run its /build/main.lisp
-;;; (lib/bare-build-host.lisp %AB-AUTORUN).  Unset, every image is unchanged.
+;;; THE ATTESTED BUILDER (mvm/build-uefi-builder.lisp sets *X64-BUILDER-IMAGE-P*): the attested
+;;; round (lib/bare-build-host.lisp %AB-AUTORUN) INSTEAD of the REPL.  %AB-STOP does not return:
+;;; the serial port is the host's, and a REPL on it would let the host ask the PSP for a report
+;;; over any REPORT_DATA under this image's measurement.  Unset, every image is unchanged.
 (when *x64-builder-image-p*
   (let* ((old "  ;; --- the REPL (lib/serial-repl.lisp) ------------------------------------")
          (at (search old *cli-arch-kernel-epilogue*)))
@@ -4432,6 +4435,7 @@
                        (%lisp-spin-form "k-autorun")
                        "  (handler-case (%ab-autorun)
     (t (c) (write-string-serial \"AB-AUTORUN-DIED\") (write-char-serial 10)))
+  (%ab-stop)
 "
                        (subseq *cli-arch-kernel-epilogue* at)))))
 
@@ -5738,20 +5742,20 @@
   (when (equal (sb-ext:posix-getenv "MODUS_X64_GC_POISON") "1")
     (setf modus.mvm.x64::*x64-gc-poison* t)
     (format t "~&;; GC POISON: evacuated semispaces are filled with #xDEADDEADDEADDE01~%"))
-  ;; the attested builder's 2.5 GB layout (see %X64-CORE-ADDR): heap to *X64-BUILDER-HEAP-END*,
-  ;; the stack BELOW the heap (top 0x0C000000), the archive at 0x03200000, the JIT arena at
+  ;; the attested builder's layout (see %X64-CORE-ADDR): heap to *X64-BUILDER-HEAP-END*,
+  ;; the stack BELOW the heap (top 0x0C000000), the archive at 0xA0000000, the JIT arena at
   ;; 0x05C00000 identity-mapped (*UEFI-ARENA-IDENTITY*: no firmware pages, no remap -- under
   ;; SNP a remapped PDE would also need the C-bit); the kind bitmap's delta covers the start
-  ;; bitmap (heap/128, ~18 MB) and the free list below it.  Stage 0's entry shim copies the
-  ;; inputs into their slot (no file system is read) and leaves a memory map at 0x70000.
+  ;; bitmap (heap/128, ~18 MB) and the free list below it.  Stage 0's entry shim leaves a memory
+  ;; map at 0x70000; the image copies the inputs into their slot itself (no file system is read).
   (when cl-user::*x64-builder-heap-p*
     (setf modus.mvm::*x64-stack-top-override* cl-user::*x64-builder-stack-top*
           modus.mvm::*x64-heap-end-override* cl-user::*x64-builder-heap-end*
           modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)
           modus.mvm::*uefi-arena-va* (cl-user::%x64-jit-arena-lo)
           modus.mvm::*uefi-arena-identity* t
-          ;; the inputs' slot: the shim refuses an archive larger than this
-          modus.mvm::*uefi-inputs-cap* (- (cl-user::%x64-jit-arena-lo) (cl-user::%x64-core-addr))
+          ;; the inputs' slot: the image refuses an archive larger than this
+          modus.mvm::*uefi-inputs-cap* (- cl-user::*x64-builder-ram-end* (cl-user::%x64-core-addr))
           modus.mvm::*uefi-memmap-save-at* #x70000
           modus.mvm.x64::*mcgc-kindbitmap-delta* #x1800000
           modus.mvm.x64::*x64-bare-hstack-big-force* t
@@ -5768,7 +5772,7 @@
     (let ((lo (cl-user::%x64-jit-arena-lo)) (hi (cl-user::%x64-jit-arena-hi)))
       (setf (fdefinition 'modus.mvm.x64::%x64-bare-jit-lo) (lambda () lo)
             (fdefinition 'modus.mvm.x64::%x64-bare-jit-hi) (lambda () hi)))
-    (format t "~&;; BUILDER HEAP (2.5 GB): heap to ~X, stack top ~X, archive at ~X, JIT arena ~X..~X~%"
+    (format t "~&;; BUILDER HEAP: heap to ~X, stack top ~X, archive at ~X, JIT arena ~X..~X~%"
             cl-user::*x64-builder-heap-end* cl-user::*x64-builder-stack-top*
             (cl-user::%x64-core-addr) (cl-user::%x64-jit-arena-lo) (cl-user::%x64-jit-arena-hi))
     ;; the two things a size change breaks silently: the start bitmap (and the free list after
@@ -5777,9 +5781,9 @@
                 (- modus.mvm.x64::*mcgc-kindbitmap-delta* #x100000))
       (error "builder layout: the kind bitmap's delta ~X is too small for this heap"
              modus.mvm.x64::*mcgc-kindbitmap-delta*))
-    (unless (<= (modus.mvm::x64-mcgc-meta-end) cl-user::*x64-builder-ram-end*)
-      (error "builder layout: the collector's metadata ends at ~X, past the RAM's end ~X"
-             (modus.mvm::x64-mcgc-meta-end) cl-user::*x64-builder-ram-end*)))
+    (unless (<= (modus.mvm::x64-mcgc-meta-end) (cl-user::%x64-core-addr))
+      (error "builder layout: the collector's metadata ends at ~X, in the input archive's slot ~X"
+             (modus.mvm::x64-mcgc-meta-end) (cl-user::%x64-core-addr))))
   (when (and cl-user::*x64-big-heap-p* (not cl-user::*x64-builder-heap-p*))
     (setf modus.mvm::*x64-heap-end-override* #x2C000000
           modus.mvm::*uefi-core-addr* (cl-user::%x64-core-addr)

@@ -8,20 +8,23 @@
 ;;;;     %BUILDER-BUILD-IMAGE, which lib/load-mvm.lisp's HOST-BUILD-IMAGE calls on a
 ;;;;     modus host.  It needs the runtime JIT, so the JIT is on;
 ;;;;   - a file system for the build: lib/bare-build-host.lisp, a RAM file system
-;;;;     behind cl-fileio's *CAB-CALL* seam, filled from one ustar archive that follows the
-;;;;     kernel in the stage-0 blob (scripts/snp-stage0-builder.sh), so the launch measurement
-;;;;     covers it; the entry shim copies it to its slot.  No file system is read at all;
-;;;;   - at boot, before the REPL, the attested round (lib/bare-build-host.lisp's head):
-;;;;     hash the archive, run its /build/build.conf, write the manifest, ask for the SNP
+;;;;     behind cl-fileio's *CAB-CALL* seam, filled from one ustar archive the image takes from
+;;;;     fw_cfg and checks against its own report's HOST_DATA.  No file system is read at all;
+;;;;   - at boot, instead of the REPL, the attested round (lib/bare-build-host.lisp's head):
+;;;;     check the archive, build one target of its recipe, write the manifest, ask for the SNP
 ;;;;     report, and serve the results over HTTP.
 ;;;;
-;;;; Memory: a fixed layout for a 2.5 GB guest (build-cl-repl-common *X64-BUILDER-HEAP-P*):
-;;;; two ~1112 MB semispaces, the archive, JIT arena and stack below the heap.  It needs RAM to
-;;;; 0xA0000000, so QEMU -m 2560; OUT.layout says so (:RAM-END), and the round scripts read it.
+;;;; LONG-LIVED: nothing here names a release.  One builder, one ROM and one launch measurement
+;;;; build every release whose scripts run on this image's Lisp (docs/attested-release.md).
+;;;;
+;;;; Memory: a fixed layout for a 2.6 GB guest (build-cl-repl-common *X64-BUILDER-HEAP-P*):
+;;;; two ~1112 MB semispaces, JIT arena and stack below the heap, the archive above it.  It needs
+;;;; RAM to 0xA8000000, so QEMU -m 2688; OUT.layout says so (:RAM-END), and the scripts read it.
 ;;;;
 ;;;;   sbcl --dynamic-space-size 16384 --script mvm/build-uefi-builder.lisp
 ;;;;   MODUS_CL_REPL_OUT  output path (default /tmp/modus-uefi-builder.efi)
-;;;; Run: scripts/stage0-attested-build.sh (the whole round under stage 0 on a local SNP host).
+;;;; Then scripts/make-attested-builder.sh (blob, ROM, measurement) and
+;;;; scripts/stage0-attested-build.sh (one target's round under stage 0 on a local SNP host).
 ;;;; The PE file is a container: scripts/snp-stage0-blob.py cuts the kernel out of it, and
 ;;;; stage 0, not UEFI, starts the builder.  (Booted from UEFI it is a plain, non-SNP boot with
 ;;;; no inputs; the OVMF measured-boot route ended after a0e9422f, docs/attested-release.md.)
@@ -43,7 +46,7 @@
 ;; An SEV-SNP guest image (build-uefi-cl-repl sets SNP mode for the builder; it runs on a
 ;; plain machine too: the shim finds no SNP and the image says "no-snp" where it would ask for
 ;; a report), with the NIC drivers in but not started at boot: lib/bare-build-host.lisp brings
-;; the network up after the build, with the address the inputs name, and serves the results.
+;; the network up after the build, with the address the host names, and serves the results.
 (%builder-setenv-default "MODUS_NET_BUILD" "1")
 (%builder-setenv-default "MODUS_NET_NOAUTO" "1")
 (%builder-setenv-default "MODUS_NET_NOFETCH" "1")
@@ -107,8 +110,8 @@
     (let ((*print-base* 16) (*print-radix* t))
       (format o "~S~%"
               (list :kernel-load #x100000
-                    :core-addr modus.mvm::*uefi-core-addr*
-                    :inputs-cap modus.mvm::*uefi-inputs-cap*
+                    :inputs-at modus.mvm::*uefi-core-addr*   ; the image's own business: the shim
+                    :inputs-cap modus.mvm::*uefi-inputs-cap* ; and the scripts only report them
                     :stack-top modus.mvm::*x64-stack-top-override*
                     :heap-end modus.mvm::*x64-heap-end-override*
                     :ram-end cl-user::*x64-builder-ram-end*  ; the RAM the layout is drawn for

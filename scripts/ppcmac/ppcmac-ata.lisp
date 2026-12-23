@@ -8,6 +8,10 @@
 ;;;; Data arrives in memory order through a halfword load, so a big-endian read is
 ;;;; (first byte)*256 + second.  IDENTIFY's words are little-endian: byte pairs swapped.
 ;;;;
+;;;; Open Firmware leaves Kauai's memory decoding OFF (PCI command #x0004 on a PowerBook6,4): a
+;;;; touch of its registers then is a bus error.  KAUAI-ENABLE turns it on first, as Linux's
+;;;; core99_ata100_enable does with the Uni-N clock, and sets PIO mode 0 timing.
+;;;;
 ;;;; The only commands here are IDENTIFY DEVICE (#xEC), READ SECTORS (#x20) and READ SECTORS EXT
 ;;;; (#x24): %ATA-COMMAND refuses any other.  Interrupts stay off at the device (nIEN); every
 ;;;; wait has a deadline and signals an error past it.
@@ -22,13 +26,41 @@
       (let ((base (mac-boot-info 64)) (size (mac-boot-info 68)))
         (and pa (plusp size) (<= base pa) (< pa (+ base size)) (+ #x0A000000 (- pa base))))))
 
+(defun %ata-swap32 (v)
+  (logior (ash (logand v #xFF) 24) (ash (logand (ash v -8) #xFF) 16)
+          (ash (logand (ash v -16) #xFF) 8) (logand (ash v -24) #xFF)))
+
+(defun %kauai-cfg (n off)
+  "The PA of config register OFF of node N, a device on its Uni-N bridge's own bus, selected."
+  (let* ((bridge (first (dt-words (dtn-parent n) "reg")))
+         (slot (mod (floor (first (dt-words n "reg")) 2048) 32))
+         (ca (logior (ash 1 slot) off)))
+    (dotimes (i 50 (error "ata: Uni-N config address did not stick"))
+      (modus-int::ppcmac-phys-out32 (+ bridge #x800000) (%ata-swap32 ca))
+      (when (= (%ata-swap32 (modus-int::ppcmac-phys-in32 (+ bridge #x800000))) ca)
+        (return (+ bridge #xC00000 (logand off 4)))))))
+
+(defun kauai-enable (n)
+  "Make node N's registers safe to touch; its register block's VA, or NIL."
+  (let ((va (%ata-pa->va (dt-pci-mem n))))
+    (when (and va (logtest (modus-int::ppcmac-phys-in32 #xF8000020) #x10))   ; Uni-N's ATA-100 clock
+      (let ((cmd (mod (%ata-swap32 (modus-int::ppcmac-phys-in32 (%kauai-cfg n 4))) 65536)))
+        (unless (logtest cmd 2)
+          (modus-int::ppcmac-phys-out32 (%kauai-cfg n 4) (%ata-swap32 (logior cmd 2)))
+          (setq cmd (%ata-swap32 (modus-int::ppcmac-phys-in32 (%kauai-cfg n 4)))))
+        ;; the cell enabled and out of reset (its FCR's low bits), as the firmware leaves it
+        (when (and (logtest cmd 2) (= (logand (modus-int::ppcmac-in32le va) 3) 3))
+          (modus-int::ppcmac-out32le (+ va #x2200) #x08000A92)                 ; PIO mode 0
+          (modus-int::ppcmac-sync)
+          va)))))
+
 (defun ata-controllers ()
   "((NAME . TASKFILE-VA) ...) from the firmware's device tree."
   (let ((out nil))
     (dolist (n (dt-all) (nreverse out))
       (let* ((kind (dt-string n "compatible"))
              (pa (cond ((equal kind "kauai-ata")
-                        (let ((b (dt-pci-mem n))) (and b (+ b #x2000))))
+                        (and (kauai-enable n) (+ (dt-pci-mem n) #x2000)))
                        ((and kind (search "ata" kind) (dtn-parent n) (dt-pci-mem (dtn-parent n)))
                         (let ((r (dt-words n "reg")))
                           (and r (+ (dt-pci-mem (dtn-parent n)) (first r)))))))

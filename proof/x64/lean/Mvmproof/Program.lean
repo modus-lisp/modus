@@ -71,7 +71,7 @@ inductive Ins where
   frame-free traps (`#x100`-`#x2FF`, the frame is allocated whole at entry).  `one`: the
   translator emits a one-byte no-op for it, else no code at all. -/
   | skip (one : Bool)
-  /-- a window word's opcode (`Tls.lean`) -/
+  /-- a window or CPU word's opcode, `atomic-xchg`, `fence` (`Tls.lean`) -/
   | tls (o : TOp)
   /-- `fn-addr Vd`: function `g`'s tagged address -/
   | fnAddr (d g : Nat)
@@ -258,8 +258,8 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   /-- the window's bytes are the program's (not the stack's, not the collector's tables) -/
   | tls {f pc z A K R F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.tls o) →
       o.ok → (∀ v ∈ o.uses, K v = false) →
-      (∀ i : Nat, i < (o.span A.s).2 → E.O (E.fs + (o.span A.s).1 + i.toUInt64)) →
-      Runs E P gc f (pc + 1) z { A with s := stepT E.fs A.s o } (kT o K) R → Runs E P gc f pc z A K R
+      (∀ i : Nat, i < (o.span E.fs E.gs A.s).2 → E.O ((o.span E.fs E.gs A.s).1 + i.toUInt64)) →
+      Runs E P gc f (pc + 1) z { A with s := stepT E.fs E.gs A.s o } (kT o K) R → Runs E P gc f pc z A K R
   /-- `w` is `g`'s tagged address; the `or` that tags it changes the flags -/
   | fnAddr {f pc z A K R F d g w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fnAddr d g) →
       okReg d → P.ptr w = some g →

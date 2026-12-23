@@ -321,24 +321,137 @@ theorem seg_storeTF {a v w : Nat} (ha : okReg a) (hv : okReg v) (hw : w < 4) :
       obtain ⟨rg, fl, mem⟩ := H hso hrd'.clear8 hrd'.clear16
       exact ⟨rg, fl, _, junk2 m _ _, mem⟩
 
+/-! ## The CPU's words, the exchange, the fence -/
+
+theorem fetch_gs {r p : Nat} (hp : phys r = some p) (here off : Nat) (h : off < 65536) (rest : List UInt8) :
+    fetch here (([0x65, rexW p 0, 0x8B, modrm 0 p 4, 0x25] ++ le32 off) ++ rest) = some (.loadGsAbs p (UInt64.ofNat off), 9) ∧
+    fetch here (([0x65, rexW p 0, 0x89, modrm 0 p 4, 0x25] ++ le32 off) ++ rest) = some (.storeGsAbs (UInt64.ofNat off) p, 9) := by
+  have e1 := rd32_le32n off (by omega) rest
+  have e2 := sx32_small (n := off) (by omega)
+  have key : ∀ f : Nat × UInt64 → Instr × Nat, ((rd32 (le32 off ++ rest)).map fun d => (p, sx32 d)).map f = some (f (p, UInt64.ofNat off)) := fun f => by
+    rw [e1]; simp only [Option.map_some, e2]
+  unfold phys at hp; split at hp <;> cases hp <;> 
+    exact ⟨key fun (d, a) => (.loadGsAbs d a, 9), key fun (d, a) => (.storeGsAbs a d, 9)⟩
+
+theorem fetch_mfence (here : Nat) (rest : List UInt8) : fetch here ([0x0F, 0xAE, 0xF0] ++ rest) = some (.mfence, 3) := rfl
+
+theorem fetch_xchgM {v b : Nat} (hb : phys v = some b ∨ b = 13) (here : Nat) (rest : List UInt8) :
+    fetch here (eXchgM b 0 ++ rest) = some (.xchgM b 0 0, (eXchgM b 0).length) := by
+  rcases hb with hb | rfl
+  · unfold phys at hb; split at hb <;> cases hb <;> rfl
+  · rfl
+
+theorem seg_xchgM {v b : Nat} (hb : phys v = some b ∨ b = 13) : Seg (eXchgM b 0) (fun m m' =>
+    m'.reg = upd m.reg 0 (read64 m.mem (m.reg b)) ∧ Fl m' = Fl m ∧ m'.mem = writeN m.mem (m.reg b) (m.reg 0) 8) :=
+  Seg.oneX (fun h r => fetch_xchgM hb h r) (fun _ => ⟨_, .xchgM⟩) (fun _ _ hx => by cases hx; rfl) fun m m' hx => by
+    cases hx
+    have e : m.reg b + 0 = m.reg b := UInt64.add_zero _
+    refine ⟨?_, rfl, ?_⟩
+    · show upd _ _ (read64 _ (m.reg b + 0)) = _; rw [e]
+    · show write64 _ (m.reg b + 0) _ = _; rw [e]; rfl
+
+/-- What the exchange leaves: the old word in RAX. -/
+def XOut (a v : UInt64) (m m' : X) : Prop :=
+  m'.reg = upd m.reg 0 (read64 m.mem a) ∧ Fl m' = Fl m ∧ ∃ M, Junk m M ∧ m'.mem = writeN M a v 8
+
+theorem read_clear {M : Nat → UInt8} {a b w : UInt64} (h : Clear a 8 b) : read64 (write64 M b w) a = read64 M a :=
+  read64_agree fun i hi => write64_other _ _ _ _ (h i hi)
+
+/-- The exchange at `[r13]`, R13 pushed around it. -/
+theorem xchg_wrap {a : Nat} {m mB mC m' : X} {w : UInt64} (hrd : Readable m (vget m a) 8)
+    (rB : mB.reg = upd (upd m.reg 4 (m.reg 4 - 8)) 13 (vget m a)) (memB : mB.mem = write64 m.mem (m.reg 4 - 8) (m.reg 13))
+    (rC : mC.reg = upd mB.reg 0 (read64 mB.mem (mB.reg 13))) (memC : mC.mem = writeN mB.mem (mB.reg 13) w 8)
+    (rD : m'.reg = upd (upd mC.reg 4 (mC.reg 4 + 8)) 13 (read64 mC.mem (mC.reg 4))) (memD : m'.mem = mC.mem) :
+    m'.reg = upd m.reg 0 (read64 m.mem (vget m a)) ∧ ∃ M, Junk m M ∧ m'.mem = writeN M (vget m a) w 8 := by
+  have hcl := hrd.clear8
+  have b13 : mB.reg 13 = vget m a := by rw [rB, upd_eq]
+  have c4 : mC.reg 4 = m.reg 4 - 8 := by rw [rC, upd_ne (by decide), rB, upd_ne (by decide), upd_eq]
+  rw [b13, memB] at memC
+  rw [b13, memB, read_clear hcl] at rC
+  refine ⟨?_, _, junk1 m _, memD.trans memC⟩
+  rw [rD, c4, memC, read64_writeN _ _ hcl, read64_write64, UInt64.sub_add_cancel, rC, rB]
+  funext q
+  simp only [upd]
+  by_cases h13 : q = 13
+  · subst h13; simp
+  · by_cases h4 : q = 4
+    · subst h4; simp
+    · simp [h13, h4]
+
+theorem seg_xchg {a v : Nat} (ha : okReg a) (hv : okReg v) : Seg (xchgT a v) (fun m m' => StackOk m →
+    Readable m (vget m a) 8 → XOut (vget m a) (vget m v) m m') := by
+  have h13 : R16 13 := by decide
+  have h0 : R16 0 := by decide
+  unfold xchgT
+  split
+  · rename_i hc
+    refine (seg_wrap1F (x := a) h13 (by decide) ((seg_loadV (v := v) h0).seq (seg_xchgM (v := 0) (.inr rfl)))).mono ?_
+    rintro m m' H hso hrd
+    obtain ⟨mB, mC, rB, memB, fB, -, ⟨m1, ⟨r1, e1, z, s, cf, o⟩, r2, f2, e2⟩, rD, memD, fD⟩ := H fun hp => (hso a (phys_none ha hp)).1
+    have vv : vget mB v = vget m v := by
+      cases hp : phys v with
+      | some q => rw [vget_phys hp, vget_phys hp, rB, upd_ne (phys_ne hp).2.2, upd_ne (phys_ne hp).1]
+      | none =>
+        rw [vget_spill hp, vget_spill hp]; unfold vslot
+        rw [memB, rB, upd_ne (by decide), upd_ne (by decide)]
+        exact read64_write64_dj _ _ (hso v (phys_none hv hp)).1
+    rw [r1, e1, upd_upd, upd_ne (by decide)] at r2
+    rw [e1, r1, upd_ne (by decide), upd_eq, vv] at e2
+    obtain ⟨h1, h2⟩ := xchg_wrap hrd rB memB r2 e2 rD memD
+    exact ⟨h1, by rw [fD, f2, ← fB]; simp only [Fl, z, s, cf, o], h2⟩
+  · rename_i hc
+    cases hpa : phys a with
+    | some p =>
+      refine ((seg_loadV (v := v) h0).seq (seg_xchgM (.inl hpa))).mono ?_
+      rintro m m' ⟨m1, ⟨r1, e1, z, s, cf, o⟩, r2, f2, e2⟩ hso hrd
+      have ap : m1.reg p = vget m a := by
+        rw [vget_phys hpa, r1]
+        by_cases hp : p = 0
+        · subst hp
+          have hpv : phys v = some 0 := Classical.byContradiction fun h => hc ⟨hpa, h⟩
+          rw [upd_eq, vget_phys hpv]
+        · exact upd_ne hp _
+      rw [ap, e1, r1, upd_upd] at r2
+      rw [ap, e1, r1, upd_eq] at e2
+      exact ⟨r2, by rw [f2]; simp only [Fl, z, s, cf, o], _, junk0 m, e2⟩
+    | none =>
+      have hsa := phys_none ha hpa
+      refine ((seg_loadV (v := v) h0).seq (seg_wrap1F (x := a) h13 (by decide) (seg_xchgM (v := 0) (.inr rfl)))).mono ?_
+      rintro m m' ⟨m1, ⟨r1, e1, z, s, cf, o⟩, H⟩ hso hrd
+      have r4 : m1.reg 4 = m.reg 4 := by rw [r1, upd_ne (by decide)]
+      have r13 : m1.reg 13 = m.reg 13 := by rw [r1, upd_ne (by decide)]
+      have sl : vslot m1 a = vslot m a := by unfold vslot; rw [r1, upd_ne (by decide)]
+      have va : vget m1 a = vget m a := by rw [vget_spill hpa, vget_spill hpa, sl, e1]
+      obtain ⟨mB, mC, rB, memB, fB, -, ⟨r2, f2, e2⟩, rD, memD, fD⟩ := H fun _ => by rw [r4, sl]; exact (hso a hsa).1
+      have b0 : mB.reg 0 = vget m v := by rw [rB, upd_ne (by decide), upd_ne (by decide), r1, upd_eq]
+      rw [b0] at e2
+      have hrd1 : Readable m1 (vget m1 a) 8 := fun i hi => by
+        obtain ⟨h1, h2⟩ := hrd i hi
+        rw [va]
+        exact ⟨fun u hu => by rw [show vslot m1 u = vslot m u by unfold vslot; rw [r1, upd_ne (by decide)]]; exact h1 u hu, by rw [r4]; exact h2⟩
+      obtain ⟨h1, M, h2, h3⟩ := xchg_wrap hrd1 rB memB r2 e2 rD memD
+      rw [va] at h1 h3
+      refine ⟨by rw [h1, r1, upd_upd, e1], by rw [fD, f2, fB]; simp only [Fl, z, s, cf, o], M, fun x hx => ?_, h3⟩
+      rw [h2 x (by rw [r4]; exact hx), e1]
+
 /-! ## The templates -/
 
 theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, ARep c K A m → c.room m 40 →
     m.fs = c.fs → (∀ v ∈ o.uses, K v = false) →
-    (∀ i : Nat, i < (o.span A.s).2 → c.O (c.fs + (o.span A.s).1 + i.toUInt64)) →
-    ARep c (kT o K) { A with s := stepT c.fs A.s o } m') := by
+    m.gs = c.gs → (∀ i : Nat, i < (o.span c.fs c.gs A.s).2 → c.O ((o.span c.fs c.gs A.s).1 + i.toUInt64)) →
+    ARep c (kT o K) { A with s := stepT c.fs c.gs A.s o } m') := by
   cases o with
   | setNargs n =>
     have hn : n < 256 := ho
     refine Seg.oneX (fun here rest => fetch_setNargs here n hn rest) (fun _ => ⟨_, .storeFs⟩)
-      (fun _ _ hx => by cases hx; rfl) fun m m' hx c K A hA _ hfs _ hO => ?_
+      (fun _ _ hx => by cases hx; rfl) fun m m' hx c K A hA _ hfs _ _ hO => ?_
     cases hx
     rw [hfs]
     exact hA.window hO rfl rfl rfl
   | setMv n =>
     have hn : n < 256 := ho
     refine Seg.oneX (fun here rest => fetch_setMv here n hn rest) (fun _ => ⟨_, .storeFs⟩)
-      (fun _ _ hx => by cases hx; rfl) fun m m' hx c K A hA _ hfs _ hO => ?_
+      (fun _ _ hx => by cases hx; rfl) fun m m' hx c K A hA _ hfs _ _ hO => ?_
     cases hx
     rw [hfs]
     exact hA.window hO rfl rfl rfl
@@ -374,7 +487,7 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, AR
       | some p =>
         have hdp : dest d = p := by simp [dest, hpd]
         rw [hdp, show storeScratch d = [] by simp [storeScratch, phys_some_not_spilled hpd], List.append_nil]
-        refine (seg_loadWF (phys_lt hpd) (phys_lt hpa) hw).mono fun m m' h c K A hA _ hfs hu hO => ?_
+        refine (seg_loadWF (phys_lt hpd) (phys_lt hpa) hw).mono fun m m' h c K A hA _ hfs hu _ hO => ?_
         have hk : K a = false := hu a (by simp [TOp.uses])
         have va : m.reg pa = A.s.reg a := by rw [← vget_phys hpa]; exact hA.regs a ha hk
         obtain ⟨r1, m1, z, s', cf, o⟩ := h
@@ -386,7 +499,7 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, AR
         have hdp : dest d = 0 := by simp [dest, hpd]
         rw [hdp, show storeScratch d = storeV d 0 by simp [storeScratch, hs]]
         refine ((seg_loadWF (by decide) (phys_lt hpa) hw).seq (seg_storeScratch_spilled hd hpd)).mono
-          fun m m' ⟨m2, ⟨r2, m2m, z, s', cf, o⟩, h3⟩ c K A hA _ hfs hu hO => ?_
+          fun m m' ⟨m2, ⟨r2, m2m, z, s', cf, o⟩, h3⟩ c K A hA _ hfs hu _ hO => ?_
         have hk : K a = false := hu a (by simp [TOp.uses])
         have va : m.reg pa = A.s.reg a := by rw [← vget_phys hpa]; exact hA.regs a ha hk
         simp only [stepT]; rw [← val hA hfs va hO]
@@ -402,7 +515,7 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, AR
         have hdp : dest d = p := by simp [dest, hpd]
         rw [hdp, show storeScratch d = [] by simp [storeScratch, phys_some_not_spilled hpd], List.append_nil]
         refine (pre.seq (seg_loadWF (phys_lt hpd) (by decide) hw)).mono
-          fun m m' ⟨m1, ⟨⟨r1, m1m, z1, s1, c1, o1⟩, f1⟩, ⟨r2, m2m, z2, s2, c2, o2⟩⟩ c K A hA _ hfs hu hO => ?_
+          fun m m' ⟨m1, ⟨⟨r1, m1m, z1, s1, c1, o1⟩, f1⟩, ⟨r2, m2m, z2, s2, c2, o2⟩⟩ c K A hA _ hfs hu _ hO => ?_
         have hk : K a = false := hu a (by simp [TOp.uses])
         have va : m1.reg 0 = A.s.reg a := by rw [r1, upd_eq]; exact hA.regs a ha hk
         have hA1 := hA.rax r1 m1m (by simp only [Fl, z1, s1, c1, o1])
@@ -415,7 +528,7 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, AR
         rw [hdp, show storeScratch d = storeV d 0 by simp [storeScratch, hs]]
         refine (pre.seq ((seg_loadWF (by decide) (by decide) hw).seq (seg_storeScratch_spilled hd hpd))).mono
           fun m m' ⟨m1, ⟨⟨r1, m1m, z1, s1, c1, o1⟩, f1⟩, ⟨m2, ⟨r2, m2m, z2, s2, c2, o2⟩, h3⟩⟩
-            c K A hA _ hfs hu hO => ?_
+            c K A hA _ hfs hu _ hO => ?_
         have hk : K a = false := hu a (by simp [TOp.uses])
         have va : m1.reg 0 = A.s.reg a := by rw [r1, upd_eq]; exact hA.regs a ha hk
         have hA1 := hA.rax r1 m1m (by simp only [Fl, z1, s1, c1, o1])
@@ -427,7 +540,7 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, AR
         rw [h3, r2, upd_eq]
   | store a v w =>
     obtain ⟨ha, hv, hw⟩ := ho
-    refine (seg_storeTF ha hv hw).mono fun m m' H c K A hA hz hfs hu hO => ?_
+    refine (seg_storeTF ha hv hw).mono fun m m' H c K A hA hz hfs hu _ hO => ?_
     have hka : K a = false := hu a (by simp [TOp.uses])
     have hkv : K v = false := hu v (by simp [TOp.uses])
     have va : vget m a = A.s.reg a := hA.regs a ha hka
@@ -441,6 +554,101 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, AR
     obtain ⟨rg, fl, M, hj, mem⟩ := H (hA.stackOk hz) hrd
     rw [ea, vv] at mem
     exact hA.windowJ hz hO' rg fl hj mem
+  | cpuRef d off =>
+    obtain ⟨hd, hoff⟩ := ho
+    have val : ∀ {c : Ctx} {K A} {m : X}, ARep c K A m → m.gs = c.gs →
+        (∀ i : Nat, i < 8 → c.O (c.gs + UInt64.ofNat off + i.toUInt64)) →
+        read64 m.mem (m.gs + UInt64.ofNat off) = readZ A.s.mem (c.gs + UInt64.ofNat off) 8 := fun hA hgs hO => by
+      rw [hgs, ← readZ_8]; exact readZ_congr fun i hi => hA.heap _ (hO i hi).1 (hO i hi).2
+    have ld : ∀ {r p : Nat}, phys r = some p → Seg ([0x65, rexW p 0, 0x8B, modrm 0 p 4, 0x25] ++ le32 off)
+        (fun m m' => Upd p (read64 m.mem (m.gs + UInt64.ofNat off)) m m') := fun hp =>
+      Seg.oneX (fun here rest => (fetch_gs hp here off hoff rest).1) (fun _ => ⟨_, .loadGsAbs⟩)
+        (fun _ _ hx => by cases hx; rfl) fun _ _ hx => by cases hx; exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+    simp only [emitT]
+    cases hpd : phys d with
+    | some p =>
+      have hdp : dest d = p := by simp [dest, hpd]
+      have hns := phys_some_not_spilled hpd
+      rw [hdp, show storeScratch d = [] by simp [storeScratch, hns], List.append_nil]
+      refine (ld hpd).mono fun m m' ⟨r1, m1, z, s', cf, o⟩ c K A hA _ _ _ hgs hO => ?_
+      simp only [stepT]; rw [← val hA hgs hO]
+      exact (hA.setReg hpd r1 m1 (by simp only [Fl, z, s', cf, o])).mono fun v _ hk => by simpa [kT, hns] using hk
+    | none =>
+      have hs := phys_none hd hpd
+      have hdp : dest d = 0 := by simp [dest, hpd]
+      rw [hdp, show storeScratch d = storeV d 0 by simp [storeScratch, hs]]
+      refine ((ld (r := 16) rfl).seq (seg_storeScratch_spilled hd hpd)).mono
+        fun m m' ⟨m2, ⟨r2, m2m, z, s', cf, o⟩, h3⟩ c K A hA _ _ _ hgs hO => ?_
+      simp only [stepT]; rw [← val hA hgs hO]
+      refine ((hA.rax r2 m2m (by simp only [Fl, z, s', cf, o])).setSlot hs (by rw [h3]) ?_
+        (by rw [h3]; rfl)).mono fun v _ hk => by simpa [kT, hs] using hk
+      rw [h3, r2, upd_eq]
+  | cpuSet off v =>
+    obtain ⟨hv, hoff⟩ := ho
+    have st : ∀ {r p : Nat}, phys r = some p → Seg ([0x65, rexW p 0, 0x89, modrm 0 p 4, 0x25] ++ le32 off)
+        (fun m m' => m'.reg = m.reg ∧ Fl m' = Fl m ∧ m'.mem = writeN m.mem (m.gs + UInt64.ofNat off) (m.reg p) 8) := fun hp =>
+      Seg.oneX (fun here rest => (fetch_gs hp here off hoff rest).2) (fun _ => ⟨_, .storeGsAbs⟩)
+        (fun _ _ hx => by cases hx; rfl) fun _ _ hx => by cases hx; exact ⟨rfl, rfl, rfl⟩
+    simp only [emitT]
+    cases hpv : phys v with
+    | some p =>
+      simp only [reduceCtorEq, ↓reduceIte, List.nil_append, Option.getD_some]
+      refine (st hpv).mono fun m m' ⟨r1, f1, m1⟩ c K A hA _ _ hu hgs hO => ?_
+      have va : m.reg p = A.s.reg v := by rw [← vget_phys hpv]; exact hA.regs v hv (hu v (by simp [TOp.uses]))
+      rw [hgs, va] at m1
+      exact (hA.window hO r1 f1 m1).mono fun v _ hk => by simpa [kT, phys_some_not_spilled hpv] using hk
+    | none =>
+      have hs := phys_none hv hpv
+      simp only [↓reduceIte, Option.getD_none]
+      refine ((seg_loadV (v := v) (by decide : R16 0)).keepGs.seq (st (r := 16) rfl)).mono
+        fun m m' ⟨m1, ⟨⟨r1, m1m, z, s', cf, o⟩, g1⟩, r2, f2, m2⟩ c K A hA _ _ hu hgs hO => ?_
+      have va : m1.reg 0 = A.s.reg v := by rw [r1, upd_eq]; exact hA.regs v hv (hu v (by simp [TOp.uses]))
+      rw [g1, hgs, va] at m2
+      exact ((hA.rax r1 m1m (by simp only [Fl, z, s', cf, o])).window hO r2 f2 m2).mono fun u _ hk => by simpa [kT, hs] using hk
+  | fence =>
+    refine Seg.oneX (fun here rest => fetch_mfence here rest) (fun _ => ⟨_, .mfence⟩)
+      (fun _ _ hx => by cases hx; rfl) fun m m' hx c K A hA _ _ _ _ _ => ?_
+    cases hx
+    exact hA.same rfl rfl rfl
+  | xchg d a v =>
+    obtain ⟨hd, ha, hv⟩ := ho
+    have core : ∀ {m m1 : X} {c : Ctx} {K A}, (StackOk m → Readable m (vget m a) 8 → XOut (vget m a) (vget m v) m m1) →
+        ARep c K A m → c.room m 40 → (∀ u ∈ (TOp.xchg d a v).uses, K u = false) →
+        (∀ i : Nat, i < 8 → c.O (A.s.reg a + i.toUInt64)) →
+        ARep c (fun u => K u || u == 16) { A with s := { A.s with mem := writeN A.s.mem (A.s.reg a) (A.s.reg v) 8 } } m1 ∧
+        m1.reg 0 = readZ A.s.mem (A.s.reg a) 8 := fun {m m1 c K A} H hA hz hu hO => by
+      have va : vget m a = A.s.reg a := hA.regs a ha (hu a (by simp [TOp.uses]))
+      have vv : vget m v = A.s.reg v := hA.regs v hv (hu v (by simp [TOp.uses]))
+      have hrd : Readable m (vget m a) 8 := fun i hi => by
+        have := hA.out hz (hO i hi).1
+        rw [va]; exact ⟨this.1, red16 this.2⟩
+      obtain ⟨r1, f1, M, hj, m1m⟩ := H (hA.stackOk hz) hrd
+      rw [va, vv] at m1m
+      rw [va] at r1
+      have h1 := hA.windowJ (m' := { m1 with reg := m.reg }) hz hO rfl f1 hj m1m
+      refine ⟨h1.rax (m' := m1) r1 rfl rfl, ?_⟩
+      rw [r1, upd_eq, ← readZ_8]; exact readZ_congr fun i hi => hA.heap _ (hO i hi).1 (hO i hi).2
+    simp only [emitT]
+    cases hpd : phys d with
+    | some p =>
+      by_cases p0 : p = 0
+      · subst p0
+        rw [show storeV d 0 = [] by simp [storeV, hpd], List.append_nil]
+        refine (seg_xchg ha hv).mono fun m m' H c K A hA hz _ hu _ hO => ?_
+        obtain ⟨h1, h2⟩ := core H hA hz hu hO
+        have h3 := h1.setReg (m' := m') hpd (w := readZ A.s.mem (A.s.reg a) 8) (by rw [← h2, upd_self]) rfl rfl
+        exact h3.mono fun u _ hk => by simpa [kT] using hk
+      · rw [show storeV d 0 = eMovRR p 0 by simp [storeV, hpd, p0]]
+        refine ((seg_xchg ha hv).seq (seg_movRR (phys_lt hpd) (by decide))).mono fun m m' ⟨m1, H, h3⟩ c K A hA hz _ hu _ hO => ?_
+        obtain ⟨h1, h2⟩ := core H hA hz hu hO
+        have h4 := h1.setReg (m' := m') hpd (w := readZ A.s.mem (A.s.reg a) 8) (by rw [h3, ← h2]) (by rw [h3]) (by rw [h3]; rfl)
+        exact h4.mono fun u _ hk => by simpa [kT] using hk
+    | none =>
+      have hs := phys_none hd hpd
+      refine ((seg_xchg ha hv).seq (seg_storeScratch_spilled hd hpd)).mono fun m m' ⟨m1, H, h3⟩ c K A hA hz _ hu _ hO => ?_
+      obtain ⟨h1, h2⟩ := core H hA hz hu hO
+      have h4 := h1.setSlot (m' := m') hs (w := readZ A.s.mem (A.s.reg a) 8) (by rw [h3]) (by rw [h3, h2]) (by rw [h3]; rfl)
+      exact h4.mono fun u _ hk => by simpa [kT] using hk
   | getNargs d =>
     have hd : okReg d := ho
     have hld : Seg ([0x64, 0xA1] ++ le64 nargsA) (fun m m' =>
@@ -477,7 +685,7 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, AR
       by_cases p0 : p = 0
       · subst p0
         simp only [↓reduceIte]
-        refine (pre.seq Seg.nil).mono fun m m' ⟨m2, h2, h3⟩ c K A hA _ hfs _ hO => ?_
+        refine (pre.seq Seg.nil).mono fun m m' ⟨m2, h2, h3⟩ c K A hA _ hfs _ _ hO => ?_
         subst h3
         simp only [stepT]; rw [← val hA hfs hO]
         refine (hA.setRegF hp h2.1 h2.2).mono fun v hv hk => ?_
@@ -486,7 +694,7 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, AR
         · simp [e]
         · simp only [e, ↓reduceIte, Bool.or_eq_false_iff] at hk; simp [hk.1]
       · simp only [p0, ↓reduceIte]
-        refine (pre.seq (seg_movRR (phys_lt hp) (by decide))).mono fun m m' ⟨m2, h2, h3⟩ c K A hA _ hfs _ hO => ?_
+        refine (pre.seq (seg_movRR (phys_lt hp) (by decide))).mono fun m m' ⟨m2, h2, h3⟩ c K A hA _ hfs _ _ hO => ?_
         simp only [stepT]; rw [← val hA hfs hO]
         have h3r : m'.reg = upd m2.reg p (readZ m.mem (m.fs + nargsA) 4 <<< 1) := by
           rw [h3, h2.1, upd_eq]
@@ -496,7 +704,7 @@ theorem tls_seg {o : TOp} (ho : o.ok) : Seg (emitT o) (fun m m' => ∀ c K A, AR
       have hdp : dest d = 0 := by simp [dest, hp]
       rw [hdp, show storeScratch d = storeV d 0 by simp [storeScratch, hs]]
       simp only [↓reduceIte, List.nil_append]
-      refine (pre.seq (seg_storeScratch_spilled hd hp)).mono fun m m' ⟨m2, h2, h3⟩ c K A hA _ hfs _ hO => ?_
+      refine (pre.seq (seg_storeScratch_spilled hd hp)).mono fun m m' ⟨m2, h2, h3⟩ c K A hA _ hfs _ _ hO => ?_
       simp only [stepT]; rw [← val hA hfs hO]
       refine ((hA.raxF h2.1 h2.2).setSlot hs (by rw [h3]) ?_ (by rw [h3]; rfl)).mono fun v hv hk => kk K v hv hk
       rw [h3, h2.1, upd_eq]

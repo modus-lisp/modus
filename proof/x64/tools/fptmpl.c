@@ -1,4 +1,5 @@
-/* The float templates' bytes (gen/templates-fp.txt and templates-box.txt, from the real translator) on this CPU:
+/* The float templates' bytes (gen/templates-fp.txt and templates-box.txt, from the real translator), and
+   the exchange's, the CPU words' and the fence's (templates-mem.txt; Tls.lean, stepT), on this CPU:
    random registers, FP registers, spill slots and boxes in; what the spec (Fp.lean, stepFp) says
    checked after, and everything else unchanged.
    gcc -O1 -no-pie -w -o fptmpl fptmpl.c && ./fptmpl ../gen/templates-fp.txt [TRIALS] [SEED]   exit 0 = all right */
@@ -65,6 +66,20 @@ static int boxed(const char*nm,u64*a){ static const char*ks[]={"box","itof","fad
  for(int i=4;i<32;i++) if(xout[i]!=xe[i]&&i!=hi) b=2;
  if(memcmp(fr,fr0,sizeof fr)||memcmp(hp,hp0,sizeof hp)||memcmp(bx,bx0,sizeof bx)) b=3; if(memcmp(bm,bm0,sizeof bm)) b=5; if(sp0!=sp1) b=4;
  return b; }
+/* atomic-xchg, percpu-ref, percpu-set, fence: the GS base at `cpu` */
+static unsigned char cpu[65536+8] __attribute__((aligned(16))), cpu0[65536+8]; static u64 wd[4], wd0[4];
+static int memop(const char*nm,u64*a){ int k=!strcmp(nm,"f-xchg")?0:!strcmp(nm,"f-cpuref")?1:!strcmp(nm,"f-cpuset")?2:!strcmp(nm,"f-fence")?3:-1; if(k<0) return -1;
+ static int once; if(!once++){ syscall(158,0x1001,cpu); for(int i=0;i<sizeof cpu;i++) cpu[i]=rnd()>>17; memcpy(cpu0,cpu,sizeof cpu); }
+ for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<4;i++) wd[i]=rnd(); for(int i=0;i<32;i++) xin[i]=rnd(); in[5]=(u64)(fr+48);
+ int off=rnd()%17; if(k==0) setv(a[1],(u64)wd+off);
+ memcpy(fr0,fr,sizeof fr); memcpy(wd0,wd,sizeof wd); u64 re[16],w; memcpy(re,in,sizeof re); int d=-1,rax=1;
+ if(k==0){ d=a[0]; w=0; memcpy(&w,(char*)wd+off,8); u64 v=getv(a[2]); memcpy((char*)wd0+off,&v,8); rax=0; }
+ else if(k==1){ d=a[0]; memcpy(&w,cpu+a[1],8); rax=phys(d)>=0; }
+ else if(k==2){ u64 v=getv(a[1]); memcpy(cpu0+a[0],&v,8); rax=phys(a[1])>=0; }
+ if(d>=0){ int q=phys(d); if(q>=0) re[q]=w; else fr0[48-4-(d-8)]=w; if(q==0) rax=1; }
+ tramp(); int b=0; for(int i=0;i<16;i++) if(i!=4&&(i!=0||rax)&&out[i]!=re[i]) b=1;
+ if(memcmp(xin,xout,sizeof xin)) b=2; if(memcmp(fr,fr0,sizeof fr)||memcmp(wd,wd0,sizeof wd)) b=3; if(memcmp(cpu,cpu0,sizeof cpu)) b=5; if(sp0!=sp1) b=4;
+ if(b) memcpy(cpu0,cpu,sizeof cpu); return b; }
 int main(int ac,char**av){ FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):8; if(ac>3) s^=(u64)atoi(av[3])*0x9E3779B97F4A7C15ULL;
  unsigned char*page=mmap(0,4096,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
  mmap((void*)0x10000000,4096,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
@@ -72,7 +87,7 @@ int main(int ac,char**av){ FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):
  while(fgets(line,sizeof line,f)){ char*c=strstr(line," :"); char nm[32]; u64 a[3]={0,0,0}; if(!c){bad++;continue;} *c=0;
   sscanf(line,"%31s %lu %lu %lu",nm,a,a+1,a+2); int len=0,k; unsigned v; for(char*p=c+2;sscanf(p," %2x%n",&v,&k)==1;p+=k) page[len++]=v; page[len]=0xC3; n++;
   for(int t=0;t<trials;t++){
-   { int b=boxed(nm,a); if(b==-2) break; if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu\n",b,nm,a[0],a[1],a[2]); continue; } } runs++;
+   { int b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu\n",b,nm,a[0],a[1],a[2]); continue; } } runs++;
    for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=dbl();
    for(int i=0;i<8;i++) box[i]=rnd(); in[5]=(u64)(fr+48);
    int un=!strcmp(nm,"f-fpdunbox"), it=!strcmp(nm,"f-fpditof"), cm=!strncmp(nm,"f-fpdl",6)&&strcmp(nm,"f-fpdli");

@@ -196,6 +196,15 @@
           (out 'f-fptoi (list v f) (tmpl modus.mvm::+op-fp-toi+ (list v f 5)))
           (out 'f-fpscale (list f v) (tmpl modus.mvm::+op-fpd-scale+ (list f v)))))
       (dotimes (d 12) (dotimes (s 12) (out 'f-fpabs (list d s) (tmpl modus.mvm::+op-fp-op1+ (list d s 1))))))
+    ;; the CPU's words, the exchange, the fences (slice 7q)
+    (unless *gc*
+      (dolist (d *regs*) (dolist (a *regs*) (dolist (v *regs*)
+        (out 'f-xchg (list d a v) (tmpl modus.mvm::+op-atomic-xchg+ (list d a v))))))
+      (dolist (v *regs*) (dolist (off '(0 8 16 24 32 40 48 56 127 128 255 256 32767 32768 65528 65535))
+        (out 'f-cpuref (list v off) (tmpl modus.mvm::+op-percpu-ref+ (list v off)))
+        (out 'f-cpuset (list off v) (tmpl modus.mvm::+op-percpu-set+ (list off v)))))
+      (out 'f-fence nil (tmpl modus.mvm::+op-fence+ nil))
+      (out 'f-fence nil (tmpl modus.mvm::+op-trap+ (list #x302))))
     ;; boxed doubles (slice 7p); "f-g..." with the collector on.  The four arithmetic ops share
     ;; all but one byte, so not every triple: every pair of operands, with a few destinations.
     (flet ((g (name) (if *gc* (intern (concatenate 'string "F-G" (subseq (string name) 2)) :modus.mvm.x64) name)))

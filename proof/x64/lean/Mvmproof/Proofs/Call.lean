@@ -71,11 +71,11 @@ end is at its `syscall`. -/
 def Asked (code : List UInt8) (base : Nat) (O : UInt64 → Prop) (R : Ends) (m : X) (l : List KEv) : Prop :=
   LogOk O R.log l ∧ ∀ cd s w, R = .exit cd s w → SysAt code base m 2
 
-/-- What `Exec`'s instructions do not touch: the FS base and the FP registers. -/
-def Side (E : Env) (fp : Nat → Option UInt64) (m : X) : Prop := m.fs = E.fs ∧ FRep fp m
+/-- What `Exec`'s instructions do not touch: the FS and GS bases and the FP registers. -/
+def Side (E : Env) (fp : Nat → Option UInt64) (m : X) : Prop := m.fs = E.fs ∧ FRep fp m ∧ m.gs = E.gs
 
 theorem Same.trans {E : Env} {fp : Nat → Option UInt64} {m m' : X} (h : Same m m') (hs : Side E fp m) : Side E fp m' :=
-  ⟨h.1.trans hs.1, fun f w hf => by rw [h.2]; exact hs.2 f w hf⟩
+  ⟨h.1.trans hs.1, fun f w hf => by rw [h.2.1]; exact hs.2.1 f w hf, h.2.2.trans hs.2.2⟩
 
 /-- The machine is at a point of `f`'s run, the handler stack holding `L`. -/
 structure Here (E : Env) (n z : Nat) (c : Ctx) (K : Nat → Bool) (A : Act) (L : List Hfr) (m : X) : Prop where
@@ -204,14 +204,14 @@ theorem enter_ok (hP : Placed P gc code base ent obj adr) {g : Nat} {G : Fn} (hG
       · exact key hE hcv hz hW (hr.trans he)
       · refine (pad_ok hp hr).transK fun m2 h2 => ?_
         subst h2
-        exact key (m1 := { m1 with rip := obj g }) ⟨hE.regs, hE.kspill, hE.room, hE.top, hE.big, hE.heap, hE.args, hE.fs⟩
+        exact key (m1 := { m1 with rip := obj g }) ⟨hE.regs, hE.kspill, hE.room, hE.top, hE.big, hE.heap, hE.args, hE.fs, hE.gs⟩
           hcv hz hW rfl
     · exact key hE hcv hz hW hr
   clear hE hcv hz hr hW m1
   intro m1 hE hcv hz hW hr
-  refine (prologue_ok hn code rest base (obj g) hb hd m1 hr).keepFs.transK fun m2 ⟨⟨r2, H⟩, e⟩ => ?_
+  refine (prologue_ok hn code rest base (obj g) hb hd m1 hr).keepX.transK fun m2 ⟨⟨r2, H⟩, e⟩ => ?_
   have hroom := hE.room
-  refine ih G _ L m2 l hG ⟨H E K s up cv h h w _ hE hcv, rfl, rfl, ?_, ⟨e.trans hE.fs, .lost _⟩, hL, Nat.le_refl _, hc, hW⟩
+  refine ih G _ L m2 l hG ⟨H E K s up cv h h w _ hE hcv, rfl, rfl, ?_, ⟨e.1.trans hE.fs, .lost _, e.2.2.trans hE.gs⟩, hL, Nat.le_refl _, hc, hW⟩
     (by rw [r2, hl]) hlg
   show (m1.reg 4 - 8).toNat + 8 = _
   rw [sub8_toNat (by omega)]; omega
@@ -226,7 +226,7 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) (hw : E
     (hR : ∀ d s Kt B KB w, R = .thr d s Kt B KB w → d ≤ A.hd)
     (hml : ARep c K0 A0 ml) (l4 : ml.reg 4 = m.reg 4) (lm : ml.mem = m.mem)
     (r1 : m1.reg = upd m.reg 4 (m.reg 4 - 8)) (e1 : m1.mem = write64 m.mem (m.reg 4 - 8) (UInt64.ofNat b))
-    (f1 : m1.fs = m.fs) (hr : m1.rip = ent g ∨ m1.rip = obj g)
+    (f1 : m1.fs = m.fs ∧ m1.gs = m.gs) (hr : m1.rip = ent g ∨ m1.rip = obj g)
     (hlg : LogOk E.O A.w l) :
     ReachesK E.kern code base (fun m' l' => Asked code base E.O R m' l' ∧
       (∀ s1 K1 w, R = .ret s1 K1 w → m'.rip = b ∧ Here E n z { c with HM := m'.mem } (kBack K K1) (A.back s1 w) L m') ∧
@@ -242,7 +242,7 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) (hw : E
   have r14 : m1.reg 4 = m.reg 4 - 8 := by rw [r1, upd_eq]
   have hE : Entry c.toEnv G.n (fun v => K v || spilled v) A.s A.stack m1 := by
     refine ⟨fun v hv hk => ?_, fun v hv => by simp [hv], by rw [r14, e8]; omega,
-      by rw [r14, e8]; omega, hh, fun x hx hT => ?_, fun j w hj a ha => ?_, f1.trans hfs.1⟩
+      by rw [r14, e8]; omega, hh, fun x hx hT => ?_, fun j w hj a ha => ?_, f1.1.trans hfs.1, f1.2.trans hfs.2.2⟩
     · simp only [Bool.or_eq_false_iff] at hk
       rw [← hA.regs v hv hk.1]
       cases hq : phys v with
@@ -255,7 +255,7 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) (hw : E
   have hW1 : Win c.fs L m1.mem :=
     Win.congr hw (by omega) (fun x hx => by have := hx.2.2; rw [e1, wr_byte _ _ (by omega) (by omega)]) hW
   refine (enter_ok hP hG ih hE (fun w hw => by rw [r1, upd_ne (by decide)]; exact hA.cenv w hw)
-    (by rw [r14, e8]; omega) hr hL hcap hW1 hlg).keepFs.mono fun m2 _ ⟨⟨F, o⟩, e⟩ => ⟨o, ?_⟩
+    (by rw [r14, e8]; omega) hr hL hcap hW1 hlg).keepFs.keepGs.mono fun m2 _ ⟨⟨⟨F, o⟩, e⟩, eg⟩ => ⟨o, ?_⟩
   -- the callee's frame sits just below the return address
   have b8 : (m1.reg 4 - 8).toNat + 8 = (m1.reg 4).toNat := by rw [sub8_toNat (by rw [r14, e8]; omega)]; rw [r14, e8]; omega
   have bp' : (entryCtx c.toEnv G.n m1).bp = m1.reg 4 - 8 := rfl
@@ -267,7 +267,7 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) (hw : E
   refine ⟨fun s1 K1 w eR => ?_, fun d s Kt B KB w eR => ?_, fun cd s w eR => by subst eR; exact F⟩
   · subst eR
     obtain ⟨R, W⟩ := F
-    refine ⟨?_, hA.back ?_ ?_ ?_ R.regs R.heap (fun x hx1 hx2 => ?_) (fun _ _ => rfl), rfl, rfl, hp, ⟨e.trans (f1.trans hfs.1), .lost _⟩,
+    refine ⟨?_, hA.back ?_ ?_ ?_ R.regs R.heap (fun x hx1 hx2 => ?_) (fun _ _ => rfl), rfl, rfl, hp, ⟨e.trans (f1.1.trans hfs.1), .lost _, eg.trans (f1.2.trans hfs.2.2)⟩,
       hL, hh0, hcap, by rw [List.take_of_length_le (by omega)] at W; exact W⟩
     · rw [R.rip (m1.reg 4) (by rw [bp', b8]), M0', rd_other _ _ (by omega) (by omega) (by omega), r14, e1, read64_write64,
         UInt64.toNat_ofNat']; omega
@@ -434,7 +434,7 @@ theorem callInd_go {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : N
     (hw : (A.s.reg q).toNat = obj g + 3) (H : Here E n z c K A L m) (hm : m.rip = a)
     (k : ∀ m1 m2 : X, Here E n z c (indK q K) { A with s := A.s.clobber } L m1 → m1.reg 4 = m.reg 4 →
       m1.mem = m.mem → m2.reg = upd m1.reg 4 (m1.reg 4 - 8) →
-      m2.mem = write64 m1.mem (m1.reg 4 - 8) (UInt64.ofNat b) → m2.fs = m1.fs → m2.rip = obj g →
+      m2.mem = write64 m1.mem (m1.reg 4 - 8) (UInt64.ofNat b) → m2.fs = m1.fs ∧ m2.gs = m1.gs → m2.rip = obj g →
       ReachesK E.kern code base Q m2 l) :
     ReachesK E.kern code base Q m l := by
   obtain ⟨hb, he, rest, hd⟩ := hI
@@ -480,7 +480,7 @@ theorem callInd_go {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : N
     fun m2 hx => ?_
   cases hx
   refine k m1 _ ⟨hA1, H.env, H.slots, H.pos, f1.trans H.fs, H.len, H.h0, H.cap, H.win⟩ r4 mm rfl
-    (by rw [he, Nat.add_assoc]) (by rfl) ?_
+    (by rw [he, Nat.add_assoc]) ⟨by rfl, by rfl⟩ ?_
   show (m1.reg (dest q)).toNat = obj g
   rw [rd, UInt64.toNat_sub, hw]
   have := toNat_lt64 (A.s.reg q)
@@ -636,7 +636,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     refine ReachesK.atF hm hb (by rw [hd]; exact fetch_call _ rest hoff.1 hoff.2) ⟨_, .call⟩ fun m1 hx => ?_
     cases hx
     refine (call_ok (b := adr f (pc + 1)) hP hap hw hG (hP.low _ _) H hfit hfG ih1 (fun _ _ _ _ _ _ e => hrun.thr_le e) H.rep rfl rfl
-      rfl (by rw [← he]) (by rfl) ?_ hlg).trans fun m' l' ⟨o, h1, _⟩ => ?_
+      rfl (by rw [← he]) ⟨by rfl, by rfl⟩ ?_ hlg).trans fun m' l' ⟨o, h1, _⟩ => ?_
     · refine .inl ?_
       show (_ : Int).toNat = _
       rw [← he, ht]; rfl
@@ -651,7 +651,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     refine ReachesK.atF hm hb (by rw [hd]; exact fetch_call _ rest hoff.1 hoff.2) ⟨_, .call⟩ fun m1 hx => ?_
     cases hx
     refine (call_ok (b := adr f (pc + 1)) hP hap hw hG (hP.low _ _) H hfit hfG ih (fun _ _ _ _ _ _ e => hrun.thr_le e) H.rep rfl rfl
-      rfl (by rw [← he]) (by rfl) ?_ hlg).mono fun m' _ ⟨o, _, h2, _⟩ => ⟨h2 _ _ _ _ _ _ rfl, o.1, nofun⟩
+      rfl (by rw [← he]) ⟨by rfl, by rfl⟩ ?_ hlg).mono fun m' _ ⟨o, _, h2, _⟩ => ⟨h2 _ _ _ _ _ _ rfl, o.1, nofun⟩
     refine .inl ?_
     show (_ : Int).toNat = _
     rw [← he, ht]; rfl
@@ -682,7 +682,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     refine ReachesK.atF hm hb (by rw [hd]; exact fetch_call _ rest hoff.1 hoff.2) ⟨_, .call⟩ fun m1 hx => ?_
     cases hx
     refine (call_ok (b := adr f (pc + 1)) hP hap hw hG (hP.low _ _) H hfit hfG ih (fun _ _ _ _ _ _ e => hrun.thr_le e) H.rep rfl rfl
-      rfl (by rw [← he]) (by rfl) ?_ hlg).mono fun m' _ ⟨o, _, _, h2⟩ => ⟨h2 _ _ _ rfl, o⟩
+      rfl (by rw [← he]) ⟨by rfl, by rfl⟩ ?_ hlg).mono fun m' _ ⟨o, _, _, h2⟩ => ⟨h2 _ _ _ rfl, o⟩
     refine .inl ?_
     show (_ : Int).toNat = _
     rw [← he, ht]; rfl
@@ -709,7 +709,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hle : ∀ d s Kt B KB w, R = Ends.thr d s Kt B KB w → d ≤ A.hd := fun _ _ _ _ _ _ e => hrun.thr_le e
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, _⟩ := H
     rw [List.append_assoc] at hd
-    refine (teardown_ok code _ base _ hb hd m hm).keepFs.transK fun m1 ⟨⟨r1, hD⟩, f1⟩ => ?_
+    refine (teardown_ok code _ base _ hb hd m hm).keepX.transK fun m1 ⟨⟨r1, hD⟩, f1⟩ => ?_
     have D := hD c K A hA
     have hd2 := drop_at hb hd
     rw [List.length_append, eJmpTo_length] at he'
@@ -720,7 +720,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have rsp := D.rsp
     have hE : Entry c.toEnv G.n (fun v => K v || spilled v || v == 4) A.s A.up
         { m1 with rip := ((adr f pc + teardownT.length + 5 : Nat) + off : Int).toNat } := by
-      refine ⟨fun v hv hk => ?_, fun v hv => by simp [hv], ?_, ?_, hh, fun x hx hT => ?_, fun j w hj a ha => ?_, f1.trans hfs.1⟩
+      refine ⟨fun v hv hk => ?_, fun v hv => by simp [hv], ?_, ?_, hh, fun x hx hT => ?_, fun j w hj a ha => ?_, f1.1.trans hfs.1, f1.2.2.trans hfs.2.2⟩
       · simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hk
         rw [← hA.regs v hv hk.1.1]
         cases hq : phys v with
@@ -770,7 +770,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     exact ((tls_seg ho).at (hP.ins _ _ _ _ hf hi) hm).keepX.transK
-      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c L m' l hf ⟨hR c K A hA hz hfs.1 hu hO, rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
+      fun m' ⟨⟨r', hR⟩, e⟩ => ih _ c L m' l hf ⟨hR c K A hA hz hfs.1 hu hfs.2.2 hO, rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
   | @fnAddr f pc z A K R F d g w hf hfit hi hd hptr _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
@@ -859,13 +859,13 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
       rw [hfs.1]; exact noh_stack hw h1 (by omega) (by omega)
     refine (setjmp_run hk hd hb (by omega) hde hbe (by omega) hm hL hlt (by rw [hfs.1]; exact hW) (by omega)
       (nh 8 (by decide) (by decide)) (nh 16 (by decide) (by decide)) (nh 24 (by decide) (by decide))
-      (nh 32 (by decide) (by decide))).transK fun m' ⟨r1, r2, r3, r4, r5⟩ => ?_
+      (nh 32 (by decide) (by decide))).keepX.transK fun m' ⟨⟨r1, r2, r3, r4, r5⟩, sx⟩ => ?_
     have hA1 : ARep c (fun v => K v && v != 16) (A.set 16 nilWord) { m with reg := upd m.reg 0 nilWord } :=
       hA.setReg (show phys 16 = some 0 from rfl) rfl rfl rfl
     have H' : Here c.toEnv F.n z { c with HM := m'.mem } (fun v => K v && v != 16) A.arm
         (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (adr f pc + 56), m.reg 3⟩]) m' :=
       ⟨hA1.chg hw rfl (lo := (m.reg 4).toNat - 32) (by omega) (by rw [← hfs.1]; exact r4) r2 (fun _ _ => rfl) (A.hd + 1),
-        rfl, hn, hp, ⟨r3.trans hfs.1, .lost _⟩, by simp [hL, Act.arm], by simp only [Act.arm]; omega,
+        rfl, hn, hp, ⟨r3.trans hfs.1, .lost _, sx.2.2.trans hfs.2.2⟩, by simp [hL, Act.arm], by simp only [Act.arm]; omega,
         by simp only [Act.arm]; omega, by rw [← hfs.1]; exact r5⟩
     refine (ih _ _ _ m' l hf H' (by rw [r1, hab, l61]) hlg).mono fun m'' _ ⟨h, o⟩ => ⟨?_, o⟩
     refine (Fin.ctx h).prefix (N := A.hd + 1) (List.take_append_of_le_length (by omega)) (by show A.hd0 + 1 ≤ A.hd + 1; omega)
@@ -890,21 +890,21 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
       rw [hfs.1]; exact noh_stack hw h1 (by omega) (by omega)
     refine (setjmp_run hk hd hb (by omega) hde hbe (by omega) hm hL hlt (by rw [hfs.1]; exact hW) (by omega)
       (nh 8 (by decide) (by decide)) (nh 16 (by decide) (by decide)) (nh 24 (by decide) (by decide))
-      (nh 32 (by decide) (by decide))).transK fun m' ⟨r1, r2, r3, r4, r5⟩ => ?_
+      (nh 32 (by decide) (by decide))).keepX.transK fun m' ⟨⟨r1, r2, r3, r4, r5⟩, sx⟩ => ?_
     have hA1 : ARep c (fun v => K v && v != 16) (A.set 16 nilWord) { m with reg := upd m.reg 0 nilWord } :=
       hA.setReg (show phys 16 = some 0 from rfl) rfl rfl rfl
     have H' : Here c.toEnv F.n z { c with HM := m'.mem } (fun v => K v && v != 16) A.arm
         (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (adr f pc + 56), m.reg 3⟩]) m' :=
       ⟨hA1.chg hw rfl (lo := (m.reg 4).toNat - 32) (by omega) (by rw [← hfs.1]; exact r4) r2 (fun _ _ => rfl) (A.hd + 1),
-        rfl, hn, hp, ⟨r3.trans hfs.1, .lost _⟩, by simp [hL, Act.arm], by simp only [Act.arm]; omega,
+        rfl, hn, hp, ⟨r3.trans hfs.1, .lost _, sx.2.2.trans hfs.2.2⟩, by simp [hL, Act.arm], by simp only [Act.arm]; omega,
         by simp only [Act.arm]; omega, by rw [← hfs.1]; exact r5⟩
-    refine (ih1 _ _ _ m' l hf H' (by rw [r1, hab, l61]) hlg).keepFs.trans fun m2 l2 ⟨⟨h, o2⟩, fs2⟩ => ?_
+    refine (ih1 _ _ _ m' l hf H' (by rw [r1, hab, l61]) hlg).keepFs.keepGs.trans fun m2 l2 ⟨⟨⟨h, o2⟩, fs2⟩, gs2⟩ => ?_
     obtain ⟨T, -, hS⟩ := Fin.ctx h
     obtain ⟨ml, HMl, hB, hag⟩ := hS (by simp only [Act.arm]; omega)
     obtain ⟨f2, hf2, t1, t2, t3, t4⟩ := T.fr
     rw [List.getElem?_append_right (by omega), hL, Nat.sub_self] at hf2
     cases hf2
-    refine (sj_tail hd hb (m3 := m2) ?_).transK fun m3 ⟨b1, b2, b3, b4, b5, b6, b7, b8⟩ => ?_
+    refine (sj_tail hd hb (m3 := m2) ?_).keepX.transK fun m3 ⟨⟨b1, b2, b3, b4, b5, b6, b7, b8⟩, sy⟩ => ?_
     · rw [t1, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
     have q4 : m3.reg 4 = m.reg 4 := by rw [b2, t2, u_a24, u_a16, u_a8]
     have q5 : m3.reg 5 = m.reg 5 := by rw [b6 5 (by decide) (by decide) (by decide) (by decide), t3]
@@ -913,7 +913,7 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have H3 : Here c.toEnv F.n z { c with HM := m3.mem } (kLand K Kt KB) (A.land s B w) L m3 := by
       refine ⟨ARep.land hA hB hle (fun x h1 h2 => by rw [b7]; exact hag x h1 h2) q4 q5 q3 q0
         (fun v p hv h17 hk => ?_) (fun x hx => by rw [b7]; exact T.heap x hx) (fun _ _ => rfl),
-        rfl, hn, hp, ⟨b8.trans (fs2.trans (r3.trans hfs.1)), .lost _⟩, hL, h0, hcp, ?_⟩
+        rfl, hn, hp, ⟨b8.trans (fs2.trans (r3.trans hfs.1)), .lost _, sy.2.2.trans (gs2.trans (sx.2.2.trans hfs.2.2))⟩, hL, h0, hcp, ?_⟩
       · have := phys_17 hv h17
         rw [b6 p this.2.1 (phys_ne hv).1 this.2.2.2.2.1 this.2.2.2.2.2]; exact T.regs v p hv h17 hk
       · have W := T.win
@@ -936,10 +936,10 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     refine (clear_run hk hd hb (by omega) hde hbe (by omega) hm (j := A.hd - 1)
       (by rw [hfs.1, hW.1, hL]; congr 1; omega) (by omega) (by omega)
       (nh 8 (by decide) (by decide)) (nh 16 (by decide) (by decide)) (nh 24 (by decide) (by decide))
-      (nh 32 (by decide) (by decide))).transK fun m' ⟨r1, r2, r3, r4, r5⟩ => ?_
+      (nh 32 (by decide) (by decide))).keepX.transK fun m' ⟨⟨r1, r2, r3, r4, r5⟩, sx⟩ => ?_
     have H' : Here c.toEnv F.n z { c with HM := m'.mem } K { A with s := A.s.clobber, hd := A.hd - 1, fp := fun _ => none } L.dropLast m' :=
       ⟨hA.chg hw rfl (lo := (m.reg 4).toNat - 32) (by omega) (by rw [← hfs.1]; exact r4) r2 (fun _ _ => rfl) (A.hd - 1),
-        rfl, hn, hp, ⟨r3.trans hfs.1, .lost _⟩, by rw [List.length_dropLast, hL]; dsimp only; omega, by dsimp only; omega,
+        rfl, hn, hp, ⟨r3.trans hfs.1, .lost _, sx.2.2.trans hfs.2.2⟩, by rw [List.length_dropLast, hL]; dsimp only; omega, by dsimp only; omega,
         by dsimp only; omega, by rw [← hfs.1]; exact r5 L (by omega) (by rw [hfs.1]; exact hW)⟩
     refine (ih _ _ _ m' l hf H' (by rw [r1, hab, l5]) hlg).mono fun m'' _ ⟨h, o⟩ => ⟨?_, o⟩
     refine (Fin.ctx h).prefix (N := A.hd) ?_ (by show A.hd0 + 1 ≤ A.hd; omega) fun d s Kt B KB w e => ?_
@@ -983,8 +983,8 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have ec := hA.kcall hu
     have hl := hlg.length
     rw [← hl] at hO ih
-    exact (sys_run (hP.ins _ _ _ _ hf hi) hm (hA.sp64 hz) (by rw [ec]; exact hnr) (hA.wrOut hz hO)).trans
-      fun m' l' ⟨r', el, ⟨M, eM, el'⟩, h⟩ => el' ▸ ih _ c L m' (⟨_, M⟩ :: l) hf ⟨hA.sysd hz hO h, rfl, hn, hp, ⟨el.trans hfs.1, .lost _⟩, hL, h0, hcp, hW⟩ r'
+    exact (sys_run (hP.ins _ _ _ _ hf hi) hm (hA.sp64 hz) (by rw [ec]; exact hnr) (hA.wrOut hz hO)).keepGs.trans
+      fun m' l' ⟨⟨r', el, ⟨M, eM, el'⟩, h⟩, eg⟩ => el' ▸ ih _ c L m' (⟨_, M⟩ :: l) hf ⟨hA.sysd hz hO h, rfl, hn, hp, ⟨el.trans hfs.1, .lost _, eg.trans hfs.2.2⟩, hL, h0, hcp, hW⟩ r'
         ⟨⟨ec, fun x hx => (eM _ (hA.sOut hz hx.1)).trans (hA.heap x hx.1 hx.2)⟩, hlg⟩
   | @sysX f pc z A K F k hf hfit hi hfit3 hu hnr =>
     intro F' c L m l hf' H hm hlg
@@ -1002,8 +1002,8 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     have hl := hlg.length
     rw [← hl] at hwr
-    exact (serial_run (hP.ins _ _ _ _ hf hi) hm (hA.sp40 hz) hwr).trans
-      fun m' l' ⟨r', el, ⟨e, he, el'⟩, h⟩ => el' ▸ ih _ c L m' (e :: l) hf ⟨hA.serial hz h, rfl, hn, hp, ⟨el.trans hfs.1, .lost _⟩, hL, h0, hcp, hW⟩ r'
+    exact (serial_run (hP.ins _ _ _ _ hf hi) hm (hA.sp40 hz) hwr).keepGs.trans
+      fun m' l' ⟨⟨r', el, ⟨e, he, el'⟩, h⟩, eg⟩ => el' ▸ ih _ c L m' (e :: l) hf ⟨hA.serial hz h, rfl, hn, hp, ⟨el.trans hfs.1, .lost _, eg.trans hfs.2.2⟩, hL, h0, hcp, hW⟩ r'
         ⟨by rw [← hA.regs 0 (by decide) hk]; exact he, hlg⟩
   | @fp f pc z A K R F o A' hf hfit hi hok hu hO hB hst _ ih =>
     intro F' c L m l hf' H hm hlg
@@ -1011,10 +1011,10 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     obtain ⟨ew, e1, e2, _⟩ := stepFp_same hst
-    refine ((fp_seg (gc := gc) hok).at (hP.ins _ _ _ _ hf hi) hm).trans fun m' l' ⟨el, r', ef, hR⟩ => ?_
+    refine ((fp_seg (gc := gc) hok).at (hP.ins _ _ _ _ hf hi) hm).keepGs.trans fun m' l' ⟨⟨el, r', ef, hR⟩, eg⟩ => ?_
     subst el
-    obtain ⟨hA', hF⟩ := hR c K A A' hA hz hap hg hfs.2 hu hO hB hst
-    have := ih _ c L m' _ hf ⟨hA', rfl, hn, hp, ⟨ef.trans hfs.1, hF⟩, by rw [e1]; exact hL, by rw [e1, e2]; exact h0,
+    obtain ⟨hA', hF⟩ := hR c K A A' hA hz hap hg hfs.2.1 hu hO hB hst
+    have := ih _ c L m' _ hf ⟨hA', rfl, hn, hp, ⟨ef.trans hfs.1, hF, eg.trans hfs.2.2⟩, by rw [e1]; exact hL, by rw [e1, e2]; exact h0,
       by rw [e1]; exact hcp, hW⟩ r' (by rw [ew]; exact hlg)
     rwa [e2] at this
   | @exit f pc z A K F hf hfit hi hk =>

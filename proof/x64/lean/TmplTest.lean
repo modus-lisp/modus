@@ -24,7 +24,8 @@ on: the bytes against `emitG`, and the run with the config words in memory, the 
 at the end (the flags are not: these templates lose them).
 
 Lines `f-name ...` are the stack and frame templates (`Mvmproof/Frame.lean`) and, `f-fp...`, the
-float ones (`Mvmproof/Fp.lean`): the bytes only.  `tools/fptmpl.c` runs the float ones on the CPU.
+float ones (`Mvmproof/Fp.lean`), and `f-xchg`, `f-cpu...`, `f-fence` (`Mvmproof/Tls.lean`): the bytes only.
+`tools/fptmpl.c` runs these last ones on the CPU.
 -/
 
 open Mvmproof hiding vget
@@ -222,6 +223,10 @@ def frameBytesOf (lhs : String) : Option (List UInt8) := do
   | "f-callind", [r] => some (callIndT r)
   | "f-call", [] => some (eCallTo 0)
   | "f-tailcall", [] => some (teardownT ++ eJmpTo 0)
+  | "f-xchg", [d, a, v] => some (emitT (.xchg d a v))
+  | "f-cpuref", [d, off] => some (emitT (.cpuRef d off))
+  | "f-cpuset", [off, v] => some (emitT (.cpuSet off v))
+  | "f-fence", [] => some (emitT .fence)
   | "f-fpmov", [d, s] => some (emitFp false (.mov d s))
   | "f-fpdli", [d, hi, lo] => some (emitFp false (.li d (UInt64.ofNat (hi * 2 ^ 32 + lo))))
   | "f-fpditof", [d, v] => some (emitFp false (.itof d v))

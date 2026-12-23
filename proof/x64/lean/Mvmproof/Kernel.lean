@@ -120,6 +120,18 @@ theorem ReachesK.keepFs {P : X → List KEv → Prop} {m : X} {l : List KEv} (h 
   | done hp => exact .done ⟨hp, rfl⟩
   | step he _ ih => exact .step he fun m' l' hs => (ih m' l' hs).mono fun _ _ ⟨hp, e⟩ => ⟨hp, e.trans hs.fs_eq⟩
 
+theorem StepK.gs_eq {m m' : X} {l l' : List KEv} (h : StepK κ code base m l m' l') : m'.gs = m.gs := by
+  cases h with
+  | step h => obtain ⟨_, _, _, _, hx⟩ := h; exact hx.same.2.2
+  | sys => rfl
+  | sse => exact FI.gs_eq _ _ _
+
+theorem ReachesK.keepGs {P : X → List KEv → Prop} {m : X} {l : List KEv} (h : ReachesK κ code base P m l) :
+    ReachesK κ code base (fun m' l' => P m' l' ∧ m'.gs = m.gs) m l := by
+  induction h with
+  | done hp => exact .done ⟨hp, rfl⟩
+  | step he _ ih => exact .step he fun m' l' hs => (ih m' l' hs).mono fun _ _ ⟨hp, e⟩ => ⟨hp, e.trans hs.gs_eq⟩
+
 /-- An instruction that `Exec` knows is not a call. -/
 theorem Step.stepK {m m' m'' : X} {l l' : List KEv} (h : Step code base m m') (h' : StepK κ code base m l m'' l') :
     Step code base m m'' ∧ l' = l := by

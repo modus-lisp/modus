@@ -42,7 +42,7 @@ theorem FSeg.mono {c : List UInt8} {R R' : X → X → Prop} (h : FSeg c R) (hr 
 
 theorem Seg.toF {c : List UInt8} {R : X → X → Prop} (h : Seg c R) : FSeg c (fun m m' => R m m' ∧ m'.xmm = m.xmm) :=
   fun _ code rest base a hb hd m _ hm => (h code rest base a hb hd m hm).keepX.monoK
-    fun _ ⟨⟨r, h⟩, s⟩ => ⟨rfl, r, s.1, h, s.2⟩
+    fun _ ⟨⟨r, h⟩, s⟩ => ⟨rfl, r, s.1, h, s.2.1⟩
 
 theorem FSeg.seq {c1 c2 : List UInt8} {R1 R2 : X → X → Prop} (h1 : FSeg c1 R1) (h2 : FSeg c2 R2) :
     FSeg (c1 ++ c2) (fun m m'' => ∃ m', R1 m m' ∧ R2 m' m'') := by

@@ -25,6 +25,10 @@ theorem Seg.keepFs {c : List UInt8} {R : X → X → Prop} (h : Seg c R) :
     Seg c (fun m m' => R m m' ∧ m'.fs = m.fs) := fun code rest base a hb hd m hm =>
   (h code rest base a hb hd m hm).keepFs.mono fun _ ⟨⟨h1, h2⟩, h3⟩ => ⟨h1, h2, h3⟩
 
+theorem Seg.keepGs {c : List UInt8} {R : X → X → Prop} (h : Seg c R) :
+    Seg c (fun m m' => R m m' ∧ m'.gs = m.gs) := fun code rest base a hb hd m hm =>
+  (h code rest base a hb hd m hm).keepX.mono fun _ ⟨⟨h1, h2⟩, h3⟩ => ⟨h1, h2, h3.2.2⟩
+
 theorem Seg.nil : Seg [] (fun m m' => m' = m) := fun _ _ _ a _ _ m hm =>
   .done ⟨by simpa using hm, rfl⟩
 

@@ -49,6 +49,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
+    | 0x02, [0x302] => .tls .fence
     | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100))
                    else if c < 0x300 then .skip false else if c = 0x530 then .copyArgs
                    else if c = 0x510 then .setjmp else if c = 0x511 then .longjmp else if c = 0x512 then .clearH
@@ -61,6 +62,10 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0xBC, [n] => if n < 256 then .tls (.setNargs n) else other
     | 0xB8, [n] => if n < 256 then .tls (.setMv n) else other
     | 0xBD, [d] => if d < 20 then .tls (.getNargs d) else other
+    | 0xA5, [d, off] => if d < 20 && off < 65536 then .tls (.cpuRef d off) else other
+    | 0xA6, [off, v] => if v < 20 && off < 65536 then .tls (.cpuSet off v) else other
+    | 0x93, [d, a, v] => if d < 20 && a < 20 && v < 20 then .tls (.xchg d a v) else other
+    | 0x72, [] => .tls .fence
     -- a spilled vreg is loaded into RAX first, over VR
     | 0x8A, [r] => if r < 9 || (16 ≤ r && r < 20) then .skip true else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other

@@ -28,6 +28,8 @@ structure Env where
   T : UInt64 → Prop
   /-- the thread's window base (FS) -/
   fs : UInt64 := 0
+  /-- the CPU's own words' base (GS) -/
+  gs : UInt64 := 0
   /-- the kernel's answers, `kern i` the `i`-th call's -/
   kern : Nat → Ans := fun _ => ⟨0, fun _ => none⟩
 
@@ -631,6 +633,7 @@ structure Entry (E : Env) (n : Nat) (k : Nat → Bool) (s : S) (up : List (Optio
   heap : ∀ x : UInt64, x.toNat < E.lo ∨ E.hi ≤ x.toNat → ¬ E.T x → m.mem x.toNat = s.mem x.toNat
   args : ∀ j w, up[j]? = some (some w) → ∀ a : UInt64, a.toNat = (m.reg 4).toNat + 8 + 8 * j → read64 m.mem a = w
   fs : m.fs = E.fs
+  gs : m.gs = E.gs
 
 /-- The callee's frame, as the prologue makes it. -/
 def entryCtx (E : Env) (n : Nat) (m : X) : Ctx :=

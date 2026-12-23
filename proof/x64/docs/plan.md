@@ -396,9 +396,32 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    `fcmp` is not in the image and has no spec.
 
-Left, by count (207): the per-CPU words 68 (`#xA5`, `#xA6`), 31 traps (`#x0531` 7, `#x0311` 5, `#x0543` 4,
-`rdtscp` 3, `#x0542` 3 ...), `restore-ctx` 25, `atomic-xchg` 19, `save-ctx` 12, `bulk-move` 11 and its
-kin, and singles.
+16. **The CPU's own words, the exchange, the fence** (more of `TOp`, `Tls.lean`): `percpu-ref` and
+   `percpu-set` (a word at the GS base plus a 16-bit offset), `atomic-xchg`, and `fence` with its
+   trap form `#x0302`.  The machine has a GS base, which no instruction here changes; the
+   environment has the same one, and a run carries that they agree (`Side`).
+
+   What the rules say and do not: the words are the program's (outside the stack and the tables),
+   so a run that reads per-CPU words needs a GS base that points at such words.  A thread sets its
+   GS base with `arch_prctl`, a system call the model leaves out: the theorem starts after it.  `atomic-xchg` and
+   `fence` are one thread's: the exchange is a load and a store with nothing between, the fence
+   nothing.  That other CPUs see it so is not stated.
+
+   Checked: 8,642 templates (every operand of the exchange, every register at 16 offsets), none
+   different; 345,680 runs of them on the CPU with a GS base set, none wrong; a wrong opcode byte is
+   caught by both.  93 instructions: 207 -> 114; 9,131 of 9,209 functions have every instruction
+   specified.
+
+Left, by count (114), in 78 functions:
+
+- 37 context switches (`save-ctx` 12, `restore-ctx` 25: actors and coroutines).  A run here has
+  one stack; these need several.
+- 30 traps: `#x0531` 7 (a page for the JIT), `#x0311` 5 and `rdtscp` 3 (clocks), `#x0542`/`#x0543` 7
+  (safe regions of the stop-the-world), `#x0544` 2 (collect now), `#x0540` 2 (`clone`), `#x0532` 2
+  (call a JIT page), `#x0520`, `#x0400`.
+- 21 block operations: `bulk-move` 11, `bulk-fill` 2, `kernel` 8 (loops, AES, GHASH, `cpuid`).
+- 18 single-float and lane instructions, `fsqrt` among them.
+- 4 `sap-new`/`sap-addr`, 3 privileged (`hlt`, `cli`, `sti`), and 1 `mov` from the frame pointer.
 
 ## Open decisions 
 

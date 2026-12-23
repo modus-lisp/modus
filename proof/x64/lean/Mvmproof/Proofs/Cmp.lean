@@ -14,7 +14,7 @@ namespace Mvmproof
 /-- Replace a destructured state by its fields' values. -/
 macro "st " h:ident : tactic =>
   `(tactic| (simp only [X.setFlags, X.mk.injEq, true_and] at $h:ident;
-             obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := $h:ident; subst h1 h2 h3 h4 h5 h6 h7 h8))
+             obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := $h:ident; subst h1 h2 h3 h4 h5 h6 h7 h8 h9))
 
 theorem sgn_toNat (x : UInt64) : sgn x = decide (2^63 ≤ x.toNat) := by
   unfold sgn

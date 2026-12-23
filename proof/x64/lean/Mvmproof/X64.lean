@@ -227,6 +227,14 @@ inductive Instr where
   | jmpReg (r : Nat)
   /-- `REX.W 87 /r`, mod 11: `xchg d, s` -/
   | xchg (d s : Nat)
+  /-- `REX.W 87 /r`, a memory operand: `xchg [base+disp], s`, locked -/
+  | xchgM (base : Nat) (disp : UInt64) (s : Nat)
+  /-- `65 REX.W 8B /r`, `[disp32]`: `mov d, gs:[a]` -/
+  | loadGsAbs (d : Nat) (a : UInt64)
+  /-- `65 REX.W 89 /r`, `[disp32]`: `mov gs:[a], s` -/
+  | storeGsAbs (a : UInt64) (s : Nat)
+  /-- `0F AE F0`: `mfence` -/
+  | mfence
   /-- `0F 05`.  No `Exec` rule: what it does is the kernel's (`Kernel.lean`) -/
   | syscall
   /-- A float instruction.  No `Exec` rule either: it has its own step (`StepK`), so that what
@@ -474,6 +482,16 @@ def decodeFs (l : List UInt8) : Option (Instr × Nat) :=
   | some r => some r
   | none => decodeWin l
 
+/-- After a GS override: `mov r, [disp32]` and back. -/
+def decodeGs : List UInt8 → Option (Instr × Nat)
+  | c :: m :: r =>
+    if 0x48 ≤ c.toNat ∧ c.toNat < 0x50 ∧ c.toNat / 2 % 2 = 0 ∧ m.toNat = 0x8B then
+      (absOperand (c.toNat / 4 % 2) r).map fun (d, a) => (.loadGsAbs d a, 9)
+    else if 0x48 ≤ c.toNat ∧ c.toNat < 0x50 ∧ c.toNat / 2 % 2 = 0 ∧ m.toNat = 0x89 then
+      (absOperand (c.toNat / 4 % 2) r).map fun (d, a) => (.storeGsAbs a d, 9)
+    else none
+  | _ => none
+
 /-- The forms only the GC-enabled build's templates use: absolute operands, `bts`, a byte
 store of an immediate, `call rel32`, `ret`; and `call r`, the 8-byte no-op and the 1-byte one;
 and COPY-OVERFLOW-ARGS's 32-bit ones (`op r32, imm8`, `test r32, r32`, `dec r32`, `mov r32, imm32`);
@@ -522,6 +540,7 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
           | sib :: _ :: _ :: _ :: _ :: _ => if m.toNat = 0x84 ∧ sib.toNat = 0x00 then some (.nop8, 8) else none
           | _ => none
         else if c.toNat = 0x05 then some (.syscall, 2)
+        else if c.toNat = 0xAE ∧ m.toNat = 0xF0 then some (.mfence, 3)
         else movzx8 (c :: m :: r')
       | [c] => if c.toNat = 0x05 then some (.syscall, 2) else none
       | [] => none
@@ -580,7 +599,8 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
           | m :: _ =>
             if m.toNat / 64 = 3 then
               some (.xchg (m.toNat % 8 + 8 * (o.toNat % 2)) (m.toNat / 8 % 8 + 8 * (o.toNat / 4 % 2)), 3)
-            else none
+            else (memOperand (m.toNat / 64) (m.toNat % 8) (o.toNat % 2) (r'.drop 1)).map fun (bs, d, n) =>
+              (.xchgM bs d (m.toNat / 8 % 8 + 8 * (o.toNat / 4 % 2)), 3 + n)
           | [] => none
         else none
       | [] => none
@@ -602,6 +622,7 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
           some (.xor32 (m.toNat % 8 + 8 * (o.toNat % 2)) (m.toNat / 8 % 8 + 8 * (o.toNat / 4 % 2)), 3)
         else none
       | _ => none
+    else if o.toNat = 0x65 then decodeGs r
     else none
 
 /-- The float instructions, register forms, after a prefix `p` (0: none), and a REX one if
@@ -691,6 +712,8 @@ structure X where
   mem : Nat → UInt8
   /-- The FS segment base: the thread's window.  No instruction here changes it. -/
   fs : UInt64 := 0
+  /-- The GS segment base: the CPU's own words.  No instruction here changes it. -/
+  gs : UInt64 := 0
   xmm : Nat → XV := fun _ => ⟨0, 0⟩
 
 def upd (f : Nat → UInt64) (r : Nat) (v : UInt64) : Nat → UInt64 := fun q => if q = r then v else f q
@@ -915,6 +938,12 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
        { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x8000000000000000 })
   | jmpReg {m r} : Exec next (.jmpReg r) m { m with rip := (m.reg r).toNat }
   | xchg {m d s} : Exec next (.xchg d s) m { m with rip := next, reg := upd (upd m.reg d (m.reg s)) s (m.reg d) }
+  | xchgM {m b x s} : Exec next (.xchgM b x s) m
+      { m with rip := next, reg := upd m.reg s (read64 m.mem (m.reg b + x)), mem := write64 m.mem (m.reg b + x) (m.reg s) }
+  | loadGsAbs {m d a} : Exec next (.loadGsAbs d a) m { m with rip := next, reg := upd m.reg d (read64 m.mem (m.gs + a)) }
+  | storeGsAbs {m a s} : Exec next (.storeGsAbs a s) m { m with rip := next, mem := write64 m.mem (m.gs + a) (m.reg s) }
+  -- one CPU's accesses are in order anyway
+  | mfence {m} : Exec next .mfence m { m with rip := next }
 
 /-- `ucomisd`'s ZF and CF: both for a NaN; else equal, and less. -/
 def ucomi (a b : UInt64) : Bool × Bool :=
@@ -946,6 +975,8 @@ def FI.exec (next : Nat) (i : FI) (m : X) : X :=
     { m with rip := next, reg := upd m.reg r (m.reg r &&& ~~~b), cf := m.reg r &&& b != 0 }
 
 theorem FI.fs_eq (next : Nat) (i : FI) (m : X) : (i.exec next m).fs = m.fs := by cases i <;> rfl
+
+theorem FI.gs_eq (next : Nat) (i : FI) (m : X) : (i.exec next m).gs = m.gs := by cases i <;> rfl
 
 /-- One step: decode at RIP in `code` (at address `base`) and do it. -/
 def Step (code : List UInt8) (base : Nat) (m m' : X) : Prop :=
@@ -982,13 +1013,13 @@ theorem Reaches.keepFs {code : List UInt8} {base : Nat} {P : X → Prop} {m : X}
   | step he _ ih => exact .step he fun m' hs => (ih m' hs).mono fun _ ⟨hp, e⟩ => ⟨hp, e.trans hs.fs_eq⟩
 
 /-- What every instruction `Exec` has leaves alone. -/
-def Same (m m' : X) : Prop := m'.fs = m.fs ∧ m'.xmm = m.xmm
+def Same (m m' : X) : Prop := m'.fs = m.fs ∧ m'.xmm = m.xmm ∧ m'.gs = m.gs
 
-theorem Same.rfl {m : X} : Same m m := ⟨Eq.refl _, Eq.refl _⟩
-theorem Same.next {m m1 m2 : X} (h : Same m1 m2) (h' : Same m m1) : Same m m2 := ⟨h.1.trans h'.1, h.2.trans h'.2⟩
+theorem Same.rfl {m : X} : Same m m := ⟨Eq.refl _, Eq.refl _, Eq.refl _⟩
+theorem Same.next {m m1 m2 : X} (h : Same m1 m2) (h' : Same m m1) : Same m m2 := ⟨h.1.trans h'.1, h.2.1.trans h'.2.1, h.2.2.trans h'.2.2⟩
 
 theorem Exec.same {next : Nat} {i : Instr} {m m' : X} (h : Exec next i m m') : Same m m' := by
-  cases h <;> exact ⟨_root_.rfl, _root_.rfl⟩
+  cases h <;> exact ⟨_root_.rfl, _root_.rfl, _root_.rfl⟩
 
 theorem Reaches.keepX {code : List UInt8} {base : Nat} {P : X → Prop} {m : X}
     (h : Reaches code base P m) : Reaches code base (fun m' => P m' ∧ Same m m') m := by
@@ -1109,6 +1140,10 @@ def exec1 (next : Nat) : Instr → X → Option X
     some { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x8000000000000000 }
   | .jmpReg r, m => some { m with rip := (m.reg r).toNat }
   | .xchg d s, m => some { m with rip := next, reg := upd (upd m.reg d (m.reg s)) s (m.reg d) }
+  | .xchgM b x s, m => some { m with rip := next, reg := upd m.reg s (read64 m.mem (m.reg b + x)), mem := write64 m.mem (m.reg b + x) (m.reg s) }
+  | .loadGsAbs d a, m => some { m with rip := next, reg := upd m.reg d (read64 m.mem (m.gs + a)) }
+  | .storeGsAbs a s, m => some { m with rip := next, mem := write64 m.mem (m.gs + a) (m.reg s) }
+  | .mfence, m => some { m with rip := next }
   | .syscall, _ => none
   | .sse i, m => some (i.exec next m)
 

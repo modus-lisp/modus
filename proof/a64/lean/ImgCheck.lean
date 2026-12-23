@@ -104,6 +104,7 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
+    | 0x02, [0x510] => .setjmp | 0x02, [0x511] => .longjmp | 0x02, [0x512] => .clearH
     | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100)) else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
     | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
@@ -285,7 +286,8 @@ def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 /-! ## The rules of `Runs`, per function
 
 A forward analysis: at each instruction, which vregs and frame slots may hold nothing the
-program put there, and how deep the operand stack is.  It is a report, not a proof: it looks for
+program put there, how deep the operand stack is, and how
+many handlers the function has armed.  It is a report, not a proof: it looks for
 reads `Runs` gives no meaning.  A function in `noReturn` ends the path.  For opcodes without a spec, `roles` says what they read and
 write; the ones not in it count as touching nothing. -/
 
@@ -299,6 +301,10 @@ structure Flow where
   slots : Nat
   /-- the operand stack, top first: whether each word may be unknown -/
   stk : List Bool
+  /-- the handlers this function has armed -/
+  hd : Nat
+  /-- after a `setjmp`, until it is tested: the vregs that hold its value, and the value, T (it was longjmped to) or NIL -/
+  vr : Option (Bool × List Nat)
   deriving BEq, Inhabited
 
 def kOf (k : UInt32) : Nat → Bool := fun v => v < 32 && (k >>> v.toUInt32) &&& 1 == 1
@@ -357,7 +363,10 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
         if np ≤ n then bad else bad ++ ["enter outside"])
   | .call _ => ({ x with k := ofK (kBack K fun _ => false) }, [])
   | .callInd q => ({ x with k := ofK (kBack K fun _ => false) }, rd [q])
-  | .ret => (x, rd [16])
+  | .ret => (x, rd [16] ++ if x.hd = 0 then [] else ["returns with a handler armed"])
+  | .setjmp => ({ x with k := ofK (kill K 16), hd := x.hd + 1, vr := some (false, [16]) }, rd [19])   -- the way in (`arm`)
+  | .clearH => ({ x with hd := x.hd - 1 }, if x.hd = 0 then ["clears no handler of its own"] else [])
+  | .longjmp => (x, [])
   | .x o =>
     ({ x with k := ofK (kX o K) }, rd o.uses)
   | .setCenv q => (x, rd [q])
@@ -370,6 +379,17 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
     let ds' := ds.filter (· < 20)
     ({ x with k := ofK fun v => (K v || (r.opc != coldOp && ds'.any (other · == v))) && !ds'.contains v }, rd us)
 
+/-- Where a longjmp to a `setjmp` in state `x` lands (`kLand`).  The slots, V14 and V15 are taken to be as they are here. -/
+def landed (x : Flow) : Flow := let K := kOf x.k
+  { x with k := ofK fun v => v != 16 && (v < 9 || K v), vr := some (true, [16]) }
+
+/-- What is left of the `setjmp`'s value after `i`. -/
+def vrStep (i : Ins) (vr : Option (Bool × List Nat)) : Option (Bool × List Nat) :=
+  match i, vr with
+  | .setjmp, vr => vr
+  | .op (.mov d s), some (t, vs) => some (t, let vs' := vs.filter fun v => v != d && v != other d; if vs.contains s then d :: vs' else vs')
+  | _, _ => none
+
 def succs (F : FnI) (pc : Nat) : List Nat :=
   match F.body[pc]? with
   | some (.br .br t) => [t]
@@ -377,41 +397,50 @@ def succs (F : FnI) (pc : Nat) : List Nat :=
   | some (.br _ t) => [pc + 1, t]
   | some (.bchk _ _ _ t) => [pc + 1, t]
   | some (.cold _ _ _ t) => [t]
-  | some .ret | none => []
+  | some .ret | some .longjmp | none => []
   | _ => if pc + 1 < F.body.size then [pc + 1] else []
 
 /-- Vregs known on entry: the arguments the FRAME-ENTER names, and VA, VL, VN. -/
 def flowFn (stop : Nat → Bool) (F : FnI) (rs : Nat → Raw) : Array (Nat × String) := Id.run do
   let np := match F.body[0]? with | some (Ins.fr (FOp.enter np)) => np | _ => 0
-  let start : Flow := ⟨ofK fun v => v ≤ 16 && !(v < 4 && v < np), 2 ^ F.n - 1, []⟩
-  let mut st : Array (Option Flow) := Array.replicate F.body.size none
+  let start : Flow := ⟨ofK fun v => v ≤ 16 && !(v < 4 && v < np), 2 ^ F.n - 1, [], 0, none⟩
+  -- one state for each number of handlers armed, and for a `setjmp`'s value not tested yet
+  let mut st : Array (List Flow) := Array.replicate F.body.size []
   if F.body.size = 0 then return #[]
-  st := st.set! 0 (some start)
-  let mut work := [0]
+  st := st.set! 0 [start]
+  let mut work := [(0, start)]
   -- trap 0x530 is only in functions with a variable argument list
   let rest := (List.range F.body.size).any fun i => (rs i).opc = 2 && (rs i).args = [0x530]
   let mut bad : Array (Nat × String) := #[]
   while true do
-    let pc :: rest := work | break
+    let (pc, x) :: rest := work | break
     work := rest
-    let some x := st[pc]! | continue
+    unless st[pc]!.contains x do continue   -- a later one took its place
     let (y, _) := flowStep F.n x F.body[pc]! (rs pc)
+    let y := { y with vr := vrStep F.body[pc]! y.vr }
     let dead := match F.body[pc]! with | .call g => stop g | _ => false
     let ts : List Nat := if dead then [] else succs F pc
-    for t in ts do
+    -- the test of a `setjmp`'s value goes one way
+    let ts := match F.body[pc]!, x.vr with
+      | .br (.bnnull v) t, some (b, vs) => if vs.contains v then [if b then t else pc + 1] else ts
+      | .br (.bnull v) t, some (b, vs) => if vs.contains v then [if b then pc + 1 else t] else ts
+      | _, _ => ts
+    let ys := match F.body[pc]! with | .setjmp => [y, landed x] | _ => [y]
+    for (t, y) in ts.flatMap fun t => ys.map (t, ·) do
       -- to `bad` a merged check goes with the length register changed: nobody may read it there
       let y := match F.body[pc]! with
         | .bchk _ d _ t' => if t = t' then { y with k := y.k ||| (1 <<< d.toUInt32) } else y
         | _ => y
       if t < F.body.size then
-        match st[t]! with
-        | none => st := st.set! t (some y); work := t :: work
+        match st[t]!.find? fun z => z.hd == y.hd && z.vr == y.vr with
+        | none => st := st.set! t (y :: st[t]!); work := (t, y) :: work
         | some z =>
-          let w : Flow := ⟨z.k ||| y.k, z.slots ||| y.slots, if z.stk.length = y.stk.length then z.stk.zipWith (· || ·) y.stk else z.stk⟩
+          let w : Flow := ⟨z.k ||| y.k, z.slots ||| y.slots, if z.stk.length = y.stk.length then z.stk.zipWith (· || ·) y.stk else z.stk, z.hd, z.vr⟩
           if z.stk.length != y.stk.length then bad := bad.push (t, "depths differ")
-          if w != z then st := st.set! t (some w); work := t :: work
+          if w != z then st := st.set! t (w :: st[t]!.erase z); work := (t, w) :: work
   for pc in [0:F.body.size] do
-    if let some x := st[pc]! then
+    if st[pc]!.any fun z => st[pc]!.any fun y => z.hd != y.hd && z.vr.isNone && y.vr.isNone then bad := bad.push (pc, "handler depths differ")
+    for x in st[pc]! do
       for s in (flowStep F.n x F.body[pc]! (rs pc)).2 do
         bad := bad.push (pc, if rest && s == "read slot" then "read slot (in an &rest function: guarded by nargs)" else s)
   return bad
@@ -543,7 +572,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
         | .x o => "x " ++ xName o | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
-        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .other _ => "other"
+        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

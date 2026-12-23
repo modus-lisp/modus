@@ -73,7 +73,7 @@ def norm(addr, w, mn, ops):
     if mn in ('lsl', 'lsr', 'asr'):
         return '%s %d %d %d' % (mn, reg(a[0], 0), reg(a[1], 0), imm(a[2]))
     if mn == 'ret': return 'ret %d' % (reg(a[0], 0) if a else 30)
-    if mn == 'cbz' and a[0][0] == 'x': return 'cbz %d %d' % (reg(a[0], 0), rel(int(a[1].split()[0], 16), addr))
+    if mn in ('cbz', 'cbnz') and a[0][0] == 'x': return mn + ' %d %d' % (reg(a[0], 0), rel(int(a[1].split()[0], 16), addr))
     if mn == 'bl': return 'bl %d' % (rel(int(a[0].split()[0], 16), addr))
     if mn in ('br', 'blr'): return '%s %d' % (mn, reg(a[0], 0))
     if mn == 'adr': return 'adr %d %d' % (reg(a[0], 0), (lambda d: d - (d >> 63 << 64))((int(a[1].split()[0], 16) - addr) & M))

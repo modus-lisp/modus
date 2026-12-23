@@ -512,7 +512,7 @@ theorem setCenv_seg {q : Nat} (hq : okReg q) : Seg (setCenvT q) (fun m m' => ∀
   refine ⟨h.env, fun v hv hk => ?_, flagsOk_keep rfl rfl hf h.flags, (hr 18 (by decide) (by decide)).trans h.r18,
     (hr 28 (by decide) (by decide)).trans h.r28, by rw [r29]; exact h.fp, by rw [r29, hs]; exact h.geo, by rw [hs]; exact h.low, h.top,
     by rw [hm]; exact h.heap, by rw [hm]; exact h.cfg, by rw [hm, hs]; exact h.stk, by rw [hm, r29]; exact h.slots,
-    by rw [hm, r29]; exact h.save, by rw [hm]; exact h.up, h.args, fun w hw => ?_⟩
+    by rw [hm, r29]; exact h.save, by rw [hm]; exact h.up, h.args, fun w hw => ?_, by rw [hm]; exact h.win, by rw [hm, r29]; exact h.park⟩
   · refine Eq.trans ?_ (h.regs v hv hk)
     exact vget_congr hm r29 fun p hp => hr p (phys_ok hp).2.1 (by have := phys_cases hp; omega)
   · cases hw

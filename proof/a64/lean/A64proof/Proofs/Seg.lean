@@ -74,6 +74,7 @@ theorem exec_pc_of {i : I} (hb : i.isBr = false) (m : A) : (exec i m).pc = m.pc 
   | b off => cases hb
   | bcond c off => cases hb
   | cbz t off => cases hb
+  | cbnz t off => cases hb
   | bl off => cases hb
   | ret n => cases hb
   | brr n => cases hb
@@ -98,6 +99,7 @@ theorem exec_tp (i : I) (m : A) : (exec i m).tp = m.tp := by
   | blr n => rfl
   | bcond c off => simp only [exec]; split <;> rfl
   | cbz t off => simp only [exec]; split <;> rfl
+  | cbnz t off => simp only [exec]; split <;> rfl
   | ldp t t2 n off => simp only [exec, A.wz]; split <;> split <;> rfl
   | stpPre t t2 n off => simp only [exec, A.ws]; split <;> rfl
   | ldpPost t t2 n off => simp only [exec, A.wz, A.ws]; split <;> split <;> split <;> rfl

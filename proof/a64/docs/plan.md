@@ -228,31 +228,37 @@ What the theorems need of the rest of the system:
 - There is no template file for these.  `imgcheck` compares every site and stub with the emitter's words, and the
   stubs' 6,682 distinct words decode as objdump says.
 
-## 11. Next
+## 11. Setjmp, longjmp, clear-handler
 
-1. The rest without a theorem, by count: traps 4,362 (system calls, `setjmp` and
-   `longjmp`, copying an argument list); block operations, floating point and the rest, 991 together, each under 150.
+**Done (2026-12-23).**  Traps 0x510 (877 places), 0x511 (1,281) and 0x512 (1,228).
+
+| file | does |
+|---|---|
+| `Handler` | the three traps' words, and the push and pop routines behind the program |
+| `Win` (Proofs) | `Win fs L M`: the handler stack in the thread's window holds the list `L` |
+| `Handler` (Proofs) | the two routines (`push_ok`, `pop_ok`), and x30 kept in the thread's word around their call (`keep_ok`) |
+| `Trap` | `setjmp_ok`, `clear_ok` |
+| `Jump` | `longjmp_ok`: the machine where it lands (`Fly`, `Thr`); `land_ok`: the owner's activation after the landing's words |
+| `Program` | `End`, the two ways a run ends; `arm`, `land`, `kLand` |
+| `Call` | the cases in `runs_ok`; `function_throws` |
+
+- `L` has one more than the handlers the program armed: its first is whatever was armed before.  The three traps are the only
+  instructions that write the handler stack.
+- At a landing SP and x29 are the setjmp's, VR is T, V4-V8 are unknown, and V14, V15 and the slots are as the owner left them.
+- V9-V13 come back from five words of the frame, which are slots 256+v of `Act.slot`.  A function's setjmps share them, so after an
+  inner setjmp the outer handler gets the inner one's.  `land` says just that.
+- `Runs` gives no meaning to a setjmp with 170 handlers armed, or to a longjmp when the program has none armed.  A longjmp made by the
+  signal handler (a memory fault) is outside, as it is not an instruction's.
+- There is no template file for these.  `imgcheck` compares every place and both routines with the emitter's words, and their 3,560
+  words decode as objdump says.
+- `imgcheck --flow` counts the handlers each function arms.  In the CLI every function that returns has cleared its own.
+
+## 12. Next
+
+1. The rest without a theorem: 976 traps, of them 434 of 0x530 (an `&rest` function's arguments from the fifth on, their number
+   from the thread's word 0x10000150), then the system calls; and 991 block, floating point and other rare operations.
 2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
 3. The shared-store guard's routine, for more than one thread.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)
-
-### Setjmp, longjmp, clear-handler (0x510, 0x511, 0x512: 3,386 of the 4,362 traps)
-
-What the code does (`translate-aarch64.lisp`, the arms of those codes and `emit-aarch64-handler-helpers`), and a design; nothing
-of it is proved yet.
-
-- **Outcomes.**  `Runs` ends in a return only.  It needs a second end, a longjmp to the handler armed last, as in mvmproof
-  (`Fin.thr`, `caught`, the calls' second rule); so its last two indices become one.  Our mvmproof pin has x64's version.
-- **What a landing keeps.**  SP and x29 are the setjmp's.  V0 is T.  V4-V8 are the thrower's, so unknown.  V9-V13 come
-  back from five words of the frame where the last setjmp *in that frame* parked them: after an inner setjmp the outer
-  handler gets the inner one's.  V14, V15 and the slots are as the owner left them.
-- **The parked words** can be slots 256+v of `Act.slot`: no frame has them, `stepF` leaves them alone, and `ARep` gets one
-  field beside `slots`.
-- **The handler stack** is in the thread's system words, with x30 kept at 0x10000FF0 around the helper's call.
-  `ARep` must say what is there for the handlers armed.
-- A longjmp made by the signal handler (a memory fault) stays outside, as it is not an instruction's.
-
-Then 0x530 (434: an `&rest` function's arguments from the fifth on, their number from the thread's word 0x10000150), and the
-system calls.

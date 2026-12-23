@@ -33,7 +33,7 @@ def start (s : S) (up : List (Option UInt64)) (ce : Option UInt64 := none) (hd h
     (fp : Nat → Option UInt64 := fun _ => none) : Act := ⟨s.clobber, [], fun _ => none, up, ce, hd, hd0, w, fp⟩
 
 theorem prologue_ok : Seg prologueT (fun m m' => ∀ E K s up ce hd hd0 w fp, Entry E K s up ce m →
-    ARep ⟨E, m⟩ K (start s up ce hd hd0 w fp) m') := by
+    ARep ⟨E, m, m.mem⟩ K (start s up ce hd hd0 w fp) m') := by
   refine seg_prologue.mono fun m m' ⟨h1, h2, h3, _, h5⟩ E K s up ce hd hd0 w fp hE => ?_
   have hr := hE.room; have ht := hE.top; have hh := hE.env.hi; have hL := Loc.lo; have hL' := Loc.hi
   have e1 : (m.sp - 112).toNat = m.sp.toNat - 112 := by
@@ -49,7 +49,8 @@ theorem prologue_ok : Seg prologueT (fun m m' => ∀ E K s up ce hd hd0 w fp, En
     h3 28 (by decide) (by decide), ?_, ?_, ?_, ht, fun x hx => (byo x hx.1).trans (hE.heap x hx),
     fun x hx => (byo x (hE.env.apart x (hE.env.cfg x hx))).trans (hE.cfg x hx), fun j w hj => ?_, fun i w _ hs => ?_,
     fun p hp a ha => ?_, fun x x1 _ => byt x (.inr x1), hE.args,
-    fun w hw => (h3 27 (by decide) (by decide)).trans (hE.cenv w hw)⟩
+    fun w hw => (h3 27 (by decide) (by decide)).trans (hE.cenv w hw),
+    fun x hx => byo x (hE.env.apart x (hE.env.fixT (.inr hx))), fun v w _ _ hs => ?_⟩
   · show vget m' v = s.reg v
     unfold vget
     cases hp : phys v with
@@ -68,21 +69,22 @@ theorem prologue_ok : Seg prologueT (fun m m' => ∀ E K s up ce hd hd0 w fp, En
     have ea : a = m.sp - 112 + UInt64.ofNat p.1 := u64_eq (by rw [off_nat (by omega)]; omega)
     rw [h5, rd_other _ _ (by omega) (by omega) (by omega), rd_other _ _ (by omega) (by omega) (by omega), ea]
     exact saveW_read (by omega) p hp
+  · cases hs
 
-/-- The machine after the return, `c.e` being the one the function was entered in. -/
-structure Ret (c : Ctx) (r : S) (Kr : Nat → Bool) (m : A) : Prop where
-  pc : m.pc = c.e.reg 30
-  sp : m.sp = c.e.sp
+/-- The machine after the return, `e` being the one the function was entered in. -/
+structure Ret (E : Env) (e : A) (r : S) (Kr : Nat → Bool) (m : A) : Prop where
+  pc : m.pc = e.reg 30
+  sp : m.sp = e.sp
   /-- x29, x30, V4-V13 and x27 -/
-  saved : ∀ p ∈ saves, m.reg p.2 = c.e.reg p.2
+  saved : ∀ p ∈ saves, m.reg p.2 = e.reg p.2
   r18 : m.reg 18 = 0x10000000
-  r28 : m.reg 28 = c.e.reg 28
+  r28 : m.reg 28 = e.reg 28
   /-- the result: VR, and VA, VL, VN -/
   regs : ∀ v p, phys v = some p → 16 ≤ v → Kr v = false → m.reg p = r.reg v
-  heap : ∀ x : UInt64, c.O x → m.mem x.toNat = r.mem x.toNat
-  cfg : ∀ x : UInt64, Cfg x → m.mem x.toNat = c.g x.toNat
+  heap : ∀ x : UInt64, E.O x → m.mem x.toNat = r.mem x.toNat
+  cfg : ∀ x : UInt64, Cfg x → m.mem x.toNat = E.g x.toNat
   /-- the caller's stack -/
-  up : ∀ x : Nat, c.e.sp.toNat ≤ x → x < c.hi → m.mem x = c.e.mem x
+  up : ∀ x : Nat, e.sp.toNat ≤ x → x < E.hi → m.mem x = e.mem x
 
 /-- `Reach`, wherever it goes. -/
 def Goes (code : List UInt32) (base : Nat) (m : A) (Q : A → Prop) : Prop := ∃ n m', run code base n m = some m' ∧ Q m'
@@ -109,7 +111,7 @@ theorem high_regs {v p : Nat} (h : phys v = some p) (hv : 16 ≤ v) : p ≠ 18 �
 
 theorem ret_ok {code : List UInt32} {base i : Nat} {c : Ctx} {K : Nat → Bool} {B : Act} {m : A} (h : ARep c K B m)
     (hp : m.pc.toNat = base + 4 * i) (hb : base + 4 * (i + retT.length) < 2 ^ 64) (hc : retT <+: code.drop i) :
-    Goes code base m (Ret c B.s K) := by
+    Goes code base m (fun m' => Ret c.toEnv c.e B.s K m' ∧ ∀ x : UInt64, Hw c.fs x → m'.mem x.toNat = c.w x.toNat) := by
   have hl : retT.length = teardownT.length + 1 := List.length_append
   refine (seg_teardown.reach hp (by omega) ((List.prefix_append _ _).trans hc)).goes fun m1 hp1 ⟨t1, t2, t3, t4⟩ => ?_
   refine ⟨1, _, jump_step dec_ret hp1 (prefix_right hc), ?_⟩
@@ -118,7 +120,8 @@ theorem ret_ok {code : List UInt32} {base i : Nat} {c : Ctx} {K : Nat → Bool} 
     rw [t3 p hp]
     have := saves_le p hp
     exact h.save p hp _ (by rw [off_nat (by rw [off_nat hh]; omega), off_nat hh])
-  refine ⟨rs (8, 30) (by decide), ?_, rs, ?_, ?_, fun v p hp hv hk => ?_, fun x hx => ?_, fun x hx => ?_, fun x x1 x2 => ?_⟩
+  refine ⟨⟨rs (8, 30) (by decide), ?_, rs, ?_, ?_, fun v p hp hv hk => ?_, fun x hx => ?_, fun x hx => ?_, fun x x1 x2 => ?_⟩, fun x hx => by
+    show m1.mem _ = _; rw [t2]; exact h.win x hx⟩
   · refine t1.trans (u64_eq ?_)
     rw [off_nat (by rw [off_nat hh]; omega), off_nat hh]; exact f
   · exact (t4 18 (by decide)).trans h.r18

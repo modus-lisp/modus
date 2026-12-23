@@ -95,8 +95,8 @@ theorem FlagsOk.sub {s s0 : S} (h : FlagsOk s0 m) (hc : s0.cc = s.cc) (hv : s0.v
 
 theorem ARep.stackNotO (h : ARep c K B m) {x : UInt64} (h1 : m.sp.toNat ≤ x.toNat) (h2 : x.toNat < c.hi) : ¬ c.O x := fun hx => by
   have := h.low; have := hx.1; omega
-theorem ARep.cfgNotO (h : ARep c K B m) {x : UInt64} (hx : Cfg x) : ¬ c.O x := fun ho => ho.2 (h.env.cfg x hx)
-theorem ARep.cfgOut (h : ARep c K B m) {x : UInt64} (hx : Cfg x) : Out m x := h.outO (h.env.apart x (h.env.cfg x hx))
+theorem ARep.cfgNotO (h : ARep c K B m) {x : UInt64} (hx : c.Fix x) : ¬ c.O x := fun ho => ho.2 (h.env.fixT hx)
+theorem ARep.cfgOut (h : ARep c K B m) {x : UInt64} (hx : c.Fix x) : Out m x := h.outO (h.env.apart x (h.env.fixT hx))
 
 /-! ## The plain templates -/
 
@@ -244,7 +244,7 @@ theorem ARep.barOk (h : ARep c K B m) : BarOk m := by
   obtain ⟨t1, t2⟩ := h.env.tab ht
   refine ⟨t1, fun x hx => ?_⟩
   obtain ⟨a, b⟩ := t2 x hx
-  unfold Cfg at b
+  unfold Env.Fix Cfg at b
   exact ⟨by omega, by omega, h.outO (h.env.apart x a)⟩
 
 theorem ARep.sysT (h : ARep c K B m) {x : UInt64} (hx : Sys m.mem x) : c.T x := by
@@ -272,9 +272,9 @@ theorem barrier_ok (hin : InBarrier o = true) (hA : ARep c K B m) {s' : S} (hc :
       rw [X, if_neg fun h => h2 ⟨h.1, h.2.2.1⟩]
       exact writeN_out _ (outside fun i hi e => h1 (e ▸ hO i hi))
   obtain ⟨w1, _, w3, _⟩ := hA.words
-  have hcf : ∀ x : UInt64, Cfg x → m'.mem x.toNat = m.mem x.toNat := fun x hx => ho x (hA.cfgNotO hx) fun h => by
+  have hcf : ∀ x : UInt64, c.Fix x → m'.mem x.toNat = m.mem x.toNat := fun x hx => ho x (hA.cfgNotO hx) fun h => by
     rw [w1, w3] at h; exact ((hA.env.tab h.1).2 x h.2).2 hx
-  obtain ⟨u1, _, u3, _⟩ := words_eq (g := m.mem) (g' := m'.mem) fun x hx => hcf x (hx.imp_right .inl)
+  obtain ⟨u1, _, u3, _⟩ := words_eq (g := m.mem) (g' := m'.mem) fun x hx => hcf x (.inl (hx.imp_right .inl))
   refine hA.finish (regs_after ag.reg (hk ▸ V)) (flagsOk_none _ rfl rfl) (fun r hr => R r (by omega)) P (fun x hx => ?_)
     (fun x h1 h2 hx => ho x (hA.stackNotO h1 h2) fun h => ?_) hcf
   · rw [M x ((out_eq (R 29 (by decide)) x).mpr (hA.outO hx.1)) fun h => hx.2 (hA.sysT (by unfold Sys at h ⊢; rwa [u1, u3] at h))]
@@ -289,9 +289,9 @@ theorem notCfg_of {x : UInt64} (h : ¬ Cfg x) : NotCfg x := Classical.byContradi
 theorem ARep.gcOk (h : ARep c K B m) : GcOk c.C c.H m := by
   have e : ∀ {cfg}, cfg = 0xE00 ∨ cfg = 0xE18 ∨ cfg = 0xE40 → cw m.mem cfg = cw c.g cfg := fun hc =>
     cw_eq (fun x hx => h.cfg x (.inr (.inr hx))) hc
-  refine ⟨h.r18, fun x hx => ?_, fun x hx => h.cfgOut (.inr (.inr hx)), fun cfg hc h0 a ha => ?_⟩
+  refine ⟨h.r18, fun x hx => ?_, fun x hx => h.cfgOut (.inl (.inr (.inr hx))), fun cfg hc h0 a ha => ?_⟩
   · obtain ⟨a, b⟩ := h.env.bitsT x hx
-    exact ⟨h.outO (h.env.apart x a), notCfg_of b⟩
+    exact ⟨h.outO (h.env.apart x a), notCfg_of fun h => b (.inl h)⟩
   · have e1 := e (cfg := cfg) (.inr hc)
     rw [e1] at h0
     unfold bitAt; rw [e1, e (.inl rfl)]; exact h.env.bits cfg hc h0 a ha

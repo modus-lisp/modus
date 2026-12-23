@@ -22,6 +22,12 @@ variable [Loc]
 /-- The words the barriers and the allocators read: the card table's three, the thread gate, the bitmaps' three. -/
 def Cfg (x : UInt64) : Prop := (x - hdr).toNat < 24 ∨ (x - thr).toNat < 4 ∨ ¬ NotCfg x
 
+/-- The handler stack's bytes, in the window of the thread whose base is `fs`: the armed frame's three words, the
+number of frames stored, and 170 frames of 24 bytes. -/
+def Hw (fs x : UInt64) : Prop := (x - (fs + UInt64.ofNat 0x10000180)).toNat < 24 ∨ (x - (fs + UInt64.ofNat 0x10010000)).toNat < 4088
+/-- The words the handler traps use in passing: x30's, and the longjmp's three. -/
+def Hs (fs x : UInt64) : Prop := (x - (fs + UInt64.ofNat 0x1000FFF0)).toNat < 8 ∨ (x - (fs + UInt64.ofNat 0x10000C10)).toNat < 24
+
 structure Env where
   lo : Nat
   hi : Nat
@@ -35,6 +41,9 @@ structure Env where
   /-- what the config words hold -/
   g : Nat → UInt8
 
+/-- What no template writes, but the handler traps. -/
+def Env.Fix (c : Env) (x : UInt64) : Prop := Cfg x ∨ Hw c.fs x
+
 /-- A byte of the program's own memory. -/
 def Env.O (c : Env) (x : UInt64) : Prop := (x.toNat < c.lo ∨ c.hi ≤ x.toNat) ∧ ¬ c.T x
 
@@ -44,12 +53,17 @@ structure Env.Ok (c : Env) : Prop where
   apart : ∀ x, c.T x → x.toNat < c.lo ∨ c.hi ≤ x.toNat
   /-- the process has one thread -/
   one : readZ c.g thr 4 = 0
-  tab : tbl c.g ≠ 0 → (ncard c.g).toNat < 2 ^ 62 ∧ ∀ x : UInt64, (x - tbl c.g).toNat < (ncard c.g).toNat → c.T x ∧ ¬ Cfg x
-  bitsT : ∀ x, c.C x → c.T x ∧ ¬ Cfg x
+  tab : tbl c.g ≠ 0 → (ncard c.g).toNat < 2 ^ 62 ∧ ∀ x : UInt64, (x - tbl c.g).toNat < (ncard c.g).toNat → c.T x ∧ ¬ c.Fix x
+  bitsT : ∀ x, c.C x → c.T x ∧ ¬ c.Fix x
+  hT : ∀ x, Hw c.fs x ∨ Hs c.fs x → c.T x ∧ ¬ Cfg x
   bits : ∀ cfg, cfg = 0xE18 ∨ cfg = 0xE40 → cw c.g cfg ≠ 0 → ∀ a, c.H a → c.C (bitAt c.g cfg a)
 
+theorem Env.Ok.fixT {c : Env} (h : c.Ok) {x : UInt64} (hx : c.Fix x) : c.T x := hx.elim (h.cfg x) fun h' => (h.hT x (.inl h')).1
+
+/-- `e`: the machine as the function was entered.  `w`: what the handler stack holds now. -/
 structure Ctx extends Env where
   e : A
+  w : Nat → UInt8
 
 /-- The slots of the frame. -/
 def nslots : Nat := (Loc.L - 80) / 8
@@ -74,6 +88,10 @@ structure ARep (c : Ctx) (K : Nat → Bool) (B : Act) (m : A) : Prop where
   args : ∀ j w, B.up[j]? = some (some w) → ∀ a : UInt64, a.toNat = c.e.sp.toNat + 16 * j → read64 c.e.mem a = w
   /-- the closure environment, when known -/
   cenv : ∀ w, B.cenv = some w → m.reg 27 = w
+  win : ∀ x : UInt64, Hw c.fs x → m.mem x.toNat = c.w x.toNat
+  /-- V9-V13 as the last `setjmp` of this activation parked them: `B.slot (256 + v)` -/
+  park : ∀ v w, 9 ≤ v → v ≤ 13 → B.slot (256 + v) = some w → ∀ a : UInt64, a.toNat + 8 + 8 * (v - 9) = (m.reg 29).toNat + Loc.L →
+    read64 m.mem a = w
 
 variable {c : Ctx} {K : Nat → Bool} {B : Act} {m m' : A}
 
@@ -100,12 +118,13 @@ theorem ARep.outO (h : ARep c K B m) {x : UInt64} (hx : x.toNat < c.lo ∨ c.hi 
 
 /-! ## How an activation changes -/
 
-/-- An instruction whose effect outside the vregs is on the program's memory only. -/
-theorem ARep.finish (h : ARep c K B m) {s' : S} {K' : Nat → Bool} (hv : VRep K' s' m') (hf : FlagsOk s' m')
+/-- An instruction whose effect outside the vregs is on the program's memory, and on the handler stack. -/
+theorem ARep.finishW (h : ARep c K B m) {s' : S} {K' : Nat → Bool} {w' : Nat → UInt8} (hv : VRep K' s' m') (hf : FlagsOk s' m')
     (hr : ∀ r, r = 18 ∨ 27 ≤ r ∧ r ≤ 29 → m'.reg r = m.reg r) (hsp : m'.sp = m.sp)
     (hO : ∀ x : UInt64, c.O x → m'.mem x.toNat = s'.mem x.toNat)
     (hH : ∀ x : UInt64, m.sp.toNat ≤ x.toNat → x.toNat < c.hi → Out m x → m'.mem x.toNat = m.mem x.toNat)
-    (hC : ∀ x : UInt64, Cfg x → m'.mem x.toNat = m.mem x.toNat) : ARep c K' { B with s := s' } m' := by
+    (hC : ∀ x : UInt64, Cfg x → m'.mem x.toNat = m.mem x.toNat) (hW : ∀ x : UInt64, Hw c.fs x → m'.mem x.toNat = w' x.toNat) :
+    ARep { c with w := w' } K' { B with s := s' } m' := by
   have r29 := hr 29 (by decide)
   have h1 := h.fp; have h2 := h.top; have h3 := h.geo; have h4 := h.env.hi; have h5 := Loc.lo
   have rd : ∀ a : UInt64, m.sp.toNat ≤ a.toNat → a.toNat + 8 ≤ c.hi →
@@ -118,7 +137,7 @@ theorem ARep.finish (h : ARep c K B m) {s' : S} {K' : Nat → Bool} (hv : VRep K
   refine ⟨h.env, hv, hf, by rw [hr 18 (by decide)]; exact h.r18, by rw [hr 28 (by decide)]; exact h.r28, by rw [r29]; exact h.fp,
     by rw [r29, hsp]; exact h.geo, by rw [hsp]; exact h.low, h.top, hO, fun x hx => (hC x hx).trans (h.cfg x hx),
     fun j w hj a e => ?_, fun i w hi hw a e => ?_, fun p hp a e => ?_, fun x x1 x2 => ?_, h.args,
-    fun w hw => by rw [hr 27 (by decide)]; exact h.cenv w hw⟩
+    fun w hw => by rw [hr 27 (by decide)]; exact h.cenv w hw, hW, fun v w v1 v2 hw a e => ?_⟩
   · have hj' : j < B.stack.length := (List.getElem?_eq_some_iff.mp hj).1
     rw [hsp] at e
     rw [rd a (by omega) (by omega) (by omega)]; exact h.stk j w hj a e
@@ -128,9 +147,21 @@ theorem ARep.finish (h : ARep c K B m) {s' : S} {K' : Nat → Bool} (hv : VRep K
   · rw [r29] at e
     have := saves_le p hp
     rw [rd a (by omega) (by omega) (by omega)]; exact h.save p hp a e
-  · have e : (UInt64.ofNat x).toNat = x := by rw [UInt64.toNat_ofNat']; omega
+  · have x1 : c.e.sp.toNat ≤ x := x1
+    have x2 : x < c.hi := x2
+    have e : (UInt64.ofNat x).toNat = x := by rw [UInt64.toNat_ofNat']; omega
     have := hH (UInt64.ofNat x) (by omega) (by omega) ((out_iff h.big _).mpr (by omega))
     rw [e] at this; rw [this]; exact h.up x x1 x2
+  · rw [r29] at e
+    rw [rd a (by omega) (by omega) (by omega)]; exact h.park v w v1 v2 hw a e
+
+/-- An instruction whose effect outside the vregs is on the program's memory only. -/
+theorem ARep.finish (h : ARep c K B m) {s' : S} {K' : Nat → Bool} (hv : VRep K' s' m') (hf : FlagsOk s' m')
+    (hr : ∀ r, r = 18 ∨ 27 ≤ r ∧ r ≤ 29 → m'.reg r = m.reg r) (hsp : m'.sp = m.sp)
+    (hO : ∀ x : UInt64, c.O x → m'.mem x.toNat = s'.mem x.toNat)
+    (hH : ∀ x : UInt64, m.sp.toNat ≤ x.toNat → x.toNat < c.hi → Out m x → m'.mem x.toNat = m.mem x.toNat)
+    (hC : ∀ x : UInt64, c.Fix x → m'.mem x.toNat = m.mem x.toNat) : ARep c K' { B with s := s' } m' :=
+  h.finishW (w' := c.w) hv hf hr hsp hO hH (fun x hx => hC x (.inl hx)) fun x hx => (hC x (.inr hx)).trans (h.win x hx)
 
 /-- Vd gets `w`. -/
 theorem ARep.wrh (h : ARep c K B m) {d : Nat} {w : UInt64} {s' : S} (hd : okReg d) (hW : WrH d w m m')
@@ -138,7 +169,7 @@ theorem ARep.wrh (h : ARep c K B m) {d : Nat} {w : UInt64} {s' : S} (hd : okReg 
     ARep c (kill K d) { B with s := s' } m' := by
   obtain ⟨V, F, -⟩ := hW.rep (s := { B.s with mem := m.mem }) (s' := { s' with mem := m.mem }) hd h.regs (fun _ _ => rfl) e1 rfl
   refine h.finish V hf (fun r hr => F.1 r (by unfold keep; omega) (by unfold free; omega)) F.2.1 (fun x hx => ?_)
-    (fun x _ _ hx => F.2.2 x hx) (fun x hx => F.2.2 x (h.outO (h.env.apart x (h.env.cfg x hx))))
+    (fun x _ _ hx => F.2.2 x hx) (fun x hx => F.2.2 x (h.outO (h.env.apart x (h.env.fixT hx))))
   rw [F.2.2 x (h.outO hx.1), e2]; exact h.heap x hx
 
 /-- A word written below the spill slots: a pushed one, or a frame slot. -/
@@ -148,7 +179,8 @@ theorem ARep.put8 (h : ARep c K B m) {a w : UInt64} {st : List (Option UInt64)} 
     (hsp : m'.sp.toNat + 16 * st.length = (m.reg 29).toNat) (hl : c.lo ≤ m'.sp.toNat)
     (hst : ∀ j w', st[j]? = some (some w') → ∀ b : UInt64, b.toNat = m'.sp.toNat + 16 * j → read64 m'.mem b = w')
     (hsl : ∀ i w', i < nslots → sl i = some w' → ∀ b : UInt64, b.toNat + 64 + 8 * i = (m.reg 29).toNat + Loc.L →
-      read64 m'.mem b = w') : ARep c K { B with stack := st, slot := sl } m' := by
+      read64 m'.mem b = w') (hpk : ∀ v, 9 ≤ v → sl (256 + v) = B.slot (256 + v) := by intros; rfl) :
+    ARep c K { B with stack := st, slot := sl } m' := by
   have r29 := hr 29 (by decide) (by decide)
   have f1 := h.fp; have f2 := h.top; have f4 := h.env.hi; have f5 := Loc.lo
   have out : ∀ x : UInt64, x.toNat < c.lo ∨ c.hi ≤ x.toNat → m'.mem x.toNat = m.mem x.toNat := fun x hx => by
@@ -159,7 +191,8 @@ theorem ARep.put8 (h : ARep c K B m) {a w : UInt64} {st : List (Option UInt64)} 
     by rw [hr 28 (by decide) (by decide)]; exact h.r28, by rw [r29]; exact h.fp, by rw [r29]; exact hsp, hl, h.top,
     fun x hx => (out x hx.1).trans (h.heap x hx), fun x hx => (out x (h.env.apart x (h.env.cfg x hx))).trans (h.cfg x hx),
     hst, by rw [r29]; exact hsl, fun p hp b e => ?_, fun x x1 x2 => ?_, h.args,
-    fun w hw => by rw [hr 27 (by decide) (by decide)]; exact h.cenv w hw⟩
+    fun w hw => by rw [hr 27 (by decide) (by decide)]; exact h.cenv w hw,
+    fun x hx => (out x (h.env.apart x (h.env.fixT (.inr hx)))).trans (h.win x hx), fun v w v1 v2 hw b e => ?_⟩
   · rw [← h.regs v hv hk]
     unfold vget
     cases hp : phys v with
@@ -173,6 +206,8 @@ theorem ARep.put8 (h : ARep c K B m) {a w : UInt64} {st : List (Option UInt64)} 
     have := saves_le p hp
     rw [far b (by omega) (by omega)]; exact h.save p hp b e
   · rw [hm, wr_byte _ _ (by omega) (by omega)]; exact h.up x x1 x2
+  · rw [r29] at e
+    rw [far b (by omega) (by omega)]; exact h.park v w v1 v2 (by rw [← hpk v v1]; exact hw) b e
 
 /-- The top word gone. -/
 theorem ARep.drop (h : ARep c K B m) {w : Option UInt64} {st : List (Option UInt64)} (hs : B.stack = w :: st) {pc : UInt64} :
@@ -180,7 +215,7 @@ theorem ARep.drop (h : ARep c K B m) {w : Option UInt64} {st : List (Option UInt
   have f1 := h.fp; have f2 := h.top; have f3 := h.geo; have f4 := h.env.hi; have f5 := Loc.lo; have f6 := h.low
   rw [hs, List.length_cons] at f3
   have e : (m.sp + 16).toNat = m.sp.toNat + 16 := off_nat (o := 16) (by omega)
-  refine ⟨h.env, h.regs, h.flags, h.r18, h.r28, h.fp, ?_, ?_, h.top, h.heap, h.cfg, fun j w' hj a ha => ?_, h.slots, h.save, h.up, h.args, h.cenv⟩
+  refine ⟨h.env, h.regs, h.flags, h.r18, h.r28, h.fp, ?_, ?_, h.top, h.heap, h.cfg, fun j w' hj a ha => ?_, h.slots, h.save, h.up, h.args, h.cenv, h.win, h.park⟩
   · show (m.sp + 16).toNat + 16 * st.length = (m.reg 29).toNat; omega
   · show c.lo ≤ (m.sp + 16).toNat; omega
   · have ha : a.toNat = (m.sp + 16).toNat + 16 * j := ha
@@ -350,7 +385,7 @@ theorem slotSet_impl {i r : Nat} (hr : okReg r) (hi : i < nslots) : ImplF (.slot
   have hsp : m'.sp = m.sp := by rw [h]; exact a4
   refine hA.put8 (st := B.stack) (fun q _ h1 => by rw [h]; exact a2 q h1) (by rw [h]; exact a5) hm
     (by unfold nslots at hi; rw [hsp]; omega) (by omega) (by rw [hsp]; exact f3) (by rw [hsp]; exact f6)
-    (fun j w' hj b hb => ?_) (fun i' w' hi' hw b hb => ?_)
+    (fun j w' hj b hb => ?_) (fun i' w' hi' hw b hb => ?_) (fun v hv => ?_)
   · rw [hsp] at hb
     have hj' := (List.getElem?_eq_some_iff.mp hj).1
     have : 8 * i + 80 < Loc.L := by unfold nslots at hi; omega
@@ -362,6 +397,7 @@ theorem slotSet_impl {i r : Nat} (hr : okReg r) (hi : i < nslots) : ImplF (.slot
       exact (hA.known hr w' (by simpa using hw)).symm
     · have hw : B.slot i' = some w' := by simpa [e] using hw
       rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.slots i' w' hi' hw b hb
+  · have := Loc.hi; unfold nslots at hi; exact if_neg (by omega)
 
 theorem slotAref_impl {d r : Nat} (hd : okReg d) (hr : okReg r) : ImplF (.slotAref d r) := by
   have hl := dregS_lt (Or.inl rfl) d
@@ -410,6 +446,11 @@ theorem slotAref_impl {d r : Nat} (hd : okReg d) (hr : okReg r) : ImplF (.slotAr
       exact hA.wrh hd W (flagsOk_none _ rfl rfl) rfl rfl
   · cases hs
 
+omit [Loc] in
+theorem enter_park (up : List (Option UInt64)) (sl : Nat → Option UInt64) {i : Nat} : ∀ {k : Nat}, 4 + k ≤ i → enterSlots up sl k i = sl i
+  | 0, _ => rfl
+  | k + 1, h => by simp only [enterSlots]; rw [if_neg (by omega)]; exact enter_park up sl (by omega)
+
 theorem enterT_ok : ∀ k, 4 + k ≤ nslots → Seg (enterT k) (fun m m' => ∀ c K B, ARep c K B m → k ≤ B.up.length →
     ARep c K { B with slot := enterSlots B.up B.slot k } m')
   | 0, _ => seg_nil.mono fun m m' h c K B hA _ => by subst h; exact hA
@@ -451,6 +492,9 @@ theorem enterT_ok : ∀ k, 4 + k ≤ nslots → Seg (enterT k) (fun m m' => ∀ 
           exact hA.args k w' hw _ hs
         · have hw : enterSlots B.up B.slot k i' = some w' := by simpa [enterSlots, e] using hw
           rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.slots i' w' hi' hw b hb)
+      (fun v hv => by
+        have : 4 + (k + 1) ≤ 256 + v := by have := Loc.hi; unfold nslots at hi; omega
+        exact (enter_park B.up B.slot this).trans (enter_park B.up B.slot (by omega)).symm)
     exact this
 
 theorem enter_impl {np : Nat} (hn : np ≤ nslots) : ImplF (.enter np) := by

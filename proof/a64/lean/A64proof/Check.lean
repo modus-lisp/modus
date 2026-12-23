@@ -6,7 +6,7 @@ import A64proof.Proofs.Call
 `Img` is a whole image as the translator made it (`bin/dump-image`): its native words and, for each
 function, its instructions, where each one's words start, and what the slot cache may hold there.
 `placedB` looks at every instruction's words; when it says `true`, `Placed` holds (`placedB_sound`),
-so `function_returns` is about that image.
+so `function_returns` and `function_throws` are about that image.
 -/
 namespace A64proof
 open Mvmproof
@@ -106,6 +106,9 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
     let T := stubT pre post k
     r19 off && r26 so && r26 k && decide ((a : Int) + 1 + so = s) && decide ((s : Int) + (1 + (lineT pre).length : Nat) + k = ent g) &&
       atB code s T && decide (base + 4 * (s + T.length) < 2 ^ 64) && fitB code a [eAdr 15 off, eB26 so] b
+  | .setjmp => let k := off26 code (a + 5); linkB code base (a + 5) 0 k hPushT && fitB code a (setjmpT k) b
+  | .longjmp => let k := off26 code (a + 12); linkB code base (a + 12) 0 k hPopT && fitB code a (longjmpT k) b
+  | .clearH => let k := off26 code (a + 5); linkB code base (a + 5) 0 k hPopT && fitB code a (clearT k) b
   | .other _ => false
 
 def padB (code : Array UInt32) (a b : Nat) : Bool :=
@@ -163,6 +166,11 @@ theorem linkB_sound {code : Array UInt32} {base p e : Nat} {k : Int} {sub : List
   obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
   have h5 := r26_sound h1
   exact ⟨((p : Int) + k - e).toNat, atB_sound h4, h3, h2, h5.1, h5.2⟩
+
+theorem linkB_call {code : Array UInt32} {base p : Nat} {k : Int} {sub : List UInt32} (h : linkB code base p 0 k sub = true) :
+    CallTo code.toList base p k sub := by
+  obtain ⟨j, h1, h2, h3, h4⟩ := linkB_sound h
+  exact ⟨h4, j, by omega, h1, h2⟩
 
 /-- An instruction's words, then NOPs. -/
 def InsFit [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : Cache) (a b : Nat) (i : Ins) : Prop :=
@@ -230,6 +238,9 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
     exact F (fitB_sound h8) fun j x => ⟨_, _, _, _, r19_sound h1, r26_sound h2, r26_sound h3, by omega, h4, h5, atB_sound h6, h7, x⟩
+  | setjmp | longjmp | clearH =>
+    simp only [insB, Bool.and_eq_true] at h
+    exact F (fitB_sound h.2) fun j x => ⟨_, linkB_call h.1, x⟩
   | other _ => cases h
 
 theorem padB_sound {code : Array UInt32} {a b : Nat} (h : padB code a b = true) :

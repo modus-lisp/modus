@@ -102,7 +102,7 @@
               (list (lambda () (subseq (mk 5 nil) 0 6)) (lambda () (subseq (mk 5 nil) 4 3))
                     (lambda () (subseq (mk 5 nil) 6)))))
 
-(let ((p "/tmp/modus-string32-bulk.txt") (n 20000))
+(let ((p (format nil "/tmp/modus-string32-bulk-~36r.txt" (random (expt 2 60) (make-random-state t)))) (n 20000))
   (with-open-file (o p :direction :output :if-exists :supersede :external-format :latin-1)
     (write-string (mk n nil) o))
   (dolist (ef '(:latin-1 :utf-8))

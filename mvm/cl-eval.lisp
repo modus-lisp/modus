@@ -396,6 +396,24 @@
            (store-value (f) :report "Define it as a function given now, and call that."
              (setf (fdefinition sym) f) f)))))))
 
+(defun %fn-ref-fill (cell)
+  "The miss arm of a compiled #'NAME (compiler.lisp COMPILE-FUNCTION-REF): CELL is
+   (NIL . NAME) or (PAIR . NAME).  Answers (SYMBOL-FUNCTION NAME), signalling as it
+   does, and keeps in CELL the name's pair in *SYMBOL-FUNCTION-TABLE*
+   (%GETHASH-PAIR), whose CDR every later definition sets and FMAKUNBOUND clears --
+   so the site reads the definition of the moment and comes back here only when
+   there is none.  Not kept: a seam's name (its function is in the seam's cell), a
+   name found only by hash, and anything asked by a worker thread, whose store into
+   shared code would publish its own objects."
+  (let* ((sym (cdr cell)) (fn (symbol-function sym)))
+    (when (and *symbol-function-table* (modus-int::%mvm-on-main-thread-p))
+      (let* ((nh (%sym-name-or-hash sym)) (name (and nh (car nh))))
+        (when (and name (> (length name) 0) (not (%seam-cell name)))
+          (let ((pair (%gethash-pair name *symbol-function-table*)))
+            (when (and pair (eq (cdr pair) fn))
+              (set-car cell pair))))))
+    fn))
+
 (defvar *%e2-set-function-names* nil
   "Names (strings) whose definition was stored with (SETF SYMBOL-FUNCTION) /
    (SETF FDEFINITION) rather than by DEFUN.")

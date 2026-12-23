@@ -26018,7 +26018,22 @@
                           (%e2-name-interpreted-p name)
                           (not (%e2-fn-in-module-p resolved-name)))))
             (if (fboundp name)
-                (compile-form (list 'symbol-function (list 'quote name)) env dest)
+                ;; The definition as of NOW, by the name's own pair in the function
+                ;; table, which this site's cell (PAIR . NAME) keeps once asked
+                ;; (%FN-REF-FILL, cl-eval.lisp): two loads and a test.  It was a
+                ;; SYMBOL-FUNCTION call -- the name hashed, probed and compared --
+                ;; at every evaluation, 40% of cl-bench DERIV.  NAME is in the
+                ;; cell so that equal cells, if ever merged, are one name's.
+                (if (fboundp (quote %fn-ref-fill))
+                    (let ((c (%mvm-gensym "FNC")) (f (%mvm-gensym "FN")))
+                      (compile-form
+                       (list 'let* (list (list c (list 'quote (cons nil name)))
+                                         (list f (list 'cdr (list 'car c))))
+                             (list 'if (list 'if f (list 'eql f 0) t)
+                                   (list '%fn-ref-fill c)
+                                   f))
+                       env dest))
+                    (compile-form (list 'symbol-function (list 'quote name)) env dest))
                 ;; NOT DEFINED YET: the baked load, which finds the function
                 ;; once it is defined (a forward reference in the file being
                 ;; loaded -- DDERIV's #'DDERIV, three functions above DDERIV),

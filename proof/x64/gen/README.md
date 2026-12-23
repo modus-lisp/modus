@@ -20,6 +20,8 @@
   c1faeb57.  The same two checks.
 - `templates-blk.txt` — `f-move,f-fill,f-kern`, then with `GC=1` `f-gmove,f-gfill,f-cardrange`
   (10,245; slice 7r) for modus main c1faeb57.  The same two checks.
+- `templates-lane.txt` — `f-f32ref,f-f32set,f-f32load,f-f32store,f-fround32,f-fsqrt,f-fpunbox,f-fplanest,f-fpdlaneld,f-fpdlanest`,
+  then with `GC=1` `f-gf32load,f-gfround32,f-gfsqrt` (8,090; slice 7s) for modus main c1faeb57.  The same two checks.
 - `templates-gc.txt` — its 20,701 `gc-` lines for modus main d89ca2bb (the other 110,267 were
   identical to `templates.txt`'s).
 - The `f-` lines (11,279, the same in both settings) are the frame and call templates, compared with

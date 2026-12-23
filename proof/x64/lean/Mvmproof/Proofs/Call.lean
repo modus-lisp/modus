@@ -73,9 +73,9 @@ def Asked (code : List UInt8) (base : Nat) (O : UInt64 → Prop) (R : Ends) (m :
   LogOk O R.log l ∧ ∀ cd s w, R = .exit cd s w → SysAt code base m 2
 
 /-- What `Exec`'s instructions do not touch: the FS and GS bases and the FP registers. -/
-def Side (E : Env) (fp : Nat → Option UInt64) (m : X) : Prop := m.fs = E.fs ∧ FRep fp m ∧ m.gs = E.gs
+def Side (E : Env) (fp : Nat → Option FV) (m : X) : Prop := m.fs = E.fs ∧ FRep fp m ∧ m.gs = E.gs
 
-theorem Same.trans {E : Env} {fp : Nat → Option UInt64} {m m' : X} (h : Same m m') (hs : Side E fp m) : Side E fp m' :=
+theorem Same.trans {E : Env} {fp : Nat → Option FV} {m m' : X} (h : Same m m') (hs : Side E fp m) : Side E fp m' :=
   ⟨h.1.trans hs.1, fun f w hf => by rw [h.2.1]; exact hs.2.1 f w hf, h.2.2.trans hs.2.2⟩
 
 /-- The machine is at a point of `f`'s run, the handler stack holding `L`. -/

@@ -231,6 +231,27 @@
         (emit-x64-card-range-sub buf (make-label))
         (fixup-labels buf)
         (format o "f-cardrange :~{ ~2,'0X~}~%" (coerce (translated-code-bytes buf) 'list))))
+    ;; singles and lanes (slice 7s); "f-g..." with the collector on
+    (let ((some '(0 5 6 9 12 16 17)) (l3 nil))
+      (dolist (a some) (dolist (b some) (dolist (c some) (push (list a b c) l3))))
+      (setf l3 (remove-duplicates (append (nreverse l3) (blk-operands 3)) :test #'equal))
+      (dolist (l l3)
+        (out (if *gc* 'f-gf32load 'f-f32load) l (tmpl modus.mvm::+op-f32-load+ l))
+        (unless *gc*
+          (out 'f-f32ref l (tmpl modus.mvm::+op-f32-ref+ l))
+          (out 'f-f32set l (tmpl modus.mvm::+op-f32-set+ l))
+          (out 'f-f32store l (tmpl modus.mvm::+op-f32-store+ l))))
+      (dolist (d *regs*) (dolist (v *regs*)
+        (out (if *gc* 'f-gfround32 'f-fround32) (list d v) (tmpl modus.mvm::+op-fround32+ (list d v)))
+        (out (if *gc* 'f-gfsqrt 'f-fsqrt) (list d v) (tmpl modus.mvm::+op-fsqrt+ (list d v)))))
+      (unless *gc*
+        (dotimes (f 12) (dolist (v *regs*) (out 'f-fpunbox (list f v) (tmpl modus.mvm::+op-fp-unbox+ (list f v)))))
+        ;; every pair of the vector and the index, with two FP registers of the twelve
+        (dolist (a *regs*) (dolist (i *regs*) (dotimes (k 2)
+          (let ((f (mod (+ a (* 5 i) (* 7 k)) 12)))
+            (out 'f-fplanest (list a i f) (tmpl modus.mvm::+op-fp-lane-store+ (list a i f)))
+            (out 'f-fpdlaneld (list f a i) (tmpl modus.mvm::+op-fpd-lane-load+ (list f a i)))
+            (out 'f-fpdlanest (list a i f) (tmpl modus.mvm::+op-fpd-lane-store+ (list a i f)))))))))
     ;; boxed doubles (slice 7p); "f-g..." with the collector on.  The four arithmetic ops share
     ;; all but one byte, so not every triple: every pair of operands, with a few destinations.
     (flet ((g (name) (if *gc* (intern (concatenate 'string "F-G" (subseq (string name) 2)) :modus.mvm.x64) name)))

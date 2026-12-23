@@ -21,6 +21,12 @@ The calls themselves are not here: they need a program.
 -/
 namespace Mvmproof
 
+/-- What is known of an FP register: a double (its 64 bits), or a single (the low 32; the rest is
+what some instruction left there). -/
+inductive FV where
+  | d (w : UInt64)
+  | s (w : UInt32)
+
 structure Act where
   s : S
   stack : List (Option UInt64)
@@ -35,8 +41,8 @@ structure Act where
   hd0 : Nat
   /-- what the program has asked of the kernel, the last first -/
   w : List Ev
-  /-- the doubles in the FP vregs (`Fp.lean`), when known -/
-  fp : Nat → Option UInt64
+  /-- what is known of the FP vregs (`Fp.lean`) -/
+  fp : Nat → Option FV
 
 inductive FOp where
   | push (r : Nat)

@@ -11,10 +11,10 @@ namespace Mvmproof
 
 /-! ## The box in memory -/
 
-theorem boxMem_congr {M M' : Nat → UInt8} {x : Nat} (a w : UInt64) (h : M x = M' x) : boxMem M a w x = boxMem M' a w x := by
+theorem boxMem_congr {sg : Bool} {M M' : Nat → UInt8} {x : Nat} (a w : UInt64) (h : M x = M' x) : boxMem sg M a w x = boxMem sg M' a w x := by
   simp only [boxMem, write64, h]
 
-theorem boxMem_other (M : Nat → UInt8) (a w : UInt64) {x : UInt64} (h : 48 ≤ (x - a).toNat) : boxMem M a w x.toNat = M x.toNat := by
+theorem boxMem_other {sg : Bool} (M : Nat → UInt8) (a w : UInt64) {x : UInt64} (h : 48 ≤ (x - a).toNat) : boxMem sg M a w x.toNat = M x.toNat := by
   have k : ∀ b : UInt64, b.toNat ≤ 40 → 8 ≤ (x - (a + b)).toNat := fun b hb => by
     have := toNat_lt64 x; have := toNat_lt64 a
     simp only [UInt64.toNat_sub, UInt64.toNat_add, Nat.reducePow] at *; omega
@@ -61,7 +61,7 @@ theorem parts (w : UInt64) : ((w >>> 48 &&& 0xFFFF) <<< 48 ||| (w >>> 32 &&& 0xF
   omega
 
 /-- What a new box holds is what is read back. -/
-theorem fbits_boxMem (M : Nat → UInt8) (a w : UInt64) : fbits (boxMem M a w) (a + 9) = w := by
+theorem fbits_boxMem (sg : Bool) (M : Nat → UInt8) (a w : UInt64) : fbits (boxMem sg M a w) (a + 9) = w := by
   have dj : ∀ i j : UInt64, i.toNat ≤ 40 → j.toNat ≤ 40 → i.toNat + 8 ≤ j.toNat ∨ j.toNat + 8 ≤ i.toNat → Dj (a + i) (a + j) := by
     intro i j hi hj h
     have := toNat_lt64 a
@@ -126,18 +126,18 @@ theorem subk_toNat {r k : UInt64} (h : 40 ≤ r.toNat) (hk : k.toNat ≤ 40) : (
   have := toNat_lt64 r
   rw [UInt64.toNat_sub]; omega
 
-/-- RAX pushed at `r - k - 8`, `k` 16 or 24. -/
-theorem Scr.push (h : Scr m k m1) (hk : k = 16 ∨ k = 24) (hr : m2.reg = upd m1.reg 4 (m1.reg 4 - 8))
+/-- RAX pushed at `r - k - 8`, `k` 16, 24 or 32. -/
+theorem Scr.push (h : Scr m k m1) (hk : k = 16 ∨ k = 24 ∨ k = 32) (hr : m2.reg = upd m1.reg 4 (m1.reg 4 - 8))
     (hm : m2.mem = write64 m1.mem (m1.reg 4 - 8) (m1.reg 0)) (hx : m2.xmm = m1.xmm) :
     Scr m (k + 8) m2 ∧ read64 m2.mem (m.reg 4 - (k + 8)) = m1.reg 0 := by
   have e : m1.reg 4 - 8 = m.reg 4 - (k + 8) := by rw [h.rsp, sub_sub']
   rw [e] at hr hm
   have hr40 := h.room
-  have t : (m.reg 4 - (k + 8)).toNat = (m.reg 4).toNat - (k + 8).toNat := subk_toNat hr40 (by rcases hk with rfl | rfl <;> decide)
+  have t : (m.reg 4 - (k + 8)).toNat = (m.reg 4).toNat - (k + 8).toNat := subk_toNat hr40 (by rcases hk with rfl | rfl | rfl <;> decide)
   have t8 : (m.reg 4 - 8).toNat = _ := subk_toNat hr40 (by decide)
   have t16 : (m.reg 4 - 16).toNat = _ := subk_toNat hr40 (by decide)
   have hlt := toNat_lt64 (m.reg 4)
-  have kb : 24 ≤ (k + 8).toNat ∧ (k + 8).toNat ≤ 32 := by rcases hk with rfl | rfl <;> decide
+  have kb : 24 ≤ (k + 8).toNat ∧ (k + 8).toNat ≤ 40 := by rcases hk with rfl | rfl | rfl <;> decide
   simp only [UInt64.reduceToNat] at t8 t16
   refine ⟨⟨hr40, fun p h0 h1 h2 h4 => by rw [hr, upd_ne h4]; exact h.regs p h0 h1 h2 h4, by rw [hr, upd_eq], ?_, ?_, fun x hb => ?_, fun q h0 h1 => by rw [hx]; exact h.xmm q h0 h1⟩, ?_⟩
   · rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact h.s1
@@ -183,7 +183,7 @@ theorem stage_seg {a b : Nat} (ha : okReg a) (hb : okReg b) : FSeg (stageT a b) 
     refine ((push0_seg.toF.seq push0_seg.toF : FSeg [0x50, 0x50] _).seq ((seg_loadV (v := a) (by decide : R16 0)).toF.seq st8_seg.toF)).mono ?_
     intro m1 m5 ⟨m3, ⟨m2, ⟨⟨r2, e2⟩, x2⟩, ⟨r3, e3⟩, x3⟩, m4, ⟨h4, x4⟩, ⟨r5, e5⟩, x5⟩ m hS hs hr
     obtain ⟨S2, _⟩ := hS.push (.inl rfl) r2 e2 x2
-    obtain ⟨S3, p3⟩ := S2.push (.inr rfl) r3 e3 x3
+    obtain ⟨S3, p3⟩ := S2.push (.inr (.inl rfl)) r3 e3 x3
     have S4 : Scr m 32 m4 := S3.step (fun p h0 _ _ => by rw [h4.1, upd_ne h0]) h4.2.1 fun q _ _ => by rw [x4]
     have r40 := hS.room
     have t24 : (m.reg 4 - 24).toNat = _ := subk_toNat r40 (by decide)
@@ -214,7 +214,7 @@ theorem stage_seg {a b : Nat} (ha : okReg a) (hb : okReg b) : FSeg (stageT a b) 
     have S2 : Scr m 16 m2 := hS.step (fun p h0 _ _ => by rw [h2.1, upd_ne h0]) h2.2.1 fun q _ _ => by rw [x2]
     obtain ⟨S3, p3⟩ := S2.push (.inl rfl) r3 e3 x3
     have S4 : Scr m 24 m4 := S3.step (fun p h0 _ _ => by rw [h4.1, upd_ne h0]) h4.2.1 fun q _ _ => by rw [x4]
-    obtain ⟨S5, p5⟩ := S4.push (.inr rfl) r5 e5 x5
+    obtain ⟨S5, p5⟩ := S4.push (.inr (.inl rfl)) r5 e5 x5
     have va : m2.reg 0 = vget m a := by
       rw [h2.1, upd_eq]; exact hS.vget hs ha fun p hp _ => hr p (by omega)
     have r3e : ∀ p, p ≠ 0 → p ≠ 4 → m3.reg p = m.reg p := fun p h0 h => by rw [r3, upd_ne h, h2.1, upd_ne h0]; exact hr p h
@@ -258,10 +258,10 @@ theorem Scr.bits {c : Ctx} {K : Nat → Bool} {A : Act} {m m1 : X} {k p : UInt64
 
 /-! ## The box -/
 
-theorem head_seg : Seg headT (fun m m' => m'.reg = upd m.reg 1 0x460 ∧ m'.mem = write64 m.mem (m.reg 12) 0x460) := by
-  refine (rl_seg (is := [.movImm 1 0x460, .store 12 0 1]) (.cons 10 (by decide) (fun _ _ => rfl) (by dec))
-    (Q := fun s s' => s'.1 = upd s.1 1 0x460 ∧ s'.2 = write64 s.2 (s.1 12) 0x460) fun ⟨R, M⟩ => ⟨_, rfl, rfl, ?_⟩).mono fun _ _ h => h
-  show write64 M (R 12 + 0) 0x460 = _
+theorem head_seg (sg : Bool) : Seg (headT sg) (fun m m' => m'.reg = upd m.reg 1 (headW sg) ∧ m'.mem = write64 m.mem (m.reg 12) (headW sg)) := by
+  refine (rl_seg (is := [.movImm 1 (headW sg), .store 12 0 1]) (.cons 10 (by cases sg <;> decide) (fun _ _ => by cases sg <;> rfl) (by cases sg <;> dec))
+    (Q := fun s s' => s'.1 = upd s.1 1 (headW sg) ∧ s'.2 = write64 s.2 (s.1 12) (headW sg)) fun ⟨R, M⟩ => ⟨_, rfl, rfl, ?_⟩).mono fun _ _ h => h
+  show write64 M (R 12 + 0) (headW sg) = _
   rw [UInt64.add_zero]
 
 def chunksI : List Instr := [.movRR 2 1, .shImm .shr 2 48, .shImm .shl 2 1, .store 12 16 2,
@@ -315,11 +315,11 @@ theorem opt_mark (gc : Bool) : Seg (if gc then markT false 12 else []) (fun mA m
       exact h C m 16 (.inr rfl) h1 h2 h3
 
 /-- After it: the box made from `w`, its address in RAX, the rest as in `m`. -/
-structure Boxed (c : Ctx) (m : X) (w : UInt64) (m' : X) : Prop where
+structure Boxed (c : Ctx) (sg : Bool) (m : X) (w : UInt64) (m' : X) : Prop where
   rax : m'.reg 0 = m.reg 12 + 9
   r12 : m'.reg 12 = m.reg 12 + 48
   regs : ∀ p, p ≠ 0 → p ≠ 12 → m'.reg p = m.reg p
-  mem : ∀ x : UInt64, Below m 40 x.toNat → ¬ c.G x → m'.mem x.toNat = boxMem m.mem (m.reg 12) w x.toNat
+  mem : ∀ x : UInt64, Below m 40 x.toNat → ¬ c.G x → m'.mem x.toNat = boxMem sg m.mem (m.reg 12) w x.toNat
   xmm : ∀ q, q ≠ 0 → q ≠ 1 → m'.xmm q = m.xmm q
 
 theorem f_movqR {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) (here : Nat) (rest : List UInt8) :
@@ -337,10 +337,10 @@ theorem BoxOk.far (h : BoxOk gc c.toEnv A.s) {x : UInt64} (hx : ¬ c.O x) : 48 �
 
 theorem ARep.va (h : ARep c K A m) (hk : K 17 = false) : m.reg 12 = A.s.reg 17 := h.regs 17 (by decide) hk
 
-theorem box_seg (gc : Bool) {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) : FSeg (boxT gc q) (fun m1 m' => ∀ c K A m,
+theorem box_seg (gc sg : Bool) {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) : FSeg (boxT gc sg q) (fun m1 m' => ∀ c K A m,
     ARep c K A m → c.room m 40 → c.Apart → (gc = true → c.Cfg) → BoxOk gc c.toEnv A.s → K 17 = false → Scr m 16 m1 →
-    Boxed c m (m1.xmm q).lo m') := by
-  refine (head_seg.toF.seq ((FSeg.sse (f_movqR hq)).seq (chunks_seg.toF.seq ((opt_mark gc).toF.seq past_seg.toF)))).mono ?_
+    Boxed c sg m (m1.xmm q).lo m') := by
+  refine ((head_seg sg).toF.seq ((FSeg.sse (f_movqR hq)).seq (chunks_seg.toF.seq ((opt_mark gc).toF.seq past_seg.toF)))).mono ?_
   intro m1 m' ⟨m2, ⟨⟨r2, e2⟩, x2⟩, m3, ⟨n, h3⟩, m4, ⟨⟨r4, e4⟩, x4⟩, m5, ⟨H5, x5⟩, ⟨f0, f12, f4, f2, f1, fr, fm⟩, x6⟩
     c K A m hA hz hap hcf hB hk hS
   subst h3
@@ -353,7 +353,7 @@ theorem box_seg (gc : Bool) {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f
   have r3 : ∀ p, p ≠ 1 → ((FI.movqR 1 q).exec n m2).reg p = m1.reg p := fun p h => by
     show upd m2.reg 1 _ p = _; rw [upd_ne h, r2, upd_ne h]
   have r31 : ((FI.movqR 1 q).exec n m2).reg 1 = (m1.xmm q).lo := by show upd m2.reg 1 (m2.xmm q).lo 1 = _; rw [upd_eq, x2]
-  have em4 : m4.mem = boxMem m1.mem (m.reg 12) (m1.xmm q).lo := by
+  have em4 : m4.mem = boxMem sg m1.mem (m.reg 12) (m1.xmm q).lo := by
     rw [e4, r3 12 (by decide), r31, m12]; show write64 (write64 (write64 (write64 m2.mem _ _) _ _) _ _) _ _ = _
     rw [e2, m12]; rfl
   have r4' : ∀ p, p ≠ 1 → p ≠ 2 → m4.reg p = m1.reg p := fun p h1 h2 => by rw [r4 p h2, r3 p h1]
@@ -370,7 +370,7 @@ theorem box_seg (gc : Bool) {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f
     have := b1 j hj b hb
     rw [e, add_sub_left', toU hi] at this; omega
   -- a byte outside the tables and the words pushed for the mark
-  have e5' : ∀ x : UInt64, ¬ c.G x → x.toNat + 40 < (m.reg 4).toNat ∨ (m.reg 4).toNat ≤ x.toNat + 16 → m5.mem x.toNat = boxMem m1.mem (m.reg 12) (m1.xmm q).lo x.toNat := by
+  have e5' : ∀ x : UInt64, ¬ c.G x → x.toNat + 40 < (m.reg 4).toNat ∨ (m.reg 4).toNat ≤ x.toNat + 16 → m5.mem x.toNat = boxMem sg m1.mem (m.reg 12) (m1.xmm q).lo x.toNat := by
     intro x hx hb
     have := toNat_lt64 x
     rw [e5 x hx, em4] <;> rw [r44] <;> simp only [UInt64.toNat_sub, UInt64.reduceToNat, Nat.reducePow] <;> omega
@@ -408,9 +408,9 @@ theorem box_seg (gc : Bool) {q : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f
   · rw [x6, x5, x4]; show m2.xmm p = _; rw [x2]; exact hS.xmm p h0 h1
 
 /-- The activation with the box, its address still in RAX. -/
-theorem ARep.boxed (h : ARep c K A m) (hz : c.room m 40) (hap : c.Apart) (hB : BoxOk gc c.toEnv A.s) (hk : K 17 = false)
-    (hb : Boxed c m w m') : ARep c (fun v => K v || v == 16)
-      { A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem A.s.mem (A.s.reg 17) w⟩ } m' := by
+theorem ARep.boxed {sg : Bool} (h : ARep c K A m) (hz : c.room m 40) (hap : c.Apart) (hB : BoxOk gc c.toEnv A.s) (hk : K 17 = false)
+    (hb : Boxed c sg m w m') : ARep c (fun v => K v || v == 16)
+      { A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem sg A.s.mem (A.s.reg 17) w⟩ } m' := by
   have va := h.va hk
   have hlo : c.lo + 40 ≤ (m.reg 4).toNat := hz
   have h1 : ARep c (fun v => K v || v == 16) A m := h.mono fun v _ hv => by simp only [Bool.or_eq_false_iff] at hv; exact hv.1
@@ -421,7 +421,7 @@ theorem ARep.boxed (h : ARep c K A m) (hz : c.room m 40) (hap : c.Apart) (hB : B
   have held : ∀ x, Held c m x → m'.mem x.toNat = m.mem x.toNat := fun x hx => by
     have := hx.1; have := hx.2.1
     exact out x (fun ho => by have := ho.1; omega) (fun hg => by have := hap x hg.1; omega) (.inr hx.1)
-  refine (h1.finish (s' := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem A.s.mem (A.s.reg 17) w⟩) (ds := []) (k := fun _ => false) (s0' := ⟨vget m', none, none, m'.mem⟩) ⟨fun v hv hk' => ?_, fun x hx => ?_, rfl, rfl⟩
+  refine (h1.finish (s' := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem sg A.s.mem (A.s.reg 17) w⟩) (ds := []) (k := fun _ => false) (s0' := ⟨vget m', none, none, m'.mem⟩) ⟨fun v hv hk' => ?_, fun x hx => ?_, rfl, rfl⟩
     (fun _ _ _ => rfl) ⟨fun _ h => (nomatch h), fun _ h => (nomatch h)⟩ o4 o5 (hb.regs 13 (by decide) (by decide)) (fun _ _ => rfl) held
     fun x hx => out x (fun ho => ho.2 hx.1) (fun hg => hg.2 hx) (h.sOut hz hx.2.2)).mono fun v _ hv => ?_
   · have k' : K v = false ∧ v ≠ 16 := by simpa [kdef] using hk'
@@ -443,7 +443,7 @@ theorem ARep.boxed (h : ARep c K A m) (hz : c.room m 40) (hap : c.Apart) (hB : B
       refine read64_agree fun i hi => ?_
       have ⟨l, u⟩ := h.slotIn hs hi
       exact out _ (fun ho => by have := ho.1; omega) (fun hg => by have := hap _ hg.1; omega) (.inr l)
-  · show m'.mem _ = boxMem A.s.mem _ _ _
+  · show m'.mem _ = boxMem sg A.s.mem _ _ _
     rw [hb.mem x (h.sOut hz hx.1) (fun hg => hx.2 hg.1), va]
     exact boxMem_congr _ _ (h.heap x hx.1 hx.2)
   · simpa [kdef] using hv
@@ -451,17 +451,17 @@ theorem ARep.boxed (h : ARep c K A m) (hz : c.room m 40) (hap : c.Apart) (hB : B
 end
 
 /-- The box, and its address to Vd. -/
-theorem boxTo_seg (gc : Bool) {q d : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) (hd : okReg d ∧ d ≠ 17) :
-    FSeg (boxT gc q ++ fromRax d) (fun m1 m' => ∀ c K A m,
+theorem boxTo_seg (gc sg : Bool) {q d : Nat} (hq : q = 0 ∨ ∃ f, f < 12 ∧ q = xp f) (hd : okReg d ∧ d ≠ 17) :
+    FSeg (boxT gc sg q ++ fromRax d) (fun m1 m' => ∀ c K A m,
       ARep c K A m → c.room m 40 → c.Apart → (gc = true → c.Cfg) → BoxOk gc c.toEnv A.s → K 17 = false → Scr m 16 m1 → FRep A.fp m →
-      ARep c (fun v => (K v || v == 16) && v != d) (A.box d (m1.xmm q).lo) m' ∧ FRep A.fp m') := by
-  refine ((box_seg gc hq).seq (fromRax_seg hd.1).toF).mono fun m1 m' ⟨m2, h2, h3, x3⟩ c K A m hA hz hap hcf hB hk hS hF => ?_
+      ARep c (fun v => (K v || v == 16) && v != d) (A.box sg d (m1.xmm q).lo) m' ∧ FRep A.fp m') := by
+  refine ((box_seg gc sg hq).seq (fromRax_seg hd.1).toF).mono fun m1 m' ⟨m2, h2, h3, x3⟩ c K A m hA hz hap hcf hB hk hS hF => ?_
   have b := h2 c K A m hA hz hap hcf hB hk hS
   have := h3 c _ _ (hA.boxed hz hap hB hk b)
   rw [b.rax, hA.va hk] at this
   refine ⟨?_, fun f w hf => by rw [x3, b.xmm _ (by unfold xp; omega) (by unfold xp; omega)]; exact hF f w hf⟩
-  have e : ({ A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem A.s.mem (A.s.reg 17) (m1.xmm q).lo⟩ } : Act).set d (A.s.reg 17 + 9) =
-      A.box d (m1.xmm q).lo := by
+  have e : ({ A with s := ⟨upd A.s.reg 17 (A.s.reg 17 + 48), none, none, boxMem sg A.s.mem (A.s.reg 17) (m1.xmm q).lo⟩ } : Act).set d (A.s.reg 17 + 9) =
+      A.box sg d (m1.xmm q).lo := by
     unfold Act.box Act.set S.alloc S.set S.clobber
     simp only [Act.mk.injEq, S.mk.injEq, and_self, and_true]
     funext v

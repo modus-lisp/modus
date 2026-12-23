@@ -112,4 +112,46 @@ def toInt (w : UInt64) : UInt64 :=
     let n := if 0 ≤ expo w then mant w * 2 ^ (expo w).toNat else mant w / 2 ^ (-expo w).toNat
     if n < 2 ^ 63 then (if isNeg w then 0 - UInt64.ofNat n else UInt64.ofNat n) else 0x8000000000000000
 
+/-! ## Singles
+
+Binary32 numbers are `UInt32` words: sign, 8 bits of exponent, 23 of fraction. -/
+
+/-- `cvtsd2ss`: a double rounded to a single.  A NaN keeps its sign and its top 22 payload bits,
+and is quiet. -/
+def toSingle (w : UInt64) : UInt32 :=
+  let s := if isNeg w then 2 ^ 31 else 0
+  UInt32.ofNat <| s +
+    if isNaN w then 0x7FC00000 + mag w / 2 ^ 29 % 2 ^ 22
+    else if isInf w then 0x7F800000
+    else
+      let (q, t) := roundTo 24 (-149) (mant w) (expo w)
+      min (if q < 2 ^ 23 then q else (t + 149).toNat * 2 ^ 23 + q) 0x7F800000
+
+/-- `cvtss2sd`: a single as a double, exact; a NaN comes back quiet. -/
+def ofSingle (w : UInt32) : UInt64 :=
+  let s := decide (2 ^ 31 ≤ w.toNat)
+  let m : Nat := w.toNat % 2 ^ 31
+  let e : Nat := m / 2 ^ 23
+  let f : Nat := m % 2 ^ 23
+  if 0x7F800000 < m then ofMag s (0x7FF8000000000000 + f % 2 ^ 22 * 2 ^ 29)
+  else if m = 0x7F800000 then inf s
+  else if e = 0 then pack s f (-149) else pack s (f + 2 ^ 23) ((e : Int) - 150)
+
+/-- The integer square root of a number under `2^176`, bit by bit. -/
+def isqrt (n : Nat) : Nat :=
+  (List.range 88).reverse.foldl (fun r k => if (r + 2 ^ k) * (r + 2 ^ k) ≤ n then r + 2 ^ k else r) 0
+
+/-- `sqrtsd`.  The root to at least 60 bits, the lowest one set when it is not exact. -/
+def sqrt (w : UInt64) : UInt64 :=
+  if isNaN w then quiet w
+  else if isZero w then w
+  else if isNeg w then indef
+  else if isInf w then w
+  else
+    -- an even exponent
+    let odd := (expo w % 2).toNat
+    let n := mant w * 2 ^ (120 + odd)
+    let r := isqrt n
+    pack false (2 * r + if r * r = n then 0 else 1) ((expo w - odd - 120) / 2 - 1)
+
 end Mvmproof.Ieee

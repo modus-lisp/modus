@@ -81,24 +81,29 @@ theorem seg_u8Add {o : Nat} :
         · subst q0; rw [upd_eq, upd_eq]
         · rw [upd_ne q0, upd_ne q0, upd_ne q13, upd_ne q4]
 
-/-- The address less 7 into RAX; only RAX changes, and at most one word is pushed. -/
-theorem seg_u8Addr {o i : Nat} (ho : okReg o) (hi : okReg i) :
-    Seg (u8AddrT o i) (fun m m2 => Room8 m →
-      m2.reg = upd m.reg 0 (vget m o + sarW (vget m i) 1) ∧ Push1 m m2) := by
+/-- An element's address less 7 into RAX: the object's plus the index scaled by `g` (`sc`, the
+index brought to RAX by `ix`); only RAX changes, and at most one word is pushed. -/
+theorem seg_addrG {o i : Nat} (ho : okReg o) (hi : okReg i) {ix : List UInt8} {sc : Nat → List UInt8} {g : UInt64 → UInt64}
+    (hix : Seg ix (fun m m1 => Upd 0 (vget m i) m m1))
+    (hsc : ∀ r, r = 0 ∨ r = 13 → Seg (sc r) (fun m m' => m'.reg = upd m.reg r (g (m.reg r)) ∧ m'.mem = m.mem)) :
+    Seg (if phys o = some 0 then ePush 13 ++ (loadV i 13 ++ (sc 13 ++ eAlu 0x01 0 13)) ++ ePop 13
+      else (ix ++ sc 0) ++ (match phys o with
+        | some po => eAlu 0x01 0 po
+        | none => ePush 13 ++ loadV o 13 ++ eAlu 0x01 0 13 ++ ePop 13)) (fun m m2 => Room8 m →
+      m2.reg = upd m.reg 0 (vget m o + g (vget m i)) ∧ Push1 m m2) := by
   have h0 : R16 0 := by decide
   have h13 : R16 13 := by decide
-  unfold u8AddrT
   by_cases hc : phys o = some 0
   · rw [if_pos hc]
     have S := seg_wrap1 (x := i) h13 (by decide)
-      ((seg_shImm .sar h13 (by decide : 1 < 256)).seq (seg_alu (op := .add) (by decide) h0 h13))
-    refine (S.cast (by simp only [List.append_assoc]; rfl)).mono ?_
+      ((hsc 13 (.inr rfl)).seq (seg_alu (op := .add) (by decide) h0 h13))
+    refine S.mono ?_
     rintro m m2 H hroom
     obtain ⟨mB, mC, rB, memB, -, ⟨m1, ⟨r1, mem1⟩, hC⟩, rD, memD, -⟩ :=
       H fun hp => hroom i (phys_none hi hp)
     have rC : mC.reg = upd m1.reg 0 (m1.reg 0 + m1.reg 13) := by rw [hC]; rfl
     have memC : mC.mem = m1.mem := by rw [hC]; rfl
-    have c13 : m1.reg 13 = sarW (vget m i) 1 := by rw [r1, upd_eq, rB, upd_eq, sar1]
+    have c13 : m1.reg 13 = g (vget m i) := by rw [r1, upd_eq, rB, upd_eq]
     have c0 : m1.reg 0 = m.reg 0 := by
       rw [r1, upd_ne (by decide), rB, upd_ne (by decide), upd_ne (by decide)]
     have c4 : mC.reg 4 = m.reg 4 - 8 := by
@@ -117,18 +122,9 @@ theorem seg_u8Addr {o i : Nat} (ho : okReg o) (hi : okReg i) :
         · subst q0; rw [upd_eq, upd_eq]
         · rw [upd_ne q0, upd_ne q0, upd_ne q13, upd_ne q13, upd_ne q4]
   · rw [if_neg hc]
-    have s1 : Seg (match phys i with
-        | some q => eMovRR 0 q
-        | none => loadV i 0) (fun m m1 => Upd 0 (vget m i) m m1) := by
-      split
-      · rename_i q hq
-        refine (seg_movRR h0 (phys_lt hq)).mono fun m m1 h => ?_
-        rw [vget_phys hq]
-        exact ⟨by rw [h], by rw [h], by rw [h], by rw [h], by rw [h], by rw [h]⟩
-      · exact seg_loadV h0
-    refine ((s1.seq (seg_shImm .sar h0 (by decide : 1 < 256))).seq (seg_u8Add (o := o))).mono ?_
+    refine ((hix.seq (hsc 0 (.inl rfl))).seq (seg_u8Add (o := o))).mono ?_
     rintro m m3 ⟨m2, ⟨m1, ⟨r1, mem1, -⟩, r2, mem2⟩, h3⟩ hroom
-    have r2' : m2.reg = upd m.reg 0 (sarW (vget m i) 1) := by rw [r2, r1, upd_eq, upd_upd, sar1]
+    have r2' : m2.reg = upd m.reg 0 (g (vget m i)) := by rw [r2, r1, upd_eq, upd_upd]
     have mem2' : m2.mem = m.mem := mem2.trans mem1
     have e4 : m2.reg 4 = m.reg 4 := by rw [r2', upd_ne (by decide)]
     have e5 : m2.reg 5 = m.reg 5 := by rw [r2', upd_ne (by decide)]
@@ -142,6 +138,24 @@ theorem seg_u8Addr {o i : Nat} (ho : okReg o) (hi : okReg i) :
     · rcases mem3 with e | ⟨w, e⟩
       · exact .inl (by rw [e, mem2'])
       · exact .inr ⟨w, by rw [e, mem2', e4]⟩
+
+theorem seg_u8Addr {o i : Nat} (ho : okReg o) (hi : okReg i) :
+    Seg (u8AddrT o i) (fun m m2 => Room8 m →
+      m2.reg = upd m.reg 0 (vget m o + sarW (vget m i) 1) ∧ Push1 m m2) := by
+  have h0 : R16 0 := by decide
+  have s1 : Seg (match phys i with
+      | some q => eMovRR 0 q
+      | none => loadV i 0) (fun m m1 => Upd 0 (vget m i) m m1) := by
+    split
+    · rename_i q hq
+      refine (seg_movRR h0 (phys_lt hq)).mono fun m m1 h => ?_
+      rw [vget_phys hq]
+      exact ⟨by rw [h], by rw [h], by rw [h], by rw [h], by rw [h], by rw [h]⟩
+    · exact seg_loadV h0
+  refine (seg_addrG ho hi s1 (sc := fun r => eShImm 7 r 1) (g := fun x => sarW x 1) fun r hr =>
+    (seg_shImm .sar (show R16 r by rcases hr with rfl | rfl <;> decide) (by decide : 1 < 256)).mono fun m m' h =>
+      ⟨by rw [h.1, sar1], h.2⟩).cast ?_
+  unfold u8AddrT; simp only [List.append_assoc]; rfl
 
 theorem StackOk.room8 {m : X} (h : StackOk m) : Room8 m := fun v hv => (h v hv).1
 
@@ -209,15 +223,21 @@ theorem u8setT_A {o i v : Nat} (hv0 : phys v = some 0) :
   simp only [loadV, hv0, show (0 : Nat) ≠ 13 by decide, ↓reduceIte, List.append_nil,
     List.append_assoc]; rfl
 
-theorem seg_u8setBody {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v) :
-    Seg (u8setT o i v) (fun m m' => StackOk m → Readable m (vget m o + sarW (vget m i) 1 + 7) 1 →
+/-- A fixnum's integer stored in an element, through a pushed R13: `AT` builds the address, `st`
+stores `n` bytes.  A value in RAX goes to R13 before the address is built. -/
+theorem seg_setG {o i v n : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v) {AT st : List UInt8} {g : UInt64 → UInt64}
+    (hAT : Seg AT (fun m m2 => Room8 m → m2.reg = upd m.reg 0 (vget m o + g (vget m i)) ∧ Push1 m m2))
+    (hst : Seg st (StR 0 (sx8 7) 13 n)) :
+    Seg (if phys v = some 0 then ePush 13 ++ (loadV v 13 ++ (eShImm Sh.sar.ext 13 1 ++ AT ++ st)) ++ ePop 13
+      else AT ++ (ePush 13 ++ (loadV v 13 ++ (eShImm Sh.sar.ext 13 1 ++ st)) ++ ePop 13))
+      (fun m m' => StackOk m → Readable m (vget m o + g (vget m i) + 7) n →
       (∀ q, q ≠ 0 → m'.reg q = m.reg q) ∧ ∃ M, Junk m M ∧
-        m'.mem = writeN M (vget m o + sarW (vget m i) 1 + 7) (sarW (vget m v) 1) 1) := by
+        m'.mem = writeN M (vget m o + g (vget m i) + 7) (sarW (vget m v) 1) n) := by
   have h13 : R16 13 := by decide
   by_cases hv0 : phys v = some 0
-  · rw [u8setT_A hv0]
+  · rw [if_pos hv0]
     refine (seg_wrap1 (x := v) h13 (by decide)
-      (((seg_shImm .sar h13 (by decide : 1 < 256)).seq (seg_u8Addr ho hi)).seq seg_st8)).mono ?_
+      (((seg_shImm .sar h13 (by decide : 1 < 256)).seq hAT).seq hst)).mono ?_
     rintro m m' H hso hrd
     obtain ⟨mB, mC, rB, memB, -, ⟨mA, ⟨mS, ⟨rS, memS⟩, hAd⟩, rC, -, memC⟩, rD, memD, -⟩ :=
       H fun hp => by rw [hv0] at hp; cases hp
@@ -235,7 +255,7 @@ theorem seg_u8setBody {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v)
       have e : vslot mS x = vslot m x := by unfold vslot; rw [s5]
       rw [s4, sub8_8, e]; exact (hso x hx).2
     rw [vS o ho, vS i hi] at rA
-    have a0 : mA.reg 0 = vget m o + sarW (vget m i) 1 := by rw [rA, upd_eq]
+    have a0 : mA.reg 0 = vget m o + g (vget m i) := by rw [rA, upd_eq]
     have a13 : mA.reg 13 = sarW (vget m v) 1 := by rw [rA, upd_ne (by decide), rS', upd_eq]
     have a4 : mA.reg 4 = m.reg 4 - 8 := by rw [rA, upd_ne (by decide), s4]
     have jA : Junk m mA.mem ∧ read64 mA.mem (m.reg 4 - 8) = m.reg 13 := by
@@ -243,7 +263,7 @@ theorem seg_u8setBody {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v)
       · exact ⟨jS, by rw [memS', read64_write64]⟩
       · rw [s4, sub8_8]
         exact ⟨jS.push16 w, by rw [read64_write64_dj _ _ (dj_16_8 _), memS', read64_write64]⟩
-    have ea : mA.reg 0 + sx8 7 = vget m o + sarW (vget m i) 1 + 7 := by rw [a0, sx8_7]
+    have ea : mA.reg 0 + sx8 7 = vget m o + g (vget m i) + 7 := by rw [a0, sx8_7]
     rw [ea, a13] at memC
     have c4 : mC.reg 4 = m.reg 4 - 8 := by rw [rC, a4]
     refine ⟨fun q hq => ?_, mA.mem, jA.1, by rw [memD, memC]⟩
@@ -254,9 +274,9 @@ theorem seg_u8setBody {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v)
       by_cases q4 : q = 4
       · subst q4; rw [upd_eq, c4, UInt64.sub_add_cancel]
       · rw [upd_ne q4, rC, rA, upd_ne hq, keep q q4 q13]
-  · rw [u8setT_B hv0]
-    refine ((seg_u8Addr ho hi).seq (seg_wrap1 (x := v) h13 (by decide)
-      ((seg_shImm .sar h13 (by decide : 1 < 256)).seq seg_st8))).mono ?_
+  · rw [if_neg hv0]
+    refine (hAT.seq (seg_wrap1 (x := v) h13 (by decide)
+      ((seg_shImm .sar h13 (by decide : 1 < 256)).seq hst))).mono ?_
     rintro m m' ⟨mA, hAd, hW⟩ hso hrd
     obtain ⟨rA, wA⟩ := hAd hso.room8
     replace wA := wA.stackW
@@ -268,7 +288,7 @@ theorem seg_u8setBody {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v)
       rw [a4, e]; exact (hso v (phys_none hv hp)).1
     have vA : vget mA v = vget m v := vget_junk hso a5 wA.junk hv fun p hp => by
       rw [rA, upd_ne fun e => hv0 (by rw [hp, e])]
-    have s0 : mS.reg 0 = vget m o + sarW (vget m i) 1 := by
+    have s0 : mS.reg 0 = vget m o + g (vget m i) := by
       rw [rS, upd_ne (by decide), rB, upd_ne (by decide), upd_ne (by decide), rA, upd_eq]
     have s13 : mS.reg 13 = sarW (vget m v) 1 := by rw [rS, upd_eq, rB, upd_eq, vA, sar1]
     have s4 : mS.reg 4 = m.reg 4 - 8 := by
@@ -284,6 +304,15 @@ theorem seg_u8setBody {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v)
       by_cases q4 : q = 4
       · subst q4; rw [upd_eq, c4, UInt64.sub_add_cancel]
       · rw [upd_ne q4, rC, rS, upd_ne q13, rB, upd_ne q13, upd_ne q4, rA, upd_ne hq]
+
+theorem seg_u8setBody {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v) :
+    Seg (u8setT o i v) (fun m m' => StackOk m → Readable m (vget m o + sarW (vget m i) 1 + 7) 1 →
+      (∀ q, q ≠ 0 → m'.reg q = m.reg q) ∧ ∃ M, Junk m M ∧
+        m'.mem = writeN M (vget m o + sarW (vget m i) 1 + 7) (sarW (vget m v) 1) 1) := by
+  refine (seg_setG ho hi hv (g := fun x => sarW x 1) (seg_u8Addr ho hi) seg_st8).cast ?_
+  split
+  · rename_i h; exact (u8setT_A h).symm
+  · rename_i h; exact (u8setT_B h).symm
 
 theorem u8set_impl {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v) :
     ImplW (fun x => x == 16) (.u8set o i v) := by

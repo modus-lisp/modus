@@ -125,6 +125,11 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0xC0, [d, a, b] => fp (.arB .mul d a b) | 0xC1, [d, a, b] => fp (.arB .div d a b)
     | 0xC2, [d, v] => fp (.itofB d v) | 0xC3, [d, v] => fp (.ftoi d v)
     | 0xF5, [d, s, 1] => fp (.abs d s) | 0xF8, [v, f, 5] => fp (.toi v f) | 0xF9, [d, v] => fp (.scale d v)
+    | 0xCC, [d, o, i] => fp (.refS d o i) | 0xCD, [o, i, v] => fp (.setS o i v)
+    | 0xCE, [d, o, i] => fp (.loadS d o i) | 0xCF, [o, i, v] => fp (.storeS o i v)
+    | 0xD0, [d, v] => fp (.roundS d v) | 0xF4, [d, v] => fp (.sqrt d v) | 0xD1, [d, v] => fp (.unboxS d v)
+    | 0xD4, [o, i, f] => fp (.laneSt true o i f)
+    | 0x98, [d, o, i] => fp (.laneLd d o i) | 0x99, [o, i, f] => fp (.laneSt false o i f)
     | 0xF2, [v, a, b] => fp (.cmp false v a b) | 0xF3, [v, a, b] => fp (.cmp true v a b)
     | opc, args => if args.all (· < 20) then
         match opc, args with
@@ -204,14 +209,15 @@ structure Flow where
   slots : Nat
   /-- the operand stack, top first: whether each word may be unknown -/
   stk : List Bool
-  /-- bit `f`: FP vreg `f` may hold no double the spec knows -/
+  /-- bit `f`: FP vreg `f` may hold no double the spec knows; bit `12 + f`: no single -/
   fp : UInt32
   deriving BEq, Inhabited
 
-def fpAll : UInt32 := 0xFFF
-def fpSet (x : UInt32) (d : Nat) (bad : Bool) : UInt32 :=
-  let b : UInt32 := 1 <<< d.toUInt32
-  if bad then x ||| b else x &&& ~~~b
+def fpAll : UInt32 := 0xFFFFFF
+/-- FP vreg `d` holds a known double, or not; a known single, or not. -/
+def fpSet (x : UInt32) (d : Nat) (dbl sgl : Bool) : UInt32 :=
+  let put (x : UInt32) (n : Nat) (ok : Bool) : UInt32 := let b : UInt32 := 1 <<< n.toUInt32; if ok then x &&& ~~~b else x ||| b
+  put (put x d dbl) (d + 12) sgl
 
 def kOf (k : UInt32) : Nat → Bool := fun v => v < 32 && (k >>> v.toUInt32) &&& 1 == 1
 def ofK (f : Nat → Bool) : UInt32 := (List.range 20).foldl (fun k v => if f v then k ||| (1 <<< v.toUInt32) else k) 0
@@ -288,20 +294,23 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .fp o =>
     let bad f := (x.fp >>> f.toUInt32) &&& 1 == 1
     let fp := match o with
-      | .mov d s => fpSet x.fp d (bad s)
-      | .li d _ | .itof d _ | .ar _ d _ _ | .unbox d _ | .abs d _ | .scale d _ => fpSet x.fp d false
-      | .cmp .. | .box .. | .arB .. | .itofB .. | .ftoi .. | .toi .. => x.fp
-    ({ x with k := ofK (kFp o K), fp := fp }, rd o.uses ++ o.usesX.filterMap fun f => if bad f then some s!"read F{f}" else none)
+      | .mov d s => fpSet x.fp d (!bad s) (!bad (s + 12))
+      | .li d _ | .itof d _ | .ar _ d _ _ | .unbox d _ | .abs d _ | .scale d _ | .laneLd d _ _ => fpSet x.fp d true false
+      | .unboxS d _ => fpSet x.fp d false true
+      | .cmp .. | .box .. | .arB .. | .itofB .. | .ftoi .. | .toi .. | .refS .. | .setS .. | .loadS .. | .storeS .. | .roundS .. | .sqrt ..
+      | .laneSt .. => x.fp
+    ({ x with k := ofK (kFp o K), fp := fp }, rd o.uses ++ (o.usesX.filterMap fun f => if bad f then some s!"read F{f}" else none) ++
+      o.usesS.filterMap fun f => if bad (f + 12) then some s!"read F{f} (single)" else none)
   | .other _ =>
     let (us, ds) := roles r
     let ds' := ds.filter (· < 20)
     -- the FP opcodes without a spec: their first operand may be an FP register they set, to what the spec does not know
     let fp := match r.opc, r.args.map Int.toNat with
-      | 0xD1, d :: _ | 0xD3, d :: _ | 0xD5, d :: _ | 0xD6, d :: _ | 0xD7, d :: _ | 0xD8, d :: _ | 0xD9, d :: _ | 0xDB, d :: _
+      | 0xD3, d :: _ | 0xD5, d :: _ | 0xD6, d :: _ | 0xD7, d :: _ | 0xD8, d :: _ | 0xD9, d :: _ | 0xDB, d :: _
       | 0xDC, d :: _ | 0xDD, d :: _ | 0xDE, d :: _ | 0xDF, d :: _ | 0xE0, d :: _ | 0xF5, d :: _ | 0xF6, d :: _ | 0xFB, d :: _
-        => if d < 12 then fpSet x.fp d true else x.fp
+        => if d < 12 then fpSet x.fp d false false else x.fp
       -- these leave a double
-      | 0x98, d :: _ | 0xF9, d :: _ | 0xFD, d :: _ => if d < 12 then fpSet x.fp d false else x.fp
+      | 0xF9, d :: _ | 0xFD, d :: _ => if d < 12 then fpSet x.fp d true false else x.fp
       | _, _ => x.fp
     ({ x with k := ofK (fun v => (K v || (v == 16 && ds'.any spilled)) && !ds'.contains v), fp := fp }, rd us ++
       -- `fpd-box` and `fpd-scale` read a double

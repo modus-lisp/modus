@@ -52,7 +52,7 @@ theorem Chg.out {E : Env} (hw : E.Hw) {lo hi : Nat} {M M' : Nat → UInt8} (h : 
 theorem ARep.chg {E : Env} (hw : E.Hw) {c : Ctx} (hc : c.toEnv = E) {k : Nat → Bool} {A : Act} {m m' : X}
     (h : ARep c k A m) {lo : Nat} (hl : c.lo ≤ lo) (hC : Chg c.fs lo (m.reg 4).toNat m.mem m'.mem)
     (hr : m'.reg = m.reg) {HM : Nat → UInt8} (hH : ∀ x, c.H x → m'.mem x.toNat = HM x.toNat)
-    (hd : Nat) {fp : Nat → Option UInt64} : ARep { c with HM := HM } k { A with s := A.s.clobber, hd := hd, fp := fp } m' := by
+    (hd : Nat) {fp : Nat → Option FV} : ARep { c with HM := HM } k { A with s := A.s.clobber, hd := hd, fp := fp } m' := by
   subst hc
   have hg := h.geo; have hb := h.bp_big; have ht := h.top; have hh := h.hi; have hlo := h.low
   unfold frameBytes at hg hb

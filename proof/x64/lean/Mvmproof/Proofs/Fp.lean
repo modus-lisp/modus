@@ -1,6 +1,6 @@
 import Mvmproof.Proofs.Syscall
 import Mvmproof.Proofs.Tls
-import Mvmproof.Proofs.MulDiv
+import Mvmproof.Proofs.U8
 import Mvmproof.Program
 
 /-!
@@ -11,17 +11,29 @@ called.  What an ordinary segment does keeps the FP registers (`Seg.toF`).
 -/
 namespace Mvmproof
 
-/-- The FP registers hold the doubles the spec knows. -/
-def FRep (fp : Nat → Option UInt64) (m : X) : Prop := ∀ f w, fp f = some w → (m.xmm (xp f)).lo = w
+/-- An FP register's low 64 bits are what is known: all of a double's, the low half of a single's. -/
+def FV.In : FV → UInt64 → Prop
+  | .d w, x => x = w
+  | .s w, x => x.toUInt32 = w
+
+/-- The FP registers hold what the spec knows. -/
+def FRep (fp : Nat → Option FV) (m : X) : Prop := ∀ f w, fp f = some w → w.In (m.xmm (xp f)).lo
+
+theorem FRep.dbl {A : Act} {m : X} (h : FRep A.fp m) {f : Nat} {w : UInt64} (hf : A.dbl f = some w) : (m.xmm (xp f)).lo = w := by
+  unfold Act.dbl at hf; split at hf <;> cases hf
+  exact h f (.d w) (by assumption)
+theorem FRep.sgl {A : Act} {m : X} (h : FRep A.fp m) {f : Nat} {w : UInt32} (hf : A.sgl f = some w) : (m.xmm (xp f)).lo.toUInt32 = w := by
+  unfold Act.sgl at hf; split at hf <;> cases hf
+  exact h f (.s w) (by assumption)
 
 theorem FRep.lost (m : X) : FRep (fun _ => none) m := fun _ _ h => nomatch h
 
-theorem FRep.same {fp : Nat → Option UInt64} {m m' : X} (h : FRep fp m) (e : m'.xmm = m.xmm) : FRep fp m' :=
+theorem FRep.same {fp : Nat → Option FV} {m m' : X} (h : FRep fp m) (e : m'.xmm = m.xmm) : FRep fp m' :=
   fun f w hf => by rw [e]; exact h f w hf
 
 /-- FP vreg `d` written (xmm0 may be too: it is no vreg's). -/
-theorem FRep.set {fp : Nat → Option UInt64} {m m' : X} (h : FRep fp m) {d : Nat} {o : Option UInt64}
-    (hd : ∀ w, o = some w → (m'.xmm (xp d)).lo = w) (hq : ∀ q, q ≠ xp d → q ≠ 0 → m'.xmm q = m.xmm q) :
+theorem FRep.set {fp : Nat → Option FV} {m m' : X} (h : FRep fp m) {d : Nat} {o : Option FV}
+    (hd : ∀ w, o = some w → w.In (m'.xmm (xp d)).lo) (hq : ∀ q, q ≠ xp d → q ≠ 0 → m'.xmm q = m.xmm q) :
     FRep (setF fp d o) m' := fun f w hf => by
   unfold setF at hf
   split at hf
@@ -102,7 +114,7 @@ theorem f_ucomi {a b : Nat} (ha : a < 12) (hb : b < 12) (here : Nat) (rest : Lis
 section
 variable {c : Ctx} {K : Nat → Bool} {A : Act} {m m' : X}
 
-theorem ARep.fpw (h : ARep c K A m) (fp : Nat → Option UInt64) : ARep c K { A with fp := fp } m :=
+theorem ARep.fpw (h : ARep c K A m) (fp : Nat → Option FV) : ARep c K { A with fp := fp } m :=
   ⟨h.regs, h.flags, h.bp, h.geo, h.low, h.top, h.hi, h.heap, h.stk, h.slots, h.rbx, h.up, h.args, h.cenv, h.hw⟩
 
 /-- RAX, the flags and at most `n` bytes below RSP changed. -/
@@ -174,6 +186,7 @@ def rlStep : Instr → (Nat → UInt64) × (Nat → UInt8) → Option ((Nat → 
   | .movImm d i, s => some (upd s.1 d i, s.2)
   | .shImm k d n, s => some (upd s.1 d (k.val (s.1 d) n.toUInt64), s.2)
   | .alu .or d r, s => some (upd s.1 d (s.1 d ||| s.1 r), s.2)
+  | .alu .add d r, s => some (upd s.1 d (s.1 d + s.1 r), s.2)
   | .aluImm .add d i, s => some (upd s.1 d (s.1 d + i), s.2)
   | .lea d b i, s => some (upd s.1 d (s.1 b + i), s.2)
   | .push r, s => some (upd s.1 4 (s.1 4 - 8), write64 s.2 (s.1 4 - 8) (s.1 r))
@@ -209,9 +222,9 @@ theorem rl_run {code : List UInt8} {base : Nat} : ∀ {is : List Instr} {l : Lis
         cases hy
         exact ⟨⟨_, .shImm (zf := false) (sf := false) (cf := false) (of := false)⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
       case alu op d s =>
-        cases op <;> simp only at hy <;> first | (cases hy; done) | skip
-        cases hy
-        exact ⟨⟨_, .alu (by decide)⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩
+        cases op <;> simp only at hy <;> first
+          | (cases hy; done)
+          | (cases hy; exact ⟨⟨_, .alu (by decide)⟩, fun m' h => by cases h; exact ⟨rfl, rfl, rfl⟩⟩)
       case aluImm op d i =>
         cases op <;> simp only at hy <;> first | (cases hy; done) | skip
         cases hy

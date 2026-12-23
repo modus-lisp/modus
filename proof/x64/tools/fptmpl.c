@@ -1,4 +1,4 @@
-/* The float templates' bytes (gen/templates-fp.txt and templates-box.txt, from the real translator), and
+/* The float templates' bytes (gen/templates-fp.txt, -box.txt, -lane.txt, from the real translator), and
    the exchange's, the CPU words' and the fence's (templates-mem.txt; Tls.lean, stepT), on this CPU:
    random registers, FP registers, spill slots and boxes in; what the spec (Fp.lean, stepFp) says
    checked after, and everything else unchanged.  And the block operations' (templates-blk.txt; Block.lean,
@@ -82,6 +82,38 @@ static int memop(const char*nm,u64*a){ int k=!strcmp(nm,"f-xchg")?0:!strcmp(nm,"
  tramp(); int b=0; for(int i=0;i<16;i++) if(i!=4&&(i!=0||rax)&&out[i]!=re[i]) b=1;
  if(memcmp(xin,xout,sizeof xin)) b=2; if(memcmp(fr,fr0,sizeof fr)||memcmp(wd,wd0,sizeof wd)) b=3; if(memcmp(cpu,cpu0,sizeof cpu)) b=5; if(sp0!=sp1) b=4;
  if(b) memcpy(cpu0,cpu,sizeof cpu); return b; }
+/* Singles and lanes (templates-lane.txt): vector, boxes and the new box in one arena, so an operand that is
+   any of them, or shares a register with another, is run as long as its bytes are in it. */
+static u64 mem[128] __attribute__((aligned(16))), mem0[128];
+static unsigned tos(u64 a){ unsigned r; __asm__("movq %1,%%xmm0\n cvtsd2ss %%xmm0,%%xmm0\n movd %%xmm0,%0":"=r"(r):"r"(a):"xmm0"); return r; }
+static u64 ofs(unsigned a){ u64 r; __asm__("movd %1,%%xmm0\n cvtss2sd %%xmm0,%%xmm0\n movq %%xmm0,%0":"=r"(r):"r"(a):"xmm0"); return r; }
+static u64 sqr(u64 a){ __asm__("movq %1,%%xmm0\n sqrtsd %%xmm0,%%xmm0\n movq %%xmm0,%0":"=r"(a):"r"(a):"xmm0"); return a; }
+static u64 sgl(void){ double d=(double)((int64_t)(rnd()%4001)-2000)/8; unsigned w=rnd()%2?tos(*(u64*)&d):(unsigned)rnd(); return rnd()<<32|w; }
+static int lane(const char*nm,u64*a){ static const char*ks[]={"f32ref","f32set","f32load","f32store","fround32","fsqrt","fpunbox","fplanest","fpdlaneld","fpdlanest"}; int g=0,k; const char*p=nm+2;
+ for(k=0;k<10&&strcmp(p,ks[k]);k++); if(k==10&&*p=='g'){ g=1; for(p++,k=0;k<10&&strcmp(p,ks[k]);k++); } if(k==10) return -1;
+ int mk=k==2||k==4||k==5, d=-1,o=-1,ix=-1,v=-1,f=-1,bv=-1; if(mk&&a[0]==17) return -2;
+ if(k==0||k==2){ d=a[0];o=a[1];ix=a[2]; } else if(k==1){ o=a[0];ix=a[1];v=a[2]; } else if(k==3){ o=a[0];ix=a[1];bv=a[2]; }
+ else if(k==4||k==5){ d=a[0];bv=a[1]; } else if(k==6){ f=a[0];bv=a[1]; } else if(k==8){ f=a[0];o=a[1];ix=a[2]; } else { o=a[0];ix=a[1];f=a[2]; }
+ if(ix>=0&&(ix==o||ix==bv||(mk&&ix==17))) return -2;
+ int four=k!=8&&k!=9; u64*H=mem+4;
+ for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++){ fr[i]=rnd(); bm[i]=rnd()&rnd(); } for(int i=0;i<32;i++) xin[i]=k==7?sgl():dbl();
+ for(int i=0;i<128;i++) mem[i]=rnd()%2?rnd():rnd()%2?dbl():sgl()<<32|(unsigned)sgl();
+ for(int j=0;j<2;j++){ u64 w=j?dbl():ofs(sgl()); if(rnd()%4==0){ double x=(double)rnd()/3; memcpy(&w,&x,8); } for(int i=0;i<4;i++) mem[16+8*j+2+i]=((w>>(48-16*i))&0xffff)<<1|(rnd()%8==0)|rnd()<<17; }
+ in[5]=(u64)(fr+48); in[12]=(u64)H; u64 pb=(u64)H-16*(rnd()%4000); *(u64*)0x10000E00=pb; *(u64*)0x10000E18=(u64)bm;
+ if(v>=0) setv(v,rnd()%2?rnd():2*(rnd()&0xffffffff)); if(ix>=0) setv(ix,rnd()%100-(rnd()%4?0:8));
+ if(o>=0&&!(mk&&o==17)) setv(o,(u64)(mem+32+2*(rnd()%8))+9); if(bv>=0&&bv!=o&&!(mk&&bv==17)) setv(bv,(u64)(mem+16+8*(rnd()%2))+9);
+ u64 V=v>=0?getv(v):0,B=0,L=0; int n=four?4:8; if(bv>=0){ u64 q=getv(bv); if(q+7<(u64)mem||q+39>(u64)(mem+128)) return -3; B=fb(q); }
+ if(o>=0){ u64 i=getv(ix); L=getv(o)+(four?(u64)((int64_t)i>>1)<<2:i<<2)+7; if(L<(u64)mem||L+n>(u64)(mem+128)) return -3; }
+ memcpy(fr0,fr,sizeof fr); memcpy(mem0,mem,sizeof mem); memcpy(bm0,bm,sizeof bm);
+ u64 xe[32],re[16],w=0; memcpy(xe,xin,sizeof xe); memcpy(re,in,sizeof re); int rax=0; unsigned z=0; if(L) memcpy(&z,(void*)L,4);
+#define L0 ((char*)mem0+(L-(u64)mem))
+ switch(k){ case 0: w=2*(u64)z; break; case 1: z=(int64_t)V>>1; memcpy(L0,&z,4); break; case 2: w=ofs(z); break; case 3: z=tos(B); memcpy(L0,&z,4); break;
+  case 4: w=ofs(tos(B)); break; case 5: w=sqr(B); break; case 6: xe[2*f+4]=xe[2*f+4]>>32<<32|tos(B); break;
+  case 7: memcpy(L0,xin+2*f+4,4); break; case 8: memcpy(xe+2*f+4,(void*)L,8); xe[2*f+5]=0; break; case 9: memcpy(L0,xin+2*f+4,8); }
+ if(mk){ u64*h=mem0+4; h[0]=k==5?0x460:0x464; for(int i=0;i<4;i++) h[2+i]=((w>>(48-16*i))&0xffff)<<1; re[12]+=48; if(g){ u64 b=((u64)H-pb)>>4; bm0[b/64]|=1ULL<<(b%64); } w=(u64)H+9; }
+ if(d>=0){ int q=phys(d); if(q>=0) re[q]=w; else fr0[48-4-(d-8)]=w; rax=q==0; }
+ tramp(); int b=0; for(int i=0;i<16;i++) if(i!=4&&(i!=0||rax)&&out[i]!=re[i]) b=1;
+ for(int i=4;i<32;i++) if(xout[i]!=xe[i]) b=2; if(memcmp(fr,fr0,sizeof fr)||memcmp(mem,mem0,sizeof mem)) b=3; if(memcmp(bm,bm0,sizeof bm)) b=5; if(sp0!=sp1) b=4; return b; }
 /* bulk-move, bulk-fill, kernel.  With the collector on ("f-g...") the page has int3 where the shared-store guard is. */
 #define AR 20000
 static unsigned char ar0[AR], area[AR] __attribute__((aligned(4096))), card[256], card0[256], cr[256]; static int crn; static unsigned char*page;
@@ -128,7 +160,7 @@ int main(int ac,char**av){ FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):
  while(fgets(line,sizeof line,f)){ char*c=strstr(line," :"); char nm[32]; u64 a[6]={0}; if(!c){bad++;continue;} *c=0;
   sscanf(line,"%31s %lu %lu %lu %lu %lu %lu",nm,a,a+1,a+2,a+3,a+4,a+5); int len=0,k; unsigned v; for(char*p=c+2;sscanf(p," %2x%n",&v,&k)==1;p+=k) page[len++]=v; page[len]=0xC3; if(!strcmp(nm,"f-cardrange")) continue; n++;
   for(int t=0;t<trials;t++){
-   { int b=blk(nm,a,len); if(b==-3) continue; if(b==-2){ skip++; break; } if(b<0) b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu %lu %lu %lu\n",b,nm,a[0],a[1],a[2],a[3],a[4],a[5]); continue; } } runs++;
+   { int b=blk(nm,a,len); if(b==-3) continue; if(b==-2){ skip++; break; } if(b<0) b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b<0){ b=lane(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } } if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu %lu %lu %lu\n",b,nm,a[0],a[1],a[2],a[3],a[4],a[5]); continue; } } runs++;
    for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=dbl();
    for(int i=0;i<8;i++) box[i]=rnd(); in[5]=(u64)(fr+48);
    int un=!strcmp(nm,"f-fpdunbox"), it=!strcmp(nm,"f-fpditof"), cm=!strncmp(nm,"f-fpdl",6)&&strcmp(nm,"f-fpdli");

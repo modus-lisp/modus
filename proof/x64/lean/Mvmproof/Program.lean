@@ -340,15 +340,21 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | exit {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .exit →
       K 0 = false → Runs E P gc f pc z A K (.exit (sarW (A.s.reg 0) 1) A.s A.w)
 
-  /-- the FP registers computed with are known, the bytes read are the program's, and so is a new
+  /-- the FP registers computed with are known, the bytes read or written are the program's, and so is a new
   box (`BoxOk`) -/
   | fp {f pc z A K R F o A'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.fp o) →
-      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads A.s, ∀ i : Nat, i < 32 → E.O (p + 7 + i.toUInt64)) →
+      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads A.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) →
       (o.boxes = true → BoxOk gc E A.s) → stepFp A o = some A' → Runs E P gc f (pc + 1) z A' (kFp o K) R → Runs E P gc f pc z A K R
 
 theorem stepFp_same {A A' : Act} {o : FpOp} (h : stepFp A o = some A') : A'.w = A.w ∧ A'.hd = A.hd ∧ A'.hd0 = A.hd0 ∧
     A'.stack = A.stack := by
-  cases o <;> simp only [stepFp] at h <;> (try rw [Option.map_eq_some_iff] at h) <;>
+  cases o
+  case laneSt four o i f =>
+    cases four <;> simp only [stepFp] at h <;> obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h <;> cases h <;>
+      exact ⟨rfl, rfl, rfl, rfl⟩
+  all_goals
+    simp only [stepFp] at h
+    (try rw [Option.map_eq_some_iff] at h)
     first
       | (cases h; exact ⟨rfl, rfl, rfl, rfl⟩)
       | (split at h <;> cases h <;> exact ⟨rfl, rfl, rfl, rfl⟩)

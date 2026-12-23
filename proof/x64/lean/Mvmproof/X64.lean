@@ -117,6 +117,18 @@ inductive FI where
   | cvttsd2si (r s : Nat)
   /-- `REX.W 0F BA /6 ib`, mod 11: `btr r, n` (no float instruction, but the FP templates' own) -/
   | btr (r : Nat) (n : UInt8)
+  /-- `66 0F 6E /r`, mod 11: `movd xmm d, r32`; `66 0F 7E /r`: `movd r32, xmm s` -/
+  | movdX (d r : Nat)
+  | movdR (r s : Nat)
+  /-- `F2 0F 5A /r`, mod 11: `cvtsd2ss d, s`; `F3 0F 5A /r`: `cvtss2sd d, s` -/
+  | cvtsd2ss (d s : Nat)
+  | cvtss2sd (d s : Nat)
+  /-- `F2 0F 51 /r`, mod 11: `sqrtsd d, s` -/
+  | sqrtsd (d s : Nat)
+  /-- `F2 0F 10 /r`, mod 01: `movsd xmm d, [b + d8]` -/
+  | loadSd (d b : Nat) (off : UInt64)
+  /-- `F2 0F 11 /r` (`F3`), mod 01: `movsd [b + d8], xmm s` (`movss`): `w` bytes, 8 or 4 -/
+  | storeS (w b : Nat) (off : UInt64) (s : Nat)
   deriving DecidableEq, Repr
 
 /-- The instructions, registers by number. -/
@@ -665,7 +677,10 @@ def decodeSseR (p : Nat) (rex : Bool) (w rexR rexB : Nat) : List UInt8 → Optio
         else if c.toNat = 0xB6 ∧ lo8 then some (.movzx8 R B, 3)
         else none
       else if p = 0x66 ∧ w = 0 then
-        if c.toNat = 0x2E then some (.ucomisd R B, 3) else none
+        if c.toNat = 0x2E then some (.ucomisd R B, 3)
+        else if c.toNat = 0x6E then some (.movdX R B, 3)
+        else if c.toNat = 0x7E then some (.movdR B R, 3)
+        else none
       else if p = 0x66 ∧ w = 1 then
         if c.toNat = 0x6E then some (.movqX R B, 3)
         else if c.toNat = 0x7E then some (.movqR B R, 3)
@@ -675,7 +690,11 @@ def decodeSseR (p : Nat) (rex : Bool) (w rexR rexB : Nat) : List UInt8 → Optio
         else if c.toNat = 0x59 then some (.ar .mul R B, 3)
         else if c.toNat = 0x5C then some (.ar .sub R B, 3)
         else if c.toNat = 0x5E then some (.ar .div R B, 3)
+        else if c.toNat = 0x5A then some (.cvtsd2ss R B, 3)
+        else if c.toNat = 0x51 then some (.sqrtsd R B, 3)
         else none
+      else if p = 0xF3 ∧ w = 0 then
+        if c.toNat = 0x5A then some (.cvtss2sd R B, 3) else none
       else if p = 0xF2 ∧ w = 1 then
         if c.toNat = 0x2A then some (.cvtsi2sd R B, 3)
         else if c.toNat = 0x2C then some (.cvttsd2si R B, 3) else none
@@ -686,6 +705,15 @@ def decodeSseR (p : Nat) (rex : Bool) (w rexR rexB : Nat) : List UInt8 → Optio
           | [] => none
         else none
       else none
+    -- `[b + d8]`, no SIB byte
+    else if z.toNat = 0x0F ∧ m.toNat / 64 = 1 ∧ m.toNat % 8 ≠ 4 ∧ w = 0 then
+      match t with
+      | n :: _ =>
+        if p = 0xF2 ∧ c.toNat = 0x10 then some (.loadSd R B (sx8 n), 4)
+        else if p = 0xF2 ∧ c.toNat = 0x11 then some (.storeS 8 B (sx8 n) R, 4)
+        else if p = 0xF3 ∧ c.toNat = 0x11 then some (.storeS 4 B (sx8 n) R, 4)
+        else none
+      | [] => none
     else none
   | _ => none
 
@@ -698,10 +726,20 @@ def decodeSseP (p : Nat) : List UInt8 → Option (FI × Nat)
       else (decodeSseR p true (o.toNat / 8 % 2) (o.toNat / 4 % 2) (o.toNat % 2) r).map fun (i, n) => (i, n + 1)
     else decodeSseR p false 0 0 0 (o :: r)
 
+/-- After `F3`: a `0F`, or a REX prefix that only extends the FP register (`44`).  The block
+operations' `rep` forms are not here. -/
+def decodeSseF3 : List UInt8 → Option (FI × Nat)
+  | [] => none
+  | o :: r =>
+    if o.toNat = 0x0F then decodeSseR 0xF3 false 0 0 0 (o :: r)
+    else if o.toNat = 0x44 then (decodeSseR 0xF3 true 0 1 0 r).map fun (i, n) => (i, n + 1)
+    else none
+
 def decodeSse : List UInt8 → Option (Instr × Nat)
   | [] => none
   | o :: r =>
     if o.toNat = 0x66 ∨ o.toNat = 0xF2 then (decodeSseP o.toNat r).map fun (i, n) => (.sse i, n + 1)
+    else if o.toNat = 0xF3 then (decodeSseF3 r).map fun (i, n) => (.sse i, n + 1)
     else (decodeSseP 0 (o :: r)).map fun (i, n) => (.sse i, n)
 
 /-- A SIB byte with an index (REX.X clear, so not RSP) and a base, no RBP/R13 base under mod 00. -/
@@ -1131,6 +1169,14 @@ def FI.exec (next : Nat) (i : FI) (m : X) : X :=
   | .btr r n =>
     let b : UInt64 := 1 <<< (n.toUInt64 &&& 63)
     { m with rip := next, reg := upd m.reg r (m.reg r &&& ~~~b), cf := m.reg r &&& b != 0 }
+  | .movdX d r => { m.setX d ⟨m.reg r &&& 0xFFFFFFFF, 0⟩ with rip := next }
+  | .movdR r s => { m with rip := next, reg := upd m.reg r ((m.xmm s).lo &&& 0xFFFFFFFF) }
+  -- a single is the low 32 bits; the rest of the destination stays
+  | .cvtsd2ss d s => { m.setX d ⟨(m.xmm d).lo &&& 0xFFFFFFFF00000000 ||| (Ieee.toSingle (m.xmm s).lo).toUInt64, (m.xmm d).hi⟩ with rip := next }
+  | .cvtss2sd d s => { m.setX d ⟨Ieee.ofSingle (m.xmm s).lo.toUInt32, (m.xmm d).hi⟩ with rip := next }
+  | .sqrtsd d s => { m.setX d ⟨Ieee.sqrt (m.xmm s).lo, (m.xmm d).hi⟩ with rip := next }
+  | .loadSd d b off => { m.setX d ⟨read64 m.mem (m.reg b + off), 0⟩ with rip := next }
+  | .storeS w b off s => { m with rip := next, mem := writeN m.mem (m.reg b + off) (m.xmm s).lo w }
 
 theorem FI.fs_eq (next : Nat) (i : FI) (m : X) : (i.exec next m).fs = m.fs := by cases i <;> rfl
 

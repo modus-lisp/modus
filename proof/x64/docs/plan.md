@@ -442,7 +442,32 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    compared but not run.  16 instructions: 114 -> 98; 9,147 of 9,209 functions have every
    instruction specified.  No bug found in the translator.
 
-Left, by count (98), in 62 functions:
+18. **Singles and lanes** (more of `FpOp`, `Fp.lean`): `f32-ref`, `f32-set` (a packed vector's 32
+   bits as a fixnum), `f32-load`, `f32-store`, `fround32`, `fsqrt` (boxes), and `fp-unbox`,
+   `fp-lane-store`, `fpd-lane-load`, `fpd-lane-store` (FP registers).
+
+   What an activation knows of an FP register is now a double (its 64 bits) or a single (`FV`):
+   `cvtsd2ss` leaves the register's other bits as they were, so only the low 32 are a single's.
+   Reading one as the other is outside the rules; `imgcheck` keeps the two apart.  A boxed single is
+   a double's 64 bits, exact, under the header `#x464`.  A lane's address is what the code computes,
+   for any index word, not only a fixnum.
+
+   `Ieee.lean` has double to single, single to double and the square root (bit by bit), and agrees
+   with the CPU on 963,644 cases (`tools/fpvec.c`, `lean/FpTest.lean`), ties, denormals, squares and
+   their neighbours among them.  The machine has `movd`, `cvtsd2ss`, `cvtss2sd`, `sqrtsd` and the
+   lanes' `movsd`/`movss`.
+
+   The proof: an element's address and a store through R13 are proved once for bytes and lanes
+   (`seg_addrG`, `seg_setG` in `U8.lean`), the three staged operands of `f32-store` in `Lane.lean`,
+   the templates in `FpLane.lean`.
+
+   Checked: 8,090 templates, none different; 1.17 million runs on the CPU, none wrong, vector, boxes and
+   new box in one arena so that operands may be the same register; planted errors (scale, header, the
+   root, a store's width, a stack slot) are caught.  Lists where the index shares a register with a
+   pointer, or the new box goes to VA (790), are compared but not run.  18 instructions: 98 -> 80; 9,160 of 9,209 functions have
+   every instruction specified.  No bug found in the translator.
+
+Left, by count (80), in 49 functions:
 
 - 37 context switches (`save-ctx` 12, `restore-ctx` 25: actors and coroutines).  A run here has
   one stack; these need several.
@@ -450,7 +475,6 @@ Left, by count (98), in 62 functions:
   (safe regions of the stop-the-world), `#x0544` 2 (collect now), `#x0540` 2 (`clone`), `#x0532` 2
   (call a JIT page), `#x0520`, `#x0400`.
 - 5 `kernel`s: AES-CTR, GHASH, `cpuid`.
-- 18 single-float and lane instructions, `fsqrt` among them.
 - 4 `sap-new`/`sap-addr`, 3 privileged (`hlt`, `cli`, `sti`), and 1 `mov` from the frame pointer.
 
 ## Open decisions 

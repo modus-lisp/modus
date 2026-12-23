@@ -266,6 +266,19 @@ def frameBytesOf (lhs : String) : Option (List UInt8) := do
   | "f-fptoi", [v, f] => some (emitFp false (.toi v f))
   | "f-fpabs", [d, s] => some (emitFp false (.abs d s))
   | "f-fpscale", [d, v] => some (emitFp false (.scale d v))
+  | "f-f32load", [d, o, i] => some (emitFp false (.loadS d o i))
+  | "f-fround32", [d, v] => some (emitFp false (.roundS d v))
+  | "f-fsqrt", [d, v] => some (emitFp false (.sqrt d v))
+  | "f-gf32load", [d, o, i] => some (emitFp true (.loadS d o i))
+  | "f-gfround32", [d, v] => some (emitFp true (.roundS d v))
+  | "f-gfsqrt", [d, v] => some (emitFp true (.sqrt d v))
+  | "f-f32ref", [d, o, i] => some (emitFp false (.refS d o i))
+  | "f-f32set", [o, i, v] => some (emitFp false (.setS o i v))
+  | "f-f32store", [o, i, v] => some (emitFp false (.storeS o i v))
+  | "f-fpunbox", [d, v] => some (emitFp false (.unboxS d v))
+  | "f-fplanest", [o, i, f] => some (emitFp false (.laneSt true o i f))
+  | "f-fpdlaneld", [d, o, i] => some (emitFp false (.laneLd d o i))
+  | "f-fpdlanest", [o, i, f] => some (emitFp false (.laneSt false o i f))
   | _, _ => none
 
 structure Tally where

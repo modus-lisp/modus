@@ -554,7 +554,7 @@ theorem ARep.sOut (h : ARep c K A m) {n : Nat} (hz : c.room m n) {x : UInt64} (h
 /-- An activation after a trap that has pushed at most `n` bytes, the kernel's bytes `an` written, V0 and VR changed. -/
 theorem ARep.io (h : ARep c K A m) {n : Nat} (hz : c.room m n) {an : Ans} (hO : ∀ x, an.wr x ≠ none → ∃ a, c.O a ∧ a.toNat = x)
     {m' : X} (hr : ∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) (hm : ∀ x, Below m n x → m'.mem x = an.put m.mem x)
-    {K' : Nat → Bool} {r' : Nat → UInt64} {w : List Ev} {fp : Nat → Option UInt64} (h0 : K' 0 = false → m'.reg 6 = r' 0) (h16 : K' 16 = false → m'.reg 0 = r' 16)
+    {K' : Nat → Bool} {r' : Nat → UInt64} {w : List Ev} {fp : Nat → Option FV} (h0 : K' 0 = false → m'.reg 6 = r' 0) (h16 : K' 16 = false → m'.reg 0 = r' 16)
     (hk : ∀ v, v ≠ 0 → v ≠ 16 → K' v = false → K v = false ∧ r' v = A.s.reg v) :
     ARep c K' { A with s := ⟨r', none, none, an.put A.s.mem⟩, w := w, fp := fp } m' := by
   have hg := h.geo; have hb := h.bp_big; have ht := h.top; have hh := h.hi; have hl := h.low
@@ -613,7 +613,7 @@ theorem ARep.sysd (h : ARep c K A m) (hz : c.room m 64) {k : SysK} {an : Ans} (h
   refine h.io hz hO rr hm (fun _ => r6) (fun _ => r0) fun v h0 h16 hk => ⟨?_, by simp [h0, h16]⟩
   simpa [h0, h16] using hk
 
-theorem ARep.serial (h : ARep c K A m) (hz : c.room m 40) {m' : X} {w : List Ev} {fp : Nat → Option UInt64}
+theorem ARep.serial (h : ARep c K A m) (hz : c.room m 40) {m' : X} {w : List Ev} {fp : Nat → Option FV}
     (H : (∀ p, p ≠ 0 → p ≠ 6 → m'.reg p = m.reg p) ∧ ∀ x, Below m 40 x → m'.mem x = m.mem x) :
     ARep c (fun v => K v || v == 0 || v == 16) { A with s := A.s.clobber, w := w, fp := fp } m' :=
   h.io hz (an := ⟨0, fun _ => none⟩) (fun _ h => absurd rfl h) H.1 H.2 (fun h => by simp at h) (fun h => by simp at h)

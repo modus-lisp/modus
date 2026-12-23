@@ -362,7 +362,9 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    and that is a miscompile: the compiler keeps float locals in registers when the scope makes no
    call, but looked only at a LET's body, not at its inits.  `(let* ((a (* x 2d0)) (q (g x)) (r (+
    a 1d0))) ...)` with the types declared gave `g`'s leavings plus one.  In `%TRIG-SMALL-F` itself the
-   calls are slow paths its callers do not reach.  Being fixed in modus.
+   calls are slow paths its callers do not reach.  Fixed in modus main 997bf9de (2026-12-23), with
+   `test/fp-locals-inits.lisp`; the image of that fix has none of the three reads, and every template
+   is placed.
 
 Left, by count (445): the boxed floats (`fmul` 55, `fdiv` 45, `fpd-box` 41, `itof` 32,
 `fadd` 26, `fsub` 19 ...), the per-CPU words, `save-ctx`/`restore-ctx`, atomics, `bulk-move`,

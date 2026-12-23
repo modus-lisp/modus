@@ -157,6 +157,7 @@
 
 ;; Runtime name -> slot of *N386-CONSTS* (its late-bound cell).
 (defvar *n386-name-slots*)
+(defvar *n386-bare-names* nil "Bare name -> the qualified names with cells that resolve through it.")
 
 (defun %n386-current-fn (name)
   "What a call to NAME reaches now: its function object, or NIL."
@@ -173,14 +174,24 @@
             (%n386-root-set new)))
         (setf (svref *n386-consts* n) (%n386-current-fn name))
         (setq *n386-const-fill* (+ n 1))
+        ;; PKG::NAME not there under its own key is what bare NAME is (%MVM-RESOLVE-RUNTIME-FN),
+        ;; now or later: %N386-REFRESH of NAME finds this cell too
+        (let ((bare (and (not (gethash name *symbol-function-table*))
+                         (%mvm-runtime-fallback-name name))))
+          (when bare
+            (setf (gethash bare *n386-bare-names*) (cons name (gethash bare *n386-bare-names*)))))
         (setf (gethash name *n386-name-slots*) n))))
 
 (defun %n386-refresh (names)
-  "NAMES were (re)defined: their cells, if any, hold what a call reaches now."
+  "NAMES were (re)defined: their cells, if any, hold what a call reaches now -- and the
+   cells of the qualified names that reach them.  A symbol of a system package (MODUS-INT)
+   is defined under its bare name and called as MODUS-INT::NAME."
   (when (and (boundp (quote *n386-name-slots*)) (hash-table-p *n386-name-slots*))
     (dolist (nm names)
       (let ((slot (gethash nm *n386-name-slots*)))
-        (when slot (setf (svref *n386-consts* slot) (%n386-current-fn nm)))))))
+        (when slot (setf (svref *n386-consts* slot) (%n386-current-fn nm))))
+      (dolist (q (gethash nm *n386-bare-names*))
+        (setf (svref *n386-consts* (gethash q *n386-name-slots*)) (%n386-current-fn q))))))
 
 (defun %fn-binding-changed (name)
   "(SETF FDEFINITION) of NAME (mvm/cl-eval.lisp): its cell, if any, holds what a
@@ -197,7 +208,8 @@
     (%n386-area)
     (setq *n386-consts* (make-array 256 :initial-element nil)
           *n386-const-slots* (make-hash-table) *n386-const-fill* 0
-          *n386-name-slots* (make-hash-table :test (function equal)))
+          *n386-name-slots* (make-hash-table :test (function equal))
+          *n386-bare-names* (make-hash-table :test (function equal)))
     (%n386-root-set *n386-consts*)
     (setq *n386-translated* 0 *n386-refused* nil *n386-done* nil *n386-pending* nil
           *n386-forms* (make-hash-table) *n386-forms-translated* 0 *n386-why* nil

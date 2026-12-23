@@ -576,6 +576,8 @@
           (%gf-forget sym)))
       (when *native-sym-function-table*
         (remhash hash *native-sym-function-table*))
+      ;; a tier that calls NAME through a cell of its own empties it
+      (when (> (length name) 0) (%fn-binding-changed name))
       ;; Also clear any RUNTIME-registered macro binding (defmacro via
       ;; runtime EVAL lands in *macro-function-table*).  Without this an
       ;; (fmakunbound g) after (eval `(defmacro ,g () nil)) leaves the

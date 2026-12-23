@@ -73,6 +73,7 @@
 (defvar *nppc-done*)
 (defvar *nppc-pending*)
 (defvar *nppc-name-slots*)
+(defvar *nppc-bare-names* nil "Bare name -> the qualified names with cells that resolve through it.")
 (defvar *nppc-forms*)
 (defvar *nppc-forms-translated*)
 
@@ -170,14 +171,29 @@
         (when (>= n (length *nppc-consts*)) (%nppc-grow-consts))
         (setf (svref *nppc-consts* n) (%nppc-current-fn name))
         (setq *nppc-const-fill* (+ n 1))
+        ;; PKG::NAME not there under its own key is what bare NAME is (%MVM-RESOLVE-RUNTIME-FN),
+        ;; now or later: %NPPC-REFRESH of NAME finds this cell too
+        (let ((bare (and (not (gethash name *symbol-function-table*))
+                         (%mvm-runtime-fallback-name name))))
+          (when bare
+            (setf (gethash bare *nppc-bare-names*) (cons name (gethash bare *nppc-bare-names*)))))
         (setf (gethash name *nppc-name-slots*) n))))
 
 (defun %nppc-refresh (names)
-  "NAMES were (re)defined: their cells, if any, hold what a call reaches now."
+  "NAMES were (re)defined: their cells, if any, hold what a call reaches now -- and the
+   cells of the qualified names that reach them.  A symbol of a system package (MODUS-INT)
+   is defined under its bare name and called as MODUS-INT::NAME."
   (when (and (boundp (quote *nppc-name-slots*)) (hash-table-p *nppc-name-slots*))
     (dolist (nm names)
       (let ((slot (gethash nm *nppc-name-slots*)))
-        (when slot (setf (svref *nppc-consts* slot) (%nppc-current-fn nm)))))))
+        (when slot (setf (svref *nppc-consts* slot) (%nppc-current-fn nm))))
+      (dolist (q (gethash nm *nppc-bare-names*))
+        (setf (svref *nppc-consts* (gethash q *nppc-name-slots*)) (%nppc-current-fn q))))))
+
+(defun %fn-binding-changed (name)
+  "(SETF FDEFINITION) or FMAKUNBOUND of NAME (mvm/cl-eval.lisp): its cell, if any,
+   holds what a call reaches now -- as a DEFUN of it refreshes it (%RUNTIME-DEFUN-HOOK)."
+  (%nppc-refresh (list name)))
 
 (defun %nppc-init ()
   (unless *nppc-ready*
@@ -187,7 +203,8 @@
     (%nppc-area)
     (setq *nppc-consts* (make-array 256 :initial-element nil)
           *nppc-const-slots* (make-hash-table) *nppc-const-fill* 0
-          *nppc-name-slots* (make-hash-table :test (function equal)))
+          *nppc-name-slots* (make-hash-table :test (function equal))
+          *nppc-bare-names* (make-hash-table :test (function equal)))
     (%nppc-root-set *nppc-consts*)
     (setq *nppc-translated* 0 *nppc-refused* nil *nppc-done* nil *nppc-pending* nil
           *nppc-forms* (make-hash-table) *nppc-forms-translated* 0 *nppc-why* nil

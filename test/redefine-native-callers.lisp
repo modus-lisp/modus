@@ -35,4 +35,9 @@
 (rnc-check "after (setf symbol-function)" (rnc-lib::outer 1) 7)
 (defun rnc-lib::inner (x) (* x 9))
 (rnc-check "after an interpreted DEFUN" (rnc-lib::outer 1) 9)
+;; FMAKUNBOUND too: a call is UNDEFINED-FUNCTION, not the code just unbound; and a DEFUN mends it
+(fmakunbound 'rnc-lib::inner)
+(rnc-check "after FMAKUNBOUND" (handler-case (rnc-lib::outer 1) (undefined-function () :undefined)) :undefined)
+(defun rnc-lib::inner (x) (* x 11))
+(rnc-check "after a DEFUN again" (rnc-lib::outer 1) 11)
 (format t "~&REDEFINE ~a~%" (if (zerop *rnc-fail*) "PASS" "FAIL"))

@@ -193,6 +193,11 @@ the image: a DEFVAR's initform does not run there).")
       (dolist (q (gethash nm *narm-bare-names*))
         (setf (svref *narm-consts* (gethash q *narm-name-slots*)) (%narm-current-fn q))))))
 
+(defun %fn-binding-changed (name)
+  "(SETF FDEFINITION) or FMAKUNBOUND of NAME (mvm/cl-eval.lisp): its cell, if any,
+   holds what a call reaches now -- as a DEFUN of it refreshes it (%RUNTIME-DEFUN-HOOK)."
+  (%narm-refresh (list name)))
+
 (defun %narm-init ()
   (unless *narm-ready*
     (%narm-coinit)

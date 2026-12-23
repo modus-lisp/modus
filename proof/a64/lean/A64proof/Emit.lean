@@ -304,4 +304,97 @@ def cardTarget : Op → Nat
   | .objSet o idx _ => if 8 * idx + 7 ≤ 255 then 5 * cardIdx (ensureSrc o 16).2 + 2 else 115
   | _ => 0
 
+/-! ## Allocation (`:cons` and friends, with the collector's bitmaps on)
+
+Every allocation sets a bit for its 16-byte granule in the object-start bitmap, a cons one in the
+cons-kind bitmap too, through two routines at the end of the unit.  The site is `ADR x15` (the way
+back) and a `B`.  `ms` and `mc` are the B offsets of the two sites, in words. -/
+
+def eB26 (off : Int) : UInt32 := enc (0x14000000 + (off % 2 ^ 26).toNat)
+/-- ADR over one instruction. -/
+def eAdr8 (d : Nat) : UInt32 := enc (0x10000040 + d)
+def eStp0 (t t2 n : Nat) : UInt32 := enc (0xA9000000 + t2 * 1024 + n * 32 + t)
+def eLdrb0 (t n : Nat) : UInt32 := enc (0x39400000 + n * 32 + t)
+def eLslv (d n m : Nat) : UInt32 := enc (0x9AC02000 + m * 65536 + n * 32 + d)
+def eBr (n : Nat) : UInt32 := enc (0xD61F0000 + n * 32)
+def eBlr (n : Nat) : UInt32 := enc (0xD63F0000 + n * 32)
+/-- AND Xd, Xn, #7 -/
+def eAnd7 (d n : Nat) : UInt32 := enc (0x92400800 + n * 32 + d)
+
+/-- The routine for the bitmap whose address is at `#x10000000 + cfg` (`emit-aarch64-gc-set-bit`). -/
+def bitSub (cfg : Nat) : List UInt32 :=
+  [eAddImm 10 18 cfg, eLdr 11 10 0, eAsr 11 11 1, eSubsImm 31 11 0, eBcondTo 0 14] ++
+  [eAddImm 10 18 0xE00, eLdr 9 10 0, eAsr 9 9 1, eSubReg 9 24 9, eLsr 10 9 7, eAddReg 11 11 10, eLsr 9 9 4,
+   eAnd7 9 9, eMovz 12 1 0, eLslv 12 12 9, eLdrb0 13 11, eOrrReg 13 13 12, eStrb0 13 11] ++ [eBr 15]
+
+def siteT (off : Int) : List UInt32 := [eAdr8 15, eB26 off]
+
+/-- `Vd` := VA + `tag`, VA moves `mv`, the spill store. -/
+def allocEnd (d tag : Nat) (mv : List UInt32) : List UInt32 :=
+  eAddImm (dreg d) 24 tag :: (mv ++ storeIfSpilled d)
+
+/-- `k` zero words from [x16]. -/
+def zeroWalk : Nat → List UInt32
+  | 0 => []
+  | 1 => [eStur 3 31 16 0]
+  | k + 2 => eStur 3 31 16 0 :: eAddImm 16 16 8 :: zeroWalk (k + 1)
+
+/-- The zeros of `:alloc-obj`: the padding word and the `n` slots. -/
+def objZeros (n : Nat) : List UInt32 :=
+  if 8 + 8 * n ≤ 255 then (List.range (n + 1)).map fun i => eStur 3 31 24 (8 + 8 * i)
+  else eAddImm 16 24 8 :: zeroWalk (n + 1)
+
+/-- The object's size in bytes. -/
+def objSize (n : Nat) : Nat := 16 * ((n + 3) / 2)
+
+def objMove (n : Nat) : List UInt32 :=
+  if objSize n ≤ 0xFFF then [eAddImm 24 24 (objSize n)] else loadImm 17 (objSize n) ++ [eAddReg 24 24 17]
+
+/-- The zero loop: words from [x`cur`] up to x`lim`. -/
+def zeroLoop (cur lim : Nat) : List UInt32 :=
+  [eStur 3 31 cur 0, eAddImm cur cur 8, eSubsReg 31 cur lim, eBcondBack 3 3]
+
+/-- `:alloc-array`, `:alloc-string` after the mark. -/
+def wordVecT (st pn d : Nat) : List UInt32 :=
+  [eLsl 16 pn 8, eMovz 9 st 0, eOrrReg 16 16 9, eStur 3 16 24 0,
+   eAddImm 16 24 8, eAddImm 9 pn 1, eLsl 9 9 3, eAddReg 9 16 9] ++ (zeroLoop 16 9 ++
+  ([eAddImm 17 pn 3, eLsr 17 17 1, eLsl 17 17 4] ++ allocEnd d 9 [eAddReg 24 24 17]))
+
+/-- `:alloc-u8`, `:alloc-f32` after the mark. -/
+def packVecT (f32 : Bool) (pn d : Nat) : List UInt32 :=
+  [eAsr 9 pn 1, eLsl 16 9 8, eMovz 10 (if f32 then 0x12 else 0x11) 0, eOrrReg 16 16 10, eStur 3 16 24 0] ++
+  ((if f32 then [eLsl 9 9 2] else []) ++
+  ([eAddImm 16 9 7, eLsr 16 16 3, eLsl 16 16 3, eAddReg 16 24 16, eAddImm 16 16 16, eAddImm 10 24 8] ++ (zeroLoop 10 16 ++
+  (eAddImm (dreg d) 24 9 :: ([eAddImm 17 9 31, eLsr 17 17 4, eLsl 17 17 4, eAddReg 24 24 17] ++ storeIfSpilled d)))))
+
+/-- The allocators. -/
+def emitA (ms mc : Int) : Op → List UInt32
+  | .cons d a b => (ensureSrc a 16).1 ++ ((ensureSrc b 17).1 ++ (siteT ms ++ (siteT mc ++
+      (eStp0 (ensureSrc a 16).2 (ensureSrc b 17).2 24 :: allocEnd d 1 [eAddImm 24 24 16]))))
+  | .allocCons d => siteT ms ++ (siteT mc ++ (eStur 3 31 24 0 :: eStur 3 31 24 8 :: allocEnd d 1 [eAddImm 24 24 16]))
+  | .allocObj d n st => siteT ms ++ (loadImm 16 (256 * n + st) ++ (eStur 3 16 24 0 :: (objZeros n ++ allocEnd d 9 (objMove n))))
+  | .allocVec k d n => (ensureSrc n 17).1 ++ (siteT ms ++ (match k with
+      | .array => wordVecT 0x32 (ensureSrc n 17).2 d
+      | .string => wordVecT 0x31 (ensureSrc n 17).2 d
+      | .u8 => packVecT false (ensureSrc n 17).2 d
+      | .f32 => packVecT true (ensureSrc n 17).2 d))
+  | _ => []
+
+/-- The word of `emitA` where the first site is; the second, if there is one, follows it. -/
+def siteAt : Op → Nat
+  | .cons _ a b => (ensureSrc a 16).1.length + (ensureSrc b 17).1.length
+  | .allocVec _ _ n => (ensureSrc n 17).1.length
+  | _ => 0
+
+/-! ## The GC checks: on when the end is below the limit (x25), else `BLR x28`, the collector -/
+
+def checkT (p : Nat) : List UInt32 := [eSubsReg 31 p 25, eBcondTo 3 2, eBlr 28]
+
+def emitC : Op → List UInt32
+  | .gcCheck => eMovReg 16 24 :: checkT 24
+  | .gcCheckN n _ => (if n ≤ 4095 then [eAddImm 16 24 n] else loadImm 16 n ++ [eAddReg 16 24 16]) ++ checkT 16
+  | .gcCheckR r kind _ => (ensureSrc r 16).1 ++ ([if kind = 0 then eLsl 16 (ensureSrc r 16).2 3 else eLsr 16 (ensureSrc r 16).2 1,
+      eAddImm 16 16 32, eAddReg 16 16 24] ++ checkT 16)
+  | _ => []
+
 end A64proof

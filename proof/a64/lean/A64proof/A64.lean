@@ -22,7 +22,7 @@ Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, 
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
 UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k; CSEL; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
 offset); LDP; 32-bit LDR and STRB
-(unsigned offset); B; B.cond; CBZ; BL; RET.  Any other word does not decode, so it has no step.
+(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR.  Any other word does not decode, so it has no step.
 
 Not modelled: the 32-bit (`sf = 0`) forms, other shifts in register operands,
 alignment checks (SP alignment, unaligned access), faults, PSTATE beyond NZCV.
@@ -107,6 +107,17 @@ inductive I where
   | ldrw (t n off : Nat)
   /-- STRB Wt, [Xn|SP, #off] -/
   | strb (t n off : Nat)
+  /-- LDRB Wt, [Xn|SP, #off], zero-extended -/
+  | ldrb (t n off : Nat)
+  /-- STP Xt, Xt2, [Xn|SP, #off] -/
+  | stp (t t2 n : Nat) (off : Int)
+  /-- ADR Xd: the address of this instruction plus `off` bytes -/
+  | adr (d : Nat) (off : Int)
+  /-- LSLV: Xn << (Xm mod 64) -/
+  | lslv (d n m : Nat)
+  /-- BR Xn; BLR Xn -/
+  | brr (n : Nat)
+  | blr (n : Nat)
   deriving DecidableEq, Repr
 
 /-! ## Bit fields and immediates -/
@@ -202,11 +213,21 @@ def decode (w : Nat) : Option I :=
   -- LDR (immediate, unsigned offset), 32-bit; STRB
   else if fld w 22 10 = 0b1011100101 then some (.ldrw d n (fld w 10 12 * 4))
   else if fld w 22 10 = 0b0011100100 then some (.strb d n (fld w 10 12))
+  else if fld w 22 10 = 0b0011100101 then some (.ldrb d n (fld w 10 12))
+  -- STP (signed offset), 64-bit: 1010100100 imm7 Rt2 Rn Rt
+  else if fld w 22 10 = 0b1010100100 then some (.stp d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
+  -- ADR: 0 immlo 10000 immhi Rd
+  else if fld w 31 1 = 0 ∧ fld w 24 5 = 0b10000 then some (.adr d (sext (fld w 5 19 * 4 + fld w 29 2) 21))
+  -- LSLV: 10011010110 Rm 001000 Rn Rd
+  else if fld w 21 11 = 0b10011010110 ∧ fld w 10 6 = 0b001000 then some (.lslv d n (fld w 16 5))
+  -- BR, BLR
+  else if fld w 10 22 = 0b1101011000011111000000 ∧ d = 0 then some (.brr n)
+  else if fld w 10 22 = 0b1101011000111111000000 ∧ d = 0 then some (.blr n)
   else none
 
 /-- The instructions that may set the PC. -/
 def I.isBr : I → Bool
-  | .b _ | .bcond .. | .cbz .. | .bl _ | .ret _ => true
+  | .b _ | .bcond .. | .cbz .. | .bl _ | .ret _ | .brr _ | .blr _ => true
   | _ => false
 
 /-! ## Semantics -/
@@ -291,6 +312,14 @@ def exec (i : I) (m : A) : A :=
     (m4.wz t (read64 m.mem a)).wz t2 (read64 m.mem (a + 8))
   | .ldrw t n off => m4.wz t (readZ m.mem (m.rs n + UInt64.ofNat off) 4)
   | .strb t n off => { m4 with mem := writeN m.mem (m.rs n + UInt64.ofNat off) (m.rz t) 1 }
+  | .ldrb t n off => m4.wz t (readZ m.mem (m.rs n + UInt64.ofNat off) 1)
+  | .stp t t2 n off =>
+    let a := m.rs n + UInt64.ofInt off
+    { m4 with mem := write64 (write64 m.mem a (m.rz t)) (a + 8) (m.rz t2) }
+  | .adr d off => m4.wz d (m.pc + UInt64.ofInt off)
+  | .lslv d n r => m4.wz d (m.rz n <<< (m.rz r &&& 63))
+  | .brr n => { m with pc := m.rz n }
+  | .blr n => { m with pc := m.rz n, reg := upd m.reg 30 (m.pc + 4) }
 
 /-- The word at `pc`, if `pc` is in the code. -/
 def fetch (code : List UInt32) (base pc : Nat) : Option UInt32 :=

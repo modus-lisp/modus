@@ -265,6 +265,101 @@ def gOp (name : String) (a : List Nat) : Option Op :=
   | "gaset", [o, i, r, _] => some (.aset o i r)
   | _, _ => none
 
+/-! ## Allocation and the GC checks -/
+
+def aOp (name : String) (a : List Nat) : Option Op :=
+  match name, a with
+  | "cons", [d, x, y] => some (.cons d x y)
+  | "alloccons", [d] => some (.allocCons d)
+  | "allocobj", [d, n, st] => some (.allocObj d n st)
+  | "allocvec", [k, d, n] => some (.allocVec ([.array, .string, .u8, .f32].getD k .array) d n)
+  | "gccheck", [] => some .gcCheck
+  | "gccheckn", [n] => some (.gcCheckN n false)
+  | "gccheckr", [r, k] => some (.gcCheckR r k false)
+  | _, _ => none
+
+def isCheck : Op → Bool
+  | .gcCheck | .gcCheckN .. | .gcCheckR .. => true
+  | _ => false
+
+/-- Bytes of a new object that the spec and the template may leave different: words that are
+not written before the program writes them. -/
+def looseB : Op → S → Nat → Bool
+  | .allocCons _, _, i => i < 16
+  | .allocObj _ n _, _, i => 8 * n + 16 ≤ i
+  | .allocVec k _ r, s, i => if k = .string then 8 ≤ i else 16 + (k.esize * k.count (s.reg r) + 7) / 8 * 8 ≤ i
+  | _, _, _ => false
+
+def setReg (m : A) (v : Nat) (w : UInt64) : A := match phys v with
+  | some p => { m with reg := upd m.reg p w }
+  | none => { m with mem := write64 m.mem (m.reg 29 + UInt64.ofNat (slotOff v)) w }
+
+def checkA (o : Op) (seed : UInt64) : List String := Id.run do
+  let base := 0x400000
+  let m := randA seed base
+  let va : UInt64 := 0x200000000 + (rnd seed 40 % 0x8000) * 16
+  let len := (if isCheck o then emitC o else emitA 0 0 o).length
+  -- the routines behind the template, start bit then cons bit
+  let p := siteAt o + 1
+  let code := if isCheck o then emitC o else
+    emitA ((len + 2 : Nat) - (p : Int)) ((len + 2 + 19 : Nat) - ((p : Int) + 2)) o ++ [0, 0] ++ bitSub 0xE18 ++ bitSub 0xE40
+  let on := seed % 4 != 0
+  let bm : UInt64 := 0x300000000; let cm : UInt64 := 0x310000000; let pb : UInt64 := 0x200000000
+  let w (f : Nat → UInt8) (a : Nat) (v : UInt64) := write64 f (UInt64.ofNat a) v
+  let mem := w (w (w m.mem 0x10000E00 (pb * 2)) 0x10000E18 (if on then bm * 2 else 0)) 0x10000E40 (if on then cm * 2 else 0)
+  let m := { m with mem := mem, reg := upd (upd (upd m.reg 18 0x10000000) 24 va) 28 0x123456780 }
+  -- a count, and a limit around the end
+  let c := rnd seed 41 % 40
+  let m := match o with
+    | .allocVec k _ r => if r ≠ 17 then setReg m r (if k.tagged then c * 2 else c) else m
+    | .gcCheckR r k _ => if r ≠ 17 ∧ r ≠ 18 then setReg m r (if k = 0 then c else c * 2) else m
+    | _ => m
+  let m := match o with
+    | .gcCheckN n _ => { m with reg := upd m.reg 25 (va + UInt64.ofNat n + rnd seed 42 % 3 - 1) }
+    | .gcCheckR r k _ => { m with reg := upd m.reg 25 (checkEnd va (vget m r) k + rnd seed 42 % 3 - 1) }
+    | .gcCheck => { m with reg := upd m.reg 25 (va + rnd seed 42 % 3 - 1) }
+    | _ => m
+  if isCheck o then
+    if (match o with | .gcCheckR 18 _ _ => true | _ => false) then return []
+    let (s', gc) := match step (toS m) o with
+      | .next s' => (s', false) | .gc s' => (s', true) | _ => (toS m, false)
+    let stop := if gc then 0x123456780 else base + 4 * len
+    let some m' := runTo code base stop (len + 1) m | return [s!"no run gc={gc}"]
+    let mut errs : List String := []
+    for v in List.range 20 do
+      if vget m' v != s'.reg v then errs := s!"V{v}" :: errs
+    for r in [9, 10, 11, 12, 13, 14, 15, 17, 18, 27, 28, 29] ++ (if gc then [] else [30]) do
+      if m'.reg r != m.reg r then errs := s!"x{r}" :: errs
+    if gc && m'.reg 30 != UInt64.ofNat (base + 4 * len) then errs := "x30" :: errs
+    if m'.sp != m.sp then errs := "sp" :: errs
+    return errs
+  let s := toS m
+  -- the pointer itself as a count asks for too much to run here
+  if (match o with | .allocVec _ _ r => r == 17 | _ => false) then return []
+  let .next s' := step s o | return []
+  let some m' := runTo code base (base + 4 * len) 20000 m | return ["no run"]
+  let d := match o with | .cons d _ _ | .allocCons d | .allocObj d _ _ | .allocVec _ d _ => d | _ => 0
+  let mut errs : List String := []
+  for v in List.range 20 do
+    if some v == alias d then continue
+    if vget m' v != s'.reg v then errs := s!"V{v} {vget m' v} want {s'.reg v}" :: errs
+  for r in [14, 18, 27, 28, 29, 30] do
+    if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
+  if m'.sp != m.sp then errs := "sp" :: errs
+  let size := (s'.reg 17 - va).toNat
+  for i in List.range (min size 700 + 24) do
+    let a := va.toNat + i
+    if i < size && looseB o s i then continue
+    if m'.mem a != s'.mem a then errs := s!"mem +{i}" :: errs
+  let g := (va - pb).toNat / 16
+  let isC := match o with | .cons .. | .allocCons _ => true | _ => false
+  for (t, k) in [(bm, true), (cm, isC)] do
+    for i in List.range 5 do
+      let a := t.toNat + g / 8 + i - 2
+      let want := if on && k && i = 2 then m.mem a ||| (1 <<< (g % 8)).toUInt8 else m.mem a
+      if m'.mem a != want then errs := s!"bit byte {i}" :: errs
+  return errs
+
 def main (args : List String) : IO UInt32 := do
   let ls ← IO.FS.lines (args.headD "../gen/templates.txt")
   let seeds := (args.drop 1).head?.bind String.toNat? |>.getD 20
@@ -282,6 +377,27 @@ def main (args : List String) : IO UInt32 := do
       if cardSub.map (·.toNat) != words then
         bad := bad + 1
         IO.println s!"WORDS cardsub"
+      continue
+    if lhs.headD "" = "bitsub" then
+      n := n + 1
+      if (bitSub (args.headD 0)).map (·.toNat) != words then
+        bad := bad + 1
+        IO.println s!"WORDS {l}"
+      continue
+    if let some o := aOp (lhs.headD "") args then
+      n := n + 1
+      let e := if isCheck o then emitC o else emitA 0 0 o
+      if e.map (·.toNat) != words then
+        bad := bad + 1
+        if bad ≤ 10 then
+          IO.println s!"WORDS {l.take 200}\n   lean: {(e.take 30).map fun w => (Nat.toDigits 16 w.toNat).asString}"
+        continue
+      for k in List.range seeds do
+        let errs := checkA o (UInt64.ofNat (k * 7919 + n))
+        if !errs.isEmpty then
+          beh := beh + 1
+          if beh ≤ 40 then IO.println s!"BEHAVIOUR {lhs} seed {k}: {errs.take 4}"
+          break
       continue
     if let some o := gOp (lhs.headD "") args then
       n := n + 1

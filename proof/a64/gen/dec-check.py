@@ -68,10 +68,13 @@ def norm(addr, w, mn, ops):
     if mn == 'ret': return 'ret %d' % (reg(a[0], 0) if a else 30)
     if mn == 'cbz' and a[0][0] == 'x': return 'cbz %d %d' % (reg(a[0], 0), rel(int(a[1].split()[0], 16), addr))
     if mn == 'bl': return 'bl %d' % (rel(int(a[0].split()[0], 16), addr))
-    if mn == 'ldp':
+    if mn in ('br', 'blr'): return '%s %d' % (mn, reg(a[0], 0))
+    if mn == 'adr': return 'adr %d %d' % (reg(a[0], 0), (lambda d: d - (d >> 63 << 64))((int(a[1].split()[0], 16) - addr) & M))
+    if mn == 'lsl' and a[2][0] == 'x': return 'lslv ' + ' '.join(str(reg(x, 0)) for x in a)
+    if mn in ('ldp', 'stp'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[2])
-        return 'ldp %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
-    if mn == 'strb' or (mn == 'ldr' and a[0][0] == 'w'):
+        return mn + ' %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
+    if mn in ('strb', 'ldrb') or (mn == 'ldr' and a[0][0] == 'w'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
         return '%s %d %d %d' % ('ldrw' if mn == 'ldr' else mn, reg(a[0].replace('w', 'x'), 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
     if mn in ('ldr', 'str'):

@@ -422,7 +422,8 @@ def decodeFs (l : List UInt8) : Option (Instr × Nat) :=
 
 /-- The forms only the GC-enabled build's templates use: absolute operands, `bts`, a byte
 store of an immediate, `call rel32`, `ret`; and `call r`, the 8-byte no-op and the 1-byte one;
-and COPY-OVERFLOW-ARGS's 32-bit ones (`op r32, imm8`, `test r32, r32`, `dec r32`, `mov r32, imm32`). -/
+and COPY-OVERFLOW-ARGS's 32-bit ones (`op r32, imm8`, `test r32, r32`, `dec r32`, `mov r32, imm32`).
+With REX.X set a SIB index of 100 is R12, not none: such a REX.W form is not decoded. -/
 def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
   | [] => none
   | o :: r =>
@@ -472,7 +473,8 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
     else if 0x48 ≤ o.toNat ∧ o.toNat < 0x50 then
       match r with
       | c :: r' =>
-        if c.toNat = 0x8B then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.loadAbs d a, 8)
+        if o.toNat / 2 % 2 = 1 then none
+        else if c.toNat = 0x8B then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.loadAbs d a, 8)
         else if c.toNat = 0x03 then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.aluAbs .add d a, 8)
         else if c.toNat = 0x2B then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.aluAbs .sub d a, 8)
         else if c.toNat = 0x3B then (absOperand (o.toNat / 4 % 2) r').map fun (d, a) => (.aluAbs .cmp d a, 8)

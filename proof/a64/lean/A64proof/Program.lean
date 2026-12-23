@@ -1,0 +1,104 @@
+import A64proof.Proofs.Lift
+
+/-!
+# Programs: functions, branches, calls
+
+A program is mvmproof's (`Prog`): numbered functions, each a frame size and its instructions, with
+branches by index.  `Runs E P f pc z B K r Kr`: function `f`, at instruction `pc` in the activation
+`B` with the vregs in `K` unknown, comes to its `:ret` with the state `r`, where the vregs in `Kr`
+are unknown.  It is a big-step relation, so it speaks of the runs that end.  It gives a run no
+meaning when
+
+* an instruction computes with a vreg that is unknown (never set, or lost in a call or a
+  template): unknown words may only be pushed, popped and stored to frame slots;
+* it reads a frame slot never written, or pops more than was pushed;
+* it reads or writes memory in the stack or among the system's addresses;
+* a GC check calls the collector;
+* it comes to an instruction no slice has: `mul div mod`, a tail call, or one the spec lacks;
+* the stack runs out: `z` is the free bytes below SP when `f` was entered, and every instruction
+  wants its frame, the pushed words and one pushed word more inside them.
+
+**A call.**  The callee starts with the caller's registers but V14 and V15, an empty operand stack,
+nothing in its frame slots, and the caller's pushed words above it.  When it returns the caller has
+its pushed words and its frame again, V4-V13 (the callee's prologue saved their registers) and V14,
+V15 (in the caller's own frame); VR is the result; VA, VL and VN are the callee's.  V0-V3 are
+unknown.
+-/
+
+namespace A64proof
+open Mvmproof
+
+/-- The caller's activation after the call, `s1` being the callee's last state. -/
+def backA (B : Act) (s1 : S) : Act :=
+  { B with s := ⟨fun v => if 4 ≤ v ∧ v ≤ 15 then B.s.reg v else s1.reg v, none, none, s1.mem⟩ }
+
+/-- The vregs unknown after a call, and those unknown in the callee. -/
+def kBack (K K1 : Nat → Bool) : Nat → Bool := fun v => if 4 ≤ v ∧ v ≤ 15 then K v else if 16 ≤ v then K1 v else true
+def kIn (K : Nat → Bool) : Nat → Bool := fun v => K v || v == 14 || v == 15
+
+/-- The free bytes a frame of `n` slots and `len` pushed words leave have room for a push. -/
+def Fits (n len z : Nat) : Prop := 112 + localsOf n + 16 * len + 16 ≤ z
+
+/-- The free bytes below SP at a call made from such a frame. -/
+def down (n len z : Nat) : Nat := z - 112 - localsOf n - 16 * len
+
+inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → Bool) → S → (Nat → Bool) → Prop
+  | op {f pc z B K r Kr F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) →
+      Can E K B.s o → step B.s o = .next s' →
+      Runs E P f (pc + 1) z { B with s := outS o B.s s' } (kAfter o K) r Kr → Runs E P f pc z B K r Kr
+  | brNext {f pc z B K r Kr F o t s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.br o t) →
+      o.isBr = true → o.ok → (∀ v ∈ uses o, K v = false) → step B.s o = .next s' →
+      Runs E P f (pc + 1) z { B with s := s' } (kAfter o K) r Kr → Runs E P f pc z B K r Kr
+  | brJump {f pc z B K r Kr F o t s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.br o t) →
+      o.isBr = true → o.ok → (∀ v ∈ uses o, K v = false) → step B.s o = .jump s' →
+      Runs E P f t z { B with s := s' } (kAfter o K) r Kr → Runs E P f pc z B K r Kr
+  | fr {f pc z B K r Kr F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.fr o) →
+      o.ok → (∀ v ∈ usesF o, K v = false) → stepF F.n K B o = some B' →
+      Runs E P f (pc + 1) z B' (kF K B o) r Kr → Runs E P f pc z B K r Kr
+  | call {f pc z B K r Kr F g s1 K1} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) s1 K1 →
+      Runs E P f (pc + 1) z (backA B s1) (kBack K K1) r Kr → Runs E P f pc z B K r Kr
+  | callInd {f pc z B K r Kr F q g s1 K1} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (B.s.reg q) = some g →
+      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) s1 K1 →
+      Runs E P f (pc + 1) z (backA B s1) (kBack K K1) r Kr → Runs E P f pc z B K r Kr
+  | ret {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .ret →
+      Runs E P f pc z B K B.s K
+
+theorem Runs.fits {E : Env} {P : Prog} {f pc z : Nat} {B : Act} {K : Nat → Bool} {r : S} {Kr : Nat → Bool}
+    (h : Runs E P f pc z B K r Kr) : ∃ F, P.fn f = some F ∧ Fits F.n B.stack.length z := by
+  cases h <;> exact ⟨_, by assumption, by assumption⟩
+
+/-! ## The program in memory -/
+
+/-- The translator's words for one instruction are at word `i`, up to `j`: the offsets of the
+branches and the calls are the ones that reach their targets. -/
+def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (i j : Nat) : Ins → Prop
+  | .op o => Covered o = true → OpAt code base i j o
+  | .br o t => ∃ off : Int, -2 ^ 18 ≤ off ∧ off < 2 ^ 18 ∧ (j : Int) - 1 + off = adr t ∧ HasAt code i (brT o off) j
+  | .fr o => HasAt code i (emitF o) j
+  | .call g => ∃ off : Int, -2 ^ 25 ≤ off ∧ off < 2 ^ 25 ∧ (i : Int) + off = ent g ∧ HasAt code i [eBl off] j
+  | .callInd r => HasAt code i (callIndT r) j
+  | .ret => HasAt code i retT j
+  | .tail _ | .other _ => True
+
+/-- The call pad of a function in a built image: three `mov x17,x17`, and a fourth or a `movz x17` that
+says how many arguments the callers may leave unpacked. -/
+def padT (n : Option Nat) : List UInt32 :=
+  [eMovReg 17 17, eMovReg 17 17, eMovReg 17 17, match n with | some k => eMovz 17 (0x5200 + k) 0 | none => eMovReg 17 17]
+
+/-- The whole program is in memory.  Calls land on `ent f`.  In a built image that is the call pad,
+and the function object's address is the word after it, `obj f`; code compiled at run time has no pad
+and the two are one.  The prologue is at `obj f`, and instruction `i` at `adr f i`.  All are word
+numbers. -/
+structure Placed (P : Prog) (code : List UInt32) (base : Nat) (ent obj : Nat → Nat) (adr : Nat → Nat → Nat) : Prop where
+  size : ∀ f F, P.fn f = some F → F.n ≤ 256
+  pad : ∀ f F, P.fn f = some F → ent f = obj f ∨ ∃ n, (∀ k, n = some k → k < 256) ∧ HasAt code (ent f) (padT n) (obj f)
+  pro : ∀ f F (h : P.fn f = some F), letI := Loc.of F.n (size f F h); HasAt code (obj f) prologueT (adr f 0)
+  ins : ∀ f F pc i (h : P.fn f = some F), F.body[pc]? = some i →
+    letI := Loc.of F.n (size f F h); InsAt code base ent (adr f) (adr f pc) (adr f (pc + 1)) i
+  low : ∀ f i, base + 4 * adr f i < 2 ^ 64
+  /-- a function's tagged address: 3 more than its own, which is 16-byte aligned -/
+  ptr : ∀ w g, P.ptr w = some g → w.toNat = base + 4 * obj g + 3 ∧ (base + 4 * obj g) % 16 = 0
+
+end A64proof

@@ -147,7 +147,27 @@ What the theorems need of the rest of the system:
 - `alloc_impl` gives memory equal to the spec's except at `Loose` bytes.  To chain ops, those go into the
   set of bytes the program may not read before it writes them.
 
-## 6. Later
+## 6. Slice 6: calls and frames
 
-As in mvmproof: calls and frames (which should settle x30), then a whole-image check (`Placed`) of the
-hosted AArch64 CLI: every template and every `Linked`/`LinkedA` site.
+**Done (2026-12-23).**
+
+| file | proves |
+|---|---|
+| `Frame` | the words: prologue, teardown, push, pop, frame slots, calls |
+| `SpCode` | the SP instructions; the prologue and the teardown as straight code |
+| `Act` | `ARep`: the machine in a function's activation.  Each frame op keeps it (`emitF_impl`) |
+| `Entry` | into a function (`prologue_ok`), out of it (`ret_ok`) |
+| `Lift` | every op of slices 1-5 in an activation (`op_ok`), the branches (`br_ok`) |
+| `Program` | `Runs`, the spec of a program; `Placed`, the program in memory |
+| `Call` | `runs_ok`, `function_returns` |
+
+- It settles x30: the prologue saves it, the epilogue restores it, and nothing between relies on it.
+- `Runs` gives each function what its frame and its pushes need of the stack, so there is no overflow.
+- A run through `mul div mod`, a tail call, a failed GC check, or an op the spec lacks has no meaning yet.
+- `Placed` is a hypothesis about a build.  The image check is to show it.  The slot cache and the padding
+  before loop heads are in the way: real code has words there that `emitF` and `Placed` do not have.
+
+## 7. Later
+
+A whole-image check (`Placed`) of the hosted AArch64 CLI: every template and every `Linked`/`LinkedA` site.
+Then the guard's routine for more than one thread.

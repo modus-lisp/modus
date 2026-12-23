@@ -61,7 +61,15 @@ Assumed, not proved: the mark sites point at the routines; the bitmaps are apart
 memory; what the trampoline does; and addresses are below 2^63 in the checks.  Some words of a new
 object differ from the spec's (`docs/divergence.md`).
 
-The work found three translator bugs (`docs/divergence.md`): shifts by 64 or more (fixed on modus
-main, 84b71a4a), `array-len` without a tag check (fixed on modus main, 6091a3af), and `alloc-cons`
-without the tag (nothing emits it; fixed on the local branch `a64-alloc-cons-tag`, 60eacd6a, not pushed).  The proofs are about the fixed templates.  See
+**Slice 6 (calls and frames) is proved: a function returns.**  `A64proof.function_returns`
+(`Proofs/Call.lean`), same axioms.  If a program is in memory as the translator lays it out (`Placed`),
+and the spec has a run of a function to its `:ret` (`Runs`, `Program.lean`), then the machine comes back
+to the address in x30 with SP and the callee-saved registers as they were, the result in VR and the heap,
+and the caller's stack untouched.  Runs go through every proved op, branches, direct and indirect calls,
+recursion, pushes, pops and frame slots.  10,771 templates match (`gen/templates6.txt`).
+
+The work found four translator bugs (`docs/divergence.md`): shifts by 64 or more (fixed on modus
+main, 84b71a4a), `array-len` without a tag check (6091a3af), `alloc-cons` without the tag (nothing
+emits it; 32c4b5f3), all fixed on modus main, and frames of 121 to 128 slots, whose last slots lay on the
+spill words and the saved registers (fixed on the local branch `a64-frame-128`, 80c5cfd5, not pushed).  The proofs are about the fixed templates.  See
 `docs/plan.md`.

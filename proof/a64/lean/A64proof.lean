@@ -1,3 +1,10 @@
+import A64proof.Proofs.Call
+import A64proof.Proofs.Lift
+import A64proof.Proofs.Entry
+import A64proof.Proofs.Act
+import A64proof.Proofs.SpCode
+import A64proof.Program
+import A64proof.Frame
 import A64proof.A64
 import A64proof.Emit
 import A64proof.Proofs.Dec

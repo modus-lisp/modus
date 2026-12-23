@@ -19,5 +19,7 @@
   translator.  Both calls are unresolved (offset 0); a template's last operand is the word of the
   routine its mark calls.
 - `templates5.txt`: slice 5, the allocators, the GC checks and the two mark routines (`bitsub`), TLS window on;
-  9,801 templates, 616 distinct words, from modus branch `a64-alloc-cons-tag` (main f1cd24de + 60eacd6a).
+  9,801 templates, 616 distinct words, from modus with the `alloc-cons` tag (on main since 32c4b5f3).
   The mark sites' `B`s are unresolved (offset 0).
+- `templates6.txt`: slice 6, frames, calls, pushes, pops and frame slots, 10,771 templates, from modus
+  branch `a64-frame-128` (80c5cfd5).  The slot cache is flushed before each.

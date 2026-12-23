@@ -248,10 +248,14 @@
 
 (defun %n386-emit-li-const (buf vd idx)
   "(LI-CONST Vd idx): the object from the constant vector's slot, through the
-   root word, so a collection that moves either is seen."
+   root word, so a collection that moves either is seen.  A spilled VD goes
+   through ECX, never EAX, as I386-TRANSLATE-INSN's does: EAX is VR, live here
+   -- (setq *u* 7) loads 7 into VR, then *U*'s cell; through EAX the cell was
+   stored into itself.  %NLX-THROW sets the catch globals that way, so a
+   RETURN-FROM out of a self-recursive local function matched no frame."
   (let* ((slot (%n386-const-slot idx))
          (pd (modus.mvm.i386::i386-vreg-phys vd))
-         (dst (or pd modus.mvm.i386::+i386-eax+)))
+         (dst (or pd modus.mvm.i386::+scratch0+)))
     (modus.mvm.i386::i386-emit-mov-reg-abs buf dst modus.mvm.i386::+i386-native-const-root+)
     (modus.mvm.i386::i386-emit-mov-reg-mem buf dst dst (- (* 4 (+ slot 1)) +tag-object+))
     (unless pd (modus.mvm.i386::i386-store-vreg buf vd dst))))

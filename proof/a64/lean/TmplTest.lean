@@ -385,17 +385,34 @@ def xOp (name : String) (a : List Nat) : Option XOp :=
   | "xchk", [sub, d, x, y] => some (.chk (sub = 1) d x y 0)
   | "xu8ref", [d, r, i] => some (.u8ref d r i)
   | "xu8set", [r, i, v] => some (.u8set r i v)
+  | "xarith", [k, d, x, y] => some (.arith ([.mul, .div, .mod].getD k .mul) d x y)
+  | "xmulc", [d, x, y] => some (.mulc d x y 0)
+  | "xaddi", [d, x, k] => some (.addi d x (if k < 2 ^ 63 then Int.ofNat k else Int.ofNat k - 2 ^ 64))
   | _, _ => none
 
 def xpre (s : S) (o : XOp) : Bool := match o with
   | .chk sub _ a b _ => !(if sub then subOv (s.reg a) (s.reg b) else addOv (s.reg a) (s.reg b))
+  | .mulc _ a b _ => !mulOv (sarW (s.reg a) 1) (s.reg b)
+  | .arith .mul .. => true
+  | .arith _ _ a b => decide (isFix (s.reg a) ∧ isFix (s.reg b) ∧ untag (s.reg b) ≠ 0)
   | _ => true
+
+/-- Every vreg's word changed. -/
+def mapV (f : UInt64 → UInt64) (m : A) : A :=
+  [14, 15].foldl (fun m v => { m with mem := write64 m.mem (m.reg 29 + UInt64.ofNat (slotOff v)) (f (read64 m.mem (m.reg 29 + UInt64.ofNat (slotOff v)))) })
+    { m with reg := fun r => if (List.range 20).any fun v => phys v == some r then f (m.reg r) else m.reg r }
 
 def checkX (o : XOp) (code : List UInt32) (seed : UInt64) : List String := Id.run do
   let base := 0x400000
   let m := randA seed base
   let m := { m with reg := upd m.reg 18 0x10000000 }
-  let m := match o with | .poll _ => { m with mem := writeN m.mem stopFlag 0 4 } | _ => m
+  let m := match o with
+    | .poll _ => { m with mem := writeN m.mem stopFlag 0 4 }
+    -- operands the fast way is for: words that divide with a remainder now and then, products that fit
+    | .arith .mul .. | .addi .. => m
+    | .arith .. => mapV (fun w => let w := w &&& ~~~1; if w >>> 60 &&& 1 = 0 then w else sarW w 50 <<< 1) m
+    | .mulc .. => mapV (fun w => sarW w (33 - (seed % 3).toNat)) m
+    | _ => m
   let s := toS m
   unless xpre s o do return []
   let s' := stepX m.tp s o
@@ -416,6 +433,23 @@ def checkX (o : XOp) (code : List UInt32) (seed : UInt64) : List String := Id.ru
     for k in List.range 24 do
       let a := (t - 8 + UInt64.ofNat k).toNat
       if !slot a && m'.mem a != s'.mem a then errs := s!"mem {a}" :: errs
+  return errs
+
+/-- `set-cenv` and `get-cenv`: x27 gets Vr, or Vr gets x27, and nothing else but x16 changes. -/
+def checkCenv (set : Bool) (r : Nat) (code : List UInt32) (seed : UInt64) : List String := Id.run do
+  let base := 0x400000
+  let m := randA seed base
+  let some m' := run code base code.length m | return ["no run"]
+  let mut errs : List String := []
+  for v in List.range 20 do
+    if !set && alias r == some v then continue
+    let w := if !set && v = r then m.reg 27 else vregOf m v
+    if vregOf m' v != w then errs := s!"V{v} {vregOf m' v} want {w}" :: errs
+  for q in [9, 10, 11, 12, 13, 14, 15, 17, 18, 28, 29, 30] do
+    if m'.reg q != m.reg q then errs := s!"x{q} changed" :: errs
+  if m'.reg 27 != (if set then vregOf m r else m.reg 27) then errs := "x27" :: errs
+  if m'.sp != m.sp || (m'.n, m'.z, m'.c, m'.v) != (m.n, m.z, m.c, m.v) then errs := "sp or flags" :: errs
+  if m'.pc.toNat != base + 4 * code.length then errs := "pc" :: errs
   return errs
 
 /-! ## Frames
@@ -475,6 +509,8 @@ def line (seeds n : Nat) (l : String) : IO (Nat × Nat) := do
     return ← one l words (if isCheck o then emitC o else emitA 0 0 o) seeds fun k => checkA o (sd k)
   if let some o := xOp name args then
     return ← one l words (emitX o) seeds fun k => checkX o (emitX o) (sd k)
+  if let ("xsetcenv", [r]) := (name, args) then return ← one l words (setCenvT r) seeds fun k => checkCenv true r (setCenvT r) (sd k)
+  if let ("xgetcenv", [r]) := (name, args) then return ← one l words (getCenvT r) seeds fun k => checkCenv false r (getCenvT r) (sd k)
   if let some o := gOp name args then
     if args.getLast? != some (cardTarget o) then
       IO.println s!"WORDS {l.take 200}\n   card target {cardTarget o}"

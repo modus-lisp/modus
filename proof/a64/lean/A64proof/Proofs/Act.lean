@@ -72,6 +72,8 @@ structure ARep (c : Ctx) (K : Nat → Bool) (B : Act) (m : A) : Prop where
   save : ∀ p ∈ saves, ∀ a : UInt64, a.toNat = (m.reg 29).toNat + Loc.L + p.1 → read64 m.mem a = c.e.reg p.2
   up : ∀ x : Nat, c.e.sp.toNat ≤ x → x < c.hi → m.mem x = c.e.mem x
   args : ∀ j w, B.up[j]? = some (some w) → ∀ a : UInt64, a.toNat = c.e.sp.toNat + 16 * j → read64 c.e.mem a = w
+  /-- the closure environment, when known -/
+  cenv : ∀ w, B.cenv = some w → m.reg 27 = w
 
 variable {c : Ctx} {K : Nat → Bool} {B : Act} {m m' : A}
 
@@ -100,7 +102,7 @@ theorem ARep.outO (h : ARep c K B m) {x : UInt64} (hx : x.toNat < c.lo ∨ c.hi 
 
 /-- An instruction whose effect outside the vregs is on the program's memory only. -/
 theorem ARep.finish (h : ARep c K B m) {s' : S} {K' : Nat → Bool} (hv : VRep K' s' m') (hf : FlagsOk s' m')
-    (hr : ∀ r, r = 18 ∨ r = 28 ∨ r = 29 → m'.reg r = m.reg r) (hsp : m'.sp = m.sp)
+    (hr : ∀ r, r = 18 ∨ 27 ≤ r ∧ r ≤ 29 → m'.reg r = m.reg r) (hsp : m'.sp = m.sp)
     (hO : ∀ x : UInt64, c.O x → m'.mem x.toNat = s'.mem x.toNat)
     (hH : ∀ x : UInt64, m.sp.toNat ≤ x.toNat → x.toNat < c.hi → Out m x → m'.mem x.toNat = m.mem x.toNat)
     (hC : ∀ x : UInt64, Cfg x → m'.mem x.toNat = m.mem x.toNat) : ARep c K' { B with s := s' } m' := by
@@ -115,7 +117,8 @@ theorem ARep.finish (h : ARep c K B m) {s' : S} {K' : Nat → Bool} (hv : VRep K
     rwa [e] at this
   refine ⟨h.env, hv, hf, by rw [hr 18 (by decide)]; exact h.r18, by rw [hr 28 (by decide)]; exact h.r28, by rw [r29]; exact h.fp,
     by rw [r29, hsp]; exact h.geo, by rw [hsp]; exact h.low, h.top, hO, fun x hx => (hC x hx).trans (h.cfg x hx),
-    fun j w hj a e => ?_, fun i w hi hw a e => ?_, fun p hp a e => ?_, fun x x1 x2 => ?_, h.args⟩
+    fun j w hj a e => ?_, fun i w hi hw a e => ?_, fun p hp a e => ?_, fun x x1 x2 => ?_, h.args,
+    fun w hw => by rw [hr 27 (by decide)]; exact h.cenv w hw⟩
   · have hj' : j < B.stack.length := (List.getElem?_eq_some_iff.mp hj).1
     rw [hsp] at e
     rw [rd a (by omega) (by omega) (by omega)]; exact h.stk j w hj a e
@@ -155,7 +158,8 @@ theorem ARep.put8 (h : ARep c K B m) {a w : UInt64} {st : List (Option UInt64)} 
   refine ⟨h.env, fun v hv hk => ?_, flagsOk_keep rfl rfl hf h.flags, by rw [hr 18 (by decide) (by decide)]; exact h.r18,
     by rw [hr 28 (by decide) (by decide)]; exact h.r28, by rw [r29]; exact h.fp, by rw [r29]; exact hsp, hl, h.top,
     fun x hx => (out x hx.1).trans (h.heap x hx), fun x hx => (out x (h.env.apart x (h.env.cfg x hx))).trans (h.cfg x hx),
-    hst, by rw [r29]; exact hsl, fun p hp b e => ?_, fun x x1 x2 => ?_, h.args⟩
+    hst, by rw [r29]; exact hsl, fun p hp b e => ?_, fun x x1 x2 => ?_, h.args,
+    fun w hw => by rw [hr 27 (by decide) (by decide)]; exact h.cenv w hw⟩
   · rw [← h.regs v hv hk]
     unfold vget
     cases hp : phys v with
@@ -176,7 +180,7 @@ theorem ARep.drop (h : ARep c K B m) {w : Option UInt64} {st : List (Option UInt
   have f1 := h.fp; have f2 := h.top; have f3 := h.geo; have f4 := h.env.hi; have f5 := Loc.lo; have f6 := h.low
   rw [hs, List.length_cons] at f3
   have e : (m.sp + 16).toNat = m.sp.toNat + 16 := off_nat (o := 16) (by omega)
-  refine ⟨h.env, h.regs, h.flags, h.r18, h.r28, h.fp, ?_, ?_, h.top, h.heap, h.cfg, fun j w' hj a ha => ?_, h.slots, h.save, h.up, h.args⟩
+  refine ⟨h.env, h.regs, h.flags, h.r18, h.r28, h.fp, ?_, ?_, h.top, h.heap, h.cfg, fun j w' hj a ha => ?_, h.slots, h.save, h.up, h.args, h.cenv⟩
   · show (m.sp + 16).toNat + 16 * st.length = (m.reg 29).toNat; omega
   · show c.lo ≤ (m.sp + 16).toNat; omega
   · have ha : a.toNat = (m.sp + 16).toNat + 16 * j := ha

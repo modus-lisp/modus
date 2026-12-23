@@ -81,6 +81,11 @@ def xOf (code : Array UInt32) (r : Raw) : Option XOp :=
     | 0x92, [] => some (.poll (slowOff code 1 r))
     | 0xAE, [d, a, b] => some (.chk false d a b (slowOff code 6 r))
     | 0xAF, [d, a, b] => some (.chk true d a b (slowOff code 6 r))
+    | 0x22, [d, a, b] => some (.arith .mul d a b)
+    | 0x23, [d, a, b] => some (.arith .div d a b)
+    | 0x24, [d, a, b] => some (.arith .mod d a b)
+    | 0xAD, [d, a, b] => some (.mulc d a b (slowOff code 1 r))
+    | 0x35, [d, a, k] => some (.addi d a (let k := k % 2 ^ 32; if k < 2 ^ 31 then Int.ofNat k else Int.ofNat k - 2 ^ 32))
     | 0xC9, [d, a, i] => some (.u8ref d a i)
     | 0xCA, [a, i, v] => some (.u8set a i v)
     | _, _ => none
@@ -131,8 +136,8 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
     | opc, args => if args.all (· < 20) then
         match opc, args with
         | 0x20, [d, a, b] => .op (.add d a b) | 0x21, [d, a, b] => .op (.sub d a b)
-        | 0x22, [d, a, b] => .op (.mul d a b) | 0x23, [d, a, b] => .op (.div d a b)
-        | 0x24, [d, a, b] => .op (.mod d a b) | 0x25, [d, s] => .op (.neg d s)
+        | 0xBA, [s] => .setCenv s | 0xBB, [d] => .getCenv d
+        | 0x25, [d, s] => .op (.neg d s)
         | 0x26, [d] => .op (.inc d) | 0x27, [d] => .op (.dec d)
         | 0x28, [d, a, b] => .op (.band d a b) | 0x29, [d, a, b] => .op (.bor d a b)
         | 0x2A, [d, a, b] => .op (.bxor d a b)
@@ -252,12 +257,12 @@ def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
 def want (n : Nat) (x : Ins) : List UInt32 :=
   if h : n ≤ 256 then
     letI := Loc.of n h
-    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | _ => []
+    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | _ => []
   else []
 
 def xName : XOp → String
   | .skip _ => "skip" | .tls _ => "tls" | .lic .. => "lic" | .logi .. => "logi" | .poll _ => "poll" | .chk .. => "chk"
-  | .u8ref .. => "u8ref" | .u8set .. => "u8set"
+  | .u8ref .. => "u8ref" | .u8set .. => "u8set" | .arith .. => "arith" | .mulc .. => "mulc" | .addi .. => "addi"
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
@@ -339,6 +344,8 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .ret => (x, rd [16])
   | .x o =>
     ({ x with k := ofK (kX o K) }, rd o.uses)
+  | .setCenv q => (x, rd [q])
+  | .getCenv d => ({ x with k := ofK (kill K d) }, [])
   | .other _ =>
     let (us, ds) := roles r
     -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
@@ -487,7 +494,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     for i in f.body do
       if i.spec then proved := proved + 1 else
         ok := false
-        let c := match i with | .other c => c | .op (.mul ..) => 0x22 | .op (.div ..) => 0x23 | .op (.mod ..) => 0x24 | _ => 999
+        let c := match i with | .other c => c | _ => 999
         others := others.insert c (others.getD c 0 + 1)
       if let .bchk .. := i then merged := merged + 1
     if ok then full := full + 1
@@ -517,7 +524,8 @@ unsafe def main (args : List String) : IO UInt32 := do
       let key := match x with
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
-        | .x o => "x " ++ xName o | .call _ => "call" | .callInd _ => "callind" | .ret => "ret" | .other _ => "other"
+        | .x o => "x " ++ xName o | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
+        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

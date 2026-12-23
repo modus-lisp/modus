@@ -102,9 +102,9 @@ theorem ARep.cfgOut (h : ARep c K B m) {x : UInt64} (hx : Cfg x) : Out m x := h.
 
 /-- What a plain template does, in the state that knows everything. -/
 def Eff (o : Op) (s' : S) (m m' : A) : Prop :=
-  VRep (kO o) s' m' ∧ FlagsOk s' m' ∧ (∀ r, r = 18 ∨ r = 28 ∨ r = 29 → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ MemRep s' m'
+  VRep (kO o) s' m' ∧ FlagsOk s' m' ∧ (∀ r, r = 18 ∨ 27 ≤ r ∧ r ≤ 29 → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ MemRep s' m'
 
-theorem r3 {r : Nat} (h : r = 18 ∨ r = 28 ∨ r = 29) : keep r ∧ ¬ free r := by unfold keep free; omega
+theorem r3 {r : Nat} (h : r = 18 ∨ 27 ≤ r ∧ r ≤ 29) : keep r ∧ ¬ free r := by unfold keep free; omega
 
 theorem out_eq (h : m'.reg 29 = m.reg 29) (x : UInt64) : Out m' x ↔ Out m x := by unfold Out; rw [vslot_eq h, vslot_eq h]
 

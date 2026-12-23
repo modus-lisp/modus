@@ -34,6 +34,11 @@ def norm(addr, w, mn, ops):
     if mn == 'add' and len(a) > 3 and a[2][0] == 'x':
         if a[3].startswith('asr'): return 'addasr %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), imm(a[3].replace('asr', '')))
         return 'addlsl %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), imm(a[3].replace('lsl', '')))
+    if mn in ('mul', 'madd', 'msub', 'mneg', 'smulh', 'sdiv'):
+        r = [reg(x, 0) for x in a] + ([31] if mn in ('mul', 'mneg') else [])
+        return ' '.join([{'mul': 'madd', 'mneg': 'msub'}.get(mn, mn)] + [str(x) for x in r])
+    if mn == 'cmp' and len(a) > 2 and a[2].startswith('asr'):
+        return 'subsasr 31 %d %d %d' % (reg(a[0], 0), reg(a[1], 0), imm(a[2].replace('asr', '')))
     if mn == 'ubfiz': return 'ubfiz %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), imm(a[2]), imm(a[3]))
     if mn == 'csel': return 'csel %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), CC.index(a[3]))
     if mn in ('ldur', 'ldurb', 'ldurh', 'stur', 'sturb', 'sturh'):

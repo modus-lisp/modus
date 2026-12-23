@@ -214,7 +214,7 @@ theorem seg_nops : ∀ k : Nat, Seg (List.replicate k eNop) (fun m m' => m' = { 
   | k + 1 => (seg_cons dec_nop (seg_nops k)).mono fun m m' e => by rw [e]; rfl
 
 theorem ARep.pc (h : ARep c K B m) (pc : UInt64) : ARep c K B { m with pc := pc } :=
-  ⟨h.env, h.regs, h.flags, h.r18, h.r28, h.fp, h.geo, h.low, h.top, h.heap, h.cfg, h.stk, h.slots, h.save, h.up, h.args⟩
+  ⟨h.env, h.regs, h.flags, h.r18, h.r28, h.fp, h.geo, h.low, h.top, h.heap, h.cfg, h.stk, h.slots, h.save, h.up, h.args, h.cenv⟩
 
 /-! ## The merged bounds check -/
 

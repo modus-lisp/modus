@@ -1,6 +1,7 @@
 import A64proof.Check
 import A64proof.Ext
 import A64proof.Proofs.ExtBase
+import A64proof.Proofs.MulDiv
 import A64proof.Proofs.Ext
 import A64proof.Proofs.Cache
 import A64proof.Proofs.Call

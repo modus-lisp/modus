@@ -15,7 +15,7 @@ open Mvmproof
 variable [Loc]
 
 /-- The machine is at a function that was just called with the registers and heap of `s` and the pushed words `up`. -/
-structure Entry (E : Env) (K : Nat → Bool) (s : S) (up : List (Option UInt64)) (m : A) : Prop where
+structure Entry (E : Env) (K : Nat → Bool) (s : S) (up : List (Option UInt64)) (ce : Option UInt64) (m : A) : Prop where
   env : E.Ok
   regs : ∀ v p, phys v = some p → K v = false → m.reg p = s.reg v
   spill : K 14 = true ∧ K 15 = true
@@ -25,12 +25,14 @@ structure Entry (E : Env) (K : Nat → Bool) (s : S) (up : List (Option UInt64))
   heap : ∀ x : UInt64, E.O x → m.mem x.toNat = s.mem x.toNat
   cfg : ∀ x : UInt64, Cfg x → m.mem x.toNat = E.g x.toNat
   args : ∀ j w, up[j]? = some (some w) → ∀ a : UInt64, a.toNat = m.sp.toNat + 16 * j → read64 m.mem a = w
+  /-- the closure environment, when known -/
+  cenv : ∀ w, ce = some w → m.reg 27 = w
 
 /-- The activation of a function just called. -/
 def start (s : S) (up : List (Option UInt64)) (ce : Option UInt64 := none) (hd hd0 : Nat := 0) (w : List Ev := [])
     (fp : Nat → Option UInt64 := fun _ => none) : Act := ⟨s.clobber, [], fun _ => none, up, ce, hd, hd0, w, fp⟩
 
-theorem prologue_ok : Seg prologueT (fun m m' => ∀ E K s up ce hd hd0 w fp, Entry E K s up m →
+theorem prologue_ok : Seg prologueT (fun m m' => ∀ E K s up ce hd hd0 w fp, Entry E K s up ce m →
     ARep ⟨E, m⟩ K (start s up ce hd hd0 w fp) m') := by
   refine seg_prologue.mono fun m m' ⟨h1, h2, h3, _, h5⟩ E K s up ce hd hd0 w fp hE => ?_
   have hr := hE.room; have ht := hE.top; have hh := hE.env.hi; have hL := Loc.lo; have hL' := Loc.hi
@@ -46,7 +48,8 @@ theorem prologue_ok : Seg prologueT (fun m m' => ∀ E K s up ce hd hd0 w fp, En
   refine ⟨hE.env, fun v hv hk => ?_, flagsOk_none _ rfl rfl, by rw [h3 18 (by decide) (by decide)]; exact hE.r18,
     h3 28 (by decide) (by decide), ?_, ?_, ?_, ht, fun x hx => (byo x hx.1).trans (hE.heap x hx),
     fun x hx => (byo x (hE.env.apart x (hE.env.cfg x hx))).trans (hE.cfg x hx), fun j w hj => ?_, fun i w _ hs => ?_,
-    fun p hp a ha => ?_, fun x x1 _ => byt x (.inr x1), hE.args⟩
+    fun p hp a ha => ?_, fun x x1 _ => byt x (.inr x1), hE.args,
+    fun w hw => (h3 27 (by decide) (by decide)).trans (hE.cenv w hw)⟩
   · show vget m' v = s.reg v
     unfold vget
     cases hp : phys v with

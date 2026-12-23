@@ -31,5 +31,8 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
   - 4 about the depth of the stack in one function that pushes a run-time number of arguments.
 - **After an allocation the program goes on with the template's memory** (`outS`), which differs from the
   spec's at the `Loose` bytes of row 4.
+- **`div` and `mod` want fixnum words.**  The templates divide the tagged words (SDIV), where the spec (and x64) untags
+  first and so drops the low bit of a word that is not a fixnum.  For two fixnums the results are the same (`sdiv_fix`,
+  `msub_fix`).  Whether the compiler ever gives them other words was not checked.  By zero SDIV gives 0; the spec has no result.
 - **Tail calls** are not covered; the CLI is built with them off (`*tail-calls*` NIL).  The template finds the
   saved registers from SP, so it is right only when nothing is pushed.

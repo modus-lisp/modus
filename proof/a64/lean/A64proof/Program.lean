@@ -15,8 +15,9 @@ meaning when
 * it reads a frame slot never written, or pops more than was pushed;
 * it reads or writes memory in the stack or among the system's addresses;
 * a GC check calls the collector;
-* a checked sum overflows, or a thread asks for the world to stop (`XOp.pre`);
-* it comes to an instruction no slice has: `mul div mod`, or one the spec lacks;
+* a checked sum or product overflows, a divisor is 0 or an operand of `div` or `mod` is not a fixnum, or a thread asks for the world to stop (`XOp.pre`);
+* it comes to an instruction no slice has, or one the spec lacks;
+* it reads the closure environment where nothing set it (a call forgets it);
 * the stack runs out: `z` is the free bytes below SP when `f` was entered, and every instruction
   wants its frame, the pushed words and one pushed word more inside them.
 
@@ -43,6 +44,9 @@ inductive Ins where
   | ret
   /-- slice 7's family (`Ext.lean`) -/
   | x (o : XOp)
+  /-- the closure environment gets Vr, before a call; Vd gets it, at a closure's entry -/
+  | setCenv (r : Nat)
+  | getCenv (d : Nat)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
   deriving Inhabited
@@ -52,6 +56,7 @@ def Ins.spec : Ins → Bool
   | .other _ => false
   | .op o => Covered o
   | .x o => decide o.ok
+  | .setCenv r | .getCenv r => decide (okReg r)
   | _ => true
 
 structure Fn where
@@ -63,10 +68,9 @@ structure Prog where
   /-- the function a tagged address means -/
   ptr : UInt64 → Option Nat
 
-/-- The caller's activation after the call, `s1` being the callee's last state.  (The closure
-environment is not in this spec yet, so it says nothing of it.) -/
+/-- The caller's activation after the call, `s1` being the callee's last state. -/
 def backA (B : Act) (s1 : S) : Act :=
-  { B with s := ⟨fun v => if 4 ≤ v ∧ v ≤ 15 then B.s.reg v else s1.reg v, none, none, s1.mem⟩ }
+  { B with s := ⟨fun v => if 4 ≤ v ∧ v ≤ 15 then B.s.reg v else s1.reg v, none, none, s1.mem⟩, cenv := none }
 
 /-- The vregs unknown after a call, and those unknown in the callee. -/
 def kBack (K K1 : Nat → Bool) : Nat → Bool := fun v => if 4 ≤ v ∧ v ≤ 15 then K v else if 16 ≤ v then K1 v else true
@@ -109,6 +113,12 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | x {f pc z B K r Kr F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.x o) →
       o.ok → (∀ v ∈ o.uses, K v = false) → (∀ i : Nat, i < (o.span E.fs B.s).2 → E.O ((o.span E.fs B.s).1 + i.toUInt64)) → o.pre B.s →
       Runs E P f (pc + 1) z { B with s := stepX E.fs B.s o } (kX o K) r Kr → Runs E P f pc z B K r Kr
+  | setCenv {f pc z B K r Kr F q} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.setCenv q) →
+      okReg q → K q = false →
+      Runs E P f (pc + 1) z { B with cenv := some (B.s.reg q) } K r Kr → Runs E P f pc z B K r Kr
+  | getCenv {f pc z B K r Kr F d w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.getCenv d) →
+      okReg d → B.cenv = some w →
+      Runs E P f (pc + 1) z { B with s := B.s.set d w } (kill K d) r Kr → Runs E P f pc z B K r Kr
   | ret {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .ret →
       Runs E P f pc z B K B.s K
 
@@ -126,6 +136,8 @@ def Cache.next (C : Cache) : Ins → Cache
   | .x o => match o.dst with
     | some d => C.kill d
     | none => C
+  | .setCenv _ => C
+  | .getCenv d => C.kill d
   | _ => []
 
 /-- A read of frame slot `i`: a load, or from a register that holds it. -/
@@ -145,6 +157,8 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .callInd r => HasAt code i (callIndT r) j
   | .ret => HasAt code i retT j
   | .x o => HasAt code i (emitX o) j
+  | .setCenv r => HasAt code i (setCenvT r) j
+  | .getCenv d => HasAt code i (getCenvT d) j
   | .other _ => True
 
 /-- The call pad of a function in a built image: three `mov x17,x17`, and a fourth or a `movz x17` that

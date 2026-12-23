@@ -163,7 +163,7 @@ What the theorems need of the rest of the system:
 
 - It settles x30: the prologue saves it, the epilogue restores it, and nothing between relies on it.
 - `Runs` gives each function what its frame and its pushes need of the stack, so there is no overflow.
-- A run through `mul div mod`, a tail call, a failed GC check, or an op the spec lacks has no meaning yet.
+- A run through a tail call, a failed GC check, or an op the spec lacks has no meaning yet.
 - `Placed` is a hypothesis about a build.  Section 7 shows it for one.
 
 ## 7. The whole image
@@ -195,10 +195,26 @@ What the theorems need of the rest of the system:
 - The widths of `load` and `store`: bit 2 is the thread window, bit 3 (a convention-region address) changes nothing.
 - The slow ways (`yield`'s stop, the overflow call) are outside: `XOp.pre` says when an instruction goes the other way.
 
-## 9. Next
+## 9. Slice 7, second part: multiply, divide, `add-imm`, the closure environment
+
+**Done (2026-12-23).**
+
+| file | does |
+|---|---|
+| `MulDiv` | the new instructions (`madd msub smulh sdiv`, `subs` with ASR, `add`/`sub` with LSL 12) and the arithmetic |
+| `Ext` (Proofs) | `arith_ok`, `mulc_ok`, `addi_ok`; `setCenv_seg`, `getCenv_seg` |
+| `Act`, `Entry` | `ARep` and `Entry` hold x27 when the environment is known; a call hands it to the callee |
+
+- `div` and `mod` give SDIV the tagged words.  The tag's factor of two cancels only when both words are fixnums, so
+  `XOp.pre` asks for that, and for a divisor that is not 0.
+- `mul-checked` is the spec's `mul` when the product fits; SMULH's word is then the sign of the low one (`mul_fits`).
+- As in mvmproof, the caller's environment is unknown after a call.  (x27 is in fact restored.)  That costs
+  nothing in the CLI: each of its 416 `get-cenv`s is on its function's way in.  392 have a call before them in the code, all
+  in the argument count's error arm, which returns; no function sets the environment before it reads its own.
+
+## 10. Next
 
 1. The rest without a theorem, by count: shared cold calls 20,824; traps 4,362 (system calls, `setjmp` and
-   `longjmp`, copying an argument list); `set-cenv` 1,558 and `get-cenv` 416 (x27); `mul-checked` 828; `add-imm` 424;
-   `div` 365, `mod` 363, `mul` 129; block operations and floating point, each under 150.
-2. The slow ways of `add-checked`, `sub-checked` and `yield`.
+   `longjmp`, copying an argument list); block operations, floating point and the rest, 991 together, each under 150.
+2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
 3. The shared-store guard's routine, for more than one thread.

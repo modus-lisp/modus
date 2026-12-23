@@ -48,6 +48,10 @@ def showI (i : I) : String :=
   | .mrsTp t => s!"mrstp {t}"
   | .dmb => "dmb"
   | .addasr d n m k => s!"addasr {d} {n} {m} {k}"
+  | .madd s d n m a => s!"{if s then "msub" else "madd"} {d} {n} {m} {a}"
+  | .smulh d n m => s!"smulh {d} {n} {m}"
+  | .sdiv d n m => s!"sdiv {d} {n} {m}"
+  | .subsasr d n m k => s!"subsasr {d} {n} {m} {k}"
 
 def hexVal (s : String) : Nat :=
   s.foldl (fun acc ch =>

@@ -26,6 +26,8 @@
 - `templates7.txt`: slice 7, 79,400 templates, 30,873 distinct words, from modus main a14c5b98, TLS window on; `load` and
   `store` again with width bit 3 set.  The branches to the slow ways are unresolved, and so are `li-const`'s and
   `fn-addr`'s half-words (0).
+- `templates8.txt`: slice 7, second part, 44,040 templates (`xarith`: `mul` `div` `mod`; `xmulc`; `xaddi`; `xsetcenv` `xgetcenv`),
+  13,759 distinct words, from the same translator.  `mul-checked`'s branch to its slow way is unresolved.
 - `dump.lisp`: loaded into a build by `../bin/dump-image MODUS-DIR OUT` (about 3 minutes).  It writes `OUT.1.txt`
   (each instruction with its native words' place, the shared cold calls, the functions, the shared
   routines), `OUT.1.bin` (the words, branches resolved), `OUT.modus` (the CLI) and `OUT.log`.

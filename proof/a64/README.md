@@ -68,32 +68,35 @@ to the address in x30 with SP and the callee-saved registers as they were, the r
 and the caller's stack untouched.  Runs go through every proved op, branches, direct and indirect calls,
 recursion, pushes, pops and frame slots.  10,771 templates match (`gen/templates6.txt`).
 
-**Slice 7 (the opcodes with one more template each) is proved, its first part.**  `A64proof.emitX_ok`
+**Slice 7 (the opcodes with one more template each) is proved, its first two parts.**  `A64proof.emitX_ok`
 (`Proofs/Ext.lean`), same axioms, one theorem for a family of opcodes (`XOp`, `Ext.lean`): `set-nargs`
 `get-nargs` `set-mv-count` `fence`, loads and stores in the thread's window, `li-const` `fn-addr`,
 `and-imm` `or-imm` `xor-imm`, `yield`, `add-checked` `sub-checked`, `u8-ref` `u8-set`, and the opcodes with no
 words of their own.  `Runs` goes through them, so `function_returns` covers them.  79,400 templates
-match (`gen/templates7.txt`), and their 30,873 distinct words decode as objdump says.  Not covered: `yield` when another
-thread asks for a stop, and a checked sum that does not fit (the call of `GENERIC-ADD`).
+match (`gen/templates7.txt`), and their 30,873 distinct words decode as objdump says.  The second part adds `mul` `div`
+`mod`, `mul-checked`, `add-imm`, and the closure environment, `set-cenv` and `get-cenv` (x27, which is now part of a
+function's activation): 44,040 templates (`gen/templates8.txt`), 13,759 distinct words, no difference.  Not covered: `yield`
+when another thread asks for a stop, a checked sum or product that does not fit (the call of `GENERIC-ADD` and its
+siblings), and `div` or `mod` by zero or of words that are not fixnums.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
 the proved emitters and compares them with the words of the finished file.  `Img.placedB_sound` (`Check.lean`, same axioms)
 says that the answer `PLACED` means `Placed`.  On modus 80c5cfd5 it is `PLACED` for all 9,403 functions, 7,923,840 words, in
 about 16 seconds.  The slot cache, the padding before loop heads and the merged bounds checks are
-modelled and proved.  Each of 30 single-bit changes to the words, one per kind of instruction, was caught.
+modelled and proved.  Each of 37 single-bit changes to the words, one per kind of instruction, was caught.
 
 What that does not say:
 
-- Of 3,918,310 instructions, 3,888,050 (99.2%) have a theorem, and 5,564 of the 9,403 functions have nothing else.
-  The other 30,260 are 20,824 shared cold calls, 4,362 traps (system calls, `setjmp`, argument lists...), and opcodes such as
-  the closure environment, `mul-checked`, `add-imm`, `div` and `mod`, and floating point.  `Runs` gives them no meaning.
+- Of 3,918,310 instructions, 3,892,133 (99.3%) have a theorem, and 6,052 of the 9,403 functions have nothing else.
+  The other 26,177 are 20,824 shared cold calls, 4,362 traps (system calls, `setjmp`, argument lists...), and 991 block
+  operations, floating point and other rare opcodes.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.
   `imgcheck` compares each `fn-addr`'s word with its function's entry (9,934 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
-- The numbers are for one build.  The CLI from a newer main with the fix below is `PLACED` too (3,797,654 of 3,828,586).
+- The numbers are for one build.  The CLI from a newer main with the fix below was `PLACED` too, before slice 7's second part.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

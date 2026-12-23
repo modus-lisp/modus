@@ -96,6 +96,8 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .callInd r => fitB code a (callIndT r) b
   | .ret => fitB code a retT b
   | .x o => fitB code a (emitX o) b
+  | .setCenv r => fitB code a (setCenvT r) b
+  | .getCenv d => fitB code a (getCenvT d) b
   | .other _ => false
 
 def padB (code : Array UInt32) (a b : Nat) : Bool :=
@@ -215,7 +217,7 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     simp only [insB, Bool.and_eq_true] at h
     have := r26_sound h.1
     exact F (fitB_sound h.2) fun j x => ⟨_, this.1, this.2, by omega, x⟩
-  | callInd _ | ret | x _ => exact F (fitB_sound h) fun j x => x
+  | callInd _ | ret | x _ | setCenv _ | getCenv _ => exact F (fitB_sound h) fun j x => x
   | other _ => cases h
 
 theorem padB_sound {code : Array UInt32} {a b : Nat} (h : padB code a b = true) :

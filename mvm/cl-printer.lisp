@@ -15,7 +15,7 @@
 (defun %print-string-raw (str stream)
   ;; A plain string onto a string-output stream: its code words pushed
   ;; directly (%SOS-PUSH-CODES), not a generic AREF and two calls per char.
-  (when (and (%prim-simple-string-p str) (consp stream) (eq (car stream) (%marker :stream))
+  (when (and (%plain-string-p str) (consp stream) (eq (car stream) (%marker :stream))
              (consp (cdr stream)) (eql (car (cdr stream)) 2))
     (%sos-push-codes (cdr (cdr stream)) str 0 (array-length str))
     (return-from %print-string-raw nil))
@@ -986,7 +986,7 @@
          ;; Base 10 with *print-radix* uses TRAILING dot, not a prefix.
          (when (and pradix (= pbase 10))
            (%print-char 46 stream))))
-      ((and (not escape) (%prim-simple-string-p obj))
+      ((and (not escape) (%plain-string-p obj))
        (%print-string-raw obj stream))
       ;; A HASH TABLE IS A CONS in this image (alist . (%ht-tag . meta)), so it
       ;; must be recognised before any cons arm, or it prints as its innards.
@@ -5502,15 +5502,28 @@
 ;; ANSI: (write-string str &optional stream &key start end)
 ;; Honor :start/:end for substring writes.
 (defun %sos-push-codes (data str start end)
-  "Append the codes of plain (wide) string STR[START,END) to string-output DATA:
-   as many as fit into its current vector at a time, the words copied as a block
-   (a wide string's words are its codes)."
+  "Append the codes of plain string STR[START,END) (%PLAIN-STRING-P) to
+   string-output DATA: as many as fit into its current vector at a time.  A wide
+   string's words are its codes and are copied as a block; a 32-bit or narrow
+   one's are widened."
   (let ((i start))
     (loop
       (when (>= i end) (return nil))
       (let* ((b (%sos-room data)) (v (car b)) (r (cdr b)) (n (car r))
              (k (min (- end i) (- (%prim-array-length v) n))))
-        (%bulk-copy v n str i k)
+        (cond ((%prim-string32-p str)
+               (let ((j 0))
+                 (declare (type fixnum j))
+                 (loop (when (>= j k) (return nil))
+                   (%word-aset v (+ n j) (%c32-ref str (+ i j)))
+                   (setq j (+ j 1)))))
+              ((%prim-base-string-p str)
+               (let ((j 0))
+                 (declare (type fixnum j))
+                 (loop (when (>= j k) (return nil))
+                   (%word-aset v (+ n j) (%u8-ref str (+ i j)))
+                   (setq j (+ j 1)))))
+              (t (%bulk-copy v n str i k)))
         (set-car r (+ n k))
         (setq i (+ i k))))))
 
@@ -5521,7 +5534,7 @@
   ;; resolved the stream and pushed each character through two calls.
   (let ((sa (car args)))
     (when (and (consp sa) (eq (car sa) (%marker :stream)) (consp (cdr sa)) (eq (car (cdr sa)) 2)
-               (%prim-simple-string-p str))
+               (%plain-string-p str))
       (let ((kw (cdr args)) (start 0) (end nil) (start-set nil) (end-set nil) (ok t))
         (loop
           (when (null kw) (return nil))
@@ -5577,7 +5590,7 @@
            (len (length str))
            (eff-end (if end end len)))
       (if (and (streamp s) (not (= (%stream-type s) 8)))
-          (if (and (= (%stream-type s) 2) (%prim-simple-string-p str)
+          (if (and (= (%stream-type s) 2) (%plain-string-p str)
                    (fixnump start) (fixnump eff-end) (<= 0 start) (<= eff-end len))
               ;; A plain string onto a string-output stream: push the code
               ;; words straight onto its list (two calls and a generic AREF
@@ -5778,6 +5791,9 @@
   (let ((len (- end start))
         (result (%make-string-array (- end start))))
     (let ((i 0))
+      (when (and (<= 0 start) (<= start end) (%plain-string-p str) (<= end (array-length str))
+                 (%string-bulk-copy result 0 str start len))
+        (return-from %substring result))
       ;; Codes copied directly into a word string (#x31) from a word or a
       ;; narrow (#x13) source.  Through AREF / ASET a narrow source sent
       ;; every character to %ASET-SLOW: a fifth of cl-bench COMPILER on the
@@ -6008,7 +6024,7 @@
           (s (%resolve-output-stream stream)))
       ;; a plain string onto a string-output stream: its codes appended at once
       ;; (%SOS-PUSH-CODES, as WRITE-STRING), not a dispatched write per character
-      (when (and (%prim-simple-string-p seq) (consp s) (eq (car s) (%marker :stream))
+      (when (and (%plain-string-p seq) (consp s) (eq (car s) (%marker :stream))
                  (consp (cdr s)) (eql (car (cdr s)) 2)
                  (fixnump i) (fixnump actual-end) (<= 0 i) (<= i actual-end)
                  (<= actual-end (array-length seq)))

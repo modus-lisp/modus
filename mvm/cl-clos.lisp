@@ -8385,9 +8385,9 @@
     ;; in the family not moving.
     ((stringp seq)
      (let ((r (%make-string-array (length seq))))
-       (if (%bulk-copy-ok-p r seq)
-           (progn (%bulk-copy r 0 seq 0 (length seq)) r)
-           (dotimes (i (length seq) r) (aset r i (aref seq i))))))
+       (cond ((%bulk-copy-ok-p r seq) (%bulk-copy r 0 seq 0 (length seq)) r)
+             ((%string-bulk-copy r 0 seq 0 (length seq)) r)
+             (t (dotimes (i (length seq) r) (aset r i (aref seq i)))))))
     ;; packed (unsigned-byte 8) vector (subtag #x11) copies to a packed one.
     ;; It fell through to the generic MAKE-ARRAY below and came back a #x32
     ;; simple-vector: equal-looking, but a caller that DECLARES the copy
@@ -8453,12 +8453,12 @@
     ;; 122 ns/char before this).  %bulk-copy-ok-p hoists all the type tests
     ;; out of the loop; anything it rejects falls through unchanged.
     ;; SETF of SUBSEQ returns the new value, not the sequence.
-    (if (%bulk-copy-ok-p seq val)
-        (progn (%bulk-copy seq start val 0 copy-len) val)
-        (loop
-          (when (>= i copy-len) (return val))
-          (setf (elt seq (+ start i)) (elt val i))
-          (setq i (+ i 1))))))
+    (cond ((%bulk-copy-ok-p seq val) (%bulk-copy seq start val 0 copy-len) val)
+          ((%string-bulk-copy seq start val 0 copy-len) val)
+          (t (loop
+               (when (>= i copy-len) (return val))
+               (setf (elt seq (+ start i)) (elt val i))
+               (setq i (+ i 1)))))))
 (defun is-ordered-by (pred) (lambda (x y) (funcall pred x y)))
 ;; NTH-VALUE — compile-time macro at compiler.lisp:847 handles direct
 ;; call; this runtime defun is for #'NTH-VALUE / funcall-on-symbol.

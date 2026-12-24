@@ -90,11 +90,14 @@ structure Bs (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt
   bs : BsF keys (S.Y.env j κ) (S.W j) (S.gp j) c (S.Y.fs j) M
   lg : Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M 268438880 1 0
 
-/-- What a coroutine finds when it starts: its binding stack empty, the specials it binds in the globals table, `*handler-clusters*`' cell in the cache. -/
+/-- What a coroutine finds when it starts: its binding stack empty, the specials it binds in the globals table, the cells of `*handler-clusters*` and `*per-computation-specials*`
+in the cache. -/
 structure Fresh (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt8) : Prop extends Bs S j c κ M where
   st : Bind.Stk keys c M []
   sk : Sks keys (S.Y.env j κ) (S.W j) (S.Y.fs j) M
   hc : ∃ cl v, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2767 kh cl v
+  /-- `*per-computation-specials*` is NIL -/
+  pv : ∃ cl, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2711 kp cl nilWord
 
 /-- The bytes of the word at `e`. -/
 def El (e y : UInt64) : Prop := ∃ i : Nat, i < 8 ∧ y = e + i.toUInt64

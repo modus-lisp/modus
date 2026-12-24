@@ -82,13 +82,14 @@ theorem look_ok {k r b : UInt64} (h : good (bkt k) 8 b = true) (hc : ChainK (Y.e
     cdr_ (by decide +kernel), cdr_ (by decide +kernel), cdr_ (by decide +kernel), cdr_ (by decide +kernel), car_ (by decide +kernel), car_ (by decide +kernel), by decide, by decide, by decide, w_ (by decide +kernel),
     by decide, by decide, w_ h, hc⟩
 
-theorem empty_ : (keys.all fun k => k == kh || k == kf || force (bkt k).toNat fun a => good (UInt64.ofNat a) 8 nilWord) = true := by kernel_rfl
+theorem empty_ : (keys.all fun k => k == kh || k == kf || k == kp || force (bkt k).toNat fun a => good (UInt64.ofNat a) 8 nilWord) = true := by kernel_rfl
 theorem sk_ok : Sks keys (Y.env true κ) ((S gc).W true) (Y.fs true) M0 := fun k hk => by
   have e := List.all_eq_true.mp empty_ k hk
   simp only [Bool.or_eq_true, beq_iff_eq, force_eq, UInt64.ofNat_toNat] at e
-  rcases e with (rfl | rfl) | h
+  rcases e with ((rfl | rfl) | rfl) | h
   · exact ⟨0x30000021, nilWord, look_ok (b := 0x51000031) (by decide +kernel) (.hit (car_ (by decide +kernel)) (car_ (by decide +kernel))), .inr (cdr_ (by decide +kernel))⟩
   · exact ⟨0x30000031, 0x34000009, look_ok (b := 0x51000041) (by decide +kernel) (.hit (car_ (by decide +kernel)) (car_ (by decide +kernel))), .inr (cdr_ (by decide +kernel))⟩
+  · exact ⟨0x30000041, nilWord, look_ok (b := 0x51000051) (by decide +kernel) (.hit (car_ (by decide +kernel)) (car_ (by decide +kernel))), .inr (cdr_ (by decide +kernel))⟩
   · exact ⟨nilWord, 195932341, look_ok h (.nil rfl), .inl ⟨rfl, rfl⟩⟩
 
 theorem ky_ : ∀ k ∈ keys, k.toNat % 2 = 0 ∧ k.toNat < 2 ^ 32 := fun k hk => by
@@ -106,6 +107,7 @@ theorem fresh0 : Entry.Fresh (S gc) true bc κ M0 where
   st := ⟨by decide +kernel, by decide +kernel, trivial, fun k hk => by have := List.all_eq_true.mp cnt_ k hk; simp only [beq_iff_eq] at this; exact this⟩
   sk := sk_ok
   hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 2767) (by decide +kernel), by decide, by decide, w_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+  pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2711) (by decide +kernel), by decide, by decide, w_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
 
 theorem fv0 : Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M0 2 0x30000031 0x34000009 (64 * 256 + 0x32) where
   gv := ⟨⟨w_ (by decide +kernel), by decide, by decide, w_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
@@ -144,7 +146,8 @@ theorem enter_ok {M : Nat → UInt8} (h : (S gc).Q true M) : Entry.Fresh (S gc) 
            sk := fun q hq => by
              obtain ⟨c, v, h⟩ := f.sk q hq
              exact ⟨c, v, h.keepO hO⟩
-           hc := f.hc.imp fun _ h => h.imp fun _ h => kg h },
+           hc := f.hc.imp fun _ h => h.imp fun _ h => kg h
+           pv := f.pv.imp fun _ h => kg h },
     { v with gv := kg v.gv, hdr := k v.hdr, st := fun _ M' hM => card_ok (fun y h0 h1 h2 => (hM y h1 h2).trans (hO y h0 h1 h2)) _ _ _ }⟩
 end
 end Mvmproof.Co.Ex

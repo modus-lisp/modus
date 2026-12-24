@@ -1,22 +1,23 @@
 import Mvmproof.Proofs.CoMidEx
+import Mvmproof.Proofs.CoProgv
 
 /-!
 # Two computations that switch, with the real code
 
 Main calls the real `coroutine-transfer` with the coroutine and a value, and returns what comes back.  The coroutine starts in `%co-entry`: its real instructions at their places,
-the 56 saves, bindings and unbindings among them; only for the user's function with `progv` and `handler-case` around it (13770 to 14551) there is a branch, so it returns NIL.
-`ex_weave`: from the memory of `CoEx.lean`, that is a `Weave`; so all the conditions can be met at once, those of `start_keeps` and `mid_ok` with them.
+the 56 saves, bindings and unbindings among them; and `progv` with its handler; only in the place of `%co-run`, which calls the user's function, there is one that returns NIL.
+`ex_weave`: from the memory of `CoEx.lean`, that is a `Weave`; so all the conditions can be met at once, those of `start_keeps`, `mid_ok` and `body_ok` with them.
 -/
 namespace Mvmproof.Co.Ex
-open Mvmproof Mvmproof.Co Mvmproof.Co.Entry Mvmproof.Co.Bind
+open Mvmproof Mvmproof.Co Mvmproof.Co.Entry Mvmproof.Co.Bind Mvmproof.Co.Progv
 
 def mainN : Nat := 1000000
 def mainF : Fn := ⟨0, [.op (.li 0 2), .op (.li 1 84), .tls (.setNargs 2), .call coTransfer, .ret]⟩
 def begL : List Ins := match coEntryP with | (_, l) :: _ => l | _ => []
 def endL : List Ins := match coEntryP with | [_, (_, l)] => l | _ => []
-/-- What of `%co-entry` is followed, in order, and the branch. -/
-def exP : List (Nat × List Ins) := (0, begL) :: (Mid.headP ++ (saves.flatMap saveP ++ (Mid.armP ++ (binds.flatMap (bindP dynbindC) ++ ((13770, [.br .br 14552]) :: (Mid.outP ++
-  (unbinds.flatMap (bindP dynunbindC) ++ (Mid.mvsP ++ (Mid.fnsP ++ [(29932, endL)])))))))))
+/-- What of `%co-entry` is followed, in order. -/
+def exP : List (Nat × List Ins) := (0, begL) :: (Mid.headP ++ (saves.flatMap saveP ++ (Mid.armP ++ (binds.flatMap (bindP dynbindC) ++ (preP ++ ((13885, [.call Progv.coRun]) :: (postP ++ (Mid.outP ++
+  (unbinds.flatMap (bindP dynunbindC) ++ (Mid.mvsP ++ (Mid.fnsP ++ [(29932, endL)])))))))))))
 /-- The stretches `l` at their places from `p` on, `skip`s between. -/
 def fill : Nat → List (Nat × List Ins) → List Ins
   | _, [] => []
@@ -57,13 +58,21 @@ theorem coF_mid : MidFn coF := by
   · simp only [rowsP, List.mem_append] at hq
     rcases hq with h | h | h <;> simp only [h, true_or, or_true]
   all_goals simp only [hq, true_or, or_true]
-theorem coF_br : coF.body[13770]? = some (.br .br 14552) :=
-  coF_holds (13770, [.br .br 14552]) (by unfold exP; simp only [List.mem_cons, List.mem_append, true_or, or_true]) 0 _ rfl
+theorem coF_progv : ProgvFn coF := by
+  have k : ∀ {l}, (∀ q ∈ l, q ∈ exP) → Holds coF l := fun h => coF_holds.sub h
+  have k1 : Holds coF [(13885, [.call Progv.coRun])] := k fun q hq => by
+    obtain rfl := List.mem_singleton.mp hq
+    unfold exP; simp only [List.mem_cons, List.mem_append, true_or, or_true]
+  unfold exP at k
+  refine ⟨k ?_, k ?_, k1 _ (List.mem_singleton_self _) 0 _ rfl⟩ <;> intro q hq <;> simp only [List.mem_cons, List.mem_append]
+  all_goals simp only [hq, true_or, or_true]
 
+/-- In the place of `%co-run`: NIL. -/
+def runF : Fn := ⟨0, [.op (.li 16 nilWord), .ret]⟩
 /-- Where a context saved in `coroutine-transfer` goes on. -/
 def ipW : UInt64 := 0x9000
 def prog : Prog where
-  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else ((Co.all ++ Bind.all).find? (·.1 == f)).map (·.2)
+  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else if f = Progv.coRun then some runF else ((Co.all ++ (Bind.all ++ pvs)).find? (·.1 == f)).map (·.2)
   ptr _ := none
   lab w := if w = ipW then some (coTransfer, 169) else none
 
@@ -76,6 +85,11 @@ theorem prog_bfns : BFns prog := by
   unfold BFns
   simp only [Bind.all, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem prog_pfns : PFns prog := by
+  unfold PFns
+  simp only [pvs, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 def ent (f : Nat) : Nat := if f = mainN then 0x8000 else if f = coEntry then 0x7000 else 0
 def D (j : Bool) : Strand := ⟨if j then coEntry else mainN, 0x10000, 0, [⟨0, 0, 0, 0⟩]⟩
@@ -143,14 +157,25 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
       exact ⟨_, r1 _ (.call hF f1 rfl run (.ret hF (by show Fits 0 A1.stack.length _; exact f1) rfl hd1)), .inr ⟨a, r, M, b, c, M1, rfl, lvs, fun h => nomatch h⟩⟩
     · exact ⟨_, cX (.off _) trivial h1, .inr ⟨a, r, M, b, c, M1, rfl, lvs, fun _ h => absurd h he⟩⟩
 
-/-- The user's function, as it is here: straight to the end, NIL the result. -/
-theorem co_body : BodyOk (S gc) prog false true 0x10000 0 bc := by
-  intro κ s A K sg va vl _ E _ _ f s0 _ s2 ns sb w0 hd hd0 R0 b st hm
-  obtain ⟨⟨-, -, -, q⟩, -, -⟩ := id E
+theorem runX_ok {E : Env} {Λ : Amb} : SumOk E prog gc Λ Progv.coRun { n := 0, res := .k nilWord, need := 144, na := 2 } :=
+  .of_runK (F := runF) rfl (sum := nos) nofun (h := []) (m := 0) (fuel := 3) (or := []) (k := 2) (by kernel_rfl)
+
+/-- What stands for `%co-run` does what is asked of it. -/
+theorem co_run : RunOk (S gc) prog false true 0x10000 0 bc := by
+  intro κ s A K a
+  obtain ⟨⟨-, -, -, q⟩, -, -⟩ := id a.ent
   obtain ⟨q1, q2, -⟩ := q rfl
-  have hF : prog.fn coEntry = some coF := rfl
-  have k0 : ∀ {v}, K v = false → kAfter .br K v = false := fun h => kA0 (o := .br) rfl (fun _ => rfl) h
-  have rd : ∀ {a : UInt64} {m : Nat}, SwW (S gc) a → IsAt a m → CA + 0x2800 ≤ m ∧ m + 8 ≤ CA + 0x2C00 ∧ (m + 8 ≤ CA + 0x2808 ∨ CA + 0x2810 ≤ m) → readZ A.s.mem a 8 = readZ s.mem a 8 := fun h1 h2 h3 =>
+  have fsb : A.sb.fs = Y.fs true := by rw [a.sb]; rfl
+  obtain ⟨s1, K1, run, k16, e16, kk, m⟩ := runX_ok (gc := gc) (E := Y.env true κ) (Λ := {}) (rv {} A) A K (down coEntryN 0 0x10000) a.st (a.hd.trans a.hd0.symm) (by decide)
+    (fun i hi => by
+      rcases hi with h | rfl | rfl
+      · exact absurd h (Nat.not_lt_zero _)
+      · exact ⟨a.r17, rfl⟩
+      · exact ⟨a.r18, rfl⟩) a.r19.1 a.r19.2 Λv.ok (by rw [fsb]; exact a.na) (fun _ _ => rfl) (by rw [fsb]; exact (all_ok (gc := gc) true true κ).cc) (fun _ h => nomatch h)
+  rw [fsb] at m
+  have m : ∀ y : UInt64, ¬ CcW (Y.fs true) y → s1.mem y.toNat = A.s.mem y.toNat := m
+  have hm : ∀ y : UInt64, ¬ CcW (Y.fs true) y → ¬ Zb keys bc y → s1.mem y.toNat = Co.wrs (begW G 0x30000011 2) s.mem y.toNat := fun y h1 h2 => (m y h1).trans (a.m y h1 h2)
+  have rd : ∀ {a : UInt64} {m : Nat}, SwW (S gc) a → IsAt a m → CA + 0x2800 ≤ m ∧ m + 8 ≤ CA + 0x2C00 ∧ (m + 8 ≤ CA + 0x2808 ∨ CA + 0x2810 ≤ m) → readZ s1.mem a 8 = readZ s.mem a 8 := fun h1 h2 h3 =>
     (zz_ok.rd S_ok (j := true) hm h1).trans (wrs_rd (by
       have a1 : IsAt (G.state 2) (CA + 0x2808) := ⟨by decide⟩
       have a2 : IsAt (0x30000011 + 7 : UInt64) 0x30000018 := ⟨by decide⟩
@@ -158,20 +183,27 @@ theorem co_body : BodyOk (S gc) prog false true 0x10000 0 bc := by
       show ∀ q ∈ [(G.state 2, (2 : UInt64)), (0x30000011 + 7, nilWord)], _
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
       exact ⟨a1.dj h2 (by omega), a2.dj h2 (by omega)⟩))
-  have t0 : readZ A.s.mem (G.state 0) 8 = 2 := (rd (a := G.state 0) (.inr (.inr ⟨false, .inl rfl⟩)) (m := CA + 0x2800) ⟨by decide⟩ (by decide)).trans q1
-  have l2 : readZ A.s.mem (G.last 2) 8 = 0 := (rd (a := G.last 2) (.inr (.inr ⟨true, .inr (.inl rfl)⟩)) (m := CA + 0x2A08) ⟨by decide⟩ (by decide)).trans q2
-  have mw : ∀ y : UInt64, ¬ CcW (Y.fs true) y → ¬ (S gc).W true y → A.s.mem y.toNat = s.mem y.toNat := fun y h1 h2 => (hm y h1 fun h => h2 (zw h)).trans
+  have t0 : readZ s1.mem (G.state 0) 8 = 2 := (rd (a := G.state 0) (.inr (.inr ⟨false, .inl rfl⟩)) (m := CA + 0x2800) ⟨by decide⟩ (by decide)).trans q1
+  have l2 : readZ s1.mem (G.last 2) 8 = 0 := (rd (a := G.last 2) (.inr (.inr ⟨true, .inr (.inl rfl)⟩)) (m := CA + 0x2A08) ⟨by decide⟩ (by decide)).trans q2
+  have mw : ∀ y : UInt64, ¬ CcW (Y.fs true) y → ¬ (S gc).W true y → s1.mem y.toNat = s.mem y.toNat := fun y h1 h2 => (hm y h1 fun h => h2 (zw h)).trans
     (wrs_in (W := (S gc).V) (fun h => h2 (S_ok.VW h)) (by
       simp only [begW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
       exact ⟨S_ok.sw.state _ (S_ok (gc := gc).id true), S_ok.v2⟩))
-  refine .inr ⟨{ A with s := A.s }, kAfter .br K, fun R _ hR => .brJump hF (by rw [f.st]; show Fits coEntryN 0 0x10000; unfold Fits; decide) coF_br rfl trivial (by simp [uses]) rfl hR, rfl,
-    { hd := hd, hd0 := hd0, sb := sb, bs := b, st := st
-      ex := ⟨sg, va, vl, false, [], 0x30000031, 0x34000009, 64 * 256 + 0x32, ⟨f.st, f.sl, f.r17.imp_left k0, f.r18.imp_left k0, f.r19.imp_left k0⟩, s0, fun _ => ns, by rw [s2]; decide, R0,
-        by rw [show ({ A with s := A.s } : Act).w = [] from w0]; exact fun _ _ _ _ _ ⟨_, _, h, _⟩ _ => (by simp at h), ⟨[], w0, fun _ h => nomatch h⟩, E,
-        ⟨nofun, l2.trans (show (0 : UInt64) = shrW 0 1 by decide), .inl (.inr t0)⟩, .inr t0, (enter_ok q).2.keep mw, ze_ok, fun t M' ht _ => ?_⟩ }⟩
-  cases t
-  · exact nofun
-  · exact absurd rfl ht
+  have run : Runs (Y.env true κ) prog gc Progv.coRun 0 (down coEntryN 0 0x10000) A K (.ret s1 K1 ((S gc).sb true) []) := by rw [a.sb, a.w] at run; exact run
+  refine .inr ⟨s1, K1, [], run, fun v hv => ?_, (kk 19 (by simp)).2.trans a.r19.2, by rw [e16]; exact (by decide : nilWord ≠ 195932341), a.bs.keep fun y h _ => m y h, stk_off a.bnd a.bs.bs (by decide +kernel) fun y h => m y (((S_ok (gc := gc)).O ((zz_ok (gc := gc)).V y h)).2 true),
+    false, [], 0x30000031, 0x34000009, 64 * 256 + 0x32, ?_, fun _ _ _ _ _ ⟨_, _, h, _⟩ _ => (by simp at h), ⟨[], rfl, fun _ h => nomatch h⟩, a.ent,
+    ⟨nofun, l2.trans (show (0 : UInt64) = shrW 0 1 by decide), .inl (.inr t0)⟩, .inr t0, (enter_ok q).2.keep mw, ze_ok, fun t M' ht _ => ?_⟩
+  · rcases hv with rfl | h
+    · exact k16
+    · exact (kk v h).1
+  · rw [(kk 17 (by simp)).2]; exact a.runs.area S_ok zz_ok fun y h _ => m y h
+  · cases t
+    · exact nofun
+    · exact absurd rfl ht
+
+/-- `progv` around it, by `body_ok`. -/
+theorem co_body : BodyOk (S gc) prog false true 0x10000 0 bc :=
+  body_ok (F := coF) S_ok prog_fns prog_pfns rfl rfl coF_progv (by decide) (by decide) rfl zz_ok (fun _ => mv_ok) (fun _ _ _ E _ => (enter_ok (id E).1.2.2.2).1) co_run
 
 /-- The middle, by `mid_ok`. -/
 theorem co_mid : MidOk (S gc) prog false true 0x10000 0 :=

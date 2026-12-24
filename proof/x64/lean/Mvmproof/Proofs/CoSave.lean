@@ -36,7 +36,7 @@ def ls : List (Nat × Summ) := [(dynbAddr, dynbS), (gvCell, cellKS)]
 def saveR : Summ := sym_lit% Sy.summ [] (sumOf ls) gvSaveF 1 3000 [true, false, false, false, false]
 def saveN : Summ := sym_lit% Sy.summ [] (sumOf ls) gvSaveF 1 3000 [true, true]
 def saveS : Summ := { n := 1, res := .x 38, cs := [.eq (.x 0) (.x 29), .inv 0 (.mem 0) (.k 0), .inv 4 (.mem 0) (.k 0), .inv 5 (.mem 0) (.x 0), .inv 6 (.mem 0) (.k 0)], need := 5000 }
-def saveFillS : Summ := { saveS with n := 2, need := 6000 }
+def saveFillS : Summ := { saveS with n := 2, na := 2, need := 6000 }
 def lf : List (Nat × Summ) := [(gvSave, saveS)]
 def fillR : Summ := sym_lit% Sy.summ [] (sumOf lf) gvSaveFillF 2 3000 [false, true]
 def fillR2 : Summ := sym_lit% Sy.summ [] (sumOf lf) gvSaveFillF 2 3000 [false, false, true]

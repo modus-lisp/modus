@@ -88,6 +88,7 @@ import Mvmproof.Proofs.CoRow
 import Mvmproof.Proofs.CoLoop
 import Mvmproof.Proofs.CoMidA
 import Mvmproof.Proofs.CoMid
+import Mvmproof.Proofs.CoProgv
 import Mvmproof.Proofs.CoEx
 import Mvmproof.Proofs.CoMidEx
 import Mvmproof.Proofs.CoRunEx

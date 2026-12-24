@@ -230,7 +230,7 @@ def dynbindS : Summ where
     (.x 32) (.add (.x 34) (.k 1)) 1) (.shr (.x 33) 1) (.sar (.add (.x 27) (.k 2)) 1) 2
   cs := [.eq (.x 0) (.x 29), st0 (.mem 0), .inv 1 (.mem 0) (.k 0), .inv 2 (.mem 0) (.k 0)]
   need := 1000
-def dynbindCS : Summ := { dynbindS with n := 3, need := 1500 }
+def dynbindCS : Summ := { dynbindS with n := 3, na := 3, need := 1500 }
 
 def nos (_ : Nat) : Option Summ := none
 def blockR : Summ := sym_lit% Sy.summ [] nos blockF 0 3000 [true, false, true, false, false, false, false]

@@ -52,26 +52,26 @@ theorem SumOk.three {g : Nat} {S S0 S1 S2 : Summ} (h0 : SumOk E P gc (Lam E gc W
       Wd E W b.fs (ρ.m 0).2 268588933 1 0 → Wd E W b.fs (ρ.m 0).2 268587077 1 0 →
       (∀ c ∈ S.cs, c.holds ρ E gc b.fs) → (∀ c ∈ S1.cs, c.holds ρ E gc b.fs) ∧ S1.res.w ρ = S.res.w ρ ∧ ∀ y : UInt64, ¬ CcW b.fs y → S1.m.mm ρ y.toNat = S.m.mm ρ y.toNat)
     (c2 : ∀ ρ b, (Lam E gc W G p).Ok ρ b → GI E gc W G p b.fs (ρ.m 0).2 → GCo E W p b.fs (ρ.m 0).2 →
-      (∀ c ∈ S.cs, c.holds ρ E gc b.fs) → (∀ c ∈ S2.cs, c.holds ρ E gc b.fs) ∧ S2.res.w ρ = S.res.w ρ ∧ ∀ y : UInt64, ¬ CcW b.fs y → S2.m.mm ρ y.toNat = S.m.mm ρ y.toNat) :
-    SumOk E P gc (Lam E gc W G p) g S := by
+      (∀ c ∈ S.cs, c.holds ρ E gc b.fs) → (∀ c ∈ S2.cs, c.holds ρ E gc b.fs) ∧ S2.res.w ρ = S.res.w ρ ∧ ∀ y : UInt64, ¬ CcW b.fs y → S2.m.mm ρ y.toNat = S.m.mm ρ y.toNat)
+    (k0 : S.na = S0.na := by rfl) (k1 : S.na = S1.na := by rfl) (k2 : S.na = S2.na := by rfl) : SumOk E P gc (Lam E gc W G p) g S := by
   intro ρ A K z s0 hhd hz' hr k19 r19 Gs hna hM Wc hcs
   have hg : GI E gc W G p A.sb.fs (ρ.m 0).2 := by
     have := hcs _ hi
     simp only [C.holds, Gs.I] at this
     exact this
-  have fin : ∀ {S' : Summ}, SumOk E P gc (Lam E gc W G p) g S' → S.n = S'.n ∧ S'.need ≤ S.need →
+  have fin : ∀ {S' : Summ}, SumOk E P gc (Lam E gc W G p) g S' → S.n = S'.n ∧ S'.need ≤ S.need → S.na = S'.na →
       ((∀ c ∈ S'.cs, c.holds ρ E gc A.sb.fs) ∧ S'.res.w ρ = S.res.w ρ ∧ ∀ y : UInt64, ¬ CcW A.sb.fs y → S'.m.mm ρ y.toNat = S.m.mm ρ y.toNat) →
       ∃ s1 K1, Runs E P gc g 0 z A K (.ret s1 K1 A.sb A.w) ∧ K1 16 = false ∧ s1.reg 16 = S.res.w ρ ∧
         (∀ v, v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false ∧ s1.reg v = A.s.reg v) ∧
         ∀ y : UInt64, ¬ CcW A.sb.fs y → s1.mem y.toNat = S.m.mm ρ y.toNat := by
-    intro S' h e ⟨d1, d2, d3⟩
-    obtain ⟨s1, K1, a, b, c, d, e⟩ := h ρ A K z s0 hhd (by omega) (e.1 ▸ hr) k19 r19 Gs (e.1 ▸ hna) hM Wc d1
+    intro S' h e k ⟨d1, d2, d3⟩
+    obtain ⟨s1, K1, a, b, c, d, e⟩ := h ρ A K z s0 hhd (by omega) (e.1 ▸ hr) k19 r19 Gs (k ▸ hna) hM Wc d1
     exact ⟨s1, K1, a, b, c.trans d2, d, fun y hy => (e y hy).trans (d3 y hy)⟩
   rcases hg.me with ⟨h3, h4⟩ | h3
   · rcases h4 with ⟨_, h5⟩ | ⟨_, ⟨v, h5, h6⟩, h7, h8⟩
-    · exact fin h0 n0 (c0 ρ _ Gs hg h3 h5 hcs)
-    · exact fin h1 n1 (c1 ρ _ v Gs hg h3 h5 h6 h7 h8 hcs)
-  · exact fin h2 n2 (c2 ρ _ Gs hg h3 hcs)
+    · exact fin h0 n0 k0 (c0 ρ _ Gs hg h3 h5 hcs)
+    · exact fin h1 n1 k1 (c1 ρ _ v Gs hg h3 h5 h6 h7 h8 hcs)
+  · exact fin h2 n2 k2 (c2 ρ _ Gs hg h3 hcs)
 
 /-- `*co-ctl*` is bound, a fixnum, and so is its sum with a small one. -/
 theorem GI.plus (g : GI E gc W G p fs M) {x : UInt64} (h1 : x.toNat % 2 = 0) (h2 : x.toNat < 2 ^ 48) :

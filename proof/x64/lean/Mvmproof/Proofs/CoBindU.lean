@@ -19,8 +19,8 @@ def wideS : Summ := { n := 1, res := .k tWord, cs := [.eq (.x 0) (.x 25), st0 (.
 def dropS : Summ := { n := 4, res := .k 0, m := .wr (.mem 0) (.x 32) (.x 34) 1, cs := [.eq (.x 0) (.x 25), .eq (.x 1) (.x 31), .eq (.x 2) (.x 28), .eq (.x 3) topT, st0 (.mem 0), st4 (.mem 0), st5 (.mem 0)], need := 600 }
 def unwindS : Summ := { n := 4, res := .k 2, m := .wr (.wr (.wr (.mem 0) (.x 32) (.x 34) 1) (.x 35) (.x 28) 8) (.x 36) (.x 27) 8, cs := [.eq (.x 0) (.x 25), .eq (.x 1) (.x 29), .eq (.x 2) (.x 28), .eq (.x 3) (.x 27), st0 (.mem 0), st4 (.mem 0), st5 (.mem 0)], need := 1200 }
 /-- `(%dynunbind key val)`: the entry gone. -/
-def dynunbindS : Summ := { unwindS with n := 2, res := .x 1, cs := [.eq (.x 0) (.x 29), st0 (.mem 0), st4 (.mem 0), st5 (.mem 0)], need := 1600 }
-def dynunbindCS : Summ := { dynunbindS with n := 3, need := 2000 }
+def dynunbindS : Summ := { unwindS with n := 2, na := 2, res := .x 1, cs := [.eq (.x 0) (.x 29), st0 (.mem 0), st4 (.mem 0), st5 (.mem 0)], need := 1600 }
+def dynunbindCS : Summ := { dynunbindS with n := 3, na := 3, need := 2000 }
 
 def wd1 : List (Nat × Summ) := [(wideP, wideS)]
 /-- The round, to the poll; from there to the end. -/

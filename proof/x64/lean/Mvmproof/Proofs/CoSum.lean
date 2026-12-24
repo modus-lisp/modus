@@ -42,14 +42,14 @@ theorem SumOk.cases {g : Nat} {S : Summ} (p : Val → Bases → Prop) {S1 S2 : S
     (c1 : ∀ ρ b, Λ.Ok ρ b → p ρ b → (∀ c ∈ S.cs, c.holds ρ E gc b.fs) → (∀ c ∈ S1.cs, c.holds ρ E gc b.fs) ∧ S1.res.w ρ = S.res.w ρ ∧
       ∀ y : UInt64, ¬ CcW b.fs y → S1.m.mm ρ y.toNat = S.m.mm ρ y.toNat)
     (c2 : ∀ ρ b, Λ.Ok ρ b → ¬ p ρ b → (∀ c ∈ S.cs, c.holds ρ E gc b.fs) → (∀ c ∈ S2.cs, c.holds ρ E gc b.fs) ∧ S2.res.w ρ = S.res.w ρ ∧
-      ∀ y : UInt64, ¬ CcW b.fs y → S2.m.mm ρ y.toNat = S.m.mm ρ y.toNat) : SumOk E P gc Λ g S := by
+      ∀ y : UInt64, ¬ CcW b.fs y → S2.m.mm ρ y.toNat = S.m.mm ρ y.toNat) (k1 : S.na = S1.na := by rfl) (k2 : S.na = S2.na := by rfl) : SumOk E P gc Λ g S := by
   intro ρ A K z h0 hhd hz' hr k19 r19 Gs hna hM W hcs
   by_cases hp : p ρ A.sb
   · obtain ⟨d1, d2, d3⟩ := c1 ρ _ Gs hp hcs
-    obtain ⟨s1, K1, a, b, c, d, e⟩ := h1 ρ A K z h0 hhd (by omega) (e1.1 ▸ hr) k19 r19 Gs (e1.1 ▸ hna) hM W d1
+    obtain ⟨s1, K1, a, b, c, d, e⟩ := h1 ρ A K z h0 hhd (by omega) (e1.1 ▸ hr) k19 r19 Gs (k1 ▸ hna) hM W d1
     exact ⟨s1, K1, a, b, c.trans d2, d, fun y hy => (e y hy).trans (d3 y hy)⟩
   · obtain ⟨d1, d2, d3⟩ := c2 ρ _ Gs hp hcs
-    obtain ⟨s1, K1, a, b, c, d, e⟩ := h2 ρ A K z h0 hhd (by omega) (e2.1 ▸ hr) k19 r19 Gs (e2.1 ▸ hna) hM W d1
+    obtain ⟨s1, K1, a, b, c, d, e⟩ := h2 ρ A K z h0 hhd (by omega) (e2.1 ▸ hr) k19 r19 Gs (k2 ▸ hna) hM W d1
     exact ⟨s1, K1, a, b, c.trans d2, d, fun y hy => (e y hy).trans (d3 y hy)⟩
 
 /-- The addresses of the two halves. -/

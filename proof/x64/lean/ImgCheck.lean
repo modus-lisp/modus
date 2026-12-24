@@ -13,7 +13,7 @@ translation and its native code), makes the `Img`, and runs `Img.placedB`: exit 
 true, so `Placed` holds for the image (`Img.placedB_sound`).  An opcode the spec does not have
 becomes `.other`; the counts of those are printed.  When the check fails, the functions and
 instructions at fault are listed.
-The bodies in `CoBody.lean`, `CoEntryBody.lean` and `CoBindBody.lean`, which the proofs about coroutines are about, and the parts of `%co-entry` in `CoEntryBody.lean` and `CoRowsIns.lean`
+The bodies in `CoBody.lean`, `CoEntryBody.lean`, `CoBindBody.lean` and `CoProgvBody.lean`, which the proofs about coroutines are about, and the parts of `%co-entry` in `CoEntryBody.lean` and `CoRowsIns.lean`
 are compared with the image's.
 -/
 open Mvmproof
@@ -595,11 +595,11 @@ unsafe def main (args : List String) : IO UInt32 := do
   IO.println s!"{k} instructions used; {nOther} have no spec; {full} functions have none of those"
   for (c, v) in others.toArray.qsort (fun a b => a.2 > b.2) do IO.print s!" {hex2 c}:{v}"
   IO.println ""
-  let bodies := Co.all ++ Co.Entry.all ++ Co.Bind.all
+  let bodies := Co.all ++ Co.Entry.all ++ Co.Bind.all ++ Co.Progv.all
   let odd := bodies.filter fun (g, F) => match fns[g]? with
     | some G => !(G.n == F.n && G.body.toList == F.body)
     | none => true
-  IO.println s!"{bodies.length - odd.length} bodies of CoBody, CoEntryBody and CoBindBody are the image's{if odd.isEmpty then "" else s!", {odd.map (·.1)} NOT"}"
+  IO.println s!"{bodies.length - odd.length} bodies of CoBody, CoEntryBody, CoBindBody and CoProgvBody are the image's{if odd.isEmpty then "" else s!", {odd.map (·.1)} NOT"}"
   let has (l : List (Nat × List Ins)) := match fns[Co.Entry.coEntry]? with
     | some G => G.n == Co.Entry.coEntryN && l.all fun (a, l) => a + l.length ≤ G.body.size && (G.body.extract a (a + l.length)).toList == l
     | none => false

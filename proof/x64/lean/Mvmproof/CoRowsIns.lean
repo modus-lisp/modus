@@ -2,6 +2,7 @@ import Mvmproof.CoRowsBody
 import Mvmproof.CoBindBody
 import Mvmproof.CoEntryBody
 import Mvmproof.CoMidBody
+import Mvmproof.CoProgvBody
 
 /-!
 # The instructions of `%co-entry`'s bindings, from the rows of `CoRowsBody.lean`; and all of its middle that is followed
@@ -24,5 +25,5 @@ def bindP (g : Nat) (r : Row) : List (Nat × List Ins) := [
 def rowsP : List (Nat × List Ins) := saves.flatMap saveP ++ (binds.flatMap (bindP dynbindC) ++ unbinds.flatMap (bindP dynunbindC))
 
 /-- What of `%co-entry` between its beginning and its end is followed. -/
-def midParts : List (Nat × List Ins) := rowsP ++ (Mid.headP ++ (Mid.armP ++ (Mid.outP ++ (Mid.mvsP ++ Mid.fnsP))))
+def midParts : List (Nat × List Ins) := rowsP ++ (Mid.headP ++ (Mid.armP ++ (Mid.outP ++ (Mid.mvsP ++ (Mid.fnsP ++ (Progv.preP ++ ((13885, [.call Progv.coRun]) :: Progv.postP)))))))
 end Mvmproof.Co.Entry

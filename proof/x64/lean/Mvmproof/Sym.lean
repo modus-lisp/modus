@@ -171,13 +171,15 @@ def gsV : Nat := 50
 def fsV : Nat := 51
 
 /-- What a function does, seen from its caller: `n` arguments (variables 0 to n-1; 17 and 18 are VA and VL), its result, the memory after
-(from memory 0), what must be so, and the stack it wants. -/
+(from memory 0), what must be so, and the stack it wants.  `na` is what the nargs word says: 255, the arguments past the required ones are a list in
+the last register. -/
 structure Summ where
   n : Nat
   res : T
   m : T := .mem 0
   cs : List C := []
   need : Nat
+  na : Nat := n
   deriving Repr, Lean.ToExpr, Inhabited
 
 /-- For the instructions that set one vreg: which, to what; whether the flags stay. -/
@@ -281,7 +283,7 @@ def Sy.step (h : List (T × T)) (sum : Nat → Option Summ) (pc : Nat) (s : Sy) 
     | [] => none
   | .fr (.slotRef d i) => do let x ← gr s.sl i; if inReg d then pure (pc + 1, { s with r := s.r.set d (some x) }, [], or, 0) else none
   | .fr (.slotSet i r) => do
-    let x ← gr s.r r; if inReg r && i < s.sl.length then pure (pc + 1, { s with sl := s.sl.set i (some x) }, [], or, 0) else none
+    if inReg r && i < s.sl.length then pure (pc + 1, { s with sl := s.sl.set i (gr s.r r) }, [], or, 0) else none
   | .fr (.enter np) => if np ≤ 4 ∧ np ≤ s.sl.length then some (pc + 1, s, [], or, 0) else none
   | .skip _ => some (pc + 1, s, [], or, 0)
   | .tls (.setNargs n) => if n < 256 then some (pc + 1, { s with na := some (.k (UInt64.ofNat n)) }, [], or, 0) else none
@@ -299,7 +301,7 @@ def Sy.step (h : List (T × T)) (sum : Nat → Option Summ) (pc : Nat) (s : Sy) 
     if inReg a && inReg v && w < 4 then pure (pc + 1, { s with m := .wr s.m p y (2 ^ w) }, [.wr p (2 ^ w)], or, 0) else none
   | .call g => do
     let S ← sum g
-    if S.n ≤ 4 ∧ s.na = some (.k (UInt64.ofNat S.n)) ∧ gr s.r 19 = some (.k nilWord) ∧ (List.range 19).all (fun i => (s.arg S.n i).isSome) then
+    if S.n ≤ 4 ∧ s.na = some (.k (UInt64.ofNat S.na)) ∧ gr s.r 19 = some (.k nilWord) ∧ (List.range 19).all (fun i => (s.arg S.n i).isSome) then
       let l := s.args S.n
       let (e, cs') := fixT h (S.res.sub1 l s.m)
       pure (pc + 1, { s with r := [none, none, none, none, gr s.r 4, none, none, none, none, none, none, none, none, none, none, none, some e,
@@ -320,21 +322,21 @@ def Sy.run (h : List (T × T)) (sum : Nat → Option Summ) (F : Fn) : Nat → Na
       let (q, t, cs', w') := Sy.run h sum F fuel pc' s' or'
       (q, t, cs ++ cs', max (max w (if nd = 0 then 0 else frameBytes F.n + 8 * s.st.length + 40 + nd)) w')
 
-/-- At a function's entry: `n` arguments, VA, VL, NIL. -/
-def Sy.enter (F : Fn) (n : Nat) : Sy where
+/-- At a function's entry: `n` arguments, VA, VL, NIL; `k` in the nargs word. -/
+def Sy.enter (F : Fn) (n : Nat) (k : Nat := n) : Sy where
   r := (List.range 20).map fun v => if v < n then some (.x v) else if v = 17 ∨ v = 18 then some (.x v) else if v = 19 then some (.k nilWord) else none
   sl := List.replicate F.n none
   st := []
   cc := none
-  na := some (.k (UInt64.ofNat n))
+  na := some (.k (UInt64.ofNat k))
   m := .mem 0
 
 /-- The summary of a function, from its run to a `:ret`. -/
-def Sy.summ (h : List (T × T)) (sum : Nat → Option Summ) (F : Fn) (n fuel : Nat) (or : List Bool) : Option Summ :=
-  let (pc, s, cs, w) := Sy.run h sum F fuel 0 (Sy.enter F n) or
+def Sy.summ (h : List (T × T)) (sum : Nat → Option Summ) (F : Fn) (n fuel : Nat) (or : List Bool) (k : Nat := n) : Option Summ :=
+  let (pc, s, cs, w) := Sy.run h sum F fuel 0 (Sy.enter F n k) or
   match F.body[pc]?, gr s.r 16 with
   | some .ret, some e =>
-    if n ≤ 4 ∧ gr s.r 17 = some (.x 17) ∧ gr s.r 18 = some (.x 18) ∧ gr s.r 19 = some (.k nilWord) then some ⟨n, e, s.m, cs, w⟩ else none
+    if n ≤ 4 ∧ gr s.r 17 = some (.x 17) ∧ gr s.r 18 = some (.x 18) ∧ gr s.r 19 = some (.k nilWord) then some ⟨n, e, s.m, cs, w, k⟩ else none
   | _, _ => none
 
 end Mvmproof

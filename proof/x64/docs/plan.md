@@ -801,15 +801,15 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    3,585 instructions in 567 stretches, those that a coroutine runs when nobody logs bindings; `imgcheck` compares them, and the
    bodies of the 20 binding functions (`CoBindBody.lean`), with the image's.  The tools are `tools/corows.py`, `cobind.sh`, `comid.sh`.
 
-   **Assumed, not proved** (`BodyOk`): instructions 13770 to 14551, which are the user's function with `progv` and `handler-case` around it.
+   **Asked for, not proved in this item** (`BodyOk`; item 38 proves it but for `%co-run`): instructions 13770 to 14551, which are the user's function with `progv` and `handler-case` around it.
    They are to end the run, or leave the binding stack as they found it, each switch away one the contract allows, and **never longjmp to `%co-entry`'s own
    handler**.  What is there (6847, then 21901 to 29838) is the compiler's way of an error out of a LET of specials: it undoes the 56 bindings,
    puts the seven words of the throw in flight into the globals' cells, and longjmps again.  A coroutine has no handler further out, so in modus 160d7a6b that jump
    goes to address 0 and ends the process (divergence 23); since 154407be the function runs in `%co-run`, which lets no exit out (item 37).  Asked of memory when a coroutine starts (`Fresh`): its binding stack is made and empty,
    each of the 56 can be looked up, and the cells of `*handler-clusters*` and `*co-fns*` are in the globals cache.
 
-   `CoMidEx.lean` shows the memory of `CoEx.lean` has all of that, and the coroutine of `ex_weave` now runs the real saves, bindings and unbindings; only
-   instructions 13770 to 14551 are a branch.  **As first committed (7066b424) `mid_ok` said nothing**:
+   `CoMidEx.lean` shows the memory of `CoEx.lean` has all of that, and the coroutine of `ex_weave` now runs the real saves, bindings and unbindings; at first
+   instructions 13770 to 14551 were a branch there; since item 38 only `%co-run` is a stand-in.  **As first committed (7066b424) `mid_ok` said nothing**:
    it wanted the multiple-value count, a word of the calling convention, to be the coroutine's own.  Making the example showed it.
 
 37. **Moved to modus main 154407be** (2026-12-24; before, 160d7a6b), which has the correction of divergence 23.  The translator is the same file.  The image has
@@ -819,6 +819,20 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    `tools/fnlit.py` had two mistakes that this image showed, neither in a proof: it took a dump's instructions to be in the order of their addresses (a closure can be
    translated before its function), and it could take the operand of a call for a distance.  `imgcheck` refused both tables.
+
+38. **The `progv` around the call of `%co-run`** (2026-12-24; `CoProgv.lean`, tables `CoProgvBody.lean` by `tools/coprogv.sh`).  `body_ok`: **`BodyOk` holds if
+   `%co-run` does what `RunOk` asks.**  So `progv` with its handler (13770 to 13923) is transparent: it finds `*per-computation-specials*` NIL, saves, sets and
+   restores nothing, and keeps the function's value and the multiple values.  `%co-run` is to end the run, switch away for good, or return a value with its
+   bindings undone, and **not to longjmp to either handler over it**.  Proved with it: the calls of LENGTH, MAKE-LIST (whose argument count is 255: a list), `%PROGV-SAVE`,
+   `%PROGV-SET` and `%PROGV-RESTORE` for an empty list.
+
+   New in the evaluator (`Sym.lean`): a summary says what the argument-count word holds at the call (`na`), and a slot can be set from a register nobody knows.
+
+   Not followed: the way of an error (13924 to 14551), which `%co-run` never takes by `RunOk`; and a `*per-computation-specials*` that is not NIL.
+   `imgcheck` compares the stretches and the eight new bodies too.  It refused four of them at first: `tools/fnlit.py` wrote `.other` for four instructions it did not know, and an
+   indexed read of the frame as one of an array, all on ways no proof takes.
+
+   In the example (`CoRunEx.lean`) all of this is the image's code; `%co-run` is a stand-in that returns NIL.
 
 The image has no instruction left without a spec.
 

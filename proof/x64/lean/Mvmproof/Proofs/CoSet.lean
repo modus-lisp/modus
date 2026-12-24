@@ -19,7 +19,7 @@ def gsetS : Summ where
   cs := [.eq (.x 0) (.k kv), .inv 0 (.mem 0) (.k 0), .inv 4 (.mem 0) (.k 0)]
   need := 4000
 /-- `(%gv-set-c '*co-value* v slot)`. -/
-def gsetCS : Summ := { gsetS with n := 3, need := 5000 }
+def gsetCS : Summ := { gsetS with n := 3, na := 3, need := 5000 }
 
 def lg1 : List (Nat × Summ) := [(dynbAddr, dynbS), (gvCell, cellHS)]
 def lg2 : List (Nat × Summ) := [(gvSet, gsetS)]

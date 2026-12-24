@@ -95,16 +95,16 @@ theorem set_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.
     exact { H with r := hr _ fun v h => by simp only [kF, inReg_ns id]; rcases h with rfl | h <;> simp [*] }
 
 theorem slotSet_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n A.stack.length z) {i r : Nat}
-    (hb : F.body[pc]? = some (.fr (.slotSet i r))) (ir : inReg r = true) (hi : i < s.sl.length) {x : T} (hx : gr s.r r = some x) :
-    Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with sl := s.sl.set i (some x) } := by
-  have ⟨ka, ra⟩ := H.r _ _ hx
+    (hb : F.body[pc]? = some (.fr (.slotSet i r))) (ir : inReg r = true) (hi : i < s.sl.length) :
+    Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with sl := s.sl.set i (gr s.r r) } := by
   refine ⟨_, K, ?_, fun R hR => .fr hF hz hb (inReg_ok ir).1 (by simp [usesF]) (by simp only [stepF, H.len ▸ hi, if_true]; rfl) hR⟩
   exact { H with
     len := by rw [List.length_set]; exact H.len
     sl := fun j y h => by
       show (if j = i then known K A.s r else A.slot j) = _
       rcases gr_set h with ⟨rfl, h'⟩ | ⟨hne, h'⟩
-      · cases h'; simp [known, ka, ra]
+      · have ⟨ka, ra⟩ := H.r _ _ h'
+        simp [known, ka, ra]
       · rw [if_neg hne]; exact H.sl _ _ h' }
 
 theorem enter_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n A.stack.length z) {np : Nat}
@@ -228,7 +228,7 @@ theorem winSt_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits 
 
 theorem call_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok ρ A0.sb) (W : ∀ y, CcW A0.sb.fs y → E.O y) {g : Nat} {S : Summ}
     (hb : F.body[pc]? = some (.call g)) (hz : frameBytes F.n + 8 * A.stack.length + 40 + (8 + S.need) ≤ z) (SU : SumOk E P gc Λ g S) (hn : S.n ≤ 4)
-    (hna : s.na = some (.k (UInt64.ofNat S.n))) (h19 : gr s.r 19 = some (.k nilWord)) (ha : (List.range 19).all (fun i => (s.arg S.n i).isSome) = true)
+    (hna : s.na = some (.k (UInt64.ofNat S.na))) (h19 : gr s.r 19 = some (.k nilWord)) (ha : (List.range 19).all (fun i => (s.arg S.n i).isSome) = true)
     {e : T} (he : e.w ρ = (S.res.sub1 (s.args S.n) s.m).w ρ) (hc : ∀ c ∈ S.cs.map (·.sub1 (s.args S.n) s.m), c.holds ρ E gc A0.sb.fs) :
     Goes E P gc f z ρ A0 F.n pc A K (pc + 1)
       { s with r := [none, none, none, none, gr s.r 4, none, none, none, none, none, none, none, none, none, none, none, some e, gr s.r 17, gr s.r 18, gr s.r 19],
@@ -465,14 +465,13 @@ theorem step_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
         exact set_goes hF H hz hb hi (.inr ⟨j, rfl, hx, rfl⟩)
       · cases hs
     case slotSet j r =>
-      simp only [Sy.step, Option.bind_eq_bind, Option.bind_eq_some_iff] at hs
-      obtain ⟨x, hx, hs⟩ := hs
+      simp only [Sy.step] at hs
       split at hs
       · rename_i hi
         simp only [Bool.and_eq_true, decide_eq_true_eq] at hi
         simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hs
         obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hs
-        exact slotSet_goes hF H hz hb hi.1 hi.2 hx
+        exact slotSet_goes hF H hz hb hi.1 hi.2
       · cases hs
     case enter np =>
       simp only [Sy.step] at hs
@@ -590,8 +589,8 @@ theorem gr_none {l : List (Option T)} (h : ∀ i : Nat, l[i]? = none ∨ l[i]? =
   unfold gr at hg; rcases h v with h | h <;> rw [h] at hg <;> cases hg
 
 theorem Rep1.enter {A : Act} {m : Nat} (hm : m ≤ 4) (h0 : A.stack = []) (hr : ∀ i, i < m ∨ i = 17 ∨ i = 18 → K i = false ∧ A.s.reg i = (ρ.x i).1)
-    (k19 : K 19 = false) (r19 : A.s.reg 19 = nilWord) (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = UInt64.ofNat m)
-    (hM : ∀ y : UInt64, ¬ CcW A.sb.fs y → A.s.mem y.toNat = (ρ.m 0).2 y.toNat) : Rep1 ρ A F.n (Sy.enter F m) A K where
+    (k19 : K 19 = false) (r19 : A.s.reg 19 = nilWord) {k : Nat} (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = UInt64.ofNat k)
+    (hM : ∀ y : UInt64, ¬ CcW A.sb.fs y → A.s.mem y.toNat = (ρ.m 0).2 y.toNat) : Rep1 ρ A F.n (Sy.enter F m k) A K where
   r := fun v e h => by
     simp only [Sy.enter, gr, List.getElem?_map] at h
     by_cases hv : v < 20
@@ -617,10 +616,11 @@ theorem Rep1.enter {A : Act} {m : Nat} (hm : m ≤ 4) (h0 : A.stack = []) (hr : 
   w := rfl
   sb := rfl
 
-theorem SumOk.of_run {g : Nat} (hF : P.fn g = some F) {sum : Nat → Option Summ} (SU : ∀ g S, sum g = some S → SumOk E P gc Λ g S)
-    {h : List (T × T)} {m fuel : Nat} {or : List Bool} {S : Summ} (hs : Sy.summ h sum F m fuel or = some S) : SumOk E P gc Λ g S := by
+/-- With `k` in the nargs word. -/
+theorem SumOk.of_runK {g : Nat} (hF : P.fn g = some F) {sum : Nat → Option Summ} (SU : ∀ g S, sum g = some S → SumOk E P gc Λ g S)
+    {h : List (T × T)} {m fuel : Nat} {or : List Bool} {k : Nat} {S : Summ} (hs : Sy.summ h sum F m fuel or k = some S) : SumOk E P gc Λ g S := by
   unfold Sy.summ at hs
-  generalize hq : Sy.run h sum F fuel 0 (Sy.enter F m) or = q at hs
+  generalize hq : Sy.run h sum F fuel 0 (Sy.enter F m k) or = q at hs
   obtain ⟨pc, s, cs, w⟩ := q
   dsimp only at hs
   split at hs
@@ -642,13 +642,16 @@ theorem SumOk.of_run {g : Nat} (hF : P.fn g = some F) {sum : Nat → Option Summ
     · cases hs
   · cases hs
 
+theorem SumOk.of_run {g : Nat} (hF : P.fn g = some F) {sum : Nat → Option Summ} (SU : ∀ g S, sum g = some S → SumOk E P gc Λ g S)
+    {h : List (T × T)} {m fuel : Nat} {or : List Bool} {S : Summ} (hs : Sy.summ h sum F m fuel or = some S) : SumOk E P gc Λ g S := .of_runK hF SU hs
+
 /-- A summary in other words: the conditions give the old ones, and the result and the memory are the same under them. -/
 theorem SumOk.of_eq {g : Nat} {S S' : Summ} (h : SumOk E P gc Λ g S) (hn : S'.n = S.n) (hz : S.need ≤ S'.need)
     (hc : ∀ (ρ : Val) (b : Bases), Λ.Ok ρ b → (∀ c ∈ S'.cs, c.holds ρ E gc b.fs) → (∀ c ∈ S.cs, c.holds ρ E gc b.fs) ∧ S.res.w ρ = S'.res.w ρ ∧
-      ∀ y : UInt64, ¬ CcW b.fs y → S.m.mm ρ y.toNat = S'.m.mm ρ y.toNat) : SumOk E P gc Λ g S' := by
+      ∀ y : UInt64, ¬ CcW b.fs y → S.m.mm ρ y.toNat = S'.m.mm ρ y.toNat) (hk : S'.na = S.na := by rfl) : SumOk E P gc Λ g S' := by
   intro ρ A K z h0 hhd hz' hr k19 r19 Gs hna hM W hcs
   obtain ⟨c1, c2, c3⟩ := hc ρ _ Gs hcs
-  rw [hn] at hr hna
+  rw [hn] at hr; rw [hk] at hna
   obtain ⟨s1, K1, a, b, c, d, e⟩ := h ρ A K z h0 hhd (by omega) hr k19 r19 Gs hna hM W c1
   exact ⟨s1, K1, a, b, c.trans c2, d, fun y hy => (e y hy).trans (c3 y hy)⟩
 

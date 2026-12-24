@@ -19,15 +19,17 @@ def bindCh : Nat → List Row → Nat → Bool
 /-- The specials `%co-entry` reads itself. -/
 def kh : UInt64 := 496030038
 def kf : UInt64 := 705815946
-/-- The keys: those the coroutine binds, and the two. -/
-def keys : List UInt64 := kh :: kf :: saves.map (·.key)
+/-- `*per-computation-specials*`. -/
+def kp : UInt64 := 830243598
+/-- The keys: those the coroutine binds, and the three. -/
+def keys : List UInt64 := kh :: kf :: kp :: saves.map (·.key)
 
 theorem ch_saves : saveCh 1021 116 saves 6846 = true := by decide +kernel
 theorem ch_binds : bindCh 6849 binds 13770 = true := by decide +kernel
 theorem ch_unbinds : bindCh 14571 unbinds 21884 = true := by decide +kernel
 theorem k_binds : ∀ r ∈ binds, r.key ∈ keys := by decide +kernel
 theorem k_unbinds : unbinds.map (·.key) = (binds.map (·.key)).reverse := by decide +kernel
-theorem k_saves : ∀ r ∈ saves, r.key ∈ keys := fun _ h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_map_of_mem h))
+theorem k_saves : ∀ r ∈ saves, r.key ∈ keys := fun _ h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_map_of_mem h)))
 theorem n_binds : (binds.map (·.key)).length = 56 := by decide +kernel
 theorem n_saves : saves.length = 56 := by decide +kernel
 

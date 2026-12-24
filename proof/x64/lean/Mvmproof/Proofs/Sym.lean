@@ -106,7 +106,7 @@ bases and what the kernel was asked too, and the memory is `S.m` but for the cal
 def SumOk (E : Env) (P : Prog) (gc : Bool) (Λ : Amb) (g : Nat) (S : Summ) : Prop :=
   ∀ (ρ : Val) (A : Act) (K : Nat → Bool) (z : Nat), A.stack = [] → A.hd = A.hd0 → S.need ≤ z →
     (∀ i, i < S.n ∨ i = 17 ∨ i = 18 → K i = false ∧ A.s.reg i = (ρ.x i).1) → K 19 = false → A.s.reg 19 = nilWord →
-    Λ.Ok ρ A.sb → readZ A.s.mem (A.sb.fs + nargsA) 4 = UInt64.ofNat S.n →
+    Λ.Ok ρ A.sb → readZ A.s.mem (A.sb.fs + nargsA) 4 = UInt64.ofNat S.na →
     (∀ y : UInt64, ¬ CcW A.sb.fs y → A.s.mem y.toNat = (ρ.m 0).2 y.toNat) →
     (∀ y : UInt64, CcW A.sb.fs y → E.O y) →
     (∀ c ∈ S.cs, c.holds ρ E gc A.sb.fs) →

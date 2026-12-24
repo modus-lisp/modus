@@ -497,11 +497,29 @@
    must not park (see *PARK-SAFEPOINTS*)."
   (emit-ir :raw-mark))
 
+(defun %mlog-address-form-p (form)
+  "True of a %MLOG-PUSH-FORM / %MLOG-POP-FORM address: the uninterned variable
+   MLN..., or it plus or minus a literal."
+  (if (consp form)
+      (and (symbolp (car form)) (consp (cdr form)) (integerp (caddr form))
+           (or (string= (symbol-name (car form)) "%FIXNUM-+")
+               (string= (symbol-name (car form)) "%FIXNUM--"))
+           (symbolp (cadr form))
+           (%mlog-address-form-p (cadr form)))
+      (and form (symbolp form) (null (symbol-package form))
+           (let ((name (symbol-name form)))
+             (and (> (length name) 3) (string= (subseq name 0 3) "MLN"))))))
+
 (defun %absolute-addr-form-p (form)
   "True when FORM is an address the collector cannot move: a literal integer,
    a constant, or a literal base of at least #x10000000 (the low block, the
-   per-thread window) plus an offset -- the MV-buffer expansions' shape."
+   per-thread window) plus an offset -- the MV-buffer expansions' shape -- or
+   the main binding log's next-free word (%MLOG-PUSH-FORM's MLN variable), which
+   points into a fixed block.  Counted as raw, that one kept the loops of every
+   function that binds a special from parking, and a worker spinning in one held
+   main's collection up for good (test/stw-spinning-worker.lisp, arm (d))."
   (or (integerp form)
+      (%mlog-address-form-p form)
       (and (symbolp form) form (constantp form))
       (and (consp form) (symbolp (car form)) (string= (symbol-name (car form)) "+")
            (or (and (integerp (cadr form)) (>= (cadr form) #x10000000))

@@ -3,7 +3,8 @@
 
   verify-report.py <report.bin> [--hostkey FILE | --hostkey-hex HEX | --hostkey-b64 BLOB | --report-data HEX]
                    [--measurement HEX] [--chip-id HEX] [--vcek CERT.pem|DER] [--chain CHAIN.pem]
-                   [--host-data HEX] [--min-tcb HEX] [--unbound-vcek yes]
+                   [--host-data HEX] [--min-tcb HEX] [--ark-sha256 HEX]
+                   [--unbound-vcek yes] [--no-signature yes]
 
 Checks, each printed and any failure fatal:
   * report_data == SHA-512 of the 32 raw Ed25519 host public key bytes, given as
@@ -22,7 +23,9 @@ Checks, each printed and any failure fatal:
     TEE, SNP and microcode SPLs) == the report's chip_id and reported_tcb.  Without it any AMD
     chip's key could sign a report naming ours.  --unbound-vcek yes skips it, for tests whose
     signer is a key of our own.
-  * reported_tcb >= --min-tcb in every component byte (Milan/Genoa layout: byte 0 boot loader,
+  * the chain's root is --ark-sha256 (of its public key), not merely self-signed
+  * a signature is required: no --vcek is a FAIL unless --no-signature yes says it is on purpose
+  * reported_tcb and launch_tcb >= --min-tcb in every component byte (Milan/Genoa layout: byte 0 boot loader,
     1 TEE, 6 SNP, 7 microcode; the report's own little-endian u64)
 Prints chip_id, TCBs and policy so a KDS VCEK fetch can be scripted from them.
 """
@@ -58,7 +61,10 @@ def vcek_binding(cert, rep):
 def main():
     a=sys.argv[1:]; rep=open(a[0],'rb').read(); opts={}
     i=1
-    while i<len(a): opts[a[i]]=a[i+1]; i+=2
+    known={'--'+o for o in ('hostkey hostkey-hex hostkey-b64 report-data measurement chip-id vcek chain host-data min-tcb ark-sha256 unbound-vcek no-signature').split()}
+    while i<len(a):
+        if a[i] not in known or i+1>=len(a) or a[i] in opts: print("bad, repeated or valueless option:",a[i]); print("VERDICT FAIL"); sys.exit(2)
+        opts[a[i]]=a[i+1]; i+=2
     assert len(rep)>=1184, f"report is {len(rep)} bytes, expected 1184"
     print(f"version {u32(rep,0)} guest_svn {u32(rep,4)} policy {u64(rep,8):#x} vmpl {u32(rep,0x30)} sig_algo {u32(rep,0x34)} signed_by {['VCEK','VLEK','?','?','?','?','?','none'][(u32(rep,0x48)>>2)&7]}")
     print(f"current_tcb {u64(rep,0x38):#018x} reported_tcb {u64(rep,0x180):#018x} committed_tcb {u64(rep,0x1E0):#018x} launch_tcb {u64(rep,0x1F0):#018x}")
@@ -79,6 +85,8 @@ def main():
         mt=struct.pack('<Q',int(opts['--min-tcb'],16)); rt=rep[0x180:0x188]
         tok=all(rt[k]>=mt[k] for k in (0,1,6,7))
         print("reported_tcb >= min_tcb (%s):" % opts['--min-tcb'], tok); ok&=tok
+        lt=rep[0x1F0:0x1F8]; tok=all(lt[k]>=mt[k] for k in (0,1,6,7))
+        print("launch_tcb >= min_tcb:", tok); ok&=tok
     hk=None
     if '--hostkey' in opts: hk=open(opts['--hostkey'],'rb').read()
     if '--hostkey-hex' in opts: hk=bytes.fromhex(opts['--hostkey-hex'])
@@ -116,6 +124,10 @@ def main():
                     return True
                 except Exception as e: return False
             cok = rsa_pss_ok(ark, ark) and rsa_pss_ok(ark, ask) and rsa_pss_ok(ask, cert) and cert.issuer==ask.subject and ask.issuer==ark.subject
+            if '--ark-sha256' in opts:
+                from cryptography.hazmat.primitives import serialization as ser
+                got=hashlib.sha256(ark.public_key().public_bytes(ser.Encoding.DER,ser.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
+                print("the root is the pinned ARK:", got==opts['--ark-sha256'].lower()); ok&=got==opts['--ark-sha256'].lower()
             print("signing key <- ASK/ASVK <- ARK chain:", cok, "| ARK", ark.subject.rfc4514_string()); ok&=cok
         if opts.get('--unbound-vcek')=='yes': print("VCEK is this chip's at this TCB: NOT CHECKED (--unbound-vcek)")
         else:
@@ -126,6 +138,7 @@ def main():
         try:
             cert.public_key().verify(encode_dss_signature(r,s), rep[:0x2A0], ec.ECDSA(hashes.SHA384())); print("signature (VCEK/VLEK): valid")
         except Exception as e: print("signature (VCEK/VLEK): INVALID", e); ok=False
-    else: print("VCEK signature: not checked (no --vcek)")
+    else:
+        print("VCEK signature: not checked (no --vcek)"); ok&=opts.get('--no-signature')=='yes'
     print("VERDICT", "PASS" if ok else "FAIL"); sys.exit(0 if ok else 1)
 if __name__=='__main__': main()

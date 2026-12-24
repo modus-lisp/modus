@@ -40,6 +40,7 @@ def synthetic_report(report_data, vmpl, measurement, key=None):
     struct.pack_into('<I',r,0x30,vmpl); struct.pack_into('<I',r,0x34,1)
     r[0x50:0x90]=report_data; r[0x90:0xC0]=measurement
     r[0x1A0:0x1E0]=bytes(range(64))
+    r[0x160:0x180]=b'\xff'*32   # REPORT_ID_MA: no migration agent, as the PSP writes it
     if key is None: r[0x2A0:0x2A0+144]=b'\x5a'*144
     else:
         from cryptography.hazmat.primitives.asymmetric import ec

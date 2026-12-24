@@ -3,7 +3,7 @@
 
   verify-report.py <report.bin> [--hostkey FILE | --hostkey-hex HEX | --hostkey-b64 BLOB | --report-data HEX]
                    [--measurement HEX] [--chip-id HEX] [--vcek CERT.pem|DER] [--chain CHAIN.pem]
-                   [--host-data HEX] [--min-tcb HEX]
+                   [--host-data HEX] [--min-tcb HEX] [--unbound-vcek yes]
 
 Checks, each printed and any failure fatal:
   * report_data == SHA-512 of the 32 raw Ed25519 host public key bytes, given as
@@ -15,14 +15,46 @@ Checks, each printed and any failure fatal:
   * ECDSA P-384 signature over bytes 0..0x2A0 with the VCEK (if given);
     r and s are 72-byte little-endian fields at 0x2A0 / 0x2E8.
   * host_data (32 bytes at 0xC0) == --host-data (the attested builder: SHA-256 of the release archive)
-  * always: policy DEBUG (bit 19) off, VMPL 0, signed by a VCEK with ECDSA P-384 (algo 1)
+  * always: policy DEBUG (bit 19) and MIGRATE_MA (bit 18) off, no migration agent
+    (REPORT_ID_MA all ones), VMPL 0, signed by a VCEK with ECDSA P-384 (algo 1)
+  * always: the measurement is not `revoked' in scripts/release-pins.txt
+  * the VCEK is THIS chip's at THIS TCB: AMD's certificate extensions (hwID, and the boot loader,
+    TEE, SNP and microcode SPLs) == the report's chip_id and reported_tcb.  Without it any AMD
+    chip's key could sign a report naming ours.  --unbound-vcek yes skips it, for tests whose
+    signer is a key of our own.
   * reported_tcb >= --min-tcb in every component byte (Milan/Genoa layout: byte 0 boot loader,
     1 TEE, 6 SNP, 7 microcode; the report's own little-endian u64)
 Prints chip_id, TCBs and policy so a KDS VCEK fetch can be scripted from them.
 """
-import sys, struct, hashlib
+import sys, os, struct, hashlib
 def u32(b,o): return struct.unpack_from('<I',b,o)[0]
 def u64(b,o): return struct.unpack_from('<Q',b,o)[0]
+PINS=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','..','scripts','release-pins.txt')
+def revoked():
+    r={}
+    for l in open(PINS):
+        f=l.split(None,2)
+        if f and f[0]=='revoked': r[bytes.fromhex(f[1])]=f[2].strip()
+    return r
+# AMD's VCEK extensions ("VCEK Certificate and KDS Interface Specification", table 8), and the
+# byte of the report's reported_tcb each SPL is (Milan / Genoa layout)
+OID='1.3.6.1.4.1.3704.1.'
+SPLS=((OID+'3.1',0,'boot loader'),(OID+'3.2',1,'TEE'),(OID+'3.3',6,'SNP'),(OID+'3.8',7,'microcode'))
+def der_int(v):
+    if len(v)<3 or v[0]!=2 or v[1]!=len(v)-2: raise ValueError('not a DER INTEGER: '+v.hex())
+    return int.from_bytes(v[2:],'big')
+def vcek_binding(cert, rep):
+    """None when CERT is the VCEK of the report's chip at its reported TCB, else what differs."""
+    x={e.oid.dotted_string:getattr(e.value,'value',b'') for e in cert.extensions}
+    hw=x.get(OID+'4')
+    if hw is None: return 'the certificate has no hwID extension'
+    if len(hw)==66 and hw[:2]==b'\x04\x40': hw=hw[2:]
+    if hw!=rep[0x1A0:0x1E0]: return 'the certificate is chip '+hw.hex()[:16]+'..., not the report\'s'
+    for oid,byte,name in SPLS:
+        if oid not in x: return 'the certificate has no %s SPL'%name
+        v=der_int(x[oid])
+        if v!=rep[0x180+byte]: return '%s SPL %d in the certificate, %d in the report'%(name,v,rep[0x180+byte])
+    return None
 def main():
     a=sys.argv[1:]; rep=open(a[0],'rb').read(); opts={}
     i=1
@@ -35,6 +67,9 @@ def main():
     print("report_data", rd.hex()); print("measurement", meas.hex())
     ok=True
     dbg=(u64(rep,8)>>19)&1; print("policy debug off:", dbg==0); ok&=dbg==0
+    pol=u64(rep,8); ma=((pol>>18)&1)==0 and rep[0x160:0x180]==b'\xff'*32
+    print("no migration agent:", ma); ok&=ma
+    why=revoked().get(meas); print("measurement not revoked:", why is None, why or ''); ok&=why is None
     print("vmpl 0:", u32(rep,0x30)==0); ok&=u32(rep,0x30)==0
     sb=(u32(rep,0x48)>>2)&7; print("signed by a VCEK, ECDSA P-384:", sb==0 and u32(rep,0x34)==1); ok&=(sb==0 and u32(rep,0x34)==1)
     if '--host-data' in opts:
@@ -82,6 +117,11 @@ def main():
                 except Exception as e: return False
             cok = rsa_pss_ok(ark, ark) and rsa_pss_ok(ark, ask) and rsa_pss_ok(ask, cert) and cert.issuer==ask.subject and ask.issuer==ark.subject
             print("signing key <- ASK/ASVK <- ARK chain:", cok, "| ARK", ark.subject.rfc4514_string()); ok&=cok
+        if opts.get('--unbound-vcek')=='yes': print("VCEK is this chip's at this TCB: NOT CHECKED (--unbound-vcek)")
+        else:
+            try: why=vcek_binding(cert,rep)
+            except Exception as e: why=str(e)
+            print("VCEK is this chip's at this TCB:", why is None, why or ''); ok&=why is None
         r=int.from_bytes(rep[0x2A0:0x2A0+72],'little'); s=int.from_bytes(rep[0x2E8:0x2E8+72],'little')
         try:
             cert.public_key().verify(encode_dss_signature(r,s), rep[:0x2A0], ec.ECDSA(hashes.SHA384())); print("signature (VCEK/VLEK): valid")

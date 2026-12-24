@@ -138,6 +138,26 @@ chip_id/TCB against the VCEK, debug off, VMPL 0; plus MEASUREMENT == the builder
 `H`, REPORT_DATA == SHA-512(manifest), chip_id, reported TCB >= a minimum) and, independently,
 `test/snp/verify-report.py --host-data H --min-tcb T`.
 
+**A release is checked from a modus checkout: `scripts/release-verify.sh DIR NAME`** (2026-12-24).
+What it trusts -- the builder's measurement, `H`, the chip, the minimum TCB, and the revoked
+measurements -- is `scripts/release-pins.txt`, here.  The script releases used to ship read all of
+them from the release's own directory, so a release altered to name a withdrawn builder passed.
+`verify-report.py` now also requires the VCEK to be that chip's at that TCB (AMD's certificate
+extensions), no migration agent, and a measurement that is not revoked.
+`test/snp/release-verify-test.sh` holds it to that with altered releases.  A new release adds its
+`release` line (and a new builder its `builder` line) before it is published.
+
+**Known gap: injected #VC exceptions (found in review 2026-12-24; not demonstrated against us).**
+Our guests run with SEV_FEATURES = SNPActive only, so the hypervisor may inject any exception,
+#VC included, at any instruction (the WeSee attack, IEEE S&P 2024).  `ASSEMBLE-VC-HANDLER`
+(boot/snp-x64.lisp) acts on the exit code it is given without checking that the interrupted
+instruction could have caused it.  A host that can also single-step the guest could plausibly
+disturb the HOST_DATA check or learn a VMPCK while it is in use, and so obtain a report the builder
+did not mean to make.  It applies to every builder up to and including 20261223b's.  The processor's
+own answer, Restricted or Alternate Injection, is not offered by the KVM we run (6.14 offers only
+DebugSwap), so the handler has to do it.  Until then a report is good against anyone but a host
+prepared to mount that attack; reproducing the bytes with SBCL does not depend on it.
+
 **What compiles is the release's compiler (2026-12-23).**  Until fefe5ace, on a modus host
 `mvm-load` did not load `mvm/` or `boot/` (lib/load-mvm.lisp), so the running image's compiler
 compiled the archive's source and an LTS builder reproduced SBCL only for releases whose compiler

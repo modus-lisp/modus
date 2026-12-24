@@ -78,6 +78,8 @@ inductive Ins where
   | call (g : Nat)
   /-- `call-ind Vr`: the function whose tagged address `Vr` holds -/
   | callInd (r : Nat)
+  /-- code made at run time: a call of the function whose address is, at that time, in the linkage cell at `a`.  The cell is the program's own memory -/
+  | callC (a : UInt64)
   | ret
   /-- slice 7's family (`Ext.lean`) -/
   | x (o : XOp)
@@ -353,6 +355,12 @@ structure GenAt (E : Env) (P : Prog) (F : Fn) (pc z : Nat) (B : Act) (K : Nat �
 /-- The activation at the call, its two pushed words unknown to the callee. -/
 def genU (E : Env) (B : Act) (a b : Nat) : Act := genB E.fs B a b (none :: none :: B.stack)
 
+/-- Instruction `i` calls function `g`, as things are now: `g`'s tagged address is in Vq, or its address, untagged, is in the cell. -/
+def Late (E : Env) (P : Prog) (s : S) (K : Nat → Bool) : Ins → Nat → Prop
+  | .callInd q, g => okReg q ∧ K q = false ∧ P.ptr (s.reg q) = some g
+  | .callC a, g => (∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) ∧ P.ptr (readZ s.mem a 8 + 3) = some g
+  | _, _ => False
+
 inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → Bool) → End → Prop
   | op {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) →
       Can E K B.s o → step B.s o = .next s' → (∀ p ∈ pairOf B.s.reg o, E.Lets (tpOf E B.w) B.s.mem p.1 p.2) →
@@ -385,8 +393,8 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | call {f pc z B K R F g s1 K1 w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.ret s1 K1 w) →
       Runs E P f (pc + 1) z (backA B s1 w) (kBack K K1) R → Runs E P f pc z B K R
-  | callInd {f pc z B K R F q g s1 K1 w} : P.fn f = some F → Fits F.n B.stack.length z →
-      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (B.s.reg q) = some g →
+  | callInd {f pc z B K R F i g s1 K1 w} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some i → Late E P B.s K i g →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.ret s1 K1 w) →
       Runs E P f (pc + 1) z (backA B s1 w) (kBack K K1) R → Runs E P f pc z B K R
   | x {f pc z B K R F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.x o) →
@@ -448,8 +456,8 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | callT {f pc z B K F g d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.thr d s Kt B' KB w) →
       Runs E P f pc z B K (.thr d s Kt B K w)
-  | callIndT {f pc z B K F q g d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
-      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (B.s.reg q) = some g →
+  | callIndT {f pc z B K F i g d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some i → Late E P B.s K i g →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.thr d s Kt B' KB w) →
       Runs E P f pc z B K (.thr d s Kt B K w)
   | coldT {f pc z B K F pre g post t D B1 K1 d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
@@ -526,8 +534,8 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   /-- the run ends in the callee -/
   | callX {f pc z B K F g R} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) R → R.over = true → Runs E P f pc z B K R
-  | callIndX {f pc z B K F q g R} : P.fn f = some F → Fits F.n B.stack.length z →
-      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (B.s.reg q) = some g →
+  | callIndX {f pc z B K F i g R} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some i → Late E P B.s K i g →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) R → R.over = true → Runs E P f pc z B K R
   | coldX {f pc z B K F pre g post t D B1 K1 R} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z →
@@ -568,8 +576,8 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   /-- the callee switched away; its caller has armed no handler -/
   | callA {f pc z B K F g a M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) → B.hd = B.hd0 →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.away a M B' KB w) → Runs E P f pc z B K (.away a M B K w)
-  | callIndA {f pc z B K F q g a M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
-      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (B.s.reg q) = some g → B.hd = B.hd0 →
+  | callIndA {f pc z B K F i g a M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some i → Late E P B.s K i g → B.hd = B.hd0 →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.away a M B' KB w) → Runs E P f pc z B K (.away a M B K w)
   | coldA {f pc z B K F pre g post t D B1 K1 a M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z → B.hd = B.hd0 →
@@ -656,6 +664,8 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .fr o => HasAt code i (emitF o) j
   | .call g => ∃ off : Int, -2 ^ 25 ≤ off ∧ off < 2 ^ 25 ∧ (i : Int) + off = ent g ∧ HasAt code i [eBl off] j
   | .callInd r => HasAt code i (callIndT r) j
+  | .callC a => ∃ off : Int, -2 ^ 20 ≤ off ∧ off < 2 ^ 20 ∧ (((base + 4 * i) / 4096 : Nat) : Int) + off = (a.toNat / 4096 : Nat) ∧ a.toNat % 8 = 0 ∧
+      HasAt code i (callCT off a.toNat) j
   | .ret => HasAt code i retT j
   | .x o => HasAt code i (emitX o) j
   | .f o => HasAt code i (emitFp o) j

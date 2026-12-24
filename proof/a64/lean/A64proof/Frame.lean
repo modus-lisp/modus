@@ -82,4 +82,10 @@ def callIndT (r : Nat) : List UInt32 :=
   (ensureSrc r 16).1 ++ [eMovz 17 15 0, eAndReg 17 (ensureSrc r 16).2 17, eSubsImm 31 17 3, eBcondTo 1 3,
     eSubImm 16 (ensureSrc r 16).2 3, eBTo 2, eSvc 0x511, eBlr 16]
 
+/-- `ADRP Xd` over `off` pages -/
+def eAdrp (d : Nat) (off : Int) : UInt32 := enc (0x90000000 + (off % 2 ^ 21).toNat % 4 * 0x20000000 + (off % 2 ^ 21).toNat / 4 * 32 + d)
+
+/-- A call through the linkage cell at `a`, `off` pages from the call's own. -/
+def callCT (off : Int) (a : Nat) : List UInt32 := [eAdrp 16 off, eLdr 16 16 (a % 4096), eBlr 16]
+
 end A64proof

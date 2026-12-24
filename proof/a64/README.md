@@ -186,6 +186,11 @@ code, and **no page the JIT made has been checked yet**: that needs its calls an
 The words are the translator's (`gen/templates17.txt`, 9,840 templates, none different; 300 with one bit changed, all caught).  In the example, every bit changed in a
 word of a function is refused, and so are a wrong register, one register for two slots, and a slot-cache copy that is not one.
 
+**Calls through linkage cells, as the JIT makes them, are proved** (`Ins.callC`, `Late`, `callC_ok`), same axioms.  The call reads the callee's address from a cell, which is
+memory of the program's.  So `Runs` says: the function called is the one whose address the cell holds at that moment, and a redefinition, which stores another address there, is
+a store like any other.  `Proofs/Instance6.lean` runs such a program: two calls through one cell, a store between them, two functions.  The words are the translator's
+as the page patcher fills them in (`gen/templates18.txt`, 3,360 call sites, none different; 300 with one bit changed, all caught; 3,515 distinct words decode as objdump says).
+
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
 the proved emitters and compares them with the words of the finished file.  `Img.placedB_sound` (`Check.lean`, same axioms)
@@ -215,7 +220,8 @@ What that does not say:
   `imgcheck` compares each `fn-addr`'s word with its function's entry (10,033 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
 - The numbers are for one build.  What the translator emits only at run time, for the JIT, is not in it.  Registers that stand for frame slots
-  (`*a64-homes*`) have a proof but no checked page; calls through linkage cells, constants through the vector, addresses filled in later and tail calls have no proofs.
+  (`*a64-homes*`) have a proof but no checked page; so have calls through linkage cells;
+  constants through the vector and addresses filled in later have no proofs.  Tail calls have none and need none: nothing turns them on.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

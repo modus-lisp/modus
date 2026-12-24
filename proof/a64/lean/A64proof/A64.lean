@@ -145,6 +145,8 @@ inductive I where
   | ldpPost (t t2 n : Nat) (off : Int)
   /-- ADR Xd: the address of this instruction plus `off` bytes -/
   | adr (d : Nat) (off : Int)
+  /-- ADRP Xd: the page of this instruction (4096 bytes), `off` pages on -/
+  | adrp (d : Nat) (off : Int)
   /-- LSLV: Xn << (Xm mod 64) -/
   | lslv (d n m : Nat)
   /-- BR Xn (but not `br x17`, which only a context switch has: `Kernel.lean`); BLR Xn -/
@@ -265,6 +267,8 @@ def decode (w : Nat) : Option I :=
   else if fld w 22 10 = 0b1010100100 then some (.stp d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
   -- ADR: 0 immlo 10000 immhi Rd
   else if fld w 31 1 = 0 ∧ fld w 24 5 = 0b10000 then some (.adr d (sext (fld w 5 19 * 4 + fld w 29 2) 21))
+  -- ADRP: 1 immlo 10000 immhi Rd
+  else if fld w 31 1 = 1 ∧ fld w 24 5 = 0b10000 then some (.adrp d (sext (fld w 5 19 * 4 + fld w 29 2) 21))
   -- LSLV: 10011010110 Rm 001000 Rn Rd
   else if fld w 21 11 = 0b10011010110 ∧ fld w 10 6 = 0b001000 then some (.lslv d n (fld w 16 5))
   -- BR, BLR
@@ -418,6 +422,7 @@ def exec (i : I) (m : A) : A :=
     let a := m.rs n
     ((m4.wz t (read64 m.mem a)).wz t2 (read64 m.mem (a + 8))).ws n (a + UInt64.ofInt off)
   | .adr d off => m4.wz d (m.pc + UInt64.ofInt off)
+  | .adrp d off => m4.wz d (m.pc - m.pc % 4096 + UInt64.ofInt (4096 * off))
   | .lslv d n r => m4.wz d (m.rz n <<< (m.rz r &&& 63))
   | .brr n => { m with pc := m.rz n }
   | .blr n => { m with pc := m.rz n, reg := upd m.reg 30 (m.pc + 4) }

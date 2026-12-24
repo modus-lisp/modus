@@ -47,6 +47,7 @@ def showI (i : I) : String :=
   | .stpPre t t2 n off => s!"stppre {t} {t2} {n} {off}"
   | .ldpPost t t2 n off => s!"ldppost {t} {t2} {n} {off}"
   | .adr d off => s!"adr {d} {off}"
+  | .adrp d off => s!"adrp {d} {off}"
   | .lslv d n r => s!"lslv {d} {n} {r}"
   | .brr n => s!"br {n}"
   | .blr n => s!"blr {n}"

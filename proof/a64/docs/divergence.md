@@ -47,7 +47,8 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
   `FFF8000000000000` on x86.  Of two NaN operands ARM takes a signalling one first, x86 the first one.  A double too large for 64 bits
   signed becomes the largest or smallest integer, and a NaN 0, where x86 gives `8000000000000000` for all; after the fixnum shift that is
   -1 or 0 on ARM and 0 on x86.  Whether the CLI ever truncates such a double without a range check was not looked at.
-- **Tail calls** are not covered; the CLI is built with them off (`*tail-calls*` NIL).  The template finds the
+- **Tail calls** are not covered; the CLI is built with them off (`*tail-calls*` NIL), and nothing turns them on at run time, so the JIT does not get one from its compiler or a pea
+  of this version either.  The template finds the
   saved registers from SP, so it is right only when nothing is pushed.
 - **Trap 0x540's `clone` had `CLONE_SETTLS` in its flags (0x3D0F00) and 0 for the new thread's window**, so the thread started with TPIDR_EL0 at 0.
   Since modus 8c5a6fa7 the flags are 0x350F00 and it starts with its parent's; the proof is of these.  Its first words read its window from memory and set it,

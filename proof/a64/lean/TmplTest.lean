@@ -711,6 +711,7 @@ def fWords (name : String) (a : List Nat) : Option (List UInt32) :=
       | "fpush", [r] => some (emitF (.push r))
       | "fpop", [d] => some (emitF (.pop d))
       | "fcallind", [r] => some (callIndT r)
+      | "fcallc", [pc, a] => some (callCT (((a / 4096 : Nat) : Int) - (pc / 4096 : Nat)) a)
       | "fhmov", [d, s] => some (movHT d s)
       | "fhenter", np :: l => some (prologueT ++ enterHT (pairs l) (np - 4))
       | "fslotref", [d, i] => some (emitF (.slotRef d i))

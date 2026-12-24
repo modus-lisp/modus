@@ -98,6 +98,7 @@ def norm(addr, w, mn, ops):
     if mn == 'br' and a[0] == 'x17': return 'none'      # only a context switch has it
     if mn in ('br', 'blr'): return '%s %d' % (mn, reg(a[0], 0))
     if mn == 'adr': return 'adr %d %d' % (reg(a[0], 0), (lambda d: d - (d >> 63 << 64))((int(a[1].split()[0], 16) - addr) & M))
+    if mn == 'adrp': return 'adrp %d %d' % (reg(a[0], 0), (lambda d: d - (d >> 51 << 52))(((int(a[1].split()[0], 16) >> 12) - (addr >> 12)) & (M >> 12)))
     if mn == 'stp' and ops.endswith('!'):
         m = re.match(r'\[(\w+), #(-?\w+)\]!$', a[2])
         return 'stppre %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(m.group(1), 1), int(m.group(2), 0))

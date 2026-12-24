@@ -35,6 +35,33 @@ theorem dec_adr {off : Int} (h1 : -2 ^ 18 ≤ off) (h2 : off < 2 ^ 18) : decode 
     show fld (0x10000000 + k * 32 + 15) 0 5 = 15 by simp only [fld_def]; omega]
   congr 2; unfold sext; split <;> omega
 
+theorem dec_adrp {off : Int} (h1 : -2 ^ 20 ≤ off) (h2 : off < 2 ^ 20) : decode (eAdrp 16 off).toNat = some (.adrp 16 off) := by
+  unfold eAdrp
+  have h3 : (off % 2 ^ 21).toNat < 2 ^ 21 := by omega
+  have h4 : ((off % 2 ^ 21).toNat : Int) = off % 2 ^ 21 := by omega
+  generalize (off % 2 ^ 21).toNat = k at *
+  obtain ⟨q, r, hr, rfl⟩ : ∃ q r, r < 4 ∧ k = 4 * q + r := ⟨k / 4, k % 4, by omega, by omega⟩
+  rw [show (4 * q + r) % 4 = r by omega, show (4 * q + r) / 4 = q by omega]
+  have hq : q < 2 ^ 19 := by omega
+  have fin : ∀ r < 4, ((4 * q + r : Nat) : Int) = off % 2 ^ 21 → sext (q * 4 + r) 21 = off := fun r _ h => by unfold sext; split <;> omega
+  match r, hr with
+  | 0, _ =>
+    dec1
+    rw [show fld (0x90000000 + 0 * 0x20000000 + q * 32 + 16) 5 19 = q by simp only [fld_def]; omega, show fld (0x90000000 + 0 * 0x20000000 + q * 32 + 16) 29 2 = 0 by simp only [fld_def]; omega,
+      show fld (0x90000000 + 0 * 0x20000000 + q * 32 + 16) 0 5 = 16 by simp only [fld_def]; omega, fin 0 (by omega) h4]
+  | 1, _ =>
+    dec1
+    rw [show fld (0x90000000 + 1 * 0x20000000 + q * 32 + 16) 5 19 = q by simp only [fld_def]; omega, show fld (0x90000000 + 1 * 0x20000000 + q * 32 + 16) 29 2 = 1 by simp only [fld_def]; omega,
+      show fld (0x90000000 + 1 * 0x20000000 + q * 32 + 16) 0 5 = 16 by simp only [fld_def]; omega, fin 1 (by omega) h4]
+  | 2, _ =>
+    dec1
+    rw [show fld (0x90000000 + 2 * 0x20000000 + q * 32 + 16) 5 19 = q by simp only [fld_def]; omega, show fld (0x90000000 + 2 * 0x20000000 + q * 32 + 16) 29 2 = 2 by simp only [fld_def]; omega,
+      show fld (0x90000000 + 2 * 0x20000000 + q * 32 + 16) 0 5 = 16 by simp only [fld_def]; omega, fin 2 (by omega) h4]
+  | 3, _ =>
+    dec1
+    rw [show fld (0x90000000 + 3 * 0x20000000 + q * 32 + 16) 5 19 = q by simp only [fld_def]; omega, show fld (0x90000000 + 3 * 0x20000000 + q * 32 + 16) 29 2 = 3 by simp only [fld_def]; omega,
+      show fld (0x90000000 + 3 * 0x20000000 + q * 32 + 16) 0 5 = 16 by simp only [fld_def]; omega, fin 3 (by omega) h4]
+
 /-! ## The instructions around the call -/
 
 section

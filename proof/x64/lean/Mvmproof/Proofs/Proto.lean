@@ -63,22 +63,66 @@ def Entered (T : Proto ι) (j : ι) (κ : Nat → Ans) (s : Stt) : List Ev → P
     T.I j (a.oput M) (a.reg 12) ∧ (⟨a.fs, a.gs⟩ : Bases) = T.sb j ∧ a.reg 15 = nilWord
   | _ => False
 
+/-- Each time it left, `j` could be entered again. -/
+def Lives (T : Proto ι) (j : ι) (l : List Ev) : Prop := ∀ a r M b, Ev.away a r M b ∈ l → T.live M j
+
 /-- `j`, in which memory was `M0` when it was entered, leaves by the event. -/
 def Leaves (Y : Lay ι) (T : Proto ι) (j : ι) (M0 : Nat → UInt8) : Ev → Prop
   | .away _ r M b => ∃ k va, k ≠ j ∧ T.live M k ∧
     (r 4 = some (read64 M (T.sv k + 0)) ∧ r 3 = some (read64 M (T.sv k + 0x18)) ∧ r 5 = some (read64 M (T.sv k + 0x38)) ∧ r 0 = some (read64 M (T.sv k + 0x28))) ∧
-    r 12 = some va ∧ r 15 = some nilWord ∧ b = T.sb k ∧ T.I k M va ∧ Y.stk j (read64 M (T.sv j + 0)) ∧
+    r 12 = some va ∧ r 15 = some nilWord ∧ b = T.sb k ∧ T.I k M va ∧ (T.live M j → Y.stk j (read64 M (T.sv j + 0))) ∧
     ∀ k', k' ≠ j → (T.live M k' → T.live M0 k') ∧ SameW (T.sv k') M M0
   | _ => True
 
-/-- The contract. -/
-structure Obeys (Y : Lay ι) (T : Proto ι) (P : Prog) (gc : Bool) (D : ι → Strand) (R : ι → (Nat → Ans) → Stt → Ends) (j : ι) : Prop where
-  runs : ∀ κ s, (∀ k, Y.Good j (κ k)) → Entered T j κ s [] → (s.reg 4).toNat = Y.lo j + (D j).z →
+/-- The contract.  A stack that left for good (its `live` is false then) is not entered again, and owes nothing for it.  The first stack, `i0`,
+begins in the state `s0`. -/
+structure Obeys (Y : Lay ι) (T : Proto ι) (P : Prog) (gc : Bool) (D : ι → Strand) (R : ι → (Nat → Ans) → Stt → Ends) (i0 : ι) (s0 : Stt) (j : ι) : Prop where
+  runs : ∀ κ s, (∀ k, Y.Good j (κ k)) → Entered T j κ s [] → (s.reg 4).toNat = Y.lo j + (D j).z → (j = i0 → s = s0) →
     Runs (Y.env j κ) P gc (D j).f 0 (D j).z (s.act (D j).h) spilled (R j κ s)
   /-- `l` is the log at some entry, and `e` the next switch away -/
-  next : ∀ κ s l e l1, (∀ k, Y.Good j (κ k)) → Entered T j κ s [] → (s.reg 4).toNat = Y.lo j + (D j).z → Entered T j κ s l → Next (R j κ s).log l e l1 → e.isAway →
+  next : ∀ κ s l e l1, (∀ k, Y.Good j (κ k)) → Entered T j κ s [] → (s.reg 4).toNat = Y.lo j + (D j).z → (j = i0 → s = s0) → Entered T j κ s l → Lives T j l → Next (R j κ s).log l e l1 → e.isAway →
     Leaves Y T j (memAt κ s l) e
-  stays : ∀ κ s l, (∀ k, Y.Good j (κ k)) → Entered T j κ s [] → (s.reg 4).toNat = Y.lo j + (D j).z → Entered T j κ s l → R j κ s ≠ .off l
+  stays : ∀ κ s l, (∀ k, Y.Good j (κ k)) → Entered T j κ s [] → (s.reg 4).toNat = Y.lo j + (D j).z → (j = i0 → s = s0) → Entered T j κ s l → Lives T j l → R j κ s ≠ .off l
+
+/-- A run with one switch away in it, a system call before that. -/
+structure Once (Y : Lay ι) (T : Proto ι) (P : Prog) (gc : Bool) (d : Strand) (j : ι) (κ : Nat → Ans) (s : Stt) (e : Ends) : Prop where
+  runs : Runs (Y.env j κ) P gc d.f 0 d.z (s.act d.h) spilled e
+  ev : (∃ c M1, e = .off [.call c M1]) ∨ ∃ a r M b c M1, e.log = [.away a r M b, .call c M1] ∧ Leaves Y T j s.mem (.away a r M b) ∧
+    (e = .off [.away a r M b, .call c M1] → Entered T j κ s [.away a r M b, .call c M1] → ¬ T.live M j)
+
+theorem obeys_once {Y : Lay ι} {T : Proto ι} {P : Prog} {gc : Bool} {D : ι → Strand} {R : ι → (Nat → Ans) → Stt → Ends} {i0 : ι} {s0 : Stt} {j : ι}
+    (h : ∀ κ s, (∀ k, Y.Good j (κ k)) → Entered T j κ s [] → (s.reg 4).toNat = Y.lo j + (D j).z → (j = i0 → s = s0) → Once Y T P gc (D j) j κ s (R j κ s)) :
+    Obeys Y T P gc D R i0 s0 j where
+  runs κ s h1 h2 h3 h4 := (h κ s h1 h2 h3 h4).runs
+  next κ s l e l1 h1 h2 h3 h4 hE _ hN ha := by
+    obtain ⟨es, p1, p2, _⟩ := hN
+    rcases (h κ s h1 h2 h3 h4).ev with ⟨c, M1, q⟩ | ⟨a, r, M, b, c, M1, q, lv, -⟩
+    · rw [q] at p2
+      have p2 : e :: l1 <:+ [.call c M1] := p2
+      have := p2.length_le
+      have hl : l1 = [] := List.length_eq_zero_iff.mp (by simpa using this)
+      subst hl
+      have := p2.eq_of_length rfl
+      cases this; exact absurd ha id
+    · rw [q] at p2
+      rcases List.suffix_cons_iff.mp p2 with p2 | p2
+      · cases p2
+        match es, l, p1, hE with
+        | [], _, p1, hE => cases p1; exact absurd hE id
+        | [_], [], _, _ => exact lv
+        | _ :: _ :: _, _, p1, _ => simp at p1
+        | [_], _ :: _, p1, _ => simp at p1
+      · have := p2.length_le
+        have hl : l1 = [] := List.length_eq_zero_iff.mp (by simpa using this)
+        subst hl
+        have := p2.eq_of_length rfl
+        cases this; exact absurd ha id
+  stays κ s l h1 h2 h3 h4 hE hK hR := by
+    rcases (h κ s h1 h2 h3 h4).ev with ⟨c, M1, q⟩ | ⟨a, r, M, b, c, M1, q, lv, hn⟩
+    · rw [q] at hR; cases hR; exact hE
+    · have hl : l = [.away a r M b, .call c M1] := by rw [hR] at q; exact q
+      subst hl
+      exact hn hR hE (hK _ _ _ _ (List.mem_cons_self ..))
 
 /-- A stack not yet begun: its save area's words are its first ones. -/
 def Fresh (Y : Lay ι) (T : Proto ι) (ent obj : Nat → Nat) (D : ι → Strand) (j : ι) (M : Nat → UInt8) : Prop :=
@@ -89,9 +133,10 @@ def Fresh (Y : Lay ι) (T : Proto ι) (ent obj : Nat → Nat) (D : ι → Strand
 structure AtE (Y : Lay ι) (T : Proto ι) (ent obj : Nat → Nat) (D : ι → Strand) (R : ι → Ends) (κ : ι → Nat → Ans) (st : ι → Stt) (hh : ι → Option (List Ev)) (i : ι) (li : List Ev) : Prop where
   on : hh i = some li
   here : Entered T i (κ i) (st i) li
+  kept : Lives T i li
   one : ∀ k lk, hh k = some lk → Entered T k (κ k) (st k) [] ∧ ((st k).reg 4).toNat = Y.lo k + (D k).z
   new : ∀ k, k ≠ i → T.live (memAt (κ i) (st i) li) k → hh k = none → Fresh Y T ent obj D k (memAt (κ i) (st i) li)
-  old : ∀ k, k ≠ i → ∀ lk, T.live (memAt (κ i) (st i) li) k → hh k = some lk → ∃ a r M b l, Next (R k).log lk (.away a r M b) l ∧
+  old : ∀ k, k ≠ i → ∀ lk, T.live (memAt (κ i) (st i) li) k → hh k = some lk → ∃ a r M b l, Next (R k).log lk (.away a r M b) l ∧ Lives T k (.away a r M b :: l) ∧
     SameW (T.sv k) M (memAt (κ i) (st i) li) ∧ Y.stk k (read64 M (T.sv k + 0))
 
 variable {Y : Lay ι} {T : Proto ι} {P : Prog} {gc : Bool} {ent obj : Nat → Nat} {D : ι → Strand} {R : ι → (Nat → Ans) → Stt → Ends} {i0 : ι} {m0 : X}
@@ -99,7 +144,18 @@ variable {Y : Lay ι} {T : Proto ι} {P : Prog} {gc : Bool} {ent obj : Nat → N
 theorem SameW.of (h : ∀ x, Y.O x → M x.toNat = M' x.toNat) (hT : T.Ok Y) (j : ι) : SameW (T.sv j) M M' := fun o ho =>
   read64_agree fun i hi => h _ (hT.sv j o ho i hi)
 
-theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 ≤ Y.hi j ∧ Y.hi j < 2 ^ 64) (K : ∀ j, Obeys Y T P gc D R j)
+theorem Lives.next {T : Proto ι} {j : ι} {w l0 l : List Ev} {a : UInt64} {r : Nat → Option UInt64} {M : Nat → UInt8} {b : Bases} (h : Lives T j l0)
+    (hN : Next w l0 (.away a r M b) l) (lv : T.live M j) : Lives T j (.away a r M b :: l) := by
+  obtain ⟨es, p1, _, n1⟩ := hN
+  intro a' r' M' b' hm
+  rw [p1] at hm
+  rcases List.mem_cons.mp hm with e | hm
+  · cases e; exact lv
+  · rcases List.mem_append.mp hm with hm | hm
+    · exact absurd trivial (n1 _ hm)
+    · exact h _ _ _ _ hm
+
+theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 ≤ Y.hi j ∧ Y.hi j < 2 ^ 64) (K : ∀ j, Obeys Y T P gc D R i0 m0.stt j)
     (e0 : Entered T i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = Y.lo i0 + (D i0).z)
     (fr : ∀ k, k ≠ i0 → T.live m0.mem k → Fresh Y T ent obj D k m0.mem)
     {κ : ι → Nat → Ans} {st : ι → Stt} (hκ : ∀ j k, Y.Good j (κ j k)) (h0 : st i0 = m0.stt)
@@ -118,18 +174,18 @@ theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
       have := size k
       unfold Lay.stk; rw [e]; omega
     | some lk =>
-      obtain ⟨_, _, Mk, _, _, _, q1, q2⟩ := A.old k hk lk (s1 lv) hq
+      obtain ⟨_, _, Mk, _, _, _, _, q1, q2⟩ := A.old k hk lk (s1 lv) hq
       rw [e, ← q1 0 (by simp [ctxOffs])]; exact q2
   -- who else there is, afterwards
   have oth : ∀ {hh : ι → Option (List Ev)} {i j : ι} {li lj' : List Ev} {a r M b l}, AtE Y T ent obj D (fun j => R j (κ j) (st j)) κ st hh i li → j ≠ i →
-      Next (R i (κ i) (st i)).log li (.away a r M b) l → Y.stk i (read64 M (T.sv i + 0)) →
+      Next (R i (κ i) (st i)).log li (.away a r M b) l → (T.live M i → Y.stk i (read64 M (T.sv i + 0))) →
       (∀ k', k' ≠ i → (T.live M k' → T.live (memAt (κ i) (st i) li) k') ∧ SameW (T.sv k') M (memAt (κ i) (st i) li)) →
-      (∀ x, Y.O x → memAt (κ j) (st j) lj' x.toNat = M x.toNat) → Entered T j (κ j) (st j) lj' →
+      (∀ x, Y.O x → memAt (κ j) (st j) lj' x.toNat = M x.toNat) → Entered T j (κ j) (st j) lj' → Lives T j lj' →
       (Entered T j (κ j) (st j) [] ∧ ((st j).reg 4).toNat = Y.lo j + (D j).z) →
       AtE Y T ent obj D (fun j => R j (κ j) (st j)) κ st (put1 hh j (some lj')) j lj' := by
-    intro hh i j li lj' a r M b l A hji hN hsi hs hM hE hE0
+    intro hh i j li lj' a r M b l A hji hN hsi hs hM hE hP hE0
     have hM' : ∀ x, Y.O x → M x.toNat = memAt (κ j) (st j) lj' x.toNat := fun x h => (hM x h).symm
-    refine ⟨put1_eq, hE, fun k lk hk => ?_, fun k hk lv hq => ?_, fun k hk lk lv hq => ?_⟩
+    refine ⟨put1_eq, hE, hP, fun k lk hk => ?_, fun k hk lv hq => ?_, fun k hk lk lv hq => ?_⟩
     · by_cases e : k = j
       · subst e; exact hE0
       · rw [p1 e] at hk; exact A.one k lk hk
@@ -143,13 +199,14 @@ theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
     · rw [p1 hk] at hq
       by_cases ki : k = i
       · subst ki; rw [A.on] at hq; cases hq
-        exact ⟨a, r, M, b, l, hN, SameW.of hM' hT _, hsi⟩
-      · obtain ⟨a', r', Mk, b', l', q0, q1, q2⟩ := A.old k ki lk ((hs k ki).1 (hT.live hM k lv)) hq
-        exact ⟨a', r', Mk, b', l', q0, fun o ho => (q1 o ho).trans (((hs k ki).2 o ho).symm.trans (SameW.of hM' hT k o ho)), q2⟩
+        have lM := hT.live hM _ lv
+        exact ⟨a, r, M, b, l, hN, A.kept.next hN lM, SameW.of hM' hT _, hsi lM⟩
+      · obtain ⟨a', r', Mk, b', l', q0, qk, q1, q2⟩ := A.old k ki lk ((hs k ki).1 (hT.live hM k lv)) hq
+        exact ⟨a', r', Mk, b', l', q0, qk, fun o ho => (q1 o ho).trans (((hs k ki).2 o ho).symm.trans (SameW.of hM' hT k o ho)), q2⟩
   induction h with
   | start =>
     have em : ∀ κ' : Nat → Ans, Entered T i0 κ' (st i0) [] := fun _ => by rw [h0]; exact e0
-    refine ⟨[], put1_eq, em _, fun k lk hk => ?_, fun k hk lv _ => ?_, fun k hk lk _ hq => ?_⟩
+    refine ⟨[], put1_eq, em _, (fun _ _ _ _ h => nomatch h), fun k lk hk => ?_, fun k hk lv _ => ?_, fun k hk lk _ hq => ?_⟩
     · by_cases e : k = i0
       · subst e; exact ⟨em _, by rw [h0]; exact z0⟩
       · rw [p1 e] at hk; cases hk
@@ -160,14 +217,14 @@ theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
     obtain ⟨li', A⟩ := ih
     have := A.on.symm.trans hi; cases this
     obtain ⟨a0, a1⟩ := A.one i li hi
-    obtain ⟨k, va, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 A.here hN trivial
+    obtain ⟨k, va, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 (fun e => e ▸ h0) A.here A.kept hN trivial
     rw [r4] at hsp; cases hsp
     have := tgt A ki lv (ot k ki) hst; subst this
-    obtain ⟨_, _, Mk, _, _, q0, q1, _⟩ := A.old j ki lj ((ot j ki).1 lv) hj
+    obtain ⟨_, _, Mk, _, _, q0, qk, q1, _⟩ := A.old j ki lj ((ot j ki).1 lv) hj
     obtain ⟨e1, e2⟩ := hN'.uniq q0 trivial trivial
     cases e1
     have w : ∀ o ∈ ctxOffs, read64 M (T.sv j + o) = read64 M' (T.sv j + o) := fun o ho => ((ot j ki).2 o ho).trans (q1 o ho).symm
-    refine ⟨_, oth A ki hN si ot (by exact hM) ⟨⟨?_, ?_, ?_, ?_⟩, ?_, hb.trans eb, hr _ _ r15⟩ (A.one j lj hj)⟩
+    refine ⟨_, oth A ki hN si ot (by exact hM) ⟨⟨?_, ?_, ?_, ?_⟩, ?_, hb.trans eb, hr _ _ r15⟩ (by rw [e2]; exact qk) (A.one j lj hj)⟩
     · exact (hr _ _ r4).trans (w _ (by simp [ctxOffs]))
     · exact (hr _ _ r3).trans (w _ (by simp [ctxOffs]))
     · exact (hr _ _ r5).trans (w _ (by simp [ctxOffs]))
@@ -177,17 +234,17 @@ theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
     obtain ⟨li', A⟩ := ih
     have := A.on.symm.trans hi; cases this
     obtain ⟨a0, a1⟩ := A.one i li hi
-    obtain ⟨k, va, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 A.here hN trivial
+    obtain ⟨k, va, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 (fun e => e ▸ h0) A.here A.kept hN trivial
     have hh4 := hr _ _ hsp
     rw [r4] at hsp; cases hsp
     have := tgt (j := j) A ki lv (ot k ki) (by have := size j; unfold Lay.stk; omega); subst this
     have E0 : Entered T j (κ j) (st j) [] := ⟨by rw [hr _ _ r12]; exact hT.I (fun x h => (hM x h).symm) j va Ik, hb.trans eb, hr _ _ r15⟩
-    exact ⟨_, oth A ki hN si ot (by exact hM) E0 ⟨E0, by rw [hh4]; exact hs4⟩⟩
+    exact ⟨_, oth A ki hN si ot (by exact hM) E0 (fun _ _ _ _ h => nomatch h) ⟨E0, by rw [hh4]; exact hs4⟩⟩
 
 /-- **The contracts give `Weave`.** -/
 theorem protoWeave (hY : Y.Ok) (hT : T.Ok Y) (cfg : gc = true → ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → Y.O (a + i.toUInt64))
     (size : ∀ j, Y.lo j + (D j).z + 8 ≤ Y.hi j ∧ Y.hi j < 2 ^ 64) (win : ∀ j, (D j).L.length = (D j).h + 1 ∧ (D j).h ≤ 512 ∧ Win (Y.fs j) (D j).L m0.mem)
-    (K : ∀ j, Obeys Y T P gc D R j)
+    (K : ∀ j, Obeys Y T P gc D R i0 m0.stt j)
     (e0 : Entered T i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = Y.lo i0 + (D i0).z)
     (ip0 : m0.rip = ent (D i0).f ∨ m0.rip = obj (D i0).f)
     (fr : ∀ k, k ≠ i0 → T.live m0.mem k → Fresh Y T ent obj D k m0.mem) : Weave Y P gc ent obj D R i0 m0 where
@@ -200,24 +257,24 @@ theorem protoWeave (hY : Y.Ok) (hT : T.Ok Y) (cfg : gc = true → ∀ a ∈ cfgW
   runs κ st hκ h0 hh j hc hj _ := by
     obtain ⟨li, A⟩ := protoAt hY hT size K e0 z0 fr hκ h0 hc
     obtain ⟨a0, a1⟩ := A.one j _ hj
-    exact (K j).runs _ _ (hκ j) a0 a1
+    exact (K j).runs _ _ (hκ j) a0 a1 (fun e => e ▸ h0)
   to κ st hκ h0 hh i li a r M b l hc hi hN := by
     obtain ⟨li', A⟩ := protoAt hY hT size K e0 z0 fr hκ h0 hc
     have := A.on.symm.trans hi; cases this
     obtain ⟨a0, a1⟩ := A.one i li hi
-    obtain ⟨k, va, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 A.here hN trivial
+    obtain ⟨k, va, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 (fun e => e ▸ h0) A.here A.kept hN trivial
     obtain ⟨s1, s2⟩ := ot k ki
     refine ⟨_, _, k, r4, r0, ?_⟩
     rw [s2 0 (by simp [ctxOffs]), s2 0x28 (by simp [ctxOffs])]
     cases hq : hh k with
     | none => exact .inl ⟨rfl, A.new k ki (s1 lv) hq⟩
     | some lk =>
-      obtain ⟨_, _, Mk, _, _, _, q1, q2⟩ := A.old k ki lk (s1 lv) hq
+      obtain ⟨_, _, Mk, _, _, _, _, q1, q2⟩ := A.old k ki lk (s1 lv) hq
       exact .inr ⟨nofun, by rw [← q1 0 (by simp [ctxOffs])]; exact q2⟩
   stays κ st hκ h0 hh i l hc hi := by
     obtain ⟨li, A⟩ := protoAt hY hT size K e0 z0 fr hκ h0 hc
     have := A.on.symm.trans hi; cases this
     obtain ⟨a0, a1⟩ := A.one i _ hi
-    exact (K i).stays _ _ _ (hκ i) a0 a1 A.here
+    exact (K i).stays _ _ _ (hκ i) a0 a1 (fun e => e ▸ h0) A.here A.kept
 end
 end Mvmproof

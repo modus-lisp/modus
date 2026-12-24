@@ -57,7 +57,7 @@ theorem ctx_sp {a sp bx bp ip : UInt64} (ha : a.toNat < 2 ^ 63) : readZ (ctxWord
   rw [readZ_8, ctxWords, rd_other _ _ (by omega) (by omega) (by omega), rd_other _ _ (by omega) (by omega) (by omega), rd_other _ _ (by omega) (by omega) (by omega), read64_write64]
 
 /-- A call of `coroutine-transfer` in `x` with a live `y` and a value. -/
-theorem transfer_run (H : Fns P) (hc : SumOk E P gc (Lam E gc W G p) gvCell cellHS) {A : Act} {K : Nat → Bool} {z : Nat} {x y v va sp bp ip : UInt64}
+theorem transfer_run (H : Fns P) {A : Act} {K : Nat → Bool} {z : Nat} {x y v va sp bp ip : UInt64}
     (h0 : A.stack = []) (hh : A.hd = A.hd0) (hz : 6400 ≤ z) (hy : K 0 = false ∧ A.s.reg 0 = y) (hv : K 1 = false ∧ A.s.reg 1 = v)
     (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 2) (g : GA E gc W G p A.sb A.s.mem va) (c : CtlOk G A.s.mem x y)
@@ -76,7 +76,7 @@ theorem transfer_run (H : Fns P) (hc : SumOk E P gc (Lam E gc W G p) gvCell cell
           (K' 16 = false ∧ s.reg 16 = readZ M' (p.c2 + 7) 8) ∧ (K' 17 = false ∧ s.reg 17 = a.reg 12) ∧ (K' 18 = false ∧ s.reg 18 = a.reg 14) ∧
           (K' 19 = false ∧ s.reg 19 = nilWord) ∧ ∀ q : UInt64, ¬ CcW A.sb.fs q → s.mem q.toNat = writeN M' (p.c2 + 7) nilWord 8 q.toNat)) := by
   have hF : P.fn coTransfer = some coTransferF := H (coTransfer, coTransferF) (by simp [Co.all])
-  have S9 := s9_ok H hc
+  have S9 := s9_ok (E := E) (gc := gc) (W := W) (G := G) (p := p) H
   obtain ⟨or, t, t0, t1, t2, tc, tm, ⟨e4, t4, t4'⟩, t17, t18, t19, u0, u1, ⟨e2, u2, u2'⟩, ts⟩ :=
     tA_cs (r := A.s.reg) (M := A.s.mem) (b := A.sb) (by rw [h17.2]; exact g) (by rw [hy.2]; exact c)
   have r0 : Rep1 (Λv (Lam E gc W G p) A.sb A.s.reg A.s.mem) A coTransferF.n (Sy.enter coTransferF 2) A K := Rep1.enter (by decide) h0

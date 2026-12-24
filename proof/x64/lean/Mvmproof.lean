@@ -75,8 +75,12 @@ import Mvmproof.Proofs.OptImg
 import Mvmproof.Proofs.CoSum
 import Mvmproof.Proofs.CoHelp3
 import Mvmproof.Proofs.CoEnter
+import Mvmproof.Proofs.CoCell
 import Mvmproof.Proofs.CoTrans
 import Mvmproof.Proofs.CoSwitch
 import Mvmproof.Proofs.CoWords
 import Mvmproof.Proofs.Proto
 import Mvmproof.Proofs.CoProto
+import Mvmproof.Proofs.CoDone
+import Mvmproof.Proofs.CoEx
+import Mvmproof.Proofs.CoRunEx

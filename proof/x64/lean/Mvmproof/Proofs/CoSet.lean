@@ -4,7 +4,7 @@ import Mvmproof.Proofs.CoHelp3
 # Writing `*co-value*` on a coroutine
 
 A coroutine's write of a global goes through `%gv-set-c` and `%gv-set`, and from there to `gv-cell`: a walk of a
-hash bucket, a loop.  What `gv-cell` answers is a hypothesis here (`cellHS`): the cell of `*co-value*`.
+hash bucket, a loop.  What `gv-cell` answers (`cellHS`, proved in CoCell): the cell of `*co-value*`.
 -/
 namespace Mvmproof.Co
 open Mvmproof

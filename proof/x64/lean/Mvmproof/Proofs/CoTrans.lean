@@ -1,4 +1,5 @@
 import Mvmproof.Proofs.CoEnter
+import Mvmproof.Proofs.CoCell
 
 /-!
 # `coroutine-transfer`
@@ -38,12 +39,12 @@ def tC2 := seg_lit% tC (a2 ++ [false, true] ++ a2)
 section
 variable {E : Env} {gc : Bool} {W W' : UInt64 → Prop} {G : Gc} {p p' : Gp} {b b' : Bases} {fs : UInt64} {M M' : Nat → UInt8} {va : UInt64} {P : Prog}
 
-theorem s9_ok (H : Fns P) (hc : SumOk E P gc (Lam E gc W G p) gvCell cellHS) : ∀ g S, s9 g = some S → SumOk E P gc (Lam E gc W G p) g S := by
+theorem s9_ok (H : Fns P) : ∀ g S, s9 g = some S → SumOk E P gc (Lam E gc W G p) g S := by
   have f := fun q h => H q h
   have B : Base P := ⟨H (Co.read64, read64F) (by simp [Co.all]), H (Co.write64, write64F) (by simp [Co.all]), H (gvRefFill, gvRefFillF) (by simp [Co.all]), H (dynbAddr, dynbAddrF) (by simp [Co.all])⟩
   refine sumOf_ok fun q hq => ?_
   rcases List.mem_cons.mp hq with rfl | hq
-  · exact gsetC_ok (gset_ok hc B.dyn (H (gvSet, gvSetF) (by simp [Co.all]))) (H (gvSetC, gvSetCF) (by simp [Co.all]))
+  · exact gsetC_ok (gset_ok (gvCell_ok (H (gvCell, gvCellF) (by simp [Co.all])) (H (htHash, htHashF) (by simp [Co.all]))) B.dyn (H (gvSet, gvSetF) (by simp [Co.all]))) (H (gvSetC, gvSetCF) (by simp [Co.all]))
   rcases List.mem_cons.mp hq with rfl | hq
   · exact ref_kv B.ref B.dyn
   · exact l8_ok H q hq

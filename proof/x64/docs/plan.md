@@ -720,7 +720,8 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    leaves NIL in `*co-value*`.**  It says what memory is when `y` is entered (`gone`, `enter1`, `enter2`), byte by byte.
    It holds on the main thread, with or without a binding stack, and on a coroutine.
 
-   It assumes what `GI` and `GA` say (item 28), and `cellHS`: that `%gv-cell`, a loop, finds the cell of `*co-value*`.
+   It assumes what `GI` and `GA` say (item 28).  (That `%gv-cell`, a loop, finds the cell of `*co-value*` was assumed
+   too at first; item 32 proves it.)
 
    Not done yet when this was written: `Home` from the other computations' own runs (item 31), `%co-entry`, and
    a memory that meets the hypotheses.
@@ -738,10 +739,35 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    in the control page.
 
    Assumed of the layout (`Sys.Ok`): the control page is apart from the thread page's two words, the scheduler's lock,
-   the word at 0x10000058 and the cell of `*co-value*`.  `Weave.size` counts the eight bytes above a stack's top as the
+   the word at 0x10000058 and the cell of `*co-value*`, and all of them are apart from every window's
+   calling-convention words.  `Weave.size` counts the eight bytes above a stack's top as the
    stack's; for a coroutine they are past the end of its mapping, and nothing reads them.
 
-   Not done yet: `%co-entry`, and an example with a real memory.
+   **As first committed (d103df71) `transfer_keeps` said nothing.**  `Sys.Ok` could not be met by two stacks with windows
+   of their own: it put each stack's calling-convention words among the words the others may write, and also said
+   that no such word is.  Making the example of item 33 showed it.  Now `Sys` has one set `V`, the words a switch
+   writes, and what each stack may see change follows from it.  `Obeys` was too strong as well: it asked the first
+   stack to keep the contract from every start, not only from the one it has.
+
+32. **`%gv-cell`** (`CoCell.lean`): `gvCell_ok`.  The loop that finds a global's cell in the hash table ends, and answers the
+   cell.  `GI.tab` says what the table has to look like: a chain that has the key.  Nothing about a function
+   that the switch calls is assumed any more.
+
+33. **An example that has it all** (`CoDone.lean`, `CoEx.lean`, `CoRunEx.lean`).  `CoEx.lean` gives a memory, byte by byte: the main
+   computation, one coroutine made and not yet entered, and the control page as `net/hosted-coroutines.lisp` lays
+   it out.  `S_ok` and `all_ok` say it meets `Sys.Ok` and `GI`.
+
+   `ex_weave`: **a program that calls the real `coroutine-transfer` on that memory, with a coroutine that finishes and goes back by the real
+   `%co-enter`, is a `Weave`.**  So the hypotheses can all be met at once.  `finish_keeps` is the last step of a coroutine:
+   once its state word says finished, it may leave for good.
+
+   What is a stand-in there: the main function, and the coroutine's body, which does only what the end of `%co-entry`
+   does (3 in the state word, the value, the running mark, `%co-enter`).  `%co-entry` itself is not proved.  The example
+   is about MVM code; it does not give a machine memory with that code `Placed`.
+
+   Also assumed throughout: no dynamic binding of the two globals, per-CPU data on with CPU 0, region 0 active, and
+   that the kernel grants `arch_prctl`; and the stacks and windows are there from the start (nothing is proved about
+   `mmap` of a new one).
 
 The image has no instruction left without a spec.
 

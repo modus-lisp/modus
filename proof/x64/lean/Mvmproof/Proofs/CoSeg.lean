@@ -89,3 +89,18 @@ theorem seg_goes (hF : P.fn f = some F) {sum : Nat → Option Summ} (SU : ∀ g 
   exact ⟨A', K', H', by unfold Fits; rw [H'.st.len]; exact h, r'⟩
 end
 end Mvmproof
+namespace Mvmproof.Co
+open Mvmproof
+/-- Variables for a stretch: `x` the first 19, the memory `m`. -/
+def Λv (Λ : Amb) (b : Bases) (x : Nat → UInt64) (m : Nat → UInt8) : Val where
+  x := fun i => (if i < 19 then x i else if i = gsV then b.gs else if i = fsV then b.fs else Λ.X i, fun _ => 0)
+  m := fun _ => (0, m)
+  I := Λ.I
+  F := Λ.F
+theorem Λv.ok {Λ : Amb} {b : Bases} {x : Nat → UInt64} {m : Nat → UInt8} : Λ.Ok (Λv Λ b x m) b where
+  I := rfl
+  F := rfl
+  X := fun i h1 h2 h3 => by simp only [Λv]; rw [ite_eq_right (by omega), ite_eq_right h2, ite_eq_right h3]
+  gs := rfl
+  fs := rfl
+end Mvmproof.Co

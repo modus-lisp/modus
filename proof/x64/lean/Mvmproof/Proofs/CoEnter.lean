@@ -72,19 +72,6 @@ theorem writeN_in (h : In8 W a) {v : UInt64} {y : UInt64} (hy : ¬ W y) : writeN
 theorem writeN_pt {a v : UInt64} {n : Nat} {x : Nat} (h : M x = M' x) : writeN M a v n x = writeN M' a v n x := by
   unfold writeN; split <;> simp_all
 
-/-- Variables for a stretch: `x` the first 19, the memory `m`. -/
-def Λv (Λ : Amb) (b : Bases) (x : Nat → UInt64) (m : Nat → UInt8) : Val where
-  x := fun i => (if i < 19 then x i else if i = gsV then b.gs else if i = fsV then b.fs else Λ.X i, fun _ => 0)
-  m := fun _ => (0, m)
-  I := Λ.I
-  F := Λ.F
-theorem Λv.ok {Λ : Amb} {b : Bases} {x : Nat → UInt64} {m : Nat → UInt8} : Λ.Ok (Λv Λ b x m) b where
-  I := rfl
-  F := rfl
-  X := fun i h1 h2 h3 => by simp only [Λv]; rw [ite_eq_right (by omega), ite_eq_right h2, ite_eq_right h3]
-  gs := rfl
-  fs := rfl
-
 /-- Memory after a coroutine is entered. -/
 def enter1 (G : Gc) (x : UInt64) (M : Nat → UInt8) : Nat → UInt8 := writeN (writeN M G.rtop (shrW (shlW (G.top x) 1) 1) 8) mtop (shrW (shlW (G.top x) 1) 1) 8
 def enter2 (G : Gc) (x : UInt64) (M : Nat → UInt8) : Nat → UInt8 :=

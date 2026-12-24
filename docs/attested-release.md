@@ -161,7 +161,8 @@ with any exit code included, at any instruction (WeSee, IEEE S&P 2024; Heckler, 
 resumed past the interrupted instruction, and the other fault vectors recovered into the innermost
 HANDLER-CASE.  A host that can also single-step the guest could plausibly have used that to pass the
 HOST_DATA check or to read a VMPCK out of a register, and so to get a report the builder did not
-mean to make.  Found in review; not demonstrated against us.  Those builders keep the gap.
+mean to make.  Found in review; not demonstrated against us.  Those builders keep the gap, and are
+revoked in `scripts/release-pins.txt` since 20261224.
 
 **The rule now: nothing is handled.**  From the entry shim's LIDT on, all 256 vectors
 lead to one routine (`STOP`, scripts/snp-stage0-builder.lisp's resident block) on a stack of its

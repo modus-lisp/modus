@@ -275,3 +275,11 @@ by contract.  `ldb` of 32 bits or more had a truncated mask; nothing emits it.
 
 22. (aarch64, from a64proof, the AArch64 proofs) `:shl`/`:shr`/`:sar` by an imm ≥ 64 use the count mod 64
     (the UBFM/SBFM fields are masked): bug 4's class, on all three shifts.  Being fixed there.
+
+## Found in the coroutine proof
+
+23. An exit past the `handler-case` in `%co-entry` ends the whole process: `memory fault (SIGSEGV) with no handler armed ... pc #x0`,
+    exit 70.  Two programs reach it on 160d7a6b (2026-12-24): a coroutine that signals a condition whose `:report` signals an error, and
+    one that does `return-from` to a block of the code that created it.  `%with-computation-state` is a LET of specials, so the compiler arms a
+    handler that undoes the bindings and longjmps again; a coroutine's window has no handler further out, and the model has no rule for
+    that longjmp.  Being fixed in modus.

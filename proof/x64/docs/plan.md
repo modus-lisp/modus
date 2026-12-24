@@ -801,9 +801,11 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    3,585 instructions in 567 stretches, those that a coroutine runs when nobody logs bindings; `imgcheck` compares them, and the
    bodies of the 20 binding functions (`CoBindBody.lean`), with the image's.  The tools are `tools/corows.py`, `cobind.sh`, `comid.sh`.
 
-   **Assumed, not proved** (`BodyOk`): instructions 13770 to 14854, which are the user's function with `progv` and `handler-case` around it,
-   and what follows a longjmp to `%co-entry`'s handler (6847, then 22204 on: `%co-unwind`).  They are to end the run, or leave the binding stack as they found it, each
-   switch away one the contract allows.  Asked of memory when a coroutine starts (`Fresh`): its binding stack is made and empty,
+   **Assumed, not proved** (`BodyOk`): instructions 13770 to 14854, which are the user's function with `progv` and `handler-case` around it.
+   They are to end the run, or leave the binding stack as they found it, each switch away one the contract allows, and **never longjmp to `%co-entry`'s own
+   handler**.  What is there (6847, then 22204 to 30141) is the compiler's way of an error out of a LET of specials: it undoes the 56 bindings,
+   puts the seven words of the throw in flight into the globals' cells, and longjmps again.  A coroutine has no handler further out, so in modus 160d7a6b that jump
+   goes to address 0 and ends the process (divergence 23).  Asked of memory when a coroutine starts (`Fresh`): its binding stack is made and empty,
    each of the 56 can be looked up, and the cells of `*handler-clusters*` and `*co-fns*` are in the globals cache.
 
    `CoMidEx.lean` shows the memory of `CoEx.lean` has all of that, and the coroutine of `ex_weave` now runs the real saves, bindings and unbindings; only

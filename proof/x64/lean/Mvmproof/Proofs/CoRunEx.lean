@@ -145,7 +145,7 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
 
 /-- The user's function, as it is here: straight to the end, NIL the result. -/
 theorem co_body : BodyOk (S gc) prog false true 0x10000 0 bc := by
-  intro κ s A0 K0 A K sg va vl _ E _ _ _ _ _ _ _ f s0 _ s2 ns sb w0 hd hd0 R0 b st hm
+  intro κ s A K sg va vl _ E _ _ f s0 _ s2 ns sb w0 hd hd0 R0 b st hm
   obtain ⟨⟨-, -, -, q⟩, -, -⟩ := id E
   obtain ⟨q1, q2, -⟩ := q rfl
   have hF : prog.fn coEntry = some coF := rfl
@@ -164,11 +164,11 @@ theorem co_body : BodyOk (S gc) prog false true 0x10000 0 bc := by
     (wrs_in (W := (S gc).V) (fun h => h2 (S_ok.VW h)) (by
       simp only [begW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
       exact ⟨S_ok.sw.state _ (S_ok (gc := gc).id true), S_ok.v2⟩))
-  refine .inr (.inl ⟨{ A with s := A.s }, kAfter .br K, fun R _ hR => .brJump hF (by rw [f.st]; show Fits coEntryN 0 0x10000; unfold Fits; decide) coF_br rfl trivial (by simp [uses]) rfl hR, rfl,
+  refine .inr ⟨{ A with s := A.s }, kAfter .br K, fun R _ hR => .brJump hF (by rw [f.st]; show Fits coEntryN 0 0x10000; unfold Fits; decide) coF_br rfl trivial (by simp [uses]) rfl hR, rfl,
     { hd := hd, hd0 := hd0, sb := sb, bs := b, st := st
       ex := ⟨sg, va, vl, false, [], 0x30000031, 0x34000009, 64 * 256 + 0x32, ⟨f.st, f.sl, f.r17.imp_left k0, f.r18.imp_left k0, f.r19.imp_left k0⟩, s0, fun _ => ns, by rw [s2]; decide, R0,
         by rw [show ({ A with s := A.s } : Act).w = [] from w0]; exact fun _ _ _ _ _ ⟨_, _, h, _⟩ _ => (by simp at h), ⟨[], w0, fun _ h => nomatch h⟩, E,
-        ⟨nofun, l2.trans (show (0 : UInt64) = shrW 0 1 by decide), .inl (.inr t0)⟩, .inr t0, (enter_ok q).2.keep mw, ze_ok, fun t M' ht _ => ?_⟩ }⟩)
+        ⟨nofun, l2.trans (show (0 : UInt64) = shrW 0 1 by decide), .inl (.inr t0)⟩, .inr t0, (enter_ok q).2.keep mw, ze_ok, fun t M' ht _ => ?_⟩ }⟩
   cases t
   · exact nofun
   · exact absurd rfl ht

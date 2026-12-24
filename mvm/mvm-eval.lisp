@@ -5491,6 +5491,10 @@
   ;; BC so the module bytecode stays GC-alive; fn-table + lam-offsets
   ;; are fully built by now; env = NIL (a top-level defun captures
   ;; nothing).  A later (mvm-eval …) call OR the tree-walker now resolves f.
+  ;; A form that defines functions is not cached, whatever its head (a PROGN, a macro of the
+  ;; user's): a hit runs the module and defines nothing, so the same text evaluated again
+  ;; after an FMAKUNBOUND left its functions undefined.
+  (when persist-names (setq %cacheable nil))
   (when persist-names
     (dolist (e (reverse ft-list))
       (let ((pn (car e)))

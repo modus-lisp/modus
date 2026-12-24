@@ -266,6 +266,7 @@
 ;;; calls the scheduler (*PPC-PREEMPT-TARGET*, %CO-PREEMPT: a CO-YIELD), and puts
 ;;; it all back.  No interrupts: Open Firmware's vectors stay as they are.
 (defconstant +ppc-preempt-deadline+ #x07240FF4)
+(defconstant +ppc-preempt-count+ #x07240FFC)   ; safepoints until the clock is read again
 
 (defvar *ppc-preempt-target* nil
   "The absolute address :SAFEPOINT calls when the time slice is over, or NIL:
@@ -275,6 +276,17 @@
   (let ((skip (mvm-make-label)) (s1 +ppc-scratch1+) (s2 +ppc-scratch2+)
         (fs 192) (gprs (list +ppc-r0+ +ppc-r3+ +ppc-r4+ +ppc-r5+ +ppc-r6+ +ppc-r7+
                              +ppc-r8+ +ppc-r9+ +ppc-r10+ +ppc-r11+ +ppc-r12+)))
+    ;; ONE SAFEPOINT IN 16 READS THE CLOCK: MFTB waits for everything before it, some
+    ;; 40 cycles on a 7447 -- two thirds of an empty loop's time.  The count, at
+    ;; +PPC-PREEMPT-COUNT+, starts at 1 with each slice (net/ppcmac-threads.lisp %CO-ARM).
+    (ppc-emit-li buf s1 +ppc-preempt-count+)
+    (ppc-emit-lwz buf s2 s1 0)
+    (ppc-emit-addi buf s2 s2 -1)
+    (ppc-emit-cmpwi buf s2 0)
+    (ppc-emit-stw buf s2 s1 0)
+    (ppc-emit-bgt buf skip)
+    (ppc-emit-li buf s2 16)
+    (ppc-emit-stw buf s2 s1 0)
     ;; the check: deadline 0 = never; else due when (now - deadline) mod 2^29 >= 0
     (ppc-emit-li buf s1 +ppc-preempt-deadline+)
     (ppc-emit-lwz buf s1 s1 0)

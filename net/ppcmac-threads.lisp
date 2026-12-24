@@ -44,6 +44,7 @@
 ;;;;   #x07240FEC            1 while preemption is on (CO-PREEMPTION)
 ;;;;   #x07240FF0            1 once CO-INIT has run
 ;;;;   #x07240FF4            the running thread's deadline (0: none), zeroed at boot
+;;;;   #x07240FFC            safepoints until the clock is read again (one in 16 reads it)
 ;;;;   #x07241000 + #x900*i  thread i's save area (+PPC-CO-SAVE-BYTES+, #x8A0),
 ;;;;                         to #x07265000
 ;;;;   THREADS 1..3 ARE BIG, 4..63 SMALL (CO-SPAWN's SIZE):
@@ -193,6 +194,7 @@
     (setq *co-wait-dl* (make-array (%co-max) :initial-element 0))
     (setq *co-registered* nil)
     (setf (mem-ref #x07240FF4 :u32) 0)
+    (setf (mem-ref #x07240FFC :u32) 1)
     (setf (mem-ref #x07240FEC :u32) 1)
     (setq *co-saved* (make-array (%co-max) :initial-element nil))
     (dotimes (i (%co-max))
@@ -503,6 +505,7 @@
 
 (defun %co-arm (j)
   "Thread J is about to run: its deadline, or 0 when it is not preempted."
+  (setf (mem-ref #x07240FFC :u32) 1)            ; its first safepoint reads the clock
   (setf (mem-ref #x07240FF4 :u32)
         (if (and (= (mem-ref #x07240FEC :u32) 1) (svref *co-preempt* j))
             (let ((d (logand (+ (%timebase-raw) (%co-slice)) #x1FFFFFFF)))

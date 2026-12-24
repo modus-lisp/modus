@@ -307,6 +307,9 @@ The version stays as it is (modus 10d157ca and the two fixes) until this descrip
 3. 76 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
 4. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
 5. The shared-store guard's routine, for more than one thread.
+6. A concrete instance of `function_returns`: a small program, a machine state and a run that meet every hypothesis (`Placed`, `Entry`, `Win`,
+   `Env`), proved in Lean.  It shows that the hypotheses can hold together.  (mvmproof had a theorem whose layout hypothesis could not be met;
+   only an instance showed it.)
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

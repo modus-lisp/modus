@@ -84,6 +84,7 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | trap a1 a2 a3 a4 a5 a6 a7 _ ih => exact .trap a1 a2 a3 a4 a5 a6 (fun a ha i hi => hO (a7 a ha i hi)) ih
   | cpu a1 a2 a3 a4 a5 a6 _ ih => exact .cpu a1 a2 a3 a4 a5 a6 ih
   | stop a1 a2 a3 => exact .stop a1 a2 a3
+  | gcEnd a1 a2 a3 a4 a5 a6 => exact .gcEnd a1 a2 a3 a4 a5 a6
   | clone a1 a2 a3 a4 a5 a6 a7 a8 a9 _ ih =>
     exact .clone a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun x hx => let ⟨a, h, e⟩ := a9 x hx; ⟨a, hO h, e⟩) ih
   | signals a1 a2 a3 a4 a5 a6 _ ih => exact .signals a1 a2 a3 a4 a5 (fun i hi x hx => let ⟨a, h, e⟩ := a6 i hi x hx; ⟨a, hO h, e⟩) ih
@@ -245,6 +246,7 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | fnAddr a1 a2 a3 a4 a5 _ ih | yield a1 a2 a3 a4 a5 _ ih | setCenv a1 a2 a3 a4 a5 _ ih | copyArgs a1 a2 a3 a4 a5 _ ih
   | setjmp a1 a2 a3 a4 a5 _ hn ih | serial a1 a2 a3 a4 _ ih | cpu a1 a2 a3 a4 a5 a6 _ ih => exact ih hs
   | ret | longjmp | sysX | exit | stop => exact hs
+  | gcEnd a1 a2 a3 a4 a5 a6 => exact hs.to fun x _ => by rw [step_gc a6]; rfl
   | sysOff => exact hs.2
   | tls a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x hx => stepT_out a6 hx)
   | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepB_out a5 a8 hx)
@@ -289,7 +291,7 @@ theorem Runs.off_head (h : Runs E P gc f pc z A K R) : ∀ {w}, R = .off w →
   | @clearH _ _ _ _ _ _ R0 _ _ _ _ _ _ _ e0 ih =>
     intro w e; subst e
     exact ih (by cases R0 <;> first | exact e0.symm | cases e0)
-  | ret | callT | callIndT | callA | callIndA | restoreCtx | longjmp | sysX | exit | stop => intro w e; cases e
+  | ret | callT | callIndT | callA | callIndA | restoreCtx | longjmp | sysX | exit | stop | gcEnd => intro w e; cases e
   | _ => first | (rename_i ih; exact ih) | (rename_i ih _; exact ih)
 
 end Mvmproof

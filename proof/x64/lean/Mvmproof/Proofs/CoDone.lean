@@ -45,7 +45,7 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
     {A : Act} {K : Nat → Bool} {z : Nat} {va : UInt64} {M0 : Nat → UInt8}
     (h0 : A.stack = []) (hz : 6000 ≤ z) (hsb : A.sb = S.sb j) (hy : K 0 = false ∧ A.s.reg 0 = S.id k)
     (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
-    (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1) (R0 : S.Runs1 j M0 A.s.mem va) (hjk : k ≠ j) (lv : S.live A.s.mem k) (dn : ¬ S.live A.s.mem j)
+    (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1) (R0 : S.Runs1 j M0 A.s.mem va (A.s.reg 18)) (hjk : k ≠ j) (lv : S.live A.s.mem k) (dn : ¬ S.live A.s.mem j)
     (vn : readZ A.s.mem (S.c2 + 7) 8 ≠ 195932341)
     (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = wrs (trB S.G (S.id k)) A.s.mem q.toNat) → S.Q k M') :
     ∃ c M1, Runs (S.Y.env j κ) P S.gc coEnter 0 z A K (.off (.call c M1 :: A.w)) ∨
@@ -56,7 +56,7 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
   have hcl := hS.clr
   have hct := hS.ctl
   obtain ⟨M1, n1, alt⟩ := enter_run (E := S.Y.env j κ) (W := S.W j) (W' := S.W k) (p := S.gp j) (p' := S.gp k) (x := S.id k)
-    H h0 hz hy iy h17 h18 h19 hna (by rw [hsb]; exact R0.all j j κ) (by rw [ek]; exact R0.all k j κ)
+    H h0 hz hy iy h17 h18 h19 hna (by rw [hsb]; exact R0.all.1 j j κ) (by rw [ek]; exact R0.all.1 k j κ)
     (by rw [fsb, ← hS.fs k]; exact hS.pass j k) (fun y hy => by
       obtain ⟨a, h1, h2⟩ := (hκ _).1 y hy
       exact ⟨a, Lay.env_O.mpr h1, h2⟩) (hκ _).2
@@ -100,10 +100,10 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
     have y0 := (wj.scan _ iy).1
     simp only [trB, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
     exact ⟨wj.rtop, wj.mtop, wj.rwin, wj.cur, y0, wj.lock⟩
-  have all' : S.All Me va := R0.all.keep hS fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (fun h => h2 j (hS.VW h)) inW)
+  have all' : S.All Me va (A.s.reg 18) := R0.all.keep hS j fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (fun h => h2 j (hS.VW h)) inW)
   have ld : ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], Mvmproof.read64 M2 (S.G.save (S.id k) + o) = Mvmproof.read64 Me (S.G.save (S.id k) + o) := fun o ho =>
     (read64_write64_dj _ _ (lk o ho)).symm
-  refine .inr ⟨_, _, Me, _, ⟨k, va, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, ek, ⟨all', ?_, ?_, hQ Me me⟩, fun h => absurd ((lv' j).mp h) dn,
+  refine .inr ⟨_, _, Me, _, ⟨k, va, A.s.reg 18, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, rfl, ek, ⟨all', ?_, ?_, hQ Me me⟩, fun h => absurd ((lv' j).mp h) dn,
     fun i hi => ⟨fun h => (R0.oth i hi).1 ((lv' i).mp h), fun o ho => (sv i o ho).trans ((R0.oth i hi).2 o ho)⟩⟩, fun h => dn ((lv' j).mp h), a1⟩
   · show some (Mvmproof.read64 M2 (S.G.save (S.id k))) = some (Mvmproof.read64 Me (S.G.save (S.id k) + 0))
     rw [← ld 0 (by simp), UInt64.add_zero]

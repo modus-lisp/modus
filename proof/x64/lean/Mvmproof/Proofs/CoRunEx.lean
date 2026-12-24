@@ -95,7 +95,7 @@ def ent (f : Nat) : Nat := if f = mainN then 0x8000 else if f = coEntry then 0x7
 def D (j : Bool) : Strand := ⟨if j then coEntry else mainN, 0x10000, 0, [⟨0, 0, 0, 0⟩]⟩
 def m0 : X where
   rip := 0x8000
-  reg p := if p = 4 then 0x60010000 else if p = 12 then va0 else if p = 15 then nilWord else 0
+  reg p := if p = 4 then 0x60010000 else if p = 12 then va0 else if p = 14 then vl0 else if p = 15 then nilWord else 0
   zf := false
   sf := false
   cf := false
@@ -117,7 +117,7 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
   have hF : prog.fn mainN = some mainF := rfl
   let A : Act := m0.stt.act 0
   have r0 : Rep1 (Λv {} A.sb A.s.reg A.s.mem) A mainF.n (syAt mainF [] 0) A spilled := Rep1.mid rfl (fun _ h => nomatch h) ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl, rfl⟩ (fun _ h => absurd h (Nat.not_lt_zero _)) fun _ _ => rfl
-  have cO : ∀ y, CcW A.sb.fs y → (Y.env false κ).O y := (all_ok (gc := gc) false false κ).cc
+  have cO : ∀ y, CcW A.sb.fs y → (Y.env false κ).O y := ((all_ok (gc := gc)).1 false false κ).cc
   obtain ⟨A1, K1, R1, f1, r1⟩ := seg_goes (z := 0x10000) (gc := gc) (E := Y.env false κ) hF (sum := fun _ => none) (fun _ _ h => nomatch h) Λv.ok cO r0 (r := eM) (pc := 0) (fuel := 3000) (or := []) (by kernel_rfl)
     (by decide) (fun _ h => nomatch h)
   have st1 : A1.stack = [] := List.length_eq_zero_iff.mp R1.st.len
@@ -127,8 +127,9 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
   have na := R1.na _ rfl
   have m1 : ∀ y : UInt64, ¬ CcW (Y.fs false) y → A1.s.mem y.toNat = M0 y.toNat := fun y hy => R1.m y hy
   have dz : down mainF.n A1.stack.length 0x10000 = 65424 := by rw [st1]; decide
-  have run1 : (S gc).Runs1 false M0 A1.s.mem va0 := by
-    refine ⟨all_ok.keep S_ok fun y _ h1 _ => m1 y (h1 false), (mem8 S_ok.sw.cur m1).trans (show readZ M0 G.cur 8 = shrW 0 1 by decide +kernel), fun k _ => ⟨fun h => ?_, fun o ho => ?_⟩⟩
+  have run1 : (S gc).Runs1 false M0 A1.s.mem va0 ((A1.enter A1.stack).s.reg 18) := by
+    rw [show (A1.enter A1.stack).s.reg 18 = vl0 from b18.2]
+    refine ⟨all_ok.keep S_ok false fun y _ h1 _ => m1 y (h1 false), (mem8 S_ok.sw.cur m1).trans (show readZ M0 G.cur 8 = shrW 0 1 by decide +kernel), fun k _ => ⟨fun h => ?_, fun o ho => ?_⟩⟩
     · have e := mem8 (gc := gc) (S_ok.sw.state _ ((S_ok (gc := gc)).id k)) m1
       unfold Sys.live at h ⊢; rw [← e]; exact h
     · rw [← readZ_8, ← readZ_8]; exact mem8 (gc := gc) (S_ok.sw.save _ ((S_ok (gc := gc)).id k) o ho) m1
@@ -171,7 +172,7 @@ theorem co_run : RunOk (S gc) prog false true 0x10000 0 bc := by
       rcases hi with h | rfl | rfl
       · exact absurd h (Nat.not_lt_zero _)
       · exact ⟨a.r17, rfl⟩
-      · exact ⟨a.r18, rfl⟩) a.r19.1 a.r19.2 Λv.ok (by rw [fsb]; exact a.na) (fun _ _ => rfl) (by rw [fsb]; exact (all_ok (gc := gc) true true κ).cc) (fun _ h => nomatch h)
+      · exact ⟨a.r18, rfl⟩) a.r19.1 a.r19.2 Λv.ok (by rw [fsb]; exact a.na) (fun _ _ => rfl) (by rw [fsb]; exact ((all_ok (gc := gc)).1 true true κ).cc) (fun _ h => nomatch h)
   rw [fsb] at m
   have m : ∀ y : UInt64, ¬ CcW (Y.fs true) y → s1.mem y.toNat = A.s.mem y.toNat := m
   have hm : ∀ y : UInt64, ¬ CcW (Y.fs true) y → ¬ Zb keys bc y → s1.mem y.toNat = Co.wrs (begW G 0x30000011 2) s.mem y.toNat := fun y h1 h2 => (m y h1).trans (a.m y h1 h2)
@@ -196,7 +197,7 @@ theorem co_run : RunOk (S gc) prog false true 0x10000 0 bc := by
   · rcases hv with rfl | h
     · exact k16
     · exact (kk v h).1
-  · rw [(kk 17 (by simp)).2]; exact a.runs.area S_ok zz_ok fun y h _ => m y h
+  · rw [(kk 17 (by simp)).2, (kk 18 (by simp)).2]; exact a.runs.area S_ok zz_ok fun y h _ => m y h
   · cases t
     · exact nofun
     · exact absurd rfl ht
@@ -234,7 +235,13 @@ theorem Y_ok : Y.Ok where
     rw [win_iff] at h'
     have h : Rng [(Y.lo j, Y.hi j - Y.lo j)] x.toNat := ⟨_, List.mem_singleton_self _, h.1, by have := h.1; have := h.2; dsimp only; omega⟩
     cases j <;> cases k <;> exact h.apart (by decide) h'
-  ts h := absurd h id
+  ts {j y} h o := by
+    have t : Rng tb y.toNat := ⟨_, List.mem_singleton_self _, h⟩
+    rcases o with o | o
+    · have o : (if j then 0x50000000 else 0x60000000) ≤ y.toNat := o.1
+      have h : y.toNat < 0xA00000 := h.2
+      split at o <;> omega
+    · exact t.apart (by cases j <;> decide) (win_iff.mp o)
 
 /-- **It is a `Weave`.** -/
 theorem ex_weave : Weave Y prog gc ent ent D (R gc) false m0 := by

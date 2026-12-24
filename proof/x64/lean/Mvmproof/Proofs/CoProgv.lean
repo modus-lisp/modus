@@ -202,11 +202,11 @@ end
 
 variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
-/-- What the user's function leaves when it returns `v`: the memory `M`, the log `w`, the allocation pointer `va`.  Its bindings are undone, and between its switches the others did what they may. -/
-structure Past (S : Sys ι) (main j : ι) (c : Bc) (ks : List UInt64) (κ : Nat → Ans) (s : Stt) (M : Nat → UInt8) (w : List Ev) (va v : UInt64) : Prop where
+/-- What the user's function leaves when it returns `v`: the memory `M`, the log `w`, the allocation pointer `va` and its limit `vl`.  Its bindings are undone, and between its switches the others did what they may. -/
+structure Past (S : Sys ι) (main j : ι) (c : Bc) (ks : List UInt64) (κ : Nat → Ans) (s : Stt) (M : Nat → UInt8) (w : List Ev) (va vl v : UInt64) : Prop where
   bs : Bs S j c κ M
   st : Bind.Stk keys c M ks
-  ex : ∃ k l cl fv L, S.Runs1 j (memAt κ s l) M va ∧ SwOk S.Y S.P j κ s w ∧ LastE w l ∧ Entered S.P j κ s l ∧
+  ex : ∃ k l cl fv L, S.Runs1 j (memAt κ s l) M va vl ∧ SwOk S.Y S.P j κ s w ∧ LastE w l ∧ Entered S.P j κ s l ∧
     Resumed S j k M ∧ S.live M main ∧ Fv (S.Y.env j κ) S.gc (S.W j) (S.gp j) (S.Y.fs j) M (S.id j) cl fv L ∧ Zok S (El (fv + shlW (S.id j) 2 + 7)) ∧
     ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q →
       M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) (writeN M (fv + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q t M'
@@ -229,7 +229,7 @@ structure At (S : Sys ι) (j : ι) (z d : Nat) (c : Bc) (κ : Nat → Ans) (s : 
   w : A.w = []
   hd : A.hd = d
   hd0 : A.hd0 = d
-  runs : S.Runs1 j s.mem A.s.mem (A.s.reg 17)
+  runs : S.Runs1 j s.mem A.s.mem (A.s.reg 17) (A.s.reg 18)
   bs : Bs S j c κ A.s.mem
   bnd : Bind.Stk keys c A.s.mem bound
   m : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat
@@ -239,7 +239,7 @@ def RunOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) : Prop :=
   ∀ κ s A K, At S j z (h + 2) c κ s A K →
     (∃ R, Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K R ∧ R.quits ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∨
     ∃ s1 K1 w, Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K (.ret s1 K1 (S.sb j) w) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
-      s1.reg 16 ≠ 195932341 ∧ Past S main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 16)
+      s1.reg 16 ≠ 195932341 ∧ Past S main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) (s1.reg 16)
 
 /-- The instructions of the stretch. -/
 structure ProgvFn (F : Fn) : Prop where
@@ -295,8 +295,8 @@ theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.O
       r17 := ks 17 rfl f2.r17.1, r18 := ks 18 rfl f2.r18.1, r19 := ⟨ks 19 rfl f2.r19.1, f2.r19.2⟩
       na := na, sb := sb2, w := w2, hd := hd2, hd0 := hd2
       runs := by
-        show S.Runs1 j s.mem A2.s.mem (A2.s.reg 17)
-        rw [f2.r17.2]; exact R0.area hS zz fun y h _ => m12 y h
+        show S.Runs1 j s.mem A2.s.mem (A2.s.reg 17) (A2.s.reg 18)
+        rw [f2.r17.2, f2.r18.2]; exact R0.area hS zz fun y h _ => m12 y h
       bs := b2
       bnd := stk_off st0 b0.bs (by decide +kernel) fun y h => m12 y ((hS.O (zz.V y h)).2 j)
       m := fun y h1 h2 => (m12 y h1).trans (hm y h1 h2) }

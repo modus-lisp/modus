@@ -36,7 +36,7 @@ theorem zz_ok : Zok (S gc) (Zb keys bc) where
   V _ h := Rng.app (.inr (Rng.app (.inl (zb_in h))))
   off _ h i hi hz := (swW_s h i hi).apart (by decide +kernel) (zb_in hz)
 theorem ze_ok : Zok (S gc) (El 0x34000018) where
-  V _ h := Rng.app (.inr (Rng.app (.inr (ve_in h))))
+  V _ h := Rng.app (.inr (Rng.app (.inr (Rng.app (.inl (ve_in h))))))
   off _ h i hi hz := (swW_s h i hi).apart (by decide +kernel) (ve_in hz)
 
 theorem mv_ok {κ : Nat → Ans} : MvFix (S gc) true bc κ where

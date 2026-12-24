@@ -21,7 +21,7 @@ meaning when
 * it reads or writes memory in the stack or in the collector's tables;
 * a system call does not come back to the next instruction as called (`KCall.ok`), or the kernel
   writes bytes that are not the program's;
-* a GC check calls the collector;
+* a GC check calls the collector: the run ends there (`gcEnd`);
 * the stack runs out: `z` is the free bytes below the return address when `f` was entered, and
   every instruction wants its frame, the pushed words and five words more inside them.
 
@@ -529,6 +529,10 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   /-- it goes no further.  (The collector is not in the spec, nor what a signal's handler does.) -/
   | stop {f pc z A K F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.stop o) →
       Runs E P gc f pc z A K (.stop o A.s (kStop o K) A.w)
+  /-- a GC check that finds no room: at its call of the collector -/
+  | gcEnd {f pc z A K F o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
+      o.ok → (∀ v ∈ uses o, K v = false) → step A.s o = .gc s' →
+      Runs E P gc f pc z A K (.stop .collect s' (fun v => K v || v == 16) A.w)
   /-- the thread has a stack; the answer is the parent's, its number or an error -/
   | clone {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clone →
       Fits F.n (A.stack.length + 3) z → (∀ v, v < 3 → K v = false) → sarW (A.s.reg 1) 1 ≠ 0 → (E.kern A.w.length).ret ≠ 0 →
@@ -658,7 +662,7 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | restoreCtx | callA | callIndA => intro _ _ _ _ _ _ _ e; cases e
   | resume _ _ _ _ _ _ _ _ _ _ _ _ hd => exact fun e => hd _ _ _ _ _ _ _ e
   | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih => intro d s g Kt B KB w e; cases e; exact ih rfl
-  | ret | exit | sysX | sysOff | stop | restoreOff => intro _ _ _ _ _ _ _ e; cases e
+  | ret | exit | sysX | sysOff | stop | gcEnd | restoreOff => intro _ _ _ _ _ _ _ e; cases e
   | callX _ _ _ _ hq | callIndX _ _ _ _ _ _ _ hq => intro _ _ _ _ _ _ _ e; subst e; exact hq.elim
   | tail _ _ _ _ _ ih => exact fun e => ih e
   | setjmp _ _ _ _ _ _ hn ih =>
@@ -900,13 +904,13 @@ def fnAddrT (d : Nat) (k : Int) : List UInt8 :=
 
 /-- The translator's code for one instruction is at `a`, up to `b`: the branch offsets and the
 calls' are the ones that reach their targets.  In a GC check the calls of the collector may go
-anywhere; the spec has no run through them. -/
+anywhere; the spec has no run through them (one that comes to the first of them ends there). -/
 def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Nat) (a b : Nat) : Ins → Prop
-  | .op .gcCheck => ∃ g, g.length = 5 ∧ HasAt code base a (gcCheckT g) b
-  | .op (.gcCheckN n _) => ∃ g ge, g.length = 5 ∧ (∀ c, ge = some c → c.length = 5) ∧
-      HasAt code base a (gcCheckNT n g ge) b
-  | .op (.gcCheckR r kind _) => ∃ g ge, g.length = 5 ∧ (∀ c, ge = some c → c.length = 5) ∧
-      HasAt code base a (gcCheckRT r kind g ge) b
+  | .op .gcCheck => ∃ g : List UInt8, g.length = 4 ∧ HasAt code base a (gcCheckT (0xE8 :: g)) b
+  | .op (.gcCheckN n _) => ∃ (g : List UInt8) (ge : _), g.length = 4 ∧ (∀ c, ge = some c → c.length = 5) ∧
+      HasAt code base a (gcCheckNT n (0xE8 :: g) ge) b
+  | .op (.gcCheckR r kind _) => ∃ (g : List UInt8) (ge : _), g.length = 4 ∧ (∀ c, ge = some c → c.length = 5) ∧
+      HasAt code base a (gcCheckRT r kind (0xE8 :: g) ge) b
   | .op o =>
     if gc = true ∧ o.marked = true then
       ∃ g k bytes, emitG g k o = some bytes ∧ HasAt code base a bytes b ∧

@@ -25,7 +25,7 @@ def Y : Lay Bool where
   lo j := if j then 0x50000000 else 0x60000000
   hi j := if j then 0x50010008 else 0x60020000
   fs j := if j then fs1 else 0
-  tab _ := False
+  tab x := 0x800000 ≤ x.toNat ∧ x.toNat < 0xA00000
 
 /-- `f n`, `n` worked out first: the kernel does not do it again at each use. -/
 def force {α : Type} (n : Nat) (f : Nat → α) : α := match n with
@@ -65,12 +65,15 @@ def vb : List (Nat × Nat) := [(fs1.toNat + 0x10000C50, 16), (0x32800000, 7424),
    (0x33000dcf, 1), (0x33000dd4, 1), (0x33000dd7, 1), (0x33000e64, 1), (0x33000e7c, 1), (0x33000eaa, 1), (0x33000f75, 1), (0x33000f7e, 1)]
 /-- The coroutine's element of `*co-fns*`. -/
 def ve : List (Nat × Nat) := [(0x34000018, 8)]
+/-- New objects. -/
+def vh : List (Nat × Nat) := [(0x41000000, 0xF000000)]
 /-- What nobody can count on. -/
-def vr : List (Nat × Nat) := vs ++ (vb ++ ve)
+def vr : List (Nat × Nat) := vs ++ (vb ++ (ve ++ vh))
 /-- The calling convention's words in the window at `b`; the handler frames there. -/
 def cr (b : Nat) : List (Nat × Nat) := [(b + 0x10000150, 4), (b + 0x10000090, 8)]
 def hr (b : Nat) : List (Nat × Nat) := [(b + 0x10000180, 32), (b + 0x10000400, 8), (b + 0x10000C10, 32), (b + 0x10001000, 0x4000)]
-def tr : List (Nat × Nat) := [(0x50000000, 0x10008), (0x60000000, 0x20000)] ++ hr 0 ++ hr fs1.toNat
+def tb : List (Nat × Nat) := [(0x800000, 0x200000)]
+def tr : List (Nat × Nat) := tb ++ ([(0x50000000, 0x10008), (0x60000000, 0x20000)] ++ hr 0 ++ hr fs1.toNat)
 
 theorem sub_in {x b : UInt64} {lo hi : Nat} (h : b.toNat + hi ≤ 2 ^ 64) : (lo ≤ (x - b).toNat ∧ (x - b).toNat < hi) ↔ (b.toNat + lo ≤ x.toNat ∧ x.toNat < b.toNat + hi) := by
   have h1 := toNat_lt64 x; have h2 := toNat_lt64 b
@@ -104,18 +107,21 @@ theorem O_iff {y : UInt64} : Y.O y ↔ ¬ Rng tr y.toNat := by
   refine not_congr ?_
   rw [Bool.exists_bool, win_iff, win_iff]
   unfold Lay.stk tr Rng
-  simp only [List.mem_append, or_and_right, exists_or, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left, Y, false_or, ite_true, Bool.false_eq_true, ite_false]
+  simp only [List.mem_append, or_and_right, exists_or, List.mem_cons, List.not_mem_nil, or_false, exists_eq_left, Y, ite_true, Bool.false_eq_true, ite_false]
   constructor
-  · rintro ((h | h) | (h | h))
-    · exact .inl (.inl (.inr h))
-    · exact .inl (.inr h)
-    · exact .inl (.inl (.inl h))
-    · exact .inr h
-  · rintro (((h | h) | h) | h)
-    · exact .inr (.inl h)
-    · exact .inl (.inl h)
-    · exact .inl (.inr h)
+  · rintro (h | (h | h) | (h | h))
+    · exact .inl ⟨_, List.mem_singleton_self _, h⟩
+    · exact .inr (.inl (.inl (.inr h)))
+    · exact .inr (.inl (.inr h))
+    · exact .inr (.inl (.inl (.inl h)))
     · exact .inr (.inr h)
+  · rintro (h | ((h | h) | h) | h)
+    · obtain ⟨r, hr, h⟩ := h
+      rw [List.mem_singleton.mp hr] at h; exact .inl h
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inl (.inl h))
+    · exact .inr (.inl (.inr h))
+    · exact .inr (.inr (.inr h))
 
 /-- What the two know of the globals: main has no binding stack, the coroutine its own. -/
 def gp (j : Bool) : Gp := { md := if j then 2 else 0, cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, wf := 0x66000000 }
@@ -172,6 +178,8 @@ def S (gc : Bool) : Sys Bool where
   gp := gp
   c2 := 0x30000011
   V y := Rng vr y.toNat
+  h0 := 0x41000000
+  h1 := 0x50000000
   Q j M := j = true → readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0 ∧ ∀ y : UInt64, ¬ Rng (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) y.toNat → M y.toNat = M0 y.toNat
 
 /-- `n` bytes at `a`: the program's, nobody's calling convention's, not a switch's. -/
@@ -284,12 +292,21 @@ theorem S_ok {gc : Bool} : (S gc).Ok where
   v2 i hi := vs_vr (v2_s i hi)
   ctl := ctl_ok
   clr := clr_ok
+  hp {y} h := Rng.app (.inr (Rng.app (.inr (Rng.app (.inr ⟨_, List.mem_singleton_self _, h.1, h.2⟩)))))
+  cfg a ha i hi := by
+    have t : cfgWords.all (fun a => (List.range 8).all fun i => force (a + i.toUInt64).toNat fun y => !rng tr y && !rng (cr 0) y && !rng (cr fs1.toNat) y && !rng vr y) = true := by decide +kernel
+    have := List.all_eq_true.mp (List.all_eq_true.mp t a ha) i (List.mem_range.mpr hi)
+    simp only [force_eq, Bool.and_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
+    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := this
+    exact ⟨O_iff.mpr h1, fun k => ncc h2 h3, h4⟩
   Q h _ q e := ⟨(In8.rd (sw_ok.state 0 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).1,
     (In8.rd (sw_ok.last 2 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).2.1,
     fun y hy => (h y (O_iff.mpr fun h => hy (Rng.app (.inl h)))).symm.trans ((q e).2.2 y hy)⟩
 
 /-- VA, inside region 0. -/
 def va0 : UInt64 := 0x41000000
+/-- VL, a megabyte below the region's end. -/
+def vl0 : UInt64 := 0x4FF00000
 
 theorem W_near {gc : Bool} {j : Bool} {y : UInt64} (h : (S gc).W j y) : Rng (vr ++ cr 0 ++ cr fs1.toNat) y.toNat := by
   rcases h.1 with h | ⟨k, h⟩
@@ -301,8 +318,31 @@ theorem W_near {gc : Bool} {j : Bool} {y : UInt64} (h : (S gc).W j y) : Rng (vr 
     · exact Rng.app (.inr h)
 
 
+/-- The bitmap has the new objects' bits. -/
+theorem bits {gc : Bool} {a : UInt64} (h : (S gc).Hp a) (kind : Bool) (j : Bool) (κ : Nat → Ans) : BitIn (Y.env j κ).G kind M0 a := by
+  have e1 : Mvmproof.read64 M0 pageBaseA = 0 := by decide +kernel
+  have e2 : Mvmproof.read64 M0 bitmapA = 0 := by decide +kernel
+  have e3 : Mvmproof.read64 M0 kindDeltaA = 0 := by decide +kernel
+  obtain ⟨h1, h2⟩ := h
+  have h1 : 0x41000000 ≤ a.toNat := h1
+  have h2 : a.toNat < 0x50000000 := h2
+  have w : (bitWord kind M0 a).toNat = a.toNat / 1024 * 8 := by
+    unfold bitWord granule; rw [e1, e2, e3, ite_self]
+    simp only [UInt64.sub_zero, UInt64.add_zero, UInt64.zero_add, UInt64.toNat_shiftLeft, UInt64.toNat_shiftRight, UInt64.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow, Nat.shiftLeft_eq, Nat.reducePow]
+    omega
+  intro i hi
+  have ei : i.toUInt64.toNat = i := by simp only [Nat.toUInt64_eq, UInt64.toNat_ofNat']; omega
+  have e : (bitWord kind M0 a + i.toUInt64).toNat = a.toNat / 1024 * 8 + i := by rw [nt_add (by omega), w, ei]
+  have t : Rng tb (bitWord kind M0 a + i.toUInt64).toNat := ⟨_, List.mem_singleton_self _, by rw [e]; dsimp only; omega, by rw [e]; dsimp only; omega⟩
+  refine ⟨⟨.inl ⟨by omega, by omega⟩, fun h => ?_⟩, fun h => ?_, ⟨by omega, by omega⟩⟩
+  · have h : (if j then 0x50000000 else 0x60000000) ≤ (bitWord kind M0 a + i.toUInt64).toNat := h.1
+    split at h <;> omega
+  · have h : Rng (hr (Y.fs j).toNat) _ := win_iff.mp h.2.1
+    cases j <;> exact t.apart (by decide) h
+
 /-- **The invariant holds.** -/
-theorem all_ok {gc : Bool} : (S gc).All M0 va0 := by
+theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
+  refine ⟨?_, ⟨by show 0x41000000 ≤ va0.toNat; decide, by show vl0.toNat + 4096 ≤ 0x50000000; decide, by decide +kernel, fun _ a h => bits h⟩⟩
   intro k i κ
   have g : ∀ {a n v}, good a n v = true → Wd (Y.env i κ) ((S gc).W k) (Y.fs k) M0 a n v := good_ok
   have car : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a - 1) 8 v = true → Car (Y.env i κ) ((S gc).W k) (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2⟩

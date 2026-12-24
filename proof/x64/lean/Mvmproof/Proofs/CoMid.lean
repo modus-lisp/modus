@@ -34,10 +34,10 @@ theorem Zok.rd (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok S Z) {j : ι} {M M' : 
   readZ_congr fun i hi => hm _ ((hS.O (ha.v hS i hi)).2 j) (h.off a ha i hi)
 
 /-- A change in `Z` leaves what `j` keeps. -/
-theorem Sys.Runs1.area (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok S Z) {j : ι} {M0 M M' : Nat → UInt8} {va : UInt64} (R0 : S.Runs1 j M0 M va)
-    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) : S.Runs1 j M0 M' va := by
+theorem Sys.Runs1.area (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok S Z) {j : ι} {M0 M M' : Nat → UInt8} {va vl : UInt64} (R0 : S.Runs1 j M0 M va vl)
+    (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) : S.Runs1 j M0 M' va vl := by
   have rd := fun {a : UInt64} => h.rd hS hm (a := a)
-  refine ⟨R0.all.keep hS fun y _ h1 h2 => hm y (h1 j) fun hz => h2 j (hS.VW (h.V y hz)), (rd (.inl rfl)).trans R0.cur, fun k hk => ⟨fun hl => ?_, fun o ho => ?_⟩⟩
+  refine ⟨R0.all.keep hS j fun y _ h1 h2 => hm y (h1 j) fun hz => h2 j (hS.VW (h.V y hz)), (rd (.inl rfl)).trans R0.cur, fun k hk => ⟨fun hl => ?_, fun o ho => ?_⟩⟩
   · have e := rd (.inr (.inr ⟨k, .inl rfl⟩))
     refine (R0.oth k hk).1 ?_
     unfold Sys.live at hl ⊢; rw [← e]; exact hl
@@ -110,7 +110,7 @@ structure Aft (S : Sys ι) (main j : ι) (h d n : Nat) (c : Bc) (ks : List UInt6
   sb : A.sb = S.sb j
   bs : Bs S j c κ A.s.mem
   st : Bind.Stk keys c A.s.mem ks
-  ex : ∃ sg va vl k l cl v L, Fr A K n 0 sg va vl ∧ sg 0 = S.id j ∧ (60 < n → Nils sg) ∧ sg 2 ≠ 195932341 ∧ S.Runs1 j (memAt κ s l) A.s.mem va ∧ SwOk S.Y S.P j κ s A.w ∧ LastE A.w l ∧ Entered S.P j κ s l ∧
+  ex : ∃ sg va vl k l cl v L, Fr A K n 0 sg va vl ∧ sg 0 = S.id j ∧ (60 < n → Nils sg) ∧ sg 2 ≠ 195932341 ∧ S.Runs1 j (memAt κ s l) A.s.mem va vl ∧ SwOk S.Y S.P j κ s A.w ∧ LastE A.w l ∧ Entered S.P j κ s l ∧
     Resumed S j k A.s.mem ∧ S.live A.s.mem main ∧ Fv (S.Y.env j κ) S.gc (S.W j) (S.gp j) (S.Y.fs j) A.s.mem (S.id j) cl v L ∧ Zok S (El (v + shlW (S.id j) 2 + 7)) ∧
     ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q →
       M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) (sg 2) ++ trB S.G (S.id t)) (writeN A.s.mem (v + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q t M'
@@ -125,7 +125,7 @@ It ends the run (or switches away for good), or it comes to its end, the binding
 def BodyOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) : Prop :=
   ∀ κ s A K sg va vl, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → (s.reg 4).toNat = S.Y.lo j + z → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) →
     Fr A K 172 0 sg va vl → sg 0 = S.id j → sg 1 = readZ s.mem (S.c2 + 7) 8 → sg 2 = nilWord → Nils sg → A.sb = S.sb j → A.w = [] → A.hd = h + 1 → A.hd0 = h →
-    S.Runs1 j s.mem A.s.mem va → Bs S j c κ A.s.mem → Bind.Stk keys c A.s.mem bound →
+    S.Runs1 j s.mem A.s.mem va vl → Bs S j c κ A.s.mem → Bind.Stk keys c A.s.mem bound →
     (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) →
     (∃ R, Stays S P j z κ s 13770 A K R ∧ ∀ s g Kt B KB w, R ≠ .thr (h + 1) s g Kt B KB w) ∨
     ∃ A' K', (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 14552 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 13770 z A K R) ∧ A'.slot 1 = A.slot 1 ∧ Aft S main j h 1 172 c bound κ s A' K'
@@ -136,9 +136,9 @@ theorem Fr.mem {A A' : Act} {K : Nat → Bool} (h : Fr A K k m sg va vl) (e1 : A
 theorem Bs.keep {j : ι} {c : Bc} {κ : Nat → Ans} {M M' : Nat → UInt8} (h : Bs S j c κ M) (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → M' y.toNat = M y.toNat) : Bs S j c κ M' :=
   ⟨h.bs.keep hM, h.lg.keep hM⟩
 
-theorem Bs.cx {j : ι} {c : Bc} {κ : Nat → Ans} {M M0 : Nat → UInt8} {va : UInt64} (h : Bs S j c κ M) (md : (S.gp j).md = 2) (R : S.Runs1 j M0 M va) :
+theorem Bs.cx {j : ι} {c : Bc} {κ : Nat → Ans} {M M0 : Nat → UInt8} {va vl : UInt64} (h : Bs S j c κ M) (md : (S.gp j).md = 2) (R : S.Runs1 j M0 M va vl) :
     Cx keys (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c (S.Y.fs j) M := by
-  have g := R.all j j κ
+  have g := R.all.1 j j κ
   refine ⟨g.gi, ?_, h.bs, h.lg, g.cc⟩
   rcases g.gi.me with h' | h'
   · rcases h'.2 with h' | h' <;> (have := h'.1; omega)
@@ -153,8 +153,8 @@ variable {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → An
 /-- **From the last of the bindings undone to the end**: the element of `*co-fns*` cleared. -/
 theorem fin_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hz : 8000 ≤ z) (hf : Fits coEntryN 0 z) (md : (S.gp j).md = 2) (zz : Zok S (Zb keys c))
     {u : UInt64} (hu : A.slot 1 = some u) (a : Aft S main j h 0 3 c [] κ s A K) :
-    ∃ A' K' va' v l k, (∀ R, Runs (S.Y.env j κ) P S.gc coEntry 29932 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 29839 z A K R) ∧
-      SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' ∧ v ≠ 195932341 ∧ Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
+    ∃ A' K' va' vl' v l k, (∀ R, Runs (S.Y.env j κ) P S.gc coEntry 29932 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 29839 z A K R) ∧
+      SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' vl' ∧ v ≠ 195932341 ∧ Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
       ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q t M' := by
   obtain ⟨sg, va, vl, k, l, cl, v, L, fr, s0, -, s2, R0, ok, le, en, rs, lv, fv, ze, hQ⟩ := a.ex
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
@@ -166,8 +166,8 @@ theorem fin_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
   have m1' : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ El (v + shlW (S.id j) 2 + 7) y → A1.s.mem y.toNat = A.s.mem y.toNat := fun y h1 h2 =>
     (m1 y h1).trans (writeN_in (W := El (v + shlW (S.id j) 2 + 7)) (fun i hi => ⟨i, hi, rfl⟩) h2)
   have u1 : sg 1 = u := by have := fr.sl 1 (by decide); rw [hu] at this; exact (Option.some.inj this).symm
-  refine ⟨A1, K1, va, sg 2, l, k, r1, by rw [s1.w]; exact ok, by rw [s1.w]; exact le, en,
-    ⟨⟨f1.st, hf, f1.r17, f1.r18.1, f1.r19⟩, s1.sb.trans a.sb, by rw [f1.sl 0 (by decide), s0], by rw [f1.sl 1 (by decide), u1], f1.sl 2 (by decide), R0.area hS ze m1'⟩, s2, rs.area hS ze m1', ze.live hS m1' lv,
+  refine ⟨A1, K1, va, vl, sg 2, l, k, r1, by rw [s1.w]; exact ok, by rw [s1.w]; exact le, en,
+    ⟨⟨f1.st, hf, f1.r17, f1.r18, f1.r19⟩, s1.sb.trans a.sb, by rw [f1.sl 0 (by decide), s0], by rw [f1.sl 1 (by decide), u1], f1.sl 2 (by decide), R0.area hS ze m1'⟩, s2, rs.area hS ze m1', ze.live hS m1' lv,
     fun t M' ht hM => hQ t M' ht fun q q1 q2 _ => (hM q q1 q2).trans (wrs_pt (m1 q q1))⟩
 
 /-- The multiple-value words are the coroutine's own, and no binding writes there. -/
@@ -184,7 +184,7 @@ theorem undo_ok (hS : S.Ok) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (
   have cc : ∀ y, CcW A.sb.fs y → (S.Y.env j κ).O y := by rw [fsb]; exact (a.bs.cx md R0).cc
   obtain ⟨sg1, A1, K1, f1, g1, g1', ⟨e1, e2, -, e4, e5⟩, m1, r1⟩ := out_run hF hn HF.out hz cc (by rw [fsb]; exact mv.ok) (by rw [fsb]; rfl) (by rw [a.hd, a.hd0]; omega) fr
   rw [fsb] at m1
-  have R1 : S.Runs1 j (memAt κ s l) A1.s.mem va := R0.area hS zz fun y h _ => m1 y h
+  have R1 : S.Runs1 j (memAt κ s l) A1.s.mem va vl := R0.area hS zz fun y h _ => m1 y h
   have b1 := a.bs.keep fun y h _ => m1 y h
   have st1 : Bind.Stk keys c A1.s.mem bound := stk_off a.st a.bs.bs (by decide +kernel) fun y h => m1 y (((hS.O (zz.V y h)).2 j))
   have fs1 : A1.sb.fs = S.Y.fs j := by rw [e1, fsb]
@@ -221,7 +221,7 @@ theorem mid_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
     (mv : ∀ κ, MvFix S j c κ)
     (fresh : ∀ κ s, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Fresh S j c κ s.mem)
     (body : BodyOk S P main j z h c) : MidOk S P main j z h := by
-  intro κ s A K va u hκ E h4 h5 B w0 hd hd0 hm hu
+  intro κ s A K va vl u hκ E h4 h5 B w0 hd hd0 hm hu
   have FR := fresh κ s hκ E h5
   have fsb : A.sb.fs = S.Y.fs j := by rw [B.sb]; rfl
   -- the beginning wrote two of the words
@@ -238,11 +238,11 @@ theorem mid_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
   have cc := cx0.cc
   -- the first values
   let sg : Nat → UInt64 := fun i => if i = 0 then S.id j else if i = 1 then u else nilWord
-  have f0 : Fr A K 3 0 sg va (A.s.reg 18) := ⟨B.st, fun i hi => by
+  have f0 : Fr A K 3 0 sg va vl := ⟨B.st, fun i hi => by
     obtain rfl | rfl | rfl : i = 0 ∨ i = 1 ∨ i = 2 := by omega
     · exact B.s0
     · exact B.s1
-    · exact B.s2, B.r17, ⟨B.r18, rfl⟩, B.r19⟩
+    · exact B.s2, B.r17, B.r18, B.r19⟩
   have hc := hc.keep mw
   rw [← fsb] at cx0 hc
   obtain ⟨sg1, A1, K1, f1, g1, n1, s1, m1, r1⟩ := head_run hF hn H HF.head hz cx0 st0 k_kh hc f0 (hS.id j)
@@ -287,8 +287,8 @@ theorem mid_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
       (fun y h1 h2 => (mz y h1 h2).trans (hm y h1)) with ⟨R, ⟨q1, q2, q3⟩, q4⟩ | ⟨A5, K5, r5, u5, a5⟩
   · exact .inl ⟨R, go q4 q1, q2, q3⟩
   · obtain ⟨A6, K6, r6, u6, a6⟩ := undo_ok hS hF hn HF hb hz md zz (mv κ) a5
-    obtain ⟨A7, K7, va', v', l, k, r7, rest⟩ := fin_ok hS H hF hn HF hz B.fit md zz ((u6.trans u5).trans u4) a6
-    exact .inr ⟨A7, K7, va', v', l, k, fun R q hR => go (qn q) (r5 R q (r6 R q (r7 R hR))), rest⟩
+    obtain ⟨A7, K7, va', vl', v', l, k, r7, rest⟩ := fin_ok hS H hF hn HF hz B.fit md zz ((u6.trans u5).trans u4) a6
+    exact .inr ⟨A7, K7, va', vl', v', l, k, fun R q hR => go (qn q) (r5 R q (r6 R q (r7 R hR))), rest⟩
 end
 end Entry
 end Mvmproof.Co

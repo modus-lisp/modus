@@ -80,15 +80,15 @@ def rangeB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
   rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) cardRangeT
 
 def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Nat) (a b : Nat) : Ins → Bool
-  | .op .gcCheck => hasB code base a (gcCheckT (peekN code base (a + 9) 5)) b
+  | .op .gcCheck => hasB code base a (gcCheckT (0xE8 :: peekN code base (a + 10) 4)) b
   | .op (.gcCheckN n ex) =>
     let p := (eLea 0 12 n).length + 9
-    hasB code base a (gcCheckNT n (peekN code base (a + p) 5)
+    hasB code base a (gcCheckNT n (0xE8 :: peekN code base (a + p + 1) 4)
       (if ex then some (peekN code base (a + p + 5 + p) 5) else none)) b
   | .op (.gcCheckR r kind ex) =>
     let q := (if phys r = some 0 then 1 else 0) + (checkEndT r kind).length + 9
     let p := (checkEndT r kind).length + 9
-    hasB code base a (gcCheckRT r kind (peekN code base (a + q) 5)
+    hasB code base a (gcCheckRT r kind (0xE8 :: peekN code base (a + q + 1) 4)
       (if ex then some (peekN code base (a + q + 5 + p) 5) else none)) b
   | .op o =>
     if gc = true ∧ o.marked = true then

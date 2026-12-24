@@ -730,6 +730,22 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
     exact .stop (opt_fn hf) hfit a
+  | @gcEnd f pc z A K F0 o s' hf hfit hi ho hu hst =>
+    intro F x A' hF hA hR
+    rw [hf] at hF; cases hF
+    obtain ⟨a, b⟩ := hA.step hi
+    have hx : A' = A := by
+      have hid := hR.idle
+      split at hid
+      · exact hid
+      · obtain ⟨k0, rest, ok, -⟩ := hid
+        rw [drop_cons hi] at ok
+        obtain ⟨-, d, k', hd, -⟩ := idle_load ok (by simp)
+        cases o <;> first | (cases hd; done) | (cases hd; cases hst)
+    subst hx
+    have e : optIns (labOf F0) pc (x.at (labOf F0) pc) (F0.body.drop (pc + 1)) (.op o) = .op o := by
+      cases o <;> first | rfl | (simp only [step, branch] at hst; (try split at hst) <;> cases hst)
+    exact .gcEnd (opt_fn hf) hfit (a.trans (congrArg _ e)) ho hu hst
   | exit hf hfit hi a1 =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF

@@ -537,6 +537,37 @@ theorem lift_next {o : Op} {code : List UInt8} {base fin : Nat} (hn : o.isStore 
   | gc _ => rw [h0] at hl; exact hl.elim
   | undef => rw [h0] at hl; exact hl.elim
 
+theorem step_gc {s s' : S} {o : Op} (h : step s o = .gc s') : s' = s.clobber := by
+  cases o <;> simp only [step, branch, check] at h <;> (try split at h) <;> cases h <;> rfl
+
+/-- A check that finds no room: at the call, nothing changed but what the check loses. -/
+theorem lift_gcEnd {o : Op} {code : List UInt8} {base start call fin : Nat}
+    (hC : CheckFrom o (kO o) code base start call fin) {m : X} (hm : m.rip = start)
+    {c : Ctx} {K : Nat → Bool} {A : Act} {s' : S} (hA : ARep c K A m) (hz : c.room m 40) (ho : o.ok)
+    (hu : ∀ v ∈ uses o, K v = false) (hr : reads A.s o = []) (hs : step A.s o = .gc s') (hd : defs o = [] ∧ ∀ v, kO o v = true → v = 16) :
+    Reaches code base (fun m' => m'.rip = call ∧ (∀ v p, phys v = some p → (K v || v == 16) = false → m'.reg p = s'.reg v) ∧
+      ∀ x, c.O x → m'.mem x.toNat = s'.mem x.toNat) m := by
+  have hl := step_local hA.agree ho hu (by rw [hr]; intro p hp; cases hp)
+  rw [hs] at hl
+  cases h0 : step (full A.s m) o with
+  | gc s0' =>
+    refine ((hC m (full A.s m) hm fun v _ _ => rfl).2 _ h0).mono fun m' ⟨r, V, F, Fr⟩ => ⟨r, ?_⟩
+    have ag : Agree (kdef [] K) c.O A.s.clobber (full A.s m).clobber := ⟨fun v hv hk => hA.agree.reg v hv (by simpa [kdef] using hk), hA.agree.mem, rfl, rfl⟩
+    rw [step_gc h0] at V F
+    have R := hA.frame (ds := []) hz ag rfl V F Fr
+    rw [step_gc hs]
+    refine ⟨fun v p hp hk => ?_, fun x hx => R.heap x hx.1 hx.2⟩
+    rw [← vget_phys hp]
+    exact R.regs v (by unfold phys at hp; unfold okReg; split at hp <;> first | omega | cases hp) (by
+      simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hk ⊢
+      refine ⟨by simp [kdef, hk.1], ?_⟩
+      cases h : kO o v
+      · rfl
+      · exact absurd (hd.2 v h) hk.2)
+  | next _ => rw [h0] at hl; exact hl.elim
+  | jump _ => rw [h0] at hl; exact hl.elim
+  | undef => rw [h0] at hl; exact hl.elim
+
 /-- A check that goes on. -/
 theorem lift_check {o : Op} {code : List UInt8} {base start call fin : Nat} (hn : o.isStore = false)
     (hC : CheckFrom o (kO o) code base start call fin) {m : X} (hm : m.rip = start)

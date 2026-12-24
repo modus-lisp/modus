@@ -11,6 +11,7 @@ import Mvmproof.Proofs.Traps
 import Mvmproof.Proofs.FpSeg
 import Mvmproof.Proofs.BlkRep
 import Mvmproof.Proofs.Ctx
+import Mvmproof.Proofs.GcEnd
 
 /-!
 # A function returns
@@ -590,22 +591,22 @@ theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat �
     cases o <;> first | (exact absurd rfl hs) | (cases hbr; done) | skip
     case gcCheck =>
       obtain ⟨g, hg5, hb, he, rest, hd⟩ := hI
-      have l : (gcCheckT g).length = 14 := by rw [show gcCheckT g = checkT [] 12 5 g from rfl, checkT_length, hg5]; rfl
+      have l : (gcCheckT (0xE8 :: g)).length = 14 := by rw [show gcCheckT (0xE8 :: g) = checkT [] 12 5 (0xE8 :: g) from rfl, checkT_length, List.length_cons, hg5]; rfl
       rw [l] at he; subst he
       exact lift_check rfl (gcCheck_impl hb hd) hm hA hz hok hu rfl hst
     case gcCheckN n ex =>
       obtain ⟨g, ge, hg5, hge, hb, he, rest, hd⟩ := hI
       subst he
-      exact lift_check rfl (gcCheckN_impl hok.1 hok.2 hg5 hge hb hd).1 hm hA hz hok hu rfl hst
+      exact lift_check rfl (gcCheckN_impl hok.1 hok.2 (congrArg (· + 1) hg5) hge hb hd).1 hm hA hz hok hu rfl hst
     case gcCheckR r kind ex =>
       obtain ⟨g, ge, hg5, hge, hb, he, rest, hd⟩ := hI
       subst he
       by_cases h16 : r = 16
       · subst h16
         exact lift_next rfl hA hz hok hu rfl hst fun s0' h0 =>
-          ((gcCheckR_vr hg5 hge hb hd).1 m (full A.s m) hm hA.full_rep (hA.stackOk hz)).1 _ h0
+          ((gcCheckR_vr (congrArg (· + 1) hg5) hge hb hd).1 m (full A.s m) hm hA.full_rep (hA.stackOk hz)).1 _ h0
       · have e : kO (.gcCheckR r kind ex) = kvr := by funext v; simp [kO, kvr, h16]
-        exact lift_check rfl (by rw [e]; exact (gcCheckR_impl hok h16 hg5 hge hb hd).1) hm hA hz hok hu rfl hst
+        exact lift_check rfl (by rw [e]; exact (gcCheckR_impl hok h16 (congrArg (· + 1) hg5) hge hb hd).1) hm hA hz hok hu rfl hst
 
 theorem brParts_impl {o : Op} (hbr : o.isBr = true) (hn : o ≠ .br) (ho : o.ok) :
     BrImpl o (brParts o).1 (brParts o).2 := by
@@ -1407,6 +1408,12 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     intro F' c L m l hf' H hm hlg
     obtain ⟨hA, rfl, -⟩ := H
     exact (stop_ok hA (hP.ins _ _ _ _ hf hi) hm).monoK fun m' ⟨h1, h3, h4⟩ => ⟨⟨h3, h4⟩, hlg, h1⟩
+  | @gcEnd f pc z A K F o s' hf hfit hi hok hu hst =>
+    intro F' c L m l hf' H hm hlg
+    rw [hf] at hf'; cases hf'
+    have hz := H.room hfit
+    obtain ⟨hA, rfl, -⟩ := H
+    exact (gcEnd_ok (hP.ins _ _ _ _ hf hi) hm hA hz hok hu hst).monoK fun m' ⟨h1, h3, h4⟩ => ⟨⟨h3, h4⟩, hlg, h1⟩
   | @clone f pc z A K R F hf hfit hi hfit3 hu hst hret hOt hO _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'

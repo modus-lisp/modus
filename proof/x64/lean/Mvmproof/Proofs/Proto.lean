@@ -36,18 +36,18 @@ section
 variable {ι : Type} [DecidableEq ι]
 
 /-- The save areas `sv`, the bases of each stack, which of them can be entered, and what memory (and the
-allocation pointer) must be when `j` is. -/
+allocation pointer and its limit) must be when `j` is. -/
 structure Proto (ι : Type) where
   sv : ι → UInt64
   sb : ι → Bases
   live : (Nat → UInt8) → ι → Prop
-  I : ι → (Nat → UInt8) → UInt64 → Prop
+  I : ι → (Nat → UInt8) → UInt64 → UInt64 → Prop
 
 /-- They are about the program's bytes. -/
 structure Proto.Ok (T : Proto ι) (Y : Lay ι) : Prop where
   sv : ∀ j, ∀ o ∈ ctxOffs, ∀ i : Nat, i < 8 → Y.O (T.sv j + o + i.toUInt64)
   live : ∀ {M M' : Nat → UInt8}, (∀ x, Y.O x → M x.toNat = M' x.toNat) → ∀ j, T.live M j → T.live M' j
-  I : ∀ {M M' : Nat → UInt8}, (∀ x, Y.O x → M x.toNat = M' x.toNat) → ∀ j va, T.I j M va → T.I j M' va
+  I : ∀ {M M' : Nat → UInt8}, (∀ x, Y.O x → M x.toNat = M' x.toNat) → ∀ j va vl, T.I j M va vl → T.I j M' va vl
 
 /-- Memory when a stack was last entered, `l` its log then. -/
 def memAt (κ : Nat → Ans) (s : Stt) : List Ev → Nat → UInt8
@@ -56,11 +56,11 @@ def memAt (κ : Nat → Ans) (s : Stt) : List Ev → Nat → UInt8
 
 /-- `j` is entered, for the first time or again. -/
 def Entered (T : Proto ι) (j : ι) (κ : Nat → Ans) (s : Stt) : List Ev → Prop
-  | [] => T.I j s.mem (s.reg 12) ∧ s.sb = T.sb j ∧ s.reg 15 = nilWord
+  | [] => T.I j s.mem (s.reg 12) (s.reg 14) ∧ s.sb = T.sb j ∧ s.reg 15 = nilWord
   | .away _ _ M _ :: l =>
     let a := κ l.length
     (a.reg 4 = read64 M (T.sv j + 0) ∧ a.reg 3 = read64 M (T.sv j + 0x18) ∧ a.reg 5 = read64 M (T.sv j + 0x38) ∧ a.reg 0 = read64 M (T.sv j + 0x28)) ∧
-    T.I j (a.oput M) (a.reg 12) ∧ (⟨a.fs, a.gs⟩ : Bases) = T.sb j ∧ a.reg 15 = nilWord
+    T.I j (a.oput M) (a.reg 12) (a.reg 14) ∧ (⟨a.fs, a.gs⟩ : Bases) = T.sb j ∧ a.reg 15 = nilWord
   | _ => False
 
 /-- Each time it left, `j` could be entered again. -/
@@ -68,9 +68,9 @@ def Lives (T : Proto ι) (j : ι) (l : List Ev) : Prop := ∀ a r M b, Ev.away a
 
 /-- `j`, in which memory was `M0` when it was entered, leaves by the event. -/
 def Leaves (Y : Lay ι) (T : Proto ι) (j : ι) (M0 : Nat → UInt8) : Ev → Prop
-  | .away _ r M b => ∃ k va, k ≠ j ∧ T.live M k ∧
+  | .away _ r M b => ∃ k va vl, k ≠ j ∧ T.live M k ∧
     (r 4 = some (read64 M (T.sv k + 0)) ∧ r 3 = some (read64 M (T.sv k + 0x18)) ∧ r 5 = some (read64 M (T.sv k + 0x38)) ∧ r 0 = some (read64 M (T.sv k + 0x28))) ∧
-    r 12 = some va ∧ r 15 = some nilWord ∧ b = T.sb k ∧ T.I k M va ∧ (T.live M j → Y.stk j (read64 M (T.sv j + 0))) ∧
+    r 12 = some va ∧ r 14 = some vl ∧ r 15 = some nilWord ∧ b = T.sb k ∧ T.I k M va vl ∧ (T.live M j → Y.stk j (read64 M (T.sv j + 0))) ∧
     ∀ k', k' ≠ j → (T.live M k' → T.live M0 k') ∧ SameW (T.sv k') M M0
   | _ => True
 
@@ -220,7 +220,7 @@ theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
     obtain ⟨li', A⟩ := ih
     have := A.on.symm.trans hi; cases this
     obtain ⟨a0, a1, a2⟩ := A.one i li hi
-    obtain ⟨k, va, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 a2 A.here A.kept hN trivial
+    obtain ⟨k, va, vl, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r14, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 a2 A.here A.kept hN trivial
     rw [r4] at hsp; cases hsp
     have := tgt A ki lv (ot k ki) hst; subst this
     obtain ⟨_, _, Mk, _, _, q0, qk, q1, _⟩ := A.old j ki lj ((ot j ki).1 lv) hj
@@ -232,16 +232,16 @@ theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
     · exact (hr _ _ r3).trans (w _ (by simp [ctxOffs]))
     · exact (hr _ _ r5).trans (w _ (by simp [ctxOffs]))
     · exact (hr _ _ r0).trans (w _ (by simp [ctxOffs]))
-    · rw [hr _ _ r12]; exact hT.I (fun x h => (hM x h).symm) j va Ik
+    · rw [hr _ _ r12, hr _ _ r14]; exact hT.I (fun x h => (hM x h).symm) j va vl Ik
   | @first hh i j li a r M b l sp ip _ hi hN hsp hs4 hip hent hj hr hM hb ih =>
     obtain ⟨li', A⟩ := ih
     have := A.on.symm.trans hi; cases this
     obtain ⟨a0, a1, a2⟩ := A.one i li hi
-    obtain ⟨k, va, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 a2 A.here A.kept hN trivial
+    obtain ⟨k, va, vl, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r14, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 a2 A.here A.kept hN trivial
     have hh4 := hr _ _ hsp
     rw [r4] at hsp; cases hsp
     have := tgt (j := j) A ki lv (ot k ki) (by have := size j; unfold Lay.stk; omega); subst this
-    have E0 : Entered T j (κ j) (st j) [] := ⟨by rw [hr _ _ r12]; exact hT.I (fun x h => (hM x h).symm) j va Ik, hb.trans eb, hr _ _ r15⟩
+    have E0 : Entered T j (κ j) (st j) [] := ⟨by rw [hr _ _ r12, hr _ _ r14]; exact hT.I (fun x h => (hM x h).symm) j va vl Ik, hb.trans eb, hr _ _ r15⟩
     exact ⟨_, oth A ki hN si ot (by exact hM) E0 (fun _ _ _ _ h => nomatch h) ⟨E0, by rw [hh4]; exact hs4, fun e => e ▸ h0, fun _ => hh4.trans (read64_agree fun y hy => (hM _ (hT.sv j 0 (by simp [ctxOffs]) y hy)).symm)⟩⟩
 
 /-- **The contracts give `Weave`.** -/
@@ -265,7 +265,7 @@ theorem protoWeave (hY : Y.Ok) (hT : T.Ok Y) (cfg : gc = true → ∀ a ∈ cfgW
     obtain ⟨li', A⟩ := protoAt hY hT size K e0 z0 fr hκ h0 hc
     have := A.on.symm.trans hi; cases this
     obtain ⟨a0, a1, a2⟩ := A.one i li hi
-    obtain ⟨k, va, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 a2 A.here A.kept hN trivial
+    obtain ⟨k, va, vl, ki, lv, ⟨r4, r3, r5, r0⟩, r12, r14, r15, eb, Ik, si, ot⟩ := (K i).next (κ i) (st i) li _ l (hκ i) a0 a1 a2 A.here A.kept hN trivial
     obtain ⟨s1, s2⟩ := ot k ki
     refine ⟨_, _, k, r4, r0, ?_⟩
     rw [s2 0 (by simp [ctxOffs]), s2 0x28 (by simp [ctxOffs])]

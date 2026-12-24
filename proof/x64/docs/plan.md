@@ -154,7 +154,7 @@ A function made of proved templates returns to its caller (`function_returns`, `
   frame slots, the caller's pushed words); `Runs`, a big-step relation over a program's functions,
   with the vregs whose value is unknown carried along.  `Runs` gives a run no meaning when it reads
   an unknown vreg or an unwritten slot, pops too much, touches the stack or the collector's tables
-  as memory, calls the collector, or runs out of stack.
+  as memory, or runs out of stack (nor, until item 39, when a check calls the collector).
 - The single instructions (`Proofs/Stack.lean`): `push`, `pop`, frame slots, FRAME-ENTER,
   prologue, `ret`.
 - Nothing earlier was proved again: `step_local` (`Proofs/Local.lean`: an instruction depends only
@@ -833,6 +833,14 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    indexed read of the frame as one of an array, all on ways no proof takes.
 
    In the example (`CoRunEx.lean`) all of this is the image's code; `%co-run` is a stand-in that returns NIL.
+
+39. **Heap checks and new objects in the protocol; a special that is bound** (2026-12-24).  Preparation for `%co-run`, which conses.
+   - A new rule of `Runs`, `gcEnd`: a heap check that finds no room ends the run at its `call` of the collector, as the trap `#x0544` does (`gcEnd_ok`, `Proofs/GcEnd.lean`; the check of
+     the image now also says that the five bytes are a call).  Before, such a run had no meaning, so a theorem about code that conses had to assume there was room.
+   - The coroutines' protocol (`Proto.lean`, `CoProto.lean`) carries VL beside VA, and `Sys.Room`: new objects go to bytes nobody counts on, the limit leaves 4096 bytes, the collector's
+     tables have a bit for each.  The example meets it, with the collector on and off.
+   - The way `%gv-ref-fill`, `%gv-set` and `%gv-set-c` take to a special that the coroutine has bound: `%dynb-find`'s walk, the index cache, the filter
+     (`CoLook.lean`, `CoVal.lean`), and that a key the stack has once is found (`Stk.ent`, `CoEnt.lean`).
 
 The image has no instruction left without a spec.
 

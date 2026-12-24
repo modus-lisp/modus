@@ -9800,11 +9800,17 @@
       (emit-jcc buf :e r0)
       (emit-mov-mem-reg buf 'r8 'r12 modus.mvm::+gc-off-saved-alloc+)
       (emit-label buf r0))
-    (x64-stw-store-imm buf 'r9 #x68 1)
-    (x64-stw-wake-collector buf)
-    (x64-stw-wait-release buf)
-    (x64-stw-store-imm buf 'r9 #x68 3)
-    (x64-stw-mfence buf)
+    ;; RUNNING, then the flag once more: another collector may have taken it
+    ;; since it was seen clear, and counted this thread as parked.
+    (let ((again (make-label)))
+      (emit-label buf again)
+      (x64-stw-store-imm buf 'r9 #x68 1)
+      (x64-stw-wake-collector buf)
+      (x64-stw-wait-release buf)
+      (x64-stw-store-imm buf 'r9 #x68 3)
+      (x64-stw-mfence buf)
+      (x64-stw-flag-test buf)
+      (emit-jcc buf :ne again))
     (dolist (r '(r10 rdx rsi rdi)) (emit-pop buf r))
     (emit-ret buf)))
 
@@ -10122,8 +10128,14 @@
       (emit-jcc buf :e tloop)                        ; me
       (x64-stw-cmp-imm buf 'rsi #x68 0)
       (emit-jcc buf :e tloop)                        ; not participating
-      (x64-stw-cmp-imm buf 'rsi #x68 3)
-      (emit-jcc buf :e tloop)                        ; (cannot be: waited)
+      ;; RUNNING is scanned like the rest.  Every thread was waited for, but one
+      ;; that wakes now says RUNNING before it looks at the flag, and SAFE again
+      ;; after (%GC-SAFE-LEAVE; PARK does the same): it runs none of its code in
+      ;; between, and its published stack holds.  Skipped, as it was (\"cannot
+      ;; be\"), it went on with a whole stack of old addresses.  No stack
+      ;; published yet: a thread being born, holding nothing.
+      (x64-stw-cmp-imm buf 'rsi #x70 0)
+      (emit-jcc buf :e tloop)
       (emit-mov-reg-mem buf 'rax 'rsi #x38)
       (emit-mov-mem-reg buf 'rbp 'rax -40)           ; window base
       (emit-mov-reg-mem buf 'rdi 'rsi #x70)          ; [SP, top)
@@ -10525,16 +10537,28 @@
   "%GC-SAFE-ENTER (ENTER true) / %GC-SAFE-LEAVE.  Enter publishes SP and the
    frontier, then SAFE.  Leave marks RUNNING and, with the flag held, goes back
    to SAFE and waits for it to clear.  Result NIL in V0 (RSI).
-   Every value register is pushed: the published stack is ALL a collector
-   sees of a safe thread, so a live pointer in one (a caller's RBX, say) must
-   be on it, and comes back forwarded."
+
+   THE PUBLISHED STACK STARTS ABOVE THIS FUNCTION'S OWN FRAME, at its save of
+   the caller's RBX.  A safe thread RUNS: it enters the kernel, comes back and
+   stores the result before %GC-SAFE-LEAVE looks at the flag, and a collector
+   that has read a slot writes the forwarded word back over whatever was put
+   there meanwhile.  Published from RSP, the slot of the system call's result
+   was in that window: a SLEEP waking during a collection found a heap object
+   for its result (\"The value (#<FD-STREAM> ..) is not of type REAL\"), 1 run in
+   20 of four threads sleeping 1 ms while main collected.
+   So the traps' function (%GC-SAFE-BLOCK-3 and its kin) may hold NO heap
+   pointer: raw words only.  Its callers' are all in the window, a register of
+   theirs being the RBX save, which comes back forwarded."
   (let ((skip (make-label)))
     (dolist (r '(rax rbx rcx rdx rsi rdi r8 r9 r10 r11)) (emit-push buf r))
     (x64-stw-table buf 'rax skip)
     (x64-stw-token-and-rec buf 'rax 'r8 'r9)
     (if enter
         (progn
-          (emit-mov-mem-reg buf 'r9 'rsp #x70)
+          ;; Published from the frame's RBX save up: [RBP-8, top).
+          (emit-mov-reg-reg buf 'rdx 'rbp)
+          (emit-sub-reg-imm buf 'rdx 8)
+          (emit-mov-mem-reg buf 'r9 'rdx #x70)
           (emit-load-gc-region buf 'rdx)
           (emit-mov-mem-reg buf 'rdx 'r12 modus.mvm::+gc-off-saved-alloc+)
           (emit-x64-r0-count-snapshot buf 'rcx)

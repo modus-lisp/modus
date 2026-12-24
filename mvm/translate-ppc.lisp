@@ -5306,6 +5306,7 @@
 (defconstant +ppc-igc-old-end+  15)     ; HIGH at the last marking: nothing old from here up
 (defconstant +ppc-igc-over-at+  16)     ; the object the card scan last found lying over a
 (defconstant +ppc-igc-over-end+ 17)     ;   card's first byte, and its end
+(defconstant +ppc-igc-slides+   18)     ; times the heap was slid: objects moved (prelude.lisp %HT-ADDR-EPOCH)
 (defconstant +ppc-igc-ms-bytes+ #x10000
   "The mark stack's least size; it is heap / 128 if that is more, which is what
    the compaction's table takes.")
@@ -5862,6 +5863,9 @@
         (put r20 +ppc-igc-hint+)
         (li r4 3)
         (put r4 +ppc-igc-done+)
+        (ld r4 +ppc-igc-slides+)
+        (ppc-emit-addi buf r4 r4 1)
+        (put r4 +ppc-igc-slides+)
         (ppc-emit-b buf retry)
         (here done)
         (ppc-emit-load-word buf r0 +ppc-r1+ ws)

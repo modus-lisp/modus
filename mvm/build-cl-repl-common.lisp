@@ -6190,6 +6190,9 @@
 ;; image's own code here, the in-image compiler's through the same key (its co-init, below).
 (when (and cl-user::*cl-repl-ppcmac-p* cl-user::*net-build-p*)
   (setf *hosted-layout* (list* :co-log 1 *hosted-layout*)))
+;; ... and its in-place collector moves objects only when it slides the heap (prelude.lisp %HT-ADDR-EPOCH)
+(when (and cl-user::*cl-repl-ppcmac-p* *ppc-inplace-gc*)
+  (setf *hosted-layout* (list* :igc 1 *hosted-layout*)))
 
 ;; SMP PHASE 2 (opt-in): the per-thread window on the bare Pi image, as hosted aarch64 has it
 ;; (hosted-layout-env.lisp APPLY-LAYOUT-HOST), with the window delta in TPIDR_EL0.  The

@@ -33255,8 +33255,16 @@
              ;; (#x10000DB8): 13% of BOYER's instructions on the 32-bit web image.
              ;; (Unrebased only: a literal goes through MEM-REF's region rule
              ;; again, and a rebased one must not be rebased twice.)
-             (k (and (not osym) (eq ca addr-form) (%conv-const-int ca)))
-             (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off))))))
+             (k (and (eq ca addr-form) (%conv-const-int ca)))
+             (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off)))))
+             ;; ... in the portable shape too, chosen between at run time: a literal is also no raw
+             ;; word, so a function that reads only fixed words -- each LET of a special tests the
+             ;; thread gate -- keeps back-edges that can park (%NOTE-RAW-WORDS)
+             (read-half (lambda (off big little)
+                          (if (and k osym)
+                              (list 'if (list 'eql osym 0)
+                                    (list 'mem-ref (+ k little) :u16) (list 'mem-ref (+ k big) :u16))
+                              (list 'mem-ref (funcall half off) :u16)))))
         (return-from compile-mem-ref
           (compile-form
             ;; The halves address a VARIABLE, which the region rule cannot
@@ -33265,12 +33273,10 @@
             ;; faulted on #x10000DB8 in %GV-SET-C).
             (list 'let (append (list (list asym (if k 0 ca)))
                                (and osym (list (list osym '(if (%target-big-endian-p) 2 0)))))
-                  (list 'let (list (list hsym (list 'mem-ref (funcall half hi-off) :u16)))
+                  (list 'let (list (list hsym (funcall read-half hi-off 0 2)))
                         (list 'if (list '< hsym (ash 1 (- (ct-fixnum-bits) 17)))
-                              (list '+ (list 'ash hsym 16)
-                                       (list 'mem-ref (funcall half lo-off) :u16))
-                              (list '+ (list 'bignum-ash hsym 16)
-                                       (list 'mem-ref (funcall half lo-off) :u16)))))
+                              (list '+ (list 'ash hsym 16) (funcall read-half lo-off 2 0))
+                              (list '+ (list 'bignum-ash hsym 16) (funcall read-half lo-off 2 0)))))
             env dest)))))
   (compile-form (%conv-addr-form addr-form) env dest)
   ;; Untag address: logical shift right by 1
@@ -33333,17 +33339,22 @@
                   ;; literal half addresses for a compile-time address, as
                   ;; compile-mem-ref's split (a run-time `(+ asym 2)' on a
                   ;; low-block word goes to GENERIC-ADD on a 30-bit tower)
-                  (k (and (not osym) (eq ca addr-form) (%conv-const-int ca)))
-                  (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off))))))
+                  (k (and (eq ca addr-form) (%conv-const-int ca)))
+                  (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off)))))
+                  ;; literal in the portable shape too, as compile-mem-ref's READ-HALF
+                  (store-half (lambda (off big little v)
+                                (if (and k osym)
+                                    (list 'if (list 'eql osym 0)
+                                          (list 'setf (list 'mem-ref (+ k little) :u16) v)
+                                          (list 'setf (list 'mem-ref (+ k big) :u16) v))
+                                    (list 'setf (list 'mem-ref (funcall half off) :u16) v)))))
              (return-from compile-setf
                (compile-form
                  ;; rebased once, as compile-mem-ref's split does
                  (list 'let (append (list (list asym (if k 0 ca)) (list vsym value-form))
                                     (and osym (list (list osym '(if (%target-big-endian-p) 2 0)))))
-                       (list 'setf (list 'mem-ref (funcall half lo-off) :u16)
-                             (list 'logand vsym 65535))
-                       (list 'setf (list 'mem-ref (funcall half hi-off) :u16)
-                             (list 'logand (list 'bignum-ash vsym -16) 65535))
+                       (funcall store-half lo-off 2 0 (list 'logand vsym 65535))
+                       (funcall store-half hi-off 0 2 (list 'logand (list 'bignum-ash vsym -16) 65535))
                        vsym)
                  env dest))))
          (let ((addr-reg (alloc-temp-reg)))

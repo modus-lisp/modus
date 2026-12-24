@@ -381,9 +381,12 @@
 ;;; LZ4 block: sequences of a token (the literals' count in its high nibble, the match's length - 4
 ;;; in its low, 15 meaning more bytes follow, each added, until one is not 255), the literals, then
 ;;; a 16-bit little-endian offset back into what is already decoded; the last sequence literals
-;;; alone (vessel tools/palm/palm-pack.lisp writes them).  The pager's decoder: position-
-;;; independent ARMv4 words, entered with r1 = the destination, r2 = the stream, r3 = its length;
-;;; r1 ends past the output.  Clobbers r2-r5, r7, r12.
+;;; alone (vessel tools/palm/palm-pack.lisp writes them).  An offset past the page's start is into
+;;; THE DICTIONARY, up to 56 KB every page shares: the descriptor's word 6 (+#x18) is where it ends
+;;; in the blob (0: none, no stream has such an offset), and no match runs from it into the page.
+;;; The pager's decoder: position-independent ARMv4 words, entered with r0 = r1 = the destination,
+;;; r2 = the stream, r3 = its length, r6 = the stub's variables; r1 ends past the output.
+;;; Clobbers r2-r5, r7, r12.
 (defun arm32-lz4-decoder-words ()
   (let ((code '()) (labels '()) (fix '()) (pc 0))
     (labels ((emit (x) (push x code) (incf pc 4))
@@ -391,6 +394,7 @@
              (b (cc l) (push (cons pc l) fix) (emit (ash cc 28)))
              (ldrb+ (rt rn) (emit (logior #xE4D00001 (ash rn 16) (ash rt 12))))   ; LDRB rt, [rn], #1
              (strb+ (rt rn) (emit (logior #xE4C00001 (ash rn 16) (ash rt 12))))   ; STRB rt, [rn], #1
+             (ldri (rd rn i) (emit (logior #xE5900000 (ash rn 16) (ash rd 12) i)))
              (add (rd rn rm) (emit (logior #xE0800000 (ash rn 16) (ash rd 12) rm)))
              (addi (rd rn i) (emit (logior #xE2800000 (ash rn 16) (ash rd 12) i)))
              (sub (rd rn rm) (emit (logior #xE0400000 (ash rn 16) (ash rd 12) rm)))
@@ -417,6 +421,10 @@
       (cmp 2 3) (b #x2 'done)                       ; BCS: the stream used up
       (ldrb+ 7 2) (ldrb+ 12 2) (orr-lsl8 7 7 12)    ; the offset
       (sub 7 1 7)                                   ; r7 = the match
+      (cmp 7 0) (b #x2 'here)                       ; BCS: in this page; else it is in the dictionary,
+      (ldri 12 6 140) (ldri 5 12 #x218)             ; which ends as if the page followed it: + the
+      (add 7 7 12) (add 7 7 5) (sub 7 7 0)          ; blob's VA + its end there - the page
+      (here 'here)
       (andi 5 4 15)
       (cmpi 5 15) (b #x1 'mlen) (more 5)
       (here 'mlen)

@@ -4,10 +4,14 @@
 DIR is the release as downloaded (the programs, and attest/); NAME is which release you mean, e.g.
 20261224.  Run it from a modus checkout (scripts/release-verify.sh), not from the release.
 
-WHAT IS TRUSTED is this checkout: scripts/release-pins.txt names the builder's launch MEASUREMENT, the
-release archive's hash H, the chip, AMD's root key, the oldest firmware, and what is revoked.  So this
-is as good as your copy of the checkout.  To need less trust, remake H from git
-(scripts/make-release-archive.py) and the measurement from source (scripts/ddc-builder.sh).
+WHAT IS TRUSTED: scripts/release-pins.txt names the builder's launch MEASUREMENT, the release archive's
+hash H, the chip, AMD's root key, the oldest firmware, and what is revoked.  It must be signed, by the key
+in scripts/nostr_sig.py: release-pins.sig.  That key came with this checkout too, so compare it once with a
+copy from elsewhere, or give your own: SIGNER=npub1... release-verify.sh DIR NAME.  The scripts are the
+checkout's in any case.  An older signed list is still signed: the date is printed.  To need no one's
+word, remake H from git (make-release-archive.py) and the measurement from source (ddc-builder.sh).
+
+A release that has release.sig is signed as a whole: then every file in DIR must be the one signed for.
 
 DIR IS HOSTILE.  Nothing in it is an anchor.  No name found in it is given to another program or
 printed raw; which files are read comes from the pins, not from a listing; each is a regular file (no
@@ -22,8 +26,11 @@ manifest's SHA-512, its HOST_DATA is H, its MEASUREMENT the builder's; policy, p
 TCB are as pinned; and it is signed by that chip's VCEK, which chains to AMD's pinned root and is not
 revoked (test/snp/verify-report.py).  With sev-snp-measure installed, stage0.rom is measured too.
 Needs python3 with `cryptography', and the network for AMD's certificates and revocation list."""
-import hashlib, os, re, shutil, stat, subprocess, sys, tempfile, urllib.request
+import datetime, hashlib, os, re, shutil, stat, subprocess, sys, tempfile, urllib.request
 HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+import importlib, nostr_sig
+index = importlib.import_module('release-fetch').index
 PINS = os.path.join(HERE, 'release-pins.txt')
 REPORT = os.path.join(HERE, '..', 'test', 'snp', 'verify-report.py')
 try: import cryptography
@@ -37,9 +44,17 @@ class Bad(Exception): pass
 def fail(what):
     global fails; fails += 1; print('FAIL', what)
 
-def pins():
+def day(t): return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+
+def pins(signer):
     p = {'release': {}}
-    for l in open(PINS):
+    text = open(PINS, 'rb').read()
+    try:
+        tags = nostr_sig.check(open(PINS[:-4] + '.sig', 'rb').read(1 << 20), signer, 'modus/release-pins')
+        if tags.get('x') != hashlib.sha256(text).hexdigest(): raise ValueError('it is for another version of the list')
+    except (OSError, ValueError) as e: print('FAIL the trusted list, %s, is not signed: %s' % (PINS, e)); sys.exit(1)
+    print('ok   the trusted list is signed by %s, %s' % (nostr_sig.npub(signer), day(tags['created_at'])))
+    for l in text.decode('ascii').splitlines():
         f = l.split()
         if not f or f[0].startswith('#'): continue
         if f[0] == 'release': p['release'][f[1]] = f[2:]
@@ -67,6 +82,25 @@ LINE = r'modus-attested-build 2\nbuilder [^\n]+\ninputs (\d+) sha256:([0-9a-f]{6
        r'target ([^\n]+)\nscript [^\n]+\n(?:env [^\n]+\n)*output /out/([A-Za-z0-9][A-Za-z0-9._-]*) (\d+) sha256:([0-9a-f]{64})\n' \
        r'result ok\nend\n'
 
+def files(root, rel=()):
+    """Every name under ROOT that is not a directory, as a tuple of parts; a symlink counts as one."""
+    for e in os.scandir(os.path.join(root, *rel)):
+        if e.is_dir(follow_symlinks=False): yield from files(root, rel + (e.name,))
+        else: yield rel + (e.name,)
+
+def whole(root, name, signer):
+    """Check release.sig: every file, and no other, is what the release key signed."""
+    tags = nostr_sig.check(read(root, 'release.sig'), signer, 'modus/release/' + name)
+    raw = read(root, 'release.index')
+    if hashlib.sha256(raw).hexdigest() != tags.get('x'): raise Bad('release.index is not the one signed')
+    want = {tuple(p.split('/')): (sha, size) for sha, size, p in index(raw)}
+    have = set(files(root)) - {('release.index',), ('release.sig',)}
+    for q in sorted(have - set(want))[:5]: raise Bad('%s is not in the signed index' % ascii('/'.join(q)))
+    for q, (sha, size) in sorted(want.items()):
+        d = read(root, *q)
+        if len(d) != size or hashlib.sha256(d).hexdigest() != sha: raise Bad('%s is not the file signed for' % '/'.join(q))
+    return len(want), tags['created_at']
+
 def program(root, t, h, archive_size, meas, p, env, tmp):
     """Check target T; returns its program's name."""
     raw = read(root, 'attest', t, 'manifest.txt')
@@ -93,7 +127,10 @@ def main():
         sys.exit('usage: release-verify.sh DIR NAME   (NAME a release in scripts/release-pins.txt)')
     root, name = os.path.realpath(sys.argv[1]), sys.argv[2]
     if not os.path.isdir(root): sys.exit('no directory %s' % ascii(sys.argv[1]))
-    p = pins(); env = lambda k, d=None: os.environ.get(k) or d
+    env = lambda k, d=None: os.environ.get(k) or d
+    try: signer = nostr_sig.key(env('SIGNER', nostr_sig.SIGNER))
+    except ValueError as e: sys.exit(str(e))
+    p = pins(signer)
     if name == '-': h, meas = env('H'), env('MEASUREMENT')
     elif name in p['release']: h, meas = p['release'][name]
     else: print('no release %s in %s (is the checkout current? was it withdrawn?)' % (ascii(name), PINS)); sys.exit(1)
@@ -130,13 +167,18 @@ def main():
             except Bad as e: fail('%s: %s' % (t, e))
     # nothing beside the programs but these; and in attest/ no manifest of a target we do not know
     for e in sorted(os.listdir(root)):
-        if e not in seen and e not in ('attest', 'RELEASE.md', 'SHA256SUMS'):
+        if e not in seen and e not in ('attest', 'RELEASE.md', 'SHA256SUMS', 'release.index', 'release.sig'):
             fail('%s: no attested manifest names it' % ascii(e))
     for e in sorted(os.listdir(os.path.join(root, 'attest'))):
         if e not in p['targets'] and os.path.lexists(os.path.join(root, 'attest', e, 'manifest.txt')):
             fail('attest/%s: a target the pins do not name' % ascii(e))
+    signed = os.path.lexists(os.path.join(root, 'release.sig'))
+    if signed:
+        try: k, t = whole(root, name, signer); print('ok   all %d files are the ones signed for, %s' % (k, day(t)))
+        except (Bad, ValueError) as e: fail('release.sig: %s' % e)
     if fails or not seen: print('FAIL'); sys.exit(1)
-    print('Not checked: RELEASE.md, SHA256SUMS, and in attest/ everything but release.tar, stage0.rom, vcek.pem and')
-    print("each target's manifest.txt and report.bin.")
+    if not signed:
+      print('Not checked, and this release is not signed as a whole: RELEASE.md, SHA256SUMS,')
+      print("and in attest/ everything but release.tar, stage0.rom, vcek.pem and each target's manifest.txt and report.bin.")
     print('PASS: %d programs, release %s' % (len(seen), name))
 main()

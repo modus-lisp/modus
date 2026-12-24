@@ -14,6 +14,8 @@ structure Sk where
   key : UInt64
   c : UInt64
   v : UInt64
+  /-- the frame's slots, slot `i` the variable `100 + i` -/
+  sg : Nat → UInt64 := fun _ => 0
 
 /-- What `%ht-hash` makes of a fixnum key, before the mask. -/
 def mixW (k : UInt64) : UInt64 := (k ^^^ (sarW k 8 &&& 0xFFFFFFFFFFFFFFFE)) ^^^ (sarW k 16 &&& 0xFFFFFFFFFFFFFFFE)
@@ -71,7 +73,7 @@ def Ls : Amb where
     | _ => True
   X := fun i => match i with
     | 29 => q.key | 37 => q.c | 38 => q.v | 39 => mixW q.key
-    | _ => 0
+    | i => q.sg (i - 100)
 end
 
 section

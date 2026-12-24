@@ -25,6 +25,8 @@ structure Bp where
   D : UInt64
   key : UInt64
   v : UInt64
+  /-- the frame's slots, slot `i` the variable `100 + i` (`Lb`) -/
+  sg : Nat → UInt64 := fun _ => 0
 
 /-- The entry's address, twice. -/
 def Bp.N (b : Bp) : UInt64 := UInt64.ofNat (b.ex.toNat + 16 * b.D.toNat)
@@ -90,7 +92,7 @@ def Lb : Amb where
     | _ => True
   X := fun i => match i with
     | 25 => b.bk | 26 => b.ex | 27 => b.D | 28 => b.N | 29 => b.key | 30 => b.cw | 31 => b.wf | 32 => b.fa | 33 => b.ca | 34 => b.v | 35 => b.nx | 36 => b.dp
-    | _ => 0
+    | i => b.sg (i - 100)
 end
 
 section

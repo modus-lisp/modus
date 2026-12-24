@@ -21,11 +21,11 @@ def body0 : Array Ins := #[
   .call 1,                       -- VR := 84
   .fr (.pop 1), .op (.add 1 1 16), .op (.store 4 1 3),
   .op (.li 0 84), .serial,       -- "*"
-  .setjmp, .br (.bnnull 16) 13,
+  .setjmp none, .br (.bnnull 16) 13,
   .call 2,                       -- comes back at 11, VR being T
   .fr (.slotRef 4 0), .op (.load 16 4 3), .ret]
 def body1 : Array Ins := #[.op (.add 16 0 0), .ret]
-def body2 : Array Ins := #[.longjmp]
+def body2 : Array Ins := #[.longjmp none]
 
 /-! ## The words: laid out as the translator does, calls and branches by offset -/
 
@@ -37,8 +37,8 @@ def words [Loc] (ent adr : Nat → Nat) (push pop : Nat) (a : Nat) : Ins → Lis
   | .call g => [eBl ((ent g : Int) - a)]
   | .ret => retT
   | .serial => serialT
-  | .setjmp => setjmpT ((push : Int) - (a + 5 : Nat))
-  | .longjmp => longjmpT ((pop : Int) - (a + 12 : Nat))
+  | .setjmp _ => setjmpT [eBl ((push : Int) - (a + 5 : Nat))]
+  | .longjmp _ => longjmpT [eBl ((pop : Int) - (a + 12 : Nat))]
   | _ => []
 
 def starts [Loc] : Nat → List Ins → List Nat
@@ -163,7 +163,7 @@ theorem win0 : Win fs [⟨0, 0, 0⟩] m0.mem := by
 /-! ## The run -/
 
 theorem run2 {z : Nat} {B : Act} {K : Nat → Bool} (hf : Fits 0 B.stack.length z) (ht : tpOf env B.w = fs) (h : 0 < B.hd) :
-    Runs env img.prog 2 0 z B K (.thr B.hd B.thrown (B.kThrown K) B K B.w) := .longjmp (F := ⟨0, body2.toList⟩) rfl hf rfl ht h
+    Runs env img.prog 2 0 z B K (.thr B.hd B.thrown (B.kThrown K) B K B.w) := .longjmp (F := ⟨0, body2.toList⟩) rfl hf rfl nofun ht h
 
 theorem run1 {z : Nat} {B : Act} {K : Nat → Bool} (hf : Fits 0 B.stack.length z) (h0 : K 0 = false) (h : B.hd = B.hd0) :
     ∃ r Kr, Runs env img.prog 1 0 z B K (.ret r Kr B.w) ∧ r.reg 16 = B.s.reg 0 + B.s.reg 0 ∧ r.reg 19 = B.s.reg 19 ∧ r.mem = B.s.mem ∧ Kr 16 = false ∧ Kr 19 = K 19 := by
@@ -241,7 +241,7 @@ theorem mid {w : List Ev} (h0 : B.stack = []) (h1 : B.slot 0 = some cell) (h2 : 
   have t : Ex 13 { land B s Kt B1 w with s := (land B s Kt B1 w).s.clobber } (kAfter (.bnnull 16) (kLand Kt B1 K')) (Done w) :=
     tail (by simp [land, B1, arm, h0]) (by simp [land, B1, arm, h1]) (by show read64 s.mem cell = 126; rw [bm, h2]) h3 h4 rfl
   obtain ⟨R, r, q⟩ := t
-  refine ⟨R, .caught (F := F0) rfl (fits hl) rfl (by rw [h5]; exact ht) hk (by omega) b (Nat.le_refl _) (.brJump (F := F0) (o := .bnnull 16) (t := 13) rfl (fits (by simp [land, B1, arm, h0])) rfl rfl (show okReg 16 by decide)
+  refine ⟨R, .caught (F := F0) rfl (fits hl) rfl nofun (by rw [h5]; exact ht) hk (by omega) b (Nat.le_refl _) (.brJump (F := F0) (o := .bnnull 16) (t := 13) rfl (fits (by simp [land, B1, arm, h0])) rfl rfl (show okReg 16 by decide)
     (hi _ (by simp [kLand]) (by simp [kLand, bk])) ?_ r), q⟩
   have : (tW != nil) = true := by decide
   simp [step, branch, land, S.clobber, bn, this]

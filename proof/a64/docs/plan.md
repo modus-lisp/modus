@@ -408,10 +408,12 @@ Done 2026-12-24.  119 commits newer than 10d157ca.  For the hosted CLI the trans
 2. **Calls through linkage cells**: `adrp x16; ldr x16,[x16,#lo12]; blr x16` for a function outside the module.  Proved: `Ins.callC a` calls what the cell at `a` holds then;
    the rules `callInd…` take it and `call-ind` alike (`Late`).
 3. **Constants through a vector** the collector knows (`*aarch64-jit-constvec-root*`), not in the words.  Proved: `XOp.constV`.
-4. **Addresses filled in after the page is there**: `fn-addr` with four half-words, `adrp` to the layout's addresses, and the `GENERIC-` functions and the handler
-   routines by address.  No call pad.
+4. **Addresses by value**, as a page is far from the image: `fn-addr` with four half-words, filled in when the page is there; the `GENERIC-` functions with a plain load of their
+   address; the handler's two routines through the words `0x10000F90` and `0x10000F98`, which the image's start fills in.  No call pad.  Proved: `XOp.lic`; `GenAdr`, the words
+   that load an address, whichever they are; `CallH`, a call by `bl` or through a word.  `Ins.setjmp (some w)` and its two siblings say where the routine is, and their rules
+   want the word to hold that (`Via`): a program that overwrites it is not described.
 
-**The first is proved** (2026-12-24), but for the comparison with pages the JIT really made.  A function with homes is the function of the bytecode with its slot
+**The first**: a function with homes is the function of the bytecode with its slot
 accesses rewritten (`F'`), and `F'` is what `function_returns` is about.  So what was left is a statement about programs only: a run of `F` is a run of `F'`, its state the
 same but for the homes.
 
@@ -424,7 +426,7 @@ same but for the homes.
 - `runs_homes` (`Proofs/HomeRuns.lean`): the induction over `Runs`.  `function_runs_homes`, `function_returns_homes`: the machine runs the words of `F'`, the result is
   that of the bytecode `F`.
 - `HomeCheck.lean`: `HImg.homesB`, the check that a page's function is such an `F'`; `homesB_sound`.  `Proofs/Instance5.lean`: a concrete run, no hypothesis left.
-- To do: the same check on real pages, which need parts 2-4 too, as nearly every one has a call or a constant.
+- To do: the same check on real pages.  All four parts are proved, so what a page has can be named.
 
 ## 25. Next
 

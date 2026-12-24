@@ -57,18 +57,27 @@ theorem Stored.congr {fs : UInt64} {L : List Hfr} {M M' : Nat → UInt8} (h : St
     have hi := (List.getElem?_eq_some_iff.mp hg).1
     exact (h.2 i g hg).keep fun p p1 p2 => read_hw e (by unfold hFrm at p1 p2; omega)⟩
 
+/-- What the word holds, in memory that differs from the program's in the system's bytes at most. -/
+theorem ARep.via (h : ARep c K B m) {a : UInt64} {v : Option UInt64} (hv : Via c.toEnv B.s a v) {M : Nat → UInt8} (hM : ∀ x : UInt64, ¬ Hs c.fs x → M x.toNat = m.mem x.toNat) :
+    ∀ w, v = some w → read64 M a = w := fun w e => by
+  obtain ⟨hO, hw⟩ := hv w e
+  rw [← hw, readZ_8]
+  exact read64_agree fun j hj => (hM _ fun hs => (h.env.sys (.inr hs)).2.1 (hO j hj)).trans (h.heap _ (hO j hj))
+
+theorem keep_len (H : List UInt32) : (keepT H).length = 5 + H.length + 5 := by
+  simp only [keepT, tlsT, List.length_append, List.length_cons, List.length_nil]
+
 /-! ## `clear-handler` -/
 
-theorem clear_ok {L : List Hfr} {f : Hfr} {i j : Nat} {k : Int} (hA : ARep c K B m) (ht : m.tp = c.fs) (hW : Win c.fs (L ++ [f]) c.w) (hL : L.length = B.hd) (h0 : 0 < B.hd)
-    (hK : CallTo code base (i + 5) k hPopT) (hI : HasAt code i (clearT k) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
+theorem clear_ok {L : List Hfr} {f : Hfr} {i j : Nat} {v : Option UInt64} {H : List UInt32} (hA : ARep c K B m) (hv : Via c.toEnv B.s popV v) (ht : m.tp = c.fs) (hW : Win c.fs (L ++ [f]) c.w) (hL : L.length = B.hd) (h0 : 0 < B.hd)
+    (hK : CallH code base (i + 5) 0xF98 hPopT v H) (hI : HasAt code i (clearT H) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
     Reach code base j m (fun m' => ARep { c with w := m'.mem } K { B with s := B.s.clobber, hd := B.hd - 1 } m' ∧ Win c.fs L m'.mem) := by
-  obtain ⟨rfl, hI⟩ := hI
-  have hl : (clearT k).length = 11 := rfl
-  rw [hl] at hb ⊢
+  obtain ⟨hj, hI⟩ := hI
+  obtain rfl : j = i + 5 + H.length + 5 := by rw [hj]; have := keep_len H; unfold clearT; omega
   obtain ⟨n, hn⟩ : ∃ n, B.hd = n + 1 := ⟨B.hd - 1, by omega⟩
   have W1 : Win c.fs (L ++ [f]) (write64 m.mem (at' c.fs 0x1000FFF0) (m.reg 30)) := hW.congr fun x hx => (hs30 (hw_hs hx)).trans (hA.win x hx)
   obtain ⟨hk, hd⟩ := W1.dep (k := n + 1) (by simp [hL, hn])
-  refine (keep_ok (popM m.tp n) (fun M x hx => popM_out hx) hK hI hb hp fun s b m1 h1 h2 h3 h4 h5 h6 => ?_).mono fun m' ⟨a1, a2⟩ => ?_
+  refine (keep_ok (popM m.tp n) (fun M x hx => popM_out hx) hK hI hb hp (by decide) hA.r18 (hA.via hv fun x hx => by rw [ht]; exact hs30 hx) fun s b m1 h1 h2 h3 h4 h5 h6 => ?_).mono fun m' ⟨a1, a2⟩ => ?_
   · have := pop_ok (k := n) h1 h2 h3 h4 (by omega) (by rw [h6, h5, ht]; exact hd)
     rwa [h5] at this
   · rw [ht] at a2
@@ -228,19 +237,21 @@ theorem arm_ok {i : Nat} (hc : armT <+: code.drop i) (hb : base + 4 * (i + 9) < 
   · rw [mm, at_ne _ (by unfold hArm; omega) (by unfold hArm; omega) (by omega), read64_write64]
   · rw [mm, read64_write64]
 
-theorem setjmp_ok {L : List Hfr} {i j : Nat} {k : Int} (hA : ARep c K B m) (ht : m.tp = c.fs) (hW : Win c.fs L c.w) (hL : L.length = B.hd + 1) (h0 : B.hd < 170) (h19 : K 19 = false)
-    (hK : CallTo code base (i + 5) k hPushT) (hI : HasAt code i (setjmpT k) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
+theorem setjmp_ok {L : List Hfr} {i j : Nat} {v : Option UInt64} {H : List UInt32} (hA : ARep c K B m) (hv : Via c.toEnv B.s pushV v) (ht : m.tp = c.fs) (hW : Win c.fs L c.w) (hL : L.length = B.hd + 1) (h0 : B.hd < 170) (h19 : K 19 = false)
+    (hK : CallH code base (i + 5) 0xF90 hPushT v H) (hI : HasAt code i (setjmpT H) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
     Reach code base j m (fun m' => ARep { c with w := m'.mem } (kill K 16) (arm K B) m' ∧
-      ∃ ip : UInt64, ip.toNat = base + 4 * (i + 25) ∧ Win c.fs (L ++ [⟨m.sp, m.reg 29, ip⟩]) m'.mem) := by
-  obtain ⟨rfl, hI⟩ := hI
-  have hl : (setjmpT k).length = 31 := rfl
-  rw [hl] at hb ⊢
-  have p1 := prefix_right hI
+      ∃ ip : UInt64, ip.toNat = base + 4 * (i + 5 + H.length + 19) ∧ Win c.fs (L ++ [⟨m.sp, m.reg 29, ip⟩]) m'.mem) := by
+  obtain ⟨hj, hI⟩ := hI
+  obtain rfl : j = i + 5 + H.length + 25 := by
+    rw [hj]; have := keep_len H; have : (parkT ++ (armT ++ landT)).length = 20 := rfl
+    unfold setjmpT; rw [List.length_append]; omega
+  have p1 : parkT ++ (armT ++ landT) <+: code.drop (i + 5 + H.length + 5) := by
+    have := prefix_right hI; rwa [keep_len, show i + (5 + H.length + 5) = i + 5 + H.length + 5 by omega] at this
   have p2 := prefix_right p1
   have p3 := prefix_right p2
   have W1 : Win c.fs L (write64 m.mem (at' c.fs 0x1000FFF0) (m.reg 30)) := hW.congr fun x hx => (hs30 (hw_hs hx)).trans (hA.win x hx)
   obtain ⟨-, hd⟩ := W1.dep hL
-  refine (keep_ok (pushM m.tp B.hd) (fun M x hx => pushM_out h0 hx) hK ((List.prefix_append _ _).trans hI) (by omega) hp fun s b m1 h1 h2 h3 h4 h5 h6 => ?_).trans' fun m1 hp1 ⟨a1, a2⟩ t1 => ?_
+  refine (keep_ok (pushM m.tp B.hd) (fun M x hx => pushM_out h0 hx) hK ((List.prefix_append _ _).trans hI) (by omega) hp (by decide) hA.r18 (hA.via hv fun x hx => by rw [ht]; exact hs30 hx) fun s b m1 h1 h2 h3 h4 h5 h6 => ?_).trans' fun m1 hp1 ⟨a1, a2⟩ t1 => ?_
   · have h2 : base + 4 * (s + 22) < 2 ^ 64 := h2
     have := push_ok h1 (by omega) h3 h4 h0 (by rw [h6, h5, ht]; exact hd)
     rwa [h5] at this
@@ -250,13 +261,13 @@ theorem setjmp_ok {L : List Hfr} {i j : Nat} {k : Int} (hA : ARep c K B m) (ht :
   have A1 : ARep { c with w := m1.mem } K { B with s := B.s.clobber, hd := B.hd + 1 } m1 := hA.sys (fx_live a1) a1.2 fun x hx => by
     rw [a2, pushM_out h0 fun h => hx (.inl h), hs30 fun h => hx (.inr h)]
   -- V9-V13 parked
-  refine (seg_park.reach (i := i + 11) hp1 (by simp only [parkT, parks, List.map_cons, List.map_nil, List.length_cons, List.length_nil]; omega) ((List.prefix_append _ _).trans p1)).trans'
+  refine (seg_park.reach (i := i + 5 + H.length + 5) hp1 (by simp only [parkT, parks, List.map_cons, List.map_nil, List.length_cons, List.length_nil]; omega) ((List.prefix_append _ _).trans p1)).trans'
     fun m2 hp2 h t2 => ?_
   obtain ⟨b1, b2, b3, b4, b5⟩ := h A1.big
   have A2 := A1.parked b1 b2 b3 b4 b5
   have ht2 : m2.tp = c.fs := t2.trans (t1.trans ht)
   -- the frame armed
-  refine (arm_ok (i := i + 16) ((List.prefix_append _ _).trans p2) (by omega) hp2 A2.r18).trans' fun m3 hp3 ⟨c1, c2, c3, c4, ip, c5, c6⟩ t3 => ?_
+  refine (arm_ok (i := i + 5 + H.length + 10) ((List.prefix_append _ _).trans p2) (by omega) hp2 A2.r18).trans' fun m3 hp3 ⟨c1, c2, c3, c4, ip, c5, c6⟩ t3 => ?_
   rw [ht2] at c4 c6
   have stk : ∀ x : UInt64, c.lo ≤ x.toNat → x.toNat < c.hi → m3.mem x.toNat = m2.mem x.toNat := fun x h1 h2 => c4 x fun h => by
     have := (A2.env.sys (c := c.toEnv) (x := x) (.inl ((hw_iff _ _).mpr (.inl h)))).1; omega
@@ -299,7 +310,7 @@ theorem setjmp_ok {L : List Hfr} {i j : Nat} {k : Int} (hA : ARep c K B m) (ht :
     (fun x hx => (hm3 x fun h => (A2.env.sys (c := c.toEnv) (.inl h)).2.1 hx).trans (A2.heap x hx)) (fun x h1 h2 _ => stk x (by omega) h2)
     (fun x hx => hm3 x fun h => (A2.env.sys (c := c.toEnv) (.inl h)).2.2 hx) fun x _ => rfl
   -- the landing's words, on the way in
-  refine (seg_land.reach (i := i + 25) hp3 (by simp only [landT, parks, List.map_cons, List.map_nil, List.length_cons, List.length_nil]; omega) p3).mono
+  refine (seg_land.reach (i := i + 5 + H.length + 19) hp3 (by simp only [landT, parks, List.map_cons, List.map_nil, List.length_cons, List.length_nil]; omega) p3).mono
     fun m4 ⟨d1, d2, d3, d4, d5, d6⟩ => ?_
   have A4 := A3.same (m' := m4) (s' := (B.s.set 16 (B.s.reg 19)).clobber) (fun r _ => ?_) d2 d3 (flagsOk_none _ rfl rfl) rfl rfl
   · refine ⟨?_, ip, c5, ?_⟩

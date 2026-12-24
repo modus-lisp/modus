@@ -47,7 +47,7 @@ def fnWords (adr : Array Nat) (b : Array Ins) : List UInt32 :=
 
 def code : Array UInt32 := letI := Loc.of 0 (by decide)
   (padTo e1 (fnWords adr0 body0) ++ fnWords adr1 body1 ++
-    clampT ((adr0.getD 6 0 + 4 : Nat) - (t1 + 28 : Nat) : Int) ++ genT 1 2 (base + 4 * e1 + 3) ((site2 + 1 : Nat) - (t2 + 18 : Nat) : Int)).toArray
+    clampT ((adr0.getD 6 0 + 4 : Nat) - (t1 + 28 : Nat) : Int) ++ genT 1 2 (genAdrT (base + 4 * e1 + 3)) ((site2 + 1 : Nat) - (t2 + 18 : Nat) : Int)).toArray
 
 def img : Img := { code := code, base := base, fns := #[⟨0, 0, 0, body0, adr0, #[]⟩, ⟨0, e1, e1, body1, adr1, #[]⟩], gen := fun _ => some 1, stw := true }
 theorem placed : Placed img.prog img.code.toList img.base img.ent img.obj img.adr img.cch := Img.placedB_sound (by decide +kernel)

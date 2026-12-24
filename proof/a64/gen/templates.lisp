@@ -321,6 +321,32 @@
             (dolist (d *regs*)
               (dolist (i '(0 1 2 7 255 511 512 4094 4095 4096 4097 8191 8192 12345 65535 1048576 2097151))
                 (out 'xconstv (list d (conv-real root) i) (tmpl +op-li-const+ (list d i)))))))))
+;; translation at run time: the tails of the checked arithmetic, their function called by its address (%A64-JIT-GENARITH-ENTRY).  fgenabs: slots, Va, Vb, that
+;; address.  The branch back is left open; the entry comes from here, as there is no image to look it up in.
+    (when (want 'fgenabs)
+      (let ((entry nil) (*a64-tls-window* t) (*aarch64-jit-mode* t) (*aarch64-genadd-bytecode-offset* nil) (*aarch64-gensub-bytecode-offset* nil) (*aarch64-genmul-bytecode-offset* nil))
+        (setf (fdefinition '%a64-jit-genarith-entry) (lambda (name) (declare (ignore name)) entry))
+        (dolist (e '(#x400000 #x4ABCD0 #x10000 #xFFF0 #x12340000 #x7F0012345670 #x1234567890ABCDE0 #x7F0000000000 #xFFFFFFFFFFFFFFF0 #x100000000))
+          (setf entry e)
+          (dolist (op (list +op-add-checked+ +op-sub-checked+ +op-mul-checked+))
+            (dolist (a *regs*) (dolist (b *regs*)
+              (reset-buf)
+              (setq *a64-slow-tails* nil)
+              (let ((*a64-locals-bytes* (a64-locals-bytes 8)))
+                (translate-mvm-insn (make-decoded-mvm-insn :offset 0 :opcode op :operands (list 4 a b) :size 0) *buf* (make-hash-table))
+                (assert (eq (fifth (first *a64-slow-tails*)) :abs))
+                (let ((start (1+ (a64-buffer-position *buf*))))      ; behind the branch over the tails
+                  (a64-flush-slow-tails *buf*)
+                  (out 'fgenabs (list 8 a b e)
+                       (loop for i from start below (a64-buffer-position *buf*) collect (aref (a64-buffer-code *buf*) i)))))))))))
+;; and the handler traps, their routines called through the words that hold their addresses.  fsetjmpv, flongjmpv, fclearv: slots.
+    (when (or (want 'fsetjmpv) (want 'flongjmpv) (want 'fclearv))
+      (let ((*a64-tls-window* t) (*aarch64-jit-mode* t) (*aarch64-jit-handler-va-slots-p* t) (*aarch64-handler-push-label* nil) (*aarch64-handler-pop-label* nil))
+        (loop for n from 0 to 256 do
+          (let ((*a64-locals-bytes* (a64-locals-bytes n)))
+            (out 'fsetjmpv (list n) (tmpl +op-trap+ (list #x0510)))
+            (out 'flongjmpv (list n) (tmpl +op-trap+ (list #x0511)))
+            (out 'fclearv (list n) (tmpl +op-trap+ (list #x0512)))))))
 ;; translation at run time: a call through a linkage cell.  fcallc: slots, the call's address, the cell's.  The translator leaves the page
 ;; and the offset open; mvm-eval.lisp's own %JIT-WRITE-CALL-ADRP, read from its file, fills them in here as it does in a page.
     (when (want 'fcallc)

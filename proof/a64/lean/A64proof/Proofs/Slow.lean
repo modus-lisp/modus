@@ -241,24 +241,37 @@ theorem seg_genAdr {w : Nat} (hw : w < 2 ^ 32) : Seg (genAdrT w) (fun m m' => (�
   congr 1; congr 1
   rw [UInt64.toNat_ofNat', show 16 * 0 = 0 from rfl, show 16 * 1 = 16 from rfl]; omega
 
+/-- Either way to load the address. -/
+theorem seg_adr {T : List UInt32} {e : Nat} (h : GenAdr T e) : Seg T (fun m m' => (∀ r, r ≠ 16 → m'.reg r = m.reg r) ∧ m'.reg 16 = UInt64.ofNat e ∧
+    m'.sp = m.sp ∧ m'.fl = m.fl ∧ m'.mem = m.mem) := by
+  rcases h with ⟨rfl, h⟩ | ⟨rfl, h⟩
+  · refine (seg_genAdr h).mono fun m m' ⟨h1, h2, h3⟩ => ⟨h1, h2.trans ?_, h3⟩
+    refine UInt64.toNat_inj.mp ?_
+    rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, UInt64.toNat_ofNat']; show 3 ≤ _; omega), UInt64.toNat_ofNat', UInt64.toNat_ofNat']
+    show _ - 3 = _; omega
+  · refine (seg_loadImm (rd := 16) (by decide) h).mono fun m m' ⟨h1, h2, h3, h4⟩ => ⟨fun r hr => ?_, ?_, h3, h4, h2⟩
+    · rw [h1]; simp [upd, hr]
+    · rw [h1]; simp [upd]
+
 /-- The pieces of the tail. -/
-theorem gen_parts {a b w s : Nat} {k : Int} (h : genT a b w k <+: code.drop s) :
-    genPushT <+: code.drop s ∧ (toT 9 a ++ toT 10 b) <+: code.drop (s + 2) ∧ genArgT <+: code.drop (s + 4) ∧ genAdrT w <+: code.drop (s + 11) ∧
-    (eBlr 16 :: ([eMovReg 16 0] ++ genPopT ++ [eB26 k])) <+: code.drop (s + 14) ∧ ([eMovReg 16 0] ++ genPopT) <+: code.drop (s + 15) ∧ [eB26 k] <+: code.drop (s + 18) := by
+theorem gen_parts {a b s : Nat} {T : List UInt32} {k : Int} (h : genT a b T k <+: code.drop s) :
+    genPushT <+: code.drop s ∧ (toT 9 a ++ toT 10 b) <+: code.drop (s + 2) ∧ genArgT <+: code.drop (s + 4) ∧ T <+: code.drop (s + 11) ∧
+    (eBlr 16 :: ([eMovReg 16 0] ++ genPopT ++ [eB26 k])) <+: code.drop (s + T.length + 11) ∧ ([eMovReg 16 0] ++ genPopT) <+: code.drop (s + T.length + 12) ∧
+    [eB26 k] <+: code.drop (s + T.length + 12 + 3) := by
   have h1 := pre_at (k := s + 2) 2 h rfl rfl
   have h2 := pre_at (k := s + 4) 2 h1 (by rw [List.length_append, toT_len, toT_len]) rfl
   have h3 := pre_at (k := s + 11) 7 h2 rfl rfl
-  have h4 := pre_at (k := s + 14) 3 h3 rfl rfl
-  have h5 := pre_at (k := s + 15) 1 h4 rfl rfl
-  have h6 := pre_at (k := s + 18) 3 h5 rfl rfl
+  have h4 := pre_at (k := s + T.length + 11) T.length h3 rfl (by omega)
+  have h5 := pre_at (k := s + T.length + 12) 1 h4 rfl rfl
+  have h6 := pre_at (k := s + T.length + 12 + 3) 3 h5 rfl rfl
   exact ⟨(List.prefix_append _ _).trans h, (List.prefix_append _ _).trans h1, (List.prefix_append _ _).trans h2, (List.prefix_append _ _).trans h3, h4,
     (List.prefix_append _ _).trans h5, h6⟩
 
 /-- From the tail's first word to its `blr`. -/
-theorem gen_in {a b w s : Nat} {k : Int} (ha : okReg a) (hb : okReg b) (ka : K a = false) (kb : K b = false) (hA : ARep c K B m) (ht : m.tp = c.fs)
-    (hz : c.lo + 32 ≤ m.sp.toNat) (hO : ∀ i : Nat, i < 4 → c.O (c.fs + nargsA + i.toUInt64)) (hw : w < 2 ^ 32)
-    (hI : genT a b w k <+: code.drop s) (hl : base + 4 * (s + 19) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * s) :
-    Reach code base (s + 14) m (fun m' => ARep c (kGen K) (genB c.fs B a b (some (m.reg 0) :: some (m.reg 2) :: B.stack)) m' ∧ m'.reg 16 = UInt64.ofNat w - 3 ∧
+theorem gen_in {a b e s : Nat} {T : List UInt32} {k : Int} (ha : okReg a) (hb : okReg b) (ka : K a = false) (kb : K b = false) (hA : ARep c K B m) (ht : m.tp = c.fs)
+    (hz : c.lo + 32 ≤ m.sp.toNat) (hO : ∀ i : Nat, i < 4 → c.O (c.fs + nargsA + i.toUInt64)) (hw : GenAdr T e)
+    (hI : genT a b T k <+: code.drop s) (hl : base + 4 * (s + T.length + 16) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * s) :
+    Reach code base (s + T.length + 11) m (fun m' => ARep c (kGen K) (genB c.fs B a b (some (m.reg 0) :: some (m.reg 2) :: B.stack)) m' ∧ m'.reg 16 = UInt64.ofNat e ∧
       read64 m'.mem (m'.sp + 8) = m.reg 1 ∧ read64 m'.mem (m'.sp + 24) = m.reg 3) := by
   obtain ⟨i1, i2, i3, i4, _⟩ := gen_parts hI
   have hsp := m.sp.toNat_lt
@@ -280,7 +293,7 @@ theorem gen_in {a b w s : Nat} {k : Int} (ha : okReg a) (hb : okReg b) (ka : K a
   have r10 : m3.reg 10 = B.s.reg b := by rw [b1, v2]; exact A1.regs b hb kb
   have A3 : ARep c K { B with stack := [some (m.reg 0), some (m.reg 2)] ++ B.stack } m3 :=
     A1.same (s' := B.s) (fun r hr => (b2 r (lf hr).2.1).trans (a2 r (lf hr).1)) (b4.trans a4) (b3.trans a3) (flagsOk_keep rfl rfl (b5.trans a5) A1.flags) rfl rfl
-  refine (reach_at (k := s + 14) 10 (seg_genArg.seq (seg_genAdr hw)) rfl rfl hp3 (by omega) ?_).mono fun m5 ⟨m4, ⟨c1, c2, c3, c4, c5, c6⟩, d1, d2, d3, d4, d5⟩ => ?_
+  refine (reach_at (k := s + T.length + 11) (7 + T.length) (seg_genArg.seq (seg_adr hw)) (by rw [List.length_append]; rfl) (by omega) hp3 (by omega) ?_).mono fun m5 ⟨m4, ⟨c1, c2, c3, c4, c5, c6⟩, d1, d2, d3, d4, d5⟩ => ?_
   · obtain ⟨x, hx⟩ := i3; obtain ⟨y, hy⟩ := i4
     refine ⟨y, ?_⟩
     have e : code.drop (s + 11) = x := by rw [show s + 11 = s + 4 + genArgT.length from rfl, ← List.drop_drop, ← hx, List.drop_left]
@@ -352,17 +365,17 @@ theorem seg_genPop : Seg ([eMovReg 16 0] ++ genPopT) (fun m m' => (∀ r, 4 ≤ 
   simp [exec, A.wz, A.ws, A.put, upd, h2, this.1, this.2.1, this.2.2.1, this.2.2.2]
 
 /-- From the callee's return to the instruction's end. -/
-theorem gen_out {d a b s t : Nat} {k : Int} {fs : UInt64} {K1 : Nat → Bool} {s1 : S} {w : List Ev} {x0 x1 x2 x3 : UInt64} (hd : okReg d)
+theorem gen_out {d a b q t : Nat} {k : Int} {fs : UInt64} {K1 : Nat → Bool} {s1 : S} {w : List Ev} {x0 x1 x2 x3 : UInt64} (hd : okReg d)
     (hA : ARep c (fun v => if 4 ≤ v ∧ v ≤ 15 then kGen K v else if 16 ≤ v then K1 v else true)
       { genB fs B a b (some x0 :: some x2 :: B.stack) with
         s := ⟨fun v => if 4 ≤ v ∧ v ≤ 15 then (genB fs B a b []).s.reg v else s1.reg v, none, none, s1.mem⟩, w := w, fp := fun _ => none } m)
     (h1 : read64 m.mem (m.sp + 8) = x1) (h3 : read64 m.mem (m.sp + 24) = x3)
     (k0 : K 0 = false → x0 = B.s.reg 0) (k16 : K 16 = false → x0 = B.s.reg 16) (k1 : K 1 = false → x1 = B.s.reg 1) (k2 : K 2 = false → x2 = B.s.reg 2)
     (k3 : K 3 = false → x3 = B.s.reg 3) (hk1 : K1 16 = false)
-    (hI : ([eMovReg 16 0] ++ genPopT) <+: code.drop (s + 15)) (hJ : [eB26 k] <+: code.drop (s + 18)) (hl : base + 4 * (s + 19) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * (s + 15))
-    (hk : -2 ^ 25 ≤ k ∧ k < 2 ^ 25) (ht : ((s + 18 : Nat) : Int) + k = t) (hS : storeDst 16 d <+: code.drop t) (hb : base + 4 * (t + (storeDst 16 d).length) < 2 ^ 64) :
+    (hI : ([eMovReg 16 0] ++ genPopT) <+: code.drop q) (hJ : [eB26 k] <+: code.drop (q + 3)) (hl : base + 4 * (q + 4) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * q)
+    (hk : -2 ^ 25 ≤ k ∧ k < 2 ^ 25) (ht : ((q + 3 : Nat) : Int) + k = t) (hS : storeDst 16 d <+: code.drop t) (hb : base + 4 * (t + (storeDst 16 d).length) < 2 ^ 64) :
     Reach code base (t + (storeDst 16 d).length) m (ARep c (kGot K K1 d) (gotA B d s1 w)) := by
-  have hq := m.sp.toNat_lt
+  have hq' := m.sp.toNat_lt
   have n16 : (m.sp + 16).toNat = m.sp.toNat + 16 := by
     have := hA.geo; have := (m.reg 29).toNat_lt; have := hA.big
     have e : (some x0 :: some x2 :: B.stack).length = B.stack.length + 2 := rfl
@@ -370,7 +383,7 @@ theorem gen_out {d a b s t : Nat} {k : Int} {fs : UInt64} {K1 : Nat → Bool} {s
     exact off_nat (o := 16) (by omega)
   have w0 : read64 m.mem m.sp = x0 := hA.stk 0 x0 rfl _ (by omega)
   have w2 : read64 m.mem (m.sp + 16) = x2 := hA.stk 1 x2 rfl _ (by omega)
-  refine (reach_at (k := s + 18) 3 seg_genPop rfl rfl hp (by omega) hI).trans fun m1 hp1 ⟨a1, a16, a0, b1, b2, b3, a4, a5⟩ => ?_
+  refine (reach_at (k := q + 3) 3 seg_genPop rfl rfl hp (by omega) hI).trans fun m1 hp1 ⟨a1, a16, a0, b1, b2, b3, a4, a5⟩ => ?_
   rw [w0] at a0; rw [h1] at b1; rw [w2] at b2; rw [h3] at b3
   let s2 : S := ⟨fun v => if v ≤ 16 then B.s.reg v else s1.reg v, none, none, s1.mem⟩
   have r16 : m.reg 0 = s1.reg 16 := hA.regs 16 (by decide) hk1

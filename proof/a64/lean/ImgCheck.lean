@@ -173,7 +173,7 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
-    | 0x02, [0x510] => .setjmp | 0x02, [0x511] => .longjmp | 0x02, [0x512] => .clearH | 0x02, [0x530] => .copyArgs
+    | 0x02, [0x510] => .setjmp none | 0x02, [0x511] => .longjmp none | 0x02, [0x512] => .clearH none | 0x02, [0x530] => .copyArgs
     | 0x02, [0x502] => .sys .three | 0x02, [0x50B] => .sys .six | 0x02, [0x300] => .serial | 0x02, [0x503] => .sysA .raw | 0x02, [0x504] => .sysA .map
     | 0x02, [0x506] => .sysA .openat | 0x02, [0x507] => .sysA .unlinkat | 0x02, [0x508] => .sysA .fstatat | 0x02, [0x509] => .sysA .mkdirat
     | 0x02, [0x50A] => .sysA .renameat | 0x02, [0x534] => .sysA .unmap | 0x02, [0x500] => .exit
@@ -453,9 +453,9 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .callC _ => ({ x with k := ofK (kBack K fun _ => false) }, [])
   | .callInd q => ({ x with k := ofK (kBack K fun _ => false) }, rd [q])
   | .ret => (x, rd [16] ++ if x.hd = 0 then [] else ["returns with a handler armed"])
-  | .setjmp => ({ x with k := ofK (kill K 16), hd := x.hd + 1, vr := some (false, [16]) }, rd [19])   -- the way in (`arm`)
-  | .clearH => ({ x with hd := x.hd - 1 }, if x.hd = 0 then ["clears no handler of its own"] else [])
-  | .longjmp => (x, [])
+  | .setjmp _ => ({ x with k := ofK (kill K 16), hd := x.hd + 1, vr := some (false, [16]) }, rd [19])   -- the way in (`arm`)
+  | .clearH _ => ({ x with hd := x.hd - 1 }, if x.hd = 0 then ["clears no handler of its own"] else [])
+  | .longjmp _ => (x, [])
   | .copyArgs => ({ x with slots := x.slots % 16 }, [])   -- the slots from 4 on, as if every argument came
   | .sys k => ({ x with k := ofK (kSys K) }, rd (List.range k.nargs))
   | .sysA k => ({ x with k := ofK (kSys K) }, rd k.uses)
@@ -492,7 +492,7 @@ def landed (x : Flow) : Flow := let K := kOf x.k
 /-- What is left of the `setjmp`'s value after `i`. -/
 def vrStep (i : Ins) (vr : Option (Bool × List Nat)) : Option (Bool × List Nat) :=
   match i, vr with
-  | .setjmp, vr => vr
+  | .setjmp _, vr => vr
   | .op (.mov d s), some (t, vs) => some (t, let vs' := vs.filter fun v => v != d && v != other d; if vs.contains s then d :: vs' else vs')
   | _, _ => none
 
@@ -503,7 +503,7 @@ def succs (F : FnI) (pc : Nat) : List Nat :=
   | some (.br _ t) => [pc + 1, t]
   | some (.bchk _ _ _ t) => [pc + 1, t]
   | some (.cold _ _ _ t) => [t]
-  | some .ret | some .longjmp | some .exit | some (.restoreCtx _) | some (.stop _) | none => []
+  | some .ret | some (.longjmp _) | some .exit | some (.restoreCtx _) | some (.stop _) | none => []
   | _ => if pc + 1 < F.body.size then [pc + 1] else []
 
 /-- Vregs known on entry: the arguments the FRAME-ENTER names, and VA, VL, VN. -/
@@ -531,7 +531,7 @@ def flowFn (stop : Nat → Bool) (F : FnI) (rs : Nat → Raw) : Array (Nat × St
       | .br (.bnnull v) t, some (b, vs) => if vs.contains v then [if b then t else pc + 1] else ts
       | .br (.bnull v) t, some (b, vs) => if vs.contains v then [if b then pc + 1 else t] else ts
       | _, _ => ts
-    let ys := match F.body[pc]! with | .setjmp => [y, landed x] | _ => [y]
+    let ys := match F.body[pc]! with | .setjmp _ => [y, landed x] | _ => [y]
     for (t, y) in ts.flatMap fun t => ys.map (t, ·) do
       -- to `bad` a merged check goes with the length register changed: nobody may read it there
       let y := match F.body[pc]! with
@@ -688,7 +688,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
         | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .blk _ => "blk" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .callC _ => "callc" | .ret => "ret"
-        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .setTp => "settp" | .clone => "clone" | .signals => "signals" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .movH .. => "movh" | .enterH .. => "enterh" | .stop _ => "stop" | .other _ => "other"
+        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp _ => "setjmp" | .longjmp _ => "longjmp" | .clearH _ => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .setTp => "settp" | .clone => "clone" | .signals => "signals" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .movH .. => "movh" | .enterH .. => "enterh" | .stop _ => "stop" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

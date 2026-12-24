@@ -75,6 +75,14 @@ def linkB (code : Array UInt32) (base p e : Nat) (k : Int) (sub : List UInt32) :
   let j := ((p : Int) + k - e).toNat
   r26 k && decide ((p : Int) + k = j + e) && decide (base + 4 * (j + sub.length) < 2 ^ 64) && atB code j sub
 
+/-- `CallH` -/
+def hcW (code : Array UInt32) (p off : Nat) : Option UInt64 → List UInt32
+  | none => [eBl (off26 code p)]
+  | some _ => viaT off
+def hcB (code : Array UInt32) (base p : Nat) (T : List UInt32) : Option UInt64 → Bool
+  | none => linkB code base p 0 (off26 code p) T
+  | some w => let s := (w.toNat - base) / 4; w.toNat == base + 4 * s && decide (base + 4 * (s + T.length) < 2 ^ 64) && atB code s T
+
 def opB [Loc] (code : Array UInt32) (base a b : Nat) (o : Op) : Bool :=
   if InBarrier o then
     let l := (emitG 0 0 o).length
@@ -136,9 +144,9 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
     let T := stubT pre post k
     r19 off && r26 so && r26 k && decide ((a : Int) + 1 + so = s) && decide ((s : Int) + (1 + (lineT pre).length : Nat) + k = ent g) &&
       atB code s T && decide (base + 4 * (s + T.length) < 2 ^ 64) && fitB code a [eAdr 15 off, eB26 so] b
-  | .setjmp => let k := off26 code (a + 5); linkB code base (a + 5) 0 k hPushT && fitB code a (setjmpT k) b
-  | .longjmp => let k := off26 code (a + 12); linkB code base (a + 12) 0 k hPopT && fitB code a (longjmpT k) b
-  | .clearH => let k := off26 code (a + 5); linkB code base (a + 5) 0 k hPopT && fitB code a (clearT k) b
+  | .setjmp v => hcB code base (a + 5) hPushT v && fitB code a (setjmpT (hcW code (a + 5) 0xF90 v)) b
+  | .longjmp v => hcB code base (a + 12) hPopT v && fitB code a (longjmpT (hcW code (a + 12) 0xF98 v)) b
+  | .clearH v => hcB code base (a + 5) hPopT v && fitB code a (clearT (hcW code (a + 5) 0xF98 v)) b
   | .copyArgs => fitB code a copyT b
   | .sys k => fitB code a (sysT k) b
   | .sysA k => fitB code a (sysAT k) b
@@ -174,7 +182,10 @@ def slowB [Loc] (I : Img) (i : Nat) (C : Cache) : Ins → Bool
   | .x o =>
     (match o.gen with
       | some (k, _, a, b) => match I.gen k with
-        | some g => decide (I.base + 4 * I.obj g + 3 < 2 ^ 32) && tailB I.code I.base i o (genT a b (I.base + 4 * I.obj g + 3)) 18 && C.all fun e => decide (e.2 ≤ 16)
+        | some g =>
+          let e := I.base + 4 * I.obj g
+          (decide (e + 3 < 2 ^ 32) && tailB I.code I.base i o (genT a b (genAdrT (e + 3))) 18 ||
+            decide (e < 2 ^ 64) && tailB I.code I.base i o (genT a b (loadImm 16 e)) ((loadImm 16 e).length + 15)) && C.all fun e => decide (e.2 ≤ 16)
         | none => true
       | none => true) &&
     (match o with
@@ -234,6 +245,14 @@ theorem linkB_call {code : Array UInt32} {base p : Nat} {k : Int} {sub : List UI
     CallTo code.toList base p k sub := by
   obtain ⟨j, h1, h2, h3, h4⟩ := linkB_sound h
   exact ⟨h4, j, by omega, h1, h2⟩
+
+theorem hcB_sound {code : Array UInt32} {base p off : Nat} {T : List UInt32} {v : Option UInt64} (h : hcB code base p T v = true) :
+    CallH code.toList base p off T v (hcW code p off v) := by
+  cases v with
+  | none => exact ⟨_, rfl, linkB_call h⟩
+  | some w =>
+    simp only [hcB, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+    exact ⟨rfl, _, h.1.1, atB_sound h.2, h.1.2⟩
 
 /-- An instruction's words, then NOPs. -/
 def InsFit [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : Cache) (a b : Nat) (i : Ins) : Prop :=
@@ -321,7 +340,7 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     exact F (fitB_sound h8) fun j x => ⟨_, _, _, _, r19_sound h1, r26_sound h2, r26_sound h3, by omega, h4, h5, atB_sound h6, h7, x⟩
   | setjmp | longjmp | clearH =>
     simp only [insB, Bool.and_eq_true] at h
-    exact F (fitB_sound h.2) fun j x => ⟨_, linkB_call h.1, x⟩
+    exact F (fitB_sound h.2) fun j x => ⟨_, hcB_sound h.1, x⟩
   | other _ => cases h
 
 theorem padB_sound {code : Array UInt32} {a b : Nat} (h : padB code a b = true) :
@@ -437,9 +456,11 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     obtain ⟨h0, _, _, _, _, _, _, h7, _⟩ := un hF
     letI := Loc.of F.n h0
     have := h7 p _ (by rw [← Array.getElem?_toList]; exact hi)
-    simp only [slowB, ho, show I.gen k = some g from hg, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at this
+    simp only [slowB, ho, show I.gen k = some g from hg, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.all_eq_true] at this
     rw [adrE hF, cchE hF]
-    exact ⟨this.1.1.1, tailB_sound this.1.1.2, this.1.2⟩
+    rcases this.1.1 with h | h
+    · exact ⟨_, .inl ⟨rfl, h.1⟩, tailB_sound h.2, this.1.2⟩
+    · exact ⟨_, .inr ⟨rfl, h.1⟩, tailB_sound h.2, this.1.2⟩
   · obtain ⟨F, hF, rfl⟩ := fnE hf
     obtain ⟨h0, _, _, _, _, _, _, h7, _⟩ := un hF
     letI := Loc.of F.n h0

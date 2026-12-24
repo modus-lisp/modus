@@ -79,8 +79,12 @@ def genArgT : List UInt32 := [eMovReg 0 9, eMovReg 1 10, eAddImm 17 18 0x150, eM
 /-- `w`: the function's tagged address -/
 def genAdrT (w : Nat) : List UInt32 := [eMovz 16 (w % 65536) 0, eMovk 16 (w / 65536) 1, eSubImm 16 16 3]
 
-def genT (a b w : Nat) (k : Int) : List UInt32 :=
-  genPushT ++ ((toT 9 a ++ toT 10 b) ++ (genArgT ++ (genAdrT w ++ ([eBlr 16] ++ (([eMovReg 16 0] ++ genPopT) ++ [eB26 k])))))
+/-- The words that load the function's own address `e`: in an image from its tagged address; in code made at run time with a plain load, one to four words. -/
+def GenAdr (T : List UInt32) (e : Nat) : Prop := T = genAdrT (e + 3) ∧ e + 3 < 2 ^ 32 ∨ T = loadImm 16 e ∧ e < 2 ^ 64
+
+/-- `T`: the words that load the address -/
+def genT (a b : Nat) (T : List UInt32) (k : Int) : List UInt32 :=
+  genPushT ++ ((toT 9 a ++ toT 10 b) ++ (genArgT ++ (T ++ ([eBlr 16] ++ (([eMovReg 16 0] ++ genPopT) ++ [eB26 k])))))
 
 /-- To the block's address in x15. -/
 def rgnT : List UInt32 := [eMovz 16 0xFF8 0, eMovk 16 0x1000 1, eLdur 2 15 16 0, eSubsImm 31 15 0, eBcondTo 0 12,

@@ -74,3 +74,4 @@ import A64proof.HomeCheck
 import A64proof.Proofs.Instance5
 import A64proof.Proofs.Instance6
 import A64proof.Proofs.Instance7
+import A64proof.Proofs.Instance8

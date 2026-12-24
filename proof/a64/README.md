@@ -177,12 +177,12 @@ routine's words where each guard call goes.  The routine's 34 distinct words are
 **The theorems have instances**: `Proofs/Instance.lean` gives a program, a state and a run that meet all the hypotheses of `function_returns`, so they can
 be met (`demo_runs` has none left).  `Proofs/Instance2.lean` does the same with the window, the signals, a thread, a switch away and the way back, `Proofs/Instance3.lean` with a stop asked for and a sum that does not fit,
 `Proofs/Instance4.lean` with two threads: stores and a move let through, a move refused, a store refused,
-`Proofs/Instance5.lean` with slots in registers.
+`Proofs/Instance5.lean` with slots in registers, 6 to 8 with the other things that code made at run time has.
 
 **Frame slots that live in registers, as the JIT has them, are proved** (`Homes.lean`, `HomeCheck.lean`, `Proofs/Homes.lean`, `Proofs/HomeRuns.lean`), same axioms.  Code made at run
 time keeps a function's busiest slots in those of V9-V13 that it does not name.  `function_returns_homes`: with such code in memory, the machine returns what the
 bytecode says, whose slots are in the frame.  `HImg.homesB_sound`: the program that checks this for given code may be believed.  The image has no such
-code, and **no page the JIT made has been checked yet**: that needs its calls and constants described too (`docs/plan.md` 24).
+code, and **no page the JIT made has been checked yet** (`docs/plan.md` 24).
 The words are the translator's (`gen/templates17.txt`, 9,840 templates, none different; 300 with one bit changed, all caught).  In the example, every bit changed in a
 word of a function is refused, and so are a wrong register, one register for two slots, and a slot-cache copy that is not one.
 
@@ -194,6 +194,12 @@ as the page patcher fills them in (`gen/templates18.txt`, 3,360 call sites, none
 **Constants through the vector are proved** (`XOp.constV`, `constV_ok`), same axioms.  Code made at run time reads a constant from a vector whose address is in a word
 the collector knows.  Both are read when the instruction runs, so a collection that moves the constants changes what is loaded.  That the vector holds the right constants, and has
 that many, is not said.  `Proofs/Instance7.lean` is a run with one.  Words: `gen/templates19.txt`, 1,360 templates, none different; 300 with one bit changed, all caught.
+
+**Addresses by value are proved** (`GenAdr`, `CallH`, `callH_ok`), same axioms.  A page made at run time is far from the image, so the tail behind an overflow loads its
+function's own address, in one to four words, and `setjmp`, `longjmp` and `clear-handler` call their routines through two words, `0x10000F90` and `0x10000F98`.  The proofs
+of the tails and of the handler traps are now for either way.  The rules of such a `setjmp` want the word to hold the routine's address (`Via`): a program that overwrites
+it is not described.  `Proofs/Instance8.lean` runs both: a handler thrown to and one cleared, an overflow.  Words: `gen/templates20.txt`, 12,771 templates, none different; 300 with one bit
+changed, all caught; 2,672 distinct words decode as objdump says.  In the two examples every bit changed in a function, routine or tail is refused, and so is an address that is not the routine's.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from

@@ -1,4 +1,5 @@
 import A64proof.Ext
+import A64proof.Guard
 
 /-!
 # The words of the handler traps, and of the argument copy
@@ -34,8 +35,18 @@ def hPopT : List UInt32 :=
   depT ++ [eCbnzTo 10 9] ++ (tlsT 12 13 0x180 0x1000 ++ [eStr 31 12 0, eStr 31 12 8, eStr 31 12 16, eRet]) ++
   [eSubImm 10 10 1, eStr 10 9 0, eSubsImm 31 10 170, eBcondTo 10 15] ++ (frmT ++ copy3T 11 12 13) ++ [eRet]
 
-/-- The call of a routine, x30 kept in the thread's word 0x1000FFF0. -/
-def keepT (k : Int) : List UInt32 := (tlsT 16 9 0xFFF0 0x1000 ++ [eStr 30 16 0]) ++ [eBl k] ++ (tlsT 16 9 0xFFF0 0x1000 ++ [eLdr 30 16 0])
+/-- The words that hold the two routines' addresses, for code made at run time: the image's start writes them there. -/
+def pushV : UInt64 := 0x10000F90
+def popV : UInt64 := 0x10000F98
+/-- A call through the word at `#x10000000 + off`. -/
+def viaT (off : Nat) : List UInt32 := [eAddImm 16 18 off, eLdr 16 16 0, eBlr 16]
+/-- `H`, at word `i`, calls the routine `T`: with a `bl`, or through the word at `off`, which is to hold the address `w`. -/
+def CallH (code : List UInt32) (base i off : Nat) (T : List UInt32) : Option UInt64 → List UInt32 → Prop
+  | none, H => ∃ k, H = [eBl k] ∧ CallTo code base i k T
+  | some w, H => H = viaT off ∧ ∃ s : Nat, w.toNat = base + 4 * s ∧ T <+: code.drop s ∧ base + 4 * (s + T.length) < 2 ^ 64
+
+/-- The call `H` of a routine, x30 kept in the thread's word 0x1000FFF0. -/
+def keepT (H : List UInt32) : List UInt32 := (tlsT 16 9 0xFFF0 0x1000 ++ [eStr 30 16 0]) ++ H ++ (tlsT 16 9 0xFFF0 0x1000 ++ [eLdr 30 16 0])
 
 variable [Loc]
 
@@ -48,14 +59,14 @@ def landT : List UInt32 := eMovz 18 0x1000 1 :: parks.map fun p => eLdr p.2 29 (
 /-- The armed frame: SP, x29, and the landing's address. -/
 def armT : List UInt32 := tls18T 16 17 0x180 ++ [eAddImm 17 31 0, eStr 17 16 0, eStr 29 16 8, eAdr 17 3, eStr 17 16 16, eMovReg 0 26]
 
-def setjmpT (k : Int) : List UInt32 := keepT k ++ (parkT ++ (armT ++ landT))
+def setjmpT (H : List UInt32) : List UInt32 := keepT H ++ (parkT ++ (armT ++ landT))
 
 omit [Loc]
-def longjmpT (k : Int) : List UInt32 :=
-  (tls18T 16 17 0x180 ++ tls18T 17 15 0xC10 ++ copy3T 16 17 15) ++ [eBl k] ++
+def longjmpT (H : List UInt32) : List UInt32 :=
+  (tls18T 16 17 0x180 ++ tls18T 17 15 0xC10 ++ copy3T 16 17 15) ++ H ++
   (tls18T 17 16 0xC10 ++ [eLdr 16 17 0, eAddImm 31 16 0, eLdr 29 17 8, eLdr 16 17 16, eMovz 0 0x1009 0, eMovk 0 0xDEAD 1]) ++ [eBr 16]
 
-def clearT (k : Int) : List UInt32 := keepT k
+def clearT (H : List UInt32) : List UInt32 := keepT H
 
 /-! ## `trap #x0530` -/
 

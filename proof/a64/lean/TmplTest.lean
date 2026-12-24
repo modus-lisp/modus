@@ -4,6 +4,7 @@ import A64proof.Frame
 import A64proof.Ext
 import A64proof.Kernel
 import A64proof.Homes
+import A64proof.Slow
 
 /-!
 # `tmpltest TEMPLATES [SEEDS]`
@@ -713,6 +714,10 @@ def fWords (name : String) (a : List Nat) : Option (List UInt32) :=
       | "fpop", [d] => some (emitF (.pop d))
       | "fcallind", [r] => some (callIndT r)
       | "fcallc", [pc, a] => some (callCT (((a / 4096 : Nat) : Int) - (pc / 4096 : Nat)) a)
+      | "fgenabs", [x, y, e] => some (genT x y (loadImm 16 e) 0)
+      | "fsetjmpv", [] => some (setjmpT (viaT 0xF90))
+      | "flongjmpv", [] => some (longjmpT (viaT 0xF98))
+      | "fclearv", [] => some (clearT (viaT 0xF98))
       | "fhmov", [d, s] => some (movHT d s)
       | "fhenter", np :: l => some (prologueT ++ enterHT (pairs l) (np - 4))
       | "fslotref", [d, i] => some (emitF (.slotRef d i))

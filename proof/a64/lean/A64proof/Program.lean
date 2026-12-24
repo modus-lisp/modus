@@ -97,12 +97,13 @@ inductive Ins where
   /-- a shared cold call (`a64-cold-call-match`): `pre`, a call of `g`, `post`, and to instruction `t`.
   The translator puts these instructions once behind the program for all the places that have the same ones -/
   | cold (pre : List SIns) (g : Nat) (post : List SIns) (t : Nat)
-  /-- `trap #x0510`: arms a handler; VR is NIL, and T when a longjmp comes back to it -/
-  | setjmp
+  /-- `trap #x0510`: arms a handler; VR is NIL, and T when a longjmp comes back to it.  `v`: where the routine is, when the code finds its address in
+  the word `pushV`, as code made at run time does (`popV` for the next two) -/
+  | setjmp (v : Option UInt64 := none)
   /-- `trap #x0511`: to the handler armed last, which it disarms -/
-  | longjmp
+  | longjmp (v : Option UInt64 := none)
   /-- `trap #x0512`: disarms the handler armed last -/
-  | clearH
+  | clearH (v : Option UInt64 := none)
   /-- `trap #x0530`: an `&rest` function's arguments past the fourth, from the caller's pushed words to the slots from 4 on -/
   | copyArgs
   /-- a system-call trap: `three` is #x0502, `six` #x050B -/
@@ -361,6 +362,9 @@ def Late (E : Env) (P : Prog) (s : S) (K : Nat → Bool) : Ins → Nat → Prop
   | .callC a, g => (∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) ∧ P.ptr (readZ s.mem a 8 + 3) = some g
   | _, _ => False
 
+/-- The word at `a`, the program's own, holds the address that the code relies on. -/
+def Via (E : Env) (s : S) (a : UInt64) (v : Option UInt64) : Prop := ∀ w, v = some w → (∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) ∧ readZ s.mem a 8 = w
+
 inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → Bool) → End → Prop
   | op {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) →
       Can E K B.s o → step B.s o = .next s' → (∀ p ∈ pairOf B.s.reg o, E.Lets (tpOf E B.w) B.s.mem p.1 p.2) →
@@ -466,16 +470,16 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.goIn (B1.stack ++ none :: B.stack)) (kIn K1) (.thr d s Kt B' KB w) →
       Runs E P f pc z B K (.thr d s Kt { B1 with stack := B1.stack ++ none :: B.stack } K1 w)
   /-- the way in: the body's run does not end in a longjmp to this handler -/
-  | setjmp {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .setjmp →
+  | setjmp {f pc z B K R F v} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.setjmp v) → Via E B.s pushV v →
       tpOf E B.w = E.fs → K 19 = false → B.hd < 170 → Runs E P f (pc + 1) z (arm K B) (kill K 16) R →
       (∀ s Kt B' KB w, R ≠ .thr (B.hd + 1) s Kt B' KB w) → Runs E P f pc z B K R
   /-- the body's run ends in a longjmp to this handler: on from where it lands -/
-  | caught {f pc z B K R F s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .setjmp →
+  | caught {f pc z B K R F v s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.setjmp v) → Via E B.s pushV v →
       tpOf E B.w = E.fs → K 19 = false → B.hd < 170 → Runs E P f (pc + 1) z (arm K B) (kill K 16) (.thr (B.hd + 1) s Kt B' KB w) →
       B.stack.length ≤ B'.stack.length →
       Runs E P f (pc + 1) z (land B s Kt B' w) (kLand Kt B' KB) R → Runs E P f pc z B K R
   /-- a handler of this activation's own -/
-  | clearH {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .clearH →
+  | clearH {f pc z B K R F v} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.clearH v) → Via E B.s popV v →
       tpOf E B.w = E.fs → B.hd0 < B.hd → Runs E P f (pc + 1) z { B with s := B.s.clobber, hd := B.hd - 1 } K R → Runs E P f pc z B K R
   /-- as many as the nargs dword says, but no more than 121 with the four in registers; the flags are lost -/
   | copyArgs {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .copyArgs → tpOf E B.w = E.fs →
@@ -483,7 +487,7 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       (copyN (readZ B.s.mem (E.fs + nargsA) 4) ≠ 0 → 4 + copyN (readZ B.s.mem (E.fs + nargsA) 4) ≤ F.n) →
       Runs E P f (pc + 1) z { B with s := B.s.clobber, slot := enterSlots B.up B.slot (copyN (readZ B.s.mem (E.fs + nargsA) 4)) } K R →
       Runs E P f pc z B K R
-  | longjmp {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .longjmp →
+  | longjmp {f pc z B K F v} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.longjmp v) → Via E B.s popV v →
       tpOf E B.w = E.fs → 0 < B.hd → Runs E P f pc z B K (.thr B.hd B.thrown (B.kThrown K) B K B.w)
   /-- a call that comes back (`nrOkA`), the kernel writing the program's bytes only.  It wants 32 bytes of stack -/
   | sys {f pc z B K R F k} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.sys k) → sysOk k = true →
@@ -677,9 +681,9 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .cold pre g post t => ∃ (off so k : Int) (s : Nat), (-2 ^ 18 ≤ off ∧ off < 2 ^ 18) ∧ (-2 ^ 25 ≤ so ∧ so < 2 ^ 25) ∧ (-2 ^ 25 ≤ k ∧ k < 2 ^ 25) ∧
       (i : Int) + off = adr t ∧ (i : Int) + 1 + so = s ∧ (s : Int) + (1 + (lineT pre).length : Nat) + k = ent g ∧
       stubT pre post k <+: code.drop s ∧ base + 4 * (s + (stubT pre post k).length) < 2 ^ 64 ∧ HasAt code i [eAdr 15 off, eB26 so] j
-  | .setjmp => ∃ k : Int, CallTo code base (i + 5) k hPushT ∧ HasAt code i (setjmpT k) j
-  | .longjmp => ∃ k : Int, CallTo code base (i + 12) k hPopT ∧ HasAt code i (longjmpT k) j
-  | .clearH => ∃ k : Int, CallTo code base (i + 5) k hPopT ∧ HasAt code i (clearT k) j
+  | .setjmp v => ∃ H, CallH code base (i + 5) 0xF90 hPushT v H ∧ HasAt code i (setjmpT H) j
+  | .longjmp v => ∃ H, CallH code base (i + 12) 0xF98 hPopT v H ∧ HasAt code i (longjmpT H) j
+  | .clearH v => ∃ H, CallH code base (i + 5) 0xF98 hPopT v H ∧ HasAt code i (clearT H) j
   | .copyArgs => HasAt code i copyT j
   | .sys k => HasAt code i (sysT k) j
   | .sysA k => HasAt code i (sysAT k) j
@@ -730,7 +734,7 @@ structure Placed (P : Prog) (code : List UInt32) (base : Nat) (ent obj : Nat →
   site : ∀ f F p i, P.fn f = some F → F.body[p]? = some i → gSite i ≠ 0 → P.site f p = UInt64.ofNat (base + 4 * (adr f p + gSite i))
   /-- the tails of the checked arithmetic.  Behind one the cache holds no vreg that a callee does not keep -/
   gen : ∀ f F p o k d a b g (h : P.fn f = some F), F.body[p]? = some (.x o) → o.gen = some (k, d, a, b) → P.gen k = some g →
-    letI := Loc.of F.n (size f F h); base + 4 * obj g + 3 < 2 ^ 32 ∧ Tail code base (adr f p) o (genT a b (base + 4 * obj g + 3)) 18 ∧ ∀ e ∈ cch f (p + 1), e.2 ≤ 16
+    letI := Loc.of F.n (size f F h); ∃ T, GenAdr T (base + 4 * obj g) ∧ Tail code base (adr f p) o (genT a b T) (T.length + 15) ∧ ∀ e ∈ cch f (p + 1), e.2 ≤ 16
   /-- and those of `yield` -/
   stw : ∀ f F p off (h : P.fn f = some F), F.body[p]? = some (.x (.poll off)) → P.stw = true →
     letI := Loc.of F.n (size f F h); Tail code base (adr f p) (.poll off) clampT 28 ∧ ∀ e ∈ cch f (p + 1), e.2 ≤ 16

@@ -44,16 +44,15 @@ structure Fly (E : Env) (r28 : UInt64) (L : List Hfr) (d : Nat) (s : S) (Kt : Na
 def Thr (E : Env) (e : A) (L : List Hfr) (d : Nat) (s : S) (Kt : Nat → Bool) (B : Act) (KB : Nat → Bool) (m : A) : Prop :=
   Fly E (e.reg 28) L d s Kt m ∧ ∃ mt w, ARep ⟨E, e, w⟩ KB B mt ∧ ∀ x, mt.sp.toNat ≤ x → x < E.hi → m.mem x = mt.mem x
 
-theorem longjmp_ok {L : List Hfr} {f : Hfr} {i j : Nat} {k : Int} (hA : ARep c K B m) (ht : m.tp = c.fs) (hW : Win c.fs (L ++ [f]) c.w) (hL : L.length = B.hd) (h0 : 0 < B.hd)
-    (hK : CallTo code base (i + 12) k hPopT) (hI : HasAt code i (longjmpT k) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
+theorem longjmp_ok {L : List Hfr} {f : Hfr} {i j : Nat} {v : Option UInt64} {H : List UInt32} (hA : ARep c K B m) (hv : Via c.toEnv B.s popV v) (ht : m.tp = c.fs) (hW : Win c.fs (L ++ [f]) c.w) (hL : L.length = B.hd) (h0 : 0 < B.hd)
+    (hK : CallH code base (i + 12) 0xF98 hPopT v H) (hI : HasAt code i (longjmpT H) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
     Goes code base m (Thr c.toEnv c.e (L ++ [f]) B.hd B.thrown (B.kThrown K) B K) := by
   obtain ⟨rfl, hI⟩ := hI
-  have hl : (longjmpT k).length = 23 := rfl
+  have hl : (longjmpT H).length = 22 + H.length := by
+    simp only [longjmpT, tls18T, copy3T, List.length_append, List.length_cons, List.length_nil]; omega
   rw [hl] at hb
   obtain ⟨n, hn⟩ : ∃ n, B.hd = n + 1 := ⟨B.hd - 1, by omega⟩
-  obtain ⟨⟨k1, k2⟩, s, hs, hTc, hTb⟩ := hK
-  have hTb : base + 4 * (s + 31) < 2 ^ 64 := hTb
-  have p0 : tls18T 16 17 0x180 ++ (tls18T 17 15 0xC10 ++ (copy3T 16 17 15 ++ ([eBl k] ++ (tls18T 17 16 0xC10 ++ ([eLdr 16 17 0, eAddImm 31 16 0, eLdr 29 17 8, eLdr 16 17 16, eMovz 0 0x1009 0, eMovk 0 0xDEAD 1] ++ [eBr 16]))))) <+: code.drop i := by
+  have p0 : tls18T 16 17 0x180 ++ (tls18T 17 15 0xC10 ++ (copy3T 16 17 15 ++ (H ++ (tls18T 17 16 0xC10 ++ ([eLdr 16 17 0, eAddImm 31 16 0, eLdr 29 17 8, eLdr 16 17 16, eMovz 0 0x1009 0, eMovk 0 0xDEAD 1] ++ [eBr 16]))))) <+: code.drop i := by
     simpa [longjmpT] using hI
   have p1 := prefix_right p0
   have p2 := prefix_right p1
@@ -81,15 +80,12 @@ theorem longjmp_ok {L : List Hfr} {f : Hfr} {i j : Nat} {k : Int} (hA : ARep c K
     rw [c2]; exact copyM_fr (by omega) (hW.congr hA.win).top
   obtain ⟨hk, hd⟩ := W3.dep (k := n + 1) (by simp [hL, hn])
   -- the pop
-  refine (reach_1 (j := s) (i := i + 12) (dec_bl k1 k2) hp3 p3 (pc_off hp3 hs (by omega))).tp.goes fun m4 hp4 ⟨e4, t4⟩ => ?_
-  have r30 : (m4.reg 30).toNat = base + 4 * (i + 12 + 1) := by
-    rw [e4]; show (upd m3.reg 30 (m3.pc + 4) 30).toNat = _
-    simp only [upd, if_true]; exact pc_next hp3 (by omega)
-  have mm4 : m4.mem = m3.mem := by rw [e4]; rfl
+  obtain ⟨s, hTc, hTb, hR⟩ := callH_ok (i := i + 12) hK ((List.prefix_append _ _).trans p3) (by omega) hp3 (by decide) ((F3.1 18 (by decide)).trans hA.r18)
+    (hA.via hv o3)
+  have hTb : base + 4 * (s + 31) < 2 ^ 64 := hTb
+  refine hR.tp.goes fun m4 hp4 ⟨⟨e4, mm4, r30⟩, t4⟩ => ?_
   have t4 : m4.tp = c.fs := t4.trans t3
-  have F4 : Fx [15, 16, 17, 30] m m4 := F3.trans (Y := [30]) ⟨fun r hr => by
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
-    rw [e4]; show upd m3.reg 30 _ r = _; simp [upd, hr], by rw [e4]; rfl⟩ (by decide) (by decide)
+  have F4 : Fx [15, 16, 17, 30] m m4 := F3.trans e4 (by decide) (by decide)
   refine (pop_ok (k := n) hTc hTb hp4 r30 (by omega) (by rw [mm4, t4]; exact hd)).tp.goes fun m5 hp5 ⟨⟨d1, d2⟩, t5⟩ => ?_
   rw [t4, mm4] at d2
   have t5 : m5.tp = c.fs := t5.trans t4
@@ -100,7 +96,7 @@ theorem longjmp_ok {L : List Hfr} {f : Hfr} {i j : Nat} {k : Int} (hA : ARep c K
   have o5 : ∀ x : UInt64, ¬ (Hw c.fs x ∨ Hs c.fs x) → m5.mem x.toNat = m.mem x.toNat := fun x hx => by
     rw [d2, popM_out fun h => hx (.inl h), o3 x fun h => hx (.inr h)]
   -- the frame, loaded
-  refine ((seg_tls18 (d := 17) (sc := 16) (off := 0xC10) (by decide) (by decide) (by decide) (by decide) (by decide)).reach (i := i + 13) hp5
+  refine ((seg_tls18 (d := 17) (sc := 16) (off := 0xC10) (by decide) (by decide) (by decide) (by decide) (by decide)).reach (i := i + 12 + H.length) hp5
     (by simp only [tls18T, List.length_cons, List.length_nil]; omega) ((List.prefix_append _ _).trans p4)).tp.goes fun m6 hp6 ⟨h, t6⟩ => ?_
   obtain ⟨g1, g2, -, g3⟩ := h ((F5.1 18 (by decide)).trans hA.r18)
   refine ((seg_cons (dec_ldr (t := 16) (n := 17) (off := 0) (by decide) (by decide) (by decide) (by decide)) <|
@@ -108,7 +104,7 @@ theorem longjmp_ok {L : List Hfr} {f : Hfr} {i j : Nat} {k : Int} (hA : ARep c K
     seg_cons (dec_ldr (t := 29) (n := 17) (off := 8) (by decide) (by decide) (by decide) (by decide)) <|
     seg_cons (dec_ldr (t := 16) (n := 17) (off := 16) (by decide) (by decide) (by decide) (by decide)) <|
     seg_cons (dec_movz (d := 0) (i := 0x1009) (hw := 0) (by decide) (by decide) (by decide)) <|
-    seg_w (dec_movk (d := 0) (i := 0xDEAD) (hw := 1) (by decide) (by decide) (by decide))).reach (i := i + 16) hp6
+    seg_w (dec_movk (d := 0) (i := 0xDEAD) (hw := 1) (by decide) (by decide) (by decide))).reach (i := i + 12 + H.length + 3) hp6
     (by simp only [List.length_cons, List.length_nil]; omega) ((List.prefix_append _ _).trans p5)).tp.goes fun m7 hp7 ⟨e7, t7⟩ => ?_
   rw [ex_ldr (by decide) (by decide), ex_addSp (by decide), ex_ldr (by decide) (by decide), ex_ldr (by decide) (by decide), ex_movz (by decide), ex_movk (by decide)] at e7
   have r17 : m6.reg 17 = at' c.fs 0x10000C10 := by rw [g3, t5]

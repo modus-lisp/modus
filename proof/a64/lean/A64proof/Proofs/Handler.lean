@@ -243,14 +243,45 @@ theorem pop_ok {k : Nat} (hc : hPopT <+: code.drop s) (hs : base + 4 * (s + 31) 
 
 /-! ## A call of one, x30 kept -/
 
-theorem keep_ok {i : Nat} {k : Int} {T : List UInt32} (F : (Nat → UInt8) → Nat → UInt8) (hF : ∀ M x, ¬ Hw m.tp x → F M x.toNat = M x.toNat)
-    (hK : CallTo code base (i + 5) k T) (hc : keepT k <+: code.drop i) (hb : base + 4 * (i + 11) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i)
+/-- The call itself. -/
+theorem callH_ok {i off : Nat} {T H : List UInt32} {v : Option UInt64} (hK : CallH code base i off T v H) (hc : H <+: code.drop i) (hb : base + 4 * (i + H.length) < 2 ^ 64)
+    (hp : m.pc.toNat = base + 4 * i) (ho : off < 4096) (h18 : m.reg 18 = 0x10000000) (hv : ∀ w, v = some w → read64 m.mem (0x10000000 + UInt64.ofNat off) = w) :
+    ∃ s, T <+: code.drop s ∧ base + 4 * (s + T.length) < 2 ^ 64 ∧
+      Reach code base s m (fun m' => Fx [16, 30] m m' ∧ m'.mem = m.mem ∧ (m'.reg 30).toNat = base + 4 * (i + H.length)) := by
+  cases v with
+  | none =>
+    obtain ⟨k, rfl, ⟨k1, k2⟩, s, hs, hTc, hTb⟩ := hK
+    simp only [List.length_singleton] at hb ⊢
+    refine ⟨s, hTc, hTb, (reach_1 (j := s) (dec_bl k1 k2) hp hc (pc_off hp hs (by omega))).mono fun m1 e => ⟨⟨fun r hr => ?_, by rw [e]; rfl⟩, by rw [e]; rfl, ?_⟩⟩
+    · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr
+      rw [e]; show upd m.reg 30 _ r = _; simp [upd, hr.2]
+    · rw [e]; show (upd m.reg 30 (m.pc + 4) 30).toNat = _
+      simp only [upd, if_true]; exact pc_next hp hb
+  | some w =>
+    obtain ⟨rfl, s, hs, hTc, hTb⟩ := hK
+    simp only [viaT, List.length_cons, List.length_nil] at hb ⊢
+    refine ⟨s, hTc, hTb, ((seg_cons (dec_addImm (d := 16) (n := 18) (i := off) (by decide) (by decide) ho) <|
+      seg_w (dec_ldr (t := 16) (n := 16) (off := 0) (by decide) (by decide) (by decide) (by decide))).reach hp
+      (by simp only [List.length_cons, List.length_nil]; omega) ((List.prefix_append [_, _] _).trans hc)).trans fun m1 hp1 e => ?_⟩
+    rw [ex_addI (by decide) (by decide), ex_ldr (by decide) (by decide)] at e
+    have r16 : m1.reg 16 = w := by
+      rw [e]; simp only [A.put, upd, if_true]; rw [h18]
+      exact (congrArg (read64 m.mem) (UInt64.add_zero _)).trans (hv w rfl)
+    refine (reach_1 (j := s) (dec_blr (n := 16) (by decide)) hp1 (prefix_right (t := [eAddImm 16 18 off, eLdr 16 16 0]) hc)
+      (by show (m1.reg 16).toNat = _; rw [r16]; exact hs)).mono fun m2 e2 => ⟨⟨fun r hr => ?_, by rw [e2, e]; rfl⟩, by rw [e2, e]; rfl, ?_⟩
+    · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hr
+      rw [e2]; show upd m1.reg 30 _ r = _; rw [e]; simp [A.put, upd, hr.1, hr.2]
+    · rw [e2]; show (upd m1.reg 30 (m1.pc + 4) 30).toNat = _
+      simp only [upd, if_true]; exact pc_next hp1 hb
+
+theorem keep_ok {i off : Nat} {T H : List UInt32} {v : Option UInt64} (F : (Nat → UInt8) → Nat → UInt8) (hF : ∀ M x, ¬ Hw m.tp x → F M x.toNat = M x.toNat)
+    (hK : CallH code base (i + 5) off T v H) (hc : keepT H <+: code.drop i) (hb : base + 4 * (i + 5 + H.length + 5) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i)
+    (ho : off < 4096) (h18 : m.reg 18 = 0x10000000) (hv : ∀ w, v = some w → read64 (write64 m.mem (at' m.tp 0x1000FFF0) (m.reg 30)) (0x10000000 + UInt64.ofNat off) = w)
     (hT : ∀ s b (m1 : A), T <+: code.drop s → base + 4 * (s + T.length) < 2 ^ 64 → m1.pc.toNat = base + 4 * s → (m1.reg 30).toNat = base + 4 * b → m1.tp = m.tp →
       m1.mem = write64 m.mem (at' m.tp 0x1000FFF0) (m.reg 30) →
       Reach code base b m1 (fun m' => Fx [9, 10, 11, 12, 13] m1 m' ∧ m'.mem = F m1.mem)) :
-    Reach code base (i + 11) m (fun m' => Fx [9, 10, 11, 12, 13, 16] m m' ∧ m'.mem = F (write64 m.mem (at' m.tp 0x1000FFF0) (m.reg 30))) := by
-  obtain ⟨⟨k1, k2⟩, s, hs, hTc, hTb⟩ := hK
-  have p0 : tlsT 16 9 0xFFF0 0x1000 ++ ([eStr 30 16 0] ++ ([eBl k] ++ (tlsT 16 9 0xFFF0 0x1000 ++ [eLdr 30 16 0]))) <+: code.drop i := by simpa [keepT] using hc
+    Reach code base (i + 5 + H.length + 5) m (fun m' => Fx [9, 10, 11, 12, 13, 16] m m' ∧ m'.mem = F (write64 m.mem (at' m.tp 0x1000FFF0) (m.reg 30))) := by
+  have p0 : tlsT 16 9 0xFFF0 0x1000 ++ ([eStr 30 16 0] ++ (H ++ (tlsT 16 9 0xFFF0 0x1000 ++ [eLdr 30 16 0]))) <+: code.drop i := by simpa [keepT] using hc
   have p1 := prefix_right p0
   have p2 := prefix_right p1
   have p3 := prefix_right p2
@@ -262,19 +293,18 @@ theorem keep_ok {i : Nat} {k : Int} {T : List UInt32} (F : (Nat → UInt8) → N
   rw [ex_str' (by decide) (by decide), a3, at_0, a2, a1.1 30 (by decide)] at e2
   have hi5 : i + (tlsT 16 9 0xFFF0 0x1000).length + [eStr 30 16 0].length = i + 5 := rfl
   rw [hi5] at p2 p3 hp2
-  refine (reach_1 (j := s) (dec_bl k1 k2) hp2 p2 (pc_off hp2 hs (by omega))).trans' fun m3 hp3 e3 t3 => ?_
-  have r30 : (m3.reg 30).toNat = base + 4 * (i + 5 + 1) := by
-    rw [e3]; show (upd m2.reg 30 (m2.pc + 4) 30).toNat = _
-    simp only [upd, if_true]; exact pc_next hp2 (by omega)
-  have mm3 : m3.mem = write64 m.mem (at' m.tp 0x1000FFF0) (m.reg 30) := by rw [e3]; show m2.mem = _; rw [e2]; rfl
+  have mm2 : m2.mem = write64 m.mem (at' m.tp 0x1000FFF0) (m.reg 30) := by rw [e2]; rfl
+  obtain ⟨s, hTc, hTb, hR⟩ := callH_ok hK ((List.prefix_append _ _).trans p2) (by omega) hp2 ho
+    (by rw [e2]; exact (a1.1 18 (by decide)).trans h18) (by rw [mm2]; exact hv)
+  refine hR.trans' fun m3 hp3 ⟨e3, e3m, r30⟩ t3 => ?_
+  have mm3 : m3.mem = write64 m.mem (at' m.tp 0x1000FFF0) (m.reg 30) := e3m.trans mm2
   have tt : m3.tp = m.tp := t3.trans (t2.trans t1)
   have f3 : Fx [9, 16, 30] m m3 := by
-    refine a1.trans (Y := [30]) (b := m1) ⟨fun r hr => ?_, by rw [e3, e2]; rfl⟩ (by decide) (by decide)
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
-    rw [e3, e2]; show upd _ 30 _ r = _; simp [upd, hr]; rfl
-  refine (hT s (i + 5 + 1) m3 hTc hTb hp3 r30 tt mm3).trans' fun m4 hp4 ⟨b1, b2⟩ t4 => ?_
+    refine a1.trans (Y := [16, 30]) (b := m1) ⟨fun r hr => ?_, by rw [e3.2, e2]; rfl⟩ (by decide) (by decide)
+    rw [e3.1 r hr, e2]; rfl
+  refine (hT s (i + 5 + H.length) m3 hTc hTb hp3 r30 tt mm3).trans' fun m4 hp4 ⟨b1, b2⟩ t4 => ?_
   refine (tl.reach hp4 (by simp only [tlsT, List.length_cons, List.length_nil]; omega) ((List.prefix_append _ _).trans p3)).trans' fun m5 hp5 ⟨c1, c2, c3⟩ t5 => ?_
-  refine ((seg_w (dec_ldr (t := 30) (n := 16) (off := 0) (by decide) (by decide) (by decide) (by decide))).reach (i := i + 10) hp5
+  refine ((seg_w (dec_ldr (t := 30) (n := 16) (off := 0) (by decide) (by decide) (by decide) (by decide))).reach (i := i + 5 + H.length + 4) hp5
     (by simp only [List.length_singleton]; omega) p4).mono fun m6 e6 => ?_
   rw [ex_ldr (by decide) (by decide), c3, at_0, c2, b2, t4, tt] at e6
   have m6m : m6.mem = F (write64 m.mem (at' m.tp 0x1000FFF0) (m.reg 30)) := by rw [e6]; show m5.mem = _; rw [c2, b2, mm3]

@@ -641,14 +641,14 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       refine ⟨R', .pollS hf' hfit hi' ho (by rw [H.stw]; exact hw) hfs ((h1 18 q18).trans h18) hO hst
         (by rw [show (ovB (HV (hs f)) r sl B).s.reg 18 = _ from ov_reg q18]; exact hcl) ?_, c⟩
       exact (congrArg (fun b => Runs E P' f (pc + 1) z b _ R') (act_s (B := B) (sl := sl) (clamp_ov q18))).mpr a
-  | @clearH f pc z B K R F hf hfit hi h1 h2 _ ih =>
+  | @clearH f pc z B K R F v hf hfit hi hv h1 h2 _ ih =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
     cases hr with
     | same q =>
       obtain ⟨rfl, rfl⟩ := Rel.eqOf q hR
       obtain ⟨R', a, c⟩ := ih (.inl q) _ _ (Rel.refl (.inl q))
-      exact ⟨R', .clearH hf' hfit hi' h1 h2 a, c⟩
+      exact ⟨R', .clearH hf' hfit hi' hv h1 h2 a, c⟩
   | @copyArgs f pc z B K R F hf hfit hi h1 h2 h3 h4 _ ih =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
@@ -761,19 +761,19 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨rfl, rfl⟩ := Rel.eqOf q hR
       obtain ⟨R', a, c⟩ := ih (.inl q) _ _ (Rel.refl (.inl q))
       exact ⟨R', .enterH hf' hfit hi' h1 h2 h3 a, c⟩
-  | @setjmp f pc z B K R F hf hfit hi h1 h2 h3 _ hne ih =>
+  | @setjmp f pc z B K R F v hf hfit hi hv h1 h2 h3 _ hne ih =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
     cases hr with
     | same q =>
       obtain ⟨rfl, rfl⟩ := Rel.eqOf q hR
       obtain ⟨R', a, c⟩ := ih (.inl q) _ _ (Rel.refl (.inl q))
-      refine ⟨R', .setjmp hf' hfit hi' h1 h2 h3 a (fun s Kt B2 KB w e => ?_), c⟩
+      refine ⟨R', .setjmp hf' hfit hi' hv h1 h2 h3 a (fun s Kt B2 KB w e => ?_), c⟩
       subst e
       cases R with
       | thr d s' Kt' B3 KB3 w' => obtain ⟨e, -⟩ := c; exact hne s' Kt' B3 KB3 w' (by rw [e])
       | _ => cases c
-  | @caught f pc z B K R F s Kt B2 KB w hf hfit hi h1 h2 h3 _ hle _ ih1 ih2 =>
+  | @caught f pc z B K R F v s Kt B2 KB w hf hfit hi hv h1 h2 h3 _ hle _ ih1 ih2 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
     cases hr with
@@ -783,14 +783,14 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨B3, K3, rfl, al⟩ := c1.thr
       obtain ⟨rfl, rfl⟩ := Rel.eqOf q al
       obtain ⟨R', a, c⟩ := ih2 (.inl q) _ _ (Rel.refl (.inl q))
-      exact ⟨R', .caught hf' hfit hi' h1 h2 h3 a1 hle a, c⟩
-  | @longjmp f pc z B K F hf hfit hi h1 h2 =>
+      exact ⟨R', .caught hf' hfit hi' hv h1 h2 h3 a1 hle a, c⟩
+  | @longjmp f pc z B K F v hf hfit hi hv h1 h2 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
     cases hr with
     | same q =>
       obtain ⟨rfl, rfl⟩ := Rel.eqOf q hR
-      exact ⟨_, .longjmp hf' hfit hi' h1 h2, rfl, rfl, rfl, rfl, Rel.refl (.inl q)⟩
+      exact ⟨_, .longjmp hf' hfit hi' hv h1 h2, rfl, rfl, rfl, rfl, Rel.refl (.inl q)⟩
   | @jit f pc z B K R F g s1 K1 w hf hfit hi h1 h2 h3 _ _ ih1 ih2 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi

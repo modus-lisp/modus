@@ -32176,6 +32176,12 @@
    stack traffic -- and NIL and T count as leaves (%LEAF-OPERAND-P).  NIL
    (MODUS_CONS_LEAF_CHAINS=0): as before.")
 
+(defun %leaf-in-register-p (form reg env)
+  "True when the leaf FORM is a lexical variable that lives in register REG."
+  (let* ((v (or (%the-leaf form) form))
+         (b (and v (symbolp v) env (env-lookup env v))))
+    (and b (eq (binding-location b) :reg) (eql (binding-reg b) reg))))
+
 (defun compile-cons (car-arg cdr-arg env dest)
   "Compile (cons x y) -> MVM cons instruction (allocating).
    Saves car result to stack before evaluating cdr to prevent
@@ -32190,14 +32196,24 @@
             do (push (cadr tail) cars) (setq tail (caddr tail)))
       (when (and (%leaf-operand-p tail env)
                  (every (lambda (a) (%leaf-operand-p a env)) cars))
-        (compile-form tail env dest)
-        (let ((temp (alloc-temp-reg)))
-          (dolist (a cars)                    ; CARS is innermost first
-            (compile-form a env temp)
-            (emit-ir :gc-check)
-            (emit-ir :cons dest temp dest))
-          (free-temp-reg))
-        (return-from compile-cons nil)))
+        ;; The tail is written first, so not into a register one of the cars is still to be read
+        ;; from: SETQ hands over the variable's own (COMPILE-SETQ-1, its first read being the
+        ;; leftmost leaf), and (setq x (cons x i)) made (I . I), (setq x (list x i)) ((I) I).
+        ;; One CONS goes on to the leaf cdr below, which reads its car first.
+        (let ((kept (some (lambda (a) (%leaf-in-register-p a dest env)) cars)))
+          (when (or (not kept) (cdr cars))
+            (let ((to (if kept (alloc-temp-reg) dest)))
+              (compile-form tail env to)
+              (let ((temp (alloc-temp-reg)))
+                (dolist (a cars)                ; CARS is innermost first
+                  (compile-form a env temp)
+                  (emit-ir :gc-check)
+                  (emit-ir :cons to temp to))
+                (free-temp-reg))
+              (when kept
+                (emit-ir :mov dest to)
+                (free-temp-reg)))
+            (return-from compile-cons nil)))))
     ;; a leaf cdr: the car stays in DEST while it loads
     (when (%leaf-operand-p cdr-arg env)
       (compile-form car-arg env dest)

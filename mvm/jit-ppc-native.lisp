@@ -376,6 +376,20 @@
     (%nppc-emit-abs-call buf undefined)
     (ppc-emit-label buf done)))
 
+(defun %nppc-emit-zero-divide-check (buf va vb)
+  "In front of :DIV and :MOD: a zero divisor VB goes to %TRUNCATE2-GENERIC, which signals
+   DIVISION-BY-ZERO and does not return.  PowerPC's divide answers whatever it likes.  Compiled
+   code tests for itself since d05fb7c1; a layer written before that relies on the instruction."
+  (let ((ok (mvm-make-label)) (pb (or (ppc-vreg-phys vb) +ppc-scratch1+)))
+    (ppc-load-vreg buf pb vb)
+    (ppc-emit-cmpwi buf pb 0)
+    (ppc-emit-bne buf ok)
+    (ppc-load-vreg buf +ppc-r3+ va)
+    (ppc-emit-li buf +ppc-r4+ 0)
+    (ppc-translate-insn buf +op-set-nargs+ (list 2) 0 (make-hash-table) nil)
+    (%nppc-emit-abs-call buf (%nppc-image-fn-addr "%TRUNCATE2-GENERIC"))
+    (ppc-emit-label buf ok)))
+
 (defun %nppc-emit-module (buf base fns decoded fn-table rt)
   "Emit FNS' code (DECODED: an instruction list for each) into BUF written at
    BASE: an alist (NAME . POSITION), or NIL (*NPPC-WHY*)."
@@ -409,6 +423,8 @@
                                       (gethash (if (= op +op-fn-addr+) (second operands) (first operands))
                                                calls))))
                          (setq *nppc-at* (list pc op operands))
+                         (when (or (= op +op-div+) (= op +op-mod+))
+                           (%nppc-emit-zero-divide-check buf (second operands) (third operands)))
                          (let ((*ppc-cur-mvm-pc* pc))
                            (cond
                              ((= op +op-li-const+)
@@ -688,7 +704,9 @@
    closures is translated with its thunk; its thunk, or NIL to interpret it."
   (when (and (not (and (boundp (quote *nppc-off*)) *nppc-off*)) (%nppc-ready)
              (not (%nppc-done-p bc)))
-    (or (gethash bc *nppc-forms*)
+    (or (and (%jit-first-call-p)
+             (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets))
+        (gethash bc *nppc-forms*)
         (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
                (fns (handler-case (%nppc-translate m t)
                       (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
@@ -705,6 +723,18 @@
   "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs.  On a hosted image
    only: a bare board's core is saved after its libraries load, better translated."
   (and *ppc-linux-mode* (not (and (boundp (quote *nppc-off*)) *nppc-off*)) (%nppc-ready)))
+
+(defun %runtime-lambda-native (cell offset)
+  "The seam of %LAZY-LAMBDA (overridden here)."
+  (unless (svref cell 1)
+    (let ((fns (handler-case (%nppc-translate (svref cell 0) nil)
+                 (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
+                   nil))))
+      (if fns
+          (setq *nppc-forms-translated* (+ *nppc-forms-translated* 1))
+          (setq *nppc-refused* (cons (cons :lambda *nppc-why*) *nppc-refused*)))
+      (%lazy-form-fn cell offset fns)))
+  (%lazy-form-known cell offset))
 
 (defun %jit-eager-all (&optional name)
   "COMPILE's seam: (compile 'F) translates F's module now, or with no NAME every

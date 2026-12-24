@@ -1,4 +1,4 @@
-# Hosted RISC-V 64
+# Hosted RISC-V
 
 `mvm/build-riscv64-cli.lisp` builds the hosted CLI for Linux/riscv64, a static ELF with the same
 command line as x64's `./modus`:
@@ -43,7 +43,9 @@ carries `translate-riscv.lisp`, and its own copy translates
 
 - a `DEFUN` at its first call;
 - `(compile 'f)` at once;
-- a top-level form that builds closures, as it runs.
+- a top-level form that builds closures: as it runs when one of them captures something, and
+  otherwise each lambda's module at the first call (`*LAZY-FORMS*` in `mvm/mvm-eval.lisp`; the
+  form itself is interpreted, once).
 
 What it can't translate stays interpreted, with the reason in `MODUS-INT::*NRV-REFUSED*`: the
 four-lane vector operations (`V4-*`, `VI-*`), which would need the V extension, are the known case.
@@ -60,6 +62,18 @@ Unboxed floats use `f2` to `f31`; `f0` and `f1` are the boxed operations' scratc
 
 `(fib 24)` under qemu-user: about 5 s interpreted, 6 ms native.
 
-Tests: `test/run-hosted-threads.sh IMAGE 4 qemu-riscv64-static` (threads, the tier under them),
+## 32 bits
+
+`mvm/build-riscv32-cli.lisp` has the same tier (`MODUS_RV32_JIT=0` builds without it); it has no
+threads. It uses the layers every 32-bit image shares. A 32-bit word can be a bignum there, so
+the translator emits an instruction as two 16-bit halves (`RV-EMIT-HALVES`). The code area is 112
+MB at `#x08000000`, below `2^29`, where every address is a fixnum.
+
+`(fib 20)` under qemu-user: 1.2 s interpreted, 12 ms native. Loading natrium's pea takes 6 s.
+
+## Tests
+
+`test/run-hosted-threads.sh IMAGE 4 qemu-riscv64-static` (threads, the tier under them),
 `test/runtime-ops.lisp` (each run-time operation against SBCL's answer), `test/pea-old.sh IMAGE 64`
-and `scripts/allarch-ansi.sh DIR riscv64`.
+and `scripts/allarch-ansi.sh DIR riscv64`. For 32 bits: `test/pea-old.sh IMAGE i386`,
+`test/lazy-lambdas.lisp`, `test/gc-big-array-straddle.lisp` and `scripts/allarch-ansi.sh DIR riscv32`.

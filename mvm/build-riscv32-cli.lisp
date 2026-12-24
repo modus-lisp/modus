@@ -233,6 +233,9 @@
 (setf *riscv-unimpl-ops* nil)
 (install-riscv32-translator)
 (riscv-set-linux-mode t)
+;; The native tier (mvm/jit-riscv-native.lisp; MODUS_RV32_JIT=0 off): the image carries its
+;; export table.
+(setf *riscv-native-tier* (cl-user::%rv-native-tier-p))
 
 (let* ((out (or (sb-ext:posix-getenv "MODUS_CLI_OUT")
                 "/tmp/modus-riscv32-cli"))

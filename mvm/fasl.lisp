@@ -1038,23 +1038,88 @@
                     (multiple-value-prog1 (eval (list '%fasl-module-marker p))
                       (%fasl-time :run-module t0)))))))
     ((eq (car fx) :record)
-     (let ((entry (car (nth 4 fx)))
-           (slot (list nil))
-           (sv-base *fasl-base*) (sv-outer *fasl-outer*) (sv-slot *fasl-slot*))
-       (setq *fasl-base* (or *fasl-depth* 0))
-       (setq *fasl-outer* 0)
-       (setq *fasl-slot* slot)
-       (let ((val nil) (outer 0))
-         (unwind-protect
-              (setq val (multiple-value-list (eval form)))
-           (setq outer *fasl-outer*)
-           (setq *fasl-effects* nil)
-           (setq *fasl-base* sv-base) (setq *fasl-outer* sv-outer) (setq *fasl-slot* sv-slot))
-         ;; exactly one outermost compile, and it recorded: the module IS the form
-         (when (and (eql outer 1) (car slot) (consp entry))
-           (setf (nth 2 entry) (car slot)))
-         (values-list val))))
+     (let ((parts (and (consp (nth 4 fx)) (null *fasl-compile-only*) (%fasl-parts form))))
+       (if parts
+           (%fasl-record-parts fx parts)
+           (%fasl-record-form fx form))))
     (t (eval form))))
+
+;;; A TOPLEVEL PROGN'S SUBFORMS ARE TOPLEVEL FORMS (CLHS 3.2.3.1), and EVAL compiles them one
+;;; at a time: several modules, so none was the form's, and the form was kept as source --
+;;; with it every DEFUN in it, compiled at each load.  natrium's hashes for small machines
+;;; are all inside one #+ (PROGN ...), and compiling them was three quarters of its load.  So
+;;; each subform gets an entry of its own.  A subform has no text span to be read again from:
+;;; its source is element 3, as COMPILE-FILE writes the forms it makes, in the encoder's
+;;; octets, since a symbol in it may be of a package an earlier subform makes.
+
+(defun %fasl-bounded-tree (form)
+  "Reject a FORM of more than 50,000 conses: what a circular one looks like."
+  (let ((n 0))
+    (labels ((walk (v)
+               (loop while (consp v)
+                     do (setq n (+ n 1))
+                        (when (> n 50000) (%fasl-reject "circular or enormous form"))
+                        (walk (car v))
+                        (setq v (cdr v)))))
+      (walk form))))
+
+(defun %fasl-parts (form)
+  "The toplevel forms FORM is made of, as ((SUBFORM . ENTRY-FORM) ...) in order, or NIL to
+   record it whole: it is no PROGN (or EVAL-WHEN for EXECUTE, which is one to LOAD) or the
+   encoder cannot write a subform."
+  (let ((out nil) (split nil))
+    (labels ((head-p (f name)
+               (and (consp f) (symbolp (car f)) (string= (symbol-name (car f)) name)
+                    (eq (car f) (find-symbol name "COMMON-LISP"))))
+             (walk (f)
+               (cond ((head-p f "PROGN") (setq split t) (dolist (x (cdr f)) (walk x)))
+                     ((and (head-p f "EVAL-WHEN") (consp (cdr f)) (listp (cadr f))
+                           (or (member :execute (cadr f)) (member 'eval (cadr f))))
+                      (setq split t)
+                      (dolist (x (cddr f)) (walk x)))
+                     (t (push f out)))))
+      (walk form))
+    (when (and split out)
+      (let ((r (catch '%fasl-reject
+                 (handler-case
+                     (mapcar (lambda (f)
+                               (%fasl-bounded-tree f)
+                               (cons f (list 'eval (list '%fasl-decode (%fasl-encode f)))))
+                             (reverse out))
+                   (error (e) e nil)))))
+        (and (consp r) r)))))
+
+(defun %fasl-record-parts (fx parts)
+  "Evaluate and record PARTS, or, when one of them is left by a throw, the whole form as source."
+  (let* ((entries (nth 4 fx)) (whole (car entries)) (pending (nth 4 whole)) (vals nil)
+         (done nil))
+    (setf (nth 4 fx) (cdr entries))
+    (unwind-protect
+         (dolist (p parts (setq done t))
+           (setf (nth 4 fx)
+                 (cons (list (nth 0 whole) (nth 1 whole) nil (cdr p) pending) (nth 4 fx)))
+           (setq pending nil)
+           (setq vals (multiple-value-list (%fasl-record-form fx (car p)))))
+      (unless done (setf (nth 4 fx) entries)))
+    (values-list vals)))
+
+(defun %fasl-record-form (fx form)
+  (let ((entry (car (nth 4 fx)))
+        (slot (list nil))
+        (sv-base *fasl-base*) (sv-outer *fasl-outer*) (sv-slot *fasl-slot*))
+    (setq *fasl-base* (or *fasl-depth* 0))
+    (setq *fasl-outer* 0)
+    (setq *fasl-slot* slot)
+    (let ((val nil) (outer 0))
+      (unwind-protect
+           (setq val (multiple-value-list (eval form)))
+        (setq outer *fasl-outer*)
+        (setq *fasl-effects* nil)
+        (setq *fasl-base* sv-base) (setq *fasl-outer* sv-outer) (setq *fasl-slot* sv-slot))
+      ;; exactly one outermost compile, and it recorded: the module IS the form
+      (when (and (eql outer 1) (car slot) (consp entry))
+        (setf (nth 2 entry) (car slot)))
+      (values-list val))))
 
 (defun %fasl-close (fx ok)
   "End of the file.  OK: every form was read (no read error stopped the load)."

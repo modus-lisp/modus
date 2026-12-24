@@ -1075,16 +1075,17 @@
                  (modus.mvm::%source-file-trailer "mvm/translate-arm32.lisp")
                  (string #\Newline))))
 
-;;; THE NATIVE riscv64 TIER (mvm/jit-riscv-native.lisp): the same design on hosted RV64.  On by
-;;; default (MODUS_RV64_JIT=0 off).  translate-riscv.lisp (up to its host-only tail, at
+;;; THE NATIVE RISC-V TIER (mvm/jit-riscv-native.lisp): the same design on hosted RV64 and RV32.
+;;; On by default (MODUS_RV64_JIT=0, MODUS_RV32_JIT=0 off).  translate-riscv.lisp (up to its host-only tail, at
 ;;; RISCV-NATIVE-STATE-NAME-P, DEFVAR initforms stripped) goes into the translator slot and
 ;;; jit-riscv-native.lisp into the late slot.  The emitter's settings are filled in when
 ;;; BUILD-IMAGE compiles (RISCV-NATIVE-COINIT-TEXT); the build sets *RISCV-NATIVE-TIER* so the
 ;;; image carries the export table.
-(defun %rv64-native-tier-p ()
-  (and (eq *cli-arch* :riscv64) (not (equal (sb-ext:posix-getenv "MODUS_RV64_JIT") "0"))))
+(defun %rv-native-tier-p ()
+  (let ((knob (case *cli-arch* (:riscv64 "MODUS_RV64_JIT") (:riscv32 "MODUS_RV32_JIT"))))
+    (and knob (not (equal (sb-ext:posix-getenv knob) "0")))))
 
-(defun %rv64-native-tier-source ()
+(defun %rv-native-tier-source ()
   (pushnew (cons "'(:nrv-coinit :pending)" 'modus.mvm::riscv-native-coinit-text)
            modus.mvm::*late-source-fills* :test #'equal)
   (let* ((src (mvm-text "mvm/translate-riscv.lisp"))
@@ -1119,7 +1120,7 @@
     ((%i386-native-tier-p) (%i386-native-tier-source))
     ((%ppc-native-tier-p) (%ppc-native-tier-source))
     ((%arm32-native-tier-p) (%arm32-native-tier-source))
-    ((%rv64-native-tier-p) (%rv64-native-tier-source))
+    ((%rv-native-tier-p) (%rv-native-tier-source))
     ((member *cli-arch* '(:i386 :riscv64 :riscv32 :arm32 :68k :ppc32)) "")
     (t (error "build-cli-common: unknown *cli-arch* ~S ~
                (want :x64, :aarch64, :i386, :riscv64, :riscv32, :arm32, :68k or :ppc32)"
@@ -3521,7 +3522,7 @@
       (cond ((%i386-native-tier-p) (mvm-text "mvm/jit-i386-native.lisp"))
             ((%ppc-native-tier-p) (mvm-text "mvm/jit-ppc-native.lisp"))
             ((%arm32-native-tier-p) (mvm-text "mvm/jit-arm32-native.lisp"))
-            ((%rv64-native-tier-p) (mvm-text "mvm/jit-riscv-native.lisp"))
+            ((%rv-native-tier-p) (mvm-text "mvm/jit-riscv-native.lisp"))
             (t "")))
   "Arch source placed after the CL runtime, the compiler and mvm-eval (see the
    slot in *FULL-SOURCE*).  A build may bind it first to add its own.")

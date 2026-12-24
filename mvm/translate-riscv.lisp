@@ -120,6 +120,12 @@
    Same fix, same class, as ARM32-EMIT's 262144 cliff (fixed earlier in this
    campaign) and A64-EMIT's.  Four spare bytes of headroom because one call
    writes four."
+  (rv-emit-halves buf (logand (ash word -16) #xFFFF) (logand word #xFFFF)))
+
+(defun rv-emit-halves (buf hi lo)
+  "Emit the instruction whose upper and lower 16 bits are HI and LO: every instruction goes
+   through here.  Halves, because this file also runs INSIDE an RV32 image (the native tier),
+   where a 32-bit word is a bignum: encoding one took 4.5 us, sixty times RV64's."
   (let ((bytes (rv-buffer-bytes buf))
         (pos (rv-buffer-position buf)))
     (when (>= (+ pos 4) (length bytes))
@@ -128,10 +134,10 @@
         (replace new bytes)
         (setf (rv-buffer-bytes buf) new)
         (setf bytes new)))
-    (setf (aref bytes pos)       (logand word #xFF))
-    (setf (aref bytes (+ pos 1)) (logand (ash word -8) #xFF))
-    (setf (aref bytes (+ pos 2)) (logand (ash word -16) #xFF))
-    (setf (aref bytes (+ pos 3)) (logand (ash word -24) #xFF))
+    (setf (aref bytes pos)       (logand lo #xFF))
+    (setf (aref bytes (+ pos 1)) (ash lo -8))
+    (setf (aref bytes (+ pos 2)) (logand hi #xFF))
+    (setf (aref bytes (+ pos 3)) (ash hi -8))
     (setf (rv-buffer-position buf) (+ pos 4))))
 
 (defun rv-patch-branch-here (buf branch-pos)
@@ -227,69 +233,86 @@
 ;;; U-type: [imm[31:12]:20][rd:5][opcode:7]
 ;;; J-type: [imm[20|10:1|11|19:12]:20][rd:5][opcode:7]
 
-(defun rv-encode-r-type (funct7 rs2 rs1 funct3 rd opcode)
-  "Encode an R-type instruction."
-  (logior (ash (logand funct7 #x7F) 25)
-          (ash (logand rs2 #x1F) 20)
-          (ash (logand rs1 #x1F) 15)
+;;; RV-EMIT-x-TYPE emits one, in halves (see RV-EMIT-HALVES).
+
+(defun rv-low-half (rs1 funct3 rd opcode)
+  "Bits 15..0 of every format but U and J; S and B keep part of the immediate in RD's place."
+  (logior (ash (logand rs1 1) 15)
           (ash (logand funct3 #x07) 12)
           (ash (logand rd #x1F) 7)
           (logand opcode #x7F)))
 
-(defun rv-encode-i-type (imm12 rs1 funct3 rd opcode)
-  "Encode an I-type instruction. IMM12 is sign-extended 12-bit immediate."
-  (logior (ash (logand imm12 #xFFF) 20)
-          (ash (logand rs1 #x1F) 15)
-          (ash (logand funct3 #x07) 12)
-          (ash (logand rd #x1F) 7)
-          (logand opcode #x7F)))
+(defun rv-emit-r-type (buf funct7 rs2 rs1 funct3 rd opcode)
+  (rv-emit-halves buf
+                  (logior (ash (logand funct7 #x7F) 9)
+                          (ash (logand rs2 #x1F) 4)
+                          (ash (logand rs1 #x1F) -1))
+                  (rv-low-half rs1 funct3 rd opcode)))
 
-(defun rv-encode-s-type (imm12 rs2 rs1 funct3 opcode)
-  "Encode an S-type instruction. IMM12 split across two fields."
-  (logior (ash (logand (ash imm12 -5) #x7F) 25)
-          (ash (logand rs2 #x1F) 20)
-          (ash (logand rs1 #x1F) 15)
-          (ash (logand funct3 #x07) 12)
-          (ash (logand imm12 #x1F) 7)
-          (logand opcode #x7F)))
+(defun rv-emit-i-type (buf imm12 rs1 funct3 rd opcode)
+  "IMM12 is a sign-extended 12-bit immediate."
+  (rv-emit-halves buf
+                  (logior (ash (logand imm12 #xFFF) 4)
+                          (ash (logand rs1 #x1F) -1))
+                  (rv-low-half rs1 funct3 rd opcode)))
 
-(defun rv-encode-b-type (imm13 rs2 rs1 funct3 opcode)
-  "Encode a B-type instruction. IMM13 is a signed 13-bit offset (bit 0 always 0).
+(defun rv-emit-s-type (buf imm12 rs2 rs1 funct3 opcode)
+  "IMM12 split across two fields."
+  (rv-emit-r-type buf (ash imm12 -5) rs2 rs1 funct3 imm12 opcode))
+
+(defun rv-emit-b-type (buf imm13 rs2 rs1 funct3 opcode)
+  "IMM13 is a signed 13-bit offset (bit 0 always 0).
    Layout: [imm[12]][imm[10:5]] | rs2 | rs1 | funct3 | [imm[4:1]][imm[11]] | opcode"
   (unless (<= -4096 imm13 4095)
     (error "RISC-V B-type imm13 ~D out of range [-4096, 4095] — ~
             would silently truncate to ±4KB conditional branch"
            imm13))
-  (let ((imm (logand imm13 #x1FFF)))
-    (logior (ash (logand (ash imm -12) #x01) 31)   ; imm[12]
-            (ash (logand (ash imm -5) #x3F) 25)    ; imm[10:5]
-            (ash (logand rs2 #x1F) 20)
-            (ash (logand rs1 #x1F) 15)
-            (ash (logand funct3 #x07) 12)
-            (ash (logand (ash imm -1) #x0F) 8)     ; imm[4:1]
-            (ash (logand (ash imm -11) #x01) 7)    ; imm[11]
-            (logand opcode #x7F))))
+  (rv-emit-r-type buf
+                  (logior (ash (logand (ash imm13 -12) #x01) 6) (logand (ash imm13 -5) #x3F))
+                  rs2 rs1 funct3
+                  (logior (logand imm13 #x1E) (logand (ash imm13 -11) #x01))
+                  opcode))
 
-(defun rv-encode-u-type (imm32 rd opcode)
-  "Encode a U-type instruction. IMM32 uses bits [31:12]."
-  (logior (logand imm32 #xFFFFF000)
-          (ash (logand rd #x1F) 7)
-          (logand opcode #x7F)))
+(defun rv-emit-u-type (buf imm20 rd opcode)
+  "IMM20 is the instruction's bits [31:12]."
+  (rv-emit-halves buf
+                  (logand (ash imm20 -4) #xFFFF)
+                  (logior (ash (logand imm20 #x0F) 12)
+                          (ash (logand rd #x1F) 7)
+                          (logand opcode #x7F))))
 
-(defun rv-encode-j-type (imm21 rd opcode)
-  "Encode a J-type instruction. IMM21 is a signed 21-bit offset (bit 0 always 0).
+(defun rv-emit-j-type (buf imm21 rd opcode)
+  "IMM21 is a signed 21-bit offset (bit 0 always 0).
    Layout: [imm[20]][imm[10:1]][imm[11]][imm[19:12]] | rd | opcode"
   (unless (<= -1048576 imm21 1048575)
     (error "RISC-V J-type imm21 ~D out of range [-1MB, 1MB-1] — ~
             would silently truncate JAL/J branch"
            imm21))
-  (let ((imm (logand imm21 #x1FFFFF)))
-    (logior (ash (logand (ash imm -20) #x01) 31)   ; imm[20]
-            (ash (logand (ash imm -1) #x3FF) 21)   ; imm[10:1]
-            (ash (logand (ash imm -11) #x01) 20)   ; imm[11]
-            (ash (logand (ash imm -12) #xFF) 12)    ; imm[19:12]
-            (ash (logand rd #x1F) 7)
-            (logand opcode #x7F))))
+  (rv-emit-halves buf
+                  (logior (ash (logand (ash imm21 -20) #x01) 15)
+                          (ash (logand imm21 #x7FE) 4)             ; imm[10:1]
+                          (ash (logand (ash imm21 -11) #x01) 4)
+                          (logand (ash imm21 -16) #x0F))
+                  (logior (ash (logand (ash imm21 -12) #x0F) 12)
+                          (ash (logand rd #x1F) 7)
+                          (logand opcode #x7F))))
+
+(defun rv-encoded (emit-fn &rest args)
+  "The word EMIT-FN, one of the above, emits for ARGS: for a caller that patches or assembles."
+  (let* ((bytes (make-array 8 :element-type '(unsigned-byte 8) :initial-element 0)))
+    (apply emit-fn (make-rv-buffer :bytes bytes) args)
+    (logior (aref bytes 0) (ash (aref bytes 1) 8) (ash (aref bytes 2) 16) (ash (aref bytes 3) 24))))
+
+(defun rv-encode-r-type (funct7 rs2 rs1 funct3 rd opcode)
+  (rv-encoded #'rv-emit-r-type funct7 rs2 rs1 funct3 rd opcode))
+(defun rv-encode-i-type (imm12 rs1 funct3 rd opcode)
+  (rv-encoded #'rv-emit-i-type imm12 rs1 funct3 rd opcode))
+(defun rv-encode-s-type (imm12 rs2 rs1 funct3 opcode)
+  (rv-encoded #'rv-emit-s-type imm12 rs2 rs1 funct3 opcode))
+(defun rv-encode-b-type (imm13 rs2 rs1 funct3 opcode)
+  (rv-encoded #'rv-emit-b-type imm13 rs2 rs1 funct3 opcode))
+(defun rv-encode-j-type (imm21 rd opcode)
+  (rv-encoded #'rv-emit-j-type imm21 rd opcode))
 
 ;;; ============================================================
 ;;; RISC-V Instruction Emitters
@@ -300,67 +323,67 @@
 
 (defun rv-emit-add (buf rd rs1 rs2)
   "ADD rd, rs1, rs2"
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs2 rs1 #x0 rd #x33)))
+  (rv-emit-r-type buf #x00 rs2 rs1 #x0 rd #x33))
 
 (defun rv-emit-sub (buf rd rs1 rs2)
   "SUB rd, rs1, rs2"
-  (rv-emit-u32 buf (rv-encode-r-type #x20 rs2 rs1 #x0 rd #x33)))
+  (rv-emit-r-type buf #x20 rs2 rs1 #x0 rd #x33))
 
 (defun rv-emit-and (buf rd rs1 rs2)
   "AND rd, rs1, rs2"
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs2 rs1 #x7 rd #x33)))
+  (rv-emit-r-type buf #x00 rs2 rs1 #x7 rd #x33))
 
 (defun rv-emit-or (buf rd rs1 rs2)
   "OR rd, rs1, rs2"
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs2 rs1 #x6 rd #x33)))
+  (rv-emit-r-type buf #x00 rs2 rs1 #x6 rd #x33))
 
 (defun rv-emit-xor (buf rd rs1 rs2)
   "XOR rd, rs1, rs2"
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs2 rs1 #x4 rd #x33)))
+  (rv-emit-r-type buf #x00 rs2 rs1 #x4 rd #x33))
 
 (defun rv-emit-sll (buf rd rs1 rs2)
   "SLL rd, rs1, rs2 (shift left logical, shift amount in rs2[4:0])"
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs2 rs1 #x1 rd #x33)))
+  (rv-emit-r-type buf #x00 rs2 rs1 #x1 rd #x33))
 
 (defun rv-emit-srl (buf rd rs1 rs2)
   "SRL rd, rs1, rs2 (shift right logical)"
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs2 rs1 #x5 rd #x33)))
+  (rv-emit-r-type buf #x00 rs2 rs1 #x5 rd #x33))
 
 (defun rv-emit-sra (buf rd rs1 rs2)
   "SRA rd, rs1, rs2 (shift right arithmetic)"
-  (rv-emit-u32 buf (rv-encode-r-type #x20 rs2 rs1 #x5 rd #x33)))
+  (rv-emit-r-type buf #x20 rs2 rs1 #x5 rd #x33))
 
 (defun rv-emit-slt (buf rd rs1 rs2)
   "SLT rd, rs1, rs2 (set less than, signed)"
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs2 rs1 #x2 rd #x33)))
+  (rv-emit-r-type buf #x00 rs2 rs1 #x2 rd #x33))
 
 (defun rv-emit-sltu (buf rd rs1 rs2)
   "SLTU rd, rs1, rs2 (set less than, unsigned).  W32's w32-ltu."
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs2 rs1 #x3 rd #x33)))
+  (rv-emit-r-type buf #x00 rs2 rs1 #x3 rd #x33))
 
 ;; --- RV64 R-type word ops (opcode #b0111011 = #x3B) ---
 
 (defun rv-emit-addw (buf rd rs1 rs2)
   "ADDW rd, rs1, rs2 (32-bit add)"
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs2 rs1 #x0 rd #x3B)))
+  (rv-emit-r-type buf #x00 rs2 rs1 #x0 rd #x3B))
 
 (defun rv-emit-subw (buf rd rs1 rs2)
   "SUBW rd, rs1, rs2 (32-bit sub)"
-  (rv-emit-u32 buf (rv-encode-r-type #x20 rs2 rs1 #x0 rd #x3B)))
+  (rv-emit-r-type buf #x20 rs2 rs1 #x0 rd #x3B))
 
 ;; --- M extension (multiply/divide, funct7=#x01) ---
 
 (defun rv-emit-mul (buf rd rs1 rs2)
   "MUL rd, rs1, rs2 (multiply, low 64 bits)"
-  (rv-emit-u32 buf (rv-encode-r-type #x01 rs2 rs1 #x0 rd #x33)))
+  (rv-emit-r-type buf #x01 rs2 rs1 #x0 rd #x33))
 
 (defun rv-emit-mulh (buf rd rs1 rs2)
   "MULH rd, rs1, rs2 (multiply high, signed x signed)"
-  (rv-emit-u32 buf (rv-encode-r-type #x01 rs2 rs1 #x1 rd #x33)))
+  (rv-emit-r-type buf #x01 rs2 rs1 #x1 rd #x33))
 
 (defun rv-emit-mulhu (buf rd rs1 rs2)
   "MULHU rd, rs1, rs2 -- high XLEN bits of the UNSIGNED product."
-  (rv-emit-u32 buf (rv-encode-r-type #x01 rs2 rs1 #x3 rd #x33)))
+  (rv-emit-r-type buf #x01 rs2 rs1 #x3 rd #x33))
 
 ;;; --- RV64D: double-precision floating point (opcode 0x53) ---
 ;;;
@@ -374,12 +397,7 @@
 ;;; stub, which boot-riscv.lisp does not yet do.  That is the same reason
 ;;; CLAUDE.md gives for the float opcodes being unimplemented everywhere.
 (defun rv-emit-fp-r (buf funct7 rs2 rs1 rm rd)
-  (rv-emit-u32 buf (logior (ash (logand funct7 #x7F) 25)
-                           (ash (logand rs2 #x1F) 20)
-                           (ash (logand rs1 #x1F) 15)
-                           (ash (logand rm #x7) 12)
-                           (ash (logand rd #x1F) 7)
-                           #x53)))
+  (rv-emit-r-type buf funct7 rs2 rs1 rm rd #x53))
 
 (defun rv-emit-fadd-d (buf fd fs1 fs2) (rv-emit-fp-r buf #x01 fs2 fs1 0 fd))
 (defun rv-emit-fsub-d (buf fd fs1 fs2) (rv-emit-fp-r buf #x05 fs2 fs1 0 fd))
@@ -424,53 +442,53 @@
 
 (defun rv-emit-lhu (buf rd rs1 imm12)
   "LHU rd, imm12(rs1) (load halfword unsigned)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x5 rd #x03)))
+  (rv-emit-i-type buf imm12 rs1 #x5 rd #x03))
 
 (defun rv-emit-flw (buf fd rs1 imm12)
   "FLW fd, imm12(rs1) -- load a single into an FP register."
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x2 fd #x07)))
+  (rv-emit-i-type buf imm12 rs1 #x2 fd #x07))
 
 (defun rv-emit-fsw (buf fs2 rs1 imm12)
   "FSW fs2, imm12(rs1) -- store a single from an FP register."
-  (rv-emit-u32 buf (rv-encode-s-type imm12 fs2 rs1 #x2 #x27)))
+  (rv-emit-s-type buf imm12 fs2 rs1 #x2 #x27))
 
 (defun rv-emit-fld (buf fd rs1 imm12)
   "FLD fd, imm12(rs1) -- load a double into an FP register (D extension)."
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x3 fd #x07)))
+  (rv-emit-i-type buf imm12 rs1 #x3 fd #x07))
 
 (defun rv-emit-fsd (buf fs2 rs1 imm12)
   "FSD fs2, imm12(rs1) -- store a double from an FP register (D extension)."
-  (rv-emit-u32 buf (rv-encode-s-type imm12 fs2 rs1 #x3 #x27)))
+  (rv-emit-s-type buf imm12 fs2 rs1 #x3 #x27))
 
 (defun rv-emit-div (buf rd rs1 rs2)
   "DIV rd, rs1, rs2 (signed divide)"
-  (rv-emit-u32 buf (rv-encode-r-type #x01 rs2 rs1 #x4 rd #x33)))
+  (rv-emit-r-type buf #x01 rs2 rs1 #x4 rd #x33))
 
 (defun rv-emit-rem (buf rd rs1 rs2)
   "REM rd, rs1, rs2 (signed remainder)"
-  (rv-emit-u32 buf (rv-encode-r-type #x01 rs2 rs1 #x6 rd #x33)))
+  (rv-emit-r-type buf #x01 rs2 rs1 #x6 rd #x33))
 
 ;; --- I-type ALU (opcode #b0010011 = #x13) ---
 
 (defun rv-emit-addi (buf rd rs1 imm12)
   "ADDI rd, rs1, imm12"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x0 rd #x13)))
+  (rv-emit-i-type buf imm12 rs1 #x0 rd #x13))
 
 (defun rv-emit-andi (buf rd rs1 imm12)
   "ANDI rd, rs1, imm12"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x7 rd #x13)))
+  (rv-emit-i-type buf imm12 rs1 #x7 rd #x13))
 
 (defun rv-emit-ori (buf rd rs1 imm12)
   "ORI rd, rs1, imm12"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x6 rd #x13)))
+  (rv-emit-i-type buf imm12 rs1 #x6 rd #x13))
 
 (defun rv-emit-xori (buf rd rs1 imm12)
   "XORI rd, rs1, imm12"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x4 rd #x13)))
+  (rv-emit-i-type buf imm12 rs1 #x4 rd #x13))
 
 (defun rv-emit-slti (buf rd rs1 imm12)
   "SLTI rd, rs1, imm12 (set less than immediate, signed)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x2 rd #x13)))
+  (rv-emit-i-type buf imm12 rs1 #x2 rd #x13))
 
 (defun rv-shamt (shamt)
   "Mask an immediate shift amount to the SHAMT FIELD OF THIS WIDTH: 6 bits on
@@ -483,22 +501,22 @@
 
 (defun rv-emit-slli (buf rd rs1 shamt)
   "SLLI rd, rs1, shamt (shift left logical immediate)"
-  (rv-emit-u32 buf (rv-encode-i-type (rv-shamt shamt) rs1 #x1 rd #x13)))
+  (rv-emit-i-type buf (rv-shamt shamt) rs1 #x1 rd #x13))
 
 (defun rv-emit-srli (buf rd rs1 shamt)
   "SRLI rd, rs1, shamt (shift right logical immediate)"
-  (rv-emit-u32 buf (rv-encode-i-type (rv-shamt shamt) rs1 #x5 rd #x13)))
+  (rv-emit-i-type buf (rv-shamt shamt) rs1 #x5 rd #x13))
 
 (defun rv-emit-srai (buf rd rs1 shamt)
   "SRAI rd, rs1, shamt (shift right arithmetic immediate)"
-  (rv-emit-u32 buf (rv-encode-i-type (logior #x400 (rv-shamt shamt))
-                                      rs1 #x5 rd #x13)))
+  (rv-emit-i-type buf (logior #x400 (rv-shamt shamt))
+                                      rs1 #x5 rd #x13))
 
 ;; --- RV64 I-type word ops (opcode #b0011011 = #x1B) ---
 
 (defun rv-emit-addiw (buf rd rs1 imm12)
   "ADDIW rd, rs1, imm12 (32-bit add immediate)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x0 rd #x1B)))
+  (rv-emit-i-type buf imm12 rs1 #x0 rd #x1B))
 
 ;; --- Load instructions (opcode #b0000011 = #x03) ---
 
@@ -642,91 +660,91 @@
 
 (defun rv-emit-ld (buf rd rs1 imm12)
   "LD rd, imm12(rs1) (load doubleword, 64-bit)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x3 rd #x03)))
+  (rv-emit-i-type buf imm12 rs1 #x3 rd #x03))
 
 (defun rv-emit-lw (buf rd rs1 imm12)
   "LW rd, imm12(rs1) (load word, 32-bit sign-extended)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x2 rd #x03)))
+  (rv-emit-i-type buf imm12 rs1 #x2 rd #x03))
 
 (defun rv-emit-lh (buf rd rs1 imm12)
   "LH rd, imm12(rs1) (load halfword, 16-bit sign-extended)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x1 rd #x03)))
+  (rv-emit-i-type buf imm12 rs1 #x1 rd #x03))
 
 (defun rv-emit-lb (buf rd rs1 imm12)
   "LB rd, imm12(rs1) (load byte, 8-bit sign-extended)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x0 rd #x03)))
+  (rv-emit-i-type buf imm12 rs1 #x0 rd #x03))
 
 (defun rv-emit-lbu (buf rd rs1 imm12)
   "LBU rd, imm12(rs1) (load byte unsigned)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x4 rd #x03)))
+  (rv-emit-i-type buf imm12 rs1 #x4 rd #x03))
 
 (defun rv-emit-lwu (buf rd rs1 imm12)
   "LWU rd, imm12(rs1) (load word unsigned)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x6 rd #x03)))
+  (rv-emit-i-type buf imm12 rs1 #x6 rd #x03))
 
 ;; --- Store instructions (opcode #b0100011 = #x23) ---
 
 (defun rv-emit-sd (buf rs2 rs1 imm12)
   "SD rs2, imm12(rs1) (store doubleword, 64-bit)"
-  (rv-emit-u32 buf (rv-encode-s-type imm12 rs2 rs1 #x3 #x23)))
+  (rv-emit-s-type buf imm12 rs2 rs1 #x3 #x23))
 
 (defun rv-emit-sw (buf rs2 rs1 imm12)
   "SW rs2, imm12(rs1) (store word, 32-bit)"
-  (rv-emit-u32 buf (rv-encode-s-type imm12 rs2 rs1 #x2 #x23)))
+  (rv-emit-s-type buf imm12 rs2 rs1 #x2 #x23))
 
 (defun rv-emit-sh (buf rs2 rs1 imm12)
   "SH rs2, imm12(rs1) (store halfword, 16-bit)"
-  (rv-emit-u32 buf (rv-encode-s-type imm12 rs2 rs1 #x1 #x23)))
+  (rv-emit-s-type buf imm12 rs2 rs1 #x1 #x23))
 
 (defun rv-emit-sb (buf rs2 rs1 imm12)
   "SB rs2, imm12(rs1) (store byte, 8-bit)"
-  (rv-emit-u32 buf (rv-encode-s-type imm12 rs2 rs1 #x0 #x23)))
+  (rv-emit-s-type buf imm12 rs2 rs1 #x0 #x23))
 
 ;; --- Branch instructions (opcode #b1100011 = #x63) ---
 
 (defun rv-emit-beq (buf rs1 rs2 offset)
   "BEQ rs1, rs2, offset (branch if equal)"
-  (rv-emit-u32 buf (rv-encode-b-type offset rs2 rs1 #x0 #x63)))
+  (rv-emit-b-type buf offset rs2 rs1 #x0 #x63))
 
 (defun rv-emit-bne (buf rs1 rs2 offset)
   "BNE rs1, rs2, offset (branch if not equal)"
-  (rv-emit-u32 buf (rv-encode-b-type offset rs2 rs1 #x1 #x63)))
+  (rv-emit-b-type buf offset rs2 rs1 #x1 #x63))
 
 (defun rv-emit-blt (buf rs1 rs2 offset)
   "BLT rs1, rs2, offset (branch if less than, signed)"
-  (rv-emit-u32 buf (rv-encode-b-type offset rs2 rs1 #x4 #x63)))
+  (rv-emit-b-type buf offset rs2 rs1 #x4 #x63))
 
 (defun rv-emit-bge (buf rs1 rs2 offset)
   "BGE rs1, rs2, offset (branch if greater or equal, signed)"
-  (rv-emit-u32 buf (rv-encode-b-type offset rs2 rs1 #x5 #x63)))
+  (rv-emit-b-type buf offset rs2 rs1 #x5 #x63))
 
 (defun rv-emit-bltu (buf rs1 rs2 offset)
   "BLTU rs1, rs2, offset (branch if less than, unsigned)"
-  (rv-emit-u32 buf (rv-encode-b-type offset rs2 rs1 #x6 #x63)))
+  (rv-emit-b-type buf offset rs2 rs1 #x6 #x63))
 
 (defun rv-emit-bgeu (buf rs1 rs2 offset)
   "BGEU rs1, rs2, offset (branch if greater or equal, unsigned)"
-  (rv-emit-u32 buf (rv-encode-b-type offset rs2 rs1 #x7 #x63)))
+  (rv-emit-b-type buf offset rs2 rs1 #x7 #x63))
 
 ;; --- U-type instructions ---
 
 (defun rv-emit-lui (buf rd imm20)
   "LUI rd, imm20 (load upper immediate, bits [31:12])"
-  (rv-emit-u32 buf (rv-encode-u-type (ash imm20 12) rd #x37)))
+  (rv-emit-u-type buf imm20 rd #x37))
 
 (defun rv-emit-auipc (buf rd imm20)
   "AUIPC rd, imm20 (add upper immediate to PC)"
-  (rv-emit-u32 buf (rv-encode-u-type (ash imm20 12) rd #x17)))
+  (rv-emit-u-type buf imm20 rd #x17))
 
 ;; --- J-type / JALR ---
 
 (defun rv-emit-jal (buf rd offset)
   "JAL rd, offset (jump and link, 21-bit signed offset)"
-  (rv-emit-u32 buf (rv-encode-j-type offset rd #x6F)))
+  (rv-emit-j-type buf offset rd #x6F))
 
 (defun rv-emit-jalr (buf rd rs1 imm12)
   "JALR rd, rs1, imm12 (jump and link register)"
-  (rv-emit-u32 buf (rv-encode-i-type imm12 rs1 #x0 rd #x67)))
+  (rv-emit-i-type buf imm12 rs1 #x0 rd #x67))
 
 ;; --- System instructions ---
 
@@ -736,36 +754,36 @@
 
 (defun rv-emit-ecall (buf)
   "ECALL (environment call)"
-  (rv-emit-u32 buf (rv-encode-i-type #x000 +rv-x0+ #x0 +rv-x0+ #x73)))
+  (rv-emit-i-type buf #x000 +rv-x0+ #x0 +rv-x0+ #x73))
 
 (defun rv-emit-ebreak (buf)
   "EBREAK (breakpoint)"
-  (rv-emit-u32 buf (rv-encode-i-type #x001 +rv-x0+ #x0 +rv-x0+ #x73)))
+  (rv-emit-i-type buf #x001 +rv-x0+ #x0 +rv-x0+ #x73))
 
 (defun rv-emit-fence (buf pred succ)
   "FENCE pred, succ (memory ordering).
    pred/succ are 4-bit masks: bit3=i, bit2=o, bit1=r, bit0=w."
-  (rv-emit-u32 buf (rv-encode-i-type (logior (ash (logand pred #xF) 4)
+  (rv-emit-i-type buf (logior (ash (logand pred #xF) 4)
                                               (logand succ #xF))
-                                      +rv-x0+ #x0 +rv-x0+ #x0F)))
+                                      +rv-x0+ #x0 +rv-x0+ #x0F))
 
 (defun rv-emit-wfi (buf)
   "WFI (wait for interrupt, needs M-mode privilege)"
-  (rv-emit-u32 buf (rv-encode-i-type #x105 +rv-x0+ #x0 +rv-x0+ #x73)))
+  (rv-emit-i-type buf #x105 +rv-x0+ #x0 +rv-x0+ #x73))
 
 ;; --- CSR instructions ---
 
 (defun rv-emit-csrrs (buf rd csr rs1)
   "CSRRS rd, csr, rs1 (read-set CSR)"
-  (rv-emit-u32 buf (rv-encode-i-type csr rs1 #x2 rd #x73)))
+  (rv-emit-i-type buf csr rs1 #x2 rd #x73))
 
 (defun rv-emit-csrrw (buf rd csr rs1)
   "CSRRW rd, csr, rs1 (read-write CSR)"
-  (rv-emit-u32 buf (rv-encode-i-type csr rs1 #x1 rd #x73)))
+  (rv-emit-i-type buf csr rs1 #x1 rd #x73))
 
 (defun rv-emit-csrrc (buf rd csr rs1)
   "CSRRC rd, csr, rs1 (read-clear CSR)"
-  (rv-emit-u32 buf (rv-encode-i-type csr rs1 #x3 rd #x73)))
+  (rv-emit-i-type buf csr rs1 #x3 rd #x73))
 
 ;; --- Atomic (A extension, opcode #b0101111 = #x2F) ---
 
@@ -803,7 +821,8 @@
    - Large values: lui + addi + slli + addi (up to 6 instructions for full 64-bit)"
   ;; RV32: every immediate IS 32 bits.  Re-read it as signed-32 so cases 1 and 2
   ;; cover the whole range and the 64-bit chain below is unreachable.
-  (unless *riscv-64-bit*
+  ;; (Within 30 bits it already is, and the masking makes bignums in an RV32 image.)
+  (unless (or *riscv-64-bit* (< #x-20000000 imm64 #x20000000))
     (let ((v (logand imm64 #xFFFFFFFF)))
       (setf imm64 (if (logbitp 31 v) (- v #x100000000) v))))
   (cond
@@ -818,8 +837,8 @@
     ;; (LOGAND ... #x3FFFFFFF) kept every bit above 31, the seed grew by the
     ;; multiplier on every call, and every random float ran off past its limit
     ;; (upstream FLOOR.3-6, SIN.2, RATIONAL.3 ... on riscv64).  Those take case 3.
-    ((and (>= imm64 (- (ash 1 31))) (<= imm64 (1- (ash 1 31)))
-          (or (not *riscv-64-bit*)
+    ((or (not *riscv-64-bit*)
+         (and (>= imm64 (- (ash 1 31))) (<= imm64 (1- (ash 1 31)))
               (let* ((lo12 (logand imm64 #xFFF))
                      (lo12-sext (if (>= lo12 #x800) (- lo12 #x1000) lo12)))
                 (<= (- imm64 lo12-sext) (1- (ash 1 31))))))
@@ -1051,11 +1070,11 @@
 
 (defun rv-emit-seqz (buf rd rs1)
   "SEQZ rd, rs1 (sltiu rd, rs1, 1)"
-  (rv-emit-u32 buf (rv-encode-i-type 1 rs1 #x3 rd #x13)))
+  (rv-emit-i-type buf 1 rs1 #x3 rd #x13))
 
 (defun rv-emit-snez (buf rd rs1)
   "SNEZ rd, rs1 (sltu rd, x0, rs1)"
-  (rv-emit-u32 buf (rv-encode-r-type #x00 rs1 +rv-x0+ #x3 rd #x33)))
+  (rv-emit-r-type buf #x00 rs1 +rv-x0+ #x3 rd #x33))
 
 ;;; ============================================================
 ;;; Virtual Register Resolution
@@ -1412,6 +1431,62 @@
        (rv-emit-fmv-d-x buf 0 t0)
        (rv-emit-fmul-d buf (rv-fp-phys o0) (rv-fp-phys o0) 0) t)
       (t nil))))
+
+;;; RV32 has no 64-bit integer register, so a double's bits pass through the stack (see
+;;; RV32-FLOAT-UNBOX).  NOT here besides what RV-TRANSLATE-RUNTIME-OP leaves out: the 64-bit
+;;; multiplies, packed doubles (no 32-bit target has them) and FP-SPILL / FP-RELOAD, whose
+;;; halves are 32 bits each, more than a fixnum -- as on ppc, arm32 and i386.
+(defun rv32-translate-runtime-op (buf op o0 o1 o2 o3)
+  "RV-TRANSLATE-RUNTIME-OP for RV32."
+  (let ((t0 +rv-t0+) (t2 +rv-t2+) (t3 +rv-t3+) (sp +rv-sp+))
+    (flet ((push-pair (lo hi fd)
+             ;; FD = the double whose words are in registers LO and HI
+             (rv-emit-addi buf sp sp -16)
+             (rv-emit-sw buf lo sp 0)
+             (rv-emit-sw buf hi sp 4)
+             (rv-emit-fld buf fd sp 0)
+             (rv-emit-addi buf sp sp 16)))
+      (cond
+        ((or (= op +op-fp-unbox+) (= op +op-fpd-unbox+))
+         (rv32-float-unbox buf (rv-vreg-or-load buf o1 t0) (rv-fp-phys o0) t3)
+         (when (= op +op-fp-unbox+)
+           (rv-emit-fcvt-s-d buf (rv-fp-phys o0) (rv-fp-phys o0)))
+         t)
+        ((or (= op +op-fp-box+) (= op +op-fpd-box+))
+         (if (= op +op-fp-box+)
+             (progn (rv-emit-fcvt-d-s buf 0 (rv-fp-phys o1))
+                    (rv32-float-box buf 0 t3 t2 #x64))
+             (rv32-float-box buf (rv-fp-phys o1) t3 t2 #x60))
+         (rv-store-vreg buf o0 t2) t)
+        ((or (= op +op-fpd-li+) (= op +op-fp-li+))
+         (rv-emit-li buf t0 o2)
+         (rv-emit-li buf t2 o1)
+         (push-pair t0 t2 (rv-fp-phys o0))
+         (when (= op +op-fp-li+)
+           (rv-emit-fcvt-s-d buf (rv-fp-phys o0) (rv-fp-phys o0)))
+         t)
+        ((= op +op-fp-toi+)
+         ;; FCVT.W.S / .D; the rounding modes as in RV-TRANSLATE-RUNTIME-OP
+         (rv-emit-fp-r buf (if (< o2 4) #x60 #x61) 0 (rv-fp-phys o1) (logand o2 3) t0)
+         (rv-emit-slli buf t0 t0 1)
+         (rv-store-vreg buf o0 t0) t)
+        ((= op +op-fpd-itof+)
+         (rv-emit-srai buf t0 (rv-vreg-or-load buf o1 t0) 1)
+         (rv-emit-fcvt-d-w buf (rv-fp-phys o0) t0) t)
+        ((= op +op-fpd-scale+)
+         (rv-emit-srai buf t0 (rv-vreg-or-load buf o1 t0) 1)
+         (rv-emit-addi buf t0 t0 1023)
+         (rv-emit-slli buf t0 t0 20)                 ; the high word of 2^k
+         (push-pair +rv-x0+ t0 0)
+         (rv-emit-fmul-d buf (rv-fp-phys o0) (rv-fp-phys o0) 0) t)
+        ;; the same instructions at both widths
+        ((member op '(#.+op-li-addr+ #.+op-li-taddr+ #.+op-add-imm+ #.+op-and-imm+ #.+op-or-imm+
+                      #.+op-xor-imm+ #.+op-fp-lane-load+ #.+op-fp-lane-store+ #.+op-fp-mov+
+                      #.+op-fp-add+ #.+op-fp-sub+ #.+op-fp-mul+ #.+op-fp-div+
+                      #.+op-fpd-add+ #.+op-fpd-sub+ #.+op-fpd-mul+ #.+op-fpd-div+
+                      #.+op-fp-op1+ #.+op-fp-op2+ #.+op-fpd-lt+ #.+op-fpd-le+ #.+op-fp-cmp+))
+         (rv-translate-runtime-op buf op o0 o1 o2 o3))
+        (t nil)))))
 
 ;;; ============================================================
 ;;; Tail calls
@@ -2656,7 +2731,7 @@
            ;; or above 2^31 negative -- latent there, not yet hit.
            (1 (rv-emit-lhu buf +rv-t0+ raddr 0))    ; u16
            (2 (if *riscv-64-bit*
-                  (rv-emit-u32 buf (rv-encode-i-type 0 raddr #x6 +rv-t0+ #x03)) ; LWU
+                  (rv-emit-i-type buf 0 raddr #x6 +rv-t0+ #x03) ; LWU
                   (rv-emit-lw buf +rv-t0+ raddr 0)))  ; u32 (RV32: a full word)
            (3 (rv-emit-load-word buf +rv-t0+ raddr 0)))    ; u64 (one word)
          (store-result vd +rv-t0+)))
@@ -2951,13 +3026,10 @@
 
       ((#.+op-gc-check+ #.+op-gc-check-n+ #.+op-gc-check-r+)
        ;; :GC-CHECK-N and :GC-CHECK-R share this clause.  They carry an
-       ;; allocation SIZE (a constant, or a runtime value) so a back end can
-       ;; check `VA + n < VL` rather than `VA < VL`.  None of x64, i386 or
-       ;; aarch64 uses the size either -- translate-i386 routes all three to
-       ;; the same plain VA-vs-VL comparison -- so doing the same here matches
-       ;; the reference back ends exactly.  What it replaces is worse than an
-       ;; imprecise check: RISC-V/PPC/68k TRAPPED on these opcodes, and
-       ;; make-array emits :gc-check-n, so no array could be allocated at all.
+       ;; allocation SIZE (a constant, or a runtime value), and hosted the check
+       ;; is `VA + n < VL`, as on ppc, arm32 and 68k: VL is only the collector's
+       ;; 1 MB margin below the conses it copied to the top of to-space, so a
+       ;; bigger allocation made near VL was laid over live conses.
        ;; Compare VA (alloc pointer) with VL (alloc limit)
        ;; If VA >= VL, call GC
        ;; blt VA, VL, +8  (skip ecall if below limit)
@@ -3004,8 +3076,25 @@
                 (rv-emit-mv buf +rv-t2+ +rv-s8+)))
            (rv-emit-stub-call buf *rv-gc-collector-offset* +rv-t1+))
         (*riscv-linux-mode*
+           ;; T2 = the bytes the allocation wants, for the collector's last test (does it fit
+           ;; now?).  0 from the plain check and for a constant size the margin absorbs.  KIND 0
+           ;; counts words, untagged (or tagged 4-byte lanes: at least as many bytes); KIND 1
+           ;; bytes, tagged.  Unsigned: a huge count passes 2^31 on RV32.
            (progn
-             (rv-emit-blt buf +rv-s8+ +rv-s9+ 12)       ; skip if VA < VL
+             (cond
+               ((or (= opcode +op-gc-check-r+)
+                    (and (= opcode +op-gc-check-n+) (>= (vreg 0) #x10000)))
+                (if (= opcode +op-gc-check-n+)
+                    (rv-emit-li buf +rv-t2+ (vreg 0))
+                    (let ((rc (resolve (vreg 0))))
+                      (if (eql (vreg 1) 0)
+                          (rv-emit-slli buf +rv-t2+ rc (rv-word-shift))
+                          (rv-emit-srli buf +rv-t2+ rc 1))
+                      (rv-emit-addi buf +rv-t2+ +rv-t2+ 32)))
+                (rv-emit-add buf +rv-t0+ +rv-t2+ +rv-s8+)
+                (rv-emit-bltu buf +rv-t0+ +rv-s9+ 12))
+               (t (rv-emit-blt buf +rv-s8+ +rv-s9+ 16)  ; skip if VA < VL
+                  (rv-emit-mv buf +rv-t2+ +rv-x0+)))
              (let* ((off (if *rv-gc-collector-offset*
                              (- *rv-gc-collector-offset* (rv-current-offset buf))
                              0))
@@ -3476,8 +3565,8 @@
       (otherwise
        ;; Unrecognised opcode: trap with the number in a7, and RECORD it so a
        ;; build reports the gap instead of shipping a landmine.
-       (unless (and *riscv-64-bit*
-                    (rv-translate-runtime-op buf opcode (vreg 0) (vreg 1) (vreg 2) (vreg 3)))
+       (unless (funcall (if *riscv-64-bit* 'rv-translate-runtime-op 'rv32-translate-runtime-op)
+                        buf opcode (vreg 0) (vreg 1) (vreg 2) (vreg 3))
          (rv-note-unimpl opcode)
          (rv-emit-addi buf +rv-a7+ +rv-x0+ opcode)
          (rv-emit-ebreak buf))))))
@@ -4306,11 +4395,12 @@
 ;;; silently rewrites binary data.  The mutator then allocates in the gap
 ;;; between the two, which is why VL is the cons frontier minus a margin.
 ;;;
-;;; THE MARGIN.  :gc-check tests VA < VL BEFORE an allocation whose size it does
-;;; not know, so an allocation can run past VL by its own size -- on this
-;;; layout, onto live conses.  +RV-GC-OVERSHOOT-MARGIN+ bounds that, the same
-;;; bound i386's 16 MB guard provides; a single allocation larger than it is
-;;; the documented residual on every port (the cure is a size-aware gc-check).
+;;; THE MARGIN.  The plain :gc-check tests VA < VL BEFORE an allocation whose
+;;; size it does not know, so that allocation can run past VL by its own size --
+;;; on this layout, onto live conses.  +RV-GC-OVERSHOOT-MARGIN+ absorbs that for
+;;; small objects; every size known only at run time, and constants from 64 KB,
+;;; are tested by size (:GC-CHECK-R, :GC-CHECK-N), and the collector is told the
+;;; size in T2.  Test: test/gc-big-array-straddle.lisp.
 ;;;
 ;;; FAILURE IS LOUD.  After a collection that leaves less than the margin free,
 ;;; or a to-space overflow mid-copy, the collector EBREAKs with a7 = #xF0 / #xF1
@@ -4512,6 +4602,10 @@
       (rv-emit-li buf +rv-t2+ +rv-gc-overshoot-margin+)
       (rv-emit-sub buf +rv-t2+ +rv-s6+ +rv-t2+)
       (push (fwd #'rv-emit-bgeu +rv-s5+ +rv-t2+) exhausted)
+      ;; ... nor without room for the allocation that came here (its T2, :GC-CHECK's bytes)
+      (rv-emit-load-word buf +rv-t0+ +rv-sp+ (* +rv-t2+ w))
+      (rv-emit-add buf +rv-t0+ +rv-t0+ +rv-s5+)
+      (push (fwd #'rv-emit-bgeu +rv-t0+ +rv-t2+) exhausted)
       (rv-emit-store-word buf +rv-s5+ +rv-sp+ (* +rv-s8+ w))
       (rv-emit-store-word buf +rv-t2+ +rv-sp+ (* +rv-s9+ w))
       ;; ---- restore and return through t1 ----

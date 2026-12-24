@@ -210,7 +210,7 @@ theorem seg_sturS {sz t n : Nat} (hs : sz < 4) (ht : t < 31) (hn : n < 31) :
 /-- What is asked of the state before. -/
 structure Pre (c : Ctx) (K : Nat → Bool) (B : Act) (o : XOp) (m : A) : Prop where
   rep : ARep c K B m
-  tp : m.tp = c.fs
+  tp : o.win = true → m.tp = c.fs
   ok : o.ok
   uses : ∀ v ∈ o.uses, K v = false
   span : ∀ i : Nat, i < (o.span c.fs B.s).2 → c.O ((o.span c.fs B.s).1 + i.toUInt64)

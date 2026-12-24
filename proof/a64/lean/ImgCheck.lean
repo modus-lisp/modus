@@ -178,6 +178,9 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
     | 0x02, [0x506] => .sysA .openat | 0x02, [0x507] => .sysA .unlinkat | 0x02, [0x508] => .sysA .fstatat | 0x02, [0x509] => .sysA .mkdirat
     | 0x02, [0x50A] => .sysA .renameat | 0x02, [0x534] => .sysA .unmap | 0x02, [0x500] => .exit
     | 0x02, [0x310] => .clock false | 0x02, [0x311] => .clock true | 0x02, [0x531] => .page | 0x02, [0x532] => .jit
+    | 0x02, [0x541] => .setTp | 0x02, [0x540] => .clone | 0x02, [0x520] => .signals | 0x02, [0x544] => .stop .collect | 0x02, [0x400] => .stop .idle
+    | 0xA2, [] => .stop .hlt | 0xA3, [] => .stop .cli | 0xA4, [] => .stop .sti
+    | 0x90, [q] => if okCtx q then .saveCtx q else other | 0x91, [q] => if okCtx q then .restoreCtx q else other
     | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100)) else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
     | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
@@ -347,7 +350,7 @@ def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
 def want (n : Nat) (x : Ins) : List UInt32 :=
   if h : n ≤ 256 then
     letI := Loc.of n h
-    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .f o => emitFp o | .lane o => emitLane o | .blk o => emitBlk 0 0 o | .b o => A64proof.emitB 0 o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .sysA k => sysAT k | .clock q => clockT q | .page => pageT | .jit => jitT | .serial => serialT | .exit => exitT | _ => []
+    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .f o => emitFp o | .lane o => emitLane o | .blk o => emitBlk 0 0 o | .b o => A64proof.emitB 0 o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .sysA k => sysAT k | .clock q => clockT q | .page => pageT | .jit => jitT | .serial => serialT | .exit => exitT | .setTp => setTpT | .clone => cloneT | .signals => sigT | .saveCtx q => saveCtxT q | .restoreCtx q => restoreCtxT q | .stop o => stopT o | _ => []
   else []
 
 def xName : XOp → String
@@ -398,8 +401,6 @@ def roles (r : Raw) : List Nat × List Nat :=
   | 0x10, [d, s] => ([s], [d])
   | 0x2E, d :: s :: _ | 0x35, d :: s :: _ | 0x36, d :: s :: _ | 0x37, d :: s :: _ | 0x38, d :: s :: _ => ([s], [d])
   | 0xC4, [a, b] => ([a, b], [])
-  | 0x90, [r] => ([r], [r])
-  | 0x91, [r] => ([r], [])
   | 0x02, [c] => if c < 0x300 then ([], []) else ([], [0, 16])   -- below 0x300 no words; the result is in x0, by both names
   | 0x70, [d, a, _] => ([a], [d])
   | 0x71, [a, s, _] => ([a, s], [])
@@ -449,6 +450,12 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .jit => ({ x with k := ofK (kBack K fun _ => false) }, rd [0])
   | .serial => ({ x with k := ofK (kOut K) }, rd [0])
   | .exit => (x, rd [0])
+  | .setTp => ({ x with k := ofK (kRes K) }, rd [0])
+  | .clone => ({ x with k := ofK (kRes K) }, rd [0, 1, 2])
+  | .signals => ({ x with k := ofK (kSig K) }, [])
+  | .saveCtx q => ({ x with k := ofK (kCtx q K) }, rd [q, 4])   -- the way in; on the way back at least as much is known
+  | .restoreCtx q => (x, rd [q])
+  | .stop _ => (x, [])
   | .x o =>
     ({ x with k := ofK (kX o K) }, rd o.uses)
   | .f o => ({ x with k := ofK (kFp o K) }, rd o.uses)
@@ -481,7 +488,7 @@ def succs (F : FnI) (pc : Nat) : List Nat :=
   | some (.br _ t) => [pc + 1, t]
   | some (.bchk _ _ _ t) => [pc + 1, t]
   | some (.cold _ _ _ t) => [t]
-  | some .ret | some .longjmp | some .exit | none => []
+  | some .ret | some .longjmp | some .exit | some (.restoreCtx _) | some (.stop _) | none => []
   | _ => if pc + 1 < F.body.size then [pc + 1] else []
 
 /-- Vregs known on entry: the arguments the FRAME-ENTER names, and VA, VL, VN. -/
@@ -656,7 +663,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
         | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .blk _ => "blk" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
-        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .other _ => "other"
+        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .setTp => "settp" | .clone => "clone" | .signals => "signals" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .stop _ => "stop" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

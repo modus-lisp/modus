@@ -63,26 +63,112 @@ theorem execF_tp (i : FA) (m : A) : (execF i m).tp = m.tp := by
 theorem execF_pc (i : FA) (m : A) : (execF i m).pc = m.pc + 4 := by
   cases i <;> simp only [execF, A.setV, A.setNZCV, A.wz] <;> (try split) <;> rfl
 
-theorem runK_tp : ∀ {n : Nat} {x y : A × List KEv}, runK κ code base n x = some y → y.1.tp = x.1.tp
-  | 0, x, y, h => by simp only [runK, Option.some.injEq] at h; rw [h]
+/-- A step leaves the log and the window as they are, or adds one question to the log, and the log says where the window is then. -/
+theorem stepK_tp {x y : A × List KEv} (h : stepK κ code base x = some y) :
+    (y.1.tp = x.1.tp ∧ y.2 = x.2) ∨ (y.2.length = x.2.length + 1 ∧ ∀ fs, x.1.tp = tpL κ fs x.2 → y.1.tp = tpL κ fs y.2) := by
+  unfold stepK at h
+  split at h
+  · rename_i m' hs; cases h; exact .inl ⟨mstep_tp hs, rfl⟩
+  have no : ∀ (e : KEv) (fs : UInt64), e.c.nr ≠ 0x100000002 → e.c.nr ≠ 0x100000003 → tpL κ fs (e :: x.2) = tpL κ fs x.2 := fun e fs h1 h2 => by
+    rw [tpL, if_neg h1, if_neg h2]
+  split at h
+  · rename_i hc
+    have h2 : x.1.reg 8 ≠ 0x100000002 ∧ x.1.reg 8 ≠ 0x100000003 := by
+      rcases hc.2 with h | h
+      · simp only [nrOkA, Bool.not_eq_true', Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h; exact ⟨h.1.2, h.2⟩
+      · rw [h.1]; decide
+    cases h; exact .inr ⟨rfl, fun fs h => by rw [no _ _ h2.1 h2.2]; exact h⟩
+  split at h
+  · cases h; exact .inr ⟨rfl, fun fs h => by rw [no _ _ (show (clkCall false).nr ≠ _ by decide) (show (clkCall false).nr ≠ _ by decide)]; exact h⟩
+  split at h
+  · cases h; exact .inr ⟨rfl, fun fs h => by rw [no _ _ (show (clkCall true).nr ≠ _ by decide) (show (clkCall true).nr ≠ _ by decide)]; exact h⟩
+  split at h
+  · cases h; exact .inr ⟨rfl, fun fs h => (if_pos rfl).symm⟩
+  split at h
+  · cases h; exact .inr ⟨rfl, fun fs h => ((if_neg (show ¬ (0x100000003 : UInt64) = 0x100000002 by decide)).trans (if_pos rfl)).symm⟩
+  · obtain ⟨i, _, rfl⟩ := Option.map_eq_some_iff.mp h; exact .inl ⟨execF_tp i x.1, rfl⟩
+
+/-- The window is where the log says. -/
+theorem runK_tpl {fs : UInt64} : ∀ {n : Nat} {x y : A × List KEv}, runK κ code base n x = some y → x.1.tp = tpL κ fs x.2 → y.1.tp = tpL κ fs y.2
+  | 0, x, y, h, ht => by simp only [runK, Option.some.injEq] at h; rw [← h]; exact ht
+  | n + 1, x, y, h, ht => by
+    simp only [runK, Option.bind_eq_some_iff] at h
+    obtain ⟨z, h1, h2⟩ := h
+    refine runK_tpl h2 ?_
+    rcases stepK_tp h1 with ⟨a, b⟩ | ⟨_, b⟩
+    · rw [a, b]; exact ht
+    · exact b fs ht
+
+theorem runK_len : ∀ {n : Nat} {x y : A × List KEv}, runK κ code base n x = some y → x.2.length ≤ y.2.length
+  | 0, x, y, h => by simp only [runK, Option.some.injEq] at h; rw [h]; exact Nat.le_refl _
   | n + 1, x, y, h => by
     simp only [runK, Option.bind_eq_some_iff] at h
     obtain ⟨z, h1, h2⟩ := h
-    rw [runK_tp h2]
-    unfold stepK at h1
-    split at h1
-    · rename_i m' hs; cases h1; exact mstep_tp hs
-    · split at h1
-      · cases h1; rfl
-      split at h1
-      · cases h1; rfl
-      split at h1
-      · cases h1; rfl
-      · obtain ⟨i, _, rfl⟩ := Option.map_eq_some_iff.mp h1; exact execF_tp i x.1
+    have := runK_len h2
+    rcases stepK_tp h1 with ⟨_, b⟩ | ⟨b, _⟩
+    · rw [b] at this; exact this
+    · omega
 
-theorem GoesK.tp {m : A} {l : List KEv} {Q : A → List KEv → Prop} (h : GoesK κ code base m l Q) :
-    GoesK κ code base m l (fun m' l' => Q m' l' ∧ m'.tp = m.tp) := by
-  obtain ⟨n, m', l', hr, hq⟩ := h; exact ⟨n, m', l', hr, hq, runK_tp hr⟩
+/-- With nothing asked it has not moved. -/
+theorem runK_tp : ∀ {n : Nat} {x y : A × List KEv}, runK κ code base n x = some y → y.2.length = x.2.length → y.1.tp = x.1.tp
+  | 0, x, y, h, _ => by simp only [runK, Option.some.injEq] at h; rw [h]
+  | n + 1, x, y, h, hl => by
+    simp only [runK, Option.bind_eq_some_iff] at h
+    obtain ⟨z, h1, h2⟩ := h
+    have := runK_len h2
+    rcases stepK_tp h1 with ⟨a, b⟩ | ⟨b, _⟩
+    · rw [runK_tp h2 (by rw [b]; exact hl), a]
+    · omega
+
+theorem GoesK.tpl {fs : UInt64} {m : A} {l : List KEv} {Q : A → List KEv → Prop} (h : GoesK κ code base m l Q) (ht : m.tp = tpL κ fs l) :
+    GoesK κ code base m l (fun m' l' => Q m' l' ∧ m'.tp = tpL κ fs l') := by
+  obtain ⟨n, m', l', hr, hq⟩ := h; exact ⟨n, m', l', hr, hq, runK_tpl hr ht⟩
+
+/-- The translator's table leaves the log's own numbers alone, and gives them to no call. -/
+theorem remap_own (nr : UInt64) : (remap nr = 0x100000002 ↔ nr = 0x100000002) ∧ (remap nr = 0x100000003 ↔ nr = 0x100000003) := by
+  have key : ∀ (l : List (Nat × Nat)) (x : UInt64), (∀ p ∈ l, (UInt64.ofNat p.1 ≠ 0x100000002 ∧ UInt64.ofNat p.1 ≠ 0x100000003) ∧
+      UInt64.ofNat p.2 ≠ 0x100000002 ∧ UInt64.ofNat p.2 ≠ 0x100000003) → ((x = 0x100000002 ↔ nr = 0x100000002) ∧ (x = 0x100000003 ↔ nr = 0x100000003)) →
+      ((l.foldl (fun x p => if nr = UInt64.ofNat p.1 then UInt64.ofNat p.2 else x) x = 0x100000002 ↔ nr = 0x100000002) ∧
+       (l.foldl (fun x p => if nr = UInt64.ofNat p.1 then UInt64.ofNat p.2 else x) x = 0x100000003 ↔ nr = 0x100000003)) := by
+    intro l
+    induction l with
+    | nil => intro x _ h; exact h
+    | cons p l ih =>
+      intro x hl h
+      refine ih _ (fun q hq => hl q (List.mem_cons_of_mem _ hq)) ?_
+      obtain ⟨⟨h1, h2⟩, h3, h4⟩ := hl p List.mem_cons_self
+      show ((if nr = UInt64.ofNat p.1 then UInt64.ofNat p.2 else x) = 0x100000002 ↔ _) ∧ ((if nr = UInt64.ofNat p.1 then UInt64.ofNat p.2 else x) = 0x100000003 ↔ _)
+      split
+      · rename_i e; subst e; exact ⟨⟨fun h => absurd h h3, fun h => absurd h h1⟩, ⟨fun h => absurd h h4, fun h => absurd h h2⟩⟩
+      · exact h
+  exact key sysMap nr (by decide +kernel) ⟨Iff.rfl, Iff.rfl⟩
+
+/-- The machine's log and the program's put the window in the same place. -/
+theorem tpL_eq {O : UInt64 → Prop} {fs : UInt64} : ∀ {w : List Ev} {l : List KEv}, LogOkA O w l → tpL κ fs l = tpW κ fs w
+  | [], [], _ => rfl
+  | .call c M :: w, e :: l, h => by
+    obtain ⟨h1 | h1, hl⟩ := h
+    rotate_left
+    · rcases h1.1 with ⟨a, b, _⟩ | ⟨a, b, _⟩ <;> rw [tpL, tpW, a, b, if_neg (by decide), if_neg (by decide), if_neg (by decide), if_neg (by decide)] <;> exact tpL_eq hl
+    obtain ⟨h1, h2, _⟩ := h1
+    obtain ⟨r2, r3⟩ := remap_own c.nr
+    rw [tpL, tpW, h1]
+    by_cases c2 : c.nr = 0x100000002
+    · rw [if_pos (r2.mpr c2), if_pos c2]
+      exact h2 0 (by rw [r2.mpr c2]; decide +kernel)
+    rw [if_neg (fun h => c2 (r2.mp h)), if_neg c2]
+    by_cases c3 : c.nr = 0x100000003
+    · rw [if_pos (r3.mpr c3), if_pos c3, hl.length]
+    · rw [if_neg (fun h => c3 (r3.mp h)), if_neg c3]; exact tpL_eq hl
+  | .out b :: w, e :: l, h => by
+    obtain ⟨⟨h1, _⟩, hl⟩ := h
+    rw [tpL, tpW, h1, if_neg (by decide), if_neg (by decide)]; exact tpL_eq hl
+
+/-- So the window is known from the program's log at both ends of a run. -/
+theorem GoesK.tpw {O : UInt64 → Prop} {fs : UInt64} {w : List Ev} {m : A} {l : List KEv} {Q : A → List KEv → Prop} (h : GoesK κ code base m l Q)
+    (ht : m.tp = tpW κ fs w) (hl : LogOkA O w l) :
+    GoesK κ code base m l (fun m' l' => Q m' l' ∧ ∀ w', LogOkA O w' l' → m'.tp = tpW κ fs w') :=
+  (h.tpl (ht.trans (tpL_eq hl).symm)).mono fun _ _ ⟨a, b⟩ => ⟨a, fun _ hl => b.trans (tpL_eq hl)⟩
 
 theorem fetch_at {i : Nat} {m : A} {w : UInt32} {c : List UInt32} (hp : m.pc.toNat = base + 4 * i) (hc : (w :: c) <+: code.drop i) :
     fetch code base m.pc.toNat = some w := by
@@ -104,7 +190,40 @@ theorem svc_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc.t
   have hs : mstep code base m = none := by
     unfold mstep; rw [hf]; simp [dec_svc]
   simp only [runK, stepK, hs]
-  rw [if_pos ⟨hf, hn⟩]; rfl
+  rw [if_pos ⟨hf, .inl hn⟩]; rfl
+
+/-- `clone`, as the parent sees it. -/
+theorem clone_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc.toNat = base + 4 * i) (hc : (wSvc :: c) <+: code.drop i)
+    (hn : cloneOk m (κ l.length)) : GoesK κ code base m l (fun m' l' => m' = m.sysret (κ l.length) ∧ l' = ⟨m.kcall, m.mem⟩ :: l) := by
+  refine ⟨1, _, _, ?_, rfl, rfl⟩
+  have hf := fetch_at hp hc
+  have hs : mstep code base m = none := by
+    unfold mstep; rw [hf]; simp [dec_svc]
+  simp only [runK, stepK, hs]
+  rw [if_pos ⟨hf, .inr hn⟩]; rfl
+
+theorem dec_tp : decode wTp.toNat = none := by decide
+theorem dec_away : decode wAway.toNat = none := by decide
+
+/-- The window moves. -/
+theorem tp_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc.toNat = base + 4 * i) (hc : (wTp :: c) <+: code.drop i) :
+    GoesK κ code base m l (fun m' l' => m' = m.tpset ∧ l' = ⟨tpCall (m.reg 0), m.mem⟩ :: l) := by
+  refine ⟨1, _, _, ?_, rfl, rfl⟩
+  have hf := fetch_at hp hc
+  have hs : mstep code base m = none := by unfold mstep; rw [hf]; simp [dec_tp]
+  have ne : ∀ {w : UInt32}, wTp ≠ w → fetch code base m.pc.toNat ≠ some w := fun h e => h (Option.some.inj (hf.symm.trans e))
+  simp only [runK, stepK, hs]
+  rw [if_neg (fun h => ne (by decide) h.1), if_neg (ne (by decide)), if_neg (ne (by decide)), if_pos hf]; rfl
+
+/-- A switch away, and back. -/
+theorem away_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc.toNat = base + 4 * i) (hc : (wAway :: c) <+: code.drop i) :
+    GoesK κ code base m l (fun m' l' => m' = m.back (κ l.length) ∧ l' = ⟨m.away, m.mem⟩ :: l) := by
+  refine ⟨1, _, _, ?_, rfl, rfl⟩
+  have hf := fetch_at hp hc
+  have hs : mstep code base m = none := by unfold mstep; rw [hf]; simp [dec_away]
+  have ne : ∀ {w : UInt32}, wAway ≠ w → fetch code base m.pc.toNat ≠ some w := fun h e => h (Option.some.inj (hf.symm.trans e))
+  simp only [runK, stepK, hs]
+  rw [if_neg (fun h => ne (by decide) h.1), if_neg (ne (by decide)), if_neg (ne (by decide)), if_neg (ne (by decide)), if_pos hf]; rfl
 
 theorem dec_clk (b : Bool) : decode (clkW b).toNat = none := by cases b <;> decide
 
@@ -148,19 +267,20 @@ theorem Seg.toF {c : List UInt32} {R : A → A → Prop} (h : Seg c R) : SegF c 
     exact ⟨n, m', run_k hr, hp', hR, run_q hr⟩
 
 /-- What a word is: a floating-point instruction, and no other. -/
-def IsF (w : UInt32) (i : FA) : Prop := (decode w.toNat).isNone = true ∧ decodeF w.toNat = some i ∧ w ≠ wSvc ∧ w ≠ clkW false ∧ w ≠ clkW true
+def IsF (w : UInt32) (i : FA) : Prop := (decode w.toNat).isNone = true ∧ decodeF w.toNat = some i ∧ w ≠ wSvc ∧ w ≠ clkW false ∧ w ≠ clkW true ∧ w ≠ wTp ∧ w ≠ wAway
 instance (w : UInt32) (i : FA) : Decidable (IsF w i) := by unfold IsF; infer_instance
 
 theorem segF_w {w : UInt32} {i : FA} (h : IsF w i) : SegF [w] (fun m m' => m' = execF i m) := fun κ l code base j m hp hb hc => by
   letI := Loc.of 1 (by decide)
-  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
   have h1 := Option.isNone_iff_eq_none.mp h1
   have hf := fetch_at hp hc
   refine ⟨1, execF i m, ?_, ?_, rfl⟩
   · have hs : mstep code base m = none := by unfold mstep; rw [hf]; simp [h1]
     simp only [runK, stepK, hs]
     rw [if_neg (fun h => h3 (by rw [hf] at h; exact Option.some.inj h.1)), if_neg (fun h => h4 (by rw [hf] at h; exact Option.some.inj h)),
-      if_neg (fun h => h5 (by rw [hf] at h; exact Option.some.inj h)), hf]
+      if_neg (fun h => h5 (by rw [hf] at h; exact Option.some.inj h)),
+      if_neg (fun h => h6 (by rw [hf] at h; exact Option.some.inj h)), if_neg (fun h => h7 (by rw [hf] at h; exact Option.some.inj h)), hf]
     simp [h2]
   · rw [execF_pc]; exact pc_next hp hb
 
@@ -168,6 +288,6 @@ theorem SegF.goes {c : List UInt32} {R : A → A → Prop} (h : SegF c R) {i : N
     (hb : base + 4 * (i + c.length) < 2 ^ 64) (hc : c <+: code.drop i) :
     GoesK κ code base m l (fun m' l' => (m'.pc.toNat = base + 4 * (i + c.length) ∧ R m m' ∧ m'.tp = m.tp) ∧ l' = l) := by
   obtain ⟨n, m', hr, hp', hR⟩ := h κ l code base i m hp hb hc
-  exact ⟨n, m', l, hr, ⟨hp', hR, runK_tp hr⟩, rfl⟩
+  exact ⟨n, m', l, hr, ⟨hp', hR, runK_tp hr rfl⟩, rfl⟩
 
 end A64proof

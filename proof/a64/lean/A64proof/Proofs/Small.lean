@@ -44,7 +44,7 @@ theorem cpuRef_ok {d off : Nat} (hd : okReg d) (h1 : off < 32768) (h8 : off % 8 
   refine dst_arm (Or.inl rfl) hd rfl ((seg_cpu (Or.inr rfl)).seq
     (seg_w (dec_ldr (t := dregS 16 d) (n := 17) (off := off) (by omega) (by decide) h1 h8))) ?_
   rintro c K B m m' hp ⟨m1, ⟨a1, a2, a3, a4, a5⟩, e⟩
-  have hb : m1.reg 17 = cpuB c.fs B.s := by rw [a1, hp.tp]; exact hp.rep.readO hp.base
+  have hb : m1.reg 17 = cpuB c.fs B.s := by rw [a1, hp.tp rfl]; exact hp.rep.readO hp.base
   have hr := hp.rep.readO (a := cpuB c.fs B.s + UInt64.ofNat off) (w := 8) hp.span
   rw [ex_ldr hl (by decide), hb, a3, ← readZ_8, hr] at e
   subst e
@@ -59,7 +59,7 @@ theorem cpuSet_ok {off v : Nat} (hv : okReg v) (h1 : off < 32768) (h8 : off % 8 
   refine ((seg_ensure hv (Or.inr rfl)).tp.seq ((seg_cpu (Or.inl rfl)).seq
     (seg_w (dec_str (t := (ensureSrc v 17).2) (n := 16) (off := off) (by omega) (by decide) h1 h8)))).mono ?_
   rintro m m' ⟨m1, ⟨⟨b1, b2, b3, b4, b5⟩, b6⟩, m2, ⟨a1, a2, a3, a4, a5⟩, e⟩ c K B hp
-  have hb : m2.reg 16 = cpuB c.fs B.s := by rw [a1, b6, b3, hp.tp]; exact hp.rep.readO hp.base
+  have hb : m2.reg 16 = cpuB c.fs B.s := by rw [a1, b6, b3, hp.tp rfl]; exact hp.rep.readO hp.base
   have rv : m2.reg (ensureSrc v 17).2 = B.s.reg v := by
     rw [a2 _ q2 q3, b1]; exact hp.rep.regs v hv (hp.uses v (by simp [XOp.uses, TOp.uses]))
   rw [ex_str' q1 (by decide), hb, rv, a3, b3] at e

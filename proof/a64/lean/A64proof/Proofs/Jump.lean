@@ -1,4 +1,5 @@
 import A64proof.Proofs.Trap
+import A64proof.Program
 
 /-!
 # A longjmp, and where it lands
@@ -32,6 +33,8 @@ structure Fly (E : Env) (r28 : UInt64) (L : List Hfr) (d : Nat) (s : S) (Kt : Na
   r0 : m.reg 0 = tW
   r28 : m.reg 28 = r28
   tp : m.tp = E.fs
+  /-- the closure environment, when known -/
+  x27 : Kt 27 = false → m.reg 27 = s.reg 27
   regs : ∀ v p, phys v = some p → 17 ≤ v → Kt v = false → m.reg p = s.reg v
   heap : ∀ x : UInt64, E.O x → m.mem x.toNat = s.mem x.toNat
   cfg : ∀ x : UInt64, Cfg x → m.mem x.toNat = E.g x.toNat
@@ -43,7 +46,7 @@ def Thr (E : Env) (e : A) (L : List Hfr) (d : Nat) (s : S) (Kt : Nat → Bool) (
 
 theorem longjmp_ok {L : List Hfr} {f : Hfr} {i j : Nat} {k : Int} (hA : ARep c K B m) (ht : m.tp = c.fs) (hW : Win c.fs (L ++ [f]) c.w) (hL : L.length = B.hd) (h0 : 0 < B.hd)
     (hK : CallTo code base (i + 12) k hPopT) (hI : HasAt code i (longjmpT k) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
-    Goes code base m (Thr c.toEnv c.e (L ++ [f]) B.hd B.s K B K) := by
+    Goes code base m (Thr c.toEnv c.e (L ++ [f]) B.hd B.thrown (B.kThrown K) B K) := by
   obtain ⟨rfl, hI⟩ := hI
   have hl : (longjmpT k).length = 23 := rfl
   rw [hl] at hb
@@ -126,9 +129,19 @@ theorem longjmp_ok {L : List Hfr} {f : Hfr} {i j : Nat} {k : Int} (hA : ARep c K
   refine ⟨1, _, jump_step dec_br16 hp7 p6, ?_⟩
   have ex : exec (.brr 16) m7 = { m7 with pc := m7.reg 16 } := rfl
   rw [ex]
-  refine ⟨⟨⟨f, by rw [← hL]; simp, sp7, r29, r16⟩, r0, (rr 28 (by decide)).trans hA.r28, t7.trans (t6.trans t5), fun v p hp hv hk => ?_, fun x hx => ?_, fun x hx => ?_, ?_⟩,
+  refine ⟨⟨⟨f, by rw [← hL]; simp, sp7, r29, r16⟩, r0, (rr 28 (by decide)).trans hA.r28, t7.trans (t6.trans t5), fun hk => ?_, fun v p hp hv hk => ?_, fun x hx => ?_, fun x hx => ?_, ?_⟩,
     m, c.w, hA, fun x x1 x2 => ?_⟩
+  · have hk : B.cenv.isNone = false := by have : (if (27 : Nat) = 27 then B.cenv.isNone else K 27) = false := hk; rwa [if_pos rfl] at this
+    show m7.reg 27 = upd B.s.reg 27 (B.cenv.getD 0) 27
+    rw [show m7.reg 27 = m.reg 27 from rr 27 (by decide)]
+    cases hc : B.cenv with
+    | none => rw [hc] at hk; cases hk
+    | some w => simp only [upd, if_true]; exact hA.cenv w hc
   · have := phys_cases hp
+    have h27 : v ≠ 27 := by omega
+    have hk : K v = false := by have : (if v = 27 then B.cenv.isNone else K v) = false := hk; rwa [if_neg h27] at this
+    show m7.reg p = upd B.s.reg 27 (B.cenv.getD 0) v
+    rw [show upd B.s.reg 27 (B.cenv.getD 0) v = B.s.reg v by simp [upd, h27]]
     rw [show m7.reg p = m.reg p from rr p (by simp only [List.mem_cons, List.not_mem_nil, or_false]; omega), ← hA.regs v (by unfold okReg; omega) hk, vget, hp]
   · show m7.mem _ = _; rw [mm7, o5 x fun h => (hA.env.sys h).2.1 hx]; exact hA.heap x hx
   · show m7.mem _ = _; rw [mm7, o5 x fun h => (hA.env.sys h).2.2 hx]; exact hA.cfg x hx
@@ -145,8 +158,8 @@ theorem longjmp_ok {L : List Hfr} {f : Hfr} {i j : Nat} {k : Int} (hA : ARep c K
 theorem land_ok {B' : Act} {s : S} {Kt KB : Nat → Bool} {L : List Hfr} {ip : UInt64} {i : Nat} {m1 : A} {d : Nat} {wl : List Ev} (hA : ARep c K B m) (hf : L[d]? = some ⟨m.sp, m.reg 29, ip⟩)
     (hT : Thr c.toEnv c.e L d s Kt B' KB m1) (hS : B.stack.length ≤ B'.stack.length) (hip : ip.toNat = base + 4 * i) (hb : base + 4 * (i + 6) < 2 ^ 64)
     (hc : landT <+: code.drop i) :
-    Reach code base (i + 6) m1 (fun m' => ARep { c with w := m'.mem } (kLand Kt B' KB) (land B s B' wl) m' ∧ Win c.fs (L.take d) m'.mem ∧ m'.tp = c.fs) := by
-  obtain ⟨⟨⟨f, f0, f1, f2, f3⟩, r0, r28, tp, regs, heap, cfg, win⟩, mt, w, T, up⟩ := hT
+    Reach code base (i + 6) m1 (fun m' => ARep { c with w := m'.mem } (kLand Kt B' KB) (land B s Kt B' wl) m' ∧ Win c.fs (L.take d) m'.mem ∧ m'.tp = c.fs) := by
+  obtain ⟨⟨⟨f, f0, f1, f2, f3⟩, r0, r28, tp, x27, regs, heap, cfg, win⟩, mt, w, T, up⟩ := hT
   rw [hf] at f0; cases f0
   have f1 : m1.sp = m.sp := f1
   have f2 : m1.reg 29 = m.reg 29 := f2
@@ -171,7 +184,7 @@ theorem land_ok {B' : Act} {s : S} {Kt KB : Nat → Bool} {L : List Hfr} {ip : U
     exact T.park v x v1 v2 hx _ (by rw [m29]; exact n)
   refine ⟨hA.env, fun v hv hk => ?_, flagsOk_none _ rfl rfl, a5, (a1 28 (by decide)).trans r28, by rw [r29]; exact hA.fp, ?_, by rw [sp2]; exact hA.low, hA.top,
     fun x hx => by rw [a3]; exact heap x hx, fun x hx => by rw [a3]; exact cfg x hx, fun j w' hj a e => ?_, fun i w' hi hw a e => ?_, fun p hp a e => ?_,
-    fun x x1 x2 => ?_, hA.args, fun w h => (nomatch (show (none : Option UInt64) = some w from h)), fun x _ => rfl, fun v w' v1 v2 hw a e => ?_⟩
+    fun x x1 x2 => ?_, hA.args, fun w h => ?_, fun x _ => rfl, fun v w' v1 v2 hw a e => ?_⟩
   · unfold kLand at hk
     show vget m2 v = if v = 16 then tW else if 9 ≤ v ∧ v ≤ 13 then (B'.slot (256 + v)).getD 0 else if v = 14 ∨ v = 15 then B'.s.reg v else s.reg v
     by_cases h16 : v = 16
@@ -226,6 +239,10 @@ theorem land_ok {B' : Act} {s : S} {Kt KB : Nat → Bool} {L : List Hfr} {ip : U
     rw [rd a (by omega) (by omega)]; exact T.save p hp a (by rw [m29]; exact e)
   · have x1 : c.e.sp.toNat ≤ x := x1
     rw [up x (by omega) x2]; exact T.up x x1 x2
+  · have h : (if Kt 27 then none else some (s.reg 27)) = some w := h
+    cases hk : Kt 27 with
+    | true => rw [hk] at h; cases h
+    | false => rw [hk] at h; cases h; exact (a1 27 (by decide)).trans (x27 hk)
   · rw [r29] at e
     rw [rd a (by omega) (by omega)]; exact T.park v w' v1 v2 hw a (by rw [m29]; exact e)
 

@@ -233,7 +233,7 @@ theorem callTail_ok {kc : KCall} {res : UInt64 → UInt64} {T : List UInt32} (hT
     · rw [t0, e2]; show res (c.kern B.w.length).ret = (if v = 0 ∨ v = 16 then _ else _)
       rw [if_pos hv]
     · exact sysK_keep hv v0 v16 hk'
-  · rw [el]; exact ⟨⟨n1, n2, fun x hx => F.heap hA hz x hx⟩, hlog⟩
+  · rw [el]; exact ⟨.inl ⟨n1, n2, fun x hx => F.heap hA hz x hx⟩, hlog⟩
 
 theorem sysA_ok {k : SysA} {i j : Nat} {l : List KEv} (hA : ARep c K B m) (hz : c.lo + 32 ≤ m.sp.toNat) (hu : ∀ v ∈ k.uses, K v = false)
     (hpr : k.pre B.s.reg) (hn : nrOkA (remap (k.call B.s.reg).nr) = true) (hw : WrOk c.O (c.kern B.w.length)) (hlog : LogOkA c.O B.w l)

@@ -58,3 +58,8 @@ import A64proof.Proofs.Alloc
 import A64proof.Proofs.Vec
 import A64proof.Proofs.AllocOps
 import A64proof.Proofs.GcCheck
+import A64proof.Ans
+import A64proof.SigWords
+import A64proof.Proofs.Switch
+import A64proof.Proofs.Signal
+import A64proof.Proofs.Instance2

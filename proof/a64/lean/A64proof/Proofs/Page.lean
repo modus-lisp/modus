@@ -31,12 +31,12 @@ theorem clock_ok {q : Bool} {i j : Nat} {l : List KEv} (hA : ARep c K B m) (hlog
     · have h0 : r ≠ 0 := fun h => hd (by subst h; rfl)
       rw [e2, e1]; simp [A.put, A.clkret, upd, h0]
     · cases hp; rw [e2, e1]; exact ⟨by simp [A.put, A.clkret, upd], rfl⟩
-  · rw [el]; exact ⟨⟨(clk_nr q).symm, fun _ _ => rfl, fun x hx => hA.heap x hx⟩, hlog⟩
+  · rw [el]; exact ⟨.inl ⟨(clk_nr q).symm, fun _ _ => rfl, fun x hx => hA.heap x hx⟩, hlog⟩
 
 /-! ## `%MMAP-EXEC-PAGE` -/
 
 /-- A store as an answer of the kernel's, to use `sys_back` for it. -/
-def putAns (r a v : UInt64) : Ans := ⟨r, fun x => if (UInt64.ofNat x - a).toNat < 8 ∧ x < 2 ^ 64 then some (v >>> (8 * (UInt64.ofNat x - a))).toUInt8 else none⟩
+def putAns (r a v : UInt64) : Ans := { ret := r, wr := fun x => if (UInt64.ofNat x - a).toNat < 8 ∧ x < 2 ^ 64 then some (v >>> (8 * (UInt64.ofNat x - a))).toUInt8 else none }
 
 omit [Loc] in
 theorem putAns_put (r a v : UInt64) (M : Nat → UInt8) : (putAns r a v).put M = write64 M a v := by

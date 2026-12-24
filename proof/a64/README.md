@@ -102,8 +102,8 @@ asked, in the same order, with the program's memory at each call.  `function_exi
 register but x0 as it was, and it writes only the program's own bytes.  The other traps that make one call are proved the same way
 (`Proofs/SysA.lean`: 0x503 to 0x50A but 0x505, and 0x534: `mmap` `openat` `unlinkat` `newfstatat` `mkdirat` `renameat` `munmap`, and the raw
 call).  The log compares the arguments that a call takes (`arity`), not what lies in the registers past them.  The raw call does not go
-through the table of numbers, so it has a meaning only for a number that the table keeps (`docs/divergence.md` 9).  Not covered: `clone` (trap
-0x540), and a `rt_sigreturn` made by hand.
+through the table of numbers, so it has a meaning only for a number that the table keeps (`docs/divergence.md` 9).  Not covered: a
+`rt_sigreturn` made by hand.
 
 **The clock, the flush, new pages, `%JIT-CALL` and the "safe" traps are proved** (`Proofs/Safe.lean`, `Proofs/Page.lean`, `jit_in` and `jit_out` in
 `Proofs/Call.lean`), same axioms.  What each says:
@@ -143,8 +143,25 @@ The word kinds pass the shared-store guard (one thread, as before) and mark the 
 spans are the program's own and do not run over the end of memory, and a word move's count is a fixnum.  4,800 templates match
 (`gen/templates13.txt`), and their 352 distinct words decode as objdump says; 4,164 of them were also run on the model against the spec.
 
-**`function_returns` has an instance**: `Proofs/Instance.lean` gives a program, a state and a run that meet all its hypotheses, so they can
-be met (`demo_runs` has none left).
+**The last 39 instructions have a meaning and a theorem** (`Proofs/Switch.lean`, `Proofs/Signal.lean`, cases of `function_returns`), same axioms.
+Not all of them the meaning one might expect:
+
+- `save-ctx` and `restore-ctx` (29 places): a context switch leaves this stack, and what runs then is not followed.  How the machine is
+  when something switches back is one more answer from outside, any answer.  If it comes back to a `save-ctx` of the program on this stack, the
+  run goes on there (`Runs.resume`).  `function_away` says how things are when it comes back to a caller further out.
+- Trap 0x541 moves the thread's window; the log says where it is.  What reads the window has a meaning only while it is where it was.
+- Trap 0x540 (`clone`) as the thread that asked sees it: the call, its arguments, the result.  Of the new thread nothing is said.  Its words are
+  compared.
+- Trap 0x520 installs the signal handler: the log has the four `rt_sigaction`, the `mmap` and the `sigaltstack`, with the words of the structures
+  they are given.  The handler's 877 words are compared; what they do is not said, and no run here has a signal come.
+- Traps 0x544 (the collector's call) and 0x400, and `halt`, `cli`, `sti`: the run ends there, and `function_stops` says that the machine is at that
+  word with the program's registers and memory.  A hosted program's CPU refuses the last three.
+
+Assumed: other threads and other stacks write only the program's bytes, so nothing of this stack or its handlers; nobody writes x18 and x28;
+and the word that counts the threads stays 0, so a run ends where the program counts a second one.
+
+**The theorems have instances**: `Proofs/Instance.lean` gives a program, a state and a run that meet all the hypotheses of `function_returns`, so they can
+be met (`demo_runs` has none left).  `Proofs/Instance2.lean` does the same with the window, the signals, a thread, a switch away and the way back.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
@@ -157,12 +174,13 @@ the system call traps, and six in the small integer opcodes.  Of the words for d
 functions that have them, six times over: each time those 23 functions and no others were reported.  The same with the boxes' words,
 three times over: 57 functions of 57 each time; and with those of the root, singles and lanes, four times over: 8 of 8.  With one bit changed in
 each of the ten block operations, eight times over, all ten were reported each time; and in the 45 places of the clock,
-flush, page, call and "safe" traps, twice over, all 45 each time.
+flush, page, call and "safe" traps, twice over, all 45 each time.  And in each of the last 39 instructions, three times over: all 39.
 
 What that does not say:
 
-- Of 3,778,646 instructions, 3,778,607 (over 99.99%) have a theorem, and 9,429 of the 9,448 functions have nothing else.
-  The other 39 are seven traps, 29 `save-ctx` and `restore-ctx`, and `halt`, `cli`, `sti`.  `Runs` gives them no meaning.
+- Each of the 3,778,646 instructions has a theorem.  It does not follow that every run has one: `Runs` gives no meaning to some ways through an
+  instruction, listed at the head of `Program.lean`.  The larger ones: the slow ways of the checked arithmetic (a call of `GENERIC-ADD` and its
+  siblings), of `yield` and of the shared-store guard (more than one thread), the collector, and a signal.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.

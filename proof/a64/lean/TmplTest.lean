@@ -487,7 +487,7 @@ def checkF (o : Mvmproof.FpOp) (code : List UInt32) (seed : UInt64) : List Strin
   let s := toS m
   let B : Mvmproof.Act := ⟨s, [], fun _ => none, [], none, 0, 0, [], fun f => some (m.q (vf f)).lo⟩
   let some B' := stepFpA B o | return ["no step"]
-  let some (m', l) := runK (fun _ => ⟨0, fun _ => none⟩) code base code.length (m, []) | return ["no run"]
+  let some (m', l) := runK (fun _ => { ret := 0, wr := fun _ => none }) code base code.length (m, []) | return ["no run"]
   let mut errs : List String := if l.isEmpty then [] else ["the kernel was called"]
   for v in List.range 20 do
     if (dstF o).bind alias == some v then continue
@@ -553,7 +553,7 @@ def checkB (o : A64proof.BOp) (seed : UInt64) : List String := Id.run do
     match st with
     | some (x, _) => if x.pc.toNat = stop then break
     | none => break
-    st := st.bind fun x => runK (fun _ => ⟨0, fun _ => none⟩) code base 1 x
+    st := st.bind fun x => runK (fun _ => { ret := 0, wr := fun _ => none }) code base 1 x
   let some (m', l) := st | return ["no run"]
   let mut errs : List String := if l.isEmpty then [] else ["the kernel was called"]
   if m'.pc.toNat != stop then errs := "pc" :: errs
@@ -599,7 +599,7 @@ def checkLane (o : LaneOp) (code : List UInt32) (seed : UInt64) : List String :=
       if v ≠ a ∧ v ≠ i then setReg m v (bb + 9) else m
   let B : Mvmproof.Act := ⟨toS m, [], fun _ => none, [], none, 0, 0, [], fun f => some (m.q (vf f)).lo⟩
   let some B' := stepLane B o | return ["no step"]
-  let some (m', l) := runK (fun _ => ⟨0, fun _ => none⟩) code base code.length (m, []) | return ["no run"]
+  let some (m', l) := runK (fun _ => { ret := 0, wr := fun _ => none }) code base code.length (m, []) | return ["no run"]
   let mut errs : List String := if l.isEmpty then [] else ["the kernel was called"]
   for v in List.range 20 do
     if vregOf m' v != B'.s.reg v then errs := s!"V{v} {vregOf m' v} want {B'.s.reg v}" :: errs

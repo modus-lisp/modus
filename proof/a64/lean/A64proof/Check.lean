@@ -28,14 +28,21 @@ structure Img where
 
 namespace Img
 
-def prog (I : Img) : Prog where
-  fn f := I.fns[f]?.map fun F => ⟨F.n, F.body.toList⟩
-  ptr w := I.fns.findIdx? fun F => I.base + 4 * F.obj + 3 == w.toNat
-
 def ent (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.ent)).getD 0
 def obj (I : Img) (f : Nat) : Nat := (I.fns[f]?.map (·.obj)).getD 0
 def adr (I : Img) (f i : Nat) : Nat := ((I.fns[f]?.map (·.adr)).getD #[]).getD i 0
 def cch (I : Img) (f i : Nat) : Cache := ((I.fns[f]?.map (·.cch)).getD #[]).getD i []
+
+/-- The `save-ctx` of function `f` whose way back is at `w`. -/
+def labIn (I : Img) (w : UInt64) (f : Nat) : Option (Nat × Nat) :=
+  ((List.range ((I.fns[f]?.map (·.body.size)).getD 0)).find? fun p =>
+    (match (I.fns[f]?.bind (·.body[p]?)) with | some (.saveCtx _) => true | _ => false) && w.toNat == I.base + 4 * (I.adr f p + ctxBack)).map (f, ·)
+
+def prog (I : Img) : Prog where
+  fn f := I.fns[f]?.map fun F => ⟨F.n, F.body.toList⟩
+  ptr w := I.fns.findIdx? fun F => I.base + 4 * F.obj + 3 == w.toNat
+  lab w := (List.range I.fns.size).findSome? (I.labIn w)
+  sig f p := UInt64.ofNat (I.base + 4 * (I.adr f p + sigEntry))
 
 /-! ## The check -/
 
@@ -126,6 +133,12 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .jit => fitB code a jitT b
   | .serial => fitB code a serialT b
   | .exit => fitB code a exitT b
+  | .setTp => fitB code a setTpT b
+  | .clone => fitB code a cloneT b
+  | .signals => fitB code a sigT b
+  | .saveCtx q => fitB code a (saveCtxT q) b
+  | .restoreCtx q => fitB code a (restoreCtxT q) b
+  | .stop o => fitB code a (stopT o) b
   | .other _ => false
 
 def padB (code : Array UInt32) (a b : Nat) : Bool :=
@@ -250,7 +263,11 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     simp only [insB, Bool.and_eq_true] at h
     have := r26_sound h.1
     exact F (fitB_sound h.2) fun j x => ⟨_, this.1, this.2, by omega, x⟩
-  | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | copyArgs | sys _ | sysA _ | clock _ | page | jit | serial | exit => exact F (fitB_sound h) fun j x => x
+  | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | copyArgs | sys _ | sysA _ | clock _ | page | jit | serial | exit | setTp | clone | saveCtx _ | restoreCtx _ | stop _ => exact F (fitB_sound h) fun j x => x
+  | signals =>
+    unfold insB at h
+    obtain ⟨x, k, y⟩ := fitB_sound h
+    exact ⟨_, k, by unfold InsAt; exact x, y⟩
   | blk o =>
     simp only [insB, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
     refine F (fitB_sound h.2) fun j x => ⟨_, _, fun hB => ?_, x⟩
@@ -321,7 +338,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
   have fnE : ∀ {f F'}, I.prog.fn f = some F' → ∃ F, I.fns[f]? = some F ∧ F' = ⟨F.n, F.body.toList⟩ := fun hf => by
     obtain ⟨F, hF, e⟩ := Option.map_eq_some_iff.mp hf; exact ⟨F, hF, e.symm⟩
   refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi hs => ?_, fun f => ?_, fun f F' pc i hf hi hs => ?_,
-    fun f F' pc i t hf hi hs => ?_, fun f i => ?_, fun w g hg => ?_⟩
+    fun f F' pc i t hf hi hs => ?_, fun f i => ?_, fun w g hg => ?_, fun w f p h => ?_, fun _ _ _ _ _ => rfl⟩
   · obtain ⟨F, hF, rfl⟩ := fnE hf; exact (un hF).1
   · obtain ⟨F, hF, rfl⟩ := fnE hf
     have eE : I.ent f = F.ent := by unfold ent; rw [hF]; rfl
@@ -357,6 +374,12 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     have eO : I.obj g = (I.fns[g]).obj := by unfold obj; rw [hF]; rfl
     obtain ⟨_, _, h2, _⟩ := un hF
     rw [eO]; exact ⟨e, h2⟩
+  · obtain ⟨f', _, h⟩ := List.exists_of_findSome?_eq_some h
+    obtain ⟨p', h, e⟩ := Option.map_eq_some_iff.mp h
+    cases e
+    have := List.find?_some h
+    simp only [Bool.and_eq_true, beq_iff_eq] at this
+    exact this.2
 
 end Img
 end A64proof

@@ -46,6 +46,12 @@ theorem pop_stk {n : Nat} {K : Nat → Bool} {B B1 : Act} {d : Nat} (h : stepF n
   | nil => cases h
   | cons w st => cases w <;> cases h <;> exact ⟨_, rfl⟩
 
+theorem pop_w {n : Nat} {K : Nat → Bool} {B B1 : Act} {d : Nat} (h : stepF n K B (.pop d) = some B1) : B1.w = B.w := by
+  obtain ⟨_, st, _, _, _, _, _, _, _⟩ := B
+  cases st with
+  | nil => cases h
+  | cons w st => cases w <;> cases h <;> rfl
+
 theorem pop_app {n : Nat} {K : Nat → Bool} {B B1 : Act} {d : Nat} (h : stepF n K B (.pop d) = some B1) (q : List (Option UInt64)) :
     stepF n K { B with stack := B.stack ++ q } (.pop d) = some { B1 with stack := B1.stack ++ q } ∧
       kF K { B with stack := B.stack ++ q } (.pop d) = kF K B (.pop d) := by
@@ -64,7 +70,7 @@ theorem Line.le {l : List SIns} {B B' : Act} {K K' : Nat → Bool} (h : Line E D
     rw [e, List.length_cons] at h0; exact ih (by omega)
   | mov _ _ _ _ ih => exact ih h0
   | movU _ _ _ _ ih => exact ih h0
-  | nargs _ _ _ ih => exact ih h0
+  | nargs _ _ _ _ ih => exact ih h0
 
 /-- Words under its own change nothing. -/
 theorem Line.app {l : List SIns} {B B' : Act} {K K' : Nat → Bool} (h : Line E D l B K B' K') (q : List (Option UInt64)) :
@@ -78,7 +84,7 @@ theorem Line.app {l : List SIns} {B B' : Act} {K K' : Nat → Bool} (h : Line E 
     rw [e.2]; exact ih
   | mov h1 h2 h3 _ ih => exact .mov h1 h2 h3 ih
   | movU h1 h2 h3 _ ih => exact .movU h1 h2 h3 ih
-  | nargs h1 h2 _ ih => exact .nargs h1 h2 ih
+  | nargs h1 h2 h3 _ ih => exact .nargs h1 h2 h3 ih
 end
 
 section
@@ -135,8 +141,8 @@ theorem ARep.room (h : ARep c K B m) (hD : B.stack.length ≤ D) (hz : c.lo + 16
 
 /-- The instructions, wherever they are. -/
 theorem line_ok {l : List SIns} (h : Line c.toEnv D l B K B' K') (hz : c.lo + 16 * (D + 1) + Loc.L + 112 ≤ c.e.sp.toNat) :
-    ∀ {i : Nat} {m : A}, B.stack.length ≤ D → ARep c K B m → m.tp = c.fs → lineT l <+: code.drop i → base + 4 * (i + (lineT l).length) < 2 ^ 64 →
-      m.pc.toNat = base + 4 * i → Reach code base (i + (lineT l).length) m (fun m' => ARep c K' B' m' ∧ m'.tp = c.fs) := by
+    ∀ {i : Nat} {m : A}, B.stack.length ≤ D → ARep c K B m → m.tp = tpOf c.toEnv B.w → lineT l <+: code.drop i → base + 4 * (i + (lineT l).length) < 2 ^ 64 →
+      m.pc.toNat = base + 4 * i → Reach code base (i + (lineT l).length) m (fun m' => ARep c K' B' m' ∧ m'.tp = tpOf c.toEnv B'.w) := by
   induction h with
   | nil => intro i m _ hA ht _ _ hp; exact ⟨0, m, rfl, hp, hA, ht⟩
   | @push B K r l B' K' h1 h2 _ ih =>
@@ -152,7 +158,7 @@ theorem line_ok {l : List SIns} (h : Line c.toEnv D l B K B' K') (hz : c.lo + 16
     rw [hl] at hI hb ⊢
     rw [List.length_append, ← Nat.add_assoc] at hb ⊢
     refine ((pop_impl h1).reach hp (by omega) ((List.prefix_append _ _).trans hI)).trans' fun m1 hp1 h t1 => ?_
-    refine ih ?_ (h c K B _ hA (hA.room hD hz) hs (by simp [usesF])) (t1.trans ht) (prefix_right hI) hb hp1
+    refine ih ?_ (h c K B _ hA (hA.room hD hz) hs (by simp [usesF])) (t1.trans (ht.trans (by rw [pop_w hs]))) (prefix_right hI) hb hp1
     obtain ⟨w, e⟩ := pop_stk hs
     rw [e, List.length_cons] at hD; omega
   | @mov B K d s l B' K' h1 h2 h3 _ ih =>
@@ -169,12 +175,12 @@ theorem line_ok {l : List SIns} (h : Line c.toEnv D l B K B' K') (hz : c.lo + 16
     rw [List.length_append, ← Nat.add_assoc] at hb ⊢
     refine (plain_ok (o := .mov d s) rfl (hA.guess s) (can_mov h1 h2 (by simp [know])) rfl ⟨rfl, (List.prefix_append _ _).trans hI⟩ (by omega) hp).trans' fun m1 hp1 h t1 => ?_
     exact ih hD (ARep.unmov h3 h) (t1.trans ht) (prefix_right hI) hb hp1
-  | @nargs B K n l B' K' h1 h2 _ ih =>
+  | @nargs B K n l B' K' h1 hw h2 _ ih =>
     intro i m hD hA ht hI hb hp
     have hl : lineT (.nargs n :: l) = emitX (.tls (.setNargs n)) ++ lineT l := rfl
     rw [hl] at hI hb ⊢
     rw [List.length_append, ← Nat.add_assoc] at hb ⊢
-    refine (setNargs_ok h1 ⟨hA, ht, h1, (fun v hv => by cases hv), h2, fun _ h => absurd h (Nat.not_lt_zero _), trivial⟩ hp (by omega) ((List.prefix_append _ _).trans hI)).trans'
+    refine (setNargs_ok h1 ⟨hA, fun _ => ht.trans hw, h1, (fun v hv => by cases hv), h2, fun _ h => absurd h (Nat.not_lt_zero _), trivial⟩ hp (by omega) ((List.prefix_append _ _).trans hI)).trans'
       fun m1 hp1 h t1 => ?_
     exact ih hD h (t1.trans ht) (prefix_right hI) hb hp1
 

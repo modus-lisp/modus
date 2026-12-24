@@ -54,7 +54,7 @@ theorem setNargs_ok {n : Nat} (hn : n < 256) : ImplX (.tls (.setNargs n)) := by
   obtain ⟨a1, a2, a3, a4, a5⟩ := h
   simp only [A.put, A.fl] at a3 a4 a5
   have r17 : m1.reg 17 = c.fs + nargsA := by
-    simp only [A.put, upd, Nat.reduceEqDiff, if_false, hp.tp, hp.rep.r18] at a1
+    simp only [A.put, upd, Nat.reduceEqDiff, if_false, hp.tp rfl, hp.rep.r18] at a1
     rw [a1, win_nargs]
   have r16 : m1.reg 16 = UInt64.ofNat n := by
     rw [a2 16 (by decide) (by decide)]; simp [A.put, upd]
@@ -75,7 +75,7 @@ theorem setMv_ok {n : Nat} (hn : n < 256) : ImplX (.tls (.setMv n)) := by
   obtain ⟨a1, a2, a3, a4, a5⟩ := h
   simp only [A.put, A.fl] at a3 a4 a5
   have r17 : m1.reg 17 = c.fs + mvA := by
-    simp only [A.put, upd, Nat.reduceEqDiff, if_false, hp.tp, hp.rep.r18] at a1
+    simp only [A.put, upd, Nat.reduceEqDiff, if_false, hp.tp rfl, hp.rep.r18] at a1
     rw [a1, win_mv]
   have r16 : m1.reg 16 = UInt64.ofNat (2 * n) := by
     rw [a2 16 (by decide) (by decide)]; simp [A.put, upd]
@@ -95,7 +95,7 @@ theorem getNargs_ok {d : Nat} (hd : okReg d) : ImplX (.tls (.getNargs d)) := by
     (seg_w (dec_lsl (d := dregS 16 d) (n := dregS 16 d) (k := 1) (by omega) (by omega) (by decide) (by decide))))) ?_
   rintro c K B m m' hp ⟨m1, ⟨a1, a2, a3, a4, a5⟩, m2, e2, e⟩
   rw [ex_lsl hl, rz_of hl] at e
-  have r17 : m1.reg 17 = c.fs + nargsA := by rw [a1, hp.tp, hp.rep.r18, win_nargs]
+  have r17 : m1.reg 17 = c.fs + nargsA := by rw [a1, hp.tp rfl, hp.rep.r18, win_nargs]
   have hr := hp.rep.readO (a := c.fs + nargsA) (w := 4) hp.span
   subst e2; subst e
   refine ⟨readZ B.s.mem (c.fs + nargsA) 4 <<< 1, ⟨?_, fun q h1 h2 => ?_, a3, a4⟩, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
@@ -112,7 +112,7 @@ theorem tlsLoad_ok {d a w : Nat} (hd : okReg d) (ha : okReg a) (hw : w < 4) : Im
     seg_ldurS (sz := w) (t := dregS 17 d) (n := 9) hw hl (by decide))) ?_
   rintro c K B m m' hp ⟨m1, ⟨⟨a1, a2, a3, a4, a5⟩, a6⟩, e⟩
   rw [ex_mrsTp (by decide), ex_addR (by decide)] at e
-  have tp1 : m1.tp = c.fs := a6.trans hp.tp
+  have tp1 : m1.tp = c.fs := a6.trans (hp.tp rfl)
   have ra : vget m a = B.s.reg a := hp.rep.regs a ha (hp.uses a (.head _))
   have hr := hp.rep.readO (a := c.fs + B.s.reg a) (w := 2 ^ w) hp.span
   subst e
@@ -138,7 +138,7 @@ theorem tlsStore_ok {a v w : Nat} (ha : okReg a) (hv : okReg v) (hw : w < 4) : I
   obtain ⟨ra, rv⟩ := two_regs h2 hp.rep ha hv (hp.uses a (by simp [XOp.uses, TOp.uses])) (hp.uses v (by simp [XOp.uses, TOp.uses]))
   obtain ⟨_, _, a3, a4, a5, a7⟩ := h2
   rw [ex_mrsTp (by decide), ex_addR (by decide)] at e
-  have tp1 : m1.tp = c.fs := a6.trans hp.tp
+  have tp1 : m1.tp = c.fs := a6.trans (hp.tp rfl)
   subst e
   refine hp.rep.store (a := c.fs + B.s.reg a) (v := B.s.reg v) (w := 2 ^ w) hp.span (fun r hr => ?_) a5 ?_
     (flagsOk_keep rfl rfl a7 hp.rep.flags) rfl rfl

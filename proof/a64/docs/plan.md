@@ -349,13 +349,26 @@ call is never made, so the check takes any offset there.
 - `Runs.jit` runs a function of `P`.  In the CLI the callee is always code made at run time, so this says what the four words do, no more.
 - There is no template file; every place has the same words, compared by `imgcheck`.
 
-## 20. Next
+## 20. The last 39 instructions
+
+`save-ctx` (8) and `restore-ctx` (21), traps 0x400, 0x520, 0x540 (2), 0x541, 0x544 (2), and `halt`, `cli`, `sti`.  Done 2026-12-24.
+
+- **A switch is a question.**  `br x17`, `restore-ctx`'s last word, is not decoded; the kernel's step (`stepK`) takes it as one more question, whose
+  answer (`Ans`) is the whole machine as the switch back finds it, but x18 and x28.  Going away is an end of the run (`End.away`).  It passes
+  out through the callers, as a longjmp does, to the activation whose `save-ctx` the answer names, and `Runs.resume` goes on from there.  The callers it
+  passes may have armed no handler of their own (`B.hd = B.hd0`).
+- **The window is a function of the log** (`tpW`): set by trap 0x541, or as the last switch back found it.
+- **The signals' structures** lie in the function's own stack, which the program's memory does not show.  The log has calls with numbers of its own,
+  with the words for arguments (`sigCall`, `altCall`), and `SetIs` reads the machine's structure at the pointer it passed.
+- **The end** (`End.stop`): the machine is at the word, no step of the model follows.  A `restore-ctx` may also end a run so (`restoreOff`).
+- The words of the templates are in the image only with Vq = V4 and V16; for the other registers they were not compared.
+
+## 21. Next
 
 The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
 
-1. Seven traps: 0x400, 0x520, 0x540 (`clone`, 2 places), 0x541, 0x544 (2); `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
-2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
-3. The shared-store guard's routine, for more than one thread.
+1. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
+2. The shared-store guard's routine, for more than one thread.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

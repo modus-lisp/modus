@@ -1,5 +1,6 @@
 import A64proof.Handler
 import A64proof.Kernel
+import A64proof.SigWords
 import Mvmproof.Program
 
 /-!
@@ -125,6 +126,86 @@ def pageT : List UInt32 :=
 def eStr30 : UInt32 := 0xF81F0FFE
 def eLdr30 : UInt32 := 0xF84107FE
 def jitT : List UInt32 := [eAsr 0 0 1, eStr30, eBlr 0, eLdr30]
+
+/-! ## Threads -/
+
+/-- `trap #x0541`: TPIDR_EL0 gets V0, untagged -/
+def setTpFrontT : List UInt32 := saveT ++ [eAsr 0 0 1]
+def setTpT : List UInt32 := setTpFrontT ++ wTp :: ([eMovz 0 0 0] ++ restT)
+
+/-- `trap #x0540`, `%SPAWN-THREAD`: a thread that runs the code at V0 on the stack at V1, its number to go to V2.  The flags are
+`CLONE_VM | FS | FILES | SIGHAND | THREAD | SYSVSEM | SETTLS | PARENT_SETTID | CHILD_CLEARTID`; `docs/divergence.md` has more on `SETTLS`. -/
+def cloneFl : UInt64 := 0x3D0F00
+def cloneCall (r : Nat → UInt64) : KCall := ⟨56, cloneFl, sarW (r 1) 1, sarW (r 2) 1, 0, sarW (r 2) 1, 0⟩
+/-- `stp x1,x2,[sp,#-32]!; stp x3,x9,[sp,#16]` -/
+def save2T : List UInt32 := [0xA9BE0BE1, 0xA90127E3]
+def cloneMvs : List Mv := [.asr 9 0, .asr 1 1, .asr 2 2, .mov 4 2, .z 3 0]
+/-- The flags and the number. -/
+def cloneNrT : List UInt32 := [0xD281E000, 0xF2A007A0, 0xD2801B88]
+/-- The parent: `lsl x0,x0,#1`, and the second pushed pairs back. -/
+def cloneBackT : List UInt32 := [0xD37FF800, 0xA94127E3, 0xA8C20BE1]
+/-- The child: its own window's word, a call of the code, `exit(0)` -/
+def cloneChildT : List UInt32 := [0xD280001D, 0xD280001E, 0xD28A0411, 0xF2A20011, 0xF9400220, 0xF100001F, 0x54000040, 0xD51BD040, 0xD63F0120,
+  0xD2800000, 0xD2800BA8, 0xD4000001, 0xD4200000]
+def cloneFrontT : List UInt32 := saveT ++ (save2T ++ (cloneMvs.map Mv.w ++ cloneNrT))
+def cloneT : List UInt32 := cloneFrontT ++ (wSvc :: (0xF100001F :: (0x540000A0 :: (cloneBackT ++ (0x1400000E :: (cloneChildT ++ restT))))))
+
+/-! ## The signals -/
+
+/-- `trap #x0520`: the handler's words, jumped over, and the calls that install it. -/
+def sigNrs : List Nat := [11, 7, 8, 4]
+/-- `sub sp,sp,#32`; `adr x16` the handler; the four words of what `rt_sigaction` is given -/
+def sigSetT : List UInt32 := [0xD10083FF, 0x10FF9250, 0xF90003F0, 0xD2800090, 0xF2A90010, 0xF90007F0, 0xF9000BFF, 0xF9000FFF]
+def sigAskT (n : Nat) : List UInt32 := [eMovz 0 n 0, eAddImm 1 31 0, eMovz 2 0 0, eMovz 3 8 0, eMovz 8 134 0]
+def altMapT : List UInt32 := [eMovz 0 0 0, eMovz 1 1 1, eMovz 2 3 0, eMovz 3 0x22 0, eMovn 4 0 0, eMovz 5 0 0, eMovz 8 222 0]
+/-- `cmn x0,#4095` -/
+def altTestT : UInt32 := 0xB13FFC1F
+def altSetT : List UInt32 := [0xF90003E0, 0xF90007FF, 0xD2A00030, 0xF9000BF0, 0x910003E0, 0xD2800001, 0xD2801088]
+/-- `add sp,sp,#32; mov x0,x26` -/
+def sigEndT : List UInt32 := [0x910083FF, 0xAA1A03E0]
+def sigAsksT (l : List Nat) (rest : List UInt32) : List UInt32 := l.foldr (fun n t => sigAskT n ++ (wSvc :: t)) rest
+def sigTailT : List UInt32 := sigSetT ++ sigAsksT sigNrs (altMapT ++ (wSvc :: (altTestT :: (0x54000122 :: (altSetT ++ (wSvc :: (sigEndT ++ restT)))))))
+def sigT : List UInt32 := saveT ++ (0x1400036E :: (sigStub ++ sigTailT))
+/-- Where the handler starts in it. -/
+def sigEntry : Nat := 3
+
+/-- What a `rt_sigaction` is given: the handler, the flags (`SA_SIGINFO | SA_ONSTACK | SA_NODEFER`), no restorer, an empty mask; and a `sigaltstack`:
+64 KiB at `p`. -/
+def sigMem (M : Nat → UInt8) (sp h : UInt64) : Nat → UInt8 :=
+  write64 (write64 (write64 (write64 M sp h) (sp + 8) 0x48000004) (sp + 16) 0) (sp + 24) 0
+def altMem (M : Nat → UInt8) (sp p : UInt64) : Nat → UInt8 := write64 (write64 (write64 M sp p) (sp + 8) 0) (sp + 16) 0x10000
+
+/-! ## Context switches -/
+
+/-- `save-ctx Vq` in a hosted build, Vq in a register: SP, x29, x27, x19 and where to go on to the area at Vq; x0 is 0, and 2 on the way back. -/
+def okCtx (q : Nat) : Prop := okReg q ∧ (phys q).isSome
+instance (q : Nat) : Decidable (okCtx q) := by unfold okCtx; infer_instance
+def ctxHeadT (p : Nat) : List UInt32 := [eAddImm 17 31 0, eStr 17 p 0, eStr 29 p 8, eStr 27 p 0x10, eStr 19 p 0x18, eAdr 17 4, eStr 17 p 0x28, eMovz 0 0 0]
+def ctxDstT (q : Nat) : List UInt32 := if dreg q = 0 then [] else [eMovReg (dreg q) 0]
+def saveCtxT (q : Nat) : List UInt32 := ctxHeadT (dreg q) ++ (eB26 2 :: (eMovz 0 2 0 :: ctxDstT q))
+/-- Where the way back starts in it. -/
+def ctxBack : Nat := 9
+
+/-- The scheduler's lock. -/
+def lockA : UInt64 := 0x10000FC0
+def leaveLdT (p : Nat) : List UInt32 := [eMovReg 16 p, eLdr 17 16 0x28, eLdr 19 16 0x18, eLdr 29 16 8, eLdr 27 16 0x10, eLdr 0 16 0, eAddImm 31 0 0]
+def unlockT : List UInt32 := [0xD5033BBF, 0xD281F800, 0xF2A20000, 0xF900001F, 0xD5033BBF]
+def restoreCtxT (q : Nat) : List UInt32 := (leaveLdT (dreg q) ++ unlockT) ++ [wAway]
+
+/-! ## Where a run ends -/
+
+/-- What a hosted program's CPU refuses (`wfi`, `msr daifset`, `msr daifclr`, and `trap #x0400`, which reads the bare machine's per-CPU words), and
+`trap #x0544`, the call of the collector.  A run ends there. -/
+inductive Stop where
+  | hlt | cli | sti | idle | collect
+  deriving Repr, Inhabited, DecidableEq
+def Stop.hd : Stop → UInt32
+  | .hlt => 0xD503207F | .cli => 0xD50343DF | .sti => 0xD50343FF | .idle => 0xD29FFD10 | .collect => 0xAA1803F0
+def Stop.tl : Stop → List UInt32
+  | .idle => [0xF2A20010, 0xD53BD051, 0x8B110210, 0xF9400210, 0xF9401E10, 0x9100021F]
+  | .collect => [0xD63F0380, 0xAA1A03E0]
+  | _ => []
+def stopT (o : Stop) : List UInt32 := o.hd :: o.tl
 
 /-- The two kinds here: the others are for other traps. -/
 def sysOk : SysK → Bool

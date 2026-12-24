@@ -147,7 +147,7 @@ inductive I where
   | adr (d : Nat) (off : Int)
   /-- LSLV: Xn << (Xm mod 64) -/
   | lslv (d n m : Nat)
-  /-- BR Xn; BLR Xn -/
+  /-- BR Xn (but not `br x17`, which only a context switch has: `Kernel.lean`); BLR Xn -/
   | brr (n : Nat)
   | blr (n : Nat)
   | nop
@@ -268,7 +268,7 @@ def decode (w : Nat) : Option I :=
   -- LSLV: 10011010110 Rm 001000 Rn Rd
   else if fld w 21 11 = 0b10011010110 ∧ fld w 10 6 = 0b001000 then some (.lslv d n (fld w 16 5))
   -- BR, BLR
-  else if fld w 10 22 = 0b1101011000011111000000 ∧ d = 0 then some (.brr n)
+  else if fld w 10 22 = 0b1101011000011111000000 ∧ d = 0 ∧ n ≠ 17 then some (.brr n)
   else if fld w 10 22 = 0b1101011000111111000000 ∧ d = 0 then some (.blr n)
   -- STP (pre-index): 1010100110 imm7 Rt2 Rn Rt; LDP (post-index): 1010100011 imm7 Rt2 Rn Rt
   else if fld w 22 10 = 0b1010100110 then some (.stpPre d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))

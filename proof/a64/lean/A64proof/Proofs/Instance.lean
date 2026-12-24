@@ -82,7 +82,7 @@ def env : Env where
   H _ := False
   fs := fs
   g _ := 0
-  kern _ := ⟨1, fun _ => none⟩
+  kern _ := { ret := 1 }
 
 theorem cfg_lt {x : UInt64} (h : Cfg x) : 0x10000000 ≤ x.toNat ∧ x.toNat < 0x10001000 := by
   have := x.toNat_lt
@@ -163,8 +163,8 @@ theorem win0 : Win fs [⟨0, 0, 0⟩] m0.mem := by
 
 /-! ## The run -/
 
-theorem run2 {z : Nat} {B : Act} {K : Nat → Bool} (hf : Fits 0 B.stack.length z) (h : 0 < B.hd) :
-    Runs env img.prog 2 0 z B K (.thr B.hd B.s K B K B.w) := .longjmp (F := ⟨0, body2.toList⟩) rfl hf rfl h
+theorem run2 {z : Nat} {B : Act} {K : Nat → Bool} (hf : Fits 0 B.stack.length z) (ht : tpOf env B.w = fs) (h : 0 < B.hd) :
+    Runs env img.prog 2 0 z B K (.thr B.hd B.thrown (B.kThrown K) B K B.w) := .longjmp (F := ⟨0, body2.toList⟩) rfl hf rfl ht h
 
 theorem run1 {z : Nat} {B : Act} {K : Nat → Bool} (hf : Fits 0 B.stack.length z) (h0 : K 0 = false) (h : B.hd = B.hd0) :
     ∃ r Kr, Runs env img.prog 1 0 z B K (.ret r Kr B.w) ∧ r.reg 16 = B.s.reg 0 + B.s.reg 0 ∧ r.reg 19 = B.s.reg 19 ∧ r.mem = B.s.mem ∧ Kr 16 = false ∧ Kr 19 = K 19 := by
@@ -222,7 +222,7 @@ theorem tail {w : List Ev} (h0 : B.stack = []) (h1 : B.slot 0 = some cell) (h2 :
 
 /-- From the `setjmp`: the callee's longjmp comes back to it. -/
 theorem mid {w : List Ev} (h0 : B.stack = []) (h1 : B.slot 0 = some cell) (h2 : read64 B.s.mem cell = 126) (h3 : B.hd = 0) (h4 : B.hd0 = 0) (h5 : B.w = w)
-    (hn : B.s.reg 19 = nil) (hk : K 19 = false) :
+    (hn : B.s.reg 19 = nil) (hk : K 19 = false) (ht : tpOf env w = fs) :
     Ex 10 B K (Done w) := by
   have hl : B.stack.length ≤ 1 := by simp [h0]
   have hi : ∀ K' : Nat → Bool, K' 16 = false → K' 19 = false → ∀ v ∈ uses (.bnull 16), K' v = false := fun K' a b v hv => by
@@ -231,18 +231,18 @@ theorem mid {w : List Ev} (h0 : B.stack = []) (h1 : B.slot 0 = some cell) (h2 : 
   have b : ∃ s Kt K', Runs env img.prog 0 11 0x100000 (arm K B) (kill K 16) (.thr (B.hd + 1) s Kt { arm K B with s := (arm K B).s.clobber } K' w) ∧ s.mem = B.s.mem ∧ s.reg 19 = nil ∧ Kt 19 = false := by
     subst h5
     have c := run2 (z := down F0.n B.stack.length 0x100000) (B := Act.enter { arm K B with s := (arm K B).s.clobber } B.stack) (K := kIn (kAfter (.bnnull 16) (kill K 16)))
-      (by show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000 - 112 - (80 + 8 * 1) - 16 * B.stack.length; omega) (Nat.succ_pos B.hd)
+      (by show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000 - 112 - (80 + 8 * 1) - 16 * B.stack.length; omega) ht (Nat.succ_pos B.hd)
     refine ⟨_, _, _, .brNext (F := F0) (o := .bnnull 16) (t := 13) (s' := (arm K B).s.clobber) rfl (fits hl) rfl rfl (show okReg 16 by decide)
       (hi _ (by simp [kill]) (by simp [kill, other, hk])) (by simp [step, branch, arm, S.set, upd, S.clobber])
       (.callT (F := F0) rfl (fits hl) rfl c), rfl, hn, ?_⟩
-    simp [kIn, kAfter, kdef, defs, kO, kill, other, hk]
+    simp [Mvmproof.Act.kThrown, kIn, kAfter, kdef, defs, kO, kill, other, hk]
   obtain ⟨s, Kt, K', b, bm, bn, bk⟩ := b
   let B1 : Act := { arm K B with s := (arm K B).s.clobber }
   -- back from it: VR is T
-  have t : Ex 13 { land B s B1 w with s := (land B s B1 w).s.clobber } (kAfter (.bnnull 16) (kLand Kt B1 K')) (Done w) :=
+  have t : Ex 13 { land B s Kt B1 w with s := (land B s Kt B1 w).s.clobber } (kAfter (.bnnull 16) (kLand Kt B1 K')) (Done w) :=
     tail (by simp [land, B1, arm, h0]) (by simp [land, B1, arm, h1]) (by show read64 s.mem cell = 126; rw [bm, h2]) h3 h4 rfl
   obtain ⟨R, r, q⟩ := t
-  refine ⟨R, .caught (F := F0) rfl (fits hl) rfl hk (by omega) b (Nat.le_refl _) (.brJump (F := F0) (o := .bnnull 16) (t := 13) rfl (fits (by simp [land, B1, arm, h0])) rfl rfl (show okReg 16 by decide)
+  refine ⟨R, .caught (F := F0) rfl (fits hl) rfl (by rw [h5]; exact ht) hk (by omega) b (Nat.le_refl _) (.brJump (F := F0) (o := .bnnull 16) (t := 13) rfl (fits (by simp [land, B1, arm, h0])) rfl rfl (show okReg 16 by decide)
     (hi _ (by simp [kLand]) (by simp [kLand, bk])) ?_ r), q⟩
   have : (tW != nil) = true := by decide
   simp [step, branch, land, S.clobber, bn, this]
@@ -276,7 +276,7 @@ theorem after (h0 : B.stack = [some 42]) (h1 : B.slot 0 = some cell) (h3 : B.hd 
   refine ex_op (o := .li 0 84) (show 0 ≤ 1 by decide) rfl (can (show okReg 0 by decide) (by decide) (by simp [uses]) rfl rfl rfl rfl) rfl ?_
   refine ex_serial (show 0 ≤ 1 by decide) ?_ ?_
   · simp [kAfter, kdef, defs, kO, aliasMov, kill]
-  refine mid rfl h1 ?_ h3 h4 (by show Ev.out (sarW 84 1).toUInt8 :: B.w = _; rw [h5, show (sarW 84 1).toUInt8 = 42 by decide +kernel]) hn (by simp [kOut, kAfter, kdef, defs, kO, aliasMov, kill, other, hk])
+  refine mid rfl h1 ?_ h3 h4 (by show Ev.out (sarW 84 1).toUInt8 :: B.w = _; rw [h5, show (sarW 84 1).toUInt8 = 42 by decide +kernel]) hn (by simp [kOut, kAfter, kdef, defs, kO, aliasMov, kill, other, hk]) rfl
   show read64 (writeN B.s.mem (B.s.reg 4) (42 + B.s.reg 16) 8) cell = 126
   rw [r4, h16, @writeN_8 (Loc.of 1 (by decide)), read64_write64]; rfl
 
@@ -315,6 +315,8 @@ theorem demo_runs : GoesK env.kern img.code.toList img.base m0 [] (fun m' l' => 
     rw [← q3]; exact @read64_agree (Loc.of 1 (by decide)) _ _ _ fun i hi => h.2.2.2.1 _ (cell_o i hi)
   | thr => exact q.elim
   | exit => exact q.elim
+  | stop => exact q.elim
+  | away => exact q.elim
 
 end Demo
 end A64proof

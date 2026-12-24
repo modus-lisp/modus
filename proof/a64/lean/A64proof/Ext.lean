@@ -114,6 +114,12 @@ def XOp.uses : XOp → List Nat
   | .safe _ => [19]
   | _ => []
 
+/-- It goes to the thread's window: TPIDR_EL0 has to be on it. -/
+def XOp.win : XOp → Bool
+  | .tls .fence => false
+  | .tls _ => true
+  | _ => false
+
 /-- The word of the thread's window that holds the address of the CPU's words (`a64-load-percpu-base`), and what it holds. -/
 def cpuA : UInt64 := 0x1000FFE8
 def cpuB (fs : UInt64) (s : S) : UInt64 := readZ s.mem (fs + cpuA) 8

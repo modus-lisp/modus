@@ -387,7 +387,7 @@ theorem sys_ok {k : SysK} {i j : Nat} {l : List KEv} (hA : ARep c K B m) (hz : c
       · refine ⟨hk', by show (if v = 0 ∨ v = 16 then _ else _) = _; rw [if_neg (by omega)], fun p hp => ?_⟩
         have := phys_cases hp
         simp only [sysX, List.mem_cons, List.not_mem_nil, or_false]; omega
-  · rw [el]; exact ⟨⟨congrArg KCall.nr hc, fun i _ => by show argOf m1.kcall i = _; rw [hc]; unfold argOf; split <;> rfl, fun x hx => F.heap hA hz x hx⟩, hlog⟩
+  · rw [el]; exact ⟨.inl ⟨congrArg KCall.nr hc, fun i _ => by show argOf m1.kcall i = _; rw [hc]; unfold argOf; split <;> rfl, fun x hx => F.heap hA hz x hx⟩, hlog⟩
 
 theorem sysX_ok {k : SysK} {i j : Nat} (hA : ARep c K B m) (hz : c.lo + 32 ≤ m.sp.toNat) (hk : sysOk k = true) (hu : ∀ v, v < k.nargs → K v = false)
     (hn : remap (k.call B.s.reg).nr = 94) (hI : HasAt code i (sysT k) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :

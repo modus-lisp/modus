@@ -48,11 +48,11 @@
 ;;;;   #x07241000 + #x900*i  thread i's save area (+PPC-CO-SAVE-BYTES+, #x8A0),
 ;;;;                         to #x07265000
 ;;;;   THREADS 1..3 ARE BIG, 4..63 SMALL (CO-SPAWN's SIZE):
-;;;;   [#x02200000 + 2M*(i-1), +2M)        big thread i's stack
-;;;;   [#x02800000 + 96K*(i-4), +96K)      small thread i's stack, to #x02DA0000
-;;;;                         -- between the image (to ~#x01E90000 with its BSS
-;;;;                         in 2026-12; the build stops one past #x02200000)
-;;;;                         and the native tier's code (#x02E00000).  A small
+;;;;   [#x02360000 + 2M*(i-1), +2M)        big thread i's stack
+;;;;   [#x02960000 + 96K*(i-4), +96K)      small thread i's stack, to #x02F00000
+;;;;                         -- between the image (to ~#x02290000 with its BSS
+;;;;                         in 2026-12; the build stops one past #x02360000)
+;;;;                         and the native tier's code (#x02F00000).  A small
 ;;;;                         stack is 96 KB: bobbin's whole suite went 22 KB deep
 ;;;;                         at most (CO-STACK-HIGH-WATER).  No guard
 ;;;;                         page: a canary at the bottom, checked at every switch;
@@ -70,7 +70,7 @@
 (defun %co-big-p (i) (<= 1 i 3))
 (defun %co-area (i) (+ #x07241000 (* i #x900)))
 (defun %co-stack-low (i)
-  (if (%co-big-p i) (+ #x02200000 (* (- i 1) #x200000)) (+ #x02800000 (* (- i 4) #x18000))))
+  (if (%co-big-p i) (+ #x02360000 (* (- i 1) #x200000)) (+ #x02960000 (* (- i 4) #x18000))))
 (defun %co-stack-top-of (i)
   (+ (%co-stack-low i) (if (%co-big-p i) #x200000 #x18000)))
 (defun %co-ext (i)

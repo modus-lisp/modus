@@ -720,7 +720,7 @@
       (ppc-emit-cmpl-word buf +ppc-r5+ +ppc-r3+) (ppc-emit-bne buf none)
       ;; the 224 MB heap, and a core there
       (li +ppc-r4+ (+ +linux-ppc-heap-addr+ #x50)) (ppc-emit-lwz buf +ppc-r5+ +ppc-r4+ 0)
-      (li +ppc-r6+ (- (ppcmac-space-end +ppcmac-heap-size-g4e-big+) +linux-ppc-heap-alloc-start+))
+      (li +ppc-r6+ (- (ppcmac-space-end +ppcmac-heap-size-g4e-big+) (linux-ppc-alloc-start)))
       (ppc-emit-cmpl-word buf +ppc-r5+ +ppc-r6+) (ppc-emit-bne buf bad)
       (li +ppc-r10+ +ppcmac-core+)
       (ppc-emit-lwz buf +ppc-r5+ +ppc-r10+ 0)
@@ -768,6 +768,18 @@
       (ppc-emit-b buf hang)
       (ppc-emit-label buf done)
       (li +ppc-r4+ (+ +linux-ppc-heap-addr+ #x58)) (ppc-emit-stw buf +ppc-r1+ +ppc-r4+ 0)   ; stack_base
+      ;; its heap was slid together, all of it old: no card is marked, whatever
+      ;; this RAM held (zeros mark every one, and the first collection reads it all)
+      (when (and *ppc-inplace-gc* *ppc-gen-gc*)
+        (let ((top (mvm-make-label)))
+          (li +ppc-r3+ +ppc-card-base+)
+          (li +ppc-r4+ #x01010101)
+          (li +ppc-r5+ (ash +ppc-card-bytes+ -2))
+          (ppc-emit-mtctr buf +ppc-r5+)
+          (ppc-emit-label buf top)
+          (ppc-emit-stw buf +ppc-r4+ +ppc-r3+ 0)
+          (ppc-emit-addi buf +ppc-r3+ +ppc-r3+ 4)
+          (ppc-emit-bdnz buf top)))
       (li +ppc-r11+ +ppcmac-boot-info+)
       (li +ppc-r12+ 1) (ppc-emit-stw buf +ppc-r12+ +ppc-r11+ 76)
       (ppc-emit-label buf none))))
@@ -777,7 +789,7 @@
   (let* ((*ppc-64-bit* nil)
          (buf (make-ppc-buffer))
          (base +linux-ppc-heap-addr+)
-         (alloc-start +linux-ppc-heap-alloc-start+))
+         (alloc-start (linux-ppc-alloc-start)))
     (labels ((li (r v) (ppc-emit-li buf r v))
            (fill-range (start bytes value)
              ;; r3 = cursor, r4 = value, CTR = words

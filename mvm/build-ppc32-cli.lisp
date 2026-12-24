@@ -199,6 +199,8 @@
 
 ;; The in-place collector (translate-ppc.lisp); MODUS_PPC_INPLACE=0: the copying one.
 (setf *ppc-inplace-gc* (not (equal (sb-ext:posix-getenv "MODUS_PPC_INPLACE") "0")))
+;; ... generational; MODUS_PPC_GEN=0: every collection marks everything.
+(setf *ppc-gen-gc* (not (equal (sb-ext:posix-getenv "MODUS_PPC_GEN") "0")))
 
 (let* ((out (or (sb-ext:posix-getenv "MODUS_CLI_OUT")
                 "/tmp/modus-ppc32-cli"))

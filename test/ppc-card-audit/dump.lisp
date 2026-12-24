@@ -1,0 +1,5 @@
+(in-package :cl-user)
+(defun ww (addr n) (loop while (> n 0) do (let ((w (modus-int::%sys-write-raw 7 addr (min n 4194304)))) (if (or (null w) (<= w 0)) (return) (progn (setq addr (+ addr w)) (setq n (- n w)))))))
+(defun dump-heap ()
+  (let ((start (mem-ref #x10000040 :u32)) (high (mem-ref #x10000E88 :u32)))
+    (ww #x10000000 #xB0000) (ww start (- high start)) (ww (+ #x1FC00000 (ash (- start #x10000000) -4)) (ash (- high start) -4))))

@@ -58,6 +58,10 @@
   "Up to 1 MB kept free below VL, never more than a quarter of a semispace.")
 (defconstant +linux-ppc-sys-sysinfo+ 116)
 
+(defun linux-ppc-alloc-start ()
+  "Where the heap's objects start, from its base."
+  (if *ppc-inplace-gc* +ppc-inplace-alloc-start+ +linux-ppc-heap-alloc-start+))
+
 (defconstant +linux-ppc-heap-alloc-start+ #x28000
   "Where the bump allocator starts, as an offset into the heap.  NOT #x200: the
    whole fixed absolute block the shared runtime owns lives in the first 4 KB of
@@ -346,7 +350,7 @@
         (ppc-emit-mr buf +ppc-r18+ +ppc-r17+)    ; one heap, to its end
         (ppc-emit-srli buf +ppc-r18+ +ppc-r17+ 1))
     ;; (alloc-start does not fit ADDI's signed 16 bits: through r12)
-    (ppc-emit-li buf +ppc-r12+ +linux-ppc-heap-alloc-start+)
+    (ppc-emit-li buf +ppc-r12+ (linux-ppc-alloc-start))
     (ppc-emit-subf buf +ppc-r14+ +ppc-r12+ +ppc-r18+)
     ;; --- r15 = margin = min(margin-max, space_size/4), 16-aligned
     (ppc-emit-srli buf +ppc-r15+ +ppc-r14+ 2)
@@ -357,7 +361,7 @@
     (ppc-emit-mr buf +ppc-r15+ +ppc-r12+)
     (ppc-emit-label buf no-cap)
     ;; --- MVM allocation registers.  VA=r19, VL=r20, VN=r21 (see target.lisp).
-    (ppc-emit-li buf +ppc-r12+ +linux-ppc-heap-alloc-start+)
+    (ppc-emit-li buf +ppc-r12+ (linux-ppc-alloc-start))
     (ppc-emit-add buf +ppc-r19+ +ppc-r16+ +ppc-r12+)
     (ppc-emit-add buf +ppc-r20+ +ppc-r16+ +ppc-r18+)
     (unless *ppc-inplace-gc*

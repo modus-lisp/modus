@@ -297,8 +297,10 @@
 ;;; ---- modus: a worker stores doubles it computed into a main-made vector ----------
 ;;; The element is raw bits, not a pointer to the worker's own box, so the shared-store
 ;;; guard has nothing to refuse.
+;;; Not on a target without threads (riscv64, arm32).
 #+modus
-(let* ((n 1000)
+(when (fboundp 'modus-int::%ha-carve)
+ (let* ((n 1000)
        (v (make-array n :element-type 'double-float))
        (m (make-array '(10 10) :element-type 'double-float))
        (th (sb-thread:make-thread
@@ -312,7 +314,7 @@
          t)
   (check "worker's 2-D doubles read back exact"
          (let ((ok t)) (dotimes (i 10 ok) (dotimes (j 10) (unless (= (aref m i j) (sqrt (float (+ i j) 1d0))) (setq ok nil)))))
-         t))
+         t)))
 
 #+modus (format t "#M F64-VECTOR ~a ~d / FAIL ~d~%" (if (zerop *fail*) "PASS" "FAIL") *pass* *fail*)
 #+modus (modus-int::sys-exit (if (zerop *fail*) 0 1))

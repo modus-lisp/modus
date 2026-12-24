@@ -133,3 +133,4 @@
          t))
 
 (format t "~&U32-VECTOR ~:[FAIL~;PASS~] ~d passed, ~d failed~%" (zerop *fail*) *pass* *fail*)
+(sb-ext:exit :code (if (zerop *fail*) 0 1) :abort t)

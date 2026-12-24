@@ -15,6 +15,10 @@ copy; f=$(ls $W/r | grep linux-x64 | head -1); printf x >> $W/r/$f
 no "a changed program" "is not the file in the manifest" sh $V $W/r $NAME
 copy; echo hi > $W/r/extra-program
 no "a program no manifest names" "no attested manifest names it" sh $V $W/r $NAME
+copy; echo hi > $W/r/.hidden
+no "a hidden file" "no attested manifest names it" sh $V $W/r $NAME
+copy; rm -rf $W/r/attest/web $W/r/modus.mvmw
+no "a release with a target missing" "web: missing" sh $V $W/r $NAME
 copy; printf x >> $W/r/attest/release.tar
 no "a changed archive" "release.tar is not H" sh $V $W/r $NAME
 # the anchors a release carries are not believed: change them, and nothing changes
@@ -52,6 +56,7 @@ report('good',rep)
 r=bytearray(rep); r[10]|=4; report('migrate',r)
 r=bytearray(rep); r[0x160]=0; report('ma',r)
 r=bytearray(rep); r[10]|=8; report('debug',r)
+r=bytearray(rep); r[0x1F6]=1; report('oldlaunch',r)
 PY
 yes "a VCEK bound to the report's chip and TCB" $P $W/good.bin --vcek $W/ours.pem
 no "another chip's VCEK" "at this TCB: False the certificate is chip" $P $W/good.bin --vcek $W/otherchip.pem
@@ -60,4 +65,11 @@ no "a VCEK with no extensions" "no hwID extension" $P $W/good.bin --vcek $W/plai
 no "a policy that allows migration" "no migration agent: False" $P $W/migrate.bin --vcek $W/ours.pem
 no "a report naming a migration agent" "no migration agent: False" $P $W/ma.bin --vcek $W/ours.pem
 no "a debug guest" "policy debug off: False" $P $W/debug.bin --vcek $W/ours.pem
+cp $R/attest/linux-x64/report.bin $W/real.bin; C="--vcek $R/attest/vcek.pem --chain $R/attest/chain.pem"
+ARK=$(awk '$1 == "ark" { print $2 }' $M/scripts/release-pins.txt)
+yes "a real report, AMD's root pinned" $P $W/real.bin $C --ark-sha256 $ARK
+no "another root" "the pinned ARK: False" $P $W/real.bin $C --ark-sha256 $(printf '00%.0s' $(seq 32))
+no "no signature check asked for" "not checked" $P $W/real.bin
+no "a misspelled option" "bad, repeated or valueless" $P $W/real.bin $C --measurment 00
+no "launch firmware below the minimum" "launch_tcb >= min_tcb: False" $P $W/oldlaunch.bin --vcek $W/ours.pem --min-tcb d517000000000004
 [ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

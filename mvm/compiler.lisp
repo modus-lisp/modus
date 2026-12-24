@@ -3506,7 +3506,10 @@
   "One round of tail duplication.  Also LOOP ROTATION: a BR to a short block that ends in a
    CONDITIONAL branch and falls through -- a loop's header test, (:LABEL TOP) (:CMP ..) (:BGT
    BODY), reached by the back edge (:BR TOP) -- is replaced by the block's copy and a BR to where
-   it falls (a fresh label there when none is), so the iteration takes one branch, not two."
+   it falls (a fresh label there when none is), so the iteration takes one branch, not two.
+   In a run-time compile up to three frame-slot loads in the test are not counted: the portable
+   shape keeps every local in its slot, so its shortest loop test is two loads longer than the
+   native shape's, and without this no loop of a pea's shared layer was ever rotated."
   (if (equal (%ira-env "MODUS_IR_TAILDUP") "0")
       ir
       (let* ((v (coerce ir 'vector)) (n (length v)) (label-at (make-hash-table)) (changed nil)
@@ -3523,18 +3526,22 @@
                  ;; the block at label index J: (INSNS . FALL-INDEX) -- its instructions after the
                  ;; labels, and for a block ending in a conditional branch the index control falls
                  ;; to -- or NIL
-                 (let ((x j) (out nil))
+                 (let ((x j) (out nil) (free 0))
                    (loop while (and (< x n) (eq (car (aref v x)) :label)) do (incf x))
                    (loop
-                     (when (or (>= x n) (> (length out) 4)) (return nil))
+                     (when (or (>= x n) (> (- (length out) free) 4)) (return nil))
                      (let ((insn (aref v x)))
                        (when (eq (car insn) :label) (return nil))
                        (push insn out)
+                       (when (and *mvm-eval-runtime-p* (< free 3) (eq (car insn) :stack-load))
+                         (incf free))
                        (cond ((member (car insn) '(:br :ret :tailcall))
                               (return (and (<= (length out) 4) (cons (reverse out) nil))))
                              ((%ir-branch-p insn)
-                              (return (and (<= (length out) 3) (< (1+ x) n) (cons (reverse out) (1+ x)))))))
-                     (incf x)))))
+                              (return (and (<= (- (length out) free) 3) (< (1+ x) n)
+                                           (cons (reverse out) (1+ x)))))))
+                     (incf x))))
+               (lands-after-p (branch k) (eql (gethash (%ir-branch-target branch) label-at) (1+ k))))
           ;; pass 1: what replaces each BR (a list of instructions), minting fall-through labels
           (let ((act (make-array n :initial-element nil)))
             (dotimes (k n)
@@ -3546,15 +3553,22 @@
                             (not (and (eq (car (car (last body))) :br)
                                       (eql (second (car (last body))) (second insn)))))
                        (setf (aref act k) (mapcar #'copy-list body)))
-                      ;; rotation: not when the fall-through or the branch lands just after the
-                      ;; copy (nothing gained)
+                      ;; rotation: not when the fall-through lands just after the copy (nothing gained).
+                      ;; When the branch itself does, it is inverted to go where the block fell and
+                      ;; the copy runs on into its target: no BR.
                       ((and tl fall (/= fall (1+ k))
-                            (not (eql (gethash (%ir-branch-target (car (last body))) label-at) (1+ k))))
+                            (or (not (lands-after-p (car (last body)) k))
+                                (and *mvm-eval-runtime-p* (%ir-invert-branch (car (car (last body)))))))
                        (let ((lab (if (eq (car (aref v fall)) :label)
                                       (second (aref v fall))
                                       (or (gethash fall fall-label)
                                           (setf (gethash fall fall-label) (prog1 next-id (incf next-id)))))))
-                         (setf (aref act k) (append (mapcar #'copy-list body) (list (list :br lab)))))))))
+                         (setf (aref act k)
+                               (if (lands-after-p (car (last body)) k)
+                                   (append (mapcar #'copy-list (butlast body))
+                                           (let ((b (%ir-retarget (car (last body)) lab)))
+                                             (list (cons (%ir-invert-branch (car b)) (cdr b)))))
+                                   (append (mapcar #'copy-list body) (list (list :br lab))))))))))
             ;; pass 2: emit, minted labels in front of their instructions
             (let ((out nil))
               (dotimes (k n)

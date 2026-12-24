@@ -583,6 +583,7 @@
   "%PRIM-ASET's 32-bit string arm: store CODE (a character is lowered to its code)."
   (%c32-set s i (if (fixnump code) code (char-code code))))
 
+(declaim (overridable %make-u32-vector))   ; riscv64: a byte vector's data starts at 8, a lane at 16
 (defun %make-u32-vector (n)
   "A fresh packed (unsigned-byte 32) vector (#x17) of N elements, all 0: a byte vector of
    4N whose header is rewritten to (N << 8) | #x17, as %MAKE-STRING32 does for #x15.  What
@@ -602,6 +603,7 @@
 ;;; and what a build without them compiles %F64-LOAD to.  Little-endian lanes: only the
 ;;; 64-bit little-endian targets (x64, aarch64) turn packing on.
 
+(declaim (overridable %make-f64-vector))   ; riscv64: a byte vector's data starts at 8, a lane at 16
 (defun %make-f64-vector (n)
   "A fresh packed double-float vector (#x18) of N elements, all +0.0d0: a byte vector of
    8N (zero-filled) whose header is rewritten to (N << 8) | #x18, as %MAKE-U32-VECTOR does

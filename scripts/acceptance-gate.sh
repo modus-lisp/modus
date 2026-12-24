@@ -11,8 +11,9 @@
 #    2b: the hosted threading and actor tests on FIX's x64 and AArch64 CLIs
 #    (test/run-hosted-threads.sh), and starting a thread on AArch64, twenty
 #    times (test/run-thread-start.sh).  2c: layers
-#    written by OLDER compilers must still run on FIX's x64, i386 and AArch64
-#    CLIs (test/pea-old.sh), and division by zero must signal on each.
+#    written by OLDER compilers must still run on each of FIX's eight hosted
+#    CLIs (test/pea-old.sh: one 64-bit layer class and one 32-bit one), with a
+#    few short tests of what compiled code shares with each back end.
 # 3. CONFORMANCE.  scripts/ansi-sweep.sh runs the upstream ansi-test suite
 #    on both refs' x64 CLI.  Pass sets are compared BY TEST NAME.  Every test
 #    lost is re-run alone on both binaries: one that passes on FIX the second
@@ -129,11 +130,11 @@ for d in "$WORKDIR"/mx-fix/*/; do
 done
 echo "builds: $nb at fix, $nbad newly broken"
 
-# Keep the build logs and the four images the gate still needs; the rest is
+# Keep the build logs and the images the gate still needs; the rest is
 # about a gigabyte per side.
 for side in mx-base mx-fix; do
   for d in "$WORKDIR/$side"/*/; do
-    case $(basename "$d") in x64-cli|i386-cli|aarch64-cli|web) ;; *) rm -rf "$d/tmp" ;; esac
+    case $(basename "$d") in x64-cli|i386-cli|aarch64-cli|riscv64-cli|arm32-cli|ppc32-cli|riscv32-cli|68k-cli|web) ;; *) rm -rf "$d/tmp" ;; esac
   done
 done
 
@@ -184,23 +185,43 @@ fi
 # ---- 2c. layers from older compilers --------------------------------------------
 # A published pea is used by every later compiler that has what it names, so a change
 # of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
+old_tests() { # command class
+  local t tests="division-by-zero loop-rotation static-vector"
+  [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
+  for t in $tests; do
+    [ -f "$FIX_WT/test/$t.lisp" ] || continue
+    echo "-- $t"; timeout 300 $1 --non-interactive --load "$FIX_WT/test/$t.lisp" < /dev/null || { echo "FAILED: $t"; return 1; }
+  done
+}
 old_peas() { # name image-dir runner class
   local img; img=$(find "$WORKDIR/mx-fix/$2/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)
   if [ -z "$img" ] || { [ -n "$3" ] && ! command -v "$3" > /dev/null 2>&1; }; then
     echo "old peas $1: skipped (no $2, or no $3)" > "$WORKDIR/old-$1.verdict"; return
   fi
   if TMPDIR=$WORKDIR timeout 900 "$FIX_WT/test/pea-old.sh" "$3 $img" "$4" > "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
-     timeout 300 $3 "$img" --non-interactive --load "$FIX_WT/test/division-by-zero.lisp" >> "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
-     [ "$(tail -1 "$WORKDIR/old-$1.log")" = "ALL PASS" ]; then
-    echo "old peas $1: $(grep '^PASS' "$WORKDIR/old-$1.log")" > "$WORKDIR/old-$1.verdict"
+     old_tests "$3 $img" "$4" >> "$WORKDIR/old-$1.log" 2>&1; then
+    echo "old peas $1: $(grep '^PASS (' "$WORKDIR/old-$1.log")" > "$WORKDIR/old-$1.verdict"
   else
     echo "old peas $1: FAIL (see $WORKDIR/old-$1.log)" > "$WORKDIR/old-$1.verdict"
   fi
 }
 rm -f "$WORKDIR"/old-*.verdict
 if [ -x "$FIX_WT/test/pea-old.sh" ]; then
-  old_peas x64 x64-cli "" 64 & p1=$!; old_peas i386 i386-cli "" i386 & p2=$!; old_peas aarch64 aarch64-cli qemu-aarch64-static 64 & p3=$!
-  wait $p1 $p2 $p3
+  ps=
+  while read -r n q c; do
+    [ "$q" = - ] && q=
+    old_peas "$n" "$n-cli" "$q" "$c" & ps="$ps $!"
+  done <<'EOF'
+x64 - 64
+aarch64 qemu-aarch64-static 64
+riscv64 qemu-riscv64-static 64
+i386 - i386
+arm32 qemu-arm-static i386
+ppc32 qemu-ppc-static i386
+riscv32 qemu-riscv32-static i386
+68k qemu-m68k-static i386
+EOF
+  wait $ps
   for v in "$WORKDIR"/old-*.verdict; do
     case $(cat "$v") in
       *": skipped ("*) l=$(cat "$v"); l2=${l#*: skipped (}; skip "${l%%: skipped*}" "${l2%)}" ;;

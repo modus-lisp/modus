@@ -3282,12 +3282,11 @@
    or SINGLE-FLOAT."
   (multiple-value-bind (subtag width) (%static-vector-subtag element-type)
     (let* ((bytes (+ 16 (* 16 (ceiling (* n width) 16))))
-           ;; mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS):
-           ;; x86-64 numbering, as every runtime syscall; each target remaps.
+           ;; mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS)
            ;; a board's static region first (bare metal has no mmap)
            (s (%static-alloc bytes))
            (a (if (zerop s)
-                  (handler-case (syscall6 9 0 bytes 3 #x22 -1 0) (error () nil))
+                  (handler-case (syscall6 (%sys-mmap-nr) 0 bytes 3 #x22 -1 0) (error () nil))
                   s)))
       (if (and (integerp a) (> a 4096))
           (progn
@@ -3309,8 +3308,7 @@
          (e (assoc w *static-vector-maps*)))
     (when e
       (setq *static-vector-maps* (remove e *static-vector-maps*))
-      ;; munmap(addr, bytes): x86-64 numbering, as every runtime syscall
-      (handler-case (syscall6 11 (- w 9) (cdr e) 0 0 0 0) (error () nil))
+      (handler-case (syscall6 (%sys-munmap-nr) (- w 9) (cdr e) 0 0 0 0) (error () nil))
       t)))
 
 (defun %init-modus-package ()

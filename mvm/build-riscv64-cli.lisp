@@ -93,10 +93,10 @@
 ;;; OF THAT: boot-linux-riscv.lisp gets its whole low block from a MAP_ANONYMOUS
 ;;; mmap, which the kernel guarantees zero-filled.
 ;;;
-;;; %GC-BITMAP-INIT IS DELIBERATELY NOT CALLED.  There is no native RISC-V
-;;; collector and therefore no object-start or cons-kind bitmap to reserve; the
-;;; call would allocate through trap #x0531, which this back end does not
-;;; implement.  aarch64 calls it because it HAS a native collector.
+;;; %GC-BITMAP-INIT IS DELIBERATELY NOT CALLED.  The collector's object-start and
+;;; cons bitmaps (translate-riscv.lisp RV-EMIT-GC-COLLECTOR) are part of the same
+;;; mmap; the call would allocate them again, through trap #x0531, which this back
+;;; end does not implement.
 (defvar *cli-arch-kernel-prologue* "")
 
 ;;; MEMORY-MAP FACT, and the one place this port cannot copy x64.
@@ -182,6 +182,13 @@
 ;; getcwd(2) is syscall 17 here (cl-fileio's %sys-getcwd asks this).
 (defun %sys-getcwd-nr () 17)
 (defun %sys-read-nr () 63)
+;; MAKE-STATIC-VECTOR's (mvm-eval.lisp).  With x86-64's 9 the call failed and a vector asked to be
+;; outside the moving heap was quietly put on it; natrium's secrets refuse that.
+(defun %sys-mmap-nr () 222)
+(defun %sys-munmap-nr () 215)
+;; The syscall path libraries look up by name (MODUS:%GC-SAFE-BLOCK-6; natrium maps its secret arena
+;; through it).  net/hosted-sync.lisp's also lets other threads collect meanwhile; there are none here.
+(defun %gc-safe-block-6 (n a b c d) (syscall6 n a b c d 0 0))
 ;; net/hosted-storage.lisp's fsync, fdatasync and ftruncate.
 (defun %sys-fsync-nr () 82)
 (defun %sys-fdatasync-nr () 83)
@@ -229,6 +236,21 @@
     (let ((ret (syscall3 80 fd buf-addr 0)))
       (if (< ret 0) -1 (mem-ref (+ buf-addr 48) :u32)))))
 (defun %sys-getdents64 (fd buf-addr buf-size) (syscall3 61 fd buf-addr buf-size))
+;; PACKED (UNSIGNED-BYTE 32) AND DOUBLE-FLOAT VECTORS (prelude.lisp %U32-VECTORS-P, #x17, and
+;; %F64-VECTORS-P, #x18), the layouts hosted x64 and aarch64 have: with them this image's class is
+;; the shared 64-bit one, so one pea layer is for all three.  RV-EMIT-GC-COLLECTOR sizes both.
+(defun %u32-vectors-p () t)
+(defun %f64-vectors-p () t)
+;; Their lanes start 16 bytes in on every 64-bit target -- the compiler's arms and the prelude's
+;; name the offset -- while this target's byte vectors start at 8, so 8 bytes more than there.
+(defun %rv-make-packed (n lane-bytes subtag)
+  (let* ((s (%alloc-u8 (+ 8 (* lane-bytes n))))
+         (raw (- (%val->word s) +tag-object+)))
+    (setf (mem-ref raw :u32) (logand (logior (ash n 8) subtag) #xFFFFFFFF))
+    (setf (mem-ref (+ raw 4) :u32) (ash n -24))
+    s))
+(defun %make-u32-vector (n) (%rv-make-packed n 4 #x17))
+(defun %make-f64-vector (n) (%rv-make-packed n 8 #x18))
 ")
 
 (require :sb-posix)
@@ -258,6 +280,9 @@
 (mvm-load "boot/boot-linux-riscv.lisp")
 
 (in-package :modus.mvm)
+
+;; The compiler emits the packed vectors' arms (compiler.lisp *U32-VECTORS-P*, *F64-VECTORS-P*).
+(setq *u32-vectors-p* t *f64-vectors-p* t)
 
 ;; MODUS_SYMMAP=path writes a tab-separated virtual-address -> name map beside
 ;; the image.  It is what turns a `-d in_asm' trace's raw PC into the name of the

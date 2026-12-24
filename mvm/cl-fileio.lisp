@@ -343,6 +343,13 @@
    temp file paths so parallel shards don't race on a shared name."
   (syscall3 39 0 0 0))
 
+;;; mmap(2) and munmap(2) (MAKE-STATIC-VECTOR, mvm-eval.lisp), as this image's SYSCALL6 numbers
+;;; them: x86-64's, which most targets translate; riscv64 hands the number to the kernel as it is
+;;; and overrides these.
+(declaim (overridable %sys-mmap-nr %sys-munmap-nr))
+(defun %sys-mmap-nr () 9)
+(defun %sys-munmap-nr () 11)
+
 (declaim (overridable %sys-read-nr))
 (defun %sys-read-nr ()
   "read(2)'s syscall number: 0 on x86-64.  Each other CLI's arch slot overrides

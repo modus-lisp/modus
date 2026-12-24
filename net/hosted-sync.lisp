@@ -1258,22 +1258,28 @@
    number of acknowledgements collected."
   (let ((i 1)
         (acks 0)
-        (bad 0))
+        (bad 0)
+        (late 0))
+    ;; One poll per message, 4 ms after it: the gap is orders of magnitude longer
+    ;; than a round trip, so this does not spin.  On a loaded box one CAN be later
+    ;; than that, and the last one then had no poll left to find it (7 of 8, one run
+    ;; in seven under qemu).  So the polls go on after the last message until every
+    ;; acknowledgement is in, 500 times at most: a lost one is still a short count.
     (loop
-      (when (> i n) (return 0))
-      (%sleep-ms gap)
-      (send ida (cons i (+ i 1)))
-      ;; One poll per message.  The gap is orders of magnitude longer than a
-      ;; round trip, so this does not spin; a missing ack shows up as a short
-      ;; count rather than a loop that never ends.
+      (when (if (> i n) (or (>= acks n) (>= late 500)) nil) (return 0))
+      (if (> i n)
+          (setq late (+ late 1))
+          (progn
+            (%sleep-ms gap)
+            (send ida (cons i (+ i 1)))
+            (setq i (+ i 1))))
       (%sleep-ms 4)
       (let ((a (try-receive)))
         (if (zerop a)
             0
             (progn
               (if (= a (+ 900000 acks 1)) 0 (setq bad (+ bad 1)))
-              (setq acks (+ acks 1)))))
-      (setq i (+ i 1)))
+              (setq acks (+ acks 1))))))
     (%gc-write64 (+ s #x258) bad)
     acks))
 

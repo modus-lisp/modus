@@ -18478,7 +18478,25 @@
                 bindings (subseq bindings 0 n)))
         (setq specials group)))
     (when (null body)
-      (setq body (%special-shadow-body %all-declared-specials env stripped))))
+      (setq body (%special-shadow-body %all-declared-specials env stripped)))
+    (unless sequential
+      ;; The inits are compiled in a LET*, so a LET's lexical that another init names takes a
+      ;; temporary too: (let ((x 5)) (let ((x 1) (*a* x)) *a*)) was 1.
+      (let ((clash nil))
+        (dolist (b bindings)
+          (let ((var (if (consp b) (car b) b)))
+            (when (and (not (member var specials :test #'eq))
+                       (not (member (normalize-name var) specials :key #'normalize-name))
+                       (some (lambda (o) (and (not (eq o b)) (consp o)
+                                              (%tree-mentions-any-p (cdr o) (list var))))
+                             bindings))
+              (push (list var (%mvm-gensym (symbol-name var))) clash))))
+        (when clash
+          (setq bindings (mapcar (lambda (b)
+                                   (let ((c (assoc (if (consp b) (car b) b) clash :test #'eq)))
+                                     (if c (list (cadr c) (if (consp b) (cadr b) nil)) b)))
+                                 bindings)
+                body (list `(let ,clash ,@body)))))))
   ;; BODY is now the forms to run with SPECIALS bound, its declarations dealt with
   (let ((routes (mapcar (lambda (s) (multiple-value-list (%let-special-fast s))) specials)))
     (when (every (lambda (r) (car r)) routes)
@@ -18570,7 +18588,7 @@
                                 b))))
                       bindings)))
         ;; Renamed bindings + save bindings in a single let*: a LET's inits can't see
-        ;; each other (temps are gensyms); a LET* group's may, and see its lexicals.
+        ;; each other (see CLASH above); a LET* group's may, and see its lexicals.
         ;; Then set the globals, run body, restore.
         (compile-form
           `(let* (,@renamed-bindings ,@save-bindings)

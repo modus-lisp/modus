@@ -801,7 +801,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    3,585 instructions in 567 stretches, those that a coroutine runs when nobody logs bindings; `imgcheck` compares them, and the
    bodies of the 20 binding functions (`CoBindBody.lean`), with the image's.  The tools are `tools/corows.py`, `cobind.sh`, `comid.sh`.
 
-   **Asked for, not proved in this item** (`BodyOk`; item 38 proves it but for `%co-run`): instructions 13770 to 14551, which are the user's function with `progv` and `handler-case` around it.
+   **Asked for, not proved in this item** (`BodyOk`; items 38 and 40 prove it but for the user's function): instructions 13770 to 14551, which are the user's function with `progv` and `handler-case` around it.
    They are to end the run, or leave the binding stack as they found it, each switch away one the contract allows, and **never longjmp to `%co-entry`'s own
    handler**.  What is there (6847, then 21901 to 29838) is the compiler's way of an error out of a LET of specials: it undoes the 56 bindings,
    puts the seven words of the throw in flight into the globals' cells, and longjmps again.  A coroutine has no handler further out, so in modus 160d7a6b that jump
@@ -809,7 +809,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    each of the 56 can be looked up, and the cells of `*handler-clusters*` and `*co-fns*` are in the globals cache.
 
    `CoMidEx.lean` shows the memory of `CoEx.lean` has all of that, and the coroutine of `ex_weave` now runs the real saves, bindings and unbindings; at first
-   instructions 13770 to 14551 were a branch there; since item 38 only `%co-run` is a stand-in.  **As first committed (7066b424) `mid_ok` said nothing**:
+   instructions 13770 to 14551 were a branch there; since item 40 all of it is real.  **As first committed (7066b424) `mid_ok` said nothing**:
    it wanted the multiple-value count, a word of the calling convention, to be the coroutine's own.  Making the example showed it.
 
 37. **Moved to modus main 154407be** (2026-12-24; before, 160d7a6b), which has the correction of divergence 23.  The translator is the same file.  The image has
@@ -832,7 +832,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `imgcheck` compares the stretches and the eight new bodies too.  It refused four of them at first: `tools/fnlit.py` wrote `.other` for four instructions it did not know, and an
    indexed read of the frame as one of an array, all on ways no proof takes.
 
-   In the example (`CoRunEx.lean`) all of this is the image's code; `%co-run` is a stand-in that returns NIL.
+   In the example (`CoRunEx.lean`) all of this is the image's code (`%co-run` was a stand-in until item 40).
 
 39. **Heap checks and new objects in the protocol; a special that is bound** (2026-12-24).  Preparation for `%co-run`, which conses.
    - A new rule of `Runs`, `gcEnd`: a heap check that finds no room ends the run at its `call` of the collector, as the trap `#x0544` does (`gcEnd_ok`, `Proofs/GcEnd.lean`; the check of
@@ -841,6 +841,21 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      tables have a bit for each.  The example meets it, with the collector on and off.
    - The way `%gv-ref-fill`, `%gv-set` and `%gv-set-c` take to a special that the coroutine has bound: `%dynb-find`'s walk, the index cache, the filter
      (`CoLook.lean`, `CoVal.lean`), and that a key the stack has once is found (`Stk.ent`, `CoEnt.lean`).
+
+40. **`%co-run`** (2026-12-24; `CoCons.lean`, `CoFrame.lean`, `CoRunP.lean`, `CoRun.lean`).  `run_ok`: **`RunOk` holds if the user's function does what `UserOk` asks.**  Proved in it:
+   - `push_ok`: `%hc-frame-push` conses a frame on `*handler-bind-stack*`, a special the coroutine has bound, or its heap check calls the collector and the run ends there.
+     `popS_ok`: `%hc-barrier-pop` puts the old list back.
+   - The function is read from the coroutine's element of `*co-fns*` and called, a closure (with its environment set) or a function's address, with the first value.
+   - After it the handler is disarmed and the list put back, the count of values kept over that; the value is `%co-run`'s.
+
+   **`UserOk`, the assumption that is left**: entered with the first value in V0, NIL in V1 to V3 and three handlers over it, the function ends the run, or switches away for good, or
+   returns a value with its bindings undone, each switch away one the contract allows.  It **does not longjmp to `%co-run`'s handler**: the way of an error that the function does not
+   handle (173 to 291: the condition reported by `%contained`, NIL the coroutine's value) is not followed.  Nor is a function given as a symbol or a generic function (the calls of
+   `%NATIVE-SYM-RESOLVE` and of the inline caches).  Asked of memory at each entry (`FnAt`): the element has the function, and the closure's words are nobody's to write; so a closure among
+   the objects made since the start (`h0` on) is not covered.  The ends at a collection are ends of the run: nothing is said of what comes after one.
+
+   The example (`CoRunEx.lean`) has no stand-in left in the coroutine: main, `coroutine-transfer`, `%co-entry`, `progv`, `%co-run` are the image's code, and the user's function is a closure
+   that returns its environment.
 
 The image has no instruction left without a spec.
 

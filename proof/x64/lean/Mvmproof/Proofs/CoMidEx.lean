@@ -1,4 +1,5 @@
 import Mvmproof.Proofs.CoEx
+import Mvmproof.Proofs.CoFrame
 
 /-!
 # The example has what the middle of `%co-entry` asks
@@ -35,6 +36,17 @@ theorem swW_s {a : UInt64} (h : SwW (S gc) a) : In8 (fun y => Rng vs y.toNat) a 
 theorem zz_ok : Zok (S gc) (Zb keys bc) where
   V _ h := Rng.app (.inr (Rng.app (.inl (zb_in h))))
   off _ h i hi hz := (swW_s h i hi).apart (by decide +kernel) (zb_in hz)
+/-- With the new objects. -/
+theorem zh_in {y : UInt64} (h : Catch.Zh bc 0x41000000 0x50000000 y) : Rng (vb ++ vh) y.toNat := by
+  rcases h with h | h
+  · exact Rng.app (.inl (zb_in h))
+  · exact Rng.app (.inr ⟨_, List.mem_singleton_self _, h.1, h.2⟩)
+theorem zh_ok : Zok (S gc) (Catch.Zh bc 0x41000000 0x50000000) where
+  V _ h := h.elim (fun h => zz_ok.V _ h) fun h => (S_ok (gc := gc)).hp h
+  off _ h i hi hz := (swW_s h i hi).apart (by decide +kernel) (zh_in hz)
+theorem dis_ok (y : UInt64) (h : (S gc).Hp y) : ¬ Zb keys bc y := fun hz =>
+  (zb_in hz).apart (l' := vh) (by decide +kernel) ⟨_, List.mem_singleton_self _, h.1, h.2⟩
+theorem el_off (y : UInt64) (h : El 0x34000018 y) : ¬ Catch.Zh bc 0x41000000 0x50000000 y := fun hz => (ve_in h).apart (by decide +kernel) (zh_in hz)
 theorem ze_ok : Zok (S gc) (El 0x34000018) where
   V _ h := Rng.app (.inr (Rng.app (.inr (Rng.app (.inl (ve_in h))))))
   off _ h i hi hz := (swW_s h i hi).apart (by decide +kernel) (ve_in hz)
@@ -123,12 +135,9 @@ theorem fv0 : Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M0 2 0
     exact ⟨Lay.env_O.mpr (O_iff.mpr this.1.1), fun h => this.1.2 (cc_iff (j := true).mp h), fun _ c hc => Nat.le_of_ble_eq_true (List.all_eq_true.mp this.2 c hc)⟩
   st _ _ hM := card_ok (fun y _ => hM y) _ _ _
 
-/-- **Whenever the coroutine is entered, its memory is as it was made**, off the words of a switch. -/
-theorem enter_ok {M : Nat → UInt8} (h : (S gc).Q true M) : Entry.Fresh (S gc) true bc κ M ∧ Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M 2 0x30000031 0x34000009 (64 * 256 + 0x32) := by
-  have h := (h rfl).2.2
-  have a1 : apart vb (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) = true := by decide +kernel
-  have hz : ∀ y, Zb keys bc y → M y.toNat = M0 y.toNat := fun y hy => h y ((zb_in hy).apart a1)
-  have hO : ∀ y : UInt64, (Y.env true κ).O y → ¬ CcW (Y.fs true) y → ¬ (S gc).W true y → M y.toNat = M0 y.toNat := fun y h0 h1 h2 => h y fun hr => by
+/-- When it is entered, what it counts on is as it was. -/
+theorem enter_off {M : Nat → UInt8} (h : (S gc).Q true M) (y : UInt64) (h0 : (Y.env true κ).O y) (h1 : ¬ CcW (Y.fs true) y) (h2 : ¬ (S gc).W true y) : M y.toNat = M0 y.toNat :=
+  (h rfl).2.2 y fun hr => by
     have nc : ∀ j, ¬ CcW (Y.fs j) y := fun j hj => h2 ⟨.inr ⟨j, hj⟩, h1⟩
     rcases hr.or with hr | hr
     · exact O_iff.mp (Lay.env_O.mp h0) hr
@@ -137,6 +146,18 @@ theorem enter_ok {M : Nat → UInt8} (h : (S gc).Q true M) : Entry.Fresh (S gc) 
       · rcases hr.or with hr | hr
         · exact nc true (cc_iff.mpr hr)
         · exact h2 (S_ok.VW (vs_vr hr))
+theorem enter_w {M : Nat → UInt8} (h : (S gc).Q true M) {a : UInt64} {n : Nat} {v : UInt64} (g : good a n v = true) : Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M a n v :=
+  (w_ g).keepO (enter_off h)
+/-- The closure in `*co-fns*`. -/
+theorem enter_elt {M : Nat → UInt8} (h : (S gc).Q true M) : readZ M 0x34000018 8 = 0x34001009 :=
+  (readZ_congr fun i hi => (h rfl).2.2 _ ((ve_in ⟨i, hi, rfl⟩).apart (by decide +kernel))).trans (show readZ M0 0x34000018 8 = 0x34001009 by decide +kernel)
+
+/-- **Whenever the coroutine is entered, its memory is as it was made**, off the words of a switch. -/
+theorem enter_ok {M : Nat → UInt8} (h : (S gc).Q true M) : Entry.Fresh (S gc) true bc κ M ∧ Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M 2 0x30000031 0x34000009 (64 * 256 + 0x32) := by
+  have hO := enter_off (κ := κ) h
+  have h := (h rfl).2.2
+  have a1 : apart vb (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) = true := by decide +kernel
+  have hz : ∀ y, Zb keys bc y → M y.toNat = M0 y.toNat := fun y hy => h y ((zb_in hy).apart a1)
   have k : ∀ {a n v}, Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M0 a n v → Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M a n v := fun h => h.keepO hO
   have kg : ∀ {o x c v}, Gvc (Y.env true κ) ((S gc).W true) (gp true) (Y.fs true) M0 o x c v → Gvc (Y.env true κ) ((S gc).W true) (gp true) (Y.fs true) M o x c v := fun h =>
     ⟨⟨k h.cell.at_, h.cell.nn, h.cell.tag, k h.cell.car⟩, k h.val, h.nu⟩

@@ -129,6 +129,9 @@ def gp (j : Bool) : Gp := { md := if j then 2 else 0, cv := 0x20000009, c1 := 0x
 /-- Where `*co-value*`'s bucket is. -/
 def bk : UInt64 := 0x50100089 + shlW (kvMix &&& (shlW (shrW 0x100032 8) 1 - 2)) 2 + 7
 
+/-- The address of the user's function, and its closure's environment. -/
+def codeW : UInt64 := 0x9103
+def envW : UInt64 := 86
 /-- The words of memory that are not 0: address, value. -/
 def ws : List (Nat × Nat) :=
   [(0x10000DB8, 1), (0x10000FF8, 1), (0x10000FA0, 0x20000009), (0x20000000, 0x4000 * 256 + 0x32), (0x20000009 + 3191, 0x30000001), (0x20000009 + 3207, 0x30000011),
@@ -148,6 +151,8 @@ def ws : List (Nat × Nat) :=
    -- `*handler-clusters*` and `*co-fns*`: cells, cache, buckets; the vector
    (0x30000020, 496030038), (0x30000028, 0xDEAD0001), (0x30000030, 705815946), (0x30000038, 0x34000009), (0x20000009 + 2767, 0x30000021), (0x20000009 + 3199, 0x30000031),
    (0x501070e8, 0x51000031), (0x50107a88, 0x51000041), (0x51000030, 0x30000021), (0x51000038, 0xDEAD0001), (0x51000040, 0x30000031), (0x51000048, 0xDEAD0001), (0x34000000, 64 * 256 + 0x32),
+   -- the coroutine's element: a closure, its code (the word `codeW`) and its environment
+   (0x34000018, 0x34001009), (0x34001000, 2 * 256 + 82), (0x34001010, codeW.toNat), (0x34001018, envW.toNat),
    -- `*per-computation-specials*`: cell, cache, bucket
    (0x30000040, 830243598), (0x30000048, 0xDEAD0001), (0x20000009 + 2711, 0x30000041), (0x50103c50, 0x51000051), (0x51000050, 0x30000041), (0x51000058, 0xDEAD0001),
    -- the other specials' buckets, empty

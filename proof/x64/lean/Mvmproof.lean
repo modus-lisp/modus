@@ -94,4 +94,8 @@ import Mvmproof.Proofs.CoVal
 import Mvmproof.Proofs.CoEnt
 import Mvmproof.Proofs.CoEx
 import Mvmproof.Proofs.CoMidEx
+import Mvmproof.Proofs.CoCons
+import Mvmproof.Proofs.CoFrame
+import Mvmproof.Proofs.CoRunP
+import Mvmproof.Proofs.CoRun
 import Mvmproof.Proofs.CoRunEx

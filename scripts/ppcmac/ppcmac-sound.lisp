@@ -121,26 +121,41 @@
   (snd-le! (snd-dma) (+ (* #x8000 #x10000) #x8000)) ; RUN
   (setq *snd-running* t))
 
+(defvar *snd-pumping* nil "True while a thread is in SOUND-PUMP.")
+
 (defun sound-pump ()
   "Refill the played (empty) slots while the source has samples; the number
    refilled.  A channel that had stopped is woken, and counted an underrun if
-   it stopped with the source still playing."
-  (if (not *snd-running*)
+   it stopped with the source still playing.  One thread at a time: SOUND-TONE's
+   caller can lose its time slice in here, and the desk's turn then filled the
+   same slot again, and a slot was skipped."
+  (if (or (not *snd-running*) *snd-pumping*)    ; no safepoint from here to the SETQ
       0
       (let ((n 0) (dry *snd-dry*))
-        (loop while (and (< n +snd-periods+) *sound-source* (snd-empty-p *snd-next*))
-              do (let ((c (snd-slot *snd-next*)))
-                   (when (snd-fill *snd-next*)
-                     (snd-le! (+ c 12) 0)
-                     (snd-le! c +snd-period-bytes+)          ; OUTPUT_MORE
-                     (setq *snd-next* (mod (1+ *snd-next*) +snd-periods+))
-                     (incf n))))
-        ;; stopped on a slot that now has a period: wake it (it fetches that
-        ;; slot again)
-        (when (and (not (logtest (snd-le (+ (snd-dma) 4)) #x0400))
-                   (not (snd-empty-p (snd-stalled-slot))))
-          (unless dry (incf *snd-underruns*))
-          (snd-le! (snd-dma) (+ (* #x1000 #x10000) #x1000)))     ; WAKE
+        (setq *snd-pumping* t)
+        (unwind-protect
+             (progn
+               ;; Stopped on an empty slot: the ring is played out, so empty the rest and fill from
+               ;; there.  A slot filled out of turn otherwise stays so: the refill waits behind it,
+               ;; and on every lap the channel plays it early and stops at the hole after it.
+               (when (and *sound-source* (not (logtest (snd-le (+ (snd-dma) 4)) #x0400))
+                          (snd-empty-p (snd-stalled-slot)))
+                 (setq *snd-next* (snd-stalled-slot))
+                 (snd-write-ring))
+               (loop while (and (< n +snd-periods+) *sound-source* (snd-empty-p *snd-next*))
+                     do (let ((c (snd-slot *snd-next*)))
+                          (when (snd-fill *snd-next*)
+                            (snd-le! (+ c 12) 0)
+                            (snd-le! c +snd-period-bytes+)          ; OUTPUT_MORE
+                            (setq *snd-next* (mod (1+ *snd-next*) +snd-periods+))
+                            (incf n))))
+               ;; stopped on a slot that now has a period: wake it (it fetches that
+               ;; slot again)
+               (when (and (not (logtest (snd-le (+ (snd-dma) 4)) #x0400))
+                          (not (snd-empty-p (snd-stalled-slot))))
+                 (unless dry (incf *snd-underruns*))
+                 (snd-le! (snd-dma) (+ (* #x1000 #x10000) #x1000))))     ; WAKE
+          (setq *snd-pumping* nil))
         n)))
 
 (defun snd-stalled-slot ()

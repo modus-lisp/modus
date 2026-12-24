@@ -69,6 +69,10 @@
      '(3.141590118408203d0 3.14159 402.12353515625d0 12345.0))
 (ops "shifts" (list (a1 3) (a1 70) (a2 3) (a3 5 3) (a3 40 -3) (a3 -40 -3) (a3 -1 -61) (a3 3 61) (a5 5 3) (a5 1 30) (a6 40 3) (a6 1000000000 30))
      '(8 1180591620717411303424 8 40 5 -5 -1 6917529027641081856 40 1073741824 5 0))
+(defun leave-1 (b) (list b (return-from leave-1 3)))
+(defun leave-2 (b) (flet ((f () (rem b (identity (return-from f 4))))) (list (f) (f) b)))
+(ops "a return among a call's arguments" (list (leave-1 1) (leave-2 2))
+     '(3 (4 4 2)))
 
 (format t "~&RUNTIME-OPS ~:[FAIL~;PASS~]~%" (zerop *bad*))
 #+modus (sb-ext:exit :code (if (zerop *bad*) 0 1) :abort t)

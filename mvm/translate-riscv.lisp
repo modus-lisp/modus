@@ -1388,12 +1388,9 @@
    frame, then the frame popped.  NOT s8/s9/s10 (VA, VL, NIL): global state, never saved by
    the prologue -- see RV-EMIT-EPILOGUE.  This reloaded all three from those never-written
    slots once, i.e. rolled the allocation pointer back to whatever stale word sat there.
-   A frame too big for 12-bit sp offsets first points sp at its save area, as the epilogue
-   does."
-  (let ((total-frame (+ *rv-locals-bytes* 112)))
-    (when (> total-frame 2048)
-      (setq total-frame 112)
-      (rv-emit-addi buf +rv-sp+ +rv-fp+ -112))
+   Through fp, as the epilogue does."
+  (let ((total-frame 112))
+    (rv-emit-addi buf +rv-sp+ +rv-fp+ -112)
     (rv-emit-load-word buf +rv-ra+  +rv-sp+ (- total-frame 8))
     (rv-emit-load-word buf +rv-fp+  +rv-sp+ (- total-frame 16))
     (rv-emit-load-word buf +rv-s1+  +rv-sp+ (- total-frame 24))
@@ -3927,12 +3924,13 @@
 
 (defun rv-emit-epilogue (buf frame-size)
   "Emit a RISC-V function epilogue. Restores callee-saved registers and returns.
-   A frame too big for 12-bit sp offsets (see rv-emit-prologue) first points
-   sp at its 112-byte save area, which sits at fp-112."
-  (let ((total-frame (+ frame-size 112)))
-    (when (> total-frame 2048)
-      (setq total-frame 112)
-      (rv-emit-addi buf +rv-sp+ +rv-fp+ -112))
+   It first points sp at the 112-byte save area, which sits at fp-112 (see
+   rv-emit-prologue).  FROM FP, NEVER FROM SP: a RETURN-FROM among a call's
+   arguments, (list b (return-from f 0)), leaves with those already evaluated
+   still pushed, and restoring sp-relative then returned through them."
+  (declare (ignore frame-size))
+  (let ((total-frame 112))
+    (rv-emit-addi buf +rv-sp+ +rv-fp+ -112)
     ;; Restore callee-saved registers
     (rv-emit-load-word buf +rv-ra+  +rv-sp+ (- total-frame 8))
     (rv-emit-load-word buf +rv-fp+  +rv-sp+ (- total-frame 16))

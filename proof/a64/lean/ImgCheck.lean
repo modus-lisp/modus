@@ -369,7 +369,7 @@ def want (n : Nat) (x : Ins) : List UInt32 :=
 def xName : XOp → String
   | .skip _ => "skip" | .tls _ => "tls" | .lic .. => "lic" | .logi .. => "logi" | .poll _ => "poll" | .chk .. => "chk"
   | .u8ref .. => "u8ref" | .u8set .. => "u8set" | .arith .. => "arith" | .mulc .. => "mulc" | .addi .. => "addi"
-  | .sapAddr .. => "sapaddr" | .f32ref .. => "f32ref" | .f32set .. => "f32set" | .dsb => "dsb" | .iflush => "iflush" | .safe _ => "safe"
+  | .sapAddr .. => "sapaddr" | .f32ref .. => "f32ref" | .f32set .. => "f32set" | .dsb => "dsb" | .iflush => "iflush" | .safe _ => "safe" | .constV .. => "constv"
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 

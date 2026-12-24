@@ -175,7 +175,7 @@ theorem CInv.x {C : Cache} {B : Act} {K : Nat → Bool} {o : XOp} (h : CInv C B 
     cases o with
     | tls o => cases o <;> first | rfl | (simp only [stepX, stepT, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)])
     | skip _ | poll _ | dsb | iflush | u8set _ _ _ | f32set _ _ _ => rfl
-    | lic _ _ _ | logi _ _ _ _ | chk _ _ _ _ _ | u8ref _ _ _ | arith _ _ _ _ | mulc _ _ _ _ | addi _ _ _ | sapAddr _ _ | f32ref _ _ _ | safe _ => simp only [stepX, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)]
+    | lic _ _ _ | logi _ _ _ _ | chk _ _ _ _ _ | u8ref _ _ _ | arith _ _ _ _ | mulc _ _ _ _ | addi _ _ _ | sapAddr _ _ | f32ref _ _ _ | safe _ | constV _ _ _ => simp only [stepX, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)]
   cases hd : o.dst with
   | none =>
     intro e he x hx

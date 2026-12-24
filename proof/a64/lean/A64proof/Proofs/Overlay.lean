@@ -73,7 +73,7 @@ theorem stepX_ov {fs : UInt64} {o : XOp} (hu : ∀ v ∈ o.uses, H v = false) (h
   | _ =>
     simp only [XOp.uses, XOp.dst, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, false_imp_iff, implies_true,
         Option.some.injEq, forall_eq', reduceCtorEq] at hu hd
-    simp only [stepX, u8a, f32a, ov_reg, hu, hd, ov_set, ov_mem, ov_clobber] <;> rfl
+    simp only [stepX, u8a, f32a, cvA, ov_reg, hu, hd, ov_set, ov_mem, ov_clobber] <;> rfl
 
 theorem stepLane_ov {o : LaneOp} (hu : ∀ v ∈ o.uses, H v = false) : stepLane (ovB H r sl B) o = (stepLane B o).map (ovB H r sl) := by
   cases o <;> simp only [LaneOp.uses, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hu <;>

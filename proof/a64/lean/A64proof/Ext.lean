@@ -26,6 +26,8 @@ case for all of them, so another opcode costs its row in these tables and its le
 * `tls (.xchg ..)`: `atomic-xchg`;
 * `sapAddr`, `f32ref`, `f32set`;
 * `dsb` (`trap #x0302`) and `iflush` (`#x0533`, `%JIT-ICACHE-FLUSH`): the machine has no caches and one CPU, so they do nothing in it;
+* `constV`: `li-const` in code made at run time: the constant is read from a vector the collector knows, whose tagged address is in the word at `r`.  Both are
+  the program's memory, so a collection that moves the constants changes what is loaded;
 * `safe`: `%GC-SAFE-ENTER` and `%GC-SAFE-LEAVE` (`#x0542`, `#x0543`), when no stop-the-world is armed.
 -/
 
@@ -73,6 +75,7 @@ inductive XOp where
   | dsb
   | iflush
   | safe (out : Bool)
+  | constV (d : Nat) (r : UInt64) (i : Nat)
   deriving Inhabited
 
 instance (r : Nat) : Decidable (okReg r) := by unfold okReg; infer_instance
@@ -98,6 +101,7 @@ def XOp.ok : XOp → Prop
   | .mulc d a b off => okReg d ∧ okReg a ∧ okReg b ∧ r19' off
   | .addi d a _ => okReg d ∧ okReg a
   | .dsb | .iflush | .safe _ => True
+  | .constV d _ i => okReg d ∧ i < 2 ^ 21
 
 instance (o : XOp) : Decidable o.ok := by
   cases o with
@@ -133,6 +137,9 @@ def stwA : UInt64 := 0x10000DA8
 def stwB (s : S) : UInt64 := readZ s.mem stwA 8
 def armA (s : S) : UInt64 := stwB s + 0x13050
 
+/-- Where element `i` of the vector of constants is. -/
+def cvA (s : S) (r : UInt64) (i : Nat) : UInt64 := readZ s.mem r 8 + UInt64.ofNat (8 * i + 7)
+
 /-- The bytes it reads or writes: address, count. -/
 def XOp.span (fs : UInt64) (s : S) : XOp → UInt64 × Nat
   | .tls o => o.span fs (cpuB fs s) s
@@ -141,12 +148,14 @@ def XOp.span (fs : UInt64) (s : S) : XOp → UInt64 × Nat
   | .poll _ => (stopFlag, 4)
   | .safe _ => if stwB s = 0 then (0, 0) else (armA s, 8)
   | .u8ref _ a i | .u8set a i _ => (u8a s a i, 1)
+  | .constV _ r i => (cvA s r i, 8)
   | _ => (0, 0)
 
 /-- The bytes it reads to know where that is. -/
 def XOp.base (fs : UInt64) : XOp → UInt64 × Nat
   | .tls (.cpuRef ..) | .tls (.cpuSet ..) => (fs + cpuA, 8)
   | .safe _ => (stwA, 8)
+  | .constV _ r _ => (r, 8)
   | _ => (0, 0)
 
 /-- When it goes the way the spec has. -/
@@ -181,6 +190,7 @@ def stepX (fs : UInt64) (s : S) : XOp → S
   | .iflush => s.clobber
   -- VR is NIL
   | .safe _ => (s.set 16 (s.reg 19)).clobber
+  | .constV d r i => (s.set d (readZ s.mem (cvA s r i) 8)).clobber
 
 /-- The meaning of `mul`, `div` and `mod` is mvmproof's. -/
 theorem stepX_arith {fs : UInt64} {s : S} {k : ArK} {d a b : Nat} (h : XOp.pre s (.arith k d a b)) :
@@ -192,7 +202,7 @@ theorem stepX_arith {fs : UInt64} {s : S} {k : ArK} {d a b : Nat} (h : XOp.pre s
 def XOp.dst : XOp → Option Nat
   | .tls (.getNargs d) | .tls (.load d _ _) | .lic d _ _ | .logi _ d _ _ | .chk _ d _ _ _ | .u8ref d _ _
   | .arith _ d _ _ | .mulc d _ _ _ | .addi d _ _
-  | .tls (.cpuRef d _) | .tls (.xchg d _ _) | .sapAddr d _ | .f32ref d _ _ => some d
+  | .tls (.cpuRef d _) | .tls (.xchg d _ _) | .sapAddr d _ | .f32ref d _ _ | .constV d _ _ => some d
   | .safe _ => some 16
   | _ => none
 
@@ -274,7 +284,12 @@ def winT (off : Nat) : List UInt32 := [eAddImm 17 18 off, eMrsTp 9, eAddReg 17 1
 /-- Xr = the address of the CPU's words -/
 def cpuT (r : Nat) : List UInt32 := [eMovz r 0xFFE8 0, eMovk r 0x1000 1, eMrsTp 9, eAddReg r r 9, eLdr r r 0]
 
+/-- `ADD Xp, Xp, #hi, LSL 12` for an index past 4095 -/
+def cvHi (p i : Nat) : List UInt32 := if 4095 < i then [eAddImm12 p p (i / 4096 * 8)] else []
+
 def emitX : XOp → List UInt32
+  | .constV d r i => (loadImm (dregS 16 d) r.toNat ++ (eLdr (dregS 16 d) (dregS 16 d) 0 :: eAddImm (dregS 16 d) (dregS 16 d) 7 ::
+      (cvHi (dregS 16 d) i ++ [eLdr (dregS 16 d) (dregS 16 d) (i % 4096 * 8)]))) ++ stored 16 d
   | .skip b => if b then [eDmb] else []
   | .tls (.setNargs n) => eMovz 16 n 0 :: (winT 0x150 ++ [eStur 2 16 17 0])
   | .tls (.setMv n) => eMovz 16 (2 * n) 0 :: (winT 0x90 ++ [eStr 16 17 0])

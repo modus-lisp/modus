@@ -188,4 +188,51 @@ theorem xchg_ok {d a v : Nat} (hd : okReg d) (ha : okReg a) (hv : okReg v) : Imp
   obtain ⟨W, F⟩ := h (readZ B.s.mem (B.s.reg a) 8) (by rw [e]; exact b4)
   exact R3.wrh hd W (flagsOk_keep rfl rfl F R3.flags) rfl rfl
 
+theorem seg_cvHi {p i : Nat} (hp : p < 27) (hi : i < 2 ^ 21) : Seg (cvHi p i) (fun m m' =>
+    m'.reg p = m.reg p + UInt64.ofNat (i / 4096 * 8 * 4096) ∧ (∀ q, q ≠ p → m'.reg q = m.reg q) ∧ m'.mem = m.mem ∧ m'.sp = m.sp) := by
+  unfold cvHi
+  split
+  · refine (seg_w (dec_addImm12 (by omega) (by omega) (by omega))).mono fun m m' e => ?_
+    rw [ex_addI (by omega) (by omega)] at e; subst e
+    exact ⟨by simp [A.put, upd], fun q h => by simp [A.put, upd, h], rfl, rfl⟩
+  · refine seg_nil.mono fun m m' e => ?_
+    subst e
+    rw [show i / 4096 * 8 * 4096 = 0 by omega]
+    exact ⟨(UInt64.add_zero _).symm, fun _ _ => rfl, rfl, rfl⟩
+
+theorem cv_sum (v : UInt64) {i : Nat} (hi : i < 2 ^ 21) :
+    v + UInt64.ofNat 7 + UInt64.ofNat (i / 4096 * 8 * 4096) + UInt64.ofNat (i % 4096 * 8) = v + UInt64.ofNat (8 * i + 7) := by
+  rw [UInt64.add_assoc, UInt64.add_assoc, ← UInt64.ofNat_add, ← UInt64.ofNat_add]
+  congr 2; omega
+
+/-- A constant through the vector. -/
+theorem constV_ok {d i : Nat} {r : UInt64} (hd : okReg d) (hi : i < 2 ^ 21) : ImplX (.constV d r i) := by
+  refine ImplX.of ?_
+  have hl := dregS_lt (Or.inl rfl) d
+  have hl' : dregS 16 d < 27 := (dst_ok (Or.inl rfl) d).1
+  refine dst_arm (Or.inl rfl) hd rfl ((seg_loadImm hl' r.toNat_lt).seq
+    (seg_cons (dec_ldr (t := dregS 16 d) (n := dregS 16 d) (off := 0) (by omega) (by omega) (by decide) (by decide)) <|
+     seg_cons (dec_addImm (d := dregS 16 d) (n := dregS 16 d) (i := 7) (by omega) (by omega) (by decide)) <|
+     (seg_cvHi hl' hi).seq (seg_w (dec_ldr (t := dregS 16 d) (n := dregS 16 d) (off := i % 4096 * 8) (by omega) (by omega) (by omega) (by omega))))) ?_
+  rintro c K B m m' hp ⟨m1, ⟨a1, a2, a3, _⟩, m2, ⟨b1, b2, b3, b4⟩, e⟩
+  have hb := hp.rep.readO (a := r) (w := 8) hp.base
+  have hr := hp.rep.readO (a := cvA B.s r i) (w := 8) hp.span
+  rw [ex_ldr hl hl, ex_addI hl hl] at b1 b2 b3 b4
+  have r1 : m1.reg (dregS 16 d) + UInt64.ofNat 0 = r := by
+    rw [a1]; simp only [upd, if_true]; rw [UInt64.ofNat_toNat, show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero]
+  have v : m2.reg (dregS 16 d) + UInt64.ofNat (i % 4096 * 8) = cvA B.s r i := by
+    have w : read64 m1.mem r = readZ B.s.mem r 8 := by rw [a2, ← readZ_8, hb]
+    have g : ((m1.put (dregS 16 d) (read64 m1.mem (m1.reg (dregS 16 d) + UInt64.ofNat 0))).reg (dregS 16 d)) = readZ B.s.mem r 8 := by
+      rw [r1, w]; exact if_pos rfl
+    rw [b1, show ∀ (x : A) (w : UInt64), (x.put (dregS 16 d) w).reg (dregS 16 d) = w from fun _ _ => if_pos rfl, g]
+    exact cv_sum _ hi
+  rw [ex_ldr hl hl, v, b3] at e
+  subst e
+  refine ⟨readZ B.s.mem (cvA B.s r i) 8, ⟨?_, fun q h1 h2 => ?_, b3.trans a2, b4.trans a3⟩, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
+  · simp only [A.put, upd, if_true]
+    show read64 m1.mem _ = _
+    rw [a2, ← readZ_8, hr]
+  · simp only [A.put, upd, if_neg h2]
+    rw [b2 q h2]; simp only [A.put, upd, if_neg h2]; rw [a1]; simp [upd, h2]
+
 end A64proof

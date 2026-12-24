@@ -206,6 +206,7 @@ theorem emitX_ok {o : XOp} (ho : o.ok) : ImplX o := by
     | cpuSet off v => exact cpuSet_ok ho.1 ho.2.1 ho.2.2
     | xchg d a v => exact xchg_ok ho.1 ho.2.1 ho.2.2
   | lic d w four => exact lic_ok ho.1 ho.2
+  | constV d r i => exact constV_ok ho.1 ho.2
   | logi k d a w => exact logi_ok ho.1 ho.2
   | poll off => exact poll_ok ho
   | chk sub d a b off => exact chk_ok ho.1 ho.2.1 ho.2.2.1 ho.2.2.2

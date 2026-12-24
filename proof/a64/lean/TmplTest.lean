@@ -389,6 +389,7 @@ def xOp (name : String) (a : List Nat) : Option XOp :=
   | "xchk", [sub, d, x, y] => some (.chk (sub = 1) d x y 0)
   | "xu8ref", [d, r, i] => some (.u8ref d r i)
   | "xu8set", [r, i, v] => some (.u8set r i v)
+  | "xconstv", [d, r, i] => some (.constV d (UInt64.ofNat r) i)
   | "xcpuref", [d, k] => some (.tls (.cpuRef d k))
   | "xcpuset", [k, v] => some (.tls (.cpuSet k v))
   | "xxchg", [d, r, v] => some (.tls (.xchg d r v))

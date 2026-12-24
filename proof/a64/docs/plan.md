@@ -407,7 +407,7 @@ Done 2026-12-24.  119 commits newer than 10d157ca.  For the hosted CLI the trans
    V9-V13's registers it does not name.  A slot's store or load is a `mov`, and so is an argument past the fourth on entry.
 2. **Calls through linkage cells**: `adrp x16; ldr x16,[x16,#lo12]; blr x16` for a function outside the module.  Proved: `Ins.callC a` calls what the cell at `a` holds then;
    the rules `callInd…` take it and `call-ind` alike (`Late`).
-3. **Constants through a vector** the collector knows (`*aarch64-jit-constvec-root*`), not in the words.
+3. **Constants through a vector** the collector knows (`*aarch64-jit-constvec-root*`), not in the words.  Proved: `XOp.constV`.
 4. **Addresses filled in after the page is there**: `fn-addr` with four half-words, `adrp` to the layout's addresses, and the `GENERIC-` functions and the handler
    routines by address.  No call pad.
 

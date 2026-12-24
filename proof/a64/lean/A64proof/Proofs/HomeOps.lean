@@ -66,7 +66,7 @@ theorem span_ov {o : XOp} {fs : UInt64} (hu : ∀ v ∈ o.uses, H v = false) : o
     simp only [XOp.uses, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, false_imp_iff, implies_true] at hu
     first
       | rfl
-      | simp only [XOp.span, u8a, f32a, ov_reg, hu]
+      | simp only [XOp.span, u8a, f32a, cvA, ov_mem, ov_reg, hu]
 
 theorem preX_ov {o : XOp} (hu : ∀ v ∈ o.uses, H v = false) : o.pre (ov H r s) = o.pre s := by
   cases o with

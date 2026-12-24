@@ -313,6 +313,14 @@
                   (dolist (h hs) (setf (svref *a64-homes* (car h)) (a64-phys-reg (cdr h))))
                   (out 'fhenter (list* n np (loop for h in hs append (list (car h) (cdr h))))
                        (tmpl +op-trap+ (list (encode-frame-enter np n)))))))))))
+;; translation at run time: a constant through the vector (*AARCH64-JIT-CONSTVEC-ROOT*).  xconstv: Vd, the root's address, the index.
+    (when (want 'xconstv)
+      (let ((*aarch64-jit-mode* t) (*aarch64-jit-constvec-p* t) (*aarch64-li-const-patches* nil) (*aarch64-li-constvec-max* -1))
+        (dolist (root '(#x10000FD0 #x10000000 #x7F0000012348 #x8))
+          (let ((*aarch64-jit-constvec-root* root))
+            (dolist (d *regs*)
+              (dolist (i '(0 1 2 7 255 511 512 4094 4095 4096 4097 8191 8192 12345 65535 1048576 2097151))
+                (out 'xconstv (list d (conv-real root) i) (tmpl +op-li-const+ (list d i)))))))))
 ;; translation at run time: a call through a linkage cell.  fcallc: slots, the call's address, the cell's.  The translator leaves the page
 ;; and the offset open; mvm-eval.lisp's own %JIT-WRITE-CALL-ADRP, read from its file, fills them in here as it does in a page.
     (when (want 'fcallc)

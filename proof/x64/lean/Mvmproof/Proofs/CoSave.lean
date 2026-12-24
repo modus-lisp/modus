@@ -40,7 +40,6 @@ def saveFillS : Summ := { saveS with n := 2, need := 6000 }
 def lf : List (Nat × Summ) := [(gvSave, saveS)]
 def fillR : Summ := sym_lit% Sy.summ [] (sumOf lf) gvSaveFillF 2 3000 [false, true]
 def fillR2 : Summ := sym_lit% Sy.summ [] (sumOf lf) gvSaveFillF 2 3000 [false, false, true]
---CUT
 section
 variable (E : Env) (gc : Bool) (W : UInt64 → Prop) (G : Gc) (p : Gp) (q : Sk) (fs : UInt64) (M : Nat → UInt8)
 

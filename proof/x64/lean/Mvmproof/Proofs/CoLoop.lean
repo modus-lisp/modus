@@ -96,9 +96,6 @@ theorem unbinds_go (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns
       (cx.keep fun y a b => m1 y a fun h => b (BsF.zw cx.bs h)) t1 f1
     exact ⟨A2, K2, f2, s1.trans s2, t2, fun y a b => (m2 y a b).trans (m1 y a b), fun R h => r1 R (r2 R h)⟩
 
-/-- The instructions of the rows. -/
-def rowsP : List (Nat × List Ins) := saves.flatMap saveP ++ (binds.flatMap (bindP dynbindC) ++ unbinds.flatMap (bindP dynunbindC))
-
 /-- **The saves.** -/
 theorem save_all (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hr : Holds F rowsP) (H : Fns P) (hb : BFns P) (hz : 8000 ≤ z) {A : Act} {K : Nat → Bool} {sg : Nat → UInt64}
     (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (sk : Sks keys E W A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem []) (h : Fr A K 116 0 sg va vl) (hs : Nils sg) :

@@ -1,6 +1,6 @@
 import Mvmproof.Proofs.CoStk
 import Mvmproof.Proofs.CoStart
-import Mvmproof.CoRowsBody
+import Mvmproof.CoRowsIns
 
 /-!
 # The bindings of `%co-entry`
@@ -10,17 +10,6 @@ one lemma for each kind says what a row does.
 -/
 namespace Mvmproof.Co.Entry
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind
-
-/-- The instructions of a save on a coroutine's way. -/
-def saveP (r : Row) : List (Nat × List Ins) := [
-  (r.p0, [.fr (.slotRef 4 r.cell), .br (.bnull 4) r.p1]),
-  (r.p1, [.op (.li 4 536877936), .op (.shr 4 4 1), .op (.load 5 4 2), .op (.cmpImm 5 0), .br .beq r.x, .op (.li 4 536877152), .op (.shr 4 4 1), .tls (.load 5 4 3), .op (.cmpImm 5 0), .br .bne r.p2]),
-  (r.p2, [.op (.li 0 r.key), .op (.li 1 r.cs), .tls (.setNargs 2), .call gvSaveFill, .op (.mov 4 16), .fr (.slotSet r.val 4)])]
-/-- The instructions of a binding (`g` `%dynbind-c`) or an unbinding (`%dynunbind-c`). -/
-def bindP (g : Nat) (r : Row) : List (Nat × List Ins) := [
-  (r.p0, [.op (.li 16 536877760), .op (.shr 16 16 1), .op (.load 16 16 0), .op (.shl 16 16 1), .op (.cmpImm 16 0), .br .bne r.x, .fr (.slotRef 16 r.cell), .br (.bnull 16) r.p1]),
-  (r.p1, [.op (.li 16 536877936), .op (.shr 16 16 1), .op (.load 16 16 2), .op (.shl 16 16 1), .op (.cmpImm 16 0), .br .bne r.p2]),
-  (r.p2, [.op (.li 0 r.key), .fr (.slotRef 1 r.val), .op (.li 2 r.cs), .tls (.setNargs 3), .call g])]
 
 /-- What is known at a row: VA, VL and NIL, the first `k` slots (variables 100 on), `m` pushed words (variables 400 on). -/
 def syF (k m : Nat) : Sy where
@@ -51,5 +40,4 @@ theorem rowS : ∀ r ∈ saves, Says (runS r) 0 (r.p2 + 6) ((syF r.val 0).sl.set
 theorem rowB : ∀ r ∈ binds, Says (runB r) 0 (r.p2 + 5) (syF 172 0).sl (dynbindS.m.sub1 [.k r.key, .x (100 + r.val)] (.mem 0)) (csB r [st0 (.mem 0), .inv 1 (.mem 0) (.k 0), .inv 2 (.mem 0) (.k 0)]) ∧
   r.val < 172 ∧ r.cell < 172 := by decide +kernel
 theorem rowU : ∀ r ∈ unbinds, Says (runU r) 6 (r.p2 + 5) (syF 172 0).sl dynunbindS.m (csB r [st0 (.mem 0), st4 (.mem 0), st5 (.mem 0)]) ∧ r.val < 172 ∧ r.cell < 172 := by decide +kernel
---CUT
 end Mvmproof.Co.Entry

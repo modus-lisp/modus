@@ -34,7 +34,6 @@ def dynunbindR : Summ := sym_lit% Sy.summ [] (sumOf lu) dynunbindF 2 3000 [true,
 def dynunbindR2 : Summ := sym_lit% Sy.summ [] (sumOf lu) dynunbindF 2 3000 [true, true, true, false, false, false, false]
 def dynunbindCR : Summ := sym_lit% Sy.summ [] (sumOf [(dynunbind, dynunbindS)]) dynunbindCF 3 3000 [false, false, true]
 def dynunbindCR2 : Summ := sym_lit% Sy.summ [] (sumOf [(dynunbind, dynunbindS)]) dynunbindCF 3 3000 [false, true]
---CUT
 section
 variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {b : Bp} {fs : UInt64} {M : Nat → UInt8} {P : Prog}
 

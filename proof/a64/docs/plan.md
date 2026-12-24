@@ -297,7 +297,17 @@ What the theorems need of the rest of the system:
 - Only offsets below 32,768 that are multiples of 8 (`XOp.ok`); the CLI has no other.
 - `ldaxr` and `stlxr` are a load and a store that succeeds.
 
-## 15. Next
+## 15. An instance
+
+`Proofs/Instance.lean`: a program of three functions, a machine state, a process and a run that meet every hypothesis of
+`function_returns`, so `demo_runs` has none left.  It was wanted because mvmproof once had a theorem whose layout hypothesis nothing could
+meet, and only an instance showed it.  The program calls, pushes and pops, keeps a word in a frame slot, stores and loads, writes a
+character, arms a handler and is brought back to it by a callee's longjmp.  The 194 words are laid out by the same templates and pass
+`placedB` in the kernel.  Run on the machine model by evaluation, apart from the proof, they do the same: 186 instructions, 126 in x0
+and in the cell, one `write` of "*".  The instance has no card table and no bitmaps, so it says nothing of the `Env.Ok` clauses about those;
+`function_throws` and `function_exits` have the same hypotheses but for the run's end.
+
+## 16. Next
 
 The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
 
@@ -307,9 +317,6 @@ The version stays as it is (modus 10d157ca and the two fixes) until this descrip
 3. 76 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
 4. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
 5. The shared-store guard's routine, for more than one thread.
-6. A concrete instance of `function_returns`: a small program, a machine state and a run that meet every hypothesis (`Placed`, `Entry`, `Win`,
-   `Env`), proved in Lean.  It shows that the hypotheses can hold together.  (mvmproof had a theorem whose layout hypothesis could not be met;
-   only an instance showed it.)
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

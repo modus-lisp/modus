@@ -6,6 +6,7 @@ import A64proof.Proofs.Ext
 import A64proof.Proofs.Small
 import A64proof.Proofs.Cache
 import A64proof.Proofs.Call
+import A64proof.Proofs.Instance
 import A64proof.Proofs.Cold
 import A64proof.Handler
 import A64proof.Proofs.Win

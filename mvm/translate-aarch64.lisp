@@ -3823,6 +3823,8 @@
     (79 . 17)    ; getcwd
     (104 . 176)  ; getgid
     (74 . 82)    ; fsync (net/hosted-storage's %SYS-FSYNC was signalfd4 here)
+    (75 . 83)    ; fdatasync (was vmsplice)
+    (77 . 46)    ; ftruncate (was tee, which answered 0 and changed nothing)
     ;; A worker's stack guard and alternate signal stack (net/hosted-sync,
     ;; %THR-SLOT-STACK / %THR-SIGALTSTACK).
     (10 . 226)   ; mprotect
@@ -4153,8 +4155,12 @@
                 (cond
                   (*aarch64-linux-mode*
                    ;; Linux userspace: write 1 byte to fd=1 via write(2).
-                   ;; V0 holds the tagged char code.  Save the char to a
-                   ;; scratch byte slot (0x100001F0), then syscall.
+                   ;; V0 holds the tagged char code.  The byte goes in the
+                   ;; spare word of the frame A64-SAVE-LOCAL-SCRATCH pushed
+                   ;; around this arm ([sp+24]), so each thread has its own.
+                   ;; It was the one global byte 0x100001F0: a thread that
+                   ;; stored its character between another's store and write
+                   ;; replaced it.
                    ;; Result discarded.  Caller-saved regs x0/x1/x2 are
                    ;; clobbered — translator already treats them as
                    ;; scratch around any function call boundary, and
@@ -4163,19 +4169,17 @@
                    ;; (li dest 0), so no live value needs preserving.
                    ;;
                    ;;   asr x16, x0, #1      ; x16 = untagged char
-                   ;;   load x17, 0x100001F0
-                   ;;   strb w16, [x17]      ; store byte
-                   ;;   mov x0, #1            ; fd=1
-                   ;;   mov x1, x17          ; buf addr
+                   ;;   strb w16, [sp, #24]  ; store byte
+                   ;;   mov x0, #1           ; fd=1
+                   ;;   add x1, sp, #24      ; buf addr
                    ;;   mov x2, #1           ; count
                    ;;   mov x8, #64          ; write
                    ;;   svc #0
                    (a64-asr-imm buf +a64-x16+ +a64-x0+ 1)
-                   (a64-load-conv-addr buf +a64-x17+ #x100001F0)
-                   ;; strb w16, [x17] — encoding 0x39000000 | (0 << 10) | (17 << 5) | 16
-                   (a64-emit buf (logior #x39000000 (ash 17 5) 16))
+                   ;; strb w16, [sp, #24] — encoding 0x39000000 | (24 << 10) | (31 << 5) | 16
+                   (a64-emit buf (logior #x39000000 (ash 24 10) (ash 31 5) 16))
                    (a64-load-imm64 buf +a64-x0+ 1)
-                   (a64-mov-reg buf +a64-x1+ +a64-x17+)
+                   (a64-add-imm buf +a64-x1+ +a64-sp+ 24)
                    (a64-load-imm64 buf +a64-x2+ 1)
                    (a64-load-imm64 buf +a64-x8+ 64)
                    (a64-svc buf 0))     ; SVC #0

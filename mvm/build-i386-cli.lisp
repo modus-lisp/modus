@@ -219,6 +219,10 @@
 ;; getcwd(2) is syscall 183 here (cl-fileio's %sys-getcwd asks this).
 (defun %sys-getcwd-nr () 183)
 (defun %sys-read-nr () 3)
+;; net/hosted-storage.lisp's fsync, fdatasync and ftruncate.
+(defun %sys-fsync-nr () 118)
+(defun %sys-fdatasync-nr () 148)
+(defun %sys-ftruncate-nr () 93)
 (defun %u8-vector-data-offset () -5)
 (defun %sys-unlink (path-str)
   (%string-to-cstr path-str *cstr-scratch*)

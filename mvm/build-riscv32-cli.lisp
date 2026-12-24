@@ -53,6 +53,10 @@
 ;;; cstr at #x10001000 (rename uses +2048), the 4 KB I/O page at #x10002000.
 (defvar *cli-arch-io-scratch-source* "  (setq *cstr-scratch* #x10001000)
   (setq *io-buf-addr*  #x10002000)
+  ;; The block layer's own 64 KiB at 0x0FC00000 is not mapped here: it shares the I/O buffer,
+  ;; which it never holds across another call.
+  (setq *block-scratch* #x10002000)
+  (setq *block-scratch-max* 4096)
   (setq *scratch-mmapped* t)
 ")
 
@@ -108,6 +112,10 @@
 ;; getcwd(2) is syscall 17 here (cl-fileio's %sys-getcwd asks this).
 (defun %sys-getcwd-nr () 17)
 (defun %sys-read-nr () 63)
+;; net/hosted-storage.lisp's fsync, fdatasync and ftruncate.
+(defun %sys-fsync-nr () 82)
+(defun %sys-fdatasync-nr () 83)
+(defun %sys-ftruncate-nr () 46)
 (defun %u8-vector-data-offset () -5)
 (defun %sys-read-raw (fd buf-addr count) (syscall3 63 fd buf-addr count))
 (defun %sys-write-raw (fd buf-addr count) (syscall3 64 fd buf-addr count))

@@ -189,6 +189,10 @@
 ;; The syscall path libraries look up by name (MODUS:%GC-SAFE-BLOCK-6; natrium maps its secret arena
 ;; through it).  net/hosted-sync.lisp's also lets other threads collect meanwhile; there are none here.
 (defun %gc-safe-block-6 (n a b c d) (syscall6 n a b c d 0 0))
+;; net/hosted-storage.lisp's fsync, fdatasync and ftruncate.
+(defun %sys-fsync-nr () 82)
+(defun %sys-fdatasync-nr () 83)
+(defun %sys-ftruncate-nr () 46)
 (defun %u8-vector-data-offset () -1)
 (defun %sys-read-raw (fd buf-addr count) (syscall3 63 fd buf-addr count))
 (defun %sys-write-raw (fd buf-addr count) (syscall3 64 fd buf-addr count))

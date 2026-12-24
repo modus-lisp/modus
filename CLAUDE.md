@@ -2529,9 +2529,9 @@ I?" has one answer while any child is reading it.  The child acks **before**
 running the body: the ack means "I have read my slot".
 
 **Order inside the trampoline is load-bearing:** the per-thread window FIRST
-(until it returns, the thread's values and handler frames are still the
-spawner's — cloned without `CLONE_SETTLS`), then per-CPU block and CPU id, then
-the closure.
+(the clone stub starts the child on the window its spawner prepared; with none
+prepared the thread's values and handler frames are the spawner's until this
+returns), then per-CPU block and CPU id, then the closure.
 
 The 16 per-CPU blocks and the thread table live in the thread page, grown 8 KB →
 336 KB; nothing at a lower offset moved.  The actor band only ever had room for

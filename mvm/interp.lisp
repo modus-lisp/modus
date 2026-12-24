@@ -316,7 +316,8 @@
          ;; nor for a non-kernel symbol named like a kernel function:
          ;; it is its own symbol, never the kernel's (cl-eval.lisp)
          (not (and (fboundp '%shadows-cl-name-p)
-                   (let ((s (find-symbol (subseq name cut) (subseq name 0 (- cut 2)))))
+                   (let* ((kp (%find-package-internal (subseq name 0 (- cut 2))))
+                          (s (and kp (find-symbol (subseq name cut) kp))))
                      (and s (funcall '%shadows-cl-name-p s)))))
          (let ((nm (subseq name cut)))
            (unless (and (not (%kernel-home-pkg-name-p (subseq name 0 (- cut 2))))
@@ -357,7 +358,7 @@
         (setq cut i) (return))
       (setq i (+ i 1)))
     (when (and cut (> cut 0) (< (+ cut 2) n))
-      (let* ((pkg (find-package (subseq name 0 cut)))
+      (let* ((pkg (%find-package-internal (subseq name 0 cut)))
              (sym (and pkg (find-symbol (subseq name (+ cut 2)) pkg)))
              (fn (and sym (fboundp sym) (not (macro-function sym)) (not (special-operator-p sym))
                       (symbol-function sym))))
@@ -1603,7 +1604,7 @@
              (p1 (and (not p2) (position (code-char 58) name)))
              (pkg-name (cond (p2 (subseq name 0 p2)) (p1 (subseq name 0 p1)) (t nil)))
              (sym-name (cond (p2 (subseq name (+ p2 2))) (p1 (subseq name (+ p1 1))) (t name)))
-             (pkg (if pkg-name (find-package pkg-name) *package*)))
+             (pkg (if pkg-name (%find-package-internal pkg-name) *package*)))
         (or u (and pkg (find-symbol sym-name pkg)) name))))
 
 (defun %mmap-exec-page-1 (n) (%mmap-exec-page n))
@@ -3033,7 +3034,7 @@
                  ;; which would re-overflow the quotient/remainder word).
                  (let ((a (svref regs va)) (b (svref regs vb)))
                    (when (and (integerp b) (zerop b))
-                     (error "MVM: division by zero at PC ~D" (1- pc)))
+                     (error (quote division-by-zero) :operation (quote truncate) :operands (list a b)))
                    (setf (svref regs vd) (truncate a b)))
                  (setf pc npc3)))))
 

@@ -11,7 +11,7 @@
 ;;;; function do exactly such stores into main's binding log (prelude, THE MAIN
 ;;;; THREAD'S BINDING STACK: next-free at +0xC50, depth at +0xC58), so
 ;;;; ansi-test MISC.367 below left the log's next-free and depth holding
-;;;; 0x10010C50 and 0x10010C58, and the next collection's root scan walked
+;;;; 0x10020C50 and 0x10020C58, and the next collection's root scan walked
 ;;;; ~134 M entries off the end of the BSS ("memory fault inside a garbage
 ;;;; collection ... address #x20000008"; the acceptance gate's shard 31).
 (defvar *fails* 0)
@@ -23,11 +23,11 @@
 (defun log-top ()
   "Main's binding log as (next-free depth) raw words, or NIL with no log."
   (unless (eql (modus-int::mem-ref #x10000D60 :u32) 0)
-    (list (modus-int::mem-ref #x10010C50 :u32) (modus-int::mem-ref #x10010C58 :u32))))
+    (list (modus-int::mem-ref #x10020C50 :u32) (modus-int::mem-ref #x10020C58 :u32))))
 
 (defun log-consistent-p (top)
-  ;; next-free (tagged) = entries base 0x10011000 + 16 x depth
-  (= (first top) (+ #x20022000 (* 16 (second top)))))
+  ;; next-free (tagged) = entries base 0x10021000 + 16 x depth
+  (= (first top) (+ #x20042000 (* 16 (second top)))))
 
 ;; ansi-test MISC.367 (misc/misc.lsp), its declarations dropped
 (defparameter *misc-367*

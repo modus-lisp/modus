@@ -202,10 +202,13 @@
     ;; :PAGED :LZ4: a MODUS.BIN packed by vessel tools/palm/palm-pack.lisp keeps its code LZ4-
     ;; compressed in RAM and pages it into a cache (7.3 MB, not the core image's 14.7, which still
     ;; boots as is, and is where the core is saved from).  :PTWIN-VA: #x0E700000 is the UDC here.
+    ;; :FIQ-RX (UART-VA RING-VA): the radio's HWUART, drained by FIQ (OS timer match 3) into a ring
+    ;; in RAM's top megabyte -- see EMIT-RX-DRAIN.
     (:palmte2    :v7 nil :ram-pa #xA0000000 :uart-pa #x40100000 :uart :pxa
                   :clock (:oscr #x40A00010 12 900 #x40900000) :jit-area (#x01000000 #x00800000)
                   :ram-top-reserve #x100000 :boot-marks :pxa-lcd :palm-return t :no-net-block t
                   :paged :lz4 :ptwin-va #x0ED00000 :fatal-fb #x0E000000
+                  :fiq-rx (#x0EA00000 #x0E0D0000)
                   :low-maps ((#x0E000000 :ram-top) (#x0E100000 #x44000000) (#x0E200000 #x40E00000)
                              (#x0E300000 #x40100000) (#x0E400000 #x40500000) (#x0E500000 #x41300000)
                              (#x0E600000 #x41100000) (#x0E700000 #x40600000)
@@ -677,12 +680,18 @@
               (msg-abort (lbl)) (msg-undef (lbl)) (hex (lbl)) (puts (lbl)) (die (lbl))
               (show (lbl)) (row (lbl)) (whys '())
               (fb (arm32-cl-board :fatal-fb))
+              (rx (arm32-cl-board :fiq-rx))
               (uart (arm32-cl-uart-va)))
           (flet ((sample-unmask ()
-                   ;; :FATAL-FB boards, the sampler on (vars +192): back with FIQ unmasked
+                   ;; :FATAL-FB boards, the sampler on (vars +192) or the radio's ring (vars +200,
+                   ;; :FIQ-RX): back with FIQ unmasked
                    (when fb
                      (imm +arm-r7+ (+ +arm32-cl-vars-va+ 192))
                      (arm32-ldr buf +arm-r7+ +arm-r7+ 0)
+                     (when rx
+                       (imm +arm-r6+ (+ +arm32-cl-vars-va+ 200))
+                       (arm32-ldr buf +arm-r6+ +arm-r6+ 0)
+                       (arm32-orr buf +arm-r7+ +arm-r7+ +arm-r6+))
                      (arm32-cmp-imm buf +arm-r7+ 0 0)
                      (w #x114F7000)                                     ; MRSNE r7, SPSR
                      (w #x13C77040)                                     ; BICNE r7, r7, #F
@@ -691,6 +700,56 @@
                    ;; a label that sets r10 = N (why the abort is fatal) and goes to BAD
                    (or (cdr (assoc n whys))
                        (let ((l (lbl))) (push (cons n l) whys) l)))
+                 (emit-rx-drain (next)
+                   ;; THE RADIO'S RING (:FIQ-RX, armed from Lisp: vessel kernel/palm/palm-bt.lisp
+                   ;; BT-RING-START, with vars +200 set): on OS timer match 3, routed to FIQ, what
+                   ;; the HWUART holds goes into the ring -- +0 head (written here only), +4 tail
+                   ;; (Lisp's), +8 FIQs, +12 times it was full, bytes from +#x100, #x8000 of them
+                   ;; (one always empty) -- and OSMR3 = OSCR + 4 ms again.  A full ring leaves the
+                   ;; rest in the FIFO: the UART's flow control (AFE) then holds the radio, as it
+                   ;; did when nothing read it.  So whatever the core does -- seconds of TLS
+                   ;; arithmetic, a page decoded, a collection -- the radio is read.  FIQ's own
+                   ;; r8-r13 only; any other FIQ goes on to NEXT (the sampler).
+                   (let ((top (lbl)) (full (lbl)) (done (lbl)))
+                     (imm +arm-r8+ #x0E800000)                          ; the OS timer
+                     (arm32-ldr buf +arm-r9+ +arm-r8+ #x14)             ; OSSR
+                     (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r9+ 0 8 :s 1)
+                     (bc +arm-cc-eq+ next)
+                     (imm +arm-r10+ (first rx))
+                     (imm +arm-r11+ (second rx))
+                     (arm32-ldr buf +arm-r12+ +arm-r11+ 0)              ; head
+                     (here top)
+                     (arm32-ldr buf +arm-r9+ +arm-r10+ #x14)            ; LSR
+                     (arm32-dp-imm buf +arm-dp-tst+ 0 +arm-r9+ 0 1 :s 1) ; DR
+                     (bc +arm-cc-eq+ done)
+                     (arm32-add-imm buf +arm-r9+ +arm-r12+ 0 1)
+                     (arm32-lsl-imm buf +arm-r9+ +arm-r9+ 17)
+                     (arm32-lsr-imm buf +arm-r9+ +arm-r9+ 17)           ; next = head+1 mod #x8000
+                     (arm32-ldr buf +arm-r8+ +arm-r11+ 4)               ; tail
+                     (arm32-cmp buf +arm-r9+ +arm-r8+)
+                     (bc +arm-cc-eq+ full)
+                     (arm32-ldr buf +arm-r8+ +arm-r10+ 0)               ; RBR
+                     (arm32-add buf +arm-sp+ +arm-r11+ +arm-r12+)    ; r13_fiq: an address, not a stack
+                     (arm32-strb buf +arm-r8+ +arm-sp+ #x100)
+                     (arm32-mov buf +arm-r12+ +arm-r9+)
+                     (arm32-b buf top)
+                     (here full)
+                     (arm32-ldr buf +arm-r8+ +arm-r11+ 12)
+                     (arm32-add-imm buf +arm-r8+ +arm-r8+ 0 1)
+                     (arm32-str buf +arm-r8+ +arm-r11+ 12)
+                     (here done)
+                     (arm32-str buf +arm-r12+ +arm-r11+ 0)
+                     (arm32-ldr buf +arm-r8+ +arm-r11+ 8)
+                     (arm32-add-imm buf +arm-r8+ +arm-r8+ 0 1)
+                     (arm32-str buf +arm-r8+ +arm-r11+ 8)
+                     (imm +arm-r8+ #x0E800000)
+                     (arm32-ldr buf +arm-r9+ +arm-r8+ #x10)             ; OSCR
+                     (imm +arm-r10+ 14746)                              ; 4 ms of 3.6864 MHz
+                     (arm32-add buf +arm-r9+ +arm-r9+ +arm-r10+)
+                     (arm32-str buf +arm-r9+ +arm-r8+ #x0C)             ; OSMR3
+                     (arm32-mov-imm buf +arm-r9+ 0 8)
+                     (arm32-str buf +arm-r9+ +arm-r8+ #x14)             ; OSSR: M3 cleared
+                     (w #xE25EF004)))                                   ; SUBS pc, lr, #4
                  (emit-sampler ()
                    ;; THE SAMPLER (FIQ: OS timer match 2, routed to FIQ, armed from Lisp with vars
                    ;; +192 set, which has the pager return with FIQ unmasked): the interrupted pc
@@ -1075,7 +1134,12 @@
             (loop for l in vec-entries for k in '(0 2 5 6 7)
                   do (here l)
                      (if (and fb (= k 7))
-                         (emit-sampler)
+                         (if rx
+                             (let ((smp (lbl)))
+                               (emit-rx-drain smp)
+                               (here smp)
+                               (emit-sampler))
+                             (emit-sampler))
                          (progn (arm32-mov buf +arm-r9+ +arm-lr+)
                                 (arm32-mov-imm buf +arm-r10+ 0 (+ #x10 k))
                                 (arm32-b buf show))))

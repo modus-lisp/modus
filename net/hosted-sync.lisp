@@ -236,13 +236,13 @@
 ;;; has to have happened before the first MULTIPLE-VALUE-BIND (which happens
 ;;; during boot, well before any of this code could run).
 ;;;
-;;; A WORKER THREAD INSTALLS ITS OWN AND MUST DO IT FIRST.  It is born with
-;;; the parent's FS base (clone is issued without CLONE_SETTLS), i.e. sharing
-;;; the main thread's window, so every instruction it executes before
-;;; %TLS-INSTALL is still racing the main thread's values and handler frames.
-;;; That window is a handful of instructions and it is stated rather than
-;;; hidden: put %TLS-INSTALL first in a thread body, ahead of the per-CPU and
-;;; region setup, because those allocate nothing but they do return values.
+;;; A WORKER THREAD INSTALLS ITS OWN AND MUST DO IT FIRST.  It is born on the
+;;; base its spawner prepared (%TLS-PREPARE-BLOCK, the word at 0x10005020), or,
+;;; when that word is 0, on the PARENT'S: then every instruction it executes
+;;; before %TLS-INSTALL races the parent's values and handler frames.  Both
+;;; spawners prepare one.  Still, put %TLS-INSTALL first in a thread body,
+;;; ahead of the per-CPU and region setup, because those allocate nothing but
+;;; they do return values.
 
 (defun %tls-self-base ()
   "This thread's segment base as the EXACT machine word, read from the self
@@ -376,6 +376,29 @@
           (%gc-write64 (+ b #x5630) 0)
           (%gc-write64 (+ b #xC30) delta)
           delta))))
+
+;;; THE TWO-THREAD PATH'S CHILD IS BORN ON ITS OWN WINDOW TOO, as %MAKE-NATIVE-THREAD's
+;;; is.  A last-defun-wins override of net/hosted-actors-post.lisp's definition, here
+;;; because %TLS-PREPARE-BLOCK is.  Without it the child's first calls, up to its
+;;; %TLS-INSTALL or %HA-PERCPU-INIT-CPU, stored their argument counts in the SPAWNER's
+;;; nargs slot between the spawner's store and its callee's read.  Once every image
+;;; function read its count (3587e5da) the spawner signalled PROGRAM-ERROR out of the
+;;; middle of the selftest, with a carved region still its active heap, and died of that
+;;; anywhere later: a SIGSEGV, an exhausted stack, garbage in the loader.
+(defun %ha-spawn-t2 (entry)
+  "clone(2) thread 2 running ENTRY, a raw native entry address, on window block 1.
+   Returns the child TID, or 0 if the stack could not be mapped.  The TID word at
+   thread-block +0x88 is the join: see net/hosted-actors-post.lisp."
+  (let ((stk (%ha-thread-stack))
+        (tb (%ha-thread-block)))
+    (if (zerop stk)
+        0
+        (progn
+          ;; the clone stub reads the child's base from here.  Left in place:
+          ;; AArch64's child reads it after it is born, this path has no
+          ;; acknowledgement to wait for, and both spawners store their own first
+          (%gc-write64 (%conv-addr #x10005020) (%tls-prepare-block 1))
+          (%spawn-thread entry (+ stk *ha-t2-stack-size*) (+ tb #x88))))))
 
 (defun %tls-installed-p ()
   "1 when this thread has its own window, 0 when it is still using the
@@ -1194,7 +1217,7 @@
       (loop
         (when (%sched-stop-p) (return 0))
         (let ((m (if (zerop mode) (receive) (try-receive))))
-          (if (zerop m)
+          (if (eql m 0)
               (yield)
               (progn
                 (if (consp m) 0 (%gc-write64 (+ s #x220)
@@ -1960,8 +1983,8 @@ Stopping.
 ;;; THE MAIN THREAD'S BINDING STACK (mvm/prelude.lisp has the design)
 ;;; ============================================================
 ;;;
-;;; 24 KB of hosted BSS, outside every heap -- x86-64 #x10010000, AArch64
-;;; #x10020000 (the layout's :MAIN-DYNB, hosted-layout-env.lisp): the block
+;;; 24 KB of hosted BSS, outside every heap -- #x10020000 (on AArch64 the
+;;; layout's :MAIN-DYNB, hosted-layout-env.lisp): the block
 ;;; page (only its +0xC50..+0xE7F is used, the same offsets a worker's window
 ;;; block has), a 16 KB extension stack at +0x1000 (960 entries; its top 1 KB is
 ;;; the index cache, as a worker's) and a 4 KB wide filter at +0x5000.
@@ -1989,12 +2012,12 @@ Stopping.
             (and off (> (length off) 0) (not (string= off "0"))))
         1
         ;; A FIXED address, not a mapping: the compiler inlines log mode's
-        ;; push and pop against it (%MLOG-PUSH-FORM).  Hosted BSS: x86-64's
-        ;; #x10010000, or the layout's :MAIN-DYNB on AArch64 (#x10020000,
-        ;; hosted-layout-env.lisp), whose collector scans it too
+        ;; push and pop against it (%MLOG-PUSH-FORM).  Hosted BSS:
+        ;; #x10020000 on x86-64 and (the layout's :MAIN-DYNB,
+        ;; hosted-layout-env.lisp) on AArch64, whose collector scans it too
         ;; (EMIT-AARCH64-DYNBIND-ROOT-SCAN).  An AArch64 layout without the
         ;; key (macOS, a moved region) declines: main binds shallowly.
-        (let ((m (%conv-addr (%layout :main-dynb #x10010000))))
+        (let ((m (%conv-addr (%layout :main-dynb #x10020000))))
           (if (and (= (%layout-if :a64-threads 1 0) 1)
                    (eql (%layout :main-dynb 0) 0))
               1
@@ -2424,7 +2447,7 @@ Stopping.
         (%gc-write64 (+ me #x78) 4)
         ;; 4. a global of my own, written and read back
         (set-symbol-value (%tl-global-hash slot i) (* i 3))
-        (if (= (symbol-value (%tl-global-hash slot i)) (* i 3))
+        (if (eql (modus.runtime::%gv-ref (%tl-global-hash slot i)) (* i 3))
             0 (%tl-bump me #x28))
         (%gc-write64 (+ me #x78) 5)
         ;; 5. a function under a FRESHLY CONSTRUCTED name in the shared
@@ -2467,9 +2490,9 @@ Stopping.
    yet."
   (let ((tb (%ha-thread-block))
         (ctl (%tl-ctl)))
-    ;; ITS OWN PER-THREAD WINDOW, FIRST.  Until this returns, this thread's
-    ;; multiple values and handler-case frames are the MAIN THREAD'S — it was
-    ;; cloned without CLONE_SETTLS, so it inherited FS base 0.  Everything
+    ;; ITS OWN PER-THREAD WINDOW, FIRST.  %HA-SPAWN-T2 prepared it and this
+    ;; thread was born on it; had it not, this thread's multiple values and
+    ;; handler-case frames would be its PARENT'S until this returns.  Everything
     ;; below returns values and arms handler-cases; none of it may do so into
     ;; somebody else's buffer.
     (%gc-write64 (+ ctl #x50) (%tls-install 1))
@@ -2674,8 +2697,8 @@ Stopping.
 ;;; thread's own region, counted.
 ;;;
 ;;; AND THE NEGATIVE CONTROL IS ONE WORD, IN THE SAME BINARY, ON THE SAME
-;;; WORKLOAD.  MODE 1 makes thread 2 SKIP %TLS-INSTALL, so it keeps the FS
-;;; base it was cloned with — base 0, the main thread's window.  That is this
+;;; WORKLOAD.  MODE 1 puts thread 2 back on FS base 0, the main thread's
+;;; window, before the workload.  That is this
 ;;; fix removed, exactly and only: the same code, the same collections, the
 ;;; same iteration count, one segment base not installed.  It lives in its own
 ;;; script (test/hosted-mv-handler-unsync.lisp) because a longjmp onto another
@@ -2797,6 +2820,10 @@ Stopping.
     (set-current-actor 0)
     (set-idle-flag 0)
     (%ha-thread-adopt-region (%gc-read64 (+ tb #x4D0)) (%gc-read64 (+ tb #x340)))
+    ;; THE CONTROL GOES BACK TO THE MAIN THREAD'S WINDOW, here and not by leaving
+    ;; %TLS-INSTALL out: the clone and %HA-PERCPU-INIT-CPU each give a thread its own
+    ;; now, and the control had been running with one -- clean every time.
+    (if (= (%gc-read64 (+ ctl #x10)) 1) (%arch-set-thread-delta 0) 0)
     (%gc-write64 (+ ctl #x28) 1)
     (%gc-write64 (+ ctl #x48) (%mvhc-barrier ctl 400000000))
     (%mvhc-run 1)
@@ -3234,8 +3261,8 @@ Stopping.
          (slot (%gc-read64 tt))
          (rec (%thr-rec slot)))
     ;; 1. ITS OWN WINDOW, BEFORE ANYTHING THAT RETURNS A VALUE OR ARMS A
-    ;;    HANDLER.  It was cloned without CLONE_SETTLS, so right now its
-    ;;    multiple values and handler frames are still the spawner's.
+    ;;    HANDLER.  The spawner prepared it and this thread was born on it (the
+    ;;    clone stub); had it not, they would still be the spawner's here.
     (%tls-install slot)
     (%gc-write64 (+ rec #x38) (%tls-self-base))
     ;; Its alternate signal stack, so that running off the end of this one

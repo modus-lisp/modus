@@ -24,10 +24,10 @@
 ;;;; ORDERING IS THE SAFETY ARGUMENT for turning it on at runtime:
 ;;;;   1. the main thread points GS at a real per-CPU block, stamps CPU 0;
 ;;;;   2. ONLY THEN is the mode word set;
-;;;;   3. clone is issued WITHOUT CLONE_SETTLS (that sets FS on x86-64, and this
-;;;;      is GS), so the new thread INHERITS the parent's GS base — the wrong
-;;;;      cell for a moment, but never an unmapped one — and it reads no region
-;;;;      until it has installed its own block and stamped CPU 1.
+;;;;   3. no clone flag sets GS (CLONE_SETTLS is FS on x86-64), so the new
+;;;;      thread INHERITS the parent's GS base — the wrong cell for a moment,
+;;;;      but never an unmapped one — and it reads no region until it has
+;;;;      installed its own block and stamped CPU 1.
 ;;;;
 ;;;; WHAT MAKES THE ISOLATION CLAIM A MEASUREMENT AND NOT A TAUTOLOGY:
 ;;;;

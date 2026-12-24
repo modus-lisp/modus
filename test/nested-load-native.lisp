@@ -1,0 +1,41 @@
+;;;; test/nested-load-native.lisp -- a file LOADed by a file: its functions are native before their
+;;;; first call, whoever called LOAD.  ./modus --script test/nested-load-native.lisp
+;;;; (No JIT in this image: nothing to check but the answers.)
+(defvar *fails* 0)
+(defun check (name ok) (format t "~&~:[FAIL~;ok  ~] ~a~%" ok name) (unless ok (incf *fails*)))
+(defvar *jit* (and (modus-int::%jit-enabled-p) (modus-int::%jit-active-p)
+                   (not (modus-int::%jit-first-call-p))))
+(defvar *dir* (format nil "/tmp/modus-nested-load-~a/" (get-universal-time)))
+(ensure-directories-exist *dir*)
+(defvar *seen* nil)
+(defun native-p (name) (or (not *jit*) (and (modus-int::%jit-fn-native-p name) t)))
+(defun put (name &rest forms)
+  (let ((f (concatenate 'string *dir* name)))
+    (with-open-file (s f :direction :output :if-exists :supersede)
+      (dolist (x forms) (format s "~s~%" x)))
+    f))
+
+(defvar *leaf* (put "leaf.lisp" '(defun nl-a (n) (let ((s 0)) (dotimes (i n s) (setq s (+ s i)))))
+                    '(defun nl-b (n) (nl-a n))
+                    '(push (list :leaf (native-p "NL-A") (native-p "NL-B") (nl-b 10)) *seen*)))
+(load *leaf*)
+(check "a form's LOAD" (equal (pop *seen*) '(:leaf t t 45)))
+
+(defvar *leaf2* (put "leaf2.lisp" '(defun nl-c (n) (* n 2)) '(push (list :leaf2 (native-p "NL-C") (nl-c 4)) *seen*)))
+(defvar *mid* (put "mid.lisp" '(defun nl-m (n) (1+ n)) `(dolist (f (list ,*leaf2*)) (load f))
+                   '(push (list :mid (native-p "NL-M") (nl-m 1)) *seen*)))
+(load *mid*)
+(check "a file that loads a file in a loop: the inner's, then its own" (equal *seen* '((:mid t 2) (:leaf2 t 8))))
+(setq *seen* nil)
+
+;; the file redefines the function that is loading it, which then goes on in its old code
+(defvar *redef* (put "redef.lisp" '(defun nl-r (f) (declare (ignore f)) :new) '(push (list (native-p "NL-R") (nl-r nil)) *seen*)))
+(eval '(defun nl-r (f) (let ((x (list 1 2 3))) (load f) (gc-now) (list :old x))))
+(defun gc-now () (dotimes (i 200) (make-array 10000)))
+(let ((r (nl-r *redef*)))
+  (check "a load that redefines its caller: the caller finishes" (equal r '(:old (1 2 3))))
+  (check "... and the new one is in place" (and (equal *seen* '((t :new))) (eq (nl-r nil) :new))))
+
+(dolist (f (list *leaf* *leaf2* *mid* *redef*)) (delete-file f))
+(format t "~&~:[~d FAILED~;ALL PASS~]~%" (zerop *fails*) *fails*)
+(unless (zerop *fails*) (sb-ext:exit :code 1))

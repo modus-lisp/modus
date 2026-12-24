@@ -1,0 +1,81 @@
+;;;; test/fp-across-calls.lisp -- float locals in registers survive the calls made while they are live.
+;;;;
+;;;;   IMAGE --non-interactive --load test/fp-across-calls.lisp       SHAPE=portable: the same in a pea's shape
+;;;;
+;;;; Every FP register is caller-saved, so the compiler puts FP-SPILL before a call and FP-RELOAD after it
+;;;; (compiler.lisp, FP LOCALS ACROSS CALLS).  Checked here: singles and doubles, every bit of them (signs,
+;;;; both halves, denormals), more locals than registers, arguments and the value of the call the spill
+;;;; surrounds (they share registers with it on x86-64), a collection during the call, a slow path taken in
+;;;; the middle of a loop, a throw past the scope, and LOG, whose fast path reads the spilled bits.
+
+(in-package :modus-int)
+(when (equal (%cli-getenv "SHAPE") "portable") (setq *mvm-portable-shape* t))
+(defvar *bad* 0)
+(defun check (name got want)
+  (unless (equalp got want) (setq *bad* (+ *bad* 1)) (format t "~&FAIL ~a: ~s, want ~s~%" name got want)))
+
+(defvar *calls* 0)
+(defun noisy (a b c d) (setq *calls* (+ *calls* 1)) (let ((x (* 1.5d0 a))) (declare (double-float x)) (make-array 10) (+ (truncate x) b c d)))
+
+(defun d-loop (n)
+  (declare (fixnum n))
+  (let ((x 1d0) (y -0.5d0) (k 0))
+    (declare (double-float x y))
+    (dotimes (i n) (setq k (+ k (noisy i 1 2 3))) (setq x (+ (* x 0.5d0) 1.25d0) y (- y x)))
+    (list x y k)))
+(defun s-loop (n)
+  (declare (fixnum n))
+  (let ((x 1f0) (y -0.5f0) (k 0))
+    (declare (single-float x y))
+    (dotimes (i n) (setq k (+ k (noisy i 1 2 3))) (setq x (+ (* x 0.5f0) 1.25f0) y (- y x)))
+    (list x y k)))
+(defun d-bits (v)
+  (declare (double-float v))
+  (let ((a (* v 1d0)) (b (- v))) (declare (double-float a b)) (noisy 1 2 3 4) (list a b)))
+(defun s-bits (v)
+  (declare (single-float v))
+  (let ((a (* v 1f0)) (b (- v))) (declare (single-float a b)) (noisy 1 2 3 4) (list a b)))
+(defun d-many (p)
+  (declare (double-float p))
+  (let* ((a (+ p 1d0)) (b (+ p 2d0)) (c (+ p 3d0)) (d (+ p 4d0)) (e (+ p 5d0)) (f (+ p 6d0)) (g (+ p 7d0))
+         (h (+ p 8d0)) (i (+ p 9d0)) (j (+ p 10d0)) (k (+ p 11d0)) (l (+ p 12d0)) (m (+ p 13d0)) (n (+ p 14d0)))
+    (declare (double-float a b c d e f g h i j k l m n))
+    (let ((r (noisy 7 8 9 10)))
+      (list r a b c d e f g h i j k l m n))))
+(defun d-gc (n)
+  (declare (fixnum n))
+  (let ((x 0.1d0) (keep (list 1 2)))
+    (declare (double-float x))
+    (dotimes (i n) (make-array 200) (when (= 0 (mod i 500)) (setq keep (cons i keep))) (setq x (+ x 0.25d0)))
+    (list x (length keep))))
+(defun d-slow (n)                       ; K leaves the fixnums in the middle of the loop
+  (declare (fixnum n))
+  (let ((x 0d0) (k (- most-positive-fixnum 3)))
+    (declare (double-float x))
+    (dotimes (i n) (setq k (+ k 1)) (setq x (+ x 1.5d0)))
+    (list x (- k most-positive-fixnum))))
+(defun d-throw (n)
+  (declare (fixnum n))
+  (let ((x 2d0)) (declare (double-float x)) (dotimes (i n x) (setq x (* x 1.5d0)) (when (> i 4) (throw 'out (list i x))))))
+(defun d-outer (n) (let ((z 3d0)) (declare (double-float z)) (let ((r (catch 'out (d-throw n)))) (setq z (+ z 1d0)) (list r z))))
+(defun d-log (x) (declare (double-float x)) (let ((y (* x 2d0)) (z (- x))) (declare (double-float y z)) (list (+ y (log x)) z)))
+(defun d-exp (x n) (declare (double-float x) (fixnum n)) (let ((s 0d0)) (declare (double-float s)) (dotimes (i n s) (setq s (+ s (exp (* x i)))))))
+
+(dotimes (round 3)
+  (check "double loop" (d-loop 5) '(2.453125d0 -11.546875d0 44))
+  (check "single loop" (s-loop 5) '(2.453125f0 -11.546875f0 44))
+  (dolist (v (list 0d0 1d0 -1d0 1.2345678901234567d0 -9.87654321d-300 1.7976931348623157d308 4.9406564584124654d-324 2.2250738585072014d-308 3.141592653589793d0))
+    (check "double bits" (d-bits v) (list v (- v))))
+  (dolist (v (list 0f0 1f0 -1f0 1.2345678f0 -9.876543f-30 3.4028235f38 1.1754944f-38))
+    (check "single bits" (s-bits v) (list v (- v))))
+  (check "many" (d-many 0.5d0) '(37 1.5d0 2.5d0 3.5d0 4.5d0 5.5d0 6.5d0 7.5d0 8.5d0 9.5d0 10.5d0 11.5d0 12.5d0 13.5d0 14.5d0))
+  (check "gc" (d-gc 40000) '(10000.1d0 82))
+  (check "slow path" (d-slow 8) '(12d0 5))
+  (check "throw" (d-outer 9) '((5 22.78125d0) 4d0))
+  (dolist (x '(1d0 2d0 3d0 0.1d0 1d-310 1d300))
+    (check "log" (d-log x) (list (+ (* x 2d0) (log x)) (- x))))
+  (check "exp" (< (abs (- (d-exp 0.5d0 4) 9.8486921695d0)) 1d-9) t))
+(check "calls" *calls* (* 3 (+ 5 5 9 7 1)))
+
+(format t "~&~a fp-across-calls: ~d bad~%" (if (= *bad* 0) "PASS" "FAIL") *bad*)
+(sb-ext:exit :code (if (= *bad* 0) 0 1) :abort t)

@@ -109,6 +109,11 @@
 ;; longjmp — same recoverability as Linux.  Code (image at 0x100000, can
 ;; grow to 0x0FE00000) stays executable.
 (defvar *x64-nx-data-enable* nil)
+;; (LO . HI): physical addresses, 2 MB aligned, left executable although they lie above
+;; 0x10000000 -- the runtime JIT's code arena.  Without it every page the JIT builds in a
+;; multiboot image faults on its first instruction, and the handler reports whatever
+;; condition was signalled last.  NIL emits nothing.
+(defvar *x64-nx-exec-range* nil)
 (defconstant +x64-kernel64-addr+    #x100100)     ; 64-bit entry point
 
 ;; Memory regions
@@ -336,6 +341,25 @@
           (mvm-emit-byte buf #x04)
           (mvm-emit-byte buf #xE2)        ; loop
           (mvm-emit-byte buf (logand #xFF (- loop-start (mvm-buffer-position buf) 1)))))
+    (when (and *x64-nx-data-enable* *x64-nx-exec-range*)
+      (let ((lo (car *x64-nx-exec-range*)) (hi (cdr *x64-nx-exec-range*)))
+        (unless (and (zerop (logand (logior lo hi) #x1FFFFF)) (< lo hi) (<= hi #x100000000))
+          (error "*X64-NX-EXEC-RANGE* is not a run of 2 MB pages below 4 GB: ~X" *x64-nx-exec-range*))
+        ;; mov edi, the first entry's high dword; mov ecx, pages
+        (mvm-emit-byte buf #xBF)
+        (mvm-emit-u32 buf (+ pml4-addr #x2004 (* 8 (ash lo -21))))
+        (mvm-emit-byte buf #xB9)
+        (mvm-emit-u32 buf (ash (- hi lo) -21))
+        ;; loop: mov dword [edi], 0; add edi, 8; loop
+        (let ((loop-start (mvm-buffer-position buf)))
+          (mvm-emit-byte buf #xC7)
+          (mvm-emit-byte buf #x07)
+          (mvm-emit-u32 buf 0)
+          (mvm-emit-byte buf #x83)
+          (mvm-emit-byte buf #xC7)
+          (mvm-emit-byte buf #x08)
+          (mvm-emit-byte buf #xE2)
+          (mvm-emit-byte buf (logand #xFF (- loop-start (mvm-buffer-position buf) 1))))))
 
     ;; Load CR3 with PML4
     (mvm-emit-byte buf #xB8)          ; mov eax, pml4

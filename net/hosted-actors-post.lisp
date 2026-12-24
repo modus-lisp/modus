@@ -338,6 +338,8 @@
             0
             (progn (setq *ha-t2-stack* p) p)))))
 
+;; net/hosted-sync.lisp: the child is born on its own per-thread window
+(declaim (overridable %ha-spawn-t2))
 (defun %ha-spawn-t2 (entry)
   "clone(2) thread 2 running ENTRY (a raw native entry address).  Returns the
    child TID, or 0 if the stack could not be mapped.
@@ -446,10 +448,10 @@
 ;;; ORDERING, which is the whole safety argument for turning it on at runtime:
 ;;;   1. this thread points GS at a real per-CPU block and stamps CPU 0 into it;
 ;;;   2. ONLY THEN is the mode word set;
-;;;   3. a new thread inherits the parent's GS base (clone is issued WITHOUT
-;;;      CLONE_SETTLS), so between the clone and its own arch_prctl it reads
-;;;      CPU 0's cell — the wrong cell, but never an unmapped one — and it does
-;;;      nothing that reads a region until it has stamped its own CPU id.
+;;;   3. a new thread inherits the parent's GS base (no clone flag sets it:
+;;;      CLONE_SETTLS is FS), so between the clone and its own arch_prctl it
+;;;      reads CPU 0's cell — the wrong cell, but never an unmapped one — and it
+;;;      does nothing that reads a region until it has stamped its own CPU id.
 
 (defun %ha-percpu-mode () (mem-ref #x10000FF8 :u32))
 
@@ -1424,7 +1426,7 @@
       (when (> i n) (return 0))
       (%ha-cpu-tick tb #x448)
       (let ((m (try-receive)))
-        (if (zerop m)
+        (if (eql m 0)
             (yield)
             (progn
               (if (= (%ha-msg-ok m i) 1) 0 (%ha-tb-bump tb #x488))
@@ -1463,7 +1465,7 @@
       (when (> i n) (return 0))
       (%ha-cpu-tick tb #x458)
       (let ((m (try-receive)))
-        (if (zerop m)
+        (if (eql m 0)
             (yield)
             (progn
               ;; ACTOR 3 CHECKS BUT DOES NOT FORCE, and that is a root-window

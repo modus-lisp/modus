@@ -138,18 +138,36 @@ chip_id/TCB against the VCEK, debug off, VMPL 0; plus MEASUREMENT == the builder
 `H`, REPORT_DATA == SHA-512(manifest), chip_id, reported TCB >= a minimum) and, independently,
 `test/snp/verify-report.py --host-data H --min-tcb T`.
 
-**What compiles is the builder's compiler.**  On a modus host `mvm-load` does not load `mvm/` or
-`boot/` (lib/load-mvm.lisp): the running image's compiler compiles the archive's source.  So an
-LTS builder's output for release N+1 equals SBCL's build of N+1 only while N+1's compiler (mvm/,
-boot/, the translators) emits what the builder's does.  Measured: the SNP builder at 2ac795c2 building
-modus 257d1314's linux-x64 gives 46,015,565 bytes (sha256 80b9a83c...) where SBCL's build of
-257d1314 is 45,973,613 (d6245a82..., the published one); the hosted builder CLI with the same
-compiler (6857f08e) building 257d1314 gives 80b9a83c too, and the published hosted builder of
-257d1314 gives d6245a82.  So both are reproducible and the difference is the compiler commits
-between them (the bare builder's own changes are not in mvm/ or boot/).  "Point 2" above (the LTS builder is one more
-Common Lisp to N+1's scripts) is therefore wrong as stated; until the builder compiles with the
-archive's compiler, a release's compiler must be its LTS builder's, and the manifest's `builder`
-line says which that was.
+**What compiles is the release's compiler (2026-12-23).**  Until fefe5ace, on a modus host
+`mvm-load` did not load `mvm/` or `boot/` (lib/load-mvm.lisp), so the running image's compiler
+compiled the archive's source and an LTS builder reproduced SBCL only for releases whose compiler
+was its own: the SNP builder at 2ac795c2 built modus 257d1314's linux-x64 as 80b9a83c... where SBCL
+(and the published 20261222) give d6245a82....  Now a builder runs a build script the way SBCL
+does, as a generic CL host that loads the tree's compiler from source
+(`%BUILDER-WITH-TREE-COMPILER`, mvm/builder.lisp; the hosted builder's `--script` and the bare
+builder's `%AB-RUN-BUILD` both go through it):
+
+- **A package overlay** (mvm/cl-packages.lisp, `%OVERLAY-START`): while it is on, a package the
+  tree makes is registered under an internal name (`%TREE%MODUS-INT`) and shown under its own, and
+  FIND-PACKAGE answers the tree's packages first, then the image's except its own `MODUS*` ones.
+  So the tree's MODUS-INT, MODUS.ASM, MODUS.MVM.X64 ... are new packages and new functions; the
+  image's evaluator, JIT and runtime keep running on theirs.  Function and global keys are made from
+  the INTERNAL names, so nothing collides; the image's internal lookups of a `PKG::NAME` key use
+  `%FIND-PACKAGE-INTERNAL`, which ignores the overlay.  A tree symbol never takes one of the image's
+  own macros (`%OVERLAY-SYM-P`: EMIT-BYTES is a function in the tree, a bootstrap macro here).
+- **No `:MODUS`, `:GENERA` or `:MODUS-*` on `*FEATURES*`**, so lib/load-mvm.lisp takes its `#-modus`
+  path, as under CCL: it loads mvm/, boot/ and the translators and calls the tree's own BUILD-IMAGE.
+- **`*JIT-HOT-ONLY*` NIL** for the build: every form the tree loads is native from its first call.
+- On the bare builder `(sb-ext:run-program "/bin/chmod" ...)` after the output is written is a no-op.
+
+`MODUS_BUILDER_COMPILER=own` keeps the old route (the image's compiler; right only when the trees'
+compilers match).  Measured, hosted builder from fefe5ace (`MODUS_SOURCE_COMMIT`, `MODUS_BUILD_ID`,
+`MODUS_FASL=0`), each output equal to SBCL's build of the same commit: 257d1314 linux-x64 d6245a82
+(177 s; SBCL 227 s; the old own-compiler route 322-352 s), windows-x64 2ea4b717 (179 s), linux-arm64
+686e0ece (206 s); c398bd4f linux-x64 e0805c29 (181 s); fefe5ace's own linux-x64 4ecffab6 (201 s).
+With hot-only JIT the same build took 1188 s.  The SNP builder from fefe5ace (measurement
+24d481bb...) built 257d1314's linux-x64 in a stage-0 guest as d6245a82 in 573 s, both report
+verifiers passing and the VMPCKs erased.
 
 ## The OVMF route, retired (last commit that has it: a0e9422f)
 

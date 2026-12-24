@@ -3315,10 +3315,11 @@
                     32768))
         ;; Where a byte vector's byte 0 sits relative to its tagged word: the
         ;; object tag is 9 and the payload follows a 16-byte header on a 64-bit
-        ;; target (+7) but a 4-byte header on i386 (+4 - 9 = -5).  TCP-RX-COPY's
-        ;; word copy writes there; a literal +7 put every i386 body 12 bytes
-        ;; late (and 12 bytes past the vector's end).
-        (format nil "~%(defun %u8-data-delta () ~D)~%" (if (or *cl-repl-i386-p* *cl-repl-ppcmac-p*) -5 7))
+        ;; target (+7) but a 4-byte header on a 32-bit one (+4 - 9 = -5).
+        ;; TCP-RX-COPY's word copy writes there; +7 put every i386 body, and
+        ;; until 2026-12-23 every arm32 one, 12 bytes late (and 12 bytes past
+        ;; the vector's end).
+        (format nil "~%(defun %u8-data-delta () ~D)~%" (if *cl-repl-32-p* -5 7))
         "
 (defun tcp-rx-copy (dest dest-off)
   (let ((buf (modus.net:nic-rx-buf)))
@@ -5821,6 +5822,12 @@
       (format t "~&;; DYN HEAP: sized at boot from ~X (the fixed layout when RAM there is short)~%"
               modus.mvm::*x64-dyn-heap-base*)))
   (setf modus.mvm::*x64-nx-data-enable* t)
+  ;; the JIT's arena is above the heap base too, and has to stay executable when the image
+  ;; boots by multiboot (UEFI keeps the firmware's page tables).  The builder's arena is
+  ;; below the no-execute line: nothing to emit, and its measured bytes stay as they are.
+  (when (and cl-user::*jit-on* (>= (cl-user::%x64-jit-arena-lo) #x10000000))
+    (setf modus.mvm::*x64-nx-exec-range*
+          (cons (cl-user::%x64-jit-arena-lo) (cl-user::%x64-jit-arena-hi))))
   (funcall (intern "INSTALL-X64-TRANSLATOR" "MODUS.MVM.X64"))
   (setf modus.mvm.x64::*x64-linux-mode* nil)
   (setf modus.mvm.x64::*x64-gc-enabled* t)

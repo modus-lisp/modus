@@ -1436,7 +1436,10 @@
   "Does this build make #x15 strings (and so emit their arms)?  The AOT build
    says so with *NARROW-LITERALS-P* and *STRING32-P*; in-image,
    %STRING32-STRINGS-P does (%NARROW-STRINGS-P unless a build overrides it)."
-  (if *mvm-eval-runtime-p* (%string32-strings-p) (and *narrow-literals-p* *string32-p*)))
+  (if *mvm-eval-runtime-p*
+      (or (%string32-strings-p)
+          (and (boundp '*mvm-portable-shape*) (symbol-value '*mvm-portable-shape*) (> (ct-fixnum-bits) 32)))
+      (and *narrow-literals-p* *string32-p*)))
 
 (defun %maybe-narrow (s)
   "A name key, narrow in-image (prelude.lisp %NARROW-COPY); the host build,
@@ -3632,6 +3635,14 @@
     ((:call :ret) '(() ()))
     (t :unknown)))
 
+(defun %rt-a64-p ()
+  "A run-time compile whose output is this aarch64 image's alone.  Not in the portable shape: a pea's 64-bit
+   layer is one for x86-64 and aarch64, so it takes none of the choices that hold only where the translator is
+   aarch64's (its dedicated local registers, immediate operations, VR free)."
+  (and *mvm-eval-runtime-p*
+       (not (and (boundp '*mvm-portable-shape*) (symbol-value '*mvm-portable-shape*)))
+       (boundp (quote *jit-target-arch*)) (eq (symbol-value (quote *jit-target-arch*)) :aarch64)))
+
 (defvar *irdf-wide* nil
   "Set by %IR-DATAFLOW (a SETQ): this compile is an aarch64 run-time one, where %IRA-SHAPE's
    float and lane entries -- read off the aarch64 translator -- hold.")
@@ -3832,8 +3843,7 @@
 (defun %ir-imm-ops-p ()
   (and (not (equal (%ira-env "MODUS_IR_IMM") "0"))
        (if *mvm-eval-runtime-p*
-           (and (boundp (quote *jit-target-arch*))
-                (eq (symbol-value (quote *jit-target-arch*)) :aarch64))
+           (%rt-a64-p)
            (and *compile-target* (eq (compile-target-name *compile-target*) :aarch64)))))
 
 (defun %ir-li-word (insn)
@@ -3876,8 +3886,7 @@
       ir
       (let ((v (coerce (if (%ir-imm-ops-p) (%ir-fold-immediates ir) ir) 'vector)))
         (setq *irdf-vr-is-v0* (%irdf-vr-is-v0-p))
-        (setq *irdf-wide* (and *mvm-eval-runtime-p* (boundp (quote *jit-target-arch*))
-                               (eq (symbol-value (quote *jit-target-arch*)) :aarch64)
+        (setq *irdf-wide* (and (%rt-a64-p)
                                (not (equal (%ira-env "MODUS_IRDF_WIDE") "0"))))
         (loop repeat 6
               do (multiple-value-bind (v1 c1) (%irdf-forward v)
@@ -4004,9 +4013,7 @@
 (defun %ira-enabled-p ()
   "Off by default until the web allocator replaces slot promotion (docs/ir-rework.md: on stave it
    changed ~900 functions and moved no measurement).  MODUS_IR_ALLOC=1 turns it on."
-  (and *mvm-eval-runtime-p*
-       (boundp (quote *jit-target-arch*)) (eq (symbol-value (quote *jit-target-arch*)) :aarch64)
-       (equal (%ira-env "MODUS_IR_ALLOC") "1")))
+  (and (%rt-a64-p) (equal (%ira-env "MODUS_IR_ALLOC") "1")))
 
 (defun %ira-trace (fmt &rest args)
   "MODUS_IR_ALLOC_TRACE=1: why each function was or was not changed, on *ERROR-OUTPUT*."
@@ -4883,10 +4890,15 @@
 
 (defun %fp-spill-capable-p ()
   "Scalar FP locals may live across calls (spilled around each one): a run-time
-   compile for aarch64.  Elsewhere a scope holding them must be call-free."
-  (and *mvm-eval-runtime-p*
-       (boundp (quote *jit-target-arch*))
-       (eq (symbol-value (quote *jit-target-arch*)) :aarch64)))
+   compile on a 64-bit image, whose translator (x86-64, aarch64) and interpreter have
+   FP-SPILL and FP-RELOAD.  Elsewhere a scope holding them must be call-free."
+  (and *mvm-eval-runtime-p* (> (ct-fixnum-bits) 32) (%runtime-fpd-p)))
+
+(defun %fp-spill-translated-p ()
+  "FP-SPILL and FP-RELOAD are translated here whatever the machine.  Every image lists the two opcodes, but
+   the x86-64 translators before this function know them only as a trap, so a pea's layer that uses them
+   names it in its :NEEDS (lib/pea.lisp)."
+  t)
 
 ;;; FP LOCALS ACROSS CALLS.  Every FP register is caller-saved, so a scope kept
 ;;; its float locals in them only when it called nothing at all -- and one call
@@ -5363,20 +5375,25 @@
 (defun ct-target-big-endian () (let ((c *compile-target*)) (if c (compile-target-big-endian c) +target-big-endian+)))
 (defun ct-target-soft-float () (let ((c *compile-target*)) (if c (compile-target-soft-float c) +target-soft-float+)))
 (defvar *mvm-portable-shape* nil
-  "T while compiling bytecode for a pea's portable 32-bit layer (lib/pea.lisp
-   PEA-MVM-LAYER).  The code must then mean the same on every image of its class
+  "T while compiling bytecode for a pea's portable layer (lib/pea.lisp
+   PEA-MVM-LAYER).  The 64-bit shape: %PORTABLE-64-P, %RT-A64-P.  The 32-bit one:  The code must then mean the same on every image of its class
    whatever the FPU and the byte order: float arithmetic is the boxed MVM float ops
    (:FADD ... :FSQRT), never %SF-* calls nor the unboxed FP-register trees, which a
    soft-float or a 32-bit native tier lacks (each image's interpreter runs them all,
    soft where it has no FPU); and a promoted :U32 access finds its halves through
    %TARGET-BIG-ENDIAN-P at run time.  FASL-PORTABLE-CLASS then leaves out
    :BIG-ENDIAN and :SOFT-FLOAT.")
+(defun %portable-64-p ()
+  "Compiling a pea's portable 64-bit layer?  One for x86-64 and aarch64: it has tail calls and an arm for each
+   packed vector and string kind, whichever of them this image makes itself."
+  (and *mvm-portable-shape* (> (ct-fixnum-bits) 32)))
 (defun %ct-soft-float-p ()
   "Lower float arithmetic to the %SF-* soft-float calls?"
   (and (not *mvm-portable-shape*) (eql (ct-target-soft-float) 1)))
 (defun %runtime-eval-fpd-p ()
-  "Runtime compile that may use the unboxed FP-register ops?"
-  (and *mvm-eval-runtime-p* (not *mvm-portable-shape*)))
+  "Runtime compile that may use the unboxed FP-register ops?  Not in the portable 32-bit shape, whose
+   images may lack them; x86-64 and aarch64 both have them (boxed, a float loop is 12x slower)."
+  (and *mvm-eval-runtime-p* (or (not *mvm-portable-shape*) (%portable-64-p))))
 (defun ct-has-fpd-p ()
   (and (not *mvm-portable-shape*)
        (let ((c *compile-target*)) (if c (compile-target-has-fpd c) *target-has-fpd-p*))))
@@ -6336,7 +6353,7 @@
                (when (cdr y) (setq stack (cons (cdr y) stack)))))))))
 
 (defun %tail-call-mark-p ()
-  (and *tail-calls* (ct-tail-calls-p)))
+  (and *tail-calls* (or (ct-tail-calls-p) (%portable-64-p))))
 
 (defun %self-tail-loop-body (name params body)
   "BODY of function NAME (PARAMS) with its self tail calls as a loop and its
@@ -6965,6 +6982,16 @@
 ;;; every compound form COMPILE-COMPOUND sees (a quarter of the 12% that name
 ;;; resolution was of compiling a DEFUN on the 68k).  Resolved once, here.
 (defvar *%shadows-cl-fn* nil)
+(defvar *%overlay-sym-fn* nil)
+(defun %overlay-op-p (op)
+  "(%OVERLAY-SYM-P OP) where the runtime has it (the builder image), else NIL."
+  (let ((f (and (boundp (quote *%overlay-sym-fn*)) *%overlay-sym-fn*)))
+    (unless f
+      (when (fboundp '%overlay-sym-p)
+        (setq f (symbol-function '%overlay-sym-p))
+        (setq *%overlay-sym-fn* f)))
+    (and f (symbolp op) (funcall f op) t)))
+
 (defun %shadows-cl-p (op)
   "(%SHADOWS-CL-NAME-P OP) where the runtime has it, else NIL."
   (let ((f (and (boundp '*%shadows-cl-fn*) *%shadows-cl-fn*)))
@@ -7457,7 +7484,12 @@
   (or (and *shadowing-macro-table* (symbolp op)
            (gethash op *shadowing-macro-table*))
       (and (%macro-name-confirmed-p op hash)
-           (let ((e (%macro-table-ref hash)))
+           (let ((e (if (%overlay-op-p op)
+                        ;; the builder's tree (cl-packages' package overlay): its
+                        ;; own DEFMACROs and MACROLETs, never this image's
+                        ;; bootstrap macros (EMIT-BYTES is a function there)
+                        (gethash hash *macro-table*)
+                        (%macro-table-ref hash))))
              (and e
                   (not (and (symbolp op) (%shadows-cl-p op)))
                   e)))))
@@ -8877,7 +8909,7 @@
           (let ((a (%mvm-gensym "FA")) (b (%mvm-gensym "FB"))
                 (q (%mvm-gensym "FQ")) (r (%mvm-gensym "FR")))
             `(let ((,a ,(cadr form)) (,b ,(caddr form)))
-               (if (and (fixnump ,a) (fixnump ,b))
+               (if ,(%inline-division-test a b (caddr form))
                    (multiple-value-bind (,q ,r) (%fixnum-truncate2 ,a ,b)
                      (if (and (not (eql ,r 0)) (if (< ,b 0) (> ,r 0) (< ,r 0)))
                          (values (- ,q 1) (+ ,r ,b))
@@ -8897,7 +8929,7 @@
              (let ((a (%mvm-gensym "CA")) (b (%mvm-gensym "CB"))
                    (q (%mvm-gensym "CQ")) (r (%mvm-gensym "CR")))
                `(let ((,a ,(cadr form)) (,b ,(caddr form)))
-                  (if (and (fixnump ,a) (fixnump ,b))
+                  (if ,(%inline-division-test a b (caddr form))
                       (multiple-value-bind (,q ,r) (%fixnum-truncate2 ,a ,b)
                         (if (and (not (eql ,r 0)) (if (< ,b 0) (< ,r 0) (> ,r 0)))
                             (values (+ ,q 1) (- ,r ,b))
@@ -12806,6 +12838,14 @@
               (or (integerp x) (and (or (and x (symbolp x)) (consp x)) (%expr-width x env)))
               (list 'logand x (- dv 1))))))
 
+(defun %inline-division-test (a b divisor)
+  "The test for dividing the values of the variables A and B with the machine's own divide: two
+   fixnums, and B not zero -- only x86 traps on that; Arm answers 0, RISC-V -1.  The generic
+   path signals it.  DIVISOR is B's form: a constant is not asked."
+  (if (and (integerp divisor) (not (eql divisor 0)))
+      (list 'and (list 'fixnump a) (list 'fixnump b))
+      (list 'and (list 'fixnump a) (list 'fixnump b) (list 'not (list 'eq b 0)))))
+
 (defun %floor-pow2-divisor (form env)
   "K when FORM is (CL:FLOOR X D) with D = 2^K, K >= 1 -- a literal, or a constant whose value is one --
    and X provably a fixnum (as %MOD-POW2-REWRITE asks), else NIL: the width inference's view of
@@ -13566,15 +13606,26 @@
       ;; HANDLER-CASE — setjmp/longjmp error catching
       ((= op-name 319400726)  ; HANDLER-CASE
        (let ((clauses (cddr form)))
-         (if (and (consp clauses) (equal (car clauses) '(:%no-barrier)))
-             (compile-handler-case (cadr form) (cdr clauses) env dest nil)
-             (if (and (%hc-barrier-types clauses)
-                      (or *mvm-eval-runtime-p* (%hc-build-barrier-p clauses)))
-                 (compile-form (%hc-barrier-wrap (cadr form) clauses) env dest)
-                 (let ((kind (and (not *mvm-eval-runtime-p*) (%hc-marker-kind clauses))))
-                   (if kind
-                       (compile-form (%hc-marker-wrap (cadr form) clauses kind) env dest)
-                       (compile-handler-case (cadr form) clauses env dest nil)))))))
+         (cond
+           ((and (consp clauses) (equal (car clauses) '(:%no-barrier)))
+            (compile-handler-case (cadr form) (cdr clauses) env dest nil))
+           ;; (:%PUSHED PREV): %HC-PUSHED-WRAP's, which pushed the frame; this pops it
+           ((and (consp clauses) (consp (car clauses)) (eq (car (car clauses)) :%pushed))
+            (compile-handler-case (cadr form) (cdr clauses) env dest nil (cadr (car clauses))))
+           ((and (%hc-barrier-types clauses)
+                 (or *mvm-eval-runtime-p* (%hc-build-barrier-p clauses)))
+            (compile-form (if (%hc-no-error-p clauses)
+                              (%hc-barrier-wrap (cadr form) clauses)
+                              (%hc-pushed-wrap (cadr form) clauses :barrier))
+                          env dest))
+           (t
+            (let ((kind (and (not *mvm-eval-runtime-p*) (%hc-marker-kind clauses))))
+              (if kind
+                  (compile-form (if (%hc-no-error-p clauses)
+                                    (%hc-marker-wrap (cadr form) clauses kind)
+                                    (%hc-pushed-wrap (cadr form) clauses kind))
+                                env dest)
+                  (compile-handler-case (cadr form) clauses env dest nil)))))))
       ;; HANDLER-BIND — expand to the runtime %with-handler-bind
       ;; (cl-conditions.lisp).  Same shape the build-time rewriter
       ;; (build-x64-linux.lisp) and the tree-walker (cl-eval.lisp) use,
@@ -15469,6 +15520,42 @@
           ((and fn (member fn *hc-last-resort-functions* :test #'string=)) :last-resort)
           (t :quiet))))
 
+(defun %hc-frame-form (kind types)
+  "The form that makes the *HANDLER-BIND-STACK* frame of a HANDLER-CASE on TYPES: KIND
+   :BARRIER for a barrier (%HC-BARRIER-WRAP), else the marker kind (%HC-MARKER-KIND).
+   The two shapes almost every HANDLER-CASE has need no consing at all, which matters
+   because image code has no literal lists -- a quoted type list is rebuilt per entry:
+   a barrier on ONE type symbol is that symbol, and a marker on a catch-all is the
+   keyword :%HC-QUIET or :%HC-LAST-RESORT (any ERROR matches a catch-all, so the
+   types tell %DEBUGGER-HOOKS-WANTED-P nothing more).  The signal walk and
+   %DEBUGGER-HOOKS-WANTED-P read both; anything else keeps the consed frames."
+  (cond ((and (eq kind :barrier) (= (length types) 1)
+              (car types) (symbolp (car types)) (not (keywordp (car types))))
+         `(quote ,(car types)))
+        ((eq kind :barrier) `(cons :%hc-barrier (quote ,types)))
+        ((some #'%hc-catch-all-type-p types)
+         (if (eq kind :last-resort) :%hc-last-resort :%hc-quiet))
+        (t `(cons :%hc-mark (cons ,kind (quote ,types))))))
+
+(defun %hc-pushed-wrap (body clauses kind)
+  "BODY as a HANDLER-CASE on CLAUSES under its *HANDLER-BIND-STACK* frame (see
+   %HC-FRAME-FORM), with ONE setjmp frame: the HANDLER-CASE pops the frame itself
+   (COMPILE-HANDLER-CASE's POP-VAR) -- after the body, on a lexical exit out of it
+   (its cleanup entry), and first thing on its landing, which every longjmp through
+   it reaches before going on outward.  It was an UNWIND-PROTECT around the
+   HANDLER-CASE: a second setjmp, five multiple-value slots saved and restored, and
+   the pop compiled into every clause -- with the consed frame, 60 ns and 32 bytes
+   of a 10 ns HANDLER-CASE on hosted x64."
+  (let ((prev (%mvm-gensym "HCP")))
+    `(let ((,prev (%hc-frame-push ,(%hc-frame-form kind (%hc-barrier-types clauses)))))
+       (handler-case ,body
+         (:%pushed ,prev)
+         ,@clauses))))
+
+(defun %hc-no-error-p (clauses)
+  (some (lambda (c) (and (consp c) (keywordp (car c)) (name-eq (car c) "NO-ERROR")))
+        clauses))
+
 (defun %hc-marker-wrap (body clauses kind)
   "BODY under a debugger-hook marker of KIND for CLAUSES' types (see %HC-MARKER-KIND):
    pushed around the HANDLER-CASE, popped on each way out, as %HC-BARRIER-WRAP does."
@@ -15503,6 +15590,12 @@
                        (%hc-mentions-catch-active-p (cdr x))))
         (t nil)))
 
+(defun %hc-mentions-name-p (x name)
+  (cond ((symbolp x) (and x (name-eq x name)))
+        ((consp x) (or (%hc-mentions-name-p (car x) name)
+                       (%hc-mentions-name-p (cdr x) name)))
+        (t nil)))
+
 (defun %hc-sees-throws-p (clauses)
   "A build-time HANDLER-CASE whose clauses deal with a throw themselves."
   (or (and (stringp *current-function-name*)
@@ -15533,7 +15626,7 @@
    compile-handler-case).  Set by the hosted x64 CLI build only.  In-image the image
    is asked too (prelude %IMAGE-HC-FAULT-FIXUP-P), as for %TLS-WIDTH-ON-P.")
 
-(defun compile-handler-case (body-form clauses env dest catch-frame-p)
+(defun compile-handler-case (body-form clauses env dest catch-frame-p &optional pop-var)
   "Compile (handler-case body (type (var) handler-forms...))
    Uses setjmp/longjmp: saves state, runs body, catches errors.
    Multi-clause: dispatches on *current-condition* type at runtime.
@@ -15563,7 +15656,6 @@
         (other-clauses nil))
     (dolist (clause clauses)
       (cond
-        ((and (consp clause) (consp (car clause))) nil)  ; skip malformed
         ((and (consp clause) (keywordp (car clause))
               (name-eq (car clause) "NO-ERROR"))
          (setf no-error-clause clause))
@@ -15636,10 +15728,14 @@
                                ;; Use typep check on *current-condition*
                                `(typep ,cc-sym ',type-spec))))
                            ;; Build handler body with variable binding
+                           ;; one value from a single-valued clause, as from the body
+                           ;; (see the normal path): (error () (progn (floor 7 2) 'y))
+                           ;; came back as (Y 1)
                            (handler-expr
-                            (if var
-                                `(let ((,var ,cc-sym)) ,@hbody)
-                                `(progn ,@hbody))))
+                            (let ((e (if var
+                                         `(let ((,var ,cc-sym)) ,@hbody)
+                                         `(progn ,@hbody))))
+                              (if (tail-form-is-values-p hbody) e `(values ,e)))))
                       (push (list type-check handler-expr) result)))
                   (nreverse result)))
                ;; NLX-transparency guard clause (see docstring): a block
@@ -15676,8 +15772,14 @@
                         (and (not *mvm-eval-runtime-p*)
                              (or *static-build-p* (%hc-sees-throws-p clauses))))
                     nil
-                    '(((if *catch-active* t nil)
-                       (%hc-longjmp)))))
+                    ;; A RESTART-CASE transfer is no condition either (%RC-TRANSFER-P),
+                    ;; except to the RESTART-CASE frame itself, whose clause asks
+                    ;; %RC-INVOKED-P (COMPILE-RESTART-CASE).  One call asks both:
+                    ;; %HC-PASS-ON-P (smaller than the inline *CATCH-ACTIVE* test).
+                    (if (or *static-build-p* (%hc-mentions-name-p clauses "%RC-INVOKED-P"))
+                        '(((if *catch-active* t nil)
+                           (%hc-longjmp)))
+                        '(((%hc-pass-on-p) (%hc-longjmp))))))
                ;; Build the full cond dispatch.
                ;; The T tail calls %MAYBE-REPORT-UNHANDLED-HC before the
                ;; re-longjmp: if NO outer frame is armed the longjmp is a
@@ -15717,11 +15819,40 @@
           ;; window, so a long enough run (a background git sync: ~300
           ;; frames per repository) overwrote that thread's MV buffer and
           ;; binding-stack words, and the board faulted.
+          ;; POP-VAR (%HC-PUSHED-WRAP): a lexical exit out of the body puts the
+          ;; *HANDLER-BIND-STACK* frame back as it pops this setjmp frame -- the
+          ;; cleanup entry's one form; the body itself pops it on a normal exit.
           (let* ((my-seq (incf *uwp-seq-counter*))
-                 (*uwp-cleanups* (cons (list* my-seq env nil) *uwp-cleanups*)))
-            (compile-form body-form env dest))
+                 (*uwp-cleanups* (cons (list* my-seq env
+                                              (and pop-var
+                                                   (list `(%hc-barrier-pop ,pop-var))))
+                                       *uwp-cleanups*)))
+            (compile-form body-form env dest)
+            ;; A single-valued body ends with ONE value, as a function's epilogue
+            ;; makes sure: the count a call inside it left stood, and
+            ;; (handler-case (progn (floor 7 2) 'x)) came back as (X 1).
+            (unless (tail-form-is-values-p (list body-form))
+              (emit-ir :set-mv-count 1)))
           (emit-ir :trap #x0512)
           (%emit-setjmp-pops saved-temps)               ; the normal path's copies, discarded
+          ;; POP-VAR: the body's values stay where they are -- %HC-BARRIER-POP writes
+          ;; no value slot -- so only the primary and the count are kept across it.
+          ;; A MULTIPLE-VALUE-PROG1 here expanded to a consing loop in every
+          ;; HANDLER-CASE: +159 KB of native code in the Palm desk.
+          (when pop-var
+            (emit-ir :push dest)
+            (let ((tmp (alloc-temp-reg)))
+              (emit-li-addr tmp (conv-real (ct-mv-count-addr)))
+              (emit-ir :load tmp tmp (%mv-width))
+              (emit-ir :push tmp)
+              (free-temp-reg))
+            (compile-form `(%hc-barrier-pop ,pop-var) env +vreg-vr+)
+            (let ((tmp (alloc-temp-reg)) (addr (alloc-temp-reg)))
+              (emit-ir :pop tmp)
+              (emit-li-addr addr (conv-real (ct-mv-count-addr)))
+              (emit-ir :store addr tmp (%mv-width))
+              (free-temp-reg) (free-temp-reg))
+            (emit-ir :pop dest))
           (emit-ir :br end-label)
           ;; === Handler path: dispatch on condition type ===
           (emit-ir-label handler-label)
@@ -15737,9 +15868,15 @@
           ;; by a SIMPLE-ERROR clause).  One word load when nothing is pending.
           ;; Hosted x64 first runs %HC-FAULT-FIXUP, which owns the fault COUNT
           ;; and the shared-store guard's own condition.
-          (compile-form (if (or *hc-fault-fixup* (and *mvm-eval-runtime-p* (%image-hc-fault-fixup-p)))
-                            `(progn (%hc-fault-fixup) (%take-pending-fault) ,cond-form)
-                            `(progn (%take-pending-fault) ,cond-form))
+          ;; POP-VAR: every longjmp through this frame lands here first -- one a
+          ;; clause takes, one that goes on outward, a throw passing by -- so the
+          ;; *HANDLER-BIND-STACK* frame %HC-PUSHED-WRAP pushed comes off here, once.
+          (compile-form (let ((land (if (or *hc-fault-fixup* (and *mvm-eval-runtime-p* (%image-hc-fault-fixup-p)))
+                                        `(progn (%hc-fault-fixup) (%take-pending-fault) ,cond-form)
+                                        `(progn (%take-pending-fault) ,cond-form))))
+                          (if pop-var
+                              `(progn (%hc-barrier-pop ,pop-var) ,land)
+                              land))
                         env dest)
           (emit-ir-label end-label)))))
 
@@ -15995,6 +16132,10 @@
   "Compile TEST so that control falls through when it is true and branches
    to FALSE-LABEL when it is false.  DEST is scratch."
   (cond
+    ;; T and NIL themselves, as an inner test: (if (cond (a b) (t t)) ...) loaded T and
+    ;; asked whether it was NIL
+    ((eq test t) nil)
+    ((null test) (emit-ir :br false-label))
     ;; NOT ONE OF OURS: COMPILE-COMPOUND's shadowing guards, applied here too.
     ;; Every clause below matches the head by NAME (NOT, ZEROP, EQ, AND, OR,
     ;; and %COMPILE-PREDICATE-BRANCH's CHARACTERP, CONSP ...), so a head that
@@ -17981,10 +18122,9 @@
 
 (defun %main-dynb-base ()
   "Virtual address of the main thread's binding-stack block (prelude, THE MAIN
-   THREAD'S BINDING STACK): the layout's :MAIN-DYNB (hosted AArch64 sets it,
-   hosted-layout-env.lisp ENABLE-LAYOUT-THREADS), else x86-64 hosted's
-   #x10010000.  The inline forms below and the gate add fixed offsets to it."
-  (hosted-layout :main-dynb #x10010000))
+   THREAD'S BINDING STACK): the layout's :MAIN-DYNB, else #x10020000, the same
+   on hosted x86-64 and AArch64 so that one portable layer serves both.  The inline forms below and the gate add fixed offsets to it."
+  (hosted-layout :main-dynb #x10020000))
 
 (defun %mlog-push-form (k sv)
   "Main's binding LOG (prelude, THE MAIN THREAD'S BINDING STACK): while the
@@ -17995,7 +18135,7 @@
    LET of three specials 3.4x dearer, a checked ASH/+ one 1.35x.  The entry is
    written before the depth that publishes it (the collector scans DEPTH
    entries).  A full log (next-free at block+0x4800, 896 entries) goes to
-   %MLOG-PUSH.  The block is %MAIN-DYNB-BASE (x86-64 #x10010000)."
+   %MLOG-PUSH.  The block is %MAIN-DYNB-BASE (#x10020000)."
   (if (%co-log-p)
       ;; the flag's low byte, big-endian; the log is a Lisp vector, pushed out of line
       (return-from %mlog-push-form
@@ -18488,8 +18628,7 @@
    whole image promoted the run-time way miscompiled at boot (not yet isolated)."
   (and *promote-locals*
        (if *mvm-eval-runtime-p*
-           (or (and (boundp (quote *jit-target-arch*))
-                    (eq (symbol-value (quote *jit-target-arch*)) :aarch64))
+           (or (%rt-a64-p)
                ;; PPC32's native tier (mvm/jit-ppc-native.lisp): V9-V15 are r22-r28
                ;; there, callee-saved (translate-ppc PPC-VREG-PHYS).  Only a ppc32
                ;; image has *NPPC-READY*; it is T once the tier is running.  Not in the
@@ -27236,12 +27375,10 @@
       (let ((check-reg (alloc-temp-reg))
             (cmp-reg   (alloc-temp-reg)))
         (emit-ir :obj-tag check-reg fn-call-reg)
-        (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-        (emit-ir :cmp check-reg cmp-reg)
+        (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
         (emit-ir :bne after-sym-label)
         (emit-ir :obj-subtag check-reg fn-call-reg)
-        (emit-ir :li cmp-reg (ash #x50 +fixnum-shift+))
-        (emit-ir :cmp check-reg cmp-reg)
+        (emit-ir :cmp-imm check-reg (ash #x50 +fixnum-shift+))
         (emit-ir :bne after-sym-label)
         (free-temp-reg)   ; free cmp-reg
         (free-temp-reg)) ; free check-reg
@@ -27273,13 +27410,11 @@
         ;; obj-tag check first — skips non-objects (fixnums, immediates, cons
         ;; cells) without dereferencing.
         (emit-ir :obj-tag check-reg fn-call-reg)
-        (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-        (emit-ir :cmp check-reg cmp-reg)
+        (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
         (emit-ir :bne direct-call-label)
         ;; Object-tag confirmed — now check subtag.
         (emit-ir :obj-subtag check-reg fn-call-reg)
-        (emit-ir :li cmp-reg (ash +subtag-closure+ +fixnum-shift+))
-        (emit-ir :cmp check-reg cmp-reg)
+        (emit-ir :cmp-imm check-reg (ash +subtag-closure+ +fixnum-shift+))
         (emit-ir :bne direct-call-label)
         (free-temp-reg)   ; free cmp-reg
         (free-temp-reg)) ; free check-reg
@@ -27325,8 +27460,7 @@
               (fn-save   (alloc-temp-reg))
               (not-ic-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-cons) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-cons) +fixnum-shift+))
           (emit-ir :bne not-ic-label)
           ;; cons fn → save fn, shift V0..V_{nargs-1} → V1..V_{nargs},
           ;; put fn → V0, call %FUNCALL-IC-<nargs> with (1+ nargs) args.
@@ -27363,8 +27497,7 @@
               (cmp-reg   (alloc-temp-reg))
               (not-ic-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-cons) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-cons) +fixnum-shift+))
           (emit-ir :bne not-ic-label)
           (emit-ir :push +vreg-v3+)
           (emit-ir :mov +vreg-v3+ +vreg-v2+)
@@ -27392,12 +27525,10 @@
               (fn-save   (alloc-temp-reg))
               (not-gf-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :obj-subtag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash +subtag-array+ +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash +subtag-array+ +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :mov fn-save fn-call-reg)
           (loop for i from nargs downto 1
@@ -27421,12 +27552,10 @@
               (cmp-reg   (alloc-temp-reg))
               (not-gf-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :obj-subtag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash +subtag-array+ +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash +subtag-array+ +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :push +vreg-v3+)
           (emit-ir :mov +vreg-v3+ +vreg-v2+)
@@ -27457,12 +27586,10 @@
               (cmp-reg   (alloc-temp-reg))
               (not-gf-label (make-compiler-label)))
           (emit-ir :obj-tag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           (emit-ir :obj-subtag check-reg fn-call-reg)
-          (emit-ir :li cmp-reg (ash +subtag-array+ +fixnum-shift+))
-          (emit-ir :cmp check-reg cmp-reg)
+          (emit-ir :cmp-imm check-reg (ash +subtag-array+ +fixnum-shift+))
           (emit-ir :bne not-gf-label)
           ;; fn-call-reg = GF struct; load slot 8 = &rest stub closure and go
           ;; back through the ONE closure-call sequence above, rather than a
@@ -27596,12 +27723,10 @@
     (let ((check-reg (alloc-temp-reg))
           (cmp-reg   (alloc-temp-reg)))
       (emit-ir :obj-tag check-reg fn-reg)
-      (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-      (emit-ir :cmp check-reg cmp-reg)
+      (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
       (emit-ir :bne after-sym-label)
       (emit-ir :obj-subtag check-reg fn-reg)
-      (emit-ir :li cmp-reg (ash #x50 +fixnum-shift+))
-      (emit-ir :cmp check-reg cmp-reg)
+      (emit-ir :cmp-imm check-reg (ash #x50 +fixnum-shift+))
       (emit-ir :bne after-sym-label)
       (free-temp-reg)
       (free-temp-reg))
@@ -27620,12 +27745,10 @@
     (let ((check-reg (alloc-temp-reg))
           (cmp-reg   (alloc-temp-reg)))
       (emit-ir :obj-tag check-reg fn-reg)
-      (emit-ir :li cmp-reg (ash (ct-tag-object) +fixnum-shift+))
-      (emit-ir :cmp check-reg cmp-reg)
+      (emit-ir :cmp-imm check-reg (ash (ct-tag-object) +fixnum-shift+))
       (emit-ir :bne direct-call-label)
       (emit-ir :obj-subtag check-reg fn-reg)
-      (emit-ir :li cmp-reg (ash +subtag-closure+ +fixnum-shift+))
-      (emit-ir :cmp check-reg cmp-reg)
+      (emit-ir :cmp-imm check-reg (ash +subtag-closure+ +fixnum-shift+))
       (emit-ir :bne direct-call-label)
       (free-temp-reg)
       (free-temp-reg))
@@ -30951,9 +31074,9 @@
            `(let ((,a-sym ,a) (,b-sym ,b))
               ;; Two fixnums first: the gate below is six tests, two of
               ;; them calls (%IEEE-FLOAT-P), on every fixnum division.
-              (if (and (fixnump ,a-sym) (fixnump ,b-sym))
+              (if ,(%inline-division-test a-sym b-sym b)
                   (%fixnum-truncate2 ,a-sym ,b-sym)
-                  (if (or (%ieee-float-p ,a-sym) (%ieee-float-p ,b-sym)
+                  (if (or (eq ,b-sym 0) (%ieee-float-p ,a-sym) (%ieee-float-p ,b-sym)
                           (ratiop ,a-sym) (ratiop ,b-sym)
                           (bignump ,a-sym) (bignump ,b-sym))
                       (%truncate2-generic ,a-sym ,b-sym)
@@ -32275,8 +32398,7 @@
     ;; (ash x (- 0 n))) compiles to the register shift SHLV / SARV instead of
     ;; the runtime bignum-ash call.  libvpx-style bool decoding is
     ;; `range <<= norm[range]` — a variable shift per decoded bit.
-    ((and (null count) *mvm-eval-runtime-p*
-          (boundp (quote *jit-target-arch*)) (eq (symbol-value (quote *jit-target-arch*)) :aarch64)
+    ((and (null count) (%rt-a64-p)
           (%cg-on-p (quote *cg-typed-ash*))
           (%var-shift-plan value-form count-form env))
      (let* ((plan (%var-shift-plan value-form count-form env))
@@ -32647,13 +32769,11 @@
     ;; OBJ-TAG/OBJ-SUBTAG return tagged fixnums (value << fixnum-shift),
     ;; so comparison values must also be tagged.
     (emit-ir :obj-tag temp dest)
-    (emit-ir :li temp2 (ash (ct-tag-object) +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash (ct-tag-object) +fixnum-shift+))
     (emit-ir :bne false-label)
     ;; Check subtag
     (emit-ir :obj-subtag temp dest)
-    (emit-ir :li temp2 (ash expected-subtag +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash expected-subtag +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; False
     (emit-ir-label false-label)
@@ -32698,16 +32818,13 @@
     (emit-ir :beq true-label)
     ;; Tag check: obj?
     (emit-ir :obj-tag temp dest)
-    (emit-ir :li temp2 (ash (ct-tag-object) +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash (ct-tag-object) +fixnum-shift+))
     (emit-ir :bne false-label)
     ;; Subtag check: symbol OR keyword.
     (emit-ir :obj-subtag temp dest)
-    (emit-ir :li temp2 (ash +subtag-symbol+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-symbol+ +fixnum-shift+))
     (emit-ir :beq true-label)
-    (emit-ir :li temp2 (ash +subtag-keyword+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-keyword+ +fixnum-shift+))
     (emit-ir :beq true-label)
     (emit-ir-label false-label)
     (compile-nil dest)
@@ -32740,25 +32857,20 @@
     (compile-form arg env dest)
     ;; Check object tag
     (emit-ir :obj-tag temp dest)
-    (emit-ir :li temp2 (ash (ct-tag-object) +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash (ct-tag-object) +fixnum-shift+))
     (emit-ir :bne false-label)
     ;; Check subtag == #x31 (string)
     (emit-ir :obj-subtag temp dest)
-    (emit-ir :li temp2 (ash +subtag-string+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-string+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; ...or a narrow string (#x13)
-    (emit-ir :li temp2 (ash +subtag-base-string+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-base-string+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; ...or a 32-bit string (#x15)
-    (emit-ir :li temp2 (ash +subtag-string32+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-string32+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; Check subtag == #x34 (MDA) — if so, peel data slot
-    (emit-ir :li temp2 (ash +subtag-mda+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-mda+ +fixnum-shift+))
     (emit-ir :beq mda-label)
     (emit-ir :br false-label)
     ;; MDA peel: load (obj-ref dest dest 6) into dest, then check ITS
@@ -32766,26 +32878,21 @@
     (emit-ir-label mda-label)
     (emit-ir :obj-ref dest dest 6)
     (emit-ir :obj-tag temp dest)
-    (emit-ir :li temp2 (ash (ct-tag-object) +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash (ct-tag-object) +fixnum-shift+))
     (emit-ir :bne false-label)
     (emit-ir :obj-subtag temp dest)
-    (emit-ir :li temp2 (ash +subtag-string+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-string+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; ...or a narrow string (#x13)
-    (emit-ir :li temp2 (ash +subtag-base-string+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-base-string+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; ...or a 32-bit string (#x15)
-    (emit-ir :li temp2 (ash +subtag-string32+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-string32+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; The peeled storage is itself an MDA when the array is DISPLACED to a
     ;; character array: peel again (displacement is acyclic).  One level
     ;; only made (stringp displaced-string) NIL (upstream SXHASH.21).
-    (emit-ir :li temp2 (ash +subtag-mda+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-mda+ +fixnum-shift+))
     (emit-ir :beq mda-label)
     ;; False fall-through
     (emit-ir-label false-label)
@@ -32850,47 +32957,37 @@
         (temp2 (alloc-temp-reg)))
     (compile-form arg env dest)
     (emit-ir :obj-tag temp dest)
-    (emit-ir :li temp2 (ash (ct-tag-object) +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash (ct-tag-object) +fixnum-shift+))
     (emit-ir :bne false-label)
     (emit-ir :obj-subtag temp dest)
-    (emit-ir :li temp2 (ash +subtag-string+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-string+ +fixnum-shift+))
     (emit-ir :beq true-label)
-    (emit-ir :li temp2 (ash +subtag-array+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-array+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; Multi-dim array (subtag #x34) — Phase 1 of native multi-dim
     ;; arrays.  Recognized by arrayp so test code that does
     ;; `(arrayp (make-array '(2 3)))` returns T natively.
-    (emit-ir :li temp2 (ash +subtag-mda+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-mda+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; Byte-packed (unsigned-byte 8) vector (subtag #x11).
-    (emit-ir :li temp2 (ash +subtag-u8-vector+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-u8-vector+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; Packed single-float vector (subtag #x12).
-    (emit-ir :li temp2 (ash +subtag-f32-vector+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-f32-vector+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; Narrow string (subtag #x13): a string, so an array.
-    (emit-ir :li temp2 (ash +subtag-base-string+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-base-string+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; 32-bit string (subtag #x15)
-    (emit-ir :li temp2 (ash +subtag-string32+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-string32+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; packed (unsigned-byte 32) vector (subtag #x17), in a build that makes them
     (when (%u32-on-p)
-      (emit-ir :li temp2 (ash +subtag-u32-vector+ +fixnum-shift+))
-      (emit-ir :cmp temp temp2)
+      (emit-ir :cmp-imm temp (ash +subtag-u32-vector+ +fixnum-shift+))
       (emit-ir :beq true-label))
     ;; packed double-float vector (subtag #x18), in a build that makes them
     (when (%f64-on-p)
-      (emit-ir :li temp2 (ash +subtag-f64-vector+ +fixnum-shift+))
-      (emit-ir :cmp temp temp2)
+      (emit-ir :cmp-imm temp (ash +subtag-f64-vector+ +fixnum-shift+))
       (emit-ir :beq true-label))
     (emit-ir-label false-label)
     (compile-nil dest)
@@ -32933,13 +33030,11 @@
     ;; Check bignum
     (emit-ir-label check-bignum-label)
     (emit-ir :obj-tag temp dest)
-    (emit-ir :li temp2 (ash (ct-tag-object) +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash (ct-tag-object) +fixnum-shift+))
     (emit-ir :bne false-label)
     ;; Check subtag
     (emit-ir :obj-subtag temp dest)
-    (emit-ir :li temp2 (ash +subtag-bignum+ +fixnum-shift+))
-    (emit-ir :cmp temp temp2)
+    (emit-ir :cmp-imm temp (ash +subtag-bignum+ +fixnum-shift+))
     (emit-ir :beq true-label)
     ;; False
     (emit-ir-label false-label)
@@ -35000,7 +35095,7 @@
 (defun %vr-scratch-free-p ()
   "VR is not the translator's scratch register: aarch64, at run time or in an image."
   (if *mvm-eval-runtime-p*
-      (and (boundp (quote *jit-target-arch*)) (eq (symbol-value (quote *jit-target-arch*)) :aarch64))
+      (%rt-a64-p)
       (%image-aarch64-p)))
 
 (defun %image-aarch64-p ()
@@ -36241,9 +36336,11 @@
           ;; With 32-bit strings (%STRING32-ON-P) the mutable string is #x15 and
           ;; #x31 is left to non-Latin-1 literals: #x15 takes #x31's inline arm,
           ;; and #x31 goes to the rest (%AREF-SLOW's first arm).
-          ,(if (%string32-on-p)
-               `((eq ,g-st ,+subtag-string32+) (code-char (%c32-ref ,g-arr ,g-idx)))
-               `((eq ,g-st ,+subtag-string+) (code-char (%word-aref ,g-arr ,g-idx))))
+          ;; A pea's 64-bit layer meets images whose mutable strings are either: both arms.
+          ,@(if (%string32-on-p)
+                `(((eq ,g-st ,+subtag-string32+) (code-char (%c32-ref ,g-arr ,g-idx)))))
+          ,@(if (or (not (%string32-on-p)) (%portable-64-p))
+                `(((eq ,g-st ,+subtag-string+) (code-char (%word-aref ,g-arr ,g-idx)))))
           ((eq ,g-st ,+subtag-array+) (%word-aref ,g-arr ,g-idx))
           ;; Byte-packed (unsigned-byte 8) vector: the interpreter's bytecode
           ;; (every FETCH-* reads it), octet buffers.
@@ -37978,8 +38075,7 @@
         (cmp-reg (alloc-temp-reg)))
     ;; :get-nargs returns tagged (already shifted left by +fixnum-shift+).
     (emit-ir :get-nargs nargs-reg)
-    (emit-ir :li cmp-reg (ash required-count +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash required-count +fixnum-shift+))
     (emit-ir :beq ok-label)
     ;; Mismatch: signal PROGRAM-ERROR.  %signal-program-error longjmps
     ;; when a handler-case is armed; otherwise it returns NIL and we
@@ -38029,11 +38125,9 @@
         (nargs-reg (alloc-temp-reg))
         (cmp-reg (alloc-temp-reg)))
     (emit-ir :get-nargs nargs-reg)
-    (emit-ir :li cmp-reg (ash count +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash count +fixnum-shift+))
     (emit-ir :beq ok-label)
-    (emit-ir :li cmp-reg (ash 255 +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash 255 +fixnum-shift+))
     (emit-ir :beq ok-label)
     (loop for i from 0 below +max-reg-args+ do (emit-ir :push (+ +vreg-v0+ i)))
     (emit-ir :get-cenv cmp-reg)
@@ -38064,19 +38158,16 @@
     ;; The accepted count(s) first, so a good call costs one or two
     ;; compares; the 255 sentinel is only tested on the way out.
     (emit-ir :get-nargs nargs-reg)
-    (emit-ir :li cmp-reg (ash min-count +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash min-count +fixnum-shift+))
     (if (= min-count max-count)
         (emit-ir :beq ok-label)
         (progn
           (emit-ir :blt bad-label)
-          (emit-ir :li cmp-reg (ash max-count +fixnum-shift+))
-          (emit-ir :cmp nargs-reg cmp-reg)
+          (emit-ir :cmp-imm nargs-reg (ash max-count +fixnum-shift+))
           (emit-ir :bgt bad-label)
           (emit-ir :br ok-label)))
     (emit-ir-label bad-label)
-    (emit-ir :li cmp-reg (ash 255 +fixnum-shift+))
-    (emit-ir :cmp nargs-reg cmp-reg)
+    (emit-ir :cmp-imm nargs-reg (ash 255 +fixnum-shift+))
     (emit-ir :beq ok-label)
     ;; The name's load may call (and set the nargs slot), so the count rides
     ;; the stack across it.
@@ -38139,14 +38230,12 @@
       ;; Read nargs (already tagged by :get-nargs translator).
       (emit-ir :get-nargs nargs-reg)
       ;; Sentinel check: if nargs == 255-tagged, skip — caller pre-packed.
-      (emit-ir :li cmp-reg sentinel-tag)
-      (emit-ir :cmp nargs-reg cmp-reg)
+      (emit-ir :cmp-imm nargs-reg sentinel-tag)
       (emit-ir :beq skip-label)
       ;; nargs == req: rest list is nil.  Write nil to slot[req].
       (let ((case-req-label (make-compiler-label))
             (built-label    (make-compiler-label)))
-        (emit-ir :li cmp-reg (ash req 1))   ; +fixnum-shift+ == 1; inline :shl (see above)
-        (emit-ir :cmp nargs-reg cmp-reg)
+        (emit-ir :cmp-imm nargs-reg (ash req 1))   ; +fixnum-shift+ == 1; inline :shl (see above)
         (emit-ir :bne case-req-label)
         ;; nargs == req — empty rest list.  NIL lives in +vreg-vn+
         ;; (R15 by convention); load via :mov, not :li 0.
@@ -38170,8 +38259,7 @@
         ;; +MAX-REG-ARGS+ or fewer there is nothing to copy, and the trap was
         ;; most of a small &rest call (30 ns against 4 for a plain call).
         (let ((no-copy (make-compiler-label)))
-          (emit-ir :li cmp-reg (ash (+ +max-reg-args+ 1) 1))   ; tagged, inline :shl
-          (emit-ir :cmp nargs-reg cmp-reg)
+          (emit-ir :cmp-imm nargs-reg (ash (+ +max-reg-args+ 1) 1))   ; tagged, inline :shl
           (emit-ir :blt no-copy)
           (emit-ir :trap #x0530)
           (emit-ir-label no-copy))
@@ -38200,8 +38288,7 @@
                 do (push k cases))
           (dolist (k cases)
             (let ((next-label (make-compiler-label)))
-              (emit-ir :li cmp-reg (ash (+ req k) 1))   ; +fixnum-shift+ == 1; inline :shl
-              (emit-ir :cmp nargs-reg cmp-reg)
+              (emit-ir :cmp-imm nargs-reg (ash (+ req k) 1))   ; +fixnum-shift+ == 1; inline :shl
               (emit-ir :bne next-label)
               ;; Build (cons slot[req] (cons slot[req+1] … nil)) for k rest args.
               (emit-ir :mov list-reg +vreg-vn+)   ; NIL
@@ -38234,8 +38321,7 @@
             ;; LITERALS on this path, not +REST-TAIL-NARGS+ / +APPLY-SPREAD-MAX+:
             ;; it also runs in the image's runtime compiler, where a
             ;; DEFCONSTANT's value is not there (NIL -> TYPE-ERROR at boot)
-            (emit-ir :li cmp-reg (ash 254 1))
-            (emit-ir :cmp nargs-reg cmp-reg)
+            (emit-ir :cmp-imm nargs-reg (ash 254 1))
             (emit-ir :beq tail-label)
             (emit-ir :mov list-reg +vreg-vn+)            ; list = NIL
             (emit-ir :sub nargs-reg nargs-reg one-reg)   ; idx = nargs - 1
@@ -38273,8 +38359,7 @@
           (after-sentinel (make-compiler-label))
           (sentinel-tag  (ash 255 1)))   ; +fixnum-shift+ == 1; inline :shl (avoid bignum-ash clobber)
       (emit-ir :get-nargs nargs-reg)
-      (emit-ir :li cmp-reg sentinel-tag)
-      (emit-ir :cmp nargs-reg cmp-reg)
+      (emit-ir :cmp-imm nargs-reg sentinel-tag)
       (emit-ir :bne after-sentinel)
       ;; NIL-init ALL unsupplied optional slots, NOT just the register-resident
       ;; ones (i < +max-reg-args+).  Slot i is the local frame slot RBP-96-i*8
@@ -38294,8 +38379,7 @@
             below (+ opt-start opt-count)
             do
             (let ((skip-slot (make-compiler-label)))
-              (emit-ir :li cmp-reg (ash (+ i 1) 1))   ; +fixnum-shift+ == 1; inline :shl
-              (emit-ir :cmp nargs-reg cmp-reg)
+              (emit-ir :cmp-imm nargs-reg (ash (+ i 1) 1))   ; +fixnum-shift+ == 1; inline :shl
               (emit-ir :bge skip-slot)
               (emit-ir :stack-store +vreg-vn+ i)
               (emit-ir-label skip-slot)))

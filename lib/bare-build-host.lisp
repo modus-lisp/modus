@@ -829,6 +829,27 @@
     (let ((v (ab-file-bytes o)))
       (unless (and v (> (length v) 0)) (return o)))))
 
+(defun %ab-with-chmod-noop (thunk)
+  "Call THUNK with SB-EXT:RUN-PROGRAM of /bin/chmod a no-op.  A build script run
+   on the tree's compiler takes the generic-host path, which marks its output
+   executable with (SB-EXT:RUN-PROGRAM \"/bin/chmod\" ...); there are no programs
+   here and no mode bits in the RAM file system, and an error there would fail a
+   build whose output is already written.  Any other program still signals."
+  (let* ((s (and (find-package "SB-EXT") (intern "RUN-PROGRAM" "SB-EXT")))
+         (old (and s (fboundp s) (fdefinition s))))
+    (if (null s)
+        (funcall thunk)
+        (progn
+          (setf (fdefinition s)
+                (lambda (program args &rest keys)
+                  (if (equal program "/bin/chmod")
+                      nil
+                      (if old
+                          (apply old program args keys)
+                          (error "RUN-PROGRAM ~A: no programs on the attested builder" program)))))
+          (unwind-protect (funcall thunk)
+            (if old (setf (fdefinition s) old) (fmakunbound s)))))))
+
 (defun %ab-run-build ()
   "Set the environment, LOAD the script.  -> NIL, or why the build failed."
   (let ((script (%ab-conf :script)) (root (%ab-conf :root "/modus/")))
@@ -848,7 +869,10 @@
     (%ab-say "AB: building ~A" script)
     (let ((t0 (get-internal-real-time)))
       (prog1
-          (%ab-load-strict (concatenate 'string root script))
+          (%ab-with-chmod-noop
+           (lambda ()
+             (%builder-with-tree-compiler
+              (lambda () (%ab-load-strict (concatenate 'string root script))))))
         (%ab-say "AB: build done in ~D ms; JIT arena used ~D KB" (round (- (get-internal-real-time) t0) 1000)
                  (ash (- (%gc-read64 #x10000FB8) #x05C00000) -10))))))
 

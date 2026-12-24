@@ -112,10 +112,9 @@
       (unless (getf *layout-plist* :a64-threads)
         (setq *layout-plist* (list* :a64-threads 1 *layout-plist*)))
       ;; THE MAIN THREAD'S BINDING STACK (mvm/prelude.lisp): its fixed block.
-      ;; x86-64 keeps it at #x10010000, which on AArch64 is main's handler-
-      ;; frame stack (the window block reaches #x10011000), so here it is
-      ;; #x10020000..#x10026000 -- hosted BSS nothing else claims (registered
-      ;; in mvm/fixed-addresses.lisp :A64-MAIN-DYNB-BLOCK), inside even a
+      ;; #x10020000..#x10026000, as on x86-64 (#x10010000 is AArch64 main's
+      ;; handler-frame stack) -- hosted BSS nothing else claims (registered
+      ;; in mvm/fixed-addresses.lisp :MAIN-DYNB-BLOCK), inside even a
       ;; compact region (which maps through #x10100000).  Only where the
       ;; region is not moved: the inline paths name the block by literal
       ;; address, and a moved or PC-relative layout (macOS, iOS) keeps main's

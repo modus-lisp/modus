@@ -1557,6 +1557,9 @@
       ;; A symbol shadowing a CL name with no macro of its own has none: every
       ;; bare-name entry below is CL's (see MACRO-FUNCTION).
       ((%shadows-cl-name-p sym) nil)
+      ;; a symbol of the builder's tree (the package overlay) has only its own
+      ;; package's macros: the bare entries below are this image's
+      ((%overlay-sym-p sym) nil)
       ((and *macro-function-table* (gethash key *macro-function-table*)))
       ((%macro-table-visible-expander key))
       ((and (stringp key) (%compiler-macro-p key)) t)
@@ -1605,6 +1608,7 @@
              ;; a call: "The variable FOR is unbound".  The compiler's
              ;; %MACRO-EXPANDER already says this (d329695).
              ((%shadows-cl-name-p sym) nil)
+             ((%overlay-sym-p sym) nil)
              ((and *macro-function-table* (gethash key *macro-function-table*)))
              ;; Compiler inlining macros over standard CL FUNCTIONS are
              ;; filtered here — see %MACRO-TABLE-VISIBLE-EXPANDER.
@@ -2319,8 +2323,8 @@
                (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
                    ;; main's own stack: the cell is right while main holds no
                    ;; binding of the key (its filter counter, fixed address)
-                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
-                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10020000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10020000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (let ((c (%gv-site-cell hash site)))
         (if (and c (not (eq (cdr c) (%word->val #x0BADB0B5))))
             (cdr c)
@@ -2343,8 +2347,8 @@
                (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
                    ;; main's own stack: the cell is right while main holds no
                    ;; binding of the key (its filter counter, fixed address)
-                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
-                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand hash 4095)) :u8) 0)))))
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10020000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10020000) #x5000) (logand hash 4095)) :u8) 0)))))
       (let ((c (%gv-site-cell hash site)))
         (if c
             (progn (set-cdr c val) val)
@@ -2371,8 +2375,8 @@
                (or (and (eql (mem-ref #x10000D60 :u32) 0) (eql (mem-ref #x10000D64 :u32) 0))
                    ;; main's own stack: the cell is right while main holds no
                    ;; binding of the key (its filter counter, fixed address)
-                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10010000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
-                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10010000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
+                   (and (eql (mem-ref #x10000D60 :u32) (+ (%layout :main-dynb #x10020000) -268435456)) (eql (mem-ref #x10000D64 :u32) 0)
+                        (eql (mem-ref (%fixnum-+ (+ (%layout :main-dynb #x10020000) #x5000) (logand hash 4095)) :u8) 0))))) ; ARMED MAIN THREAD
       (let ((c (%gv-site-cell hash site))) (if c (cdr c) (%word->val #x0BADB0B5)))
       (%gv-save hash)))
 
@@ -5677,7 +5681,7 @@
   "Truncate division: returns the quotient floor(|a|/|b|) with the
    sign of a/b.  Handles bignum-by-bignum via shift-and-subtract
    (long division on binary digits).  O(|a|.bits)."
-  (when (= b 0) (error "divide by zero"))
+  (when (= b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
   ;; Fixnum / fixnum: native.
   (when (and (not (bignump a)) (not (bignump b)))
     (return-from bignum-truncate (truncate a b)))
@@ -6397,7 +6401,7 @@
    a bare name preferring a symbol whose function IS FN."
   (let ((sep (search "::" key)))
     (if sep
-        (let ((p (find-package (subseq key 0 sep))))
+        (let ((p (%find-package-internal (subseq key 0 sep))))
           (and p (find-symbol (subseq key (+ sep 2)) p)))
         (let ((first nil))
           ;; the packages there ARE, not LIST-ALL-PACKAGES: that builds every deferred
@@ -7271,6 +7275,11 @@
   "The condition that escaped a toplevel form during the last LOAD, or NIL.
    Set by %load-from-stream; cleared by the caller before it loads.")
 
+(defvar *cli-script-wrapper* nil
+  "NIL, or a function of one argument, a thunk that LOADs a --script FILE
+   (lib/cli-toplevel.lisp %CLI-RUN-SCRIPT), which calls it: the builder's runs it on
+   the tree's own compiler (mvm/builder.lisp %BUILDER-WITH-TREE-COMPILER).")
+
 (defvar *load-abort-on-error* nil
   "When true, %load-from-stream stops at the first toplevel form that
    signals, instead of reporting and continuing.  The hosted CLI sets it so
@@ -7312,11 +7321,14 @@
 ;;; after its first expensive call -- but that call runs to the end interpreted
 ;;; (there is no on-stack replacement), and for a script that call is often the
 ;;; whole program: a 4096-step loop took 64 ms its first time and 43 us after.
-;;; So when toplevel forms of the OUTERMOST load register new modules, the JIT
+;;; So when toplevel forms of a LOAD register new modules, the JIT
 ;;; runs before the next toplevel form that is not itself a definition: a run of
 ;;; DEFUNs is translated as one batch and the call after it -- (main) -- finds
-;;; them native.  Between two toplevel forms nothing loaded is executing (see
-;;; DEFERRED JIT above).  MODUS_NO_LOAD_JIT=1 turns it off with the loader's.
+;;; them native.  At any depth of LOAD: a file loaded by a file waited for its
+;;; functions' second call (a sieve's first took 6.9 s, not 15 ms).  Unlike JIT-EAGER
+;;; (DEFERRED JIT above) this touches only the names just defined, whose code no
+;;; frame is running, and their callees through their forwarding boxes, as a hot
+;;; promotion does in the middle of a call.  ASDF's loads cost no more by it.  MODUS_NO_LOAD_JIT=1 turns it off with the loader's.
 (defvar *jit-script-defs* t
   "NIL turns off the batch JIT of a script's own DEFUNs (%MAYBE-JIT-SCRIPT-DEFS);
    so does *JIT-HOT-CALLS* = 0.  Boots NIL in an image that skips DEFVAR
@@ -7332,7 +7344,7 @@
                :test #'string=)))
 
 (defun %maybe-jit-script-defs (form)
-  (when (and (= (%load-depth) 1)
+  (when (and (> (%load-depth) 0)
              (handler-case (eq *jit-script-defs* t) (t (c) nil))
              (not (handler-case (eql *jit-hot-calls* 0) (t (c) nil)))
              (not (%definition-form-p form))

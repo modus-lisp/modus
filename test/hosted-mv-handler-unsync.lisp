@@ -3,8 +3,8 @@
 ;;;;   ./modus --script test/hosted-mv-handler-unsync.lisp
 ;;;;
 ;;;; test/hosted-mv-handler.lisp's workload, with ONE word changed: MODE 1
-;;;; makes thread 2 skip %TLS-INSTALL, so it keeps the FS base it was cloned
-;;;; with — zero, the main thread's window.  The multiple-value buffer and the
+;;;; puts thread 2 back on FS base zero, the main thread's window, before the
+;;;; workload.  The multiple-value buffer and the
 ;;;; handler-frame stack go back to being one copy for both threads.  Same
 ;;;; binary, same iterations, same collections, same everything else.
 ;;;;

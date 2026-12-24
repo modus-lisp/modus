@@ -228,19 +228,39 @@
                  (%co-enter id))
                (let ((v *co-value*)) (setq *co-value* nil) v))))))
 
+;;; NOTHING MAY LEAVE A COROUTINE'S FUNCTION BUT ITS RETURN.  %CO-ENTRY runs it
+;;; inside %WITH-COMPUTATION-STATE, a LET of 56 specials, and an exit that gets
+;;; that far takes the LET's error path: that undoes the bindings, writes the
+;;; exit's own state into MAIN's global cells and longjmps on to the next
+;;; handler frame -- and a coroutine's window has none, so the process stopped
+;;; at address 0.  A HANDLER-CASE on SERIOUS-CONDITION let through a RETURN-FROM
+;;; or GO to the code that created the coroutine (a throw in flight is no
+;;; condition), an ERROR on a condition of another type, and an error in the
+;;; condition's own report.
+(defun %co-run (id first)
+  "Coroutine ID's function on FIRST: its value, or NIL when it ended any other
+   way, which is reported.  This HANDLER-CASE takes everything: its type is T,
+   and its clause names *CATCH-ACTIVE*, so it sees an exit in flight as well as
+   a condition (%HC-SEES-THROWS-P); clearing it ends the exit.  What the clause
+   runs of the user's code is contained."
+  (handler-case (funcall (svref *co-fns* id) first)
+    (t (c)
+      (setq *catch-active* nil)
+      (%contained (lambda ()
+                    (format t "~&modus: coroutine ~D ended with ~A~%"
+                            id (%computation-exit-text c))))
+      nil)))
+
 (defun %co-entry ()
   "Where every coroutine starts: its function on the first value, inside its
-   own computation state.  When the function returns, the coroutine is done
-   and its value goes to whoever last resumed it."
+   own computation state.  When the function ends (%CO-RUN always returns), the
+   coroutine is done and its value goes to whoever last resumed it."
   (let ((id (%co-get #x08)))
     (%co-set-state id 2)
     (let ((first *co-value*) (result nil))
       (setq *co-value* nil)
       (%with-computation-state ((* (+ id 80) 1099511627776))
-        (handler-case (setq result (funcall (svref *co-fns* id) first))
-          (serious-condition (e)
-            (format t "~&modus: coroutine ~D ended with an unhandled error: ~A~%" id e)
-            (setq result nil))))
+        (setq result (%co-run id first)))
       (setf (svref *co-fns* id) nil)
       (%co-set-state id 3)
       (let ((to (%co-get (+ #x2A00 (* id 8)))))

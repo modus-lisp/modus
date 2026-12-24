@@ -7188,14 +7188,17 @@
         (new (make-hash-table :test 'eql)))
     (when old
       (maphash (lambda (k e)
-                 (if (eql k -1)
-                     ;; %CLOSURE-MEMO's table, keyed the same way: re-key it too
-                     (let ((tb (make-hash-table :test 'eql)))
-                       (maphash (lambda (k2 e2) (declare (ignore k2))
-                                  (setf (gethash (%form-key (car e2)) tb) e2))
-                                (cdr e))
-                       (setf (gethash -1 new) (cons -1 tb)))
-                     (setf (gethash (%form-key (car e)) new) e)))
+                 (cond
+                   ((eql k -1)
+                    ;; %CLOSURE-MEMO's table, keyed the same way: re-key it too
+                    (let ((tb (make-hash-table :test 'eql)))
+                      (maphash (lambda (k2 e2) (declare (ignore k2))
+                                 (setf (gethash (%form-key (car e2)) tb) e2))
+                               (cdr e))
+                      (setf (gethash -1 new) (cons -1 tb))))
+                   ;; %MACROLET-ENTER's scopes, found by EQ, not by address
+                   ((eql k -2) (setf (gethash -2 new) e))
+                   (t (setf (gethash (%form-key (car e)) new) e))))
                old))
     (setq *mexp-memo* new)))
 (defun %mexp-memo-sync ()
@@ -8162,6 +8165,12 @@
                      (setf p (cdr p))))))
       (setf rest-params (nreverse rest-params)))
     ;; Enclosing SYMBOL-MACROLET bindings are visible to the expander body.
+    ;; Not one whose name a parameter binds: the wrapper goes inside the parameters,
+    ;; and a boxed variable is a symbol macro here (its cell), so in (let ((x 1)) ..
+    ;; (macrolet ((m (x) `(+ 1 ,x))) (m x))) the expander read the cell for its X.
+    (when (and sym-macros *mvm-eval-runtime-p*)
+      (let ((mine (%cr-names mparams)))
+        (setf sym-macros (remove-if (lambda (b) (member (car b) mine :test #'eq)) sym-macros))))
     (when sym-macros
       (multiple-value-bind (head rest) (%split-body-decls mbody)
         (setf mbody (append head (list `(symbol-macrolet ,sym-macros ,@rest))))))
@@ -16721,6 +16730,77 @@
         (collect-setq-vars-in-body (car x) bound-vars (+ mx 1))
         nil)))
 
+;;; A MACROLET IN AN ANALYSIS PASS (run-time compiles).  What a local macro does --
+;;; reads a variable, assigns it, makes a closure -- is in its expansion, so a pass
+;;; walks the body with the macros installed, as COMPILE-FORM compiles it.  Only the
+;;; walk for assignments did: a closure that used a variable through a local macro
+;;; did not capture it, and (let ((x 1)) (flet ((f () (macrolet ((m () '(setq x 9)))
+;;; (m)))) (f)) x) died or answered 1.
+;;; The expanders are built once a compile, and a body has a memo of expansions of
+;;; its own, kept from one pass to the next; the one outside is put back after.
+(defun %macrolet-form-p (form)
+  "FORM is a MACROLET, not data or a binding that only begins like one."
+  (and *mvm-eval-runtime-p* (consp form) (symbolp (car form)) (car form)
+       (name-eq (car form) "MACROLET") (consp (cdr form)) (listp (cadr form))
+       (let ((ok t) (ds (cadr form)))
+         (loop
+           (when (atom ds) (return (and ok (null ds))))
+           (unless (and (consp (car ds)) (symbolp (car (car ds))) (consp (cdr (car ds))))
+             (setq ok nil))
+           (setq ds (cdr ds))))))
+
+(defun %macrolet-names-with (form)
+  (append (mapcar (lambda (d) (normalize-name (car d))) (cadr form)) *macrolet-names*))
+
+(defun %macrolet-enter (form)
+  "Install the macros of the MACROLET FORM; the answer is for %MACROLET-LEAVE."
+  (%mexp-memo-sync)
+  (let* ((defs (cadr form))
+         (memo (or *mexp-memo* (setq *mexp-memo* (make-hash-table :test 'eql))))
+         (scopes (or (gethash -2 memo) (setf (gethash -2 memo) (cons -2 nil))))
+         (e nil) (saved nil))
+    (dolist (s (cdr scopes)) (when (eq (car s) defs) (setq e s)))
+    (unless e
+      ;; (DEFS EXPANDERS MEMO EPOCH).  Building an expander is a compile, which
+      ;; lets go of the memo at its end: put this one back.
+      (let ((epoch0 *mexp-memo-gc*) (gen0 *mexp-memo-gen*))
+       (setq e (list defs
+                    (mapcar (lambda (d)
+                              (cons (normalize-name (car d))
+                                    (build-macrolet-expander
+                                     (cadr d) (%block-wrap-body (car d) (cddr d)) nil)))
+                            defs)
+                    nil -1))
+       (setq *mexp-memo* memo)
+       (setq *mexp-memo-gc* epoch0)
+       (setq *mexp-memo-gen* gen0))
+      (set-cdr scopes (cons e (cdr scopes))))
+    (let ((outer *mexp-memo*) (epoch *mexp-memo-gc*) (gen *mexp-memo-gen*))
+      (dolist (x (cadr e))
+        (setq saved (cons (cons (car x) (gethash (car x) *macro-table*)) saved))
+        (%mvm-define-local-macro (car x) (cdr x)))
+      (%mexp-memo-invalidate)
+      (setq *mexp-memo* (caddr e))
+      (setq *mexp-memo-gc* (cadddr e))
+      (list e saved outer epoch gen *mexp-memo-gen*))))
+
+(defun %macrolet-leave (st)
+  (let* ((e (car st)) (r (cddr st)) (same (eq *mexp-memo-gen* (cadddr r)))
+         (memo *mexp-memo*) (epoch *mexp-memo-gc*))
+    (dolist (sv (cadr st))
+      (if (cdr sv)
+          (setf (gethash (car sv) *macro-table*) (cdr sv))
+          (remhash (car sv) *macro-table*)))
+    (%mexp-memo-invalidate)
+    ;; unless a macro was defined meanwhile, both memos hold
+    (when same
+      (set-car (cddr e) memo)
+      (set-car (cdddr e) epoch)
+      (setq *mexp-memo* (car r))
+      (setq *mexp-memo-gc* (cadr r))
+      (setq *mexp-memo-gen* (caddr r)))
+    nil))
+
 (defun collect-setq-vars-in-body (form bound-vars &optional (mx 0))
   "Return list of variables (from BOUND-VARS) that are mutated anywhere in FORM
    (via setq/incf/decf), including inside lambdas. BOUND-VARS is a list of variable
@@ -16903,6 +16983,10 @@
     ;; structs for operands the macro branch below would try to expand).
     ((%bq-form-p form)
      (collect-setq-vars-in-body (expand-backquote (cadr form)) bound-vars mx))
+    ((%macrolet-form-p form)
+     (let ((*macrolet-names* (%macrolet-names-with form)) (st (%macrolet-enter form)))
+       (unwind-protect (collect-setq-vars-in-body (cons 'progn (cddr form)) bound-vars mx)
+         (%macrolet-leave st))))
     ;; MACROLET: walk the body with the local macros installed, exactly as
     ;; compile-form will compile it, so a local macro that assigns a variable
     ;; is seen through its expansion (quri's URL-DECODE: a closure over CHAR,
@@ -17075,6 +17159,13 @@
       (let ((op (car form)))
         (cond
           ((%closure-head-p op) t)
+          ((%macrolet-form-p form)
+           (let ((*macrolet-names* (%macrolet-names-with form)) (st (%macrolet-enter form)) (found nil))
+             (unwind-protect
+                  (dolist (f (cddr form))
+                    (when (and (not found) (%form-has-closure-p f)) (setq found t)))
+               (%macrolet-leave st))
+             found))
           ((or (and (symbolp op) (name-eq op "QUOTE"))
                (and (integerp op) (= op 338547669)))
            nil)
@@ -17148,6 +17239,10 @@
                (unless (consp form) (return-from scan))
                (let ((op (car form)))
                  (cond
+                   ((%macrolet-form-p form)
+                    (let ((*macrolet-names* (%macrolet-names-with form)) (st (%macrolet-enter form)))
+                      (unwind-protect (dolist (f (cddr form)) (scan f in-lambda))
+                        (%macrolet-leave st))))
                    ;; lambda — now we're inside a lambda, check for setq of let-vars
                    ((or (and (symbolp op) (name-eq op "LAMBDA"))
                         (and (integerp op) (= op 80380232)))  ; LAMBDA
@@ -17228,7 +17323,7 @@
         (scan f nil)))
     result))
 
-(defun collect-var-refs (form bound-vars local-vars)
+(defun collect-var-refs (form bound-vars local-vars &optional (mx 0))
   "Collect all variable references in FORM that are in BOUND-VARS but not in LOCAL-VARS.
    Returns a list of variable names (deduplicated via name-equal)."
   (cond
@@ -17251,7 +17346,7 @@
                  (new-locals (append params local-vars))
                  (result nil))
             (dolist (f (cddr form))
-              (dolist (v (collect-var-refs f bound-vars new-locals))
+              (dolist (v (collect-var-refs f bound-vars new-locals mx))
                 (setq result (adjoin v result :test #'name-equal))))
             result))
          ((or (and (symbolp op) (name-eq op "FUNCTION"))
@@ -17260,7 +17355,7 @@
                    (let ((inner-op (car (cadr form))))
                      (or (and (symbolp inner-op) (name-eq inner-op "LAMBDA"))
                          (and (integerp inner-op) (= inner-op 80380232)))))  ; LAMBDA
-              (collect-var-refs (cadr form) bound-vars local-vars)
+              (collect-var-refs (cadr form) bound-vars local-vars mx)
               nil))
          ((or (and (symbolp op) (or (name-eq op "LET")
                                     (name-eq op "LET*")))
@@ -17273,10 +17368,10 @@
                  (result nil))
             (dolist (b bindings)
               (when (consp b)
-                (dolist (v (collect-var-refs (cadr b) bound-vars local-vars))
+                (dolist (v (collect-var-refs (cadr b) bound-vars local-vars mx))
                   (setq result (adjoin v result :test #'name-equal)))))
             (dolist (f body)
-              (dolist (v (collect-var-refs f bound-vars new-locals))
+              (dolist (v (collect-var-refs f bound-vars new-locals mx))
                 (setq result (adjoin v result :test #'name-equal))))
             result))
          ;; setq — value is a reference context but var name is not
@@ -17291,20 +17386,32 @@
                        (not (member var local-vars :test #'name-equal)))
               (push var result))
             ;; Recurse into value expression
-            (dolist (v (collect-var-refs val bound-vars local-vars))
+            (dolist (v (collect-var-refs val bound-vars local-vars mx))
               (setq result (adjoin v result :test #'name-equal)))
             result))
+         ((%macrolet-form-p form)
+          (let ((*macrolet-names* (%macrolet-names-with form)) (st (%macrolet-enter form)) (result nil))
+            (unwind-protect
+                 (dolist (f (cddr form))
+                   (dolist (v (collect-var-refs f bound-vars local-vars mx))
+                     (setq result (adjoin v result :test #'name-equal))))
+              (%macrolet-leave st))
+            result))
+         ;; A macro call refers to what its expansion does, not only to what its
+         ;; arguments name (run-time compiles, as the scans that ask here).
+         ((and *mvm-eval-runtime-p* (< mx 16) (%cfv-macroexpand form))
+          (collect-var-refs (%cfv-macroexpand form) bound-vars local-vars (+ mx 1)))
          ;; General compound form: car is operator (skip), cdr are arguments
          (t
           (let ((result nil))
             ;; If operator is a compound form (e.g., ((lambda ...) args)), recurse into it
             (when (consp op)
-              (dolist (v (collect-var-refs op bound-vars local-vars))
+              (dolist (v (collect-var-refs op bound-vars local-vars mx))
                 (setq result (adjoin v result :test #'name-equal))))
             ;; Recurse into arguments only (skip operator symbol)
             (let ((rest (cdr form)))
               (loop while (consp rest) do
-                (dolist (v (collect-var-refs (car rest) bound-vars local-vars))
+                (dolist (v (collect-var-refs (car rest) bound-vars local-vars mx))
                   (setq result (adjoin v result :test #'name-equal)))
                 (setf rest (cdr rest))))
             result)))))))
@@ -17358,6 +17465,10 @@
                (unless (consp form) (return-from scan))
                (let ((op (car form)))
                  (cond
+                   ((%macrolet-form-p form)
+                    (let ((*macrolet-names* (%macrolet-names-with form)) (st (%macrolet-enter form)))
+                      (unwind-protect (dolist (f (cddr form)) (scan f))
+                        (%macrolet-leave st))))
                    ((or (and (symbolp op) (name-eq op "QUOTE"))
                         (and (integerp op) (= op 338547669)))  ; QUOTE
                     nil)
@@ -18015,6 +18126,14 @@
          ((or (and (symbolp op) (name-eq op "QUOTE"))
               (and (integerp op) (= op 338547669)))  ; QUOTE
           form)
+         ;; macrolet — the definitions are no code of this scope; the body is
+         ;; rewritten with the macros installed, so a local macro given a boxed
+         ;; variable is expanded first, as the general case does for a global one
+         ((%macrolet-form-p form)
+          (let ((*macrolet-names* (%macrolet-names-with form)) (st (%macrolet-enter form)))
+            (unwind-protect
+                 (list* op (cadr form) (%cr-list (cddr form) boxed-vars lambda-params))
+              (%macrolet-leave st))))
          ;; let/let* — inner bindings may shadow
          ((or (and (symbolp op) (name-eq op "LET"))
               (and (integerp op) (= op 536263002))  ; LET
@@ -21240,6 +21359,10 @@
          ;; the rest of the template is inert data.
          ((eq head 'backquote)
           (%collect-bq-free-vars (cadr form) bound env acc))
+         ((%macrolet-form-p form)
+          (let ((*macrolet-names* (%macrolet-names-with form)) (st (%macrolet-enter form)))
+            (unwind-protect (%collect-free-vars-list (cddr form) bound env acc)
+              (%macrolet-leave st))))
          ;; LET: bindings see OUTER scope; body sees inner.
          ((eq head 'let)
           (let ((bindings (cadr form))

@@ -6359,7 +6359,11 @@
               nil))
          ((or (eq head 'float) (eq head 'single-float)
               (eq head 'double-float) (eq head 'short-float) (eq head 'long-float))
-          (if (floatp-impl obj)
+          ;; of the format named, as the bare names above ask: any float in
+          ;; the range was a (DOUBLE-FLOAT 0D0 3D0)
+          (if (cond ((eq head 'float) (floatp-impl obj))
+                    ((or (eq head 'single-float) (eq head 'short-float)) (single-float-p obj))
+                    (t (double-float-p obj)))
               (let ((low (if (cdr type) (cadr type) '*))
                     (high (if (cddr type) (caddr type) '*)))
                 (typep-range-check obj low high))
@@ -6413,9 +6417,10 @@
                ;; exclude a (VECTOR NIL) -- as the bare names do above
                (or (eq head 'string) (eq head 'base-string) (simple-string-p obj))
                (or (eq head 'string) (eq head 'simple-string) (not (%nil-vector-p obj)))
+               ;; the dimension, not the length a fill pointer gives
                (let ((sz (and (cdr type) (cadr type))))
                  (or (null sz) (eq sz '*) (eq sz t)
-                     (and (integerp sz) (= sz (array-length obj)))))))
+                     (and (integerp sz) (= sz (array-dimension obj 0)))))))
          ;; Native MDA (subtag #x34): the clause below only knows the plain
          ;; vector subtags.  Handle it here using array-rank /
          ;; array-dimensions.  Covers (array ELT DIMS) and (vector ELT SIZE).
@@ -6469,11 +6474,14 @@
                  ;; types that upgrade to DOUBLE-FLOAT, as SBCL answers
                  ((and (%f64-vectors-p) (eq (array-element-type obj) 'double-float))
                   (eq (upgraded-array-element-type et) 'double-float))
-                 ((eq et t) (not str))
+                 ((eq et t) (and (not str) (eq (array-element-type obj) t)))
                  ((or (eq et 'character) (eq et 'base-char)
                       (eq et 'standard-char)) str)
                  ((eq et 'bit) nil)
-                 (t (not str))))
+                 ;; the element type it was made with, no other: a general
+                 ;; vector with a fill pointer was a (VECTOR (UNSIGNED-BYTE 8))
+                 (t (and (not str)
+                         (equal (upgraded-array-element-type et) (array-element-type obj))))))
              ;; dimension spec
              (cond
                ((not dims-given) t)
@@ -6498,7 +6506,9 @@
          ((or (eq head 'vector) (eq head 'simple-vector)
               (eq head 'simple-array) (eq head 'array))
           (and (not (or (fixnump obj) (characterp obj) (consp obj) (null obj)))
-               (not (%complex-p obj))
+               ;; a structure, an instance, a condition, a class and a pathname
+               ;; are #x32 objects underneath, and were each a (VECTOR T)
+               (%typep-array-obj-p obj)
                (or (= (obj-subtag obj) #x31) (= (obj-subtag obj) #x32)
                    (= (obj-subtag obj) #x11) (= (obj-subtag obj) #x12)
                    (= (obj-subtag obj) #x13) (= (obj-subtag obj) #x15)
@@ -6622,13 +6632,13 @@
                                        (= (car sz) (array-length obj))))))
                         (t nil))))))
          ((eq head 'cons)
-          (and (consp obj)
-               (let ((car-type (and (cdr type) (cadr type)))
-                     (cdr-type (and (cddr type) (caddr type))))
-                 (and (or (null car-type) (eq car-type '*) (eq car-type t)
-                          (typep (car obj) car-type))
-                      (or (null cdr-type) (eq cdr-type '*) (eq cdr-type t)
-                          (typep (cdr obj) cdr-type))))))
+          ;; a hash table, a package and a stream are conses underneath and no
+          ;; CONS; a GIVEN part type of NIL is the empty type, not "any"
+          (and (%cl-cons-p obj)
+               (let ((car-type (if (cdr type) (cadr type) '*))
+                     (cdr-type (if (cddr type) (caddr type) '*)))
+                 (and (or (eq car-type '*) (eq car-type t) (typep (car obj) car-type))
+                      (or (eq cdr-type '*) (eq cdr-type t) (typep (cdr obj) cdr-type))))))
          ;; Compound user DEFTYPE — (deftype-name arg…); expand with the
          ;; args bound and re-check (deftype.9-.18 parameterized types).
          ((%deftype-lookup head)

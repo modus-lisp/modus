@@ -592,7 +592,8 @@
    module."
   (when (and (not (and (boundp (quote *n386-off*)) *n386-off*)) (%n386-ready)
              (not (%n386-done-p bc)))
-    (or (gethash bc *n386-forms*)
+    (or (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets)
+        (gethash bc *n386-forms*)
         (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
                (fns (handler-case (%n386-translate m t)
                       (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
@@ -604,6 +605,18 @@
               (progn (setq *n386-refused* (cons (cons :form *n386-why*) *n386-refused*)
                            *n386-done* (cons bc *n386-done*))
                      nil))))))
+
+(defun %runtime-lambda-native (cell offset)
+  "The seam of %LAZY-LAMBDA (overridden here)."
+  (unless (svref cell 1)
+    (let ((fns (handler-case (%n386-translate (svref cell 0) nil)
+                 (error (c) (setq *n386-why* (list :error (princ-to-string c) :at *n386-at*))
+                   nil))))
+      (if fns
+          (setq *n386-forms-translated* (+ *n386-forms-translated* 1))
+          (setq *n386-refused* (cons (cons :lambda *n386-why*) *n386-refused*)))
+      (%lazy-form-fn cell offset fns)))
+  (%lazy-form-known cell offset))
 
 (defun %jit-eager-all (&optional name)
   "COMPILE's seam: (compile 'F) translates F's module now (if DEFUN did not),

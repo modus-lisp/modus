@@ -637,7 +637,8 @@
    translated."
   (when (and (%mvm-on-main-thread-p) (not (and (boundp (quote *nrv-off*)) *nrv-off*)) (%nrv-ready)
              (not (%nrv-done-p bc)))
-    (or (gethash bc *nrv-forms*)
+    (or (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets)
+        (gethash bc *nrv-forms*)
         (%nrv-locked
           (multiple-value-bind (fns why)
               (%nrv-try (list bc entry ft-list fn-table rt-table lam-offsets nil nil) t)
@@ -648,6 +649,17 @@
                   (progn (%nrv-note-refused :form why)
                          (setq *nrv-done* (cons bc *nrv-done*))
                          nil))))))))
+
+(defun %runtime-lambda-native (cell offset)
+  "The seam of %LAZY-LAMBDA (overridden here)."
+  (or (%lazy-form-known cell offset)
+      (%nrv-locked
+        (unless (svref cell 1)
+          (multiple-value-bind (fns why) (%nrv-try (svref cell 0) nil)
+            (unless fns (%nrv-note-refused :lambda why))
+            (when fns (setq *nrv-forms-translated* (+ *nrv-forms-translated* 1)))
+            (%nrv-shared (%lazy-form-fn cell offset fns))))
+        (%lazy-form-known cell offset))))
 
 (defun %jit-first-call-p ()
   "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs."

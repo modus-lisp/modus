@@ -1123,7 +1123,9 @@ the image: a DEFVAR's initform does not run there).")
    closures is translated with its thunk; its thunk, or NIL to interpret it."
   (when (and (not (and (boundp (quote *narm-off*)) *narm-off*)) (%narm-ready)
              (not (%narm-done-p bc)))
-    (or (gethash bc *narm-forms*)
+    (or (and (%jit-first-call-p)
+             (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets))
+        (gethash bc *narm-forms*)
         (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
                (fns (handler-case (%narm-translate m t)
                       (error (c) (setq *narm-why* (list :error (princ-to-string c) :at *narm-at*))
@@ -1141,6 +1143,18 @@ the image: a DEFVAR's initform does not run there).")
    only: a bare board's core is saved after its libraries load, and is smaller for holding
    them translated (NARM-PRUNE)."
   (and *arm32-linux-mode* (not (and (boundp (quote *narm-off*)) *narm-off*)) (%narm-ready)))
+
+(defun %runtime-lambda-native (cell offset)
+  "The seam of %LAZY-LAMBDA (overridden here)."
+  (unless (svref cell 1)
+    (let ((fns (handler-case (%narm-translate (svref cell 0) nil)
+                 (error (c) (setq *narm-why* (list :error (princ-to-string c) :at *narm-at*))
+                   nil))))
+      (if fns
+          (setq *narm-forms-translated* (+ *narm-forms-translated* 1))
+          (setq *narm-refused* (cons (cons :lambda *narm-why*) *narm-refused*)))
+      (%lazy-form-fn cell offset fns)))
+  (%lazy-form-known cell offset))
 
 (defun %jit-eager-all (&optional name)
   "COMPILE's seam: (compile 'F) translates F's module now, or with no NAME every module

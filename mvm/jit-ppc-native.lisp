@@ -704,7 +704,9 @@
    closures is translated with its thunk; its thunk, or NIL to interpret it."
   (when (and (not (and (boundp (quote *nppc-off*)) *nppc-off*)) (%nppc-ready)
              (not (%nppc-done-p bc)))
-    (or (gethash bc *nppc-forms*)
+    (or (and (%jit-first-call-p)
+             (%form-lazy-thunk bc entry ft-list fn-table rt-table lam-offsets))
+        (gethash bc *nppc-forms*)
         (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
                (fns (handler-case (%nppc-translate m t)
                       (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
@@ -721,6 +723,18 @@
   "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs.  On a hosted image
    only: a bare board's core is saved after its libraries load, better translated."
   (and *ppc-linux-mode* (not (and (boundp (quote *nppc-off*)) *nppc-off*)) (%nppc-ready)))
+
+(defun %runtime-lambda-native (cell offset)
+  "The seam of %LAZY-LAMBDA (overridden here)."
+  (unless (svref cell 1)
+    (let ((fns (handler-case (%nppc-translate (svref cell 0) nil)
+                 (error (c) (setq *nppc-why* (list :error (princ-to-string c) :at *nppc-at*))
+                   nil))))
+      (if fns
+          (setq *nppc-forms-translated* (+ *nppc-forms-translated* 1))
+          (setq *nppc-refused* (cons (cons :lambda *nppc-why*) *nppc-refused*)))
+      (%lazy-form-fn cell offset fns)))
+  (%lazy-form-known cell offset))
 
 (defun %jit-eager-all (&optional name)
   "COMPILE's seam: (compile 'F) translates F's module now, or with no NAME every

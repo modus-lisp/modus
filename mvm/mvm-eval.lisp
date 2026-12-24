@@ -2570,6 +2570,133 @@
   bc entry ft-list fn-table rt-table lam-offsets
   nil)
 
+;;; LAMBDAS TRANSLATED AT THEIR FIRST CALL.  A native tier translated every top-level form that
+;;; builds closures, thunk and all, though the thunk runs once and most of the closures (a
+;;; DEFMETHOD's, of a library just loaded) are never called: natrium's load was mostly that.
+;;; When the thunk makes only capture-free lambdas, a copy of it is interpreted in which each
+;;; is a constant: a closure (%LAZY-LAMBDA) that has the module translated when first called.
+;;; The interpreter's own closures, which native code cannot call, never exist.  A thunk that
+;;; makes a capturing closure is translated as before.
+
+(defvar *lazy-forms* nil
+  "Bytecode -> #(MODULE FNS THUNK-CODE SITES).  MODULE as in *JIT-MODULE-REGISTRY*; FNS NIL
+   until one of its lambdas is called, then an alist (OFFSET . NATIVE-FUNCTION), or :NONE when
+   it was refused; THUNK-CODE the thunk with its lambdas loaded as constants; SITES an alist
+   (OFFSET . CONSTANT-INDEX) of those, or :NO when the form is not one for this.")
+
+(declaim (overridable %runtime-lambda-native))
+(defun %runtime-lambda-native (cell offset)
+  "The native function for the lambda at OFFSET of the module in CELL (*LAZY-FORMS*), or
+   NIL to interpret it.  The native tiers override it."
+  cell offset
+  nil)
+
+(defun %lazy-lambda (cell offset inner)
+  "What the capture-free lambda at OFFSET is until its first call; INNER interprets it.
+   Then its own slot 0, a closure's code, becomes the native code, which has no use for the
+   environment left in slot 1: whoever holds it calls the native function directly."
+  (let ((self (list nil)) (inner (list inner)) (refused (list nil)))
+    (setf (car self)
+          (%note-trampoline-code
+           (lambda (&rest args)
+             (let ((f (if (or *%arity-probe* (car refused))
+                          nil
+                          (%runtime-lambda-native cell offset))))
+               (cond (f (%prim-aset (car self) 0 f)
+                        (apply f args))
+                     (t (unless *%arity-probe* (setf (car refused) t))
+                        (apply (car inner) args)))))))
+    (car self)))
+
+(defun %lazy-form-known (cell offset)
+  (let ((fns (svref cell 1)))
+    (and (consp fns) (cdr (assoc offset fns)))))
+
+(defun %lazy-form-fn (cell offset fns)
+  "Keep FNS, the alist (NAME . FUNCTION) CELL's module was translated to (NIL: refused), by
+   offset, and answer OFFSET's."
+  (let ((ft-list (third (svref cell 0))))
+    (setf (svref cell 1)
+          (or (mapcar (lambda (f)
+                        (cons (second (assoc (car f) ft-list :test (function string=))) (cdr f)))
+                      fns)
+              :none))
+    (%lazy-form-known cell offset)))
+
+(defun %lazy-form-site (insns ft-list fn-table)
+  "INSNS, from a FN-ADDR on: the lambda's bytecode offset, the register its closure goes to and
+   the instructions after it, when they are COMPILE-MAKE-CLOSURE's for a capture-free lambda of
+   this module; NIL when not."
+  (let* ((n (second (caddr (first insns))))
+         (off (if (< n (length fn-table)) (aref fn-table n) n))
+         (name (first (find off ft-list :key (function second))))
+         (at (and name (search "$$" name :from-end t)))
+         (ops (list +op-fn-addr+ +op-push+ nil +op-push+ nil +op-alloc-obj+
+                    +op-pop+ +op-obj-set+ +op-pop+ +op-obj-set+)))
+    (when (and at (eql (search "$$LAMBDA" name :start2 at) at)
+               (>= (length insns) (length ops))
+               (every (lambda (op d) (or (null op) (= op (cadr d)))) ops insns))
+      (let* ((alloc (caddr (nth 5 insns))) (dest (first alloc))
+             (env (caddr (nth 7 insns))) (fn (caddr (nth 9 insns))))
+        (when (and (= (third alloc) +subtag-closure+)
+                   (= (first env) dest) (= (second env) 1)
+                   (= (first fn) dest) (= (second fn) 0))
+          (list off dest (nthcdr 10 insns)))))))
+
+(defun %lazy-form-cell (bc entry ft-list fn-table rt-table lam-offsets)
+  "The form's *LAZY-FORMS* cell.  Not one for this (SITES :NO): a thunk that loops, calls a
+   function of its own module, or makes a capturing closure."
+  (let* ((e (assoc "%MVM-EVAL-THUNK" ft-list :test (function string=)))
+         (pc (and e (second e)))
+         (end (if e (+ pc (third e)) 0))
+         (insns nil) (sites nil)
+         (code nil))
+    (when (and e (cdr ft-list))
+      (loop while (< pc end)
+            do (let ((d (decode-instruction bc pc)))
+                 (push (cons pc d) insns)
+                 (setq pc (cddr d))))
+      (setq insns (nreverse insns) code (subseq bc 0 end))
+      (loop while insns
+            do (let* ((d (car insns)) (op (cadr d)) (operands (caddr d)) (next (cdr insns)))
+                 (cond ((or (<= +op-br+ op +op-bnnull+) (= op +op-bvs+))
+                        (when (< (car (last operands)) 0) (setq next nil sites :no)))
+                       ((or (= op +op-call+) (= op +op-tailcall+))
+                        (when (< (first operands) +mvm-runtime-call-base+)
+                          (setq next nil sites :no)))
+                       ((and (= op +op-fn-addr+) (< (second operands) +mvm-runtime-call-base+))
+                        (let ((site (%lazy-form-site insns ft-list fn-table)))
+                          (if (null site)
+                              (setq next nil sites :no)
+                              (let ((idx (%e2-const-register (list (first site)))) (at (car d)))
+                                (setq next (third site))
+                                (fill code +op-nop+ :start at
+                                      :end (if next (car (first next)) end))
+                                (setf (aref code at) +op-li-const+
+                                      (aref code (+ at 1)) (second site))
+                                (dotimes (i 8)
+                                  (setf (aref code (+ at 2 i)) (logand (ash idx (* -8 i)) 255)))
+                                (push (cons (first site) idx) sites))))))
+                 (setq insns next))))
+    (vector (list bc entry ft-list fn-table rt-table lam-offsets nil nil) nil code
+            (or sites :no))))
+
+(defun %form-lazy-thunk (bc entry ft-list fn-table rt-table lam-offsets)
+  "For a native tier's %RUNTIME-FORM-NATIVE: a function that interprets the form's thunk,
+   its lambdas to be translated at their first calls; NIL when the form is not one for that."
+  (unless *lazy-forms* (setq *lazy-forms* (make-hash-table :test (function eq))))
+  (let ((cell (or (gethash bc *lazy-forms*)
+                  (setf (gethash bc *lazy-forms*)
+                        (%lazy-form-cell bc entry ft-list fn-table rt-table lam-offsets)))))
+    (when (consp (svref cell 3))
+      ;; new lambdas for each evaluation of the form
+      (dolist (site (svref cell 3))
+        (setf (aref (car *e2-const-pool*) (cdr site))
+              (%lazy-lambda cell (car site)
+                            (%mvm-make-trampoline bc fn-table rt-table (car site) nil
+                                                  lam-offsets))))
+      (%mvm-make-trampoline (svref cell 2) fn-table rt-table entry nil nil))))
+
 (defun %run-native-thunk (thunk)
   "Run a form's native THUNK in place of mvm-interpret: its primary value, with
    *MVM-LAST-MV* set as the interpreter leaves it ((count . secondaries), or NIL

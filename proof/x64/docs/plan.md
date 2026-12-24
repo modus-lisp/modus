@@ -664,6 +664,29 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    Checked at main 8c5a6fa7: the image; the routine from the translator (`gen/templates-guard.txt`) against
    `guardRtT`, and on this CPU against `guardLets`, 3,000,000 stores, 121,224 of them refused (`tools/guard.c`).
 
+27. **An evaluator for bytecode, proved** (`Sym.lean`, `SymElab.lean`, `Proofs/Sym.lean`, `Proofs/SymStep.lean`).
+   The first part of the proof that hosted modus's own coroutine code meets the conditions of `weave` (item 22's
+   theorem on several stacks).  That code is some thirty small functions, so their runs are not worked out by hand.
+   `Sy.summ` runs a function on symbols: registers and memory are terms, and each branch follows a hint that says
+   which way it goes.  It ends with a summary: the result, the memory, the stack it needs, and a list of conditions
+   (which comparisons came out how, which addresses must be readable or writable).  `SumOk.of_run`: **if the evaluator
+   gives a summary, every state that meets the conditions has that run.**  The hints need no trust: a wrong one gives a
+   condition nobody can meet.  The kernel does the evaluation (`kernel_rfl`); the elaborator only proposes the
+   answer.
+
+   The evaluator covers what those functions use, one path at a time.  It has no loops: a function with one needs a
+   proof of its own.
+
+   First two results (`Proofs/CoSum.lean`): `read64_ok`, `write64_ok`.  `%GC-READ64` returns the eight bytes at a
+   fixnum address as a fixnum when they are under 2^62, and `%GC-WRITE64` stores a fixnum there.  Each is several paths
+   joined into one statement.
+
+   `CoBody.lean` holds 33 functions of the image as Lean terms (made by `tools/cobody.sh`).  `imgcheck` compares each
+   with the function in the image and fails if one differs.
+
+   Not done yet: the summaries of the other helpers, `coroutine-transfer` and `%co-enter` themselves, and `Weave`
+   for them.
+
 The image has no instruction left without a spec.
 
 ## Open decisions 

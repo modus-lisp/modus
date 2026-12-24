@@ -1,6 +1,7 @@
 import Mvmproof.Check
 import Mvmproof.Opt
 import Mvmproof.Proofs.OptImg
+import Mvmproof.CoBody
 import Std.Data.HashMap
 
 /-!
@@ -11,8 +12,11 @@ translation and its native code), makes the `Img`, and runs `Img.placedB`: exit 
 true, so `Placed` holds for the image (`Img.placedB_sound`).  An opcode the spec does not have
 becomes `.other`; the counts of those are printed.  When the check fails, the functions and
 instructions at fault are listed.
+The bodies in `CoBody.lean`, which `Proofs/CoSum.lean` is about, are compared with the image's.
 -/
 open Mvmproof
+
+deriving instance DecidableEq for Ins
 
 /-- One `i` line: opcode, operands, the bytecode position after it, its native start and end. -/
 structure Raw where
@@ -589,7 +593,11 @@ unsafe def main (args : List String) : IO UInt32 := do
   IO.println s!"{k} instructions used; {nOther} have no spec; {full} functions have none of those"
   for (c, v) in others.toArray.qsort (fun a b => a.2 > b.2) do IO.print s!" {hex2 c}:{v}"
   IO.println ""
-  if img.placedB && bad == 0 && k == rs.size then
+  let odd := Co.all.filter fun (g, F) => match fns[g]? with
+    | some G => !(G.n == F.n && G.body.toList == F.body)
+    | none => true
+  IO.println s!"{Co.all.length - odd.length} bodies of CoBody are the image's{if odd.isEmpty then "" else s!", {odd.map (·.1)} NOT"}"
+  if img.placedB && bad == 0 && k == rs.size && odd.isEmpty then
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
   let mut nb := 0

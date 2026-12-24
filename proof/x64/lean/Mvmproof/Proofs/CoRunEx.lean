@@ -4,7 +4,7 @@ import Mvmproof.Proofs.CoEx
 # Two computations that switch, with the real code
 
 Main calls the real `coroutine-transfer` with the coroutine and a value, and returns what comes back.  The coroutine starts in `%co-entry`:
-its real beginning and its real end, at their places in the function; for the 28,468 instructions between (the bindings, `handler-case`, the user's
+its real beginning and its real end, at their places in the function; for the 30,128 instructions between (the bindings, `handler-case`, the user's
 function) there is a branch to the end, so it returns NIL.  `ex_weave`: from the memory of `CoEx.lean`, that is a `Weave`; so all the conditions can be
 met at once, those of `start_keeps` with them.
 -/
@@ -16,15 +16,15 @@ def mainF : Fn := ⟨0, [.op (.li 0 2), .op (.li 1 84), .tls (.setNargs 2), .cal
 /-- `%co-entry` with its middle left out. -/
 def begL : List Ins := match coEntryP with | (_, l) :: _ => l | _ => []
 def endL : List Ins := match coEntryP with | [_, (_, l)] => l | _ => []
-def midL : List Ins := .br .br 28575 :: List.replicate 28467 (.skip true)
+def midL : List Ins := .br .br 30235 :: List.replicate 30127 (.skip true)
 def coF : Fn := ⟨coEntryN, begL ++ (midL ++ endL)⟩
 
 theorem coF_is : EntryFn coF where
   n := rfl
   at_ pc i h := by
-    have e : coEntryP = [(0, begL), (28575, endL)] := rfl
+    have e : coEntryP = [(0, begL), (30235, endL)] := rfl
     have l0 : begL.length = 107 := rfl
-    have l1 : midL.length = 28468 := by unfold midL; rw [List.length_cons, List.length_replicate]
+    have l1 : midL.length = 30128 := by unfold midL; rw [List.length_cons, List.length_replicate]
     rw [e] at h
     show (begL ++ (midL ++ endL))[pc]? = some i
     unfold partAt at h
@@ -36,9 +36,9 @@ theorem coF_is : EntryFn coF where
       split at h
       · rename_i h1
         rw [Bool.and_eq_true, Nat.ble_eq, Nat.blt_eq] at h1
-        rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega), l0, l1, show pc - 107 - 28468 = pc - 28575 by omega]; exact h
+        rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega), l0, l1, show pc - 107 - 30128 = pc - 30235 by omega]; exact h
       · cases h
-theorem coF_mid : coF.body[107]? = some (.br .br 28575) := by
+theorem coF_mid : coF.body[107]? = some (.br .br 30235) := by
   show (begL ++ (midL ++ endL))[107]? = _
   rw [List.getElem?_append_right (show begL.length ≤ 107 from Nat.le_of_eq rfl)]; rfl
 

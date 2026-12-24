@@ -769,9 +769,9 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `mmap` of a new one).
 
 34. **`%co-entry`, its beginning and its end** (`CoEntry.lean`, `CoStart.lean`).  A coroutine starts in `%co-entry`, a function of
-   30,857 instructions; nearly all of them are in the middle: the 54 bindings of `%with-computation-state`, `progv`,
+   32,594 instructions; nearly all of them are in the middle: the 56 bindings of `%with-computation-state`, `progv`,
    `handler-case` and the call of the user's function.  `CoEntryBody.lean` holds the other two parts at their places,
-   0–106 and 28575–28672 (made by `tools/coentry.sh`), and `imgcheck` compares them with the image's.
+   0–106 and 30235–30332 (made by `tools/coentry.sh`), and `imgcheck` compares them with the image's.
    `EntryFn F` says a function has them there.
 
    `entry_begin`: the beginning marks the coroutine running and takes its first value.  `entry_end`: the end marks it finished,
@@ -782,6 +782,12 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    allows; it ends the run, or comes to the end with the frame's id slot intact, a result, and main able to go on.
    `co_mid` shows a middle that has it (a branch straight to the end), and the coroutine of `ex_weave` now runs the real
    beginning and end around that.
+
+35. **Moved to modus main 160d7a6b** (2026-12-24; before, 8c5a6fa7).  The translator's templates are the same bytes, with the
+   collector on and off, and every instruction of the new image is placed.  The coroutine functions have the same instructions; what
+   moved is their numbers, main's binding block (0x10020000), and where the parts of `%co-entry` are.  The translator has two new
+   instructions, `fp-spill` and `fp-reload` (float locals kept across a call).  This image has neither, and **they have no spec
+   and no proof here**: code compiled at run time, or another image, may use them.
 
 The image has no instruction left without a spec.
 

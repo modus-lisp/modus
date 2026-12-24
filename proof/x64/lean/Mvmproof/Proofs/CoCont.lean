@@ -182,7 +182,7 @@ theorem contained_ok (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fn
   have m4 : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → ¬ Rg va.toNat 16 y → s4.mem y.toNat = A3.s.mem y.toNat := by rw [← fs3]; exact m4
   have lo := hh.rm.lo; have hi := hh.rm.hi; have v1 := hh.rm.va_
   have n16 : (va + 16).toNat = va.toNat + 16 := nt_add (by show _ + 16 < _; omega)
-  have pa4 : Past S main j c bound κ s s4.mem A.w (va + 16) vl nilWord := (pa3.mem hS zh (fun y y1 y2 y3 => m4 y y1 y2 fun q => y3 (by unfold Rg at q; omega)) H4.st).up lt (by decide)
+  have pa4 : Past S main j c bound κ s s4.mem A.w (va + 16) vl nilWord := (pa3.mem hS zh (fun y y1 y2 y3 => m4 y y1 y2 fun q => y3 (by unfold Rg at q; omega)) H4.st).up hS lt (by decide)
   have cl4 : Clo S s4.mem b cw (S.id j) cd := cl3.keep fun y hy hl => m4 y (own y hy).2 (dis y hy) fun q => by unfold Rg at q; omega
   obtain ⟨A4, K4', eA4, eK4⟩ : ∃ A4 K4', A4 = A3.back s4 A3.sb A3.w ∧ K4' = kBack K2 K4 := ⟨_, _, rfl, rfl⟩
   have f4 : FrK A4 K4' k1 0 (fun _ => b + 41) (va + 16) vl := by rw [eA4, eK4]; exact f3.back k17 k18 k19

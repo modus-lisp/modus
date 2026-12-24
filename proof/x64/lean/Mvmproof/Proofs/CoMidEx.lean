@@ -137,8 +137,8 @@ theorem fv0 : Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M0 2 0
   st _ _ hM := card_ok (fun y _ => hM y) _ _ _
 
 /-- When it is entered, what it counts on is as it was. -/
-theorem enter_off {M : Nat → UInt8} (h : (S gc).Q true M) (y : UInt64) (h0 : (Y.env true κ).O y) (h1 : ¬ CcW (Y.fs true) y) (h2 : ¬ (S gc).W true y) : M y.toNat = M0 y.toNat :=
-  (h rfl).2.2 y fun hr => by
+theorem enter_off {M : Nat → UInt8} {va : UInt64} (h : (S gc).Q true M va) (y : UInt64) (h0 : (Y.env true κ).O y) (h1 : ¬ CcW (Y.fs true) y) (h2 : ¬ (S gc).W true y) : M y.toNat = M0 y.toNat :=
+  (h rfl).2.2.1 y fun hr => by
     have nc : ∀ j, ¬ CcW (Y.fs j) y := fun j hj => h2 ⟨.inr ⟨j, hj⟩, h1⟩
     rcases hr.or with hr | hr
     · exact O_iff.mp (Lay.env_O.mp h0) hr
@@ -147,16 +147,16 @@ theorem enter_off {M : Nat → UInt8} (h : (S gc).Q true M) (y : UInt64) (h0 : (
       · rcases hr.or with hr | hr
         · exact nc true (cc_iff.mpr hr)
         · exact h2 (S_ok.VW (vs_vr hr))
-theorem enter_w {M : Nat → UInt8} (h : (S gc).Q true M) {a : UInt64} {n : Nat} {v : UInt64} (g : good a n v = true) : Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M a n v :=
+theorem enter_w {M : Nat → UInt8} {va : UInt64} (h : (S gc).Q true M va) {a : UInt64} {n : Nat} {v : UInt64} (g : good a n v = true) : Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M a n v :=
   (w_ g).keepO (enter_off h)
 /-- The closure in `*co-fns*`. -/
-theorem enter_elt {M : Nat → UInt8} (h : (S gc).Q true M) : readZ M 0x34000018 8 = 0x34001009 :=
-  (readZ_congr fun i hi => (h rfl).2.2 _ ((ve_in ⟨i, hi, rfl⟩).apart (by decide +kernel))).trans (show readZ M0 0x34000018 8 = 0x34001009 by decide +kernel)
+theorem enter_elt {M : Nat → UInt8} {va : UInt64} (h : (S gc).Q true M va) : readZ M 0x34000018 8 = 0x34001009 :=
+  (readZ_congr fun i hi => (h rfl).2.2.1 _ ((ve_in ⟨i, hi, rfl⟩).apart (by decide +kernel))).trans (show readZ M0 0x34000018 8 = 0x34001009 by decide +kernel)
 
 /-- **Whenever the coroutine is entered, its memory is as it was made**, off the words of a switch. -/
-theorem enter_ok {M : Nat → UInt8} (h : (S gc).Q true M) : Entry.Fresh (S gc) true bc κ M ∧ Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M 2 0x30000031 0x34000009 (64 * 256 + 0x32) := by
+theorem enter_ok {M : Nat → UInt8} {va : UInt64} (h : (S gc).Q true M va) : Entry.Fresh (S gc) true bc κ M ∧ Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M 2 0x30000031 0x34000009 (64 * 256 + 0x32) := by
   have hO := enter_off (κ := κ) h
-  have h := (h rfl).2.2
+  have h := (h rfl).2.2.1
   have a1 : apart vb (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) = true := by decide +kernel
   have hz : ∀ y, Zb keys bc y → M y.toNat = M0 y.toNat := fun y hy => h y ((zb_in hy).apart a1)
   have k : ∀ {a n v}, Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M0 a n v → Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M a n v := fun h => h.keepO hO

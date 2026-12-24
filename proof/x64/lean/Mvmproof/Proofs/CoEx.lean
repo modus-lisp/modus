@@ -173,7 +173,7 @@ def look : List (Nat × Nat) → Nat → UInt8
 def M0 (x : Nat) : UInt8 := force x (look ws)
 
 /-- The two together.  The coroutine, when entered, counts on main being there to go back to, and having been the one that entered it;
-and on the memory the switches leave alone. -/
+and on the memory the switches leave alone, the objects below `0x41000020` among it. -/
 def S (gc : Bool) : Sys Bool where
   Y := Y
   gc := gc
@@ -185,7 +185,7 @@ def S (gc : Bool) : Sys Bool where
   V y := Rng vr y.toNat
   h0 := 0x41000000
   h1 := 0x50000000
-  Q j M := j = true → readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0 ∧ ∀ y : UInt64, ¬ Rng (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) y.toNat → M y.toNat = M0 y.toNat
+  Q j M va := j = true → readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0 ∧ (∀ y : UInt64, ¬ Rng (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) y.toNat → M y.toNat = M0 y.toNat) ∧ 0x41000020 ≤ va.toNat
 
 /-- `n` bytes at `a`: the program's, nobody's calling convention's, not a switch's. -/
 def good (a : UInt64) (n : Nat) (v : UInt64) : Bool :=
@@ -304,12 +304,13 @@ theorem S_ok {gc : Bool} : (S gc).Ok where
     simp only [force_eq, Bool.and_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
     obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := this
     exact ⟨O_iff.mpr h1, fun k => ncc h2 h3, h4⟩
-  Q h _ q e := ⟨(In8.rd (sw_ok.state 0 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).1,
+  Qup h q e := ⟨(q e).1, (q e).2.1, (q e).2.2.1, Nat.le_trans (q e).2.2.2 h⟩
+  Q h _ _ q e := ⟨(In8.rd (sw_ok.state 0 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).1,
     (In8.rd (sw_ok.last 2 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).2.1,
-    fun y hy => (h y (O_iff.mpr fun h => hy (Rng.app (.inl h)))).symm.trans ((q e).2.2 y hy)⟩
+    fun y hy => (h y (O_iff.mpr fun h => hy (Rng.app (.inl h)))).symm.trans ((q e).2.2.1 y hy), (q e).2.2.2⟩
 
 /-- VA, inside region 0. -/
-def va0 : UInt64 := 0x41000000
+def va0 : UInt64 := 0x41000020
 /-- VL, a megabyte below the region's end. -/
 def vl0 : UInt64 := 0x4FF00000
 

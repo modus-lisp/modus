@@ -115,7 +115,7 @@ structure Aft (S : Sys ι) (main j : ι) (h d n : Nat) (c : Bc) (ks : List UInt6
   ex : ∃ sg va vl k l cl v L, Fr A K n 0 sg va vl ∧ sg 0 = S.id j ∧ (60 < n → Nils sg) ∧ sg 2 ≠ 195932341 ∧ S.Runs1 j (memAt κ s l) A.s.mem va vl ∧ SwOk S.Y S.P j κ s A.w ∧ LastE A.w l ∧ Entered S.P j κ s l ∧
     Resumed S j k A.s.mem ∧ S.live A.s.mem main ∧ Fv (S.Y.env j κ) S.gc (S.W j) (S.gp j) (S.Y.fs j) A.s.mem (S.id j) cl v L ∧ Zok S (El (v + shlW (S.id j) 2 + 7)) ∧
     ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q →
-      M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) (sg 2) ++ trB S.G (S.id t)) (writeN A.s.mem (v + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q t M'
+      M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) (sg 2) ++ trB S.G (S.id t)) (writeN A.s.mem (v + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q t M' va
 
 /-- A run that ends in the middle and keeps the protocol. -/
 def Stays (S : Sys ι) (P : Prog) (j : ι) (z : Nat) (κ : Nat → Ans) (s : Stt) (pc : Nat) (A : Act) (K : Nat → Bool) (R : Ends) : Prop :=
@@ -128,7 +128,7 @@ def BodyOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) : Prop :=
   ∀ κ s A K sg va vl, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → (s.reg 4).toNat = S.Y.lo j + z → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) →
     Fr A K 172 0 sg va vl → sg 0 = S.id j → sg 1 = readZ s.mem (S.c2 + 7) 8 → sg 2 = nilWord → Nils sg → A.sb = S.sb j → A.w = [] → A.hd = h + 1 → A.hd0 = h →
     S.Runs1 j s.mem A.s.mem va vl → Bs S j c κ A.s.mem → Bind.Stk keys c A.s.mem bound →
-    (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) →
+    (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) → va = s.reg 12 →
     (∃ R, Stays S P j z κ s 13770 A K R ∧ ∀ s g Kt B KB w, R ≠ .thr (h + 1) s g Kt B KB w) ∨
     ∃ A' K', (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 14552 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 13770 z A K R) ∧ A'.slot 1 = A.slot 1 ∧ Aft S main j h 1 172 c bound κ s A' K'
 
@@ -157,7 +157,7 @@ theorem fin_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
     {u : UInt64} (hu : A.slot 1 = some u) (a : Aft S main j h 0 3 c [] κ s A K) :
     ∃ A' K' va' vl' v l k, (∀ R, Runs (S.Y.env j κ) P S.gc coEntry 29932 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 29839 z A K R) ∧
       SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' vl' ∧ v ≠ 195932341 ∧ Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
-      ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q t M' := by
+      ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q t M' va' := by
   obtain ⟨sg, va, vl, k, l, cl, v, L, fr, s0, -, s2, R0, ok, le, en, rs, lv, fv, ze, hQ⟩ := a.ex
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have cx := a.bs.cx md R0
@@ -223,7 +223,7 @@ theorem mid_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
     (mv : ∀ κ, MvFix S j c κ)
     (fresh : ∀ κ s, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Fresh S j c κ s.mem)
     (body : BodyOk S P main j z h c) : MidOk S P main j z h := by
-  intro κ s A K va vl u hκ E h4 h5 B w0 hd hd0 hm hu
+  intro κ s A K va vl u hκ E h4 h5 B w0 hd hd0 hm hu hva
   have FR := fresh κ s hκ E h5
   have fsb : A.sb.fs = S.Y.fs j := by rw [B.sb]; rfl
   -- the beginning wrote two of the words
@@ -286,7 +286,7 @@ theorem mid_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
   have u4 : A4.slot 1 = some u := (f4.sl 1 (by decide)).trans (congrArg some (gs 1 (by decide)))
   rcases body κ s A4 K4 sg2 va _ hκ E h4 h5 f4 (gs 0 (by decide)) ((gs 1 (by decide)).trans hu) (gs 2 (by decide)) n2 (by rw [s4.sb, s3.sb]; exact sb2) (by rw [s4.w, s3.w]; exact w2)
       (by rw [s4.hd, s3.hd]; show A2.hd + 1 = _; rw [h2d]) (by rw [s4.hd0, s3.hd0]; exact h2d0) (B.runs.area hS zz mz) (b0.keep fun y h1 h2 => mz y h1 fun h => h2 (hS.VW (zz.V y h))) st4
-      (fun y h1 h2 => (mz y h1 h2).trans (hm y h1)) with ⟨R, ⟨q1, q2, q3⟩, q4⟩ | ⟨A5, K5, r5, u5, a5⟩
+      (fun y h1 h2 => (mz y h1 h2).trans (hm y h1)) hva with ⟨R, ⟨q1, q2, q3⟩, q4⟩ | ⟨A5, K5, r5, u5, a5⟩
   · exact .inl ⟨R, go q4 q1, q2, q3⟩
   · obtain ⟨A6, K6, r6, u6, a6⟩ := undo_ok hS hF hn HF hb hz md zz (mv κ) a5
     obtain ⟨A7, K7, va', vl', v', l, k, r7, rest⟩ := fin_ok hS H hF hn HF hz B.fit md zz ((u6.trans u5).trans u4) a6

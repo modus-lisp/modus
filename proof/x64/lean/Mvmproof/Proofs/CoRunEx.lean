@@ -151,7 +151,7 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
       have n : ∀ {a : UInt64}, In8 (S gc).V a → readZ M' a 8 = readZ (left G (gp false) 0 2 84 0x6000FEE8 0x6000FF88 ipW A1.s.mem) a 8 := fun ha =>
         readZ_congr fun i hi => h _ ((S_ok (gc := gc).O (ha i hi)).2 false) ((S_ok (gc := gc).O (ha i hi)).2 true)
       refine ⟨(n (S_ok.sw.state 0 ⟨by decide, by decide⟩)).trans ((left_st ctl_ok clr_ok ((S_ok (gc := gc)).id false) ((S_ok (gc := gc)).id true) 0 ⟨by decide, by decide⟩).trans ?_),
-        (n (S_ok.sw.last 2 ⟨by decide, by decide⟩)).trans (left_last ctl_ok clr_ok ((S_ok (gc := gc)).id false) ((S_ok (gc := gc)).id true)), fun y hy => ?_⟩
+        (n (S_ok.sw.last 2 ⟨by decide, by decide⟩)).trans (left_last ctl_ok clr_ok ((S_ok (gc := gc)).id false) ((S_ok (gc := gc)).id true)), fun y hy => ?_, by decide⟩
       · exact (mem8 (gc := gc) (S_ok.sw.state 0 ⟨by decide, by decide⟩) m1).trans (show readZ M0 (G.state 0) 8 = 2 by decide +kernel)
       · have n0 : ¬ CcW (Y.fs false) y := fun h => hy (Rng.app (.inr (Rng.app (.inl (cc_iff.mp h)))))
         have n1 : ¬ CcW (Y.fs true) y := fun h => hy (Rng.app (.inr (Rng.app (.inr (Rng.app (.inl (cc_iff.mp h)))))))
@@ -265,7 +265,7 @@ theorem nb_ok (y : UInt64) (h : (S gc).Hp y) : y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD
   constructor <;> (rintro rfl; revert h1; decide)
 
 /-- The closure is found, and it is that function's. -/
-theorem fn_at {κ : Nat → Ans} {M : Nat → UInt8} (q : (S gc).Q true M) : FnAt (S gc) prog false true 0x10000 0 bc κ M 0x30000031 0x34000009 (64 * 256 + 0x32) 0x34001009 usrN (some envW) where
+theorem fn_at {κ : Nat → Ans} {M : Nat → UInt8} {va : UInt64} (q : (S gc).Q true M va) : FnAt (S gc) prog false true 0x10000 0 bc κ M 0x30000031 0x34000009 (64 * 256 + 0x32) 0x34001009 usrN (some envW) where
   fv := (enter_ok q).2
   el := ze_ok
   off := el_off

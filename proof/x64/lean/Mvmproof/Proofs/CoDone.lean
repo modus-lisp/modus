@@ -47,7 +47,7 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
     (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1) (R0 : S.Runs1 j M0 A.s.mem va (A.s.reg 18)) (hjk : k ≠ j) (lv : S.live A.s.mem k) (dn : ¬ S.live A.s.mem j)
     (vn : readZ A.s.mem (S.c2 + 7) 8 ≠ 195932341)
-    (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = wrs (trB S.G (S.id k)) A.s.mem q.toNat) → S.Q k M') :
+    (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = wrs (trB S.G (S.id k)) A.s.mem q.toNat) → S.Q k M' va) :
     ∃ c M1, Runs (S.Y.env j κ) P S.gc coEnter 0 z A K (.off (.call c M1 :: A.w)) ∨
       ∃ a r M b, Leaves S.Y S.P j M0 (.away a r M b) ∧ ¬ S.live M j ∧ Runs (S.Y.env j κ) P S.gc coEnter 0 z A K (.off (.away a r M b :: .call c M1 :: A.w)) := by
   have iy := hS.id k

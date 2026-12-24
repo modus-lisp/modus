@@ -198,7 +198,7 @@ theorem _root_.Mvmproof.Co.Entry.Past.mem (hS : S.Ok) (zh : Zok S (Zh c S.h0 S.h
         fun t M'' ht hM => hQ t M'' ht fun q h1 h2 h3 h4 => (hM q h1 h2 h3 h4).trans (wrs_pt (writeN_pt (hm q h1 h3 h4)))⟩ }
 
 /-- The allocation pointer moved up. -/
-theorem _root_.Mvmproof.Co.Entry.Past.up (h : Past S main j c ks κ s M w va vl v) (lt : va.toNat < vl.toNat) {n : UInt64} (hn : n.toNat ≤ 4096 ∧ n.toNat % 16 = 0) : Past S main j c ks κ s M w (va + n) vl v := by
+theorem _root_.Mvmproof.Co.Entry.Past.up (hS : S.Ok) (h : Past S main j c ks κ s M w va vl v) (lt : va.toNat < vl.toNat) {n : UInt64} (hn : n.toNat ≤ 4096 ∧ n.toNat % 16 = 0) : Past S main j c ks κ s M w (va + n) vl v := by
   obtain ⟨k, l, cl, fv, L, R, ok, le, en, rs, lv, Fv, ze, hQ⟩ := h.ex
   have R' := R.up lt hn
   have hi := R.all.2.hi
@@ -207,7 +207,7 @@ theorem _root_.Mvmproof.Co.Entry.Past.up (h : Past S main j c ks κ s M w va vl 
     have x := (R.all.1 j j κ).reg
     obtain ⟨-, f, s, hf, hs, -, r2, r3⟩ := x
     rw [nt_add (by omega)]; omega
-  exact { h with ex := ⟨k, l, cl, fv, L, R', ok, le, en, rs, lv, Fv, ze, fun t M'' ht hM => hQ t M'' ht fun q h1 h2 h3 h4 => hM q h1 h2 h3 fun h5 => h4 ⟨by omega, h5.2⟩⟩ }
+  exact { h with ex := ⟨k, l, cl, fv, L, R', ok, le, en, rs, lv, Fv, ze, fun t M'' ht hM => hS.Qup e (hQ t M'' ht fun q h1 h2 h3 h4 => hM q h1 h2 h3 fun h5 => h4 ⟨by omega, h5.2⟩)⟩ }
 
 theorem _root_.Mvmproof.Co.Entry.Past.hb (hS : S.Ok) (md : (S.gp j).md = 2) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v) :
     Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound (S.Y.fs j) M va vl := by

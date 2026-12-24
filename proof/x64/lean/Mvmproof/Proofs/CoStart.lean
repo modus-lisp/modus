@@ -170,12 +170,12 @@ structure Between (S : Sys ι) (j : ι) (z : Nat) (M0 : Nat → UInt8) (u v : UI
 Either the run ends in it (or switches away for good), or it comes to the end with a result `v`; `l` is the log at the last entry. -/
 def MidOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) : Prop :=
   ∀ κ s A K va vl u, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → (s.reg 4).toNat = S.Y.lo j + z → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Between S j z s.mem u nilWord A K va vl → A.w = [] → A.hd = h → A.hd0 = h →
-    (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) → u = readZ s.mem (S.c2 + 7) 8 →
+    (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) → u = readZ s.mem (S.c2 + 7) 8 → va = s.reg 12 →
     (∃ R, Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∨
     ∃ A' K' va' vl' v l k, (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 29932 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R) ∧
       SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' vl' ∧ v ≠ 195932341 ∧
       Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
-      ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q t M'
+      ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q t M' va'
 
 /-- **A coroutine that starts in `%co-entry` keeps the protocol, if the middle of `%co-entry` does.** -/
 theorem start_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = some coSetStateF) {F : Fn} (hF : P.fn coEntry = some F) (hE : EntryFn F)
@@ -207,7 +207,7 @@ theorem start_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = s
   have j2 := (hS.id j).2; have c3 := hS.ctl.2.2
   have toD : ∀ {R}, Runs (S.Y.env j κ) P S.gc coEntry 0 z (s.act d.h) spilled R → Runs (S.Y.env j κ) P S.gc d.f 0 d.z (s.act d.h) spilled R := fun h => by rw [df, dz]; exact h
   -- the middle
-  rcases mid κ s A1 K1 (s.reg 12) (s.reg 14) _ hκ E h4 h5 ⟨rst, a1.trans hsb, b0, b1, b2, run1⟩ (a2.trans rfl) a4 a5 am rfl with ⟨R, h1, h2, h3⟩ | ⟨A2, K2, va, vl, v, l, k, r2, ok2, le2, E2, B, vn2, ⟨hkj, hl, hst⟩, lvm, hQ⟩
+  rcases mid κ s A1 K1 (s.reg 12) (s.reg 14) _ hκ E h4 h5 ⟨rst, a1.trans hsb, b0, b1, b2, run1⟩ (a2.trans rfl) a4 a5 am rfl rfl with ⟨R, h1, h2, h3⟩ | ⟨A2, K2, va, vl, v, l, k, r2, ok2, le2, E2, B, vn2, ⟨hkj, hl, hst⟩, lvm, hQ⟩
   · exact ⟨R, toD (r1 R h1), h2, h3⟩
   -- the end
   have fs2 : A2.sb.fs = S.Y.fs j := by rw [B.sb]; rfl

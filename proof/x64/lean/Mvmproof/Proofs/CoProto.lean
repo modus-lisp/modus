@@ -14,7 +14,7 @@ open Mvmproof
 variable {ι : Type} [DecidableEq ι]
 
 /-- The computations: where their stacks and windows are, their ids, the words a switch writes (`V`), what each knows of its globals;
-and `Q`, what the program itself wants of memory when `j` is entered. -/
+and `Q`, what the program itself wants of memory when `j` is entered and the allocation pointer is `va`. -/
 structure Sys (ι : Type) where
   Y : Lay ι
   gc : Bool
@@ -24,7 +24,7 @@ structure Sys (ι : Type) where
   gp : ι → Gp
   c2 : UInt64
   V : UInt64 → Prop
-  Q : ι → (Nat → UInt8) → Prop
+  Q : ι → (Nat → UInt8) → UInt64 → Prop
   /-- where new objects go: from `h0` up to `h1`, all in `V` -/
   h0 : Nat
   h1 : Nat
@@ -60,13 +60,15 @@ structure Sys.Ok : Prop where
   clr : Clr S.G S.c2
   hp : ∀ {y}, S.Hp y → S.V y
   cfg : ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → S.Y.O (a + i.toUInt64) ∧ (∀ k, ¬ CcW (S.Y.fs k) (a + i.toUInt64)) ∧ ¬ S.V (a + i.toUInt64)
-  Q : ∀ {M M' : Nat → UInt8}, (∀ x, S.Y.O x → M x.toNat = M' x.toNat) → ∀ j, S.Q j M → S.Q j M'
+  Q : ∀ {M M' : Nat → UInt8}, (∀ x, S.Y.O x → M x.toNat = M' x.toNat) → ∀ j va, S.Q j M va → S.Q j M' va
+  /-- what is said of the objects below the allocation pointer stays said when it moves up -/
+  Qup : ∀ {j M} {va va' : UInt64}, va.toNat ≤ va'.toNat → S.Q j M va → S.Q j M va'
 
 def Sys.P : Proto ι where
   sv j := S.G.save (S.id j)
   sb := S.sb
   live := S.live
-  I j M va vl := S.All M va vl ∧ readZ M S.G.cur 8 = shrW (S.id j) 1 ∧ readZ M (S.c2 + 7) 8 ≠ 195932341 ∧ S.Q j M
+  I j M va vl := S.All M va vl ∧ readZ M S.G.cur 8 = shrW (S.id j) 1 ∧ readZ M (S.c2 + 7) 8 ≠ 195932341 ∧ S.Q j M va
 
 variable {S}
 
@@ -103,7 +105,7 @@ theorem Sys.Ok.proto (hS : S.Ok) : S.P.Ok S.Y where
     show _ ∨ _; rw [← e]; exact hl
   I {M M'} h j va vl hI := by
     obtain ⟨a, b, c, d⟩ := hI
-    refine ⟨a.keep hS j fun y h0 _ _ => (h y h0).symm, ?_, ?_, hS.Q h j d⟩
+    refine ⟨a.keep hS j fun y h0 _ _ => (h y h0).symm, ?_, ?_, hS.Q h j va d⟩
     · rw [← In8.rd hS.sw.cur fun y hy => h y (hS.O hy).1]; exact b
     · rw [← In8.rd (hS.v2) fun y hy => h y (hS.O hy).1]; exact c
 
@@ -130,7 +132,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 2) (R0 : S.Runs1 j M0 A.s.mem va (A.s.reg 18)) (hjk : k ≠ j) (lv : S.live A.s.mem k) (vn : v ≠ 195932341)
     (lb : P.lab ip = some (coTransfer, 169)) (hbp : bp.toNat + 8 = S.Y.lo j + z) (hsp : sp.toNat + 160 = bp.toNat) (hs : bp.toNat < S.Y.hi j ∧ S.Y.hi j < 2 ^ 61)
-    (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = left S.G (S.gp j) (S.id j) (S.id k) v sp bp ip A.s.mem q.toNat) → S.Q k M') :
+    (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = left S.G (S.gp j) (S.id j) (S.id k) v sp bp ip A.s.mem q.toNat) → S.Q k M' va) :
     ∃ c M1, Runs (S.Y.env j κ) P S.gc coTransfer 0 z A K (.off (.call c M1 :: A.w)) ∨
       ∃ a r M b, Leaves S.Y S.P j M0 (.away a r M b) ∧ (let w := .away a r M b :: .call c M1 :: A.w
         Runs (S.Y.env j κ) P S.gc coTransfer 0 z A K (.off w) ∧

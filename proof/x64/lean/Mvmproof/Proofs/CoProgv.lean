@@ -209,7 +209,7 @@ structure Past (S : Sys ι) (main j : ι) (c : Bc) (ks : List UInt64) (κ : Nat 
   ex : ∃ k l cl fv L, S.Runs1 j (memAt κ s l) M va vl ∧ SwOk S.Y S.P j κ s w ∧ LastE w l ∧ Entered S.P j κ s l ∧
     Resumed S j k M ∧ S.live M main ∧ Fv (S.Y.env j κ) S.gc (S.W j) (S.gp j) (S.Y.fs j) M (S.id j) cl fv L ∧ Zok S (El (fv + shlW (S.id j) 2 + 7)) ∧
     ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q → ¬ (va.toNat ≤ q.toNat ∧ q.toNat < S.h1) →
-      M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) (writeN M (fv + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q t M'
+      M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) (writeN M (fv + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q t M' va
 
 /-- How `f` is entered with the coroutine's id and its first value, in the body of the 56 bindings: `z` bytes of stack under `%co-entry`'s frame, `d` handlers armed. -/
 structure At (S : Sys ι) (j : ι) (z d : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (A : Act) (K : Nat → Bool) : Prop where
@@ -229,6 +229,8 @@ structure At (S : Sys ι) (j : ι) (z d : Nat) (c : Bc) (κ : Nat → Ans) (s : 
   w : A.w = []
   hd : A.hd = d
   hd0 : A.hd0 = d
+  /-- nothing has been allocated since the coroutine was entered -/
+  va : A.s.reg 17 = s.reg 12
   runs : S.Runs1 j s.mem A.s.mem (A.s.reg 17) (A.s.reg 18)
   bs : Bs S j c κ A.s.mem
   bnd : Bind.Stk keys c A.s.mem bound
@@ -252,7 +254,7 @@ theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.O
     (md : (S.gp j).md = 2) (zz : Zok S (Zb keys c)) (mv : ∀ κ, MvFix S j c κ)
     (fresh : ∀ κ s, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Fresh S j c κ s.mem)
     (run : RunOk S P main j z h c) : BodyOk S P main j z h c := by
-  intro κ s A K sg va vl hκ E h4 h5 fr s0 s1 s2 ns sb w0 hd hd0 R0 b0 st0 hm
+  intro κ s A K sg va vl hκ E h4 h5 fr s0 s1 s2 ns sb w0 hd hd0 R0 b0 st0 hm hva
   have FR := fresh κ s hκ E h5
   have fsb : A.sb.fs = S.Y.fs j := by rw [sb]; rfl
   have bW : ∀ q ∈ begW S.G S.c2 (S.id j), SwW S q.1 := by
@@ -293,7 +295,7 @@ theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.O
       r0 := ⟨ks 0 rfl k0, e0.trans ((g1 0 (by decide)).trans s0)⟩
       r1 := ⟨ks 1 rfl k1, e1.trans ((g1 1 (by decide)).trans s1)⟩
       r17 := ks 17 rfl f2.r17.1, r18 := ks 18 rfl f2.r18.1, r19 := ⟨ks 19 rfl f2.r19.1, f2.r19.2⟩
-      na := na, sb := sb2, w := w2, hd := hd2, hd0 := hd2
+      na := na, sb := sb2, w := w2, hd := hd2, hd0 := hd2, va := f2.r17.2.trans hva
       runs := by
         show S.Runs1 j s.mem A2.s.mem (A2.s.reg 17) (A2.s.reg 18)
         rw [f2.r17.2, f2.r18.2]; exact R0.area hS zz fun y h _ => m12 y h

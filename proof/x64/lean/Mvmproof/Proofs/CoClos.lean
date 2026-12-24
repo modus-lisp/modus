@@ -124,7 +124,7 @@ variable {main j : ι} {c : Bc} {κ : Nat → Ans} {s : Stt} {M M' : Nat → UIn
 /-- New objects in the `n` bytes from `va` on. -/
 theorem _root_.Mvmproof.Co.Entry.Past.obj (hS : S.Ok) (zh : Zok S (Zh c S.h0 S.h1)) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v) (lt : va.toNat < vl.toNat) {n : UInt64} (hn : n.toNat ≤ 4096 ∧ n.toNat % 16 = 0)
     (lo : S.h0 ≤ va.toNat ∧ vl.toNat + 4096 ≤ S.h1) (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ (va.toNat ≤ y.toNat ∧ y.toNat < va.toNat + n.toNat) → M' y.toNat = M y.toNat) : Past S main j c bound κ s M' w (va + n) vl v :=
-  (h.mem hS zh (fun y h1 _ h3 => hm y h1 fun q => h3 ⟨q.1, by omega⟩) (stk_off h.st h.bs.bs (Nat.le_of_lt bound_n) fun y hy => hm y ((hS.O (zh.V y (.inl hy))).2 j) fun q => dis y ⟨by omega, by omega⟩ hy)).up lt hn
+  (h.mem hS zh (fun y h1 _ h3 => hm y h1 fun q => h3 ⟨q.1, by omega⟩) (stk_off h.st h.bs.bs (Nat.le_of_lt bound_n) fun y hy => hm y ((hS.O (zh.V y (.inl hy))).2 j) fun q => dis y ⟨by omega, by omega⟩ hy)).up hS lt hn
 
 /-- A word outside what changed. -/
 theorem rdk {fs a : UInt64} {lo hi : Nat} (hm : ∀ y : UInt64, ¬ CcW fs y → ¬ (lo ≤ y.toNat ∧ y.toNat < hi) → M' y.toNat = M y.toNat) (nc : ∀ i : Nat, i < 8 → ¬ CcW fs (a + i.toUInt64)) (h64 : a.toNat + 8 ≤ 2 ^ 64)

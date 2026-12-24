@@ -1523,7 +1523,7 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:68k-hosted-heap   #x10020000 (- #x1FC00000 #x10020000) :images (:68k-hosted)
    :constants ("MODUS-INT::+68K-GC-HEAP-START+")
    :doc "The bump allocator, heap + +LINUX-68K-HEAP-ALLOC-START+ (<= 248 MB).")
-  (:ppc-hosted-heap   #x100B0000 (- #x1FC00000 #x100B0000) :images (:ppc-hosted)
+  (:ppc-hosted-heap   #x10130000 (- #x1FC00000 #x10130000) :images (:ppc-hosted)
    :doc "The in-place heap, heap + +PPC-INPLACE-ALLOC-START+, past the card table.  A copying
    build (MODUS_PPC_INPLACE=0) has none and starts at +LINUX-PPC-HEAP-ALLOC-START+ (#x28000)."))
 
@@ -1531,6 +1531,10 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :constants ("MODUS-INT::+PPC-CARD-BASE+") :owner "mvm/translate-ppc.lisp"
   :doc "The in-place collector's cards, a byte per 512 bytes of the heap: 0 where a pointer
    has been stored since the last collection.")
+
+(define-fixed-word :ppc-old-table #x100B0000 #x80000 :kind :region :images (:ppc-hosted)
+  :constants ("MODUS-INT::+PPC-OLD-BASE+") :owner "mvm/translate-ppc.lisp"
+  :doc "The same cards: 0 where the sweep left nothing kept.")
 
 (define-fixed-word :gc-kind-map #x1FC00000 #x400000 :kind :region
   :images (:68k-hosted :ppc-hosted :arm32-hosted)

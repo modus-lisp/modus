@@ -44,7 +44,7 @@
    +LINUX-PPC-HEAP-MAX+].  Nothing in the translator depends on it: the
    collector and every allocation site read the geometry the stub leaves in
    memory.  Same policy as boot-linux-68k.lisp.")
-(defconstant +linux-ppc-heap-min+ #x100000 "1 MB: two 512 KB semispaces.")
+(defconstant +linux-ppc-heap-min+ #x400000 "4 MB: the in-place collector's tables take the first 1.2.")
 (defconstant +linux-ppc-heap-max+ #x0F800000
   "248 MB: heap + guard end at #x1FC00000, where the kind map starts
    (+PPC-GC-KIND-MAP+), and everything stays below #x20000000 -- ARM32's and

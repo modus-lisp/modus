@@ -774,7 +774,7 @@
         (let ((top (mvm-make-label)))
           (li +ppc-r3+ +ppc-card-base+)
           (li +ppc-r4+ #x01010101)
-          (li +ppc-r5+ (ash +ppc-card-bytes+ -2))
+          (li +ppc-r5+ (ash +ppc-card-bytes+ -1))      ; and +PPC-OLD-BASE+'s after it: kept
           (ppc-emit-mtctr buf +ppc-r5+)
           (ppc-emit-label buf top)
           (ppc-emit-stw buf +ppc-r4+ +ppc-r3+ 0)

@@ -1474,8 +1474,12 @@
    pointer has been stored since the last collection.  64 KB aligned (one LIS makes
    it, and the zero byte that marks a card).")
 (defconstant +ppc-card-bytes+ #x80000 "2^19 cards: 256 MB; an address beyond aliases.")
-(defconstant +ppc-inplace-alloc-start+ #xB0000
-  "Where the in-place heap's first object goes, from the heap's base: past the cards.")
+(defconstant +ppc-old-base+ #x100B0000
+  "A second byte per card: 0 where no kept object lies, as the sweep left it.  It is
+   +PPC-CARD-BYTES+ past the card's own.  A new object's stores mark its card, and
+   without this each such card cost the scan a cache line of the kind map.")
+(defconstant +ppc-inplace-alloc-start+ #x130000
+  "Where the in-place heap's first object goes, from the heap's base: past both tables.")
 
 (defvar *ppc-gen-gc* nil
   "T: the in-place collector is GENERATIONAL.  What a collection keeps is old where it
@@ -5426,6 +5430,39 @@
                (ppc-emit-addis buf dst a (- (ash #x10000000 -16)))
                (ppc-emit-srli buf dst dst 9)
                (ppc-emit-addis buf dst dst (ash +ppc-card-base+ -16)))
+             (olds (from to)
+               ;; the cards of [FROM, TO) hold what is kept.  Clobbers r25, r26, r5
+               (let ((next (lbl)) (none (lbl)))
+                 (cmpl from to)
+                 (ppc-emit-bge buf none)
+                 (card r25 from)
+                 (ppc-emit-addis buf r25 r25 (ash +ppc-card-bytes+ -16))
+                 (ppc-emit-addi buf r26 to -1)
+                 (card r26 r26)
+                 (ppc-emit-addis buf r26 r26 (ash +ppc-card-bytes+ -16))
+                 (li r5 1)
+                 (here next)
+                 (ppc-emit-stb buf r5 r25 0)
+                 (ppc-emit-addi buf r25 r25 1)
+                 (cmpl r25 r26)
+                 (ppc-emit-ble buf next)
+                 (here none)))
+             (unolds (from to)
+               ;; the cards wholly inside [FROM, TO) hold nothing kept.  Clobbers r25, r26, r5
+               (let ((next (lbl)) (none (lbl)))
+                 (ppc-emit-addi buf r25 from 511)
+                 (card r25 r25)
+                 (ppc-emit-addis buf r25 r25 (ash +ppc-card-bytes+ -16))
+                 (card r26 to)
+                 (ppc-emit-addis buf r26 r26 (ash +ppc-card-bytes+ -16))
+                 (li r5 0)
+                 (here next)
+                 (cmpl r25 r26)
+                 (ppc-emit-bge buf none)
+                 (ppc-emit-stb buf r5 r25 0)
+                 (ppc-emit-addi buf r25 r25 1)
+                 (ppc-emit-b buf next)
+                 (here none)))
              (defer ()
                (mark #xC0)
                (li r8 1)
@@ -5441,6 +5478,7 @@
                  (ld r10 +ppc-igc-high+)
                  (ppc-emit-kind-addr buf r11 r10)
                  (li r12 #x98989898)
+                 (when (and destructive *ppc-gen-gc*) (mr r24 r22))   ; r24: what is kept, from
                  (here top)
                  (cmpl r22 r10)
                  (ppc-emit-bge buf high)
@@ -5469,6 +5507,7 @@
                  (ppc-emit-b buf top)
                  (here run)
                  (mr r3 r22)
+                 (when (and destructive *ppc-gen-gc*) (olds r24 r3))
                  (li r9 0)
                  (here rl)
                  (cmpl r7 r11)
@@ -5493,13 +5532,18 @@
                  (ppc-emit-subf buf r8 r16 r7)
                  (ppc-emit-slli buf r22 r8 4)
                  (mr r4 r22)
+                 (when (and destructive *ppc-gen-gc*)
+                   (unolds r3 r4)
+                   (mr r24 r4))
                  (ppc-emit-subf buf r8 r3 r4)
                  (cmpl r8 r23)
                  (ppc-emit-blt buf top)
                  (ppc-emit-blr buf)
                  (here high)
                  (mr r3 r22)
+                 (when (and destructive *ppc-gen-gc*) (olds r24 r3))
                  (here fresh)
+                 (when (and destructive *ppc-gen-gc*) (unolds r3 r10))
                  (ppc-emit-add buf r4 r14 r15)
                  (ppc-emit-subf buf r8 r3 r4)
                  (cmpl r8 r23)
@@ -5854,6 +5898,7 @@
           (here over))
         ;; ---- as at the start: nothing above ----
         (mr r19 r24)
+        (when *ppc-gen-gc* (olds r14 r19))
         (put r19 +ppc-igc-dense+)
         (put r19 +ppc-igc-high+)
         (put r19 +ppc-igc-old-end+)
@@ -5929,7 +5974,7 @@
           ;; into a new object marks cards too -- most of those marked, where the memory
           ;; is new -- so the scan ends where the last marking's heap did, and a card
           ;; where nothing old starts is told by eight loads
-          (let ((top (lbl)) (one (lbl)) (next (lbl)) (over (lbl)) (iter (lbl)) (cons (lbl)) (some (lbl))
+          (let ((top (lbl)) (one (lbl)) (next (lbl)) (over (lbl)) (iter (lbl)) (cons (lbl)) (some (lbl)) (clean (lbl))
                 (slots (lbl)) (back (lbl)) (step (lbl)) (found (lbl)) (whole (lbl)))
             (cmpi r2 0)
             (ppc-emit-bne buf over)
@@ -5947,7 +5992,13 @@
             (ppc-emit-lwz buf r4 r22 0)
             (li r5 #x01010101)
             (cmpl r4 r5)
-            (ppc-emit-bne buf one)
+            (ppc-emit-beq buf clean)
+            (ppc-emit-addis buf r6 r22 (ash +ppc-card-bytes+ -16))
+            (ppc-emit-lwz buf r6 r6 0)
+            (cmpi r6 0)
+            (ppc-emit-bne buf one)                  ; else nothing kept lies in the four
+            (ppc-emit-stw buf r5 r22 0)
+            (here clean)
             (ppc-emit-addi buf r22 r22 4)
             (ppc-emit-b buf top)
             (here one)
@@ -5956,6 +6007,10 @@
             (ppc-emit-stb buf r5 r22 0)
             (cmpi r4 0)
             (ppc-emit-bne buf next)                 ; clean (or never written: a new table)
+            (ppc-emit-addis buf r6 r22 (ash +ppc-card-bytes+ -16))
+            (ppc-emit-lbz buf r6 r6 0)
+            (cmpi r6 0)
+            (ppc-emit-beq buf next)
             ;; its kind bytes, 32
             (ppc-emit-addis buf r5 r22 (- (ash +ppc-card-base+ -16)))
             (ppc-emit-slli buf r5 r5 9)

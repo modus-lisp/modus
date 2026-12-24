@@ -204,6 +204,9 @@ def Sy.val (s : Sy) : Op → Option (Nat × T × Bool × List C)
   | .arrayLen d a => do
     let x ← gr s.r a; let p := x.sub' (.k 9)
     if d ≠ 19 ∧ d ≠ 17 ∧ a ≠ 17 ∧ gr s.r 19 = some (.k nilWord) then pure (d, .shl (.shr (.ld s.m p 8) 8) 1, false, [.rd p 8, .ob x]) else none
+  | .objSubtag d a => do
+    let x ← gr s.r a; let p := x.sub' (.k 9)
+    if d ≠ 19 ∧ d ≠ 17 ∧ a ≠ 17 ∧ gr s.r 19 = some (.k nilWord) then pure (d, .shl (.and (.ld s.m p 8) (.k 0xFF)) 1, false, [.rd p 8, .ob x]) else none
   | .objTag d a => do let x ← gr s.r a; pure (d, (x.and' (.k 0xF)).shl' 1, false, [])
   | _ => none
 
@@ -244,6 +247,9 @@ def Sy.step (h : List (T × T)) (sum : Nat → Option Summ) (pc : Nat) (s : Sy) 
   | .op (.setcdr d v) => do
     let x ← gr s.r d; let y ← gr s.r v; let p := x.add' (.k 7)
     if inReg d && inReg v then pure (pc + 1, { s with m := .wr s.m p y 8, cc := none }, [.wr p 8, .st s.m p x y], or, 16) else none
+  | .op (.aset o i v) => do
+    let x ← gr s.r o; let j ← gr s.r i; let y ← gr s.r v; let p := (x.add' (j.shl' 2)).add' (.k 7)
+    if inReg o && inReg i && inReg v then pure (pc + 1, { s with r := s.r.set 16 none, m := .wr s.m p y 8, cc := none }, [.wr p 8, .st s.m p x y], or, 16) else none
   | .op o => do
     let (d, e, keep, cs) ← s.val o
     if inReg d && (uses o).all inReg then
@@ -288,6 +294,9 @@ def Sy.step (h : List (T × T)) (sum : Nat → Option Summ) (pc : Nat) (s : Sy) 
   | .tls (.load d a w) => do
     let x ← gr s.r a; let p := T.add' (.x fsV) x
     if inReg d && inReg a && w < 4 then pure (pc + 1, { s with r := s.r.set d (some (.ld s.m p (2 ^ w))) }, [.rd p (2 ^ w)], or, 0) else none
+  | .tls (.store a v w) => do
+    let x ← gr s.r a; let y ← gr s.r v; let p := T.add' (.x fsV) x
+    if inReg a && inReg v && w < 4 then pure (pc + 1, { s with m := .wr s.m p y (2 ^ w) }, [.wr p (2 ^ w)], or, 0) else none
   | .call g => do
     let S ← sum g
     if S.n ≤ 4 ∧ s.na = some (.k (UInt64.ofNat S.n)) ∧ gr s.r 19 = some (.k nilWord) ∧ (List.range 19).all (fun i => (s.arg S.n i).isSome) then

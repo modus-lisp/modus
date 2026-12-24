@@ -211,6 +211,21 @@ theorem winLd_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits 
         · have := H.r _ _ h'; simp [upd, this.1, this.2, hne, (inReg_ok id).2, (inReg_ok ia).2] }
   · show E.O (A.sb.fs + A.s.reg a + _); rw [← e]; exact (hc i hi).1
 
+theorem winSt_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n A.stack.length z) (Fs : (ρ.x fsV).1 = A0.sb.fs) {a v w : Nat} {x y : T}
+    (hb : F.body[pc]? = some (.tls (.store a v w))) (hx : gr s.r a = some x) (hy : gr s.r v = some y) (ia : inReg a = true) (iv : inReg v = true) (hw : w < 4)
+    (hc : (C.wr (T.add' (.x fsV) x) (2 ^ w)).holds ρ E gc A0.sb.fs) :
+    Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with m := .wr s.m (T.add' (.x fsV) x) y (2 ^ w) } := by
+  have ⟨ka, ra⟩ := H.r _ _ hx
+  have ⟨kv, rv⟩ := H.r _ _ hy
+  have ⟨w1, w2⟩ := H.wrote (v := y) hc
+  have e : (T.add' (.x fsV) x).w ρ = A.sb.fs + A.s.reg a := by rw [T.add'_w, T.x_w, Fs, H.sb, ra]
+  refine ⟨_, _, ?_, fun R hR => .tls hF hz hb ⟨(inReg_ok ia).1, (inReg_ok iv).1, hw⟩ (by simp [TOp.uses, ka, kv]) (fun i hi => ?_) hR⟩
+  · exact { H with
+      r := fun v x h => H.r v x h
+      na := fun e' h => by show readZ (writeN A.s.mem (A.sb.fs + A.s.reg a) (A.s.reg v) _) _ _ = _; rw [← e, rv, w1]; exact H.na e' h
+      m := fun y' h => by show writeN A.s.mem (A.sb.fs + A.s.reg a) (A.s.reg v) _ _ = _; rw [← e, rv]; exact w2 y' h }
+  · show E.O (A.sb.fs + A.s.reg a + _); rw [← e]; exact (hc i hi).1
+
 theorem call_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok ρ A0.sb) (W : ∀ y, CcW A0.sb.fs y → E.O y) {g : Nat} {S : Summ}
     (hb : F.body[pc]? = some (.call g)) (hz : frameBytes F.n + 8 * A.stack.length + 40 + (8 + S.need) ≤ z) (SU : SumOk E P gc Λ g S) (hn : S.n ≤ 4)
     (hna : s.na = some (.k (UInt64.ofNat S.n))) (h19 : gr s.r 19 = some (.k nilWord)) (ha : (List.range 19).all (fun i => (s.arg S.n i).isSome) = true)
@@ -352,6 +367,16 @@ theorem step_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
         simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hs
         obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hs
         exact setcdr_goes hF H (by unfold Fits; omega) hb hx hy hi.1 hi.2 (hc _ (by simp)) (hc _ (by simp))
+      · cases hs
+    case aset o i v =>
+      simp only [Sy.step, Option.bind_eq_bind, Option.bind_eq_some_iff] at hs
+      obtain ⟨x, hx, j, hj, y, hy, hs⟩ := hs
+      split at hs
+      · rename_i hi
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hi
+        simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hs
+        obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hs
+        exact aset_goes hF H (by unfold Fits; omega) hb hx hj hy hi.1.1 hi.1.2 hi.2 (hc _ (by simp)) (hc _ (by simp))
       · cases hs
     all_goals exact gen rfl rfl
   case br o t =>
@@ -507,6 +532,16 @@ theorem step_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
         simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hs
         obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hs
         exact winLd_goes hF H hz Gs.fs hb hx hi.1.1 hi.1.2 hi.2 (hc _ (List.mem_singleton.mpr rfl))
+      · cases hs
+    case store a v w =>
+      simp only [Sy.step, Option.bind_eq_bind, Option.bind_eq_some_iff] at hs
+      obtain ⟨x, hx, y, hy, hs⟩ := hs
+      split at hs
+      · rename_i hi
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hi
+        simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hs
+        obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hs
+        exact winSt_goes hF H hz Gs.fs hb hx hy hi.1.1 hi.1.2 hi.2 (hc _ (List.mem_singleton.mpr rfl))
       · cases hs
     all_goals cases hs
   case call g =>

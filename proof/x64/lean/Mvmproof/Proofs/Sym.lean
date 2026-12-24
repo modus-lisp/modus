@@ -216,7 +216,7 @@ theorem val_ok (H : Rep1 ρ A0 n s A K) {o : Op} {d : Nat} {e : T} {keep : Bool}
     refine ⟨by simp only [step, r, r', h8]; rfl, ⟨hd1, ok2 (hu _ (by simp [uses])), ok2 (hu _ (by simp [uses]))⟩, by simp [uses, k, k'], ?_, rfl, rfl, rfl, rfl, ?_⟩
     · simp only [reads, List.mem_singleton]; rintro p rfl i hi; rw [r, r']; exact (h i hi).1
     · intro v hv; simp only [kO, karef, Bool.and_eq_true, beq_iff_eq] at hv; exact hv.1.1
-  case arrayLen a b =>
+  case arrayLen a b | objSubtag a b =>
     obtain ⟨x, hx, hv⟩ := hv
     split at hv
     · rename_i hj
@@ -383,6 +383,38 @@ theorem setcdr_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits
   · simp only [writes, List.mem_singleton]; rintro p rfl i hi; rw [ra]; exact (hc i hi).1
   · simp only [writes, List.mem_singleton]; rintro g p rfl i hi; rw [ra]; exact (hc i hi).2.2 g
   · show CardIn _ _ (A.s.reg d + 7); rw [ra]; exact (hs g _ H.m).1
+  · cases h
+    rw [H.sb, ra, rv]
+    rcases (hs g _ H.m).2 with h | ⟨h1, h2⟩
+    · exact .inl h
+    · exact .inr ⟨h1, hz, h2⟩
+
+theorem aset_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n (A.stack.length + 1) z) {d i v : Nat}
+    (hb : F.body[pc]? = some (.op (.aset d i v))) {x j y : T} (hx : gr s.r d = some x) (hj : gr s.r i = some j) (hy : gr s.r v = some y)
+    (ia : inReg d = true) (ij : inReg i = true) (iv : inReg v = true) (hc : (C.wr ((x.add' (j.shl' 2)).add' (.k 7)) 8).holds ρ E gc A0.sb.fs)
+    (hs : (C.st s.m ((x.add' (j.shl' 2)).add' (.k 7)) x y).holds ρ E gc A0.sb.fs) :
+    Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with r := s.r.set 16 none, m := .wr s.m ((x.add' (j.shl' 2)).add' (.k 7)) y 8, cc := none } := by
+  have ⟨ka, ra⟩ := H.r _ _ hx
+  have ⟨kj, rj⟩ := H.r _ _ hj
+  have ⟨kv, rv⟩ := H.r _ _ hy
+  have ⟨w1, w2⟩ := H.wrote (v := y) hc
+  have e : ((x.add' (j.shl' 2)).add' (.k 7)).w ρ = x.w ρ + shlW (j.w ρ) 2 + 7 := by rw [T.add'_w, T.add'_w, T.shl'_w, T.k_w]
+  rw [e] at w1 w2
+  simp only [C.holds, e] at hc hs
+  refine ⟨_, _, ?_, fun R hR => .op hF (by unfold Fits at hz ⊢; omega) hb rfl
+    ⟨⟨(inReg_ok ia).1, (inReg_ok ij).1, (inReg_ok iv).1⟩, by simp [uses, ka, kj, kv], by simp [reads], ?_, ?_, fun g => ?_⟩ (fun g t v' h => ?_) rfl hR⟩
+  · exact { H with
+      r := fun v x h => by
+        rcases gr_set h with ⟨rfl, h'⟩ | ⟨hne, h'⟩
+        · cases h'
+        · have := H.r _ _ h'
+          exact ⟨by simp [kAfter, kdef, defs, kO, kaset, this.1, hne], this.2⟩
+      cc := fun _ _ _ h => by cases h
+      na := fun e h => by show readZ (writeN A.s.mem (A.s.reg d + shlW (A.s.reg i) 2 + 7) (A.s.reg v) 8) _ _ = _; rw [ra, rj, rv, w1]; exact H.na e h
+      m := fun y' h => by show writeN A.s.mem (A.s.reg d + shlW (A.s.reg i) 2 + 7) (A.s.reg v) 8 _ = _; rw [ra, rj, rv]; exact w2 y' h }
+  · simp only [writes, List.mem_singleton]; rintro p rfl i' hi; rw [ra, rj]; exact (hc i' hi).1
+  · simp only [writes, List.mem_singleton]; rintro g p rfl i' hi; rw [ra, rj]; exact (hc i' hi).2.2 g
+  · show CardIn _ _ (A.s.reg d + shlW (A.s.reg i) 2 + 7); rw [ra, rj]; exact (hs g _ H.m).1
   · cases h
     rw [H.sb, ra, rv]
     rcases (hs g _ H.m).2 with h | ⟨h1, h2⟩

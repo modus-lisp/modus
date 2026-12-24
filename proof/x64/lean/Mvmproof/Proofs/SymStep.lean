@@ -34,18 +34,42 @@ theorem chk_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.
       · have := H.r _ _ h'; simp [upd, this.1, this.2, hne] }
 
 theorem push_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n A.stack.length z) {r : Nat}
-    (hb : F.body[pc]? = some (.fr (.push r))) (ir : inReg r = true) {x : T} (hx : gr s.r r = some x) :
-    Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with st := x :: s.st } := by
-  have ⟨ka, ra⟩ := H.r _ _ hx
+    (hb : F.body[pc]? = some (.fr (.push r))) (ir : inReg r = true) :
+    Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with st := gr s.r r :: s.st } := by
   refine ⟨_, _, ?_, fun R hR => .fr hF hz hb (inReg_ok ir).1 (by simp [usesF]) rfl hR⟩
   exact { H with
-    st := by show known K A.s r :: A.stack = _; rw [H.st]; simp [known, ka, ra]
+    st := ⟨fun t ht => by have ⟨ka, ra⟩ := H.r _ _ ht; simp [known, ka, ra], H.st⟩
     r := fun v x h => by have := H.r v x h; simp only [kF, inReg_ns ir, Bool.or_false]; exact this }
+
+/-- A pop of a word nobody knows. -/
+theorem pop0_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n A.stack.length z) {d : Nat}
+    (hb : F.body[pc]? = some (.fr (.pop d))) (id : inReg d = true) {st : List (Option T)} (hs : s.st = none :: st) :
+    Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with r := s.r.set d none, st := st } := by
+  have h0 := H.st; rw [hs] at h0
+  match hA : A.stack, h0 with
+  | w :: m, h0 =>
+    cases w with
+    | none =>
+      refine ⟨{ A with stack := m }, _, ?_, fun R hR => .fr hF hz hb (inReg_ok id).1 (by simp [usesF]) (by simp only [stepF, hA]) hR⟩
+      exact { H with
+        st := h0.2
+        r := fun v x h => by
+          rcases gr_set h with ⟨_, h'⟩ | ⟨hne, h'⟩
+          · cases h'
+          · have := H.r _ _ h'; exact ⟨by simp only [kF, inReg_ns id, hA]; simp [this.1, hne], this.2⟩ }
+    | some w =>
+      refine ⟨{ A.set d w with stack := m }, _, ?_, fun R hR => .fr hF hz hb (inReg_ok id).1 (by simp [usesF]) (by simp only [stepF, hA]) hR⟩
+      exact { H with
+        st := h0.2
+        r := fun v x h => by
+          rcases gr_set h with ⟨_, h'⟩ | ⟨hne, h'⟩
+          · cases h'
+          · have := H.r _ _ h'; exact ⟨by simp only [kF, inReg_ns id, hA]; simp [this.1, hne], by show upd A.s.reg d w v = _; simp [upd, this.2, hne]⟩ }
 
 theorem set_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.n A.stack.length z) {i : Ins}
     (hb : F.body[pc]? = some i) {d : Nat} (id : inReg d = true) {x : T}
-    {st : List T}
-    (hi : (i = .fr (.pop d) ∧ s.st = x :: st) ∨ ∃ j, i = .fr (.slotRef d j) ∧ gr s.sl j = some x ∧ st = s.st) :
+    {st : List (Option T)}
+    (hi : (i = .fr (.pop d) ∧ s.st = some x :: st) ∨ ∃ j, i = .fr (.slotRef d j) ∧ gr s.sl j = some x ∧ st = s.st) :
     Goes E P gc f z ρ A0 F.n pc A K (pc + 1) { s with r := s.r.set d (some x), st := st } := by
   have hr : ∀ (K' : Nat → Bool), (∀ v, v = d ∨ K v = false → K' v = false) → ∀ v y, gr (s.r.set d (some x)) v = some y →
       K' v = false ∧ upd A.s.reg d (x.w ρ) v = y.w ρ := by
@@ -54,10 +78,13 @@ theorem set_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (hz : Fits F.
     · cases h'; exact ⟨hK _ (.inl rfl), by simp [upd]⟩
     · have := H.r _ _ h'; exact ⟨hK _ (.inr this.1), by simp [upd, this.2, hne]⟩
   rcases hi with ⟨rfl, hs⟩ | ⟨j, rfl, hj, rfl⟩
-  · have hst : A.stack = some (x.w ρ) :: st.map fun e => some (e.w ρ) := by rw [H.st, hs]; rfl
-    refine ⟨{ A.set d (x.w ρ) with stack := st.map fun e => some (e.w ρ) }, _, ?_, fun R hR => .fr hF hz hb (inReg_ok id).1 (by simp [usesF]) (by simp only [stepF, hst]) hR⟩
+  · obtain ⟨m, hst, hm⟩ : ∃ m, A.stack = some (x.w ρ) :: m ∧ SymSt ρ st m := by
+      have h0 := H.st; rw [hs] at h0
+      match hA : A.stack, h0 with
+      | w :: m, h0 => exact ⟨m, by rw [h0.1 x rfl], h0.2⟩
+    refine ⟨{ A.set d (x.w ρ) with stack := m }, _, ?_, fun R hR => .fr hF hz hb (inReg_ok id).1 (by simp [usesF]) (by simp only [stepF, hst]) hR⟩
     exact { H with
-      st := rfl
+      st := hm
       r := hr _ fun v h => by simp only [kF, inReg_ns id, hst]; rcases h with rfl | h <;> simp [*] }
   · have hl : j < F.n := by
       rw [← H.len]; unfold gr at hj
@@ -213,7 +240,7 @@ theorem call_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
       · unfold spilled; rw [Bool.and_eq_false_iff]; simp only [decide_eq_false_iff_not]; omega
       · rfl
       · rfl)
-    (hK 19 k19 rfl) r19 ⟨Gs.I, fun i h1 h2 h3 => by rw [hg i h1]; exact Gs.X i h1 h2 h3,
+    (hK 19 k19 rfl) r19 ⟨Gs.I, Gs.F, fun i h1 h2 h3 => by rw [hg i h1]; exact Gs.X i h1 h2 h3,
       by rw [hg _ (by decide), Gs.gs, ← H.sb]; rfl, by rw [hg _ (by decide), Gs.fs, ← H.sb]; rfl⟩
     (by show readZ A.s.mem (A.sb.fs + nargsA) 4 = _; rw [H.sb, H.na _ hna]; rfl)
     (fun y hy => by rw [show (A.enter A.stack).sb = A0.sb from H.sb] at hy; exact H.m y hy)
@@ -259,7 +286,7 @@ theorem step_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
     (hz : frameBytes F.n + 8 + 8 * s.st.length + 40 ≤ z) {pc' nd : Nat} {s' : Sy} {cs : List C} (hs : s.step h sum pc or i = some (pc', s', cs, or', nd))
     (hn : nd = 0 ∨ frameBytes F.n + 8 * s.st.length + 40 + nd ≤ z) (hc : ∀ c ∈ cs, c.holds ρ E gc A0.sb.fs) :
     Goes E P gc f z ρ A0 F.n pc A K pc' s' := by
-  have hl : A.stack.length = s.st.length := by rw [H.st, List.length_map]
+  have hl : A.stack.length = s.st.length := H.st.len
   rw [← hl] at hz hn
   have hz : Fits F.n A.stack.length z := hz
   have gen : ∀ {o : Op}, i = .op o → s.step h sum pc or (.op o) = (do
@@ -383,13 +410,12 @@ theorem step_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
   case fr o =>
     cases o
     case push r =>
-      simp only [Sy.step, Option.bind_eq_bind, Option.bind_eq_some_iff] at hs
-      obtain ⟨x, hx, hs⟩ := hs
+      simp only [Sy.step] at hs
       split at hs
       · rename_i hi
-        simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hs
+        simp only [Option.some.injEq, Prod.mk.injEq] at hs
         obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hs
-        exact push_goes hF H hz hb hi hx
+        exact push_goes hF H hz hb hi
       · cases hs
     case pop d =>
       simp only [Sy.step] at hs
@@ -399,7 +425,9 @@ theorem step_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
         · rename_i hi
           simp only [Option.some.injEq, Prod.mk.injEq] at hs
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hs
-          exact set_goes hF H hz hb hi (.inl ⟨rfl, hst⟩)
+          cases x with
+          | some x => exact set_goes hF H hz hb hi (.inl ⟨rfl, hst⟩)
+          | none => exact pop0_goes hF H hz hb hi hst
         · cases hs
       · cases hs
     case slotRef d j =>
@@ -544,7 +572,7 @@ theorem Rep1.enter {A : Act} {m : Nat} (hm : m ≤ 4) (h0 : A.stack = []) (hr : 
     · rw [List.getElem?_eq_none (by simp; omega)] at h; cases h
   len := by simp [Sy.enter]
   sl := fun i e h => (gr_none (fun i => by simp only [Sy.enter, List.getElem?_replicate]; split <;> simp) h).elim
-  st := h0
+  st := by rw [h0]; trivial
   cc := fun _ _ _ h => by cases h
   na := fun e h => by cases h; exact hna
   m := hM
@@ -568,7 +596,7 @@ theorem SumOk.of_run {g : Nat} (hF : P.fn g = some F) {sum : Nat → Option Summ
       cases hs
       intro ρ A K z h0 hhd hz hr k19 r19 Gs hna hM W hcs
       obtain ⟨⟨A', K', H, r⟩, hf⟩ := run_goes hF Gs W SU fuel (Rep1.enter hm h0 hr k19 r19 hna hM) hq hz hcs
-      have hl : A'.stack.length = s.st.length := by rw [H.st, List.length_map]
+      have hl : A'.stack.length = s.st.length := H.st.len
       refine ⟨A'.s, K', ?_, (H.r _ _ he).1, (H.r _ _ he).2, ?_, H.m⟩
       · have := r _ (.ret hF (by unfold Fits; rw [hl]; exact hf) hb (by rw [H.hd, H.hd0]; exact hhd))
         rwa [H.sb, H.w] at this
@@ -581,10 +609,10 @@ theorem SumOk.of_run {g : Nat} (hF : P.fn g = some F) {sum : Nat → Option Summ
 
 /-- A summary in other words: the conditions give the old ones, and the result and the memory are the same under them. -/
 theorem SumOk.of_eq {g : Nat} {S S' : Summ} (h : SumOk E P gc Λ g S) (hn : S'.n = S.n) (hz : S.need ≤ S'.need)
-    (hc : ∀ (ρ : Val) (fs : UInt64), (∀ c ∈ S'.cs, c.holds ρ E gc fs) → (∀ c ∈ S.cs, c.holds ρ E gc fs) ∧ S.res.w ρ = S'.res.w ρ ∧
-      ∀ y : UInt64, ¬ CcW fs y → S.m.mm ρ y.toNat = S'.m.mm ρ y.toNat) : SumOk E P gc Λ g S' := by
+    (hc : ∀ (ρ : Val) (b : Bases), Λ.Ok ρ b → (∀ c ∈ S'.cs, c.holds ρ E gc b.fs) → (∀ c ∈ S.cs, c.holds ρ E gc b.fs) ∧ S.res.w ρ = S'.res.w ρ ∧
+      ∀ y : UInt64, ¬ CcW b.fs y → S.m.mm ρ y.toNat = S'.m.mm ρ y.toNat) : SumOk E P gc Λ g S' := by
   intro ρ A K z h0 hhd hz' hr k19 r19 Gs hna hM W hcs
-  obtain ⟨c1, c2, c3⟩ := hc ρ _ hcs
+  obtain ⟨c1, c2, c3⟩ := hc ρ _ Gs hcs
   rw [hn] at hr hna
   obtain ⟨s1, K1, a, b, c, d, e⟩ := h ρ A K z h0 hhd (by omega) hr k19 r19 Gs hna hM W c1
   exact ⟨s1, K1, a, b, c.trans c2, d, fun y hy => (e y hy).trans (c3 y hy)⟩

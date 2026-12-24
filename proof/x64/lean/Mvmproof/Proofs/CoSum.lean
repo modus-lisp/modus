@@ -37,18 +37,18 @@ section
 variable {E : Env} {gc : Bool} {P : Prog} {Λ : Amb}
 
 /-- A summary by cases. -/
-theorem SumOk.cases {g : Nat} {S : Summ} (p : Val → UInt64 → Prop) {S1 S2 : Summ} (h1 : SumOk E P gc Λ g S1) (h2 : SumOk E P gc Λ g S2)
+theorem SumOk.cases {g : Nat} {S : Summ} (p : Val → Bases → Prop) {S1 S2 : Summ} (h1 : SumOk E P gc Λ g S1) (h2 : SumOk E P gc Λ g S2)
     (e1 : S.n = S1.n ∧ S1.need ≤ S.need) (e2 : S.n = S2.n ∧ S2.need ≤ S.need)
-    (c1 : ∀ ρ fs, p ρ fs → (∀ c ∈ S.cs, c.holds ρ E gc fs) → (∀ c ∈ S1.cs, c.holds ρ E gc fs) ∧ S1.res.w ρ = S.res.w ρ ∧
-      ∀ y : UInt64, ¬ CcW fs y → S1.m.mm ρ y.toNat = S.m.mm ρ y.toNat)
-    (c2 : ∀ ρ fs, ¬ p ρ fs → (∀ c ∈ S.cs, c.holds ρ E gc fs) → (∀ c ∈ S2.cs, c.holds ρ E gc fs) ∧ S2.res.w ρ = S.res.w ρ ∧
-      ∀ y : UInt64, ¬ CcW fs y → S2.m.mm ρ y.toNat = S.m.mm ρ y.toNat) : SumOk E P gc Λ g S := by
+    (c1 : ∀ ρ b, Λ.Ok ρ b → p ρ b → (∀ c ∈ S.cs, c.holds ρ E gc b.fs) → (∀ c ∈ S1.cs, c.holds ρ E gc b.fs) ∧ S1.res.w ρ = S.res.w ρ ∧
+      ∀ y : UInt64, ¬ CcW b.fs y → S1.m.mm ρ y.toNat = S.m.mm ρ y.toNat)
+    (c2 : ∀ ρ b, Λ.Ok ρ b → ¬ p ρ b → (∀ c ∈ S.cs, c.holds ρ E gc b.fs) → (∀ c ∈ S2.cs, c.holds ρ E gc b.fs) ∧ S2.res.w ρ = S.res.w ρ ∧
+      ∀ y : UInt64, ¬ CcW b.fs y → S2.m.mm ρ y.toNat = S.m.mm ρ y.toNat) : SumOk E P gc Λ g S := by
   intro ρ A K z h0 hhd hz' hr k19 r19 Gs hna hM W hcs
-  by_cases hp : p ρ A.sb.fs
-  · obtain ⟨d1, d2, d3⟩ := c1 ρ _ hp hcs
+  by_cases hp : p ρ A.sb
+  · obtain ⟨d1, d2, d3⟩ := c1 ρ _ Gs hp hcs
     obtain ⟨s1, K1, a, b, c, d, e⟩ := h1 ρ A K z h0 hhd (by omega) (e1.1 ▸ hr) k19 r19 Gs (e1.1 ▸ hna) hM W d1
     exact ⟨s1, K1, a, b, c.trans d2, d, fun y hy => (e y hy).trans (d3 y hy)⟩
-  · obtain ⟨d1, d2, d3⟩ := c2 ρ _ hp hcs
+  · obtain ⟨d1, d2, d3⟩ := c2 ρ _ Gs hp hcs
     obtain ⟨s1, K1, a, b, c, d, e⟩ := h2 ρ A K z h0 hhd (by omega) (e2.1 ▸ hr) k19 r19 Gs (e2.1 ▸ hna) hM W d1
     exact ⟨s1, K1, a, b, c.trans d2, d, fun y hy => (e y hy).trans (d3 y hy)⟩
 
@@ -94,7 +94,8 @@ theorem read64_ok (h : P.fn read64 = some read64F) : SumOk E P gc Λ read64 read
   have nk : (131072 : UInt64).toNat = 131072 := rfl
   refine SumOk.cases (fun ρ _ => readZ (ρ.m 0).2 (shrW (ρ.x 0).1 1 + 4) 4 = 0) ha hb ⟨rfl, by decide⟩ ⟨rfl, by decide⟩ ?_ ?_
   all_goals
-    intro ρ fs hp hc
+    intro ρ ⟨fs, gs0⟩ _ hp hc
+    dsimp only at hc ⊢
     obtain ⟨⟨h1, h2⟩, h3, h4⟩ := key ρ fs hc
     simp only [r64a, r64b, read64S, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.mm, T.ev, ccOf, ccV, Option.map_some,
       Option.some.injEq, half_at h2, chkOv, if_true, if_false, Bool.false_eq_true]
@@ -139,7 +140,8 @@ def write64S : Summ where
 theorem write64_ok (h : P.fn write64 = some write64F) : SumOk E P gc Λ write64 write64S := by
   have ha : SumOk E P gc Λ write64 w64a :=
     SumOk.of_run h (sum := fun _ => none) nofun (h := []) (m := 2) (fuel := 200) (or := [true, true, false, false, false, false]) (by kernel_rfl)
-  refine ha.of_eq rfl (by decide) fun ρ fs hc => ?_
+  refine ha.of_eq rfl (by decide) fun ρ ⟨fs, gs0⟩ _ hc => ?_
+  dsimp only at hc ⊢
   have ⟨h1, h2⟩ := (isFx_iff (t := .x 0)).mp fun c h => hc c (by simp only [write64S, List.cons_append]; exact List.mem_cons_of_mem _ (List.mem_append_left _ h))
   have ⟨v1, v2⟩ := (isFx_iff (t := .x 1)).mp fun c h => hc c (by simp only [write64S, List.cons_append]; exact List.mem_cons_of_mem _ (List.mem_append_right _ h))
   have h3 : ∀ i : Nat, i < 8 → E.O (shrW (ρ.x 0).1 1 + i.toUInt64) ∧ ¬ CcW fs (shrW (ρ.x 0).1 1 + i.toUInt64) ∧

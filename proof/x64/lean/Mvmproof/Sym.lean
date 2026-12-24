@@ -26,17 +26,21 @@ inductive T
   | mem (i : Nat)
   /-- `m` with the low `n` bytes of `v` at `a` -/
   | wr (m a v : T) (n : Nat)
+  /-- the proof's own function `i` of the word -/
+  | ap (i : Nat) (a : T)
   deriving DecidableEq, Repr, Lean.ToExpr, Inhabited
 
 /-- What the variables stand for.  Every expression has a word and a memory, one of the two of no interest. -/
 structure Val where
   x : Nat → UInt64 × (Nat → UInt8)
   m : Nat → UInt64 × (Nat → UInt8)
-  /-- what `C.inv` says of a memory (the window's base given): the facts a proof wants of every memory on the way -/
-  I : UInt64 → (Nat → UInt8) → Prop := fun _ _ => True
+  /-- what `C.inv i` says of a memory and a word (the window's base given): facts a proof wants on the way -/
+  I : Nat → UInt64 → (Nat → UInt8) → UInt64 → Prop := fun _ _ _ _ => True
+  /-- the functions `T.ap` names -/
+  F : Nat → UInt64 → UInt64 := fun _ _ => 0
 
 /-- Words `x`, memory `m`. -/
-def Val.of (x : Nat → UInt64) (m : Nat → UInt8) : Val := ⟨fun i => (x i, fun _ => 0), fun _ => (0, m), fun _ _ => True⟩
+def Val.of (x : Nat → UInt64) (m : Nat → UInt8) : Val := ⟨fun i => (x i, fun _ => 0), fun _ => (0, m), fun _ _ _ _ => True, fun _ _ => 0⟩
 
 def T.ev (ρ : Val) : T → UInt64 × (Nat → UInt8)
   | .x i => ρ.x i
@@ -53,6 +57,7 @@ def T.ev (ρ : Val) : T → UInt64 × (Nat → UInt8)
   | .ld m a n => (readZ (m.ev ρ).2 (a.ev ρ).1 n, fun _ => 0)
   | .mem i => ρ.m i
   | .wr m a v n => (0, writeN (m.ev ρ).2 (a.ev ρ).1 (v.ev ρ).1 n)
+  | .ap i a => (ρ.F i (a.ev ρ).1, fun _ => 0)
 
 /-- The word, the memory. -/
 def T.w (ρ : Val) (t : T) : UInt64 := (t.ev ρ).1
@@ -79,6 +84,7 @@ def T.sub1 (t : T) (l : List T) (m : T) : T := match t with
   | .ld m' a n => .ld (m'.sub1 l m) (a.sub1 l m) n
   | .mem i => if i = 0 then m else .mem i
   | .wr m' a v n => .wr (m'.sub1 l m) (a.sub1 l m) (v.sub1 l m) n
+  | .ap i a => .ap i (a.sub1 l m)
 
 /-- The condition a branch looks at, of a compare's flags. -/
 def ccOf : Op → Option (CC → Bool)
@@ -100,8 +106,8 @@ inductive C
   | wr (a : T) (n : Nat)
   /-- memory being `m`, `v` may be stored in the word at `a` of the object `t` -/
   | st (m a t v : T)
-  /-- the invariant holds of the memory `m` -/
-  | inv (m : T)
+  /-- the proof's own fact `i` holds of the memory `m` and the word `a` -/
+  | inv (i : Nat) (m a : T)
   /-- `a` is an object's word -/
   | ob (a : T)
   deriving Repr, Inhabited
@@ -128,7 +134,7 @@ def C.holds (ρ : Val) (E : Env) (gc : Bool) (fs : UInt64) : C → Prop
       (gc = true → ∀ c ∈ cfgWords, 8 ≤ (a.w ρ + i.toUInt64 - c).toNat)
   | .st m a t v => gc = true → ∀ M : Nat → UInt8, (∀ y : UInt64, ¬ CcW fs y → M y.toNat = m.mm ρ y.toNat) →
       CardIn E.G M (a.w ρ) ∧ Guarded E M fs (guardLets M fs (t.w ρ) (v.w ρ) = true)
-  | .inv m => ρ.I fs (m.mm ρ)
+  | .inv i m a => ρ.I i fs (m.mm ρ) (a.w ρ)
   | .ob a => isObj (a.w ρ) nilWord = true
 
 def C.sub1 (c : C) (l : List T) (m : T) : C := match c with
@@ -139,7 +145,7 @@ def C.sub1 (c : C) (l : List T) (m : T) : C := match c with
   | .rd a n => .rd (a.sub1 l m) n
   | .wr a n => .wr (a.sub1 l m) n
   | .st m' a t v => .st (m'.sub1 l m) (a.sub1 l m) (t.sub1 l m) (v.sub1 l m)
-  | .inv m' => .inv (m'.sub1 l m)
+  | .inv i m' a => .inv i (m'.sub1 l m) (a.sub1 l m)
   | .ob a => .ob (a.sub1 l m)
 
 /-- What is known at an instruction: the vregs, the frame slots, the pushed words, the last compare, the nargs
@@ -147,7 +153,8 @@ word, the memory. -/
 structure Sy where
   r : List (Option T)
   sl : List (Option T)
-  st : List T
+  /-- a word nobody knows can be pushed, and then its pop leaves the register unknown -/
+  st : List (Option T)
   cc : Option (Bool × T × T)
   na : Option T
   m : T
@@ -262,9 +269,9 @@ def Sy.step (h : List (T × T)) (sum : Nat → Option Summ) (pc : Nat) (s : Sy) 
       let cs := match x, y with | .k u, .k v => if chkOv ck u v then [.nov ck x y] else [] | _, _ => [.nov ck x y]
       pure (pc + 1, { s with r := s.r.set d (some e), cc := none }, cs ++ cs', or, 0)
     else none
-  | .fr (.push r) => do let x ← gr s.r r; if inReg r then pure (pc + 1, { s with st := x :: s.st }, [], or, 0) else none
+  | .fr (.push r) => if inReg r then some (pc + 1, { s with st := gr s.r r :: s.st }, [], or, 0) else none
   | .fr (.pop d) => match s.st with
-    | x :: st => if inReg d then some (pc + 1, { s with r := s.r.set d (some x), st := st }, [], or, 0) else none
+    | x :: st => if inReg d then some (pc + 1, { s with r := s.r.set d x, st := st }, [], or, 0) else none
     | [] => none
   | .fr (.slotRef d i) => do let x ← gr s.sl i; if inReg d then pure (pc + 1, { s with r := s.r.set d (some x) }, [], or, 0) else none
   | .fr (.slotSet i r) => do

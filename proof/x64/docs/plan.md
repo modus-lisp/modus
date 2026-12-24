@@ -684,8 +684,25 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `CoBody.lean` holds 33 functions of the image as Lean terms (made by `tools/cobody.sh`).  `imgcheck` compares each
    with the function in the image and fails if one differs.
 
-   Not done yet: the summaries of the other helpers, `coroutine-transfer` and `%co-enter` themselves, and `Weave`
-   for them.
+   Not done yet when this was written: the summaries of the other helpers (item 28), `coroutine-transfer` and
+   `%co-enter` themselves, and `Weave` for them.
+
+28. **The switch's helpers** (`Proofs/CoInv.lean`, `CoGlob.lean`, `CoHelp*.lean`).  `GI` says what a coroutine
+   switch needs of memory: where the control page is, the two globals' cells, the words for the current thread and
+   its window, and which bytes a step may change (the set W).  `GI.keep`: a step that leaves the other bytes alone
+   leaves `GI` true.  It covers three ways of reading a global: the main thread without a binding stack, the main
+   thread with one, and a coroutine.
+
+   `s8_ok`: **with `GI`, every function the switch calls has a proved summary**, all but the ones that write a
+   global.  They are the control page's readers and writers (save area, scan entry, stack top, state, window, delta),
+   `%co-mark-parked` (five words), `%co-running`, and the collector's metadata helpers it uses (thread record,
+   region 0, scale).
+
+   `GI` assumes: per-CPU data on and CPU 0, region 0 active, and no dynamic binding of `*co-ctl*` and `*co-value*`.
+   The stack bounds in the summaries are safe, not tight.  No memory has been shown to meet `GI` yet: that is
+   needed before the final theorem means anything.
+
+   Not done yet: the write of `*co-value*` on a coroutine, `coroutine-transfer`, `%co-enter`, and `Weave`.
 
 The image has no instruction left without a spec.
 

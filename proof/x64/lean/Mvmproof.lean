@@ -73,3 +73,4 @@ import Mvmproof.Opt
 import Mvmproof.Proofs.Opt
 import Mvmproof.Proofs.OptImg
 import Mvmproof.Proofs.CoSum
+import Mvmproof.Proofs.CoHelp3

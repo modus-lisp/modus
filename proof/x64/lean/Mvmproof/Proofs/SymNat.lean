@@ -13,6 +13,12 @@ theorem nt_add {a b : UInt64} (h : a.toNat + b.toNat < 2 ^ 64) : (a + b).toNat =
 theorem nt_sub {a b : UInt64} (h : b.toNat ≤ a.toNat) : (a - b).toNat = a.toNat - b.toNat := UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h)
 theorem nt_shr1 (a : UInt64) : (shrW a 1).toNat = a.toNat / 2 := by
   unfold shrW; rw [if_pos (by decide), UInt64.toNat_shiftRight, show (Nat.toUInt64 1).toNat % 64 = 1 from rfl, Nat.shiftRight_eq_div_pow]
+theorem nt_shr {a : UInt64} {n : Nat} (h : n < 64) : (shrW a n).toNat = a.toNat / 2 ^ n := by
+  unfold shrW
+  rw [if_pos h, UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+  congr 2
+  have : n.toUInt64.toNat = n := by simp only [Nat.toUInt64_eq, UInt64.toNat_ofNat']; omega
+  omega
 theorem nt_shr62 (a : UInt64) : (shrW a 62).toNat = a.toNat / 2 ^ 62 := by
   unfold shrW; rw [if_pos (by decide), UInt64.toNat_shiftRight, show (Nat.toUInt64 62).toNat % 64 = 62 from rfl, Nat.shiftRight_eq_div_pow]
 theorem nt_shl1 {a : UInt64} (h : a.toNat < 2 ^ 63) : (shlW a 1).toNat = 2 * a.toNat := by

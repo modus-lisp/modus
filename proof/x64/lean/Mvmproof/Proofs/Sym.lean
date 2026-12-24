@@ -35,7 +35,7 @@ theorem T.mem_mm (i : Nat) : (T.mem i).mm ρ = (ρ.m i).2 := rfl
 
 /-- What the variables stand for inside a callee. -/
 def Val.sub1 (ρ : Val) (l : List T) (m : T) : Val :=
-  ⟨fun i => (l.getD i (.x i)).ev ρ, fun i => if i = 0 then m.ev ρ else ρ.m i, ρ.I⟩
+  ⟨fun i => (l.getD i (.x i)).ev ρ, fun i => if i = 0 then m.ev ρ else ρ.m i, ρ.I, ρ.F⟩
 
 theorem T.sub1_ev (l : List T) (m : T) (t : T) : (t.sub1 l m).ev ρ = t.ev (ρ.sub1 l m) := by
   induction t with
@@ -53,6 +53,7 @@ theorem T.sub1_ev (l : List T) (m : T) (t : T) : (t.sub1 l m).ev ρ = t.ev (ρ.s
   | sar a n iha => rw [T.sub1, T.sar'_ev]; simp only [T.ev, iha]
   | ld m a n ihm iha => rw [T.sub1]; simp only [T.ev, ihm, iha]
   | wr m a v n ihm iha ihv => rw [T.sub1]; simp only [T.ev, ihm, iha, ihv]
+  | ap i a iha => rw [T.sub1]; simp only [T.ev, iha]; rfl
 
 theorem T.sub1_w (l : List T) (m : T) (t : T) : (t.sub1 l m).w ρ = t.w (ρ.sub1 l m) := congrArg Prod.fst (T.sub1_ev l m t)
 theorem T.sub1_mm (l : List T) (m : T) (t : T) : (t.sub1 l m).mm ρ = t.mm (ρ.sub1 l m) := congrArg Prod.snd (T.sub1_ev l m t)
@@ -63,12 +64,21 @@ theorem C.sub1_holds (l : List T) (m : T) {E : Env} {gc : Bool} {fs : UInt64} (c
   cases c <;> simp only [C.sub1, C.holds, T.sub1_w, T.sub1_mm, hI]
 end fold
 
+/-- The pushed words are the ones known. -/
+def SymSt (ρ : Val) : List (Option T) → List (Option UInt64) → Prop
+  | [], [] => True
+  | e :: l, w :: m => (∀ t, e = some t → w = some (t.w ρ)) ∧ SymSt ρ l m
+  | _, _ => False
+theorem SymSt.len {ρ : Val} : ∀ {l : List (Option T)} {m : List (Option UInt64)}, SymSt ρ l m → m.length = l.length
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, h => by simp only [List.length_cons, SymSt.len h.2]
+
 /-- The start: the values, the program's memory, the activation the function was entered with. -/
 structure Rep1 (ρ : Val) (A0 : Act) (n : Nat) (s : Sy) (A : Act) (K : Nat → Bool) : Prop where
   r : ∀ v e, gr s.r v = some e → K v = false ∧ A.s.reg v = e.w ρ
   len : s.sl.length = n
   sl : ∀ i e, gr s.sl i = some e → A.slot i = some (e.w ρ)
-  st : A.stack = s.st.map fun e => some (e.w ρ)
+  st : SymSt ρ s.st A.stack
   cc : ∀ b a c, s.cc = some (b, a, c) → A.s.cc = some (ccV b (a.w ρ) (c.w ρ))
   na : ∀ e, s.na = some e → readZ A.s.mem (A0.sb.fs + nargsA) 4 = e.w ρ
   m : ∀ y : UInt64, ¬ CcW A0.sb.fs y → A.s.mem y.toNat = s.m.mm ρ y.toNat
@@ -80,11 +90,13 @@ structure Rep1 (ρ : Val) (A0 : Act) (n : Nat) (s : Sy) (A : Act) (K : Nat → B
 
 /-- What stays the same for every function: the invariant, and what the variables from 19 on stand for. -/
 structure Amb where
-  I : UInt64 → (Nat → UInt8) → Prop := fun _ _ => True
+  I : Nat → UInt64 → (Nat → UInt8) → UInt64 → Prop := fun _ _ _ _ => True
   X : Nat → UInt64 := fun _ => 0
+  F : Nat → UInt64 → UInt64 := fun _ _ => 0
 
 structure Amb.Ok (Λ : Amb) (ρ : Val) (b : Bases) : Prop where
   I : ρ.I = Λ.I
+  F : ρ.F = Λ.F
   X : ∀ i, 19 ≤ i → i ≠ gsV → i ≠ fsV → (ρ.x i).1 = Λ.X i
   gs : (ρ.x gsV).1 = b.gs
   fs : (ρ.x fsV).1 = b.fs

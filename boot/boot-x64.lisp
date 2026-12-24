@@ -546,30 +546,32 @@
       (mvm-emit-byte buf #xB9) (mvm-emit-u32 buf 4096)
       (mvm-emit-byte buf #xF3) (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xAB))
 
-    ;; Initialize serial console (COM1 = 0x3F8)
-    ;; Disable interrupts
-    (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03F9)
-    (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x00)
-    (mvm-emit-byte buf #xEE)
-    ;; DLAB
-    (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03FB)
-    (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x80)
-    (mvm-emit-byte buf #xEE)
-    ;; Baud 115200 (divisor=1)
-    (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03F8)
-    (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x01)
-    (mvm-emit-byte buf #xEE)
-    (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03F9)
-    (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x00)
-    (mvm-emit-byte buf #xEE)
-    ;; 8N1
-    (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03FB)
-    (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x03)
-    (mvm-emit-byte buf #xEE)
-    ;; FIFO
-    (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03FA)
-    (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #xC7)
-    (mvm-emit-byte buf #xEE)
+    ;; (an SNP guest's port I/O goes through the GHCB, and QEMU's UART needs no setup)
+    (unless (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))
+      ;; Initialize serial console (COM1 = 0x3F8)
+      ;; Disable interrupts
+      (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03F9)
+      (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x00)
+      (mvm-emit-byte buf #xEE)
+      ;; DLAB
+      (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03FB)
+      (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x80)
+      (mvm-emit-byte buf #xEE)
+      ;; Baud 115200 (divisor=1)
+      (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03F8)
+      (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x01)
+      (mvm-emit-byte buf #xEE)
+      (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03F9)
+      (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x00)
+      (mvm-emit-byte buf #xEE)
+      ;; 8N1
+      (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03FB)
+      (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #x03)
+      (mvm-emit-byte buf #xEE)
+      ;; FIFO
+      (mvm-emit-byte buf #x66) (mvm-emit-byte buf #xBA) (mvm-emit-u16 buf #x03FA)
+      (mvm-emit-byte buf #xB0) (mvm-emit-byte buf #xC7)
+      (mvm-emit-byte buf #xEE))
 
     (emit-x64-kernel-spin buf "k-segments")
     ;; Initialize runtime registers for MVM-compiled code
@@ -752,8 +754,11 @@
     (mvm-emit-byte buf #x89)          ; mov r/m64, r64
     (mvm-emit-byte buf #xE5)          ; ModRM: reg=RSP(4), rm=RBP(5)
 
-    ;; Set up timer interrupt for HLT-based io-delay
-    (emit-x64-interrupt-setup buf)
+    ;; Set up timer interrupt for HLT-based io-delay.  Not in an SNP guest: its IDT is the one the
+    ;; entry shim left, where every vector stops the machine (boot/snp-x64.lisp), it takes no
+    ;; interrupts, and the page zeroed above holds the handler-case words cleared here.
+    (unless (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))
+      (emit-x64-interrupt-setup buf))
 
     (emit-x64-kernel-spin buf "k-idt")
     ;; NOP-pad so (boot-preamble + the 5-byte JMP cross.lisp emits before
@@ -1214,10 +1219,8 @@
 (defun emit-x64-interrupt-setup (buf)
   "Set up PIC remap, PIT timer (~100Hz), and minimal IDT for HLT-based io-delay.
    After this, STI + HLT will sleep until the next PIT timer tick (~10ms)."
-  ;; (not an SNP guest: its devices are the host's, and its measured entry stays as it was)
-  (unless (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))
-    (dotimes (i (length *x64-quiet-firmware-code*))
-      (mvm-emit-byte buf (aref *x64-quiet-firmware-code* i))))
+  (dotimes (i (length *x64-quiet-firmware-code*))
+    (mvm-emit-byte buf (aref *x64-quiet-firmware-code* i)))
   ;; === Remap PIC: master IRQ 0x20-0x27, slave IRQ 0x28-0x2F ===
   ;; ICW1: init + ICW4 needed
   (emit-x64-out buf #x20 #x11)   ; master ICW1
@@ -1683,23 +1686,16 @@
         (format t "~&;; x64 fault ISR: no-handler halt SPINS~%")
         (setq sg-bytes (copy-seq sg-bytes))
         (setf (aref sg-bytes 346) #xEB (aref sg-bytes 347) #xFE (aref sg-bytes 348) #x90))
-      (unless (or (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))
-                  (/= (aref sg-bytes 346) #xF4))     ; MODUS_FAULT_SPIN's spin stays a spin
+      (unless (/= (aref sg-bytes 346) #xF4)          ; MODUS_FAULT_SPIN's spin stays a spin
         (setq sg-bytes (concatenate 'vector (subseq sg-bytes 0 346) *x64-panic-jump*))
         (assert (<= (+ #x820 (length sg-bytes)) #xA00)))     ; the timer ISR is next
       ;; THE FRAME BASE of the inline pop (byte 90's add r11, imm32: its imm32 is
       ;; bytes 93..96): translate-x64's X64-BARE-HSTACK-BASE, whose rule is decided
       ;; here again because this file is read before the translator's package exists.
-      ;; This entry is bare metal by construction, so the rule is: an SNP guest keeps
-      ;; 0x10000408, every other image the larger stack at 0x0FD00000.
-      (let ((base (if (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*)
-                           (not (let ((f (find-symbol "*X64-BARE-HSTACK-BIG-FORCE*" "MODUS.MVM.X64")))
-                                  (and f (boundp f) (symbol-value f)))))
-                      #x10000408 #x0FD00000)))
-        (assert (and (= (aref sg-bytes 90) #x49) (= (aref sg-bytes 91) #x81) (= (aref sg-bytes 92) #xC3)))
-        (unless (= base #x10000408)
-          (setq sg-bytes (copy-seq sg-bytes))
-          (dotimes (k 4) (setf (aref sg-bytes (+ 93 k)) (ldb (byte 8 (* 8 k)) base)))))
+      ;; This entry is bare metal by construction, and no SNP guest's: 0x0FD00000.
+      (assert (and (= (aref sg-bytes 90) #x49) (= (aref sg-bytes 91) #x81) (= (aref sg-bytes 92) #xC3)))
+      (setq sg-bytes (copy-seq sg-bytes))
+      (dotimes (k 4) (setf (aref sg-bytes (+ 93 k)) (ldb (byte 8 (* 8 k)) #x0FD00000)))
       ;; mov rdi, sigsegv-isr-addr
       (mvm-emit-byte buf #x48) (mvm-emit-byte buf #xBF)
       (mvm-emit-u32 buf sigsegv-isr-addr) (mvm-emit-u32 buf 0)
@@ -1785,11 +1781,6 @@
     ;; lidt [rsp]
     (mvm-emit-byte buf #x0F) (mvm-emit-byte buf #x01)
     (mvm-emit-byte buf #x1C) (mvm-emit-byte buf #x24)
-    ;; SEV-SNP (snp-x64.lisp): this LIDT just replaced the IDT the stage-0 entry
-    ;; shim left, whose vector 29 (#VC) made every port instruction work.  Put the
-    ;; gate back into THIS table before the next IN/OUT.  Emits nothing when
-    ;; *x64-snp-mode* is NIL.
-    (emit-snp-readd-vector29 buf idt-base #x10)
     ;; add rsp, 16  (restore stack)
     (mvm-emit-byte buf #x48) (mvm-emit-byte buf #x83)
     (mvm-emit-byte buf #xC4) (mvm-emit-byte buf #x10)
@@ -1842,19 +1833,9 @@
     ;; MODUS_X64_NO_STI=1 (A/B knob): leave IRQs masked for the whole run --
     ;; no PIT tick ever lands on a Lisp stack.  io-delay on the CL image is a
     ;; RAM-read loop and halt is HLT, so nothing needs the timer.
-    ;; SEV-SNP builds default to NO STI (MODUS_X64_NO_STI=0 forces it on).
-    ;; Measured on the VPS, same image otherwise: with STI the SSH server loop
-    ;; went idle within ~20 s and never answered; without it, it serves.  The
-    ;; hazard that fits (not proven to be the one): every tick's EOI is an OUT,
-    ;; i.e. a #VC through the one shared GHCB, 1000 times a second, and a tick
-    ;; inside a Lisp GHCB request (net/snp-ghcb.lisp: fill fields ... VMGEXIT
-    ;; ... read back) has the handler rewrite that request under it.
-    ;; Hardware randomness for Lisp, now that a CPUID cannot fault under SNP.
+    ;; Hardware randomness for Lisp.
     (emit-x64-rdrand-routine buf)
-    (unless (let ((v (sb-ext:posix-getenv "MODUS_X64_NO_STI")))
-              (if v
-                  (string= v "1")
-                  (and (boundp '*x64-snp-mode*) (symbol-value '*x64-snp-mode*))))
+    (unless (equal (sb-ext:posix-getenv "MODUS_X64_NO_STI") "1")
       (mvm-emit-byte buf #xFB)))   ; sti
   )
 

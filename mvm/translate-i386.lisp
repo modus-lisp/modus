@@ -7075,5 +7075,8 @@ modus: heap exhausted -- this machine needs more RAM
 (defun i386-emit-dec-reg (buf reg) "DEC reg32 (48+r)." (i386-emit-byte buf (+ #x48 reg)))
 (defun i386-emit-rdmsr (buf) "RDMSR" (i386-emit-byte buf #x0F) (i386-emit-byte buf #x32))
 (defun i386-emit-wrmsr (buf) "WRMSR" (i386-emit-byte buf #x0F) (i386-emit-byte buf #x30))
+(defun i386-emit-rdrand (buf reg)
+  "RDRAND reg32"
+  (i386-emit-byte buf #x0F) (i386-emit-byte buf #xC7) (i386-emit-byte buf (+ #xF0 reg)))
 (defun i386-emit-rep-stosd (buf) "REP STOSD" (i386-emit-byte buf #xF3) (i386-emit-byte buf #xAB))
 (defun i386-emit-iret (buf) "IRET (32-bit)" (i386-emit-byte buf #xCF))

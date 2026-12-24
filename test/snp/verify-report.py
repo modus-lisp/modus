@@ -24,6 +24,7 @@ Checks, each printed and any failure fatal:
     chip's key could sign a report naming ours.  --unbound-vcek yes skips it, for tests whose
     signer is a key of our own.
   * the chain's root is --ark-sha256 (of its public key), not merely self-signed
+  * a --chain is required with --vcek unless --unbound-vcek yes (a test's own signer)
   * a signature is required: no --vcek is a FAIL unless --no-signature yes says it is on purpose
   * reported_tcb and launch_tcb >= --min-tcb in every component byte (Milan/Genoa layout: byte 0 boot loader,
     1 TEE, 6 SNP, 7 microcode; the report's own little-endian u64)
@@ -129,6 +130,8 @@ def main():
                 got=hashlib.sha256(ark.public_key().public_bytes(ser.Encoding.DER,ser.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
                 print("the root is the pinned ARK:", got==opts['--ark-sha256'].lower()); ok&=got==opts['--ark-sha256'].lower()
             print("signing key <- ASK/ASVK <- ARK chain:", cok, "| ARK", ark.subject.rfc4514_string()); ok&=cok
+        elif opts.get('--unbound-vcek')!='yes' or '--ark-sha256' in opts:
+            print("chain to AMD's root: not checked (no --chain)"); ok=False
         if opts.get('--unbound-vcek')=='yes': print("VCEK is this chip's at this TCB: NOT CHECKED (--unbound-vcek)")
         else:
             try: why=vcek_binding(cert,rep)

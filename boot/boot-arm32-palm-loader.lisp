@@ -15,6 +15,11 @@
 ;;;; first (the 48 KB between the ATAGs and the image; its two sector buffers, variables and stack
 ;;;; follow it there), since the image is about to be read over wherever it is now.
 ;;;;
+;;;; THE OLD IMAGE.  An update on the device (vessel tools/palm/signer/update.lisp) leaves the image
+;;;; it replaced as MODUS.OLD.  The 5-way's DOWN button, pressed at any time while the bar moves,
+;;;; starts over with that file; and if either file is not there, the other is loaded.  (Not a button
+;;;; held at the reset: that leaves Palm OS up, boot-arm32-palm-prc.lisp.)
+;;;;
 ;;;; The card is powered off and on first (GPIO55, as Linux's palmte2 has it: Palm OS powers an
 ;;;; idle card off), its pins set as Linux sets them.
 ;;;; The SD card through the PXA255's MMC controller (#x41100000), polled, one bit wide, one
@@ -29,7 +34,7 @@
 ;;;; A failure says which step on FFUART ("SDL!" and a letter) -- QEMU's console -- and on the
 ;;;; device fills the screen Palm OS left on (its frame through LCD DMA descriptor 0) with a colour:
 ;;;;   A red      the loader overlaps RAM + #x4000         F magenta  not 512-byte sectors
-;;;;   B orange   the card never became ready (ACMD41)    G grey     no MODUS.BIN in the root
+;;;;   B orange   the card never became ready (ACMD41)    G grey     no MODUS.BIN or .OLD in it
 ;;;;   C yellow   no CID (CMD2)                            H white    its cluster chain ends early
 ;;;;   D green    no RCA (CMD3)                            I brown    a block read's command failed
 ;;;;   E blue     no FAT volume (no #x55AA)                J cyan     the clock never stopped
@@ -46,6 +51,9 @@
 
 (defconstant +palm-loader-scratch+ #x4000 "RAM + this: where the loader runs, its buffers after it.")
 (defconstant +palm-loader-name+ "MODUS   BIN" "The image's 8.3 name, as a FAT directory entry has it.")
+
+(defconstant +palm-loader-old-name+ "MODUS   OLD" "The image an update replaced.")
+(defconstant +palm-loader-old-button+ 21 "The GPIO (low while pressed) that asks for it: down.")
 
 (defparameter +palm-loader-font+
   '((#\M "X...X" "XX.XX" "X.X.X" "X.X.X" "X...X" "X...X" "X...X")
@@ -98,6 +106,8 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
          (msg-fail (mvm-make-label)) (colours (mvm-make-label))
          (mark-sub (mvm-make-label)) (bits-sub (mvm-make-label))
          (fill-sub (mvm-make-label)) (rects-sub (mvm-make-label)) (progress-sub (mvm-make-label))
+         (msg-old (mvm-make-label)) (old-rects (mvm-make-label)) (blank-rects (mvm-make-label))
+         (find-image (mvm-make-label)) (other-image (mvm-make-label))
          (title-rects (mvm-make-label)) (bar-rects (mvm-make-label)))
     (labels ((w (insn) (arm32-emit buf insn))
              (lbl () (mvm-make-label))
@@ -410,7 +420,10 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (arm32-str buf r0 r11 20)                                  ; ... its sectors
       (arm32-ldr buf r1 r11 16) (arm32-add buf r1 r1 r0)
       (arm32-str buf r1 r11 12)                                  ; the first data sector
-      ;; ---- MODUS.BIN in the root directory (r0: its entry)
+      ;; ---- the image in the root directory (r0: its entry): the name at NAME + vars 220, 0
+      ;; MODUS.BIN or 12 MODUS.OLD; vars 224 counts the changes from one to the other
+      (here find-image)
+      (imm r7 sbuf)
       (let ((d32 (lbl)) (top16 (lbl)) (found (lbl)) (none (lbl)))
         (arm32-ldr buf r0 r11 24) (cmpi r0 0) (bc +arm-cc-ne+ d32)
         (arm32-ldr buf r5 r11 16) (arm32-ldr buf r8 r11 20)
@@ -436,7 +449,10 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
           (arm32-b buf none)
           (here more)
           (arm32-mov buf r6 r0) (arm32-b buf clus))
-        (here none) (die 6)
+        (here none)
+        (arm32-ldr buf r0 r11 224) (cmpi r0 2)
+        (bc +arm-cc-cc+ other-image)                             ; not this one: the other?
+        (die 6)
         (here found)
         (cmpi r0 1) (bc +arm-cc-eq+ none))                       ; 1: the directory's end
       ;; ---- the file: its clusters, a sector at a time, to RAM + #x10000
@@ -455,14 +471,29 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (arm32-cmp buf r0 r1)
       (let ((fits (lbl))) (bc +arm-cc-ls+ fits) (die 15) (here fits))
       (arm32-str buf r6 r11 216)                                 ; the bar's whole
+      (movi r0 0) (arm32-str buf r0 r11 208) (arm32-str buf r0 r11 212)
       (imm r0 #x1A711A71) (arm32-str buf r0 r11 204)             ; filled in the desk's accent
-      (arm32-emit-pcrel-addr buf r0 msg-load) (arm32-bl buf puts)
+      (arm32-emit-pcrel-addr buf r0 msg-load)
+      (arm32-ldr buf r1 r11 220) (cmpi r1 0)
+      (let ((new (lbl)))
+        (bc +arm-cc-eq+ new)
+        (arm32-emit-pcrel-addr buf r0 old-rects) (arm32-bl buf rects-sub)
+        (arm32-emit-pcrel-addr buf r0 msg-old)
+        (here new))
+      (arm32-bl buf puts)
       (imm r7 image)
       (let ((clus (lbl)) (sec (lbl)) (done (lbl)) (more (lbl)))
         (here clus)
         (arm32-mov buf r0 r5) (arm32-bl buf clus2sec) (arm32-mov buf r8 r0)
         (arm32-ldr buf r0 r11 4) (arm32-str buf r0 r11 48)
         (here sec)
+        (arm32-ldr buf r0 r11 224) (cmpi r0 0)                   ; the button, before any change
+        (let ((stay (lbl)))
+          (bc +arm-cc-ne+ stay)
+          (imm r1 #x40E00000) (arm32-ldr buf r0 r1 0)            ; GPLR0
+          (tsti r0 (ash 1 +palm-loader-old-button+))
+          (bc +arm-cc-eq+ other-image)
+          (here stay))
         (arm32-mov buf r0 r8) (arm32-mov buf r1 r7) (arm32-bl buf read-sector)
         (arm32-bl buf progress-sub)                              ; the bar
         (addi r7 r7 512) (addi r8 r8 1)
@@ -490,6 +521,14 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (arm32-mov buf r2 r9)
       (imm r12 image)
       (arm32-bx buf r12)
+
+      ;; ==== OTHER-IMAGE: the other name, the bar and the word under it blank, and look again
+      (here other-image)
+      (arm32-ldr buf r0 r11 220) (dpi +arm-dp-eor+ r0 r0 12) (arm32-str buf r0 r11 220)
+      (arm32-ldr buf r0 r11 224) (addi r0 r0 1) (arm32-str buf r0 r11 224)
+      (imm r0 #xF7BEF7BE) (arm32-str buf r0 r11 204)             ; the desk's paper
+      (arm32-emit-pcrel-addr buf r0 blank-rects) (arm32-bl buf rects-sub)
+      (arm32-b buf find-image)
 
       ;; ==== CMD: r0 index, r1 argument, r2 CMDAT -> r0 STAT, r1-r3 the response's first
       ;;      halfwords.  Clobbers r12.  Clock stopped, the registers set, the clock started.
@@ -629,7 +668,7 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
       (arm32-pop buf (logior (ash 1 r5) (ash 1 r6) (ash 1 15)))
 
       ;; ==== SCAN: the directory sector in the sector buffer -> r0 MODUS.BIN's entry, 1 at the
-      ;;      directory's end, 0 if neither here.  Clobbers r1-r3, r12.
+      ;;      directory's end, 0 if neither here (the name: vars 220).  Clobbers r1-r3, r12.
       (here scan)
       (arm32-push buf (logior (ash 1 r5) (ash 1 r6) (ash 1 lr)))
       (imm r5 sbuf)
@@ -639,6 +678,7 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
         (arm32-ldrb buf r0 r5 0)
         (cmpi r0 0) (let ((go (lbl))) (bc +arm-cc-ne+ go) (movi r0 1) (arm32-b buf out) (here go))
         (arm32-emit-pcrel-addr buf r1 name)
+        (arm32-ldr buf r2 r11 220) (arm32-add buf r1 r1 r2)
         (arm32-mov buf r2 r5)
         (movi r3 11)
         (here cmp)
@@ -828,17 +868,17 @@ rectangles (x y w h): each glyph row's runs, so the loader only ever fills recta
                    (w (logior x (ash y 16))) (w (logior rw (ash rh 16)))))))
         (table title-rects (append (palm-loader-text-rects "MODUS" 6 100)
                                    (palm-loader-text-rects "LOADING" 2 160)))
-        (table bar-rects '((29 199 262 1) (29 216 262 1) (29 199 1 18) (290 199 1 18))))
+        (table bar-rects '((29 199 262 1) (29 216 262 1) (29 199 1 18) (290 199 1 18)))
+        (table old-rects (palm-loader-text-rects "OLD" 2 232))
+        (table blank-rects '((30 200 260 16) (130 232 60 14))))
       (here name)
-      (let ((s +palm-loader-name+))
-        (w (+ (char-code (char s 0)) (ash (char-code (char s 1)) 8)
-              (ash (char-code (char s 2)) 16) (ash (char-code (char s 3)) 24)))
-        (w (+ (char-code (char s 4)) (ash (char-code (char s 5)) 8)
-              (ash (char-code (char s 6)) 16) (ash (char-code (char s 7)) 24)))
-        (w (+ (char-code (char s 8)) (ash (char-code (char s 9)) 8)
-              (ash (char-code (char s 10)) 16))))
+      (dolist (s (list +palm-loader-name+ +palm-loader-old-name+))   ; 12 bytes each
+        (loop for i from 0 below 12 by 4
+              do (w (loop for k below 4
+                          sum (ash (if (< (+ i k) 11) (char-code (char s (+ i k))) 0) (* 8 k))))))
       (text msg-hello (format nil "~%SDL: the Palm's second stage~%"))
       (text msg-load (format nil "SDL: MODUS.BIN~%"))
+      (text msg-old (format nil "SDL: MODUS.OLD~%"))
       (text msg-go (format nil "~%SDL: go~%"))
       (text msg-fail (format nil "~%SDL! "))
       (here end)

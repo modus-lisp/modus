@@ -8,9 +8,18 @@
 ;;;; measurement commits to exactly one blob.  The design, the hand-off struct and what a verifier
 ;;;; checks: docs/snp-stage0.md.
 ;;;;
-;;;; The same ROM runs without SEV: SEV_STATUS (MSR C001_0131) reads 0 (or faults, and the #GP
-;;;; handler below says 0), and every SNP-only step -- the C-bit, page-state changes, PVALIDATE,
-;;;; the GHCB -- is skipped behind that one test.  So plain QEMU exercises the rest.
+;;;; THE RELEASE ROM RUNS NOWHERE BUT IN AN SEV-SNP GUEST.  SEV_STATUS (MSR C001_0131, which the
+;;;; hypervisor cannot intercept) must read exactly 7, SEV + SEV-ES + SNP; any other value, or a #GP
+;;;; on the read, halts before a page table is built.  There is no "no SEV" to fall back to, because a
+;;;; host could bring it about: it can inject that #GP, and nothing the guest can look at says
+;;;; otherwise.  (The CPUID page does not: the HOST supplies it, the PSP only checks its entries, and
+;;;; a page with COUNT 0 passes.)  Without the C-bit in the page tables the guest's data, stack and
+;;;; descriptor tables would be memory the host reads and writes.
+;;;;
+;;;; The ROMs that run on a plain machine are TEST ROMs, built only when asked for
+;;;; (snp-stage0.sh --test-plain / --test-simulated-snp): other code, other bytes, another
+;;;; measurement, and a tag at #xFF20 that says so, which the release scripts refuse
+;;;; (snp-stage0-blob.py release-rom).  The plain one halts if SEV_STATUS is anything but 0.
 ;;;;
 ;;;; Written as forms for scripts/snp-stage0-forms.lisp, destination first; a bare symbol is a
 ;;;; label.  64-bit code is assembled by MODUS.ASM (mvm/x64-asm.lisp, mvm/x64-asm-host.lisp),
@@ -34,6 +43,8 @@
 
 (defvar *sim* nil
   "Test builds only: simulate SNP on a plain machine (see SIM-VMGEXIT).")
+(defvar *plain* nil
+  "Test builds only: run on a plain machine, without any of the SNP steps.")
 
 ;; The few places that talk to the hypervisor or the PSP, so a simulating test build can
 ;; replace exactly these and nothing else.
@@ -44,13 +55,17 @@
 (defun vmgexit* () (if *sim* '((call sim-vmgexit)) '((vmgexit))))
 (defun pvalidate* () (if *sim* '((call sim-pvalidate)) '((pvalidate))))
 
-(defun program (expected-hash &key (status-msr #xC0010131) simulate-snp)
-  "The ROM's forms; EXPECTED-HASH is the blob's SHA-256 as 32 octets.  The keys are for test
-   builds only: STATUS-MSR, another MSR number, makes a CPU that knows SEV_STATUS fault there,
-   to run the #GP path; SIMULATE-SNP runs the SNP path on a plain machine, the hypervisor and
-   PVALIDATE simulated (test/snp/stage0-boot.sh)."
+(defun program (expected-hash &key (status-msr #xC0010131) simulate-snp plain no-cbit)
+  "The ROM's forms; EXPECTED-HASH is the blob's SHA-256 as 32 octets.  With no key given, the
+   release ROM.  The keys are for test builds only: PLAIN, no SNP at all; SIMULATE-SNP, the SNP path on
+   a plain machine, the hypervisor and PVALIDATE simulated (test/snp/stage0-boot.sh); STATUS-MSR
+   (with PLAIN), another MSR number, to make the read fault on a CPU that knows SEV_STATUS;
+   NO-CBIT, no C-bit in the page tables (:ALL) or in the entry of stage 0's own work area (:WORK), to
+   see an SNP guest end there."
   (assert (= (length expected-hash) 32))
-  (let ((*sim* simulate-snp))
+  (assert (not (and plain simulate-snp)))
+  (assert (or plain (= status-msr #xC0010131)))
+  (let ((*sim* simulate-snp) (*plain* plain))
   `(
     ;; ------------------------------------------------------------------ memory map (GPAs)
     (equ rom-size #x10000)
@@ -61,8 +76,8 @@
     (equ handoff (+ work #x6000))    ;   +6000   the hand-off struct (docs/snp-stage0.md)
     (equ vars (+ work #x7000))       ;   +7000   our variables
     (equ stack-top (+ work #x10000)) ;   +8000.. the stack
-    (equ cpuid-page #x810000)        ; the SNP CPUID page (PSP-checked), and
-    (equ secrets-page #x811000)      ; the secrets page: both placed by the PSP, both validated
+    (equ cpuid-page #x810000)        ; the CPUID page (the host's, its entries PSP-checked), and
+    (equ secrets-page #x811000)      ; the secrets page: both launched validated
     (equ shared #x600000)            ; ONE 2 MB page mapped without the C-bit:
     (equ ghcb shared)                ;   +0      the GHCB
     (equ dma (+ shared #x1000))      ;   +1000   the fw_cfg DMA access struct
@@ -79,6 +94,7 @@
     (equ sha-ptr (+ vars 40))
     (equ sha-rem (+ vars 48))
     (equ sha-len (+ vars 56))
+    (equ cbit-check (+ vars #x300))  ; the C-bit check's random 8 bytes
     (equ state (+ vars 64))          ; SHA-256 state, 8 words
     (equ digest (+ vars 96))         ; the blob's hash, 32 bytes big-endian
     (equ w (+ vars 128))             ; the message schedule, 64 words
@@ -104,12 +120,18 @@
     (sreg ds eax)
     (sreg es eax)
     (sreg ss eax)
+    ;; THE C-BIT CHECK, before anything else is read or written with paging on: ESI and EDI hold the
+    ;; random 8 bytes that 32-bit code stored at CBIT-CHECK with paging off, when every access of an
+    ;; SNP guest is private.  Read back through the page tables they must be the same.  If the C-bit
+    ;; were missing or in the wrong place this would read the host's memory, or ciphertext, and the
+    ;; host cannot know the 8 bytes.  (Linux: sev_verify_cbit.)  Registers only until it has passed.
+    (alu-rm cmp esi (mem nil cbit-check))
+    (jcc ne fail-cbit)
+    (alu-rm cmp edi (mem nil (+ cbit-check 4)))
+    (jcc ne fail-cbit)
     (mov-ri esp stack-top)                ; (zero-extends into RSP)
     (lidt (mem rip idtr64))
-    (test-mi 32 (mem nil sev-status) 4)   ; SNP?
-    (jcc z banner)
-    (call snp-setup)
-    banner
+    ,@(unless *plain* '((call snp-setup)))
     (lea rsi (mem rip msg-start))
     (call puts)
     (load rax (mem nil sev-status))
@@ -162,12 +184,9 @@
     (alu cmp r12d blob-cap)
     (jcc a fail-big)
     (store (mem nil blob-size) r12)
-    (test-mi 32 (mem nil sev-status) 4)
-    (jcc z read-blob)
-    (call validate-blob)                  ; SNP: make the destination pages private and valid
+    ,@(unless *plain* '((call validate-blob)))   ; make the destination pages private and valid
 
     ;; ---- copy it into private memory, 1 MB at a time through the bounce buffer
-    read-blob
     (mov-rr r14d r13d)
     (shift shl r14d 16)
     (alu or r14d #x0A)                    ; the first read selects the item
@@ -228,12 +247,7 @@
     (store (mem nil (+ handoff 8)) rax)
     (load rax (mem nil cbit-mask))
     (store (mem nil (+ handoff 16)) rax)
-    (mov-ri eax ghcb)
-    (alu-mi cmp 64 (mem nil ghcb-ready) 0)
-    (jcc ne have-ghcb)
-    (alu-rr xor eax eax)
-    have-ghcb
-    ,@(when *sim* '((alu-rr xor eax eax))) ; simulated: the payload has no hypervisor to call
+    ,(if (or *plain* *sim*) '(alu-rr xor eax eax) '(mov-ri eax ghcb)) ; (a test: no hypervisor to call)
     (store (mem nil (+ handoff 24)) rax)  ; the GHCB's GPA, or 0
     (store-imm 64 (mem nil (+ handoff 32)) shared)
     (store-imm 64 (mem nil (+ handoff 40)) #x200000)
@@ -266,16 +280,14 @@
     fail-snp      (lea rsi (mem rip msg-snp)) (mov-ri bl 6) (jmp halt)
     fail-psc      (lea rsi (mem rip msg-psc)) (mov-ri bl 7) (jmp halt)
     fail-pval     (lea rsi (mem rip msg-pval)) (mov-ri bl 8) (jmp halt)
+    fail-cbit     (mov-ri bl 10) (jmp halt-term)      ; no memory to trust: registers only
 
-    ;; halt: the message at RSI and code BL on the serial port when we can print (always without
-    ;; SNP; under SNP once the GHCB is up), then under SNP ask the host to end the guest (GHCB MSR
-    ;; protocol, reason set #xA = ours, the code), then halt for good.
+    ;; halt: the message at RSI and code BL on the serial port once the GHCB is up, then ask the host
+    ;; to end the guest (GHCB MSR protocol, reason set #xA = ours, the code), then halt for good.
     halt
-    (alu-mi cmp 64 (mem nil ghcb-ready) 0)
-    (jcc ne halt-print)
-    (test-mi 32 (mem nil sev-status) 4)
-    (jcc nz halt-term)
-    halt-print
+    ,@(unless *plain*
+        '((alu-mi cmp 64 (mem nil ghcb-ready) 0)
+          (jcc e halt-term)))
     (call puts)
     (lea rsi (mem rip msg-code))
     (call puts)
@@ -283,21 +295,22 @@
     (call puthex8)
     (lea rsi (mem rip msg-crlf))
     (call puts)
-    (test-mi 32 (mem nil sev-status) 4)
-    (jcc z halt-loop)
     halt-term
-    (movzx eax bl)
-    (shift shl eax 16)
-    (alu or eax #xA100)                   ; [23:16] code, [15:12] set #xA, [11:0] #x100 TERMINATE
-    (alu-rr xor edx edx)
-    ,@(wr-ghcb-msr)
-    ,@(vmgexit*)
+    ,@(unless *plain*
+        `((movzx eax bl)
+          (shift shl eax 16)
+          (alu or eax #xA100)             ; [23:16] code, [15:12] set #xA, [11:0] #x100 TERMINATE
+          (alu-rr xor edx edx)
+          ,@(wr-ghcb-msr)
+          ,@(vmgexit*)))
     halt-loop
     (cli)
     (hlt)
     (jmp halt-loop)
 
-    ;; a CPU exception in 64-bit code: AL = the vector
+    ;; a CPU exception in 64-bit code: AL = the vector.  It is taken on whatever stack there is (no
+    ;; IST), and wipes nothing: stage 0 has not touched the keys in the secrets page, and nothing
+    ;; runs after it that could.
     fault64
     (mov-rr bl al)
     (lea rsi (mem rip msg-fault))
@@ -421,24 +434,25 @@
     (ret)
 
     ;; ------------------------------------------------------------------ port output
-    ;; io-out: EAX to port DX, ECX bytes (1, 2 or 4).  Plain: OUT.  SNP: the GHCB IOIO exit.
+    ;; io-out: EAX to port DX, ECX bytes (1, 2 or 4): the GHCB IOIO exit (test ROMs: OUT).
     ;; Clobbers RAX RCX RDX.
     io-out
-    (alu-mi cmp 64 (mem nil ghcb-ready) 0)
-    (jcc ne io-ghcb)
-    (alu cmp ecx 1)
-    (jcc ne io-not8)
-    (out 8)
-    (ret)
-    io-not8
-    (alu cmp ecx 2)
-    (jcc ne io-32)
-    (out 16)
-    (ret)
-    io-32
-    (out 32)
-    (ret)
-    io-ghcb
+    ,@(when (or *plain* *sim*)
+        '((alu-mi cmp 64 (mem nil ghcb-ready) 0)
+          (jcc ne io-ghcb)
+          (alu cmp ecx 1)
+          (jcc ne io-not8)
+          (out 8)
+          (ret)
+          io-not8
+          (alu cmp ecx 2)
+          (jcc ne io-32)
+          (out 16)
+          (ret)
+          io-32
+          (out 32)
+          (ret)
+          io-ghcb))
     (push rbx)
     (mov-ri ebx ghcb)
     (store-imm 64 (mem rbx ghcb-valid) 0)
@@ -704,49 +718,55 @@
     (lidt (mem nil idtr32))
     (mov-ri ecx msr-sev-status)
     probe-msr
-    (rdmsr)                               ; no SEV and a CPU that faults: gp32 says 0
+    (rdmsr)                               ; a #GP here halts, as any exception does
     ,@(when *sim* '((mov-ri eax 7) (alu-rr xor edx edx)   ; simulated: SEV, SEV-ES, SNP, and the
-                    (store-imm 32 (mem nil cpuid-page) 1)    ; CPUID page the PSP would have filled:
+                    (store-imm 32 (mem nil cpuid-page) 1)    ; CPUID page an SNP launch has:
                     (store-imm 32 (mem nil (+ cpuid-page 16)) #x8000001F)   ; one entry, C-bit 51
                     (store-imm 32 (mem nil (+ cpuid-page 16 28)) 51)))
     (mov-ri esi sev-status)
     (store (mem esi 0) eax)
     (store (mem esi 4) edx)
-    (alu-rr xor ebx ebx)                  ; EBX: the C-bit, in the high word of an entry
-    (test-ri eax 7)
-    (jcc z page-tables)                   ; no SEV
-    (alu and eax 7)
-    (alu cmp eax 7)                       ; SEV, SEV-ES and SNP, or nothing: no other mode
-    (jcc ne halt32)
-    ;; the C-bit: CPUID 8000_001F EBX[5:0], from the CPUID page (the PSP checked it)
-    (mov-ri esi cpuid-page)
-    (load ecx (mem esi 0))                ; the count
-    (alu cmp ecx 64)
-    (jcc a halt32)
-    (alu add esi 16)
-    cpuid-scan
-    (alu-rr test ecx ecx)
-    (jcc z halt32)
-    (alu-mi cmp 32 (mem esi 0) #x8000001F)
-    (jcc e cpuid-found)
-    (alu add esi 48)
-    (unary dec ecx)
-    (jmp cpuid-scan)
-    cpuid-found
-    (load ecx (mem esi 28))               ; EBX
-    (alu and ecx 63)
-    (alu cmp ecx 32)
-    (jcc b halt32)
-    (alu cmp ecx 51)
-    (jcc a halt32)
-    (alu sub ecx 32)
-    (mov-ri ebx 1)
-    (shift shl ebx cl)
-    (store (mem nil (+ cbit-mask 4)) ebx)
+    (alu-rr test edx edx)
+    (jcc nz halt32)
+    ,@(if *plain*
+          '((alu-rr test eax eax)         ; the plain test ROM: no SEV, or nothing
+            (jcc nz halt32)
+            (alu-rr xor ebx ebx))
+          `((alu cmp eax 7)               ; SEV, SEV-ES and SNP and nothing else, or nothing
+            (jcc ne halt32)
+            ;; the C-bit: CPUID 8000_001F EBX[5:0], from the CPUID page.  The host supplies that page
+            ;; and the PSP checked the entries in it, not that there are any: 1 to 64, or halt.  A
+            ;; wrong bit is caught by the C-bit check below.
+            (mov-ri esi cpuid-page)
+            (load ecx (mem esi 0))        ; COUNT
+            (alu-rr test ecx ecx)
+            (jcc z halt32)
+            (alu cmp ecx 64)
+            (jcc a halt32)
+            (alu add esi 16)
+            cpuid-scan
+            (alu-rr test ecx ecx)
+            (jcc z halt32)
+            (alu-mi cmp 32 (mem esi 0) #x8000001F)
+            (jcc e cpuid-found)
+            (alu add esi 48)
+            (unary dec ecx)
+            (jmp cpuid-scan)
+            cpuid-found
+            (load ecx (mem esi 28))       ; EBX
+            (alu and ecx 63)
+            (alu cmp ecx 32)
+            (jcc b halt32)
+            (alu cmp ecx 51)
+            (jcc a halt32)
+            (alu sub ecx 32)
+            (mov-ri ebx 1)
+            (shift shl ebx cl)
+            (store (mem nil (+ cbit-mask 4)) ebx)))
 
     ;; identity map of the first 4 GB in 2 MB pages, C-bit on all but the shared page
-    ,@(when *sim* '((alu-rr xor ebx ebx))) ; simulated: no C-bit in the tables (the CPU has none)
-    page-tables
+    ;; (EBX: the C-bit, in the high word of an entry)
+    ,@(when (or *sim* (eq no-cbit :all)) '((alu-rr xor ebx ebx))) ; a test: no C-bit in the tables
     (mov-ri edi pml4)
     (alu-rr xor eax eax)
     (mov-ri ecx (* 6 1024))
@@ -767,6 +787,14 @@
     (unary dec ecx)
     (jcc nz pd-loop)
     (store-imm 32 (mem nil (+ pd (* 8 (ash shared -21)) 4)) 0) ; the shared page: no C-bit
+    ,@(when (eq no-cbit :work) '((store-imm 32 (mem nil (+ pd (* 8 (ash work -21)) 4)) 0)))
+    ;; the C-bit check's 8 random bytes: in ESI and EDI, and in private memory (paging is still off)
+    ,@(if *plain*
+          '((mov-ri esi #x5A17C0DE) (mov-ri edi #x1DEA5EED))   ; (QEMU's qemu64 has no RDRAND)
+          '(rnd-lo (rdrand esi) (jcc ae rnd-lo)                ; CF clear: none yet, again.  An SNP CPU
+            rnd-hi (rdrand edi) (jcc ae rnd-hi)))              ; has it, and no intercept can stop it
+    (store (mem nil cbit-check) esi)
+    (store (mem nil (+ cbit-check 4)) edi)
     (mov-rc eax cr4)
     (alu or eax #x20)                     ; PAE
     (mov-cr cr4 eax)
@@ -781,15 +809,16 @@
     (mov-cr cr0 eax)
     (ljmp #x18 start64)
 
-    ;; #GP in 32-bit code: from the SEV_STATUS read only, which then reads 0
-    gp32
-    (alu-mi cmp 32 (mem esp 4) probe-msr)
-    (jcc ne halt32)
-    (alu-mi add 32 (mem esp 4) 2)
-    (alu add esp 4)
-    (alu-rr xor eax eax)
-    (alu-rr xor edx edx)
-    (iret)
+    ,@(when *plain*
+        ;; the plain test ROM only: a #GP at the SEV_STATUS read is a CPU without the MSR
+        '(gp32
+          (alu-mi cmp 32 (mem esp 4) probe-msr)
+          (jcc ne halt32)
+          (alu-mi add 32 (mem esp 4) 2)
+          (alu add esp 4)
+          (alu-rr xor eax eax)
+          (alu-rr xor edx edx)
+          (iret)))
     halt32                                ; nothing to print with here
     (cli)
     (hlt)
@@ -809,8 +838,8 @@
     (align 8)
     idt32
     ,@(loop for v below 32
-            collect `(dw (logand ,(if (= v 13) 'gp32 'halt32) #xFFFF) #x08 #x8E00
-                         (ash ,(if (= v 13) 'gp32 'halt32) -16)))
+            collect `(dw (logand ,(if (and *plain* (= v 13)) 'gp32 'halt32) #xFFFF) #x08 #x8E00
+                         (ash ,(if (and *plain* (= v 13)) 'gp32 'halt32) -16)))
     idtr32
     (dw ,(1- (* 32 8)))
     (dd idt32)
@@ -862,13 +891,19 @@
     (dd 1)                                ; version
     (dd 3)                                ; descriptors
     (dd work #x10000 1)                   ; SNP_SEC_MEM: pre-validated, measured as zeros
-    (dd cpuid-page #x1000 3)              ; CPUID page
+    (dd cpuid-page #x1000 3)              ; CPUID page (its contents are not measured)
     (dd secrets-page #x1000 2)            ; secrets page
     sev-metadata-end
 
     (org #xFF00)
     expected-hash                         ; the blob's SHA-256: the one per-release input
     (db ,@(coerce expected-hash 'list))
+    ;; which ROM this is, for a person and for the release scripts (snp-stage0-blob.py release-rom)
+    (db ,(cond (*plain* "snp-stage0 TEST ONLY: no SEV")
+               (*sim* "snp-stage0 TEST ONLY: simulated")
+               (no-cbit "snp-stage0 TEST ONLY: no C-bit")
+               (t "snp-stage0 release"))
+        0)
 
     ;; 16-bit: the reset vector's target.  CS base #xFFFF0000, so offsets in this segment.
     ;; Eleven instructions, as bytes: no assembler in the tree emits 16-bit code.  Each line

@@ -2951,13 +2951,10 @@
 
       ((#.+op-gc-check+ #.+op-gc-check-n+ #.+op-gc-check-r+)
        ;; :GC-CHECK-N and :GC-CHECK-R share this clause.  They carry an
-       ;; allocation SIZE (a constant, or a runtime value) so a back end can
-       ;; check `VA + n < VL` rather than `VA < VL`.  None of x64, i386 or
-       ;; aarch64 uses the size either -- translate-i386 routes all three to
-       ;; the same plain VA-vs-VL comparison -- so doing the same here matches
-       ;; the reference back ends exactly.  What it replaces is worse than an
-       ;; imprecise check: RISC-V/PPC/68k TRAPPED on these opcodes, and
-       ;; make-array emits :gc-check-n, so no array could be allocated at all.
+       ;; allocation SIZE (a constant, or a runtime value), and hosted the check
+       ;; is `VA + n < VL`, as on ppc, arm32 and 68k: VL is only the collector's
+       ;; 1 MB margin below the conses it copied to the top of to-space, so a
+       ;; bigger allocation made near VL was laid over live conses.
        ;; Compare VA (alloc pointer) with VL (alloc limit)
        ;; If VA >= VL, call GC
        ;; blt VA, VL, +8  (skip ecall if below limit)
@@ -3004,8 +3001,25 @@
                 (rv-emit-mv buf +rv-t2+ +rv-s8+)))
            (rv-emit-stub-call buf *rv-gc-collector-offset* +rv-t1+))
         (*riscv-linux-mode*
+           ;; T2 = the bytes the allocation wants, for the collector's last test (does it fit
+           ;; now?).  0 from the plain check and for a constant size the margin absorbs.  KIND 0
+           ;; counts words, untagged (or tagged 4-byte lanes: at least as many bytes); KIND 1
+           ;; bytes, tagged.  Unsigned: a huge count passes 2^31 on RV32.
            (progn
-             (rv-emit-blt buf +rv-s8+ +rv-s9+ 12)       ; skip if VA < VL
+             (cond
+               ((or (= opcode +op-gc-check-r+)
+                    (and (= opcode +op-gc-check-n+) (>= (vreg 0) #x10000)))
+                (if (= opcode +op-gc-check-n+)
+                    (rv-emit-li buf +rv-t2+ (vreg 0))
+                    (let ((rc (resolve (vreg 0))))
+                      (if (eql (vreg 1) 0)
+                          (rv-emit-slli buf +rv-t2+ rc (rv-word-shift))
+                          (rv-emit-srli buf +rv-t2+ rc 1))
+                      (rv-emit-addi buf +rv-t2+ +rv-t2+ 32)))
+                (rv-emit-add buf +rv-t0+ +rv-t2+ +rv-s8+)
+                (rv-emit-bltu buf +rv-t0+ +rv-s9+ 12))
+               (t (rv-emit-blt buf +rv-s8+ +rv-s9+ 16)  ; skip if VA < VL
+                  (rv-emit-mv buf +rv-t2+ +rv-x0+)))
              (let* ((off (if *rv-gc-collector-offset*
                              (- *rv-gc-collector-offset* (rv-current-offset buf))
                              0))
@@ -4306,11 +4320,12 @@
 ;;; silently rewrites binary data.  The mutator then allocates in the gap
 ;;; between the two, which is why VL is the cons frontier minus a margin.
 ;;;
-;;; THE MARGIN.  :gc-check tests VA < VL BEFORE an allocation whose size it does
-;;; not know, so an allocation can run past VL by its own size -- on this
-;;; layout, onto live conses.  +RV-GC-OVERSHOOT-MARGIN+ bounds that, the same
-;;; bound i386's 16 MB guard provides; a single allocation larger than it is
-;;; the documented residual on every port (the cure is a size-aware gc-check).
+;;; THE MARGIN.  The plain :gc-check tests VA < VL BEFORE an allocation whose
+;;; size it does not know, so that allocation can run past VL by its own size --
+;;; on this layout, onto live conses.  +RV-GC-OVERSHOOT-MARGIN+ absorbs that for
+;;; small objects; every size known only at run time, and constants from 64 KB,
+;;; are tested by size (:GC-CHECK-R, :GC-CHECK-N), and the collector is told the
+;;; size in T2.  Test: test/gc-big-array-straddle.lisp.
 ;;;
 ;;; FAILURE IS LOUD.  After a collection that leaves less than the margin free,
 ;;; or a to-space overflow mid-copy, the collector EBREAKs with a7 = #xF0 / #xF1
@@ -4512,6 +4527,10 @@
       (rv-emit-li buf +rv-t2+ +rv-gc-overshoot-margin+)
       (rv-emit-sub buf +rv-t2+ +rv-s6+ +rv-t2+)
       (push (fwd #'rv-emit-bgeu +rv-s5+ +rv-t2+) exhausted)
+      ;; ... nor without room for the allocation that came here (its T2, :GC-CHECK's bytes)
+      (rv-emit-load-word buf +rv-t0+ +rv-sp+ (* +rv-t2+ w))
+      (rv-emit-add buf +rv-t0+ +rv-t0+ +rv-s5+)
+      (push (fwd #'rv-emit-bgeu +rv-t0+ +rv-t2+) exhausted)
       (rv-emit-store-word buf +rv-s5+ +rv-sp+ (* +rv-s8+ w))
       (rv-emit-store-word buf +rv-t2+ +rv-sp+ (* +rv-s9+ w))
       ;; ---- restore and return through t1 ----

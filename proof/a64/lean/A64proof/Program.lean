@@ -190,6 +190,8 @@ structure Prog where
   stw : Bool := false
   /-- the thunk that a tagged address means -/
   thk : UInt64 → Option Thk := fun _ => none
+  /-- a function that was defined again, its call pad patched: where the pad has the address that calls go to now -/
+  pad : Nat → Option UInt64 := fun _ => none
   /-- the address behind the shared-store guard's call at an instruction (function, index): a refusal writes it -/
   site : Nat → Nat → UInt64 := fun _ _ => 0
 
@@ -385,6 +387,10 @@ inductive Thru (E : Env) (P : Prog) (t : UInt64) (M : Nat → UInt8) : UInt64 �
   | miss {w T} : P.thk w = some T → (T.cache = true → (∀ i : Nat, i < 8 → E.O (thkC w + i.toUInt64)) ∧ readZ M (thkC w) 8 = 0) →
       (∀ i : Nat, i < 4 → E.O (t + idxA + i.toUInt64)) → Thru E P t M w T.to (writeN M (t + idxA) (UInt64.ofNat T.idx) 4)
 
+/-- A call of `g0`, whose pad was patched, arrives at `g`. -/
+def Red (E : Env) (P : Prog) (t : UInt64) (s : S) (g0 g : Nat) (N : Nat → UInt8) : Prop :=
+  ∃ c, P.pad g0 = some c ∧ (∀ i : Nat, i < 8 → E.O (c + i.toUInt64)) ∧ Thru E P t s.mem (readZ s.mem c 8 + 3) g N
+
 /-- With the memory `N`, as a thunk may leave it. -/
 def _root_.Mvmproof.Act.withM (B : Act) (N : Nat → UInt8) : Act := { B with s := { B.s with mem := N } }
 
@@ -392,11 +398,12 @@ def _root_.Mvmproof.Act.withM (B : Act) (N : Nat → UInt8) : Act := { B with s 
 def Late (E : Env) (P : Prog) (t : UInt64) (s : S) (K : Nat → Bool) : Ins → Nat → (Nat → UInt8) → Prop
   | .callInd q, g, N => okReg q ∧ K q = false ∧ Thru E P t s.mem (s.reg q) g N
   | .callC a, g, N => (∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) ∧ Thru E P t s.mem (readZ s.mem a 8 + 3) g N
+  | .call g0, g, N => Red E P t s g0 g N
   | _, _, _ => False
 
 /-- A cold call's callee is function `g`, as things are. -/
 def Calls (E : Env) (P : Prog) (t : UInt64) (s : S) : Callee → Nat → (Nat → UInt8) → Prop
-  | .fn g', g, N => g' = g ∧ N = s.mem
+  | .fn g', g, N => (P.pad g' = none ∧ g' = g ∧ N = s.mem) ∨ Red E P t s g' g N
   | .cell a, g, N => (∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) ∧ Thru E P t s.mem (readZ s.mem a 8 + 3) g N
 
 /-- The word at `a`, the program's own, holds the address that the code relies on. -/
@@ -431,7 +438,7 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | fr {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.fr o) →
       o.ok → (∀ v ∈ usesF o, K v = false) → stepF F.n K B o = some B' →
       Runs E P f (pc + 1) z B' (kF K B o) R → Runs E P f pc z B K R
-  | call {f pc z B K R F g s1 K1 w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
+  | call {f pc z B K R F g s1 K1 w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) → P.pad g = none →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.ret s1 K1 w) →
       Runs E P f (pc + 1) z (backA B s1 w) (kBack K K1) R → Runs E P f pc z B K R
   | callInd {f pc z B K R F i g s1 K1 w N} : P.fn f = some F → Fits F.n B.stack.length z →
@@ -494,7 +501,7 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | ret {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .ret → B.hd = B.hd0 →
       Runs E P f pc z B K (.ret B.s K B.w)
   /-- a longjmp out of the callee to a handler of the caller's or further out: the caller leaves as it was at the call -/
-  | callT {f pc z B K F g d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
+  | callT {f pc z B K F g d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) → P.pad g = none →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.thr d s Kt B' KB w) →
       Runs E P f pc z B K (.thr d s Kt B K w)
   | callIndT {f pc z B K F i g d s Kt B' KB w N} : P.fn f = some F → Fits F.n B.stack.length z →
@@ -573,7 +580,7 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | exit {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .exit →
       Fits F.n (B.stack.length + 1) z → K 0 = false → Runs E P f pc z B K (.exit (sarW (B.s.reg 0) 1) B.s B.w)
   /-- the run ends in the callee -/
-  | callX {f pc z B K F g R} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
+  | callX {f pc z B K F g R} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) → P.pad g = none →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) R → R.over = true → Runs E P f pc z B K R
   | callIndX {f pc z B K F i g R N} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some i → Late E P (tpOf E B.w) B.s K i g N →
@@ -615,7 +622,7 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | restoreOff {f pc z B K F q} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.restoreCtx q) →
       okCtx q → Runs E P f pc z B K (.stop (eMovReg 16 (dreg q)) B.s K B.w)
   /-- the callee switched away; its caller has armed no handler -/
-  | callA {f pc z B K F g a M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) → B.hd = B.hd0 →
+  | callA {f pc z B K F g a M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) → P.pad g = none → B.hd = B.hd0 →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.away a M B' KB w) → Runs E P f pc z B K (.away a M B K w)
   | callIndA {f pc z B K F i g a M B' KB w N} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some i → Late E P (tpOf E B.w) B.s K i g N → B.hd = B.hd0 →
@@ -762,7 +769,8 @@ branch goes. -/
 structure Placed (P : Prog) (code : List UInt32) (base : Nat) (ent obj : Nat → Nat) (adr : Nat → Nat → Nat)
     (cch : Nat → Nat → Cache) : Prop where
   size : ∀ f F, P.fn f = some F → F.n ≤ 256
-  pad : ∀ f F, P.fn f = some F → ent f = obj f ∨ ∃ n, (∀ k, n = some k → k < 256) ∧ HasAt code (ent f) (padT n) (obj f)
+  pad : ∀ f F, P.fn f = some F → P.pad f = none → ent f = obj f ∨ ∃ n, (∀ k, n = some k → k < 256) ∧ HasAt code (ent f) (padT n) (obj f)
+  red : ∀ f c, P.pad f = some c → c.toNat = base + 4 * ent f + 8 ∧ patchT <+: code.drop (ent f) ∧ base + 4 * (ent f + 4) < 2 ^ 64
   pro : ∀ f F (h : P.fn f = some F), letI := Loc.of F.n (size f F h); HasAt code (obj f) prologueT (adr f 0)
   ins : ∀ f F pc i (h : P.fn f = some F), F.body[pc]? = some i → i.spec = true →
     letI := Loc.of F.n (size f F h); ∃ j k, InsAt code base ent (adr f) (cch f pc) (adr f pc) j i ∧

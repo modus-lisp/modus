@@ -91,7 +91,7 @@ theorem run0 : ∃ r Kr, Runs env img.prog 0 0 0x100000 (start s0 [] none 0 0 []
   · decide +kernel
   · decide
 
-theorem pc0 : m0.pc.toNat = img.base + 4 * img.ent 0 ∨ m0.pc.toNat = img.base + 4 * img.obj 0 := .inl (by decide +kernel)
+theorem pc0 : img.prog.pad 0 = none ∧ m0.pc.toNat = img.base + 4 * img.ent 0 ∨ m0.pc.toNat = img.base + 4 * img.obj 0 := .inl (by decide +kernel)
 
 /-- **A concrete run, with nothing assumed**: 42 in x0. -/
 theorem thunks_run : GoesK env.kern img.code.toList img.base m0 [] (fun m' _ => m'.pc = back ∧ m'.sp = m0.sp ∧ m'.reg 0 = 42) := by

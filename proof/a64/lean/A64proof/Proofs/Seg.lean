@@ -18,6 +18,20 @@ def Seg (c : List UInt32) (R : A → A → Prop) : Prop :=
     base + 4 * (i + c.length) < 2 ^ 64 → c <+: code.drop i →
     ∃ n m', run code base n m = some m' ∧ m'.pc.toNat = base + 4 * (i + c.length) ∧ R m m'
 
+theorem mstep_none {code : List UInt32} {base : Nat} {m : A} {w : UInt32} (hf : fetch code base m.pc.toNat = some w) (hd : decode w.toNat = none)
+    (h : w ≠ wBr17 ∨ fetch code base (m.pc.toNat - 4) ≠ some wLit17) : mstep code base m = none := by
+  unfold mstep; rw [hf]; simp only [hd]; rw [if_neg fun x => h.elim (· x.1) (· x.2)]
+
+theorem mstep_cases {code : List UInt32} {base : Nat} {m m' : A} (h : mstep code base m = some m') : (∃ i, m' = exec i m) ∨ m' = { m with pc := m.reg 17 } := by
+  unfold mstep at h
+  split at h
+  · cases h
+  · split at h
+    · cases h; exact .inl ⟨_, rfl⟩
+    · split at h
+      · cases h; exact .inr rfl
+      · cases h
+
 theorem run_add (code : List UInt32) (base : Nat) (a b : Nat) (m : A) :
     run code base (a + b) m = (run code base a m).bind (run code base b) := by
   induction a generalizing m with
@@ -125,10 +139,9 @@ theorem run_tp {code : List UInt32} {base : Nat} : ∀ {n : Nat} {m m' : A}, run
     simp only [run, Option.bind_eq_some_iff] at h
     obtain ⟨m1, h1, h2⟩ := h
     rw [run_tp h2]
-    unfold mstep at h1
-    simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at h1
-    obtain ⟨w, _, i, _, rfl⟩ := h1
-    exact exec_tp i m
+    rcases mstep_cases h1 with ⟨i, rfl⟩ | rfl
+    · exact exec_tp i m
+    · rfl
 
 /-! ## And the V registers -/
 
@@ -162,10 +175,9 @@ theorem run_q {code : List UInt32} {base : Nat} : ∀ {n : Nat} {m m' : A}, run 
     simp only [run, Option.bind_eq_some_iff] at h
     obtain ⟨m1, h1, h2⟩ := h
     rw [run_q h2]
-    unfold mstep at h1
-    simp only [bind, Option.bind_eq_some_iff, Option.some.injEq] at h1
-    obtain ⟨w, _, i, _, rfl⟩ := h1
-    exact exec_q i m
+    rcases mstep_cases h1 with ⟨i, rfl⟩ | rfl
+    · exact exec_q i m
+    · rfl
 
 /-- A segment keeps it. -/
 theorem Seg.tp {c : List UInt32} {R : A → A → Prop} (h : Seg c R) : Seg c (fun m m' => R m m' ∧ m'.tp = m.tp) :=

@@ -29,4 +29,7 @@ def missT (idx target : Nat) : List UInt32 :=
 def thunkT (cache : Bool) (idx target : Nat) : List UInt32 :=
   (if cache then [eLdrLit 16 22, eCbzTo 16 2, eBr 16] else []) ++ missT idx target
 
+/-- A call pad whose function was defined again: a jump to the address in its last two words, which are data. -/
+def patchT : List UInt32 := [wLit17, wBr17]
+
 end A64proof

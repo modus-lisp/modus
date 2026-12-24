@@ -55,6 +55,8 @@ structure Img where
   stw : Bool := false
   /-- the JIT's thunks, by the index of the first word -/
   thks : Array (Nat × Thk) := #[]
+  /-- the functions whose call pads were patched -/
+  reds : Array Nat := #[]
 
 namespace Img
 
@@ -72,6 +74,7 @@ def prog (I : Img) : Prog where
   fn f := I.fns[f]?.map fun F => ⟨F.n, F.body.toList⟩
   ptr w := I.fns.findIdx? fun F => I.base + 4 * F.obj + 3 == w.toNat
   thk w := (I.thks.find? fun t => I.base + 4 * t.1 + 3 == w.toNat).map (·.2)
+  pad f := I.fns[f]?.bind fun F => if I.reds.contains f then some (UInt64.ofNat (I.base + 4 * F.ent + 8)) else none
   lab w := (List.range I.fns.size).findSome? (I.labIn w)
   sig f p := UInt64.ofNat (I.base + 4 * (I.adr f p + sigEntry))
   gen := I.gen
@@ -233,7 +236,7 @@ def slowB [Loc] (I : Img) (i : Nat) (C : Cache) : Ins → Bool
 def fnB (I : Img) (f : Nat) (F : FnI) : Bool :=
   if h : F.n ≤ 256 then
     letI := Loc.of F.n h
-    (F.ent == F.obj || padB I.code F.ent F.obj) && (I.base + 4 * F.obj) % 16 == 0 &&
+    (if I.reds.contains f then atB I.code F.ent patchT && decide (I.base + 4 * (F.ent + 4) < 2 ^ 64) else F.ent == F.obj || padB I.code F.ent F.obj) && (I.base + 4 * F.obj) % 16 == 0 &&
     F.adr.getD 0 0 == F.obj + prologueT.length && atB I.code F.obj prologueT &&
     F.adr.all (fun a => decide (I.base + 4 * a < 2 ^ 64)) && (F.cch.getD 0 []).isEmpty &&
     (List.range F.body.size).all fun i => match F.body[i]? with
@@ -423,7 +426,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
   have cchE : ∀ {f F}, I.fns[f]? = some F → ∀ i, I.cch f i = F.cch.getD i [] := by
     intro f F hF i; unfold cch; rw [hF]; rfl
   have un : ∀ {f F}, I.fns[f]? = some F → ∃ h : F.n ≤ 256, letI := Loc.of F.n h
-      (F.ent = F.obj ∨ padB I.code F.ent F.obj = true) ∧ (I.base + 4 * F.obj) % 16 = 0 ∧ F.adr.getD 0 0 = F.obj + prologueT.length ∧
+      (if I.reds.contains f then atB I.code F.ent patchT && decide (I.base + 4 * (F.ent + 4) < 2 ^ 64) else F.ent == F.obj || padB I.code F.ent F.obj) = true ∧ (I.base + 4 * F.obj) % 16 = 0 ∧ F.adr.getD 0 0 = F.obj + prologueT.length ∧
       atB I.code F.obj prologueT = true ∧ (∀ i, I.base + 4 * F.adr.getD i 0 < 2 ^ 64) ∧ F.cch.getD 0 [] = [] ∧
       (∀ (i : Nat) x, F.body[i]? = some x → slowB I (F.adr.getD i 0) (F.cch.getD (i + 1) []) x = true) ∧
       ∀ (i : Nat) x, F.body[i]? = some x → x.spec = true →
@@ -456,7 +459,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     · cases hk
   have fnE : ∀ {f F'}, I.prog.fn f = some F' → ∃ F, I.fns[f]? = some F ∧ F' = ⟨F.n, F.body.toList⟩ := fun hf => by
     obtain ⟨F, hF, e⟩ := Option.map_eq_some_iff.mp hf; exact ⟨F, hF, e.symm⟩
-  refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi hs => ?_, fun f => ?_, fun f F' pc i hf hi hs => ?_,
+  refine ⟨fun f F' hf => ?_, fun f F' hf hd => ?_, fun f c hd => ?_, fun f F' hf => ?_, fun f F' pc i hf hi hs => ?_, fun f => ?_, fun f F' pc i hf hi hs => ?_,
     fun f F' pc i t hf hi hs => ?_, fun f i => ?_, fun w g hg => ?_, fun w T hT => ?_, fun w f p h => ?_, fun _ _ _ _ _ => rfl,
     fun f F' p i hf hi _ => ?_, fun f F' p o k d a b g hf hi ho hg => ?_, fun f F' p off q hf hi hw => ?_⟩
   · obtain ⟨F, hF, rfl⟩ := fnE hf; exact (un hF).1
@@ -464,7 +467,25 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     have eE : I.ent f = F.ent := by unfold ent; rw [hF]; rfl
     have eO : I.obj f = F.obj := by unfold obj; rw [hF]; rfl
     obtain ⟨_, h1, _⟩ := un hF
-    rw [eE, eO]; exact h1.imp id padB_sound
+    have hd : (I.fns[f]?.bind fun F => if I.reds.contains f then some (UInt64.ofNat (I.base + 4 * F.ent + 8)) else none) = none := hd
+    rw [hF, Option.bind_some] at hd
+    split at hd
+    · cases hd
+    · rename_i hr
+      rw [if_neg hr] at h1
+      simp only [Bool.or_eq_true, beq_iff_eq] at h1
+      rw [eE, eO]; exact h1.imp id padB_sound
+  · obtain ⟨F, hF, hd⟩ := Option.bind_eq_some_iff.mp (show (I.fns[f]?.bind fun F => if I.reds.contains f then some (UInt64.ofNat (I.base + 4 * F.ent + 8)) else none) = some c from hd)
+    have eE : I.ent f = F.ent := by unfold ent; rw [hF]; rfl
+    obtain ⟨_, h1, _⟩ := un hF
+    split at hd
+    · rename_i hr
+      cases hd
+      rw [if_pos hr] at h1
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
+      rw [eE]
+      exact ⟨by rw [UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega), atB_sound h1.1, h1.2⟩
+    · cases hd
   · obtain ⟨F, hF, rfl⟩ := fnE hf
     have eO : I.obj f = F.obj := by unfold obj; rw [hF]; rfl
     obtain ⟨_, _, _, h3, h4, _⟩ := un hF

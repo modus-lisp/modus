@@ -404,6 +404,16 @@ theorem seg_leave {p : Nat} (h : p < 31) : Seg (leaveLdT p ++ unlockT) (fun m m'
   simp only [exec, A.put, A.mvsp, A.rz, A.rs, upd, if_true, if_false, Nat.reduceEqDiff, z, ek, if_neg (show ¬ p = 31 by omega)]
   exact ⟨rfl, rfl, rfl, rfl, trivial, trivial, trivial, trivial⟩
 
+theorem fetch_prev {t : List UInt32} {w : UInt32} {i : Nat} {m : A} (hp : m.pc.toNat = base + 4 * (i + t.length)) (hl : t.getLast? = some w) (h0 : t ≠ [])
+    (hc : t <+: code.drop i) (hw : w ≠ wLit17 := by decide) : fetch code base (m.pc.toNat - 4) ≠ some wLit17 := by
+  have hn := List.length_pos_iff.mpr h0
+  obtain ⟨r, hr⟩ := hc
+  have e : code[i + (t.length - 1)]? = some w := by
+    rw [← List.getElem?_drop, ← hr, List.getElem?_append_left (by omega), ← List.getLast?_eq_getElem?]; exact hl
+  unfold fetch
+  rw [if_pos (by omega), show (m.pc.toNat - 4 - base) / 4 = i + (t.length - 1) by omega, e]
+  exact fun h => hw (Option.some.inj h)
+
 theorem leave_ok {q i j : Nat} {L : List Hfr} {l : List KEv} (hA : ARep c K B m) (hW : Win c.fs L c.w) (ht : m.tp = tpOf c.toEnv B.w) (hq : okCtx q) (kq : K q = false)
     (ha : c.toEnv.area (B.s.reg q)) (hL : ∀ i : Nat, i < 8 → c.O (lockA + i.toUInt64)) (hw : WrOk c.O (c.kern B.w.length)) (hlog : LogOkA c.O B.w l)
     (hI : HasAt code i (restoreCtxT q) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
@@ -412,7 +422,7 @@ theorem leave_ok {q i j : Nat} {L : List Hfr} {l : List KEv} (hA : ARep c K B m)
   obtain ⟨p, pq, dq, p27, p16, p17, p18⟩ := hq.phys
   obtain ⟨p0, p1, hj, hb1⟩ := (show HasAt code i ((leaveLdT p ++ unlockT) ++ [wAway]) j by rw [← dq]; exact hI).split hb
   refine ((seg_leave (by omega)).reach hp hb1 p0).tp.goesK fun m1 hp1 ⟨⟨a17, a19, a29, a27, asp, am, a18, a28⟩, at1⟩ => ?_
-  refine (away_goes hp1 p1).mono fun m2 l2 ⟨e2, el⟩ => ?_
+  refine (away_goes hp1 p1 (fetch_prev (w := 0xD5033BBF) hp1 (by simp [leaveLdT, unlockT]) (by simp [leaveLdT]) p0)).mono fun m2 l2 ⟨e2, el⟩ => ?_
   rw [hlog.length] at e2
   have vq : m.reg p = B.s.reg q := by rw [← hA.regs q hq.1 kq]; unfold vget; rw [pq]
   rw [vq] at a17 a19 a29 a27 asp

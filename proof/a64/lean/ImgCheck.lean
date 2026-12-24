@@ -678,12 +678,12 @@ structure Page where
 
 def hexNat (s : String) : Nat := s.foldl (fun n c => 16 * n + (if c.isDigit then c.toNat - 48 else c.toNat - 55)) 0
 
-/-- The pages in the file, and how many the builder gave up. -/
-def readPages (file : String) (base : Nat) : IO (Array Page × Nat × List Nat × Array Nat) := do
+/-- The pages in the file, how many the builder gave up, the `%KREST`s, the linkage cells and the patched pads (place, thunk, words). -/
+def readPages (file : String) (base : Nat) : IO (Array Page × Nat × List Nat × Array Nat × Array (Nat × Nat × List UInt32)) := do
   let h ← IO.FS.Handle.mk file .read
   let mut ps : Array Page := #[]
   let mut cur : Option Page := none
-  let mut no := 0; let mut krest := []; let mut cells := #[]
+  let mut no := 0; let mut krest := []; let mut cells := #[]; let mut pads := #[]
   while true do
     let l ← h.getLine
     if l.isEmpty then break
@@ -695,13 +695,18 @@ def readPages (file : String) (base : Nat) : IO (Array Page × Nat × List Nat �
     else if l.startsWith "x" then no := no + 1
     else if l.startsWith "e " then krest := (nats (l.dropEnd 1).toString).getD []
     else if l.startsWith "l " then cells := cells ++ ((nats (l.dropEnd 1).toString).getD [0]).toArray
+    else if l.startsWith "u " then
+      let [_, a, t, w0, w1, w2, w3] := (l.dropEnd 1).toString.splitOn " " | throw (.userError s!"unparsed: {l}")
+      let some a := a.toNat? | throw (.userError s!"unparsed: {l}")
+      if a < base ∨ (a - base) % 4 ≠ 0 then throw (.userError s!"a pad at {a}")
+      pads := pads.push ((a - base) / 4, t.toNat?.getD 0, [w0, w1, w2, w3].map fun w => UInt32.ofNat (hexNat w))
     else if let some p := cur then
       cur := none
       if l.startsWith "w " then
         cur := some { p with ws := ((l.dropEnd 1).toString.splitOn " ").drop 1 |>.foldl (fun a w => a.push (UInt32.ofNat (hexNat w))) p.ws }
       else cur := some { p with ls := ← p.ls.add l }
   if let some p := cur then ps := ps.push p
-  return (ps, no, krest, cells)
+  return (ps, no, krest, cells, pads)
 
 /-- The image's words, and each page's where it is.  `ps`: sorted. -/
 def codeWith (a : Array UInt32) (ps : Array Page) : Code where
@@ -779,11 +784,13 @@ def flips (n : Nat) (H : HImg) (ps : Array Page) (first : Array Nat) (push pop :
 
 /-- The image `I` and the pages that its program made. -/
 def checkPages (file : String) (nflip : Nat) (ws : Array UInt32) (I : Img) : IO UInt32 := do
-  let (ps, no, krest, cells) ← readPages file I.base
+  let (ps, no, krest, cells, pads) ← readPages file I.base
   let ps := ps.qsort fun p q => p.i < q.i
   for k in [1:ps.size] do
     if ps[k]!.i < ps[k - 1]!.i + ps[k - 1]!.ws.size then IO.println s!"two pages in one place: {I.base + 4 * ps[k]!.i}"; return 1
-  let code := codeWith ws ps
+  -- the image's words as the program left them: the pads it patched
+  let ws' := pads.foldl (fun a (i, _, w) => (List.range 4).foldl (fun a k => a.set! (i + k) (w.getD k 0)) a) ws
+  let code := codeWith ws' ps
   -- the handler's routines: where the image itself calls them
   let find (want : Ins → Option Nat) : Option UInt64 := I.fns.findSome? fun F => (F.body.findIdx? fun x => (want x).isSome).bind fun i =>
     (want F.body[i]!).map fun o => let p := F.adr.getD i 0 + o; UInt64.ofNat (I.base + 4 * ((p : Int) + Img.off26 I.code p).toNat)
@@ -815,7 +822,16 @@ def checkPages (file : String) (nflip : Nat) (ws : Array UInt32) (I : Img) : IO 
       match t? with
       | some t => thks := thks.push t
       | none => bad := bad + 1; IO.println s!"NOT a thunk as its tables say: {I.base + 4 * p.i} {" ".intercalate (p.ws.toList.map fun w => hex w.toNat)}"
-  let H : HImg := { code, base := I.base, fns, gen := I.gen, stw := I.stw, thks }
+  let mut reds : Array Nat := #[]
+  let thkPl : Std.HashSet Nat := thks.foldl (fun m t => m.insert (I.base + 4 * t.1)) {}
+  for (i, t, w) in pads do
+    match I.fns.findIdx? fun F => F.ent == i && F.obj == i + 4 with
+    | some f => reds := reds.push f
+    | none => bad := bad + 1; IO.println s!"a patched pad of no function: {I.base + 4 * i}"
+    let q := (w.getD 2 0).toNat + 2 ^ 32 * (w.getD 3 0).toNat
+    unless q = t ∧ thkPl.contains t do bad := bad + 1; IO.println s!"the pad at {I.base + 4 * i} goes to {q}, and its name's thunk is {t}"
+  if pads.size > 0 then IO.println s!"{pads.size} call pads patched, {(pads.filter fun (_, t, w) => (w.getD 2 0).toNat + 2 ^ 32 * (w.getD 3 0).toNat = t && thkPl.contains t).size} of them to their name's thunk"
+  let H : HImg := { code, base := I.base, fns, gen := I.gen, stw := I.stw, thks, reds }
   let thkAt : Std.HashSet Nat := thks.foldl (fun m t => m.insert (I.base + 4 * t.1)) {}
   -- what the pages name, what the linkage cells and the thunks' caches hold: a function's address or a thunk's
   let kind (a : Nat) : Nat := if a = 0 then 0 else if objs.contains a then 1 else if thkAt.contains a then 2 else 3

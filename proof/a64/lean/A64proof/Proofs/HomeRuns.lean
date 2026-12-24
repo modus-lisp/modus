@@ -41,9 +41,13 @@ theorem thru_ov {P P' : Prog} {t w : UInt64} {M N : Nat → UInt8} {g : Nat} (hp
 
 theorem withM_ov {H : Nat → Bool} {r : Nat → UInt64} {sl : Nat → Option UInt64} {B : Act} {N : Nat → UInt8} : (ovB H r sl B).withM N = ovB H r sl (B.withM N) := rfl
 
-theorem calls_ov {H : Nat → Bool} {r : Nat → UInt64} {t : UInt64} {s : S} {ce : Callee} {g : Nat} {N : Nat → UInt8} (hp : P'.ptr = P.ptr) (ht : P'.thk = P.thk) (h : Calls E P t s ce g N) : Calls E P' t (ov H r s) ce g N := by
+theorem red_ov {P P' : Prog} {H : Nat → Bool} {r : Nat → UInt64} {t : UInt64} {s : S} {g0 g : Nat} {N : Nat → UInt8} (hp : P'.ptr = P.ptr) (ht : P'.thk = P.thk) (hd : P'.pad = P.pad)
+    (h : Red E P t s g0 g N) : Red E P' t (ov H r s) g0 g N := by
+  obtain ⟨c, h1, h2, h3⟩ := h; exact ⟨c, by rw [hd]; exact h1, h2, thru_ov hp ht h3⟩
+
+theorem calls_ov {H : Nat → Bool} {r : Nat → UInt64} {t : UInt64} {s : S} {ce : Callee} {g : Nat} {N : Nat → UInt8} (hp : P'.ptr = P.ptr) (ht : P'.thk = P.thk) (hd : P'.pad = P.pad) (h : Calls E P t s ce g N) : Calls E P' t (ov H r s) ce g N := by
   cases ce with
-  | fn _ => exact h
+  | fn _ => exact h.imp (fun h => ⟨by rw [hd]; exact h.1, h.2⟩) (red_ov hp ht hd)
   | cell a => exact ⟨h.1, thru_ov hp ht h.2⟩
 
 /-- A run that ends with a state of the caller's. -/
@@ -93,11 +97,12 @@ theorem stepLane_slot {B B2 : Act} {o : LaneOp} (h : stepLane B o = some B2) : B
     | (cases h; rfl)
     | (obtain ⟨_, _, rfl⟩ := h; rfl)
 
-theorem late_ov {P P' : Prog} {H : Nat → Bool} {r : Nat → UInt64} {t : UInt64} {s : S} {K K' : Nat → Bool} {i : Ins} {g : Nat} {N : Nat → UInt8} (hp : P'.ptr = P.ptr) (ht : P'.thk = P.thk) (hk : ∀ v, H v = false → K' v = K v)
+theorem late_ov {P P' : Prog} {H : Nat → Bool} {r : Nat → UInt64} {t : UInt64} {s : S} {K K' : Nat → Bool} {i : Ins} {g : Nat} {N : Nat → UInt8} (hp : P'.ptr = P.ptr) (ht : P'.thk = P.thk) (hd : P'.pad = P.pad) (hk : ∀ v, H v = false → K' v = K v)
     (hq : ∀ q, i = .callInd q → H q = false) (h : Late E P t s K i g N) : Late E P' t (ov H r s) K' i g N := by
   cases i with
   | callInd q => exact ⟨h.1, (hk q (hq q rfl)).trans h.2.1, by rw [ov_reg (hq q rfl)]; exact thru_ov hp ht h.2.2⟩
   | callC a => exact ⟨h.1, thru_ov hp ht h.2⟩
+  | call _ => exact red_ov hp ht hd h
   | _ => exact h.elim
 
 theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat → Bool} {R : End} (h : Runs E P f pc z B K R) :
@@ -278,7 +283,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
         obtain ⟨R', a, c⟩ := ih hJ' _ _ (rel_enter (H.ok f) (H.inj f) hR (np - 4))
         exact ⟨R', .enterH hf' (by rw [hst']; exact hfit) hi' (H.ok f) (by rw [hup]; exact hn.1) hn.2 a, c⟩
       · cases hst
-  | @call f pc z B K R F g s1 K1 w hf hfit hi _ _ ih1 ih2 =>
+  | @call f pc z B K R F g s1 K1 w hf hfit hi hpd _ _ ih1 ih2 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
     cases hr with
@@ -288,8 +293,8 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨s2, K2, rfl, al⟩ := c1.ret
       obtain ⟨R', a, c⟩ := ih2 (hJ.go (fun _ => .nil) fun hne => H.cchN _ _ _ _ hf hne hi) _ _ (rel_back ho h1 h2 h3 al)
-      exact ⟨R', .call hf' hfit hi' (by rw [goIn_ov ho, kIn_ov ho h1]; exact a1) a, c⟩
-  | @callT f pc z B K F g d s Kt B2 KB w hf hfit hi _ ih1 =>
+      exact ⟨R', .call hf' hfit hi' (by rw [H.pad]; exact hpd) (by rw [goIn_ov ho, kIn_ov ho h1]; exact a1) a, c⟩
+  | @callT f pc z B K F g d s Kt B2 KB w hf hfit hi hpd _ ih1 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
     cases hr with
@@ -298,8 +303,8 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       have ho := H.ok f
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨B3, K3, rfl, al⟩ := c1.thr
-      exact ⟨_, .callT hf' hfit hi' (by rw [goIn_ov ho, kIn_ov ho h1]; exact a1), rfl, rfl, rfl, rfl, r, sl, rfl, h1, h2, h3⟩
-  | @callX f pc z B K F g R hf hfit hi _ hov ih1 =>
+      exact ⟨_, .callT hf' hfit hi' (by rw [H.pad]; exact hpd) (by rw [goIn_ov ho, kIn_ov ho h1]; exact a1), rfl, rfl, rfl, rfl, r, sl, rfl, h1, h2, h3⟩
+  | @callX f pc z B K F g R hf hfit hi hpd _ hov ih1 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
     cases hr with
@@ -308,8 +313,8 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       have ho := H.ok f
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨c2, o2⟩ := c1.over (hs' := hs f) hov
-      exact ⟨R1, .callX hf' hfit hi' (by rw [goIn_ov ho, kIn_ov ho h1]; exact a1) o2, c2⟩
-  | @callA f pc z B K F g x M B2 KB w hf hfit hi hhd _ ih1 =>
+      exact ⟨R1, .callX hf' hfit hi' (by rw [H.pad]; exact hpd) (by rw [goIn_ov ho, kIn_ov ho h1]; exact a1) o2, c2⟩
+  | @callA f pc z B K F g x M B2 KB w hf hfit hi hpd hhd _ ih1 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
     cases hr with
@@ -318,7 +323,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       have ho := H.ok f
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨B3, K3, rfl, al⟩ := c1.away
-      exact ⟨_, .callA hf' hfit hi' hhd (by rw [goIn_ov ho, kIn_ov ho h1]; exact a1), rfl, rfl, rfl, r, sl, rfl, h1, h2, h3⟩
+      exact ⟨_, .callA hf' hfit hi' (by rw [H.pad]; exact hpd) hhd (by rw [goIn_ov ho, kIn_ov ho h1]; exact a1), rfl, rfl, rfl, r, sl, rfl, h1, h2, h3⟩
   | @callInd f pc z B K R F i0 g s1 K1 w N hf hfit hi hl0 _ _ ih1 ih2 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
@@ -329,7 +334,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨s2, K2, rfl, al⟩ := c1.ret
       obtain ⟨R', a, c⟩ := ih2 (hJ.go (fun _ => by rw [hl0.next]; exact .nil) fun hne => H.cchN _ _ _ _ hf hne hi) _ _ (rel_back (B := B.withM N) ho h1 h2 h3 al)
-      exact ⟨R', .callInd hf' hfit hi' (late_ov H.ptr H.thk h1 (by rintro _ rfl; exact q) hl0) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1]; exact a1) a, c⟩
+      exact ⟨R', .callInd hf' hfit hi' (late_ov H.ptr H.thk H.pad h1 (by rintro _ rfl; exact q) hl0) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1]; exact a1) a, c⟩
     | _ => exact hl0.elim
   | @callIndT f pc z B K F i0 g d s Kt B2 KB w N hf hfit hi hl0 _ ih1 =>
     intro hJ B' K' hR
@@ -340,7 +345,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       have ho := H.ok f
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨B3, K3, rfl, al⟩ := c1.thr
-      exact ⟨_, .callIndT hf' hfit hi' (late_ov H.ptr H.thk h1 (by rintro _ rfl; exact q) hl0) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1]; exact a1), rfl, rfl, rfl, rfl, r, sl, rfl, h1, h2, h3⟩
+      exact ⟨_, .callIndT hf' hfit hi' (late_ov H.ptr H.thk H.pad h1 (by rintro _ rfl; exact q) hl0) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1]; exact a1), rfl, rfl, rfl, rfl, r, sl, rfl, h1, h2, h3⟩
     | _ => exact hl0.elim
   | @callIndX f pc z B K F i0 g R N hf hfit hi hl0 _ hov ih1 =>
     intro hJ B' K' hR
@@ -351,7 +356,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       have ho := H.ok f
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨c2, o2⟩ := c1.over (hs' := hs f) hov
-      exact ⟨R1, .callIndX hf' hfit hi' (late_ov H.ptr H.thk h1 (by rintro _ rfl; exact q) hl0) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1]; exact a1) o2, c2⟩
+      exact ⟨R1, .callIndX hf' hfit hi' (late_ov H.ptr H.thk H.pad h1 (by rintro _ rfl; exact q) hl0) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1]; exact a1) o2, c2⟩
     | _ => exact hl0.elim
   | @callIndA f pc z B K F i0 g x M B2 KB w N hf hfit hi hl0 hhd _ ih1 =>
     intro hJ B' K' hR
@@ -362,7 +367,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       have ho := H.ok f
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨B3, K3, rfl, al⟩ := c1.away
-      exact ⟨_, .callIndA hf' hfit hi' (late_ov H.ptr H.thk h1 (by rintro _ rfl; exact q) hl0) hhd (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1]; exact a1), rfl, rfl, rfl, r, sl, rfl, h1, h2, h3⟩
+      exact ⟨_, .callIndA hf' hfit hi' (late_ov H.ptr H.thk H.pad h1 (by rintro _ rfl; exact q) hl0) hhd (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1]; exact a1), rfl, rfl, rfl, r, sl, rfl, h1, h2, h3⟩
     | _ => exact hl0.elim
   | @x f pc z B K R F o hf hfit hi ho hw hu hO hO2 hp _ ih =>
     intro hJ B' K' hR
@@ -486,7 +491,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨B2', K3', l2, r2⟩ := line_homes ho hl2 q2 _ _ (rel_back (B := B1.withM N) ho h1 h2 h3 al)
       obtain ⟨r', sl', e, i1, i2, i3⟩ := r2; subst e
       obtain ⟨R', a, c⟩ := ih2 (J.nil fun hne => H.cchB _ _ _ _ _ hf hne hi (.inr (.inr ⟨_, _, _, rfl⟩))) _ _ ⟨r', sl', rfl, i1, i2, i3⟩
-      exact ⟨R', .cold hf' (by rw [es]; exact hfit) hi' (by rw [es]; exact hfD) l1 (calls_ov H.ptr H.thk hcl) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1, es]; exact a1) l2 hst (by rw [es]; exact a), c⟩
+      exact ⟨R', .cold hf' (by rw [es]; exact hfit) hi' (by rw [es]; exact hfD) l1 (calls_ov H.ptr H.thk H.pad hcl) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1, es]; exact a1) l2 hst (by rw [es]; exact a), c⟩
   | @coldT f pc z B K F pre ce g post t D B1 K1 d s Kt B2 KB w N hf hfit hi hfD hl1 hcl _ ih1 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
@@ -501,7 +506,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨r, sl, e, h1, h2, h3⟩ := r1; subst e
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨B3, K3, rfl, al⟩ := c1.thr
-      exact ⟨_, .coldT hf' (by rw [es]; exact hfit) hi' (by rw [es]; exact hfD) l1 (calls_ov H.ptr H.thk hcl) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1, es]; exact a1), rfl, rfl, rfl, rfl, r, sl, by rw [es]; rfl, h1, h2, h3⟩
+      exact ⟨_, .coldT hf' (by rw [es]; exact hfit) hi' (by rw [es]; exact hfD) l1 (calls_ov H.ptr H.thk H.pad hcl) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1, es]; exact a1), rfl, rfl, rfl, rfl, r, sl, by rw [es]; rfl, h1, h2, h3⟩
   | @coldX f pc z B K F pre ce g post t D B1 K1 R N hf hfit hi hfD hl1 hcl _ hov ih1 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
@@ -516,7 +521,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨r, sl, e, h1, h2, h3⟩ := r1; subst e
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨c2, o2⟩ := c1.over (hs' := hs f) hov
-      exact ⟨R1, .coldX hf' (by rw [es]; exact hfit) hi' (by rw [es]; exact hfD) l1 (calls_ov H.ptr H.thk hcl) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1, es]; exact a1) o2, c2⟩
+      exact ⟨R1, .coldX hf' (by rw [es]; exact hfit) hi' (by rw [es]; exact hfD) l1 (calls_ov H.ptr H.thk H.pad hcl) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1, es]; exact a1) o2, c2⟩
   | @coldA f pc z B K F pre ce g post t D B1 K1 x M B2 KB w N hf hfit hi hfD hhd hl1 hcl _ ih1 =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
@@ -532,7 +537,7 @@ theorem runs_homes (H : HomesOk hs C P P') {f pc z : Nat} {B : Act} {K : Nat →
       obtain ⟨R1, a1, c1⟩ := ih1 (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
       obtain ⟨B3, K3, rfl, al⟩ := c1.away
       have eh : B'.hd = B'.hd0 := by obtain ⟨r, sl, rfl, h⟩ := hR; exact hhd
-      exact ⟨_, .coldA hf' (by rw [es]; exact hfit) hi' (by rw [es]; exact hfD) eh l1 (calls_ov H.ptr H.thk hcl) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1, es]; exact a1), rfl, rfl, rfl, r, sl, by rw [es]; rfl, h1, h2, h3⟩
+      exact ⟨_, .coldA hf' (by rw [es]; exact hfit) hi' (by rw [es]; exact hfD) eh l1 (calls_ov H.ptr H.thk H.pad hcl) (by rw [withM_ov, goIn_ov ho, kIn_ov ho h1, es]; exact a1), rfl, rfl, rfl, r, sl, by rw [es]; rfl, h1, h2, h3⟩
   | @ret f pc z B K F hf hfit hi hhd =>
     intro hJ B' K' hR
     obtain ⟨b, i', hf', hi', hr⟩ := H.at hf hi
@@ -905,7 +910,7 @@ variable {code : List UInt32} {base : Nat} {ent obj : Nat → Nat} {adr : Nat �
 /-- **A function's run in the machine, its slots in registers.**  `P'` is what is in memory, `P` the program the run is of. -/
 theorem function_runs_homes (H : HomesOk hs C P P') (hP : Placed P' code base ent obj adr cch) {f z : Nat} {F : Fn} (hf : P'.fn f = some F) {s : S} {R : End}
     {up : List (Option UInt64)} {ce : Option UInt64} {hd : Nat} {L : List Hfr} {w : List Ev} {l : List KEv} {K : Nat → Bool} (h : Runs E P f 0 z (start s up ce hd hd w) K R) {m : A}
-    (hp : m.pc.toNat = base + 4 * ent f ∨ m.pc.toNat = base + 4 * obj f)
+    (hp : P'.pad f = none ∧ m.pc.toNat = base + 4 * ent f ∨ m.pc.toNat = base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce m) (hz : m.sp.toNat = E.lo + z) (htp : m.tp = tpOf E w) (hW : Win E.fs L m.mem) (hL : L.length = hd + 1) (hlog : LogOkA E.O w l) :
     ∃ R', RE (hs f) R R' ∧ GoesK E.kern code base m l (fun m' l' => @Fin (Loc.of F.n (hP.size f F hf)) E m L hd R' m' ∧ Asked code base E.O R' m' l') := by
   obtain ⟨R', a, c⟩ := runs_homes H h (J.nil fun _ => H.cch0 _) _ _ (Rel.refl (.inr fun _ => rfl))
@@ -915,7 +920,7 @@ theorem function_runs_homes (H : HomesOk hs C P P') (hP : Placed P' code base en
 theorem function_returns_homes (H : HomesOk hs C P P') (hP : Placed P' code base ent obj adr cch) {f z : Nat} {F : Fn} (hf : P'.fn f = some F) {s r : S}
     {up : List (Option UInt64)} {ce : Option UInt64} {hd : Nat} {L : List Hfr} {w w' : List Ev} {l : List KEv} {K Kr : Nat → Bool}
     (h : Runs E P f 0 z (start s up ce hd hd w) K (.ret r Kr w')) {m : A}
-    (hp : m.pc.toNat = base + 4 * ent f ∨ m.pc.toNat = base + 4 * obj f)
+    (hp : P'.pad f = none ∧ m.pc.toNat = base + 4 * ent f ∨ m.pc.toNat = base + 4 * obj f)
     (hE : @Entry (Loc.of F.n (hP.size f F hf)) E K s up ce m) (hz : m.sp.toNat = E.lo + z) (htp : m.tp = tpOf E w) (hW : Win E.fs L m.mem) (hL : L.length = hd + 1) (hlog : LogOkA E.O w l) :
     GoesK E.kern code base m l (fun m' l' =>
       m'.pc = m.reg 30 ∧ m'.sp = m.sp ∧

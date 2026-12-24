@@ -12,6 +12,7 @@
 ;;;; (CL-USER::PG-END), called last, writes the thunks as they are then, each as a page of 24 words with one more line, and closes the file:
 ;;;;   q TARGET IDX ...          #'NAME's: where it goes when its cache is empty, and the places of NAME in the bridge's vector
 ;;;;   r PAD IDX ...             a kernel &rest function's: that function's call pad (in the FILE its fourth word says which %KREST-N), the same places
+;;;; after them, for each kernel function whose call pad was patched,  u PAD THUNK W0 W1 W2 W3  the pad, its name's thunk by the tables, the pad's words.
 ;;;; before them  e E0 E1 E2 E3  the entries of %KREST-0 to -3, and after them  l WORD  what each linkage cell holds.
 (defvar cl-user::*pg-out* (open cl-user::*pg-file* :direction :output :if-exists :supersede :if-does-not-exist :create))
 (defvar cl-user::*pg-on* nil)
@@ -137,6 +138,13 @@
     (dolist (e modus.mvm::*jit-fnaddr-thunks*) (cl-user::pg-thunk o (cdr e) "q" (modus.mvm::%jit-bridge-any-entry) (car e)))
     (when modus.mvm::*kernel-rest-thunks*
       (maphash (lambda (name addr) (cl-user::pg-thunk o addr "r" (gethash name modus.mvm::*kernel-redirects*) name)) modus.mvm::*kernel-rest-thunks*))
+    (when modus.mvm::*kernel-redirects*
+      (maphash (lambda (name pad)
+                 (format o "u ~D ~D" pad (or (and modus.mvm::*kernel-rest-thunks* (gethash name modus.mvm::*kernel-rest-thunks*))
+                                             (cdr (assoc name modus.mvm::*jit-fnaddr-thunks* :test (function equal))) 0))
+                 (dotimes (k 4) (format o " ~X" (cl-user::pg-u32 (+ pad (* 4 k)))))
+                 (terpri o))
+               modus.mvm::*kernel-redirects*))
     (when modus.mvm::*jit-lcell-table*
       (maphash (lambda (name cell) (declare (ignore name))
                  (format o "l ~D~%" (logior (cl-user::pg-u32 cell) (ash (cl-user::pg-u32 (+ cell 4)) 32))))

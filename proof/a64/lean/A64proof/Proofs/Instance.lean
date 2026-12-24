@@ -233,7 +233,7 @@ theorem mid {w : List Ev} (h0 : B.stack = []) (h1 : B.slot 0 = some cell) (h2 : 
       (by show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000 - 112 - (80 + 8 * 1) - 16 * B.stack.length; omega) ht (Nat.succ_pos B.hd)
     refine ⟨_, _, _, .brNext (F := F0) (o := .bnnull 16) (t := 13) (s' := (arm K B).s.clobber) rfl (fits hl) rfl rfl (show okReg 16 by decide)
       (hi _ (by simp [kill]) (by simp [kill, other, hk])) (by simp [step, branch, arm, S.set, upd, S.clobber])
-      (.callT (F := F0) rfl (fits hl) rfl c), rfl, hn, ?_⟩
+      (.callT (F := F0) rfl (fits hl) rfl (by decide +kernel) c), rfl, hn, ?_⟩
     simp [Mvmproof.Act.kThrown, kIn, kAfter, kdef, defs, kO, kill, other, hk]
   obtain ⟨s, Kt, K', b, bm, bn, bk⟩ := b
   let B1 : Act := { arm K B with s := (arm K B).s.clobber }
@@ -252,7 +252,7 @@ theorem ex_call (hl : B.stack.length ≤ 1) (h0 : K 0 = false) (h : ∀ r Kr, r.
   obtain ⟨r, Kr, hr, r16, r19, rm, k16, k19⟩ := run1 (z := down F0.n B.stack.length 0x100000) (B := B.goIn B.stack) (K := kIn K)
     (by show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000 - 112 - (80 + 8 * 1) - 16 * B.stack.length; omega) (by simp [kIn, h0]) rfl
   obtain ⟨R, r', q⟩ := h r Kr r16 r19 rm k16 k19
-  exact ⟨R, .call (F := F0) rfl (fits hl) rfl hr r', q⟩
+  exact ⟨R, .call (F := F0) rfl (fits hl) rfl (by decide +kernel) hr r', q⟩
 
 theorem ex_serial (hl : B.stack.length ≤ 1) (h0 : K 0 = false)
     (h : Ex 10 { B with s := B.s.clobber, w := .out (sarW (B.s.reg 0) 1).toUInt8 :: B.w, fp := fun _ => none } (kOut K) Q) : Ex 9 B K Q :=
@@ -289,7 +289,7 @@ theorem start_ok : Ex 0 (start s0 [] none 0 0 []) K0 (Done [.out 42]) := by
   exact after (by simp [backA, kF, stepF, start, known]; rfl) rfl rfl rfl rfl
     (by show r.reg 16 = 84; rw [r16]; rfl) k16 (by show r.reg 19 = nil; rw [r19]; rfl) (by show Kr 19 = false; rw [k19]; rfl) rfl rfl
 
-theorem pc0 : m0.pc.toNat = img.base + 4 * img.ent 0 ∨ m0.pc.toNat = img.base + 4 * img.obj 0 := .inl (by decide +kernel)
+theorem pc0 : img.prog.pad 0 = none ∧ m0.pc.toNat = img.base + 4 * img.ent 0 ∨ m0.pc.toNat = img.base + 4 * img.obj 0 := .inl (by decide +kernel)
 theorem sp0 : m0.sp.toNat = env.lo + 0x100000 := by decide +kernel
 
 theorem fn0 : img.prog.fn 0 = some F0 := rfl

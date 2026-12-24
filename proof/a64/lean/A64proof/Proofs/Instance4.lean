@@ -228,6 +228,12 @@ theorem store (h0 : B.stack = []) (hw : B.w = []) (hm : B.s.mem = M0) (r1 : B.s.
 theorem run1 : Ex 1 0 (start s4 [] none 0 0 []) K0 (Refd (f := 1) 2 M0) :=
   ex_li rfl rfl rfl (by decide) (ex_li rfl rfl rfl (by decide) (store rfl rfl rfl rfl rfl (by decide +kernel)))
 
+theorem pad4 (f : Nat) : img.prog.pad f = none := by
+  show (img.fns[f]?.bind fun F => if img.reds.contains f then some (UInt64.ofNat (img.base + 4 * F.ent + 8)) else none) = none
+  cases img.fns[f]? with
+  | none => rfl
+  | some F => exact if_neg (by simp [show img.reds = #[] from rfl])
+
 /-- What the machine has done at a refusal at instruction `p` of function `f`: it is at a word 0, and the program's memory is `M` but for the two words. -/
 theorem at_end {p e : Nat} {M : Nat → UInt8} (hf : img.prog.fn f = some ⟨0, bodyOf f⟩) (hp : (m4 e).pc.toNat = img.base + 4 * img.ent f)
     (h : Ex f 0 (start s4 [] none 0 0 []) K0 (Refd (f := f) p M)) :
@@ -237,7 +243,7 @@ theorem at_end {p e : Nat} {M : Nat → UInt8} (hf : img.prog.fn f = some ⟨0, 
   cases R with
   | stop i s Kt w =>
     obtain ⟨rfl, q2, rfl⟩ := q
-    refine (function_stops placed hf r (.inl hp) (entry e) (by show m0.sp.toNat = 0x40000000 + 0x100000; decide +kernel) (L := [⟨0, 0, 0⟩]) (l := []) rfl (win4 e) rfl trivial).mono ?_
+    refine (function_stops placed hf r (.inl ⟨pad4 f, hp⟩) (entry e) (by show m0.sp.toNat = 0x40000000 + 0x100000; decide +kernel) (L := [⟨0, 0, 0⟩]) (l := []) rfl (win4 e) rfl trivial).mono ?_
     exact fun m' l' h => ⟨h.1, fun a ha => by rw [h.2.2.1 a ha, q2]⟩
   | ret => exact q.elim
   | thr => exact q.elim

@@ -456,10 +456,17 @@ def exec (i : I) (m : A) : A :=
 def fetch (code : List UInt32) (base pc : Nat) : Option UInt32 :=
   if base ≤ pc ∧ (pc - base) % 4 = 0 then code[(pc - base) / 4]? else none
 
-def mstep (code : List UInt32) (base : Nat) (m : A) : Option A := do
-  let w ← fetch code base m.pc.toNat
-  let i ← decode w.toNat
-  some (exec i m)
+/-- `br x17` is not one of `decode`'s: at the end of a context switch it leaves for code that is not followed (`Kernel.lean`).  Right after `ldr x17, #8` it is the
+jump of a call pad that was patched, and is a jump like any other. -/
+def wBr17 : UInt32 := 0xD61F0220
+def wLit17 : UInt32 := 0x58000051
+
+def mstep (code : List UInt32) (base : Nat) (m : A) : Option A :=
+  match fetch code base m.pc.toNat with
+  | none => none
+  | some w => match decode w.toNat with
+    | some i => some (exec i m)
+    | none => if w = wBr17 ∧ fetch code base (m.pc.toNat - 4) = some wLit17 then some { m with pc := m.reg 17 } else none
 
 /-- `k` steps. -/
 def run (code : List UInt32) (base : Nat) : Nat → A → Option A

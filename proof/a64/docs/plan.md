@@ -435,7 +435,11 @@ same but for the homes.
 - **The thunks** (2026-12-24): `Thunk.lean`, `Proofs/Thunk.lean`, `Thru` in `Program.lean`, `thru_in` in `Call.lean`, `Img.thks` in `Check.lean`.  A thunk writes one word of the
   thread's block, `0x10000178`, so the late, cold and cell calls now give the callee a memory of their own (`Act.withM`).  It uses x9, x16 and x17, which no caller keeps.
   - Seven linkage cells of each run hold something the checker cannot name: the seven functions of `gen/pages.lisp` itself that were compiled before it began to write.
-- Not done: the pads that a redefinition of a kernel function patches (`ldr x17, #8; br x17; .quad`).
+- **The patched pads** (2026-12-24): `patchT`, `patch_ok`, `Prog.pad`, `Red`, `Placed.red`, `Img.reds`.  A direct or cold call goes to a function's entry only if its pad is not patched
+  (`Runs.call` and its siblings ask for that); a patched one is a late call like those through cells and thunks.  A function whose address was taken before runs its old body, as before.
+  - `br x17` is how `restore-ctx` leaves for another coroutine, where the description of the machine stops.  Right behind `ldr x17, #8` it is now an ordinary jump (`mstep`), and
+    `away_goes` asks that the word before it is another.
+  - Not described: the moment of patching itself, with another thread in the pad.
 
 ## 25. Next
 

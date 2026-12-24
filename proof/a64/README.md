@@ -214,8 +214,12 @@ changed, all caught.  With one bit of a page changed and its functions read agai
 name's number where `%jit-bridge-any` looks for it and goes there.  A kernel function with `&rest` gets one without a cache, to `%KREST-N`.  `Thunk.lean` has their words; `miss_ok`, `hit_ok` and
 `empty_ok` (`Proofs/Thunk.lean`) say what they do, and in `Runs` a late, cold or linkage-cell call may go through a chain of them (`Thru`), the number being in memory when the callee starts.
 `Proofs/Instance9.lean` runs a chain of two, no hypothesis left.  `gen/pages.lisp` writes the thunks down too, and `imgcheck --pages` checks each against the image's tables: 138 in the three
-libraries (with three functions of the kernel redefined on top), 10 in a small program where one cache was filled; all `PLACED`.  Every bit of 33 of them changed, one at a time: all 19,872 changes
-in their code noticed, and none of the 5,472 in the cache or the padding, which are no code.  A wrong target, number, pad, kind, and the `%KREST`s exchanged: 5 of 5 refused.  Their words decode as objdump says.
+libraries (with three functions of the kernel redefined on top), 10 in a small program where one cache was filled; all `PLACED`.  Every bit of 139 of them changed, one at a time: all 84,224 changes
+in their code noticed, and none of the 22,528 in the cache or the padding, which are no code.  A wrong target, number, pad, kind, and the `%KREST`s exchanged: 5 of 5 refused.  Their words decode as objdump says.
+**And the call pads it patches.**  When a function of the kernel is defined again, the four words in front of the old one become `ldr x17, #8; br x17` and the address of its name's thunk, so that the
+kernel's own direct calls find the new one.  `patch_ok` says what the two words do, `Prog.pad` says which functions have such a pad, and `Red` is a call through one: the address is data, read when the call is made.
+`Proofs/Instance10.lean` runs one, no hypothesis left: the program patches the pad, calls, and gets the new definition's 42, not the old one's 7.  In each of the four runs 8 pads were patched; all `PLACED`, each
+to its name's thunk.  Another first or second word, another target, another place: 4 of 4 refused.
 What the bridges themselves do (`%jit-bridge-any`, `%KREST-N`) is a run of the image's functions like any other; the interpreter behind them is code too, but no run of it was built.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
@@ -247,8 +251,8 @@ What that does not say:
   `imgcheck` compares each `fn-addr`'s word with its function's entry (10,033 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
 - The numbers are for one build.  Tail calls have no proof and need none: nothing turns them on.
-- The pages are those of three libraries, as they were when the page builder was done with them; another program makes others, and the check has to be run on those.  Of what the JIT
-  writes by hand, the call pads it patches when a function of the kernel is redefined have no theorem: a run that goes through one is not described.
+- The pages are those of three libraries, as they were when the page builder was done with them; another program makes others, and the check has to be run on those.  The image's own
+  words are the file's, but for the pads that `gen/pages.lisp` names: a word that the program changed elsewhere in memory, or a patched pad that is not named, would not be seen.
   What `gen/pages.lisp` says of cells and `#'NAME` words is the image's own account.  That a cell holds the right function is a condition of the run (`Runs`), not checked.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 

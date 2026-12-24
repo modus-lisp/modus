@@ -97,7 +97,7 @@ theorem first (h0 : B.stack = []) (h3 : B.hd = 0) (h4 : B.hd0 = 0) (h5 : B.w = [
     have c : Runs env img.prog 1 0 (down F0.n B.stack.length 0x100000) (Act.goIn { arm K B with s := (arm K B).s.clobber } B.stack) (kIn (kAfter (.bnnull 16) (kill K 16))) _ :=
       .longjmp (F := F1) rfl (by rw [h0]; show Fits 0 0 (0x100000 - 112 - (80 + 8 * 1) - 16 * 0); exact fits (by decide) (by decide) (by decide)) rfl (viaP hm) ht (Nat.succ_pos B.hd)
     refine ⟨_, _, _, .brNext (F := F0) (o := .bnnull 16) (t := 9) (s' := (arm K B).s.clobber) rfl hf rfl rfl (show okReg 16 by decide)
-      (hu (by simp [kill]) (by simp [kill, other, hk])) (by simp [step, branch, arm, S.set, upd, S.clobber]) (.callT (F := F0) rfl hf rfl c), rfl, hn, ?_⟩
+      (hu (by simp [kill]) (by simp [kill, other, hk])) (by simp [step, branch, arm, S.set, upd, S.clobber]) (.callT (F := F0) rfl hf rfl (by decide +kernel) c), rfl, hn, ?_⟩
     simp [Mvmproof.Act.kThrown, kIn, kAfter, kdef, defs, kO, kill, other, hk]
   obtain ⟨s, Kt, K', b, bm, bn, bk⟩ := b
   let B1 : Act := { arm K B with s := (arm K B).s.clobber }

@@ -78,3 +78,4 @@ import A64proof.Proofs.Instance6
 import A64proof.Proofs.Instance7
 import A64proof.Proofs.Instance8
 import A64proof.Proofs.Instance9
+import A64proof.Proofs.Instance10

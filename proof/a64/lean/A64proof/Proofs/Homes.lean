@@ -60,6 +60,7 @@ inductive IRel (hs : List (Nat × Nat)) (C : Cache) : Ins → Ins → Prop
 structure HomesOk (hs : Nat → List (Nat × Nat)) (C : Nat → Nat → Cache) (P P' : Prog) : Prop where
   ptr : P'.ptr = P.ptr
   thk : P'.thk = P.thk
+  pad : P'.pad = P.pad
   lab : P'.lab = P.lab
   sig : P'.sig = P.sig
   gen : P'.gen = P.gen

@@ -177,8 +177,7 @@ theorem svc_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc.t
     (hn : nrOkA (m.reg 8) = true) : GoesK κ code base m l (fun m' l' => m' = m.sysret (κ l.length) ∧ l' = ⟨m.kcall, m.mem⟩ :: l) := by
   refine ⟨1, _, _, ?_, rfl, rfl⟩
   have hf := fetch_at hp hc
-  have hs : mstep code base m = none := by
-    unfold mstep; rw [hf]; simp [dec_svc]
+  have hs : mstep code base m = none := mstep_none hf dec_svc (.inl (by decide))
   simp only [runK, stepK, hs]
   rw [if_pos ⟨hf, .inl hn⟩]; rfl
 
@@ -187,8 +186,7 @@ theorem clone_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc
     (hn : cloneOk m (κ l.length)) : GoesK κ code base m l (fun m' l' => m' = m.sysret (κ l.length) ∧ l' = ⟨m.kcall, m.mem⟩ :: l) := by
   refine ⟨1, _, _, ?_, rfl, rfl⟩
   have hf := fetch_at hp hc
-  have hs : mstep code base m = none := by
-    unfold mstep; rw [hf]; simp [dec_svc]
+  have hs : mstep code base m = none := mstep_none hf dec_svc (.inl (by decide))
   simp only [runK, stepK, hs]
   rw [if_pos ⟨hf, .inr hn⟩]; rfl
 
@@ -200,17 +198,18 @@ theorem tp_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc.to
     GoesK κ code base m l (fun m' l' => m' = m.tpset ∧ l' = ⟨tpCall (m.reg 0), m.mem⟩ :: l) := by
   refine ⟨1, _, _, ?_, rfl, rfl⟩
   have hf := fetch_at hp hc
-  have hs : mstep code base m = none := by unfold mstep; rw [hf]; simp [dec_tp]
+  have hs : mstep code base m = none := mstep_none hf dec_tp (.inl (by decide))
   have ne : ∀ {w : UInt32}, wTp ≠ w → fetch code base m.pc.toNat ≠ some w := fun h e => h (Option.some.inj (hf.symm.trans e))
   simp only [runK, stepK, hs]
   rw [if_neg (fun h => ne (by decide) h.1), if_neg (ne (by decide)), if_neg (ne (by decide)), if_pos hf]; rfl
 
 /-- A switch away, and back. -/
-theorem away_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc.toNat = base + 4 * i) (hc : (wAway :: c) <+: code.drop i) :
+theorem away_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc.toNat = base + 4 * i) (hc : (wAway :: c) <+: code.drop i)
+    (hv : fetch code base (m.pc.toNat - 4) ≠ some wLit17) :
     GoesK κ code base m l (fun m' l' => m' = m.back (κ l.length) ∧ l' = ⟨m.away, m.mem⟩ :: l) := by
   refine ⟨1, _, _, ?_, rfl, rfl⟩
   have hf := fetch_at hp hc
-  have hs : mstep code base m = none := by unfold mstep; rw [hf]; simp [dec_away]
+  have hs : mstep code base m = none := mstep_none hf dec_away (.inr hv)
   have ne : ∀ {w : UInt32}, wAway ≠ w → fetch code base m.pc.toNat ≠ some w := fun h e => h (Option.some.inj (hf.symm.trans e))
   simp only [runK, stepK, hs]
   rw [if_neg (fun h => ne (by decide) h.1), if_neg (ne (by decide)), if_neg (ne (by decide)), if_neg (ne (by decide)), if_pos hf]; rfl
@@ -222,7 +221,7 @@ theorem clk_goes {b : Bool} {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (
     GoesK κ code base m l (fun m' l' => m' = m.clkret (κ l.length) ∧ l' = ⟨clkCall b, m.mem⟩ :: l) := by
   refine ⟨1, _, _, ?_, rfl, rfl⟩
   have hf := fetch_at hp hc
-  have hs : mstep code base m = none := by unfold mstep; rw [hf]; simp [dec_clk]
+  have hs : mstep code base m = none := mstep_none hf (dec_clk b) (.inl (by cases b <;> decide))
   simp only [runK, stepK, hs]
   rw [if_neg (fun h => by rw [hf] at h; have := Option.some.inj h.1; revert this; cases b <;> decide)]
   cases b with
@@ -266,7 +265,7 @@ theorem segF_w {w : UInt32} {i : FA} (h : IsF w i) : SegF [w] (fun m m' => m' = 
   have h1 := Option.isNone_iff_eq_none.mp h1
   have hf := fetch_at hp hc
   refine ⟨1, execF i m, ?_, ?_, rfl⟩
-  · have hs : mstep code base m = none := by unfold mstep; rw [hf]; simp [h1]
+  · have hs : mstep code base m = none := mstep_none hf h1 (.inl h7)
     simp only [runK, stepK, hs]
     rw [if_neg (fun h => h3 (by rw [hf] at h; exact Option.some.inj h.1)), if_neg (fun h => h4 (by rw [hf] at h; exact Option.some.inj h)),
       if_neg (fun h => h5 (by rw [hf] at h; exact Option.some.inj h)),

@@ -111,4 +111,18 @@ theorem empty_ok {T : List UInt32} (hc : [eLdrLit 16 22, eCbzTo 16 2, eBr 16] ++
   have f : m2.reg = m1.reg ∧ m2.sp = m1.sp ∧ m2.fl = m1.fl ∧ m2.mem = m1.mem ∧ m2.tp = m1.tp := by rw [e2]; exact ⟨rfl, rfl, rfl, rfl, rfl⟩
   exact ⟨⟨fun r _ h _ => by rw [f.1, r1 r h], f.2.1.trans r3.1, f.2.2.1.trans r3.2.1⟩, f.2.2.2.1.trans r3.2.2.1, f.2.2.2.2.trans r3.2.2.2⟩
 
+/-- Through a patched call pad. -/
+theorem patch_ok (hc : patchT <+: code.drop i) (hb : base + 4 * (i + 4) < 2 ^ 64) (hr : (read64 m.mem (m.pc + 8)).toNat = base + 4 * t)
+    (hp : m.pc.toNat = base + 4 * i) : Reach code base t m (fun m' => (∀ r, r ≠ 17 → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ m'.fl = m.fl ∧ m'.mem = m.mem) := by
+  have hc : [eLdrLit 17 2] ++ [wBr17] <+: code.drop i := by rw [show eLdrLit 17 2 = wLit17 by decide]; exact hc
+  refine (reach_1 (j := i + 1) (dec_ldrLit (t := 17) (k := 2) (by decide) (by decide)) hp hc (by simp only [exec, A.wz]; exact pc_next hp (by omega))).trans fun m1 hp1 e1 => ?_
+  have r17 : m1.reg 17 = read64 m.mem (m.pc + 8) := by rw [e1]; show upd m.reg 17 _ 17 = _; simp only [upd, if_true]; rfl
+  have r1 : ∀ r, r ≠ 17 → m1.reg r = m.reg r := fun r h => by rw [e1]; show upd m.reg 17 _ r = _; simp only [upd, if_neg h]
+  have r3 : m1.sp = m.sp ∧ m1.fl = m.fl ∧ m1.mem = m.mem := by rw [e1]; exact ⟨rfl, rfl, rfl⟩
+  have f1 := fetch_at hp1 (pre_at (t := [_]) (k := i + 1) 1 hc rfl rfl)
+  have f0 : fetch code base (m1.pc.toNat - 4) = some wLit17 := by
+    rw [show m1.pc.toNat - 4 = m.pc.toNat by omega, fetch_at hp hc]; decide
+  refine ⟨1, { m1 with pc := m1.reg 17 }, ?_, by show (m1.reg 17).toNat = _; rw [r17, hr], r1, r3⟩
+  simp only [run, mstep, f1, f0, show decode wBr17.toNat = none by decide, and_self, if_true]; rfl
+
 end A64proof

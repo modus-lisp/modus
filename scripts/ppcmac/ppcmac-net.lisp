@@ -149,18 +149,6 @@
               (aref row (+ o 3)) 0))
       (setq k (+ k 1) o (+ o 4)))))
 
-(defun %mac-vnc-px= (a b k)
-  (let ((o (* 4 k)))
-    (and (eql (mem-ref (+ a o) :u16) (mem-ref (+ b o) :u16))
-         (eql (mem-ref (+ a o 2) :u16) (mem-ref (+ b o 2) :u16)))))
-
-(defun %mac-vnc-row-diff (a b from to)
-  "(values FIRST LAST+1), the pixels FROM..TO-1 where rows A and B differ, or NIL.  In 16-bit
-   halves: a :U32 read past #x1FFFFFFF is a bignum, and nothing may allocate here."
-  (let ((lo (loop for k from from below to unless (%mac-vnc-px= a b k) return k)))
-    (when lo
-      (values lo (1+ (loop for k from (1- to) downto lo unless (%mac-vnc-px= a b k) return k))))))
-
 (defun %mac-vnc-events ()
   "What the viewer sent, onto the desk's queue: a click or drag is button 1; a key is a press
    and its release (zero-rfbs passes presses only, so a modifier's keysym is dropped -- the
@@ -179,7 +167,7 @@
 
 (defun mac-rfb-screen ()
   "zero-rfbs *SCREEN* for the desk's *FB* (ppcmac-gateway sets it too)."
-  (list :geometry #'%mac-vnc-geometry :fill-row #'%mac-vnc-fill-row :row-diff #'%mac-vnc-row-diff))
+  (list :geometry #'%mac-vnc-geometry :fill-row #'%mac-vnc-fill-row))
 
 (defun %mac-vnc-session (c)
   "Serve viewer C until it goes.  Its updates are this loop's, not RFBS-TICK's: the client's

@@ -369,10 +369,16 @@
       (delay 368640)
       (movi r0 6) (arm32-str buf r0 r4 #x08)                    ; CLKRT: 312.5 kHz
       (mark 2)                                                   ; the card powered
+      (delay 3686)
       (movi r0 0) (arm32-str buf r0 r4 #x0C)                    ; SPI off
       (imm r0 #x1FFF) (arm32-str buf r0 r4 #x28)                ; every interrupt masked
       ;; CMD0 after the 80 initial clocks (CMDAT INIT), no response
       (movi r0 0) (movi r1 0) (movi r2 #x40) (arm32-bl buf cmd)
+      ;; those clocks and the command take 0.41 ms, and until they are over STAT may still show the
+      ;; last command's end: CMD would come back early, and the next command's stop of the clock cut
+      ;; CMD0 off.  So wait it out: 2 ms.  (The marks were wide bands once, slow to draw; with the
+      ;; hairline's, and no waits here, the device's card answered nothing, 2026-12-24.)
+      (delay 7373)
       (mark 3)                                                   ; CMD0
       ;; CMD8 (2.7-3.6 V, pattern #xAA): answered by a version-2 card
       (movi r0 8) (imm r1 #x1AA) (movi r2 1) (arm32-bl buf cmd)
@@ -380,6 +386,7 @@
       (tsti r0 2)                                                ; answered: HCS
       (orri r5 r5 #x40000000 :cond +arm-cc-eq+)
       (mark 4)                                                   ; CMD8
+      (delay 3686)                                               ; 1 ms, as the old marks gave
       ;; ACMD41 until the card is ready (the OCR's top bit)
       (imm r6 20000)
       (movi r7 0)                                                ; any answer to ACMD41 yet
@@ -402,11 +409,13 @@
         (here mute)
         (arm32-ldr buf r0 r11 240) (addi r0 r0 1) (arm32-str buf r0 r11 240)
         (cmpi r0 4) (bc +arm-cc-ls+ power-cycle)
+        (arm32-mov buf r8 r0)                                    ; (FAIL's second row: 5)
         (die 1)                                                  ; never answered, 5 times
         (here ready)
         (andi r3 r3 #x40)                                        ; CCS: block addressing
         (arm32-str buf r3 r11 32))
       (mark 5)                                                   ; ACMD41: ready
+      (delay 3686)
       ;; CMD2 (CID, R2) and CMD3 (the RCA, R6)
       (movi r0 2) (movi r1 0) (movi r2 2) (arm32-bl buf cmd)
       (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 2) (here ok))
@@ -418,6 +427,7 @@
       (arm32-dp-reg buf +arm-dp-orr+ r3 r3 r12 :shift-type +arm-shift-lsl+ :shift-amt 16)
       (arm32-str buf r3 r11 36)
       (mark 6)                                                   ; CMD2, CMD3: the RCA
+      (delay 3686)
       ;; CMD7 (select, R1b), CMD16 (512-byte blocks), then 20 MHz
       (movi r0 7) (arm32-ldr buf r1 r11 36) (movi r2 #x21) (arm32-bl buf cmd)
       (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 13) (here ok))
@@ -425,6 +435,7 @@
       (tsti r0 2) (let ((ok (lbl))) (bc +arm-cc-eq+ ok) (die 14) (here ok))
       (imm r0 #xFFFFFFFF) (arm32-str buf r0 r11 40)             ; no FAT sector cached
       (mark 7)                                                   ; CMD7, CMD16
+      (delay 3686)
       ;; ---- the volume: sector 0, a partition table's first entry or a boot sector itself.
       ;; Read at 10 MHz (CLKRT 1), then slower until it ends #x55AA: on the device, 20 MHz
       ;; (CLKRT 0) timed CMD17 out and read zeros, where 312 kHz had answered every command

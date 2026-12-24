@@ -492,6 +492,16 @@
         :report "Call a function given in its place."
         (return (if (functionp f) f (fdefinition f)))))))
 
+(defun %undefined-call-stub (name)
+  "A function that stands for the undefined NAME in a native tier's call cell
+   (jit-i386-native.lisp and its siblings): called before NAME is defined, it signals
+   UNDEFINED-FUNCTION as %INTERP-UNDEFINED-CALL does, under the name -- the cell held NIL
+   once, and the error said \"The function NIL is undefined\".  One taken as #'NAME calls
+   the definition made since."
+  (lambda (&rest args)
+    (apply (or (%mvm-resolve-runtime-fn name) (%interp-undefined-call (list name) name))
+           args)))
+
 (defun %mvm-rt-cell-store-p-1 (cell name)
   "%MVM-RT-CELL-STORE-P with the stub's cache cell in hand."
   (if (consp cell)

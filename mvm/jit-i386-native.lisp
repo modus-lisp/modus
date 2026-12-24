@@ -164,6 +164,10 @@
   "What a call to NAME reaches now: its function object, or NIL."
   (%mvm-resolve-runtime-fn name))
 
+(defun %n386-cell-fn (name)
+  "What NAME's cell holds: its function, or one that signals NAME undefined."
+  (or (%n386-current-fn name) (%undefined-call-stub name)))
+
 (defun %n386-name-slot (name)
   "The cell of runtime function NAME, made on first use holding its object now."
   (or (gethash name *n386-name-slots*)
@@ -173,7 +177,7 @@
             (dotimes (i n) (setf (svref new i) (svref *n386-consts* i)))
             (setq *n386-consts* new)
             (%n386-root-set new)))
-        (setf (svref *n386-consts* n) (%n386-current-fn name))
+        (setf (svref *n386-consts* n) (%n386-cell-fn name))
         (setq *n386-const-fill* (+ n 1))
         ;; PKG::NAME not there under its own key is what bare NAME is (%MVM-RESOLVE-RUNTIME-FN),
         ;; now or later: %N386-REFRESH of NAME finds this cell too
@@ -190,9 +194,9 @@
   (when (and (boundp (quote *n386-name-slots*)) (hash-table-p *n386-name-slots*))
     (dolist (nm names)
       (let ((slot (gethash nm *n386-name-slots*)))
-        (when slot (setf (svref *n386-consts* slot) (%n386-current-fn nm))))
+        (when slot (setf (svref *n386-consts* slot) (%n386-cell-fn nm))))
       (dolist (q (gethash nm *n386-bare-names*))
-        (setf (svref *n386-consts* (gethash q *n386-name-slots*)) (%n386-current-fn q))))))
+        (setf (svref *n386-consts* (gethash q *n386-name-slots*)) (%n386-cell-fn q))))))
 
 (defun %fn-binding-changed (name)
   "(SETF FDEFINITION) of NAME (mvm/cl-eval.lisp): its cell, if any, holds what a

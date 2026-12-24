@@ -165,12 +165,16 @@
   "What a call to NAME reaches now: its function object, or NIL."
   (%mvm-resolve-runtime-fn name))
 
+(defun %nppc-cell-fn (name)
+  "What NAME's cell holds: its function, or one that signals NAME undefined."
+  (or (%nppc-current-fn name) (%undefined-call-stub name)))
+
 (defun %nppc-name-slot (name)
   "The cell of runtime function NAME, made on first use holding its object now."
   (or (gethash name *nppc-name-slots*)
       (let ((n *nppc-const-fill*))
         (when (>= n (length *nppc-consts*)) (%nppc-grow-consts))
-        (setf (svref *nppc-consts* n) (%nppc-current-fn name))
+        (setf (svref *nppc-consts* n) (%nppc-cell-fn name))
         (setq *nppc-const-fill* (+ n 1))
         ;; PKG::NAME not there under its own key is what bare NAME is (%MVM-RESOLVE-RUNTIME-FN),
         ;; now or later: %NPPC-REFRESH of NAME finds this cell too
@@ -187,9 +191,9 @@
   (when (and (boundp (quote *nppc-name-slots*)) (hash-table-p *nppc-name-slots*))
     (dolist (nm names)
       (let ((slot (gethash nm *nppc-name-slots*)))
-        (when slot (setf (svref *nppc-consts* slot) (%nppc-current-fn nm))))
+        (when slot (setf (svref *nppc-consts* slot) (%nppc-cell-fn nm))))
       (dolist (q (gethash nm *nppc-bare-names*))
-        (setf (svref *nppc-consts* (gethash q *nppc-name-slots*)) (%nppc-current-fn q))))))
+        (setf (svref *nppc-consts* (gethash q *nppc-name-slots*)) (%nppc-cell-fn q))))))
 
 (defun %fn-binding-changed (name)
   "(SETF FDEFINITION) or FMAKUNBOUND of NAME (mvm/cl-eval.lisp): its cell, if any,

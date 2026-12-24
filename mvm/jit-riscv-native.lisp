@@ -121,12 +121,16 @@
   "What a call to NAME reaches now: its function object, or NIL."
   (%mvm-resolve-runtime-fn name))
 
+(defun %nrv-cell-fn (name)
+  "What NAME's cell holds: its function, or one that signals NAME undefined."
+  (or (%nrv-current-fn name) (%undefined-call-stub name)))
+
 (defun %nrv-name-slot (name)
   "The cell of runtime function NAME, made on first use holding its object now."
   (or (gethash name *nrv-name-slots*)
       (let ((n *nrv-const-fill*))
         (when (>= n (length *nrv-consts*)) (%nrv-grow-consts))
-        (setf (svref *nrv-consts* n) (%nrv-current-fn name))
+        (setf (svref *nrv-consts* n) (%nrv-cell-fn name))
         (setq *nrv-const-fill* (+ n 1))
         ;; PKG::NAME not there under its own key is what bare NAME is (%MVM-RESOLVE-RUNTIME-FN),
         ;; now or later: %NRV-REFRESH of NAME finds this cell too
@@ -143,9 +147,9 @@
   (when (and (boundp (quote *nrv-name-slots*)) (hash-table-p *nrv-name-slots*))
     (dolist (nm names)
       (let ((slot (gethash nm *nrv-name-slots*)))
-        (when slot (setf (svref *nrv-consts* slot) (%nrv-current-fn nm))))
+        (when slot (setf (svref *nrv-consts* slot) (%nrv-cell-fn nm))))
       (dolist (q (gethash nm *nrv-bare-names*))
-        (setf (svref *nrv-consts* (gethash q *nrv-name-slots*)) (%nrv-current-fn q))))))
+        (setf (svref *nrv-consts* (gethash q *nrv-name-slots*)) (%nrv-cell-fn q))))))
 
 (defun %fn-binding-changed (name)
   "(SETF FDEFINITION) or FMAKUNBOUND of NAME (mvm/cl-eval.lisp): its cell, if any,

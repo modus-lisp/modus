@@ -381,9 +381,12 @@
 ;;; LZ4 block: sequences of a token (the literals' count in its high nibble, the match's length - 4
 ;;; in its low, 15 meaning more bytes follow, each added, until one is not 255), the literals, then
 ;;; a 16-bit little-endian offset back into what is already decoded; the last sequence literals
-;;; alone (vessel tools/palm/palm-pack.lisp writes them).  The pager's decoder: position-
-;;; independent ARMv4 words, entered with r1 = the destination, r2 = the stream, r3 = its length;
-;;; r1 ends past the output.  Clobbers r2-r5, r7, r12.
+;;; alone (vessel tools/palm/palm-pack.lisp writes them).  An offset past the page's start is into
+;;; THE DICTIONARY, up to 56 KB every page shares: the descriptor's word 6 (+#x18) is where it ends
+;;; in the blob (0: none, no stream has such an offset), and no match runs from it into the page.
+;;; The pager's decoder: position-independent ARMv4 words, entered with r0 = r1 = the destination,
+;;; r2 = the stream, r3 = its length, r6 = the stub's variables; r1 ends past the output.
+;;; Clobbers r2-r5, r7, r12.
 (defun arm32-lz4-decoder-words ()
   (let ((code '()) (labels '()) (fix '()) (pc 0))
     (labels ((emit (x) (push x code) (incf pc 4))
@@ -391,6 +394,7 @@
              (b (cc l) (push (cons pc l) fix) (emit (ash cc 28)))
              (ldrb+ (rt rn) (emit (logior #xE4D00001 (ash rn 16) (ash rt 12))))   ; LDRB rt, [rn], #1
              (strb+ (rt rn) (emit (logior #xE4C00001 (ash rn 16) (ash rt 12))))   ; STRB rt, [rn], #1
+             (ldri (rd rn i) (emit (logior #xE5900000 (ash rn 16) (ash rd 12) i)))
              (add (rd rn rm) (emit (logior #xE0800000 (ash rn 16) (ash rd 12) rm)))
              (addi (rd rn i) (emit (logior #xE2800000 (ash rn 16) (ash rd 12) i)))
              (sub (rd rn rm) (emit (logior #xE0400000 (ash rn 16) (ash rd 12) rm)))
@@ -417,6 +421,10 @@
       (cmp 2 3) (b #x2 'done)                       ; BCS: the stream used up
       (ldrb+ 7 2) (ldrb+ 12 2) (orr-lsl8 7 7 12)    ; the offset
       (sub 7 1 7)                                   ; r7 = the match
+      (cmp 7 0) (b #x2 'here)                       ; BCS: in this page; else it is in the dictionary,
+      (ldri 12 6 140) (ldri 5 12 #x218)             ; which ends as if the page followed it: + the
+      (add 7 7 12) (add 7 7 5) (sub 7 7 0)          ; blob's VA + its end there - the page
+      (here 'here)
       (andi 5 4 15)
       (cmpi 5 15) (b #x1 'mlen) (more 5)
       (here 'mlen)
@@ -709,7 +717,7 @@
                    ;; rest in the FIFO: the UART's flow control (AFE) then holds the radio, as it
                    ;; did when nothing read it.  So whatever the core does -- seconds of TLS
                    ;; arithmetic, a page decoded, a collection -- the radio is read.  FIQ's own
-                   ;; r8-r13 only; any other FIQ goes on to NEXT (the sampler).
+                   ;; r8-r13 only; any other FIQ goes on to NEXT.
                    (let ((top (lbl)) (full (lbl)) (done (lbl)))
                      (imm +arm-r8+ #x0E800000)                          ; the OS timer
                      (arm32-ldr buf +arm-r9+ +arm-r8+ #x14)             ; OSSR
@@ -749,7 +757,23 @@
                      (arm32-str buf +arm-r9+ +arm-r8+ #x0C)             ; OSMR3
                      (arm32-mov-imm buf +arm-r9+ 0 8)
                      (arm32-str buf +arm-r9+ +arm-r8+ #x14)             ; OSSR: M3 cleared
+                     (arm32-ldr buf +arm-r9+ +arm-r8+ #x14)             ; read back: the write has arrived
                      (w #xE25EF004)))                                   ; SUBS pc, lr, #4
+                 (emit-stray-fiq (sampler)
+                   ;; AN FIQ NOBODY ASKED FOR, the sampler off (vars +192 zero): on the real chip the
+                   ;; controller holds the line a moment after OSSR's M3 is cleared, so the ring's FIQ
+                   ;; can come again with nothing to do.  Not the sampler's: it drew over the Palm's
+                   ;; screen and slowed it to a crawl.  The ring's source alone is left unmasked, so
+                   ;; that some other one, still asserted, cannot come for ever.  FIQ's r8-r13 only.
+                   (imm +arm-r8+ (+ +arm32-cl-vars-va+ 192))
+                   (arm32-ldr buf +arm-r8+ +arm-r8+ 0)
+                   (arm32-cmp-imm buf +arm-r8+ 0 0)
+                   (bc +arm-cc-ne+ sampler)
+                   (imm +arm-r8+ #x0E900000)                            ; the interrupt controller
+                   (imm +arm-r9+ #x20000000)                            ; timer match 3
+                   (arm32-str buf +arm-r9+ +arm-r8+ 4)                  ; ICMR
+                   (arm32-ldr buf +arm-r9+ +arm-r8+ 4)
+                   (w #xE25EF004))                                      ; SUBS pc, lr, #4
                  (emit-sampler ()
                    ;; THE SAMPLER (FIQ: OS timer match 2, routed to FIQ, armed from Lisp with vars
                    ;; +192 set, which has the pager return with FIQ unmasked): the interrupted pc
@@ -1135,8 +1159,10 @@
                   do (here l)
                      (if (and fb (= k 7))
                          (if rx
-                             (let ((smp (lbl)))
-                               (emit-rx-drain smp)
+                             (let ((stray (lbl)) (smp (lbl)))
+                               (emit-rx-drain stray)
+                               (here stray)
+                               (emit-stray-fiq smp)
                                (here smp)
                                (emit-sampler))
                              (emit-sampler))

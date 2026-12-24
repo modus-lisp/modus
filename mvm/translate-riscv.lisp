@@ -3944,9 +3944,36 @@
                  (rv-emit-addi buf +rv-s7+ +rv-s7+ step)
                  (jmp-back top)
                  (here out)))
+             (size-rule (subtag-reg count-reg out-reg)
+               ;; OUT = the object's bytes, 16-aligned.  A header word, then COUNT 4-byte lanes
+               ;; (packed singles #x12), COUNT bytes (#x11) or COUNT words (everything else); and,
+               ;; RV64 only, the packed (unsigned-byte 32) #x17 and double #x18 vectors, whose lanes
+               ;; start at 16 on every 64-bit target (compiled code names the offset), so 16 bytes
+               ;; and then the lanes.  The allocators must agree: %MAKE-U32-VECTOR and
+               ;; %MAKE-F64-VECTOR in build-riscv64-cli.lisp.  Clobbers t3; OUT-REG may be
+               ;; COUNT-REG, not SUBTAG-REG.
+               (let ((ends nil))
+                 (flet ((rule (subtag shift header)
+                          (rv-emit-addi buf +rv-t3+ +rv-x0+ subtag)
+                          (let ((not-it (fwd #'rv-emit-bne subtag-reg +rv-t3+)))
+                            (rv-emit-slli buf out-reg count-reg shift)
+                            (rv-emit-addi buf out-reg out-reg header)
+                            (push (jmp-fwd) ends)
+                            (here not-it))))
+                   (rule #x12 2 w)
+                   (rule #x11 0 w)
+                   (when *riscv-64-bit*
+                     (rule #x17 2 16)
+                     (rule #x18 3 16)))
+                 (rv-emit-addi buf out-reg count-reg 1)
+                 (rv-emit-slli buf out-reg out-reg wsh)
+                 (dolist (pos ends) (rv-patch-jal-here buf pos))
+                 (rv-emit-addi buf out-reg out-reg 15)
+                 (rv-emit-andi buf out-reg out-reg -16)))
              (leaf-branches (subtag-reg target-list-cell)
                ;; beq subtag, <leaf>, SKIP -- positions pushed for patching
-               (dolist (st '(#x10 #x11 #x12 #x14 #x16 #x60 #x64 #x65 #x66))
+               (dolist (st '(#x10 #x11 #x12 #x14 #x16 #x17 #x18
+                              #x60 #x64 #x65 #x66))
                  (rv-emit-addi buf +rv-t3+ +rv-x0+ st)
                  (push (fwd #'rv-emit-beq subtag-reg +rv-t3+)
                        (car target-list-cell)))))
@@ -4001,26 +4028,7 @@
         (rv-emit-load-word buf +rv-t0+ +rv-a5+ 0)          ; header
         (rv-emit-srli buf +rv-a7+ +rv-t0+ 8)               ; count
         (rv-emit-andi buf +rv-a4+ +rv-t0+ #xFF)            ; subtag
-        ;; size -> t4 : byte vector = count + w, f32 vector = 4*count + w,
-        ;; else (count+1)*w; align 16.  (#x12 used to take the WORD rule:
-        ;; exact on RV32, double on RV64 -- and alloc-f32 must agree with it.)
-        (rv-emit-addi buf +rv-t3+ +rv-x0+ #x12)
-        (let ((not-f32 (fwd #'rv-emit-bne +rv-a4+ +rv-t3+)))
-          (rv-emit-slli buf +rv-t4+ +rv-a7+ 2)
-          (rv-emit-addi buf +rv-t4+ +rv-t4+ w)
-          (let ((al-f32 (jmp-fwd)))
-            (here not-f32)
-            (rv-emit-addi buf +rv-t3+ +rv-x0+ #x11)
-            (let ((words (fwd #'rv-emit-bne +rv-a4+ +rv-t3+)))
-              (rv-emit-addi buf +rv-t4+ +rv-a7+ w)
-              (let ((al (jmp-fwd)))
-                (here words)
-                (rv-emit-addi buf +rv-t4+ +rv-a7+ 1)
-                (rv-emit-slli buf +rv-t4+ +rv-t4+ wsh)
-                (rv-patch-jal-here buf al)))
-            (rv-patch-jal-here buf al-f32)))
-        (rv-emit-addi buf +rv-t4+ +rv-t4+ 15)
-        (rv-emit-andi buf +rv-t4+ +rv-t4+ -16)
+        (size-rule +rv-a4+ +rv-a7+ +rv-t4+)
         ;; next object start kept in s7? no -- s7 is the slot cursor; use a3
         (rv-emit-add buf +rv-a3+ +rv-a5+ +rv-t4+)
         (let ((skips (list nil)))
@@ -4146,24 +4154,7 @@
           ;; -- object: header in t5 --
           (rv-emit-srli buf +rv-a1+ +rv-t5+ 8)
           (rv-emit-andi buf +rv-a2+ +rv-t5+ #xFF)
-          ;; size rule: see the scan's -- #x12 is 4*count + w
-          (rv-emit-addi buf +rv-t3+ +rv-x0+ #x12)
-          (let ((not-f32 (fwd #'rv-emit-bne +rv-a2+ +rv-t3+)))
-            (rv-emit-slli buf +rv-a1+ +rv-a1+ 2)
-            (rv-emit-addi buf +rv-a1+ +rv-a1+ w)
-            (let ((al-f32 (jmp-fwd)))
-              (here not-f32)
-              (rv-emit-addi buf +rv-t3+ +rv-x0+ #x11)
-              (let ((words (fwd #'rv-emit-bne +rv-a2+ +rv-t3+)))
-                (rv-emit-addi buf +rv-a1+ +rv-a1+ w)
-                (let ((al (jmp-fwd)))
-                  (here words)
-                  (rv-emit-addi buf +rv-a1+ +rv-a1+ 1)
-                  (rv-emit-slli buf +rv-a1+ +rv-a1+ wsh)
-                  (rv-patch-jal-here buf al)))
-              (rv-patch-jal-here buf al-f32)))
-          (rv-emit-addi buf +rv-a1+ +rv-a1+ 15)
-          (rv-emit-andi buf +rv-a1+ +rv-a1+ -16)           ; size
+          (size-rule +rv-a2+ +rv-a1+ +rv-a1+)
           ;; gates: a "header" whose object cannot lie inside from-space is not
           ;; an object (a false conservative root) -- leave the slot alone.
           (rv-emit-add buf +rv-t3+ +rv-t4+ +rv-a1+)

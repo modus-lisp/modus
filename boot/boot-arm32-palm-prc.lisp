@@ -173,6 +173,9 @@
         (here same))
       (band 3 #x07E0 nil)
       (arm32-ldr buf r8 +arm-sp+ 0)                                   ; r8: the screen, physical
+      (arm32-ldr buf r7 +arm-sp+ 4)                                   ; r7: what PilotMain's :AUTO saw
+      (let ((none (lbl)))
+        (cmpi r7 0) (bc +arm-cc-eq+ none) (arm32-ldr buf r7 r7 80) (here none))
       (arm32-bx buf r10)
       ;; ---- the error return ----
       (here out)
@@ -235,6 +238,7 @@
       (dolist (a '(#x40E00048 #x40E0004C #x40E00050))
         (imm r1 a) (arm32-ldr buf r0 r1 0) (arm32-str buf r0 r1 0))   ; ... and what it saw
       (out32 #x40600000 0)                                            ; UDCCR: USB off
+      (imm r1 #x40F00008) (arm32-str buf r7 r1 0)                     ; PSPR: kept for Modus to read
       (band 5 #x001F t)
       ;; CKEN is left alone.  Cocoboot's later source masks it with #x580200 (PXA27x bits): on the
       ;; PXA255 that stops the LCD's clock and the backlight's PWM, and the device went dark with no
@@ -275,8 +279,10 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
              (code4 (s) (reduce (lambda (a c) (logior (ash a 8) (char-code c))) s :initial-value 0)))
       ;; the frame: appInfoP -4, prevGlobals -8, globals -12, dbID -16, cardNo -18, result -24,
       ;; the screen's bits -28, the resource's handle -32, a SysNotifyParamType -52 (18 bytes),
-      ;; a volume iterator -56, a volume's reference -58
-      (w #x4E56 #xFFC4)                       ; link a6,#-60
+      ;; a volume iterator -56, a volume's reference -58, an EventType -84 (24 bytes), the ticks at
+      ;; :AUTO -88, the last VFS error -90, a volume seen -92, what :AUTO saw -96
+      (w #x4E56 #xFFA0)                       ; link a6,#-96
+      (w #x42AE #xFFA0)                       ; clr.l -96(a6)
       (w #x42AE #xFFE8)                       ; clr.l -24(a6)
       (w #x42AE #xFFE4)                       ; clr.l -28(a6)
       (w #x486E #xFFF4 #x486E #xFFF8 #x486E #xFFFC)   ; pea globals, prevGlobals, appInfoP
@@ -289,7 +295,8 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (branch #x6700 :takeover)               ; sysAppLaunchCmdNormalLaunch (0)
       (when autostart
         (w #x0C40 5) (branch #x6700 :reset)   ; sysAppLaunchCmdSystemReset
-        (w #x0C40 51) (branch #x6700 :notify)) ; sysAppLaunchCmdNotify
+        (w #x0C40 51) (branch #x6700 :notify)  ; sysAppLaunchCmdNotify
+        (w #x0C40 #x8001) (branch #x6700 :auto)) ; our own (sysAppLaunchCmdCustomBase + 1), from :SWITCH
       (branch #x6000 :exit)
       ;; at a reset: register for the end of it
       (here :reset)
@@ -335,23 +342,47 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (trap #xA356)                           ; SysNotifyBroadcastDeferred
       (w #x5C8F)                              ; addq.l #6,sp
       (branch #x6000 :exit)
-      ;; our own, from the event loop: this application asked for as the next one -- a normal
-      ;; launch, as a tap in the Launcher
-      ;; -- unless Modus left its mark: "Back to Palm OS" was asked for, so Palm OS stays, once
+      ;; our own, from the event loop: this application asked for as the next one, by its own launch
+      ;; code, :AUTO
       (here :switch)
-      (branch #x6100 :marked)                 ; bsr
-      (w #x4A40)                              ; tst.w d0
-      (branch #x6600 :exit)
       (w #x486E #xFFF0 #x486E #xFFEE)         ; pea dbID; pea cardNo
       (trap #xA0AC)                           ; SysCurAppDatabase(&cardNo, &dbID)
       (w #x508F)                              ; addq.l #8,sp
       (w #x42A7)                              ; clr.l -(sp): cmdPBP
-      (w #x4267)                              ; clr.w -(sp): sysAppLaunchCmdNormalLaunch
+      (w #x3F3C #x8001)                       ; move.w #$8001,-(sp): :AUTO
       (w #x2F2E #xFFF0)                       ; move.l dbID,-(sp)
       (w #x3F2E #xFFEE)                       ; move.w cardNo,-(sp)
       (trap #xA0A7)                           ; SysUIAppSwitch
       (w #x4FEF 12)                           ; lea 12(sp),sp
       (branch #x6000 :exit)
+      ;; started by itself after a reset: did Modus leave its mark ("Back to Palm OS")?  Then Palm OS
+      ;; stays, this once.  The card is mounted from the running application's event loop, after the
+      ;; reset's end (looked for in the notification, the mark was not seen, on the device): so
+      ;; events are handled here until there is a volume, 3 s at most
+      (when autostart
+        (here :auto)
+        (trap #xA0F7) (w #x2D40 #xFFA8)       ; TimGetTicks -> -88(a6)
+        (here :poll)
+        (branch #x6100 :marked)               ; bsr
+        (w #x4A40)                            ; tst.w d0
+        (branch #x6B00 :go)                   ; bmi: a volume, no mark
+        (branch #x6600 :exit)                 ; the mark: Palm OS stays
+        (trap #xA0F7) (w #x90AE #xFFA8)       ; TimGetTicks; sub.l -88(a6),d0
+        (w #x0C80 0 300)                      ; cmpi.l #300,d0
+        (branch #x6400 :go)                   ; bcc: no card
+        (w #x2F3C 0 10 #x486E #xFFAC)         ; move.l #10,-(sp); pea -84(a6)
+        (trap #xA11D) (w #x508F)              ; EvtGetEvent(&event, 10 ticks); addq.l #8,sp
+        (w #x0C6E 22 #xFFAC)                  ; cmpi.w #appStopEvent,-84(a6)
+        (branch #x6700 :exit)                 ; another application is wanted
+        (w #x486E #xFFAC)                     ; pea -84(a6)
+        (trap #xA0A9) (w #x588F)              ; SysHandleEvent(&event); addq.l #4,sp
+        (branch #x6000 :poll)
+        ;; what was seen, for Modus to read in PSPR (its bytes the other way round): $8000 + the
+        ;; ticks waited, the last VFS error
+        (here :go)
+        (trap #xA0F7) (w #x90AE #xFFA8)       ; TimGetTicks; sub.l -88(a6),d0
+        (w #x0040 #x8000 #x4840)              ; ori.w #$8000,d0; swap d0
+        (w #x302E #xFFA6 #x2D40 #xFFA0))      ; move.w -90(a6),d0; move.l d0,-96(a6)
       ;; take over: a click, the screen's bits, the ARM resource, locked, called
       (here :takeover)
       (w #x3F3C 6)                            ; move.w #sndConfirmation,-(sp)
@@ -364,6 +395,7 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (w #x2008) (branch #x6700 :noscreen)
       (w #x2F08) (trap #xA376) (w #x588F)     ; BmpGetBits(that)
       (w #x2D48 #xFFE4)                       ; move.l a0,-28(a6)
+      (w #x216E #xFFA0 80)                    ; move.l -96(a6),80(a0): between the stub's pieces
       (here :noscreen)
       (w #x3F3C 1)                            ; move.w #1,-(sp)
       (w #x2F3C) (l32 (code4 "armc"))         ; move.l #'armc',-(sp)
@@ -394,28 +426,27 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (w #x202E #xFFE8)                       ; move.l -24(a6),d0
       (here :ret)
       (w #x4E5E #x4E75)                       ; unlk a6; rts
-      ;; :MARKED -- the mark file deleted from each volume in turn: d0 = 1 once one had it, else 0
-      ;; (no card, a card not mounted, no such file, a locked card: Modus starts, as without a mark)
+      ;; :MARKED -- the mark file deleted from each volume in turn: d0 = 1 once one had it, -1 if none
+      ;; did (or it could not be deleted: a locked card), 0 if there is no volume
       (when autostart
         (here :marked)
-        (w #x42AE #xFFC8)                     ; clr.l -56(a6): vfsIteratorStart
+        (w #x42AE #xFFC8 #x426E #xFFA4)       ; clr.l -56(a6): vfsIteratorStart; clr.w -92(a6)
         (here :volume)
         (w #x0CAE #xFFFF #xFFFF #xFFC8)       ; cmpi.l #vfsIteratorStop,-56(a6)
         (branch #x6700 :unmarked)
         (w #x486E #xFFC8 #x486E #xFFC6)       ; pea -56(a6); pea -58(a6)
         (w #x741B) (trap #xA348)              ; moveq #27,d2: VFSVolumeEnumerate(&volume, &iterator)
-        (w #x508F)                            ; addq.l #8,sp
-        (w #x4A40)                            ; tst.w d0
+        (w #x508F #x3D40 #xFFA6)              ; addq.l #8,sp; move.w d0,-90(a6)
         (branch #x6600 :unmarked)             ; no (more) volumes
+        (w #x3D7C 1 #xFFA4)                   ; move.w #1,-92(a6)
         (branch #x487A :mark-path)            ; pea :mark-path(pc)
         (w #x3F2E #xFFC6)                     ; move.w -58(a6),-(sp)
         (w #x7408) (trap #xA348)              ; moveq #8,d2: VFSFileDelete(volume, path)
-        (w #x5C8F)                            ; addq.l #6,sp
-        (w #x4A40)                            ; tst.w d0
+        (w #x5C8F #x3D40 #xFFA6)              ; addq.l #6,sp; move.w d0,-90(a6)
         (branch #x6600 :volume)               ; not there: the next
         (w #x7001 #x4E75)                     ; moveq #1,d0; rts
         (here :unmarked)
-        (w #x7000 #x4E75)                     ; moveq #0,d0; rts
+        (w #x302E #xFFA4 #x4440 #x4E75)       ; move.w -92(a6),d0; neg.w d0; rts
         (here :mark-path)
         (loop for (a b) on (append (map 'list #'char-code +palm-prc-mark+) '(0 0)) by #'cddr
               while b do (w (logior (ash a 8) b)))))

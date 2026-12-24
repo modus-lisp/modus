@@ -115,8 +115,8 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
     · exact ⟨_, cX (.off _) trivial h1, .inr ⟨a, r, M, b, c, M1, rfl, lvs, fun _ h => absurd h he⟩⟩
 
 /-- The middle, as it is here: straight to the end, NIL the result. -/
-theorem co_mid : MidOk (S gc) prog false true 0x10000 := by
-  intro κ s A K va u _ E _ _ B w0 hm _
+theorem co_mid : MidOk (S gc) prog false true 0x10000 0 := by
+  intro κ s A K va u _ E _ _ B w0 _ _ hm _
   obtain ⟨⟨-, -, -, q⟩, -, -⟩ := id E
   obtain ⟨q1, q2⟩ := q rfl
   have hF : prog.fn coEntry = some coF := rfl

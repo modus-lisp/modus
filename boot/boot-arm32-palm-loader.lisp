@@ -141,7 +141,7 @@
          (puts (mvm-make-label)) (name (mvm-make-label))
          (msg-hello (mvm-make-label)) (msg-load (mvm-make-label)) (msg-go (mvm-make-label))
          (msg-fail (mvm-make-label)) (colours (mvm-make-label))
-         (mark-sub (mvm-make-label)) (bits-sub (mvm-make-label))
+         (mark-sub (mvm-make-label)) (power-cycle (mvm-make-label)) (bits-sub (mvm-make-label))
          (fill-sub (mvm-make-label)) (rects-sub (mvm-make-label)) (progress-sub (mvm-make-label))
          (msg-old (mvm-make-label)) (hint-text (mvm-make-label)) (old-text (mvm-make-label)) (blank-rects (mvm-make-label))
          (find-image (mvm-make-label)) (other-image (mvm-make-label))
@@ -347,10 +347,25 @@
       (arm32-ldr buf r0 r5 #x68)                                 ; GAFR1_U: GPIO55 a GPIO
       (dpi +arm-dp-bic+ r0 r0 #xC000) (arm32-str buf r0 r5 #x68)
       (arm32-ldr buf r0 r5 #x10) (orri r0 r0 #x800000) (arm32-str buf r0 r5 #x10) ; GPDR1: 55 out
+      (here power-cycle)
       (clock-off)
+      (imm r5 #x40E00000)
       (imm r0 #x800000) (arm32-str buf r0 r5 #x28)               ; GPCR1: power off
       (delay 368640)
-      (imm r5 #x40E00000) (imm r0 #x800000) (arm32-str buf r0 r5 #x1C) ; GPSR1: power on
+      ;; A CARD THAT ANSWERS NOTHING gets the power cut again, for longer (vars 240: which time,
+      ;; half a second more each).  Palm OS using the card just before us leaves it powered and its
+      ;; lines driven; 100 ms off did not reset it then (the device, 2026-12-24).  Its clock and
+      ;; select pins are held low meanwhile, not to feed it
+      (let ((first (lbl)) (more (lbl)))
+        (arm32-ldr buf r6 r11 240) (cmpi r6 0) (bc +arm-cc-eq+ first)
+        (movi r0 #x140) (arm32-str buf r0 r5 #x24)               ; GPCR0: 6, 8 low
+        (arm32-ldr buf r0 r5 #x54) (dpi +arm-dp-bic+ r0 r0 #x33000) (arm32-str buf r0 r5 #x54)
+        (here more)
+        (delay 1843200)
+        (subs r6 r6 1) (bc +arm-cc-ne+ more)
+        (arm32-ldr buf r0 r5 #x54) (orri r0 r0 #x11000) (arm32-str buf r0 r5 #x54)   ; the MMC unit's
+        (here first))
+      (imm r0 #x800000) (arm32-str buf r0 r5 #x1C)               ; GPSR1: power on
       (delay 368640)
       (movi r0 6) (arm32-str buf r0 r4 #x08)                    ; CLKRT: 312.5 kHz
       (mark 2)                                                   ; the card powered
@@ -377,11 +392,17 @@
         (tsti r3 #x80)
         (bc +arm-cc-ne+ ready)
         (subs r6 r6 1)
+        (let ((some (lbl)))                                      ; not one answer in 500 (0.5 s):
+          (cmpi r7 0) (bc +arm-cc-ne+ some)                      ; a card answers CMD55 even when busy
+          (imm r3 19500) (arm32-cmp buf r6 r3) (bc +arm-cc-cc+ mute)
+          (here some))
+        (cmpi r6 0)
         (bc +arm-cc-ne+ top)
-        (cmpi r7 0) (bc +arm-cc-eq+ mute)
         (die 12)                                                 ; answered, never ready
         (here mute)
-        (die 1)                                                  ; never answered
+        (arm32-ldr buf r0 r11 240) (addi r0 r0 1) (arm32-str buf r0 r11 240)
+        (cmpi r0 4) (bc +arm-cc-ls+ power-cycle)
+        (die 1)                                                  ; never answered, 5 times
         (here ready)
         (andi r3 r3 #x40)                                        ; CCS: block addressing
         (arm32-str buf r3 r11 32))

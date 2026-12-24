@@ -352,10 +352,6 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (branch #x6000 :exit)
       ;; take over: a click, the screen's bits, the ARM resource, locked, called
       (here :takeover)
-      (when autostart                         ; the card not mounted yet at :SWITCH: the mark seen here
-        (branch #x6100 :marked)
-        (w #x4A40)
-        (branch #x6600 :exit))
       (w #x3F3C 6)                            ; move.w #sndConfirmation,-(sp)
       (trap #xA234)                           ; SndPlaySystemSound
       (w #x548F)                              ; addq.l #2,sp

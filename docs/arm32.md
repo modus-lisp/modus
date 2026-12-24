@@ -130,7 +130,7 @@ Forms typed at the REPL that build no closures are still interpreted: a typed 10
 | `kindle` | i.MX6SLL (Cortex-A9) | Kindle Paperwhite 4; no SDIV; GPT clock, GIC, EPDC |
 | `kindle-kt3` | i.MX6SL (Cortex-A9) | Kindle 8th gen, 600 × 800 |
 | `kindle-sabrelite` | i.MX6Q (Cortex-A9) | QEMU sabrelite, the Kindles' simulator: booted as Linux is (`-kernel`, `-dtb`) |
-| `palmte2` | PXA255 (XScale), v5, soft float | Palm Tungsten E2: 320 × 320 RGB565 LCD, FFUART, OS timer + RTC; simulated by QEMU's `tosa` (64 MB). glass.wm runs from a lean boot payload (vessel `tools/iphone/iphone-payload.py --lean`); vessel `kernel/palm/` |
+| `palmte2` | PXA255 (XScale), v5, soft float | Palm Tungsten E2: 320 × 320 RGB565 LCD, FFUART, OS timer + RTC; 16 MB, started from Palm OS by `boot-arm32-palm-prc.lisp` on tested models only; its own QEMU machine is a patch in vessel. Building, testing, other models: vessel `tools/palm/README.md`; vessel `kernel/palm/` |
 
 The hosted Kindle desk is in vessel `host/kindle/`; the bare one is in vessel
 `kernel/kindle/` and `tools/kindle/`. Both builds turn the native tier on by default.

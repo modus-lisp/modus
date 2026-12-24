@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""release-verify.py DIR NAME -- check a modus release's attestations.
+
+DIR is the release as downloaded (the programs, and attest/); NAME is which release you mean, e.g.
+20261224.  Run it from a modus checkout (scripts/release-verify.sh), not from the release.
+
+WHAT IS TRUSTED is this checkout: scripts/release-pins.txt names the builder's launch MEASUREMENT, the
+release archive's hash H, the chip, AMD's root key, the oldest firmware, and what is revoked.  So this
+is as good as your copy of the checkout.  To need less trust, remake H from git
+(scripts/make-release-archive.py) and the measurement from source (scripts/ddc-builder.sh).
+
+DIR IS HOSTILE.  Nothing in it is an anchor.  No name found in it is given to another program or
+printed raw; which files are read comes from the pins, not from a listing; each is a regular file (no
+symlinks), read once, and what is checked is what was read.
+
+A release with no line in the pins yet: H=HEX MEASUREMENT=HEX release-verify.sh DIR -  (also CHIP_ID=,
+MIN_TCB=).  Take them from your own builds, not from DIR.
+
+For every target: the program's hash and size are the ones in its manifest; the manifest is exactly the
+builder's format, says `result ok' and names the target and H; the report's REPORT_DATA is the
+manifest's SHA-512, its HOST_DATA is H, its MEASUREMENT the builder's; policy, platform, VMPL, chip and
+TCB are as pinned; and it is signed by that chip's VCEK, which chains to AMD's pinned root and is not
+revoked (test/snp/verify-report.py).  With sev-snp-measure installed, stage0.rom is measured too.
+Needs python3 with `cryptography', and the network for AMD's certificates and revocation list."""
+import hashlib, os, re, shutil, stat, subprocess, sys, tempfile, urllib.request
+HERE = os.path.dirname(os.path.realpath(__file__))
+PINS = os.path.join(HERE, 'release-pins.txt')
+REPORT = os.path.join(HERE, '..', 'test', 'snp', 'verify-report.py')
+try: import cryptography
+except ImportError: sys.exit("this needs python3's `cryptography' package")
+KDS = 'https://kdsintf.amd.com/vcek/v1/Milan/'
+CAP = 1 << 30
+fails = 0
+
+class Bad(Exception): pass
+
+def fail(what):
+    global fails; fails += 1; print('FAIL', what)
+
+def pins():
+    p = {'release': {}}
+    for l in open(PINS):
+        f = l.split()
+        if not f or f[0].startswith('#'): continue
+        if f[0] == 'release': p['release'][f[1]] = f[2:]
+        elif f[0] not in ('builder', 'revoked'): p[f[0]] = f[1:]
+    for k in ('chip', 'min-tcb', 'ark', 'targets', 'policy', 'platform-bits'):
+        if k not in p: sys.exit('%s has no %s line' % (PINS, k))
+    return p
+
+def read(root, *parts):
+    """The bytes of a regular file under ROOT; no component below ROOT may be a symlink."""
+    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            try: new = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | (0 if last else os.O_DIRECTORY), dir_fd=fd)
+            except OSError as e: raise Bad('%s: %s' % ('/'.join(parts), e.strerror))
+            os.close(fd); fd = new
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode): raise Bad('%s is not a regular file' % '/'.join(parts))
+        if st.st_size > CAP: raise Bad('%s is too large' % '/'.join(parts))
+        with os.fdopen(os.dup(fd), 'rb') as f: return f.read(CAP + 1)
+    finally: os.close(fd)
+
+LINE = r'modus-attested-build 2\nbuilder [^\n]+\ninputs (\d+) sha256:([0-9a-f]{64})\nhost-data ([0-9a-f]{64})\n' \
+       r'target ([^\n]+)\nscript [^\n]+\n(?:env [^\n]+\n)*output /out/([A-Za-z0-9][A-Za-z0-9._-]*) (\d+) sha256:([0-9a-f]{64})\n' \
+       r'result ok\nend\n'
+
+def program(root, t, h, archive_size, meas, p, env, tmp):
+    """Check target T; returns its program's name."""
+    raw = read(root, 'attest', t, 'manifest.txt')
+    m = re.fullmatch(LINE, raw.decode('ascii', 'replace'))
+    if not m: raise Bad('the manifest is not a successful build in the expected format')
+    size, ih, hd, target, name, osize, want = m.groups()
+    if (ih, hd, int(size)) != (h, h, archive_size): raise Bad("the manifest's inputs are not release.tar")
+    if target != t: raise Bad('the manifest names another target')
+    data = read(root, name)
+    if len(data) != int(osize) or hashlib.sha256(data).hexdigest() != want: raise Bad('%s is not the file in the manifest' % name)
+    rep = os.path.join(tmp, 'report.bin'); open(rep, 'wb').write(read(root, 'attest', t, 'report.bin'))
+    r = subprocess.run([sys.executable, REPORT, rep, '--vcek', os.path.join(tmp, 'vcek.pem'),
+                        '--chain', os.path.join(tmp, 'amd.pem'), '--crl', os.path.join(tmp, 'crl.der'),
+                        '--ark-sha256', p['ark'][0], '--measurement', meas, '--host-data', h,
+                        '--report-data', hashlib.sha512(raw).hexdigest(), '--policy', p['policy'][0],
+                        '--platform-bits', p['platform-bits'][0], '--min-tcb', env('MIN_TCB', p['min-tcb'][0]),
+                        '--chip-id', env('CHIP_ID', p['chip'][0])], capture_output=True, text=True, errors='replace')
+    if r.returncode != 0 or not r.stdout.endswith('VERDICT PASS\n'):
+        raise Bad('the report\n' + ''.join('    %s\n' % ascii(l)[1:-1] for l in (r.stdout + r.stderr).splitlines()))
+    return name
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] in ('-h', '--help'):
+        sys.exit('usage: release-verify.sh DIR NAME   (NAME a release in scripts/release-pins.txt)')
+    root, name = os.path.realpath(sys.argv[1]), sys.argv[2]
+    if not os.path.isdir(root): sys.exit('no directory %s' % ascii(sys.argv[1]))
+    p = pins(); env = lambda k, d=None: os.environ.get(k) or d
+    if name == '-': h, meas = env('H'), env('MEASUREMENT')
+    elif name in p['release']: h, meas = p['release'][name]
+    else: print('no release %s in %s (is the checkout current? was it withdrawn?)' % (ascii(name), PINS)); sys.exit(1)
+    if not re.fullmatch('[0-9a-f]{64}', h or '') or not re.fullmatch('[0-9a-f]{96}', meas or ''):
+        sys.exit('with NAME -, set H (64 hex digits) and MEASUREMENT (96)')
+    try: archive = read(root, 'attest', 'release.tar')
+    except Bad as e: fail(e); print('FAIL'); sys.exit(1)
+    if hashlib.sha256(archive).hexdigest() != h:
+        fail('release.tar is not H %s: this is not the release you named, so nothing else was read' % h); sys.exit(1)
+    print('ok   release.tar is H', h); n = len(archive); del archive
+    with tempfile.TemporaryDirectory() as tmp:
+        for u, f in (('cert_chain', 'amd.pem'), ('crl', 'crl.der')):
+            for k in range(5):
+                try: d = urllib.request.urlopen(KDS + u, timeout=60).read(1 << 20); break
+                except Exception as e: err = e
+            else: print('cannot fetch %s%s: %s' % (KDS, u, err)); sys.exit(2)
+            open(os.path.join(tmp, f), 'wb').write(d)
+        try:
+            open(os.path.join(tmp, 'vcek.pem'), 'wb').write(read(root, 'attest', 'vcek.pem'))
+            if shutil.which('sev-snp-measure'):
+                rom = os.path.join(tmp, 'stage0.rom'); open(rom, 'wb').write(read(root, 'attest', 'stage0.rom'))
+                got = subprocess.run(['sev-snp-measure', '--mode', 'snp', '--vcpus', '1', '--vcpu-type', 'EPYC-Milan',
+                                      '--ovmf', rom], capture_output=True, text=True).stdout.strip()
+                if got == meas: print('ok   stage0.rom measures to', meas)
+                else: fail('stage0.rom does not measure to ' + meas)
+            else: print('note: no sev-snp-measure here, so stage0.rom is not checked (the reports are)')
+        except Bad as e: fail(e)
+        seen = set()
+        for t in p['targets']:
+            try:
+                f = program(root, t, h, n, meas, p, env, tmp)
+                if f in seen: raise Bad('%s is named by two targets' % f)
+                seen.add(f); print('ok  ', f)
+            except Bad as e: fail('%s: %s' % (t, e))
+    # nothing beside the programs but these; and in attest/ no manifest of a target we do not know
+    for e in sorted(os.listdir(root)):
+        if e not in seen and e not in ('attest', 'RELEASE.md', 'SHA256SUMS'):
+            fail('%s: no attested manifest names it' % ascii(e))
+    for e in sorted(os.listdir(os.path.join(root, 'attest'))):
+        if e not in p['targets'] and os.path.lexists(os.path.join(root, 'attest', e, 'manifest.txt')):
+            fail('attest/%s: a target the pins do not name' % ascii(e))
+    if fails or not seen: print('FAIL'); sys.exit(1)
+    print('Not checked: RELEASE.md, SHA256SUMS, and in attest/ everything but release.tar, stage0.rom, vcek.pem and')
+    print("each target's manifest.txt and report.bin.")
+    print('PASS: %d programs, release %s' % (len(seen), name))
+main()

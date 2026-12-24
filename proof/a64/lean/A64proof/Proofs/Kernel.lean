@@ -170,16 +170,6 @@ theorem GoesK.tpw {O : UInt64 → Prop} {fs : UInt64} {w : List Ev} {m : A} {l :
     GoesK κ code base m l (fun m' l' => Q m' l' ∧ ∀ w', LogOkA O w' l' → m'.tp = tpW κ fs w') :=
   (h.tpl (ht.trans (tpL_eq hl).symm)).mono fun _ _ ⟨a, b⟩ => ⟨a, fun _ hl => b.trans (tpL_eq hl)⟩
 
-theorem fetch_at {i : Nat} {m : A} {w : UInt32} {c : List UInt32} (hp : m.pc.toNat = base + 4 * i) (hc : (w :: c) <+: code.drop i) :
-    fetch code base m.pc.toNat = some w := by
-  have hw : code[i]? = some w := by
-    obtain ⟨t, ht⟩ := hc
-    have := congrArg (·[0]?) ht
-    simp only [List.cons_append, List.getElem?_cons_zero, List.getElem?_drop, Nat.add_zero] at this
-    exact this.symm
-  unfold fetch; rw [if_pos (by omega)]
-  rw [show (m.pc.toNat - base) / 4 = i by omega]; exact hw
-
 theorem dec_svc : decode wSvc.toNat = none := by decide
 
 /-- One system call. -/

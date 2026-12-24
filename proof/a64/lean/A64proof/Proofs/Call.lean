@@ -817,21 +817,33 @@ theorem Here.last {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K : Nat
 theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Act} {K : Nat → Bool} {R : End}
     (h : Runs E P f pc z B K R) : Good code base E P adr cch f pc z B K R := by
   induction h with
-  | op hf hfit hi hc hst _ ih =>
+  | op hf hfit hi hc hst hlet _ ih =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     letI := Loc.of _ hn
     have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi hc.cov
-    exact Here.on ((op_ok (hI) (hP.end_low hN) hA hc hst hm).tq.mono fun m' ⟨hA', h1⟩ => H.to hA' h1) hN (hP.low _ _)
+    exact Here.on ((op_ok (hI) (hP.end_low hN) hA hc hst (by rw [ht0]; exact hlet) hm).tq.mono fun m' ⟨hA', h1⟩ => H.to hA' h1) hN (hP.low _ _)
       fun m' hm' h => ih _ hn c L m' l hf h ((hC.op (.inl hst)).outS.sub (hP.cchN _ _ _ _ hf hi hc.cov)) hm' hlog
+  | @opR f pc z B K F o p hf hfit hi hin ho hu hpr hR =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    have hs : (Ins.op o).spec = true := show Covered o = true by unfold Covered; rw [hin]; simp
+    obtain ⟨j, k, ⟨g, k', hI, _, _, hg⟩, hN⟩ := hP.ins _ _ _ _ hf hi hs
+    unfold opT at hI; rw [if_pos hin] at hI
+    obtain ⟨n, h⟩ := barrier_stuck hin hA ho hu hpr (by rw [ht0]; exact hR) hI (hg hin) (hP.end_low hN) hm
+    have he : gSite (.op o) ≠ 0 := by show gEnd o ≠ 0; cases o <;> first | (cases hin; done) | (simp only [gEnd]; omega)
+    refine h.goesK fun m1 _ ⟨h1, h2, h3⟩ => .here ⟨⟨h2, fun a ha => ?_⟩, hlog, fun _ h => by cases h; exact h1⟩
+    rw [h3 a ha, ht0, hP.site _ _ _ _ hf hi he]; rfl
   | @movU f pc z B K R F d s hf hfit hi h1 h2 hk _ ih =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     letI := Loc.of _ hn
     have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
-    exact Here.on ((op_ok (hI) (hP.end_low hN) (hA.guess s) (can_mov h1 h2 (by simp [know])) rfl hm).tq.mono
+    exact Here.on ((op_ok (hI) (hP.end_low hN) (hA.guess s) (can_mov h1 h2 (by simp [know])) rfl nofun hm).tq.mono
         fun m' ⟨hA', h1⟩ => H.to (ARep.unmov hk hA') h1) hN (hP.low _ _)
       fun m' hm' h => ih _ hn c L m' l hf h (CInv.sub (hC.movU s) (hP.cchN _ _ _ _ hf hi rfl)) hm' hlog
   | brNext hf hfit hi hbr ho hu hst _ ih =>
@@ -976,7 +988,7 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
       ⟨A1, rfl, H.pos, (t1.trans ht0).trans (by rw [e3]), H.win, by rw [e1]; exact H.len, by rw [e1, e2]; exact H.hd0, q1⟩
     rw [← e2]
     exact Here.on (.here hm1 H1) hN (hP.low _ _) fun m' hm' h => ih _ hn c L m' l1 hf h ((hC.lane hst).sub (hP.cchN _ _ _ _ hf hi hs)) hm' (by rw [e3]; exact hlog)
-  | blk hf hfit hi ho hu hfn hw hr _ ih =>
+  | blk hf hfit hi ho hu hfn hw hr hz hlet _ ih =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     letI := Loc.of _ hn
@@ -985,8 +997,30 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     obtain ⟨j, k, ⟨g, k', hL, ⟨hl, hI⟩⟩, hN⟩ := hP.ins _ _ _ _ hf hi hs
     have hb := hP.end_low hN
     subst hl
-    exact Here.on ((blk_ok ho hA hu hfn hw hr hm hb hI hL).tq.mono fun m' ⟨⟨hA', _⟩, h1⟩ => H.to hA' h1) hN (hP.low _ _)
+    exact Here.on ((blk_ok ho hA hu hfn hw hr hm hb hI (fun h => (hL h).1) (fun h => (hL h).2) (fun h1 h2 => H.room2 (hz h1 h2)) (by rw [ht0]; exact hlet)).tq.mono fun m' ⟨⟨hA', _⟩, h1⟩ => H.to hA' h1) hN (hP.low _ _)
       fun m' hm' h => ih _ hn c L m' l hf h ((hC.blk ho).sub (hP.cchN _ _ _ _ hf hi hs)) hm' hlog
+  | @blkR f pc z B K F o J hf hfit hi ho hu hfn hr hz hJ hlet hR =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have hr2 := H.room2 hz; have he := H.env; subst he
+    have hs : (Ins.blk o).spec = true := decide_eq_true ho
+    have hB : o.barrier = true := by
+      cases o with
+      | kern => cases ho
+      | move d di s si n k => by_cases h : k = 0
+                              · subst h; rfl
+                              · simp only [blkPairs, if_neg h] at hJ; cases hJ
+      | fill a i n v k => by_cases h : k = 0
+                          · subst h; rfl
+                          · simp only [blkPairs, if_neg h] at hJ; cases hJ
+    obtain ⟨j, k, ⟨g, k', hL, ⟨hl, hI⟩⟩, hN⟩ := hP.ins _ _ _ _ hf hi hs
+    have hb := hP.end_low hN
+    subst hl
+    obtain ⟨n, h⟩ := blk_stuck ho hA hu hfn hr hm hb hI (fun h => (hL h).2) hr2 hJ (by rw [ht0]; exact hlet) (by rw [ht0]; exact hR)
+    have e : gSite (.blk o) = guardAt o + 1 := by rw [guardAt_eq ho]; exact if_pos hB
+    refine h.goesK fun m1 _ ⟨h1, h2, h3⟩ => .here ⟨⟨h2, fun a ha => ?_⟩, hlog, fun _ h => by cases h; exact h1⟩
+    rw [h3 a ha, ht0, hP.site _ _ _ _ hf hi (by rw [e]; omega), e]; rfl
   | @cold f pc z B K R F pre g post t D B1 K1 s1 K2 B2 K3 w1 hf hfit hi hfit2 hl1 hrun hl2 hnil _ ih1 ih2 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'

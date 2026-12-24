@@ -19,7 +19,7 @@ meaning when
 * an instruction computes with a vreg that is unknown (never set, or lost in a call or a
   template): unknown words may only be moved, pushed, popped and stored to frame slots;
 * it reads a frame slot never written, or pops more than was pushed;
-* it reads or writes memory in the stack or among the system's addresses;
+* it reads or writes memory in the stack or among the system's addresses, the word that counts the threads among them;
 * a GC check calls the collector, or a signal comes;
 * a divisor is 0 or an operand of `div` or `mod` is not a fixnum (`XOp.pre`);
 * a checked sum or product overflows, or a thread asks for the world to stop, and the program does not say what is behind that (`Prog.gen`, `Prog.stw`);
@@ -32,7 +32,7 @@ meaning when
 * a block operation's span runs over the end of memory, or it moves words and its count is not a fixnum;
 * a system call is one that does not come back as `Kernel.lean` says (`nrOkA`), or is `raw` with a number it has no meaning for (`SysA.pre`), or the kernel writes a byte that is not the program's;
 * the stack runs out: `z` is the free bytes below SP when `f` was entered, and every instruction
-  wants its frame, the pushed words and one pushed word more inside them.
+  wants its frame, the pushed words and one pushed word more inside them, and a block operation of words with threads two.
 
 **A call.**  The callee starts with the caller's registers but V14 and V15, an empty operand stack,
 nothing in its frame slots, and the caller's pushed words above it.  When it returns the caller has
@@ -52,7 +52,8 @@ last first.  V0 and VR hold the result; V1-V3 are lost.  `exit` and `exit_group`
 **An overflow.**  The checked arithmetic calls a function of the program's with the two operands (`genB`, `Runs.slow`); after it Vd holds the result, VA, VL
 and VN are the callee's, and everything else is as it was (`gotA`).
 
-**The end.**  At an instruction the CPU refuses, or at the call of the collector, the run ends (`End.stop`).
+**The end.**  At an instruction the CPU refuses, or at the call of the collector, the run ends (`End.stop`).  So it does where the shared-store guard
+refuses a store or a block operation (`Runs.opR`, `Runs.blkR`): nothing is stored, and the thread's window says where (`refMem`).
 -/
 
 namespace A64proof
@@ -162,6 +163,14 @@ structure Prog where
   gen : Gen → Option Nat := fun _ => none
   /-- `yield`'s slow way is in the description -/
   stw : Bool := false
+  /-- the address behind the shared-store guard's call at an instruction (function, index): a refusal writes it -/
+  site : Nat → Nat → UInt64 := fun _ _ => 0
+
+/-- An instruction's words up to the one behind the guard's call; 0 when it does not call it. -/
+def gSite : Ins → Nat
+  | .op o => gEnd o
+  | .blk o => if o.barrier then gBlk o else 0
+  | _ => 0
 
 /-- The caller's activation after the call, `s1` being the callee's last state, `w` what had been asked of the kernel by then. -/
 def backA (B : Act) (s1 : S) (w : List Ev) : Act :=
@@ -333,8 +342,12 @@ def genU (E : Env) (B : Act) (a b : Nat) : Act := genB E.fs B a b (none :: none 
 
 inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → Bool) → End → Prop
   | op {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) →
-      Can E K B.s o → step B.s o = .next s' →
+      Can E K B.s o → step B.s o = .next s' → (∀ p ∈ pairOf B.s.reg o, E.Lets (tpOf E B.w) B.s.mem p.1 p.2) →
       Runs E P f (pc + 1) z { B with s := outS o B.s s' } (kAfter o K) R → Runs E P f pc z B K R
+  /-- the shared-store guard refuses: the run ends at its word 0, before the store -/
+  | opR {f pc z B K F o p} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) → InBarrier o = true → o.ok → (∀ v ∈ uses o, K v = false) →
+      pairOf B.s.reg o = some p → E.Refuses (tpOf E B.w) B.s.mem p.1 p.2 →
+      Runs E P f pc z B K (.stop 0 { B.s with mem := refMem B.s.mem (tpOf E B.w) (P.site f pc) } K B.w)
   /-- a move of a vreg that may hold nothing: then so may Vd -/
   | movU {f pc z B K R F d s} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op (.mov d s)) →
       okReg d → okReg s → K s = true →
@@ -377,11 +390,21 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | lane {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.lane o) →
       o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.spans B.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) → stepLane B o = some B' →
       Runs E P f (pc + 1) z B' K R → Runs E P f pc z B K R
-  /-- what it reads and writes is the program's, and no span runs over the end of memory (`fine`) -/
+  /-- what it reads and writes is the program's, and no span runs over the end of memory (`fine`).  With more than one thread the guard lets every word
+  through, and wants 32 bytes of stack -/
   | blk {f pc z B K R F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.blk o) →
       okBlk o → (∀ v ∈ o.uses, K v = false) → o.fine B.s.reg → (∀ i : Nat, i < (o.wr B.s.reg).2 → E.O ((o.wr B.s.reg).1 + i.toUInt64)) →
       (∀ i : Nat, i < (o.rd B.s.reg).2 → E.O ((o.rd B.s.reg).1 + i.toUInt64)) →
+      (o.barrier = true → readZ E.g thr 4 ≠ 0 → Fits F.n (B.stack.length + 1) z) →
+      (∀ j, j < (blkPairs B.s.reg B.s.mem o).1 → E.Lets (tpOf E B.w) B.s.mem ((blkPairs B.s.reg B.s.mem o).2 j).1 ((blkPairs B.s.reg B.s.mem o).2 j).2) →
       Runs E P f (pc + 1) z { B with s := Mvmproof.stepB B.s o } K R → Runs E P f pc z B K R
+  /-- it refuses the `J`th word, the ones before let through: nothing is stored -/
+  | blkR {f pc z B K F o J} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.blk o) →
+      okBlk o → (∀ v ∈ o.uses, K v = false) → o.fine B.s.reg → (∀ i : Nat, i < (o.rd B.s.reg).2 → E.O ((o.rd B.s.reg).1 + i.toUInt64)) →
+      Fits F.n (B.stack.length + 1) z → J < (blkPairs B.s.reg B.s.mem o).1 →
+      (∀ j, j < J → E.Lets (tpOf E B.w) B.s.mem ((blkPairs B.s.reg B.s.mem o).2 j).1 ((blkPairs B.s.reg B.s.mem o).2 j).2) →
+      E.Refuses (tpOf E B.w) B.s.mem ((blkPairs B.s.reg B.s.mem o).2 J).1 ((blkPairs B.s.reg B.s.mem o).2 J).2 →
+      Runs E P f pc z B K (.stop 0 { B.s with mem := refMem B.s.mem (tpOf E B.w) (P.site f pc) } K B.w)
   | setCenv {f pc z B K R F q} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.setCenv q) →
       okReg q → K q = false →
       Runs E P f (pc + 1) z { B with cenv := some (B.s.reg q) } K R → Runs E P f pc z B K R
@@ -600,10 +623,6 @@ def eLdr15 : UInt32 := enc 0xF84107EF
 def stubT [Loc] (pre post : List SIns) (k : Int) : List UInt32 :=
   eStr15 :: (lineT pre ++ eBl k :: (lineT post ++ [eLdr15, eBr 15]))
 
-/-- The `bl` at word `i` goes over `k` words to the routine `t`. -/
-def CallTo (code : List UInt32) (base i : Nat) (k : Int) (t : List UInt32) : Prop :=
-  (-2 ^ 25 ≤ k ∧ k < 2 ^ 25) ∧ ∃ s : Nat, (i : Int) + k = s ∧ t <+: code.drop s ∧ base + 4 * (s + t.length) < 2 ^ 64
-
 /-- The translator's words for one instruction are at word `i`, up to `j`: the offsets of the
 branches and the calls are the ones that reach their targets.  `C`: the slot cache before it. -/
 def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : Cache) (i j : Nat) : Ins → Prop
@@ -618,7 +637,7 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .x o => HasAt code i (emitX o) j
   | .f o => HasAt code i (emitFp o) j
   | .lane o => HasAt code i (emitLane o) j
-  | .blk o => ∃ g k, (o.barrier = true → Linked code base (j - 1) 116 k) ∧ HasAt code i (emitBlk g k o) j
+  | .blk o => ∃ g k, (o.barrier = true → Linked code base (j - 1) 116 k ∧ CallTo code base (i + guardAt o) g guardSub) ∧ HasAt code i (emitBlk g k o) j
   | .b o => ∃ ms, LinkedB code base (i + (preB o).length + 1) 0xE18 ms ∧ HasAt code i (emitB ms o) j
   | .setCenv r => HasAt code i (setCenvT r) j
   | .getCenv d => HasAt code i (getCenvT d) j
@@ -672,6 +691,8 @@ structure Placed (P : Prog) (code : List UInt32) (base : Nat) (ent obj : Nat →
   lab : ∀ w f p, P.lab w = some (f, p) → w.toNat = base + 4 * (adr f p + ctxBack)
   /-- a signal handler's address is in its trap's words -/
   sig : ∀ f F p, P.fn f = some F → F.body[p]? = some .signals → P.sig f p = UInt64.ofNat (base + 4 * (adr f p + sigEntry))
+  /-- what a refusal writes is the address behind the guard's call -/
+  site : ∀ f F p i, P.fn f = some F → F.body[p]? = some i → gSite i ≠ 0 → P.site f p = UInt64.ofNat (base + 4 * (adr f p + gSite i))
   /-- the tails of the checked arithmetic.  Behind one the cache holds no vreg that a callee does not keep -/
   gen : ∀ f F p o k d a b g (h : P.fn f = some F), F.body[p]? = some (.x o) → o.gen = some (k, d, a, b) → P.gen k = some g →
     letI := Loc.of F.n (size f F h); base + 4 * obj g + 3 < 2 ^ 32 ∧ Tail code base (adr f p) o (genT a b (base + 4 * obj g + 3)) 18 ∧ ∀ e ∈ cch f (p + 1), e.2 ≤ 16

@@ -48,6 +48,9 @@ def prog (I : Img) : Prog where
   sig f p := UInt64.ofNat (I.base + 4 * (I.adr f p + sigEntry))
   gen := I.gen
   stw := I.stw
+  site f p := match I.fns[f]?.bind (·.body[p]?) with
+    | some i => UInt64.ofNat (I.base + 4 * (I.adr f p + gSite i))
+    | none => 0
 
 /-! ## The check -/
 
@@ -76,10 +79,9 @@ def opB [Loc] (code : Array UInt32) (base a b : Nat) (o : Op) : Bool :=
   if InBarrier o then
     let l := (emitG 0 0 o).length
     let k := off26 code (a + l - 1)
-    let p := (match o with | .objSet _ _ r => (ensureSrc r 17).1.length | _ => 0) +
-      (match o with | .setcar d r | .setcdr d r | .objSet d _ r | .aset d _ r => (guardV r d 0).length | _ => 0)
-    let t := emitG (off26 code (a + p - 1)) k o
-    fitB code a t b && linkB code base (a + t.length - 1) (cardTarget o) k cardSub
+    let g := off26 code (a + gEnd o - 1)
+    let t := emitG g k o
+    fitB code a t b && linkB code base (a + t.length - 1) (cardTarget o) k cardSub && linkB code base (a + gEnd o - 1) 0 g guardSub
   else if InAlloc o then
     let s := off26 code (a + siteAt o + 1)
     let k := off26 code (a + siteAt o + 3)
@@ -111,8 +113,10 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .f o => fitB code a (emitFp o) b
   | .lane o => fitB code a (emitLane o) b
   | .blk o =>
-    let T := emitBlk (off26 code (a + guardAt o)) (off26 code (a + (emitBlk 0 0 o).length - 1)) o
-    (!o.barrier || linkB code base (a + T.length - 1) 116 (off26 code (a + (emitBlk 0 0 o).length - 1)) cardSub) && fitB code a T b
+    let g := off26 code (a + guardAt o)
+    let T := emitBlk g (off26 code (a + (emitBlk 0 0 o).length - 1)) o
+    (!o.barrier || (linkB code base (a + T.length - 1) 116 (off26 code (a + (emitBlk 0 0 o).length - 1)) cardSub && linkB code base (a + guardAt o) 0 g guardSub)) &&
+      fitB code a T b
   | .b o =>
     let p := a + (preB o).length + 1
     let ms := off26 code p
@@ -239,9 +243,11 @@ theorem opB_sound [Loc] {code : Array UInt32} {base a b : Nat} {o : Op} (h : opB
   by_cases h1 : InBarrier o = true
   · rw [if_pos h1] at h
     simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨x, k, y⟩, z⟩ := h.imp fitB_sound linkB_sound
+    obtain ⟨⟨h2, h3⟩, h4⟩ := h
+    obtain ⟨x, k, y⟩ := fitB_sound h2
+    have z := linkB_sound h3
     rw [cardSub_len] at z
-    refine ⟨_, k, ⟨_, _, by rw [if_pos h1]; exact x, fun _ => (by unfold Linked; exact z), fun h2 => ?_⟩, y⟩
+    refine ⟨_, k, ⟨_, _, by rw [if_pos h1]; exact x, fun _ => (by unfold Linked; exact z), fun h2 => ?_, fun _ => linkB_call h4⟩, y⟩
     cases o <;> first | (cases h1; done) | (cases h2; done)
   · rw [if_neg h1] at h
     by_cases h2 : InAlloc o = true
@@ -249,13 +255,13 @@ theorem opB_sound [Loc] {code : Array UInt32} {base a b : Nat} {o : Op} (h : opB
       simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
       obtain ⟨⟨h3, h4⟩, h5⟩ := h
       obtain ⟨x, k, y⟩ := fitB_sound h3
-      refine ⟨_, k, ⟨_, _, by rw [if_neg h1, if_pos h2]; exact x, fun h => absurd h h1, fun _ => ⟨linkB_sound h4, fun hc => ?_⟩⟩, y⟩
+      refine ⟨_, k, ⟨_, _, by rw [if_neg h1, if_pos h2]; exact x, fun h => absurd h h1, fun _ => ⟨linkB_sound h4, fun hc => ?_⟩, fun h => absurd h h1⟩, y⟩
       rcases h5 with h5 | h5
       · rw [hc] at h5; cases h5
       · exact linkB_sound h5
     · rw [if_neg h2] at h
       obtain ⟨x, k, y⟩ := fitB_sound h
-      exact ⟨_, k, ⟨0, 0, by rw [if_neg h1, if_neg h2]; exact x, fun h => absurd h h1, fun h => absurd h h2⟩, y⟩
+      exact ⟨_, k, ⟨0, 0, by rw [if_neg h1, if_neg h2]; exact x, fun h => absurd h h1, fun h => absurd h h2, fun h => absurd h h1⟩, y⟩
 
 theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → Nat} {C : Cache} {a b : Nat} {i : Ins}
     (h : insB code base ent adr C a b i = true) : InsFit code.toList base ent adr C a b i := by
@@ -297,7 +303,7 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     refine F (fitB_sound h.2) fun j x => ⟨_, _, fun hB => ?_, x⟩
     rcases h.1 with h1 | h1
     · rw [hB] at h1; cases h1
-    · have := linkB_sound h1; rw [cardSub_len] at this; rw [x.1]; exact this
+    · have := linkB_sound h1.1; rw [cardSub_len] at this; rw [x.1]; exact ⟨this, linkB_call h1.2⟩
   | b o =>
     simp only [insB, Bool.and_eq_true] at h
     exact F (fitB_sound h.2) fun j x => ⟨_, linkB_sound h.1, x⟩
@@ -373,7 +379,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     obtain ⟨F, hF, e⟩ := Option.map_eq_some_iff.mp hf; exact ⟨F, hF, e.symm⟩
   refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi hs => ?_, fun f => ?_, fun f F' pc i hf hi hs => ?_,
     fun f F' pc i t hf hi hs => ?_, fun f i => ?_, fun w g hg => ?_, fun w f p h => ?_, fun _ _ _ _ _ => rfl,
-    fun f F' p o k d a b g hf hi ho hg => ?_, fun f F' p off hf hi hw => ?_⟩
+    fun f F' p i hf hi _ => ?_, fun f F' p o k d a b g hf hi ho hg => ?_, fun f F' p off hf hi hw => ?_⟩
   · obtain ⟨F, hF, rfl⟩ := fnE hf; exact (un hF).1
   · obtain ⟨F, hF, rfl⟩ := fnE hf
     have eE : I.ent f = F.ent := by unfold ent; rw [hF]; rfl
@@ -415,6 +421,10 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     have := List.find?_some h
     simp only [Bool.and_eq_true, beq_iff_eq] at this
     exact this.2
+  · obtain ⟨F, hF, rfl⟩ := fnE hf
+    have e : F.body[p]? = some i := by rw [← Array.getElem?_toList]; exact hi
+    show (match I.fns[f]?.bind (·.body[p]?) with | some i => _ | none => _) = _
+    rw [hF, Option.bind_some, e]
   · obtain ⟨F, hF, rfl⟩ := fnE hf
     obtain ⟨h0, _, _, _, _, _, _, h7, _⟩ := un hF
     letI := Loc.of F.n h0

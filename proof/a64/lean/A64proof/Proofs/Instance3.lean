@@ -103,8 +103,8 @@ theorem fits (h0 : B.stack = []) : Fits F.n B.stack.length 0x100000 := by
   rw [h0]; show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000; decide
 
 theorem ex_op {o : Op} {s' : S} (h0 : B.stack = []) (hi : F.body[pc]? = some (.op o)) (hc : Can env K B.s o) (hs : step B.s o = .next s')
-    (h : Ex (pc + 1) { B with s := outS o B.s s' } (kAfter o K) Q) : Ex pc B K Q :=
-  have ⟨R, r, q⟩ := h; ⟨R, .op (F := F) rfl (fits h0) hi hc hs r, q⟩
+    (h : Ex (pc + 1) { B with s := outS o B.s s' } (kAfter o K) Q) (hb : pairOf B.s.reg o = none := by rfl) : Ex pc B K Q :=
+  have ⟨R, r, q⟩ := h; ⟨R, .op (F := F) rfl (fits h0) hi hc hs (by rw [hb]; nofun) r, q⟩
 
 theorem ex_li {d : Nat} {w : UInt64} (h0 : B.stack = []) (hi : F.body[pc]? = some (.op (.li d w))) (hd : okReg d)
     (h : Ex (pc + 1) { B with s := outS (.li d w) B.s (B.s.set d w) } (kAfter (.li d w) K) Q) : Ex pc B K Q :=
@@ -121,7 +121,7 @@ def Done : End → Prop
 /-- The function behind the sum. -/
 theorem run1 {z : Nat} {B : Act} {K : Nat → Bool} (hf : Fits 0 B.stack.length z) (h1 : K 1 = false) (h : B.hd = B.hd0) :
     ∃ r Kr, Runs env img.prog 1 0 z B K (.ret r Kr B.w) ∧ r.reg 16 = B.s.reg 1 ∧ r.mem = B.s.mem ∧ Kr 16 = false := by
-  refine ⟨_, _, .op (F := ⟨0, body1.toList⟩) (o := .mov 16 1) rfl hf rfl (can (show okReg 16 ∧ okReg 1 by decide) rfl (by simp [uses, h1]) rfl rfl rfl rfl) rfl
+  refine ⟨_, _, .op (F := ⟨0, body1.toList⟩) (o := .mov 16 1) rfl hf rfl (can (show okReg 16 ∧ okReg 1 by decide) rfl (by simp [uses, h1]) rfl rfl rfl rfl) rfl nofun
     (.ret (F := ⟨0, body1.toList⟩) rfl hf rfl h), rfl, rfl, ?_⟩
   simp [kAfter, kdef, defs, kO, aliasMov, kill, other, h1]
 
@@ -141,7 +141,7 @@ theorem sum (h0 : B.stack = []) (hd : B.hd = B.hd0) (hw : B.w = []) (h1 : B.s.re
   refine ⟨_, .slow (F := F) (o := .chk false 5 1 2 ((t2 : Int) - site2)) (d := 5) (a := 1) (b := 2) (g := 1) rfl (fits h0)
     ⟨rfl, ⟨.add, rfl, rfl⟩, (by decide +kernel), (by rw [h0]; show 112 + (80 + 8 * 0) + 16 * (2 + 0) + 16 ≤ 0x100000; decide), (by rw [hw]; rfl), cnt_own, k1, k2, (by
       show ¬ addOv (B.s.reg 1) (B.s.reg 2) = false; rw [h1, h2]; decide +kernel)⟩ hr k16
-    (.op (F := F) (o := .mov 16 5) (B := B') rfl (fits h0) rfl (can (show okReg 16 ∧ okReg 5 by decide) rfl (by simp [uses, k5]) rfl rfl rfl rfl) rfl
+    (.op (F := F) (o := .mov 16 5) (B := B') rfl (fits h0) rfl (can (show okReg 16 ∧ okReg 5 by decide) rfl (by simp [uses, k5]) rfl rfl rfl rfl) rfl nofun
       (.ret (F := F) rfl (fits h0) rfl hd)), ?_, ?_, ?_, hw⟩
   · show r.reg 16 = 2; exact r16
   · simp [kAfter, kdef, defs, kO, aliasMov, kill, other, k5]

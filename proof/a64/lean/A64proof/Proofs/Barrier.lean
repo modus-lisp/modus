@@ -1,4 +1,5 @@
 import A64proof.Proofs.Card
+import A64proof.Guard
 
 /-!
 # Slice 4: the tagged stores with their write barriers
@@ -168,9 +169,6 @@ theorem reach_cbz {w : UInt32} {c : List UInt32} {t k : Nat} (ht : t < 31) (hk :
     · rename_i h; rw [if_neg h] at hj; subst hj; exact pc_next hp hb
   · subst e; simp only [exec]; split <;> rfl
 
-/-- The guard's gate word: 4 bytes, 0 when the process has one thread. -/
-def thr : UInt64 := 0x10000DB8
-
 theorem seg_gateW : Seg [eAddImm 12 18 0xDB8, eLdrw0 12 12] (fun m m' => m.reg 18 = 0x10000000 →
     (∀ r, r ≠ 12 → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ m'.mem = m.mem ∧ m'.fl = m.fl ∧ m'.reg 12 = readZ m.mem thr 4) := by
   refine (seg_cons (dec_addImm (i := 0xDB8) (by decide) (by decide) (by decide)) (seg_w (dec_ldrw0 (by decide) (by decide)))).mono ?_
@@ -226,49 +224,10 @@ theorem reach_mark {e : Nat} {lo hi : UInt64} {c : Int} (hp : m.pc.toNat = base 
     refine ⟨fun q h1 h2 => by rw [b1 q h1 h2, r2 q (by omega)], by rw [b2, e2]; exact a2, fun h => absurd h ht, fun x => ?_⟩
     rw [b4 x, mm2]
 
-/-- What the guard leaves: the operands in their registers, x10-x12 and the scratch changed. -/
-def GuardR (r t : Nat) (m m' : A) : Prop :=
-  (∀ q, ¬ (10 ≤ q ∧ q ≤ 12) → q ≠ 16 → q ≠ 17 → m'.reg q = m.reg q) ∧ m'.sp = m.sp ∧ m'.mem = m.mem ∧ m'.fl = m.fl ∧
-  m'.reg (ensureSrc r 17).2 = vget m r ∧ m'.reg (ensureSrc t 16).2 = vget m t
-
 theorem ens_out (v : Nat) {sc : Nat} (h : sc = 16 ∨ sc = 17) : ¬ (9 ≤ (ensureSrc v sc).2 ∧ (ensureSrc v sc).2 ≤ 15) := by
   rcases ensure_reg v sc with e | e
   · omega
   · have := (phys_ok e).2.2.2; unfold keep at this; omega
-
-/-- The guard, one thread: the call is not made. -/
-theorem reach_guard {r t : Nat} {g : Int} (hr : okReg r) (ht : okReg t) (hp : m.pc.toNat = base + 4 * i)
-    (hb : base + 4 * (i + (guardV r t g).length) < 2 ^ 64) (hc : guardV r t g <+: code.drop i)
-    (h18 : m.reg 18 = 0x10000000) (h1 : readZ m.mem thr 4 = 0) :
-    Reach code base (i + (guardV r t g).length) m (GuardR r t m) := by
-  have hlen : (guardV r t g).length = ((ensureSrc r 17).1 ++ (ensureSrc t 16).1).length + 6 := by
-    simp [guardV, guardT, gateT]; omega
-  rw [hlen] at hb ⊢
-  have p0 := ens_lt r (Or.inr rfl); have p1 := ens_lt t (Or.inl rfl)
-  have q0 := ens_out r (Or.inr rfl); have q1 := ens_out t (Or.inl rfl)
-  have hc' : ((ensureSrc r 17).1 ++ (ensureSrc t 16).1) ++ guardT (ensureSrc r 17).2 (ensureSrc t 16).2 g <+: code.drop i := hc
-  refine ((seg_two hr ht (Or.inr ⟨rfl, rfl⟩)).reach hp (by omega) ((List.prefix_append _ _).trans hc')).trans
-    fun m1 hp1 ⟨a1, a2, a3, a4, a5, a6⟩ => ?_
-  have cg := prefix_right hc'
-  generalize ((ensureSrc r 17).1 ++ (ensureSrc t 16).1).length = L at *
-  refine (reach_mov (by decide) p0 rfl hp1 (by omega) cg).trans fun m2 hp2 e2 => ?_
-  have cg1 := prefix_right (t := [eMovReg 10 (ensureSrc r 17).2]) cg
-  refine (reach_mov (by decide) p1 rfl hp2 (by omega) cg1).trans fun m3 hp3 e3 => ?_
-  have cg2 : (([eAddImm 12 18 0xDB8, eLdrw0 12 12]) ++ [eCbzTo 12 2, eBl g]) <+: code.drop (i + L + 1 + 1) :=
-    prefix_right (t := [eMovReg 11 (ensureSrc t 16).2]) cg1
-  have r3 : ∀ q, q ≠ 10 → q ≠ 11 → m3.reg q = m1.reg q := fun q h1 h2 => by rw [e3, e2]; simp [A.put, upd, h1, h2]
-  have mm3 : m3.mem = m.mem := by rw [e3, e2]; exact a4
-  refine (seg_gateW.reach hp3 (by simp only [List.length_cons, List.length_nil]; omega) ((List.prefix_append _ _).trans cg2)).trans fun m4 hp4 h4 => ?_
-  change _ = base + 4 * (i + L + 1 + 1 + 2) at hp4
-  obtain ⟨b1, b2, b3, b4, b5⟩ := h4 (by rw [r3 18 (by decide) (by decide), a3 18 (by decide) (by decide), h18])
-  refine (reach_cbz (j := i + (L + 6)) (by decide) (by decide) rfl hp4 (prefix_right cg2)
-    (by rw [b5, mm3, if_pos h1]; omega) hb).mono fun m5 e5 => ?_
-  have r5 : ∀ q, ¬ (10 ≤ q ∧ q ≤ 12) → m5.reg q = m1.reg q := fun q hq => by
-    rw [e5]; show m4.reg q = _; rw [b1 q (by omega), r3 q (by omega) (by omega)]
-  refine ⟨fun q h1 h2 h3 => by rw [r5 q h1, a3 q h2 h3], ?_, ?_, ?_, by rw [r5 _ (by omega), a1], by rw [r5 _ (by omega), a2]⟩
-  · rw [e5]; show m4.sp = _; rw [b2, e3, e2]; exact a5
-  · rw [e5]; show m4.mem = _; rw [b3, mm3]
-  · rw [e5]; show m4.fl = _; rw [b4, e3, e2]; exact a6
 
 /-! ## Store and mark together -/
 
@@ -276,20 +235,20 @@ theorem reach_guard {r t : Nat} {g : Int} (hr : okReg r) (ht : okReg t) (hp : m.
 def Sys (g : Nat → UInt8) (x : UInt64) : Prop :=
   (x - hdr).toNat < 24 ∨ (x - thr).toNat < 4 ∨ (tbl g ≠ 0 ∧ (x - tbl g).toNat < (ncard g).toNat)
 
-/-- What the barriers need of the process, and keep: x18, one thread, a table that is apart from
+/-- What the barriers need of the process, and keep: x18, a table that is apart from
 the words that describe it and from this frame's spill slots. -/
 def BarOk (m : A) : Prop :=
-  m.reg 18 = 0x10000000 ∧ readZ m.mem thr 4 = 0 ∧
+  m.reg 18 = 0x10000000 ∧
   (tbl m.mem ≠ 0 → (ncard m.mem).toNat < 2 ^ 62 ∧
     ∀ x : UInt64, (x - tbl m.mem).toNat < (ncard m.mem).toNat → 24 ≤ (x - hdr).toNat ∧ 4 ≤ (x - thr).toNat ∧ Out m x)
 
 /-- The state before the mark: the word is stored, and the mark's operand is ready. -/
 def CoreR (a v : UInt64) (e : Nat) (lo hi : UInt64) (m m' : A) : Prop :=
-  (∀ r, ¬ (9 ≤ r ∧ r ≤ 17) → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ m'.fl = m.fl ∧ m'.mem = writeN m.mem a v 8 ∧ Ent m' e lo hi
+  (∀ r, ¬ (9 ≤ r ∧ r ≤ 17) → r ≠ 30 → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ (readZ m.mem thr 4 = 0 → m'.fl = m.fl) ∧ m'.mem = writeN m.mem a v 8 ∧ Ent m' e lo hi
 
 /-- The store and the mark: the word at `a`, and the cards from `lo` to `hi`. -/
 def WrB (a v lo hi : UInt64) (m m' : A) : Prop :=
-  (∀ r, ¬ (9 ≤ r ∧ r ≤ 17) → r ≠ 30 → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ (tbl m.mem = 0 → m'.fl = m.fl) ∧
+  (∀ r, ¬ (9 ≤ r ∧ r ≤ 17) → r ≠ 30 → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ (tbl m.mem = 0 → readZ m.mem thr 4 = 0 → m'.fl = m.fl) ∧
   ∀ x : UInt64, m'.mem x.toNat = if Marked m.mem lo hi x then 0 else writeN m.mem a v 8 x.toNat
 
 /-- A write whose bytes all avoid `S` misses every byte of `S`. -/
@@ -325,9 +284,9 @@ theorem with_mark {k e : Nat} {a v lo hi : UInt64} {c : Int} (hcore : Reach code
   refine hcore.trans fun m1 hp1 ⟨a1, a2, a3, a4, a5⟩ => ?_
   obtain ⟨w1, w2, w3, -⟩ := words_eq (g := m.mem) (g' := m1.mem) fun x hx => by
     rw [a4]; exact writeN_out _ (miss ho (hx.imp_right .inl))
-  refine (reach_mark (lo := lo) (hi := hi) hp1 hb hc (by rw [a1 18 (by decide)]; exact hk.1) fun ht => by
-    rw [w1] at ht; rw [w3]; exact ⟨hl ht, a5, (hk.2.2 ht).1⟩).mono fun m2 ⟨b1, b2, b3, b4⟩ => ?_
-  refine ⟨fun r h1 h2 => by rw [b1 r (by omega) h2, a1 r h1], by rw [b2, a2], fun h => by rw [b3 (by rw [w1]; exact h), a3], fun x => ?_⟩
+  refine (reach_mark (lo := lo) (hi := hi) hp1 hb hc (by rw [a1 18 (by decide) (by decide)]; exact hk.1) fun ht => by
+    rw [w1] at ht; rw [w3]; exact ⟨hl ht, a5, (hk.2 ht).1⟩).mono fun m2 ⟨b1, b2, b3, b4⟩ => ?_
+  refine ⟨fun r h1 h2 => by rw [b1 r (by omega) h2, a1 r h1 h2], by rw [b2, a2], fun h h0 => by rw [b3 (by rw [w1]; exact h), a3 h0], fun x => ?_⟩
   have : Marked m1.mem lo hi x ↔ Marked m.mem lo hi x := by unfold Marked card; rw [w1, w2, w3]
   rw [b4 x, a4]
   by_cases h : Marked m.mem lo hi x

@@ -93,7 +93,7 @@ templates are generated with `*a64-card-barrier*` NIL and no TLS window.
 
 ## 4. Slice 4: the write barriers
 
-**Done for one thread (2026-12-23).**  Around each tagged store, a build with threads has the
+**Done for one thread (2026-12-23); for more, section 22.**  Around each tagged store, a build with threads has the
 shared-store guard (value and target to x10/x11, load the gate at `#x10000DB8`, `cbz` past a
 `bl`) and the card mark (load the card table's address from `#x10000CE0`, `cbz` past a `bl`).
 
@@ -106,7 +106,7 @@ shared-store guard (value and target to x10/x11, load the gate at `#x10000DB8`, 
 
 What the theorem needs of the rest of the system:
 
-- `BarOk`, which it also keeps: x18 is the convention base, the guard's gate is 0, and the card table is
+- `BarOk`, which it also keeps: x18 is the convention base, the guard's gate is 0 (since section 22 any value), and the card table is
   apart from the words that describe it and from the frame's spill slots.
 - `Linked`: the mark's `bl` goes to the right entry of a copy of the routine.  The image check has
   to show this for every site.
@@ -117,8 +117,7 @@ What the theorem needs of the rest of the system:
 - `slot_marked`: cons pointers have tag 1, and the area's start is 16-byte aligned.  512 is not
   promised (a semispace's size is not a multiple of it) and not needed.
 
-**Not covered:** the guard's routine, which runs once a second thread has started.  It needs a spec for
-its refusal (a trap) first.
+The guard's routine, which runs once a second thread has started, is section 22.
 
 ## 5. Slice 5: allocation and the GC checks
 
@@ -332,7 +331,7 @@ no box.  An FP vreg with a single in it holds 32 bits, zeros above.
 
 `Block.lean` has the words, `Proofs/BlkLoops.lean` the loops (`move_loop`, `fillW_loop`, `fillB_loop`: one turn, `Turn`, then induction), and
 `Proofs/Block.lean` puts together the addresses, the guard's branch, the loops and the cards (`core_ok`, `reach_cards`, `blk_ok`).  The spec
-is mvmproof's `BOp` and `stepB`.  The mark enters the routine at word 116, for a range already in x10 and x11.  With one thread the guard's
+is mvmproof's `BOp` and `stepB`.  The mark enters the routine at word 116, for a range already in x10 and x11.  (Threads: section 22.)  With one thread the guard's
 call is never made, so the check takes any offset there.
 
 ## 19. The clock, the flush, new pages, `%JIT-CALL`, the "safe" traps
@@ -379,11 +378,25 @@ Done 2026-12-24.  `Slow.lean` has the words and the meaning, `Proofs/Slow.lean` 
 - The program says whether the slow ways are in its description (`Prog.gen`, `Prog.stw`); `imgcheck` says yes to both, and finds the three functions from
   the first tail of each kind.
 
-## 22. Next
+## 22. The shared-store guard with threads
+
+Done 2026-12-24.  `Guard.lean` has the routine's words and what it decides (`Pass`), `Proofs/Guard.lean` its runs, `Proofs/BlkPass.lean` the loop a block move
+asks it in.
+
+- The gate word may be anything, but constant during a run.  The main thread (TPIDR 0) and a process with one thread always pass.
+- Let through, a store costs what a `bl` costs: x9-x15, the flags and x30, all lost to the spec already.
+- The refusal is an end of the run (`End.stop`), with the memory it leaves given word for word: the site's address and a 1 in the thread's window.
+  `Prog.site` names the address; `Placed.site` ties it to the image.  On the real system SIGILL's handler reads the two words.  No signal comes in this model.
+- A fill asks about its one value, whatever the count, also when the count is 0.
+- A block move pushes 4 registers while it asks, so with threads the rule wants 32 free bytes of stack instead of 16, and those bytes are unknown after it.
+
+## 23. Next
 
 The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
 
-1. The shared-store guard's routine, for more than one thread.
+With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run, a
+change of the number of threads, and what `GENERIC-ADD` and its siblings compute.  The smaller ones are listed at the head of `Program.lean`.  To decide: take one of these
+up, or call the description complete and move the pins.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

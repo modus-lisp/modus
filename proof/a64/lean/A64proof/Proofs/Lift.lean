@@ -211,7 +211,7 @@ def opT (g k : Int) (o : Op) : List UInt32 :=
 
 def OpAt (code : List UInt32) (base i j : Nat) (o : Op) : Prop :=
   ∃ g k, HasAt code i (opT g k o) j ∧ (InBarrier o = true → Linked code base (j - 1) (cardTarget o) k) ∧
-    (InAlloc o = true → LinkedA code base i g k o)
+    (InAlloc o = true → LinkedA code base i g k o) ∧ (InBarrier o = true → CallTo code base (i + gEnd o - 1) g guardSub)
 
 variable {code : List UInt32} {base i j : Nat}
 
@@ -238,8 +238,8 @@ theorem ARep.words (h : ARep c K B m) : tbl m.mem = tbl c.g ∧ area m.mem = are
     readZ m.mem thr 4 = readZ c.g thr 4 := words_eq fun x hx => h.cfg x (hx.imp_right .inl)
 
 theorem ARep.barOk (h : ARep c K B m) : BarOk m := by
-  obtain ⟨w1, _, w3, w4⟩ := h.words
-  refine ⟨h.r18, by rw [w4]; exact h.env.one, fun ht => ?_⟩
+  obtain ⟨w1, _, w3, _⟩ := h.words
+  refine ⟨h.r18, fun ht => ?_⟩
   rw [w1] at ht; rw [w1, w3]
   obtain ⟨t1, t2⟩ := h.env.tab ht
   refine ⟨t1, fun x hx => ?_⟩
@@ -254,8 +254,65 @@ theorem ARep.sysT (h : ARep c K B m) {x : UInt64} (hx : Sys m.mem x) : c.T x := 
   · exact h.env.cfg x (.inr (.inl hx))
   · rw [w1] at h1 h2; rw [w3] at h2; exact ((h.env.tab h1).2 x h2).1
 
+theorem in24 {c : Env} {tp : UInt64} (h : ∀ i : Nat, i < 24 → c.O (gwin tp + i.toUInt64)) (o : Nat) (ho : o + 8 ≤ 24) (i : Nat) (hi : i < 8) :
+    c.O (gwin tp + UInt64.ofNat o + i.toUInt64) := by
+  have := h (o + i) (by omega)
+  rwa [show (o + i).toUInt64 = UInt64.ofNat o + i.toUInt64 from UInt64.ofNat_add .., ← UInt64.add_assoc] at this
+
+/-- The thread's three words are the same in the machine and the program. -/
+theorem ARep.mine (h : ARep c K B m) {tp : UInt64} (hO : ∀ i : Nat, i < 24 → c.O (gwin tp + i.toUInt64)) (v : UInt64) : Mine m.mem tp v ↔ Mine B.s.mem tp v := by
+  have e0 : read64 m.mem (gwin tp) = read64 B.s.mem (gwin tp) := read64_agree fun i hi => h.heap _ (hO i (by omega))
+  have e1 : read64 m.mem (gwin tp + 8) = read64 B.s.mem (gwin tp + 8) := read64_agree fun i hi => h.heap _ (in24 hO 8 (by decide) i hi)
+  have e2 : read64 m.mem (gwin tp + 16) = read64 B.s.mem (gwin tp + 16) := read64_agree fun i hi => h.heap _ (in24 hO 16 (by decide) i hi)
+  unfold Mine; rw [e0, e1, e2]
+
+theorem ARep.lets (h : ARep c K B m) {tp v t : UInt64} (hp : c.Lets tp B.s.mem v t) : Pass m.mem tp v t := by
+  rcases hp with hp | hp | hp | ⟨hO, hp⟩
+  · exact .inl (h.words.2.2.2.trans hp)
+  · exact .inr (.inl hp)
+  · exact .inr (.inr (.inl hp))
+  · exact .inr (.inr (.inr (hp.imp (fun x y => x ((h.mine hO v).mp y)) (h.mine hO t).mpr)))
+
+theorem ARep.refuses (h : ARep c K B m) {tp v t : UInt64} (hp : c.Refuses tp B.s.mem v t) : ¬ Pass m.mem tp v t := by
+  obtain ⟨hO, h1, h2, h3, h4, h5⟩ := hp
+  have hO : ∀ i : Nat, i < 24 → c.O (gwin tp + i.toUInt64) := fun i hi => hO i (by omega)
+  rintro (h' | h' | h' | h' | h')
+  · exact h1 (h.words.2.2.2.symm.trans h')
+  · exact h' h2
+  · exact h3 h'
+  · exact h' ((h.mine hO v).mpr h4)
+  · exact h5 ((h.mine hO t).mp h')
+
+theorem ARep.pair (h : ARep c K B m) (hin : InBarrier o = true) (ho : o.ok) (hu : ∀ v ∈ uses o, K v = false) : pairOf (vget m) o = pairOf B.s.reg o := by
+  have e : ∀ v, okReg v → v ∈ uses o → vget m v = B.s.reg v := fun v h1 h2 => h.regs v h1 (hu v h2)
+  cases o with
+  | setcar d r | setcdr d r => simp only [pairOf]; rw [e d ho.1 (by simp [uses]), e r ho.2 (by simp [uses])]
+  | aset d i r => simp only [pairOf]; rw [e d ho.1 (by simp [uses]), e r ho.2.2 (by simp [uses])]
+  | objSet d i r => simp only [pairOf]; rw [e d ho.1 (by simp [uses]), e r ho.2.1 (by simp [uses])]
+  | _ => cases hin
+
+/-- At a refusal's word 0 the program's registers are what they were, and its memory but for the two words. -/
+def Refused (code : List UInt32) (base j : Nat) (c : Env) (K : Nat → Bool) (s : S) (tp : UInt64) (m' : A) : Prop := fetch code base m'.pc.toNat = some 0 ∧
+  (∀ v p, phys v = some p → K v = false → m'.reg p = s.reg v) ∧ ∀ a : UInt64, c.O a → m'.mem a.toNat = refMem s.mem tp (UInt64.ofNat (base + 4 * j)) a.toNat
+
+theorem ARep.refused (h : ARep c K B m) (hs : StuckR code base j m m') : Refused code base j c.toEnv K B.s m.tp m' := by
+  obtain ⟨h1, h2, h3⟩ := hs
+  refine ⟨h1, fun v p hp hk => ?_, fun a ha => ?_⟩
+  · have := phys_cases hp
+    rw [h2 p (by omega) (by omega), ← h.regs v (by unfold okReg; omega) hk]; unfold vget; rw [hp]
+  · rw [h3]; exact write64_agree _ _ (write64_agree _ _ (h.heap a ha))
+
+theorem barrier_stuck (hin : InBarrier o = true) (hA : ARep c K B m) (ho : o.ok) (hu : ∀ v ∈ uses o, K v = false) {p : UInt64 × UInt64} (hpr : pairOf B.s.reg o = some p)
+    (hR : c.Refuses m.tp B.s.mem p.1 p.2) {g k : Int} (hI : HasAt code i (emitG g k o) j) (hg : CallTo code base (i + gEnd o - 1) g guardSub)
+    (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) : ∃ n, Reach code base n m (Refused code base (i + gEnd o) c.toEnv K B.s m.tp) := by
+  obtain ⟨rfl, hI⟩ := hI
+  obtain ⟨n, h⟩ := emitG_stuck (s := full B.s m) hin ho g k (k := fun _ => false) (fun _ _ => rfl) (full_rep _ _) hp hb hI hA.r18 hg
+    ((hA.pair hin ho hu).trans hpr) (hA.refuses hR)
+  exact ⟨n, h.mono fun _ h => hA.refused h⟩
+
 theorem barrier_ok (hin : InBarrier o = true) (hA : ARep c K B m) {s' : S} (hc : Can c.toEnv K B.s o) (hst : step B.s o = .next s')
     {g k : Int} (hI : HasAt code i (emitG g k o) j) (hl : Linked code base (j - 1) (cardTarget o) k)
+    (hg : CallTo code base (i + gEnd o - 1) g guardSub) (hP : ∀ p ∈ pairOf B.s.reg o, c.Lets m.tp B.s.mem p.1 p.2)
     (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
     Reach code base j m (ARep c (kAfter o K) { B with s := s'.clobber }) := by
   obtain ⟨rfl, hI⟩ := hI
@@ -265,7 +322,8 @@ theorem barrier_ok (hin : InBarrier o = true) (hA : ARep c K B m) {s' : S} (hc :
     hc.wr (slotOf (full B.s m) o, 8) (by rw [← r2, hw]; exact .head _) j hj
   have hk : (fun _ => false) = kO o := by cases o <;> first | rfl | cases hin
   refine (barrier_impl hin hc.ok g k h0 (fun _ _ => rfl) (full_rep _ _) (fun x _ _ => rfl) hA.flags hA.barOk
-    (fun j hj => ⟨hA.outO (hO j hj).1, fun h => (hO j hj).2 (hA.sysT h)⟩) hp hb hI fun _ => hl).mono fun m' ⟨V, M, _, F, _, R, P, X⟩ => ?_
+    (fun j hj => ⟨hA.outO (hO j hj).1, fun h => (hO j hj).2 (hA.sysT h)⟩) hp hb hI (fun _ => hl) hg fun p hp => ?_).mono fun m' ⟨V, M, _, F, _, R, P, X⟩ => ?_
+  · rw [show (full B.s m).reg = vget m from rfl, hA.pair hin hc.ok hc.uses] at hp; exact hA.lets (hP p hp)
   -- a byte that is not the program's, nor of the table, is as it was
   have ho : ∀ x : UInt64, ¬ c.O x → ¬ (tbl m.mem ≠ 0 ∧ (x - tbl m.mem).toNat < (ncard m.mem).toNat) → m'.mem x.toNat = m.mem x.toNat :=
     fun x h1 h2 => by
@@ -401,13 +459,13 @@ theorem check_ok (hin : InCheck o = true) (hA : ARep c K B m) {s' : S} (hc : Can
 /-! ## Every op -/
 
 theorem op_ok (hI : OpAt code base i j o) (hb : base + 4 * j < 2 ^ 64) (hA : ARep c K B m) {s' : S} (hc : Can c.toEnv K B.s o)
-    (hst : step B.s o = .next s') (hp : m.pc.toNat = base + 4 * i) :
+    (hst : step B.s o = .next s') (hP : ∀ p ∈ pairOf B.s.reg o, c.Lets m.tp B.s.mem p.1 p.2) (hp : m.pc.toNat = base + 4 * i) :
     Reach code base j m (ARep c (kAfter o K) { B with s := outS o B.s s' }) := by
-  obtain ⟨g, k, hh, hl, hla⟩ := hI
+  obtain ⟨g, k, hh, hl, hla, hg⟩ := hI
   have hcov := hc.cov
   unfold opT at hh; unfold outS
   by_cases h1 : InBarrier o = true
-  · rw [if_pos h1] at hh ⊢; exact barrier_ok h1 hA hc hst hh (hl h1) hb hp
+  · rw [if_pos h1] at hh ⊢; exact barrier_ok h1 hA hc hst hh (hl h1) (hg h1) hP hb hp
   · rw [if_neg h1] at hh ⊢
     by_cases h2 : InAlloc o = true
     · rw [if_pos h2] at hh ⊢; exact alloc_ok h2 hA hc hst hh (hla h2) hb hp

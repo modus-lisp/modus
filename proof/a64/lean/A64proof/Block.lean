@@ -1,4 +1,5 @@
 import A64proof.Ext
+import A64proof.Guard
 import Mvmproof.Block
 
 /-!
@@ -17,6 +18,20 @@ def okBlk : Mvmproof.BOp → Prop
   | .fill a i n v k => (okReg a ∧ okReg i ∧ okReg n ∧ okReg v) ∧ k < 2
   | .kern .. => False
 instance (o : Mvmproof.BOp) : Decidable (okBlk o) := by cases o <;> (simp only [okBlk]; infer_instance)
+
+/-- What the guard is asked: how many times, and of which value and object.  A move asks it of each word there is at the source before the first is stored,
+a fill of the one value, whatever the count. -/
+def blkPairs (r : Nat → UInt64) (M : Nat → UInt8) (o : Mvmproof.BOp) : Nat × (Nat → UInt64 × UInt64) :=
+  match o with
+  | .move d _ _ _ n k => if k = 0 then ((sarW (r n) 1).toNat, fun j => (read64 M ((o.rd r).1 + UInt64.ofNat (8 * j)), r d)) else (0, fun _ => (0, 0))
+  | .fill a _ _ v k => if k = 0 then (1, fun _ => (r v, r a)) else (0, fun _ => (0, 0))
+  | .kern .. => (0, fun _ => (0, 0))
+
+/-- Its words up to the one behind the guard's call. -/
+def gBlk : Mvmproof.BOp → Nat
+  | .move d di s si n _ => 2 * enL d + enL di + enL s + enL si + enL n + 23
+  | .fill a _ _ v _ => enL v + enL a + 6
+  | .kern .. => 0
 
 /-! ## The fixed words -/
 
@@ -95,5 +110,12 @@ def guardAt : Mvmproof.BOp → Nat
   | .move d di s si n _ => (movePre d di s si n false).length + 16
   | .fill a _ _ v _ => (fillG a v 0).length - 1
   | .kern .. => 0
+
+theorem guardAt_eq {o : Mvmproof.BOp} (h : okBlk o) : guardAt o + 1 = gBlk o := by
+  cases o with
+  | move d di s si n k =>
+    simp only [guardAt, gBlk, movePre, eltT, List.length_append, List.length_cons, List.length_nil, enL_eq, Bool.false_eq_true, if_false]; omega
+  | fill a i n v k => simp only [guardAt, gBlk, fillG, guardT, gateT, List.length_append, List.length_cons, List.length_nil, enL_eq]; omega
+  | kern => cases h
 
 end A64proof

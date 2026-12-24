@@ -15,11 +15,11 @@ case for all of them, so another opcode costs its row in these tables and its le
   (mvmproof's `TOp` and its `stepT`; the window's base is TPIDR_EL0);
 * `lic`: `li-const` (four half-words) and `fn-addr` (two): the word that is in the finished image;
 * `logi`: `and-imm`, `or-imm`, `xor-imm`;
-* `poll`: `yield`, when no thread asks for the world to stop;
-* `chk`: `add-checked`, `sub-checked`, when the sum fits.  The way to `GENERIC-ADD` is not in the spec;
+* `poll`: `yield`, when no thread asks for the world to stop (when one does: `Slow.lean`);
+* `chk`: `add-checked`, `sub-checked`, when the sum fits (when it does not: `Slow.lean`);
 * `u8ref`, `u8set`;
 * `arith`: `mul`, `div`, `mod`.  SDIV takes the tagged words, so for the last two both must be fixnums;
-* `mulc`: `mul-checked`, when the product fits;
+* `mulc`: `mul-checked`, when the product fits (when not: `Slow.lean`);
 * `addi`: `add-imm`;
 * `tls (.cpuRef ..)`, `tls (.cpuSet ..)`: `percpu-ref`, `percpu-set`.  The address of the CPU's words is itself a word of the
   thread's window (`cpuA`), so both are the program's (`base`);

@@ -110,7 +110,6 @@ theorem env_ok : env.Ok where
     rcases h with h | h
     · have := cfg_lt h; omega
     · have := win_lt h; omega
-  one := by decide +kernel
   tab h := absurd (show tbl env.g = 0 by decide +kernel) h
   bitsT _ h := h.elim
   hT x h := ⟨.inr h, fun h' => by have := cfg_lt h'; have := win_lt h; omega⟩
@@ -168,7 +167,7 @@ theorem run2 {z : Nat} {B : Act} {K : Nat → Bool} (hf : Fits 0 B.stack.length 
 
 theorem run1 {z : Nat} {B : Act} {K : Nat → Bool} (hf : Fits 0 B.stack.length z) (h0 : K 0 = false) (h : B.hd = B.hd0) :
     ∃ r Kr, Runs env img.prog 1 0 z B K (.ret r Kr B.w) ∧ r.reg 16 = B.s.reg 0 + B.s.reg 0 ∧ r.reg 19 = B.s.reg 19 ∧ r.mem = B.s.mem ∧ Kr 16 = false ∧ Kr 19 = K 19 := by
-  refine ⟨_, _, .op (F := ⟨0, body1.toList⟩) (o := .add 16 0 0) rfl hf rfl ⟨⟨by decide, by decide, by decide⟩, by decide, ?_, ?_, ?_, ?_, ?_⟩ rfl
+  refine ⟨_, _, .op (F := ⟨0, body1.toList⟩) (o := .add 16 0 0) rfl hf rfl ⟨⟨by decide, by decide, by decide⟩, by decide, ?_, ?_, ?_, ?_, ?_⟩ rfl nofun
     (.ret (F := ⟨0, body1.toList⟩) rfl hf rfl h), rfl, rfl, rfl, ?_, ?_⟩
   · simp [uses, h0]
   · simp [Mvmproof.reads]
@@ -189,8 +188,8 @@ theorem fits (h : B.stack.length ≤ 1) : Fits F0.n B.stack.length 0x100000 := b
   show 112 + (80 + 8 * 1) + 16 * B.stack.length + 16 ≤ 0x100000; omega
 
 theorem ex_op {o : Op} {s' : S} (hl : B.stack.length ≤ 1) (hi : F0.body[pc]? = some (.op o)) (hc : Can env K B.s o) (hs : step B.s o = .next s')
-    (h : Ex (pc + 1) { B with s := outS o B.s s' } (kAfter o K) Q) : Ex pc B K Q :=
-  have ⟨R, r, q⟩ := h; ⟨R, .op (F := F0) rfl (fits hl) hi hc hs r, q⟩
+    (h : Ex (pc + 1) { B with s := outS o B.s s' } (kAfter o K) Q) (hb : pairOf B.s.reg o = none := by rfl) : Ex pc B K Q :=
+  have ⟨R, r, q⟩ := h; ⟨R, .op (F := F0) rfl (fits hl) hi hc hs (by rw [hb]; nofun) r, q⟩
 
 /-- An instruction that touches no memory. -/
 theorem can {o : Op} {s : S} (h : o.ok) (h1 : Covered o = true) (h2 : ∀ v ∈ uses o, K v = false) (h3 : Mvmproof.reads s o = []) (h4 : Mvmproof.writes s o = [])

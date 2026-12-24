@@ -629,6 +629,8 @@ unsafe def main (args : List String) : IO UInt32 := do
   let slow := fns.foldl (fun (n : Nat × Nat) F => F.body.foldl (fun n x => match x with
     | .x (.poll _) => (n.1, n.2 + 1) | .x o => if o.gen.isSome then (n.1 + 1, n.2) else n | _ => n) n) (0, 0)
   IO.println s!"slow ways checked with them: {slow.1} of overflow, {slow.2} of yield"
+  let guards := fns.foldl (fun n F => F.body.foldl (fun n x => if gSite x ≠ 0 then n + 1 else n) n) 0
+  IO.println s!"calls of the shared-store guard, each with the routine's words where it goes: {guards}"
   -- without one of the three nothing would be said of its tails
   unless ga.isSome && gs.isSome && gm.isSome do bad := bad + 1
   -- each `fn-addr`'s word against the entry of the function it names (`XOp.lic` says only which word it is)

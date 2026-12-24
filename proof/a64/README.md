@@ -33,7 +33,7 @@ covers `setcar setcdr obj-set aset store`, with the same axioms: the word lands,
 all other memory stay.  13,200 templates match (`gen/templates3.txt`), and their 3,318 distinct
 words decode as objdump says.
 
-**Slice 4 (the write barriers) is proved for a process with one thread.**  Builds with threads put
+**Slice 4 (the write barriers) is proved** (at first for one thread; the guard's routine came later, see below).  Builds with threads put
 a shared-store guard before each tagged store and a card mark after it.  `A64proof.barrier_impl`
 (`Proofs/BarrierOps.lean`) covers `setcar setcdr obj-set aset` with both, same axioms:
 
@@ -43,7 +43,7 @@ a shared-store guard before each tagged store and a card mark after it.  `A64pro
 
 `slot_marked` says the stored slot's own card is among them.  12,000 templates and the routine
 match word for word (`gen/templates4.txt`), and their 2,501 distinct words decode as objdump says.
-Assumed, not proved: the guard's gate word is 0 (more than one thread is not covered); the call
+Assumed there, not proved: the guard's gate word is 0 (no longer: below); the call
 offsets the fixup pass fills in point at the routine; and nothing after a tagged store relies on
 the flags or x30 (the spec keeps the flags, the routine does not).
 
@@ -138,7 +138,7 @@ for FSQRT and FCVT are among the ones run against qemu's.  The CLI does not use,
 
 **The block operations are proved** (`Block.lean`, `Proofs/BlkLoops.lean`, `Proofs/Block.lean`: `blk_ok`, a case of `function_returns`), same
 axioms: `bulk-move` and `bulk-fill` of words and of bytes.  What they do is mvmproof's spec: a move is right whichever way the spans overlap.
-The word kinds pass the shared-store guard (one thread, as before) and mark the cards of what they wrote.  Conditions of `Runs.blk`: both
+The word kinds pass the shared-store guard and mark the cards of what they wrote.  Conditions of `Runs.blk`: both
 spans are the program's own and do not run over the end of memory, and a word move's count is a fixnum.  4,800 templates match
 (`gen/templates13.txt`), and their 352 distinct words decode as objdump says; 4,164 of them were also run on the model against the spec.
 
@@ -157,7 +157,7 @@ Not all of them the meaning one might expect:
   word with the program's registers and memory.  A hosted program's CPU refuses the last three.
 
 Assumed: other threads and other stacks write only the program's bytes, so nothing of this stack or its handlers; nobody writes x18 and x28;
-and the word that counts the threads stays 0, so a run ends where the program counts a second one.
+and the word that counts the threads stays as it is during a run, so a run ends where the program changes it.
 
 **The slow ways of the checked arithmetic and of `yield` are proved** (`Proofs/Slow.lean`, cases of `function_returns`), same axioms.
 A sum, difference or product that does not fit goes to a tail behind the function, which calls one function of the program's (`GENERIC-ADD`,
@@ -166,8 +166,17 @@ makes it 0 (`Runs.pollS`), so the next allocation calls the collector, where a r
 different texts are in `gen/templates15.txt`, 314 distinct words, which decode as objdump says.  That the callee's result is the right number is not said: it is
 the program's code, not the translator's.
 
+**The shared-store guard is proved for any number of threads** (`Guard.lean`, `Proofs/Guard.lean`, `Proofs/BlkPass.lean`, cases of
+`function_returns`), same axioms.  Once a second thread has started, the program calls the guard's routine (41 words) before each tagged store, and before a block move
+or fill of words.  `Pass` says when it lets a store through: always in the main thread; in another, not when the value is an object of the
+thread's own heap and the target is not in that heap.  Let through, the instruction does what it did with one thread (`Runs.op`, `Runs.blk`).  Refused (`Runs.opR`, `Runs.blkR`),
+the run ends at the routine's word 0, which the CPU refuses: nothing has been stored, and the thread's window has the address behind the call and a 1
+(`refMem`).  A block move asks about every word before it stores the first, and wants 32 free bytes of stack for it, not 16.  `imgcheck` compares the
+routine's words where each guard call goes.  The routine's 34 distinct words are in `gen/templates16.txt` and decode as objdump says, its `udf` as nothing.
+
 **The theorems have instances**: `Proofs/Instance.lean` gives a program, a state and a run that meet all the hypotheses of `function_returns`, so they can
-be met (`demo_runs` has none left).  `Proofs/Instance2.lean` does the same with the window, the signals, a thread, a switch away and the way back, `Proofs/Instance3.lean` with a stop asked for and a sum that does not fit.
+be met (`demo_runs` has none left).  `Proofs/Instance2.lean` does the same with the window, the signals, a thread, a switch away and the way back, `Proofs/Instance3.lean` with a stop asked for and a sum that does not fit,
+`Proofs/Instance4.lean` with two threads: stores and a move let through, a move refused, a store refused.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
@@ -182,12 +191,14 @@ three times over: 57 functions of 57 each time; and with those of the root, sing
 each of the ten block operations, eight times over, all ten were reported each time; and in the 45 places of the clock,
 flush, page, call and "safe" traps, twice over, all 45 each time.  And in each of the last 39 instructions, three times over: all 39.
 With one bit changed in a tail, or in the branch to it, in each of 400 functions, three times over: all 400 each time.
+With one bit changed at a call of the guard in each of 300 functions, three times over: all 300 each time.  With one changed in the guard's routine,
+four times: each time all 2,096 functions that call it.
 
 What that does not say:
 
 - Each of the 3,778,646 instructions has a theorem.  It does not follow that every run has one: `Runs` gives no meaning to some ways through an
-  instruction, listed at the head of `Program.lean`.  The larger ones: the slow way of the shared-store guard (more than one thread),
-  the collector, and a signal.
+  instruction, listed at the head of `Program.lean`.  The larger ones: the collector, a signal,
+  and a change of the number of threads.  A guard's refusal ends the run; on a real system the signal handler goes on from there.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.

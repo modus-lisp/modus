@@ -104,7 +104,7 @@ def norm(addr, w, mn, ops):
     if mn == 'ldp' and len(a) > 3:
         return 'ldppost %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2][1:-1], 1), imm(a[3]))
     # `svc`, the window's register written, and what a hosted program is refused: not `decode`'s
-    if mn in ('svc', 'brk', 'wfi') or (mn == 'msr' and a[0] in ('tpidr_el0', 'daifset', 'daifclr')): return 'none'
+    if mn in ('svc', 'brk', 'wfi', 'udf') or (mn == 'msr' and a[0] in ('tpidr_el0', 'daifset', 'daifclr')): return 'none'
     if mn == 'nop': return 'nop'
     if mn == 'mrs' and a[1] == 'tpidr_el0': return 'mrstp %d' % reg(a[0], 0)
     if mn == 'dmb' and a[0] == 'ish': return 'dmb'

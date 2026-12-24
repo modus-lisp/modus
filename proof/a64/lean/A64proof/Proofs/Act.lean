@@ -54,12 +54,19 @@ structure Env.Ok (c : Env) : Prop where
   hi : c.hi < 2 ^ 64
   cfg : ∀ x, Cfg x → c.T x
   apart : ∀ x, c.T x → x.toNat < c.lo ∨ c.hi ≤ x.toNat
-  /-- the process has one thread -/
-  one : readZ c.g thr 4 = 0
   tab : tbl c.g ≠ 0 → (ncard c.g).toNat < 2 ^ 62 ∧ ∀ x : UInt64, (x - tbl c.g).toNat < (ncard c.g).toNat → c.T x ∧ ¬ c.Fix x
   bitsT : ∀ x, c.C x → c.T x ∧ ¬ c.Fix x
   hT : ∀ x, Hw c.fs x ∨ Hs c.fs x → c.T x ∧ ¬ Cfg x
   bits : ∀ cfg, cfg = 0xE18 ∨ cfg = 0xE40 → cw c.g cfg ≠ 0 → ∀ a, c.H a → c.C (bitAt c.g cfg a)
+
+/-- The shared-store guard lets the word `v` go into the object `t`, in memory `M`, in the thread whose TPIDR_EL0 is `tp`: `Pass`, the words it reads
+being the program's. -/
+def Env.Lets (c : Env) (tp : UInt64) (M : Nat → UInt8) (v t : UInt64) : Prop :=
+  readZ c.g thr 4 = 0 ∨ v &&& 5 ≠ 1 ∨ tp = 0 ∨ ((∀ i : Nat, i < 24 → c.O (gwin tp + i.toUInt64)) ∧ (¬ Mine M tp v ∨ Mine M tp t))
+
+/-- It refuses to. -/
+def Env.Refuses (c : Env) (tp : UInt64) (M : Nat → UInt8) (v t : UInt64) : Prop :=
+  (∀ i : Nat, i < 40 → c.O (gwin tp + i.toUInt64)) ∧ readZ c.g thr 4 ≠ 0 ∧ v &&& 5 = 1 ∧ tp ≠ 0 ∧ Mine M tp v ∧ ¬ Mine M tp t
 
 theorem Env.Ok.fixT {c : Env} (h : c.Ok) {x : UInt64} (hx : c.Fix x) : c.T x := hx.elim (h.cfg x) fun h' => (h.hT x (.inl h')).1
 

@@ -46,7 +46,7 @@ def back2 : Ans := { ret := 0, wr := fun _ => none, pc := UInt64.ofNat (base + 4
                      reg := fun r => if r = 29 then bp else if r = 19 then 99 else if r = 26 then nil else 0 }
 def env2 : Env := { env with kern := fun i => if i = 8 then back2 else { ret := 1, wr := fun _ => none } }
 
-theorem env2_ok : env2.Ok := ⟨env_ok.1, env_ok.2, env_ok.3, env_ok.4, env_ok.5, env_ok.6, env_ok.7, env_ok.8⟩
+theorem env2_ok : env2.Ok := ⟨env_ok.1, env_ok.2, env_ok.3, env_ok.4, env_ok.5, env_ok.6, env_ok.7⟩
 
 theorem noWr (i x : Nat) : (env2.kern i).wr x = none := by
   show (if i = 8 then back2 else _).wr x = none; split <;> rfl
@@ -113,8 +113,8 @@ theorem fits {k : Nat} (h : B.stack = []) (hk : k < 8) : Fits F.n (B.stack.lengt
   rw [h]; show 112 + (80 + 8 * 1) + 16 * (0 + k) + 16 ≤ 0x100000; omega
 
 theorem ex_op {o : Op} {s' : S} (h0 : B.stack = []) (hi : F.body[pc]? = some (.op o)) (hc : Can env2 K B.s o) (hs : step B.s o = .next s')
-    (h : Ex (pc + 1) { B with s := outS o B.s s' } (kAfter o K) Q) : Ex pc B K Q :=
-  have ⟨R, r, q⟩ := h; ⟨R, .op (F := F) rfl (fits h0 (by decide : 0 < 8)) hi hc hs r, q⟩
+    (h : Ex (pc + 1) { B with s := outS o B.s s' } (kAfter o K) Q) (hb : pairOf B.s.reg o = none := by rfl) : Ex pc B K Q :=
+  have ⟨R, r, q⟩ := h; ⟨R, .op (F := F) rfl (fits h0 (by decide : 0 < 8)) hi hc hs (by rw [hb]; nofun) r, q⟩
 
 theorem ex_li {d : Nat} {w : UInt64} (h0 : B.stack = []) (hi : F.body[pc]? = some (.op (.li d w))) (hd : okReg d)
     (h : Ex (pc + 1) { B with s := outS (.li d w) B.s (B.s.set d w) } (kAfter (.li d w) K) Q) : Ex pc B K Q :=
@@ -150,10 +150,10 @@ theorem switch (h0 : B.stack = []) (h16 : B.s.reg 16 = 0) (k16 : K 16 = false) (
       (fits (k := 0) h0 (by decide)) rfl (by decide) (by simp [kAfter, kdef, defs, kO, aliasMov, kill]) hd area_own lock_own wrO
     rw [show env2.kern B2.w.length = back2 from ha] at r
     refine ⟨_, _, _, _, .op (F := F) (o := .cmpImm 16 0) rfl (fits (k := 0) h0 (by decide)) rfl
-      (can (show okReg 16 by decide) rfl (by simp [uses, k16]) rfl rfl rfl rfl) rfl
+      (can (show okReg 16 by decide) rfl (by simp [uses, k16]) rfl rfl rfl rfl) rfl nofun
       (.brNext (F := F) (o := .bne) (t := 15) (s' := B1.s) rfl (fits (k := 0) h0 (by decide)) rfl rfl trivial (by simp [uses])
         (by show branch B1.s (some (!(CC.cmp (B.s.reg 16) (sx32 0)).eq)) = _; rw [show (CC.cmp (B.s.reg 16) (sx32 0)).eq = true by rw [h16]; rfl]; rfl)
-        (.op (F := F) (o := .li 1 area) rfl (fits (k := 0) h0 (by decide)) rfl (can (show okReg 1 by decide) rfl (by simp [uses]) rfl rfl rfl rfl) rfl r)), ?_⟩
+        (.op (F := F) (o := .li 1 area) rfl (fits (k := 0) h0 (by decide)) rfl (can (show okReg 1 by decide) rfl (by simp [uses]) rfl rfl rfl rfl) rfl nofun r)), ?_⟩
     show B.w.length + 1 = 9; rw [hw]
   obtain ⟨M, B', KB, w', r, hw'⟩ := on
   obtain ⟨R, r2, q⟩ := tail (B := backC B B' 1 0 back2 M w') (K := kCtx 1 (kBackC KB)) (by show B'.stack.drop (B'.stack.length - 0) = []; simp) rfl rfl rfl rfl hw' hd

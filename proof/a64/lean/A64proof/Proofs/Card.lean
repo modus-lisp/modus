@@ -100,6 +100,17 @@ theorem reach_1 {w : UInt32} {c : List UInt32} {ins : I} (hd : decode w.toNat = 
     (hp : m.pc.toNat = base + 4 * i) (hc : (w :: c) <+: code.drop i) (hj : (exec ins m).pc.toNat = base + 4 * j) :
     Reach code base j m (· = exec ins m) := ⟨1, _, jump_step hd hp hc, hj, rfl⟩
 
+omit [Loc] in
+theorem fetch_at {i : Nat} {m : A} {w : UInt32} {c : List UInt32} (hp : m.pc.toNat = base + 4 * i) (hc : (w :: c) <+: code.drop i) :
+    fetch code base m.pc.toNat = some w := by
+  have hw : code[i]? = some w := by
+    obtain ⟨t, ht⟩ := hc
+    have := congrArg (·[0]?) ht
+    simp only [List.cons_append, List.getElem?_cons_zero, List.getElem?_drop, Nat.add_zero] at this
+    exact this.symm
+  unfold fetch; rw [if_pos (by omega)]
+  rw [show (m.pc.toNat - base) / 4 = i by omega]; exact hw
+
 theorem pc_next (hp : m.pc.toNat = base + 4 * i) (hb : base + 4 * (i + 1) < 2 ^ 64) :
     (m.pc + 4).toNat = base + 4 * (i + 1) := by
   rw [toNat_add, hp]; simp; omega

@@ -33,6 +33,8 @@ fi
 [ -n "${H:-}" ] && [ -n "${MEASUREMENT:-}" ] || { echo "with NAME -, set H and MEASUREMENT"; exit 2; }
 CHIP_ID=${CHIP_ID:-$(awk '$1 == "chip" { print $2 }' "$PINS")}
 MIN_TCB=${MIN_TCB:-$(awk '$1 == "min-tcb" { print $2 }' "$PINS")}
+ARK=$(awk '$1 == "ark" { print $2 }' "$PINS"); TARGETS=$(awk '$1 == "targets" { $1 = ""; print }' "$PINS")
+[ -n "$CHIP_ID" ] && [ -n "$MIN_TCB" ] && [ -n "$ARK" ] && [ -n "$TARGETS" ] || { echo "$PINS is incomplete"; exit 2; }
 cd "$R/attest" || exit 2
 T=$(mktemp -d) || exit 2; trap 'rm -rf "$T"' EXIT
 curl -fsS --retry 5 -o "$T/amd.pem" https://kdsintf.amd.com/vcek/v1/Milan/cert_chain || { echo "cannot fetch AMD's certificates"; exit 2; }
@@ -54,12 +56,14 @@ for d in */manifest.txt; do
   grep -qxF "host-data $H" "$d" || bad "the manifest's host-data is not H"
   grep -qxF "inputs $(stat -c %s release.tar) sha256:$H" "$d" || bad "the manifest's inputs are not release.tar"
   python3 "$M/test/snp/verify-report.py" "$t/report.bin" --vcek vcek.pem --chain "$T/amd.pem" \
-    --measurement "$MEASUREMENT" --host-data "$H" --min-tcb "$MIN_TCB" \
+    --measurement "$MEASUREMENT" --host-data "$H" --min-tcb "$MIN_TCB" --ark-sha256 "$ARK" \
     --report-data "$(sha512sum < "$d" | cut -c1-128)" --chip-id "$CHIP_ID" \
     > "$T/out" 2>&1 && grep -q '^VERDICT PASS' "$T/out" || { bad "the report"; sed 's/^/    /' "$T/out"; }
   [ $ok = 1 ] && echo "ok   $f" || { echo "FAIL $f"; fail=1; }
 done
-for f in ../*; do
+for t in $TARGETS; do [ -f "$t/manifest.txt" ] || { echo "FAIL $t: missing from this release"; fail=1; }; done
+for f in ../* ../.[!.]* ../..?*; do
+  [ -e "$f" ] || [ -L "$f" ] || continue
   f=${f#../}; case $f in attest|RELEASE.md|SHA256SUMS) continue;; esac
   grep -qxF "$f" "$T/seen" || { echo "FAIL $f: no attested manifest names it"; fail=1; }
 done

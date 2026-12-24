@@ -12,7 +12,8 @@
 ;;;;   HOST_DATA   == H, the SHA-256 of the release archive, and not zero
 ;;;;   REPORT_DATA == SHA-512(MANIFEST)
 ;;;;   chip_id     == CHIP-ID
-;;;;   reported_tcb >= MIN-TCB in each component (bytes 0, 1, 6, 7 of the little-endian u64)
+;;;;   no migration agent, and a MEASUREMENT scripts/release-pins.txt does not revoke
+;;;;   reported_tcb and launch_tcb >= MIN-TCB in each component (bytes 0, 1, 6, 7 of the little-endian u64)
 ;;;; Exit 0 and "VERDICT PASS" only when every check holds.  test/snp/verify-report.py makes the
 ;;;; same checks independently (Python's cryptography); scripts/stage0-attested-build.sh runs both.
 (require :asdf)
@@ -58,12 +59,21 @@
              (equalp (subseq raw #x50 #x90) (cl-sev-snp:sha512 (octets manifest-path))))
       (check "chip_id == CHIP_ID" (equalp (subseq raw #x1A0 #x1E0) (unhex chip)))
       (check "policy debug off" (not (cl-sev-snp:snp-report-debug-p report)))
+      (check "no migration agent (policy MIGRATE_MA off, REPORT_ID_MA all ones)"
+             (and (not (logbitp 2 (aref raw 10))) (every (lambda (b) (= b #xFF)) (subseq raw #x160 #x180))))
+      (check "measurement not revoked (scripts/release-pins.txt)"
+             (with-open-file (s (merge-pathnames "../../scripts/release-pins.txt" *load-truename*))
+               (loop with want = (concatenate 'string "revoked " (hex (subseq raw #x90 #xC0)) " ")
+                     for l = (read-line s nil) while l never (eql 0 (search want l)))))
       (check "vmpl 0" (zerop (cl-sev-snp::snp-report-vmpl report)))
       (let ((mt (unhex (format nil "~16,'0x" (parse-integer min-tcb :radix 16)))))
         ;; MIN-TCB is the u64 as hex; its little-endian byte K is (reverse mt)[K]
         (setq mt (reverse mt))
         (check (format nil "reported_tcb >= ~A" min-tcb)
                (every (lambda (k) (>= (aref raw (+ #x180 k)) (aref mt k))) '(0 1 6 7))
-               (hex (subseq raw #x180 #x188))))
+               (hex (subseq raw #x180 #x188)))
+        (check (format nil "launch_tcb >= ~A" min-tcb)
+               (every (lambda (k) (>= (aref raw (+ #x1F0 k)) (aref mt k))) '(0 1 6 7))
+               (hex (subseq raw #x1F0 #x1F8))))
       (format t "VERDICT ~:[FAIL~;PASS~]~%" ok)
       (sb-ext:exit :code (if ok 0 1)))))

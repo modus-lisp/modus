@@ -1147,6 +1147,19 @@
         (dotimes (r 8)
           (let ((a (+ fb (* (+ (- h 24) r) lb))))
             (do ((x x0 (+ x 1))) ((>= x x1)) (setf (mem-ref (+ a x) :u8) ink))))))))
+;; THE SAVED CORE (boot/boot-ppcmac.lisp +PPCMAC-CORE+, scripts/ppcmac/core-save.py): the
+;; payload's entry core-save, after its libraries.  Nothing may allocate once the allocation
+;; pointer is read; the harness takes VA and VL from the registers.
+(defun %ppcmac-core-save ()
+  (let ((n (let ((k 0)) (dotimes (i (%co-max)) (when (= (svref *co-state* i) 1) (setq k (+ k 1)))) k)))
+    (if (> n 1)
+        (progn (write-string-serial \"CORE-REFUSED: threads \") (print-dec n) (write-char-serial 10))
+        (progn
+          (%gc-force-to-space-0)
+          (write-string-serial \"CORE-SAVE native=\")
+          (print-dec (if (and (boundp (quote *nppc-ptr*)) (integerp *nppc-ptr*)) *nppc-ptr* 0))
+          (write-char-serial 10)
+          (halt)))))
 (defun %ppcmac-boot-payload ()
   ;; what is compiled from here on -- the payload, the REPL's forms -- gets
   ;; SAFEPOINTs at its loop back-edges (compiler.lisp *BARE-SAFEPOINTS*), where
@@ -1178,6 +1191,7 @@
               (fasl
                (fasl-mem-put (subseq name 5) data)
                (setq nfasl (+ nfasl 1)))
+              ((string= name \"core-save\") (%ppcmac-core-save))
               ((string= name \"fasl-record\")
                (setq *fasl-recorded* nil)
                (setq *fasl-record-mem* t)
@@ -4442,6 +4456,32 @@
     (t (c) (write-string-serial \"payload died\") (write-char-serial 10)))
 "
                        (subseq *cli-arch-kernel-epilogue* at)))))
+
+;;; ... and a restored core (boot/boot-ppcmac.lisp) has everything boot made: its kernel-main
+;;; goes to the payload, which then holds only what the core does not (the desk), and the REPL.
+;;; The prologue clears roots that are now the core's.
+(when *cl-repl-ppcmac-p*
+  (let ((at (search "  (write-string-serial \"MODUS-CL\")" *cli-arch-kernel-prologue*)))
+    (unless at (error "ppcmac core: the prologue's banner moved"))
+    (setq *cli-arch-kernel-prologue*
+          (concatenate 'string "  (unless (eql (mem-ref #x07F8004C :u32) 1)
+" (subseq *cli-arch-kernel-prologue* 0 at) "  )
+" (subseq *cli-arch-kernel-prologue* at))))
+  (setq *cli-arch-override-source*
+        (concatenate 'string *cli-arch-override-source* "
+(defun %core-requested-p () (eql (mem-ref #x07F8004C :u32) 1))
+(defun %core-pre-restore () t)
+(defun %restore-image () nil)
+(defun %core-post-restore () nil)
+"))
+  (setq *cli-arch-core-resume* "    (write-string-serial \"MODUS-CORE\")
+    (write-char-serial 10)
+    (handler-case (%ppcmac-boot-payload)
+      (t (c) (write-string-serial \"payload died\") (write-char-serial 10)))
+    (handler-case (cl-serial-repl)
+      (t (c) (write-string-serial \"REPL-DIED\") (write-char-serial 10)))
+    (halt)
+"))
 
 ;;; THE ATTESTED BUILDER (mvm/build-uefi-builder.lisp sets *X64-BUILDER-IMAGE-P*): the attested
 ;;; round (lib/bare-build-host.lisp %AB-AUTORUN) INSTEAD of the REPL.  %AB-STOP does not return:

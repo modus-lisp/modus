@@ -3473,7 +3473,7 @@ the globals pair, so every other thread read main's bindings --
 `(let ((*x* :main)) (join-thread (make-thread (lambda () *x*))))` answered
 `:MAIN` (SBCL: the global), and secp256k1-fast's per-call scratch specials made
 main and a worker share scratch.  Main now has a binding stack of its own in a
-worker block's layout, x86-64 hosted only: 24 KB of BSS at `#x10010000`, its
+worker block's layout, x86-64 hosted only: 24 KB of BSS at `#x10020000`, its
 segment delta in `#x10000D60` (low byte a flag).  mvm/prelude.lisp THE MAIN
 THREAD'S BINDING STACK has the design; the shape:
 
@@ -3495,14 +3495,15 @@ the x64 CLI: a single-threaded LET of 3 specials +30% (the log), reads
 unchanged; after a thread has run main's LET is ~2x what it was (a worker's is
 ~7x); image +0.8 MB.
 
-**Hosted AArch64 too (2026-11-27)**, with its own block at `#x10020000`
-(`#x10010000` is AArch64 main's handler-frame stack).  The block is a LAYOUT
-key, `:MAIN-DYNB` (hosted-layout-env.lisp `ENABLE-LAYOUT-THREADS`, only where
+**Hosted AArch64 too (2026-11-27)**, at the same `#x10020000` (x86-64's was
+`#x10010000`, AArch64 main's handler-frame stack, until 2026-12-23).  The block
+is a LAYOUT key, `:MAIN-DYNB` (hosted-layout-env.lisp `ENABLE-LAYOUT-THREADS`, only where
 the region is not moved: no conv delta, not PC-relative, not Darwin -- those
 keep main's shallow binding), so every literal of it is
-`(%LAYOUT :MAIN-DYNB #x10010000 OFF)` in runtime source (`%LAYOUT` takes a
-literal offset now) and `%MAIN-DYNB-BASE` in the compiler; x86-64 compiles the
-same addresses.  The image's compiler learns the key right after
+`(%LAYOUT :MAIN-DYNB #x10020000 OFF)` in runtime source (`%LAYOUT` takes a
+literal offset now; x86-64 has no such key and takes the default, so the build
+checks it: fixed-addresses.lisp CHECK H4) and `%MAIN-DYNB-BASE` in the
+compiler; x86-64 compiles the same addresses.  The image's compiler learns the key right after
 init-all-globals (`*CLI-EARLY-LAYOUT-SOURCE*`), BEFORE the JIT co-init sets the
 whole layout: a LET compiled at runtime inlines the log push at that address.
 Roots: `EMIT-AARCH64-DYNBIND-ROOT-SCAN` (delta 0 = main: the block #x10000D60

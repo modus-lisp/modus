@@ -311,6 +311,9 @@
     ;;     then the kind map at its FIXED address, only S/16 long
     (ppc-emit-li buf +ppc-r3+ +ppc-gc-kind-map+)
     (ppc-emit-srli buf +ppc-r4+ +ppc-r17+ 4)
+    (when *ppc-inplace-gc*                       ; its mark stack is past the map
+      (ppc-emit-inplace-stack-bytes buf +ppc-r12+ +ppc-r17+)
+      (ppc-emit-add buf +ppc-r4+ +ppc-r4+ +ppc-r12+))
     (ppc-emit-li buf +ppc-r5+ 3)
     (ppc-emit-li buf +ppc-r6+ #x32)
     (ppc-emit-li buf +ppc-r7+ -1)
@@ -339,7 +342,9 @@
     ;; sign-extended by LIS, and no ppc64 CL image exists yet.)
     (unless 64-bit-p (emit-linux-ppc-nil-page-and-argv buf ws))
     ;; --- r18 = midpoint = S/2;  r14 = space_size = mid - alloc-start
-    (ppc-emit-srli buf +ppc-r18+ +ppc-r17+ 1)
+    (if *ppc-inplace-gc*
+        (ppc-emit-mr buf +ppc-r18+ +ppc-r17+)    ; one heap, to its end
+        (ppc-emit-srli buf +ppc-r18+ +ppc-r17+ 1))
     ;; (alloc-start does not fit ADDI's signed 16 bits: through r12)
     (ppc-emit-li buf +ppc-r12+ +linux-ppc-heap-alloc-start+)
     (ppc-emit-subf buf +ppc-r14+ +ppc-r12+ +ppc-r18+)
@@ -355,18 +360,22 @@
     (ppc-emit-li buf +ppc-r12+ +linux-ppc-heap-alloc-start+)
     (ppc-emit-add buf +ppc-r19+ +ppc-r16+ +ppc-r12+)
     (ppc-emit-add buf +ppc-r20+ +ppc-r16+ +ppc-r18+)
-    (ppc-emit-subf buf +ppc-r20+ +ppc-r15+ +ppc-r20+)            ; VL = mid - margin
+    (unless *ppc-inplace-gc*
+      (ppc-emit-subf buf +ppc-r20+ +ppc-r15+ +ppc-r20+))         ; VL = mid - margin
     ;; VN = NIL = +NIL-VALUE+, not zero — see boot-linux-riscv.lisp.
     (ppc-emit-li buf +ppc-r21+ +nil-value+)
     ;; --- Cheney metadata at the heap-relative block, RAW addresses.
     (ppc-emit-li buf +ppc-r11+ (+ +linux-ppc-heap-addr+ #x40))
     (ppc-emit-store-word buf +ppc-r19+ +ppc-r11+ #x00)          ; from_start
-    (ppc-emit-add buf +ppc-r12+ +ppc-r16+ +ppc-r18+)
+    (if *ppc-inplace-gc*
+        (ppc-emit-mr buf +ppc-r12+ +ppc-r19+)                   ; to_start = from_start
+        (ppc-emit-add buf +ppc-r12+ +ppc-r16+ +ppc-r18+))
     (ppc-emit-store-word buf +ppc-r12+ +ppc-r11+ #x08)          ; to_start = base + mid
     (ppc-emit-store-word buf +ppc-r14+ +ppc-r11+ #x10)          ; space_size
     (ppc-emit-store-word buf +ppc-r1+  +ppc-r11+ #x18)          ; stack_base
     (ppc-emit-li buf +ppc-r12+ 0)
     (ppc-emit-store-word buf +ppc-r12+ +ppc-r11+ #x20)          ; gc_count
+    (when *ppc-inplace-gc* (ppc-emit-inplace-init buf +ppc-r17+))
     ;; --- VFP (r31) needs to point at a frame before the first prologue runs.
     (ppc-emit-mr buf +ppc-r31+ +ppc-r1+)
     ;; --- fall through to translated native code

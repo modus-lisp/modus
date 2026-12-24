@@ -4,6 +4,7 @@
   verify-report.py <report.bin> [--hostkey FILE | --hostkey-hex HEX | --hostkey-b64 BLOB | --report-data HEX]
                    [--measurement HEX] [--chip-id HEX] [--vcek CERT.pem|DER] [--chain CHAIN.pem]
                    [--host-data HEX] [--min-tcb HEX] [--ark-sha256 HEX]
+                   [--policy HEX] [--platform-bits HEX] [--crl CRL.der]
                    [--unbound-vcek yes] [--no-signature yes]
 
 Checks, each printed and any failure fatal:
@@ -24,6 +25,9 @@ Checks, each printed and any failure fatal:
     chip's key could sign a report naming ours.  --unbound-vcek yes skips it, for tests whose
     signer is a key of our own.
   * the chain's root is --ark-sha256 (of its public key), not merely self-signed
+  * policy == --policy; every PLATFORM_INFO bit in --platform-bits is set (0x20: ALIAS_CHECK_COMPLETE)
+  * --crl: AMD's list, signed by the ARK and current, does not have the ASK or the VCEK
+  * the certificates are within their dates
   * a --chain is required with --vcek unless --unbound-vcek yes (a test's own signer)
   * a signature is required: no --vcek is a FAIL unless --no-signature yes says it is on purpose
   * reported_tcb and launch_tcb >= --min-tcb in every component byte (Milan/Genoa layout: byte 0 boot loader,
@@ -62,7 +66,7 @@ def vcek_binding(cert, rep):
 def main():
     a=sys.argv[1:]; rep=open(a[0],'rb').read(); opts={}
     i=1
-    known={'--'+o for o in ('hostkey hostkey-hex hostkey-b64 report-data measurement chip-id vcek chain host-data min-tcb ark-sha256 unbound-vcek no-signature').split()}
+    known={'--'+o for o in ('hostkey hostkey-hex hostkey-b64 report-data measurement chip-id vcek chain host-data min-tcb ark-sha256 policy platform-bits crl unbound-vcek no-signature').split()}
     while i<len(a):
         if a[i] not in known or i+1>=len(a) or a[i] in opts: print("bad, repeated or valueless option:",a[i]); print("VERDICT FAIL"); sys.exit(2)
         opts[a[i]]=a[i+1]; i+=2
@@ -79,6 +83,11 @@ def main():
     why=revoked().get(meas); print("measurement not revoked:", why is None, why or ''); ok&=why is None
     print("vmpl 0:", u32(rep,0x30)==0); ok&=u32(rep,0x30)==0
     sb=(u32(rep,0x48)>>2)&7; print("signed by a VCEK, ECDSA P-384:", sb==0 and u32(rep,0x34)==1); ok&=(sb==0 and u32(rep,0x34)==1)
+    pi=u64(rep,0x40); print("platform_info %#x:"%pi, ', '.join(n if pi>>b&1 else 'no '+n for b,n in enumerate(('SMT','TSME','ECC','RAPL off','ciphertext hiding','alias check'))))
+    if '--policy' in opts:
+        pok=u64(rep,8)==int(opts['--policy'],16); print("policy is %s:"%opts['--policy'], pok); ok&=pok
+    if '--platform-bits' in opts:
+        w=int(opts['--platform-bits'],16); print("platform_info has bits %#x:"%w, pi&w==w); ok&=pi&w==w
     if '--host-data' in opts:
         want=bytes.fromhex(opts['--host-data']); hd=rep[0xC0:0xE0]
         print("host_data", hd.hex()); print("host_data matches:", hd==want and any(want)); ok&=(hd==want and any(want))
@@ -130,7 +139,22 @@ def main():
                 got=hashlib.sha256(ark.public_key().public_bytes(ser.Encoding.DER,ser.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
                 print("the root is the pinned ARK:", got==opts['--ark-sha256'].lower()); ok&=got==opts['--ark-sha256'].lower()
             print("signing key <- ASK/ASVK <- ARK chain:", cok, "| ARK", ark.subject.rfc4514_string()); ok&=cok
-        elif opts.get('--unbound-vcek')!='yes' or '--ark-sha256' in opts:
+            import datetime
+            now=datetime.datetime.now(datetime.timezone.utc)
+            def utc(c,w): return getattr(c,w+'_utc',None) or getattr(c,w).replace(tzinfo=datetime.timezone.utc)
+            dok=all(utc(c,'not_valid_before')<=now<=utc(c,'not_valid_after') for c in (cert,ask,ark))
+            print("certificates are within their dates:", dok); ok&=dok
+            if '--crl' in opts:
+                try:
+                    raw=open(opts['--crl'],'rb').read()
+                    crl=x509.load_pem_x509_crl(raw) if raw.startswith(b'-----') else x509.load_der_x509_crl(raw)
+                    ha=crl.signature_hash_algorithm
+                    ark.public_key().verify(crl.signature, crl.tbs_certlist_bytes, padding.PSS(mgf=padding.MGF1(ha),salt_length=ha.digest_size), ha)
+                    if not utc(crl,'last_update')<=now<=utc(crl,'next_update'): raise ValueError('the list is out of date')
+                    hit=[c.subject.rfc4514_string()[:20] for c in (ask,cert) if crl.get_revoked_certificate_by_serial_number(c.serial_number)]
+                    print("not on AMD's revocation list:", not hit, hit or ''); ok&=not hit
+                except Exception as e: print("AMD's revocation list: BAD", repr(e)); ok=False
+        elif opts.get('--unbound-vcek')!='yes' or '--ark-sha256' in opts or '--crl' in opts:
             print("chain to AMD's root: not checked (no --chain)"); ok=False
         if opts.get('--unbound-vcek')=='yes': print("VCEK is this chip's at this TCB: NOT CHECKED (--unbound-vcek)")
         else:

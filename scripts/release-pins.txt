@@ -6,6 +6,9 @@
 #                                         launch_tcb, u64)
 #   ark     SHA256 SHA256                 AMD's root for this CPU family: of its public key (SPKI),
 #                                         and of the certificate (DER)
+#   policy  HEX                           the guest policy, exactly
+#   platform-bits HEX                     PLATFORM_INFO bits that must be set (0x20: the firmware
+#                                         checked memory for aliases)
 #   targets NAME...                       what every release has, each attested on its own
 #   builder MEASUREMENT MODUS-COMMIT      an attested builder: rebuild it with scripts/ddc-builder.sh
 #   release NAME H MEASUREMENT            a release: H = SHA-256 of its release.tar, and its builder
@@ -16,6 +19,8 @@
 chip b081501a3d2844f1b52bbfed551b50f29704af6feebd05183ccebaefe404d7706ab3060432cf176ba33a2632eb74272ff92f64c47289f113052658472f4d96d6
 min-tcb d517000000000004
 ark 9f056bee44377e29308cb5ffa895bdfb62d18881fa6bed8d6f075b0204089cb9 69d063b45344d26a2e94e1f4210de49ef555308287d4c174445c95639a540bcd
+policy 0x30000
+platform-bits 0x20
 targets linux-x64 windows-x64 macos-arm64 linux-arm64 web builder-linux-x64 builder-windows-x64 kiln-windows-x64
 builder 30b7f65c2f9ae3bed1cfe71c71c9a6f7bfdbb23b13a6527e1a7a691f9c6f510df98e5d05e04e93582056038dc02540bf 9bf290ffc9b4140468ade5a992c9bda1ace026b2
 release 20261224 1a5cb93b343b97a4256f47e91db5ef2915ac9bdec66f16698e51d9f30e3eab30 30b7f65c2f9ae3bed1cfe71c71c9a6f7bfdbb23b13a6527e1a7a691f9c6f510df98e5d05e04e93582056038dc02540bf

@@ -24,6 +24,7 @@ AREA1, AREA1_END, AREA2 = 0x02E00000, 0x04000000, 0x0F000000
 PAYLOAD, PAYLOAD_MAX = 0x04800000, 0x2000000
 THREADS, MUTEXES = 0x07240000, 0x07D00000
 MARGIN = 0x100000                       # what the collector keeps free below the conses
+IGC = 0xE50                             # the in-place collector's words (translate-ppc.lisp +PPC-IGC-BLOCK+)
 
 def opt(name, default=None):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
@@ -107,10 +108,18 @@ def main():
             return b
         low = bytearray(read(HEAP, LOW))
         start, to_start, size = (struct.unpack('>I', low[o:o + 4])[0] for o in (0x40, 0x48, 0x50))
-        end = HEAP + SPACE
-        assert HEAP + LOW >= start and start + size == end, f'the heap is not the 224 MB one: {start:#x} {size:#x}'
-        assert start < to_start and start < va < vl < end, f'the live heap is not in the lower half: {va:#x} {vl:#x}'
-        conses = vl + MARGIN
+        inplace = to_start == start         # one heap, slid together: all of it below VA
+        gap_end, stash, stack = (struct.unpack('>I', low[IGC + o:IGC + o + 4])[0] for o in (0, 12, 24))
+        end = stack if inplace else HEAP + SPACE
+        assert HEAP + LOW >= start and start + size == end and HEAP + SPACE <= end <= HEAP + 2 * SPACE, \
+            f'the heap is not the 224 MB one: {start:#x} {size:#x}'
+        if inplace:
+            assert vl == gap_end == end and not stash and start < va < CORE, \
+                f'the heap did not slide together: {va:#x} {vl:#x} {gap_end:#x} {stash:#x}'
+            conses = end
+        else:
+            assert start < to_start and start < va < vl < end, f'the live heap is not in the lower half: {va:#x} {vl:#x}'
+            conses = vl + MARGIN
         # the handlers of the payload's own stack: none is there to unwind to
         for o in (0x180, 0x360, 0x400): low[o:o + 4] = bytes(4)
         def kinds(a, b):
@@ -118,8 +127,9 @@ def main():
             return ka, read(ka, kb - ka)
         a4, b4 = lambda x: x & ~3, lambda x: (x + 3) & ~3
         page = bytearray(read(THREADS, 0x1000)); page[0xFF4:0xFF8] = bytes(4)     # no deadline
-        runs = [(HEAP, bytes(low)), (start, read(start, b4(va) - start)), (a4(conses), read(a4(conses), end - a4(conses))),
-                kinds(start, va), kinds(conses, end), (THREADS, bytes(page)), (MUTEXES, read(MUTEXES, 0x10000))]
+        runs = [(HEAP, bytes(low)), (start, read(start, b4(va) - start)), kinds(start, va),
+                (THREADS, bytes(page)), (MUTEXES, read(MUTEXES, 0x10000))]
+        if not inplace: runs += [(a4(conses), read(a4(conses), end - a4(conses))), kinds(conses, end)]
         if native >= AREA2: runs.append((AREA2, read(AREA2, b4(native) - AREA2)))
         area1 = read(AREA1, (AREA1_END if native >= AREA2 else b4(native)) - AREA1) if native else b''
         code = bytearray(read(vaddr, image_end - vaddr)); code[12:16] = MARK
@@ -132,7 +142,8 @@ def main():
         head += struct.pack('>III', to, at + len(body), len(b)); body += b
     core = MARK + struct.pack('>IIII', len(runs), va, vl, size) + head + body
     assert CORE + len(core) <= HEAP + 2 * SPACE, f'the core ({len(core)} bytes) outgrew the upper half of the heap'
-    print(f'core-save: {(va - start) / 1e6:.1f} MB of objects, {(end - conses) / 1e6:.1f} MB of conses, '
+    print(f'core-save: {(va - start) / 1e6:.1f} MB of objects{" and conses" if inplace else ""}, '
+          f'{(end - conses) / 1e6:.1f} MB of conses apart, '
           f'{len(area1) / 1e6:.1f} MB of native code')
     segs = [(vaddr, bytes(code)), (AREA1, area1), (PAYLOAD, payload_bytes([ents[last]])), (CORE, core)]
     flt = [{'id': lzma.FILTER_LZMA1, 'preset': 9, 'lc': 3, 'lp': 0, 'pb': 2, 'dict_size': 1 << 26}]

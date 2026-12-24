@@ -16,3 +16,5 @@
 (dotimes (i 3) (tests 0 0.0))
 (dotimes (i 200) (unless (equal (fixnums 17 0) '(:z :z :z :t)) (incf *bad*)))
 (format t "~&~:[~d FAILED~;ALL PASS~]~%" (zerop *bad*) *bad*)
+(finish-output)
+#+modus (sb-ext:exit :code (if (zerop *bad*) 0 1) :abort t)

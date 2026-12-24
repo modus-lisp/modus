@@ -462,12 +462,16 @@
 
 (defun %act-heap-mb ()
   "(values USED SIZE): region 0's from-space, megabytes -- how far allocation has
-   run into it (a fresh object's address), and its size."
+   run into it (a fresh object's address), and its size.  With the in-place
+   collector (to_start is from_start) an address says nothing: what its last
+   marking found alive, in the word +PPC-IGC-LIVE+."
   (ignore-errors
    (let ((r (modus-int::%gc-region-0)) (k (modus-int::%gc-meta-scale)))
-     (values (floor (- (logand (modus-int::%val->word (make-array 1)) -16)
-                       (modus-int::%gc-meta-read r k))
-                    #x100000)
+     (values (if (= (modus-int::%gc-meta-read r k) (modus-int::%gc-meta-read (+ r 8) k))
+                 (ash (mem-ref #x10000E70 :u32) -20)
+                 (floor (- (logand (modus-int::%val->word (make-array 1)) -16)
+                           (modus-int::%gc-meta-read r k))
+                        #x100000))
              (floor (modus-int::%gc-meta-read (+ r #x10) k) #x100000)))))
 
 (defun %act-threads ()

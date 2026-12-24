@@ -701,6 +701,11 @@
       (li +ppc-r3+ #x10001FFF) (ppcmac-mtspr buf 538 +ppc-r3+)
       (ppc-emit-label buf done))))
 
+(defun ppcmac-space-end (size)
+  "Where the first space of a heap of SIZE ends, from the heap's base: its middle,
+   or with the in-place collector the mark stack, which takes the last bytes."
+  (if *ppc-inplace-gc* (- size (ppc-inplace-stack-bytes size)) (ash size -1)))
+
 (defun ppcmac-emit-core-restore (buf)
   "Put a saved core's runs back, when the image is one (+PPCMAC-CORE+), with the heap just made
    for it: VA and VL (r19, r20) are the core's, the stack's base this boot's.  r3..r12, r0."
@@ -715,7 +720,7 @@
       (ppc-emit-cmpl-word buf +ppc-r5+ +ppc-r3+) (ppc-emit-bne buf none)
       ;; the 224 MB heap, and a core there
       (li +ppc-r4+ (+ +linux-ppc-heap-addr+ #x50)) (ppc-emit-lwz buf +ppc-r5+ +ppc-r4+ 0)
-      (li +ppc-r6+ (- (ash +ppcmac-heap-size-g4e-big+ -1) +linux-ppc-heap-alloc-start+))
+      (li +ppc-r6+ (- (ppcmac-space-end +ppcmac-heap-size-g4e-big+) +linux-ppc-heap-alloc-start+))
       (ppc-emit-cmpl-word buf +ppc-r5+ +ppc-r6+) (ppc-emit-bne buf bad)
       (li +ppc-r10+ +ppcmac-core+)
       (ppc-emit-lwz buf +ppc-r5+ +ppc-r10+ 0)
@@ -788,22 +793,26 @@
            (heap (size)
              ;; a heap of SIZE at BASE: its kind map zeroed, VA / VL / VN, and
              ;; the Cheney block at #x10000040 (r1 is the stack by now)
-             (let* ((mid (ash size -1))
+             ;; (in place: one space up to the mark stack, the heap's last bytes)
+             (let* ((mid (ppcmac-space-end size))
                     (space (- mid alloc-start))
-                    (margin (min +linux-ppc-gc-margin-max+ (logand (ash space -2) (lognot 15)))))
+                    (margin (if *ppc-inplace-gc*
+                                0
+                                (min +linux-ppc-gc-margin-max+ (logand (ash space -2) (lognot 15))))))
                (fill-range +ppc-gc-kind-map+ (ash size -4) 0)
                (ppc-emit-li buf +ppc-r19+ (+ base alloc-start))
                (ppc-emit-li buf +ppc-r20+ (- (+ base mid) margin))
                (ppc-emit-li buf +ppc-r21+ +nil-value+)
                (ppc-emit-li buf +ppc-r11+ (+ base #x40))
                (ppc-emit-stw buf +ppc-r19+ +ppc-r11+ #x00)          ; from_start
-               (ppc-emit-li buf +ppc-r12+ (+ base mid))
+               (ppc-emit-li buf +ppc-r12+ (+ base (if *ppc-inplace-gc* alloc-start mid)))
                (ppc-emit-stw buf +ppc-r12+ +ppc-r11+ #x08)          ; to_start
                (ppc-emit-li buf +ppc-r12+ space)
                (ppc-emit-stw buf +ppc-r12+ +ppc-r11+ #x10)          ; space_size
                (ppc-emit-stw buf +ppc-r1+ +ppc-r11+ #x18)           ; stack_base
                (ppc-emit-li buf +ppc-r12+ 0)
-               (ppc-emit-stw buf +ppc-r12+ +ppc-r11+ #x20))))       ; gc_count
+               (ppc-emit-stw buf +ppc-r12+ +ppc-r11+ #x20)          ; gc_count
+               (when *ppc-inplace-gc* (ppc-emit-inplace-init buf size (+ base mid))))))
       ;; ---- 0. ask Open Firmware, while it is still there (PPCMAC-EMIT-OF-QUERY):
       ;; r20 fb PA, r21 width, r22 height, r23 linebytes, r24 depth, r25 mac-io PA,
       ;; r26 the VIA's kind, r27 RAM; on an 8-bit screen, a colour cube in its CLUT

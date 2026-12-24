@@ -9,7 +9,7 @@
 ;;;; checks: docs/snp-stage0.md.
 ;;;;
 ;;;; The same ROM runs without SEV: SEV_STATUS (MSR C001_0131) reads 0 (or faults, and the #GP
-;;;; handler below says 0), and every SNP-only step -- the C-bit, page-state changes, PVALIDATE,
+;;;; handler below says 0; either way only where no PSP filled the CPUID page), and every SNP-only step -- the C-bit, page-state changes, PVALIDATE,
 ;;;; the GHCB -- is skipped behind that one test.  So plain QEMU exercises the rest.
 ;;;;
 ;;;; Written as forms for scripts/snp-stage0-forms.lisp, destination first; a bare symbol is a
@@ -714,7 +714,7 @@
     (store (mem esi 4) edx)
     (alu-rr xor ebx ebx)                  ; EBX: the C-bit, in the high word of an entry
     (test-ri eax 7)
-    (jcc z page-tables)                   ; no SEV
+    (jcc z no-sev)
     (alu and eax 7)
     (alu cmp eax 7)                       ; SEV, SEV-ES and SNP, or nothing: no other mode
     (jcc ne halt32)
@@ -744,8 +744,20 @@
     (shift shl ebx cl)
     (store (mem nil (+ cbit-mask 4)) ebx)
 
-    ;; identity map of the first 4 GB in 2 MB pages, C-bit on all but the shared page
     ,@(when *sim* '((alu-rr xor ebx ebx))) ; simulated: no C-bit in the tables (the CPU has none)
+    (jmp page-tables)
+
+    ;; SEV_STATUS says no SEV, or the read faulted (GP32).  Under SNP the hypervisor can inject
+    ;; that #GP, and without the C-bit in the page tables below every access from there on would
+    ;; be to memory it may read and replace, code included.  What it cannot fake is the PSP's own
+    ;; CPUID page: it holds a count under SNP, and plain RAM's zero where there is no PSP (with
+    ;; paging off an SNP guest's accesses are private).  Anything there: stop.
+    no-sev
+    (mov-ri esi cpuid-page)
+    (alu-mi cmp 32 (mem esi 0) 0)
+    (jcc ne halt32)
+
+    ;; identity map of the first 4 GB in 2 MB pages, C-bit on all but the shared page
     page-tables
     (mov-ri edi pml4)
     (alu-rr xor eax eax)

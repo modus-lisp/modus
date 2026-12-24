@@ -2162,12 +2162,16 @@
   "%CPUID-WORD (one 32-bit register of a CPUID leaf: K #x10000 + N for leaf #x80000000 + N) and
    %X86-CPU-NAME, for the x86s: x64's kernel answers 32 bits, i386's 16 at a time."
   (concatenate 'string
-    (if (eq *cli-arch* :i386)
+    (cond
+      ;; the attested builder: CPUID is a #VC and the host's answer there, so it looks in the page
+      ;; the PSP checked (lib/bare-build-host.lisp)
+      ((and (boundp 'cl-user::*x64-builder-image-p*) (symbol-value 'cl-user::*x64-builder-image-p*)) "")
+      ((eq *cli-arch* :i386)
         "
 (defun %cpuid-word (leaf reg)
-  (+ (%kernel 0 leaf reg 0 6) (* 65536 (%kernel 0 leaf (+ reg 4) 0 6))))"
-        "
-(defun %cpuid-word (leaf reg) (%kernel 0 leaf reg 0 6))")
+  (+ (%kernel 0 leaf reg 0 6) (* 65536 (%kernel 0 leaf (+ reg 4) 0 6))))")
+      (t "
+(defun %cpuid-word (leaf reg) (%kernel 0 leaf reg 0 6))"))
     "
 (defun %cpuid-chars (leaf regs)
   (let ((out (make-string-output-stream)))

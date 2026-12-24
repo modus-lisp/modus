@@ -175,7 +175,7 @@
   (values (= (mem-ref #x6F060 :u32) 1) (%gc-read64 #x10000050) (%gc-read64 #x6F058)))
 ")
 ;; THE ATTESTED BUILDER'S LAYOUT (mvm/build-uefi-builder.lisp binds *X64-BUILDER-HEAP-P* T): it
-;; a 2.6 GB SEV-SNP guest (stage 0, docs/snp-stage0.md), every address fixed, everything
+;; a 2.7 GB SEV-SNP guest (stage 0, docs/snp-stage0.md), every address fixed, everything
 ;; identity-mapped (no firmware-page remap of the JIT arena).  That size, because q35 gives RAM in
 ;; one run from 0 only up to 2.75 GB (its MMCONFIG window is at 0xB0000000; with more, RAM below
 ;; 4 GB stops at 2 GB).  Until 2026-12-16 it was 1 GB (two 316 MB semispaces, a rented server's
@@ -187,13 +187,16 @@
 ;;   0x03200000..0x05C00000  unused (the input archive's slot until it moved above the heap)
 ;;   0x05C00000..0x09C00000  the JIT arena (64 MB; translate-x64 bumps through it)
 ;;   0x09C00000..0x0C000000  the stack (top 0x0C000000, 32 MB, its guard and IST below)
-;;   0x0C000000..0x0C600000  the NIC: the SNP shared 2 MB, net and virtio state (arch-x86-cl)
+;;   0x0C000000..0x0C200000  shared under SNP: fw_cfg's buffer, the PSP's request pages, the GHCB
 ;;   0x0FD00000..0x10000000  handler frames and the I/O scratch pages (as every x64 image)
 ;;   0x10000000..0x9C000000  the heap: two ~1112 MB semispaces under a 16 MB guard
 ;;   0x9C000000..~0x9EA10000 the collector's metadata (page descriptors, start + kind bitmaps)
 ;;   0xA0000000..0xA8000000  the input archive (128 MB at most), copied in from fw_cfg and checked
 ;;                           against HOST_DATA by the image (lib/bare-build-host %AB-TAKE-INPUTS)
-;;   0xA8000000              the end of RAM (*X64-BUILDER-RAM-END*: the shim's, and QEMU's -m)
+;;   0xA8000000..0xAF000000  shared under SNP: the results, for the host to read out of the guest's
+;;                           memory once the PSP keys are gone (lib/bare-build-host %AB-PUBLISH)
+;;   0xAF000000              the end of RAM (*X64-BUILDER-RAM-END*: the shim's, and QEMU's -m); below
+;;                           0xB0000000, where q35 moves RAM above 4 GB
 ;; The image checks the map it was handed against this table before it builds
 ;; (lib/bare-build-host %AB-CHECK-MEMMAP).
 (defvar *x64-builder-heap-p* nil)
@@ -204,7 +207,8 @@
 (defun %x64-jit-arena-lo () (if *x64-builder-heap-p* #x05C00000 #x30000000))
 (defun %x64-jit-arena-hi () (+ (%x64-jit-arena-lo) (if *x64-builder-heap-p* #x04000000 #x08000000)))
 (defvar *x64-builder-heap-end* #x9C000000)
-(defvar *x64-builder-ram-end* #xA8000000)
+(defvar *x64-builder-results-base* #xA8000000)
+(defvar *x64-builder-ram-end* #xAF000000)
 (defvar *x64-builder-stack-top* #x0C000000)
 ;; :I386 — the bare-metal 32-bit x86 QEMU-pc image (mvm/build-i386-cl-repl.lisp).
 ;; Same thin-head contract as :X64, and the same console: translate-i386's bare
@@ -1803,13 +1807,12 @@
 (defun %core-kindbitmap-delta () (%gc-read64 #x10000F98))
 "
        (if *x64-dyn-heap-p* *x64-dyn-heap-core-source* "")
-       ;; THE ATTESTED BUILDER keeps the clock under SNP: its TCP sender's retransmit timer and
-       ;; the hot-function JIT's budget need one, and port I/O goes through the #VC handler as
-       ;; the serial console's does (the hypervisor's PIT: an untrusted clock, which is all a
-       ;; timeout needs).
+       ;; THE ATTESTED BUILDER keeps the clock under SNP (its log's times, the hot-function JIT's
+       ;; budget), but at a NOMINAL rate: measuring the TSC takes the PIT, a device of the host's,
+       ;; and the host can scale and offset the TSC anyway.  2.0 GHz is the EPYC 7C13's.
        (if (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode* (not *x64-builder-image-p*))
            ""
-           "
+           (concatenate 'string "
 ;;; THE CLOCK ON A BARE PC.  Trap #x0311 (CNTFRQ) answers 0 on bare x64 -- no
 ;;; OS clock to measure the TSC against -- and cl-fileio's defaults are a Linux
 ;;; syscall, so GET-INTERNAL-REAL-TIME read 0 and the hot-function JIT's 10 ms
@@ -1828,7 +1831,11 @@
 ;;; its clocks at the rate measured where its core was built -- a 2.0 GHz build host under
 ;;; QEMU, against the T420's 2.49 GHz: every interval 25% short.  Only a plausible rate is
 ;;; taken from the word.
-(defun %pc-tsc-hz ()
+"
+            (if *x64-builder-image-p*
+                "(defun %pc-tsc-hz () 2000000000)
+"
+                "(defun %pc-tsc-hz ()
   (let ((hz (mem-ref #x10000CB8 :u64)))
     (if (and (> hz 10000000) (< hz 100000000000))
         hz
@@ -1844,7 +1851,8 @@
                    (v (if (< dt cap) (floor (* dt 1193182) latch) 0)))
               (setf (mem-ref #x10000CB8 :u64) v)
               v))))))
-(defun %core-post-restore () (setf (mem-ref #x10000CB8 :u64) 0) nil)
+")
+            "(defun %core-post-restore () (setf (mem-ref #x10000CB8 :u64) 0) nil)
 (defun get-internal-real-time ()
   (let ((hz (%pc-tsc-hz)))
     (if (> hz 0)
@@ -1874,7 +1882,7 @@
   \"Tell this PC what time it is: UT (seconds since 1900) now.  UT.\"
   (setf (symbol-value '*universal-time-offset*) (- ut (%pc-uptime-s)))
   ut)
-"))
+")))
       (concatenate 'string
         (string #\Newline)
         (mvm-text "lib/fdt.lisp")
@@ -4492,6 +4500,9 @@
   (let* ((old "  ;; --- the REPL (lib/serial-repl.lisp) ------------------------------------")
          (at (search old *cli-arch-kernel-epilogue*)))
     (unless at (error "builder: the REPL moved in *CLI-ARCH-KERNEL-EPILOGUE*"))
+    ;; its console goes through the resident block's I/O routine, never an OUT of its own
+    ;; (lib/bare-build-host.lisp %CONSOLE-WRITE-CHAR)
+    (setq modus.mvm::*write-char-serial-hook* 'modus.mvm::%console-write-char)
     (setq *cli-arch-kernel-epilogue*
           (concatenate 'string (subseq *cli-arch-kernel-epilogue* 0 at)
                        (%lisp-spin-form "k-autorun")
@@ -5817,7 +5828,7 @@
           modus.mvm::*uefi-arena-va* (cl-user::%x64-jit-arena-lo)
           modus.mvm::*uefi-arena-identity* t
           ;; the inputs' slot: the image refuses an archive larger than this
-          modus.mvm::*uefi-inputs-cap* (- cl-user::*x64-builder-ram-end* (cl-user::%x64-core-addr))
+          modus.mvm::*uefi-inputs-cap* (- cl-user::*x64-builder-results-base* (cl-user::%x64-core-addr))
           modus.mvm::*uefi-memmap-save-at* #x70000
           modus.mvm.x64::*mcgc-kindbitmap-delta* #x1800000
           modus.mvm.x64::*x64-bare-hstack-big-force* t

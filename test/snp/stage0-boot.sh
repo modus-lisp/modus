@@ -82,6 +82,24 @@ if [ -n "$kvm" ]; then
   boot gp-path gp.rom kvm "payload: done" $(blob payload.bin)
 fi
 
+# `no SEV' is believed only where no PSP filled in the CPUID page: under SNP the hypervisor could
+# inject the #GP that says it.  A count there (what an SNP guest would find) and a SEV_STATUS of 0,
+# or a fault on reading it: the ROM must stop before its first character.
+silent() {
+  name=$1 rom=$2 accel=$3 at=$4 want=$5; log=$name.log; : > "$log"
+  "$QEMU" -accel "$accel" -machine q35 -m 512 -nodefaults -display none -no-reboot -bios "$rom" \
+      -serial "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=4 $(blob payload.bin) \
+      -device loader,addr=$at,data=64,data-len=4 & pid=$!
+  sleep 8; kill $pid 2>/dev/null || true; wait $pid 2>/dev/null || true
+  if [ "$want" = "$([ -s "$log" ] && echo runs || echo silent)" ]; then
+    pass=$((pass + 1)); echo "PASS $name ($accel): $want"
+  else fail=$((fail + 1)); echo "FAIL $name ($accel): wanted $want"; fi
+}
+silent no-sev-but-psp-page good.rom tcg 0x810000 silent
+silent no-sev-control good.rom tcg 0x812000 runs
+[ -n "$kvm" ] && silent gp-but-psp-page gp.rom kvm 0x810000 silent
+[ -n "$kvm" ] && silent gp-control gp.rom kvm 0x812000 runs
+
 # the SNP path on a plain machine: SEV_STATUS reads 7, the CPUID page holds one entry, and the
 # hypervisor (GHCB MSR protocol + IOIO through the GHCB page) and PVALIDATE are simulated in the
 # ROM (scripts/snp-stage0.lisp SIM-ROUTINES).  It checks the requests stage 0 makes: 512 pages

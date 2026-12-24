@@ -196,6 +196,7 @@
            (format nil "in (%dx),%~A" (ecase (1st) (8 "al") (16 "ax") (32 "eax"))))
           (:lidt (call "emit-lidt" (mem64 (1st))) (format nil "lidt ~A" (gas-mem (1st))))
           (:lgdt (call "emit-lgdt" (mem64 (1st))) (format nil "lgdt ~A" (gas-mem (1st))))
+          (:ltr-ax (call "emit-ltr-ax") "ltr %ax")
           (:lretq (call "emit-lretq") "lretq")
           (:cld (call "emit-cld") "cld")
           (:std (call "emit-std") "std")

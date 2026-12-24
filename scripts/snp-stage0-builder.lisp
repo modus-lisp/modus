@@ -22,18 +22,33 @@
 ;;;;      except stage 0's shared region (later) and the builder's (made shared instead)
 ;;;;   3. the builder's page tables at #x10000 (the UEFI stub's layout: PML4, PDPT, 4 PDs, 2 MB
 ;;;;      pages, the C-bit on every entry but the shared regions'), CR3; SSE on (CR0/CR4)
-;;;;   4. boot-x64's GDT at #x600 (#x10 = 64-bit code), CS reloaded; the IDT at #x18000 with the
-;;;;      builder's own #VC handler (snp-x64 ASSEMBLE-VC-HANDLER) on
-;;;;      vector 29, and this shim's fault stubs on the others until the jump
-;;;;   5. SNP: the builder's 2 MB shared region made SHARED, its GHCB registered and used from
-;;;;      then on; stage 0's shared region made private again (it lies under the kernel)
-;;;;   6. the words the UEFI stub leaves for the kernel: the SNP status block (#x1A000), the
-;;;;      VMGEXIT routine, the secrets page copied to #x1C000, no framebuffer, a memory map at
-;;;;      #x70000 (the RAM this shim gave the image, as one conventional range), the loader
-;;;;      record at #x1B0C0.. (zero: nothing was loaded)
-;;;;   7. PCI: no firmware assigned the virtio devices' BARs, so this does, on bus 0
-;;;;   8. a short tail copied to #x1E000 moves the kernel to #x100000 (it overlaps the blob),
+;;;;   4. a GDT at #x600 (#x10 = 64-bit code, #x18 = the TSS at #x700), CS reloaded; the RESIDENT
+;;;;      BLOCK copied to #x19000 and the IDT at #x18000, all 256 gates into it, on a stack of
+;;;;      their own (IST1): from here to the end of the guest any exception or interrupt stops it
+;;;;   5. SNP: the builder's 2 MB shared region and its results region made SHARED, its GHCB
+;;;;      registered and used from then on; stage 0's shared region made private again (it lies
+;;;;      under the kernel)
+;;;;   6. the words the kernel reads: the SNP status block (#x1A000), the secrets page copied to
+;;;;      #x1C000 and the CPUID page to #x1E000, no framebuffer, a memory map at #x70000 (the RAM
+;;;;      this shim gave the image, in the UEFI stub's shape), the loader record at #x1B0C0..
+;;;;      (zero: nothing was loaded)
+;;;;   7. a short tail copied to #x20000 moves the kernel to #x100000 (it overlaps the blob),
 ;;;;      zeroes what is left of the blob, sets the registers the UEFI stub sets, and jumps
+;;;; No device is programmed: the builder's I/O is fw_cfg and COM1, and its results leave through
+;;;; the shared results region (lib/bare-build-host.lisp).
+;;;;
+;;;; THE RESIDENT BLOCK (one page, position-independent, used in place by this shim and from its copy
+;;;; by the kernel) is everything of the guest that talks to the hypervisor or meets an exception:
+;;;;   EXC-0 .. EXC-255  the gates' targets, all to STOP: zero the keys (the secrets page), the
+;;;;                     registers and all RAM, say which vector, ask the host to end the guest,
+;;;;                     HLT for good.  It never returns, whatever the vector or the #VC exit code:
+;;;;                     the hypervisor can inject any of them at any instruction, so none of them
+;;;;                     says anything about the instruction it interrupted.  An exception inside
+;;;;                     STOP goes straight to the TERMINATE request and the HLT loop
+;;;;   IO-INFO           one port access, EDX = SW_EXITINFO1: the GHCB's IOIO exit under SNP, IN/OUT
+;;;;                     on a plain machine.  LISP-IO is the same for Lisp (tagged arguments)
+;;;;   LISP-VMGEXIT      VMGEXIT with the GHCB the caller filled (vessel net/snp-attest.lisp)
+;;;;   LISP-WIPE         zeroes XMM0-15, the scratch registers and the dead stack
 ;;;; Any failure prints a line and, under SNP, asks the host to end the guest (GHCB TERMINATE,
 ;;;; reason set #xB, the code) -- stage 0's convention with its own reason set.
 ;;;;
@@ -48,12 +63,6 @@
     (unless ind (error "snp-stage0-builder: the layout has no ~S" key))
     val))
 
-(defun vc-handler-bytes (shared-base)
-  "The builder's #VC handler: snp-x64's assembler with the builder's shared region."
-  (let ((modus.mvm::*snp-shared-base* shared-base)
-        (modus.mvm::*x64-snp-mode* :snp))
-    (coerce (modus.mvm::assemble-vc-handler :snp) 'list)))
-
 (defun exc (v) (intern (format nil "EXC-~D" v) '#:snp-stage0-builder))
 
 (defun program (layout kernel-size &key (pad #x10000))
@@ -61,9 +70,11 @@
    KERNEL-SIZE: the kernel's bytes in the blob (scripts/snp-stage0-blob.py, out of builder.efi).
    PAD: where the kernel starts in the blob; this program must fit below it."
   (let* ((sb (layout layout :snp-shared-base))
-         (handler (vc-handler-bytes sb)))
+         (rb (layout layout :results-base))
+         (re (+ rb (layout layout :results-size))))
     (unless (= (layout layout :snp-shared-size) #x200000) (error "shared region is not 2 MB"))
-    (unless (zerop (logand sb #x1FFFFF)) (error "shared region not 2 MB aligned"))
+    (unless (zerop (logand (logior sb rb re) #x1FFFFF)) (error "a shared region is not 2 MB aligned"))
+    (unless (= re (layout layout :ram-end)) (error "the results region is not the end of RAM"))
     `((equ pad ,pad)
       (equ ksize ,kernel-size)
       (equ kload ,(layout layout :kernel-load))
@@ -74,22 +85,24 @@
       (equ alloc-start #x10000000)
       (equ pt ,(layout layout :page-tables))        ; PML4 +0, PDPT +#x1000, PDs +#x2000..+#x5FFF
       (equ gdt #x600)
-      (equ gdtr #x620)
+      (equ gdtr #x630)
+      (equ idtr #x640)
+      (equ tss #x700)
       (equ idt ,(layout layout :idt))
-      (equ idtr ,(layout layout :idtr))
-      (equ vc-addr ,(layout layout :vc-handler))
-      (equ vmgexit-addr ,(layout layout :vmgexit-routine))
+      (equ resident ,(layout layout :resident))
+      (equ stop-stack (+ ,(layout layout :stop-stack-page) #x1000))
       (equ st ,(layout layout :snp-status))         ; snp-x64 +SNP-STATUS-BASE+
       (equ secrets-copy ,(layout layout :secrets-copy))
+      (equ cpuid-copy ,(layout layout :cpuid-copy))
+      (equ results ,rb)
+      (equ results-end ,re)
       (equ fb-info #x1B000)                         ; boot-uefi-x64 +FB-INFO-BASE+ .. +FB-VALID-ADDR+
       (equ fb-valid #x1B020)
       (equ rec #x1B0C0)                             ; the UEFI stub's loader record words
       (equ memmap ,(layout layout :memmap))
-      (equ tail-addr #x1E000)
+      (equ tail-addr #x20000)
       (equ sbase ,sb)                               ; the builder's shared region
       (equ ghcb (+ sbase #x1FF000))                 ; its GHCB: the last page (SNP-GHCB-ADDR)
-      (equ pci-mem-base #xC0000000)                 ; where this shim puts memory BARs
-      (equ pci-io-base #xC000)
       (equ msr-ghcb #xC0010130)
       (equ ghcb-rax #x1F8)
       (equ ghcb-exit-code #x390)
@@ -119,7 +132,7 @@
       (jcc z fail-handoff)
       (store-imm 64 (mem nil snp) 1)
       (load rax (mem nil (+ ho 24)))                ; stage 0's GHCB: ours until we have one
-      (store (mem nil ghcb-cur) rax)
+      (store (mem rip ghcb-cur) rax)
       snp-known
       (alu-mi cmp 64 (mem nil (+ ho 48)) entry)     ; we run where stage 0 put the blob
       (jcc ne fail-handoff)
@@ -180,7 +193,7 @@
       (mov-ri r13d #xA0000)
       (call take-ram)
       (mov-ri r12d #x100000)
-      (mov-ri r13d ram-end)
+      (mov-ri r13d results)                         ; the results region, from there on: made shared
       (call take-ram)
       (load rax (mem nil pages))
       (call puthex64)
@@ -203,15 +216,26 @@
       (mov-ri edi (+ pt #x2000))
       (alu-rr xor edx edx)
       pd-loop
-      (mov-rr rax rdx)
-      (alu or rax #x83)
       (load rcx (mem nil (+ ho 32)))                ; stage 0's shared region: C=0 until we
       (alu-rr cmp rdx rcx)                          ; have our own GHCB
       (jcc e pd-shared)
-      (alu-rm cmp rdx (mem nil sbase-var))
+      (alu cmp rdx sbase)
       (jcc e pd-shared)
+      (mov-ri eax results)
+      (alu-rr cmp rdx rax)
+      (jcc b pd-private)
+      (mov-ri eax results-end)
+      (alu-rr cmp rdx rax)
+      (jcc b pd-shared)
+      pd-private
+      (mov-rr rax rdx)
+      (alu or rax #x83)
       (alu-rr or rax rbx)
+      (jmp pd-store)
       pd-shared
+      (mov-rr rax rdx)
+      (alu or rax #x83)
+      pd-store
       (store (mem rdi 0) rax)
       (alu add rdi 8)
       (alu add rdx #x200000)
@@ -235,7 +259,16 @@
       (store (mem nil (+ gdt 8)) rax)
       (mov-ri rax #x00AF9A000000FFFF)               ; #x10 64-bit code: the kernel's selector
       (store (mem nil (+ gdt 16)) rax)
-      (store-imm 16 (mem nil gdtr) 23)
+      (mov-ri rax ,(logior 103 (ash #x700 16) (ash #x89 40)))   ; #x18 the TSS: base #x700, limit 103
+      (store (mem nil (+ gdt 24)) rax)
+      (store-imm 64 (mem nil (+ gdt 32)) 0)
+      (mov-ri edi tss)
+      (alu-rr xor eax eax)
+      (mov-ri ecx 13)
+      (rep-stosq)
+      (store-imm 64 (mem nil (+ tss #x24)) stop-stack)          ; IST1
+      (store-imm 16 (mem nil (+ tss #x66)) 104)                 ; no I/O bitmap
+      (store-imm 16 (mem nil gdtr) 39)
       (store-imm 64 (mem nil (+ gdtr 2)) gdt)
       (lgdt (mem nil gdtr))
       (mov-ri eax #x10)
@@ -250,30 +283,24 @@
       (sreg ss eax)
       (sreg fs eax)
       (sreg gs eax)
-      ;; the builder's #VC handler where its stub puts it, the IDT: our fault stubs, vector 29
-      (lea rsi (mem rip vc-handler))
-      (mov-ri edi vc-addr)
-      (mov-ri ecx ,(length handler))
+      (mov-ri eax #x18)
+      (ltr-ax)
+      ;; the resident block at its address, and the IDT: every gate into the block's copy
+      (lea rsi (mem rip resident-start))
+      (mov-ri edi resident)
+      (mov-ri ecx (- resident-end resident-start))
       (rep-movsb)
       (mov-ri edi idt)
-      (alu-rr xor eax eax)
-      (mov-ri ecx 64)
-      (rep-stosq)
-      (mov-ri edi idt)
-      (lea rsi (mem rip exc-table))
-      (alu-rr xor ecx ecx)
+      (mov-ri eax resident)                         ; EXC-0; the stubs are of one size
+      (mov-ri r8d (- exc-1 exc-0))
+      (mov-ri ecx 256)
       idt-loop
-      (load rax (mem rsi 0 rcx 8))
-      (alu cmp ecx 29)
-      (jcc ne idt-gate)
-      (mov-ri eax vc-addr)
-      idt-gate
       (call set-gate)
+      (alu-rr add eax r8d)
       (alu add rdi 16)
-      (unary inc ecx)
-      (alu cmp ecx 32)
-      (jcc b idt-loop)
-      (store-imm 16 (mem nil idtr) 511)
+      (unary dec ecx)
+      (jcc nz idt-loop)
+      (store-imm 16 (mem nil idtr) 4095)
       (store-imm 64 (mem nil (+ idtr 2)) idt)
       (lidt (mem nil idtr))
 
@@ -281,15 +308,11 @@
       (alu-mi cmp 64 (mem nil snp) 0)
       (jcc e no-snp-switch)
       (mov-ri r12d sbase)
-      shared-loop
-      (mov-rr eax r12d)
-      (alu or eax #x14)                             ; PSC request: this page, shared
-      (mov-ri edx (ash 2 20))
-      (call ghcb-msr)
-      (call check-psc)
-      (alu add r12d #x1000)
-      (alu cmp r12d (+ sbase #x200000))
-      (jcc b shared-loop)
+      (mov-ri r13d (+ sbase #x200000))
+      (call make-shared)
+      (mov-ri r12d results)
+      (mov-ri r13d results-end)
+      (call make-shared)
       (mov-ri eax (logior ghcb #x12))               ; register its GHCB
       (alu-rr xor edx edx)
       (call ghcb-msr)
@@ -301,8 +324,9 @@
       (alu-rr xor eax eax)
       (mov-ri ecx 512)
       (rep-stosq)
-      (store-imm 64 (mem nil ghcb-cur) ghcb)        ; port I/O through it from here
       (mov-ri eax ghcb)
+      (store (mem rip ghcb-cur) rax)                ; port I/O through it from here
+      (store (mem nil (+ resident (- ghcb-cur resident-start))) rax)
       (alu-rr xor edx edx)
       (mov-ri ecx msr-ghcb)
       (wrmsr)
@@ -351,32 +375,21 @@
       ;; the SNP status block (snp-x64 +SNP-STATUS-BASE+; the words the kernel reads)
       (mov-ri edi st)
       (alu-rr xor eax eax)
-      (mov-ri ecx 9)
+      (mov-ri ecx 14)
       (rep-stosq)
       (load rax (mem nil snp))
       (store (mem nil st) eax)                      ; +0  active
-      (load rax (mem nil (+ ho 16)))
-      (store (mem nil (+ st 8)) rax)                ; +8  C-bit mask
-      (alu-rr test rax rax)
-      (jcc z cbit-pos-done)
-      (mov-ri ecx 1)
-      cbit-pos-loop
-      (shift shr rax 1)
-      (jcc z cbit-pos-found)
-      (unary inc ecx)
-      (jmp cbit-pos-loop)
-      cbit-pos-found
-      (store (mem nil (+ st #x10)) ecx)             ; +10 C-bit position
-      cbit-pos-done
-      ,@(let ((code '(#xF3 #x0F #x01 #xD9 #xB8 #x01 #x00 #xAD #xDE #xC3 #x90 #x90)))
-          (loop for i from 0 below (length code) by 4
-                collect `(store-imm 32 (mem nil (+ vmgexit-addr ,i))
-                                    ,(logior (nth i code) (ash (nth (+ i 1) code) 8)
-                                             (ash (nth (+ i 2) code) 16) (ash (nth (+ i 3) code) 24)))))
-      (store-imm 64 (mem nil (+ st #x30)) (logior vmgexit-addr 3))
+      ;; +30, +48, +50: the block's routines for Lisp, as function words (address | 3)
+      (store-imm 64 (mem nil (+ st #x30)) (+ resident (- lisp-vmgexit resident-start) 3))
+      (store-imm 64 (mem nil (+ st #x48)) (+ resident (- lisp-io resident-start) 3))
+      (store-imm 64 (mem nil (+ st #x50)) (+ resident (- lisp-wipe resident-start) 3))
       (store-imm 64 (mem nil (+ st #x38)) ghcb)
       (store-imm 64 (mem nil (+ st #x40)) sbase)
-      ;; the secrets page, copied out from under the kernel (EMIT-SNP-SAVE-SECRETS)
+      (mov-ri eax results)                          ; +58, +60: the results region
+      (store (mem nil (+ st #x58)) rax)
+      (mov-ri eax (- results-end results))
+      (store (mem nil (+ st #x60)) rax)
+      ;; the secrets page, copied out from under the kernel: +28
       (alu-mi cmp 64 (mem nil snp) 0)
       (jcc e secrets-done)
       (load rsi (mem nil (+ ho 96)))
@@ -384,6 +397,12 @@
       (mov-ri ecx 512)
       (rep-movsq)
       (store-imm 64 (mem nil (+ st #x28)) secrets-copy)
+      ;; ... and the CPUID page, the PSP's checked answers: +68
+      (load rsi (mem nil (+ ho 88)))
+      (mov-ri edi cpuid-copy)
+      (mov-ri ecx 512)
+      (rep-movsq)
+      (store-imm 64 (mem nil (+ st #x68)) cpuid-copy)
       secrets-done
       ;; no framebuffer
       (mov-ri edi fb-info)
@@ -403,31 +422,23 @@
       (store-imm 64 (mem nil (+ memmap #x38)) ,(/ #xA0000 4096))
       (store-imm 32 (mem nil (+ memmap #x50)) 7)
       (store-imm 64 (mem nil (+ memmap #x58)) #x100000)
-      (store-imm 64 (mem nil (+ memmap #x68)) ,(/ (- (layout layout :ram-end) #x100000) 4096))
+      (store-imm 64 (mem nil (+ memmap #x68)) ,(/ (- rb #x100000) 4096))
       ;; the UEFI stub's loader record: all zero, nothing was loaded
       (mov-ri edi rec)
       (alu-rr xor eax eax)
       (mov-ri ecx 8)
       (rep-stosq)
 
-      ;; ---------------------------------------------------------------- 7. PCI
-      (call pci-assign)
-
-      ;; ---------------------------------------------------------------- 8. the tail
-      ;; the IDT as the UEFI stub leaves it: vector 29 only (our fault stubs are about to go)
-      (mov-ri edi idt)
-      (alu-rr xor eax eax)
-      (mov-ri ecx ,(* 29 2))
-      (rep-stosq)
-      (mov-ri edi (+ idt ,(* 30 16)))
-      (mov-ri ecx 4)
-      (rep-stosq)
+      ;; ---------------------------------------------------------------- 7. the tail
       (lea rsi (mem rip msg-jump))
       (call puts)
       (lea rsi (mem rip tail))
       (mov-ri edi tail-addr)
       (mov-ri ecx (- tail-end tail))
       (rep-movsb)
+      ;; all of RAM is ours and validated now: STOP may zero it
+      (mov-ri eax ram-end)
+      (store (mem nil (+ resident (- wipe-end resident-start))) rax)
       (mov-ri esi (+ entry pad))                    ; the kernel in the blob
       (mov-ri edi kload)
       (mov-ri ecx ksize)
@@ -522,7 +533,7 @@
       (alu-rr test edx edx)
       (jcc nz fail-psc)
       ;; the GHCB MSR held our GHCB's GPA for the GHCB-page exits; put it back
-      (load rax (mem nil ghcb-cur))
+      (load rax (mem rip ghcb-cur))
       (alu-rr test rax rax)
       (jcc z check-psc-done)
       (alu-rr xor edx edx)
@@ -531,180 +542,126 @@
       check-psc-done
       (ret)
 
-      ;; ---------------------------------------------------------------- PCI, bus 0
-      ;; Every function-0 device of vendor 1AF4 (virtio) gets its BARs: memory BARs from
-      ;; PCI-MEM-BASE (a 64-bit BAR below 4 GB, high half 0), I/O BARs from PCI-IO-BASE, each
-      ;; aligned to its size.  Decoding stays off: the driver turns it on (virtio-net-probe).
-      pci-assign
-      (alu-rr xor r12d r12d)                        ; device
-      pci-dev
+      make-shared                                   ; every page of [R12, R13): PSC to shared
       (mov-rr eax r12d)
-      (shift shl eax 11)
-      (alu or eax #x80000000)
-      (mov-rr r13d eax)                             ; config address of register 0
-      (call pci-read)
-      (mov-rr ebx eax)
-      (alu and ebx #xFFFF)
-      (alu cmp ebx #x1AF4)
-      (jcc ne pci-next-dev)
-      (lea rsi (mem rip msg-pci))
-      (call puts)
-      (mov-rr eax r12d)
-      (call puthex8)
-      (lea rsi (mem rip msg-pci-id))
-      (call puts)
-      (mov-rr eax r13d)
-      (call pci-read)
-      (call puthex32)
-      (mov-ri r14d #x10)                            ; BAR register
-      pci-bar
-      (mov-rr eax r13d)
-      (alu-rr or eax r14d)
-      (mov-ri ebx #xFFFFFFFF)
-      (call pci-write)
-      (mov-rr eax r13d)
-      (alu-rr or eax r14d)
-      (call pci-read)
-      (alu-rr test eax eax)
-      (jcc z pci-next-bar)
-      (mov-rr r15d eax)                             ; what it answered
-      (test-ri eax 1)
-      (jcc nz pci-io-bar)
-      (alu and eax -16)                             ; memory: size = ~(v & ~15) + 1
-      (unary not eax)
-      (unary inc eax)
-      (mov-rr ecx eax)
-      (load rbx (mem nil pci-mem-next))
-      (call align-up)
-      (mov-rr rdx rbx)
-      (alu-rr add rdx rcx)
-      (store (mem nil pci-mem-next) rdx)
-      (call pci-show)
-      (mov-rr eax r13d)
-      (alu-rr or eax r14d)
-      (call pci-write)
-      (mov-rr eax r15d)
-      (alu and eax 6)
-      (alu cmp eax 4)                               ; 64-bit: the high half 0, and skip it
-      (jcc ne pci-next-bar)
-      (alu add r14d 4)
-      (mov-rr eax r13d)
-      (alu-rr or eax r14d)
-      (alu-rr xor ebx ebx)
-      (call pci-write)
-      (jmp pci-next-bar)
-      pci-io-bar
-      (alu and eax -4)                              ; I/O: size = (~(v & ~3) + 1) & #xFFFF
-      (unary not eax)
-      (unary inc eax)
-      (alu and eax #xFFFF)
-      (mov-rr ecx eax)
-      (load rbx (mem nil pci-io-next))
-      (call align-up)
-      (mov-rr rdx rbx)
-      (alu-rr add rdx rcx)
-      (store (mem nil pci-io-next) rdx)
-      (call pci-show)
-      (mov-rr eax r13d)
-      (alu-rr or eax r14d)
-      (call pci-write)
-      pci-next-bar
-      (alu add r14d 4)
-      (alu cmp r14d #x28)
-      (jcc b pci-bar)
-      (lea rsi (mem rip msg-crlf))
-      (call puts)
-      pci-next-dev
-      (unary inc r12d)
-      (alu cmp r12d 32)
-      (jcc b pci-dev)
+      (alu or eax #x14)
+      (mov-ri edx (ash 2 20))
+      (call ghcb-msr)
+      (call check-psc)
+      (alu add r12 #x1000)
+      (alu-rr cmp r12 r13)
+      (jcc b make-shared)
       (ret)
-      align-up                                      ; RBX up to a multiple of RCX (a power of 2)
-      (lea rbx (mem rbx -1 rcx 1))
-      (mov-rr rdx rcx)
-      (unary neg rdx)
-      (alu-rr and rbx rdx)
-      (ret)
-      pci-show                                      ; " BARn=<RBX>"; keeps RBX RCX
-      (push rcx)
-      (lea rsi (mem rip msg-bar))
-      (call puts)
-      (mov-rr eax r14d)
-      (alu sub eax #x10)
-      (shift shr eax 2)
-      (call puthex8)
-      (mov-ri eax #x3D)
-      (call putc)
-      (mov-rr eax ebx)
-      (call puthex32)
-      (pop rcx)
-      (ret)
-      pci-read                                      ; EAX config address -> EAX
-      (mov-ri edx #xCF8)
-      (mov-ri ecx 4)
-      (call io-out)
-      (mov-ri edx #xCFC)
-      (mov-ri ecx 4)
-      (jmp io-in)
-      pci-write                                     ; EAX config address <- EBX
-      (mov-ri edx #xCF8)
-      (mov-ri ecx 4)
-      (call io-out)
-      (mov-rr eax ebx)
-      (mov-ri edx #xCFC)
-      (mov-ri ecx 4)
-      (jmp io-out)
 
-      ;; ---------------------------------------------------------------- port I/O
-      ;; io-out: EAX to port DX, ECX bytes.  io-in: port DX, ECX bytes -> EAX.  Without SNP the
-      ;; instruction; under SNP the GHCB IOIO exit on GHCB-CUR (stage 0's, then ours).
-      ;; Clobber RAX RCX RDX.
-      io-out
-      (alu-mi cmp 64 (mem nil ghcb-cur) 0)
-      (jcc ne io-ghcb-out)
-      (alu cmp ecx 1)
-      (jcc ne io-out16)
-      (out 8)
-      (ret)
-      io-out16
-      (alu cmp ecx 2)
-      (jcc ne io-out32)
-      (out 16)
-      (ret)
-      io-out32
+      ;; ================================================================ the resident block
+      ;; position-independent: (mem rip ...) and relative calls inside it, absolute addresses out
+      (align 4096)
+      resident-start
+      ,@(loop for v below 256 append `(,(exc v) (mov-ri al ,v) (jmp stop)))   ; 7 bytes each
+      ;; STOP: AL the vector.  On IST1; the frame (an error code first, or not) is on top of it.
+      stop
+      (cli)
+      (cld)
+      (movzx r12d al)
+      (load r13 (mem rsp 0))
+      (load r14 (mem rsp 8))
+      (mov-rc r15 cr2)
+      (load rcx (mem rip stopping))
+      (unary-m inc 64 (mem rip stopping))
+      (alu-rr test rcx rcx)
+      (jcc nz stop-now)                             ; an exception inside STOP
+      (mov-ri edi secrets-copy)                     ; the keys first
+      (alu-rr xor eax eax)
+      (mov-ri ecx 512)
+      (rep-stosq)
+      (call wipe-registers)
+      (alu-rr xor ebx ebx)
+      (alu-rr xor ebp ebp)
+      (load rcx (mem rip wipe-end))                 ; then whatever copy of anything RAM holds
+      (alu-rr test rcx rcx)
+      (jcc z stop-say)
+      (mov-ri edi #x100000)
+      (alu-rr sub rcx rdi)
+      (shift shr rcx 3)
+      (alu-rr xor eax eax)
+      (rep-stosq)
+      stop-say
+      (lea rsi (mem rip msg-stop))
+      (call puts)
+      (mov-rr eax r12d)
+      (call puthex8)
+      (lea rsi (mem rip msg-stop-at))
+      (call puts)
+      (mov-rr rax r13)
+      (call puthex64)
+      (mov-ri eax #x20)
+      (call putc)
+      (mov-rr rax r14)
+      (call puthex64)
+      (lea rsi (mem rip msg-stop-cr2))
+      (call puts)
+      (mov-rr rax r15)
+      (call puthex64)
+      (lea rsi (mem rip msg-stopped))
+      (call puts)
+      stop-now
+      (mov-ri bl #x10)
+      halt-term                                     ; BL the code: the TERMINATE request, then HLT
+      (load rcx (mem rip ghcb-cur))
+      (alu-rr test rcx rcx)
+      (jcc z halt-loop)
+      (movzx eax bl)
+      (shift shl eax 16)
+      (alu or eax #xB100)                           ; [23:16] code, set #xB, TERMINATE
+      (alu-rr xor edx edx)
+      (mov-ri ecx msr-ghcb)
+      (wrmsr)
+      (vmgexit)
+      halt-loop
+      (cli)
+      (hlt)
+      (jmp halt-loop)
+
+      ;; io-info: one port access.  EDX = SW_EXITINFO1 (port << 16 | bytes << 4 | 1 for IN), EAX the
+      ;; value for OUT; IN's value in EAX.  Under SNP the GHCB's IOIO exit on GHCB-CUR (stage 0's
+      ;; GHCB, then ours); without it the instruction.  Clobbers RAX RCX RDX.
+      io-info
+      (load rcx (mem rip ghcb-cur))
+      (alu-rr test rcx rcx)
+      (jcc nz io-ghcb)
+      (mov-rr ecx edx)
+      (shift shr edx 16)
+      (test-ri ecx 1)
+      (jcc nz io-in)
+      (test-ri ecx #x10)
+      (jcc nz io-out8)
+      (test-ri ecx #x20)
+      (jcc nz io-out16)
       (out 32)
       (ret)
+      io-out16
+      (out 16)
+      (ret)
+      io-out8
+      (out 8)
+      (ret)
       io-in
-      (alu-mi cmp 64 (mem nil ghcb-cur) 0)
-      (jcc ne io-ghcb-in)
-      (alu cmp ecx 1)
-      (jcc ne io-in16)
       (alu-rr xor eax eax)
-      (in 8)
-      (ret)
-      io-in16
-      (alu cmp ecx 2)
-      (jcc ne io-in32)
-      (alu-rr xor eax eax)
-      (in 16)
-      (ret)
-      io-in32
+      (test-ri ecx #x10)
+      (jcc nz io-in8)
+      (test-ri ecx #x20)
+      (jcc nz io-in16)
       (in 32)
       (ret)
-      io-ghcb-out
-      (push rbx)
-      (shift shl edx 16)                            ; SW_EXITINFO1: port, size, OUT
-      (shift shl ecx 4)
-      (alu-rr or edx ecx)
-      (jmp io-ghcb)
-      io-ghcb-in
-      (push rbx)
-      (shift shl edx 16)                            ; ... IN (type bit 0)
-      (shift shl ecx 4)
-      (alu-rr or edx ecx)
-      (alu or edx 1)
+      io-in16
+      (in 16)
+      (ret)
+      io-in8
+      (in 8)
+      (ret)
       io-ghcb
-      (load rbx (mem nil ghcb-cur))
+      (push rbx)
+      (load rbx (mem rip ghcb-cur))
       (store-imm 64 (mem rbx ghcb-valid) 0)
       (store-imm 64 (mem rbx (+ ghcb-valid 8)) 0)
       (store (mem rbx ghcb-rax) rax)
@@ -727,18 +684,54 @@
       (pop rbx)
       (ret)
       io-fail                                       ; cannot print any more: end the guest
-      (store-imm 64 (mem nil ghcb-cur) 0)
       (mov-ri bl 9)
       (jmp halt-term)
 
-      ;; ---------------------------------------------------------------- output
+      ;; For Lisp, by FUNCALL of the status block's words: arguments tagged fixnums in RSI, RDI, the
+      ;; answer in RAX.  LISP-IO: (info value) -> IN's value (some 32 bits after an OUT).
+      (align 16)
+      lisp-io
+      (push rcx)
+      (push rdx)
+      (mov-rr rdx rsi)
+      (shift sar rdx 1)
+      (mov-rr rax rdi)
+      (shift sar rax 1)
+      (call io-info)
+      (mov-rr eax eax)                              ; 32 bits: a fixnum whatever the host wrote
+      (shift shl rax 1)
+      (pop rdx)
+      (pop rcx)
+      (ret)
+      (align 16)
+      lisp-vmgexit                                  ; the GHCB MSR holds our GHCB since IO-INFO
+      (vmgexit)
+      (mov-ri eax nil-word)
+      (ret)
+      (align 16)
+      lisp-wipe                                     ; a call's scratch registers, and the dead stack
+      (mov-ri edi (- stack-top #x2000000))          ; (the stack's 32 MB; RSP is in it)
+      (mov-rr rcx rsp)
+      (alu-rr sub rcx rdi)
+      (shift shr rcx 3)
+      (alu-rr xor eax eax)
+      (cld)
+      (rep-stosq)
+      (call wipe-registers)
+      (mov-ri eax nil-word)
+      (ret)
+      wipe-registers                                ; keeps RBX RBP RSP R12-R15 (Lisp's own)
+      ,@(loop for i below 16 for x = (intern (format nil "XMM~D" i)) collect `(pxor ,x ,x))
+      ,@(loop for r in '(eax ecx edx esi edi r8d r9d r10d r11d) collect `(alu-rr xor ,r ,r))
+      (ret)
+
+      ;; output
       putc                                          ; AL to COM1; keeps all but RAX
       (push rcx)
       (push rdx)
       (movzx eax al)
-      (mov-ri edx #x3F8)
-      (mov-ri ecx 1)
-      (call io-out)
+      (mov-ri edx #x3F80010)
+      (call io-info)
       (pop rdx)
       (pop rcx)
       (ret)
@@ -765,13 +758,6 @@
       (pop rcx)
       (pop rbx)
       (ret)
-      puthex32
-      (push rbx)
-      (push rcx)
-      (mov-rr ebx eax)
-      (shift shl rbx 32)
-      (mov-ri ecx 8)
-      (jmp ph-loop)
       puthex8
       (push rax)
       (shift shr eax 4)
@@ -787,6 +773,17 @@
       (call putc)
       (pop rdx)
       (ret)
+      (align 8)
+      ghcb-cur (dq 0)                               ; the GHCB port I/O goes through, or 0: no SNP
+      stopping (dq 0)                               ; STOP has begun
+      wipe-end (dq 0)                               ; the end of the RAM STOP zeroes, once it is ours
+      hexdigits (db "0123456789abcdef")
+      msg-stop     (db 13 10 "GUEST-STOPPED: exception " 0)
+      msg-stop-at  (db " stack " 0)
+      msg-stop-cr2 (db " cr2 " 0)
+      msg-stopped  (db "; keys and RAM zeroed" 13 10 0)
+      resident-end
+      (code64)
 
       ;; ---------------------------------------------------------------- failures
       fail-handoff  (lea rsi (mem rip msg-handoff)) (mov-ri bl 1) (jmp halt)
@@ -806,47 +803,13 @@
       (lea rsi (mem rip msg-crlf))
       (call puts)
       (pop rbx)
-      halt-term
-      (alu-mi cmp 64 (mem nil snp) 0)
-      (jcc e halt-loop)
-      (movzx eax bl)
-      (shift shl eax 16)
-      (alu or eax #xB100)                           ; [23:16] code, set #xB, TERMINATE
-      (alu-rr xor edx edx)
-      (mov-ri ecx msr-ghcb)
-      (wrmsr)
-      (vmgexit)
-      halt-loop
-      (cli)
-      (hlt)
-      (jmp halt-loop)
-      ;; a CPU exception before the jump: AL the vector; the two words on top of the stack
-      ;; (RIP, or the error code and then RIP)
-      fault
-      (mov-rr bl al)
-      (lea rsi (mem rip msg-fault))
-      (call puts)
-      (movzx eax bl)
-      (call puthex8)
-      (lea rsi (mem rip msg-fault-at))
-      (call puts)
-      (load rax (mem rsp 0))
-      (call puthex64)
-      (mov-ri eax #x20)
-      (call putc)
-      (load rax (mem rsp 8))
-      (call puthex64)
-      (lea rsi (mem rip msg-crlf))
-      (call puts)
-      (mov-ri bl #x10)
       (jmp halt-term)
-      ,@(loop for v below 32 append `(,(exc v) (mov-ri al ,v) (jmp fault)))
       set-gate                                      ; IDT entry at RDI -> RAX, selector #x10
       (push rdx)
       (mov-rr rdx rax)
       (store (mem rdi 0) eax)                       ; offset 15:0 and (overwritten) 31:16
       (store-imm 16 (mem rdi 2) #x10)
-      (store-imm 16 (mem rdi 4) #x8E00)             ; present, DPL 0, interrupt gate
+      (store-imm 16 (mem rdi 4) #x8E01)             ; present, DPL 0, interrupt gate, IST1
       (shift shr rdx 16)
       (store (mem rdi 6) edx)                       ; offset 31:16, and 63:48 ignored here
       (shift shr rdx 16)
@@ -858,37 +821,23 @@
       ;; ---------------------------------------------------------------- data
       (data)
       (align 8)
-      exc-table
-      ,@(loop for v below 32 collect `(dq ,(exc v)))
-      vc-handler
-      (db ,@handler)
-      hexdigits (db "0123456789abcdef")
       msg-hello     (db "stage0-builder: SEV_STATUS " 0)
       msg-blob      (db " blob " 0)
       msg-kernel    (db " kernel " 0)
       msg-ram       (db "stage0-builder: RAM: " 0)
       msg-pages     (db " pages taken" 13 10 0)
       msg-ghcb      (db "stage0-builder: the builder's GHCB is registered; stage 0's shared region is private" 13 10 0)
-      msg-pci       (db "stage0-builder: PCI 00:" 0)
-      msg-pci-id    (db ".0 " 0)
-      msg-bar       (db " BAR" 0)
       msg-jump      (db "stage0-builder: kernel to #x100000, jump" 13 10 0)
       msg-handoff   (db "stage0-builder: HALT: not stage 0's hand-off" 0)
       msg-size      (db "stage0-builder: HALT: the blob's sizes do not fit the layout" 0)
       msg-snp       (db "stage0-builder: HALT: GHCB registration refused" 0)
       msg-psc       (db "stage0-builder: HALT: page state change refused" 0)
       msg-pval      (db "stage0-builder: HALT: PVALIDATE failed" 0)
-      msg-fault     (db "stage0-builder: HALT: exception " 0)
-      msg-fault-at  (db " stack " 0)
       msg-code      (db " -- code " 0)
       msg-crlf      (db 13 10 0)
       (align 8)
       snp (dq 0)                                    ; 1 under SNP
-      ghcb-cur (dq 0)                               ; the GHCB port I/O goes through, or 0
       pages (dq 0)
-      sbase-var (dq sbase)
-      pci-mem-next (dq pci-mem-base)
-      pci-io-next (dq pci-io-base)
       ho (space 144)                                ; the hand-off, copied
       skips (space ,(* 16 8))
       (align 16)

@@ -70,7 +70,7 @@ def main():
         off, size = kernel_range(b)
         print(off, size)
     elif len(sys.argv) == 3 and sys.argv[1] == "ram-mb":
-        m = re.search(r":RAM-END #x([0-9A-Fa-f]+)", open(sys.argv[2]).read())
+        m = re.search(r":RAM-END\s+#x([0-9A-Fa-f]+)", open(sys.argv[2]).read())
         if not m:
             sys.exit("snp-stage0-blob: no :RAM-END in " + sys.argv[2])
         print(int(m.group(1), 16) >> 20)

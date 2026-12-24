@@ -209,6 +209,7 @@
 
 (defun emit-lidt (buf mem) (%emit-insn buf 32 '(#x0F #x01) 3 mem))
 (defun emit-lgdt (buf mem) (%emit-insn buf 32 '(#x0F #x01) 2 mem))
+(defun emit-ltr-ax (buf) "LTR AX: the task register from the selector in AX." (emit-bytes buf #x0F #x00 #xD8))
 (defun emit-out-dx (buf size)
   "OUT DX, AL/AX/EAX."
   (ecase size (8 (emit-byte buf #xEE)) (16 (emit-bytes buf #x66 #xEF)) (32 (emit-byte buf #xEF))))

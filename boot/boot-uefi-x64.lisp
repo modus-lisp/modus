@@ -2135,10 +2135,6 @@
     (emit-uefi-font-data buf)
     (emit-uefi-scancode-tables buf))
 
-  ;; ---- the attested builder's SNP status block, zeroed: booted from UEFI it is not an SNP
-  ;;      guest (stage 0's entry shim writes the block when it starts the kernel) ----
-  (when *x64-snp-mode* (emit-snp-status-clear buf))
-
   ;; ---- Page tables at +x64-page-tables-addr+: identity-map first 4GB ----
   ;; Clear 28KB (7 pages: PML4 + PDPT + 4×PD)
   (uefi-emit-mov-reg-imm64 buf +rdi+ +x64-page-tables-addr+)

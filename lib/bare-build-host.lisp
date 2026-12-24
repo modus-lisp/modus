@@ -42,27 +42,36 @@
 ;;;;   7. each output's size and SHA-256 go into the MANIFEST (format below);
 ;;;;   8. report_data = SHA-512(manifest bytes) goes to the PSP (%AB-PSP-REPORT: the second and
 ;;;;      last request of the boot) when this is an SNP guest; then every copy of the PSP keys is
-;;;;      erased and RAM is scanned to show none is left (%AB-ERASE-KEYS).  If one is, nothing is
-;;;;      served.  From here on no code in this guest can ask the PSP for anything;
-;;;;   9. only then does the network come up (virtio-net or E1000, the address in fw_cfg file
-;;;;      opt/modus/net: "ip=A.B.C.D gw=A.B.C.D port=N" or "dhcp port=N") and a read-only
-;;;;      HTTP/1.0 server (%AB-SERVE) hands out /attest/... and /out/... until power-off.
-;;;;      Nothing listens, and no NIC is touched, before the report exists.
+;;;;      erased and RAM is scanned to show none is left (%AB-ERASE-KEYS).  If one is, no result
+;;;;      leaves.  From here on no code in this guest can ask the PSP for anything;
+;;;;   9. only then do the manifest, the report, its status, the log and the outputs go to the
+;;;;      RESULTS REGION, memory shared with the host (%AB-PUBLISH, its layout below), a done
+;;;;      marker last, and the CPU halts for good.  The host reads them out of the guest's memory
+;;;;      (scripts/ab-results.py).  There is no NIC driver and no network in this image.
 ;;;; REFUSED (%AB-REFUSE) and every other way out (%AB-STOP) end the same way: the PSP keys are
 ;;;; erased and the CPU halts for good.  There is no REPL: the serial port is the host's, and
 ;;;; through 257d1314 a host that gave the guest no NIC got one, with the PSP behind it.  Nothing
 ;;;; reads the serial port at all (%CONSOLE-READ-CHAR, the one reader, stops the machine).
 ;;;;
-;;;; WHAT THE HOST CAN SAY, after the launch: fw_cfg's directory and three files -- the archive
-;;;; (taken only if its SHA-256 is HOST_DATA), the target's name (taken only if the recipe has
-;;;; it, and recorded) and, once the keys are gone, the address to serve on; then the network,
-;;;; to which the image answers only GET of its results.  Interrupts, CPUID and the clock are the
-;;;; host's too; they can stop a build or slow it, and an output's hash says whether it changed.
+;;;; EXCEPTIONS.  The hypervisor can inject any exception or interrupt at any instruction.  So none
+;;;; is ever handled: all 256 vectors stop the guest for good (the entry shim's RESIDENT BLOCK,
+;;;; scripts/snp-stage0-builder.lisp), from before this kernel starts to its last HLT, the build
+;;;; included.  The fault recovery other bare images have (a HANDLER-CASE catching a wild memory
+;;;; access) is OFF for good: with it, an injected fault would run an error branch of the build,
+;;;; and the report would be over whatever came of that.  HANDLER-CASE still catches the errors
+;;;; Lisp itself signals.  In return the image must cause no #VC: port I/O is a call of the block
+;;;; (%AB-IO), CPUID a look in the PSP's page (%CPUID-WORD), the clock the bare TSC at a nominal
+;;;; rate; no MSR, no MMIO.
+;;;;
+;;;; WHAT THE HOST CAN SAY, after the launch: fw_cfg's directory and two files -- the archive
+;;;; (taken only if its SHA-256 is HOST_DATA) and the target's name (taken only if the recipe has
+;;;; it, and recorded).  The clock is the host's too; it only times the log and the JIT.
 ;;;;
 ;;;; ON A MACHINE THAT IS NOT AN SNP GUEST (stage 0 on plain KVM; the tests) there is no PSP,
 ;;;; so there is no HOST_DATA to check and no report: the build runs, the manifest says
 ;;;; "host-data none" and the report status "no-snp".  An SNP guest cannot be told it is not
-;;;; one: stage 0 and the shim read SEV_STATUS, which the hypervisor cannot intercept.
+;;;; one: stage 0 reads SEV_STATUS, which the hypervisor cannot intercept, and believes a "no" (or
+;;;; a #GP there, which it can inject) only where the PSP filled in no CPUID page.
 ;;;;
 ;;;; THE MANIFEST (/attest/manifest.txt) is ASCII, one record per LF-terminated line, fields
 ;;;; separated by one space, in this order; a path, a script or an env pair is written as it
@@ -90,24 +99,53 @@
 ;;;; is not an SNP guest, "no-snp-build" for an image built without SNP support, or the
 ;;;; status net/snp-attest.lisp gave).
 ;;;;
-;;;; WHAT IS SERVED: GET / (an index: name size sha256 per file), GET /attest/<file>,
-;;;; GET /out/<file> (also one byte range, "Range: bytes=A-[B]", to resume with).  Nothing else, and
-;;;; nothing is written.  HTTP/1.0, Connection: close, up to 16 connections
-;;;; at once (one slow download does not keep a second client from connecting).  The TCP is
-;;;; this file's own, because the shared net/ip.lisp sends without retransmitting, which a
-;;;; 40 MB transfer over the Internet cannot survive: RFC 6298 retransmission timer, RFC 5681
-;;;; slow start / congestion avoidance, SACK loss recovery (RFC 2018 / 6675; NewReno partial
-;;;; ACKs, RFC 6582, for a peer without SACK), window scaling (RFC 7323) so the peer's window
-;;;; is not capped at 64 KB, the peer's MSS; a connection is dropped (RST) after 120 s with no
-;;;; ACK progress.
-;;;; test/run-ab-lossy-fetch.sh fetches 40 MB through a lossy, delaying path (test/lossy-relay.py),
-;;;; the builder started by stage 0 on a plain machine.
+;;;; THE RESULTS REGION (112 MB at #xA8000000, the end of RAM; all integers little-endian):
+;;;;     +0    "MODUSOUT"
+;;;;     +8    u32 version, 1          +12  u32 count, 1 to 31
+;;;;     +16   the done marker: 8 zero bytes until everything else is in place, then "AB-DONE!"
+;;;;     +128  COUNT entries of 128 bytes: the name (64 bytes, NUL-padded ASCII: /attest/manifest.txt,
+;;;;           /out/...), u64 offset from +0 (a multiple of 4096), u64 size, the SHA-256 (32 bytes),
+;;;;           16 zero bytes
+;;;; The guest only writes there, from private copies it has hashed, after the keys are gone.
+;;;; Everything in it is the host's to change; what it is worth is the report over the manifest
+;;;; and the manifest's output hashes, which the verifiers check.
 
 (defvar *ab-files* nil)   ; path -> (DATA . LENGTH); DATA a byte vector or the address of the
                           ; file's bytes in the input archive (copied out only while read)
 (defvar *ab-dirs* nil)    ; path -> list of child names (strings), newest first
-(defvar *ab-log* nil)     ; what this round said, served as /attest/log.txt
+(defvar *ab-log* nil)     ; what this round said: /attest/log.txt
 (defvar *ab-log-text* "")
+
+;;; ---------------------------------------------------------------- the hypervisor, asked explicitly
+
+;;; The words the entry shim left at #x1A000 (boot/snp-x64.lisp): +#x48 its port-I/O routine and
+;;; +#x50 its wipe, as function words; +#x58 / +#x60 the results region; +#x68 the CPUID page.
+
+(defun %ab-io (info value)
+  "One port access: INFO = port * 65536 + bytes * 16 (+ 1 to read), as SW_EXITINFO1 spells it.
+   Under SNP a GHCB request, on a plain machine the instruction.  -> what a read gave."
+  (funcall (mem-ref #x1A048 :u64) info value))
+
+(defun %console-write-char (code)
+  "Every WRITE-CHAR-SERIAL of this image (*WRITE-CHAR-SERIAL-HOOK*): a byte to COM1."
+  (%ab-io #x3F80010 (logand code 255))
+  code)
+
+(defun %ab-wipe ()
+  "Zero XMM0-15, the scratch registers and the stack below this call: whatever a key left there."
+  (funcall (mem-ref #x1A050 :u64)))
+
+(defun %cpuid-word (leaf reg)
+  "Register REG (0 EAX, 1 EBX, 2 ECX, 3 EDX) of CPUID leaf LEAF (#x10000 + N: #x80000000 + N) out of
+   the page the PSP checked against the CPU at launch; 0 where it has no such leaf, or there is no
+   PSP.  Never the CPUID instruction: that is a #VC, and the hypervisor's answer."
+  (let* ((page (%gc-read64 #x1A068))
+         (leaf (if (>= leaf #x10000) (+ #x80000000 (- leaf #x10000)) leaf))
+         (n (if (zerop page) 0 (min 64 (mem-ref page :u32)))))
+    (dotimes (i n 0)
+      (let ((e (+ page 16 (* 48 i))))
+        (when (and (= (mem-ref e :u32) leaf) (zerop (mem-ref (+ e 4) :u32)))
+          (return (mem-ref (+ e 24 (* 4 reg)) :u32)))))))
 
 ;;; ---------------------------------------------------------------- saying things
 
@@ -322,7 +360,6 @@
           (list #x03000000 #x03200000 "static region")
           (list #x05C00000 #x09C00000 "JIT arena")
           (list #x09C00000 #x0C000000 "stack")
-          (list #x0C000000 #x0C600000 "NIC / SNP shared")
           (list #x0FD00000 #x10000000 "handler frames, I/O pages")
           (list #x10000000 top "heap and GC metadata")
           (list (%core-addr) (+ (%core-addr) +ab-archive-cap+) "input archive"))))
@@ -357,15 +394,10 @@
    map is the one the stage-0 entry shim writes (the RAM it validated, in the UEFI stub's
    shape); the secrets page is already copied out of the image's way.  -> T when the layout
    fits."
-  (let ((map (%ab-memmap)) (ok t) (conv 0) (top 0) (lines nil))
-    (%ab-say "AB-MEMMAP status=~D entries=~D (ExitBootServices tries ~D, last GetMemoryMap status ~D)"
-             (%gc-read64 #x70018) (length map) (%gc-read64 #x1B0C0) (%gc-read64 #x1B0C8))
+  (let ((map (%ab-memmap)) (ok t) (conv 0) (top 0))
     (dolist (e map)
       (when (%ab-free-type-p (first e)) (setq conv (+ conv (- (third e) (second e)))))
-      (when (> (third e) top) (setq top (third e)))
-      (setq lines (cons (format nil "~12,'0X-~12,'0X ~A" (second e) (third e)
-                                (%ab-memmap-type-name (first e)))
-                        lines)))
+      (when (> (third e) top) (setq top (third e))))
     ;; adjacent entries of one kind printed as one
     (let ((runs nil))
       (dolist (e map)
@@ -375,8 +407,6 @@
               (setq runs (cons (list (second e) (third e) free) runs)))))
       (dolist (r (reverse runs))
         (%ab-say "AB-MEMMAP ~12,'0X-~12,'0X ~A" (first r) (second r) (third r))))
-    (%ab-put "/attest/memmap.txt"
-             (%ab-ascii (format nil "~{~A~%~}" (reverse lines))))
     (%ab-say "AB-MEMMAP usable ~D MB, top ~X" (ash conv -20) top)
     (if (null map)
         (progn (%ab-say "AB-MEMMAP none (the stub kept no map)") (setq ok nil))
@@ -438,9 +468,10 @@
 ;;; start (%AB-LEARN-HOST-DATA), the manifest at the end (%AB-ATTEST) -- and then erases every
 ;;; copy of the keys: the secrets page, the one vector the request is built with (wiped as soon
 ;;; as the exchange is over; crypto/gcm.lisp wipes its key schedule the same way), and it then
-;;; SCANS ALL OF RAM for VMPCK0 and serves nothing unless none is left (%AB-ERASE-KEYS).  A third
-;;; request is refused.  Nothing that runs after the erase -- the NIC, the HTTP server, anything a
-;;; peer could make it do -- can get a report, whatever it does.
+;;; SCANS ALL OF RAM for VMPCK0 and lets no result out unless none is left (%AB-ERASE-KEYS).  A
+;;; third request is refused.  The registers and the dead stack, where the exchange left key bytes
+;;; one at a time, are zeroed with it (%AB-WIPE).  An exception at any point of this stops the
+;;; guest, so the host cannot have a request made, or a key kept, by cutting a step out.
 ;;;
 ;;; What runs BETWEEN the two requests is the build: code from the input archive, whose SHA-256 is
 ;;; HOST_DATA.  It runs with the guest's full privileges (there is one VMPL here), so a report says
@@ -485,7 +516,8 @@
                       (cond (report (setq *snp-last-status* (list :ok)) report)
                             (t (setq *snp-last-status* (list (if why :open :psp) (or why status)))
                                nil))))))
-         (fill vmpck 0))))))
+         (fill vmpck 0)
+         (%ab-wipe))))))
 
 (defun %ab-key-fingerprints ()
   "For each of VMPCK0..3 that is not all zero: (N K0 K1 K2 K3), its first 16 bytes as four
@@ -516,9 +548,10 @@
       (setq a (+ a 4)))))
 
 (defun %ab-key-scan (fps zero-p)
-  "Copies of the VMPCKs anywhere in the guest's RAM: [4 KB, 640 KB) and [1 MB, the archive slot's
-   end, which is the end of RAM: +AB-ARCHIVE-CAP+ past %CORE-ADDR, spelled out because a constant
-   is folded only after its DEFCONSTANT).  -> a vector of 4 counts."
+  "Copies of the VMPCKs anywhere in the guest's private RAM: [4 KB, 640 KB) and [1 MB, the archive
+   slot's end: +AB-ARCHIVE-CAP+ past %CORE-ADDR, spelled out because a constant is folded only
+   after its DEFCONSTANT).  (The results region above it is written after this.)  -> a vector of 4
+   counts."
   (let ((counts (vector 0 0 0 0)) (t0 (%ab-uptime-ms)))
     (%ab-scan-range #x1000 #xA0000 fps counts zero-p)
     (%ab-scan-range #x100000 (+ (%core-addr) #x08000000) fps counts zero-p)
@@ -540,6 +573,9 @@
             (%ab-say "AB-KEYSCAN VMPCK0 in RAM: ~D before the erase, ~D after" (svref before 0) (svref after 0))
             (%ab-say "AB-KEYSCAN all VMPCKs in RAM: ~D before the erase, ~D after"
                      (+ (svref before 0) (svref before 1) (svref before 2) (svref before 3)) left)
+            ;; the fingerprints are half of each key, a u32 to a fixnum: gone too
+            (dolist (f fps) (fill f 0))
+            (%ab-wipe)
             (and (> (svref before 0) 0) (zerop left)))))))
 
 (defun %ab-refuse (control &rest args)
@@ -550,8 +586,7 @@
 
 ;;; fw_cfg, QEMU's way to hand a guest named files, by its DMA interface.  The device writes
 ;;; only shared memory: the first MB of the shared region is the bounce buffer and the access
-;;; struct follows it (the NIC's rings are there later; it is not up yet).  Everything is copied
-;;; to private memory before it is looked at.
+;;; struct follows it.  Everything is copied to private memory before it is looked at.
 
 (defun %ab-bounce () #x0C000000)
 (defconstant +ab-bounce-size+ #x100000)
@@ -571,10 +606,10 @@
     (%ab-put-be32 (+ a 4) n)
     (%ab-put-be32 (+ a 8) 0)
     (%ab-put-be32 (+ a 12) (%ab-bounce))
-    (io-out-dword #x514 0)
+    (%ab-io #x5140040 0)
     ;; the struct's address, big-endian: writing it starts the transfer
-    (io-out-dword #x518 (+ (ash (logand a 255) 24) (ash (logand (ash a -8) 255) 16)
-                           (ash (logand (ash a -16) 255) 8) (logand (ash a -24) 255)))
+    (%ab-io #x5180040 (+ (ash (logand a 255) 24) (ash (logand (ash a -8) 255) 16)
+                         (ash (logand (ash a -16) 255) 8) (logand (ash a -24) 255)))
     (let ((tries 0))
       (loop
         (let ((b3 (mem-ref (+ a 3) :u8)))
@@ -647,13 +682,26 @@
           (%ab-refuse "HOST_DATA is zero: the host named no input archive"))
         (setq *ab-host-data* h)))))
 
-(defun %ab-same-bytes (a b)
-  (and (= (length a) (length b))
-       (dotimes (i (length a) t) (unless (= (aref a i) (aref b i)) (return nil)))))
+(defun %ab-diff (a b)
+  "The OR of the differences of two 32-byte vectors: 0 only when they are equal."
+  (let ((d (logior (logxor (length a) 32) (logxor (length b) 32))))
+    (dotimes (i 32 d) (setq d (logior d (logxor (aref a i) (aref b i)))))))
+
+(defun %ab-inputs-diff ()
+  "Hash the private copy of the archive again and compare with HOST_DATA: 0 when it is the one.
+   (0 too when this is no SNP guest: there is no HOST_DATA.)"
+  (if (snp-active-p)
+      (if *ab-host-data*
+          (%ab-diff *ab-host-data* (%ab-sha256-mem (%core-addr) *ab-inputs-size*))
+          255)
+      0))
 
 (defun %ab-take-inputs ()
   "Copy the archive the host offers to the private slot, hash the copy, and require HOST_DATA.
-   -> (values ADDRESS BYTES).  Nothing in it has been looked at when this returns."
+   -> (values ADDRESS BYTES).  Nothing in it has been looked at when this returns.
+   No exception can skip an instruction here (they all stop the guest); all the same the check is
+   made twice, on two hashes, and the address handed on is off by any difference either found, so
+   that no single comparison decides.  %AB-ATTEST makes it a third time before the report."
   (let ((f (%ab-fwcfg-file "opt/modus/inputs")) (addr (%core-addr)))
     (unless f (%ab-refuse "the host offers no opt/modus/inputs"))
     (let ((size (third f)) (key (second f)) (off 0) (t0 (get-internal-real-time)))
@@ -671,11 +719,14 @@
             *ab-inputs-sha256* (%ab-sha256-mem addr size))
       (%ab-say "AB-INPUTS ~D bytes sha256 ~A (~D ms)" size (%ab-hex *ab-inputs-sha256*)
                (round (- (get-internal-real-time) t0) 1000))
-      (when (snp-active-p)
-        (unless (and *ab-host-data* (%ab-same-bytes *ab-inputs-sha256* *ab-host-data*))
-          (%ab-refuse "the input archive is not the one HOST_DATA names"))
-        (%ab-say "AB-INPUTS match HOST_DATA"))
-      (values addr size))))
+      (let ((d1 0) (d2 0))
+        (when (snp-active-p)
+          (setq d1 (if *ab-host-data* (%ab-diff *ab-inputs-sha256* *ab-host-data*) 255))
+          (unless (eql d1 0) (%ab-refuse "the input archive is not the one HOST_DATA names"))
+          (setq d2 (%ab-inputs-diff))
+          (when (/= d2 0) (%ab-refuse "the input archive is not the one HOST_DATA names"))
+          (%ab-say "AB-INPUTS match HOST_DATA"))
+        (values (+ addr (* 4096 (+ d1 d2))) size)))))
 
 (defun %ab-mem-string (addr len)
   "The NUL-terminated (or LEN-bounded) ASCII at ADDR."
@@ -918,8 +969,9 @@
   st)
 
 (defun %ab-attest ()
-  "Ask for the report binding SHA-512(manifest), then erase the key.  Writes
-   /attest/report-status.txt and, when there is one, /attest/report.bin."
+  "Ask for the report binding SHA-512(manifest).  Writes /attest/report-status.txt and, when there
+   is one, /attest/report.bin."
+  (unless (eql 0 (%ab-inputs-diff)) (%ab-refuse "the input archive is no longer the one HOST_DATA names"))
   (let ((rd (%ab-sha512 *ab-manifest*)))
     (%ab-say "AB-REPORT-DATA ~A" (%ab-hex rd))
     (if (not (snp-active-p))
@@ -934,751 +986,47 @@
                      (%ab-set-status "ok"))
               (%ab-set-status (%ab-one-line (format nil "failed ~S" *snp-last-status*))))))))
 
-;;; ---------------------------------------------------------------- the network
+;;; ---------------------------------------------------------------- the results region
 
-(defvar *ab-port* 80)
-(defvar *ab-frame* nil)       ; the outgoing frame, reused
-(defvar *ab-my-mac* nil)
-(defvar *ab-my-ip* nil)       ; 4 bytes, wire order
-(defvar *ab-conns* nil)       ; the connection slots (a simple-vector of ABC)
-(defvar *ab-rst-conn* nil)    ; scratch, to reset a segment that belongs to no connection
+(defun %ab-put-u64 (addr v)
+  (setf (mem-ref addr :u32) (logand v #xFFFFFFFF) (mem-ref (+ addr 4) :u32) (ash v -32)))
 
-;;; A CONNECTION.  Offsets are into our byte stream: 0 is the first response byte, LEN our
-;;; FIN; sequence number = ISS + 1 + offset.  STATE: 0 free, 1 SYN received, 2 reading the
-;;; request, 3 sending the response, 4 done (the peer acknowledged our FIN; kept a few seconds
-;;; so its last ACKs and FIN are answered, not reset).
-(defstruct (abc (:constructor %make-abc))
-  (state 0) (mac nil) (ip nil) (port 0)
-  (iss 0) (irs 0) (rcv 0) (peer-fin nil)
-  (req nil) (req-len 0)
-  (resp nil) (len 0) (what "")
-  (una 0) (nxt 0) (smax 0) (fin-sent nil)
-  (wnd 0) (wscale -1) (mss 536) (sack-ok nil) (sacks nil) (rtx-next 0)
-  (cwnd 0) (ssthresh 0) (dupacks 0) (recover -1)
-  (srtt 0) (rttvar 0) (rto 1000) (rtt-off -1) (rtt-t 0)
-  (timer 0) (backoffs 0) (progress 0) (heard 0) (t0 0)
-  (retx 0) (timeouts 0) (fastretx 0))
+(defun %ab-put-bytes (addr v)
+  (dotimes (i (length v)) (setf (mem-ref (+ addr i) :u8) (aref v i))))
 
-(defconstant +ab-nconn+ 16)
-(defconstant +ab-min-rto+ 400)        ; ms (RFC 6298 allows below its 1 s)
-(defconstant +ab-max-rto+ 30000)
-(defconstant +ab-giveup-ms+ 120000)   ; no ACK progress this long: abort (RFC 1122 R2 >= 100 s)
-(defconstant +ab-idle-ms+ 30000)      ; a connection that never sends a whole request (port 22 scanners)
-(defconstant +ab-linger-ms+ 5000)     ; state 4
+(defun %ab-publish (names)
+  "Copy the files NAMES to the results region (its layout: the head of this file), the done marker
+   last.  -> T, or NIL when they do not fit, with no marker."
+  (let* ((base (%gc-read64 #x1A058)) (size (%gc-read64 #x1A060)) (off 4096) (n 0))
+    (dotimes (i 1024) (setf (mem-ref (+ base (* 4 i)) :u32) 0))
+    (%ab-put-bytes base (%ab-ascii "MODUSOUT"))
+    (setf (mem-ref (+ base 8) :u32) 1)
+    (dolist (name names)
+      (let* ((v (ab-file-bytes name)) (len (length v)) (e (+ base 128 (* 128 n))) (key (%ab-ascii name)))
+        (when (or (>= n 31) (> (length key) 63) (> (+ off len) size))
+          (%ab-say "AB-RESULTS ~A (~D bytes) does not fit the results region" name len)
+          (return-from %ab-publish nil))
+        (%ab-put-bytes e key)
+        (%ab-put-u64 (+ e 64) off)
+        (%ab-put-u64 (+ e 72) len)
+        (%ab-put-bytes (+ e 80) (%ab-sha256 v))
+        (%ab-put-bytes (+ base off) v)
+        (setq off (logand (+ off len 4095) -4096) n (+ n 1))))
+    (setf (mem-ref (+ base 12) :u32) n)
+    (%ab-say "AB-RESULTS ~D files, ~D bytes at ~X" n off base)
+    (%ab-put-bytes (+ base 16) (%ab-ascii "AB-DONE!"))
+    t))
 
-(defun %ab-conns-reset ()
-  (setq *ab-conns* (make-array +ab-nconn+))
-  (dotimes (i +ab-nconn+) (setf (svref *ab-conns* i) (%make-abc)))
-  (setq *ab-rst-conn* (%make-abc)))
-
-(defun %ab-now-ms () (floor (get-internal-real-time) 1000))
-
-(defun %ab-ip-octets (dotted)
-  (let ((out (make-array 4 :element-type '(unsigned-byte 8))) (k 0) (v 0))
-    (dotimes (i (length dotted))
-      (let ((c (char dotted i)))
-        (if (char= c #\.)
-            (progn (setf (aref out k) v) (setq k (+ k 1) v 0))
-            (setq v (+ (* v 10) (- (char-code c) 48))))))
-    (setf (aref out k) v)
-    out))
-
-(defvar *ab-net-state* nil)   ; NIL not tried, :up, :failed
-(defvar *ab-net-from* nil)    ; the plist the address came from
-
-(defun %ab-net-conf ()
-  "opt/modus/net as a plist: \"ip=A.B.C.D gw=A.B.C.D port=N\" or \"dhcp port=N\".  NIL without one.
-   The host's word, read only when the report exists: it says where the results are served, and
-   nothing in the manifest or the build has seen it."
-  (let ((s (%ab-fwcfg-line "opt/modus/net" 128)) (out nil) (start 0))
-    (when s
-      (loop
-        (let* ((end (or (position #\Space s :start start) (length s)))
-               (w (subseq s start end))
-               (eq (position #\= w))
-               (val (if eq (subseq w (+ eq 1)) nil))
-               (key (if eq (subseq w 0 eq) w)))
-          (cond ((string= key "ip") (setq out (list* :ip val out)))
-                ((string= key "gw") (setq out (list* :gw val out)))
-                ((string= key "port") (setq out (list* :port (parse-integer val) out)))
-                ((string= key "dhcp") (setq out (list* :dhcp t out))))
-          (when (>= end (length s)) (return out))
-          (setq start (+ end 1)))))))
-
-(defun %ab-net-up (net)
-  "The network, once, with the address the host names: the first call brings it up, later
-   calls answer how that went.  Called only after the manifest and the report exist."
-  (when (null *ab-net-state*)
-    (setq *ab-net-from* net
-          *ab-net-state* (if (%ab-net-up-1 net) :up :failed)))
-  (eq *ab-net-state* :up))
-
-(defun %ab-net-up-1 (net)
-  "The NIC, and our address: static (:ip / :gw) or DHCP.  -> T when there is an address."
-  (let* ((st (e1000-state-base)))
-    (dotimes (i 1024) (setf (mem-ref (+ st (* i 8)) :u64) 0))
-    (handler-case (pci-assign-bars) (t (c) c nil))
-    (when (zerop (handler-case (modus.net:nic-probe) (t (c) c 0)))
-      (%ab-say "AB-NET no NIC")
-      (return-from %ab-net-up-1 nil))
-    (%ab-net-address net)))
-
-(defun %ab-net-address (net)
-  "Our address and port from NET: static (:ip / :gw) or DHCP.  -> T when there is an address.
-   Drops any connection in progress (it was to the old address)."
-  (let ((st (e1000-state-base)))
-    (setq *ab-port* (or (getf net :port) 80))
-    (%ab-conns-reset)
-    (dotimes (i 4) (setf (mem-ref (+ st #x18 i) :u8) 0))
-    (if (getf net :ip)
-        (let ((ip (%ab-ip-octets (getf net :ip))) (gw (%ab-ip-octets (or (getf net :gw) "0.0.0.0"))))
-          (dotimes (i 4) (setf (mem-ref (+ st #x18 i) :u8) (aref ip i)))
-          (setf (mem-ref (+ st #x1C) :u32)
-                (+ (ash (aref gw 0) 24) (ash (aref gw 1) 16) (ash (aref gw 2) 8) (aref gw 3))))
-        (dotimes (attempt 8)
-          (when (zerop (mem-ref (+ st #x18) :u8))
-            (handler-case (dhcp-client) (t (c) c nil)))))
-    (setq *ab-my-mac* (%ab-mem-bytes (+ st 8) 6))
-    (setq *ab-my-ip* (%ab-mem-bytes (+ st #x18) 4))
-    (setq *ab-frame* (make-array 1514 :element-type '(unsigned-byte 8)))
-    (%ab-say "AB-NET mac ~A ip ~D.~D.~D.~D port ~D" (%ab-hex *ab-my-mac*)
-             (aref *ab-my-ip* 0) (aref *ab-my-ip* 1) (aref *ab-my-ip* 2) (aref *ab-my-ip* 3) *ab-port*)
-    (not (zerop (aref *ab-my-ip* 0)))))
-
-(defun %ab-csum-add (sum v start end)
-  "One's-complement sum of V[START,END) as big-endian 16-bit words, added to SUM."
-  (let ((i start))
-    (loop
-      (when (>= (+ i 1) end) (return))
-      (setq sum (+ sum (ash (aref v i) 8) (aref v (+ i 1))))
-      (setq i (+ i 2)))
-    (when (< i end) (setq sum (+ sum (ash (aref v i) 8))))
-    sum))
-
-(defun %ab-csum-fold (sum)
-  (loop (when (< sum #x10000) (return)) (setq sum (+ (logand sum #xFFFF) (ash sum -16))))
-  (logxor sum #xFFFF))
-
-(defun %ab-put16 (v off x) (setf (aref v off) (logand (ash x -8) 255) (aref v (+ off 1)) (logand x 255)))
-(defun %ab-put32 (v off x)
-  (setf (aref v off) (logand (ash x -24) 255) (aref v (+ off 1)) (logand (ash x -16) 255)
-        (aref v (+ off 2)) (logand (ash x -8) 255) (aref v (+ off 3)) (logand x 255)))
-
-(defun %ab-send-tcp (c flags seq data start n)
-  "One segment to C's peer: FLAGS, absolute sequence SEQ, DATA[START, START+N), acknowledging
-   C's RCV.  A SYN carries MSS 1460, and window scale 0 and SACK-permitted when the peer
-   offered them."
-  (let* ((f *ab-frame*) (syn (not (zerop (logand flags 2))))
-         (ws (and syn (>= (abc-wscale c) 0))) (sp (and syn (abc-sack-ok c)))
-         (thl (if syn (+ 24 (if ws 4 0) (if sp 4 0)) 20)) (tl (+ thl n)) (total (+ 20 tl)))
-    (replace f (abc-mac c) :start1 0)
-    (replace f *ab-my-mac* :start1 6)
-    (setf (aref f 12) 8 (aref f 13) 0)
-    ;; IPv4
-    (setf (aref f 14) #x45 (aref f 15) 0)
-    (%ab-put16 f 16 total)
-    (setf (aref f 18) 0 (aref f 19) 0 (aref f 20) #x40 (aref f 21) 0 (aref f 22) 64 (aref f 23) 6
-          (aref f 24) 0 (aref f 25) 0)
-    (replace f *ab-my-ip* :start1 26)
-    (replace f (abc-ip c) :start1 30)
-    (%ab-put16 f 24 (%ab-csum-fold (%ab-csum-add 0 f 14 34)))
-    ;; TCP
-    (%ab-put16 f 34 *ab-port*)
-    (%ab-put16 f 36 (abc-port c))
-    (%ab-put32 f 38 (logand seq #xFFFFFFFF))
-    (%ab-put32 f 42 (logand (abc-rcv c) #xFFFFFFFF))
-    (setf (aref f 46) (ash (floor thl 4) 4) (aref f 47) flags)
-    (%ab-put16 f 48 65535)
-    (setf (aref f 50) 0 (aref f 51) 0 (aref f 52) 0 (aref f 53) 0)
-    (when syn
-      (setf (aref f 54) 2 (aref f 55) 4 (aref f 56) 5 (aref f 57) #xB4)
-      (let ((o 58))
-        (when ws (setf (aref f o) 1 (aref f (+ o 1)) 3 (aref f (+ o 2)) 3 (aref f (+ o 3)) 0) (setq o (+ o 4)))
-        (when sp (setf (aref f o) 1 (aref f (+ o 1)) 1 (aref f (+ o 2)) 4 (aref f (+ o 3)) 2))))
-    (when (> n 0) (replace f data :start1 (+ 34 thl) :start2 start :end2 (+ start n)))
-    (let ((sum (+ (%ab-csum-add 0 f 26 34) 6 tl)))
-      (%ab-put16 f 50 (%ab-csum-fold (%ab-csum-add sum f 34 (+ 34 tl)))))
-    (modus.net:nic-send f (+ 14 total))))
-
-(defun %ab-seq (c off) (logand (+ (abc-iss c) 1 off) #xFFFFFFFF))
-
-(defun %ab-arp (buf)
-  "Answer an ARP request for OUR address (only ours: net/ip.lisp's ARP-REPLY answers any)."
-  (when (and (= (mem-ref (+ buf 20) :u8) 0) (= (mem-ref (+ buf 21) :u8) 1)
-             (= (mem-ref (+ buf 38) :u8) (aref *ab-my-ip* 0))
-             (= (mem-ref (+ buf 39) :u8) (aref *ab-my-ip* 1))
-             (= (mem-ref (+ buf 40) :u8) (aref *ab-my-ip* 2))
-             (= (mem-ref (+ buf 41) :u8) (aref *ab-my-ip* 3)))
-    (let ((f *ab-frame*))
-      (dotimes (i 6) (setf (aref f i) (mem-ref (+ buf 22 i) :u8)))
-      (replace f *ab-my-mac* :start1 6)
-      (setf (aref f 12) 8 (aref f 13) 6 (aref f 14) 0 (aref f 15) 1 (aref f 16) 8 (aref f 17) 0
-            (aref f 18) 6 (aref f 19) 4 (aref f 20) 0 (aref f 21) 2)
-      (replace f *ab-my-mac* :start1 22)
-      (replace f *ab-my-ip* :start1 28)
-      (dotimes (i 10) (setf (aref f (+ 32 i)) (mem-ref (+ buf 22 i) :u8)))
-      (modus.net:nic-send f 42))))
-
-(defun %ab-req-append (c addr n)
-  (let ((req (abc-req c)) (len (abc-req-len c)))
-    (when (null req)
-      (setq req (make-array 2048 :element-type '(unsigned-byte 8)))
-      (setf (abc-req c) req))
-    (when (> (+ len n) (length req))
-      (let ((nv (make-array (max (* 2 (length req)) (+ len n)) :element-type '(unsigned-byte 8))))
-        (replace nv req :end2 len)
-        (setq req nv)
-        (setf (abc-req c) nv)))
-    (dotimes (i n) (setf (aref req (+ len i)) (mem-ref (+ addr i) :u8)))
-    (setf (abc-req-len c) (+ len n))))
-
-(defun %ab-conn-of (buf sport)
-  "The connection the frame at BUF (from port SPORT) belongs to, or NIL."
-  (dotimes (i +ab-nconn+ nil)
-    (let ((c (svref *ab-conns* i)))
-      (when (and (/= (abc-state c) 0) (= (abc-port c) sport)
-                 (= (mem-ref (+ buf 26) :u8) (aref (abc-ip c) 0))
-                 (= (mem-ref (+ buf 27) :u8) (aref (abc-ip c) 1))
-                 (= (mem-ref (+ buf 28) :u8) (aref (abc-ip c) 2))
-                 (= (mem-ref (+ buf 29) :u8) (aref (abc-ip c) 3)))
-        (return c)))))
-
-(defun %ab-slot (now)
-  "A free connection slot: an unused one, else the one heard from longest ago if that was
-   more than 10 s back (finished, or its client gone), else NIL."
-  (let ((best nil))
-    (dotimes (i +ab-nconn+)
-      (let ((c (svref *ab-conns* i)))
-        (when (= (abc-state c) 0) (return-from %ab-slot c))
-        (when (or (null best) (< (abc-heard c) (abc-heard best))) (setq best c))))
-    (when (and best (or (= (abc-state best) 4) (> (- now (abc-heard best)) 10000)))
-      (%ab-abort best "a new connection needs the slot")
-      best)))
-
-(defun %ab-log-done (c ok now)
-  (setq *ab-served* (+ *ab-served* 1))
-  (%ab-note "AB-HTTP ~A ~D bytes ~A in ~D ms (#~D) retx ~D fast ~D rto-expiries ~D srtt ~D"
-            (abc-what c) (abc-len c) (if ok "sent" "NOT ACKNOWLEDGED") (- now (abc-t0 c)) *ab-served*
-            (abc-retx c) (abc-fastretx c) (abc-timeouts c) (abc-srtt c)))
-
-(defun %ab-abort (c why)
-  "Drop C: a RST to its peer, and a log line when it was sending."
-  (when (= (abc-state c) 3)
-    (%ab-log-done c (> (abc-una c) (abc-len c)) (%ab-now-ms))
-    (%ab-note "AB-TCP abort: ~A" why))
-  (when (member (abc-state c) '(1 2 3))
-    (%ab-send-tcp c #x14 (%ab-seq c (abc-nxt c)) nil 0 0))
-  (setf (abc-state c) 0 (abc-resp c) nil (abc-req-len c) 0))
-
-(defun %ab-syn-options (c tcp doff)
-  "MSS, window scale and SACK-permitted from the SYN's options."
-  (let ((i 20) (mss 536) (ws -1) (sp nil))
-    (loop
-      (when (>= i doff) (return))
-      (let ((kind (mem-ref (+ tcp i) :u8)))
-        (cond ((= kind 0) (return))
-              ((= kind 1) (setq i (+ i 1)))
-              (t (let ((l (if (< (+ i 1) doff) (mem-ref (+ tcp i 1) :u8) 0)))
-                   (when (< l 2) (return))
-                   (when (and (= kind 2) (= l 4)) (setq mss (buf-read-u16-mem tcp (+ i 2))))
-                   (when (and (= kind 3) (= l 3)) (setq ws (min 14 (mem-ref (+ tcp i 2) :u8))))
-                   (when (and (= kind 4) (= l 2)) (setq sp t))
-                   (setq i (+ i l)))))))
-    (setf (abc-mss c) (max 536 (min 1460 mss)) (abc-wscale c) ws (abc-sack-ok c) sp)))
-
-(defun %ab-rst-reply (buf sport seq ack flags dlen)
-  "A RST for a segment that belongs to no connection (RFC 793's reset generation), so a
-   client whose connection we no longer have learns it at once instead of timing out."
-  (let ((c *ab-rst-conn*))
-    (setf (abc-mac c) (%ab-mem-bytes (+ buf 6) 6) (abc-ip c) (%ab-mem-bytes (+ buf 26) 4)
-          (abc-port c) sport (abc-wscale c) -1)
-    (if (zerop (logand flags #x10))
-        (progn (setf (abc-rcv c) (logand (+ seq dlen (logand flags 1)) #xFFFFFFFF))
-               (%ab-send-tcp c #x14 0 nil 0 0))
-        (progn (setf (abc-rcv c) 0)
-               (%ab-send-tcp c #x04 ack nil 0 0)))))
-
-
-(defun %ab-rtt-sample (c r)
-  "RFC 6298: SRTT, RTTVAR and RTO from one measurement R (ms)."
-  (let ((r (max r 1)))
-    (if (zerop (abc-srtt c))
-        (setf (abc-srtt c) r (abc-rttvar c) (floor r 2))
-        (setf (abc-rttvar c) (floor (+ (* 3 (abc-rttvar c)) (abs (- (abc-srtt c) r))) 4)
-              (abc-srtt c) (floor (+ (* 7 (abc-srtt c)) r) 8)))
-    (setf (abc-rto c) (min +ab-max-rto+ (max +ab-min-rto+ (+ (abc-srtt c) (max 10 (* 4 (abc-rttvar c)))))))))
-
-(defun %ab-retransmit-una (c now)
-  "Send again the segment at the first unacknowledged byte (or the FIN)."
-  (let ((una (abc-una c)) (len (abc-len c)))
-    (if (< una len)
-        (%ab-send-tcp c #x18 (%ab-seq c una) (abc-resp c) una (min (abc-mss c) (- len una)))
-        (%ab-send-tcp c #x11 (%ab-seq c len) nil 0 0))
-    (setf (abc-retx c) (+ (abc-retx c) 1) (abc-rtt-off c) -1 (abc-timer c) (+ now (abc-rto c)))))
-
-;;; SACK (RFC 2018 / 6675): C's scoreboard is a sorted list of disjoint (START . END) offset
-;;; ranges above UNA that the peer holds.  Holes below the highest of them are taken as lost;
-;;; RTX-NEXT is how far this recovery has retransmitted them.
-
-(defun %ab-sack-add (c s e)
-  (let ((out nil) (placed nil))
-    (dolist (iv (abc-sacks c))
-      (cond ((< (cdr iv) s) (setq out (cons iv out)))
-            ((< e (car iv))
-             (unless placed (setq out (cons (cons s e) out) placed t))
-             (setq out (cons iv out)))
-            (t (setq s (min s (car iv)) e (max e (cdr iv))))))
-    (unless placed (setq out (cons (cons s e) out)))
-    (setf (abc-sacks c) (sort out (function <) :key (function car)))))
-
-(defun %ab-sack-trim (c)
-  (let ((una (abc-una c)) (out nil))
-    (dolist (iv (abc-sacks c))
-      (when (> (cdr iv) una) (setq out (cons (cons (max una (car iv)) (cdr iv)) out))))
-    (setf (abc-sacks c) (nreverse out))))
-
-(defun %ab-sacked (c)
-  (let ((n 0)) (dolist (iv (abc-sacks c) n) (setq n (+ n (- (cdr iv) (car iv)))))))
-
-(defun %ab-next-hole (c pos)
-  "The first not-SACKed range at or after POS below the highest SACKed byte: (S . E), or NIL."
-  (let ((cur (abc-una c)))
-    (dolist (iv (abc-sacks c) nil)
-      (let ((s (max cur pos)) (e (car iv)))
-        (when (< s e) (return (cons s e))))
-      (setq cur (cdr iv)))))
-
-(defun %ab-holes-from (c pos)
-  "Bytes not SACKed in [POS, the highest SACKed byte)."
-  (let ((cur (abc-una c)) (n 0))
-    (dolist (iv (abc-sacks c) n)
-      (let ((s (max cur pos)) (e (car iv)))
-        (when (< s e) (setq n (+ n (- e s)))))
-      (setq cur (cdr iv)))))
-
-(defun %ab-read-sacks (c tcp doff)
-  "Add the SACK blocks of an ACK's options to C's scoreboard."
-  (let ((i 20))
-    (loop
-      (when (>= (+ i 1) doff) (return))
-      (let ((kind (mem-ref (+ tcp i) :u8)))
-        (cond ((= kind 0) (return))
-              ((= kind 1) (setq i (+ i 1)))
-              (t (let ((l (mem-ref (+ tcp i 1) :u8)))
-                   (when (or (< l 2) (> (+ i l) doff)) (return))
-                   (when (= kind 5)
-                     (let ((k (+ i 2)))
-                       (loop
-                         (when (> (+ k 8) (+ i l)) (return))
-                         (let ((s (logand (- (buf-read-u32-mem tcp k) (abc-iss c) 1) #xFFFFFFFF))
-                               (e (logand (- (buf-read-u32-mem tcp (+ k 4)) (abc-iss c) 1) #xFFFFFFFF)))
-                           (when (and (> s (abc-una c)) (< s e) (<= e (abc-smax c)))
-                             (%ab-sack-add c s e)))
-                         (setq k (+ k 8)))))
-                   (setq i (+ i l)))))))))
-
-;; The least congestion window: RFC 6928's initial window, 10 segments, rather than RFC
-;; 5681's 1-2 after a loss.  This server sends one bulk stream to one client across the
-;; Internet, where most losses are noise; collapsing to a segment per round trip at 140 ms
-;; is a few KB/s, which is what a download stall looks like from the other end.
-(defun %ab-floor (c) (* 10 (abc-mss c)))
-
-(defun %ab-on-ack (c ack wnd pure tcp doff now)
-  "An acknowledgment: RTT, the window, slow start / congestion avoidance (RFC 5681), loss
-   recovery on the third duplicate or three segments' worth of SACKed data (RFC 6675), with
-   NewReno partial ACKs (RFC 6582) for a peer without SACK.  The window is cut to 0.7 of what
-   was in flight (RFC 8312's beta) rather than half: losses on the Internet path this serves
-   are as often noise as congestion."
-  (let ((off (logand (- ack (abc-iss c) 1) #xFFFFFFFF)) (mss (abc-mss c)))
-    (when (= (abc-state c) 1) (setf (abc-state c) 2))
-    (when (<= off (abc-smax c))
-      (setf (abc-wnd c) (if (>= (abc-wscale c) 0) (ash wnd (abc-wscale c)) wnd))
-      (when (and (= (abc-state c) 3) (abc-sack-ok c) (> doff 20)) (%ab-read-sacks c tcp doff))
-      (cond
-        ((> off (abc-una c))
-         (let ((acked (- off (abc-una c))))
-           (when (and (>= (abc-rtt-off c) 0) (>= off (abc-rtt-off c)))
-             (%ab-rtt-sample c (- now (abc-rtt-t c)))
-             (setf (abc-rtt-off c) -1))
-           (when (and (> (abc-backoffs c) 0) (> (abc-srtt c) 0))   ; RFC 6298 5.7
-             (setf (abc-rto c) (min +ab-max-rto+ (max +ab-min-rto+ (+ (abc-srtt c) (max 10 (* 4 (abc-rttvar c))))))))
-           (setf (abc-una c) off (abc-dupacks c) 0 (abc-backoffs c) 0 (abc-progress c) now)
-           (when (abc-sacks c) (%ab-sack-trim c))
-           (when (< (abc-nxt c) off) (setf (abc-nxt c) off))
-           (when (< (abc-rtx-next c) off) (setf (abc-rtx-next c) off))
-           (cond ((>= (abc-recover c) 0)
-                  (if (>= off (abc-recover c))
-                      (setf (abc-recover c) -1 (abc-cwnd c) (abc-ssthresh c))
-                      (unless (abc-sack-ok c) (%ab-retransmit-una c now))))
-                 ((< (abc-cwnd c) (+ (abc-wnd c) (* 2 mss)))      ; grow only while it limits
-                  (if (< (abc-cwnd c) (abc-ssthresh c))
-                      (setf (abc-cwnd c) (+ (abc-cwnd c) (min acked mss)))
-                      (setf (abc-cwnd c) (+ (abc-cwnd c) (max 1 (floor (* mss mss) (abc-cwnd c))))))))
-           (setf (abc-timer c) (if (< off (abc-smax c)) (+ now (abc-rto c)) 0))))
-        ((and pure (= (abc-state c) 3) (= off (abc-una c)) (< off (abc-smax c)))
-         (setf (abc-dupacks c) (+ (abc-dupacks c) 1))))
-      ;; into recovery
-      (when (and (= (abc-state c) 3) (< (abc-recover c) 0) (< (abc-una c) (abc-smax c))
-                 (or (>= (abc-dupacks c) 3)
-                     (and (abc-sack-ok c) (>= (%ab-sacked c) (* 3 mss)))))
-        (let ((th (max (floor (* 7 (- (abc-nxt c) (abc-una c))) 10) (%ab-floor c))))
-          (setf (abc-ssthresh c) th (abc-cwnd c) th
-                (abc-recover c) (abc-nxt c) (abc-rtx-next c) (abc-una c)
-                (abc-fastretx c) (+ (abc-fastretx c) 1)))
-        (unless (abc-sack-ok c) (%ab-retransmit-una c now))))))
-
-(defun %ab-frame-in (buf len)
-  "One received frame.  ARP for us, ICMP echo, and TCP to our port; the rest is dropped."
-  (when (< len 34) (return-from %ab-frame-in nil))
-  (let ((et-hi (mem-ref (+ buf 12) :u8)) (et-lo (mem-ref (+ buf 13) :u8)))
-    (when (/= et-hi 8) (return-from %ab-frame-in nil))
-    (when (= et-lo 6) (%ab-arp buf) (return-from %ab-frame-in nil))
-    (when (/= et-lo 0) (return-from %ab-frame-in nil))
-    (let ((proto (mem-ref (+ buf 23) :u8)) (ihl (* 4 (logand (mem-ref (+ buf 14) :u8) 15))))
-      (dotimes (i 4)                                        ; for us?
-        (unless (= (mem-ref (+ buf 30 i) :u8) (aref *ab-my-ip* i)) (return-from %ab-frame-in nil)))
-      (when (= proto 1) (handler-case (icmp-handle buf 14) (t (c) c nil)) (return-from %ab-frame-in nil))
-      (when (/= proto 6) (return-from %ab-frame-in nil))
-      (let* ((tcp (+ buf 14 ihl))
-             (iptotal (buf-read-u16-mem buf 16))
-             (dport (buf-read-u16-mem tcp 2))
-             (sport (buf-read-u16-mem tcp 0))
-             (seq (buf-read-u32-mem tcp 4))
-             (ack (buf-read-u32-mem tcp 8))
-             (doff (* 4 (ash (mem-ref (+ tcp 12) :u8) -4)))
-             (flags (mem-ref (+ tcp 13) :u8))
-             (wnd (buf-read-u16-mem tcp 14))
-             (dlen (- iptotal ihl doff))
-             (now (%ab-now-ms))
-             (c (%ab-conn-of buf sport)))
-        (when (/= dport *ab-port*) (return-from %ab-frame-in nil))
-        (cond
-          ;; a SYN: a retransmission of the one we answered is answered again (a late duplicate
-          ;; once the connection is up, ignored); otherwise a new connection (one we still
-          ;; had on that port is the client's past: dropped)
-          ((= (logand flags #x17) 2)
-           (if (and c (= seq (abc-irs c)))
-               (when (= (abc-state c) 1) (%ab-send-tcp c #x12 (abc-iss c) nil 0 0))
-               (progn
-                 (when c (%ab-abort c "the client opened a new connection on its port"))
-                 (let ((c (%ab-slot now)))
-                   (when c
-                     (setf (abc-mac c) (%ab-mem-bytes (+ buf 6) 6)
-                           (abc-ip c) (%ab-mem-bytes (+ buf 26) 4)
-                           (abc-port c) sport
-                           (abc-iss c) (logand (* (+ (get-internal-real-time) sport) 2654435761) #xFFFFFFFF)
-                           (abc-irs c) seq (abc-rcv c) (logand (+ seq 1) #xFFFFFFFF)
-                           (abc-peer-fin c) nil (abc-req-len c) 0 (abc-resp c) nil (abc-len c) 0
-                           (abc-una c) 0 (abc-nxt c) 0 (abc-smax c) 0 (abc-fin-sent c) nil
-                           (abc-wnd c) wnd (abc-dupacks c) 0 (abc-recover c) -1 (abc-sacks c) nil
-                           (abc-srtt c) 0 (abc-rttvar c) 0 (abc-rto c) 1000 (abc-rtt-off c) -1
-                           (abc-timer c) 0 (abc-backoffs c) 0 (abc-progress c) now (abc-heard c) now
-                           (abc-t0 c) now (abc-retx c) 0 (abc-timeouts c) 0 (abc-fastretx c) 0
-                           (abc-state c) 1)
-                     (%ab-syn-options c tcp doff)
-                     (%ab-send-tcp c #x12 (abc-iss c) nil 0 0))))))
-          ((null c)
-           (when (zerop (logand flags 4)) (%ab-rst-reply buf sport seq ack flags dlen)))
-          ((not (zerop (logand flags 4)))                    ; RST
-           (if (= (abc-state c) 3)
-               (progn (%ab-log-done c (> (abc-una c) (abc-len c)) now)
-                      (%ab-note "AB-TCP the client reset the connection"))
-               nil)
-           (setf (abc-state c) 0 (abc-resp c) nil))
-          (t
-           (setf (abc-heard c) now)
-           (when (not (zerop (logand flags #x10)))
-             (%ab-on-ack c ack wnd (and (= dlen 0) (zerop (logand flags 3))) tcp doff now))
-           (when (> dlen 0)
-             (when (and (= seq (abc-rcv c)) (<= (abc-state c) 2))
-               (if (> (+ (abc-req-len c) dlen) 65536)
-                   (progn (%ab-abort c "request over 64 KB") (return-from %ab-frame-in nil))
-                   (progn (%ab-req-append c (+ tcp doff) dlen)
-                          (setf (abc-rcv c) (logand (+ seq dlen) #xFFFFFFFF)))))
-             (%ab-send-tcp c #x10 (%ab-seq c (abc-nxt c)) nil 0 0))
-           (when (and (not (zerop (logand flags 1)))         ; FIN
-                      (= (logand (+ seq dlen) #xFFFFFFFF) (abc-rcv c)))
-             (setf (abc-rcv c) (logand (+ (abc-rcv c) 1) #xFFFFFFFF) (abc-peer-fin c) t)
-             (%ab-send-tcp c #x10 (%ab-seq c (abc-nxt c)) nil 0 0)
-             (when (= (abc-state c) 4) (setf (abc-state c) 0)))))))))
-
-(defun %ab-poll ()
-  "Take the frames that are waiting.  -> T when there was one."
-  (let ((any nil))
-    (loop
-      (let ((n (modus.net:nic-receive)))
-        (when (zerop n) (return any))
-        (setq any t)
-        (handler-case (%ab-frame-in (modus.net:nic-rx-buf) n) (t (c) (%ab-net-error "frame" c)))))))
-
-(defvar *ab-net-errors* 0)
-(defun %ab-net-error (where c)
-  "An error in the server's own code: counted, and the first few said (they were silent)."
-  (setq *ab-net-errors* (+ *ab-net-errors* 1))
-  (when (<= *ab-net-errors* 8)
-    (%ab-note "AB-NET-ERROR ~A: ~A" where (%ab-one-line (format nil "~A" c))))
-  nil)
-
-(defun %ab-send-new (c now)
-  "Send the segment at NXT (skipping what the peer has SACKed).  -> bytes sent, 0 if none."
-  (let* ((len (abc-len c)) (nxt (abc-nxt c)))
-    (dolist (iv (abc-sacks c))                     ; after a timeout, NXT may walk into them
-      (when (and (<= (car iv) nxt) (< nxt (cdr iv))) (setq nxt (cdr iv))))
-    (setf (abc-nxt c) nxt)
-    (if (>= nxt len)
-        0
-        (let ((n (min (abc-mss c) (- len nxt))))
-          (%ab-send-tcp c #x18 (%ab-seq c nxt) (abc-resp c) nxt n)
-          (if (< nxt (abc-smax c))
-              (setf (abc-retx c) (+ (abc-retx c) 1))
-              (when (< (abc-rtt-off c) 0) (setf (abc-rtt-off c) (+ nxt n) (abc-rtt-t c) now)))
-          (setf (abc-nxt c) (+ nxt n))
-          (when (> (+ nxt n) (abc-smax c)) (setf (abc-smax c) (+ nxt n)))
-          n))))
-
-(defun %ab-output (c now)
-  "Send what C's windows allow (at most 32 segments, then the caller polls), retransmit on
-   the timer, and finish when the peer has acknowledged our FIN.  RFC 6298 timer; on a
-   timeout, slow start again from the first unacknowledged byte, skipping what the peer
-   has SACKed (one without SACK keeps what arrived out of order, so its ACKs jump)."
-  (let ((len (abc-len c)) (mss (abc-mss c)) (burst 0))
-    (when (and (> (abc-timer c) 0) (>= now (abc-timer c)) (< (abc-una c) (abc-smax c)))
-      (when (> (- now (abc-progress c)) +ab-giveup-ms+)
-        (%ab-abort c "no ACK progress for 120 s")
-        (return-from %ab-output nil))
-      (setf (abc-ssthresh c) (max (floor (- (abc-nxt c) (abc-una c)) 2) (%ab-floor c))
-            (abc-cwnd c) (%ab-floor c) (abc-recover c) -1 (abc-dupacks c) 0 (abc-rtt-off c) -1
-            (abc-nxt c) (abc-una c) (abc-fin-sent c) nil
-            (abc-timeouts c) (+ (abc-timeouts c) 1) (abc-backoffs c) (+ (abc-backoffs c) 1)
-            (abc-rto c) (min +ab-max-rto+ (* 2 (abc-rto c))) (abc-timer c) 0))
-    (if (and (>= (abc-recover c) 0) (abc-sack-ok c))
-        ;; SACK recovery: keep PIPE (what is still in the network) under CWND, holes first
-        (loop
-          (when (>= burst 32) (return))
-          (let* ((from (max (abc-rtx-next c) (abc-una c)))
-                 (pipe (- (abc-nxt c) (abc-una c) (%ab-sacked c) (%ab-holes-from c from))))
-            (when (>= pipe (abc-cwnd c)) (return))
-            (let* ((h (%ab-next-hole c from)) (hs (car h)) (he (cdr h)))
-              (cond (h
-                     (let ((n (min mss (- he hs) (- len hs))))
-                       (if (> n 0)
-                           (%ab-send-tcp c #x18 (%ab-seq c hs) (abc-resp c) hs n)
-                           (%ab-send-tcp c #x11 (%ab-seq c len) nil 0 0))
-                       (setf (abc-retx c) (+ (abc-retx c) 1) (abc-rtx-next c) (+ hs (max n 1)))))
-                    ((and (< (abc-nxt c) len) (< (abc-nxt c) (+ (abc-una c) (max (abc-wnd c) 1))))
-                     (when (zerop (%ab-send-new c now)) (return)))
-                    (t (return))))
-            (setq burst (+ burst 1))))
-        (let ((limit (+ (abc-una c) (min (abc-cwnd c) (max (abc-wnd c) 1)))))
-          (loop
-            (let ((nxt (abc-nxt c)))
-              (when (or (>= nxt len) (>= nxt limit) (>= burst 32)) (return))
-              ;; no silly small segments while something is in flight (RFC 1122 SWS avoidance)
-              (when (and (< (- limit nxt) mss) (< (- limit nxt) (- len nxt)) (> nxt (abc-una c))) (return))
-              (when (zerop (%ab-send-new c now)) (return))
-              (setq burst (+ burst 1))))))
-    (when (and (>= (abc-nxt c) len) (not (abc-fin-sent c)))
-      (%ab-send-tcp c #x11 (%ab-seq c len) nil 0 0)
-      (setf (abc-fin-sent c) t (abc-nxt c) (+ len 1))
-      (when (> (+ len 1) (abc-smax c)) (setf (abc-smax c) (+ len 1))))
-    (when (and (zerop (abc-timer c)) (< (abc-una c) (abc-smax c)))
-      (setf (abc-timer c) (+ now (abc-rto c))))
-    (when (> (abc-una c) len)
-      (%ab-log-done c t now)
-      (setf (abc-state c) 4 (abc-resp c) nil (abc-sacks c) nil (abc-heard c) now))))
-
-(defun %ab-find-crlfcrlf (v len)
-  (let ((i 0))
-    (loop
-      (when (> (+ i 4) len) (return nil))
-      (when (and (= (aref v i) 13) (= (aref v (+ i 1)) 10) (= (aref v (+ i 2)) 13) (= (aref v (+ i 3)) 10))
-        (return i))
-      (setq i (+ i 1)))))
-
-(defun %ab-request-complete (c)
-  "-> (values METHOD PATH BODY HEAD) once C's request (and a POST's body) is in, else NIL."
-  (let* ((req (abc-req c)) (len (abc-req-len c)) (he (and req (%ab-find-crlfcrlf req len))))
-    (when he
-      (let* ((head (map 'string (function code-char) (subseq req 0 he)))
-             (sp1 (position #\Space head))
-             (eol (or (position (code-char 13) head) (length head)))
-             (sp2 (and sp1 (position #\Space head :start (+ sp1 1) :end eol)))
-             (method (if sp1 (subseq head 0 sp1) ""))
-             (path (if sp1 (subseq head (+ sp1 1) (or sp2 eol)) "/"))
-             (cl (search "content-length:" (string-downcase head)))
-             (blen (if cl (or (parse-integer head :start (+ cl 15) :junk-allowed t) 0) 0)))
-        (when (>= len (+ he 4 blen))
-          (values method path (subseq req (+ he 4) (+ he 4 blen)) head))))))
-
-(defun %ab-servable-p (key)
-  (and (> (length key) 1)
-       (or (eql 0 (search "/attest/" key)) (eql 0 (search "/out/" key)))
-       (%ab-entry key)))
-
-(defun %ab-index ()
-  (let ((names nil))
-    (maphash (lambda (k v) v (when (%ab-servable-p k) (setq names (cons k names)))) *ab-files*)
-    (with-output-to-string (s)
-      (dolist (k (sort names (function string<)))
-        (let ((b (%ab-bytes k)))
-          (format s "~A ~D ~A~%" k (length b) (%ab-hex (%ab-sha256 b))))))))
-
-(defun %ab-response (code reason body ctype &optional extra)
-  (let* ((crlf (format nil "~C~C" (code-char 13) (code-char 10)))
-         (head (%ab-ascii (format nil "HTTP/1.0 ~D ~A~AContent-Type: ~A~AContent-Length: ~D~A~AConnection: close~A~A"
-                                  code reason crlf ctype crlf (length body) crlf
-                                  (if extra (format nil "~A~A" extra crlf) "") crlf crlf)))
-         (out (make-array (+ (length head) (length body)) :element-type '(unsigned-byte 8))))
-    (replace out head)
-    (replace out body :start1 (length head))
-    out))
-
-(defun %ab-range (head total)
-  "A request's single byte range (Range: bytes=A- or bytes=A-B), clipped to TOTAL bytes:
-   -> (values A END), END exclusive, or NIL when there is none or it is not satisfiable."
-  (let ((r (search "range: bytes=" (string-downcase head))))
-    (when r
-      (multiple-value-bind (a p) (parse-integer head :start (+ r 13) :junk-allowed t)
-        (when (and a (< p (length head)) (char= (char head p) #\-) (< a total))
-          (let ((b (parse-integer head :start (+ p 1) :junk-allowed t)))
-            (if (and b (< b a)) nil (values a (if b (min total (+ b 1)) total)))))))))
-
-(defun %ab-file-response (key head)
-  "A file, whole (200) or the byte range HEAD asks for (206), so a client whose download
-   broke off can resume it (curl -C -) instead of starting over."
-  (let ((b (%ab-bytes key)))
-    (multiple-value-bind (a end) (%ab-range head (length b))
-      (if a
-          (%ab-response 206 "Partial Content" (subseq b a end) "application/octet-stream"
-                        (format nil "Content-Range: bytes ~D-~D/~D~C~CAccept-Ranges: bytes"
-                                a (- end 1) (length b) (code-char 13) (code-char 10)))
-          (%ab-response 200 "OK" b "application/octet-stream" "Accept-Ranges: bytes")))))
-
-(defun %ab-handle (method path &optional (head ""))
-  (let ((key (%ab-norm (let ((q (position #\? path))) (if q (subseq path 0 q) path)))))
-    (cond
-      ((not (string= method "GET"))
-       (%ab-response 405 "Method Not Allowed" (%ab-ascii (format nil "GET only~%")) "text/plain"))
-      ((string= key "/")
-       (%ab-response 200 "OK" (%ab-ascii (%ab-index)) "text/plain"))
-      ((string= key "/attest/log.txt")
-       (%ab-response 200 "OK" (%ab-ascii (%ab-log-so-far)) "text/plain"))
-      ((string= key "/attest/console.txt")
-       (%ab-response 200 "OK" (%ab-tee-bytes) "text/plain"))
-      ((string= key "/attest/status.txt")
-       (%ab-response 200 "OK" (%ab-ascii (%ab-status-line)) "text/plain"))
-      ((%ab-servable-p key) (%ab-file-response key head))
-      (t (%ab-response 404 "Not Found" (%ab-ascii (format nil "no ~A~%" key)) "text/plain")))))
-
-(defvar *ab-served* 0)
-
-(defun %ab-respond (c now)
-  "C's request is whole: make the response and start sending it."
-  (multiple-value-bind (method path body head) (%ab-request-complete c)
-    body                                 ; GET only: a body is read and dropped
-    (let ((resp (handler-case (%ab-handle method path head)
-                  (t (e) (%ab-response 500 "Internal Server Error"
-                                       (%ab-ascii (%ab-one-line (format nil "~A~%" e))) "text/plain"))))
-          (mss (abc-mss c)))
-      (setf (abc-what c) (format nil "~A ~A" method path)
-            (abc-resp c) resp (abc-len c) (length resp) (abc-req c) nil (abc-req-len c) 0
-            (abc-una c) 0 (abc-nxt c) 0 (abc-smax c) 0 (abc-fin-sent c) nil
-            (abc-cwnd c) (* 10 mss) (abc-ssthresh c) #x40000000 (abc-dupacks c) 0 (abc-recover c) -1
-            (abc-sacks c) nil (abc-rtx-next c) 0
-            (abc-timer c) 0 (abc-backoffs c) 0 (abc-progress c) now (abc-t0 c) now
-            (abc-state c) 3)
-      (%ab-output c now))))
-
-(defun %ab-service ()
-  "One pass over the connections: answer whole requests, send, time out.  -> T while one is
-   still sending."
-  (let ((sending nil))
-    (dotimes (i +ab-nconn+ sending)
-      (let* ((c (svref *ab-conns* i)) (st (abc-state c)) (now (%ab-now-ms)))
-        (cond
-          ((= st 3) (%ab-output c now))
-          ((and (= st 2) (> (abc-req-len c) 0) (%ab-request-complete c)) (%ab-respond c now))
-          ((and (= st 2) (abc-peer-fin c)) (setf (abc-state c) 0))     ; closed before a whole request
-          ((and (<= 1 st 2) (> (- now (abc-heard c)) +ab-idle-ms+)) (%ab-abort c "idle"))
-          ((and (= st 4) (> (- now (abc-heard c)) +ab-linger-ms+)) (setf (abc-state c) 0)))
-        (when (= (abc-state c) 3) (setq sending t))))))
-
-(defun %ab-serve-step ()
-  "Take what has arrived and answer the requests that are whole: one step of the server, which
-   %AB-SERVE loops on.  A step returns once nothing is being sent, so every connection is
-   served together and a response goes out whole within one step, as it did when there was
-   one connection."
-  (handler-case
-      (progn (%ab-poll)
-             (loop (unless (%ab-service) (return)) (%ab-poll)))
-    (t (c) (%ab-net-error "service" c))))
-
-(defun %ab-serve ()
-  "Serve until power-off (up to +AB-NCONN+ connections at once)."
-  (%ab-say "AB-SERVING http on port ~D" *ab-port*)
-  (loop (%ab-serve-step)))
-
-;;; ---------------------------------------------------------------- the console
-
-;;; Everything the console says is kept (/attest/console.txt, served with the results once
-;;; the report has been asked for).  NOTHING is served before then: the network comes up only
-;;; after the manifest and the report exist (%AB-AUTORUN), so no peer can talk to the image
-;;; while it reads its inputs or builds.  %AB-NOTE's lines go to the log and the serial port
-;;; only, never to *STANDARD-OUTPUT* (a build may have bound it to a file).
-
-(defvar *ab-tee* nil)
-(defvar *ab-tee-n* 0)
-(defvar *ab-serial-fn* nil)   ; the console's own %WRITE-CODE-SERIAL
-(defvar *ab-phase* "boot")
-
-(defun %ab-tee-code (code)
-  (let ((tee *ab-tee*))
-    (when tee
-      (when (>= *ab-tee-n* (length tee))
-        ;; full: keep the first 256 KB and the last 1 MB
-        (replace tee tee :start1 #x40000 :start2 (- (length tee) #x100000))
-        (setq *ab-tee-n* (+ #x40000 #x100000)))
-      (setf (aref tee *ab-tee-n*) (logand code 255))
-      (setq *ab-tee-n* (+ *ab-tee-n* 1)))))
-
-(defun %ab-tee-bytes ()
-  (let ((v (make-array *ab-tee-n* :element-type '(unsigned-byte 8))))
-    (when *ab-tee* (replace v *ab-tee* :end2 *ab-tee-n*))
-    v))
-
-(defun %ab-install-tee ()
-  (let ((s (or (find-symbol "%WRITE-CODE-SERIAL" "MODUS.RUNTIME")
-               (find-symbol "%WRITE-CODE-SERIAL" "MODUS-INT"))))
-    (when (and s (fboundp s) (null *ab-serial-fn*))
-      (let ((old (fdefinition s)))
-        (setq *ab-serial-fn* old
-              *ab-tee* (make-array #x200000 :element-type '(unsigned-byte 8))
-              *ab-tee-n* 0)
-        (setf (fdefinition s)
-              (lambda (code)
-                (prog1 (funcall old code)
-                  (%ab-tee-code code))))
-        t))))
+(defun %ab-result-names ()
+  "What goes out: the manifest, the report's status, the report if there is one, the log, the outputs."
+  (%ab-put "/attest/log.txt" (%ab-ascii (%ab-log-so-far)))
+  (remove-if-not (function ab-file-bytes)
+                 (append '("/attest/manifest.txt" "/attest/report-status.txt" "/attest/report.bin"
+                           "/attest/log.txt")
+                         (mapcar (function %ab-norm) (%ab-conf :outputs)))))
 
 (defun %ab-uptime-ms ()
   (let ((hz (%pc-tsc-hz))) (if (> hz 0) (floor (* (rdtsc) 1000) hz) 0)))
-
-(defun %ab-status-line ()
-  (format nil "phase ~A uptime-ms ~D gc ~D served ~D console ~D~%"
-          *ab-phase* (%ab-uptime-ms) (%gc-read64 (+ (%gc-region) #x20)) *ab-served* *ab-tee-n*))
-
-(defun %ab-note (control &rest args)
-  "A line to the log and the serial port, never to *STANDARD-OUTPUT*."
-  (let ((s (apply (function format) nil control args)))
-    (when *ab-log* (write-string s *ab-log*) (write-char (code-char 10) *ab-log*))
-    (let ((fn *ab-serial-fn*))
-      (if fn
-          (progn (dotimes (i (length s)) (funcall fn (char-code (char s i))))
-                 (funcall fn 10)
-                 (dotimes (i (length s)) (%ab-tee-code (char-code (char s i))))
-                 (%ab-tee-code 10))
-          (progn (write-string s *standard-output*) (terpri *standard-output*))))
-    s))
 
 ;;; ---------------------------------------------------------------- the round
 
@@ -1687,22 +1035,21 @@
   ;; nothing here reads the serial port, and nothing may: it is the host's.  Anything that tries
   ;; (a debugger, a REPL some later code starts) stops the machine instead of waiting for input.
   (setf (fdefinition '%console-read-char) (lambda () (%ab-stop)))
+  ;; code compiled here (the build's) writes the console as this image does: an OUT of its own
+  ;; would be a #VC, and a #VC ends the guest
+  (setq *write-char-serial-hook* '%console-write-char)
   (setq *ab-log* (make-string-output-stream))
   (setq *ab-log-text* "")
   (%ab-init-fs)
-  (%ab-install-tee)
   (%ab-say "AB-CLOCK tsc-hz ~D uptime ~D ms" (%pc-tsc-hz) (%ab-uptime-ms))
-  (setq *ab-phase* "memmap")
   (unless (handler-case (%ab-check-memmap)
             (t (c) (%ab-say "AB-MEMMAP check failed: ~A" c) nil))
     (%ab-refuse "the memory map does not fit the builder's layout"))
   (%ab-mount-baked)
-  (setq *ab-phase* "natrium")
   (let ((t0 (%ab-uptime-ms)))
     (handler-case (%ab-load-natrium)
       (t (c) (%ab-refuse "natrium did not load: ~A" c)))
     (%ab-say "AB: natrium loaded in ~D ms" (- (%ab-uptime-ms) t0)))
-  (setq *ab-phase* "inputs")
   (handler-case
       (progn
         (%ab-learn-host-data)
@@ -1713,25 +1060,17 @@
                      (%ab-uptime-ms))))
         (%ab-choose-target))
     (t (c) (%ab-refuse "error ~A" c)))
-  (setq *ab-phase* "build")
   (let ((failure (%ab-run-build)))
-    (setq *ab-phase* "manifest")
     (when failure (%ab-say "AB-FAILED: ~A" failure))
     (setq *ab-manifest* (%ab-ascii (%ab-manifest-text failure)))
     (%ab-put "/attest/manifest.txt" *ab-manifest*)
     (%ab-say "AB-MANIFEST ~D bytes sha256 ~A" (length *ab-manifest*) (%ab-hex (%ab-sha256 *ab-manifest*))))
-  (setq *ab-phase* "attest")
   (handler-case (%ab-attest)
     (t (c) (%ab-set-status (%ab-one-line (format nil "error ~A" c)))))
-  ;; the keys go before any NIC does, and if a copy could not be shown gone, no NIC comes up
-  (setq *ab-phase* "erase")
+  ;; the keys go before any result does, and if a copy could not be shown gone, none leaves
   (unless (handler-case (%ab-erase-keys) (t (c) (%ab-say "AB-KEYSCAN failed: ~A" c) nil))
-    (%ab-say "AB-KEYS NOT SHOWN ERASED; not serving")
+    (%ab-say "AB-KEYS NOT SHOWN ERASED; no results")
     (%ab-stop))
-  ;; only now, with the manifest written and the report asked for, does a NIC exist
-  (setq *ab-phase* "served")
   (%ab-say "AB-END")
-  (let ((net (handler-case (%ab-net-conf) (t (c) (%ab-say "AB-NET opt/modus/net: ~A" c) nil))))
-    (if (and net (handler-case (%ab-net-up net) (t (c) (%ab-say "AB-NET failed: ~A" c) nil)))
-        (%ab-serve)
-        (%ab-say "AB-NET no address; not serving"))))
+  (%ab-publish (%ab-result-names))
+  (%ab-stop))

@@ -43,7 +43,10 @@
                    #x8000)))))
 (defconstant +snd-ring+ #x07D20000)                  ; DBDMA commands (identity-mapped)
 (defconstant +snd-buf+ #x07D21000)                   ; the periods
-(defconstant +snd-periods+ 8)
+;; 2.2 s of them.  A collection stops the desk, which refills them, and everything else: 0.6 s on a
+;; PowerBook6,4, and with 8 (0.19 s) a tone clicked at each one (2026-12-24).  What is queued plays
+;; before a new source is heard; SOUND-STOP drops it.  To #x07D81000: nothing else is there.
+(defconstant +snd-periods+ 96)
 (defconstant +snd-period-frames+ 1024)               ; 23 ms at 44.1 kHz
 (defconstant +snd-period-bytes+ (* 4 1024))
 
@@ -252,7 +255,7 @@
 
 (defun tas-24 (v) (list (ldb (byte 8 16) v) (ldb (byte 8 8) v) (ldb (byte 8 0) v)))
 
-(defvar *sound-volume* -6 "The codec's volume, in dB (-70..+18); NIL mutes.")
+(defvar *sound-volume* -12 "The codec's volume, in dB (-70..+18); NIL mutes.")
 
 (defun tas-volume-word (db)
   "8.16 gain for DB: #x010000 is 0 dB."
@@ -294,8 +297,10 @@
 
 (defun sound-tone (hz ms &key (volume 1/4))
   "Play a sine of HZ for MS milliseconds (on top of nothing: it replaces the
-   source).  Starts the output if it is not running."
+   source).  Starts the output if it is not running.  It swells and fades over 5 ms: a sine cut
+   off anywhere but at zero clicks."
   (let* ((table (snd-sine))
+         (at 0)
          (inc (round (* hz 256 65536) 44100))       ; 8.16 phase step
          (left (round (* 44100 ms) 1000))
          (scale (round (* volume 256)))
@@ -306,6 +311,8 @@
               (let ((s (if (plusp left)
                            (ash (* scale (svref table (ldb (byte 8 16) phase))) -8)
                            0)))
+                (when (< (min at left) 220) (setq s (truncate (* s (min at left)) 220)))
+                (incf at)
                 (setf (mem-ref (+ a (* 4 k)) :u16) (logand s #xFFFF)
                       (mem-ref (+ a (* 4 k) 2) :u16) (logand s #xFFFF))
                 (setq phase (logand (+ phase inc) #xFFFFFF))

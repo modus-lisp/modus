@@ -388,12 +388,11 @@
 (defvar *desk-wait-fns* :unset "(%CO-WAIT . %CO-DEADLINE), or NIL without threads.")
 
 (defun desk-idle-wait ()
-  "Wait *DESK-IDLE-WAIT-MS* after an idle turn -- not while a sound plays (its
-   periods are refilled by the turns), nor without the threads."
+  "Wait *DESK-IDLE-WAIT-MS* after an idle turn -- not without the threads."
   (when (eq *desk-wait-fns* :unset)
     (let ((w (%kernel-fn "%CO-WAIT")) (d (%kernel-fn "%CO-DEADLINE")))
       (setq *desk-wait-fns* (and w d (cons w d)))))
-  (when (and *desk-wait-fns* *desk-co-yield* *desk-last-idle* (null *sound-source*)
+  (when (and *desk-wait-fns* *desk-co-yield* *desk-last-idle*
              (plusp *desk-idle-wait-ms*))
     (funcall (car *desk-wait-fns*) :wake 0 0
              (funcall (cdr *desk-wait-fns*) *desk-idle-wait-ms*))))
@@ -667,6 +666,7 @@
                        ;; the graphics engine for window moves, when there is one (checked
                        ;; pixel-exact on a PowerBook6,4's NV34, 2026-12-07)
                        (ignore-errors (desk-accel))
+                       (ignore-errors (sound-start))
                        (desk-net-start)
                        (desk)))
   (error (c) (modus-int::write-string-serial "glass.wm: ") (princ c) (modus-int::write-char-serial 10)))

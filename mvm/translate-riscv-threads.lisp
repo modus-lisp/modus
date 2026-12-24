@@ -196,8 +196,11 @@
     (slli s3 s2 6) (add s3 s3 s1) (addi s3 s3 #x100) (addi s2 s2 2)))
 
 (defun rvt-publish (state sp-adjust)
-  "Record s3: this thread is STATE (1 parked, 2 safe), its SP and its region's frontier first."
-  `((addi t1 sp ,sp-adjust) (sd t1 #x70 s3)
+  "Record s3: this thread is STATE (1 parked, 2 safe), its SP and its region's frontier first.
+   SAFE: SP-ADJUST NIL, and not SP but the calling function's save area, FP - 112
+   (RV-EMIT-PROLOGUE).  A safe thread runs, and stores in its own frame, while the collector
+   rewrites what is published (translate-x64, EMIT-X64-GC-SAFE-TRAP)."
+  `(,(if sp-adjust `(addi t1 sp ,sp-adjust) '(addi t1 fp -112)) (sd t1 #x70 s3)
     ,(rvt-region 't3 't4) (slli t4 s8 1) (sd t4 #x30 t3)
     (li t4 ,state) (fence) (sd t4 #x68 s3)))
 
@@ -346,7 +349,7 @@
            (out () `(,@(loop for (r o) in save collect `(ld ,r ,o sp)) (addi sp sp 96)
                      (mv a0 s10) (jr t0))))
       `(safe-enter ,(in) ,(rvt-table 's1 'safe-enter-out) ,(rvt-token-and-rec)
-        ,(rvt-r0-snapshot) ,(rvt-publish 2 96) ,(rvt-wake-collector)
+        ,(rvt-r0-snapshot) ,(rvt-publish 2 nil) ,(rvt-wake-collector)
         safe-enter-out ,(out)
         safe-leave ,(in) ,(rvt-table 's1 'safe-leave-out) ,(rvt-token-and-rec)
         safe-leave-again
@@ -424,8 +427,10 @@
     (slli t3 t0 7) (ld t4 ,+rvt-table-off+ sp) (add t3 t3 t4) (addi t3 t3 #x100)
     (addi t0 t0 1) (sd t0 ,+rvt-index-off+ sp)
     (slli t0 t0 1) (ld t1 ,+rvt-token-off+ sp) (beq t0 t1 each-thread)
-    (ld t0 #x68 t3) (beqz t0 each-thread) (li t1 3) (beq t0 t1 each-thread)
-    (ld t2 #x70 t3) (ld s11 #x78 t3) (ld s9 #x38 t3)
+    ;; RUNNING too: one that wakes now says so before it looks at the flag (translate-x64,
+    ;; EMIT-X64-STW-EXTRA-ROOTS); no stack published: a thread being born
+    (ld t0 #x68 t3) (beqz t0 each-thread) (ld t2 #x70 t3) (beqz t2 each-thread)
+    (ld s11 #x78 t3) (ld s9 #x38 t3)
     ,(rvt-scan-range 't2 's11 8)
     (jal gp window) (j each-thread)
     regions (sd zero ,+rvt-index-off+ sp)
@@ -587,8 +592,14 @@
     ,(rvt-fatal (format nil "~%Modus: heap exhausted -- the live data does not fit the heap after a full collection~%") 137)
     ;; PARK (link: ra; s1 table, s3 record): stopped until the flag clears.  Every mutator
     ;; register is in the frame above SP.
-    park ,(rvt-publish 1 0) ,(rvt-wake-collector) ,(rvt-wait-release)
-    (li t4 3) (sd t4 #x68 s3) (fence) (jr ra)))
+    ;; RUNNING, then the flag once more: another collector may have taken it since, and
+    ;; counted this thread as parked.
+    park ,(rvt-publish 1 0)
+    park-wait ,(rvt-wake-collector) ,(rvt-wait-release)
+    (li t4 3) (sd t4 #x68 s3) (fence)
+    (li t0 ,+rvt-stop-flag+) (ld t1 0 t0) (fence) (beqz t1 park-out)
+    (li t4 1) (fence) (sd t4 #x68 s3) (j park-wait)
+    park-out (jr ra)))
 
 (defparameter +rvt-routine-names+ '(collector guard clamp safepoint safe-enter safe-leave))
 

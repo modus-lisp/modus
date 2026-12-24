@@ -17,6 +17,8 @@ i386-cli           | -                                                 | mvm/bui
 arm32-cli          | -                                                 | mvm/build-arm32-cli.lisp
 riscv32-cli        | -                                                 | mvm/build-riscv32-cli.lisp
 riscv64-cli        | -                                                 | mvm/build-riscv64-cli.lisp
+ppc32-cli          | -                                                 | mvm/build-ppc32-cli.lisp
+68k-cli            | -                                                 | mvm/build-68k-cli.lisp
 x64-selfhost       | MODUS_CLI_OUT=/tmp/modus-selfhost                 | mvm/build-modus-selfhost.lisp
 web                | MODUS_WEB_OUT=/tmp/modus-web MODUS_NO_JIT=1       | mvm/build-web.lisp
 

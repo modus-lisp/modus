@@ -120,7 +120,8 @@ if [ -f $W/got/report.bin ]; then
   mkdir -p $W/kds; rm -f $W/kds/*.pem
   python3 $TOOLS/test/snp/kds-fetch.py $W/got/report.bin $W/kds --cache ${VCEK_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/modus-vcek} > $W/kds.log 2>&1 || { cat $W/kds.log; bad "KDS fetch"; }
   python3 $TOOLS/test/snp/verify-report.py $W/got/report.bin --vcek $W/kds/vcek.pem --chain $W/kds/chain.pem \
-      --measurement $MEAS --report-data $RD --host-data $H --min-tcb $MIN_TCB --chip-id $CHIP_ID > $W/verify.txt 2>&1 \
+      --measurement $MEAS --report-data $RD --host-data $H --min-tcb $MIN_TCB --chip-id $CHIP_ID \
+      --ark-sha256 $(awk '$1 == "ark" { print $2 }' $TOOLS/scripts/release-pins.txt) > $W/verify.txt 2>&1 \
     && say "verify-report.py: PASS" || { bad "verify-report.py"; cat $W/verify.txt; }
   sbcl --script $TOOLS/test/snp/verify-builder-report.lisp $W/got/report.bin $W/got/manifest.txt \
       $W/kds/vcek.pem $W/kds/chain.pem $MEAS $H $CHIP_ID $MIN_TCB > $W/verify-cl.txt 2>&1 \

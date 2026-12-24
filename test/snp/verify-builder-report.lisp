@@ -51,6 +51,12 @@
           (cl-sev-snp:verify-snp-report report (second ders) (first ders) vcek)
         (check "cl-sev-snp: chain ARK->ASK->VCEK, signature, validity, chip_id/TCB == VCEK, debug off, VMPL 0"
                good (and failures (format nil "~{~A~^; ~}" failures))))
+      (check "the root is the pinned ARK (scripts/release-pins.txt)"
+             (with-open-file (s (merge-pathnames "../../scripts/release-pins.txt" *load-truename*))
+               (let ((got (hex (natrium:sha256 (second ders)))))
+                 (loop for l = (read-line s nil) while l
+                       thereis (and (eql 0 (search "ark " l))
+                                    (string= got (subseq l (1+ (position #\Space l :from-end t)))))))))
       (check "measurement == the builder's" (equalp (subseq raw #x90 #xC0) (unhex meas)) (hex (subseq raw #x90 #xC0)))
       (let ((hd (subseq raw #xC0 #xE0)))
         (check "host_data == H (SHA-256 of the release archive), not zero"

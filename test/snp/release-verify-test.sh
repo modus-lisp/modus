@@ -40,13 +40,19 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 rep=bytearray(open(sys.argv[1],'rb').read()); W=sys.argv[2]; O='1.3.6.1.4.1.3704.1.'
 k=ec.generate_private_key(ec.SECP384R1()); nm=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'test')])
+from cryptography.hazmat.primitives.asymmetric import rsa, padding
+rk=[rsa.generate_private_key(65537,2048) for _ in range(2)]; rn=[x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,n)]) for n in ('ark','ask')]
+pss=padding.PSS(mgf=padding.MGF1(hashes.SHA384()),salt_length=48)
+def ca(sub,iss):
+    t=datetime.datetime(2026,1,1); return x509.CertificateBuilder().subject_name(rn[sub]).issuer_name(rn[iss]).public_key(rk[sub].public_key()).serial_number(1).not_valid_before(t).not_valid_after(t+datetime.timedelta(3650)).sign(rk[iss],hashes.SHA384(),rsa_padding=pss)
+open(f'{W}/ours-chain.pem','wb').write(b''.join(c.public_bytes(serialization.Encoding.PEM) for c in (ca(1,0),ca(0,0))))
 def der(v): b=v.to_bytes(v.bit_length()//8+1,'big'); return bytes([2,len(b)])+b
 def cert(name,chip,tcb):
-    t=datetime.datetime(2026,1,1); b=x509.CertificateBuilder().subject_name(nm).issuer_name(nm).public_key(k.public_key()).serial_number(1).not_valid_before(t).not_valid_after(t+datetime.timedelta(3650))
+    t=datetime.datetime(2026,1,1); b=x509.CertificateBuilder().subject_name(nm).issuer_name(rn[1]).public_key(k.public_key()).serial_number(1).not_valid_before(t).not_valid_after(t+datetime.timedelta(3650))
     if chip:
         for o,v in ((O+'4',chip),(O+'3.1',der(tcb[0])),(O+'3.2',der(tcb[1])),(O+'3.3',der(tcb[6])),(O+'3.8',der(tcb[7]))):
             b=b.add_extension(x509.UnrecognizedExtension(x509.ObjectIdentifier(o),v),False)
-    open(f'{W}/{name}.pem','wb').write(b.sign(k,hashes.SHA384()).public_bytes(serialization.Encoding.PEM))
+    open(f'{W}/{name}.pem','wb').write(b.sign(rk[1],hashes.SHA384(),rsa_padding=pss).public_bytes(serialization.Encoding.PEM))
 def report(name,r):
     a,b=decode_dss_signature(k.sign(bytes(r[:0x2A0]),ec.ECDSA(hashes.SHA384())))
     r=bytearray(r); r[0x2A0:0x2E8]=a.to_bytes(72,'little'); r[0x2E8:0x330]=b.to_bytes(72,'little'); open(f'{W}/{name}.bin','wb').write(r)
@@ -58,18 +64,23 @@ r=bytearray(rep); r[0x160]=0; report('ma',r)
 r=bytearray(rep); r[10]|=8; report('debug',r)
 r=bytearray(rep); r[0x1F6]=1; report('oldlaunch',r)
 PY
-yes "a VCEK bound to the report's chip and TCB" $P $W/good.bin --vcek $W/ours.pem
-no "another chip's VCEK" "at this TCB: False the certificate is chip" $P $W/good.bin --vcek $W/otherchip.pem
-no "this chip's VCEK at another TCB" "microcode SPL" $P $W/good.bin --vcek $W/oldtcb.pem
-no "a VCEK with no extensions" "no hwID extension" $P $W/good.bin --vcek $W/plain.pem
-no "a policy that allows migration" "no migration agent: False" $P $W/migrate.bin --vcek $W/ours.pem
-no "a report naming a migration agent" "no migration agent: False" $P $W/ma.bin --vcek $W/ours.pem
-no "a debug guest" "policy debug off: False" $P $W/debug.bin --vcek $W/ours.pem
+# these signers are our own, under a root of our own (allowed only because no root is pinned here)
+K="--chain $W/ours-chain.pem --vcek"
+yes "a VCEK bound to the report's chip and TCB" $P $W/good.bin $K $W/ours.pem
+no "another chip's VCEK" "at this TCB: False the certificate is chip" $P $W/good.bin $K $W/otherchip.pem
+no "this chip's VCEK at another TCB" "microcode SPL" $P $W/good.bin $K $W/oldtcb.pem
+no "a VCEK with no extensions" "no hwID extension" $P $W/good.bin $K $W/plain.pem
+no "a policy that allows migration" "no migration agent: False" $P $W/migrate.bin $K $W/ours.pem
+no "a report naming a migration agent" "no migration agent: False" $P $W/ma.bin $K $W/ours.pem
+no "a debug guest" "policy debug off: False" $P $W/debug.bin $K $W/ours.pem
 cp $R/attest/linux-x64/report.bin $W/real.bin; C="--vcek $R/attest/vcek.pem --chain $R/attest/chain.pem"
 ARK=$(awk '$1 == "ark" { print $2 }' $M/scripts/release-pins.txt)
 yes "a real report, AMD's root pinned" $P $W/real.bin $C --ark-sha256 $ARK
+no "our own signer with no chain" "chain to AMD's root: not checked" $P $W/good.bin --vcek $W/ours.pem
+no "our own root where AMD's is pinned" "the pinned ARK: False" $P $W/good.bin $K $W/ours.pem --ark-sha256 $ARK
+no "a pinned root and no chain" "chain to AMD's root: not checked" $P $W/real.bin --vcek $R/attest/vcek.pem --ark-sha256 $ARK
 no "another root" "the pinned ARK: False" $P $W/real.bin $C --ark-sha256 $(printf '00%.0s' $(seq 32))
 no "no signature check asked for" "not checked" $P $W/real.bin
 no "a misspelled option" "bad, repeated or valueless" $P $W/real.bin $C --measurment 00
-no "launch firmware below the minimum" "launch_tcb >= min_tcb: False" $P $W/oldlaunch.bin --vcek $W/ours.pem --min-tcb d517000000000004
+no "launch firmware below the minimum" "launch_tcb >= min_tcb: False" $P $W/oldlaunch.bin $K $W/ours.pem --min-tcb d517000000000004
 [ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

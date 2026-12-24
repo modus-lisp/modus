@@ -4,7 +4,8 @@
 #   chip    CHIP_ID                       the CPU our releases are attested on
 #   min-tcb HEX                           the oldest AMD firmware accepted (reported_tcb and
 #                                         launch_tcb, u64)
-#   ark     SHA256                        AMD's root for this CPU family: of its public key (SPKI)
+#   ark     SHA256 SHA256                 AMD's root for this CPU family: of its public key (SPKI),
+#                                         and of the certificate (DER)
 #   targets NAME...                       what every release has, each attested on its own
 #   builder MEASUREMENT MODUS-COMMIT      an attested builder: rebuild it with scripts/ddc-builder.sh
 #   release NAME H MEASUREMENT            a release: H = SHA-256 of its release.tar, and its builder
@@ -14,7 +15,7 @@
 # own directory: whoever altered the release would have altered them too.
 chip b081501a3d2844f1b52bbfed551b50f29704af6feebd05183ccebaefe404d7706ab3060432cf176ba33a2632eb74272ff92f64c47289f113052658472f4d96d6
 min-tcb d517000000000004
-ark 9f056bee44377e29308cb5ffa895bdfb62d18881fa6bed8d6f075b0204089cb9
+ark 9f056bee44377e29308cb5ffa895bdfb62d18881fa6bed8d6f075b0204089cb9 69d063b45344d26a2e94e1f4210de49ef555308287d4c174445c95639a540bcd
 targets linux-x64 windows-x64 macos-arm64 linux-arm64 web builder-linux-x64 builder-windows-x64 kiln-windows-x64
 builder 0ae8c9ddbf4450ea10b5b16836c260f4603fd2004d6839268239354328ea8f07e36ea8bde10c62080b3a5c3b48e1b420 2ac795c254f8a1aa381aa35deaf732355425bce9
 builder 95781e9ab7293d90c0e1b37539390c191e4298f8b82bb3b35577cfa2143ac42b719e4309bbe237002db813508abc41c0 8ca1cbc962e9b523d941b27c72833253f3b81cab

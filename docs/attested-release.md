@@ -124,7 +124,7 @@ refuses unless its SHA-256 is `HOST_DATA`, before reading anything in it; refuse
 recipe does not have (or one over 64 printable characters, or an archive over the 128 MB slot);
 builds; writes the manifest (it names `H`, the target, the script, the environment, each output's
 hash); asks the PSP the second and last time, over SHA-512(manifest); then erases the secrets page's
-copy, the only place a VMPCK is kept, and scans its private RAM -- [4 KB, 640 KB) and [1 MB, the end of
+copy, the only place a VMPCK is kept, and scans its RAM (private, but for the 2 MB region shared with the host at #x0C000000, which it also reads) -- [4 KB, 640 KB) and [1 MB, the end of
 the archive's slot), less the page the scan's own patterns are in, which is zeroed after -- for both
 halves of VMPCK0..3 and for each one's GHASH subkey, in both byte orders.  The first 4 KB (the GDT and
 TSS) and the results region (written later) are not scanned.  A scan before the erase is its positive
@@ -177,6 +177,8 @@ What differs before that point:
   an exception in the shim zeroes the pages named and the registers, and no other RAM;
 - between the shim's LGDT and its LIDT there is no usable gate (stage 0's name a code selector the new
   GDT does not have): an exception there is a triple fault, and the CPU shuts down;
+- an exception anywhere in the shim leaves the PSP's own secrets page at `#x811000` as it was: the guest
+  is dead and the page encrypted, but it is not zeroed;
 - up to the LGDT it is stage 0's IDT: its 32 gates print a line, ask for termination and halt, on
   whatever stack is current, and **zero nothing**.  The keys are then where the PSP put them, in the
   secrets page, which stage 0 never reads.  Any vector past the table's end is a #GP and does the same;
@@ -227,7 +229,8 @@ not in the measurement.  We launched a guest with COUNT = 0 on our own machine a
 
 **Key material.**  No VMPCK is ever a Lisp object.  The two requests are sealed and opened in a fixed
 private page by the entry shim's crypto block (`scripts/snp-gcm-forms.lisp`): AES-256 on AES-NI, GHASH
-on PCLMULQDQ, with no table index and no branch that depends on the key, the GHASH subkey H or the text.
+on PCLMULQDQ, with no table index and no branch that depends on the key, the GHASH subkey H or the text.  (The scan for leftover keys does stop
+comparing at the first difference.)
 The key schedule, H and the XMM and scratch registers are zeroed before it returns, and then the stack
 below the call (`LISP-WIPE`).  Until 508e3f82 this was crypto/aes.lisp and gcm.lisp, whose S-box
 look-ups and GHASH branches a host could watch.

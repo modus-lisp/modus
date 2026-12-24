@@ -429,8 +429,8 @@ theorem gen_out {d a b q t : Nat} {k : Int} {fs : UInt64} {K1 : Nat → Bool} {s
 /-! ## A stop asked for -/
 
 /-- To the tail. -/
-theorem poll_far {off : Int} {i s : Nat} (ho : r19' off) (hA : ARep c K B m) (hO : ∀ i : Nat, i < 4 → c.O (stopFlag + i.toUInt64)) (hst : readZ B.s.mem stopFlag 4 ≠ 0)
-    (h1 : m.pc.toNat = base + 4 * i) (h3 : emitX (.poll off) <+: code.drop i) (hb : base + 4 * (i + 3 + 1) < 2 ^ 64)
+theorem poll_far {off : Int} {q : Bool} {i s : Nat} (ho : r19' off) (hA : ARep c K B m) (hO : ∀ i : Nat, i < 4 → c.O (stopFlag + i.toUInt64)) (hst : readZ B.s.mem stopFlag 4 ≠ 0)
+    (h1 : m.pc.toNat = base + 4 * i) (h3 : emitX (.poll off q) <+: code.drop i) (hb : base + 4 * (i + 3 + 1) < 2 ^ 64)
     (hs : ((i + 3 : Nat) : Int) + off = s) (hsb : base + 4 * s < 2 ^ 64) :
     Reach code base s m (ARep c K { B with s := B.s.clobber }) := by
   have hs' : Seg [eAddImm 16 18 0xFC8, eLdur 2 16 16 0, eSubsImm 31 16 0] (fun m m' => (∀ r, r ≠ 16 → m'.reg r = m.reg r) ∧ m'.mem = m.mem ∧
@@ -577,21 +577,23 @@ theorem rgn_ok {s : Nat} (hA : ARep c K B m) (ht : m.tp = c.fs) (hO : ∀ p ∈ 
       (f9.trans (F (X := []) (b := m10) (fun r _ _ => by rw [e10]) (by rw [e10])) (fun _ h => h) (fun _ h => h)) (fun _ h => h) (fun _ h => h)) (by rw [e10]; exact g9) (by rw [e10]; exact v9)
 
 /-- The clamp, and back behind the branch. -/
-theorem clamp_ok {s t : Nat} {k : Int} (hA : ARep c K B m) (k18 : K 18 = false) (ht : m.tp = c.fs)
+theorem clamp_last {s : Nat} {Z code : List UInt32}
+    (hI : ([eSubsImm 31 25 0, eBcondTo 0 27] ++ (rgnT ++ ([eLsl 16 25 1, eStr 16 15 0x38, eMovz 25 0 0] ++ Z))) <+: code.drop s) : Z <+: code.drop (s + 28) :=
+  pre_at (k := s + 28) 3 (pre_at (k := s + 25) 23 (pre_at (k := s + 2) 2 hI rfl rfl) rfl rfl) rfl rfl
+
+theorem clamp_in {s : Nat} {Z : List UInt32} (hA : ARep c K B m) (k18 : K 18 = false) (ht : m.tp = c.fs)
     (hO : B.s.reg 18 ≠ 0 → (∀ p ∈ clampRds c.fs B.s.mem, ∀ i : Nat, i < p.2 → c.O (p.1 + i.toUInt64)) ∧ ∀ i : Nat, i < 8 → c.O (limA c.fs B.s.mem + i.toUInt64))
-    (hI : clampT k <+: code.drop s) (hb : base + 4 * (s + 29) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * s)
-    (hk : -2 ^ 25 ≤ k ∧ k < 2 ^ 25) (hj : ((s + 28 : Nat) : Int) + k = t) (hbt : base + 4 * t < 2 ^ 64) :
-    Reach code base t m (ARep c K { B with s := clampS c.fs B.s }) := by
+    (hI : ([eSubsImm 31 25 0, eBcondTo 0 27] ++ (rgnT ++ ([eLsl 16 25 1, eStr 16 15 0x38, eMovz 25 0 0] ++ Z))) <+: code.drop s) (hb : base + 4 * (s + 29) < 2 ^ 64)
+    (hp : m.pc.toNat = base + 4 * s) :
+    Reach code base (s + 28) m (ARep c K { B with s := clampS c.fs B.s }) := by
   have r25 : m.reg 25 = B.s.reg 18 := hA.regs 18 (by decide) k18
-  have p0 : ([eSubsImm 31 25 0] ++ (eBcondTo 0 27 :: (rgnT ++ ([eLsl 16 25 1, eStr 16 15 0x38, eMovz 25 0 0] ++ [eB26 k])))) <+: code.drop s := hI
+  have p0 : ([eSubsImm 31 25 0] ++ (eBcondTo 0 27 :: (rgnT ++ ([eLsl 16 25 1, eStr 16 15 0x38, eMovz 25 0 0] ++ Z)))) <+: code.drop s := hI
   have p1 := pre_at (k := s + 1) 1 p0 rfl rfl
-  have p2 : (rgnT ++ ([eLsl 16 25 1, eStr 16 15 0x38, eMovz 25 0 0] ++ [eB26 k])) <+: code.drop (s + 2) := pre_at (t := [eBcondTo 0 27]) 1 p1 rfl rfl
+  have p2 : (rgnT ++ ([eLsl 16 25 1, eStr 16 15 0x38, eMovz 25 0 0] ++ Z)) <+: code.drop (s + 2) := pre_at (t := [eBcondTo 0 27]) 1 p1 rfl rfl
   have p3 := pre_at (k := s + 25) 23 p2 rfl rfl
-  have p4 := pre_at (k := s + 28) 3 p3 rfl rfl
   refine (reach_at (k := s + 1) 1 (seg_cmp0 (r := 25) (by decide)).tp rfl rfl hp (by omega) ((List.prefix_append _ _).trans p0)).trans fun m1 hp1 ⟨⟨a1, a2, a3, a4, _⟩, a5⟩ => ?_
   rw [r25] at a4
-  have back : ∀ {B' : Act} {m' : A}, m'.pc.toNat = base + 4 * (s + 28) → ARep c K B' m' → Reach code base t m' (ARep c K B') := fun h1 h2 =>
-    (reach_1 (j := t) (dec_b26 hk.1 hk.2) h1 p4 (pc_off h1 hj hbt)).mono fun m2 e => by rw [e]; exact h2.pc _
+  have back : ∀ {B' : Act} {m' : A}, m'.pc.toNat = base + 4 * (s + 28) → ARep c K B' m' → Reach code base (s + 28) m' (ARep c K B') := fun h1 h2 => .here h1 h2
   by_cases hz : B.s.reg 18 = 0
   · refine (reach_bcond (j := s + 28) (cc := 0) (off := 27) (dec_bcondTo (k := 27) (by decide) (by decide)) hp1 p1 (by rw [a4, hz]; simp <;> omega) (by omega)).trans fun m2 hp2 e2 => ?_
     refine back hp2 ?_
@@ -637,5 +639,13 @@ theorem clamp_ok {s t : Nat} {k : Int} (hA : ARep c K B m) (k18 : K 18 = false) 
     by_cases h18 : v = 18
     · subst h18; rfl
     · exact kill_keep hk h18 (by show v ≠ 99; unfold okReg at hv; omega)
+
+theorem clamp_ok {s t : Nat} {k : Int} (hA : ARep c K B m) (k18 : K 18 = false) (ht : m.tp = c.fs)
+    (hO : B.s.reg 18 ≠ 0 → (∀ p ∈ clampRds c.fs B.s.mem, ∀ i : Nat, i < p.2 → c.O (p.1 + i.toUInt64)) ∧ ∀ i : Nat, i < 8 → c.O (limA c.fs B.s.mem + i.toUInt64))
+    (hI : clampT k <+: code.drop s) (hb : base + 4 * (s + 29) < 2 ^ 64) (hp : m.pc.toNat = base + 4 * s)
+    (hk : -2 ^ 25 ≤ k ∧ k < 2 ^ 25) (hj : ((s + 28 : Nat) : Int) + k = t) (hbt : base + 4 * t < 2 ^ 64) :
+    Reach code base t m (ARep c K { B with s := clampS c.fs B.s }) :=
+  (clamp_in hA k18 ht hO hI hb hp).trans fun m1 h1 A1 =>
+    (reach_1 (j := t) (dec_b26 hk.1 hk.2) h1 (clamp_last hI) (pc_off h1 hj hbt)).mono fun m2 e => by rw [e]; exact A1.pc _
 
 end A64proof

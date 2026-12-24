@@ -182,7 +182,7 @@ be met (`demo_runs` has none left).  `Proofs/Instance2.lean` does the same with 
 **Frame slots that live in registers, as the JIT has them, are proved** (`Homes.lean`, `HomeCheck.lean`, `Proofs/Homes.lean`, `Proofs/HomeRuns.lean`), same axioms.  Code made at run
 time keeps a function's busiest slots in those of V9-V13 that it does not name.  `function_returns_homes`: with such code in memory, the machine returns what the
 bytecode says, whose slots are in the frame.  `HImg.homesB_sound`: the program that checks this for given code may be believed.  The image has no such
-code, and **no page the JIT made has been checked yet** (`docs/plan.md` 24).
+code; pages the JIT made have (below).
 The words are the translator's (`gen/templates17.txt`, 9,840 templates, none different; 300 with one bit changed, all caught).  In the example, every bit changed in a
 word of a function is refused, and so are a wrong register, one register for two slots, and a slot-cache copy that is not one.
 
@@ -200,6 +200,15 @@ function's own address, in one to four words, and `setjmp`, `longjmp` and `clear
 of the tails and of the handler traps are now for either way.  The rules of such a `setjmp` want the word to hold the routine's address (`Via`): a program that overwrites
 it is not described.  `Proofs/Instance8.lean` runs both: a handler thrown to and one cleared, an overflow.  Words: `gen/templates20.txt`, 12,771 templates, none different; 300 with one bit
 changed, all caught; 2,672 distinct words decode as objdump says.  In the two examples every bit changed in a function, routine or tail is refused, and so is an address that is not the routine's.
+
+**Pages that the JIT made are laid out as the theorem asks.**  `gen/pages.lisp`, loaded into the running CLI, writes down every page the CLI's own compiler makes: the
+words as they are in memory, the bytecode, the slots in registers, and what the image's own tables say of each outside function (its linkage cell, its `#'NAME` word).
+`imgcheck OUT.1 --elf OUT.modus --pages PAGES` checks image and pages together (`homesB` and `placedB`).  Three libraries were loaded (json-simple, alexandria-1, cl-ppcre),
+the CLI under qemu-user, on the build of modus main a3a12c59: 604 pages, 1,322,668 words, 1,552 functions, 542,323 instructions, 814 slots in registers in 398 functions.  All `PLACED`, no
+instruction without a theorem, no page given up.  The 46,551 distinct words decode as objdump says.  Three things were missing and are proved now: the shifts by a register (`XOp.shv`), the
+`safepoint` that stops at the collector's trap (`Runs.pollP`), and cold calls through a cell (`Callee`).  Words of the first two: `gen/templates21.txt`, 16,001 templates, none different; 301 with one bit
+changed, all caught.  With one bit of a page changed and its functions read again from the changed words, 2,150 times:
+2,145 refused; the other five were in the `nop`s between two functions, which nothing runs.  A wrong cell, a wrong `#'NAME` word, two homes exchanged, another callee in the bytecode: 8 of 8 refused.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
@@ -229,9 +238,10 @@ What that does not say:
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.
   `imgcheck` compares each `fn-addr`'s word with its function's entry (10,033 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
-- The numbers are for one build.  What the translator emits only at run time, for the JIT, is not in it.  Registers that stand for frame slots
-  (`*a64-homes*`) have a proof but no checked page; so have calls through linkage cells and constants through
-  the vector.  Calls of the `GENERIC-` functions and the handler routines by address have no proofs.  Tail calls have none and need none: nothing turns them on.
+- The numbers are for one build.  Tail calls have no proof and need none: nothing turns them on.
+- The pages are those of three libraries, as they were when the page builder was done with them; another program makes others, and the check has to be run on those.  The small
+  thunks that the JIT writes by hand (`%jit-fnaddr-thunk-fill-aarch64`, the bridges) are not the translator's and have no theorem: a run that goes through one is not described.
+  What `gen/pages.lisp` says of cells and `#'NAME` words is the image's own account.  That a cell holds the right function is a condition of the run (`Runs`), not checked.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

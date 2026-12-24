@@ -386,7 +386,9 @@ def xOp (name : String) (a : List Nat) : Option XOp :=
   | "xstore", [r, v, w] => some (.tls (.store r v w))
   | "xlic", [d, w, four] => some (.lic d (UInt64.ofNat w) (four = 1))
   | "xlogi", [k, d, r, w] => some (.logi ([.and, .or, .xor].getD k .and) d r (UInt64.ofNat w))
-  | "xpoll", [] => some (.poll 0)
+  | "xpoll", [] => some (.poll 0 false)
+  | "xsafepoint", [] => some (.poll 0 true)
+  | "xshv", [k, d, r, c] => some (.shv (k = 1) d r c)
   | "xchk", [sub, d, x, y] => some (.chk (sub = 1) d x y 0)
   | "xu8ref", [d, r, i] => some (.u8ref d r i)
   | "xu8set", [r, i, v] => some (.u8set r i v)
@@ -406,6 +408,7 @@ def xpre (s : S) (o : XOp) : Bool := match o with
   | .chk sub _ a b _ => !(if sub then subOv (s.reg a) (s.reg b) else addOv (s.reg a) (s.reg b))
   | .mulc _ a b _ => !mulOv (sarW (s.reg a) 1) (s.reg b)
   | .arith .mul .. => true
+  | .shv _ _ _ c => decide (shC (s.reg c) < 64)
   | .arith _ _ a b => decide (isFix (s.reg a) ∧ isFix (s.reg b) ∧ untag (s.reg b) ≠ 0)
   | _ => true
 
@@ -419,10 +422,15 @@ def checkX (o : XOp) (code : List UInt32) (seed : UInt64) : List String := Id.ru
   let m := randA seed base
   let m := { m with reg := upd m.reg 18 0x10000000 }
   let m := match o with
-    | .poll _ => { m with mem := writeN m.mem stopFlag 0 4 }
+    | .poll .. => { m with mem := writeN m.mem stopFlag 0 4 }
     -- operands the fast way is for: words that divide with a remainder now and then, products that fit
     | .arith .mul .. | .addi .. => m
     | .arith .. => mapV (fun w => let w := w &&& ~~~1; if w >>> 60 &&& 1 = 0 then w else sarW w 50 <<< 1) m
+    | .shv _ _ a c => if a = c then m else
+        let w := (seed % 64) <<< 1
+        match phys c with
+        | some p => { m with reg := upd m.reg p w }
+        | none => { m with mem := write64 m.mem (m.reg 29 + UInt64.ofNat (slotOff c)) w }
     | .mulc .. => mapV (fun w => sarW w (33 - (seed % 3).toNat)) m
     | _ => m
   let s := toS m

@@ -22,7 +22,7 @@ Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, 
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
 UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k or ASR #k; CSEL, CSINC; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
 offset); LDP; STP pre-indexed and LDP post-indexed; 32-bit LDR and STRB
-(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH; MADD, MSUB, SMULH, SDIV; SUBS with ASR #k; STR pre-indexed and LDR post-indexed, of one register, on SP; LDR and STR of 1, 2, 4 or 8 bytes, pre- and post-indexed, on another register; STP post-indexed.  Any other word does not decode, so it has no step.
+(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV, ASRV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH; MADD, MSUB, SMULH, SDIV; SUBS with ASR #k; STR pre-indexed and LDR post-indexed, of one register, on SP; LDR and STR of 1, 2, 4 or 8 bytes, pre- and post-indexed, on another register; STP post-indexed.  Any other word does not decode, so it has no step.
 
 LDAXR and STLXR are a load and a store that succeeds.  On a CPU the store may fail with nothing written (an interrupt, another
 CPU's store), and the program goes round again.
@@ -149,6 +149,8 @@ inductive I where
   | adrp (d : Nat) (off : Int)
   /-- LSLV: Xn << (Xm mod 64) -/
   | lslv (d n m : Nat)
+  /-- ASRV: Xn >> (Xm mod 64), signed -/
+  | asrv (d n m : Nat)
   /-- BR Xn (but not `br x17`, which only a context switch has: `Kernel.lean`); BLR Xn -/
   | brr (n : Nat)
   | blr (n : Nat)
@@ -271,6 +273,7 @@ def decode (w : Nat) : Option I :=
   else if fld w 31 1 = 1 ∧ fld w 24 5 = 0b10000 then some (.adrp d (sext (fld w 5 19 * 4 + fld w 29 2) 21))
   -- LSLV: 10011010110 Rm 001000 Rn Rd
   else if fld w 21 11 = 0b10011010110 ∧ fld w 10 6 = 0b001000 then some (.lslv d n (fld w 16 5))
+  else if fld w 21 11 = 0b10011010110 ∧ fld w 10 6 = 0b001010 then some (.asrv d n (fld w 16 5))
   -- BR, BLR
   else if fld w 10 22 = 0b1101011000011111000000 ∧ d = 0 ∧ n ≠ 17 then some (.brr n)
   else if fld w 10 22 = 0b1101011000111111000000 ∧ d = 0 then some (.blr n)
@@ -424,6 +427,7 @@ def exec (i : I) (m : A) : A :=
   | .adr d off => m4.wz d (m.pc + UInt64.ofInt off)
   | .adrp d off => m4.wz d (m.pc - m.pc % 4096 + UInt64.ofInt (4096 * off))
   | .lslv d n r => m4.wz d (m.rz n <<< (m.rz r &&& 63))
+  | .asrv d n r => m4.wz d (sarW (m.rz n) (m.rz r &&& 63).toNat)
   | .brr n => { m with pc := m.rz n }
   | .blr n => { m with pc := m.rz n, reg := upd m.reg 30 (m.pc + 4) }
   | .nop => m4

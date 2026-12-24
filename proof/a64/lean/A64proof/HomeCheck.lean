@@ -150,7 +150,7 @@ structure HomeF where
 def HomeF.fn (h : HomeF) : FnI := { h.f with body := h.f.body.mapIdx fun pc i => homeIns h.hs (h.via.getD pc none) i }
 
 structure HImg where
-  code : Array UInt32
+  code : Code
   base : Nat
   fns : Array HomeF
   gen : Gen → Option Nat := fun _ => none
@@ -168,7 +168,7 @@ def src (I : HImg) (f i : Nat) : Cache := ((I.fns[f]?.map (·.src)).getD #[]).ge
 def genB (I : HImg) (C : Cache) : Ins → Bool
   | .x o => (match o.gen with
       | some (k, _) => (I.gen k).isNone
-      | none => true) && (match o with | .poll _ => !I.stw | _ => true) || C.all fun e => decide (e.2 ≤ 16)
+      | none => true) && (match o with | .poll _ _ => !I.stw | _ => true) || C.all fun e => decide (e.2 ≤ 16)
   | _ => true
 
 def fnB (I : HImg) (h : HomeF) : Bool :=
@@ -244,7 +244,7 @@ theorem homesB_sound {I : HImg} (h : I.homesB = true) : HomesOk I.hs I.src I.pro
     rcases Bool.or_eq_true _ _ ▸ p4 with h | h
     · exfalso
       rw [Bool.and_eq_true] at h
-      rcases hg with ⟨k, d, a, b, g, h1, h2⟩ | ⟨off, rfl, h2⟩
+      rcases hg with ⟨k, d, a, b, g, h1, h2⟩ | ⟨off, q, rfl, h2⟩
       · have h2 : I.gen k = some g := h2
         have := h.1; rw [h1] at this; simp [h2] at this
       · have h2 : I.stw = true := h2

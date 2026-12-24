@@ -73,7 +73,7 @@ structure HomesOk (hs : Nat → List (Nat × Nat)) (C : Nat → Nat → Cache) (
     (∃ o, i = Ins.br o t) ∨ (∃ x d a, i = Ins.bchk x d a t) ∨ (∃ p g q, i = Ins.cold p g q t) → C f t = []
   /-- where a call of the program's function behind an instruction may come: the cache holds no vreg it does not give back -/
   cchG : ∀ f (F : Fn) (pc : Nat) (o : XOp), P.fn f = some F → hs f ≠ [] → F.body[pc]? = some (.x o) →
-    (∃ k d a b g, o.gen = some (k, d, a, b) ∧ P.gen k = some g) ∨ (∃ off, o = .poll off ∧ P.stw = true) → ∀ e ∈ C f (pc + 1), e.2 ≤ 16
+    (∃ k d a b g, o.gen = some (k, d, a, b) ∧ P.gen k = some g) ∨ (∃ off q, o = .poll off q ∧ P.stw = true) → ∀ e ∈ C f (pc + 1), e.2 ≤ 16
 
 /-! ## The two states -/
 

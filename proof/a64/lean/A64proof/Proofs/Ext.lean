@@ -267,7 +267,7 @@ theorem logi_ok {k : LogK} {d a : Nat} {w : UInt64} (hd : okReg d) (ha : okReg a
   · obtain ⟨_, _, q3, q4⟩ := nf h1
     rw [b2 q q4 h2, a2 q q3]
 
-theorem poll_ok {off : Int} (ho : r19' off) : ImplX (.poll off) := by
+theorem poll_ok {off : Int} {q : Bool} (ho : r19' off) : ImplX (.poll off q) := by
   intro code base i c K B m hp h1 h2 h3
   have hs : Seg [eAddImm 16 18 0xFC8, eLdur 2 16 16 0, eSubsImm 31 16 0] (fun m m' => (∀ r, r ≠ 16 → m'.reg r = m.reg r) ∧ m'.mem = m.mem ∧
       m'.sp = m.sp ∧ m'.fl = subF (readZ m.mem (m.reg 18 + UInt64.ofNat 0xFC8) 4) 0) :=
@@ -395,6 +395,51 @@ theorem arith_ok {k : ArK} {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okR
   · rw [b1 c.fs B.s ra.symm rb.symm hp.pre]; simp [stepX, S.set, S.clobber, upd]
   · obtain ⟨q1, _, q3, q4⟩ := nf h1
     rw [b2 q q1 q3 h2, a3 q q3 q4]
+
+theorem dec_lslv {d n m : Nat} (hd : d < 32) (hn : n < 32) (hm : m < 32) : decode (eLslv d n m).toNat = some (.lslv d n m) := by
+  unfold eLslv; dec2; simp only [fld_def, Option.some.injEq, I.lslv.injEq]
+  refine ⟨?_, ?_, ?_⟩ <;> omega
+theorem dec_asrv {d n m : Nat} (hd : d < 32) (hn : n < 32) (hm : m < 32) : decode (eAsrv d n m).toNat = some (.asrv d n m) := by
+  unfold eAsrv; dec2; simp only [fld_def, Option.some.injEq, I.asrv.injEq]
+  refine ⟨?_, ?_, ?_⟩ <;> omega
+
+theorem and63 {w : UInt64} (h : w.toNat < 64) : w &&& 63 = w := by
+  apply u64_eq; rw [UInt64.toNat_and]; exact (Nat.and_two_pow_sub_one_eq_mod _ 6).trans (Nat.mod_eq_of_lt h)
+
+theorem shv_ok {k : Bool} {d a r : Nat} (hd : okReg d) (ha : okReg a) (hr : okReg r) : ImplX (.shv k d a r) := by
+  refine ImplX.of ?_
+  have hl := dregS_lt (Or.inl rfl) d
+  obtain ⟨p1, _, _⟩ := ens_ne a (Or.inl rfl)
+  obtain ⟨q1, _, _⟩ := ens_ne r (Or.inr rfl)
+  have p17 := (ensure_ne17 a).1
+  have key : Seg [eAsr 17 (ensureSrc r 17).2 1, (if k then eAsrv else eLslv) (dregS 16 d) (ensureSrc a 16).2 17]
+      (fun m m' => (shC (m.reg (ensureSrc r 17).2) < 64 → m'.reg (dregS 16 d) = shvW k (m.reg (ensureSrc a 16).2) (m.reg (ensureSrc r 17).2)) ∧
+        (∀ q, q ≠ 17 → q ≠ dregS 16 d → m'.reg q = m.reg q) ∧ m'.mem = m.mem ∧ m'.sp = m.sp) := by
+    have h17 : ∀ m : A, (m.put 17 (sarW (m.reg (ensureSrc r 17).2) 1)).rz 17 = sarW (m.reg (ensureSrc r 17).2) 1 := fun m => by simp [A.rz, A.put, upd]
+    have ha' : ∀ m : A, (m.put 17 (sarW (m.reg (ensureSrc r 17).2) 1)).rz (ensureSrc a 16).2 = m.reg (ensureSrc a 16).2 := fun m => by rw [rz_of p1]; simp [A.put, upd, p17]
+    cases k with
+    | true =>
+      refine (seg_cons (dec_asr (d := 17) (n := (ensureSrc r 17).2) (k := 1) (by decide) (by omega) (by decide)) <|
+        seg_w (dec_asrv (d := dregS 16 d) (n := (ensureSrc a 16).2) (m := 17) (by omega) (by omega) (by decide))).mono fun m m' e => ?_
+      rw [ex_asr (by decide), rz_of q1] at e
+      simp only [exec, A.wz, h17, ha'] at e; rw [if_neg (by omega)] at e; subst e
+      refine ⟨fun h => ?_, fun q h1 h2 => by simp [A.put, upd, h1, h2], rfl, rfl⟩
+      simp only [upd, if_true]; rw [and63 h]; rfl
+    | false =>
+      refine (seg_cons (dec_asr (d := 17) (n := (ensureSrc r 17).2) (k := 1) (by decide) (by omega) (by decide)) <|
+        seg_w (dec_lslv (d := dregS 16 d) (n := (ensureSrc a 16).2) (m := 17) (by omega) (by omega) (by decide))).mono fun m m' e => ?_
+      rw [ex_asr (by decide), rz_of q1] at e
+      simp only [exec, A.wz, h17, ha'] at e; rw [if_neg (by omega)] at e; subst e
+      refine ⟨fun h => ?_, fun q h1 h2 => by simp [A.put, upd, h1, h2], rfl, rfl⟩
+      simp only [upd, if_true]; rw [and63 h]; unfold shvW shC; rw [UInt64.ofNat_toNat]; rfl
+  refine dst_arm (Or.inl rfl) hd rfl ((seg_two ha hr (Or.inl ⟨rfl, rfl⟩)).seq key) ?_
+  rintro c K B m m' hp ⟨m1, h2, b1, b2, b3, b4⟩
+  obtain ⟨ra, rb⟩ := two_regs h2 hp.rep ha hr (hp.uses a (by simp [XOp.uses])) (hp.uses r (by simp [XOp.uses]))
+  obtain ⟨_, _, a3, a4, a5, _⟩ := h2
+  refine ⟨shvW k (B.s.reg a) (B.s.reg r), ⟨?_, fun q h1 h2 => ?_, b3.trans a4, b4.trans a5⟩, rfl, rfl, .inl ⟨rfl, rfl⟩⟩
+  · rw [b1 (by rw [rb]; exact hp.pre), ra, rb]
+  · obtain ⟨_, _, q3, q4⟩ := nf h1
+    rw [b2 q q4 h2, a3 q q3 q4]
 
 theorem addi_ok {d a : Nat} {k : Int} (hd : okReg d) (ha : okReg a) : ImplX (.addi d a k) := by
   refine ImplX.of ?_

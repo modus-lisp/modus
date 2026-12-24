@@ -53,6 +53,7 @@
 - `templates20.txt`: what a page has where the image has a `bl` or an address filled in: `fgenabs` (slots, Va, Vb, the address: the tails of the checked arithmetic, their function
   called by its address) and `fsetjmpv` `flongjmpv` `fclearv` (slots: the handler traps, their routines called through the words that hold their addresses), 12,771 templates,
   2,672 distinct words, from modus a3a12c59.  The three checked operations have the same tail, so each `fgenabs` line is there three times.
+- `templates21.txt`: shifts by a register (`xshv`: 0 left or 1 right, Vd, Vs, Vc) and the way into a `safepoint` (`xsafepoint`), 16,001 templates, 676 distinct words, from modus a3a12c59.
 - `fpin.py`, `fprun.s`: operands of every kind of double, and an AArch64 program that puts them through the CPU's instructions.
   `python3 -I fpin.py SEED COUNT > IN; qemu-aarch64-static fprun < IN > OUT; ../lean/.lake/build/bin/fptest IN OUT` compares them with `Fp.lean`'s rules.
 - `dump.lisp`: loaded into a build by `../bin/dump-image MODUS-DIR OUT` (about 3 minutes).  It writes `OUT.1.txt`
@@ -60,3 +61,7 @@
   routines), `OUT.1.bin` (the words, branches resolved), `OUT.modus` (the CLI) and `OUT.log`.
   Then `../lean/.lake/build/bin/imgcheck OUT.1 --elf OUT.modus [--flow]`; `--elf` takes the
   finished file's words, `--flow` writes `OUT.1.flow`.
+- `pages.lisp`: loaded into the running CLI, it writes each page the JIT makes to a file (format at its head):
+  `OUT.modus --non-interactive --eval '(defvar cl-user::*pg-file* "PAGES")' --load gen/pages.lisp --load YOUR.lisp ... --eval '(close cl-user::*pg-out*)'`.  Without the `close`
+  the file's end is missing.  Then `imgcheck OUT.1 --elf OUT.modus --pages PAGES [--flips N]`; `--flips` changes one bit N times, reads the page's functions again from the
+  words as they are then, and says what was not noticed.  The CLI must be the one that `OUT.1` describes.

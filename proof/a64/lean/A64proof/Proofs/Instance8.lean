@@ -142,11 +142,11 @@ def code : Array UInt32 := letI := Loc.of 0 (by decide)
   (Demo.padTo e1 (fnWords adr0 body0) ++ fnWords adr1 body1 ++
     clampT ((adr0.getD 6 0 + 4 : Nat) - (t1 + 28 : Nat) : Int) ++ genT 1 2 (loadImm 16 (Demo.base + 4 * e1)) ((site2 + 1 : Nat) - (t2 + ((loadImm 16 (Demo.base + 4 * e1)).length + 15) : Nat) : Int)).toArray
 def img : Img := { Demo3.img with code := code }
-theorem placed : Placed Demo3.img.prog code.toList Demo3.img.base Demo3.img.ent Demo3.img.obj Demo3.img.adr Demo3.img.cch :=
+theorem placed : Placed Demo3.img.prog img.code.toList Demo3.img.base Demo3.img.ent Demo3.img.obj Demo3.img.adr Demo3.img.cch :=
   Img.placedB_sound (I := img) (by decide +kernel)
 
 /-- **`demo3_runs` for the other words**, with nothing assumed. -/
-theorem abs_run : GoesK env.kern code.toList Demo.base m3 [] (fun m' _ => m'.pc = back ∧ m'.sp = m3.sp ∧ m'.reg 0 = 2 ∧ readZ m'.mem lim 8 = 0x2000 ∧
+theorem abs_run : GoesK env.kern img.code.toList Demo.base m3 [] (fun m' _ => m'.pc = back ∧ m'.sp = m3.sp ∧ m'.reg 0 = 2 ∧ readZ m'.mem lim 8 = 0x2000 ∧
     Win fs [⟨0, 0, 0⟩] m'.mem) := by
   obtain ⟨R, h, q⟩ := start_ok
   cases R with

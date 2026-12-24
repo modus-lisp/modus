@@ -1,8 +1,8 @@
-import A64proof.Check
+import A64proof.HomeCheck
 import Std.Data.HashMap
 
 /-!
-# `imgcheck DUMP [--elf FILE] [--flow]`
+# `imgcheck DUMP [--elf FILE] [--flow | --pages PAGES [--flips N]]`
 
 Reads `DUMP.txt` and `DUMP.bin` (`bin/dump-image`: every instruction of a CLI build's translation
 and its native words), makes the `Img`, and runs `Img.placedB`: exit 0 when it is true, so `Placed`
@@ -11,6 +11,9 @@ the counts are printed.  When the check fails, the functions and
 instructions at fault are listed.
 
 `--flow`: instead, whether the program keeps the rules of `Runs` (below), to `DUMP.flow`.
+
+`--pages`: the image and the pages of code that its own compiler made while it ran (`gen/pages.lisp` writes PAGES), as one `HImg`: `homesB` and `placedB`.
+`--flips N`: then N times one bit of the pages changed, and whether the check notices.
 
 What it reads is not trusted: a wrong dump can only make the check fail, or be about other code
 than the image's.  The dump's words are from before
@@ -48,20 +51,28 @@ def w64 (i : Int) : UInt64 := UInt64.ofNat (i % 2^64).toNat
 def w32 (i : Int) : UInt32 := UInt32.ofNat (i % 2^32).toNat
 
 /-- The 16-bit half-words of `n` moves from word `a` on. -/
-def halves (code : Array UInt32) (a n : Nat) : UInt64 :=
+def halves (code : Code) (a n : Nat) : UInt64 :=
   (List.range n).foldl (fun v k => v ||| (UInt64.ofNat ((code.getD (a + k) 0).toNat / 32 % 65536) <<< UInt64.ofNat (16 * k))) 0
 
 /-- The offset of the first `b.CC` in the instruction's words (its slow way is not in the dump's text). -/
-def slowOff (code : Array UInt32) (cc : Nat) (r : Raw) : Int :=
+def slowOff (code : Code) (cc : Nat) (r : Raw) : Int :=
   match r.at? with
   | none => 0
   | some (a, b) => match (List.range (b - a)).find? fun k => let w := (code.getD (a + k) 0).toNat; w / 2 ^ 24 = 0x54 ∧ w % 32 = cc with
     | some k => let o := (code.getD (a + k) 0).toNat / 32 % 524288; if o < 262144 then Int.ofNat o else Int.ofNat o - 524288
     | none => 0
 
+/-- In a page made at run time: where the handler's two routines are; for a function's name in the bytecode the linkage cell, and the word its `fn-addr` is.
+These come from the image's own tables (`k` lines) and the page's place, not from the page's words, so `placedB` compares the words with them. -/
+structure Jit where
+  push : UInt64
+  pop : UInt64
+  cell : Nat → UInt64
+  word : Nat → UInt64
+
 /-- The instructions of `XOp` (`load` and `store` of a slot in the thread's window: bit 2 of the
 width, `+width-tls-bit+`; bit 3 changes nothing here).  What it takes from the words, a constant or an offset, is then checked by `placedB`. -/
-def xOf (code : Array UInt32) (r : Raw) : Option XOp :=
+def xOf (jit : Option Jit) (code : Code) (r : Raw) : Option XOp :=
   let a := (r.at?.map (·.1)).getD 0
   let o? : Option XOp := match r.opc, r.args.map (fun i => (i % 2^64).toNat) with
     | 0x00, [] => some (.skip false)
@@ -77,12 +88,15 @@ def xOf (code : Array UInt32) (r : Raw) : Option XOp :=
     | 0xBD, [d] => some (.tls (.getNargs d))
     | 0x70, [d, a, w] => if w / 4 % 2 = 1 then some (.tls (.load d a (w % 4))) else none
     | 0x71, [a, v, w] => if w / 4 % 2 = 1 then some (.tls (.store a v (w % 4))) else none
-    | 0x14, d :: _ => some (.lic d (halves code a 4) true)
-    | 0xA7, d :: _ => some (.lic d (halves code a 2) false)
+    | 0x14, d :: i :: _ => some (if jit.isSome then .constV d 0x10000FD0 i else .lic d (halves code a 4) true)
+    | 0xA7, d :: t :: _ => some (match jit with | some j => .lic d (j.word t) true | none => .lic d (halves code a 2) false)
     | 0x36, [d, a, w] => some (.logi .and d a (UInt64.ofNat w))
     | 0x37, [d, a, w] => some (.logi .or d a (UInt64.ofNat w))
     | 0x38, [d, a, w] => some (.logi .xor d a (UInt64.ofNat w))
-    | 0x92, [] => some (.poll (slowOff code 1 r))
+    | 0x92, [] => some (.poll (slowOff code 1 r) false)
+    | 0x97, [] => some (.poll (slowOff code 1 r) true)
+    | 0x2F, [d, a, c] => some (.shv false d a c)
+    | 0x32, [d, a, c] => some (.shv true d a c)
     | 0xAE, [d, a, b] => some (.chk false d a b (slowOff code 6 r))
     | 0xAF, [d, a, b] => some (.chk true d a b (slowOff code 6 r))
     | 0x22, [d, a, b] => some (.arith .mul d a b)
@@ -158,14 +172,14 @@ def blkOf (r : Raw) : Option Mvmproof.BOp :=
 
 /-- The instruction; `tgt` takes a branch's bytecode target to an instruction, `fn` a call's to
 a function. -/
-def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : Raw) : Ins :=
+def insOf (jit : Option Jit) (base : Nat) (tgt fn : Int → Option Nat) (ex : Bool) (code : Code) (r : Raw) : Ins :=
   let other := Ins.other r.opc
   -- `fn-addr` of a name the build has no function for: NIL (`mov`), or in a build before that fix
   -- the constant 0, which no template here is
   if r.opc = 0xA7 ∧ r.args.drop 1 = [0xFFFFFFF0] then
     let d := (r.args.headD 20).toNat
     if d < 14 ∧ (code.getD ((r.at?.map (·.1)).getD 0) 0) >>> 24 = 0xAA then .op (.mov d 19) else other else
-  if let some x := xOf code r then .x x else
+  if let some x := xOf jit code r then .x x else
   if let some x := fOf r then .f x else
   if let some x := bOf r then .b x else
   if let some x := laneOf r then .lane x else
@@ -173,7 +187,7 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
-    | 0x02, [0x510] => .setjmp none | 0x02, [0x511] => .longjmp none | 0x02, [0x512] => .clearH none | 0x02, [0x530] => .copyArgs
+    | 0x02, [0x510] => .setjmp (jit.map (·.push)) | 0x02, [0x511] => .longjmp (jit.map (·.pop)) | 0x02, [0x512] => .clearH (jit.map (·.pop)) | 0x02, [0x530] => .copyArgs
     | 0x02, [0x502] => .sys .three | 0x02, [0x50B] => .sys .six | 0x02, [0x300] => .serial | 0x02, [0x503] => .sysA .raw | 0x02, [0x504] => .sysA .map
     | 0x02, [0x506] => .sysA .openat | 0x02, [0x507] => .sysA .unlinkat | 0x02, [0x508] => .sysA .fstatat | 0x02, [0x509] => .sysA .mkdirat
     | 0x02, [0x50A] => .sysA .renameat | 0x02, [0x534] => .sysA .unmap | 0x02, [0x500] => .exit
@@ -190,7 +204,9 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
     | 0x62, [o, i, s] => if s < 20 && o < 20 then .op (.objSet o i s) else if s < 20 && o = 21 then .fr (.slotSet i s) else other
     | 0x65, [d, o, i] => if d < 20 && o < 20 && i < 20 then .op (.aref d o i)
                          else if d < 20 && o = 21 && i < 20 then .fr (.slotAref d i) else other
-    | 0x80, [t] => match fn t with | some g => .call g | none => other
+    | 0x80, [t] => match fn t with
+      | some g => .call g
+      | none => match jit with | some j => if 0x40000000 ≤ t then .callC (j.cell t) else other | none => other
     | 0x81, [r] => if r < 20 then .callInd r else other
     | 0x82, [] => .ret
     | 0x83, [_] => other
@@ -269,7 +285,7 @@ def nextC (C : Cache) (i : Ins) (r : Raw) : Cache :=
   | _ => C.next i
 
 /-- A shared cold call's instructions: those before the call, the function, those after it, where it goes. -/
-def coldOf (tgt fn : Int → Option Nat) (rs : List Raw) : Ins := Id.run do
+def coldOf (jit : Option Jit) (tgt fn : Int → Option Nat) (rs : List Raw) : Ins := Id.run do
   let sins (r : Raw) : Option SIns := match r.opc, r.args.map Int.toNat with
     | 0x12, [s] => some (.push s)
     | 0x13, [d] => some (.pop d)
@@ -278,14 +294,35 @@ def coldOf (tgt fn : Int → Option Nat) (rs : List Raw) : Ins := Id.run do
     | _, _ => none
   let (pre, rest) := rs.span (·.opc != 0x80)
   let (post, last) := (rest.drop 1).span (·.opc != 0x40)
-  match pre.mapM sins, rest.head?.bind (fun c => c.args.head?.bind fn), post.mapM sins, last with
+  let callee : Option Callee := rest.head?.bind fun c => c.args.head?.bind fun t => match fn t with
+    | some g => some (.fn g)
+    | none => match jit with
+      | some j => if 0x40000000 ≤ t then some (.cell (j.cell t.toNat)) else none
+      | none => none
+  match pre.mapM sins, callee, post.mapM sins, last with
   | some p, some g, some q, [b] => match tgt (b.next + b.args.headD 0) with
     | some t => return .cold p g q t
     | none => return .other coldOp
   | _, _, _, _ => return .other coldOp
 
+/-- The slot cache: empty where a branch goes. -/
+def caches (body : Array Ins) (raws : Array Raw) (few : Bool := false) : Array Cache := Id.run do
+  let mut isT : Array Bool := Array.replicate (body.size + 1) false
+  for x in body do
+    match x with
+    | .br _ t | .bchk _ _ _ t | .cold _ _ _ t => isT := isT.setIfInBounds t true
+    | _ => pure ()
+  let mut cch : Array Cache := #[[]]
+  for k in [0:body.size] do
+    let C := if isT[k + 1]! then [] else nextC cch[k]! body[k]! raws[k]!
+    let C := if few then match body[k]! with
+      | .x (.poll ..) | .x (.chk ..) | .x (.mulc ..) => C.filter fun e => e.2 ≤ 16
+      | _ => C else C
+    cch := cch.push C
+  return cch
+
 /-- Function `F`, its instructions the ones in `rs` from index `i`; and the index after it. -/
-def mkFn (code : Array UInt32) (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (cold : Std.HashMap Nat Cold) (F : FRaw) (i0 : Nat) : FnI × Array Raw × Nat := Id.run do
+def mkFn (jit : Option Jit) (base : Nat) (code : Code) (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (cold : Std.HashMap Nat Cold) (F : FRaw) (i0 : Nat) : FnI × Array Raw × Nat := Id.run do
   -- group the instructions: (index of the first, how many)
   let mut i := i0
   let mut pos := F.off
@@ -309,14 +346,14 @@ def mkFn (code : Array UInt32) (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (co
   let mut body : Array Ins := #[]
   let mut adr : Array Nat := #[]
   for (k, cnt, a, r) in groups do
-    let ins := if r.opc = coldOp then coldOf tgt (fun p => fnAt[p.toNat]?) ((List.range cnt).map fun q => rs[k + q]!)
+    let ins := if r.opc = coldOp then coldOf jit tgt (fun p => fnAt[p.toNat]?) ((List.range cnt).map fun q => rs[k + q]!)
       else if cnt = 5 then
         match r.args, rs[k + 1]!.args, rs[k + 2]!.args with
         | [x, _], [o], [d, v] => match tgt (rs[k + 1]!.next + o) with
           | some t => .bchk x.toNat d.toNat v.toNat t
           | none => .other 1001
         | _, _, _ => .other 1001
-      else insOf tgt (fun p => fnAt[p.toNat]?) true code r
+      else insOf jit base tgt (fun p => fnAt[p.toNat]?) true code r
     body := body.push ins
     -- the first instruction is the FRAME-ENTER: the prologue's words come before its own
     adr := adr.push (if adr.isEmpty && F.n ≠ 100000 then a + 11 else a)
@@ -326,17 +363,26 @@ def mkFn (code : Array UInt32) (rs : Array Raw) (fnAt : Std.HashMap Nat Nat) (co
       else (rs[k + cnt - 1]!.at?.map (·.2)).getD ((rs[k + cnt - 2]!.at?.map (·.2 + 1)).getD 0)
     else F.obj
   adr := adr.push fin
-  -- the slot cache: empty where a branch goes
-  let mut isT : Array Bool := Array.replicate (body.size + 1) false
-  for x in body do
-    match x with
-    | .br _ t | .bchk _ _ _ t | .cold _ _ _ t => isT := isT.setIfInBounds t true
-    | _ => pure ()
-  let mut cch : Array Cache := #[[]]
-  for k in [0:body.size] do
-    let C := if isT[k + 1]! then [] else nextC cch[k]! body[k]! groups[k]!.2.2.2
-    cch := cch.push C
-  return (⟨F.n, F.ent, F.obj, body, adr, cch⟩, groups.map (·.2.2.2), i)
+  let raws := groups.map (·.2.2.2)
+  return (⟨F.n, F.ent, F.obj, body, adr, caches body raws⟩, raws, i)
+
+/-- With the slots `hs` in registers: the bytecode's cache is `src`, and `via` is the register whose words are there. -/
+def homed (code : Code) (hs : List (Nat × Nat)) (F : FnI) (raws : Array Raw) : HomeF :=
+  if hs.isEmpty then { f := F } else if h : F.n ≤ 256 then
+    letI := Loc.of F.n h
+    -- a slow way calls a function: behind it the cache may hold only what a callee keeps
+    let F := { F with cch := caches F.body raws true }
+    let via := F.body.mapIdx fun pc i => match i with
+      | .fr (.slotRef d s) => match hs.lookup s with
+        | some r =>
+          let a := F.adr.getD pc 0; let b := F.adr.getD (pc + 1) 0
+          if Img.fitB code a (movHT d r) b then none else
+            ((F.cch.getD pc []).find? fun e => e.1 == s && decide (Mvmproof.okReg e.2) && Img.fitB code a (movHT d e.2) b).map (·.2)
+        | none => none
+      | _ => none
+    let body := F.body.mapIdx fun pc i => homeIns hs (via.getD pc none) i
+    { f := { F with cch := caches body raws true }, hs, src := F.cch, via }
+  else { f := F, hs }
 
 /-- One instruction's part of `Img.fnB`, and the words expected. -/
 def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
@@ -348,7 +394,7 @@ def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
   else false
 
 /-- The function that the first tail of the kind `k` calls. -/
-def genOf (code : Array UInt32) (base : Nat) (fns : Array FnI) (k : Gen) : Option Nat := do
+def genOf (code : Code) (base : Nat) (fns : Array FnI) (k : Gen) : Option Nat := do
   let s : Nat ← fns.findSome? fun (F : FnI) => if h : F.n ≤ 256 then
       letI := Loc.of F.n h
       (List.range F.body.size).findSome? fun (i : Nat) => match (F.body[i]? : Option Ins) with
@@ -367,9 +413,16 @@ def want (n : Nat) (x : Ins) : List UInt32 :=
   else []
 
 def xName : XOp → String
-  | .skip _ => "skip" | .tls _ => "tls" | .lic .. => "lic" | .logi .. => "logi" | .poll _ => "poll" | .chk .. => "chk"
+  | .skip _ => "skip" | .tls _ => "tls" | .lic .. => "lic" | .logi .. => "logi" | .poll _ p => if p then "safepoint" else "poll" | .shv .. => "shv" | .chk .. => "chk"
   | .u8ref .. => "u8ref" | .u8set .. => "u8set" | .arith .. => "arith" | .mulc .. => "mulc" | .addi .. => "addi"
   | .sapAddr .. => "sapaddr" | .f32ref .. => "f32ref" | .f32set .. => "f32set" | .dsb => "dsb" | .iflush => "iflush" | .safe _ => "safe" | .constV .. => "constv"
+
+def insName (x : Ins) : String :=
+  match x with
+  | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
+  | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
+  | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .blk _ => "blk" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .callC _ => "callc" | .ret => "ret"
+  | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp _ => "setjmp" | .longjmp _ => "longjmp" | .clearH _ => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .setTp => "settp" | .clone => "clone" | .signals => "signals" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .movH .. => "movh" | .enterH .. => "enterh" | .stop _ => "stop" | .other _ => "other"
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
@@ -566,6 +619,213 @@ def flowReport (fns : Array (FnI × Array Raw)) (stop : Array Bool) (offs : Arra
   IO.println s!"FLOW: {nf} functions of {fns.size} with a read the rules do not allow"
   for (s, c) in tally.toArray.qsort (fun a b => a.2 > b.2) do IO.println s!"  {c}  {s}"
 
+/-- What a dump says, or a page of `gen/pages.lisp`. -/
+structure Lines where
+  rs : Array Raw := #[]
+  fs : Array FRaw := #[]
+  cold : Std.HashMap Nat Cold := {}
+  /-- `h`: a function's slots in registers -/
+  homes : Std.HashMap Nat (List (Nat × Nat)) := {}
+  /-- `k`: a function outside the module, its linkage cell and its word -/
+  links : Std.HashMap Nat (Nat × Nat) := {}
+  bad : Nat := 0
+  deriving Inhabited
+
+def Lines.add (x : Lines) (l : String) : IO Lines := do
+  let l := (l.dropEnd 1).toString
+  let no : IO Lines := do if x.bad < 9 then IO.eprintln s!"unparsed: {l}"
+                          return { x with bad := x.bad + 1 }
+  if l.startsWith "i " then
+    match parseI l with
+    | some r => return { x with rs := x.rs.push r }
+    | none => no
+  else if l.startsWith "f " then
+    match (l.splitOn " ").drop 1 |>.mapM (·.toInt?) with
+    | some [o, len, n, e, ob] => return if len ≠ 0 then { x with fs := x.fs.push ⟨o.toNat, len.toNat, if n < 0 then 100000 else n.toNat, e.toNat, ob.toNat⟩ } else x
+    | _ => no
+  else if l.startsWith "c " then
+    match nats l with
+    | some [o, c, a, b, _] => return { x with cold := x.cold.insert o ⟨c, a, b⟩ }
+    | _ => no
+  else if l.startsWith "h " then
+    let rec two : List Nat → Option (List (Nat × Nat))
+      | [] => some []
+      | a :: b :: r => (two r).map ((a, b) :: ·)
+      | [_] => none
+    match nats l with
+    | some (o :: r) => match two r with
+      | some hs => return { x with homes := x.homes.insert o hs }
+      | none => no
+    | _ => no
+  else if l.startsWith "k " then
+    match nats l with
+    | some [t, c, w] => return { x with links := x.links.insert t (c, w) }
+    | _ => no
+  else return x
+
+/-- A page: its first word's index, its words, its lines (positions from the page's start). -/
+structure Page where
+  i : Nat
+  ws : Array UInt32
+  ls : Lines
+  deriving Inhabited
+
+def hexNat (s : String) : Nat := s.foldl (fun n c => 16 * n + (if c.isDigit then c.toNat - 48 else c.toNat - 55)) 0
+
+/-- The pages in the file, and how many the builder gave up. -/
+def readPages (file : String) (base : Nat) : IO (Array Page × Nat) := do
+  let h ← IO.FS.Handle.mk file .read
+  let mut ps : Array Page := #[]
+  let mut cur : Option Page := none
+  let mut no := 0
+  while true do
+    let l ← h.getLine
+    if l.isEmpty then break
+    if l.startsWith "p " then
+      if let some p := cur then ps := ps.push p
+      let [b, _] := (nats (l.dropEnd 1).toString).getD [] | throw (.userError s!"unparsed: {l}")
+      if b < base ∨ (b - base) % 4 ≠ 0 then throw (.userError s!"a page at {b}")
+      cur := some ⟨(b - base) / 4, #[], {}⟩
+    else if l.startsWith "x" then no := no + 1
+    else if let some p := cur then
+      cur := none
+      if l.startsWith "w " then
+        cur := some { p with ws := ((l.dropEnd 1).toString.splitOn " ").drop 1 |>.foldl (fun a w => a.push (UInt32.ofNat (hexNat w))) p.ws }
+      else cur := some { p with ls := ← p.ls.add l }
+  if let some p := cur then ps := ps.push p
+  return (ps, no)
+
+/-- The image's words, and each page's where it is.  `ps`: sorted. -/
+def codeWith (a : Array UInt32) (ps : Array Page) : Code where
+  len := ps.foldl (fun n p => max n (p.i + p.ws.size)) a.size
+  word i := if h : i < a.size then some a[i] else Id.run do
+    -- the last page that starts at i or before
+    let mut lo := 0
+    let mut hi := ps.size
+    while lo < hi do
+      let m := (lo + hi) / 2
+      if ps[m]!.i ≤ i then lo := m + 1 else hi := m
+    if lo = 0 then none else let p := ps[lo - 1]!; p.ws[i - p.i]?
+
+/-- The functions of page `p`, each with its place in the bytecode, from the words `code`; `n`: how many functions are before them. -/
+def Page.fns (p : Page) (push pop : UInt64) (base : Nat) (code : Code) (n : Nat) : Array (HomeF × Nat) × Nat := Id.run do
+  let sh : Nat → Nat := (p.i + ·)
+  let rs := p.ls.rs.map fun r => { r with at? := r.at?.map fun (a, b) => (sh a, sh b) }
+  let cold := p.ls.cold.fold (fun m k c => m.insert k { c with a := sh c.a, b := sh c.b }) ({} : Std.HashMap Nat Cold)
+  let mut fnAt : Std.HashMap Nat Nat := {}
+  for k in [0:p.ls.fs.size] do fnAt := fnAt.insert p.ls.fs[k]!.off (n + k)
+  let word (t : Nat) : UInt64 := match fnAt[t]? with
+    | some f => UInt64.ofNat (base + 4 * sh p.ls.fs[f - n]!.obj + 3)
+    | none => UInt64.ofNat (p.ls.links.getD t (0, 0)).2
+  let jit : Jit := { push, pop, word, cell := fun t => UInt64.ofNat (p.ls.links.getD t (0, 0)).1 }
+  let mut k := 0
+  let mut out := #[]
+  for F in p.ls.fs do
+    let (f, raws, k') := mkFn (some jit) base code rs fnAt cold { F with ent := sh F.ent, obj := sh F.obj } k
+    k := k'
+    out := out.push (homed code (p.ls.homes.getD F.off []) f raws, F.off)
+  return (out, p.ls.bad + if k ≠ rs.size then 1 else 0)
+
+/-- `n` times: one bit of one word of the pages is the other one, the page's functions are read again from the words as they are then, and
+checked.  How many were not noticed, and where. -/
+def flips (n : Nat) (H : HImg) (ps : Array Page) (first : Array Nat) (push pop : UInt64) : IO Unit := do
+  let total := ps.foldl (fun n p => n + p.ws.size) 0
+  let mut x : UInt64 := 0x9E3779B97F4A7C15
+  let mut missed := 0; let mut outside := 0
+  for _ in [0:n] do
+    x := x ^^^ (x <<< 13); x := x ^^^ (x >>> 7); x := x ^^^ (x <<< 17)
+    let mut at_ := (x >>> 8).toNat % total
+    let bit := (x &&& 31).toUInt32
+    let mut k := 0
+    while at_ ≥ ps[k]!.ws.size do at_ := at_ - ps[k]!.ws.size; k := k + 1
+    let p := ps[k]!; let i := p.i + at_; let old := p.ws[at_]!
+    let code : Code := { H.code with word := fun j => if j = i then some (old ^^^ (1 <<< bit)) else H.code.word j }
+    let (fs, _) := p.fns push pop H.base code first[k]!
+    let mut fns := H.fns
+    for q in [0:fs.size] do fns := fns.set! (first[k]! + q) fs[q]!.1
+    let H' : HImg := { H with code, fns }
+    let J := H'.img
+    let ok := (List.range fs.size).all fun q => H'.fnB fs[q]!.1 && J.fnB (first[k]! + q) J.fns[first[k]! + q]!
+    if ok then
+      missed := missed + 1
+      -- no instruction's and no prologue's word: what is between two functions
+      let inside := fs.any fun (f, _) => f.f.ent ≤ i && i < f.f.adr.getD f.f.body.size 0
+      unless inside do outside := outside + 1
+      if inside || missed - outside + outside ≤ 5 then IO.println s!"  not noticed: page {H.base + 4 * p.i} word {at_} {hex old.toNat} bit {bit}{if inside then "" else ", between functions"}"
+  IO.println s!"one bit changed, {n} times: {n - missed} noticed, {missed} not, {outside} of these in words between functions"
+
+/-- The image `I` and the pages that its program made. -/
+def checkPages (file : String) (nflip : Nat) (ws : Array UInt32) (I : Img) : IO UInt32 := do
+  let (ps, no) ← readPages file I.base
+  let ps := ps.qsort fun p q => p.i < q.i
+  for k in [1:ps.size] do
+    if ps[k]!.i < ps[k - 1]!.i + ps[k - 1]!.ws.size then IO.println s!"two pages in one place: {I.base + 4 * ps[k]!.i}"; return 1
+  let code := codeWith ws ps
+  -- the handler's routines: where the image itself calls them
+  let find (want : Ins → Option Nat) : Option UInt64 := I.fns.findSome? fun F => (F.body.findIdx? fun x => (want x).isSome).bind fun i =>
+    (want F.body[i]!).map fun o => let p := F.adr.getD i 0 + o; UInt64.ofNat (I.base + 4 * ((p : Int) + Img.off26 I.code p).toNat)
+  let some push := find (fun x => match x with | .setjmp _ => some 5 | _ => none) | IO.println "no setjmp in the image"; return 1
+  let some pop := find (fun x => match x with | .longjmp _ => some 12 | _ => none) | IO.println "no longjmp in the image"; return 1
+  let mut fns : Array HomeF := I.fns.map fun f => { f }
+  let n0 := fns.size
+  let mut who : Array (Nat × Nat) := #[]   -- for each new function its page and its place in the bytecode
+  let mut bad := 0
+  let mut start : Array Nat := #[]
+  for p in ps do
+    start := start.push fns.size
+    let (fs, b) := p.fns push pop I.base code fns.size
+    bad := bad + b
+    for (f, off) in fs do
+      fns := fns.push f
+      who := who.push (I.base + 4 * p.i, off)
+  let H : HImg := { code, base := I.base, fns, gen := I.gen, stw := I.stw }
+  let J := H.img
+  let mut total := 0; let mut others : Std.HashMap Nat Nat := {}; let mut kinds : Std.HashMap String Nat := {}
+  let mut homes := 0; let mut slots := 0
+  for f in [n0:fns.size] do
+    if fns[f]!.hs ≠ [] then homes := homes + 1; slots := slots + fns[f]!.hs.length
+    for x in J.fns[f]!.body do
+      total := total + 1
+      if let .other c := x then others := others.insert c (others.getD c 0 + 1)
+      let key := insName x
+      kinds := kinds.insert key (kinds.getD key 0 + 1)
+  let nw := ps.foldl (fun n p => n + p.ws.size) 0
+  IO.println s!"{ps.size} pages made at run time ({no} given up), {nw} words, {fns.size - n0} functions, {total} instructions; {homes} functions with {slots} slots in registers; {bad} lines or pages not understood"
+  IO.println s!"  {" ".intercalate ((kinds.toArray.qsort fun a b => a.2 > b.2).toList.map fun (k, v) => s!"{k}:{v}")}"
+  if others.size > 0 then IO.println s!"  without a theorem: {" ".intercalate ((others.toArray.qsort fun a b => a.2 > b.2).toList.map fun (k, v) => s!"{hex k}:{v}")}"
+  let mut nb := 0
+  let mut byOp : Std.HashMap String Nat := {}
+  for f in [n0:fns.size] do
+    let F := J.fns[f]!
+    let (pg, off) := who[f - n0]!
+    let hb := H.fnB fns[f]!
+    if hb && J.fnB f F then continue
+    nb := nb + 1
+    let mut first := true
+    unless hb do
+      byOp := byOp.insert "homes" (byOp.getD "homes" 0 + 1); first := false
+      if byOp.getD "homes" 0 ≤ 3 then IO.println s!"page {pg} fn at {off}: the slots in registers {fns[f]!.hs}"
+    for i in [0:F.body.size] do
+      let x := F.body[i]!
+      if insOk J f F i x then continue
+      let a := F.adr.getD i 0; let b := F.adr.getD (i + 1) 0
+      let key := insName x
+      let c := byOp.getD key 0
+      byOp := byOp.insert key (c + 1); first := false
+      if c < 3 then
+        IO.println s!"page {pg} fn at {off} ins {i} {key} at {a - (pg - I.base) / 4}-{b - (pg - I.base) / 4}: {" ".intercalate ((List.range (b - a)).map fun x => hex (code.getD (a + x) 0).toNat)}"
+        IO.println s!"   {" ".intercalate ((want F.n x).map fun x => hex x.toNat)}  cache {F.cch.getD i []}"
+    if first then
+      byOp := byOp.insert "prologue" (byOp.getD "prologue" 0 + 1)
+      if byOp.getD "prologue" 0 ≤ 3 then IO.println s!"page {pg} fn at {off}: prologue, n {F.n}"
+  if nb > 0 then IO.println s!"NOT PLACED: {nb} functions made at run time; at fault: {byOp.toList.map fun (a, b) => s!"{a} {b}"}"; return 1
+  if bad == 0 && others.isEmpty && H.homesB && J.placedB then
+    IO.println "PLACED: the image and the pages, every instruction's code the proved template, every slot in a register as the bytecode has it"
+    if nflip > 0 then flips nflip H ps start push pop
+    return 0
+  IO.println "NOT PLACED"
+  return 1
+
 unsafe def main (args : List String) : IO UInt32 := do
   let dump :: _ := args | IO.eprintln "usage: imgcheck DUMP"; return 2
   let bytes ← IO.FS.readBinFile (dump ++ ".bin")
@@ -583,43 +843,28 @@ unsafe def main (args : List String) : IO UInt32 := do
       if w ≠ code[i]! then diff := diff + 1
       code := code.set! i w
     IO.println s!"words of {file}: {diff} are not the dump's"
-  let mut rs : Array Raw := #[]
-  let mut fs : Array FRaw := #[]
-  let mut cold : Std.HashMap Nat Cold := {}
   let h ← IO.FS.Handle.mk (dump ++ ".txt") .read
-  let mut bad := 0
+  let mut ls : Lines := {}
   while true do
     let l ← h.getLine
     if l.isEmpty then break
-    let l := (l.dropEnd 1).toString
-    let mut ok := true
-    if l.startsWith "i " then
-      match parseI l with
-      | some r => rs := rs.push r
-      | none => ok := false
-    else if l.startsWith "f " then
-      match (l.splitOn " ").drop 1 |>.mapM (·.toInt?) with
-      | some [o, len, n, e, ob] => if len ≠ 0 then fs := fs.push ⟨o.toNat, len.toNat, if n < 0 then 100000 else n.toNat, e.toNat, ob.toNat⟩
-      | _ => ok := false
-    else if l.startsWith "c " then
-      match nats l with
-      | some [o, c, a, b, _] => cold := cold.insert o ⟨c, a, b⟩
-      | _ => ok := false
-    unless ok do bad := bad + 1; if bad < 10 then IO.eprintln s!"unparsed: {l}"
+    ls ← ls.add l
+  let ⟨rs, fs, cold, _, _, bad0⟩ := ls
+  let mut bad := bad0
   IO.println s!"{code.size} words, {fs.size} functions, {rs.size} instructions, {cold.size} cold calls, {bad} lines not understood"
   let mut fnAt : Std.HashMap Nat Nat := {}
   for i in [0:fs.size] do fnAt := fnAt.insert fs[i]!.off i
   let mut fns : Array FnI := #[]
   let mut k := 0
   for F in fs do
-    let (f, _, k') := mkFn code rs fnAt cold F k
+    let (f, _, k') := mkFn none 0x400078 code rs fnAt cold F k
     k := k'
     fns := fns.push f
   if args.contains "--flow" then
     let mut gs : Array (FnI × Array Raw) := #[]
     k := 0
     for F in fs do
-      let (f, r, k') := mkFn code rs fnAt {} F k
+      let (f, r, k') := mkFn none 0x400078 code rs fnAt {} F k
       k := k'
       gs := gs.push (f, r)
     IO.FS.withFile (dump ++ ".flow") .write fun h => flowReport gs #[] (fs.map (·.off)) (.ofHandle h)
@@ -629,7 +874,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let genName := fun (g : Option Nat) => match g with | some g => s!"{g} (bytecode {fs[g]!.off})" | none => "not found"
   IO.println s!"behind the checked arithmetic: add {genName ga}, sub {genName gs}, mul {genName gm}"
   let slow := fns.foldl (fun (n : Nat × Nat) F => F.body.foldl (fun n x => match x with
-    | .x (.poll _) => (n.1, n.2 + 1) | .x o => if o.gen.isSome then (n.1 + 1, n.2) else n | _ => n) n) (0, 0)
+    | .x (.poll ..) => (n.1, n.2 + 1) | .x o => if o.gen.isSome then (n.1 + 1, n.2) else n | _ => n) n) (0, 0)
   IO.println s!"slow ways checked with them: {slow.1} of overflow, {slow.2} of yield"
   let guards := fns.foldl (fun n F => F.body.foldl (fun n x => if gSite x ≠ 0 then n + 1 else n) n) 0
   IO.println s!"calls of the shared-store guard, each with the routine's words where it goes: {guards}"
@@ -664,6 +909,10 @@ unsafe def main (args : List String) : IO UInt32 := do
   IO.println s!"{k} instructions used, {total} after merging ({merged} bounds checks); {proved} proved, {total - proved} not; {full} functions have none of those"
   for (c, v) in others.toArray.qsort (fun a b => a.2 > b.2) do IO.print s!" {if c = coldOp then "cold" else hex c}:{v}"
   IO.println ""
+  let after (o : String) : Option String := (args.dropWhile (· ≠ o)).drop 1 |>.head?
+  if let some file := after "--pages" then
+    if bad ≠ 0 ∨ k ≠ rs.size then IO.println "the dump is not understood"; return 1
+    return ← checkPages file (((after "--flips").bind (·.toNat?)).getD 0) code img
   if img.placedB && bad == 0 && k == rs.size then
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
@@ -684,11 +933,7 @@ unsafe def main (args : List String) : IO UInt32 := do
       if insOk img f F i x then continue
       let a := F.adr.getD i 0
       let b := F.adr.getD (i + 1) 0
-      let key := match x with
-        | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
-        | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
-        | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .blk _ => "blk" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .callC _ => "callc" | .ret => "ret"
-        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp _ => "setjmp" | .longjmp _ => "longjmp" | .clearH _ => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .setTp => "settp" | .clone => "clone" | .signals => "signals" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .movH .. => "movh" | .enterH .. => "enterh" | .stop _ => "stop" | .other _ => "other"
+      let key := insName x
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

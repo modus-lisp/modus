@@ -1,6 +1,7 @@
 import A64proof.Ext
 import A64proof.Frame
 import A64proof.Handler
+import A64proof.Sys
 
 /-!
 # The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`
@@ -11,7 +12,7 @@ Each leaves by a `b.cond` for a tail behind its function (`a64-flush-slow-tails`
   every place, is called (`GENERIC-ADD`, `GENERIC-SUBTRACT`, `GENERIC-MULTIPLY`).  Its result goes to x16, from where the word after the
   branch stores it in Vd, as it does the sum that fits.
 * A stop asked for (`clampT`): the allocation limit, VL, goes to the word for it in the active region's block, and becomes 0, so the next
-  allocation calls the collector.
+  allocation calls the collector.  A `safepoint` calls it at once (`waitT`), and there a run ends.
 -/
 
 namespace A64proof
@@ -29,7 +30,7 @@ def XOp.gen : XOp → Option (Gen × Nat × Nat × Nat)
 
 /-- How far its branch goes. -/
 def XOp.far : XOp → Int
-  | .chk _ _ _ _ off | .mulc _ _ _ off | .poll off => off
+  | .chk _ _ _ _ off | .mulc _ _ _ off | .poll off _ => off
   | _ => 0
 
 /-! ## What a clamp does -/
@@ -96,11 +97,19 @@ def rgnT : List UInt32 := [eMovz 16 0xFF8 0, eMovk 16 0x1000 1, eLdur 2 15 16 0,
 def clampT (k : Int) : List UInt32 :=
   [eSubsImm 31 25 0, eBcondTo 0 27] ++ (rgnT ++ ([eLsl 16 25 1, eStr 16 15 0x38, eMovz 25 0 0] ++ [eB26 k]))
 
+/-- `emit-aarch64-safepoint-park`: the same, then `mov x16,x24; blr x28`, a check for no bytes: the collector's trap, in which the thread waits -/
+def waitT (k : Int) : List UInt32 :=
+  [eSubsImm 31 25 0, eBcondTo 0 27] ++ (rgnT ++ ([eLsl 16 25 1, eStr 16 15 0x38, eMovz 25 0 0] ++ (Stop.collect.hd :: 0xD63F0380 :: [eB26 k])))
+
+/-- A poll's tail, and where its last word is. -/
+def pollT (park : Bool) : Int → List UInt32 := if park then waitT else clampT
+def pollN (park : Bool) : Nat := if park then 30 else 28
+
 /-- The words before the branch. -/
 def XOp.site : XOp → Nat
   | .chk _ _ a b _ => ((ensureSrc a 16).1 ++ (ensureSrc b 17).1).length + 1
   | .mulc _ a b _ => ((ensureSrc a 16).1 ++ (ensureSrc b 17).1).length + 5
-  | .poll _ => 3
+  | .poll _ _ => 3
   | _ => 0
 
 /-- The tail `T`, but for its way back: the branch of the `o` at word `i` goes to it, and its last word goes behind that branch. -/

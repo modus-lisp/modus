@@ -16,7 +16,7 @@ def big : UInt64 := 0x7FFFFFFFFFFFFFFE
 def bodyOf (o1 o2 : Int) : Array Ins := #[
   .op (.li 3 stopFlag), .op (.li 4 1), .op (.store 3 4 2),
   .op (.li 18 0x1000), .op (.li 1 big), .op (.li 2 2),
-  .x (.poll o1),
+  .x (.poll o1 false),
   .x (.chk false 5 1 2 o2),      -- V5 := what function 1 says
   .op (.mov 16 5), .ret]
 /-- Behind the sum: it gives its second argument. -/
@@ -37,7 +37,7 @@ def adr1 : Array Nat := adrOf e1 body1
 /-- The tails. -/
 def t1 : Nat := adr1.getD 2 0
 def t2 : Nat := t1 + 29
-def o1 : XOp := .poll ((t1 : Int) - (adr0.getD 6 0 + 3 : Nat))
+def o1 : XOp := .poll ((t1 : Int) - (adr0.getD 6 0 + 3 : Nat)) false
 def site2 : Nat := letI := Loc.of 0 (by decide); adr0.getD 7 0 + (XOp.chk false 5 1 2 0).site
 def body0 : Array Ins := bodyOf ((t1 : Int) - (adr0.getD 6 0 + 3 : Nat)) ((t2 : Int) - site2)
 

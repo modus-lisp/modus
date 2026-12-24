@@ -15,10 +15,11 @@ case for all of them, so another opcode costs its row in these tables and its le
   (mvmproof's `TOp` and its `stepT`; the window's base is TPIDR_EL0);
 * `lic`: `li-const` (four half-words) and `fn-addr` (two): the word that is in the finished image;
 * `logi`: `and-imm`, `or-imm`, `xor-imm`;
-* `poll`: `yield`, when no thread asks for the world to stop (when one does: `Slow.lean`);
+* `poll`: `yield` and `safepoint`, when no thread asks for the world to stop (when one does: `Slow.lean`);
 * `chk`: `add-checked`, `sub-checked`, when the sum fits (when it does not: `Slow.lean`);
 * `u8ref`, `u8set`;
 * `arith`: `mul`, `div`, `mod`.  SDIV takes the tagged words, so for the last two both must be fixnums;
+* `shv`: `shlv`, `sarv`, a count below 64 in a register;
 * `mulc`: `mul-checked`, when the product fits (when not: `Slow.lean`);
 * `addi`: `add-imm`;
 * `tls (.cpuRef ..)`, `tls (.cpuSet ..)`: `percpu-ref`, `percpu-set`.  The address of the CPU's words is itself a word of the
@@ -60,12 +61,14 @@ inductive XOp where
   /-- Vd gets the word `w`, made of four half-words or two -/
   | lic (d : Nat) (w : UInt64) (four : Bool)
   | logi (k : LogK) (d a : Nat) (w : UInt64)
-  /-- `off`: where its slow way is -/
-  | poll (off : Int)
+  /-- `off`: where its slow way is.  `park`: a `safepoint`, whose slow way ends in the collector's trap, where the thread waits -/
+  | poll (off : Int) (park : Bool)
   | chk (sub : Bool) (d a b : Nat) (off : Int)
   | u8ref (d a i : Nat)
   | u8set (a i v : Nat)
   | arith (k : ArK) (d a b : Nat)
+  /-- `shlv`, `sarv`: Va's word, by the fixnum in Vr -/
+  | shv (right : Bool) (d a r : Nat)
   | mulc (d a b : Nat) (off : Int)
   | addi (d a : Nat) (k : Int)
   /-- `sap-addr`, `f32-ref`, `f32-set`: the 32 bits as they are, a fixnum in the register -/
@@ -93,11 +96,11 @@ def XOp.ok : XOp → Prop
   | .tls .fence => True
   | .lic d w four => okReg d ∧ (four = false → w.toNat < 2 ^ 32)
   | .logi _ d a _ => okReg d ∧ okReg a
-  | .poll off => r19' off
+  | .poll off _ => r19' off
   | .chk _ d a b off => okReg d ∧ okReg a ∧ okReg b ∧ r19' off
   | .u8ref d a i | .u8set d a i | .f32ref d a i | .f32set d a i => okReg d ∧ okReg a ∧ okReg i
   | .sapAddr d p => okReg d ∧ okReg p
-  | .arith _ d a b => okReg d ∧ okReg a ∧ okReg b
+  | .arith _ d a b | .shv _ d a b => okReg d ∧ okReg a ∧ okReg b
   | .mulc d a b off => okReg d ∧ okReg a ∧ okReg b ∧ r19' off
   | .addi d a _ => okReg d ∧ okReg a
   | .dsb | .iflush | .safe _ => True
@@ -112,7 +115,7 @@ instance (o : XOp) : Decidable o.ok := by
 def XOp.uses : XOp → List Nat
   | .tls o => o.uses
   | .logi _ _ a _ | .addi _ a _ | .sapAddr _ a => [a]
-  | .chk _ _ a b _ | .u8ref _ a b | .f32ref _ a b | .arith _ _ a b | .mulc _ a b _ => [a, b]
+  | .chk _ _ a b _ | .u8ref _ a b | .f32ref _ a b | .arith _ _ a b | .shv _ _ a b | .mulc _ a b _ => [a, b]
   | .u8set a i v | .f32set a i v => [a, i, v]
   | .iflush => [0, 1]
   | .safe _ => [19]
@@ -145,7 +148,7 @@ def XOp.span (fs : UInt64) (s : S) : XOp → UInt64 × Nat
   | .tls o => o.span fs (cpuB fs s) s
   | .sapAddr _ p => (s.reg p - 1, 8)
   | .f32ref _ a i | .f32set a i _ => (f32a s a i, 4)
-  | .poll _ => (stopFlag, 4)
+  | .poll _ _ => (stopFlag, 4)
   | .safe _ => if stwB s = 0 then (0, 0) else (armA s, 8)
   | .u8ref _ a i | .u8set a i _ => (u8a s a i, 1)
   | .constV _ r i => (cvA s r i, 8)
@@ -158,13 +161,18 @@ def XOp.base (fs : UInt64) : XOp → UInt64 × Nat
   | .constV _ r _ => (r, 8)
   | _ => (0, 0)
 
+/-- The count of a shift by a register: the fixnum's number. -/
+def shC (w : UInt64) : Nat := (sarW w 1).toNat
+def shvW (right : Bool) (x c : UInt64) : UInt64 := if right then sarW x (shC c) else x <<< UInt64.ofNat (shC c)
+
 /-- When it goes the way the spec has. -/
 def XOp.pre (s : S) : XOp → Prop
-  | .poll _ => readZ s.mem stopFlag 4 = 0
+  | .poll _ _ => readZ s.mem stopFlag 4 = 0
   | .chk sub _ a b _ => (if sub then subOv (s.reg a) (s.reg b) else addOv (s.reg a) (s.reg b)) = false
   | .mulc _ a b _ => mulOv (sarW (s.reg a) 1) (s.reg b) = false
   | .arith .mul .. => True
   | .arith _ _ a b => isFix (s.reg a) ∧ isFix (s.reg b) ∧ untag (s.reg b) ≠ 0
+  | .shv _ _ _ r => shC (s.reg r) < 64
   -- the span does not run up to the end of memory
   | .iflush => (sarW (s.reg 0) 1 + sarW (s.reg 1) 1).toNat + 16 < 2 ^ 64
   | .safe _ => stwB s = 0 ∨ readZ s.mem (armA s) 8 = 0
@@ -179,11 +187,12 @@ def stepX (fs : UInt64) (s : S) : XOp → S
   | .f32set a i v => { s with mem := writeN s.mem (f32a s a i) (sarW (s.reg v) 1) 4 }
   | .lic d w _ => (s.set d w).clobber
   | .logi k d a w => (s.set d (k.val (s.reg a) w)).clobber
-  | .poll _ => s.clobber
+  | .poll _ _ => s.clobber
   | .chk sub d a b _ => (s.set d (if sub then s.reg a - s.reg b else s.reg a + s.reg b)).clobber
   | .u8ref d a i => (s.set d (readZ s.mem (u8a s a i) 1 <<< 1)).clobber
   | .u8set a i v => { s with mem := writeN s.mem (u8a s a i) (sarW (s.reg v) 1) 1 }.clobber
   | .arith k d a b => (s.set d (k.val (s.reg a) (s.reg b))).clobber
+  | .shv k d a r => (s.set d (shvW k (s.reg a) (s.reg r))).clobber
   | .mulc d a b _ => (s.set d (mulW (s.reg a) (s.reg b))).clobber
   | .addi d a k => (s.set d (s.reg a + UInt64.ofInt k)).clobber
   | .dsb => s
@@ -201,7 +210,7 @@ theorem stepX_arith {fs : UInt64} {s : S} {k : ArK} {d a b : Nat} (h : XOp.pre s
 
 def XOp.dst : XOp → Option Nat
   | .tls (.getNargs d) | .tls (.load d _ _) | .lic d _ _ | .logi _ d _ _ | .chk _ d _ _ _ | .u8ref d _ _
-  | .arith _ d _ _ | .mulc d _ _ _ | .addi d _ _
+  | .arith _ d _ _ | .shv _ d _ _ | .mulc d _ _ _ | .addi d _ _
   | .tls (.cpuRef d _) | .tls (.xchg d _ _) | .sapAddr d _ | .f32ref d _ _ | .constV d _ _ => some d
   | .safe _ => some 16
   | _ => none
@@ -314,13 +323,15 @@ def emitX : XOp → List UInt32
   | .logi k d a w => (ensureSrc a 16).1 ++ (match bmImm w with
       | some f => [eLogi k (dregS 16 d) (ensureSrc a 16).2 f.1 f.2.1 f.2.2]
       | none => loadImm 17 w.toNat ++ [k.eReg (dregS 16 d) (ensureSrc a 16).2 17]) ++ stored 16 d
-  | .poll off => [eAddImm 16 18 0xFC8, eLdur 2 16 16 0, eSubsImm 31 16 0] ++ [eBcondOff 1 off]
+  | .poll off _ => [eAddImm 16 18 0xFC8, eLdur 2 16 16 0, eSubsImm 31 16 0] ++ [eBcondOff 1 off]
   | .chk sub d a b off => (((ensureSrc a 16).1 ++ (ensureSrc b 17).1) ++
       [(if sub then eSubsReg else eAddsReg) 16 (ensureSrc a 16).2 (ensureSrc b 17).2]) ++ (eBcondOff 6 off :: storeDst 16 d)
   | .u8ref d a i => ((ensureSrc a 16).1 ++ (ensureSrc i 17).1) ++
       [eAddAsr 9 (ensureSrc a 16).2 (ensureSrc i 17).2 1, eLdrbI (dregS 16 d) 9 7, eLsl (dregS 16 d) (dregS 16 d) 1] ++ stored 16 d
   | .u8set a i v => (((ensureSrc a 16).1 ++ (ensureSrc i 17).1) ++ (ensureSrc v 9).1) ++
       [eAddAsr 10 (ensureSrc a 16).2 (ensureSrc i 17).2 1, eAsr 11 (ensureSrc v 9).2 1, eStrbI 11 10 7]
+  | .shv k d a r => (((ensureSrc a 16).1 ++ (ensureSrc r 17).1) ++
+      [eAsr 17 (ensureSrc r 17).2 1, (if k then eAsrv else eLslv) (dregS 16 d) (ensureSrc a 16).2 17]) ++ stored 16 d
   | .arith k d a b => ((ensureSrc a 16).1 ++ (ensureSrc b 17).1) ++ (match k with
       | .mul => [eAsr 16 (ensureSrc a 16).2 1, eMul (dregS 16 d) 16 (ensureSrc b 17).2]
       | .div => [eSdiv 16 (ensureSrc a 16).2 (ensureSrc b 17).2, eLsl (dregS 16 d) 16 1]

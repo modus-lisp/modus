@@ -86,6 +86,7 @@ def norm(addr, w, mn, ops):
     if mn == 'movk':
         hw = int(a[2].split('#')[1]) // 16 if len(a) > 2 else 0
         return 'movk %d %d %d' % (reg(a[0], 0), imm(a[1]), hw)
+    if mn == 'asr' and a[2][0] == 'x': return 'asrv ' + ' '.join(str(reg(x, 0)) for x in a)
     if mn == 'lsl' and a[2][0] == 'x': return 'lslv ' + ' '.join(str(reg(x, 0)) for x in a)
     if mn in ('lsl', 'lsr', 'asr'):
         return '%s %d %d %d' % (mn, reg(a[0], 0), reg(a[1], 0), imm(a[2]))

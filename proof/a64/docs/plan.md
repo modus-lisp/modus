@@ -426,12 +426,18 @@ same but for the homes.
 - `runs_homes` (`Proofs/HomeRuns.lean`): the induction over `Runs`.  `function_runs_homes`, `function_returns_homes`: the machine runs the words of `F'`, the result is
   that of the bytecode `F`.
 - `HomeCheck.lean`: `HImg.homesB`, the check that a page's function is such an `F'`; `homesB_sound`.  `Proofs/Instance5.lean`: a concrete run, no hypothesis left.
-- To do: the same check on real pages.  All four parts are proved, so what a page has can be named.
+- The same check on real pages is done (2026-12-24): `gen/pages.lisp`, `imgcheck --pages`; 604 pages of three libraries, all `PLACED` (README).
+  - `Code` (`Check.lean`) is a lookup function with gaps, so that the image and pages gigabytes away from it are one code.
+  - What the words were trusted for at first, the cell a call reads and the word of a `fn-addr`, now comes from the image's tables (`k` lines) or the page's place.
+  - The pages had three things no theorem covered: `shlv`/`sarv` (`XOp.shv`; count below 64), `safepoint` with a stop asked for (`XOp.poll off true`: the clamp, then
+    the collector's trap, where the run ends, `Runs.pollP`), and cold calls whose callee is a cell (`Callee`, `CalleeAt`).
+  - Behind a slow way that calls, the slot cache may name only registers a callee keeps; the hints in `ImgCheck.lean` drop the others.
+- Not done: the JIT's hand-written thunks.
 
 ## 25. Next
 
 With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run, a
-change of the number of threads, and what `GENERIC-ADD` and its siblings compute.  The smaller ones are listed at the head of `Program.lean`.  First what the JIT adds (section 24).
+change of the number of threads, and what `GENERIC-ADD` and its siblings compute.  The smaller ones are listed at the head of `Program.lean`.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

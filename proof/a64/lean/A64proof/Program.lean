@@ -68,6 +68,12 @@ inductive SIns where
   | nargs (n : Nat)
   deriving Repr, Inhabited
 
+/-- What a cold call calls: a function by `bl`, or, in code made at run time, the one whose address is then in the linkage cell at `a`. -/
+inductive Callee where
+  | fn (g : Nat)
+  | cell (a : UInt64)
+  deriving Repr, Inhabited
+
 inductive Ins where
   | op (o : Op)
   /-- a conditional branch, or `:br`, to instruction `t` -/
@@ -94,9 +100,9 @@ inductive Ins where
   | lane (o : LaneOp)
   /-- `bulk-move`, `bulk-fill` (`Block.lean`): the operation is mvmproof's -/
   | blk (o : Mvmproof.BOp)
-  /-- a shared cold call (`a64-cold-call-match`): `pre`, a call of `g`, `post`, and to instruction `t`.
+  /-- a shared cold call (`a64-cold-call-match`): `pre`, a call of `c`, `post`, and to instruction `t`.
   The translator puts these instructions once behind the program for all the places that have the same ones -/
-  | cold (pre : List SIns) (g : Nat) (post : List SIns) (t : Nat)
+  | cold (pre : List SIns) (c : Callee) (post : List SIns) (t : Nat)
   /-- `trap #x0510`: arms a handler; VR is NIL, and T when a longjmp comes back to it.  `v`: where the routine is, when the code finds its address in
   the word `pushV`, as code made at run time does (`popV` for the next two) -/
   | setjmp (v : Option UInt64 := none)
@@ -362,6 +368,11 @@ def Late (E : Env) (P : Prog) (s : S) (K : Nat → Bool) : Ins → Nat → Prop
   | .callC a, g => (∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) ∧ P.ptr (readZ s.mem a 8 + 3) = some g
   | _, _ => False
 
+/-- A cold call's callee is function `g`, as things are. -/
+def Calls (E : Env) (P : Prog) (s : S) : Callee → Nat → Prop
+  | .fn g', g => g' = g
+  | .cell a, g => (∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) ∧ P.ptr (readZ s.mem a 8 + 3) = some g
+
 /-- The word at `a`, the program's own, holds the address that the code relies on. -/
 def Via (E : Env) (s : S) (a : UInt64) (v : Option UInt64) : Prop := ∀ w, v = some w → (∀ i : Nat, i < 8 → E.O (a + i.toUInt64)) ∧ readZ s.mem a 8 = w
 
@@ -447,9 +458,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Runs E P f (pc + 1) z (enterHS hs B K (np - 4)).1 (enterHS hs B K (np - 4)).2 R → Runs E P f pc z B K R
   /-- its instructions one by one.  They start with no pushed word of their own and leave none, and the callee
   finds one unknown word between theirs and the ones that were there: where the stub keeps the way back -/
-  | cold {f pc z B K R F pre g post t D B1 K1 s1 K2 B2 K3 w} : P.fn f = some F → Fits F.n B.stack.length z →
-      F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z →
-      Line E D pre { B with stack := [] } K B1 K1 →
+  | cold {f pc z B K R F pre ce g post t D B1 K1 s1 K2 B2 K3 w} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some (.cold pre ce post t) → Fits F.n (D + (1 + B.stack.length)) z →
+      Line E D pre { B with stack := [] } K B1 K1 → Calls E P B1.s ce g →
       Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.goIn (B1.stack ++ none :: B.stack)) (kIn K1) (.ret s1 K2 w) →
       Line E D post (backA B1 s1 w) (kBack K1 K2) B2 K3 → B2.stack = [] →
       Runs E P f t z { B2 with stack := B.stack } K3 R → Runs E P f pc z B K R
@@ -464,9 +475,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       F.body[pc]? = some i → Late E P B.s K i g →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.thr d s Kt B' KB w) →
       Runs E P f pc z B K (.thr d s Kt B K w)
-  | coldT {f pc z B K F pre g post t D B1 K1 d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
-      F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z →
-      Line E D pre { B with stack := [] } K B1 K1 →
+  | coldT {f pc z B K F pre ce g post t D B1 K1 d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some (.cold pre ce post t) → Fits F.n (D + (1 + B.stack.length)) z →
+      Line E D pre { B with stack := [] } K B1 K1 → Calls E P B1.s ce g →
       Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.goIn (B1.stack ++ none :: B.stack)) (kIn K1) (.thr d s Kt B' KB w) →
       Runs E P f pc z B K (.thr d s Kt { B1 with stack := B1.stack ++ none :: B.stack } K1 w)
   /-- the way in: the body's run does not end in a longjmp to this handler -/
@@ -541,9 +552,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | callIndX {f pc z B K F i g R} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some i → Late E P B.s K i g →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) R → R.over = true → Runs E P f pc z B K R
-  | coldX {f pc z B K F pre g post t D B1 K1 R} : P.fn f = some F → Fits F.n B.stack.length z →
-      F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z →
-      Line E D pre { B with stack := [] } K B1 K1 →
+  | coldX {f pc z B K F pre ce g post t D B1 K1 R} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some (.cold pre ce post t) → Fits F.n (D + (1 + B.stack.length)) z →
+      Line E D pre { B with stack := [] } K B1 K1 → Calls E P B1.s ce g →
       Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.goIn (B1.stack ++ none :: B.stack)) (kIn K1) R → R.over = true →
       Runs E P f pc z B K R
   /-- an instruction the CPU refuses, or the call of the collector -/
@@ -583,9 +594,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | callIndA {f pc z B K F i g a M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some i → Late E P B.s K i g → B.hd = B.hd0 →
       Runs E P g 0 (down F.n B.stack.length z) (B.goIn B.stack) (kIn K) (.away a M B' KB w) → Runs E P f pc z B K (.away a M B K w)
-  | coldA {f pc z B K F pre g post t D B1 K1 a M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
-      F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z → B.hd = B.hd0 →
-      Line E D pre { B with stack := [] } K B1 K1 →
+  | coldA {f pc z B K F pre ce g post t D B1 K1 a M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some (.cold pre ce post t) → Fits F.n (D + (1 + B.stack.length)) z → B.hd = B.hd0 →
+      Line E D pre { B with stack := [] } K B1 K1 → Calls E P B1.s ce g →
       Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.goIn (B1.stack ++ none :: B.stack)) (kIn K1) (.away a M B' KB w) →
       Runs E P f pc z B K (.away a M { B1 with stack := B1.stack ++ none :: B.stack } K1 w)
   /-- the switch back is to the `save-ctx` at `p` of this very activation: on from there, Vq 2.  It has armed no handler since it was entered -/
@@ -607,10 +618,15 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Runs E P g 0 (down F.n (2 + B.stack.length) z) ((genU E B a b).goIn (none :: none :: B.stack)) (kIn (kGen K)) (.away x M B' KB w) →
       Runs E P f pc z B K (.away x M (genU E B a b) (kGen K) w)
   /-- `yield` when a stop is asked for: the allocation limit VL is put by and becomes 0 (`clampS`); that the program goes on is all this says -/
-  | pollS {f pc z B K R F off} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.x (.poll off)) → (XOp.poll off).ok → P.stw = true →
+  | pollS {f pc z B K R F off} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.x (.poll off false)) → (XOp.poll off false).ok → P.stw = true →
       tpOf E B.w = E.fs → K 18 = false → (∀ i : Nat, i < 4 → E.O (stopFlag + i.toUInt64)) → readZ B.s.mem stopFlag 4 ≠ 0 →
       (B.s.reg 18 ≠ 0 → (∀ p ∈ clampRds E.fs B.s.mem, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) ∧ ∀ i : Nat, i < 8 → E.O (limA E.fs B.s.mem + i.toUInt64)) →
       Runs E P f (pc + 1) z { B with s := clampS E.fs B.s } K R → Runs E P f pc z B K R
+  /-- a `safepoint` then: the same, and the run ends at the call of the collector -/
+  | pollP {f pc z B K F off} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.x (.poll off true)) → (XOp.poll off true).ok → P.stw = true →
+      tpOf E B.w = E.fs → K 18 = false → (∀ i : Nat, i < 4 → E.O (stopFlag + i.toUInt64)) → readZ B.s.mem stopFlag 4 ≠ 0 →
+      (B.s.reg 18 ≠ 0 → (∀ p ∈ clampRds E.fs B.s.mem, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) ∧ ∀ i : Nat, i < 8 → E.O (limA E.fs B.s.mem + i.toUInt64)) →
+      Runs E P f pc z B K (.stop (Stop.collect).hd (clampS E.fs B.s) K B.w)
 
 theorem Runs.fits {E : Env} {P : Prog} {f pc z : Nat} {B : Act} {K : Nat → Bool} {R : End}
     (h : Runs E P f pc z B K R) : ∃ F, P.fn f = some F ∧ Fits F.n B.stack.length z := by
@@ -655,8 +671,13 @@ def eStr15 : UInt32 := enc 0xF81F0FEF
 def eLdr15 : UInt32 := enc 0xF84107EF
 
 /-- A shared cold call's own words: x15 is the way back. -/
-def stubT [Loc] (pre post : List SIns) (k : Int) : List UInt32 :=
-  eStr15 :: (lineT pre ++ eBl k :: (lineT post ++ [eLdr15, eBr 15]))
+def stubT [Loc] (pre post : List SIns) (H : List UInt32) : List UInt32 :=
+  eStr15 :: (lineT pre ++ (H ++ (lineT post ++ [eLdr15, eBr 15])))
+
+/-- `H` is its call, at word `p`. -/
+def CalleeAt (base : Nat) (ent : Nat → Nat) (p : Nat) (H : List UInt32) : Callee → Prop
+  | .fn g => ∃ k : Int, (-2 ^ 25 ≤ k ∧ k < 2 ^ 25) ∧ (p : Int) + k = ent g ∧ H = [eBl k]
+  | .cell a => ∃ off : Int, -2 ^ 20 ≤ off ∧ off < 2 ^ 20 ∧ (((base + 4 * p) / 4096 : Nat) : Int) + off = (a.toNat / 4096 : Nat) ∧ a.toNat % 8 = 0 ∧ H = callCT off a.toNat
 
 /-- The translator's words for one instruction are at word `i`, up to `j`: the offsets of the
 branches and the calls are the ones that reach their targets.  `C`: the slot cache before it. -/
@@ -678,9 +699,9 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .b o => ∃ ms, LinkedB code base (i + (preB o).length + 1) 0xE18 ms ∧ HasAt code i (emitB ms o) j
   | .setCenv r => HasAt code i (setCenvT r) j
   | .getCenv d => HasAt code i (getCenvT d) j
-  | .cold pre g post t => ∃ (off so k : Int) (s : Nat), (-2 ^ 18 ≤ off ∧ off < 2 ^ 18) ∧ (-2 ^ 25 ≤ so ∧ so < 2 ^ 25) ∧ (-2 ^ 25 ≤ k ∧ k < 2 ^ 25) ∧
-      (i : Int) + off = adr t ∧ (i : Int) + 1 + so = s ∧ (s : Int) + (1 + (lineT pre).length : Nat) + k = ent g ∧
-      stubT pre post k <+: code.drop s ∧ base + 4 * (s + (stubT pre post k).length) < 2 ^ 64 ∧ HasAt code i [eAdr 15 off, eB26 so] j
+  | .cold pre ce post t => ∃ (off so : Int) (s : Nat) (H : List UInt32), (-2 ^ 18 ≤ off ∧ off < 2 ^ 18) ∧ (-2 ^ 25 ≤ so ∧ so < 2 ^ 25) ∧
+      (i : Int) + off = adr t ∧ (i : Int) + 1 + so = s ∧ CalleeAt base ent (s + 1 + (lineT pre).length) H ce ∧
+      stubT pre post H <+: code.drop s ∧ base + 4 * (s + (stubT pre post H).length) < 2 ^ 64 ∧ HasAt code i [eAdr 15 off, eB26 so] j
   | .setjmp v => ∃ H, CallH code base (i + 5) 0xF90 hPushT v H ∧ HasAt code i (setjmpT H) j
   | .longjmp v => ∃ H, CallH code base (i + 12) 0xF98 hPopT v H ∧ HasAt code i (longjmpT H) j
   | .clearH v => ∃ H, CallH code base (i + 5) 0xF98 hPopT v H ∧ HasAt code i (clearT H) j
@@ -735,8 +756,8 @@ structure Placed (P : Prog) (code : List UInt32) (base : Nat) (ent obj : Nat →
   /-- the tails of the checked arithmetic.  Behind one the cache holds no vreg that a callee does not keep -/
   gen : ∀ f F p o k d a b g (h : P.fn f = some F), F.body[p]? = some (.x o) → o.gen = some (k, d, a, b) → P.gen k = some g →
     letI := Loc.of F.n (size f F h); ∃ T, GenAdr T (base + 4 * obj g) ∧ Tail code base (adr f p) o (genT a b T) (T.length + 15) ∧ ∀ e ∈ cch f (p + 1), e.2 ≤ 16
-  /-- and those of `yield` -/
-  stw : ∀ f F p off (h : P.fn f = some F), F.body[p]? = some (.x (.poll off)) → P.stw = true →
-    letI := Loc.of F.n (size f F h); Tail code base (adr f p) (.poll off) clampT 28 ∧ ∀ e ∈ cch f (p + 1), e.2 ≤ 16
+  /-- and those of `yield` and `safepoint` -/
+  stw : ∀ f F p off q (h : P.fn f = some F), F.body[p]? = some (.x (.poll off q)) → P.stw = true →
+    letI := Loc.of F.n (size f F h); Tail code base (adr f p) (.poll off q) (pollT q) (pollN q) ∧ ∀ e ∈ cch f (p + 1), e.2 ≤ 16
 
 end A64proof

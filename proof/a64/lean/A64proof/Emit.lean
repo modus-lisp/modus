@@ -328,6 +328,7 @@ def eAdr8 (d : Nat) : UInt32 := enc (0x10000040 + d)
 def eStp0 (t t2 n : Nat) : UInt32 := enc (0xA9000000 + t2 * 1024 + n * 32 + t)
 def eLdrb0 (t n : Nat) : UInt32 := enc (0x39400000 + n * 32 + t)
 def eLslv (d n m : Nat) : UInt32 := enc (0x9AC02000 + m * 65536 + n * 32 + d)
+def eAsrv (d n m : Nat) : UInt32 := enc (0x9AC02800 + m * 65536 + n * 32 + d)
 def eBr (n : Nat) : UInt32 := enc (0xD61F0000 + n * 32)
 def eBlr (n : Nat) : UInt32 := enc (0xD63F0000 + n * 32)
 /-- AND Xd, Xn, #7 -/

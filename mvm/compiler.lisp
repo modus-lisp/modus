@@ -15530,7 +15530,7 @@
 (defvar *hc-last-resort-functions*
   '("LOAD" "%LOAD-FROM-STREAM-1"               ; each form a file evaluates
     "%SB-THREAD-BODY-1"                        ; a thread's function (SB-THREAD)
-    "%AR-ACTOR-ENTRY" "%CO-RUN"                ; an actor's, a coroutine's
+    "%AR-RUN" "%CO-RUN"                        ; an actor's, a coroutine's
     "CLI-TOPLEVEL" "%CLI-REPL" "%CLI-RUN-SCRIPT" ; the command line, its REPL, --script
     "CL-SERIAL-REPL" "%SREPL-EVAL-PRINT"       ; the serial REPL
     "SSH-EVAL-LINE"                            ; the SSH REPL

@@ -702,7 +702,28 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    The stack bounds in the summaries are safe, not tight.  No memory has been shown to meet `GI` yet: that is
    needed before the final theorem means anything.
 
-   Not done yet: the write of `*co-value*` on a coroutine, `coroutine-transfer`, `%co-enter`, and `Weave`.
+   Not done yet when this was written: the write of `*co-value*` on a coroutine, `coroutine-transfer` and
+   `%co-enter` (item 30), and `Weave`.
+
+29. **A refused `arch_prctl`** (`Runs.sysOff`, `Grants`).  `%co-enter` moves the window with a system call and does
+   not look at its answer.  A run may now end at such a call when the kernel says no, and `weave` takes the
+   hypothesis that it never does (`Grants`: each `arch_prctl` returns 0 and changes no memory), or that the runs do
+   not end there.
+
+30. **`coroutine-transfer`, whole** (`CoSet.lean`, `CoSeg.lean`, `CoEnter.lean`, `CoTrans.lean`, `CoSwitch.lean`).
+   `CoSeg.lean` lets the evaluator of item 27 start in the middle of a function, so the code between two context
+   switches is one stretch.  `enter_run` is `%co-enter`: the window moved, the entered computation's words
+   written, and off to what its save area says.
+
+   `transfer_run`: **a call of `coroutine-transfer` in a running computation `x`, for a live `y`, parks `x`, enters `y`,
+   and, when a later switch comes back to where `x` saved itself (`Home`), returns the value then in flight and
+   leaves NIL in `*co-value*`.**  It says what memory is when `y` is entered (`gone`, `enter1`, `enter2`), byte by byte.
+   It holds on the main thread, with or without a binding stack, and on a coroutine.
+
+   It assumes what `GI` and `GA` say (item 28), and `cellHS`: that `%gv-cell`, a loop, finds the cell of `*co-value*`.
+
+   Not done yet: `Home` from the other computations' own runs (that is `Weave`), `%co-entry`, and a memory that
+   meets the hypotheses.
 
 The image has no instruction left without a spec.
 

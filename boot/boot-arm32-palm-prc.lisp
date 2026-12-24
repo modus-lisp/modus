@@ -18,6 +18,9 @@
 ;;;; the scroll-up button held) sends no reset launch codes, so it always leaves Palm OS up too: the
 ;;;; way back from any trouble, and the way to delete the application.
 ;;;;
+;;;; Leaving Modus by its own "Back to Palm OS" needs no button: Modus leaves an empty file on the card
+;;;; (+PALM-PRC-MARK+) before the reset; found and deleted here, it keeps Palm OS up that once.
+;;;;
 ;;;; THE 68K PART is PilotMain and nothing else -- no globals, so no 'data' resource ('code' 0 says
 ;;;; so); the launch code from SysAppStartup -- hand-assembled below: the screen's bits
 ;;;; (BmpGetBits of the display window's bitmap), DmGetResource('armc', 1), MemHandleLock,
@@ -254,6 +257,9 @@
 
 ;;; ---- the 68K PilotMain -------------------------------------------------------------------------
 
+(defparameter +palm-prc-mark+ "/MODUS.PLM"
+  "The empty file on the card that says Modus was left for Palm OS (vessel kernel/palm PD-PALM-OS).")
+
 (defun palmte2-prc-m68k-code (&key (autostart *palm-prc-autostart*))
   "PilotMain (see the file header) as 68K code bytes, entered at its first byte.  The launch code and
 its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's startup code get them."
@@ -266,8 +272,9 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
              (trap (n) (w #x4E4F n))
              (code4 (s) (reduce (lambda (a c) (logior (ash a 8) (char-code c))) s :initial-value 0)))
       ;; the frame: appInfoP -4, prevGlobals -8, globals -12, dbID -16, cardNo -18, result -24,
-      ;; the screen's bits -28, the resource's handle -32, a SysNotifyParamType -52 (18 bytes)
-      (w #x4E56 #xFFCC)                       ; link a6,#-52
+      ;; the screen's bits -28, the resource's handle -32, a SysNotifyParamType -52 (18 bytes),
+      ;; a volume iterator -56, a volume's reference -58
+      (w #x4E56 #xFFC4)                       ; link a6,#-60
       (w #x42AE #xFFE8)                       ; clr.l -24(a6)
       (w #x42AE #xFFE4)                       ; clr.l -28(a6)
       (w #x486E #xFFF4 #x486E #xFFF8 #x486E #xFFFC)   ; pea globals, prevGlobals, appInfoP
@@ -328,7 +335,11 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (branch #x6000 :exit)
       ;; our own, from the event loop: this application asked for as the next one -- a normal
       ;; launch, as a tap in the Launcher
+      ;; -- unless Modus left its mark: "Back to Palm OS" was asked for, so Palm OS stays, once
       (here :switch)
+      (branch #x6100 :marked)                 ; bsr
+      (w #x4A40)                              ; tst.w d0
+      (branch #x6600 :exit)
       (w #x486E #xFFF0 #x486E #xFFEE)         ; pea dbID; pea cardNo
       (trap #xA0AC)                           ; SysCurAppDatabase(&cardNo, &dbID)
       (w #x508F)                              ; addq.l #8,sp
@@ -341,6 +352,10 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (branch #x6000 :exit)
       ;; take over: a click, the screen's bits, the ARM resource, locked, called
       (here :takeover)
+      (when autostart                         ; the card not mounted yet at :SWITCH: the mark seen here
+        (branch #x6100 :marked)
+        (w #x4A40)
+        (branch #x6600 :exit))
       (w #x3F3C 6)                            ; move.w #sndConfirmation,-(sp)
       (trap #xA234)                           ; SndPlaySystemSound
       (w #x548F)                              ; addq.l #2,sp
@@ -380,7 +395,32 @@ its parameter block come from SysAppStartup, as prc-tools' and CodeWarrior's sta
       (w #x4FEF 12)                           ; lea 12(sp),sp
       (w #x202E #xFFE8)                       ; move.l -24(a6),d0
       (here :ret)
-      (w #x4E5E #x4E75))                      ; unlk a6; rts
+      (w #x4E5E #x4E75)                       ; unlk a6; rts
+      ;; :MARKED -- the mark file deleted from each volume in turn: d0 = 1 once one had it, else 0
+      ;; (no card, a card not mounted, no such file, a locked card: Modus starts, as without a mark)
+      (when autostart
+        (here :marked)
+        (w #x42AE #xFFC8)                     ; clr.l -56(a6): vfsIteratorStart
+        (here :volume)
+        (w #x0CAE #xFFFF #xFFFF #xFFC8)       ; cmpi.l #vfsIteratorStop,-56(a6)
+        (branch #x6700 :unmarked)
+        (w #x486E #xFFC8 #x486E #xFFC6)       ; pea -56(a6); pea -58(a6)
+        (w #x741B) (trap #xA348)              ; moveq #27,d2: VFSVolumeEnumerate(&volume, &iterator)
+        (w #x508F)                            ; addq.l #8,sp
+        (w #x4A40)                            ; tst.w d0
+        (branch #x6600 :unmarked)             ; no (more) volumes
+        (branch #x487A :mark-path)            ; pea :mark-path(pc)
+        (w #x3F2E #xFFC6)                     ; move.w -58(a6),-(sp)
+        (w #x7408) (trap #xA348)              ; moveq #8,d2: VFSFileDelete(volume, path)
+        (w #x5C8F)                            ; addq.l #6,sp
+        (w #x4A40)                            ; tst.w d0
+        (branch #x6600 :volume)               ; not there: the next
+        (w #x7001 #x4E75)                     ; moveq #1,d0; rts
+        (here :unmarked)
+        (w #x7000 #x4E75)                     ; moveq #0,d0; rts
+        (here :mark-path)
+        (loop for (a b) on (append (map 'list #'char-code +palm-prc-mark+) '(0 0)) by #'cddr
+              while b do (w (logior (ash a 8) b)))))
     (let ((v (coerce (reverse words) 'vector)))
       (dolist (f fixups)
         (let ((target (cdr (assoc (cdr f) labels))))

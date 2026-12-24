@@ -351,11 +351,16 @@
 ;;; function).
 ;;; ------------------------------------------------------------------
 
+(defvar *source-text-filter* nil
+  "NIL, or a function of (TEXT PATH): what READ-FILE-TEXT answers instead of TEXT.  Hosted riscv64
+   puts Linux's generic syscall numbers in here (mvm/riscv64-syscalls.lisp).")
+
 (defun read-file-text (path)
   "Read entire file as a string."
   (with-open-file (s path :direction :input)
-    (let ((text (make-string (file-length s))))
-      (subseq text 0 (read-sequence text s)))))
+    (let* ((buf (make-string (file-length s)))
+           (text (subseq buf 0 (read-sequence buf s))))
+      (if *source-text-filter* (funcall *source-text-filter* text path) text))))
 
 (defun mvm-text (relative-path)
   "Read a first-party source file (relative to *MODUS-BASE*) as text,

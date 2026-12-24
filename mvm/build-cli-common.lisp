@@ -121,6 +121,9 @@
 (unless (fboundp (find-symbol "MVM-TEXT" "COMMON-LISP-USER"))
   (load (merge-pathnames "../lib/load-mvm.lisp"
                          (directory-namestring (truename *load-truename*)))))
+(when (and (boundp '*cli-arch*) (eq *cli-arch* :riscv64))
+  (load (merge-pathnames "riscv64-syscalls.lisp"
+                         (directory-namestring (truename *load-truename*)))))
 
 ;;; THE RUNTIME NATIVE TIERS on the CLIs that have one: i386 (mvm/jit-i386-native.lisp)
 ;;; and 68k (mvm/jit-68k.lisp, jit-68k-native.lisp).  68k's is OPT-IN (MODUS_68K_JIT=1);

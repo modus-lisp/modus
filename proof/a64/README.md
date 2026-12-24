@@ -120,18 +120,18 @@ What that does not say:
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.
   `imgcheck` compares each `fn-addr`'s word with its function's entry (9,952 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
-- The numbers are for one build, and its source is not modus main: main lacks the two fixes, and has newer work in the AArch64
+- The numbers are for one build, and its source is not modus main: main has the two fixes too, but also newer work in the AArch64
   translator (more vregs kept in frame slots, a change to `clone`) that has no proofs yet.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a
 proof.  See `docs/divergence.md` for what it found.
 
-The work found seven bugs (`docs/divergence.md`).  Five are fixed on modus main: shifts by 64 or more
+The work found seven bugs (`docs/divergence.md`).  All are fixed on modus main: shifts by 64 or more
 (84b71a4a), `array-len` without a tag check (6091a3af), `alloc-cons` without the tag (nothing emits it;
 32c4b5f3), and frames of 121 to 128 slots, whose last slots lay on the spill words and the saved registers
 (a14c5b98; 80c5cfd5 is the same change before its rebase).  The fifth is `#'name` of an undefined
-name, which was 0 instead of NIL (10d157ca).  The last two are fixed on the modus branch `a64-syscall-fixes`, not on main yet: every
-thread's `write-char-serial` byte went through one shared address (44dcc810), and `fsync`, `fdatasync`, `ftruncate` and
-`block-open` made other system calls than they meant on the ports that are not x64 (07bb55ce).  The proofs are about the fixed templates.  See
+name, which was 0 instead of NIL (10d157ca).  The last two: every
+thread's `write-char-serial` byte went through one shared address (7fa7ab42), and `fsync`, `fdatasync`, `ftruncate` and
+`block-open` made other system calls than they meant on the ports that are not x64 (2046f151).  The proofs are about the fixed templates.  See
 `docs/plan.md`.

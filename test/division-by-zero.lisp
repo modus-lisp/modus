@@ -18,3 +18,4 @@
 (format t "~&~:[~d FAILED~;ALL PASS~]~%" (zerop *bad*) *bad*)
 (finish-output)
 #+modus (sb-ext:exit :code (if (zerop *bad*) 0 1) :abort t)
+(when (> *bad* 0) (sb-ext:exit :code 1 :abort t))

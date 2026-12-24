@@ -3189,6 +3189,8 @@ Stopping.
          (*handler-bind-stack* nil)
          (*handler-bind-effective-skip* 0)
          (*restart-frame-condition-map* nil)
+         (*%rc-associating-frames* nil)
+         (*restart-condition-assoc* nil)
          (*signal-walk-depth* 0)
          (*restarts-being-invoked* nil)
          (*restart-invoking-p* nil)
@@ -3254,7 +3256,7 @@ Stopping.
      (declare (special *cf-trace* *cf-trace-i* *e2-gf-name-memo* *%sole-eval-form*
                        *mexp-memo* *mexp-memo-gc* *mvm-eval-buffer* *mvm-eval-cache* *e2-thread-pool* *%defun-deferred* *%mexp-impure* *fasl-depth* *fasl-base* *fasl-outer* *fasl-slot* *fasl-effects* *fasl-taint*
                        *%file-stream-paths* *%escape-report-busy* *jit-native-ran* *jit-infra-fallback* *e2-active-defun-names* *e2-persist-defuns* *e2-module-defuns* *mvm-eval-no-cache* *jit-inhibit*
-                       *mvm-last-mv* *nlx-state-serial* *current-condition* *catch-active* *restart-stack* *handler-bind-stack* *handler-bind-effective-skip* *restart-frame-condition-map* *signal-walk-depth* *restarts-being-invoked* *restart-invoking-p* *restart-case-result* *rc-invoked-restart* *format-iter-escape* *write-object-budget* *%circ-next* *%ppx-stack* *%pp-ctx* *load-error-condition* *%load-depth* *%next-methods* *%current-gf-args* *%current-gf* *%dmc-call-args* *catch-tag* *catch-value* *catch-values* *catch-tags*))
+                       *mvm-last-mv* *nlx-state-serial* *current-condition* *catch-active* *restart-stack* *handler-bind-stack* *handler-bind-effective-skip* *restart-frame-condition-map* *%rc-associating-frames* *restart-condition-assoc* *signal-walk-depth* *restarts-being-invoked* *restart-invoking-p* *restart-case-result* *rc-invoked-restart* *format-iter-escape* *write-object-budget* *%circ-next* *%ppx-stack* *%pp-ctx* *load-error-condition* *%load-depth* *%next-methods* *%current-gf-args* *%current-gf* *%dmc-call-args* *catch-tag* *catch-value* *catch-values* *catch-tags*))
      (progv *per-computation-specials*
          (make-list (length *per-computation-specials*))
        ,@body)))

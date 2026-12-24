@@ -94,6 +94,9 @@
 ;;;;    one-past-end bound).  Unregistered ones are compared against
 ;;;;    mvm/fixed-address-allowlist.lisp, which may only SHRINK: a new
 ;;;;    unregistered literal, or more of an old one, fails the build.
+;;;;    A literal given for layout key :MAIN-DYNB must be :MAIN-DYNB-BLOCK's own
+;;;;    address (*FA-LAYOUT-KEYS*): it is a default, taken where the layout has
+;;;;    no such key, and a stale one compiles to a test that never matches.
 ;;;;
 ;;;; KNOBS: MODUS_FIXED_ADDR_CHECK=0 (off) | warn (report, never fail) | report
 ;;;; (also print every map's table).  MODUS_FIXED_ADDR_ALLOWLIST_WRITE=1
@@ -485,6 +488,9 @@ MODUS_FIXED_ADDR_CHECK=warn downgrades this to a report.~%"
    means that block: `b' is a window block in %TLS-PREPARE-BLOCK and a region
    control block, a scheduler block or a scratch page elsewhere.")
 
+(defparameter *fa-layout-keys* '((":main-dynb " :main-dynb-block))
+  "(TEXT WORD): a literal right after TEXT must be the address of WORD.")
+
 (defparameter *fa-allowlist-path* "mvm/fixed-address-allowlist.lisp")
 
 (defvar *fa-ratchet-done* nil "Tree-wide: once per SBCL process.")
@@ -541,7 +547,8 @@ MODUS_FIXED_ADDR_CHECK=warn downgrades this to a report.~%"
 
 (defun %fa-scan-text (text rel)
   "List of (KIND VALUE) uses in TEXT (already comment-stripped).  KIND is
-   :ABS for an absolute literal, or the base keyword for an offset literal."
+   :ABS for an absolute literal, the base keyword for an offset literal, or the
+   registered word whose address the literal must be (*FA-LAYOUT-KEYS*)."
   (let ((uses nil) (n (length text)) (defun-name nil)
         (bases (remove-if-not (lambda (row) (or (null (third row))
                                                 (member rel (third row) :test #'string=)))
@@ -557,7 +564,12 @@ MODUS_FIXED_ADDR_CHECK=warn downgrades this to a report.~%"
         (multiple-value-bind (v end) (%fa-hex-at text i)
           (declare (ignore end))
           (when (and v (< #x10000000 v #x10030000))
-            (push (list :abs v) uses))))
+            (push (list :abs v) uses))
+          (when v
+            (dolist (row *fa-layout-keys*)
+              (let ((k (- i (length (first row)))))
+                (when (and (>= k 0) (string-equal (first row) text :start2 k :end2 i))
+                  (push (list (second row) v) uses)))))))
       (when (and (char= (char text i) #\() (< (+ i 3) n)
                  (char= (char text (1+ i)) #\+) (char= (char text (+ i 2)) #\Space))
         (let ((k (+ i 3)))
@@ -583,6 +595,8 @@ MODUS_FIXED_ADDR_CHECK=warn downgrades this to a report.~%"
            (or (= a (fw-addr w)) (= a (fw-end w))
                (and (member (fw-kind w) '(:word :range))
                     (<= (fw-addr w) a) (< a (fw-end w))))))
+    (when (find kind *fa-layout-keys* :key #'second)
+      (return-from %fa-covered-p (= value (fw-addr (fixed-word kind)))))
     (if (eq kind :abs)
         (some (lambda (w) (and (eq (fw-base w) :absolute)
                                (member (fw-space w) '(:global :window))
@@ -683,7 +697,8 @@ MODUS_FIXED_ADDR_CHECK=warn downgrades this to a report.~%"
 use~:P ***~%~{  - ~A~%~}~%~
 A literal fixed address (or window offset) that no entry in mvm/fixed-addresses.lisp~%~
 covers.  Register the word -- DEFINE-FIXED-WORD with its size, maps and owner --~%~
-so the overlap check can see it.  docs/fixed-addresses.md says how.  Do not grow~%~
+so the overlap check can see it.  docs/fixed-addresses.md says how.  (A use of kind~%~
+main-dynb-block: the default of layout key :MAIN-DYNB is not that word's address.)  Do not grow~%~
 mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
                 (length new)
                 (mapcar (lambda (x)

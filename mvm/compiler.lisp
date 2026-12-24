@@ -18171,25 +18171,28 @@
                    (%mlog-push ,k ,sv)))))
       nil))
 
-(defun %mlog-pop-form (k)
+(defun %mlog-pop-form (k &optional off on)
   "The cleanup's twin of %MLOG-PUSH-FORM: pop the top entry if it is K's.  A
-   full log (where counted pushes live) goes to %MLOG-POP."
+   full log (where counted pushes live) goes to %MLOG-POP.  The form's value is
+   the form OFF's when main is not logging (it pops nothing then), else ON's."
   (if (%mlog-p)
       (let ((n (%mvm-gensym "MLN")) (b (%main-dynb-base)))
         `(if (eql (mem-ref #x10000D60 :u8) 0)
-             nil
-             (let ((,n (the fixnum (mem-ref ,(+ b #xC50) :u64))))
-               (if (< ,n ,(+ b #x4800))
-                   (if (> ,n ,(+ b #x1000))
-                       (if (eql (mem-ref (%fixnum-- ,n 16) :u64) ,k)
-                           (progn
-                             (setf (mem-ref ,(+ b #xC58) :u64)
-                                   (%fixnum-- (the fixnum (mem-ref ,(+ b #xC58) :u64)) 1))
-                             (setf (mem-ref ,(+ b #xC50) :u64) (%fixnum-- ,n 16)))
-                           nil)
-                       nil)
-                   (%mlog-pop ,k)))))
-      nil))
+             ,off
+             (progn
+               (let ((,n (the fixnum (mem-ref ,(+ b #xC50) :u64))))
+                 (if (< ,n ,(+ b #x4800))
+                     (if (> ,n ,(+ b #x1000))
+                         (if (eql (mem-ref (%fixnum-- ,n 16) :u64) ,k)
+                             (progn
+                               (setf (mem-ref ,(+ b #xC58) :u64)
+                                     (%fixnum-- (the fixnum (mem-ref ,(+ b #xC58) :u64)) 1))
+                               (setf (mem-ref ,(+ b #xC50) :u64) (%fixnum-- ,n 16)))
+                             nil)
+                         nil)
+                     (%mlog-pop ,k)))
+               ,on)))
+      off))
 
 (defun %special-bind-form (spec tmp &optional sv)
   "With SV (the binding's save variable), preceded by main's log push."
@@ -18291,10 +18294,10 @@
                 (lambda (v) (%special-restore-form spec v)))
         nil)))
 
-(defun %compile-let-specials-fast (bindings body specials routes declared env dest sequential)
+(defun %compile-let-specials-fast (bindings body specials routes env dest)
   "COMPILE-LET-WITH-SPECIALS when every special in SPECIALS has a cell route
    (ROUTES, from %LET-SPECIAL-FAST): the same save / bind / UNWIND-PROTECT
-   restore, with the thread gate tested once and each binding inline."
+   restore, with the thread gate tested once, after the inits, and each binding inline."
   (let* ((names (mapcar (lambda (s) (normalize-name s)) specials))
          (sh (%mvm-gensym "SHALLOW"))
          (cells (mapcar (lambda (s) (%mvm-gensym (concatenate 'string "CELL-" (symbol-name s)))) specials))
@@ -18308,41 +18311,82 @@
          ;; COMPILE-LET-WITH-SPECIALS): before any thread, main's shallow bindings are logged so the
          ;; first thread can turn them into main's own; the forms test the flag byte themselves
          (keys (mapcar (lambda (s) (%global-var-bind-key s)) specials))
+         ;; SH IS NOT THE LAST WORD: the body may start the first thread, and then main's open
+         ;; bindings are on its own stack (net/hosted-sync.lisp %DYNB-MAIN-ARM) and the cells hold
+         ;; the globals.  A restore through the cell left main reading the inner value for good
+         ;; (test/let-special-arm.lisp).  So a restore asks the gate again, inside the log's own
+         ;; test: before any thread it costs no load.  Where a binding never goes deep (32-bit
+         ;; images, the Mac's log), the cell stays right.  The binds follow SH with no code
+         ;; between that could open the gate.
+         (recheck (and (%mlog-p) (not (%co-log-p))))
          (binds (mapcar (lambda (c tmp r k sv)
                           (let ((b `(if ,c (set-cdr ,c ,tmp) ,(funcall (third r) tmp))))
                             (if (%mlog-p) `(progn ,(%mlog-push-form k sv) ,b) b)))
                         cells temps routes keys saves))
          ;; reverse order: an armed thread's %DYNUNBIND pops only the top entry
          (restores (reverse (mapcar (lambda (c sv r k)
-                                      (%mlog-pop-wrap k `(if ,c (set-cdr ,c ,sv) ,(funcall (fourth r) sv)) sv))
-                                    cells saves routes keys)))
-         (stripped (or (%special-shadow-body declared env (strip-declares body)) (list nil))))
+                                      (if recheck
+                                          `(if ,(%mlog-pop-form k `(and ,c ,(%shallow-thread-form)) c)
+                                               (set-cdr ,c ,sv)
+                                               ,(funcall (fourth r) sv))
+                                          (%mlog-pop-wrap k `(if ,c (set-cdr ,c ,sv) ,(funcall (fourth r) sv)) sv)))
+                                    cells saves routes keys))))
     (flet ((pos (var)
              (or (and (symbolp var) (position var specials :test #'eq))
                  (position (normalize-name var) names))))
-      (if sequential
-          (let ((seq (mapcan (lambda (b)
+      (let ((renamed (mapcar (lambda (b)
                                (let* ((var (if (consp b) (car b) b))
-                                      (init (if (consp b) (cadr b) nil))
                                       (i (pos var)))
-                                 (if i
-                                     (list (list (nth i temps) init)
-                                           (list (%mvm-gensym "SPECSET") (nth i binds)))
-                                     (list b))))
+                                 (if i (list (nth i temps) (if (consp b) (cadr b) nil)) b)))
                              bindings)))
-            (compile-form `(let* ,pre
-                             (unwind-protect (let* ,seq (progn ,@stripped))
-                               ,@restores))
-                          env dest))
-          (let ((renamed (mapcar (lambda (b)
-                                   (let* ((var (if (consp b) (car b) b))
-                                          (i (pos var)))
-                                     (if i (list (nth i temps) (if (consp b) (cadr b) nil)) b)))
-                                 bindings)))
-            (compile-form `(let* (,@renamed ,@pre)
-                             (unwind-protect (progn ,@binds ,@stripped)
-                               ,@restores))
-                          env dest))))))
+        (compile-form `(let* (,@renamed ,@pre)
+                         (unwind-protect (progn ,@binds ,@body)
+                           ,@restores))
+                      env dest)))))
+
+(defun %let*-plain-init-p (init lexicals bound env)
+  "Can INIT, an init form of a LET* after one of its specials, run BEFORE that special is
+   bound with no difference?  Only if it cannot leave, assign, or read a special: a constant,
+   a quoted object, or a lexical variable (LEXICALS are the LET*'s own so far, ENV holds the
+   others; BOUND are the specials so far, which may hide a lexical).  Reading a global is not
+   plain: it may be unbound, and the handler of that error sees the special."
+  (cond ((null init) t)
+        ((symbolp init)
+         (cond ((or (eq init t) (keywordp init)) t)
+               ((member init bound :test #'eq) nil)
+               ((member init lexicals :test #'eq) t)
+               ((env-lookup env init) (not (eq (binding-location (env-lookup env init)) :symbol-macro)))
+               ((%global-symbol-macro init) nil)
+               (t (not (and (eq (gethash (normalize-name init) *constants* :not-found) :not-found)
+                            (eq (%runtime-constant init) :not-found))))))
+        ((consp init)
+         (let ((op (car init)))
+           (and (symbolp op) (consp (cdr init)) (null (cddr init))
+                (or (name-eq op "QUOTE")
+                    ;; a variable a closure assigns is read (CAR %CELL-X): see CELL-REWRITE-FORM
+                    (and (name-eq op "CAR") (symbolp (cadr init)) (cadr init)
+                         (let ((n (symbol-name (cadr init))))
+                           (and (> (length n) 6) (string= (subseq n 0 6) "%CELL-")))
+                         (%let*-plain-init-p (cadr init) lexicals bound env))))))
+        (t (or (numberp init) (characterp init) (arrayp init)))))
+
+(defun %let*-first-group (bindings specials env)
+  "How many of a LET*'s BINDINGS can be made together, and the specials among them in order
+   (two values).  The group's inits all run, then the old values are saved and the specials
+   bound: right as long as every init after the first special is plain (%LET*-PLAIN-INIT-P).
+   A special bound a second time starts a new group."
+  (let ((n 0) (bound nil) (lexicals nil))
+    (dolist (b bindings)
+      (let* ((var (if (consp b) (car b) b))
+             (init (if (consp b) (cadr b) nil))
+             (spec (or (car (member var specials :test #'eq))
+                       (car (member (normalize-name var) specials :key #'normalize-name)))))
+        (when (or (and bound (not (%let*-plain-init-p init lexicals bound env)))
+                  (and spec (member spec bound :test #'eq)))
+          (return))
+        (if spec (push spec bound) (push var lexicals))
+        (incf n)))
+    (values n (nreverse bound))))
 
 (defun compile-let-with-specials (bindings body specials env dest &optional sequential
                                   &aux (%all-declared-specials nil))
@@ -18362,8 +18406,15 @@
    old SET-SYMBOL-VALUE on every thread that has not armed the seam — which
    is every thread of every single-threaded image, and the main thread of a
    threaded one.
-   When SEQUENTIAL is true (let* context), all bindings are kept in original
-   order to preserve sequential dependencies (e.g. from multiple-value-bind).
+
+   When SEQUENTIAL is true (let* context) the bindings are made in groups, each inside the
+   one before (%LET*-FIRST-GROUP): a special's old value is read, and its undoing begins,
+   only when it is bound.  One UNWIND-PROTECT around all the inits, over values saved
+   before them, was wrong twice (test/let-star-specials.lisp).  An init that left undid
+   bindings not made yet, taking the enclosing binding of the same variable off a thread's
+   stack or main's log; and what an init assigned to a variable bound after it was lost
+   on exit.  Inits that can do neither share one group, so (let* ((*a* 1) (*b* x)) ..) is
+   the LET.
 
    CRITICAL (2026-06-10, probe 9862): the special variable must NOT get a
    lexical binding in the emitted let* — body references would resolve to
@@ -18413,11 +18464,44 @@
                                            %all-declared-specials env
                                            (or (strip-declares body) (list nil)))))
                     env dest)))
+  (let ((stripped (or (strip-declares body) (list nil))))
+    (setq body nil)
+    (when sequential
+      (multiple-value-bind (n group) (%let*-first-group bindings specials env)
+        (when (< n (length bindings))
+          ;; the bindings after the group: a LET* of their own as the group's body
+          (setq body (%special-shadow-body
+                      group env
+                      `((let* ,(nthcdr n bindings)
+                          (declare (special ,@%all-declared-specials))
+                          ,@stripped)))
+                bindings (subseq bindings 0 n)))
+        (setq specials group)))
+    (when (null body)
+      (setq body (%special-shadow-body %all-declared-specials env stripped)))
+    (unless sequential
+      ;; The inits are compiled in a LET*, so a LET's lexical that another init names takes a
+      ;; temporary too: (let ((x 5)) (let ((x 1) (*a* x)) *a*)) was 1.
+      (let ((clash nil))
+        (dolist (b bindings)
+          (let ((var (if (consp b) (car b) b)))
+            (when (and (not (member var specials :test #'eq))
+                       (not (member (normalize-name var) specials :key #'normalize-name))
+                       (some (lambda (o) (and (not (eq o b)) (consp o)
+                                              (%tree-mentions-any-p (cdr o) (list var))))
+                             bindings))
+              (push (list var (%mvm-gensym (symbol-name var))) clash))))
+        (when clash
+          (setq bindings (mapcar (lambda (b)
+                                   (let ((c (assoc (if (consp b) (car b) b) clash :test #'eq)))
+                                     (if c (list (cadr c) (if (consp b) (cadr b) nil)) b)))
+                                 bindings)
+                body (list `(let ,clash ,@body)))))))
+  ;; BODY is now the forms to run with SPECIALS bound, its declarations dealt with
   (let ((routes (mapcar (lambda (s) (multiple-value-list (%let-special-fast s))) specials)))
     (when (every (lambda (r) (car r)) routes)
       (return-from compile-let-with-specials
-        (%compile-let-specials-fast bindings body specials routes %all-declared-specials
-                                    env dest sequential))))
+        (%compile-let-specials-fast bindings body specials routes env dest))))
   (let* ((special-names (mapcar (lambda (s) (normalize-name s)) specials))
          (save-vars (mapcar (lambda (s) (%mvm-gensym (concatenate 'string "SAVE-" (symbol-name s)))) specials))
          (special-bindings nil))
@@ -18464,9 +18548,7 @@
                      ;; restore finds its own entry on top of the thread's binding stack
                      ;; (%DYNB-UNWIND pops only the top).  On the shallow path the order is
                      ;; immaterial: each restore writes its own variable's saved value.
-                     (reverse save-vars) (reverse specials)))
-           (stripped-body (%special-shadow-body %all-declared-specials env
-                                                (strip-declares body))))
+                     (reverse save-vars) (reverse specials))))
       ;; NON-LOCAL EXIT (#240, 2026-08-08): the restore MUST run on every
       ;; exit path, not just the normal one.  The old shape was
       ;;   (let* saves+temps set-forms (let ((r body)) restore r))
@@ -18505,47 +18587,17 @@
                                 (list (nth pos temp-vars) init)
                                 b))))
                       bindings)))
-        (if sequential
-            ;; let* context: bindings keep original order so sequential
-            ;; init dependencies hold.  For a special, the dynamic
-            ;; binding must be visible to LATER inits (CLHS let*), so
-            ;; each special's set-symbol-value is interleaved right
-            ;; after its temp via a dummy binding.
-            (let ((seq-bindings
-                    (mapcan (lambda (b rb)
-                              (let ((var (if (consp b) (car b) b)))
-                                (let ((pos (or (and (symbolp var) (position var specials :test #'eq))
-                                      ;; by name only when no special IS this symbol: two packages'
-                                      ;; *PROGRESS* in one LET (loom binds weft's, fetch's and seal's)
-                                      ;; shared the first one's temp, and the others read unbound
-                                      (position (normalize-name var) special-names))))
-                                  (if pos
-                                      (list rb
-                                            (list (%mvm-gensym "SPECSET")
-                                                  (%special-bind-form (nth pos specials)
-                                                                      (nth pos temp-vars)
-                                                                      (nth pos save-vars))))
-                                      (list rb)))))
-                            bindings renamed-bindings)))
-              (compile-form
-                `(let* ,save-bindings
-                   (unwind-protect
-                       (let* ,seq-bindings
-                         (progn ,@(or stripped-body (list nil))))
-                     ,@restore-forms))
-                env dest))
-            ;; let context: combine renamed bindings + save bindings into a
-            ;; single let* (inits can't see each other — temps are gensyms),
-            ;; then set the globals, run body, restore.
-            (let ((all-bindings (append renamed-bindings save-bindings)))
-              (compile-form
-                `(let* ,all-bindings
-                   ;; EMPTY BODY: the protected PROGN must still yield NIL, not
-                   ;; the last SET-SYMBOL-VALUE's value — (let ((*v* 1))) is NIL.
-                   (unwind-protect
-                       (progn ,@set-forms ,@(or stripped-body (list nil)))
-                     ,@restore-forms))
-                env dest)))))))
+        ;; Renamed bindings + save bindings in a single let*: a LET's inits can't see
+        ;; each other (see CLASH above); a LET* group's may, and see its lexicals.
+        ;; Then set the globals, run body, restore.
+        (compile-form
+          `(let* (,@renamed-bindings ,@save-bindings)
+             ;; EMPTY BODY: the protected PROGN must still yield NIL, not
+             ;; the last SET-SYMBOL-VALUE's value -- (let ((*v* 1))) is NIL (BODY is never empty).
+             (unwind-protect
+                 (progn ,@set-forms ,@body)
+               ,@restore-forms))
+          env dest)))))
 
 ;;; ------------------------------------------------------------
 ;;; Register promotion of loop-local LET variables (aarch64 runtime JIT)

@@ -116,6 +116,8 @@ the current list is below.  It is not an escape hatch for a collision.
   inside `%TLS-PREPARE-BLOCK`, `(+ (%thr-table) #xC0)`), must lie inside a
   registered word or range, or be the first or one-past-last byte of any entry.
   Literals in the middle of a heap or arena do not count as registered.
+  The default of layout key `:main-dynb` must be `:main-dynb-block`'s address:
+  hosted x86-64 has no such key and runs on the default.
 
 Knobs: `MODUS_FIXED_ADDR_CHECK=0` (off), `=warn` (report, never fail),
 `=report` (also print every map); `MODUS_FIXED_ADDR_ALLOWLIST_WRITE=1`

@@ -37,7 +37,7 @@
     (sreg ds eax) (sreg ss eax) (sreg es ebx)
     (out 8) (out 16) (out 32) (rdmsr) (wrmsr) (cli) (hlt) (iretq) (rep-movsb) (rep-stosb)
     (rep-stosd) (repe-cmpsb) (vmgexit) (pvalidate) (cpuid)
-    (in 8) (in 16) (in 32) (lgdt (mem nil #x620)) (lgdt (mem rip start)) (lretq) (cld) (std)
+    (in 8) (in 16) (in 32) (lgdt (mem nil #x620)) (lgdt (mem rip start)) (ltr-ax) (lretq) (cld) (std)
     (rep-movsq) (rep-stosq)
     (mov-rc rax cr4) (mov-rc r9 cr0) (mov-cr cr4 rax) (mov-cr cr3 r12) (mov-rc rsi cr2)
     ;; SSE / AES-NI: low and high XMM registers on both sides, memory operands with
@@ -56,7 +56,7 @@
 
     (code32)
     s32
-    (sreg ds eax) (sreg ss ecx) (lidt (mem nil #x8000)) (rdmsr) (wrmsr) (rep-stosd) (iret)
+    (sreg ds eax) (sreg ss ecx) (lidt (mem nil #x8000)) (rdmsr) (wrmsr) (rdrand esi) (rdrand edi) (rdrand eax) (rep-stosd) (iret)
     (mov-rc eax cr0) (mov-rc ebx cr4) (mov-cr cr3 eax) (mov-cr cr0 edx)
     (alu-mi cmp 32 (mem esp 4) #x12345678) (alu-mi add 32 (mem esp 4) 2) (alu-mi cmp 32 (mem esi 0) -3)
     (alu-mi or 32 (mem ebp 0) #x100)

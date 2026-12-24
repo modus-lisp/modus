@@ -7,12 +7,13 @@
 #   ARCHIVE=TAR  the release (scripts/make-release-archive.py); H = its SHA-256 goes to the guest as
 #                HOST_DATA (sev-snp-guest host-data=), the archive itself over fw_cfg opt/modus/inputs
 #   TARGET=NAME  which of the recipe's targets (fw_cfg opt/modus/target)
-#   REF=PATH     SBCL's build of the target's output; the fetched output must equal it
+#   REF=PATH     SBCL's build of the target's output; the guest's output must equal it
 #
 # The guest: asks the PSP for a report to read HOST_DATA; refuses unless HOST_DATA is non-zero and
 # == SHA-256 of its private copy of the archive; builds TARGET (it must be in the recipe); writes
 # the manifest; asks for the report over SHA-512(manifest); erases every copy of the PSP keys and
-# shows none is left; only then brings up the NIC (fw_cfg opt/modus/net) and serves GET.
+# shows none is left; only then copies its results to memory it shares with the host, and halts.
+# scripts/ab-results.py reads them there through QEMU's QMP socket (a unix socket in WORKDIR).
 #
 # Checks: the report chains to AMD's ARK (VCEK/ASK/ARK from KDS) and is signed; MEASUREMENT ==
 # the builder's (predicted offline); HOST_DATA == H; REPORT_DATA == SHA-512(manifest); debug off;
@@ -20,8 +21,8 @@
 # (cl-sev-snp) and test/snp/verify-report.py; the manifest's inputs == the archive and its target ==
 # TARGET; each output == the manifest == REF.
 #
-# For the refusal checks (EXPECT=refuse: PASS only if the guest says AB-REFUSED, stops, and serves
-# nothing; no report comes back):
+# For the refusal checks (EXPECT=refuse: PASS only if the guest says AB-REFUSED, stops, and leaves
+# no results; no report comes back):
 #   HOST_DATA_HEX=64 hex    give the guest this HOST_DATA instead of H; NO_HOST_DATA=1: give none (zero)
 #   FWCFG_INPUTS=PATH       put this file in opt/modus/inputs instead of ARCHIVE (H stays ARCHIVE's)
 #   NO_INPUTS=1 / NO_TARGET=1
@@ -40,6 +41,7 @@ QEMU=${QEMU:-/mnt/data-fast/claude/qemu-snp/build/qemu-system-x86_64}; CPU=${CPU
 EXPECT=${EXPECT:-build}
 FAIL=0; say(){ echo "== $*"; }; bad(){ echo "FAIL: $*"; FAIL=1; }
 
+python3 $TOOLS/scripts/snp-stage0-blob.py release-rom $B/stage0.rom || exit 2
 H=$(sha256sum < "$ARCHIVE" | cut -c1-64)
 MEAS=$(cat $B/expected-measurement.hex)
 MEM=$(python3 $TOOLS/scripts/snp-stage0-blob.py ram-mb $B/builder.efi.layout) || exit 2
@@ -49,57 +51,48 @@ say "release $ARCHIVE $(stat -c %s $ARCHIVE) bytes, H $H"
 say "target $TARGET; HOST_DATA given: $([ -n "${NO_HOST_DATA:-}" ] && echo none || echo $HD); expect $EXPECT"
 say "builder measurement $MEAS, guest RAM $MEM MB"
 printf '%s' "$TARGET" > $W/target.txt
-PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print(s.getsockname()[1])")
-printf 'ip=10.0.2.15 gw=10.0.2.2 port=8000' > $W/net.txt
-FW=(-fw_cfg name=opt/modus/blob,file=$B/builder.blob -fw_cfg name=opt/modus/net,file=$W/net.txt)
+FW=(-fw_cfg name=opt/modus/blob,file=$B/builder.blob)
 [ -z "${NO_INPUTS:-}" ] && FW+=(-fw_cfg name=opt/modus/inputs,file=${FWCFG_INPUTS:-$ARCHIVE})
 [ -z "${NO_TARGET:-}" ] && FW+=(-fw_cfg name=opt/modus/target,file=$W/target.txt)
 
-rm -f $W/serial.txt; : > $W/serial.txt
+rm -rf $W/got $W/qmp.sock; rm -f $W/serial.txt; : > $W/serial.txt
 taskset -c $SNP_CPUS "$QEMU" -accel kvm -machine q35,confidential-guest-support=sev0 \
   -object sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1$HDARG -cpu $CPU -smp 1 -m $MEM \
   -bios $B/stage0.rom "${FW[@]}" \
   -nodefaults -display none -no-reboot -monitor none \
-  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$PORT-:8000 \
-  -device virtio-net-pci,netdev=n0,disable-legacy=on,addr=0x3 \
+  -qmp unix:$W/qmp.sock,server=on,wait=off \
   -serial file:$W/serial.txt > $W/qemu.log 2>&1 &
 QP=$!; echo $QP > $W/qemu.pid; T0=$(date +%s)
-cleanup(){ kill $QP 2>/dev/null; wait $QP 2>/dev/null; }
+cleanup(){ kill $QP 2>/dev/null; wait $QP 2>/dev/null; rm -f $W/qmp.sock; }
 trap cleanup EXIT
-say "qemu pid $QP (host CPUs $SNP_CPUS), results on 127.0.0.1:$PORT"
+say "qemu pid $QP (host CPUs $SNP_CPUS)"
 while kill -0 $QP 2>/dev/null; do
-  grep -aq "AB-SERVING\|AB-STOP\|AB-NET no\|AB-NET failed\|REPL-DIED" $W/serial.txt 2>/dev/null && break
+  grep -aq "AB-STOP\|GUEST-STOPPED\|HALT" $W/serial.txt 2>/dev/null && break
   (( $(date +%s) - T0 > ${TIMEOUT:-1800} )) && { bad "timed out"; break; }
   sleep 5
 done
 sleep 2
 say "guest stopped waiting after $(( $(date +%s) - T0 )) s"
-tr -d '\r' < $W/serial.txt | grep -a "^stage0\|^snp-stage0\|^AB" | grep -v "^AB-MEMMAP 0" | head -80
+tr -d '\r' < $W/serial.txt | grep -a "^stage0\|^snp-stage0\|^AB\|^GUEST" | grep -v "^AB-MEMMAP 0" | head -80
 
 if [ "$EXPECT" = refuse ]; then
   grep -aq "^AB-REFUSED" $W/serial.txt && say "refused: $(grep -a -m1 '^AB-REFUSED' $W/serial.txt | tr -d '\r')" || bad "no AB-REFUSED"
   grep -aq "^AB-STOP" $W/serial.txt && say "stopped (halted for good)" || bad "no AB-STOP"
-  grep -aq "AB-SERVING\|AB-REPORT \|AB-BUILD\|AB: building" $W/serial.txt && bad "it built, reported or served" \
-    || say "no build, no report over a manifest, nothing served"
-  curl -s -m 5 -o /dev/null "http://127.0.0.1:$PORT/" && bad "something answered on the port" || say "nothing answers HTTP"
+  grep -aq "AB-REPORT \|AB-RESULTS\|AB: building" $W/serial.txt && bad "it built, reported or published" \
+    || say "no build, no report over a manifest"
+  python3 $TOOLS/scripts/ab-results.py $W/qmp.sock $B/builder.efi.layout $W/got > $W/fetch.txt 2>&1; [ $? = 3 ] \
+    && say "no results in the shared region" || { bad "the results region is not empty"; cat $W/fetch.txt; }
   [ $FAIL = 0 ] && echo PASS || echo FAIL; exit $FAIL
 fi
-grep -aq AB-SERVING $W/serial.txt || { bad "the image is not serving"; cat $W/qemu.log; exit 1; }
+grep -aq "^AB-STOP" $W/serial.txt || { bad "the guest did not finish"; cat $W/qemu.log; exit 1; }
 
-# ---- fetch
-get(){ curl -sS -f -m 600 -o "$2" "http://127.0.0.1:$PORT$1"; }
-mkdir -p $W/got
-for f in manifest.txt report-status.txt log.txt; do get /attest/$f $W/got/$f || bad "GET /attest/$f"; done
+# ---- the results, out of the guest's memory (each checked against the region's header)
+t1=$(date +%s%N)
+python3 $TOOLS/scripts/ab-results.py $W/qmp.sock $B/builder.efi.layout $W/got > $W/fetch.txt 2>&1 || { bad "no results"; cat $W/fetch.txt; exit 1; }
+say "read $(wc -l < $W/fetch.txt) files from the guest in $(( ($(date +%s%N) - t1) / 1000000 )) ms"
 STATUS=$(cat $W/got/report-status.txt 2>/dev/null)
 say "report status: $STATUS"
-[ "$STATUS" = ok ] && { get /attest/report.bin $W/got/report.bin || bad "GET report.bin"; }
-while read -r kind path size hash; do
-  [ "$kind" = output ] || continue
-  t1=$(date +%s%N); get "$path" "$W/got/$(basename $path)" || { bad "GET $path"; continue; }
-  say "fetched $path $(stat -c %s $W/got/$(basename $path)) bytes in $(( ($(date +%s%N) - t1) / 1000000 )) ms"
-done < $W/got/manifest.txt
-[ -n "${HOLD:-}" ] && { say "HOLD: leaving the guest up on 127.0.0.1:$PORT (pid $QP) for $HOLD s"; echo $PORT > $W/port; sleep $HOLD; }
-kill $QP 2>/dev/null; wait $QP 2>/dev/null; trap - EXIT
+cleanup; trap - EXIT
 echo "--- manifest"; cat $W/got/manifest.txt
 
 # ---- checks: the manifest and the outputs
@@ -114,7 +107,7 @@ while read -r kind path size hash; do
   [ "$kind" = output ] || continue
   f=$W/got/$(basename $path); OUTPUT=$(basename $path)
   [ "sha256:$(sha256sum < $f | cut -c1-64)" = "$hash" ] && [ "$(stat -c %s $f)" = "$size" ] \
-    && say "$path: fetched bytes match the manifest" || bad "$path does not match the manifest"
+    && say "$path: the bytes match the manifest" || bad "$path does not match the manifest"
 done < $W/got/manifest.txt
 if [ -z "$OUTPUT" ] || [ ! -s "$W/got/$OUTPUT" ]; then bad "no output"
 elif [ -z "${REF:-}" ] || [ ! -s "$REF" ]; then bad "no SBCL reference to compare $OUTPUT with"

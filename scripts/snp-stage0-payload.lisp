@@ -23,12 +23,11 @@
 ;;;;     are checked there, the tag is recomputed over the private copy and compared, and only
 ;;;;     then is the plaintext (status u32, size u32, 24 reserved, the 1184-byte report) used.
 ;;;;
-;;;; AES-256 runs on AES-NI (key expansion with AESKEYGENASSIST, rounds with AESENC); GHASH is a
-;;;; bit-serial GF(2^128) multiply in general registers (the GCM spec's algorithm 1) -- a few
-;;;; hundred blocks in all, so PCLMULQDQ's speed would buy nothing and its reduction would be
-;;;; one more thing to get wrong.  The known-answer test (a vector from Python's
-;;;; `cryptography', with a partial last block) runs both directions first, on every machine
-;;;; with AES-NI: plain QEMU checks the cipher code before an SNP host ever sees it.
+;;;; The cipher is scripts/snp-gcm-forms.lisp, the same forms the attested builder's shim has: AES-NI,
+;;;; PCLMULQDQ, nothing that depends on the key.  The known-answer test (a vector from Python's
+;;;; `cryptography', with a partial last block) seals and opens it, and must refuse it with one bit
+;;;; of the ciphertext, of the AAD or of the tag changed, on every machine with AES-NI: plain QEMU
+;;;; checks the cipher code before an SNP host ever sees it.  test/snp/gcm-test.py is the long test.
 
 (defpackage #:snp-stage0-payload (:use #:cl) (:export #:program))
 (in-package #:snp-stage0-payload)
@@ -38,15 +37,21 @@
   '(#xE3 #xD7 #x14 #x45 #xE3 #x33 #x0B #x09 #x7E #xBB #x89 #x59 #xB1 #xE2 #xF2 #xEA #x5F #x2B
     #xE1 #xEE #xA3 #x5E #x79 #x95 #xA9 #x0E #x1C #xE6 #x5B #x39 #x25 #x03 #x09 #x69 #xDF #x5A #x7C))
 (defparameter *kat-tag*
-  '(#x35 #x4C #x64 #xF5 #x19 #x4C #x32 #x88 #x97 #xD1 #xE1 #xD9 #xDA #xBD #x2E #x7A))
+  '(#xF0 #xE3 #x0D #xB0 #xB4 #x89 #x05 #xD9 #x88 #xFB #x9E #x78 #x5E #x68 #x7D #xC8))
 (defparameter *user-data* "modus snp-stage0 payload: attestation report request")
 
 (defun say (label) `((lea rsi (mem rip ,label)) (call puts)))
+
+(defun gcm-kat (op)
+  `((mov-ri edi ,op) (lea rsi (mem rip msg-buf)) (lea rdx (mem rip kat-key)) (call gcm)))
+(defun seal-kat () (gcm-kat 0))
+(defun open-kat () (gcm-kat 1))
 
 (defun program ()
   `((equ msr-ghcb #xC0010130)
     (equ req-off #x2000)                  ; in the shared region
     (equ resp-off #x3000)
+    (equ gcm-work gcm-area)               ; scripts/snp-gcm-forms.lisp's
     (code64)
     entry
     (mov-rr rbx rdi)                      ; the hand-off, kept in RBX throughout
@@ -110,49 +115,49 @@
 
     ;; ---------------------------------------------------------------- known answer
     kat
-    (lea rsi (mem rip kat-key))
-    (call aes-expand)
-    (load rax (mem rip kat-seq))
-    (store (mem rip g-seq) rax)
-    (mov-ri eax ,(length *kat-pt*))
-    (store (mem rip g-len) rax)
-    (lea rax (mem rip kat-aad))
-    (store (mem rip g-aad) rax)
-    ;; encrypt: plaintext -> kat-out, GHASH over the output
-    (lea rax (mem rip kat-pt))
-    (store (mem rip g-src) rax)
-    (lea rax (mem rip kat-out))
-    (store (mem rip g-dst) rax)
-    (store (mem rip g-ct) rax)
-    (call gcm)
-    (lea rsi (mem rip kat-out))
+    (call kat-page)
+    ,@(seal-kat)
+    (alu cmp eax 1)
+    (jcc ne kat-bad)
+    (lea rsi (mem rip msg-buf))
+    (lea rdi (mem rip kat-tag))
+    (mov-ri ecx 16)
+    (repe-cmpsb)
+    (jcc ne kat-bad)
+    (lea rsi (mem rip msg-buf))
+    (alu add rsi #x60)
     (lea rdi (mem rip kat-ct))
     (mov-ri ecx ,(length *kat-pt*))
     (repe-cmpsb)
     (jcc ne kat-bad)
-    (lea rsi (mem rip g-tag))
-    (lea rdi (mem rip kat-tag))
-    (mov-ri ecx 16)
-    (repe-cmpsb)
+    ,@(open-kat)
+    (alu cmp eax 1)
     (jcc ne kat-bad)
-    ;; decrypt: ciphertext -> kat-out, GHASH over the input
-    (lea rax (mem rip kat-ct))
-    (store (mem rip g-src) rax)
-    (store (mem rip g-ct) rax)
-    (lea rax (mem rip kat-out))
-    (store (mem rip g-dst) rax)
-    (call gcm)
-    (lea rsi (mem rip kat-out))
+    (lea rsi (mem rip msg-buf))
+    (alu add rsi #x60)
     (lea rdi (mem rip kat-pt))
     (mov-ri ecx ,(length *kat-pt*))
     (repe-cmpsb)
     (jcc ne kat-bad)
-    (lea rsi (mem rip g-tag))
-    (lea rdi (mem rip kat-tag))
-    (mov-ri ecx 16)
-    (repe-cmpsb)
-    (jcc ne kat-bad)
+    ;; one bit of the ciphertext, the AAD or the tag changed: refused
+    ,@(loop for at in '(#x60 #x5F 3)
+            append `((call kat-page)
+                     ,@(seal-kat)
+                     (lea rsi (mem rip msg-buf))
+                     (alu-mi xor 8 (mem rsi ,at) 1)
+                     ,@(open-kat)
+                     (alu-rr test eax eax)
+                     (jcc nz kat-bad)))
     ,@(say 'msg-kat-ok)
+    (ret)
+    kat-page                              ; the vector's message in MSG-BUF, in clear
+    (lea rdi (mem rip msg-buf))
+    (load rax (mem rip kat-seq))
+    (store (mem rdi #x20) rax)
+    (alu add rdi #x30)
+    (lea rsi (mem rip kat-aad))
+    (mov-ri ecx ,(+ 48 (length *kat-pt*)))   ; the AAD and the text, side by side in both
+    (rep-movsb)
     (ret)
     kat-bad
     ,@(say 'msg-kat-bad)
@@ -166,8 +171,6 @@
     (push r14)
     (push r15)
     (load r12 (mem rbx 96))               ; the secrets page
-    (lea rsi (mem r12 #x20))              ; VMPCK0
-    (call aes-expand)
     (load eax (mem r12 #xA0))             ; msg_seqno_0
     (unary inc rax)
     (store (mem rip g-seq) rax)
@@ -179,31 +182,30 @@
     (mov-rr r14 r13)
     (alu add r13 req-off)
     (alu add r14 resp-off)
-    (mov-rr rdi r13)                      ; the request page
+    (lea r15 (mem rip msg-buf))           ; the request, sealed here, then copied to its page
+    (mov-rr rdi r15)
     (mov-ri ecx 4096)
     (alu-rr xor eax eax)
     (rep-stosb)
     (load rax (mem rip g-seq))
-    (store (mem r13 #x20) rax)            ; msg_seqno
-    (store-imm 8 (mem r13 #x30) 1)        ; AES-256-GCM
-    (store-imm 8 (mem r13 #x31) 1)        ; header version
-    (store-imm 16 (mem r13 #x32) 96)      ; header size
-    (store-imm 8 (mem r13 #x34) 5)        ; MSG_REPORT_REQ
-    (store-imm 8 (mem r13 #x35) 1)        ; message version
-    (store-imm 16 (mem r13 #x36) 96)      ; message size
-    (lea rax (mem rip req-pt))
-    (store (mem rip g-src) rax)
-    (lea rax (mem r13 #x60))
-    (store (mem rip g-dst) rax)
-    (store (mem rip g-ct) rax)
-    (mov-ri eax 96)
-    (store (mem rip g-len) rax)
-    (lea rax (mem r13 #x30))
-    (store (mem rip g-aad) rax)
+    (store (mem r15 #x20) rax)            ; msg_seqno
+    (store-imm 8 (mem r15 #x30) 1)        ; AES-256-GCM
+    (store-imm 8 (mem r15 #x31) 1)        ; header version
+    (store-imm 16 (mem r15 #x32) 96)      ; header size
+    (store-imm 8 (mem r15 #x34) 5)        ; MSG_REPORT_REQ
+    (store-imm 8 (mem r15 #x35) 1)        ; message version
+    (store-imm 16 (mem r15 #x36) 96)      ; message size
+    (lea rsi (mem rip req-pt))
+    (lea rdi (mem r15 #x60))
+    (mov-ri ecx 96)
+    (rep-movsb)
+    (alu-rr xor edi edi)
+    (mov-rr rsi r15)
+    (lea rdx (mem r12 #x20))              ; VMPCK0
     (call gcm)
-    (lea rsi (mem rip g-tag))
+    (mov-rr rsi r15)
     (mov-rr rdi r13)
-    (mov-ri ecx 16)
+    (mov-ri ecx 4096)
     (rep-movsb)
     (mov-rr rdi r14)                      ; the response page
     (mov-ri ecx 4096)
@@ -236,10 +238,10 @@
     (jcc nz att-fail)
     ;; the response, into private memory before anything reads it
     (mov-rr rsi r14)
-    (lea rdi (mem rip resp-buf))
+    (lea rdi (mem rip msg-buf))
     (mov-ri ecx 4096)
     (rep-movsb)
-    (lea r15 (mem rip resp-buf))
+    (lea r15 (mem rip msg-buf))
     (load rax (mem r15 #x20))             ; seqno must be the request's + 1
     (load rcx (mem rip g-seq))
     (unary inc rcx)
@@ -249,27 +251,15 @@
     (movzx eax (mem r15 #x34))            ; MSG_REPORT_RSP
     (alu cmp eax 6)
     (jcc ne att-bad-msg)
-    (load eax (mem r15 #x34))
-    (shift shr eax 16)                    ; msg_sz
-    (alu cmp eax 4000)
-    (jcc a att-bad-msg)
-    (store (mem rip g-len) rax)
-    (lea rax (mem r15 #x60))
-    (store (mem rip g-src) rax)
-    (store (mem rip g-ct) rax)
-    (lea rax (mem rip resp-pt))
-    (store (mem rip g-dst) rax)
-    (lea rax (mem r15 #x30))
-    (store (mem rip g-aad) rax)
+    (mov-ri edi 1)
+    (mov-rr rsi r15)
+    (lea rdx (mem r12 #x20))
     (call gcm)
-    (lea rsi (mem rip g-tag))
-    (mov-rr rdi r15)
-    (mov-ri ecx 16)
-    (repe-cmpsb)
-    (jcc ne att-bad-tag)
+    (alu-rr test eax eax)                 ; the size, or the tag
+    (jcc z att-bad-tag)
     (alu-mi add 32 (mem r12 #xA0) 2)      ; the counter, as Linux leaves it
     ,@(say 'msg-status)
-    (lea r15 (mem rip resp-pt))
+    (alu add r15 #x60)
     (load eax (mem r15 0))
     (call puthex64)
     ,@(say 'msg-rsize)
@@ -317,222 +307,7 @@
     (pop r12)
     (ret)
 
-    ;; ---------------------------------------------------------------- AES-256 (AES-NI)
-    ;; aes-expand: RSI = the 32-byte key -> the 15 round keys at rk
-    aes-expand
-    (movdqu xmm1 (mem rsi 0))
-    (movdqu xmm3 (mem rsi 16))
-    (lea rdi (mem rip rk))
-    (movdqu (mem rdi 0) xmm1)
-    (movdqu (mem rdi 16) xmm3)
-    ,@(loop for i from 1 to 7
-            for rcon in '(1 2 4 8 #x10 #x20 #x40)
-            append `((aeskeygenassist xmm2 xmm3 ,rcon)
-                     (call exp-a)
-                     (movdqu (mem rdi ,(* 32 i)) xmm1)
-                     ,@(when (< i 7)
-                         `((aeskeygenassist xmm2 xmm1 0)
-                           (call exp-b)
-                           (movdqu (mem rdi ,(+ 16 (* 32 i))) xmm3)))))
-    (ret)
-    exp-a                                 ; even round key: xmm1 from xmm1 and SubWord/RotWord
-    (pshufd xmm2 xmm2 #xFF)
-    (movdqa xmm4 xmm1)
-    (pslldq xmm4 4)
-    (pxor xmm1 xmm4)
-    (pslldq xmm4 4)
-    (pxor xmm1 xmm4)
-    (pslldq xmm4 4)
-    (pxor xmm1 xmm4)
-    (pxor xmm1 xmm2)
-    (ret)
-    exp-b                                 ; odd round key: xmm3 from xmm3 and SubWord
-    (pshufd xmm2 xmm2 #xAA)
-    (movdqa xmm4 xmm3)
-    (pslldq xmm4 4)
-    (pxor xmm3 xmm4)
-    (pslldq xmm4 4)
-    (pxor xmm3 xmm4)
-    (pslldq xmm4 4)
-    (pxor xmm3 xmm4)
-    (pxor xmm3 xmm2)
-    (ret)
-
-    ;; aes-block: the 16 bytes at RSI encrypted to RDI; clobbers RAX, XMM0
-    aes-block
-    (movdqu xmm0 (mem rsi 0))
-    (lea rax (mem rip rk))
-    (pxor xmm0 (mem rax 0))
-    ,@(loop for i from 1 to 13 collect `(aesenc xmm0 (mem rax ,(* 16 i))))
-    (aesenclast xmm0 (mem rax 224))
-    (movdqu (mem rdi 0) xmm0)
-    (ret)
-
-    ;; ---------------------------------------------------------------- GHASH
-    ;; ghash-block: Y = (Y xor the 16 bytes at RSI) * H.  Y and H are kept as two big-endian
-    ;; 64-bit halves (bit 0 of the block = bit 63 of the high half).  Keeps RSI, RBX, R12-R15.
-    ghash-block
-    (load rax (mem rsi 0))
-    (bswap rax)
-    (alu-mr xor (mem rip y-hi) rax)
-    (load rax (mem rsi 8))
-    (bswap rax)
-    (alu-mr xor (mem rip y-lo) rax)
-    (push r12)
-    (alu-rr xor r8 r8)                    ; Z
-    (alu-rr xor r9 r9)
-    (load r10 (mem rip h-hi))             ; V
-    (load r11 (mem rip h-lo))
-    (mov-ri r12 #xE100000000000000)       ; R
-    (load rdx (mem rip y-hi))
-    (call gf-word)
-    (load rdx (mem rip y-lo))
-    (call gf-word)
-    (store (mem rip y-hi) r8)
-    (store (mem rip y-lo) r9)
-    (pop r12)
-    (ret)
-    gf-word                               ; the 64 bits of RDX, most significant first
-    (mov-ri ecx 64)
-    gw-loop
-    (alu-rr test rdx rdx)
-    (jcc ns gw-skip)
-    (alu-rr xor r8 r10)                   ; bit set: Z ^= V
-    (alu-rr xor r9 r11)
-    gw-skip
-    (mov-rr rax r11)                      ; V = V >> 1, ^ R if a bit fell off
-    (alu and eax 1)
-    (unary neg rax)
-    (alu-rr and rax r12)
-    (mov-rr rdi r10)
-    (shift shl rdi 63)
-    (shift shr r11 1)
-    (alu-rr or r11 rdi)
-    (shift shr r10 1)
-    (alu-rr xor r10 rax)
-    (shift shl rdx 1)
-    (unary dec ecx)
-    (jcc nz gw-loop)
-    (ret)
-
-    ;; ghash-buf: GHASH the R14 bytes at RSI, the last block zero-padded
-    ghash-buf
-    (alu cmp r14 16)
-    (jcc b gb-tail)
-    (call ghash-block)
-    (alu add rsi 16)
-    (alu sub r14 16)
-    (jmp ghash-buf)
-    gb-tail
-    (alu-rr test r14 r14)
-    (jcc z gb-done)
-    (lea rdi (mem rip blk))
-    (store-imm 64 (mem rdi 0) 0)
-    (store-imm 64 (mem rdi 8) 0)
-    (mov-rr rcx r14)
-    (rep-movsb)
-    (lea rsi (mem rip blk))
-    (call ghash-block)
-    gb-done
-    (ret)
-
-    ;; ---------------------------------------------------------------- AES-256-GCM
-    ;; gcm: g-len bytes from g-src to g-dst in counter mode (from counter 2), GHASH over the
-    ;; 48 bytes of AAD at g-aad and the g-len bytes of ciphertext at g-ct (g-dst to encrypt,
-    ;; g-src to decrypt); the tag to g-tag.  IV = g-seq (u64 LE) then 4 zero bytes; the round
-    ;; keys must be in rk.  Keeps RBX and R12-R15.
-    gcm
-    (push r12)
-    (push r13)
-    (push r14)
-    (push r15)
-    (lea rdi (mem rip blk))               ; H = E(K, 0)
-    (store-imm 64 (mem rdi 0) 0)
-    (store-imm 64 (mem rdi 8) 0)
-    (lea rsi (mem rip blk))
-    (lea rdi (mem rip ks))
-    (call aes-block)
-    (load rax (mem rip ks))
-    (bswap rax)
-    (store (mem rip h-hi) rax)
-    (lea rsi (mem rip ks))
-    (load rax (mem rsi 8))
-    (bswap rax)
-    (store (mem rip h-lo) rax)
-    (lea rdi (mem rip y-hi))              ; Y = 0
-    (store-imm 64 (mem rdi 0) 0)
-    (store-imm 64 (mem rdi 8) 0)
-    (lea rdi (mem rip cb))                ; the counter block: IV, then the counter
-    (load rax (mem rip g-seq))
-    (store (mem rdi 0) rax)
-    (store-imm 32 (mem rdi 8) 0)
-    (load r12 (mem rip g-src))
-    (load r13 (mem rip g-dst))
-    (load r14 (mem rip g-len))
-    (mov-ri r15d 2)
-    ctr-loop
-    (alu-rr test r14 r14)
-    (jcc z ctr-done)
-    (mov-rr eax r15d)
-    (bswap eax)
-    (lea rdi (mem rip cb))
-    (store (mem rdi 12) eax)
-    (lea rsi (mem rip cb))
-    (lea rdi (mem rip ks))
-    (call aes-block)
-    (mov-ri ecx 16)
-    (alu cmp r14 16)
-    (jcc ae ctr-full)
-    (mov-rr ecx r14d)
-    ctr-full
-    (lea rsi (mem rip ks))
-    (alu-rr xor edx edx)
-    ctr-byte
-    (movzx eax (mem r12 0 rdx 1))
-    (alu-rm xor al (mem rsi 0 rdx 1))
-    (store (mem r13 0 rdx 1) al)
-    (unary inc edx)
-    (alu-rr cmp edx ecx)
-    (jcc ne ctr-byte)
-    (alu-rr add r12 rcx)
-    (alu-rr add r13 rcx)
-    (alu-rr sub r14 rcx)
-    (unary inc r15d)
-    (jmp ctr-loop)
-    ctr-done
-    (load rsi (mem rip g-aad))
-    (mov-ri r14d 48)
-    (call ghash-buf)
-    (load rsi (mem rip g-ct))
-    (load r14 (mem rip g-len))
-    (call ghash-buf)
-    (lea rdi (mem rip blk))               ; len(A) || len(C), in bits, big-endian
-    (mov-ri eax ,(* 48 8))
-    (bswap rax)
-    (store (mem rdi 0) rax)
-    (load rax (mem rip g-len))
-    (shift shl rax 3)
-    (bswap rax)
-    (store (mem rdi 8) rax)
-    (lea rsi (mem rip blk))
-    (call ghash-block)
-    (lea rdi (mem rip cb))                ; tag = E(K, J0) ^ Y
-    (store-imm 32 (mem rdi 12) #x01000000)
-    (lea rsi (mem rip cb))
-    (lea rdi (mem rip g-tag))
-    (call aes-block)
-    (lea rdi (mem rip g-tag))
-    (load rax (mem rip y-hi))
-    (bswap rax)
-    (alu-mr xor (mem rdi 0) rax)
-    (load rax (mem rip y-lo))
-    (bswap rax)
-    (alu-mr xor (mem rdi 8) rax)
-    (pop r15)
-    (pop r14)
-    (pop r13)
-    (pop r12)
-    (ret)
+    ,@(snp-gcm-forms:forms)
 
     ;; ---------------------------------------------------------------- output
     ;; putc: AL to COM1; keeps every register but RAX
@@ -639,24 +414,17 @@
     msg-fail  (db "payload: SNP_GUEST_REQUEST failed" 13 10 0)
     msg-done  (db "payload: done" 13 10 0)
     kat-key   (db ,@(loop for i below 32 collect i))
-    kat-aad   (db ,@(loop for i from #x40 below #x70 collect i))
+    kat-aad   (db ,@(loop for i from #x40 below #x70
+                          collect (case i (#x46 (length *kat-pt*)) (#x47 0) (t i))))   ; +6: the size
     kat-pt    (db ,*kat-pt*)
     kat-ct    (db ,@*kat-ct*)
     kat-tag   (db ,@*kat-tag*)
-    kat-out   (space 48)
     ;; MSG_REPORT_REQ: user_data[64] (bound into the report as REPORT_DATA), vmpl 0, 28 zeros
     req-pt    (db ,*user-data*)
     (space ,(- 96 (length *user-data*)))
     (align 8)
     kat-seq   (dq #x0102030405060708)
-    g-seq (dq 0) g-src (dq 0) g-dst (dq 0) g-ct (dq 0) g-len (dq 0) g-aad (dq 0)
-    h-hi (dq 0) h-lo (dq 0)
-    y-hi (dq 0) y-lo (dq 0)
+    g-seq (dq 0)
     (align 16)
-    rk        (space 240)                 ; AESENC's memory operand: 16-byte aligned
-    cb        (space 16)
-    ks        (space 16)
-    blk       (space 16)
-    g-tag     (space 16)
-    resp-pt   (space 4096)
-    resp-buf  (space 4096)))
+    gcm-area  (space 512)
+    msg-buf   (space 4096)))

@@ -16,7 +16,7 @@ of the archive hashes to H.  So H names exactly what was built, and a report say
 
 What is in it:
   NAME/...             each repo's tracked regular files at COMMIT, less the top directories
-                       no build reads (EXCLUDE_TOP, as scripts/make-builder-input.py always did;
+                       no build reads (EXCLUDE_TOP;
                        KEEP_ALSO keeps the one file a build loads from scripts/)
   build/repos.txt      "NAME COMMIT" per repo
   build/recipe.sexp    DATA, read with *READ-EVAL* NIL:

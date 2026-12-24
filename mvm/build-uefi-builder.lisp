@@ -12,22 +12,23 @@
 ;;;;     fw_cfg and checks against its own report's HOST_DATA.  No file system is read at all;
 ;;;;   - at boot, instead of the REPL, the attested round (lib/bare-build-host.lisp's head):
 ;;;;     check the archive, build one target of its recipe, write the manifest, ask for the SNP
-;;;;     report, and serve the results over HTTP.
+;;;;     report, and leave the results in memory it shares with the host.
 ;;;;
 ;;;; LONG-LIVED: nothing here names a release.  One builder, one ROM and one launch measurement
 ;;;; build every release whose scripts run on this image's Lisp (docs/attested-release.md).
 ;;;;
-;;;; Memory: a fixed layout for a 2.6 GB guest (build-cl-repl-common *X64-BUILDER-HEAP-P*):
-;;;; two ~1112 MB semispaces, JIT arena and stack below the heap, the archive above it.  It needs
-;;;; RAM to 0xA8000000, so QEMU -m 2688; OUT.layout says so (:RAM-END), and the scripts read it.
+;;;; Memory: a fixed layout for a 2.7 GB guest (build-cl-repl-common *X64-BUILDER-HEAP-P*):
+;;;; two ~1112 MB semispaces, JIT arena and stack below the heap, the archive and the results region
+;;;; above it.  It needs RAM to 0xAF000000, so QEMU -m 2800; OUT.layout says so (:RAM-END), and the scripts read it.
 ;;;;
 ;;;;   sbcl --dynamic-space-size 16384 --script mvm/build-uefi-builder.lisp
 ;;;;   MODUS_CL_REPL_OUT  output path (default /tmp/modus-uefi-builder.efi)
 ;;;; Then scripts/make-attested-builder.sh (blob, ROM, measurement) and
 ;;;; scripts/stage0-attested-build.sh (one target's round under stage 0 on a local SNP host).
 ;;;; The PE file is a container: scripts/snp-stage0-blob.py cuts the kernel out of it, and
-;;;; stage 0, not UEFI, starts the builder.  (Booted from UEFI it is a plain, non-SNP boot with
-;;;; no inputs; the OVMF measured-boot route ended after a0e9422f, docs/attested-release.md.)
+;;;; stage 0, not UEFI, starts the builder, through the entry shim whose IDT and I/O routine this
+;;;; kernel uses: UEFI cannot boot it.  (The OVMF measured-boot route ended after a0e9422f,
+;;;; docs/attested-release.md.)
 
 (defvar *cl-repl-platform* :x64)
 (defvar *cl-repl-uefi-p* t)
@@ -45,11 +46,9 @@
     (funcall (find-symbol "SETENV" "SB-POSIX") name value 1)))
 ;; An SEV-SNP guest image (build-uefi-cl-repl sets SNP mode for the builder; it runs on a
 ;; plain machine too: the shim finds no SNP and the image says "no-snp" where it would ask for
-;; a report), with the NIC drivers in but not started at boot: lib/bare-build-host.lisp brings
-;; the network up after the build, with the address the host names, and serves the results.
-(%builder-setenv-default "MODUS_NET_BUILD" "1")
-(%builder-setenv-default "MODUS_NET_NOAUTO" "1")
-(%builder-setenv-default "MODUS_NET_NOFETCH" "1")
+;; a report).  No NIC driver, no TCP: what the host gets it reads from the guest's shared memory.
+(when (equal (sb-ext:posix-getenv "MODUS_NET_BUILD") "1")
+  (error "build-uefi-builder: the attested builder has no network; unset MODUS_NET_BUILD"))
 ;; the RAM file system and the round, baked (build-cli-common %EXTRA-SOURCE-TEXT): this file's
 ;; lib/bare-build-host.lisp, then %AB-BAKED-FILES -- natrium's hash sources as strings, which
 ;; the image LOADs from /image/ before it hashes its inputs.  natrium: MODUS_NATRIUM, else a
@@ -84,14 +83,7 @@
           (when (or (char= c #\\) (char= c #\")) (write-char #\\ o))
           (write-char c o))
         (format o "\")~%")))
-    (format o "))~%")
-    ;; MODUS_AB_FALLBACK_NET (a baked address the image came up on before it had read its
-    ;; inputs) is GONE: the network comes up only after the report.  Refuse it loudly rather
-    ;; than build an image that ignores it.
-    (let ((fb (sb-ext:posix-getenv "MODUS_AB_FALLBACK_NET")))
-      (when (and fb (plusp (length fb)))
-        (error "build-uefi-builder: MODUS_AB_FALLBACK_NET is no longer supported (the image ~
-                brings its network up only after the SNP report)"))))
+    (format o "))~%"))
   (format t "~&;; BUILDER: natrium from ~A, extra source ~A~%" nat gen)
   (funcall (find-symbol "SETENV" "SB-POSIX") "MODUS_EXTRA_SOURCE" rel 1))
 (load (merge-pathnames "build-uefi-cl-repl.lisp"
@@ -114,15 +106,19 @@
                     :inputs-cap modus.mvm::*uefi-inputs-cap* ; and the scripts only report them
                     :stack-top modus.mvm::*x64-stack-top-override*
                     :heap-end modus.mvm::*x64-heap-end-override*
+                    :results-base cl-user::*x64-builder-results-base*   ; shared: the results
+                    :results-size (- cl-user::*x64-builder-ram-end* cl-user::*x64-builder-results-base*)
                     :ram-end cl-user::*x64-builder-ram-end*  ; the RAM the layout is drawn for
                     :snp-shared-base modus.mvm::*snp-shared-base*
                     :snp-shared-size modus.mvm::+snp-shared-size+
                     :page-tables modus.mvm::+x64-page-tables-addr+
                     :idt modus.mvm::+snp-idt-addr+
-                    :idtr modus.mvm::+snp-idtr-addr+
-                    :vc-handler modus.mvm::+snp-vc-addr+
-                    :vmgexit-routine modus.mvm::+snp-vmgexit-addr+
+                    :resident modus.mvm::+snp-resident-addr+
+                    :stop-stack-page modus.mvm::+snp-stop-stack-page+
                     :snp-status modus.mvm::+snp-status-base+
                     :secrets-copy modus.mvm::+snp-secrets-copy-addr+
+                    :cpuid-copy modus.mvm::+snp-cpuid-copy-addr+
+                    :gcm-code modus.mvm::+snp-gcm-code+
+                    :gcm-work modus.mvm::+snp-gcm-work+
                     :memmap modus.mvm::*uefi-memmap-save-at*))))
   (format t "~&;; BUILDER: layout for the stage-0 shim in ~A.layout~%" out))

@@ -3846,6 +3846,14 @@
   (if (zerop (handler-case (modus.net:nic-probe) (t (c) 0)))
       (progn (write-string-serial \"NET-PIPELINE-ABORT\") (write-char-serial 10) nil)
       (let ((state (e1000-state-base)))
+        ;; No cable (a laptop booted from its own disk): asking for an address now would only
+        ;; time out into the fixed one below.  On a thread of its own, wait for the cable, then
+        ;; start the chip again so it takes the duplex the two ends agreed on.
+        (when (and (= (mem-ref #x07240FF0 :u32) 1) (not (modus.net.sungem::gem-link-p)))
+          (write-string-serial \"NET: no cable\") (write-char-serial 10)
+          (loop until (modus.net.sungem::gem-link-p) do (%co-wait :wake 0 0 (%co-deadline 500)))
+          (write-string-serial \"NET: cable in\") (write-char-serial 10)
+          (handler-case (modus.net:nic-probe) (t (c) 0)))
         (dotimes (attempt 4)
           (when (zerop (mem-ref (+ state #x18) :u8))
             (handler-case (dhcp-client) (t (c) nil))))

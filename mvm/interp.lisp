@@ -1487,6 +1487,14 @@
             v)
           (%mvm-wrap-escaping v bc ftab rt lam-offsets))))
 
+(defun %mvm-wrap-stored-list (v bc ftab rt lam-offsets)
+  "V as a store into a cons leaves it.  The cons may be anyone's -- a special's value cell is
+   one, and an inline binding is a SET-CDR of it -- so a list's closures become functions first,
+   as an argument list's do.  Only the first few conses: a loop that links lists stores one at
+   every step.  A bare closure is left alone; it may be going into the box of a captured
+   variable, which this module calls directly."
+  (if (consp v) (%mvm-wrap-escaping-deep v bc ftab rt lam-offsets 8) v))
+
 (defun %mvm-collect-call-args (state regs nargs bc ftab rt lam-offsets &optional no-wrap)
   "Collect the NARGS arguments for a native bridge call, in order
    (arg0 arg1 … arg{nargs-1}), wrapping any escaping mvm-eval lambda value.
@@ -3235,7 +3243,8 @@
                (let ((cell (svref regs vd)))
                  (unless (consp cell)
                    (error 'mvm-type-error :operation "SETCAR" :expected "cons" :got cell))
-                 (rplaca cell (svref regs vs)))
+                 (rplaca cell (%mvm-wrap-stored-list (svref regs vs) bc ftab runtime-table
+                                                     lambda-offsets)))
                (setf pc npc2))))
 
           (#.+op-setcdr+
@@ -3244,7 +3253,8 @@
                (let ((cell (svref regs vd)))
                  (unless (consp cell)
                    (error 'mvm-type-error :operation "SETCDR" :expected "cons" :got cell))
-                 (rplacd cell (svref regs vs)))
+                 (rplacd cell (%mvm-wrap-stored-list (svref regs vs) bc ftab runtime-table
+                                                     lambda-offsets)))
                (setf pc npc2))))
 
           (#.+op-consp+

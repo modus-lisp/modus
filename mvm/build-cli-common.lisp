@@ -1607,6 +1607,11 @@
     ;; because the bare-metal Pi image is its whole point (docs/save-and-die.md);
     ;; the arch slots supply the I/O seams (a file on Linux, a RAM range there).
     (mvm-text "lib/save-image.lisp")
+    ;; Hosted i386, ppc32 and riscv64 exited with an empty file.  (Their bare boards may
+    ;; have a core of their own: ppcmac does.)
+    (if (and (member *cli-arch* '(:i386 :ppc32 :riscv64)) (not *cli-bare-metal*))
+        (format nil "~%(defun %core-supported-p () nil)~%")
+        "")
     ;; A core holds raw addresses into THIS binary's text (function entries,
     ;; JIT call targets), so it may only restore under the binary that wrote
     ;; it.  A fresh id per build, checked by %RESTORE-IMAGE.

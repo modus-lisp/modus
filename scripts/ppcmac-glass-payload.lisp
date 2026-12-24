@@ -1,6 +1,6 @@
 ;;;; ppcmac-glass-payload.lisp -- the boot payload list that runs glass.wm on a PowerPC Mac.
 ;;;;
-;;;;   sbcl --script scripts/ppcmac-glass-payload.lisp OUT.list [--gateway]
+;;;;   sbcl --script scripts/ppcmac-glass-payload.lisp OUT.list [--gateway [--peas DIR]]
 ;;;;   sbcl --script scripts/ppcmac-disk.lisp IMAGE.elf DISK --payload OUT.list
 ;;;;
 ;;;; OUT.list is scripts/ppcmac-disk.lisp's --payload list (NAME<tab>PATH a line):
@@ -16,6 +16,12 @@
 ;;;; --gateway adds the nostr/WebRTC gateway (scripts/ppcmac/ppcmac-gateway.lisp) and what it stands
 ;;;; on: natrium, seal, cl-nostr, webrtc-data, glass-webrtc, fs-fat for the MODUS partition, lib/pea.lisp for its /PEAS; a CA bundle ($CA_BUNDLE, else
 ;;;; this machine's) and the browser client ($KILN_PAYLOAD, else ~/.kiln/payload.js, and its .gz).
+;;;;
+;;;; --peas DIR (with --gateway) takes the libraries from DIR instead, as `kiln peas' wrote them there:
+;;;;   kiln peas --kinds=i386 --out=DIR glass/wm-core glass/desk-apps glass/term glass/repl \
+;;;;     glass-webrtc/nostr-lean fs-fat
+;;;; DIR/peas.set has their order; scripts/ppcmac/ppcmac-peas.lisp installs them.  They replay bytecode
+;;;; instead of compiling, and an app's pea on the data volume finds its libraries installed.
 
 (load (merge-pathnames "mac68k-tools.lisp" *load-truename*))
 (defpackage #:ppcmac-glass-payload (:use #:cl #:mac68k-tools))
@@ -275,15 +281,34 @@
     (unless (and p (probe-file p)) (error "--gateway: no ~A (~A names one)" p var))
     (namestring (truename p))))
 
-(let* ((args (argv)) (out (first args)) (gateway (member "--gateway" args :test #'string=)) (n 0))
+(defun peas-in-order (dir)
+  "DIR's peas, (NAME.pea . PATH), in DIR/peas.set's order: each after all it depends on."
+  (let ((set (with-open-file (s (concatenate 'string (string-right-trim "/" dir) "/peas.set"))
+               (let ((*package* (find-package "KEYWORD")) (*read-eval* nil)) (read s)))))
+    (mapcar (lambda (m)
+              (let ((file (concatenate 'string (getf m :name) ".pea")))
+                (cons file (namestring (truename (concatenate 'string (string-right-trim "/" dir) "/" file))))))
+            (getf set :peas))))
+
+(let* ((args (argv)) (out (first args)) (gateway (member "--gateway" args :test #'string=)) (n 0)
+       (peas (second (member "--peas" args :test #'string=))))
+  (when (and peas (not gateway)) (error "--peas goes with --gateway"))
   (with-open-file (o out :direction :output :if-exists :supersede)
     (labels ((entry (name path) (incf n) (format o "~A~C~A~%" name #\Tab path))
              (mine (f) (entry f (namestring (merge-pathnames (concatenate 'string "ppcmac/" f) *scripts*)))))
       (when gateway (mine "ppcmac-features.lisp"))
-      (dolist (f *files*)
-        (entry f (repo-path f))
-        (when gateway
-          (dolist (g (rest (assoc f *gateway-files* :test #'string=))) (entry g (repo-path g)))))
+      (when peas
+        (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp"))
+        (loop for (name . path) in (peas-in-order peas) do (entry name path))
+        (mine "ppcmac-peas.lisp"))
+      (flet ((library (f)
+               ;; vessel's files are the board's, in no pea (but its BORDEAUX-THREADS)
+               (unless (and peas (or (not (eql 0 (search "vessel/" f))) (string= f "vessel/src/zero-bt.lisp")))
+                 (entry f (repo-path f)))))
+        (dolist (f *files*)
+          (library f)
+          (when gateway
+            (dolist (g (rest (assoc f *gateway-files* :test #'string=))) (library g)))))
       (when gateway
         ;; the roots TLS trusts, and the page's client (kiln's built one: glass-webrtc tools/mksplit.lisp)
         (entry "ca-bundle.pem" (env-file "CA_BUNDLE" "/etc/ssl/certs/ca-certificates.crt"))
@@ -301,7 +326,7 @@
         (mine "ppcmac-ata.lisp") (mine "ppcmac-ata-write.lisp") (mine "ppcmac-t4.lisp")
         (dolist (f '("vessel/src/t420-data.lisp" "vessel/src/t420-remote.lisp" "vessel/src/pc-files.lisp"))
           (entry f (repo-path f)))
-        (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp"))
+        (unless peas (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp")))
         (mine "ppcmac-volume.lisp")
         (entry "vessel/src/t420-gateway.lisp" (repo-path "vessel/src/t420-gateway.lisp"))
         (mine "ppcmac-gateway.lisp"))

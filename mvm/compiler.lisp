@@ -887,6 +887,9 @@
 (defvar *current-function-name* nil
   "Name of the function currently being compiled")
 
+(defvar *current-function-key* nil
+  "*CURRENT-FUNCTION-NAME*'s function-table key (%RT-FN-NAME: PKG::NAME for a
+   library's symbol), for %E2-FN-IN-MODULE-P.")
 (defvar *e2-module-defuns* nil
   "mvm-eval (in-image runtime compile) ONLY — task #244.  The names (strings,
    keyed by %rt-fn-name exactly like FUNCTION-INFO-NAME) of every top-level
@@ -26036,12 +26039,12 @@
                      ;; ("The function NIL is undefined") on every turn of its loop;
                      ;; signalled, cortez's resolver pulls READ and runs it again.
                      (and (not (fboundp name))
-                          (not (%e2-fn-in-module-p resolved-name)))
+                          (not (%e2-fn-in-module-p resolved-name fn-name)))
                      ;; A closure stored with (SETF FDEFINITION): read the
                      ;; cell so #'NAME is EQ to it (see %E2-NAME-SET-FUNCTION-P).
                      (and (fboundp (quote %e2-name-set-function-p))
                           (%e2-name-set-function-p fn-name)
-                          (not (%e2-fn-in-module-p resolved-name)))
+                          (not (%e2-fn-in-module-p resolved-name fn-name)))
                      ;; An INTERPRETED runtime DEFUN (its trampoline, not native
                      ;; code): the baked load is a late-binding thunk that
                      ;; resolves NAME at every CALL, so a #'NAME kept across a
@@ -26052,7 +26055,7 @@
                      ;; F's definition when the form is EVALUATED.
                      (and (fboundp (quote %e2-name-interpreted-p))
                           (%e2-name-interpreted-p name)
-                          (not (%e2-fn-in-module-p resolved-name)))))
+                          (not (%e2-fn-in-module-p resolved-name fn-name)))))
             (if (fboundp name)
                 ;; The definition as of NOW, by the name's own pair in the function
                 ;; table, which this site's cell (PAIR . NAME) keeps once asked
@@ -26086,7 +26089,7 @@
                   (emit-ir-label done)))
             (if (and *mvm-eval-runtime-p*
                      (symbolp name)
-                     (%e2-fn-in-module-p resolved-name))
+                     (%e2-fn-in-module-p resolved-name fn-name))
                 (compile-make-closure (list 'function resolved-name) 'nil env dest)
                 (emit-ir :li-func dest resolved-name))))))
 
@@ -26149,7 +26152,7 @@
    stub is registered (%register-gf-fn) -- with a BOUNDP-guarded setq, so an
    image whose defvars have not run is simply un-memoized rather than wrong.")
 
-(defun %e2-fn-in-module-p (name)
+(defun %e2-fn-in-module-p (name &optional fn-key)
   "mvm-eval ONLY (see compile-function-ref): true if NAME (a string) names a
    function already compiled into the CURRENT mvm-eval module — i.e. registered
    in the per-call *function-table* — OR the function whose body is being
@@ -26166,10 +26169,21 @@
   ;; both BARE.  Compare against the qualified key AND its bare form so the
   ;; self-reference and in-module cases keep matching — missing them would
   ;; reinstate the raw-offset escape this predicate exists to prevent.
-  (let ((bare (or (%fn-key-unqualify name) name)))
-    (if (and *current-function-name*
-             (or (string= (string *current-function-name*) name)
-                 (string= (string *current-function-name*) bare)))
+  ;;
+  ;; NOT WHEN FN-KEY, THE NAME'S OWN KEY (%RT-FN-NAME), IS QUALIFIED: then the
+  ;; module's own functions are registered qualified too, and a bare match is
+  ;; ANOTHER package's function of that name.  (defun t420-gateway::%call
+  ;; (&rest a) (apply #'zero-gateway::%call a)) took #'zero-gateway::%call for
+  ;; itself and wrapped that package's function object as if it were a code
+  ;; address: a jump into the heap (the PowerPC Mac's desk, 2026-12-24).
+  (let ((bare (if (and (stringp fn-key) (%fn-key-unqualify fn-key))
+                  name
+                  (or (%fn-key-unqualify name) name))))
+    (if (or (and *current-function-name*
+                 (or (string= (string *current-function-name*) name)
+                     (string= (string *current-function-name*) bare)))
+            (and (stringp *current-function-key*)
+                 (string= *current-function-key* name)))
         t
         (let ((found nil))
           (dolist (info *function-table* found)
@@ -38440,6 +38454,7 @@
          (*deferred-tails* nil)
          (*current-function-name* (if (symbolp name) (symbol-name name)
                                       (string name)))
+         (*current-function-key* (and *mvm-eval-runtime-p* (symbolp name) (%rt-fn-name name)))
          (*temp-reg-counter* 0)
          (*fp-reg-counter* 0)
          (*fp-spill-live* nil)            ; this function's FP locals only (see FP LOCALS ACROSS CALLS)

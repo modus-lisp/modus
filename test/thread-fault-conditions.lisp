@@ -24,7 +24,8 @@
       (progn (setq *tf-fail* (+ *tf-fail* 1))
              (format t "  FAIL ~A: got ~S want ~S~%" name got want))))
 
-(%sb-threads-up)
+;; a first thread: installs the sb-thread surface and readies the process for others
+(sb-thread:join-thread (sb-thread:make-thread (lambda () nil)))
 (defvar *shared* (list 0))
 
 (defun worker-body ()

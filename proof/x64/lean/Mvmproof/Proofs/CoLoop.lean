@@ -24,7 +24,7 @@ def keys : List UInt64 := kh :: kf :: saves.map (·.key)
 
 theorem ch_saves : saveCh 1021 116 saves 6846 = true := by decide +kernel
 theorem ch_binds : bindCh 6849 binds 13770 = true := by decide +kernel
-theorem ch_unbinds : bindCh 14874 unbinds 22187 = true := by decide +kernel
+theorem ch_unbinds : bindCh 14571 unbinds 21884 = true := by decide +kernel
 theorem k_binds : ∀ r ∈ binds, r.key ∈ keys := by decide +kernel
 theorem k_unbinds : unbinds.map (·.key) = (binds.map (·.key)).reverse := by decide +kernel
 theorem k_saves : ∀ r ∈ saves, r.key ∈ keys := fun _ h => List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_map_of_mem h))
@@ -117,7 +117,7 @@ theorem bind_all (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hr : Holds 
 theorem unbind_all (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hr : Holds F rowsP) (hb : BFns P) (hz : 8000 ≤ z) {A : Act} {K : Nat → Bool} {sg : Nat → UInt64}
     (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk keys c A.s.mem (unbinds.map (·.key))) (h : Fr A K 172 6 sg va vl) (hs : Nils sg) :
     ∃ A' K', Fr A' K' 172 6 sg va vl ∧ Same A A' ∧ Bind.Stk keys c A'.s.mem [] ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
-      ∀ R, Runs E P gc coEntry 22187 z A' K' R → Runs E P gc coEntry 14874 z A K R := by
+      ∀ R, Runs E P gc coEntry 21884 z A' K' R → Runs E P gc coEntry 14571 z A K R := by
   have mk : ∀ r ∈ unbinds, r.key ∈ keys := fun r hm => by
     have : r.key ∈ unbinds.map (·.key) := List.mem_map_of_mem hm
     rw [k_unbinds, List.mem_reverse] at this

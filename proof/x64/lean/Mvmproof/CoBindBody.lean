@@ -160,7 +160,7 @@ def gvSaveFillF : Fn := ⟨8, [
     .br .beq 193, .tls (.setMv 1), .fr (.pop 0), .tls (.setNargs 2), .call 3585, .op (.mov 4 16), .fr (.pop 5), .tls (.setMv 1), .op (.mov 16 4),
     .skip false, .skip false, .skip true, .ret, .fr (.slotRef 0 0), .tls (.setNargs 1), .call 294, .skip false, .skip true, .ret, .fr (.slotRef 0 0),
     .tls (.setNargs 1), .call 294, .skip true, .ret, .op (.mov 0 5), .op (.mov 1 6), .tls (.setNargs 2), .call 2979, .op (.mov 5 16), .br .br 114,
-    .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090), .tls (.setNargs 3), .call 9300, .op (.mov 1 16), .fr (.pop 5),
+    .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090), .tls (.setNargs 3), .call 9322, .op (.mov 1 16), .fr (.pop 5),
     .br .br 165]⟩
 
 /-- `%GV-SAVE` -/
@@ -179,8 +179,8 @@ def gvSaveF : Fn := ⟨8, [
     .tls (.setMv 1), .fr (.pop 0), .tls (.setNargs 2), .call 3585, .op (.mov 4 16), .fr (.pop 5), .tls (.setMv 1), .op (.mov 16 4), .skip false,
     .skip false, .br .br 103, .op (.li 0 391864682), .op (.sar 16 0 1), .skip false, .br .br 103, .fr (.slotRef 16 1), .op (.shr 16 16 1),
     .op (.load 16 16 3), .skip false, .skip true, .ret, .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090), .tls (.setNargs 3),
-    .call 9300, .op (.mov 1 16), .fr (.pop 5), .br .br 35, .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090),
-    .tls (.setNargs 3), .call 9300, .op (.mov 1 16), .fr (.pop 5), .br .br 86]⟩
+    .call 9322, .op (.mov 1 16), .fr (.pop 5), .br .br 35, .fr (.push 5), .op (.li 0 0), .op (.li 1 501257098), .op (.li 2 188207090),
+    .tls (.setNargs 3), .call 9322, .op (.mov 1 16), .fr (.pop 5), .br .br 86]⟩
 
 /-- `%DYNB-BBLK` -/
 def bblk : Nat := 259

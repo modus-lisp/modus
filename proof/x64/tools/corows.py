@@ -3,8 +3,8 @@ The rows of %CO-ENTRY's bindings: the 56 specials of %WITH-COMPUTATION-STATE sav
 of its three stretches, a branch's other target, the slots, the key, the place in the globals cache.  Nothing rests on this file being right: `imgcheck` compares the stretches
 made of the rows with the image's."""
 import re, subprocess, sys
-SAVE, BIND, UNBIND = (1021, 6846), (6849, 13770), (14874, 22187)
-out = subprocess.run([sys.executable, __file__.replace('corows', 'fnlit'), sys.argv[1], '@X', '%CO-ENTRY=x:0-30333'], capture_output=True, text=True, check=True).stdout
+SAVE, BIND, UNBIND = (1021, 6846), (6849, 13770), (14571, 21884)
+out = subprocess.run([sys.executable, __file__.replace('corows', 'fnlit'), sys.argv[1], '@X', '%CO-ENTRY=x:0-30030'], capture_output=True, text=True, check=True).stdout
 ins = [x.strip() for x in re.findall(r'\.(?:[^,\[\]]|\[[^\]]*\])+(?=[,\]])', out[out.index('def xP'):out.index('/-- All')])]
 ins = ['.' + x.lstrip('.') for x in ins]
 def nums(i): return [int(x) for x in re.findall(r'\d+', ins[i])]

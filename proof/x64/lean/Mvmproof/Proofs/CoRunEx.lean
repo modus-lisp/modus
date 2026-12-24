@@ -4,7 +4,7 @@ import Mvmproof.Proofs.CoMidEx
 # Two computations that switch, with the real code
 
 Main calls the real `coroutine-transfer` with the coroutine and a value, and returns what comes back.  The coroutine starts in `%co-entry`: its real instructions at their places,
-the 56 saves, bindings and unbindings among them; only for the user's function with `progv` and `handler-case` around it (13770 to 14854) there is a branch, so it returns NIL.
+the 56 saves, bindings and unbindings among them; only for the user's function with `progv` and `handler-case` around it (13770 to 14551) there is a branch, so it returns NIL.
 `ex_weave`: from the memory of `CoEx.lean`, that is a `Weave`; so all the conditions can be met at once, those of `start_keeps` and `mid_ok` with them.
 -/
 namespace Mvmproof.Co.Ex
@@ -15,8 +15,8 @@ def mainF : Fn := ⟨0, [.op (.li 0 2), .op (.li 1 84), .tls (.setNargs 2), .cal
 def begL : List Ins := match coEntryP with | (_, l) :: _ => l | _ => []
 def endL : List Ins := match coEntryP with | [_, (_, l)] => l | _ => []
 /-- What of `%co-entry` is followed, in order, and the branch. -/
-def exP : List (Nat × List Ins) := (0, begL) :: (Mid.headP ++ (saves.flatMap saveP ++ (Mid.armP ++ (binds.flatMap (bindP dynbindC) ++ ((13770, [.br .br 14855]) :: (Mid.outP ++
-  (unbinds.flatMap (bindP dynunbindC) ++ (Mid.mvsP ++ (Mid.fnsP ++ [(30235, endL)])))))))))
+def exP : List (Nat × List Ins) := (0, begL) :: (Mid.headP ++ (saves.flatMap saveP ++ (Mid.armP ++ (binds.flatMap (bindP dynbindC) ++ ((13770, [.br .br 14552]) :: (Mid.outP ++
+  (unbinds.flatMap (bindP dynunbindC) ++ (Mid.mvsP ++ (Mid.fnsP ++ [(29932, endL)])))))))))
 /-- The stretches `l` at their places from `p` on, `skip`s between. -/
 def fill : Nat → List (Nat × List Ins) → List Ins
   | _, [] => []
@@ -44,7 +44,7 @@ theorem coF_holds : Holds coF exP := fun q hq k i hk => (fill_at ex_srt q hq k i
 theorem coF_is : EntryFn coF where
   n := rfl
   at_ := Holds.at_ (l := coEntryP) (coF_holds.sub fun q hq => by
-    have e : coEntryP = [(0, begL), (30235, endL)] := rfl
+    have e : coEntryP = [(0, begL), (29932, endL)] := rfl
     rw [e] at hq
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
     unfold exP
@@ -57,8 +57,8 @@ theorem coF_mid : MidFn coF := by
   · simp only [rowsP, List.mem_append] at hq
     rcases hq with h | h | h <;> simp only [h, true_or, or_true]
   all_goals simp only [hq, true_or, or_true]
-theorem coF_br : coF.body[13770]? = some (.br .br 14855) :=
-  coF_holds (13770, [.br .br 14855]) (by unfold exP; simp only [List.mem_cons, List.mem_append, true_or, or_true]) 0 _ rfl
+theorem coF_br : coF.body[13770]? = some (.br .br 14552) :=
+  coF_holds (13770, [.br .br 14552]) (by unfold exP; simp only [List.mem_cons, List.mem_append, true_or, or_true]) 0 _ rfl
 
 /-- Where a context saved in `coroutine-transfer` goes on. -/
 def ipW : UInt64 := 0x9000

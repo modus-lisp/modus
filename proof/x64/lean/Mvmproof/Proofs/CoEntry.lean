@@ -115,8 +115,8 @@ end
 that one has finished (`eM`: on to the main computation). -/
 def entF : Fn := ⟨coEntryN, []⟩
 def eH := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 0 (syAt entF [] 0) (a2 ++ a2)
-def eT := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 30235 (syAt entF [] 3) ([false, false] ++ a2 ++ [false, true, false, true])
-def eM := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 30235 (syAt entF [] 3) ([false, false] ++ a2 ++ [false, true, false, false])
+def eT := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 29932 (syAt entF [] 3) ([false, false] ++ a2 ++ [false, true, false, true])
+def eM := seg_lit% Sy.runP s10 coEntryN (partAt coEntryP) 3000 29932 (syAt entF [] 3) ([false, false] ++ a2 ++ [false, true, false, false])
 
 section
 variable {E : Env} {gc : Bool} {W W' : UInt64 → Prop} {G : Gc} {p p' : Gp} {b b' : Bases} {fs : UInt64} {M M' : Nat → UInt8} {va : UInt64} {P : Prog}
@@ -142,7 +142,7 @@ structure Rest (A : Act) (K : Nat → Bool) (z : Nat) (va : UInt64) : Prop where
 
 /-- **The beginning.**  A coroutine `x` starts, `v` in flight: its state word says it runs, `v` is its own now, and nothing is in flight. -/
 theorem entry_begin (H : Fns P) (hs : P.fn coSetState = some coSetStateF) {F : Fn} (hF : P.fn coEntry = some F) (hE : EntryFn F) {A : Act} {K : Nat → Bool} {z : Nat} {x : UInt64}
-    (h0 : A.stack = []) (hz : 6616 ≤ z) (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
+    (h0 : A.stack = []) (hz : 6552 ≤ z) (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (g : GA E gc W G p A.sb A.s.mem va) (md : p.md = 2) (hf : Clr G p.c2) (hx : IdOk x) (cur : readZ A.s.mem G.cur 8 = shrW x 1) (vn : readZ A.s.mem (p.c2 + 7) 8 ≠ 195932341) :
     ∃ A' K', Rest A' K' z va ∧ A'.sb = A.sb ∧ A'.w = A.w ∧ A'.up = A.up ∧ A'.hd = A.hd ∧ A'.hd0 = A.hd0 ∧
       A'.slot 0 = some x ∧ A'.slot 1 = some (readZ A.s.mem (p.c2 + 7) 8) ∧ A'.slot 2 = some nilWord ∧
@@ -177,12 +177,12 @@ def goesTo (G : Gc) (M : Nat → UInt8) (y : UInt64) : UInt64 := if readZ M (G.s
 
 /-- **The end**, up to the call of `%co-enter`: the state word says finished, the result `v` is in flight. -/
 theorem entry_end (H : Fns P) (hs : P.fn coSetState = some coSetStateF) {F : Fn} (hF : P.fn coEntry = some F) (hE : EntryFn F) {A : Act} {K : Nat → Bool} {z : Nat} {x y u v : UInt64}
-    (h : Rest A K z va) (hz : 6616 ≤ z) (s0 : A.slot 0 = some x) (s1 : A.slot 1 = some u) (s2 : A.slot 2 = some v)
+    (h : Rest A K z va) (hz : 6552 ≤ z) (s0 : A.slot 0 = some x) (s1 : A.slot 1 = some u) (s2 : A.slot 2 = some v)
     (g : GA E gc W G p A.sb A.s.mem va) (md : p.md = 2) (hf : Clr G p.c2) (hx : IdOk x) (hy : IdOk y) (hxy : y ≠ x)
     (last : readZ A.s.mem (G.last x) 8 = shrW y 1) (st : readZ A.s.mem (G.state y) 8 = 1 ∨ readZ A.s.mem (G.state y) 8 = 2 ∨ readZ A.s.mem (G.state y) 8 = 3) :
     ∃ A' K', Rest A' K' z va ∧ A'.sb = A.sb ∧ A'.w = A.w ∧ (K' 0 = false ∧ A'.s.reg 0 = goesTo G A.s.mem y) ∧ readZ A'.s.mem (A'.sb.fs + nargsA) 4 = 1 ∧
       (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = wrs (endW G p.c2 x v) A.s.mem y.toNat) ∧
-      ∀ R, Runs E P gc coEntry 30327 z A' K' R → Runs E P gc coEntry 30235 z A K R := by
+      ∀ R, Runs E P gc coEntry 30024 z A' K' R → Runs E P gc coEntry 29932 z A K R := by
   have x2 := hx.2; have y2 := hy.2
   have ne : x.toNat / 2 ≠ y.toNat / 2 := fun e => hxy (u64_eq (by have := hx.1; have := hy.1; omega))
   obtain ⟨-, -, -, -, a5, a6, -, a8, -⟩ := cpAt g.gi.ctl hx
@@ -217,16 +217,16 @@ theorem entry_end (H : Fns P) (hs : P.fn coSetState = some coSetStateF) {F : Fn}
       | 1, _ => exact s1
       | 2, _ => exact s2) fun _ _ => rfl
   have n' : F.n = entF.n := hE.n
-  have go : ∀ {or : List Bool} {t : Nat × Sy × List C × Nat}, Sy.runP s10 entF.n (partAt coEntryP) 3000 30235 (syAt entF [] 3) or = t → t.1 = 30327 → t.2.2.2 ≤ 6616 →
+  have go : ∀ {or : List Bool} {t : Nat × Sy × List C × Nat}, Sy.runP s10 entF.n (partAt coEntryP) 3000 29932 (syAt entF [] 3) or = t → t.1 = 30024 → t.2.2.2 ≤ 6552 →
       (∀ c ∈ t.2.2.1, c.holds (Λv (Lam E gc W G p) A.sb vs A.s.mem) E gc A.sb.fs) → t.2.1.st = [] → t.2.1.na = some (.k 1) →
       gr t.2.1.r 17 = some (.x 17) → gr t.2.1.r 18 = some (.x 18) → gr t.2.1.r 19 = some (.k nilWord) →
       (∃ e, gr t.2.1.r 0 = some e ∧ e.w (Λv (Lam E gc W G p) A.sb vs A.s.mem) = goesTo G A.s.mem y) →
       t.2.1.m.mm (Λv (Lam E gc W G p) A.sb vs A.s.mem) = wrs (endW G p.c2 x v) A.s.mem →
       ∃ A' K', Rest A' K' z va ∧ A'.sb = A.sb ∧ A'.w = A.w ∧ (K' 0 = false ∧ A'.s.reg 0 = goesTo G A.s.mem y) ∧ readZ A'.s.mem (A'.sb.fs + nargsA) 4 = 1 ∧
         (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = wrs (endW G p.c2 x v) A.s.mem y.toNat) ∧
-        ∀ R, Runs E P gc coEntry 30327 z A' K' R → Runs E P gc coEntry 30235 z A K R := by
+        ∀ R, Runs E P gc coEntry 30024 z A' K' R → Runs E P gc coEntry 29932 z A K R := by
     intro or t hr h1 h2 hc h3 h4 h17 h18 h19 ⟨e, h5, h6⟩ h7
-    obtain ⟨A1, K1, R1, f1, r1⟩ := segP_goes (z := z) (gc := gc) (E := E) hF hE.at_ (s10_ok H hs) Λv.ok g.cc (by rw [n']; exact r0) (r := t) (pc := 30235) (fuel := 3000) (or := or)
+    obtain ⟨A1, K1, R1, f1, r1⟩ := segP_goes (z := z) (gc := gc) (E := E) hF hE.at_ (s10_ok H hs) Λv.ok g.cc (by rw [n']; exact r0) (r := t) (pc := 29932) (fuel := 3000) (or := or)
       (by rw [n']; exact hr) (Nat.le_trans h2 hz) hc
     rw [n'] at R1 f1
     have st1 : A1.stack = [] := List.length_eq_zero_iff.mp (R1.st.len.trans (by rw [h3]; rfl))

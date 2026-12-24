@@ -282,4 +282,5 @@ by contract.  `ldb` of 32 bits or more had a truncated mask; nothing emits it.
     exit 70.  Two programs reach it on 160d7a6b (2026-12-24): a coroutine that signals a condition whose `:report` signals an error, and
     one that does `return-from` to a block of the code that created it.  `%with-computation-state` is a LET of specials, so the compiler arms a
     handler that undoes the bindings and longjmps again; a coroutine's window has no handler further out, and the model has no rule for
-    that longjmp.  Being fixed in modus.
+    that longjmp.  **Fixed on modus main 154407be** (2026-12-24): the function runs in `%co-run`, whose handler takes every condition and
+    every exit, reports it, and gives NIL as the coroutine's value; the report's own errors are contained (`%contained`).

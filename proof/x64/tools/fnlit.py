@@ -3,7 +3,7 @@
 Bodies of the named functions of an image as Lean terms (the instructions the small runtime functions are made
 of; anything else is `.other`).  A call names its function by its number in the image.  Nothing rests on this file being
 right: `imgcheck` compares each body with the image's (its `prog`)."""
-import bisect, sys
+import sys
 dump = sys.argv[1]; args = sys.argv[2:]; ns = 'Mvmproof.Co'
 if args[0][0] == '@': ns = args.pop(0)[1:]
 want = [a.rsplit('=', 1) for a in args]
@@ -15,9 +15,12 @@ for l in open(dump + '.txt', errors='replace'):
         if p[2] != '0': fs.append((int(p[1]), int(p[2]), int(p[3]), p[6].strip()))
 num = {f[0]: i for i, f in enumerate(fs)}; byname = {}
 for f in fs: byname.setdefault(f[3], f)
-starts, nats, pos = [], [], 0
-for l in ins:
-    a, b = l.split('>'); starts.append(pos); pos = int(b.split('@')[0])
+# the instructions come in the order of translation, function by function (a closure may come before the function it is in)
+starts, first, k = [], {}, 0
+for f in fs:
+    pos = f[0]; first[f[0]] = k
+    while pos < f[0] + f[1]: starts.append(pos); pos = int(ins[k].split('>')[1].split('@')[0]); k += 1
+    assert pos == f[0] + f[1], f
 lit = {}
 for l in open(dump + '.pat'):
     _, p, _, w = l.split(); lit[int(p) - 2] = int(w)
@@ -51,7 +54,7 @@ def one(l, k, i, idx):
     if op == 0x66: return f'.op (.aset {r[0]} {r[1]} {r[2]})'
     if op == 0x70: return f'.op (.load {r[0]} {r[1]} {r[2]})' if r[2] < 4 else f'.tls (.load {r[0]} {r[1]} {r[2]-4})'
     if op == 0x71: return f'.op (.store {r[0]} {r[1]} {r[2]})' if r[2] < 4 else f'.tls (.store {r[0]} {r[1]} {r[2]-4})'
-    if op == 0x80: return f'.call {num[nx + r[0]] if nx + r[0] in num else num[r[0]]}'
+    if op == 0x80: return f'.call {num[r[0]]}'
     if op == 0x81: return f'.callInd false {r[0]}'
     if op == 0x82: return '.ret'
     if op == 0x90: return f'.saveCtx {r[0]}'
@@ -82,7 +85,8 @@ print('import Mvmproof.Program\n\n/-! Made by `tools/fnlit.py` from a dump of th
 print('namespace ' + ns + '\nset_option maxRecDepth 4000\n')
 names = []
 for nm, lean in want:
-    f = byname[nm]; i = bisect.bisect_left(starts, f[0]); j = bisect.bisect_left(starts, f[0] + f[1])
+    f = byname[nm]; i = first[f[0]]; j = i
+    while j < len(starts) and f[0] <= starts[j] < f[0] + f[1]: j += 1
     idx = {starts[k]: k - i for k in range(i, j)}
     lean, _, parts = lean.partition(':')
     print(f'/-- `{nm}` -/\ndef {lean} : Nat := {num[f[0]]}')

@@ -769,9 +769,9 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `mmap` of a new one).
 
 34. **`%co-entry`, its beginning and its end** (`CoEntry.lean`, `CoStart.lean`).  A coroutine starts in `%co-entry`, a function of
-   32,594 instructions; nearly all of them are in the middle: the 56 bindings of `%with-computation-state`, `progv`,
+   32,274 instructions; nearly all of them are in the middle: the 56 bindings of `%with-computation-state`, `progv`,
    `handler-case` and the call of the user's function.  `CoEntryBody.lean` holds the other two parts at their places,
-   0–106 and 30235–30332 (made by `tools/coentry.sh`), and `imgcheck` compares them with the image's.
+   0–106 and 29932–30029 (made by `tools/coentry.sh`), and `imgcheck` compares them with the image's.
    `EntryFn F` says a function has them there.
 
    `entry_begin`: the beginning marks the coroutine running and takes its first value.  `entry_end`: the end marks it finished,
@@ -801,16 +801,24 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    3,585 instructions in 567 stretches, those that a coroutine runs when nobody logs bindings; `imgcheck` compares them, and the
    bodies of the 20 binding functions (`CoBindBody.lean`), with the image's.  The tools are `tools/corows.py`, `cobind.sh`, `comid.sh`.
 
-   **Assumed, not proved** (`BodyOk`): instructions 13770 to 14854, which are the user's function with `progv` and `handler-case` around it.
+   **Assumed, not proved** (`BodyOk`): instructions 13770 to 14551, which are the user's function with `progv` and `handler-case` around it.
    They are to end the run, or leave the binding stack as they found it, each switch away one the contract allows, and **never longjmp to `%co-entry`'s own
-   handler**.  What is there (6847, then 22204 to 30141) is the compiler's way of an error out of a LET of specials: it undoes the 56 bindings,
+   handler**.  What is there (6847, then 21901 to 29838) is the compiler's way of an error out of a LET of specials: it undoes the 56 bindings,
    puts the seven words of the throw in flight into the globals' cells, and longjmps again.  A coroutine has no handler further out, so in modus 160d7a6b that jump
-   goes to address 0 and ends the process (divergence 23).  Asked of memory when a coroutine starts (`Fresh`): its binding stack is made and empty,
+   goes to address 0 and ends the process (divergence 23); since 154407be the function runs in `%co-run`, which lets no exit out (item 37).  Asked of memory when a coroutine starts (`Fresh`): its binding stack is made and empty,
    each of the 56 can be looked up, and the cells of `*handler-clusters*` and `*co-fns*` are in the globals cache.
 
    `CoMidEx.lean` shows the memory of `CoEx.lean` has all of that, and the coroutine of `ex_weave` now runs the real saves, bindings and unbindings; only
-   instructions 13770 to 14854 are a branch.  **As first committed (7066b424) `mid_ok` said nothing**:
+   instructions 13770 to 14551 are a branch.  **As first committed (7066b424) `mid_ok` said nothing**:
    it wanted the multiple-value count, a word of the calling convention, to be the coroutine's own.  Making the example showed it.
+
+37. **Moved to modus main 154407be** (2026-12-24; before, 160d7a6b), which has the correction of divergence 23.  The translator is the same file.  The image has
+   3,892,392 instructions, all with a spec and all in place.  `%co-entry` is the same up to instruction 13770; what is after the user's function is 303 lower, and
+   the frame has 176 slots.  The function is now called through `%co-run` (306 instructions), which catches every exit from it.  The numbers in items 34 to 36
+   are the new ones.
+
+   `tools/fnlit.py` had two mistakes that this image showed, neither in a proof: it took a dump's instructions to be in the order of their addresses (a closure can be
+   translated before its function), and it could take the operand of a call for a distance.  `imgcheck` refused both tables.
 
 The image has no instruction left without a spec.
 

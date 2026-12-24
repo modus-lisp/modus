@@ -116,16 +116,16 @@ structure Aft (S : Sys ι) (main j : ι) (h d n : Nat) (c : Bc) (ks : List UInt6
 def Stays (S : Sys ι) (P : Prog) (j : ι) (z : Nat) (κ : Nat → Ans) (s : Stt) (pc : Nat) (A : Act) (K : Nat → Bool) (R : Ends) : Prop :=
   Runs (S.Y.env j κ) P S.gc coEntry pc z A K R ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l
 
-/-- **What is asked of the user's function**, with `progv` and `handler-case` around it: instructions 13770 to 14854, the 56 specials bound and `*co-entry*`'s handler armed.
+/-- **What is asked of the user's function**, with `progv` and `handler-case` around it: instructions 13770 to 14551, the 56 specials bound and `*co-entry*`'s handler armed.
 It ends the run (or switches away for good), or it comes to its end, the bindings on the stack again those it found.  It may not longjmp to `%co-entry`'s own handler (depth `h + 1`): what is there
-(instruction 6847, then 22204 to 30141, an `unwind-protect`'s way of an error) undoes the bindings and longjmps again, and a coroutine has no handler further out. -/
+(instruction 6847, then 21901 to 29838, an `unwind-protect`'s way of an error) undoes the bindings and longjmps again, and a coroutine has no handler further out. -/
 def BodyOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) : Prop :=
   ∀ κ s A K sg va vl, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → (s.reg 4).toNat = S.Y.lo j + z → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) →
     Fr A K 172 0 sg va vl → sg 0 = S.id j → sg 1 = readZ s.mem (S.c2 + 7) 8 → sg 2 = nilWord → Nils sg → A.sb = S.sb j → A.w = [] → A.hd = h + 1 → A.hd0 = h →
     S.Runs1 j s.mem A.s.mem va → Bs S j c κ A.s.mem → Bind.Stk keys c A.s.mem bound →
     (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) →
     (∃ R, Stays S P j z κ s 13770 A K R ∧ ∀ s g Kt B KB w, R ≠ .thr (h + 1) s g Kt B KB w) ∨
-    ∃ A' K', (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 14855 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 13770 z A K R) ∧ A'.slot 1 = A.slot 1 ∧ Aft S main j h 1 172 c bound κ s A' K'
+    ∃ A' K', (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 14552 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 13770 z A K R) ∧ A'.slot 1 = A.slot 1 ∧ Aft S main j h 1 172 c bound κ s A' K'
 
 theorem Fr.mem {A A' : Act} {K : Nat → Bool} (h : Fr A K k m sg va vl) (e1 : A'.stack = A.stack) (e2 : A'.slot = A.slot) (e3 : A'.s.reg = A.s.reg) : Fr A' K k m sg va vl :=
   ⟨e1.trans h.st, fun i hi => by rw [e2]; exact h.sl i hi, ⟨h.r17.1, by rw [e3]; exact h.r17.2⟩, ⟨h.r18.1, by rw [e3]; exact h.r18.2⟩, ⟨h.r19.1, by rw [e3]; exact h.r19.2⟩⟩
@@ -150,7 +150,7 @@ variable {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → An
 /-- **From the last of the bindings undone to the end**: the element of `*co-fns*` cleared. -/
 theorem fin_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hz : 8000 ≤ z) (hf : Fits coEntryN 0 z) (md : (S.gp j).md = 2) (zz : Zok S (Zb keys c))
     {u : UInt64} (hu : A.slot 1 = some u) (a : Aft S main j h 0 3 c [] κ s A K) :
-    ∃ A' K' va' v l k, (∀ R, Runs (S.Y.env j κ) P S.gc coEntry 30235 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 30142 z A K R) ∧
+    ∃ A' K' va' v l k, (∀ R, Runs (S.Y.env j κ) P S.gc coEntry 29932 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 29839 z A K R) ∧
       SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' ∧ v ≠ 195932341 ∧ Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
       ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q t M' := by
   obtain ⟨sg, va, vl, k, l, cl, v, L, fr, s0, -, s2, R0, ok, le, en, rs, lv, fv, ze, hQ⟩ := a.ex
@@ -175,7 +175,7 @@ structure MvFix (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) : Prop where
 /-- **Out of the body**: the handler disarmed, the 56 bindings undone. -/
 theorem undo_ok (hS : S.Ok) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hb : BFns P) (hz : 8000 ≤ z) (md : (S.gp j).md = 2) (zz : Zok S (Zb keys c))
     (mv : MvFix S j c κ) (a : Aft S main j h 1 172 c bound κ s A K) :
-    ∃ A' K', (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 30142 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 14855 z A K R) ∧ A'.slot 1 = A.slot 1 ∧ Aft S main j h 0 3 c [] κ s A' K' := by
+    ∃ A' K', (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 29839 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 14552 z A K R) ∧ A'.slot 1 = A.slot 1 ∧ Aft S main j h 0 3 c [] κ s A' K' := by
   obtain ⟨sg, va, vl, k, l, cl, v, L, fr, s0, ns, s2, R0, ok, le, en, rs, lv, fv, ze, hQ⟩ := a.ex
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have cc : ∀ y, CcW A.sb.fs y → (S.Y.env j κ).O y := by rw [fsb]; exact (a.bs.cx md R0).cc

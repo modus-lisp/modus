@@ -3,7 +3,7 @@ import Mvmproof.Proofs.CoEntry
 /-!
 # A coroutine that starts in `%co-entry` keeps the protocol, if the middle does
 
-`MidOk` is what is asked of the 30,128 instructions between the beginning and the end of `%co-entry` (the bindings, `handler-case`, the user's
+`MidOk` is what is asked of the 29,825 instructions between the beginning and the end of `%co-entry` (the bindings, `handler-case`, the user's
 function): however often it switches away, each switch is one the protocol allows, and if it comes to the end, the coroutine's id and its
 result are in the frame.  `start_keeps`: then the whole run keeps the protocol.
 -/
@@ -172,7 +172,7 @@ def MidOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) : Prop :=
   ∀ κ s A K va u, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → (s.reg 4).toNat = S.Y.lo j + z → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Between S j z s.mem u nilWord A K va → A.w = [] → A.hd = h → A.hd0 = h →
     (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) → u = readZ s.mem (S.c2 + 7) 8 →
     (∃ R, Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∨
-    ∃ A' K' va' v l k, (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 30235 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R) ∧
+    ∃ A' K' va' v l k, (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 29932 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R) ∧
       SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' ∧ v ≠ 195932341 ∧
       Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
       ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q t M'
@@ -241,14 +241,14 @@ theorem start_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = s
     unfold Sys.live at tlv ⊢; rw [e]; exact tlv
   rw [tid] at d3
   have hn : F.n = coEntryN := hE.n
-  have hz' : 6000 ≤ down F.n A3.stack.length z := by rw [hn, rst3.st]; show 6000 ≤ z - 16 - 1568 - 0; omega
+  have hz' : 6000 ≤ down F.n A3.stack.length z := by rw [hn, rst3.st]; show 6000 ≤ z - 16 - 1504 - 0; omega
   obtain ⟨c, M1, alt⟩ := finish_keeps hS H (κ := κ) hκ (j := j) (k := t) (A := A3.enter A3.stack) (K := fun v => K3 v || spilled v) (z := down F.n A3.stack.length z) (va := va) (M0 := memAt κ s l)
     rfl hz' (d1.trans B.sb) ⟨by rw [d3.1]; rfl, d3.2⟩ ⟨by rw [rst3.r17.1]; rfl, rst3.r17.2⟩ (by rw [rst3.r18]; rfl) ⟨by rw [rst3.r19.1]; rfl, rst3.r19.2⟩ d4 run3 tj tlv3
     (by unfold Sys.live; rw [show readZ (A3.enter A3.stack).s.mem (S.G.state (S.id j)) 8 = 3 from st3]; decide) (by rw [show readZ (A3.enter A3.stack).s.mem (S.c2 + 7) 8 = v from v3]; exact vn2)
     (fun M' h => hQ t M' tj fun q h1 h2 => (h q h1 h2).trans (by rw [wrs_app]; exact wrs_pt (dm q h1)))
   have cX : ∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEnter 0 (down F.n A3.stack.length z) (A3.enter A3.stack) (fun v => K3 v || spilled v) R →
       Runs (S.Y.env j κ) P S.gc d.f 0 d.z (s.act d.h) spilled R := fun R q hR =>
-    toD (r1 R (r2 R q (r3 R (.callX hF (by rw [hn, rst3.st]; exact rst3.fit) (hE.at_ 30327 _ (by kernel_rfl)) hR q))))
+    toD (r1 R (r2 R q (r3 R (.callX hF (by rw [hn, rst3.st]; exact rst3.fit) (hE.at_ 30024 _ (by kernel_rfl)) hR q))))
   rw [show (A3.enter A3.stack).w = A2.w from d2] at alt
   rcases alt with h | ⟨a, r, M, b, lvs, nl, h1⟩
   · exact ⟨_, cX (.off _) trivial h, ok2.other id, fun l' h1 _ h3 => by cases h3; exact h1⟩

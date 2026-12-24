@@ -26350,18 +26350,20 @@
                      (and (fboundp (quote %e2-name-set-function-p))
                           (%e2-name-set-function-p fn-name)
                           (not (%e2-fn-in-module-p resolved-name fn-name)))
-                     ;; An INTERPRETED runtime DEFUN (its trampoline, not native
-                     ;; code): the baked load is a late-binding thunk that
+                     ;; Any function a program may redefine.  The baked load is the
+                     ;; address of a native one, which a redefinition does not
+                     ;; change, or for an interpreted one a late-binding thunk that
                      ;; resolves NAME at every CALL, so a #'NAME kept across a
                      ;; (SETF FDEFINITION) called the NEW definition -- the
                      ;; wrapper idiom (let ((old #'f)) (setf (fdefinition 'f)
                      ;; (lambda () ... (funcall old)))) recursed until the stack
                      ;; was gone (cl-deposits' index-test REPORT).  CLHS: #'F is
                      ;; F's definition when the form is EVALUATED.
-                     (and (fboundp (quote %e2-name-interpreted-p))
-                          (%e2-name-interpreted-p name)
-                          (not (%e2-fn-in-module-p resolved-name fn-name)))))
-            (if (fboundp name)
+                     (and (fboundp (quote %e2-name-redefinable-p))
+                          (%e2-name-redefinable-p name)
+                          (not (%e2-fn-in-module-p resolved-name fn-name)))
+                     (%e2-module-defun-p name fn-name)))
+            (if (or (fboundp name) (%e2-module-defun-p name fn-name))
                 ;; The definition as of NOW, by the name's own pair in the function
                 ;; table, which this site's cell (PAIR . NAME) keeps once asked
                 ;; (%FN-REF-FILL, cl-eval.lisp): two loads and a test.  It was a
@@ -26397,6 +26399,19 @@
                      (%e2-fn-in-module-p resolved-name fn-name))
                 (compile-make-closure (list 'function resolved-name) 'nil env dest)
                 (emit-ir :li-func dest resolved-name))))))
+
+(defun %e2-module-defun-p (name fn-key)
+  "NAME, of key FN-KEY, is defined by a toplevel DEFUN of the module being compiled:
+   published before the module runs, so #'NAME in it -- a function's of itself, or of
+   another in the same PROGN -- reads the definition when it is evaluated, like any
+   other.  A closure over the module's own code kept calling that code after a
+   redefinition."
+  (and (boundp (quote *e2-module-defuns*)) (consp *e2-module-defuns*)
+       (fboundp (quote %fn-ref-fill))
+       (stringp fn-key) (member fn-key *e2-module-defuns* :test (function string=))
+       (not (macro-function name))
+       (not (eq (symbol-package name) (find-package "COMMON-LISP")))
+       t))
 
 (defun %e2-name-names-gf-p (name)
   "mvm-eval ONLY (see compile-function-ref): true if NAME currently names a

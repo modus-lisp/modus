@@ -7079,10 +7079,17 @@
    entry is validated by EQ on the stored form (an address key can be reused
    after GC), it is reset at every MVM-COMPILE-TOPLEVEL, and every writer of
    a macro table clears it (see %MEXP-MEMO-INVALIDATE).")
+(defvar *mexp-memo-hook* nil
+  "The *MACROEXPAND-HOOK* the entries of *MEXP-MEMO* were made under: a hook may
+   change an expansion, so another one starts another memo (%MEXP-MEMO-SYNC).")
+(defvar *mexp-memo-gen* nil
+  "A fresh object at every %MEXP-MEMO-INVALIDATE: an expansion in progress over
+   one is not memoised.")
 (defvar *%not-macro* nil)
 (defvar *%simple-ops* nil
   "cl-eval %SIMPLE-OP-P's memo of the symbols that name a global function.")
 (defun %mexp-memo-invalidate ()
+  (when *mvm-eval-runtime-p* (setq *mexp-memo-gen* (cons nil nil)))
   (setq *mexp-memo* nil) (setq *%not-macro* nil) (setq *%simple-ops* nil))
 
 (defun %mexp-memo-release ()
@@ -7174,7 +7181,14 @@
                old))
     (setq *mexp-memo* new)))
 (defun %mexp-memo-sync ()
-  "Call before a memo lookup: re-key after a collection."
+  "Call before a memo lookup: re-key after a collection, start again under
+   another *MACROEXPAND-HOOK*."
+  (when *mvm-eval-runtime-p*
+    (let ((h *macroexpand-hook*))
+      (when (eq h 'funcall) (setq h nil))
+      (unless (eq h *mexp-memo-hook*)
+        (setq *mexp-memo* nil)
+        (setq *mexp-memo-hook* h))))
   (let ((g (%mexp-memo-epoch)))
     (unless (eql g *mexp-memo-gc*)
       (when *mexp-memo* (%mexp-memo-rekey))
@@ -7212,15 +7226,12 @@
       (multiple-value-bind (x p) (%macroexpand-1-mvm-raw form)
         (declare (ignore p))
         x)))
-  ;; A user's *MACROEXPAND-HOOK* is called on EVERY expansion (CLHS
-  ;; MACROEXPAND-1), so while one is in effect nothing is answered from the
-  ;; memo: an entry made by a look that ran with the hook at FUNCALL (the
-  ;; compiler's own, and EVAL's pre-scan) would hand COMPILE-FORM its
-  ;; expansion without the hook ever seeing the form -- and a hook that
-  ;; carries a missing name out by THROW never got to throw.
-  (when (and (consp form)
-             (let ((h *macroexpand-hook*)) (and h (not (eq h 'funcall)))))
-    (return-from macroexpand-1-mvm (%macroexpand-1-mvm-raw form)))
+  ;; A user's *MACROEXPAND-HOOK* sees every expansion the program gets, once,
+  ;; as on SBCL, and what it returns IS the expansion: the analysis passes ask
+  ;; here too, so they judge the code that will be compiled.  They used to look
+  ;; with the hook at FUNCALL and COMPILE-FORM to call it afterwards: a hook that
+  ;; rewrites -- cortez's makes a LAMBDA of TI's #'(NAMED-LAMBDA ...) -- had the
+  ;; passes miss a closure, and its assignments to a variable were lost.
   (if (not (consp form))
       (%macroexpand-1-mvm-raw form)
       (let* ((k (progn (%mexp-memo-sync) (%form-key form)))
@@ -7228,7 +7239,7 @@
              (e (gethash k memo)))
         (if (and e (eq (car e) form))
             (values (cdr e) t)
-            (let ((outer-read *%mexp-env-read*) (read nil) (x nil) (p nil))
+            (let ((outer-read *%mexp-env-read*) (read nil) (x nil) (p nil) (gen *mexp-memo-gen*))
               (setq *%mexp-env-read* nil)
               (multiple-value-setq (x p) (%macroexpand-1-mvm-raw form))
               (setq read *%mexp-env-read*)
@@ -7238,7 +7249,16 @@
               ;; "expansion is a different object" rather than on P.  An
               ;; expansion that read its environment is not memoised: the
               ;; same form can be expanded under another env (*%MEXP-ENV-READ*).
-              (unless (or read (eq x form)) (setf (gethash k memo) (cons form x)))
+              (unless (or read (eq x form))
+                (if *mvm-eval-runtime-p*
+                    ;; the expander may have collected (K is an address), compiled
+                    ;; (that let go of the memo) or defined a macro
+                    (when (eq gen *mexp-memo-gen*)
+                      (%mexp-memo-sync)
+                      (setf (gethash (%form-key form)
+                                     (or *mexp-memo* (setq *mexp-memo* (make-hash-table :test 'eql))))
+                            (cons form x)))
+                    (setf (gethash k memo) (cons form x))))
               (values x p))))))
 (defun %the-array-var (f)
   "SYM when F is (THE type SYM), else NIL."
@@ -16662,14 +16682,23 @@
   ;; Also handle pre-hashed integer ops
   )
 
+(defun %analysis-expand-1 (form)
+  "FORM expanded one step for an analysis pass, as the CONS (EXPANSION .
+   EXPANDED-P), or NIL when the expander signals an error.  At run time through
+   %QUIET-MACROEXPAND-1: the passes and COMPILE-FORM share one expansion
+   (*MEXP-MEMO*).  A build expands as it always did, so its images keep their
+   bytes."
+  (if *mvm-eval-runtime-p*
+      (%quiet-macroexpand-1 form)
+      (handler-case (%macroexpand-1-mvm-raw form)
+        (error () nil))))
+
 (defun %collect-setq-vars-via-expansion (form bound-vars mx)
   "The BOUND-VARS that FORM's one-step macro expansion assigns, or NIL when it
    does not expand (or the expander fails out of context, or MX says this path
    has expanded enough) -- the macro arm of COLLECT-SETQ-VARS-IN-BODY, for an
    assignment form whose PLACE is not a variable."
-  (let ((x (and (< mx 16)
-                (handler-case (%macroexpand-1-mvm-raw form)
-                  (error () nil)))))
+  (let ((x (and (< mx 16) (%analysis-expand-1 form))))
     (if (and (consp x) (cdr x) (not (eq (car x) form)))
         (collect-setq-vars-in-body (car x) bound-vars (+ mx 1))
         nil)))
@@ -16699,9 +16728,18 @@
                          (name-eq op "PSETQ")
                          (name-eq op "PSETF")))
                 (and (integerp op) (= op 260934892)))))  ; setq hash
-     (let ((args (cdr form))
-           (result nil)
-           (i 0))
+     (let* ((args (cdr form))
+            (result nil)
+            (i 0)
+            (setf-p (and (symbolp (car form)) (name-eq (car form) "SETF")))
+            (whole (and setf-p (consp (cdr args)) (null (cddr args))))
+            (split (and *mvm-eval-runtime-p* setf-p (not whole) (< mx 16)
+                        (%analysis-expand-1 form))))
+       ;; SEVERAL PAIRS, at run time: walk the expansion -- one SETF a pair --
+       ;; whose conses the memo keeps, not a fresh SETF a pair at every walk.
+       (when (and (consp split) (cdr split) (not (eq (car split) form)))
+         (return-from collect-setq-vars-in-body
+           (collect-setq-vars-in-body (car split) bound-vars (+ mx 1))))
        (loop while (consp args) do
          (let ((arg (car args)))
            (if (evenp i)
@@ -16709,6 +16747,13 @@
                (cond
                  ((and (symbolp arg) (member arg bound-vars :test #'name-equal))
                   (setq result (adjoin arg result :test #'name-equal)))
+                 ;; A VARIABLE NOT ASKED ABOUT.  It went the way of a complex
+                 ;; place: a fresh (SETF V ..), whose expansion is (SETQ V ..),
+                 ;; which came back here, 16 times over at every walk and never
+                 ;; an answer -- 2.9 of the 3.8 million expansions in cortez's
+                 ;; boot.  Only a SETF the program wrote is still expanded: a
+                 ;; *MACROEXPAND-HOOK* may make something else of it.
+                 ((and (symbolp arg) (not whole)) nil)
                  (t ;; non-symbol place — recurse for nested mutations
                   (dolist (v (collect-setq-vars-in-body arg bound-vars))
                     (setq result (adjoin v result :test #'name-equal)))
@@ -16719,7 +16764,11 @@
                   ;; helper building a plist) never reached the outer OUT.
                   (when (consp args)
                     (dolist (v (%collect-setq-vars-via-expansion
-                                (list 'setf arg (if (consp (cdr args)) (cadr args) nil))
+                                ;; a one-pair SETF is itself the form: a fresh
+                                ;; list would miss the memo at every walk
+                                (if whole
+                                    form
+                                    (list 'setf arg (if (consp (cdr args)) (cadr args) nil)))
                                 bound-vars mx))
                       (setq result (adjoin v result :test #'name-equal))))))
                ;; value position — recurse
@@ -16873,7 +16922,7 @@
      ;; A MACRO CALL: scan its expansion.  A macro that assigns a variable --
      ;; (defmacro set-c (v) `(setq c ,v)) -- leaves no SETQ in the source,
      ;; so the variable was not boxed and every closure over it kept the
-     ;; value it had when the closure was made.  %MACROEXPAND-1-MVM-RAW
+     ;; value it had when the closure was made.  %ANALYSIS-EXPAND-1
      ;; returns the CONS (expansion . expanded-p).  MX bounds the expansions
      ;; along one path: some expanders return a fresh copy of their own form
      ;; (a builtin the compiler lowers itself), which would expand forever.
@@ -16882,8 +16931,7 @@
      ;; while an ITER form expands -- must not fail the compile, so on error
      ;; the form is scanned unexpanded, as before.
      (let ((x (and (< mx 16) (symbolp (car form)) (car form)
-                   (handler-case (%macroexpand-1-mvm-raw form)
-                     (error () nil)))))
+                   (%analysis-expand-1 form))))
        (if (and (consp x) (cdr x) (not (eq (car x) form)))
            (collect-setq-vars-in-body (car x) bound-vars (+ mx 1))
            ;; Recurse into all subforms (guard against dotted pairs)
@@ -17723,7 +17771,33 @@
                        forms))))
            (append (nreverse forms) (list (list 'quote name)))))))))
 
+;;; UNCHANGED CODE KEEPS ITS CONSES (run-time compiles).  CELL-REWRITE-FORM and
+;;; %FLET-REWRITE-CALLS rebuilt every form they walked, changed or not.  The memo
+;;; of expansions knows a form by its identity, so each LET with a boxed variable
+;;; and each capturing FLET sent every macro call under it to be expanded again,
+;;; by the analysis passes and by COMPILE-FORM: 3.8 million expansions in cortez's
+;;; boot where SBCL makes 1.3.
+(defun %share-unchanged (new old depth)
+  "NEW, a rewrite of OLD, with OLD's own conses wherever the two are the same.
+   DEPTH bounds the nesting looked into: subforms were shared when they were
+   rewritten, so only the lists a rewrite builds around them are left -- a form,
+   its binding list, a binding."
+  (cond ((eq new old) old)
+        ((or (atom new) (atom old)) new)
+        ((<= depth 0) new)
+        (t (let ((a (%share-unchanged (car new) (car old) (- depth 1)))
+                 (d (%share-unchanged (cdr new) (cdr old) depth)))
+             (cond ((and (eq a (car old)) (eq d (cdr old))) old)
+                   ((and (eq a (car new)) (eq d (cdr new))) new)
+                   (t (cons a d)))))))
+
 (defun cell-rewrite-form (form boxed-vars &optional (lambda-params nil))
+  "%CELL-REWRITE-FORM-1 of FORM, unchanged parts of it being FORM's own."
+  (if (and *mvm-eval-runtime-p* (consp form))
+      (%share-unchanged (%cell-rewrite-form-1 form boxed-vars lambda-params) form 3)
+      (%cell-rewrite-form-1 form boxed-vars lambda-params)))
+
+(defun %cell-rewrite-form-1 (form boxed-vars lambda-params)
   "Rewrite FORM to use cell indirection for BOXED-VARS.
    Reads of boxed var V become (car %cell-V).
    Writes (setq V expr) become (setcar %cell-V (cell-rewrite-form expr)).
@@ -17825,8 +17899,10 @@
                 ;; expansion referencing the bare var -> UNBOUND-VARIABLE inside
                 ;; the closure (found by reel's find-near-mvs: (incf (aref cnt n) w)
                 ;; in an flet where n is let-bound and (incf n)'d).
-                `(incf ,(cell-rewrite-form var boxed-vars lambda-params)
-                       ,(cell-rewrite-form delta boxed-vars lambda-params)))))
+                (if (and *mvm-eval-runtime-p* (null (cddr form)))
+                    `(incf ,(cell-rewrite-form var boxed-vars lambda-params))
+                    `(incf ,(cell-rewrite-form var boxed-vars lambda-params)
+                           ,(cell-rewrite-form delta boxed-vars lambda-params))))))
          ;; (decf var delta) — if var is boxed, rewrite to setcar + car + -
          ((and (symbolp op) (name-eq op "DECF"))
           (let ((var (cadr form))
@@ -17836,8 +17912,10 @@
                          (- (car ,(cell-var-name var))
                             ,(cell-rewrite-form delta boxed-vars lambda-params)))
                 ;; Same as INCF: rewrite a non-symbol place's subforms.
-                `(decf ,(cell-rewrite-form var boxed-vars lambda-params)
-                       ,(cell-rewrite-form delta boxed-vars lambda-params)))))
+                (if (and *mvm-eval-runtime-p* (null (cddr form)))
+                    `(decf ,(cell-rewrite-form var boxed-vars lambda-params))
+                    `(decf ,(cell-rewrite-form var boxed-vars lambda-params)
+                           ,(cell-rewrite-form delta boxed-vars lambda-params))))))
          ;; (push value place) — if place is a boxed var, rewrite to
          ;; (set-car %CELL-V (cons value (car %CELL-V))).  The map-into /
          ;; mapcar-with-side-effects tests pass closures shaped exactly
@@ -18781,7 +18859,7 @@
           ;; value: read as two values a macro call was never expanded, so a
           ;; macro whose expansion holds a forbidden op (HANDLER-CASE ...) was
           ;; judged by its arguments alone.
-          (let* ((r (%macroexpand-1-mvm-raw form))
+          (let* ((r (if *mvm-eval-runtime-p* (macroexpand-1-mvm form) (%macroexpand-1-mvm-raw form)))
                  (exp (car r))
                  (expanded (and (cdr r) (not (eq exp form)))))
             (if expanded
@@ -19311,7 +19389,7 @@
                       (cdr form)))
               ;; a macro: expand and judge the expansion.  (%macroexpand-1-mvm-raw
               ;; returns the CONS (expansion . expanded-p), not values.)
-              (t (let ((r (%macroexpand-1-mvm-raw form)))
+              (t (let ((r (%analysis-expand-1 form)))
                    (and (consp r) (cdr r)
                         (%fp-scope-call-free-p (car r) env (1+ depth)))))))))))))
 
@@ -19338,8 +19416,8 @@
                (setq hit t))
              (setq cur (cddr cur)))))
         (t
-         (let ((r (handler-case (%macroexpand-1-mvm-raw form) (error () :fail))))
-           (cond ((eq r :fail) t)
+         (let ((r (%analysis-expand-1 form)))
+           (cond ((null r) t)              ; the expander failed
                  ((and (consp r) (cdr r)) (%form-setqs-var-p var (car r) (1+ depth)))
                  (t (some (lambda (f) (%form-setqs-var-p var f (1+ depth)))
                           (cdr form))))))))
@@ -21624,8 +21702,7 @@
    in COLLECT-SETQ-VARS-IN-BODY."
   (when (and local-names (consp form) (symbolp (car form)) (car form)
              (not (member (car form) *flet-rewrite-shadowed* :test #'name-equal)))
-    (let ((x (handler-case (%macroexpand-1-mvm-raw form)
-               (error () nil))))
+    (let ((x (%analysis-expand-1 form)))
       (when (and (consp x) (cdr x) (not (eq (car x) form))
                  (%tree-mentions-name-p (car x) local-names))
         (car x)))))
@@ -21638,6 +21715,13 @@
       (setq *flet-rewrite-shadowed* saved))))
 
 (defun %flet-rewrite-calls (form local-names cell-names &optional shadowing-done)
+  "%FLET-REWRITE-CALLS-1 of FORM, unchanged parts of it being FORM's own
+   (%SHARE-UNCHANGED)."
+  (if (and *mvm-eval-runtime-p* (consp form))
+      (%share-unchanged (%flet-rewrite-calls-1 form local-names cell-names shadowing-done) form 3)
+      (%flet-rewrite-calls-1 form local-names cell-names shadowing-done)))
+
+(defun %flet-rewrite-calls-1 (form local-names cell-names shadowing-done)
   "Walk FORM, replacing every call (NAME args…) where NAME is in LOCAL-NAMES
    with (FUNCALL (CAR CELL-NAME) args…), and every (FUNCTION NAME) with
    (CAR CELL-NAME).  LOCAL-NAMES and CELL-NAMES are parallel lists.
@@ -21823,7 +21907,7 @@
          ;; the expansion (see %FLET-REWRITE-EXPANSION).
          ((let ((x (%flet-rewrite-expansion form local-names)))
             (when x
-              (return-from %flet-rewrite-calls
+              (return-from %flet-rewrite-calls-1
                 (%flet-rewrite-calls x local-names cell-names)))))
          ;; General case: walk operator (compound) and arguments.
          ;; IMPROPER-LIST SAFE: preserve a dotted tail (a LOOP destructuring
@@ -24985,19 +25069,14 @@
    the binding (COND 17) of (LET ((COND 17)) ...) and aborted the test
    (LET.15, SYMBOL-MACROLET.1).
 
-   Not through *MACROEXPAND-HOOK*: these are the compiler's own looks ahead,
-   not expansions of the program, and a hook that leaves an expansion by
-   THROW had that throw swallowed by the catch-all below.  The hook sees the
-   one real expansion COMPILE-FORM makes, as it would on SBCL."
+   Through *MACROEXPAND-HOOK*, like every expansion: the result is shared with
+   COMPILE-FORM (*MEXP-MEMO*), so the hook still sees each macro call once."
   (if *mvm-eval-runtime-p*
-      (let ((prev (%hc-barrier-push '(error)))
-            (hook *macroexpand-hook*))
-        (setq *macroexpand-hook* 'funcall)
+      (let ((prev (%hc-barrier-push '(error))))
         (unwind-protect
              ;; A THROW in flight goes on: see the expander catch in COMPILE-FORM.
              (handler-case (macroexpand-1-mvm form)
                (t (c) (if *catch-active* (%hc-longjmp) (progn c nil))))
-          (setq *macroexpand-hook* hook)
           (%hc-barrier-pop prev)))
       (handler-case (macroexpand-1-mvm form) (t (c) (progn c nil)))))
 

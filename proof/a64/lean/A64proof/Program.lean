@@ -26,7 +26,7 @@ meaning when
 * a `setjmp` finds 170 handlers armed, or a `longjmp` none of the program's;
 * an `&rest` function has fewer slots than arguments to copy, or an argument count of 2^31 or more;
 * a block operation's span runs over the end of memory, or it moves words and its count is not a fixnum;
-* a system call is one that does not come back as `Kernel.lean` says (`nrOkA`), or the kernel writes a byte that is not the program's;
+* a system call is one that does not come back as `Kernel.lean` says (`nrOkA`), or is `raw` with a number it has no meaning for (`SysA.pre`), or the kernel writes a byte that is not the program's;
 * the stack runs out: `z` is the free bytes below SP when `f` was entered, and every instruction
   wants its frame, the pushed words and one pushed word more inside them.
 
@@ -91,6 +91,8 @@ inductive Ins where
   | copyArgs
   /-- a system-call trap: `three` is #x0502, `six` #x050B -/
   | sys (k : SysK)
+  /-- a system call with its number in the trap (`SysA`) -/
+  | sysA (k : SysA)
   /-- `trap #x0300`: V0's character to standard output -/
   | serial
   /-- `trap #x0500`: `exit_group` with V0 -/
@@ -165,6 +167,9 @@ def End.w : End → List Ev
 /-- After a system call answered `a`: V0 and VR the result, the kernel's bytes written. -/
 def sysdA (B : Act) (k : SysK) (a : Ans) : Act :=
   { B with s := ⟨fun v => if v = 0 ∨ v = 16 then a.ret + a.ret else B.s.reg v, none, none, a.put B.s.mem⟩, w := .call (k.call B.s.reg) B.s.mem :: B.w, fp := fun _ => none }
+
+def sysdN (B : Act) (k : SysA) (a : Ans) : Act :=
+  { B with s := ⟨fun v => if v = 0 ∨ v = 16 then k.res a.ret else B.s.reg v, none, none, a.put B.s.mem⟩, w := .call (k.call B.s.reg) B.s.mem :: B.w, fp := fun _ => none }
 
 /-- The vregs unknown after a system call, and after a character out. -/
 def kSys (K : Nat → Bool) : Nat → Bool := fun v => if v = 0 ∨ v = 16 then false else if v ≤ 3 then true else K v
@@ -297,6 +302,10 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Fits F.n (B.stack.length + 1) z → (∀ v, v < k.nargs → K v = false) → nrOkA (remap (k.call B.s.reg).nr) = true →
       (∀ x, (E.kern B.w.length).wr x ≠ none → ∃ a, E.O a ∧ a.toNat = x) →
       Runs E P f (pc + 1) z (sysdA B k (E.kern B.w.length)) (kSys K) R → Runs E P f pc z B K R
+  | sysA {f pc z B K R F k} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.sysA k) →
+      Fits F.n (B.stack.length + 1) z → (∀ v ∈ k.uses, K v = false) → k.pre B.s.reg → nrOkA (remap (k.call B.s.reg).nr) = true →
+      (∀ x, (E.kern B.w.length).wr x ≠ none → ∃ a, E.O a ∧ a.toNat = x) →
+      Runs E P f (pc + 1) z (sysdN B k (E.kern B.w.length)) (kSys K) R → Runs E P f pc z B K R
   /-- `exit_group` through a system-call trap -/
   | sysX {f pc z B K F k} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.sys k) → sysOk k = true →
       Fits F.n (B.stack.length + 1) z → (∀ v, v < k.nargs → K v = false) → remap (k.call B.s.reg).nr = 94 →
@@ -394,6 +403,7 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .clearH => ∃ k : Int, CallTo code base (i + 5) k hPopT ∧ HasAt code i (clearT k) j
   | .copyArgs => HasAt code i copyT j
   | .sys k => HasAt code i (sysT k) j
+  | .sysA k => HasAt code i (sysAT k) j
   | .serial => HasAt code i serialT j
   | .exit => HasAt code i exitT j
   | .other _ => True

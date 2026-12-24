@@ -170,7 +170,9 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
     | 0x02, [0x510] => .setjmp | 0x02, [0x511] => .longjmp | 0x02, [0x512] => .clearH | 0x02, [0x530] => .copyArgs
-    | 0x02, [0x502] => .sys .three | 0x02, [0x50B] => .sys .six | 0x02, [0x300] => .serial | 0x02, [0x500] => .exit
+    | 0x02, [0x502] => .sys .three | 0x02, [0x50B] => .sys .six | 0x02, [0x300] => .serial | 0x02, [0x503] => .sysA .raw | 0x02, [0x504] => .sysA .map
+    | 0x02, [0x506] => .sysA .openat | 0x02, [0x507] => .sysA .unlinkat | 0x02, [0x508] => .sysA .fstatat | 0x02, [0x509] => .sysA .mkdirat
+    | 0x02, [0x50A] => .sysA .renameat | 0x02, [0x534] => .sysA .unmap | 0x02, [0x500] => .exit
     | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100)) else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
     | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
@@ -340,7 +342,7 @@ def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
 def want (n : Nat) (x : Ins) : List UInt32 :=
   if h : n ≤ 256 then
     letI := Loc.of n h
-    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .f o => emitFp o | .lane o => emitLane o | .blk o => emitBlk 0 0 o | .b o => A64proof.emitB 0 o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .serial => serialT | .exit => exitT | _ => []
+    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .f o => emitFp o | .lane o => emitLane o | .blk o => emitBlk 0 0 o | .b o => A64proof.emitB 0 o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .sysA k => sysAT k | .serial => serialT | .exit => exitT | _ => []
   else []
 
 def xName : XOp → String
@@ -436,6 +438,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .longjmp => (x, [])
   | .copyArgs => ({ x with slots := x.slots % 16 }, [])   -- the slots from 4 on, as if every argument came
   | .sys k => ({ x with k := ofK (kSys K) }, rd (List.range k.nargs))
+  | .sysA k => ({ x with k := ofK (kSys K) }, rd k.uses)
   | .serial => ({ x with k := ofK (kOut K) }, rd [0])
   | .exit => (x, rd [0])
   | .x o =>
@@ -645,7 +648,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
         | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .blk _ => "blk" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
-        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .other _ => "other"
+        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .serial => "serial" | .exit => "exit" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

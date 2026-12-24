@@ -99,7 +99,11 @@ Its loop puts the arguments past the fourth, which the caller pushed, in the slo
 `function_runs`, `function_returns` and `function_throws` now also say that the machine asked the kernel exactly what the program
 asked, in the same order, with the program's memory at each call.  `function_exits` is the third way a run ends: the machine is at an
 `svc` with `exit_group` in x8 and the program's code in x0.  Assumed of the kernel: it comes back to the next instruction with every
-register but x0 as it was, and it writes only the program's own bytes.  Not covered: `clone` (trap 0x540), and a `rt_sigreturn` made by hand.
+register but x0 as it was, and it writes only the program's own bytes.  The other traps that make one call are proved the same way
+(`Proofs/SysA.lean`: 0x503 to 0x50A but 0x505, and 0x534: `mmap` `openat` `unlinkat` `newfstatat` `mkdirat` `renameat` `munmap`, and the raw
+call).  The log compares the arguments that a call takes (`arity`), not what lies in the registers past them.  The raw call does not go
+through the table of numbers, so it has a meaning only for a number that the table keeps (`docs/divergence.md` 9).  Not covered: `clone` (trap
+0x540), and a `rt_sigreturn` made by hand.
 
 **The small integer opcodes are proved** (`Proofs/Small.lean`, more of `XOp`), same axioms: `percpu-ref`, `percpu-set`, `atomic-xchg`,
 `sap-addr`, `f32-ref`, `f32-set`.  24,760 templates match (`gen/templates9.txt`), and their 1,733 distinct words decode as objdump says.
@@ -146,8 +150,8 @@ each of the ten block operations, eight times over, all ten were reported each t
 
 What that does not say:
 
-- Of 3,778,646 instructions, 3,778,538 (over 99.99%) have a theorem, and 9,378 of the 9,448 functions have nothing else.
-  The other 108 are 76 traps, 29 `save-ctx` and `restore-ctx`, and `halt`, `cli`, `sti`.  `Runs` gives them no meaning.
+- Of 3,778,646 instructions, 3,778,562 (over 99.99%) have a theorem, and 9,400 of the 9,448 functions have nothing else.
+  The other 84 are 52 traps, 29 `save-ctx` and `restore-ctx`, and `halt`, `cli`, `sti`.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.

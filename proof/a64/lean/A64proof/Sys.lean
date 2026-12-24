@@ -41,6 +41,70 @@ def serialT : List UInt32 := serialFrontT ++ wSvc :: restT
 def exitFrontT : List UInt32 := saveT ++ [eAsr 0 0 1, eMovz 8 94 0]
 def exitT : List UInt32 := exitFrontT ++ wSvc :: restT
 
+/-! ## The calls with their number in the trap -/
+
+/-- `trap #x0504` (a shared `mmap`), `#x0506` to `#x050A` (`openat`, `unlinkat`, `newfstatat`, `mkdirat`, `renameat`, from the current
+directory), `#x0534` (`munmap`), `#x0503` (number and three arguments as they are, the result too) -/
+inductive SysA where
+  | map | openat | unlinkat | fstatat | mkdirat | renameat | unmap | raw
+  deriving Repr, Inhabited, DecidableEq
+
+/-- `AT_FDCWD`, -100 -/
+def cwd : UInt64 := 0xFFFFFFFFFFFFFF9C
+
+/-- What it asks, `r` being the vregs.  The numbers are x86-64's; but `mkdirat`'s and `renameat`'s are AArch64's, which the table
+does not have and so keeps. -/
+def SysA.call (r : Nat → UInt64) : SysA → KCall
+  | .map => ⟨9, 0, sarW (r 0) 1, 3, 0x21, 0xFFFFFFFFFFFFFFFF, 0⟩
+  | .openat => ⟨257, cwd, sarW (r 1) 1, sarW (r 2) 1, sarW (r 3) 1, 0, 0⟩
+  | .unlinkat => ⟨263, cwd, sarW (r 1) 1, 0, 0, 0, 0⟩
+  | .fstatat => ⟨262, cwd, sarW (r 1) 1, sarW (r 2) 1, 0, 0, 0⟩
+  | .mkdirat => ⟨34, cwd, sarW (r 1) 1, sarW (r 2) 1, 0, 0, 0⟩
+  | .renameat => ⟨38, cwd, sarW (r 1) 1, cwd, sarW (r 2) 1, 0, 0⟩
+  | .unmap => ⟨11, sarW (r 0) 1, sarW (r 1) 1, 0, 0, 0, 0⟩
+  | .raw => ⟨sarW (r 0) 1, r 1, r 2, r 3, 0, 0, 0⟩
+
+def SysA.uses : SysA → List Nat
+  | .map => [0]
+  | .openat => [1, 2, 3]
+  | .unlinkat => [1]
+  | .fstatat | .mkdirat | .renameat => [1, 2]
+  | .unmap => [0, 1]
+  | .raw => [0, 1, 2, 3]
+
+/-- `raw` does not go through the table: its number has to be one that the table keeps, of a call with three arguments or fewer. -/
+def SysA.pre (r : Nat → UInt64) : SysA → Prop
+  | .raw => remap (sarW (r 0) 1) = sarW (r 0) 1 ∧ arity (sarW (r 0) 1) ≤ 3
+  | _ => True
+
+/-- V0 afterwards. -/
+def SysA.res (k : SysA) (x : UInt64) : UInt64 := if k = .raw then x else x + x
+
+/-- A move: `d` gets `n` untagged, `n`, a number, or a number's complement. -/
+inductive Mv where
+  | asr (d n : Nat) | mov (d n : Nat) | z (d i : Nat) | cpl (d i : Nat)
+  deriving DecidableEq
+
+def Mv.w : Mv → UInt32
+  | .asr d n => eAsr d n 1
+  | .mov d n => eMovReg d n
+  | .z d i => eMovz d i 0
+  | .cpl d i => eMovn d i 0
+
+def SysA.mvs : SysA → List Mv
+  | .map => [.asr 1 0, .z 0 0, .z 2 3, .z 3 0x21, .cpl 4 0, .z 5 0, .z 8 222]
+  | .openat => [.asr 10 3, .asr 9 2, .asr 1 1, .cpl 0 99, .mov 2 9, .mov 3 10, .z 8 56]
+  | .unlinkat => [.asr 1 1, .cpl 0 99, .z 2 0, .z 8 35]
+  | .fstatat => [.asr 9 2, .asr 1 1, .cpl 0 99, .mov 2 9, .z 3 0, .z 8 79]
+  | .mkdirat => [.asr 9 2, .asr 1 1, .cpl 0 99, .mov 2 9, .z 8 34]
+  | .renameat => [.asr 9 2, .asr 1 1, .cpl 0 99, .cpl 2 99, .mov 3 9, .z 8 38]
+  | .unmap => [.asr 0 0, .asr 1 1, .z 8 215]
+  | .raw => [.asr 8 0, .mov 0 1, .mov 1 2, .mov 2 3]
+
+def sysATagT (k : SysA) : List UInt32 := if k = .raw then [] else [eLsl 0 0 1]
+def sysAFrontT (k : SysA) : List UInt32 := saveT ++ k.mvs.map Mv.w
+def sysAT (k : SysA) : List UInt32 := sysAFrontT k ++ wSvc :: (sysATagT k ++ restT)
+
 /-- The two kinds here: the others are for other traps. -/
 def sysOk : SysK → Bool
   | .three | .six => true

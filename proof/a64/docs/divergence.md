@@ -13,6 +13,7 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
 | 6 | `fn-addr` of a name the build has no function for loaded the fixnum 0.  x64, riscv and arm32 load NIL, so that a `funcall` signals UNDEFINED-FUNCTION and an `if` sees false. | the image check: 16 sites, all in one function of the CLI | yes, the sites are there; no wrong behaviour was looked for | fixed on modus main (10d157ca, 2026-12-23).  A CLI built from it is `PLACED`, and the 16 sites are the proved `mov` from VN |
 | 7 | Trap 0x300 (one byte to fd 1) put its byte at one fixed address for all threads, so two threads that print could write each other's bytes. | reading the trap for its proof | yes: `test/serial-char-threads.sh` fails on the old build | fixed on modus main (7fa7ab42, 2026-12-24) |
 | 8 | The numbers of system calls.  The source writes x86-64's and the trap turns them into AArch64's; 75 and 77 (`fdatasync`, `ftruncate`) were wrong or missing in the table, so `ftruncate` made another call. The other ports that are not x64 had wrong numbers too. | comparing the table with Linux's | yes: `test/hosted-storage.lisp` fails on the old builds | fixed on modus main (2046f151, 2026-12-24) |
+| 9 | Trap 0x503 (`syscall3-raw`) hands the kernel its number as it is: AArch64's, where `syscall3` takes x86-64's and translates it. | writing its spec | only from the interpreter, for a program that calls `syscall3-raw` itself; nothing in modus does | left alone |
 
 ## Not divergences, but obligations
 

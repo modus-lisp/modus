@@ -54,10 +54,21 @@ def runK (κ : Nat → Ans) (code : List UInt32) (base : Nat) : Nat → A × Lis
   | 0, x => some x
   | k + 1, x => (stepK κ code base x).bind (runK κ code base k)
 
-/-- The machine's call is the spec's: the memories agree on the program's bytes, `O`.  A byte out is a `write(1, a, 1)`, the
+/-- How many arguments a call takes, by AArch64's number (Linux's `syscalls(2)`); 6 for the ones not here.  What is in the
+registers past them is not said: the kernel does not look. -/
+def arityMap : List (Nat × Nat) := [
+  (23, 1), (24, 3), (29, 3), (34, 3), (35, 3), (38, 4), (46, 2), (56, 4), (57, 1), (62, 3), (63, 3), (64, 3), (79, 4), (82, 1), (83, 1),
+  (101, 2), (124, 0), (129, 2), (131, 3), (172, 0), (173, 0), (178, 0), (215, 2), (226, 3), (233, 3)]
+def arity (nr : UInt64) : Nat := ((arityMap.find? fun p => nr = UInt64.ofNat p.1).map (·.2)).getD 6
+
+/-- Its `i`-th argument, from 0. -/
+def argOf (c : KCall) : Nat → UInt64
+  | 0 => c.a1 | 1 => c.a2 | 2 => c.a3 | 3 => c.a4 | 4 => c.a5 | _ => c.a6
+
+/-- The machine's call is the spec's: the number, the arguments it takes, and the memories agree on the program's bytes, `O`.  A byte out is a `write(1, a, 1)`, the
 byte at `a`. -/
 def EvOkA (O : UInt64 → Prop) : Ev → KEv → Prop
-  | .call c M, e => e.c = { c with nr := remap c.nr } ∧ ∀ x, O x → e.mem x.toNat = M x.toNat
+  | .call c M, e => e.c.nr = remap c.nr ∧ (∀ i, i < arity (remap c.nr) → argOf e.c i = argOf c i) ∧ ∀ x, O x → e.mem x.toNat = M x.toNat
   | .out b, e => e.c.nr = 64 ∧ e.c.a1 = 1 ∧ e.c.a3 = 1 ∧ e.mem e.c.a2.toNat = b
 
 /-- The machine made the spec's calls. -/

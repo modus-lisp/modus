@@ -1518,9 +1518,19 @@
   "V as a store into a cons leaves it.  The cons may be anyone's -- a special's value cell is
    one, and an inline binding is a SET-CDR of it -- so a list's closures become functions first,
    as an argument list's do.  Only the first few conses: a loop that links lists stores one at
-   every step.  A bare closure is left alone; it may be going into the box of a captured
-   variable, which this module calls directly."
-  (if (consp v) (%mvm-wrap-escaping-deep v bc ftab rt lam-offsets 8) v))
+   every step."
+  (if (consp v)
+      (%mvm-wrap-escaping-deep v bc ftab rt lam-offsets 8)
+      (%mvm-wrap-escaping v bc ftab rt lam-offsets)))
+
+(defun %mvm-wrap-stored-car (cell v bc ftab rt lam-offsets)
+  "V as a store into CELL's CAR leaves it: as %MVM-WRAP-STORED-LIST, but a bare closure stays as
+   it is in the box of a captured variable (%CELL-MARK), which this module calls directly.  In
+   any other cons another module finds it: (setf (car *hook*) (lambda ...)) left a bytecode
+   offset there, and calling it jumped to that address."
+  (if (and (not (consp v)) (eql (cdr cell) #xB0C5E1))
+      v
+      (%mvm-wrap-stored-list v bc ftab rt lam-offsets)))
 
 (defun %mvm-collect-call-args (state regs nargs bc ftab rt lam-offsets &optional no-wrap)
   "Collect the NARGS arguments for a native bridge call, in order
@@ -3271,8 +3281,8 @@
                (let ((cell (svref regs vd)))
                  (unless (consp cell)
                    (error 'mvm-type-error :operation "SETCAR" :expected "cons" :got cell))
-                 (rplaca cell (%mvm-wrap-stored-list (svref regs vs) bc ftab runtime-table
-                                                     lambda-offsets)))
+                 (rplaca cell (%mvm-wrap-stored-car cell (svref regs vs) bc ftab runtime-table
+                                                    lambda-offsets)))
                (setf pc npc2))))
 
           (#.+op-setcdr+

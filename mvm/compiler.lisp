@@ -17482,6 +17482,11 @@
     (intern (concatenate 'string "%CELL-" base)
             (or (%build-mvm-package) *package*))))
 
+(defun %cell-mark ()
+  "The CDR of the cons a captured, assigned variable lives in.  In run-time code it says so to the
+   interpreter, which stores a lambda into any other cons as a function (%MVM-WRAP-STORED-CAR)."
+  (if *mvm-eval-runtime-p* #xB0C5E1 nil))
+
 (defun %setter-pkg (acc)
   "Package a generated SET-<ACC> writer name is interned in.  At build time,
    ACC's own home when that is an ordinary package -- where DEFSTRUCT now puts
@@ -19696,7 +19701,7 @@
                (mapcar (lambda (b)
                          (let* ((var (if (consp b) (car b) b))
                                 (init (if (consp b) (cadr b) nil)))
-                           `(,(cdr (assoc var cells)) (cons ,init nil))))
+                           `(,(cdr (assoc var cells)) (cons ,init ,(%cell-mark)))))
                        (remove-if-not (lambda (b)
                                         (member (if (consp b) (car b) b) boxed-vars
                                                 :test #'name-equal))
@@ -19894,7 +19899,7 @@
              ;; A fresh cell symbol: see compile-let.
              (cell (%mvm-gensym (%cell-var-prefix var))))
         (return-from %compile-let*-1
-          (compile-form `(let* (,@before (,cell (cons ,init nil)))
+          (compile-form `(let* (,@before (,cell (cons ,init ,(%cell-mark))))
                            (symbol-macrolet ((,var (car ,cell)))
                              ,inner))
                         env dest)))))
@@ -22190,7 +22195,7 @@
       (setq cell-names  (nreverse cell-names))
       (setq defs-data   (nreverse defs-data))
       (let* ((let-bindings
-              (mapcar (lambda (c) `(,c (cons nil nil))) cell-names))
+              (mapcar (lambda (c) `(,c (cons nil ,(%cell-mark)))) cell-names))
              ;; In FLET, function bodies don't see local names (per CLHS).
              ;; In LABELS, function bodies see all local names (mutual recursion).
              (body-local-names (if labels-p local-names nil))

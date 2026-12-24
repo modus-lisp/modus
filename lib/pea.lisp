@@ -40,6 +40,10 @@
 ;;;; entry name are reserved: "manifest", and the roots the manifest gives its
 ;;;; layers ("source/", "mvm/w32-le/", ...).  A file F of the library is
 ;;;; source/F in the source layer and ROOT/F in any other layer that carries it.
+;;;; ROOT/.packed/F holds F's functions, each compressed by itself, and ROOT/F
+;;;; says where in it each one is: an image reads one when it is first called.
+;;;; PEA-FOR-PLACE writes that entry stored (method 0), so a pea left in its
+;;;; file or its flash (PEA-OPEN) gives any one of them without reading the rest.
 ;;;;
 ;;;; THE MANIFEST is one plist, printed by %PEA-PRINT (strings, integers,
 ;;;; keywords and lists, nothing else) and read back with *READ-EVAL* off into
@@ -326,8 +330,9 @@
       (let ((nm (%pea-octets-of-string (car e))))
         (%pea-hash-update st (%pea-u32-octets (length nm)))
         (%pea-hash-update st nm)
-        (%pea-hash-update st (%pea-u32-octets (length (cdr e))))
-        (%pea-hash-update st (cdr e)))))
+        (let ((data (%pea-data (cdr e)))) ; read here if it is a place: one entry at a time
+          (%pea-hash-update st (%pea-u32-octets (length data)))
+          (%pea-hash-update st data)))))
     (%pea-hash-hex st)))
 
 (defun %pea-int (name)
@@ -438,8 +443,10 @@
     (mapcar #'cdr sorted)))
 
 (defun %pea-stored-form (name octets compress)
-  "(METHOD DATA RAW-LENGTH) for an entry."
+  "(METHOD DATA RAW-LENGTH) for an entry.  COMPRESS :IN-PLACE leaves the packed functions
+   (%PEA-BODIES-NAME) stored, for PEA-OPEN to read one without the rest."
   (let ((z (and compress (not (string= name "manifest")) (> (length octets) 64)
+                (not (and (eq compress :in-place) (search "/.packed/" name)))
                 (%pea-lz-compress octets))))
     (if (and z (<= (length z) (- (length octets) (ash (length octets) -3))))
         (list 1 z (length octets))
@@ -447,7 +454,8 @@
 
 (defun pea-encode (entries &key (compress t))
   "The container octets for ENTRIES, a list of (NAME . OCTETS).  The order
-   ENTRIES come in does not matter.  COMPRESS NIL stores every entry."
+   ENTRIES come in does not matter.  COMPRESS NIL stores every entry, :IN-PLACE those that
+   hold packed functions (PEA-FOR-PLACE)."
   (let* ((sorted (%pea-sort-entries entries))
          (forms (mapcar (lambda (e) (%pea-stored-form (car e) (cdr e) compress)) sorted))
          (size (+ 16 (let ((n 0))
@@ -474,26 +482,23 @@
             sorted forms))
     out))
 
-(defun pea-decode (octets)
-  "The entries of container OCTETS as a list of (NAME . OCTETS), in file order.
-   Signals on a bad magic, an unknown container version, a truncated entry or
+(defun %pea-directory (read n)
+  "The entries of the pea of N octets that READ -- a function of a position and a length,
+   giving octets -- reads: (NAME METHOD POSITION LENGTH RAW-LENGTH) for each, in order.  Reads
+   no entry's data.  Signals on a bad magic, an unknown version or method, a truncated file,
    an out-of-order or duplicate name."
-  (let ((p 0) (n (length octets)) (magic (%pea-magic)) (version-1 nil))
+  (let ((p 0) (version-1 nil))
     (labels ((need (k what)
                (when (> (+ p k) n) (error "pea: truncated (~a at octet ~d)" what p)))
-             (u32 (what)
-               (need 4 what)
-               (let ((v 0))
-                 (dotimes (k 4) (setq v (logior v (ash (aref octets (+ p k)) (* 8 k)))))
-                 (setq p (+ p 4))
-                 v))
              (take (k what)
                (need k what)
-               (prog1 (subseq octets p (+ p k)) (setq p (+ p k)))))
-      (need 8 "magic")
-      (unless (equalp (subseq octets 0 8) magic)
+               (prog1 (funcall read p k) (setq p (+ p k))))
+             (u32 (what)
+               (let ((o (take 4 what)) (v 0))
+                 (dotimes (k 4) (setq v (logior v (ash (aref o k) (* 8 k)))))
+                 v)))
+      (unless (equalp (take 8 "magic") (%pea-magic))
         (error "pea: not a PEA (bad magic)"))
-      (setq p 8)
       (let ((version (u32 "version")))
         (unless (<= 1 version (%pea-container-version))
           (error "pea: container version ~d; this image reads up to ~d"
@@ -504,20 +509,26 @@
           (let* ((nm (take (u32 "name length") "name"))
                  (method (if version-1 0 (u32 "method")))
                  (len (u32 "data length"))
-                 (raw (if (eql method 0) len (u32 "raw length")))
-                 (data (progn
-                         (need len "data")
-                         (prog1 (ecase method
-                                  (0 (subseq octets p (+ p len)))
-                                  (1 (%pea-lz-decompress octets p (+ p len) raw)))
-                           (setq p (+ p len))))))
+                 (raw (if (eql method 0) len (u32 "raw length"))))
+            (unless (member method '(0 1)) (error "pea: unknown method ~d" method))
+            (need len "data")
             (when (and prev (not (%pea-octet< prev nm)))
               (error "pea: entries out of order or repeated at ~s"
                      (%pea-string-of-octets nm)))
             (setq prev nm)
-            (push (cons (%pea-string-of-octets nm) data) acc)))
+            (push (list (%pea-string-of-octets nm) method p len raw) acc)
+            (setq p (+ p len))))
         (unless (= p n) (error "pea: ~d octets after the last entry" (- n p)))
         (nreverse acc)))))
+
+(defun pea-decode (octets)
+  "The entries of a container, in file order: a list of (NAME . OCTETS)."
+  (mapcar (lambda (d)
+            (destructuring-bind (name method p len raw) d
+              (cons name (if (eql method 0)
+                             (subseq octets p (+ p len))
+                             (%pea-lz-decompress octets p (+ p len) raw)))))
+          (%pea-directory (lambda (p k) (subseq octets p (+ p k))) (length octets))))
 
 ;;; ------------------------------------------------------------------
 ;;; The manifest: a plist of strings, integers, keywords and lists.
@@ -587,21 +598,37 @@
 ;;; Reading a pea
 ;;; ------------------------------------------------------------------
 
+;; An entry's data is its octets or, in a pea that stays where it is (PEA-OPEN), a place:
+;; (READ METHOD POSITION LENGTH RAW-LENGTH).
 (defstruct (pea (:constructor %make-pea))
   manifest   ; plist
-  entries    ; (name . octets), sorted
-  table)     ; name -> octets
+  places     ; (name . data), sorted
+  table)     ; name -> data
+
+(defun %pea-data (data)
+  "The octets of an entry's DATA."
+  (if (consp data)
+      (destructuring-bind (read method p len raw) data
+        (let ((o (funcall read p len)))
+          (if (eql method 0) o (%pea-lz-decompress o 0 len raw))))
+      data))
+
+(defun pea-entries (pea)
+  "PEA's entries, sorted: a list of (NAME . OCTETS)."
+  (mapcar (lambda (e) (cons (car e) (%pea-data (cdr e)))) (pea-places pea)))
 
 (defun pea-from-octets (octets &key (verify t))
   "The pea in OCTETS.  Its :ID and :SOURCE-ID are recomputed and must match;
    VERIFY NIL skips that, for octets already checked as a whole against a
    hash from somewhere trusted (a vouched pod's members)."
-  (let* ((entries (pea-decode octets))
-         (table (make-hash-table :test 'equal)))
+  (%pea-of-entries (pea-decode octets) verify))
+
+(defun %pea-of-entries (entries verify)
+  (let ((table (make-hash-table :test 'equal)))
     (dolist (e entries) (setf (gethash (car e) table) (cdr e)))
     (let ((m (gethash "manifest" table)))
       (unless m (error "pea: no manifest entry"))
-      (let ((manifest (%pea-read-manifest (%pea-string-of-octets m))))
+      (let ((manifest (%pea-read-manifest (%pea-string-of-octets (%pea-data m)))))
         ;; WHAT IT SAYS IT IS: the :ID and :SOURCE-ID are what decide whether its compiled
         ;; layers are used and what it satisfies, so they are recomputed, never taken on trust
         (when verify
@@ -610,13 +637,47 @@
               (error "pea: ~a's contents do not hash to its :id" (getf manifest :name)))
             (unless (equal (getf manifest :source-id) (%pea-source-id body))
               (error "pea: ~a's source does not hash to its :source-id" (getf manifest :name)))))
-        (%make-pea :manifest manifest :entries entries :table table)))))
+        (%make-pea :manifest manifest :places entries :table table)))))
 
 (defun pea-read (path)
   "The pea in the file at PATH."
   (pea-from-octets (%pea-read-file path)))
 
-(defun pea-entry (pea name) (gethash name (pea-table pea)))
+(defun %pea-file-reader (path)
+  (lambda (p len)
+    (with-open-file (s path :element-type '(unsigned-byte 8))
+      (let ((v (make-array len :element-type '(unsigned-byte 8))))
+        (file-position s p)
+        (unless (= (read-sequence v s) len) (error "pea: ~a is shorter than it was" path))
+        v))))
+
+(defun pea-open (source &key length (verify t))
+  "The pea in SOURCE, left there: an entry is read when it is wanted, and a compiled function
+   when it is first called, so what is loaded and not run takes no memory.  SOURCE must stay
+   as it is for as long as the image runs.  It is a file's path, or a function of a position
+   and a length that gives those octets (a flash chip, a card), the pea being LENGTH octets
+   long.  VERIFY as PEA-FROM-OCTETS has it: it reads every entry once, one at a time."
+  (let ((read (if (functionp source) source (%pea-file-reader source)))
+        (n (or length
+               (if (functionp source)
+                   (error "pea-open: how long is it?  (:LENGTH)")
+                   (with-open-file (s source :element-type '(unsigned-byte 8)) (file-length s))))))
+    (%pea-of-entries (mapcar (lambda (d) (list* (car d) read (cdr d))) (%pea-directory read n))
+                     verify)))
+
+(defun pea-for-place (source out)
+  "Write the pea SOURCE (a path, octets, or a PEA) to the file OUT laid out for PEA-OPEN: its
+   packed functions stored, so that one is read without the rest.  It is the same pea, with the
+   same :ID and signatures, a quarter or so longer; one laid out for the wire can be opened too,
+   but a file's functions are then all in memory once it loads."
+  (%pea-write-file out
+                   (pea-encode (pea-entries (cond ((pea-p source) source)
+                                                  ((stringp source) (pea-read source))
+                                                  ((pathnamep source) (pea-read source))
+                                                  (t (pea-from-octets source))))
+                               :compress :in-place)))
+
+(defun pea-entry (pea name) (%pea-data (gethash name (pea-table pea))))
 (defun pea-name (pea) (getf (pea-manifest pea) :name))
 (defun pea-id (pea) (getf (pea-manifest pea) :id))
 (defun pea-source-id (pea) (getf (pea-manifest pea) :source-id))
@@ -626,11 +687,17 @@
 (defun %pea-prefix-p (prefix s)
   (and (>= (length s) (length prefix)) (string= prefix s :end2 (length prefix))))
 
+(defun %pea-bodies-name (root rel)
+  "The entry with the functions of file REL that the layer at ROOT leaves packed: its record
+   (ROOT/REL) gives each by its place there."
+  (concatenate 'string root ".packed/" rel))
+
 (defun pea-layer-files (pea layer)
   "The library-relative paths LAYER carries."
   (let ((root (getf layer :root)) (acc nil))
-    (dolist (e (pea-entries pea) (nreverse acc))
-      (when (and root (%pea-prefix-p root (car e)))
+    (dolist (e (pea-places pea) (nreverse acc))
+      (when (and root (%pea-prefix-p root (car e))
+                 (not (%pea-prefix-p (%pea-bodies-name root "") (car e))))
         (push (subseq (car e) (length root)) acc)))))
 
 (defun pea-source-layer (pea)
@@ -939,7 +1006,7 @@
 (defun pea-signers (pea)
   "The x-only keys (hex) whose signatures of PEA verify here."
   (let ((acc nil))
-    (dolist (e (pea-entries pea) (nreverse acc))
+    (dolist (e (pea-places pea) (nreverse acc))
       (when (%pea-signature-entry-p (car e))
         (let ((k (%pea-signature-holds-p pea (car e) (cdr e))))
           (when k (push k acc)))))))
@@ -1021,6 +1088,9 @@
       (%pea-write-file marker (%pea-octets-of-string (or (pea-id pea) ""))))
     dir))
 
+(defvar *pea-bodies* nil
+  "While a format's :LOAD runs: the data of the entry with its file's packed functions, or NIL.")
+
 (defun %pea-file-loader (path)
   "ASDF::*%FILE-LOADER*: load PATH from a compiled layer of the pea it came
    from, when one carries it and its format's handler takes it."
@@ -1034,7 +1104,9 @@
         (dolist (l layers nil)
           (let ((octets (pea-entry pea (concatenate 'string (getf l :root) rel))))
             (when (and octets
-                       (funcall (getf (%pea-handler l) :load) octets key l))
+                       (let ((*pea-bodies* (gethash (%pea-bodies-name (getf l :root) rel)
+                                                    (pea-table pea))))
+                         (funcall (getf (%pea-handler l) :load) octets key l)))
               (setf (getf *pea-stats* :layer) (+ 1 (or (getf *pea-stats* :layer) 0)))
               (return t))))))))
 
@@ -1360,6 +1432,21 @@
                                (declare (ignore operands np))
                                (setf (gethash op ops) t))))))))))
 
+(defun %pea-pack-entries (entries fns)
+  "ENTRIES -- one file's records -- with each DEFUN's module packed by itself, for an image to
+   leave packed until it is called (mvm/fasl.lisp, PACKED DEFUNS).  FNS gains the function an
+   image must have to read them: one before it reads the pea's source."
+  (let ((pack (%pea-int "%FASL-PACK-MODULE")))
+    (if (not (and pack (fboundp pack)))
+        entries
+        (mapcar (lambda (e)
+                  (let ((m (and (nth 2 e) (funcall pack (nth 2 e) #'%pea-lz-compress))))
+                    (cond ((consp m)
+                           (setf (gethash "%FASL-PACK-MODULE" fns) t)
+                           (list* (first e) (second e) m (cdddr e)))
+                          (t e))))
+                entries))))
+
 (defun %pea-keys (table predicate)
   (sort (loop for k being the hash-keys of table collect k) predicate))
 
@@ -1415,7 +1502,43 @@
       (walk tree)
       nil)))
 
-(defun %pea-mvm-record (octets path)
+(defun %pea-place-bodies (entries bodies)
+  "ENTRIES with each packed module's octets, which its record gives as (START . LENGTH) in
+   BODIES: a copy, or -- when BODIES is a place whose octets are stored as they are -- where they
+   can be read, (READ POSITION . LENGTH), for the image to read at the function's first call."
+  (let ((in-place (and (consp bodies) (eql (second bodies) 0)))
+        (octets nil))
+    (dolist (e entries entries)
+      (let ((m (nth 2 e)))
+        (when (and (consp m) (consp (nth 4 m)))
+          (let ((start (car (nth 4 m))) (len (cdr (nth 4 m))))
+            (unless bodies (error "pea: a layer without its packed functions"))
+            (setf (nth 4 m)
+                  (if in-place
+                      (progn
+                        (when (> (+ start len) (fourth bodies)) (error "pea: packed function out of range"))
+                        (list* (first bodies) (+ (third bodies) start) len))
+                      (subseq (or octets (setq octets (%pea-data bodies))) start (+ start len))))))))))
+
+(defun %pea-split-bodies (entries)
+  "ENTRIES with each packed module's octets replaced by (START . LENGTH), and those octets one
+   after another; NIL when there are none."
+  (let ((bodies nil) (n 0))
+    (dolist (e entries)
+      (let ((m (nth 2 e)))
+        (when (consp m)
+          (let ((o (nth 4 m)))
+            (push o bodies)
+            (setf (nth 4 m) (cons n (length o)))
+            (setq n (+ n (length o)))))))
+    (values entries
+            (when bodies
+              (let ((all (make-array n :element-type '(unsigned-byte 8))) (p n))
+                (dolist (o bodies all)
+                  (setq p (- p (length o)))
+                  (replace all o :start1 p)))))))
+
+(defun %pea-mvm-record (octets path &optional (bodies *pea-bodies*))
   ;; NIL when it cannot be decoded here yet (a symbol in a package not yet
   ;; made, from a writer before %PEA-NAMES-NEW-PACKAGE-P): the file is read
   ;; from source
@@ -1423,6 +1546,7 @@
     (unless (consp rec) (return-from %pea-mvm-record nil))
     (unless (and (consp rec) (eq (first rec) :pea-mvm) (member (second rec) '(1 2)))
       (error "pea: ~a: not an mvm record" path))
+    (%pea-place-bodies (fourth rec) bodies)
     rec))
 
 (defun %pea-mvm-record-hash (octets path)
@@ -1463,12 +1587,13 @@
         (dolist (rel (pea-layer-files pea l))
           (let* ((path (concatenate 'string (getf l :root) rel))
                  (octets (pea-entry pea path))
+                 (bodies (gethash (%pea-bodies-name (getf l :root) rel) (pea-table pea)))
                  (hash (%pea-mvm-record-hash octets path)))
             (unless (gethash hash (symbol-value tsym))
               (setf (gethash hash (symbol-value tsym))
                     (let ((layer l))
                       (lambda ()
-                        (let ((rec (%pea-mvm-record octets path)))
+                        (let ((rec (%pea-mvm-record octets path bodies)))
                           (and rec
                                (destructuring-bind (hash entries read-time) (cddr rec)
                                  (declare (ignore hash))
@@ -1553,9 +1678,12 @@
                     (unless rec (error "pea-mvm-layer: ~a was not recorded (is the FASL cache off?)" rel))
                     (when (eq rtd t) (setq sensitive t))
                     (%pea-collect-needs (cdr rec) before fns vars ops)
-                    (push (cons rel (%pea-int-call "%FASL-ENCODE"
-                                                   (list :pea-mvm 2 hash (cdr rec) rtd)))
-                          files))
+                    (multiple-value-bind (entries bodies)
+                        (%pea-split-bodies (%pea-pack-entries (cdr rec) fns))
+                      (push (cons rel (%pea-int-call "%FASL-ENCODE"
+                                                     (list :pea-mvm 2 hash entries rtd)))
+                            files)
+                      (when bodies (push (cons (%pea-bodies-name "" rel) bodies) files))))
                   t)))))
     (unwind-protect
          (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
@@ -1683,9 +1811,9 @@
          (name (pea-name pea))
          (pre (pea-preload pea))
          (files nil))
-    (dolist (e (pea-entries pea))
+    (dolist (e (pea-places pea))
       (when (%pea-prefix-p "source/" (car e))
-        (push (cons (concatenate 'string name "/" (subseq (car e) 7)) (cdr e)) files)))
+        (push (cons (concatenate 'string name "/" (subseq (car e) 7)) (%pea-data (cdr e))) files)))
     (let ((tar (%pea-tar (nreverse files))))
       (dolist (s (or systems (getf (pea-manifest pea) :default)))
         (%pea-int-call "INSTALL-TARBALL-FROM-BYTES" tar s)))

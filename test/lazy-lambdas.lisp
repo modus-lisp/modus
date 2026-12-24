@@ -65,3 +65,4 @@
       (format t "~&forms with lambdas: ~d native, ~d never called, ~d refused~%" native waiting none)
       (unless (and (> native 0) (= none 0)) (incf *bad*)))))
 (format t "~&LAZY-LAMBDAS ~a~%" (if (zerop *bad*) "ALL PASS" (format nil "~d FAILED" *bad*)))
+(when (> *bad* 0) (sb-ext:exit :code 1 :abort t))

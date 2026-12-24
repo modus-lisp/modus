@@ -2796,9 +2796,13 @@
                 (setq *rt-key-cache* (make-array 1024 :initial-element nil)))
               (or (svref *rt-key-cache* j) (setf (svref *rt-key-cache* j) n)))))))
 
+(defun %packed-unpacking-p ()
+  (and (boundp (quote *packed-unpacking*)) *packed-unpacking*))
+
 (defun %jit-register-module (names bc entry ft-list fn-table rt-table lam-offsets)
-  (%jit-note-source names)
-  (when (and (boundp (quote *%load-depth*)) (integerp *%load-depth*) (> *%load-depth* 0))
+  ;; a packed DEFUN (mvm/fasl.lisp) was noted as it was loaded; this is its first call
+  (unless (%packed-unpacking-p) (%jit-note-source names))
+  (when (and (not (%packed-unpacking-p)) (boundp (quote *%load-depth*)) (integerp *%load-depth*) (> *%load-depth* 0))
     (setq *jit-script-def-names* (append names (if (consp *jit-script-def-names*)
                                                    *jit-script-def-names*
                                                    nil))))
@@ -5491,6 +5495,10 @@
   ;; BC so the module bytecode stays GC-alive; fn-table + lam-offsets
   ;; are fully built by now; env = NIL (a top-level defun captures
   ;; nothing).  A later (mvm-eval …) call OR the tree-walker now resolves f.
+  ;; A form that defines functions is not cached, whatever its head (a PROGN, a macro of the
+  ;; user's): a hit runs the module and defines nothing, so the same text evaluated again
+  ;; after an FMAKUNBOUND left its functions undefined.
+  (when persist-names (setq %cacheable nil))
   (when persist-names
     (dolist (e (reverse ft-list))
       (let ((pn (car e)))

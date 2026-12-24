@@ -314,8 +314,15 @@
     ((symbolp v)
      (let ((p (symbol-package v)))
        (if p
-           (progn (%fb-byte fb 5) (%fb-string fb (package-name p))
-                  (%fb-string fb (symbol-name v)))
+           (if (cdr unint)
+               ;; a packed module's body (%FASL-PACK-MODULE): its symbols are in its head
+               (let ((pos (position v (cadr unint) :test (function eq))))
+                 (unless pos
+                   (setq pos (length (cadr unint)))
+                   (setf (cadr unint) (append (cadr unint) (list v))))
+                 (%fb-byte fb 16) (%fb-uint fb pos))
+               (progn (%fb-byte fb 5) (%fb-string fb (package-name p))
+                      (%fb-string fb (symbol-name v))))
            (let ((pos (position v (car unint))))
              (if pos
                  (progn (%fb-byte fb 15) (%fb-uint fb pos))
@@ -400,6 +407,7 @@
            (setf (car unint) (append (car unint) (list s)))
            s))
       (15 (nth (%fd-uint cur) (car unint)))
+      (16 (svref (cadr unint) (%fd-uint cur))) ; in a packed module's body
       (7 (let* ((n (%fd-uint cur)) (head nil) (tail nil))
            (dotimes (i n)
              (let ((cell (list (%fasl-dec cur unint))))
@@ -570,7 +578,11 @@
   "Decode a recorded module and make it runnable here: constants re-registered
    in this process's quote pool, the bytecode's pool indices moved to them.
    Throws %FASL-REJECT (caught by the caller, which then compiles the source)."
-  (let* ((rec (%fasl-decode bytes)))
+  (%fasl-prepare-record (if (consp bytes) (%fasl-unpack-module bytes) (%fasl-decode bytes))))
+
+(defun %fasl-prepare-record (rec)
+  "%FASL-PREPARE of a module already decoded."
+  (progn
     (unless (and (consp rec) (eql (car rec) 1)) (%fasl-reject "bad record"))
     (let* ((bc (copy-seq (nth 1 rec))) (entry (nth 2 rec)) (ft-list (nth 3 rec))
            (fn-table (nth 4 rec)) (rt (nth 5 rec)) (lam (nth 6 rec))
@@ -609,6 +621,171 @@
   (dolist (e (nth 8 p)) (%fasl-apply-effect e))
   (%mvm-eval-publish-and-run nil (nth 0 p) (nth 1 p) (nth 2 p) (nth 3 p) (nth 4 p)
                              (nth 5 p) (nth 6 p) (nth 7 p) nil))
+
+;;; ------------------------------------------------------------------
+;;; PACKED DEFUNS.  Loading a library runs almost none of its functions -- of
+;;; natrium's, comb's and json-simple's 594 modules, one -- yet replaying a
+;;; module unpacks all of it: the bytecode, the table of the functions it calls,
+;;; its literals.  natrium took 4.5 MB of a 32-bit heap, and three quarters was
+;;; bytecode nobody had run.  So a pea keeps the module of a DEFUN PACKED, and
+;;; loading it installs a stub: the module is unpacked at the first call.
+;;;
+;;; A packed module is (:PACKED 1 HEAD LENGTH OCTETS).  HEAD, encoded, is what
+;;; loading needs: (NAMES EFFECTS SYMBOLS).  OCTETS is the module's record
+;;; (%FASL-RECORD-1's list, its effects taken out), LENGTH octets, compressed by
+;;; itself so that unpacking one unpacks no other; as long as LENGTH, it is not
+;;; compressed.  HEAD is encoded by itself for the reason a module is: a file's
+;;; entries are decoded before its first form runs, and may name a package that
+;;; form makes.  OCTETS may also be (READ POSITION . LENGTH), a function and what
+;;; to call it with: a pea's reader leaves them in the pea's file or flash.
+;;;
+;;; SYMBOLS are every interned symbol the record names, which the record then
+;;; numbers.  They are interned as the form is loaded, not at the first call: by
+;;; then *PACKAGE*'s contents may have changed (a shadowing import, an UNINTERN),
+;;; and the function would mean another symbol than its source did.
+;;;
+;;; Only a module whose toplevel form does nothing but make its functions is
+;;; packed (%FASL-FORM-INERT-P), so nothing is put off but the unpacking.
+;;; ------------------------------------------------------------------
+
+(defun %fasl-form-inert-p (rec)
+  "Does the toplevel form of module REC only return a constant (a DEFUN's name)?"
+  (let* ((bc (nth 1 rec)) (pos (nth 2 rec)) (end (length bc)))
+    (dolist (f (nth 3 rec)) (when (eql (second f) pos) (setq end (+ pos (third f)))))
+    (loop
+      (when (>= pos end) (return t))
+      (multiple-value-bind (op operands np) (decode-instruction-mv bc pos)
+        operands
+        (unless (or (eql op +op-nop+) (eql op +op-trap+) (eql op +op-li+) (eql op +op-li-const+)
+                    (eql op +op-mov+) (eql op +op-set-mv-count+) (eql op +op-ret+))
+          (return nil))
+        (setq pos np)))))
+
+(defun %fasl-pack-module (bytes compress)
+  "Recorded module BYTES packed, COMPRESS (octets -> octets) its compressor; or BYTES, when it
+   is not one to unpack at a first call."
+  (let* ((rec (%fasl-decode bytes)) (effects (nth 10 rec)))
+    (if (not (and (consp (nth 7 rec)) (%fasl-form-inert-p rec)))
+        bytes
+        (let ((fb (%fb-new)) (unint (list nil nil)) (body (copy-list rec)))
+          (setf (nth 10 body) nil)
+          (%fasl-enc fb body unint 0)
+          (if (and effects (car unint))
+              bytes                     ; an uninterned symbol may be in both: one object
+              (let* ((raw (%fb-bytes fb)) (z (funcall compress raw)))
+                (list :packed 1
+                      (%fasl-encode (list (nth 7 rec) effects (coerce (cadr unint) 'simple-vector)))
+                      (length raw) (if (< (length z) (length raw)) z raw))))))))
+
+(defun %fasl-packed-head (pk)
+  "Packed module PK's (NAMES EFFECTS SYMBOLS)."
+  (unless (and (eq (car pk) :packed) (eql (cadr pk) 1)) (%fasl-reject "bad packed module"))
+  (%fasl-decode (nth 2 pk)))
+
+(defun %fasl-packed-record (symbols length octets)
+  "The record in OCTETS, which may be a place to read them from: (READ POSITION . LENGTH)."
+  (when (consp octets) (setq octets (funcall (car octets) (cadr octets) (cddr octets))))
+  (%fasl-dec (cons (if (< (length octets) length)
+                       (%lz4-block-decode octets 0 (length octets) length)
+                       octets)
+                   0)
+             (list nil symbols)))
+
+(defun %fasl-unpack-module (pk)
+  "The whole module record PK holds."
+  (let* ((head (%fasl-packed-head pk))
+         (rec (%fasl-packed-record (nth 2 head) (nth 3 pk) (nth 4 pk))))
+    (setf (nth 10 rec) (nth 1 head))
+    rec))
+
+(declaim (overridable %packed-defuns-p))
+(defun %packed-defuns-p ()
+  "Leave a packed DEFUN packed until it is called?  A hosted 32-bit image says yes
+   (mvm/fasl-hosted.lisp).  A 64-bit one translates a library as it is loaded; a bare
+   board's core is saved after its libraries load."
+  nil)
+
+(defvar *packed-unpacking* nil "T while a packed DEFUN is unpacked: its source was noted at load.")
+(defvar *packed-code* nil "The code object the stubs share.")
+
+;; A packed module's CELL is ((SYMBOLS LENGTH OCTETS) (NAME STUB . BOX) ...), its CAR NIL once
+;; it is unpacked.
+;; BOX is (FUNCTION), what NAME's stub goes on to.
+(defun %packed-stub (nm cell)
+  "What NM is until its first call.  One who kept it goes on through it, to the function it
+   stood for, whatever NM has come to mean."
+  (let* ((box (list nil))
+         (stub (lambda (&rest args)
+                 (if (and (boundp (quote *%arity-probe*)) *%arity-probe*)
+                     (let ((*%arity-probe* nil))
+                       (unless (car box) (%packed-unpack cell nil))
+                       (%function-arity (car box)))
+                     (progn
+                       (unless (car box) (%packed-unpack cell nm))
+                       (apply (car box) args))))))
+    (setf (cdr cell) (cons (cons nm (cons stub box)) (cdr cell)))
+    (%note-trampoline-code stub)
+    (setq *packed-code* (%prim-aref stub 0))
+    (%note-fn-name stub nm)
+    stub))
+
+(defun %packed-install (pk head)
+  "Load the packed module PK: its effects, and a stub for each function."
+  (dolist (e (nth 1 head)) (%fasl-apply-effect e))
+  (let ((cell (list (cons (nth 2 head) (nthcdr 3 pk)))) (names (nth 0 head)))
+    (%jit-note-source names)
+    (dolist (nm names)
+      (let ((stub (%packed-stub nm cell)) (prev (%mvm-resolve-runtime-fn nm)))
+        ;; as %MVM-EVAL-PUBLISH-AND-RUN publishes a DEFUN
+        (when (and prev *jit-page-cache* (eql (logand (%val->word prev) 15) 3))
+          (clrhash *jit-page-cache*))
+        ;; an earlier definition's module is not NM's any more
+        (when *jit-module-registry* (remhash nm *jit-module-registry*))
+        (%jit-note-trampoline nm stub)
+        (%jit-fnaddr-thunk-invalidate nm)
+        (puthash nm *symbol-function-table* stub)
+        (puthash (compute-name-hash nm) *native-sym-function-table* stub)))
+    ;; a native tier's callers reach the stubs
+    (%runtime-defun-hook names)
+    (car names)))
+
+(defun %packed-unpack (cell called)
+  "Unpack CELL's module and define its functions as loading it would have, but for a name
+   redefined since: its stub gets a function of its own.  CALLED: the name being called, which a
+   native tier may as well translate now."
+  (when (car cell)
+    (let ((p (catch '%fasl-reject
+               (%fasl-prepare-record (apply (function %fasl-packed-record) (car cell)))))
+          (live nil) (old nil))
+      (when (stringp p) (error "~a cannot be unpacked: ~a" (car (cadr cell)) p))
+      (dolist (e (cdr cell))
+        (if (eq (%mvm-resolve-runtime-fn (car e)) (cadr e))
+            (setq live (cons e live))
+            (setq old (cons e old))))
+      (dolist (e old)
+        (let ((f (assoc (car e) (nth 2 p) :test (function string=))))
+          (setf (car (cddr e))
+                (%mvm-make-defun-trampoline (car e) (nth 0 p) (nth 3 p) (nth 4 p) (cadr f) (nth 5 p)))))
+      (when live
+        (setf (nth 6 p) (mapcar (function car) live))
+        (let ((*packed-unpacking* t))
+          (eval (list '%fasl-module-marker p))
+          (when (and called (assoc called live :test (function string=)))
+            (%jit-eager-all called)))
+        (dolist (e live) (setf (car (cddr e)) (%mvm-resolve-runtime-fn (car e)))))
+      (setf (car cell) nil)
+      t)))
+
+(defun %packed-ensure (&optional name)
+  "Unpack function NAME's module if it is still packed, or with no NAME every one."
+  (when (and (boundp (quote *packed-code*)) *packed-code*)
+    (let ((fns nil))
+      (if name
+          (setq fns (list (%mvm-resolve-runtime-fn (%jit-registry-key name))))
+          (maphash (lambda (k f) k (setq fns (cons f fns))) *symbol-function-table*))
+      (dolist (f fns)
+        (when (and (functionp f) (eq (ignore-errors (%prim-aref f 0)) *packed-code*))
+          (%function-arity f))))))
 
 ;;; ------------------------------------------------------------------
 ;;; Storage.
@@ -1020,19 +1197,29 @@
   (when (and (nth 4 e) (%deferred-pending-p))
     (%force-deferred-installs)))
 
+(defun %fasl-eval-source (fx form)
+  "FORM, a module marker, cannot be rebuilt here: compile its source instead."
+  (%fasl-stat 4)
+  (eval (or (nth 4 form)
+            (values (read-from-string (nth 2 fx) t nil :start (caddr form))))))
+
 (defun %fasl-eval (fx form)
   "EVAL FORM as the load loop would, recording or replaying through FX."
   (cond
+    ((and (consp form) (eq (car form) '%fasl-module-marker) (consp (cadr form))
+          (%mvm-on-main-thread-p) (%packed-defuns-p))
+     (let ((head (catch '%fasl-reject
+                   (handler-case (%fasl-packed-head (cadr form)) (error (e) "head error")))))
+       (if (stringp head)
+           (%fasl-eval-source fx form)
+           (progn (%fasl-stat 2) (%packed-install (cadr form) head)))))
     ((and (consp form) (eq (car form) '%fasl-module-marker))
      (let ((p (let ((t0 (get-internal-real-time)))
                 (prog1 (catch '%fasl-reject
                          (handler-case (%fasl-prepare (cadr form)) (error (e) "prepare error")))
                   (%fasl-time :prepare t0)))))
        (if (stringp p)
-           ;; the module cannot be rebuilt here: compile its source instead
-           (progn (%fasl-stat 4)
-                  (eval (or (nth 4 form)
-                            (values (read-from-string (nth 2 fx) t nil :start (caddr form))))))
+           (%fasl-eval-source fx form)
            (progn (%fasl-stat 2)
                   (let ((t0 (get-internal-real-time)))
                     (multiple-value-prog1 (eval (list '%fasl-module-marker p))

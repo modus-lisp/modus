@@ -5738,9 +5738,9 @@
   ;; MODUS_PPC_JIT=1: the native tier's export table (build-cli-common)
   (setf (symbol-value (intern "*PPC-NATIVE-TIER*" "MODUS.MVM"))
         (equal (sb-ext:posix-getenv "MODUS_PPC_JIT") "1"))
-  ;; MODUS_PPC_INPLACE=1: the in-place collector, one heap (translate-ppc.lisp)
+  ;; the in-place collector, one heap (translate-ppc.lisp); MODUS_PPC_INPLACE=0: the copying one
   (setf (symbol-value (intern "*PPC-INPLACE-GC*" "MODUS.MVM"))
-        (equal (sb-ext:posix-getenv "MODUS_PPC_INPLACE") "1"))
+        (not (equal (sb-ext:posix-getenv "MODUS_PPC_INPLACE") "0")))
   (format t "~&;; CONSOLE: ESCC channel A at #x~X (mac-io + #x13020)~%"
           (symbol-value (intern "*PPC-MAC-ESCC-A*" "MODUS.MVM"))))
 

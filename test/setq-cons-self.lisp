@@ -22,4 +22,6 @@
     (check :loop-list (sc-7 3) '(((nil 0) 1) 2))
     (check :loop-the (sc-8 2) '((nil 0) 1))
     (check :two (sc-9 2) '(1 (0 . 1) (0 0 nil))))
-  (format t "SETQ-CONS-SELF ~A ~D checks ~D bad~%" (if (= bad 0) "PASS" "FAIL") n bad))
+  (format t "SETQ-CONS-SELF ~A ~D checks ~D bad~%" (if (= bad 0) "PASS" "FAIL") n bad)
+  (finish-output)
+  #+modus (sb-ext:exit :code (if (zerop bad) 0 1) :abort t))

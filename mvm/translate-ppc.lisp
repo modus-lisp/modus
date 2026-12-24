@@ -1472,7 +1472,8 @@
   "T: the hosted collector is the IN-PLACE one (PPC-EMIT-INPLACE-COLLECTOR):
    mark, then sweep a gap at a time as allocation asks, over one undivided heap.
    NIL: the copying one, two semispaces.  The entry stub and the native tier
-   must agree, so each image is built one way (MODUS_PPC_INPLACE).")
+   must agree, so each image is built one way: in place, unless the build is told
+   MODUS_PPC_INPLACE=0.")
 
 (defparameter *ppc-linux-mode* nil
   "T when building a HOSTED Linux/PPC image rather than a bare-metal one.

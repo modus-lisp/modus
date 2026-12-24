@@ -95,6 +95,9 @@
               (and (= 2 (count '(:feature :pea-test-writer t) log :test #'equal)) ; #+ and #-
                    (member '(:eval (expt 2 40) 1099511627776) log :test #'equal))))
      (check "the layer does not need the writer's *FEATURES*" (not (getf (car layer) :features)))
+     ;; FLOOR's helper: called by its package-qualified name, which :NEEDS once left out
+     (check "the layer's needs name the runtime functions it calls"
+            (member "%FLOOR2" (getf (getf (car layer) :needs) :functions) :test #'equal))
      (pea-pack *pea* (tmp "lib/") :systems '("mvmtest") :layers (list layer))
      (format t "~&  wrote ~a, layer ~a~%" *pea* (getf (car layer) :root))))
   (:read

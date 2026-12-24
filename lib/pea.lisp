@@ -1350,6 +1350,8 @@
               (variables (nth 10 rec) 0) ; compile-time effects
               (dolist (c (nth 5 rec))   ; runtime calls, by name
                 (let ((n (cdr c)))
+                  ;; a runtime function's name can carry the runtime's package
+                  (when (and (stringp n) (eql 0 (search "MODUS-INT::" n))) (setq n (subseq n 11)))
                   (when (and (stringp n) (gethash n before) (not (search "::" n))
                              (not (find-symbol n cl)))
                     (setf (gethash n fns) t))))

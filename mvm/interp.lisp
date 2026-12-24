@@ -190,6 +190,23 @@
         ;; which the raw subtract hands back as a fixnum, narrow or wide.
         (t (+ 1 (%mvm-word (%fixnum-- v (%word->val 1)))))))
 
+(defun %mvm-word-order (a b)
+  "How the machine words of register values A and B compare, as CMP finds them: -1, 0 or 1.
+   A register may hold a raw word -- a byte just loaded, say -- whose low bits look like a
+   pointer's, so this never looks behind A or B: INTEGERP of the byte 9 read a header at
+   address 0.  A non-fixnum's word is odd; less one it is a fixnum's (see %MVM-WORD)."
+  (if (eq a b)
+      0
+      (let* ((fa (typep a 'fixnum)) (fb (typep b 'fixnum))
+             (x (if fa a (%fixnum-- a (%word->val 1))))
+             (y (if fb b (%fixnum-- b (%word->val 1)))))
+        (declare (type fixnum x y))
+        (cond ((< x y) -1)
+              ((> x y) 1)
+              ;; the same but for the low bit: the fixnum is the smaller
+              (fa -1)
+              (t 1)))))
+
 (defun %mvm-wrap-word (w)
   "W wrapped to a signed machine word: +fixnum-bits+ + 2 bits (32 / 64)."
   ;; A machine word is two bits wider than a fixnum, so EVERY fixnum W is
@@ -1999,19 +2016,20 @@
                ;; (both wrap the same way, order preserved), but a big
                ;; fixnum vs a small constant did not — breaking the
                ;; sign test in compile-mod's floor adjustment (the mvm-eval
-               ;; mod bug).  The slots hold real VALUES; comparing them
-               ;; directly is exact for fixnums, bignums, and floats.
+               ;; mod bug).  Two fixnums compare as their words do; anything
+               ;; else goes to %MVM-WORD-ORDER, which compares the words.
                (let ((a (svref regs va)) (b (svref regs vb)))
                  (setf (mvm-flags state)
-                       (cond ((and (integerp a) (integerp b))
-                              (cond ((= a b) 0) ((< a b) -1) (t 1)))
-                             ((eql a b) 0)
-                             (t 1))))
+                       (if (and (typep a 'fixnum) (typep b 'fixnum))
+                           (cond ((= a b) 0) ((< a b) -1) (t 1))
+                           (%mvm-word-order a b))))
                (setf pc npc2))))
           ;; CMP-IMM / TEST-IMM: the immediate is a sign-extended WORD.  The
           ;; compiler emits CMP-IMM with a fixnum's word (2k), whose VALUE k is
-          ;; compared with an integer register, or with a CHARACTER's word,
+          ;; compared with a fixnum register, or with a CHARACTER's word,
           ;; compared for equality with the register's word (as :CMP does).
+          ;; A register that is no fixnum may hold a raw byte (a special read's
+          ;; count of its bindings, on an armed main): see %MVM-WORD-ORDER.
           (#.+op-cmp-imm+
            (multiple-value-bind (va npc) (%ifetch-reg bc pc)
              ;; the immediate read SIGNED, not as an unsigned u32 put through
@@ -2022,8 +2040,8 @@
                (let* ((a (svref regs va)) (b (ash w -1)))
                  (setf (mvm-flags state)
                        (cond ((oddp w) (if (= (%mvm-word a) w) 0 1))
-                             ((integerp a) (cond ((= a b) 0) ((< a b) -1) (t 1)))
-                             (t 1))))
+                             ((typep a 'fixnum) (cond ((= a b) 0) ((< a b) -1) (t 1)))
+                             (t (%mvm-word-order a b)))))
                (setf pc npc2))))
           (#.+op-li+
            (multiple-value-bind (vd npc) (%ifetch-reg bc pc)

@@ -849,12 +849,12 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - After it the handler is disarmed and the list put back, the count of values kept over that; the value is `%co-run`'s.
 
    **`UserOk`, the assumption that is left**: entered with the first value in V0, NIL in V1 to V3 and three handlers over it, the function ends the run, or switches away for good, or
-   returns a value with its bindings undone, each switch away one the contract allows; or it ends in an error it does not handle, which is item 41.  Not followed: a function given as a symbol or a generic function (the calls of
-   `%NATIVE-SYM-RESOLVE` and of the inline caches).  Asked of memory at each entry (`FnAt`): the element has the function, and the closure's words are nobody's to write; so a closure among
-   the objects made since the start (`h0` on) is not covered.  The ends at a collection are ends of the run: nothing is said of what comes after one.
+   returns a value with its bindings undone, each switch away one the contract allows; or it ends in an error it does not handle, which is item 41.  A function given as a symbol, a generic function,
+   an interpreter's closure, and a closure among the objects made since the start are in item 42.  Asked of memory at each entry (`FnAt`): the element has the function.  The ends at a collection are ends of the run: nothing is said of what comes after one.
 
    The example (`CoRunEx.lean`) has no stand-in left in the coroutine: main, `coroutine-transfer`, `%co-entry`, `progv`, `%co-run` are the image's code, and the user's function is a closure
-   of a few instructions.
+   of a few instructions (since item 42 named by a symbol).
+
 41. **The way of an error in `%co-run`** (2026-12-24; `CoFault.lean`, `CoErr.lean`, `CoClos.lean`, `CoCont.lean`).  `UserOk` now lets the function end in a longjmp to `%co-run`'s handler
    (`Throws`), its bindings undone, and `run_ok` holds with that: the error is reported, and the coroutine's value is NIL.  Proved for it:
    - `catch_run`: what a `handler-case` that catches does, one proof for the two bodies that have it (`CatchF`; `coCatch`, `ctCatch`): the list of handlers put back,
@@ -868,6 +868,25 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    some word the program knows as 5146's.  New objects do not go to `0xDEAD0000` or `0xDEAD1000`, where the words NIL and T point.  An exit past `%co-run`'s handler is no way out by `UserOk`.
 
    In the example the user's function ends in an error with 84, the value main sends, and returns its environment with any other; the report is a stand-in that returns NIL.
+
+42. **The other kinds of function `%co-run` can find; closures made since the start** (2026-12-24; `CoDisp.lean`, `CoSym.lean`, `CoFn.lean`, `CoWrap.lean`; table `CoSymBody.lean` by `tools/cosym.sh`).
+   Item 40 followed only closures and functions' addresses, and only those older than every object the coroutine system counts as new.
+   - **New closures.**  What `run_ok` counts on at an entry may now be anything but what can have changed since that entry (`Mv`): the words of a switch, the binding stack, and what is at or past the allocation
+     pointer as it was then.  Objects made before the entry are below it.
+   - **The look at the function** (`CoDisp.lean`): `FnC` has the four kinds `%co-run` tells apart, each with its call: a closure, a function's address, a cons (a closure the interpreter made: `%funcall-ic-1`),
+     a generic function (`%funcall-gf-1`).
+   - **A symbol** goes to `%native-sym-resolve` first, and what comes back is looked at the same way.  `hit_res`: for a symbol that is in the cache (`*native-sym-cache*`, by the symbol's hash) it returns the cached
+     function and writes nothing.
+   - **`gf_ok`, `ic_ok`**: `%funcall-gf-1` and `%funcall-ic-1` do what `UserOk` asks if the one function each calls does: `%gf-dispatch-1g` (2508) with the function, its name and the value;
+     `%call-interp-closure` (8623) with the closure and a new list of the value.  The tests `%gf-p`, `%gf-name` and `%interp-closure-p` they start with are proved.
+
+   **Assumed, still**: `UserOk` of the function that runs in the end; for a generic function that is the dispatch and the method, for an interpreter's closure the interpreter.  `ResOk` for a symbol that is not in the cache:
+   the resolver then looks the name up, and nothing is proved of that.  In `%funcall-gf-1` and `%funcall-ic-1` only the way of an object that passes the test is followed.
+
+   `UserOk` says for which arguments, and how many argument registers are known (`AtU`, `n`): past a call of a helper the registers after the arguments are not NIL but unknown.
+
+   In the example `*co-fns*` now has a symbol, its cached function is a closure among the new objects, and the resolver is the image's code.  `gen_ok`, `icl_ok`: in the same memory a generic function and an interpreter's
+   closure meet what `run_ok` asks too, with functions that return NIL in the place of the dispatch and of the interpreter.
 
 The image has no instruction left without a spec.
 

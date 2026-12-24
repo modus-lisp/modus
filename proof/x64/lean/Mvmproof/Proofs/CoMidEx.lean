@@ -1,5 +1,6 @@
 import Mvmproof.Proofs.CoEx
 import Mvmproof.Proofs.CoFrame
+import Mvmproof.Proofs.CoWrap
 
 /-!
 # The example has what the middle of `%co-entry` asks
@@ -149,9 +150,32 @@ theorem enter_off {M : Nat → UInt8} {va : UInt64} (h : (S gc).Q true M va) (y 
         · exact h2 (S_ok.VW (vs_vr hr))
 theorem enter_w {M : Nat → UInt8} {va : UInt64} (h : (S gc).Q true M va) {a : UInt64} {n : Nat} {v : UInt64} (g : good a n v = true) : Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M a n v :=
   (w_ g).keepO (enter_off h)
-/-- The closure in `*co-fns*`. -/
-theorem enter_elt {M : Nat → UInt8} {va : UInt64} (h : (S gc).Q true M va) : readZ M 0x34000018 8 = 0x34001009 :=
-  (readZ_congr fun i hi => (h rfl).2.2.1 _ ((ve_in ⟨i, hi, rfl⟩).apart (by decide +kernel))).trans (show readZ M0 0x34000018 8 = 0x34001009 by decide +kernel)
+/-- As `good`, for what stays while the coroutine runs `%co-run`: objects made before the coroutine was entered are below the allocation pointer. -/
+def gm (a : UInt64) (n : Nat) (v : UInt64) : Bool :=
+  (List.range n).all (fun i => force (a + i.toUInt64).toNat fun y => !rng tr y && !rng (cr 0) y && !rng (cr fs1.toNat) y && !rng vs y && !rng (vb ++ [(0x41000020, 0xEFFFFE0)]) y) && readZ M0 a n == v
+theorem mv_in {s : Stt} (hv : 0x41000020 ≤ (s.reg 12).toNat) {y : UInt64} (h : Entry.Mv (S gc) bc s y) : Rng vs y.toNat ∨ Rng (vb ++ [(0x41000020, 0xEFFFFE0)]) y.toNat := by
+  rcases h with (h | ⟨h1, h2⟩) | ⟨a, h, i, hi, rfl⟩
+  · exact .inr (Rng.app (.inl (zb_in h)))
+  · have h2 : y.toNat < 0x50000000 := h2
+    exact .inr (Rng.app (.inr ⟨_, List.mem_singleton_self _, by dsimp only; omega, by dsimp only; omega⟩))
+  · exact .inl (swW_s h i hi)
+theorem gm_ok {s : Stt} (q : (S gc).Q true s.mem (s.reg 12)) {a : UInt64} {n : Nat} {v : UInt64} (h : gm a n v = true) : Wd (Y.env true κ) (Entry.Mv (S gc) bc s) (Y.fs true) s.mem a n v := by
+  unfold gm at h
+  rw [Bool.and_eq_true, List.all_eq_true] at h
+  have b : ∀ k, k < n → _ := fun k hk => by
+    have := h.1 k (List.mem_range.mpr hk)
+    simp only [force_eq, Bool.and_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
+    exact this
+  refine ⟨fun k hk => ?_, (readZ_congr fun k hk => ?_).trans (show readZ M0 a n = v by simpa using h.2)⟩
+  · obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := b k hk
+    exact ⟨Lay.env_O.mpr (O_iff.mpr h1), ncc h2 h3, fun h => (mv_in (q rfl).2.2.2 h).elim h4 h5⟩
+  · obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := b k hk
+    refine (q rfl).2.2.1 _ fun h => ?_
+    rcases h.or with h | h
+    · exact h1 h
+    · rcases h.or with h | h
+      · exact h2 h
+      · exact h.or.elim h3 h4
 
 /-- **Whenever the coroutine is entered, its memory is as it was made**, off the words of a switch. -/
 theorem enter_ok {M : Nat → UInt8} {va : UInt64} (h : (S gc).Q true M va) : Entry.Fresh (S gc) true bc κ M ∧ Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M 2 0x30000031 0x34000009 (64 * 256 + 0x32) := by

@@ -87,11 +87,6 @@ def cr0 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 0 (Sy.enter coRunF 2) 
 def cr1 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 18 (syG 8 [(0, .k 32668777)] 2 0) []
 def cr2 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 20 (syG 8 [(16, .x 16)] 2 0) []
 def cfS := sumOf [(gvRefFill, refKS 798 3199)]
-/-- The element is a closure. -/
-def cr3c : Run := seg_lit% Sy.run [] cfS coRunF 200 23 (syG 8 [(16, .k nilWord)] 3 0) [false, true, false, false, false, false, false, false, true, false, false, false]
-/-- The element is a function's address. -/
-def cr3a : Run := seg_lit% Sy.run [] cfS coRunF 200 23 (syG 8 [(16, .k nilWord)] 3 0) [false, true, false, false, false, false, false, true, true, true, true, true, true]
-def cr5 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 136 (syG 8 [(16, .x 16)] 3 0) []
 def cr6 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 2 161 (syG 8 [(16, .x 16)] 3 0) []
 def cr7 : Run := seg_lit% Sy.run [] (sumOf [(barrierPop, popS)]) coRunF 5 165 (syG 8 [] 3 2) []
 def cr8 : Run := seg_lit% Sy.run [] (sumOf []) coRunF 200 171 (syG 8 [] 0 1) []
@@ -105,24 +100,12 @@ theorem cr2_ : cr2.1 = 22 ∧ cr2.2.2.1 = [] ∧ cr2.2.1.st = [] ∧ cr2.2.1.m =
 def csE : List C := armC ++ (refC kf 798 3199 ++ [.jc .bne true (.shl (.and vw (.k 15)) 1) (.k 18) false, .rd (.sub vw (.k 9)) 8, .ob vw,
   .jc .bne true (.shl (.and (.ld (.mem 0) (.sub vw (.k 9)) 8) (.k 255)) 1) (.k 100) false, .jc .blt true (.x 100) (.k 0) false, .rd (.sub vw (.k 9)) 8, .ob vw,
   .jc .bge true (.x 100) (.shl (.shr (.ld (.mem 0) (.sub vw (.k 9)) 8) 8) 1) false, .rd eltG 8, .nl fnG (.k nilWord) false])
-/-- What is asked of the element when it is a closure, and when it is a function's address. -/
-def csC : List C := [.jc .bne true (.shl (.and fnG (.k 15)) 1) (.k 18) false, .rd (.sub fnG (.k 9)) 8, .ob fnG, .jc .bne true (.shl (.and (.ld (.mem 0) (.sub fnG (.k 9)) 8) (.k 255)) 1) (.k 160) true,
-  .jc .bne true (.shl (.and fnG (.k 15)) 1) (.k 18) false, .rd (.sub fnG (.k 9)) 8, .ob fnG, .jc .bne true (.shl (.and (.ld (.mem 0) (.sub fnG (.k 9)) 8) (.k 255)) 1) (.k 164) false,
-  .rd (.add fnG (.k 15)) 8, .rd (.add fnG (.k 7)) 8]
-def csA : List C := [.jc .bne true (.shl (.and fnG (.k 15)) 1) (.k 18) true, .jc .bne true (.shl (.and fnG (.k 15)) 1) (.k 18) true, .jc .bne true (.shl (.and fnG (.k 15)) 1) (.k 2) true,
-  .jc .bne true (.shl (.and fnG (.k 15)) 1) (.k 18) true]
 /-- VA, VL and NIL as they were. -/
 def Kp (t : Run) : Prop := gr t.2.1.r 17 = some (.x 17) ∧ gr t.2.1.r 18 = some (.x 18) ∧ gr t.2.1.r 19 = some (.k nilWord)
 instance : Decidable (Kp t) := by unfold Kp; infer_instance
 /-- The first `k` slots as they were. -/
 def Sl (t : Run) (k : Nat) : Prop := ∀ i, i < k → gr t.2.1.sl i = some (.x (100 + i))
 instance : Decidable (Sl t k) := by unfold Sl; infer_instance
-def args (t : Run) : Prop := gr t.2.1.r 0 = some (.x 101) ∧ gr t.2.1.r 1 = some (.k nilWord) ∧ gr t.2.1.r 2 = some (.k nilWord) ∧ gr t.2.1.r 3 = some (.k nilWord)
-instance : Decidable (args t) := by unfold args; infer_instance
-theorem cr3c_ : cr3c.1 = 133 ∧ cr3c.2.2.1 = csE ++ csC ∧ cr3c.2.1.st = [] ∧ cr3c.2.1.m = .mem 0 ∧ cr3c.2.2.2 ≤ 4000 ∧ Kp cr3c ∧ Sl cr3c 3 ∧ args cr3c ∧ gr cr3c.2.1.r 4 = some (.ld (.mem 0) (.add fnG (.k 7)) 8) ∧
-    gr cr3c.2.1.r 5 = some (.ld (.mem 0) (.add fnG (.k 15)) 8) := by decide +kernel
-theorem cr3a_ : cr3a.1 = 159 ∧ cr3a.2.2.1 = csE ++ csA ∧ cr3a.2.1.st = [] ∧ cr3a.2.1.m = .mem 0 ∧ cr3a.2.2.2 ≤ 4000 ∧ Kp cr3a ∧ Sl cr3a 3 ∧ args cr3a ∧ gr cr3a.2.1.r 4 = some fnG ∧ cr3a.2.1.na = some (.k 1) := by decide +kernel
-theorem cr5_ : cr5.1 = 160 ∧ cr5.2.2.1 = [] ∧ cr5.2.1.st = [] ∧ cr5.2.1.m = .mem 0 ∧ cr5.2.2.2 ≤ 4000 ∧ Kp cr5 ∧ Sl cr5 3 ∧ gr cr5.2.1.r 16 = some (.x 16) := by decide +kernel
 theorem cr6_ : cr6.1 = 163 ∧ cr6.2.2.1 = [] ∧ cr6.2.1.st = [some (.x 16)] ∧ cr6.2.1.m = .mem 0 ∧ cr6.2.2.2 ≤ 4000 ∧ Kp cr6 ∧ Sl cr6 3 ∧ gr cr6.2.1.r 4 = some (.k 268435600) := by decide +kernel
 theorem cr7_ : cr7.1 = 170 ∧ cr7.2.2.1 = accC ∧ cr7.2.1.st = [some (.x 401)] ∧ cr7.2.1.m = .wr (.wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2) (.shr (.x 37) 1) (.x 102) 8 ∧ cr7.2.2.2 ≤ 4000 ∧ Kp cr7 ∧ Sl cr7 3 ∧
     gr cr7.2.1.r 4 = some (.x 400) ∧ gr cr7.2.1.r 5 = some (.k 268435600) := by decide +kernel
@@ -178,17 +161,6 @@ theorem nargs_step {a n : Nat} (hF : P.fn f = some F) (fits : Fits F.n m z) (cc 
     rw [e, Nat.toUInt64_eq, UInt64.toNat_ofNat']; omega)
   refine ⟨{ A with s := stepT A.sb.fs A.sb.gs A.s (.setNargs n) }, ⟨f1.st, f1.sl, f1.r17, f1.r18, f1.r19⟩, fun y hy => writeN_other _ _ _ _ _ (Nat.le_of_not_lt fun hl => hy (.inl hl)), ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, readZ_writeN4 _ _ hn,
     fun R hR => .tls hF (by rw [f1.st, List.length_map, List.length_range]; exact fits) b1 hn (fun v hv => nomatch hv) (fun i hi => cc _ (nc i hi)) hR⟩
-/-! ## The function -/
-/-- `w` is a function whose code is the program's function `g`: a closure with the environment `e`, or a function's address. -/
-inductive FnW (E : Env) (P : Prog) (W : UInt64 → Prop) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Nat → Option UInt64 → Prop
-  | clo {g : Nat} {hd code e : UInt64} : isObj w nilWord = true → w &&& 15 = 9 → Wd E W fs M (w - 9) 8 hd → hd &&& 255 = 82 → Wd E W fs M (w + 7) 8 code → Wd E W fs M (w + 15) 8 e → P.ptr code = some g →
-      FnW E P W fs M w g (some e)
-  | adr {g : Nat} : w &&& 15 ≠ 9 → w &&& 15 ≠ 1 → P.ptr w = some g → FnW E P W fs M w g none
-theorem FnW.keep {M M' : Nat → UInt8} {fs w : UInt64} {g : Nat} {ce : Option UInt64} (h : FnW E P W fs M w g ce) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : FnW E P W fs M' w g ce := by
-  cases h with
-  | clo a b c d e f g => exact .clo a b (c.keep hM) d (e.keep hM) (f.keep hM) g
-  | adr a b c => exact .adr a b c
-
 /-! ## The stretches -/
 theorem kli {w : UInt64} {v : Nat} (h : v ≠ 16 ∧ v ≠ 0) (kv : K v = false) : kAfter (.li 0 w) K v = false := by
   unfold kAfter kdef; simp [defs, kO, clob, h.1, h.2, kv]
@@ -250,114 +222,6 @@ theorem run_b (cc : ∀ y, CcW A.sb.fs y → E.O y) (h : Fr A K 2 0 sg va vl) (k
       · exact ⟨.x 16, rfl, rfl⟩) ⟨[], b3, rfl⟩
   rw [b1] at r3
   exact ⟨A3, K3, _, f3, fun i hi => if_neg (by omega), if_pos rfl, sm3, fun y hy => (m3 y hy).trans (by rw [b4]; rfl), r3⟩
-
-/-- **From the `setjmp` to the call of the function**: the first value in V0, NIL in V1 to V3. -/
-theorem run_c (H : Fns P) {ks : List UInt64} {cl v L w : UInt64} {g : Nat} {ce : Option UInt64} (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (h0 : cnt kf ks = 0)
-    (hv : Fv E gc W p A.sb.fs A.s.mem (sg 0) cl v L) (hx : IdOk (sg 0)) (h : Fr A K 3 0 sg va vl) (hw : readZ A.s.mem (v + shlW (sg 0) 2 + 7) 8 = w) (wn : w ≠ nilWord) (fw : FnW E P W A.sb.fs A.s.mem w g ce) :
-    ∃ pc A' K', (pc = 135 ∨ pc = 159) ∧ Fr A' K' 3 0 sg va vl ∧ Entry.Same A.arm A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧ (K' 0 = false ∧ A'.s.reg 0 = sg 1) ∧
-      (∀ i, 1 ≤ i ∧ i ≤ 3 → K' i = false ∧ A'.s.reg i = nilWord) ∧ (K' 4 = false ∧ P.ptr (A'.s.reg 4) = some g) ∧ (∀ e, ce = some e → A'.cenv = some e) ∧ readZ A'.s.mem (A.sb.fs + nargsA) 4 = 1 ∧
-      ∀ R, Runs E P gc Progv.coRun pc z A' K' R → Runs E P gc Progv.coRun 23 z A.arm (kArm K) R := by
-  obtain ⟨c1, c2, c3⟩ := ref_holds (A := A.arm) (sg := sg) (s := 798) cx st h0 k_kf hv.gv
-  have X : ∀ i, (Ls E gc W G p ⟨kf, cl, v, sg⟩).X (100 + i) = sg i := Ls.slot
-  have x0 := rv_slot (A := A.arm) (i := 0) X
-  rw [show 100 + 0 = 100 from rfl] at x0
-  have m0 : ((rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm).m 0).2 = A.s.mem := rfl
-  have x1 := hx.2; have l1 := hv.len
-  have e2 : (shlW (shrW L 8) 1).toNat = L.toNat / 256 * 2 := by
-    have := toNat_lt64 L
-    have e : (shrW L 8).toNat = L.toNat / 256 := nt_shr (by decide)
-    rw [nt_shl1 (by omega), e]; omega
-  have := toNat_lt64 L
-  have c3' : (vw.ev (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm)).1 = v := c3
-  have fg : (fnG.ev (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm)).1 = w := by
-    simp only [fnG, eltG, T.ev, x0, m0, c3']; exact hw
-  have hE : ∀ q ∈ csE, C.holds (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) E gc A.arm.sb.fs q := by
-    intro q hq
-    unfold csE at hq
-    rw [List.mem_append, List.mem_append] at hq
-    rcases hq with hq | hq | hq
-    · exact c1 q hq
-    · exact c2 q hq
-    · revert q
-      simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, fg]
-      simp only [eltG, T.ev, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, x0, m0, c3', hv.hdr.eq, hv.tag, hv.sub]
-      exact ⟨by decide, hv.hdr.rd, hv.ob, by decide, cmp_ge (by omega) (by decide) (Nat.zero_le _), hv.hdr.rd, hv.ob, by rw [cmp_lt (by omega) (by omega) (by omega)]; rfl, fun i hi => ⟨(hv.wr i hi).1, (hv.wr i hi).2.1⟩, beq_eq_false_iff_ne.mpr wn⟩
-  have sl : ∀ {t : Run}, Sl t 3 → ∀ i, i < 3 → ∃ e, gr t.2.1.sl i = some e ∧ e.w (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) = sg i := fun h i hi => ⟨_, h i hi, by show ((rv _ A.arm).x _).1 = _; rw [rv_slot X]⟩
-  have rp : Rep1 (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) A.arm coRunF.n (syG coRunF.n [(16, .k nilWord)] 3 0) A.arm (kArm K) :=
-    h.arm.repG X (l := [(16, .k nilWord)]) fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact ⟨by simp [kArm], rfl⟩
-  have x1' : (T.x 101).w (rv (Ls E gc W G p ⟨kf, cl, v, sg⟩) A.arm) = sg 1 := by show ((rv _ A.arm).x (100 + 1)).1 = _; rw [rv_slot X]
-  have SU := Ls.sum (E := E) (gc := gc) (W := W) (G := G) (p := p) (q := ⟨kf, cl, v, sg⟩) (s := 798) (off := 3199) H (by decide) (by decide)
-  cases fw with
-  | clo o tg hh sb hc he hp =>
-    obtain ⟨a1, a2, a3, a4, a5, ⟨a6, a7, a8⟩, a9, ⟨b0, b1, b2, b3⟩, b4, b5⟩ := cr3c_
-    obtain ⟨A1, K1, f1, sm1, ft, m1, r1, g1, -⟩ := seg_G (z := z) (k' := 3) (m' := 0) (sg' := sg) (A := A.arm) hF SU cx.cc rp h.arm.r17.2 h.arm.r18.2 (t := cr3c) (fuel := 200) (pc := 23)
-      (or := [false, true, false, false, false, false, false, false, true, false, false, false]) (by kernel_rfl) (by omega) a6 a7 a8 (by
-        rw [a2]; intro q hq
-        rw [List.mem_append] at hq
-        rcases hq with hq | hq
-        · exact hE q hq
-        · revert q
-          simp only [csC, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, fg]
-          simp only [T.ev, fg, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, m0, hh.eq, tg, sb]
-          exact ⟨by decide, hh.rd, o, by decide, by decide, hh.rd, o, by decide, he.rd, hc.rd⟩) (sl a9) ⟨[], a3, rfl⟩
-    rw [a1] at r1
-    have g5 := g1 5 _ b5
-    have g4 := g1 4 _ b4
-    simp only [T.w, T.ev, fg, m0] at g4 g5
-    let A2 : Act := { A1 with cenv := some (A1.s.reg 5) }
-    let K2 : Nat → Bool := fun v => K1 v || spilled 5 && v == 16
-    have k2 : ∀ {v}, K1 v = false → K2 v = false := fun h => by simp [K2, h, spilled]
-    have f2 : Fr A2 K2 3 0 sg va vl := ⟨f1.st, f1.sl, ⟨k2 f1.r17.1, f1.r17.2⟩, ⟨k2 f1.r18.1, f1.r18.2⟩, ⟨k2 f1.r19.1, f1.r19.2⟩⟩
-    have r2 : ∀ R, Runs E P gc Progv.coRun 134 z A2 K2 R → Runs E P gc Progv.coRun 133 z A1 K1 R := fun R hR => .setCenv hF (by rw [f1.st]; exact ft) rfl (by decide) g5.1 hR
-    have fs2 : A2.sb.fs = A.sb.fs := by show A1.sb.fs = _; rw [sm1.sb]; rfl
-    obtain ⟨A3, f3, m3, sm3, e3, ec, na, r3⟩ := nargs_step (E := E) (P := P) (gc := gc) (a := 134) (n := 1) hF ft (by rw [fs2]; exact cx.cc) (by decide) rfl f2
-    rw [fs2] at m3 na
-    refine ⟨135, A3, K2, .inl rfl, f3, sm1.trans ⟨sm3.sb, sm3.w, sm3.up, sm3.hd, sm3.hd0⟩, fun y hy => (m3 y hy).trans ((m1 y hy).trans (by rw [a4]; rfl)), ⟨k2 (g1 0 _ b0).1, by rw [e3]; exact (g1 0 _ b0).2.trans x1'⟩, fun i hi => ?_,
-      ⟨k2 g4.1, by rw [e3]; show P.ptr (A1.s.reg 4) = _; rw [g4.2]; exact (congrArg P.ptr hc.eq).trans hp⟩, fun e' h' => ?_, na, fun R hR => r1 R (r2 R (r3 R hR))⟩
-    · obtain rfl | rfl | rfl : i = 1 ∨ i = 2 ∨ i = 3 := by omega
-      · exact ⟨k2 (g1 1 _ b1).1, by rw [e3]; exact (g1 1 _ b1).2⟩
-      · exact ⟨k2 (g1 2 _ b2).1, by rw [e3]; exact (g1 2 _ b2).2⟩
-      · exact ⟨k2 (g1 3 _ b3).1, by rw [e3]; exact (g1 3 _ b3).2⟩
-    · cases h'; rw [ec]; show some (A1.s.reg 5) = _; rw [g5.2]; exact congrArg some he.eq
-  | adr n9 n1 hp =>
-    obtain ⟨a1, a2, a3, a4, a5, ⟨a6, a7, a8⟩, a9, ⟨b0, b1, b2, b3⟩, b4, b5⟩ := cr3a_
-    have tn : ∀ {t : UInt64}, w &&& 15 ≠ t → t.toNat < 16 → (!(CC.cmp (shlW (w &&& 15) 1) (shlW t 1)).eq) = true := fun {t} h ht => by
-      have a := and_le w 15
-      have n : (15 : UInt64).toNat = 15 := rfl
-      have : shlW (w &&& 15) 1 ≠ shlW t 1 := fun e => h (u64_eq (by have := congrArg UInt64.toNat e; rw [nt_shl1 (by omega), nt_shl1 (by omega)] at this; omega))
-      rw [CC.cmp_eq]; simp [this]
-    have t9 := tn n9 (by decide)
-    have t1 := tn n1 (by decide)
-    obtain ⟨A1, K1, f1, sm1, ft, m1, r1, g1, n1'⟩ := seg_G (z := z) (k' := 3) (m' := 0) (sg' := sg) (A := A.arm) hF SU cx.cc rp h.arm.r17.2 h.arm.r18.2 (t := cr3a) (fuel := 200) (pc := 23)
-      (or := [false, true, false, false, false, false, false, true, true, true, true, true, true]) (by kernel_rfl) (by omega) a6 a7 a8 (by
-        rw [a2]; intro q hq
-        rw [List.mem_append] at hq
-        rcases hq with hq | hq
-        · exact hE q hq
-        · revert q
-          simp only [csA, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w]
-          simp only [T.ev, fg, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true]
-          exact ⟨t9, t9, t1, t9⟩) (sl a9) ⟨[], a3, rfl⟩
-    rw [a1] at r1
-    refine ⟨159, A1, K1, .inr rfl, f1, sm1, fun y hy => (m1 y hy).trans (by rw [a4]; rfl), ⟨(g1 0 _ b0).1, (g1 0 _ b0).2.trans x1'⟩, fun i hi => ?_,
-      ⟨(g1 4 _ b4).1, by rw [(g1 4 _ b4).2]; exact (congrArg P.ptr fg).trans hp⟩, (fun e h => nomatch h), n1' _ b5, r1⟩
-    obtain rfl | rfl | rfl : i = 1 ∨ i = 2 ∨ i = 3 := by omega
-    · exact g1 1 _ b1
-    · exact g1 2 _ b2
-    · exact g1 3 _ b3
-
-/-- **Back from the function**, at the disarming. -/
-theorem run_d (cc : ∀ y, CcW A.sb.fs y → E.O y) {pc : Nat} (hp : pc = 135 ∨ pc = 159) (h : Fr A K 3 0 sg va vl) (k16 : K 16 = false) :
-    ∃ A' K', Fr A' K' 3 0 sg va vl ∧ (K' 16 = false ∧ A'.s.reg 16 = A.s.reg 16) ∧ Entry.Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
-      ∀ R, Runs E P gc Progv.coRun 160 z A' K' R → Runs E P gc Progv.coRun (pc + 1) z A K R := by
-  rcases hp with rfl | rfl
-  · obtain ⟨b1, b2, b3, b4, b5, ⟨b6, b7, b8⟩, b9, c0⟩ := cr5_
-    obtain ⟨A3, K3, f3, sm3, -, m3, r3, g3, -⟩ := seg_G (E := E) (gc := gc) (z := z) (k' := 3) (m' := 0) (sg' := sg) hF nosum cc
-      (h.repG (F := coRunF) (Λ := Lp _) Lp.slot (l := [(16, .x 16)]) (fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact ⟨k16, rfl⟩)) h.r17.2 h.r18.2 (t := cr5) (fuel := 200) (pc := 136) (or := []) (by kernel_rfl)
-      (by omega) b6 b7 b8 (by rw [b2]; exact fun _ h => nomatch h) (fun i hi => ⟨_, b9 i hi, by show ((rv _ A).x _).1 = _; rw [rv_slot Lp.slot]⟩) ⟨[], b3, rfl⟩
-    rw [b1] at r3
-    exact ⟨A3, K3, f3, g3 16 _ c0, sm3, fun y hy => (m3 y hy).trans (by rw [b4]; rfl), r3⟩
-  · exact ⟨A, K, h, ⟨k16, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ => rfl, fun _ h => h⟩
 
 end
 /-- The way out of the body `F`, from `p`, where the handler is disarmed, to `pe`, the `ret`: the value pushed, the count of values; the list in slot `q` put back; the count and the value.  `t6`, `t7`, `t8` are

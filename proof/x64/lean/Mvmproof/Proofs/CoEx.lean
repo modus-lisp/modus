@@ -151,8 +151,14 @@ def ws : List (Nat × Nat) :=
    -- `*handler-clusters*` and `*co-fns*`: cells, cache, buckets; the vector
    (0x30000020, 496030038), (0x30000028, 0xDEAD0001), (0x30000030, 705815946), (0x30000038, 0x34000009), (0x20000009 + 2767, 0x30000021), (0x20000009 + 3199, 0x30000031),
    (0x501070e8, 0x51000031), (0x50107a88, 0x51000041), (0x51000030, 0x30000021), (0x51000038, 0xDEAD0001), (0x51000040, 0x30000031), (0x51000048, 0xDEAD0001), (0x34000000, 64 * 256 + 0x32),
-   -- the coroutine's element: a closure, its code (the word `codeW`) and its environment
-   (0x34000018, 0x34001009), (0x34001000, 2 * 256 + 82), (0x34001010, codeW.toNat), (0x34001018, envW.toNat),
+   -- the coroutine's element: a symbol, its hash in the first slot
+   (0x34000018, 0x34001009), (0x34001000, 5 * 256 + 80), (0x34001010, 0xEE),
+   -- `*native-sym-cache*`: cell, cache, vector, the symbol's place, the cons there of the symbol and its function
+   (0x30000050, 661372074), (0x30000058, 0x35000009), (0x20000009 + 911, 0x30000051), (0x35000000, 256 * 256 + 0x32), (0x350003C8, 0x51000061), (0x51000060, 0x34001009), (0x51000068, 0x41000009),
+   -- the function, a closure among the new objects: its code (the word `codeW`) and its environment
+   (0x41000000, 2 * 256 + 82), (0x41000010, codeW.toNat), (0x41000018, envW.toNat),
+   -- the constants, the marks of a generic function and of the interpreter's closures among them; a generic function with the symbol for its name; an interpreter's closure
+   (0x10000FB0, 0x36000009), (0x360000B8, 0x71000001), (0x36000CF8, 0x71000011), (0x34002000, 4 * 256 + 0x32), (0x34002010, 0x71000001), (0x34002018, 0x34001009), (0x51000070, 0x71000011),
    -- `*per-computation-specials*`: cell, cache, bucket
    (0x30000040, 830243598), (0x30000048, 0xDEAD0001), (0x20000009 + 2711, 0x30000041), (0x50103c50, 0x51000051), (0x51000050, 0x30000041), (0x51000058, 0xDEAD0001),
    -- the other specials' buckets, empty

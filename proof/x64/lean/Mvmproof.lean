@@ -101,5 +101,9 @@ import Mvmproof.Proofs.CoFault
 import Mvmproof.Proofs.CoErr
 import Mvmproof.Proofs.CoClos
 import Mvmproof.Proofs.CoCont
+import Mvmproof.Proofs.CoDisp
+import Mvmproof.Proofs.CoSym
+import Mvmproof.Proofs.CoFn
 import Mvmproof.Proofs.CoRun
+import Mvmproof.Proofs.CoWrap
 import Mvmproof.Proofs.CoRunEx

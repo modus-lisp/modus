@@ -9,20 +9,21 @@ What is asked of the closure's body is `RepOk`.
 namespace Mvmproof.Co.Catch
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry Mvmproof.Co.Progv
 
-/-! ## Where a longjmp lands -/
-section
-variable {ι : Type} [DecidableEq ι] {S : Sys ι} {P : Prog} {j : ι} {κ : Nat → Ans} {F : Fn} {f ps pc z' : Nat} {kn : Nat → Bool} {sg : Nat → UInt64} {va vl va4 vl4 : UInt64} {A3 A4 : Act} {K3 K4 : Nat → Bool}
+/-! ## Where a longjmp lands
 
-theorem land_run (hF : P.fn f = some F) (fit : Fits F.n 0 z') (i0 : F.body[ps]? = some .setjmp) (h5 : A3.hd < 512) (sb3 : A3.sb = S.sb j) (f3 : FrK A3 K3 kn 0 sg va vl) (f4 : FrK A4 K4 kn 0 sg va4 vl4)
+The frame may have `m` words pushed where the call is that it comes out of: they are dropped. -/
+section
+variable {ι : Type} [DecidableEq ι] {S : Sys ι} {P : Prog} {j : ι} {κ : Nat → Ans} {F : Fn} {f ps pc z' m : Nat} {kn : Nat → Bool} {sg sg3 : Nat → UInt64} {va vl va4 vl4 : UInt64} {A3 A4 : Act} {K3 K4 : Nat → Bool}
+
+theorem land_run (hF : P.fn f = some F) (fit : Fits F.n 0 z') (i0 : F.body[ps]? = some .setjmp) (h5 : A3.hd < 512) (sb3 : A3.sb = S.sb j) (f3 : FrK A3 K3 kn 0 sg3 va vl) (f4 : FrK A4 K4 kn m sg va4 vl4)
     (r4 : ∀ R, Runs (S.Y.env j κ) P S.gc f pc z' A4 K4 R → Runs (S.Y.env j κ) P S.gc f (ps + 1) z' A3.arm (kArm K3) R) {s1 : Mvmproof.S} {K1 : Nat → Bool} {w : List Ev}
     (q : Runs (S.Y.env j κ) P S.gc f pc z' A4 K4 (.thr (A3.hd + 1) s1 S.gs K1 A4 K4 w)) (k1 : ∀ v, v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) (r19 : s1.reg 19 = nilWord) :
     ∃ A5 K5, FrK A5 K5 kn 0 sg (s1.reg 17) (s1.reg 18) ∧ (K5 16 = false ∧ A5.s.reg 16 = tWord) ∧ A5.sb = S.sb j ∧ A5.up = A3.up ∧ A5.hd = A3.hd ∧ A5.hd0 = A3.hd0 ∧ A5.w = w ∧ A5.s.mem = s1.mem ∧
       ∀ R, Runs (S.Y.env j κ) P S.gc f (ps + 1) z' A5 K5 R → Runs (S.Y.env j κ) P S.gc f ps z' A3 K3 R := by
   have e3 : A3.stack = [] := f3.st
-  have e4 : A4.stack = [] := f4.st
   refine ⟨A3.land s1 S.gs A4 w, kLand K3 K1 K4, ⟨?_, f4.sl, ⟨k1 17 (by simp), rfl⟩, ⟨k1 18 (by simp), rfl⟩, ⟨k1 19 (by simp), r19⟩⟩, ⟨rfl, rfl⟩, ?_, rfl, rfl, rfl, rfl, rfl, fun R hR =>
-    .caught hF (by rw [e3]; exact fit) i0 (by rw [sb3]; rfl) h5 (r4 _ q) (by rw [e3, e4]; exact Nat.le_refl _) hR⟩
-  · show A4.stack.drop _ = _; rw [e4, List.drop_nil]; rfl
+    .caught hF (by rw [e3]; exact fit) i0 (by rw [sb3]; rfl) h5 (r4 _ q) (by rw [e3]; exact Nat.zero_le _) hR⟩
+  · show A4.stack.drop (A4.stack.length - A3.stack.length) = _; rw [e3]; exact List.drop_length
   · show (⟨A3.sb.fs, S.gs⟩ : Bases) = _; rw [sb3]; rfl
 end
 

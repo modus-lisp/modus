@@ -5248,10 +5248,15 @@
     (ppc-emit-li buf dst +ppc-igc-ms-bytes+)
     (ppc-emit-label buf ok)))
 
-(defun ppc-emit-inplace-init (buf size)
+(defun ppc-inplace-stack-bytes (size)
+  "PPC-EMIT-INPLACE-STACK-BYTES of a SIZE known here."
+  (max +ppc-igc-ms-bytes+ (ash (ash size (- (+ 16 7))) 16)))
+
+(defun ppc-emit-inplace-init (buf size &optional stack-at)
   "The entry stub's part: the first gap is the whole heap [VA, VL), so the sweep
-   is over; the mark stack lies past the kind map.  SIZE: the register with the
-   heap's bytes.  Clobbers r11/r12."
+   is over.  SIZE: the register with the heap's bytes, the mark stack lying past
+   the kind map; or, with STACK-AT, the mark stack's address, the number of
+   bytes it is for.  Clobbers r11/r12, and r0."
   (flet ((put (r i) (ppc-emit-store-word buf r +ppc-r11+ (* i (ppc-word-size)))))
     (ppc-emit-li buf +ppc-r11+ +ppc-igc-block+)
     (put +ppc-r20+ +ppc-igc-gap-end+)
@@ -5260,12 +5265,17 @@
     (ppc-emit-li buf +ppc-r12+ 0)
     (put +ppc-r12+ +ppc-igc-stash-va+)
     (put +ppc-r12+ +ppc-igc-live+)
-    (ppc-emit-li buf +ppc-r12+ +ppc-gc-kind-map+)
-    (ppc-emit-srli buf +ppc-r0+ size 4)
-    (ppc-emit-add buf +ppc-r12+ +ppc-r12+ +ppc-r0+)
-    (put +ppc-r12+ +ppc-igc-ms-base+)
-    (ppc-emit-inplace-stack-bytes buf +ppc-r0+ size)
-    (ppc-emit-add buf +ppc-r12+ +ppc-r12+ +ppc-r0+)
+    (cond (stack-at
+           (ppc-emit-li buf +ppc-r12+ stack-at)
+           (put +ppc-r12+ +ppc-igc-ms-base+)
+           (ppc-emit-li buf +ppc-r12+ (+ stack-at (ppc-inplace-stack-bytes size))))
+          (t
+           (ppc-emit-li buf +ppc-r12+ +ppc-gc-kind-map+)
+           (ppc-emit-srli buf +ppc-r0+ size 4)
+           (ppc-emit-add buf +ppc-r12+ +ppc-r12+ +ppc-r0+)
+           (put +ppc-r12+ +ppc-igc-ms-base+)
+           (ppc-emit-inplace-stack-bytes buf +ppc-r0+ size)
+           (ppc-emit-add buf +ppc-r12+ +ppc-r12+ +ppc-r0+)))
     (put +ppc-r12+ +ppc-igc-ms-end+)
     (ppc-emit-li buf +ppc-r12+ 0)
     (put +ppc-r12+ +ppc-igc-request+)))

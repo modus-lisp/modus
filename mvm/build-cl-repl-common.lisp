@@ -1163,6 +1163,9 @@
     (if (> n 1)
         (progn (write-string-serial \"CORE-REFUSED: threads \") (print-dec n) (write-char-serial 10))
         (progn
+          ;; the in-place collector (one space: to_start is from_start) slides the heap together
+          ;; when its request word says so (translate-ppc.lisp +PPC-IGC-REQUEST+)
+          (when (= (%core-from-start) (%core-to-start)) (setf (mem-ref #x10000E7C :u32) 1))
           (%gc-force-to-space-0)
           (write-string-serial \"CORE-SAVE native=\")
           (print-dec (if (and (boundp (quote *nppc-ptr*)) (integerp *nppc-ptr*)) *nppc-ptr* 0))
@@ -5735,6 +5738,9 @@
   ;; MODUS_PPC_JIT=1: the native tier's export table (build-cli-common)
   (setf (symbol-value (intern "*PPC-NATIVE-TIER*" "MODUS.MVM"))
         (equal (sb-ext:posix-getenv "MODUS_PPC_JIT") "1"))
+  ;; MODUS_PPC_INPLACE=1: the in-place collector, one heap (translate-ppc.lisp)
+  (setf (symbol-value (intern "*PPC-INPLACE-GC*" "MODUS.MVM"))
+        (equal (sb-ext:posix-getenv "MODUS_PPC_INPLACE") "1"))
   (format t "~&;; CONSOLE: ESCC channel A at #x~X (mac-io + #x13020)~%"
           (symbol-value (intern "*PPC-MAC-ESCC-A*" "MODUS.MVM"))))
 

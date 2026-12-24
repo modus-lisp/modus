@@ -164,9 +164,9 @@ theorem CInv.x {C : Cache} {B : Act} {K : Nat → Bool} {o : XOp} (h : CInv C B 
   have reg : ∀ v, (∀ d, o.dst = some d → v ≠ d) → (stepX fs B.s o).reg v = B.s.reg v := by
     intro v hv
     cases o with
-    | tls o => cases o <;> first | exact ho.elim | rfl | (simp only [stepX, stepT, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)])
-    | skip _ | poll _ | u8set _ _ _ => rfl
-    | lic _ _ _ | logi _ _ _ _ | chk _ _ _ _ _ | u8ref _ _ _ | arith _ _ _ _ | mulc _ _ _ _ | addi _ _ _ => simp only [stepX, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)]
+    | tls o => cases o <;> first | rfl | (simp only [stepX, stepT, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)])
+    | skip _ | poll _ | u8set _ _ _ | f32set _ _ _ => rfl
+    | lic _ _ _ | logi _ _ _ _ | chk _ _ _ _ _ | u8ref _ _ _ | arith _ _ _ _ | mulc _ _ _ _ | addi _ _ _ | sapAddr _ _ | f32ref _ _ _ => simp only [stepX, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)]
   cases hd : o.dst with
   | none =>
     intro e he x hx
@@ -668,7 +668,7 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
       rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, w1]; simp), w1]; simp)).tp.goesK fun m1 hp1 ⟨⟨a1, a2, a3, a4⟩, a5⟩ => ?_
     refine (call_ok hP hG H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 ⟨a1, a2, a3, a5⟩ a4 (.inr hp1) hlog).bind fun m2 l2 ⟨hm2, h2, hlog⟩ => ?_
     exact Here.on (.here hm2 h2) hN (hP.low _ _) fun m3 hm3 h3 => ih2 _ hn { c with w := m2.mem } L m3 l2 hf h3 (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm3 hlog
-  | x hf hfit hi ho hu hO hpre _ ih =>
+  | x hf hfit hi ho hu hO hbs hpre _ ih =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     letI := Loc.of _ hn
@@ -677,7 +677,7 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     obtain ⟨j, k, ⟨hl, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi hs
     have hb := hP.end_low hN
     subst hl
-    exact Here.on ((emitX_ok ho ⟨hA, ht0, ho, hu, hO, hpre⟩ hm hb hI).tp.mono fun m' ⟨hA', h1⟩ => H.to hA' h1) hN (hP.low _ _)
+    exact Here.on ((emitX_ok ho ⟨hA, ht0, ho, hu, hO, hbs, hpre⟩ hm hb hI).tp.mono fun m' ⟨hA', h1⟩ => H.to hA' h1) hN (hP.low _ _)
       fun m' hm' h => ih _ hn c L m' l hf h ((hC.x ho _).sub (hP.cchN _ _ _ _ hf hi hs)) hm' hlog
   | @cold f pc z B K R F pre g post t D B1 K1 s1 K2 B2 K3 w1 hf hfit hi hfit2 hl1 hrun hl2 hnil _ ih1 ih2 =>
     intro F' hn c L m l hf' H hC hm hlog

@@ -1,5 +1,5 @@
 import A64proof.Program
-import A64proof.Proofs.Ext
+import A64proof.Proofs.Small
 
 /-!
 # The shared cold calls
@@ -174,7 +174,7 @@ theorem line_ok {l : List SIns} (h : Line c.toEnv D l B K B' K') (hz : c.lo + 16
     have hl : lineT (.nargs n :: l) = emitX (.tls (.setNargs n)) ++ lineT l := rfl
     rw [hl] at hI hb ⊢
     rw [List.length_append, ← Nat.add_assoc] at hb ⊢
-    refine (setNargs_ok h1 ⟨hA, ht, h1, (fun v hv => by cases hv), h2, trivial⟩ hp (by omega) ((List.prefix_append _ _).trans hI)).trans'
+    refine (setNargs_ok h1 ⟨hA, ht, h1, (fun v hv => by cases hv), h2, fun _ h => absurd h (Nat.not_lt_zero _), trivial⟩ hp (by omega) ((List.prefix_append _ _).trans hI)).trans'
       fun m1 hp1 h t1 => ?_
     exact ih hD h (t1.trans ht) (prefix_right hI) hb hp1
 

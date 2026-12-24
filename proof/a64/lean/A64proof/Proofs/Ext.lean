@@ -529,27 +529,4 @@ theorem getCenv_seg {d : Nat} (hd : okReg d) : Seg (getCenvT d) (fun m m' => ∀
     (fun q _ h2 => by rw [e]; simp [A.put, upd, h2]) (by rw [e]; rfl) (by rw [e]; rfl)
   exact h.wrh hd W (flagsOk_keep rfl rfl (F.trans (by rw [e]; rfl)) h.flags) rfl rfl
 
-/-- **Every template of the family.** -/
-theorem emitX_ok {o : XOp} (ho : o.ok) : ImplX o := by
-  cases o with
-  | skip b => exact skip_ok b
-  | tls o =>
-    cases o with
-    | setNargs n => exact setNargs_ok ho
-    | setMv n => exact setMv_ok ho
-    | getNargs d => exact getNargs_ok ho
-    | load d a w => exact tlsLoad_ok ho.1 ho.2.1 ho.2.2
-    | store a v w => exact tlsStore_ok ho.1 ho.2.1 ho.2.2
-    | fence => exact fence_ok
-    | cpuRef _ _ | cpuSet _ _ | xchg _ _ _ => exact ho.elim
-  | lic d w four => exact lic_ok ho.1 ho.2
-  | logi k d a w => exact logi_ok ho.1 ho.2
-  | poll off => exact poll_ok ho
-  | chk sub d a b off => exact chk_ok ho.1 ho.2.1 ho.2.2.1 ho.2.2.2
-  | u8ref d a i => exact u8ref_ok ho.1 ho.2.1 ho.2.2
-  | u8set a i v => exact u8set_ok ho.1 ho.2.1 ho.2.2
-  | arith k d a b => exact arith_ok ho.1 ho.2.1 ho.2.2
-  | mulc d a b off => exact mulc_ok ho.1 ho.2.1 ho.2.2.1 ho.2.2.2
-  | addi d a k => exact addi_ok ho.1 ho.2
-
 end A64proof

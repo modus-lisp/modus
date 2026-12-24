@@ -19,7 +19,11 @@ case for all of them, so another opcode costs its row in these tables and its le
 * `u8ref`, `u8set`;
 * `arith`: `mul`, `div`, `mod`.  SDIV takes the tagged words, so for the last two both must be fixnums;
 * `mulc`: `mul-checked`, when the product fits;
-* `addi`: `add-imm`.
+* `addi`: `add-imm`;
+* `tls (.cpuRef ..)`, `tls (.cpuSet ..)`: `percpu-ref`, `percpu-set`.  The address of the CPU's words is itself a word of the
+  thread's window (`cpuA`), so both are the program's (`base`);
+* `tls (.xchg ..)`: `atomic-xchg`;
+* `sapAddr`, `f32ref`, `f32set`.
 -/
 
 namespace A64proof
@@ -59,6 +63,10 @@ inductive XOp where
   | arith (k : ArK) (d a b : Nat)
   | mulc (d a b : Nat) (off : Int)
   | addi (d a : Nat) (k : Int)
+  /-- `sap-addr`, `f32-ref`, `f32-set`: the 32 bits as they are, a fixnum in the register -/
+  | sapAddr (d p : Nat)
+  | f32ref (d a i : Nat)
+  | f32set (a i v : Nat)
   deriving Inhabited
 
 instance (r : Nat) : Decidable (okReg r) := by unfold okReg; infer_instance
@@ -68,7 +76,8 @@ instance (off : Int) : Decidable (r19' off) := by unfold r19'; infer_instance
 
 def XOp.ok : XOp → Prop
   | .skip _ => True
-  | .tls (.cpuRef ..) | .tls (.cpuSet ..) | .tls (.xchg ..) => False
+  | .tls (.cpuRef d off) | .tls (.cpuSet off d) => okReg d ∧ off < 32768 ∧ off % 8 = 0
+  | .tls (.xchg d a v) => okReg d ∧ okReg a ∧ okReg v
   | .tls (.setNargs n) | .tls (.setMv n) => n < 256
   | .tls (.getNargs d) => okReg d
   | .tls (.load d a w) | .tls (.store d a w) => okReg d ∧ okReg a ∧ w < 4
@@ -77,7 +86,8 @@ def XOp.ok : XOp → Prop
   | .logi _ d a _ => okReg d ∧ okReg a
   | .poll off => r19' off
   | .chk _ d a b off => okReg d ∧ okReg a ∧ okReg b ∧ r19' off
-  | .u8ref d a i | .u8set d a i => okReg d ∧ okReg a ∧ okReg i
+  | .u8ref d a i | .u8set d a i | .f32ref d a i | .f32set d a i => okReg d ∧ okReg a ∧ okReg i
+  | .sapAddr d p => okReg d ∧ okReg p
   | .arith _ d a b => okReg d ∧ okReg a ∧ okReg b
   | .mulc d a b off => okReg d ∧ okReg a ∧ okReg b ∧ r19' off
   | .addi d a _ => okReg d ∧ okReg a
@@ -90,16 +100,30 @@ instance (o : XOp) : Decidable o.ok := by
 /-- The vregs it computes with. -/
 def XOp.uses : XOp → List Nat
   | .tls o => o.uses
-  | .logi _ _ a _ | .addi _ a _ => [a]
-  | .chk _ _ a b _ | .u8ref _ a b | .arith _ _ a b | .mulc _ a b _ => [a, b]
-  | .u8set a i v => [a, i, v]
+  | .logi _ _ a _ | .addi _ a _ | .sapAddr _ a => [a]
+  | .chk _ _ a b _ | .u8ref _ a b | .f32ref _ a b | .arith _ _ a b | .mulc _ a b _ => [a, b]
+  | .u8set a i v | .f32set a i v => [a, i, v]
   | _ => []
+
+/-- The word of the thread's window that holds the address of the CPU's words (`a64-load-percpu-base`), and what it holds. -/
+def cpuA : UInt64 := 0x1000FFE8
+def cpuB (fs : UInt64) (s : S) : UInt64 := readZ s.mem (fs + cpuA) 8
+
+/-- Where element `i` (a fixnum) of a packed single-float vector is. -/
+def f32a (s : S) (a i : Nat) : UInt64 := s.reg a + (s.reg i <<< 1) + 7
 
 /-- The bytes it reads or writes: address, count. -/
 def XOp.span (fs : UInt64) (s : S) : XOp → UInt64 × Nat
-  | .tls o => o.span fs 0 s
+  | .tls o => o.span fs (cpuB fs s) s
+  | .sapAddr _ p => (s.reg p - 1, 8)
+  | .f32ref _ a i | .f32set a i _ => (f32a s a i, 4)
   | .poll _ => (stopFlag, 4)
   | .u8ref _ a i | .u8set a i _ => (u8a s a i, 1)
+  | _ => (0, 0)
+
+/-- The bytes it reads to know where that is. -/
+def XOp.base (fs : UInt64) : XOp → UInt64 × Nat
+  | .tls (.cpuRef ..) | .tls (.cpuSet ..) => (fs + cpuA, 8)
   | _ => (0, 0)
 
 /-- When it goes the way the spec has. -/
@@ -114,7 +138,10 @@ def XOp.pre (s : S) : XOp → Prop
 /-- What it does, the thread's window at `fs`. -/
 def stepX (fs : UInt64) (s : S) : XOp → S
   | .skip _ => s
-  | .tls o => stepT fs 0 s o
+  | .tls o => stepT fs (cpuB fs s) s o
+  | .sapAddr d p => s.set d (readZ s.mem (s.reg p - 1) 8 <<< 1)
+  | .f32ref d a i => s.set d (readZ s.mem (f32a s a i) 4 <<< 1)
+  | .f32set a i v => { s with mem := writeN s.mem (f32a s a i) (sarW (s.reg v) 1) 4 }
   | .lic d w _ => (s.set d w).clobber
   | .logi k d a w => (s.set d (k.val (s.reg a) w)).clobber
   | .poll _ => s.clobber
@@ -134,7 +161,8 @@ theorem stepX_arith {fs : UInt64} {s : S} {k : ArK} {d a b : Nat} (h : XOp.pre s
 
 def XOp.dst : XOp → Option Nat
   | .tls (.getNargs d) | .tls (.load d _ _) | .lic d _ _ | .logi _ d _ _ | .chk _ d _ _ _ | .u8ref d _ _
-  | .arith _ d _ _ | .mulc d _ _ _ | .addi d _ _ => some d
+  | .arith _ d _ _ | .mulc d _ _ _ | .addi d _ _
+  | .tls (.cpuRef d _) | .tls (.xchg d _ _) | .sapAddr d _ | .f32ref d _ _ => some d
   | _ => none
 
 /-- The vregs unknown after it: V0 when VR was written, and VR when V0 was. -/
@@ -150,6 +178,11 @@ def eDmb : UInt32 := enc 0xD5033BBF
 def eAddAsr (d n m k : Nat) : UInt32 := enc (0x8B800000 + m * 65536 + k * 1024 + n * 32 + d)
 def eLdrbI (t n off : Nat) : UInt32 := enc (0x39400000 + off * 1024 + n * 32 + t)
 def eStrbI (t n off : Nat) : UInt32 := enc (0x39000000 + off * 1024 + n * 32 + t)
+
+def eLdaxr (t n : Nat) : UInt32 := enc (0xC85FFC00 + n * 32 + t)
+def eStlxr (s t n : Nat) : UInt32 := enc (0xC800FC00 + s * 65536 + n * 32 + t)
+/-- CBNZ W10, two words back -/
+def eBack2 : UInt32 := enc 0x35FFFFCA
 
 def eMul (d n m : Nat) : UInt32 := enc (0x9B007C00 + m * 65536 + n * 32 + d)
 def eMsub (d n m a : Nat) : UInt32 := enc (0x9B008000 + m * 65536 + a * 1024 + n * 32 + d)
@@ -202,6 +235,9 @@ def stored (sc d : Nat) : List UInt32 := if (phys d).isNone then storeDst sc d e
 /-- x17 = the convention word `off` in this thread's window (`a64-load-tls-addr`). -/
 def winT (off : Nat) : List UInt32 := [eAddImm 17 18 off, eMrsTp 9, eAddReg 17 17 9]
 
+/-- Xr = the address of the CPU's words -/
+def cpuT (r : Nat) : List UInt32 := [eMovz r 0xFFE8 0, eMovk r 0x1000 1, eMrsTp 9, eAddReg r r 9, eLdr r r 0]
+
 def emitX : XOp → List UInt32
   | .skip b => if b then [eDmb] else []
   | .tls (.setNargs n) => eMovz 16 n 0 :: (winT 0x150 ++ [eStur 2 16 17 0])
@@ -211,7 +247,15 @@ def emitX : XOp → List UInt32
   | .tls (.store a v w) => ((ensureSrc a 16).1 ++ (ensureSrc v 17).1) ++
       [eMrsTp 9, eAddReg 9 9 (ensureSrc a 16).2, eStur w (ensureSrc v 17).2 9 0]
   | .tls .fence => [eDmb]
-  | .tls _ => []
+  | .tls (.cpuRef d off) => (cpuT 17 ++ [eLdr (dregS 16 d) 17 off]) ++ stored 16 d
+  | .tls (.cpuSet off v) => (ensureSrc v 17).1 ++ (cpuT 16 ++ [eStr (ensureSrc v 17).2 16 off])
+  | .tls (.xchg d a v) => (((ensureSrc a 16).1 ++ (ensureSrc v 17).1) ++ [eLdaxr 9 (ensureSrc a 16).2, eStlxr 10 (ensureSrc v 17).2 (ensureSrc a 16).2]) ++
+      (eBack2 :: ([eDmb, eMovReg (dregS 16 d) 9] ++ stored 16 d))
+  | .sapAddr d p => (ensureSrc p 16).1 ++ [eLdur 3 (dregS 17 d) (ensureSrc p 16).2 511, eLsl (dregS 17 d) (dregS 17 d) 1] ++ stored 17 d
+  | .f32ref d a i => ((ensureSrc a 16).1 ++ (ensureSrc i 17).1) ++
+      [eAddLsl 9 (ensureSrc a 16).2 (ensureSrc i 17).2 1, eLdur 2 (dregS 16 d) 9 7, eLsl (dregS 16 d) (dregS 16 d) 1] ++ stored 16 d
+  | .f32set a i v => (((ensureSrc a 16).1 ++ (ensureSrc i 17).1) ++ (ensureSrc v 9).1) ++
+      [eAddLsl 10 (ensureSrc a 16).2 (ensureSrc i 17).2 1, eAsr 11 (ensureSrc v 9).2 1, eStur 2 11 10 7]
   | .lic d w four =>
     let c := fun j => w.toNat / 2 ^ (16 * j) % 65536
     eMovz (dregS 16 d) (c 0) 0 :: ((if four then [(1, c 1), (2, c 2), (3, c 3)] else [(1, c 1)]).map fun p => eMovk (dregS 16 d) p.2 p.1) ++

@@ -288,12 +288,25 @@ What the theorems need of the rest of the system:
 - There is no template file.  `imgcheck` compares every place, and the 150 distinct words decode as objdump says.
 - The proof image is built from modus 10d157ca and the two fixes (branch `a64-proof-image`).
 
-## 14. Next
+## 14. The small integer opcodes
 
-1. The rest without a theorem: 76 traps (`clone` 0x540, the profiler's and the signal set-up's among them); and 975 block, floating
-   point and other rare operations.  `clone` changed on modus main, so it waits until the pins move there.
-2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
-3. The shared-store guard's routine, for more than one thread.
+**Done (2026-12-24).**  `percpu-ref` 38 places, `percpu-set` 29, `atomic-xchg` 16, `f32-set` 5, `f32-ref` 4, `sap-addr` 2.
+
+- The address of the CPU's words is in the thread's window (`cpuA`), so an instruction reads two places: `XOp.base` and `XOp.span`.  `Runs.x`
+  asks that both are the program's memory.
+- Only offsets below 32,768 that are multiples of 8 (`XOp.ok`); the CLI has no other.
+- `ldaxr` and `stlxr` are a load and a store that succeeds.
+
+## 15. Next
+
+The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
+
+1. Floating point, about 830 instructions: V registers in the machine, mvmproof's `Ieee` for the arithmetic; first the moves and constants
+   (`fp-mov`, `fpd-li`, `fpd-unbox`), then arithmetic and compares, then the boxed forms, which allocate.  `sap-new` allocates too.
+2. Block operations (`bulk-move`, `bulk-fill`), 10 places.
+3. 76 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
+4. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
+5. The shared-store guard's routine, for more than one thread.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

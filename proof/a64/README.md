@@ -101,20 +101,24 @@ asked, in the same order, with the program's memory at each call.  `function_exi
 `svc` with `exit_group` in x8 and the program's code in x0.  Assumed of the kernel: it comes back to the next instruction with every
 register but x0 as it was, and it writes only the program's own bytes.  Not covered: `clone` (trap 0x540), and a `rt_sigreturn` made by hand.
 
+**The small integer opcodes are proved** (`Proofs/Small.lean`, more of `XOp`), same axioms: `percpu-ref`, `percpu-set`, `atomic-xchg`,
+`sap-addr`, `f32-ref`, `f32-set`.  24,760 templates match (`gen/templates9.txt`), and their 1,733 distinct words decode as objdump says.
+Assumed for `atomic-xchg`: the store-exclusive succeeds.  On a CPU it may fail with nothing written, and the loop goes round again.
+
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
 the proved emitters and compares them with the words of the finished file.  `Img.placedB_sound` (`Check.lean`, same axioms)
 says that the answer `PLACED` means `Placed`.  On modus 10d157ca with the two system call fixes below it is `PLACED` for all 9,448 functions, 7,784,769 words, in
 about 16 seconds.  The slot cache, the padding before loop heads and the merged bounds checks are
-modelled and proved.  Each of 79 single-bit changes to the words was caught: one per kind of instruction, eight in a cold call's site and stub, twelve in the
-handler traps and their routines, six in the argument copy, and sixteen in
-the system call traps.
+modelled and proved.  Each of 85 single-bit changes to the words was caught: one per kind of instruction, eight in a cold call's site and stub, twelve in the
+handler traps and their routines, six in the argument copy, sixteen in
+the system call traps, and six in the small integer opcodes.
 
 What that does not say:
 
-- Of 3,778,646 instructions, 3,777,595 (99.97%) have a theorem, and 9,260 of the 9,448 functions have nothing else.
-  The other 1,051 are 76 traps, and 975 block
-  operations, floating point and other rare opcodes.  `Runs` gives them no meaning.
+- Of 3,778,646 instructions, 3,777,689 (99.97%) have a theorem, and 9,302 of the 9,448 functions have nothing else.
+  The other 957 are 76 traps, about 830 floating point
+  instructions, and block operations and other rare opcodes.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.

@@ -208,7 +208,8 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.ret s1 K1 w) →
       Runs E P f (pc + 1) z (backA B s1 w) (kBack K K1) R → Runs E P f pc z B K R
   | x {f pc z B K R F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.x o) →
-      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ i : Nat, i < (o.span E.fs B.s).2 → E.O ((o.span E.fs B.s).1 + i.toUInt64)) → o.pre B.s →
+      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ i : Nat, i < (o.span E.fs B.s).2 → E.O ((o.span E.fs B.s).1 + i.toUInt64)) →
+      (∀ i : Nat, i < (o.base E.fs).2 → E.O ((o.base E.fs).1 + i.toUInt64)) → o.pre B.s →
       Runs E P f (pc + 1) z { B with s := stepX E.fs B.s o } (kX o K) R → Runs E P f pc z B K R
   | setCenv {f pc z B K R F q} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.setCenv q) →
       okReg q → K q = false →

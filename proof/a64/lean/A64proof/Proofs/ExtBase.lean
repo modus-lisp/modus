@@ -214,6 +214,7 @@ structure Pre (c : Ctx) (K : Nat → Bool) (B : Act) (o : XOp) (m : A) : Prop wh
   ok : o.ok
   uses : ∀ v ∈ o.uses, K v = false
   span : ∀ i : Nat, i < (o.span c.fs B.s).2 → c.O ((o.span c.fs B.s).1 + i.toUInt64)
+  base : ∀ i : Nat, i < (o.base c.fs).2 → c.O ((o.base c.fs).1 + i.toUInt64)
   pre : o.pre B.s
 
 /-- A body that leaves `w` in Vd's register or `sc`. -/

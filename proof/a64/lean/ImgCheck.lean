@@ -88,6 +88,12 @@ def xOf (code : Array UInt32) (r : Raw) : Option XOp :=
     | 0x35, [d, a, k] => some (.addi d a (let k := k % 2 ^ 32; if k < 2 ^ 31 then Int.ofNat k else Int.ofNat k - 2 ^ 32))
     | 0xC9, [d, a, i] => some (.u8ref d a i)
     | 0xCA, [a, i, v] => some (.u8set a i v)
+    | 0xA5, [d, k] => some (.tls (.cpuRef d k))
+    | 0xA6, [k, v] => some (.tls (.cpuSet k v))
+    | 0x93, [d, a, v] => some (.tls (.xchg d a v))
+    | 0xB7, [d, p] => some (.sapAddr d p)
+    | 0xCC, [d, a, i] => some (.f32ref d a i)
+    | 0xCD, [a, i, v] => some (.f32set a i v)
     | _, _ => none
   o?.filter fun o => decide o.ok
 
@@ -281,6 +287,7 @@ def want (n : Nat) (x : Ins) : List UInt32 :=
 def xName : XOp → String
   | .skip _ => "skip" | .tls _ => "tls" | .lic .. => "lic" | .logi .. => "logi" | .poll _ => "poll" | .chk .. => "chk"
   | .u8ref .. => "u8ref" | .u8set .. => "u8set" | .arith .. => "arith" | .mulc .. => "mulc" | .addi .. => "addi"
+  | .sapAddr .. => "sapaddr" | .f32ref .. => "f32ref" | .f32set .. => "f32set"
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 

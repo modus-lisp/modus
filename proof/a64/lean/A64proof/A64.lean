@@ -24,6 +24,9 @@ UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k or ASR #k; CSEL
 offset); LDP; STP pre-indexed and LDP post-indexed; 32-bit LDR and STRB
 (unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH; MADD, MSUB, SMULH, SDIV; SUBS with ASR #k; STR pre-indexed and LDR post-indexed, of one register, on SP.  Any other word does not decode, so it has no step.
 
+LDAXR and STLXR are a load and a store that succeeds.  On a CPU the store may fail with nothing written (an interrupt, another
+CPU's store), and the program goes round again.
+
 Not modelled: the 32-bit (`sf = 0`) forms, other shifts in register operands,
 alignment checks (SP alignment, unaligned access), faults, PSTATE beyond NZCV.
 -/
@@ -116,6 +119,10 @@ inductive I where
   | cbnz (t : Nat) (off : Int)
   /-- CBZ Wt -/
   | cbzw (t : Nat) (off : Int)
+  | cbnzw (t : Nat) (off : Int)
+  /-- LDAXR Xt, [Xn] and STLXR Ws, Xt, [Xn]: a load and a store that, with one thread, succeeds (Ws gets 0) -/
+  | ldaxr (t n : Nat)
+  | stlxr (s t n : Nat)
   /-- BL: X30 gets the address of the next instruction -/
   | bl (off : Int)
   | ret (n : Nat)
@@ -234,6 +241,7 @@ def decode (w : Nat) : Option I :=
   else if top8 = 0b10110101 then some (.cbnz d (sext (fld w 5 19) 19))
   -- CBZ of a 32-bit register
   else if top8 = 0b00110100 then some (.cbzw d (sext (fld w 5 19) 19))
+  else if top8 = 0b00110101 then some (.cbnzw d (sext (fld w 5 19) 19))
   -- BL: 100101 imm26
   else if fld w 26 6 = 0b100101 then some (.bl (sext (fld w 0 26) 26))
   -- RET: 1101011001011111000000 Rn 00000
@@ -262,6 +270,9 @@ def decode (w : Nat) : Option I :=
   -- MRS: 1101010100111 011 1101 0000 010 Rt
   else if fld w 5 27 = 0b110101010011101111010000010 then some (.mrsTp d)
   else if w = 0xD5033BBF then some .dmb
+  -- LDAXR: 11001000010 11111 1 11111 Rn Rt; STLXR: 11001000000 Rs 1 11111 Rn Rt
+  else if fld w 10 22 = 0b1100100001011111111111 then some (.ldaxr d n)
+  else if fld w 21 11 = 0b11001000000 ∧ fld w 10 6 = 0b111111 then some (.stlxr (fld w 16 5) d n)
   -- MADD, MSUB: 10011011000 Rm o0 Ra Rn Rd; SMULH: 10011011010 Rm 011111 Rn Rd
   else if fld w 21 11 = 0b10011011000 then some (.madd (fld w 15 1 = 1) d n (fld w 16 5) (fld w 10 5))
   else if fld w 21 11 = 0b10011011010 ∧ fld w 10 6 = 0b011111 then some (.smulh d n (fld w 16 5))
@@ -276,7 +287,7 @@ def decode (w : Nat) : Option I :=
 
 /-- The instructions that may set the PC. -/
 def I.isBr : I → Bool
-  | .b _ | .bcond .. | .cbz .. | .cbnz .. | .cbzw .. | .bl _ | .ret _ | .brr _ | .blr _ => true
+  | .b _ | .bcond .. | .cbz .. | .cbnz .. | .cbzw .. | .cbnzw .. | .bl _ | .ret _ | .brr _ | .blr _ => true
   | _ => false
 
 /-! ## Semantics -/
@@ -367,6 +378,9 @@ def exec (i : I) (m : A) : A :=
   | .cbz t off => if m.rz t = 0 then { m with pc := m.pc + UInt64.ofInt (4 * off) } else m4
   | .cbnz t off => if m.rz t = 0 then m4 else { m with pc := m.pc + UInt64.ofInt (4 * off) }
   | .cbzw t off => if (m.rz t).toNat % 2 ^ 32 = 0 then { m with pc := m.pc + UInt64.ofInt (4 * off) } else m4
+  | .cbnzw t off => if (m.rz t).toNat % 2 ^ 32 = 0 then m4 else { m with pc := m.pc + UInt64.ofInt (4 * off) }
+  | .ldaxr t n => m4.wz t (read64 m.mem (m.rs n))
+  | .stlxr s t n => { m4 with mem := write64 m.mem (m.rs n) (m.rz t) }.wz s 0
   | .bl off => { m with pc := m.pc + UInt64.ofInt (4 * off), reg := upd m.reg 30 (m.pc + 4) }
   | .ret n => { m with pc := m.rz n }
   | .ldp t t2 n off =>

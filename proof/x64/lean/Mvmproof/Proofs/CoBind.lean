@@ -52,7 +52,7 @@ structure Num (b : Bp) : Prop where
   D1 : b.D.toNat + 128 < b.cw.toNat
   k0 : b.key.toNat % 2 = 0
   k1 : b.key.toNat < 2 ^ 32
-  v1 : b.v.toNat < 255
+  v1 : b.v.toNat < 254
   s1 : b.f0.toNat + 268438624 ≤ b.ex.toNat / 2 ∨ b.ex.toNat / 2 + 8 * b.cw.toNat + 1024 ≤ b.f0.toNat + 268438608
   s2 : b.f0.toNat + 268438624 ≤ b.wf.toNat / 2 ∨ b.wf.toNat / 2 + 4096 ≤ b.f0.toNat + 268438608
   s3 : b.ex.toNat / 2 + 8 * b.cw.toNat + 1024 ≤ b.wf.toNat / 2 ∨ b.wf.toNat / 2 + 4096 ≤ b.ex.toNat / 2

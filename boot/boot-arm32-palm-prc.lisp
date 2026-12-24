@@ -18,6 +18,8 @@
 ;;;; the scroll-up button held) sends no reset launch codes, so it always leaves Palm OS up too: the
 ;;;; way back from any trouble, and the way to delete the application.
 ;;;;
+;;;; (On the device a front button held through the reset was NOT seen by KeyCurrentState, 2026-12-24:
+;;;; the warm reset is the way that works.)
 ;;;; Leaving Modus by its own "Back to Palm OS" needs no button: Modus leaves an empty file on the card
 ;;;; (+PALM-PRC-MARK+) before the reset; found and deleted here, it keeps Palm OS up that once.
 ;;;;

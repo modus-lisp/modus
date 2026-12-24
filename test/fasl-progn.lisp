@@ -66,3 +66,4 @@
           (checks "replayed")))))
 (delete-file *src*)
 (format t "~a~%" (if (zerop *fails*) "FASL-PROGN ALL PASS" "FASL-PROGN FAILED"))
+(when (> *fails* 0) (sb-ext:exit :code 1 :abort t))

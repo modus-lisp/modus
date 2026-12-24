@@ -234,6 +234,8 @@ def main():
             if q.poll() is not None or time.time() - t0 > a.timeout:
                 sys.exit("arm32-core: no CORE-SAVE (qemu %s); serial:\n%s"
                          % ("exited" if q.poll() is not None else "timed out", txt[-2000:]))
+            if "Modus: heap exhausted" in txt:   # the machine only halts after this
+                sys.exit("arm32-core: the heap ran out at --mb %d; serial:\n%s" % (a.mb, txt[-2000:]))
             time.sleep(0.5)
         time.sleep(1.0)           # the save is spinning in HALT now
 

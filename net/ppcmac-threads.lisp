@@ -80,6 +80,7 @@
 
 ;; kernel DEFVARs' initforms do not run: CO-INIT sets these
 (defvar *co-current*)
+(defvar *co-last*)            ; the last thread but the desk to run (%CO-NEXT)
 (defvar *co-state*)          ; per thread: 0 free, 1 live, 2 dead
 (defvar *co-fns*)
 (defvar *co-tops*)           ; per thread: its stack top
@@ -181,6 +182,7 @@
   "Make the running computation thread 0.  Idempotent."
   (unless (%co-active-p)
     (setq *co-current* 0)
+    (setq *co-last* 0)
     (setq *co-state* (make-array (%co-max) :initial-element 0))
     (setq *co-fns* (make-array (%co-max) :initial-element nil))
     (setq *co-tops* (make-array (%co-max) :initial-element 0))
@@ -416,9 +418,17 @@
     nil))
 
 (defun %co-next (i)
-  "The next thread after I, round robin, that is live and not waiting; I when
-   there is none."
+  "The next thread after I that is live and not waiting; I when there is none.
+   THE DESK FIRST: thread 0 follows every other thread when it is ready, and the
+   others go round robin between its turns (*CO-LAST*, the last of them to run).
+   In the round with them it waited out a whole time slice of each busy one: a
+   PowerBook's desk took 10 to 20 turns a second while the gateway started."
   (let ((j i))
+    (if (= i 0)
+        (setq j *co-last*)
+        (progn
+          (setq *co-last* i)
+          (when (and (= (svref *co-state* 0) 1) (%co-ready-p 0)) (return-from %co-next 0))))
     (dotimes (k (%co-max) i)
       (setq j (if (< (+ j 1) (%co-max)) (+ j 1) 0))
       (when (and (/= j i) (= (svref *co-state* j) 1) (%co-ready-p j)) (return j)))))

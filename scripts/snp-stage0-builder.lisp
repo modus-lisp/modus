@@ -24,7 +24,10 @@
 ;;;;      pages, the C-bit on every entry but the shared regions'), CR3; SSE on (CR0/CR4)
 ;;;;   4. a GDT at #x600 (#x10 = 64-bit code, #x18 = the TSS at #x700), CS reloaded; the RESIDENT
 ;;;;      BLOCK copied to #x19000 and the IDT at #x18000, all 256 gates into it, on a stack of
-;;;;      their own (IST1): from here to the end of the guest any exception or interrupt stops it
+;;;;      their own (IST1): from the LIDT to the end of the guest any exception or interrupt stops it.
+;;;;      Before the LGDT stage 0's IDT does (it halts, and wipes nothing).  BETWEEN THE TWO there is
+;;;;      no usable gate, since stage 0's name a code selector the new GDT has not got: an exception
+;;;;      there is a triple fault, and the CPU shuts down
 ;;;;   5. SNP: the builder's 2 MB shared region and its results region made SHARED, its GHCB
 ;;;;      registered and used from then on; stage 0's shared region made private again (it lies
 ;;;;      under the kernel)
@@ -39,9 +42,12 @@
 ;;;;
 ;;;; THE RESIDENT BLOCK (one page, position-independent, used in place by this shim and from its copy
 ;;;; by the kernel) is everything of the guest that talks to the hypervisor or meets an exception:
-;;;;   EXC-0 .. EXC-255  the gates' targets, all to STOP: zero the keys (the secrets page), the
-;;;;                     registers and all RAM, say which vector, ask the host to end the guest,
-;;;;                     HLT for good.  It never returns, whatever the vector or the #VC exit code:
+;;;;   EXC-0 .. EXC-255  the gates' targets, all to STOP: zero the keys (our copy of the secrets page
+;;;;                     and the crypto block's pages), the registers and [1 MB, WIPE-END), say which
+;;;;                     vector, ask the host to end the guest, HLT for good.  WIPE-END is the end of
+;;;;                     RAM from this shim's last step on and 0 before it (not all of RAM is ours to
+;;;;                     touch yet), so an exception in the shim zeroes the pages named and no more;
+;;;;                     the rest of low RAM never holds a key.  It never returns, whatever the vector or the #VC exit code:
 ;;;;                     the hypervisor can inject any of them at any instruction, so none of them
 ;;;;                     says anything about the instruction it interrupted.  An exception inside
 ;;;;                     STOP goes straight to the TERMINATE request and the HLT loop
@@ -49,6 +55,12 @@
 ;;;;                     on a plain machine.  LISP-IO is the same for Lisp (tagged arguments)
 ;;;;   LISP-VMGEXIT      VMGEXIT with the GHCB the caller filled (vessel net/snp-attest.lisp)
 ;;;;   LISP-WIPE         zeroes XMM0-15, the scratch registers and the dead stack
+;;;; THE CRYPTO BLOCK, the next one, is everything that touches a PSP key; Lisp never does:
+;;;;   LISP-GCM          seal or open the message page under VMPCK0 (scripts/snp-gcm-forms.lisp:
+;;;;                     AES-NI and PCLMULQDQ, constant time, its work area wiped)
+;;;;   LISP-PATTERNS     one key's four 16-byte patterns into the scan's page: its halves, H as AES
+;;;;                     gives it, H byte-reversed as GHASH holds it
+;;;;   LISP-SCAN         look for the patterns in a range of memory, and zero what is found if told to
 ;;;; Any failure prints a line and, under SNP, asks the host to end the guest (GHCB TERMINATE,
 ;;;; reason set #xB, the code) -- stage 0's convention with its own reason set.
 ;;;;
@@ -94,6 +106,11 @@
       (equ st ,(layout layout :snp-status))         ; snp-x64 +SNP-STATUS-BASE+
       (equ secrets-copy ,(layout layout :secrets-copy))
       (equ cpuid-copy ,(layout layout :cpuid-copy))
+      (equ gcm-code ,(layout layout :gcm-code))
+      (equ gcm-work ,(layout layout :gcm-work))
+      (equ msg-page (+ gcm-work #x1000))
+      (equ pat-page (+ gcm-work #x2000))
+      (equ vmpck0 (+ secrets-copy #x20))
       (equ results ,rb)
       (equ results-end ,re)
       (equ fb-info #x1B000)                         ; boot-uefi-x64 +FB-INFO-BASE+ .. +FB-VALID-ADDR+
@@ -290,6 +307,10 @@
       (mov-ri edi resident)
       (mov-ri ecx (- resident-end resident-start))
       (rep-movsb)
+      (lea rsi (mem rip crypto-start))
+      (mov-ri edi gcm-code)
+      (mov-ri ecx (- crypto-end crypto-start))
+      (rep-movsb)
       (mov-ri edi idt)
       (mov-ri eax resident)                         ; EXC-0; the stubs are of one size
       (mov-ri r8d (- exc-1 exc-0))
@@ -375,7 +396,7 @@
       ;; the SNP status block (snp-x64 +SNP-STATUS-BASE+; the words the kernel reads)
       (mov-ri edi st)
       (alu-rr xor eax eax)
-      (mov-ri ecx 14)
+      (mov-ri ecx 19)
       (rep-stosq)
       (load rax (mem nil snp))
       (store (mem nil st) eax)                      ; +0  active
@@ -383,6 +404,11 @@
       (store-imm 64 (mem nil (+ st #x30)) (+ resident (- lisp-vmgexit resident-start) 3))
       (store-imm 64 (mem nil (+ st #x48)) (+ resident (- lisp-io resident-start) 3))
       (store-imm 64 (mem nil (+ st #x50)) (+ resident (- lisp-wipe resident-start) 3))
+      (store-imm 64 (mem nil (+ st #x70)) (+ gcm-code (- lisp-gcm crypto-start) 3))
+      (store-imm 64 (mem nil (+ st #x78)) (+ gcm-code (- lisp-patterns crypto-start) 3))
+      (store-imm 64 (mem nil (+ st #x80)) (+ gcm-code (- lisp-scan crypto-start) 3))
+      (store-imm 64 (mem nil (+ st #x88)) msg-page)
+      (store-imm 64 (mem nil (+ st #x90)) pat-page)
       (store-imm 64 (mem nil (+ st #x38)) ghcb)
       (store-imm 64 (mem nil (+ st #x40)) sbase)
       (mov-ri eax results)                          ; +58, +60: the results region
@@ -397,7 +423,7 @@
       (mov-ri ecx 512)
       (rep-movsq)
       (store-imm 64 (mem nil (+ st #x28)) secrets-copy)
-      ;; ... and the CPUID page, the PSP's checked answers: +68
+      ;; ... and the CPUID page (the host's; the PSP checked the entries in it): +68
       (load rsi (mem nil (+ ho 88)))
       (mov-ri edi cpuid-copy)
       (mov-ri ecx 512)
@@ -436,7 +462,7 @@
       (mov-ri edi tail-addr)
       (mov-ri ecx (- tail-end tail))
       (rep-movsb)
-      ;; all of RAM is ours and validated now: STOP may zero it
+      ;; all of RAM is ours and validated now: STOP may zero it, from 1 MB up
       (mov-ri eax ram-end)
       (store (mem nil (+ resident (- wipe-end resident-start))) rax)
       (mov-ri esi (+ entry pad))                    ; the kernel in the blob
@@ -574,10 +600,13 @@
       (alu-rr xor eax eax)
       (mov-ri ecx 512)
       (rep-stosq)
+      (mov-ri edi gcm-work)
+      (mov-ri ecx ,(* 3 512))
+      (rep-stosq)
       (call wipe-registers)
       (alu-rr xor ebx ebx)
       (alu-rr xor ebp ebp)
-      (load rcx (mem rip wipe-end))                 ; then whatever copy of anything RAM holds
+      (load rcx (mem rip wipe-end))                 ; then [1 MB, WIPE-END), once it is set
       (alu-rr test rcx rcx)
       (jcc z stop-say)
       (mov-ri edi #x100000)
@@ -603,6 +632,10 @@
       (mov-rr rax r15)
       (call puthex64)
       (lea rsi (mem rip msg-stopped))
+      (call puts)
+      (load rax (mem rip wipe-end))
+      (call puthex64)
+      (lea rsi (mem rip msg-zeroed))
       (call puts)
       stop-now
       (mov-ri bl #x10)
@@ -781,9 +814,128 @@
       msg-stop     (db 13 10 "GUEST-STOPPED: exception " 0)
       msg-stop-at  (db " stack " 0)
       msg-stop-cr2 (db " cr2 " 0)
-      msg-stopped  (db "; keys and RAM zeroed" 13 10 0)
+      msg-stopped  (db "; keys, and RAM from 1 MB up to " 0)
+      msg-zeroed   (db " zeroed" 13 10 0)
       resident-end
       (code64)
+
+      ;; ================================================================ the crypto block
+      ;; position-independent like the resident block; its data pages are absolute
+      (align 4096)
+      crypto-start
+      ;; For Lisp, tagged arguments in RSI, RDI; they clobber what any call may.
+      ;; LISP-GCM (op): 0 seals the message page under VMPCK0, 1 opens it -> 1, or 0 if refused
+      lisp-gcm
+      (mov-rr rdi rsi)
+      (shift sar rdi 1)
+      (mov-ri esi msg-page)
+      (mov-ri edx vmpck0)
+      (call gcm)
+      (shift shl rax 1)
+      (ret)
+      ;; LISP-PATTERNS (key slot): key KEY's four patterns at pattern SLOT -> 4, or 0 for no key.
+      ;; For slot 0 also H and its reverse in the message page: the scan's control for H.
+      (align 16)
+      lisp-patterns
+      (push rbx)
+      (push r12)
+      (mov-rr rdx rsi)                              ; tagged: KEY * 2
+      (shift shl rdx 4)
+      (alu add rdx vmpck0)
+      (mov-rr r12 rdi)                              ; tagged: SLOT * 2
+      (mov-rr rbx r12)
+      (shift shl rbx 3)
+      (alu add rbx pat-page)
+      (load rax (mem rdx 0))
+      (alu-rm or rax (mem rdx 8))
+      (alu-rm or rax (mem rdx 16))
+      (alu-rm or rax (mem rdx 24))
+      (jcc z pat-none)
+      (movdqu xmm0 (mem rdx 0))
+      (movdqu (mem rbx 0) xmm0)
+      (movdqu xmm0 (mem rdx 16))
+      (movdqu (mem rbx 16) xmm0)
+      (lea rsi (mem rbx 32))
+      (call gcm-h)
+      (load rax (mem rbx 32))
+      (load rcx (mem rbx 40))
+      (bswap rax)
+      (bswap rcx)
+      (store (mem rbx 48) rcx)
+      (store (mem rbx 56) rax)
+      (alu-rr test r12 r12)
+      (jcc nz pat-some)
+      (movdqu xmm0 (mem rbx 32))
+      (movdqu (mem nil msg-page) xmm0)
+      (movdqu xmm0 (mem rbx 48))
+      (movdqu (mem nil (+ msg-page 64)) xmm0)
+      pat-some
+      (pxor xmm0 xmm0)
+      (mov-ri eax 8)
+      (jmp pat-out)
+      pat-none
+      (alu-rr xor eax eax)
+      pat-out
+      (alu-rr xor ecx ecx)
+      (alu-rr xor edx edx)
+      (pop r12)
+      (pop rbx)
+      (ret)
+      ;; LISP-SCAN (lo hi): every 4-aligned place in [LO, HI) against the patterns.  In the scan's
+      ;; page: +0 the patterns, 16 bytes each; +#x100 a u32 count for each; +#x140 u32 hits listed,
+      ;; +#x144 u32 patterns in use, +#x148 u32 1 to zero what is found; +#x150 the first 16 hits, u64
+      ;; address and u64 pattern number
+      (align 16)
+      lisp-scan
+      (mov-rr r8 rsi)
+      (shift sar r8 1)
+      (mov-rr r9 rdi)
+      (shift sar r9 1)
+      (alu sub r9 16)
+      (load r10d (mem nil (+ pat-page #x144)))
+      scan-loop
+      (alu-rr cmp r8 r9)
+      (jcc a scan-done)
+      (load eax (mem r8 0))
+      (mov-ri edi pat-page)
+      (alu-rr xor ecx ecx)
+      scan-pat
+      (alu-rm cmp eax (mem rdi 0))
+      (jcc e scan-maybe)
+      scan-next
+      (alu add rdi 16)
+      (unary inc ecx)
+      (alu-rr cmp ecx r10d)
+      (jcc b scan-pat)
+      (alu add r8 4)
+      (jmp scan-loop)
+      scan-maybe
+      (load rdx (mem r8 4))
+      (alu-rm cmp rdx (mem rdi 4))
+      (jcc ne scan-next)
+      (load edx (mem r8 12))
+      (alu-rm cmp edx (mem rdi 12))
+      (jcc ne scan-next)
+      (unary-m inc 32 (mem nil (+ pat-page #x100) rcx 4))
+      (load edx (mem nil (+ pat-page #x140)))
+      (alu cmp edx 16)
+      (jcc ae scan-listed)
+      (unary-m inc 32 (mem nil (+ pat-page #x140)))
+      (shift shl edx 4)
+      (store (mem rdx (+ pat-page #x150)) r8)
+      (store (mem rdx (+ pat-page #x158)) rcx)
+      scan-listed
+      (alu-mi cmp 32 (mem nil (+ pat-page #x148)) 0)
+      (jcc e scan-next)
+      (store-imm 64 (mem r8 0) 0)
+      (store-imm 64 (mem r8 8) 0)
+      (jmp scan-next)
+      scan-done
+      (alu-rr xor eax eax)
+      (alu-rr xor edx edx)
+      (ret)
+      ,@(snp-gcm-forms:forms)
+      crypto-end
 
       ;; ---------------------------------------------------------------- failures
       fail-handoff  (lea rsi (mem rip msg-handoff)) (mov-ri bl 1) (jmp halt)

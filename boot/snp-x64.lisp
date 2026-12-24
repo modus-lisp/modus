@@ -13,7 +13,7 @@
 ;;;; HLT for good.  Nothing is emulated and nothing resumes, because the hypervisor can inject any
 ;;;; vector at any instruction, #VC with any exit code included (docs/attested-release.md).  So
 ;;;; the kernel must never cause a #VC: its port I/O is a call of the block's I/O routine, which
-;;;; asks the hypervisor through the GHCB, its CPUID a look in the page the PSP checked at launch,
+;;;; asks the hypervisor through the GHCB, its CPUID a look in the launch's CPUID page, whose entries the PSP checked,
 ;;;; and boot-x64's entry programs no device.  A #VC handler that emulated port I/O, CPUID, MSRs
 ;;;; and RDTSC was here through 57c42b7d (ASSEMBLE-VC-HANDLER).
 
@@ -34,9 +34,13 @@
 (defconstant +snp-secrets-copy-addr+ #x1C000 "the secrets page, copied out of the kernel's way")
 (defconstant +snp-cpuid-copy-addr+   #x1E000 "the CPUID page, likewise")
 (defconstant +snp-stop-stack-page+   #x1F000 "the stack every exception is taken on (IST1)")
+(defconstant +snp-gcm-code+          #x21000 "the crypto block, at most a page")
+(defconstant +snp-gcm-work+          #x22000 "its work page; then the PSP message page; then the key scan's page")
 
 ;;; The status block's words.  +0 u32: 1 under SNP.  +#x28 u64: the secrets page's copy,
 ;;; or 0.  +#x30: a TAGGED (|3) pointer to the VMGEXIT routine.  +#x38 u64: the
 ;;; GHCB.  +#x40 u64: the shared region (vessel kernel/net/snp-ghcb.lisp and snp-attest.lisp read
 ;;; those).  +#x48, +#x50: tagged pointers to the I/O and the wipe routine.  +#x58, +#x60 u64: the
-;;; results region and its size.  +#x68 u64: the CPUID page's copy, or 0 (lib/bare-build-host.lisp).
+;;; results region and its size.  +#x68 u64: the CPUID page's copy, or 0.  +#x70, +#x78, +#x80: tagged
+;;; pointers to the crypto block's seal/open, its key patterns and its scan.  +#x88, +#x90 u64: the
+;;; message page and the scan's page (lib/bare-build-host.lisp).

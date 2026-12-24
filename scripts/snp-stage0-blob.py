@@ -8,6 +8,9 @@ builder under stage 0").
       mov ecx,SIZE; cld; rep movsb), found by that instruction sequence and checked against it
   snp-stage0-blob.py assemble SHIM BUILDER.efi OUT.blob [PAD]
       OUT = SHIM zero-padded to PAD (default 0x10000) + the kernel, byte for byte
+  snp-stage0-blob.py release-rom STAGE0.rom
+      exit 0 only if this is a release ROM, by the tag at 0xFF20; a test ROM, or one from before the
+      tag (which would run without SEV-SNP), is refused.  The release scripts ask this first
   snp-stage0-blob.py ram-mb BUILDER.efi.layout
       print the RAM the builder's layout is drawn for (:RAM-END), in MB: the guest's -m
 
@@ -69,6 +72,10 @@ def main():
         b = open(sys.argv[2], "rb").read()
         off, size = kernel_range(b)
         print(off, size)
+    elif len(sys.argv) == 3 and sys.argv[1] == "release-rom":
+        b = open(sys.argv[2], "rb").read()
+        if len(b) != 0x10000 or b[0xFF20:0xFF40] != b"snp-stage0 release".ljust(32, b"\0"):
+            sys.exit("%s is not a stage-0 release ROM: %r" % (sys.argv[2], b[0xFF20:0xFF40].rstrip(b"\0")))
     elif len(sys.argv) == 3 and sys.argv[1] == "ram-mb":
         m = re.search(r":RAM-END\s+#x([0-9A-Fa-f]+)", open(sys.argv[2]).read())
         if not m:

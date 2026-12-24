@@ -2163,8 +2163,8 @@
    %X86-CPU-NAME, for the x86s: x64's kernel answers 32 bits, i386's 16 at a time."
   (concatenate 'string
     (cond
-      ;; the attested builder: CPUID is a #VC and the host's answer there, so it looks in the page
-      ;; the PSP checked (lib/bare-build-host.lisp)
+      ;; the attested builder: CPUID is a #VC and the host's answer there, so it looks in the
+      ;; launch's CPUID page, whose entries the PSP checked (lib/bare-build-host.lisp)
       ((and (boundp 'cl-user::*x64-builder-image-p*) (symbol-value 'cl-user::*x64-builder-image-p*)) "")
       ((eq *cli-arch* :i386)
         "

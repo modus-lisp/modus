@@ -339,6 +339,7 @@
           (:cli (call "i386-emit-cli") "cli")
           (:hlt (call "i386-emit-hlt") "hlt")
           (:rdmsr (call "i386-emit-rdmsr") "rdmsr")
+          (:rdrand (call "i386-emit-rdrand" (reg32 (first args))) (format nil "rdrand ~A" (gas-reg (first args))))
           (:wrmsr (call "i386-emit-wrmsr") "wrmsr")
           (:iret (call "i386-emit-iret") "iret")
           (:rep-stosd (call "i386-emit-rep-stosd") "rep stosl"))))))

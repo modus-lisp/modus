@@ -31,6 +31,7 @@ else
 fi
 sh scripts/snp-stage0-builder.sh $O/builder.efi $O/builder.blob || exit 2
 sh scripts/snp-stage0.sh $O/builder.blob $O/stage0.rom || exit 2
+python3 scripts/snp-stage0-blob.py release-rom $O/stage0.rom || exit 2
 ( cd $O && rm -f vmsa*.bin
   sev-snp-measure --mode snp --vcpus 1 --vcpu-type $CPU --ovmf stage0.rom --dump-vmsa > m1.hex
   python3 $TREE/scripts/snp-stage0-measure.py stage0.rom vmsa0.bin | tail -1 > m2.hex )

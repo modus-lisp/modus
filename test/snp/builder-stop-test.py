@@ -42,7 +42,7 @@ B, W = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 JOBS = int(sys.argv[3]) if len(sys.argv) > 3 else 4      # each keeps a ~600 MB snapshot in WORKDIR while it runs
 os.makedirs(W, exist_ok=True)
 IDT, RES, STACK = (layout_word(B, k) for k in ("IDT", "RESIDENT", "STOP-STACK-PAGE"))
-SECRETS = layout_word(B, "SECRETS-COPY")
+SECRETS, GCM = layout_word(B, "SECRETS-COPY"), layout_word(B, "GCM-WORK")
 STACK += 4096
 SCRATCH = 0x2F000                       # free low RAM
 LST = open(B + "/builder.blob.shim.lst").read().split("\n")
@@ -237,6 +237,8 @@ def run(g, point, case):
     """-> None when the guest stopped as it must, else what went wrong."""
     g.qmp.hmp("loadvm p")
     want = setup(g, case)
+    for k in range(3):                      # as if a request were being sealed
+        g.gdb.write(GCM + 4096 * k + 256, b"\xa5" * 256)
     at = len(g.out())
     g.gdb.go()
     if case[0] == "nmi":
@@ -249,9 +251,12 @@ def run(g, point, case):
     try:
         if b"!" in said:
             return "RESUMED"
-        m = re.search(rb"GUEST-STOPPED: exception (..) stack (\S+) (\S+) cr2 (\S+); keys and RAM zeroed\r\n$", said)
+        m = re.search(rb"GUEST-STOPPED: exception (..) stack (\S+) (\S+) cr2 (\S+); keys, and RAM from "
+                      rb"1 MB up to (\S+) zeroed\r\n$", said)
         if not m or int(m.group(1), 16) != want:
             return "said %r" % said[-120:]
+        if int(m.group(5), 16) != (0 if point == "shim" else layout_word(B, "RAM-END")):
+            return "it says it zeroed up to %r" % m.group(5)
         if case[0] == "frame" and int(m.group(2), 16) != case[1]:
             return "not the frame's exit code: %r" % said
         time.sleep(0.05)
@@ -261,8 +266,8 @@ def run(g, point, case):
         r = g.gdb.regs()
         if not HALT <= r["rip"] <= HALT + 2 or r["fl"] & 0x200:
             return "not in HLT with interrupts off: rip %x flags %x" % (r["rip"], r["fl"])
-        if any(g.gdb.read(SECRETS, 1024)):
-            return "the secrets page is not zero"
+        if any(g.gdb.read(SECRETS, 1024)) or any(any(g.gdb.read(GCM + 1024 * k, 1024)) for k in range(12)):
+            return "the secrets page or the crypto block's pages are not zero"
         if point != "shim" and any(any(g.gdb.read(x, 1024)) for x in (0x100000, 0x1000000, 0x10001000, 0xA0000000)):
             return "RAM is not zero"
         # how often STOP was entered: the second NMI got there (it is blocked while the first is served)

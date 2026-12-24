@@ -1,6 +1,8 @@
 #!/bin/sh
 # snp-stage0.sh BLOB OUT.rom -- build the SEV-SNP stage 0 firmware (scripts/snp-stage0.lisp;
 # docs/snp-stage0.md) for BLOB: a 64 KB ROM that runs BLOB only if its SHA-256 is BLOB's.
+# snp-stage0.sh --test-plain | --test-simulated-snp | --test-no-cbit[-work] BLOB OUT.rom -- TEST ROMs, tagged
+#   as such at #xFF20 (scripts/snp-stage0.lisp says what each is for): never a release's.
 # snp-stage0.sh --payload OUT.bin -- the test payload (scripts/snp-stage0-payload.lisp).
 # snp-stage0.sh --battery OUT.bin -- the encoder battery (test/snp/asm-host.lisp).
 # snp-stage0.sh --builder-shim LAYOUT KSIZE OUT.bin -- the attested builder's entry shim
@@ -19,6 +21,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 tree=$(cd "$here/.." && pwd)
 LLVM_MC=${LLVM_MC:-$(command -v llvm-mc || command -v llvm-mc-19 || command -v llvm-mc-17 || command -v llvm-mc-15 || command -v llvm-mc-14)}
 tmp=$(mktemp -d); [ -n "$KEEP" ] && echo "keeping $tmp" || trap 'rm -rf "$tmp"' EXIT
+unset SNP_STAGE0_TEST_ROM
+case "$1" in
+  --test-plain|--test-simulated-snp|--test-no-cbit|--test-no-cbit-work)
+     SNP_STAGE0_TEST_ROM=${1#--test-}; export SNP_STAGE0_TEST_ROM; shift ;;
+  *) unset SNP_STAGE0_TEST_STATUS_MSR ;;
+esac
 case "$1" in
   --payload) what=payload; hash=-; out=${2:?usage: snp-stage0.sh --payload OUT.bin} ;;
   --battery) what=battery; hash=-; out=${2:?usage: snp-stage0.sh --battery OUT.bin} ;;

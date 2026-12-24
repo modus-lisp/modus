@@ -4165,7 +4165,10 @@
 ;; in-tree AES-GCM plus the GHCB/secrets-page platform half.  "" unless the head
 ;; set SNP mode (the attested builder), so every other image is byte-identical.
 (defvar *snp-attest-source*
-  (if (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*)
+  (if (and (boundp 'modus.mvm::*x64-snp-mode*) modus.mvm::*x64-snp-mode*
+           ;; the attested builder's requests are its own (lib/bare-build-host.lisp %AB-PSP-REPORT),
+           ;; sealed by its entry shim's constant-time AES-GCM: no key is ever a Lisp object there
+           (not *x64-builder-image-p*))
       (concatenate 'string
         (mvm-text "crypto/aes.lisp")       (string #\Newline)
         (mvm-text "crypto/gcm.lisp")       (string #\Newline)

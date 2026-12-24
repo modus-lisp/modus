@@ -19,6 +19,7 @@ REPOS=${1:?usage: release-round.sh REPOS OUTDIR [TARGET ...]}; OUT=${2:?usage}; 
 B=$(cd "${B:?B=the attested builder dir (scripts/make-attested-builder.sh)}" && pwd)
 mkdir -p "$OUT/work"; OUT=$(cd "$OUT" && pwd); W=$OUT/work
 TOOLS=$(cd "$(dirname "$0")/.." && pwd)
+python3 $TOOLS/scripts/snp-stage0-blob.py release-rom $B/stage0.rom || exit 2
 SNP_CPUS=${SNP_CPUS:-96-127,224-255}; JOBS=${JOBS:-8}
 CHIP_ID=${CHIP_ID:-b081501a3d2844f1b52bbfed551b50f29704af6feebd05183ccebaefe404d7706ab3060432cf176ba33a2632eb74272ff92f64c47289f113052658472f4d96d6}
 MIN_TCB=${MIN_TCB:-d517000000000004}

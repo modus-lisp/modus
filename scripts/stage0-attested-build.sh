@@ -41,6 +41,7 @@ QEMU=${QEMU:-/mnt/data-fast/claude/qemu-snp/build/qemu-system-x86_64}; CPU=${CPU
 EXPECT=${EXPECT:-build}
 FAIL=0; say(){ echo "== $*"; }; bad(){ echo "FAIL: $*"; FAIL=1; }
 
+python3 $TOOLS/scripts/snp-stage0-blob.py release-rom $B/stage0.rom || exit 2
 H=$(sha256sum < "$ARCHIVE" | cut -c1-64)
 MEAS=$(cat $B/expected-measurement.hex)
 MEM=$(python3 $TOOLS/scripts/snp-stage0-blob.py ram-mb $B/builder.efi.layout) || exit 2

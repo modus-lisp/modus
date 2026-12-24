@@ -56,7 +56,7 @@
 
     (code32)
     s32
-    (sreg ds eax) (sreg ss ecx) (lidt (mem nil #x8000)) (rdmsr) (wrmsr) (rep-stosd) (iret)
+    (sreg ds eax) (sreg ss ecx) (lidt (mem nil #x8000)) (rdmsr) (wrmsr) (rdrand esi) (rdrand edi) (rdrand eax) (rep-stosd) (iret)
     (mov-rc eax cr0) (mov-rc ebx cr4) (mov-cr cr3 eax) (mov-cr cr0 edx)
     (alu-mi cmp 32 (mem esp 4) #x12345678) (alu-mi add 32 (mem esp 4) 2) (alu-mi cmp 32 (mem esi 0) -3)
     (alu-mi or 32 (mem ebp 0) #x100)

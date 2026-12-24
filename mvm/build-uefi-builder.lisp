@@ -118,5 +118,7 @@
                     :snp-status modus.mvm::+snp-status-base+
                     :secrets-copy modus.mvm::+snp-secrets-copy-addr+
                     :cpuid-copy modus.mvm::+snp-cpuid-copy-addr+
+                    :gcm-code modus.mvm::+snp-gcm-code+
+                    :gcm-work modus.mvm::+snp-gcm-work+
                     :memmap modus.mvm::*uefi-memmap-save-at*))))
   (format t "~&;; BUILDER: layout for the stage-0 shim in ~A.layout~%" out))

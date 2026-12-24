@@ -1,4 +1,4 @@
-import Mvmproof.Proofs.CoRunP
+import Mvmproof.Proofs.CoCont
 
 /-!
 # `%co-run`
@@ -8,44 +8,6 @@ import Mvmproof.Proofs.CoRunP
 namespace Mvmproof.Co.Entry
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv Mvmproof.Co.Catch
 variable {ι : Type} [DecidableEq ι] {S : Sys ι}
-
-/-- The allocation pointer moved up. -/
-theorem _root_.Mvmproof.Co.Sys.Runs1.up {j : ι} {M0 M : Nat → UInt8} {va vl n : UInt64} (R : S.Runs1 j M0 M va vl) (lt : va.toNat < vl.toNat) (hn : n.toNat ≤ 4096) : S.Runs1 j M0 M (va + n) vl := by
-  obtain ⟨-, f, s, hf, hs, r1, r2, r3⟩ := (R.all.1 j j fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0⟩).reg
-  have rr := R.all.2.reg
-  rw [hf.eq, hs.eq] at rr
-  have e : (va + n).toNat = va.toNat + n.toNat := nt_add (by omega)
-  refine ⟨⟨fun k i κ => { R.all.1 k i κ with reg := ?_ }, { R.all.2 with lo := by have := R.all.2.lo; omega }⟩, R.cur, R.oth⟩
-  obtain ⟨a, f', s', hf', hs', -, -, -⟩ := (R.all.1 k i κ).reg
-  have ef : f' = f := hf'.eq.symm.trans hf.eq
-  have es : s' = s := hs'.eq.symm.trans hs.eq
-  exact ⟨a, f', s', hf', hs', by rw [ef]; omega, by rw [ef, es]; omega, by rw [ef, es]; omega⟩
-
-/-- `*handler-bind-stack*` and `*co-fns*` among the bound specials. -/
-theorem solo_kb : Solo bound kb 31 := (by decide +kernel : 31 < bound.length ∧ ∀ j, j < bound.length → (bound.reverse[j]? = some kb ↔ j = 31))
-theorem bound_kf : cnt kf bound = 0 := by decide +kernel
-theorem bound_n : bound.length < 100 := by decide +kernel
-theorem bound_in : ∀ a ∈ bound, a ∈ keys := fun a ha => by
-  unfold bound at ha
-  rw [k_unbinds, List.mem_reverse] at ha
-  obtain ⟨r, h1, rfl⟩ := List.mem_map.mp ha
-  exact k_binds r h1
-
-/-- What the protocol says of a running coroutine is what the code that allocates and binds asks. -/
-theorem hb_of (hS : S.Ok) {j : ι} {c : Bc} {κ : Nat → Ans} {M0 M : Nat → UInt8} {va vl : UInt64} (md : (S.gp j).md = 2) (R : S.Runs1 j M0 M va vl) (b : Bs S j c κ M) (st : Bind.Stk keys c M bound)
-    (dis : ∀ y, S.Hp y → ¬ Zb keys c y) : Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound (S.Y.fs j) M va vl := by
-  obtain ⟨-, f, s, hf, hs, r1, r2, r3⟩ := (R.all.1 j j κ).reg
-  have rr := R.all.2.reg
-  rw [hf.eq, hs.eq] at rr
-  exact
-    { cx := b.cx md R
-      st := st
-      rm := ⟨R.all.2.lo, R.all.2.hi, by omega, by omega, fun y h1 h2 => hS.VW (hS.hp ⟨h1, h2⟩), fun g a h1 h2 k => R.all.2.bit g a ⟨h1, h2⟩ k j κ, fun a ha i hi => by
-        obtain ⟨-, h1, h2⟩ := hS.cfg a ha i hi
-        exact ⟨h1 j, fun h => h.1.elim h2 fun ⟨k, h⟩ => h1 k h⟩⟩
-      dis := fun y h1 h2 => dis y ⟨h1, h2⟩
-      len := bound_n
-      al := bound_in }
 
 /-- How the user's function is entered: the first value in V0, NIL in V1 to V3, `z` bytes of stack, `d` handlers armed, the environment in place if it is a closure.
 What memory was when the coroutine was entered it still is, but for the binding stack and new objects. -/
@@ -73,13 +35,14 @@ structure AtU (S : Sys ι) (j : ι) (z z' d : Nat) (c : Bc) (ce : Option UInt64)
   bnd : Bind.Stk keys c A.s.mem bound
   m : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zh c S.h0 S.h1 y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat
 
-/-- **What is asked of the user's function**, the program's `g`: it ends the run, or switches away for good, or returns a value, its bindings undone.  It has three handlers over it, and no exit
-may go to them: an error it does not handle itself is not covered. -/
+/-- **What is asked of the user's function**, the program's `g`: it ends the run, or switches away for good, or returns a value, its bindings undone, or ends in an error it does not handle: a longjmp to the last of the
+three handlers over it, which is `%co-run`'s, its bindings undone. -/
 def UserOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (g : Nat) (ce : Option UInt64) : Prop :=
   ∀ κ s z' A K, AtU S j z z' (h + 3) c ce κ s A K →
     (∃ R, Runs (S.Y.env j κ) P S.gc g 0 z' A K R ∧ R.quits ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∨
-    ∃ s1 K1 w, Runs (S.Y.env j κ) P S.gc g 0 z' A K (.ret s1 K1 (S.sb j) w) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
-      s1.reg 16 ≠ 195932341 ∧ Past S main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) (s1.reg 16)
+    (∃ s1 K1 w, Runs (S.Y.env j κ) P S.gc g 0 z' A K (.ret s1 K1 (S.sb j) w) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
+      s1.reg 16 ≠ 195932341 ∧ Past S main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) (s1.reg 16)) ∨
+    Throws S P main j z' (h + 3) c κ s g 0 A K (TakeOk S P main j z z' (h + 2) c κ s)
 
 /-- What a coroutine finds in `*co-fns*` when it is entered: at its id a function (`FnW`), one that does what `UserOk` says. -/
 structure FnAt (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt8) (cl v L w : UInt64) (g : Nat) (ce : Option UInt64) : Prop where
@@ -93,8 +56,10 @@ structure FnAt (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : 
   ok : UserOk S P main j z h c g ce
 
 /-- **`%co-run`.** -/
-theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (hF : P.fn Progv.coRun = some coRunF)
+theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (hF : P.fn Progv.coRun = some coRunF)
     (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (zh : Zok S (Zh c S.h0 S.h1)) (dis : ∀ y, S.Hp y → ¬ Zb keys c y)
+    (nb : ∀ y, S.Hp y → y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000) (pw : P.ptr cw = some 5146)
+    (rep : ∀ κ s, RepOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 3) c κ s (TakeOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 2) c κ s))
     (fn : ∀ κ s, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → ∃ cl v L w g ce, FnAt S P main j z h c κ s.mem cl v L w g ce) :
     RunOk S P main j z h c := by
   intro κ s A K a
@@ -126,7 +91,10 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} (hS : S.Ok) (H : Fn
   · refine .inl ⟨.stop .collect s' K' A1.w, r1 _ (.callX hF (fit f1.st) rfl (by rw [dn1 f1.st]; exact q) trivial), trivial, ?_, fun _ _ _ e => nomatch e⟩
     show SwOk S.Y S.P j κ s A1.w; rw [w1]; exact nil
   have H2 : Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound (S.Y.fs j) s2.mem (A.s.reg 17 + 16) (A.s.reg 18) := by rw [← fs1]; exact H2
-  have m2 : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zh c S.h0 S.h1 y → s2.mem y.toNat = A1.s.mem y.toNat := by rw [← fs1]; exact m2
+  have m2 : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zh c S.h0 S.h1 y → s2.mem y.toNat = A1.s.mem y.toNat := fun y h1 h2 => by
+    rw [← fs1] at h1
+    have a := H1.rm.lo; have b := H1.rm.hi
+    exact m2 y h1 (fun q => h2 (.inl q)) fun q => h2 (.inr (by unfold Rg at q; omega))
   -- the list that was
   obtain ⟨A3, K3, sg3, f3, t3, t3', sm3, m3, r3⟩ := run_b (E := S.Y.env j κ) (P := P) (gc := S.gc) hF z4 (by show ∀ y, CcW A1.sb.fs y → _; rw [fs1, ← fsb]; exact cc) (f1.back (b := A1.sb) (w := A1.w) k17 k18 k19) (show kBack K1 K2 16 = false from k16.1)
   have m3 : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → A3.s.mem y.toNat = s2.mem y.toNat := by rw [← fs1]; exact m3
@@ -181,8 +149,20 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} (hS : S.Ok) (H : Fn
       m := fun y h1 h2 => (m4 y h1).trans (am y h1 h2) }
   have hi : coRunF.body[pc]? = some (.callInd false 4) := by rcases hpc with rfl | rfl <;> rfl
   have qn : ∀ {R : Ends} {d : Nat}, R.quits → ∀ s g Kt B KB w, R ≠ .thr d s g Kt B KB w := fun q s g Kt B KB w e => by rw [e] at q; exact q
-  rcases F0.ok κ s _ _ _ E4 with ⟨R, q1, q2, q3, q4⟩ | ⟨s5, K5, w5, q1, q2, q3, q4, past⟩
+  rcases F0.ok κ s _ _ _ E4 with ⟨R, q1, q2, q3, q4⟩ | ⟨s5, K5, w5, q1, q2, q3, q4, past⟩ | ⟨s5, K5, B, KB, w5, q1, q2, q3, past, tk⟩
   · exact .inl ⟨R, go (qn q2) (.callIndX hF (fit f4.st) hi (by decide) u4.1 u4.2 (by rw [dn1 f4.st]; exact q1) q2), q2, q3, q4⟩
+  -- an error
+  rotate_left
+  · have F3 : FrK A3 K3 k3 0 sg3 (A.s.reg 17 + 16) (A.s.reg 18) := ⟨f3.st, fun i hi => f3.sl i (by unfold k3 at hi; simpa using hi), f3.r17, f3.r18, f3.r19⟩
+    have F4 : FrK A4 K4 k3 0 sg3 (A.s.reg 17 + 16) (A.s.reg 18) := ⟨f4.st, fun i hi => f4.sl i (by unfold k3 at hi; simpa using hi), f4.r17, f4.r18, f4.r19⟩
+    obtain ⟨A5, K5', f5, k5, sb5, -, hd5, hd5', w5', m5, r5⟩ := land_run (ps := 22) (pc := pc) hF (ft (Nat.zero_le _)) rfl (by omega) sb3 F3 F4 r4
+      (by rw [hd3]; exact .callIndT hF (fit f4.st) hi (by decide) u4.1 u4.2 (by rw [dn1 f4.st]; exact q1)) q2 q3
+    have pre : ∀ R, Runs (S.Y.env j κ) P S.gc Progv.coRun 23 (down coEntryN 0 z) A5 K5' R → Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K R := fun R hR =>
+      r1 _ (.call (b := A1.sb) hF (fit f1.st) rfl (by rw [dn1 f1.st]; exact q) (r3 _ (r5 _ hR)))
+    rcases fail_run hS H hb hc hF (z' := down coEntryN 0 z) ⟨by rw [dn]; omega, by rw [dn]; omega⟩ hh md zh dis nb pw a.good a.ent a.sp a.sp0 (rep κ s) f5 k5 s30 sb5 (hd5.trans hd3) (hd5'.trans hd30)
+      (by rw [m5, w5']; exact past) (by rw [m5]; exact tk) with ⟨R, q1, q2, q3, q4⟩ | ⟨s7, K7, w7, q1, q2, q3, q4, p7⟩
+    · exact .inl ⟨R, pre _ q1, q2, q3, q4⟩
+    · exact .inr ⟨s7, K7, w7, pre _ q1, q2, q3, by rw [q4]; decide, by rw [q4]; exact p7⟩
   -- the value
   obtain ⟨k, l, cl', fv, L', R5, ok, le, en, rs, lv, Fv', ze, hQ⟩ := past.ex
   have f4' : Fr A4 (indK 4 K4) 3 0 sg3 (A.s.reg 17 + 16) (A.s.reg 18) := ⟨f4.st, f4.sl, ⟨ind (by decide) f4.r17.1, f4.r17.2⟩, ⟨ind (by decide) f4.r18.1, f4.r18.2⟩, ⟨ind (by decide) f4.r19.1, f4.r19.2⟩⟩
@@ -194,7 +174,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} (hS : S.Ok) (H : Fn
   have R6 := R5.area hS zh fun y h _ => m6 y h
   have st6 : Bind.Stk keys c A6.s.mem bound := stk_off past.st past.bs.bs (Nat.le_of_lt bound_n) fun y h => m6 y ((hS.O (zz.V y h)).2 j)
   have H6 := hb_of hS md R6 b6 st6 dis
-  obtain ⟨s7, K7, r7, v16, v17, v18, v19, m7⟩ := run_e (E := S.Y.env j κ) (P := P) (gc := S.gc) hF z4 H hb hc (by rw [fs6]; exact H6) o f6 k6.1 fs6 (by rw [sm6.hd, sm6.hd0]; show A4.hd = A4.hd0 + 1; omega)
+  obtain ⟨s7, K7, r7, v16, v17, v18, v19, m7⟩ := exitF_run coExit (E := S.Y.env j κ) (P := P) (gc := S.gc) hF z4 H hb hc (by rw [fs6]; exact H6) o f6 k6.1 fs6 (by rw [sm6.hd, sm6.hd0]; show A4.hd = A4.hd0 + 1; omega)
   have m7 : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → s7.mem y.toNat = A6.s.mem y.toNat := by rw [← fs6]; exact m7
   have mz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → s7.mem y.toNat = s5.mem y.toNat := fun y h1 h2 => (m7 y h1 (H6.zb o h2).1 (H6.zb o h2).2).trans (m6 y h1)
   have nz : ∀ y, ¬ S.W j y → ¬ Zb keys c y := fun y h1 h2 => h1 (hS.VW (zz.V y h2))
@@ -213,5 +193,5 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} (hS : S.Ok) (H : Fn
       { bs := past.bs.keep fun y h h' => mz y h (nz y h')
         st := H6.st.put H6.cx.bs H6.len o.1 fun y hy y1 y2 => m7 y ((hS.O (zz.V y hy)).2 j) y1 y2
         ex := ⟨k, l, cl', fv, L', R5.area hS zz mz, ok, le, en, rs.area hS zz mz, zz.live hS mz lv, Fv'.keep fun y h h' => mz y h (nz y h'), ze,
-          fun t M' ht hM => hQ t M' ht fun q h1 h2 h3 => (hM q h1 h2 h3).trans (wrs_pt (writeN_pt (mz q h1 h3)))⟩ }
+          fun t M' ht hM => hQ t M' ht fun q h1 h2 h3 h4 => (hM q h1 h2 h3 h4).trans (wrs_pt (writeN_pt (mz q h1 h3)))⟩ }
 end Mvmproof.Co.Entry

@@ -359,46 +359,67 @@ theorem run_d (cc : ∀ y, CcW A.sb.fs y → E.O y) {pc : Nat} (hp : pc = 135 �
     exact ⟨A3, K3, f3, g3 16 _ c0, sm3, fun y hy => (m3 y hy).trans (by rw [b4]; rfl), r3⟩
   · exact ⟨A, K, h, ⟨k16, rfl⟩, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun _ _ => rfl, fun _ h => h⟩
 
+end
+/-- The way out of the body `F`, from `p`, where the handler is disarmed, to `pe`, the `ret`: the value pushed, the count of values; the list in slot `q` put back; the count and the value.  `t6`, `t7`, `t8` are
+the runs of the three stretches. -/
+structure ExitF (F : Fn) (p pe k q : Nat) (t6 t7 t8 : Run) : Prop where
+  n : F.n = 8
+  k3 : k ≤ 3
+  i0 : F.body[p]? = some .clearH
+  i3 : F.body[p + 3]? = some (.tls (.load 4 4 3))
+  i4 : F.body[p + 3 + 1]? = some (.fr (.push 4))
+  i10 : F.body[p + 10]? = some (.tls (.store 5 4 3))
+  ie : F.body[pe]? = some .ret
+  h6 : Sy.run [] (sumOf []) F 2 (p + 1) (syG F.n [(16, .x 16)] k 0) [] = t6
+  e6 : t6.1 = p + 3 ∧ t6.2.2.1 = [] ∧ t6.2.1.st = [some (.x 16)] ∧ t6.2.1.m = .mem 0 ∧ t6.2.2.2 ≤ 4000 ∧ Kp t6 ∧ Sl t6 k ∧ gr t6.2.1.r 4 = some (.k 268435600)
+  h7 : Sy.run [] (sumOf [(barrierPop, popS)]) F 5 (p + 5) (syG F.n [] k 2) [] = t7
+  e7 : t7.1 = p + 10 ∧ t7.2.2.1 = accC ∧ t7.2.1.st = [some (.x 401)] ∧ t7.2.1.m = .wr (.wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2) (.shr (.x 37) 1) (.x (100 + q)) 8 ∧ t7.2.2.2 ≤ 4000 ∧ Kp t7 ∧ Sl t7 k ∧
+    gr t7.2.1.r 4 = some (.x 400) ∧ gr t7.2.1.r 5 = some (.k 268435600)
+  h8 : Sy.run [] (sumOf []) F 200 (p + 11) (syG F.n [] 0 1) [] = t8
+  e8 : t8.1 = pe ∧ t8.2.2.1 = [] ∧ t8.2.1.st = [] ∧ t8.2.1.m = .mem 0 ∧ t8.2.2.2 ≤ 4000 ∧ Kp t8 ∧ gr t8.2.1.r 16 = some (.x 400)
+
 /-- **The way out**: the handler disarmed, the list put back, the value returned. -/
-theorem run_e (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) {h0 h1 : Nat} {ks : List UInt64} {ix : Nat} (hh : Hb E gc W G p c h0 h1 ks A.sb.fs A.s.mem va vl) (o : Solo ks kb ix)
-    (h : Fr A K 3 0 sg va vl) (k16 : K 16 = false) (hfs : A.sb.fs = E.fs) (hd0 : A.hd = A.hd0 + 1) :
-    ∃ s1 K1, Runs E P gc Progv.coRun 160 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = A.s.reg 16) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧ (K1 19 = false ∧ s1.reg 19 = nilWord) ∧
+theorem exitF_run {F : Fn} {f pd pe k q : Nat} {t6 t7 t8 : Run} (C : ExitF F pd pe k q t6 t7 t8) (hF : P.fn f = some F) (hz : 4000 ≤ z) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) {h0 h1 : Nat} {ks : List UInt64} {ix : Nat} (hh : Hb E gc W G p c h0 h1 ks A.sb.fs A.s.mem va vl) (o : Solo ks kb ix)
+    (h : Fr A K k 0 sg va vl) (k16 : K 16 = false) (hfs : A.sb.fs = E.fs) (hd0 : A.hd = A.hd0 + 1) :
+    ∃ s1 K1, Runs E P gc f pd z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = A.s.reg 16) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧ (K1 19 = false ∧ s1.reg 19 = nilWord) ∧
       ∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Rg (c.ex.toNat / 2 + 8 * c.cw.toNat) 1024 y → ¬ Rg (c.ex.toNat / 2 + 16 * ix + 8) 8 y → s1.mem y.toNat = A.s.mem y.toNat := by
   have cc := hh.cx.cc
+  have k3 := C.k3
+  have ft0 : Fits F.n 0 z := by unfold Fits; rw [C.n, show frameBytes 8 = 160 from by decide]; omega
   let A1 : Act := { A with s := A.s.clobber, hd := A.hd - 1, fp := fun _ => none }
-  have f1 : Fr A1 K 3 0 sg va vl := ⟨h.st, h.sl, h.r17, h.r18, h.r19⟩
+  have f1 : Fr A1 K k 0 sg va vl := ⟨h.st, h.sl, h.r17, h.r18, h.r19⟩
   -- the value pushed
-  obtain ⟨b1, b2, b3, b4, b5, ⟨b6, b7, b8⟩, b9, c0⟩ := cr6_
-  obtain ⟨A2, K2, f2, sm2, ft2, m2, r2, g2, -⟩ := seg_G (E := E) (gc := gc) (z := z) (k' := 3) (m' := 1) (sg' := fun i => if i = 300 then A.s.reg 16 else sg i) hF nosum (A := A1) cc
-    (f1.repG (F := coRunF) (Λ := Lp _) Lp.slot (l := [(16, .x 16)]) (fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact ⟨k16, rfl⟩)) h.r17.2 h.r18.2 (t := cr6) (fuel := 2) (pc := 161) (or := []) (by kernel_rfl)
+  obtain ⟨b1, b2, b3, b4, b5, ⟨b6, b7, b8⟩, b9, c0⟩ := C.e6
+  obtain ⟨A2, K2, f2, sm2, ft2, m2, r2, g2, -⟩ := seg_G (E := E) (gc := gc) (z := z) (k' := k) (m' := 1) (sg' := fun i => if i = 300 then A.s.reg 16 else sg i) hF nosum (A := A1) cc
+    (f1.repG (F := F) (Λ := Lp _) Lp.slot (l := [(16, .x 16)]) (fun q hq => by obtain rfl := List.mem_singleton.mp hq; exact ⟨k16, rfl⟩)) h.r17.2 h.r18.2 (t := t6) (fuel := 2) (pc := pd + 1) (or := []) C.h6
     (by omega) b6 b7 b8 (by rw [b2]; exact fun _ h => nomatch h) (fun i hi => ⟨_, b9 i hi, by show ((rv _ A1).x _).1 = _; rw [rv_slot Lp.slot]; exact (if_neg (by omega)).symm⟩) ⟨[.x 16], b3, rfl⟩
   rw [b1] at r2
   have fs2 : A2.sb.fs = A.sb.fs := by rw [sm2.sb]
   -- the count
-  obtain ⟨A3, K3, s3, f3, t3, t3', m3, sm3, r3⟩ := cntG_push (E := E) (P := P) (gc := gc) (a := 163) (by decide) hF ft2 (by rw [fs2]; exact cc) rfl rfl f2 (g2 4 _ c0).1 (g2 4 _ c0).2
+  obtain ⟨A3, K3, s3, f3, t3, t3', m3, sm3, r3⟩ := cntG_push (E := E) (P := P) (gc := gc) (a := pd + 3) (Nat.le_trans C.k3 (by decide)) hF ft2 (by rw [fs2]; exact cc) C.i3 C.i4 f2 (g2 4 _ c0).1 (g2 4 _ c0).2
   have fs3 : A3.sb.fs = A.sb.fs := by rw [sm3.sb, fs2]
   have m23 : ∀ y : UInt64, ¬ CcW A.sb.fs y → A3.s.mem y.toNat = A.s.mem y.toNat := fun y hy => (congrFun m3 _).trans ((m2 y hy).trans (by rw [b4]; rfl))
   have hh3 : Hb E gc W G p c h0 h1 ks A3.sb.fs A3.s.mem va vl := by rw [fs3]; exact hh.put o.1 fun y y1 _ _ _ => m23 y y1
   -- the list
   let b' := c.lk ks kb s3 ix (c.vl A3.s.mem ix)
   have X : ∀ i, (Lb E gc W G p b').X (100 + i) = s3 i := Lb.slot
-  obtain ⟨d1, d2, d3, d4, d5, ⟨d6, d7, d8⟩, d9, e0, e1⟩ := cr7_
+  obtain ⟨d1, d2, d3, d4, d5, ⟨d6, d7, d8⟩, d9, e0, e1⟩ := C.e7
   have SU : ∀ g S, sumOf [(barrierPop, popS)] g = some S → SumOk E P gc (Lb E gc W G p b') g S := one (popS_ok H hb hc b')
-  obtain ⟨A4, K4, f4, sm4, ft4, m4, r4, g4, -⟩ := seg_G (E := E) (gc := gc) (z := z) (k' := 3) (m' := 1) (sg' := fun i => if i = 300 then s3 301 else s3 i) hF SU (A := A3) hh3.cx.cc
-    (f3.repG (F := coRunF) (Λ := Lb E gc W G p b') X (l := []) (fun q hq => nomatch hq)) f3.r17.2 f3.r18.2 (t := cr7) (fuel := 5) (pc := 165) (or := []) (by kernel_rfl)
+  obtain ⟨A4, K4, f4, sm4, ft4, m4, r4, g4, -⟩ := seg_G (E := E) (gc := gc) (z := z) (k' := k) (m' := 1) (sg' := fun i => if i = 300 then s3 301 else s3 i) hF SU (A := A3) hh3.cx.cc
+    (f3.repG (F := F) (Λ := Lb E gc W G p b') X (l := []) (fun q hq => nomatch hq)) f3.r17.2 f3.r18.2 (t := t7) (fuel := 5) (pc := pd + 5) (or := []) C.h7
     (by omega) d6 d7 d8 (by rw [d2]; exact acc_holds hh3 o kb_in) (fun i hi => ⟨_, d9 i hi, by show ((rv _ A3).x _).1 = _; rw [rv_slot X]; exact (if_neg (by omega)).symm⟩) ⟨[.x 401], d3, by
       show [((rv _ A3).x (100 + 301)).1] = _; rw [rv_slot X]; rfl⟩
   rw [d1] at r4
   have fs4 : A4.sb.fs = A.sb.fs := by rw [sm4.sb, fs3]
   rw [fs3] at m4
   -- the count back
-  obtain ⟨A5, f5, m5, sm5, r5⟩ := cntG_pop (E := E) (P := P) (gc := gc) (a := 170) hF ft4 (by rw [fs4]; exact cc) rfl f4 (g4 4 _ e0).1 (g4 5 _ e1).1 (g4 5 _ e1).2
+  obtain ⟨A5, f5, m5, sm5, r5⟩ := cntG_pop (E := E) (P := P) (gc := gc) (a := pd + 10) hF ft4 (by rw [fs4]; exact cc) C.i10 f4 (g4 4 _ e0).1 (g4 5 _ e1).1 (g4 5 _ e1).2
   rw [fs4] at m5
   have fs5 : A5.sb.fs = A.sb.fs := by rw [sm5.sb, fs4]
   -- the value
-  obtain ⟨i1, i2, i3, i4, i5, ⟨i6, i7, i8⟩, i9⟩ := cr8_
+  obtain ⟨i1, i2, i3, i4, i5, ⟨i6, i7, i8⟩, i9⟩ := C.e8
   obtain ⟨A6, K6, f6, sm6, ft6, m6, r6, g6, -⟩ := seg_G (E := E) (gc := gc) (z := z) (k' := 0) (m' := 0) (sg' := sg) hF nosum (A := A5) (by rw [fs5]; exact cc)
-    (((f5.mono (Nat.zero_le 3)).repG (F := coRunF) (Λ := Lp _) Lp.slot (l := []) (fun q hq => nomatch hq))) f5.r17.2 f5.r18.2 (t := cr8) (fuel := 200) (pc := 171) (or := []) (by kernel_rfl)
+    (((f5.mono (Nat.zero_le k)).repG (F := F) (Λ := Lp _) Lp.slot (l := []) (fun q hq => nomatch hq))) f5.r17.2 f5.r18.2 (t := t8) (fuel := 200) (pc := pd + 11) (or := []) C.h8
     (by omega) i6 i7 i8 (by rw [i2]; exact fun _ h => nomatch h) (fun i hi => absurd hi (Nat.not_lt_zero _)) ⟨[], i3, rfl⟩
   rw [i1] at r6
   rw [fs5] at m6
@@ -407,13 +428,13 @@ theorem run_e (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = so
   · have e1 : A6.sb = A.sb := sq.sb
     have e2 : A6.w = A.w := sq.w
     rw [← e1, ← e2]
-    exact .clearH hF (by rw [h.st]; exact fits8 hF hz (Nat.zero_le _)) rfl hfs (by omega) (r2 _ (r3 _ (r4 _ (r5 _ (r6 _ (.ret hF (by rw [f6.st]; exact ft6) rfl (by rw [sq.hd, sq.hd0]; show A.hd - 1 = A.hd0; omega))))))) rfl
+    exact .clearH hF (by rw [h.st]; exact ft0) C.i0 hfs (by omega) (r2 _ (r3 _ (r4 _ (r5 _ (r6 _ (.ret hF (by rw [f6.st]; exact ft6) C.ie (by rw [sq.hd, sq.hd0]; show A.hd - 1 = A.hd0; omega))))))) rfl
   · show ((rv _ A5).x (100 + 300)).1 = _
     rw [rv_slot Lp.slot]
     exact t3'
   · refine (m6 y y1).trans (Eq.trans (by rw [i4]; rfl) ((m5 y y1).trans ((m4 y y1).trans (Eq.trans ?_ (m23 y y1)))))
     rw [d4]
     exact (hh3.touchV o y3).trans (hh3.touchC kb_in y2)
-end
+theorem coExit : ExitF coRunF 160 295 3 2 cr6 cr7 cr8 := ⟨rfl, by decide, rfl, rfl, rfl, rfl, rfl, by kernel_rfl, cr6_, by kernel_rfl, cr7_, by kernel_rfl, cr8_⟩
 end
 end Mvmproof.Co.Catch

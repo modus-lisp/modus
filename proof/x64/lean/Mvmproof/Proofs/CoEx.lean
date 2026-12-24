@@ -347,7 +347,7 @@ theorem bits {gc : Bool} {a : UInt64} (h : (S gc).Hp a) (kind : Bool) (j : Bool)
 
 /-- **The invariant holds.** -/
 theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
-  refine ⟨?_, ⟨by show 0x41000000 ≤ va0.toNat; decide, by show vl0.toNat + 4096 ≤ 0x50000000; decide, by decide +kernel, fun _ a h => bits h⟩⟩
+  refine ⟨?_, ⟨by show 0x41000000 ≤ va0.toNat; decide, by decide, by show vl0.toNat + 4096 ≤ 0x50000000; decide, by decide +kernel, fun _ a h => bits h⟩⟩
   intro k i κ
   have g : ∀ {a n v}, good a n v = true → Wd (Y.env i κ) ((S gc).W k) (Y.fs k) M0 a n v := good_ok
   have car : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a - 1) 8 v = true → Car (Y.env i κ) ((S gc).W k) (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2⟩

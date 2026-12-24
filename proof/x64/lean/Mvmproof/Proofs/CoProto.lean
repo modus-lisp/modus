@@ -36,10 +36,11 @@ def Sys.W (j : ι) (y : UInt64) : Prop := (S.V y ∨ ∃ k, CcW (S.Y.fs k) y) �
 def Sys.sb (j : ι) : Bases := ⟨S.Y.fs j, S.gs⟩
 /-- New objects' bytes. -/
 def Sys.Hp (y : UInt64) : Prop := S.h0 ≤ y.toNat ∧ y.toNat < S.h1
-/-- The allocation pointer `va` is among the new objects' bytes, and the limit `vl` leaves room for what a passed check allows (modus leaves a megabyte), there and
+/-- The allocation pointer `va` is among the new objects' bytes, a multiple of 16, and the limit `vl` leaves room for what a passed check allows (modus leaves a megabyte), there and
 in region 0; and the collector's tables have a bit for each of them. -/
 structure Sys.Room (M : Nat → UInt8) (va vl : UInt64) : Prop where
   lo : S.h0 ≤ va.toNat
+  al : va.toNat % 16 = 0
   hi : vl.toNat + 4096 ≤ S.h1
   reg : vl.toNat + 4096 ≤ (readZ M 268435520 8).toNat + (readZ M 268435536 8).toNat
   bit : S.gc = true → ∀ a : UInt64, S.Hp a → ∀ kind j κ, BitIn (S.Y.env j κ).G kind M a
@@ -89,7 +90,7 @@ theorem Sys.All.keep (h : S.All M va vl) (hS : S.Ok) (j : ι) (hM : ∀ y : UInt
     readZ_congr fun i hi => by
       obtain ⟨h0, h1, h2⟩ := w.1 i hi
       exact hM _ (Lay.env_O.mp h0) (fun k hk => (hS.pass k j _ (.inr hk)).elim h2 h1) (fun k hk => (hS.pass k j _ (.inl hk)).elim h2 h1)
-  refine ⟨h.2.lo, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g a ha kind i κ => (h.2.bit g a ha kind i κ).congr fun b hb => ?_⟩
+  refine ⟨h.2.lo, h.2.al, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g a ha kind i κ => (h.2.bit g a ha kind i κ).congr fun b hb => ?_⟩
   rw [← readZ_8, ← readZ_8]
   refine readZ_congr fun i hi => ?_
   obtain ⟨h0, h1, h2⟩ := hS.cfg b hb i hi

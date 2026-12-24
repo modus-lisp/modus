@@ -15,9 +15,10 @@ def kb : UInt64 := 185675312
 
 def fp0 := seg_lit% Sy.run [] (sumOf [(gvRefFill, refVS)]) framePushF 200 0 (Sy.enter framePushF 1) [false, true]
 def fp1 := seg_lit% Sy.run [] (sumOf [(gvSetC, setCVS)]) framePushF 200 66 (syAt framePushF [(16, .x 16)] 2) [false, true]
-/-- The conditions of an inline access and of the call after it. -/
-def accC : List C := [.rd (.k 268438968) 4, .jc .beq true (.ld (.mem 0) (.k 268438968) 4) (.k 0) false, .rd (.add (.x 51) (.k 268438576)) 8,
-  .jc .bne true (.ld (.mem 0) (.add (.x 51) (.k 268438576)) 8) (.k 0) true, .eq (.k kb) (.x 29), .inv 0 (.mem 0) (.k 0), .inv 1 (.mem 0) (.k 0), .inv 2 (.mem 0) (.k 0), .inv 8 (.mem 0) (.k 0)]
+/-- The conditions of an inline access of the special `k` and of the call after it. -/
+def accK (k : UInt64) : List C := [.rd (.k 268438968) 4, .jc .beq true (.ld (.mem 0) (.k 268438968) 4) (.k 0) false, .rd (.add (.x 51) (.k 268438576)) 8,
+  .jc .bne true (.ld (.mem 0) (.add (.x 51) (.k 268438576)) 8) (.k 0) true, .eq (.k k) (.x 29), .inv 0 (.mem 0) (.k 0), .inv 1 (.mem 0) (.k 0), .inv 2 (.mem 0) (.k 0), .inv 8 (.mem 0) (.k 0)]
+def accC : List C := accK kb
 /-- `(%hc-barrier-pop l)`. -/
 def popS : Summ := { n := 1, res := .k nilWord, m := .wr (.wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2) (.shr (.x 37) 1) (.x 0) 8, cs := accC, need := 2008 }
 theorem fp0_ : fp0.1 = 64 ∧ fp0.2.2.1 = accC ∧ fp0.2.2.2 = 1708 ∧ fp0.2.1.st = [] ∧ fp0.2.1.m = .wr (.mem 0) (.shr (.x 33) 1) (.x 38) 2 := ⟨rfl, rfl, rfl, rfl, rfl⟩
@@ -74,13 +75,13 @@ theorem fns1 (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = som
   have D := dynbV_ok (cacheSlot_ok e1 e2) L (f1 (by simp [Co.all]))
   exact ⟨one (refV_ok D (f1 (by simp [Co.all]))), one (setCV_ok (setV_ok D (f1 (by simp [Co.all]))) (f1 (by simp [Co.all])))⟩
 
-theorem acc_holds (h : Hb E gc W G p c h0 h1 ks A.sb.fs A.s.mem va vl) (o : Solo ks kb ix) {x : Nat → UInt64} (kk : kb ∈ keys) :
-    ∀ q ∈ accC, q.holds (Λv (Lb E gc W G p (c.lk ks kb sg ix (c.vl A.s.mem ix))) A.sb x A.s.mem) E gc A.sb.fs := by
+theorem acc_holds (h : Hb E gc W G p c h0 h1 ks A.sb.fs A.s.mem va vl) (o : Solo ks k ix) {x : Nat → UInt64} (kk : k ∈ keys) :
+    ∀ q ∈ accK k, q.holds (Λv (Lb E gc W G p (c.lk ks k sg ix (c.vl A.s.mem ix))) A.sb x A.s.mem) E gc A.sb.fs := by
   obtain ⟨a1, a2, a3, a4⟩ := h.acc (sg := sg) kk o
   obtain ⟨g1, g2, g3⟩ := h.cx.g.armed
-  have m0 : ((Λv (Lb E gc W G p (c.lk ks kb sg ix (c.vl A.s.mem ix))) A.sb x A.s.mem).m 0).2 = A.s.mem := rfl
-  have e51 : ((Λv (Lb E gc W G p (c.lk ks kb sg ix (c.vl A.s.mem ix))) A.sb x A.s.mem).x 51) = (A.sb.fs, fun _ => 0) := rfl
-  simp only [accC, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, T.mm, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, e51, m0]
+  have m0 : ((Λv (Lb E gc W G p (c.lk ks k sg ix (c.vl A.s.mem ix))) A.sb x A.s.mem).m 0).2 = A.s.mem := rfl
+  have e51 : ((Λv (Lb E gc W G p (c.lk ks k sg ix (c.vl A.s.mem ix))) A.sb x A.s.mem).x 51) = (A.sb.fs, fun _ => 0) := rfl
+  simp only [accK, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, T.mm, ccOf, ccV, Option.map_some, Option.some.injEq, ite_true, e51, m0]
   exact ⟨g1, g2, h.cx.co.self.rd, by rw [h.cx.co.self.eq]; exact ne0 (by have := h.cx.co.lo; omega), rfl, a1, a2, a3, a4⟩
 
 theorem kb_in : kb ∈ keys := by decide +kernel
@@ -147,7 +148,7 @@ theorem push_ok (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = 
     (na : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1) :
     (∃ s' K', Runs E P gc framePush 0 z A K (.stop .collect s' K' A.w)) ∨
     va.toNat < vl.toNat ∧ ∃ s1 K1, Runs E P gc framePush 0 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 ≠ 195932341) ∧ (K1 17 = false ∧ s1.reg 17 = va + 16) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧
-      (K1 19 = false ∧ s1.reg 19 = nilWord) ∧ Hb E gc W G p c h0 h1 ks A.sb.fs s1.mem (va + 16) vl ∧ ∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zh c h0 h1 y → s1.mem y.toNat = A.s.mem y.toNat := by
+      (K1 19 = false ∧ s1.reg 19 = nilWord) ∧ Hb E gc W G p c h0 h1 ks A.sb.fs s1.mem (va + 16) vl ∧ ∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb keys c y → ¬ Rg va.toNat 16 y → s1.mem y.toNat = A.s.mem y.toNat := by
   have hF : P.fn framePush = some framePushF := hc (framePush, framePushF) (by simp [Catch.all])
   let b := c.lk ks kb (fun _ => 0) ix (c.vl A.s.mem ix)
   obtain ⟨q1, q2, q3, q4, q5⟩ := fp0_
@@ -170,7 +171,8 @@ theorem push_ok (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = 
   rcases cons_run (d := 16) (a := 4) (b := 16) (pc := 64) (A := A1) (K := K1) (by rw [fs1]; exact h.cx.g.w) (by rw [fs1]; exact hB1.rm) hF f1 rfl rfl (by decide) ⟨b17.1, b17.2.trans k17.2⟩ ⟨b18.1, b18.2.trans k18.2⟩ b4.1 b16.1 with
     ⟨s', r⟩ | ⟨lt, A2, K2, st2, sl2, sm2, m2, c16, c17, kp, r2⟩
   · exact .inl ⟨s', _, r1 _ (by rw [← w1]; exact r)⟩
-  obtain ⟨hB2, m2'⟩ := hB1.cons o.1 lt (A1.s.reg 4) (A1.s.reg 16)
+  obtain ⟨hB2, -⟩ := hB1.cons o.1 lt (A1.s.reg 4) (A1.s.reg 16)
+  have m2' := (cons_mem (M := A1.s.mem) (x := A1.s.reg 4) (y := A1.s.reg 16) h.rm.va_).2.2
   rw [← m2] at hB2 m2'
   have fs2 : A2.sb = A.sb := sm2.sb.trans fs1
   have c18 := kp 18 (by decide) (by decide) (by decide) b18.1
@@ -194,10 +196,10 @@ theorem push_ok (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = 
   have w3 : A3.w = A.w := R3.w.trans (sm2.w.trans w1)
   have e16 := R3.r 16 _ rfl; have e17 := R3.r 17 _ rfl; have e18 := R3.r 18 _ rfl
   refine .inr ⟨lt, A3.s, K3, ?_, ⟨e16.1, fun e => un_ne b (X1.symm.trans ((xv (by decide)).symm.trans (e16.2.symm.trans e)))⟩, ⟨e17.1, e17.2.trans ((xv (by decide)).trans ((X2 17 (by decide)).trans c17.2))⟩, ⟨e18.1, e18.2.trans ((xv (by decide)).trans ((X2 18 (by decide)).trans (c18.2.trans (b18.2.trans k18.2))))⟩, R3.r 19 _ rfl,
-    hB2.put o.1 fun y y1 y2 y3 _ => m3' y y1 y2 y3, fun y y1 y2 => ?_⟩
+    hB2.put o.1 fun y y1 y2 y3 _ => m3' y y1 y2 y3, fun y y1 y2 y3 => ?_⟩
   · rw [← sb3, ← w3]
     exact r1 _ (r2 _ (r3 _ (.ret hF f3 rfl (by rw [R3.hd, R3.hd0, sm2.hd, sm2.hd0, R1.hd, R1.hd0]; exact hd))))
-  · obtain ⟨z1, z2, z3⟩ := h.zc o y2
-    exact (m3' y y1 z1 z2).trans ((m2' y z3).trans ((m1 y y1).trans (h.touchC kb_in z1)))
+  · obtain ⟨z1, z2⟩ := h.zb o y2
+    exact (m3' y y1 z1 z2).trans ((m2' y y3).trans ((m1 y y1).trans (h.touchC kb_in z1)))
 end
 end Mvmproof.Co.Catch

@@ -849,13 +849,25 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - After it the handler is disarmed and the list put back, the count of values kept over that; the value is `%co-run`'s.
 
    **`UserOk`, the assumption that is left**: entered with the first value in V0, NIL in V1 to V3 and three handlers over it, the function ends the run, or switches away for good, or
-   returns a value with its bindings undone, each switch away one the contract allows.  It **does not longjmp to `%co-run`'s handler**: the way of an error that the function does not
-   handle (173 to 291: the condition reported by `%contained`, NIL the coroutine's value) is not followed.  Nor is a function given as a symbol or a generic function (the calls of
+   returns a value with its bindings undone, each switch away one the contract allows; or it ends in an error it does not handle, which is item 41.  Not followed: a function given as a symbol or a generic function (the calls of
    `%NATIVE-SYM-RESOLVE` and of the inline caches).  Asked of memory at each entry (`FnAt`): the element has the function, and the closure's words are nobody's to write; so a closure among
    the objects made since the start (`h0` on) is not covered.  The ends at a collection are ends of the run: nothing is said of what comes after one.
 
    The example (`CoRunEx.lean`) has no stand-in left in the coroutine: main, `coroutine-transfer`, `%co-entry`, `progv`, `%co-run` are the image's code, and the user's function is a closure
-   that returns its environment.
+   of a few instructions.
+41. **The way of an error in `%co-run`** (2026-12-24; `CoFault.lean`, `CoErr.lean`, `CoClos.lean`, `CoCont.lean`).  `UserOk` now lets the function end in a longjmp to `%co-run`'s handler
+   (`Throws`), its bindings undone, and `run_ok` holds with that: the error is reported, and the coroutine's value is NIL.  Proved for it:
+   - `catch_run`: what a `handler-case` that catches does, one proof for the two bodies that have it (`CatchF`; `coCatch`, `ctCatch`): the list of handlers put back,
+     `%take-pending-fault` called, `*current-condition*` read, `*catch-active*` set to NIL.  `take_ok`: with no machine fault pending `%take-pending-fault` returns NIL and changes nothing.
+   - `clo_run`: the list `(id condition)` and the closure over it, two conses and an object, 64 bytes in all, with three heap checks; at each the collector may be called, and the run ends there.
+   - `contained_ok`: `%contained` finds the closure's code and environment, calls it under a handler of its own, and returns whether the closure returns or ends in an error itself.
+   - `exitF_run`: the way out of a `handler-case` with a value, again one proof for both (`coExit`, `ctExit`).
+
+   **Assumed besides `UserOk`**: `RepOk`, of the closure's body (function 5146, which reports the error): it ends the run, switches away for good, returns, or longjmps to `%contained`'s handler, its bindings
+   undone.  `TakeOk`, of `%take-pending-fault` when a machine fault *is* pending, which makes a condition of the fault; it is only asked for where a function throws with one pending.  The closure's code address is
+   some word the program knows as 5146's.  New objects do not go to `0xDEAD0000` or `0xDEAD1000`, where the words NIL and T point.  An exit past `%co-run`'s handler is no way out by `UserOk`.
+
+   In the example the user's function ends in an error with 84, the value main sends, and returns its environment with any other; the report is a stand-in that returns NIL.
 
 The image has no instruction left without a spec.
 

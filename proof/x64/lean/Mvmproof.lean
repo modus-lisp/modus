@@ -97,5 +97,9 @@ import Mvmproof.Proofs.CoMidEx
 import Mvmproof.Proofs.CoCons
 import Mvmproof.Proofs.CoFrame
 import Mvmproof.Proofs.CoRunP
+import Mvmproof.Proofs.CoFault
+import Mvmproof.Proofs.CoErr
+import Mvmproof.Proofs.CoClos
+import Mvmproof.Proofs.CoCont
 import Mvmproof.Proofs.CoRun
 import Mvmproof.Proofs.CoRunEx

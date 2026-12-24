@@ -112,6 +112,23 @@ def barrierPopF : Fn := ⟨8, [
     .op (.cmp 5 7), .br .bne 54, .op (.setcdr 6 4), .tls (.setMv 1), .br .br 59, .op (.mov 1 4), .op (.li 0 185675312), .op (.li 2 522),
     .tls (.setNargs 3), .call 300, .op (.mov 16 19), .tls (.setMv 1), .skip true, .ret]⟩
 
+/-- `%FAULT-SELF-BASE` -/
+def selfBase : Nat := 3463
+def selfBaseF : Fn := ⟨8, [
+    .fr (.enter 0), .tls (.getNargs 4), .op (.cmpImm 4 0), .br .beq 14, .op (.cmpImm 4 510), .br .beq 14, .fr (.push 4), .op (.li 0 796322146),
+    .fr (.pop 1), .tls (.setNargs 2), .call 3597, .op (.mov 16 19), .skip true, .ret, .skip false, .op (.li 4 536877152), .op (.shr 4 4 1),
+    .tls (.load 4 4 2), .op (.shl 4 4 1), .fr (.slotSet 0 4), .op (.li 4 536877160), .op (.shr 4 4 1), .tls (.load 4 4 2), .op (.shl 4 4 1),
+    .fr (.slotSet 1 4), .op (.mov 16 4), .op (.testImm 4 1), .br .bne 68, .op (.cmpImm 4 0), .br .bne 32, .fr (.slotRef 16 0), .br .br 64,
+    .fr (.slotRef 16 1), .op (.li 4 4294967296), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 75, .op (.cmp 16 4), .br .blt 46, .fr (.slotRef 16 1),
+    .op (.li 4 8589934592), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 81, .chk .sub 16 16 4, .br .br 47, .fr (.slotRef 16 1), .op (.li 4 131072),
+    .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 86, .chk .mul 16 16 4, .op (.li 4 131072), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 91,
+    .chk .mul 16 16 4, .fr (.push 16), .fr (.slotRef 4 0), .fr (.pop 16), .op (.bor 5 16 4), .op (.testImm 5 1), .br .bne 96, .chk .add 16 16 4,
+    .skip false, .tls (.setMv 1), .skip true, .ret, .op (.mov 0 16), .op (.li 1 0), .tls (.setNargs 2), .call 3003, .br (.bnull 16) 32,
+    .fr (.slotRef 16 0), .br .br 64, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 3002, .br (.bnull 16) 46, .br .br 39, .op (.mov 0 16),
+    .op (.mov 1 4), .tls (.setNargs 2), .call 2976, .br .br 47, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 2974, .br .br 52,
+    .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 2974, .br .br 57, .op (.mov 0 16), .op (.mov 1 4), .tls (.setNargs 2), .call 2972,
+    .br .br 64]⟩
+
 /-- `%PENDING-FAULT-CODE` -/
 def faultCode : Nat := 3464
 def faultCodeF : Fn := ⟨0, [
@@ -191,6 +208,6 @@ def containedF : Fn := ⟨8, [
     .op (.mov 4 19), .skip false, .fr (.slotSet 2 4), .tls (.setMv 1), .fr (.slotRef 16 2), .skip false, .skip false, .skip true, .ret]⟩
 
 /-- All of them. -/
-def all : List (Nat × Fn) := [(dynbLookup, dynbLookupF), (dynbFind, dynbFindF), (unboundP, unboundPF), (framePush, framePushF), (barrierPop, barrierPopF), (faultCode, faultCodeF), (takeFault, takeFaultF), (contained, containedF)]
+def all : List (Nat × Fn) := [(dynbLookup, dynbLookupF), (dynbFind, dynbFindF), (unboundP, unboundPF), (framePush, framePushF), (barrierPop, barrierPopF), (selfBase, selfBaseF), (faultCode, faultCodeF), (takeFault, takeFaultF), (contained, containedF)]
 
 end Mvmproof.Co.Catch

@@ -116,6 +116,7 @@ theorem fresh0 : Entry.Fresh (S gc) true bc κ M0 where
     cw2 := by decide, wf0 := by decide, wf1 := by decide, wf2 := by decide, s1 := by decide, s2 := by decide, s3 := by decide, w1 := fun y h => zw (.inl h), w2 := fun y h => zw (.inr (.inl h))
     w3 := fun k h => zw (.inr (.inr ⟨k, h, rfl⟩)), ky := ky_ }
   lg := w_ (by decide +kernel)
+  nw _ _ hM _ _ _ _ := card_ok (fun y _ => hM y) _ _ _
   st := ⟨by decide +kernel, by decide +kernel, trivial, fun k hk => by have := List.all_eq_true.mp cnt_ k hk; simp only [beq_iff_eq] at this; exact this⟩
   sk := sk_ok
   hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 2767) (by decide +kernel), by decide, by decide, w_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
@@ -163,7 +164,7 @@ theorem enter_ok {M : Nat → UInt8} (h : (S gc).Q true M) : Entry.Fresh (S gc) 
     ⟨⟨k h.cell.at_, h.cell.nn, h.cell.tag, k h.cell.car⟩, k h.val, h.nu⟩
   have f := fresh0 (gc := gc) (κ := κ)
   have v := fv0 (gc := gc) (κ := κ)
-  exact ⟨{ bs := { f.bs with exw := k f.bs.exw, cap := k f.bs.cap }, lg := k f.lg, st := stk_off f.st f.bs (by decide) hz
+  exact ⟨{ bs := { f.bs with exw := k f.bs.exw, cap := k f.bs.cap }, lg := k f.lg, nw := fun _ M' hM _ _ _ _ => card_ok (fun y h0 h1 h2 => (hM y h1 h2).trans (hO y h0 h1 h2)) _ _ _, st := stk_off f.st f.bs (by decide) hz
            sk := fun q hq => by
              obtain ⟨c, v, h⟩ := f.sk q hq
              exact ⟨c, v, h.keepO hO⟩

@@ -85,10 +85,12 @@ structure MidFn (F : Fn) : Prop where
 /-- The keys on the binding stack in the body, the last bound first. -/
 def bound : List UInt64 := unbinds.map (·.key)
 
-/-- A coroutine's binding stack is where it was made, and nobody logs bindings. -/
+/-- A coroutine's binding stack is where it was made, nobody logs bindings, and the collector's tables and the store guard let it write its new objects (a coroutine's window has no semispaces of its own). -/
 structure Bs (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt8) : Prop where
   bs : BsF keys (S.Y.env j κ) (S.W j) (S.gp j) c (S.Y.fs j) M
   lg : Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M 268438880 1 0
+  nw : S.gc = true → ∀ M' : Nat → UInt8, (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → M' y.toNat = M y.toNat) → ∀ a, S.Hp a → ∀ t v,
+    CardIn (S.Y.env j κ).G M' a ∧ Guarded (S.Y.env j κ) M' (S.Y.fs j) (guardLets M' (S.Y.fs j) t v = true)
 
 /-- What a coroutine finds when it starts: its binding stack empty, the specials it binds in the globals table, the cells of `*handler-clusters*` and `*per-computation-specials*`
 in the cache. -/
@@ -134,7 +136,7 @@ theorem Fr.mem {A A' : Act} {K : Nat → Bool} (h : Fr A K k m sg va vl) (e1 : A
   ⟨e1.trans h.st, fun i hi => by rw [e2]; exact h.sl i hi, ⟨h.r17.1, by rw [e3]; exact h.r17.2⟩, ⟨h.r18.1, by rw [e3]; exact h.r18.2⟩, ⟨h.r19.1, by rw [e3]; exact h.r19.2⟩⟩
 
 theorem Bs.keep {j : ι} {c : Bc} {κ : Nat → Ans} {M M' : Nat → UInt8} (h : Bs S j c κ M) (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → M' y.toNat = M y.toNat) : Bs S j c κ M' :=
-  ⟨h.bs.keep hM, h.lg.keep hM⟩
+  ⟨h.bs.keep hM, h.lg.keep hM, fun g M'' h' => h.nw g M'' fun y h1 h2 => (h' y h1 h2).trans (hM y h1 h2)⟩
 
 theorem Bs.cx {j : ι} {c : Bc} {κ : Nat → Ans} {M M0 : Nat → UInt8} {va vl : UInt64} (h : Bs S j c κ M) (md : (S.gp j).md = 2) (R : S.Runs1 j M0 M va vl) :
     Cx keys (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c (S.Y.fs j) M := by

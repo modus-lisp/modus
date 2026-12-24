@@ -21,6 +21,8 @@ At each point:
 After each: the line naming the vector, HLT with interrupts off at the block's last instruction, the
 secrets page and the kernel's memory zero, nothing written after it, and an NMI then changes nothing.
 The instruction after the interrupted one prints `!': one resumed instruction and the case fails.
+And the wipe the image calls once it is done with a key (LISP-WIPE): XMM0-15, the scratch registers
+and the stack below the call filled, then found zero (control: still full when it is not called).
 CONTROL: a gate pointed at an IRETQ must be reported as resumed.
 """
 import concurrent.futures
@@ -187,6 +189,21 @@ def reach(g, point):
     g.gdb.stop()
 
 
+def let_nmi_in(g):
+    """QEMU's inject-nmi goes to the local APIC's LINT1, which nothing here has set up: enable the APIC
+    and make LINT1 an NMI, from code of ours, and put the registers back."""
+    d = g.gdb
+    r = d.regs()
+    d.write(SCRATCH, bytes.fromhex("b80000e0fe" "c780f0000000ff010000" "c7806003000000040000" "ebfe"))
+    d.reg(16, SCRATCH)
+    d.go()
+    time.sleep(0.2)
+    d.stop()
+    assert d.regs()["rip"] == SCRATCH + 25, "the APIC code did not run"
+    d.reg(0, r["rax"])
+    d.reg(16, r["rip"])
+
+
 def setup(g, case):
     """Put the CASE at RIP; everything else is as the snapshot has it."""
     kind, a, b = case
@@ -226,7 +243,7 @@ def run(g, point, case):
         time.sleep(0.05)
         g.qmp.do("inject-nmi")
     t, said = time.time(), b""
-    while time.time() - t < 60 and b"zeroed" not in said and b"!" not in said:
+    while time.time() - t < 60 and b"zeroed\r\n" not in said and b"!" not in said:
         time.sleep(0.02)
         said = g.out()[at:]
     try:
@@ -248,12 +265,51 @@ def run(g, point, case):
             return "the secrets page is not zero"
         if point != "shim" and any(any(g.gdb.read(x, 1024)) for x in (0x100000, 0x1000000, 0x10001000, 0xA0000000)):
             return "RAM is not zero"
+        # how often STOP was entered: the second NMI got there (it is blocked while the first is served)
+        entered = int.from_bytes(g.gdb.read(RES + label("stopping") - START, 8), "little")
+        if entered != (1 if case[0] == "nmi" else 2):
+            return "STOP entered %d times" % entered
         if g.out()[at:] != said:
             return "wrote more: %r" % g.out()[at:]
         return None
     finally:
         if g.gdb.b == b"" and "r" not in locals():
             g.gdb.stop()
+
+
+def wiped(g, call):
+    """Fill XMM0-15, the scratch registers and the stack below RSP, CALL the wipe or not, and look.
+    -> how many of the three are zero."""
+    d, buf = g.gdb, SCRATCH + 0x400
+    g.qmp.hmp("loadvm p")
+    rsp = d.regs()["rsp"] & ~15
+
+    def xmm(op, i):
+        return b"\xf3" + (b"\x44" if i > 7 else b"") + b"\x0f" + op + bytes([4 | (i & 7) << 3, 0x25]) \
+            + (buf + 16 * i).to_bytes(4, "little")
+    regs = {1: b"\x48\x89\x0c\x25", 2: b"\x48\x89\x14\x25", 6: b"\x48\x89\x34\x25", 7: b"\x48\x89\x3c\x25",
+            8: b"\x4c\x89\x04\x25", 9: b"\x4c\x89\x0c\x25", 10: b"\x4c\x89\x14\x25", 11: b"\x4c\x89\x1c\x25"}
+    wipe = RES + label("lisp-wipe") - START
+    code = b"".join(xmm(b"\x6f", i) for i in range(16))
+    code += b"\x48\xb8" + wipe.to_bytes(8, "little") + (b"\xff\xd0" if call else b"\x90\x90")
+    code += b"".join(xmm(b"\x7f", i) for i in range(16))
+    code += b"".join(op + (buf + 0x100 + 8 * k).to_bytes(4, "little") for k, op in enumerate(regs.values()))
+    d.write(buf, b"\xa5" * 0x140)
+    d.write(rsp - 1024, b"\xa5" * 1016)
+    d.write(SCRATCH, code + TELL)
+    for n in (2, 3, 4, 5, 8, 9, 10, 11):            # gdb's rcx rdx rsi rdi r8-r11
+        d.reg(n, 0xA5A5A5A5A5A5A5A5)
+    d.reg(7, rsp)
+    d.reg(16, SCRATCH)
+    at, t = len(g.out()), time.time()
+    d.go()
+    while b"!" not in g.out()[at:] and time.time() - t < 20:
+        time.sleep(0.02)
+    d.stop()
+    # the wipe's own two calls leave their return addresses, code addresses, at RSP-8 and RSP-16
+    left = struct.unpack("<Q", d.read(rsp - 16, 8))[0]
+    assert not call or RES <= left < RES + 4096, hex(left)
+    return sum(not any(x) for x in (d.read(buf, 256), d.read(buf + 0x100, 64), d.read(rsp - 1024, 1008)))
 
 
 # ---- the guests' archive: an endless target, and one that ends at once
@@ -278,7 +334,13 @@ def job(k):
     out = []
     try:
         reach(g, point)
+        let_nmi_in(g)
         g.qmp.hmp("savevm p")
+        if point == "load":
+            for call, want in ((True, 3), (False, 0)):
+                n = wiped(g, call)
+                if n != want:
+                    out.append((point, ("wipe", call), "%d of 3 zero" % n))
         for v in (6, VC):
             r = run(g, point, ("control", v, 0))
             if r != "RESUMED":
@@ -306,6 +368,6 @@ for p, n in done.items():
 for f in fails[:40]:
     print("FAIL ", f)
 os.unlink(TAR)
-print("controls: %d gates pointed at an IRETQ, seen to resume" % (2 * len(work)) if not fails else "", "(%d s)" % (time.time() - T0))
+print("controls: %d gates pointed at an IRETQ, seen to resume; the wipe wipes" % (2 * len(work)) if not fails else "", "(%d s)" % (time.time() - T0))
 print("FAIL" if fails else "PASS")
 sys.exit(1 if fails else 0)

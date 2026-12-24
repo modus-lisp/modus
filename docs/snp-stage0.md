@@ -20,6 +20,8 @@ sh test/snp/stage0-snp.sh [DIR]                 # on an SNP host: report from th
 1. **Reset vector → long mode.** 16-bit `start16` at `#xFFFFFF40` loads a GDT and enters 32-bit
    protected mode.  In 32-bit code it reads `SEV_STATUS` (MSR `C001_0131`); a CPU that faults on
    that read is caught by a #GP handler that answers 0 (KVM without SEV does fault; TCG reads 0).
+   A 0, read or faulted, is believed only if the CPUID page below is empty: under SNP the hypervisor
+   can inject that #GP, but the PSP has put a count there.
    Only two values are accepted: 0 (no SEV) or SEV|SEV-ES|SNP (7).  Anything else halts.
 2. **The C-bit** (SNP only) comes from the **CPUID page** (entry for leaf `8000_001F`, EBX[5:0],
    which the PSP checked against the real CPU at launch), never from the CPUID instruction (a
@@ -180,6 +182,7 @@ Sizes: ROM 65 536 bytes, of which code + tables are `#x0000..#x117C` (~4.5 KB) p
 | 96 MB + 1 | `HALT: blob larger than 96 MB -- code 03` |
 | exactly 96 MB (96 bounce chunks) | runs; same ROM with a short blob or the last byte changed halts 04 |
 | #GP on the SEV_STATUS read (KVM) | handled, runs |
+| SEV_STATUS 0, or that #GP, with a count in the CPUID page | stops, silent (the same ROM with the count elsewhere runs) |
 | other fw_cfg files with neighbouring names | runs |
 | **simulated SNP** (test build): SEV_STATUS 7, a CPUID page entry with C-bit 51, the hypervisor side of the GHCB MSR protocol and IOIO, and PVALIDATE, simulated inside the ROM | runs; 512 pages made shared; 1 PSC-private + 1 PVALIDATE per blob page (`#x6000` for 96 MB); every serial byte through a GHCB page whose valid bitmap and version are checked; halts end in TERMINATE with the code |
 
@@ -271,66 +274,39 @@ for it (`/mnt/data-fast/claude/qemu-snp`).  What it took (it had SEV and SEV-ES 
   `-machine q35,confidential-guest-support=sev0 -object sev-snp-guest,id=sev0,cbitpos=51,reduced-phys-bits=1 -cpu EPYC-Milan -smp 1 -m 512 -bios stage0.rom -fw_cfg name=opt/modus/blob,file=BLOB -nodefaults -serial stdio`.
 - **Tools**: sev-snp-measure for the verifier; snpguest (or our verifier) to read the report.
 
-## The builder under stage 0 (2026-12-16)
+## The builder under stage 0
 
-`bash scripts/stage0-attested-build.sh WORKDIR` runs the whole attested round on this host's
-SNP, with stage 0 in place of OVMF:
-
-1. the inputs archive (`scripts/make-builder-input.py`; SCRIPT / OUTPUT / ENV as the script's
-   header says);
-2. the builder image (`mvm/build-uefi-builder.lisp`, or `BUILDER=` an existing one);
-3. the blob (`scripts/snp-stage0-builder.sh BUILDER.efi INPUTS.tar OUT.blob`) and the ROM for it
-   (`snp-stage0.sh`);
-4. the prediction: `sev-snp-measure --mode snp --vcpus 1 --vcpu-type EPYC-Milan --ovmf ROM`,
-   which must equal `snp-stage0-measure.py`'s;
-5. the launch (`-bios stage0.rom -fw_cfg name=opt/modus/blob,...`, a virtio-net NIC, the guest's
-   port forwarded to an ephemeral port on 127.0.0.1), until the guest says `AB-SERVING`;
-6. it fetches the manifest, the report and the outputs, stops QEMU (by PID), and checks: the
-   manifest's inputs are the archive's; every output is the manifest's hash; every output is
-   SBCL's build of the same tree, byte for byte; the report chains to AMD's ARK, its signature is
-   good, MEASUREMENT is the prediction and REPORT_DATA is SHA-512(manifest).  `PASS`, exit 0.
-
-**The builder image, unchanged.**  The blob is
+`scripts/make-attested-builder.sh DIR` makes the builder, its blob, the ROM for it and the predicted
+measurement; `scripts/stage0-attested-build.sh WORKDIR` runs one target's round in an SNP guest and
+checks it (docs/attested-release.md, "The LTS builder under stage 0", has the whole chain).  The
+blob is
 
 | offset | what |
 |---|---|
-| 0 | the entry shim (`scripts/snp-stage0-builder.lisp`, ~22 KB, padded to 64 KB) |
+| 0 | the entry shim (`scripts/snp-stage0-builder.lisp`, ~24 KB, padded to 64 KB) |
 | `#x10000` | the kernel: the bytes `builder.efi`'s UEFI stub would copy to `#x100000`, taken out of the PE file (`snp-stage0-blob.py kernel` finds the stub's copy loop and reads its source offset and length) |
-| after it | the inputs archive |
 
-so stage 0's hash of the blob, and so the launch measurement, covers stage 0, the shim, the
-builder and the inputs.  No UEFI service runs; nothing outside the measured blob is executed.
-The builder's own code does not know it was not started by its UEFI stub: the shim leaves the
-machine exactly as the stub leaves it after ExitBootServices, at the addresses the builder's
-build recorded (`OUT.layout` beside the image, written by `build-uefi-builder.lisp`):
+so stage 0's hash of the blob, and so the launch measurement, covers stage 0, the shim and the
+builder.  The PE file is only a container: UEFI cannot start this kernel, which uses what the shim
+leaves, at the addresses the builder's build recorded (`OUT.layout` beside the image):
 
-- every RAM page of the builder's layout (2.5 GB, below `#xA0000000`) made private, PVALIDATEd and zeroed,
+- every RAM page below the results region (`#xA8000000`) made private, PVALIDATEd and zeroed,
   except stage 0's work area, CPUID and secrets pages and the blob itself (already validated);
-- page tables at `#x10000` with the C-bit on everything but the builder's shared region
-  (`#xC000000`, 2 MB), which goes shared by GHCB page-state change; stage 0's shared region
-  goes back to private;
-- the builder's own GHCB registered, its #VC handler (`assemble-vc-handler`,
-  `boot/snp-x64.lisp`) in an IDT, SSE on, a GDT with the stub's selectors;
-- the SNP status block, a copy of the secrets page, and a UEFI-shaped memory map (two free
-  ranges) where the stub's would be, and the loader record the image reads its inputs' size from;
-- PCI: the virtio NIC's BARs assigned (memory from `#xC0000000`, I/O from `#xC000`), which OVMF
-  did before;
-- then the kernel moved to `#x100000`, the inputs to their slot, the stub's registers, a jump.
+- page tables at `#x10000` with the C-bit on everything but two shared regions: 2 MB at `#xC000000`
+  (fw_cfg's bounce buffer, the PSP's request and response pages, the GHCB) and the results region,
+  112 MB at `#xA8000000`, the end of RAM.  Both go shared by GHCB page-state change; stage 0's shared
+  region goes back to private;
+- the **resident block**, one page at `#x19000`: the routine all 256 IDT gates lead to, which stops
+  the guest for good, and the explicit GHCB port I/O (docs/attested-release.md, "Exceptions").  The
+  kernel installs no IDT and no handler of its own;
+- a GDT with a TSS (the stop routine's own stack, IST1), the builder's GHCB registered, SSE on;
+- the status words, copies of the secrets page and of the CPUID page, and a memory map (two free
+  ranges) in the UEFI stub's shape;
+- then the kernel moved to `#x100000`, the stub's registers, a jump.
 
-Devices are reached as before: serial and PCI config through the #VC handler and the GHCB, the
-NIC's DMA through the shared region, the report through SNP_GUEST_REQUEST with the secrets
-page's VMPCK0.
-
-**Measured (EPYC 7C13, QEMU 11.1.3, 1 vCPU, 1 GB), tree `ccae15ef`:** the builder
-(`0069893010b8c79c…`, 44.8 MB) and the inputs (17.3 MB, `f8d5b690…`) in a 62.1 MB blob;
-launch to `AB-SERVING` in 195 s; `modus-linux-x64` 44,852,568 bytes, SHA-256
-`59509299a0f03dcc401c5e61dd40e6333b06c98939ad0fa37816c49e22c5fc7e`, identical to SBCL's build;
-MEASUREMENT `ffc10551…6700237` = the prediction; REPORT_DATA = SHA-512(manifest); VCEK <- ASK
-<- ARK-Milan, signature good; policy `0x30000` (debug off), VMPL 0.
-The same builder, `SCRIPT=mvm/build-win64-cli.lisp OUTPUT=modus.exe`: serving in 200 s,
-`modus.exe` 54,949,888 bytes, `5aa8a5ab286c8cb0e535789d6603d2320530fbe8921480d96a0ed2add0d2e831`,
-SBCL's bytes; MEASUREMENT `f175f0fe…b39111` = the prediction (another inputs archive, so another
-blob and another measurement); same verdict.
+No device is programmed.  The first round (2026-12-16, tree `ccae15ef`, `modus-linux-x64`
+`59509299...` = SBCL's bytes) still emulated port I/O in a #VC handler and served its results over
+HTTP; both are gone.
 
 **One defect the round found, in the builder, not here.**  Building the x64 CLI, the builder's
 copy of the 40 MB of native code (`extract-native-bytes`, mvm/cross.lisp) ran out of heap: the
@@ -361,8 +337,8 @@ builder's layout file (`:RAM-END`), so script and image cannot disagree.
 **A failed build is never signed as `ok`.**  The old builder signed `result ok` over
 linux-arm64's missing output: LOAD reported the error and went on.  The build script now runs
 as `modus --script` runs one (the first error ends it), a missing output makes the result
-`failed`, and a translator error ends the build.  `test/run-ab-fail-closed.sh BUILDER.efi DIR`
-checks it on a plain machine.
+`failed`, and a translator error ends the build.  `test/snp/builder-plain-test.py BUILDER_DIR DIR`
+checks it on a plain machine, with the refusals and the results region.
 
 **Which chip signs (two-socket hosts).**  Not the one the guest runs on.  Linux sends every SEV
 command to one master PSP.  Measured 2026-12-16 on a two-socket EPYC 7C13: guests pinned to CPU 0,
@@ -377,6 +353,4 @@ release's builder is reproduced only from that commit's image source, untouched;
 own files (build scripts, `lib/*-host-compat.lisp`) may be newer.
 
 This is the only route now.  The OVMF/UKI route (`attested-build-local.sh`, VPSBG) was removed
-after a0e9422f (docs/attested-release.md, "The OVMF route, retired"); `builder.efi` stays a build
-product, the container `snp-stage0-blob.py` takes the kernel from.  `test/run-ab-lossy-fetch.sh`
-runs the builder's HTTP server through a lossy path under stage 0 on a plain machine.
+after a0e9422f (docs/attested-release.md, "The OVMF route, retired").

@@ -101,7 +101,7 @@ To do:
   - [ ] the web build
 - [ ] the recipe file, and one entry point that runs it
 - [ ] the SNP guest: the builder booting under SEV-SNP with the memory a build needs (done:
-      2.5 GB, from stage 0), the fetch / check / build / hash loop, the Merkle root in
+      2.7 GB, from stage 0), the fetch / check / build / hash loop, the Merkle root in
       `REPORT_DATA`
 - [ ] a verifier: report chain, `MEASUREMENT` against the DDC'd LTS image, `HOST_DATA`
       against the audited tarball, `REPORT_DATA` against the published outputs
@@ -126,12 +126,15 @@ builds; writes the manifest (it names `H`, the target, the script, the environme
 hash); asks the PSP the second and last time, over SHA-512(manifest); then erases every copy of
 VMPCK0..3 (the secrets page, the vector each request is built with, AES-GCM's key schedule) and
 scans all of RAM for them, the scan before the erase being its own positive control (it must find
-the secrets page).  Only if none is left does a NIC come up, and the server answers GET of its
-results and nothing else.  A refusal or any error halts for good.  There is no REPL and nothing
-reads the serial port: through 20261222 the builders dropped into the CL REPL on COM1 after the
-round, and the host, which owns COM1, could ask for a report with any REPORT_DATA under the
-builder's measurement.  `test/snp/builder-hole-test.py` types that attack at COM1 for the guest's
-whole life and probes the server.
+the secrets page).  Only if none is left do its results go out: the manifest, the report, its
+status, the log and the outputs, copied to a region it shares with the host, a done marker last;
+then it halts for good.  The host reads them out of the guest's memory (`scripts/ab-results.py`,
+QEMU's `pmemsave`; the layout is at the head of lib/bare-build-host.lisp) and checks every hash.
+There is no NIC driver, no TCP and no HTTP server in the image.  A refusal or any error halts for
+good.  There is no REPL and nothing reads the serial port: through 20261222 the builders dropped
+into the CL REPL on COM1 after the round, and the host, which owns COM1, could ask for a report with
+any REPORT_DATA under the builder's measurement.  `test/snp/builder-hole-test.py` types that attack
+at COM1 for the guest's whole life.
 
 The verifier: `test/snp/verify-builder-report.lisp` (cl-sev-snp: chain, signature, validity,
 chip_id/TCB against the VCEK, debug off, VMPL 0; plus MEASUREMENT == the builder's, HOST_DATA ==
@@ -147,16 +150,101 @@ extensions), no migration agent, and a measurement that is not revoked.
 `test/snp/release-verify-test.sh` holds it to that with altered releases.  A new release adds its
 `release` line (and a new builder its `builder` line) before it is published.
 
-**Known gap: injected #VC exceptions (found in review 2026-12-24; not demonstrated against us).**
-Our guests run with SEV_FEATURES = SNPActive only, so the hypervisor may inject any exception,
-#VC included, at any instruction (the WeSee attack, IEEE S&P 2024).  `ASSEMBLE-VC-HANDLER`
-(boot/snp-x64.lisp) acts on the exit code it is given without checking that the interrupted
-instruction could have caused it.  A host that can also single-step the guest could plausibly
-disturb the HOST_DATA check or learn a VMPCK while it is in use, and so obtain a report the builder
-did not mean to make.  It applies to every builder up to and including 20261223b's.  The processor's
-own answer, Restricted or Alternate Injection, is not offered by the KVM we run (6.14 offers only
-DebugSwap), so the handler has to do it.  Until then a report is good against anyone but a host
-prepared to mount that attack; reproducing the bytes with SBCL does not depend on it.
+### Exceptions: what the hypervisor can inject, and what comes of it (2026-12-24)
+
+Our guests run with SEV_FEATURES = SNPActive only, and the KVM we run (6.14) offers neither
+Restricted nor Alternate Injection.  So the hypervisor can deliver any exception or interrupt, #VC
+with any exit code included, at any instruction (WeSee, IEEE S&P 2024; Heckler, USENIX Security
+2024).  Through 20261223b the builder's #VC handler emulated whatever exit code it was given and
+resumed past the interrupted instruction, and the other fault vectors recovered into the innermost
+HANDLER-CASE.  A host that can also single-step the guest could plausibly have used that to pass the
+HOST_DATA check or to read a VMPCK out of a register, and so to get a report the builder did not
+mean to make.  Found in review; not demonstrated against us.  Those builders keep the gap.
+
+**The rule now: nothing is handled.**  From the entry shim's first page tables on, all 256 vectors
+lead to one routine (`STOP`, scripts/snp-stage0-builder.lisp's resident block) on a stack of its
+own.  It zeroes the secrets page, the registers (general and XMM) and all of RAM, says which vector
+on COM1, asks the hypervisor to terminate the guest, and executes HLT with interrupts off for good.
+It looks at neither the exit code nor the interrupted instruction: neither can be trusted, and
+nothing needs them.  An exception inside STOP goes straight to the terminate request.  Before the
+shim's IDT, stage 0's own stops the same way for the 32 exceptions; any other vector is past that
+table's end, a #GP, and stops too.
+
+**So the builder must cause no #VC**, and does not:
+
+| what | how |
+|---|---|
+| serial, fw_cfg | an explicit GHCB IOIO request (`IO-INFO`); no IN or OUT is executed |
+| PCI config, NIC, PIC, PIT, PS/2 | gone |
+| CPUID | a look in the CPUID page the PSP checked at launch (`%CPUID-WORD`); never the instruction |
+| RDTSC | KVM does not intercept it; a host that does ends the guest.  The rate is a nominal 2.0 GHz |
+| MSRs | only the GHCB MSR and stage 0's reads, which are not intercepted for an SNP guest |
+| HLT | an automatic exit, not a #VC |
+
+No instruction is emulated, so there is no list of known addresses to get wrong.
+
+**The build has no fault recovery either.**  Other bare images turn a #UD, #GP or #PF into a
+HANDLER-CASE exit.  We expected the build to need that and measured that it does not: the whole
+linux-x64 round ran under SNP, where the first exception of any kind would have ended it, and see
+"What was tested" for the other targets.  It matters: an injected #PF in a build with recovery on
+runs an error branch, and the report would be over whatever came of that.  A build that does take a
+CPU fault now ends its guest; Lisp's own errors (a type check, heap exhaustion) are signalled, not
+faulted, and are handled as before.
+
+**Stage 0 had a hole of the same family.**  It reads SEV_STATUS and takes a #GP on that read as "no
+SEV" (a CPU without the MSR faults).  Under SNP a host could inject that #GP: stage 0 would then
+build page tables without the C-bit, and every page from there on, code included, would be one the
+host may replace, under the right launch measurement.  Argued, not demonstrated.  Now "no SEV" is
+believed only where the CPUID page is empty: the PSP fills it in for an SNP guest, and with paging
+off an SNP guest's reads are private.  This too is in every earlier builder.
+
+**Key material.**  The request is built with one copy of VMPCK0, wiped with AES-GCM's key schedule as
+soon as the exchange is over; then XMM0-15, the scratch registers and the stack below the call are
+zeroed (`LISP-WIPE`), and again after the erase, with the scan's own key fingerprints.
+
+**The HOST_DATA check** does not rest on one comparison: the archive is hashed and compared twice,
+each time as the OR of all byte differences; the address the archive is mounted from is off by any
+difference; and it is hashed and compared a third time before the report over the manifest.
+
+What a hostile host can still do:
+
+- **Stop, stall or starve the guest**, at any point, by any injected vector among other ways.  It
+  gets no report, or no results.
+- **Hand over nothing or garbage**: fw_cfg, the clock, GHCB answers.  A wrong archive is refused, a
+  wrong target is recorded, a failed PSP request gives no report.
+- **Change the results after the guest wrote them.**  They are in its memory.  The report over the
+  manifest, and the manifest's hashes, are what a verifier checks.
+- **Watch.**  Page-level access patterns, cache timing and the ciphertext of guest memory are
+  visible to it, more so with single-stepping.  The AES that uses VMPCK0 (crypto/aes.lisp) is table
+  driven, so its table lookups depend on the key.  **This is open**: a host that recovered VMPCK0
+  that way during one of the two requests could make requests of its own.  AES-NI, as stage 0's test
+  payload uses, would close the table lookups but not the ciphertext channel.
+- **Whatever the hardware lets it do**: a bug in the PSP's firmware or the CPU, a physical attack.
+
+What was tested (2026-12-24, EPYC 7C13, QEMU 11.1.3, KVM 6.14), and what was argued:
+
+The builder is commit 508e3f82's, measurement `d2c95fb6899348ca...f30b39`.
+
+- *Under SNP*: linux-x64 of modus 8ca1cbc9 from the published archive, `3ce8ab4e80bdc238...f8fde7`, SBCL's
+  bytes, both verifiers passing; VMPCK0 in RAM once before the erase, 0 times after.  The guest ran
+  to its end, so nothing in it caused a #VC or any other exception.  A changed archive, a wrong or a
+  zero HOST_DATA, an unknown, missing or over-long target, a missing or oversize archive: each
+  refused, keys gone, no results.  Two build scripts of our own that take an exception for real inside
+  a HANDLER-CASE, a #PF and a CPUID (#VC, exit code #x72): each guest said so, its terminate request
+  ended QEMU, and no handler ran (`test/snp/builder-snp-fault-test.py`).  The forging forms typed at COM1: no report but the manifest's.
+- *On a plain KVM machine*, the same blob, `test/snp/builder-stop-test.py`: at four points of its
+  life, INT N for all 256 vectors (two points) or 39 of them (the other two), #VC frames written as the
+  hardware writes them for 12 exit codes, each old emulated one also with the return address at the
+  instruction that would have caused it, real #DE #BP #UD #GP #PF, and an NMI.  682 cases: each
+  stopped, with the secrets page and sampled RAM zero, in HLT with interrupts off, and an NMI after
+  that changed nothing.  Gates pointed at an IRETQ were seen to resume, so the test can fail.  The
+  register and stack wipe, with a control.
+- *On a plain KVM machine*: the archive's other seven targets, each the published bytes, no CPU
+  exception in any.
+- *Argued, not tested*: that a vector the hypervisor injects under SNP ends as the guest's own does (no
+  attack was mounted; the gates and the code are the same); stage 0's #GP, tested on plain machines with a count placed where the PSP
+  would put it; that no instruction we never executed under SNP would cause a #VC (it would stop the
+  guest); that a host cannot learn a key from the pieces a fault leaves in encrypted memory.
 
 **What compiles is the release's compiler (2026-12-23).**  Until fefe5ace, on a modus host
 `mvm-load` did not load `mvm/` or `boot/` (lib/load-mvm.lisp), so the running image's compiler

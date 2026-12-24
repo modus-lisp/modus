@@ -20,7 +20,10 @@ A context switch leaves the stack: `restore-ctx` ends in a `jmp rax` into anothe
 stack, and this one goes on when something, some time, jumps back to a context saved here.  What
 runs between is outside too: its answer is the registers and the memory at that jump back
 (`X.landed`).  `ReachesK` may pass such a jump that way (`away`); a run that did has an `away` in
-its log, and a run without one is the machine's own, step by step.  `weave` (`Proofs/Weave.lean`) puts
+its log, and a run without one is the machine's own, step by step.
+
+The garbage collector is outside in the same way: at a `call` of it `ReachesK` may go on after the call (`gc`), the
+answer saying what the collection did (`X.swept`, `Ans.mv`); the log has a `gc` then.  `weave` (`Proofs/Weave.lean`) puts
 several stacks' runs together into one run of the machine that passes nothing.
 
 The machine's `log` has what the kernel was asked, the last call first: the number, the six
@@ -40,7 +43,9 @@ structure KCall where
   deriving DecidableEq, Repr
 
 /-- An answer from outside.  The kernel's: the result, and the bytes it writes (`wr`).  After a switch away:
-the bytes the others wrote (`oth`), and the registers and the FS and GS bases as the jump back leaves them. -/
+the bytes the others wrote (`oth`), and the registers and the FS and GS bases as the jump back leaves them.  A
+collection's: what it makes of a word it scans (`mv`: the object's new address, or the word as it was), where the
+stack it scans ends (`top`), the bytes it writes elsewhere (`oth`), and R12 and R14 (`reg`). -/
 structure Ans where
   ret : UInt64
   wr : Nat → Option UInt8 := fun _ => none
@@ -48,6 +53,8 @@ structure Ans where
   reg : Nat → UInt64 := fun _ => 0
   fs : UInt64 := 0
   gs : UInt64 := 0
+  mv : UInt64 → UInt64 := id
+  top : Nat := 0
 
 /-- The segment bases: the window FS is on, and the CPU's own words. -/
 structure Bases where
@@ -101,6 +108,8 @@ inductive KEv where
   | sys (c : KCall) (mem : Nat → UInt8)
   | cpu (q : CpuQ)
   | away (m : X)
+  /-- a collection, `m` the machine at its call of the collector -/
+  | gc (m : X)
 
 def X.sb (m : X) : Bases := ⟨m.fs, m.gs⟩
 
@@ -124,6 +133,8 @@ inductive Ev where
   /-- `restore-ctx` of the area at `a`: what the program knows of the registers (by number) at the jump, the
   memory and the bases then -/
   | away (a : UInt64) (r : Nat → Option UInt64) (M : Nat → UInt8) (b : Bases)
+  /-- a collection: what the program knows of the registers at the call, the memory and the bases then -/
+  | gc (r : Nat → Option UInt64) (M : Nat → UInt8) (b : Bases)
 
 /-- The machine's call is the spec's: the memories agree on the program's bytes, `O`. -/
 def EvOk (O : UInt64 → Prop) : Ev → KEv → Prop
@@ -135,6 +146,7 @@ def EvOk (O : UInt64 → Prop) : Ev → KEv → Prop
   | .cpu q, .cpu q' => q' = q
   | .away a r M b, .away m => m.reg 11 = a ∧ (∀ p w, r p = some w → m.reg p = w) ∧
       (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b
+  | .gc r M b, .gc m => (∀ p w, r p = some w → m.reg p = w) ∧ (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b
   | _, _ => False
 
 /-- The machine made the spec's calls. -/
@@ -192,6 +204,22 @@ def JmpAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
 def X.landed (m : X) (a : Ans) (j : X) : X :=
   { j with rip := (a.reg 0).toNat, reg := a.reg, mem := a.oput m.mem, fs := a.fs, gs := a.gs }
 
+/-- RIP is at a `call`. -/
+def CallAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
+  base ≤ m.rip ∧ ∃ t, fetch m.rip (code.drop (m.rip - base)) = some (.call t, 5)
+
+/-- Memory after a collection: the words at the multiples of 8 in `[lo, hi)` what `ρ` makes of them, elsewhere `N`. -/
+def mvMem (ρ : UInt64 → UInt64) (lo hi : Nat) (M N : Nat → UInt8) : Nat → UInt8 := fun x =>
+  if lo ≤ x ∧ x < hi then write64 M (UInt64.ofNat (x / 8 * 8)) (ρ (read64 M (UInt64.ofNat (x / 8 * 8)))) x else N x
+
+/-- After a collection answered `a`, called at `m`.  The collector pushes the registers but RSP, R12, R14 and R15, scans
+the stack from there to its top, each word in place, and pops them: each is what `a.mv` makes of it.  R12 and
+R14 are the new allocation pointer and limit.  Below RSP, and off the stack, memory is what the answer says.
+The flags and the FP registers are anything (`j`'s). -/
+def X.swept (m : X) (a : Ans) (j : X) : X :=
+  { j with rip := m.rip + 5, fs := m.fs, gs := m.gs, mem := mvMem a.mv (m.reg 4).toNat a.top m.mem (a.oput m.mem),
+           reg := fun p => if p = 4 ∨ p = 15 then m.reg p else if p = 12 ∨ p = 14 then a.reg p else a.mv (m.reg p) }
+
 /-- RIP is at the float instruction `i`, `len` bytes. -/
 def SseAt (code : List UInt8) (base : Nat) (m : X) (i : FI) (len : Nat) : Prop :=
   base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (.sse i, len)
@@ -205,13 +233,15 @@ inductive StepK (κ : Nat → Ans) (code : List UInt8) (base : Nat) : X → List
   | sse {m l i len} : SseAt code base m i len → StepK κ code base m l (i.exec (m.rip + len) m) l
 
 /-- Every run from `m`, the calls of `l` made, reaches `P`; at a `jmp rax` it may go on from where the
-outside comes back. -/
+outside comes back, and at a `call` from after a collection. -/
 inductive ReachesK (κ : Nat → Ans) (code : List UInt8) (base : Nat) (P : X → List KEv → Prop) : X → List KEv → Prop where
   | done {m l} : P m l → ReachesK κ code base P m l
   | step {m l} : (∃ m' l', StepK κ code base m l m' l') →
       (∀ m' l', StepK κ code base m l m' l' → ReachesK κ code base P m' l') → ReachesK κ code base P m l
   | away {m l} : JmpAt code base m →
       (∀ j, ReachesK κ code base P (m.landed (κ l.length) j) (.away m :: l)) → ReachesK κ code base P m l
+  | gc {m l} : CallAt code base m →
+      (∀ j, ReachesK κ code base P (m.swept (κ l.length) j) (.gc m :: l)) → ReachesK κ code base P m l
 
 variable {κ : Nat → Ans} {code : List UInt8} {base : Nat}
 
@@ -221,6 +251,7 @@ theorem ReachesK.trans {P Q : X → List KEv → Prop} {m : X} {l : List KEv} (h
   | done hp => exact hq _ _ hp
   | step he _ ih => exact .step he ih
   | away hj _ ih => exact .away hj ih
+  | gc hj _ ih => exact .gc hj ih
 
 theorem ReachesK.mono {P Q : X → List KEv → Prop} {m : X} {l : List KEv} (h : ReachesK κ code base P m l)
     (hpq : ∀ m' l', P m' l' → Q m' l') : ReachesK κ code base Q m l := h.trans fun m' l' hp => .done (hpq m' l' hp)

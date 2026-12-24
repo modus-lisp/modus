@@ -253,7 +253,7 @@ theorem contained_ok (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fn
   have hd8 : A8.hd = d + 1 := by rw [sq8.hd]; show A5.hd + 1 = _; rw [hd5]
   have k84 : K7 4 = false := k7 g4.1
   have pt : P.ptr (tgt false (A8.s.reg 4)) = some 5146 := by show P.ptr (A8.s.reg 4) = _; rw [r8e, m7, g4']; exact pw
-  have r08 : ∀ R, (∀ s g Kt B KB w, R ≠ .thr (d + 1) s g Kt B KB w) → Runs (S.Y.env j κ) P S.gc contained 62 z' A8 K7 R → Runs (S.Y.env j κ) P S.gc contained 0 z' A K R := fun R n hR =>
+  have r08 : ∀ R, (R.to ≠ some (d + 1)) → Runs (S.Y.env j κ) P S.gc contained 62 z' A8 K7 R → Runs (S.Y.env j κ) P S.gc contained 0 z' A K R := fun R n hR =>
     r4 _ (r5 _ (.setjmp hF (fit f5.st) rfl (by rw [sb5]; rfl) (by omega) (r6 _ (r7 _ (r8 _ hR))) (by rw [hd5]; exact n)))
   have ind : ∀ {v}, v ≠ 4 → K7 v = false → indK 4 K7 v = false := fun h h' => by unfold indK; simp [h, h', spilled]
   have s8 : A8.stack = [] := f8.st
@@ -279,7 +279,7 @@ theorem contained_ok (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fn
     · exact hd8
     · exact zz8
     · exact p8
-  have nt : ∀ {R : Ends} {d : Nat}, R.quits → ∀ s g Kt B KB w, R ≠ .thr d s g Kt B KB w := fun q s g Kt B KB w e => by rw [e] at q; exact q
+  have nt : ∀ {R : Ends} {d : Nat}, R.quits → R.to ≠ some d := fun q => by rw [q.to]; nofun
   rcases rep _ _ E8 ⟨b, cw, cd, ce8.trans ce7, cl8, by show _ ≤ (A8.s.reg 17).toNat; rw [f8.r17.2, n16]; omega⟩ with ⟨R, q1, q2, q3, q4⟩ | ⟨s9, K9, w9, q1, q2, q3, pa9⟩ | ⟨s9, K9, B, KB, w9, q1, q2, q3, pa9, tk⟩
   -- it does not come back
   · exact .inl ⟨R, r08 _ (nt q2) (.callIndX hF (fit f8.st) rfl (by decide) k84 pt (by rw [dn1 f8.st]; exact q1) q2), q2, q3, q4⟩
@@ -289,7 +289,7 @@ theorem contained_ok (hF : P.fn contained = some containedF) (hS : S.Ok) (H : Fn
     have f9 : FrK A9 K9' k2 0 sg (s9.reg 17) (s9.reg 18) := by rw [eA9, eK9]; exact f8'.back ⟨q2 17 (by simp), rfl⟩ ⟨q2 18 (by simp), rfl⟩ ⟨q2 19 (by simp), q3⟩
     have k916 : K9' 16 = false := by rw [eK9]; exact q2 16 (by simp)
     have r9 : ∀ s1 K1 b1 w1, Runs (S.Y.env j κ) P S.gc contained 63 z' A9 K9' (.ret s1 K1 b1 w1) → Runs (S.Y.env j κ) P S.gc contained 0 z' A K (.ret s1 K1 b1 w1) := fun _ _ _ _ hR =>
-      r08 _ (fun _ _ _ _ _ _ e => nomatch e) (.callInd (b := S.sb j) (w := w9) hF (fit f8.st) rfl (by decide) k84 pt (by rw [dn1 f8.st]; exact q1) (by rw [eA9, eK9] at hR; exact hR))
+      r08 _ (by nofun) (.callInd (b := S.sb j) (w := w9) hF (fit f8.st) rfl (by decide) k84 pt (by rw [dn1 f8.st]; exact q1) (by rw [eA9, eK9] at hR; exact hR))
     have sb9 : A9.sb = S.sb j := by rw [eA9]; rfl
     have hd9 : A9.hd = d + 1 ∧ A9.hd0 = d := by rw [eA9]; exact ⟨hd8, sq8.hd0.trans (sq5.hd0.trans a.hd0)⟩
     have w9' : A9.w = w9 := by rw [eA9]; rfl

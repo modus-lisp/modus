@@ -129,7 +129,7 @@ def BodyOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) : Prop :=
     Fr A K 172 0 sg va vl → sg 0 = S.id j → sg 1 = readZ s.mem (S.c2 + 7) 8 → sg 2 = nilWord → Nils sg → A.sb = S.sb j → A.w = [] → A.hd = h + 1 → A.hd0 = h →
     S.Runs1 j s.mem A.s.mem va vl → Bs S j c κ A.s.mem → Bind.Stk keys c A.s.mem bound →
     (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) → va = s.reg 12 →
-    (∃ R, Stays S P j z κ s 13770 A K R ∧ ∀ s g Kt B KB w, R ≠ .thr (h + 1) s g Kt B KB w) ∨
+    (∃ R, Stays S P j z κ s 13770 A K R ∧ R.to ≠ some (h + 1)) ∨
     ∃ A' K', (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 14552 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 13770 z A K R) ∧ A'.slot 1 = A.slot 1 ∧ Aft S main j h 1 172 c bound κ s A' K'
 
 theorem Fr.mem {A A' : Act} {K : Nat → Bool} (h : Fr A K k m sg va vl) (e1 : A'.stack = A.stack) (e2 : A'.slot = A.slot) (e3 : A'.s.reg = A.s.reg) : Fr A' K k m sg va vl :=
@@ -279,9 +279,9 @@ theorem mid_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
   have ha : F.body[6846]? = some .setjmp := HF.arm (6846, _) (List.mem_singleton.mpr rfl) 0 _ rfl
   have ft2 : Fits F.n A2.stack.length z := by rw [f2.st, hn]; exact B.fit
   have h512 : A2.hd < 512 := by omega
-  have go : ∀ {R}, (∀ s g Kt B KB w, R ≠ .thr (h + 1) s g Kt B KB w) → Runs (S.Y.env j κ) P S.gc coEntry 13770 z A4 K4 R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R := fun n hR =>
+  have go : ∀ {R}, (R.to ≠ some (h + 1)) → Runs (S.Y.env j κ) P S.gc coEntry 13770 z A4 K4 R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R := fun n hR =>
     r1 _ (r2 _ (.setjmp hF ft2 ha (by rw [fs2]; rfl) h512 (r3 _ (r4 _ hR)) (by rw [h2d]; exact n)))
-  have qn : ∀ {R : Ends}, R.quits → ∀ s g Kt B KB w, R ≠ .thr (h + 1) s g Kt B KB w := fun q s g Kt B KB w e => by rw [e] at q; exact q
+  have qn : ∀ {R : Ends}, R.quits → R.to ≠ some (h + 1) := fun q => by rw [q.to]; nofun
   have u2 : A2.slot 1 = some u := (f2.sl 1 (by decide)).trans (congrArg some (gs 1 (by decide)))
   have u4 : A4.slot 1 = some u := (f4.sl 1 (by decide)).trans (congrArg some (gs 1 (by decide)))
   rcases body κ s A4 K4 sg2 va _ hκ E h4 h5 f4 (gs 0 (by decide)) ((gs 1 (by decide)).trans hu) (gs 2 (by decide)) n2 (by rw [s4.sb, s3.sb]; exact sb2) (by rw [s4.w, s3.w]; exact w2)

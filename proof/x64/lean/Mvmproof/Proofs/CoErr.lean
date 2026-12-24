@@ -13,7 +13,7 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
 /-- The allocation pointer moved up. -/
 theorem _root_.Mvmproof.Co.Sys.Runs1.up {j : ι} {M0 M : Nat → UInt8} {va vl n : UInt64} (R : S.Runs1 j M0 M va vl) (lt : va.toNat < vl.toNat) (hn : n.toNat ≤ 4096 ∧ n.toNat % 16 = 0) : S.Runs1 j M0 M (va + n) vl := by
-  obtain ⟨-, f, s, hf, hs, r1, r2, r3⟩ := (R.all.1 j j fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0⟩).reg
+  obtain ⟨-, f, s, hf, hs, r1, r2, r3⟩ := (R.all.1 j j fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩).reg
   have rr := R.all.2.reg
   rw [hf.eq, hs.eq] at rr
   have e : (va + n).toNat = va.toNat + n.toNat := nt_add (by omega)

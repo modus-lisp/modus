@@ -87,8 +87,8 @@ theorem In8.rd {W : UInt64 → Prop} {a : UInt64} {M M' : Nat → UInt8} (h : In
 theorem Sys.All.keep (h : S.All M va vl) (hS : S.Ok) (j : ι) (hM : ∀ y : UInt64, S.Y.O y → (∀ k, ¬ CcW (S.Y.fs k) y) → (∀ k, ¬ S.W k y) → M' y.toNat = M y.toNat) : S.All M' va vl := by
   refine ⟨fun k i κ => (h.1 k i κ).keepO fun y h0 h1 h2 => hM y (Lay.env_O.mp h0)
     (fun j hj => (hS.pass j k y (.inr hj)).elim h2 h1) (fun j hj => (hS.pass j k y (.inl hj)).elim h2 h1), ?_⟩
-  obtain ⟨-, f, s, hf, hs, -⟩ := (h.1 j j fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0⟩).reg
-  have e : ∀ {a v : UInt64}, Wd (S.Y.env j fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0⟩) (S.W j) (S.sb j).fs M a 8 v → readZ M' a 8 = readZ M a 8 := fun w =>
+  obtain ⟨-, f, s, hf, hs, -⟩ := (h.1 j j fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩).reg
+  have e : ∀ {a v : UInt64}, Wd (S.Y.env j fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) (S.W j) (S.sb j).fs M a 8 v → readZ M' a 8 = readZ M a 8 := fun w =>
     readZ_congr fun i hi => by
       obtain ⟨h0, h1, h2⟩ := w.1 i hi
       exact hM _ (Lay.env_O.mp h0) (fun k hk => (hS.pass k j _ (.inr hk)).elim h2 h1) (fun k hk => (hS.pass k j _ (.inl hk)).elim h2 h1)
@@ -150,7 +150,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     (by rw [ek]; exact R0.all.1 k j κ)
     (by rw [fsb, ← hS.fs k]; exact hS.pass j k) lb hbp hsp (by omega) (fun y hy => by
       obtain ⟨a, h1, h2⟩ := (hκ _).1 y hy
-      exact ⟨a, Lay.env_O.mpr h1, h2⟩) (hκ _).2
+      exact ⟨a, Lay.env_O.mpr h1, h2⟩) (hκ _).2.1
   refine ⟨S.G.call (S.id k), M1, ?_⟩
   rcases alt with ⟨_, a2⟩ | ⟨M2, n2, a1, a2⟩
   · exact .inl a2

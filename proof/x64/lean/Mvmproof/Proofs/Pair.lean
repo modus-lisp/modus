@@ -207,7 +207,7 @@ theorem good0 {m : X} (hm : PairStart m) {κ : Nat → Ans} (hκ : ∀ k, pairY.
     refine ⟨_, .resume (p := 0) (q := 4) (len := 0) rfl fit
       (.saveCtx (ip := 0x400034) (bp := 0x70000188) (sp := 0x70000128) rfl fit rfl (by decide) rfl rfl o4 rfl rfl rfl <|
         .op rfl fit rfl rfl (cn _ _ _ rfl) nofun rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
-        .restoreCtx rfl fit rfl (by decide) rfl o1 lockO (hκ 0).2)
+        .restoreCtx rfl fit rfl (by decide) rfl o1 lockO (hκ 0).2.1)
       (Nat.le_refl _) rfl rfl (by decide) (show pairProg.lab ((κ 0).reg 0) = _ by rw [b0]; rfl)
       (show ((κ 0).reg 5).toNat + 8 = _ by rw [b5]; rfl) (Nat.le_refl _)
       (show ((κ 0).reg 4).toNat + frameBytes 0 + 8 * 0 = ((κ 0).reg 5).toNat by rw [b4, b5]; rfl)

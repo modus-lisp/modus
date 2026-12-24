@@ -59,7 +59,7 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
     H h0 hz hy iy h17 h18 h19 hna (by rw [hsb]; exact R0.all.1 j j κ) (by rw [ek]; exact R0.all.1 k j κ)
     (by rw [fsb, ← hS.fs k]; exact hS.pass j k) (fun y hy => by
       obtain ⟨a, h1, h2⟩ := (hκ _).1 y hy
-      exact ⟨a, Lay.env_O.mpr h1, h2⟩) (hκ _).2
+      exact ⟨a, Lay.env_O.mpr h1, h2⟩) (hκ _).2.1
   refine ⟨S.G.call (S.id k), M1, ?_⟩
   rcases alt with ⟨_, a2⟩ | ⟨M2, _, _, n2, a1, -⟩
   · exact .inl a2

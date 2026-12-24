@@ -21,7 +21,7 @@ meaning when
 * it reads or writes memory in the stack or in the collector's tables;
 * a system call does not come back to the next instruction as called (`KCall.ok`), or the kernel
   writes bytes that are not the program's;
-* a GC check calls the collector: the run ends there (`gcEnd`);
+* a GC check calls the collector, unless the outside says what the collection did (`gcGo`): the run ends there (`gcEnd`);
 * the stack runs out: `z` is the free bytes below the return address when `f` was entered, and
   every instruction wants its frame, the pushed words and five words more inside them.
 
@@ -30,6 +30,11 @@ its frame slots, and the caller's pushed words above it.  When it returns the ca
 pushed words and its frame again, V4 (RBX, saved by the callee's prologue) and V9-V15 (spill
 slots of the caller's own frame); VR is the result; VA, VL and VN are the callee's.  V0-V3 and
 V5-V8 are unknown: x64 passes them in registers the callee is free to use.
+
+**A collection.**  It is outside: the answer says what it made of each word it scanned (`Ans.mv`, here `ρ`), and it
+scans every word of the stack, the frames of the callers too.  A run with collections in it ends in a `moved ρ R`, `ρ` what
+they made of a word all together; a caller goes on with `ρ` of what it had (`Act.mv`).  The RBX a `setjmp` saved
+is not scanned: V4 is the old word where the longjmp lands.
 -/
 namespace Mvmproof
 
@@ -223,12 +228,29 @@ inductive Ends where
   | away (n lo h : Nat) (r : Nat → UInt64) (M : Nat → UInt8) (b : Bases) (B : Act) (KB : Nat → Bool) (w : List Ev)
   /-- at an instruction the CPU refuses, or at the call of the collector, in the state `s`, the vregs in `K` unknown -/
   | stop (o : Stop) (s : S) (K : Nat → Bool) (w : List Ev)
+  /-- as `R`, with collections on the way: a word of the callers' frames is `ρ` of what it was -/
+  | moved (ρ : UInt64 → UInt64) (R : Ends)
   /-- not followed past the switch away at the head of `w`: the way back is not one this run goes on from; or past the
   `arch_prctl` there, which the kernel refused -/
   | off (w : List Ev)
 
 def Ends.log : Ends → List Ev
   | .ret _ _ _ w | .thr _ _ _ _ _ _ w | .exit _ _ w | .away _ _ _ _ _ _ _ _ w | .stop _ _ _ w | .off w => w
+  | .moved _ R => R.log
+
+/-- The end of a run that began after collections that made `ρ w` of each word `w`: what its callers see of them. -/
+def Ends.mv (ρ : UInt64 → UInt64) : Ends → Ends
+  | .moved ρ' R => .moved (fun w => ρ' (ρ w)) R
+  | .exit c s w => .exit c s w
+  | .stop o s K w => .stop o s K w
+  | .off w => .off w
+  | R => .moved ρ R
+
+/-- The depth of the handler it longjmps to. -/
+def Ends.to : Ends → Option Nat
+  | .thr d _ _ _ _ _ _ => some d
+  | .moved _ R => R.to
+  | _ => none
 
 /-- The ends that pass out through every caller. -/
 def Ends.quits : Ends → Prop
@@ -238,7 +260,36 @@ def Ends.quits : Ends → Prop
 /-- The same end, `d` handlers armed at some time on the way. -/
 def Ends.low (d : Nat) : Ends → Ends
   | .away n lo h r M b B KB w => .away n (min lo d) h r M b B KB w
+  | .moved ρ R => .moved ρ (R.low d)
   | R => R
+
+/-- An activation after a collection that made `ρ w` of each word `w`: its registers, its spill slots, its frame, its pushed
+words and its caller's.  (VA, VL and VN are not scanned.) -/
+def Act.mv (ρ : UInt64 → UInt64) (A : Act) : Act :=
+  { A with s := { A.s with reg := fun v => if 17 ≤ v then A.s.reg v else ρ (A.s.reg v) },
+           stack := A.stack.map (Option.map ρ), slot := fun i => (A.slot i).map ρ, up := A.up.map (Option.map ρ), cenv := A.cenv.map ρ }
+
+/-- What the program knows of the registers at a check's call of the collector (RAX is the check's own). -/
+def gcR (K : Nat → Bool) (A : Act) : Nat → Option UInt64
+  | 6 => known K A.s 0 | 7 => known K A.s 1 | 8 => known K A.s 2 | 9 => known K A.s 3 | 3 => known K A.s 4
+  | 1 => known K A.s 5 | 2 => known K A.s 6 | 10 => known K A.s 7 | 11 => known K A.s 8
+  | 12 => known K A.s 17 | 14 => known K A.s 18 | 15 => known K A.s 19 | 13 => A.cenv
+  | _ => none
+
+/-- After a collection answered `a`. -/
+def Act.swept (A : Act) (K : Nat → Bool) (a : Ans) : Act :=
+  { A.mv a.mv with
+    s := ⟨fun v => if v = 17 then a.reg 12 else if v = 18 then a.reg 14 else if 17 ≤ v then A.s.reg v else a.mv (A.s.reg v), none, none, a.oput A.s.mem⟩,
+    w := .gc (gcR K A) A.s.mem A.sb :: A.w, fp := fun _ => none }
+
+/-- What is asked of a collection's answer, the frame's return address `z` bytes above the stack's low end: it scanned
+this stack to its top, its words at multiples of 8; it left the addresses in it alone, and the handler frames.  (What it did
+to the heap the program finds in `a.oth`.) -/
+structure Env.Swept (E : Env) (z : Nat) (a : Ans) : Prop where
+  top : a.top = E.hi
+  al : E.hi % 8 = 0 ∧ (E.lo + z) % 8 = 0
+  own : ∀ w : UInt64, E.lo ≤ w.toNat → w.toNat < E.hi → a.mv w = w
+  oth : ∀ x, a.oth x ≠ none → ∀ y : UInt64, y.toNat = x → ¬ E.H y
 
 /-- After `setjmp`, on the way in: VR is NIL, one handler more. -/
 def Act.arm (A : Act) : Act := { A with s := (A.s.set 16 nilWord).clobber, hd := A.hd + 1, fp := fun _ => none }
@@ -379,6 +430,28 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.away n lo h r M b B KB w) →
       Runs E P gc f pc z A K (.away F.n lo h r M b A K w)
+  /-- the same four, with collections in the callee -/
+  | callG {f pc z A K R F g ρ s1 K1 b w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.moved ρ (.ret s1 K1 b w)) →
+      Runs E P gc f (pc + 1) z ((A.mv ρ).back s1 b w) (kBack K K1) R → Runs E P gc f pc z A K (R.mv ρ)
+  | callIndG {f pc z A K R F j q g ρ s1 K1 b w} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.moved ρ (.ret s1 K1 b w)) →
+      Runs E P gc f (pc + 1) z ((A.mv ρ).back s1 b w) (kBack (indK q K) K1) R → Runs E P gc f pc z A K (R.mv ρ)
+  | callGT {f pc z A K F g ρ d s g' Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.moved ρ (.thr d s g' Kt B KB w)) →
+      Runs E P gc f pc z A K (.moved ρ (.thr d s g' Kt (A.mv ρ) K w))
+  | callIndGT {f pc z A K F j q g ρ d s g' Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.moved ρ (.thr d s g' Kt B KB w)) →
+      Runs E P gc f pc z A K (.moved ρ (.thr d s g' Kt (A.mv ρ) K w))
+  | callGA {f pc z A K F g ρ n lo h r M b B KB w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.moved ρ (.away n lo h r M b B KB w)) →
+      Runs E P gc f pc z A K (.moved ρ (.away F.n lo h r M b (A.mv ρ) K w))
+  | callIndGA {f pc z A K F j q g ρ n lo h r M b B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
+      F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.moved ρ (.away n lo h r M b B KB w)) →
+      Runs E P gc f pc z A K (.moved ρ (.away F.n lo h r M b (A.mv ρ) K w))
   /-- the callee exits, or is not followed -/
   | callX {f pc z A K F g R} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
       Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) R → R.quits →
@@ -453,12 +526,18 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   FS on this stack's own window (`E.fs`), where its handler frames are -/
   | setjmp {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .setjmp →
       A.sb.fs = E.fs → A.hd < 512 → Runs E P gc f (pc + 1) z A.arm (fun v => K v && v != 16) R →
-      (∀ s g Kt B KB w, R ≠ .thr (A.hd + 1) s g Kt B KB w) → Runs E P gc f pc z A K R
+      R.to ≠ some (A.hd + 1) → Runs E P gc f pc z A K R
   /-- the body's run ends in a longjmp to this handler: on from where it lands -/
   | caught {f pc z A K R F s g Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .setjmp →
       A.sb.fs = E.fs → A.hd < 512 → Runs E P gc f (pc + 1) z A.arm (fun v => K v && v != 16) (.thr (A.hd + 1) s g Kt B KB w) →
       A.stack.length ≤ B.stack.length →
       Runs E P gc f (pc + 1) z (A.land s g B w) (kLand K Kt KB) R → Runs E P gc f pc z A K R
+  /-- with collections in the body -/
+  | caughtG {f pc z A K R F ρ s g Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .setjmp →
+      A.sb.fs = E.fs → A.hd < 512 →
+      Runs E P gc f (pc + 1) z A.arm (fun v => K v && v != 16) (.moved ρ (.thr (A.hd + 1) s g Kt B KB w)) →
+      A.stack.length ≤ B.stack.length →
+      Runs E P gc f (pc + 1) z ({ A.mv ρ with s := A.s }.land s g B w) (kLand K Kt KB) R → Runs E P gc f pc z A K (R.mv ρ)
   /-- a handler of this activation's own -/
   | clearH {f pc z A K R R0 F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clearH →
       A.sb.fs = E.fs →
@@ -489,7 +568,14 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       F.body[p]? = some (.saveCtx q) → okReg q → P.lab (r 0) = some (f, p) → (r 5).toNat + 8 = E.lo + z → len ≤ B.stack.length →
       (r 4).toNat + frameBytes F.n + 8 * len = (r 5).toNat →
       Runs E P gc f (p + 1) z ((B.back2 r M b len h w).set q 2) (fun v => (kBack2 KB v || v == 16) && v != q) R →
-      (∀ d s g Kt B KB w, R = .thr d s g Kt B KB w → d ≤ A.hd) → Runs E P gc f pc z A K R
+      (∀ d, R.to = some d → d ≤ A.hd) → Runs E P gc f pc z A K R
+  /-- with collections before the switch away -/
+  | resumeG {f pc z A K R F ρ p q len lo h r M b B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
+      Runs E P gc f pc z A K (.moved ρ (.away F.n lo h r M b B KB w)) → A.hd ≤ lo → B.hd0 = A.hd0 →
+      F.body[p]? = some (.saveCtx q) → okReg q → P.lab (r 0) = some (f, p) → (r 5).toNat + 8 = E.lo + z → len ≤ B.stack.length →
+      (r 4).toNat + frameBytes F.n + 8 * len = (r 5).toNat →
+      Runs E P gc f (p + 1) z ((B.back2 r M b len h w).set q 2) (fun v => (kBack2 KB v || v == 16) && v != q) R →
+      (∀ d, R.to = some d → d ≤ A.hd) → Runs E P gc f pc z A K (R.mv ρ)
   | longjmp {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .longjmp →
       A.sb.fs = E.fs → 0 < A.hd → Runs E P gc f pc z A K (.thr A.hd A.s A.sb.gs K A K A.w)
   /-- a system call that returns (`KCall.ok`), the kernel writing the program's bytes only.  It wants
@@ -533,6 +619,12 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | gcEnd {f pc z A K F o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
       o.ok → (∀ v ∈ uses o, K v = false) → step A.s o = .gc s' →
       Runs E P gc f pc z A K (.stop .collect s' (fun v => K v || v == 16) A.w)
+  /-- it finds no room, and there is some after the collection -/
+  | gcGo {f pc z A K R F o s' s2} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
+      o.ok → (∀ v ∈ uses o, K v = false) → step A.s o = .gc s' → E.Swept z (E.kern A.w.length) →
+      step (A.swept K (E.kern A.w.length)).s o = .next s2 →
+      Runs E P gc f (pc + 1) z { A.swept K (E.kern A.w.length) with s := s2 } (kAfter o K) R →
+      Runs E P gc f pc z A K (R.mv (E.kern A.w.length).mv)
   /-- the thread has a stack; the answer is the parent's, its number or an error -/
   | clone {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clone →
       Fits F.n (A.stack.length + 3) z → (∀ v, v < 3 → K v = false) → sarW (A.s.reg 1) 1 ≠ 0 → (E.kern A.w.length).ret ≠ 0 →
@@ -646,9 +738,31 @@ theorem stepF_hd {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF 
   · split at h <;> cases h; exact ⟨rfl, rfl⟩
   · cases h; exact ⟨rfl, rfl⟩
 
+theorem Ends.mv_to (ρ : UInt64 → UInt64) (R : Ends) : (R.mv ρ).to = R.to := by cases R <;> rfl
+theorem Ends.mv_log (ρ : UInt64 → UInt64) (R : Ends) : (R.mv ρ).log = R.log := by cases R <;> rfl
+theorem Ends.low_to (d : Nat) (R : Ends) : (R.low d).to = R.to := by
+  induction R with
+  | moved _ _ ih => exact ih
+  | _ => rfl
+theorem Ends.low_log (d : Nat) (R : Ends) : (R.low d).log = R.log := by
+  induction R with
+  | moved _ _ ih => exact ih
+  | _ => rfl
+theorem Ends.quits.to {R : Ends} (h : R.quits) : R.to = none := by cases R <;> first | rfl | exact h.elim
+
+/-- What the collections made of the word `w` is `w`. -/
+def Ends.keeps (w : UInt64) : Ends → Prop
+  | .moved ρ _ => ρ w = w
+  | _ => True
+
+theorem Ends.keeps.mv {w : UInt64} {ρ : UInt64 → UInt64} {R : Ends} (h : R.keeps w) (hr : ρ w = w) : (R.mv ρ).keeps w := by
+  cases R <;> first | trivial | exact hr | (show _ = _; dsimp only; rw [hr]; exact h)
+
+theorem Ends.keeps.low {w : UInt64} {d : Nat} {R : Ends} (h : R.keeps w) : (R.low d).keeps w := by cases R <;> exact h
+
 /-- A run longjmps to no handler deeper than the ones armed at its start. -/
 theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
-    (h : Runs E P gc f pc z A K R) : ∀ {d s g Kt B KB w}, R = .thr d s g Kt B KB w → d ≤ A.hd := by
+    (h : Runs E P gc f pc z A K R) : ∀ {d}, R.to = some d → d ≤ A.hd := by
   induction h with
   | op _ _ _ _ _ _ _ _ ih | var _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
   | tls _ _ _ _ _ _ _ ih | blk _ _ _ _ _ _ _ _ _ _ _ ih | crypt _ _ _ _ _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
@@ -659,23 +773,40 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ ih | trap _ _ _ _ _ _ _ _ ih | cpu _ _ _ _ _ _ _ ih
   | clone _ _ _ _ _ _ _ _ _ _ ih | signals _ _ _ _ _ _ _ ih => exact fun e => ih e
   | saveCtx _ _ _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
-  | restoreCtx | callA | callIndA => intro _ _ _ _ _ _ _ e; cases e
-  | resume _ _ _ _ _ _ _ _ _ _ _ _ hd => exact fun e => hd _ _ _ _ _ _ _ e
-  | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih => intro d s g Kt B KB w e; cases e; exact ih rfl
-  | ret | exit | sysX | sysOff | stop | gcEnd | restoreOff => intro _ _ _ _ _ _ _ e; cases e
-  | callX _ _ _ _ hq | callIndX _ _ _ _ _ _ _ hq => intro _ _ _ _ _ _ _ e; subst e; exact hq.elim
+  | restoreCtx | callA | callIndA | callGA | callIndGA => intro _ e; cases e
+  | resume _ _ _ _ _ _ _ _ _ _ _ _ hd => exact fun e => hd _ e
+  | resumeG _ _ _ _ _ _ _ _ _ _ _ _ hd => exact fun e => hd _ (by rwa [Ends.mv_to] at e)
+  | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih | callGT _ _ _ _ ih | callIndGT _ _ _ _ _ _ _ ih => exact fun e => ih e
+  | callG _ _ _ _ _ _ ih | callIndG _ _ _ _ _ _ _ _ _ ih => exact fun e => ih (by rwa [Ends.mv_to] at e)
+  | ret | exit | sysX | sysOff | stop | gcEnd | restoreOff => intro _ e; cases e
+  | gcGo _ _ _ _ _ _ _ _ _ ih => exact fun e => ih (by rwa [Ends.mv_to] at e)
+  | callX _ _ _ _ hq | callIndX _ _ _ _ _ _ _ hq => intro _ e; rw [hq.to] at e; cases e
   | tail _ _ _ _ _ ih => exact fun e => ih e
   | setjmp _ _ _ _ _ _ hn ih =>
-    intro d s g Kt B KB w e
+    intro d e
     have := ih e
-    have : d ≠ _ := fun h => hn s g Kt B KB w (by rw [e, h])
+    have : d ≠ _ := fun h => hn (by rw [e, h])
     show d ≤ _; simp only [Act.arm] at *; omega
   | caught _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
+  | caughtG _ _ _ _ _ _ _ _ _ ih => exact fun e => ih (by rwa [Ends.mv_to] at e)
   | @clearH _ _ _ _ _ _ R0 _ _ _ _ _ _ _ e0 ih =>
-    intro d s g Kt B KB w e
-    have := ih (show R0 = .thr d s g Kt B KB w by rw [e] at e0; cases R0 <;> first | exact e0.symm | cases e0)
+    intro d e
+    subst e0
+    have := ih (by rwa [Ends.low_to] at e)
     simp only at this; omega
-  | longjmp => intro d s g Kt B KB w e; cases e; exact Nat.le_refl _
+  | longjmp => intro d e; cases e; exact Nat.le_refl _
+
+/-- Collections leave a word alone that each of them does; and this stack's addresses. -/
+theorem Runs.keeps {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
+    (h : Runs E P gc f pc z A K R) {w : UInt64} (hw : (E.lo ≤ w.toNat ∧ w.toNat < E.hi) ∨ ∀ i, (E.kern i).mv w = w) : R.keeps w := by
+  induction h with
+  | gcGo _ _ _ _ _ _ sw _ _ ih => exact ih.mv (hw.elim (fun h => sw.own w h.1 h.2) fun h => h _)
+  | callG _ _ _ _ _ ih1 ih | callIndG _ _ _ _ _ _ _ _ ih1 ih | caughtG _ _ _ _ _ _ _ _ ih1 ih
+  | resumeG _ _ _ _ _ _ _ _ _ _ _ _ _ ih1 ih => exact ih.mv ih1
+  | callGT _ _ _ _ ih | callIndGT _ _ _ _ _ _ _ ih | callGA _ _ _ _ ih | callIndGA _ _ _ _ _ _ _ ih => exact ih
+  | ret | exit | sysX | sysOff | stop | gcEnd | restoreOff | restoreCtx | longjmp | callT | callIndT | callA | callIndA => trivial
+  | clearH _ _ _ _ _ _ e ih => subst e; exact ih.low
+  | _ => first | (rename_i ih; exact ih) | (rename_i ih _; exact ih)
 
 /-! ## The program in memory -/
 

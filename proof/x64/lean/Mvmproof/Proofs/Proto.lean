@@ -159,7 +159,7 @@ theorem Lives.next {T : Proto ι} {j : ι} {w l0 l : List Ev} {a : UInt64} {r : 
     · exact h _ _ _ _ hm
 
 theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 ≤ Y.hi j ∧ Y.hi j < 2 ^ 64) (K : ∀ j, Obeys Y T P gc D R i0 m0.stt j)
-    (e0 : Entered T i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = Y.lo i0 + (D i0).z)
+    (e0 : Entered T i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = Y.lo i0 + (D i0).z)
     (fr : ∀ k, k ≠ i0 → T.live m0.mem k → Fresh Y T ent obj D k m0.mem)
     {κ : ι → Nat → Ans} {st : ι → Stt} (hκ : ∀ j k, Y.Good j (κ j k)) (h0 : st i0 = m0.stt)
     {hh : ι → Option (List Ev)} {i : ι} (h : Chain Y ent obj D (fun j => R j (κ j) (st j)) κ st i0 hh i) :
@@ -248,7 +248,7 @@ theorem protoAt (hY : Y.Ok) (hT : T.Ok Y) (size : ∀ j, Y.lo j + (D j).z + 8 �
 theorem protoWeave (hY : Y.Ok) (hT : T.Ok Y) (cfg : gc = true → ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → Y.O (a + i.toUInt64))
     (size : ∀ j, Y.lo j + (D j).z + 8 ≤ Y.hi j ∧ Y.hi j < 2 ^ 64) (win : ∀ j, (D j).L.length = (D j).h + 1 ∧ (D j).h ≤ 512 ∧ Win (Y.fs j) (D j).L m0.mem)
     (K : ∀ j, Obeys Y T P gc D R i0 m0.stt j)
-    (e0 : Entered T i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = Y.lo i0 + (D i0).z)
+    (e0 : Entered T i0 (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt []) (z0 : (m0.reg 4).toNat = Y.lo i0 + (D i0).z)
     (ip0 : m0.rip = ent (D i0).f ∨ m0.rip = obj (D i0).f)
     (fr : ∀ k, k ≠ i0 → T.live m0.mem k → Fresh Y T ent obj D k m0.mem) : Weave Y P gc ent obj D R i0 m0 where
   ok := hY

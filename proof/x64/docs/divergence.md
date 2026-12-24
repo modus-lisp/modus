@@ -192,7 +192,8 @@ Spec choices and scope for slice 4:
   with the bitmaps off.  A build with the generational collector (the hosted x64 CLI) also emits,
   after the header store, code that sets the object's start bit, and for a cons a `call` of the
   cons-kind setter.  Those forms are the next slice; they need `call`/`ret` in the model.
-- The collector itself, and the heap-exhausted routine, are not modelled: a run ends at the call (`Runs.gcEnd`).
+- The collector itself, and the heap-exhausted routine, are not modelled: a run ends at the call (`Runs.gcEnd`), or goes on
+  from what the outside says the collection did (`Runs.gcGo`, item 43 of the plan).
 
 ## The spec against the interpreter
 

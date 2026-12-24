@@ -30,6 +30,15 @@ theorem ReachesK.ex {P : X → List KEv → Prop} (h : ReachesK κ code base P m
   | @away m l _ _ ih =>
     obtain ⟨m2, l2, hp, h2⟩ := ih m
     exact ⟨_, _, hp, (List.suffix_cons ..).trans h2⟩
+  | @gc m l _ _ ih =>
+    obtain ⟨m2, l2, hp, h2⟩ := ih m
+    exact ⟨_, _, hp, (List.suffix_cons ..).trans h2⟩
+
+/-- No collection at a `call`, if there is none in the log at the end. -/
+theorem ReachesK.no_gc {P : X → List KEv → Prop} (hP : ∀ m l, P m l → ∀ e ∈ l, ¬ e.isGc) {m1 : X}
+    (h : ReachesK κ code base P m1 (.gc m :: l)) : False := by
+  obtain ⟨_, _, hp, h2⟩ := h.ex
+  exact hP _ _ hp _ (h2.subset (List.mem_cons_self ..)) trivial
 
 theorem JmpAt.no_step (hj : JmpAt code base m) {m' : X} {l' : List KEv} : ¬ StepK κ code base m l m' l' := by
   intro h
@@ -40,9 +49,11 @@ theorem JmpAt.no_step (hj : JmpAt code base m) {m' : X} {l' : List KEv} : ¬ Ste
   | sys h | sse h => have := hj.2.symm.trans h.2; cases this
   | @cpu _ q _ h => have := hj.2.symm.trans h.2.1; cases q <;> cases this
 
-/-- A run that says `P` at its end and, seen another way, `D k`: both, the log's length telling the end. -/
+/-- A run that says `P` at its end and, seen another way, `D k`: both, the log's length telling the end.  Without collections:
+at a `call` one way may be past the collector, the other in it. -/
 theorem ReachesK.all {σ : Type} {P : X → List KEv → Prop} {D : σ → List KEv → Prop} {N : Nat}
-    (hP : ∀ m l, P m l → l.length = N) (hD : ∀ k l, D k l → l.length = N) (h : ReachesK κ code base P m l) :
+    (hP : ∀ m l, P m l → l.length = N) (hD : ∀ k l, D k l → l.length = N)
+    (gP : ∀ m l, P m l → ∀ e ∈ l, ¬ e.isGc) (gD : ∀ k l, D k l → ∀ e ∈ l, ¬ e.isGc) (h : ReachesK κ code base P m l) :
     (∀ k, ReachesK κ code base (fun _ l => D k l) m l) → ReachesK κ code base (fun m l => P m l ∧ ∀ k, D k l) m l := by
   induction h with
   | done hp =>
@@ -59,6 +70,7 @@ theorem ReachesK.all {σ : Type} {P : X → List KEv → Prop} {D : σ → List 
       exact .done (h'.suffix.eq_of_length (by omega) ▸ hd)
     | step _ h => exact h _ _ h'
     | away hj _ => exact absurd h' hj.no_step
+    | gc _ h => exact (ReachesK.no_gc (fun _ => gD k) (h m')).elim
   | away hj hs ih =>
     refine fun hk => .away hj fun f => ih f fun k => ?_
     cases hk k with
@@ -68,6 +80,8 @@ theorem ReachesK.all {σ : Type} {P : X → List KEv → Prop} {D : σ → List 
       rw [hP _ _ h1, ← hD _ _ hd, List.length_cons] at b; omega
     | step he _ => obtain ⟨_, _, h⟩ := he; exact absurd h hj.no_step
     | away _ h => exact h f
+    | gc _ h => exact (ReachesK.no_gc (fun _ => gD k) (h f)).elim
+  | @gc m _ _ hs _ => exact fun _ => (ReachesK.no_gc gP (hs m)).elim
 
 /-! ## The machine -/
 
@@ -173,11 +187,12 @@ theorem env2_hw (hY : Y.Ok) (hjk : k ≠ j) : (Y.env2 j k κ).Hw := fun o ho => 
     · exact hY.sw hk h
     · exact hY.win hjk hk h⟩, this.2⟩
 
-/-- The answers `j` may get: a kernel that writes the program's bytes, others that write none of `j`'s. -/
+/-- The answers `j` may get: a kernel that writes the program's bytes, others that write none of `j`'s; and no
+collections, for now. -/
 def Good (Y : Lay ι) (j : ι) (a : Ans) : Prop :=
-  (∀ x, a.wr x ≠ none → ∃ y, Y.O y ∧ y.toNat = x) ∧ (Y.env j fun _ => { ret := 0 }).aside a
+  (∀ x, a.wr x ≠ none → ∃ y, Y.O y ∧ y.toNat = x) ∧ (Y.env j fun _ => { ret := 0 }).aside a ∧ a.mv = id ∧ a.top = 0
 
-theorem Good.nil : Y.Good j { ret := 0 } := ⟨fun _ h => absurd rfl h, fun _ h => absurd rfl h⟩
+theorem Good.nil : Y.Good j { ret := 0 } := ⟨fun _ h => absurd rfl h, fun _ h => absurd rfl h, rfl, rfl⟩
 end Lay
 
 /-! ## The answers, read off the run -/
@@ -413,7 +428,7 @@ theorem jmpAt_no {m : X} {i : Instr} {len : Nat} (hf : fetch m.rip (code.drop (m
     (hi : i ≠ .jmpReg 0) : ¬ JmpAt code base m := fun h => by
   have := hf.symm.trans h.2; cases this; exact hi rfl
 
-theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} {m : X} {l : List KEv}
+theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} {m : X} {l : List KEv} (gP : ∀ m l, P m l → ∀ e ∈ l, ¬ e.isGc)
     (h : ReachesK (kap Y code base run i0 i) code base P m l) : ∀ n, run n = m → (ws Y code base run i0 n).cur = i →
       (ws Y code base run i0 n).log i = l → ∃ n' es, Along Y code base run i0 i n n' es ∧
         (P (run n') ((ws Y code base run i0 n').log i) ∨ (JmpAt code base (run n') ∧
@@ -424,6 +439,7 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
     ⟨hc, rfl, rfl, fun _ _ => rfl, rfl, (fun _ h => nomatch h), fun a _ _ _ h => by cases a <;> cases h⟩
   induction h with
   | done hp => intro n e hc hl; exact ⟨n, [], here n hc, .inl (by rw [e, hl]; exact hp)⟩
+  | @gc m _ _ hs _ => exact (ReachesK.no_gc gP (hs m)).elim
   | away hj ht _ => intro n e hc hl; exact ⟨n, [], here n hc, .inr ⟨by rw [e]; exact hj, by rw [e, hl]; exact ht⟩⟩
   | @step m l he _ ih =>
     intro n e hc hl
@@ -471,8 +487,8 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
       exact ⟨[], ⟨by rw [q]; exact hc, by rw [q], by rw [q], fun _ _ => by rw [q], by rw [q]; rfl, (fun _ h => nomatch h), fun a _ _ _ h => by cases a <;> cases h⟩,
         by rw [q, hl, ← hm2]; exact .sse hs⟩
     | @sys len a r11 zf sf cf of hs hok hwr =>
-      have ha : Y.Good i { a with oth := fun _ => none } ∧ IsSys Y.O code base m (run (n + 1)) { a with oth := fun _ => none } := by
-        refine ⟨⟨hwr, fun _ h => absurd rfl h⟩, hwr, fun _ => rfl, hok, len, r11, zf, sf, cf, of, hs, ?_⟩
+      have ha : Y.Good i { a with oth := fun _ => none, mv := id, top := 0 } ∧ IsSys Y.O code base m (run (n + 1)) { a with oth := fun _ => none, mv := id, top := 0 } := by
+        refine ⟨⟨hwr, fun _ h => absurd rfl h, rfl, rfl⟩, hwr, fun _ => rfl, hok, len, r11, zf, sf, cf, of, hs, ?_⟩
         rw [← hm2]; unfold X.back Ans.on Ans.put; split <;> rfl
       have hw : ws Y code base run i0 (n + 1) = { ws Y code base run i0 n with
           log := put1 (ws Y code base run i0 n).log i (.sys m.kcall m.mem :: l)
@@ -494,9 +510,9 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
     | @cpu a aux q hs =>
       have hq : ∃ q, CpuAt code base m q := ⟨q, hs⟩
       have eq : hq.choose = q := hs.uniq hq.choose_spec
-      have ha : Y.Good i { a with wr := fun _ => none, oth := fun _ => none } ∧
-          IsCpu q m (run (n + 1)) { a with wr := fun _ => none, oth := fun _ => none } :=
-        ⟨⟨fun _ h => absurd rfl h, fun _ h => absurd rfl h⟩, fun _ => rfl, fun _ => rfl, aux, by rw [← hm2]; cases q <;> rfl⟩
+      have ha : Y.Good i { a with wr := fun _ => none, oth := fun _ => none, mv := id, top := 0 } ∧
+          IsCpu q m (run (n + 1)) { a with wr := fun _ => none, oth := fun _ => none, mv := id, top := 0 } :=
+        ⟨⟨fun _ h => absurd rfl h, fun _ h => absurd rfl h, rfl, rfl⟩, fun _ => rfl, fun _ => rfl, aux, by rw [← hm2]; cases q <;> rfl⟩
       have hw : ws Y code base run i0 (n + 1) = { ws Y code base run i0 n with
           log := put1 (ws Y code base run i0 n).log i (.cpu q :: l)
           ans := put1 (ws Y code base run i0 n).ans i

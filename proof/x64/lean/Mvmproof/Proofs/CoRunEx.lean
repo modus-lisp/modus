@@ -380,7 +380,7 @@ theorem Y_ok : Y.Ok where
 
 /-- **It is a `Weave`.** -/
 theorem ex_weave : Weave Y prog gc ent ent D (R gc) false m0 := by
-  have e0 : Entered (S gc).P false (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0⟩) m0.stt [] :=
+  have e0 : Entered (S gc).P false (fun _ => ⟨0, fun _ => none, fun _ => none, fun _ => 0, 0, 0, _root_.id, 0⟩) m0.stt [] :=
     ⟨⟨all_ok, by show readZ M0 G.cur 8 = shrW 0 1; decide +kernel, by show readZ M0 (0x30000011 + 7) 8 ≠ 195932341; decide +kernel, nofun⟩, rfl, rfl⟩
   refine protoWeave (T := (S gc).P) Y_ok S_ok.proto (fun _ a ha i hi => O_iff.mpr ?_) (fun j => ?_) (fun j => ⟨rfl, Nat.zero_le _, ?_, ?_, ?_⟩) (fun j => obeys_keeps fun κ s h1 h2 h3 h4 => R_keeps ?_) e0 rfl (.inl rfl) fun k hk _ => ?_
   · have : cfgWords.all (fun a => (List.range 8).all fun i => !rng tr (a + i.toUInt64).toNat) = true := by decide +kernel

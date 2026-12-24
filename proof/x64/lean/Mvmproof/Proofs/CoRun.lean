@@ -176,10 +176,10 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     ⟨f.st, fun i hi => f.sl i (by unfold k3 at hi; simpa using hi), f.r17, f.r18, f.r19⟩
   have hd3' : A3.arm.hd = h + 3 := by show A3.hd + 1 = _; rw [hd3]
   -- from the `setjmp` on to anywhere, but for a longjmp back to it
-  have go : ∀ {R}, (∀ s g Kt B KB w, R ≠ .thr (h + 3) s g Kt B KB w) → Runs (S.Y.env j κ) P S.gc Progv.coRun 23 (down coEntryN 0 z) A3.arm (kArm K3) R → Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K R := fun n hR => by
+  have go : ∀ {R}, (R.to ≠ some (h + 3)) → Runs (S.Y.env j κ) P S.gc Progv.coRun 23 (down coEntryN 0 z) A3.arm (kArm K3) R → Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K R := fun n hR => by
     refine r1 _ (.call (b := A1.sb) hF (fit f1.st) rfl (by rw [dn1 f1.st]; exact q) (r3 _ (.setjmp hF (fit f3.st) rfl fs3 (by omega) hR ?_)))
     rw [hd3]; exact n
-  have qn : ∀ {R : Ends} {d : Nat}, R.quits → ∀ s g Kt B KB w, R ≠ .thr d s g Kt B KB w := fun q s g Kt B KB w e => by rw [e] at q; exact q
+  have qn : ∀ {R : Ends} {d : Nat}, R.quits → R.to ≠ some d := fun q => by rw [q.to]; nofun
   -- an error in what is called at `pc`
   have err : ∀ {pc m : Nat} {A4 : Act} {K4 : Nat → Bool} {sg4 : Nat → UInt64} {va4 vl4 : UInt64} {s5 : Mvmproof.S} {K5 : Nat → Bool} {w5 : List Ev}, Fr A4 K4 3 m sg4 va4 vl4 → sg4 0 = sg3 0 →
       (∀ R, Runs (S.Y.env j κ) P S.gc Progv.coRun pc (down coEntryN 0 z) A4 K4 R → Runs (S.Y.env j κ) P S.gc Progv.coRun 23 (down coEntryN 0 z) A3.arm (kArm K3) R) →
@@ -247,7 +247,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     have mz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → s7.mem y.toNat = s5.mem y.toNat := fun y h1 h2 => (m7 y h1 (H6.zb o h2).1 (H6.zb o h2).2).trans (m6 y h1)
     have nz : ∀ y, ¬ S.W j y → ¬ Zb keys c y := fun y h1 h2 => h1 (hS.VW (zz.V y h2))
     have e16 : s7.reg 16 = s5.reg 16 := v16.2.trans (k6.2.trans rfl)
-    refine .inr ⟨s7, K7, w5, go (fun _ _ _ _ _ _ e => nomatch e) (rr _ (r4 _ (site.ret _ _ _ _ _ q1 (r6 _ ?_)))), fun x hx => ?_, v19.2, by rw [e16]; exact q4, ?_⟩
+    refine .inr ⟨s7, K7, w5, go (by nofun) (rr _ (r4 _ (site.ret _ _ _ _ _ q1 (r6 _ ?_)))), fun x hx => ?_, v19.2, by rw [e16]; exact q4, ?_⟩
     · have e1 : A6.sb = S.sb j := sm6.sb
       have e2 : A6.w = w5 := sm6.w
       rw [← e1, ← e2]; exact r7

@@ -285,9 +285,9 @@ theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.O
   have fits1 : Fits F.n A1.stack.length z := by rw [f1.st, hn]; exact fitsK hz (Nat.zero_le _)
   have b2 : Bs S j c κ A2.s.mem := b0.keep fun y h _ => m12 y h
   have ha : F.body[13875]? = some .setjmp := HF.pre.at_ 13875 _ rfl
-  have go : ∀ {R}, (∀ s g Kt B KB w, R ≠ .thr (h + 2) s g Kt B KB w) → Runs (S.Y.env j κ) P S.gc coEntry 13885 z A2 K2 R → Runs (S.Y.env j κ) P S.gc coEntry 13770 z A K R := fun n hR =>
+  have go : ∀ {R}, (R.to ≠ some (h + 2)) → Runs (S.Y.env j κ) P S.gc coEntry 13885 z A2 K2 R → Runs (S.Y.env j κ) P S.gc coEntry 13770 z A K R := fun n hR =>
     r1 _ (.setjmp hF fits1 ha fs1 (by omega) (r2 _ hR) (by rw [hd1]; exact n))
-  have qn : ∀ {R : Ends} {d : Nat}, R.quits → ∀ s g Kt B KB w, R ≠ .thr d s g Kt B KB w := fun q s g Kt B KB w e => by rw [e] at q; exact q
+  have qn : ∀ {R : Ends} {d : Nat}, R.quits → R.to ≠ some d := fun q => by rw [q.to]; nofun
   have dn : down F.n A2.stack.length z = down coEntryN 0 z := by rw [st2, hn]; rfl
   have ks : ∀ v, spilled v = false → K2 v = false → (K2 v || spilled v) = false := fun v h h' => by rw [h, h']; rfl
   have E2 : At S j z (h + 2) c κ s (A2.enter A2.stack) (fun v => K2 v || spilled v) :=

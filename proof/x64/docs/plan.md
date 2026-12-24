@@ -888,6 +888,27 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    In the example `*co-fns*` now has a symbol, its cached function is a closure among the new objects, and the resolver is the image's code.  `gen_ok`, `icl_ok`: in the same memory a generic function and an interpreter's
    closure meet what `run_ok` asks too, with functions that return NIL in the place of the dispatch and of the interpreter.
 
+43. **What a collection is allowed to do, and that every function goes on after one** (2026-12-24; `Kernel.lean`, `Program.lean`, `Sweep.lean`, `Call.lean`, `ExampleGc.lean`).
+   Until now a heap check that found no room ended the run (`gcEnd`).  The collector is still not proved: it is outside, like the kernel, and what it did is in the answer (`Ans`).
+   - **What the collector does to the machine** (`X.swept`), read off `emit-gc-trampoline`.  It pushes every register but RSP, R12, R14 and R15, scans each 8-byte word from there to the
+     stack's top in place, and pops them.  So there is one function `ρ` on words (`Ans.mv`); each of those registers and every stack word `w` is `ρ w` afterwards, the
+     callers' frames included.  RSP and R15 (NIL) stay, R12 and R14 are the new allocation pointer and limit.  The flags and the FP registers may be anything.
+     Memory off the stack is what the answer says (`Ans.oth`): the heap the program finds.
+   - **What is asked of it** (`Env.Swept`): it scanned this stack up to its top; `ρ` leaves addresses in the stack alone (the saved RBPs); it does not write the handler frames; and, for the
+     whole program (`hmv` of `function_returns`), `ρ` leaves the return addresses in the code alone.
+   - **In the spec** `gcGo` goes on after a check that found no room, if there is room after the collection.  A run with collections ends in `moved ρ R`, `ρ` what they all made of a word.  A
+     caller goes on with `ρ` of what it had: its spill slots, its frame, its pushed words, V4 and the closure environment (`Act.mv`; `callG`, `caughtG`, `resumeG` and the others).
+   - **Proved**: `sweep_ok` (the check, the collection, and the check again); and `runs_ok` and `function_returns` with all of these rules, so what the bytes do is what the spec says,
+     however many collections there are and however deep they come.
+   - **A setjmp's RBX is not scanned.**  The collector leaves the handler frames of the running thread alone, so after a longjmp V4 is the word from before the collection.  The spec says so
+     (`caughtG`); a program that used V4 there would have no use of it.  A liveness pass over the image found V4 live on the caught path at none of the 612 `setjmp` sites.
+
+   `gc_ok` (`ExampleGc.lean`) has the bytes of a caller and of a callee that finds no room; `gcA_swept` is a collection that moves an object and meets what is asked.
+
+   **Not covered.**  Whether the collector does this is stage 2.  `Swept` says nothing of the heap: that what a moved pointer points to is the object that was there must come from the program's own
+   contract.  Where several stacks are woven (`Weave.lean`, `Path.lean`: coroutines) collections are left out for now (`Lay.Good`: `ρ` is the identity and the top 0, which no
+   `Swept` allows; `Runs.still`), so in the coroutine theorems a run still ends at a check that finds no room.  Next: that contract for the heap, and the coroutine code past its checks.
+
 The image has no instruction left without a spec.
 
 ## Open decisions 

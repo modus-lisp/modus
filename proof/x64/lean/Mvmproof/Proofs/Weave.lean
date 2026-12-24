@@ -46,40 +46,6 @@ structure Strand where
   h : Nat
   L : List Hfr
 
-/-- The end of a stack's run, `m` the machine at its start (`function_returns`). -/
-def Post (code : List UInt8) (base : Nat) (E : Env) (L : List Hfr) (m : X) : Ends → X → Prop
-  | .ret r Kr b _, m' =>
-    m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧
-    m'.reg 5 = m.reg 5 ∧ m'.reg 3 = m.reg 3 ∧
-    (∀ v p, phys v = some p → v ≠ 4 → Kr v = false → m'.reg p = r.reg v) ∧
-    (∀ x, E.O x → m'.mem x.toNat = r.mem x.toNat) ∧
-    (∀ x : Nat, (m.reg 4).toNat ≤ x → x < E.hi → m'.mem x = m.mem x) ∧
-    Win E.fs L m'.mem ∧ m'.sb = b
-  | .thr d s g Kt _ _ _, m' =>
-    (∃ fr, L[d]? = some fr ∧ m'.rip = fr.ip.toNat ∧ m'.reg 4 = fr.rsp ∧ m'.reg 5 = fr.rbp ∧ m'.reg 3 = fr.rbx) ∧
-    m'.reg 0 = tWord ∧ Win E.fs (L.take d) m'.mem ∧
-    (∀ x, E.O x → m'.mem x.toNat = s.mem x.toNat) ∧
-    (∀ v p, phys v = some p → 17 ≤ v → Kt v = false → m'.reg p = s.reg v) ∧
-    (∀ x : Nat, (m.reg 4).toNat ≤ x → x < E.hi → m'.mem x = m.mem x) ∧ m'.sb = ⟨E.fs, g⟩
-  | .away _ _ _ r M b _ _ _, m' =>
-    m'.rip = (r 0).toNat ∧ m'.reg = r ∧ m'.sb = b ∧ (∀ x, E.O x → m'.mem x.toNat = M x.toNat) ∧
-    (∀ x : Nat, (m.reg 4).toNat ≤ x → x < E.hi → m'.mem x = m.mem x)
-  | .exit cd s _, m' =>
-    SysAt code base m' 2 ∧ m'.reg 0 = 231 ∧ m'.reg 7 = cd ∧ (∀ x, E.O x → m'.mem x.toNat = s.mem x.toNat)
-  | .stop o s K _, m' =>
-    StopAt code base o m' ∧ (∀ v p, phys v = some p → K v = false → m'.reg p = s.reg v) ∧ (∀ x, E.O x → m'.mem x.toNat = s.mem x.toNat)
-  | .off _, _ => True
-
-/-- `function_returns`, its conclusion by name. -/
-theorem returns_post {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool} {ent obj : Nat → Nat}
-    {adr : Nat → Nat → Nat} (hP : Placed P gc code base ent obj adr) (hap : E.Apart) (hw : E.Hw) (hg : gc = true → E.Cfg)
-    {f z : Nat} {F : Fn} (hf : P.fn f = some F) {s : Stt} {h : Nat} {K : Nat → Bool} {R : Ends} (hR : Runs E P gc f 0 z (s.act h) K R)
-    {m : X} {L : List Hfr} (hr : m.rip = ent f ∨ m.rip = obj f) (hE : Entry E F.n K s.s [] s.sb m) (hz : (m.reg 4).toNat = E.lo + z)
-    (hL : L.length = h + 1) (hc : h ≤ 512) (hW : Win E.fs L m.mem) :
-    ReachesK E.kern code base (fun m' l' => LogOk E.O R.log l' ∧ Post code base E L m R m') m [] :=
-  (function_returns hP hap hw hg hf hR hr hE nofun hz hL hc hW (l := []) trivial).mono fun _ _ h => by
-    cases R <;> exact h
-
 section
 variable {ι : Type} [DecidableEq ι]
 
@@ -152,12 +118,13 @@ theorem KeptL.tail {O : UInt64 → Prop} {κ : Nat → Ans} {M0 : Nat → UInt8}
   | [], _, h => h
   | e :: a, _, h => KeptL.tail (a := a) (by cases e <;> first | exact h.2 | exact h)
 
-theorem lastM_skip {κ : Nat → Ans} {M0 : Nat → UInt8} : ∀ {a b : List Ev}, (∀ e ∈ a, ¬ e.isAway) → lastM κ M0 (a ++ b) = lastM κ M0 b
-  | [], _, _ => rfl
-  | e :: a, b, h => by
+theorem lastM_skip {κ : Nat → Ans} {M0 : Nat → UInt8} : ∀ {a b : List Ev}, (∀ e ∈ a, ¬ e.isAway) → (∀ e ∈ a, ¬ e.isGc) → lastM κ M0 (a ++ b) = lastM κ M0 b
+  | [], _, _, _ => rfl
+  | e :: a, b, h, g => by
     have h1 := h e (List.mem_cons_self ..)
-    have h2 := lastM_skip (κ := κ) (M0 := M0) (a := a) (b := b) fun e he => h e (List.mem_cons_of_mem _ he)
-    cases e <;> first | exact h2 | exact absurd trivial h1
+    have g1 := g e (List.mem_cons_self ..)
+    have h2 := lastM_skip (κ := κ) (M0 := M0) (a := a) (b := b) (fun e he => h e (List.mem_cons_of_mem _ he)) fun e he => g e (List.mem_cons_of_mem _ he)
+    cases e <;> first | exact h2 | exact absurd trivial h1 | exact absurd trivial g1
 
 theorem sum_le {α : Type} {f g : α → Nat} : ∀ {js : List α}, (∀ j, f j ≤ g j) → (js.map f).sum ≤ (js.map g).sum
   | [], _ => Nat.le_refl _
@@ -189,8 +156,13 @@ variable (code base) in
 def Q (Y : Lay ι) (D : ι → Strand) (j : ι) (κ : Nat → Ans) (mj : X) (e : Ends) (m' : X) (l' : List KEv) : Prop :=
   (LogOk (Y.env j κ).O e.log l' ∧ Post code base (Y.env j κ) (D j).L mj e m') ∧ ∀ k : { k // k ≠ j }, LogOk (Y.env2 j k κ).O e.log l'
 
+/-- No answer a stack gets is a collection's, and so none happens. -/
+theorem still_of (H : Weave Y P gc ent obj D R i0 m0) {j : ι} {κ : Nat → Ans} (gk : ∀ k, Y.Good j (κ k)) {s : Stt} {e : Ends}
+    (hR : Runs (Y.env j κ) P gc (D j).f 0 (D j).z (s.act (D j).h) spilled e) : ∀ x ∈ e.log, ¬ x.isGc :=
+  (hR.still (fun i h => by have := (gk i).2.2.2; have h : (κ i).top = Y.hi j := h; have := (H.size j).1; omega) fun _ h => nomatch h).1
+
 /-- A stack begun at `m`. -/
-theorem start_tree (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base ent obj adr) {j : ι} {κ : Nat → Ans} {m : X}
+theorem start_tree (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base ent obj adr) {j : ι} {κ : Nat → Ans} (gk : ∀ k, Y.Good j (κ k)) {m : X}
     (hR : Runs (Y.env j κ) P gc (D j).f 0 (D j).z (m.stt.act (D j).h) spilled (R j κ m.stt)) (h4 : (m.reg 4).toNat = Y.lo j + (D j).z) (hr : m.rip = ent (D j).f ∨ m.rip = obj (D j).f)
     (hW : Win (Y.fs j) (D j).L m.mem) :
     ReachesK κ code base (Q code base Y D j κ m (R j κ m.stt)) m [] := by
@@ -212,13 +184,16 @@ theorem start_tree (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code b
       fs := rfl
       gs := rfl }
   have hg : gc = true → (Y.env j κ).Cfg := fun g a ha i hi => Lay.env_O.mpr (H.cfg g a ha i hi)
-  have T := returns_post hP Lay.env_apart (Lay.env_hw H.ok) hg hF hR hr (ent' rfl rfl) h4 w1 w2 hW
+  have hmv : ∀ i f pc, (κ i).mv (.ofNat (adr f pc)) = .ofNat (adr f pc) := fun i _ _ => by rw [(gk i).2.2.1]; rfl
+  have ng := still_of H gk hR
+  have T := function_returns hP Lay.env_apart (Lay.env_hw H.ok) hg hmv hF hR hr (ent' rfl rfl) nofun h4 w1 w2 hW (l := []) trivial
   refine ReachesK.all (N := (R j κ m.stt).log.length) (fun _ _ h => h.1.length) (fun _ _ h => h.length)
+    (fun _ _ h => h.1.no_gc ng) (fun _ _ h => h.no_gc ng)
     T fun k => ?_
   · have hR2 := hR.mono_T (T' := fun x => (Y.T x ∧ ¬ Y.stk j x) ∧ ¬ Y.own k x) (fun _ h => h.1)
       fun x hx h => ⟨h, H.ok.ts hx⟩
     have hg2 : gc = true → (Y.env2 j k κ).Cfg := fun g a ha i hi => Lay.env2_O H.ok k.2 (.inl (H.cfg g a ha i hi))
-    exact (returns_post (E := Y.env2 j k κ) hP Lay.env2_apart (Lay.env2_hw H.ok k.2) hg2 hF hR2 hr (ent' rfl rfl) h4 w1 w2 hW).mono
+    exact (function_returns (E := Y.env2 j k κ) hP Lay.env2_apart (Lay.env2_hw H.ok k.2) hg2 hmv hF hR2 hr (ent' rfl rfl) nofun h4 w1 w2 hW (l := []) trivial).mono
       fun _ _ h => h.1
 
 /-- Stack `j` is at its jump away, the machine at `p`, `lg` its log, `l0` the spec's when it was last entered. -/
@@ -227,7 +202,7 @@ def Pnd (Y : Lay ι) (j : ι) (κ : Nat → Ans) (M0 : Nat → UInt8) (w : List 
     (∀ k, k ≠ j → ∀ x, Y.own k x → p.mem x.toNat = M x.toNat) ∧ ∀ x, ¬ Y.O x → M x.toNat = lastM κ M0 l0 x.toNat
 
 theorem pend_of (hY : Y.Ok) {j : ι} {κ : Nat → Ans} {mj : X} {e : Ends} {m' p : X} {es lg : List KEv} {l0 : List Ev}
-    (h : ReachesK κ code base (Q code base Y D j κ mj e) m' (.away p :: (es ++ lg))) (hk : KeptL Y.O κ mj.mem e.log)
+    (h : ReachesK κ code base (Q code base Y D j κ mj e) m' (.away p :: (es ++ lg))) (hk : KeptL Y.O κ mj.mem e.log) (ng : ∀ x ∈ e.log, ¬ x.isGc)
     (h0 : l0 <:+ e.log) (hl : l0.length = lg.length) (hn : ∀ e ∈ es, ¬ e.isAway) : Pnd Y j κ mj.mem e.log (es ++ lg) p l0 := by
   obtain ⟨m2, lf, ⟨⟨h1, _⟩, h2⟩, pre, rfl⟩ := h.ex
   have s1 := h1.split.2
@@ -249,10 +224,11 @@ theorem pend_of (hY : Y.Ok) {j : ι} {κ : Nat → Ans} {mj : X} {e : Ends} {m' 
       · have s2 := (h2 ⟨k, hkj⟩).split.2
         rw [hd] at s2
         exact s2.1.2.2.1 x (Lay.env2_O hY hkj (.inr hx))
-      · obtain ⟨q, hq⟩ := sfx
+      · have sfx0 := sfx
+        obtain ⟨q, hq⟩ := sfx
         rw [← hq] at hk
         have := hk.tail.1 x hx
-        rw [this, el, lastM_skip na]
+        rw [this, el, lastM_skip na fun e he => ng e (sfx0.subset (List.mem_cons_of_mem _ (List.mem_of_mem_take he)))]
     | _ => exact ka.elim
 
 theorem kept_of {j : ι} {κ : Nat → Ans} {m : X} {e : Ends}
@@ -361,7 +337,7 @@ theorem land (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base en
   have PI : Pnd Y i (κs i) (bs i).mem (Rs i).log (es ++ (W n).log i) (run n') li := by
     have := T (run n')
     rw [A.log] at this
-    exact pend_of H.ok this (kept_of (I.runs i (by rw [hli]; nofun))) (I.suf i _ hli) (Ilen _ hli) A.no
+    exact pend_of H.ok this (kept_of (I.runs i (by rw [hli]; nofun))) (still_of H (gd i) (I.runs i (by rw [hli]; nofun))) (I.suf i _ hli) (Ilen _ hli) A.no
   obtain ⟨a, r, M, b, l, hN, hll, hev, hM1, hM2⟩ := id PI
   -- the others' bytes are as they were
   have oth : ∀ k, k ≠ i → ∀ x, Y.own k x → (run n').mem x.toNat = (run n).mem x.toNat := fun k hk x hxk => by
@@ -429,7 +405,7 @@ theorem land (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base en
           obtain ⟨g1, g2, g3⟩ := H.win j
           exact Win.congr (E := Y.env j (κs j)) (Lay.env_hw H.ok) (by omega)
             (fun x hxw => (fresh' j hn x (.inr ((Lay.env_H H.ok).mp hxw))).symm) g3
-        have := start_tree H hP (by rw [← hbj]; exact rj) sp1 (by rw [m1]; dsimp only; rw [p0]; exact hip) hW
+        have := start_tree H hP (gd j) (by rw [← hbj]; exact rj) sp1 (by rw [m1]; dsimp only; rw [p0]; exact hip) hW
         rw [← hbj] at this ⊢
         exact this
       · rw [w1] at hk hkj ⊢; dsimp only at hk hkj ⊢; rw [put1_eq] at hk; cases hk; rw [hbj]; rfl
@@ -464,7 +440,7 @@ theorem land (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base en
     obtain ⟨a', r', M', b', l', hN', hll', hev', hM1', hM2'⟩ := PJ.pnd
     -- what it is answered
     have ga : Y.Good j (backA p (run (n' + 1))) := by
-      refine ⟨fun _ h => absurd rfl h, fun x hxn => ?_⟩
+      refine ⟨fun _ h => absurd rfl h, fun x hxn => ?_, rfl, rfl⟩
       have hne : (run (n' + 1)).mem x ≠ p.mem x := fun e => hxn (if_pos e)
       have h64 := (H.size j).2
       refine ⟨Classical.byContradiction fun hc => ?_, fun y hy hH => ?_⟩
@@ -570,8 +546,8 @@ theorem weave_aux (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code ba
   | succ c ih =>
     intro n hh I hc
     obtain ⟨l, hl⟩ := Option.ne_none_iff_exists'.mp I.on
-    obtain ⟨n', es, A, alt⟩ := seg hx I.tree n rfl rfl rfl
     have gd : ∀ j k, Y.Good j (κs j k) := fun j k => kap_good j k
+    obtain ⟨n', es, A, alt⟩ := seg hx (fun _ _ h => h.1.1.no_gc (still_of H (gd _) (I.runs _ I.on))) I.tree n rfl rfl rfl
     rcases alt with hq | ⟨hj, T⟩
     · -- the end
       obtain ⟨⟨h1, h2⟩, -⟩ := hq
@@ -645,7 +621,7 @@ theorem weave (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base e
     · subst e; exact r0
     · exact absurd (put1_ne e) hk
   · rw [hc, h0]
-    have := start_tree H hP (by rw [← hb]; exact r0) H.sp0 H.ip0 (H.win i0).2.2
+    have := start_tree H hP (gd i0) (by rw [← hb]; exact r0) H.sp0 H.ip0 (H.win i0).2.2
     rw [← hb] at this ⊢; exact this
   · rw [hc, put1_eq] at hk; cases hk; rw [hc, hb, h0]; rfl
   · rw [hc] at hkj; rw [put1_ne hkj] at hk; cases hk

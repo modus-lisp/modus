@@ -285,7 +285,7 @@ What the theorems need of the rest of the system:
   and it ends at `exit_group`.
 - V1-V3 are lost, as the arguments go in their registers.  `--flow` finds no read of them after a trap.
 - There is no template file.  `imgcheck` compares every place, and the 150 distinct words decode as objdump says.
-- The proof image is built from modus 10d157ca and the two fixes (branch `a64-proof-image`).
+- The proof image was built from modus 10d157ca and the two fixes (branch `a64-proof-image`); since section 23 from main a3a12c59 (`a64-proof-image-2`).
 
 ## 14. The small integer opcodes
 
@@ -390,13 +390,20 @@ asks it in.
 - A fill asks about its one value, whatever the count, also when the count is 0.
 - A block move pushes 4 registers while it asks, so with threads the rule wants 32 free bytes of stack instead of 16, and those bytes are unknown after it.
 
-## 23. Next
+## 23. The move to modus main a3a12c59
 
-The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
+Done 2026-12-24.  119 commits newer than 10d157ca.  For the hosted CLI the translator differs in one word, `clone`'s flags; the rest of what is new in
+`translate-aarch64.lisp` runs only in the JIT, or for tail calls, which the build has off.  With that word changed the new image is `PLACED` at once: 9,511 functions,
+3,725,393 instructions, none without a theorem.  The compiler's changes gave other bytecode but no new shape.  `--flow` has the same few functions.
+
+- Build it with `MODUS_VESSEL` at `vessel.pin`'s commit (`scripts/vessel-checkout.sh`): `~/vessel` may be far behind.
+- The mvmproof pin stays c7f2a1c2: nothing here needs its newer files.
+
+## 24. Next
 
 With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run, a
-change of the number of threads, and what `GENERIC-ADD` and its siblings compute.  The smaller ones are listed at the head of `Program.lean`.  To decide: take one of these
-up, or call the description complete and move the pins.
+change of the number of threads, and what `GENERIC-ADD` and its siblings compute.  The smaller ones are listed at the head of `Program.lean`.  To decide: one of these, or what the JIT adds
+(registers for frame slots, linkage cells).
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

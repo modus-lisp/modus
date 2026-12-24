@@ -49,8 +49,8 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
   -1 or 0 on ARM and 0 on x86.  Whether the CLI ever truncates such a double without a range check was not looked at.
 - **Tail calls** are not covered; the CLI is built with them off (`*tail-calls*` NIL).  The template finds the
   saved registers from SP, so it is right only when nothing is pushed.
-- **Trap 0x540's `clone` has `CLONE_SETTLS` in its flags (0x3D0F00) and 0 for the new thread's window**, so the thread starts with TPIDR_EL0 at 0.
-  Its first words read its window from memory and set it, unless that word is 0.  Newer modus main has other flags (8c5a6fa7: 0x350F00); the proof
-  is of the flags in this image.
+- **Trap 0x540's `clone` had `CLONE_SETTLS` in its flags (0x3D0F00) and 0 for the new thread's window**, so the thread started with TPIDR_EL0 at 0.
+  Since modus 8c5a6fa7 the flags are 0x350F00 and it starts with its parent's; the proof is of these.  Its first words read its window from memory and set it,
+  unless that word is 0.
 - **Trap 0x520 does not look at what the kernel answers** to its four `rt_sigaction` and to `sigaltstack`: a handler that was not installed goes unseen.
   It loses V1-V3; `--flow` finds no read of a lost one.

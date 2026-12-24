@@ -132,9 +132,9 @@ theorem seg_save2 : Seg save2T (fun m m' => 32 ≤ m.sp.toNat → m'.reg = m.reg
     rw [read64_write64]
 
 theorem seg_cloneNr : Seg cloneNrT (fun m m' => m'.reg = upd (upd m.reg 0 cloneFl) 8 220 ∧ m'.sp = m.sp ∧ m'.mem = m.mem) := by
-  refine (seg_cons (i := .movz 0 0xF00 0) (by decide) <| seg_cons (i := .movk 0 0x3D 1) (by decide) <| seg_w (i := .movz 8 220 0) (by decide)).mono fun m m' h => ?_
+  refine (seg_cons (i := .movz 0 0xF00 0) (by decide) <| seg_cons (i := .movk 0 0x35 1) (by decide) <| seg_w (i := .movz 8 220 0) (by decide)).mono fun m m' h => ?_
   rw [ex_movz (by decide), ex_movk (by decide), ex_movz (by decide)] at h
-  have e : UInt64.ofNat ((UInt64.ofNat (0xF00 * 2 ^ (16 * 0))).toNat - (UInt64.ofNat (0xF00 * 2 ^ (16 * 0))).toNat / 2 ^ (16 * 1) % 65536 * 2 ^ (16 * 1) + 0x3D * 2 ^ (16 * 1)) = cloneFl := by decide +kernel
+  have e : UInt64.ofNat ((UInt64.ofNat (0xF00 * 2 ^ (16 * 0))).toNat - (UInt64.ofNat (0xF00 * 2 ^ (16 * 0))).toNat / 2 ^ (16 * 1) % 65536 * 2 ^ (16 * 1) + 0x35 * 2 ^ (16 * 1)) = cloneFl := by decide +kernel
   have e8 : UInt64.ofNat (220 * 2 ^ (16 * 0)) = 220 := by decide +kernel
   subst h
   refine ⟨funext fun r => ?_, rfl, rfl⟩

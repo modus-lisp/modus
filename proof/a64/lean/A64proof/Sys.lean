@@ -134,14 +134,14 @@ def setTpFrontT : List UInt32 := saveT ++ [eAsr 0 0 1]
 def setTpT : List UInt32 := setTpFrontT ++ wTp :: ([eMovz 0 0 0] ++ restT)
 
 /-- `trap #x0540`, `%SPAWN-THREAD`: a thread that runs the code at V0 on the stack at V1, its number to go to V2.  The flags are
-`CLONE_VM | FS | FILES | SIGHAND | THREAD | SYSVSEM | SETTLS | PARENT_SETTID | CHILD_CLEARTID`; `docs/divergence.md` has more on `SETTLS`. -/
-def cloneFl : UInt64 := 0x3D0F00
+`CLONE_VM | FS | FILES | SIGHAND | THREAD | SYSVSEM | PARENT_SETTID | CHILD_CLEARTID`; the child sets its TPIDR_EL0 itself. -/
+def cloneFl : UInt64 := 0x350F00
 def cloneCall (r : Nat → UInt64) : KCall := ⟨56, cloneFl, sarW (r 1) 1, sarW (r 2) 1, 0, sarW (r 2) 1, 0⟩
 /-- `stp x1,x2,[sp,#-32]!; stp x3,x9,[sp,#16]` -/
 def save2T : List UInt32 := [0xA9BE0BE1, 0xA90127E3]
 def cloneMvs : List Mv := [.asr 9 0, .asr 1 1, .asr 2 2, .mov 4 2, .z 3 0]
 /-- The flags and the number. -/
-def cloneNrT : List UInt32 := [0xD281E000, 0xF2A007A0, 0xD2801B88]
+def cloneNrT : List UInt32 := [0xD281E000, 0xF2A006A0, 0xD2801B88]
 /-- The parent: `lsl x0,x0,#1`, and the second pushed pairs back. -/
 def cloneBackT : List UInt32 := [0xD37FF800, 0xA94127E3, 0xA8C20BE1]
 /-- The child: its own window's word, a call of the code, `exit(0)` -/

@@ -162,8 +162,8 @@ and the word that counts the threads stays as it is during a run, so a run ends 
 **The slow ways of the checked arithmetic and of `yield` are proved** (`Proofs/Slow.lean`, cases of `function_returns`), same axioms.
 A sum, difference or product that does not fit goes to a tail behind the function, which calls one function of the program's (`GENERIC-ADD`,
 `GENERIC-SUBTRACT`, `GENERIC-MULTIPLY`) and puts its result in Vd (`Runs.slow`).  A `yield` that finds a stop asked for puts the allocation limit by and
-makes it 0 (`Runs.pollS`), so the next allocation calls the collector, where a run ends.  All 11,715 and 10,075 tails of the image are compared.  Their 270
-different texts are in `gen/templates15.txt`, 314 distinct words, which decode as objdump says.  That the callee's result is the right number is not said: it is
+makes it 0 (`Runs.pollS`), so the next allocation calls the collector, where a run ends.  All tails of the image are compared (10,133 and 8,916 in the newest).  Their 269
+different texts are in `gen/templates15.txt`, 309 distinct words, which decode as objdump says.  That the callee's result is the right number is not said: it is
 the program's code, not the translator's.
 
 **The shared-store guard is proved for any number of threads** (`Guard.lean`, `Proofs/Guard.lean`, `Proofs/BlkPass.lean`, cases of
@@ -181,8 +181,9 @@ be met (`demo_runs` has none left).  `Proofs/Instance2.lean` does the same with 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
 the proved emitters and compares them with the words of the finished file.  `Img.placedB_sound` (`Check.lean`, same axioms)
-says that the answer `PLACED` means `Placed`.  On modus 10d157ca with the two system call fixes below it is `PLACED` for all 9,448 functions, 7,784,769 words, in
-about 16 seconds.  The slot cache, the padding before loop heads and the merged bounds checks are
+says that the answer `PLACED` means `Placed`.  On modus main a3a12c59 (2026-12-24) it is `PLACED` for all 9,511 functions, 7,641,163 words, in
+about 16 seconds; so it was on the image before, 10d157ca with the two system call fixes below (9,448 functions).  Numbers of places elsewhere in this file are
+the older image's.  The slot cache, the padding before loop heads and the merged bounds checks are
 modelled and proved.  Each of 85 single-bit changes to the words was caught: one per kind of instruction, eight in a cold call's site and stub, twelve in the
 handler traps and their routines, six in the argument copy, sixteen in
 the system call traps, and six in the small integer opcodes.  Of the words for doubles, 138 more were changed, one bit in each of the 23
@@ -192,20 +193,21 @@ each of the ten block operations, eight times over, all ten were reported each t
 flush, page, call and "safe" traps, twice over, all 45 each time.  And in each of the last 39 instructions, three times over: all 39.
 With one bit changed in a tail, or in the branch to it, in each of 400 functions, three times over: all 400 each time.
 With one bit changed at a call of the guard in each of 300 functions, three times over: all 300 each time.  With one changed in the guard's routine,
-four times: each time all 2,096 functions that call it.
+four times: each time all 2,096 functions that call it.  All of these were on the older image; on the new one 400 tails, 300 guard calls
+and the guard's routine were done again, once each, with the same result, and the older image is refused, at its two `clone`s.
 
 What that does not say:
 
-- Each of the 3,778,646 instructions has a theorem.  It does not follow that every run has one: `Runs` gives no meaning to some ways through an
+- Each of the 3,725,393 instructions has a theorem.  It does not follow that every run has one: `Runs` gives no meaning to some ways through an
   instruction, listed at the head of `Program.lean`.  The larger ones: the collector, a signal,
   and a change of the number of threads.  A guard's refusal ends the run; on a real system the signal handler goes on from there.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.
-  `imgcheck` compares each `fn-addr`'s word with its function's entry (9,952 right, 0 wrong); 16 name no function
+  `imgcheck` compares each `fn-addr`'s word with its function's entry (10,033 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
-- The numbers are for one build, and its source is not modus main: main has the two fixes too, but also newer work in the AArch64
-  translator (more vregs kept in frame slots, a change to `clone`) that has no proofs yet.
+- The numbers are for one build.  What the translator emits only at run time, for the JIT, is not in it and has no proofs: registers that stand for frame
+  slots (`*a64-homes*`), calls through linkage cells, tail calls.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

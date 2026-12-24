@@ -120,10 +120,14 @@
 ;; boot/boot-uefi-x64.lisp: #+sbcl ... #-sbcl nil -- image source, where an edit changes the
 ;; image's source hash).  The image records every knob its build read, so a CCL- or ABCL-hosted
 ;; image lacked these three and differed from SBCL's by exactly that.  Those hosts read them
-;; here, and refuse one that is set: they would record it and not act on it.
+;; here, and refuse one that is set: they would record it and not act on it.  The attested
+;; builder's kernel installs no IDT (boot-x64: not in an SNP guest), so SBCL's build of it never
+;; reads the first two; nor may theirs.
 #-(or sbcl modus)
 (when *cl-repl-x64-p*
-  (dolist (k '("MODUS_DF_GATE" "MODUS_FAULT_SPIN" "MODUS_SNP_SPIN_AT"))
+  (dolist (k (if (and (boundp '*x64-builder-image-p*) (symbol-value '*x64-builder-image-p*))
+                 '("MODUS_SNP_SPIN_AT")
+                 '("MODUS_DF_GATE" "MODUS_FAULT_SPIN" "MODUS_SNP_SPIN_AT")))
     (let ((v (sb-ext:posix-getenv k)))
       (when (and v (plusp (length v)))
         (error "~A is set, and only an SBCL-hosted build acts on it" k)))))

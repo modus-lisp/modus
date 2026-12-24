@@ -18117,8 +18117,11 @@
 (defun %co-log-p ()
   "The bare PowerPC Mac's log (layout key :CO-LOG; net/ppcmac-threads.lisp, BINDINGS):
    its threads share one CPU and bind shallowly, and every binding is logged so that a
-   switch can take the leaving thread's bindings out and put the coming one's back."
-  (eql (hosted-layout :co-log 0) 1))
+   switch can take the leaving thread's bindings out and put the coming one's back.
+   Also every 32-bit portable layer (lib/pea.lisp), whatever machine writes it, so that the
+   Mac can run it: elsewhere the flag byte is 0 and a binding costs a test of it."
+  (or (eql (hosted-layout :co-log 0) 1)
+      (and *mvm-portable-shape* (<= (ct-fixnum-bits) 32))))
 
 (defun %main-dynb-base ()
   "Virtual address of the main thread's binding-stack block (prelude, THE MAIN

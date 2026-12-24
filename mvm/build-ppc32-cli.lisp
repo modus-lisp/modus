@@ -197,6 +197,9 @@
 ;; carries the export table its runtime translator needs.
 (setf *ppc-native-tier* (equal (sb-ext:posix-getenv "MODUS_PPC_JIT") "1"))
 
+;; MODUS_PPC_INPLACE=1: the in-place collector (translate-ppc.lisp).
+(setf *ppc-inplace-gc* (equal (sb-ext:posix-getenv "MODUS_PPC_INPLACE") "1"))
+
 (let* ((out (or (sb-ext:posix-getenv "MODUS_CLI_OUT")
                 "/tmp/modus-ppc32-cli"))
        (image (build-image :target :linux-ppc32

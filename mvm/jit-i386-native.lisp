@@ -618,6 +618,11 @@
       (%lazy-form-fn cell offset fns)))
   (%lazy-form-known cell offset))
 
+(defun %jit-first-call-p ()
+  "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs.  On a hosted image
+   only: a bare board's core is saved after its libraries load, better translated."
+  (and modus.mvm.i386::*i386-linux-mode* (not (and (boundp (quote *n386-off*)) *n386-off*)) (%n386-ready)))
+
 (defun %jit-eager-all (&optional name)
   "COMPILE's seam: (compile 'F) translates F's module now (if DEFUN did not),
    or with no NAME every module not yet tried.  The number translated."

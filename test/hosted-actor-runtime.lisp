@@ -105,6 +105,17 @@
 (format t "~%=== hosted actor runtime ===~%")
 (chk "start: 3 scheduler threads, 12 slots" (actors-start 3 12 #x400000))
 
+;; AN ACTOR'S ERROR IS ITS OWN.  FIRST, while the SB-EXT surface is still
+;; deferred: ERROR's look for a debugger hook installed it, which an actor
+;; cannot, so every unhandled error on an actor was reported as a memory fault.
+(defun hook-asker ()
+  (actors-send 1 (handler-case (if (modus-int::%invoke-debugger-hook) :hook :none)
+                   (error (e) (princ-to-string e)))))
+(jit-eager)
+(actors-spawn 'hook-asker)
+(let ((r (actors-receive 10000)))
+  (chk "looking for a debugger hook on an actor finds none, and no fault" (eq r :none) r))
+
 ;; MESSAGES (gap 5): every data type round-trips by copy; a function is refused.
 (let ((a (actors-spawn 'echo)))
   (dolist (v (list 0 nil t -5 (- (expt 2 61)) 123456789012345678901234567890 1.5d0 1/3 #\x

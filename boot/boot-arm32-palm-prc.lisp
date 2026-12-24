@@ -42,8 +42,8 @@
 ;;;;   #xC0DE0001  the resource's start has no physical page
 ;;;;   #xC0DE0002  its pages are not physically contiguous (or one has none)
 ;;;;   #xC0DE0003  the identity mapping did not read back the code
-;;;; PROGRESS.  The stub paints a band across the top of the screen at each stage, six rows each
-;;;; (rows of 320 16-bit pixels), so a hang shows where: 0 red, entered; 1 orange, the resource's
+;;;; PROGRESS.  The stub paints a piece of the screen's top row at each stage (40 pixels, 48 apart),
+;;;; hardly seen in the moment it is up, so a hang shows where: 0 red, entered; 1 orange, the resource's
 ;;;; pages contiguous; 2 yellow, its cache lines cleaned; 3 green, the identity mapping checked,
 ;;;; jumping to it; 4 cyan, the MMU off; 5 blue, quieted, then the second stage, which paints its
 ;;;; own.
@@ -203,9 +203,9 @@
       (here paint)
       (cmpi r2 0) (w #x012FFF1E)                                      ; bxeq lr
       (arm32-dp-reg buf +arm-dp-orr+ r0 r0 r0 :shift-type +arm-shift-lsl+ :shift-amt 16)
-      (shift r12 r1 +arm-shift-lsl+ 12) (shift r3 r1 +arm-shift-lsl+ 8)
-      (arm32-sub buf r12 r12 r3) (arm32-add buf r2 r2 r12)            ; + band x 6 rows x 640
-      (imm r3 3840) (arm32-add buf r3 r2 r3)
+      (shift r12 r1 +arm-shift-lsl+ 5) (shift r3 r1 +arm-shift-lsl+ 6) (arm32-add buf r12 r12 r3)
+      (arm32-add buf r2 r2 r12)                                       ; + piece x 48 pixels
+      (imm r3 80) (arm32-add buf r3 r2 r3)                            ; 40 of them, one row
       (let ((top (lbl)))
         (here top)
         (arm32-str buf r0 r2 0) (mcr 7 r2 10 1)                       ; through the data cache

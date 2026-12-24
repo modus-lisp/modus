@@ -514,8 +514,10 @@
                  (arm32-cmp-imm buf +arm-r2+ 0 0)
                  (bc +arm-cc-ne+ top)))
              (boot-mark (n rgb where)
-               ;; :BOOT-MARKS boards: band N (24 lines) of the stub's screen in RGB -- how far the
-               ;; boot got, on a device with no serial console.  WHERE :PA (MMU off: r12 is dead
+               ;; :BOOT-MARKS boards: piece 12 + N of the hairline the second stage draws along the
+               ;; screen's foot (boot-arm32-palm-loader.lisp MARK-SUB: 16 x 2 pixels, 18 apart, row
+               ;; 316) -- how far the boot got, on a device with no serial console; :FATAL, the
+               ;; last 24 lines, whole.  WHERE :PA (MMU off: r12 is dead
                ;; there and saves r0-r3 in the vars) or :STACK (MMU on, sp set)
                (when (arm32-cl-board :boot-marks)
                  (ecase where
@@ -524,9 +526,13 @@
                     (imm +arm-r0+ (+ R #xF00000)))                      ; the stub's frame
                    (:stack (arm32-push buf #x100F)
                     (imm +arm-r0+ #x0E000000)))                         ; :RAM-TOP's window
-                 (imm +arm-r1+ (* n 24 640))
+                 (imm +arm-r1+ (if (eq n :fatal) (* 296 640) (+ (* 316 640) 16 (* 36 (+ 12 n)))))
                  (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
-                 (fill-words rgb (* 24 160))
+                 (cond ((eq n :fatal) (fill-words rgb (* 24 160)))
+                       (t (fill-words rgb 8)
+                          (imm +arm-r1+ (- 640 32))
+                          (arm32-add buf +arm-r0+ +arm-r0+ +arm-r1+)
+                          (fill-words rgb 8)))
                  (ecase where
                    (:pa (imm +arm-r12+ vars)
                     (dotimes (i 4) (arm32-ldr buf i +arm-r12+ (+ 240 (* 4 i)))))
@@ -664,7 +670,7 @@
       ;;      (MMU off) and stop.
       (let ((top (lbl)) (stop (lbl)))
         (here fatal)
-        (boot-mark 12 #x808080 :pa)                                  ; grey, at the foot: FATAL
+        (boot-mark :fatal #x808080 :pa)                              ; grey, at the foot: FATAL
         (imm +arm-r1+ (arm32-cl-board :uart-pa))
         (here top)
         (arm32-emit-uart-tx-wait buf +arm-r1+ +arm-r3+)
@@ -1332,15 +1338,24 @@
       (arm32-mov buf +arm-r11+ +arm-r2+)                         ; the DTB
       ;; :BOOT-MARKS (:PXA-LCD): the screen ours, first thing -- a frame at R + 15 MB (E, RAM's
       ;; top megabyte, on the 16 MB device, where the Lisp draws; under QEMU's 64 MB the Lisp
-      ;; moves the screen to its own E later), the controller stopped (DIS, then LCSR.LDD, or a timeout if it was off),
-      ;; its descriptor at E + #x32000, Linux's mode (the Lisp's IPHONE-LCD-INIT), filled dark
-      ;; blue; then band 0
+      ;; moves the screen to its own E later).  The second stage's loading screen is that frame, up
+      ;; already: then it stays.  Else the controller stopped (DIS, then LCSR.LDD, or a timeout if it
+      ;; was off), its descriptor at E + #x32000, Linux's mode (the Lisp's IPHONE-LCD-INIT), filled
+      ;; with the desk's paper
       (when (eq (arm32-cl-board :boot-marks) :pxa-lcd)
-        (let ((wait (lbl)) (off (lbl)))
+        (let ((wait (lbl)) (off (lbl)) (ours (lbl)) (cold (lbl)))
           (imm +arm-r12+ vars)
           (dotimes (i 4) (arm32-str buf i +arm-r12+ (+ 240 (* 4 i))))
           (imm +arm-r1+ #x44000000)
           (arm32-ldr buf +arm-r0+ +arm-r1+ 0)
+          (arm32-mov-imm buf +arm-r3+ 0 1)
+          (arm32-tst buf +arm-r0+ +arm-r3+)                           ; LCCR0 ENB
+          (bc +arm-cc-eq+ cold)
+          (arm32-ldr buf +arm-r2+ +arm-r1+ #x204)                     ; FSADR0: the frame shown
+          (imm +arm-r3+ (+ R #xF00000))
+          (arm32-cmp buf +arm-r2+ +arm-r3+)
+          (bc +arm-cc-eq+ ours)
+          (here cold)
           (arm32-orr-imm buf +arm-r0+ +arm-r0+ 11 1)                  ; DIS (#x400)
           (arm32-str buf +arm-r0+ +arm-r1+ 0)
           (imm +arm-r2+ #x200000)
@@ -1358,7 +1373,7 @@
           (imm +arm-r0+ #xFFF)
           (arm32-str buf +arm-r0+ +arm-r1+ #x38)                      ; LCSR: its sticky bits
           (imm +arm-r0+ (+ R #xF00000))
-          (fill-words #x000080 (/ (* 320 320 2) 4))
+          (fill-words #xF7F5F0 (/ (* 320 320 2) 4))
           (imm +arm-r1+ #x44000000)
           (imm +arm-r0+ (+ R #xF00000))
           (imm +arm-r3+ #x32000)
@@ -1374,8 +1389,9 @@
           (imm +arm-r3+ #x04700007) (arm32-str buf +arm-r3+ +arm-r1+ 12)
           (arm32-str buf +arm-r2+ +arm-r1+ #x200)                     ; FDADR0
           (imm +arm-r3+ #x003008F9) (arm32-str buf +arm-r3+ +arm-r1+ 0) ; LCCR0: on
+          (here ours)
           (dotimes (i 4) (arm32-ldr buf i +arm-r12+ (+ 240 (* 4 i))))))
-      (boot-mark 0 #xFF0000 :pa)                                     ; red: the stub runs
+      (boot-mark 0 #xC8C4BA :pa)                                     ; the stub runs
       ;; ---- 0. an i.MX UART on, if nothing before us turned it on (QEMU's is off out of reset;
       ;;      a bootloader's stays as it set it, baud and all): UCR1.UARTEN, UCR2's TXEN RXEN SRST
       (when (eq (arm32-cl-board :uart) :imx)
@@ -1513,7 +1529,7 @@
       (imm +arm-r1+ R)
       (arm32-add buf +arm-r9+ +arm-r1+ +arm-r0+)                 ; r9 = E
       (arm32-str buf +arm-r9+ +arm-r8+ 0)
-      (boot-mark 1 #xFF8000 :pa)                                     ; orange: the RAM's size
+      (boot-mark 1 #xC8C4BA :pa)                                     ; the RAM's size
       ;; ---- 3. the layout --------------------------------------------------
       ;; the core's variables start empty (RAM is not zero on a real board)
       (arm32-mov-imm buf +arm-r0+ 0 0)
@@ -2189,7 +2205,7 @@
           (let ((wait (lbl))) (here wait) (arm32-b buf wait))
           (here skip)))
       ;; ---- 6. MMU on, then into VA space ----------------------------------
-      (boot-mark 2 #xFFFF00 :pa)                                     ; yellow: tables made
+      (boot-mark 2 #xC8C4BA :pa)                                     ; tables made
       (arm32-ldr buf +arm-r0+ +arm-r8+ 8)
       (w #xEE020F10)                     ; MCR p15,0,r0,c2,c0,0   TTBR0
       (arm32-mov-imm buf +arm-r1+ 0 0)
@@ -2272,7 +2288,7 @@
           (arm32-str buf +arm-r1+ +arm-r0+ 8)))
       (imm +arm-r8+ +arm32-cl-vars-va+)
       (arm32-load-imm32 buf +arm-sp+ +arm32-cl-stack-top+)
-      (boot-mark 3 #x00FF00 :stack)                                  ; green: the MMU on
+      (boot-mark 3 #xC8C4BA :stack)                                  ; the MMU on
       ;; PAGED: the vector table (LDR pc, [pc, #24] x 8, then the handlers' VAs), the frames'
       ;; owners (none: -1), and abort mode's stack at the vector page's top
       (when paged
@@ -2395,7 +2411,7 @@
       (arm32-str buf +arm-r3+ +arm-r2+ 32)                       ; [0x60] gc_count
       (arm32-load-imm32 buf +arm-r8+ +nil-value+)
       (arm32-mov-imm buf +arm-r11+ 0 0)                          ; base frame
-      (boot-mark 4 #x00FFFF :stack)                                  ; cyan: into the Lisp
+      (boot-mark 4 #xC8C4BA :stack)                                  ; into the Lisp
       (arm32-resolve-fixups buf)
       (loop for b across (arm32-buffer-to-bytes buf)
             do (mvm-emit-byte mbuf b)))))

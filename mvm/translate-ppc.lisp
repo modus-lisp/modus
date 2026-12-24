@@ -4779,8 +4779,10 @@
     (ppc-emit-addi buf dst dst 15)
     (ppc-emit-clear-low4 buf dst dst)))
 
-(defparameter *ppc-gc-leaf-subtags* '(#x10 #x11 #x12 #x14 #x16 #x60 #x64 #x65 #x66)
-  "Objects whose payload holds no pointers: copied, never scanned.")
+(defparameter *ppc-gc-leaf-subtags* '(#x10 #x11 #x12 #x13 #x14 #x16 #x31 #x60 #x64 #x65 #x66)
+  "Objects whose payload holds no pointers: copied, never scanned.  #x31, the
+   wide string, holds character codes only (gc.lisp %GC-LEAF-SUBTAG-P has it):
+   scanning it read 11.7 MB of the Mac desk's 57 for nothing.")
 
 (defun ppc-gc-frame-size ()
   "Back chain + LR + 32 register slots, rounded to 16."

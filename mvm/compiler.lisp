@@ -18171,25 +18171,28 @@
                    (%mlog-push ,k ,sv)))))
       nil))
 
-(defun %mlog-pop-form (k)
+(defun %mlog-pop-form (k &optional off on)
   "The cleanup's twin of %MLOG-PUSH-FORM: pop the top entry if it is K's.  A
-   full log (where counted pushes live) goes to %MLOG-POP."
+   full log (where counted pushes live) goes to %MLOG-POP.  The form's value is
+   the form OFF's when main is not logging (it pops nothing then), else ON's."
   (if (%mlog-p)
       (let ((n (%mvm-gensym "MLN")) (b (%main-dynb-base)))
         `(if (eql (mem-ref #x10000D60 :u8) 0)
-             nil
-             (let ((,n (the fixnum (mem-ref ,(+ b #xC50) :u64))))
-               (if (< ,n ,(+ b #x4800))
-                   (if (> ,n ,(+ b #x1000))
-                       (if (eql (mem-ref (%fixnum-- ,n 16) :u64) ,k)
-                           (progn
-                             (setf (mem-ref ,(+ b #xC58) :u64)
-                                   (%fixnum-- (the fixnum (mem-ref ,(+ b #xC58) :u64)) 1))
-                             (setf (mem-ref ,(+ b #xC50) :u64) (%fixnum-- ,n 16)))
-                           nil)
-                       nil)
-                   (%mlog-pop ,k)))))
-      nil))
+             ,off
+             (progn
+               (let ((,n (the fixnum (mem-ref ,(+ b #xC50) :u64))))
+                 (if (< ,n ,(+ b #x4800))
+                     (if (> ,n ,(+ b #x1000))
+                         (if (eql (mem-ref (%fixnum-- ,n 16) :u64) ,k)
+                             (progn
+                               (setf (mem-ref ,(+ b #xC58) :u64)
+                                     (%fixnum-- (the fixnum (mem-ref ,(+ b #xC58) :u64)) 1))
+                               (setf (mem-ref ,(+ b #xC50) :u64) (%fixnum-- ,n 16)))
+                             nil)
+                         nil)
+                     (%mlog-pop ,k)))
+               ,on)))
+      off))
 
 (defun %special-bind-form (spec tmp &optional sv)
   "With SV (the binding's save variable), preceded by main's log push."
@@ -18294,7 +18297,7 @@
 (defun %compile-let-specials-fast (bindings body specials routes declared env dest sequential)
   "COMPILE-LET-WITH-SPECIALS when every special in SPECIALS has a cell route
    (ROUTES, from %LET-SPECIAL-FAST): the same save / bind / UNWIND-PROTECT
-   restore, with the thread gate tested once and each binding inline."
+   restore, with the thread gate tested once on entry and each binding inline."
   (let* ((names (mapcar (lambda (s) (normalize-name s)) specials))
          (sh (%mvm-gensym "SHALLOW"))
          (cells (mapcar (lambda (s) (%mvm-gensym (concatenate 'string "CELL-" (symbol-name s)))) specials))
@@ -18308,13 +18311,26 @@
          ;; COMPILE-LET-WITH-SPECIALS): before any thread, main's shallow bindings are logged so the
          ;; first thread can turn them into main's own; the forms test the flag byte themselves
          (keys (mapcar (lambda (s) (%global-var-bind-key s)) specials))
+         ;; SH IS NOT THE LAST WORD: the body, or an init of a LET*, may start the first thread,
+         ;; and then main's open bindings are on its own stack (net/hosted-sync.lisp
+         ;; %DYNB-MAIN-ARM) and the cells hold the globals.  A restore through the cell left main
+         ;; reading the inner value for good, and a LET* bound its later specials for every
+         ;; thread (test/let-special-arm.lisp).  So ask the gate again after code that could have
+         ;; opened it; a restore asks inside the log's own test, so before any thread it costs no
+         ;; load.  Where a binding never goes deep (32-bit images, the Mac's log), the cell stays right.
+         (recheck (and (%mlog-p) (not (%co-log-p))))
+         (still (lambda (c again) (if (and again recheck) `(and ,c ,(%shallow-thread-form)) c)))
          (binds (mapcar (lambda (c tmp r k sv)
-                          (let ((b `(if ,c (set-cdr ,c ,tmp) ,(funcall (third r) tmp))))
+                          (let ((b `(if ,(funcall still c sequential) (set-cdr ,c ,tmp) ,(funcall (third r) tmp))))
                             (if (%mlog-p) `(progn ,(%mlog-push-form k sv) ,b) b)))
                         cells temps routes keys saves))
          ;; reverse order: an armed thread's %DYNUNBIND pops only the top entry
          (restores (reverse (mapcar (lambda (c sv r k)
-                                      (%mlog-pop-wrap k `(if ,c (set-cdr ,c ,sv) ,(funcall (fourth r) sv)) sv))
+                                      (if recheck
+                                          `(if ,(%mlog-pop-form k (funcall still c t) c)
+                                               (set-cdr ,c ,sv)
+                                               ,(funcall (fourth r) sv))
+                                          (%mlog-pop-wrap k `(if ,c (set-cdr ,c ,sv) ,(funcall (fourth r) sv)) sv)))
                                     cells saves routes keys)))
          (stripped (or (%special-shadow-body declared env (strip-declares body)) (list nil))))
     (flet ((pos (var)

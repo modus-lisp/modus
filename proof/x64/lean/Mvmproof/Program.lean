@@ -323,9 +323,21 @@ def BoxOk (gc : Bool) (E : Env) (s : S) : Prop :=
   (∀ i : Nat, i < 48 → E.O (s.reg 17 + i.toUInt64)) ∧
   (gc = true → (∀ i : Nat, i < 48 → ∀ a ∈ cfgWords, 8 ≤ (s.reg 17 + i.toUInt64 - a).toNat) ∧ BitIn E.G false s.mem (s.reg 17))
 
+/-- The store of a word into an object that `o` is: which object, which word. -/
+def Op.asks : Op → Option (Nat × Nat)
+  | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s => some (d, s)
+  | _ => none
+
+/-- The shared-store guard goes on: no second thread or coroutine was started, or what it reads of the window is
+the program's and `p`, that it lets the store through. -/
+def Guarded (E : Env) (M : Nat → UInt8) (fs : UInt64) (p : Prop) : Prop :=
+  (read64 M livesA).toUInt32 = 0 ∨ (∀ a ∈ guardWords, ∀ i : Nat, i < 8 → E.O (fs + a + i.toUInt64)) ∧ p
+
 inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act → (Nat → Bool) → Ends → Prop
   | op {f pc z A K R F o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
-      o.isBr = false → Can gc E K A.s o → step A.s o = .next s' →
+      o.isBr = false → Can gc E K A.s o →
+      (gc = true → ∀ t v, o.asks = some (t, v) → Guarded E A.s.mem A.sb.fs
+        (Fits F.n (A.stack.length + 1) z ∧ guardLets A.s.mem A.sb.fs (A.s.reg t) (A.s.reg v) = true)) → step A.s o = .next s' →
       Runs E P gc f (pc + 1) z { A with s := outS o s' } (kAfter o K) R → Runs E P gc f pc z A K R
   | var {f pc z A K R F k o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.var k o) →
       o.varOk k A.s → Can gc E K A.s o → step A.s o = .next s' →
@@ -385,13 +397,13 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       (∀ i : Nat, i < (o.span A.sb.fs A.sb.gs A.s).2 → E.O ((o.span A.sb.fs A.sb.gs A.s).1 + i.toUInt64)) →
       Runs E P gc f (pc + 1) z { A with s := stepT A.sb.fs A.sb.gs A.s o } (kT o K) R → Runs E P gc f pc z A K R
   /-- what it reads and writes is the program's.  With the collector on, a move or fill of words
-  is of an object's (each word has its card), and no other threads run: with them, each word goes
-  to the shared-store guard first, which may refuse it.  The code pushes up to eleven words. -/
+  is of an object's (each word has its card), and the shared-store guard lets each word through.
+  The code pushes up to twelve words. -/
   | blk {f pc z A K R F o} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.blk o) →
       Fits F.n (A.stack.length + 7) z → o.ok → (∀ v ∈ o.uses, K v = false) → o.fine A.s.reg →
       (∀ i : Nat, i < (o.wr A.s.reg).2 → E.O ((o.wr A.s.reg).1 + i.toUInt64)) →
       (∀ i : Nat, i < (o.rd A.s.reg).2 → E.O ((o.rd A.s.reg).1 + i.toUInt64)) →
-      (gc = true → o.barrier = true → (read64 A.s.mem livesA).toUInt32 = 0 ∧
+      (gc = true → o.barrier = true → Guarded E A.s.mem A.sb.fs (o.lets A.s.mem A.sb.fs A.s.reg) ∧
         ∀ i : Nat, i < (o.wr A.s.reg).2 → CardIn E.G A.s.mem ((o.wr A.s.reg).1 + UInt64.ofNat i)) →
       Runs E P gc f (pc + 1) z { A with s := stepB A.s o } (kB o K) R → Runs E P gc f pc z A K R
   /-- what it reads and writes is the program's.  The code saves eight registers and what it uses of the vector
@@ -625,7 +637,7 @@ theorem stepF_hd {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF 
 theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
     (h : Runs E P gc f pc z A K R) : ∀ {d s g Kt B KB w}, R = .thr d s g Kt B KB w → d ≤ A.hd := by
   induction h with
-  | op _ _ _ _ _ _ _ ih | var _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
+  | op _ _ _ _ _ _ _ _ ih | var _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
   | tls _ _ _ _ _ _ _ ih | blk _ _ _ _ _ _ _ _ _ _ _ ih | crypt _ _ _ _ _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
   | setCenv _ _ _ _ _ _ ih | getCenv _ _ _ _ _ _ _ ih | copyArgs _ _ _ _ _ _ ih
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
@@ -892,6 +904,8 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
         match o with
         | .cons _ x y => rel32 k ∧ ∃ T, ((a + (consPreG x y).length + 5 : Nat) : Int) + k = (T : Nat) ∧ KindAt code base T
         | .allocCons _ => rel32 k ∧ ∃ T, ((a + (markT false 12).length + 5 : Nat) : Int) + k = (T : Nat) ∧ KindAt code base T
+        | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s =>
+          rel32 g ∧ ∃ T, ((a + guardEnd d s : Nat) : Int) + g = (T : Nat) ∧ GuardAt code base T
         | _ => True
     else HasAt code base a (emit o) b
   | .br o t => ∃ off, rel32 off ∧ (b : Int) + off = adr t ∧ HasAt code base a (brBytes o off) b
@@ -902,9 +916,9 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .tail g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (teardownT ++ eJmpTo off) b
   | .skip one => HasAt code base a (skipT one) b
   | .tls o => HasAt code base a (emitT o) b
-  -- the guard's call may go anywhere
   | .blk o => ∃ g r : Int, HasAt code base a (emitB gc g r o) b ∧ (gc = true → o.barrier = true → rel32 r ∧
-      ∃ T : Nat, ((a + (o.pre gc g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T)
+      ∃ T : Nat, ((a + (o.pre gc g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T ∧
+      rel32 g ∧ ∃ T' : Nat, ((a + guardAt o + 4 : Nat) : Int) + g = T' ∧ GuardAt code base T')
   | .crypt o => HasAt code base a (emitC o) b
   | .var k o => HasAt code base a (emitV k o) b
   | .fnAddr d g => ∃ k, rel32 k ∧ (a + 7 : Int) + k = obj g ∧ obj g % 4 = 0 ∧ HasAt code base a (fnAddrT d k) b

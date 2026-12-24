@@ -33,6 +33,8 @@
 - `templates-hdr.txt` — `f-hdr k len d s` (1,600; `Opt.lean`): the header reads with what is known of the word
   (`k` 1: tag 9, 2: an object; `len` 0 `obj-subtag`, 1 `array-len`) for modus main 8c5a6fa7.  The same two checks.
 - `templates-crypt.txt` — `f-crypt` (1,240; slice 7y) for modus main 8c5a6fa7.  The same two checks.
+- `templates-guard.txt` — with `GC=1` `f-guardrt` (1): the shared-store guard's routine, for modus main 8c5a6fa7.
+  `tmpltest FILE 0`; `tools/guard.c` runs it on the CPU against what the spec says it lets through.
 - `templates-gc.txt` — its 20,701 `gc-` lines for modus main 8c5a6fa7 (at d89ca2bb the other 110,267 were
   identical to `templates.txt`'s).
 - The `f-` lines (11,279, the same in both settings) are the frame and call templates, compared with

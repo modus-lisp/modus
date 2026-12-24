@@ -275,6 +275,12 @@
         (emit-x64-card-range-sub buf (make-label))
         (fixup-labels buf)
         (format o "f-cardrange :~{ ~2,'0X~}~%" (coerce (translated-code-bytes buf) 'list))))
+    ;; the shared-store guard's routine
+    (when (and *gc* (want 'f-guardrt))
+      (let ((buf (small-buffer)))
+        (emit-shared-store-guard-sub buf (make-label))
+        (fixup-labels buf)
+        (format o "f-guardrt :~{ ~2,'0X~}~%" (coerce (translated-code-bytes buf) 'list))))
     ;; singles and lanes (slice 7s); "f-g..." with the collector on
     (let ((some '(0 5 6 9 12 16 17)) (l3 nil))
       (dolist (a some) (dolist (b some) (dolist (c some) (push (list a b c) l3))))

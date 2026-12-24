@@ -32,12 +32,13 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   have hH : ∀ {x}, ({ E with T := T' } : Env).H x → E.H x := fun h => ⟨h1 _ h.1, h.2⟩
   have hG : ∀ x, E.G x → ({ E with T := T' } : Env).G x := fun x h => ⟨h2 _ h.2.2 h.1, fun hx => h.2.1 (hH hx), h.2.2⟩
   have hC : ∀ {K s o}, Can gc E K s o → Can gc { E with T := T' } K s o := fun h =>
-    ⟨h.ok, h.uses, fun p hp i hi => hO (h.rd p hp i hi), fun p hp i hi => hO (h.wr p hp i hi), h.cfg, fun g => (h.marks g).imp hG, h.one⟩
+    ⟨h.ok, h.uses, fun p hp i hi => hO (h.rd p hp i hi), fun p hp i hi => hO (h.wr p hp i hi), h.cfg, fun g => (h.marks g).imp hG⟩
+  have hGd : ∀ {M fs p}, Guarded E M fs p → Guarded { E with T := T' } M fs p := fun h => h.imp id fun h => ⟨fun a ha i hi => hO (h.1 a ha i hi), h.2⟩
   have hB : ∀ {s}, BoxOk gc E s → BoxOk gc { E with T := T' } s := fun h =>
     ⟨fun i hi => hO (h.1 i hi), fun g => ⟨(h.2 g).1, (h.2 g).2.imp hG⟩⟩
   have hA : ∀ {a}, E.aside a → ({ E with T := T' } : Env).aside a := fun h x hx => ⟨(h x hx).1, fun y hy hh => (h x hx).2 y hy (hH hh)⟩
   induction h with
-  | op a1 a2 a3 a4 a5 a6 _ ih => exact .op a1 a2 a3 a4 (hC a5) a6 ih
+  | op a1 a2 a3 a4 a5 a6 a7 _ ih => exact .op a1 a2 a3 a4 (hC a5) (fun g t v h => hGd (a6 g t v h)) a7 ih
   | var a1 a2 a3 a4 a5 a6 _ ih => exact .var a1 a2 a3 a4 (hC a5) a6 ih
   | brNext a1 a2 a3 a4 a5 a6 a7 _ ih => exact .brNext a1 a2 a3 a4 a5 a6 a7 ih
   | brJump a1 a2 a3 a4 a5 a6 a7 _ ih => exact .brJump a1 a2 a3 a4 a5 a6 a7 ih
@@ -56,7 +57,7 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | tls a1 a2 a3 a4 a5 a6 _ ih => exact .tls a1 a2 a3 a4 a5 (fun i hi => hO (a6 i hi)) ih
   | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
     exact .blk a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun i hi => hO (a9 i hi))
-      (fun g b => ⟨(a10 g b).1, fun i hi => ((a10 g b).2 i hi).imp hG⟩) ih
+      (fun g b => ⟨hGd (a10 g b).1, fun i hi => ((a10 g b).2 i hi).imp hG⟩) ih
   | crypt a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih =>
     exact .crypt a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun i hi => hO (a9 i hi)) (fun i hi => hO (a10 i hi)) ih
   | fnAddr a1 a2 a3 a4 a5 _ ih => exact .fnAddr a1 a2 a3 a4 a5 ih
@@ -229,7 +230,7 @@ theorem sigS_kept {O : UInt64 → Prop} {κ : Nat → Ans} {M0 M : Nat → UInt8
 theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : KeptM E.O E.kern M0 A.s.mem A.w) :
     KeptE E.O E.kern M0 R := by
   induction h with
-  | op a1 a2 a3 a4 a5 a6 _ ih =>
+  | op a1 a2 a3 a4 a5 _ a6 _ ih =>
     exact ih (hs.to fun x hx => (show (outS _ _).mem _ = _ by unfold outS; split <;> rfl).trans
       (step_writes a6 fun p hp => outside fun i hi e => hx (e ▸ a5.wr p hp i hi)))
   | var a1 a2 a3 a4 a5 a6 _ ih =>

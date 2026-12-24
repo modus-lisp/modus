@@ -129,8 +129,8 @@ With these the proved bytes are the ones the hosted CLI contains (`emitG`, `Proo
   (the marks push up to five words, the older proofs needed two).  `MemRepC`: the spec's memory
   is the machine's outside `C` and the scratch.
 - `Proofs/GcStore.lean`: `:setcar :setcdr :obj-set :aset` = shared-store guard, card barrier,
-  store (`ImplG`).  For a process with one thread (`Single`): the guard is then a compare and a
-  jump.  `Proofs/GcAlloc.lean`: `:alloc-obj` and the vectors (`ImplA`), `:cons` and `:alloc-cons`
+  store (`ImplG`).  The guard was then a compare and a jump, for a process with one thread; with
+  more, item 26.  `Proofs/GcAlloc.lean`: `:alloc-obj` and the vectors (`ImplA`), `:cons` and `:alloc-cons`
   (`ImplK`: in code that has the cons-kind routine at the call's target).
 - What each leaves (`GcPost`): the spec's registers and memory, the setting and the config words
   as they were.  NOT the flags: the guard and the barrier destroy them, where the plain stores
@@ -138,8 +138,7 @@ With these the proved bytes are the ones the hosted CLI contains (`emitG`, `Proo
   be wrong in this build only.  It does not: in the x64 CLI build of main d89ca2bb all 385,222
   conditional branches on flags directly follow their compare (`bin/census`, the `flags` lines).
 
-Not covered: the guard with threads live (its routine reads FS-relative words, which the model
-does not have); that the bits and cards themselves are the right ones for the collector (only
+Not covered: the guard with threads live (done since: item 26); that the bits and cards themselves are the right ones for the collector (only
 that they land in the tables; the tests check them); the boot-table fillers, which have the guard
 but no barrier (`x64-barrier-exempt-fn-p`).
 
@@ -421,8 +420,8 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    What the rule asks: the operands known, both spans the program's and not over the end of memory
    (so a negative count is outside it), a word move's count a fixnum, and a raw byte copy, which
    only goes up, not into the middle of its source.  With the collector on, a move or fill of words
-   also asks that each word has its card, and that no other threads run: with them each word goes to
-   the shared-store guard first, which may refuse it, and that is not in the spec.  The code pushes
+   also asks that each word has its card, and, once threads or coroutines were started, that the
+   shared-store guard lets each word through (item 26).  The code pushes
    up to eleven words, so the rule asks for that room (`room96`).
 
    The machine has `rep movsb`, `rep stos`, and `std; rep movsb; cld` as one instruction: it has no
@@ -645,6 +644,25 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    Checked at main 8c5a6fa7: every template file made again and compared; the short header reads on this CPU,
    136,800 runs; the image, 3,865,197 instructions in 9,280 functions, all with a spec and all in place.
+
+26. **Stores once threads or coroutines were started** (`Guard.lean`, `Proofs/Guard.lean`).  Starting either sets a
+   word (`livesA`), and from then on each store of a word into an object first asks the shared-store guard: one
+   routine per image, called with the object and the value.  It refuses to put a pointer into this thread's own two
+   semispaces into an object outside them, with a `ud2`.  Up to here a run with a store in it had to have that word 0,
+   so nothing of what is proved was about a program with coroutines.
+
+   `guardLets` is what the routine lets through, in terms of four words of the thread's window.  A run (`Runs.op`,
+   `Runs.blk`) now goes on past a store when the word is 0, or when the guard lets it through and there is room
+   for the call (six words; twelve at a word move).  `callGuard`: with such a store the routine comes back with every
+   register and all of memory as they were, but for free words under RSP.  A word move asks about all its words
+   before it moves the first (`guards_h`).  `Placed` asks that each of those calls reaches the routine's 197 bytes, and
+   `imgcheck` checks it.  A refused store has no run: the program ends there.
+
+   On the main thread every store passes (`guardLets_main`: its self word is 0).  So does every store of a coroutine
+   (`guardLets_free`): its self word is not 0, but the size of its own semispaces is.
+
+   Checked at main 8c5a6fa7: the image; the routine from the translator (`gen/templates-guard.txt`) against
+   `guardRtT`, and on this CPU against `guardLets`, 3,000,000 stores, 121,224 of them refused (`tools/guard.c`).
 
 The image has no instruction left without a spec.
 

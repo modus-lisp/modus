@@ -1,3 +1,4 @@
+import Mvmproof.Guard
 import Mvmproof.Proofs.Card
 import Mvmproof.Proofs.Vec
 
@@ -12,9 +13,6 @@ not below RSP, and clear of the spill slots and of the seven words the marks and
 `MemRepC` is `MemRep` outside the tables.
 -/
 namespace Mvmproof
-
-/-- `#x10000DB8`: not 0 once a second thread was started -/
-def livesA : UInt64 := 0x10000DB8
 
 def cfgWords : List UInt64 := [pageBaseA, bitmapA, kindDeltaA, cardsA, areaA, ncardsA, livesA]
 

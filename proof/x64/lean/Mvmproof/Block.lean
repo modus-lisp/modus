@@ -291,4 +291,16 @@ def BOp.post (gc : Bool) : BOp → List UInt8
 def emitB (gc : Bool) (g r : Int) (o : BOp) : List UInt8 :=
   o.pre gc g ++ ((if gc && o.barrier then eCallTo r else []) ++ o.post gc)
 
+/-- The guard lets each word of a word move or fill through.  It is asked about all of them before the first is moved. -/
+def BOp.lets (M : Nat → UInt8) (fs : UInt64) (r : Nat → UInt64) : BOp → Prop
+  | .move d _ s si n 0 => ∀ i : Nat, i < (sarW (r n) 1).toNat → guardLets M fs (r d) (read64 M (elW (r s) (r si) + UInt64.ofNat (8 * i))) = true
+  | .fill a _ _ v _ => guardLets M fs (r a) (r v) = true
+  | _ => True
+
+/-- Where the rel32 of a word move or fill's call of the shared-store guard is. -/
+def guardAt (o : BOp) : Nat :=
+  match o with
+  | .move .. => (o.pre false 0).length + 23
+  | _ => (o.pre false 0).length + 9
+
 end Mvmproof

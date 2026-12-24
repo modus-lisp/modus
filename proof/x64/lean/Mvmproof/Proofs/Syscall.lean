@@ -36,7 +36,8 @@ def slStep (sp : UInt64) (cap : Nat) : Instr → SL → Option SL
   | .movImm d i, (R, st) => if d ≠ 4 then some (upd R d i, st) else none
   | .aluImm op d i, (R, st) => if op ≠ .cmp ∧ d ≠ 4 then some (upd R d (op.val (R d) i), st) else
       if op = .add ∧ d = 4 ∧ i = 8 ∧ st ≠ [] then some (R, st.tail) else
-      if op = .add ∧ d = 4 ∧ i = 32 ∧ 4 ≤ st.length then some (R, st.drop 4) else none
+      if op = .add ∧ d = 4 ∧ i = 32 ∧ 4 ≤ st.length then some (R, st.drop 4) else
+      if op = .add ∧ d = 4 ∧ i = 16 ∧ 2 ≤ st.length then some (R, st.drop 2) else none
   | .mov32 d s, (R, st) => if d ≠ 4 ∧ s ≠ 4 then some (upd R d (R s &&& 0xFFFFFFFF), st) else none
   -- a word of those pushed
   | .load d b i, (R, st) => if d ≠ 4 ∧ b = 4 ∧ i.toNat % 8 = 0 then st[i.toNat / 8]?.map fun w => (upd R d w, st) else none
@@ -362,7 +363,22 @@ theorem sl_step {sp : UInt64} {M0 : Nat → UInt8} {cap : Nat} (hc : 8 * cap ≤
         | cmpImm => exact absurd rfl h.1⟩
     split at hx
     rotate_left
-    · split at hx <;> cases hx
+    · split at hx
+      rotate_left
+      · split at hx <;> cases hx
+        rename_i h
+        obtain ⟨rfl, rfl, rfl, hl⟩ := h
+        refine ⟨⟨_, .aluImm (by decide)⟩, fun m' h' => ?_⟩
+        cases h'
+        match st, hl with
+        | _ :: _ :: st, _ =>
+          simp only [List.length_cons] at rsp len
+          refine ⟨rfl, fun p hp => ?_, ?_, words.2.2, by simp only [List.drop_succ_cons, List.drop_zero]; omega, oth⟩
+          · show upd m.reg 4 (m.reg 4 + 16) p = _; rw [upd_ne hp]; exact regs p hp
+          · show upd m.reg 4 (m.reg 4 + 16) 4 = _
+            rw [upd_eq, rsp, show 8 * (st.length + 1 + 1) = 8 * st.length + 16 by omega, UInt64.ofNat_add, ← sub_sub']
+            exact UInt64.sub_add_cancel _ _
+      cases hx
       rename_i h
       obtain ⟨rfl, rfl, rfl, hl⟩ := h
       refine ⟨⟨_, .aluImm (by decide)⟩, fun m' h' => ?_⟩

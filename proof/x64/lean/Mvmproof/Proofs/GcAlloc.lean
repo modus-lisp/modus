@@ -135,11 +135,6 @@ theorem gcPost_of {C : UInt64 → Prop} {k : Nat → Bool} {s' : S} {m m' : X} {
     · rw [sl]; exact (hc.cfgSlot a ha v hv).byte hi
     · exact Far.two (C := C) (by rw [e]; exact hc.cfg a ha i hi)
 
-/-- As `ImplG`, with nothing said about threads (an allocation has no guard). -/
-def ImplA (k : Nat → Bool) (o : Op) (c : List UInt8) : Prop :=
-  SegP (fun m => ∃ C s s', step s o = .next s' ∧ GcPre C o s m) c
-    (fun m m' => ∀ C s s', step s o = .next s' → GcPre C o s m → GcPost C k s' m m')
-
 /-- `pre`, a call of the cons-kind routine, `post` implements `o`, in code that has the routine
 at the call's target. -/
 def ImplK (k : Nat → Bool) (o : Op) (pre post : List UInt8) : Prop :=
@@ -243,7 +238,7 @@ theorem allocConsG_impl {d : Nat} (hd : okReg d) (hd17 : d ≠ 17) :
 /-! ## `alloc-obj` -/
 
 theorem allocObjG_impl {d n st : Nat} (hd : okReg d) (hd17 : d ≠ 17) (hn : n < 65536) :
-    ImplA (kalloc true d) (.allocObj d n st) (allocObjG d n st) := by
+    ImplG (kalloc true d) (.allocObj d n st) (allocObjG d n st) := by
   unfold allocObjG
   have hk : objWords n < 2 ^ 17 := by unfold objWords; omega
   have hS := (((((seg_movImm (by decide : R16 0) (objHeader n st)).seq
@@ -288,7 +283,7 @@ theorem allocObjG_impl {d n st : Nat} (hd : okReg d) (hd17 : d ≠ 17) (hn : n <
 /-! ## `sap-new` -/
 
 theorem sapNewG_impl {d a : Nat} (hd : okReg d) (hd17 : d ≠ 17) (ha : okReg a) :
-    ImplA (kalloc true d) (.sapNew d a) (sapNewG d a) := by
+    ImplG (kalloc true d) (.sapNew d a) (sapNewG d a) := by
   unfold sapNewG
   have hS := ((seg_sapBody ha).seq mark0).seq
     (seg_allocTail hd (tag := 9) (size := 16) (by decide) (by decide) (by decide) (by decide) (by decide))
@@ -441,7 +436,7 @@ theorem Vec.mem_read (k : Vec) {M : Nat → UInt8} {a b : UInt64} {n : Nat} (hn 
     exact read64_write64_dj _ _ (h.dj0 (by omega) (by omega))
 
 theorem allocVecG_impl {k : Vec} {d n : Nat} (hd : okReg d) (hd17 : d ≠ 17) (hn : okReg n) :
-    ImplA (kalloc true d) (.allocVec k d n) (allocVecG k d n) := by
+    ImplG (kalloc true d) (.allocVec k d n) (allocVecG k d n) := by
   have inv : ∀ s s', step s (.allocVec k d n) = .next s' →
       k.count (s.reg n) < 2 ^ 56 ∧ (s.reg 17).toNat + k.bytes (k.count (s.reg n)) < 2 ^ 64 ∧
       s' = { s.alloc d (s.reg 17 + 9) (k.bytes (k.count (s.reg n))) with
@@ -494,7 +489,7 @@ theorem allocVecG_impl {k : Vec} {d n : Nat} (hd : okReg d) (hd17 : d ≠ 17) (h
       (fun v hv => kept _ (.inl ⟨v, hv, rfl⟩)) rfl) (fun x hx hs => ?_) (fun a ha => kept a (.inr ha))
     rw [hf x hx]
     exact k.mem_congr _ _ _ (hp.mem x hx hs)
-  unfold ImplA allocVecG
+  unfold ImplG allocVecG
   rw [List.append_assoc]
   by_cases hk : k = .string
   · rw [if_pos hk, List.append_nil]

@@ -1,4 +1,5 @@
 import Mvmproof.Proofs.BlkKern
+import Mvmproof.Proofs.Guard
 
 /-! # The word move and the word fill, with and without the collector
 
@@ -75,21 +76,6 @@ theorem fill0_h {g r : Int} {m0 : X} (hc : 8 * 12 ≤ (m0.reg 4).toNat) (hs : Sl
 
 /-! ## The call of the card-range routine -/
 
-theorem SAt.pushW {R : Nat → UInt64} (hc : 8 * cap ≤ sp.toNat) (h : SAt sp M cap (R, st) m) {w : UInt64} (hl : st.length < cap)
-    (h4 : m'.reg = upd m.reg 4 (m.reg 4 - 8)) (hm : m'.mem = write64 m.mem (m.reg 4 - 8) w) : SAt sp M cap (R, w :: st) m' := by
-  have hlt := toNat_lt64 sp
-  have rsp := h.rsp
-  dsimp only at rsp
-  have e : m.reg 4 - 8 = sp - UInt64.ofNat (8 * (st.length + 1)) := by
-    rw [rsp, sub_sub', show 8 * (st.length + 1) = 8 * st.length + 8 by omega, UInt64.ofNat_add]; rfl
-  have ea := down_toNat (sp := sp) (n := 8 * (st.length + 1)) (by omega)
-  refine ⟨fun p hp => by rw [h4, upd_ne hp]; exact h.regs p hp, by rw [h4, upd_eq]; exact e, ⟨?_, ?_⟩, hl, fun a ha => ?_⟩
-  · show read64 m'.mem _ = _
-    rw [hm, e, read64_write64]
-  · refine Words.congr (by omega) (fun a h1 h2 => ?_) h.words
-    rw [hm, e, wr_byte _ _ (by omega) (by omega)]
-  · rw [hm, e, wr_byte _ _ (by omega) (by omega)]; exact h.oth a ha
-
 theorem callCard {C : UInt64 → Prop} {code rest : List UInt8} {base a T : Nat} {off : Int} (h1 : -2 ^ 31 ≤ off) (h2 : off < 2 ^ 31) (hb : base ≤ a)
     (hd : code.drop (a - base) = eCallTo off ++ rest) (hT : ((a + 5 : Nat) : Int) + off = T) (hR : RangeAt code base T) (ha : a + 5 < 2 ^ 64)
     (hc : 8 * cap ≤ sp.toNat) (hl : st.length + 5 ≤ cap) {R : Nat → UInt64} (hC : ∀ x, C x → Off sp cap x.toNat)
@@ -116,24 +102,6 @@ theorem callCard {C : UInt64 → Prop} {code rest : List UInt8} {base a T : Nat}
   rw [upd_eq, rsp, show 8 * (st.length + 1) = 8 * st.length + 8 by omega, UInt64.ofNat_add, ← sub_sub']
   exact UInt64.sub_add_cancel _ _
 
-/-! ## Other threads? -/
-
-theorem solo_h {k : Nat} {G : List UInt8} {x : SL} (hG : G.length = k)
-    (hf : ∀ (a : Nat) (r : List UInt8), fetch (a + 8) (eJccTo 4 k ++ (G ++ r)) = some (.jcc .e ((a + 8 : Nat) + 6 + k), 6))
-    (ho : ∀ i : Nat, i < 8 → Off sp cap (livesA + i.toUInt64).toNat) (h1 : (read64 M livesA).toUInt32 = 0) :
-    Hoare (soloT ++ (eJccTo 4 k ++ G)) (SAt sp M cap x) (SAt sp M cap x) := by
-  intro code rest base a hb hd m hm hS
-  have hl : (soloT ++ (eJccTo 4 k ++ G)).length = 14 + k := by
-    rw [List.length_append, List.length_append, hG]; show 8 + (6 + k) = _; omega
-  refine stepAt hd hb (o := 0) (Nat.zero_le _) (i := .cmpAbs32 livesA 0) (len := 8) rfl hm ⟨_, .cmpAbs32 (sf := false) (cf := false) (of := false)⟩ ?_
-  intro _ hx; cases hx
-  refine jccAt hd hb (o := 8) (cc := .e) (t := (a + 8 : Nat) + 6 + k) (n := 6) (by omega) (by
-    have := hf a rest; rw [← List.append_assoc] at this; exact this) rfl (fun h => ?_) (fun h => ?_)
-  · exact .done ⟨by show ((a + 8 : Nat) + 6 + k : Int).toNat = _; omega, ⟨hS.regs, hS.rsp, hS.words, hS.len, hS.oth⟩⟩
-  · have h' : ((read64 m.mem livesA).toUInt32 == (sx8 0).toUInt32) = false := h
-    rw [Stk.abs hS ho, h1] at h'
-    exact absurd h' (by decide)
-
 /-! ## With the collector -/
 
 theorem SameC.moveB {C : UInt64 → Prop} {d s : UInt64} {n : Nat} (h : SameC C M M') (hd : d.toNat + n < 2 ^ 64) (hs : s.toNat + n < 2 ^ 64)
@@ -153,14 +121,15 @@ theorem SameC.stos {C : UInt64 → Prop} {v : UInt64} {w n : Nat} {a : UInt64} (
 structure Marks (C : UInt64 → Prop) (m : X) (o : BOp) : Prop where
   off : ∀ x, C x → Off (m.reg 4) 12 x.toNat
   cfg : ∀ A ∈ [cardsA, areaA, ncardsA, livesA], ∀ i : Nat, i < 8 → Off (m.reg 4) 12 (A + i.toUInt64).toNat
-  one : (read64 m.mem livesA).toUInt32 = 0
+  guard : (read64 m.mem livesA).toUInt32 = 0 ∨ (∀ A ∈ guardWords, ∀ i : Nat, i < 8 → Off (m.reg 4) 12 (m.fs + A + i.toUInt64).toNat) ∧
+    o.lets m.mem m.fs (vget m)
   card : ∀ i : Nat, i < (o.wr (vget m)).2 → CardIn C m.mem ((o.wr (vget m)).1 + UInt64.ofNat i)
   rd : ∀ i : Nat, i < (o.rd (vget m)).2 → ∀ y, C y → y.toNat ≠ (o.rd (vget m)).1.toNat + i
 
 /-- The two halves about the call. -/
 theorem gc_glue {C : UInt64 → Prop} {o : BOp} {m0 : X} {g r : Int} {R1 : Nat → UInt64} {code rest : List UInt8} {base a T : Nat}
     (hc : 8 * 12 ≤ (m0.reg 4).toNat) (hM : Marks C m0 o) (hbar : o.barrier = true) (hl : st.length + 5 ≤ 12)
-    (hpre : Hoare (o.pre true g) (SAt (m0.reg 4) m0.mem 12 (m0.reg, [])) (SAt (m0.reg 4) m0.mem 12 (R1, st)))
+    (hpre : HAt code base a (o.pre true g) (fun m => SAt (m0.reg 4) m0.mem 12 (m0.reg, []) m ∧ m.fs = m0.fs) (fun m => SAt (m0.reg 4) m0.mem 12 (R1, st) m ∧ m.fs = m0.fs))
     (hpost : ∀ M', SameC C m0.mem M' → Hoare (o.post true) (SAt (m0.reg 4) M' 12 (R1, st))
       (fun m' => ∃ M2, SAt (m0.reg 4) M2 12 (m0.reg, []) m' ∧ SameC C (o.mem (vget m0) m0.mem) M2))
     (h0 : R1 0 = (o.wr (vget m0)).1) (h2 : (R1 2).toNat = (o.wr (vget m0)).2) (ht : (o.wr (vget m0)).1.toNat + (o.wr (vget m0)).2 < 2 ^ 64)
@@ -172,7 +141,7 @@ theorem gc_glue {C : UInt64 → Prop} {o : BOp} {m0 : X} {g r : Int} {R1 : Nat �
   have l5 : (eCallTo r).length = 5 := rfl
   have hlen : (emitB true g r o).length = (o.pre true g).length + (5 + (o.post true).length) := by rw [e, List.length_append, List.length_append, l5]
   rw [e, List.append_assoc] at hd
-  refine (hpre code _ base a hb hd m0 hm hS).trans fun m1 ⟨p1, s1⟩ => ?_
+  refine (hpre hb _ hd m0 hm ⟨hS, rfl⟩).trans fun m1 ⟨p1, s1, _⟩ => ?_
   have hd1 := drop_at hb hd
   rw [List.append_assoc] at hd1
   refine (callCard (C := C) r1 r2 (by omega) hd1 hT hR (by omega) hc hl hM.off (fun A hA => hM.cfg A (by simp only [List.mem_cons, List.not_mem_nil, or_false] at hA ⊢; rcases hA with h | h | h <;> simp [h]))
@@ -186,26 +155,36 @@ theorem move0_gc {C : UInt64 → Prop} {m0 : X} {g r : Int} {d di s si n : Nat} 
     (hcl : (BOp.move d di s si n 0).Clear m0) (he : vget m0 n &&& 1 = 0) (hM : Marks C m0 (.move d di s si n 0))
     (r1 : -2 ^ 31 ≤ r) (r2 : r < 2 ^ 31) (hb : base ≤ a) (hd : code.drop (a - base) = emitB true g r (.move d di s si n 0) ++ rest)
     (hT : ((a + ((BOp.move d di s si n 0).pre true g).length + 5 : Nat) : Int) + r = T) (hR : RangeAt code base T)
+    (g1 : -2 ^ 31 ≤ g) (g2 : g < 2 ^ 31) {T' : Nat} (hT' : ((a + guardAt (.move d di s si n 0) + 4 : Nat) : Int) + g = T') (hG : GuardAt code base T')
     (ha : a + (emitB true g r (.move d di s si n 0)).length < 2 ^ 64)
     (hm : m0.rip = a) (hS : SAt (m0.reg 4) m0.mem 12 (m0.reg, []) m0) :
     Reaches code base (fun m' => m'.rip = a + (emitB true g r (.move d di s si n 0)).length ∧
       ∃ M2, SAt (m0.reg 4) M2 12 (m0.reg, []) m' ∧ SameC C ((BOp.move d di s si n 0).mem (vget m0) m0.mem) M2) m0 := by
   have q := cnt_bytes he hcl.1.top
-  have hpre : Hoare ((BOp.move d di s si n 0).pre true g) (SAt (m0.reg 4) m0.mem 12 (m0.reg, [])) (SAt (m0.reg 4) m0.mem 12
+  have hpre : HAt code base a ((BOp.move d di s si n 0).pre true g) (fun m => SAt (m0.reg 4) m0.mem 12 (m0.reg, []) m ∧ m.fs = m0.fs) (fun m => SAt (m0.reg 4) m0.mem 12
       (upd (upd (upd (upd (upd (mvR m0.reg (vget m0 d) (vget m0 di) (vget m0 s) (vget m0 si) (vget m0 n)) 6 (elW (vget m0 s) (vget m0 si)))
-        7 (elW (vget m0 d) (vget m0 di))) 1 (vget m0 n <<< 2)) 0 (elW (vget m0 d) (vget m0 di))) 2 (vget m0 n <<< 2), vget m0 di :: vget m0 si :: mvS m0.reg)) := by
-    have e : (BOp.move d di s si n 0).pre true g = (pushT [0, 1, 2, 6, 7] ++ stageB [d, di, s, si, n] ++ popT [1, 0, 6, 2, 7]) ++
-        ([0x48, 0x8D, 0x74, 0x86, 0x07] ++ ((soloT ++ (eJccTo 4 (40 : Nat) ++ guardsT g)) ++
-          [0x48, 0x8D, 0x7C, 0x97, 0x07, 0x48, 0xC1, 0xE1, 0x02, 0x50, 0x52, 0x48, 0x89, 0xF8, 0x48, 0x89, 0xCA])) := by
+        7 (elW (vget m0 d) (vget m0 di))) 1 (vget m0 n <<< 2)) 0 (elW (vget m0 d) (vget m0 di))) 2 (vget m0 n <<< 2), vget m0 di :: vget m0 si :: mvS m0.reg) m ∧ m.fs = m0.fs) := by
+    have e : (BOp.move d di s si n 0).pre true g = ((pushT [0, 1, 2, 6, 7] ++ stageB [d, di, s, si, n] ++ popT [1, 0, 6, 2, 7]) ++ [0x48, 0x8D, 0x74, 0x86, 0x07]) ++
+        ((soloT ++ (eJccTo 4 (40 : Nat) ++ guardsT g)) ++
+          [0x48, 0x8D, 0x7C, 0x97, 0x07, 0x48, 0xC1, 0xE1, 0x02, 0x50, 0x52, 0x48, 0x89, 0xF8, 0x48, 0x89, 0xCA]) := by
       simp [BOp.pre, cardPreT, List.append_assoc]
+    have le : (emitB true g r (.move d di s si n 0)).length = ((BOp.move d di s si n 0).pre true g).length + (5 + ((BOp.move d di s si n 0).post true).length) := by
+      simp [emitB, BOp.barrier, eCallTo, le32_length]; omega
+    have lf : ((BOp.move d di s si n 0).pre false 0).length = ((pushT [0, 1, 2, 6, 7] ++ stageB [d, di, s, si, n] ++ popT [1, 0, 6, 2, 7]) ++ [0x48, 0x8D, 0x74, 0x86, 0x07]).length + 9 := by
+      simp only [BOp.pre, List.length_append]; rfl
+    have l54 : (soloT ++ (eJccTo 4 (40 : Nat) ++ guardsT g)).length = 54 := rfl
+    unfold guardAt at hT'; dsimp only at hT'; rw [lf] at hT'
+    rw [le, e, List.length_append, List.length_append (as := soloT ++ (eJccTo 4 (40 : Nat) ++ guardsT g)), l54] at ha
     rw [e]
     have a1 : Hoare [0x48, 0x8D, 0x74, 0x86, 0x07] (SAt (m0.reg 4) m0.mem 12 (mvR m0.reg (vget m0 d) (vget m0 di) (vget m0 s) (vget m0 si) (vget m0 n), mvS m0.reg))
         (SAt (m0.reg 4) m0.mem 12 (upd (mvR m0.reg (vget m0 d) (vget m0 di) (vget m0 s) (vget m0 si) (vget m0 n)) 6 (elW (vget m0 s) (vget m0 si)), mvS m0.reg)) :=
       sl_hoare (is := [.leaX 6 6 0 2 7]) (by dec) hc rfl
-    refine (mv_open hc hs hv).seq (a1.seq
-      ((solo_h (k := 40) (by simp [guardsT, le32]) (fun _ _ => rfl) (hM.cfg livesA (by simp)) hM.one).seq
-        (sl_hoare (is := [.leaX 7 7 2 2 7, .shImm .shl 1 2, .push 0, .push 2, .movRR 0 7, .movRR 2 1])
-          (show Dec [0x48, 0x8D, 0x7C, 0x97, 0x07, 0x48, 0xC1, 0xE1, 0x02, 0x50, 0x52, 0x48, 0x89, 0xF8, 0x48, 0x89, 0xCA] _ by dec) hc rfl)))
+    refine (((mv_open hc hs hv).seq a1).hat _).seq
+      ((guards_h g1 g2 (by rw [← hT']; omega) hG (by omega) hc (by simp [mvS]) (hM.cfg livesA (by simp)) (fun i hi => ?_)
+        (hM.guard.imp id fun h => ⟨h.1, fun i hi => ?_⟩)).seq ((sl_hoare (is := [.leaX 7 7 2 2 7, .shImm .shl 1 2, .push 0, .push 2, .movRR 0 7, .movRR 2 1])
+          (show Dec [0x48, 0x8D, 0x7C, 0x97, 0x07, 0x48, 0xC1, 0xE1, 0x02, 0x50, 0x52, 0x48, 0x89, 0xF8, 0x48, 0x89, 0xCA] _ by dec) hc rfl).hat _))
+    · exact hcl.2.at i hi
+    · exact h.2 i hi
   refine gc_glue hc hM rfl (by simp [mvS]) hpre (fun M' c' => ?_) (by simp [upd, BOp.wr]) (by simp only [upd_eq]; exact q) hcl.1.top r1 r2 hb hd hT hR ha hm hS
   have e2 : (BOp.move d di s si n 0).post true = [0x5A, 0x58] ++ (memmoveT ++ popT [7, 6, 2, 1, 0]) := by simp [BOp.post, List.append_assoc]
   rw [e2]
@@ -232,6 +211,7 @@ theorem fill0_gc {C : UInt64 → Prop} {m0 : X} {g r : Int} {a i n v : Nat} {cod
     (hcl : (BOp.fill a i n v 0).Clear m0) (hM : Marks C m0 (.fill a i n v 0))
     (r1 : -2 ^ 31 ≤ r) (r2 : r < 2 ^ 31) (hb : base ≤ A) (hd : code.drop (A - base) = emitB true g r (.fill a i n v 0) ++ rest)
     (hT : ((A + ((BOp.fill a i n v 0).pre true g).length + 5 : Nat) : Int) + r = T) (hR : RangeAt code base T)
+    (g1 : -2 ^ 31 ≤ g) (g2 : g < 2 ^ 31) {T' : Nat} (hT' : ((A + guardAt (.fill a i n v 0) + 4 : Nat) : Int) + g = T') (hG : GuardAt code base T')
     (ha : A + (emitB true g r (.fill a i n v 0)).length < 2 ^ 64)
     (hm : m0.rip = A) (hS : SAt (m0.reg 4) m0.mem 12 (m0.reg, []) m0) :
     Reaches code base (fun m' => m'.rip = A + (emitB true g r (.fill a i n v 0)).length ∧
@@ -240,18 +220,29 @@ theorem fill0_gc {C : UInt64 → Prop} {m0 : X} {g r : Int} {a i n v : Nat} {cod
     have : (elW (vget m0 a) (vget m0 i)).toNat + 8 * (sarW (vget m0 n) 1).toNat < 2 ^ 64 := hcl.1.top
     rw [UInt64.add_zero, UInt64.toNat_shiftLeft, show (UInt64.ofNat 3).toNat % 64 = 3 from rfl, Nat.shiftLeft_eq]
     omega
-  have hpre : Hoare ((BOp.fill a i n v 0).pre true g) (SAt (m0.reg 4) m0.mem 12 (m0.reg, [])) (SAt (m0.reg 4) m0.mem 12
-      (upd (upd (upd (upd (flR m0.reg (vget m0 a) (vget m0 i) (vget m0 n) (vget m0 v)) 7 (elW (vget m0 a) (vget m0 i))) 1 (sarW (vget m0 n) 1)) 0 (elW (vget m0 a) (vget m0 i))) 2 ((sarW (vget m0 n) 1 <<< UInt64.ofNat 3) + 0), vget m0 i :: vget m0 v :: flS m0.reg)) := by
+  have hpre : HAt code base A ((BOp.fill a i n v 0).pre true g) (fun m => SAt (m0.reg 4) m0.mem 12 (m0.reg, []) m ∧ m.fs = m0.fs) (fun m => SAt (m0.reg 4) m0.mem 12
+      (upd (upd (upd (upd (flR m0.reg (vget m0 a) (vget m0 i) (vget m0 n) (vget m0 v)) 7 (elW (vget m0 a) (vget m0 i))) 1 (sarW (vget m0 n) 1)) 0 (elW (vget m0 a) (vget m0 i))) 2 ((sarW (vget m0 n) 1 <<< UInt64.ofNat 3) + 0), vget m0 i :: vget m0 v :: flS m0.reg) m ∧ m.fs = m0.fs) := by
     have e : (BOp.fill a i n v 0).pre true g = (pushT [0, 1, 2, 7] ++ stageB [a, i, n, v] ++ popT [0, 1, 2, 7]) ++
         ((soloT ++ (eJccTo 4 (11 : Nat) ++ guard1T g)) ++
           [0x48, 0x8D, 0x7C, 0x97, 0x07, 0x48, 0xD1, 0xF9, 0x50, 0x52, 0x48, 0x89, 0xF8, 0x48, 0x8D, 0x14, 0xCD, 0, 0, 0, 0]) := by
       simp [BOp.pre, cardPreT, List.append_assoc]
+    have le : (emitB true g r (.fill a i n v 0)).length = ((BOp.fill a i n v 0).pre true g).length + (5 + ((BOp.fill a i n v 0).post true).length) := by
+      simp [emitB, BOp.barrier, eCallTo, le32_length]; omega
+    have lf : ((BOp.fill a i n v 0).pre false 0).length = (pushT [0, 1, 2, 7] ++ stageB [a, i, n, v] ++ popT [0, 1, 2, 7]).length + 8 := by
+      simp only [BOp.pre, List.length_append]; rfl
+    have l25 : (soloT ++ (eJccTo 4 (11 : Nat) ++ guard1T g)).length = 25 := rfl
+    unfold guardAt at hT'; dsimp only at hT'; rw [lf] at hT'
+    rw [le, e, List.length_append, List.length_append (as := soloT ++ (eJccTo 4 (11 : Nat) ++ guard1T g)), l25] at ha
     rw [e]
-    exact (fl_open hc hs hv).seq
-      ((solo_h (k := 11) (by simp [guard1T, le32]) (fun _ _ => rfl) (hM.cfg livesA (by simp)) hM.one).seq
-        (sl_hoare (is := [.leaX 7 7 2 2 7, .shImm .sar 1 1, .push 0, .push 2, .movRR 0 7, .leaI 2 1 3 0])
+    have hg := hM.guard
+    simp only [BOp.lets] at hg
+    have e7 : flR m0.reg (vget m0 a) (vget m0 i) (vget m0 n) (vget m0 v) 7 = vget m0 a := rfl
+    have e0 : flR m0.reg (vget m0 a) (vget m0 i) (vget m0 n) (vget m0 v) 0 = vget m0 v := by simp [flR, upd]
+    exact ((fl_open hc hs hv).hat _).seq
+      ((guard1_h g1 g2 (by rw [← hT']; omega) hG (by omega) hc (by simp [flS]) (hM.cfg livesA (by simp)) (by rw [e7, e0]; exact hg)).seq
+        ((sl_hoare (is := [.leaX 7 7 2 2 7, .shImm .sar 1 1, .push 0, .push 2, .movRR 0 7, .leaI 2 1 3 0])
           (show Dec [0x48, 0x8D, 0x7C, 0x97, 0x07, 0x48, 0xD1, 0xF9, 0x50, 0x52, 0x48, 0x89, 0xF8, 0x48, 0x8D, 0x14, 0xCD, 0, 0, 0, 0] _ by
-            dec; exact .cons 8 (by decide) (fun _ _ => rfl) .nil) hc rfl))
+            dec; exact .cons 8 (by decide) (fun _ _ => rfl) .nil) hc rfl).hat _))
   refine gc_glue hc hM rfl (by simp [flS]) hpre (fun M' c' => ?_) (by simp [upd, BOp.wr]) (by simp only [upd_eq]; exact q) hcl.1.top r1 r2 hb hd hT hR ha hm hS
   have e2 : (BOp.fill a i n v 0).post true = [0x5A, 0x58] ++ ([0xF3, 0x48, 0xAB] ++ popT [7, 2, 1, 0]) := by simp [BOp.post, List.append_assoc]
   rw [e2]

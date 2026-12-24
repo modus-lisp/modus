@@ -199,6 +199,8 @@ inductive Instr where
   | shCl (k : Sh) (d : Nat)
   /-- `50+r`, `41 50+r` -/
   | push (r : Nat)
+  /-- `FF /6`, mod 00, no REX, no SIB or disp32: `push qword [b]` -/
+  | pushM (b : Nat)
   /-- `58+r`, `41 58+r` -/
   | pop (r : Nat)
   /-- `imul d, s` (REX.W 0F AF, two-operand: low 64 bits of the product) -/
@@ -255,6 +257,9 @@ inductive Instr where
   | movImmZ (d : Nat) (imm : UInt32)
   /-- `64 REX.W 8B /r`, `[disp32]`: `mov d, fs:[a]` -/
   | loadFsAbs (d : Nat) (a : UInt64)
+  /-- `64 REX.W 2B/3B /r`, `[disp32]`: `sub d, fs:[a]`, `cmp d, fs:[a]` -/
+  | subFsAbs (d : Nat) (a : UInt64)
+  | cmpFsAbs (d : Nat) (a : UInt64)
   /-- `64 REX.W 89 /r`, `[disp32]`: `mov fs:[a], s` -/
   | storeFsAbs (a : UInt64) (s : Nat)
   /-- `REX.W 6B /r ib`, mod 11: `imul d, s, simm8` -/
@@ -545,6 +550,10 @@ def decodeWin : List UInt8 → Option (Instr × Nat)
     else if c.toNat = 0xA1 then (rd64 (m :: sib :: r)).map fun a => (.loadEaxFs a, 10)
     else if 0x48 ≤ c.toNat ∧ c.toNat < 0x50 ∧ c.toNat / 2 % 2 = 0 ∧ m.toNat = 0x8B then
       (absOperand (c.toNat / 4 % 2) (sib :: r)).map fun (d, a) => (.loadFsAbs d a, 9)
+    else if 0x48 ≤ c.toNat ∧ c.toNat < 0x50 ∧ c.toNat / 2 % 2 = 0 ∧ m.toNat = 0x2B then
+      (absOperand (c.toNat / 4 % 2) (sib :: r)).map fun (d, a) => (.subFsAbs d a, 9)
+    else if 0x48 ≤ c.toNat ∧ c.toNat < 0x50 ∧ c.toNat / 2 % 2 = 0 ∧ m.toNat = 0x3B then
+      (absOperand (c.toNat / 4 % 2) (sib :: r)).map fun (d, a) => (.cmpFsAbs d a, 9)
     else if 0x48 ≤ c.toNat ∧ c.toNat < 0x50 ∧ c.toNat / 2 % 2 = 0 ∧ m.toNat = 0x89 then
       (absOperand (c.toNat / 4 % 2) (sib :: r)).map fun (d, a) => (.storeFsAbs a d, 9)
     else if c.toNat = 0x48 then
@@ -619,6 +628,7 @@ def decodeX (here : Nat) : List UInt8 → Option (Instr × Nat)
         if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 2 then some (.callReg (m.toNat % 8), 2)
         else if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 1 then some (.dec32 (m.toNat % 8), 2)
         else if m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 4 then some (.jmpReg (m.toNat % 8), 2)
+        else if m.toNat / 64 = 0 ∧ m.toNat / 8 % 8 = 6 ∧ m.toNat % 8 ≠ 4 ∧ m.toNat % 8 ≠ 5 then some (.pushM (m.toNat % 8), 2)
         else none
       | [] => none
     else if o.toNat = 0x0F then
@@ -1291,6 +1301,11 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   | movImmZ {m d imm} : Exec next (.movImmZ d imm) m { m with rip := next, reg := upd m.reg d imm.toUInt64 }
   | loadFsAbs {m d a} : Exec next (.loadFsAbs d a) m
       { m with rip := next, reg := upd m.reg d (read64 m.mem (m.fs + a)) }
+  | subFsAbs {m d a} : Exec next (.subFsAbs d a) m
+      ({ m with rip := next, reg := upd m.reg d (m.reg d - read64 m.mem (m.fs + a)) }.setFlags
+        (Alu.flags .sub (m.reg d) (read64 m.mem (m.fs + a))))
+  | cmpFsAbs {m d a} : Exec next (.cmpFsAbs d a) m
+      ({ m with rip := next }.setFlags (Alu.flags .cmp (m.reg d) (read64 m.mem (m.fs + a))))
   | storeFsAbs {m a s} : Exec next (.storeFsAbs a s) m
       { m with rip := next, mem := write64 m.mem (m.fs + a) (m.reg s) }
   /-- CF and OF say the signed product was cut; ZF and SF are undefined -/
@@ -1305,6 +1320,8 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
       (let r := m.reg d - 1
        { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x8000000000000000 })
   /-- `jmp rax` ends a context switch: it leaves the stack, and has no rule here (`Kernel.lean`) -/
+  | pushM {m b} : Exec next (.pushM b) m
+      { m with rip := next, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (read64 m.mem (m.reg b)) }
   | jmpReg {m r} : r ≠ 0 → Exec next (.jmpReg r) m { m with rip := (m.reg r).toNat }
   | xchg {m d s} : Exec next (.xchg d s) m { m with rip := next, reg := upd (upd m.reg d (m.reg s)) s (m.reg d) }
   | xchgM {m b x s} : Exec next (.xchgM b x s) m
@@ -1578,6 +1595,10 @@ def exec1 (next : Nat) : Instr → X → Option X
                   of := (m.reg d).toUInt32 == 0x80000000 }
   | .movImmZ d imm, m => some { m with rip := next, reg := upd m.reg d imm.toUInt64 }
   | .loadFsAbs d a, m => some { m with rip := next, reg := upd m.reg d (read64 m.mem (m.fs + a)) }
+  | .subFsAbs d a, m =>
+    some ({ m with rip := next, reg := upd m.reg d (m.reg d - read64 m.mem (m.fs + a)) }.setFlags
+      (Alu.flags .sub (m.reg d) (read64 m.mem (m.fs + a))))
+  | .cmpFsAbs d a, m => some ({ m with rip := next }.setFlags (Alu.flags .cmp (m.reg d) (read64 m.mem (m.fs + a))))
   | .storeFsAbs a s, m => some { m with rip := next, mem := write64 m.mem (m.fs + a) (m.reg s) }
   | .imulImm d s imm, m => some { m with rip := next, reg := upd m.reg d (m.reg s * imm), cf := mulOv (m.reg s) imm,
                                          of := mulOv (m.reg s) imm }
@@ -1587,6 +1608,8 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .dec d, m =>
     let r := m.reg d - 1
     some { m with rip := next, reg := upd m.reg d r, zf := r == 0, sf := sgn r, of := m.reg d == 0x8000000000000000 }
+  | .pushM b, m =>
+    some { m with rip := next, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (read64 m.mem (m.reg b)) }
   | .jmpReg r, m => if r = 0 then none else some { m with rip := (m.reg r).toNat }
   | .xchg d s, m => some { m with rip := next, reg := upd (upd m.reg d (m.reg s)) s (m.reg d) }
   | .xchgM b x s, m => some { m with rip := next, reg := upd m.reg s (read64 m.mem (m.reg b + x)), mem := write64 m.mem (m.reg b + x) (m.reg s) }

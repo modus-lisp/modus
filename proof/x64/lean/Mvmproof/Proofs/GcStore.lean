@@ -19,30 +19,15 @@ def gcLoadV (v : Nat) : List UInt8 := if phys v = some 0 then eLoadM 0 4 0 else 
 def barrierT (v : Nat) (disp : Int) : List UInt8 :=
   ePush 0 ++ ((gcLoadV v ++ eAluImm 0 0x05 0 disp) ++ cardMarkT) ++ ePop 0
 
-/-- `%ssg-load-rax` -/
-def ssgLoad (v : Nat) (d : UInt8) : List UInt8 :=
-  if phys v = some 0 then [0x48, 0x8B, 0x44, 0x24, d] else loadV v 0
-
-/-- What the guard does with threads live: target and value pushed, the routine `off` after
-the call. -/
-def guardCallT (t v : Nat) (off : Int) : List UInt8 :=
-  ePush 0 ++ ssgLoad t 0 ++ ePush 0 ++ ssgLoad v 8 ++ ePush 0 ++ eCallTo off ++ [0x48, 0x83, 0xC4, 0x10] ++ ePop 0
-
-def livesT : List UInt8 := [0x83, 0x3C, 0x25] ++ le32 0x10000DB8 ++ [0]
-
-/-- `emit-shared-store-guard` -/
-def guardT (t v : Nat) (off : Int) : List UInt8 :=
-  livesT ++ (eJccTo 4 (guardCallT t v off).length ++ guardCallT t v off)
-
-/-- `:setcar`, `:setcdr`, `:obj-set` -/
-def setAtG (d s : Nat) (disp g : Int) : List UInt8 := guardT d s g ++ (barrierT d disp ++ setAt d s disp)
+/-- `:setcar`, `:setcdr`, `:obj-set` past the guard, and whole -/
+def setAtB (d s : Nat) (disp : Int) : List UInt8 := barrierT d disp ++ setAt d s disp
+def setAtG (d s : Nat) (disp g : Int) : List UInt8 := guardT d s g ++ setAtB d s disp
 
 /-- The card mark in the middle of `:aset`: the slot is at `[r + 7]`. -/
 def barrierR (r : Nat) : List UInt8 := ePush 0 ++ (eLea 0 r 7 ++ cardMarkT) ++ ePop 0
 
-def asetG (o i v : Nat) (g : Int) : List UInt8 :=
-  guardT o v g ++
-  (if phys o = some 0 ∨ phys v = some 0 then
+def asetB (o i v : Nat) : List UInt8 :=
+  if phys o = some 0 ∨ phys v = some 0 then
     ePush 13 ++ loadV i 13 ++ eShImm 4 13 2 ++
     (match phys o with
      | some po => eAlu 0x01 13 po
@@ -63,58 +48,11 @@ def asetG (o i v : Nat) (g : Int) : List UInt8 :=
   barrierR 0 ++
   (match phys v with
    | some ps => eStoreM 0 ps 7
-   | none => ePush 13 ++ loadV v 13 ++ eStoreM 0 13 7 ++ ePop 13))
+   | none => ePush 13 ++ loadV v 13 ++ eStoreM 0 13 7 ++ ePop 13)
+def asetG (o i v : Nat) (g : Int) : List UInt8 := guardT o v g ++ asetB o i v
 
 theorem SegP.pre {P P' : X → Prop} {c : List UInt8} {R : X → X → Prop} (h : SegP P c R) (hp : ∀ m, P' m → P m) :
     SegP P' c R := fun code rest base a hb hd m hm p => h code rest base a hb hd m hm (hp m p)
-
-/-! ## The guard, one thread -/
-
-/-- No second thread: the dword the guard tests is 0. -/
-def Single (m : X) : Prop := (read64 m.mem livesA).toUInt32 = 0
-
-theorem loadV_length (v p : Nat) : (loadV v p).length ≤ 4 := by
-  unfold loadV; split
-  · split <;> simp [eMovRR]
-  · simp [eLoad]
-
-theorem guardCallT_length (t v : Nat) (off : Int) : (guardCallT t v off).length ≤ 40 := by
-  have h : ∀ v d, (ssgLoad v d).length ≤ 5 := fun v d => by
-    unfold ssgLoad; split
-    · simp
-    · have := loadV_length v 0; omega
-  have a := h t 0; have b := h v 8
-  simp only [guardCallT, List.length_append, ePush, ePop, eCallTo, le32_length, List.length_cons, List.length_nil]
-  simp only [show (0 : Nat) < 8 by decide, ↓reduceIte, List.length_cons, List.length_nil]
-  omega
-
-theorem seg_lives : Seg livesT (fun m m' =>
-    m'.reg = m.reg ∧ m'.mem = m.mem ∧ m'.zf = ((read64 m.mem livesA).toUInt32 == 0)) :=
-  Seg.oneX (i := .cmpAbs32 livesA 0) (fun _ _ => rfl)
-    (fun m => ⟨_, .cmpAbs32 (sf := m.sf) (cf := m.cf) (of := m.of)⟩)
-    (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; exact ⟨rfl, rfl, rfl⟩)
-
-theorem segP_guard (t v : Nat) (off : Int) : SegP Single (guardT t v off) (fun m m' =>
-    m'.reg = m.reg ∧ m'.mem = m.mem) := by
-  intro code rest base a hb hd m hm h1
-  have hl := guardCallT_length t v off
-  unfold guardT at hd ⊢
-  rw [List.append_assoc] at hd
-  refine (seg_lives code _ base a hb hd m hm).trans ?_
-  rintro m1 ⟨r1, g1, e1, z1⟩
-  have d2 := drop_at hb hd
-  rw [List.append_assoc] at d2
-  refine (reach_jcc .e (off := (guardCallT t v off).length) (by omega) (by omega) (by omega) d2 r1).mono ?_
-  rintro m2 e2
-  refine ⟨?_, by rw [e2]; exact g1, by rw [e2]; exact e1⟩
-  rw [e2]; show jccTo _ _ _ _ = _
-  have : Cc.e.holds m1 = true := by
-    show m1.zf = true
-    rw [z1, show (read64 m.mem livesA).toUInt32 = 0 from h1]; rfl
-  unfold jccTo
-  rw [if_pos this]
-  simp only [List.length_append, show ∀ o, (eJccTo 4 o).length = 6 from fun _ => rfl]
-  omega
 
 /-! ## The barrier -/
 
@@ -203,32 +141,27 @@ structure GcPre (C : UInt64 → Prop) (o : Op) (s : S) (m : X) : Prop where
   heap : ∀ p ∈ reads s o ++ writes s o, ∀ i : Nat, i < p.2 → Heapy C m (p.1 + i.toUInt64)
   marks : MarksIn C s m.mem o
 
-/-- `c` implements `o` in the build with the collector on, for one thread. -/
+/-- `c` implements `o` in the build with the collector on, for a store past the guard. -/
 def ImplG (k : Nat → Bool) (o : Op) (c : List UInt8) : Prop :=
-  SegP (fun m => Single m ∧ ∃ C s s', step s o = .next s' ∧ GcPre C o s m) c
+  SegP (fun m => ∃ C s s', step s o = .next s' ∧ GcPre C o s m) c
     (fun m m' => ∀ C s s', step s o = .next s' → GcPre C o s m → GcPost C k s' m m')
 
 /-! ## `setcar`, `setcdr`, `obj-set` -/
 
-theorem setAtG_impl {o : Op} {d r : Nat} {off : Int} (g : Int) (hd : okReg d) (hr : okReg r)
+theorem setAtB_impl {o : Op} {d r : Nat} {off : Int} (hd : okReg d) (hr : okReg r)
     (h1 : -2^31 ≤ off) (h2 : off < 2^31)
     (hs : ∀ s, step s o = .next { s with mem := write64 s.mem (s.reg d + wOfInt off) (s.reg r) })
     (hrw : ∀ s, reads s o ++ writes s o = [(s.reg d + wOfInt off, 8)])
     (hmk : ∀ C s M, MarksIn C s M o → CardIn C M (s.reg d + wOfInt off)) :
-    ImplG (fun _ => false) o (setAtG d r off g) := by
-  refine (((segP_guard d r g).seq (Q := fun _ => True) (fun _ _ _ _ => trivial)
-    (((seg_barrier hd h1 h2).seq (seg_setAt hd hr h1 h2)).toP _)).pre fun m h => h.1).mono ?_
-  rintro m m' - ⟨m1, ⟨g1, e1⟩, m2, hB, hS⟩ C s s' hst hp
+    ImplG (fun _ => false) o (setAtB d r off) := by
+  refine (((seg_barrier hd h1 h2).seq (seg_setAt hd hr h1 h2)).toP _).mono ?_
+  rintro m m' - ⟨m2, hB, hS⟩ C s s' hst hp
   rw [hs, Res.next.injEq] at hst; subst hst
   have hc := hp.coll
   have hH : ∀ i : Nat, i < 8 → Heapy C m (s.reg d + wOfInt off + i.toUInt64) :=
     hp.heap (s.reg d + wOfInt off, 8) (by rw [hrw]; exact List.mem_singleton.mpr rfl)
-  have v1 : ∀ v, okReg v → vget m1 v = s.reg v := fun v hv => by
-    rw [hc.vgetEq g1 (fun x _ => by rw [e1]) hv]; exact hp.rep.1 v hv rfl
-  obtain ⟨g2, e2⟩ := hB C (hc.of_regs (by rw [g1]) (by rw [g1])) (by rw [v1 d hd, e1]; exact hmk _ _ _ hp.marks)
-  have g2' : m2.reg = m.reg := g2.trans g1
-  have e2' : ∀ x, Far C m x → m2.mem x.toNat = m.mem x.toNat := fun x hx => by
-    rw [e2 x (by rw [Far.regs (m := m) (by rw [g1])]; exact hx), e1]
+  have v1 : ∀ v, okReg v → vget m v = s.reg v := fun v hv => hp.rep.1 v hv rfl
+  obtain ⟨g2', e2'⟩ := hB C hc (by rw [v1 d hd]; exact hmk _ _ _ hp.marks)
   have c2 : Coll C m2 := hc.of_regs (by rw [g2']) (by rw [g2'])
   have v2 : ∀ v, okReg v → vget m2 v = s.reg v := fun v hv => by rw [hc.vgetEq g2' e2' hv]; exact hp.rep.1 v hv rfl
   have hR : Readable m2 (s.reg d + wOfInt off) 8 := fun i hi => by
@@ -240,21 +173,21 @@ theorem setAtG_impl {o : Op} {d r : Nat} {off : Int} (g : Int) (hd : okReg d) (h
   refine storeC_finish (W := 8) hp.rep hp.mem hc hH (fun q _ => by rw [rg, g2']) (fun x hx => ?_) mem rfl rfl
   rw [hj x (by rw [g2']; exact hx.two), e2' x hx]
 
-theorem setcarG_impl {d r : Nat} (g : Int) (hd : okReg d) (hr : okReg r) :
-    ImplG (fun _ => false) (.setcar d r) (setAtG d r (-1) g) := by
+theorem setcarB_impl {d r : Nat} (hd : okReg d) (hr : okReg r) :
+    ImplG (fun _ => false) (.setcar d r) (setAtB d r (-1)) := by
   have e : ∀ a : UInt64, a + wOfInt (-1) = a - 1 := fun a => by
     rw [show wOfInt (-1) = -1 from by decide, ← UInt64.sub_eq_add_neg]
-  exact setAtG_impl g hd hr (by decide) (by decide) (fun s => by rw [e]; rfl) (fun s => by rw [e]; rfl)
+  exact setAtB_impl hd hr (by decide) (by decide) (fun s => by rw [e]; rfl) (fun s => by rw [e]; rfl)
     (fun _ _ _ h => by rw [e]; exact h)
 
-theorem setcdrG_impl {d r : Nat} (g : Int) (hd : okReg d) (hr : okReg r) :
-    ImplG (fun _ => false) (.setcdr d r) (setAtG d r 7 g) :=
-  setAtG_impl g hd hr (by decide) (by decide) (fun _ => rfl) (fun _ => rfl) (fun _ _ _ h => h)
+theorem setcdrB_impl {d r : Nat} (hd : okReg d) (hr : okReg r) :
+    ImplG (fun _ => false) (.setcdr d r) (setAtB d r 7) :=
+  setAtB_impl hd hr (by decide) (by decide) (fun _ => rfl) (fun _ => rfl) (fun _ _ _ h => h)
 
-theorem objSetG_impl {o r idx : Nat} (g : Int) (ho : okReg o) (hr : okReg r) (hi : idx < 256) :
-    ImplG (fun _ => false) (.objSet o idx r) (setAtG o r (8 * idx + 7 : Nat) g) := by
+theorem objSetB_impl {o r idx : Nat} (ho : okReg o) (hr : okReg r) (hi : idx < 256) :
+    ImplG (fun _ => false) (.objSet o idx r) (setAtB o r (8 * idx + 7 : Nat)) := by
   have e : wOfInt ((8 * idx + 7 : Nat) : Int) = UInt64.ofNat (8 * idx + 7) := wOfInt_natCast _
-  exact setAtG_impl g ho hr (by omega) (by omega) (fun s => by rw [e]; rfl) (fun s => by rw [e]; rfl)
+  exact setAtB_impl ho hr (by omega) (by omega) (fun s => by rw [e]; rfl) (fun s => by rw [e]; rfl)
     (fun _ _ _ h => by rw [e]; exact h)
 
 /-! ## `aset` -/
@@ -430,8 +363,8 @@ theorem seg_asetOldG {o i v : Nat} (ho : okReg o) (hv : okReg v) (hno : phys o �
   · exact f3 x hx
   · rw [rb, m3_4, write64_other _ _ _ _ (hx.low (.inl rfl))]; exact f3 x hx
 
-theorem asetG_impl {o i v : Nat} (g : Int) (ho : okReg o) (hi : okReg i) (hv : okReg v) :
-    ImplG (kaset o v) (.aset o i v) (asetG o i v g) := by
+theorem asetB_impl {o i v : Nat} (ho : okReg o) (hi : okReg i) (hv : okReg v) :
+    ImplG (kaset o v) (.aset o i v) (asetB o i v) := by
   -- from either arm's result to the theorem's
   have fin : ∀ {m m1 m' : X}, m1.reg = m.reg → m1.mem = m.mem →
       ((∀ C, Coll C m1 → CardIn C m1.mem (vget m1 o + (vget m1 i <<< 2) + 7) →
@@ -455,13 +388,12 @@ theorem asetG_impl {o i v : Nat} (g : Int) (ho : okReg o) (hi : okReg i) (hv : o
         exact this)
     exact storeC_finish (W := 8) hp.rep hp.mem hc hH (fun q hq => by rw [r q hq, g1])
       (fun x hx => by rw [hM x (by rw [Far.regs (m := m) (by rw [g1])]; exact hx), e1]) e rfl rfl
-  unfold asetG
+  unfold asetB
   by_cases hcs : phys o = some 0 ∨ phys v = some 0
   · rw [if_pos hcs]
-    refine (((segP_guard o v g).seq (Q := fun _ => True) (fun _ _ _ _ => trivial)
-      ((seg_asetNewG ho hi hv).toP _)).pre fun m h => h.1).mono ?_
-    rintro m m' - ⟨m1, ⟨g1, e1⟩, H⟩
-    refine fin g1 e1 fun C a b c => ?_
+    refine ((seg_asetNewG ho hi hv).toP _).mono ?_
+    rintro m m' - H
+    refine fin rfl rfl fun C a b c => ?_
     obtain ⟨r, M, hM, e⟩ := H C a b c
     exact ⟨fun q _ => by rw [r], M, hM, e⟩
   · rw [if_neg hcs]
@@ -469,10 +401,9 @@ theorem asetG_impl {o i v : Nat} (g : Int) (ho : okReg o) (hi : okReg i) (hv : o
     have hnv : phys v ≠ some 0 := fun h => hcs (.inr h)
     have ho16 : o ≠ 16 := fun e => hno (by rw [e]; rfl)
     have hv16 : v ≠ 16 := fun e => hnv (by rw [e]; rfl)
-    refine (((segP_guard o v g).seq (Q := fun _ => True) (fun _ _ _ _ => trivial)
-      ((seg_asetOldG (i := i) ho hv hno hnv).toP _)).pre fun m h => h.1).mono ?_
-    rintro m m' - ⟨m1, ⟨g1, e1⟩, H⟩
-    refine fin g1 e1 fun C a b c => ?_
+    refine ((seg_asetOldG (i := i) ho hv hno hnv).toP _).mono ?_
+    rintro m m' - H
+    refine fin rfl rfl fun C a b c => ?_
     obtain ⟨r, M, hM, e⟩ := H C a b c
     refine ⟨fun q hq => ?_, M, hM, e⟩
     by_cases q0 : q = 0

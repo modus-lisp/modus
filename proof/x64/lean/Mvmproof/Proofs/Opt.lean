@@ -333,7 +333,7 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
       Runs E (optP P) gc g 0 z A' K R) → Runs E (optP P) gc g 0 z B K R := fun h ih => by
     obtain ⟨G, hG, -⟩ := h.fits; exact ih hG (At.zero G) .nil
   induction h with
-  | @op f pc z A K R F0 o s' hf hfit hi hbr hc hst _ ih =>
+  | @op f pc z A K R F0 o s' hf hfit hi hbr hc hq hst _ ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
     obtain ⟨a, b⟩ := hA.step hi
@@ -344,7 +344,7 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
       subst hid
       have IH := ih hf b ⟨nx.at, by rw [next_none (at_idle hx) (by simp)]⟩
       rcases opt_op (lab := labOf F0) (pc := pc) (r := F0.body.drop (pc + 1)) hR.ok hc.uses with e | ⟨k, e, hm, hv⟩
-      · exact .op (opt_fn hf) hfit (a.trans (congrArg _ e)) hbr hc hst IH
+      · exact .op (opt_fn hf) hfit (a.trans (congrArg _ e)) hbr hc hq hst IH
       · have : outS o s' = s' := by unfold outS; rw [hm]; rfl
         rw [this] at IH
         exact .var (opt_fn hf) hfit (a.trans (congrArg _ e)) hv hc hst IH
@@ -353,15 +353,15 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
       rw [drop_cons hi] at ok
       obtain ⟨hl, d, k', hd, hs, hdv, ok'⟩ := idle_load ok (by simp)
       have ex : x.at (labOf F0) pc = x := by unfold Fs.at; rw [hl]; rfl
-      have hv16 : kAfter o K v = K v ∧ s'.reg v = A.s.reg v ∧ optIns (labOf F0) pc (x.at (labOf F0) pc) (F0.body.drop (pc + 1)) (.op o) = .op o ∧ outS o s' = s' := by
+      have hv16 : kAfter o K v = K v ∧ s'.reg v = A.s.reg v ∧ optIns (labOf F0) pc (x.at (labOf F0) pc) (F0.body.drop (pc + 1)) (.op o) = .op o ∧ outS o s' = s' ∧ o.asks = none := by
         cases o <;> first
           | (cases hd; done)
           | (cases hd; simp only [step, Res.next.injEq] at hst; subst hst
-             refine ⟨?_, ?_, rfl, rfl⟩
+             refine ⟨?_, ?_, rfl, rfl, rfl⟩
              · simp [kAfter, kdef, defs, kO, clob, hs, Ne.symm hdv]
              · simp [S.set, upd, Ne.symm hdv])
-      obtain ⟨e1, e2, e3, e4⟩ := hv16
-      refine .op (opt_fn hf) (hR.same.2.2 hfit) (a.trans (congrArg _ e3)) hbr hc hst (ih hf b ⟨nx.at, ?_⟩)
+      obtain ⟨e1, e2, e3, e4, e5⟩ := hv16
+      refine .op (opt_fn hf) (hR.same.2.2 hfit) (a.trans (congrArg _ e3)) hbr hc (fun _ t v h => by rw [e5] at h; cases h) hst (ih hf b ⟨nx.at, ?_⟩)
       rw [next_idle hd, ex, hx]
       exact ⟨k', rest, ok', hv, by rw [est]; unfold known; simp only [e1, e2, e4], rfl⟩
   | @var f pc z A K R F0 k o s' hf hfit hi hv hc hst _ ih =>

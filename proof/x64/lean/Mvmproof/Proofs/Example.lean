@@ -72,17 +72,17 @@ def exK : Nat → Bool := fun v => !(v == 0 || v == 1)
 
 theorem canAdd {E : Env} {K : Nat → Bool} {s : S} {d a b : Nat} (hd : okReg d) (ha : okReg a) (hb : okReg b)
     (ka : K a = false) (kb : K b = false) : Can false E K s (.add d a b) :=
-  ⟨⟨hd, ha, hb⟩, by simp [uses, ka, kb], nofun, nofun, nofun, nofun, nofun⟩
+  ⟨⟨hd, ha, hb⟩, by simp [uses, ka, kb], nofun, nofun, nofun, nofun⟩
 
 theorem exRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) : ∃ r Kr,
     Runs E exProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none, b⟩ exK (.ret r Kr b []) ∧ Kr 16 = false ∧
       r.reg 16 = s.reg 0 + s.reg 1 + s.reg 1 + s.reg 0 ∧ r.mem = s.mem := by
   refine ⟨_, _, .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (0 : Nat) < 20 by decide) (fun _ h => nomatch h) rfl <|
-    .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <|
+    .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) nofun rfl <|
     .call rfl (Nat.le_of_ble_eq_true rfl) rfl
-      (.op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <| .ret rfl (Nat.le_of_ble_eq_true rfl) rfl rfl) <|
+      (.op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) nofun rfl <| .ret rfl (Nat.le_of_ble_eq_true rfl) rfl rfl) <|
     .fr rfl (Nat.le_of_ble_eq_true rfl) rfl (show (1 : Nat) < 20 by decide) (fun _ h => nomatch h) rfl <|
-    .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) rfl <|
+    .op rfl (Nat.le_of_ble_eq_true rfl) rfl rfl (canAdd (by decide) (by decide) (by decide) rfl rfl) nofun rfl <|
     .ret rfl (Nat.le_of_ble_eq_true rfl) rfl rfl, rfl, rfl, rfl⟩
 
 /-- Called with `a` in RSI and `b` in RDI, 400 bytes of stack and no handler armed, the code returns
@@ -236,20 +236,20 @@ theorem swRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) (hlo : 
   have e2 : (UInt64.ofNat (E.lo + 392)).toNat = E.lo + 392 := by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
   have e6 : (UInt64.ofNat (E.lo + 296)).toNat = E.lo + 296 := by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
   have cn : ∀ (K : Nat → Bool) (s : S), K 4 = false → Can false E K s (.cmpImm 4 0) := fun K s h =>
-    ⟨show okReg 4 by decide, by simp [uses, h], nofun, nofun, nofun, nofun, nofun⟩
+    ⟨show okReg 4 by decide, by simp [uses, h], nofun, nofun, nofun, nofun⟩
   have cm : ∀ (K : Nat → Bool) (s : S), K 4 = false → Can false E K s (.mov 16 4) := fun K s h =>
-    ⟨show okReg 16 ∧ okReg 4 by decide, by simp [uses, h], nofun, nofun, nofun, nofun, nofun⟩
+    ⟨show okReg 16 ∧ okReg 4 by decide, by simp [uses, h], nofun, nofun, nofun, nofun⟩
   have fit : Fits 0 ([] : List (Option UInt64)).length 400 := Nat.le_of_ble_eq_true rfl
   refine ⟨_, _, _, .resume (p := 0) (q := 4) (len := 0) rfl fit
     (.saveCtx (ip := 0x400034) (bp := UInt64.ofNat (E.lo + 392)) (sp := UInt64.ofNat (E.lo + 296)) rfl fit rfl (by decide) rfl rfl hO rfl
       (by rw [e2]) (by rw [e2, e6]; rfl) <|
-      .op rfl fit rfl rfl (cn _ _ rfl) rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
+      .op rfl fit rfl rfl (cn _ _ rfl) nofun rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
       .restoreCtx rfl fit rfl (by decide) rfl hT hl ha)
     (Nat.le_refl _) rfl rfl (by decide) (show swProg.lab ((E.kern 0).reg 0) = _ by rw [h0]; rfl)
     (show ((E.kern 0).reg 5).toNat + 8 = _ by rw [h5, e2]) (Nat.le_refl _)
     (show ((E.kern 0).reg 4).toNat + frameBytes 0 + 8 * 0 = ((E.kern 0).reg 5).toNat by rw [h4, h5, e2, e6]; rfl)
-    (.op rfl fit rfl rfl (cn _ _ rfl) rfl <| .brJump rfl fit rfl rfl trivial (by simp [uses]) rfl <|
-      .op rfl fit rfl rfl (cm _ _ rfl) rfl <| .ret rfl fit rfl rfl) nofun, rfl, rfl⟩
+    (.op rfl fit rfl rfl (cn _ _ rfl) nofun rfl <| .brJump rfl fit rfl rfl trivial (by simp [uses]) rfl <|
+      .op rfl fit rfl rfl (cm _ _ rfl) nofun rfl <| .ret rfl fit rfl rfl) nofun, rfl, rfl⟩
 
 /-- The bytes, run: called with 400 bytes of stack and no handler armed, V4 and V1 naming the areas, the code
 switches away once and returns 2. -/

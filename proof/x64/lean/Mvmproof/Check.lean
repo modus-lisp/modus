@@ -62,7 +62,7 @@ def rel32B (off : Int) : Bool := decide (-2^31 ≤ off) && decide (off < 2^31)
 
 /-- Where the call in a collector-on template ends. -/
 def callEnd : Op → Nat
-  | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s => (guardT d s 0).length - 5
+  | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s => guardEnd d s
   | .cons _ x y => (consPreG x y).length + 5
   | .allocCons _ => (markT false 12).length + 5
   | _ => 0
@@ -71,11 +71,9 @@ def kindB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
   let T := ((a + l : Nat) : Int) + k
   rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) consBitT
 
-/-- Where the rel32 of the call of the shared-store guard is. -/
-def guardAt (o : BOp) : Nat :=
-  match o with
-  | .move .. => (o.pre false 0).length + 23
-  | _ => (o.pre false 0).length + 9
+def guardB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
+  let T := ((a + l : Nat) : Int) + k
+  rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) guardRtT
 
 def rangeB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
   let T := ((a + l : Nat) : Int) + k
@@ -100,6 +98,7 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
       | some bytes => hasB code base a bytes b && match o with
         | .cons _ x y => kindB code base a k ((consPreG x y).length + 5)
         | .allocCons _ => kindB code base a k ((markT false 12).length + 5)
+        | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s => guardB code base a k (guardEnd d s)
         | _ => true
     else hasB code base a (emit o) b
   | .br o t =>
@@ -118,7 +117,7 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
     let g := relAt code base (a + guardAt o)
     let l := (o.pre gc g).length
     let r := relAt code base (a + l + 1)
-    hasB code base a (emitB gc g r o) b && (!(gc && o.barrier) || rangeB code base a r (l + 5))
+    hasB code base a (emitB gc g r o) b && (!(gc && o.barrier) || rangeB code base a r (l + 5) && guardB code base a g (guardAt o + 4))
   | .crypt o => hasB code base a (emitC o) b
   | .var k o => hasB code base a (emitV k o) b
   | .fnAddr d g =>
@@ -208,6 +207,11 @@ theorem rangeB_sound {code : Array UInt8} {base a l : Nat} {k : Int} (h : rangeB
   simp only [rangeB, Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2, atB_sound h.2⟩
 
+theorem guardB_sound {code : Array UInt8} {base a l : Nat} {k : Int} (h : guardB code base a k l = true) :
+    rel32 k ∧ ∃ T, ((a + l : Nat) : Int) + k = (T : Nat) ∧ GuardAt code.toList base T := by
+  simp only [guardB, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2, atB_sound h.2⟩
+
 theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {i : Ins}
     (h : insB code base gc ent obj adr a b i = true) : InsAt code.toList base gc ent obj adr a b i := by
   have opt : ∀ (ex : Bool) (p : Nat), ∀ c, (if ex then some (peekN code base p 5) else none) = some c → c.length = 5 := by
@@ -229,7 +233,7 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
         | (simp only [insB, if_pos hgm, emitG, Bool.and_eq_true] at h
            simp only [InsAt, if_pos hgm]
            first
-             | exact ⟨_, 0, _, rfl, hasB_sound h.1, trivial⟩
+             | exact ⟨_, 0, _, rfl, hasB_sound h.1, guardB_sound h.2⟩
              | exact ⟨0, 0, _, rfl, hasB_sound h.1, trivial⟩)
     · cases o <;> first
         | exact ⟨_, peekN_length .., hasB_sound h⟩
@@ -247,7 +251,11 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
     exact ⟨_, _, hasB_sound h.1, fun h1 h2 => by
       have := h.2
       simp only [h1, h2, Bool.and_self, Bool.not_true, Bool.false_or] at this
-      rw [h1]; exact rangeB_sound this⟩
+      rw [Bool.and_eq_true] at this
+      obtain ⟨r1, T, r2, r3⟩ := rangeB_sound this.1
+      obtain ⟨g1, T', g2, g3⟩ := guardB_sound this.2
+      subst h1
+      exact ⟨r1, T, by rw [← r2, Nat.add_assoc], r3, g1, T', by rw [← g2, Nat.add_assoc], g3⟩⟩
   | fnAddr d g =>
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨_, rel32B_sound h.1.1, by omega, h.1.2, hasB_sound h.2⟩

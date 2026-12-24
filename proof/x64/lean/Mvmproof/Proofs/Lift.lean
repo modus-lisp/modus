@@ -59,7 +59,7 @@ promises them after one. -/
 def outS (o : Op) (s : S) : S := if o.marked then s.clobber else s
 
 /-- `o` may run in `s`: what it reads is known, and the memory it touches is the program's. With
-the collector on, its marks land in the tables and no second thread has been started. -/
+the collector on, its marks land in the tables. -/
 structure Can (gc : Bool) (c : Env) (K : Nat → Bool) (s : S) (o : Op) : Prop where
   ok : o.ok
   uses : ∀ v ∈ uses o, K v = false
@@ -67,7 +67,6 @@ structure Can (gc : Bool) (c : Env) (K : Nat → Bool) (s : S) (o : Op) : Prop w
   wr : ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → c.O (p.1 + i.toUInt64)
   cfg : gc = true → ∀ p ∈ writes s o, ∀ i : Nat, i < p.2 → ∀ a ∈ cfgWords, 8 ≤ (p.1 + i.toUInt64 - a).toNat
   marks : gc = true → MarksIn c.G s s.mem o
-  one : gc = true → (read64 s.mem livesA).toUInt32 = 0
 
 /-! ## What an instruction leaves alone -/
 
@@ -410,11 +409,11 @@ theorem ARep.coll (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.C
       have hl := h.low; omega
 
 theorem ARep.gcPre (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.Cfg) {o : Op}
-    (hc : Can true c.toEnv K A.s o) (hm : o.marked = true) : GcPre c.G o (full A.s m) m ∧ Single m := by
+    (hc : Can true c.toEnv K A.s o) (hm : o.marked = true) : GcPre c.G o (full A.s m) m := by
   have hr : reads A.s o = [] := by cases o <;> first | rfl | cases hm
   obtain ⟨r1, r2⟩ := reads_local h.agree hc.ok hc.uses
   have cr : ∀ b ∈ cfgWords, read64 m.mem b = read64 A.s.mem b := fun b hb => h.cfgRead hg hb
-  refine ⟨⟨h.full_rep, fun _ _ _ => rfl, h.coll hz ha hg, fun p hp i hi => ?_, ?_⟩, ?_⟩
+  refine ⟨h.full_rep, fun _ _ _ => rfl, h.coll hz ha hg, fun p hp i hi => ?_, ?_⟩
   · rw [r1, r2, hr, List.nil_append] at hp
     have w := hc.wr p hp i hi
     have := h.out hz w.1
@@ -433,7 +432,6 @@ theorem ARep.gcPre (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) (hg : c.
     · rw [e 17 (by simp [uses]) (by decide)]; exact mk.congr cr
     · rw [e 17 (by simp [uses]) (by decide)]; exact mk.congr cr
     · rw [e 17 (by simp [uses]) (by decide)]; exact mk.congr cr
-  · unfold Single; rw [cr _ (by simp [cfgWords])]; exact hc.one rfl
 
 theorem ARep.gcPost (h : ARep c K A m) (hz : c.room m 40) (ha : c.Apart) {o : Op} {s' s0' : S} {m' : X}
     (hm : o.marked = true) (ag : Agree (kdef (defs o) K) c.O s' s0')
@@ -456,14 +454,10 @@ theorem lift_gc {o : Op} {code : List UInt8} (hm : o.marked = true) (hI : ImplG 
     SegP (LiftPre true o) code (fun m m' => ∀ c, Lifted true o c m m') := by
   have I := SegP.pre (P' := LiftPre true o) hI fun m ⟨c, K, A, s', hA, hz, ha, hg, hc, hst⟩ => by
     obtain ⟨s0', h0, _⟩ := full_step hA hc hst
-    have := hA.gcPre hz ha (hg rfl) hc hm
-    exact ⟨this.2, c.G, _, _, h0, this.1⟩
+    exact ⟨c.G, _, _, h0, hA.gcPre hz ha (hg rfl) hc hm⟩
   refine I.mono fun m m' _ H c K A s' hA hz ha hg hc hst => ?_
   obtain ⟨s0', h0, ag, _, _, held, hT⟩ := full_step hA hc hst
-  exact hA.gcPost hz ha hm ag held hT (H _ _ _ h0 (hA.gcPre hz ha (hg rfl) hc hm).1)
-
-theorem ImplA.toG {k : Nat → Bool} {o : Op} {code : List UInt8} (h : ImplA k o code) : ImplG k o code :=
-  SegP.pre h fun _ hp => hp.2
+  exact hA.gcPost hz ha hm ag held hT (H _ _ _ h0 (hA.gcPre hz ha (hg rfl) hc hm))
 
 theorem lift_gcK {o : Op} {pre post : List UInt8} (hm : o.marked = true) (hI : ImplK (kO o) o pre post)
     {off : Int} {code rest rest' : List UInt8} {base a T : Nat} (h1 : -2^31 ≤ off) (h2 : off < 2^31) (hb : base ≤ a)
@@ -475,7 +469,7 @@ theorem lift_gcK {o : Op} {pre post : List UInt8} (hm : o.marked = true) (hI : I
     Reaches code base (fun m' => m'.rip = a + (pre ++ eCallTo off ++ post).length ∧
       ARep c (kAfter o K) { A with s := outS o s' } m') m := by
   obtain ⟨s0', h0, ag, _, _, held, hT'⟩ := full_step hA hc hst
-  exact (hI off code rest rest' base a T h1 h2 hb hd hT hbT hdT ha m c.G _ s0' hr h0 (hA.gcPre hz hap hg hc hm).1).mono
+  exact (hI off code rest rest' base a T h1 h2 hb hd hT hbT hdT ha m c.G _ s0' hr h0 (hA.gcPre hz hap hg hc hm)).mono
     fun m' ⟨r, H⟩ => ⟨r, hA.gcPost hz hap hm ag held hT' H⟩
 
 /-! ## Branches and checks -/
@@ -552,6 +546,6 @@ theorem lift_check {o : Op} {code : List UInt8} {base start call fin : Nat} (hn 
   lift_next hn hA hz ho hu hr hs fun s0' h0 => (hC m (full A.s m) hm fun v _ _ => rfl).1 _ h0
 
 theorem Can.plain {gc : Bool} {E : Env} {K : Nat → Bool} {s : S} {o : Op} (h : Can gc E K s o) : Can false E K s o :=
-  ⟨h.ok, h.uses, h.rd, h.wr, nofun, nofun, nofun⟩
+  ⟨h.ok, h.uses, h.rd, h.wr, nofun, nofun⟩
 
 end Mvmproof

@@ -121,7 +121,7 @@ def parseLine (l : String) : Option (String × Bool × Op × List UInt8) := do
 def emitGC (op : Op) : List UInt8 :=
   let n := ((emitG 0 0 op).getD []).length
   let callEnd := match op with
-    | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s => (guardT d s 0).length - 5
+    | .setcar d s | .setcdr d s | .objSet d _ s | .aset d _ s => guardEnd d s
     | .cons _ a b => (consPreG a b).length + 5
     | .allocCons _ => (markT false 12).length + 5
     | _ => 0
@@ -213,7 +213,7 @@ def excluded : Op → Bool
 
 def gcBlk (o : BOp) : List UInt8 :=
   let l := (emitB true 0 0 o).length
-  emitB true (l + 0x100 - (Img.guardAt o + 4 : Nat)) (l + 0x200 - ((o.pre true 0).length + 5 : Nat)) o
+  emitB true (l + 0x100 - (guardAt o + 4 : Nat)) (l + 0x200 - ((o.pre true 0).length + 5 : Nat)) o
 
 /-- The stack and frame templates. -/
 def frameBytesOf (lhs : String) : Option (List UInt8) := do
@@ -262,6 +262,7 @@ def frameBytesOf (lhs : String) : Option (List UInt8) := do
   | "f-gmove", [d, di, s, si, n, k] => some (gcBlk (.move d di s si n k))
   | "f-gfill", [a, i, n, v, k] => some (gcBlk (.fill a i n v k))
   | "f-cardrange", [] => some cardRangeT
+  | "f-guardrt", [] => some guardRtT
   | "f-fpmov", [d, s] => some (emitFp false (.mov d s))
   | "f-fpdli", [d, hi, lo] => some (emitFp false (.li d (UInt64.ofNat (hi * 2 ^ 32 + lo))))
   | "f-fpditof", [d, v] => some (emitFp false (.itof d v))

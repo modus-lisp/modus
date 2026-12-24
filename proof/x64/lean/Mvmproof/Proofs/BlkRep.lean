@@ -18,7 +18,8 @@ def BOp.regs (o : BOp) (m : X) : Nat → UInt64 :=
 /-- The code, on the machine: memory is the operation's but for the marks (`C`). -/
 theorem blk_core {C : UInt64 → Prop} {gc : Bool} {o : BOp} {m0 : X} {g r : Int} {code rest : List UInt8} {base a : Nat} (ho : o.ok)
     (hc : 8 * 12 ≤ (m0.reg 4).toNat) (hs : SlotsUp m0) (hcl : o.Clear m0) (hf : o.fine (vget m0))
-    (hM : gc = true → o.barrier = true → Marks C m0 o ∧ rel32 r ∧ ∃ T : Nat, ((a + (o.pre true g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T)
+    (hM : gc = true → o.barrier = true → Marks C m0 o ∧ rel32 r ∧ ∃ T : Nat, ((a + (o.pre true g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T ∧
+      rel32 g ∧ ∃ T' : Nat, ((a + guardAt o + 4 : Nat) : Int) + g = T' ∧ GuardAt code base T')
     (hb : base ≤ a) (hd : code.drop (a - base) = emitB gc g r o ++ rest) (ha : a + (emitB gc g r o).length < 2 ^ 64) (hm : m0.rip = a) :
     ∃ l, emitB gc g r o = l ++ o.last ∧ Reaches code base (fun m' => m'.rip = a + l.length ∧
       ∃ M2, SAt (m0.reg 4) M2 12 (o.regs m0, []) m' ∧ SameC C (o.mem (vget m0) m0.mem) M2) m0 := by
@@ -39,8 +40,8 @@ theorem blk_core {C : UInt64 → Prop} {gc : Bool} {o : BOp} {m0 : X} {g r : Int
       cases gc with
       | false => exact run hd (move0_h hc hs hv hcl (hf.2.2.1 rfl)) rfl rfl
       | true =>
-        obtain ⟨hM, hr, T, hT, hR⟩ := hM rfl rfl
-        exact move0_gc hc hs hv hcl (hf.2.2.1 rfl) hM hr.1 hr.2 hb hd hT hR ha hm hS
+        obtain ⟨hM, hr, T, hT, hR, hg, T', hT', hG⟩ := hM rfl rfl
+        exact move0_gc hc hs hv hcl (hf.2.2.1 rfl) hM hr.1 hr.2 hb hd hT hR hg.1 hg.2 hT' hG ha hm hS
     | 1, _ => exact run hd (move1_h hc hs hv hcl) rfl rfl
     | 2, _ => exact run hd (move2_h hc hs hv hcl) rfl rfl
     | 3, _ => exact run hd (move3_h hc hs hv hcl (hf.2.2.2 rfl)) rfl rfl
@@ -55,8 +56,8 @@ theorem blk_core {C : UInt64 → Prop} {gc : Bool} {o : BOp} {m0 : X} {g r : Int
       cases gc with
       | false => exact run hd (fill0_h hc hs hv hcl) rfl rfl
       | true =>
-        obtain ⟨hM, hr, T, hT, hR⟩ := hM rfl rfl
-        exact fill0_gc hc hs hv hcl hM hr.1 hr.2 hb hd hT hR ha hm hS
+        obtain ⟨hM, hr, T, hT, hR, hg, T', hT', hG⟩ := hM rfl rfl
+        exact fill0_gc hc hs hv hcl hM hr.1 hr.2 hb hd hT hR hg.1 hg.2 hT' hG ha hm hS
     · exact run hd (fill1_h hc hs h0 hv hcl) rfl rfl
   | kern d s i v n k =>
     obtain ⟨_, h1, h2, h3, h4, hk⟩ := ho
@@ -83,6 +84,37 @@ theorem BOp.ok.uses {o : BOp} (ho : o.ok) : ∀ v ∈ o.uses, okReg v := by
   | kern d s i v n k =>
     obtain ⟨_, h1, h2, h3, h4, _⟩ := ho
     simp only [BOp.uses, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]; exact ⟨h1, h2, h3, h4⟩
+
+theorem guardLets_agree {O : UInt64 → Prop} {M M' : Nat → UInt8} {fs t v : UInt64} (hh : AgreeOn O M M') (hw : ∀ a ∈ guardWords, ∀ i : Nat, i < 8 → O (fs + a + i.toUInt64)) :
+    guardLets M fs t v = guardLets M' fs t v := by
+  have e : ∀ a ∈ guardWords, read64 M (fs + a) = read64 M' (fs + a) := fun a ha => read64_agree fun i hi => hh _ (hw a ha i hi)
+  unfold guardLets inOwn
+  rw [e selfA (by simp [guardWords]), e ssA (by simp [guardWords]), e ssB (by simp [guardWords]), e ssSize (by simp [guardWords])]
+
+/-- What the guard lets through depends on the program's memory only. -/
+theorem BOp.lets_agree {O : UInt64 → Prop} {M M' : Nat → UInt8} {fs : UInt64} {r r' : Nat → UInt64} {o : BOp} (ho : o.ok) (hr : ∀ v ∈ o.uses, r v = r' v)
+    (hh : AgreeOn O M M') (hrd : InO O (o.rd r').1 (o.rd r').2) (hw : ∀ a ∈ guardWords, ∀ i : Nat, i < 8 → O (fs + a + i.toUInt64))
+    (h : o.lets M' fs r') : o.lets M fs r := by
+  cases o with
+  | move d di s si n k =>
+    match k, h with
+    | 0, h =>
+      simp only [BOp.uses, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hr
+      obtain ⟨h1, h2, h3, h4, h5⟩ := hr
+      intro i hi
+      rw [h5] at hi
+      rw [h1, h3, h4, guardLets_agree hh hw, read64_agree (m := M) (m' := M') fun j hj => hh _ ?_]
+      · exact h i hi
+      · have := hrd (8 * i + j) (show _ < 8 * (sarW (r' n) 1).toNat by omega)
+        show O (_ + UInt64.ofNat (8 * i) + UInt64.ofNat j)
+        rw [UInt64.add_assoc, ← UInt64.ofNat_add]; exact this
+    | _ + 1, _ => trivial
+  | fill a i n v k =>
+    simp only [BOp.uses, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq] at hr
+    obtain ⟨h1, h2, h3, h4⟩ := hr
+    show guardLets M fs (r a) (r v) = true
+    rw [h1, h4, guardLets_agree hh hw]; exact h
+  | kern => trivial
 
 /-- It ends with a result in RAX. -/
 def BOp.kn : BOp → Bool
@@ -144,8 +176,11 @@ theorem ARep.block (h : ARep c K A m) (hz : c.room m 96) (hap : c.Apart) {o : BO
 theorem blk_ok {gc : Bool} {o : BOp} {g r : Int} {code : List UInt8} {base a b : Nat} (ho : o.ok)
     (hA : ARep c K A m) (hz : c.room m 96) (hap : c.Apart) (hcf : gc = true → c.Cfg) (hu : ∀ v ∈ o.uses, K v = false) (hf : o.fine A.s.reg)
     (hw : InO c.O (o.wr A.s.reg).1 (o.wr A.s.reg).2) (hrd : InO c.O (o.rd A.s.reg).1 (o.rd A.s.reg).2)
-    (hM : gc = true → o.barrier = true → (read64 A.s.mem livesA).toUInt32 = 0 ∧ ∀ i : Nat, i < (o.wr A.s.reg).2 → CardIn c.G A.s.mem ((o.wr A.s.reg).1 + UInt64.ofNat i))
-    (hT : gc = true → o.barrier = true → rel32 r ∧ ∃ T : Nat, ((a + (o.pre true g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T)
+    (hF : m.fs = A.sb.fs)
+    (hM : gc = true → o.barrier = true → ((read64 A.s.mem livesA).toUInt32 = 0 ∨ (∀ a ∈ guardWords, ∀ i : Nat, i < 8 → c.O (A.sb.fs + a + i.toUInt64)) ∧
+      o.lets A.s.mem A.sb.fs A.s.reg) ∧ ∀ i : Nat, i < (o.wr A.s.reg).2 → CardIn c.G A.s.mem ((o.wr A.s.reg).1 + UInt64.ofNat i))
+    (hT : gc = true → o.barrier = true → rel32 r ∧ ∃ T : Nat, ((a + (o.pre true g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T ∧
+      rel32 g ∧ ∃ T' : Nat, ((a + guardAt o + 4 : Nat) : Int) + g = T' ∧ GuardAt code base T')
     (hc : HasAt code base a (emitB gc g r o) b) (ha : b < 2 ^ 64) (hm : m.rip = a) :
     Reaches code base (fun m' => m'.rip = b ∧ ARep c (kB o K) { A with s := stepB A.s o } m') m := by
   obtain ⟨hb, rfl, rest, hd⟩ := hc
@@ -163,7 +198,9 @@ theorem blk_ok {gc : Bool} {o : BOp} {g r : Int} {code : List UInt8} {base a b :
     refine ⟨fun x hx => hA.offO hz (hap x hx.1), fun w hw' i hi => hA.offO hz (cf w ?_ i hi).1, ?_, fun i hi => ?_, fun i hi y hy e => ?_⟩
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hw'
       rcases hw' with rfl | rfl | rfl | rfl <;> simp [cfgWords]
-    · rw [hA.cfgRead cf (by simp [cfgWords])]; exact h1
+    · rw [hA.cfgRead cf (by simp [cfgWords]), hF]
+      refine h1.imp id fun h => ⟨fun w hw' i hi => hA.offO hz (h.1 w hw' i hi).1, ?_⟩
+      exact BOp.lets_agree ho hr hh hrd h.1 h.2
     · rw [ew] at hi ⊢; exact (h2 i hi).congr fun w hw' => hA.cfgRead cf hw'
     · rw [er] at hi e
       have e2 : ((o.rd A.s.reg).1 + i.toUInt64).toNat = (o.rd A.s.reg).1.toNat + i := add_nat (by have := hf.2.1; omega)

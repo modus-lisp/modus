@@ -174,9 +174,9 @@ theorem lockO {j : Bool} {κ : Nat → Ans} (i : Nat) (hi : i < 8) : (pairY.env 
 theorem good0 {m : X} (hm : PairStart m) {κ : Nat → Ans} (hκ : ∀ k, pairY.Good false (κ k)) : ∃ e, Good0 κ m.stt e := by
   have fit : Fits 0 ([] : List (Option UInt64)).length 400 := Nat.le_of_ble_eq_true rfl
   have cn : ∀ (E : Env) (K : Nat → Bool) (s : S), K 4 = false → Can false E K s (.cmpImm 4 0) := fun E K s h =>
-    ⟨show okReg 4 by decide, by simp [uses, h], nofun, nofun, nofun, nofun, nofun⟩
+    ⟨show okReg 4 by decide, by simp [uses, h], nofun, nofun, nofun, nofun⟩
   have cm : ∀ (E : Env) (K : Nat → Bool) (s : S), K 4 = false → Can false E K s (.mov 16 4) := fun E K s h =>
-    ⟨show okReg 16 ∧ okReg 4 by decide, by simp [uses, h], nofun, nofun, nofun, nofun, nofun⟩
+    ⟨show okReg 16 ∧ okReg 4 by decide, by simp [uses, h], nofun, nofun, nofun, nofun⟩
   have h4 : (m.stt.act 0).s.reg 4 = aA := hm.v4
   have h1 : (m.stt.act 0).s.reg 1 = aB := hm.v1
   have o4 : ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → (pairY.env false κ).O ((m.stt.act 0).s.reg 4 + o + i.toUInt64) :=
@@ -206,16 +206,16 @@ theorem good0 {m : X} (hm : PairStart m) {κ : Nat → Ans} (hκ : ∀ k, pairY.
   · obtain ⟨b0, b5, b4⟩ := hb
     refine ⟨_, .resume (p := 0) (q := 4) (len := 0) rfl fit
       (.saveCtx (ip := 0x400034) (bp := 0x70000188) (sp := 0x70000128) rfl fit rfl (by decide) rfl rfl o4 rfl rfl rfl <|
-        .op rfl fit rfl rfl (cn _ _ _ rfl) rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
+        .op rfl fit rfl rfl (cn _ _ _ rfl) nofun rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
         .restoreCtx rfl fit rfl (by decide) rfl o1 lockO (hκ 0).2)
       (Nat.le_refl _) rfl rfl (by decide) (show pairProg.lab ((κ 0).reg 0) = _ by rw [b0]; rfl)
       (show ((κ 0).reg 5).toNat + 8 = _ by rw [b5]; rfl) (Nat.le_refl _)
       (show ((κ 0).reg 4).toNat + frameBytes 0 + 8 * 0 = ((κ 0).reg 5).toNat by rw [b4, b5]; rfl)
-      (.op rfl fit rfl rfl (cn _ _ _ rfl) rfl <| .brJump rfl fit rfl rfl trivial (by simp [uses]) rfl <|
-        .op rfl fit rfl rfl (cm _ _ _ rfl) rfl <| .ret rfl fit rfl rfl) nofun, ⟨_, rfl, ?_⟩, .inl ⟨_, _, _, _, rfl, rfl, rfl⟩⟩
+      (.op rfl fit rfl rfl (cn _ _ _ rfl) nofun rfl <| .brJump rfl fit rfl rfl trivial (by simp [uses]) rfl <|
+        .op rfl fit rfl rfl (cm _ _ _ rfl) nofun rfl <| .ret rfl fit rfl rfl) nofun, ⟨_, rfl, ?_⟩, .inl ⟨_, _, _, _, rfl, rfl, rfl⟩⟩
     exact key _ _ _ _ _ rfl rfl rfl rfl
   · refine ⟨_, .saveCtx (ip := 0x400034) (bp := 0x70000188) (sp := 0x70000128) rfl fit rfl (by decide) rfl rfl o4 rfl rfl rfl <|
-        .op rfl fit rfl rfl (cn _ _ _ rfl) rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
+        .op rfl fit rfl rfl (cn _ _ _ rfl) nofun rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
         .restoreOff rfl fit rfl (by decide) rfl o1 lockO, ⟨_, rfl, ?_⟩, .inr ⟨⟨_, rfl⟩, hb⟩⟩
     exact key _ _ _ _ _ rfl rfl rfl rfl
 

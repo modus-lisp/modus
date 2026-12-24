@@ -27888,7 +27888,7 @@
     ;; and a silent wrap there broke the reader and the hash tables of the
     ;; hosted RV32 CL image.  So on a 30-bit target only, operands that COULD
     ;; take the result out of fixnum range go to the generic function up front:
-    ;; for + and -, |operand| < 2^28 keeps the result inside 2^29; for *,
+    ;; for + and -, |operand| < 2^29 keeps the result inside 2^30; for *,
     ;; |operand| < 2^14 keeps the product inside 2^28.  Conservative (some
     ;; safe pairs take the slow path), never wrong, and needs no overflow flag,
     ;; which RISC-V does not have.  64-bit images compile exactly as before.
@@ -27922,11 +27922,40 @@
                  (emit-ir :cmp x one-temp)
                  (emit-ir :blt miss))))))
         (cond
+          ;; BY A LITERAL the exact bound is known, and one compare is all of it: + C and
+          ;; - C move the other operand toward one end of the range only.
+          ((and lit-temp (not *arith-range-by-shift*)
+                (member fast-op '(:add :sub :add-checked :sub-checked)))
+           (let ((c (if (member fast-op '(:sub :sub-checked)) (- lit-temp) lit-temp))
+                 (top (ash (1- (ash 1 (ct-fixnum-bits))) +fixnum-shift+)))
+             (cond ((> c 0) (emit-ir :cmp-imm src1 (- top c)) (emit-ir :bgt slow-label))
+                   ((< c 0) (emit-ir :cmp-imm src1 (- (+ top c))) (emit-ir :blt slow-label)))))
+          ;; |operand| < 2^29 keeps a sum inside the fixnums, which are +-(2^30 - 1).  The
+          ;; bound was 2^28: every address on the PowerPC Mac, whose heap starts there, went
+          ;; to the generic function -- 415 ns an add for 59.
+          ((and (not *arith-range-by-shift*)
+                (member fast-op '(:add :sub :add-checked :sub-checked)))
+           (dolist (x (list src1 temp))
+             (let ((tb (ash (ash 1 (1- (ct-fixnum-bits))) +fixnum-shift+)))
+               (emit-ir :cmp-imm x (- tb 2))
+               (emit-ir :bgt slow-label)
+               (emit-ir :cmp-imm x (- 2 tb))
+               (emit-ir :blt slow-label))))
           ((member fast-op '(:add :sub :add-checked :sub-checked))
            (in-range-or src1 (- (ct-fixnum-bits) 2) slow-label)
            ;; a literal inside the guard's range needs no guard
            (unless (and lit-temp (< (abs lit-temp) (ash (ash 1 (- (ct-fixnum-bits) 2)) +fixnum-shift+)))
              (in-range-or temp (- (ct-fixnum-bits) 2) slow-label)))
+          ((and lit-temp (/= lit-temp 0) (not *arith-range-by-shift*)
+                (member fast-op '(:mul :mul-checked)))
+           ;; as above: |x| <= (2^30 - 1) / |c|
+           (let ((k (ash (floor (1- (ash 1 (ct-fixnum-bits)))
+                                (abs (ash lit-temp (- +fixnum-shift+))))
+                         +fixnum-shift+)))
+             (emit-ir :cmp-imm src1 k)
+             (emit-ir :bgt slow-label)
+             (emit-ir :cmp-imm src1 (- k))
+             (emit-ir :blt slow-label)))
           ((member fast-op '(:mul :mul-checked))
            ;; The product fits when the operands' bit lengths sum to at most
            ;; fixnum-bits - 2.  One fixed split (14+14) sent `(* n (fact n-1))'

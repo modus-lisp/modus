@@ -144,6 +144,8 @@
   ;; the kiln desk's other windows that come as setup hooks (vessel memory-app.lisp: Memory)
   (dolist (h *kiln-desk-setup-hooks*)
     (ignore-errors (funcall h *wm* *screen-w* *screen-h*)))
+  ;; what an app installed later registers with (vessel pc-files.lisp PC-INSTALL-PEAS)
+  (setq *kiln-desk* *wm* *kiln-desk-size* (cons *screen-w* *screen-h*))
   (glass.wm:wm-redraw *wm*)
   *wm*)
 
@@ -153,6 +155,8 @@
 ;;; "Walking..." first, then walks).
 (defvar *kiln-desk-setup-hooks* nil)
 (defvar *kiln-frame-queue* nil)
+(defvar *kiln-desk* nil)
+(defvar *kiln-desk-size* nil)
 (defun %kiln-desk-register-app (desk label make-fn &key (width 400) (height 300) density-aware)
   (declare (ignore density-aware))
   (glass.wm:wm-register-app desk label make-fn :width width :height height))
@@ -403,7 +407,10 @@
       (setq *desk-co-yield* co-yield-fn)
       (funcall spawn (if serve
                          (lambda () (funcall serve))
-                         (lambda () (when (funcall pipeline) (funcall boot))))))))
+                         (lambda () (when (funcall pipeline) (funcall boot)))))
+      ;; the data volume, and the nostr gateway if its settings are there (ppcmac-gateway.lisp)
+      (let* ((p (find-package "PPCMAC-GATEWAY")) (f (and p (find-symbol "BOOT" p))))
+        (when (and f (fboundp f)) (funcall f))))))
 
 ;;; --- Activity ----------------------------------------------------------------
 ;;; The kiln desk's Activity window (vessel src/app.lisp) for this desk: the last

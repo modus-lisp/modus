@@ -1,0 +1,63 @@
+#!/bin/bash
+# release-verify-test.sh RELEASE-DIR NAME [WITHDRAWN-ATTEST-DIR] -- scripts/release-verify.sh and
+# test/snp/verify-report.py accept a real release and refuse altered ones, each for its own reason.
+# WITHDRAWN-ATTEST-DIR: the attest/ of a release with a revoked builder (dist bin/20261222/attest).
+set -u; R=$(cd "$1" && pwd); NAME=$2; OLD=${3:+$(cd "$3" && pwd)}; M=$(cd "$(dirname "$0")/../.." && pwd)
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fail=0
+V=$M/scripts/release-verify.sh; P="python3 $M/test/snp/verify-report.py"
+yes() { local n=$1; shift; "$@" > $W/o 2>&1 && echo "ok   $n" || { echo "FAIL $n"; cat $W/o; fail=1; }; }
+no() { local n=$1 why=$2; shift 2; if "$@" > $W/o 2>&1; then echo "FAIL accepted: $n"; fail=1
+  elif grep -q -- "$why" $W/o; then echo "ok   refused: $n"; else echo "FAIL $n: refused, but not for \`$why'"; cat $W/o; fail=1; fi; }
+copy() { rm -rf $W/r; cp -r $R $W/r; }
+yes "the release" sh $V $R $NAME
+no "an unknown name" "no release" sh $V $R 19990101
+copy; f=$(ls $W/r | grep linux-x64 | head -1); printf x >> $W/r/$f
+no "a changed program" "is not the file in the manifest" sh $V $W/r $NAME
+copy; echo hi > $W/r/extra-program
+no "a program no manifest names" "no attested manifest names it" sh $V $W/r $NAME
+copy; printf x >> $W/r/attest/release.tar
+no "a changed archive" "release.tar is not H" sh $V $W/r $NAME
+# the anchors a release carries are not believed: change them, and nothing changes
+copy; echo 00 > $W/r/attest/expected-measurement.hex; echo 00 > $W/r/attest/CHIP_ID; echo 00 > $W/r/attest/MIN_TCB; echo 00 > $W/r/attest/release-sha256.txt
+yes "the release with its own anchor files overwritten (they are not read)" sh $V $W/r $NAME
+if [ -n "$OLD" ]; then
+  MEAS=$(cat $OLD/linux-x64/expected-measurement.hex)
+  copy; cp $OLD/linux-x64/report.bin $W/r/attest/linux-x64/; cp $OLD/linux-x64/stage0.rom $W/r/attest/; cp $OLD/linux-x64/expected-measurement.hex $W/r/attest/
+  no "a release altered to name a withdrawn builder" "does not measure to\|measurement matches: False" sh $V $W/r $NAME
+  no "a withdrawn builder's report, its measurement asked for" "measurement not revoked: False" $P $OLD/linux-x64/report.bin --measurement $MEAS
+fi
+# a key of our own as the VCEK, with extensions we choose
+python3 - $R/attest/linux-x64/report.bin $W <<'PY'
+import sys,struct,datetime
+from cryptography import x509
+from cryptography.x509.oid import NameOID
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+rep=bytearray(open(sys.argv[1],'rb').read()); W=sys.argv[2]; O='1.3.6.1.4.1.3704.1.'
+k=ec.generate_private_key(ec.SECP384R1()); nm=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'test')])
+def der(v): b=v.to_bytes(v.bit_length()//8+1,'big'); return bytes([2,len(b)])+b
+def cert(name,chip,tcb):
+    t=datetime.datetime(2026,1,1); b=x509.CertificateBuilder().subject_name(nm).issuer_name(nm).public_key(k.public_key()).serial_number(1).not_valid_before(t).not_valid_after(t+datetime.timedelta(3650))
+    if chip:
+        for o,v in ((O+'4',chip),(O+'3.1',der(tcb[0])),(O+'3.2',der(tcb[1])),(O+'3.3',der(tcb[6])),(O+'3.8',der(tcb[7]))):
+            b=b.add_extension(x509.UnrecognizedExtension(x509.ObjectIdentifier(o),v),False)
+    open(f'{W}/{name}.pem','wb').write(b.sign(k,hashes.SHA384()).public_bytes(serialization.Encoding.PEM))
+def report(name,r):
+    a,b=decode_dss_signature(k.sign(bytes(r[:0x2A0]),ec.ECDSA(hashes.SHA384())))
+    r=bytearray(r); r[0x2A0:0x2E8]=a.to_bytes(72,'little'); r[0x2E8:0x330]=b.to_bytes(72,'little'); open(f'{W}/{name}.bin','wb').write(r)
+chip=bytes(rep[0x1A0:0x1E0]); tcb=bytes(rep[0x180:0x188])
+cert('ours',chip,tcb); cert('otherchip',bytes([chip[0]^1])+chip[1:],tcb); cert('oldtcb',chip,tcb[:7]+bytes([tcb[7]-1])); cert('plain',None,None)
+report('good',rep)
+r=bytearray(rep); r[10]|=4; report('migrate',r)
+r=bytearray(rep); r[0x160]=0; report('ma',r)
+r=bytearray(rep); r[10]|=8; report('debug',r)
+PY
+yes "a VCEK bound to the report's chip and TCB" $P $W/good.bin --vcek $W/ours.pem
+no "another chip's VCEK" "at this TCB: False the certificate is chip" $P $W/good.bin --vcek $W/otherchip.pem
+no "this chip's VCEK at another TCB" "microcode SPL" $P $W/good.bin --vcek $W/oldtcb.pem
+no "a VCEK with no extensions" "no hwID extension" $P $W/good.bin --vcek $W/plain.pem
+no "a policy that allows migration" "no migration agent: False" $P $W/migrate.bin --vcek $W/ours.pem
+no "a report naming a migration agent" "no migration agent: False" $P $W/ma.bin --vcek $W/ours.pem
+no "a debug guest" "policy debug off: False" $P $W/debug.bin --vcek $W/ours.pem
+[ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

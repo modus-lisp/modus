@@ -1,0 +1,33 @@
+# release-pins.txt -- what a verifier of modus releases trusts, kept HERE and never read from the
+# release being checked (scripts/release-verify.sh, test/snp/verify-report.py).
+#
+#   chip    CHIP_ID                       the CPU our releases are attested on
+#   min-tcb HEX                           the oldest AMD firmware accepted (reported_tcb, u64)
+#   builder MEASUREMENT MODUS-COMMIT      an attested builder: rebuild it with scripts/ddc-builder.sh
+#   release NAME H MEASUREMENT            a release: H = SHA-256 of its release.tar, and its builder
+#   revoked MEASUREMENT WHY               never accept a report under this measurement
+#
+# A new release adds one line (and a new builder one more).  Do not take these from a release's
+# own directory: whoever altered the release would have altered them too.
+chip b081501a3d2844f1b52bbfed551b50f29704af6feebd05183ccebaefe404d7706ab3060432cf176ba33a2632eb74272ff92f64c47289f113052658472f4d96d6
+min-tcb d517000000000004
+builder 0ae8c9ddbf4450ea10b5b16836c260f4603fd2004d6839268239354328ea8f07e36ea8bde10c62080b3a5c3b48e1b420 2ac795c254f8a1aa381aa35deaf732355425bce9
+builder 95781e9ab7293d90c0e1b37539390c191e4298f8b82bb3b35577cfa2143ac42b719e4309bbe237002db813508abc41c0 8ca1cbc962e9b523d941b27c72833253f3b81cab
+release 20261223 1d7383a036f7a7d287cac5f73ffddb4c506c68ea61c9a82cfce84b5c00f35307 0ae8c9ddbf4450ea10b5b16836c260f4603fd2004d6839268239354328ea8f07e36ea8bde10c62080b3a5c3b48e1b420
+release 20261223b fdf87398eecea33b32d339b1f73b751dc6913e201f5737186a119b3789c20784 95781e9ab7293d90c0e1b37539390c191e4298f8b82bb3b35577cfa2143ac42b719e4309bbe237002db813508abc41c0
+revoked f00d28ff169c3dd3605f5bf7da691802794143eb8304c499860734c8181c1d6dd9fda3db07d34ab4dd2e16ead289cc74 20261216-linux-x64: a REPL on the host's serial port
+revoked b2b98584c294539aff5741414fc0483978c4652fb9b509bbfc38580904733e80a548cdd233ce12d6ee14e4d4451b1287 20261216-windows-x64: a REPL on the host's serial port
+revoked ffbfc223c72c64d9cad83bae6ecc28941b6202b1744f4b7f727daf2023659038d81418acb3a89e428eaaae19d16782d3 20261216-macos-arm64: a REPL on the host's serial port
+revoked 3aad00c0c1709c10dc17d514f6fd749db61bff11e48b222abb0372d2f078311ffd9ca3c94a0b5acf2bf87a506a45f7a9 20261216-linux-arm64: a REPL on the host's serial port
+revoked 646231e6b1e773fc0259ff2e64777f224eedcf893b1d1a00cb2dbcfd104bf1df69cb727ae27671ff89d2d41aa313c17c 20261216-web: a REPL on the host's serial port
+revoked 907d4c8eb9760be431dc6adfe67c60745f52d0858876ee2c8d1ba71c2df54b64db5d2f99897f7c34fa2a1d41f66ceb1d 20261216-builder-linux-x64: a REPL on the host's serial port
+revoked 525f9770b5d665e2300f08eb3042dd20eda906763b7497809919bf4aeb9ce0c51abe0b634d41cc424b0c3c9c1c4c0907 20261216-builder-windows-x64: a REPL on the host's serial port
+revoked 5c40c2e549f56662891a52273ea308af52171314cbd932039d5d2e1c36241eec38a76ad59959f537ea675a7457585dba 20261216-kiln-windows-x64: a REPL on the host's serial port
+revoked 985791a1e932df46e6507a8aa11c02c3e664593b4094f5a8f28f462a084941075b0805e17f45ff140a7072092cc9179c 20261222-linux-x64: a REPL on the host's serial port
+revoked 544d451c6992548530d03e1d33fd0d5ceb6cb04b0277ec88415e3e24e924555eb14c69e4e80467f193db48692574ed7c 20261222-windows-x64: a REPL on the host's serial port
+revoked 75968e9dfab0800c4f4fc067d2b8ca76350f6dfaf1121dbd816d02e0d538357ef70cfc82bd0462c84a5d1919d2df74c8 20261222-macos-arm64: a REPL on the host's serial port
+revoked 6edde3c12dce5547f0e5db98d1423f9a21990fd53bf594b9d7017f47e31f4f9e4c3aaf353c1186c85fda4ab2096fda22 20261222-linux-arm64: a REPL on the host's serial port
+revoked c06313ee88feca492c27e6bd8f9e916d5a3460fcdc3cfc0cf3871d9aeb51bf620dd77d5944596f931d41de693f73bf45 20261222-web: a REPL on the host's serial port
+revoked 66e5b95aa4ed5dc5b4d79a703fb14820bce29a9680523eb4294f2c9386c8676ade88686ea602fdd602c54475286184e5 20261222-builder-linux-x64: a REPL on the host's serial port
+revoked 1e212630b8de0f236764e73a5186681eef89940786e507f389f4766221a2d826352f4a94895ac81f3bdf77621eb47603 20261222-builder-windows-x64: a REPL on the host's serial port
+revoked 017df5986916050756c75d45a2719816b1894f1a63e97e43608ec595b2db191adaf5c99b5eb68a9af2864a597e733820 20261222-kiln-windows-x64: a REPL on the host's serial port

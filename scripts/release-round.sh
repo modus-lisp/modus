@@ -85,7 +85,15 @@ cp $B/builder.efi $A/modus-uefi-builder.efi; cp $B/builder.efi.layout $A/modus-u
 cp $B/stage0.rom $B/builder.blob $B/expected-measurement.hex $A/
 cp $W/repos.txt $A/repos.txt; cp $W/recipe.sexp $A/recipe.sexp
 cp $W/release.tar $A/release.tar; echo $MIN_TCB > $A/MIN_TCB
-cp $TOOLS/scripts/release-verify.sh $A/verify.sh; chmod +x $A/verify.sh
+# the verifier is not shipped: one that came with the release would be as altered as the release
+cat > $A/verify.sh <<'EOS'
+#!/bin/sh
+echo "Check a release with a verifier that did not come with it, from a modus checkout:"
+echo "  git clone https://github.com/modus-lisp/modus"
+echo "  modus/scripts/release-verify.sh RELEASE-DIR RELEASE-NAME"
+exit 2
+EOS
+chmod +x $A/verify.sh
 : > $OUT/SHA256SUMS
 for t in $SEL; do
   O=$(basename $(field $t 3)); D=$A/$t; mkdir -p $D
@@ -102,4 +110,5 @@ done
 { echo "release round: modus $MODUS_COMMIT, archive H $H, measurement $(cat $B/expected-measurement.hex)"
   for t in $SEL; do printf '%-22s %s\n' $t "${VERDICT[$t]:-not run}"; done; } | tee $OUT/verdicts.txt
 for t in $SEL; do [ "${VERDICT[$t]:-}" = PASS ] || exit 1; done
+echo "before publishing, scripts/release-pins.txt needs: release NAME $H $(cat $B/expected-measurement.hex)"
 exit 0

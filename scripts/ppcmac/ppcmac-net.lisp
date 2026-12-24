@@ -19,6 +19,11 @@
 
 (in-package :modus-int)
 
+;;; ---- the receive window ------------------------------------------------------------------
+;;; The GMAC has 32 receive buffers (net/sungem.lisp GEM-RING-SIZE), and a peer may send a whole
+;;; window at once: 64 KB is 45 frames, so a long read overran the ring.  32 KB is 23.
+(setq *tcp-rcv-buf* 32768)
+
 ;;; ---- the clock: milliseconds from the timebase, fixnums ----------------------------------
 (defvar *mac-ms* 0)
 (defvar *mac-ms-tb* 0)

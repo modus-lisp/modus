@@ -14,7 +14,7 @@
 ;;;; BROTLI_PURE, CL_TRANSPORT, VESSEL), else a sibling checkout.
 ;;;;
 ;;;; --gateway adds the nostr/WebRTC gateway (scripts/ppcmac/ppcmac-gateway.lisp) and what it stands
-;;;; on: natrium, seal, cl-nostr, webrtc-data, glass-webrtc, cabinet; a CA bundle ($CA_BUNDLE, else
+;;;; on: natrium, seal, cl-nostr, webrtc-data, glass-webrtc, fs-fat for the MODUS partition, lib/pea.lisp for its /PEAS; a CA bundle ($CA_BUNDLE, else
 ;;;; this machine's) and the browser client ($KILN_PAYLOAD, else ~/.kiln/payload.js, and its .gz).
 
 (load (merge-pathnames "mac68k-tools.lisp" *load-truename*))
@@ -240,20 +240,8 @@
     ("vessel/kernel/net/tcp-conns.lisp"
      "vessel/kernel/net/bare-sockets.lisp")
     ("vessel/src/zero-rfbs.lisp"
-     "pagetree/src/packages.lisp"
-     "pagetree/src/device.lisp"
-     "pagetree/src/device-file.lisp"
-     "pagetree/src/device-sector.lisp"
-     "pagetree/src/pager.lisp"
-     "pagetree/src/node.lisp"
-     "pagetree/src/btree.lisp"
-     "pagetree/src/store.lisp"
-     "cabinet/src/packages.lisp"
-     "cabinet/src/utf8.lisp"
-     "cabinet/src/codec.lisp"
-     "cabinet/src/fs.lisp"
-     "modus/lib/cabinet-fs.lisp"
-     "vessel/src/zero-gateway.lisp"))
+     "vessel/src/zero-gateway.lisp"
+     "fs-fat/lib/fat32.lisp"))
   "--gateway: the nostr/WebRTC gateway's files, (AFTER FILE...): FILEs follow *FILES*'s AFTER.
    \"ql/NAME/...\" is a Quicklisp release, NAME-<date>-git.")
 
@@ -262,7 +250,7 @@
     ("brotli-pure" . "BROTLI_PURE") ("cl-transport" . "CL_TRANSPORT") ("vessel" . "VESSEL")
     ("natrium" . "NATRIUM") ("seal" . "SEAL") ("bobbin" . "BOBBIN") ("webrtc-data" . "WEBRTC_DATA")
     ("json-simple" . "JSON_SIMPLE") ("cl-nostr" . "CL_NOSTR") ("glass-webrtc" . "GLASS_WEBRTC")
-    ("pagetree" . "PAGETREE") ("cabinet" . "CABINET")))
+    ("fs-fat" . "FS_FAT")))
 
 (defun ql-path (rel)
   "REL is \"ql/NAME/PATH\": PATH in the Quicklisp release of NAME ($QUICKLISP, else ~/quicklisp/)."
@@ -301,13 +289,21 @@
         (entry "ca-bundle.pem" (env-file "CA_BUNDLE" "/etc/ssl/certs/ca-certificates.crt"))
         (let ((pay (env-file "KILN_PAYLOAD" (namestring (merge-pathnames ".kiln/payload.js" (user-homedir-pathname))))))
           (entry "payload.js" pay)
-          (entry "payload.js.gz" (env-file "KILN_PAYLOAD_GZ" (concatenate 'string pay ".gz"))))
-        (mine "ppcmac-gateway.lisp"))
+          (entry "payload.js.gz" (env-file "KILN_PAYLOAD_GZ" (concatenate 'string pay ".gz")))))
       ;; (DESK-FONTS falls back to the regular face for bold when this has none)
       (dolist (font '("LiberationSans-Regular.ttf" "LiberationSans-Bold.ttf"))
         (entry font (repo-path (concatenate 'string "scribe/fonts/" font))))
       (entry "IosevkaTerm-Regular.ttf" (repo-path "glass/fonts/IosevkaTerm-Regular.ttf"))
-      (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-net.lisp"
-                   "ppcmac-desk.lisp"))
-        (mine f))))
+      (dolist (f '("ppcmac-input.lisp" "ppcmac-usb.lisp" "ppcmac-sound.lisp" "ppcmac-nv.lisp" "ppcmac-net.lisp"))
+        (mine f))
+      (when gateway
+        ;; the MODUS partition, the T420's settings and gateway over it, and their thread
+        (mine "ppcmac-ata.lisp") (mine "ppcmac-ata-write.lisp") (mine "ppcmac-t4.lisp")
+        (dolist (f '("vessel/src/t420-data.lisp" "vessel/src/t420-remote.lisp" "vessel/src/pc-files.lisp"))
+          (entry f (repo-path f)))
+        (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp"))
+        (mine "ppcmac-volume.lisp")
+        (entry "vessel/src/t420-gateway.lisp" (repo-path "vessel/src/t420-gateway.lisp"))
+        (mine "ppcmac-gateway.lisp"))
+      (mine "ppcmac-desk.lisp")))
   (format t "ppcmac-glass-payload: ~A: ~D entries~%" out n))

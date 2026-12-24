@@ -887,6 +887,9 @@
 (defvar *current-function-name* nil
   "Name of the function currently being compiled")
 
+(defvar *current-function-key* nil
+  "*CURRENT-FUNCTION-NAME*'s function-table key (%RT-FN-NAME: PKG::NAME for a
+   library's symbol), for %E2-FN-IN-MODULE-P.")
 (defvar *e2-module-defuns* nil
   "mvm-eval (in-image runtime compile) ONLY — task #244.  The names (strings,
    keyed by %rt-fn-name exactly like FUNCTION-INFO-NAME) of every top-level
@@ -18128,8 +18131,11 @@
 (defun %co-log-p ()
   "The bare PowerPC Mac's log (layout key :CO-LOG; net/ppcmac-threads.lisp, BINDINGS):
    its threads share one CPU and bind shallowly, and every binding is logged so that a
-   switch can take the leaving thread's bindings out and put the coming one's back."
-  (eql (hosted-layout :co-log 0) 1))
+   switch can take the leaving thread's bindings out and put the coming one's back.
+   Also every 32-bit portable layer (lib/pea.lisp), whatever machine writes it, so that the
+   Mac can run it: elsewhere the flag byte is 0 and a binding costs a test of it."
+  (or (eql (hosted-layout :co-log 0) 1)
+      (and *mvm-portable-shape* (<= (ct-fixnum-bits) 32))))
 
 (defun %main-dynb-base ()
   "Virtual address of the main thread's binding-stack block (prelude, THE MAIN
@@ -26189,12 +26195,12 @@
                      ;; ("The function NIL is undefined") on every turn of its loop;
                      ;; signalled, cortez's resolver pulls READ and runs it again.
                      (and (not (fboundp name))
-                          (not (%e2-fn-in-module-p resolved-name)))
+                          (not (%e2-fn-in-module-p resolved-name fn-name)))
                      ;; A closure stored with (SETF FDEFINITION): read the
                      ;; cell so #'NAME is EQ to it (see %E2-NAME-SET-FUNCTION-P).
                      (and (fboundp (quote %e2-name-set-function-p))
                           (%e2-name-set-function-p fn-name)
-                          (not (%e2-fn-in-module-p resolved-name)))
+                          (not (%e2-fn-in-module-p resolved-name fn-name)))
                      ;; An INTERPRETED runtime DEFUN (its trampoline, not native
                      ;; code): the baked load is a late-binding thunk that
                      ;; resolves NAME at every CALL, so a #'NAME kept across a
@@ -26205,7 +26211,7 @@
                      ;; F's definition when the form is EVALUATED.
                      (and (fboundp (quote %e2-name-interpreted-p))
                           (%e2-name-interpreted-p name)
-                          (not (%e2-fn-in-module-p resolved-name)))))
+                          (not (%e2-fn-in-module-p resolved-name fn-name)))))
             (if (fboundp name)
                 ;; The definition as of NOW, by the name's own pair in the function
                 ;; table, which this site's cell (PAIR . NAME) keeps once asked
@@ -26239,7 +26245,7 @@
                   (emit-ir-label done)))
             (if (and *mvm-eval-runtime-p*
                      (symbolp name)
-                     (%e2-fn-in-module-p resolved-name))
+                     (%e2-fn-in-module-p resolved-name fn-name))
                 (compile-make-closure (list 'function resolved-name) 'nil env dest)
                 (emit-ir :li-func dest resolved-name))))))
 
@@ -26302,7 +26308,7 @@
    stub is registered (%register-gf-fn) -- with a BOUNDP-guarded setq, so an
    image whose defvars have not run is simply un-memoized rather than wrong.")
 
-(defun %e2-fn-in-module-p (name)
+(defun %e2-fn-in-module-p (name &optional fn-key)
   "mvm-eval ONLY (see compile-function-ref): true if NAME (a string) names a
    function already compiled into the CURRENT mvm-eval module — i.e. registered
    in the per-call *function-table* — OR the function whose body is being
@@ -26319,10 +26325,21 @@
   ;; both BARE.  Compare against the qualified key AND its bare form so the
   ;; self-reference and in-module cases keep matching — missing them would
   ;; reinstate the raw-offset escape this predicate exists to prevent.
-  (let ((bare (or (%fn-key-unqualify name) name)))
-    (if (and *current-function-name*
-             (or (string= (string *current-function-name*) name)
-                 (string= (string *current-function-name*) bare)))
+  ;;
+  ;; NOT WHEN FN-KEY, THE NAME'S OWN KEY (%RT-FN-NAME), IS QUALIFIED: then the
+  ;; module's own functions are registered qualified too, and a bare match is
+  ;; ANOTHER package's function of that name.  (defun t420-gateway::%call
+  ;; (&rest a) (apply #'zero-gateway::%call a)) took #'zero-gateway::%call for
+  ;; itself and wrapped that package's function object as if it were a code
+  ;; address: a jump into the heap (the PowerPC Mac's desk, 2026-12-24).
+  (let ((bare (if (and (stringp fn-key) (%fn-key-unqualify fn-key))
+                  name
+                  (or (%fn-key-unqualify name) name))))
+    (if (or (and *current-function-name*
+                 (or (string= (string *current-function-name*) name)
+                     (string= (string *current-function-name*) bare)))
+            (and (stringp *current-function-key*)
+                 (string= *current-function-key* name)))
         t
         (let ((found nil))
           (dolist (info *function-table* found)
@@ -33252,8 +33269,16 @@
              ;; (#x10000DB8): 13% of BOYER's instructions on the 32-bit web image.
              ;; (Unrebased only: a literal goes through MEM-REF's region rule
              ;; again, and a rebased one must not be rebased twice.)
-             (k (and (not osym) (eq ca addr-form) (%conv-const-int ca)))
-             (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off))))))
+             (k (and (eq ca addr-form) (%conv-const-int ca)))
+             (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off)))))
+             ;; ... in the portable shape too, chosen between at run time: a literal is also no raw
+             ;; word, so a function that reads only fixed words -- each LET of a special tests the
+             ;; thread gate -- keeps back-edges that can park (%NOTE-RAW-WORDS)
+             (read-half (lambda (off big little)
+                          (if (and k osym)
+                              (list 'if (list 'eql osym 0)
+                                    (list 'mem-ref (+ k little) :u16) (list 'mem-ref (+ k big) :u16))
+                              (list 'mem-ref (funcall half off) :u16)))))
         (return-from compile-mem-ref
           (compile-form
             ;; The halves address a VARIABLE, which the region rule cannot
@@ -33262,12 +33287,10 @@
             ;; faulted on #x10000DB8 in %GV-SET-C).
             (list 'let (append (list (list asym (if k 0 ca)))
                                (and osym (list (list osym '(if (%target-big-endian-p) 2 0)))))
-                  (list 'let (list (list hsym (list 'mem-ref (funcall half hi-off) :u16)))
+                  (list 'let (list (list hsym (funcall read-half hi-off 0 2)))
                         (list 'if (list '< hsym (ash 1 (- (ct-fixnum-bits) 17)))
-                              (list '+ (list 'ash hsym 16)
-                                       (list 'mem-ref (funcall half lo-off) :u16))
-                              (list '+ (list 'bignum-ash hsym 16)
-                                       (list 'mem-ref (funcall half lo-off) :u16)))))
+                              (list '+ (list 'ash hsym 16) (funcall read-half lo-off 2 0))
+                              (list '+ (list 'bignum-ash hsym 16) (funcall read-half lo-off 2 0)))))
             env dest)))))
   (compile-form (%conv-addr-form addr-form) env dest)
   ;; Untag address: logical shift right by 1
@@ -33330,17 +33353,22 @@
                   ;; literal half addresses for a compile-time address, as
                   ;; compile-mem-ref's split (a run-time `(+ asym 2)' on a
                   ;; low-block word goes to GENERIC-ADD on a 30-bit tower)
-                  (k (and (not osym) (eq ca addr-form) (%conv-const-int ca)))
-                  (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off))))))
+                  (k (and (eq ca addr-form) (%conv-const-int ca)))
+                  (half (lambda (off) (cond (k (+ k off)) ((eql off 0) asym) (t (list '+ asym off)))))
+                  ;; literal in the portable shape too, as compile-mem-ref's READ-HALF
+                  (store-half (lambda (off big little v)
+                                (if (and k osym)
+                                    (list 'if (list 'eql osym 0)
+                                          (list 'setf (list 'mem-ref (+ k little) :u16) v)
+                                          (list 'setf (list 'mem-ref (+ k big) :u16) v))
+                                    (list 'setf (list 'mem-ref (funcall half off) :u16) v)))))
              (return-from compile-setf
                (compile-form
                  ;; rebased once, as compile-mem-ref's split does
                  (list 'let (append (list (list asym (if k 0 ca)) (list vsym value-form))
                                     (and osym (list (list osym '(if (%target-big-endian-p) 2 0)))))
-                       (list 'setf (list 'mem-ref (funcall half lo-off) :u16)
-                             (list 'logand vsym 65535))
-                       (list 'setf (list 'mem-ref (funcall half hi-off) :u16)
-                             (list 'logand (list 'bignum-ash vsym -16) 65535))
+                       (funcall store-half lo-off 2 0 (list 'logand vsym 65535))
+                       (funcall store-half hi-off 0 2 (list 'logand (list 'bignum-ash vsym -16) 65535))
                        vsym)
                  env dest))))
          (let ((addr-reg (alloc-temp-reg)))
@@ -38538,6 +38566,7 @@
          (*deferred-tails* nil)
          (*current-function-name* (if (symbolp name) (symbol-name name)
                                       (string name)))
+         (*current-function-key* (and *mvm-eval-runtime-p* (symbolp name) (%rt-fn-name name)))
          (*temp-reg-counter* 0)
          (*fp-reg-counter* 0)
          (*fp-spill-live* nil)            ; this function's FP locals only (see FP LOCALS ACROSS CALLS)

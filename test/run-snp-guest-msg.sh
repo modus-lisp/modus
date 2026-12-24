@@ -51,16 +51,16 @@ PY
   python3 test/snp/fake-psp.py respond $W/vmpck.hex $W/req.bin $W/resp.bin $(cat $W/meas.hex) $W/vcek-key.pem >/dev/null || { echo "FAIL[$name]: fake PSP"; fail=1; return; }
   "$@" 2>&1 | grep -aq "RD-MATCH YES" || { echo "FAIL[$name]: report not opened"; fail=1; return; }
   [ -s $W/report.bin ] || { echo "FAIL[$name]: no report.bin"; fail=1; return; }
-  local V="python3 test/snp/verify-report.py $W/report.bin --vcek $W/vcek.pem --measurement $(cat $W/meas.hex)"
+  local V="python3 test/snp/verify-report.py $W/report.bin --unbound-vcek yes --vcek $W/vcek.pem --measurement $(cat $W/meas.hex)"
   $V --hostkey $W/hostkey.bin >/dev/null && echo "ok[$name]: signed report verifies against the host key file" || { echo "FAIL[$name]: verify (file)"; fail=1; }
   $V --hostkey-b64 "$(cat $W/hostkey.b64)" >/dev/null && echo "ok[$name]: ... and against the ssh-keyscan form of the same key" || { echo "FAIL[$name]: verify (b64)"; fail=1; }
   python3 -c "import os;open('$W/other.bin','wb').write(os.urandom(32))"
   $V --hostkey $W/other.bin >/dev/null && { echo "FAIL[$name]: a DIFFERENT host key was accepted"; fail=1; } || echo "ok[$name]: a different host key is rejected"
-  python3 test/snp/verify-report.py $W/report.bin --vcek $W/vcek.pem --hostkey $W/hostkey.bin --measurement $(printf 'cd%.0s' $(seq 48)) >/dev/null && { echo "FAIL[$name]: a different measurement was accepted"; fail=1; } || echo "ok[$name]: a different measurement is rejected"
+  python3 test/snp/verify-report.py $W/report.bin --unbound-vcek yes --vcek $W/vcek.pem --hostkey $W/hostkey.bin --measurement $(printf 'cd%.0s' $(seq 48)) >/dev/null && { echo "FAIL[$name]: a different measurement was accepted"; fail=1; } || echo "ok[$name]: a different measurement is rejected"
   python3 -c "p=bytearray(open('$W/report.bin','rb').read()); p[0x2A0]^=1; open('$W/report-bad.bin','wb').write(p)"
-  python3 test/snp/verify-report.py $W/report-bad.bin --vcek $W/vcek.pem --hostkey $W/hostkey.bin >/dev/null && { echo "FAIL[$name]: a flipped signature byte was accepted"; fail=1; } || echo "ok[$name]: a flipped signature byte is rejected"
+  python3 test/snp/verify-report.py $W/report-bad.bin --unbound-vcek yes --vcek $W/vcek.pem --hostkey $W/hostkey.bin >/dev/null && { echo "FAIL[$name]: a flipped signature byte was accepted"; fail=1; } || echo "ok[$name]: a flipped signature byte is rejected"
   python3 test/snp/fake-psp.py keygen $W/otherkey >/dev/null
-  python3 test/snp/verify-report.py $W/report.bin --vcek $W/otherkey/vcek.pem --hostkey $W/hostkey.bin >/dev/null && { echo "FAIL[$name]: a report signed by another key was accepted"; fail=1; } || echo "ok[$name]: another signer's certificate is rejected"
+  python3 test/snp/verify-report.py $W/report.bin --unbound-vcek yes --vcek $W/otherkey/vcek.pem --hostkey $W/hostkey.bin >/dev/null && { echo "FAIL[$name]: a report signed by another key was accepted"; fail=1; } || echo "ok[$name]: another signer's certificate is rejected"
 }
 attested_arm attested-host sbcl --noinform --non-interactive $LOADS
 [ -x "$CLI" ] && attested_arm attested-image timeout 600 "$CLI" $LOADS --quit

@@ -1308,10 +1308,15 @@
   (let ((here (pea-image-class (eq (getf (getf layer :class) :shape) :portable)))
         (against (getf layer :built-against)) (needs (getf layer :needs)))
     (and here (equal (getf layer :class) here)
+         ;; an image whose threads swap logged bindings (the PowerPC Mac) runs only code that logs
+         (or (getf layer :logs-bindings) (not (%pea-image-logs-bindings-p)))
          (if needs
              (and (%pea-built-against-holds-p against :compiler nil)
                   (null (pea-missing-needs needs)))
              (%pea-built-against-holds-p against)))))
+
+(defun %pea-image-logs-bindings-p ()
+  (eql (ignore-errors (%pea-int-call "HOSTED-LAYOUT" :co-log 0)) 1))
 
 (defun %pea-runtime-fn-p (name)
   (or (%pea-int-call "%MVM-RESOLVE-RUNTIME-FN" name)
@@ -1345,6 +1350,8 @@
               (variables (nth 10 rec) 0) ; compile-time effects
               (dolist (c (nth 5 rec))   ; runtime calls, by name
                 (let ((n (cdr c)))
+                  ;; a runtime function's name can carry the runtime's package
+                  (when (and (stringp n) (eql 0 (search "MODUS-INT::" n))) (setq n (subseq n 11)))
                   (when (and (stringp n) (gethash n before) (not (search "::" n))
                              (not (find-symbol n cl)))
                     (setf (gethash n fns) t))))
@@ -1563,6 +1570,8 @@
                                                   (%pea-keys fns #'string<))
                                      :variables (%pea-keys vars #'string<)
                                      :opcodes (%pea-keys ops #'<)))
+                  ;; compiler.lisp %CO-LOG-P: every 32-bit portable layer does
+                  (and portable (<= (getf class :fixnum-bits) 32) (list :logs-bindings 1))
                   (and sensitive (list :features (%pea-feature-names))))
           (nreverse files))))
 

@@ -1109,6 +1109,9 @@ be saved (`%N386-ALLOWED-P`, SAVECORE); once a core is being built it runs, and
 the saved core carries the code area (header +44, copied back at restore) --
 `kiln t420` translates every module before the save (17 MB, 1857 modules).
 Hosted riscv64 has the same tier, and native threads, since 2026-12-24 (`mvm/jit-riscv-native.lisp`, docs/riscv64.md).
+Hosted riscv32 has the tier too (the same file; `MODUS_RV32_JIT=0` builds without it).  In all four 32-bit and riscv64
+tiers a toplevel form whose lambdas capture nothing is interpreted, and its lambdas are translated at their first
+calls (`*LAZY-FORMS*`, mvm-eval.lisp).
 
 **THE i386 CL IMAGE USED TO DIE AT ITS FIRST COLLECTION — three defects, all
 fixed (2026-09-26).**  Any `--script` of ~1300 toplevel forms (each allocates

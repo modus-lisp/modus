@@ -248,6 +248,20 @@ theorem pairR1 {s : Stt} (hs : In1 s) {κ : Nat → Ans} : Good1 κ s (pairR tru
   have e : pairR true κ s = h.choose := dif_pos h
   rw [e]; exact h.choose_spec
 
+theorem pairNoCall (j : Bool) (κ : Nat → Ans) (s : Stt) (c : KCall) (M : Nat → UInt8) (w : List Ev) : pairR j κ s ≠ .off (.call c M :: w) := by
+  intro h
+  cases j with
+  | false =>
+    by_cases q : ∃ e, Good0 κ s e
+    · obtain ⟨-, ⟨v, l1, _, _, _, _, l2, -⟩, -⟩ := q.choose_spec
+      rw [← show pairR false κ s = q.choose from dif_pos q, h, l2] at l1; cases l1
+    · rw [show pairR false κ s = .off [] from dif_neg q] at h; cases h
+  | true =>
+    by_cases q : ∃ e, Good1 κ s e
+    · obtain ⟨-, v, l1, _, _, _, _, l2, -⟩ := q.choose_spec
+      rw [← show pairR true κ s = q.choose from dif_pos q, h, l2] at l1; cases l1
+    · rw [show pairR true κ s = .off [] from dif_neg q] at h; cases h
+
 theorem Next.one {w : List Ev} {v e : Ev} {l0 l : List Ev} (hw : w = [v]) (h : Next w l0 e l) : l0 = [] ∧ e = v ∧ l = [] := by
   obtain ⟨es, h1, h2, -⟩ := h
   have := h2.length_le
@@ -341,7 +355,7 @@ theorem pairWeave {m : X} (hm : PairStart m) : Weave pairY pairProg false pairEn
 theorem pair_ok {m : X} (hm : PairStart m) {run : Nat → X} (h0 : run 0 = m) (hx : Exe pairY.O pairCode 0x400000 run) :
     ∃ n, (run n).rip = (read64 m.mem (m.reg 4)).toNat ∧ (run n).reg 4 = m.reg 4 + 8 ∧ (run n).reg 0 = 2 := by
   obtain ⟨κ, st, n, i, hh, l, es, hκ, s0, hc, hi, hl, hes, hoff, hp⟩ :=
-    weave (pairWeave hm) pairPlaced hx h0 (js := [false, true]) (fun j => by cases j <;> decide)
+    weave (pairWeave hm) pairPlaced hx (.inr pairNoCall) h0 (js := [false, true]) (fun j => by cases j <;> decide)
   have hs : (st false).stt = m.stt := by rw [s0]
   obtain ⟨-, ⟨v0, lg0, E0⟩, alt⟩ := (hs ▸ pairR0 hm (hκ false) : Good0 (κ false) (st false).stt (pairR false (κ false) (st false).stt))
   rcases pairAt hm hκ hs hc with ⟨rfl, f1, f2⟩ | ⟨rfl, f1, f2, I⟩ | ⟨rfl, _, _, B⟩

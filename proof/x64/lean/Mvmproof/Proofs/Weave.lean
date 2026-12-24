@@ -540,8 +540,29 @@ theorem land (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base en
       rw [hc, togo_some hb0, togo_some hb1, lg1, List.length_cons]
       have := le_i j; have := sf.length_le; rw [List.length_cons, hll'] at this; omega
 
+/-- **The kernel moves the segment base when it is asked to**, and does nothing else then: what a run of coroutines
+wants of it. -/
+def Grants (code : List UInt8) (base : Nat) (run : Nat → X) : Prop :=
+  ∀ n len, SysAt code base (run n) len → (run n).kcall.nr = 158 → (run (n + 1)).reg 0 = 0 ∧ (run (n + 1)).mem = (run n).mem
+
+/-- Then no answer is a refusal. -/
+theorem Grants.no {O : UInt64 → Prop} (hg : Grants code base run) {k : Nat} {a : Ans} (h : IsSys O code base (run k) (run (k + 1)) a) {c : KCall} {M : Nat → UInt8}
+    (hc : (run k).kcall = c) (hM : ∀ x, O x → (run k).mem x.toNat = M x.toNat) : ¬ Refused a c M := by
+  rintro ⟨h1, h2⟩
+  obtain ⟨hw, _, _, len, r, z, s, f, o, hs, e⟩ := h
+  obtain ⟨g1, g2⟩ := hg k len hs (by rw [hc]; exact h1)
+  rw [e] at g1 g2
+  refine h2 ⟨g1, fun x => ?_⟩
+  cases hx : a.wr x with
+  | none => unfold Ans.put; rw [hx]; rfl
+  | some b =>
+    obtain ⟨y, hy, rfl⟩ := hw x (by rw [hx]; nofun)
+    have : ((a.on (run k).kcall).put (run k).mem) y.toNat = (run k).mem y.toNat := congrFun g2 _
+    rw [Ans.on, if_neg (by rw [hc, h1]; decide)] at this
+    rw [← hM y hy, ← this]; unfold Ans.put; rw [hx]; rfl
+
 theorem weave_aux (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base ent obj adr)
-    (hx : Exe Y.O code base run) (hb : bs i0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js) :
+    (hx : Exe Y.O code base run) (hk : Grants code base run ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (hb : bs i0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js) :
     ∀ c n hh, Inv Y P gc ent obj D R i0 m0 code base run n hh → (js.map (togo Y R i0 code base run n)).sum < c → Woven code base Y ent obj D R i0 m0 run := by
   intro c
   induction c with
@@ -561,8 +582,31 @@ theorem weave_aux (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code ba
       have el := (List.take_append_drop es.length (Rs (W n).cur).log).symm
       rw [e0] at el
       refine ⟨κs, bs, n', _, hh, l, _, gd, hb, I.chain, hl, el, na, fun w hw => ?_, h2⟩
-      obtain ⟨a, r, M, b, w', e⟩ := (I.runs _ I.on).off_away hw
       have hlw : (Rs (W n).cur).log = w := by rw [hw]; rfl
+      have hd : (∃ a r M b w', w = Ev.away a r M b :: w') ∨ ∃ (c : KCall) (M : Nat → UInt8) (w' : List Ev) (_ : w = .call c M :: w'), Refused (κs (W n).cur w'.length) c M := by
+        rcases (I.runs _ I.on).off_head hw with h | ⟨c, M, w', h1, h2⟩
+        · exact .inl h
+        · exact .inr ⟨c, M, w', h1, h2⟩
+      have hs := H.stays κs (fun j => (bs j).stt) gd (by show (bs i0).stt = _; rw [hb]) I.chain hl
+      rcases hd with ⟨a, r, M, b, w', e⟩ | ⟨c, M, w', e, hr⟩
+      case inr =>
+        cases es with
+        | nil => exact hs (hw.trans (by rw [← hlw, el]; rfl))
+        | cons v t =>
+          have h1' := h1
+          rw [hlw, e] at h1'
+          have h1' : EvOk _ _ _ ∧ LogOk _ _ _ := h1'
+          obtain ⟨h3, h4⟩ := h1'
+          cases v with
+          | sys c' M' =>
+            obtain ⟨rfl, h3⟩ : c' = c ∧ _ := h3
+            obtain ⟨k, k1, k2, k3⟩ := A.sys [] c' M' t rfl
+            have h5 : (t ++ (W n).log (W n).cur).length = w'.length := h4.length
+            rw [← List.length_append, h5] at k3
+            rcases hk with hk | hk
+            · exact hk.no k3 k1 (fun x hx => by rw [k2]; exact h3 x (Lay.env_O.mpr hx)) hr
+            · exact hk _ _ _ _ _ _ (hw.trans (by rw [e]))
+          | _ => exact h3.elim
       cases ht : (Rs (W n).cur).log.take es.length with
       | nil =>
         rw [ht] at el
@@ -575,13 +619,14 @@ theorem weave_aux (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code ba
       exact ih _ _ I' (by have := sum_lt h1 (hjs _) h2; omega)
 
 /-- **Several stacks on one machine.**  Any run of the machine from `i0`'s entry gets to the end one of the
-stacks' specs gives, the answers to each stack being what the machine and the other stacks did. -/
+stacks' specs gives, the answers to each stack being what the machine and the other stacks did.  `hk`: the kernel
+moves the segment base when asked, or no spec asks. -/
 theorem weave (H : Weave Y P gc ent obj D R i0 m0) (hP : Placed P gc code base ent obj adr)
-    (hx : Exe Y.O code base run) (h0 : run 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js) : Woven code base Y ent obj D R i0 m0 run := by
+    (hx : Exe Y.O code base run) (hk : Grants code base run ∨ ∀ j κ s c M w, R j κ s ≠ .off (.call c M :: w)) (h0 : run 0 = m0) {js : List ι} (hjs : ∀ j, j ∈ js) : Woven code base Y ent obj D R i0 m0 run := by
   have hb0 : (W 0).beg = put1 (fun _ => none) i0 (some (run 0)) := rfl
   have hb : bs i0 = m0 := bgn_eq (n := 0) (by rw [hb0, put1_eq, h0])
   have gd : ∀ j k, Y.Good j (κs j k) := fun j k => kap_good j k
-  refine weave_aux H hP hx hb hjs _ 0 (put1 (fun _ => none) i0 (some [])) ?_ (Nat.lt_succ_self _)
+  refine weave_aux H hP hx hk hb hjs _ 0 (put1 (fun _ => none) i0 (some [])) ?_ (Nat.lt_succ_self _)
   have hc : (W 0).cur = i0 := rfl
   have r0 := H.runs κs (fun j => (bs j).stt) gd (by show (bs i0).stt = _; rw [hb]) .start put1_eq (by show ((bs i0).reg 4).toNat = _; rw [hb]; exact H.sp0)
   refine

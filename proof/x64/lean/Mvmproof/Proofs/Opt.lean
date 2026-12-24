@@ -720,6 +720,11 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
     exact .sysX (opt_fn hf) hfit a a1 a2 a3
+  | sysOff hf hfit hi a1 a2 a3 a4 a5 =>
+    intro F x A' hF hA hR
+    rw [hf] at hF; cases hF
+    obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
+    exact .sysOff (opt_fn hf) hfit a a1 a2 a3 a4 a5
   | stop hf hfit hi =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF

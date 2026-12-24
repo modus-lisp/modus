@@ -79,6 +79,7 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | sys a1 a2 a3 a4 a5 a6 a7 _ ih =>
     exact .sys a1 a2 a3 a4 a5 a6 (fun x hx => let ⟨a, h, e⟩ := a7 x hx; ⟨a, hO h, e⟩) ih
   | sysX a1 a2 a3 a4 a5 a6 => exact .sysX a1 a2 a3 a4 a5 a6
+  | sysOff a1 a2 a3 a4 a5 a6 a7 a8 => exact .sysOff a1 a2 a3 a4 a5 a6 (fun x hx => let ⟨a, h, e⟩ := a7 x hx; ⟨a, hO h, e⟩) a8
   | serial a1 a2 a3 a4 _ ih => exact .serial a1 a2 a3 a4 ih
   | trap a1 a2 a3 a4 a5 a6 a7 _ ih => exact .trap a1 a2 a3 a4 a5 a6 (fun a ha i hi => hO (a7 a ha i hi)) ih
   | cpu a1 a2 a3 a4 a5 a6 _ ih => exact .cpu a1 a2 a3 a4 a5 a6 ih
@@ -244,6 +245,7 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | fnAddr a1 a2 a3 a4 a5 _ ih | yield a1 a2 a3 a4 a5 _ ih | setCenv a1 a2 a3 a4 a5 _ ih | copyArgs a1 a2 a3 a4 a5 _ ih
   | setjmp a1 a2 a3 a4 a5 _ hn ih | serial a1 a2 a3 a4 _ ih | cpu a1 a2 a3 a4 a5 a6 _ ih => exact ih hs
   | ret | longjmp | sysX | exit | stop => exact hs
+  | sysOff => exact hs.2
   | tls a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x hx => stepT_out a6 hx)
   | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepB_out a5 a8 hx)
   | crypt a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepCr_out a8 hx)
@@ -278,10 +280,12 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | fp a1 a2 a3 a4 a5 a6 a7 a8 _ ih =>
     exact ih (by rw [(stepFp_same a8).1]; exact hs.to fun x hx => stepFp_out a6 a7 a8 hx)
 
-/-- A run is left only at a switch away. -/
-theorem Runs.off_away (h : Runs E P gc f pc z A K R) : ∀ {w}, R = .off w → ∃ a r M b w', w = .away a r M b :: w' := by
+/-- A run is left only at a switch away, or at a refused call. -/
+theorem Runs.off_head (h : Runs E P gc f pc z A K R) : ∀ {w}, R = .off w →
+    (∃ a r M b w', w = .away a r M b :: w') ∨ ∃ c M w', w = .call c M :: w' ∧ Refused (E.kern w'.length) c M := by
   induction h with
-  | restoreOff => intro w e; cases e; exact ⟨_, _, _, _, _, rfl⟩
+  | restoreOff => intro w e; cases e; exact .inl ⟨_, _, _, _, _, rfl⟩
+  | sysOff _ _ _ _ _ _ _ h => intro w e; cases e; exact .inr ⟨_, _, _, rfl, h⟩
   | @clearH _ _ _ _ _ _ R0 _ _ _ _ _ _ _ e0 ih =>
     intro w e; subst e
     exact ih (by cases R0 <;> first | exact e0.symm | cases e0)

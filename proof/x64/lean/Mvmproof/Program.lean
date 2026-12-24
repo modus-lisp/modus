@@ -223,7 +223,8 @@ inductive Ends where
   | away (n lo h : Nat) (r : Nat → UInt64) (M : Nat → UInt8) (b : Bases) (B : Act) (KB : Nat → Bool) (w : List Ev)
   /-- at an instruction the CPU refuses, or at the call of the collector, in the state `s`, the vregs in `K` unknown -/
   | stop (o : Stop) (s : S) (K : Nat → Bool) (w : List Ev)
-  /-- not followed past the switch away at the head of `w`: the way back is not one this run goes on from -/
+  /-- not followed past the switch away at the head of `w`: the way back is not one this run goes on from; or past the
+  `arch_prctl` there, which the kernel refused -/
   | off (w : List Ev)
 
 def Ends.log : Ends → List Ev
@@ -268,6 +269,9 @@ def schedLock : UInt64 := 0x10000FC0
 /-- What the outside may write while this stack waits: not the stack, not its handler frames. -/
 def Env.aside (E : Env) (a : Ans) : Prop :=
   ∀ x, a.oth x ≠ none → (x < E.lo ∨ E.hi ≤ x) ∧ ∀ y : UInt64, y.toNat = x → ¬ E.H y
+
+/-- The call `c` was to move a segment base, and the answer `a` is not that it did just that. -/
+def Refused (a : Ans) (c : KCall) (M : Nat → UInt8) : Prop := c.nr = 158 ∧ ¬ (a.ret = 0 ∧ ∀ x, a.put M x = M x)
 
 /-- Where a switch back lands, `B` the activation as it left: the registers are the switch's (RBX the
 one saved), the spill slots and the frame slots as they were, the bases `b`, the operand stack its `len` words of
@@ -495,6 +499,11 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       (∀ x, (E.kern A.w.length).wr x ≠ none → ∃ a, E.O a ∧ a.toNat = x) →
       Runs E P gc f (pc + 1) z (A.sysd k (E.kern A.w.length)) (fun v => K v && v != 0 && v != 16) R →
       Runs E P gc f pc z A K R
+  /-- the kernel refuses to move a segment base (or writes memory of the program's at it): the run not followed past it -/
+  | sysOff {f pc z A K F k} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.sys k) →
+      Fits F.n (A.stack.length + 3) z → (∀ v, v < k.nargs → K v = false) → (k.call A.s.reg).ok = true →
+      (∀ x, (E.kern A.w.length).wr x ≠ none → ∃ a, E.O a ∧ a.toNat = x) → Refused (E.kern A.w.length) (k.call A.s.reg) A.s.mem →
+      Runs E P gc f pc z A K (.off (.call (k.call A.s.reg) A.s.mem :: A.w))
   /-- `exit_group` through a system-call trap -/
   | sysX {f pc z A K F k} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.sys k) →
       Fits F.n (A.stack.length + 3) z → (∀ v, v < k.nargs → K v = false) → (k.call A.s.reg).nr = 231 →
@@ -649,7 +658,7 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | restoreCtx | callA | callIndA => intro _ _ _ _ _ _ _ e; cases e
   | resume _ _ _ _ _ _ _ _ _ _ _ _ hd => exact fun e => hd _ _ _ _ _ _ _ e
   | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih => intro d s g Kt B KB w e; cases e; exact ih rfl
-  | ret | exit | sysX | stop | restoreOff => intro _ _ _ _ _ _ _ e; cases e
+  | ret | exit | sysX | sysOff | stop | restoreOff => intro _ _ _ _ _ _ _ e; cases e
   | callX _ _ _ _ hq | callIndX _ _ _ _ _ _ _ hq => intro _ _ _ _ _ _ _ e; subst e; exact hq.elim
   | tail _ _ _ _ _ ih => exact fun e => ih e
   | setjmp _ _ _ _ _ _ hn ih =>

@@ -397,6 +397,9 @@ structure Along (Y : Lay ι) (code : List UInt8) (base : Nat) (run : Nat → X) 
   oth : ∀ k, k ≠ i → (ws Y code base run i0 n').log k = (ws Y code base run i0 n).log k
   log : (ws Y code base run i0 n').log i = es ++ (ws Y code base run i0 n).log i
   no : ∀ e ∈ es, ¬ e.isAway
+  /-- the answer to each system call is what the machine came back with -/
+  sys : ∀ a c M b, es = a ++ .sys c M :: b → ∃ k, (run k).kcall = c ∧ (run k).mem = M ∧
+    IsSys Y.O code base (run k) (run (k + 1)) (kap Y code base run i0 i (b.length + ((ws Y code base run i0 n).log i).length))
 
 theorem sysAt_no {m : X} {i : Instr} {len len' : Nat} (hf : fetch m.rip (code.drop (m.rip - base)) = some (i, len))
     (hi : i ≠ .syscall) : ¬ ∃ len, SysAt code base m len := fun ⟨_, h⟩ => by
@@ -418,7 +421,7 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
             ((run n').landed (kap Y code base run i0 i ((ws Y code base run i0 n').log i).length) f)
             (.away (run n') :: (ws Y code base run i0 n').log i))) := by
   have here : ∀ n, (ws Y code base run i0 n).cur = i → Along Y code base run i0 i n n [] := fun n hc =>
-    ⟨hc, rfl, rfl, fun _ _ => rfl, rfl, fun _ h => nomatch h⟩
+    ⟨hc, rfl, rfl, fun _ _ => rfl, rfl, (fun _ h => nomatch h), fun a _ _ _ h => by cases a <;> cases h⟩
   induction h with
   | done hp => intro n e hc hl; exact ⟨n, [], here n hc, .inl (by rw [e, hl]; exact hp)⟩
   | away hj ht _ => intro n e hc hl; exact ⟨n, [], here n hc, .inr ⟨by rw [e]; exact hj, by rw [e, hl]; exact ht⟩⟩
@@ -438,10 +441,18 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
       obtain ⟨es, a, hs⟩ := key
       obtain ⟨n', es', b, hb⟩ := ih _ _ hs (n + 1) rfl a.cur rfl
       refine ⟨n', es' ++ es, ⟨b.cur, b.beg.trans a.beg, b.left.trans a.left, fun k hk => (b.oth k hk).trans (a.oth k hk),
-        by rw [b.log, a.log, List.append_assoc], fun e he => ?_⟩, hb⟩
-      rcases List.mem_append.mp he with h | h
-      · exact b.no e h
-      · exact a.no e h
+        by rw [b.log, a.log, List.append_assoc], fun e he => ?_, fun u c M v h => ?_⟩, hb⟩
+      · rcases List.mem_append.mp he with h | h
+        · exact b.no e h
+        · exact a.no e h
+      · rcases List.append_eq_append_iff.mp h with ⟨t, h1, h2⟩ | ⟨t, h1, h2⟩
+        · exact a.sys t c M v h2
+        · cases t with
+          | nil => exact a.sys [] c M v h2.symm
+          | cons s t =>
+            cases h2
+            have := b.sys u c M t h1
+            rwa [a.log, List.length_append, ← Nat.add_assoc, ← List.length_append] at this
     have quiet : (¬ ∃ len, SysAt code base m len) → (¬ ∃ q, CpuAt code base m q) → ¬ JmpAt code base m →
         ws Y code base run i0 (n + 1) = ws Y code base run i0 n := fun h1 h2 h3 => by
       rw [wsE]; unfold WS.next; rw [if_neg h1, dif_neg h2, if_neg h3]
@@ -452,12 +463,12 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
       obtain ⟨i', len, hb, hf, hexec⟩ := hs
       have q := quiet (sysAt_no (len' := 0) hf (by rintro rfl; cases hexec)) (cpuAt_no hf (by rintro rfl; cases hexec) (by rintro rfl; cases hexec))
         (jmpAt_no hf (by rintro rfl; cases hexec; rename_i h; exact h rfl))
-      exact ⟨[], ⟨by rw [q]; exact hc, by rw [q], by rw [q], fun _ _ => by rw [q], by rw [q]; rfl, fun _ h => nomatch h⟩,
+      exact ⟨[], ⟨by rw [q]; exact hc, by rw [q], by rw [q], fun _ _ => by rw [q], by rw [q]; rfl, (fun _ h => nomatch h), fun a _ _ _ h => by cases a <;> cases h⟩,
         by rw [q, hl, ← hm2]; exact .step ⟨i', len, hb, hf, hexec⟩⟩
     | jmp hj => obtain ⟨_, _, h⟩ := he; exact absurd h hj.no_step
     | sse hs =>
       have q := quiet (sysAt_no (len' := 0) hs.2 nofun) (cpuAt_no hs.2 nofun nofun) (jmpAt_no hs.2 nofun)
-      exact ⟨[], ⟨by rw [q]; exact hc, by rw [q], by rw [q], fun _ _ => by rw [q], by rw [q]; rfl, fun _ h => nomatch h⟩,
+      exact ⟨[], ⟨by rw [q]; exact hc, by rw [q], by rw [q], fun _ _ => by rw [q], by rw [q]; rfl, (fun _ h => nomatch h), fun a _ _ _ h => by cases a <;> cases h⟩,
         by rw [q, hl, ← hm2]; exact .sse hs⟩
     | @sys len a r11 zf sf cf of hs hok hwr =>
       have ha : Y.Good i { a with oth := fun _ => none } ∧ IsSys Y.O code base m (run (n + 1)) { a with oth := fun _ => none } := by
@@ -470,11 +481,16 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
         rw [wsE]; unfold WS.next; rw [if_pos ⟨len, hs⟩, hc, hl]; dsimp only; rw [hc]
       have hk := kap_eq (Y := Y) (code := code) (base := base) (run := run) (i0 := i0) (n := n + 1) (j := i) (by rw [hw]; exact put1_eq)
       rw [ws_len, hl] at hk
-      obtain ⟨_, _, hok', len', r', z', s', c', o', hs', e'⟩ := (pick_spec (p := fun a => Y.Good i a ∧ IsSys Y.O code base m (run (n + 1)) a) ha).2
+      have isS := (pick_spec (p := fun a => Y.Good i a ∧ IsSys Y.O code base m (run (n + 1)) a) ha).2
+      rw [← hk] at isS
+      obtain ⟨_, _, hok', len', r', z', s', c', o', hs', e'⟩ := id isS
       refine ⟨[.sys m.kcall m.mem], ⟨by rw [hw]; exact hc, by rw [hw], by rw [hw], fun k hk => by rw [hw]; exact put1_ne hk,
-        by rw [hw, hl]; exact put1_eq, fun e h => by rw [List.mem_singleton.mp h]; exact id⟩, ?_⟩
-      rw [show (ws Y code base run i0 (n + 1)).log i = .sys m.kcall m.mem :: l by rw [hw]; exact put1_eq, e', ← hk]
-      exact .sys hs' (by rw [hk]; exact hok')
+        by rw [hw, hl]; exact put1_eq, fun e h => by rw [List.mem_singleton.mp h]; exact id, fun u c M v h => ?_⟩, ?_⟩
+      · cases u with
+        | cons _ u => cases u <;> cases h
+        | nil => cases h; exact ⟨n, by rw [e], by rw [e], by rw [e, hl]; simpa using isS⟩
+      rw [show (ws Y code base run i0 (n + 1)).log i = .sys m.kcall m.mem :: l by rw [hw]; exact put1_eq, e']
+      exact .sys hs' hok'
     | @cpu a aux q hs =>
       have hq : ∃ q, CpuAt code base m q := ⟨q, hs⟩
       have eq : hq.choose = q := hs.uniq hq.choose_spec
@@ -490,7 +506,7 @@ theorem seg (hx : Exe Y.O code base run) {i : ι} {P : X → List KEv → Prop} 
       rw [ws_len, hl] at hk
       obtain ⟨_, _, aux', e'⟩ := (pick_spec (p := fun a => Y.Good i a ∧ IsCpu q m (run (n + 1)) a) ha).2
       refine ⟨[.cpu q], ⟨by rw [hw]; exact hc, by rw [hw], by rw [hw], fun k hk => by rw [hw]; exact put1_ne hk,
-        by rw [hw, hl]; exact put1_eq, fun e h => by rw [List.mem_singleton.mp h]; exact id⟩, ?_⟩
+        by rw [hw, hl]; exact put1_eq, fun e h => by rw [List.mem_singleton.mp h]; exact id, fun u _ _ _ h => by cases u with | nil => cases h | cons _ u => cases u <;> cases h⟩, ?_⟩
       rw [show (ws Y code base run i0 (n + 1)).log i = .cpu q :: l by rw [hw]; exact put1_eq, e', ← hk]
       exact .cpu hs
 

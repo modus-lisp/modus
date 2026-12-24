@@ -1349,6 +1349,15 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     exact (sys_run (hP.ins _ _ _ _ hf hi) hm (hA.sp64 hz) (by rw [ec]; exact hnr) (hA.wrOut hz hO)).trans
       fun m' l' ⟨r', el, ⟨M, eM, el'⟩, h⟩ => el' ▸ ih _ c L m' (.sys _ M :: l) hf ⟨hA.sysd hz hO (by rw [ec] at h; exact h), rfl, hn, hp, Side.lost (by rw [el, ec, hfs.sb]; rfl), hL, h0, hcp, hW⟩ r'
         ⟨⟨ec, fun x hx => (eM _ (hA.sOut hz hx.1)).trans (hA.heap x hx.1 hx.2)⟩, hlg⟩
+  | @sysOff f pc z A K F k hf hfit hi hfit3 hu hnr hO _ =>
+    intro F' c L m l hf' H hm hlg
+    rw [hf] at hf'; cases hf'
+    have hz : c.room m 64 := H.room64 hfit3
+    obtain ⟨hA, rfl, -⟩ := H
+    have ec := hA.kcall hu
+    rw [← hlg.length] at hO
+    exact (sys_run (hP.ins _ _ _ _ hf hi) hm (hA.sp64 hz) (by rw [ec]; exact hnr) (hA.wrOut hz hO)).trans
+      fun m' l' ⟨_, _, ⟨M, eM, el'⟩, _⟩ => el' ▸ .done ⟨trivial, ⟨⟨ec, fun x hx => (eM _ (hA.sOut hz hx.1)).trans (hA.heap x hx.1 hx.2)⟩, hlg⟩, trivial⟩
   | @sysX f pc z A K F k hf hfit hi hfit3 hu hnr =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'

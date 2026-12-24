@@ -66,6 +66,9 @@
 
 (defun %serve ()
   (%guard (cl-user::mac-data-boot))
+  ;; the desk's thread installs /PEAS after its next frame
+  (setf cl-user::*kiln-frame-queue*
+        (append cl-user::*kiln-frame-queue* (list (lambda () (%guard (cl-user::mac-peas-boot))))))
   (%guard (%install-files))
   (loop until (and (boundp 'modus-int::*mac-net-up*) modus-int::*mac-net-up*)
         do (modus-int::%sleep-ms 250))

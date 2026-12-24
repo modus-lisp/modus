@@ -14,7 +14,7 @@
 ;;;; BROTLI_PURE, CL_TRANSPORT, VESSEL), else a sibling checkout.
 ;;;;
 ;;;; --gateway adds the nostr/WebRTC gateway (scripts/ppcmac/ppcmac-gateway.lisp) and what it stands
-;;;; on: natrium, seal, cl-nostr, webrtc-data, glass-webrtc, fs-fat for the MODUS partition; a CA bundle ($CA_BUNDLE, else
+;;;; on: natrium, seal, cl-nostr, webrtc-data, glass-webrtc, fs-fat for the MODUS partition, lib/pea.lisp for its /PEAS; a CA bundle ($CA_BUNDLE, else
 ;;;; this machine's) and the browser client ($KILN_PAYLOAD, else ~/.kiln/payload.js, and its .gz).
 
 (load (merge-pathnames "mac68k-tools.lisp" *load-truename*))
@@ -301,6 +301,7 @@
         (mine "ppcmac-ata.lisp") (mine "ppcmac-ata-write.lisp") (mine "ppcmac-t4.lisp")
         (dolist (f '("vessel/src/t420-data.lisp" "vessel/src/t420-remote.lisp" "vessel/src/pc-files.lisp"))
           (entry f (repo-path f)))
+        (entry "modus/lib/pea.lisp" (repo-path "modus/lib/pea.lisp"))
         (mine "ppcmac-volume.lisp")
         (entry "vessel/src/t420-gateway.lisp" (repo-path "vessel/src/t420-gateway.lisp"))
         (mine "ppcmac-gateway.lisp"))

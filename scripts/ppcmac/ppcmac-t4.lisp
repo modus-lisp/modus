@@ -17,6 +17,7 @@
 (defvar *kiln-desk* nil)
 (defvar *kiln-desk-size* nil)
 (defvar *kiln-desk-setup-hooks* nil)
+(defvar *kiln-frame-queue* nil)
 (defvar *t4d* nil)
 (defvar *t4-disk-own* nil)
 

@@ -82,3 +82,21 @@
   (let ((text (ignore-errors (t4-data-read-string "/CONFIG.TXT"))))
     (when text (pc-config-take text)))
   (t4-log "data volume: ~A" (t4-data-status)))
+
+;;; PEAS: libraries and apps (modus lib/pea.lisp) in the volume's /PEAS, installed at the desk's
+;;; start as a PC's card's are (vessel pc-files.lisp PC-INSTALL-PEAS) and trusted as they are:
+;;; whoever can write one there could write anything there.  One a turn's end on the desk's own
+;;; thread, where whatever a file does as it loads finds the desk between frames.
+(defun mac-pea-files ()
+  "/PEAS's peas, each (NAME . THUNK giving its octets)."
+  (loop for (name dirp) in (ignore-errors (t4-data-list "/PEAS"))
+        for n = (length name)
+        when (and (not dirp) (> n 4) (string-equal (subseq name (- n 4)) ".pea"))
+          collect (let ((path (concatenate 'string "/PEAS/" name)))
+                    (cons (subseq path 1) (lambda () (t4-data-read path))))))
+
+(defun mac-peas-boot ()
+  "Install what /PEAS holds, unless CONFIG.TXT says peas = no."
+  (unless (and (pc-config "peas") (string-equal (pc-config "peas") "no"))
+    (let ((files (mac-pea-files)))
+      (when files (pc-install-peas files)))))

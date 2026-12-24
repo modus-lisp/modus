@@ -22,7 +22,7 @@ Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, 
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
 UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k or ASR #k; CSEL, CSINC; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
 offset); LDP; STP pre-indexed and LDP post-indexed; 32-bit LDR and STRB
-(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH; MADD, MSUB, SMULH, SDIV; SUBS with ASR #k; STR pre-indexed and LDR post-indexed, of one register, on SP.  Any other word does not decode, so it has no step.
+(unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH; MADD, MSUB, SMULH, SDIV; SUBS with ASR #k; STR pre-indexed and LDR post-indexed, of one register, on SP; LDR and STR of 1, 2, 4 or 8 bytes, pre- and post-indexed, on another register; STP post-indexed.  Any other word does not decode, so it has no step.
 
 LDAXR and STLXR are a load and a store that succeeds.  On a CPU the store may fail with nothing written (an interrupt, another
 CPU's store), and the program goes round again.
@@ -155,6 +155,11 @@ inductive I where
   | mrsTp (t : Nat)
   /-- DMB ISH: one thread sees nothing -/
   | dmb
+  /-- LDR and STR of `2 ^ sz` bytes, pre- or post-indexed, on a register that is not SP -/
+  | ldx (sz t n : Nat) (pre : Bool) (off : Int)
+  | stx (sz t n : Nat) (pre : Bool) (off : Int)
+  /-- STP post-indexed -/
+  | stpPost (t t2 n : Nat) (off : Int)
   deriving DecidableEq, Repr
 
 /-! ## Bit fields and immediates -/
@@ -289,6 +294,11 @@ def decode (w : Nat) : Option I :=
   else if fld w 21 11 = 0b11111000010 ∧ fld w 10 2 = 1 ∧ n = 31 then some (.ldrPost d (sext (fld w 12 9) 9))
   -- CSINC: 1 00 11010100 Rm cond 01 Rn Rd
   else if fld w 21 11 = 0b10011010100 ∧ fld w 10 2 = 1 then some (.csinc d n (fld w 16 5) (fld w 12 4))
+  -- LDR, STR (pre- and post-index): size 111000 opc 0 imm9 pre 1 Rn Rt
+  else if fld w 21 9 = 0b111000010 ∧ fld w 10 1 = 1 ∧ n ≠ 31 ∧ n ≠ d then some (.ldx (fld w 30 2) d n (fld w 11 1 = 1) (sext (fld w 12 9) 9))
+  else if fld w 21 9 = 0b111000000 ∧ fld w 10 1 = 1 ∧ n ≠ 31 ∧ n ≠ d then some (.stx (fld w 30 2) d n (fld w 11 1 = 1) (sext (fld w 12 9) 9))
+  -- STP (post-index): 1010100010 imm7 Rt2 Rn Rt
+  else if fld w 22 10 = 0b1010100010 ∧ n ≠ d ∧ n ≠ fld w 10 5 then some (.stpPost d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
   else none
 
 /-- The instructions that may set the PC. -/
@@ -412,6 +422,15 @@ def exec (i : I) (m : A) : A :=
   | .nop => m4
   | .mrsTp t => m4.wz t m.tp
   | .dmb => m4
+  | .ldx sz t n pre off =>
+    let b := m.rs n + UInt64.ofInt off
+    (m4.wz t (readZ m.mem (if pre then b else m.rs n) (2 ^ sz))).ws n b
+  | .stx sz t n pre off =>
+    let b := m.rs n + UInt64.ofInt off
+    { m4 with mem := writeN m.mem (if pre then b else m.rs n) (m.rz t) (2 ^ sz) }.ws n b
+  | .stpPost t t2 n off =>
+    let a := m.rs n
+    { m4 with mem := write64 (write64 m.mem a (m.rz t)) (a + 8) (m.rz t2) }.ws n (a + UInt64.ofInt off)
 
 /-- The word at `pc`, if `pc` is in the code. -/
 def fetch (code : List UInt32) (base pc : Nat) : Option UInt32 :=

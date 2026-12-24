@@ -328,14 +328,20 @@ of `val`, `put`, `preB`, `postB`.  The conditions in `Runs.b` are those of the o
 word as the words after the mark make it, and `seg_preB` says it for any state that the mark may leave (`After`).  `Lane.lean` is what makes
 no box.  An FP vreg with a single in it holds 32 bits, zeros above.
 
-## 18. Next
+## 18. Block operations
+
+`Block.lean` has the words, `Proofs/BlkLoops.lean` the loops (`move_loop`, `fillW_loop`, `fillB_loop`: one turn, `Turn`, then induction), and
+`Proofs/Block.lean` puts together the addresses, the guard's branch, the loops and the cards (`core_ok`, `reach_cards`, `blk_ok`).  The spec
+is mvmproof's `BOp` and `stepB`.  The mark enters the routine at word 116, for a range already in x10 and x11.  With one thread the guard's
+call is never made, so the check takes any offset there.
+
+## 19. Next
 
 The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
 
-1. Block operations (`bulk-move`, `bulk-fill`), 10 places.
-2. 76 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
-3. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
-4. The shared-store guard's routine, for more than one thread.
+1. 76 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
+2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
+3. The shared-store guard's routine, for more than one thread.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

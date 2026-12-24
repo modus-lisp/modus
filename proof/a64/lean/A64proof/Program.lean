@@ -1,5 +1,6 @@
 import A64proof.Box
 import A64proof.Lane
+import A64proof.Block
 import A64proof.Proofs.Cache
 import A64proof.Ext
 import A64proof.Handler
@@ -24,6 +25,7 @@ meaning when
 * it reads the closure environment where nothing set it (a call forgets it);
 * a `setjmp` finds 170 handlers armed, or a `longjmp` none of the program's;
 * an `&rest` function has fewer slots than arguments to copy, or an argument count of 2^31 or more;
+* a block operation's span runs over the end of memory, or it moves words and its count is not a fixnum;
 * a system call is one that does not come back as `Kernel.lean` says (`nrOkA`), or the kernel writes a byte that is not the program's;
 * the stack runs out: `z` is the free bytes below SP when `f` was entered, and every instruction
   wants its frame, the pushed words and one pushed word more inside them.
@@ -74,6 +76,8 @@ inductive Ins where
   | b (o : BOp)
   /-- a single in an FP vreg, or a packed array's lane (`Lane.lean`) -/
   | lane (o : LaneOp)
+  /-- `bulk-move`, `bulk-fill` (`Block.lean`): the operation is mvmproof's -/
+  | blk (o : Mvmproof.BOp)
   /-- a shared cold call (`a64-cold-call-match`): `pre`, a call of `g`, `post`, and to instruction `t`.
   The translator puts these instructions once behind the program for all the places that have the same ones -/
   | cold (pre : List SIns) (g : Nat) (post : List SIns) (t : Nat)
@@ -103,6 +107,7 @@ def Ins.spec : Ins → Bool
   | .f o => decide (okF o)
   | .b o => decide o.ok
   | .lane o => decide o.ok
+  | .blk o => decide (okBlk o)
   | .setCenv r | .getCenv r => decide (okReg r)
   | .sys k => sysOk k
   | _ => true
@@ -232,6 +237,11 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | lane {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.lane o) →
       o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.spans B.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) → stepLane B o = some B' →
       Runs E P f (pc + 1) z B' K R → Runs E P f pc z B K R
+  /-- what it reads and writes is the program's, and no span runs over the end of memory (`fine`) -/
+  | blk {f pc z B K R F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.blk o) →
+      okBlk o → (∀ v ∈ o.uses, K v = false) → o.fine B.s.reg → (∀ i : Nat, i < (o.wr B.s.reg).2 → E.O ((o.wr B.s.reg).1 + i.toUInt64)) →
+      (∀ i : Nat, i < (o.rd B.s.reg).2 → E.O ((o.rd B.s.reg).1 + i.toUInt64)) →
+      Runs E P f (pc + 1) z { B with s := Mvmproof.stepB B.s o } K R → Runs E P f pc z B K R
   | setCenv {f pc z B K R F q} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.setCenv q) →
       okReg q → K q = false →
       Runs E P f (pc + 1) z { B with cenv := some (B.s.reg q) } K R → Runs E P f pc z B K R
@@ -328,6 +338,7 @@ def Cache.next (C : Cache) : Ins → Cache
     | none => C
   | .b o => (C.kill o.dst).kill 17
   | .lane _ => C
+  | .blk _ => C
   | .setCenv _ => C
   | .getCenv d => C.kill d
   | _ => []
@@ -371,6 +382,7 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .x o => HasAt code i (emitX o) j
   | .f o => HasAt code i (emitFp o) j
   | .lane o => HasAt code i (emitLane o) j
+  | .blk o => ∃ g k, (o.barrier = true → Linked code base (j - 1) 116 k) ∧ HasAt code i (emitBlk g k o) j
   | .b o => ∃ ms, LinkedB code base (i + (preB o).length + 1) 0xE18 ms ∧ HasAt code i (emitB ms o) j
   | .setCenv r => HasAt code i (setCenvT r) j
   | .getCenv d => HasAt code i (getCenvT d) j

@@ -264,6 +264,31 @@
         (out 'lloadd (list f a i) (tmpl +op-fpd-lane-load+ (list f a i)))
         (out 'lstored (list a i f) (tmpl +op-fpd-lane-store+ (list a i f)))
         (out 'lstores (list a i f) (tmpl +op-fp-lane-store+ (list a i f))))))
+;; slice 13: block operations, as in a build with threads.  Every pair of operand registers in every two
+;; places, not every tuple.  The two calls have offset 0; the last operand of the word kinds is the
+;; word of the card-marking routine that the mark calls.
+    (when (or (want 'kmove) (want 'kfill))
+      (setq *a64-card-label* nil *a64-ssg-label* nil)
+      (let* ((*a64-tls-window* t) (lbls (a64-card-labels)) (at (make-hash-table)))
+        (reset-buf) (a64-emit-card-mark-sub *buf* lbls)
+        (map nil (lambda (l) (when l (setf (gethash l at) (gethash l (a64-buffer-labels *buf*))))) lbls)
+        (flet ((k (name op ops kind)
+                 (when (want name)
+                   (let* ((w (tmpl op (append ops (list kind)) :branch (= kind 0)))
+                          (e (when (= kind 0) (list (gethash (last-fixup-label) at)))))
+                     ;; resolve the jump over the mark, with the routines somewhere, and take the calls' offsets out again
+                     (when e
+                       (map nil (lambda (l) (when l (setf (gethash l (a64-buffer-labels *buf*)) 5000))) lbls)
+                       (setf (gethash *a64-ssg-label* (a64-buffer-labels *buf*)) 5000)
+                       (a64-resolve-fixups *buf*)
+                       (setf w (loop for i below (a64-buffer-position *buf*)
+                                     for x = (aref (a64-buffer-code *buf*) i)
+                                     collect (if (= (ash x -26) #x25) #x94000000 x))))
+                     (out name (append ops (list kind) e) w)))))
+          (dolist (x *regs*) (dolist (y *regs*) (dolist (j '(0 7 13)) (dolist (kind '(0 1))
+            (flet ((r (i) (mod (+ x (* i y) (* j i i)) 20)))
+              (k 'kmove +op-bulk-move+ (list x y (r 1) (r 3) (r 7)) kind)
+              (k 'kfill +op-bulk-fill+ (list x y (r 1) (r 3)) kind)))))))))
     (dolist (e `((br ,+op-br+) (beq ,+op-beq+) (bne ,+op-bne+) (blt ,+op-blt+) (bge ,+op-bge+)
                  (ble ,+op-ble+) (bgt ,+op-bgt+) (bvs ,+op-bvs+)))
       (out (first e) nil (tmpl (second e) (list 0) :branch t)))))

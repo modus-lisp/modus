@@ -106,9 +106,16 @@ def norm(addr, w, mn, ops):
     if mn == 'nop': return 'nop'
     if mn == 'mrs' and a[1] == 'tpidr_el0': return 'mrstp %d' % reg(a[0], 0)
     if mn == 'dmb' and a[0] == 'ish': return 'dmb'
+    if mn == 'stp' and len(a) > 3:
+        return 'stppost %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2][1:-1], 1), imm(a[3]))
     if mn in ('ldp', 'stp'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[2])
         return mn + ' %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))
+    if mn in ('ldr', 'str', 'ldrb', 'strb') and (ops.endswith('!') or len(a) > 2) and not a[1].startswith('[sp'):
+        pre = ops.endswith('!')
+        m = re.match(r'\[(\w+), #(-?\w+)\]!$', a[1]) if pre else re.match(r'\[(\w+)\]$', a[1])
+        sz = 0 if mn[-1] == 'b' else 2 if a[0][0] == 'w' else 3
+        return '%sx%d %d %d %s %d' % (mn[:2], sz, reg(a[0].replace('w', 'x'), 0), reg(m.group(1), 1), str(pre).lower(), int(m.group(2), 0) if pre else imm(a[2]))
     if mn in ('strb', 'ldrb') or (mn == 'ldr' and a[0][0] == 'w'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
         return '%s %d %d %d' % ('ldrw' if mn == 'ldr' else mn, reg(a[0].replace('w', 'x'), 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))

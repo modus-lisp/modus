@@ -98,6 +98,9 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .x o => fitB code a (emitX o) b
   | .f o => fitB code a (emitFp o) b
   | .lane o => fitB code a (emitLane o) b
+  | .blk o =>
+    let T := emitBlk (off26 code (a + guardAt o)) (off26 code (a + (emitBlk 0 0 o).length - 1)) o
+    (!o.barrier || linkB code base (a + T.length - 1) 116 (off26 code (a + (emitBlk 0 0 o).length - 1)) cardSub) && fitB code a T b
   | .b o =>
     let p := a + (preB o).length + 1
     let ms := off26 code p
@@ -244,6 +247,12 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     have := r26_sound h.1
     exact F (fitB_sound h.2) fun j x => ⟨_, this.1, this.2, by omega, x⟩
   | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit => exact F (fitB_sound h) fun j x => x
+  | blk o =>
+    simp only [insB, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+    refine F (fitB_sound h.2) fun j x => ⟨_, _, fun hB => ?_, x⟩
+    rcases h.1 with h1 | h1
+    · rw [hB] at h1; cases h1
+    · have := linkB_sound h1; rw [cardSub_len] at this; rw [x.1]; exact this
   | b o =>
     simp only [insB, Bool.and_eq_true] at h
     exact F (fitB_sound h.2) fun j x => ⟨_, linkB_sound h.1, x⟩

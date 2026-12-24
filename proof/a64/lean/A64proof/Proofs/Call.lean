@@ -6,6 +6,7 @@ import A64proof.Proofs.Sys
 import A64proof.Proofs.Fp
 import A64proof.Proofs.Box
 import A64proof.Proofs.Lane
+import A64proof.Proofs.Block
 
 /-!
 # A function returns, or its longjmp lands
@@ -772,6 +773,17 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
       ⟨A1, rfl, H.pos, t1.trans ht0, H.win, by rw [e1]; exact H.len, by rw [e1, e2]; exact H.hd0, q1⟩
     rw [← e2]
     exact Here.on (.here hm1 H1) hN (hP.low _ _) fun m' hm' h => ih _ hn c L m' l1 hf h ((hC.lane hst).sub (hP.cchN _ _ _ _ hf hi hs)) hm' (by rw [e3]; exact hlog)
+  | blk hf hfit hi ho hu hfn hw hr _ ih =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    have hs : (Ins.blk _).spec = true := decide_eq_true ho
+    obtain ⟨j, k, ⟨g, k', hL, ⟨hl, hI⟩⟩, hN⟩ := hP.ins _ _ _ _ hf hi hs
+    have hb := hP.end_low hN
+    subst hl
+    exact Here.on ((blk_ok ho hA hu hfn hw hr hm hb hI hL).tq.mono fun m' ⟨⟨hA', _⟩, h1⟩ => H.to hA' h1) hN (hP.low _ _)
+      fun m' hm' h => ih _ hn c L m' l hf h ((hC.blk ho).sub (hP.cchN _ _ _ _ hf hi hs)) hm' hlog
   | @cold f pc z B K R F pre g post t D B1 K1 s1 K2 B2 K3 w1 hf hfit hi hfit2 hl1 hrun hl2 hnil _ ih1 ih2 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'

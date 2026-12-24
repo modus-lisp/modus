@@ -36,6 +36,10 @@
   its four operations; all 31,388 were compared once.  The branch to the mark's routine is unresolved.
 - `templates12.txt`: the root, singles and lanes (`bsqrt` `bfround` `bf32load` `lunboxs` `lloadd` `lstored` `lstores` `lf32store`), 31,000
   templates, 1,477 distinct words, from the same source.
+- `templates13.txt`: block operations (`kmove` `kfill`, words and bytes, TLS window on), 4,800 templates, 352 distinct words, from the same
+  source.  Not every operand tuple: every pair of registers in the first two places, three ways to fill the others.  The calls have offset 0.
+  Run with 16 seeds, 636 of them never get a state to run from, all with one register in two places: their words are compared, no more.
+  When running parts in parallel give each its own log; one shared log garbles the counts.
 - `fpin.py`, `fprun.s`: operands of every kind of double, and an AArch64 program that puts them through the CPU's instructions.
   `python3 -I fpin.py SEED COUNT > IN; qemu-aarch64-static fprun < IN > OUT; ../lean/.lake/build/bin/fptest IN OUT` compares them with `Fp.lean`'s rules.
 - `dump.lisp`: loaded into a build by `../bin/dump-image MODUS-DIR OUT` (about 3 minutes).  It writes `OUT.1.txt`

@@ -123,6 +123,12 @@ the CLI has a theorem.  31,000 templates match (`gen/templates12.txt`), and thei
 for FSQRT and FCVT are among the ones run against qemu's.  The CLI does not use, and nothing here covers, the packed `f32x4` operations,
 `fp-box`, `fp-lane-load` and the arithmetic on singles in FP vregs.
 
+**The block operations are proved** (`Block.lean`, `Proofs/BlkLoops.lean`, `Proofs/Block.lean`: `blk_ok`, a case of `function_returns`), same
+axioms: `bulk-move` and `bulk-fill` of words and of bytes.  What they do is mvmproof's spec: a move is right whichever way the spans overlap.
+The word kinds pass the shared-store guard (one thread, as before) and mark the cards of what they wrote.  Conditions of `Runs.blk`: both
+spans are the program's own and do not run over the end of memory, and a word move's count is a fixnum.  4,800 templates match
+(`gen/templates13.txt`), and their 352 distinct words decode as objdump says; 4,164 of them were also run on the model against the spec.
+
 **`function_returns` has an instance**: `Proofs/Instance.lean` gives a program, a state and a run that meet all its hypotheses, so they can
 be met (`demo_runs` has none left).
 
@@ -135,12 +141,13 @@ modelled and proved.  Each of 85 single-bit changes to the words was caught: one
 handler traps and their routines, six in the argument copy, sixteen in
 the system call traps, and six in the small integer opcodes.  Of the words for doubles, 138 more were changed, one bit in each of the 23
 functions that have them, six times over: each time those 23 functions and no others were reported.  The same with the boxes' words,
-three times over: 57 functions of 57 each time; and with those of the root, singles and lanes, four times over: 8 of 8.
+three times over: 57 functions of 57 each time; and with those of the root, singles and lanes, four times over: 8 of 8.  With one bit changed in
+each of the ten block operations, eight times over, all ten were reported each time.
 
 What that does not say:
 
-- Of 3,778,646 instructions, 3,778,528 (over 99.99%) have a theorem, and 9,368 of the 9,448 functions have nothing else.
-  The other 118 are 76 traps, 29 `save-ctx` and `restore-ctx`, 10 block operations, and `halt`, `cli`, `sti`.  `Runs` gives them no meaning.
+- Of 3,778,646 instructions, 3,778,538 (over 99.99%) have a theorem, and 9,378 of the 9,448 functions have nothing else.
+  The other 108 are 76 traps, 29 `save-ctx` and `restore-ctx`, and `halt`, `cli`, `sti`.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.

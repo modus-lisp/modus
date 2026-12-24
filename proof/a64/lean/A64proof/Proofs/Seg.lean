@@ -84,6 +84,9 @@ theorem exec_pc_of {i : I} (hb : i.isBr = false) (m : A) : (exec i m).pc = m.pc 
   | ldp t t2 n off => simp only [exec, A.wz]; split <;> split <;> rfl
   | stpPre t t2 n off => simp only [exec, A.ws]; split <;> rfl
   | ldpPost t t2 n off => simp only [exec, A.wz, A.ws]; split <;> split <;> split <;> rfl
+  | ldx sz t n pre off => simp only [exec, A.wz, A.ws]; split <;> split <;> rfl
+  | stx sz t n pre off => simp only [exec, A.ws]; split <;> rfl
+  | stpPost t t2 n off => simp only [exec, A.ws]; split <;> rfl
   | addsub sub s d n o =>
     simp only [exec]; cases o <;> cases s <;> simp only [A.ws, A.wz, A.setNZCV] <;> split <;> rfl
   | logic op d n o =>
@@ -107,6 +110,9 @@ theorem exec_tp (i : I) (m : A) : (exec i m).tp = m.tp := by
   | ldp t t2 n off => simp only [exec, A.wz]; split <;> split <;> rfl
   | stpPre t t2 n off => simp only [exec, A.ws]; split <;> rfl
   | ldpPost t t2 n off => simp only [exec, A.wz, A.ws]; split <;> split <;> split <;> rfl
+  | ldx sz t n pre off => simp only [exec, A.wz, A.ws]; split <;> split <;> rfl
+  | stx sz t n pre off => simp only [exec, A.ws]; split <;> rfl
+  | stpPost t t2 n off => simp only [exec, A.ws]; split <;> rfl
   | addsub sub s d n o =>
     simp only [exec]; cases o <;> cases s <;> simp only [A.ws, A.wz, A.setNZCV] <;> split <;> rfl
   | logic op d n o =>
@@ -141,6 +147,9 @@ theorem exec_q (i : I) (m : A) : (exec i m).q = m.q := by
   | ldp t t2 n off => simp only [exec, A.wz]; split <;> split <;> rfl
   | stpPre t t2 n off => simp only [exec, A.ws]; split <;> rfl
   | ldpPost t t2 n off => simp only [exec, A.wz, A.ws]; split <;> split <;> split <;> rfl
+  | ldx sz t n pre off => simp only [exec, A.wz, A.ws]; split <;> split <;> rfl
+  | stx sz t n pre off => simp only [exec, A.ws]; split <;> rfl
+  | stpPost t t2 n off => simp only [exec, A.ws]; split <;> rfl
   | addsub sub s d n o =>
     simp only [exec]; cases o <;> cases s <;> simp only [A.ws, A.wz, A.setNZCV] <;> split <;> rfl
   | logic op d n o =>

@@ -144,6 +144,14 @@ def laneOf (r : Raw) : Option LaneOp :=
     | _, _ => none
   o?.filter fun o => decide o.ok
 
+/-- The block operations (`Block.lean`). -/
+def blkOf (r : Raw) : Option Mvmproof.BOp :=
+  let o? : Option Mvmproof.BOp := match r.opc, r.args.map (fun i => (i % 2^64).toNat) with
+    | 0x94, [d, di, s, si, n, k] => some (.move d di s si n k)
+    | 0x95, [a, i, n, v, k] => some (.fill a i n v k)
+    | _, _ => none
+  o?.filter fun o => decide (okBlk o)
+
 /-- The instruction; `tgt` takes a branch's bytecode target to an instruction, `fn` a call's to
 a function. -/
 def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : Raw) : Ins :=
@@ -157,6 +165,7 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
   if let some x := fOf r then .f x else
   if let some x := bOf r then .b x else
   if let some x := laneOf r then .lane x else
+  if let some x := blkOf r then .blk x else
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
@@ -331,7 +340,7 @@ def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
 def want (n : Nat) (x : Ins) : List UInt32 :=
   if h : n ≤ 256 then
     letI := Loc.of n h
-    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .f o => emitFp o | .lane o => emitLane o | .b o => A64proof.emitB 0 o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .serial => serialT | .exit => exitT | _ => []
+    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .f o => emitFp o | .lane o => emitLane o | .blk o => emitBlk 0 0 o | .b o => A64proof.emitB 0 o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .serial => serialT | .exit => exitT | _ => []
   else []
 
 def xName : XOp → String
@@ -433,6 +442,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
     ({ x with k := ofK (kX o K) }, rd o.uses)
   | .f o => ({ x with k := ofK (kFp o K) }, rd o.uses)
   | .lane o => (x, rd o.uses)
+  | .blk o => (x, rd o.uses)
   | .b o => ({ x with k := ofK (A64proof.kB o K) }, rd o.uses)
   | .setCenv q => (x, rd [q])
   | .getCenv d => ({ x with k := ofK (kill K d) }, [])
@@ -634,7 +644,7 @@ unsafe def main (args : List String) : IO UInt32 := do
       let key := match x with
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
-        | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
+        | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .blk _ => "blk" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
         | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)

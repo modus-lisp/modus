@@ -1,4 +1,5 @@
 import A64proof.Lane
+import A64proof.Block
 import A64proof.Frame
 import A64proof.Ext
 import A64proof.Kernel
@@ -615,6 +616,61 @@ def checkLane (o : LaneOp) (code : List UInt32) (seed : UInt64) : List String :=
   if m'.pc.toNat != base + 4 * code.length then errs := "pc" :: errs
   return errs
 
+def blkOp (name : String) (a : List Nat) : Option Mvmproof.BOp :=
+  let o? : Option Mvmproof.BOp := match name, a with
+    | "kmove", d :: di :: s :: si :: n :: k :: _ => some (.move d di s si n k)
+    | "kfill", a :: i :: n :: v :: k :: _ => some (.fill a i n v k)
+    | _, _ => none
+  o?.filter fun o => decide (okBlk o)
+
+/-- One thread, so the guard is passed over; the card routine two words after the template.  Both
+objects are in the area with cards and may overlap either way.  Operands that share a register can
+make a span that is none of ours: then nothing is run.  `none`: that; with 16 seeds or more, a template that never ran is printed (`NORUN`). -/
+def checkBlk (o : Mvmproof.BOp) (seed : UInt64) : Option (List String) := Id.run do
+  let base := 0x400000
+  let len := (emitBlk 0 0 o).length
+  let code := emitBlk 0 119 o ++ [0, 0] ++ cardSub
+  let m := randA seed base
+  let area : UInt64 := 0x200000000
+  let d := area + 0x400 + (rnd seed 40 % 0x40) * 16 + 9
+  let s := match rnd seed 41 % 4 with | 0 => d | 1 => d + 16 * (rnd seed 42 % 8) | 2 => d - 16 * (rnd seed 42 % 8) | _ => area + 0x2009
+  let cnt := 2 * (rnd seed 43 % (if rnd seed 44 % 2 = 0 then 70 else 6))
+  let ix (k : Nat) := 2 * (rnd seed k % 24)
+  let f := write64 (write64 (write64 m.mem 0x10000CE0 cardsAt) 0x10000CE8 area) 0x10000CF0 64
+  let f := write64 f 0x10000DB8 0
+  let f := fun a => if cardsAt.toNat - 8 ≤ a ∧ a < cardsAt.toNat + 80 then 0xFF else f a
+  let m := { m with reg := upd m.reg 18 0x10000000, mem := f }
+  let m := match o with
+    | .move vd di vs si n _ => setReg (setReg (setReg (setReg (setReg m n cnt) si (ix 46)) di (ix 45)) vs s) vd d
+    | .fill a i n _ _ => setReg (setReg (setReg m n cnt) i (ix 45)) a d
+    | .kern .. => m
+  let S0 := toS m
+  let (wa, wn) := o.wr S0.reg
+  let (ra, rn) := o.rd S0.reg
+  let inside (a : UInt64) (n : Nat) := n = 0 || (area ≤ a && a < area + 0x3000 && n < 0x400)
+  if !(inside wa wn && inside ra rn) || wn > 0x400 then return none
+  let S1 := Mvmproof.stepB S0 o
+  let some m' := runTo code base (base + 4 * len) 9000 m | return some ["no run"]
+  let mut errs : List String := []
+  for v in List.range 20 do
+    if vregOf m' v != S1.reg v then errs := s!"V{v} {vregOf m' v} want {S1.reg v}" :: errs
+  for r in [18, 27, 28, 29] ++ (if o.barrier then [] else [30]) do
+    if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
+  if m'.sp != m.sp || m'.tp != m.tp then errs := "sp or tp changed" :: errs
+  for (a, n) in [(wa, wn), (ra, rn)] do
+    if n > 0 then for j in List.range (n + 48) do
+      let x := (a + UInt64.ofNat j - 24).toNat
+      if m'.mem x != S1.mem x then errs := s!"mem {j} - 24" :: errs
+  let lo := ((wa - area) >>> 9).toNat
+  let hi := ((wa + UInt64.ofNat wn - 1 - area) >>> 9).toNat
+  for k in List.range 80 do
+    let b := m'.mem (cardsAt.toNat + k)
+    let mine := o.barrier && wn > 0
+    if mine && lo ≤ k && k ≤ hi && b != 0 then errs := s!"card {k} not marked" :: errs
+    if b != 0xFF && !(mine && b = 0 && lo ≤ k + 1 && k ≤ hi + 1 && k < 64) then errs := s!"card {k} is {b}" :: errs
+  if m'.pc.toNat != base + 4 * len then errs := "pc" :: errs
+  return some errs
+
 /-- `set-cenv` and `get-cenv`: x27 gets Vr, or Vr gets x27, and nothing else but x16 changes. -/
 def checkCenv (set : Bool) (r : Nat) (code : List UInt32) (seed : UInt64) : List String := Id.run do
   let base := 0x400000
@@ -693,6 +749,12 @@ def line (seeds n : Nat) (l : String) : IO (Nat × Nat) := do
     return ← one l words (emitFp o) seeds fun k => checkF o (emitFp o) (sd k)
   if let some o := laneOp name args then
     return ← one l words (emitLane o) seeds fun k => checkLane o (emitLane o) (sd k)
+  if let some o := blkOp name args then
+    if o.barrier && args.getLast? != some 116 then
+      IO.println s!"WORDS {l.take 200}\n   card target 116"
+      return (1, 0)
+    if seeds ≥ 16 && ((List.range seeds).filterMap fun k => checkBlk o (sd k)).isEmpty then IO.println s!"NORUN {l.take 40}"
+    return ← one l words (emitBlk 0 0 o) seeds fun k => (checkBlk o (sd k)).getD []
   if let some o := bOp name args then
     return ← one l words (A64proof.emitB 0 o) seeds fun k => checkB o (sd k)
   if let ("xsetcenv", [r]) := (name, args) then return ← one l words (setCenvT r) seeds fun k => checkCenv true r (setCenvT r) (sd k)

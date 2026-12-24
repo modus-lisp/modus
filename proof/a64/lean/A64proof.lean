@@ -2,7 +2,10 @@ import A64proof.Check
 import A64proof.Box
 import A64proof.Single
 import A64proof.Lane
+import A64proof.Block
 import A64proof.Proofs.Lane
+import A64proof.Proofs.BlkLoops
+import A64proof.Proofs.Block
 import A64proof.Proofs.Box
 import A64proof.Ext
 import A64proof.Proofs.ExtBase

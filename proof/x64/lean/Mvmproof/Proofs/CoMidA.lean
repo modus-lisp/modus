@@ -76,16 +76,36 @@ def csF : List C := armC ++ (refC kf 798 3199 ++ [.jc .bne true (.shl (.and vw (
   .jc .bge true (.x 100) (.shl (.shr (.ld (.mem 0) (.sub vw (.k 9)) 8) 8) 1) false, .wr eltT 8, .st (.mem 0) eltT vw (.k nilWord)])
 theorem runF_ : Says runF 0 30235 runF.2.1.sl (.wr (.mem 0) eltT (.k nilWord) 8) csF ∧ ∀ i, i < 3 → gr runF.2.1.sl i = some (.x (100 + i)) := by decide +kernel
 
-/-- The window's words for the multiple values, the last pushed first. -/
-def mvO : List UInt64 := [268435632, 268435624, 268435616, 268435608, 268435600]
+/-- The window's words for the multiple values, the last pushed first; their count's is the calling convention's (`mvA`). -/
+def mvO : List UInt64 := [268435632, 268435624, 268435616, 268435608]
 def mvT (o : UInt64) : T := .add (.x 51) (.k o)
-def runO := Sy.runP (sumOf []) coEntryN (partAt Mid.outP) 1000 14855 (syF 172 0) []
-theorem runO_ : runO.1 = 14873 ∧ runO.2.1.sl = (syF 172 0).sl ∧ runO.2.1.st = mvO.map (fun o => some (.ld (.mem 0) (mvT o) 8)) ++ [some (.k nilWord)] ∧ runO.2.1.m = .mem 0 ∧
-    runO.2.2.1 = mvO.reverse.map (fun o => .rd (mvT o) 8) ∧ runO.2.2.2 ≤ 8000 ∧ gr runO.2.1.r 17 = some (.x 17) ∧ gr runO.2.1.r 18 = some (.x 18) ∧ gr runO.2.1.r 19 = some (.k nilWord) := by decide +kernel
-def runM := Sy.runP (sumOf []) coEntryN (partAt Mid.mvsP) 1000 22187 (syF 172 6) []
-theorem runM_ : runM.1 = 30142 ∧ runM.2.1.sl = (syF 172 0).sl ∧ runM.2.1.st = [] ∧
-    runM.2.1.m = .wr (.wr (.wr (.wr (.wr (.mem 0) (mvT 268435632) (.x 400) 8) (mvT 268435624) (.x 401) 8) (mvT 268435616) (.x 402) 8) (mvT 268435608) (.x 403) 8) (mvT 268435600) (.x 404) 8 ∧
-    runM.2.2.1 = mvO.map (fun o => .wr (mvT o) 8) ∧ runM.2.2.2 ≤ 8000 ∧ gr runM.2.1.r 17 = some (.x 17) ∧ gr runM.2.1.r 18 = some (.x 18) ∧ gr runM.2.1.r 19 = some (.k nilWord) := by decide +kernel
+def outI : List Ins := match Mid.outP with | [(_, l)] => l | _ => []
+def mvsI : List Ins := match Mid.mvsP with | [(_, l)] => l | _ => []
+def runO := Sy.runP (sumOf []) coEntryN (partAt [(14855 + 0, (outI.drop 0).take 4)]) 1000 14855 (syF 172 0) []
+theorem runO_ : runO.1 = 14859 ∧ runO.2.1.sl = (syF 172 0).sl ∧ runO.2.1.st = [some (.k nilWord)] ∧ runO.2.1.m = .mem 0 ∧ runO.2.2.1 = [] ∧ runO.2.2.2 ≤ 8000 ∧ gr runO.2.1.r 17 = some (.x 17) ∧
+    gr runO.2.1.r 18 = some (.x 18) ∧ gr runO.2.1.r 19 = some (.k nilWord) ∧ gr runO.2.1.r 4 = some (.k 268435600) := by decide +kernel
+def runO2 := Sy.runP (sumOf []) coEntryN (partAt [(14855 + 6, (outI.drop 6).take 12)]) 1000 14861 (syF 172 2) []
+theorem runO2_ : runO2.1 = 14873 ∧ runO2.2.1.sl = (syF 172 0).sl ∧ runO2.2.1.st = (mvO.map (fun o => T.ld (.mem 0) (mvT o) 8) ++ [T.x 400, T.x 401]).map some ∧ runO2.2.1.m = .mem 0 ∧
+    runO2.2.2.1 = mvO.reverse.map (fun o => .rd (mvT o) 8) ∧ runO2.2.2.2 ≤ 8000 ∧ gr runO2.2.1.r 17 = some (.x 17) ∧ gr runO2.2.1.r 18 = some (.x 18) ∧ gr runO2.2.1.r 19 = some (.k nilWord) := by decide +kernel
+def runM := Sy.runP (sumOf []) coEntryN (partAt [(22187 + 0, (mvsI.drop 0).take 14)]) 1000 22187 (syF 172 6) []
+theorem runM_ : runM.1 = 22201 ∧ runM.2.1.sl = (syF 172 0).sl ∧ runM.2.1.st = [some (.x 405)] ∧
+    runM.2.1.m = .wr (.wr (.wr (.wr (.mem 0) (mvT 268435632) (.x 400) 8) (mvT 268435624) (.x 401) 8) (mvT 268435616) (.x 402) 8) (mvT 268435608) (.x 403) 8 ∧
+    runM.2.2.1 = mvO.map (fun o => .wr (mvT o) 8) ∧ runM.2.2.2 ≤ 8000 ∧ gr runM.2.1.r 17 = some (.x 17) ∧ gr runM.2.1.r 18 = some (.x 18) ∧ gr runM.2.1.r 19 = some (.k nilWord) ∧
+    gr runM.2.1.r 4 = some (.x 404) ∧ gr runM.2.1.r 5 = some (.k 268435600) := by decide +kernel
+def runM2 := Sy.runP (sumOf []) coEntryN (partAt [(22187 + 15, (mvsI.drop 15).take 2)]) 1000 22202 (syF 172 1) []
+theorem runM2_ : runM2.1 = 30142 ∧ runM2.2.1.sl = (syF 172 0).sl ∧ runM2.2.1.st = [] ∧ runM2.2.1.m = .mem 0 ∧ runM2.2.2.1 = [] ∧ runM2.2.2.2 ≤ 8000 ∧ gr runM2.2.1.r 17 = some (.x 17) ∧
+    gr runM2.2.1.r 18 = some (.x 18) ∧ gr runM2.2.1.r 19 = some (.k nilWord) := by decide +kernel
+
+/-- Part of a stretch. -/
+theorem Holds.cut {F : Fn} {a : Nat} {is : List Ins} (H : Holds F [(a, is)]) (n m : Nat) : Holds F [(a + n, (is.drop n).take m)] := by
+  intro q hq k i hk
+  obtain rfl := List.mem_singleton.mp hq
+  dsimp only at hk ⊢
+  rw [List.getElem?_take] at hk
+  split at hk
+  · rw [List.getElem?_drop] at hk
+    rw [Nat.add_assoc]; exact H (a, is) (List.mem_singleton_self _) (n + k) i hk
+  · cases hk
 
 section
 variable {al : List UInt64} {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} {P : Prog} {A : Act} {K : Nat → Bool} {F : Fn} {z : Nat} {sg : Nat → UInt64} {va vl : UInt64} {M : Nat → UInt8} {fs : UInt64}
@@ -221,10 +241,10 @@ theorem seg_fr (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) {Λ : Amb} {l 
     (hc : ∀ c ∈ t.2.2.1, c.holds (rv Λ A) E gc A.sb.fs)
     {k' m' : Nat} {sg' : Nat → UInt64} (hsl : ∀ i, i < k' → ∃ e, gr t.2.1.sl i = some e ∧ e.w (rv Λ A) = sg' i) (hst : ∃ es : List T, t.2.1.st = es.map some ∧ es.map (·.w (rv Λ A)) = (List.range m').map fun i => sg' (300 + i)) :
     ∃ A' K', Fr A' K' k' m' sg' va vl ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = t.2.1.m.mm (rv Λ A) y.toNat) ∧
-      ∀ R, Runs E P gc coEntry t.1 z A' K' R → Runs E P gc coEntry pc z A K R := by
+      (∀ R, Runs E P gc coEntry t.1 z A' K' R → Runs E P gc coEntry pc z A K R) ∧ ∀ v e, gr t.2.1.r v = some e → K' v = false ∧ A'.s.reg v = e.w (rv Λ A) := by
   obtain ⟨A', K', R', -, r⟩ := segP_goes (z := z) (gc := gc) (E := E) hF H.at_ SU (Λv.ok (Λ := Λ) (b := A.sb) (x := A.s.reg) (m := A.s.mem)) CO (by rw [hn]; exact h) (by rw [hn]; exact hs) (Nat.le_trans h6 hz) hc
   rw [hn] at R'
-  refine ⟨A', K', ⟨?_, fun i hi => ?_, ?_, ?_, R'.r 19 _ h9⟩, ⟨R'.sb, R'.w, R'.up, R'.hd, R'.hd0⟩, R'.m, r⟩
+  refine ⟨A', K', ⟨?_, fun i hi => ?_, ?_, ?_, R'.r 19 _ h9⟩, ⟨R'.sb, R'.w, R'.up, R'.hd, R'.hd0⟩, R'.m, r, R'.r⟩
   · obtain ⟨es, e1, e2⟩ := hst
     have key : ∀ {es : List T} {m : List (Option UInt64)}, SymSt (rv Λ A) (es.map some) m → m = (es.map (·.w (rv Λ A))).map some := by
       intro es
@@ -249,35 +269,92 @@ def Lp (sg : Nat → UInt64) : Amb := { X := fun i => sg (i - 100) }
 theorem Lp.slot (i : Nat) : (Lp sg).X (100 + i) = sg i := by show sg (100 + i - 100) = _; rw [Nat.add_sub_cancel_left]
 theorem nosum {Λ : Amb} : ∀ g S, sumOf [] g = some S → SumOk E P gc Λ g S := fun _ _ h => nomatch h
 
-/-- The multiple-value words in the coroutine's window: the program's, to read and write. -/
+/-- The multiple-value words in the coroutine's window but the count: the program's, to read and write. -/
 def MvOk (E : Env) (gc : Bool) (fs : UInt64) : Prop := ∀ o ∈ mvO, ∀ i : Nat, i < 8 → E.O (fs + o + i.toUInt64) ∧ ¬ CcW fs (fs + o + i.toUInt64) ∧ (gc = true → ∀ c ∈ cfgWords, 8 ≤ (fs + o + i.toUInt64 - c).toNat)
 
-/-- **Out of the body**: NIL and the five words pushed, the handler disarmed. -/
+theorem set_same {s : S} {d : Nat} {w : UInt64} : (s.set d w).reg d = w := if_pos rfl
+theorem known_f {K : Nat → Bool} {s : S} {r : Nat} (h : K r = false) : known K s r = some (s.reg r) := by unfold known; rw [h]; rfl
+theorem mv_cc {fs : UInt64} {i : Nat} (hi : i < 8) : CcW fs (fs + 268435600 + i.toUInt64) := .inr (by
+  have e : fs + 268435600 + i.toUInt64 - (fs + mvA) = i.toUInt64 := by unfold mvA; rw [UInt64.add_comm]; exact UInt64.add_sub_cancel _ _
+  rw [e, Nat.toUInt64_eq, UInt64.toNat_ofNat']; omega)
+
+/-- The count loaded and pushed. -/
+theorem cnt_push {A1 : Act} {K1 : Nat → Bool} {s1 : Nat → UInt64} (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hz : 8000 ≤ z) (cc : ∀ y, CcW A1.sb.fs y → E.O y) (b1 : F.body[14859]? = some (.tls (.load 4 4 3)))
+    (b2 : F.body[14860]? = some (.fr (.push 4))) (f1 : Fr A1 K1 172 1 s1 va vl) (k4 : K1 4 = false) (e4 : A1.s.reg 4 = 268435600) :
+    ∃ A3 K3 s3, Fr A3 K3 172 2 s3 va vl ∧ (∀ i, i < 172 → s3 i = s1 i) ∧ s3 301 = s1 300 ∧ s3 300 = readZ A1.s.mem (A1.sb.fs + 268435600) 8 ∧ A3.s.mem = A1.s.mem ∧ Same A1 A3 ∧
+      ∀ R, Runs E P gc coEntry 14861 z A3 K3 R → Runs E P gc coEntry 14859 z A1 K1 R := by
+  have fits : Fits coEntryN 1 z := by unfold Fits; rw [show frameBytes coEntryN = 1568 from by decide]; omega
+  have l1 : A1.stack.length = 1 := by rw [f1.st]; rfl
+  let K2 := kT (.load 4 4 3) K1
+  let A2 : Act := { A1 with s := stepT A1.sb.fs A1.sb.gs A1.s (.load 4 4 3) }
+  have k2 : ∀ v, v ≠ 4 → K1 v = false → K2 v = false := fun v h h' => by show ((K1 v && v != 4) || ((spilled 4 || spilled 4) && v == 16 && v != 4)) = false; rw [h']; rfl
+  have k24 : K2 4 = false := by show ((K1 4 && (4 : Nat) != 4) || ((spilled 4 || spilled 4) && (4 : Nat) == 16 && (4 : Nat) != 4)) = false; rw [k4]; rfl
+  have k3 : ∀ v, K2 v = false → kF K2 A2 (.push 4) v = false := fun v h => by show (K2 v || (spilled 4 && v == 16)) = false; rw [h]; rfl
+  have rg2 : ∀ v, v ≠ 4 → A2.s.reg v = A1.s.reg v := fun v h => if_neg h
+  have v2 : A2.s.reg 4 = readZ A1.s.mem (A1.sb.fs + 268435600) 8 := by
+    show (A1.s.set 4 (readZ A1.s.mem (A1.sb.fs + A1.s.reg 4) (2 ^ 3))).reg 4 = _
+    rw [e4]; exact set_same
+  generalize hN : readZ A1.s.mem (A1.sb.fs + 268435600) 8 = N at v2 ⊢
+  refine ⟨{ A2 with stack := known K2 A2.s 4 :: A2.stack }, kF K2 A2 (.push 4), fun i => if i = 300 then N else if i = 301 then s1 300 else s1 i,
+    ⟨?_, fun i hi => ?_, ⟨k3 _ (k2 _ (by decide) f1.r17.1), (rg2 17 (by decide)).trans f1.r17.2⟩, ⟨k3 _ (k2 _ (by decide) f1.r18.1), (rg2 18 (by decide)).trans f1.r18.2⟩,
+      ⟨k3 _ (k2 _ (by decide) f1.r19.1), (rg2 19 (by decide)).trans f1.r19.2⟩⟩, fun i hi => ?_, rfl, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun R hR =>
+    .tls hF (by rw [l1, hn]; exact fits) b1 (by unfold TOp.ok; decide) (fun v hv => by rw [List.mem_singleton.mp hv]; exact k4)
+      (fun i hi => by
+        show E.O (A1.sb.fs + A1.s.reg 4 + i.toUInt64)
+        rw [e4]; exact cc _ (mv_cc hi))
+      (.fr hF (by show Fits F.n A1.stack.length z; rw [l1, hn]; exact fits) b2 (by unfold FOp.ok; decide) (fun v hv => nomatch hv) rfl hR)⟩
+  · show known K2 A2.s 4 :: A1.stack = _
+    rw [known_f k24, v2, f1.st]; rfl
+  · refine (f1.sl i hi).trans (congrArg some ?_)
+    rw [if_neg (by omega), if_neg (by omega)]
+  · dsimp only; rw [if_neg (by omega), if_neg (by omega)]
+
+/-- **Out of the body**: NIL, the count and the four words pushed, the handler disarmed. -/
 theorem out_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : Holds F Mid.outP) (hz : 8000 ≤ z) (cc : ∀ y, CcW A.sb.fs y → E.O y) (mv : MvOk E gc A.sb.fs) (hfs : A.sb.fs = E.fs) (hd : A.hd0 < A.hd)
     (h : Fr A K 172 0 sg va vl) :
-    ∃ sg' A' K', Fr A' K' 172 6 sg' va vl ∧ (∀ i, i < 172 → sg' i = sg i) ∧ (∀ i, (hi : i < 5) → sg' (300 + i) = readZ A.s.mem (A.sb.fs + mvO[i]'(by simpa [mvO] using hi)) 8) ∧
+    ∃ sg' A' K', Fr A' K' 172 6 sg' va vl ∧ (∀ i, i < 172 → sg' i = sg i) ∧ (∀ i, (hi : i < 4) → sg' (300 + i) = readZ A.s.mem (A.sb.fs + mvO[i]'(by simpa [mvO] using hi)) 8) ∧
       (A'.sb = A.sb ∧ A'.w = A.w ∧ A'.up = A.up ∧ A'.hd = A.hd - 1 ∧ A'.hd0 = A.hd0) ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, R.quits → Runs E P gc coEntry 14874 z A' K' R → Runs E P gc coEntry 14855 z A K R := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := runO_
-  let sg' : Nat → UInt64 := fun i => if h : 300 ≤ i ∧ i < 305 then readZ A.s.mem (A.sb.fs + mvO[i - 300]'(by simp [mvO]; omega)) 8 else if i = 305 then nilWord else sg i
-  have m0 : ((rv (Lp sg) A).m 0).2 = A.s.mem := rfl
-  have e51 : (rv (Lp sg) A).x 51 = (A.sb.fs, fun _ => 0) := rfl
-  have X : ∀ i, (Lp sg).X (100 + i) = sg i := Lp.slot
-  obtain ⟨A', K', f, sm, m, run⟩ := seg_fr (m' := 6) (sg' := sg') (k' := 172) hF hn HF nosum cc hz (h.rep (Λ := Lp sg) X) h.r17.2 h.r18.2 (t := runO) rfl h6 h7 h8 h9 (by
-      rw [h5]
+  have HF : Holds F [(14855, outI)] := HF
+  have fits : ∀ m, m ≤ 7 → Fits coEntryN m z := fun m hm => by unfold Fits; rw [show frameBytes coEntryN = 1568 from by decide]; omega
+  -- NIL pushed, the count's address
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10⟩ := runO_
+  let s1 : Nat → UInt64 := fun i => if i = 300 then nilWord else sg i
+  obtain ⟨A1, K1, f1, sm1, m1, r1, g1⟩ := seg_fr (m' := 1) (sg' := s1) (k' := 172) hF hn (HF.cut 0 4) nosum cc hz (h.rep (Λ := Lp sg) Lp.slot) h.r17.2 h.r18.2 (t := runO) rfl a6 a7 a8 a9 (by
+      rw [a5]; exact fun _ h => nomatch h)
+    (fun i hi => ⟨.x (100 + i), by rw [a2]; exact syF_get hi (by decide), by
+      show ((rv _ A).x _).1 = _; rw [rv_slot Lp.slot]; show _ = s1 i; simp only [s1]; rw [if_neg (by omega)]⟩) ⟨[.k nilWord], a3, rfl⟩
+  rw [a1] at r1
+  obtain ⟨k4, e4⟩ := g1 4 _ a10
+  have e4 : A1.s.reg 4 = 268435600 := e4
+  have b3 : F.body[14873]? = some .clearH := HF (14855, _) (List.mem_singleton_self _) 18 _ rfl
+  have fs1 : A1.sb.fs = A.sb.fs := by rw [sm1.sb]
+  obtain ⟨A3, K3, s3, f3, t0, t1, tn, ms, sm3, r2⟩ := cnt_push (E := E) (P := P) (gc := gc) hF hn hz (by rw [fs1]; exact cc) (HF (14855, _) (List.mem_singleton_self _) 4 _ rfl) (HF (14855, _) (List.mem_singleton_self _) 5 _ rfl) f1 k4 e4
+  have fs3 : A3.sb.fs = A.sb.fs := by rw [sm3.sb, fs1]
+  -- the four words
+  obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, c9⟩ := runO2_
+  let sg' : Nat → UInt64 := fun i => if h : 300 ≤ i ∧ i < 304 then readZ A3.s.mem (A3.sb.fs + mvO[i - 300]'(by simp [mvO]; omega)) 8 else if 304 ≤ i then s3 (i - 4) else sg i
+  obtain ⟨A', K', f, sm, m, run, -⟩ := seg_fr (m' := 6) (sg' := sg') (k' := 172) hF hn (HF.cut 6 12) nosum (by rw [fs3]; exact cc) hz (f3.rep (Λ := Lp s3) Lp.slot) f3.r17.2 f3.r18.2 (t := runO2) rfl c6 c7 c8 c9 (by
+      rw [c5]
       intro q hq
       obtain ⟨o, ho, rfl⟩ := List.mem_map.mp hq
       have := mv o (List.mem_reverse.mp ho)
+      rw [← fs3] at this
       exact fun i hi => ⟨(this i hi).1, (this i hi).2.1⟩)
-    (fun i hi => ⟨.x (100 + i), by rw [h2]; exact syF_get hi (by decide), by
-      show ((rv _ A).x _).1 = _; rw [rv_slot X]; show _ = sg' i; simp only [sg']; rw [dif_neg (by omega), if_neg (by omega)]⟩)
-    ⟨mvO.map (fun o => .ld (.mem 0) (mvT o) 8) ++ [.k nilWord], by rw [h3]; rfl, rfl⟩
-  rw [h1] at run
-  have hb : F.body[14873]? = some .clearH := HF (14855, _) (List.mem_singleton.mpr rfl) 18 _ rfl
-  refine ⟨sg', { A' with s := A'.s.clobber, hd := A'.hd - 1, fp := fun _ => none }, K', ⟨f.st, f.sl, f.r17, f.r18, f.r19⟩, fun i hi => ?_, fun i hi => ?_, ⟨sm.sb, sm.w, sm.up, by show A'.hd - 1 = _; rw [sm.hd], sm.hd0⟩,
-    fun y hy => (m y hy).trans (by rw [h4]; rfl), fun R q hR => run R (.clearH hF (by rw [f.st, hn, List.length_map, List.length_range]; unfold Fits; rw [show frameBytes coEntryN = 1568 from by decide]; omega) hb (by rw [sm.sb]; exact hfs) (by rw [sm.hd, sm.hd0]; exact hd) hR ?_)⟩
+    (fun i hi => ⟨.x (100 + i), by rw [c2]; exact syF_get hi (by decide), by
+      show ((rv _ A3).x _).1 = _; rw [rv_slot Lp.slot]; show s3 i = sg' i; simp only [sg']; rw [dif_neg (by omega), if_neg (by omega), t0 i hi]; simp only [s1]; rw [if_neg (by omega)]⟩)
+    ⟨mvO.map (fun o => .ld (.mem 0) (mvT o) 8) ++ [.x 400, .x 401], c3, rfl⟩
+  rw [c1] at run
+  have rdm : ∀ o ∈ mvO, readZ A3.s.mem (A3.sb.fs + o) 8 = readZ A.s.mem (A.sb.fs + o) 8 := fun o ho => by
+    rw [fs3, ms]; exact readZ_congr fun i hi => (m1 _ (mv o ho i hi).2.1).trans (by rw [a4]; rfl)
+  have sq := (sm1.trans sm3).trans sm
+  refine ⟨sg', { A' with s := A'.s.clobber, hd := A'.hd - 1, fp := fun _ => none }, K', ⟨f.st, f.sl, f.r17, f.r18, f.r19⟩, fun i hi => ?_, fun i hi => ?_,
+    ⟨sq.sb, sq.w, sq.up, by show A'.hd - 1 = _; rw [sq.hd], sq.hd0⟩,
+    fun y hy => (m y (by rw [fs3]; exact hy)).trans (by rw [c4]; exact (congrFun ms _).trans ((m1 y hy).trans (by rw [a4]; rfl))), fun R q hR => r1 R (r2 R (run R (.clearH hF (by rw [f.st, hn, List.length_map, List.length_range]; exact fits 6 (by decide)) b3
+      (by rw [sm.sb]; exact fs3.trans hfs) (by rw [sq.hd, sq.hd0]; exact hd) hR ?_)))⟩
   · simp only [sg']; rw [dif_neg (by omega), if_neg (by omega)]
-  · obtain rfl | rfl | rfl | rfl | rfl : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 ∨ i = 4 := by omega
+  · refine Eq.trans ?_ (rdm _ (List.getElem_mem (l := mvO) (n := i) (by simpa [mvO] using hi)))
+    obtain rfl | rfl | rfl | rfl : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by omega
     all_goals rfl
   · cases R <;> first | rfl | exact q.elim
 
@@ -285,31 +362,64 @@ theorem out_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : Holds F
 theorem wr_same {a v : UInt64} {y : Nat} (h : readZ M a 8 = v) : writeN M a v 8 y = M y := by
   rw [← h, readZ_8]; exact congrFun (write64_same M a) y
 
-/-- **The multiple values back**: the words they are. -/
+/-- **The multiple values back**: the words they are, and the count. -/
 theorem mvs_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : Holds F Mid.mvsP) (hz : 8000 ≤ z) (cc : ∀ y, CcW A.sb.fs y → E.O y) (mv : MvOk E gc A.sb.fs)
-    (h : Fr A K 172 6 sg va vl) (hm : ∀ i, (hi : i < 5) → sg (300 + i) = readZ A.s.mem (A.sb.fs + mvO[i]'(by simpa [mvO] using hi)) 8) :
+    (h : Fr A K 172 6 sg va vl) (hm : ∀ i, (hi : i < 4) → sg (300 + i) = readZ A.s.mem (A.sb.fs + mvO[i]'(by simpa [mvO] using hi)) 8) :
     ∃ A' K', Fr A' K' 172 0 sg va vl ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry 30142 z A' K' R → Runs E P gc coEntry 22187 z A K R := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := runM_
-  have X : ∀ i, (Lp sg).X (100 + i) = sg i := Lp.slot
+  have HF : Holds F [(22187, mvsI)] := HF
+  have fits : ∀ m, m ≤ 7 → Fits coEntryN m z := fun m hm => by unfold Fits; rw [show frameBytes coEntryN = 1568 from by decide]; omega
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩ := runM_
   have m0 : ((rv (Lp sg) A).m 0).2 = A.s.mem := rfl
   have e51 : (rv (Lp sg) A).x 51 = (A.sb.fs, fun _ => 0) := rfl
-  obtain ⟨A', K', f, sm, m, run⟩ := seg_fr (m' := 0) (sg' := sg) (k' := 172) hF hn HF nosum cc hz (h.rep (Λ := Lp sg) X) h.r17.2 h.r18.2 (t := runM) rfl h6 h7 h8 h9 (by
+  let s1 : Nat → UInt64 := fun i => if i = 300 then sg 305 else sg i
+  obtain ⟨A1, K1, f1, sm1, m1, r1, g1⟩ := seg_fr (m' := 1) (sg' := s1) (k' := 172) hF hn (HF.cut 0 14) nosum cc hz (h.rep (Λ := Lp sg) Lp.slot) h.r17.2 h.r18.2 (t := runM) rfl h6 h7 h8 h9 (by
       rw [h5]
       intro q hq
       obtain ⟨o, ho, rfl⟩ := List.mem_map.mp hq
       exact mv o ho)
-    (fun i hi => ⟨.x (100 + i), by rw [h2]; exact syF_get hi (by decide), by show ((rv _ A).x _).1 = _; rw [rv_slot X]⟩) ⟨[], by rw [h3]; rfl, rfl⟩
-  rw [h1] at run
-  refine ⟨A', K', f, sm, fun y hy => (m y hy).trans ?_, run⟩
-  rw [h4]
-  have xs : ∀ i, (rv (Lp sg) A).x (400 + i) = (sg (300 + i), fun _ => 0) := fun i => by rw [show 400 + i = 100 + (300 + i) by omega]; exact rv_slot X
-  have w : ∀ {M : Nat → UInt8} (i : Nat) (hi : i < 5), M = A.s.mem → writeN M (A.sb.fs + mvO[i]'(by simpa [mvO] using hi)) (sg (300 + i)) 8 = A.s.mem := fun i hi e => by
-    subst e; funext y; exact wr_same (hm i hi).symm
-  have x0 := xs 0; have x1 := xs 1; have x2 := xs 2; have x3 := xs 3; have x4 := xs 4
-  simp only [Nat.add_zero, Nat.reduceAdd] at x0 x1 x2 x3 x4
-  simp only [mvT, T.mm, T.ev, e51, m0, x0, x1, x2, x3, x4]
-  exact congrFun (w 4 (by decide) (w 3 (by decide) (w 2 (by decide) (w 1 (by decide) (w 0 (by decide) rfl))))) _
+    (fun i hi => ⟨.x (100 + i), by rw [h2]; exact syF_get hi (by decide), by show ((rv _ A).x _).1 = _; rw [rv_slot Lp.slot]; show _ = s1 i; simp only [s1]; rw [if_neg (by omega)]⟩)
+    ⟨[.x 405], by rw [h3]; rfl, by
+      show [((rv (Lp sg) A).x (100 + 305)).1] = _
+      rw [rv_slot Lp.slot]; rfl⟩
+  rw [h1] at r1
+  have m1' : ∀ y : UInt64, ¬ CcW A.sb.fs y → A1.s.mem y.toNat = A.s.mem y.toNat := fun y hy => (m1 y hy).trans (by
+    rw [h4]
+    have xs : ∀ i, (rv (Lp sg) A).x (400 + i) = (sg (300 + i), fun _ => 0) := fun i => by rw [show 400 + i = 100 + (300 + i) by omega]; exact rv_slot Lp.slot
+    have w : ∀ {M : Nat → UInt8} (i : Nat) (hi : i < 4), M = A.s.mem → writeN M (A.sb.fs + mvO[i]'(by simpa [mvO] using hi)) (sg (300 + i)) 8 = A.s.mem := fun i hi e => by
+      subst e; funext y; exact wr_same (hm i hi).symm
+    have x0 := xs 0; have x1 := xs 1; have x2 := xs 2; have x3 := xs 3
+    simp only [Nat.add_zero, Nat.reduceAdd] at x0 x1 x2 x3
+    simp only [mvT, T.mm, T.ev, e51, m0, x0, x1, x2, x3]
+    exact congrFun (w 3 (by decide) (w 2 (by decide) (w 1 (by decide) (w 0 (by decide) rfl)))) _)
+  -- the count
+  obtain ⟨k4, -⟩ := g1 4 _ h10
+  obtain ⟨k5, e5⟩ := g1 5 _ h11
+  have e5 : A1.s.reg 5 = 268435600 := e5
+  have fs1 : A1.sb.fs = A.sb.fs := by rw [sm1.sb]
+  have l1 : A1.stack.length = 1 := by rw [f1.st]; rfl
+  have b1 : F.body[22201]? = some (.tls (.store 5 4 3)) := HF (22187, _) (List.mem_singleton_self _) 14 _ rfl
+  let A2 : Act := { A1 with s := stepT A1.sb.fs A1.sb.gs A1.s (.store 5 4 3) }
+  have r2 : ∀ R, Runs E P gc coEntry 22202 z A2 K1 R → Runs E P gc coEntry 22201 z A1 K1 R := fun R hR =>
+    .tls hF (by rw [l1, hn]; exact fits 1 (by decide)) b1 (by unfold TOp.ok; decide) (fun v hv => by
+        simp only [TOp.uses, List.mem_cons, List.not_mem_nil, or_false] at hv
+        rcases hv with rfl | rfl <;> assumption)
+      (fun i hi => by
+        show E.O (A1.sb.fs + A1.s.reg 5 + i.toUInt64)
+        rw [e5, fs1]; exact cc _ (mv_cc hi)) hR
+  have f2 : Fr A2 K1 172 1 s1 va vl := ⟨f1.st, f1.sl, f1.r17, f1.r18, f1.r19⟩
+  have m2 : ∀ y : UInt64, ¬ CcW A.sb.fs y → A2.s.mem y.toNat = A1.s.mem y.toNat := fun y hy => by
+    show writeN A1.s.mem (A1.sb.fs + A1.s.reg 5) (A1.s.reg 4) 8 y.toNat = _
+    rw [e5, fs1]
+    exact writeN_in (W := CcW A.sb.fs) (fun i hi => mv_cc hi) hy
+  obtain ⟨c1, c2, c3, c4, c5, c6, c7, c8, c9⟩ := runM2_
+  have fs2 : A2.sb.fs = A.sb.fs := fs1
+  obtain ⟨A', K', f, sm, m, run, -⟩ := seg_fr (m' := 0) (sg' := sg) (k' := 172) hF hn (HF.cut 15 2) nosum (by rw [fs2]; exact cc) hz (f2.rep (Λ := Lp s1) Lp.slot) f2.r17.2 f2.r18.2 (t := runM2) rfl c6 c7 c8 c9 (by
+      rw [c5]; exact fun _ h => nomatch h)
+    (fun i hi => ⟨.x (100 + i), by rw [c2]; exact syF_get hi (by decide), by show ((rv _ A2).x _).1 = _; rw [rv_slot Lp.slot]; show s1 i = _; simp only [s1]; rw [if_neg (by omega)]⟩) ⟨[], by rw [c3]; rfl, rfl⟩
+  rw [c1] at run
+  exact ⟨A', K', f, ⟨sm.sb.trans sm1.sb, sm.w.trans sm1.w, sm.up.trans sm1.up, sm.hd.trans sm1.hd, sm.hd0.trans sm1.hd0⟩,
+    fun y hy => (m y (by rw [fs2]; exact hy)).trans (by rw [c4]; exact (m2 y hy).trans (m1' y hy)), fun R hR => r1 R (r2 R (run R hR))⟩
 
 /-- In the body, once armed. -/
 theorem arm_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : Holds F Mid.armP) (hz : 8000 ≤ z) (cc : ∀ y, CcW A.sb.fs y → E.O y) (h : Fr A K 172 0 sg va vl) :
@@ -323,7 +433,7 @@ theorem arm_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : Holds F
       rcases gr_set hv with ⟨rfl, h'⟩ | ⟨-, h'⟩
       · cases h'; exact ⟨by simp, rfl⟩
       · exact r0.r v e h' }
-  obtain ⟨A', K', f, sm, m, run⟩ := seg_fr (A := A.arm) (m' := 0) (sg' := sg) (k' := 172) (P := P) (E := E) (gc := gc) hF hn HF nosum cc hz r1 h.r17.2 h.r18.2 (pc := 6847) (fuel := 1000) (or := [])
+  obtain ⟨A', K', f, sm, m, run, -⟩ := seg_fr (A := A.arm) (m' := 0) (sg' := sg) (k' := 172) (P := P) (E := E) (gc := gc) hF hn HF nosum cc hz r1 h.r17.2 h.r18.2 (pc := 6847) (fuel := 1000) (or := [])
     (t := Sy.runP (sumOf []) coEntryN (partAt Mid.armP) 1000 6847 { syF 172 0 with r := (syF 172 0).r.set 16 (some (.k nilWord)) } []) rfl (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
     (by rw [show (Sy.runP (sumOf []) coEntryN (partAt Mid.armP) 1000 6847 { syF 172 0 with r := (syF 172 0).r.set 16 (some (.k nilWord)) } []).2.2.1 = [] from by decide +kernel]; exact fun _ h => nomatch h)
     (fun i hi => ⟨.x (100 + i), by

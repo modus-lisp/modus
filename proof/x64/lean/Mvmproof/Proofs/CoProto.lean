@@ -88,6 +88,16 @@ structure Sys.Runs1 (S : Sys ι) (j : ι) (M0 M : Nat → UInt8) (va : UInt64) :
   cur : readZ M S.G.cur 8 = shrW (S.id j) 1
   oth : ∀ k, k ≠ j → (S.live M k → S.live M0 k) ∧ SameW (S.G.save (S.id k)) M M0
 
+/-- A switch writes the words it may. -/
+theorem trs_in {W : UInt64 → Prop} {G : Gc} {p : Gp} {x y v sp bp ip : UInt64} (wj : WSw W G) (h2 : In8 W (p.c2 + 7)) (ix : IdOk x) (iy : IdOk y) : ∀ q ∈ trA G p x y v sp bp ip ++ trB G y, In8 W q.1 := by
+  obtain ⟨x0, x1⟩ := wj.scan _ ix
+  have y0 := (wj.scan _ iy).1
+  have w := wj.save _ ix
+  have w0 := w 0 (by simp); rw [UInt64.add_zero] at w0
+  simp only [trA, trB, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨h2, wj.last _ iy, w0, w _ (by simp), w _ (by simp), w _ (by simp), x1 _ (by simp), x1 _ (by simp), x1 _ (by simp), x1 _ (by simp), x0,
+    wj.rtop, wj.mtop, wj.rwin, wj.cur, y0, wj.lock⟩
+
 /-- **A call of `coroutine-transfer` from `j` to a live `k`.**  `M0` is memory when `j` was entered last. -/
 theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat → Ans} (hκ : ∀ n, S.Y.Good j (κ n))
     {A : Act} {K : Nat → Bool} {z : Nat} {v va sp bp ip : UInt64} {M0 : Nat → UInt8} {s : Stt}
@@ -142,14 +152,7 @@ theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat �
     have e : readZ Me (S.G.state (S.id i)) 8 = readZ A.s.mem (S.G.state (S.id i)) 8 := (rw8 (hS.sw.state _ (hS.id i))).trans (left_st hct hcl ix iy _ (hS.id i))
     unfold Sys.live; rw [e]
   have wj := hS.sw
-  have inW : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 S.V q.1 := by
-    obtain ⟨x0, x1⟩ := wj.scan _ ix
-    have y0 := (wj.scan _ iy).1
-    have w := wj.save _ ix
-    have w0 := w 0 (by simp); rw [UInt64.add_zero] at w0
-    simp only [trA, trB, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
-    exact ⟨by rw [e2]; exact hS.v2, wj.last _ iy, w0, w _ (by simp), w _ (by simp), w _ (by simp), x1 _ (by simp), x1 _ (by simp), x1 _ (by simp), x1 _ (by simp), x0,
-      wj.rtop, wj.mtop, wj.rwin, wj.cur, y0, wj.lock⟩
+  have inW : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 S.V q.1 := trs_in wj (by rw [e2]; exact hS.v2) ix iy
   have all' : S.All Me va := R0.all.keep hS fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (fun h => h2 j (hS.VW h)) inW)
   have ld : ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], Mvmproof.read64 M2 (S.G.save (S.id k) + o) = Mvmproof.read64 Me (S.G.save (S.id k) + o) := fun o ho =>
     (read64_write64_dj _ _ (lk o ho)).symm

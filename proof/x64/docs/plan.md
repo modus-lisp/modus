@@ -761,7 +761,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `%co-enter`, is a `Weave`.**  So the hypotheses can all be met at once.  `finish_keeps` is the last step of a coroutine:
    once its state word says finished, it may leave for good.
 
-   What is a stand-in there: the main function, and the middle of `%co-entry` (item 34).  The example
+   What is a stand-in there: the main function, and in `%co-entry` the user's function with what is around it (item 36).  The example
    is about MVM code; it does not give a machine memory with that code `Placed`.
 
    Also assumed throughout: no dynamic binding of the two globals, per-CPU data on with CPU 0, region 0 active, and
@@ -778,16 +778,37 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    leaves its result in `*co-value*`, and calls `%co-enter` with whoever resumed it last, or with main if that one
    has finished.  `start_keeps`: **a coroutine that starts in `%co-entry` keeps the contract of item 31, if the middle does.**
 
-   `MidOk` is what is asked of the middle, and it is **assumed, not proved**: every switch away in it is one the contract
+   `MidOk` is what is asked of the middle: every switch away in it is one the contract
    allows; it ends the run, or comes to the end with the frame's id slot intact, a result, and main able to go on.
-   `co_mid` shows a middle that has it (a branch straight to the end), and the coroutine of `ex_weave` now runs the real
-   beginning and end around that.
+   Item 36 proves it, but for the user's function.
 
 35. **Moved to modus main 160d7a6b** (2026-12-24; before, 8c5a6fa7).  The translator's templates are the same bytes, with the
    collector on and off, and every instruction of the new image is placed.  The coroutine functions have the same instructions; what
    moved is their numbers, main's binding block (0x10020000), and where the parts of `%co-entry` are.  The translator has two new
    instructions, `fp-spill` and `fp-reload` (float locals kept across a call).  This image has neither, and **they have no spec
    and no proof here**: code compiled at run time, or another image, may use them.
+
+36. **The middle of `%co-entry`** (2026-12-24; `CoBind*.lean`, `CoSave.lean`, `CoStk.lean`, `CoRow*.lean`, `CoLoop.lean`, `CoMidA.lean`,
+   `CoMid.lean`).  `mid_ok`: **`MidOk` holds if the user's function does what `BodyOk` asks.**  Proved on the way:
+
+   - `save_all`: the 56 specials' values are saved in the frame, each found by `%gv-save-fill` in the globals table.
+   - `bind_all`, `unbind_all`: `%dynbind-c` puts the 56 on the coroutine's own binding stack, `%dynunbind-c` takes them off
+     again, in the opposite order; the stack, its depth and the filter's counters are as before.  They write
+     only the bytes `Zb`.
+   - `head_run`, `arm_run`, `out_run`, `mvs_run`, `fns_run`: the first values, the handler armed and disarmed, the multiple values kept
+     over the unbindings, and the coroutine's element of `*co-fns*` cleared.
+
+   3,585 instructions in 567 stretches, those that a coroutine runs when nobody logs bindings; `imgcheck` compares them, and the
+   bodies of the 20 binding functions (`CoBindBody.lean`), with the image's.  The tools are `tools/corows.py`, `cobind.sh`, `comid.sh`.
+
+   **Assumed, not proved** (`BodyOk`): instructions 13770 to 14854, which are the user's function with `progv` and `handler-case` around it,
+   and what follows a longjmp to `%co-entry`'s handler (6847, then 22204 on: `%co-unwind`).  They are to end the run, or leave the binding stack as they found it, each
+   switch away one the contract allows.  Asked of memory when a coroutine starts (`Fresh`): its binding stack is made and empty,
+   each of the 56 can be looked up, and the cells of `*handler-clusters*` and `*co-fns*` are in the globals cache.
+
+   `CoMidEx.lean` shows the memory of `CoEx.lean` has all of that, and the coroutine of `ex_weave` now runs the real saves, bindings and unbindings; only
+   instructions 13770 to 14854 are a branch.  **As first committed (7066b424) `mid_ok` said nothing**:
+   it wanted the multiple-value count, a word of the calling convention, to be the coroutine's own.  Making the example showed it.
 
 The image has no instruction left without a spec.
 

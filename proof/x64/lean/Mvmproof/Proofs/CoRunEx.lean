@@ -1,51 +1,69 @@
-import Mvmproof.Proofs.CoEx
+import Mvmproof.Proofs.CoMidEx
 
 /-!
 # Two computations that switch, with the real code
 
-Main calls the real `coroutine-transfer` with the coroutine and a value, and returns what comes back.  The coroutine starts in `%co-entry`:
-its real beginning and its real end, at their places in the function; for the 30,128 instructions between (the bindings, `handler-case`, the user's
-function) there is a branch to the end, so it returns NIL.  `ex_weave`: from the memory of `CoEx.lean`, that is a `Weave`; so all the conditions can be
-met at once, those of `start_keeps` with them.
+Main calls the real `coroutine-transfer` with the coroutine and a value, and returns what comes back.  The coroutine starts in `%co-entry`: its real instructions at their places,
+the 56 saves, bindings and unbindings among them; only for the user's function with `progv` and `handler-case` around it (13770 to 14854) there is a branch, so it returns NIL.
+`ex_weave`: from the memory of `CoEx.lean`, that is a `Weave`; so all the conditions can be met at once, those of `start_keeps` and `mid_ok` with them.
 -/
 namespace Mvmproof.Co.Ex
-open Mvmproof Mvmproof.Co Mvmproof.Co.Entry
+open Mvmproof Mvmproof.Co Mvmproof.Co.Entry Mvmproof.Co.Bind
 
 def mainN : Nat := 1000000
 def mainF : Fn := ⟨0, [.op (.li 0 2), .op (.li 1 84), .tls (.setNargs 2), .call coTransfer, .ret]⟩
-/-- `%co-entry` with its middle left out. -/
 def begL : List Ins := match coEntryP with | (_, l) :: _ => l | _ => []
 def endL : List Ins := match coEntryP with | [_, (_, l)] => l | _ => []
-def midL : List Ins := .br .br 30235 :: List.replicate 30127 (.skip true)
-def coF : Fn := ⟨coEntryN, begL ++ (midL ++ endL)⟩
-
+/-- What of `%co-entry` is followed, in order, and the branch. -/
+def exP : List (Nat × List Ins) := (0, begL) :: (Mid.headP ++ (saves.flatMap saveP ++ (Mid.armP ++ (binds.flatMap (bindP dynbindC) ++ ((13770, [.br .br 14855]) :: (Mid.outP ++
+  (unbinds.flatMap (bindP dynunbindC) ++ (Mid.mvsP ++ (Mid.fnsP ++ [(30235, endL)])))))))))
+/-- The stretches `l` at their places from `p` on, `skip`s between. -/
+def fill : Nat → List (Nat × List Ins) → List Ins
+  | _, [] => []
+  | p, (a, is) :: l => List.replicate (a - p) (.skip true) ++ (is ++ fill (a + is.length) l)
+def srt : Nat → List (Nat × List Ins) → Bool
+  | _, [] => true
+  | p, (a, is) :: l => Nat.ble p a && srt (a + is.length) l
+theorem fill_at : ∀ {l : List (Nat × List Ins)} {p : Nat}, srt p l = true → ∀ q ∈ l, ∀ (k : Nat) (i : Ins), q.2[k]? = some i → p ≤ q.1 ∧ (fill p l)[q.1 + k - p]? = some i
+  | [], _, _, _, h, _, _, _ => nomatch h
+  | (a, is) :: l, p, hs, q, hq, k, i, hk => by
+    rw [srt, Bool.and_eq_true, Nat.ble_eq] at hs
+    unfold fill
+    rcases List.mem_cons.mp hq with rfl | hq
+    · obtain ⟨hl, -⟩ := List.getElem?_eq_some_iff.mp hk
+      dsimp only at hk hl ⊢
+      refine ⟨hs.1, ?_⟩
+      rw [List.getElem?_append_right (by rw [List.length_replicate]; omega), List.length_replicate, show a + k - p - (a - p) = k by omega, List.getElem?_append_left hl]; exact hk
+    · obtain ⟨h1, h2⟩ := fill_at hs.2 q hq k i hk
+      refine ⟨by omega, ?_⟩
+      rw [List.getElem?_append_right (by rw [List.length_replicate]; omega), List.length_replicate, List.getElem?_append_right (by omega), show q.1 + k - p - (a - p) - is.length = q.1 + k - (a + is.length) by omega]
+      exact h2
+def coF : Fn := ⟨coEntryN, fill 0 exP⟩
+theorem ex_srt : srt 0 exP = true := by kernel_rfl
+theorem coF_holds : Holds coF exP := fun q hq k i hk => (fill_at ex_srt q hq k i hk).2
 theorem coF_is : EntryFn coF where
   n := rfl
-  at_ pc i h := by
+  at_ := Holds.at_ (l := coEntryP) (coF_holds.sub fun q hq => by
     have e : coEntryP = [(0, begL), (30235, endL)] := rfl
-    have l0 : begL.length = 107 := rfl
-    have l1 : midL.length = 30128 := by unfold midL; rw [List.length_cons, List.length_replicate]
-    rw [e] at h
-    show (begL ++ (midL ++ endL))[pc]? = some i
-    unfold partAt at h
-    split at h
-    · rename_i h1
-      rw [Bool.and_eq_true, Nat.ble_eq, Nat.blt_eq, l0] at h1
-      rw [List.getElem?_append_left (by omega)]; exact h
-    · unfold partAt at h
-      split at h
-      · rename_i h1
-        rw [Bool.and_eq_true, Nat.ble_eq, Nat.blt_eq] at h1
-        rw [List.getElem?_append_right (by omega), List.getElem?_append_right (by omega), l0, l1, show pc - 107 - 30128 = pc - 30235 by omega]; exact h
-      · cases h
-theorem coF_mid : coF.body[107]? = some (.br .br 30235) := by
-  show (begL ++ (midL ++ endL))[107]? = _
-  rw [List.getElem?_append_right (show begL.length ≤ 107 from Nat.le_of_eq rfl)]; rfl
+    rw [e] at hq
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
+    unfold exP
+    simp only [List.mem_cons, List.mem_append, List.not_mem_nil, or_false]
+    rcases hq with h | h <;> simp only [h, true_or, or_true])
+theorem coF_mid : MidFn coF := by
+  have k : ∀ {l}, (∀ q ∈ l, q ∈ exP) → Holds coF l := fun h => coF_holds.sub h
+  unfold exP at k
+  refine ⟨k ?_, k ?_, k ?_, k ?_, k ?_, k ?_⟩ <;> intro q hq <;> simp only [List.mem_cons, List.mem_append]
+  · simp only [rowsP, List.mem_append] at hq
+    rcases hq with h | h | h <;> simp only [h, true_or, or_true]
+  all_goals simp only [hq, true_or, or_true]
+theorem coF_br : coF.body[13770]? = some (.br .br 14855) :=
+  coF_holds (13770, [.br .br 14855]) (by unfold exP; simp only [List.mem_cons, List.mem_append, true_or, or_true]) 0 _ rfl
 
 /-- Where a context saved in `coroutine-transfer` goes on. -/
 def ipW : UInt64 := 0x9000
 def prog : Prog where
-  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else (Co.all.find? (·.1 == f)).map (·.2)
+  fn f := if f = mainN then some mainF else if f = coEntry then some coF else if f = coSetState then some coSetStateF else ((Co.all ++ Bind.all).find? (·.1 == f)).map (·.2)
   ptr _ := none
   lab w := if w = ipW then some (coTransfer, 169) else none
 
@@ -53,6 +71,11 @@ theorem prog_fns : Fns prog := by
   unfold Fns
   simp only [Co.all, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+theorem prog_bfns : BFns prog := by
+  unfold BFns
+  simp only [Bind.all, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 def ent (f : Nat) : Nat := if f = mainN then 0x8000 else if f = coEntry then 0x7000 else 0
 def D (j : Bool) : Strand := ⟨if j then coEntry else mainN, 0x10000, 0, [⟨0, 0, 0, 0⟩]⟩
@@ -72,6 +95,9 @@ variable {gc : Bool}
 
 theorem mem8 {j : Bool} {a : UInt64} {M M' : Nat → UInt8} (h : In8 (S gc).V a) (hm : ∀ y : UInt64, ¬ CcW (Y.fs j) y → M' y.toNat = M y.toNat) : readZ M' a 8 = readZ M a 8 :=
   In8.rd h fun y hy => hm y ((S_ok.O hy).2 j)
+
+theorem left_s {M : Nat → UInt8} {v sp bp ip : UInt64} {y : UInt64} (h : ¬ Rng vs y.toNat) : left G (gp false) 0 2 v sp bp ip M y.toNat = M y.toNat :=
+  wrs_in (W := fun y => Rng vs y.toNat) h (trs_in sw_s v2_s ⟨by decide, by decide⟩ ⟨by decide, by decide⟩)
 
 theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e, Once Y (S gc).P prog gc (D false) false κ m0.stt e := by
   have hF : prog.fn mainN = some mainF := rfl
@@ -102,8 +128,11 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
       have n : ∀ {a : UInt64}, In8 (S gc).V a → readZ M' a 8 = readZ (left G (gp false) 0 2 84 0x6000FEE8 0x6000FF88 ipW A1.s.mem) a 8 := fun ha =>
         readZ_congr fun i hi => h _ ((S_ok (gc := gc).O (ha i hi)).2 false) ((S_ok (gc := gc).O (ha i hi)).2 true)
       refine ⟨(n (S_ok.sw.state 0 ⟨by decide, by decide⟩)).trans ((left_st ctl_ok clr_ok ((S_ok (gc := gc)).id false) ((S_ok (gc := gc)).id true) 0 ⟨by decide, by decide⟩).trans ?_),
-        (n (S_ok.sw.last 2 ⟨by decide, by decide⟩)).trans (left_last ctl_ok clr_ok ((S_ok (gc := gc)).id false) ((S_ok (gc := gc)).id true))⟩
-      exact (mem8 (gc := gc) (S_ok.sw.state 0 ⟨by decide, by decide⟩) m1).trans (show readZ M0 (G.state 0) 8 = 2 by decide +kernel))
+        (n (S_ok.sw.last 2 ⟨by decide, by decide⟩)).trans (left_last ctl_ok clr_ok ((S_ok (gc := gc)).id false) ((S_ok (gc := gc)).id true)), fun y hy => ?_⟩
+      · exact (mem8 (gc := gc) (S_ok.sw.state 0 ⟨by decide, by decide⟩) m1).trans (show readZ M0 (G.state 0) 8 = 2 by decide +kernel)
+      · have n0 : ¬ CcW (Y.fs false) y := fun h => hy (Rng.app (.inr (Rng.app (.inl (cc_iff.mp h)))))
+        have n1 : ¬ CcW (Y.fs true) y := fun h => hy (Rng.app (.inr (Rng.app (.inr (Rng.app (.inl (cc_iff.mp h)))))))
+        exact (h y n0 n1).trans ((left_s fun h => hy (Rng.app (.inr (Rng.app (.inr (Rng.app (.inr h))))))).trans (m1 y n0)))
   have cX : ∀ R, R.quits → Runs (Y.env false κ) prog gc coTransfer 0 (down mainF.n A1.stack.length 0x10000) (A1.enter A1.stack) (fun v => K1 v || spilled v) R →
       Runs (Y.env false κ) prog gc mainN 0 0x10000 A spilled R := fun R q hR => r1 R (.callX hF f1 rfl hR q)
   rw [show (A1.enter A1.stack).w = [] from w1] at alt
@@ -114,29 +143,39 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
       exact ⟨_, r1 _ (.call hF f1 rfl run (.ret hF (by show Fits 0 A1.stack.length _; exact f1) rfl hd1)), .inr ⟨a, r, M, b, c, M1, rfl, lvs, fun h => nomatch h⟩⟩
     · exact ⟨_, cX (.off _) trivial h1, .inr ⟨a, r, M, b, c, M1, rfl, lvs, fun _ h => absurd h he⟩⟩
 
-/-- The middle, as it is here: straight to the end, NIL the result. -/
-theorem co_mid : MidOk (S gc) prog false true 0x10000 0 := by
-  intro κ s A K va u _ E _ _ B w0 _ _ hm _
+/-- The user's function, as it is here: straight to the end, NIL the result. -/
+theorem co_body : BodyOk (S gc) prog false true 0x10000 0 bc := by
+  intro κ s A0 K0 A K sg va vl _ E _ _ _ _ _ _ _ f s0 _ s2 ns sb w0 hd hd0 R0 b st hm
   obtain ⟨⟨-, -, -, q⟩, -, -⟩ := id E
-  obtain ⟨q1, q2⟩ := q rfl
+  obtain ⟨q1, q2, -⟩ := q rfl
   have hF : prog.fn coEntry = some coF := rfl
   have k0 : ∀ {v}, K v = false → kAfter .br K v = false := fun h => kA0 (o := .br) rfl (fun _ => rfl) h
-  have rd : ∀ {a : UInt64} {m : Nat}, In8 (S gc).V a → IsAt a m → CA + 0x2800 ≤ m ∧ m + 8 ≤ CA + 0x2C00 ∧ (m + 8 ≤ CA + 0x2808 ∨ CA + 0x2810 ≤ m) → readZ A.s.mem a 8 = readZ s.mem a 8 := fun h1 h2 h3 =>
-    (In8.rd h1 fun y hy => hm y (((S_ok (gc := gc)).O hy).2 true)).trans (wrs_rd (by
+  have rd : ∀ {a : UInt64} {m : Nat}, SwW (S gc) a → IsAt a m → CA + 0x2800 ≤ m ∧ m + 8 ≤ CA + 0x2C00 ∧ (m + 8 ≤ CA + 0x2808 ∨ CA + 0x2810 ≤ m) → readZ A.s.mem a 8 = readZ s.mem a 8 := fun h1 h2 h3 =>
+    (zz_ok.rd S_ok (j := true) hm h1).trans (wrs_rd (by
       have a1 : IsAt (G.state 2) (CA + 0x2808) := ⟨by decide⟩
       have a2 : IsAt (0x30000011 + 7 : UInt64) 0x30000018 := ⟨by decide⟩
       simp only [CA] at h3 a1
       show ∀ q ∈ [(G.state 2, (2 : UInt64)), (0x30000011 + 7, nilWord)], _
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
       exact ⟨a1.dj h2 (by omega), a2.dj h2 (by omega)⟩))
-  have s0 : readZ A.s.mem (G.state 0) 8 = 2 := (rd (a := G.state 0) (S_ok.sw.state 0 ⟨by decide, by decide⟩) (m := CA + 0x2800) ⟨by decide⟩ (by decide)).trans q1
-  have l2 : readZ A.s.mem (G.last 2) 8 = 0 := (rd (a := G.last 2) (S_ok.sw.last 2 ⟨by decide, by decide⟩) (m := CA + 0x2A08) ⟨by decide⟩ (by decide)).trans q2
-  refine .inr ⟨{ A with s := A.s }, kAfter .br K, va, nilWord, [], false, fun R _ hR => .brJump hF (by rw [B.st]; exact B.fit) coF_mid rfl trivial (by simp [uses]) rfl hR,
-    by rw [show ({ A with s := A.s } : Act).w = [] from w0]; exact fun _ _ _ _ _ ⟨_, _, h, _⟩ _ => (by simp at h), ⟨[], w0, fun _ h => nomatch h⟩, E,
-    ⟨⟨B.st, B.fit, B.r17.imp_left k0, k0 B.r18, B.r19.imp_left k0⟩, B.sb, B.s0, B.s1, B.s2, B.runs⟩, by decide, ⟨nofun, l2.trans (show (0 : UInt64) = shrW 0 1 by decide), .inl (.inr s0)⟩, .inr s0, fun t M' ht _ => ?_⟩
+  have t0 : readZ A.s.mem (G.state 0) 8 = 2 := (rd (a := G.state 0) (.inr (.inr ⟨false, .inl rfl⟩)) (m := CA + 0x2800) ⟨by decide⟩ (by decide)).trans q1
+  have l2 : readZ A.s.mem (G.last 2) 8 = 0 := (rd (a := G.last 2) (.inr (.inr ⟨true, .inr (.inl rfl)⟩)) (m := CA + 0x2A08) ⟨by decide⟩ (by decide)).trans q2
+  have mw : ∀ y : UInt64, ¬ CcW (Y.fs true) y → ¬ (S gc).W true y → A.s.mem y.toNat = s.mem y.toNat := fun y h1 h2 => (hm y h1 fun h => h2 (zw h)).trans
+    (wrs_in (W := (S gc).V) (fun h => h2 (S_ok.VW h)) (by
+      simp only [begW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+      exact ⟨S_ok.sw.state _ (S_ok (gc := gc).id true), S_ok.v2⟩))
+  refine .inr (.inl ⟨{ A with s := A.s }, kAfter .br K, fun R _ hR => .brJump hF (by rw [f.st]; show Fits coEntryN 0 0x10000; unfold Fits; decide) coF_br rfl trivial (by simp [uses]) rfl hR, rfl,
+    { hd := hd, hd0 := hd0, sb := sb, bs := b, st := st
+      ex := ⟨sg, va, vl, false, [], 0x30000031, 0x34000009, 64 * 256 + 0x32, ⟨f.st, f.sl, f.r17.imp_left k0, f.r18.imp_left k0, f.r19.imp_left k0⟩, s0, fun _ => ns, by rw [s2]; decide, R0,
+        by rw [show ({ A with s := A.s } : Act).w = [] from w0]; exact fun _ _ _ _ _ ⟨_, _, h, _⟩ _ => (by simp at h), ⟨[], w0, fun _ h => nomatch h⟩, E,
+        ⟨nofun, l2.trans (show (0 : UInt64) = shrW 0 1 by decide), .inl (.inr t0)⟩, .inr t0, (enter_ok q).2.keep mw, ze_ok, fun t M' ht _ => ?_⟩ }⟩)
   cases t
   · exact nofun
   · exact absurd rfl ht
+
+/-- The middle, by `mid_ok`. -/
+theorem co_mid : MidOk (S gc) prog false true 0x10000 0 :=
+  mid_ok (F := coF) (c := bc) S_ok prog_fns rfl rfl coF_mid prog_bfns (by decide) (by decide) rfl zz_ok (fun _ => mv_ok) (fun _ _ _ E _ => (enter_ok (id E).1.2.2.2).1) co_body
 
 theorem co_keeps {κ : Nat → Ans} {s : Stt} (hκ : ∀ n, Y.Good true (κ n)) (h2 : Entered (S gc).P true κ s []) (h3 : (s.reg 4).toNat = Y.lo true + (D true).z)
     (h5 : s.reg 4 = Mvmproof.read64 s.mem (G.save 2 + 0)) :

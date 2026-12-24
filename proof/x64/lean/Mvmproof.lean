@@ -84,5 +84,10 @@ import Mvmproof.Proofs.CoProto
 import Mvmproof.Proofs.CoDone
 import Mvmproof.Proofs.CoEntry
 import Mvmproof.Proofs.CoStart
+import Mvmproof.Proofs.CoRow
+import Mvmproof.Proofs.CoLoop
+import Mvmproof.Proofs.CoMidA
+import Mvmproof.Proofs.CoMid
 import Mvmproof.Proofs.CoEx
+import Mvmproof.Proofs.CoMidEx
 import Mvmproof.Proofs.CoRunEx

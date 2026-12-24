@@ -137,10 +137,10 @@ theorem longjmp_ok {L : List Hfr} {f : Hfr} {i j : Nat} {k : Int} (hA : ARep c K
 /-! ## Where it lands -/
 
 /-- The landing's six words give the owner its activation back.  `m`: the machine at the `setjmp`. -/
-theorem land_ok {B' : Act} {s : S} {Kt KB : Nat → Bool} {L : List Hfr} {ip : UInt64} {i : Nat} {m1 : A} {d : Nat} (hA : ARep c K B m) (hf : L[d]? = some ⟨m.sp, m.reg 29, ip⟩)
+theorem land_ok {B' : Act} {s : S} {Kt KB : Nat → Bool} {L : List Hfr} {ip : UInt64} {i : Nat} {m1 : A} {d : Nat} {wl : List Ev} (hA : ARep c K B m) (hf : L[d]? = some ⟨m.sp, m.reg 29, ip⟩)
     (hT : Thr c.toEnv c.e L d s Kt B' KB m1) (hS : B.stack.length ≤ B'.stack.length) (hip : ip.toNat = base + 4 * i) (hb : base + 4 * (i + 6) < 2 ^ 64)
     (hc : landT <+: code.drop i) :
-    Reach code base (i + 6) m1 (fun m' => ARep { c with w := m'.mem } (kLand Kt B' KB) (land B s B') m' ∧ Win c.fs (L.take d) m'.mem ∧ m'.tp = c.fs) := by
+    Reach code base (i + 6) m1 (fun m' => ARep { c with w := m'.mem } (kLand Kt B' KB) (land B s B' wl) m' ∧ Win c.fs (L.take d) m'.mem ∧ m'.tp = c.fs) := by
   obtain ⟨⟨⟨f, f0, f1, f2, f3⟩, r0, r28, tp, regs, heap, cfg, win⟩, mt, w, T, up⟩ := hT
   rw [hf] at f0; cases f0
   have f1 : m1.sp = m.sp := f1

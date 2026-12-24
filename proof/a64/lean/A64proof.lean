@@ -16,6 +16,10 @@ import A64proof.Proofs.Entry
 import A64proof.Proofs.Act
 import A64proof.Proofs.SpCode
 import A64proof.Program
+import A64proof.Kernel
+import A64proof.Sys
+import A64proof.Proofs.Kernel
+import A64proof.Proofs.Sys
 import A64proof.Frame
 import A64proof.A64
 import A64proof.Emit

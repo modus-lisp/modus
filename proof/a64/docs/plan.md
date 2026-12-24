@@ -267,10 +267,31 @@ What the theorems need of the rest of the system:
 - A slot whose argument the caller did not push holds a word the program does not know.
 - `Runs` asks for a count under 2^31 (`docs/divergence.md`), and for slots enough for what is copied.
 
-## 13. Next
+## 13. System calls
 
-1. The rest without a theorem: 542 traps, most of them system calls (0x300, one byte to fd 1: 275; 0x502, three arguments: 134;
-   0x50B, six: 33; 0x500, exit: 24); and 991 block, floating point and other rare operations.
+**Done (2026-12-24).**  Traps 0x300 (275 places), 0x502 (133), 0x50B (33) and 0x500 (24), each with the same words at every place.
+
+| file | does |
+|---|---|
+| `Kernel` | the number table (`sysMap`, `remap`); `stepK`, `runK`: the machine with a kernel; `EvOkA`, `LogOkA`: the machine's calls against the program's |
+| `Sys` | the four traps' words |
+| `Kernel` (Proofs) | `GoesK`, a run with a log; `svc_goes` |
+| `Sys` (Proofs) | `sys_ok`, `sysX_ok` (an exit through a system-call trap), `serial_ok`, `exit_ok` |
+| `Program` | the rules `sys`, `sysX`, `serial`, `exit`, and `callX`, `callIndX`, `coldX` for a callee that ends the process |
+| `Call` | `Good` and the end theorems carry the log; `function_exits` |
+
+- The spec's calls have x86-64's numbers, which the trap's words turn into AArch64's.  The table is compared word for word by `imgcheck`;
+  that it is the right table is not proved (`docs/divergence.md` 8).
+- `exit`, `exit_group`, `rt_sigreturn`, `clone` and `clone3` do not come back like other calls: `Runs` goes on only after the others (`nrOkA`),
+  and it ends at `exit_group`.
+- V1-V3 are lost, as the arguments go in their registers.  `--flow` finds no read of them after a trap.
+- There is no template file.  `imgcheck` compares every place, and the 150 distinct words decode as objdump says.
+- The proof image is built from modus 10d157ca and the two fixes (branch `a64-proof-image`).
+
+## 14. Next
+
+1. The rest without a theorem: 76 traps (`clone` 0x540, the profiler's and the signal set-up's among them); and 975 block, floating
+   point and other rare operations.  `clone` changed on modus main, so it waits until the pins move there.
 2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
 3. The shared-store guard's routine, for more than one thread.
 

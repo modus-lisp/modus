@@ -94,33 +94,44 @@ handler armed before the program's own, and a longjmp made by the signal handler
 **The copy of an `&rest` function's arguments is proved** (trap 0x530; `Proofs/Copy.lean`, a case of `function_returns`), same axioms.
 Its loop puts the arguments past the fourth, which the caller pushed, in the slots from 4 on, up to 121 arguments in all.
 
+**The system call traps are proved** (0x502 three arguments, 0x50B six, 0x300 one byte to fd 1, 0x500 exit; `Kernel.lean`, `Sys.lean`,
+`Proofs/Kernel.lean`, `Proofs/Sys.lean`), same axioms.  The kernel is mvmproof's: a list of answers settled in advance, any list.
+`function_runs`, `function_returns` and `function_throws` now also say that the machine asked the kernel exactly what the program
+asked, in the same order, with the program's memory at each call.  `function_exits` is the third way a run ends: the machine is at an
+`svc` with `exit_group` in x8 and the program's code in x0.  Assumed of the kernel: it comes back to the next instruction with every
+register but x0 as it was, and it writes only the program's own bytes.  Not covered: `clone` (trap 0x540), and a `rt_sigreturn` made by hand.
+
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
 the proved emitters and compares them with the words of the finished file.  `Img.placedB_sound` (`Check.lean`, same axioms)
-says that the answer `PLACED` means `Placed`.  On modus 80c5cfd5 it is `PLACED` for all 9,403 functions, 7,923,840 words, in
+says that the answer `PLACED` means `Placed`.  On modus 10d157ca with the two system call fixes below it is `PLACED` for all 9,448 functions, 7,784,769 words, in
 about 16 seconds.  The slot cache, the padding before loop heads and the merged bounds checks are
-modelled and proved.  Each of 63 single-bit changes to the words was caught: one per kind of instruction, eight in a cold call's site and stub, twelve in the
-handler traps and their routines, and six in the argument copy.
+modelled and proved.  Each of 79 single-bit changes to the words was caught: one per kind of instruction, eight in a cold call's site and stub, twelve in the
+handler traps and their routines, six in the argument copy, and sixteen in
+the system call traps.
 
 What that does not say:
 
-- Of 3,918,310 instructions, 3,916,777 (99.96%) have a theorem, and 9,074 of the 9,403 functions have nothing else.
-  The other 1,533 are 542 traps (most of them system calls), and 991 block
+- Of 3,778,646 instructions, 3,777,595 (99.97%) have a theorem, and 9,260 of the 9,448 functions have nothing else.
+  The other 1,051 are 76 traps, and 975 block
   operations, floating point and other rare opcodes.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.
-  `imgcheck` compares each `fn-addr`'s word with its function's entry (9,934 right, 0 wrong); 16 name no function
+  `imgcheck` compares each `fn-addr`'s word with its function's entry (9,952 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
-- The numbers are for one build.  The CLI from a newer main with the fix below was `PLACED` too, before slice 7's second part, the cold calls, the handler traps and the argument copy.
+- The numbers are for one build, and its source is not modus main: main lacks the two fixes, and has newer work in the AArch64
+  translator (more vregs kept in frame slots, a change to `clone`) that has no proofs yet.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a
 proof.  See `docs/divergence.md` for what it found.
 
-The work found five translator bugs (`docs/divergence.md`).  All are fixed on modus main: shifts by 64 or more
+The work found seven bugs (`docs/divergence.md`).  Five are fixed on modus main: shifts by 64 or more
 (84b71a4a), `array-len` without a tag check (6091a3af), `alloc-cons` without the tag (nothing emits it;
 32c4b5f3), and frames of 121 to 128 slots, whose last slots lay on the spill words and the saved registers
 (a14c5b98; 80c5cfd5 is the same change before its rebase).  The fifth is `#'name` of an undefined
-name, which was 0 instead of NIL (10d157ca).  The proofs are about the fixed templates.  See
+name, which was 0 instead of NIL (10d157ca).  The last two are fixed on the modus branch `a64-syscall-fixes`, not on main yet: every
+thread's `write-char-serial` byte went through one shared address (44dcc810), and `fsync`, `fdatasync`, `ftruncate` and
+`block-open` made other system calls than they meant on the ports that are not x64 (07bb55ce).  The proofs are about the fixed templates.  See
 `docs/plan.md`.

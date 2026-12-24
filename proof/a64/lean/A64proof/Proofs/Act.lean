@@ -40,6 +40,8 @@ structure Env where
   fs : UInt64
   /-- what the config words hold -/
   g : Nat → UInt8
+  /-- the kernel's answers to the system calls, in order -/
+  kern : Nat → Ans
 
 /-- What no template writes, but the handler traps. -/
 def Env.Fix (c : Env) (x : UInt64) : Prop := Cfg x ∨ Hw c.fs x

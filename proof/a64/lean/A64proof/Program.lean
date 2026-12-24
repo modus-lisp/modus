@@ -1,6 +1,7 @@
 import A64proof.Proofs.Cache
 import A64proof.Ext
 import A64proof.Handler
+import A64proof.Sys
 
 /-!
 # Programs: functions, branches, calls
@@ -21,6 +22,7 @@ meaning when
 * it reads the closure environment where nothing set it (a call forgets it);
 * a `setjmp` finds 170 handlers armed, or a `longjmp` none of the program's;
 * an `&rest` function has fewer slots than arguments to copy, or an argument count of 2^31 or more;
+* a system call is one that does not come back as `Kernel.lean` says (`nrOkA`), or the kernel writes a byte that is not the program's;
 * the stack runs out: `z` is the free bytes below SP when `f` was entered, and every instruction
   wants its frame, the pushed words and one pushed word more inside them.
 
@@ -32,6 +34,9 @@ unknown.  When the callee ends by a longjmp, so does the caller.
 
 **A handler.**  `setjmp` arms one and goes on with NIL in VR (`arm`).  When the run from there ends by a longjmp to that handler,
 the function goes on after the `setjmp` once more, with T in VR (`land`, `kLand`).
+
+**A system call.**  The kernel's answers are settled beforehand (`E.kern`); the activation's `w` is what the program has asked, the
+last first.  V0 and VR hold the result; V1-V3 are lost.  `exit` and `exit_group` end the run (`End.exit`).
 -/
 
 namespace A64proof
@@ -72,6 +77,12 @@ inductive Ins where
   | clearH
   /-- `trap #x0530`: an `&rest` function's arguments past the fourth, from the caller's pushed words to the slots from 4 on -/
   | copyArgs
+  /-- a system-call trap: `three` is #x0502, `six` #x050B -/
+  | sys (k : SysK)
+  /-- `trap #x0300`: V0's character to standard output -/
+  | serial
+  /-- `trap #x0500`: `exit_group` with V0 -/
+  | exit
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
   deriving Inhabited
@@ -82,6 +93,7 @@ def Ins.spec : Ins → Bool
   | .op o => Covered o
   | .x o => decide o.ok
   | .setCenv r | .getCenv r => decide (okReg r)
+  | .sys k => sysOk k
   | _ => true
 
 structure Fn where
@@ -93,9 +105,9 @@ structure Prog where
   /-- the function a tagged address means -/
   ptr : UInt64 → Option Nat
 
-/-- The caller's activation after the call, `s1` being the callee's last state. -/
-def backA (B : Act) (s1 : S) : Act :=
-  { B with s := ⟨fun v => if 4 ≤ v ∧ v ≤ 15 then B.s.reg v else s1.reg v, none, none, s1.mem⟩, cenv := none }
+/-- The caller's activation after the call, `s1` being the callee's last state, `w` what had been asked of the kernel by then. -/
+def backA (B : Act) (s1 : S) (w : List Ev) : Act :=
+  { B with s := ⟨fun v => if 4 ≤ v ∧ v ≤ 15 then B.s.reg v else s1.reg v, none, none, s1.mem⟩, cenv := none, w := w }
 
 /-- The vregs unknown after a call, and those unknown in the callee. -/
 def kBack (K K1 : Nat → Bool) : Nat → Bool := fun v => if 4 ≤ v ∧ v ≤ 15 then K v else if 16 ≤ v then K1 v else true
@@ -125,10 +137,22 @@ inductive Line (E : Env) (D : Nat) : List SIns → Act → (Nat → Bool) → Ac
 /-- How a run ends.  `ret r Kr`: at its `:ret`, in the state `r`, the vregs in `Kr` unknown.  `thr d s Kt B KB`: by a
 longjmp to the handler at depth `d` (the one armed last), `s` the state then (its memory; VA, VL and VN, `Kt` saying
 which are unknown), and `B` the activation of the handler's owner as that left it last (at the longjmp, or at the call the
-longjmp came out of), `KB` its unknown vregs. -/
+longjmp came out of), `KB` its unknown vregs.  `exit c s w`: the process ends with the code `c`.  `w` is always what the kernel had been asked. -/
 inductive End where
-  | ret (r : S) (Kr : Nat → Bool)
-  | thr (d : Nat) (s : S) (Kt : Nat → Bool) (B : Act) (KB : Nat → Bool)
+  | ret (r : S) (Kr : Nat → Bool) (w : List Ev)
+  | thr (d : Nat) (s : S) (Kt : Nat → Bool) (B : Act) (KB : Nat → Bool) (w : List Ev)
+  | exit (c : UInt64) (s : S) (w : List Ev)
+
+def End.w : End → List Ev
+  | .ret _ _ w | .thr _ _ _ _ _ w | .exit _ _ w => w
+
+/-- After a system call answered `a`: V0 and VR the result, the kernel's bytes written. -/
+def sysdA (B : Act) (k : SysK) (a : Ans) : Act :=
+  { B with s := ⟨fun v => if v = 0 ∨ v = 16 then a.ret + a.ret else B.s.reg v, none, none, a.put B.s.mem⟩, w := .call (k.call B.s.reg) B.s.mem :: B.w }
+
+/-- The vregs unknown after a system call, and after a character out. -/
+def kSys (K : Nat → Bool) : Nat → Bool := fun v => if v = 0 ∨ v = 16 then false else if v ≤ 3 then true else K v
+def kOut (K : Nat → Bool) : Nat → Bool := fun v => K v || v == 0 || v == 1 || v == 2 || v == 16
 
 /-- After `setjmp`, on the way in: VR is NIL, one handler more, and V9-V13 are parked in the frame: in the words
 `slot (256 + v)`, which no instruction can name (a frame has at most 256 slots). -/
@@ -143,10 +167,10 @@ def tW : UInt64 := 0xDEAD1009
 T; V9-V13 are what the owner parked last (a setjmp inside the body parks over this one's); V14, V15 and the slots are as
 the owner left them; the operand stack is its words up to the setjmp's depth; VA, VL, VN and the memory are the
 thrower's (`s`); the rest is lost. -/
-def land (B : Act) (s : S) (B' : Act) : Act :=
+def land (B : Act) (s : S) (B' : Act) (w : List Ev) : Act :=
   { B with s := ⟨fun v => if v = 16 then tW else if 9 ≤ v ∧ v ≤ 13 then (B'.slot (256 + v)).getD 0 else if v = 14 ∨ v = 15 then B'.s.reg v else s.reg v,
                  none, none, s.mem⟩,
-           stack := B'.stack.drop (B'.stack.length - B.stack.length), slot := B'.slot, cenv := none }
+           stack := B'.stack.drop (B'.stack.length - B.stack.length), slot := B'.slot, cenv := none, w := w }
 
 def kLand (Kt : Nat → Bool) (B' : Act) (KB : Nat → Bool) : Nat → Bool := fun v =>
   if v = 16 then false else if 9 ≤ v ∧ v ≤ 13 then (B'.slot (256 + v)).isNone else if v = 14 ∨ v = 15 then KB v else if 17 ≤ v then Kt v else true
@@ -176,13 +200,13 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | fr {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.fr o) →
       o.ok → (∀ v ∈ usesF o, K v = false) → stepF F.n K B o = some B' →
       Runs E P f (pc + 1) z B' (kF K B o) R → Runs E P f pc z B K R
-  | call {f pc z B K R F g s1 K1} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
-      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.ret s1 K1) →
-      Runs E P f (pc + 1) z (backA B s1) (kBack K K1) R → Runs E P f pc z B K R
-  | callInd {f pc z B K R F q g s1 K1} : P.fn f = some F → Fits F.n B.stack.length z →
+  | call {f pc z B K R F g s1 K1 w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.ret s1 K1 w) →
+      Runs E P f (pc + 1) z (backA B s1 w) (kBack K K1) R → Runs E P f pc z B K R
+  | callInd {f pc z B K R F q g s1 K1 w} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (B.s.reg q) = some g →
-      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.ret s1 K1) →
-      Runs E P f (pc + 1) z (backA B s1) (kBack K K1) R → Runs E P f pc z B K R
+      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.ret s1 K1 w) →
+      Runs E P f (pc + 1) z (backA B s1 w) (kBack K K1) R → Runs E P f pc z B K R
   | x {f pc z B K R F o} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.x o) →
       o.ok → (∀ v ∈ o.uses, K v = false) → (∀ i : Nat, i < (o.span E.fs B.s).2 → E.O ((o.span E.fs B.s).1 + i.toUInt64)) → o.pre B.s →
       Runs E P f (pc + 1) z { B with s := stepX E.fs B.s o } (kX o K) R → Runs E P f pc z B K R
@@ -194,37 +218,37 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Runs E P f (pc + 1) z { B with s := B.s.set d w } (kill K d) R → Runs E P f pc z B K R
   /-- its instructions one by one.  They start with no pushed word of their own and leave none, and the callee
   finds one unknown word between theirs and the ones that were there: where the stub keeps the way back -/
-  | cold {f pc z B K R F pre g post t D B1 K1 s1 K2 B2 K3} : P.fn f = some F → Fits F.n B.stack.length z →
+  | cold {f pc z B K R F pre g post t D B1 K1 s1 K2 B2 K3 w} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z →
       Line E D pre { B with stack := [] } K B1 K1 →
-      Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.enter (B1.stack ++ none :: B.stack)) (kIn K1) (.ret s1 K2) →
-      Line E D post (backA B1 s1) (kBack K1 K2) B2 K3 → B2.stack = [] →
+      Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.enter (B1.stack ++ none :: B.stack)) (kIn K1) (.ret s1 K2 w) →
+      Line E D post (backA B1 s1 w) (kBack K1 K2) B2 K3 → B2.stack = [] →
       Runs E P f t z { B2 with stack := B.stack } K3 R → Runs E P f pc z B K R
   /-- it leaves no handler of its own armed -/
   | ret {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .ret → B.hd = B.hd0 →
-      Runs E P f pc z B K (.ret B.s K)
+      Runs E P f pc z B K (.ret B.s K B.w)
   /-- a longjmp out of the callee to a handler of the caller's or further out: the caller leaves as it was at the call -/
-  | callT {f pc z B K F g d s Kt B' KB} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
-      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.thr d s Kt B' KB) →
-      Runs E P f pc z B K (.thr d s Kt B K)
-  | callIndT {f pc z B K F q g d s Kt B' KB} : P.fn f = some F → Fits F.n B.stack.length z →
+  | callT {f pc z B K F g d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.thr d s Kt B' KB w) →
+      Runs E P f pc z B K (.thr d s Kt B K w)
+  | callIndT {f pc z B K F q g d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (B.s.reg q) = some g →
-      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.thr d s Kt B' KB) →
-      Runs E P f pc z B K (.thr d s Kt B K)
-  | coldT {f pc z B K F pre g post t D B1 K1 d s Kt B' KB} : P.fn f = some F → Fits F.n B.stack.length z →
+      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.thr d s Kt B' KB w) →
+      Runs E P f pc z B K (.thr d s Kt B K w)
+  | coldT {f pc z B K F pre g post t D B1 K1 d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z →
       F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z →
       Line E D pre { B with stack := [] } K B1 K1 →
-      Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.enter (B1.stack ++ none :: B.stack)) (kIn K1) (.thr d s Kt B' KB) →
-      Runs E P f pc z B K (.thr d s Kt { B1 with stack := B1.stack ++ none :: B.stack } K1)
+      Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.enter (B1.stack ++ none :: B.stack)) (kIn K1) (.thr d s Kt B' KB w) →
+      Runs E P f pc z B K (.thr d s Kt { B1 with stack := B1.stack ++ none :: B.stack } K1 w)
   /-- the way in: the body's run does not end in a longjmp to this handler -/
   | setjmp {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .setjmp →
       K 19 = false → B.hd < 170 → Runs E P f (pc + 1) z (arm K B) (kill K 16) R →
-      (∀ s Kt B' KB, R ≠ .thr (B.hd + 1) s Kt B' KB) → Runs E P f pc z B K R
+      (∀ s Kt B' KB w, R ≠ .thr (B.hd + 1) s Kt B' KB w) → Runs E P f pc z B K R
   /-- the body's run ends in a longjmp to this handler: on from where it lands -/
-  | caught {f pc z B K R F s Kt B' KB} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .setjmp →
-      K 19 = false → B.hd < 170 → Runs E P f (pc + 1) z (arm K B) (kill K 16) (.thr (B.hd + 1) s Kt B' KB) →
+  | caught {f pc z B K R F s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .setjmp →
+      K 19 = false → B.hd < 170 → Runs E P f (pc + 1) z (arm K B) (kill K 16) (.thr (B.hd + 1) s Kt B' KB w) →
       B.stack.length ≤ B'.stack.length →
-      Runs E P f (pc + 1) z (land B s B') (kLand Kt B' KB) R → Runs E P f pc z B K R
+      Runs E P f (pc + 1) z (land B s B' w) (kLand Kt B' KB) R → Runs E P f pc z B K R
   /-- a handler of this activation's own -/
   | clearH {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .clearH →
       B.hd0 < B.hd → Runs E P f (pc + 1) z { B with s := B.s.clobber, hd := B.hd - 1 } K R → Runs E P f pc z B K R
@@ -235,7 +259,33 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Runs E P f (pc + 1) z { B with s := B.s.clobber, slot := enterSlots B.up B.slot (copyN (readZ B.s.mem (E.fs + nargsA) 4)) } K R →
       Runs E P f pc z B K R
   | longjmp {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .longjmp →
-      0 < B.hd → Runs E P f pc z B K (.thr B.hd B.s K B K)
+      0 < B.hd → Runs E P f pc z B K (.thr B.hd B.s K B K B.w)
+  /-- a call that comes back (`nrOkA`), the kernel writing the program's bytes only.  It wants 32 bytes of stack -/
+  | sys {f pc z B K R F k} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.sys k) → sysOk k = true →
+      Fits F.n (B.stack.length + 1) z → (∀ v, v < k.nargs → K v = false) → nrOkA (remap (k.call B.s.reg).nr) = true →
+      (∀ x, (E.kern B.w.length).wr x ≠ none → ∃ a, E.O a ∧ a.toNat = x) →
+      Runs E P f (pc + 1) z (sysdA B k (E.kern B.w.length)) (kSys K) R → Runs E P f pc z B K R
+  /-- `exit_group` through a system-call trap -/
+  | sysX {f pc z B K F k} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.sys k) → sysOk k = true →
+      Fits F.n (B.stack.length + 1) z → (∀ v, v < k.nargs → K v = false) → remap (k.call B.s.reg).nr = 94 →
+      Runs E P f pc z B K (.exit (k.call B.s.reg).a1 B.s B.w)
+  /-- a character out.  A `write` writes no memory -/
+  | serial {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .serial →
+      Fits F.n (B.stack.length + 1) z → K 0 = false → (∀ x, (E.kern B.w.length).wr x = none) →
+      Runs E P f (pc + 1) z { B with s := B.s.clobber, w := .out (sarW (B.s.reg 0) 1).toUInt8 :: B.w } (kOut K) R → Runs E P f pc z B K R
+  | exit {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .exit →
+      Fits F.n (B.stack.length + 1) z → K 0 = false → Runs E P f pc z B K (.exit (sarW (B.s.reg 0) 1) B.s B.w)
+  /-- the process ends in the callee -/
+  | callX {f pc z B K F g c s w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.call g) →
+      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.exit c s w) → Runs E P f pc z B K (.exit c s w)
+  | callIndX {f pc z B K F q g c s w} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some (.callInd q) → okReg q → K q = false → P.ptr (B.s.reg q) = some g →
+      Runs E P g 0 (down F.n B.stack.length z) (B.enter B.stack) (kIn K) (.exit c s w) → Runs E P f pc z B K (.exit c s w)
+  | coldX {f pc z B K F pre g post t D B1 K1 c s w} : P.fn f = some F → Fits F.n B.stack.length z →
+      F.body[pc]? = some (.cold pre g post t) → Fits F.n (D + (1 + B.stack.length)) z →
+      Line E D pre { B with stack := [] } K B1 K1 →
+      Runs E P g 0 (down F.n (B1.stack.length + (1 + B.stack.length)) z) (B1.enter (B1.stack ++ none :: B.stack)) (kIn K1) (.exit c s w) →
+      Runs E P f pc z B K (.exit c s w)
 
 theorem Runs.fits {E : Env} {P : Prog} {f pc z : Nat} {B : Act} {K : Nat → Bool} {R : End}
     (h : Runs E P f pc z B K R) : ∃ F, P.fn f = some F ∧ Fits F.n B.stack.length z := by
@@ -301,6 +351,9 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .longjmp => ∃ k : Int, CallTo code base (i + 12) k hPopT ∧ HasAt code i (longjmpT k) j
   | .clearH => ∃ k : Int, CallTo code base (i + 5) k hPopT ∧ HasAt code i (clearT k) j
   | .copyArgs => HasAt code i copyT j
+  | .sys k => HasAt code i (sysT k) j
+  | .serial => HasAt code i serialT j
+  | .exit => HasAt code i exitT j
   | .other _ => True
 
 /-- The call pad of a function in a built image: three `mov x17,x17`, and a fourth or a `movz x17` that

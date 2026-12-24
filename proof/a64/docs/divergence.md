@@ -11,6 +11,8 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
 | 4 | Words of a new object.  `alloc-cons` zeroes both words and `alloc-string` its elements, where the spec leaves what was there; an object with an odd count of slots keeps an old alignment word at its end, where the spec zeroes it (packed vectors likewise). | `Loose` in `Proofs/AllocOps.lean` | yes, harmless: a program writes the first two before it reads them, and the AArch64 collector walks an object by its header, so never reads the last | left as it is |
 | 5 | A frame of 121 to 128 slots: the frame was one size for every function, and its last slots lay on V14, V15 and the saved registers. | functions with about 124 to 127 locals (`test/frame-slots-128.lisp`) | yes: the CLI gives wrong values, SBCL and the fixed build right ones | fixed on modus main (a14c5b98, 2026-12-23) |
 | 6 | `fn-addr` of a name the build has no function for loaded the fixnum 0.  x64, riscv and arm32 load NIL, so that a `funcall` signals UNDEFINED-FUNCTION and an `if` sees false. | the image check: 16 sites, all in one function of the CLI | yes, the sites are there; no wrong behaviour was looked for | fixed on modus main (10d157ca, 2026-12-23).  A CLI built from it is `PLACED`, and the 16 sites are the proved `mov` from VN |
+| 7 | Trap 0x300 (one byte to fd 1) put its byte at one fixed address for all threads, so two threads that print could write each other's bytes. | reading the trap for its proof | yes: `test/serial-char-threads.sh` fails on the old build | fixed on the modus branch `a64-syscall-fixes` (44dcc810), not on main yet |
+| 8 | The numbers of system calls.  The source writes x86-64's and the trap turns them into AArch64's; 75 and 77 (`fdatasync`, `ftruncate`) were wrong or missing in the table, so `ftruncate` made another call. The other ports that are not x64 had wrong numbers too. | comparing the table with Linux's | yes: `test/hosted-storage.lisp` fails on the old builds | fixed on the same branch (07bb55ce), not on main yet |
 
 ## Not divergences, but obligations
 
@@ -32,6 +34,8 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
   - 4 about the depth of the stack in one function that pushes a run-time number of arguments.
 - **After an allocation the program goes on with the template's memory** (`outS`), which differs from the
   spec's at the `Loose` bytes of row 4.
+- **A system call loses V1-V3**, as the trap puts the arguments in their registers; so does trap 0x300 with V0-V2.  The spec's x64 rules lose
+  other vregs.  `--flow` finds no read of a lost one in the CLI.
 - **`div` and `mod` want fixnum words.**  The templates divide the tagged words (SDIV), where the spec (and x64) untags
   first and so drops the low bit of a word that is not a fixnum.  For two fixnums the results are the same (`sdiv_fix`,
   `msub_fix`).  Whether the compiler ever gives them other words was not checked.  By zero SDIV gives 0; the spec has no result.

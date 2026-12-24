@@ -51,6 +51,8 @@ import A64proof.Proofs.Slice2
 import A64proof.Proofs.Stores
 import A64proof.Proofs.Card
 import A64proof.Proofs.Barrier
+import A64proof.Thunk
+import A64proof.Proofs.Thunk
 import A64proof.Proofs.BarrierOps
 import A64proof.Proofs.Marked
 import A64proof.Proofs.Bits
@@ -75,3 +77,4 @@ import A64proof.Proofs.Instance5
 import A64proof.Proofs.Instance6
 import A64proof.Proofs.Instance7
 import A64proof.Proofs.Instance8
+import A64proof.Proofs.Instance9

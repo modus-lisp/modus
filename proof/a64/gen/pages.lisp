@@ -9,6 +9,10 @@
 ;;;;   k KEY CELL WORD           the module's name for a function outside it: the linkage cell of that function and the word #'NAME is, as the image's own
 ;;;;                             tables have them (0: none yet), not as the page's words have them
 ;;;; and, for each page not kept, a line "x".
+;;;; (CL-USER::PG-END), called last, writes the thunks as they are then, each as a page of 24 words with one more line, and closes the file:
+;;;;   q TARGET IDX ...          #'NAME's: where it goes when its cache is empty, and the places of NAME in the bridge's vector
+;;;;   r PAD IDX ...             a kernel &rest function's: that function's call pad (in the FILE its fourth word says which %KREST-N), the same places
+;;;; before them  e E0 E1 E2 E3  the entries of %KREST-0 to -3, and after them  l WORD  what each linkage cell holds.
 (defvar cl-user::*pg-out* (open cl-user::*pg-file* :direction :output :if-exists :supersede :if-does-not-exist :create))
 (defvar cl-user::*pg-on* nil)
 (defvar cl-user::*pg-insns* nil)
@@ -116,3 +120,25 @@
   (let ((r (unwind-protect (old bc entry ft rt) (setq cl-user::*pg-on* nil))))
     (if r (cl-user::pg-write cl-user::*pg-out* (first r) bc rt) (format cl-user::*pg-out* "x~%"))
     r))
+
+(defun cl-user::pg-u32 (a) (logior (modus.mvm::mem-ref a :u16) (ash (modus.mvm::mem-ref (+ a 2) :u16) 16)))
+
+(defun cl-user::pg-thunk (o addr kind from name)
+  (format o "p ~D 24~%w" addr)
+  (dotimes (k 24) (format o " ~X" (cl-user::pg-u32 (+ addr (* 4 k)))))
+  (format o "~%~A ~D" kind from)
+  (dotimes (k modus.mvm::*jit-bridge-count*)
+    (when (equal (aref modus.mvm::*jit-bridge-names* k) name) (format o " ~D" k)))
+  (terpri o))
+
+(defun cl-user::pg-end ()
+  (let ((o cl-user::*pg-out*))
+    (format o "e~{ ~D~}~%" (loop for n from 0 to 3 collect (modus.mvm::%krest-entry n)))
+    (dolist (e modus.mvm::*jit-fnaddr-thunks*) (cl-user::pg-thunk o (cdr e) "q" (modus.mvm::%jit-bridge-any-entry) (car e)))
+    (when modus.mvm::*kernel-rest-thunks*
+      (maphash (lambda (name addr) (cl-user::pg-thunk o addr "r" (gethash name modus.mvm::*kernel-redirects*) name)) modus.mvm::*kernel-rest-thunks*))
+    (when modus.mvm::*jit-lcell-table*
+      (maphash (lambda (name cell) (declare (ignore name))
+                 (format o "l ~D~%" (logior (cl-user::pg-u32 cell) (ash (cl-user::pg-u32 (+ cell 4)) 32))))
+               modus.mvm::*jit-lcell-table*))
+    (close o)))

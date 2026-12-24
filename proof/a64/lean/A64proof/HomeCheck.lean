@@ -155,11 +155,12 @@ structure HImg where
   fns : Array HomeF
   gen : Gen → Option Nat := fun _ => none
   stw : Bool := false
+  thks : Array (Nat × Thk) := #[]
 
 namespace HImg
 
 /-- What is in memory. -/
-def img (I : HImg) : Img := { code := I.code, base := I.base, fns := I.fns.map HomeF.fn, gen := I.gen, stw := I.stw }
+def img (I : HImg) : Img := { code := I.code, base := I.base, fns := I.fns.map HomeF.fn, gen := I.gen, stw := I.stw, thks := I.thks }
 /-- The bytecode. -/
 def prog (I : HImg) : Prog := { I.img.prog with fn := fun f => I.fns[f]?.map fun h => ⟨h.f.n, h.f.body.toList⟩ }
 def hs (I : HImg) (f : Nat) : List (Nat × Nat) := (I.fns[f]?.map (·.hs)).getD []
@@ -205,7 +206,7 @@ theorem homesB_sound {I : HImg} (h : I.homesB = true) : HomesOk I.hs I.src I.pro
       simp only [Bool.and_eq_true] at this
       obtain ⟨⟨⟨a, b⟩, c⟩, d⟩ := this
       exact ⟨a, fun e he => by simpa using List.all_eq_true.mp b e he, c, d⟩
-  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, fun f => ?_, fun f i j x a b => ?_, fun f F e => ?_, fun f => ?_, fun f F pc i e hne hi => ?_, fun f F pc i t e hne hi ht => ?_, fun f F pc o e hne hi hg => ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun f => ?_, fun f i j x a b => ?_, fun f F e => ?_, fun f => ?_, fun f F pc i e hne hi => ?_, fun f F pc i t e hne hi ht => ?_, fun f F pc o e hne hi hg => ?_⟩
   · cases e : I.fns[f]? with
     | none => rw [(none' e).1]; exact fun _ h => nomatch h
     | some H => rw [ehs e]; exact (parts e).2.1

@@ -12,6 +12,7 @@ import A64proof.Proofs.Safe
 import A64proof.Proofs.Page
 import A64proof.Proofs.Signal
 import A64proof.Proofs.Slow
+import A64proof.Proofs.Thunk
 
 /-!
 # A function returns, or its longjmp lands
@@ -49,18 +50,18 @@ theorem saved_reg {v p : Nat} (hp : phys v = some p) (h : 4 ≤ v ∧ v ≤ 15) 
     | exact ⟨96, by decide, by decide⟩
 
 /-- `m1` is the caller's machine at the callee's entry; `m2` the one the callee returned. -/
-theorem ARep.back {w : List Ev} (h : ARep c K B m) (hr : ∀ r, r ≠ 30 → r ≠ 16 → r ≠ 17 → m1.reg r = m.reg r) (hsp : m1.sp = m.sp) (hm : m1.mem = m.mem)
+theorem ARep.back {w : List Ev} (h : ARep c K B m) (hr : ∀ r, r ≠ 30 → r ≠ 16 → r ≠ 17 → r ≠ 9 → m1.reg r = m.reg r) (hsp : m1.sp = m.sp) (hm : m1.mem = m.mem)
     {s1 : S} (R : Ret c.toEnv m1 s1 K1 m2) : ARep { c with w := m2.mem } (kBack K K1) (backA B s1 w) m2 := by
   have f1 := h.fp; have f2 := h.top; have f3 := h.geo; have f4 := h.env.hi; have f5 := Loc.lo; have f6 := h.low
-  have r29 : m2.reg 29 = m.reg 29 := (R.saved (0, 29) (by decide)).trans (hr 29 (by decide) (by decide) (by decide))
+  have r29 : m2.reg 29 = m.reg 29 := (R.saved (0, 29) (by decide)).trans (hr 29 (by decide) (by decide) (by decide) (by decide))
   have rsp : m2.sp = m.sp := R.sp.trans hsp
   have up : ∀ x : Nat, m.sp.toNat ≤ x → x < c.hi → m2.mem x = m.mem x := fun x h1 h2 => by
     rw [← hm]; exact R.up x (by show m1.sp.toNat ≤ x; rw [hsp]; exact h1) h2
   have rd : ∀ a : UInt64, m.sp.toNat ≤ a.toNat → a.toNat + 8 ≤ c.hi → read64 m2.mem a = read64 m.mem a := fun a h1 h2 =>
     rd_congr (by omega) fun x x1 x2 => up x (by omega) (by omega)
-  refine ⟨h.env, fun v hv hk => ?_, flagsOk_none _ rfl rfl, R.r18, R.r28.trans ((hr 28 (by decide) (by decide) (by decide)).trans h.r28), by rw [r29]; exact f1,
+  refine ⟨h.env, fun v hv hk => ?_, flagsOk_none _ rfl rfl, R.r18, R.r28.trans ((hr 28 (by decide) (by decide) (by decide) (by decide)).trans h.r28), by rw [r29]; exact f1,
     by rw [r29, rsp]; exact f3, by rw [rsp]; exact f6, f2, R.heap, R.cfg, fun j w hj a e => ?_, fun i w hi hw a e => ?_,
-    fun p hp a e => ?_, fun x x1 x2 => ?_, h.args, fun w hw => (R.saved (56, 27) (by decide)).trans ((hr 27 (by decide) (by decide) (by decide)).trans (h.cenv w hw)), fun _ _ => rfl, fun v w v1 v2 hw a e => ?_⟩
+    fun p hp a e => ?_, fun x x1 x2 => ?_, h.args, fun w hw => (R.saved (56, 27) (by decide)).trans ((hr 27 (by decide) (by decide) (by decide) (by decide)).trans (h.cenv w hw)), fun _ _ => rfl, fun v w v1 v2 hw a e => ?_⟩
   · show vget m2 v = if 4 ≤ v ∧ v ≤ 15 then B.s.reg v else s1.reg v
     unfold kBack at hk
     by_cases h4 : 4 ≤ v ∧ v ≤ 15
@@ -70,7 +71,7 @@ theorem ARep.back {w : List Ev} (h : ARep c K B m) (hr : ∀ r, r ≠ 30 → r �
       cases hp : phys v with
       | some p =>
         obtain ⟨o, ho, h30⟩ := saved_reg hp h4
-        exact (R.saved _ ho).trans (hr p h30 (phys_ok hp).2.1 (phys_ok hp).2.2.1)
+        exact (R.saved _ ho).trans (hr p h30 (phys_ok hp).2.1 (phys_ok hp).2.2.1 (by have := phys_cases hp; omega))
       | none =>
         have hv' := phys_none hv hp
         have := vslot_nat h.big hv'
@@ -462,7 +463,7 @@ theorem enter_ok (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (h
 
 /-- The machine after a call's branch-and-link, `m` being the one before. -/
 structure Linked1 (m m1 : A) : Prop where
-  regs : ∀ r, r ≠ 30 → r ≠ 16 → r ≠ 17 → m1.reg r = m.reg r
+  regs : ∀ r, r ≠ 30 → r ≠ 16 → r ≠ 17 → r ≠ 9 → m1.reg r = m.reg r
   sp : m1.sp = m.sp
   mem : m1.mem = m.mem
   tq : m1.tp = m.tp ∧ m1.q = m.q
@@ -485,16 +486,16 @@ theorem call_go (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG
   have hE : @Entry (Loc.of G.n (hP.size g G hG)) c.toEnv (kIn K) (inS B.s) up B.cenv m1 := by
     letI := Loc.of G.n (hP.size g G hG)
     refine ⟨env, fun v p hq hk => ?_, ⟨by simp [kIn], by simp [kIn]⟩, ?_, ?_, ?_, ?_, ?_, ?_, fun w hw =>
-      (hr 27 (by decide) (by decide) (by decide)).trans (@ARep.cenv (Loc.of n hn) _ _ _ _ hA w hw)⟩
+      (hr 27 (by decide) (by decide) (by decide) (by decide)).trans (@ARep.cenv (Loc.of n hn) _ _ _ _ hA w hw)⟩
     · simp only [kIn, Bool.or_eq_false_iff] at hk
       have hn9 : ¬ (9 ≤ v ∧ v ≤ 15) := fun h => by simp [h.1, h.2] at hk
       show _ = inReg B.s.reg v
       rw [inReg, if_neg hn9]
       have hv : okReg v := by unfold okReg; have := phys_cases hq; omega
       have := @ARep.regs (Loc.of n hn) _ _ _ _ hA v hv hk.1
-      rw [hr p (by have := (phys_ok hq).1; omega) (phys_ok hq).2.1 (phys_ok hq).2.2.1, ← this]
+      rw [hr p (by have := (phys_ok hq).1; omega) (phys_ok hq).2.1 (phys_ok hq).2.2.1 (by have := phys_cases hq; omega), ← this]
       unfold vget; rw [hq]
-    · rw [hr 18 (by decide) (by decide) (by decide)]; exact @ARep.r18 (Loc.of n hn) _ _ _ _ hA
+    · rw [hr 18 (by decide) (by decide) (by decide) (by decide)]; exact @ARep.r18 (Loc.of n hn) _ _ _ _ hA
     · show c.lo + 112 + localsOf G.n ≤ _; rw [hz]; unfold Fits at hfG; omega
     · rw [hsp, hu.1]; omega
     · rw [hm]; exact @ARep.heap (Loc.of n hn) _ _ _ _ hA
@@ -548,7 +549,7 @@ theorem call_thr (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (h
     letI := Loc.of n hn
     exact ⟨hA.env, hA.regs, hA.flags, hA.r18, hA.r28, hA.fp, by show _ + 16 * up.length = _; rw [hu.1]; exact hA.geo, hA.low, hA.top, hA.heap, hA.cfg,
       fun j w hj => hA.stk j w (hu.2 j w hj), hA.slots, hA.save, hA.up, hA.args, hA.cenv, hA.win, hA.park⟩
-  have e28 : m1.reg 28 = c.e.reg 28 := (hl.regs 28 (by decide) (by decide) (by decide)).trans (@ARep.r28 (Loc.of n hn) _ _ _ _ hA)
+  have e28 : m1.reg 28 = c.e.reg 28 := (hl.regs 28 (by decide) (by decide) (by decide) (by decide)).trans (@ARep.r28 (Loc.of n hn) _ _ _ _ hA)
   have tsp : mt.sp.toNat ≤ m1.sp.toNat := by
     have t1 := @ARep.fp (Loc.of G.n (hP.size g G hG)) _ _ _ _ T
     have t2 := @ARep.geo (Loc.of G.n (hP.size g G hG)) _ _ _ _ T
@@ -577,7 +578,7 @@ theorem call_awy (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (h
     letI := Loc.of n hn
     exact ⟨hA.env, hA.regs, hA.flags, hA.r18, hA.r28, hA.fp, by show _ + 16 * up.length = _; rw [hu.1]; exact hA.geo, hA.low, hA.top, hA.heap, hA.cfg,
       fun j w hj => hA.stk j w (hu.2 j w hj), hA.slots, hA.save, hA.up, hA.args, hA.cenv, hA.win, hA.park⟩
-  have e28 : m1.reg 28 = c.e.reg 28 := (hl.regs 28 (by decide) (by decide) (by decide)).trans (@ARep.r28 (Loc.of n hn) _ _ _ _ hA)
+  have e28 : m1.reg 28 = c.e.reg 28 := (hl.regs 28 (by decide) (by decide) (by decide) (by decide)).trans (@ARep.r28 (Loc.of n hn) _ _ _ _ hA)
   have tsp : mt.sp.toNat ≤ m1.sp.toNat := by
     have t1 := @ARep.fp (Loc.of G.n (hP.size g G hG)) _ _ _ _ T
     have t2 := @ARep.geo (Loc.of G.n (hP.size g G hG)) _ _ _ _ T
@@ -626,15 +627,15 @@ theorem call_in (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG
   letI := Loc.of 0 (by decide)
   obtain ⟨off, o1, o2, ht, rfl, hI⟩ := hI
   rw [List.length_singleton] at hb ⊢
-  refine (reach_1 (j := ent g) (dec_bl o1 o2) hm hI (pc_off hm ht (hP.ent_low hG))).mono fun m1 e1 => ⟨⟨fun r h _ _ => ?_, by rw [e1]; rfl, by rw [e1]; rfl, by rw [e1]; exact ⟨rfl, rfl⟩⟩, ?_⟩
+  refine (reach_1 (j := ent g) (dec_bl o1 o2) hm hI (pc_off hm ht (hP.ent_low hG))).mono fun m1 e1 => ⟨⟨fun r h _ _ _ => ?_, by rw [e1]; rfl, by rw [e1]; rfl, by rw [e1]; exact ⟨rfl, rfl⟩⟩, ?_⟩
   · rw [e1]; show upd m.reg 30 _ r = _; simp [upd, h]
   · rw [e1]; show (upd m.reg 30 (m.pc + 4) 30).toNat = _
     simp only [upd, if_true]; exact pc_next hm hb
 
-theorem Late.spec {s : S} {K : Nat → Bool} {i : Ins} {g : Nat} (h : Late E P s K i g) : i.spec = true := by
+theorem Late.spec {t : UInt64} {s : S} {K : Nat → Bool} {i : Ins} {g : Nat} {N : Nat → UInt8} (h : Late E P t s K i g N) : i.spec = true := by
   cases i <;> first | rfl | exact h.elim
 
-theorem Late.next {s : S} {K : Nat → Bool} {i : Ins} {g : Nat} (h : Late E P s K i g) {C : Cache} : C.next i = [] := by
+theorem Late.next {t : UInt64} {s : S} {K : Nat → Bool} {i : Ins} {g : Nat} {N : Nat → UInt8} (h : Late E P t s K i g N) {C : Cache} : C.next i = [] := by
   cases i <;> first | rfl | exact h.elim
 
 theorem pc_page {pc : UInt64} {off : Int} {a : Nat} (ha : a < 2 ^ 64) (h : ((pc.toNat / 4096 : Nat) : Int) + off = (a / 4096 : Nat)) :
@@ -679,28 +680,101 @@ theorem callC_ok {a : UInt64} {off : Int} {i j : Nat} {m : A} (h1 : -2 ^ 20 ≤ 
     have := pc_next hp2 (by omega)
     simp only [upd, if_true]; rw [this]
 
+/-- With the memory `M`. -/
+def _root_.A64proof.A.withM (m : A) (M : Nat → UInt8) : A := { m with mem := M }
+
+theorem Thru.at (hP : Placed P code base ent obj adr cch) {t w : UInt64} {M N : Nat → UInt8} {g : Nat} (h : Thru E P t M w g N) : ∃ k, w.toNat = base + 4 * k + 3 ∧ w.toNat % 16 = 3 := by
+  cases h with
+  | fn h => exact ⟨obj g, by have := hP.ptr _ _ h; omega⟩
+  | hit h _ _ _ _ | miss h _ _ => obtain ⟨_, _, i, h, h16, _⟩ := hP.thk _ _ h; exact ⟨i, h, by omega⟩
+
+theorem tag3 {x : UInt64} {y : Nat} (h : (x + 3).toNat = y + 3) : x.toNat = y := by
+  rw [toNat_add, show (3 : UInt64).toNat = 3 from rfl] at h; have := x.toNat_lt; omega
+
+theorem thkC_at {pc w : UInt64} (hp : pc.toNat + 3 = w.toNat) : pc + 88 = thkC w := by
+  have h : w = pc + 3 := by
+    apply u64_eq; rw [toNat_add, ← hp, show (3 : UInt64).toNat = 3 by decide, Nat.mod_eq_of_lt (by have := w.toNat_lt; omega)]
+  rw [h, thkC, UInt64.add_assoc]; congr 1
+
+theorem thk_word [Loc] {c : Ctx} {K : Nat → Bool} {B : Act} {m : A} {w : UInt64} (hA : ARep c K B m) (hp : m.pc.toNat + 3 = w.toNat)
+    (hO : ∀ i : Nat, i < 8 → c.O (thkC w + i.toUInt64)) : read64 m.mem (m.pc + 88) = readZ B.s.mem (thkC w) 8 := by
+  rw [thkC_at hp, readZ_8]; exact read64_agree fun i hi => hA.heap _ (hO i hi)
+
+theorem Scr3.live {m m1 : A} (h : Scr3 m m1) {r : Nat} (hr : Live r) : m1.reg r = m.reg r :=
+  h.regs r (by unfold Live at hr; omega) (by unfold Live at hr; omega) (by unfold Live at hr; omega)
+
+theorem Scr3.back [Loc] {c : Ctx} {K : Nat → Bool} {B : Act} {m m1 : A} {M' : Nat → UInt8} (h : Scr3 m m1) (hA : ARep c K B (m1.withM M')) : ARep c K B (m.withM M') :=
+  hA.same (s' := B.s) (fun _ hr => (h.live hr).symm) h.sp.symm rfl (flagsOk_keep (m := m1.withM M') rfl rfl h.fl.symm hA.flags) rfl rfl
+
+/-- Through the thunks, from the first word: the memory is what `Thru` says, and nothing else is changed that a callee may look at. -/
+theorem thru_in [Loc] {c : Ctx} {K : Nat → Bool} (hP : Placed P code base ent obj adr cch) {t w : UInt64} {M N : Nat → UInt8} {g : Nat} (hT : Thru c.toEnv P t M w g N) :
+    ∀ {B : Act} {m : A}, B.s.mem = M → ARep c K B m → m.tp = t → m.pc.toNat + 3 = w.toNat →
+    Reach code base (obj g) m (fun m1 => ARep c K (B.withM N) (m.withM m1.mem) ∧ (∀ r, r ≠ 9 → r ≠ 16 → r ≠ 17 → m1.reg r = m.reg r) ∧ m1.sp = m.sp) := by
+  induction hT with
+  | fn hptr =>
+    intro B m hM hA _ hp
+    subst hM
+    exact ⟨0, m, rfl, by have := (hP.ptr _ _ hptr).1; omega, hA, fun _ _ _ _ => rfl, rfl⟩
+  | @hit w g N T hthk hca hO h0 hT ih =>
+    intro B m hM hA ht hp
+    subst hM
+    obtain ⟨k, hk, _⟩ := hT.at hP
+    obtain ⟨_, _, i, hi, _, hc, hb⟩ := hP.thk _ _ hthk
+    rw [hca, thunkT_true] at hc
+    have hr := thk_word hA hp hO
+    refine (hit_ok (t := k) hc hb (by rw [hr]; exact tag3 hk) (by rw [hr]; exact h0) (by omega)).tq.trans fun m1 hp1 ⟨⟨a, b⟩, ta, _⟩ => ?_
+    have hA1 : ARep c K B m1 := hA.same (s' := B.s) (fun _ hr => a.live hr) a.sp b
+      (flagsOk_keep rfl rfl a.fl hA.flags) rfl rfl
+    refine (ih rfl hA1 (ta.trans ht) (by omega)).mono fun m2 ⟨h1, h2, h3⟩ => ⟨a.back h1, fun r x y z => (h2 r x y z).trans (a.regs r x y z), h3.trans a.sp⟩
+  | @miss w T hthk hca hO =>
+    intro B m hM hA ht hp
+    subst hM
+    obtain ⟨hx, hto, i, hi, _, hc, hb⟩ := hP.thk _ _ hthk
+    have fin : ∀ {m1 : A}, Scr3 m m1 → m1.mem = writeN m.mem (m.tp + idxA) (UInt64.ofNat T.idx) 4 →
+        ARep c K (B.withM (writeN B.s.mem (t + idxA) (UInt64.ofNat T.idx) 4)) (m.withM m1.mem) := fun {m1} a b =>
+      hA.storeK (a := t + idxA) (v := UInt64.ofNat T.idx) (w := 4) hO (fun _ _ => rfl) rfl (by rw [← ht]; exact b) rfl rfl
+    cases hcc : T.cache with
+    | false =>
+      rw [hcc, thunkT_false] at hc
+      exact (miss_ok (by omega) hc (by omega) hto (by omega)).mono fun m1 ⟨a, b⟩ => ⟨fin a b, a.regs, a.sp⟩
+    | true =>
+      rw [hcc, thunkT_true] at hc
+      obtain ⟨hO', h0⟩ := hca hcc
+      refine (empty_ok hc hb (by rw [thk_word hA hp hO', h0]) (by omega)).trans fun m1 hp1 ⟨a, b, ta⟩ => ?_
+      refine (miss_ok (by omega) (pre_at 3 hc rfl rfl) (by omega) hto hp1).mono fun m2 ⟨a', b'⟩ => ?_
+      have a2 : Scr3 m m2 := ⟨fun r x y z => (a'.regs r x y z).trans (a.regs r x y z), a'.sp.trans a.sp, a'.fl.trans a.fl⟩
+      exact ⟨fin a2 (by rw [b', b, ta]), a2.regs, a2.sp⟩
+
 /-- Into a function whose address is found at the call. -/
-theorem late_in [Loc] {c : Ctx} {K : Nat → Bool} {B : Act} (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG : P.fn g = some G) {ad : Nat → Nat} {C : Cache}
-    {i0 : Ins} {i j : Nat} {m : A} (hl : Late c.toEnv P B.s K i0 g) (hA : ARep c K B m) (hI : InsAt code base ent ad C i j i0)
+theorem late_in [Loc] {c : Ctx} {K : Nat → Bool} {B : Act} (hP : Placed P code base ent obj adr cch) {g : Nat} {ad : Nat → Nat} {C : Cache} {t : UInt64} {N : Nat → UInt8}
+    {i0 : Ins} {i j : Nat} {m : A} (hl : Late c.toEnv P t B.s K i0 g N) (hA : ARep c K B m) (ht : m.tp = t) (hI : InsAt code base ent ad C i j i0)
     (hb : base + 4 * j < 2 ^ 64) (hm : m.pc.toNat = base + 4 * i) :
-    Reach code base (obj g) m (fun m1 => Linked1 m m1 ∧ (m1.reg 30).toNat = base + 4 * j) := by
+    Reach code base (obj g) m (fun m1 => ARep c K (B.withM N) (m.withM m1.mem) ∧ Linked1 (m.withM m1.mem) m1 ∧ (m1.reg 30).toNat = base + 4 * j) := by
+  have go : ∀ {k : Nat} {w : UInt64}, w.toNat = base + 4 * k + 3 → Thru c.toEnv P t B.s.mem w g N →
+      Reach code base k m (fun m' => (∀ r, r ≠ 30 → r ≠ 16 → r ≠ 17 → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ m'.mem = m.mem ∧ (m'.reg 30).toNat = base + 4 * j) →
+      Reach code base (obj g) m (fun m1 => ARep c K (B.withM N) (m.withM m1.mem) ∧ Linked1 (m.withM m1.mem) m1 ∧ (m1.reg 30).toNat = base + 4 * j) := fun {k w} hk hT h => by
+    refine h.trans'' fun m1 hp1 ⟨a1, a2, a3, a5⟩ t1 => ?_
+    have lv : ∀ r, Live r → m1.reg r = m.reg r := fun r hr => a1 r (by unfold Live at hr; omega) (by unfold Live at hr; omega) (by unfold Live at hr; omega)
+    have hA1 : ARep c K { B with s := B.s.clobber } m1 := hA.same lv a2 a3 (flagsOk_none _ rfl rfl) rfl rfl
+    refine (thru_in (B := { B with s := B.s.clobber }) hP hT rfl hA1 (t1.1.trans ht) (by omega)).tq.mono fun m2 ⟨⟨b1, b2, b3⟩, t2⟩ => ⟨?_, ⟨fun r h1 h2 h3 h4 => (b2 r h4 h2 h3).trans (a1 r h1 h2 h3), b3.trans a2, rfl,
+      t2.1.trans t1.1, t2.2.trans t1.2⟩, by rw [b2 30 (by decide) (by decide) (by decide)]; exact a5⟩
+    exact b1.same (s' := (B.withM N).s) (fun r hr => (lv r hr).symm) a2.symm rfl (flagsOk_keep (s := B.s) (m := m) rfl rfl rfl hA.flags) rfl rfl
   cases i0 with
   | callInd q =>
-    obtain ⟨hq, hkq, hptr⟩ := hl
-    obtain ⟨w1, w2⟩ := hP.ptr _ _ hptr
+    obtain ⟨hq, hkq, hT⟩ := hl
+    obtain ⟨k, w1, w2⟩ := hT.at hP
     have hv := hA.regs q hq hkq
-    rw [← hv] at w1
-    exact (callInd_ok hq hI hb hm (by omega) (obj g) (by
-      rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, w1]; simp), w1]; simp)).tq.mono fun m1 ⟨⟨a1, a2, a3, a4⟩, a5⟩ => ⟨⟨a1, a2, a3, a5⟩, a4⟩
+    refine go w1 hT ?_
+    rw [← hv] at w1 w2
+    exact callInd_ok hq hI hb hm (by omega) k (by
+      rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, w1]; simp), w1]; simp)
   | callC a =>
-    obtain ⟨hO, hptr⟩ := hl
+    obtain ⟨hO, hT⟩ := hl
     obtain ⟨off, h1, h2, h3, h8, hI⟩ := hI
-    obtain ⟨w1, w2⟩ := hP.ptr _ _ hptr
+    obtain ⟨k, w1, _⟩ := hT.at hP
     have hr : read64 m.mem a = readZ B.s.mem a 8 := by rw [readZ_8]; exact read64_agree fun i hi => hA.heap _ (hO i hi)
-    exact (callC_ok h1 h2 h3 h8 hI hb hm (obj g) (by
-      have := hP.ent_low hG
-      rw [hr]; rw [toNat_add, show (3 : UInt64).toNat = 3 from rfl] at w1; have := (readZ B.s.mem a 8).toNat_lt; omega)).tq.mono
-        fun m1 ⟨⟨a1, a2, a3, a4⟩, a5⟩ => ⟨⟨a1, a2, a3, a5⟩, a4⟩
+    refine go w1 hT (callC_ok h1 h2 h3 h8 hI hb hm k ?_)
+    rw [hr]; exact tag3 w1
   | _ => exact hl.elim
 
 /-- The word under a cold call's own, unknown to the callee. -/
@@ -725,17 +799,18 @@ theorem to_pc {ent obj : Nat → Nat} {g : Nat} {ce : Callee} {x base : Nat} (h 
 
 /-- The call itself. -/
 theorem callee_in [Loc] {c : Ctx} {K : Nat → Bool} {B : Act} (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG : P.fn g = some G)
-    {ce : Callee} {H : List UInt32} {i : Nat} {m : A} (hl : Calls c.toEnv P B.s ce g) (hA : ARep c K B m) (hC : CalleeAt base ent i H ce) (hI : H <+: code.drop i)
+    {ce : Callee} {H : List UInt32} {i : Nat} {m : A} {t : UInt64} {N : Nat → UInt8} (hl : Calls c.toEnv P t B.s ce g N) (hA : ARep c K B m) (ht : m.tp = t) (hC : CalleeAt base ent i H ce) (hI : H <+: code.drop i)
     (hb : base + 4 * (i + H.length) < 2 ^ 64) (hm : m.pc.toNat = base + 4 * i) :
-    Reach code base (ce.to ent obj g) m (fun m1 => Linked1 m m1 ∧ (m1.reg 30).toNat = base + 4 * (i + H.length)) := by
+    Reach code base (ce.to ent obj g) m (fun m1 => ARep c K (B.withM N) (m.withM m1.mem) ∧ Linked1 (m.withM m1.mem) m1 ∧ (m1.reg 30).toNat = base + 4 * (i + H.length)) := by
   cases ce with
   | fn g' =>
-    cases hl
+    obtain ⟨rfl, rfl⟩ := hl
     obtain ⟨k, hk, he, rfl⟩ := hC
-    exact call_in hP hG ⟨k, hk.1, hk.2, he, rfl, hI⟩ hb hm
+    refine (call_in hP hG ⟨k, hk.1, hk.2, he, rfl, hI⟩ hb hm).mono fun m1 ⟨h1, h2⟩ => ?_
+    rw [h1.mem]; exact ⟨hA, h1, h2⟩
   | cell a =>
     obtain ⟨off, h1, h2, h3, h8, rfl⟩ := hC
-    exact late_in (ad := fun _ => 0) (C := []) (i0 := .callC a) hP hG hl hA ⟨off, h1, h2, h3, h8, rfl, hI⟩ hb hm
+    exact late_in (ad := fun _ => 0) (C := []) (i0 := .callC a) hP hl hA ht ⟨off, h1, h2, h3, h8, rfl, hI⟩ hb hm
 
 /-- Into a cold call's stub, to its callee's first word; and, from the callee's return, out of the stub. -/
 theorem cold_in (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG : P.fn g = some G) {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx}
@@ -744,8 +819,8 @@ theorem cold_in (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG
       (i : Int) + off = t ∧ (i : Int) + 1 + so = s ∧ CalleeAt base ent (s + 1 + (lineT pre).length) H ce ∧
       stubT pre post H <+: code.drop s ∧ base + 4 * (s + (stubT pre post H).length) < 2 ^ 64 ∧ HasAt code i [eAdr 15 off, eB26 so] j)
     (hj : base + 4 * j < 2 ^ 64) (ht : base + 4 * t < 2 ^ 64) (hfit2 : Fits n (D + (1 + B.stack.length)) z)
-    (hl1 : Line E D pre { B with stack := [] } K B1 K1) (hcl : Calls E P B1.s ce g) (H : Here E n hn z L c K B m) (hm : m.pc.toNat = base + 4 * i) :
-    Reach code base (ce.to ent obj g) m (fun m4 => ∃ (m3 : A) (w : UInt64) (b : Nat), Here E n hn z L c K1 { B1 with stack := B1.stack ++ some w :: B.stack } m3 ∧ Linked1 m3 m4 ∧
+    (hl1 : Line E D pre { B with stack := [] } K B1 K1) {N : Nat → UInt8} (hcl : Calls E P (tpOf E B1.w) B1.s ce g N) (H : Here E n hn z L c K B m) (hm : m.pc.toNat = base + 4 * i) :
+    Reach code base (ce.to ent obj g) m (fun m4 => ∃ (m3 : A) (w : UInt64) (b : Nat), Here E n hn z L c K1 { B1.withM N with stack := B1.stack ++ some w :: B.stack } m3 ∧ Linked1 m3 m4 ∧
       w.toNat = base + 4 * t ∧ (m4.reg 30).toNat = base + 4 * b ∧
       ∀ (c' : Ctx) (Ba B2 : Act) (Ka K3 : Nat → Bool) (m5 : A), Line E D post Ba Ka B2 K3 → B2.stack = [] → Ba.stack.length ≤ D → m5.pc.toNat = base + 4 * b →
         Here E n hn z L c' Ka { Ba with stack := Ba.stack ++ some w :: B.stack } m5 → Reach code base t m5 (Here E n hn z L c' K3 { B2 with stack := B.stack })) := by
@@ -780,8 +855,8 @@ theorem cold_in (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG
     ((List.prefix_append _ _).trans p1) (by omega) hp2).trans'' fun m3 hp3 ⟨A3, t3⟩ u3 => ?_
   have H3 : Here c.toEnv n hn z L c K1 { B1 with stack := B1.stack ++ some (m1.reg 15) :: B.stack } m3 := H.to A3 ⟨t3.trans ((by rw [hl1.hd.2.2] : tpOf c.toEnv B1.w = tpOf c.toEnv B.w).trans ht0.symm), u3.2.trans (t2.2.trans t1.2)⟩ hl1.hd.1 hl1.hd.2.1 hl1.fp hl1.hd.2.2
   -- the call
-  refine (callee_in (B := { B1 with stack := B1.stack ++ some (m1.reg 15) :: B.stack }) hP hG hcl A3 e3 ((List.prefix_append _ _).trans p2) (by omega) hp3).mono fun m4 ⟨l4, h30⟩ =>
-    ⟨m3, m1.reg 15, s + 1 + (lineT pre).length + W.length, H3, l4, r15, h30, fun c' Ba B2 Ka K3 m5 hl2 hnil hBa hp5 H5 => ?_⟩
+  refine (callee_in (B := { B1 with stack := B1.stack ++ some (m1.reg 15) :: B.stack }) hP hG hcl A3 (H3.tp) e3 ((List.prefix_append _ _).trans p2) (by omega) hp3).mono fun m4 ⟨A4, l4, h30⟩ =>
+    ⟨m3.withM m4.mem, m1.reg 15, s + 1 + (lineT pre).length + W.length, H3.to A4 ⟨rfl, rfl⟩, l4, r15, h30, fun c' Ba B2 Ka K3 m5 hl2 hnil hBa hp5 H5 => ?_⟩
   -- the instructions after it
   have L2 := hl2.app (some (m1.reg 15) :: B.stack)
   rw [hstk, ← H5.env] at L2
@@ -798,8 +873,8 @@ theorem cold_in (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG
 /-- Into `%JIT-CALL`'s callee: x30 is pushed. -/
 theorem jit_in (hP : Placed P code base ent obj adr cch) {g : Nat} {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K : Nat → Bool} {B : Act}
     {i : Nat} {m : A} (hI : jitT <+: code.drop i) (hb : base + 4 * (i + 4) < 2 ^ 64) (hfit : Fits n (1 + B.stack.length) z)
-    (h0 : K 0 = false) (hg : P.ptr (sarW (B.s.reg 0) 1 + 3) = some g) (H : Here E n hn z L c K B m) (hm : m.pc.toNat = base + 4 * i) :
-    Reach code base (obj g) m (fun m4 => ∃ (m3 : A) (w : UInt64), Here E n hn z L c (kill K 0) (jitB B (some w)) m3 ∧ Linked1 m3 m4 ∧ (m4.reg 30).toNat = base + 4 * (i + 3)) := by
+    (h0 : K 0 = false) {N : Nat → UInt8} (hg : Thru E P (tpOf E B.w) B.s.mem (sarW (B.s.reg 0) 1 + 3) g N) (H : Here E n hn z L c K B m) (hm : m.pc.toNat = base + 4 * i) :
+    Reach code base (obj g) m (fun m4 => ∃ (m3 : A) (w : UInt64), Here E n hn z L c (kill K 0) ((jitB B (some w)).withM N) m3 ∧ Linked1 m3 m4 ∧ (m4.reg 30).toNat = base + 4 * (i + 3)) := by
   letI := Loc.of n hn
   have hA := H.rep; have hpos := H.pos; have he := H.env; subst he
   have r0 : m.reg 0 = B.s.reg 0 := hA.regs 0 (by decide) h0
@@ -820,18 +895,24 @@ theorem jit_in (hP : Placed P code base ent obj adr cch) {g : Nat} {n z : Nat} {
     · cases hp; rw [e1]; exact ⟨by simp [A.put, upd], rfl⟩
   refine (str30_seg.reach hp1 (by simp only [List.length_singleton]; omega) ((List.prefix_append [_] _).trans p1)).trans'' fun m2 hp2 ⟨h, hr⟩ t2 => ?_
   have A2 := h c _ _ A1 (by rw [e1]; exact hz)
-  obtain ⟨w1, _⟩ := hP.ptr _ _ hg
-  refine (reach_1 (j := obj g) (dec_blr (n := 0) (by decide)) hp2 p2 (by
+  obtain ⟨k, w1, _⟩ := hg.at hP
+  have H2 := H.to A2 ⟨t2.1.trans t1.1, t2.2.trans t1.2⟩
+  refine (reach_1 (j := k) (dec_blr (n := 0) (by decide)) hp2 p2 (by
     show (m2.reg 0).toNat = _
     rw [hr, e1]
     show (upd m.reg 0 (sarW (B.s.reg 0) 1) 0).toNat = _
     simp only [upd, if_true]
-    rw [toNat_add] at w1
-    have := (sarW (B.s.reg 0) 1).toNat_lt; have e3 : (3 : UInt64).toNat = 3 := rfl
-    omega)).mono fun m4 e4 => ⟨m2, m1.reg 30, H.to A2 ⟨t2.1.trans t1.1, t2.2.trans t1.2⟩, ⟨fun r h _ _ => ?_, by rw [e4]; rfl, by rw [e4]; rfl, by rw [e4]; exact ⟨rfl, rfl⟩⟩, ?_⟩
-  · rw [e4]; show upd m2.reg 30 _ r = _; simp [upd, h]
-  · rw [e4]; show (upd m2.reg 30 (m2.pc + 4) 30).toNat = _
+    exact tag3 w1)).trans'' fun m4 hp4 e4 t4 => ?_
+  have r4 : ∀ r, r ≠ 30 → m4.reg r = m2.reg r := fun r h => by rw [e4]; show upd m2.reg 30 _ r = _; simp [upd, h]
+  have f4 : m4.sp = m2.sp ∧ m4.mem = m2.mem ∧ m4.fl = m2.fl := by rw [e4]; exact ⟨rfl, rfl, rfl⟩
+  have lv : ∀ r, Live r → m4.reg r = m2.reg r := fun r hr => r4 r (by unfold Live at hr; omega)
+  have h30 : (m4.reg 30).toNat = base + 4 * (i + 3) := by
+    rw [e4]; show (upd m2.reg 30 (m2.pc + 4) 30).toNat = _
     simp only [upd, if_true]; exact pc_next hp2 (by omega)
+  have A4 := A2.same (s' := (jitB B (some (m1.reg 30))).s) (m' := m4) lv f4.1 f4.2.1 (flagsOk_keep rfl rfl f4.2.2 A2.flags) rfl rfl
+  refine (thru_in (B := jitB B (some (m1.reg 30))) hP hg rfl A4 (t4.1.trans H2.tp) (by omega)).tq.mono fun m5 ⟨⟨b1, b2, b3⟩, t5⟩ => ⟨m2.withM m5.mem, m1.reg 30, H2.to ?_ ⟨rfl, rfl⟩,
+    ⟨fun r h1 h2 h3 h4 => (b2 r h4 h2 h3).trans (r4 r h1), b3.trans f4.1, rfl, t5.1.trans t4.1, t5.2.trans t4.2⟩, by rw [b2 30 (by decide) (by decide) (by decide)]; exact h30⟩
+  exact b1.same (s' := ((jitB B (some (m1.reg 30))).withM N).s) (fun r hr => (lv r hr).symm) f4.1.symm rfl (flagsOk_keep (m := m4.withM m5.mem) rfl rfl f4.2.2.symm b1.flags) rfl rfl
 
 /-- And out: x30 is popped. -/
 theorem jit_out {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K : Nat → Bool} {B : Act} {w : UInt64} {st : List (Option UInt64)}
@@ -878,7 +959,7 @@ theorem gen_enter {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K : Nat
     show (m2.reg 16).toNat = _
     rw [r16, UInt64.toNat_ofNat']
     rcases hw with ⟨_, h⟩ | ⟨_, h⟩ <;> omega)).mono fun m4 e4 => ⟨m2, _, _, _, _, H.to A2 ⟨t2.1.trans t1.1, t2.2.trans t1.2⟩,
-      ⟨fun r h _ _ => ?_, by rw [e4]; rfl, by rw [e4]; rfl, by rw [e4]; exact ⟨rfl, rfl⟩⟩, ?_, x1, x3,
+      ⟨fun r h _ _ _ => ?_, by rw [e4]; rfl, by rw [e4]; rfl, by rw [e4]; exact ⟨rfl, rfl⟩⟩, ?_, x1, x3,
       A1.regs 0 (by decide), A1.regs 16 (by decide), A1.regs 1 (by decide), A1.regs 2 (by decide), A1.regs 3 (by decide)⟩
   · rw [e4]; show upd m2.reg 30 _ r = _; simp [upd, h]
   · rw [e4]; show (upd m2.reg 30 (m2.pc + 4) 30).toNat = _
@@ -1019,13 +1100,14 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     refine ((call_in hP hG hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hl, h30⟩ =>
       (call_ok hP hG H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 hl h30 (.inl hp1) hlog).bind fun m2 l2 ⟨hm2, h2, hlog⟩ => ?_)
     exact Here.on (.here hm2 h2) hN (hP.low _ _) fun m3 hm3 h3 => ih2 _ hn { c with w := m2.mem } L m3 l2 hf h3 (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm3 hlog
-  | @callInd f pc z B K R F i0 g s1 K1 w1 hf hfit hi hl0 hrun _ ih1 ih2 =>
+  | @callInd f pc z B K R F i0 g s1 K1 w1 N hf hfit hi hl0 hrun _ ih1 ih2 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
     letI := Loc.of _ hn
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi hl0.spec
-    refine (late_in hP hG (by rw [H.env]; exact hl0) H.rep hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hl, h30⟩ => ?_
+    refine (late_in (N := N) hP (by rw [H.env]; exact hl0) H.rep H.tp hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hA1, hl, h30⟩ => ?_
+    have H := H.to hA1 ⟨rfl, rfl⟩
     refine (call_ok hP hG H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 hl h30 (.inr hp1) hlog).bind fun m2 l2 ⟨hm2, h2, hlog⟩ => ?_
     exact Here.on (.here hm2 h2) hN (hP.low _ _) fun m3 hm3 h3 => ih2 _ hn { c with w := m2.mem } L m3 l2 hf h3 (CInv.nil.sub (by have := hP.cchN _ _ _ _ hf hi hl0.spec; rwa [hl0.next] at this)) hm3 hlog
   | x hf hfit hi ho hwin hu hO hbs hpre _ ih =>
@@ -1122,7 +1204,7 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     have e : gSite (.blk o) = guardAt o + 1 := by rw [guardAt_eq ho]; exact if_pos hB
     refine h.goesK fun m1 _ ⟨h1, h2, h3⟩ => .here ⟨⟨h2, fun a ha => ?_⟩, hlog, fun _ h => by cases h; exact h1⟩
     rw [h3 a ha, ht0, hP.site _ _ _ _ hf hi (by rw [e]; omega), e]; rfl
-  | @cold f pc z B K R F pre ce g post t D B1 K1 s1 K2 B2 K3 w1 hf hfit hi hfit2 hl1 hcl hrun hl2 hnil _ ih1 ih2 =>
+  | @cold f pc z B K R F pre ce g post t D B1 K1 s1 K2 B2 K3 w1 N hf hfit hi hfit2 hl1 hcl hrun hl2 hnil _ ih1 ih2 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
@@ -1203,15 +1285,16 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     letI := Loc.of _ hn
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
     exact (call_in hP hG hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hl, _⟩ => call_thr hP hG H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 hl (.inl hp1) hlog
-  | @callIndT f pc z B K F i0 g d s Kt B' KB w1 hf hfit hi hl0 hrun ih1 =>
+  | @callIndT f pc z B K F i0 g d s Kt B' KB w1 N hf hfit hi hl0 hrun ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
     letI := Loc.of _ hn
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi hl0.spec
-    refine (late_in hP hG (by rw [H.env]; exact hl0) H.rep hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hl, h30⟩ => ?_
+    refine (late_in (N := N) hP (by rw [H.env]; exact hl0) H.rep H.tp hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hA1, hl, h30⟩ => ?_
+    have H := H.to hA1 ⟨rfl, rfl⟩
     exact call_thr hP hG H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 hl (.inr hp1) hlog
-  | @coldT f pc z B K F pre ce g post t D B1 K1 d s Kt B' KB w1 hf hfit hi hfit2 hl1 hcl hrun ih1 =>
+  | @coldT f pc z B K F pre ce g post t D B1 K1 d s Kt B' KB w1 N hf hfit hi hfit2 hl1 hcl hrun ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
@@ -1337,47 +1420,47 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     obtain ⟨j, kn, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
     refine ((pageMap_ok H.rep hz h0 hO hc hw hlog hI (hP.end_low hN) hm).tpw H.tp hlog).bind fun m1 l1 ⟨⟨hm1, A1, hlog1⟩, t1⟩ => ?_
     exact Here.on (.here hm1 (H.toN A1 (t1 _ hlog1))) hN (hP.low _ _) fun m' hm' h => ih _ hn' c L m' l1 hf h (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm' hlog1
-  | @jit f pc z B K R F g s1 K1 w1 hf hfit hi hfit2 h0 hptr hrun _ ih1 ih2 =>
+  | @jit f pc z B K R F g s1 K1 w1 N hf hfit hi hfit2 h0 hptr hrun _ ih1 ih2 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
     letI := Loc.of _ hn
     obtain ⟨j, k, ⟨hj, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi rfl
     change j = _ + 4 at hj; subst hj
-    have hl' : ∀ x : Option UInt64, (jitB B x).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
+    have hl' : ∀ x : Option UInt64, ((jitB B x).withM N).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
     have hb := hP.end_low hN
     refine (jit_in hP hI hb hfit2 h0 hptr H hm).goesK fun m4 hp4 ⟨m3, w, H3, hl, h30⟩ => ?_
     refine (call_ok (up := none :: B.stack) (s1 := s1) (K1 := K1) (w := w1) hP hG H3 (by rw [hl']; exact hfit2) (by rw [hl']; exact hfG) (under_none [] _ _) (by rw [hl']; exact ih1) hl h30 (.inr hp4) hlog).bind fun m5 l5 ⟨hm5, h5, hlog5⟩ => ?_
-    refine Here.on (jit_out (B := { backA (jitB B none) s1 w1 with stack := [] }) (st := B.stack) (w := w) hI hb h5 hm5) hN (hP.low _ _) fun m6 hm6 h6 => ?_
+    refine Here.on (jit_out (B := { backA ((jitB B none).withM N) s1 w1 with stack := [] }) (st := B.stack) (w := w) hI hb h5 hm5) hN (hP.low _ _) fun m6 hm6 h6 => ?_
     refine ih2 _ hn { c with w := m5.mem } L m6 l5 hf ?_ (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm6 hlog5
     have e1 : kBack (kill K 0) K1 = kBack K K1 := by
       funext v; unfold kBack; split
       · rename_i hv; unfold kill; rw [if_neg (by omega), if_neg (by show v ≠ 16; omega)]
       · rfl
-    have e2 : ({ backA (jitB B none) s1 w1 with stack := B.stack } : Act) = backA B s1 w1 := by
-      unfold backA jitB; simp only [Act.mk.injEq, S.mk.injEq, and_true, true_and]
+    have e2 : ({ backA ((jitB B none).withM N) s1 w1 with stack := B.stack } : Act) = backA B s1 w1 := by
+      unfold backA Act.withM jitB; simp only [Act.mk.injEq, S.mk.injEq, and_true, true_and]
       funext v; simp only [S.set, upd]; split
       · rw [if_neg (by omega)]
       · rfl
     rw [← e1, ← e2]; exact h6
-  | @jitTh f pc z B K F g d s Kt B' KB w1 hf hfit hi hfit2 h0 hptr hrun ih1 =>
+  | @jitTh f pc z B K F g d s Kt B' KB w1 N hf hfit hi hfit2 h0 hptr hrun ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
     letI := Loc.of _ hn
     obtain ⟨j, k, ⟨hj, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi rfl
     change j = _ + 4 at hj; subst hj
-    have hl' : ∀ x : Option UInt64, (jitB B x).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
+    have hl' : ∀ x : Option UInt64, ((jitB B x).withM N).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
     refine (jit_in hP hI (hP.end_low hN) hfit2 h0 hptr H hm).goesK fun m4 hp4 ⟨m3, w, H3, hl, h30⟩ => ?_
     exact call_thr (up := none :: B.stack) hP hG H3 (by rw [hl']; exact hfit2) (by rw [hl']; exact hfG) (under_none [] _ _) (by rw [hl']; exact ih1) hl (.inr hp4) hlog
-  | @jitX f pc z B K F g R hf hfit hi hfit2 h0 hptr hrun hR ih1 =>
+  | @jitX f pc z B K F g R N hf hfit hi hfit2 h0 hptr hrun hR ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
     letI := Loc.of _ hn
     obtain ⟨j, k, ⟨hj, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi rfl
     change j = _ + 4 at hj; subst hj
-    have hl' : ∀ x : Option UInt64, (jitB B x).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
+    have hl' : ∀ x : Option UInt64, ((jitB B x).withM N).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
     refine (jit_in hP hI (hP.end_low hN) hfit2 h0 hptr H hm).goesK fun m4 hp4 ⟨m3, w, H3, hl, h30⟩ => ?_
     exact call_exit (up := none :: B.stack) hP hG hR H3 (by rw [hl']; exact hfit2) (by rw [hl']; exact hfG) (under_none [] _ _) (by rw [hl']; exact ih1) hl (.inr hp4) hlog
   | @sysX f pc z B K F k hf hfit hi hk hfit2 hu hn =>
@@ -1412,15 +1495,16 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     letI := Loc.of _ hn
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
     exact (call_in hP hG hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hl, _⟩ => call_exit hP hG hR H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 hl (.inl hp1) hlog
-  | @callIndX f pc z B K F i0 g R hf hfit hi hl0 hrun hR ih1 =>
+  | @callIndX f pc z B K F i0 g R N hf hfit hi hl0 hrun hR ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
     letI := Loc.of _ hn
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi hl0.spec
-    refine (late_in hP hG (by rw [H.env]; exact hl0) H.rep hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hl, h30⟩ => ?_
+    refine (late_in (N := N) hP (by rw [H.env]; exact hl0) H.rep H.tp hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hA1, hl, h30⟩ => ?_
+    have H := H.to hA1 ⟨rfl, rfl⟩
     exact call_exit hP hG hR H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 hl (.inr hp1) hlog
-  | @coldX f pc z B K F pre ce g post t D B1 K1 R hf hfit hi hfit2 hl1 hcl hrun hR ih1 =>
+  | @coldX f pc z B K F pre ce g post t D B1 K1 R N hf hfit hi hfit2 hl1 hcl hrun hR ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
@@ -1438,15 +1522,16 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     letI := Loc.of _ hn
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
     exact (call_in hP hG hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hl, _⟩ => call_awy hP hG hhd H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 hl (.inl hp1) hlog
-  | @callIndA f pc z B K F i0 g a M B' KB w1 hf hfit hi hl0 hhd hrun ih1 =>
+  | @callIndA f pc z B K F i0 g a M B' KB w1 N hf hfit hi hl0 hhd hrun ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
     letI := Loc.of _ hn
     obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi hl0.spec
-    refine (late_in hP hG (by rw [H.env]; exact hl0) H.rep hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hl, h30⟩ => ?_
-    exact call_awy hP hG hhd H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 hl (.inr hp1) hlog
-  | @coldA f pc z B K F pre ce g post t D B1 K1 a M B' KB w1 hf hfit hi hfit2 hhd hl1 hcl hrun ih1 =>
+    refine (late_in (N := N) hP (by rw [H.env]; exact hl0) H.rep H.tp hI (hP.end_low hN) hm).goesK fun m1 hp1 ⟨hA1, hl, h30⟩ => ?_
+    have H := H.to hA1 ⟨rfl, rfl⟩
+    exact call_awy (B := B.withM N) hP hG hhd H hfit hfG ⟨rfl, fun _ _ h => h⟩ ih1 hl (.inr hp1) hlog
+  | @coldA f pc z B K F pre ce g post t D B1 K1 a M B' KB w1 N hf hfit hi hfit2 hhd hl1 hcl hrun ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
@@ -1455,18 +1540,18 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     have hl' : ∀ x : Option UInt64, (B1.stack ++ x :: B.stack).length = B1.stack.length + (1 + B.stack.length) := fun x => by
       simp only [List.length_append, List.length_cons]; omega
     refine (cold_in hP hG hI (hP.end_low hN) (hP.low _ _) hfit2 hl1 hcl H hm).goesK fun m4 hp4 ⟨m3, w, sr, H3, hl, _, _, _⟩ => ?_
-    exact call_awy (up := B1.stack ++ none :: B.stack) hP hG (show ({ B1 with stack := B1.stack ++ some w :: B.stack } : Act).hd = B.hd0 from hl1.hd.1.trans hhd) H3 (by show Fits _ (B1.stack ++ some w :: B.stack).length _; rw [hl']; have := hl1.le (Nat.zero_le _); unfold Fits at hfit2 ⊢; omega)
+    exact call_awy (up := B1.stack ++ none :: B.stack) hP hG (show ({ B1.withM N with stack := B1.stack ++ some w :: B.stack } : Act).hd = B.hd0 from hl1.hd.1.trans hhd) H3 (by show Fits _ (B1.stack ++ some w :: B.stack).length _; rw [hl']; have := hl1.le (Nat.zero_le _); unfold Fits at hfit2 ⊢; omega)
       (by show Fits _ 0 (down _ (B1.stack ++ some w :: B.stack).length _); rw [hl']; exact hfG) (under_none _ _ _) (by show Good _ _ _ _ _ _ _ _ (down _ (B1.stack ++ some w :: B.stack).length _) _ _ _; rw [hl']; exact ih1) hl (to_pc hp4) (by show LogOkA _ B1.w l; rw [hl1.hd.2.2]; exact hlog)
-  | @jitA f pc z B K F g a M B' KB w1 hf hfit hi hfit2 h0 hptr hhd hrun ih1 =>
+  | @jitA f pc z B K F g a M B' KB w1 N hf hfit hi hfit2 h0 hptr hhd hrun ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'
     obtain ⟨G, hG, hfG⟩ := hrun.fits
     letI := Loc.of _ hn
     obtain ⟨j, k, ⟨hj, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi rfl
     change j = _ + 4 at hj; subst hj
-    have hl' : ∀ x : Option UInt64, (jitB B x).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
+    have hl' : ∀ x : Option UInt64, ((jitB B x).withM N).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
     refine (jit_in hP hI (hP.end_low hN) hfit2 h0 hptr H hm).goesK fun m4 hp4 ⟨m3, w, H3, hl, h30⟩ => ?_
-    exact call_awy (up := none :: B.stack) hP hG (show (jitB B (some w)).hd = B.hd0 from hhd) H3 (by rw [hl']; exact hfit2) (by rw [hl']; exact hfG) (under_none [] _ _) (by rw [hl']; exact ih1) hl (.inr hp4) hlog
+    exact call_awy (up := none :: B.stack) hP hG (show ((jitB B (some w)).withM N).hd = B.hd0 from hhd) H3 (by rw [hl']; exact hfit2) (by rw [hl']; exact hfG) (under_none [] _ _) (by rw [hl']; exact ih1) hl (.inr hp4) hlog
   | @stop f pc z B K F o hf hfit hi =>
     intro F' hn' c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'

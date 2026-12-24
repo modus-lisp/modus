@@ -53,6 +53,8 @@ structure Img where
   /-- `Prog.gen`, `Prog.stw` -/
   gen : Gen → Option Nat := fun _ => none
   stw : Bool := false
+  /-- the JIT's thunks, by the index of the first word -/
+  thks : Array (Nat × Thk) := #[]
 
 namespace Img
 
@@ -69,6 +71,7 @@ def labIn (I : Img) (w : UInt64) (f : Nat) : Option (Nat × Nat) :=
 def prog (I : Img) : Prog where
   fn f := I.fns[f]?.map fun F => ⟨F.n, F.body.toList⟩
   ptr w := I.fns.findIdx? fun F => I.base + 4 * F.obj + 3 == w.toNat
+  thk w := (I.thks.find? fun t => I.base + 4 * t.1 + 3 == w.toNat).map (·.2)
   lab w := (List.range I.fns.size).findSome? (I.labIn w)
   sig f p := UInt64.ofNat (I.base + 4 * (I.adr f p + sigEntry))
   gen := I.gen
@@ -239,8 +242,13 @@ def fnB (I : Img) (f : Nat) (F : FnI) : Bool :=
       | none => true
   else false
 
+/-- A thunk's words, and the 24 with its cache are below 2^64. -/
+def thkB (I : Img) (t : Nat × Thk) : Bool :=
+  decide (t.2.idx < 2 ^ 32) && decide (I.base + 4 * I.obj t.2.to < 2 ^ 64) && (I.base + 4 * t.1) % 16 == 0 &&
+  atB I.code t.1 (thunkT t.2.cache t.2.idx (I.base + 4 * I.obj t.2.to)) && decide (I.base + 4 * (t.1 + 24) < 2 ^ 64)
+
 def placedB (I : Img) : Bool :=
-  decide (I.base < 2 ^ 64) && (List.range I.fns.size).all fun f => match I.fns[f]? with
+  decide (I.base < 2 ^ 64) && I.thks.all I.thkB && (List.range I.fns.size).all fun f => match I.fns[f]? with
     | some F => fnB I f F
     | none => true
 
@@ -405,7 +413,7 @@ theorem tailB_sound [Loc] {code : Code} {base i n : Nat} {o : XOp} {T : Int → 
 theorem placedB_sound {I : Img} (h : I.placedB = true) :
     Placed I.prog I.code.toList I.base I.ent I.obj I.adr I.cch := by
   simp only [placedB, Bool.and_eq_true, decide_eq_true_eq] at h
-  obtain ⟨hbase, h⟩ := h
+  obtain ⟨⟨hbase, ht⟩, h⟩ := h
   have key : ∀ {f F}, I.fns[f]? = some F → fnB I f F = true := by
     intro f F hF
     have := List.all_eq_true.mp h f (List.mem_range.mpr (Array.getElem?_eq_some_iff.mp hF).1)
@@ -449,7 +457,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
   have fnE : ∀ {f F'}, I.prog.fn f = some F' → ∃ F, I.fns[f]? = some F ∧ F' = ⟨F.n, F.body.toList⟩ := fun hf => by
     obtain ⟨F, hF, e⟩ := Option.map_eq_some_iff.mp hf; exact ⟨F, hF, e.symm⟩
   refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi hs => ?_, fun f => ?_, fun f F' pc i hf hi hs => ?_,
-    fun f F' pc i t hf hi hs => ?_, fun f i => ?_, fun w g hg => ?_, fun w f p h => ?_, fun _ _ _ _ _ => rfl,
+    fun f F' pc i t hf hi hs => ?_, fun f i => ?_, fun w g hg => ?_, fun w T hT => ?_, fun w f p h => ?_, fun _ _ _ _ _ => rfl,
     fun f F' p i hf hi _ => ?_, fun f F' p o k d a b g hf hi ho hg => ?_, fun f F' p off q hf hi hw => ?_⟩
   · obtain ⟨F, hF, rfl⟩ := fnE hf; exact (un hF).1
   · obtain ⟨F, hF, rfl⟩ := fnE hf
@@ -486,6 +494,15 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     have eO : I.obj g = (I.fns[g]).obj := by unfold obj; rw [hF]; rfl
     obtain ⟨_, _, h2, _⟩ := un hF
     rw [eO]; exact ⟨e, h2⟩
+  · obtain ⟨⟨i, T'⟩, hf, e⟩ := Option.map_eq_some_iff.mp hT
+    cases e
+    have e := Array.find?_some hf
+    obtain ⟨j, hj, e'⟩ := Array.mem_iff_getElem.mp (Array.mem_of_find?_eq_some hf)
+    have k := Array.all_eq_true.mp ht j hj
+    rw [e'] at k
+    simp only [thkB, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at k e
+    obtain ⟨⟨⟨⟨k1, k2⟩, k3⟩, k4⟩, k5⟩ := k
+    exact ⟨k1, k2, i, e.symm, k3, atB_sound k4, k5⟩
   · obtain ⟨f', _, h⟩ := List.exists_of_findSome?_eq_some h
     obtain ⟨p', h, e⟩ := Option.map_eq_some_iff.mp h
     cases e

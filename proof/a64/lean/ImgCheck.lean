@@ -13,7 +13,7 @@ instructions at fault are listed.
 `--flow`: instead, whether the program keeps the rules of `Runs` (below), to `DUMP.flow`.
 
 `--pages`: the image and the pages of code that its own compiler made while it ran (`gen/pages.lisp` writes PAGES), as one `HImg`: `homesB` and `placedB`.
-`--flips N`: then N times one bit of the pages changed, and whether the check notices.
+`--flips N`: then every bit of the thunks and N times one bit of the pages changed, and whether the check notices.
 
 What it reads is not trusted: a wrong dump can only make the check fail, or be about other code
 than the image's.  The dump's words are from before
@@ -628,6 +628,8 @@ structure Lines where
   homes : Std.HashMap Nat (List (Nat × Nat)) := {}
   /-- `k`: a function outside the module, its linkage cell and its word -/
   links : Std.HashMap Nat (Nat × Nat) := {}
+  /-- `t`, `r`: this page is a thunk; with a cache or not, where it goes or whose it is, and the places of its name -/
+  thk : Option (Bool × Nat × List Nat) := none
   bad : Nat := 0
   deriving Inhabited
 
@@ -661,6 +663,10 @@ def Lines.add (x : Lines) (l : String) : IO Lines := do
     match nats l with
     | some [t, c, w] => return { x with links := x.links.insert t (c, w) }
     | _ => no
+  else if l.startsWith "q " || l.startsWith "r " then
+    match nats l with
+    | some (a :: r) => return { x with thk := some (l.startsWith "q ", a, r) }
+    | _ => no
   else return x
 
 /-- A page: its first word's index, its words, its lines (positions from the page's start). -/
@@ -673,11 +679,11 @@ structure Page where
 def hexNat (s : String) : Nat := s.foldl (fun n c => 16 * n + (if c.isDigit then c.toNat - 48 else c.toNat - 55)) 0
 
 /-- The pages in the file, and how many the builder gave up. -/
-def readPages (file : String) (base : Nat) : IO (Array Page × Nat) := do
+def readPages (file : String) (base : Nat) : IO (Array Page × Nat × List Nat × Array Nat) := do
   let h ← IO.FS.Handle.mk file .read
   let mut ps : Array Page := #[]
   let mut cur : Option Page := none
-  let mut no := 0
+  let mut no := 0; let mut krest := []; let mut cells := #[]
   while true do
     let l ← h.getLine
     if l.isEmpty then break
@@ -687,13 +693,15 @@ def readPages (file : String) (base : Nat) : IO (Array Page × Nat) := do
       if b < base ∨ (b - base) % 4 ≠ 0 then throw (.userError s!"a page at {b}")
       cur := some ⟨(b - base) / 4, #[], {}⟩
     else if l.startsWith "x" then no := no + 1
+    else if l.startsWith "e " then krest := (nats (l.dropEnd 1).toString).getD []
+    else if l.startsWith "l " then cells := cells ++ ((nats (l.dropEnd 1).toString).getD [0]).toArray
     else if let some p := cur then
       cur := none
       if l.startsWith "w " then
         cur := some { p with ws := ((l.dropEnd 1).toString.splitOn " ").drop 1 |>.foldl (fun a w => a.push (UInt32.ofNat (hexNat w))) p.ws }
       else cur := some { p with ls := ← p.ls.add l }
   if let some p := cur then ps := ps.push p
-  return (ps, no)
+  return (ps, no, krest, cells)
 
 /-- The image's words, and each page's where it is.  `ps`: sorted. -/
 def codeWith (a : Array UInt32) (ps : Array Page) : Code where
@@ -729,6 +737,21 @@ def Page.fns (p : Page) (push pop : UInt64) (base : Nat) (code : Code) (n : Nat)
 /-- `n` times: one bit of one word of the pages is the other one, the page's functions are read again from the words as they are then, and
 checked.  How many were not noticed, and where. -/
 def flips (n : Nat) (H : HImg) (ps : Array Page) (first : Array Nat) (push pop : UInt64) : IO Unit := do
+  -- the thunks: every bit of every word, the cache's too (its words are no code, and may be anything)
+  let mut seen := 0; let mut data := 0; let mut lost := 0
+  let I := H.img
+  unless H.thks.all I.thkB do IO.println "a thunk is refused as it is"
+  for t in H.thks do
+    for k in [0:24] do
+      for b in [0:32] do
+        let i := t.1 + k
+        let code : Code := { H.code with word := fun j => if j = i then (H.code.word j).map (· ^^^ (1 <<< b.toUInt32)) else H.code.word j }
+        if !({ I with code } : Img).thkB t then seen := seen + 1
+        else if k ≥ (if t.2.cache then 19 else 16) then data := data + 1
+        else lost := lost + 1
+  IO.println s!"every bit of the {H.thks.size} thunks changed, one at a time: {seen} noticed, {lost} not, and {data} behind their code"
+  let keep := (List.range ps.size).filter fun k => ps[k]!.ls.thk.isNone
+  let (ps, first) := ((keep.map fun k => ps[k]!).toArray, (keep.map fun k => first[k]!).toArray)
   let total := ps.foldl (fun n p => n + p.ws.size) 0
   let mut x : UInt64 := 0x9E3779B97F4A7C15
   let mut missed := 0; let mut outside := 0
@@ -756,7 +779,7 @@ def flips (n : Nat) (H : HImg) (ps : Array Page) (first : Array Nat) (push pop :
 
 /-- The image `I` and the pages that its program made. -/
 def checkPages (file : String) (nflip : Nat) (ws : Array UInt32) (I : Img) : IO UInt32 := do
-  let (ps, no) ← readPages file I.base
+  let (ps, no, krest, cells) ← readPages file I.base
   let ps := ps.qsort fun p q => p.i < q.i
   for k in [1:ps.size] do
     if ps[k]!.i < ps[k - 1]!.i + ps[k - 1]!.ws.size then IO.println s!"two pages in one place: {I.base + 4 * ps[k]!.i}"; return 1
@@ -778,7 +801,29 @@ def checkPages (file : String) (nflip : Nat) (ws : Array UInt32) (I : Img) : IO 
     for (f, off) in fs do
       fns := fns.push f
       who := who.push (I.base + 4 * p.i, off)
-  let H : HImg := { code, base := I.base, fns, gen := I.gen, stw := I.stw }
+  -- the thunks: where each goes, by the image's tables and the file's words
+  let mut objs : Std.HashMap Nat Nat := {}
+  for f in [0:fns.size] do objs := objs.insert (I.base + 4 * fns[f]!.f.obj) f
+  let mut thks : Array (Nat × Thk) := #[]
+  for p in ps do
+    if let some (cache, a, ix) := p.ls.thk then
+      let to : Option Nat := if cache then objs[a]? else
+        let w := (ws.getD ((a - I.base) / 4 + 3) 0).toNat
+        if w &&& 0xFFFFE01F = 0xD28A4011 then (krest[w / 32 % 256]?).bind (objs[·]?) else none
+      -- a name may be in the vector more than once: any of its places will do
+      let t? := to.bind fun to => (ix.map fun idx => (p.i, (⟨cache, idx, to⟩ : Thk))).find? fun t => ({ code, base := I.base, fns := I.fns } : Img).thkB t
+      match t? with
+      | some t => thks := thks.push t
+      | none => bad := bad + 1; IO.println s!"NOT a thunk as its tables say: {I.base + 4 * p.i} {" ".intercalate (p.ws.toList.map fun w => hex w.toNat)}"
+  let H : HImg := { code, base := I.base, fns, gen := I.gen, stw := I.stw, thks }
+  let thkAt : Std.HashSet Nat := thks.foldl (fun m t => m.insert (I.base + 4 * t.1)) {}
+  -- what the pages name, what the linkage cells and the thunks' caches hold: a function's address or a thunk's
+  let kind (a : Nat) : Nat := if a = 0 then 0 else if objs.contains a then 1 else if thkAt.contains a then 2 else 3
+  let count (as : List Nat) : String := let c := as.map kind; s!"{as.length}: {c.count 1} a function, {c.count 2} a thunk, {c.count 0} nothing, {c.count 3} something else"
+  IO.println s!"{thks.size} thunks, {(thks.filter (·.2.cache)).size} of them with a cache"
+  IO.println s!"  addresses in the pages' names {count (ps.toList.flatMap fun p => p.ls.links.toList.map fun (_, _, w) => w - 3)}"
+  IO.println s!"  in the linkage cells {count cells.toList}"
+  IO.println s!"  in the thunks' caches {count ((ps.toList.filter fun p => p.ls.thk.any (·.1)).map fun p => (p.ws.getD 22 0).toNat + 2 ^ 32 * (p.ws.getD 23 0).toNat)}"
   let J := H.img
   let mut total := 0; let mut others : Std.HashMap Nat Nat := {}; let mut kinds : Std.HashMap String Nat := {}
   let mut homes := 0; let mut slots := 0
@@ -849,7 +894,7 @@ unsafe def main (args : List String) : IO UInt32 := do
     let l ← h.getLine
     if l.isEmpty then break
     ls ← ls.add l
-  let ⟨rs, fs, cold, _, _, bad0⟩ := ls
+  let ⟨rs, fs, cold, _, _, _, bad0⟩ := ls
   let mut bad := bad0
   IO.println s!"{code.size} words, {fs.size} functions, {rs.size} instructions, {cold.size} cold calls, {bad} lines not understood"
   let mut fnAt : Std.HashMap Nat Nat := {}

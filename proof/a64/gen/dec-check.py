@@ -122,6 +122,10 @@ def norm(addr, w, mn, ops):
         m = re.match(r'\[(\w+), #(-?\w+)\]!$', a[1]) if pre else re.match(r'\[(\w+)\]$', a[1])
         sz = 0 if mn[-1] == 'b' else 2 if a[0][0] == 'w' else 3
         return '%sx%d %d %d %s %d' % (mn[:2], sz, reg(a[0].replace('w', 'x'), 0), reg(m.group(1), 1), str(pre).lower(), int(m.group(2), 0) if pre else imm(a[2]))
+    if mn == "ldr" and len(a) == 2 and not a[1].startswith("["): return "ldrlit %d %d" % (reg(a[0], 0), rel(int(a[1].split()[0], 16), addr))
+    if mn == "str" and a[0][0] == "w" and len(a) == 2:
+        m = re.match(r"\[(\w+)(?:, #(-?\w+))?\]$", a[1])
+        if m: return "strw %d %d %d" % (reg(a[0].replace("w", "x"), 0), reg(m.group(1), 1), int(m.group(2) or "0", 0))
     if mn in ('strb', 'ldrb') or (mn == 'ldr' and a[0][0] == 'w'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
         return '%s %d %d %d' % ('ldrw' if mn == 'ldr' else mn, reg(a[0].replace('w', 'x'), 0), reg(m.group(1), 1), int(m.group(2) or '0', 0))

@@ -62,6 +62,6 @@
   Then `../lean/.lake/build/bin/imgcheck OUT.1 --elf OUT.modus [--flow]`; `--elf` takes the
   finished file's words, `--flow` writes `OUT.1.flow`.
 - `pages.lisp`: loaded into the running CLI, it writes each page the JIT makes to a file (format at its head):
-  `OUT.modus --non-interactive --eval '(defvar cl-user::*pg-file* "PAGES")' --load gen/pages.lisp --load YOUR.lisp ... --eval '(close cl-user::*pg-out*)'`.  Without the `close`
-  the file's end is missing.  Then `imgcheck OUT.1 --elf OUT.modus --pages PAGES [--flips N]`; `--flips` changes one bit N times, reads the page's functions again from the
+  `OUT.modus --non-interactive --eval '(defvar cl-user::*pg-file* "PAGES")' --load gen/pages.lisp --load YOUR.lisp ... --eval '(cl-user::pg-end)'`.  `pg-end` writes the thunks
+  and the linkage cells as they are then, and closes the file.  Then `imgcheck OUT.1 --elf OUT.modus --pages PAGES [--flips N]`; `--flips` changes every bit of the thunks, then one bit of the pages N times, reads the page's functions again from the
   words as they are then, and says what was not noticed.  The CLI must be the one that `OUT.1` describes.

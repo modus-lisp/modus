@@ -432,7 +432,10 @@ same but for the homes.
   - The pages had three things no theorem covered: `shlv`/`sarv` (`XOp.shv`; count below 64), `safepoint` with a stop asked for (`XOp.poll off true`: the clamp, then
     the collector's trap, where the run ends, `Runs.pollP`), and cold calls whose callee is a cell (`Callee`, `CalleeAt`).
   - Behind a slow way that calls, the slot cache may name only registers a callee keeps; the hints in `ImgCheck.lean` drop the others.
-- Not done: the JIT's hand-written thunks.
+- **The thunks** (2026-12-24): `Thunk.lean`, `Proofs/Thunk.lean`, `Thru` in `Program.lean`, `thru_in` in `Call.lean`, `Img.thks` in `Check.lean`.  A thunk writes one word of the
+  thread's block, `0x10000178`, so the late, cold and cell calls now give the callee a memory of their own (`Act.withM`).  It uses x9, x16 and x17, which no caller keeps.
+  - Seven linkage cells of each run hold something the checker cannot name: the seven functions of `gen/pages.lisp` itself that were compiled before it began to write.
+- Not done: the pads that a redefinition of a kernel function patches (`ldr x17, #8; br x17; .quad`).
 
 ## 25. Next
 

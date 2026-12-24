@@ -164,6 +164,10 @@ inductive I where
   | stx (sz t n : Nat) (pre : Bool) (off : Int)
   /-- STP post-indexed -/
   | stpPost (t t2 n : Nat) (off : Int)
+  /-- LDR Xt from the address of this instruction plus `off` words -/
+  | ldrLit (t : Nat) (off : Int)
+  /-- STR Wt, [Xn|SP, #off]: the low 4 bytes -/
+  | strw (t n off : Nat)
   deriving DecidableEq, Repr
 
 /-! ## Bit fields and immediates -/
@@ -308,6 +312,9 @@ def decode (w : Nat) : Option I :=
   else if fld w 22 10 = 0b1010100010 ∧ n ≠ d ∧ n ≠ fld w 10 5 then some (.stpPost d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
   -- DSB SY, DSB ISH, ISB; DC CVAU Xt, IC IVAU Xt: nothing this machine has, like `dmb`
   else if w = 0xD5033F9F ∨ w = 0xD5033B9F ∨ w = 0xD5033FDF ∨ fld w 5 27 = 0x6A85BD9 ∨ fld w 5 27 = 0x6A85BA9 then some .dmb
+  -- LDR (literal), 64-bit: 01011000 imm19 Rt; STR (unsigned offset), 32-bit: 1011100100 imm12 Rn Rt
+  else if top8 = 0b01011000 then some (.ldrLit d (sext (fld w 5 19) 19))
+  else if fld w 22 10 = 0b1011100100 then some (.strw d n (fld w 10 12 * 4))
   else none
 
 /-- The instructions that may set the PC. -/
@@ -442,6 +449,8 @@ def exec (i : I) (m : A) : A :=
   | .stpPost t t2 n off =>
     let a := m.rs n
     { m4 with mem := write64 (write64 m.mem a (m.rz t)) (a + 8) (m.rz t2) }.ws n (a + UInt64.ofInt off)
+  | .ldrLit t off => m4.wz t (read64 m.mem (m.pc + UInt64.ofInt (4 * off)))
+  | .strw t n off => { m4 with mem := writeN m.mem (m.rs n + UInt64.ofNat off) (m.rz t) 4 }
 
 /-- The word at `pc`, if `pc` is in the code. -/
 def fetch (code : List UInt32) (base pc : Nat) : Option UInt32 :=

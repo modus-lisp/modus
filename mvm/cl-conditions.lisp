@@ -1046,6 +1046,9 @@
                   (%report-escaping-condition "error-signal-trace"))
                 ;; the debugger's turn, as in SBCL, before anything unwinds
                 (%maybe-call-debugger-hooks cond-obj)
+                ;; Again: what ran since -- a handler, or a surface compiled on first use,
+                ;; whose undefined-function warnings are conditions -- may have signalled.
+                (setq *current-condition* cond-obj)
                 (%hc-longjmp))
               (progn
                 (%maybe-call-debugger-hooks cond-obj)
@@ -1193,7 +1196,7 @@
           nil
           ;; Unhandled: behave like ERROR (longjmp to handler-case or halt).
           (if (%error-handler-active-p)
-              (%hc-longjmp)
+              (progn (setq *current-condition* cond-obj) (%hc-longjmp))
               (progn
                 (%report-escaping-condition "cerror-no-armed-handler")
                 (write-string-serial "ERR:")
@@ -3131,7 +3134,10 @@
   (%associate-active-restart-frames c)
   (let ((handled (%signal-condition c)))
     (cond (handled nil)
-          ((%error-handler-active-p) (%maybe-call-debugger-hooks c) (%hc-longjmp))
+          ((%error-handler-active-p)
+           (%maybe-call-debugger-hooks c)
+           (setq *current-condition* c)         ; as ERROR does
+           (%hc-longjmp))
           (t nil))))
 
 (defun %capture-signal-frames (c)

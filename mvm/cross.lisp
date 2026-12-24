@@ -76,6 +76,10 @@
   "Set while translating for arm32: the bytecode offset of %NARM-EXPORT-TABLE, in front
    of which translate-arm32.lisp writes the native tier's export table.")
 
+(defvar *riscv-export-marker-offset* nil
+  "Set while translating for RISC-V: the bytecode offset of %NRV-EXPORT-TABLE, in front of
+   which translate-riscv.lisp writes the native tier's export table.")
+
 (defvar *late-source-fills* nil
   "Alist (PLACEHOLDER . FUNCTION): before a compilation reads its source, each
    PLACEHOLDER string in it is replaced by FUNCTION's text, called THEN -- after
@@ -258,6 +262,12 @@
             ;; ... and the arm32 tier's (translate-arm32.lisp *ARM32-EXPORT-MARKER-OFFSET*)
             (setq modus.mvm::*arm32-export-marker-offset*
                   (let ((fi (find "%NARM-EXPORT-TABLE" fn-list
+                                  :key (lambda (fi) (string (mvm-function-info-name fi)))
+                                  :test #'string-equal)))
+                    (and fi (mvm-function-info-bytecode-offset fi))))
+            ;; ... and RISC-V's (translate-riscv.lisp *RISCV-EXPORT-MARKER-OFFSET*)
+            (setq modus.mvm::*riscv-export-marker-offset*
+                  (let ((fi (find "%NRV-EXPORT-TABLE" fn-list
                                   :key (lambda (fi) (string (mvm-function-info-name fi)))
                                   :test #'string-equal)))
                     (and fi (mvm-function-info-bytecode-offset fi))))

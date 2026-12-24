@@ -1197,6 +1197,213 @@
     (rv-current-offset tmp)))
 
 ;;; ============================================================
+;;; RV64: opcodes only runtime-compiled code uses
+;;; ============================================================
+;;;
+;;; The shared 64-bit pea layers and the in-image compiler use these; the image's own code does
+;;; not (its shape has no unboxed floats), so they came with the native tier.  FP vreg Fn is
+;;; f(2+n): f0 and f1 are the boxed ops' scratch.  The compiler keeps none across a call.
+;;; NOT here, so a function using one stays interpreted: the four-lane V4-* and integer-lane
+;;; VI-* classes, which would need the V extension, and what only x86-64 emits.
+(defun rv-fp-phys (n)
+  (if (<= 0 n 29) (+ n 2) (error "MVM RISC-V: no FP register for F~D" n)))
+
+(defun rv-emit-lane-address (buf arr idx shift)
+  "t2 = ARR + (IDX << SHIFT), IDX a tagged index."
+  (rv-emit-slli buf +rv-t2+ idx shift)
+  (rv-emit-add buf +rv-t2+ +rv-t2+ arr))
+
+(defun rv-translate-runtime-op (buf op o0 o1 o2 o3)
+  "Emit OP, whose operands are O0..O3 (NIL past its own), and return T; NIL, with nothing
+   emitted, when it is not one of these.  Scratch: t0/t1 hold spilled operands."
+  (let ((t0 +rv-t0+) (t1 +rv-t1+) (t2 +rv-t2+) (t3 +rv-t3+) (t4 +rv-t4+) (t5 +rv-t5+)
+        (word-at (- (rv-word-size) (rv-object-tag))))
+    (cond
+      ;; ---- integers ----
+      ((or (= op +op-li-addr+) (= op +op-li-taddr+))
+       (rv-emit-li buf t0 (if (= op +op-li-taddr+) (ash o1 1) o1))
+       (rv-store-vreg buf o0 t0) t)
+      ((= op +op-add-imm+)
+       (let ((ra (rv-vreg-or-load buf o1 t0)) (k (%imm32-signed o2)))
+         (if (<= -2048 k 2047)
+             (rv-emit-addi buf t0 ra k)
+             (progn (rv-emit-li buf t1 k) (rv-emit-add buf t0 ra t1)))
+         (rv-store-vreg buf o0 t0) t))
+      ((or (= op +op-and-imm+) (= op +op-or-imm+) (= op +op-xor-imm+))
+       (let ((ra (rv-vreg-or-load buf o1 t0))
+             (k (if (logbitp 63 o2) (- o2 #x10000000000000000) o2)))
+         (if (<= -2048 k 2047)
+             (cond ((= op +op-and-imm+) (rv-emit-andi buf t0 ra k))
+                   ((= op +op-or-imm+) (rv-emit-ori buf t0 ra k))
+                   (t (rv-emit-xori buf t0 ra k)))
+             (progn
+               (rv-emit-li buf t1 k)
+               (cond ((= op +op-and-imm+) (rv-emit-and buf t0 ra t1))
+                     ((= op +op-or-imm+) (rv-emit-or buf t0 ra t1))
+                     (t (rv-emit-xor buf t0 ra t1)))))
+         (rv-store-vreg buf o0 t0) t))
+      ((or (= op +op-mulsplit-lo+) (= op +op-mulsplit-hi+))
+       ;; the SIGNED 128-bit product of the untagged operands, split at bit O3
+       (rv-emit-srai buf t0 (rv-vreg-or-load buf o1 t0) 1)
+       (rv-emit-srai buf t1 (rv-vreg-or-load buf o2 t1) 1)
+       (rv-emit-mul buf t2 t0 t1)
+       (if (= op +op-mulsplit-hi+)
+           (progn (rv-emit-mulh buf t0 t0 t1)
+                  (rv-emit-slli buf t0 t0 (- 64 o3))
+                  (rv-emit-srli buf t2 t2 o3)
+                  (rv-emit-or buf t0 t0 t2))
+           (progn (rv-emit-slli buf t0 t2 (- 64 o3))
+                  (rv-emit-srli buf t0 t0 (- 64 o3))))
+       (rv-emit-slli buf t0 t0 1)
+       (rv-store-vreg buf o0 t0) t)
+      ((or (= op +op-mul64lo+) (= op +op-mul64hi+))
+       (let ((ra (rv-vreg-or-load buf o1 t0)) (rb (rv-vreg-or-load buf o2 t1)))
+         (if (= op +op-mul64lo+) (rv-emit-mul buf t0 ra rb) (rv-emit-mulhu buf t0 ra rb))
+         (rv-store-vreg buf o0 t0) t))
+      ((= op +op-acc128+)
+       ;; mem128[O0] += O2:O1, all raw
+       (let ((addr (rv-vreg-or-load buf o0 t0)) (lo (rv-vreg-or-load buf o1 t1))
+             (hi (rv-vreg-or-load buf o2 t2)))
+         (rv-emit-ld buf t3 addr 0)
+         (rv-emit-add buf t3 t3 lo)
+         (rv-emit-sltu buf t4 t3 lo)                ; the carry
+         (rv-emit-sd buf t3 addr 0)
+         (rv-emit-ld buf t5 addr 8)
+         (rv-emit-add buf t5 t5 hi)
+         (rv-emit-add buf t5 t5 t4)
+         (rv-emit-sd buf t5 addr 8) t))
+      ;; ---- FP registers: moves in and out ----
+      ((or (= op +op-fp-unbox+) (= op +op-fpd-unbox+))
+       (rv-float-load-bits buf (rv-vreg-or-load buf o1 t1) t0 t2)
+       (rv-emit-fmv-d-x buf (rv-fp-phys o0) t0)
+       (when (= op +op-fp-unbox+)
+         (rv-emit-fcvt-s-d buf (rv-fp-phys o0) (rv-fp-phys o0)))
+       t)
+      ((or (= op +op-fp-box+) (= op +op-fpd-box+))
+       (if (= op +op-fp-box+)
+           (progn (rv-emit-fcvt-d-s buf 0 (rv-fp-phys o1)) (rv-emit-fmv-x-d buf t0 0))
+           (rv-emit-fmv-x-d buf t0 (rv-fp-phys o1)))
+       (rv-float-box buf t0 t1 t2 (if (= op +op-fp-box+) #x64 #x60))
+       (rv-store-vreg buf o0 t2) t)
+      ;; packed singles start one word in, doubles 16 bytes (RV-EMIT-GC-COLLECTOR's SIZE-RULE)
+      ((or (= op +op-fp-lane-load+) (= op +op-fpd-lane-load+))
+       (let ((arr (rv-vreg-or-load buf o1 t0)) (idx (rv-vreg-or-load buf o2 t1)))
+         (if (= op +op-fp-lane-load+)
+             (progn (rv-emit-lane-address buf arr idx 1)
+                    (rv-emit-flw buf (rv-fp-phys o0) t2 word-at))
+             (progn (rv-emit-lane-address buf arr idx 2)
+                    (rv-emit-fld buf (rv-fp-phys o0) t2 (- 16 (rv-object-tag)))))
+         t))
+      ((or (= op +op-fp-lane-store+) (= op +op-fpd-lane-store+))
+       (let ((arr (rv-vreg-or-load buf o0 t0)) (idx (rv-vreg-or-load buf o1 t1)))
+         (if (= op +op-fp-lane-store+)
+             (progn (rv-emit-lane-address buf arr idx 1)
+                    (rv-emit-fsw buf (rv-fp-phys o2) t2 word-at))
+             (progn (rv-emit-lane-address buf arr idx 2)
+                    (rv-emit-fsd buf (rv-fp-phys o2) t2 (- 16 (rv-object-tag)))))
+         t))
+      ((= op +op-fp-mov+)
+       ;; all 64 bits, a single's NaN box included: FSGNJ.D
+       (unless (= o0 o1)
+         (rv-emit-fp-r buf #x11 (rv-fp-phys o1) (rv-fp-phys o1) 0 (rv-fp-phys o0)))
+       t)
+      ((or (= op +op-fpd-li+) (= op +op-fp-li+))
+       (rv-emit-li buf t0 (logior (ash (logand o1 #xFFFFFFFF) 32) (logand o2 #xFFFFFFFF)))
+       (rv-emit-fmv-d-x buf (rv-fp-phys o0) t0)
+       (when (= op +op-fp-li+)
+         (rv-emit-fcvt-s-d buf (rv-fp-phys o0) (rv-fp-phys o0)))
+       t)
+      ((and (= op +op-fp-spill+) (< o2 2))
+       ;; fixnums, so the frame stays words the collector may scan: a single's 32 bits, or a
+       ;; double's high and low halves in O1 and O1+1
+       (if (= o2 0)
+           (rv-emit-fp-r buf #x70 0 (rv-fp-phys o0) 0 t1)             ; FMV.X.W
+           (progn (rv-emit-fmv-x-d buf t1 (rv-fp-phys o0))
+                  (rv-emit-srli buf t2 t1 32)
+                  (rv-emit-slli buf t2 t2 1)
+                  (rv-emit-frame-slot-access buf nil t2 o1)))
+       (rv-emit-slli buf t1 t1 32)
+       (rv-emit-srli buf t1 t1 31)
+       (rv-emit-frame-slot-access buf nil t1 (if (= o2 0) o1 (+ o1 1))) t)
+      ((and (= op +op-fp-reload+) (< o2 2))
+       (rv-emit-frame-slot-access buf t t1 o1)
+       (rv-emit-srli buf t1 t1 1)
+       (if (= o2 0)
+           (rv-emit-fp-r buf #x78 0 t1 0 (rv-fp-phys o0))              ; FMV.W.X
+           (progn (rv-emit-frame-slot-access buf t t2 (+ o1 1))
+                  (rv-emit-srli buf t2 t2 1)
+                  (rv-emit-slli buf t1 t1 32)
+                  (rv-emit-or buf t1 t1 t2)
+                  (rv-emit-fmv-d-x buf (rv-fp-phys o0) t1)))
+       t)
+      ;; ---- FP arithmetic ----
+      ((member op '(#.+op-fp-add+ #.+op-fp-sub+ #.+op-fp-mul+ #.+op-fp-div+
+                    #.+op-fpd-add+ #.+op-fpd-sub+ #.+op-fpd-mul+ #.+op-fpd-div+))
+       (rv-emit-fp-r buf (cond ((= op +op-fp-add+) #x00) ((= op +op-fp-sub+) #x04)
+                               ((= op +op-fp-mul+) #x08) ((= op +op-fp-div+) #x0C)
+                               ((= op +op-fpd-add+) #x01) ((= op +op-fpd-sub+) #x05)
+                               ((= op +op-fpd-mul+) #x09) (t #x0D))
+                     (rv-fp-phys o2) (rv-fp-phys o1) 0 (rv-fp-phys o0))
+       t)
+      ((= op +op-fp-op1+)
+       (let ((fd (rv-fp-phys o0)) (fs (rv-fp-phys o1)))
+         (cond ((= o2 0) (rv-emit-fp-r buf #x10 fs fs 2 fd))           ; FSGNJX.S: fabs
+               ((= o2 1) (rv-emit-fp-r buf #x11 fs fs 2 fd))
+               ((= o2 2) (rv-emit-fcvt-d-s buf fd fs))
+               (t (rv-emit-fcvt-s-d buf fd fs)))
+         t))
+      ((= op +op-fp-op2+)
+       ;; max.s min.s max.d min.d: FMIN is rm 0, FMAX rm 1
+       (rv-emit-fp-r buf (if (< o3 2) #x14 #x15) (rv-fp-phys o2) (rv-fp-phys o1)
+                     (if (evenp o3) 1 0) (rv-fp-phys o0))
+       t)
+      ((or (= op +op-fpd-lt+) (= op +op-fpd-le+) (= op +op-fp-cmp+))
+       ;; FLT is rm 1, FLE rm 0; both 0 for an unordered pair
+       (rv-emit-fp-r buf (if (= op +op-fp-cmp+) #x50 #x51) (rv-fp-phys o2) (rv-fp-phys o1)
+                     (if (if (= op +op-fp-cmp+) (= o3 0) (= op +op-fpd-lt+)) 1 0) t0)
+       (rv-emit-slli buf t0 t0 1)
+       (rv-store-vreg buf o0 t0) t)
+      ((= op +op-fp-toi+)
+       ;; FCVT.L.S / .D; the rounding modes RNE RTZ RDN RUP are 0..3, as O2's low bits are
+       (rv-emit-fp-r buf (if (< o2 4) #x60 #x61) 2 (rv-fp-phys o1) (logand o2 3) t0)
+       (rv-emit-slli buf t0 t0 1)
+       (rv-store-vreg buf o0 t0) t)
+      ((= op +op-fpd-itof+)
+       (rv-emit-srai buf t0 (rv-vreg-or-load buf o1 t0) 1)
+       (rv-emit-fcvt-d-l buf (rv-fp-phys o0) t0) t)
+      ((= op +op-fpd-scale+)
+       ;; the double 2^k from its exponent bits, then FMUL.D
+       (rv-emit-srai buf t0 (rv-vreg-or-load buf o1 t0) 1)
+       (rv-emit-addi buf t0 t0 1023)
+       (rv-emit-slli buf t0 t0 52)
+       (rv-emit-fmv-d-x buf 0 t0)
+       (rv-emit-fmul-d buf (rv-fp-phys o0) (rv-fp-phys o0) 0) t)
+      (t nil))))
+
+;;; ============================================================
+;;; Tail calls
+;;; ============================================================
+(defun rv-emit-tail-frame-pop (buf)
+  "What :TAILCALL does before its jump: the callee-saved registers and RA back from this
+   frame, then the frame popped.  NOT s8/s9/s10 (VA, VL, NIL): global state, never saved by
+   the prologue -- see RV-EMIT-EPILOGUE.  This reloaded all three from those never-written
+   slots once, i.e. rolled the allocation pointer back to whatever stale word sat there.
+   Through fp, as the epilogue does."
+  (let ((total-frame 112))
+    (rv-emit-addi buf +rv-sp+ +rv-fp+ -112)
+    (rv-emit-load-word buf +rv-ra+  +rv-sp+ (- total-frame 8))
+    (rv-emit-load-word buf +rv-fp+  +rv-sp+ (- total-frame 16))
+    (rv-emit-load-word buf +rv-s1+  +rv-sp+ (- total-frame 24))
+    (rv-emit-load-word buf +rv-s2+  +rv-sp+ (- total-frame 32))
+    (rv-emit-load-word buf +rv-s3+  +rv-sp+ (- total-frame 40))
+    (rv-emit-load-word buf +rv-s4+  +rv-sp+ (- total-frame 48))
+    (rv-emit-load-word buf +rv-s5+  +rv-sp+ (- total-frame 56))
+    (rv-emit-load-word buf +rv-s6+  +rv-sp+ (- total-frame 64))
+    (rv-emit-load-word buf +rv-s7+  +rv-sp+ (- total-frame 72))
+    (rv-emit-load-word buf +rv-s11+ +rv-sp+ (- total-frame 104))
+    (rv-emit-addi buf +rv-sp+ +rv-sp+ total-frame)))
+
+;;; ============================================================
 ;;; W32 (RV32 only; see the arm in TRANSLATE-MVM-INSN-RISCV)
 ;;; ============================================================
 (defun rv-translate-w32 (buf op o0 o1 o2)
@@ -2021,7 +2228,8 @@
        (let* ((vd (vreg 0))
               (rs (resolve (vreg 1)))
               (rc (resolve2 (vreg 2))))
-         (rv-emit-sll buf +rv-t0+ rs rc)
+         (rv-emit-srai buf +rv-t1+ rc 1)              ; untag the count
+         (rv-emit-sll buf +rv-t0+ rs +rv-t1+)
          (store-result vd +rv-t0+)))
 
       (#.+op-sarv+
@@ -2029,7 +2237,8 @@
        (let* ((vd (vreg 0))
               (rs (resolve (vreg 1)))
               (rc (resolve2 (vreg 2))))
-         (rv-emit-sra buf +rv-t0+ rs rc)
+         (rv-emit-srai buf +rv-t1+ rc 1)              ; untag the count
+         (rv-emit-sra buf +rv-t0+ rs +rv-t1+)
          (store-result vd +rv-t0+)))
 
       (#.+op-ldb+
@@ -2655,27 +2864,8 @@
        (let* ((target-idx (vreg 0))
               (target-offset (if function-table
                                  (gethash target-idx function-table)
-                                 0))
-              (total-frame (+ *rv-locals-bytes* 112)))
-         (when (> total-frame 2048)
-           (error "MVM RISC-V: TAILCALL from a ~D-byte frame is not implemented" total-frame))
-         ;; Restore callee-saved registers
-         (rv-emit-load-word buf +rv-ra+  +rv-sp+ (- total-frame 8))
-         (rv-emit-load-word buf +rv-fp+  +rv-sp+ (- total-frame 16))
-         (rv-emit-load-word buf +rv-s1+  +rv-sp+ (- total-frame 24))
-         (rv-emit-load-word buf +rv-s2+  +rv-sp+ (- total-frame 32))
-         (rv-emit-load-word buf +rv-s3+  +rv-sp+ (- total-frame 40))
-         (rv-emit-load-word buf +rv-s4+  +rv-sp+ (- total-frame 48))
-         (rv-emit-load-word buf +rv-s5+  +rv-sp+ (- total-frame 56))
-         (rv-emit-load-word buf +rv-s6+  +rv-sp+ (- total-frame 64))
-         (rv-emit-load-word buf +rv-s7+  +rv-sp+ (- total-frame 72))
-         ;; NOT s8/s9/s10 (VA, VL, NIL): global state, never saved by the
-         ;; prologue -- see rv-emit-epilogue.  This arm reloaded all three from
-         ;; those never-written slots, i.e. rolled the allocation pointer back
-         ;; to whatever stale word sat there.
-         (rv-emit-load-word buf +rv-s11+ +rv-sp+ (- total-frame 104))
-         ;; Deallocate frame
-         (rv-emit-addi buf +rv-sp+ +rv-sp+ total-frame)
+                                 0)))
+         (rv-emit-tail-frame-pop buf)
          ;; Jump to target
          (let ((rel-offset (if target-offset
                                (- target-offset (rv-current-offset buf))
@@ -3201,13 +3391,15 @@
                   (rv-emit-ebreak buf))
            (rv-translate-w32 buf opcode (vreg 0) (vreg 1) (vreg 2))))
 
-      ;; ---- Unknown opcode ----
+      ;; ---- What only runtime-compiled code uses, then unknown opcodes ----
       (otherwise
        ;; Unrecognised opcode: trap with the number in a7, and RECORD it so a
        ;; build reports the gap instead of shipping a landmine.
-       (rv-note-unimpl opcode)
-       (rv-emit-addi buf +rv-a7+ +rv-x0+ opcode)
-       (rv-emit-ebreak buf)))))
+       (unless (and *riscv-64-bit*
+                    (rv-translate-runtime-op buf opcode (vreg 0) (vreg 1) (vreg 2) (vreg 3)))
+         (rv-note-unimpl opcode)
+         (rv-emit-addi buf +rv-a7+ +rv-x0+ opcode)
+         (rv-emit-ebreak buf))))))
 
 ;;; ============================================================
 ;;; Function Prologue / Epilogue
@@ -3732,12 +3924,13 @@
 
 (defun rv-emit-epilogue (buf frame-size)
   "Emit a RISC-V function epilogue. Restores callee-saved registers and returns.
-   A frame too big for 12-bit sp offsets (see rv-emit-prologue) first points
-   sp at its 112-byte save area, which sits at fp-112."
-  (let ((total-frame (+ frame-size 112)))
-    (when (> total-frame 2048)
-      (setq total-frame 112)
-      (rv-emit-addi buf +rv-sp+ +rv-fp+ -112))
+   It first points sp at the 112-byte save area, which sits at fp-112 (see
+   rv-emit-prologue).  FROM FP, NEVER FROM SP: a RETURN-FROM among a call's
+   arguments, (list b (return-from f 0)), leaves with those already evaluated
+   still pushed, and restoring sp-relative then returned through them."
+  (declare (ignore frame-size))
+  (let ((total-frame 112))
+    (rv-emit-addi buf +rv-sp+ +rv-fp+ -112)
     ;; Restore callee-saved registers
     (rv-emit-load-word buf +rv-ra+  +rv-sp+ (- total-frame 8))
     (rv-emit-load-word buf +rv-fp+  +rv-sp+ (- total-frame 16))
@@ -3802,9 +3995,15 @@
 ;;; They live in the heap's own mapping, just past the guard band, so both
 ;;; bases are compile-time constants: nothing to publish, nothing to load.
 
+(defvar *rv-image-heap-geometry* nil
+  "In an image, RV-HOSTED-HEAP-GEOMETRY's values as a list: the native tier has no boot file.
+   RISCV-NATIVE-COINIT-TEXT writes them.")
+
 (defun rv-hosted-heap-geometry ()
   "(values heap-base heap-size guard) for the width being built, read from its
    boot file so the translator and the boot stub cannot disagree."
+  (when *rv-image-heap-geometry*
+    (return-from rv-hosted-heap-geometry (values-list *rv-image-heap-geometry*)))
   (flet ((c (name)
            (let ((sym (find-symbol name :modus.mvm)))
              (unless (and sym (boundp sym))
@@ -4237,9 +4436,36 @@
   "Set of bytecode offsets that begin a function, for the translation in
    progress; see the alignment note in TRANSLATE-MVM-TO-RISCV.")
 
+;;; THE RUNTIME NATIVE TIER (mvm/jit-riscv-native.lisp) bakes this file into the image and
+;;; needs two things from the image's own translation:
+;;;   - an EXPORT TABLE of the routines at the end of the native code, which are not functions,
+;;;     written in front of %NRV-EXPORT-TABLE;
+;;;   - a ROOT WORD at +RV-NATIVE-CONST-ROOT+ for the vector of constants runtime code loads,
+;;;     inside the low block the collector scans whole.
+(defparameter *riscv-native-tier* nil)
+(defvar *riscv-export-marker-offset* nil
+  "Bytecode offset of %NRV-EXPORT-TABLE in the module being translated, or NIL.")
+(defconstant +rv-native-const-root+ #x10000FB8
+  "The word hosted x64 keeps its JIT bump pointer in; no other hosted RISC-V code uses it.")
+
+(defun rv-emit-native-exports (buf)
+  "\"modusRXL\", a count, and each routine's distance from the magic: the collector and the
+   handler stack's two slow paths.  Fixed size; pass 1, which does not know where they are,
+   writes zeros."
+  (let ((magic (rv-current-offset buf))
+        (routines (list *rv-gc-collector-offset* *rv-hstack-push-slow-offset*
+                        *rv-hstack-pop-slow-offset*)))
+    (rv-emit-u32 buf #x75646F6D)                  ; "modu"
+    (rv-emit-u32 buf #x4C585273)                  ; "sRXL"
+    (rv-emit-u32 buf (length routines))
+    (dolist (r routines)
+      (rv-emit-u32 buf (if (integerp r) (logand (- r magic) #xFFFFFFFF) 0)))))
+
 (defun rv-align-function-start (buf mvm-pc)
   "Pad BUF with NOPs to a 16-byte boundary if MVM-PC begins a function.
    Depends only on the buffer offset, so both passes pad identically."
+  (when (and *riscv-native-tier* (eql mvm-pc *riscv-export-marker-offset*))
+    (rv-emit-native-exports buf))
   (when (and *rv-fn-starts* (gethash mvm-pc *rv-fn-starts*))
     (loop until (zerop (mod (rv-current-offset buf) 16))
           do (rv-emit-nop buf))))
@@ -4394,6 +4620,53 @@
                          (setf (gethash mvm-offset fn-map) native-offset))))
                    function-table))
         (values final-buf fn-map)))))
+
+;;; HOST ONLY from here (the native tier bakes this file up to RISCV-NATIVE-STATE-NAME-P).
+
+(defun riscv-native-state-name-p (name)
+  "Per-translation state, not configuration: the native tier binds these."
+  (member name '("*RISCV-LI-CONST-PATCHES*" "*RISCV-UNIMPL-OPS*" "*RISCV-GENARITH-OFFSETS*"
+                 "*RISCV-EXPORT-MARKER-OFFSET*" "*RV-LOCALS-BYTES*" "*RV-FN-STARTS*"
+                 "*RV-IMAGE-HEAP-GEOMETRY*" "*RV-GC-COLLECTOR-OFFSET*" "*RV-HSTACK-PUSH-SLOW-OFFSET*"
+                 "*RV-HSTACK-POP-SLOW-OFFSET*")
+          :test #'string=))
+
+(defun riscv-native-dumpable-p (v)
+  (typecase v
+    ((or number character string symbol) t)
+    (cons (and (riscv-native-dumpable-p (car v)) (riscv-native-dumpable-p (cdr v))))
+    (simple-vector (every #'riscv-native-dumpable-p v))
+    (t nil)))
+
+(defun riscv-native-coinit-text ()
+  "Source text for jit-riscv-native.lisp's %NRV-COINIT body: SETQs giving the image's emitter
+   the configuration this image was translated with (a DEFVAR's initial value never runs in
+   the image).  Every bound *RV-...* and *RISCV-...* special that is configuration and
+   readable data.  Called by cross.lisp's LATE-SOURCE-FILL, when the host's values are final."
+  (let ((forms nil) (skipped nil) (pkg (find-package :modus.mvm)))
+    (do-symbols (s pkg)
+      (let ((n (symbol-name s)))
+        (when (and (eq (symbol-package s) pkg) (boundp s) (not (constantp s))
+                   (or (and (> (length n) 4) (string= "*RV-" n :end2 4))
+                       (and (> (length n) 7) (string= "*RISCV-" n :end2 7)))
+                   (not (riscv-native-state-name-p n)))
+          (if (riscv-native-dumpable-p (symbol-value s))
+              (push (cons n (let ((*package* (find-package :keyword)))
+                              (format nil "'~S" (symbol-value s))))
+                    forms)
+              (push n skipped)))))
+    (setq forms (sort forms #'string< :key #'car))
+    (format t "~&;; riscv native tier: ~D emitter settings carried into the image~@[; not data: ~{~A~^ ~}~]~%"
+            (length forms) (sort skipped #'string<))
+    (with-output-to-string (o)
+      (let ((*package* pkg) (*print-readably* nil) (*print-pretty* nil) (*print-base* 10)
+            (*print-radix* nil) (*print-circle* nil))
+        (format o "(progn")
+        (dolist (f forms)
+          (format o "~%    (setq ~A ~A)" (string-downcase (car f)) (cdr f)))
+        (format o "~%    (setq *rv-image-heap-geometry* '~S)"
+                (multiple-value-list (rv-hosted-heap-geometry)))
+        (format o "~%    t)")))))
 
 ;;; ============================================================
 ;;; Target Descriptor Installation

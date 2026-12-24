@@ -492,6 +492,16 @@
         :report "Call a function given in its place."
         (return (if (functionp f) f (fdefinition f)))))))
 
+(defun %undefined-call-stub (name)
+  "A function that stands for the undefined NAME in a native tier's call cell
+   (jit-i386-native.lisp and its siblings): called before NAME is defined, it signals
+   UNDEFINED-FUNCTION as %INTERP-UNDEFINED-CALL does, under the name -- the cell held NIL
+   once, and the error said \"The function NIL is undefined\".  One taken as #'NAME calls
+   the definition made since."
+  (lambda (&rest args)
+    (apply (or (%mvm-resolve-runtime-fn name) (%interp-undefined-call (list name) name))
+           args)))
+
 (defun %mvm-rt-cell-store-p-1 (cell name)
   "%MVM-RT-CELL-STORE-P with the stub's cache cell in hand."
   (if (consp cell)
@@ -1389,6 +1399,14 @@
               tr)))
       (%mvm-make-trampoline bc ftab rt (%prim-aref v 0) (%prim-aref v 1) lam-offsets)))
 
+(defconstant %mvm-arg-wrap-budget 64
+  "How far (in conses) an ordinary native-call argument is searched for
+   in-module closures.  A closure inside a LIST argument used to stay a raw
+   bytecode offset, and the native callee FUNCALLed it into address 0x365:
+   (mapcar #'funcall <list of lambdas>) -- upstream DO.15 / DO*.15 -- and a
+   restart-case :INTERACTIVE lambda inside %RC-ENTER's cell list
+   (RESTART-CASE.33).  Storage sinks keep the larger 1000.")
+
 (defun %mvm-wrap-escaping-result (v bc ftab rt lam-offsets)
   "Wrap an mvm-eval RESULT value (the thunk's return) that is an in-module
    #x52 lambda closure in a re-entrant trampoline, so the value production
@@ -1398,13 +1416,17 @@
    NEVER wrapped here: eval results are ordinary data far more often than
    captureless-lambda offsets, and under *mvm-eval-runtime-p* compile-lambda
    materializes captureless lambdas as #x52 closures, so the raw-offset
-   shape doesn't escape as a result value.  Everything except a
-   #x52-with-recorded-lambda-offset passes through unchanged."
-  (if (and v (not (consp v)) (not (integerp v))
-           (= (obj-subtag v) #x52)
-           (%mvm-module-fn-offset-p (%prim-aref v 0) lam-offsets))
-      (%mvm-escape-trampoline v bc ftab rt lam-offsets)
-      v))
+   shape doesn't escape as a result value.  A closure inside a LIST result
+   escapes too: (funcall (car (f))), F returning (list (lambda ...)), jumped
+   to a bytecode offset.  So a list is searched as an argument list is
+   (%MVM-ARG-WRAP-BUDGET conses).  Everything else passes through unchanged."
+  (cond ((consp v)
+         (%mvm-wrap-escaping-deep v bc ftab rt lam-offsets %mvm-arg-wrap-budget))
+        ((and v (not (integerp v))
+              (= (obj-subtag v) #x52)
+              (%mvm-module-fn-offset-p (%prim-aref v 0) lam-offsets))
+         (%mvm-escape-trampoline v bc ftab rt lam-offsets))
+        (t v)))
 
 ;;; ============================================================
 ;;; Native-call argument collection (register file + overflow stack)
@@ -1492,13 +1514,13 @@
             v)
           (%mvm-wrap-escaping v bc ftab rt lam-offsets))))
 
-(defconstant %mvm-arg-wrap-budget 64
-  "How far (in conses) an ordinary native-call argument is searched for
-   in-module closures.  A closure inside a LIST argument used to stay a raw
-   bytecode offset, and the native callee FUNCALLed it into address 0x365:
-   (mapcar #'funcall <list of lambdas>) -- upstream DO.15 / DO*.15 -- and a
-   restart-case :INTERACTIVE lambda inside %RC-ENTER's cell list
-   (RESTART-CASE.33).  Storage sinks keep the larger 1000.")
+(defun %mvm-wrap-stored-list (v bc ftab rt lam-offsets)
+  "V as a store into a cons leaves it.  The cons may be anyone's -- a special's value cell is
+   one, and an inline binding is a SET-CDR of it -- so a list's closures become functions first,
+   as an argument list's do.  Only the first few conses: a loop that links lists stores one at
+   every step.  A bare closure is left alone; it may be going into the box of a captured
+   variable, which this module calls directly."
+  (if (consp v) (%mvm-wrap-escaping-deep v bc ftab rt lam-offsets 8) v))
 
 (defun %mvm-collect-call-args (state regs nargs bc ftab rt lam-offsets &optional no-wrap)
   "Collect the NARGS arguments for a native bridge call, in order
@@ -3249,7 +3271,8 @@
                (let ((cell (svref regs vd)))
                  (unless (consp cell)
                    (error 'mvm-type-error :operation "SETCAR" :expected "cons" :got cell))
-                 (rplaca cell (svref regs vs)))
+                 (rplaca cell (%mvm-wrap-stored-list (svref regs vs) bc ftab runtime-table
+                                                     lambda-offsets)))
                (setf pc npc2))))
 
           (#.+op-setcdr+
@@ -3258,7 +3281,8 @@
                (let ((cell (svref regs vd)))
                  (unless (consp cell)
                    (error 'mvm-type-error :operation "SETCDR" :expected "cons" :got cell))
-                 (rplacd cell (svref regs vs)))
+                 (rplacd cell (%mvm-wrap-stored-list (svref regs vs) bc ftab runtime-table
+                                                     lambda-offsets)))
                (setf pc npc2))))
 
           (#.+op-consp+

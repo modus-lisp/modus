@@ -21,7 +21,10 @@
 ;;;; doubles) and NOT the six single-float f32 ops, which i386 also lacks while
 ;;;; shipping.  A trap census then said it needs FIVE of the 23 #x05xx traps.  All
 ;;;; thirteen are in; #x0530 (mmap-exec-page, 393 SITES) is not, and needs not to
-;;;; be — that is the JIT seam, and *JIT-ON* is forced off here exactly as on i386.
+;;;; be — that is x64's JIT seam, and *JIT-ON* is forced off here exactly as on i386.
+;;;;
+;;;; RUN-TIME CODE IS NATIVE by the native tier, mvm/jit-riscv-native.lisp (docs/riscv64.md);
+;;;; MODUS_RV64_JIT=0 builds without it, and what is loaded or typed is then interpreted.
 
 ;;; ============================================================
 ;;; ARCH SLOTS — Linux/RISC-V 64
@@ -295,6 +298,9 @@
 (setf *riscv-unimpl-ops* nil)
 (install-riscv-translator)
 (riscv-set-linux-mode t)
+;; The native tier (mvm/jit-riscv-native.lisp; MODUS_RV64_JIT=0 off): the image carries its
+;; export table.
+(setf *riscv-native-tier* (cl-user::%rv64-native-tier-p))
 
 (let* ((out (or (sb-ext:posix-getenv "MODUS_RISCV64_OUT")
                 (sb-ext:posix-getenv "MODUS_CLI_OUT")

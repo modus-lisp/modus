@@ -511,13 +511,9 @@
           ;; an i386 JIT arm lands; it is tracked as an open item, not a fact
           ;; about the hardware.
           ((eq *cli-arch* :i386) nil)
-          ;; RISC-V: no in-image JIT, for the same reason as i386 — there is no
-          ;; runtime PROT_EXEC page primitive on its trap table (#x0530/#x0531
-          ;; are unimplemented), so baking the translator would leave
-          ;; %jit-translate-page failing every form: the same interpret path plus
-          ;; a megabyte of dead code.  mvm-eval's JIT seam falls back cleanly, so
-          ;; the image is CORRECT, just slower.  Removing this line is the whole
-          ;; change when a RISC-V JIT arm lands.
+          ;; RISC-V: not this JIT, for the same reason as i386 (no runtime
+          ;; PROT_EXEC page primitive: traps #x0530/#x0531).  As there, native
+          ;; code is the native tier's: %RV64-NATIVE-TIER-P.
           ((member *cli-arch* '(:riscv64 :riscv32 :arm32 :68k :ppc32)) nil)
           ((and no (> (length no) 0)) nil)           ; MODUS_NO_JIT → rollback to interpret
           (v (or (string= v "1") (string-equal v "t") (string-equal v "yes")))  ; explicit
@@ -1076,6 +1072,28 @@
                  (modus.mvm::%source-file-trailer "mvm/translate-arm32.lisp")
                  (string #\Newline))))
 
+;;; THE NATIVE riscv64 TIER (mvm/jit-riscv-native.lisp): the same design on hosted RV64.  On by
+;;; default (MODUS_RV64_JIT=0 off).  translate-riscv.lisp (up to its host-only tail, at
+;;; RISCV-NATIVE-STATE-NAME-P, DEFVAR initforms stripped) goes into the translator slot and
+;;; jit-riscv-native.lisp into the late slot.  The emitter's settings are filled in when
+;;; BUILD-IMAGE compiles (RISCV-NATIVE-COINIT-TEXT); the build sets *RISCV-NATIVE-TIER* so the
+;;; image carries the export table.
+(defun %rv64-native-tier-p ()
+  (and (eq *cli-arch* :riscv64) (not (equal (sb-ext:posix-getenv "MODUS_RV64_JIT") "0"))))
+
+(defun %rv64-native-tier-source ()
+  (pushnew (cons "'(:nrv-coinit :pending)" 'modus.mvm::riscv-native-coinit-text)
+           modus.mvm::*late-source-fills* :test #'equal)
+  (let* ((src (mvm-text "mvm/translate-riscv.lisp"))
+         (marker "(defun riscv-native-state-name-p")
+         (pos (search marker src)))
+    (unless pos (error "riscv native tier: no RISCV-NATIVE-STATE-NAME-P strip marker"))
+    (concatenate 'string
+                 (%strip-global-inits (subseq src 0 pos))
+                 modus.mvm::*build-package-reset-text*
+                 (modus.mvm::%source-file-trailer "mvm/translate-riscv.lisp")
+                 (string #\Newline))))
+
 ;;; The assembled translator slot, spliced into *all-runtime-source* and
 ;;; *full-source* as ONE unit.  Both arches: <encoder?> <translator> <co-init>,
 ;;; each followed by a newline — byte-identical on x64 to the three separate
@@ -1098,6 +1116,7 @@
     ((%i386-native-tier-p) (%i386-native-tier-source))
     ((%ppc-native-tier-p) (%ppc-native-tier-source))
     ((%arm32-native-tier-p) (%arm32-native-tier-source))
+    ((%rv64-native-tier-p) (%rv64-native-tier-source))
     ((member *cli-arch* '(:i386 :riscv64 :riscv32 :arm32 :68k :ppc32)) "")
     (t (error "build-cli-common: unknown *cli-arch* ~S ~
                (want :x64, :aarch64, :i386, :riscv64, :riscv32, :arm32, :68k or :ppc32)"
@@ -1607,6 +1626,11 @@
     ;; because the bare-metal Pi image is its whole point (docs/save-and-die.md);
     ;; the arch slots supply the I/O seams (a file on Linux, a RAM range there).
     (mvm-text "lib/save-image.lisp")
+    ;; Hosted i386, ppc32 and riscv64 exited with an empty file.  (Their bare boards may
+    ;; have a core of their own: ppcmac does.)
+    (if (and (member *cli-arch* '(:i386 :ppc32 :riscv64)) (not *cli-bare-metal*))
+        (format nil "~%(defun %core-supported-p () nil)~%")
+        "")
     ;; A core holds raw addresses into THIS binary's text (function entries,
     ;; JIT call targets), so it may only restore under the binary that wrote
     ;; it.  A fresh id per build, checked by %RESTORE-IMAGE.
@@ -3479,6 +3503,7 @@
       (cond ((%i386-native-tier-p) (mvm-text "mvm/jit-i386-native.lisp"))
             ((%ppc-native-tier-p) (mvm-text "mvm/jit-ppc-native.lisp"))
             ((%arm32-native-tier-p) (mvm-text "mvm/jit-arm32-native.lisp"))
+            ((%rv64-native-tier-p) (mvm-text "mvm/jit-riscv-native.lisp"))
             (t "")))
   "Arch source placed after the CL runtime, the compiler and mvm-eval (see the
    slot in *FULL-SOURCE*).  A build may bind it first to add its own.")

@@ -167,12 +167,16 @@ the image: a DEFVAR's initform does not run there).")
   "What a call to NAME reaches now: its function object, or NIL."
   (%mvm-resolve-runtime-fn name))
 
+(defun %narm-cell-fn (name)
+  "What NAME's cell holds: its function, or one that signals NAME undefined."
+  (or (%narm-current-fn name) (%undefined-call-stub name)))
+
 (defun %narm-name-slot (name)
   "The cell of runtime function NAME, made on first use holding its object now."
   (or (gethash name *narm-name-slots*)
       (let ((n *narm-const-fill*))
         (when (>= n (length *narm-consts*)) (%narm-grow-consts))
-        (setf (svref *narm-consts* n) (%narm-current-fn name))
+        (setf (svref *narm-consts* n) (%narm-cell-fn name))
         (setq *narm-const-fill* (+ n 1))
         ;; PKG::NAME not there under its own key is what bare NAME is (%MVM-RESOLVE-RUNTIME-FN),
         ;; now or later: %NARM-REFRESH of NAME finds this cell too
@@ -190,9 +194,9 @@ the image: a DEFVAR's initform does not run there).")
   (when (and (boundp (quote *narm-name-slots*)) (hash-table-p *narm-name-slots*))
     (dolist (nm names)
       (let ((slot (gethash nm *narm-name-slots*)))
-        (when slot (setf (svref *narm-consts* slot) (%narm-current-fn nm))))
+        (when slot (setf (svref *narm-consts* slot) (%narm-cell-fn nm))))
       (dolist (q (gethash nm *narm-bare-names*))
-        (setf (svref *narm-consts* (gethash q *narm-name-slots*)) (%narm-current-fn q))))))
+        (setf (svref *narm-consts* (gethash q *narm-name-slots*)) (%narm-cell-fn q))))))
 
 (defun %fn-binding-changed (name)
   "(SETF FDEFINITION) or FMAKUNBOUND of NAME (mvm/cl-eval.lisp): its cell, if any,

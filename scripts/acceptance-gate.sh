@@ -186,7 +186,7 @@ fi
 # A published pea is used by every later compiler that has what it names, so a change
 # of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
 old_tests() { # command class
-  local t tests="division-by-zero loop-rotation static-vector"
+  local t tests="division-by-zero loop-rotation static-vector interp-lambda-in-list runtime-ops condition-survives-signalling undefined-names"
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
   for t in $tests; do
     [ -f "$FIX_WT/test/$t.lisp" ] || continue

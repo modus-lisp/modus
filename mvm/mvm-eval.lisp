@@ -1194,6 +1194,10 @@
       (%jit-bridge-resolve idx))
     (use-value (f)
       :report "Call a function given in its place."
+      ;; For this call only: a new generation, so that neither
+      ;; %JIT-BRIDGE-LOOKUP nor %JIT-BRIDGE-ANY keeps F as the callee's
+      ;; definition.
+      (setq *jit-bridge-gen* (+ *jit-bridge-gen* 1))
       (if (functionp f) f (fdefinition f)))))
 ;; THE BRIDGE'S HIT, INLINE: a cached pair whose site is settled (patched, or
 ;; retired because the callee is a closure -- every runtime DEFCLASS accessor)
@@ -1606,13 +1610,16 @@
   "Late-bound target of a #'NAME value thunk: resolve the name whose index the
    thunk stored in the fn-addr slot, then apply it to the caller's arguments."
   (let* ((idx (mem-ref #x10000178 :u32))
+         (gen *jit-bridge-gen*)
          (f (%jit-bridge-lookup idx)))
     ;; Cache a NATIVE target (tag-3 code word) in the thunk so the next call
     ;; branches straight to it; a heap function (interpreted closure, tag 9)
     ;; keeps taking this path.  Cleared by %jit-fnaddr-thunk-invalidate on
     ;; redefinition.
     (let ((word (%val->word f)))
-      (when (eql (logand word 15) 3)
+      ;; Not when the generation moved during the lookup: F may be a USE-VALUE
+      ;; restart's, which stands in for this one call.
+      (when (and (eql (logand word 15) 3) (eql gen *jit-bridge-gen*))
         (let* ((nm (aref *jit-bridge-names* idx))
                (h (%jit-fnaddr-thunk-entry nm)))
           ;; RAW-ADDR-AUDIT: the thunk's LDR reads the slot's RAW bits, and a

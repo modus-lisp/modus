@@ -255,11 +255,20 @@
     (%gc-force))
   (%core-from-start))
 
+(declaim (overridable %core-supported-p))
+(defun %core-supported-p ()
+  "Whether this port can save and restore a core at all.  A hosted port that cannot -- its file
+   opens or its native code area are not carried -- answers NIL (build-cli-common.lisp), so that
+   SAVE-AND-DIE says so instead of exiting with an empty file."
+  t)
+
 (defun %save-image (path)
   "Write a heap snapshot of this process to PATH.  Full GC first; then header,
    the 4 KB metadata window, the live heap range and the two bitmap slices.
    Returns the number of live heap bytes saved.  Refuses while the JIT is on
    (see the file header)."
+  (unless (%core-supported-p)
+    (error "save-image: this port of modus cannot save a core"))
   ;; A core is ONE contiguous range: an old space (GC-TENURE) goes back into an
   ;; ordinary semispace first.
   (when (%gc-old-space-p) (gc-untenure))

@@ -38,9 +38,13 @@
       ((and (consp ix) (eq (car ix) reg)) (cdr ix))
       (*%cond-reg-indexing* nil)
       (t
+       ;; Under the runtime lock, which makes the shared heap the active one: a
+       ;; worker may be the first to ask, and a global cannot hold its objects.
+       (%rt-enter)
        (setq *%cond-reg-indexing* t)
        (unwind-protect (%cond-reg-make-index reg)
-         (setq *%cond-reg-indexing* nil))))))
+         (setq *%cond-reg-indexing* nil)
+         (%rt-leave))))))
 
 (defun %cond-reg-make-index (reg)
         (let ((h (make-hash-table :test 'eql)))

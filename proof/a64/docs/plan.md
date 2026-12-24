@@ -410,15 +410,20 @@ Done 2026-12-24.  119 commits newer than 10d157ca.  For the hosted CLI the trans
 4. **Addresses filled in after the page is there**: `fn-addr` with four half-words, `adrp` to the layout's addresses, and the `GENERIC-` functions and the handler
    routines by address.  No call pad.
 
-**The first is under way.**  The plan: a function with homes is the function of the bytecode with its slot accesses rewritten to `mov`s (`F'`), and
-`F'` is what is proved already.  So what is left is a statement about programs only: a run of `F` is a run of `F'`, its state the same but for the homes.
+**The first is proved** (2026-12-24), but for the comparison with pages the JIT really made.  A function with homes is the function of the bytecode with its slot
+accesses rewritten (`F'`), and `F'` is what `function_returns` is about.  So what was left is a statement about programs only: a run of `F` is a run of `F'`, its state the
+same but for the homes.
 
-- Done: a callee finds V9-V15 unknown and, in the description, 0 (`kIn`, `Act.goIn`), so its run does not depend on where its caller keeps things.  The old rule let it read
-  V9-V13.  `--flow` takes them as unknown on entry and finds no function of the image that reads one.  All proofs and instances hold with the new rule.
-- Done: `Proofs/Overlay.lean`: `ov H r s` is `s` with other words in the vregs `H`; every instruction that names none of them does the same there (`step_ov`,
-  `stepX_ov`, `stepFpA_ov`, `stepLane_ov`, `stepBox_ov`, `stepBlk_ov`).
-- To do: `F'` and the induction over `Runs`; the entry's copies into homes (a new instruction, `Ins`); the words of a `mov` that was a slot access (another scratch register
-  when the other operand is V14 or V15); templates from the translator in JIT mode; the check on real pages.
+- A callee finds V9-V15 unknown and, in the description, 0 (`kIn`, `Act.goIn`), so its run does not depend on where its caller keeps things.  The old rule let it read
+  V9-V13.  `--flow` takes them as unknown on entry and finds no function of the image that reads one.
+- `Proofs/Overlay.lean`: `ov H r s` is `s` with other words in the vregs `H`; every instruction that names none of them does the same there (`step_ov` and siblings).
+  `Proofs/HomeOps.lean`: so do the conditions of the rules (what it reads and writes, where a block lies).
+- Two new instructions, only in `F'` (`Ins`): `movH d s`, a slot access that is a `mov`, and `enterH np hs`, the entry's copies into homes (`Homes.lean`, words `movHT`,
+  `enterHT`).  The source of a `movH` may be a register that the slot cache knows, not the home: `via`.
+- `runs_homes` (`Proofs/HomeRuns.lean`): the induction over `Runs`.  `function_runs_homes`, `function_returns_homes`: the machine runs the words of `F'`, the result is
+  that of the bytecode `F`.
+- `HomeCheck.lean`: `HImg.homesB`, the check that a page's function is such an `F'`; `homesB_sound`.  `Proofs/Instance5.lean`: a concrete run, no hypothesis left.
+- To do: the same check on real pages, which need parts 2-4 too, as nearly every one has a call or a constant.
 
 ## 25. Next
 

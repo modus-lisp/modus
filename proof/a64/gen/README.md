@@ -45,6 +45,8 @@
 - `templates15.txt`: the tails behind `add-checked`, `sub-checked`, `mul-checked` and `yield` as the finished image (modus a3a12c59) has them: 269 different ones (the way back is
   one of many), 309 distinct words, for `dec-check.py`; `tmpltest` does not read it.
 - `templates16.txt`: the shared-store guard's routine, 41 words, 34 distinct, for `dec-check.py`; `tmpltest` does not read it.
+- `templates17.txt`: frame slots in registers, as the JIT has them (`fhmov` `fhenter`), 9,840 templates, 776 distinct words, from modus a3a12c59: every home with every register,
+  with the slot cache knowing another copy or not, and the entry with seven frame sizes.  560 have no words (the value is there already).
 - `fpin.py`, `fprun.s`: operands of every kind of double, and an AArch64 program that puts them through the CPU's instructions.
   `python3 -I fpin.py SEED COUNT > IN; qemu-aarch64-static fprun < IN > OUT; ../lean/.lake/build/bin/fptest IN OUT` compares them with `Fp.lean`'s rules.
 - `dump.lisp`: loaded into a build by `../bin/dump-image MODUS-DIR OUT` (about 3 minutes).  It writes `OUT.1.txt`

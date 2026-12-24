@@ -66,3 +66,9 @@ import A64proof.Proofs.Instance2
 import A64proof.Proofs.Instance3
 import A64proof.Proofs.Instance4
 import A64proof.Proofs.Overlay
+import A64proof.Homes
+import A64proof.Proofs.HomeOps
+import A64proof.Proofs.Homes
+import A64proof.Proofs.HomeRuns
+import A64proof.HomeCheck
+import A64proof.Proofs.Instance5

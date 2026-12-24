@@ -6,6 +6,7 @@ import A64proof.Ext
 import A64proof.Handler
 import A64proof.Sys
 import A64proof.Slow
+import A64proof.Homes
 
 /-!
 # Programs: functions, branches, calls
@@ -127,6 +128,10 @@ inductive Ins where
   | saveCtx (q : Nat)
   /-- `restore-ctx Vq`: to the context in the area whose address is in Vq -/
   | restoreCtx (q : Nat)
+  /-- Vs to Vd: a read or a write of a frame slot that has a register (`Homes.lean`) -/
+  | movH (d s : Nat)
+  /-- FRAME-ENTER with the slots of `hs` in registers -/
+  | enterH (np : Nat) (hs : List (Nat × Nat))
   /-- an instruction the CPU refuses, or the call of the collector: the run ends there -/
   | stop (o : Stop)
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
@@ -145,6 +150,8 @@ def Ins.spec : Ins → Bool
   | .setCenv r | .getCenv r => decide (okReg r)
   | .sys k => sysOk k
   | .saveCtx q | .restoreCtx q => decide (okCtx q)
+  | .movH d s => decide (okReg d) && decide (okReg s)
+  | .enterH _ hs => decide (okHs hs)
   | _ => true
 
 structure Fn where
@@ -417,6 +424,15 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   | getCenv {f pc z B K R F d w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.getCenv d) →
       okReg d → B.cenv = some w →
       Runs E P f (pc + 1) z { B with s := B.s.set d w } (kill K d) R → Runs E P f pc z B K R
+  /-- a move in the translator's own words: of a word the program knows, (`k99` differs only in a mark that is of no register) -/
+  | movH {f pc z B K R F d s K2} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.movH d s) → okReg d → okReg s → K s = false →
+      (K2 = kill K d ∨ K2 = k99 d K (kill K d)) → Runs E P f (pc + 1) z (B.set d (B.s.reg s)) K2 R → Runs E P f pc z B K R
+  /-- and of one it may not know -/
+  | movHU {f pc z B K R F d s K2} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.movH d s) → okReg d → okReg s → K s = true →
+      (K2 = kU K d ∨ K2 = k99 d K (kU K d)) → Runs E P f (pc + 1) z B K2 R → Runs E P f pc z B K R
+  | enterH {f pc z B K R F np hs} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.enterH np hs) → okHs hs →
+      np - 4 ≤ B.up.length → np ≤ F.n →
+      Runs E P f (pc + 1) z (enterHS hs B K (np - 4)).1 (enterHS hs B K (np - 4)).2 R → Runs E P f pc z B K R
   /-- its instructions one by one.  They start with no pushed word of their own and leave none, and the callee
   finds one unknown word between theirs and the ones that were there: where the stub keeps the way back -/
   | cold {f pc z B K R F pre g post t D B1 K1 s1 K2 B2 K3 w} : P.fn f = some F → Fits F.n B.stack.length z →
@@ -606,6 +622,7 @@ def Cache.next (C : Cache) : Ins → Cache
   | .blk _ => C
   | .setCenv _ => C
   | .getCenv d => C.kill d
+  | .movH d _ => C.kill d
   | _ => []
 
 /-- A read of frame slot `i`: a load, or from a register that holds it. -/
@@ -666,6 +683,8 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .signals => HasAt code i sigT j
   | .saveCtx q => HasAt code i (saveCtxT q) j
   | .restoreCtx q => HasAt code i (restoreCtxT q) j
+  | .movH d s => HasAt code i (movHT d s) j
+  | .enterH np hs => HasAt code i (enterHT hs (np - 4)) j
   | .stop o => HasAt code i (stopT o) j
   | .other _ => True
 

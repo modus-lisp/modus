@@ -123,6 +123,8 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
     linkB code base p 0 ms (bitSub 0xE18) && fitB code a (emitB ms o) b
   | .setCenv r => fitB code a (setCenvT r) b
   | .getCenv d => fitB code a (getCenvT d) b
+  | .movH d s => fitB code a (movHT d s) b
+  | .enterH np hs => fitB code a (enterHT hs (np - 4)) b
   | .cold pre g post t =>
     let off : Int := (adr t : Int) - a
     let so := off26 code (a + 1)
@@ -293,7 +295,7 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     simp only [insB, Bool.and_eq_true] at h
     have := r26_sound h.1
     exact F (fitB_sound h.2) fun j x => ⟨_, this.1, this.2, by omega, x⟩
-  | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | copyArgs | sys _ | sysA _ | clock _ | page | jit | serial | exit | setTp | clone | saveCtx _ | restoreCtx _ | stop _ => exact F (fitB_sound h) fun j x => x
+  | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | movH _ _ | enterH _ _ | copyArgs | sys _ | sysA _ | clock _ | page | jit | serial | exit | setTp | clone | saveCtx _ | restoreCtx _ | stop _ => exact F (fitB_sound h) fun j x => x
   | signals =>
     unfold insB at h
     obtain ⟨x, k, y⟩ := fitB_sound h

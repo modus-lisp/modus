@@ -176,7 +176,15 @@ routine's words where each guard call goes.  The routine's 34 distinct words are
 
 **The theorems have instances**: `Proofs/Instance.lean` gives a program, a state and a run that meet all the hypotheses of `function_returns`, so they can
 be met (`demo_runs` has none left).  `Proofs/Instance2.lean` does the same with the window, the signals, a thread, a switch away and the way back, `Proofs/Instance3.lean` with a stop asked for and a sum that does not fit,
-`Proofs/Instance4.lean` with two threads: stores and a move let through, a move refused, a store refused.
+`Proofs/Instance4.lean` with two threads: stores and a move let through, a move refused, a store refused,
+`Proofs/Instance5.lean` with slots in registers.
+
+**Frame slots that live in registers, as the JIT has them, are proved** (`Homes.lean`, `HomeCheck.lean`, `Proofs/Homes.lean`, `Proofs/HomeRuns.lean`), same axioms.  Code made at run
+time keeps a function's busiest slots in those of V9-V13 that it does not name.  `function_returns_homes`: with such code in memory, the machine returns what the
+bytecode says, whose slots are in the frame.  `HImg.homesB_sound`: the program that checks this for given code may be believed.  The image has no such
+code, and **no page the JIT made has been checked yet**: that needs its calls and constants described too (`docs/plan.md` 24).
+The words are the translator's (`gen/templates17.txt`, 9,840 templates, none different; 300 with one bit changed, all caught).  In the example, every bit changed in a
+word of a function is refused, and so are a wrong register, one register for two slots, and a slot-cache copy that is not one.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
@@ -206,8 +214,8 @@ What that does not say:
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.
   `imgcheck` compares each `fn-addr`'s word with its function's entry (10,033 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
-- The numbers are for one build.  What the translator emits only at run time, for the JIT, is not in it and has no proofs: registers that stand for frame
-  slots (`*a64-homes*`), calls through linkage cells, tail calls.
+- The numbers are for one build.  What the translator emits only at run time, for the JIT, is not in it.  Registers that stand for frame slots
+  (`*a64-homes*`) have a proof but no checked page; calls through linkage cells, constants through the vector, addresses filled in later and tail calls have no proofs.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

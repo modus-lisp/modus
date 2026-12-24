@@ -193,6 +193,16 @@ theorem CInv.movU {C : Cache} {B : Act} {K : Nat → Bool} {d : Nat} (h : CInv C
   obtain ⟨h4, h5⟩ := h e h1 x hx
   exact ⟨by simp [kU, h2, h3, h4], h5⟩
 
+theorem CInv.k99 {C C' : Cache} {B B' : Act} {K K' K2 : Nat → Bool} {d : Nat} (h : CInv C B K) (h' : CInv C' B' K') (h2 : K2 = K' ∨ K2 = A64proof.k99 d K K')
+    (e : B'.slot = B.slot) (hs : ∀ e ∈ C', e ∈ C) : CInv C' B' K2 := fun x hx w hw => by
+  obtain ⟨a, b⟩ := h' x hx w hw
+  refine ⟨?_, b⟩
+  rcases h2 with rfl | rfl
+  · exact a
+  · unfold A64proof.k99; split
+    · exact (h x (hs x hx) w (by rw [← e]; exact hw)).1
+    · exact a
+
 /-- The machine is at a point of `f`'s run, the handler stack `L` with it. -/
 structure Here (E : Env) (n : Nat) (h : n ≤ 256) (z : Nat) (L : List Hfr) (c : Ctx) (K : Nat → Bool) (B : Act) (m : A) : Prop where
   rep : @ARep (Loc.of n h) c K B m
@@ -1063,6 +1073,41 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     subst hl
     exact Here.on (((getCenv_seg hd).reach hm hb hI).tq.mono fun m' ⟨h, h1⟩ => H.to (h _ _ _ _ hA hw) h1) hN (hP.low _ _)
       fun m' hm' h => ih _ hn c L m' l hf h (hC.set.sub (hP.cchN _ _ _ _ hf hi hs)) hm' hlog
+  | @movH f pc z B K R F d s K2 hf hfit hi hd hs hk h2 _ ih =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    have hsp : (Ins.movH d s).spec = true := by simp [Ins.spec, hd, hs]
+    obtain ⟨j, k, ⟨hl, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi hsp
+    have hb := hP.end_low hN
+    subst hl
+    exact Here.on (((movH_ok hd hs hk).reach hm hb hI).tq.mono fun m' ⟨h, h1⟩ => H.to ((h hA).k99' h2) h1) hN (hP.low _ _)
+      fun m' hm' h => ih _ hn c L m' l hf h ((hC.k99 hC.set h2 rfl fun _ he => (Cache.mem_kill.mp he).1).sub (hP.cchN _ _ _ _ hf hi hsp)) hm' hlog
+  | @movHU f pc z B K R F d s K2 hf hfit hi hd hs hk h2 _ ih =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    have hsp : (Ins.movH d s).spec = true := by simp [Ins.spec, hd, hs]
+    obtain ⟨j, k, ⟨hl, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi hsp
+    have hb := hP.end_low hN
+    subst hl
+    exact Here.on (((movHU_ok hd hs).reach hm hb hI).tq.mono fun m' ⟨h, h1⟩ => H.to ((h hA).k99' h2) h1) hN (hP.low _ _)
+      fun m' hm' h => ih _ hn c L m' l hf h ((hC.k99 (hC.movU s) h2 rfl fun _ he => (Cache.mem_kill.mp he).1).sub (hP.cchN _ _ _ _ hf hi hsp)) hm' hlog
+  | @enterH f pc z B K R F np hs hf hfit hi hh hu hnp _ ih =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    have hsp : (Ins.enterH np hs).spec = true := decide_eq_true hh
+    obtain ⟨j, k, ⟨hl, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi hsp
+    have hb := hP.end_low hN
+    subst hl
+    obtain ⟨e1, e2, e3, e4⟩ := enterHS_same hs B K (np - 4)
+    rw [← e2]
+    exact Here.on (((enterHT_ok hh (np - 4) (fun _ => by rw [nslots_of]; omega)).reach hm hb hI).tq.mono fun m' ⟨h, h1⟩ => H.to (h _ _ _ hA hu) h1 e1 e2 e3 e4) hN (hP.low _ _)
+      fun m' hm' h => ih _ hn c L m' l hf h (CInv.nil.sub (hP.cchN _ _ _ _ hf hi hsp)) hm' (by rw [e4]; exact hlog)
   | @callT f pc z B K F g d s Kt B' KB w1 hf hfit hi hrun ih1 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'

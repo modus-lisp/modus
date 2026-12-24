@@ -3,6 +3,7 @@ import A64proof.Block
 import A64proof.Frame
 import A64proof.Ext
 import A64proof.Kernel
+import A64proof.Homes
 
 /-!
 # `tmpltest TEMPLATES [SEEDS]`
@@ -693,6 +694,10 @@ def checkCenv (set : Bool) (r : Nat) (code : List UInt32) (seed : UInt64) : List
 `fNAME N operands`: a template in a function of `N` slots.  Words only: what these do is proved
 (`Proofs/Stack.lean`), and there is no one-instruction meaning in `Mvmproof.step` to compare with. -/
 
+def pairs : List Nat → List (Nat × Nat)
+  | a :: b :: l => (a, b) :: pairs l
+  | _ => []
+
 def fWords (name : String) (a : List Nat) : Option (List UInt32) :=
   match a with
   | [] => none
@@ -706,6 +711,8 @@ def fWords (name : String) (a : List Nat) : Option (List UInt32) :=
       | "fpush", [r] => some (emitF (.push r))
       | "fpop", [d] => some (emitF (.pop d))
       | "fcallind", [r] => some (callIndT r)
+      | "fhmov", [d, s] => some (movHT d s)
+      | "fhenter", np :: l => some (prologueT ++ enterHT (pairs l) (np - 4))
       | "fslotref", [d, i] => some (emitF (.slotRef d i))
       | "fslotset", [i, r] => some (emitF (.slotSet i r))
       | "fslotaref", [d, i] => some (emitF (.slotAref d i))

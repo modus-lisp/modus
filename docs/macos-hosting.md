@@ -919,7 +919,9 @@ crashed on all three.  Three shared fixes, then an AArch64 one:
 - **Nothing escapes a thread.**  `%thr-run-body` catches whatever reaches the
   bottom of a thread, reports it ("thread N: ... escaped the thread body") and
   counts it in the thread record at +0x60.  Before, that was a silent jump to
-  PC 0 that took the process down.
+  PC 0 that took the process down.  The report is contained as well
+  (`%contained`): a RETURN-FROM out of a PRINT-OBJECT method it called was the
+  same jump.  JOIN-THREAD signals JOIN-THREAD-ERROR for such a thread.
 - **The eval lock.**  The in-image compiler is process-wide state, and
   interpreted closures are compiled on their first call, so workers compiled
   concurrently.  `%mvm-eval-forms-1` holds a recursive lock for the compile

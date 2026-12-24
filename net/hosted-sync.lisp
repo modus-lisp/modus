@@ -3175,12 +3175,21 @@ Stopping.
    cross-unit RETURN-FROM that no frame inside the body claims used to reach
    the bottom of the stack and LONGJMP through an empty frame to PC 0, killing
    the process with no word about what escaped.  Report it and end the thread;
-   the thread record counts escapes at +0x60."
+   the thread record counts escapes at +0x60.
+   THE REPORT IS CONTAINED TOO: it prints the condition's arguments with the
+   user's own PRINT-OBJECT methods, and a RETURN-FROM out of one of those left
+   from here, past every handler -- the process stopped."
   (handler-case (funcall (aref (%thr-funs) slot))
     (t (c)
       (%gc-write64 (+ rec #x60) (+ (%gc-read64 (+ rec #x60)) 1))
-      (format t "~&modus: thread ~D: ~A escaped the thread body (catch tag ~S, active ~S)~%"
-              slot (%escape-describe c) *catch-tag* *catch-active*)
+      (let ((tag *catch-tag*) (active *catch-active*))
+        (setq *catch-active* nil)
+        (let ((what (or (%contained (lambda () (%escape-describe c)))
+                        "an unprintable condition")))
+          (%contained
+           (lambda ()
+             (format t "~&modus: thread ~D: ~A escaped the thread body (catch tag ~S, active ~S)~%"
+                     slot what tag active)))))
       0)))
 
 (defvar *per-computation-specials* nil

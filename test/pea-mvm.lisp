@@ -76,6 +76,18 @@
 ")))
 
 (defvar *pea* (tmp "mvmtest.pea"))
+(defvar *reads* nil "(POSITION . LENGTH) of each read of a pea left in place.")
+(defun in-place-p () (and (boundp '*pea-in-place*) (symbol-value '*pea-in-place*)))
+(defun body-reads (pea)
+  "Those of *READS* inside an entry of packed functions."
+  (remove-if-not (lambda (r)
+                   (some (lambda (e)
+                           (and (search "/.packed/" (car e))
+                                (destructuring-bind (read method p len raw) (cdr e)
+                                  (declare (ignore read method raw))
+                                  (<= p (car r) (+ p len -1)))))
+                         (pea-places pea)))
+                 *reads*))
 
 (ecase *pea-mode*
   (:write
@@ -83,7 +95,10 @@
      (%pea-write-file (tmp (concatenate 'string "lib/" (car f))) (%pea-octets-of-string (cdr f))))
    (push :pea-test-writer *features*)
    (let ((layer (pea-mvm-layer (tmp "lib/") '("mvmtest"))))
-     (check "the layer has a record per component file" (= 6 (length (cdr layer))))
+     (check "the layer has a record per component file"
+            (= 6 (count-if-not (lambda (f) (%pea-prefix-p ".packed/" (car f))) (cdr layer))))
+     (check "and its functions packed, by file"
+            (assoc ".packed/src/uses.lisp" (cdr layer) :test #'equal))
      (check "the layer is tagged with this image's portable class"
             (equal (getf (car layer) :class) (pea-image-class t)))
      (check "the portable class names neither byte order nor FPU"
@@ -101,7 +116,17 @@
      (pea-pack *pea* (tmp "lib/") :systems '("mvmtest") :layers (list layer))
      (format t "~&  wrote ~a, layer ~a~%" *pea* (getf (car layer) :root))))
   (:read
-   (let ((pea (pea-read *pea*)))
+   ;; *PEA-IN-PLACE*: the pea stays in its file, read through *READS*' reader
+   (let ((pea (if (in-place-p)
+                  (let ((read (%pea-file-reader
+                               (setq *pea* (pea-for-place *pea* (tmp "placed.pea"))))))
+                    (pea-open (lambda (p n) (push (cons p n) *reads*) (funcall read p n))
+                              :length (length (%pea-read-file *pea*))))
+                  (pea-read *pea*))))
+     (when (in-place-p)
+       (check "laid out to be read in place it is the same pea"
+              (equal (pea-id pea) (pea-id (pea-read (tmp "mvmtest.pea"))))))
+     (setq *reads* nil)
      (let ((other-class (and (boundp '*expect-layer*) (eql (symbol-value '*expect-layer*) 0))))
        (check (if other-class "another class: no usable layer" "the bytecode layer is usable here")
               (= (if other-class 0 1) (length (pea-usable-layers pea)))))
@@ -109,6 +134,15 @@
      (pea-load pea :cache (tmp "cache/"))
     (check "a loaded pea is not kept whole: its files left *PEA-FILES*"
            (zerop (if *pea-files* (hash-table-count *pea-files*) 0)))
+     (when (and (in-place-p) (eql (symbol-value '*expect-layer*) 5))
+       (let ((lazy (modus-int::%packed-defuns-p)) (loading (body-reads pea)))
+         (check (format nil "loading read ~d packed functions" (length loading))
+                (if lazy (null loading) loading))
+         (setq *reads* nil)
+         (funcall (find-symbol "SPLIT" "MVMTEST") 7)
+         (funcall (find-symbol "SPLIT" "MVMTEST") 7)
+         (check "a function is read at its first call, once"
+                (= (if lazy 1 0) (length (body-reads pea))))))
      (let ((run (find-symbol "RUN" "MVMTEST")) (where (find-symbol "WHERE" "MVMTEST")))
        (check "(run 10) => (3 1 2 10 0 1 2 285)"
               (equal (funcall run 10) '(3 1 2 10 0 1 2 285)))

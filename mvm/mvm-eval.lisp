@@ -2796,9 +2796,13 @@
                 (setq *rt-key-cache* (make-array 1024 :initial-element nil)))
               (or (svref *rt-key-cache* j) (setf (svref *rt-key-cache* j) n)))))))
 
+(defun %packed-unpacking-p ()
+  (and (boundp (quote *packed-unpacking*)) *packed-unpacking*))
+
 (defun %jit-register-module (names bc entry ft-list fn-table rt-table lam-offsets)
-  (%jit-note-source names)
-  (when (and (boundp (quote *%load-depth*)) (integerp *%load-depth*) (> *%load-depth* 0))
+  ;; a packed DEFUN (mvm/fasl.lisp) was noted as it was loaded; this is its first call
+  (unless (%packed-unpacking-p) (%jit-note-source names))
+  (when (and (not (%packed-unpacking-p)) (boundp (quote *%load-depth*)) (integerp *%load-depth*) (> *%load-depth* 0))
     (setq *jit-script-def-names* (append names (if (consp *jit-script-def-names*)
                                                    *jit-script-def-names*
                                                    nil))))

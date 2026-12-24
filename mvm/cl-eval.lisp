@@ -2809,6 +2809,8 @@
        ;; translates the pending ones (F among them) -- a module that cannot be
        ;; translated stays interpreted and still works.
        (when (and (null def) (fboundp '%jit-eager-all))
+         (when (fboundp '%packed-ensure)
+           (ignore-errors (funcall (symbol-function '%packed-ensure) name)))
          (ignore-errors (funcall (symbol-function '%jit-eager-all) name)))
        (values name nil nil)))))
 

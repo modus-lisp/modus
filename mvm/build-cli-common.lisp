@@ -448,7 +448,10 @@
 ;;; they do not change what a library compiles to.
 ;; ... and SHA-256's compression beside it, which is not in the fingerprint: no module's code
 ;; depends on it (a pea's hashes: lib/pea.lisp)
-(defvar *fasl-source* (concatenate 'string (mvm-text "mvm/fasl.lisp") (string #\Newline) (mvm-text "mvm/sha256.lisp")))
+(defvar *fasl-source* (concatenate 'string (mvm-text "mvm/fasl.lisp") (string #\Newline)
+                                      ;; after fasl.lisp, one of whose seams it overrides
+                                      (if *cli-bare-metal* "" (mvm-text "mvm/fasl-hosted.lisp"))
+                                      (string #\Newline) (mvm-text "mvm/sha256.lisp")))
 (defvar *fasl-fingerprint-files*
   '("mvm/mvm.lisp" "mvm/compiler.lisp" "mvm/mvm-eval.lisp" "mvm/fasl.lisp"
     "mvm/interp.lisp" "mvm/prelude.lisp" "mvm/runtime-cl-macros.lisp"

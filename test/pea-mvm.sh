@@ -15,3 +15,8 @@ $W --non-interactive --eval "(defvar *pea-mode* :write)" --eval "(defvar *pea-di
    --load "$HERE/pea-mvm.lisp" 2>&1 | grep -E "^  (ok|FAIL|wrote)|PASS|FAILED|rror" || exit 1
 $R --non-interactive --eval "(defvar *pea-mode* :read)" --eval "(defvar *pea-dir* \"$D/\")" \
    --eval "${EXPECT:-nil}" --load "$HERE/pea-mvm.lisp" 2>&1 | grep -E "^  (ok|FAIL)|PASS|FAILED|rror"
+# and once more with the pea left in its file (PEA-OPEN)
+rm -rf "$D/cache"
+$R --non-interactive --eval "(defvar *pea-mode* :read)" --eval "(defvar *pea-dir* \"$D/\")" \
+   --eval "(defvar *pea-in-place* t)" --eval "${EXPECT:-(defvar *expect-layer* 5)}" \
+   --load "$HERE/pea-mvm.lisp" 2>&1 | grep -E "^  (ok|FAIL)|PASS|FAILED|rror" | sed 's/^/in place: /'

@@ -109,6 +109,7 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .setjmp => let k := off26 code (a + 5); linkB code base (a + 5) 0 k hPushT && fitB code a (setjmpT k) b
   | .longjmp => let k := off26 code (a + 12); linkB code base (a + 12) 0 k hPopT && fitB code a (longjmpT k) b
   | .clearH => let k := off26 code (a + 5); linkB code base (a + 5) 0 k hPopT && fitB code a (clearT k) b
+  | .copyArgs => fitB code a copyT b
   | .other _ => false
 
 def padB (code : Array UInt32) (a b : Nat) : Bool :=
@@ -233,7 +234,7 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     simp only [insB, Bool.and_eq_true] at h
     have := r26_sound h.1
     exact F (fitB_sound h.2) fun j x => ⟨_, this.1, this.2, by omega, x⟩
-  | callInd _ | ret | x _ | setCenv _ | getCenv _ => exact F (fitB_sound h) fun j x => x
+  | callInd _ | ret | x _ | setCenv _ | getCenv _ | copyArgs => exact F (fitB_sound h) fun j x => x
   | cold pre g post t =>
     simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
     obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h

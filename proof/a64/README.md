@@ -91,25 +91,28 @@ longjmp to a handler armed before it.  `function_returns` also says that a funct
 handler and those above it gone, and the stack of the function's caller as it was.  Not covered: a 171st handler, a longjmp to a
 handler armed before the program's own, and a longjmp made by the signal handler (a memory fault).
 
+**The copy of an `&rest` function's arguments is proved** (trap 0x530; `Proofs/Copy.lean`, a case of `function_returns`), same axioms.
+Its loop puts the arguments past the fourth, which the caller pushed, in the slots from 4 on, up to 121 arguments in all.
+
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
 the proved emitters and compares them with the words of the finished file.  `Img.placedB_sound` (`Check.lean`, same axioms)
 says that the answer `PLACED` means `Placed`.  On modus 80c5cfd5 it is `PLACED` for all 9,403 functions, 7,923,840 words, in
 about 16 seconds.  The slot cache, the padding before loop heads and the merged bounds checks are
-modelled and proved.  Each of 57 single-bit changes to the words was caught: one per kind of instruction, eight in a cold call's site and stub, and twelve in the
-handler traps and their routines.
+modelled and proved.  Each of 63 single-bit changes to the words was caught: one per kind of instruction, eight in a cold call's site and stub, twelve in the
+handler traps and their routines, and six in the argument copy.
 
 What that does not say:
 
-- Of 3,918,310 instructions, 3,916,343 (99.95%) have a theorem, and 8,653 of the 9,403 functions have nothing else.
-  The other 1,967 are 976 traps (argument lists, system calls...), and 991 block
+- Of 3,918,310 instructions, 3,916,777 (99.96%) have a theorem, and 9,074 of the 9,403 functions have nothing else.
+  The other 1,533 are 542 traps (most of them system calls), and 991 block
   operations, floating point and other rare opcodes.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.
   `imgcheck` compares each `fn-addr`'s word with its function's entry (9,934 right, 0 wrong); 16 name no function
   (`docs/divergence.md` 6).
-- The numbers are for one build.  The CLI from a newer main with the fix below was `PLACED` too, before slice 7's second part, the cold calls and the handler traps.
+- The numbers are for one build.  The CLI from a newer main with the fix below was `PLACED` too, before slice 7's second part, the cold calls, the handler traps and the argument copy.
 - That the check returned `PLACED` is a run of a compiled Lean program, not a theorem in the kernel.
 
 `imgcheck DUMP --flow` also reports, per function, reads that `Runs` gives no meaning.  It is a report, not a

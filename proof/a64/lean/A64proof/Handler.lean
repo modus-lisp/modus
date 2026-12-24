@@ -1,7 +1,7 @@
 import A64proof.Ext
 
 /-!
-# The handler traps' words
+# The words of the handler traps, and of the argument copy
 
 `setjmp` (trap #x0510), `longjmp` (#x0511) and `clear-handler` (#x0512) keep a stack of handler frames in the
 thread's window.  `hPushT` and `hPopT` are the two routines behind the program (`emit-aarch64-handler-push-pop`), up to
@@ -56,5 +56,17 @@ def longjmpT (k : Int) : List UInt32 :=
   (tls18T 17 16 0xC10 ++ [eLdr 16 17 0, eAddImm 31 16 0, eLdr 29 17 8, eLdr 16 17 16, eMovz 0 0x1009 0, eMovk 0 0xDEAD 1]) ++ [eBr 16]
 
 def clearT (k : Int) : List UInt32 := keepT k
+
+/-! ## `trap #x0530` -/
+
+/-- `cbz Wt` over `k` words -/
+def eCbzwTo (t k : Nat) : UInt32 := enc (0x34000000 + k * 32 + t)
+
+/-- `COPY-OVERFLOW-ARGS`: x9 = the nargs dword; under 5, done; at most 121.  Then x9 counts down from 4 less, x10 goes up
+the caller's pushed words, x11 down the slots from 4. -/
+def copyT [Loc] : List UInt32 :=
+  tls18T 17 9 0x150 ++ ([eLdur 2 9 17 0, eSubsImm 31 9 5] ++ (eBcondTo 11 14 :: (eSubsImm 31 9 121 :: (eBcondTo 13 2 :: (eMovz 9 121 0 ::
+    ([eSubImm 9 9 4, eAddImm 10 29 (Loc.L + 112), eAddImm 11 29 (fslot 4)] ++
+      (eCbzwTo 9 7 :: ([eLdr 16 10 0, eStr 16 11 0, eAddImm 10 10 16, eSubImm 11 11 8, eSubImm 9 9 1] ++ [eB26 (-6)]))))))))
 
 end A64proof

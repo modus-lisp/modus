@@ -32,6 +32,7 @@ def showI (i : I) : String :=
   | .bcond c off => s!"bcond {c} {off}"
   | .cbz t off => s!"cbz {t} {off}"
   | .cbnz t off => s!"cbnz {t} {off}"
+  | .cbzw t off => s!"cbzw {t} {off}"
   | .bl off => s!"bl {off}"
   | .ret n => s!"ret {n}"
   | .ldp t t2 n off => s!"ldp {t} {t2} {n} {off}"

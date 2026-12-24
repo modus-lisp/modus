@@ -35,5 +35,7 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
 - **`div` and `mod` want fixnum words.**  The templates divide the tagged words (SDIV), where the spec (and x64) untags
   first and so drops the low bit of a word that is not a fixnum.  For two fixnums the results are the same (`sdiv_fix`,
   `msub_fix`).  Whether the compiler ever gives them other words was not checked.  By zero SDIV gives 0; the spec has no result.
+- **The argument count of trap 0x530** is compared as a 64-bit word here and as a signed 32-bit one on x64.  From 2^31 up x64 copies
+  nothing and AArch64 copies 117 words.  No call has that many arguments; `Runs` asks for a count under 2^31.
 - **Tail calls** are not covered; the CLI is built with them off (`*tail-calls*` NIL).  The template finds the
   saved registers from SP, so it is right only when nothing is pushed.

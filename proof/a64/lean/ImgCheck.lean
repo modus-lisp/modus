@@ -104,7 +104,7 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
-    | 0x02, [0x510] => .setjmp | 0x02, [0x511] => .longjmp | 0x02, [0x512] => .clearH
+    | 0x02, [0x510] => .setjmp | 0x02, [0x511] => .longjmp | 0x02, [0x512] => .clearH | 0x02, [0x530] => .copyArgs
     | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100)) else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
     | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
@@ -367,6 +367,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .setjmp => ({ x with k := ofK (kill K 16), hd := x.hd + 1, vr := some (false, [16]) }, rd [19])   -- the way in (`arm`)
   | .clearH => ({ x with hd := x.hd - 1 }, if x.hd = 0 then ["clears no handler of its own"] else [])
   | .longjmp => (x, [])
+  | .copyArgs => ({ x with slots := x.slots % 16 }, [])   -- the slots from 4 on, as if every argument came
   | .x o =>
     ({ x with k := ofK (kX o K) }, rd o.uses)
   | .setCenv q => (x, rd [q])
@@ -374,8 +375,6 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .cold .. => (x, ["a cold call"])   -- `--flow` reads them taken apart
   | .other _ =>
     let (us, ds) := roles r
-    -- trap 0x530 copies the caller's pushed arguments to the slots from 4 on
-    let x := if r.opc = 2 && r.args = [0x530] then { x with slots := x.slots % 16 } else x
     let ds' := ds.filter (· < 20)
     ({ x with k := ofK fun v => (K v || (r.opc != coldOp && ds'.any (other · == v))) && !ds'.contains v }, rd us)
 
@@ -572,7 +571,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
         | .x o => "x " ++ xName o | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
-        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .other _ => "other"
+        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

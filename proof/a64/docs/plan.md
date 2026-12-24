@@ -253,10 +253,24 @@ What the theorems need of the rest of the system:
   words decode as objdump says.
 - `imgcheck --flow` counts the handlers each function arms.  In the CLI every function that returns has cleared its own.
 
-## 12. Next
+## 12. The arguments of an `&rest` function
 
-1. The rest without a theorem: 976 traps, of them 434 of 0x530 (an `&rest` function's arguments from the fifth on, their number
-   from the thread's word 0x10000150), then the system calls; and 991 block, floating point and other rare operations.
+**Done (2026-12-24).**  Trap 0x530, 434 places, the same 19 words in each: every function that has it has a frame of 128 slots.
+
+| file | does |
+|---|---|
+| `Handler` | the words, `copyT` |
+| `Copy` (Proofs) | the 32-bit `cbz`, the loop (`copy_loop`), the trap (`copy_ok`) |
+| `Act` (Proofs) | `ARep.arg`: one argument in its slot, also for `frame-enter`'s copies |
+
+- The meaning is mvmproof's: `enterSlots`, with `copyN` of the nargs dword.  Only the flags are lost, where x64 loses four vregs.
+- A slot whose argument the caller did not push holds a word the program does not know.
+- `Runs` asks for a count under 2^31 (`docs/divergence.md`), and for slots enough for what is copied.
+
+## 13. Next
+
+1. The rest without a theorem: 542 traps, most of them system calls (0x300, one byte to fd 1: 275; 0x502, three arguments: 134;
+   0x50B, six: 33; 0x500, exit: 24); and 991 block, floating point and other rare operations.
 2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
 3. The shared-store guard's routine, for more than one thread.
 

@@ -1,6 +1,7 @@
 import A64proof.Program
 import A64proof.Proofs.Cold
 import A64proof.Proofs.Jump
+import A64proof.Proofs.Copy
 
 /-!
 # A function returns, or its longjmp lands
@@ -768,6 +769,14 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
       ⟨A1, rfl, H.pos, t1.trans H.tp, W1, by show _ = B.hd - 1 + 1; omega, by show B.hd0 ≤ B.hd - 1; omega⟩
     refine (Here.on (.here hm1 H1) hN (hP.low _ _) fun m2 hm2 h2 => ih _ hn _ _ m2 hf h2 (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm2).mono fun m3 h3 => ?_
     exact Fin.app h3 (by show B.hd0 + 1 ≤ _; omega)
+  | @copyArgs f pc z B K R F hf hfit hi hO hw hle _ ih =>
+    intro F' hn c L m hf' H hC hm
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have he := H.env; subst he
+    obtain ⟨j, k, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
+    exact Here.on ((copy_ok H.rep H.tp hO hw (by rw [nslots_of]; exact hle) hI (hP.end_low hN) hm).tp.mono fun m' ⟨hA', h1⟩ => H.to hA' h1) hN
+      (hP.low _ _) fun m' hm' h => ih _ hn c L m' hf h (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm'
   | @longjmp f pc z B K F hf hfit hi h0 =>
     intro F' hn c L m hf' H hC hm
     rw [hf] at hf'; cases hf'

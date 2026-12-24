@@ -451,6 +451,44 @@ theorem enter_park (up : List (Option UInt64)) (sl : Nat → Option UInt64) {i :
   | 0, _ => rfl
   | k + 1, h => by simp only [enterSlots]; rw [if_neg (by omega)]; exact enter_park up sl (by omega)
 
+/-- Argument `4 + k` in its slot.  When the caller pushed no such word, the slot holds one the program does not know. -/
+theorem ARep.arg {k : Nat} (h : ARep c K { B with slot := enterSlots B.up B.slot k } m) (hk : 4 + k < nslots) {a : UInt64}
+    (ha : k < B.up.length → a.toNat = c.e.sp.toNat + 16 * k) (hr : ∀ q, q ≠ 16 → q ≠ 17 → m'.reg q = m.reg q) (hf : m'.fl = m.fl) (hsp : m'.sp = m.sp)
+    (hm : m'.mem = write64 m.mem (m.reg 29 + UInt64.ofNat (fslot (4 + k))) (read64 m.mem a)) :
+    ARep c K { B with slot := enterSlots B.up B.slot (k + 1) } m' := by
+  have f1 := h.fp; have f2 := h.top; have f3 := h.geo; have f4 := h.env.hi; have f6 := h.low
+  have f2 : c.e.sp.toNat + 16 * B.up.length ≤ c.hi := f2
+  have f3 : m.sp.toNat + 16 * B.stack.length = (m.reg 29).toNat := f3
+  have hd := h.slotAddr hk
+  have hL : 8 * (4 + k) + 80 < Loc.L := by unfold nslots at hk; omega
+  have := h.put8 (st := B.stack) (sl := enterSlots B.up B.slot (k + 1)) hr hf hm (by rw [hsp]; omega) (by omega) (by rw [hsp]; exact f3)
+    (by rw [hsp]; exact f6)
+    (fun j w' hj b hb => by
+      rw [hsp] at hb
+      have hj' := (List.getElem?_eq_some_iff.mp hj).1
+      rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact h.stk j w' hj b hb)
+    (fun i' w' hi' hw b hb => by
+      by_cases e : i' = 4 + k
+      · subst e
+        have : b = m.reg 29 + UInt64.ofNat (fslot (4 + k)) := u64_eq (by omega)
+        rw [hm, this, read64_write64]
+        have hw : B.up[k]? = some (some w') := by
+          simp only [enterSlots, if_true] at hw
+          cases hq : B.up[k]? with
+          | none => rw [hq] at hw; cases hw
+          | some o => rw [hq] at hw; exact congrArg some hw
+        have hlt := (List.getElem?_eq_some_iff.mp hw).1
+        have ha := ha hlt
+        rw [rd_congr (M' := c.e.mem) (by omega) fun x x1 x2 => h.up x (by omega) (by omega)]
+        exact h.args k w' hw _ ha
+      · have hw : enterSlots B.up B.slot k i' = some w' := by simpa [enterSlots, e] using hw
+        have : 8 * i' + 80 < Loc.L := by unfold nslots at hi'; omega
+        rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact h.slots i' w' hi' hw b hb)
+    (fun v hv => by
+      have : 4 + (k + 1) ≤ 256 + v := by have := Loc.hi; omega
+      exact (enter_park B.up B.slot this).trans (enter_park B.up B.slot (by omega)).symm)
+  exact this
+
 theorem enterT_ok : ∀ k, 4 + k ≤ nslots → Seg (enterT k) (fun m m' => ∀ c K B, ARep c K B m → k ≤ B.up.length →
     ARep c K { B with slot := enterSlots B.up B.slot k } m')
   | 0, _ => seg_nil.mono fun m m' h c K B hA _ => by subst h; exact hA
@@ -464,38 +502,12 @@ theorem enterT_ok : ∀ k, 4 + k ≤ nslots → Seg (enterT k) (fun m m' => ∀ 
     rintro m0 m' ⟨m, h0, h⟩ c K B hA0 hku
     have hA := h0 c K B hA0 (by omega)
     rw [ex_ldr (by decide) (by decide), ex_str' (by decide) (by decide)] at h
-    have f1 := hA.fp; have f2 := hA.top; have f3 := hA.geo; have f4 := hA.env.hi; have f6 := hA.low
-    have f2 : c.e.sp.toNat + 16 * B.up.length ≤ c.hi := f2
-    have f3 : m.sp.toNat + 16 * B.stack.length = (m.reg 29).toNat := f3
-    have ha := hA.slotAddr hi
-    have hs : (m.reg 29 + UInt64.ofNat (Loc.L + 112 + 16 * k)).toNat = c.e.sp.toNat + 16 * k := by rw [off_nat (by omega)]; omega
     have hm : m'.mem = write64 m.mem (m.reg 29 + UInt64.ofNat (fslot (4 + k))) (read64 m.mem (m.reg 29 + UInt64.ofNat (Loc.L + 112 + 16 * k))) := by
       rw [h]; simp [A.st, A.put, upd]
-    have hsp : m'.sp = m.sp := by rw [h]; rfl
-    have := hA.put8 (st := B.stack) (sl := enterSlots B.up B.slot (k + 1)) (fun q h1 _ => by rw [h]; simp [A.st, A.put, upd, h1]) (by rw [h]; rfl) hm
-      (by rw [hsp]; omega) (by omega) (by rw [hsp]; exact f3) (by rw [hsp]; exact f6)
-      (fun j w' hj b hb => by
-        rw [hsp] at hb
-        have hj' := (List.getElem?_eq_some_iff.mp hj).1
-        rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.stk j w' hj b hb)
-      (fun i' w' hi' hw b hb => by
-        by_cases e : i' = 4 + k
-        · subst e
-          have : b = m.reg 29 + UInt64.ofNat (fslot (4 + k)) := u64_eq (by omega)
-          rw [hm, this, read64_write64]
-          have hw : B.up[k]? = some (some w') := by
-            simp only [enterSlots, if_true] at hw
-            cases hq : B.up[k]? with
-            | none => rw [hq] at hw; cases hw
-            | some o => rw [hq] at hw; exact congrArg some hw
-          rw [rd_congr (M' := c.e.mem) (by omega) fun x x1 x2 => hA.up x (by omega) (by omega)]
-          exact hA.args k w' hw _ hs
-        · have hw : enterSlots B.up B.slot k i' = some w' := by simpa [enterSlots, e] using hw
-          rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.slots i' w' hi' hw b hb)
-      (fun v hv => by
-        have : 4 + (k + 1) ≤ 256 + v := by have := Loc.hi; unfold nslots at hi; omega
-        exact (enter_park B.up B.slot this).trans (enter_park B.up B.slot (by omega)).symm)
-    exact this
+    refine hA.arg hi (fun _ => ?_) (fun q h1 _ => by rw [h]; simp [A.st, A.put, upd, h1]) (by rw [h]; rfl) (by rw [h]; rfl) hm
+    have f1 := hA.fp; have f2 := hA.top; have f4 := hA.env.hi
+    have f2 : c.e.sp.toNat + 16 * B.up.length ≤ c.hi := f2
+    rw [off_nat (by omega)]; omega
 
 theorem enter_impl {np : Nat} (hn : np ≤ nslots) : ImplF (.enter np) := by
   by_cases h4 : 4 ≤ np

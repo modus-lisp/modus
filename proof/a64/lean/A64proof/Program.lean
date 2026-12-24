@@ -20,6 +20,7 @@ meaning when
 * it comes to an instruction no slice has, or one the spec lacks;
 * it reads the closure environment where nothing set it (a call forgets it);
 * a `setjmp` finds 170 handlers armed, or a `longjmp` none of the program's;
+* an `&rest` function has fewer slots than arguments to copy, or an argument count of 2^31 or more;
 * the stack runs out: `z` is the free bytes below SP when `f` was entered, and every instruction
   wants its frame, the pushed words and one pushed word more inside them.
 
@@ -69,6 +70,8 @@ inductive Ins where
   | longjmp
   /-- `trap #x0512`: disarms the handler armed last -/
   | clearH
+  /-- `trap #x0530`: an `&rest` function's arguments past the fourth, from the caller's pushed words to the slots from 4 on -/
+  | copyArgs
   /-- an instruction the spec does not have (its opcode): no run goes through it -/
   | other (opc : Nat)
   deriving Inhabited
@@ -225,6 +228,12 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   /-- a handler of this activation's own -/
   | clearH {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .clearH →
       B.hd0 < B.hd → Runs E P f (pc + 1) z { B with s := B.s.clobber, hd := B.hd - 1 } K R → Runs E P f pc z B K R
+  /-- as many as the nargs dword says, but no more than 121 with the four in registers; the flags are lost -/
+  | copyArgs {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .copyArgs →
+      (∀ i : Nat, i < 4 → E.O (E.fs + nargsA + i.toUInt64)) → (readZ B.s.mem (E.fs + nargsA) 4).toNat < 2 ^ 31 →
+      (copyN (readZ B.s.mem (E.fs + nargsA) 4) ≠ 0 → 4 + copyN (readZ B.s.mem (E.fs + nargsA) 4) ≤ F.n) →
+      Runs E P f (pc + 1) z { B with s := B.s.clobber, slot := enterSlots B.up B.slot (copyN (readZ B.s.mem (E.fs + nargsA) 4)) } K R →
+      Runs E P f pc z B K R
   | longjmp {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .longjmp →
       0 < B.hd → Runs E P f pc z B K (.thr B.hd B.s K B K)
 
@@ -291,6 +300,7 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .setjmp => ∃ k : Int, CallTo code base (i + 5) k hPushT ∧ HasAt code i (setjmpT k) j
   | .longjmp => ∃ k : Int, CallTo code base (i + 12) k hPopT ∧ HasAt code i (longjmpT k) j
   | .clearH => ∃ k : Int, CallTo code base (i + 5) k hPopT ∧ HasAt code i (clearT k) j
+  | .copyArgs => HasAt code i copyT j
   | .other _ => True
 
 /-- The call pad of a function in a built image: three `mov x17,x17`, and a fourth or a `movz x17` that

@@ -114,6 +114,8 @@ inductive I where
   /-- CBZ Xt -/
   | cbz (t : Nat) (off : Int)
   | cbnz (t : Nat) (off : Int)
+  /-- CBZ Wt -/
+  | cbzw (t : Nat) (off : Int)
   /-- BL: X30 gets the address of the next instruction -/
   | bl (off : Int)
   | ret (n : Nat)
@@ -230,6 +232,8 @@ def decode (w : Nat) : Option I :=
   else if top8 = 0b10110100 then some (.cbz d (sext (fld w 5 19) 19))
   -- CBNZ (64-bit): 10110101 imm19 Rt
   else if top8 = 0b10110101 then some (.cbnz d (sext (fld w 5 19) 19))
+  -- CBZ of a 32-bit register
+  else if top8 = 0b00110100 then some (.cbzw d (sext (fld w 5 19) 19))
   -- BL: 100101 imm26
   else if fld w 26 6 = 0b100101 then some (.bl (sext (fld w 0 26) 26))
   -- RET: 1101011001011111000000 Rn 00000
@@ -272,7 +276,7 @@ def decode (w : Nat) : Option I :=
 
 /-- The instructions that may set the PC. -/
 def I.isBr : I → Bool
-  | .b _ | .bcond .. | .cbz .. | .cbnz .. | .bl _ | .ret _ | .brr _ | .blr _ => true
+  | .b _ | .bcond .. | .cbz .. | .cbnz .. | .cbzw .. | .bl _ | .ret _ | .brr _ | .blr _ => true
   | _ => false
 
 /-! ## Semantics -/
@@ -362,6 +366,7 @@ def exec (i : I) (m : A) : A :=
   | .bcond c off => if m.cond c then { m with pc := m.pc + UInt64.ofInt (4 * off) } else m4
   | .cbz t off => if m.rz t = 0 then { m with pc := m.pc + UInt64.ofInt (4 * off) } else m4
   | .cbnz t off => if m.rz t = 0 then m4 else { m with pc := m.pc + UInt64.ofInt (4 * off) }
+  | .cbzw t off => if (m.rz t).toNat % 2 ^ 32 = 0 then { m with pc := m.pc + UInt64.ofInt (4 * off) } else m4
   | .bl off => { m with pc := m.pc + UInt64.ofInt (4 * off), reg := upd m.reg 30 (m.pc + 4) }
   | .ret n => { m with pc := m.rz n }
   | .ldp t t2 n off =>

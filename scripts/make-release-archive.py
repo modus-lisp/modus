@@ -54,7 +54,7 @@ def git(gitdir, *args, inp=None):
                           capture_output=True).stdout
 
 
-def repo_files(name, gitdir, commit):
+def repo_files(name, gitdir, commit, left):
     """[(path, blob-sha)] of the tracked regular files at COMMIT that go in."""
     out = []
     for ent in git(gitdir, "ls-tree", "-r", "-z", "--full-tree", commit).split(b"\0"):
@@ -63,11 +63,12 @@ def repo_files(name, gitdir, commit):
         meta, path = ent.split(b"\t", 1)
         mode, typ, sha = meta.split()
         path = path.decode()
-        if typ != b"blob" or mode not in (b"100644", b"100755"):
-            continue                     # symlinks (120000) and submodules (commit) stay out
         top = path.split("/", 1)[0]
         if "/" in path and top in EXCLUDE_TOP and (name, path) not in KEEP_ALSO:
+            left[(name, top)] = left.get((name, top), 0) + 1     # said at the end (main)
             continue
+        if typ != b"blob" or mode not in (b"100644", b"100755"):
+            raise SystemExit("%s@%s: %r is a symlink or a submodule, which an archive cannot hold" % (name, commit, path))
         out.append((path, sha.decode()))
     return sorted(out)
 
@@ -138,14 +139,16 @@ def main():
     if "modus" not in [r[0] for r in repos]:
         raise SystemExit("--repo modus=... is required")
     pairs = [(n, c) for n, _, c in repos]
+    left = {}
     with tarfile.open(a.out, "w", format=tarfile.USTAR_FORMAT) as tf:
         add_bytes(tf, "build/recipe.sexp", recipe(pairs, names))
         add_bytes(tf, "build/repos.txt", "".join("%s %s\n" % p for p in pairs).encode())
         for name, gitdir, commit in repos:
-            files = repo_files(name, gitdir, commit)
+            files = repo_files(name, gitdir, commit, left)
             for (path, _), data in zip(files, blobs(gitdir, [s for _, s in files])):
                 add_bytes(tf, name + "/" + path, data)
     h = hashlib.sha256(open(a.out, "rb").read()).hexdigest()
+    print("left out, as no build reads them (files):", ", ".join("%s/%s %d" % (n, t, k) for (n, t), k in sorted(left.items())), file=sys.stderr)
     print("wrote", a.out, os.path.getsize(a.out), "bytes", file=sys.stderr)
     print(h)
 

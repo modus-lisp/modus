@@ -362,7 +362,11 @@ id.  So a pinned CHIP_ID says which chip attested, on a machine that may have tw
 about which socket ran the guest.
 
 **Three compilers.**  `scripts/ddc-builder.sh` makes the builder, the entry shim and the ROM with
-SBCL, CCL and ABCL and compares them.  The image holds a hash of its whole source text, so a
+SBCL, CCL and ABCL and compares them, and (since 2026-12-24) goes on to what a report shows: each
+compiler's own shim and builder are joined as the blob, its stage 0 is built for that blob, and the
+ROM must measure to the `builder` line of `scripts/release-pins.txt`.  Before, it took the blob's hash
+as given.  What the three share, and the comparison cannot speak for, is the source and the small
+Python tools that cut out the kernel and join the blob.  The image holds a hash of its whole source text, so a
 release's builder is reproduced only from that commit's image source, untouched; the build host's
 own files (build scripts, `lib/*-host-compat.lisp`) may be newer.
 

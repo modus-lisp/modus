@@ -20,7 +20,7 @@ The code is not in `mem`: it is a word list `code` fetched at address `base`.
 
 Decoded: ADD/SUB/ADDS/SUBS (shifted register with LSL #0, and 12-bit immediate, optionally
 shifted 12); AND/ORR/EOR/ANDS (shifted register with LSL #0, and the bitmask immediate);
-UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k or ASR #k; CSEL; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
+UBFM/SBFM in their LSL/LSR/ASR forms, and UBFIZ; ADD with LSL #k or ASR #k; CSEL, CSINC; LDUR and STUR of 1, 2, 4 or 8 bytes; MOVZ/MOVN/MOVK; LDR/STR (64-bit, unsigned scaled
 offset); LDP; STP pre-indexed and LDP post-indexed; 32-bit LDR and STRB
 (unsigned offset); B; B.cond; CBZ; BL; RET; LDRB; STP; ADR; LSLV; BR; BLR; NOP; MRS of TPIDR_EL0; DMB ISH; MADD, MSUB, SMULH, SDIV; SUBS with ASR #k; STR pre-indexed and LDR post-indexed, of one register, on SP.  Any other word does not decode, so it has no step.
 
@@ -47,6 +47,8 @@ structure A where
   mem : Nat → UInt8
   /-- TPIDR_EL0, the thread's register; no instruction here writes it -/
   tp : UInt64
+  /-- V0-V31, each two halves; no instruction here touches one (`Fp.lean`) -/
+  q : Nat → XV := fun _ => ⟨0, 0⟩
 
 /-- Register field `r` as a source where 31 is XZR. -/
 def A.rz (m : A) (r : Nat) : UInt64 := if r = 31 then 0 else m.reg r
@@ -100,6 +102,8 @@ inductive I where
   | ldrPost (t : Nat) (off : Int)
   /-- CSEL Xd, Xn, Xm, cond -/
   | csel (d n m cond : Nat)
+  /-- CSINC Xd, Xn, Xm, cond -/
+  | csinc (d n m cond : Nat)
   /-- LDUR (unscaled): `2 ^ sz` bytes at [Xn|SP, #off], zero-extended into Xt -/
   | ldur (sz t n : Nat) (off : Int)
   /-- STUR (unscaled): the low `2 ^ sz` bytes of Xt at [Xn|SP, #off] -/
@@ -283,6 +287,8 @@ def decode (w : Nat) : Option I :=
   -- STR (pre-index), LDR (post-index): 11111000000 imm9 11 Rn Rt; 11111000010 imm9 01 Rn Rt
   else if fld w 21 11 = 0b11111000000 ∧ fld w 10 2 = 3 ∧ n = 31 then some (.strPre d (sext (fld w 12 9) 9))
   else if fld w 21 11 = 0b11111000010 ∧ fld w 10 2 = 1 ∧ n = 31 then some (.ldrPost d (sext (fld w 12 9) 9))
+  -- CSINC: 1 00 11010100 Rm cond 01 Rn Rd
+  else if fld w 21 11 = 0b10011010100 ∧ fld w 10 2 = 1 then some (.csinc d n (fld w 16 5) (fld w 12 4))
   else none
 
 /-- The instructions that may set the PC. -/
@@ -362,6 +368,7 @@ def exec (i : I) (m : A) : A :=
     { m4 with mem := write64 m.mem a (m.rz t), sp := a }
   | .ldrPost t off => { m4.wz t (read64 m.mem m.sp) with sp := m.sp + UInt64.ofInt off }
   | .csel d n r c => m4.wz d (if m.cond c then m.rz n else m.rz r)
+  | .csinc d n r c => m4.wz d (if m.cond c then m.rz n else m.rz r + 1)
   | .ldur sz t n off => m4.wz t (readZ m.mem (m.rs n + UInt64.ofInt off) (2 ^ sz))
   | .stur sz t n off => { m4 with mem := writeN m.mem (m.rs n + UInt64.ofInt off) (m.rz t) (2 ^ sz) }
   | .movz d imm hw => m4.wz d (UInt64.ofNat (imm * 2 ^ (16 * hw)))

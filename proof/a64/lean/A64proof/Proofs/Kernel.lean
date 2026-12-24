@@ -57,6 +57,12 @@ theorem Reach.goesK {j : Nat} {m : A} {l : List KEv} {Q : A → Prop} {Q' : A �
 theorem mstep_tp {m m' : A} (h : mstep code base m = some m') : m'.tp = m.tp :=
   run_tp (code := code) (base := base) (n := 1) (by simp only [run, h, Option.bind_some])
 
+theorem execF_tp (i : FA) (m : A) : (execF i m).tp = m.tp := by
+  cases i <;> simp only [execF, A.setV, A.setNZCV, A.wz] <;> (try split) <;> rfl
+
+theorem execF_pc (i : FA) (m : A) : (execF i m).pc = m.pc + 4 := by
+  cases i <;> simp only [execF, A.setV, A.setNZCV, A.wz] <;> (try split) <;> rfl
+
 theorem runK_tp : ∀ {n : Nat} {x y : A × List KEv}, runK κ code base n x = some y → y.1.tp = x.1.tp
   | 0, x, y, h => by simp only [runK, Option.some.injEq] at h; rw [h]
   | n + 1, x, y, h => by
@@ -68,7 +74,7 @@ theorem runK_tp : ∀ {n : Nat} {x y : A × List KEv}, runK κ code base n x = s
     · rename_i m' hs; cases h1; exact mstep_tp hs
     · split at h1
       · cases h1; rfl
-      · cases h1
+      · obtain ⟨i, _, rfl⟩ := Option.map_eq_some_iff.mp h1; exact execF_tp i x.1
 
 theorem GoesK.tp {m : A} {l : List KEv} {Q : A → List KEv → Prop} (h : GoesK κ code base m l Q) :
     GoesK κ code base m l (fun m' l' => Q m' l' ∧ m'.tp = m.tp) := by
@@ -95,5 +101,54 @@ theorem svc_goes {i : Nat} {m : A} {l : List KEv} {c : List UInt32} (hp : m.pc.t
     unfold mstep; rw [hf]; simp [dec_svc]
   simp only [runK, stepK, hs]
   rw [if_pos ⟨hf, hn⟩]; rfl
+
+/-! ## Segments with floating-point instructions -/
+
+/-- `Seg` for them: the kernel is not asked. -/
+def SegF (c : List UInt32) (R : A → A → Prop) : Prop :=
+  ∀ (κ : Nat → Ans) (l : List KEv) (code : List UInt32) (base i : Nat) (m : A), m.pc.toNat = base + 4 * i →
+    base + 4 * (i + c.length) < 2 ^ 64 → c <+: code.drop i →
+    ∃ n m', runK κ code base n (m, l) = some (m', l) ∧ m'.pc.toNat = base + 4 * (i + c.length) ∧ R m m'
+
+theorem SegF.mono {c : List UInt32} {R Q : A → A → Prop} (h : SegF c R) (hq : ∀ m m', R m m' → Q m m') : SegF c Q :=
+  fun κ l code base i m hp hb hc => by
+    obtain ⟨n, m', hr, hp', hR⟩ := h κ l code base i m hp hb hc
+    exact ⟨n, m', hr, hp', hq _ _ hR⟩
+
+theorem SegF.seq {c1 c2 : List UInt32} {R1 R2 : A → A → Prop} (h1 : SegF c1 R1) (h2 : SegF c2 R2) :
+    SegF (c1 ++ c2) (fun m m'' => ∃ m', R1 m m' ∧ R2 m' m'') := fun κ l code base i m hp hb hc => by
+  letI := Loc.of 1 (by decide)
+  simp only [List.length_append] at hb ⊢
+  obtain ⟨n1, m1, hr1, hp1, hR1⟩ := h1 κ l code base i m hp (by omega) ((List.prefix_append c1 c2).trans hc)
+  obtain ⟨n2, m2, hr2, hp2, hR2⟩ := h2 κ l code base (i + c1.length) m1 hp1 (by omega) (prefix_right hc)
+  exact ⟨n1 + n2, m2, by rw [runK_add, hr1]; exact hr2, by rw [hp2]; omega, m1, hR1, hR2⟩
+
+/-- The others, which leave the V registers alone. -/
+theorem Seg.toF {c : List UInt32} {R : A → A → Prop} (h : Seg c R) : SegF c (fun m m' => R m m' ∧ m'.q = m.q) :=
+  fun κ l code base i m hp hb hc => by
+    obtain ⟨n, m', hr, hp', hR⟩ := h code base i m hp hb hc
+    exact ⟨n, m', run_k hr, hp', hR, run_q hr⟩
+
+/-- What a word is: a floating-point instruction, and no other. -/
+def IsF (w : UInt32) (i : FA) : Prop := (decode w.toNat).isNone = true ∧ decodeF w.toNat = some i ∧ w ≠ wSvc
+instance (w : UInt32) (i : FA) : Decidable (IsF w i) := by unfold IsF; infer_instance
+
+theorem segF_w {w : UInt32} {i : FA} (h : IsF w i) : SegF [w] (fun m m' => m' = execF i m) := fun κ l code base j m hp hb hc => by
+  letI := Loc.of 1 (by decide)
+  obtain ⟨h1, h2, h3⟩ := h
+  have h1 := Option.isNone_iff_eq_none.mp h1
+  have hf := fetch_at hp hc
+  refine ⟨1, execF i m, ?_, ?_, rfl⟩
+  · have hs : mstep code base m = none := by unfold mstep; rw [hf]; simp [h1]
+    simp only [runK, stepK, hs]
+    rw [if_neg (fun h => h3 (by rw [hf] at h; exact Option.some.inj h.1)), hf]
+    simp [h2]
+  · rw [execF_pc]; exact pc_next hp hb
+
+theorem SegF.goes {c : List UInt32} {R : A → A → Prop} (h : SegF c R) {i : Nat} {m : A} {l : List KEv} (hp : m.pc.toNat = base + 4 * i)
+    (hb : base + 4 * (i + c.length) < 2 ^ 64) (hc : c <+: code.drop i) :
+    GoesK κ code base m l (fun m' l' => (m'.pc.toNat = base + 4 * (i + c.length) ∧ R m m' ∧ m'.tp = m.tp) ∧ l' = l) := by
+  obtain ⟨n, m', hr, hp', hR⟩ := h κ l code base i m hp hb hc
+  exact ⟨n, m', l, hr, ⟨hp', hR, runK_tp hr⟩, rfl⟩
 
 end A64proof

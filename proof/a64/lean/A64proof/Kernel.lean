@@ -1,4 +1,4 @@
-import A64proof.A64
+import A64proof.Fp
 import Mvmproof.Kernel
 
 /-!
@@ -42,12 +42,13 @@ def A.kcall (m : A) : KCall := ⟨m.reg 8, m.reg 0, m.reg 1, m.reg 2, m.reg 3, m
 /-- Back from a call answered `a`. -/
 def A.sysret (m : A) (a : Ans) : A := { m with pc := m.pc + 4, reg := upd m.reg 0 a.ret, mem := a.put m.mem }
 
-/-- One step with the kernel; with the machine goes what the kernel was asked, the last call first. -/
+/-- One step with the kernel, or of a floating-point instruction (`Fp.lean`); with the machine goes what the kernel was asked, the last call first. -/
 def stepK (κ : Nat → Ans) (code : List UInt32) (base : Nat) (x : A × List KEv) : Option (A × List KEv) :=
   match mstep code base x.1 with
   | some m' => some (m', x.2)
   | none => if fetch code base x.1.pc.toNat = some wSvc ∧ nrOkA (x.1.reg 8) = true then
-      some (x.1.sysret (κ x.2.length), ⟨x.1.kcall, x.1.mem⟩ :: x.2) else none
+      some (x.1.sysret (κ x.2.length), ⟨x.1.kcall, x.1.mem⟩ :: x.2)
+    else ((fetch code base x.1.pc.toNat).bind fun w => decodeF w.toNat).map fun i => (execF i x.1, x.2)
 
 def runK (κ : Nat → Ans) (code : List UInt32) (base : Nat) : Nat → A × List KEv → Option (A × List KEv)
   | 0, x => some x

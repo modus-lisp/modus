@@ -307,12 +307,22 @@ character, arms a handler and is brought back to it by a callee's longjmp.  The 
 and in the cell, one `write` of "*".  The instance has no card table and no bitmaps, so it says nothing of the `Env.Ok` clauses about those;
 `function_throws` and `function_exits` have the same hypotheses but for the run's end.
 
-## 16. Next
+## 16. Doubles
+
+`Fp.lean`.  The V registers are a field of the machine (`A.q`).  The floating-point instructions have a type, a decoder and a meaning of their
+own (`FA`, `decodeF`, `execF`) and are steps of `stepK` only, as `svc` is.  So every proof about the other instructions stayed as it was, and
+`run_q` says that those leave the V registers alone.  `SegF` is `Seg` for words with both kinds.  `Here` carries `FpOk`: V2-V7 and V16-V21 hold
+what the activation's `fp` says, when it says something.  `stepFpA` is mvmproof's `stepFp` with ARM's arithmetic.
+
+The boxed forms (`FpOp.boxes`) are next: `fpd-box`, `fadd` and its siblings, `itof`, `fsqrt`.  They allocate 48 bytes at VA, set the start bit
+and store the header `#x460` and four tagged chunks; `boxMem` is the spec's.
+
+## 17. Next
 
 The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
 
-1. Floating point, about 830 instructions: V registers in the machine, mvmproof's `Ieee` for the arithmetic; first the moves and constants
-   (`fp-mov`, `fpd-li`, `fpd-unbox`), then arithmetic and compares, then the boxed forms, which allocate.  `sap-new` allocates too.
+1. The rest of floating point, about 220 instructions: the boxed forms, which allocate (218; `sap-new`, 2 places, allocates too), then single
+   precision, `fsqrt` and the lanes (9), for which `Ieee` has no operations yet.
 2. Block operations (`bulk-move`, `bulk-fill`), 10 places.
 3. 76 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
 4. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.

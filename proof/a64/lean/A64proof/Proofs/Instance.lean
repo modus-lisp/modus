@@ -256,7 +256,7 @@ theorem ex_call (hl : B.stack.length ≤ 1) (h0 : K 0 = false) (h : ∀ r Kr, r.
   exact ⟨R, .call (F := F0) rfl (fits hl) rfl hr r', q⟩
 
 theorem ex_serial (hl : B.stack.length ≤ 1) (h0 : K 0 = false)
-    (h : Ex 10 { B with s := B.s.clobber, w := .out (sarW (B.s.reg 0) 1).toUInt8 :: B.w } (kOut K) Q) : Ex 9 B K Q :=
+    (h : Ex 10 { B with s := B.s.clobber, w := .out (sarW (B.s.reg 0) 1).toUInt8 :: B.w, fp := fun _ => none } (kOut K) Q) : Ex 9 B K Q :=
   have ⟨R, r, q⟩ := h
   ⟨R, .serial (F := F0) rfl (fits hl) rfl (by show 112 + (80 + 8 * 1) + 16 * (B.stack.length + 1) + 16 ≤ 0x100000; omega) h0 (fun _ => rfl) r, q⟩
 

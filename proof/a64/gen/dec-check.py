@@ -40,6 +40,16 @@ def norm(addr, w, mn, ops):
     if mn == 'cmp' and len(a) > 2 and a[2].startswith('asr'):
         return 'subsasr 31 %d %d %d' % (reg(a[0], 0), reg(a[1], 0), imm(a[2].replace('asr', '')))
     if mn == 'ubfiz': return 'ubfiz %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), imm(a[2]), imm(a[3]))
+    v = lambda x: int(x.strip()[1:].split('.')[0])      # d3, v3.16b
+    if mn in ('fadd', 'fsub', 'fmul', 'fdiv', 'fabs', 'fcmp') and all(x[0] == 'd' for x in a): return ' '.join([mn] + [str(v(x)) for x in a])
+    if mn == 'fmov' and a[0][0] == 'd' and a[1][0] == 'x': return 'fmovdx %d %d' % (v(a[0]), reg(a[1], 0))
+    if mn == 'fmov' and a[0][0] == 'x' and a[1][0] == 'd': return 'fmovxd %d %d' % (reg(a[0], 0), v(a[1]))
+    if mn == 'scvtf' and a[0][0] == 'd' and a[1][0] == 'x' and len(a) == 2: return 'scvtf %d %d' % (v(a[0]), reg(a[1], 0))
+    if mn == 'fcvtzs' and a[0][0] == 'x' and a[1][0] == 'd' and len(a) == 2: return 'fcvtzs %d %d' % (reg(a[0], 0), v(a[1]))
+    if mn == 'mov' and a[0].endswith('.16b'): return 'orrv %d %d %d' % (v(a[0]), v(a[1]), v(a[1]))
+    if mn == 'orr' and a[0].endswith('.16b'): return 'orrv %d %d %d' % (v(a[0]), v(a[1]), v(a[2]))
+    if mn == 'cset': return 'csinc %d 31 31 %d' % (reg(a[0], 0), CC.index(a[1]) ^ 1)
+    if mn in ('csinc', 'cinc'): return 'csinc %d %d %d %d' % ((reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), CC.index(a[3])) if mn == 'csinc' else (reg(a[0], 0), reg(a[1], 0), reg(a[1], 0), CC.index(a[2]) ^ 1))
     if mn == 'csel': return 'csel %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2], 0), CC.index(a[3]))
     if mn in ('ldur', 'ldurb', 'ldurh', 'stur', 'sturb', 'sturh'):
         m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])

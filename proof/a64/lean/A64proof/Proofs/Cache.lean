@@ -216,6 +216,14 @@ theorem seg_nops : ∀ k : Nat, Seg (List.replicate k eNop) (fun m m' => m' = { 
 theorem ARep.pc (h : ARep c K B m) (pc : UInt64) : ARep c K B { m with pc := pc } :=
   ⟨h.env, h.regs, h.flags, h.r18, h.r28, h.fp, h.geo, h.low, h.top, h.heap, h.cfg, h.stk, h.slots, h.save, h.up, h.args, h.cenv, h.win, h.park⟩
 
+/-- What the FP vregs hold is `Here`'s to say (`Call.lean`). -/
+theorem ARep.fpv (h : ARep c K B m) (fp : Nat → Option UInt64) : ARep c K { B with fp := fp } m :=
+  ⟨h.env, h.regs, h.flags, h.r18, h.r28, h.fp, h.geo, h.low, h.top, h.heap, h.cfg, h.stk, h.slots, h.save, h.up, h.args, h.cenv, h.win, h.park⟩
+
+/-- An instruction that writes a V register. -/
+theorem ARep.pcq (h : ARep c K B m) (pc : UInt64) (q : Nat → XV) : ARep c K B { m with pc := pc, q := q } :=
+  ⟨h.env, h.regs, h.flags, h.r18, h.r28, h.fp, h.geo, h.low, h.top, h.heap, h.cfg, h.stk, h.slots, h.save, h.up, h.args, h.cenv, h.win, h.park⟩
+
 /-! ## The merged bounds check -/
 
 /-- `x` is no index below the length `l`. -/

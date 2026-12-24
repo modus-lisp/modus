@@ -41,5 +41,10 @@ Found by `tmpltest` (words against the translator, then behaviour on random stat
   `msub_fix`).  Whether the compiler ever gives them other words was not checked.  By zero SDIV gives 0; the spec has no result.
 - **The argument count of trap 0x530** is compared as a 64-bit word here and as a signed 32-bit one on x64.  From 2^31 up x64 copies
   nothing and AArch64 copies 117 words.  No call has that many arguments; `Runs` asks for a count under 2^31.
+- **NaNs and doubles that do not fit an integer** come out as ARM's instructions make them, not x86's.  The spec's `Ieee` is x86's, so `Fp.lean`
+  has ARM's rules beside it.  A program can see three differences between the ports.  The NaN of an invalid operation is `7FF8000000000000` on ARM and
+  `FFF8000000000000` on x86.  Of two NaN operands ARM takes a signalling one first, x86 the first one.  A double too large for 64 bits
+  signed becomes the largest or smallest integer, and a NaN 0, where x86 gives `8000000000000000` for all; after the fixnum shift that is
+  -1 or 0 on ARM and 0 on x86.  Whether the CLI ever truncates such a double without a range check was not looked at.
 - **Tail calls** are not covered; the CLI is built with them off (`*tail-calls*` NIL).  The template finds the
   saved registers from SP, so it is right only when nothing is pushed.

@@ -374,7 +374,7 @@ theorem sys_ok {k : SysK} {i j : Nat} {l : List KEv} (hA : ARep c K B m) (hz : c
       rw [e2]; exact pc_next hp1 (by omega)) (by show base + 4 * (_ + 3) < _; omega) p2).goesK fun m4 hp4 ⟨m3, e3, h4⟩ => .here ?_
   rw [ex_lsl (by decide), hlog.length] at *
   refine ⟨by rw [hp4]; show base + 4 * (_ + 3) = _; omega, ?_, ?_⟩
-  · refine ARep.log (sys_back (s' := (sysdA B k (c.kern B.w.length)).s) hA hz F (X := sysX) (by decide) hw (a := c.kern B.w.length) (m3 := m3) (fun r hr => ?_) ?_ ?_ h4 rfl rfl rfl (fun v hv _ => ?_) (fun v hv v0 v16 hk' => ?_)) _
+  · refine ARep.log ((sys_back (s' := (sysdA B k (c.kern B.w.length)).s) hA hz F (X := sysX) (by decide) hw (a := c.kern B.w.length) (m3 := m3) (fun r hr => ?_) ?_ ?_ h4 rfl rfl rfl (fun v hv _ => ?_) (fun v hv v0 v16 hk' => ?_)).fpv _) _
     · rw [e3, e2]; simp [A.put, A.sysret, upd, hr]
     · rw [e3, e2]; rfl
     · rw [e3, e2]; rfl
@@ -413,7 +413,7 @@ theorem serial_ok {i j : Nat} {l : List KEv} (hA : ARep c K B m) (hz : c.lo + 32
     (hw : ∀ x, (c.kern B.w.length).wr x = none) (hlog : LogOkA c.O B.w l)
     (hI : HasAt code i serialT j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
     GoesK c.kern code base m l (fun m' l' => m'.pc.toNat = base + 4 * j ∧
-      ARep c (kOut K) { B with s := B.s.clobber, w := .out (sarW (B.s.reg 0) 1).toUInt8 :: B.w } m' ∧
+      ARep c (kOut K) { B with s := B.s.clobber, w := .out (sarW (B.s.reg 0) 1).toUInt8 :: B.w, fp := fun _ => none } m' ∧
       LogOkA c.O (.out (sarW (B.s.reg 0) 1).toUInt8 :: B.w) l') := by
   obtain ⟨p0, p1, hj, hb1⟩ := hI.split hb
   refine (seg_serialFront.reach hp hb1 p0).goesK fun m1 hp1 h => ?_
@@ -428,8 +428,8 @@ theorem serial_ok {i j : Nat} {l : List KEv} (hA : ARep c K B m) (hz : c.lo + 32
   rw [hlog.length] at e2
   have hput : ∀ M, (c.kern B.w.length).put M = M := fun M => by funext x; unfold Ans.put; rw [hw]; rfl
   refine ⟨by rw [hp4]; show base + 4 * (_ + 2) = _; omega, ?_, ?_⟩
-  · refine ARep.log (sys_back (s' := B.s.clobber) hA hz F (by decide) (a := c.kern B.w.length) (fun x hx => absurd (hw x) hx) (m3 := m2) (fun r hr => ?_) ?_ ?_ h4 rfl rfl
-      (hput _).symm (fun v hv hk => ?_) (fun v hv v0 v16 hk' => ?_)) _
+  · refine ARep.log ((sys_back (s' := B.s.clobber) hA hz F (by decide) (a := c.kern B.w.length) (fun x hx => absurd (hw x) hx) (m3 := m2) (fun r hr => ?_) ?_ ?_ h4 rfl rfl
+      (hput _).symm (fun v hv hk => ?_) (fun v hv v0 v16 hk' => ?_)).fpv _) _
     · rw [e2]; simp [A.sysret, upd, hr]
     · rw [e2]; rfl
     · rw [e2]; rfl

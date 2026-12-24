@@ -13,6 +13,11 @@ theorem Reach.tp {code : List UInt32} {base j : Nat} {m : A} {Q : A → Prop} (h
   obtain ⟨n, m', hr, hp, hq⟩ := h
   exact ⟨n, m', hr, hp, hq, run_tp hr⟩
 
+theorem Reach.tq {code : List UInt32} {base j : Nat} {m : A} {Q : A → Prop} (h : Reach code base j m Q) :
+    Reach code base j m (fun m' => Q m' ∧ m'.tp = m.tp ∧ m'.q = m.q) := by
+  obtain ⟨n, m', hr, hp, hq⟩ := h
+  exact ⟨n, m', hr, hp, hq, run_tp hr, run_q hr⟩
+
 theorem Goes.tp {code : List UInt32} {base : Nat} {m : A} {Q : A → Prop} (h : Goes code base m Q) : Goes code base m (fun m' => Q m' ∧ m'.tp = m.tp) := by
   obtain ⟨n, m', hr, hq⟩ := h
   exact ⟨n, m', hr, hq, run_tp hr⟩

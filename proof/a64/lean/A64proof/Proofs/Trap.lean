@@ -303,7 +303,7 @@ theorem setjmp_ok {L : List Hfr} {i j : Nat} {k : Int} (hA : ARep c K B m) (ht :
     fun m4 ⟨d1, d2, d3, d4, d5, d6⟩ => ?_
   have A4 := A3.same (m' := m4) (s' := (B.s.set 16 (B.s.reg 19)).clobber) (fun r _ => ?_) d2 d3 (flagsOk_none _ rfl rfl) rfl rfl
   · refine ⟨?_, ip, c5, ?_⟩
-    · rw [d3]; exact A4
+    · rw [d3]; exact A4.fpv _
     · rw [d3]
       have : m2.reg 29 = m.reg 29 := by rw [b1]; exact a1.1 29 (by decide)
       rw [b2, a1.2, this] at W3; exact W3

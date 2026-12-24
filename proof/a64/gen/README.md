@@ -30,6 +30,10 @@
   13,759 distinct words, from the same translator.  `mul-checked`'s branch to its slow way is unresolved.
 - `templates9.txt`: the small integer opcodes, 24,760 templates (`xcpuref` `xcpuset` `xxchg` `xsapaddr` `xf32ref` `xf32set`), 1,733 distinct
   words, from modus 10d157ca with the two system call fixes (the image's source).
+- `templates10.txt`: doubles in the FP vregs (`fpmov` `fpli` `fpitof` `fpar` `fpcmp` `fpunbox` `fpftoi` `fptoi` `fpabs` `fpscale`), 14,428
+  templates, 7,522 distinct words, from the same source as `templates9.txt`.
+- `fpin.py`, `fprun.s`: operands of every kind of double, and an AArch64 program that puts them through the CPU's instructions.
+  `python3 -I fpin.py SEED COUNT > IN; qemu-aarch64-static fprun < IN > OUT; ../lean/.lake/build/bin/fptest IN OUT` compares them with `Fp.lean`'s rules.
 - `dump.lisp`: loaded into a build by `../bin/dump-image MODUS-DIR OUT` (about 3 minutes).  It writes `OUT.1.txt`
   (each instruction with its native words' place, the shared cold calls, the functions, the shared
   routines), `OUT.1.bin` (the words, branches resolved), `OUT.modus` (the CLI) and `OUT.log`.

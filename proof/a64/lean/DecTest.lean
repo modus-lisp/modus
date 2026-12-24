@@ -1,4 +1,4 @@
-import A64proof.A64
+import A64proof.Fp
 open A64proof
 
 /-! `dectest WORDS`: print each word's decoding in a normal form that `gen/dec-check.py`
@@ -21,6 +21,7 @@ def showI (i : I) : String :=
   | .ubfiz d n l w => s!"ubfiz {d} {n} {l} {w}"
   | .addlsl d n m k => s!"addlsl {d} {n} {m} {k}"
   | .csel d n m c => s!"csel {d} {n} {m} {c}"
+  | .csinc d n m c => s!"csinc {d} {n} {m} {c}"
   | .ldur sz t n off => s!"ldur{sz} {t} {n} {off}"
   | .stur sz t n off => s!"stur{sz} {t} {n} {off}"
   | .movz d imm hw => s!"movi {d} {imm * 2 ^ (16 * hw)}"
@@ -60,6 +61,16 @@ def showI (i : I) : String :=
   | .sdiv d n m => s!"sdiv {d} {n} {m}"
   | .subsasr d n m k => s!"subsasr {d} {n} {m} {k}"
 
+def showF : FA → String
+  | .movDX d n => s!"fmovdx {d} {n}"
+  | .movXD d n => s!"fmovxd {d} {n}"
+  | .ar o d n m => s!"{match o with | .add => "fadd" | .sub => "fsub" | .mul => "fmul" | .div => "fdiv"} {d} {n} {m}"
+  | .abs d n => s!"fabs {d} {n}"
+  | .cmp n m => s!"fcmp {n} {m}"
+  | .scvtf d n => s!"scvtf {d} {n}"
+  | .fcvtzs d n => s!"fcvtzs {d} {n}"
+  | .orrV d n m => s!"orrv {d} {n} {m}"
+
 def hexVal (s : String) : Nat :=
   s.foldl (fun acc ch =>
     let d := if ch.isDigit then ch.toNat - '0'.toNat
@@ -72,4 +83,4 @@ def main (args : List String) : IO Unit := do
     let l := l.trimAscii.toString
     if l.isEmpty then continue
     let w := hexVal l
-    IO.println s!"{l} {match decode w with | some i => showI i | none => "none"}"
+    IO.println s!"{l} {match decode w with | some i => showI i | none => match decodeF w with | some i => showF i | none => "none"}"

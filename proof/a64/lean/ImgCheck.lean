@@ -97,6 +97,26 @@ def xOf (code : Array UInt32) (r : Raw) : Option XOp :=
     | _, _ => none
   o?.filter fun o => decide o.ok
 
+/-- The operations on doubles (`Fp.lean`). -/
+def fOf (r : Raw) : Option Mvmproof.FpOp :=
+  let o? : Option Mvmproof.FpOp := match r.opc, r.args.map (fun i => (i % 2^64).toNat) with
+    | 0xE1, [d, s] => some (.mov d s)
+    | 0xFA, [d, hi, lo] => some (.li d (UInt64.ofNat (hi % 2 ^ 32 * 2 ^ 32 + lo % 2 ^ 32)))
+    | 0xF1, [d, v] => some (.itof d v)
+    | 0xED, [d, a, b] => some (.ar .add d a b)
+    | 0xEE, [d, a, b] => some (.ar .sub d a b)
+    | 0xEF, [d, a, b] => some (.ar .mul d a b)
+    | 0xF0, [d, a, b] => some (.ar .div d a b)
+    | 0xF2, [v, a, b] => some (.cmp false v a b)
+    | 0xF3, [v, a, b] => some (.cmp true v a b)
+    | 0xEB, [d, v] => some (.unbox d v)
+    | 0xC3, [d, v] => some (.ftoi d v)
+    | 0xF8, [d, f, 5] => some (.toi d f)
+    | 0xF5, [d, s, 1] => some (.abs d s)
+    | 0xF9, [d, v] => some (.scale d v)
+    | _, _ => none
+  o?.filter fun o => decide (okF o)
+
 /-- The instruction; `tgt` takes a branch's bytecode target to an instruction, `fn` a call's to
 a function. -/
 def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : Raw) : Ins :=
@@ -107,6 +127,7 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
     let d := (r.args.headD 20).toNat
     if d < 14 ∧ (code.getD ((r.at?.map (·.1)).getD 0) 0) >>> 24 = 0xAA then .op (.mov d 19) else other else
   if let some x := xOf code r then .x x else
+  if let some x := fOf r then .f x else
   let br (o : Op) (d : Int) : Ins := match tgt (r.next + d) with | some t => .br o t | none => other
   if r.args.isEmpty || r.args.all (0 ≤ ·) then
     match r.opc, r.args.map Int.toNat with
@@ -281,7 +302,7 @@ def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
 def want (n : Nat) (x : Ins) : List UInt32 :=
   if h : n ≤ 256 then
     letI := Loc.of n h
-    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .serial => serialT | .exit => exitT | _ => []
+    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .f o => emitFp o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .serial => serialT | .exit => exitT | _ => []
   else []
 
 def xName : XOp → String
@@ -381,6 +402,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .exit => (x, rd [0])
   | .x o =>
     ({ x with k := ofK (kX o K) }, rd o.uses)
+  | .f o => ({ x with k := ofK (kFp o K) }, rd o.uses)
   | .setCenv q => (x, rd [q])
   | .getCenv d => ({ x with k := ofK (kill K d) }, [])
   | .cold .. => (x, ["a cold call"])   -- `--flow` reads them taken apart
@@ -581,7 +603,7 @@ unsafe def main (args : List String) : IO UInt32 := do
       let key := match x with
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
-        | .x o => "x " ++ xName o | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
+        | .x o => "x " ++ xName o | .f _ => "f" | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
         | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)

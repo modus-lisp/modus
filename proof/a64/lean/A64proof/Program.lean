@@ -66,6 +66,8 @@ inductive Ins where
   /-- the closure environment gets Vr, before a call; Vd gets it, at a closure's entry -/
   | setCenv (r : Nat)
   | getCenv (d : Nat)
+  /-- the doubles in the FP vregs (`Fp.lean`) -/
+  | f (o : FpOp)
   /-- a shared cold call (`a64-cold-call-match`): `pre`, a call of `g`, `post`, and to instruction `t`.
   The translator puts these instructions once behind the program for all the places that have the same ones -/
   | cold (pre : List SIns) (g : Nat) (post : List SIns) (t : Nat)
@@ -92,6 +94,7 @@ def Ins.spec : Ins → Bool
   | .other _ => false
   | .op o => Covered o
   | .x o => decide o.ok
+  | .f o => decide (okF o)
   | .setCenv r | .getCenv r => decide (okReg r)
   | .sys k => sysOk k
   | _ => true
@@ -107,7 +110,7 @@ structure Prog where
 
 /-- The caller's activation after the call, `s1` being the callee's last state, `w` what had been asked of the kernel by then. -/
 def backA (B : Act) (s1 : S) (w : List Ev) : Act :=
-  { B with s := ⟨fun v => if 4 ≤ v ∧ v ≤ 15 then B.s.reg v else s1.reg v, none, none, s1.mem⟩, cenv := none, w := w }
+  { B with s := ⟨fun v => if 4 ≤ v ∧ v ≤ 15 then B.s.reg v else s1.reg v, none, none, s1.mem⟩, cenv := none, w := w, fp := fun _ => none }
 
 /-- The vregs unknown after a call, and those unknown in the callee. -/
 def kBack (K K1 : Nat → Bool) : Nat → Bool := fun v => if 4 ≤ v ∧ v ≤ 15 then K v else if 16 ≤ v then K1 v else true
@@ -148,7 +151,7 @@ def End.w : End → List Ev
 
 /-- After a system call answered `a`: V0 and VR the result, the kernel's bytes written. -/
 def sysdA (B : Act) (k : SysK) (a : Ans) : Act :=
-  { B with s := ⟨fun v => if v = 0 ∨ v = 16 then a.ret + a.ret else B.s.reg v, none, none, a.put B.s.mem⟩, w := .call (k.call B.s.reg) B.s.mem :: B.w }
+  { B with s := ⟨fun v => if v = 0 ∨ v = 16 then a.ret + a.ret else B.s.reg v, none, none, a.put B.s.mem⟩, w := .call (k.call B.s.reg) B.s.mem :: B.w, fp := fun _ => none }
 
 /-- The vregs unknown after a system call, and after a character out. -/
 def kSys (K : Nat → Bool) : Nat → Bool := fun v => if v = 0 ∨ v = 16 then false else if v ≤ 3 then true else K v
@@ -158,7 +161,7 @@ def kOut (K : Nat → Bool) : Nat → Bool := fun v => K v || v == 0 || v == 1 |
 `slot (256 + v)`, which no instruction can name (a frame has at most 256 slots). -/
 def arm (K : Nat → Bool) (B : Act) : Act :=
   { B with s := (B.s.set 16 (B.s.reg 19)).clobber, hd := B.hd + 1,
-           slot := fun i => if 265 ≤ i ∧ i ≤ 269 then known K B.s (i - 256) else B.slot i }
+           slot := fun i => if 265 ≤ i ∧ i ≤ 269 then known K B.s (i - 256) else B.slot i, fp := fun _ => none }
 
 /-- T (`#xDEAD1009`) -/
 def tW : UInt64 := 0xDEAD1009
@@ -170,7 +173,7 @@ thrower's (`s`); the rest is lost. -/
 def land (B : Act) (s : S) (B' : Act) (w : List Ev) : Act :=
   { B with s := ⟨fun v => if v = 16 then tW else if 9 ≤ v ∧ v ≤ 13 then (B'.slot (256 + v)).getD 0 else if v = 14 ∨ v = 15 then B'.s.reg v else s.reg v,
                  none, none, s.mem⟩,
-           stack := B'.stack.drop (B'.stack.length - B.stack.length), slot := B'.slot, cenv := none, w := w }
+           stack := B'.stack.drop (B'.stack.length - B.stack.length), slot := B'.slot, cenv := none, w := w, fp := fun _ => none }
 
 def kLand (Kt : Nat → Bool) (B' : Act) (KB : Nat → Bool) : Nat → Bool := fun v =>
   if v = 16 then false else if 9 ≤ v ∧ v ≤ 13 then (B'.slot (256 + v)).isNone else if v = 14 ∨ v = 15 then KB v else if 17 ≤ v then Kt v else true
@@ -211,6 +214,9 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       o.ok → (∀ v ∈ o.uses, K v = false) → (∀ i : Nat, i < (o.span E.fs B.s).2 → E.O ((o.span E.fs B.s).1 + i.toUInt64)) →
       (∀ i : Nat, i < (o.base E.fs).2 → E.O ((o.base E.fs).1 + i.toUInt64)) → o.pre B.s →
       Runs E P f (pc + 1) z { B with s := stepX E.fs B.s o } (kX o K) R → Runs E P f pc z B K R
+  | f {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.f o) →
+      okF o → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads B.s, ∀ i : Nat, i < 32 → E.O (p + 7 + i.toUInt64)) → stepFpA B o = some B' →
+      Runs E P f (pc + 1) z B' (kFp o K) R → Runs E P f pc z B K R
   | setCenv {f pc z B K R F q} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.setCenv q) →
       okReg q → K q = false →
       Runs E P f (pc + 1) z { B with cenv := some (B.s.reg q) } K R → Runs E P f pc z B K R
@@ -273,7 +279,7 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
   /-- a character out.  A `write` writes no memory -/
   | serial {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .serial →
       Fits F.n (B.stack.length + 1) z → K 0 = false → (∀ x, (E.kern B.w.length).wr x = none) →
-      Runs E P f (pc + 1) z { B with s := B.s.clobber, w := .out (sarW (B.s.reg 0) 1).toUInt8 :: B.w } (kOut K) R → Runs E P f pc z B K R
+      Runs E P f (pc + 1) z { B with s := B.s.clobber, w := .out (sarW (B.s.reg 0) 1).toUInt8 :: B.w, fp := fun _ => none } (kOut K) R → Runs E P f pc z B K R
   | exit {f pc z B K F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .exit →
       Fits F.n (B.stack.length + 1) z → K 0 = false → Runs E P f pc z B K (.exit (sarW (B.s.reg 0) 1) B.s B.w)
   /-- the process ends in the callee -/
@@ -300,6 +306,9 @@ def Cache.next (C : Cache) : Ins → Cache
   | .bchk _ d a _ => C.op (.arrayLen d a)
   | .fr o => C.fr o
   | .x o => match o.dst with
+    | some d => C.kill d
+    | none => C
+  | .f o => match dstF o with
     | some d => C.kill d
     | none => C
   | .setCenv _ => C
@@ -343,6 +352,7 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .callInd r => HasAt code i (callIndT r) j
   | .ret => HasAt code i retT j
   | .x o => HasAt code i (emitX o) j
+  | .f o => HasAt code i (emitFp o) j
   | .setCenv r => HasAt code i (setCenvT r) j
   | .getCenv d => HasAt code i (getCenvT d) j
   | .cold pre g post t => ∃ (off so k : Int) (s : Nat), (-2 ^ 18 ≤ off ∧ off < 2 ^ 18) ∧ (-2 ^ 25 ≤ so ∧ so < 2 ^ 25) ∧ (-2 ^ 25 ≤ k ∧ k < 2 ^ 25) ∧

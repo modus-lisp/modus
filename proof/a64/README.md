@@ -105,6 +105,17 @@ register but x0 as it was, and it writes only the program's own bytes.  Not cove
 `sap-addr`, `f32-ref`, `f32-set`.  24,760 templates match (`gen/templates9.txt`), and their 1,733 distinct words decode as objdump says.
 Assumed for `atomic-xchg`: the store-exclusive succeeds.  On a CPU it may fail with nothing written, and the loop goes round again.
 
+**Doubles in the FP vregs are proved** (`Fp.lean`, `Proofs/Fp.lean`, a case of `function_returns`), same axioms: `fp-mov` `fpd-li`
+`fpd-itof` `fpd-add` `fpd-sub` `fpd-mul` `fpd-div` `fpd-lt` `fpd-le` `fpd-unbox` `ftoi` `fp-toi` (truncate, double) `fp-op1` (FABS) `fpd-scale`.
+The arithmetic is mvmproof's `Ieee`, with ARM's own rules for NaNs and for a double that does not fit an integer (`docs/divergence.md`);
+`arA_eq` and `toIntA_eq` say when they are x86's.  These rules are written from the manual, so they were run against qemu's:
+320,000 pairs of operands, eight results each, no difference (`fptest`; not run on a real CPU).  14,428 templates match
+(`gen/templates10.txt`), and their 7,522 distinct words decode as objdump says.  A call, a system call, a `setjmp` and a landing forget the
+FP vregs.  Not covered yet: the operations that make a box, single precision, and the packed vectors' lanes.
+
+**`function_returns` has an instance**: `Proofs/Instance.lean` gives a program, a state and a run that meet all its hypotheses, so they can
+be met (`demo_runs` has none left).
+
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
 the proved emitters and compares them with the words of the finished file.  `Img.placedB_sound` (`Check.lean`, same axioms)
@@ -112,13 +123,14 @@ says that the answer `PLACED` means `Placed`.  On modus 10d157ca with the two sy
 about 16 seconds.  The slot cache, the padding before loop heads and the merged bounds checks are
 modelled and proved.  Each of 85 single-bit changes to the words was caught: one per kind of instruction, eight in a cold call's site and stub, twelve in the
 handler traps and their routines, six in the argument copy, sixteen in
-the system call traps, and six in the small integer opcodes.
+the system call traps, and six in the small integer opcodes.  Of the words for doubles, 138 more were changed, one bit in each of the 23
+functions that have them, six times over: each time those 23 functions and no others were reported.
 
 What that does not say:
 
-- Of 3,778,646 instructions, 3,777,689 (99.97%) have a theorem, and 9,302 of the 9,448 functions have nothing else.
-  The other 957 are 76 traps, about 830 floating point
-  instructions, and block operations and other rare opcodes.  `Runs` gives them no meaning.
+- Of 3,778,646 instructions, 3,778,299 (99.99%) have a theorem, and 9,307 of the 9,448 functions have nothing else.
+  The other 347 are 76 traps, about 220 floating point
+  instructions, nearly all of which make a box, and block operations and other rare opcodes.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.

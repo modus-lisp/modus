@@ -1,5 +1,6 @@
 import A64proof.Frame
 import A64proof.Ext
+import A64proof.Kernel
 
 /-!
 # `tmpltest TEMPLATES [SEEDS]`
@@ -441,6 +442,67 @@ def checkX (o : XOp) (code : List UInt32) (seed : UInt64) : List String := Id.ru
       if !slot a && m'.mem a != s'.mem a then errs := s!"mem {a}" :: errs
   return errs
 
+/-! ## Doubles -/
+
+def fOp (name : String) (a : List Nat) : Option Mvmproof.FpOp :=
+  match name, a with
+  | "fpmov", [d, s] => some (.mov d s)
+  | "fpli", [d, w] => some (.li d (UInt64.ofNat w))
+  | "fpitof", [d, v] => some (.itof d v)
+  | "fpar", [k, d, x, y] => some (.ar ([.add, .sub, .mul, .div].getD k .add) d x y)
+  | "fpcmp", [k, v, x, y] => some (.cmp (k = 1) v x y)
+  | "fpunbox", [d, v] => some (.unbox d v)
+  | "fpftoi", [d, v] => some (.ftoi d v)
+  | "fptoi", [d, f] => some (.toi d f)
+  | "fpabs", [d, s] => some (.abs d s)
+  | "fpscale", [d, v] => some (.scale d v)
+  | _, _ => none
+
+/-- Doubles of every kind: zeros, infinities, NaNs of both sorts, small integers, the ends of the fixnums, near 1, any bits. -/
+def pickF (seed : UInt64) (i : Nat) : UInt64 :=
+  let r := rnd seed (i + 300)
+  match (rnd seed (i + 1300)).toNat % 10 with
+  | 0 => r <<< 63
+  | 1 => (0x7FF0000000000000 : UInt64) ||| (r <<< 63)
+  | 2 => (0x7FF0000000000000 : UInt64) ||| (r % 0x20) <<< 47 ||| (r % 7) ||| (r >>> 63 <<< 63)
+  | 3 => Ieee.ofInt (Int.ofNat (r.toNat % 2000) - 1000)
+  | 4 => Ieee.ofInt (Int.ofNat r.toNat - 2 ^ 63)
+  | 5 => 0x43D0000000000000 + r % 0x40000000000000
+  | 6 => r % 0x10000000000000
+  | 7 | 8 => 0x3FE0000000000000 + r % 0x40000000000000
+  | _ => r
+
+def checkF (o : Mvmproof.FpOp) (code : List UInt32) (seed : UInt64) : List String := Id.run do
+  let base := 0x400000
+  let m := { randA seed base with q := fun f => ⟨pickF seed f, rnd seed (f + 400)⟩ }
+  let m := match o with | .scale _ v => setReg m v (UInt64.ofInt ((Int.ofNat (rnd seed 50).toNat % 2046 - 1022) * 2)) | _ => m
+  -- a box where one is read
+  let m := match o with
+    | .unbox _ v | .ftoi _ v =>
+      let a : UInt64 := 0x200000000
+      setReg { m with mem := boxMem m.mem a (pickF seed 99) } v (a + 9)
+    | _ => m
+  let s := toS m
+  let B : Mvmproof.Act := ⟨s, [], fun _ => none, [], none, 0, 0, [], fun f => some (m.q (vf f)).lo⟩
+  let some B' := stepFpA B o | return ["no step"]
+  let some (m', l) := runK (fun _ => ⟨0, fun _ => none⟩) code base code.length (m, []) | return ["no run"]
+  let mut errs : List String := if l.isEmpty then [] else ["the kernel was called"]
+  for v in List.range 20 do
+    if (dstF o).bind alias == some v then continue
+    if vregOf m' v != B'.s.reg v then errs := s!"V{v} {vregOf m' v} want {B'.s.reg v}" :: errs
+  for f in List.range 12 do
+    if some (m'.q (vf f)).lo != B'.fp f then errs := s!"F{f} {(m'.q (vf f)).lo} want {B'.fp f}" :: errs
+  for f in List.range 24 do
+    if f + 8 < 16 ∨ 22 ≤ f + 8 then
+      if (m'.q (f + 8)).lo != (m.q (f + 8)).lo then errs := s!"v{f + 8} changed" :: errs
+  for r in [11, 12, 13, 14, 15, 17, 18, 27, 28, 29, 30] do
+    if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
+  if m'.sp != m.sp || m'.tp != m.tp then errs := "sp or tp changed" :: errs
+  if let some c := B'.s.cc then
+    if m'.z != c.eq || (m'.n != m'.v) != c.lt then errs := "cc" :: errs
+  if m'.pc.toNat != base + 4 * code.length then errs := "pc" :: errs
+  return errs
+
 /-- `set-cenv` and `get-cenv`: x27 gets Vr, or Vr gets x27, and nothing else but x16 changes. -/
 def checkCenv (set : Bool) (r : Nat) (code : List UInt32) (seed : UInt64) : List String := Id.run do
   let base := 0x400000
@@ -515,6 +577,8 @@ def line (seeds n : Nat) (l : String) : IO (Nat × Nat) := do
     return ← one l words (if isCheck o then emitC o else emitA 0 0 o) seeds fun k => checkA o (sd k)
   if let some o := xOp name args then
     return ← one l words (emitX o) seeds fun k => checkX o (emitX o) (sd k)
+  if let some o := fOp name args then
+    return ← one l words (emitFp o) seeds fun k => checkF o (emitFp o) (sd k)
   if let ("xsetcenv", [r]) := (name, args) then return ← one l words (setCenvT r) seeds fun k => checkCenv true r (setCenvT r) (sd k)
   if let ("xgetcenv", [r]) := (name, args) then return ← one l words (getCenvT r) seeds fun k => checkCenv false r (getCenvT r) (sd k)
   if let some o := gOp name args then

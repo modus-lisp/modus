@@ -13647,6 +13647,7 @@
             ;; (f)) came back as (5 NIL NIL) to MULTIPLE-VALUE-LIST.
             (unless (tail-form-is-values-p (list (caddr form)))
               (emit-ir :set-mv-count 1))
+            (%emit-pop-to-label-depth *function-return-label*)
             (emit-ir :br *function-return-label*))
            (t (compile-return (caddr form) env dest)))))
       ;; VALUES — return multiple values
@@ -25089,6 +25090,7 @@
          (emit-ir :push +vreg-vr+)
          (%emit-uwp-unwind-to 0)
          (emit-ir :pop +vreg-vr+))
+       (%emit-pop-to-label-depth *function-return-label*)
        (emit-ir :br *function-return-label*))
       (t
        (error "MVM compiler: RETURN outside of BLOCK NIL, LOOP, or function")))))
@@ -38949,7 +38951,10 @@
                              nil))
          (*tagbody-tags* nil)
          (*ir-push-depth* 0)
-         (*label-push-depths* nil)
+         ;; the return label is reached with nothing pushed, as a BLOCK's is with what
+         ;; was: a RETURN-FROM out of an argument pops the ones before it.  Most back ends'
+         ;; epilogues take SP from a frame pointer; PowerPC's pops the frame from where SP is
+         (*label-push-depths* (list (cons return-label 0)))
          ;; NLX-through-unwind-protect: u-ps in an ENCLOSING unit are not
          ;; reachable by a lexical :br from inside this lambda/defun (the
          ;; cross-unit exit goes through the runtime catch/throw path), so

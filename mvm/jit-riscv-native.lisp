@@ -1,7 +1,7 @@
-;;;; jit-riscv-native.lisp -- REPL code as NATIVE RV64, by the image's own emitter
+;;;; jit-riscv-native.lisp -- REPL code as NATIVE RISC-V, by the image's own emitter
 ;;;;
 ;;;; The i386 / PowerPC / arm32 native tiers' design (mvm/jit-ppc-native.lisp) on hosted
-;;;; riscv64: a function defined at run time goes through translate-riscv.lisp's
+;;;; riscv64 and riscv32 (one source; *RISCV-64-BIT*, the image's own, picks the width): a function defined at run time goes through translate-riscv.lisp's
 ;;;; per-instruction translator (TRANSLATE-MVM-INSN-RISCV) -- the same code that translated
 ;;;; the image, baked into it -- into a code area, instead of staying MVM bytecode for the
 ;;;; interpreter.
@@ -33,11 +33,21 @@
 (in-package :modus.mvm)
 
 (defconstant +nrv-rt-base+ #x40000000)        ; interp.lisp +mvm-runtime-call-base+
-(defconstant +nrv-area-addr+ #x50000000
-  "The code area: above the heap's mapping and its bitmaps, which end below #x4A000000, and
-   within AUIPC reach (+-2 GB) of the image at #x400000.")
-(defconstant +nrv-area-size+ #x10000000
-  "256 MB of addresses; a page costs memory once it is written.")
+
+(defun %nrv-area-addr ()
+  "The code area, within AUIPC reach (+-2 GB) of the image.  RV64: above the heap's mapping and
+   its bitmaps, which end below #x4A000000.  RV32: between the image (from #x10000, 40 MB) and
+   the heap at #x10000000, because an address past 2^29 is no fixnum there."
+  (if *riscv-64-bit* #x50000000 #x08000000))
+
+(defun %nrv-area-size ()
+  "In addresses; a page costs memory once it is written."
+  (if *riscv-64-bit* #x10000000 #x07000000))
+
+(defun %nrv-u32 (a)
+  "The 32-bit word at A as an exact integer: two loads, since a :U32 one is cut to a fixnum on
+   RV32."
+  (+ (* 65536 (mem-ref (+ a 2) :u16)) (mem-ref a :u16)))
 
 ;;; THE TIER'S STATE HAS NO INITIAL VALUES, on purpose (see jit-i386-native).
 (defvar *nrv-off*)
@@ -139,27 +149,29 @@
     (loop repeat 64
           until found
           do (setq a (- a 4))
-             (when (and (= (mem-ref a :u32) #x75646F6D) (= (mem-ref (+ a 4) :u32) #x4C585273)
-                        (= (mem-ref (+ a 8) :u32) count))
+             (when (and (= (%nrv-u32 a) #x75646F6D) (= (%nrv-u32 (+ a 4)) #x4C585273)
+                        (= (%nrv-u32 (+ a 8)) count))
                (setq found a)))
     (unless found (error "jit-riscv-native: no export table in the image"))
     (let ((v (make-array 8 :initial-element nil)))
       (dotimes (i count)
-        (let ((off (mem-ref (+ found 12 (* 4 i)) :u32)))
+        (let ((off (%nrv-u32 (+ found 12 (* 4 i)))))
           (setf (aref v i) (+ found (if (>= off #x80000000) (- off #x100000000) off)))))
       (setq *nrv-exports* v))))
 
 (defun %nrv-area ()
-  "The code area: anonymous RWX memory at +NRV-AREA-ADDR+ exactly
+  "The code area: anonymous RWX memory at %NRV-AREA-ADDR exactly
    (PRIVATE|ANONYMOUS|NORESERVE|FIXED_NOREPLACE)."
-  (let ((a (syscall6 222 +nrv-area-addr+ +nrv-area-size+ 7 #x104022 -1 0)))
-    (unless (eql a +nrv-area-addr+)
-      (error "jit-riscv-native: mmap at #x~X failed: ~S" +nrv-area-addr+ a))
-    (setq *nrv-ptr* a *nrv-end* (+ a +nrv-area-size+))))
+  (let ((a (syscall6 222 (%nrv-area-addr) (%nrv-area-size) 7 #x104022 -1 0)))
+    (unless (eql a (%nrv-area-addr))
+      (error "jit-riscv-native: mmap at #x~X failed: ~S" (%nrv-area-addr) a))
+    (setq *nrv-ptr* a *nrv-end* (+ a (%nrv-area-size)))))
 
 (defun %nrv-root-set (v)
   "Point the collector's root word at constant vector V (its raw word)."
-  (setf (mem-ref +rv-native-const-root+ :u64) v))
+  (if *riscv-64-bit*
+      (setf (mem-ref +rv-native-const-root+ :u64) v)
+      (setf (mem-ref +rv-native-const-root+ :u32) (%val->word v))))
 
 (defun %nrv-grow-consts ()
   (%rt-reserve (+ 4096 (* 16 (length *nrv-consts*))))
@@ -305,7 +317,7 @@
         (cond ((null name) (setq *nrv-why* (list :no-name operand)) nil)
               ;; an IMAGE function: a direct call (the code area holds runtime functions,
               ;; which are late-bound so a redefinition is seen)
-              ((and a (< a +nrv-area-addr+)) (setf (gethash operand calls) (- a base)) t)
+              ((and a (< a (%nrv-area-addr))) (setf (gethash operand calls) (- a base)) t)
               (t (setf (gethash operand calls) (cons :late (%nrv-name-slot name))) t)))
       (progn
         (setf (gethash operand calls)
@@ -314,17 +326,17 @@
 
 (defun %nrv-emit-load-slot (buf dst slot)
   "DST = the object in slot SLOT of the constant vector the root word holds.  t1 is scratch
-   for a slot past LD's 12-bit reach; DST is never t1."
-  (let* ((off (- (* 8 (+ slot 1)) +tag-object+))
+   for a slot past a load's 12-bit reach; DST is never t1."
+  (let* ((off (- (* (rv-word-size) (+ slot 1)) +tag-object+))
          (hi (ash (+ +rv-native-const-root+ #x800) -12)))
     (rv-emit-lui buf dst hi)
-    (rv-emit-ld buf dst dst (- +rv-native-const-root+ (ash hi 12)))
+    (rv-emit-load-word buf dst dst (- +rv-native-const-root+ (ash hi 12)))
     (if (< off 2048)
-        (rv-emit-ld buf dst dst off)
+        (rv-emit-load-word buf dst dst off)
         (let ((ohi (ash (+ off #x800) -12)))
           (rv-emit-lui buf +rv-t1+ ohi)
           (rv-emit-add buf dst dst +rv-t1+)
-          (rv-emit-ld buf dst dst (- off (ash ohi 12)))))))
+          (rv-emit-load-word buf dst dst (- off (ash ohi 12)))))))
 
 (defun %nrv-emit-load-object (buf vd slot)
   "Vd = the object in constant slot SLOT."
@@ -348,9 +360,9 @@
     (rv-emit-addi buf +rv-t2+ +rv-x0+ +subtag-closure+)
     (setq to-code-2 (rv-current-offset buf))
     (rv-emit-bne buf +rv-t1+ +rv-t2+ 0)
-    (rv-emit-ld buf +rv-t2+ +rv-t0+ (- 16 +tag-object+))        ; slot 1: env
+    (rv-emit-load-word buf +rv-t2+ +rv-t0+ (- (* 2 (rv-word-size)) +tag-object+))        ; slot 1: env
     (rv-emit-store-abs buf +rv-t2+ (rv-cenv-addr))
-    (rv-emit-ld buf +rv-t0+ +rv-t0+ (- 8 +tag-object+))         ; slot 0: fn
+    (rv-emit-load-word buf +rv-t0+ +rv-t0+ (- (rv-word-size) +tag-object+))         ; slot 0: fn
     (rv-patch-branch-here buf to-code)
     (rv-patch-branch-here buf to-code-2)
     (rv-emit-jalr buf +rv-ra+ +rv-t0+ (- +tag-function+))
@@ -436,7 +448,7 @@
     (%nrv-emit-pass buf base fns decoded calls label-map undefined t)))
 
 (defun %nrv-translate (m &optional with-thunk)
-  "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...)) as native RV64
+  "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...)) as native code
    in the code area: an alist (NAME . FUNCTION-OBJECT), or NIL (*NRV-WHY*).  Nothing is
    written unless everything resolves.  WITH-THUNK: the form's %MVM-EVAL-THUNK too."
   (%nrv-init)
@@ -483,8 +495,8 @@
 
 (defun %runtime-has-fpd-p ()
   "The compiler's: may runtime-compiled code use the unboxed float ops?  Yes, as the shared
-   64-bit layers do."
-  t)
+   layers do, unless floats are soft."
+  (not (eql +target-soft-float+ 1)))
 
 (defun %nrv-install (nm fn)
   "Publish FN as runtime DEFUN NM: by name and by name hash; a generic

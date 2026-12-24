@@ -1413,6 +1413,62 @@
        (rv-emit-fmul-d buf (rv-fp-phys o0) (rv-fp-phys o0) 0) t)
       (t nil))))
 
+;;; RV32 has no 64-bit integer register, so a double's bits pass through the stack (see
+;;; RV32-FLOAT-UNBOX).  NOT here besides what RV-TRANSLATE-RUNTIME-OP leaves out: the 64-bit
+;;; multiplies, packed doubles (no 32-bit target has them) and FP-SPILL / FP-RELOAD, whose
+;;; halves are 32 bits each, more than a fixnum -- as on ppc, arm32 and i386.
+(defun rv32-translate-runtime-op (buf op o0 o1 o2 o3)
+  "RV-TRANSLATE-RUNTIME-OP for RV32."
+  (let ((t0 +rv-t0+) (t2 +rv-t2+) (t3 +rv-t3+) (sp +rv-sp+))
+    (flet ((push-pair (lo hi fd)
+             ;; FD = the double whose words are in registers LO and HI
+             (rv-emit-addi buf sp sp -16)
+             (rv-emit-sw buf lo sp 0)
+             (rv-emit-sw buf hi sp 4)
+             (rv-emit-fld buf fd sp 0)
+             (rv-emit-addi buf sp sp 16)))
+      (cond
+        ((or (= op +op-fp-unbox+) (= op +op-fpd-unbox+))
+         (rv32-float-unbox buf (rv-vreg-or-load buf o1 t0) (rv-fp-phys o0) t3)
+         (when (= op +op-fp-unbox+)
+           (rv-emit-fcvt-s-d buf (rv-fp-phys o0) (rv-fp-phys o0)))
+         t)
+        ((or (= op +op-fp-box+) (= op +op-fpd-box+))
+         (if (= op +op-fp-box+)
+             (progn (rv-emit-fcvt-d-s buf 0 (rv-fp-phys o1))
+                    (rv32-float-box buf 0 t3 t2 #x64))
+             (rv32-float-box buf (rv-fp-phys o1) t3 t2 #x60))
+         (rv-store-vreg buf o0 t2) t)
+        ((or (= op +op-fpd-li+) (= op +op-fp-li+))
+         (rv-emit-li buf t0 o2)
+         (rv-emit-li buf t2 o1)
+         (push-pair t0 t2 (rv-fp-phys o0))
+         (when (= op +op-fp-li+)
+           (rv-emit-fcvt-s-d buf (rv-fp-phys o0) (rv-fp-phys o0)))
+         t)
+        ((= op +op-fp-toi+)
+         ;; FCVT.W.S / .D; the rounding modes as in RV-TRANSLATE-RUNTIME-OP
+         (rv-emit-fp-r buf (if (< o2 4) #x60 #x61) 0 (rv-fp-phys o1) (logand o2 3) t0)
+         (rv-emit-slli buf t0 t0 1)
+         (rv-store-vreg buf o0 t0) t)
+        ((= op +op-fpd-itof+)
+         (rv-emit-srai buf t0 (rv-vreg-or-load buf o1 t0) 1)
+         (rv-emit-fcvt-d-w buf (rv-fp-phys o0) t0) t)
+        ((= op +op-fpd-scale+)
+         (rv-emit-srai buf t0 (rv-vreg-or-load buf o1 t0) 1)
+         (rv-emit-addi buf t0 t0 1023)
+         (rv-emit-slli buf t0 t0 20)                 ; the high word of 2^k
+         (push-pair +rv-x0+ t0 0)
+         (rv-emit-fmul-d buf (rv-fp-phys o0) (rv-fp-phys o0) 0) t)
+        ;; the same instructions at both widths
+        ((member op '(#.+op-li-addr+ #.+op-li-taddr+ #.+op-add-imm+ #.+op-and-imm+ #.+op-or-imm+
+                      #.+op-xor-imm+ #.+op-fp-lane-load+ #.+op-fp-lane-store+ #.+op-fp-mov+
+                      #.+op-fp-add+ #.+op-fp-sub+ #.+op-fp-mul+ #.+op-fp-div+
+                      #.+op-fpd-add+ #.+op-fpd-sub+ #.+op-fpd-mul+ #.+op-fpd-div+
+                      #.+op-fp-op1+ #.+op-fp-op2+ #.+op-fpd-lt+ #.+op-fpd-le+ #.+op-fp-cmp+))
+         (rv-translate-runtime-op buf op o0 o1 o2 o3))
+        (t nil)))))
+
 ;;; ============================================================
 ;;; Tail calls
 ;;; ============================================================
@@ -3490,8 +3546,8 @@
       (otherwise
        ;; Unrecognised opcode: trap with the number in a7, and RECORD it so a
        ;; build reports the gap instead of shipping a landmine.
-       (unless (and *riscv-64-bit*
-                    (rv-translate-runtime-op buf opcode (vreg 0) (vreg 1) (vreg 2) (vreg 3)))
+       (unless (funcall (if *riscv-64-bit* 'rv-translate-runtime-op 'rv32-translate-runtime-op)
+                        buf opcode (vreg 0) (vreg 1) (vreg 2) (vreg 3))
          (rv-note-unimpl opcode)
          (rv-emit-addi buf +rv-a7+ +rv-x0+ opcode)
          (rv-emit-ebreak buf))))))

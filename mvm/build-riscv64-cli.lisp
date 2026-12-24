@@ -326,7 +326,7 @@
 (cl-user::apply-rv64-layout-host)
 ;; The native tier (mvm/jit-riscv-native.lisp; MODUS_RV64_JIT=0 off): the image carries its
 ;; export table.
-(setf *riscv-native-tier* (cl-user::%rv64-native-tier-p))
+(setf *riscv-native-tier* (cl-user::%rv-native-tier-p))
 
 (let* ((out (or (sb-ext:posix-getenv "MODUS_RISCV64_OUT")
                 (sb-ext:posix-getenv "MODUS_CLI_OUT")

@@ -1168,7 +1168,7 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :owner "boot/boot-linux-x64.lisp" :constants ("MODUS-INT::+LINUX-X64-JIT-BUMP-SLOT+")
   :doc "JIT page bump word.")
 
-(define-fixed-word :rv-native-const-root #x10000FB8 8 :images (:rv64-hosted)
+(define-fixed-word :rv-native-const-root #x10000FB8 8 :images (:rv64-hosted :rv32-hosted)
   :owner "mvm/translate-riscv.lisp" :constants ("MODUS-INT::+RV-NATIVE-CONST-ROOT+")
   :doc "The native tier's constant vector (jit-riscv-native.lisp; a collector root).")
 

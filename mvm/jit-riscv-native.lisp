@@ -373,13 +373,27 @@
     (rv-emit-call buf (- undefined (rv-current-offset buf)))
     (rv-patch-jal-here buf to-done)))
 
+(defun %nrv-emit-zero-divide-check (buf va vb signaller)
+  "In front of :DIV and :MOD: a zero divisor VB calls SIGNALLER (its offset from the buffer's
+   start), %TRUNCATE2-GENERIC, which signals DIVISION-BY-ZERO and does not return.  RISC-V's
+   divide has no trap.  Compiled code tests for itself since d05fb7c1; a layer written before
+   that relies on the instruction."
+  (let ((pb (rv-vreg-or-load buf vb +rv-t1+)) (to-ok (rv-current-offset buf)))
+    (rv-emit-bne buf pb +rv-x0+ 0)
+    (rv-emit-mv buf +rv-a0+ (rv-vreg-or-load buf va +rv-t0+))
+    (rv-emit-mv buf +rv-a1+ +rv-x0+)
+    (rv-emit-li buf +rv-t2+ 2)                     ; two arguments
+    (rv-emit-store-abs buf +rv-t2+ (rv-nargs-addr))
+    (rv-emit-call buf (- signaller (rv-current-offset buf)))
+    (rv-patch-branch-here buf to-ok)))
+
 (defun %nrv-emit-far-jump (buf offset)
   "Jump to OFFSET from here, through t1 (AUIPC+JALR: +-2 GB)."
   (let* ((lo (logand offset #xFFF)) (lo (if (>= lo #x800) (- lo #x1000) lo)))
     (rv-emit-auipc buf +rv-t1+ (logand (ash (- offset lo) -12) #xFFFFF))
     (rv-emit-jalr buf +rv-x0+ +rv-t1+ lo)))
 
-(defun %nrv-emit-pass (buf base fns decoded calls label-map undefined pass2)
+(defun %nrv-emit-pass (buf base fns decoded calls label-map undefined zero-divide pass2)
   "Emit FNS' code (DECODED: an instruction list for each) into BUF from its start: an alist
    (NAME . POSITION).  Pass 1 fills LABEL-MAP; its sizes are pass 2's, as in
    TRANSLATE-MVM-TO-RISCV.  BASE is 16-aligned, so aligned in BUF is aligned in memory."
@@ -400,6 +414,8 @@
                 (error "riscv native tier: pass 1 put ~D at ~S, pass 2 at ~D"
                        pc (gethash pc label-map) (rv-current-offset buf)))
               (setf (gethash pc label-map) (rv-current-offset buf)))
+          (when (or (= op +op-div+) (= op +op-mod+))
+            (%nrv-emit-zero-divide-check buf (second operands) (third operands) zero-divide))
           (cond
             ((= op +op-li-const+)
              (%nrv-emit-load-object buf (first operands) (%nrv-const-slot (second operands))))
@@ -419,7 +435,8 @@
 (defun %nrv-emit-module (buf base fns decoded fn-table rt)
   "FNS' code in BUF, for BASE: an alist (NAME . POSITION), or NIL (*NRV-WHY*)."
   (let ((calls (make-hash-table)) (label-map (make-hash-table)) (locals nil)
-        (undefined (%nrv-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION")))
+        (undefined (%nrv-image-fn-addr "%SIGNAL-UNDEFINED-FUNCTION"))
+        (zero-divide (- (%nrv-image-fn-addr "%TRUNCATE2-GENERIC") base)))
     (unless undefined
       (setq *nrv-why* :no-undefined-function-signaller)
       (return-from %nrv-emit-module nil))
@@ -440,12 +457,12 @@
     (dolist (g *riscv-genarith-offsets*)
       (setf (gethash (cdr g) calls) (- (%nrv-image-fn-addr (car g)) base)))
     (setq undefined (- undefined base))
-    (%nrv-emit-pass buf base fns decoded calls label-map undefined nil)
+    (%nrv-emit-pass buf base fns decoded calls label-map undefined zero-divide nil)
     (when *riscv-unimpl-ops*                   ; no use in the second pass
       (setq *nrv-why* (list :unimplemented (mapcar (function car) (riscv-unimplemented-report))))
       (return-from %nrv-emit-module nil))
     (dolist (l locals) (setf (gethash (car l) calls) (gethash (cdr l) label-map)))
-    (%nrv-emit-pass buf base fns decoded calls label-map undefined t)))
+    (%nrv-emit-pass buf base fns decoded calls label-map undefined zero-divide t)))
 
 (defun %nrv-translate (m &optional with-thunk)
   "Module M (*JIT-MODULE-REGISTRY*'s (bc entry ft-list fn-table rt-table ...)) as native code

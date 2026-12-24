@@ -376,6 +376,20 @@
     (%nppc-emit-abs-call buf undefined)
     (ppc-emit-label buf done)))
 
+(defun %nppc-emit-zero-divide-check (buf va vb)
+  "In front of :DIV and :MOD: a zero divisor VB goes to %TRUNCATE2-GENERIC, which signals
+   DIVISION-BY-ZERO and does not return.  PowerPC's divide answers whatever it likes.  Compiled
+   code tests for itself since d05fb7c1; a layer written before that relies on the instruction."
+  (let ((ok (mvm-make-label)) (pb (or (ppc-vreg-phys vb) +ppc-scratch1+)))
+    (ppc-load-vreg buf pb vb)
+    (ppc-emit-cmpwi buf pb 0)
+    (ppc-emit-bne buf ok)
+    (ppc-load-vreg buf +ppc-r3+ va)
+    (ppc-emit-li buf +ppc-r4+ 0)
+    (ppc-translate-insn buf +op-set-nargs+ (list 2) 0 (make-hash-table) nil)
+    (%nppc-emit-abs-call buf (%nppc-image-fn-addr "%TRUNCATE2-GENERIC"))
+    (ppc-emit-label buf ok)))
+
 (defun %nppc-emit-module (buf base fns decoded fn-table rt)
   "Emit FNS' code (DECODED: an instruction list for each) into BUF written at
    BASE: an alist (NAME . POSITION), or NIL (*NPPC-WHY*)."
@@ -409,6 +423,8 @@
                                       (gethash (if (= op +op-fn-addr+) (second operands) (first operands))
                                                calls))))
                          (setq *nppc-at* (list pc op operands))
+                         (when (or (= op +op-div+) (= op +op-mod+))
+                           (%nppc-emit-zero-divide-check buf (second operands) (third operands)))
                          (let ((*ppc-cur-mvm-pc* pc))
                            (cond
                              ((= op +op-li-const+)

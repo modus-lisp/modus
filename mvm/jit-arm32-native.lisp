@@ -377,6 +377,20 @@ the image: a DEFVAR's initform does not run there).")
     (arm32-bl buf undefined-label)
     (arm32-emit-label buf done)))
 
+(defun %narm-emit-zero-divide-check (buf base va vb npc label-map genarith)
+  "In front of :DIV and :MOD: a zero divisor VB goes to %TRUNCATE2-GENERIC, which signals
+   DIVISION-BY-ZERO and does not return.  Arm's divide answers 0.  Compiled code tests for
+   itself since d05fb7c1; a layer written before that relies on the instruction."
+  (let ((ok (mvm-make-label)) (pb (or (arm32-phys-reg vb) +arm-r12+)))
+    (arm32-load-vreg buf pb vb)
+    (arm32-cmp-imm buf pb 0 0)
+    (arm32-b-cond buf +arm-cc-ne+ ok)
+    (arm32-load-vreg buf +arm-r0+ va)
+    (arm32-mov-imm buf +arm-r1+ 0 0)
+    (arm32-translate-insn buf +op-set-nargs+ (list 2) npc label-map genarith)
+    (arm32-bl buf (%narm-abs-label buf base (%narm-image-fn-addr "%TRUNCATE2-GENERIC")))
+    (arm32-emit-label buf ok)))
+
 (defun %narm-emit-module (buf base bc fns fn-table rt)
   "Emit FNS' code into BUF written at BASE: an alist (NAME . POSITION in words), or NIL
    (*NARM-WHY*)."
@@ -434,6 +448,9 @@ the image: a DEFVAR's initform does not run there).")
                                       (if (= op +op-fn-addr+) (second operands) (first operands))))
                             (c (and cop (gethash cop calls))))
                        (setq *narm-at* (list pc op operands))
+                       (when (or (= op +op-div+) (= op +op-mod+))
+                         (%narm-emit-zero-divide-check buf base (second operands) (third operands)
+                                                       npc label-map genarith))
                        (cond
                          ((= op +op-li-const+)
                           (let* ((vd (first operands)) (pd (arm32-phys-reg vd)))

@@ -527,6 +527,27 @@
   (%act-mark :idle)
   (%act-second))
 
+;; A bar is some 4 x 40 pixels: as FB-RECT, a FILL a row, a graph's 120 took a PowerBook 24 ms,
+;; and the window's three were the hitch it gave the desk every second.
+(defun %act-bar (fb x0 y0 x1 y1 color)
+  "The columns X0..X1-1, rows Y0..Y1-1 of FB (an :XRGB one, no clip box) in COLOR."
+  (let ((px (glass:fb-pixels fb)) (w (glass:fb-width fb)))
+    (declare (type (simple-array (unsigned-byte 32) (*)) px) (fixnum w x0 y0 x1 y1 color)
+             (optimize (speed 3) (safety 0)))
+    (when (< x0 0) (setq x0 0))
+    (when (< y0 0) (setq y0 0))
+    (when (> x1 w) (setq x1 w))
+    (let ((h (glass:fb-height fb))) (declare (fixnum h)) (when (> y1 h) (setq y1 h)))
+    (let ((row (* y0 w)) (y y0))
+      (declare (fixnum row y))
+      (loop (when (>= y y1) (return))
+            (let ((i (+ row x0)) (e (+ row x1)))
+              (declare (fixnum i e))
+              (loop (when (>= i e) (return))
+                    (setf (aref px i) color) (setq i (+ i 1))))
+            (setq y (+ y 1) row (+ row w))))
+    nil))
+
 (defun %act-graph (fb x y w h keys colors &optional (scale 100))
   "The samples' KEYS stacked, newest at the right, as bars in W x H at X Y; SCALE
    is the full height's value."
@@ -540,7 +561,8 @@
       (loop for key in keys for color in colors
             do (let ((bh (min (- h base) (round (* h (or (getf sm key) 0)) (max 1 scale)))))
                  (when (plusp bh)
-                   (glass:fb-rect fb x1 (+ y (- h base bh)) (max 1 (- x2 x1)) bh color)
+                   (let ((y0 (+ y (- h base bh))))
+                     (%act-bar fb x1 y0 (max x2 (+ x1 1)) (+ y0 bh) color))
                    (incf base bh)))))))
 
 (defun %act-windows ()

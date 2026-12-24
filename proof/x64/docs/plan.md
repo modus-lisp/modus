@@ -761,13 +761,27 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    `%co-enter`, is a `Weave`.**  So the hypotheses can all be met at once.  `finish_keeps` is the last step of a coroutine:
    once its state word says finished, it may leave for good.
 
-   What is a stand-in there: the main function, and the coroutine's body, which does only what the end of `%co-entry`
-   does (3 in the state word, the value, the running mark, `%co-enter`).  `%co-entry` itself is not proved.  The example
+   What is a stand-in there: the main function, and the middle of `%co-entry` (item 34).  The example
    is about MVM code; it does not give a machine memory with that code `Placed`.
 
    Also assumed throughout: no dynamic binding of the two globals, per-CPU data on with CPU 0, region 0 active, and
    that the kernel grants `arch_prctl`; and the stacks and windows are there from the start (nothing is proved about
    `mmap` of a new one).
+
+34. **`%co-entry`, its beginning and its end** (`CoEntry.lean`, `CoStart.lean`).  A coroutine starts in `%co-entry`, a function of
+   30,857 instructions; nearly all of them are in the middle: the 54 bindings of `%with-computation-state`, `progv`,
+   `handler-case` and the call of the user's function.  `CoEntryBody.lean` holds the other two parts at their places,
+   0–106 and 28575–28672 (made by `tools/coentry.sh`), and `imgcheck` compares them with the image's.
+   `EntryFn F` says a function has them there.
+
+   `entry_begin`: the beginning marks the coroutine running and takes its first value.  `entry_end`: the end marks it finished,
+   leaves its result in `*co-value*`, and calls `%co-enter` with whoever resumed it last, or with main if that one
+   has finished.  `start_keeps`: **a coroutine that starts in `%co-entry` keeps the contract of item 31, if the middle does.**
+
+   `MidOk` is what is asked of the middle, and it is **assumed, not proved**: every switch away in it is one the contract
+   allows; it ends the run, or comes to the end with the frame's id slot intact, a result, and main able to go on.
+   `co_mid` shows a middle that has it (a branch straight to the end), and the coroutine of `ex_weave` now runs the real
+   beginning and end around that.
 
 The image has no instruction left without a spec.
 

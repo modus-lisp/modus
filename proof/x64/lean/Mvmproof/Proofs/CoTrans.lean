@@ -39,15 +39,16 @@ def tC2 := seg_lit% tC (a2 ++ [false, true] ++ a2)
 section
 variable {E : Env} {gc : Bool} {W W' : UInt64 → Prop} {G : Gc} {p p' : Gp} {b b' : Bases} {fs : UInt64} {M M' : Nat → UInt8} {va : UInt64} {P : Prog}
 
-theorem s9_ok (H : Fns P) : ∀ g S, s9 g = some S → SumOk E P gc (Lam E gc W G p) g S := by
+theorem l9_ok (H : Fns P) : ∀ q ∈ l9, SumOk E P gc (Lam E gc W G p) q.1 q.2 := by
   have f := fun q h => H q h
   have B : Base P := ⟨H (Co.read64, read64F) (by simp [Co.all]), H (Co.write64, write64F) (by simp [Co.all]), H (gvRefFill, gvRefFillF) (by simp [Co.all]), H (dynbAddr, dynbAddrF) (by simp [Co.all])⟩
-  refine sumOf_ok fun q hq => ?_
+  intro q hq
   rcases List.mem_cons.mp hq with rfl | hq
   · exact gsetC_ok (gset_ok (gvCell_ok (H (gvCell, gvCellF) (by simp [Co.all])) (H (htHash, htHashF) (by simp [Co.all]))) B.dyn (H (gvSet, gvSetF) (by simp [Co.all]))) (H (gvSetC, gvSetCF) (by simp [Co.all]))
   rcases List.mem_cons.mp hq with rfl | hq
   · exact ref_kv B.ref B.dyn
   · exact l8_ok H q hq
+theorem s9_ok (H : Fns P) : ∀ g S, s9 g = some S → SumOk E P gc (Lam E gc W G p) g S := sumOf_ok (l9_ok H)
 
 theorem dbl {x : UInt64} (h : x.toNat % 2 = 0) : shlW (shrW x 1) 1 = x := by
   have := toNat_lt64 x

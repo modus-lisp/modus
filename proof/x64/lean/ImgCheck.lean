@@ -2,6 +2,7 @@ import Mvmproof.Check
 import Mvmproof.Opt
 import Mvmproof.Proofs.OptImg
 import Mvmproof.CoBody
+import Mvmproof.CoEntryBody
 import Std.Data.HashMap
 
 /-!
@@ -12,7 +13,7 @@ translation and its native code), makes the `Img`, and runs `Img.placedB`: exit 
 true, so `Placed` holds for the image (`Img.placedB_sound`).  An opcode the spec does not have
 becomes `.other`; the counts of those are printed.  When the check fails, the functions and
 instructions at fault are listed.
-The bodies in `CoBody.lean`, which `Proofs/CoSum.lean` is about, are compared with the image's.
+The bodies in `CoBody.lean`, which `Proofs/CoSum.lean` is about, and the parts of `%co-entry` in `CoEntryBody.lean` are compared with the image's.
 -/
 open Mvmproof
 
@@ -593,11 +594,16 @@ unsafe def main (args : List String) : IO UInt32 := do
   IO.println s!"{k} instructions used; {nOther} have no spec; {full} functions have none of those"
   for (c, v) in others.toArray.qsort (fun a b => a.2 > b.2) do IO.print s!" {hex2 c}:{v}"
   IO.println ""
-  let odd := Co.all.filter fun (g, F) => match fns[g]? with
+  let bodies := Co.all ++ Co.Entry.all
+  let odd := bodies.filter fun (g, F) => match fns[g]? with
     | some G => !(G.n == F.n && G.body.toList == F.body)
     | none => true
-  IO.println s!"{Co.all.length - odd.length} bodies of CoBody are the image's{if odd.isEmpty then "" else s!", {odd.map (·.1)} NOT"}"
-  if img.placedB && bad == 0 && k == rs.size && odd.isEmpty then
+  IO.println s!"{bodies.length - odd.length} bodies of CoBody and CoEntryBody are the image's{if odd.isEmpty then "" else s!", {odd.map (·.1)} NOT"}"
+  let entryB := match fns[Co.Entry.coEntry]? with
+    | some G => G.n == Co.Entry.coEntryN && Co.Entry.coEntryP.all fun (a, l) => a + l.length ≤ G.body.size && (G.body.extract a (a + l.length)).toList == l
+    | none => false
+  IO.println s!"%co-entry: its beginning and its end ({Co.Entry.coEntryP.map fun (a, l) => (a, l.length)}) {if entryB then "are" else "are NOT"} the image's"
+  if img.placedB && bad == 0 && k == rs.size && odd.isEmpty && entryB then
     IO.println "PLACED: every instruction's code is the proved template, every branch and call reaches its target"
     return 0
   let mut nb := 0

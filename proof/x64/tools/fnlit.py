@@ -1,9 +1,12 @@
-"""fnlit.py DUMP NAME=lean ... > lean/Mvmproof/CoBody.lean
+"""fnlit.py DUMP [@NS] NAME=lean ... > lean/Mvmproof/CoBody.lean
+@NS: the namespace, Mvmproof.Co without it.  NAME=lean:A-B,C-D gives those instructions only, `leanP`: a list of (first, instructions).
 Bodies of the named functions of an image as Lean terms (the instructions the small runtime functions are made
 of; anything else is `.other`).  A call names its function by its number in the image.  Nothing rests on this file being
 right: `imgcheck` compares each body with the image's (its `prog`)."""
 import bisect, sys
-dump = sys.argv[1]; want = [a.rsplit('=', 1) for a in sys.argv[2:]]
+dump = sys.argv[1]; args = sys.argv[2:]; ns = 'Mvmproof.Co'
+if args[0][0] == '@': ns = args.pop(0)[1:]
+want = [a.rsplit('=', 1) for a in args]
 fs, ins = [], []
 for l in open(dump + '.txt', errors='replace'):
     if l[0] == 'i': ins.append(l)
@@ -76,15 +79,22 @@ def one(l, k, i, idx):
     if op == 0x8A and (r[0] < 9 or 16 <= r[0] < 20): return '.skip true'
     return f'.other {op}'
 print('import Mvmproof.Program\n\n/-! Made by `tools/fnlit.py` from a dump of the image; `imgcheck` compares it with the image. -/')
-print('namespace Mvmproof.Co\nset_option maxRecDepth 4000\n')
+print('namespace ' + ns + '\nset_option maxRecDepth 4000\n')
 names = []
 for nm, lean in want:
     f = byname[nm]; i = bisect.bisect_left(starts, f[0]); j = bisect.bisect_left(starts, f[0] + f[1])
     idx = {starts[k]: k - i for k in range(i, j)}
+    lean, _, parts = lean.partition(':')
     print(f'/-- `{nm}` -/\ndef {lean} : Nat := {num[f[0]]}')
-    L = [one(ins[k], k, i, idx) for k in range(i, j)]; out = ''; line = '   '
-    for x in L:
-        if len(line) + len(x) > 150: out += line + '\n'; line = '   '
-        line += ' ' + x + ','
-    print(f'def {lean}F : Fn := ⟨{f[2]}, [\n{(out + line).rstrip(",")}]⟩\n'); names.append(lean)
-print('/-- All of them. -/\ndef all : List (Nat × Fn) := [' + ', '.join(f'({n}, {n}F)' for n in names) + ']\n\nend Mvmproof.Co')
+    def lst(a, b):
+        out = ''; line = '   '
+        for k in range(a, b):
+            x = one(ins[k], k, i, idx)
+            if len(line) + len(x) > 150: out += line + '\n'; line = '   '
+            line += ' ' + x + ','
+        return (out + line).rstrip(',')
+    if parts:
+        ps = [[i + int(x) for x in p.split('-')] for p in parts.split(',')]
+        print(f'def {lean}N : Nat := {f[2]}\ndef {lean}P : List (Nat × List Ins) := [' + ',\n'.join(f'({a - i}, [\n{lst(a, b)}])' for a, b in ps) + ']\n')
+    else: print(f'def {lean}F : Fn := ⟨{f[2]}, [\n{lst(i, j)}]⟩\n'); names.append(lean)
+print('/-- All of them. -/\ndef all : List (Nat × Fn) := [' + ', '.join(f'({n}, {n}F)' for n in names) + ']\n\nend ' + ns)

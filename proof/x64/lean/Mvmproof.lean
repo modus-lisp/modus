@@ -82,5 +82,7 @@ import Mvmproof.Proofs.CoWords
 import Mvmproof.Proofs.Proto
 import Mvmproof.Proofs.CoProto
 import Mvmproof.Proofs.CoDone
+import Mvmproof.Proofs.CoEntry
+import Mvmproof.Proofs.CoStart
 import Mvmproof.Proofs.CoEx
 import Mvmproof.Proofs.CoRunEx

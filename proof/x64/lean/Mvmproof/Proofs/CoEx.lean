@@ -1,4 +1,4 @@
-import Mvmproof.Proofs.CoDone
+import Mvmproof.Proofs.CoStart
 
 /-!
 # A memory that meets what is asked
@@ -101,7 +101,7 @@ theorem O_iff {y : UInt64} : Y.O y ↔ ¬ Rng tr y.toNat := by
 /-- What the two know of the globals: main has no binding stack, the coroutine its own. -/
 def gp (j : Bool) : Gp := { md := if j then 2 else 0, cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, wf := 0x66000000 }
 
-/-- The two together.  The coroutine, when entered, counts on main being there to go back to. -/
+/-- The two together.  The coroutine, when entered, counts on main being there to go back to, and having been the one that entered it. -/
 def S (gc : Bool) : Sys Bool where
   Y := Y
   gc := gc
@@ -111,7 +111,7 @@ def S (gc : Bool) : Sys Bool where
   gp := gp
   c2 := 0x30000011
   V y := Rng vr y.toNat
-  Q j M := j = true → readZ M (G.state 0) 8 = 2
+  Q j M := j = true → readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0
 
 /-- Where `*co-value*`'s bucket is. -/
 def bk : UInt64 := 0x50100089 + shlW (kvMix &&& (shlW (shrW 0x100032 8) 1 - 2)) 2 + 7
@@ -224,7 +224,8 @@ theorem S_ok {gc : Bool} : (S gc).Ok where
   v2 := rng_of (r := (0x30000018, 8)) (by simp [vr]) (m := 0x30000018) ⟨by decide +kernel +revert⟩ (by decide) (by decide)
   ctl := ctl_ok
   clr := clr_ok
-  Q h _ q e := (In8.rd (sw_ok.state 0 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e)
+  Q h _ q e := ⟨(In8.rd (sw_ok.state 0 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).1,
+    (In8.rd (sw_ok.last 2 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).2⟩
 
 /-- VA, inside region 0. -/
 def va0 : UInt64 := 0x41000000

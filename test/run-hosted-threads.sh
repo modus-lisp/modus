@@ -16,7 +16,7 @@ cd "$(dirname "$0")" || exit 2
 TESTS="hosted-thread-gc-stress sb-thread-handlers-gc hosted-sb-thread
 hosted-thread-gc-concurrent hosted-threads hosted-thread-regions hosted-thread-gc
 hosted-thread-lisp hosted-thread-actors hosted-blocking-receive hosted-mv-handler
-hosted-many-threads clone-tls native-tier-threads"
+hosted-many-threads clone-tls native-tier-threads thread-exits"
 OUT=$(mktemp -d) || exit 2
 trap 'rm -rf "$OUT"' EXIT
 export BIN OUT

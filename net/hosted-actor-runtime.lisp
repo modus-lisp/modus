@@ -263,28 +263,39 @@
 ;;; ACTOR LIFECYCLE
 ;;; ------------------------------------------------------------
 
+(defun %ar-run (id)
+  "Actor ID's function.  Returns however the function ended: this HANDLER-CASE
+   takes everything, an exit in flight too, because its clause names
+   *CATCH-ACTIVE* (%HC-SEES-THROWS-P); clearing it ends the exit, and what the
+   clause runs of the user's code is contained.  On SERIOUS-CONDITION alone, a
+   RETURN-FROM to the code that spawned the actor went on into
+   %WITH-COMPUTATION-STATE's error path, which stores the exit's state into the
+   global cells main shares: the shared-store guard refused that, with no
+   handler left on the thread, and the process stopped."
+  (handler-case (funcall (svref *ar-fns* id))
+    (t (c)
+      (setq *catch-active* nil)
+      (%contained (lambda () (%ar-report id (%computation-exit-text c)))))))
+
 (defun %ar-actor-entry ()
   "Where every actor starts.  Runs its function inside its own computation
-   state and a handler for anything it does not handle, then ends."
+   state (%AR-RUN always returns), then ends."
   (let ((id (get-current-actor)))
     (%ar-mark-running id)
     (%with-computation-state ((* (+ id 16) 1099511627776))
       (let ((*ar-deferred* nil))
         (declare (special *ar-deferred*))
         (%gc-write64 (%ar-deadline-addr id) 0)
-        (handler-case (funcall (svref *ar-fns* id))
-          (serious-condition (e) (%ar-report id e)))))
+        (%ar-run id)))
     (%ar-exit id)))
 
 (defun %ar-entry-addr ()
   (- (%gc-word-of (fn-addr %ar-actor-entry) (+ *ar-ctl* #x50)) 3))
 
-(defun %ar-report (id e)
-  (let ((w (+ (%tls-self-base) #x100050B0))
-        (m (ignore-errors (princ-to-string e))))
-    (dolist (str (list (format nil "~%modus: actor ~D ended with an unhandled error: " id)
-                       (if (stringp m) m "an error")
-                       (string #\Newline)))
+(defun %ar-report (id how)
+  "Say on fd 2 that actor ID ended with HOW, a string."
+  (let ((w (+ (%tls-self-base) #x100050B0)))
+    (dolist (str (list (format nil "~%modus: actor ~D ended with " id) how (string #\Newline)))
       (dotimes (i (length str))
         (%gc-write64 w (logand (char-code (char str i)) 255))
         (syscall3 1 2 w 1)))))

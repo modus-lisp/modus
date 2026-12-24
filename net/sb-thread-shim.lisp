@@ -585,6 +585,16 @@ modus: unhandled error in a thread: "))
     (%mutex-unlock (%sb-registry-lock))
     n))
 
+(defun %sb-box-value (box)
+  "What a finished thread left in BOX.  %SB-THREAD-BODY-1 marks the box in its
+   CDR once it has filled it.  What ends at the bottom of the thread instead
+   (%THR-RUN-BODY: a RETURN-FROM or GO to code outside the thread's function, an
+   ERROR on a condition that is no error) skips both, and JOIN-THREAD answered
+   NIL as if the function had returned it."
+  (if (cdr box)
+      (car box)
+      (list :%sb-thread-error "its function was left without returning")))
+
 (defun %sb-check-passable (value &optional (default :%sb-no-default))
   "VALUE, a joined thread's box, as JOIN-THREAD's answer.  A thread that did not
    finish normally (an unhandled error, ABORT-THREAD) answers DEFAULT when one was
@@ -629,7 +639,7 @@ modus: unhandled error in a thread: "))
                "sb-thread:join-thread: cannot join the main thread."))
       ;; Joined before, or reaped: the slot may belong to a newer thread now,
       ;; so the answer is the box's and never the slot's.
-      ((%thread-joined thread) (%sb-check-passable (car (%thread-box thread)) default))
+      ((%thread-joined thread) (%sb-check-passable (%sb-box-value (%thread-box thread)) default))
       (t
         (let* ((deadline (if timeout
                              (+ (%monotonic-ns)
@@ -654,7 +664,7 @@ modus: unhandled error in a thread: "))
                 ;; Freed under the registry lock and only if not yet joined:
                 ;; %SB-REAP-EXITED-THREADS may have freed it already, and a
                 ;; second free would release a slot a newer thread now holds.
-                (let ((value (car box)))
+                (let ((value (%sb-box-value box)))
                   (%mutex-lock (%sb-registry-lock))
                   (unless (%thread-joined thread)
                     (setf (slot-value thread 'joined) t)

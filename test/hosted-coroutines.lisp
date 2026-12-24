@@ -104,6 +104,111 @@
   (check "and main's own HANDLER-CASE around a transfer still works"
          (eq (handler-case (coroutine-transfer th nil) (error () :wrong)) :again)))
 
+;; 5b. NO exit leaves a coroutine's function: whatever ends it ends the
+;; coroutine, with a message, NIL for its resumer, and main as it was.  An exit
+;; that %CO-ENTRY's HANDLER-CASE did not take used to reach the error path of
+;; the LET of specials around it, which wrote the exit's state into main's
+;; globals and longjmped to address 0: the process stopped.
+(defvar *said* nil)
+(defun ends (name says fn)
+  "Run FN in a coroutine from here.  It must be done, answer NIL, say SAYS on
+   standard output, and leave main's exit and condition state alone."
+  (let ((out *standard-output*) (s (make-string-output-stream))
+        (co (coroutine-create fn)) (r :unset)
+        (cc modus-int::*current-condition*))
+    ;; the global value: a coroutine does not see main's bindings
+    (unwind-protect (progn (setq *standard-output* s) (setq r (coroutine-transfer co nil)))
+      (setq *standard-output* out))
+    (setq *said* (get-output-stream-string s))
+    (check (format nil "~a ends its coroutine: NIL, and done" name)
+           (and (null r) (coroutine-done-p co)))
+    (check (format nil "  and says so: ~a" says) (search says *said*))
+    (check "  and main's own state is untouched"
+           (and (eq cc modus-int::*current-condition*) (null modus-int::*catch-active*)
+                (null modus-int::*catch-tag*) (null modus-int::*catch-value*)
+                (null modus-int::*catch-values*)))
+    (check "  and main's handlers and exits still work"
+           (and (equal (handler-case (error "mine") (error (e) (princ-to-string e))) "mine")
+                (eq (catch :m (throw :m :caught)) :caught)
+                (eq (block b (funcall (lambda () (return-from b :left)))) :left)))))
+
+(define-condition report-errs (error) ()
+  (:report (lambda (c s) (declare (ignore c s)) (error "in the report"))))
+(define-condition report-throws (error) ()
+  (:report (lambda (c s) (declare (ignore c s)) (throw :nowhere 1))))
+(define-condition report-recurses (error) ()
+  (:report (lambda (c s) (princ c s))))
+(define-condition no-error (condition) ())
+(defvar *leave* nil)
+(define-condition report-leaves (error) ()
+  (:report (lambda (c s) (declare (ignore c s)) (funcall *leave*))))
+
+(check "a block whose coroutine tries to leave it goes on"
+       (eq :went-on
+           (block out
+             (ends "RETURN-FROM to main's block" "a RETURN-FROM or GO out of its function"
+                   (lambda (v) (declare (ignore v)) (return-from out :left)))
+             :went-on)))
+(check "and so does a TAGBODY"
+       (let ((n 0))
+         (tagbody
+            (ends "GO to main's tag" "a RETURN-FROM or GO out of its function"
+                  (lambda (v) (declare (ignore v)) (go away)))
+            (setq n 1)
+          away)
+         (eql n 1)))
+(ends "THROW to main's CATCH" "an unhandled error"
+      (lambda (v) (declare (ignore v)) (throw :main-tag 1)))
+(ends "an unhandled error" "an unhandled error: plain"
+      (lambda (v) (declare (ignore v)) (error "plain")))
+(ends "ERROR on a condition that is no error" "an unhandled error: "
+      (lambda (v) (declare (ignore v)) (error 'no-error)))
+(ends "an error whose report signals one" "REPORT-ERRS (and its report failed)"
+      (lambda (v) (declare (ignore v)) (error 'report-errs)))
+(ends "an error whose report throws" "REPORT-THROWS (and its report failed)"
+      (lambda (v) (declare (ignore v)) (error 'report-throws)))
+(ends "an error whose report never ends" "REPORT-RECURSES (and its report failed)"
+      (lambda (v) (declare (ignore v)) (error 'report-recurses)))
+(check "a report that leaves for main's block does not get there"
+       (eq :went-on
+           (block out
+             (setq *leave* (lambda () (return-from out :left)))
+             (ends "an error whose report leaves" "REPORT-LEAVES (and its report failed)"
+                   (lambda (v) (declare (ignore v)) (error 'report-leaves)))
+             :went-on)))
+(check "main's restart is not a way out either"
+       (eq :went-on
+           (restart-case
+               (let ((r (find-restart 'main-restart)))
+                 (ends "invoking main's restart" "the use of a restart outside its function"
+                       (lambda (v) (declare (ignore v)) (invoke-restart r)))
+                 :went-on)
+             (main-restart () :restarted))))
+
+;; On its way out the exit runs the coroutine's own cleanups and unbinds.
+(let ((seen nil))
+  (block out
+    (ends "RETURN-FROM through a cleanup and a binding" "a RETURN-FROM or GO"
+          (lambda (v)
+            (declare (ignore v))
+            (unwind-protect
+                 (let ((*probe* :inside))
+                   (unwind-protect (return-from out :left) (push *probe* seen)))
+              (push *probe* seen)))))
+  (check "  after running its cleanups, each in its own bindings" (equal seen '(:global :inside))))
+
+;; Control goes to whoever last resumed it: here another coroutine.
+(check "a coroutine that ends so returns to the coroutine that resumed it"
+       (equal '(:inner nil t)
+              (block out
+                (let ((outer (coroutine-create
+                              (lambda (inner)
+                                (let ((r (coroutine-transfer inner nil)))
+                                  (list :inner r (coroutine-done-p inner))))))
+                      (inner (coroutine-create
+                              (lambda (v) (declare (ignore v)) (return-from out :left)))))
+                  (coroutine-transfer outer inner)))))
+
 ;; 6. Code EVAL runs in a coroutine (the interpreter) sees the coroutine's own
 ;; window: its HANDLER-CASE dispatches on the condition it signalled, not on
 ;; the last one MAIN handled.  The interpreter used to read window slots at

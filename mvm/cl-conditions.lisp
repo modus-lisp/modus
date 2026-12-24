@@ -2813,9 +2813,12 @@
 
 ;;; SB-EXT:*INVOKE-DEBUGGER-HOOK*, when the SB-EXT shim is loaded: the hook SBCL runs ahead of
 ;;; *DEBUGGER-HOOK*, and the one BREAK runs, since BREAK binds *DEBUGGER-HOOK* to NIL.  Found by
-;;; name at the call because the kernel is built without the shim.
+;;; name at the call because the kernel is built without the shim.  FIND-PACKAGE-1, which only
+;;; looks: FIND-PACKAGE installs a shim that is still deferred, and a hook nobody could have set
+;;; needs no install.  It did one in the middle of every program's first unhandled error -- and
+;;; on an actor, where an install cannot run, the actor's error became a memory fault's.
 (defun %invoke-debugger-hook ()
-  (let* ((p (find-package "SB-EXT"))
+  (let* ((p (find-package-1 "SB-EXT"))
          (s (and p (find-symbol "*INVOKE-DEBUGGER-HOOK*" p))))
     (and s (boundp s) (symbol-value s))))
 

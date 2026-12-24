@@ -58,8 +58,10 @@ parked-computation table, and `COROUTINES-START` refuses when actors hold it.
   4. Mark the target running and `RESTORE-CONTEXT` into it, VALUE handed over
      in `*CO-VALUE*`.
 - **Exit:** a coroutine whose function returns transfers back with the
-  value.  Its record and stack are freed when it is unreachable or killed
-  explicitly.  Freeing is not needed for cortez's first use.
+  value.  One that ends any other way -- an unhandled error, or a RETURN-FROM or
+  GO to code outside its function -- says so and transfers back NIL (`%co-run`).
+  Its record and stack are freed when it is unreachable or killed explicitly.
+  Freeing is not needed for cortez's first use.
 
 Consequences:
 

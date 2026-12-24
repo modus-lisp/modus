@@ -105,6 +105,17 @@
 (format t "~%=== hosted actor runtime ===~%")
 (chk "start: 3 scheduler threads, 12 slots" (actors-start 3 12 #x400000))
 
+;; AN ACTOR'S ERROR IS ITS OWN.  FIRST, while the SB-EXT surface is still
+;; deferred: ERROR's look for a debugger hook installed it, which an actor
+;; cannot, so every unhandled error on an actor was reported as a memory fault.
+(defun hook-asker ()
+  (actors-send 1 (handler-case (if (modus-int::%invoke-debugger-hook) :hook :none)
+                   (error (e) (princ-to-string e)))))
+(jit-eager)
+(actors-spawn 'hook-asker)
+(let ((r (actors-receive 10000)))
+  (chk "looking for a debugger hook on an actor finds none, and no fault" (eq r :none) r))
+
 ;; MESSAGES (gap 5): every data type round-trips by copy; a function is refused.
 (let ((a (actors-spawn 'echo)))
   (dolist (v (list 0 nil t -5 (- (expt 2 61)) 123456789012345678901234567890 1.5d0 1/3 #\x
@@ -235,6 +246,44 @@
   (sleep 2)
   (chk "send :timeout NIL waits for room" (eq (actors-send n big :timeout nil) big))
   (actors-send n :stop))
+
+;; NOTHING LEAVES AN ACTOR'S FUNCTION BUT ITS RETURN.  A RETURN-FROM to the code
+;; that spawned it stopped the process: past the actor's HANDLER-CASE it took the
+;; error path of the LET of specials around it, whose stores into main's cells
+;; the shared-store guard refused, with no handler left.
+(define-condition report-errs (error) ()
+  (:report (lambda (c s) (declare (ignore c s)) (error "in the report"))))
+(defvar *leave* nil)
+(define-condition report-leaves (error) ()
+  (:report (lambda (c s) (declare (ignore c s)) (funcall *leave*))))
+(define-condition no-error (condition) ())
+(defun ends-p (fn)
+  "Run FN in a linked actor: true when its end is what main hears of it."
+  (let ((a (actors-spawn fn)))
+    (actors-link a 1)
+    (actors-send a :go)
+    (let ((m (actors-receive 10000)))
+      (equal m (list :exit a)))))
+(jit-eager)
+(chk "a RETURN-FROM out of an actor ends the actor; main goes on"
+     (eq (block out
+           (if (ends-p (lambda () (actors-receive) (return-from out :left))) :ended :lost))
+         :ended))
+(chk "an error whose report signals ends its actor"
+     (ends-p (lambda () (actors-receive) (error 'report-errs))))
+(chk "an error whose report leaves for main's block ends its actor"
+     (eq (block out
+           (setq *leave* (lambda () (return-from out :left)))
+           (if (ends-p (lambda () (actors-receive) (error 'report-leaves))) :ended :lost))
+         :ended))
+(chk "ERROR on a condition that is no error ends its actor"
+     (ends-p (lambda () (actors-receive) (error 'no-error))))
+(chk "main's exit state is untouched"
+     (equal (list modus-int::*catch-active* modus-int::*catch-tag* modus-int::*catch-value*
+                  modus-int::*catch-values*)
+            '(nil nil nil nil)))
+(chk "and an actor spawned afterwards runs"
+     (progn (actors-spawn 'quick) (eq (first (actors-receive 10000)) :quick)))
 
 (chk "stop" (actors-stop))
 

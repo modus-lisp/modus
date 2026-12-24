@@ -426,13 +426,25 @@
    holding at top level (user report, 2026-10-20)."
   (and *%e2-set-function-names* (gethash name *%e2-set-function-names*) t))
 
-(defun %e2-name-interpreted-p (name)
-  "NAME's global definition is a heap function (an interpreter trampoline, a
-   closure), not native code (tag 3).  A runtime-compiled #'NAME of such a name
-   reads SYMBOL-FUNCTION when evaluated (compile-function-ref): the baked load
-   would be a late-binding thunk, which follows later redefinitions."
+(defun %e2-name-redefinable-p (name)
+  "NAME has a global function that a program may define again, so a #'NAME compiled
+   at run time reads the definition when it is EVALUATED (COMPILE-FUNCTION-REF's
+   cell).  Not for a name of COMMON-LISP, which a program may not redefine (CLHS
+   11.1.2.1.2), nor a seam's, whose function calls through its cell, nor a native
+   function the table does not hold by name: those load the address.
+   This asked whether the function was INTERPRETED just then.  One already native
+   had its address baked in, and a later DEFUN or (SETF FDEFINITION) was not seen:
+   (compile 'f) (defun g () #'f) (defun f ...) and G answered the old F for ever --
+   as did any file, once the JIT had built F before G was compiled."
   (and (symbolp name) (fboundp name) (not (macro-function name))
-       (not (eql (logand (%val->word (symbol-function name)) 15) 3))))
+       (or (not (eql (logand (%val->word (symbol-function name)) 15) 3))
+           (let* ((nh (%sym-name-or-hash name)) (key (and nh (car nh))))
+             (and key (> (length key) 0)
+                  *symbol-function-table*
+                  (not (eq (symbol-package name) (find-package "COMMON-LISP")))
+                  (not (%seam-cell key))
+                  (%gethash-pair key *symbol-function-table*)
+                  t)))))
 
 (defvar *seams* nil
   "Interface functions bound per image (builder packages step 3): EQUAL hash,

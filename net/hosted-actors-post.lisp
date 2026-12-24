@@ -1607,7 +1607,8 @@
               (setq i (+ i 1))))))
     (%gc-write64 (+ tb #x498) bad)
     (%gc-write64 (+ tb #x4B8) spins)
-    (%gc-write64 (+ tb #x4C0) seen)
+    ;; added to what the send phase saw (%HA-MT-SEND-PHASE)
+    (%gc-write64 (+ tb #x4C0) (+ (%gc-read64 (+ tb #x4C0)) seen))
     (- i 1)))
 
 (defun %ha-mt-send-phase (ida n tb nl)
@@ -1629,9 +1630,12 @@
       (when (> i n) (return 0))
       (send ida (cons i (cons (* i 7) (+ i 1000))))
       (if (> nl 0)
-          (progn
+          (let ((before (%gc-read64 (+ tb #x4C8))))
             (%ha-collect-here)
             (%ha-tb-bump tb #x528)
+            ;; actor 2 moved while this thread collected: parallelism, seen here.
+            ;; It may be done before the poll loop starts (riscv64 under qemu).
+            (if (= (%gc-read64 (+ tb #x4C8)) before) 0 (%ha-tb-bump tb #x4C0))
             (if (= (%gc-chain-check chain nl) want) 0 (%ha-tb-bump tb #x530)))
           0)
       (setq i (+ i 1)))

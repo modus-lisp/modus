@@ -1372,6 +1372,14 @@
               tr)))
       (%mvm-make-trampoline bc ftab rt (%prim-aref v 0) (%prim-aref v 1) lam-offsets)))
 
+(defconstant %mvm-arg-wrap-budget 64
+  "How far (in conses) an ordinary native-call argument is searched for
+   in-module closures.  A closure inside a LIST argument used to stay a raw
+   bytecode offset, and the native callee FUNCALLed it into address 0x365:
+   (mapcar #'funcall <list of lambdas>) -- upstream DO.15 / DO*.15 -- and a
+   restart-case :INTERACTIVE lambda inside %RC-ENTER's cell list
+   (RESTART-CASE.33).  Storage sinks keep the larger 1000.")
+
 (defun %mvm-wrap-escaping-result (v bc ftab rt lam-offsets)
   "Wrap an mvm-eval RESULT value (the thunk's return) that is an in-module
    #x52 lambda closure in a re-entrant trampoline, so the value production
@@ -1381,13 +1389,17 @@
    NEVER wrapped here: eval results are ordinary data far more often than
    captureless-lambda offsets, and under *mvm-eval-runtime-p* compile-lambda
    materializes captureless lambdas as #x52 closures, so the raw-offset
-   shape doesn't escape as a result value.  Everything except a
-   #x52-with-recorded-lambda-offset passes through unchanged."
-  (if (and v (not (consp v)) (not (integerp v))
-           (= (obj-subtag v) #x52)
-           (%mvm-module-fn-offset-p (%prim-aref v 0) lam-offsets))
-      (%mvm-escape-trampoline v bc ftab rt lam-offsets)
-      v))
+   shape doesn't escape as a result value.  A closure inside a LIST result
+   escapes too: (funcall (car (f))), F returning (list (lambda ...)), jumped
+   to a bytecode offset.  So a list is searched as an argument list is
+   (%MVM-ARG-WRAP-BUDGET conses).  Everything else passes through unchanged."
+  (cond ((consp v)
+         (%mvm-wrap-escaping-deep v bc ftab rt lam-offsets %mvm-arg-wrap-budget))
+        ((and v (not (integerp v))
+              (= (obj-subtag v) #x52)
+              (%mvm-module-fn-offset-p (%prim-aref v 0) lam-offsets))
+         (%mvm-escape-trampoline v bc ftab rt lam-offsets))
+        (t v)))
 
 ;;; ============================================================
 ;;; Native-call argument collection (register file + overflow stack)
@@ -1474,14 +1486,6 @@
                       (return nil)))))
             v)
           (%mvm-wrap-escaping v bc ftab rt lam-offsets))))
-
-(defconstant %mvm-arg-wrap-budget 64
-  "How far (in conses) an ordinary native-call argument is searched for
-   in-module closures.  A closure inside a LIST argument used to stay a raw
-   bytecode offset, and the native callee FUNCALLed it into address 0x365:
-   (mapcar #'funcall <list of lambdas>) -- upstream DO.15 / DO*.15 -- and a
-   restart-case :INTERACTIVE lambda inside %RC-ENTER's cell list
-   (RESTART-CASE.33).  Storage sinks keep the larger 1000.")
 
 (defun %mvm-collect-call-args (state regs nargs bc ftab rt lam-offsets &optional no-wrap)
   "Collect the NARGS arguments for a native bridge call, in order

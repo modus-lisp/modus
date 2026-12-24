@@ -182,6 +182,13 @@
 ;; getcwd(2) is syscall 17 here (cl-fileio's %sys-getcwd asks this).
 (defun %sys-getcwd-nr () 17)
 (defun %sys-read-nr () 63)
+;; MAKE-STATIC-VECTOR's (mvm-eval.lisp).  With x86-64's 9 the call failed and a vector asked to be
+;; outside the moving heap was quietly put on it; natrium's secrets refuse that.
+(defun %sys-mmap-nr () 222)
+(defun %sys-munmap-nr () 215)
+;; The syscall path libraries look up by name (MODUS:%GC-SAFE-BLOCK-6; natrium maps its secret arena
+;; through it).  net/hosted-sync.lisp's also lets other threads collect meanwhile; there are none here.
+(defun %gc-safe-block-6 (n a b c d) (syscall6 n a b c d 0 0))
 (defun %u8-vector-data-offset () -1)
 (defun %sys-read-raw (fd buf-addr count) (syscall3 63 fd buf-addr count))
 (defun %sys-write-raw (fd buf-addr count) (syscall3 64 fd buf-addr count))

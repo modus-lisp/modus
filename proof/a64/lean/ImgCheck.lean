@@ -343,9 +343,22 @@ def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
   if h : F.n ≤ 256 then
     letI := Loc.of F.n h
     let C := F.cch.getD i []
-    !x.spec || (Img.insB I.code I.base I.ent (I.adr f) C (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x && Img.tgtB (I.cch f) x &&
-      (F.cch.getD (i + 1) []).all fun e => (C.next x).contains e)
+    I.slowB (F.adr.getD i 0) (F.cch.getD (i + 1) []) x && (!x.spec || (Img.insB I.code I.base I.ent (I.adr f) C (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x && Img.tgtB (I.cch f) x &&
+      (F.cch.getD (i + 1) []).all fun e => (C.next x).contains e))
   else false
+
+/-- The function that the first tail of the kind `k` calls. -/
+def genOf (code : Array UInt32) (base : Nat) (fns : Array FnI) (k : Gen) : Option Nat := do
+  let s : Nat ← fns.findSome? fun (F : FnI) => if h : F.n ≤ 256 then
+      letI := Loc.of F.n h
+      (List.range F.body.size).findSome? fun (i : Nat) => match (F.body[i]? : Option Ins) with
+        | some (.x o) => match o.gen with
+          | some (k', _) => if k' = k then some (((F.adr.getD i 0 + o.site : Nat) : Int) + o.far).toNat else none
+          | none => none
+        | _ => none
+    else none
+  let w := (halves code (s + 11) 2).toNat
+  fns.findIdx? fun F => base + 4 * F.obj + 3 = w
 
 def want (n : Nat) (x : Ins) : List UInt32 :=
   if h : n ≤ 256 then
@@ -609,7 +622,15 @@ unsafe def main (args : List String) : IO UInt32 := do
       gs := gs.push (f, r)
     IO.FS.withFile (dump ++ ".flow") .write fun h => flowReport gs #[] (fs.map (·.off)) (.ofHandle h)
     return 0
-  let img : Img := ⟨code, 0x400078, fns⟩
+  let ga := genOf code 0x400078 fns .add; let gs := genOf code 0x400078 fns .sub; let gm := genOf code 0x400078 fns .mul
+  let img : Img := { code := code, base := 0x400078, fns := fns, stw := true, gen := fun | .add => ga | .sub => gs | .mul => gm }
+  let genName := fun (g : Option Nat) => match g with | some g => s!"{g} (bytecode {fs[g]!.off})" | none => "not found"
+  IO.println s!"behind the checked arithmetic: add {genName ga}, sub {genName gs}, mul {genName gm}"
+  let slow := fns.foldl (fun (n : Nat × Nat) F => F.body.foldl (fun n x => match x with
+    | .x (.poll _) => (n.1, n.2 + 1) | .x o => if o.gen.isSome then (n.1 + 1, n.2) else n | _ => n) n) (0, 0)
+  IO.println s!"slow ways checked with them: {slow.1} of overflow, {slow.2} of yield"
+  -- without one of the three nothing would be said of its tails
+  unless ga.isSome && gs.isSome && gm.isSome do bad := bad + 1
   -- each `fn-addr`'s word against the entry of the function it names (`XOp.lic` says only which word it is)
   if args.contains "--elf" then
     let mut good := 0; let mut undef := 0; let mut wrong := 0

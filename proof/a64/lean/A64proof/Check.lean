@@ -25,6 +25,9 @@ structure Img where
   code : Array UInt32
   base : Nat
   fns : Array FnI
+  /-- `Prog.gen`, `Prog.stw` -/
+  gen : Gen → Option Nat := fun _ => none
+  stw : Bool := false
 
 namespace Img
 
@@ -43,6 +46,8 @@ def prog (I : Img) : Prog where
   ptr w := I.fns.findIdx? fun F => I.base + 4 * F.obj + 3 == w.toNat
   lab w := (List.range I.fns.size).findSome? (I.labIn w)
   sig f p := UInt64.ofNat (I.base + 4 * (I.adr f p + sigEntry))
+  gen := I.gen
+  stw := I.stw
 
 /-! ## The check -/
 
@@ -149,6 +154,25 @@ def tgtB (cch : Nat → Cache) : Ins → Bool
   | .br _ t | .bchk _ _ _ t | .cold _ _ _ t => (cch t).isEmpty
   | _ => true
 
+/-- `Tail` -/
+def tailB [Loc] (code : Array UInt32) (base i : Nat) (o : XOp) (T : Int → List UInt32) (n : Nat) : Bool :=
+  let s := (((i + o.site : Nat) : Int) + o.far).toNat
+  let k : Int := ((i + o.site + 1 : Nat) : Int) - (s + n : Nat)
+  r26 k && decide (((i + o.site : Nat) : Int) + o.far = s) && atB code s (T k) && decide (base + 4 * (s + n + 1) < 2 ^ 64)
+
+/-- The slow ways: `C` is the cache behind the instruction. -/
+def slowB [Loc] (I : Img) (i : Nat) (C : Cache) : Ins → Bool
+  | .x o =>
+    (match o.gen with
+      | some (k, _, a, b) => match I.gen k with
+        | some g => decide (I.base + 4 * I.obj g + 3 < 2 ^ 32) && tailB I.code I.base i o (genT a b (I.base + 4 * I.obj g + 3)) 18 && C.all fun e => decide (e.2 ≤ 16)
+        | none => true
+      | none => true) &&
+    (match o with
+      | .poll _ => !I.stw || (tailB I.code I.base i o clampT 28 && C.all fun e => decide (e.2 ≤ 16))
+      | _ => true)
+  | _ => true
+
 def fnB (I : Img) (f : Nat) (F : FnI) : Bool :=
   if h : F.n ≤ 256 then
     letI := Loc.of F.n h
@@ -156,8 +180,8 @@ def fnB (I : Img) (f : Nat) (F : FnI) : Bool :=
     F.adr.getD 0 0 == F.obj + prologueT.length && atB I.code F.obj prologueT &&
     F.adr.all (fun a => decide (I.base + 4 * a < 2 ^ 64)) && (F.cch.getD 0 []).isEmpty &&
     (List.range F.body.size).all fun i => match F.body[i]? with
-      | some x => !x.spec || (insB I.code I.base I.ent (I.adr f) (F.cch.getD i []) (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x &&
-          tgtB (I.cch f) x && (F.cch.getD (i + 1) []).all fun e => ((F.cch.getD i []).next x).contains e)
+      | some x => slowB I (F.adr.getD i 0) (F.cch.getD (i + 1) []) x && (!x.spec || (insB I.code I.base I.ent (I.adr f) (F.cch.getD i []) (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x &&
+          tgtB (I.cch f) x && (F.cch.getD (i + 1) []).all fun e => ((F.cch.getD i []).next x).contains e))
       | none => true
   else false
 
@@ -295,6 +319,11 @@ theorem padB_sound {code : Array UInt32} {a b : Nat} (h : padB code a b = true) 
   · exact ⟨none, (fun _ h => nomatch h), by simp [padT], atB_sound h⟩
   · exact ⟨some n, (fun k e => by cases e; exact h1), by simp [padT], atB_sound h2⟩
 
+theorem tailB_sound [Loc] {code : Array UInt32} {base i n : Nat} {o : XOp} {T : Int → List UInt32} (h : tailB code base i o T n = true) : Tail code.toList base i o T n := by
+  simp only [tailB, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  exact ⟨_, _, r26_sound h1, h2, by omega, atB_sound h3, h4⟩
+
 /-- The check is right. -/
 theorem placedB_sound {I : Img} (h : I.placedB = true) :
     Placed I.prog I.code.toList I.base I.ent I.obj I.adr I.cch := by
@@ -311,6 +340,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
   have un : ∀ {f F}, I.fns[f]? = some F → ∃ h : F.n ≤ 256, letI := Loc.of F.n h
       (F.ent = F.obj ∨ padB I.code F.ent F.obj = true) ∧ (I.base + 4 * F.obj) % 16 = 0 ∧ F.adr.getD 0 0 = F.obj + prologueT.length ∧
       atB I.code F.obj prologueT = true ∧ (∀ i, I.base + 4 * F.adr.getD i 0 < 2 ^ 64) ∧ F.cch.getD 0 [] = [] ∧
+      (∀ (i : Nat) x, F.body[i]? = some x → slowB I (F.adr.getD i 0) (F.cch.getD (i + 1) []) x = true) ∧
       ∀ (i : Nat) x, F.body[i]? = some x → x.spec = true →
         insB I.code I.base I.ent (I.adr f) (F.cch.getD i []) (F.adr.getD i 0) (F.adr.getD (i + 1) 0) x = true ∧
         tgtB (I.cch f) x = true ∧ ∀ e ∈ F.cch.getD (i + 1) [], e ∈ (F.cch.getD i []).next x := by
@@ -322,7 +352,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
       refine ⟨hn, ?_⟩
       simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, List.isEmpty_iff] at hk
       obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := hk
-      refine ⟨h1, h2, h3, h4, fun i => ?_, h6, fun i x hx hs => ?_⟩
+      refine ⟨h1, h2, h3, h4, fun i => ?_, h6, fun i x hx => ?_, fun i x hx hs => ?_⟩
       · rw [Array.getD_eq_getD_getElem?]
         cases hi : F.adr[i]? with
         | none => simpa using hbase
@@ -332,13 +362,18 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
           rw [hy] at this; exact of_decide_eq_true this
       · have := List.all_eq_true.mp h7 i (List.mem_range.mpr (Array.getElem?_eq_some_iff.mp hx).1)
         rw [hx] at this
+        exact (Bool.and_eq_true_iff.mp this).1
+      · have := List.all_eq_true.mp h7 i (List.mem_range.mpr (Array.getElem?_eq_some_iff.mp hx).1)
+        rw [hx] at this
+        replace this := (Bool.and_eq_true_iff.mp this).2
         simp only [hs, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.all_eq_true, List.contains_iff_mem] at this
         exact ⟨this.1.1, this.1.2, this.2⟩
     · cases hk
   have fnE : ∀ {f F'}, I.prog.fn f = some F' → ∃ F, I.fns[f]? = some F ∧ F' = ⟨F.n, F.body.toList⟩ := fun hf => by
     obtain ⟨F, hF, e⟩ := Option.map_eq_some_iff.mp hf; exact ⟨F, hF, e.symm⟩
   refine ⟨fun f F' hf => ?_, fun f F' hf => ?_, fun f F' hf => ?_, fun f F' pc i hf hi hs => ?_, fun f => ?_, fun f F' pc i hf hi hs => ?_,
-    fun f F' pc i t hf hi hs => ?_, fun f i => ?_, fun w g hg => ?_, fun w f p h => ?_, fun _ _ _ _ _ => rfl⟩
+    fun f F' pc i t hf hi hs => ?_, fun f i => ?_, fun w g hg => ?_, fun w f p h => ?_, fun _ _ _ _ _ => rfl,
+    fun f F' p o k d a b g hf hi ho hg => ?_, fun f F' p off hf hi hw => ?_⟩
   · obtain ⟨F, hF, rfl⟩ := fnE hf; exact (un hF).1
   · obtain ⟨F, hF, rfl⟩ := fnE hf
     have eE : I.ent f = F.ent := by unfold ent; rw [hF]; rfl
@@ -350,7 +385,7 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     obtain ⟨_, _, _, h3, h4, _⟩ := un hF
     rw [eO, adrE hF]; exact ⟨h3, atB_sound h4⟩
   · obtain ⟨F, hF, rfl⟩ := fnE hf
-    obtain ⟨h0, _, _, _, _, _, _, h7⟩ := un hF
+    obtain ⟨h0, _, _, _, _, _, _, _, h7⟩ := un hF
     letI := Loc.of F.n h0
     have := (h7 pc i (by rw [← Array.getElem?_toList]; exact hi) hs).1
     rw [adrE hF, adrE hF, cchE hF]; exact insB_sound this
@@ -358,11 +393,11 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     | none => unfold cch; rw [hF]; rfl
     | some F => obtain ⟨_, _, _, _, _, _, h6, _⟩ := un hF; rw [cchE hF]; exact h6
   · obtain ⟨F, hF, rfl⟩ := fnE hf
-    obtain ⟨_, _, _, _, _, _, _, h7⟩ := un hF
+    obtain ⟨_, _, _, _, _, _, _, _, h7⟩ := un hF
     have := (h7 pc i (by rw [← Array.getElem?_toList]; exact hi) hs).2.2
     rw [cchE hF, cchE hF]; exact this
   · obtain ⟨F, hF, rfl⟩ := fnE hf
-    obtain ⟨_, _, _, _, _, _, _, h7⟩ := un hF
+    obtain ⟨_, _, _, _, _, _, _, _, h7⟩ := un hF
     have := (h7 pc i (by rw [← Array.getElem?_toList]; exact hi) (by rcases hs with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl)).2.1
     rcases hs with ⟨_, rfl⟩ | ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> exact List.isEmpty_iff.mp this
   · cases hF : I.fns[f]? with
@@ -380,6 +415,20 @@ theorem placedB_sound {I : Img} (h : I.placedB = true) :
     have := List.find?_some h
     simp only [Bool.and_eq_true, beq_iff_eq] at this
     exact this.2
+  · obtain ⟨F, hF, rfl⟩ := fnE hf
+    obtain ⟨h0, _, _, _, _, _, _, h7, _⟩ := un hF
+    letI := Loc.of F.n h0
+    have := h7 p _ (by rw [← Array.getElem?_toList]; exact hi)
+    simp only [slowB, ho, show I.gen k = some g from hg, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at this
+    rw [adrE hF, cchE hF]
+    exact ⟨this.1.1.1, tailB_sound this.1.1.2, this.1.2⟩
+  · obtain ⟨F, hF, rfl⟩ := fnE hf
+    obtain ⟨h0, _, _, _, _, _, _, h7, _⟩ := un hF
+    letI := Loc.of F.n h0
+    have := h7 p _ (by rw [← Array.getElem?_toList]; exact hi)
+    simp only [slowB, show I.stw = true from hw, Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at this
+    rw [adrE hF, cchE hF]
+    exact ⟨tailB_sound this.2.1, this.2.2⟩
 
 end Img
 end A64proof

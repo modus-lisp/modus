@@ -35,7 +35,7 @@ def starts2 [Loc] : Nat → List Ins → List Nat
 def adr : Array Nat := letI := Loc.of 1 (by decide); (starts2 prologueT.length body.toList).toArray
 def code : Array UInt32 := letI := Loc.of 1 (by decide)
   (prologueT ++ (List.range body.size).flatMap fun i => words2 (adr.getD · 0) (adr.getD i 0) (body.getD i .ret)).toArray
-def img : Img := ⟨code, base, #[⟨1, 0, 0, body, adr, #[]⟩]⟩
+def img : Img := { code := code, base := base, fns := #[⟨1, 0, 0, body, adr, #[]⟩] }
 theorem placed : Placed img.prog img.code.toList img.base img.ent img.obj img.adr img.cch := Img.placedB_sound (by decide +kernel)
 
 /-- x29 in the function's frame: SP at the entry less the saved registers and the locals. -/

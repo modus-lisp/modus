@@ -67,7 +67,7 @@ def code : Array UInt32 := (padTo e2 (padTo e1 (padTo e0 (hPushT ++ hPopT) ++ fn
 
 def base : Nat := 0x400000
 
-def img : Img := ⟨code, base, #[⟨1, e0, e0, body0, adr0, #[]⟩, ⟨0, e1, e1, body1, adr1, #[]⟩, ⟨0, e2, e2, body2, adr2, #[]⟩]⟩
+def img : Img := { code := code, base := base, fns := #[⟨1, e0, e0, body0, adr0, #[]⟩, ⟨0, e1, e1, body1, adr1, #[]⟩, ⟨0, e2, e2, body2, adr2, #[]⟩] }
 theorem placed : Placed img.prog img.code.toList img.base img.ent img.obj img.adr img.cch := Img.placedB_sound (by decide +kernel)
 
 /-! ## The process: 1 MB of stack, no card table, no bitmaps, a kernel that takes what it is given -/

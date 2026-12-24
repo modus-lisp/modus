@@ -42,6 +42,8 @@
   When running parts in parallel give each its own log; one shared log garbles the counts.
 - `templates14.txt`: the words of `save-ctx`, `restore-ctx`, traps 0x400, 0x520 (without the handler's own), 0x540, 0x541, 0x544, `halt`, `cli`, `sti` as the
   image has them (`dump.lisp`'s output, not `templates.lisp`'s): 11 templates, 106 distinct words, for `dec-check.py`; `tmpltest` does not read it.
+- `templates15.txt`: the tails behind `add-checked`, `sub-checked`, `mul-checked` and `yield` as the finished image has them: 270 different ones (the way back is
+  one of many), 314 distinct words, for `dec-check.py`; `tmpltest` does not read it.
 - `fpin.py`, `fprun.s`: operands of every kind of double, and an AArch64 program that puts them through the CPU's instructions.
   `python3 -I fpin.py SEED COUNT > IN; qemu-aarch64-static fprun < IN > OUT; ../lean/.lake/build/bin/fptest IN OUT` compares them with `Fp.lean`'s rules.
 - `dump.lisp`: loaded into a build by `../bin/dump-image MODUS-DIR OUT` (about 3 minutes).  It writes `OUT.1.txt`

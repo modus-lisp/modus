@@ -5,6 +5,7 @@ import A64proof.Proofs.Cache
 import A64proof.Ext
 import A64proof.Handler
 import A64proof.Sys
+import A64proof.Slow
 
 /-!
 # Programs: functions, branches, calls
@@ -20,7 +21,8 @@ meaning when
 * it reads a frame slot never written, or pops more than was pushed;
 * it reads or writes memory in the stack or among the system's addresses;
 * a GC check calls the collector, or a signal comes;
-* a checked sum or product overflows, a divisor is 0 or an operand of `div` or `mod` is not a fixnum, or a thread asks for the world to stop (`XOp.pre`);
+* a divisor is 0 or an operand of `div` or `mod` is not a fixnum (`XOp.pre`);
+* a checked sum or product overflows, or a thread asks for the world to stop, and the program does not say what is behind that (`Prog.gen`, `Prog.stw`);
 * it comes to an instruction no slice has, or one the spec lacks;
 * it reads the closure environment where nothing set it;
 * it uses the thread's window (`XOp.win`, the handler traps, the argument count) when that is not where it was at the start, `E.fs`;
@@ -46,6 +48,9 @@ last first.  V0 and VR hold the result; V1-V3 are lost.  `exit` and `exit_group`
 
 **A context switch.**  `restore-ctx` leaves this stack.  How the machine is when something comes back to it is the next of `E.kern`'s answers.  The run ends
 (`End.away`), for the callers too, unless the answer names a `save-ctx` of an activation on this stack: that one goes on there (`Runs.resume`).
+
+**An overflow.**  The checked arithmetic calls a function of the program's with the two operands (`genB`, `Runs.slow`); after it Vd holds the result, VA, VL
+and VN are the callee's, and everything else is as it was (`gotA`).
 
 **The end.**  At an instruction the CPU refuses, or at the call of the collector, the run ends (`End.stop`).
 -/
@@ -153,6 +158,10 @@ structure Prog where
   lab : UInt64 → Option (Nat × Nat) := fun _ => none
   /-- the signal handler's address: it is in the words of the `trap #x0520` that installs it (function, index) -/
   sig : Nat → Nat → UInt64 := fun _ _ => 0
+  /-- the functions behind the checked arithmetic, when the slow ways are in the description -/
+  gen : Gen → Option Nat := fun _ => none
+  /-- `yield`'s slow way is in the description -/
+  stw : Bool := false
 
 /-- The caller's activation after the call, `s1` being the callee's last state, `w` what had been asked of the kernel by then. -/
 def backA (B : Act) (s1 : S) (w : List Ev) : Act :=
@@ -306,6 +315,21 @@ def backC (B B' : Act) (q len : Nat) (a : Ans) (M : Nat → UInt8) (w : List Ev)
   { B with s := ⟨ctxRegs q 2 fun v => if v = 14 ∨ v = 15 then B'.s.reg v else a.reg (dreg v), none, none, M⟩,
            stack := B'.stack.drop (B'.stack.length - len), slot := B'.slot, cenv := some (a.reg 27), w := w, fp := fun _ => none }
 def kBackC (KB : Nat → Bool) : Nat → Bool := fun v => if v = 14 ∨ v = 15 then KB v else false
+
+/-- An overflow at the `XOp` `o`, of Va and Vb, the function `g` behind it.  It wants two pushed words, and the thread's window where it was. -/
+structure GenAt (E : Env) (P : Prog) (F : Fn) (pc z : Nat) (B : Act) (K : Nat → Bool) (o : XOp) (g d a b : Nat) : Prop where
+  ins : F.body[pc]? = some (.x o)
+  gen : ∃ k, o.gen = some (k, d, a, b) ∧ P.gen k = some g
+  ok : o.ok
+  fit : Fits F.n (2 + B.stack.length) z
+  tp : tpOf E B.w = E.fs
+  cnt : ∀ i : Nat, i < 4 → E.O (E.fs + nargsA + i.toUInt64)
+  ka : K a = false
+  kb : K b = false
+  over : ¬ o.pre B.s
+
+/-- The activation at the call, its two pushed words unknown to the callee. -/
+def genU (E : Env) (B : Act) (a b : Nat) : Act := genB E.fs B a b (none :: none :: B.stack)
 
 inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → Bool) → End → Prop
   | op {f pc z B K R F o s'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.op o) →
@@ -512,6 +536,24 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Runs E P f pc z B K (.away a M B' KB w) → F.body[p]? = some (.saveCtx q) → okCtx q → P.lab a.pc = some (f, p) →
       (a.reg 29).toNat + localsOf F.n + 112 = E.lo + z → a.sp.toNat + 16 * len = (a.reg 29).toNat → len ≤ B'.stack.length →
       Runs E P f (p + 1) z (backC B B' q len a M w) (kCtx q (kBackC KB)) R → Runs E P f pc z B K R
+  /-- a checked sum, difference or product that overflows: a function of the program's is called with Va and Vb, and its result goes to Vd -/
+  | slow {f pc z B K R F o g d a b s1 K1 w} : P.fn f = some F → Fits F.n B.stack.length z → GenAt E P F pc z B K o g d a b →
+      Runs E P g 0 (down F.n (2 + B.stack.length) z) ((genU E B a b).enter (none :: none :: B.stack)) (kIn (kGen K)) (.ret s1 K1 w) → K1 16 = false →
+      Runs E P f (pc + 1) z (gotA B d s1 w) (kGot K K1 d) R → Runs E P f pc z B K R
+  | slowT {f pc z B K F o g d a b d' s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → GenAt E P F pc z B K o g d a b →
+      Runs E P g 0 (down F.n (2 + B.stack.length) z) ((genU E B a b).enter (none :: none :: B.stack)) (kIn (kGen K)) (.thr d' s Kt B' KB w) →
+      Runs E P f pc z B K (.thr d' s Kt (genU E B a b) (kGen K) w)
+  | slowX {f pc z B K F o g d a b R} : P.fn f = some F → Fits F.n B.stack.length z → GenAt E P F pc z B K o g d a b →
+      Runs E P g 0 (down F.n (2 + B.stack.length) z) ((genU E B a b).enter (none :: none :: B.stack)) (kIn (kGen K)) R → R.over = true →
+      Runs E P f pc z B K R
+  | slowA {f pc z B K F o g d a b x M B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → GenAt E P F pc z B K o g d a b → B.hd = B.hd0 →
+      Runs E P g 0 (down F.n (2 + B.stack.length) z) ((genU E B a b).enter (none :: none :: B.stack)) (kIn (kGen K)) (.away x M B' KB w) →
+      Runs E P f pc z B K (.away x M (genU E B a b) (kGen K) w)
+  /-- `yield` when a stop is asked for: the allocation limit VL is put by and becomes 0 (`clampS`); that the program goes on is all this says -/
+  | pollS {f pc z B K R F off} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.x (.poll off)) → (XOp.poll off).ok → P.stw = true →
+      tpOf E B.w = E.fs → K 18 = false → (∀ i : Nat, i < 4 → E.O (stopFlag + i.toUInt64)) → readZ B.s.mem stopFlag 4 ≠ 0 →
+      (B.s.reg 18 ≠ 0 → (∀ p ∈ clampRds E.fs B.s.mem, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) ∧ ∀ i : Nat, i < 8 → E.O (limA E.fs B.s.mem + i.toUInt64)) →
+      Runs E P f (pc + 1) z { B with s := clampS E.fs B.s } K R → Runs E P f pc z B K R
 
 theorem Runs.fits {E : Env} {P : Prog} {f pc z : Nat} {B : Act} {K : Nat → Bool} {R : End}
     (h : Runs E P f pc z B K R) : ∃ F, P.fn f = some F ∧ Fits F.n B.stack.length z := by
@@ -630,5 +672,11 @@ structure Placed (P : Prog) (code : List UInt32) (base : Nat) (ent obj : Nat →
   lab : ∀ w f p, P.lab w = some (f, p) → w.toNat = base + 4 * (adr f p + ctxBack)
   /-- a signal handler's address is in its trap's words -/
   sig : ∀ f F p, P.fn f = some F → F.body[p]? = some .signals → P.sig f p = UInt64.ofNat (base + 4 * (adr f p + sigEntry))
+  /-- the tails of the checked arithmetic.  Behind one the cache holds no vreg that a callee does not keep -/
+  gen : ∀ f F p o k d a b g (h : P.fn f = some F), F.body[p]? = some (.x o) → o.gen = some (k, d, a, b) → P.gen k = some g →
+    letI := Loc.of F.n (size f F h); base + 4 * obj g + 3 < 2 ^ 32 ∧ Tail code base (adr f p) o (genT a b (base + 4 * obj g + 3)) 18 ∧ ∀ e ∈ cch f (p + 1), e.2 ≤ 16
+  /-- and those of `yield` -/
+  stw : ∀ f F p off (h : P.fn f = some F), F.body[p]? = some (.x (.poll off)) → P.stw = true →
+    letI := Loc.of F.n (size f F h); Tail code base (adr f p) (.poll off) clampT 28 ∧ ∀ e ∈ cch f (p + 1), e.2 ≤ 16
 
 end A64proof

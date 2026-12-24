@@ -75,9 +75,8 @@ recursion, pushes, pops and frame slots.  10,771 templates match (`gen/templates
 words of their own.  `Runs` goes through them, so `function_returns` covers them.  79,400 templates
 match (`gen/templates7.txt`), and their 30,873 distinct words decode as objdump says.  The second part adds `mul` `div`
 `mod`, `mul-checked`, `add-imm`, and the closure environment, `set-cenv` and `get-cenv` (x27, which is now part of a
-function's activation): 44,040 templates (`gen/templates8.txt`), 13,759 distinct words, no difference.  Not covered: `yield`
-when another thread asks for a stop, a checked sum or product that does not fit (the call of `GENERIC-ADD` and its
-siblings), and `div` or `mod` by zero or of words that are not fixnums.
+function's activation): 44,040 templates (`gen/templates8.txt`), 13,759 distinct words, no difference.  Not covered:
+`div` or `mod` by zero or of words that are not fixnums.  (The slow ways of `yield` and of the checked arithmetic: below.)
 
 **The shared cold calls are proved** (`Proofs/Cold.lean`, a case of `function_returns`, same axioms).  The translator
 puts a cold call's instructions (pushes, moves, `set-nargs`, the call, pops) once behind the program, in a stub, and
@@ -160,8 +159,15 @@ Not all of them the meaning one might expect:
 Assumed: other threads and other stacks write only the program's bytes, so nothing of this stack or its handlers; nobody writes x18 and x28;
 and the word that counts the threads stays 0, so a run ends where the program counts a second one.
 
+**The slow ways of the checked arithmetic and of `yield` are proved** (`Proofs/Slow.lean`, cases of `function_returns`), same axioms.
+A sum, difference or product that does not fit goes to a tail behind the function, which calls one function of the program's (`GENERIC-ADD`,
+`GENERIC-SUBTRACT`, `GENERIC-MULTIPLY`) and puts its result in Vd (`Runs.slow`).  A `yield` that finds a stop asked for puts the allocation limit by and
+makes it 0 (`Runs.pollS`), so the next allocation calls the collector, where a run ends.  All 11,715 and 10,075 tails of the image are compared.  Their 270
+different texts are in `gen/templates15.txt`, 314 distinct words, which decode as objdump says.  That the callee's result is the right number is not said: it is
+the program's code, not the translator's.
+
 **The theorems have instances**: `Proofs/Instance.lean` gives a program, a state and a run that meet all the hypotheses of `function_returns`, so they can
-be met (`demo_runs` has none left).  `Proofs/Instance2.lean` does the same with the window, the signals, a thread, a switch away and the way back.
+be met (`demo_runs` has none left).  `Proofs/Instance2.lean` does the same with the window, the signals, a thread, a switch away and the way back, `Proofs/Instance3.lean` with a stop asked for and a sum that does not fit.
 
 **The whole hosted AArch64 CLI is laid out as the theorem asks.**  `bin/dump-image MODUS-DIR OUT` builds the
 CLI and writes down everything the translator did; `imgcheck OUT.1 --elf OUT.modus` rebuilds each function's words from
@@ -175,12 +181,13 @@ functions that have them, six times over: each time those 23 functions and no ot
 three times over: 57 functions of 57 each time; and with those of the root, singles and lanes, four times over: 8 of 8.  With one bit changed in
 each of the ten block operations, eight times over, all ten were reported each time; and in the 45 places of the clock,
 flush, page, call and "safe" traps, twice over, all 45 each time.  And in each of the last 39 instructions, three times over: all 39.
+With one bit changed in a tail, or in the branch to it, in each of 400 functions, three times over: all 400 each time.
 
 What that does not say:
 
 - Each of the 3,778,646 instructions has a theorem.  It does not follow that every run has one: `Runs` gives no meaning to some ways through an
-  instruction, listed at the head of `Program.lean`.  The larger ones: the slow ways of the checked arithmetic (a call of `GENERIC-ADD` and its
-  siblings), of `yield` and of the shared-store guard (more than one thread), the collector, and a signal.
+  instruction, listed at the head of `Program.lean`.  The larger ones: the slow way of the shared-store guard (more than one thread),
+  the collector, and a signal.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.

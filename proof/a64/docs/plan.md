@@ -363,12 +363,27 @@ call is never made, so the check takes any offset there.
 - **The end** (`End.stop`): the machine is at the word, no step of the model follows.  A `restore-ctx` may also end a run so (`restoreOff`).
 - The words of the templates are in the image only with Vq = V4 and V16; for the other registers they were not compared.
 
-## 21. Next
+## 21. The slow ways of the checked arithmetic and of `yield`
+
+Done 2026-12-24.  `Slow.lean` has the words and the meaning, `Proofs/Slow.lean` the machine, `Runs.slow` (with `slowT`, `slowX`, `slowA`) and
+`Runs.pollS` the rules, `Placed.gen` and `Placed.stw` what has to be in memory.
+
+- Each of the 11,715 `add-`, `sub-` and `mul-checked` sites has its own tail behind its function, 19 words of one shape; all of one
+  opcode call the same function of the program (`GENERIC-ADD` and its siblings, by address and not by their call pad).  `Prog.gen` names the three.
+- To the callee it is a call with Va and Vb in V0 and V1 and two unknown words pushed.  To the caller it is an instruction that changes Vd, and VA, VL
+  and VN, which are the callee's: x0-x3 are pushed and popped, V4-V15 the callee keeps.  That needs the bytes above SP as they were, so `call_ok'`.
+- What the callee returns is Vd, whatever it is.  That it is the sum is a statement about `GENERIC-ADD`'s bytecode, not about the translator.
+- `yield`'s 10,075 tails are all the clamp (29 words): VL is put by in the active region's block, doubled, and becomes 0, so the next check of the
+  allocation limit calls the collector.  There the run ends (`End.stop`).
+- The slot cache behind these instructions may hold only V0-V16, which the slow ways keep; the check looks.
+- The program says whether the slow ways are in its description (`Prog.gen`, `Prog.stw`); `imgcheck` says yes to both, and finds the three functions from
+  the first tail of each kind.
+
+## 22. Next
 
 The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
 
-1. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
-2. The shared-store guard's routine, for more than one thread.
+1. The shared-store guard's routine, for more than one thread.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

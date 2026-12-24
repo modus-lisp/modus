@@ -56,6 +56,16 @@ theorem Seg.one {c : List UInt8} {i : Instr} {R : X → X → Prop}
   subst hm
   exact .done ⟨hrip m m' hx, hR m m' hx⟩
 
+theorem Seg.oneX {c : List UInt8} {i : Instr} {R : X → X → Prop}
+    (hd : ∀ here rest, fetch here (c ++ rest) = some (i, c.length))
+    (hex : ∀ m : X, ∃ m', Exec (m.rip + c.length) i m m')
+    (hrip : ∀ m m' : X, Exec (m.rip + c.length) i m m' → m'.rip = m.rip + c.length)
+    (hR : ∀ m m' : X, Exec (m.rip + c.length) i m m' → R m m') : Seg c R := by
+  intro code rest base a hb hdrop m hm
+  refine Reaches.atF hm hb (by rw [hdrop]; exact hd a rest) (hm ▸ hex m) fun m' hx => ?_
+  subst hm
+  exact .done ⟨hrip m m' hx, hR m m' hx⟩
+
 /-! ## The instructions -/
 
 /-- The x86 registers the templates name: below 16. -/
@@ -117,6 +127,62 @@ theorem seg_movImm {r : Nat} (hr : R16 r) (imm : UInt64) :
     Seg (eMovImm r imm) (fun m m' => m' = { m with rip := m'.rip, reg := upd m.reg r imm }) :=
   Seg.one (fun h rest => decode_movImm h rest hr imm) (fun _ => ⟨_, .movImm⟩)
     (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; rfl)
+
+theorem fetch_movZ (here : Nat) (rest : List UInt8) {r : Nat} (hr : r < 16) (k : Int) :
+    fetch here (((if r < 8 then [] else [0x41]) ++ [UInt8.ofNat (0xB8 + r % 8)] ++ le32 k) ++ rest) =
+      some (.movImmZ r (UInt32.ofNat (k % 2 ^ 32).toNat), if r < 8 then 5 else 6) := by
+  have key : decode here (((if r < 8 then [] else [0x41]) ++ [UInt8.ofNat (0xB8 + r % 8)] ++ le32 k) ++ rest) = none ∧
+      decodeX here (((if r < 8 then [] else [0x41]) ++ [UInt8.ofNat (0xB8 + r % 8)] ++ le32 k) ++ rest) =
+        (rd32 (le32 k ++ rest)).map fun v => (.movImmZ r v, if r < 8 then 5 else 6) := by
+    have : r = 0 ∨ r = 1 ∨ r = 2 ∨ r = 3 ∨ r = 4 ∨ r = 5 ∨ r = 6 ∨ r = 7 ∨ r = 8 ∨ r = 9 ∨
+        r = 10 ∨ r = 11 ∨ r = 12 ∨ r = 13 ∨ r = 14 ∨ r = 15 := by omega
+    rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      exact ⟨rfl, rfl⟩
+  exact fetch_of_decodeX key.1 (by rw [key.2, rd32_le32, Option.map_some])
+
+theorem fetch_movS (here : Nat) (rest : List UInt8) {r : Nat} (hr : r < 16) (k : Int) :
+    fetch here (([rexW 0 r, 0xC7, modrm 3 0 r] ++ le32 k) ++ rest) =
+      some (.movImm32 r (sx32 (UInt32.ofNat (k % 2 ^ 32).toNat)), 7) := by
+  have key : decode here (([rexW 0 r, 0xC7, modrm 3 0 r] ++ le32 k) ++ rest) =
+      ((rd32 (le32 k ++ rest)).map fun i => (Instr.movImm32 r (sx32 i), 6)).map fun (i, n) => (i, n + 1) := by
+    have : r = 0 ∨ r = 1 ∨ r = 2 ∨ r = 3 ∨ r = 4 ∨ r = 5 ∨ r = 6 ∨ r = 7 ∨ r = 8 ∨ r = 9 ∨
+        r = 10 ∨ r = 11 ∨ r = 12 ∨ r = 13 ∨ r = 14 ∨ r = 15 := by omega
+    rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  exact fetch_of_decode (by rw [key, rd32_le32]; rfl)
+
+theorem eLi_length_le (r : Nat) (imm : UInt64) : (eLi r imm).length ≤ 10 := by
+  unfold eLi; split
+  · split <;> simp [le32]
+  · split
+    · simp [le32]
+    · simp [eMovImm, le64]
+
+/-- The short `mov` does what the long one does. -/
+theorem seg_li {r : Nat} (hr : R16 r) (imm : UInt64) :
+    Seg (eLi r imm) (fun m m' => m' = { m with rip := m'.rip, reg := upd m.reg r imm }) := by
+  have hlt := imm.toNat_lt
+  unfold eLi
+  split
+  · rename_i h
+    have e : (UInt32.ofNat ((imm.toNat : Int) % 2 ^ 32).toNat).toUInt64 = imm := by
+      apply UInt64.toNat_inj.mp
+      rw [UInt32.toNat_toUInt64, UInt32.toNat_ofNat']; omega
+    refine Seg.oneX (fun h rest => by
+        rw [fetch_movZ h rest hr]
+        exact congrArg (fun n => some (_, n)) (by split <;> simp [le32])) (fun _ => ⟨_, .movImmZ⟩)
+      (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; rw [e])
+  · split
+    · rename_i h1 h
+      have e : sx32 (UInt32.ofNat ((imm.toNat : Int) % 2 ^ 32).toNat) = imm := by
+        have t : (UInt32.ofNat ((imm.toNat : Int) % 2 ^ 32).toNat).toNat = imm.toNat % 2 ^ 32 := by
+          rw [UInt32.toNat_ofNat']; omega
+        unfold sx32
+        rw [if_neg (by rw [t]; omega)]
+        apply UInt64.toNat_inj.mp
+        simp only [UInt64.toNat_add, UInt32.toNat_toUInt64, t, UInt64.reduceToNat]; omega
+      exact Seg.oneX (fun h rest => fetch_movS h rest hr _) (fun _ => ⟨_, .movImm32⟩)
+        (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; rw [e])
+    · exact seg_movImm hr imm
 
 theorem seg_neg {d : Nat} (hd : R16 d) :
     Seg (eNeg d) (fun m m' => m' = ({ m with rip := m'.rip, reg := upd m.reg d (0 - m.reg d) }.setFlags

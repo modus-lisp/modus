@@ -14,8 +14,8 @@ namespace Mvmproof
 /-- The vregs `o` reads. -/
 def uses : Op → List Nat
   | .mov _ s | .neg _ s | .shl _ s _ | .shr _ s _ | .sar _ s _ | .car _ s | .cdr _ s | .objTag _ s
-  | .objSubtag _ s | .arrayLen _ s | .objRef _ s _ | .load _ s _ => [s]
-  | .consp _ s | .atom _ s | .bnull s | .bnnull s => [s, 19]
+  | .objRef _ s _ | .load _ s _ => [s]
+  | .objSubtag _ s | .arrayLen _ s | .consp _ s | .atom _ s | .bnull s | .bnnull s => [s, 19]
   | .li .. | .br | .beq | .bne | .blt | .bge | .ble | .bgt | .bvs => []
   | .add _ a b | .sub _ a b | .adds _ a b | .subs _ a b | .band _ a b | .bor _ a b | .bxor _ a b
   | .mul _ a b | .div _ a b | .mod _ a b | .aref _ a b | .u8ref _ a b | .cmp a b | .test a b
@@ -173,8 +173,8 @@ theorem step_local {K : Nat → Bool} {O : UInt64 → Prop} {s s0 : S} (h : Agre
       readZ_agree (m := s0.mem) (m' := s.mem) fun i hi => h.mem _ (hr (s.reg a, 2 ^ w) (by simp [reads]) i hi)]
     exact h.set d _
   | objSubtag d a | arrayLen d a =>
-    rw [step, step, h.reg a ho.2 (hu a (by simp [uses]))]
-    by_cases e : isObj (s.reg a)
+    rw [step, step, h.reg a ho.2.1 (hu a (by simp [uses])), h.reg 19 (by decide) (hu 19 (by simp [uses]))]
+    by_cases e : isObj (s.reg a) (s.reg 19)
     · simp only [e, ite_true, header]; rw [h.read (a := s.reg a - 9) (hr (_, 8) (by simp [reads, e]))]; exact (h.set d _).clobber
     · simp only [e]; exact (h.set d _).clobber
   | setcar a b | setcdr a b =>
@@ -232,8 +232,10 @@ theorem reads_local {K : Nat → Bool} {O : UInt64 → Prop} {s s0 : S} (h : Agr
     (hu : ∀ v ∈ uses o, K v = false) : reads s0 o = reads s o ∧ writes s0 o = writes s o := by
   have r17 := h.reg 17 (by decide)
   cases o with
-  | car d a | cdr d a | objSubtag d a | arrayLen d a =>
+  | car d a | cdr d a =>
     simp only [reads, writes, h.reg a ho.2 (hu a (by simp [uses])), and_self]
+  | objSubtag d a | arrayLen d a =>
+    simp only [reads, writes, h.reg a ho.2.1 (hu a (by simp [uses])), h.reg 19 (by decide) (hu 19 (by simp [uses])), and_self]
   | objRef d a i | load d a i => simp only [reads, writes, h.reg a ho.2.1 (hu a (by simp [uses])), and_self]
   | aref d a i =>
     simp only [reads, writes, h.reg a ho.2.1 (hu a (by simp [uses])), h.reg i ho.2.2 (hu i (by simp [uses])), and_self]

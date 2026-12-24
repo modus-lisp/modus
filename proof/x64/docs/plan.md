@@ -577,10 +577,11 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    **What it does not cover:** the collector; what the signal handler does when a signal comes (its 3,101
    bytes are in the template, and only that); the child thread.
 
-   Found on the way, and not fixed yet: the constant for `clone`'s flags, `#x3D0F00`, has `CLONE_SETTLS`
-   in it, which the comment above it says is left out on purpose.  So the `or` of that bit when there is a
-   window does nothing, and a thread made with no window gets FS base 0, not its parent's.  No harm while
-   the window is always given.  The AArch64 translator has the same constant.
+   Found on the way: the constant for `clone`'s flags, `#x3D0F00`, had `CLONE_SETTLS` in it, which the
+   comment above it said was left out on purpose.  So the `or` of that bit when there is a window did nothing,
+   and a thread made with no window got FS base 0, not its parent's.  The AArch64 translator had the same
+   constant.  Fixed in both on main 8c5a6fa7 (`#x350F00`); `cloneFl` is the flags now, and `tools/systraps.c`
+   sees the parent's FS in a thread with no window.
 
    Also seen: `clone`'s trap does not save RCX and R11 (V5, V8), as every other system call's does.  The spec
    makes them unknown after it, and the image check shows that neither function reads them there.
@@ -618,6 +619,32 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    Checked: `gen/templates-crypt.txt` against the translator (1,240); the templates on this CPU against plain C,
    150,150 runs; `vectest`, `Xmm.lean` against this CPU on 136,440 cases (`tools/vecvec.c`), and the spec itself on
    FIPS 197's examples (C.1 to C.3) and GCM's test case 4: ciphertext, hash and tag.
+
+25. **What the translator leaves out** (`Opt.lean`, `Proofs/Opt.lean`, `Proofs/OptImg.lean`; modus main 303ff2d0 and
+   5d8cb2bc).  Up to here one instruction of the bytecode was one template.  Now the translator looks around it:
+   - *A type test asked before.*  After `obj-tag Vt Vs`, `cmp-imm Vt 18`, `bne`, the word in Vs has tag 9, and after
+     `obj-subtag Vt Vs`, `cmp-imm Vt i`, `bne` it is an object pointer.  The header reads that follow leave those
+     questions out.  12,340 of the image's do.
+   - *An idle push.*  `push Vs`, one to three loads into other registers, `pop Vs`: no code for the push nor the pop.
+     5,200 of them in the image.
+
+   `optP P` is the program with these changes, made by the translator's own rules.  A short header read is an
+   instruction with a precondition, `Ins.var k o`: what `k` says of the word must be so.  `opt_runs`: **a run of `P` is
+   a run of `optP P`, from the same state to the same end.**  So the bytecode's meaning is still each instruction's
+   own; `function_returns` and `weave` hold of the code through `Runs.opt` and `Weave.opt`.  `opt_placed`: the
+   image check, on what the translator makes code of, gives `Placed` for `optP` of the bytecode's program.
+
+   Why it is right, in a line each.  A fact lasts only over instructions that write one register, and is dropped
+   when that is Vs, or a branch lands.  In an idle push's reach no branch lands, the loads write other registers and none
+   looks at the stack, so the pop would load what is there.
+
+   The other changes of those two commits are to templates: T is NIL + 0x1008, compared with no constant loaded; `li` is
+   the shortest move that will do (`li-const` stays the ten bytes that get patched); a bitmap's `bts` and `u8-ref`
+   lost an instruction.  An `obj-subtag` with VA (R12) as its base would be encoded wrongly (its byte load has no
+   SIB form); the compiler never makes one, and the spec leaves it out.
+
+   Checked at main 8c5a6fa7: every template file made again and compared; the short header reads on this CPU,
+   136,800 runs; the image, 3,865,197 instructions in 9,280 functions, all with a spec and all in place.
 
 The image has no instruction left without a spec.
 

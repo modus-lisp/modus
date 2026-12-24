@@ -70,6 +70,12 @@ def ePop (r : Nat) : List UInt8 := if r < 8 then [UInt8.ofNat (0x58 + r)] else [
 /-- `emit-mov-reg-imm` (64-bit: always `movabs`) -/
 def eMovImm (r : Nat) (imm : UInt64) : List UInt8 := [rexW 0 r, UInt8.ofNat (0xB8 + r % 8)] ++ le64 imm
 
+/-- `emit-li-short`: the shortest `mov r, imm` that keeps the flags -/
+def eLi (r : Nat) (imm : UInt64) : List UInt8 :=
+  if imm.toNat < 2 ^ 32 then (if r < 8 then [] else [0x41]) ++ [UInt8.ofNat (0xB8 + r % 8)] ++ le32 imm.toNat
+  else if 0xFFFFFFFF80000000 ≤ imm.toNat then [rexW 0 r, 0xC7, modrm 3 0 r] ++ le32 imm.toNat
+  else eMovImm r imm
+
 /-- `emit-neg-reg` -/
 def eNeg (r : Nat) : List UInt8 := [rexW 0 r, 0xF7, modrm 3 3 r]
 
@@ -263,9 +269,9 @@ def u8AddrT (o i : Nat) : List UInt8 :=
      | some po => eAlu 0x01 0 po
      | none => ePush 13 ++ loadV o 13 ++ eAlu 0x01 0 13 ++ ePop 13)
 
-/-- `:u8-ref`: `movzx eax, byte [rax + 7]`, `add rax, rax` (the tag), to Vd -/
+/-- `:u8-ref`: `movzx Vd, byte [rax + 7]`, `add Vd, Vd` (the tag) -/
 def u8refT (d o i : Nat) : List UInt8 :=
-  u8AddrT o i ++ [0x0F, 0xB6, 0x40, 0x07] ++ eAlu 0x01 0 0 ++ eMovRR (dest d) 0 ++ storeScratch d
+  u8AddrT o i ++ [rexW (dest d) 0, 0x0F, 0xB6, modrm 1 (dest d) 0, 0x07] ++ eAlu 0x01 (dest d) (dest d) ++ storeScratch d
 
 /-- `:u8-set`: the value halved in R13 (saved), `mov [rax + 7], r13b`.  A value in RAX (VR) is taken
 into R13 before the address is built. -/
@@ -296,38 +302,66 @@ def loadT (d a w : Nat) : List UInt8 :=
 def conspT (atom : Bool) (d s : Nat) : List UInt8 :=
   let dd := dest d
   let andc := eAluImm 4 0x25 dd 15 ++ eAluImm 7 0x3D dd 1
-  let nilc := eMovRR dd 15 ++ eJmpTo 10
+  let nilc := eMovRR dd 15 ++ eJmpTo ((eLi dd tWord).length : Nat)
   loadV s dd ++ eAlu 0x39 dd 15 ++
   (if atom then
     eJccTo 4 (andc.length + 6 + nilc.length) ++ andc ++ eJccTo 5 nilc.length
    else
     eJccTo 4 (andc.length + 6) ++ andc ++ eJccTo 4 nilc.length) ++
-  nilc ++ eMovImm dd tWord ++ storeScratch d
+  nilc ++ eLi dd tWord ++ storeScratch d
 
-/-- The header field as a fixnum: the element count (`len`) or the subtag byte. -/
-def fieldOps (len : Bool) (dd : Nat) : List UInt8 :=
-  (if len then eShImm 5 dd 8 else eAluImm 4 0x25 dd 255) ++ eShImm 4 dd 1
+/-- `emit-lea d base off` -/
+def eLea (d base : Nat) (off : Int) : List UInt8 := [rexW d base, 0x8D] ++ memEnc d base off
 
-/-- The guarded header read, the word in `src` (not `dd`): tag 9? not T? then the field of
-`[src - 9]`; otherwise 0. -/
-def hdrBody (len : Bool) (dd src : Nat) : List UInt8 :=
-  let tchk := eMovImm dd tWord ++ eAlu 0x39 src dd
-  let rd := eLoadM dd src (-9) ++ fieldOps len dd
-  eMovRR dd src ++ eAluImm 4 0x25 dd 15 ++ eAluImm 7 0x3D dd 9 ++
-    (eJccTo 5 ((tchk.length + 6 + rd.length + 5 : Nat) : Int) ++ tchk ++
-      eJccTo 4 ((rd.length + 5 : Nat) : Int) ++ rd ++ eJmpTo ((eMovImm dd 0).length : Nat) ++ eMovImm dd 0)
+/-- What the code before a header read has settled about the word, which the translator then does not ask again:
+nothing; its tag is 9; it is an object pointer. -/
+inductive Known where
+  | none | tagged | object
+  deriving DecidableEq, Repr
 
-/-- `:obj-subtag` (`len` false) / `:array-len`: the header's low byte / the rest, as a fixnum,
-or 0 when the word is not an object pointer (tag 9, not T).  The source is read in place when
-it has a register other than the destination's; otherwise through a pushed temporary. -/
-def hdrT (len : Bool) (d s : Nat) : List UInt8 :=
+def Known.holds (w nil : UInt64) : Known → Prop
+  | .none => True
+  | .tagged => (w &&& 0xF == 9) = true
+  | .object => isObj w nil = true
+
+/-- The field of the header at `[base + off]` as a fixnum: the element count (`len`) or the subtag byte. -/
+def hdrPart (len : Bool) (dd base : Nat) (off : Int) : List UInt8 :=
+  (if len then eLoadM dd base off ++ eShImm 5 dd 8
+   else if -128 ≤ off ∧ off ≤ 127 then [rexW dd base, 0x0F, 0xB6, modrm 1 dd base, UInt8.ofNat (off % 256).toNat]
+   else eLoadM dd base off ++ eAluImm 4 0x25 dd 255) ++ eShImm 4 dd 1
+
+/-- `dd` := the word in `src` less `0x1008`, compared with NIL (R15): is the word T? -/
+def hdrTchk (dd src : Nat) (off : Int) : List UInt8 :=
+  (if src = dd then eAluImm 5 0x2D dd off else eLea dd src (-0x1008)) ++ eAlu 0x39 dd 15
+
+/-- Not T, by the flags: the field, else 0. -/
+def hdrRest (len : Bool) (dd src : Nat) : List UInt8 :=
+  let rd := hdrPart len dd src (if src = dd then 0xFFF else -9)
+  eJccTo 4 ((rd.length + 5 : Nat) : Int) ++ rd ++ eJmpTo ((eLi dd 0).length : Nat) ++ eLi dd 0
+
+/-- The header read, the word in `src`, which may be `dd`. -/
+def hdrBody (k : Known) (len : Bool) (dd src : Nat) : List UInt8 :=
+  match k with
+  | .object => hdrPart len dd src (-9)
+  | .tagged =>
+    if src = dd then hdrTchk dd src 0x1008 ++ hdrRest len dd src
+    else eLea dd src (-0x1008) ++ eAlu 0x29 dd 15 ++ eJccTo 4 ((hdrPart len dd src (-9)).length : Nat) ++ hdrPart len dd src (-9)
+  | .none =>
+    let tchk := hdrTchk dd src 0xFFF
+    let rd := hdrPart len dd src (if src = dd then 0xFFF else -9)
+    eLea dd src (-9) ++ eTestImm dd 15 ++ (eJccTo 5 ((tchk.length + 6 + rd.length + 5 : Nat) : Int) ++ tchk ++ hdrRest len dd src)
+
+/-- `:obj-subtag` (`len` false) / `:array-len`: the header's low byte / the rest, as a fixnum, or 0 when the word is
+not an object pointer (tag 9, not T).  A spilled source is loaded into the destination's register. -/
+def hdrT (k : Known) (len : Bool) (d s : Nat) : List UInt8 :=
   let dd := dest d
-  let t := tmpFor dd
   (match phys s with
-   | some ps =>
-     if ps ≠ dd then hdrBody len dd ps else ePush t ++ eMovRR t ps ++ hdrBody len dd t ++ ePop t
-   | none => ePush t ++ loadV s t ++ hdrBody len dd t ++ ePop t) ++
+   | some ps => hdrBody k len dd ps
+   | none => loadV s dd ++ hdrBody k len dd dd) ++
   storeScratch d
+
+/-- `li-const`: the ten-byte move, whose constant the loader may patch. -/
+def liLongT (d : Nat) (w : UInt64) : List UInt8 := eMovImm (dest d) w ++ storeScratch d
 
 /-- `:setcar` / `:setcdr` / `:obj-set`: `Vs` to `[Vd + off]`.  A spilled operand goes through
 RAX, or through R13 when the other operand is in RAX (VR). -/
@@ -377,9 +411,6 @@ def storeT (a v w : Nat) : List UInt8 :=
 def fromRax (d : Nat) : List UInt8 := (if dest d = 0 then [] else eMovRR (dest d) 0) ++ storeScratch d
 
 /-! ## Slice 4: allocation (no start / cons-kind bitmap) -/
-
-/-- `emit-lea d base off` -/
-def eLea (d base : Nat) (off : Int) : List UInt8 := [rexW d base, 0x8D] ++ memEnc d base off
 
 /-- `Vd` := R12 + `tag`, R12 += `size` (`lea`, `add`) -/
 def allocTail (d : Nat) (tag size : Int) : List UInt8 :=
@@ -475,7 +506,7 @@ def gcCheckRT (r kind : Nat) (g : List UInt8) (e : Option (List UInt8)) : List U
 /-- What `translate-single-instruction` emits for a slice opcode. -/
 def emit : Op → List UInt8
   | .mov d s => movV d s
-  | .li d imm => eMovImm (dest d) imm ++ storeScratch d
+  | .li d imm => eLi (dest d) imm ++ storeScratch d
   | .add d a b => aluRRR 0x01 d a b
   | .sub d a b => aluRRR 0x29 d a b
   | .adds d a b => aluRRR 0x01 d a b
@@ -518,8 +549,8 @@ def emit : Op → List UInt8
   | .objTag d s => loadV s (dest d) ++ eAluImm 4 0x25 (dest d) 15 ++ eShImm 4 (dest d) 1 ++ storeScratch d
   | .consp d s => conspT false d s
   | .atom d s => conspT true d s
-  | .objSubtag d s => hdrT false d s
-  | .arrayLen d s => hdrT true d s
+  | .objSubtag d s => hdrT .none false d s
+  | .arrayLen d s => hdrT .none true d s
   | .setcar d s => setAt d s (-1)
   | .setcdr d s => setAt d s 7
   | .objSet o idx s => setAt o s (8 * idx + 7)

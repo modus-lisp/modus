@@ -376,14 +376,19 @@ def ARep.env (h : ARep c K A m) {n : Nat} (hz : c.room m (8 * n)) : KEnv where
 theorem KSt.of {E : KEnv} {x : SL} {w : List Ev} {L : List KEv} (h : SAt E.sp E.M0 E.cap x m) (hs : m.sb = E.sb) (hl : LogOk E.O w L) : KSt E x (E.Mp, w) m L :=
   ⟨{ ret := 0 }, noWr _ _, rfl, h, hs, hl⟩
 
-/-- `test r8, r8 ; je ; or edi, 0x80000`: the flags have the bit already. -/
+/-- `test r8, r8 ; je ; or edi, 0x80000`: the bit for a window, if there is one. -/
 theorem or_h {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {st : List UInt64} {R : Nat → UInt64} (h7 : R 7 = cloneFlags) :
-    Hoare cloneOr (SAt sp M cap (R, st)) (SAt sp M cap (R, st)) := by
+    Hoare cloneOr (SAt sp M cap (R, st)) (SAt sp M cap (upd R 7 (cloneFl (R 8)), st)) := by
   intro code rest base a hb hd m hm hp
   have hd : code.drop (a - base) = [0x4D, 0x85, 0xC0] ++ ([0x74, 0x06] ++ ([0x81, 0xCF, 0x00, 0x00, 0x08, 0x00] ++ rest)) := hd
   refine step1 (i := .test 8 8) hm hb hd (fun _ _ => rfl) ⟨_, .test⟩ fun m1 h => ?_
   have s1 := hp.same (m' := m1) (by cases h; rfl) (by cases h; rfl)
   have r1 : m1.rip = a + 3 := by cases h; rfl
+  have z1 : m1.zf = (R 8 == 0) := by
+    cases h
+    show (Alu.flags .and (m.reg 8) (m.reg 8)).1 = _
+    simp only [Alu.flags, Alu.val, UInt64.and_self]
+    rw [hp.regs 8 (by decide)]
   clear h
   have hd1 : code.drop (a + 3 - base) = _ := drop_at hb hd
   refine (je8 (k := 6) (fun _ _ => rfl) (by omega) hd1 r1).trans fun m2 h => ?_
@@ -391,40 +396,56 @@ theorem or_h {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {st : List UInt64} {R
   have r2 : m2.rip = if m1.zf then a + 3 + 2 + 6 else a + 3 + 2 := by rw [h]
   clear h
   cases hz : m1.zf with
-  | true => rw [hz] at r2; exact .done ⟨r2, s2⟩
+  | true =>
+    rw [hz] at r2
+    have h8 : R 8 = 0 := by rw [hz] at z1; exact eq_of_beq z1.symm
+    refine .done ⟨r2, s2.regEq fun p _ => ?_⟩
+    simp only [upd]; split
+    · rename_i h; rw [h, h7, h8]; rfl
+    · rfl
   | false =>
     rw [hz] at r2
     have hd2 : code.drop (a + 3 + 2 - base) = _ := drop_at (by omega) hd1
     refine (Hoare.or32 (c := [0x81, 0xCF, 0x00, 0x00, 0x08, 0x00]) (d := 7) (w := 0x80000) (fun _ _ => rfl) (by decide) code rest base _ (by omega) hd2 m2 r2 s2).mono
       fun m4 ⟨r4, s4⟩ => ⟨r4, s4.regEq fun p _ => ?_⟩
+    have h8 : R 8 ≠ 0 := by rw [hz] at z1; exact beq_eq_false_iff_ne.mp z1.symm
     rw [h7]
     simp only [upd]; split
-    · rename_i h; rw [h, h7]; decide
+    · unfold cloneFl; rw [if_neg h8]; decide
     · rfl
 
 def clonePreI : List Instr := [.push 6, .push 7, .push 8, .push 9, .push 2, .push 10, .push 3, .push 5, .movRR 3 6, .shImm .sar 3 1, .movRR 6 7,
-  .shImm .sar 6 1, .movRR 2 8, .shImm .sar 2 1, .movRR 10 2, .movImmZ 7 0x3D0F00]
+  .shImm .sar 6 1, .movRR 2 8, .shImm .sar 2 1, .movRR 10 2, .movImmZ 7 0x350F00]
 theorem clonePre_dec : Dec clonePre clonePreI := by unfold clonePre; dec
 def clonePostI : List Instr := [.alu .add 0 0, .movRR 6 0, .pop 5, .pop 3, .pop 10, .pop 2, .pop 9, .pop 8, .pop 7, .aluImm .add 4 8]
 theorem clonePost_dec : Dec clonePost clonePostI := by unfold clonePost; dec
 
 /-- The registers at the call, and the words pushed. -/
 def clR (R : Nat → UInt64) (t : UInt64) : Nat → UInt64 :=
-  upd (upd (upd (upd (upd (upd (upd R 3 (sarW (R 6) 1)) 6 (sarW (R 7) 1)) 2 (sarW (R 8) 1)) 10 (sarW (R 8) 1)) 7 cloneFlags) 8 t) 0 56
+  upd (upd (upd (upd (upd (upd (upd R 3 (sarW (R 6) 1)) 6 (sarW (R 7) 1)) 2 (sarW (R 8) 1)) 10 (sarW (R 8) 1)) 7 (cloneFl t)) 8 t) 0 56
 def clS (R : Nat → UInt64) : List UInt64 := [R 5, R 3, R 10, R 2, R 9, R 8, R 7, R 6]
 
-theorem flagsZ : (0x3D0F00 : UInt32).toUInt64 = cloneFlags := by decide
+theorem flagsZ : (0x350F00 : UInt32).toUInt64 = cloneFlags := by decide
 
 theorem clonePre_ev' (sp : UInt64) (R : Nat → UInt64) (k : UInt32) : slRun sp 8 [.push 6, .push 7, .push 8, .push 9, .push 2, .push 10, .push 3, .push 5, .movRR 3 6,
     .shImm .sar 3 1, .movRR 6 7, .shImm .sar 6 1, .movRR 2 8, .shImm .sar 2 1, .movRR 10 2, .movImmZ 7 k] (R, []) =
     some (upd (upd (upd (upd (upd (upd (upd (upd R 3 (R 6)) 3 (sarW (R 6) 1)) 6 (R 7)) 6 (sarW (R 7) 1)) 2 (R 8)) 2 (sarW (R 8) 1)) 10 (sarW (R 8) 1)) 7 k.toUInt64, clS R) := rfl
 
+theorem clr_swap (Q : Nat → UInt64) (a b t : UInt64) (p : Nat) : upd (upd (upd (upd Q 7 a) 8 t) 7 b) 0 56 p = upd (upd (upd Q 7 b) 8 t) 0 56 p := by
+  simp only [upd]
+  by_cases h0 : p = 0
+  · simp only [h0, ↓reduceIte]
+  by_cases h7 : p = 7
+  · simp [h7]
+  simp only [h0, h7, ↓reduceIte]
+
 theorem clonePre_ev (sp : UInt64) (R : Nat → UInt64) : ∃ R1, slRun sp 8 clonePreI (R, []) = some (R1, clS R) ∧ R1 7 = cloneFlags ∧
-    ∀ t p, upd (upd R1 8 t) 0 56 p = clR R t p := by
+    ∀ t p, upd (upd (upd R1 8 t) 7 (cloneFl t)) 0 56 p = clR R t p := by
   refine ⟨_, clonePre_ev' sp R _, flagsZ, fun t p => ?_⟩
   rw [flagsZ]
   unfold clR
   rw [upd_upd, upd_upd, upd_upd]
+  exact clr_swap _ _ _ _ _
 
 theorem clonePost_ev (sp : UInt64) (R : Nat → UInt64) (t cx r11 w : UInt64) : ∃ R1, slRun sp 8 clonePostI (upd (upd (upd (clR R t) 1 cx) 11 r11) 0 w, clS R) = some (R1, []) ∧
     ∀ p, upd (upd (upd (upd R 1 cx) 11 r11) 0 (w + w)) 6 (w + w) p = R1 p := by

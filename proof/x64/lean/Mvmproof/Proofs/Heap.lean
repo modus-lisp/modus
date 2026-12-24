@@ -160,7 +160,7 @@ def reads (s : S) : Op → List (UInt64 × Nat)
   | .aref _ o i => [(s.reg o + (s.reg i <<< 2) + 7, 8)]
   | .u8ref _ o i => [(u8a s o i, 1)]
   | .load _ a w => [(s.reg a, 2 ^ w)]
-  | .objSubtag _ r | .arrayLen _ r => if isObj (s.reg r) then [(s.reg r - 9, 8)] else []
+  | .objSubtag _ r | .arrayLen _ r => if isObj (s.reg r) (s.reg 19) then [(s.reg r - 9, 8)] else []
   | _ => []
 
 /-- The template for `o` implements `step` from any representing state whose memory represents
@@ -816,10 +816,10 @@ theorem seg_conspBody (atom : Bool) {dd r : Nat} (hdd : dd < 16) (hd15 : dd ≠ 
       else (((eAluImm Alu.and.ext Alu.and.raxOpc dd 15 ++ eAluImm 7 0x3D dd 1).length + 6 +
         (eMovRR dd 15).length + 5 : Nat) : Int))
     (h2 : o2 = (((eMovRR dd 15).length + 5 : Nat) : Int))
-    (h3 : o3 = (((eMovImm dd tWord).length : Nat) : Int)) :
+    (h3 : o3 = (((eLi dd tWord).length : Nat) : Int)) :
     Seg (loadV r dd ++ eAlu Alu.cmp.opc dd 15 ++
       (eJccTo Cc.e.nibble o1 ++ (eAluImm Alu.and.ext Alu.and.raxOpc dd 15 ++ eAluImm 7 0x3D dd 1) ++
-        eJccTo (if atom then Cc.ne else Cc.e).nibble o2 ++ eMovRR dd 15 ++ eJmpTo o3 ++ eMovImm dd tWord))
+        eJccTo (if atom then Cc.ne else Cc.e).nibble o2 ++ eMovRR dd 15 ++ eJmpTo o3 ++ eLi dd tWord))
       (fun m m2 => m2.reg = upd m.reg dd (typeVal atom (vget m r) (m.reg 15)) ∧ m2.mem = m.mem) := by
   have sA : Seg (eAluImm Alu.and.ext Alu.and.raxOpc dd 15 ++ eAluImm 7 0x3D dd 1) (fun m m' =>
       m'.reg = upd m.reg dd (m.reg dd &&& 15) ∧ m'.mem = m.mem ∧ m'.zf = ((m.reg dd &&& 15) == 1)) := by
@@ -832,8 +832,8 @@ theorem seg_conspBody (atom : Bool) {dd r : Nat} (hdd : dd < 16) (hd15 : dd ≠ 
     rw [z, (cmp_flags _ _).1, r1, upd_eq]; rfl
   have sB : Seg (eMovRR dd 15) (fun m m' => m'.reg = upd m.reg dd (m.reg 15) ∧ m'.mem = m.mem) :=
     (seg_movRR hdd (by decide)).mono fun m m' h => ⟨by rw [h], by rw [h]⟩
-  have sF : Seg (eMovImm dd tWord) (fun m m' => m'.reg = upd m.reg dd tWord ∧ m'.mem = m.mem) :=
-    (seg_movImm hdd tWord).mono fun m m' h => ⟨by rw [h], by rw [h]⟩
+  have sF : Seg (eLi dd tWord) (fun m m' => m'.reg = upd m.reg dd tWord ∧ m'.mem = m.mem) :=
+    (seg_li hdd tWord).mono fun m m' h => ⟨by rw [h], by rw [h]⟩
   have pre : Seg (loadV r dd ++ eAlu Alu.cmp.opc dd 15) (fun m m1 =>
       m1.reg = upd m.reg dd (vget m r) ∧ m1.mem = m.mem ∧ m1.zf = (vget m r == m.reg 15)) := by
     refine ((seg_loadV hdd).seq (seg_cmp hdd (by decide : R16 15))).mono ?_
@@ -843,11 +843,12 @@ theorem seg_conspBody (atom : Bool) {dd r : Nat} (hdd : dd < 16) (hd15 : dd ≠ 
     show (Alu.flags .cmp (m1.reg dd) (m1.reg 15)).1 = _
     rw [(cmp_flags _ _).1, r1, upd_eq, upd_ne (Ne.symm hd15)]
   have hsz : (eAluImm Alu.and.ext Alu.and.raxOpc dd 15 ++ eAluImm 7 0x3D dd 1).length +
-      (eMovRR dd 15).length + (eMovImm dd tWord).length < 2 ^ 30 := by
+      (eMovRR dd 15).length + (eLi dd tWord).length < 2 ^ 30 := by
     have := eAluImm_length_le Alu.and.ext Alu.and.raxOpc dd 15
     have := eAluImm_length_le 7 0x3D dd 1
-    rw [List.length_append, eMovImm_length]
-    show _ + _ + 3 + 10 < _
+    have := eLi_length_le dd tWord
+    rw [List.length_append]
+    show _ + _ + 3 + _ < _
     omega
   refine (pre.seq (seg_guard2 (!atom) .e (if atom then .ne else .e) sA sB sF hsz h1 h2 h3)).mono ?_
   rintro m m2 ⟨m1, ⟨r1, mem1, z1⟩, hg⟩
@@ -916,7 +917,7 @@ theorem typeTest_impl (atom : Bool) {o : Op} {d r : Nat} (hd : okReg d) (hr : ok
   refine (key.cast ?_).mono ?_
   · cases atom <;>
       simp only [conspT, List.append_assoc, Bool.false_eq_true, ↓reduceIte, Bool.not_false,
-        Bool.not_true, eMovImm_length, List.length_append] <;> rfl
+        Bool.not_true, List.length_append] <;> rfl
   · rintro m m3 ⟨m2, ⟨r2, mem2⟩, h3⟩ s s' hst hrep hso
     rw [hs, Res.next.injEq] at hst; subst hst
     have vr : vget m r = s.reg r := hrep.1 r hr rfl
@@ -939,8 +940,8 @@ theorem atom_impl {d r : Nat} (hd : okReg d) (hr : okReg r) (hd19 : d ≠ 19) :
 def hdrFld (len : Bool) (h : UInt64) : UInt64 := if len then (h >>> 8) <<< 1 else (h &&& 0xFF) <<< 1
 
 /-- What the template computes from the word `w`. -/
-def hdrVal (len : Bool) (w : UInt64) (mem : Nat → UInt8) : UInt64 :=
-  if isObj w then hdrFld len (read64 mem (w - 9)) else 0
+def hdrVal (len : Bool) (w nil : UInt64) (mem : Nat → UInt8) : UInt64 :=
+  if isObj w nil then hdrFld len (read64 mem (w - 9)) else 0
 
 theorem memEnc_length_le (r base : Nat) (off : Int) : (memEnc r base off).length ≤ 6 := by
   unfold memEnc
@@ -950,189 +951,388 @@ theorem memEnc_length_le (r base : Nat) (off : Int) : (memEnc r base off).length
 theorem eShImm_length_le (ext r n : Nat) : (eShImm ext r n).length ≤ 4 := by
   unfold eShImm; split <;> simp
 
-theorem seg_fieldOps (len : Bool) {dd : Nat} (hdd : dd < 16) :
-    Seg (fieldOps len dd) (fun m m' => m'.reg = upd m.reg dd (hdrFld len (m.reg dd)) ∧ m'.mem = m.mem) := by
-  unfold fieldOps
+/-- One arm or the other, then the end. -/
+theorem seg_guard1 (c : Cc) {B F : List UInt8} {RB RF : X → X → Prop} (hB : Seg B RB) (hF : Seg F RF)
+    (hsz : B.length + F.length < 2 ^ 30) {o2 o3 : Int} (h2 : o2 = ((B.length + 5 : Nat) : Int)) (h3 : o3 = ((F.length : Nat) : Int)) :
+    Seg (eJccTo c.nibble o2 ++ B ++ eJmpTo o3 ++ F) (fun m m' =>
+      (c.holds m = true ∧ RunF RF m m') ∨ (c.holds m = false ∧ RunB RB m m')) := by
+  intro code rest base a hb hd m hm
+  have hlen : (eJccTo c.nibble o2 ++ B ++ eJmpTo o3 ++ F).length = 6 + B.length + 5 + F.length := by
+    simp only [List.length_append, eJccTo_length, eJmpTo_length]
+  rw [hlen]
+  simp only [List.append_assoc] at hd
+  have dB := drop_at hb hd
+  rw [eJccTo_length] at dB
+  have dJ := drop_at (by omega : base ≤ a + 6) dB
+  have dF := drop_at (by omega : base ≤ a + 6 + B.length) dJ
+  rw [eJmpTo_length] at dF
+  refine (reach_jcc c (by omega) (by omega) hb hd hm).trans fun m0 e0 => ?_
+  have a0 : AtRip m m0 := by rw [e0]; rfl
+  by_cases hc : c.holds m = true
+  · have r0 : m0.rip = (((a + 6 : Nat) : Int) + o2).toNat := by rw [e0]; simp [jccTo, hc]
+    exact (hF code rest base _ (by omega) dF m0 (by rw [r0, h2]; omega)).mono fun m' ⟨hr, hR⟩ =>
+      ⟨by rw [hr]; omega, .inl ⟨hc, m0, a0, hR⟩⟩
+  · have hc' : c.holds m = false := by simpa using hc
+    have r0 : m0.rip = a + 6 := by rw [e0]; simp [jccTo, hc']
+    refine (hB code _ base _ (by omega) dB m0 r0).trans fun m1 ⟨hr1, hR1⟩ => ?_
+    refine (reach_jmp (by omega) (by omega) (by omega) dJ hr1).mono fun m' hm' => ⟨?_, .inr ⟨hc', m0, m1, a0, hR1, by rw [hm']; rfl⟩⟩
+    rw [hm']; show (_ : Int).toNat = _; omega
+
+/-- An arm run only when the condition is false. -/
+theorem seg_when (c : Cc) {B : List UInt8} {RB : X → X → Prop} (hB : Seg B RB) (hsz : B.length < 2 ^ 30) {o : Int} (h2 : o = ((B.length : Nat) : Int)) :
+    Seg (eJccTo c.nibble o ++ B) (fun m m' => (c.holds m = true ∧ AtRip m m') ∨ (c.holds m = false ∧ RunF RB m m')) := by
+  intro code rest base a hb hd m hm
+  rw [List.length_append, eJccTo_length]
+  simp only [List.append_assoc] at hd
+  have dB := drop_at hb hd
+  rw [eJccTo_length] at dB
+  refine (reach_jcc c (by omega) (by omega) hb hd hm).trans fun m0 e0 => ?_
+  have a0 : AtRip m m0 := by rw [e0]; rfl
+  by_cases hc : c.holds m = true
+  · exact .done ⟨by rw [e0]; simp only [jccTo, hc, ↓reduceIte]; omega, .inl ⟨hc, a0⟩⟩
+  · have hc' : c.holds m = false := by simpa using hc
+    have r0 : m0.rip = a + 6 := by rw [e0]; simp [jccTo, hc']
+    exact (hB code _ base _ (by omega) dB m0 r0).mono fun m1 ⟨hr1, hR1⟩ => ⟨by rw [hr1]; omega, .inr ⟨hc', m0, a0, hR1⟩⟩
+
+theorem decode_lea (here : Nat) (rest : List UInt8) {d base : Nat} (hd : d < 16) (hb : base < 16)
+    {off : Int} (h1 : -128 ≤ off) (h2 : off ≤ 127) (h0 : off ≠ 0) :
+    decode here (eLea d base off ++ rest) =
+      some (.lea d base (wOfInt off), 2 + (memEnc d base off).length) := by
+  unfold eLea memEnc
+  by_cases h4 : base % 8 = 4
+  · simp only [h0, h1, h2, h4, ↓reduceIte, and_self]
+    simp only [List.length_cons, List.length_append, List.length_nil, Nat.reduceAdd,
+      List.cons_append, List.nil_append, List.append_assoc]
+    simp (disch := omega) only [List.cons_append, List.nil_append, decode, decodeW,
+      rexW_toNat, modrm_toNat, UInt8.reduceToNat, Nat.reduceMul, Nat.reduceAdd, Nat.reduceLeDiff,
+      Nat.reduceEqDiff, ↓reduceIte, if_pos, if_neg, false_and, and_false, aluOfRax, aluOfExt, aluOfOpc,
+      Option.isSome_none, Option.isSome_some, Bool.false_eq_true, Option.map_some, Option.bind_some,
+      Option.some.injEq, Prod.mk.injEq, Instr.lea.injEq, and_true, true_and,
+      memOperand, UInt8.toNat_ofNat', Nat.mod_eq_of_lt, sx8_imm,
+      List.append_nil, modrm_reg_field, Nat.reduceDiv, Nat.reduceMod, Nat.reduceSub, or_true, true_or,
+      or_false, false_or]
+    <;> (repeat' apply And.intro) <;> first | omega | decide
+  · simp only [h0, h1, h2, h4, ↓reduceIte, and_self]
+    simp only [List.length_cons, List.length_append, List.length_nil, Nat.reduceAdd,
+      List.cons_append, List.nil_append, List.append_assoc]
+    simp (disch := omega) only [List.cons_append, List.nil_append, decode, decodeW,
+      rexW_toNat, modrm_toNat, UInt8.reduceToNat, Nat.reduceMul, Nat.reduceAdd, Nat.reduceLeDiff,
+      Nat.reduceEqDiff, ↓reduceIte, if_pos, if_neg, false_and, and_false, aluOfRax, aluOfExt, aluOfOpc,
+      Option.isSome_none, Option.isSome_some, Bool.false_eq_true, Option.map_some, Option.bind_some,
+      Option.some.injEq, Prod.mk.injEq, Instr.lea.injEq, and_true, true_and,
+      memOperand, UInt8.toNat_ofNat', Nat.mod_eq_of_lt, sx8_imm,
+      List.append_nil, modrm_reg_field, Nat.reduceDiv, Nat.reduceMod, Nat.reduceSub, or_true, true_or,
+      or_false, false_or]
+    <;> (repeat' apply And.intro) <;> first | omega | decide
+
+theorem decode_lea32 (here : Nat) (rest : List UInt8) {d base : Nat} (hd : d < 16) (hb : base < 16)
+    {off : Int} (h1 : -2^31 ≤ off) (h2 : off < 2^31) (h0 : off ≠ 0) (h8 : ¬ (-128 ≤ off ∧ off ≤ 127)) :
+    decode here (eLea d base off ++ rest) =
+      some (.lea d base (wOfInt off), 2 + (memEnc d base off).length) := by
+  unfold eLea memEnc
+  by_cases h4 : base % 8 = 4 <;>
+  · simp only [h0, h8, h4, ↓reduceIte]
+    simp only [List.length_cons, List.length_append, List.length_nil, le32_length, Nat.reduceAdd,
+      List.cons_append, List.nil_append, List.append_assoc]
+    simp (disch := omega) only [List.cons_append, List.nil_append, List.append_assoc, decode, decodeW,
+      rexW_toNat, modrm_toNat, UInt8.reduceToNat, Nat.reduceMul, Nat.reduceAdd, Nat.reduceLeDiff,
+      Nat.reduceEqDiff, ↓reduceIte, if_pos, if_neg, false_and, and_false, aluOfRax, aluOfExt, aluOfOpc,
+      Option.isSome_none, Option.isSome_some, Bool.false_eq_true, Option.map_some, Option.bind_some,
+      Option.some.injEq, Prod.mk.injEq, Instr.lea.injEq, and_true, true_and,
+      memOperand, UInt8.toNat_ofNat', Nat.mod_eq_of_lt, rd32_le32, sx32_imm,
+      List.append_nil, modrm_reg_field, Nat.reduceDiv, Nat.reduceMod, Nat.reduceSub, or_true, true_or,
+      or_false, false_or]
+    <;> (repeat' apply And.intro) <;> first | omega | decide
+
+theorem decode_movzxD (here : Nat) (rest : List UInt8) {d base : Nat} (hd : d < 16) (hb : base < 16) (h4 : base % 8 ≠ 4)
+    {off : Int} (h1 : -128 ≤ off) (h2 : off ≤ 127) :
+    decode here ([rexW d base, 0x0F, 0xB6, modrm 1 d base, UInt8.ofNat (off % 256).toNat] ++ rest) =
+      some (.loadZ 1 d base (wOfInt off), 5) := by
+  dec_mem
+
+theorem seg_movzxD {d base : Nat} (hd : d < 16) (hb : base < 16) (h4 : base % 8 ≠ 4) {off : Int} (h1 : -128 ≤ off) (h2 : off ≤ 127) :
+    Seg [rexW d base, 0x0F, 0xB6, modrm 1 d base, UInt8.ofNat (off % 256).toNat] (fun m m' =>
+      m'.reg = upd m.reg d (readZ m.mem (m.reg base + wOfInt off) 1) ∧ m'.mem = m.mem) :=
+  Seg.one (fun h r => decode_movzxD h r hd hb h4 h1 h2) (fun _ => ⟨_, .loadZ⟩)
+    (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; exact ⟨rfl, rfl⟩)
+
+/-- A word's low byte is the byte at its address. -/
+theorem readZ_low (m : Nat → UInt8) (a : UInt64) : readZ m a 1 = read64 m a &&& 0xFF := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_and, show (0xFF : UInt64).toNat = 2 ^ 8 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+  have b0 := (m (a + 0).toNat).toNat_lt
+  simp only [readZ, read64, List.range, List.range.loop, List.foldr, UInt64.toNat_ofNat', show (0 : Nat).toUInt64 = 0 from rfl]
+  omega
+
+/-- The field of the header at `[base + off]`. -/
+theorem seg_hdrPart (len : Bool) {dd b : Nat} (hdd : dd < 16) (hb : b < 16) {off : Int} (h1 : -2^31 ≤ off) (h2 : off < 2^31)
+    (h4 : off ≤ 127 → b % 8 ≠ 4) :
+    Seg (hdrPart len dd b off) (fun m m' =>
+      m'.reg = upd m.reg dd (hdrFld len (read64 m.mem (m.reg b + wOfInt off))) ∧ m'.mem = m.mem) := by
+  have ld := seg_loadM hdd hb (off := off) h1 h2
+  have fin : ∀ {C : List UInt8} {g : UInt64 → UInt64}, Seg C (fun m m' => m'.reg = upd m.reg dd (g (read64 m.mem (m.reg b + wOfInt off))) ∧ m'.mem = m.mem) →
+      (∀ w, (g w) <<< 1 = hdrFld len w) →
+      Seg (C ++ eShImm 4 dd 1) (fun m m' => m'.reg = upd m.reg dd (hdrFld len (read64 m.mem (m.reg b + wOfInt off))) ∧ m'.mem = m.mem) := by
+    intro C g hC hg
+    refine (hC.seq (seg_shImm .shl hdd (n := 1) (by decide))).mono ?_
+    rintro m m2 ⟨m1, ⟨r1, mem1⟩, r2, mem2⟩
+    exact ⟨by rw [r2, r1, upd_eq, upd_upd, ← hg]; rfl, mem2.trans mem1⟩
+  unfold hdrPart
   cases len with
   | true =>
-    refine ((seg_shImm .shr hdd (n := 8) (by decide)).seq (seg_shImm .shl hdd (n := 1) (by decide))).mono ?_
-    rintro m m2 ⟨m1, ⟨r1, mem1⟩, r2, mem2⟩
-    exact ⟨by rw [r2, r1, upd_eq, upd_upd]; rfl, mem2.trans mem1⟩
+    refine fin (g := fun w => w >>> 8) ((ld.seq (seg_shImm .shr hdd (n := 8) (by decide))).mono ?_) fun _ => rfl
+    rintro m m2 ⟨m1, h, r2, mem2⟩
+    exact ⟨by rw [r2, h]; simp only [upd_upd, upd_eq]; rfl, by rw [mem2, h]⟩
   | false =>
-    refine ((seg_aluImm (op := .and) (by decide) hdd (imm := 255) (by decide) (by decide)).seq
-      (seg_shImm .shl hdd (n := 1) (by decide))).mono ?_
-    rintro m m2 ⟨m1, ⟨r1, mem1⟩, r2, mem2⟩
-    exact ⟨by rw [r2, r1, upd_eq, upd_upd]; rfl, mem2.trans mem1⟩
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    split
+    · rename_i h8
+      refine fin (g := fun w => w &&& 0xFF) ((seg_movzxD hdd hb (h4 h8.2) h8.1 h8.2).mono fun m m' ⟨r, e⟩ => ⟨by rw [r, readZ_low], e⟩) fun _ => rfl
+    · refine fin (g := fun w => w &&& 0xFF) ((ld.seq (seg_aluImm (op := .and) (by decide) hdd (imm := 255) (by decide) (by decide))).mono ?_) fun _ => rfl
+      rintro m m2 ⟨m1, h, r2, mem2⟩
+      exact ⟨by rw [r2, h]; simp only [upd_upd, upd_eq]; rfl, by rw [mem2, h]⟩
 
-theorem seg_hdrBody (len : Bool) {dd src : Nat} (hdd : dd < 16) (hsrc : src < 16) (hne : src ≠ dd) :
-    Seg (hdrBody len dd src)
-      (fun m m2 => m2.reg = upd m.reg dd (hdrVal len (m.reg src) m.mem) ∧ m2.mem = m.mem) := by
-  have sA : Seg (eMovImm dd tWord ++ eAlu Alu.cmp.opc src dd) (fun m m' =>
-      m'.reg = upd m.reg dd tWord ∧ m'.mem = m.mem ∧ m'.zf = (m.reg src == tWord)) := by
-    refine ((seg_movImm hdd tWord).seq (seg_cmp hsrc hdd)).mono ?_
-    rintro m m2 ⟨m1, h1, h2⟩
-    have r1 : m1.reg = upd m.reg dd tWord := by rw [h1]
-    refine ⟨by rw [h2]; exact r1, by rw [h2]; show m1.mem = _; rw [h1], ?_⟩
-    rw [h2]
-    show (Alu.flags .cmp (m1.reg src) (m1.reg dd)).1 = _
-    rw [(cmp_flags _ _).1, r1, upd_eq, upd_ne hne]
-  have sB : Seg (eLoadM dd src (-9) ++ fieldOps len dd) (fun m m' =>
-      m'.reg = upd m.reg dd (hdrFld len (read64 m.mem (m.reg src - 9))) ∧ m'.mem = m.mem) := by
-    refine ((seg_loadM hdd hsrc (off := -9) (by decide) (by decide)).seq (seg_fieldOps len hdd)).mono ?_
-    rintro m m2 ⟨m1, h1, r2, mem2⟩
-    have r1 : m1.reg = upd m.reg dd (read64 m.mem (m.reg src - 9)) := by
-      rw [h1]
-      show upd _ _ (read64 m.mem (m.reg src + wOfInt (-9))) = _
-      rw [show wOfInt (-9) = -9 from by decide, ← UInt64.sub_eq_add_neg]
-    exact ⟨by rw [r2, r1, upd_eq, upd_upd], by rw [mem2, h1]⟩
-  have sF : Seg (eMovImm dd 0) (fun m m' => m'.reg = upd m.reg dd 0 ∧ m'.mem = m.mem) :=
-    (seg_movImm hdd 0).mono fun m m' h => ⟨by rw [h], by rw [h]⟩
-  have pre : Seg (eMovRR dd src ++ eAluImm Alu.and.ext Alu.and.raxOpc dd 15 ++ eAluImm 7 0x3D dd 9)
-      (fun m m1 => m1.reg = upd m.reg dd (m1.reg dd) ∧ m1.mem = m.mem ∧
-        m1.zf = ((m.reg src &&& 15) == 9)) := by
-    refine (((seg_movRR hdd hsrc).seq (seg_aluImm (op := .and) (by decide) hdd (imm := 15) (by decide)
-      (by decide))).seq (seg_cmpImm hdd (imm := 9) (by decide) (by decide))).mono ?_
-    rintro m m3 ⟨m2, ⟨m1, h1, r2, mem2⟩, r3, mem3, f3⟩
-    have r1 : m1.reg = upd m.reg dd (m.reg src) := by rw [h1]
-    have r2' : m2.reg = upd m.reg dd (m.reg src &&& 15) := by rw [r2, r1, upd_eq, upd_upd]; rfl
-    have z := congrArg Prod.fst f3
-    simp only at z
-    refine ⟨by rw [r3, r2', upd_eq], by rw [mem3, mem2, h1], ?_⟩
-    rw [z, (cmp_flags _ _).1, r2', upd_eq]; rfl
-  have hsz : (eMovImm dd tWord ++ eAlu Alu.cmp.opc src dd).length +
-      (eLoadM dd src (-9) ++ fieldOps len dd).length + (eMovImm dd 0).length < 2 ^ 30 := by
-    have := memEnc_length_le dd src (-9)
-    have := eShImm_length_le 5 dd 8
-    have := eShImm_length_le 4 dd 1
-    have := eAluImm_length_le 4 0x25 dd 255
-    simp only [List.length_append, eMovImm_length, eLoadM_length, fieldOps]
-    show _ + 3 + _ + 10 < _
-    cases len <;> simp only [Bool.false_eq_true, ↓reduceIte] <;> omega
-  refine (pre.seq (seg_guard2 false .ne .e sA sB sF hsz rfl rfl rfl)).mono ?_
-  rintro m m2 ⟨m1, ⟨r1, mem1, z1⟩, hg⟩
-  have s1 : m1.reg src = m.reg src := by rw [r1, upd_ne hne]
-  rcases hg with ⟨hc, hrun⟩ | ⟨hc, m0, mA, a0, ⟨rA, memA, zA⟩, hrest⟩
-  · -- tag is not 9
-    have htag : ((m.reg src &&& 15) == 9) = false := by
-      have : (!m1.zf) = true := hc
-      rw [← z1]; simpa using this
-    obtain ⟨a, b⟩ := runF_t hrun
-    exact ⟨by rw [a, r1, upd_upd]; simp [hdrVal, isObj, htag], b.trans mem1⟩
-  · have htag : ((m.reg src &&& 15) == 9) = true := by
-      have : (!m1.zf) = false := hc
-      rw [← z1]; simpa using this
-    have hxA : mA.reg = upd m.reg dd tWord := by rw [rA, a0.reg, r1, upd_upd]
-    have hmA : mA.mem = m.mem := by rw [memA, a0.mem, mem1]
-    have zt : mA.zf = (m.reg src == tWord) := by rw [zA, a0.reg, s1]
-    have sA' : mA.reg src = m.reg src := by rw [hxA, upd_ne hne]
-    rcases hrest with ⟨hc2, hrun⟩ | ⟨hc2, hrun⟩
-    · have ht : (m.reg src == tWord) = true := by rw [← zt]; exact hc2
-      obtain ⟨a, b⟩ := runF_t hrun
-      exact ⟨by rw [a, hxA, upd_upd]; simp [hdrVal, isObj, htag, bne, ht], b.trans hmA⟩
-    · have ht : (m.reg src == tWord) = false := by rw [← zt]; exact hc2
-      obtain ⟨x0, x1, ax, ⟨rx, memx⟩, ae⟩ := hrun
-      refine ⟨?_, by rw [ae.mem, memx, ax.mem, hmA]⟩
-      rw [ae.reg, rx, ax.reg, ax.mem, sA', hmA, hxA, upd_upd]
-      simp [hdrVal, isObj, htag, bne, ht]
+theorem and15 (w : UInt64) : (w &&& 15).toNat = w.toNat % 16 := by
+  rw [UInt64.toNat_and, show (15 : UInt64).toNat = 2 ^ 4 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
 
-/-- What the guarded header read leaves: the field in `dd`, perhaps a pushed word. -/
-def HdrOut (len : Bool) (dd r : Nat) (m m2 : X) : Prop :=
-  StackOk m → (isObj (vget m r) = true → Readable m (vget m r - 9) 8) →
-    m2.reg = upd m.reg dd (hdrVal len (vget m r) m.mem) ∧ StackW m m2
+theorem tag9 (w : UInt64) : ((w + wOfInt (-9)) &&& 15 == 0) = (w &&& 15 == 9) := by
+  have h : ((w + wOfInt (-9)) &&& 15 = 0) ↔ (w &&& 15 = 9) := by
+    rw [← UInt64.toNat_inj, ← UInt64.toNat_inj, and15, and15, UInt64.toNat_add, show (wOfInt (-9)).toNat = 2 ^ 64 - 9 from by decide,
+      show (0 : UInt64).toNat = 0 from rfl, show (9 : UInt64).toNat = 9 from rfl]
+    have := w.toNat_lt; omega
+  rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]; exact h
 
-/-- Through a pushed temporary `t`. -/
-theorem seg_hdrPushed (len : Bool) {dd r t : Nat} (hdd : dd < 16) (hd4 : dd ≠ 4) (ht : t < 16)
-    (ht4 : t ≠ 4) (htd : t ≠ dd) (hr : okReg r) :
-    Seg (ePush t ++ loadV r t ++ hdrBody len dd t ++ ePop t) (HdrOut len dd r) := by
-  refine ((((seg_push ht).seq (seg_loadV ht)).seq (seg_hdrBody len hdd ht htd)).seq (seg_pop ht ht4)).mono ?_
-  rintro m m2 ⟨mC, ⟨mB, ⟨mA, hA, ⟨rB, memB, -⟩⟩, rC, memC⟩, hD⟩ hst hrd
-  have rA : mA.reg = upd m.reg 4 (m.reg 4 - 8) := by rw [hA]
-  have memA : mA.mem = write64 m.mem (m.reg 4 - 8) (m.reg t) := by rw [hA]
-  have rD : m2.reg = upd (upd mC.reg 4 (mC.reg 4 + 8)) t (read64 mC.mem (mC.reg 4)) := by rw [hD]
-  have memD : m2.mem = mC.mem := by rw [hD]
-  have viA : vget mA r = vget m r := by
-    cases hpi : phys r with
-    | some q => rw [vget_phys hpi, vget_phys hpi, rA, upd_ne (phys_ne hpi).1]
-    | none =>
-      rw [vget_spill hpi, vget_spill hpi]; unfold vslot
-      rw [memA, rA, upd_ne (by decide)]
-      exact read64_write64_dj _ _ (hst r (phys_none hr hpi)).1
-  have bt : mB.reg t = vget m r := by rw [rB, upd_eq, viA]
-  have memB' : mB.mem = write64 m.mem (m.reg 4 - 8) (m.reg t) := by rw [memB, memA]
-  have hval : hdrVal len (mB.reg t) mB.mem = hdrVal len (vget m r) m.mem := by
-    rw [bt, memB']
-    by_cases ho : isObj (vget m r) = true
-    · simp only [hdrVal, ho, ↓reduceIte]
-      rw [(hrd ho).read fun x hx => write64_other _ _ _ x (push_room _ _ hx.2)]
-    · simp only [hdrVal, ho, Bool.false_eq_true, ↓reduceIte]
-  have c4 : mC.reg 4 = m.reg 4 - 8 := by
-    rw [rC, upd_ne (Ne.symm hd4), rB, upd_ne (Ne.symm ht4), rA, upd_eq]
-  have cmem : mC.mem = write64 m.mem (m.reg 4 - 8) (m.reg t) := by rw [memC, memB']
-  refine ⟨?_, .inr (.inl ⟨m.reg t, by rw [memD, cmem]⟩)⟩
-  funext q
-  rw [rD]
-  by_cases hq : q = t
-  · subst hq; rw [upd_eq, upd_ne htd, c4, cmem, read64_write64]
-  · rw [upd_ne hq]
-    by_cases h4 : q = 4
-    · subst h4; rw [upd_eq, c4, UInt64.sub_add_cancel, upd_ne (Ne.symm hd4)]
-    · rw [upd_ne h4, rC]
-      by_cases hqd : q = dd
-      · subst hqd; rw [upd_eq, upd_eq, hval]
-      · rw [upd_ne hqd, upd_ne hqd, rB, upd_ne hq, rA, upd_ne h4]
+theorem isT (w nil : UInt64) : (w - 0x1008 == nil) = (w == nil + 0x1008) := by
+  rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
+  constructor
+  · intro h; rw [← h, UInt64.sub_add_cancel]
+  · intro h; rw [h, UInt64.add_sub_cancel]
 
-theorem hdr_impl (len : Bool) {o : Op} {d r : Nat} (hd : okReg d) (hr : okReg r)
-    (he : emit o = hdrT len d r)
-    (hs : ∀ s, step s o = .next (s.set d (hdrVal len (s.reg r) s.mem)).clobber)
-    (hrd : ∀ s, reads s o = if isObj (s.reg r) then [(s.reg r - 9, 8)] else []) :
-    ImplM (clob d) o := by
+theorem isT' (w nil : UInt64) : (w - 0x1008 - nil == 0) = (w == nil + 0x1008) := by
+  rw [← isT, Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]
+  constructor
+  · intro h; have := congrArg (· + nil) h; simpa using this
+  · intro h; rw [h, UInt64.sub_self]
+
+theorem seg_leaT {dd src : Nat} (hdd : dd < 16) (hsrc : src < 16) :
+    Seg (eLea dd src (-0x1008)) (fun m m' => m'.reg = upd m.reg dd (m.reg src - 0x1008) ∧ m'.mem = m.mem) := by
+  refine (Seg.one (i := .lea dd src (wOfInt (-0x1008))) (R := fun m m' => m'.reg = upd m.reg dd (m.reg src + wOfInt (-0x1008)) ∧ m'.mem = m.mem) (fun h r => ?_)
+    (fun _ => ⟨_, .lea⟩) (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; exact ⟨rfl, rfl⟩)).mono fun m m' ⟨r, e⟩ => ⟨?_, e⟩
+  · rw [decode_lea32 h r hdd hsrc (by decide) (by decide) (by decide) (by decide)]
+    simp only [eLea, List.length_append, List.length_cons, List.length_nil, Nat.add_comm]
+  · rw [r, UInt64.sub_eq_add_neg]; rfl
+
+/-- `dd` := the word less `0x1008`, and ZF says that it is T. -/
+theorem seg_hdrTchk {dd src : Nat} (hdd : dd < 16) (hsrc : src < 16) (h15 : dd ≠ 15) {off : Int} (h1 : -2^31 ≤ off) (h2 : off < 2^31) :
+    Seg (hdrTchk dd src off) (fun m m' => ∀ w, (if src = dd then m.reg dd - wOfInt off = w - 0x1008 else m.reg src = w) →
+      m'.reg = upd m.reg dd (w - 0x1008) ∧ m'.mem = m.mem ∧ m'.zf = (w == m.reg 15 + 0x1008)) := by
+  have s1 : Seg (if src = dd then eAluImm 5 0x2D dd off else eLea dd src (-0x1008)) (fun m m' =>
+      ∀ w, (if src = dd then m.reg dd - wOfInt off = w - 0x1008 else m.reg src = w) → m'.reg = upd m.reg dd (w - 0x1008) ∧ m'.mem = m.mem) := by
+    split
+    · exact (seg_aluImm (op := .sub) (by decide) hdd h1 h2).mono fun m m' ⟨r, e⟩ w h => ⟨by rw [r, ← h]; rfl, e⟩
+    · exact (seg_leaT hdd hsrc).mono fun m m' ⟨r, e⟩ w h => ⟨by rw [r, h], e⟩
+  refine (s1.seq (seg_cmp hdd (by decide : R16 15))).mono ?_
+  rintro m m2 ⟨m1, h1, h2⟩ w h
+  obtain ⟨r1, e1⟩ := h1 w h
+  refine ⟨by rw [h2]; exact r1, by rw [h2]; exact e1, ?_⟩
+  rw [h2]
+  show (Alu.flags .cmp (m1.reg dd) (m1.reg 15)).1 = _
+  rw [(cmp_flags _ _).1, r1, upd_eq, upd_ne (Ne.symm h15), isT]
+
+theorem hdrPart_length_le (len : Bool) (dd b : Nat) (off : Int) : (hdrPart len dd b off).length ≤ 20 := by
+  have := memEnc_length_le dd b off
+  have := eShImm_length_le 5 dd 8
+  have := eShImm_length_le 4 dd 1
+  have := eAluImm_length_le 4 0x25 dd 255
+  unfold hdrPart
+  split
+  · simp only [List.length_append, eLoadM_length]; omega
+  · split
+    · simp only [List.length_append, List.length_cons, List.length_nil]; omega
+    · simp only [List.length_append, eLoadM_length]; omega
+
+theorem sub9 (w : UInt64) : w - 0x1008 + wOfInt 0xFFF = w - 9 := by
+  rw [show wOfInt 0xFFF = 0x1008 - 9 from by decide, UInt64.sub_eq_add_neg 0x1008 9, ← UInt64.add_assoc, UInt64.sub_add_cancel, ← UInt64.sub_eq_add_neg]
+
+theorem sub9' (w : UInt64) : w + wOfInt (-9) - wOfInt 0xFFF = w - 0x1008 := by
+  rw [UInt64.sub_eq_add_neg, UInt64.add_assoc, UInt64.sub_eq_add_neg]; rfl
+
+/-- The whole read: the word in `src`, about which `k` is known. -/
+theorem seg_hdrBody (k : Known) (len : Bool) {dd src : Nat} (hdd : dd < 16) (hsrc : src < 16) (h15 : dd ≠ 15) (h4 : src % 8 ≠ 4) :
+    Seg (hdrBody k len dd src) (fun m m2 => k.holds (m.reg src) (m.reg 15) →
+      m2.reg = upd m.reg dd (hdrVal len (m.reg src) (m.reg 15) m.mem) ∧ m2.mem = m.mem) := by
+  have pN := seg_hdrPart len hdd hsrc (off := -9) (by decide) (by decide) fun _ => h4
+  have pS : Seg (hdrPart len dd src (if src = dd then 0xFFF else -9)) (fun m m' =>
+      m'.reg = upd m.reg dd (hdrFld len (read64 m.mem (m.reg src + wOfInt (if src = dd then 0xFFF else -9)))) ∧ m'.mem = m.mem) := by
+    split
+    · exact seg_hdrPart len hdd hsrc (by decide) (by decide) fun h => absurd h (by decide)
+    · exact pN
+  have m9 : ∀ w : UInt64, w + wOfInt (-9) = w - 9 := fun w => by rw [UInt64.sub_eq_add_neg]; rfl
+  have sF : Seg (eLi dd 0) (fun m m' => m'.reg = upd m.reg dd 0 ∧ m'.mem = m.mem) :=
+    (seg_li hdd 0).mono fun m m' h => ⟨by rw [h], by rw [h]⟩
+  have l1 := hdrPart_length_le len dd src (if src = dd then 0xFFF else -9)
+  have l2 := eLi_length_le dd 0
+  have l3 := hdrPart_length_le len dd src (-9)
+  -- the arm that reads, from a state after the T check
+  have rdB : ∀ {m x m' : X}, x.reg = upd m.reg dd (m.reg src - 0x1008) → x.mem = m.mem →
+      RunB (fun m m' => m'.reg = upd m.reg dd (hdrFld len (read64 m.mem (m.reg src + wOfInt (if src = dd then 0xFFF else -9)))) ∧ m'.mem = m.mem) x m' →
+      m'.reg = upd m.reg dd (hdrFld len (read64 m.mem (m.reg src - 9))) ∧ m'.mem = m.mem := by
+    rintro m x m' hx hxm ⟨x0, x1, a0, ⟨r1, e1⟩, a1⟩
+    refine ⟨?_, by rw [a1.mem, e1, a0.mem, hxm]⟩
+    rw [a1.reg, r1, a0.reg, a0.mem, hxm, hx, upd_upd]
+    split
+    · rename_i h; rw [h, upd_eq, sub9]
+    · rename_i h; rw [upd_ne h, m9]
+  cases k with
+  | object =>
+    refine pN.mono fun m m' ⟨r, e⟩ h => ⟨?_, e⟩
+    rw [r, m9]; unfold hdrVal; rw [if_pos (show isObj _ _ = true from h)]
+  | tagged =>
+    show Seg (if src = dd then _ else _) _
+    split
+    · rename_i hsd
+      refine ((seg_hdrTchk hdd hsrc h15 (off := 0x1008) (by decide) (by decide)).seq (seg_guard1 .e pS sF (by omega) rfl rfl)).mono ?_
+      rintro m m2 ⟨m1, ht, hg⟩ hk
+      obtain ⟨r1, e1, z1⟩ := ht (m.reg src) (by rw [if_pos hsd, hsd]; rfl)
+      have hk : (m.reg src &&& 15 == 9) = true := hk
+      rcases hg with ⟨hc, hr⟩ | ⟨hc, hr⟩
+      · obtain ⟨a, b⟩ := runF_t hr
+        have hc : (m.reg src == m.reg 15 + 0x1008) = true := by rw [← z1]; exact hc
+        exact ⟨by rw [a, r1, upd_upd]; simp [hdrVal, isObj, hk, bne, hc], b.trans e1⟩
+      · have hc : (m.reg src == m.reg 15 + 0x1008) = false := by rw [← z1]; exact hc
+        obtain ⟨a, b⟩ := rdB r1 e1 hr
+        exact ⟨by rw [a]; simp [hdrVal, isObj, hk, bne, hc], b⟩
+    · rename_i hsd
+      have lt : Seg (eLea dd src (-0x1008)) (fun m m' => m'.reg = upd m.reg dd (m.reg src - 0x1008) ∧ m'.mem = m.mem) := seg_leaT hdd hsrc
+      refine ((lt.seq (seg_alu (op := .sub) (by decide) hdd (by decide : R16 15))).seq (seg_when .e pN (by omega) rfl)).cast ?_ |>.mono ?_
+      · simp only [List.append_assoc]; rfl
+      · rintro m m3 ⟨m2, ⟨m1, ⟨r1, e1⟩, h2⟩, hg⟩ hk
+        have hk : (m.reg src &&& 15 == 9) = true := hk
+        have r2 : m2.reg = upd m.reg dd (m.reg src - 0x1008 - m.reg 15) := by
+          rw [h2]; show upd _ _ (m1.reg dd - m1.reg 15) = _
+          rw [r1, upd_eq, upd_ne (Ne.symm h15), upd_upd]
+        have e2 : m2.mem = m.mem := by rw [h2]; exact e1
+        have z2 : m2.zf = (m.reg src == m.reg 15 + 0x1008) := by
+          rw [h2, ← isT']; show (m1.reg dd - m1.reg 15 == 0) = _
+          rw [r1, upd_eq, upd_ne (Ne.symm h15)]
+        rcases hg with ⟨hc, a0⟩ | ⟨hc, x0, a0, r3, e3⟩
+        · have hc : (m.reg src == m.reg 15 + 0x1008) = true := by rw [← z2]; exact hc
+          have z : m.reg src - 0x1008 - m.reg 15 = 0 := by rw [← isT'] at hc; exact eq_of_beq hc
+          have v : hdrVal len (m.reg src) (m.reg 15) m.mem = 0 := by unfold hdrVal isObj bne; rw [hc, Bool.not_true, Bool.and_false]; rfl
+          exact ⟨by rw [a0.reg, r2, z, v], by rw [a0.mem, e2]⟩
+        · have hc : (m.reg src == m.reg 15 + 0x1008) = false := by rw [← z2]; exact hc
+          exact ⟨by rw [r3, a0.reg, a0.mem, r2, e2, upd_upd, upd_ne hsd, m9]; simp [hdrVal, isObj, hk, bne, hc], by rw [e3, a0.mem, e2]⟩
+  | none =>
+    have ln : Seg (eLea dd src (-9)) (fun m m' => m'.reg = upd m.reg dd (m.reg src + wOfInt (-9)) ∧ m'.mem = m.mem) :=
+      Seg.one (fun h r => by
+        rw [show (eLea dd src (-9)).length = 2 + (memEnc dd src (-9)).length by
+          simp only [eLea, List.length_append, List.length_cons, List.length_nil, Nat.add_comm]]
+        exact decode_lea h r hdd hsrc (by decide) (by decide) (by decide))
+        (fun _ => ⟨_, .lea⟩) (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; exact ⟨rfl, rfl⟩)
+    have sT := seg_hdrTchk hdd hsrc h15 (off := 0xFFF) (by decide) (by decide)
+    have l4 : (hdrTchk dd src 0xFFF).length ≤ 20 := by
+      have := eAluImm_length_le 5 0x2D dd 0xFFF
+      have := memEnc_length_le dd src (-0x1008)
+      have : (eAlu 0x39 dd 15).length = 3 := rfl
+      unfold hdrTchk eLea
+      split <;> simp only [List.length_append, List.length_cons, List.length_nil] <;> omega
+    refine ((ln.seq (seg_testImm hdd (imm := 15) (by decide) (by decide))).seq (seg_guard2 false .ne .e sT pS sF (by omega) rfl rfl rfl)).cast ?_ |>.mono ?_
+    · unfold hdrBody hdrRest; simp only [List.append_assoc, Bool.false_eq_true, ↓reduceIte]; rfl
+    · rintro m m3 ⟨m2, ⟨m1, ⟨r1, e1⟩, r2, e2, z2, -⟩, hg⟩ -
+      have r2' : m2.reg = upd m.reg dd (m.reg src + wOfInt (-9)) := r2.trans r1
+      have e2' : m2.mem = m.mem := e2.trans e1
+      have z2' : m2.zf = (m.reg src &&& 15 == 9) := by
+        rw [z2, r1, upd_eq, show wOfInt 15 = 15 from rfl, tag9]
+      rcases hg with ⟨hc, hrun⟩ | ⟨hc, m0, mA, a0, ht, hrest⟩
+      · have htag : (m.reg src &&& 15 == 9) = false := by
+          have : (!m2.zf) = true := hc
+          rw [← z2']; simpa using this
+        obtain ⟨a, b⟩ := runF_t hrun
+        exact ⟨by rw [a, r2', upd_upd]; simp [hdrVal, isObj, htag], b.trans e2'⟩
+      · have htag : (m.reg src &&& 15 == 9) = true := by
+          have : (!m2.zf) = false := hc
+          rw [← z2']; simpa using this
+        obtain ⟨rA, memA, zA⟩ := ht (m.reg src) (by
+          rw [a0.reg, r2']; split
+          · rename_i h; rw [h, upd_eq, sub9']
+          · rename_i h; rw [upd_ne h])
+        have hxA : mA.reg = upd m.reg dd (m.reg src - 0x1008) := by rw [rA, a0.reg, r2', upd_upd]
+        have hmA : mA.mem = m.mem := by rw [memA, a0.mem, e2']
+        have zt : mA.zf = (m.reg src == m.reg 15 + 0x1008) := by rw [zA, a0.reg, r2', upd_ne (Ne.symm h15)]
+        rcases hrest with ⟨hc2, hrun⟩ | ⟨hc2, hrun⟩
+        · have hT : (m.reg src == m.reg 15 + 0x1008) = true := by rw [← zt]; exact hc2
+          obtain ⟨a, b⟩ := runF_t hrun
+          exact ⟨by rw [a, hxA, upd_upd]; simp [hdrVal, isObj, htag, bne, hT], b.trans hmA⟩
+        · have hT : (m.reg src == m.reg 15 + 0x1008) = false := by rw [← zt]; exact hc2
+          obtain ⟨a, b⟩ := rdB hxA hmA hrun
+          exact ⟨by rw [a]; simp [hdrVal, isObj, htag, bne, hT], b⟩
+
+/-- `code` does what `o` does where `Q` holds. -/
+def ImplC (Q : S → Prop) (k : Nat → Bool) (o : Op) (code : List UInt8) : Prop :=
+  Seg code (fun m m' => ∀ s s', Q s → step s o = .next s' → Rep s m → MemRep s m → StackOk m →
+    (∀ p ∈ reads s o, Readable m p.1 p.2) →
+    VRep k s' m' ∧ FlagsOk s' m' ∧ Frame m m' ∧ MemRep s' m')
+
+/-- The two header reads as one op. -/
+def hdrOp (len : Bool) (d r : Nat) : Op := if len then .arrayLen d r else .objSubtag d r
+
+theorem hdrOp_step (len : Bool) (d r : Nat) (s : S) :
+    step s (hdrOp len d r) = .next (s.set d (hdrVal len (s.reg r) (s.reg 19) s.mem)).clobber := by cases len <;> rfl
+
+theorem hdrOp_reads (len : Bool) (d r : Nat) (s : S) :
+    reads s (hdrOp len d r) = if isObj (s.reg r) (s.reg 19) then [(s.reg r - 9, 8)] else [] := by cases len <;> rfl
+
+theorem phys_12 {v p : Nat} (h : phys v = some p) (h17 : v ≠ 17) : p % 8 ≠ 4 := by
+  unfold phys at h; split at h <;> cases h <;> first | decide | exact absurd rfl h17
+
+theorem hdr_impl (k : Known) (len : Bool) {d r : Nat} (hd : okReg d) (hr : okReg r) (h19 : d ≠ 19) (h17 : d ≠ 17) (r17 : r ≠ 17) :
+    ImplC (fun s => k.holds (s.reg r) (s.reg 19)) (clob d) (hdrOp len d r) (hdrT k len d r) := by
   have hdl := dest_lt d
   have hdn := dest_ne d
-  have ht : tmpFor (dest d) < 16 := by unfold tmpFor; split <;> decide
-  have ht4 : tmpFor (dest d) ≠ 4 := by unfold tmpFor; split <;> decide
-  have htd : tmpFor (dest d) ≠ dest d := by unfold tmpFor; split <;> omega
+  have h15 := dest_ne15 h19
+  have hd4 : dest d % 8 ≠ 4 := by
+    unfold dest
+    cases hp : phys d with
+    | none => decide
+    | some p => exact phys_12 hp h17
   have hbody : Seg (match phys r with
-      | some ps =>
-        if ps ≠ dest d then hdrBody len (dest d) ps
-        else ePush (tmpFor (dest d)) ++ eMovRR (tmpFor (dest d)) ps ++ hdrBody len (dest d) (tmpFor (dest d)) ++
-          ePop (tmpFor (dest d))
-      | none => ePush (tmpFor (dest d)) ++ loadV r (tmpFor (dest d)) ++ hdrBody len (dest d) (tmpFor (dest d)) ++
-          ePop (tmpFor (dest d))) (HdrOut len (dest d) r) := by
+      | some ps => hdrBody k len (dest d) ps
+      | none => loadV r (dest d) ++ hdrBody k len (dest d) (dest d)) (fun m m2 => k.holds (vget m r) (m.reg 15) →
+        m2.reg = upd m.reg (dest d) (hdrVal len (vget m r) (m.reg 15) m.mem) ∧ m2.mem = m.mem) := by
     split
     · rename_i ps hps
-      split
-      · rename_i hne
-        refine (seg_hdrBody len hdl (phys_lt hps) hne).mono fun m m2 ⟨r2, mem2⟩ _ _ => ?_
-        rw [vget_phys hps]; exact ⟨r2, .inl mem2⟩
-      · rename_i heq
-        have hpd : ps = dest d := Classical.byContradiction heq
-        have e : eMovRR (tmpFor (dest d)) ps = loadV r (tmpFor (dest d)) := by
-          simp only [loadV, hps]; rw [if_neg (by rw [hpd]; exact Ne.symm htd)]
-        rw [e]; exact seg_hdrPushed len hdl hdn.1 ht ht4 htd hr
-    · exact seg_hdrPushed len hdl hdn.1 ht ht4 htd hr
-  unfold ImplM; rw [he]
+      refine (seg_hdrBody k len hdl (phys_lt hps) h15 (phys_12 hps r17)).mono fun m m2 h => ?_
+      rw [vget_phys hps]; exact h
+    · refine ((seg_loadV hdl).seq (seg_hdrBody k len hdl hdl h15 hd4)).mono ?_
+      rintro m m2 ⟨m1, ⟨r1, e1, -⟩, h⟩ hk
+      have e15 : m1.reg 15 = m.reg 15 := by rw [r1, upd_ne (Ne.symm h15)]
+      have ed : m1.reg (dest d) = vget m r := by rw [r1, upd_eq]
+      rw [e15, ed] at h
+      obtain ⟨a, b⟩ := h hk
+      exact ⟨by rw [a, r1, upd_upd, e1], b.trans e1⟩
+  unfold ImplC
   show Seg (_ ++ storeScratch d) _
   refine (hbody.seq (seg_finish hd)).mono ?_
-  rintro m m3 ⟨m2, hb, h3⟩ s s' hst hrep hmem hso hread
-  rw [hs, Res.next.injEq] at hst; subst hst
+  rintro m m3 ⟨m2, hb, h3⟩ s s' hk hst hrep hmem hso hread
+  rw [hdrOp_step, Res.next.injEq] at hst; subst hst
   have vr : vget m r = s.reg r := hrep.1 r hr rfl
-  have hb' := hb hso
-  rw [vr] at hb'
-  have hR : isObj (s.reg r) = true → Readable m (s.reg r - 9) 8 := fun ho =>
-    hread (s.reg r - 9, 8) (by rw [hrd, if_pos ho]; exact List.mem_singleton.mpr rfl)
-  obtain ⟨r2, w2⟩ := hb' hR
-  have hval : hdrVal len (s.reg r) m.mem = hdrVal len (s.reg r) s.mem := by
-    by_cases ho : isObj (s.reg r) = true
-    · simp only [hdrVal, ho, ↓reduceIte]; rw [hmem.read (hR ho)]
+  have v19 : m.reg 15 = s.reg 19 := by
+    rw [← vget_phys (show phys 19 = some 15 from rfl)]; exact hrep.1 19 (by decide) rfl
+  rw [vr, v19] at hb
+  obtain ⟨r2, w2⟩ := hb hk
+  have hval : hdrVal len (s.reg r) (s.reg 19) m.mem = hdrVal len (s.reg r) (s.reg 19) s.mem := by
+    by_cases ho : isObj (s.reg r) (s.reg 19) = true
+    · simp only [hdrVal, ho, ↓reduceIte]
+      rw [hmem.read (hread (s.reg r - 9, 8) (by rw [hdrOp_reads, if_pos ho]; exact List.mem_singleton.mpr rfl))]
     · simp only [hdrVal, ho, Bool.false_eq_true, ↓reduceIte]
-  obtain ⟨hv, -, hf⟩ := h3 m s _ hrep hso (by rw [r2, hval]) w2
+  obtain ⟨hv, -, hf⟩ := h3 m s _ hrep hso (by rw [r2, hval]) (.inl w2)
   exact ⟨hv, ⟨fun c hc => by simp [S.clobber] at hc, fun v hv' => by simp [S.clobber] at hv'⟩, hf,
     hmem.frame hf rfl⟩
 
-theorem objSubtag_impl {d r : Nat} (hd : okReg d) (hr : okReg r) : ImplM (clob d) (.objSubtag d r) :=
-  hdr_impl false hd hr rfl (fun _ => rfl) (fun _ => rfl)
+theorem objSubtag_impl {d r : Nat} (hd : okReg d) (hr : okReg r) (h19 : d ≠ 19) (h17 : d ≠ 17) (r17 : r ≠ 17) : ImplM (clob d) (.objSubtag d r) :=
+  (hdr_impl .none false hd hr h19 h17 r17).mono fun _ _ h s s' => h s s' trivial
 
-theorem arrayLen_impl {d r : Nat} (hd : okReg d) (hr : okReg r) : ImplM (clob d) (.arrayLen d r) :=
-  hdr_impl true hd hr rfl (fun _ => rfl) (fun _ => rfl)
+theorem arrayLen_impl {d r : Nat} (hd : okReg d) (hr : okReg r) (h19 : d ≠ 19) (h17 : d ≠ 17) (r17 : r ≠ 17) : ImplM (clob d) (.arrayLen d r) :=
+  (hdr_impl .none true hd hr h19 h17 r17).mono fun _ _ h s s' => h s s' trivial
 
 end Mvmproof

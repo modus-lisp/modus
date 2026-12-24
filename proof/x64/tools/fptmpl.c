@@ -7,6 +7,7 @@
    And save-ctx, both ways through it, and restore-ctx to a place of ours (templates-ctx.txt).
    And AES in counter mode and GHASH (templates-crypt.txt; Crypt.lean, stepCr).
    And the kernels round cpuid (templates-ask.txt; Ask.lean), the same question put to the CPU beside them.
+   And the header reads that leave questions out (templates-hdr.txt; Opt.lean).
    Operand lists where one vreg is both a pointer and a number are skipped, and counted.
    gcc -O1 -no-pie -w -o fptmpl fptmpl.c && ./fptmpl ../gen/templates-fp.txt [TRIALS] [SEED]   exit 0 = all right */
 #define _GNU_SOURCE
@@ -220,6 +221,12 @@ static int idop(const char*nm,u64*a){ if(strcmp(nm,"f-cpuid")) return -1;
  __asm__("cpuid":"=a"(r[0]),"=b"(r[1]),"=c"(r[2]),"=d"(r[3]):"a"(l),"c"(0)); u64 x=2*(u64)r[w>=1&&w<=3?w:0];
  memcpy(fr0,fr,sizeof fr); u64 re[16]; memcpy(re,in,sizeof re); int p=phys(d); if(p>=0) re[p]=x; else fr0[48-4-(d-8)]=x;
  tramp(); int b=0; for(int k=0;k<16;k++) if(k!=4&&(k||p==0)&&out[k]!=re[k]) b=1; if(memcmp(xin,xout,sizeof xin)) b=2; if(memcmp(fr,fr0,sizeof fr)) b=3; if(sp0!=sp1) b=4; return b; }
+/* the header reads that leave questions out: kind 1, the tag is 9 (the word may be T); kind 2, an object */
+static int hdrop(const char*nm,u64*a){ if(strcmp(nm,"f-hdr")) return -1; int k=a[0],len=a[1],d=a[2],v=a[3]; if(d==19||d==17||v==17) return -2;
+ for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=rnd(); for(int i=0;i<8;i++) bx[0][i]=rnd(); in[5]=(u64)(fr+48);
+ in[15]=0xDEAD0001; u64 w=(u64)bx[0]+9; int t=k==1&&v!=19&&rnd()%3==0; if(t) w=in[15]+0x1008; setv(v,w); memcpy(bx0,bx,sizeof bx); memcpy(fr0,fr,sizeof fr);
+ u64 h=bx[0][0], x=t?0:len?h>>8<<1:(h&0xff)<<1, re[16]; memcpy(re,in,sizeof re); int p=phys(d); if(p>=0) re[p]=x; else fr0[48-4-(d-8)]=x;
+ tramp(); int b=0; for(int i=0;i<16;i++) if(i!=4&&(i||p>=0)&&out[i]!=re[i]) b=1; if(memcmp(xin,xout,sizeof xin)) b=2; if(memcmp(fr,fr0,sizeof fr)||memcmp(bx,bx0,sizeof bx)) b=3; if(sp0!=sp1) b=4; return b; }
 int main(int ac,char**av){ cpu_set_t one; CPU_ZERO(&one); CPU_SET(sched_getcpu(),&one); sched_setaffinity(0,sizeof one,&one); /* leaf 1 names the CPU */
  FILE*f=fopen(av[1],"r"); int trials=ac>2?atoi(av[2]):8; if(ac>3) s^=(u64)atoi(av[3])*0x9E3779B97F4A7C15ULL;
  page=mmap(0,4096,7,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); codep=page;
@@ -230,7 +237,7 @@ int main(int ac,char**av){ cpu_set_t one; CPU_ZERO(&one); CPU_SET(sched_getcpu()
   sscanf(line,"%31s %lu %lu %lu %lu %lu %lu",nm,a,a+1,a+2,a+3,a+4,a+5); int len=0,k; unsigned v; for(char*p=c+2;sscanf(p," %2x%n",&v,&k)==1;p+=k) page[len++]=v; page[len]=0xC3; if(!strcmp(nm,"f-cardrange")) continue;
   { static const char*no[]={"f-clone","f-signals","f-hlt","f-cli","f-sti","f-badtrap","f-collect"}; int k=0; while(k<7&&strcmp(nm,no[k])) k++; if(k<7) continue; } n++; /* systraps.c */
   for(int t=0;t<trials;t++){
-   { int b=idop(nm,a); if(b==-1) b=ctxop(nm,a); if(b==-1) b=trapop(nm,a); if(b==-1) b=blk(nm,a,len); if(b==-1) b=crypt_(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } if(b<0) b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b<0){ b=lane(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } } if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu %lu %lu %lu\n",b,nm,a[0],a[1],a[2],a[3],a[4],a[5]); continue; } } runs++;
+   { int b=idop(nm,a); if(b==-1) b=hdrop(nm,a); if(b==-1) b=ctxop(nm,a); if(b==-1) b=trapop(nm,a); if(b==-1) b=blk(nm,a,len); if(b==-1) b=crypt_(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } if(b<0) b=memop(nm,a); if(b<0) b=boxed(nm,a); if(b==-2) break; if(b<0){ b=lane(nm,a); if(b==-3) continue; if(b==-2){ skip++; break; } } if(b>=0){ runs++; if(b&&bad++<20) printf("BAD %d %s %lu %lu %lu %lu %lu %lu\n",b,nm,a[0],a[1],a[2],a[3],a[4],a[5]); continue; } } runs++;
    for(int i=0;i<16;i++) in[i]=rnd(); for(int i=0;i<64;i++) fr[i]=rnd(); for(int i=0;i<32;i++) xin[i]=dbl();
    for(int i=0;i<8;i++) box[i]=rnd(); in[5]=(u64)(fr+48);
    int un=!strcmp(nm,"f-fpdunbox"), it=!strcmp(nm,"f-fpditof"), cm=!strncmp(nm,"f-fpdl",6)&&strcmp(nm,"f-fpdli");

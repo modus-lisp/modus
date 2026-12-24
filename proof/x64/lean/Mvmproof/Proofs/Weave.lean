@@ -1,3 +1,4 @@
+import Mvmproof.Proofs.Opt
 import Mvmproof.Proofs.Path
 
 /-!
@@ -119,6 +120,11 @@ structure Weave (Y : Lay ι) (P : Prog) (gc : Bool) (ent obj : Nat → Nat) (D :
   /-- and the stack entered goes on -/
   stays : ∀ κ st, (∀ j k, Y.Good j (κ j k)) → st i0 = m0.stt → ∀ {hh i l},
     Chain Y ent obj D (fun j => R j (κ j) (st j)) κ st i0 hh i → hh i = some l → R i (κ i) (st i) ≠ .off l
+
+/-- The stacks' runs are of the bytecode's program: the code is what the translator makes of it. -/
+theorem Weave.opt {Y : Lay ι} {P : Prog} {gc : Bool} {ent obj : Nat → Nat} {D : ι → Strand} {R : ι → (Nat → Ans) → Stt → Ends}
+    {i0 : ι} {m0 : X} (h : Weave Y P gc ent obj D R i0 m0) : Weave Y (optP P) gc ent obj D R i0 m0 :=
+  { h with runs := fun κ st h1 h2 _ _ hc h3 h4 => (h.runs κ st h1 h2 hc h3 h4).opt }
 
 /-! ## Lists -/
 

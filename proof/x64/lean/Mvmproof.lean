@@ -69,3 +69,6 @@ import Mvmproof.Proofs.Path
 import Mvmproof.Proofs.Weave
 import Mvmproof.Proofs.Pair
 import Mvmproof.Check
+import Mvmproof.Opt
+import Mvmproof.Proofs.Opt
+import Mvmproof.Proofs.OptImg

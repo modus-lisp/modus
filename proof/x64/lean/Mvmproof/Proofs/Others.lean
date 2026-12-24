@@ -38,6 +38,7 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   have hA : ∀ {a}, E.aside a → ({ E with T := T' } : Env).aside a := fun h x hx => ⟨(h x hx).1, fun y hy hh => (h x hx).2 y hy (hH hh)⟩
   induction h with
   | op a1 a2 a3 a4 a5 a6 _ ih => exact .op a1 a2 a3 a4 (hC a5) a6 ih
+  | var a1 a2 a3 a4 a5 a6 _ ih => exact .var a1 a2 a3 a4 (hC a5) a6 ih
   | brNext a1 a2 a3 a4 a5 a6 a7 _ ih => exact .brNext a1 a2 a3 a4 a5 a6 a7 ih
   | brJump a1 a2 a3 a4 a5 a6 a7 _ ih => exact .brJump a1 a2 a3 a4 a5 a6 a7 ih
   | fr a1 a2 a3 a4 a5 a6 _ ih => exact .fr a1 a2 a3 a4 a5 a6 ih
@@ -231,6 +232,8 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | op a1 a2 a3 a4 a5 a6 _ ih =>
     exact ih (hs.to fun x hx => (show (outS _ _).mem _ = _ by unfold outS; split <;> rfl).trans
       (step_writes a6 fun p hp => outside fun i hi e => hx (e ▸ a5.wr p hp i hi)))
+  | var a1 a2 a3 a4 a5 a6 _ ih =>
+    exact ih (hs.to fun x hx => step_writes a6 fun p hp => outside fun i hi e => hx (e ▸ a5.wr p hp i hi))
   | brNext a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x _ => by rw [br_mem a4 a7])
   | brJump a1 a2 a3 a4 a5 a6 a7 _ ih => exact ih (hs.to fun x _ => by rw [br_memJ a4 a7])
   | fr a1 a2 a3 a4 a5 a6 _ ih => exact ih (by rw [stepF_mem a6, stepF_w a6]; exact hs)

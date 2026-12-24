@@ -119,20 +119,22 @@ def stopT (g : List UInt8) : Stop → List UInt8
 
 /-- The child's window, 0 for none: the spawner leaves it here. -/
 def cloneTls : UInt64 := 0x10005020
-/-- `CLONE_VM | FS | FILES | SIGHAND | THREAD | SYSVSEM | SETTLS | PARENT_SETTID | CHILD_CLEARTID`. -/
-def cloneFlags : UInt64 := 0x3D0F00
+/-- `CLONE_VM | FS | FILES | SIGHAND | THREAD | SYSVSEM | PARENT_SETTID | CHILD_CLEARTID`. -/
+def cloneFlags : UInt64 := 0x350F00
+/-- And `CLONE_SETTLS` with a window; with none the child keeps its parent's. -/
+def cloneFl (tls : UInt64) : UInt64 := if tls = 0 then cloneFlags else cloneFlags ||| 0x80000
 
 /-- What `clone` is asked: the flags, the child's stack (V1), the word its number is written to and cleared at
 (V2), its window.  The child starts at V0's address: that is in RBX, not the kernel's business. -/
 def cloneArgs (r : Nat → UInt64) (tls : UInt64) : List Arg :=
-  [.val cloneFlags, .val (sarW (r 1) 1), .val (sarW (r 2) 1), .val (sarW (r 2) 1), .val tls]
+  [.val (cloneFl tls), .val (sarW (r 1) 1), .val (sarW (r 2) 1), .val (sarW (r 2) 1), .val tls]
 
 /-- The vregs unknown after it: `syscall` writes over RCX and R11 and nothing saves them. -/
 def kClone (K : Nat → Bool) : Nat → Bool := fun v => (K v || v == 5 || v == 8) && v != 0 && v != 16
 
 /-- `push` RSI, RDI, R8, R9, RDX, R10, RBX, RBP; `rbx := V0 >> 1`, `rsi := V1 >> 1`, `rdx := V2 >> 1`, `r10 := rdx`; the flags -/
 def clonePre : List UInt8 := [0x56, 0x57, 0x41, 0x50, 0x41, 0x51, 0x52, 0x41, 0x52, 0x53, 0x55, 0x48, 0x89, 0xF3, 0x48, 0xD1, 0xFB,
-  0x48, 0x89, 0xFE, 0x48, 0xD1, 0xFE, 0x4C, 0x89, 0xC2, 0x48, 0xD1, 0xFA, 0x49, 0x89, 0xD2, 0xBF, 0x00, 0x0F, 0x3D, 0x00]
+  0x48, 0x89, 0xFE, 0x48, 0xD1, 0xFE, 0x4C, 0x89, 0xC2, 0x48, 0xD1, 0xFA, 0x49, 0x89, 0xD2, 0xBF, 0x00, 0x0F, 0x35, 0x00]
 /-- `mov r8, [cloneTls]` -/
 def cloneLd : List UInt8 := [0x4C, 0x8B, 0x04, 0x25, 0x20, 0x50, 0x00, 0x10]
 /-- `test r8, r8 ; je +6 ; or edi, 0x80000` -/

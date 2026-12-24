@@ -86,19 +86,20 @@ theorem mov_ok {d r : Nat} (hd : okReg d) (hr : okReg r) :
         hf.same rfl rfl (by rw [h2, h1]) (by rw [h2, h1]) (by rw [h2, h1]),
         (Frame.reg (by decide) hr1 hm1).trans (Frame.slot hsd hrr hmm)⟩
 
-theorem li_ok {d : Nat} (hd : okReg d) (imm : UInt64) :
-    Seg (emit (.li d imm)) (SetsTo d (fun _ => imm)) := by
-  show Seg (eMovImm (dest d) imm ++ storeScratch d) _
+/-- `C` some code that puts `imm` in a register. -/
+theorem li_okG {d : Nat} (hd : okReg d) (imm : UInt64) {C : Nat → List UInt8} (hC : ∀ {r : Nat}, R16 r →
+      Seg (C r) (fun m m' => m' = { m with rip := m'.rip, reg := upd m.reg r imm })) :
+    Seg (C (dest d) ++ storeScratch d) (SetsTo d (fun _ => imm)) := by
   cases hpd : phys d with
   | some pd =>
     simp only [dest, storeScratch, hpd, phys_some_not_spilled hpd, Option.getD_some,
       Bool.false_eq_true, ↓reduceIte, List.append_nil]
-    refine (seg_movImm (phys_lt hpd) imm).mono fun m m' h => ?_
+    refine (hC (phys_lt hpd)).mono fun m m' h => ?_
     exact sets_reg hpd (fun _ _ => rfl) (by rw [h]) (by rw [h]) (by rw [h]) (by rw [h]) (by rw [h])
   | none =>
     have hsd := phys_none hd hpd
     simp only [dest, storeScratch, storeV, hpd, hsd, Option.getD_none, ↓reduceIte]
-    refine ((seg_movImm (by decide : R16 0) imm).seq (seg_store (by decide : R16 0) _)).mono
+    refine ((hC (by decide : R16 0)).seq (seg_store (by decide : R16 0) _)).mono
       fun m m2 ⟨m1, h1, h2⟩ s ⟨hv, hf⟩ => ?_
     have hr1 : m1.reg = upd m.reg 0 imm := by rw [h1]
     have hm1 : m1.mem = m.mem := by rw [h1]
@@ -109,5 +110,8 @@ theorem li_ok {d : Nat} (hd : okReg d) (imm : UInt64) :
     refine ⟨vrep_mono (vrep_slot hv1 hsd hrr hmm) (fun v hk => by simpa [clob, hsd] using hk),
       hf.same rfl rfl (by rw [h2, h1]) (by rw [h2, h1]) (by rw [h2, h1]),
       (Frame.reg (by decide) hr1 hm1).trans (Frame.slot hsd hrr hmm)⟩
+
+theorem li_ok {d : Nat} (hd : okReg d) (imm : UInt64) :
+    Seg (emit (.li d imm)) (SetsTo d (fun _ => imm)) := li_okG hd imm (C := fun r => eLi r imm) fun h => seg_li h imm
 
 end Mvmproof

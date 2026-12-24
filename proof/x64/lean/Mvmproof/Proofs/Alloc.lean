@@ -7,37 +7,6 @@ namespace Mvmproof
 
 /-! ## `lea`, `xor eax, eax` -/
 
-theorem decode_lea (here : Nat) (rest : List UInt8) {d base : Nat} (hd : d < 16) (hb : base < 16)
-    {off : Int} (h1 : -128 ≤ off) (h2 : off ≤ 127) (h0 : off ≠ 0) :
-    decode here (eLea d base off ++ rest) =
-      some (.lea d base (wOfInt off), 2 + (memEnc d base off).length) := by
-  unfold eLea memEnc
-  by_cases h4 : base % 8 = 4
-  · simp only [h0, h1, h2, h4, ↓reduceIte, and_self]
-    simp only [List.length_cons, List.length_append, List.length_nil, Nat.reduceAdd,
-      List.cons_append, List.nil_append, List.append_assoc]
-    simp (disch := omega) only [List.cons_append, List.nil_append, decode, decodeW,
-      rexW_toNat, modrm_toNat, UInt8.reduceToNat, Nat.reduceMul, Nat.reduceAdd, Nat.reduceLeDiff,
-      Nat.reduceEqDiff, ↓reduceIte, if_pos, if_neg, false_and, and_false, aluOfRax, aluOfExt, aluOfOpc,
-      Option.isSome_none, Option.isSome_some, Bool.false_eq_true, Option.map_some, Option.bind_some,
-      Option.some.injEq, Prod.mk.injEq, Instr.lea.injEq, and_true, true_and,
-      memOperand, UInt8.toNat_ofNat', Nat.mod_eq_of_lt, sx8_imm,
-      List.append_nil, modrm_reg_field, Nat.reduceDiv, Nat.reduceMod, Nat.reduceSub, or_true, true_or,
-      or_false, false_or]
-    <;> (repeat' apply And.intro) <;> first | omega | decide
-  · simp only [h0, h1, h2, h4, ↓reduceIte, and_self]
-    simp only [List.length_cons, List.length_append, List.length_nil, Nat.reduceAdd,
-      List.cons_append, List.nil_append, List.append_assoc]
-    simp (disch := omega) only [List.cons_append, List.nil_append, decode, decodeW,
-      rexW_toNat, modrm_toNat, UInt8.reduceToNat, Nat.reduceMul, Nat.reduceAdd, Nat.reduceLeDiff,
-      Nat.reduceEqDiff, ↓reduceIte, if_pos, if_neg, false_and, and_false, aluOfRax, aluOfExt, aluOfOpc,
-      Option.isSome_none, Option.isSome_some, Bool.false_eq_true, Option.map_some, Option.bind_some,
-      Option.some.injEq, Prod.mk.injEq, Instr.lea.injEq, and_true, true_and,
-      memOperand, UInt8.toNat_ofNat', Nat.mod_eq_of_lt, sx8_imm,
-      List.append_nil, modrm_reg_field, Nat.reduceDiv, Nat.reduceMod, Nat.reduceSub, or_true, true_or,
-      or_false, false_or]
-    <;> (repeat' apply And.intro) <;> first | omega | decide
-
 theorem seg_lea {d base : Nat} (hd : d < 16) (hb : base < 16) {off : Int} (h1 : -128 ≤ off)
     (h2 : off ≤ 127) (h0 : off ≠ 0) :
     Seg (eLea d base off) (fun m m' => m'.reg = upd m.reg d (m.reg base + wOfInt off) ∧ m'.mem = m.mem) :=

@@ -63,6 +63,9 @@ def SysK.res (w : UInt64) : SysK → UInt64
 
 inductive Ins where
   | op (o : Op)
+  /-- `o` in the other form the translator has for it: a header read (`obj-subtag`, `array-len`) without the
+  questions `k` answers, `li` with the ten-byte move (`li-const`) -/
+  | var (k : Known) (o : Op)
   /-- a conditional branch, or `:br`, to instruction `t` -/
   | br (o : Op) (t : Nat)
   | fr (o : FOp)
@@ -156,6 +159,19 @@ def kBack (K K1 : Nat → Bool) : Nat → Bool :=
 def Op.isBr : Op → Bool
   | .br | .beq | .bne | .blt | .bge | .ble | .bgt | .bvs | .bnull _ | .bnnull _ => true
   | _ => false
+
+/-- `var k o` may run in `s`: `k` is so of the word whose header is read. -/
+def Op.varOk (k : Known) (s : S) : Op → Prop
+  | .li _ _ => True
+  | .objSubtag _ r | .arrayLen _ r => k.holds (s.reg r) (s.reg 19)
+  | _ => False
+
+/-- The bytes of `var k o`. -/
+def emitV (k : Known) : Op → List UInt8
+  | .li d w => liLongT d w
+  | .objSubtag d s => hdrT k false d s
+  | .arrayLen d s => hdrT k true d s
+  | _ => []
 
 /-- A called function's tagged address, from the word in the vreg. -/
 def tgt (jit : Bool) (w : UInt64) : UInt64 := if jit then sarW w 1 + 3 else w
@@ -311,6 +327,9 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   | op {f pc z A K R F o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
       o.isBr = false → Can gc E K A.s o → step A.s o = .next s' →
       Runs E P gc f (pc + 1) z { A with s := outS o s' } (kAfter o K) R → Runs E P gc f pc z A K R
+  | var {f pc z A K R F k o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.var k o) →
+      o.varOk k A.s → Can gc E K A.s o → step A.s o = .next s' →
+      Runs E P gc f (pc + 1) z { A with s := s' } (kAfter o K) R → Runs E P gc f pc z A K R
   | brNext {f pc z A K R F o t s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.br o t) →
       o.isBr = true → o.ok → (∀ v ∈ uses o, K v = false) → step A.s o = .next s' →
       Runs E P gc f (pc + 1) z { A with s := s' } (kAfter o K) R → Runs E P gc f pc z A K R
@@ -606,7 +625,7 @@ theorem stepF_hd {n : Nat} {K : Nat → Bool} {A A' : Act} {o : FOp} (h : stepF 
 theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
     (h : Runs E P gc f pc z A K R) : ∀ {d s g Kt B KB w}, R = .thr d s g Kt B KB w → d ≤ A.hd := by
   induction h with
-  | op _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
+  | op _ _ _ _ _ _ _ ih | var _ _ _ _ _ _ _ ih | brNext _ _ _ _ _ _ _ _ ih | brJump _ _ _ _ _ _ _ _ ih | skip _ _ _ _ ih
   | tls _ _ _ _ _ _ _ ih | blk _ _ _ _ _ _ _ _ _ _ _ ih | crypt _ _ _ _ _ _ _ _ _ _ _ ih | fnAddr _ _ _ _ _ _ ih | yield _ _ _ _ _ _ ih | chk _ _ _ _ _ _ _ _ ih
   | setCenv _ _ _ _ _ _ ih | getCenv _ _ _ _ _ _ _ ih | copyArgs _ _ _ _ _ _ ih
   | call _ _ _ _ _ _ ih | callInd _ _ _ _ _ _ _ _ _ ih => exact fun e => ih e
@@ -887,6 +906,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .blk o => ∃ g r : Int, HasAt code base a (emitB gc g r o) b ∧ (gc = true → o.barrier = true → rel32 r ∧
       ∃ T : Nat, ((a + (o.pre gc g).length + 5 : Nat) : Int) + r = T ∧ RangeAt code base T)
   | .crypt o => HasAt code base a (emitC o) b
+  | .var k o => HasAt code base a (emitV k o) b
   | .fnAddr d g => ∃ k, rel32 k ∧ (a + 7 : Int) + k = obj g ∧ obj g % 4 = 0 ∧ HasAt code base a (fnAddrT d k) b
   | .chk ck d x y => ∃ (k : Int) (c e : Nat), rel32 k ∧ (c : Int) + k = e ∧
       HasAt code base a (chkPreT ck x y ++ eJccTo 1 k) c ∧ HasAt code base e (addPostT d) b

@@ -194,8 +194,9 @@ def mulW (a b : UInt64) : UInt64 := sarW a 1 * b
 def divW (a b : UInt64) : UInt64 := wOfInt (2 * (untag a).tdiv (untag b))
 def modW (a b : UInt64) : UInt64 := wOfInt (2 * (untag a).tmod (untag b))
 
-/-- An object pointer: tag 9 and not T (which carries the tag but is an immediate). -/
-def isObj (w : UInt64) : Bool := w &&& 0xF == 9 && w != tWord
+/-- An object pointer: tag 9 and not T, which carries the tag but is an immediate.  T is `0x1008` above NIL,
+and `nil` is the word VN holds: the code has no other T to compare with. -/
+def isObj (w nil : UInt64) : Bool := w &&& 0xF == 9 && w != nil + 0x1008
 
 /-- A cons: tag 1 and not NIL (`nil` is the word VN holds; it carries the cons tag). -/
 def isCons (w nil : UInt64) : Bool := w != nil && w &&& 0xF == 1
@@ -288,9 +289,9 @@ def step (s : S) : Op → Res
   | .consp d r => .next (s.set d (if isCons (s.reg r) (s.reg 19) then tWord else s.reg 19)).clobber
   | .atom d r => .next (s.set d (if isCons (s.reg r) (s.reg 19) then s.reg 19 else tWord)).clobber
   | .objSubtag d r =>
-    .next (s.set d (if isObj (s.reg r) then (header s.mem (s.reg r) &&& 0xFF) <<< 1 else 0)).clobber
+    .next (s.set d (if isObj (s.reg r) (s.reg 19) then (header s.mem (s.reg r) &&& 0xFF) <<< 1 else 0)).clobber
   | .arrayLen d r =>
-    .next (s.set d (if isObj (s.reg r) then (header s.mem (s.reg r) >>> 8) <<< 1 else 0)).clobber
+    .next (s.set d (if isObj (s.reg r) (s.reg 19) then (header s.mem (s.reg r) >>> 8) <<< 1 else 0)).clobber
   | .setcar d r => .next { s with mem := write64 s.mem (s.reg d - 1) (s.reg r) }
   | .setcdr d r => .next { s with mem := write64 s.mem (s.reg d + 7) (s.reg r) }
   | .objSet o idx r => .next { s with mem := write64 s.mem (s.reg o + UInt64.ofNat (8 * idx + 7)) (s.reg r) }
@@ -322,7 +323,7 @@ def step (s : S) : Op → Res
 /-- The registers an instruction reads and writes are slice operands. -/
 def Op.ok : Op → Prop
   | .mov d s | .neg d s | .shl d s _ | .shr d s _ | .sar d s _ => okReg d ∧ okReg s
-  | .car d s | .cdr d s | .objTag d s | .objSubtag d s | .arrayLen d s => okReg d ∧ okReg s
+  | .car d s | .cdr d s | .objTag d s => okReg d ∧ okReg s
   | .objRef d o idx => okReg d ∧ okReg o ∧ idx < 256
   | .aref d o i => okReg d ∧ okReg o ∧ okReg i
   | .load d a w => okReg d ∧ okReg a ∧ w < 4
@@ -342,6 +343,8 @@ def Op.ok : Op → Prop
   | .gcCheckR r _ _ => okReg r
   /- the template reads VN after writing Vd -/
   | .consp d s | .atom d s => okReg d ∧ okReg s ∧ d ≠ 19
+  /- and its byte load has no form for VA (R12) -/
+  | .objSubtag d s | .arrayLen d s => okReg d ∧ okReg s ∧ d ≠ 19 ∧ d ≠ 17 ∧ s ≠ 17
   | .li d _ | .inc d | .dec d => okReg d
   | .mul d a b | .div d a b | .mod d a b
   | .add d a b | .sub d a b | .adds d a b | .subs d a b | .band d a b | .bor d a b | .bxor d a b =>

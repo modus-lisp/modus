@@ -446,6 +446,41 @@ theorem Seg.at {c : List UInt8} {R : X → X → Prop} (h : Seg c R) {code : Lis
 
 theorem outS_plain {o : Op} (h : o.marked = false) (s : S) : outS o s = s := by unfold outS; rw [h]; rfl
 
+/-- The other forms of an op's code (`Ins.var`) do what the op does. -/
+theorem var_ok {code : List UInt8} {base a b : Nat} {k : Known} {o : Op} (hh : HasAt code base a (emitV k o) b)
+    {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} {s' : S} (hm : m.rip = a) (hA : ARep c K A m) (hz : c.room m 40)
+    {gc : Bool} (hv : o.varOk k A.s) (hc : Can gc c.toEnv K A.s o) (hst : step A.s o = .next s') :
+    Reaches code base (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := s' } m') m := by
+  have hok := hc.ok
+  obtain ⟨s0', h0, ag, r1, r2, -, -⟩ := full_step hA hc hst
+  have hrd : ∀ p ∈ reads (full A.s m) o, Readable m p.1 p.2 := fun p hp i hi => by
+    have := hA.out hz (hc.rd p (r1 ▸ hp) i hi).1
+    exact ⟨this.1, red16 this.2⟩
+  have hdr : ∀ (len : Bool) (d r : Nat), hdrOp len d r = o → k.holds (A.s.reg r) (A.s.reg 19) →
+      HasAt code base a (hdrT k len d r) b →
+      Reaches code base (fun m' => m'.rip = b ∧ ARep c (kAfter o K) { A with s := s' } m') m := by
+    intro len d r he hk hh
+    have ok : okReg d ∧ okReg r ∧ d ≠ 19 ∧ d ≠ 17 ∧ r ≠ 17 := by subst he; cases len <;> exact hok
+    have us : K r = false ∧ K 19 = false := by
+      subst he; cases len <;> exact ⟨hc.uses _ (by simp [hdrOp, uses]), hc.uses _ (by simp [hdrOp, uses])⟩
+    have hs : o.isStore = false := by subst he; cases len <;> rfl
+    have hkO : kO o = clob d := by subst he; cases len <;> rfl
+    refine ((hdr_impl k len ok.1 ok.2.1 ok.2.2.1 ok.2.2.2.1 ok.2.2.2.2).at hh hm).mono fun m' ⟨r', H⟩ => ⟨r', ?_⟩
+    obtain ⟨V, F, Fr, -⟩ := H (full A.s m) s0' (by
+        show k.holds (vget m r) (vget m 19)
+        rw [hA.regs r ok.2.1 us.1, hA.regs 19 (by decide) us.2]; exact hk)
+      (by rw [he]; exact h0) hA.full_rep (fun _ _ => rfl) (hA.stackOk hz) (by rw [he]; exact hrd)
+    have := hA.frame hz ag (step_mem hs h0) V F Fr
+    unfold kAfter; rw [hkO]; exact this
+  cases o <;> first | exact hv.elim | skip
+  case objSubtag d r => exact hdr false d r rfl hv hh
+  case arrayLen d r => exact hdr true d r rfl hv hh
+  case li d w =>
+    simp only [step, Res.next.injEq] at h0; subst h0
+    refine ((li_okG hok w (C := fun r => eMovImm r w) fun h => seg_movImm h w).at hh hm).mono fun m' ⟨r', H⟩ => ⟨r', ?_⟩
+    obtain ⟨V, F, Fr⟩ := H _ hA.full_rep
+    exact hA.frame hz ag rfl V F Fr
+
 theorem op_ok {code : List UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op}
     (hI : InsAt code base gc ent obj adr a b (.op o)) (hbr : o.isBr = false) {c : Ctx} {K : Nat → Bool} {A : Act}
     {m : X} {s' : S} (hm : m.rip = a) (hb64 : b < 2 ^ 64) (hA : ARep c K A m) (hz : c.room m 40) (hap : c.Apart)
@@ -794,6 +829,13 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     exact (op_ok (hP.ins _ _ _ _ hf hi) hbr hm (hP.low _ _) hA hz hap hg hc hst).keepX.transK
+      fun m' ⟨⟨r', hA'⟩, e⟩ => ih _ c L m' l hf ⟨hA', rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
+  | var hf hfit hi hv hc hst _ ih =>
+    intro F' c L m l hf' H hm hlg
+    rw [hf] at hf'; cases hf'
+    have hz := H.room hfit
+    obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
+    exact (var_ok (hP.ins _ _ _ _ hf hi) hm hA hz hv hc hst).keepX.transK
       fun m' ⟨⟨r', hA'⟩, e⟩ => ih _ c L m' l hf ⟨hA', rfl, hn, hp, e.trans hfs, hL, h0, hcp, hW⟩ r' hlg
   | brNext hf hfit hi hbr ho hu hst _ ih =>
     intro F' c L m l hf' H hm hlg

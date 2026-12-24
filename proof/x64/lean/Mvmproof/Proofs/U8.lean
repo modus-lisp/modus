@@ -25,16 +25,8 @@ theorem Push1.stackW {m m' : X} (h : Push1 m m') : StackW m m' := by
   · exact .inl h
   · exact .inr (.inl h)
 
-theorem fetch_movzx0 (here : Nat) (rest : List UInt8) :
-    fetch here ([0x0F, 0xB6, 0x40, 0x07] ++ rest) = some (.loadZ 1 0 0 (sx8 7), 4) := rfl
-
 theorem fetch_st8 (here : Nat) (rest : List UInt8) :
     fetch here ([0x44, 0x88, 0x68, 0x07] ++ rest) = some (.storeN 1 0 (sx8 7) 13, 4) := rfl
-
-theorem seg_movzx0 : Seg [0x0F, 0xB6, 0x40, 0x07] (fun m m' =>
-    m'.reg = upd m.reg 0 (readZ m.mem (m.reg 0 + sx8 7) 1) ∧ m'.mem = m.mem) :=
-  Seg.oneX (fun h r => fetch_movzx0 h r) (fun _ => ⟨_, .loadZ⟩) (fun _ _ hx => by cases hx; rfl)
-    (fun _ _ hx => by cases hx; exact ⟨rfl, rfl⟩)
 
 theorem seg_st8 : Seg [0x44, 0x88, 0x68, 0x07] (StR 0 (sx8 7) 13 1) :=
   Seg.oneX (fun h r => fetch_st8 h r) (fun _ => ⟨_, .storeN⟩) (fun _ _ hx => by cases hx; rfl)
@@ -165,36 +157,36 @@ theorem u8ref_impl {d o i : Nat} (hd : okReg d) (ho : okReg o) (hi : okReg i) :
   show Seg (u8refT d o i) _
   unfold u8refT
   have h0 : R16 0 := by decide
-  refine ((((seg_u8Addr ho hi).seq seg_movzx0).seq (seg_alu (op := .add) (by decide) h0 h0)).seq
-    (seg_movRR (dest_lt d) h0) |>.seq (seg_finishK hd)).mono ?_
-  rintro m m5 ⟨m4, ⟨m3, ⟨m2, ⟨m1, h1, r2, mem2⟩, h3⟩, h4⟩, h5⟩ s s' hst hrep hmem hso hread
+  have hdl := dest_lt d
+  refine ((((seg_u8Addr ho hi).seq (seg_movzxD hdl h0 (by decide) (off := 7) (by decide) (by decide))).seq (seg_alu (op := .add) (by decide) hdl hdl)).seq
+    (seg_finishK hd)).mono ?_
+  rintro m m5 ⟨m3, ⟨m2, ⟨m1, h1, r2, mem2⟩, h3⟩, h5⟩ s s' hst hrep hmem hso hread
   simp only [step, Res.next.injEq] at hst; subst hst
   obtain ⟨r1, w1⟩ := h1 hso.room8
   replace w1 := w1.stackW
   have vo : vget m o = s.reg o := hrep.1 o ho rfl
   have vi : vget m i = s.reg i := hrep.1 i hi rfl
   have hR : Readable m (u8a s o i) 1 := hread (u8a s o i, 1) (List.mem_singleton.mpr rfl)
-  have hB : readZ m1.mem (m1.reg 0 + sx8 7) 1 = readZ s.mem (u8a s o i) 1 := by
-    rw [r1, upd_eq, vo, vi, sx8_7]
+  have hB : readZ m1.mem (m1.reg 0 + wOfInt 7) 1 = readZ s.mem (u8a s o i) 1 := by
+    rw [r1, upd_eq, vo, vi, show wOfInt 7 = 7 from rfl]
     exact readZ_agree fun j hj => (w1.out (hR j hj)).trans (hmem _ (hR j hj))
   generalize readZ s.mem (u8a s o i) 1 = B at hB
-  have r2' : m2.reg = upd m.reg 0 B := by rw [r2, hB, r1, upd_upd]
-  have r3 : m3.reg = upd m.reg 0 (B + B) := by
-    rw [show m3.reg = upd m2.reg 0 (m2.reg 0 + m2.reg 0) by rw [h3]; rfl, r2', upd_eq, upd_upd]
-  have mem3 : m3.mem = m1.mem := by rw [show m3.mem = m2.mem by rw [h3]; rfl, mem2]
-  have r4 : m4.reg = upd (upd m.reg 0 (B + B)) (dest d) (B + B) := by
-    rw [show m4.reg = upd m3.reg (dest d) (m3.reg 0) by rw [h4], r3, upd_eq]
-  have mem4 : m4.mem = m1.mem := by rw [show m4.mem = m3.mem by rw [h4], mem3]
-  let mb : X := { m with reg := upd m.reg 0 (B + B) }
+  have A0 : ∃ A, m1.reg = upd m.reg 0 A := ⟨_, r1⟩
+  obtain ⟨A, r1⟩ := A0
+  have r2' : m2.reg = upd (upd m.reg 0 A) (dest d) B := by rw [r2, hB, r1]
+  have r4 : m3.reg = upd (upd m.reg 0 A) (dest d) (B + B) := by
+    rw [show m3.reg = upd m2.reg (dest d) (m2.reg (dest d) + m2.reg (dest d)) by rw [h3]; rfl, r2', upd_eq, upd_upd]
+  have mem4 : m3.mem = m1.mem := by rw [show m3.mem = m2.mem by rw [h3]; rfl, mem2]
+  let mb : X := { m with reg := upd m.reg 0 A }
   have hvb : VRep (fun v => false || v == 16) s mb :=
     vrep_clob (m' := mb) hrep.1 (show phys 16 = some 0 from rfl) rfl rfl
   have hsob : StackOk mb := hso.of_regs (m' := mb)
-    (show upd m.reg 0 (B + B) 4 = m.reg 4 from upd_ne (by decide) _)
-    (show upd m.reg 0 (B + B) 5 = m.reg 5 from upd_ne (by decide) _)
+    (show upd m.reg 0 A 4 = m.reg 4 from upd_ne (by decide) _)
+    (show upd m.reg 0 A 5 = m.reg 5 from upd_ne (by decide) _)
   have fb : Frame m mb := Frame.reg (m' := mb) (by decide) rfl rfl
   obtain ⟨hv, -, hf⟩ := h5 _ mb s _ hvb hsob r4
     ((StackW.of (m := mb) (m1 := m) rfl
-      (show m.reg 4 = upd m.reg 0 (B + B) 4 from (upd_ne (by decide) _).symm) w1).mem_eq mem4)
+      (show m.reg 4 = upd m.reg 0 A 4 from (upd_ne (by decide) _).symm) w1).mem_eq mem4)
   refine ⟨vrep_mono hv fun v hk => ?_, ?_, fb.trans hf, hmem.frame (fb.trans hf) rfl⟩
   · simp only [Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hk ⊢
     rcases hk with hk | hk

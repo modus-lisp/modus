@@ -25,10 +25,12 @@ def eAbs (opc : UInt8) (d : Nat) (a : Int) : List UInt8 := [rexW d 0, opc, modrm
 /-- `bts rdx, rax` -/
 def eBtsDA : List UInt8 := [0x48, 0x0F, 0xAB, 0xC2]
 
+/-- `lea rcx, [rcx + rdx*8]` -/
+def eLeaB8 : List UInt8 := [0x48, 0x8D, 0x0C, 0xD1]
+
 /-- `emit-x64-bts-qword rcx rax rdx` -/
 def btsQwordT : List UInt8 :=
-  eMovRR 2 0 ++ (eShImm 5 2 6 ++ (eShImm 4 2 3 ++ (eAlu 0x01 1 2 ++ (eAluImm 4 0x25 0 63 ++
-    (eLoadM 2 1 0 ++ (eBtsDA ++ eStoreM 1 2 0))))))
+  eMovRR 2 0 ++ (eShImm 5 2 6 ++ (eLeaB8 ++ (eLoadM 2 1 0 ++ (eBtsDA ++ eStoreM 1 2 0))))
 
 /-- Between the pushes and the pops, for the object whose raw address is in `r`. -/
 def setBitT (kind : Bool) (r : Nat) : List UInt8 :=
@@ -54,20 +56,15 @@ def setBit (kind : Bool) (mem : Nat → UInt8) (a : UInt64) : Nat → UInt8 :=
 
 /-! ## The instructions -/
 
-theorem Seg.oneX {c : List UInt8} {i : Instr} {R : X → X → Prop}
-    (hd : ∀ here rest, fetch here (c ++ rest) = some (i, c.length))
-    (hex : ∀ m : X, ∃ m', Exec (m.rip + c.length) i m m')
-    (hrip : ∀ m m' : X, Exec (m.rip + c.length) i m m' → m'.rip = m.rip + c.length)
-    (hR : ∀ m m' : X, Exec (m.rip + c.length) i m m' → R m m') : Seg c R := by
-  intro code rest base a hb hdrop m hm
-  refine Reaches.atF hm hb (by rw [hdrop]; exact hd a rest) (hm ▸ hex m) fun m' hx => ?_
-  subst hm
-  exact .done ⟨hrip m m' hx, hR m m' hx⟩
-
 theorem seg_subPage : Seg (eAbs 0x2B 0 0x10000E00) (fun m m' =>
     m'.reg = upd m.reg 0 (m.reg 0 - read64 m.mem pageBaseA) ∧ m'.mem = m.mem) :=
   Seg.oneX (i := .aluAbs .sub 0 pageBaseA) (fun _ _ => rfl) (fun _ => ⟨_, .aluAbs (by decide)⟩)
     (fun _ _ hx => by cases hx; rfl) (fun _ _ hx => by cases hx; exact ⟨rfl, rfl⟩)
+
+theorem seg_leaB8 : Seg eLeaB8 (fun m m' => m'.reg = upd m.reg 1 (m.reg 1 + m.reg 2 <<< 3) ∧ m'.mem = m.mem) :=
+  Seg.oneX (i := .leaX 1 1 2 3 0) (fun _ _ => rfl) (fun _ => ⟨_, .leaX⟩)
+    (fun _ _ hx => by cases hx; rfl) (fun m _ hx => by
+      cases hx; exact ⟨by show upd _ _ (m.reg 1 + m.reg 2 <<< 3 + 0) = _; rw [UInt64.add_zero], rfl⟩)
 
 theorem seg_loadBitmap : Seg (eAbs 0x8B 1 0x10000E18) (fun m m' =>
     m'.reg = upd m.reg 1 (read64 m.mem bitmapA) ∧ m'.mem = m.mem) :=
@@ -102,26 +99,20 @@ theorem seg_btsQword : Seg btsQwordT (fun m m' => Only3 m m' ∧
       (read64 m.mem (m.reg 1 + (m.reg 0 >>> 6) <<< 3) ||| 1 <<< (m.reg 0 &&& 63))) := by
   refine (Seg.seq (seg_movRR (d := 2) (s := 0) (by decide) (by decide)) <|
     Seg.seq (seg_shImm .shr (d := 2) (by decide) (n := 6) (by decide)) <|
-    Seg.seq (seg_shImm .shl (d := 2) (by decide) (n := 3) (by decide)) <|
-    Seg.seq (seg_alu (op := .add) (by decide) (d := 1) (s := 2) (by decide) (by decide)) <|
-    Seg.seq (seg_aluImm (op := .and) (by decide) (r := 0) (by decide) (imm := 63) (by decide) (by decide)) <|
+    Seg.seq seg_leaB8 <|
     Seg.seq (seg_loadM (d := 2) (base := 1) (by decide) (by decide) (off := 0) (by decide) (by decide)) <|
     Seg.seq seg_bts (seg_storeM (base := 1) (s := 2) (by decide) (by decide) (off := 0) (by decide) (by decide))).mono ?_
-  rintro m m' ⟨m1, h1, m2, ⟨r2, e2⟩, m3, ⟨r3, e3⟩, m4, h4, m5, ⟨r5, e5⟩, m6, h6, m7, ⟨r7, e7⟩, r8, _, e8⟩
+  rintro m m' ⟨m1, h1, m2, ⟨r2, e2⟩, m3, ⟨r3, e3⟩, m6, h6, m7, ⟨r7, e7⟩, r8, _, e8⟩
   have r1 : m1.reg = upd m.reg 2 (m.reg 0) := by rw [h1]
   have e1 : m1.mem = m.mem := by rw [h1]
-  have r4 : m4.reg = upd m3.reg 1 (m3.reg 1 + m3.reg 2) := by rw [h4]; rfl
-  have e4 : m4.mem = m3.mem := by rw [h4]; rfl
-  have r6 : m6.reg = upd m5.reg 2 (read64 m5.mem (m5.reg 1 + wOfInt 0)) := by rw [h6]
-  have e6 : m6.mem = m5.mem := by rw [h6]
+  have r6 : m6.reg = upd m3.reg 2 (read64 m3.mem (m3.reg 1 + wOfInt 0)) := by rw [h6]
+  have e6 : m6.mem = m3.mem := by rw [h6]
   have z : wOfInt 0 = 0 := by decide
-  have i63 : wOfInt 63 = 63 := by decide
   have c6 : (UInt8.ofNat 6).toUInt64 &&& 63 = 6 := by decide
-  have c3 : (UInt8.ofNat 3).toUInt64 &&& 63 = 3 := by decide
   refine ⟨fun q a b c => ?_, ?_⟩
-  · rw [r8, r7, upd_ne c, r6, upd_ne c, r5, upd_ne a, r4, upd_ne b, r3, upd_ne c, r2, upd_ne c, r1, upd_ne c]
-  · rw [e8, writeN8, e7, e6, e5, e4, e3, e2, e1, r7, r6, r5, r4, r3, r2, r1]
-    simp [upd, z, i63, Sh.val, Alu.val, c6, c3, UInt64.and_assoc, e5, e4, e3, e2, e1]
+  · rw [r8, r7, upd_ne c, r6, upd_ne c, r3, upd_ne b, r2, upd_ne c, r1, upd_ne c]
+  · rw [e8, writeN8, e7, e6, e3, e2, e1, r7, r6, r3, r2, r1]
+    simp [upd, z, Sh.val, c6, e3, e2, e1]
 
 theorem seg_setBit (kind : Bool) {r : Nat} (hr : r < 16) : Seg (setBitT kind r) (fun m m' =>
     Only3 m m' ∧ m'.mem = setBit kind m.mem (m.reg r)) := by

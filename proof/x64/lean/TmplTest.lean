@@ -206,6 +206,7 @@ def clobbers : Op → Nat → Bool
 /-- Operands outside `Op.ok`: the bytes are still checked, the behaviour is not claimed
 (`:consp`/`:atom` writing VN: the template reads VN after writing Vd). -/
 def excluded : Op → Bool
+  | .objSubtag d s | .arrayLen d s => d == 19 || d == 17 || s == 17
   | .consp d _ | .atom d _ => d == 19
   | .cons d _ _ | .allocCons d | .allocObj d _ _ | .sapNew d _ | .allocVec _ d _ => d == 17
   | _ => false
@@ -218,6 +219,7 @@ def gcBlk (o : BOp) : List UInt8 :=
 def frameBytesOf (lhs : String) : Option (List UInt8) := do
   let (n :: args) := lhs.splitOn " " | none
   match n, ← args.mapM String.toNat? with
+  | "f-hdr", [k, len, d, s] => some (hdrT (if k == 1 then .tagged else .object) (len == 1) d s)
   | "f-push", [r] => some (emitF (.push r))
   | "f-pop", [r] => some (emitF (.pop r))
   | "f-slotref", [d, i] => some (emitF (.slotRef d i))

@@ -5,33 +5,35 @@
   `translate-single-instruction`; one line `name operands : hex`.  ~15 min.  An optional
   third argument is a comma list of opcodes to generate (`mul,div,mod`).
 - `templates.txt` — its output (130,967: 94,168 slice 1 + 14,400 slice 2 + 12,400 slice 3 +
-  9,999 slice 4) for modus main d89ca2bb.  Generated; never edit.  The collector's bitmaps and
+  9,999 slice 4) for modus main 8c5a6fa7.  Generated; never edit.  The collector's bitmaps and
   card barrier are off in it.
 - `GC=1 sbcl --script templates.lisp MODUS-DIR OUT` — the same with the hosted CLI's settings
   (collector, bitmaps, card barrier, shared-store guard).  The templates these change are named
   `gc-<op>` and checked against `emitG`; the others must be the same as in `templates.txt`.
-- `templates-u8.txt` — `u8ref,u8set` (16,000) for modus main c1faeb57 (slice 7).
+- `templates-u8.txt` — `u8ref,u8set` (16,000) for modus main 8c5a6fa7 (slice 7).
 - `templates-fp.txt` — the ten `f-fp...` names (13,488: doubles in FP registers) for modus main
-  c1faeb57; `tmpltest FILE 0` for the bytes, `tools/fptmpl.c` to run them on the CPU.
-- `templates-box.txt` — the boxed floats and the small ones (7,904; slice 7p) for modus main c1faeb57:
+  8c5a6fa7; `tmpltest FILE 0` for the bytes, `tools/fptmpl.c` to run them on the CPU.
+- `templates-box.txt` — the boxed floats and the small ones (7,904; slice 7p) for modus main 8c5a6fa7:
   `f-box,f-itof,f-fadd,f-fsub,f-fmul,f-fdiv,f-ftoi,f-fptoi,f-fpscale,f-fpabs`, then with `GC=1`
   `f-gbox,f-gitof,f-gfadd,f-gfsub,f-gfmul,f-gfdiv`.  The same two checks.
 - `templates-mem.txt` — `f-xchg,f-cpuref,f-cpuset,f-fence` (8,642; slice 7q) for modus main
-  c1faeb57.  The same two checks.
+  8c5a6fa7.  The same two checks.
 - `templates-blk.txt` — `f-move,f-fill,f-kern`, then with `GC=1` `f-gmove,f-gfill,f-cardrange`
-  (10,245; slice 7r) for modus main c1faeb57.  The same two checks.
+  (10,245; slice 7r) for modus main 8c5a6fa7.  The same two checks.
 - `templates-lane.txt` — `f-f32ref,f-f32set,f-f32load,f-f32store,f-fround32,f-fsqrt,f-fpunbox,f-fplanest,f-fpdlaneld,f-fpdlanest`,
-  then with `GC=1` `f-gf32load,f-gfround32,f-gfsqrt` (8,090; slice 7s) for modus main c1faeb57.  The same two checks.
+  then with `GC=1` `f-gf32load,f-gfround32,f-gfsqrt` (8,090; slice 7s) for modus main 8c5a6fa7.  The same two checks.
 - `templates-trap.txt` — `sapnew,f-sapaddr`, then with `GC=1`
   `sapnew,f-frameaddr,f-jitcall,f-hz,f-page,f-gcenter,f-gcleave,f-clock` (1,219; slice 7t) for modus main
-  c1faeb57.  The same two checks; `tools/fptmpl.c` runs the traps on the paths the spec has.
-- `templates-ctx.txt` — with `GC=1` `f-savectx,f-restorectx` (40; slice 7u) for modus main c1faeb57.  The same two
+  8c5a6fa7.  The same two checks; `tools/fptmpl.c` runs the traps on the paths the spec has.
+- `templates-ctx.txt` — with `GC=1` `f-savectx,f-restorectx` (40; slice 7u) for modus main 8c5a6fa7.  The same two
   checks; `tools/fptmpl.c` runs a `save-ctx` both ways, and a `restore-ctx` to a place of its own.
 - `templates-ask.txt` — `f-cpuid`, then with `GC=1` `f-clone,f-signals,f-hlt,f-cli,f-sti,f-badtrap,f-collect`
-  (1,247; slice 7x) for modus main c1faeb57.  `tmpltest FILE 0`; `tools/fptmpl.c` runs the `cpuid`s,
+  (1,247; slice 7x) for modus main 8c5a6fa7.  `tmpltest FILE 0`; `tools/fptmpl.c` runs the `cpuid`s,
   `tools/systraps.c FILE` the others but the collector's call.
-- `templates-crypt.txt` — `f-crypt` (1,240; slice 7y) for modus main c1faeb57.  The same two checks.
-- `templates-gc.txt` — its 20,701 `gc-` lines for modus main d89ca2bb (the other 110,267 were
+- `templates-hdr.txt` — `f-hdr k len d s` (1,600; `Opt.lean`): the header reads with what is known of the word
+  (`k` 1: tag 9, 2: an object; `len` 0 `obj-subtag`, 1 `array-len`) for modus main 8c5a6fa7.  The same two checks.
+- `templates-crypt.txt` — `f-crypt` (1,240; slice 7y) for modus main 8c5a6fa7.  The same two checks.
+- `templates-gc.txt` — its 20,701 `gc-` lines for modus main 8c5a6fa7 (at d89ca2bb the other 110,267 were
   identical to `templates.txt`'s).
 - The `f-` lines (11,279, the same in both settings) are the frame and call templates, compared with
   `emitF`, `prologueT`, `retT`, `callIndT`; regenerate with the third argument

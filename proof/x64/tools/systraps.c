@@ -73,12 +73,12 @@ int main(int ac,char**av){ int ok=0;
 loadt(av[1],"f-clone");
  { volatile uint64_t*const W=mmap((void*)0x10005000,4096,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0); static unsigned char ch[]=   /* the thread: its FS base, RSP and RBP */
    "\xBF\x03\x10\0\0\xBE\0\x51\0\x10\xB8\x9E\0\0\0\x0F\x05\x48\x89\x24\x25\x08\x51\0\x10\x48\x89\x2C\x25\x10\x51\0\x10\xC3";
-   unsigned char*c=page+4096; memcpy(c,ch,sizeof ch); char*st=mmap(0,65536,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); static uint64_t tls[8];
+   unsigned char*c=page+4096; memcpy(c,ch,sizeof ch); char*st=mmap(0,65536,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); static uint64_t tls[8], fs0; syscall(SYS_arch_prctl,0x1003,&fs0); /* no window: the parent's FS */
    for(int k=0;k<100;k++){ volatile uint32_t*tid=(void*)(W+0x200/8+k%8); uint64_t w=k&1?(uint64_t)tls:0, top=(uint64_t)st+65536-16*(k%9); W[0x100/8]=W[0x108/8]=W[0x110/8]=77; W[0x20/8]=w; *tid=0;
      rnd(); in[6]=2*(uint64_t)c; in[7]=2*top; in[8]=2*(uint64_t)tid; tramp();
      for(int i=0;i<16;i++) if(i!=4&&i!=0&&i!=6&&i!=1&&i!=11) CK(in[i]==out[i]); CK(sp0==sp1); CK(out[0]==out[6]&&(int64_t)out[0]>0&&!(out[0]&1));
      for(int j=0;j<2000000&&*tid;j++) usleep(1); CK(*tid==0); /* it has ended */
-     CK(W[0x100/8]==w&&W[0x108/8]==top-8&&W[0x110/8]==0); CK(W[0x20/8]==w); }
+     CK(W[0x100/8]==(w?w:fs0)&&W[0x108/8]==top-8&&W[0x110/8]==0); CK(W[0x20/8]==w); }
    rnd(); in[6]=2*(uint64_t)c; in[7]=2*((uint64_t)st+65536); in[8]=2*0x4000; tramp(); /* a bad word for the number: the thread starts all the same, or an error */
    CK(out[0]==out[6]); usleep(1000); }
  loadt(av[1],"f-signals");

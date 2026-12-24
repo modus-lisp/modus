@@ -1,4 +1,6 @@
 import Mvmproof.Check
+import Mvmproof.Opt
+import Mvmproof.Proofs.OptImg
 import Std.Data.HashMap
 
 /-!
@@ -95,7 +97,7 @@ def insOf (tgt fn : Int → Option Nat) (lit : Nat → Option UInt64) (ex : Bool
     | 0x8A, [r] => if r < 9 || (16 ≤ r && r < 20) then .skip true else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else if d < 20 && s = 21 && !spilled d then .fr (.frameAddr d) else other
     | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
-    | 0x14, [d, _] => match lit r.a with | some w => if d < 20 then .op (.li d w) else other | none => other
+    | 0x14, [d, _] => match lit r.a with | some w => if d < 20 then .var .none (.li d w) else other | none => other
     | 0x12, [s] => if s < 20 then .fr (.push s) else other
     | 0x13, [d] => if d < 20 then .fr (.pop d) else other
     | 0x61, [d, o, i] => if d < 20 && o < 20 then .op (.objRef d o i) else if d < 20 && o = 21 then .fr (.slotRef d i) else other
@@ -273,7 +275,7 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   match i with
   | .op (.mov d s) =>
     ({ x with k := ofK fun v => kAfter (.mov d s) K v || (v == d && K s) }, if K s then ["mov of unknown"] else [])
-  | .op o | .br o _ =>
+  | .op o | .br o _ | .var _ o =>
     ({ x with k := ofK (kAfter o K) }, rd (uses o) ++ (if o.ok then [] else ["not ok"]))
   | .chk ck d a b =>
     ({ x with k := ofK (kAfter (chkOp ck d a b) K) }, rd [a, b] ++ (if (chkOp ck d a b).ok then [] else ["not ok"]))
@@ -565,7 +567,17 @@ unsafe def main (args : List String) : IO UInt32 := do
     k := k + f.body.size
     fns := fns.push f
   IO.FS.withFile (dump ++ ".flow") .write fun h => flowReport fs fns rs (.ofHandle h)
-  let img : Img := ⟨code, base, true, fns⟩
+  -- what the translator makes code of
+  let img : Img := (⟨code, base, true, fns⟩ : Img).opt
+  let mut idle := 0
+  let mut asked := 0
+  for f in [0:fns.size] do
+    for i in [0:fns[f]!.body.size] do
+      match fns[f]!.body[i]!, img.fns[f]!.body[i]! with
+      | .fr (.push _), .skip _ => idle := idle + 1
+      | .op _, .var _ _ => asked := asked + 1
+      | _, _ => pure ()
+  IO.println s!"{idle} pushes and their pops have no code; {asked} header reads leave out questions already asked"
   let mut others : Std.HashMap Nat Nat := {}
   let mut full := 0
   for f in fns do
@@ -583,7 +595,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   let mut nb := 0
   let mut byOp : Std.HashMap String Nat := {}
   for f in [0:fns.size] do
-    let F := fns[f]!
+    let F := img.fns[f]!
     unless img.fnB f F do
       nb := nb + 1
       let mut first := true
@@ -593,7 +605,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         unless Img.insB code base true img.ent img.obj (img.adr f) a b F.body[i]! do
           let key := match F.body[i]! with
             | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .fr _ => "fr"
-            | .call _ => "call" | .callInd .. => "callind" | .trap _ => "trap" | .cpu _ => "cpu" | .stop _ => "stop" | .clone => "clone" | .signals => "signals" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .blk _ => "blk" | .crypt _ => "crypt" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
+            | .call _ => "call" | .callInd .. => "callind" | .trap _ => "trap" | .cpu _ => "cpu" | .stop _ => "stop" | .clone => "clone" | .signals => "signals" | .ret => "ret" | .tail _ => "tail" | .skip _ => "skip" | .tls _ => "tls" | .blk _ => "blk" | .crypt _ => "crypt" | .var .. => "var" | .fnAddr _ _ => "fnaddr" | .yield => "yield" | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .copyArgs => "copyargs" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .sys _ => "sys" | .serial => "serial" | .exit => "exit" | .fp _ => "fp" | .chk .add .. => "addchk" | .chk .sub .. => "subchk" | .chk .mul .. => "mulchk" | .other _ => "other"
           byOp := byOp.insert key (byOp.getD key 0 + 1)
           if first && nb ≤ 20 then
             first := false

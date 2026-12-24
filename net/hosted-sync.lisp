@@ -3142,17 +3142,54 @@ Stopping.
           (format nil "~S" c))
     (t (c4) "an unprintable condition")))
 
+(defun %contained (fn)
+  "What FN returns, or NIL when anything ends it early.  NOTHING LEAVES THIS
+   FUNCTION: not an error, not a condition of any other type, not a THROW, a
+   RETURN-FROM or a GO to somewhere outside it.  The clause names
+   *CATCH-ACTIVE*, so the compiler lets it see an exit in flight
+   (%HC-SEES-THROWS-P), where every other HANDLER-CASE passes one on; clearing
+   it is what ends that exit.  For what the bottom of a computation still does
+   with the user's own code: a condition's :REPORT, a PRINT-OBJECT method."
+  (handler-case (funcall fn)
+    (t (c) (setq *catch-active* nil) nil)))
+
+(defun %condition-text (c)
+  "C's report, or its type and that the report failed."
+  (or (%contained (lambda () (princ-to-string c)))
+      (%contained (lambda ()
+                    (format nil "~A (and its report failed)" (%condition-type-name c))))
+      "a condition (and its report failed)"))
+
+(defun %computation-exit-text (c)
+  "How a computation ended, for the line that reports it.  C is what the
+   HANDLER-CASE at its bottom received: a condition, or the marker of an exit
+   in flight.  (A THROW is never one: with no CATCH for its tag inside the
+   computation it was a CONTROL-ERROR where it stood.)"
+  (cond ((not (%condition-p c)) "a RETURN-FROM or GO out of its function")
+        ((eq (%condition-type-name c) 'modus.runtime::%rc-invocation)
+         "the use of a restart outside its function")
+        (t (concatenate 'string "an unhandled error: " (%condition-text c)))))
+
 (defun %thr-run-body (slot rec)
   "Run SLOT's body, and let NOTHING escape the thread.  A condition, THROW or
    cross-unit RETURN-FROM that no frame inside the body claims used to reach
    the bottom of the stack and LONGJMP through an empty frame to PC 0, killing
    the process with no word about what escaped.  Report it and end the thread;
-   the thread record counts escapes at +0x60."
+   the thread record counts escapes at +0x60.
+   THE REPORT IS CONTAINED TOO: it prints the condition's arguments with the
+   user's own PRINT-OBJECT methods, and a RETURN-FROM out of one of those left
+   from here, past every handler -- the process stopped."
   (handler-case (funcall (aref (%thr-funs) slot))
     (t (c)
       (%gc-write64 (+ rec #x60) (+ (%gc-read64 (+ rec #x60)) 1))
-      (format t "~&modus: thread ~D: ~A escaped the thread body (catch tag ~S, active ~S)~%"
-              slot (%escape-describe c) *catch-tag* *catch-active*)
+      (let ((tag *catch-tag*) (active *catch-active*))
+        (setq *catch-active* nil)
+        (let ((what (or (%contained (lambda () (%escape-describe c)))
+                        "an unprintable condition")))
+          (%contained
+           (lambda ()
+             (format t "~&modus: thread ~D: ~A escaped the thread body (catch tag ~S, active ~S)~%"
+                     slot what tag active)))))
       0)))
 
 (defvar *per-computation-specials* nil

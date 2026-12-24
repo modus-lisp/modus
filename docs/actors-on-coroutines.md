@@ -188,9 +188,9 @@ coroutine list rather than the actor-scan tables.
    (`TERM-ENCODE`, the lock arena for interned names) or through a CL global,
    and a store of a thread-local pointer into shared memory is refused by the
    shared-store guard before it happens.
-3. **Failure:** an actor's unhandled error ends that actor (`%ar-actor-entry`'s
-   handler), never its thread or its siblings; a stack overflow faults in the
-   overflowing actor (the guard page), never in a neighbour.
+3. **Failure:** an actor's unhandled error ends that actor (`%ar-run`'s
+   handler, which stops every other exit too), never its thread or its
+   siblings; a stack overflow faults in the overflowing actor (the guard page), never in a neighbour.
 4. **GC pauses:** an actor's garbage is collected by its thread, pausing that
    thread's coroutines and nothing else.  Region 0 is the exception, as today.
 

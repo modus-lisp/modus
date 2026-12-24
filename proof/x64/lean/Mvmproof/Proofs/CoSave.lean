@@ -63,13 +63,14 @@ def Look (k r : UInt64) : Prop :=
 /-- The special's cell and the word a save answers. -/
 def Skok : Prop := Look E W fs M q.key q.c ∧ (q.c = nilWord ∧ q.v = 195932341 ∨ Cdr E W fs M q.c q.v)
 
-/-- Facts: 0 `GI`, 4 a coroutine, 5 the counter of the key `a` is 0, 6 the special's cell.  Variables: 29 the key, 37 the cell, 38 the saved word, 39 the key mixed. -/
+/-- Facts: 0 `GI`, 4 a coroutine, 5 the counter of the key `a` is 0, 6 the special's cell, 7 it is in the globals cache at `a`.  Variables: 29 the key, 37 the cell, 38 the saved word, 39 the key mixed. -/
 def Ls : Amb where
   I := fun i fs M a => match i with
     | 0 => GI E gc W G p fs M
     | 4 => GCo E W p fs M
     | 5 => Free E p fs M a
     | 6 => Skok E W q fs M
+    | 7 => Cell E W p fs M a q.key q.c
     | _ => True
   X := fun i => match i with
     | 29 => q.key | 37 => q.c | 38 => q.v | 39 => mixW q.key

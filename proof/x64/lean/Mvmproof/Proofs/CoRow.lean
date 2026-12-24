@@ -135,9 +135,13 @@ structure Cx (al : List UInt64) (E : Env) (gc : Bool) (W : UInt64 → Prop) (G :
   bs : BsF al E W p c fs M
   /-- the log of bindings is off -/
   lg : Wd E W fs M 268438880 1 0
-  /-- each special's bucket in the globals table can be searched -/
-  sk : ∀ k ∈ al, ∃ c v, Skok E W ⟨k, c, v, fun _ => 0⟩ fs M
   cc : ∀ y, CcW fs y → E.O y
+
+/-- Each special's bucket in the globals table can be searched. -/
+def Sks (al : List UInt64) (E : Env) (W : UInt64 → Prop) (fs : UInt64) (M : Nat → UInt8) : Prop := ∀ k ∈ al, ∃ c v, Skok E W ⟨k, c, v, fun _ => 0⟩ fs M
+
+/-- The bytes a binding writes: the words `next` and `depth`, the stack itself with its cache, the counters. -/
+def Zb (al : List UInt64) (c : Bc) (y : UInt64) : Prop := Rg (c.f0.toNat + 268438608) 16 y ∨ Rg (c.ex.toNat / 2) (8 * c.cw.toNat + 1024) y ∨ ∃ k ∈ al, y = c.fa k
 
 def upd (sg : Nat → UInt64) (i : Nat) (v : UInt64) : Nat → UInt64 := fun j => if j = i then v else sg j
 
@@ -151,10 +155,15 @@ theorem Cx.keep {M' : Nat → UInt8} (h : Cx al E gc W G p c fs M) (hM : ∀ y :
     exact ⟨h.co.md, h.co.lo, h.co.hi, k h.co.self, h.co.ext.imp fun _ h => ⟨h.1, k h.2⟩, k h.co.wide, h.co.wf, k h.co.f1, k h.co.f2⟩
   bs := h.bs.keep hM
   lg := h.lg.keep hM
-  sk := fun k hk => by
-    obtain ⟨c, v, h⟩ := h.sk k hk
-    exact ⟨c, v, h.keepO fun y _ => hM y⟩
   cc := h.cc
+theorem Sks.keep {M' : Nat → UInt8} (h : Sks al E W fs M) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Sks al E W fs M' := fun k hk => by
+  obtain ⟨c, v, h⟩ := h k hk
+  exact ⟨c, v, h.keepO fun y _ => hM y⟩
+theorem BsF.zw (h : BsF al E W p c fs M) {y : UInt64} : Zb al c y → W y := by
+  rintro (h' | h' | ⟨k, hk, rfl⟩)
+  · exact h.w1 y h'
+  · exact h.w2 y h'
+  · exact h.w3 k hk
 
 /-- A special that is not bound is free. -/
 theorem stk_free {ks : List UInt64} {k : UInt64} (s : Bind.Stk al c M ks) (h : Cx al E gc W G p c fs M) (hk : k ∈ al) (h0 : cnt k ks = 0) : Free E p fs M k := by
@@ -186,11 +195,11 @@ theorem rv_slot {Λ : Amb} {i : Nat} (hX : ∀ i, Λ.X (100 + i) = sg i) : (rv �
 
 /-- **A save.** -/
 theorem save_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (hb : BFns P) {r : Row} (hr : r ∈ saves) (HF : Holds F (saveP r)) (hz : 8000 ≤ z)
-    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem []) (h : Fr A K r.val 0 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
+    (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (sk : Sks al E W A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem []) (h : Fr A K r.val 0 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
     ∃ v A' K', Fr A' K' (r.val + 1) 0 (upd sg r.val v) va vl ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry (r.p2 + 6) z A' K' R → Runs E P gc coEntry r.p0 z A K R := by
   obtain ⟨hs, hv, hc⟩ := rowS r hr
-  obtain ⟨cl, v, sk⟩ := cx.sk _ hk
+  obtain ⟨cl, v, sk⟩ := sk _ hk
   have fn : ∀ {g f}, (g, f) ∈ Co.all → P.fn g = some f := fun h => H _ h
   have SU : ∀ g S, sumOf [(gvSaveFill, saveFillS)] g = some S → SumOk E P gc (Ls E gc W G p ⟨r.key, cl, v, sg⟩) g S := sumOf_ok (by
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]
@@ -226,12 +235,12 @@ theorem put_out {a v : UInt64} {n : Nat} (hw : ∀ i : Nat, i < n → W (a + i.t
       have e : (y - a).toNat.toUInt64 = y - a := by simp
       rw [e]; rw [UInt64.add_comm]; exact UInt64.sub_add_cancel _ _] at this
     exact hy this)
-theorem m4_out {b : Bp} {k v : UInt64} (h : Bk E gc W G p b fs M) {y : UInt64} (hy : ¬ W y) : m4 b M k v y.toNat = M y.toNat := by
+theorem m4_out {Z : UInt64 → Prop} {b : Bp} {k v : UInt64} (h : Ins5 Z b) {y : UInt64} (hy : ¬ Z y) : m4 b M k v y.toNat = M y.toNat := by
   unfold m4 m3 m2 m1
-  rw [put_out h.ins.ca (by decide) hy, put_out h.ins.fa (by decide) hy, put_out h.ins.dp (by decide) hy, put_out h.ins.nx (by decide) hy, put_out h.ins.e2 (by decide) hy, put_out h.ins.e1 (by decide) hy]
-theorem u2_out {b : Bp} (h : Bk E gc W G p b fs M) {y : UInt64} (hy : ¬ W y) : u2 b M y.toNat = M y.toNat := by
+  rw [put_out h.ca (by decide) hy, put_out h.fa (by decide) hy, put_out h.dp (by decide) hy, put_out h.nx (by decide) hy, put_out h.e2 (by decide) hy, put_out h.e1 (by decide) hy]
+theorem u2_out {Z : UInt64 → Prop} {b : Bp} (h : Ins5 Z b) {y : UInt64} (hy : ¬ Z y) : u2 b M y.toNat = M y.toNat := by
   unfold u2 u1
-  rw [put_out h.ins.dp (by decide) hy, put_out h.ins.nx (by decide) hy, put_out h.ins.fa (by decide) hy]
+  rw [put_out h.dp (by decide) hy, put_out h.nx (by decide) hy, put_out h.fa (by decide) hy]
 
 /-- The stack is in bytes that are not the callers' words. -/
 theorem stk_same {M' : Nat → UInt8} {ks : List UInt64} (s : Bind.Stk al c M ks) (h : BsF al E W p c fs M) (g : GI E gc W G p fs M) (hl : ks.length ≤ 100) (hM : ∀ y : UInt64, ¬ CcW fs y → M' y.toNat = M y.toNat) :
@@ -271,10 +280,11 @@ theorem m4T (k : UInt64) (v : Nat) : dynbindS.m.sub1 [.k k, .x v] (.mem 0) =
 /-- **A binding.** -/
 theorem bind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P) {r : Row} (hr : r ∈ binds) (HF : Holds F (bindP dynbindC r)) (hz : 8000 ≤ z) {ks : List UInt64} (hl : ks.length < 100)
     (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem ks) (h : Fr A K 172 0 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
-    ∃ A' K', Fr A' K' 172 0 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem (r.key :: ks) ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ W y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+    ∃ A' K', Fr A' K' 172 0 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem (r.key :: ks) ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry (r.p2 + 5) z A' K' R → Runs E P gc coEntry r.p0 z A K R := by
   obtain ⟨hs, hv, hc⟩ := rowB r hr
   have B := cx.bs.bk (sg := sg) cx.g cx.co hk hl
+  have zi : Ins5 (Zb al c) (c.bp ks r.key sg) := B.num.ins (fun _ => .inl) (fun _ h => .inr (.inl h)) (.inr (.inr ⟨_, hk, rfl⟩))
   have SU : ∀ g S, sumOf [(dynbindC, dynbindCS)] g = some S → SumOk E P gc (Lb E gc W G p (c.bp ks r.key sg)) g S := sumOf_ok (by
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]; exact (bfn hb _).1)
   obtain ⟨g1, g2, g3⟩ := cx.g.armed
@@ -299,15 +309,16 @@ theorem bind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P
   have me : ∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = m4 (c.bp ks r.key sg) A.s.mem r.key (sg r.val) y.toNat := fun y hy => (m y hy).trans (by
     rw [m4T]; simp only [T.mm, T.ev, T.w, xv, m0, e27, e28, e32, e33, e34, e35, e36, m4, m3, m2, m1])
   have B' := B.m4 r.key (sg r.val)
-  refine ⟨A', K', f, sm, stk_same (s.push cx.bs cx.g cx.co hk hl) (cx.bs.keep fun y _ hy => m4_out B hy) B'.g (by rw [List.length_cons]; omega) me, fun y h1 h2 => (me y h1).trans (m4_out B h2), run⟩
+  refine ⟨A', K', f, sm, stk_same (s.push cx.bs cx.g cx.co hk hl) (cx.bs.keep fun y _ hy => m4_out B.ins hy) B'.g (by rw [List.length_cons]; omega) me, fun y h1 h2 => (me y h1).trans (m4_out zi h2), run⟩
 
 /-- **An unbinding.** -/
 theorem unbind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns P) {r : Row} (hr : r ∈ unbinds) (HF : Holds F (bindP dynunbindC r)) (hz : 8000 ≤ z) {ks : List UInt64} (hl : ks.length < 100)
     (cx : Cx al E gc W G p c A.sb.fs A.s.mem) (s : Bind.Stk al c A.s.mem (r.key :: ks)) (h : Fr A K 172 6 sg va vl) (cn : sg r.cell = nilWord) (hk : r.key ∈ al) :
-    ∃ A' K', Fr A' K' 172 6 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem ks ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ W y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
+    ∃ A' K', Fr A' K' 172 6 sg va vl ∧ Same A A' ∧ Bind.Stk al c A'.s.mem ks ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ Zb al c y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry (r.p2 + 5) z A' K' R → Runs E P gc coEntry r.p0 z A K R := by
   obtain ⟨hs, hv, hc⟩ := rowU r hr
   have B := cx.bs.bk (sg := sg) cx.g cx.co hk hl
+  have zi : Ins5 (Zb al c) (c.bp ks r.key sg) := B.num.ins (fun _ => .inl) (fun _ h => .inr (.inl h)) (.inr (.inr ⟨_, hk, rfl⟩))
   have SU : ∀ g S, sumOf [(dynunbindC, dynunbindCS)] g = some S → SumOk E P gc (Lb E gc W G p (c.bp ks r.key sg)) g S := sumOf_ok (by
     simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq]; exact (bfn hb _).2)
   obtain ⟨g1, g2, g3⟩ := cx.g.armed
@@ -325,6 +336,6 @@ theorem unbind_row (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hb : BFns
   have me : ∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = u2 (c.bp ks r.key sg) A.s.mem y.toNat := fun y hy => (m y hy).trans (by
     simp only [dynunbindS, unwindS, T.mm, T.ev]; rfl)
   have B' := B.u2
-  refine ⟨A', K', f, sm, stk_same (s.pop cx.bs cx.g cx.co hk hl) (cx.bs.keep fun y _ hy => u2_out B hy) B'.g (by omega) me, fun y h1 h2 => (me y h1).trans (u2_out B h2), run⟩
+  refine ⟨A', K', f, sm, stk_same (s.pop cx.bs cx.g cx.co hk hl) (cx.bs.keep fun y _ hy => u2_out B.ins hy) B'.g (by omega) me, fun y h1 h2 => (me y h1).trans (u2_out zi h2), run⟩
 end
 end Mvmproof.Co.Entry

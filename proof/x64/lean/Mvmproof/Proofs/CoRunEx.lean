@@ -116,7 +116,7 @@ theorem main_once {κ : Nat → Ans} (hκ : ∀ n, Y.Good false (κ n)) : ∃ e,
 
 /-- The middle, as it is here: straight to the end, NIL the result. -/
 theorem co_mid : MidOk (S gc) prog false true 0x10000 := by
-  intro κ s A K va u _ E _ B w0 hm _
+  intro κ s A K va u _ E _ _ B w0 hm _
   obtain ⟨⟨-, -, -, q⟩, -, -⟩ := id E
   obtain ⟨q1, q2⟩ := q rfl
   have hF : prog.fn coEntry = some coF := rfl
@@ -131,18 +131,19 @@ theorem co_mid : MidOk (S gc) prog false true 0x10000 := by
       exact ⟨a1.dj h2 (by omega), a2.dj h2 (by omega)⟩))
   have s0 : readZ A.s.mem (G.state 0) 8 = 2 := (rd (a := G.state 0) (S_ok.sw.state 0 ⟨by decide, by decide⟩) (m := CA + 0x2800) ⟨by decide⟩ (by decide)).trans q1
   have l2 : readZ A.s.mem (G.last 2) 8 = 0 := (rd (a := G.last 2) (S_ok.sw.last 2 ⟨by decide, by decide⟩) (m := CA + 0x2A08) ⟨by decide⟩ (by decide)).trans q2
-  refine .inr ⟨{ A with s := A.s }, kAfter .br K, va, nilWord, [], false, fun R hR => .brJump hF (by rw [B.st]; exact B.fit) coF_mid rfl trivial (by simp [uses]) rfl hR,
+  refine .inr ⟨{ A with s := A.s }, kAfter .br K, va, nilWord, [], false, fun R _ hR => .brJump hF (by rw [B.st]; exact B.fit) coF_mid rfl trivial (by simp [uses]) rfl hR,
     by rw [show ({ A with s := A.s } : Act).w = [] from w0]; exact fun _ _ _ _ _ ⟨_, _, h, _⟩ _ => (by simp at h), ⟨[], w0, fun _ h => nomatch h⟩, E,
     ⟨⟨B.st, B.fit, B.r17.imp_left k0, k0 B.r18, B.r19.imp_left k0⟩, B.sb, B.s0, B.s1, B.s2, B.runs⟩, by decide, ⟨nofun, l2.trans (show (0 : UInt64) = shrW 0 1 by decide), .inl (.inr s0)⟩, .inr s0, fun t M' ht _ => ?_⟩
   cases t
   · exact nofun
   · exact absurd rfl ht
 
-theorem co_keeps {κ : Nat → Ans} {s : Stt} (hκ : ∀ n, Y.Good true (κ n)) (h2 : Entered (S gc).P true κ s []) (h3 : (s.reg 4).toNat = Y.lo true + (D true).z) :
+theorem co_keeps {κ : Nat → Ans} {s : Stt} (hκ : ∀ n, Y.Good true (κ n)) (h2 : Entered (S gc).P true κ s []) (h3 : (s.reg 4).toNat = Y.lo true + (D true).z)
+    (h5 : s.reg 4 = Mvmproof.read64 s.mem (G.save 2 + 0)) :
     ∃ e, KeepsP Y (S gc).P prog gc (D true) true κ s e :=
   have hs : prog.fn coSetState = some coSetStateF := rfl
   have hF : prog.fn coEntry = some coF := rfl
-  start_keeps (S := S gc) (main := false) (j := true) (z := 0x10000) (F := coF) (d := D true) S_ok prog_fns hs hF coF_is (by decide) rfl rfl (by decide) co_mid rfl rfl hκ h2 h3
+  start_keeps (S := S gc) (main := false) (j := true) (z := 0x10000) (F := coF) (d := D true) S_ok prog_fns hs hF coF_is (by decide) rfl rfl (by decide) co_mid rfl rfl hκ h2 h3 h5
 
 open Classical in
 noncomputable def R (gc : Bool) (j : Bool) (κ : Nat → Ans) (s : Stt) : Ends := if h : ∃ e, KeepsP Y (S gc).P prog gc (D j) j κ s e then h.choose else .off []
@@ -186,8 +187,8 @@ theorem ex_weave : Weave Y prog gc ent ent D (R gc) false m0 := by
     rw [UInt64.add_zero] at e'
     rw [show m0.mem = M0 from rfl, e', e 8 (by simp), e 16 (by simp), e 24 (by simp)]
   · cases j
-    · rw [h4 rfl] at h2 ⊢; obtain ⟨e, he⟩ := main_once (gc := gc) h1; exact ⟨e, he.keeps h2⟩
-    · exact co_keeps h1 h2 h3
+    · rw [h4.1 rfl] at h2 ⊢; obtain ⟨e, he⟩ := main_once (gc := gc) h1; exact ⟨e, he.keeps h2⟩
+    · exact co_keeps h1 h2 h3 (h4.2 nofun)
   · cases k
     · exact absurd rfl hk
     · refine ⟨?_, .inl ?_⟩

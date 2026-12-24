@@ -24,7 +24,7 @@ structure KeepsP (Y : Lay ι) (T : Proto ι) (P : Prog) (gc : Bool) (d : Strand)
 
 variable {Y : Lay ι} {T : Proto ι} {P : Prog} {gc : Bool} {D : ι → Strand} {R : ι → (Nat → Ans) → Stt → Ends} {i0 : ι} {s0 : Stt} {j : ι} {κ : Nat → Ans} {s : Stt}
 
-theorem obeys_keeps (h : ∀ κ s, (∀ k, Y.Good j (κ k)) → Entered T j κ s [] → (s.reg 4).toNat = Y.lo j + (D j).z → (j = i0 → s = s0) → KeepsP Y T P gc (D j) j κ s (R j κ s)) :
+theorem obeys_keeps (h : ∀ κ s, (∀ k, Y.Good j (κ k)) → Entered T j κ s [] → (s.reg 4).toNat = Y.lo j + (D j).z → Starts T i0 s0 j s → KeepsP Y T P gc (D j) j κ s (R j κ s)) :
     Obeys Y T P gc D R i0 s0 j where
   runs κ s h1 h2 h3 h4 := (h κ s h1 h2 h3 h4).runs
   next κ s l e l1 h1 h2 h3 h4 hE hL hN ha := (h κ s h1 h2 h3 h4).ok l e l1 hE hL hN ha
@@ -169,10 +169,10 @@ structure Between (S : Sys ι) (j : ι) (z : Nat) (M0 : Nat → UInt8) (u v : UI
 /-- What the middle of `%co-entry` is to do, `main` the main computation.  It begins with the coroutine marked running, its first value `u` in the frame and nothing in flight.
 Either the run ends in it (or switches away for good), or it comes to the end with a result `v`; `l` is the log at the last entry. -/
 def MidOk (S : Sys ι) (P : Prog) (main j : ι) (z : Nat) : Prop :=
-  ∀ κ s A K va u, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → (s.reg 4).toNat = S.Y.lo j + z → Between S j z s.mem u nilWord A K va → A.w = [] →
+  ∀ κ s A K va u, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → (s.reg 4).toNat = S.Y.lo j + z → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Between S j z s.mem u nilWord A K va → A.w = [] →
     (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat) → u = readZ s.mem (S.c2 + 7) 8 →
     (∃ R, Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∨
-    ∃ A' K' va' v l k, (∀ R, Runs (S.Y.env j κ) P S.gc coEntry 30235 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R) ∧
+    ∃ A' K' va' v l k, (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 30235 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 107 z A K R) ∧
       SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' ∧ v ≠ 195932341 ∧
       Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
       ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q t M'
@@ -180,7 +180,8 @@ def MidOk (S : Sys ι) (P : Prog) (main j : ι) (z : Nat) : Prop :=
 /-- **A coroutine that starts in `%co-entry` keeps the protocol, if the middle of `%co-entry` does.** -/
 theorem start_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = some coSetStateF) {F : Fn} (hF : P.fn coEntry = some F) (hE : EntryFn F)
     {main j : ι} {z : Nat} (hz : 8000 ≤ z) (md : (S.gp j).md = 2) (h0 : S.id main = 0) (hmj : main ≠ j) (mid : MidOk S P main j z)
-    {d : Strand} (df : d.f = coEntry) (dz : d.z = z) {κ : Nat → Ans} {s : Stt} (hκ : ∀ n, S.Y.Good j (κ n)) (E : Entered S.P j κ s []) (h4 : (s.reg 4).toNat = S.Y.lo j + z) :
+    {d : Strand} (df : d.f = coEntry) (dz : d.z = z) {κ : Nat → Ans} {s : Stt} (hκ : ∀ n, S.Y.Good j (κ n)) (E : Entered S.P j κ s []) (h4 : (s.reg 4).toNat = S.Y.lo j + z)
+    (h5 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0)) :
     ∃ e, KeepsP S.Y S.P P S.gc d j κ s e := by
   obtain ⟨⟨all, cur, vn, q0⟩, hsb, hnil⟩ := id E
   have c2e := hS.c2 j
@@ -207,7 +208,7 @@ theorem start_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = s
   have j2 := (hS.id j).2; have c3 := hS.ctl.2.2
   have toD : ∀ {R}, Runs (S.Y.env j κ) P S.gc coEntry 0 z (s.act d.h) spilled R → Runs (S.Y.env j κ) P S.gc d.f 0 d.z (s.act d.h) spilled R := fun h => by rw [df, dz]; exact h
   -- the middle
-  rcases mid κ s A1 K1 (s.reg 12) _ hκ E h4 ⟨rst, a1.trans hsb, b0, b1, b2, run1⟩ (a2.trans rfl) am rfl with ⟨R, h1, h2, h3⟩ | ⟨A2, K2, va, v, l, k, r2, ok2, le2, E2, B, vn2, ⟨hkj, hl, hst⟩, lvm, hQ⟩
+  rcases mid κ s A1 K1 (s.reg 12) _ hκ E h4 h5 ⟨rst, a1.trans hsb, b0, b1, b2, run1⟩ (a2.trans rfl) am rfl with ⟨R, h1, h2, h3⟩ | ⟨A2, K2, va, v, l, k, r2, ok2, le2, E2, B, vn2, ⟨hkj, hl, hst⟩, lvm, hQ⟩
   · exact ⟨R, toD (r1 R h1), h2, h3⟩
   -- the end
   have fs2 : A2.sb.fs = S.Y.fs j := by rw [B.sb]; rfl
@@ -248,7 +249,7 @@ theorem start_keeps (hS : S.Ok) {P : Prog} (H : Fns P) (hs : P.fn coSetState = s
     (fun M' h => hQ t M' tj fun q h1 h2 => (h q h1 h2).trans (by rw [wrs_app]; exact wrs_pt (dm q h1)))
   have cX : ∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEnter 0 (down F.n A3.stack.length z) (A3.enter A3.stack) (fun v => K3 v || spilled v) R →
       Runs (S.Y.env j κ) P S.gc d.f 0 d.z (s.act d.h) spilled R := fun R q hR =>
-    toD (r1 R (r2 R (r3 R (.callX hF (by rw [hn, rst3.st]; exact rst3.fit) (hE.at_ 30327 _ (by kernel_rfl)) hR q))))
+    toD (r1 R (r2 R q (r3 R (.callX hF (by rw [hn, rst3.st]; exact rst3.fit) (hE.at_ 30327 _ (by kernel_rfl)) hR q))))
   rw [show (A3.enter A3.stack).w = A2.w from d2] at alt
   rcases alt with h | ⟨a, r, M, b, lvs, nl, h1⟩
   · exact ⟨_, cX (.off _) trivial h, ok2.other id, fun l' h1 _ h3 => by cases h3; exact h1⟩

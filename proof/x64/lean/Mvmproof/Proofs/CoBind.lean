@@ -197,15 +197,16 @@ structure Ins5 (W : UInt64 → Prop) (b : Bp) : Prop where
   e2 : ∀ i : Nat, i < 8 → W (shrW (b.N + 16) 1 + i.toUInt64)
   fa : ∀ i : Nat, i < 1 → W (b.fa + i.toUInt64)
   ca : ∀ i : Nat, i < 2 → W (shrW b.ca 1 + i.toUInt64)
-theorem Bk.ins (h : Bk E gc W G p b fs M) : Ins5 W b := by
-  have n := h.num.nums
+theorem Num.ins {Z : UInt64 → Prop} (h : Num b) (w1 : ∀ y, Rg (b.f0.toNat + 268438608) 16 y → Z y) (w2 : ∀ y, Rg (b.ex.toNat / 2) (8 * b.cw.toNat + 1024) y → Z y) (w3 : Z b.fa) : Ins5 Z b := by
+  have n := h.nums
   obtain ⟨⟨f1, f2, ex0, ex1, ex2, cw0, cw2, wf0, wf1, wf2, D0, D1, k0, k1, v1, s1, s2, s3⟩, nN, nbk, a0, a1, c0, c1, nfa, nca, nnx, ndp⟩ := n
   have e16 : (b.N + 16).toNat = b.N.toNat + 16 := nt_add (by show _ + 16 < _; omega)
-  refine ⟨fun i hi => h.w1 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi), fun i hi => h.w1 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi), fun i hi => h.w2 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi),
-    fun i hi => h.w2 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi), fun i hi => ?_, fun i hi => h.w2 _ (rg (n := 2) ?_ ?_ ?_ (by decide) i hi)⟩
+  refine ⟨fun i hi => w1 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi), fun i hi => w1 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi), fun i hi => w2 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi),
+    fun i hi => w2 _ (rg (n := 8) ?_ ?_ ?_ (by decide) i hi), fun i hi => ?_, fun i hi => w2 _ (rg (n := 2) ?_ ?_ ?_ (by decide) i hi)⟩
   case refine_13 => obtain rfl : i = 0 := by omega
-                    rw [show b.fa + (0 : Nat).toUInt64 = b.fa from UInt64.add_zero _]; exact h.w3
+                    rw [show b.fa + (0 : Nat).toUInt64 = b.fa from UInt64.add_zero _]; exact w3
   all_goals (try rw [nt_shr1]); omega
+theorem Bk.ins (h : Bk E gc W G p b fs M) : Ins5 W b := h.num.ins h.w1 h.w2 h.w3
 end
 
 /-! ## The helpers -/

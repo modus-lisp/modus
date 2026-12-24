@@ -8,7 +8,9 @@
 #    are expected to change; their bytes are not compared here — use
 #    build-matrix-compare.sh for a change that claims to be byte-identical.)
 # 2. WEB.  FIX's JS-MVM image must boot under node and evaluate (* 6 7).
-#    2b: threads on FIX's AArch64 CLI (test/run-thread-start.sh).  2c: layers
+#    2b: the hosted threading and actor tests on FIX's x64 and AArch64 CLIs
+#    (test/run-hosted-threads.sh), and starting a thread on AArch64, twenty
+#    times (test/run-thread-start.sh).  2c: layers
 #    written by OLDER compilers must still run on FIX's x64, i386 and AArch64
 #    CLIs (test/pea-old.sh), and division by zero must signal on each.
 # 3. CONFORMANCE.  scripts/ansi-sweep.sh runs the upstream ansi-test suite
@@ -17,8 +19,6 @@
 #    time is reported as a flake; one that passes on BASE and fails on FIX
 #    again fails the gate.  A shard that does not finish at FIX but did at
 #    BASE fails it too.
-#    Before it, threads: starting one on AArch64 (under qemu), and on x64 the
-#    hosted threading and actor tests, 4 runs each (test/run-hosted-threads.sh).
 # 4. DDC -- x64, AArch64 and RV32 -- at both refs, in the background from the
 #    start (about 14 minutes, so it overlaps 1-3): the self-hosted compiler
 #    must rebuild the UEFI x64 image byte-for-byte as SBCL built it
@@ -31,7 +31,9 @@
 #    skips all three.
 #
 # Worktrees, images and transcripts go in WORKDIR (default /var/tmp/modus-gate),
-# which is left in place for inspection.  Exit 0 = PASS.
+# which is left in place for inspection.  Exit 0 = PASS.  A check that could not
+# run (no node, no qemu, a MODUS_GATE_NO_x) does not fail the gate; the verdict
+# line names it: "VERDICT: PASS -- NOT CHECKED: web, aarch64 threads".
 set -u
 BASE_REF=${1:?usage: acceptance-gate.sh BASE-REF FIX-REF [WORKDIR]}
 FIX_REF=${2:?usage: acceptance-gate.sh BASE-REF FIX-REF [WORKDIR]}
@@ -72,6 +74,11 @@ fi
 BASE_WT=$(wt_for "$BASE_REF") || exit 2
 FIX_WT=$(wt_for "$FIX_REF") || exit 2
 FAIL=0
+# A check that could not run is not a check that passed: the verdict names each one.
+SKIPPED=""
+skip() { # name reason
+  echo "$1: skipped ($2)"; SKIPPED="$SKIPPED${SKIPPED:+, }$1"
+}
 
 # ---- 4. DDC, started first: it needs only the two trees --------------------
 ddc_start() { # side worktree
@@ -147,21 +154,31 @@ if [ -z "${MODUS_GATE_NO_WEB:-}" ] && command -v node > /dev/null 2>&1 && [ -s "
     echo "$WEBOUT" | grep -aE 'FAULT|Error|unknown opcode|relocation' | head -3
   fi
 else
-  echo "web: skipped (MODUS_GATE_NO_WEB, no node, or no web image)"
+  skip web "MODUS_GATE_NO_WEB, no node, or no web image"
 fi
 
-# ---- 2b. threads on AArch64 ---------------------------------------------------
-# The sweep below is x64's: an AArch64 release once shipped with MAKE-THREAD
-# crashing two times in three.  Twenty fresh processes, one thread each.
+# ---- 2b. threads --------------------------------------------------------------
+# ansi-test starts no thread: 96278f52 and 3587e5da each broke actors or the two-thread
+# path at every run, on x64 and AArch64, and both passed this gate.  And an AArch64
+# release once shipped with MAKE-THREAD crashing two times in three, hence twenty fresh
+# processes that start one thread each.  These and 2c run side by side.
+threads_check() { # name log command...
+  local name=$1 log=$WORKDIR/$2; shift; shift
+  if "$@" > "$log" 2>&1; then echo "$name: PASS ($(tail -1 "$log"))"
+  else echo "$name: FAIL ($(tail -1 "$log"); see $log)"; fi
+}
+rm -f "$WORKDIR"/threads-*.verdict
+threads_check "x64 threads" x64-threads.log "$FIX_WT/test/run-hosted-threads.sh" "$CLI_FIX" 4 \
+  > "$WORKDIR/threads-x64.verdict" & t1=$!
 A64=$(find "$WORKDIR/mx-fix/aarch64-cli/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)
+t2= t3=
 if [ -n "$A64" ] && command -v qemu-aarch64-static > /dev/null 2>&1; then
-  if "$FIX_WT/test/run-thread-start.sh" "$A64" 20 qemu-aarch64-static > "$WORKDIR/a64-threads.log" 2>&1; then
-    echo "aarch64 threads: PASS ($(tail -1 "$WORKDIR/a64-threads.log"))"
-  else
-    echo "aarch64 threads: FAIL ($(tail -1 "$WORKDIR/a64-threads.log"); see $WORKDIR/a64-threads.log)"; FAIL=1
-  fi
+  threads_check "aarch64 thread start" a64-start.log "$FIX_WT/test/run-thread-start.sh" "$A64" 20 qemu-aarch64-static \
+    > "$WORKDIR/threads-a64-start.verdict" & t2=$!
+  threads_check "aarch64 threads" a64-threads.log "$FIX_WT/test/run-hosted-threads.sh" "$A64" 2 qemu-aarch64-static \
+    > "$WORKDIR/threads-a64.verdict" & t3=$!
 else
-  echo "aarch64 threads: skipped (no aarch64 CLI, or no qemu-aarch64-static)"
+  skip "aarch64 threads" "no aarch64 CLI, or no qemu-aarch64-static"
 fi
 
 # ---- 2c. layers from older compilers --------------------------------------------
@@ -184,18 +201,19 @@ rm -f "$WORKDIR"/old-*.verdict
 if [ -x "$FIX_WT/test/pea-old.sh" ]; then
   old_peas x64 x64-cli "" 64 & p1=$!; old_peas i386 i386-cli "" i386 & p2=$!; old_peas aarch64 aarch64-cli qemu-aarch64-static 64 & p3=$!
   wait $p1 $p2 $p3
-  cat "$WORKDIR"/old-*.verdict
+  for v in "$WORKDIR"/old-*.verdict; do
+    case $(cat "$v") in
+      *": skipped ("*) l=$(cat "$v"); l2=${l#*: skipped (}; skip "${l%%: skipped*}" "${l2%)}" ;;
+      *) cat "$v" ;;
+    esac
+  done
   ! grep -q FAIL "$WORKDIR"/old-*.verdict || FAIL=1
-fi
-
-# ---- 2d. threads on x64 --------------------------------------------------------
-# ansi-test starts no thread: 96278f52 and 3587e5da each broke actors or the two-thread
-# path at every run, and both passed this gate.
-if "$FIX_WT/test/run-hosted-threads.sh" "$CLI_FIX" 4 > "$WORKDIR/x64-threads.log" 2>&1; then
-  echo "x64 threads: PASS ($(tail -1 "$WORKDIR/x64-threads.log"))"
 else
-  echo "x64 threads: FAIL ($(tail -1 "$WORKDIR/x64-threads.log"); see $WORKDIR/x64-threads.log)"; FAIL=1
+  skip "old peas" "no test/pea-old.sh at fix"
 fi
+wait $t1 $t2 $t3
+cat "$WORKDIR"/threads-*.verdict
+! grep -q FAIL "$WORKDIR"/threads-*.verdict || FAIL=1
 
 # ---- 3. conformance -----------------------------------------------------------
 echo "-- upstream ansi-test sweep on both CLIs --"
@@ -251,7 +269,7 @@ ddc_verdict() { # kind label
   b=$(cat "$WORKDIR/$1-base.verdict" 2>/dev/null || echo X)
   f=$(cat "$WORKDIR/$1-fix.verdict" 2>/dev/null || echo X)
   if [ "$f" = skipped ]; then
-    echo "$2: skipped"
+    skip "$2" "MODUS_GATE_NO_DDC, or no script for it at fix"
   elif [ "$f" = 0 ]; then
     echo "$2: PASS"
   elif [ "$b" = 0 ] || [ "$b" = skipped ]; then
@@ -265,4 +283,5 @@ ddc_verdict ddc "ddc x64 (UEFI image)"
 ddc_verdict aa64 "ddc aarch64 (Linux image)"
 ddc_verdict rv32 "ddc riscv32 (Linux image, 30-bit target)"
 
-if [ $FAIL -eq 0 ]; then echo "VERDICT: PASS"; exit 0; else echo "VERDICT: FAIL"; exit 1; fi
+NOTRUN=${SKIPPED:+ -- NOT CHECKED: $SKIPPED}
+if [ $FAIL -eq 0 ]; then echo "VERDICT: PASS$NOTRUN"; exit 0; else echo "VERDICT: FAIL$NOTRUN"; exit 1; fi

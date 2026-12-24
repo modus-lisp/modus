@@ -13,6 +13,12 @@
                  (error (e) (princ-to-string e))) "signal")
 (check "catch-all" (handler-case (handler-bind ((error (function noise))) (error "signal"))
                      (t (e) (princ-to-string e))) "signal")
+(check "beside a signal nobody handles"
+       (handler-case (handler-bind ((error (lambda (c) (declare (ignore c)) (signal "more noise")))) (error "signal"))
+         (error (e) (princ-to-string e))) "signal")
+(check "cerror beside one"
+       (handler-case (handler-bind ((error (lambda (c) (declare (ignore c)) (signal "more noise")))) (cerror "go on" "signal"))
+         (error (e) (princ-to-string e))) "signal")
 (check "cerror" (handler-case (handler-bind ((error (function noise))) (cerror "go on" "signal"))
                   (error (e) (princ-to-string e))) "signal")
 (check "from the runtime" (handler-case (handler-bind ((error (function noise))) (car (opaque 5)))

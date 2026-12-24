@@ -2768,13 +2768,37 @@
        (cons t t))
       (t (cons nil t)))))
 
+(defvar *subtypep-memo* nil
+  "EQ hash: a COMMON-LISP type symbol -> alist of another -> %SUBTYPEP-RESULT's cons for the two.
+   A program may not redefine either (CLHS 11.1.2.1.2), so an answer never changes.")
+
+(defun %subtypep-named (t1 t2)
+  "%SUBTYPEP-RESULT of two symbols, remembered when both are COMMON-LISP's: (subtypep
+   (array-element-type a) 'character), asked for each element, took 1 us each time."
+  (let* ((memo *subtypep-memo*)
+         (e (and memo (assoc t2 (gethash t1 memo) :test (function eq)))))
+    (if e
+        (cdr e)
+        (let ((r (%subtypep-result t1 t2)))
+          ;; the package asked on the miss alone; main thread only, as *UAET-MEMO*
+          (when (and (%mvm-on-main-thread-p)
+                     (eq (symbol-package t1) (find-package "COMMON-LISP"))
+                     (eq (symbol-package t2) (find-package "COMMON-LISP")))
+            (unless memo
+              (setq memo (make-hash-table :test (quote eq)))
+              (setq *subtypep-memo* memo))
+            (puthash t1 memo (cons (cons t2 r) (gethash t1 memo))))
+          r))))
+
 (defun subtypep (t1 t2 &optional env)
   "Check subtype relationship with condition type support.
    Returns multi-values (sub valid) per ANSI.
    Note: dropped &rest args because the &rest+MV-tail combination
    was clobbering the MV-COUNT in some call paths."
   (declare (ignore env))   ; as TYPEP: accepted, types here need no environment
-  (let ((r (%subtypep-result t1 t2)))
+  (let ((r (if (and (symbolp t1) (symbolp t2) t1 t2)
+               (%subtypep-named t1 t2)
+               (%subtypep-result t1 t2))))
     (values (car r) (cdr r))))
 
 (defun subtypep* (t1 t2)

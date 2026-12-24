@@ -785,14 +785,30 @@
   (let ((nh (%sym-name-or-hash name)))
     (if nh (cdr nh) nil)))
 
+(defvar *struct-find-memo* nil
+  "EQ hash: symbol NAME -> what %FIND-STRUCT-TYPE-SCAN answered, :NONE for a miss.  TYPEP and
+   SUBTYPEP ask of every name that is no built-in type's, and the scan walks every structure
+   in the image, twice for a miss: with 600 defined, (typep 5 'some-class) took 5 us.  Dropped
+   where *STRUCT-TYPES* is set; stored as *CLOS-FIND-MEMO* is (%CLOS-MEMO-PUT).")
+
 (defun %find-struct-type (name)
-  "Return the struct-type descriptor for NAME (a symbol), or NIL.  The
-   registry is searched for NAME itself first (EQ), then by name hash."
+  "Return the struct-type descriptor for NAME (a symbol), or NIL -- through *STRUCT-FIND-MEMO*."
+  (if (and (symbolp name) name (not (eq name t)))
+      (let* ((memo *struct-find-memo*) (hit (and memo (gethash name memo))))
+        (cond ((eq hit :none) nil)
+              (hit)
+              (t (let* ((head *struct-types*) (d (%find-struct-type-scan name)))
+                   (%clos-memo-put 3 name (or d :none) head)
+                   d))))
+      (%find-struct-type-scan name)))
+
+(defun %find-struct-type-scan (name)
+  "The registry searched for NAME itself first (EQ), then by name hash."
   (let ((cur *struct-types*))
     (loop
       (when (null cur) (return nil))
       (when (eq (%struct-type-desc-name (cdr (car cur))) name)
-        (return-from %find-struct-type (cdr (car cur))))
+        (return-from %find-struct-type-scan (cdr (car cur))))
       (setq cur (cdr cur))))
   (let ((key (%struct-name-hash name)))
     (if (null key) nil
@@ -822,7 +838,8 @@
         (when (not (= (car (car cur)) key))
           (setq new-reg (cons (car cur) new-reg)))
         (setq cur (cdr cur)))
-      (setq *struct-types* (cons (cons key desc) new-reg)))
+      (setq *struct-types* (cons (cons key desc) new-reg))
+      (setq *struct-find-memo* nil))
     name))
 
 (defun %struct-instance-p (x)
@@ -4062,7 +4079,8 @@
           (setf (svref dm (logand h 255)) (cons name gf)))))))
 
 (defun %clos-memo-put (which key val head)
-  "KEY -> VAL into memo WHICH (0 *GF-FIND-MEMO*, 1 *GF-FIND-SETF-MEMO*, 2 *CLOS-FIND-MEMO*),
+  "KEY -> VAL into memo WHICH (0 *GF-FIND-MEMO*, 1 *GF-FIND-SETF-MEMO*, 2 *CLOS-FIND-MEMO*,
+   3 *STRUCT-FIND-MEMO*),
    made if absent -- and only while the list the answer was scanned from still starts at HEAD:
    a GF or class defined since would make a stored miss permanent.  ANY THREAD.  A worker takes
    the runtime lock, which also makes the shared heap the active one, so the table and its
@@ -4071,13 +4089,16 @@
    own thread made that main had not made first scanned every GF -- twice for a miss."
   (let ((w (%gf-cache-writable-p)))
     (unless w (%rt-enter))
-    (when (eq head (if (= which 2) *clos-classes* *generic-functions*))
+    (when (eq head (cond ((= which 2) *clos-classes*) ((= which 3) *struct-types*)
+                         (t *generic-functions*)))
       (let ((memo (cond ((= which 0) *gf-find-memo*) ((= which 1) *gf-find-setf-memo*)
+                        ((= which 3) *struct-find-memo*)
                         (t *clos-find-memo*))))
         (when (null memo)
           (setq memo (make-hash-table :test (quote eq)))
           (cond ((= which 0) (setq *gf-find-memo* memo))
                 ((= which 1) (setq *gf-find-setf-memo* memo))
+                ((= which 3) (setq *struct-find-memo* memo))
                 (t (setq *clos-find-memo* memo))))
         (puthash key memo val)))
     (unless w (%rt-leave))

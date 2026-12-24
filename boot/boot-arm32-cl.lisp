@@ -709,7 +709,7 @@
                    ;; rest in the FIFO: the UART's flow control (AFE) then holds the radio, as it
                    ;; did when nothing read it.  So whatever the core does -- seconds of TLS
                    ;; arithmetic, a page decoded, a collection -- the radio is read.  FIQ's own
-                   ;; r8-r13 only; any other FIQ goes on to NEXT (the sampler).
+                   ;; r8-r13 only; any other FIQ goes on to NEXT.
                    (let ((top (lbl)) (full (lbl)) (done (lbl)))
                      (imm +arm-r8+ #x0E800000)                          ; the OS timer
                      (arm32-ldr buf +arm-r9+ +arm-r8+ #x14)             ; OSSR
@@ -749,7 +749,23 @@
                      (arm32-str buf +arm-r9+ +arm-r8+ #x0C)             ; OSMR3
                      (arm32-mov-imm buf +arm-r9+ 0 8)
                      (arm32-str buf +arm-r9+ +arm-r8+ #x14)             ; OSSR: M3 cleared
+                     (arm32-ldr buf +arm-r9+ +arm-r8+ #x14)             ; read back: the write has arrived
                      (w #xE25EF004)))                                   ; SUBS pc, lr, #4
+                 (emit-stray-fiq (sampler)
+                   ;; AN FIQ NOBODY ASKED FOR, the sampler off (vars +192 zero): on the real chip the
+                   ;; controller holds the line a moment after OSSR's M3 is cleared, so the ring's FIQ
+                   ;; can come again with nothing to do.  Not the sampler's: it drew over the Palm's
+                   ;; screen and slowed it to a crawl.  The ring's source alone is left unmasked, so
+                   ;; that some other one, still asserted, cannot come for ever.  FIQ's r8-r13 only.
+                   (imm +arm-r8+ (+ +arm32-cl-vars-va+ 192))
+                   (arm32-ldr buf +arm-r8+ +arm-r8+ 0)
+                   (arm32-cmp-imm buf +arm-r8+ 0 0)
+                   (bc +arm-cc-ne+ sampler)
+                   (imm +arm-r8+ #x0E900000)                            ; the interrupt controller
+                   (imm +arm-r9+ #x20000000)                            ; timer match 3
+                   (arm32-str buf +arm-r9+ +arm-r8+ 4)                  ; ICMR
+                   (arm32-ldr buf +arm-r9+ +arm-r8+ 4)
+                   (w #xE25EF004))                                      ; SUBS pc, lr, #4
                  (emit-sampler ()
                    ;; THE SAMPLER (FIQ: OS timer match 2, routed to FIQ, armed from Lisp with vars
                    ;; +192 set, which has the pager return with FIQ unmasked): the interrupted pc
@@ -1135,8 +1151,10 @@
                   do (here l)
                      (if (and fb (= k 7))
                          (if rx
-                             (let ((smp (lbl)))
-                               (emit-rx-drain smp)
+                             (let ((stray (lbl)) (smp (lbl)))
+                               (emit-rx-drain stray)
+                               (here stray)
+                               (emit-stray-fiq smp)
                                (here smp)
                                (emit-sampler))
                              (emit-sampler))

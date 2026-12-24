@@ -35,7 +35,7 @@ theorem GI.cval (g : GI E gc W G p fs M) (v : UInt64) :
     (∀ i : Nat, i < 8 → E.O (p.c2 + 7 + i.toUInt64) ∧ ¬ CcW fs (p.c2 + 7 + i.toUInt64) ∧ (gc = true → ∀ c ∈ cfgWords, 8 ≤ (p.c2 + 7 + i.toUInt64 - c).toNat)) ∧
     (gc = true → ∀ M' : Nat → UInt8, (∀ y : UInt64, ¬ CcW fs y → M' y.toNat = M y.toNat) →
       CardIn E.G M' (p.c2 + 7) ∧ Guarded E M' fs (guardLets M' fs p.c2 v = true)) :=
-  ⟨fun i hi => g.w _ (g.v2 i hi), fun h M' hM => g.st h M' (fun y h1 _ => hM y h1) v⟩
+  ⟨fun i hi => g.w _ (g.v2 i hi), fun h M' hM => g.st h M' (fun y _ h1 _ => hM y h1) v⟩
 
 theorem gset_ok (hc : SumOk E P gc (Lam E gc W G p) gvCell cellHS) (h1 : P.fn dynbAddr = some dynbAddrF) (h : P.fn gvSet = some gvSetF) :
     SumOk E P gc (Lam E gc W G p) gvSet gsetS := by

@@ -1,0 +1,183 @@
+import Mvmproof.Proofs.CoWords
+import Mvmproof.Proofs.Proto
+
+/-!
+# Coroutines keep the protocol
+
+`coP` is the protocol of `Proto.lean` for coroutines: the save areas are the control page's, a computation can be entered when
+its state word says made or run, and what memory must be is `GA` for everyone, `cur` the one entered, and a value in flight.
+`transfer_keeps`: a call of `coroutine-transfer` leaves as the protocol wants, and when it is entered again it returns the value.
+-/
+namespace Mvmproof.Co
+open Mvmproof
+
+variable {ι : Type} [DecidableEq ι]
+
+/-- The computations: where their stacks and windows are, their ids, what each may write, what each knows of its globals;
+and `Q`, what the program itself wants of memory when `j` is entered. -/
+structure Sys (ι : Type) where
+  Y : Lay ι
+  gc : Bool
+  G : Gc
+  gs : UInt64
+  id : ι → UInt64
+  gp : ι → Gp
+  c2 : UInt64
+  W : ι → UInt64 → Prop
+  Q : ι → (Nat → UInt8) → Prop
+
+variable (S : Sys ι)
+
+def Sys.sb (j : ι) : Bases := ⟨S.Y.fs j, S.gs⟩
+/-- Everyone's invariant. -/
+def Sys.All (M : Nat → UInt8) (va : UInt64) : Prop := ∀ k i κ, GA (S.Y.env i κ) S.gc (S.W k) S.G (S.gp k) (S.sb k) M va
+def Sys.live (M : Nat → UInt8) (k : ι) : Prop := readZ M (S.G.state (S.id k)) 8 = 1 ∨ readZ M (S.G.state (S.id k)) 8 = 2
+
+structure Sys.Ok : Prop where
+  id : ∀ j, IdOk (S.id j)
+  inj : ∀ {j k}, S.id j = S.id k → j = k
+  fs : ∀ j, S.Y.fs j = sarW (S.G.dlt (S.id j)) 1
+  c2 : ∀ j, (S.gp j).c2 = S.c2
+  pass : ∀ j k, Pass (S.W j) (S.Y.fs j) (S.W k) (S.Y.fs k)
+  O : ∀ {j y}, S.W j y → S.Y.O y ∧ ∀ k, ¬ CcW (S.Y.fs k) y
+  sw : ∀ j, WSw (S.W j) S.G
+  v2 : ∀ j, In8 (S.W j) (S.c2 + 7)
+  ctl : S.G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ S.G.c.toNat ∧ S.G.c.toNat < 2 ^ 48
+  clr : Clr S.G S.c2
+  Q : ∀ {M M' : Nat → UInt8}, (∀ x, S.Y.O x → M x.toNat = M' x.toNat) → ∀ j, S.Q j M → S.Q j M'
+
+def Sys.P : Proto ι where
+  sv j := S.G.save (S.id j)
+  sb := S.sb
+  live := S.live
+  I j M va := S.All M va ∧ readZ M S.G.cur 8 = shrW (S.id j) 1 ∧ readZ M (S.c2 + 7) 8 ≠ 195932341 ∧ S.Q j M
+
+variable {S}
+
+theorem In8.rd {W : UInt64 → Prop} {a : UInt64} {M M' : Nat → UInt8} (h : In8 W a) (hM : ∀ y, W y → M y.toNat = M' y.toNat) : readZ M a 8 = readZ M' a 8 :=
+  readZ_congr fun i hi => hM _ (h i hi)
+
+theorem Sys.All.keep (h : S.All M va) (hS : S.Ok) (hM : ∀ y : UInt64, S.Y.O y → (∀ k, ¬ CcW (S.Y.fs k) y) → (∀ k, ¬ S.W k y) → M' y.toNat = M y.toNat) : S.All M' va := fun k i κ =>
+  (h k i κ).keepO fun y h0 h1 h2 => hM y (Lay.env_O.mp h0)
+    (fun j hj => (hS.pass j k y (.inr hj)).elim h2 h1) (fun j hj => (hS.pass j k y (.inl hj)).elim h2 h1)
+
+theorem Sys.Ok.proto (hS : S.Ok) : S.P.Ok S.Y where
+  sv j o ho i hi := (hS.O ((hS.sw j).save _ (hS.id j) o ho i hi)).1
+  live {M M'} h j hl := by
+    have e : readZ M (S.G.state (S.id j)) 8 = readZ M' (S.G.state (S.id j)) 8 := In8.rd ((hS.sw j).state _ (hS.id j)) fun y hy => h y (hS.O hy).1
+    show _ ∨ _; rw [← e]; exact hl
+  I {M M'} h j va hI := by
+    obtain ⟨a, b, c, d⟩ := hI
+    refine ⟨a.keep hS fun y h0 _ _ => (h y h0).symm, ?_, ?_, hS.Q h j d⟩
+    · rw [← In8.rd (hS.sw j).cur fun y hy => h y (hS.O hy).1]; exact b
+    · rw [← In8.rd (hS.v2 j) fun y hy => h y (hS.O hy).1]; exact c
+
+/-- `j` runs, and since it was entered, with memory `M0`, it left the others' save areas alone. -/
+structure Sys.Runs1 (S : Sys ι) (j : ι) (M0 M : Nat → UInt8) (va : UInt64) : Prop where
+  all : S.All M va
+  cur : readZ M S.G.cur 8 = shrW (S.id j) 1
+  oth : ∀ k, k ≠ j → (S.live M k → S.live M0 k) ∧ SameW (S.G.save (S.id k)) M M0
+
+/-- **A call of `coroutine-transfer` from `j` to a live `k`.**  `M0` is memory when `j` was entered last. -/
+theorem transfer_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat → Ans} (hκ : ∀ n, S.Y.Good j (κ n)) (hc : SumOk (S.Y.env j κ) P S.gc (Lam (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j)) gvCell cellHS)
+    {A : Act} {K : Nat → Bool} {z : Nat} {v va sp bp ip : UInt64} {M0 : Nat → UInt8} {s : Stt}
+    (h0 : A.stack = []) (hh : A.hd = A.hd0) (hz : 6400 ≤ z) (hsb : A.sb = S.sb j) (hy : K 0 = false ∧ A.s.reg 0 = S.id k) (hv : K 1 = false ∧ A.s.reg 1 = v)
+    (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
+    (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 2) (R0 : S.Runs1 j M0 A.s.mem va) (hjk : k ≠ j) (lv : S.live A.s.mem k) (vn : v ≠ 195932341)
+    (lb : P.lab ip = some (coTransfer, 169)) (hbp : bp.toNat + 8 = S.Y.lo j + z) (hsp : sp.toNat + 160 = bp.toNat) (hs : bp.toNat < S.Y.hi j ∧ S.Y.hi j < 2 ^ 61)
+    (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = left S.G (S.gp j) (S.id j) (S.id k) v sp bp ip A.s.mem q.toNat) → S.Q k M') :
+    ∃ c M1, Runs (S.Y.env j κ) P S.gc coTransfer 0 z A K (.off (.call c M1 :: A.w)) ∨
+      ∃ a r M b, Leaves S.Y S.P j M0 (.away a r M b) ∧ (let w := .away a r M b :: .call c M1 :: A.w
+        Runs (S.Y.env j κ) P S.gc coTransfer 0 z A K (.off w) ∧
+        (Entered S.P j κ s w → ∃ s' K', Runs (S.Y.env j κ) P S.gc coTransfer 0 z A K (.ret s' K' A.sb w) ∧
+          (K' 16 = false ∧ s'.reg 16 = readZ (memAt κ s w) (S.c2 + 7) 8) ∧ (K' 17 = false ∧ ∃ va', s'.reg 17 = va' ∧ S.Runs1 j (memAt κ s w) s'.mem va') ∧ K' 18 = false ∧
+          (K' 19 = false ∧ s'.reg 19 = nilWord) ∧ ∀ q : UInt64, ¬ CcW A.sb.fs q → s'.mem q.toNat = writeN (memAt κ s w) (S.c2 + 7) nilWord 8 q.toNat)) := by
+  have ix := hS.id j; have iy := hS.id k
+  have e2 : (S.gp j).c2 = S.c2 := hS.c2 j
+  have hne : S.id k ≠ S.id j := fun h => hjk (hS.inj h)
+  have fsb : A.sb.fs = S.Y.fs j := by rw [hsb]; rfl
+  have ek : (⟨sarW (S.G.dlt (S.id k)) 1, A.sb.gs⟩ : Bases) = S.sb k := by rw [hsb]; unfold Sys.sb; rw [hS.fs k]
+  have hcl : Clr S.G (S.gp j).c2 := by rw [e2]; exact hS.clr
+  obtain ⟨M1, n1, alt⟩ := transfer_run (E := S.Y.env j κ) (W := S.W j) (W' := S.W k) (p := S.gp j) (p' := S.gp k) (x := S.id j) (y := S.id k) (sp := sp) (bp := bp) (ip := ip)
+    H hc h0 hh hz hy hv h17 h18 h19 hna (by rw [hsb]; exact R0.all j j κ) ⟨ix, iy, R0.cur, hne, lv⟩
+    (by rw [ek]; exact R0.all k j κ)
+    (by rw [fsb, ← hS.fs k]; exact hS.pass j k) lb hbp hsp (by omega) (fun y hy => by
+      obtain ⟨a, h1, h2⟩ := (hκ _).1 y hy
+      exact ⟨a, Lay.env_O.mpr h1, h2⟩) (hκ _).2
+  refine ⟨S.G.call (S.id k), M1, ?_⟩
+  rcases alt with ⟨_, a2⟩ | ⟨M2, n2, a1, a2⟩
+  · exact .inl a2
+  have hct := hS.ctl
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, -⟩ := cpAt hct iy
+  have k2 := iy.2; have c3 := hct.2.2
+  have lk : ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], Dj schedLock (S.G.save (S.id k) + o) := fun o ho => by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
+    rcases ho with rfl | rfl | rfl | rfl
+    · rw [UInt64.add_zero]; exact hcl.at c3 (by simp) b1 (by omega)
+    · exact hcl.at c3 (by simp) b2 (by omega)
+    · exact hcl.at c3 (by simp) b3 (by omega)
+    · exact hcl.at c3 (by simp) b4 (by omega)
+  let Me := Mvmproof.write64 M2 schedLock 0
+  let Ml := left S.G (S.gp j) (S.id j) (S.id k) v sp bp ip A.s.mem
+  have me : ∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → Me q.toNat = Ml q.toNat := fun q h1 h2 => by
+    show Mvmproof.write64 M2 schedLock 0 q.toNat = left _ _ _ _ _ _ _ _ _ _
+    rw [left_eq]; exact writeN_pt (n2 q (by rw [fsb]; exact h1) (by rw [← hS.fs k]; exact h2))
+  have rw8 : ∀ {i : ι} {a : UInt64}, In8 (S.W i) a → readZ Me a 8 = readZ Ml a 8 := fun h => In8.rd h fun y hy => me y ((hS.O hy).2 j) ((hS.O hy).2 k)
+  have sv : ∀ i, ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], Mvmproof.read64 Me (S.G.save (S.id i) + o) = readZ Ml (S.G.save (S.id i) + o) 8 := fun i o ho => by
+    rw [← readZ_8]; exact rw8 ((hS.sw i).save _ (hS.id i) o ho)
+  have s0 : Mvmproof.read64 Me (S.G.save (S.id j) + 0) = sp := by rw [sv j 0 (by simp), UInt64.add_zero]; exact left_sp hct hcl ix iy
+  have s5 : Mvmproof.read64 Me (S.G.save (S.id j) + 0x38) = bp := (sv j _ (by simp)).trans (left_bp hct hcl ix iy)
+  have si : Mvmproof.read64 Me (S.G.save (S.id j) + 0x28) = ip := (sv j _ (by simp)).trans (left_ip hct hcl ix iy)
+  have lv' : ∀ i, S.live Me i ↔ S.live A.s.mem i := fun i => by
+    have e : readZ Me (S.G.state (S.id i)) 8 = readZ A.s.mem (S.G.state (S.id i)) 8 := (rw8 ((hS.sw i).state _ (hS.id i))).trans (left_st hct hcl ix iy _ (hS.id i))
+    unfold Sys.live; rw [e]
+  have wj := hS.sw j
+  have inW : ∀ q ∈ trA S.G (S.gp j) (S.id j) (S.id k) v sp bp ip ++ trB S.G (S.id k), In8 (S.W j) q.1 := by
+    obtain ⟨x0, x1⟩ := wj.scan _ ix
+    have y0 := (wj.scan _ iy).1
+    have w := wj.save _ ix
+    have w0 := w 0 (by simp); rw [UInt64.add_zero] at w0
+    simp only [trA, trB, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+    exact ⟨by rw [e2]; exact hS.v2 j, wj.last _ iy, w0, w _ (by simp), w _ (by simp), w _ (by simp), x1 _ (by simp), x1 _ (by simp), x1 _ (by simp), x1 _ (by simp), x0,
+      wj.rtop, wj.mtop, wj.rwin, wj.cur, y0, wj.lock⟩
+  have all' : S.All Me va := R0.all.keep hS fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (h2 j) inW)
+  have ld : ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], Mvmproof.read64 M2 (S.G.save (S.id k) + o) = Mvmproof.read64 Me (S.G.save (S.id k) + o) := fun o ho =>
+    (read64_write64_dj _ _ (lk o ho)).symm
+  refine .inr ⟨_, _, Me, _, ⟨k, va, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, ek, ⟨all', ?_, ?_, hQ Me me⟩, ?_, fun i hi => ⟨fun h => (R0.oth i hi).1 ((lv' i).mp h), fun o ho => ?_⟩⟩, a1, fun h => ?_⟩
+  · show some (Mvmproof.read64 M2 (S.G.save (S.id k))) = some (Mvmproof.read64 Me (S.G.save (S.id k) + 0))
+    rw [← ld 0 (by simp), UInt64.add_zero]
+  · exact congrArg some (ld _ (by simp))
+  · exact congrArg some (ld _ (by simp))
+  · exact congrArg some (ld _ (by simp))
+  · exact (rw8 wj.cur).trans (left_cur hct hcl ix iy)
+  · rw [rw8 (hS.v2 j), ← e2]; rw [show readZ Ml _ 8 = v from left_v hct hcl ix iy]; exact vn
+  · show S.Y.stk j (Mvmproof.read64 Me (S.G.save (S.id j) + 0)); rw [s0]; unfold Lay.stk; omega
+  · refine (?_ : Mvmproof.read64 Me (S.G.save (S.id i) + o) = _).trans ((R0.oth i hi).2 o ho)
+    rw [sv i o ho, ← readZ_8]; exact left_oth hct hcl ix iy _ (hS.id i) (fun e => hi (hS.inj e)) o ho
+  · obtain ⟨⟨r4, r3, r5, r0⟩, ⟨i1, i2, i3, i4⟩, i5, i6⟩ := h
+    obtain ⟨s', K', run, c16, c17, c18, c19, cm⟩ := a2 ⟨(congrArg P.lab (r0.trans si)).trans lb,
+      (congrArg (fun a : UInt64 => a.toNat + 8) (r5.trans s5)).trans hbp,
+      ((congrArg (fun a : UInt64 => a.toNat + 160) (r4.trans s0)).trans hsp).trans (congrArg UInt64.toNat (r5.trans s5)).symm,
+      by rw [hsb]; exact i5, i6, by rw [hsb]; exact i1 j j κ, by rw [e2]; exact i3⟩
+    rw [e2] at c16 cm
+    refine ⟨s', K', run, c16, ⟨c17.1, _, c17.2, ?_⟩, c18.1, c19, cm⟩
+    have wd : ∀ {i : ι} {a : UInt64} {m : Nat}, In8 (S.W i) a → IsAt a m → S.G.c.toNat / 2 ≤ m ∧ m + 8 ≤ S.G.c.toNat / 2 + 11264 →
+        readZ s'.mem a 8 = readZ (memAt κ s (.away (S.G.save (S.id k)) (loadR S.G (S.id k) M2 va (A.s.reg 18)) Me ⟨sarW (S.G.dlt (S.id k)) 1, A.sb.gs⟩ :: .call (S.G.call (S.id k)) M1 :: A.w)) a 8 := fun h1 h2 h3 => by
+      rw [In8.rd h1 fun y hy => cm y (by rw [fsb]; exact (hS.O hy).2 j), readZ_8, readZ_8]
+      exact read64_write64_dj _ _ (hS.clr.at c3 (by simp) h2 h3)
+    refine ⟨i1.keep hS fun y _ h1 h2 => (cm y (by rw [fsb]; exact h1 j)).trans (writeN_in (hS.v2 j) (h2 j)), (wd wj.cur b7 (by omega)).trans i2, fun i hi => ?_⟩
+    obtain ⟨d1, d2, d3, d4, d5, d6, d7, -⟩ := cpAt hct (hS.id i)
+    have i2 := (hS.id i).2
+    refine ⟨fun h => ?_, fun o ho => ?_⟩
+    · have e := wd ((hS.sw i).state _ (hS.id i)) d6 (by omega)
+      unfold Sys.live at h; rw [e] at h; exact h
+    · rw [← readZ_8, ← readZ_8]
+      have ho : o ∈ [(0 : UInt64), 0x18, 0x38, 0x28] := ho
+      have w := (hS.sw i).save _ (hS.id i) o ho
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
+      rcases ho with rfl | rfl | rfl | rfl
+      · exact wd w ⟨(congrArg UInt64.toNat (UInt64.add_zero (S.G.save (S.id i)))).trans d1.eq⟩ (by omega)
+      · exact wd w d2 (by omega)
+      · exact wd w d3 (by omega)
+      · exact wd w d4 (by omega)
+end Mvmproof.Co

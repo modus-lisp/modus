@@ -77,3 +77,6 @@ import Mvmproof.Proofs.CoHelp3
 import Mvmproof.Proofs.CoEnter
 import Mvmproof.Proofs.CoTrans
 import Mvmproof.Proofs.CoSwitch
+import Mvmproof.Proofs.CoWords
+import Mvmproof.Proofs.Proto
+import Mvmproof.Proofs.CoProto

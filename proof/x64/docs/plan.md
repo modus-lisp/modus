@@ -722,8 +722,26 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    It assumes what `GI` and `GA` say (item 28), and `cellHS`: that `%gv-cell`, a loop, finds the cell of `*co-value*`.
 
-   Not done yet: `Home` from the other computations' own runs (that is `Weave`), `%co-entry`, and a memory that
-   meets the hypotheses.
+   Not done yet when this was written: `Home` from the other computations' own runs (item 31), `%co-entry`, and
+   a memory that meets the hypotheses.
+
+31. **A contract for each stack** (`Proto.lean`, `CoWords.lean`, `CoProto.lean`).  `Weave` asks about all the
+   stacks at once.  `Obeys` is what one stack keeps by itself: when it switches away it enters a live one, with the
+   registers from that one's save area; it leaves the other live ones' save areas alone; and memory is as the entered
+   one wants it.  In return, it finds its own save area's words in the registers when it is entered again.
+   `protoWeave`: **if every stack keeps the contract, `Weave` holds.**
+
+   `coP` is that contract for coroutines, and `transfer_keeps` says a call of `coroutine-transfer` keeps it: the event
+   it leaves by is one the contract allows, and entered again it returns the value in flight, with the
+   invariant as before.  So a program whose stacks switch only by `coroutine-transfer` meets `Weave` once each stack's own
+   code is shown to keep the invariant between the calls.  `left_*` say what the seventeen words the switch writes leave
+   in the control page.
+
+   Assumed of the layout (`Sys.Ok`): the control page is apart from the thread page's two words, the scheduler's lock,
+   the word at 0x10000058 and the cell of `*co-value*`.  `Weave.size` counts the eight bytes above a stack's top as the
+   stack's; for a coroutine they are past the end of its mapping, and nothing reads them.
+
+   Not done yet: `%co-entry`, and an example with a real memory.
 
 The image has no instruction left without a spec.
 

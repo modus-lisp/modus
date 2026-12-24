@@ -50,12 +50,15 @@ def Pass (W : UInt64 → Prop) (fs : UInt64) (W' : UInt64 → Prop) (fs' : UInt6
 section
 variable {E : Env} {gc : Bool} {W W' : UInt64 → Prop} {G : Gc} {p p' : Gp} {b b' : Bases} {fs : UInt64} {M M' : Nat → UInt8} {va : UInt64} {P : Prog}
 
-theorem GA.keep (g : GA E gc W G p b M va) (hM : ∀ y : UInt64, ¬ CcW b.fs y → ¬ W y → M' y.toNat = M y.toNat) : GA E gc W G p b M' va where
-  gi := g.gi.keep hM
-  cpu := ⟨g.cpu.1.imp fun _ h => ⟨h.1, h.2.keep hM⟩, g.cpu.2.keep hM⟩
-  reg := ⟨g.reg.1.keep hM, by obtain ⟨f, s, a, b, c⟩ := g.reg.2; exact ⟨f, s, a.keep hM, b.keep hM, c⟩⟩
+theorem GA.keepO (g : GA E gc W G p b M va) (hM : ∀ y : UInt64, E.O y → ¬ CcW b.fs y → ¬ W y → M' y.toNat = M y.toNat) : GA E gc W G p b M' va where
+  gi := g.gi.keepO hM
+  cpu := ⟨g.cpu.1.imp fun _ h => ⟨h.1, h.2.keepO hM⟩, g.cpu.2.keepO hM⟩
+  reg := ⟨g.reg.1.keepO hM, by obtain ⟨f, s, a, b, c⟩ := g.reg.2; exact ⟨f, s, a.keepO hM, b.keepO hM, c⟩⟩
   sw := g.sw
   cc := g.cc
+
+theorem GA.keep (g : GA E gc W G p b M va) (hM : ∀ y : UInt64, ¬ CcW b.fs y → ¬ W y → M' y.toNat = M y.toNat) : GA E gc W G p b M' va :=
+  g.keepO fun y _ => hM y
 
 /-- After the other wrote what it may. -/
 theorem GA.pass (g : GA E gc W' G p' b' M va) (hp : Pass W b.fs W' b'.fs) (hM : ∀ y : UInt64, ¬ CcW b.fs y → ¬ W y → M' y.toNat = M y.toNat) :

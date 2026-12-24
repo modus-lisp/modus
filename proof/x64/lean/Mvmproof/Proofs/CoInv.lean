@@ -77,7 +77,7 @@ structure GI : Prop where
   v2 : ∀ i : Nat, i < 8 → W (p.c2 + 7 + i.toUInt64)
   me : GMain E W p fs M ∨ GCo E W p fs M
   w : ∀ y, W y → E.O y ∧ ¬ CcW fs y ∧ (gc = true → ∀ c ∈ cfgWords, 8 ≤ (y - c).toNat)
-  st : gc = true → ∀ M' : Nat → UInt8, (∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) → ∀ v,
+  st : gc = true → ∀ M' : Nat → UInt8, (∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) → ∀ v,
     CardIn E.G M' (p.c2 + 7) ∧ Guarded E M' fs (guardLets M' fs p.c2 v = true)
   ctl : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48
   on : Wd E W fs M (shrW G.c 1) 8 1
@@ -94,15 +94,17 @@ theorem Wd.rd {a : UInt64} {n : Nat} {v : UInt64} (h : Wd E W fs M a n v) : ∀ 
 theorem Wd.eq {a : UInt64} {n : Nat} {v : UInt64} (h : Wd E W fs M a n v) : readZ M a n = v := h.2
 
 /-- The invariant is of the bytes the code does not write. -/
-theorem Wd.keep {M' : Nat → UInt8} (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) {a : UInt64} {n : Nat} {v : UInt64}
+theorem Wd.keepO {M' : Nat → UInt8} (hM : ∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) {a : UInt64} {n : Nat} {v : UInt64}
     (h : Wd E W fs M a n v) : Wd E W fs M' a n v :=
-  ⟨h.1, (readZ_congr fun i hi => hM _ (h.1 i hi).2.1 (h.1 i hi).2.2).trans h.2⟩
+  ⟨h.1, (readZ_congr fun i hi => hM _ (h.1 i hi).1 (h.1 i hi).2.1 (h.1 i hi).2.2).trans h.2⟩
+theorem Wd.keep {M' : Nat → UInt8} (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) {a : UInt64} {n : Nat} {v : UInt64}
+    (h : Wd E W fs M a n v) : Wd E W fs M' a n v := h.keepO fun y _ => hM y
 
-theorem GI.keep {M' : Nat → UInt8} (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) (h : GI E gc W G p fs M) : GI E gc W G p fs M' := by
-  have k : ∀ {a n v}, Wd E W fs M a n v → Wd E W fs M' a n v := fun h => h.keep hM
+theorem GI.keepO {M' : Nat → UInt8} (hM : ∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) (h : GI E gc W G p fs M) : GI E gc W G p fs M' := by
+  have k : ∀ {a n v}, Wd E W fs M a n v → Wd E W fs M' a n v := fun h => h.keepO hM
   have kc : ∀ {o k' c}, Cell E W p fs M o k' c → Cell E W p fs M' o k' c := fun h => ⟨k h.at_, h.nn, h.tag, k h.car⟩
   refine ⟨h.arm.imp fun v h => ⟨h.1, k h.2⟩, k h.cv, h.obj, h.len.imp fun _ h => ⟨k h.1, h.2⟩, kc h.s1, k h.v1, kc h.s2, h.v2, ?_, h.w,
-    fun g M'' h'' => h.st g M'' fun y h1 h2 => (h'' y h1 h2).trans (hM y h1 h2), h.ctl,
+    fun g M'' h'' => h.st g M'' fun y h0 h1 h2 => (h'' y h0 h1 h2).trans (hM y h0 h1 h2), h.ctl,
     k h.on, ⟨k h.win.1, h.win.2⟩, fun x a b => ⟨k (h.top x a b).1, (h.top x a b).2⟩, k h.pg.1, h.pg.2⟩
   rcases h.me with ⟨h1, h2⟩ | h1
   · refine .inl ⟨k h1, ?_⟩
@@ -110,6 +112,8 @@ theorem GI.keep {M' : Nat → UInt8} (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W 
     · exact .inl ⟨a, k b⟩
     · exact .inr ⟨a, ⟨v, b, k c⟩, k d, k e⟩
   · exact .inr ⟨h1.md, h1.lo, h1.hi, k h1.self, h1.ext.imp fun _ h => ⟨h.1, k h.2⟩, k h1.wide, h1.wf, k h1.f1, k h1.f2⟩
+theorem GI.keep {M' : Nat → UInt8} (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) (h : GI E gc W G p fs M) : GI E gc W G p fs M' :=
+  h.keepO fun y _ => hM y
 
 /-- The two halves of a word. -/
 theorem Wd.half {a v : UInt64} (h : Wd E W fs M a 8 v) : (∀ i : Nat, i < 4 → E.O (a + i.toUInt64) ∧ ¬ CcW fs (a + i.toUInt64)) ∧

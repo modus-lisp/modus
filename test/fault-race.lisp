@@ -51,6 +51,7 @@
   (let ((mt (machine-type)))
     (cond ((string= mt "x86_64") 512)
           ((string= mt "aarch64") 170)
+          ((string= mt "riscv64") 42)
           (t nil))))
 
 (defun set-ext-limit (n)

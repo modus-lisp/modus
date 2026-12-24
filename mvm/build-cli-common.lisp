@@ -879,10 +879,10 @@
 ;; _JIT_ARENA_BASE / MODUS_NO_X18), shared with the ANSI gate.
 (load (merge-pathnames "hosted-layout-env.lisp"
                        (directory-namestring (truename *load-truename*))))
-;; Native threads on the hosted AArch64 CLI (MODUS_NO_THREADS=1 opts out).
+;; Native threads on the hosted AArch64 and riscv64 CLIs (MODUS_NO_THREADS=1 opts out).
 ;; Before anything reads *LAYOUT-PLIST*: the co-init text below, the thread
 ;; group (*CLI-HOSTED-ACTORS-SOURCE*) and every %LAYOUT-IF :A64-THREADS.
-(when (and (eq *cli-arch* :aarch64) (not *cli-bare-metal*))
+(when (and (member *cli-arch* '(:aarch64 :riscv64)) (not *cli-bare-metal*))
   (cl-user::enable-layout-threads))
 
 (defvar *aarch64-jit-coinit-source*
@@ -1179,6 +1179,13 @@
      (concatenate 'string "
 (defun %jit-boot-init ()
 " (layout-coinit-text) "  nil)
+"))
+    ;; riscv64's own tier is not this one (*JIT-ON* is off), but the in-image compiler still
+    ;; needs the layout: which slots are per-thread, above all.
+    ((and (eq *cli-arch* :riscv64) cl-user::*layout-threads*)
+     (concatenate 'string "
+(defun %jit-boot-init ()
+" (rv64-layout-coinit-text) "  nil)
 "))
     ((not *jit-on*)
      "
@@ -1857,15 +1864,16 @@
 
 (defvar *cli-main-dynb-p*
   (or *cli-hosted-actor-runtime-p*
-      (and (eq *cli-arch* :aarch64) (not *cli-bare-metal*) cl-user::*layout-threads*
+      (and (member *cli-arch* '(:aarch64 :riscv64)) (not *cli-bare-metal*)
+           cl-user::*layout-threads*
            (getf cl-user::*layout-plist* :main-dynb) t))
   "The main thread gets a binding stack of its own at boot (net/hosted-sync.lisp
    %DYNB-MAIN-INIT; prelude THE MAIN THREAD'S BINDING STACK): hosted x86-64,
-   and hosted AArch64 with threads where the layout gives it a block
+   and hosted AArch64 and riscv64 with threads where the layout gives it a block
    (hosted-layout-env.lisp :MAIN-DYNB).  Both collectors scan it.")
 
 (defvar *cli-early-layout-source*
-  (if (and (eq *cli-arch* :aarch64) *cli-main-dynb-p*)
+  (if (and (member *cli-arch* '(:aarch64 :riscv64)) *cli-main-dynb-p*)
       (format nil "  ;; THE MAIN THREAD'S BINDING STACK's block, for the in-image compiler,
   ;; before anything is compiled at runtime: a LET compiled now inlines main's
   ;; log push at that address (compiler.lisp %MAIN-DYNB-BASE), and the JIT
@@ -1876,7 +1884,9 @@
 
 (defvar *cli-hosted-actors-source*
   (cond
-   ((and (eq *cli-arch* :aarch64) (not *cli-bare-metal*) cl-user::*layout-threads*)
+   ;; hosted riscv64 is AArch64's shape throughout -- the same window, thread page and
+   ;; Linux ABI -- so the -a64 files are its files too
+   ((and (member *cli-arch* '(:aarch64 :riscv64)) (not *cli-bare-metal*) cl-user::*layout-threads*)
     (concatenate 'string (string #\Newline)
                  (mvm-text "net/hosted-actors.lisp") (string #\Newline)
                  (mvm-text "net/term.lisp") (string #\Newline)
@@ -2396,7 +2406,9 @@
          (:68k '(#x10008000 #x10009000 :nanosleep-32))
          ;; past the handler-frame extension's two words, up to the heap
          (:riscv32 '(#x10026040 #x10028000 407))           ; clock_nanosleep_time64
-         (:riscv64 '(#x10026040 #x10028000 115)))))         ; clock_nanosleep
+         ;; with threads, net/hosted-sync.lisp has the real ones
+         (:riscv64 (and (not cl-user::*layout-threads*)
+                        '(#x10026040 #x10028000 115))))))   ; clock_nanosleep
 
 (when (%hosted-sync-arena)
   (destructuring-bind (start end sleep) (%hosted-sync-arena)
@@ -2924,7 +2936,8 @@
                                                 *modus-base*))
                (string #\Newline)
                ;; the AArch64 socket floor (its syscall numbers; x86-64 has hosted-sockets-post)
-               (if (eq *cli-arch* :aarch64)
+               (if (or (eq *cli-arch* :aarch64)
+                       (and (eq *cli-arch* :riscv64) cl-user::*layout-threads*))
                    (read-file-text (merge-pathnames "net/hosted-sockets-a64.lisp" *modus-base*))
                    "")
                (string #\Newline)
@@ -3008,7 +3021,9 @@
         ;; 'register-per-computation-special) found NIL and its global stayed shared: natrium's
         ;; DRBG, filled by the first worker to want a random byte -- every TLS handshake on a
         ;; worker -- was a refused shared store on the phone.
-        ((and (eq *cli-arch* :aarch64) (not *cli-bare-metal*) cl-user::*layout-threads*)
+        ;; (hosted riscv64 is the same)
+        ((and (member *cli-arch* '(:aarch64 :riscv64)) (not *cli-bare-metal*)
+              cl-user::*layout-threads*)
          "(defun %publish-runtime-api ()
   (let ((f (function register-per-computation-special)))
     (set-symbol-function (intern \"REGISTER-PER-COMPUTATION-SPECIAL\" (find-package \"COMMON-LISP-USER\")) f)

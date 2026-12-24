@@ -8,8 +8,32 @@ sbcl --dynamic-space-size 12288 --script mvm/build-riscv64-cli.lisp    # MODUS_C
 qemu-riscv64-static /tmp/modus-riscv64-cli --eval '(print (+ 1 2))' --quit
 ```
 
-It uses the shared 64-bit pea layers (x64, aarch64 and riscv64 are one class). It has no threads,
-no `RUN-PROGRAM`, and cannot save a core: `SAVE-AND-DIE` says so.
+It uses the shared 64-bit pea layers (x64, aarch64 and riscv64 are one class). It has native
+threads, sockets and `RUN-PROGRAM`. It cannot save a core (`SAVE-AND-DIE` says so), and its heap is
+a fixed size: `--dynamic-space-size` does nothing.
+
+## Threads
+
+On by default; `MODUS_NO_THREADS=1` builds without them, with the memory layout of 32-bit RISC-V.
+The runtime is the one hosted x86-64 and AArch64 use (`net/hosted-sync.lisp`): each thread has its
+own heap region and window, and a collection of the shared region stops the others.
+
+- **The window.** `tp` holds the thread's offset from the main thread's window at `#x10000000`,
+  and is 0 on the main thread. Layout and block size (`#x11000`) are AArch64's, so one pea layer
+  serves both; only the handler frames differ (42 of 96 bytes, then the extension).
+- **The routines** in `mvm/translate-riscv-threads.lisp` (collector, stop-the-world, store guard,
+  signal handlers) are emitted once into the image. Code compiled at run time reaches them through
+  the export table.
+- **The heap** is two semispaces from `#x2000000000`, with the object bitmaps at `#x60000000`.
+- **System calls.** `net/` and `lib/` give x86-64 numbers; `mvm/riscv64-syscalls.lisp` translates
+  them as the image is built, and an unknown one fails the build.
+
+The native tier's tables belong to the process and change under the runtime lock. A translation's
+own memory comes from the calling thread's heap, because the lock's arena is too small for it; what
+the tables keep is made in the arena (`%NRV-SHARED`).
+
+As on every hosted port, a `DEFUN`, or an `EVAL` that makes a closure, is refused on a thread other
+than the main one.
 
 ## The native tier
 
@@ -36,5 +60,6 @@ Unboxed floats use `f2` to `f31`; `f0` and `f1` are the boxed operations' scratc
 
 `(fib 24)` under qemu-user: about 5 s interpreted, 6 ms native.
 
-Tests: `test/runtime-ops.lisp` (each run-time operation against SBCL's answer), `test/pea-old.sh IMAGE 64`
+Tests: `test/run-hosted-threads.sh IMAGE 4 qemu-riscv64-static` (threads, the tier under them),
+`test/runtime-ops.lisp` (each run-time operation against SBCL's answer), `test/pea-old.sh IMAGE 64`
 and `scripts/allarch-ansi.sh DIR riscv64`.

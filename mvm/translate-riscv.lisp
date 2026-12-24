@@ -949,15 +949,48 @@
 ;;; this :set-mv-count all name the same word.  Read it at EMISSION time: the
 ;;; target is chosen before translation, not when this file loads.
 
+(defparameter *rv-tls-window* nil
+  "THE PER-THREAD WINDOW (hosted RV64 with native threads; translate-riscv-threads.lisp).
+   The convention slots at #x10000000 + n that belong to one thread -- argument count, multiple
+   values, handler frames, closure environment -- are at that address plus the register TP: 0
+   on the main thread, a worker's window block - #x10000000 on a worker.  NIL: one thread, and
+   the addresses are constants.")
+
+(defun rv-window-split (addr)
+  "(values HI LO): ADDR = (HI << 12) + LO, LO signed."
+  (let ((hi (ash (+ addr #x800) -12)))
+    (values hi (- addr (ash hi 12)))))
+
+(defun rv-emit-window-addr (buf rd addr)
+  "RD = this thread's address of the convention slot ADDR.  Clobbers nothing else."
+  (if *rv-tls-window*
+      (multiple-value-bind (hi lo) (rv-window-split addr)
+        (rv-emit-lui buf rd hi)
+        (rv-emit-add buf rd rd +rv-tp+)
+        (unless (eql lo 0) (rv-emit-addi buf rd rd lo)))
+      (rv-emit-li buf rd addr)))
+
 (defun rv-emit-store-abs (buf src-reg addr)
-  "Store SRC-REG (one WORD, 8 or 4 bytes) to absolute ADDR via t1, so t0 stays free."
-  (rv-emit-li buf +rv-t1+ addr)
-  (rv-emit-store-word buf src-reg +rv-t1+ 0))
+  "Store SRC-REG (one WORD, 8 or 4 bytes) to convention slot ADDR via t1, so t0 stays free."
+  (if *rv-tls-window*
+      (multiple-value-bind (hi lo) (rv-window-split addr)
+        (rv-emit-lui buf +rv-t1+ hi)
+        (rv-emit-add buf +rv-t1+ +rv-t1+ +rv-tp+)
+        (rv-emit-store-word buf src-reg +rv-t1+ lo))
+      (progn
+        (rv-emit-li buf +rv-t1+ addr)
+        (rv-emit-store-word buf src-reg +rv-t1+ 0))))
 
 (defun rv-emit-load-abs (buf rd addr)
-  "Load one WORD (8 or 4 bytes) from absolute ADDR into RD (via t1)."
-  (rv-emit-li buf +rv-t1+ addr)
-  (rv-emit-load-word buf rd +rv-t1+ 0))
+  "Load one WORD (8 or 4 bytes) from convention slot ADDR into RD (via t1)."
+  (if *rv-tls-window*
+      (multiple-value-bind (hi lo) (rv-window-split addr)
+        (rv-emit-lui buf +rv-t1+ hi)
+        (rv-emit-add buf +rv-t1+ +rv-t1+ +rv-tp+)
+        (rv-emit-load-word buf rd +rv-t1+ lo))
+      (progn
+        (rv-emit-li buf +rv-t1+ addr)
+        (rv-emit-load-word buf rd +rv-t1+ 0))))
 
 (defun rv-emit-branch-far (buf kind rs1 rs2 offset)
   "Emit a conditional branch that can reach ANYWHERE within JAL range, as the
@@ -1570,6 +1603,9 @@
            ((< code #x0300)
             ;; Frame-alloc/frame-free: NOP for now
             nil)
+           ((and (= code #x0520) *rv-tls-window*)
+            ;; INSTALL-SIGNAL-HANDLERS, a fault record per thread.
+            (rvt-emit-install-signal-handlers buf))
            ((and (= code #x0520) *riscv-linux-mode*)
             ;; INSTALL-SIGNAL-HANDLERS, hosted: SIGSEGV/SIGBUS/SIGFPE/SIGILL
             ;; longjmp into the innermost handler-case (TRAP #x0511's body), as
@@ -1671,7 +1707,7 @@
             ;; positional and the tail-list word of a +REST-TAIL-NARGS+ (254)
             ;; call.  Every branch skips a fixed run, so the arm is size-stable;
             ;; n < 5 falls straight out because i starts at 4.
-            (rv-emit-li buf +rv-t3+ (rv-nargs-addr))
+            (rv-emit-window-addr buf +rv-t3+ (rv-nargs-addr))
             (rv-emit-load-word buf +rv-t1+ +rv-t3+ 0)          ; n (raw)
             (rv-emit-addi buf +rv-t2+ +rv-x0+ 121)
             (rv-emit-bge buf +rv-t2+ +rv-t1+ 8)                ; n <= 121: keep
@@ -1726,7 +1762,7 @@
             ;; arms.  See THE HANDLER-FRAME STACK HAS NO SILENT CEILING.
             (rv-emit-handler-push buf)
             (progn
-              (rv-emit-li buf +rv-t0+ *rv-jmpbuf-addr*)
+              (rv-emit-window-addr buf +rv-t0+ *rv-jmpbuf-addr*)
               (rv-emit-store-word buf +rv-sp+ +rv-t0+ 0)
               (rv-emit-store-word buf +rv-fp+ +rv-t0+ 8)
               ;; resume-ip: AUIPC gives PC-of-this-instruction, and the landing
@@ -1917,10 +1953,32 @@
             (rv-emit-addi buf +rv-a7+ +rv-x0+ 215)
             (rv-emit-ecall buf)
             (rv-emit-slli buf +rv-a0+ +rv-a0+ 1))
+           ((and (= code #x0302) *rv-tls-window*)          ; a full memory barrier
+            (rv-emit-fence buf #xF #xF))
+           ((and (= code #x0400) *rv-tls-window*)
+            ;; SWITCH-IDLE-STACK: SP = the per-CPU block's idle-stack top.
+            (rv-emit-percpu-base buf +rv-t0+)
+            (rv-emit-ld buf +rv-sp+ +rv-t0+ #x38))
+           ((and (= code #x0540) *rv-tls-window*)
+            (rv-emit-clone buf))
+           ((and (= code #x0541) *rv-tls-window*)
+            ;; %SET-THREAD-DELTA: this thread's window delta, tagged in V0.  Returns 0.
+            (rv-emit-srai buf +rv-tp+ +rv-a0+ 1)
+            (rv-emit-mv buf +rv-a0+ +rv-x0+))
+           ((and (= code #x0542) *rv-tls-window*)          ; %GC-SAFE-ENTER; returns NIL
+            (rv-emit-stub-call buf *rv-safe-enter-offset*))
+           ((and (= code #x0543) *rv-tls-window*)          ; %GC-SAFE-LEAVE; returns NIL
+            (rv-emit-stub-call buf *rv-safe-leave-offset*))
+           ((and (= code #x0544) *rv-tls-window*)
+            ;; %GC-COLLECT-NOW: the caller has set the limit to the pointer.  Returns NIL.
+            (rv-emit-mv buf +rv-t2+ +rv-s8+)
+            (rv-emit-stub-call buf *rv-gc-collector-offset* +rv-t1+)
+            (rv-emit-mv buf +rv-a0+ +rv-s10+))
            ((and (= code #x0500) *riscv-linux-mode*)
             ;; HOSTED: exit(status), status arriving TAGGED in V0.
             (rv-emit-srai buf +rv-a0+ +rv-a0+ 1)
-            (rv-emit-li buf +rv-a7+ +rv-linux-sys-exit+)
+            ;; (exit_group with threads: exit alone would end only this one)
+            (rv-emit-li buf +rv-a7+ (if *rv-tls-window* 94 +rv-linux-sys-exit+))
             (rv-emit-ecall buf))
            ((= code #x0300)
             ;; BARE METAL: serial write: V0 (a0) contains tagged fixnum char code
@@ -2379,12 +2437,14 @@
        ;; Store value into car slot: sd vs, -1(vd)
        (let ((rd (resolve (vreg 0)))
              (rs (resolve2 (vreg 1))))
+         (rv-emit-store-guard buf rs rd)
          (rv-emit-store-word buf rs rd -1)))
 
       (#.+op-setcdr+
        ;; Store value into cdr slot: sd vs, ws-1(vd)
        (let ((rd (resolve (vreg 0)))
              (rs (resolve2 (vreg 1))))
+         (rv-emit-store-guard buf rs rd)
          (rv-emit-store-word buf rs rd (1- (rv-word-size)))))
 
       ;; PREDICATES MUST ANSWER NIL OR T, NEVER A RAW 0/1.
@@ -2516,6 +2576,7 @@
              ;; Normal object slot store
              (let* ((robj (resolve vobj))
                     (offset (- (* (1+ idx) (rv-word-size)) (rv-object-tag))))
+               (rv-emit-store-guard buf rs robj)
                (if (and (>= offset -2048) (<= offset 2047))
                    (rv-emit-store-word buf rs robj offset)
                    (progn
@@ -2570,8 +2631,8 @@
       ;; ---- Memory (raw) ----
       (#.+op-load+
        ;; MASK +WIDTH-TLS-BIT+ (widths 4..7 are 0..3 plus "this is a per-thread
-       ;; window slot").  RISC-V has no per-thread window, so the bit is
-       ;; dropped -- exactly as translate-i386 and translate-aarch64 do.  It is
+       ;; window slot").  With *RV-TLS-WINDOW* such an access adds TP; without
+       ;; threads the bit is dropped, as translate-i386 does.  It is
        ;; masked rather than ignored because an unmatched CASE here emits
        ;; NOTHING, and a load that silently emits nothing is a wrong value.
        ;;
@@ -2581,6 +2642,9 @@
        (let* ((vd (vreg 0))
               (raddr (resolve (vreg 1)))
               (width (logand (vreg 2) 3)))
+         (when (and *rv-tls-window* (logtest (vreg 2) 4))
+           (rv-emit-add buf +rv-t0+ raddr +rv-tp+)
+           (setq raddr +rv-t0+))
          (case width
            (0 (rv-emit-lbu buf +rv-t0+ raddr 0))   ; u8
            ;; ZERO-EXTENDING loads: these widths are :u16 and :u32.  LH and
@@ -2601,6 +2665,9 @@
        (let* ((raddr (resolve (vreg 0)))
               (rs (resolve2 (vreg 1)))
               (width (logand (vreg 2) 3)))   ; +WIDTH-TLS-BIT+: see op-load
+         (when (and *rv-tls-window* (logtest (vreg 2) 4))
+           (rv-emit-add buf +rv-t2+ raddr +rv-tp+)     ; t0 and t1 may hold the operands
+           (setq raddr +rv-t2+))
          (case width
            (0 (rv-emit-sb buf rs raddr 0))
            (1 (rv-emit-sh buf rs raddr 0))
@@ -2912,7 +2979,31 @@
        ;; and the collector saves and restores every other register.  The
        ;; pair is 8 bytes at any distance, so pass 1 (which does not know
        ;; where the collector lands) measures the same size as pass 2.
-       (if *riscv-linux-mode*
+       (cond
+        (*rv-tls-window*
+           ;; WITH THREADS the check is by SIZE, and T2 tells the collector the end the
+           ;; allocation wants: a limit a poll clamped to 0 brings a thread here that has room
+           ;; (translate-riscv-threads, RVT-STW-ENTRY-CODE).  KIND 0 counts words, untagged;
+           ;; KIND 1 bytes, tagged (mvm.lisp +OP-GC-CHECK-R+).
+           (cond
+             ((= opcode +op-gc-check-r+)
+              (let ((rc (resolve (vreg 0))))
+                (if (eql (vreg 1) 0)
+                    (rv-emit-slli buf +rv-t2+ rc 3)
+                    (rv-emit-srli buf +rv-t2+ rc 1)))
+              (rv-emit-addi buf +rv-t2+ +rv-t2+ 32)
+              (rv-emit-add buf +rv-t2+ +rv-t2+ +rv-s8+)
+              (rv-emit-blt buf +rv-t2+ +rv-s9+ 12))
+             ((= opcode +op-gc-check-n+)
+              (if (<= (vreg 0) 2047)
+                  (rv-emit-addi buf +rv-t2+ +rv-s8+ (vreg 0))
+                  (progn (rv-emit-li buf +rv-t2+ (vreg 0))
+                         (rv-emit-add buf +rv-t2+ +rv-t2+ +rv-s8+)))
+              (rv-emit-blt buf +rv-t2+ +rv-s9+ 12))
+             (t (rv-emit-blt buf +rv-s8+ +rv-s9+ 16)
+                (rv-emit-mv buf +rv-t2+ +rv-s8+)))
+           (rv-emit-stub-call buf *rv-gc-collector-offset* +rv-t1+))
+        (*riscv-linux-mode*
            (progn
              (rv-emit-blt buf +rv-s8+ +rv-s9+ 12)       ; skip if VA < VL
              (let* ((off (if *rv-gc-collector-offset*
@@ -2922,11 +3013,12 @@
                     (lo12-sext (if (>= lo12 #x800) (- lo12 #x1000) lo12))
                     (hi20 (logand (ash (- off lo12-sext) -12) #xFFFFF)))
                (rv-emit-auipc buf +rv-t1+ hi20)
-               (rv-emit-jalr buf +rv-t1+ +rv-t1+ (logand lo12-sext #xFFF))))
+               (rv-emit-jalr buf +rv-t1+ +rv-t1+ (logand lo12-sext #xFFF)))))
+        (t
            (progn
              (rv-emit-blt buf +rv-s8+ +rv-s9+ 8)        ; skip if VA < VL
              (rv-emit-ecall buf)                        ; trigger GC (bare)
-             (rv-emit-nop buf))))
+             (rv-emit-nop buf)))))
 
       (#.+op-write-barrier+
        ;; Mark card table dirty for the object.
@@ -2934,38 +3026,10 @@
        (rv-emit-nop buf))
 
       ;; ---- Actor / Concurrency ----
-      (#.+op-save-ctx+
-       ;; Save all callee-saved registers to the stack frame
-       ;; This is used for actor context switching
-       (rv-emit-addi buf +rv-sp+ +rv-sp+ -96)  ; 12 regs * 8 bytes
-       (rv-emit-store-word buf +rv-ra+  +rv-sp+ 88)
-       (rv-emit-store-word buf +rv-s0+  +rv-sp+ 80)
-       (rv-emit-store-word buf +rv-s1+  +rv-sp+ 72)
-       (rv-emit-store-word buf +rv-s2+  +rv-sp+ 64)
-       (rv-emit-store-word buf +rv-s3+  +rv-sp+ 56)
-       (rv-emit-store-word buf +rv-s4+  +rv-sp+ 48)
-       (rv-emit-store-word buf +rv-s5+  +rv-sp+ 40)
-       (rv-emit-store-word buf +rv-s6+  +rv-sp+ 32)
-       (rv-emit-store-word buf +rv-s7+  +rv-sp+ 24)
-       (rv-emit-store-word buf +rv-s8+  +rv-sp+ 16)
-       (rv-emit-store-word buf +rv-s9+  +rv-sp+ 8)
-       (rv-emit-store-word buf +rv-s10+ +rv-sp+ 0))
-
-      (#.+op-restore-ctx+
-       ;; Restore all callee-saved registers from the stack frame
-       (rv-emit-load-word buf +rv-ra+  +rv-sp+ 88)
-       (rv-emit-load-word buf +rv-s0+  +rv-sp+ 80)
-       (rv-emit-load-word buf +rv-s1+  +rv-sp+ 72)
-       (rv-emit-load-word buf +rv-s2+  +rv-sp+ 64)
-       (rv-emit-load-word buf +rv-s3+  +rv-sp+ 56)
-       (rv-emit-load-word buf +rv-s4+  +rv-sp+ 48)
-       (rv-emit-load-word buf +rv-s5+  +rv-sp+ 40)
-       (rv-emit-load-word buf +rv-s6+  +rv-sp+ 32)
-       (rv-emit-load-word buf +rv-s7+  +rv-sp+ 24)
-       (rv-emit-load-word buf +rv-s8+  +rv-sp+ 16)
-       (rv-emit-load-word buf +rv-s9+  +rv-sp+ 8)
-       (rv-emit-load-word buf +rv-s10+ +rv-sp+ 0)
-       (rv-emit-addi buf +rv-sp+ +rv-sp+ 96))
+      ((#.+op-save-ctx+ #.+op-restore-ctx+)
+       (if *rv-tls-window*
+           (rv-emit-hosted-ctx buf opcode (vreg 0))
+           (rv-emit-bare-ctx buf opcode)))
 
       ((#.+op-yield+ #.+op-safepoint+)
        ;; Preemption check, which the compiler plants at EVERY LOOP BACK-EDGE
@@ -2984,11 +3048,20 @@
        ;;
        ;; Bare metal keeps the ecall: there it traps to the machine-mode handler
        ;; the bare boot installs, and the bare gate passes with it.
-       (if *riscv-linux-mode*
-           (rv-emit-nop buf)
-           (progn
-             (rv-emit-addi buf +rv-a7+ +rv-x0+ #x0A)  ; yield trap number
-             (rv-emit-ecall buf))))
+       ;;
+       ;; WITH THREADS it is the stop-the-world poll: the stop flag set, YIELD clamps the
+       ;; allocation limit (the next allocation parks) and SAFEPOINT parks here.
+       (cond
+         (*rv-tls-window*
+          (rv-emit-lui buf +rv-t0+ #x10001)
+          (rv-emit-lwu buf +rv-t0+ +rv-t0+ -56)       ; the stop flag, #x10000FC8
+          (rv-emit-beq buf +rv-t0+ +rv-x0+ 12)
+          (rv-emit-stub-call buf (if (= opcode +op-safepoint+)
+                                     *rv-safepoint-offset*
+                                     *rv-clamp-offset*)))
+         (*riscv-linux-mode* (rv-emit-nop buf))
+         (t (rv-emit-addi buf +rv-a7+ +rv-x0+ #x0A)  ; yield trap number
+            (rv-emit-ecall buf))))
 
       (#.+op-atomic-xchg+
        ;; Atomic exchange: amoswap.d rd, rs, (raddr) with aq+rl
@@ -3044,11 +3117,15 @@
 
       (#.+op-percpu-ref+
        ;; Read per-CPU data: use tp (thread pointer) as base
+       ;; With threads TP is the window delta, and the block's address is in the window.
        (let* ((vd (vreg 0))
-              (offset (vreg 1)))
+              (offset (vreg 1))
+              (base (if *rv-tls-window* +rv-t0+ +rv-tp+)))
+         (when *rv-tls-window* (rv-emit-percpu-base buf +rv-t0+))
          (if (and (>= offset -2048) (<= offset 2047))
-             (rv-emit-load-word buf +rv-t0+ +rv-tp+ offset)
+             (rv-emit-load-word buf +rv-t0+ base offset)
              (progn
+               (when *rv-tls-window* (error "riscv: per-CPU offset ~D" offset))
                (rv-emit-li buf +rv-t0+ offset)
                (rv-emit-add buf +rv-t0+ +rv-tp+ +rv-t0+)
                (rv-emit-load-word buf +rv-t0+ +rv-t0+ 0)))
@@ -3057,10 +3134,13 @@
       (#.+op-percpu-set+
        ;; Write per-CPU data
        (let* ((offset (vreg 0))
-              (rs (resolve (vreg 1))))
+              (rs (resolve (vreg 1)))
+              (base (if *rv-tls-window* +rv-t2+ +rv-tp+)))    ; t0 may hold RS
+         (when *rv-tls-window* (rv-emit-percpu-base buf +rv-t2+))
          (if (and (>= offset -2048) (<= offset 2047))
-             (rv-emit-store-word buf rs +rv-tp+ offset)
+             (rv-emit-store-word buf rs base offset)
              (progn
+               (when *rv-tls-window* (error "riscv: per-CPU offset ~D" offset))
                (rv-emit-li buf +rv-t0+ offset)
                (rv-emit-add buf +rv-t0+ +rv-tp+ +rv-t0+)
                (rv-emit-store-word buf rs +rv-t0+ 0)))))
@@ -3119,6 +3199,7 @@
        (let* ((robj (resolve (vreg 0)))
               (rval (rv-vreg-or-load buf (vreg 2) +rv-t2+))
               (ridx (rv-vreg-or-load buf (vreg 1) +rv-t1+)))
+         (rv-emit-store-guard buf rval robj)
          (rv-emit-slli buf +rv-t1+ ridx (rv-index-shift))
          (rv-emit-add buf +rv-t1+ +rv-t1+ robj)
          (rv-emit-store-word buf rval +rv-t1+ (- (rv-word-size) (rv-object-tag)))))
@@ -3524,12 +3605,21 @@
 ;;; paths are emitted ONCE per translation, after the code (RV-EMIT-HSTACK-
 ;;; STUBS), and reached through a fixed-size AUIPC+JALR with t0 as the link.
 
+(defconstant +rv-threads-hstack-max-depth+ 42
+  "Frames in a thread's window: 42 x 96 bytes from #x10010008, in the block's last 4 KB.")
+(defconstant +rv-threads-pending-fault-addr+ #x10005610
+  "The thread's fault record (code, address, pc), translate-aarch64's place for it.")
 (defconstant +rv-hstack-ext-addr+ #x10026000
   "Hosted: ABSOLUTE address of the extension (frames 256 and up), 0 until the
    first push past 256 reserves it.")
 (defconstant +rv-hstack-ext-limit-addr+ #x10026008
   "Hosted: 0, or a TEST-ONLY lower limit on extension frames (a push of
    extension frame >= limit overflows).")
+(defun rv-hstack-ext-addr ()
+  "The word holding the extension's address: with threads, in the window."
+  (if *rv-tls-window* #x10005600 +rv-hstack-ext-addr+))
+(defun rv-hstack-ext-limit-addr ()
+  (if *rv-tls-window* #x10005608 +rv-hstack-ext-limit-addr+))
 (defun rv-hstack-ext-frames ()
   "Frames in the extension: 1M (96 MB of address space) on RV64, 256K (24 MB)
    on RV32 -- either way far past what a default 8 MB native stack can nest."
@@ -3556,19 +3646,135 @@
           (or (>= g stack-hi) (<= (+ g 16) stack-lo)))
         () "riscv: hosted globals #x~X overlap the handler stack" *rv-hosted-globals-base*)
 
-(defun rv-emit-stub-call (buf target)
-  "Call an out-of-line handler-stack stub at native offset TARGET with t0 as
-   the link register: AUIPC+JALR, 8 bytes at any distance, so pass 1 (TARGET
+(defun rv-emit-stub-call (buf target &optional (link +rv-t0+))
+  "Call an out-of-line routine at native offset TARGET with LINK as the link
+   register: AUIPC+JALR, 8 bytes at any distance, so pass 1 (TARGET
    :MEASURE) measures what pass 2 emits."
   (let* ((off (cond ((integerp target) (- target (rv-current-offset buf)))
                     ((eq target :measure) 0)
-                    (t (error "riscv: a handler-stack slow path is called outside ~
+                    (t (error "riscv: an out-of-line routine is called outside ~
                                TRANSLATE-MVM-TO-RISCV, which emits it"))))
          (lo12 (logand off #xFFF))
          (lo12-sext (if (>= lo12 #x800) (- lo12 #x1000) lo12))
          (hi20 (logand (ash (- off lo12-sext) -12) #xFFFFF)))
-    (rv-emit-auipc buf +rv-t0+ hi20)
-    (rv-emit-jalr buf +rv-t0+ +rv-t0+ (logand lo12-sext #xFFF))))
+    (rv-emit-auipc buf link hi20)
+    (rv-emit-jalr buf link link (logand lo12-sext #xFFF))))
+
+;;; Native offsets of translate-riscv-threads.lisp's routines while translating, as the handler
+;;; stack's slow paths' above and the collector's below; NIL without threads.
+(defparameter *rv-guard-offset* nil)
+(defparameter *rv-clamp-offset* nil)
+(defparameter *rv-safepoint-offset* nil)
+(defparameter *rv-safe-enter-offset* nil)
+(defparameter *rv-safe-leave-offset* nil)
+
+(defun rv-emit-store-guard (buf value target)
+  "VALUE is about to be stored in the heap object TARGET (tagged).  On a worker, call the
+   shared-store guard, which traps when that leaves a pointer into this thread's own region in
+   an object outside it.  Clobbers ra, a4..a7 and t3..t6."
+  (when *rv-tls-window*
+    (rv-emit-beq buf +rv-tp+ +rv-x0+ 20)
+    (rv-emit-mv buf +rv-a4+ value)
+    (rv-emit-mv buf +rv-a5+ target)
+    (rv-emit-stub-call buf *rv-guard-offset* +rv-ra+)))
+
+;; Written with the plain emitters, not translate-riscv-threads.lisp's assembler, which the
+;; image does not carry: code compiled at run time may spawn too (test/clone-tls.lisp).
+(defun rv-emit-clone (buf)
+  "#x0540 %SPAWN-THREAD (translate-aarch64's arm): a0 = the entry address, a1 = the new stack's
+   top, a2 = the tid word, all tagged.  The parent gets the tid or -errno, tagged; the child
+   takes the window its spawner left at #x10005020 (its parent's if that is 0), runs the entry
+   and exits -- the thread, not the process."
+  (let ((saved (list +rv-a1+ +rv-a2+ +rv-a3+ +rv-a4+ +rv-a7+)) (to-child nil) (to-done nil))
+    (rv-emit-addi buf +rv-sp+ +rv-sp+ -48)
+    (let ((off 0)) (dolist (r saved) (rv-emit-sd buf r +rv-sp+ off) (setq off (+ off 8))))
+    (rv-emit-srai buf +rv-t0+ +rv-a0+ 1)
+    (rv-emit-srai buf +rv-a1+ +rv-a1+ 1)
+    (rv-emit-srai buf +rv-a2+ +rv-a2+ 1)          ; parent_tid
+    (rv-emit-mv buf +rv-a4+ +rv-a2+)              ; child_tid
+    (rv-emit-mv buf +rv-a3+ +rv-x0+)              ; tls: none, the child sets tp itself
+    ;; VM|FS|FILES|SIGHAND|THREAD|SYSVSEM|PARENT_SETTID|CHILD_CLEARTID
+    (rv-emit-li buf +rv-a0+ #x350F00)
+    (rv-emit-addi buf +rv-a7+ +rv-x0+ 220)
+    (rv-emit-ecall buf)
+    (setq to-child (rv-current-offset buf))
+    (rv-emit-beq buf +rv-a0+ +rv-x0+ 0)
+    (rv-emit-slli buf +rv-a0+ +rv-a0+ 1)
+    (let ((off 0)) (dolist (r saved) (rv-emit-ld buf r +rv-sp+ off) (setq off (+ off 8))))
+    (rv-emit-addi buf +rv-sp+ +rv-sp+ 48)
+    (setq to-done (rv-current-offset buf))
+    (rv-emit-jal buf +rv-x0+ 0)
+    (rv-patch-branch-here buf to-child)
+    (rv-emit-mv buf +rv-fp+ +rv-x0+)
+    (rv-emit-mv buf +rv-ra+ +rv-x0+)
+    (rv-emit-li buf +rv-t1+ #x10005020)
+    (rv-emit-ld buf +rv-t1+ +rv-t1+ 0)            ; the one word every thread reads at delta 0
+    (let ((on-parents (rv-current-offset buf)))
+      (rv-emit-beq buf +rv-t1+ +rv-x0+ 0)
+      (rv-emit-mv buf +rv-tp+ +rv-t1+)
+      (rv-patch-branch-here buf on-parents))
+    (rv-emit-jalr buf +rv-ra+ +rv-t0+ 0)
+    (rv-emit-mv buf +rv-a0+ +rv-x0+)
+    (rv-emit-addi buf +rv-a7+ +rv-x0+ 93)         ; exit: this thread
+    (rv-emit-ecall buf)
+    (rv-emit-ebreak buf)
+    (rv-patch-jal-here buf to-done)))
+
+(defun rv-emit-percpu-base (buf rd)
+  "RD = this thread's per-CPU block (threads only)."
+  (rv-emit-lui buf rd #x10010)
+  (rv-emit-add buf rd rd +rv-tp+)
+  (rv-emit-ld buf rd rd -24))                              ; #x1000FFE8
+
+(defun rv-emit-bare-ctx (buf opcode)
+  "SAVE-CTX / RESTORE-CTX without threads: the callee-saved registers on the stack."
+  (let ((regs (list +rv-s10+ +rv-s9+ +rv-s8+ +rv-s7+ +rv-s6+ +rv-s5+ +rv-s4+ +rv-s3+ +rv-s2+
+                    +rv-s1+ +rv-s0+ +rv-ra+)))
+    (cond
+      ((= opcode +op-save-ctx+)
+       (rv-emit-addi buf +rv-sp+ +rv-sp+ -96)
+       (loop for r in (reverse regs) for o from 88 by 8
+             do (rv-emit-store-word buf r +rv-sp+ (- 176 o))))
+      (t
+       (loop for r in (reverse regs) for o from 88 by 8
+             do (rv-emit-load-word buf r +rv-sp+ (- 176 o)))
+       (rv-emit-addi buf +rv-sp+ +rv-sp+ 96)))))
+
+(defun rv-emit-hosted-ctx (buf opcode vd)
+  "SAVE-CTX / RESTORE-CTX with threads: translate-x64's contract, which net/actors.lisp and the
+   hosted actor layer are written against.  VD holds the save area's address: +0 SP, +8 FP,
+   +#x10 the closure environment, +#x18 V4, +#x28 the continuation.  SAVE returns 0 and, when
+   resumed, tagged 1; V5.. are in the enclosing function's frame.  The allocation registers are
+   the thread's and do not move.  RESTORE releases the hosted scheduler lock once it is off the
+   old stack."
+  (let ((pa (rv-vreg-or-load buf vd +rv-t0+)))
+    (cond
+      ((= opcode +op-save-ctx+)
+       (rv-emit-sd buf +rv-sp+ pa 0)
+       (rv-emit-sd buf +rv-fp+ pa 8)
+       (rv-emit-load-abs buf +rv-t2+ (rv-cenv-addr))
+       (rv-emit-sd buf +rv-t2+ pa #x10)
+       (rv-emit-sd buf +rv-s11+ pa #x18)
+       (rv-emit-auipc buf +rv-t2+ 0)
+       (rv-emit-addi buf +rv-t2+ +rv-t2+ 20)              ; the resume entry
+       (rv-emit-sd buf +rv-t2+ pa #x28)
+       (rv-emit-mv buf +rv-t2+ +rv-x0+)
+       (rv-emit-j buf 8)
+       (rv-emit-addi buf +rv-t2+ +rv-x0+ 2)
+       (rv-store-vreg buf vd +rv-t2+))
+      (t
+       (rv-emit-mv buf +rv-t0+ pa)
+       (rv-emit-ld buf +rv-t2+ +rv-t0+ #x10)
+       (rv-emit-store-abs buf +rv-t2+ (rv-cenv-addr))
+       (rv-emit-ld buf +rv-t2+ +rv-t0+ #x28)
+       (rv-emit-ld buf +rv-s11+ +rv-t0+ #x18)
+       (rv-emit-ld buf +rv-fp+ +rv-t0+ 8)
+       (rv-emit-ld buf +rv-sp+ +rv-t0+ 0)
+       (rv-emit-fence buf #xF #xF)
+       (rv-emit-lui buf +rv-t1+ #x10001)
+       (rv-emit-sd buf +rv-x0+ +rv-t1+ -64)                ; #x10000FC0
+       (rv-emit-fence buf #xF #xF)
+       (rv-emit-jalr buf +rv-x0+ +rv-t2+ 0)))))
 
 (defun rv-emit-frame-addr (buf base index)
   "BASE += INDEX*96, built as 64+32 through t4 so nothing here is multi-word."
@@ -3588,13 +3794,13 @@
    fails later, the worst available failure shape.
 
    Branch distances are BACK-PATCHED from measured positions, never counted."
-  (rv-emit-li buf +rv-t1+ *rv-hstack-depth-addr*)
+  (rv-emit-window-addr buf +rv-t1+ *rv-hstack-depth-addr*)
   (rv-emit-load-word buf +rv-t2+ +rv-t1+ 0)              ; t2 = depth
   (rv-emit-addi buf +rv-t4+ +rv-x0+ *rv-hstack-max-depth*)
   ;; Both addresses are materialised BEFORE the branch; the slow path takes
   ;; t1 (depth address), t2 (depth) and t6 (jmpbuf) from here.
-  (rv-emit-li buf +rv-t5+ *rv-hstack-base-addr*)
-  (rv-emit-li buf +rv-t6+ *rv-jmpbuf-addr*)
+  (rv-emit-window-addr buf +rv-t5+ *rv-hstack-base-addr*)
+  (rv-emit-window-addr buf +rv-t6+ *rv-jmpbuf-addr*)
   (let ((to-slow (rv-current-offset buf)))
     ;; SIGNED, as before: a real depth is never negative.
     (rv-emit-bge buf +rv-t2+ +rv-t4+ 0)                  ; patched below
@@ -3615,10 +3821,10 @@
    stack is empty.  Clobbers t0..t6 only (V0 carries a handler-case's result
    here).  Hosted, a frame past the fixed area is restored by the out-of-line
    slow path, from the extension."
-  (rv-emit-li buf +rv-t1+ *rv-hstack-depth-addr*)
+  (rv-emit-window-addr buf +rv-t1+ *rv-hstack-depth-addr*)
   (rv-emit-load-word buf +rv-t2+ +rv-t1+ 0)
-  (rv-emit-li buf +rv-t5+ *rv-hstack-base-addr*)
-  (rv-emit-li buf +rv-t6+ *rv-jmpbuf-addr*)
+  (rv-emit-window-addr buf +rv-t5+ *rv-hstack-base-addr*)
+  (rv-emit-window-addr buf +rv-t6+ *rv-jmpbuf-addr*)
   (let ((to-empty (rv-current-offset buf))
         (to-slow nil)
         (dones nil))
@@ -3653,7 +3859,7 @@
   "Hosted pop slow path.  Entered with t2 = the new depth (>= the fixed area's
    frames, already stored), t6 = the jmpbuf, t0 = return address.
    jmpbuf := extension frame (t2 - 256).  Clobbers t3..t5."
-  (rv-emit-li buf +rv-t4+ +rv-hstack-ext-addr+)
+  (rv-emit-window-addr buf +rv-t4+ (rv-hstack-ext-addr))
   (rv-emit-load-word buf +rv-t5+ +rv-t4+ 0)
   (rv-emit-addi buf +rv-t3+ +rv-t2+ (- *rv-hstack-max-depth*))
   (rv-emit-frame-addr buf +rv-t5+ +rv-t3+)
@@ -3709,9 +3915,11 @@
    %TAKE-PENDING-FAULT -- the channel a hardware fault uses, since this code
    cannot allocate a condition -- and LONGJMP to the armed frame exactly as
    TRAP #x0511 does (copy aside, pop, restore, jump with V0 = T)."
-  (rv-emit-li buf +rv-t3+ *rv-pending-fault-addr*)
+  (rv-emit-window-addr buf +rv-t3+ *rv-pending-fault-addr*)
   (rv-emit-li buf +rv-t4+ +rv-hstack-overflow-code+)
-  (rv-emit-sw buf +rv-t4+ +rv-t3+ 0)
+  (if *rv-tls-window*
+      (rv-emit-sd buf +rv-t4+ +rv-t3+ 0)
+      (rv-emit-sw buf +rv-t4+ +rv-t3+ 0))
   (rv-emit-longjmp-to-armed
    buf (lambda ()
          (if *riscv-linux-mode*
@@ -3733,7 +3941,7 @@
       (rv-emit-hstack-overflow buf)
       (let ((overflows nil) (have nil))
         (rv-emit-addi buf +rv-t3+ +rv-t2+ (- *rv-hstack-max-depth*)) ; index
-        (rv-emit-li buf +rv-t4+ +rv-hstack-ext-limit-addr+)
+        (rv-emit-window-addr buf +rv-t4+ (rv-hstack-ext-limit-addr))
         (rv-emit-load-word buf +rv-t4+ +rv-t4+ 0)
         (let ((no-limit (rv-current-offset buf)))
           (rv-emit-beq buf +rv-t4+ +rv-x0+ 0)
@@ -3743,7 +3951,7 @@
         (rv-emit-li buf +rv-t4+ (rv-hstack-ext-frames))
         (push (rv-current-offset buf) overflows)
         (rv-emit-bgeu buf +rv-t3+ +rv-t4+ 0)
-        (rv-emit-li buf +rv-t4+ +rv-hstack-ext-addr+)
+        (rv-emit-window-addr buf +rv-t4+ (rv-hstack-ext-addr))
         (rv-emit-load-word buf +rv-t5+ +rv-t4+ 0)
         (setq have (rv-current-offset buf))
         (rv-emit-bne buf +rv-t5+ +rv-x0+ 0)
@@ -3772,7 +3980,7 @@
         (rv-emit-li buf +rv-t4+ -4096)
         (push (rv-current-offset buf) overflows)
         (rv-emit-bgeu buf +rv-t5+ +rv-t4+ 0)                 ; -errno: refused
-        (rv-emit-li buf +rv-t4+ +rv-hstack-ext-addr+)
+        (rv-emit-window-addr buf +rv-t4+ (rv-hstack-ext-addr))
         (rv-emit-store-word buf +rv-t5+ +rv-t4+ 0)
         (rv-patch-branch-here buf have)
         ;; frame := ext + index*96
@@ -4025,17 +4233,36 @@
     (let ((start (+ base size guard)))
       (values start (+ start (rv-hosted-bitmap-bytes size)) base))))
 
+;;; WITH THREADS the heap is a mapping of its own (boot/boot-linux-riscv.lisp), and the bitmaps
+;;; are placed so that the byte for address A is (A >> 7) + K, K one LUI.
+(defconstant +rv-threads-heap-addr+ #x2000000000)
+(defconstant +rv-threads-heap-size+ #x71000000 "Two semispaces, as hosted x86-64's and AArch64's.")
+(defconstant +rv-threads-heap-guard+ #x1000000)
+(defconstant +rv-threads-bitmap-addr+ #x60000000 "START, then CONS.")
+(defun rv-threads-bitmap-bytes ()
+  (/ (+ +rv-threads-heap-size+ +rv-threads-heap-guard+) 128))
+(defun rv-thread-bitmap-k (kind)
+  (- (+ +rv-threads-bitmap-addr+ (if (eq kind :cons) (rv-threads-bitmap-bytes) 0))
+     (ash +rv-threads-heap-addr+ -7)))
+
 (defun rv-emit-bitmap-bit (buf addr-reg kind op r1 r2 r3)
   "OP :SET -- set the KIND (:start / :cons) bit for the granule at ADDR-REG.
    OP :TEST -- leave (byte & mask) in R1, zero iff the bit is clear.
    Clobbers R1..R3; ADDR-REG is preserved (it must not be one of them)."
-  (multiple-value-bind (start cons base) (rv-hosted-bitmaps)
-    (rv-emit-li buf r1 base)
-    (rv-emit-sub buf r2 addr-reg r1)
-    (rv-emit-srli buf r2 r2 4)                  ; granule index
-    (rv-emit-srli buf r3 r2 3)
-    (rv-emit-li buf r1 (if (eq kind :cons) cons start))
-    (rv-emit-add buf r3 r3 r1)                  ; byte address
+  (progn
+    (if *rv-tls-window*
+        (progn
+          (rv-emit-lui buf r1 (ash (rv-thread-bitmap-k kind) -12))
+          (rv-emit-srli buf r3 addr-reg 7)
+          (rv-emit-srli buf r2 addr-reg 4)
+          (rv-emit-add buf r3 r3 r1))
+        (multiple-value-bind (start cons base) (rv-hosted-bitmaps)
+          (rv-emit-li buf r1 base)
+          (rv-emit-sub buf r2 addr-reg r1)
+          (rv-emit-srli buf r2 r2 4)                  ; granule index
+          (rv-emit-srli buf r3 r2 3)
+          (rv-emit-li buf r1 (if (eq kind :cons) cons start))
+          (rv-emit-add buf r3 r3 r1)))                ; byte address
     (rv-emit-andi buf r2 r2 7)
     (rv-emit-addi buf r1 +rv-x0+ 1)
     (rv-emit-sll buf r1 r1 r2)                  ; mask
@@ -4409,18 +4636,18 @@
   "Unwind to the innermost armed handler-case with V0 = T: TRAP #x0511's body,
    shared with the signal handler #x0520 installs.  Word 0 of the jmpbuf == 0
    is the \"nothing armed\" sentinel; NO-HANDLER-FN emits what happens then."
-  (rv-emit-li buf +rv-t0+ *rv-jmpbuf-addr*)
+  (rv-emit-window-addr buf +rv-t0+ *rv-jmpbuf-addr*)
   (rv-emit-load-word buf +rv-t1+ +rv-t0+ 0)
   (let ((to-nohandler (rv-current-offset buf)))
     (rv-emit-beq buf +rv-t1+ +rv-x0+ 0)              ; patched
-    (rv-emit-li buf +rv-t2+ *rv-longjmp-scratch-addr*)
+    (rv-emit-window-addr buf +rv-t2+ *rv-longjmp-scratch-addr*)
     (dotimes (i +rv-jmpbuf-words+)
       (rv-emit-load-word buf +rv-t3+ +rv-t0+ (* 8 i))
       (rv-emit-store-word buf +rv-t3+ +rv-t2+ (* 8 i)))
     (rv-emit-handler-pop buf)
     ;; Restore from the scratch copy.  V0 is loaded LAST but one so
     ;; nothing below clobbers it, and t2 holds the jump target.
-    (rv-emit-li buf +rv-t0+ *rv-longjmp-scratch-addr*)
+    (rv-emit-window-addr buf +rv-t0+ *rv-longjmp-scratch-addr*)
     (dotimes (i 8)
       (rv-emit-load-word buf (rv-resolve-vreg (+ 4 i))
                          +rv-t0+ (* 8 (+ 3 i))))
@@ -4451,15 +4678,29 @@
 (defun rv-emit-native-exports (buf)
   "\"modusRXL\", a count, and each routine's distance from the magic: the collector and the
    handler stack's two slow paths.  Fixed size; pass 1, which does not know where they are,
-   writes zeros."
+   writes zeros.  With threads, translate-riscv-threads.lisp's others too."
   (let ((magic (rv-current-offset buf))
-        (routines (list *rv-gc-collector-offset* *rv-hstack-push-slow-offset*
-                        *rv-hstack-pop-slow-offset*)))
+        (routines (list* *rv-gc-collector-offset* *rv-hstack-push-slow-offset*
+                         *rv-hstack-pop-slow-offset*
+                         (and *rv-tls-window*
+                              (list *rv-guard-offset* *rv-clamp-offset* *rv-safepoint-offset*
+                                    *rv-safe-enter-offset* *rv-safe-leave-offset*)))))
     (rv-emit-u32 buf #x75646F6D)                  ; "modu"
     (rv-emit-u32 buf #x4C585273)                  ; "sRXL"
     (rv-emit-u32 buf (length routines))
     (dolist (r routines)
       (rv-emit-u32 buf (if (integerp r) (logand (- r magic) #xFFFFFFFF) 0)))))
+
+(defun rv-thread-routine-offsets ()
+  "The offsets, in RV-EMIT-THREAD-ROUTINES' order."
+  (list *rv-gc-collector-offset* *rv-guard-offset* *rv-clamp-offset* *rv-safepoint-offset*
+        *rv-safe-enter-offset* *rv-safe-leave-offset*))
+
+(defun rv-set-thread-routine-offsets (v)
+  "V: a list in that order, or one value for all."
+  (flet ((n (i) (if (consp v) (nth i v) v)))
+    (setf *rv-gc-collector-offset* (n 0) *rv-guard-offset* (n 1) *rv-clamp-offset* (n 2)
+          *rv-safepoint-offset* (n 3) *rv-safe-enter-offset* (n 4) *rv-safe-leave-offset* (n 5))))
 
 (defun rv-align-function-start (buf mvm-pc)
   "Pad BUF with NOPs to a 16-byte boundary if MVM-PC begins a function.
@@ -4522,6 +4763,7 @@
     ;; the fixed-size AUIPC+JALR pass 2 emits.
     (setf *rv-hstack-push-slow-offset* :measure
           *rv-hstack-pop-slow-offset* :measure)
+    (when *rv-tls-window* (rv-set-thread-routine-offsets :measure))
     (let ((measure-buf (make-rv-buffer)))
       (dolist (insn insns)
         (destructuring-bind (mvm-pc opcode operands next-pc) insn
@@ -4546,7 +4788,10 @@
                          (rv-current-offset b))
                        0))
             *rv-gc-collector-offset*
-            (and *riscv-linux-mode* (+ end stubs))))
+            (and *riscv-linux-mode* (+ end stubs)))
+      (when *rv-tls-window*
+        (rv-set-thread-routine-offsets
+         (mapcar (lambda (o) (+ o end stubs)) (rv-emit-thread-routines (make-rv-buffer))))))
 
     ;; Build native function table from MVM function table
     ;; Key by bytecode offset (which is what CALL operands use)
@@ -4595,7 +4840,11 @@
                      (eql pop *rv-hstack-pop-slow-offset*)) ()
                 "riscv: handler-stack slow paths expected at ~S/~S, emitted at ~S/~S"
                 *rv-hstack-push-slow-offset* *rv-hstack-pop-slow-offset* push pop))
-      (when *riscv-linux-mode*
+      (when *rv-tls-window*
+        (assert (equal (rv-emit-thread-routines final-buf) (rv-thread-routine-offsets)) ()
+                "riscv: the thread routines are not where pass 1 put them")
+        (rv-set-thread-routine-offsets nil))
+      (when (and *riscv-linux-mode* (not *rv-tls-window*))
         (assert (eql (rv-current-offset final-buf) *rv-gc-collector-offset*) ()
                 "riscv: hosted collector expected at ~D, the slow paths ended at ~D"
                 *rv-gc-collector-offset* (rv-current-offset final-buf))
@@ -4628,7 +4877,8 @@
   (member name '("*RISCV-LI-CONST-PATCHES*" "*RISCV-UNIMPL-OPS*" "*RISCV-GENARITH-OFFSETS*"
                  "*RISCV-EXPORT-MARKER-OFFSET*" "*RV-LOCALS-BYTES*" "*RV-FN-STARTS*"
                  "*RV-IMAGE-HEAP-GEOMETRY*" "*RV-GC-COLLECTOR-OFFSET*" "*RV-HSTACK-PUSH-SLOW-OFFSET*"
-                 "*RV-HSTACK-POP-SLOW-OFFSET*")
+                 "*RV-HSTACK-POP-SLOW-OFFSET*" "*RV-GUARD-OFFSET*" "*RV-CLAMP-OFFSET*"
+                 "*RV-SAFEPOINT-OFFSET*" "*RV-SAFE-ENTER-OFFSET*" "*RV-SAFE-LEAVE-OFFSET*")
           :test #'string=))
 
 (defun riscv-native-dumpable-p (v)
@@ -4721,6 +4971,15 @@
 
 ;; +RV-LINUX-SYS-READ+ / -WRITE+ / -EXIT+ are defined with the register
 ;; constants at the top of this file: they are used long before this point.
+
+(defun riscv-set-threads-mode ()
+  "Hosted RV64 with native threads, after RISCV-SET-LINUX-MODE: the per-thread window, whose
+   handler frames are at its end, as on AArch64."
+  (setf *rv-tls-window* t
+        *rv-pending-fault-addr* +rv-threads-pending-fault-addr+
+        *rv-hstack-depth-addr* #x10010000
+        *rv-hstack-base-addr* #x10010008
+        *rv-hstack-max-depth* +rv-threads-hstack-max-depth+))
 
 (defun riscv-set-linux-mode (on)
   "Turn hosted mode on or off, moving the convention slots with it.  Kept

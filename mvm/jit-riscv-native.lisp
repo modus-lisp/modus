@@ -66,6 +66,64 @@
   '(:nrv-coinit :pending))
 
 ;;; ---------------------------------------------------------------------------
+;;; Threads
+;;;
+;;; The tier's state is the process's, so it is changed under the runtime lock (%RT-ENTER, a
+;;; no-op with one thread).  What a locked section allocates goes to a small slice of the lock
+;;; arena, because it is meant for shared tables; a translation allocates megabytes (1.5 KB for a
+;;; byte of bytecode, measured), nearly all of it dropped at the end.  So a translation runs with
+;;; the thread's own heap current -- region 0 on the main thread -- and only what the shared
+;;; tables keep is made inside %NRV-SHARED, back in the slice.
+
+(defvar *nrv-slice* 0 "While translating on a worker: the lock-arena slice %NRV-SHARED goes to.")
+
+(defun %nrv-unlocked-p ()
+  "With one thread the runtime lock is not taken at all."
+  (%layout-if :a64-threads (= (mem-ref #x10000DB8 :u32) 0) t))
+
+(defun %nrv-shared-names (names)
+  "NAMES where the shared tables may keep them: a worker's own strings may not be."
+  (if (%mvm-on-main-thread-p) names (mapcar (function copy-seq) names)))
+
+(defun %nrv-own-heap ()
+  "In a locked section: allocate from this thread's own heap.  The region left, or 0."
+  (%layout-if :a64-threads
+              (cond ((= (mem-ref #x10000DB8 :u32) 0) 0)
+                    ((%mvm-on-main-thread-p)
+                     (if (= (%gc-region) (%gc-region-0)) 0 (%gc-region-enter (%gc-region-0))))
+                    (t (%rt-own-alloc-begin)))
+              0))
+
+(defun %nrv-lock-held-p ()
+  (%layout-if :a64-threads (= (%gc-read64 (%rt-owner-addr)) (+ (%thr-cpu) 1)) t))
+
+(defun %nrv-region-back (token)
+  "Back to region TOKEN (0: none was left).  The store guard's error releases the whole lock
+   (%RT-ABANDON), and a slice may only be entered with it held."
+  (%layout-if :a64-threads
+              (if (or (zerop token) (not (%nrv-lock-held-p)))
+                  0
+                  (progn (%gc-region-enter token) 0))
+              token))
+
+(defmacro %nrv-locked (&body body)
+  (list (quote progn) (list (quote %rt-enter))
+        (list (quote unwind-protect) (cons (quote progn) body) (list (quote %rt-leave)))))
+
+(defmacro %nrv-shared (&body body)
+  (list (quote let)
+        (list (list (quote %tok) (list (quote %nrv-region-back-to-slice))))
+        (list (quote unwind-protect) (cons (quote progn) body)
+              (list (quote %nrv-region-back) (quote %tok)))))
+
+(defun %nrv-region-back-to-slice ()
+  (%layout-if :a64-threads
+              (if (or (zerop *nrv-slice*) (= (%gc-region) *nrv-slice*))
+                  0
+                  (%gc-region-enter *nrv-slice*))
+              0))
+
+;;; ---------------------------------------------------------------------------
 ;;; The image's facts
 
 (defun %nrv-export-table ()
@@ -74,17 +132,19 @@
   nil)
 
 (defun %nrv-find-exports ()
-  "The export table: a few words before %NRV-EXPORT-TABLE's code."
-  (let ((a (- (%val->word (function %nrv-export-table)) 3)) (found nil))
+  "The export table: a few words before %NRV-EXPORT-TABLE's code.  With native threads it has
+   translate-riscv-threads.lisp's routines too."
+  (let ((a (- (%val->word (function %nrv-export-table)) 3)) (found nil)
+        (count (if *rv-tls-window* 8 3)))
     (loop repeat 64
           until found
           do (setq a (- a 4))
              (when (and (= (mem-ref a :u32) #x75646F6D) (= (mem-ref (+ a 4) :u32) #x4C585273)
-                        (= (mem-ref (+ a 8) :u32) 3))
+                        (= (mem-ref (+ a 8) :u32) count))
                (setq found a)))
     (unless found (error "jit-riscv-native: no export table in the image"))
-    (let ((v (make-array 3 :initial-element nil)))
-      (dotimes (i 3)
+    (let ((v (make-array 8 :initial-element nil)))
+      (dotimes (i count)
         (let ((off (mem-ref (+ found 12 (* 4 i)) :u32)))
           (setf (aref v i) (+ found (if (>= off #x80000000) (- off #x100000000) off)))))
       (setq *nrv-exports* v))))
@@ -102,6 +162,7 @@
   (setf (mem-ref +rv-native-const-root+ :u64) v))
 
 (defun %nrv-grow-consts ()
+  (%rt-reserve (+ 4096 (* 16 (length *nrv-consts*))))
   (let* ((n *nrv-const-fill*)
          (new (make-array (* 2 (length *nrv-consts*)) :initial-element nil)))
     (dotimes (i n) (setf (svref new i) (svref *nrv-consts* i)))
@@ -110,12 +171,15 @@
 
 (defun %nrv-const-slot (idx)
   "The slot of *NRV-CONSTS* holding pool constant IDX (filled on first use)."
+  (when (>= idx #x10000000)                    ; %E2-THREAD-POOL-BASE: one thread's own object
+    (error "riscv native tier: a constant in a worker's own heap"))
   (or (gethash idx *nrv-const-slots*)
-      (let ((n *nrv-const-fill*))
-        (when (>= n (length *nrv-consts*)) (%nrv-grow-consts))
-        (setf (svref *nrv-consts* n) (%e2-const-ref idx))
-        (setq *nrv-const-fill* (+ n 1))
-        (setf (gethash idx *nrv-const-slots*) n))))
+      (%nrv-shared
+        (let ((n *nrv-const-fill*))
+          (when (>= n (length *nrv-consts*)) (%nrv-grow-consts))
+          (setf (svref *nrv-consts* n) (%e2-const-ref idx))
+          (setq *nrv-const-fill* (+ n 1))
+          (setf (gethash idx *nrv-const-slots*) n)))))
 
 (defun %nrv-current-fn (name)
   "What a call to NAME reaches now: its function object, or NIL."
@@ -128,33 +192,61 @@
 (defun %nrv-name-slot (name)
   "The cell of runtime function NAME, made on first use holding its object now."
   (or (gethash name *nrv-name-slots*)
-      (let ((n *nrv-const-fill*))
-        (when (>= n (length *nrv-consts*)) (%nrv-grow-consts))
-        (setf (svref *nrv-consts* n) (%nrv-cell-fn name))
-        (setq *nrv-const-fill* (+ n 1))
-        ;; PKG::NAME not there under its own key is what bare NAME is (%MVM-RESOLVE-RUNTIME-FN),
-        ;; now or later: %NRV-REFRESH of NAME finds this cell too
-        (let ((bare (and (not (gethash name *symbol-function-table*))
-                         (%mvm-runtime-fallback-name name))))
-          (when bare
-            (setf (gethash bare *nrv-bare-names*) (cons name (gethash bare *nrv-bare-names*)))))
-        (setf (gethash name *nrv-name-slots*) n))))
+      (%nrv-shared
+        (let ((n *nrv-const-fill*) (name (copy-seq name)))
+          (when (>= n (length *nrv-consts*)) (%nrv-grow-consts))
+          (setf (svref *nrv-consts* n) (%nrv-cell-fn name))
+          (setq *nrv-const-fill* (+ n 1))
+          ;; PKG::NAME not there under its own key is what bare NAME is (%MVM-RESOLVE-RUNTIME-FN),
+          ;; now or later: %NRV-REFRESH of NAME finds this cell too
+          (let ((bare (and (not (gethash name *symbol-function-table*))
+                           (%mvm-runtime-fallback-name name))))
+            (when bare
+              (setf (gethash bare *nrv-bare-names*) (cons name (gethash bare *nrv-bare-names*)))))
+          (setf (gethash name *nrv-name-slots*) n)))))
 
 (defun %nrv-refresh (names)
   "NAMES were (re)defined: their cells, if any, hold what a call reaches now -- and the
    cells of the qualified names that reach them.  A symbol of a system package (MODUS-INT)
    is defined under its bare name and called as MODUS-INT::NAME."
   (when (and (boundp (quote *nrv-name-slots*)) (hash-table-p *nrv-name-slots*))
-    (dolist (nm names)
-      (let ((slot (gethash nm *nrv-name-slots*)))
-        (when slot (setf (svref *nrv-consts* slot) (%nrv-cell-fn nm))))
-      (dolist (q (gethash nm *nrv-bare-names*))
-        (setf (svref *nrv-consts* (gethash q *nrv-name-slots*)) (%nrv-cell-fn q))))))
+    (%nrv-locked
+      (dolist (nm names)
+        (let ((slot (gethash nm *nrv-name-slots*)))
+          (when slot (setf (svref *nrv-consts* slot) (%nrv-cell-fn nm))))
+        (dolist (q (gethash nm *nrv-bare-names*))
+          (setf (svref *nrv-consts* (gethash q *nrv-name-slots*)) (%nrv-cell-fn q)))))))
 
 (defun %fn-binding-changed (name)
   "(SETF FDEFINITION) or FMAKUNBOUND of NAME (mvm/cl-eval.lisp): its cell, if any,
    holds what a call reaches now -- as a DEFUN of it refreshes it (%RUNTIME-DEFUN-HOOK)."
   (%nrv-refresh (list name)))
+
+(defun %nrv-make-buffer ()
+  (make-rv-buffer :bytes (make-array 16384 :element-type '(unsigned-byte 8) :initial-element 0)
+                  :position 0 :labels nil :fixups nil))
+
+(defun %nrv-try (m with-thunk)
+  "%NRV-TRANSLATE in this thread's own heap, the runtime lock held: (values FNS WHY), WHY a
+   reason when FNS is NIL."
+  (let* ((token (%nrv-own-heap))
+         (*nrv-slice* (if (%mvm-on-main-thread-p) 0 token))
+         (*nrv-why* nil) (*nrv-at* nil))
+    (unwind-protect
+         (let ((fns (handler-case (%nrv-translate m with-thunk)
+                      (error (c) (setq *nrv-why* (list :error (princ-to-string c) :at *nrv-at*))
+                        nil))))
+           ;; the store guard's error released the lock: the caller still counts on it
+           (unless (or (%nrv-lock-held-p) (%nrv-unlocked-p)) (%rt-enter))
+           (values fns *nrv-why*))
+      (%nrv-region-back token))))
+
+(defun %nrv-note-refused (name why)
+  "In the shared heap: WHY of a translation on a worker is that worker's object."
+  (let ((why (if (%mvm-on-main-thread-p) why
+                 (list (if (consp why) (car why) why) (princ-to-string why)))))
+    (setq *nrv-why* why
+          *nrv-refused* (cons (cons name why) *nrv-refused*))))
 
 (defun %nrv-init ()
   (unless *nrv-ready*
@@ -162,9 +254,7 @@
     (%nrv-find-exports)
     (%nrv-area)
     ;; every slot given: a baked constructor's omitted slots come out NIL
-    (setq *nrv-buf* (make-rv-buffer :bytes (make-array 16384 :element-type '(unsigned-byte 8)
-                                                       :initial-element 0)
-                                    :position 0 :labels nil :fixups nil))
+    (setq *nrv-buf* (%nrv-make-buffer))
     (setq *nrv-consts* (make-array 256 :initial-element nil)
           *nrv-const-slots* (make-hash-table) *nrv-const-fill* 0
           *nrv-name-slots* (make-hash-table :test (function equal))
@@ -360,10 +450,16 @@
                           fns))
          (base (logand (+ *nrv-ptr* 15) -16))
          (x *nrv-exports*)
-         (buf *nrv-buf*)
+         ;; growing the shared buffer on a worker would hang its own vector on it
+         (buf (if (zerop *nrv-slice*) *nrv-buf* (%nrv-make-buffer)))
          (*rv-gc-collector-offset* (- (aref x 0) base))
          (*rv-hstack-push-slow-offset* (- (aref x 1) base))
          (*rv-hstack-pop-slow-offset* (- (aref x 2) base))
+         (*rv-guard-offset* (and (aref x 3) (- (aref x 3) base)))
+         (*rv-clamp-offset* (and (aref x 4) (- (aref x 4) base)))
+         (*rv-safepoint-offset* (and (aref x 5) (- (aref x 5) base)))
+         (*rv-safe-enter-offset* (and (aref x 6) (- (aref x 6) base)))
+         (*rv-safe-leave-offset* (and (aref x 7) (- (aref x 7) base)))
          (*rv-locals-bytes* 0)
          (*rv-fn-starts* nil)
          (*riscv-li-const-patches* nil)
@@ -408,14 +504,15 @@
   "Translate the module mvm-eval just installed for NAMES and publish its
    DEFUNs; on any failure they stay interpreted.  T when translated.  A success
    retries the modules that were waiting for a callee, until none resolves."
-  (when (%nrv-on-defun-1 names)
-    (loop
-      (let ((waiting *nrv-pending*) (progress nil))
-        (setq *nrv-pending* nil)
-        (dolist (w waiting)
-          (when (%nrv-on-defun-1 w) (setq progress t)))
-        (unless progress (return))))
-    t))
+  (%nrv-locked
+    (when (%nrv-on-defun-1 (%nrv-shared-names names))
+      (loop
+        (let ((waiting *nrv-pending*) (progress nil))
+          (setq *nrv-pending* nil)
+          (dolist (w waiting)
+            (when (%nrv-on-defun-1 w) (setq progress t)))
+          (unless progress (return))))
+      t)))
 
 (defun %nrv-tell-stub (nm fn)
   "NM's module has native code FN: its first-call stub, which others may hold (#'NM
@@ -431,9 +528,7 @@
 (defun %nrv-on-defun-1 (names)
   (let ((m (and names *jit-module-registry* (gethash (car names) *jit-module-registry*))))
     (when (and m (not (%nrv-done-p (first m))))
-      (let ((fns (handler-case (%nrv-translate m)
-                   (error (c) (setq *nrv-why* (list :error (princ-to-string c) :at *nrv-at*))
-                     nil))))
+      (multiple-value-bind (fns why) (%nrv-try m nil)
         (if fns
             (progn
               (setq *nrv-translated* (+ *nrv-translated* 1)
@@ -445,8 +540,8 @@
               (%nrv-refresh names)
               t)
             (progn
-              (setq *nrv-refused* (cons (cons (car names) *nrv-why*) *nrv-refused*))
-              (if (and (consp *nrv-why*) (member (car *nrv-why*) '(:not-native :no-callee)))
+              (%nrv-note-refused (car names) why)
+              (if (and (consp why) (member (car why) '(:not-native :no-callee)))
                   (setq *nrv-pending* (cons names *nrv-pending*))
                   (setq *nrv-done* (cons (first m) *nrv-done*)))
               nil))))))
@@ -455,7 +550,7 @@
   "Is the native tier ready?  Readies it if not; one that cannot start turns
    itself off (*NRV-OFF*, *NRV-WHY*)."
   (unless (and (boundp (quote *nrv-ready*)) *nrv-ready*)
-    (handler-case (%nrv-init)
+    (handler-case (%nrv-locked (%nrv-init))
       (error (c) (setq *nrv-off* t *nrv-why* (list :init (princ-to-string c))))))
   (and (boundp (quote *nrv-ready*)) *nrv-ready* t))
 
@@ -477,13 +572,15 @@
     (setf (car entry)
           (lambda (&rest args)
             (unless (car box)
-              (when (eq (gethash nm *nrv-stubs*) entry) (%nrv-on-defun names))
-              (unless (car box)
-                ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
-                ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
-                (when (eq (%nrv-current-fn nm) (car entry))
-                  (%nrv-install nm orig) (%nrv-refresh (list nm)))
-                (setf (car entry) orig (car box) orig)))
+              (%nrv-locked
+                (when (and (not (car box)) (eq (gethash nm *nrv-stubs*) entry))
+                  (%nrv-on-defun names))
+                (unless (car box)
+                  ;; refused, waiting for a callee, or a newer DEFUN's name now.  Waiting,
+                  ;; ENTRY stays: its code comes later, and ORIG is what it replaces.
+                  (when (eq (%nrv-current-fn nm) (car entry))
+                    (%nrv-install nm orig) (%nrv-refresh (list nm)))
+                  (setf (car entry) orig (car box) orig))))
             (apply (car box) args)))
     (puthash nm *nrv-stubs* entry)
     (car entry)))
@@ -494,31 +591,34 @@
    of its trampoline.  (compile 'f) translates at once (%JIT-EAGER-ALL)."
   (when (and names (not (and (boundp (quote *nrv-off*)) *nrv-off*))
              (%nrv-ready))
-    (let ((m (and *jit-module-registry* (gethash (car names) *jit-module-registry*))))
-      (when (and m (not (%nrv-done-p (first m))))
-        (dolist (nm names)
-          (let ((orig (%nrv-current-fn nm)))
-            (when orig
-              (%nrv-install nm (%nrv-first-call-stub nm names orig)))))))
-    (%nrv-refresh names)))
+    (%nrv-locked
+      (let ((m (and *jit-module-registry* (gethash (car names) *jit-module-registry*))))
+        (when (and m (not (%nrv-done-p (first m))))
+          (setq names (%nrv-shared-names names))
+          (dolist (nm names)
+            (let ((orig (%nrv-current-fn nm)))
+              (when orig
+                (%nrv-install nm (%nrv-first-call-stub nm names orig)))))))
+      (%nrv-refresh names))))
 
 (defun %runtime-form-native (bc entry ft-list fn-table rt-table lam-offsets)
   "mvm-eval's form seam (overridden here): a top-level form whose module builds
-   closures is translated with its thunk; its thunk, or NIL to interpret it."
-  (when (and (not (and (boundp (quote *nrv-off*)) *nrv-off*)) (%nrv-ready)
+   closures is translated with its thunk; its thunk, or NIL to interpret it.  On a worker
+   it is interpreted: the form's module is the worker's own, and the tier keeps the ones it has
+   translated."
+  (when (and (%mvm-on-main-thread-p) (not (and (boundp (quote *nrv-off*)) *nrv-off*)) (%nrv-ready)
              (not (%nrv-done-p bc)))
     (or (gethash bc *nrv-forms*)
-        (let* ((m (list bc entry ft-list fn-table rt-table lam-offsets nil nil))
-               (fns (handler-case (%nrv-translate m t)
-                      (error (c) (setq *nrv-why* (list :error (princ-to-string c) :at *nrv-at*))
-                        nil)))
-               (th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
-          (if th
-              (progn (setq *nrv-forms-translated* (+ *nrv-forms-translated* 1))
-                     (setf (gethash bc *nrv-forms*) th))
-              (progn (setq *nrv-refused* (cons (cons :form *nrv-why*) *nrv-refused*)
-                           *nrv-done* (cons bc *nrv-done*))
-                     nil))))))
+        (%nrv-locked
+          (multiple-value-bind (fns why)
+              (%nrv-try (list bc entry ft-list fn-table rt-table lam-offsets nil nil) t)
+            (let ((th (cdr (assoc "%MVM-EVAL-THUNK" fns :test (function string=)))))
+              (if th
+                  (progn (setq *nrv-forms-translated* (+ *nrv-forms-translated* 1))
+                         (setf (gethash bc *nrv-forms*) th))
+                  (progn (%nrv-note-refused :form why)
+                         (setq *nrv-done* (cons bc *nrv-done*))
+                         nil))))))))
 
 (defun %jit-first-call-p ()
   "mvm-eval's seam (overridden here): yes, %RUNTIME-DEFUN-HOOK's stubs."
@@ -539,12 +639,17 @@
                 (when (%nrv-on-defun (cons key (remove key names :test (function string=))))
                   (setq n 1)))))
           (let ((todo nil))
-            (maphash (lambda (k v)
-                       (unless (%nrv-done-p (first v))
-                         (let ((e (assoc (first v) todo :test (function eq))))
-                           (if e (rplacd e (cons k (cdr e)))
-                               (setq todo (cons (list (first v) k) todo))))))
-                     *jit-module-registry*)
+            ;; the list is as long as the registry: in this thread's own heap
+            (%nrv-locked
+              (let ((token (%nrv-own-heap)))
+                (unwind-protect
+                     (maphash (lambda (k v)
+                                (unless (%nrv-done-p (first v))
+                                  (let ((e (assoc (first v) todo :test (function eq))))
+                                    (if e (rplacd e (cons k (cdr e)))
+                                        (setq todo (cons (list (first v) k) todo))))))
+                              *jit-module-registry*)
+                  (%nrv-region-back token))))
             (dolist (e todo)
               (when (%nrv-on-defun (cdr e)) (setq n (+ n 1)))))))
     n))

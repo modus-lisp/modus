@@ -1,10 +1,10 @@
 ;;;; clone-tls.lisp -- WHICH PER-THREAD WINDOW A CLONED THREAD IS BORN ON.
 ;;;;
-;;;;   ./modus --script test/clone-tls.lisp          (hosted Linux, x86-64 or AArch64)
+;;;;   ./modus --script test/clone-tls.lisp          (hosted Linux: x86-64, AArch64, riscv64)
 ;;;;
 ;;;; %SPAWN-THREAD's child starts on the window whose base the spawner left in the word at
 ;;;; 0x10005020, and on its PARENT's when that word is 0.  The base is a register the
-;;;; kernel keeps per thread (FS base, TPIDR_EL0); clone's CLONE_SETTLS sets it, so the
+;;;; kernel keeps per thread (FS base, TPIDR_EL0, tp); clone's CLONE_SETTLS sets it, so the
 ;;;; flag must be passed only with a base to set.  Passed always, a word of 0 put the child
 ;;;; on base 0: the MAIN thread's window, whoever spawned it.
 ;;;;
@@ -30,7 +30,15 @@
                          #xC3)))                        ; ret
       (setf (modus-int::mem-ref (+ *code* i) :u8) b)
       (incf i))
-    #-x86-64
+    #+riscv
+    (dolist (w (list #x00000297                         ; auipc t0, 0
+                     #x0102B283                         ; ld t0, 16(t0)
+                     #x0042B023                         ; sd tp, 0(t0)
+                     #x00008067                         ; ret
+                     (ldb (byte 32 0) *page*) (ldb (byte 32 32) *page*)))
+      (setf (modus-int::mem-ref (+ *code* i) :u32) w)
+      (incf i 4))
+    #-(or x86-64 riscv)
     (dolist (w (append (loop for k below 4              ; movz/movk x1, *page*
                              collect (logior (if (= k 0) #xD2800001 #xF2800001) (ash k 21)
                                              (ash (ldb (byte 16 (* 16 k)) *page*) 5)))

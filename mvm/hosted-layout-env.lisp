@@ -232,6 +232,38 @@
             (if (and *layout-threads* (layout-tsd-tpidr-p)) "t" "nil")
             (if *layout-threads* "268439488" "nil"))))   ; +HOSTED-SCHED-LOCK-ADDR+ #x10000FC0
 
+(defun rv64-layout-coinit-text ()
+  "LAYOUT-COINIT-TEXT for hosted riscv64 with threads: the compiler's half (the translator's,
+   *RV-TLS-WINDOW* and the rest, comes with RISCV-NATIVE-COINIT-TEXT)."
+  (let ((*print-base* 10) (*print-radix* nil) (*print-pretty* nil))
+    (format nil "  (setq *conv-relative* t)
+  (setq *conv-delta* 0)
+  (setq *hosted-layout* (quote ~A))
+  (setq *tls-window* t)
+  (setq *tls-window-a64* t)
+  (setq *park-safepoints* t)
+"
+            (prin1-to-string *layout-plist*))))
+
+(defun apply-rv64-layout-host ()
+  "APPLY-LAYOUT-HOST for hosted riscv64 with threads: call after RISCV-SET-LINUX-MODE.  The only
+   layout there is (boot-linux-riscv.lisp's constants), so the knobs that move one are refused."
+  (when *layout-threads*
+    (when (or (/= *layout-conv-delta* 0) *layout-pcrel* *layout-darwin* *layout-host-shim*
+              (getf *layout-plist* :heap-base) (getf *layout-plist* :code-base)
+              (/= (getf *layout-plist* :heap-size)
+                  (symbol-value (find-symbol "+RV-THREADS-HEAP-SIZE+" :modus.mvm))))
+      (error "hosted riscv64 with threads has one layout; unset the MODUS_* layout knobs"))
+    (flet ((put (name value)
+             (setf (symbol-value (cl-user::host-symbol name :modus.mvm)) value)))
+      (put "*CONV-RELATIVE*" t)
+      (put "*CONV-DELTA*" 0)
+      (put "*HOSTED-LAYOUT*" *layout-plist*)
+      (put "*TLS-WINDOW*" t)
+      (put "*TLS-WINDOW-A64*" t))
+    (funcall (find-symbol "RISCV-SET-THREADS-MODE" :modus.mvm))
+    (format t "~&  Native threads: per-thread window via tp~%")))
+
 (defun check-layout-pcrel ()
   "A PC-relative build recognises layout addresses BY VALUE (compiler.lisp
    PCREL-LAYOUT-ADDR-P), which is only sound where the runtime source writes no

@@ -118,6 +118,8 @@
    handlers, so a fault is a clean SIGSEGV rather than a longjmp into
    handler-case.  Both are deliberate omissions with nothing depending on them
    yet, not oversights."
+  (when *rv-tls-window*
+    (return-from emit-linux-riscv-entry (emit-linux-riscv-threads-entry mbuf)))
   ;; BUF below is the rv-buffer; MBUF is the caller's mvm-buffer.
   (let ((buf (make-rv-buffer)))
   ;; --- argc / argv off the stack, into callee-saved regs that survive ecall
@@ -214,6 +216,78 @@
   (rv-emit-sd buf +rv-t0+ +rv-t1+ 32)    ; [0x60] gc_count
   ;; --- fall through to translated native code
   (loop for b across (rv-buffer-to-bytes buf)
+          do (mvm-emit-byte mbuf b))))
+
+;;; ============================================================
+;;; Userspace entry stub, with native threads
+;;; ============================================================
+
+(defconstant +linux-riscv-low-block-size+ #x100000
+  "The convention block's own mapping: through the file-I/O scratch at #x10040000.")
+
+(defun rv-emit-boot-mmap (buf addr size flags what)
+  "mmap(ADDR, SIZE, RW, FLAGS, -1, 0), and stop with a message unless it is where it was asked."
+  (rv-emit-li buf +rv-a0+ addr)
+  (rv-emit-li buf +rv-a1+ size)
+  (rv-emit-li buf +rv-a2+ 3)
+  (rv-emit-li buf +rv-a3+ flags)
+  (rv-emit-li buf +rv-a4+ -1)
+  (rv-emit-li buf +rv-a5+ 0)
+  (rv-emit-li buf +rv-a7+ +rv-sys-mmap+)
+  (rv-emit-ecall buf)
+  (rv-emit-li buf +rv-t0+ addr)
+  (let ((ok (rv-current-offset buf)))
+    (rv-emit-beq buf +rv-a0+ +rv-t0+ 0)
+    (rv-emit-fatal buf (format nil "Modus: cannot map ~A at #x~X~%" what addr) 1)
+    (rv-patch-branch-here buf ok)))
+
+(defun emit-linux-riscv-threads-entry (mbuf)
+  "The entry stub of an image with native threads (translate-riscv-threads.lisp).  The heap is
+   a mapping of its own, AArch64's geometry, so that regions for the threads can be carved out of
+   it; the collector's metadata is stored shifted left by one, the convention hosted x86-64 and
+   AArch64 have (net/hosted-actors.lisp's %GC-META-SCALE measures it).  TP, the thread's window
+   delta, is 0 on this thread."
+  (let ((buf (make-rv-buffer))
+        (semi (/ +rv-threads-heap-size+ 2))
+        (bits (rv-threads-bitmap-bytes)))
+    (flet ((word (addr value)
+             (rv-emit-li buf +rv-t0+ value)
+             (rv-emit-li buf +rv-t1+ addr)
+             (rv-emit-sd buf +rv-t0+ +rv-t1+ 0)))
+      (rv-emit-mv buf +rv-tp+ +rv-x0+)
+      (rv-emit-ld buf +rv-s2+ +rv-sp+ 0)                 ; argc
+      ;; PRIVATE|ANONYMOUS|FIXED: it lies inside the ELF's BSS
+      (rv-emit-boot-mmap buf +linux-riscv-heap-addr+ +linux-riscv-low-block-size+ #x32
+                         "the runtime block")
+      ;; PRIVATE|ANONYMOUS|NORESERVE|FIXED_NOREPLACE
+      (rv-emit-boot-mmap buf +rv-threads-heap-addr+ (+ +rv-threads-heap-size+ +rv-threads-heap-guard+)
+                         #x104022 "the heap")
+      (rv-emit-boot-mmap buf +rv-threads-bitmap-addr+ (* 2 bits) #x104022 "the heap's bitmaps")
+      (rv-emit-li buf +rv-t0+ #x10000200)
+      (rv-emit-sw buf +rv-s2+ +rv-t0+ 0)
+      (rv-emit-li buf +rv-s10+ +nil-value+)
+      ;; THE NIL PAGE, as above
+      (rv-emit-boot-mmap buf #xDEAD0000 4096 #x32 "the NIL page")
+      (rv-emit-mv buf +rv-t1+ +rv-a0+)
+      (rv-emit-li buf +rv-t2+ 512)
+      (rv-emit-sd buf +rv-s10+ +rv-t1+ 0)
+      (rv-emit-addi buf +rv-t1+ +rv-t1+ 8)
+      (rv-emit-addi buf +rv-t2+ +rv-t2+ -1)
+      (rv-emit-bne buf +rv-t2+ +rv-x0+ -12)
+      ;; region 0
+      (word #x10000040 (ash +rv-threads-heap-addr+ 1))
+      (word #x10000048 (ash (+ +rv-threads-heap-addr+ semi) 1))
+      (word #x10000050 (ash semi 1))
+      (rv-emit-slli buf +rv-t0+ +rv-sp+ 1)
+      (rv-emit-li buf +rv-t1+ #x10000058)
+      (rv-emit-sd buf +rv-t0+ +rv-t1+ 0)
+      ;; the bitmaps, where %GC-BITMAP-INIT publishes them elsewhere
+      (word #x10000E00 (ash +rv-threads-heap-addr+ 1))
+      (word #x10000E18 (ash +rv-threads-bitmap-addr+ 1))
+      (word #x10000E40 (ash (+ +rv-threads-bitmap-addr+ bits) 1))
+      (rv-emit-li buf +rv-s8+ +rv-threads-heap-addr+)
+      (rv-emit-li buf +rv-s9+ (- (+ +rv-threads-heap-addr+ semi) #x1000000)))
+    (loop for b across (rv-buffer-to-bytes buf)
           do (mvm-emit-byte mbuf b))))
 
 ;;; ============================================================

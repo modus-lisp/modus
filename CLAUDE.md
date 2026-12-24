@@ -1108,7 +1108,7 @@ the build overrides `%N386-AREA`.  The tier stays off while the image boots to
 be saved (`%N386-ALLOWED-P`, SAVECORE); once a core is being built it runs, and
 the saved core carries the code area (header +44, copied back at restore) --
 `kiln t420` translates every module before the save (17 MB, 1857 modules).
-Hosted riscv64 has the same tier since 2026-12-24 (`mvm/jit-riscv-native.lisp`, docs/riscv64.md).
+Hosted riscv64 has the same tier, and native threads, since 2026-12-24 (`mvm/jit-riscv-native.lisp`, docs/riscv64.md).
 
 **THE i386 CL IMAGE USED TO DIE AT ITS FIRST COLLECTION — three defects, all
 fixed (2026-09-26).**  Any `--script` of ~1300 toplevel forms (each allocates

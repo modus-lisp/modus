@@ -37,9 +37,7 @@
 ;;; (the process).  Both x86-64 (60 vs 231) and AArch64 (93 vs 94) shipped the
 ;;; wrong one here for a while: indistinguishable in a single-threaded image, and
 ;;; a permanent HANG once a second thread exists, because the leader becomes an
-;;; unreapable zombie with a parked sibling nobody wakes.  This image is
-;;; single-threaded (no hosted-actors layer on this arch), so it cannot bite yet —
-;;; which is exactly why it is written correctly now rather than later.
+;;; unreapable zombie with a parked sibling nobody wakes.
 ;;;
 ;;; The `(let ((c code)) ...)' rebind is kept identical in shape to the other three
 ;;; arches, so a codegen difference in the operand shuffle shows up as a difference
@@ -256,6 +254,32 @@
 (defun %make-f64-vector (n) (%rv-make-packed n 8 #x18))
 ")
 
+;;; WITH NATIVE THREADS (mvm/translate-riscv-threads.lisp; MODUS_NO_THREADS=1 builds without)
+;;; a few of these facts are others: the handler frames are in the thread's window, as on AArch64
+;;; (depth at #x10010000); the file-I/O scratch, which would be inside that window block, is above
+;;; it; the collector's metadata is stored shifted left by one, so a :U64 load of the stack base
+;;; is the address; and %GC-SAFE-BLOCK-6 is net/hosted-sync.lisp's.
+(defun %rv64-replace (text old new)
+  (let ((p (search old text)))
+    (unless (and p (not (search old text :start2 (1+ p))))
+      (error "build-riscv64-cli: ~S is not in its slot exactly once" old))
+    (concatenate 'string (subseq text 0 p) new (subseq text (+ p (length old))))))
+
+(unless (let ((v (sb-ext:posix-getenv "MODUS_NO_THREADS")))
+          (and v (plusp (length v)) (string/= v "0")))
+  (setq *cli-arch-probe-source*
+        (%rv64-replace *cli-arch-probe-source* "(mem-ref #x10000400 :u32)" "(mem-ref #x10010000 :u32)"))
+  (setq *cli-arch-io-scratch-source*
+        (%rv64-replace (%rv64-replace *cli-arch-io-scratch-source* "#x10001000" "#x10040000")
+                       "#x10002000" "#x10041000"))
+  (setq *cli-arch-override-source*
+        (concatenate 'string
+                     (%rv64-replace *cli-arch-override-source*
+                                    "(defun %gc-safe-block-6 (n a b c d) (syscall6 n a b c d 0 0))" "")
+                     "
+(defun %cli-argv-base () (+ (%gc-stack-base-0) 8))
+")))
+
 (require :sb-posix)
 (load (merge-pathnames "build-cli-common.lisp"
                        (directory-namestring (truename *load-truename*))))
@@ -298,6 +322,8 @@
 (setf *riscv-unimpl-ops* nil)
 (install-riscv-translator)
 (riscv-set-linux-mode t)
+;; Native threads (translate-riscv-threads.lisp; MODUS_NO_THREADS=1 off).
+(cl-user::apply-rv64-layout-host)
 ;; The native tier (mvm/jit-riscv-native.lisp; MODUS_RV64_JIT=0 off): the image carries its
 ;; export table.
 (setf *riscv-native-tier* (cl-user::%rv64-native-tier-p))

@@ -3,7 +3,7 @@
 ;;;;   ./modus --script test/deep-unwind.lisp
 ;;;;   qemu-arm-static -s 268435456 modus-arm32-cli --script test/deep-unwind.lisp
 ;;;;
-;;;; On a port with no JIT (i386, arm32, riscv64, riscv32, 68k) this file is
+;;;; On a port with no JIT (i386, arm32, riscv32, 68k) this file is
 ;;;; INTERPRETED, and the interpreter re-enters itself natively at every
 ;;;; HANDLER-CASE level, so 2000 levels need more than the default 8 MB native
 ;;;; stack: run it there with a 256 MB stack (qemu-user -s 268435456, or
@@ -44,7 +44,7 @@
 ;;;; exit skipped every cleanup past the cap -- here an interpreted
 ;;;; HANDLER-CASE 100 deep dispatched to level 56 on i386.  They now take the
 ;;;; same extension and loud overflow (HSTACK-GEOMETRY below
-;;;; names each port's window and test-limit word).  Those ports have no
+;;;; names each port's window and test-limit word).  Those ports, riscv64 apart, have no
 ;;;; threads: the worker and neighbours sections are skipped there, loudly.
 ;;;;
 ;;;; Checked on MAIN and on a WORKER thread, for N from 100 to 5000:
@@ -92,7 +92,7 @@
 
 (defun depth () (modus-int::%hc-depth))
 
-;;; AN IMAGE WITHOUT A JIT INTERPRETS THIS FILE (i386, arm32, riscv64,
+;;; AN IMAGE WITHOUT A JIT INTERPRETS THIS FILE (i386, arm32,
 ;;; riscv32, 68k: no in-image translator).  Its UNWIND-PROTECT and CATCH
 ;;; frames then live in the interpreter's own handler list, not on the native
 ;;; frame stack, so the "nested natively" checks cannot hold there -- they are
@@ -295,7 +295,11 @@
           ;; translate-i386: 127 frames in the BSS tail, then the
           ;; extension; its test limit is a u32 at #x1001FF04
           ((string= mt "i386") (list 127 #x1001FF04 :u32))
-          ;; translate-riscv: 256 frames at heap+#x20000, then the
+          ;; hosted riscv64 has threads and AArch64's layout: 42 frames in each
+          ;; thread's window, then the extension
+          ((and (string= mt "riscv64") (modus-int::%layout-if :a64-threads t nil))
+           (list 42 (+ (modus-int::%tls-self-base) (modus-int::%conv-addr #x10005608)) :u64))
+          ;; translate-riscv without them: 256 frames at heap+#x20000, then the
           ;; extension; its test limit at #x10026008 (little-endian, so a
           ;; u32 store sets the RV64 word too)
           ((member mt '("riscv64" "riscv32") :test #'string=)

@@ -32,6 +32,9 @@
 ;;;;   :rv-bare  :ppc-hosted :ppc-bare  :i386-hosted :i386-bare
 ;;;;   :arm32-hosted :arm32-bare  :68k-hosted :68k-bare
 ;;;;
+;;;; :RV64-HOSTED is the image with native threads, the default.  One built with
+;;;; MODUS_NO_THREADS=1 is laid out as :RV32-HOSTED.
+;;;;
 ;;;; and :IMAGES names maps or GROUPS of them (*FIXED-ADDRESS-GROUPS*).  The
 ;;;; one that matters most is :LOW-BLOCK — every map whose shared convention
 ;;;; block really is RAM at #x10000000.  Bare RISC-V (NS16550 UART at
@@ -85,7 +88,7 @@
 ;;;;    lib/load-mvm.lisp) and again inside BUILD-IMAGE.
 ;;;; H2 CONSTANTS.  Every bound :CONSTANTS symbol equals its entry's ADDR.
 ;;;; H3 WINDOW EXTENT.  Every :window/:block entry claimed for a threaded map
-;;;;    lies inside that map's worker block (x86-64 0x8000, AArch64 0x11000 —
+;;;;    lies inside that map's worker block (x86-64 0x8000, AArch64 and riscv64 0x11000 —
 ;;;;    net/hosted-sync.lisp %THR-TLS-BLOCK), or a worker's copy is in the
 ;;;;    NEXT worker's block (the bug that layout comment records).
 ;;;; H4 THE RATCHET.  Every #x1000xxxx..#x1002xxxx literal in mvm/ net/ lib/
@@ -129,7 +132,7 @@
     ;; Every map whose convention block is RAM at #x10000000 (see THE MODEL).
     (:low-block    :x64-hosted :x64-bare :a64-hosted :a64-bare :rv64-hosted :rv32-hosted
                    :ppc-hosted :i386-hosted :i386-bare :arm32-hosted :68k-hosted :68k-bare :68k-mac :web)
-    ;; The two back ends with native threads and a per-thread window.
+    ;; The back ends with native threads and a per-thread window.
     (:threads      :x64-hosted :a64-hosted)
     (:x64          :x64-hosted :x64-bare)
     (:a64          :a64-hosted :a64-bare)
@@ -850,10 +853,10 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
 ;;; ---- 0x400-0xC0F: the handler-frame stack ---------------------------
 
 (define-fixed-word :hstack-depth #x10000400 8 :space :window
-  :images (:x64 :i386-hosted :i386-bare :ppc-hosted :arm32-hosted :rv-hosted
+  :images (:x64 :i386-hosted :i386-bare :ppc-hosted :arm32-hosted :rv32-hosted
            :68k-hosted :68k-bare :web)
   :owner "translate-* (hdepth-addr)"
-  :doc "Handler-frame stack depth.  AArch64 keeps its own at #x10010000.")
+  :doc "Handler-frame stack depth.  AArch64 and threaded riscv64 keep theirs at #x10010000.")
 
 (define-fixed-words (:space :window)
   (:hstack-frames-x64-bare #x10000408 #x800 :kind :range :images (:x64-bare :web)
@@ -1282,6 +1285,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
 (define-fixed-word :a64-window-block #x10000000 #x11000 :kind :container :space :window
   :images (:a64-hosted) :owner "net/hosted-sync.lisp (%THR-TLS-BLOCK)"
   :doc "One AArch64 worker's window block: 0x11000 bytes.")
+(define-fixed-word :rv64-window-block #x10000000 #x11000 :kind :container :space :window
+  :images (:rv64-hosted) :owner "net/hosted-sync.lisp (%THR-TLS-BLOCK)"
+  :doc "One riscv64 worker's window block: 0x11000 bytes.")
 
 ;;; ---- The THREAD TABLE (thread page + 0x13000): offsets, not addresses ---
 
@@ -1315,7 +1321,7 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
 
 ;;; ---- AArch64: the window past 0xFF00 (hosted block = 0x11000) ---------
 
-(define-fixed-word :a64-gc-stats-threaded #x1000FF00 #x40 :kind :range :images (:a64-hosted)
+(define-fixed-word :a64-gc-stats-threaded #x1000FF00 #x40 :kind :range :images (:a64-hosted :rv64-hosted)
   :owner "mvm/gc.lisp, mvm/translate-aarch64.lisp (a64-gc-stat-addr)"
   :doc "The threaded layout's GC pause statistics + JIT bump (FF00..FF38).")
 
@@ -1324,7 +1330,7 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :doc "The window's high page, zeroed at boot on threaded bare images (step 18b).")
 
 (define-fixed-words (:images (:a64) :space :window :owner "mvm/translate-aarch64.lisp")
-  (:a64-percpu-ptr #x1000FFE8 8 :constants ("MODUS-INT::+A64-PERCPU-PTR-ADDR+")
+  (:a64-percpu-ptr #x1000FFE8 8 :images (:a64 :rv64-hosted) :constants ("MODUS-INT::+A64-PERCPU-PTR-ADDR+")
    :doc "Per-CPU block pointer (x86-64 has GS for it).")
   (:a64-tls-lr-save #x1000FFF0 8 :doc "Helper-call LR save."))
 
@@ -1337,9 +1343,20 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :images (:a64-bare) :owner "mvm/translate-aarch64.lisp"
   :doc "2730 frames x 24 bytes (+A64-HSTACK-BARE-FRAMES+), to +0x1FFF8.")
 
+;;; ---- riscv64 with native threads: AArch64's layout, its own frames -------
+
+(define-fixed-word :rv64-hstack-depth #x10010000 8 :space :window :images (:rv64-hosted)
+  :owner "mvm/translate-riscv.lisp" :doc "riscv64 handler-frame stack depth.")
+(define-fixed-word :rv64-hstack-frames #x10010008 #xFC0 :kind :range :space :window
+  :images (:rv64-hosted) :owner "mvm/translate-riscv.lisp"
+  :doc "42 frames x 96 bytes (+RV-THREADS-HSTACK-MAX-DEPTH+), to +0x10FC8.")
+(define-fixed-words (:images (:rv64-hosted) :kind :region :owner "mvm/build-riscv64-cli.lisp")
+  (:rv64-cstr-scratch-page #x10040000 #x1000 :doc "*CSTR-SCRATCH*: C-string staging.")
+  (:rv64-io-buf-page       #x10041000 #x1000 :doc "*IO-BUF-ADDR*: the 4 KB I/O page."))
+
 ;;; ---- The hosted 32-bit / RISC-V low pages (#x1000-#x1FFFF) -------------
 
-(define-fixed-words (:images (:arm32-hosted :rv-hosted :68k-hosted) :kind :region
+(define-fixed-words (:images (:arm32-hosted :rv32-hosted :68k-hosted) :kind :region
                      :owner "mvm/build-{arm32,riscv32,riscv64,68k}-cli.lisp")
   (:cstr-scratch-page #x10001000 #x1000 :doc "*CSTR-SCRATCH*: C-string staging (rename uses +2048).")
   (:io-buf-page       #x10002000 #x1000 :doc "*IO-BUF-ADDR*: the 4 KB I/O page."))
@@ -1431,9 +1448,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"
   :doc "The same, on hosted 68k: past the card marks, below the staged argv.")
 
-(define-fixed-word :rv-sync-arena #x10026040 #x1FC0 :kind :range :images (:rv-hosted)
+(define-fixed-word :rv-sync-arena #x10026040 #x1FC0 :kind :range :images (:rv32-hosted)
   :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"
-  :doc "The same, on hosted RV32 and RV64: past the handler-frame extension words, up to the heap.")
+  :doc "The same, on hosted RV32: past the handler-frame extension words, up to the heap.")
 
 (define-fixed-word :i386-bare-hstack-ext #x10020000 #x10000 :kind :range :images (:i386-bare)
   :owner "boot/boot-i386-cl.lisp (+I386-CL-HEXT-VA+)"
@@ -1453,7 +1470,7 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   (:arm32-hstack-ext-limit #x10021FF4 4 :constants ("MODUS-INT::+ARM32-HSTACK-EXT-LIMIT-ADDR+")
    :doc "TEST-ONLY limit."))
 
-(define-fixed-words (:images (:rv-hosted) :owner "mvm/translate-riscv.lisp")
+(define-fixed-words (:images (:rv32-hosted) :owner "mvm/translate-riscv.lisp")
   (:rv-hstack-frames #x10020000 #x6000 :kind :range :space :window
    :doc "256 frames x 96 bytes at +RV-HOSTED-HSTACK-FRAMES-OFFSET+.")
   (:rv-hstack-ext #x10026000 8 :constants ("MODUS-INT::+RV-HSTACK-EXT-ADDR+")
@@ -1495,8 +1512,9 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
 (define-fixed-words (:kind :region :owner "boot/boot-linux-*.lisp")
   (:arm32-hosted-heap #x10028000 (- #x1FC00000 #x10028000) :images (:arm32-hosted)
    :doc "The bump allocator, heap + +LINUX-ARM32-HEAP-ALLOC-START+.")
-  (:rv-hosted-heap    #x10028000 (- #x1FC00000 #x10028000) :images (:rv-hosted)
-   :doc "The bump allocator, heap + +LINUX-RISCV{,32}-HEAP-ALLOC-START+.")
+  (:rv-hosted-heap    #x10028000 (- #x1FC00000 #x10028000) :images (:rv32-hosted)
+   :doc "The bump allocator, heap + +LINUX-RISCV{,32}-HEAP-ALLOC-START+.  (riscv64 with threads
+   has its heap at +RV-THREADS-HEAP-ADDR+, #x2000000000.)")
   (:68k-hosted-heap   #x10020000 (- #x1FC00000 #x10020000) :images (:68k-hosted)
    :constants ("MODUS-INT::+68K-GC-HEAP-START+")
    :doc "The bump allocator, heap + +LINUX-68K-HEAP-ALLOC-START+ (<= 248 MB).")

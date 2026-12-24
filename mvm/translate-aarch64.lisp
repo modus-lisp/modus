@@ -8750,8 +8750,13 @@
 (defun a64-stw-publish (buf rec state)
   "Publish this thread as STATE (1 parked, 2 safe): its SP, its active
    region's allocation frontier (so a collector can walk that region), then
-   the state, released.  Uses x15/x16/x17."
-  (a64-add-imm buf +a64-x16+ +a64-sp+ 0)
+   the state, released.  Uses x15/x16/x17.
+   SAFE: not SP but this function's save area, where its callers' registers
+   are.  A safe thread runs, and stores in its own frame, while the collector
+   rewrites what is published (translate-x64, EMIT-X64-GC-SAFE-TRAP)."
+  (if (eql state 2)
+      (a64-add-imm buf +a64-x16+ +a64-x29+ *a64-locals-bytes*)
+      (a64-add-imm buf +a64-x16+ +a64-sp+ 0))
   (a64-str-unsigned buf +a64-x16+ rec #x70)
   (a64-load-gc-region buf +a64-x15+ +a64-x16+)
   (a64-lsl-imm buf +a64-x16+ +a64-x24+ 1)
@@ -8896,11 +8901,24 @@
         (a64-stp-pre buf +a64-x1+ +a64-x2+ +a64-sp+ -16)
         (a64-stp-pre buf +a64-x3+ +a64-x4+ +a64-sp+ -16)
         (a64-stw-publish buf +a64-x14+ 1)
-        (a64-stw-wake-collector buf)
-        (a64-stw-wait-release buf)
-        (a64-movz buf +a64-x16+ 3 0)                                 ; running
-        (a64-str-unsigned buf +a64-x16+ +a64-x14+ #x68)
-        (a64-dmb buf #xB)
+        ;; RUNNING, then the flag once more: another collector may have taken it
+        ;; since it was seen clear, and counted this thread as parked.
+        (let ((wait (incf *mvm-label-counter*)) (out (incf *mvm-label-counter*)))
+          (a64-set-label buf wait)
+          (a64-stw-wake-collector buf)
+          (a64-stw-wait-release buf)
+          (a64-movz buf +a64-x16+ 3 0)                               ; running
+          (a64-str-unsigned buf +a64-x16+ +a64-x14+ #x68)
+          (a64-dmb buf #xB)
+          (a64-load-real-addr buf +a64-x11+ (conv-real +a64-stw-flag-addr+))
+          (a64-ldar buf +a64-x12+ +a64-x11+)
+          (a64-cmp-imm buf +a64-x12+ 0)
+          (a64-stw-bc buf +cc-eq+ out)
+          (a64-movz buf +a64-x16+ 1 0)                               ; parked again
+          (a64-dmb buf #xB)
+          (a64-str-unsigned buf +a64-x16+ +a64-x14+ #x68)
+          (a64-stw-b buf wait)
+          (a64-set-label buf out))
         (a64-ldp-post buf +a64-x3+ +a64-x4+ +a64-sp+ 16)
         (a64-ldp-post buf +a64-x1+ +a64-x2+ +a64-sp+ 16)
         (a64-ret buf))
@@ -8919,6 +8937,17 @@
     (a64-movz buf +a64-x16+ 3 0)                                     ; running
     (a64-str-unsigned buf +a64-x16+ +a64-x14+ #x68)
     (a64-dmb buf #xB)
+    ;; ... and the flag once more, as above
+    (let ((go (incf *mvm-label-counter*)))
+      (a64-load-real-addr buf +a64-x11+ (conv-real +a64-stw-flag-addr+))
+      (a64-ldar buf +a64-x12+ +a64-x11+)
+      (a64-cmp-imm buf +a64-x12+ 0)
+      (a64-stw-bc buf +cc-eq+ go)
+      (a64-movz buf +a64-x16+ 1 0)                                   ; parked again
+      (a64-dmb buf #xB)
+      (a64-str-unsigned buf +a64-x16+ +a64-x14+ #x68)
+      (a64-stw-b buf spin)
+      (a64-set-label buf go))
     (a64-ret buf))))
 
 (defun emit-aarch64-stw-clamp (buf)
@@ -9509,8 +9538,12 @@
       (a64-ldr-unsigned buf +a64-x10+ +a64-x14+ #x68)
       (a64-cmp-imm buf +a64-x10+ 0)
       (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i tloop :bcond)) ; not participating
-      (a64-cmp-imm buf +a64-x10+ 3)
-      (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i tloop :bcond)) ; (cannot be: waited)
+      ;; RUNNING is scanned too: a thread that wakes now says so before it looks
+      ;; at the flag (translate-x64, EMIT-X64-STW-EXTRA-ROOTS).  No stack
+      ;; published yet: a thread being born, holding nothing.
+      (a64-ldr-unsigned buf +a64-x10+ +a64-x14+ #x70)
+      (a64-cmp-imm buf +a64-x10+ 0)
+      (let ((i (a64-current-index buf))) (a64-bcond buf +cc-eq+ 0) (a64-add-fixup buf i tloop :bcond))
       ;; Sibling mode (bare metal): only the slots sharing this region.
       (unless *aarch64-linux-mode*
         (let ((same (incf *mvm-label-counter*)))

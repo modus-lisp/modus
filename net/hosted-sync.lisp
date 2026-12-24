@@ -505,7 +505,8 @@
 ;;; parks if a collection is under way (%GC-SAFE-LEAVE).  Everything it passes
 ;;; the kernel is a raw word — a futex word or a timespec in the thread page,
 ;;; never a heap object — so nothing the collector moves is in use while it
-;;; sleeps.  Layout key :STW: the hosted AArch64 and x86-64 CLIs.
+;;; sleeps.  THE THREE FUNCTIONS BELOW MAY HOLD NO HEAP POINTER: a collector does
+;;; not see their frames, which they write while it runs.  Layout key :STW: the hosted AArch64 and x86-64 CLIs.
 (defun %gc-safe-block-3 (n a b c)
   (%layout-if :stw (%gc-safe-enter) nil)
   (let ((r (syscall3 n a b c)))

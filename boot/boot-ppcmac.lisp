@@ -105,7 +105,24 @@
    (VA +PPCMAC-DEVICE-VA+): its PA and size; the timebase's frequency; the
    Ethernet's window (VA +PPCMAC-ENET-VA+), its PA and size (0 when the
    Ethernet is inside the device window, or there is none); at +72 the low
-   window (+PPCMAC-LOW-WINDOW+ when mapped, else 0).  A word each, from +4.")
+   window (+PPCMAC-LOW-WINDOW+ when mapped, else 0); at +76 1 when this boot
+   restored a saved core (+PPCMAC-CORE+), else 0.  A word each, from +4.")
+
+;;; THE SAVED CORE (scripts/ppcmac/core-save.py).  Loading the payload's libraries takes a G4
+;;; minutes, so the build boots the image once under QEMU with them, collects into the lower
+;;; semispace and stops; the harness reads the machine's RAM and makes an image of it.  Its
+;;; first segment is this one as it was THEN -- the image with everything patched into it, and
+;;; its BSS -- its ELF header marked "MCOR" at byte 12 (e_ident's padding), so a core left in RAM
+;;; by the boot before is never taken for this one's.  What the stub below clears, or a firmware
+;;; may be living in, comes in one more segment at +PPCMAC-CORE+ -- in the upper semispace, which
+;;; nothing has written yet -- and the stub copies it to its place: the low block, the live heap
+;;; and its kind bytes, the native tier's second area, the threads' page, the mutexes.  Nothing
+;;; is relocated: the heap is at one address on every Mac with the 224 MB heap, which a core
+;;; needs (and which QEMU's G4e with 1 GB has too).
+(defconstant +ppcmac-core+ #x18000000
+  "Where a core's segment is loaded: \"MCOR\", the count of runs, VA, VL, the semispace size,
+   then (to, from, bytes) per run, whole words.")
+(defconstant +ppcmac-core-mark+ #x4D434F52 "\"MCOR\".")
 
 (defconstant +ppcmac-low-window+ #x0C000000
   "VA = PA #x0C000000..#x0FFFFFFF: RAM below the heap that the big-heap G4e map
@@ -684,6 +701,72 @@
       (li +ppc-r3+ #x10001FFF) (ppcmac-mtspr buf 538 +ppc-r3+)
       (ppc-emit-label buf done))))
 
+(defun ppcmac-emit-core-restore (buf)
+  "Put a saved core's runs back, when the image is one (+PPCMAC-CORE+), with the heap just made
+   for it: VA and VL (r19, r20) are the core's, the stack's base this boot's.  r3..r12, r0."
+  (flet ((li (r v) (ppc-emit-li buf r v)))
+    (let ((none (mvm-make-label)) (done (mvm-make-label)) (bad (mvm-make-label)) (hang (mvm-make-label))
+          (run (mvm-make-label)) (copy (mvm-make-label)) (copied (mvm-make-label))
+          (flush (mvm-make-label)) (flushed (mvm-make-label)))
+      (li +ppc-r11+ +ppcmac-boot-info+)
+      (li +ppc-r12+ 0) (ppc-emit-stw buf +ppc-r12+ +ppc-r11+ 76)
+      (li +ppc-r3+ +ppcmac-core-mark+)
+      (li +ppc-r4+ (+ +ppcmac-load-addr+ 12)) (ppc-emit-lwz buf +ppc-r5+ +ppc-r4+ 0)
+      (ppc-emit-cmpl-word buf +ppc-r5+ +ppc-r3+) (ppc-emit-bne buf none)
+      ;; the 224 MB heap, and a core there
+      (li +ppc-r4+ (+ +linux-ppc-heap-addr+ #x50)) (ppc-emit-lwz buf +ppc-r5+ +ppc-r4+ 0)
+      (li +ppc-r6+ (- (ash +ppcmac-heap-size-g4e-big+ -1) +linux-ppc-heap-alloc-start+))
+      (ppc-emit-cmpl-word buf +ppc-r5+ +ppc-r6+) (ppc-emit-bne buf bad)
+      (li +ppc-r10+ +ppcmac-core+)
+      (ppc-emit-lwz buf +ppc-r5+ +ppc-r10+ 0)
+      (ppc-emit-cmpl-word buf +ppc-r5+ +ppc-r3+) (ppc-emit-bne buf bad)
+      (ppc-emit-lwz buf +ppc-r5+ +ppc-r10+ 16)
+      (ppc-emit-cmpl-word buf +ppc-r5+ +ppc-r6+) (ppc-emit-bne buf bad)
+      (ppc-emit-lwz buf +ppc-r9+ +ppc-r10+ 4)                              ; runs
+      (ppc-emit-lwz buf +ppc-r19+ +ppc-r10+ 8)
+      (ppc-emit-lwz buf +ppc-r20+ +ppc-r10+ 12)
+      (ppc-emit-addi buf +ppc-r10+ +ppc-r10+ 20)
+      (ppc-emit-label buf run)
+      (ppc-emit-cmpwi buf +ppc-r9+ 0) (ppc-emit-beq buf done)
+      (ppc-emit-lwz buf +ppc-r3+ +ppc-r10+ 0)
+      (ppc-emit-lwz buf +ppc-r4+ +ppc-r10+ 4)
+      (ppc-emit-lwz buf +ppc-r5+ +ppc-r10+ 8)
+      (ppc-emit-add buf +ppc-r6+ +ppc-r3+ +ppc-r5+)                        ; its end
+      (ppc-emit-mr buf +ppc-r7+ +ppc-r3+)
+      (ppc-emit-label buf copy)
+      (ppc-emit-cmpl-word buf +ppc-r7+ +ppc-r6+) (ppc-emit-bge buf copied)
+      (ppc-emit-lwz buf +ppc-r8+ +ppc-r4+ 0) (ppc-emit-stw buf +ppc-r8+ +ppc-r7+ 0)
+      (ppc-emit-addi buf +ppc-r4+ +ppc-r4+ 4) (ppc-emit-addi buf +ppc-r7+ +ppc-r7+ 4)
+      (ppc-emit-b buf copy)
+      (ppc-emit-label buf copied)
+      ;; a run can be code (the native tier's second area): the caches over each
+      (ppc-emit-rlwinm buf +ppc-r7+ +ppc-r3+ 0 0 26)
+      (ppc-emit-label buf flush)
+      (ppc-emit-cmpl-word buf +ppc-r7+ +ppc-r6+) (ppc-emit-bge buf flushed)
+      (ppc-emit-word buf (logior #x7C00006C (ash +ppc-r7+ 11)))              ; dcbst 0,r7
+      (ppc-emit-sync buf)
+      (ppc-emit-word buf (logior #x7C0007AC (ash +ppc-r7+ 11)))              ; icbi 0,r7
+      (ppc-emit-addi buf +ppc-r7+ +ppc-r7+ 32)
+      (ppc-emit-b buf flush)
+      (ppc-emit-label buf flushed)
+      (ppc-emit-sync buf)
+      (ppc-emit-word buf #x4C00012C)                                         ; isync
+      (ppc-emit-addi buf +ppc-r10+ +ppc-r10+ 12)
+      (ppc-emit-addi buf +ppc-r9+ +ppc-r9+ -1)
+      (ppc-emit-b buf run)
+      ;; a core on a Mac it does not fit: say so (this image cannot start cold)
+      (ppc-emit-label buf bad)
+      (let ((*ppc-mac-mode* t))
+        (loop for c across (format nil "~%core: this Mac has not the 224 MB heap it was made with~%")
+              do (li +ppc-r11+ (char-code c)) (ppc-emit-mac-putc buf +ppc-r11+)))
+      (ppc-emit-label buf hang)
+      (ppc-emit-b buf hang)
+      (ppc-emit-label buf done)
+      (li +ppc-r4+ (+ +linux-ppc-heap-addr+ #x58)) (ppc-emit-stw buf +ppc-r1+ +ppc-r4+ 0)   ; stack_base
+      (li +ppc-r11+ +ppcmac-boot-info+)
+      (li +ppc-r12+ 1) (ppc-emit-stw buf +ppc-r12+ +ppc-r11+ 76)
+      (ppc-emit-label buf none))))
+
 (defun emit-ppcmac-entry (mbuf)
   "Entry stub of the bare PowerPC Mac CL image.  See the file header."
   (let* ((*ppc-64-bit* nil)
@@ -918,6 +1001,7 @@
         (ppc-emit-label buf small)
         (heap +ppcmac-heap-size+)
         (ppc-emit-label buf done))
+      (ppcmac-emit-core-restore buf)
       ;; VFP needs a frame before the first prologue runs
       (ppc-emit-mr buf +ppc-r31+ +ppc-r1+)
       ;; a first byte on the console, before any Lisp: the stub ran

@@ -403,7 +403,10 @@
       (setq *desk-co-yield* co-yield-fn)
       (funcall spawn (if serve
                          (lambda () (funcall serve))
-                         (lambda () (when (funcall pipeline) (funcall boot))))))))
+                         (lambda () (when (funcall pipeline) (funcall boot)))))
+      ;; the data volume, and the nostr gateway if its settings are there (ppcmac-gateway.lisp)
+      (let* ((p (find-package "PPCMAC-GATEWAY")) (f (and p (find-symbol "BOOT" p))))
+        (when (and f (fboundp f)) (funcall f))))))
 
 ;;; --- Activity ----------------------------------------------------------------
 ;;; The kiln desk's Activity window (vessel src/app.lisp) for this desk: the last

@@ -4213,6 +4213,7 @@
 
 ;;; The PowerPC Mac's binding log, where there is none: a 32-bit portable layer calls these behind a
 ;;; flag only the Mac sets (compiler.lisp %CO-LOG-P); net/ppcmac-threads.lisp has the real ones.
+(declaim (overridable %co-log-push %co-log-pop))
 (defun %co-log-push (key saved) saved)
 (defun %co-log-pop (key saved) saved)
 

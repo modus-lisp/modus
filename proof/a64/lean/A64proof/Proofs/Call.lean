@@ -462,7 +462,7 @@ theorem call_go (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG
     {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K : Nat → Bool} {B : Act} {R : End} {m m1 : A}
     (h : Here E n hn z L c K B m) (hf : Fits n B.stack.length z) (hfG : Fits G.n 0 (down n B.stack.length z))
     {up : List (Option UInt64)} (hu : up.length = B.stack.length ∧ ∀ (j : Nat) (w : UInt64), up[j]? = some (some w) → B.stack[j]? = some (some w))
-    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.enter up) (kIn K) R) (hl : Linked1 m m1)
+    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.goIn up) (kIn K) R) (hl : Linked1 m m1)
     (hp : m1.pc.toNat = base + 4 * ent g ∨ m1.pc.toNat = base + 4 * obj g) {l : List KEv} (hlog : LogOkA E.O B.w l) :
     GoesK E.kern code base m1 l (fun m2 l2 => (@Fin (Loc.of G.n (hP.size g G hG)) E m1 L B.hd R m2 ∧ Asked code base E.O R m2 l2) ∧ m2.tp = tpOf E R.w) := by
   obtain ⟨hr, hsp, hm, htp, _⟩ := hl
@@ -472,13 +472,16 @@ theorem call_go (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG
   have f2 := @ARep.top (Loc.of n hn) _ _ _ _ hA
   have env := @ARep.env (Loc.of n hn) _ _ _ _ hA
   have hz : m1.sp.toNat = c.lo + down n B.stack.length z := by rw [hsp]; unfold down Fits at *; omega
-  have hE : @Entry (Loc.of G.n (hP.size g G hG)) c.toEnv (kIn K) B.s up B.cenv m1 := by
+  have hE : @Entry (Loc.of G.n (hP.size g G hG)) c.toEnv (kIn K) (inS B.s) up B.cenv m1 := by
     letI := Loc.of G.n (hP.size g G hG)
     refine ⟨env, fun v p hq hk => ?_, ⟨by simp [kIn], by simp [kIn]⟩, ?_, ?_, ?_, ?_, ?_, ?_, fun w hw =>
       (hr 27 (by decide) (by decide) (by decide)).trans (@ARep.cenv (Loc.of n hn) _ _ _ _ hA w hw)⟩
     · simp only [kIn, Bool.or_eq_false_iff] at hk
+      have hn9 : ¬ (9 ≤ v ∧ v ≤ 15) := fun h => by simp [h.1, h.2] at hk
+      show _ = inReg B.s.reg v
+      rw [inReg, if_neg hn9]
       have hv : okReg v := by unfold okReg; have := phys_cases hq; omega
-      have := @ARep.regs (Loc.of n hn) _ _ _ _ hA v hv hk.1.1
+      have := @ARep.regs (Loc.of n hn) _ _ _ _ hA v hv hk.1
       rw [hr p (by have := (phys_ok hq).1; omega) (phys_ok hq).2.1 (phys_ok hq).2.2.1, ← this]
       unfold vget; rw [hq]
     · rw [hr 18 (by decide) (by decide) (by decide)]; exact @ARep.r18 (Loc.of n hn) _ _ _ _ hA
@@ -496,7 +499,7 @@ theorem call_ok' (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (h
     {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K K1 : Nat → Bool} {B : Act} {s1 : S} {m m1 : A} {b : Nat} {w : List Ev}
     (h : Here E n hn z L c K B m) (hf : Fits n B.stack.length z) (hfG : Fits G.n 0 (down n B.stack.length z))
     {up : List (Option UInt64)} (hu : up.length = B.stack.length ∧ ∀ (j : Nat) (w : UInt64), up[j]? = some (some w) → B.stack[j]? = some (some w))
-    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.enter up) (kIn K) (.ret s1 K1 w)) (hl : Linked1 m m1) (h30 : (m1.reg 30).toNat = base + 4 * b)
+    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.goIn up) (kIn K) (.ret s1 K1 w)) (hl : Linked1 m m1) (h30 : (m1.reg 30).toNat = base + 4 * b)
     (hp : m1.pc.toNat = base + 4 * ent g ∨ m1.pc.toNat = base + 4 * obj g) {l : List KEv} (hlog : LogOkA E.O B.w l) :
     GoesK E.kern code base m1 l (fun m2 l2 => m2.pc.toNat = base + 4 * b ∧ Here E n hn z L { c with w := m2.mem } (kBack K K1) (backA B s1 w) m2 ∧ LogOkA E.O w l2 ∧
       m2.sp = m.sp ∧ ∀ x : Nat, m.sp.toNat ≤ x → x < c.hi → m2.mem x = m.mem x) := by
@@ -513,7 +516,7 @@ theorem call_ok (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG
     {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K K1 : Nat → Bool} {B : Act} {s1 : S} {m m1 : A} {b : Nat} {w : List Ev}
     (h : Here E n hn z L c K B m) (hf : Fits n B.stack.length z) (hfG : Fits G.n 0 (down n B.stack.length z))
     {up : List (Option UInt64)} (hu : up.length = B.stack.length ∧ ∀ (j : Nat) (w : UInt64), up[j]? = some (some w) → B.stack[j]? = some (some w))
-    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.enter up) (kIn K) (.ret s1 K1 w)) (hl : Linked1 m m1) (h30 : (m1.reg 30).toNat = base + 4 * b)
+    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.goIn up) (kIn K) (.ret s1 K1 w)) (hl : Linked1 m m1) (h30 : (m1.reg 30).toNat = base + 4 * b)
     (hp : m1.pc.toNat = base + 4 * ent g ∨ m1.pc.toNat = base + 4 * obj g) {l : List KEv} (hlog : LogOkA E.O B.w l) :
     GoesK E.kern code base m1 l (fun m2 l2 => m2.pc.toNat = base + 4 * b ∧ Here E n hn z L { c with w := m2.mem } (kBack K K1) (backA B s1 w) m2 ∧ LogOkA E.O w l2) :=
   (call_ok' hP hG h hf hfG hu ih hl h30 hp hlog).mono fun _ _ h => ⟨h.1, h.2.1, h.2.2.1⟩
@@ -523,7 +526,7 @@ theorem call_thr (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (h
     {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K Kt KB : Nat → Bool} {B B' : Act} {d : Nat} {s : S} {m m1 : A} {hd0 : Nat} {w : List Ev}
     (h : Here E n hn z L c K B m) (hf : Fits n B.stack.length z) (hfG : Fits G.n 0 (down n B.stack.length z))
     {up : List (Option UInt64)} (hu : up.length = B.stack.length ∧ ∀ (j : Nat) (w : UInt64), up[j]? = some (some w) → B.stack[j]? = some (some w))
-    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.enter up) (kIn K) (.thr d s Kt B' KB w)) (hl : Linked1 m m1)
+    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.goIn up) (kIn K) (.thr d s Kt B' KB w)) (hl : Linked1 m m1)
     (hp : m1.pc.toNat = base + 4 * ent g ∨ m1.pc.toNat = base + 4 * obj g) {l : List KEv} (hlog : LogOkA E.O B.w l) :
     GoesK E.kern code base m1 l (fun m2 l2 => @Fin (Loc.of n hn) E c.e L hd0 (.thr d s Kt { B with stack := up } K w) m2 ∧
       Asked code base E.O (.thr d s Kt { B with stack := up } K w) m2 l2) := by
@@ -551,7 +554,7 @@ theorem call_awy (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (h
     {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K KB : Nat → Bool} {B B' : Act} {a : Ans} {M : Nat → UInt8} {m m1 : A} {hd0 : Nat} {w : List Ev} (hd : B.hd = hd0)
     (h : Here E n hn z L c K B m) (hf : Fits n B.stack.length z) (hfG : Fits G.n 0 (down n B.stack.length z))
     {up : List (Option UInt64)} (hu : up.length = B.stack.length ∧ ∀ (j : Nat) (w : UInt64), up[j]? = some (some w) → B.stack[j]? = some (some w))
-    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.enter up) (kIn K) (.away a M B' KB w)) (hl : Linked1 m m1)
+    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.goIn up) (kIn K) (.away a M B' KB w)) (hl : Linked1 m m1)
     (hp : m1.pc.toNat = base + 4 * ent g ∨ m1.pc.toNat = base + 4 * obj g) {l : List KEv} (hlog : LogOkA E.O B.w l) :
     GoesK E.kern code base m1 l (fun m2 l2 => @Fin (Loc.of n hn) E c.e L hd0 (.away a M { B with stack := up } K w) m2 ∧
       Asked code base E.O (.away a M { B with stack := up } K w) m2 l2) := by
@@ -586,7 +589,7 @@ theorem call_exit (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (
     {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K : Nat → Bool} {B : Act} {R : End} (hR : R.over = true) {m m1 : A} {hd0 : Nat}
     (h : Here E n hn z L c K B m) (hf : Fits n B.stack.length z) (hfG : Fits G.n 0 (down n B.stack.length z))
     {up : List (Option UInt64)} (hu : up.length = B.stack.length ∧ ∀ (j : Nat) (w : UInt64), up[j]? = some (some w) → B.stack[j]? = some (some w))
-    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.enter up) (kIn K) R) (hl : Linked1 m m1)
+    (ih : Good code base E P adr cch g 0 (down n B.stack.length z) (B.goIn up) (kIn K) R) (hl : Linked1 m m1)
     (hp : m1.pc.toNat = base + 4 * ent g ∨ m1.pc.toNat = base + 4 * obj g) {l : List KEv} (hlog : LogOkA E.O B.w l) :
     GoesK E.kern code base m1 l (fun m2 l2 => @Fin (Loc.of n hn) E c.e L hd0 R m2 ∧ Asked code base E.O R m2 l2) :=
   (call_go hP hG h hf hfG hu ih hl hp hlog).mono fun _ _ ⟨⟨H, o⟩, _⟩ => ⟨H.over hR, o⟩

@@ -132,7 +132,7 @@ def M2 : Nat → UInt8 := writeN M1 lim 0x2000 8
 /-- From the sum on. -/
 theorem sum (h0 : B.stack = []) (hd : B.hd = B.hd0) (hw : B.w = []) (h1 : B.s.reg 1 = big) (h2 : B.s.reg 2 = 2) (k1 : K 1 = false) (k2 : K 2 = false) (hm : B.s.mem = M2) :
     Ex 7 B K Done := by
-  obtain ⟨r, Kr, hr, r16, rm, k16⟩ := run1 (z := down F.n (2 + B.stack.length) 0x100000) (B := (genU env B 1 2).enter (none :: none :: B.stack)) (K := kIn (kGen K))
+  obtain ⟨r, Kr, hr, r16, rm, k16⟩ := run1 (z := down F.n (2 + B.stack.length) 0x100000) (B := (genU env B 1 2).goIn (none :: none :: B.stack)) (K := kIn (kGen K))
     (by rw [h0]; show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000 - 112 - (80 + 8 * 0) - 16 * 2; decide) (by simp [kIn, kGen]) rfl
   have r16 : r.reg 16 = 2 := r16.trans h2
   have rm : r.mem = writeN M2 (fs + nargsA) 2 4 := by rw [rm, ← hm]; rfl

@@ -65,3 +65,4 @@ import A64proof.Proofs.Signal
 import A64proof.Proofs.Instance2
 import A64proof.Proofs.Instance3
 import A64proof.Proofs.Instance4
+import A64proof.Proofs.Overlay

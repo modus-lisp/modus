@@ -399,11 +399,31 @@ Done 2026-12-24.  119 commits newer than 10d157ca.  For the hosted CLI the trans
 - Build it with `MODUS_VESSEL` at `vessel.pin`'s commit (`scripts/vessel-checkout.sh`): `~/vessel` may be far behind.
 - The mvmproof pin stays c7f2a1c2: nothing here needs its newer files.
 
-## 24. Next
+## 24. What the JIT adds
+
+`translate-mvm-to-aarch64` run in the image, for a form just compiled (`%jit-translate-page-1-aarch64`), differs from the image build in:
+
+1. **Registers for frame slots** (`%a64-homes-plan`): of a function without setjmp, `&rest` copy, system call or context switch, the busiest slots live in those of
+   V9-V13's registers it does not name.  A slot's store or load is a `mov`, and so is an argument past the fourth on entry.
+2. **Calls through linkage cells**: `adrp x16; ldr x16,[x16,#lo12]; blr x16` for a function outside the module.
+3. **Constants through a vector** the collector knows (`*aarch64-jit-constvec-root*`), not in the words.
+4. **Addresses filled in after the page is there**: `fn-addr` with four half-words, `adrp` to the layout's addresses, and the `GENERIC-` functions and the handler
+   routines by address.  No call pad.
+
+**The first is under way.**  The plan: a function with homes is the function of the bytecode with its slot accesses rewritten to `mov`s (`F'`), and
+`F'` is what is proved already.  So what is left is a statement about programs only: a run of `F` is a run of `F'`, its state the same but for the homes.
+
+- Done: a callee finds V9-V15 unknown and, in the description, 0 (`kIn`, `Act.goIn`), so its run does not depend on where its caller keeps things.  The old rule let it read
+  V9-V13.  `--flow` takes them as unknown on entry and finds no function of the image that reads one.  All proofs and instances hold with the new rule.
+- Done: `Proofs/Overlay.lean`: `ov H r s` is `s` with other words in the vregs `H`; every instruction that names none of them does the same there (`step_ov`,
+  `stepX_ov`, `stepFpA_ov`, `stepLane_ov`, `stepBox_ov`, `stepBlk_ov`).
+- To do: `F'` and the induction over `Runs`; the entry's copies into homes (a new instruction, `Ins`); the words of a `mov` that was a slot access (another scratch register
+  when the other operand is V14 or V15); templates from the translator in JIT mode; the check on real pages.
+
+## 25. Next
 
 With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run, a
-change of the number of threads, and what `GENERIC-ADD` and its siblings compute.  The smaller ones are listed at the head of `Program.lean`.  To decide: one of these, or what the JIT adds
-(registers for frame slots, linkage cells).
+change of the number of threads, and what `GENERIC-ADD` and its siblings compute.  The smaller ones are listed at the head of `Program.lean`.  First what the JIT adds (section 24).
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

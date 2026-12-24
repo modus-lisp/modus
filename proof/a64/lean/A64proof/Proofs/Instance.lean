@@ -229,7 +229,7 @@ theorem mid {w : List Ev} (h0 : B.stack = []) (h1 : B.slot 0 = some cell) (h2 : 
   -- on the way in: VR is NIL, and the callee throws
   have b : ∃ s Kt K', Runs env img.prog 0 11 0x100000 (arm K B) (kill K 16) (.thr (B.hd + 1) s Kt { arm K B with s := (arm K B).s.clobber } K' w) ∧ s.mem = B.s.mem ∧ s.reg 19 = nil ∧ Kt 19 = false := by
     subst h5
-    have c := run2 (z := down F0.n B.stack.length 0x100000) (B := Act.enter { arm K B with s := (arm K B).s.clobber } B.stack) (K := kIn (kAfter (.bnnull 16) (kill K 16)))
+    have c := run2 (z := down F0.n B.stack.length 0x100000) (B := Act.goIn { arm K B with s := (arm K B).s.clobber } B.stack) (K := kIn (kAfter (.bnnull 16) (kill K 16)))
       (by show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000 - 112 - (80 + 8 * 1) - 16 * B.stack.length; omega) ht (Nat.succ_pos B.hd)
     refine ⟨_, _, _, .brNext (F := F0) (o := .bnnull 16) (t := 13) (s' := (arm K B).s.clobber) rfl (fits hl) rfl rfl (show okReg 16 by decide)
       (hi _ (by simp [kill]) (by simp [kill, other, hk])) (by simp [step, branch, arm, S.set, upd, S.clobber])
@@ -249,7 +249,7 @@ theorem mid {w : List Ev} (h0 : B.stack = []) (h1 : B.slot 0 = some cell) (h2 : 
 
 theorem ex_call (hl : B.stack.length ≤ 1) (h0 : K 0 = false) (h : ∀ r Kr, r.reg 16 = B.s.reg 0 + B.s.reg 0 → r.reg 19 = B.s.reg 19 → r.mem = B.s.mem → Kr 16 = false → Kr 19 = kIn K 19 →
     Ex 5 (backA B r B.w) (kBack K Kr) Q) : Ex 4 B K Q := by
-  obtain ⟨r, Kr, hr, r16, r19, rm, k16, k19⟩ := run1 (z := down F0.n B.stack.length 0x100000) (B := B.enter B.stack) (K := kIn K)
+  obtain ⟨r, Kr, hr, r16, r19, rm, k16, k19⟩ := run1 (z := down F0.n B.stack.length 0x100000) (B := B.goIn B.stack) (K := kIn K)
     (by show 112 + (80 + 8 * 0) + 16 * 0 + 16 ≤ 0x100000 - 112 - (80 + 8 * 1) - 16 * B.stack.length; omega) (by simp [kIn, h0]) rfl
   obtain ⟨R, r', q⟩ := h r Kr r16 r19 rm k16 k19
   exact ⟨R, .call (F := F0) rfl (fits hl) rfl hr r', q⟩

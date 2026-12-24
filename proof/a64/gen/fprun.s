@@ -1,5 +1,6 @@
-// Doubles through an AArch64 CPU: stdin is pairs (a, b) of 8-byte words, stdout for each pair the 8 words
-// a+b a-b a*b a/b, NZCV of a?b, a to an integer, |a|, the integer a as a double.
+// Doubles through an AArch64 CPU: stdin is pairs (a, b) of 8-byte words, stdout for each pair the 11 words
+// a+b a-b a*b a/b, NZCV of a?b, a to an integer, |a|, the integer a as a double, the root of a,
+// a to a single, a's low half, a single, to a double.
 // aarch64-linux-gnu-as fprun.s -o fprun.o; aarch64-linux-gnu-ld fprun.o -o fprun
         .globl _start
 _start: mov x19, #0                     // bytes of the block read so far
@@ -40,6 +41,11 @@ _start: mov x19, #0                     // bytes of the block read so far
         fabs d2, d0
         scvtf d3, x3
         stp d2, d3, [x21], #16
+        fsqrt d2, d0
+        str d2, [x21], #8
+        fcvt s2, d0
+        fcvt d3, s0
+        stp d2, d3, [x21], #16
         b 3b
 4:      ldr x1, =obuf
         sub x23, x21, x1
@@ -62,4 +68,4 @@ _start: mov x19, #0                     // bytes of the block read so far
         .bss
         .balign 16
 ibuf:   .skip 65536
-obuf:   .skip 262144
+obuf:   .skip 360448

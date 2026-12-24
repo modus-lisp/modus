@@ -109,13 +109,19 @@ Assumed for `atomic-xchg`: the store-exclusive succeeds.  On a CPU it may fail w
 `fpd-itof` `fpd-add` `fpd-sub` `fpd-mul` `fpd-div` `fpd-lt` `fpd-le` `fpd-unbox` `ftoi` `fp-toi` (truncate, double) `fp-op1` (FABS) `fpd-scale`.
 The arithmetic is mvmproof's `Ieee`, with ARM's own rules for NaNs and for a double that does not fit an integer (`docs/divergence.md`);
 `arA_eq` and `toIntA_eq` say when they are x86's.  These rules are written from the manual, so they were run against qemu's:
-320,000 pairs of operands, eight results each, no difference (`fptest`; not run on a real CPU).  14,428 templates match
+320,000 pairs of operands, eleven results each, no difference (`fptest`; not run on a real CPU).  14,428 templates match
 (`gen/templates10.txt`), and their 7,522 distinct words decode as objdump says.  A call, a system call, a `setjmp` and a landing forget the
-FP vregs.  Not covered yet: single precision, `fsqrt`, and the packed vectors' lanes.
+FP vregs.
 
 **New boxes are proved** (`Box.lean`, `Proofs/Box.lean`: `box_ok`, a case of `function_returns`), same axioms: `fpd-box`, `fadd` `fsub` `fmul`
 `fdiv` on boxed doubles, `itof`, and `sap-new`.  Each gets its word ready, sets the object's bit in the collector's start bitmap, and stores
 the object at VA; the collector itself stays outside.  31,388 templates match (one in four of the arithmetic ones is kept, `gen/templates11.txt`).
+
+**The root, singles and packed arrays' lanes are proved** (`Single.lean`, `Lane.lean`, more of `Box.lean`), same axioms: `fsqrt`, `fround32`,
+`f32-load`, `f32-store`, `fp-unbox`, `fp-lane-store`, `fpd-lane-load`, `fpd-lane-store`.  With them every floating-point instruction of
+the CLI has a theorem.  31,000 templates match (`gen/templates12.txt`), and their 1,477 distinct words decode as objdump says.  The rules
+for FSQRT and FCVT are among the ones run against qemu's.  The CLI does not use, and nothing here covers, the packed `f32x4` operations,
+`fp-box`, `fp-lane-load` and the arithmetic on singles in FP vregs.
 
 **`function_returns` has an instance**: `Proofs/Instance.lean` gives a program, a state and a run that meet all its hypotheses, so they can
 be met (`demo_runs` has none left).
@@ -129,13 +135,12 @@ modelled and proved.  Each of 85 single-bit changes to the words was caught: one
 handler traps and their routines, six in the argument copy, sixteen in
 the system call traps, and six in the small integer opcodes.  Of the words for doubles, 138 more were changed, one bit in each of the 23
 functions that have them, six times over: each time those 23 functions and no others were reported.  The same with the boxes' words,
-three times over: 57 functions of 57 each time.
+three times over: 57 functions of 57 each time; and with those of the root, singles and lanes, four times over: 8 of 8.
 
 What that does not say:
 
-- Of 3,778,646 instructions, 3,778,519 (over 99.99%) have a theorem, and 9,360 of the 9,448 functions have nothing else.
-  The other 127 are 76 traps, 29 `save-ctx` and `restore-ctx`, 10 block operations, 9 in floating point (single precision, `fsqrt`,
-  lanes), and `halt`, `cli`, `sti`.  `Runs` gives them no meaning.
+- Of 3,778,646 instructions, 3,778,528 (over 99.99%) have a theorem, and 9,368 of the 9,448 functions have nothing else.
+  The other 118 are 76 traps, 29 `save-ctx` and `restore-ctx`, 10 block operations, and `halt`, `cli`, `sti`.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.

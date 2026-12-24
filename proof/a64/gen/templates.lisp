@@ -252,6 +252,18 @@
           (let ((k (mod (+ d a b) 4)))   ; each operand triple with one of the four
             (out 'bar (list k d a b)
                  (tmpl (nth k (list +op-fadd+ +op-fsub+ +op-fmul+ +op-fdiv+)) (list d a b) :branch t)))))))
+;; slice 12: the root, singles, lanes.
+    (dolist (d *regs*) (dolist (a *regs*) (unless (= d 17)
+      (out 'bsqrt (list d a) (tmpl +op-fsqrt+ (list d a) :branch t))
+      (out 'bfround (list d a) (tmpl +op-fround32+ (list d a) :branch t))
+      (dolist (i *regs*) (out 'bf32load (list d a i) (tmpl +op-f32-load+ (list d a i) :branch t))))
+      (dolist (i *regs*) (out 'lf32store (list d a i) (tmpl +op-f32-store+ (list d a i))))))
+    (dotimes (f 12) (dolist (a *regs*)
+      (out 'lunboxs (list f a) (tmpl +op-fp-unbox+ (list f a)))
+      (dolist (i *regs*)
+        (out 'lloadd (list f a i) (tmpl +op-fpd-lane-load+ (list f a i)))
+        (out 'lstored (list a i f) (tmpl +op-fpd-lane-store+ (list a i f)))
+        (out 'lstores (list a i f) (tmpl +op-fp-lane-store+ (list a i f))))))
     (dolist (e `((br ,+op-br+) (beq ,+op-beq+) (bne ,+op-bne+) (blt ,+op-blt+) (bge ,+op-bge+)
                  (ble ,+op-ble+) (bgt ,+op-bgt+) (bvs ,+op-bvs+)))
       (out (first e) nil (tmpl (second e) (list 0) :branch t)))))

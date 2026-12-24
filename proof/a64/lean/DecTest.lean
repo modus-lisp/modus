@@ -70,6 +70,13 @@ def showF : FA → String
   | .scvtf d n => s!"scvtf {d} {n}"
   | .fcvtzs d n => s!"fcvtzs {d} {n}"
   | .orrV d n m => s!"orrv {d} {n} {m}"
+  | .sqrt d n => s!"fsqrt {d} {n}"
+  | .cvtSD d n => s!"fcvtsd {d} {n}"
+  | .cvtDS d n => s!"fcvtds {d} {n}"
+  | .movSW d n => s!"fmovsw {d} {n}"
+  | .movWS d n => s!"fmovws {d} {n}"
+  | .ldur big t n off => s!"fldur{if big then "d" else "s"} {t} {n} {off}"
+  | .stur big t n off => s!"fstur{if big then "d" else "s"} {t} {n} {off}"
 
 def hexVal (s : String) : Nat :=
   s.foldl (fun acc ch =>

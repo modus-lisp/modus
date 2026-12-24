@@ -1,4 +1,5 @@
 import A64proof.Ext
+import A64proof.Single
 import Mvmproof.Fp
 
 /-!
@@ -16,8 +17,8 @@ flush to zero, NaNs propagated (DN = 0, AH = 0).
 * **a double that does not fit an integer** (`toIntA`): the nearest integer that does, and 0 for a NaN; x86 gives
   `8000000000000000` for all.  For a double that fits the two are equal (`toIntA_eq`).
 
-`stepFpA` is mvmproof's `stepFp` with these.  The operations that make a box, the single-precision ones and the packed
-vectors' are not here yet (`okF`).
+`stepFpA` is mvmproof's `stepFp` with these.  The operations that make a box are in `Box.lean` (`okF`), the single-precision ones and the
+packed vectors' in `Lane.lean`.
 -/
 
 namespace A64proof
@@ -64,6 +65,16 @@ inductive FA where
   | fcvtzs (d n : Nat)
   /-- ORR Vd.16B, Vn.16B, Vm.16B -/
   | orrV (d n m : Nat)
+  /-- FSQRT Dd, Dn; FCVT Sd, Dn; FCVT Dd, Sn -/
+  | sqrt (d n : Nat)
+  | cvtSD (d n : Nat)
+  | cvtDS (d n : Nat)
+  /-- FMOV Sd, Wn; FMOV Wd, Sn -/
+  | movSW (d n : Nat)
+  | movWS (d n : Nat)
+  /-- LDUR, STUR of Dt (`big`) or St -/
+  | ldur (big : Bool) (t n : Nat) (off : Int)
+  | stur (big : Bool) (t n : Nat) (off : Int)
   deriving DecidableEq, Repr
 
 def decodeF (w : Nat) : Option FA :=
@@ -76,6 +87,16 @@ def decodeF (w : Nat) : Option FA :=
   else if fld w 10 22 = 0b1001111001111000000000 then some (.fcvtzs d n)
   -- one operand: 00011110 01 1 opcode6 10000 Rn Rd
   else if fld w 10 22 = 0b0001111001100000110000 then some (.abs d n)
+  else if fld w 10 22 = 0b0001111001100001110000 then some (.sqrt d n)
+  else if fld w 10 22 = 0b0001111001100010010000 then some (.cvtSD d n)
+  else if fld w 10 22 = 0b0001111000100010110000 then some (.cvtDS d n)
+  else if fld w 10 22 = 0b0001111000100111000000 then some (.movSW d n)
+  else if fld w 10 22 = 0b0001111000100110000000 then some (.movWS d n)
+  -- unscaled offset: size 111 1 00 opc 0 imm9 00 Rn Rt, size = 10 or 11, opc = 00 or 01
+  else if fld w 21 11 = 0b10111100010 ∧ fld w 10 2 = 0 then some (.ldur false d n (sext (fld w 12 9) 9))
+  else if fld w 21 11 = 0b11111100010 ∧ fld w 10 2 = 0 then some (.ldur true d n (sext (fld w 12 9) 9))
+  else if fld w 21 11 = 0b10111100000 ∧ fld w 10 2 = 0 then some (.stur false d n (sext (fld w 12 9) 9))
+  else if fld w 21 11 = 0b11111100000 ∧ fld w 10 2 = 0 then some (.stur true d n (sext (fld w 12 9) 9))
   -- FCMP: 00011110 01 1 Rm 00 1000 Rn 00 000
   else if fld w 21 11 = 0b00011110011 ∧ fld w 10 6 = 0b001000 ∧ d = 0 then some (.cmp n (fld w 16 5))
   -- two operands: 00011110 01 1 Rm opcode4 10 Rn Rd
@@ -109,6 +130,13 @@ def execF (i : FA) (m : A) : A :=
   | .scvtf d n => m.setV d ⟨Ieee.ofInt (ival (m.rz n)), 0⟩
   | .fcvtzs d n => m4.wz d (toIntA (m.q n).lo)
   | .orrV d n r => m.setV d ⟨(m.q n).lo ||| (m.q r).lo, (m.q n).hi ||| (m.q r).hi⟩
+  | .sqrt d n => m.setV d ⟨sqrtA (m.q n).lo, 0⟩
+  | .cvtSD d n => m.setV d ⟨dToS (m.q n).lo, 0⟩
+  | .cvtDS d n => m.setV d ⟨sToD (m.q n).lo, 0⟩
+  | .movSW d n => m.setV d ⟨m.rz n &&& 0xFFFFFFFF, 0⟩
+  | .movWS d n => m4.wz d ((m.q n).lo &&& 0xFFFFFFFF)
+  | .ldur big t n off => m.setV t ⟨readZ m.mem (m.rs n + UInt64.ofInt off) (if big then 8 else 4), 0⟩
+  | .stur big t n off => { m4 with mem := writeN m.mem (m.rs n + UInt64.ofInt off) (m.q t).lo (if big then 8 else 4) }
 
 /-! ## The operations -/
 

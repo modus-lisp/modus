@@ -46,6 +46,13 @@ def norm(addr, w, mn, ops):
     if mn == 'fmov' and a[0][0] == 'x' and a[1][0] == 'd': return 'fmovxd %d %d' % (reg(a[0], 0), v(a[1]))
     if mn == 'scvtf' and a[0][0] == 'd' and a[1][0] == 'x' and len(a) == 2: return 'scvtf %d %d' % (v(a[0]), reg(a[1], 0))
     if mn == 'fcvtzs' and a[0][0] == 'x' and a[1][0] == 'd' and len(a) == 2: return 'fcvtzs %d %d' % (reg(a[0], 0), v(a[1]))
+    if mn == 'fsqrt' and a[0][0] == 'd': return 'fsqrt %d %d' % (v(a[0]), v(a[1]))
+    if mn == 'fcvt' and a[0][0] + a[1][0] in ('sd', 'ds'): return 'fcvt%s %d %d' % (a[0][0] + a[1][0], v(a[0]), v(a[1]))
+    if mn == 'fmov' and a[0][0] == 's' and a[1][0] == 'w': return 'fmovsw %d %d' % (v(a[0]), 31 if a[1] == 'wzr' else int(a[1][1:]))
+    if mn == 'fmov' and a[0][0] == 'w' and a[1][0] == 's': return 'fmovws %d %d' % (31 if a[0] == 'wzr' else int(a[0][1:]), v(a[1]))
+    if mn in ('ldur', 'stur') and a[0][0] in 'sd' and a[0] != 'sp':
+        m = re.match(r'\[(\w+)(?:, #(-?\w+))?\]$', a[1])
+        return 'f%s%s %d %d %d' % (mn, a[0][0], v(a[0]), reg(m.group(1), 1), int(m.group(2) or '0', 0))
     if mn == 'mov' and a[0].endswith('.16b'): return 'orrv %d %d %d' % (v(a[0]), v(a[1]), v(a[1]))
     if mn == 'orr' and a[0].endswith('.16b'): return 'orrv %d %d %d' % (v(a[0]), v(a[1]), v(a[2]))
     if mn == 'cset': return 'csinc %d 31 31 %d' % (reg(a[0], 0), CC.index(a[1]) ^ 1)

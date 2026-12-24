@@ -1,4 +1,5 @@
 import A64proof.Box
+import A64proof.Lane
 import A64proof.Proofs.Cache
 import A64proof.Ext
 import A64proof.Handler
@@ -71,6 +72,8 @@ inductive Ins where
   | f (o : FpOp)
   /-- a new box (`Box.lean`) -/
   | b (o : BOp)
+  /-- a single in an FP vreg, or a packed array's lane (`Lane.lean`) -/
+  | lane (o : LaneOp)
   /-- a shared cold call (`a64-cold-call-match`): `pre`, a call of `g`, `post`, and to instruction `t`.
   The translator puts these instructions once behind the program for all the places that have the same ones -/
   | cold (pre : List SIns) (g : Nat) (post : List SIns) (t : Nat)
@@ -99,6 +102,7 @@ def Ins.spec : Ins → Bool
   | .x o => decide o.ok
   | .f o => decide (okF o)
   | .b o => decide o.ok
+  | .lane o => decide o.ok
   | .setCenv r | .getCenv r => decide (okReg r)
   | .sys k => sysOk k
   | _ => true
@@ -222,9 +226,12 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       okF o → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads B.s, ∀ i : Nat, i < 32 → E.O (p + 7 + i.toUInt64)) → stepFpA B o = some B' →
       Runs E P f (pc + 1) z B' (kFp o K) R → Runs E P f pc z B K R
   | b {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.b o) →
-      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads B.s, ∀ i : Nat, i < 32 → E.O (p + 7 + i.toUInt64)) →
+      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.reads B.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) →
       E.H (B.s.reg 17) → (∀ j : Nat, j < o.size → E.O (B.s.reg 17 + j.toUInt64)) → stepB B o = some B' →
       Runs E P f (pc + 1) z B' (kB o K) R → Runs E P f pc z B K R
+  | lane {f pc z B K R F o B'} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.lane o) →
+      o.ok → (∀ v ∈ o.uses, K v = false) → (∀ p ∈ o.spans B.s, ∀ i : Nat, i < p.2 → E.O (p.1 + i.toUInt64)) → stepLane B o = some B' →
+      Runs E P f (pc + 1) z B' K R → Runs E P f pc z B K R
   | setCenv {f pc z B K R F q} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.setCenv q) →
       okReg q → K q = false →
       Runs E P f (pc + 1) z { B with cenv := some (B.s.reg q) } K R → Runs E P f pc z B K R
@@ -320,6 +327,7 @@ def Cache.next (C : Cache) : Ins → Cache
     | some d => C.kill d
     | none => C
   | .b o => (C.kill o.dst).kill 17
+  | .lane _ => C
   | .setCenv _ => C
   | .getCenv d => C.kill d
   | _ => []
@@ -362,6 +370,7 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .ret => HasAt code i retT j
   | .x o => HasAt code i (emitX o) j
   | .f o => HasAt code i (emitFp o) j
+  | .lane o => HasAt code i (emitLane o) j
   | .b o => ∃ ms, LinkedB code base (i + (preB o).length + 1) 0xE18 ms ∧ HasAt code i (emitB ms o) j
   | .setCenv r => HasAt code i (setCenvT r) j
   | .getCenv d => HasAt code i (getCenvT d) j

@@ -97,6 +97,7 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .ret => fitB code a retT b
   | .x o => fitB code a (emitX o) b
   | .f o => fitB code a (emitFp o) b
+  | .lane o => fitB code a (emitLane o) b
   | .b o =>
     let p := a + (preB o).length + 1
     let ms := off26 code p
@@ -242,7 +243,7 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     simp only [insB, Bool.and_eq_true] at h
     have := r26_sound h.1
     exact F (fitB_sound h.2) fun j x => ⟨_, this.1, this.2, by omega, x⟩
-  | callInd _ | ret | x _ | f _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit => exact F (fitB_sound h) fun j x => x
+  | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit => exact F (fitB_sound h) fun j x => x
   | b o =>
     simp only [insB, Bool.and_eq_true] at h
     exact F (fitB_sound h.2) fun j x => ⟨_, linkB_sound h.1, x⟩

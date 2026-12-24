@@ -34,6 +34,8 @@
   templates, 7,522 distinct words, from the same source as `templates9.txt`.
 - `templates11.txt`: new boxes (`bbox` `bar` `bitof` `bsap`), 8,588 templates, from the same source.  Each operand triple of `bar` has one of
   its four operations; all 31,388 were compared once.  The branch to the mark's routine is unresolved.
+- `templates12.txt`: the root, singles and lanes (`bsqrt` `bfround` `bf32load` `lunboxs` `lloadd` `lstored` `lstores` `lf32store`), 31,000
+  templates, 1,477 distinct words, from the same source.
 - `fpin.py`, `fprun.s`: operands of every kind of double, and an AArch64 program that puts them through the CPU's instructions.
   `python3 -I fpin.py SEED COUNT > IN; qemu-aarch64-static fprun < IN > OUT; ../lean/.lake/build/bin/fptest IN OUT` compares them with `Fp.lean`'s rules.
 - `dump.lisp`: loaded into a build by `../bin/dump-image MODUS-DIR OUT` (about 3 minutes).  It writes `OUT.1.txt`

@@ -5,6 +5,7 @@ import A64proof.Proofs.Copy
 import A64proof.Proofs.Sys
 import A64proof.Proofs.Fp
 import A64proof.Proofs.Box
+import A64proof.Proofs.Lane
 
 /-!
 # A function returns, or its longjmp lands
@@ -754,6 +755,23 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
       ⟨A1, rfl, H.pos, t1.trans ht0, H.win, by rw [e1]; exact H.len, by rw [e1, e2]; exact H.hd0, q1⟩
     rw [← e2]
     exact Here.on (.here hm1 H1) hN (hP.low _ _) fun m' hm' h => ih _ hn c L m' l1 hf h ((hC.b hst).sub (hP.cchN _ _ _ _ hf hi hs)) hm' (by rw [e3]; exact hlog)
+  | @lane f pc z B K R F o B' hf hfit hi ho hu hO hst _ ih =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn
+    have hA := H.rep; have ht0 := H.tp; have he := H.env; subst he
+    have hs : (Ins.lane o).spec = true := decide_eq_true ho
+    obtain ⟨j, k, ⟨hl, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi hs
+    have hb := hP.end_low hN
+    subst hl
+    obtain ⟨⟨e1, e2, e3⟩, _⟩ := stepLane_same hst
+    refine ((emitLane_impl ho).goes hm hb hI).bind fun m1 l1 ⟨⟨hm1, h, t1⟩, el⟩ => ?_
+    subst el
+    obtain ⟨A1, q1⟩ := h c K B B' hA H.fp hu hO hst
+    have H1 : Here c.toEnv F.n hn z L c K B' m1 :=
+      ⟨A1, rfl, H.pos, t1.trans ht0, H.win, by rw [e1]; exact H.len, by rw [e1, e2]; exact H.hd0, q1⟩
+    rw [← e2]
+    exact Here.on (.here hm1 H1) hN (hP.low _ _) fun m' hm' h => ih _ hn c L m' l1 hf h ((hC.lane hst).sub (hP.cchN _ _ _ _ hf hi hs)) hm' (by rw [e3]; exact hlog)
   | @cold f pc z B K R F pre g post t D B1 K1 s1 K2 B2 K3 w1 hf hfit hi hfit2 hl1 hrun hl2 hnil _ ih1 ih2 =>
     intro F' hn c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'

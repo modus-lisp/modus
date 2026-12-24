@@ -1,4 +1,4 @@
-import A64proof.Box
+import A64proof.Lane
 import A64proof.Frame
 import A64proof.Ext
 import A64proof.Kernel
@@ -510,6 +510,9 @@ def bOp (name : String) (a : List Nat) : Option A64proof.BOp :=
   | "bar", [k, d, x, y] => some (.ar ([.add, .sub, .mul, .div].getD k .add) d x y)
   | "bitof", [d, v] => some (.itof d v)
   | "bsap", [d, v] => some (.sap d v)
+  | "bsqrt", [d, v] => some (.sqrt d v)
+  | "bfround", [d, v] => some (.fround d v)
+  | "bf32load", [d, a, i] => some (.f32load d a i)
   | _, _ => none
 
 /-- A new box: the start bitmap on or off, the operands' boxes in place. -/
@@ -532,6 +535,14 @@ def checkB (o : A64proof.BOp) (seed : UInt64) : List String := Id.run do
       let m := { m with mem := boxMem (boxMem m.mem ba (pickF seed 99)) bb (pickF seed 98) }
       let m := if a ≠ 17 then setReg m a (ba + 9) else m
       if b ≠ 17 ∧ b ≠ a then setReg m b (bb + 9) else m
+    | .sqrt _ a | .fround _ a =>
+      let m := { m with mem := boxMem m.mem ba (pickF seed 99) }
+      if a ≠ 17 then setReg m a (ba + 9) else m
+    | .f32load _ a i =>
+      let k := rnd seed 43 % 9
+      let m := { m with mem := writeN m.mem (ba + 16 + 4 * k) (dToS (pickF seed 99)) 4 }
+      let m := if a ≠ 17 then setReg m a (ba + 9) else m
+      if i ≠ 17 ∧ i ≠ a then setReg m i (2 * k) else m
     | _ => m
   let B : Mvmproof.Act := ⟨toS m, [], fun _ => none, [], none, 0, 0, [], fun f => some (m.q (vf f)).lo⟩
   let some B' := A64proof.stepB B o | return ["no step"]
@@ -562,6 +573,46 @@ def checkB (o : A64proof.BOp) (seed : UInt64) : List String := Id.run do
       let a := t.toNat + g / 8 + i - 2
       let want := if on && k && i = 2 then m.mem a ||| (1 <<< (g % 8)).toUInt8 else m.mem a
       if m'.mem a != want then errs := s!"bit byte {i}" :: errs
+  return errs
+
+def laneOp (name : String) (a : List Nat) : Option LaneOp :=
+  match name, a with
+  | "lunboxs", [d, v] => some (.unboxS d v)
+  | "lloadd", [d, a, i] => some (.loadD d a i)
+  | "lstored", [a, i, s] => some (.storeD a i s)
+  | "lstores", [a, i, s] => some (.storeS a i s)
+  | "lf32store", [a, i, v] => some (.f32store a i v)
+  | _, _ => none
+
+def checkLane (o : LaneOp) (code : List UInt32) (seed : UInt64) : List String := Id.run do
+  let base := 0x400000
+  let m := { randA seed base with q := fun f => ⟨pickF seed f, rnd seed (f + 400)⟩ }
+  let ba : UInt64 := 0x210000000; let bb : UInt64 := 0x210000100
+  let k := rnd seed 43 % 9
+  let m := match o with
+    | .unboxS _ v => setReg { m with mem := boxMem m.mem bb (pickF seed 99) } v (bb + 9)
+    | .loadD _ a i | .storeD a i _ | .storeS a i _ => let m := setReg m a (ba + 9); if i ≠ a then setReg m i (2 * k) else m
+    | .f32store a i v =>
+      let m := setReg { m with mem := boxMem m.mem bb (pickF seed 99) } a (ba + 9)
+      let m := if i ≠ a then setReg m i (2 * k) else m
+      if v ≠ a ∧ v ≠ i then setReg m v (bb + 9) else m
+  let B : Mvmproof.Act := ⟨toS m, [], fun _ => none, [], none, 0, 0, [], fun f => some (m.q (vf f)).lo⟩
+  let some B' := stepLane B o | return ["no step"]
+  let some (m', l) := runK (fun _ => ⟨0, fun _ => none⟩) code base code.length (m, []) | return ["no run"]
+  let mut errs : List String := if l.isEmpty then [] else ["the kernel was called"]
+  for v in List.range 20 do
+    if vregOf m' v != B'.s.reg v then errs := s!"V{v} {vregOf m' v} want {B'.s.reg v}" :: errs
+  for f in List.range 12 do
+    if some (m'.q (vf f)).lo != B'.fp f then errs := s!"F{f} {(m'.q (vf f)).lo} want {B'.fp f}" :: errs
+  for r in [12, 13, 14, 15, 18, 27, 28, 29, 30] do
+    if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
+  if m'.sp != m.sp || m'.tp != m.tp then errs := "sp or tp changed" :: errs
+  -- the bytes about where it reads or writes, wherever that is, and the array
+  for (a, w) in (ba, 120) :: o.spans B.s do
+    for j in List.range (w + 24) do
+      let x := (a + UInt64.ofNat j - 12).toNat
+      if m'.mem x != B'.s.mem x then errs := s!"mem {x}" :: errs
+  if m'.pc.toNat != base + 4 * code.length then errs := "pc" :: errs
   return errs
 
 /-- `set-cenv` and `get-cenv`: x27 gets Vr, or Vr gets x27, and nothing else but x16 changes. -/
@@ -640,6 +691,8 @@ def line (seeds n : Nat) (l : String) : IO (Nat × Nat) := do
     return ← one l words (emitX o) seeds fun k => checkX o (emitX o) (sd k)
   if let some o := fOp name args then
     return ← one l words (emitFp o) seeds fun k => checkF o (emitFp o) (sd k)
+  if let some o := laneOp name args then
+    return ← one l words (emitLane o) seeds fun k => checkLane o (emitLane o) (sd k)
   if let some o := bOp name args then
     return ← one l words (A64proof.emitB 0 o) seeds fun k => checkB o (sd k)
   if let ("xsetcenv", [r]) := (name, args) then return ← one l words (setCenvT r) seeds fun k => checkCenv true r (setCenvT r) (sd k)

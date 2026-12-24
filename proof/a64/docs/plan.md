@@ -323,15 +323,19 @@ The boxed forms (`FpOp.boxes`) are not in `emitFp`; they have a family of their 
 pieces: `seg_preB`, `reach_site`, `seg_postB`, and `ARep.alloc` puts them together for any such object.  An operation more is a case in each
 of `val`, `put`, `preB`, `postB`.  The conditions in `Runs.b` are those of the other allocators (`Can.new`).
 
+`Single.lean` has the square root and the conversions between doubles and singles.  The root is taken of a whole number by `isqrt`, with
+`isqrt_spec` to say it is the root, and rounded once.  `fsqrt`, `fround32` and `f32-load` compute after the mark, not before; so `srcB` is the
+word as the words after the mark make it, and `seg_preB` says it for any state that the mark may leave (`After`).  `Lane.lean` is what makes
+no box.  An FP vreg with a single in it holds 32 bits, zeros above.
+
 ## 18. Next
 
 The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
 
-1. The rest of floating point, 9 instructions: single precision, `fsqrt` and the lanes, for which `Ieee` has no operations yet.
-2. Block operations (`bulk-move`, `bulk-fill`), 10 places.
-3. 76 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
-4. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
-5. The shared-store guard's routine, for more than one thread.
+1. Block operations (`bulk-move`, `bulk-fill`), 10 places.
+2. 76 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
+3. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
+4. The shared-store guard's routine, for more than one thread.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

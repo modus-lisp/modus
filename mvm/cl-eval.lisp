@@ -6087,7 +6087,11 @@
                    (not (eq seq1 t)) (not (eq seq2 t)))
           (let ((st (obj-subtag seq1)))
             (when (eq st (obj-subtag seq2))
-              (cond ((or (eq st #x12) (eq st #x17))
+              (cond ((eq st #x12)
+                     ;; its own copy: off x64 and aarch64 an f32 vector's data starts elsewhere
+                     (%bulk-copy-f32 seq1 start1 seq2 start2 count)
+                     (return-from %replace-pos seq1))
+                    ((eq st #x17)
                      (%bulk-copy-u32 seq1 start1 seq2 start2 count)
                      (return-from %replace-pos seq1))
                     ((eq st #x11)

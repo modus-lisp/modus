@@ -27,6 +27,9 @@ structure Bp where
   v : UInt64
   /-- the frame's slots, slot `i` the variable `100 + i` (`Lb`) -/
   sg : Nat → UInt64 := fun _ => 0
+  /-- for the look-up of a key that is bound: its entry, the value there -/
+  ix : Nat := 0
+  vv : UInt64 := 0
 
 /-- The entry's address, twice. -/
 def Bp.N (b : Bp) : UInt64 := UInt64.ofNat (b.ex.toNat + 16 * b.D.toNat)
@@ -37,6 +40,10 @@ def Bp.fa (b : Bp) : UInt64 := UInt64.ofNat (((b.key &&& 8190).toNat + b.wf.toNa
 def Bp.ca (b : Bp) : UInt64 := UInt64.ofNat (16 * b.cw.toNat + 2 * (b.key &&& 1022).toNat + b.ex.toNat)
 def Bp.nx (b : Bp) : UInt64 := b.f0 + 268438608
 def Bp.dp (b : Bp) : UInt64 := b.f0 + 268438616
+/-- Entry `j`'s key word; the value of the key's entry, its address twice; what a read makes of it. -/
+def Bp.ek (b : Bp) (j : Nat) : UInt64 := UInt64.ofNat (b.ex.toNat / 2 + 16 * j)
+def Bp.va (b : Bp) : UInt64 := UInt64.ofNat (b.ex.toNat + 32 * b.ix + 16)
+def Bp.un (b : Bp) : UInt64 := if b.vv = 195932341 then nilWord else b.vv
 
 /-- The numbers are in range, and the three areas apart. -/
 structure Num (b : Bp) : Prop where
@@ -80,8 +87,15 @@ def Pre : Prop := readZ M b.nx 8 = b.N ∧ readZ M b.dp 8 = b.D
 def Cnt : Prop := readZ M b.fa 1 = b.v
 def Post : Prop := readZ M b.nx 8 = b.N + 32 ∧ readZ M b.dp 8 = b.D + 2 ∧ readZ M (shrW b.N 1) 8 = b.key
 def Cnt1 : Prop := readZ M b.fa 1 = b.v + 1
+/-- The key is bound, once: by entry `ix`. -/
+structure Ent : Prop where
+  lt : b.ix < b.D.toNat / 2
+  ev : ∀ j, j < b.D.toNat / 2 → (readZ M (b.ek j) 8).toNat % 2 = 0
+  key : ∀ j, j < b.D.toNat / 2 → (readZ M (b.ek j) 8 = b.key ↔ j = b.ix)
+  val : readZ M (shrW b.va 1) 8 = b.vv
+  cn : 0 < b.v.toNat
 
-/-- Facts: 0 `Bk`, 1 `Pre`, 2 `Cnt`, 4 `Post`, 5 `Cnt1`.  Variables from 25 on: the constants of the binding. -/
+/-- Facts: 0 `Bk`, 1 `Pre`, 2 `Cnt`, 4 `Post`, 5 `Cnt1`, 8 `Ent`.  Variables from 25 on: the constants of the binding. -/
 def Lb : Amb where
   I := fun i fs M _ => match i with
     | 0 => Bk E gc W G p b fs M
@@ -89,9 +103,10 @@ def Lb : Amb where
     | 2 => Cnt b M
     | 4 => Post b M
     | 5 => Cnt1 b M
+    | 8 => Ent b M
     | _ => True
   X := fun i => match i with
-    | 25 => b.bk | 26 => b.ex | 27 => b.D | 28 => b.N | 29 => b.key | 30 => b.cw | 31 => b.wf | 32 => b.fa | 33 => b.ca | 34 => b.v | 35 => b.nx | 36 => b.dp
+    | 25 => b.bk | 26 => b.ex | 27 => b.D | 28 => b.N | 29 => b.key | 30 => b.cw | 31 => b.wf | 32 => b.fa | 33 => b.ca | 34 => b.v | 35 => b.nx | 36 => b.dp | 37 => b.va | 38 => UInt64.ofNat (b.ix + 1) | 39 => b.vv | 40 => b.un
     | i => b.sg (i - 100)
 end
 

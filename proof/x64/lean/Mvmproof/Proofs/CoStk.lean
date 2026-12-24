@@ -64,7 +64,7 @@ structure BsF (al : List UInt64) (E : Env) (W : UInt64 → Prop) (p : Gp) (c : B
   ky : ∀ k ∈ al, k.toNat % 2 = 0 ∧ k.toNat < 2 ^ 32
 
 /-- The binding of `k` on top of `ks`. -/
-def Bc.bp (c : Bc) (ks : List UInt64) (k : UInt64) (sg : Nat → UInt64) : Bp := ⟨c.f0, c.ex, c.cw, c.wf, UInt64.ofNat (2 * ks.length), k, UInt64.ofNat (cnt k ks), sg⟩
+def Bc.bp (c : Bc) (ks : List UInt64) (k : UInt64) (sg : Nat → UInt64) : Bp := ⟨c.f0, c.ex, c.cw, c.wf, UInt64.ofNat (2 * ks.length), k, UInt64.ofNat (cnt k ks), sg, 0, 0⟩
 
 section
 variable {al : List UInt64} {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} {fs : UInt64} {M : Nat → UInt8} {ks : List UInt64} {k v : UInt64} {sg : Nat → UInt64}

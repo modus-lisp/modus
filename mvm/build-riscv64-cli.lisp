@@ -182,6 +182,10 @@
 ;; getcwd(2) is syscall 17 here (cl-fileio's %sys-getcwd asks this).
 (defun %sys-getcwd-nr () 17)
 (defun %sys-read-nr () 63)
+;; net/hosted-storage.lisp's fsync, fdatasync and ftruncate.
+(defun %sys-fsync-nr () 82)
+(defun %sys-fdatasync-nr () 83)
+(defun %sys-ftruncate-nr () 46)
 (defun %u8-vector-data-offset () -1)
 (defun %sys-read-raw (fd buf-addr count) (syscall3 63 fd buf-addr count))
 (defun %sys-write-raw (fd buf-addr count) (syscall3 64 fd buf-addr count))

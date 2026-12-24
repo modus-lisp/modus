@@ -3823,6 +3823,8 @@
     (79 . 17)    ; getcwd
     (104 . 176)  ; getgid
     (74 . 82)    ; fsync (net/hosted-storage's %SYS-FSYNC was signalfd4 here)
+    (75 . 83)    ; fdatasync (was vmsplice)
+    (77 . 46)    ; ftruncate (was tee, which answered 0 and changed nothing)
     ;; A worker's stack guard and alternate signal stack (net/hosted-sync,
     ;; %THR-SLOT-STACK / %THR-SIGALTSTACK).
     (10 . 226)   ; mprotect

@@ -68,6 +68,10 @@
   ;; thousand entries.  4 KB is all it uses.
   (setq *%dirent-buf-addr* #x10003000)
   (setq *io-buf-addr*  #x10002000)
+  ;; The block layer's own 64 KiB at 0x0FC00000 is not mapped here: it shares the I/O buffer,
+  ;; which it never holds across another call.
+  (setq *block-scratch* #x10002000)
+  (setq *block-scratch-max* 4096)
   (setq *scratch-mmapped* t)
 ")
 
@@ -101,6 +105,10 @@
 ;; its default, x86-64's 79, is settimeofday here).
 (defun %sys-getcwd-nr () 183)
 (defun %sys-read-nr () 3)
+;; net/hosted-storage.lisp's fsync, fdatasync and ftruncate.
+(defun %sys-fsync-nr () 118)
+(defun %sys-fdatasync-nr () 148)
+(defun %sys-ftruncate-nr () 93)
 (defun %u8-vector-data-offset () -5)
 (defun %sys-read-raw (fd buf-addr count) (syscall3 3 fd buf-addr count))
 (defun %sys-write-raw (fd buf-addr count) (syscall3 4 fd buf-addr count))

@@ -5303,6 +5303,9 @@
 (defconstant +ppc-igc-limit+    12)     ; with this much alive the next is full
 (defconstant +ppc-igc-dense+    13)     ; below, no gap, and all of it old
 (defconstant +ppc-igc-high+     14)     ; from here up nothing was ever allocated
+(defconstant +ppc-igc-old-end+  15)     ; HIGH at the last marking: nothing old from here up
+(defconstant +ppc-igc-over-at+  16)     ; the object the card scan last found lying over a
+(defconstant +ppc-igc-over-end+ 17)     ;   card's first byte, and its end
 (defconstant +ppc-igc-ms-bytes+ #x10000
   "The mark stack's least size; it is heap / 128 if that is more, which is what
    the compaction's table takes.")
@@ -5333,6 +5336,7 @@
     (put +ppc-r19+ +ppc-igc-cursor+)
     (put +ppc-r19+ +ppc-igc-hint+)
     (put +ppc-r19+ +ppc-igc-high+)
+    (put +ppc-r19+ +ppc-igc-old-end+)
     (ppc-emit-li buf +ppc-r12+ 0)
     (put +ppc-r12+ +ppc-igc-stash-va+)
     (put +ppc-r12+ +ppc-igc-live+)
@@ -5851,6 +5855,7 @@
         (mr r19 r24)
         (put r19 +ppc-igc-dense+)
         (put r19 +ppc-igc-high+)
+        (put r19 +ppc-igc-old-end+)
         (mr r20 r19)
         (put r20 +ppc-igc-gap-end+)
         (put r20 +ppc-igc-cursor+)
@@ -5916,15 +5921,21 @@
         (when *ppc-gen-gc*
           ;; ---- only the new: the old objects' pointers in the marked cards are
           ;; roots too.  r22 the card, r24 / r25 the kind bytes' end and cursor in
-          ;; it, r26 / r27 a slot and its end, r23 the kind map's first byte
-          (let ((top (lbl)) (one (lbl)) (next (lbl)) (over (lbl)) (iter (lbl)) (cons (lbl))
+          ;; it, r26 / r27 a slot and its end, r23 the kind map's first byte.  Storing
+          ;; into a new object marks cards too -- most of those marked, where the memory
+          ;; is new -- so the scan ends where the last marking's heap did, and a card
+          ;; where nothing old starts is told by eight loads
+          (let ((top (lbl)) (one (lbl)) (next (lbl)) (over (lbl)) (iter (lbl)) (cons (lbl)) (some (lbl))
                 (slots (lbl)) (back (lbl)) (step (lbl)) (found (lbl)) (whole (lbl)))
             (cmpi r2 0)
             (ppc-emit-bne buf over)
             (card r22 r14)
             (ppc-emit-kind-addr buf r23 r14)
+            (li r4 0)
+            (put r4 +ppc-igc-over-at+)
+            (put r4 +ppc-igc-over-end+)
             (here top)
-            (ld r4 +ppc-igc-high+)
+            (ld r4 +ppc-igc-old-end+)
             (ppc-emit-addi buf r4 r4 511)
             (card r4 r4)
             (cmpl r22 r4)
@@ -5947,8 +5958,38 @@
             (ppc-emit-addis buf r5 r5 (ash #x10000000 -16))
             (ppc-emit-kind-addr buf r25 r5)
             (ppc-emit-addi buf r24 r25 32)
+            (ppc-emit-addi buf r4 r25 128)
+            (ppc-emit-word buf (logior #x7C00022C (ash r4 11)))   ; dcbt: four cards on
+            (ppc-emit-lwz buf r6 r25 0)
+            (mr r7 r6)
+            (loop for k from 4 below 32 by 4
+                  do (ppc-emit-lwz buf r8 r25 k)
+                     (ppc-emit-or buf r6 r6 r8))
+            (li r8 #x10101010)
+            (ppc-emit-and buf r6 r6 r8)
+            (cmpi r6 0)
+            (ppc-emit-bne buf some)
+            (ppc-emit-srli buf r7 r7 24)
+            (cmpi r7 0)
+            (ppc-emit-bne buf next)                 ; and nothing lies over its first byte
+            (mr r24 r25)                            ; none to look at but what may
+            (here some)
             ;; ---- the object that covers its first byte from before it ----
+            (ppc-emit-lbz buf r7 r25 0)
+            (cmpi r7 0)
+            (ppc-emit-bne buf iter)                 ; starts there
             (mr r6 r25)
+            (let ((search (lbl)))
+              (ld r8 +ppc-igc-over-end+)
+              (cmpl r5 r8)
+              (ppc-emit-bge buf search)
+              (ld r8 +ppc-igc-over-at+)
+              (cmpl r5 r8)
+              (ppc-emit-blt buf search)
+              (ppc-emit-kind-addr buf r6 r8)
+              (ppc-emit-lbz buf r7 r6 0)
+              (ppc-emit-b buf found)
+              (here search))
             (here back)
             (ppc-emit-lbz buf r7 r6 0)
             (cmpi r7 0)
@@ -5966,14 +6007,17 @@
             (ppc-emit-addi buf r6 r6 -3)
             (ppc-emit-b buf step)
             (here found)
-            (cmpl r6 r25)
-            (ppc-emit-beq buf iter)                 ; starts there
-            (ppc-emit-andi-dot buf r8 r7 #x11)
-            (cmpi r8 #x11)
-            (ppc-emit-bne buf iter)                 ; new, or a cons, which spans no card
+            (ppc-emit-andi-dot buf r8 r7 1)
+            (ppc-emit-beq buf iter)                 ; a cons, which spans no card
             (ppc-emit-subf buf r9 r16 r6)
             (ppc-emit-slli buf r9 r9 4)
             (ppc-emit-load-word buf r8 r9 0)
+            (put r9 +ppc-igc-over-at+)
+            (ppc-emit-object-size buf r10 r8 r4)
+            (ppc-emit-add buf r10 r10 r9)
+            (put r10 +ppc-igc-over-end+)
+            (ppc-emit-andi-dot buf r10 r7 #x10)
+            (ppc-emit-beq buf iter)                 ; new
             (ppc-emit-andi-dot buf r10 r8 #xFF)
             (dolist (st *ppc-gc-leaf-subtags*)
               (cmpi r10 st)
@@ -6031,7 +6075,24 @@
             (ppc-emit-andi-dot buf r8 r22 3)
             (ppc-emit-bne buf one)
             (ppc-emit-b buf top)
-            (here over)))
+            (here over)
+            ;; ---- the cards of what is all new: none marked, none read ----
+            (let ((fill (lbl)) (full (lbl)))
+              (cmpi r2 0)
+              (ppc-emit-bne buf full)
+              (ld r4 +ppc-igc-high+)
+              (ppc-emit-addi buf r4 r4 511)
+              (card r4 r4)
+              (li r5 #x01010101)
+              (here fill)
+              (cmpl r22 r4)
+              (ppc-emit-bge buf full)
+              (ppc-emit-stw buf r5 r22 0)
+              (ppc-emit-addi buf r22 r22 4)
+              (ppc-emit-b buf fill)
+              (here full))
+            (ld r4 +ppc-igc-high+)
+            (put r4 +ppc-igc-old-end+)))
         ;; ---- the deferred children, until a pass defers none ----
         (let ((again (lbl)) (word (lbl)) (next (lbl)) (byte (lbl)) (nb (lbl)) (over (lbl)))
           (here again)

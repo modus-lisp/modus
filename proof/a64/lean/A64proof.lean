@@ -1,4 +1,6 @@
 import A64proof.Check
+import A64proof.Box
+import A64proof.Proofs.Box
 import A64proof.Ext
 import A64proof.Proofs.ExtBase
 import A64proof.Proofs.MulDiv

@@ -1,3 +1,4 @@
+import A64proof.Box
 import A64proof.Frame
 import A64proof.Ext
 import A64proof.Kernel
@@ -503,6 +504,66 @@ def checkF (o : Mvmproof.FpOp) (code : List UInt32) (seed : UInt64) : List Strin
   if m'.pc.toNat != base + 4 * code.length then errs := "pc" :: errs
   return errs
 
+def bOp (name : String) (a : List Nat) : Option A64proof.BOp :=
+  match name, a with
+  | "bbox", [d, f] => some (.box d f)
+  | "bar", [k, d, x, y] => some (.ar ([.add, .sub, .mul, .div].getD k .add) d x y)
+  | "bitof", [d, v] => some (.itof d v)
+  | "bsap", [d, v] => some (.sap d v)
+  | _, _ => none
+
+/-- A new box: the start bitmap on or off, the operands' boxes in place. -/
+def checkB (o : A64proof.BOp) (seed : UInt64) : List String := Id.run do
+  let base := 0x400000
+  let len := (A64proof.emitB 0 o).length
+  let p := (A64proof.preB o).length + 1
+  let code := A64proof.emitB ((len + 2 : Nat) - (p : Int)) o ++ [0, 0] ++ bitSub 0xE18
+  let va : UInt64 := 0x200000000 + (rnd seed 40 % 0x8000) * 16
+  let on := seed % 4 != 0
+  let bm : UInt64 := 0x300000000; let pb : UInt64 := 0x200000000
+  let m := { randA seed base with q := fun f => ⟨pickF seed f, rnd seed (f + 400)⟩ }
+  let w (f : Nat → UInt8) (a : Nat) (v : UInt64) := write64 f (UInt64.ofNat a) v
+  let mem := w (w (w m.mem 0x10000E00 (pb * 2)) 0x10000E18 (if on then bm * 2 else 0)) 0x10000E40 (0x310000000 * 2)
+  let m := { m with mem := mem, reg := upd (upd m.reg 18 0x10000000) 24 va }
+  let ba : UInt64 := 0x210000000; let bb : UInt64 := 0x210000100
+  let m := match o with
+    | .ar _ _ a b =>
+      -- VA as an operand reads the 48 bytes at it, as they are
+      let m := { m with mem := boxMem (boxMem m.mem ba (pickF seed 99)) bb (pickF seed 98) }
+      let m := if a ≠ 17 then setReg m a (ba + 9) else m
+      if b ≠ 17 ∧ b ≠ a then setReg m b (bb + 9) else m
+    | _ => m
+  let B : Mvmproof.Act := ⟨toS m, [], fun _ => none, [], none, 0, 0, [], fun f => some (m.q (vf f)).lo⟩
+  let some B' := A64proof.stepB B o | return ["no step"]
+  let stop := base + 4 * len
+  let mut st : Option (A × List KEv) := some (m, [])
+  for _ in List.range 400 do
+    match st with
+    | some (x, _) => if x.pc.toNat = stop then break
+    | none => break
+    st := st.bind fun x => runK (fun _ => ⟨0, fun _ => none⟩) code base 1 x
+  let some (m', l) := st | return ["no run"]
+  let mut errs : List String := if l.isEmpty then [] else ["the kernel was called"]
+  if m'.pc.toNat != stop then errs := "pc" :: errs
+  for v in List.range 20 do
+    if alias o.dst == some v then continue
+    if vregOf m' v != B'.s.reg v then errs := s!"V{v} {vregOf m' v} want {B'.s.reg v}" :: errs
+  for f in List.range 32 do
+    if f ≥ 2 && ((m'.q f).lo != (m.q f).lo || (m'.q f).hi != (m.q f).hi) then errs := s!"v{f} changed" :: errs
+  for r in [14, 18, 27, 28, 29, 30] do
+    if m'.reg r != m.reg r then errs := s!"x{r} changed" :: errs
+  if m'.sp != m.sp || m'.tp != m.tp then errs := "sp or tp changed" :: errs
+  for i in List.range 80 do
+    let a := va.toNat + i - 16
+    if m'.mem a != B'.s.mem a then errs := s!"mem {i} - 16" :: errs
+  let g := (va - pb).toNat / 16
+  for (t, k) in [(bm, true), ((0x310000000 : UInt64), false)] do
+    for i in List.range 5 do
+      let a := t.toNat + g / 8 + i - 2
+      let want := if on && k && i = 2 then m.mem a ||| (1 <<< (g % 8)).toUInt8 else m.mem a
+      if m'.mem a != want then errs := s!"bit byte {i}" :: errs
+  return errs
+
 /-- `set-cenv` and `get-cenv`: x27 gets Vr, or Vr gets x27, and nothing else but x16 changes. -/
 def checkCenv (set : Bool) (r : Nat) (code : List UInt32) (seed : UInt64) : List String := Id.run do
   let base := 0x400000
@@ -579,6 +640,8 @@ def line (seeds n : Nat) (l : String) : IO (Nat × Nat) := do
     return ← one l words (emitX o) seeds fun k => checkX o (emitX o) (sd k)
   if let some o := fOp name args then
     return ← one l words (emitFp o) seeds fun k => checkF o (emitFp o) (sd k)
+  if let some o := bOp name args then
+    return ← one l words (A64proof.emitB 0 o) seeds fun k => checkB o (sd k)
   if let ("xsetcenv", [r]) := (name, args) then return ← one l words (setCenvT r) seeds fun k => checkCenv true r (setCenvT r) (sd k)
   if let ("xgetcenv", [r]) := (name, args) then return ← one l words (getCenvT r) seeds fun k => checkCenv false r (getCenvT r) (sd k)
   if let some o := gOp name args then

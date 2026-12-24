@@ -314,15 +314,20 @@ own (`FA`, `decodeF`, `execF`) and are steps of `stepK` only, as `svc` is.  So e
 `run_q` says that those leave the V registers alone.  `SegF` is `Seg` for words with both kinds.  `Here` carries `FpOk`: V2-V7 and V16-V21 hold
 what the activation's `fp` says, when it says something.  `stepFpA` is mvmproof's `stepFp` with ARM's arithmetic.
 
-The boxed forms (`FpOp.boxes`) are next: `fpd-box`, `fadd` and its siblings, `itof`, `fsqrt`.  They allocate 48 bytes at VA, set the start bit
-and store the header `#x460` and four tagged chunks; `boxMem` is the spec's.
+The boxed forms (`FpOp.boxes`) are not in `emitFp`; they have a family of their own.
 
-## 17. Next
+## 17. New boxes
+
+`Box.lean`.  `BOp` is an operation that puts one word into a new object: `val` is the word, `put` the object's memory (`boxMem` is mvmproof's),
+`size` its bytes.  Its words are `preB` (the word made ready), the mark's site, `postB` (the object).  The proof is in the same three
+pieces: `seg_preB`, `reach_site`, `seg_postB`, and `ARep.alloc` puts them together for any such object.  An operation more is a case in each
+of `val`, `put`, `preB`, `postB`.  The conditions in `Runs.b` are those of the other allocators (`Can.new`).
+
+## 18. Next
 
 The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
 
-1. The rest of floating point, about 220 instructions: the boxed forms, which allocate (218; `sap-new`, 2 places, allocates too), then single
-   precision, `fsqrt` and the lanes (9), for which `Ieee` has no operations yet.
+1. The rest of floating point, 9 instructions: single precision, `fsqrt` and the lanes, for which `Ieee` has no operations yet.
 2. Block operations (`bulk-move`, `bulk-fill`), 10 places.
 3. 76 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
 4. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.

@@ -242,6 +242,16 @@
           (out 'fpcmp (list 0 v d a) (tmpl +op-fpd-lt+ (list v d a)))
           (out 'fpcmp (list 1 v d a) (tmpl +op-fpd-le+ (list v d a))))))
       (dolist (d *regs*) (dolist (v *regs*) (out 'fpftoi (list d v) (tmpl +op-ftoi+ (list d v))))))
+;; slice 11: new boxes.  The mark's branch is left unresolved.
+    (dolist (d *regs*) (unless (= d 17)
+      (dotimes (f 12) (out 'bbox (list d f) (tmpl +op-fpd-box+ (list d f) :branch t)))
+      (dolist (a *regs*)
+        (out 'bitof (list d a) (tmpl +op-itof+ (list d a) :branch t))
+        (out 'bsap (list d a) (tmpl +op-sap-new+ (list d a) :branch t))
+        (dolist (b *regs*)
+          (let ((k (mod (+ d a b) 4)))   ; each operand triple with one of the four
+            (out 'bar (list k d a b)
+                 (tmpl (nth k (list +op-fadd+ +op-fsub+ +op-fmul+ +op-fdiv+)) (list d a b) :branch t)))))))
     (dolist (e `((br ,+op-br+) (beq ,+op-beq+) (bne ,+op-bne+) (blt ,+op-blt+) (bge ,+op-bge+)
                  (ble ,+op-ble+) (bgt ,+op-bgt+) (bvs ,+op-bvs+)))
       (out (first e) nil (tmpl (second e) (list 0) :branch t)))))

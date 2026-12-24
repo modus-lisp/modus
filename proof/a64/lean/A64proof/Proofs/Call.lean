@@ -8,6 +8,8 @@ import A64proof.Proofs.Box
 import A64proof.Proofs.Lane
 import A64proof.Proofs.Block
 import A64proof.Proofs.SysA
+import A64proof.Proofs.Safe
+import A64proof.Proofs.Page
 
 /-!
 # A function returns, or its longjmp lands
@@ -170,8 +172,8 @@ theorem CInv.x {C : Cache} {B : Act} {K : Nat → Bool} {o : XOp} (h : CInv C B 
     intro v hv
     cases o with
     | tls o => cases o <;> first | rfl | (simp only [stepX, stepT, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)])
-    | skip _ | poll _ | u8set _ _ _ | f32set _ _ _ => rfl
-    | lic _ _ _ | logi _ _ _ _ | chk _ _ _ _ _ | u8ref _ _ _ | arith _ _ _ _ | mulc _ _ _ _ | addi _ _ _ | sapAddr _ _ | f32ref _ _ _ => simp only [stepX, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)]
+    | skip _ | poll _ | dsb | iflush | u8set _ _ _ | f32set _ _ _ => rfl
+    | lic _ _ _ | logi _ _ _ _ | chk _ _ _ _ _ | u8ref _ _ _ | arith _ _ _ _ | mulc _ _ _ _ | addi _ _ _ | sapAddr _ _ | f32ref _ _ _ | safe _ => simp only [stepX, S.set, S.clobber, upd]; rw [if_neg (hv _ rfl)]
   cases hd : o.dst with
   | none =>
     intro e he x hx
@@ -604,6 +606,53 @@ theorem cold_in (hP : Placed P code base ent obj adr cch) {g : Nat} {G : Fn} (hG
   rw [e8]
   exact H5.to (ARep.pc A7 _) ⟨show m7.tp = m5.tp from t7.1.trans (t6.trans (by rw [H5.tp, H5.env])), show m7.q = m5.q from t7.2.trans u6.2⟩ hl2.hd.1 hl2.hd.2.1 hl2.fp
 
+/-- Into `%JIT-CALL`'s callee: x30 is pushed. -/
+theorem jit_in (hP : Placed P code base ent obj adr cch) {g : Nat} {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K : Nat → Bool} {B : Act}
+    {i : Nat} {m : A} (hI : jitT <+: code.drop i) (hb : base + 4 * (i + 4) < 2 ^ 64) (hfit : Fits n (1 + B.stack.length) z)
+    (h0 : K 0 = false) (hg : P.ptr (sarW (B.s.reg 0) 1 + 3) = some g) (H : Here E n hn z L c K B m) (hm : m.pc.toNat = base + 4 * i) :
+    Reach code base (obj g) m (fun m4 => ∃ (m3 : A) (w : UInt64), Here E n hn z L c (kill K 0) (jitB B (some w)) m3 ∧ Linked1 m3 m4 ∧ (m4.reg 30).toNat = base + 4 * (i + 3)) := by
+  letI := Loc.of n hn
+  have hA := H.rep; have hpos := H.pos; have he := H.env; subst he
+  have r0 : m.reg 0 = B.s.reg 0 := hA.regs 0 (by decide) h0
+  have hz : c.lo + 16 ≤ m.sp.toNat := by
+    have g1 := hA.fp; have g2 := hA.geo
+    have g1 : (m.reg 29).toNat + localsOf n + 112 = c.e.sp.toNat := g1
+    unfold Fits at hfit; omega
+  have hs : Seg [eAsr 0 0 1] (fun m m' => m' = m.put 0 (sarW (m.reg 0) 1)) :=
+    (seg_w (dec_asr (d := 0) (n := 0) (k := 1) (by decide) (by decide) (by decide))).mono fun m m' h => by rw [ex_asr (by decide)] at h; exact h
+  have p1 := prefix_right (t := [eAsr 0 0 1]) hI
+  have p2 := prefix_right (t := [eStr30]) p1
+  refine (hs.reach hm (by simp only [List.length_singleton]; omega) ((List.prefix_append [_] _).trans hI)).trans'' fun m1 hp1 e1 t1 => ?_
+  rw [r0] at e1
+  have A1 : ARep c (kill K 0) { B with s := B.s.set 0 (sarW (B.s.reg 0) 1) } m1 := by
+    refine hA.wrh (d := 0) (w := sarW (B.s.reg 0) 1) (by decide) ⟨fun r _ hd => ?_, by rw [e1]; rfl, fun p hp => ?_, nofun⟩ (flagsOk_keep rfl rfl (by rw [e1]; rfl) hA.flags) rfl rfl
+    · have h0 : r ≠ 0 := fun h => hd (by subst h; rfl)
+      rw [e1]; simp [A.put, upd, h0]
+    · cases hp; rw [e1]; exact ⟨by simp [A.put, upd], rfl⟩
+  refine (str30_seg.reach hp1 (by simp only [List.length_singleton]; omega) ((List.prefix_append [_] _).trans p1)).trans'' fun m2 hp2 ⟨h, hr⟩ t2 => ?_
+  have A2 := h c _ _ A1 (by rw [e1]; exact hz)
+  obtain ⟨w1, _⟩ := hP.ptr _ _ hg
+  refine (reach_1 (j := obj g) (dec_blr (n := 0) (by decide)) hp2 p2 (by
+    show (m2.reg 0).toNat = _
+    rw [hr, e1]
+    show (upd m.reg 0 (sarW (B.s.reg 0) 1) 0).toNat = _
+    simp only [upd, if_true]
+    rw [toNat_add] at w1
+    have := (sarW (B.s.reg 0) 1).toNat_lt; have e3 : (3 : UInt64).toNat = 3 := rfl
+    omega)).mono fun m4 e4 => ⟨m2, m1.reg 30, H.to A2 ⟨t2.1.trans t1.1, t2.2.trans t1.2⟩, ⟨fun r h _ _ => ?_, by rw [e4]; rfl, by rw [e4]; rfl, by rw [e4]; exact ⟨rfl, rfl⟩⟩, ?_⟩
+  · rw [e4]; show upd m2.reg 30 _ r = _; simp [upd, h]
+  · rw [e4]; show (upd m2.reg 30 (m2.pc + 4) 30).toNat = _
+    simp only [upd, if_true]; exact pc_next hp2 (by omega)
+
+/-- And out: x30 is popped. -/
+theorem jit_out {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K : Nat → Bool} {B : Act} {w : UInt64} {st : List (Option UInt64)}
+    {i : Nat} {m : A} (hI : jitT <+: code.drop i) (hb : base + 4 * (i + 4) < 2 ^ 64)
+    (H : Here E n hn z L c K { B with stack := some w :: st } m) (hm : m.pc.toNat = base + 4 * (i + 3)) :
+    Reach code base (i + 4) m (Here E n hn z L c K { B with stack := st }) := by
+  letI := Loc.of n hn
+  have p3 := prefix_right (t := [eAsr 0 0 1, eStr30, eBlr 0]) hI
+  exact (ldr30_seg.reach (i := i + 3) hm (by simp only [List.length_singleton]; omega) p3).tq.mono fun m1 ⟨h, t⟩ => H.to (h c K _ w st H.rep rfl).1 t
+
 /-- The handler armed last, on its own. -/
 theorem Here.last {n z : Nat} {hn : n ≤ 256} {L : List Hfr} {c : Ctx} {K : Nat → Bool} {B : Act} {m : A} (h : Here E n hn z L c K B m) :
     ∃ L' x, L = L' ++ [x] ∧ L'.length = B.hd := by
@@ -938,6 +987,75 @@ theorem runs_ok (hP : Placed P code base ent obj adr cch) {f pc z : Nat} {B : Ac
     obtain ⟨j, kn, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
     refine (sysA_ok H.rep hz hu hpr hn hw hlog hI (hP.end_low hN) hm).tp.bind fun m1 l1 ⟨⟨hm1, A1, hlog1⟩, t1⟩ => ?_
     exact Here.on (.here hm1 (H.toN A1 t1)) hN (hP.low _ _) fun m' hm' h => ih _ hn' c L m' l1 hf h (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm' hlog1
+  | @clock f pc z B K R F q hf hfit hi _ ih =>
+    intro F' hn' c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    letI := Loc.of _ hn'
+    have he := H.env; subst he
+    obtain ⟨j, kn, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
+    refine (clock_ok H.rep hlog hI (hP.end_low hN) hm).bind fun m1 l1 ⟨hm1, ⟨A1, t1⟩, hlog1⟩ => ?_
+    exact Here.on (.here hm1 (H.to A1 t1)) hN (hP.low _ _) fun m' hm' h => ih _ hn' c L m' l1 hf h (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm' hlog1
+  | @pageBump f pc z B K R F hf hfit hi hfit2 h0 hO hc _ ih =>
+    intro F' hn' c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    have hz := H.room2 hfit2
+    letI := Loc.of _ hn'
+    have he := H.env; subst he
+    obtain ⟨j, kn, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
+    exact Here.on ((pageBump_ok H.rep hz h0 hO hc hI (hP.end_low hN) hm).tq.mono fun m' ⟨hA', h1⟩ => H.to hA' h1) hN
+      (hP.low _ _) fun m' hm' h => ih _ hn' c L m' l hf h (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm' hlog
+  | @pageMap f pc z B K R F hf hfit hi hfit2 h0 hO hc hw _ ih =>
+    intro F' hn' c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    have hz := H.room2 hfit2
+    letI := Loc.of _ hn'
+    have he := H.env; subst he
+    obtain ⟨j, kn, hI, hN⟩ := hP.ins _ _ _ _ hf hi rfl
+    refine (pageMap_ok H.rep hz h0 hO hc hw hlog hI (hP.end_low hN) hm).tp.bind fun m1 l1 ⟨⟨hm1, A1, hlog1⟩, t1⟩ => ?_
+    exact Here.on (.here hm1 (H.toN A1 t1)) hN (hP.low _ _) fun m' hm' h => ih _ hn' c L m' l1 hf h (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm' hlog1
+  | @jit f pc z B K R F g s1 K1 w1 hf hfit hi hfit2 h0 hptr hrun _ ih1 ih2 =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    obtain ⟨G, hG, hfG⟩ := hrun.fits
+    letI := Loc.of _ hn
+    obtain ⟨j, k, ⟨hj, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi rfl
+    change j = _ + 4 at hj; subst hj
+    have hl' : ∀ x : Option UInt64, (jitB B x).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
+    have hb := hP.end_low hN
+    refine (jit_in hP hI hb hfit2 h0 hptr H hm).goesK fun m4 hp4 ⟨m3, w, H3, hl, h30⟩ => ?_
+    refine (call_ok (up := none :: B.stack) (s1 := s1) (K1 := K1) (w := w1) hP hG H3 (by rw [hl']; exact hfit2) (by rw [hl']; exact hfG) (under_none [] _ _) (by rw [hl']; exact ih1) hl h30 (.inr hp4) hlog).bind fun m5 l5 ⟨hm5, h5, hlog5⟩ => ?_
+    refine Here.on (jit_out (B := { backA (jitB B none) s1 w1 with stack := [] }) (st := B.stack) (w := w) hI hb h5 hm5) hN (hP.low _ _) fun m6 hm6 h6 => ?_
+    refine ih2 _ hn { c with w := m5.mem } L m6 l5 hf ?_ (CInv.nil.sub (hP.cchN _ _ _ _ hf hi rfl)) hm6 hlog5
+    have e1 : kBack (kill K 0) K1 = kBack K K1 := by
+      funext v; unfold kBack; split
+      · rename_i hv; unfold kill; rw [if_neg (by omega), if_neg (by show v ≠ 16; omega)]
+      · rfl
+    have e2 : ({ backA (jitB B none) s1 w1 with stack := B.stack } : Act) = backA B s1 w1 := by
+      unfold backA jitB; simp only [Act.mk.injEq, S.mk.injEq, and_true, true_and]
+      funext v; simp only [S.set, upd]; split
+      · rw [if_neg (by omega)]
+      · rfl
+    rw [← e1, ← e2]; exact h6
+  | @jitTh f pc z B K F g d s Kt B' KB w1 hf hfit hi hfit2 h0 hptr hrun ih1 =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    obtain ⟨G, hG, hfG⟩ := hrun.fits
+    letI := Loc.of _ hn
+    obtain ⟨j, k, ⟨hj, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi rfl
+    change j = _ + 4 at hj; subst hj
+    have hl' : ∀ x : Option UInt64, (jitB B x).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
+    refine (jit_in hP hI (hP.end_low hN) hfit2 h0 hptr H hm).goesK fun m4 hp4 ⟨m3, w, H3, hl, h30⟩ => ?_
+    exact call_thr (up := none :: B.stack) hP hG H3 (by rw [hl']; exact hfit2) (by rw [hl']; exact hfG) (under_none [] _ _) (by rw [hl']; exact ih1) hl (.inr hp4) hlog
+  | @jitX f pc z B K F g x s w1 hf hfit hi hfit2 h0 hptr hrun ih1 =>
+    intro F' hn c L m l hf' H hC hm hlog
+    rw [hf] at hf'; cases hf'
+    obtain ⟨G, hG, hfG⟩ := hrun.fits
+    letI := Loc.of _ hn
+    obtain ⟨j, k, ⟨hj, hI⟩, hN⟩ := hP.ins _ _ _ _ hf hi rfl
+    change j = _ + 4 at hj; subst hj
+    have hl' : ∀ x : Option UInt64, (jitB B x).stack.length = 1 + B.stack.length := fun x => by show (x :: B.stack).length = _; rw [List.length_cons]; omega
+    refine (jit_in hP hI (hP.end_low hN) hfit2 h0 hptr H hm).goesK fun m4 hp4 ⟨m3, w, H3, hl, h30⟩ => ?_
+    exact call_exit (up := none :: B.stack) hP hG H3 (by rw [hl']; exact hfit2) (by rw [hl']; exact hfG) (under_none [] _ _) (by rw [hl']; exact ih1) hl (.inr hp4) hlog
   | @sysX f pc z B K F k hf hfit hi hk hfit2 hu hn =>
     intro F' hn' c L m l hf' H hC hm hlog
     rw [hf] at hf'; cases hf'

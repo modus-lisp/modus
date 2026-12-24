@@ -197,18 +197,19 @@ theorem site_ok {i j s t : Nat} {off so : Int} (h1 : -2 ^ 18 ≤ off ∧ off < 2
   refine (reach_1 (j := s) (dec_b26 h2.1 h2.2) hp1 (prefix_right (t := [eAdr 15 off]) hI) (pc_off hp1 (by omega) hs)).mono fun m2 e => ?_
   rw [e]; exact ⟨A1.pc _, r15⟩
 
-theorem str15_seg : Seg [eStr15] (fun m m' => ∀ (c : Ctx) K B, ARep c K B m → c.lo + 16 ≤ m.sp.toNat →
-    ARep c K { B with stack := some (m.reg 15) :: B.stack } m') := by
-  refine (seg_w dec_str15).mono fun m m' h c K B hA hz => ?_
-  have ex : exec (.strPre 15 (-16)) m = { m with pc := m.pc + 4, mem := write64 m.mem (m.sp - 16) (m.reg 15), sp := m.sp - 16 } := by
+theorem strPre_seg {wd : UInt32} {r : Nat} (hr : r < 31) (hd : decode wd.toNat = some (.strPre r (-16))) : Seg [wd] (fun m m' =>
+    (∀ (c : Ctx) K B, ARep c K B m → c.lo + 16 ≤ m.sp.toNat → ARep c K { B with stack := some (m.reg r) :: B.stack } m') ∧ m'.reg = m.reg) := by
+  refine (seg_w hd).mono fun m m' h => ?_
+  have ex : exec (.strPre r (-16)) m = { m with pc := m.pc + 4, mem := write64 m.mem (m.sp - 16) (m.reg r), sp := m.sp - 16 } := by
     have e : m.sp + UInt64.ofInt (-16) = m.sp - 16 := by rw [show UInt64.ofInt (-16) = -16 by decide, UInt64.sub_eq_add_neg]
-    simp only [exec, rz_of (show 15 < 31 by decide), e]
+    simp only [exec, rz_of (hr), e]
   rw [ex] at h
+  refine ⟨fun c K B hA hz => ?_, by rw [h]⟩
   have f1 := hA.fp; have f2 := hA.top; have f3 := hA.geo; have f4 := hA.env.hi; have f5 := Loc.lo; have f6 := hA.low
   have e0 : (m.sp - 16).toNat = m.sp.toNat - 16 := by rw [toNat_sub]; have := m.sp.toNat_lt; simp; omega
   have hsp : m'.sp = m.sp - 16 := by rw [h]
-  have hm : m'.mem = write64 m.mem (m.sp - 16) (m.reg 15) := by rw [h]
-  refine hA.put8 (st := some (m.reg 15) :: B.stack) (sl := B.slot) (fun q _ _ => by rw [h]) (by rw [h]; rfl) hm
+  have hm : m'.mem = write64 m.mem (m.sp - 16) (m.reg r) := by rw [h]
+  refine hA.put8 (st := some (m.reg r) :: B.stack) (sl := B.slot) (fun q _ _ => by rw [h]) (by rw [h]; rfl) hm
     (by rw [hsp]; exact Nat.le_refl _) (by omega) (by rw [hsp, List.length_cons]; omega) (by rw [hsp]; omega)
     (fun j w' hj b hb => ?_) (fun i w' hi hw b hb => ?_)
   · rw [hsp, e0] at hb
@@ -224,19 +225,29 @@ theorem str15_seg : Seg [eStr15] (fun m m' => ∀ (c : Ctx) K B, ARep c K B m �
   · have : 8 * i + 80 < Loc.L := by unfold nslots at hi; omega
     rw [hm, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.slots i w' hi hw b hb
 
-theorem ldr15_seg : Seg [eLdr15] (fun m m' => ∀ (c : Ctx) K B w st, ARep c K B m → B.stack = some w :: st →
-    ARep c K { B with stack := st } m' ∧ m'.reg 15 = w) := by
-  refine (seg_w dec_ldr15).mono fun m m' h c K B w st hA hst => ?_
-  have ex : exec (.ldrPost 15 16) m = { m with pc := m.pc + 4, reg := upd m.reg 15 (read64 m.mem m.sp), sp := m.sp + 16 } := by
-    simp only [exec, A.wz, if_neg (show ¬ (15 : Nat) = 31 by decide)]; rfl
+theorem str15_seg : Seg [eStr15] (fun m m' => ∀ (c : Ctx) K B, ARep c K B m → c.lo + 16 ≤ m.sp.toNat →
+    ARep c K { B with stack := some (m.reg 15) :: B.stack } m') := (strPre_seg (by decide) dec_str15).mono fun _ _ h => h.1
+theorem str30_seg : Seg [eStr30] (fun m m' => (∀ (c : Ctx) K B, ARep c K B m → c.lo + 16 ≤ m.sp.toNat →
+    ARep c K { B with stack := some (m.reg 30) :: B.stack } m') ∧ m'.reg = m.reg) := strPre_seg (by decide) (by decide)
+
+theorem ldrPost_seg {wd : UInt32} {r : Nat} (hr : r < 31) (hl : ¬ Live r) (hd : decode wd.toNat = some (.ldrPost r 16)) : Seg [wd] (fun m m' => ∀ (c : Ctx) K B w st, ARep c K B m → B.stack = some w :: st →
+    ARep c K { B with stack := st } m' ∧ m'.reg r = w) := by
+  refine (seg_w hd).mono fun m m' h c K B w st hA hst => ?_
+  have ex : exec (.ldrPost r 16) m = { m with pc := m.pc + 4, reg := upd m.reg r (read64 m.mem m.sp), sp := m.sp + 16 } := by
+    simp only [exec, A.wz, if_neg (show ¬ r = 31 by omega)]; rfl
   rw [ex] at h
-  have h15 : m'.reg 15 = w := by
+  have h15 : m'.reg r = w := by
     rw [h]; simp only [upd, if_true]; exact hA.stk 0 w (by rw [hst]; rfl) m.sp rfl
   refine ⟨?_, h15⟩
   have D := hA.drop hst (pc := m.pc)
-  refine D.same (s' := B.s) (fun r hr => ?_) (by rw [h]) (by rw [h]) (flagsOk_keep rfl rfl (by rw [h]; rfl) D.flags) rfl rfl
-  have h1 : r ≠ 15 := by unfold Live at hr; omega
+  refine D.same (s' := B.s) (fun q hq => ?_) (by rw [h]) (by rw [h]) (flagsOk_keep rfl rfl (by rw [h]; rfl) D.flags) rfl rfl
+  have h1 : q ≠ r := fun h => hl (h ▸ hq)
   rw [h]; simp [upd, h1]
+
+theorem ldr15_seg : Seg [eLdr15] (fun m m' => ∀ (c : Ctx) K B w st, ARep c K B m → B.stack = some w :: st →
+    ARep c K { B with stack := st } m' ∧ m'.reg 15 = w) := ldrPost_seg (by decide) (by unfold Live; omega) dec_ldr15
+theorem ldr30_seg : Seg [eLdr30] (fun m m' => ∀ (c : Ctx) K B w st, ARep c K B m → B.stack = some w :: st →
+    ARep c K { B with stack := st } m' ∧ m'.reg 30 = w) := ldrPost_seg (by decide) (by unfold Live; omega) (by decide)
 end
 
 end A64proof

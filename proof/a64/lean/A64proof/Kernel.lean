@@ -42,12 +42,22 @@ def A.kcall (m : A) : KCall := ⟨m.reg 8, m.reg 0, m.reg 1, m.reg 2, m.reg 3, m
 /-- Back from a call answered `a`. -/
 def A.sysret (m : A) (a : Ans) : A := { m with pc := m.pc + 4, reg := upd m.reg 0 a.ret, mem := a.put m.mem }
 
+/-- `mrs x0, cntvct_el0` and `mrs x0, cntfrq_el0`: the time, and how many of it are a second -/
+def clkW (freq : Bool) : UInt32 := if freq then 0xD53BE000 else 0xD53BE040
+
+/-- Reading the clock is a question too, to the world outside the program: it goes in the log as a call with a number no
+system call has, and its answer is the next one of the list.  It writes no memory, whatever the answer says. -/
+def clkCall (freq : Bool) : KCall := ⟨if freq then 0x100000001 else 0x100000000, 0, 0, 0, 0, 0, 0⟩
+def A.clkret (m : A) (a : Ans) : A := { m with pc := m.pc + 4, reg := upd m.reg 0 a.ret }
+
 /-- One step with the kernel, or of a floating-point instruction (`Fp.lean`); with the machine goes what the kernel was asked, the last call first. -/
 def stepK (κ : Nat → Ans) (code : List UInt32) (base : Nat) (x : A × List KEv) : Option (A × List KEv) :=
   match mstep code base x.1 with
   | some m' => some (m', x.2)
   | none => if fetch code base x.1.pc.toNat = some wSvc ∧ nrOkA (x.1.reg 8) = true then
       some (x.1.sysret (κ x.2.length), ⟨x.1.kcall, x.1.mem⟩ :: x.2)
+    else if fetch code base x.1.pc.toNat = some (clkW false) then some (x.1.clkret (κ x.2.length), ⟨clkCall false, x.1.mem⟩ :: x.2)
+    else if fetch code base x.1.pc.toNat = some (clkW true) then some (x.1.clkret (κ x.2.length), ⟨clkCall true, x.1.mem⟩ :: x.2)
     else ((fetch code base x.1.pc.toNat).bind fun w => decodeF w.toNat).map fun i => (execF i x.1, x.2)
 
 def runK (κ : Nat → Ans) (code : List UInt32) (base : Nat) : Nat → A × List KEv → Option (A × List KEv)

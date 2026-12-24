@@ -2,7 +2,7 @@ import A64proof.Proofs.Ext
 import A64proof.Proofs.Stores
 
 /-!
-# The CPU's words, `atomic-xchg`, `sap-addr`, `f32-ref`, `f32-set`; and `emitX_ok`
+# The CPU's words, `atomic-xchg`, `sap-addr`, `f32-ref` and `f32-set`
 -/
 namespace A64proof
 open Mvmproof
@@ -187,33 +187,5 @@ theorem xchg_ok {d a v : Nat} (hd : okReg d) (ha : okReg a) (hv : okReg v) : Imp
   refine (ht.reach hp3 (by omega) h5).mono fun m4 h => ?_
   obtain ⟨W, F⟩ := h (readZ B.s.mem (B.s.reg a) 8) (by rw [e]; exact b4)
   exact R3.wrh hd W (flagsOk_keep rfl rfl F R3.flags) rfl rfl
-
-/-- **Every template of the family.** -/
-theorem emitX_ok {o : XOp} (ho : o.ok) : ImplX o := by
-  cases o with
-  | skip b => exact skip_ok b
-  | tls o =>
-    cases o with
-    | setNargs n => exact setNargs_ok ho
-    | setMv n => exact setMv_ok ho
-    | getNargs d => exact getNargs_ok ho
-    | load d a w => exact tlsLoad_ok ho.1 ho.2.1 ho.2.2
-    | store a v w => exact tlsStore_ok ho.1 ho.2.1 ho.2.2
-    | fence => exact fence_ok
-    | cpuRef d off => exact cpuRef_ok ho.1 ho.2.1 ho.2.2
-    | cpuSet off v => exact cpuSet_ok ho.1 ho.2.1 ho.2.2
-    | xchg d a v => exact xchg_ok ho.1 ho.2.1 ho.2.2
-  | lic d w four => exact lic_ok ho.1 ho.2
-  | logi k d a w => exact logi_ok ho.1 ho.2
-  | poll off => exact poll_ok ho
-  | chk sub d a b off => exact chk_ok ho.1 ho.2.1 ho.2.2.1 ho.2.2.2
-  | u8ref d a i => exact u8ref_ok ho.1 ho.2.1 ho.2.2
-  | u8set a i v => exact u8set_ok ho.1 ho.2.1 ho.2.2
-  | arith k d a b => exact arith_ok ho.1 ho.2.1 ho.2.2
-  | mulc d a b off => exact mulc_ok ho.1 ho.2.1 ho.2.2.1 ho.2.2.2
-  | addi d a k => exact addi_ok ho.1 ho.2
-  | sapAddr d p => exact sapAddr_ok ho.1 ho.2
-  | f32ref d a i => exact f32ref_ok ho.1 ho.2.1 ho.2.2
-  | f32set a i v => exact f32set_ok ho.1 ho.2.1 ho.2.2
 
 end A64proof

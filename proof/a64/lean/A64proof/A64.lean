@@ -299,6 +299,8 @@ def decode (w : Nat) : Option I :=
   else if fld w 21 9 = 0b111000000 ∧ fld w 10 1 = 1 ∧ n ≠ 31 ∧ n ≠ d then some (.stx (fld w 30 2) d n (fld w 11 1 = 1) (sext (fld w 12 9) 9))
   -- STP (post-index): 1010100010 imm7 Rt2 Rn Rt
   else if fld w 22 10 = 0b1010100010 ∧ n ≠ d ∧ n ≠ fld w 10 5 then some (.stpPost d (fld w 10 5) n (sext (fld w 15 7) 7 * 8))
+  -- DSB SY, DSB ISH, ISB; DC CVAU Xt, IC IVAU Xt: nothing this machine has, like `dmb`
+  else if w = 0xD5033F9F ∨ w = 0xD5033B9F ∨ w = 0xD5033FDF ∨ fld w 5 27 = 0x6A85BD9 ∨ fld w 5 27 = 0x6A85BA9 then some .dmb
   else none
 
 /-- The instructions that may set the PC. -/

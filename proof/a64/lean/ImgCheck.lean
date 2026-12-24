@@ -65,6 +65,10 @@ def xOf (code : Array UInt32) (r : Raw) : Option XOp :=
   let a := (r.at?.map (·.1)).getD 0
   let o? : Option XOp := match r.opc, r.args.map (fun i => (i % 2^64).toNat) with
     | 0x00, [] => some (.skip false)
+    | 0x02, [0x302] => some .dsb
+    | 0x02, [0x533] => some .iflush
+    | 0x02, [0x542] => some (.safe false)
+    | 0x02, [0x543] => some (.safe true)
     | 0x02, [c] => if 0x100 ≤ c ∧ c < 0x300 then some (.skip false) else none
     | 0x8A, [_] => some (.skip true)
     | 0x72, [] => some (.tls .fence)
@@ -173,6 +177,7 @@ def insOf (tgt fn : Int → Option Nat) (ex : Bool) (code : Array UInt32) (r : R
     | 0x02, [0x502] => .sys .three | 0x02, [0x50B] => .sys .six | 0x02, [0x300] => .serial | 0x02, [0x503] => .sysA .raw | 0x02, [0x504] => .sysA .map
     | 0x02, [0x506] => .sysA .openat | 0x02, [0x507] => .sysA .unlinkat | 0x02, [0x508] => .sysA .fstatat | 0x02, [0x509] => .sysA .mkdirat
     | 0x02, [0x50A] => .sysA .renameat | 0x02, [0x534] => .sysA .unmap | 0x02, [0x500] => .exit
+    | 0x02, [0x310] => .clock false | 0x02, [0x311] => .clock true | 0x02, [0x531] => .page | 0x02, [0x532] => .jit
     | 0x02, [c] => if c < 0x100 then .fr (.enter c) else if 0x8000 ≤ c then .fr (.enter (c % 0x100)) else other
     | 0x10, [d, s] => if d < 20 && s < 20 then .op (.mov d s) else other
     | 0x11, [d, i] => if d < 20 then .op (.li d (UInt64.ofNat i)) else other
@@ -342,13 +347,13 @@ def insOk (I : Img) (f : Nat) (F : FnI) (i : Nat) (x : Ins) : Bool :=
 def want (n : Nat) (x : Ins) : List UInt32 :=
   if h : n ≤ 256 then
     letI := Loc.of n h
-    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .f o => emitFp o | .lane o => emitLane o | .blk o => emitBlk 0 0 o | .b o => A64proof.emitB 0 o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .sysA k => sysAT k | .serial => serialT | .exit => exitT | _ => []
+    match x with | .op o => opT 0 0 o | .fr o => emitF o | .x o => emitX o | .f o => emitFp o | .lane o => emitLane o | .blk o => emitBlk 0 0 o | .b o => A64proof.emitB 0 o | .setCenv r => setCenvT r | .getCenv d => getCenvT d | .sys k => sysT k | .sysA k => sysAT k | .clock q => clockT q | .page => pageT | .jit => jitT | .serial => serialT | .exit => exitT | _ => []
   else []
 
 def xName : XOp → String
   | .skip _ => "skip" | .tls _ => "tls" | .lic .. => "lic" | .logi .. => "logi" | .poll _ => "poll" | .chk .. => "chk"
   | .u8ref .. => "u8ref" | .u8set .. => "u8set" | .arith .. => "arith" | .mulc .. => "mulc" | .addi .. => "addi"
-  | .sapAddr .. => "sapaddr" | .f32ref .. => "f32ref" | .f32set .. => "f32set"
+  | .sapAddr .. => "sapaddr" | .f32ref .. => "f32ref" | .f32set .. => "f32set" | .dsb => "dsb" | .iflush => "iflush" | .safe _ => "safe"
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
@@ -439,6 +444,9 @@ def flowStep (n : Nat) (x : Flow) (i : Ins) (r : Raw) : Flow × List String :=
   | .copyArgs => ({ x with slots := x.slots % 16 }, [])   -- the slots from 4 on, as if every argument came
   | .sys k => ({ x with k := ofK (kSys K) }, rd (List.range k.nargs))
   | .sysA k => ({ x with k := ofK (kSys K) }, rd k.uses)
+  | .clock _ => ({ x with k := ofK (kill K 16) }, [])
+  | .page => ({ x with k := ofK (kSys K) }, rd [0])
+  | .jit => ({ x with k := ofK (kBack K fun _ => false) }, rd [0])
   | .serial => ({ x with k := ofK (kOut K) }, rd [0])
   | .exit => (x, rd [0])
   | .x o =>
@@ -648,7 +656,7 @@ unsafe def main (args : List String) : IO UInt32 := do
         | .op o => ((toString (repr o)).splitOn " ").headD "" | .br .. => "br" | .bchk .. => "bchk"
         | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
         | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .blk _ => "blk" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .ret => "ret"
-        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .serial => "serial" | .exit => "exit" | .other _ => "other"
+        | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp => "setjmp" | .longjmp => "longjmp" | .clearH => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .other _ => "other"
       let c := byOp.getD key 0
       byOp := byOp.insert key (c + 1)
       first := false

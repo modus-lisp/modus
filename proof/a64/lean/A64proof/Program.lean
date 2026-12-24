@@ -93,6 +93,12 @@ inductive Ins where
   | sys (k : SysK)
   /-- a system call with its number in the trap (`SysA`) -/
   | sysA (k : SysA)
+  /-- `trap #x0310`, `#x0311`: VR gets the time, or the ticks a second -/
+  | clock (freq : Bool)
+  /-- `trap #x0531`: VR gets the address of V0 bytes for new code -/
+  | page
+  /-- `trap #x0532`: a call of the function at the address V0 (a fixnum), one unknown word under what it finds on the stack -/
+  | jit
   /-- `trap #x0300`: V0's character to standard output -/
   | serial
   /-- `trap #x0500`: `exit_group` with V0 -/
@@ -170,6 +176,20 @@ def sysdA (B : Act) (k : SysK) (a : Ans) : Act :=
 
 def sysdN (B : Act) (k : SysA) (a : Ans) : Act :=
   { B with s := ⟨fun v => if v = 0 ∨ v = 16 then k.res a.ret else B.s.reg v, none, none, a.put B.s.mem⟩, w := .call (k.call B.s.reg) B.s.mem :: B.w, fp := fun _ => none }
+
+/-- After the clock was read, the answer `a`. -/
+def clockd (B : Act) (freq : Bool) (a : Ans) : Act :=
+  { B with s := B.s.set 16 (a.ret + a.ret), w := .call (clkCall freq) B.s.mem :: B.w }
+
+/-- After a page from the arena, and after one from the kernel. -/
+def pageBump (B : Act) : Act :=
+  let cur := readZ B.s.mem bumpA 8
+  { B with s := ⟨fun v => if v = 0 ∨ v = 16 then cur + cur else B.s.reg v, none, none, writeN B.s.mem bumpA (cur + pageSz (B.s.reg 0)) 8⟩ }
+def pageMap (B : Act) (a : Ans) : Act :=
+  { B with s := ⟨fun v => if v = 0 ∨ v = 16 then a.ret + a.ret else B.s.reg v, none, none, a.put B.s.mem⟩, w := .call (pageCall (B.s.reg 0)) B.s.mem :: B.w, fp := fun _ => none }
+
+/-- At `%JIT-CALL`'s call, `x` the word it pushed. -/
+def jitB (B : Act) (x : Option UInt64) : Act := { B with s := B.s.set 0 (sarW (B.s.reg 0) 1), stack := x :: B.stack }
 
 /-- The vregs unknown after a system call, and after a character out. -/
 def kSys (K : Nat → Bool) : Nat → Bool := fun v => if v = 0 ∨ v = 16 then false else if v ≤ 3 then true else K v
@@ -306,6 +326,29 @@ inductive Runs (E : Env) (P : Prog) : Nat → Nat → Nat → Act → (Nat → B
       Fits F.n (B.stack.length + 1) z → (∀ v ∈ k.uses, K v = false) → k.pre B.s.reg → nrOkA (remap (k.call B.s.reg).nr) = true →
       (∀ x, (E.kern B.w.length).wr x ≠ none → ∃ a, E.O a ∧ a.toNat = x) →
       Runs E P f (pc + 1) z (sysdN B k (E.kern B.w.length)) (kSys K) R → Runs E P f pc z B K R
+  /-- the answer is the next one of the outside's; memory stays -/
+  | clock {f pc z B K R F q} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.clock q) →
+      Runs E P f (pc + 1) z (clockd B q (E.kern B.w.length)) (kill K 16) R → Runs E P f pc z B K R
+  | pageBump {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .page →
+      Fits F.n (B.stack.length + 1) z → K 0 = false → (∀ i : Nat, i < 8 → E.O (bumpA + i.toUInt64)) → readZ B.s.mem bumpA 8 ≠ 0 →
+      Runs E P f (pc + 1) z (pageBump B) (kSys K) R → Runs E P f pc z B K R
+  | pageMap {f pc z B K R F} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .page →
+      Fits F.n (B.stack.length + 1) z → K 0 = false → (∀ i : Nat, i < 8 → E.O (bumpA + i.toUInt64)) → readZ B.s.mem bumpA 8 = 0 →
+      (∀ x, (E.kern B.w.length).wr x ≠ none → ∃ a, E.O a ∧ a.toNat = x) →
+      Runs E P f (pc + 1) z (pageMap B (E.kern B.w.length)) (kSys K) R → Runs E P f pc z B K R
+  /-- the callee is one of the program's functions: code made since is not in this description -/
+  | jit {f pc z B K R F g s1 K1 w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .jit →
+      Fits F.n (1 + B.stack.length) z → K 0 = false → P.ptr (sarW (B.s.reg 0) 1 + 3) = some g →
+      Runs E P g 0 (down F.n (1 + B.stack.length) z) ((jitB B none).enter (none :: B.stack)) (kIn (kill K 0)) (.ret s1 K1 w) →
+      Runs E P f (pc + 1) z (backA B s1 w) (kBack K K1) R → Runs E P f pc z B K R
+  | jitTh {f pc z B K F g d s Kt B' KB w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .jit →
+      Fits F.n (1 + B.stack.length) z → K 0 = false → P.ptr (sarW (B.s.reg 0) 1 + 3) = some g →
+      Runs E P g 0 (down F.n (1 + B.stack.length) z) ((jitB B none).enter (none :: B.stack)) (kIn (kill K 0)) (.thr d s Kt B' KB w) →
+      Runs E P f pc z B K (.thr d s Kt (jitB B none) (kill K 0) w)
+  | jitX {f pc z B K F g c s w} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some .jit →
+      Fits F.n (1 + B.stack.length) z → K 0 = false → P.ptr (sarW (B.s.reg 0) 1 + 3) = some g →
+      Runs E P g 0 (down F.n (1 + B.stack.length) z) ((jitB B none).enter (none :: B.stack)) (kIn (kill K 0)) (.exit c s w) →
+      Runs E P f pc z B K (.exit c s w)
   /-- `exit_group` through a system-call trap -/
   | sysX {f pc z B K F k} : P.fn f = some F → Fits F.n B.stack.length z → F.body[pc]? = some (.sys k) → sysOk k = true →
       Fits F.n (B.stack.length + 1) z → (∀ v, v < k.nargs → K v = false) → remap (k.call B.s.reg).nr = 94 →
@@ -404,6 +447,9 @@ def InsAt [Loc] (code : List UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .copyArgs => HasAt code i copyT j
   | .sys k => HasAt code i (sysT k) j
   | .sysA k => HasAt code i (sysAT k) j
+  | .clock q => HasAt code i (clockT q) j
+  | .page => HasAt code i pageT j
+  | .jit => HasAt code i jitT j
   | .serial => HasAt code i serialT j
   | .exit => HasAt code i exitT j
   | .other _ => True

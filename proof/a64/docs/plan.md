@@ -335,11 +335,25 @@ no box.  An FP vreg with a single in it holds 32 bits, zeros above.
 is mvmproof's `BOp` and `stepB`.  The mark enters the routine at word 116, for a range already in x10 and x11.  With one thread the guard's
 call is never made, so the check takes any offset there.
 
-## 19. Next
+## 19. The clock, the flush, new pages, `%JIT-CALL`, the "safe" traps
+
+**Done (2026-12-24).**  Traps 0x302 (1 place), 0x310 (2), 0x311 (5), 0x531 (10), 0x532 (6), 0x533 (14), 0x542 (3), 0x543 (4).
+
+- `dsb`, `iflush`, `safe` are rows of `XOp` (`Ext.lean`), the last two with fixed words (`iflushT`, `SafeWords.lean`).  `dsb`, `isb`, `dc cvau` and
+  `ic ivau` decode to the machine's `dmb`, which does nothing.  The flush's loops end if the span does not reach the last 16 bytes of memory.
+- `safe` has one way: the thread table's address is 0, or the table's stop-the-world word is.  The other way talks to the collector.
+- `stepK` has a rule for `mrs x0, cntvct_el0` and `cntfrq_el0`: the next answer of the list, logged as a call with a number (2^32, 2^32 + 1) that no
+  system call has.  That the time goes forward is not said.
+- `callTail_ok` is the part of `sysA_ok` from the `svc` on, and `pageMap_ok` uses it.  `pageBump_ok` uses `sys_back` too, with the arena's word as "the
+  kernel's" bytes (`putAns`).
+- `Runs.jit` runs a function of `P`.  In the CLI the callee is always code made at run time, so this says what the four words do, no more.
+- There is no template file; every place has the same words, compared by `imgcheck`.
+
+## 20. Next
 
 The version stays as it is (modus 10d157ca and the two fixes) until this description is complete; then the pins move to a newer main.
 
-1. 52 traps, `clone` among them; `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
+1. Seven traps: 0x400, 0x520, 0x540 (`clone`, 2 places), 0x541, 0x544 (2); `save-ctx` and `restore-ctx`, 29 places; the instructions a hosted program never runs (`halt`, `cli`, `sti`).
 2. The slow ways of `add-checked`, `sub-checked`, `mul-checked` and `yield`.
 3. The shared-store guard's routine, for more than one thread.
 

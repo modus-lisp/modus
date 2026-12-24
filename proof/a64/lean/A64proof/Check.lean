@@ -121,6 +121,9 @@ def insB [Loc] (code : Array UInt32) (base : Nat) (ent adr : Nat → Nat) (C : C
   | .copyArgs => fitB code a copyT b
   | .sys k => fitB code a (sysT k) b
   | .sysA k => fitB code a (sysAT k) b
+  | .clock q => fitB code a (clockT q) b
+  | .page => fitB code a pageT b
+  | .jit => fitB code a jitT b
   | .serial => fitB code a serialT b
   | .exit => fitB code a exitT b
   | .other _ => false
@@ -247,7 +250,7 @@ theorem insB_sound [Loc] {code : Array UInt32} {base : Nat} {ent adr : Nat → N
     simp only [insB, Bool.and_eq_true] at h
     have := r26_sound h.1
     exact F (fitB_sound h.2) fun j x => ⟨_, this.1, this.2, by omega, x⟩
-  | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | copyArgs | sys _ | sysA _ | serial | exit => exact F (fitB_sound h) fun j x => x
+  | callInd _ | ret | x _ | f _ | lane _ | setCenv _ | getCenv _ | copyArgs | sys _ | sysA _ | clock _ | page | jit | serial | exit => exact F (fitB_sound h) fun j x => x
   | blk o =>
     simp only [insB, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
     refine F (fitB_sound h.2) fun j x => ⟨_, _, fun hB => ?_, x⟩

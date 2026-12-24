@@ -105,6 +105,27 @@ def sysATagT (k : SysA) : List UInt32 := if k = .raw then [] else [eLsl 0 0 1]
 def sysAFrontT (k : SysA) : List UInt32 := saveT ++ k.mvs.map Mv.w
 def sysAT (k : SysA) : List UInt32 := sysAFrontT k ++ wSvc :: (sysATagT k ++ restT)
 
+/-! ## The clock, a page for new code, and a call into it -/
+
+/-- `trap #x0310` (the time) and `#x0311` (ticks a second) -/
+def clockT (freq : Bool) : List UInt32 := [clkW freq, eLsl 0 0 1]
+
+/-- `trap #x0531`, `%MMAP-EXEC-PAGE`: V0 bytes, rounded up to 16.  From the arena that the boot stub mapped, when the word at
+`bumpA` says where its free part starts; else from the kernel. -/
+def bumpA : UInt64 := 0x1000FF38
+def pageSz (x : UInt64) : UInt64 := ((sarW x 1 + 15) >>> 4) <<< 4
+def pageCall (x : UInt64) : KCall := ⟨9, 0, sarW x 1, 7, 0x22, 0xFFFFFFFFFFFFFFFF, 0⟩
+def pageMvs : List Mv := [.asr 1 0, .z 0 0, .z 2 7, .z 3 0x22, .cpl 4 0, .z 5 0, .z 8 222]
+def pageHeadT : List UInt32 := [0x9341FC01, 0x91003C21, 0xD344FC21, 0xD37CEC21, 0xD29FE709, 0xF2A20009, 0xF940012A]
+def pageBumpT : List UInt32 := [0x8B01014C, 0xF900012C, 0xD37FF940]
+def pageT : List UInt32 :=
+  (saveT ++ pageHeadT) ++ (0xB40000AA :: (pageBumpT ++ (0x1400000A :: (pageMvs.map Mv.w ++ (wSvc :: ([eLsl 0 0 1] ++ restT))))))
+
+/-- `trap #x0532`, `%JIT-CALL`: x30 pushed around a call of the address in V0, untagged. -/
+def eStr30 : UInt32 := 0xF81F0FFE
+def eLdr30 : UInt32 := 0xF84107FE
+def jitT : List UInt32 := [eAsr 0 0 1, eStr30, eBlr 0, eLdr30]
+
 /-- The two kinds here: the others are for other traps. -/
 def sysOk : SysK → Bool
   | .three | .six => true

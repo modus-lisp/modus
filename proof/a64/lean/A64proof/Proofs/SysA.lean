@@ -198,6 +198,43 @@ theorem seg_tag (k : SysA) : Seg (sysATagT k) (fun m m' => m'.reg 0 = k.res (m.r
     rw [ex_lsl (by decide)] at h; subst h
     exact ⟨by show m.rz 0 <<< (1 : Nat).toUInt64 = _; exact dbl _, fun r hr => by simp [A.put, upd, hr], rfl, rfl⟩
 
+/-- A vreg known after a system call and not its result: it was known, and its register is not one of the trap's, or is one of the three pushed. -/
+theorem sysK_keep {s : S} {x : UInt64} {v : Nat} (hv : okReg v) (v0 : v ≠ 0) (v16 : v ≠ 16) (hk' : kSys K v = false) :
+    K v = false ∧ (if v = 0 ∨ v = 16 then x else s.reg v) = s.reg v ∧ ∀ p, phys v = some p → p ∉ sysX ∨ p = 4 ∨ p = 5 ∨ p = 8 := by
+  unfold kSys at hk'
+  rw [if_neg (by omega)] at hk'
+  split at hk'
+  · cases hk'
+  · refine ⟨hk', by rw [if_neg (by omega)], fun p hp => ?_⟩
+    have := phys_cases hp
+    simp only [sysX, List.mem_cons, List.not_mem_nil, or_false]; omega
+
+/-- From the `svc` on: the words that tag the result, if any (`T`), and what was pushed. -/
+theorem callTail_ok {kc : KCall} {res : UInt64 → UInt64} {T : List UInt32} (hT : Seg T (fun m m' => m'.reg 0 = res (m.reg 0) ∧ (∀ r, r ≠ 0 → m'.reg r = m.reg r) ∧ m'.sp = m.sp ∧ m'.mem = m.mem))
+    {i j : Nat} {l : List KEv} {m1 : A} (hA : ARep c K B m) (hz : c.lo + 32 ≤ m.sp.toNat) (F : Front sysX m m1)
+    (n1 : m1.kcall.nr = remap kc.nr) (n2 : ∀ i, i < arity (remap kc.nr) → argOf m1.kcall i = argOf kc i)
+    (hn : nrOkA (remap kc.nr) = true) (hw : WrOk c.O (c.kern B.w.length)) (hlog : LogOkA c.O B.w l)
+    (p1 : (wSvc :: (T ++ restT)) <+: code.drop i) (hj : j = i + (wSvc :: (T ++ restT)).length) (hb : base + 4 * j < 2 ^ 64) (hp1 : m1.pc.toNat = base + 4 * i) :
+    GoesK c.kern code base m1 l (fun m' l' => m'.pc.toNat = base + 4 * j ∧
+      ARep c (kSys K) { B with s := ⟨fun v => if v = 0 ∨ v = 16 then res (c.kern B.w.length).ret else B.s.reg v, none, none, (c.kern B.w.length).put B.s.mem⟩, w := .call kc B.s.mem :: B.w, fp := fun _ => none } m' ∧
+      LogOkA c.O (.call kc B.s.mem :: B.w) l') := by
+  refine (svc_goes hp1 p1 (by rw [show m1.reg 8 = _ from n1]; exact hn)).bind fun m2 l2 ⟨e2, el⟩ => ?_
+  have p2 := prefix_right (t := [wSvc]) p1
+  have hl : (wSvc :: (T ++ restT)).length = 1 + (T ++ restT).length := by rw [List.length_cons]; omega
+  rw [hl] at hj
+  refine ((hT.seq seg_rest).reach (i := i + 1) (by rw [e2]; exact pc_next hp1 (by omega)) (by omega) p2).goesK
+    fun m4 hp4 ⟨m3, ⟨t0, t1, t2, t3⟩, h4⟩ => .here ?_
+  rw [hlog.length] at e2
+  refine ⟨by rw [hp4]; omega, ?_, ?_⟩
+  · refine ARep.log ((sys_back (s' := ⟨fun v => if v = 0 ∨ v = 16 then res (c.kern B.w.length).ret else B.s.reg v, none, none, (c.kern B.w.length).put B.s.mem⟩) hA hz F (X := sysX) (by decide) hw (a := c.kern B.w.length) (m3 := m3) (fun r hr => ?_) ?_ ?_ h4 rfl rfl rfl (fun v hv _ => ?_) (fun v hv v0 v16 hk' => ?_)).fpv _) _
+    · rw [t1 r hr, e2]; simp [A.sysret, upd, hr]
+    · rw [t2, e2]; rfl
+    · rw [t3, e2]; rfl
+    · rw [t0, e2]; show res (c.kern B.w.length).ret = (if v = 0 ∨ v = 16 then _ else _)
+      rw [if_pos hv]
+    · exact sysK_keep hv v0 v16 hk'
+  · rw [el]; exact ⟨⟨n1, n2, fun x hx => F.heap hA hz x hx⟩, hlog⟩
+
 theorem sysA_ok {k : SysA} {i j : Nat} {l : List KEv} (hA : ARep c K B m) (hz : c.lo + 32 ≤ m.sp.toNat) (hu : ∀ v ∈ k.uses, K v = false)
     (hpr : k.pre B.s.reg) (hn : nrOkA (remap (k.call B.s.reg).nr) = true) (hw : WrOk c.O (c.kern B.w.length)) (hlog : LogOkA c.O B.w l)
     (hI : HasAt code i (sysAT k) j) (hb : base + 4 * j < 2 ^ 64) (hp : m.pc.toNat = base + 4 * i) :
@@ -207,27 +244,6 @@ theorem sysA_ok {k : SysA} {i j : Nat} {l : List KEv} (hA : ARep c K B m) (hz : 
   refine ((seg_sysAFront k).reach hp hb1 p0).goesK fun m1 hp1 h => ?_
   obtain ⟨F, hr⟩ := h (by omega)
   obtain ⟨n1, n2⟩ := kcallA k hA hu hpr hr
-  refine (svc_goes hp1 p1 (by rw [show m1.reg 8 = _ from n1]; exact hn)).bind fun m2 l2 ⟨e2, el⟩ => ?_
-  have p2 := prefix_right (t := [wSvc]) p1
-  have hl : (wSvc :: (sysATagT k ++ restT)).length = 1 + (sysATagT k ++ restT).length := by rw [List.length_cons]; omega
-  rw [hl] at hj
-  refine (((seg_tag k).seq seg_rest).reach (i := i + (sysAFrontT k).length + 1) (by rw [e2]; exact pc_next hp1 (by omega)) (by omega) p2).goesK
-    fun m4 hp4 ⟨m3, ⟨t0, t1, t2, t3⟩, h4⟩ => .here ?_
-  rw [hlog.length] at e2
-  refine ⟨by rw [hp4]; omega, ?_, ?_⟩
-  · refine ARep.log ((sys_back (s' := (sysdN B k (c.kern B.w.length)).s) hA hz F (X := sysX) (by decide) hw (a := c.kern B.w.length) (m3 := m3) (fun r hr => ?_) ?_ ?_ h4 rfl rfl rfl (fun v hv _ => ?_) (fun v hv v0 v16 hk' => ?_)).fpv _) _
-    · rw [t1 r hr, e2]; simp [A.sysret, upd, hr]
-    · rw [t2, e2]; rfl
-    · rw [t3, e2]; rfl
-    · rw [t0, e2]; show k.res (c.kern B.w.length).ret = (if v = 0 ∨ v = 16 then _ else _)
-      rw [if_pos hv]
-    · unfold kSys at hk'
-      rw [if_neg (by omega)] at hk'
-      split at hk'
-      · cases hk'
-      · refine ⟨hk', by show (if v = 0 ∨ v = 16 then _ else _) = _; rw [if_neg (by omega)], fun p hp => ?_⟩
-        have := phys_cases hp
-        simp only [sysX, List.mem_cons, List.not_mem_nil, or_false]; omega
-  · rw [el]; exact ⟨⟨n1, n2, fun x hx => F.heap hA hz x hx⟩, hlog⟩
+  exact callTail_ok (kc := k.call B.s.reg) (res := k.res) (seg_tag k) hA hz F n1 n2 hn hw hlog p1 hj hb hp1
 
 end A64proof

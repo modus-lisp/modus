@@ -1,4 +1,5 @@
 import A64proof.Proofs.Lift
+import A64proof.SafeWords
 import Mvmproof.Tls
 
 /-!
@@ -23,7 +24,9 @@ case for all of them, so another opcode costs its row in these tables and its le
 * `tls (.cpuRef ..)`, `tls (.cpuSet ..)`: `percpu-ref`, `percpu-set`.  The address of the CPU's words is itself a word of the
   thread's window (`cpuA`), so both are the program's (`base`);
 * `tls (.xchg ..)`: `atomic-xchg`;
-* `sapAddr`, `f32ref`, `f32set`.
+* `sapAddr`, `f32ref`, `f32set`;
+* `dsb` (`trap #x0302`) and `iflush` (`#x0533`, `%JIT-ICACHE-FLUSH`): the machine has no caches and one CPU, so they do nothing in it;
+* `safe`: `%GC-SAFE-ENTER` and `%GC-SAFE-LEAVE` (`#x0542`, `#x0543`), when no stop-the-world is armed.
 -/
 
 namespace A64proof
@@ -67,6 +70,9 @@ inductive XOp where
   | sapAddr (d p : Nat)
   | f32ref (d a i : Nat)
   | f32set (a i v : Nat)
+  | dsb
+  | iflush
+  | safe (out : Bool)
   deriving Inhabited
 
 instance (r : Nat) : Decidable (okReg r) := by unfold okReg; infer_instance
@@ -91,6 +97,7 @@ def XOp.ok : XOp → Prop
   | .arith _ d a b => okReg d ∧ okReg a ∧ okReg b
   | .mulc d a b off => okReg d ∧ okReg a ∧ okReg b ∧ r19' off
   | .addi d a _ => okReg d ∧ okReg a
+  | .dsb | .iflush | .safe _ => True
 
 instance (o : XOp) : Decidable o.ok := by
   cases o with
@@ -103,6 +110,8 @@ def XOp.uses : XOp → List Nat
   | .logi _ _ a _ | .addi _ a _ | .sapAddr _ a => [a]
   | .chk _ _ a b _ | .u8ref _ a b | .f32ref _ a b | .arith _ _ a b | .mulc _ a b _ => [a, b]
   | .u8set a i v | .f32set a i v => [a, i, v]
+  | .iflush => [0, 1]
+  | .safe _ => [19]
   | _ => []
 
 /-- The word of the thread's window that holds the address of the CPU's words (`a64-load-percpu-base`), and what it holds. -/
@@ -112,18 +121,26 @@ def cpuB (fs : UInt64) (s : S) : UInt64 := readZ s.mem (fs + cpuA) 8
 /-- Where element `i` (a fixnum) of a packed single-float vector is. -/
 def f32a (s : S) (a i : Nat) : UInt64 := s.reg a + (s.reg i <<< 1) + 7
 
+/-- Where the word is that has the address of the thread table (0 before there is one), what it has, and where the table says that
+stop-the-world is armed. -/
+def stwA : UInt64 := 0x10000DA8
+def stwB (s : S) : UInt64 := readZ s.mem stwA 8
+def armA (s : S) : UInt64 := stwB s + 0x13050
+
 /-- The bytes it reads or writes: address, count. -/
 def XOp.span (fs : UInt64) (s : S) : XOp → UInt64 × Nat
   | .tls o => o.span fs (cpuB fs s) s
   | .sapAddr _ p => (s.reg p - 1, 8)
   | .f32ref _ a i | .f32set a i _ => (f32a s a i, 4)
   | .poll _ => (stopFlag, 4)
+  | .safe _ => if stwB s = 0 then (0, 0) else (armA s, 8)
   | .u8ref _ a i | .u8set a i _ => (u8a s a i, 1)
   | _ => (0, 0)
 
 /-- The bytes it reads to know where that is. -/
 def XOp.base (fs : UInt64) : XOp → UInt64 × Nat
   | .tls (.cpuRef ..) | .tls (.cpuSet ..) => (fs + cpuA, 8)
+  | .safe _ => (stwA, 8)
   | _ => (0, 0)
 
 /-- When it goes the way the spec has. -/
@@ -133,6 +150,9 @@ def XOp.pre (s : S) : XOp → Prop
   | .mulc _ a b _ => mulOv (sarW (s.reg a) 1) (s.reg b) = false
   | .arith .mul .. => True
   | .arith _ _ a b => isFix (s.reg a) ∧ isFix (s.reg b) ∧ untag (s.reg b) ≠ 0
+  -- the span does not run up to the end of memory
+  | .iflush => (sarW (s.reg 0) 1 + sarW (s.reg 1) 1).toNat + 16 < 2 ^ 64
+  | .safe _ => stwB s = 0 ∨ readZ s.mem (armA s) 8 = 0
   | _ => True
 
 /-- What it does, the thread's window at `fs`. -/
@@ -151,6 +171,10 @@ def stepX (fs : UInt64) (s : S) : XOp → S
   | .arith k d a b => (s.set d (k.val (s.reg a) (s.reg b))).clobber
   | .mulc d a b _ => (s.set d (mulW (s.reg a) (s.reg b))).clobber
   | .addi d a k => (s.set d (s.reg a + UInt64.ofInt k)).clobber
+  | .dsb => s
+  | .iflush => s.clobber
+  -- VR is NIL
+  | .safe _ => (s.set 16 (s.reg 19)).clobber
 
 /-- The meaning of `mul`, `div` and `mod` is mvmproof's. -/
 theorem stepX_arith {fs : UInt64} {s : S} {k : ArK} {d a b : Nat} (h : XOp.pre s (.arith k d a b)) :
@@ -163,6 +187,7 @@ def XOp.dst : XOp → Option Nat
   | .tls (.getNargs d) | .tls (.load d _ _) | .lic d _ _ | .logi _ d _ _ | .chk _ d _ _ _ | .u8ref d _ _
   | .arith _ d _ _ | .mulc d _ _ _ | .addi d _ _
   | .tls (.cpuRef d _) | .tls (.xchg d _ _) | .sapAddr d _ | .f32ref d _ _ => some d
+  | .safe _ => some 16
   | _ => none
 
 /-- The vregs unknown after it: V0 when VR was written, and VR when V0 was. -/
@@ -227,6 +252,11 @@ def bmFields (v : Nat) : Option (Nat × Nat × Nat) :=
 def bmImm (w : UInt64) : Option (Nat × Nat × Nat) :=
   (bmFields w.toNat).filter fun f => decide (f.1 < 2 ∧ f.2.1 < 64 ∧ f.2.2 < 64 ∧ decodeBitMasks f.1 f.2.2 f.2.1 = some w)
 
+/-- `trap #x0533`: x9 the start, x10 the end; `dc cvau` every 16 bytes, `dsb ish`; `ic ivau` the same, `dsb ish`, `isb` -/
+def iflushT : List UInt32 := [
+  0x9341FC09, 0x9341FC2A, 0x8B0A012A, 0xAA0903EE, 0xD50B7B2E, 0x910041CE, 0xEB0A01DF, 0x54FFFFA3, 0xD5033B9F,
+  0xAA0903EE, 0xD50B752E, 0x910041CE, 0xEB0A01DF, 0x54FFFFA3, 0xD5033B9F, 0xD5033FDF]
+
 variable [Loc]
 
 /-- The spill store of a destination computed in `sc`. -/
@@ -278,6 +308,9 @@ def emitX : XOp → List UInt32
       [eAsr 9 (ensureSrc a 16).2 1, eMovReg 10 (ensureSrc b 17).2, eMul 16 9 10, eSmulh 11 9 10, eSubsAsr 31 11 16 63]) ++
       (eBcondOff 1 off :: storeDst 16 d)
   | .addi d a k => (ensureSrc a 16).1 ++ addiT (dregS 16 d) (ensureSrc a 16).2 k ++ stored 16 d
+  | .dsb => [0xD5033F9F]
+  | .iflush => iflushT
+  | .safe out => if out then safeOutT else safeInT
 
 /-- `set-cenv Vs`, `get-cenv Vd`: x27 is the closure environment. -/
 def setCenvT (r : Nat) : List UInt32 := (ensureSrc r 16).1 ++ [eMovReg 27 (ensureSrc r 16).2]

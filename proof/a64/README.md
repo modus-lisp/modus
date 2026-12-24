@@ -105,6 +105,16 @@ call).  The log compares the arguments that a call takes (`arity`), not what lie
 through the table of numbers, so it has a meaning only for a number that the table keeps (`docs/divergence.md` 9).  Not covered: `clone` (trap
 0x540), and a `rt_sigreturn` made by hand.
 
+**The clock, the flush, new pages, `%JIT-CALL` and the "safe" traps are proved** (`Proofs/Safe.lean`, `Proofs/Page.lean`, `jit_in` and `jit_out` in
+`Proofs/Call.lean`), same axioms.  What each says:
+
+- The clock (0x310, 0x311): an answer from outside the program, any answer, in the same log as the system calls.
+- The barrier and the flush of the instruction cache (0x302, 0x533) do nothing.  The machine has no caches, so the proof says that the flush
+  ends and harms nothing, not that it is needed or enough.
+- `%MMAP-EXEC-PAGE` (0x531): both ways, the boot stub's arena and the kernel.
+- `%JIT-CALL` (0x532): a call of a function of the program.  Code that was made after the program started is not in the description.
+- `%GC-SAFE-ENTER`, `%GC-SAFE-LEAVE` (0x542, 0x543): only when no thread has armed stop-the-world.
+
 **The small integer opcodes are proved** (`Proofs/Small.lean`, more of `XOp`), same axioms: `percpu-ref`, `percpu-set`, `atomic-xchg`,
 `sap-addr`, `f32-ref`, `f32-set`.  24,760 templates match (`gen/templates9.txt`), and their 1,733 distinct words decode as objdump says.
 Assumed for `atomic-xchg`: the store-exclusive succeeds.  On a CPU it may fail with nothing written, and the loop goes round again.
@@ -146,12 +156,13 @@ handler traps and their routines, six in the argument copy, sixteen in
 the system call traps, and six in the small integer opcodes.  Of the words for doubles, 138 more were changed, one bit in each of the 23
 functions that have them, six times over: each time those 23 functions and no others were reported.  The same with the boxes' words,
 three times over: 57 functions of 57 each time; and with those of the root, singles and lanes, four times over: 8 of 8.  With one bit changed in
-each of the ten block operations, eight times over, all ten were reported each time.
+each of the ten block operations, eight times over, all ten were reported each time; and in the 45 places of the clock,
+flush, page, call and "safe" traps, twice over, all 45 each time.
 
 What that does not say:
 
-- Of 3,778,646 instructions, 3,778,562 (over 99.99%) have a theorem, and 9,400 of the 9,448 functions have nothing else.
-  The other 84 are 52 traps, 29 `save-ctx` and `restore-ctx`, and `halt`, `cli`, `sti`.  `Runs` gives them no meaning.
+- Of 3,778,646 instructions, 3,778,607 (over 99.99%) have a theorem, and 9,429 of the 9,448 functions have nothing else.
+  The other 39 are seven traps, 29 `save-ctx` and `restore-ctx`, and `halt`, `cli`, `sti`.  `Runs` gives them no meaning.
 - A function that has a theorem for each instruction still calls others.  `function_returns` is about a run, so it needs
   a run whose whole call tree keeps to the proved ones.
 - `li-const` says that the register gets the word in the file, not that the word is the address of the right constant.

@@ -106,6 +106,8 @@ def norm(addr, w, mn, ops):
     if mn == 'nop': return 'nop'
     if mn == 'mrs' and a[1] == 'tpidr_el0': return 'mrstp %d' % reg(a[0], 0)
     if mn == 'dmb' and a[0] == 'ish': return 'dmb'
+    # nothing for this machine: the same as `dmb` there
+    if (mn == 'dsb' and a[0] in ('sy', 'ish')) or mn == 'isb' or (mn == 'dc' and a[0] == 'cvau') or (mn == 'ic' and a[0] == 'ivau'): return 'dmb'
     if mn == 'stp' and len(a) > 3:
         return 'stppost %d %d %d %d' % (reg(a[0], 0), reg(a[1], 0), reg(a[2][1:-1], 1), imm(a[3]))
     if mn in ('ldp', 'stp'):

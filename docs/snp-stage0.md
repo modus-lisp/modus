@@ -10,26 +10,31 @@ not write.
 sh scripts/snp-stage0.sh BLOB stage0.rom        # the ROM for BLOB
 sh scripts/snp-stage0.sh --payload payload.bin  # the test blob
 sh scripts/snp-stage0.sh --battery battery.bin  # the encoder battery (test/snp/asm-host.lisp)
+sh scripts/snp-stage0.sh --test-plain BLOB TEST.rom   # a TEST ROM, for a machine without SEV-SNP
+python3 test/snp/gcm-test.py BUILDER_DIR        # the builder's AES-GCM and key scan, in this process
 sh test/snp/stage0-boot.sh [DIR]                # boot tests, plain QEMU (TCG + KVM), ~2 min
 sh test/snp/stage0-offline.sh [DIR]             # SNP checks without SNP: QEMU's parsers, measurement
 sh test/snp/stage0-snp.sh [DIR]                 # on an SNP host: report from the PSP, measurement == prediction
+bash test/snp/stage0-cpuid-count.sh [DIR]       # on an SNP host: a CPUID page with COUNT 0, a missing C-bit
 ```
 
 ## What it does
 
 1. **Reset vector → long mode.** 16-bit `start16` at `#xFFFFFF40` loads a GDT and enters 32-bit
-   protected mode.  In 32-bit code it reads `SEV_STATUS` (MSR `C001_0131`); a CPU that faults on
-   that read is caught by a #GP handler that answers 0 (KVM without SEV does fault; TCG reads 0).
-   A 0, read or faulted, is believed only if the CPUID page below is empty: under SNP the hypervisor
-   can inject that #GP, but the PSP has put a count there.
-   Only two values are accepted: 0 (no SEV) or SEV|SEV-ES|SNP (7).  Anything else halts.
-2. **The C-bit** (SNP only) comes from the **CPUID page** (entry for leaf `8000_001F`, EBX[5:0],
-   which the PSP checked against the real CPU at launch), never from the CPUID instruction (a
-   #VC, and the hypervisor's answer).  It must be 32..51.
+   protected mode.  In 32-bit code it reads `SEV_STATUS` (MSR `C001_0131`), which the hypervisor cannot
+   intercept.  It must be exactly 7, SEV|SEV-ES|SNP: anything else, or a #GP on the read (which the
+   hypervisor can inject), halts.  There is no path without SEV-SNP in this ROM.
+2. **The C-bit** comes from the **CPUID page** (entry for leaf `8000_001F`, EBX[5:0]), never from the
+   CPUID instruction (a #VC, and the hypervisor's answer).  The *host* supplies that page.  The PSP
+   checked the entries in it against the real CPU, but not that there are any, and its contents are not
+   measured; so COUNT must be 1..64, the leaf must be there, and the bit must be 32..51.
 3. **Page tables**: an identity map of the first 4 GB in 2 MB pages, in the pre-validated work
    area, with the C-bit set on every entry except the one 2 MB shared region.  Then PAE, EFER.LME
    (read-modify-write, so SVME stays set), paging, and a far jump into 64-bit code.
-4. **GHCB** (SNP only), all with the GHCB MSR protocol (`C001_0130` + VMGEXIT): SEV_INFO
+   Then **the C-bit is checked**: 8 random bytes (RDRAND), stored just before paging went on, must read
+   back through the new tables.  If the bit were wrong this would read the host's memory or ciphertext.
+   Nothing else is read or written first; a mismatch asks for termination, code 0A.
+4. **GHCB**, all with the GHCB MSR protocol (`C001_0130` + VMGEXIT): SEV_INFO
    (GHCB version 2 must be in the hypervisor's range), page-state change of the 512 pages of the
    shared region to SHARED, GHCB GPA registration, and from then on port output through the GHCB
    page (IOIO exit `#x7B`).  No #VC handler: nothing before this point causes a #VC, and after it
@@ -55,7 +60,11 @@ sh test/snp/stage0-snp.sh [DIR]                 # on an SNP host: report from th
 | 06 | GHCB protocol (version, registration) |
 | 07 | page-state change refused |
 | 08 | PVALIDATE failed |
-| exception | CPU exception (vector printed) |
+| 09 | a port request was refused (no line: it could not be printed) |
+| 0A | the C-bit check failed (no line) |
+| exception | CPU exception in 64-bit code (vector printed), on the current stack; nothing is zeroed |
+
+A halt in 32-bit code (SEV_STATUS, the CPUID page, any exception) is silent: `cli; hlt`, for good.
 
 What the host supplies, and when: the fw_cfg directory and the blob's bytes (only through the
 bounce buffer, only before the hash check) and GHCB responses.  None of it decides what runs.
@@ -66,7 +75,7 @@ bounce buffer, only before the hash check) and GHCB responses.  None of it decid
 |---|---|---|---|
 | `#xFFFF0000` | 64 KB | the ROM | measured (LAUNCH_UPDATE NORMAL) |
 | `#x800000` | 64 KB | work: page tables (+0), hand-off (+`#x6000`), variables (+`#x7000`), stack (top +`#x10000`) | pre-validated, measured zeros (SNP_SEC_MEM) |
-| `#x810000` | 4 KB | CPUID page | PSP-filled (CPUID) |
+| `#x810000` | 4 KB | CPUID page | the host's; its entries PSP-checked, its contents not measured |
 | `#x811000` | 4 KB | secrets page (VMPCKs for attestation requests) | PSP-filled (SECRETS) |
 | `#x600000` | 2 MB | shared: GHCB (+0), fw_cfg DMA struct (+`#x1000`), bounce (+`#x100000`, 1 MB) | made shared at run time, C=0 |
 | `#x1000000` | ≤ 96 MB | the blob | made private + PVALIDATEd at run time |
@@ -80,8 +89,8 @@ least 128 MB of RAM below 4 GB (`-m 512` in the tests).
 |---|---|---|
 | 0 | 4 | magic `"stg0"` (`#x30677473`) |
 | 4 | 4 | version, 1 |
-| 8 | 8 | SEV_STATUS as read (0 without SEV) |
-| 16 | 8 | C-bit mask (0 without SEV) |
+| 8 | 8 | SEV_STATUS as read: 7 (0 from the plain test ROM) |
+| 16 | 8 | C-bit mask (0 from the plain test ROM) |
 | 24 | 8 | GHCB GPA, registered for this vCPU (0 without SNP) |
 | 32 | 8 | shared region base (`#x600000`) |
 | 40 | 8 | shared region size (`#x200000`) |
@@ -118,8 +127,10 @@ area (the blob should set its own), stage 0's IDT (every vector halts with a mes
   memory the host cannot change.
 - **SHA-256** for the blob, because that is what `kiln`'s attested builds and release manifests
   already name.  The launch measurement itself is SHA-384 (the PSP's).
-- **Detect, don't configure.**  One ROM boots with or without SNP; the SNP steps sit behind the
-  one `SEV_STATUS` test, so plain QEMU runs every other instruction.
+- **SEV-SNP or nothing.**  The ROM used to detect: one image ran with or without SEV, so that plain QEMU
+  could test it.  But whatever says "no SEV" to the guest can be made to by the host, so the release ROM
+  does not ask.  Tests on a plain machine use a test ROM, built by a flag from the same forms with the
+  SNP steps left out (`--test-plain`) or simulated (`--test-simulated-snp`), and tagged at `#xFF20`.
 
 ## Source and the assembler check
 
@@ -181,8 +192,8 @@ Sizes: ROM 65 536 bytes, of which code + tables are `#x0000..#x117C` (~4.5 KB) p
 | no blob / wrong name / empty file | `HALT: no opt/modus/blob -- code 02` |
 | 96 MB + 1 | `HALT: blob larger than 96 MB -- code 03` |
 | exactly 96 MB (96 bounce chunks) | runs; same ROM with a short blob or the last byte changed halts 04 |
-| #GP on the SEV_STATUS read (KVM) | handled, runs |
-| SEV_STATUS 0, or that #GP, with a count in the CPUID page | stops, silent (the same ROM with the count elsewhere runs) |
+| #GP on the SEV_STATUS read, the plain test ROM (KVM) | handled, runs |
+| the release ROM on a plain machine, TCG (SEV_STATUS 0) and KVM (#GP) | stops, silent; the plain test ROM runs on both |
 | other fw_cfg files with neighbouring names | runs |
 | **simulated SNP** (test build): SEV_STATUS 7, a CPUID page entry with C-bit 51, the hypervisor side of the GHCB MSR protocol and IOIO, and PVALIDATE, simulated inside the ROM | runs; 512 pages made shared; 1 PSC-private + 1 PVALIDATE per blob page (`#x6000` for 96 MB); every serial byte through a GHCB page whose valid bitmap and version are checked; halts end in TERMINATE with the code |
 
@@ -245,8 +256,9 @@ The cipher code is checked before any of that: the payload runs an AES-256-GCM k
 test (a vector from Python's `cryptography`, partial last block, both directions) on every
 machine with AES-NI -- `stage0-boot.sh`'s TCG `-cpu max` and KVM `-cpu host` cases, with a
 control ROM whose expected ciphertext is one byte off and must report FAIL -- and again under
-SNP before the request.  GHASH is a bit-serial multiply in general registers (a few hundred
-blocks; PCLMULQDQ would buy nothing here).  The SSE/AES-NI encoders are MODUS.ASM's
+SNP before the request; it also refuses the message with a bit of the ciphertext, the AAD or the tag
+changed.  The cipher is the one the builder's shim uses, `scripts/snp-gcm-forms.lisp` (GHASH on
+PCLMULQDQ; until 508e3f82 a bit-serial multiply).  The SSE/AES-NI encoders are MODUS.ASM's
 (`mvm/x64-asm-host.lisp`: MOVDQU, MOVDQA, PXOR, PSHUFD, PSLLDQ, AESENC, AESENCLAST,
 AESKEYGENASSIST, PCLMULQDQ, MOV to/from CRn, CPUID), covered by the three-assembler battery.
 
@@ -300,6 +312,8 @@ leaves, at the addresses the builder's build recorded (`OUT.layout` beside the i
   the guest for good, and the explicit GHCB port I/O (docs/attested-release.md, "Exceptions").  The
   kernel installs no IDT and no handler of its own;
 - a GDT with a TSS (the stop routine's own stack, IST1), the builder's GHCB registered, SSE on;
+- the **crypto block**, one page at `#x21000`, and its three private pages: AES-256-GCM under VMPCK0 and
+  the key scan (docs/attested-release.md, "Key material");
 - the status words, copies of the secrets page and of the CPUID page, and a memory map (two free
   ranges) in the UEFI stub's shape;
 - then the kernel moved to `#x100000`, the stub's registers, a jump.

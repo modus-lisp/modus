@@ -87,7 +87,7 @@ theorem canP {o : Op} {t : S} (ok : o.ok) (cov : Covered o = true) (us : ∀ v �
 
 /-- What `val` says of an instruction. -/
 structure Val (ρ : Nat → UInt64) (V : Env) (B : Act) (K : Nat → Bool) (o : Op) (d : Nat) (v : E) : Prop where
-  st : step B.s o = .next { (B.s.set d (v.ev ρ)) with cc := match o with | .li .. => B.s.cc | _ => none, v := match o with | .li .. => B.s.v | _ => none }
+  st : step B.s o = .next { (B.s.set d (v.ev ρ)) with cc := match o with | .li .. | .objRef .. => B.s.cc | _ => none, v := match o with | .li .. | .objRef .. => B.s.v | _ => none }
   can : Can V K B.s o
   nop : pairOf B.s.reg o = none
   bar : InBarrier o = false
@@ -145,19 +145,48 @@ theorem val_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {d : Nat} {v :
       simp only [step, S.clobber, S.set, g3, n3, hb]
       cases b <;> rfl
     · cases hv
-  case h_11 d' a =>
+  case h_11 d' a i =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
+    obtain ⟨j, hj, hv⟩ := hv
+    split at hv
+    · simp only [Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
+      obtain ⟨x, hx, ⟨v', o'⟩, h1, rfl, rfl, rfl⟩ := hv
+      rename_i j
+      obtain ⟨g1, g2, g3⟩ := h.get hx
+      obtain ⟨n1, n2, n3⟩ := h.get hj
+      have ea : B.s.reg a + (B.s.reg i <<< (2 : UInt64)) + 7 = x.ev ρ + ((j <<< (2 : UInt64)) + 7) := by rw [g3, n3]; exact UInt64.add_assoc _ _ _
+      have w := word_sound h h1 hob
+      rw [ev_plus, ← ea] at w
+      refine ⟨?_, ⟨⟨hd, g1, n1⟩, rfl, by simp [uses, g2, n2], fun p hp => ?_, fun p hp => (by cases hp), fun h => (by cases h), fun h => (by cases h)⟩, rfl, rfl, rfl, kAfter_d rfl rfl⟩
+      · simp only [step, S.clobber, S.set]; rw [w.1]
+      · simp only [Mvmproof.reads, List.mem_singleton] at hp; subst hp; exact w.2
+    · cases hv
+  case h_12 d' a i =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at hv
+    obtain ⟨x, hx, ⟨v', o'⟩, h1, hv⟩ := hv
+    split at hv
+    · rename_i hi
+      cases hv
+      obtain ⟨g1, g2, g3⟩ := h.get hx
+      have w := word_sound h h1 hob
+      rw [ev_plus, ← g3] at w
+      refine ⟨?_, ⟨⟨hd, g1, hi⟩, rfl, by simp [uses, g2], fun p hp => ?_, fun p hp => (by cases hp), fun h => (by cases h), fun h => (by cases h)⟩, rfl, rfl, rfl, kAfter_d rfl rfl⟩
+      · simp only [step, S.set]; rw [w.1]
+      · simp only [Mvmproof.reads, List.mem_singleton] at hp; subst hp; exact w.2
+    · cases hv
+  case h_13 d' a =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
     obtain ⟨⟨v', o'⟩, h1, rfl, rfl, rfl⟩ := hv
     obtain ⟨g, e, r⟩ := hdr_sound hF h h1 hob
     refine ⟨?_, ⟨⟨hd, g.1⟩, rfl, by simp [uses, g.2], r, fun p hp => (by cases hp), fun h => (by cases h), fun h => (by cases h)⟩, rfl, rfl, rfl, kAfter_d rfl rfl⟩
     simp only [step, S.clobber, S.set]; rw [e]
-  case h_12 d' a =>
+  case h_14 d' a =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
     obtain ⟨⟨v', o'⟩, h1, rfl, rfl, rfl⟩ := hv
     obtain ⟨g, e, r⟩ := hdr_sound hF h h1 hob
     refine ⟨?_, ⟨⟨hd, g.1⟩, rfl, by simp [uses, g.2], r, fun p hp => (by cases hp), fun h => (by cases h), fun h => (by cases h)⟩, rfl, rfl, rfl, kAfter_d rfl rfl⟩
     simp only [step, S.clobber, S.set]; rw [e]
-  case h_13 => cases hv
+  case h_15 => cases hv
   all_goals
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hv
     first
@@ -228,14 +257,21 @@ theorem mems_zeros {b : E} {o : UInt64} (l : List W) : ∀ n, mems ρ M (zeros b
     simp only [zeros, List.cons_append, mems, zeroW, mems_zeros l n, write64_eq_writeN, UInt64.add_assoc]; rfl
 
 theorem plain_sound (hF : Facts F ρ) {v : E} (h : plainW F v = some ()) : v.ev ρ &&& 5 ≠ 1 := by
-  simp only [plainW, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨b, h1, h2⟩ := h
-  have := dec_sound hF h1
-  cases b with
-  | true => simp at h2
-  | false =>
-    simp only [C.ev, beq_eq_false_iff_ne] at this
-    rwa [ev_mk2 (fun _ _ => rfl)] at this
+  unfold plainW at h
+  split at h
+  · rename_i g
+    have := bit0_sound hF g
+    intro e
+    have e2 : v.ev ρ &&& 1 = (v.ev ρ &&& 5) &&& 1 := by rw [UInt64.and_assoc]; rfl
+    rw [e2, e] at this; exact absurd this (by decide)
+  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨b, h1, h2⟩ := h
+    have := dec_sound hF h1
+    cases b with
+    | true => simp at h2
+    | false =>
+      simp only [C.ev, beq_eq_false_iff_ne] at this
+      rwa [ev_mk2 (fun _ _ => rfl)] at this
 
 theorem cmp_sound (h : Rel ρ M s B K) {o : Op} {c : C × C} {n : Nat} (hs : step B.s o = .next { B.s with cc := some ⟨c.1.ev ρ, c.2.ev ρ⟩, v := none })
     (hc : Can V K B.s o) (hp : pairOf B.s.reg o = none) (hb : InBarrier o = false) (ha : InAlloc o = false) (hd : defs o = []) :
@@ -363,7 +399,26 @@ theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs 
         rw [ea]; exact l1
       · cases hp; exact .inr (.inl (by rw [v3]; exact hu))
     · cases ho
-  case h_9 =>
+  case h_9 a i r =>
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
+    obtain ⟨o, ho1, v, hv, u, hu, ho⟩ := ho
+    split at ho
+    · rename_i hi
+      simp only [Option.some.injEq, Prod.mk.injEq] at ho
+      obtain ⟨rfl, rfl⟩ := ho
+      obtain ⟨g1, g2, g3⟩ := h.get ho1; obtain ⟨v1, v2, v3⟩ := h.get hv
+      have hu := plain_sound hF hu
+      have l1 := hob _ (List.mem_cons_self ..)
+      simp only [Ob.holds, ev_split, ev_plus, ← g3] at l1
+      refine ⟨{ B with s := { B.s with mem := write64 B.s.mem (B.s.reg a + UInt64.ofNat (8 * i + 7)) (B.s.reg r) }.clobber }, K, h.next h.regs (fun c h => by cases h) ?_, rfl, fun hf _ hz hi' hr =>
+        .op hf hz hi' ⟨⟨g1, v1, hi⟩, rfl, by simp [uses, g2, v2], fun p hp => (by cases hp), fun p hp => ?_, fun h => (by cases h), fun h => (by cases h)⟩
+          rfl (fun p hp => ?_) (by rw [kAfter_0 rfl]; exact hr)⟩
+      · simp only [S.clobber, mems]
+        rw [ev_split, ev_plus, ← g3, ← h.mem, ← v3, write64_eq_writeN]
+      · simp only [Mvmproof.writes, List.mem_singleton] at hp; subst hp; exact l1
+      · cases hp; exact .inr (.inl (by rw [v3]; exact hu))
+    · cases ho
+  case h_10 =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
     obtain ⟨⟨d, v, obs'⟩, hv, ho⟩ := ho
     split at ho

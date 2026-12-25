@@ -116,7 +116,8 @@ def C.dec (F : List (C × Bool)) (c : C) : Option Bool :=
   | .tz (.k a) (.k b) => some (a &&& b == 0)
   | .tn (.k a) (.k b) => some (sgn (a &&& b))
   | .obj (.k a) => some (isObj a)
-  | .tz a b => if b = .k 1 ∧ bit0 F a = some false then some true else if a = b ∧ bit0 F a = some true then some false else look F (.tz a b)
+  | .lt (.band a (.k m)) (.k w) => if w = 0 ∧ sgn m = false then some false else look F (.lt (.band a (.k m)) (.k w))
+  | .tz a b => if b = .k 1 ∧ bit0 F a = some false then some true else if (a = b ∨ b = .k 1) ∧ bit0 F a = some true then some false else look F (.tz a b)
   | c => look F c
 
 /-- A write: `n` bytes of `v` at `b + o`. -/
@@ -207,13 +208,19 @@ def val (F : List (C × Bool)) (s : Sy) : Op → Option (Nat × E × List Ob)
   | .shr d a n => do some (d, E.mk1 (shrW · n) (.shr · n) (← s.get a), [])
   | .objTag d a => do some (d, E.mk1 (fun w => (w &&& 0xF) <<< 1) .tag (← s.get a), [])
   | .consp d a => do let n ← s.get 19; let c ← (C.cons (← s.get a) n).dec F; if d ≠ 19 then some (d, if c then .k tWord else n, []) else none
+  | .aref d a i => do
+    match ← s.get i with
+    | .k j => let (v, o) ← s.word ((← s.get a).plus ((j <<< 2) + 7)); some (d, v, o)
+    | _ => none
+  | .objRef d a i => do let (v, o) ← s.word ((← s.get a).plus (UInt64.ofNat (8 * i + 7))); if i < 256 then some (d, v, o) else none
   | .objSubtag d a => do let (v, o) ← s.hdr F a (fun h => (h &&& 0xFF) <<< 1); some (d, v, o)
   | .arrayLen d a => do let (v, o) ← s.hdr F a (fun h => (h >>> 8) <<< 1); some (d, v, o)
   | _ => none
 
 /-- The word a tagged store puts somewhere is no pointer: the shared-store guard lets it go. -/
-def plainW (F : List (C × Bool)) (v : E) : Option Unit := do
-  if ← (C.eq (E.mk2 (· &&& ·) .band v (.k 5)) (.k 1)).dec F then none else some ()
+def plainW (F : List (C × Bool)) (v : E) : Option Unit :=
+  if bit0 F v = some false then some () else do
+    if ← (C.eq (E.mk2 (· &&& ·) .band v (.k 5)) (.k 1)).dec F then none else some ()
 
 def zeros (b : E) (o : UInt64) : Nat → List W
   | 0 => []
@@ -247,9 +254,14 @@ def op (F : List (C × Bool)) (s : Sy) (o : Op) : Option (Sy × List Ob) :=
     | .k j => let p := (o.plus ((j <<< 2) + 7)).split
               some ({ s with cc := none, mem := ⟨p.1, p.2, v, 8⟩ :: s.mem }, [.own p.1 p.2 8])
     | _ => none
+  | .objSet a i r => do
+    let o ← s.get a; let v ← s.get r
+    plainW F v
+    let p := (o.plus (UInt64.ofNat (8 * i + 7))).split
+    if i < 256 then some ({ s with cc := none, mem := ⟨p.1, p.2, v, 8⟩ :: s.mem }, [.own p.1 p.2 8]) else none
   | o => do
     let (d, v, obs) ← val F s o
-    if d < 20 then some ({ s.set d (some v) with cc := match o with | .li .. => s.cc | _ => none }, obs) else none
+    if d < 20 then some ({ s.set d (some v) with cc := match o with | .li .. | .objRef .. => s.cc | _ => none }, obs) else none
 
 /-- Whether a branch jumps, and the state then. -/
 def br (F : List (C × Bool)) (s : Sy) : Op → Option (Bool × Sy)
@@ -295,17 +307,22 @@ def ext (s : Sy) : XOp → Option (Sy × List Ob)
 def Sy.goIn (s : Sy) : Sy := ⟨(List.range 20).map fun r => if 9 ≤ r ∧ r ≤ 15 then none else s.get r, none, [], [], s.mem⟩
 def Sy.back (s t : Sy) : Sy := { s with reg := (List.range 20).map fun r => if 4 ≤ r ∧ r ≤ 15 then s.get r else if 16 ≤ r then t.get r else none, cc := none, mem := t.mem }
 
-/-- The instructions a run goes by: for each function its number, its slots, and those of its instructions, each with its place. -/
-abbrev Tbl := List (Nat × Nat × List (Nat × Ins))
+/-- The instructions a run goes by: for each function its number, its slots, and those of its instructions, each with its place.  They are in short pieces, each with the
+last place in it: the kernel evaluates `run` in a proof, and a walk along a long list is what takes its time. -/
+abbrev Tbl := List (Nat × Nat × List (Nat × List (Nat × Ins)))
 
-def ins (l : List (Nat × Ins)) (pc : Nat) : Option Ins :=
+def insP (l : List (Nat × Ins)) (pc : Nat) : Option Ins :=
   match l with
   | [] => none
-  | (q, i) :: l => if q = pc then some i else ins l pc
+  | (q, i) :: l => match Nat.beq q pc with | true => some i | false => insP l pc
+def ins (l : List (Nat × List (Nat × Ins))) (pc : Nat) : Option Ins :=
+  match l with
+  | [] => none
+  | (q, p) :: l => match Nat.ble pc q with | true => insP p pc | false => ins l pc
 def Tbl.at (T : Tbl) (f pc : Nat) : Option (Nat × Ins) :=
   match T with
   | [] => none
-  | (g, n, l) :: T => if g = f then (ins l pc).map ((n, ·)) else Tbl.at T f pc
+  | (g, n, l) :: T => match Nat.beq g f with | true => (ins l pc).map ((n, ·)) | false => Tbl.at T f pc
 
 /-- From instruction `pc` of function `f` to its return: the state then, what has to hold, and the stack it needs. -/
 def run (T : Tbl) (F : List (C × Bool)) : Nat → Nat → Nat → Sy → Option (Sy × List Ob × Nat)

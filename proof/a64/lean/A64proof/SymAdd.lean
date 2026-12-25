@@ -1,7 +1,7 @@
 import A64proof.Sym
 
 /-!
-# `GENERIC-ADD` at an overflow: what a run starts from
+# `GENERIC-ADD` and `GENERIC-SUBTRACT` at an overflow: what a run starts from
 
 `x 0` and `x 1` are the operands, `x 17`, `x 18`, `x 19` VA, VL and VN.
 -/
@@ -14,52 +14,110 @@ def two : Sy := ⟨[some (.x 0), some (.x 1), none, none, none, none, none, none
 
 /-- A word without its top bit. -/
 def lowE (e : E) : E := .band e (.k 0x7FFFFFFFFFFFFFFE)
-/-- The low limb of the sum, and the new object. -/
+def hiE : E := .k 0x3FFFFFFFFFFFFFFE
+def loE : E := .k 0xC000000000000000
+
+/-! ## New objects -/
+
+/-- The object made `m` bytes from VA. -/
+def objE (m : Nat) : E := .add (.x 17) (.k (UInt64.ofNat m + 9))
+/-- Is 0 where the low byte is that of an unbound marker. -/
+def lbE (e : E) : E := .bxor (.band e (.k 255)) (.k 5)
+
+/-- What is asked of an object made `m` bytes from VA. -/
+def objFact (m : Nat) : List (C × Bool) :=
+  [(.lt (.add (.x 17) (.k (UInt64.ofNat (m + 32)))) (.x 18), true), (.obj (objE m), true), (.cons (objE m) (.x 19), false), (.eq (objE m) (.x 19), false), (.eq (objE m) (.k tW), false),
+   (.eq (.tag (objE m)) (.k 18), true), (.eq (.tag (objE m)) (.k 2), false), (.tz (lbE (objE m)) (lbE (objE m)), false)]
+/-- And of VA, V0, V1 and VN, the first two being fixnums. -/
+def fixFacts : List (C × Bool) :=
+  [(.tz (.x 17) (.k 1), true), (.tz (.x 0) (.k 1), true), (.tz (.x 1) (.k 1), true), (.obj (.x 0), false), (.obj (.x 1), false),
+   (.eq (.tag (.x 0)) (.k 18), false), (.eq (.tag (.x 1)) (.k 18), false), (.eq (.k tW) (.x 19), false), (.eq (.x 19) (.x 19), true)]
+
+/-! ## The sum -/
+
+/-- The low limb of the sum. -/
 def sumE : E := .add (lowE (.x 0)) (lowE (.x 1))
-def newE : E := .add (.x 17) (.k 9)
 
 /-- What the branches ask of two fixnums whose sum is none: both are negative or neither (`neg`), and one is far from 0: the first (`w` = 0) or the second,
 the first being less than half of the greatest fixnum (1) or just that (2). -/
-def addFacts (neg : Bool) (w : Nat) : List (C × Bool) :=
-  let a := E.x 0; let b := E.x 1; let hi := E.k 0x3FFFFFFFFFFFFFFE; let lo := E.k 0xC000000000000000
-  [(.tz a (.k 1), true), (.tz b (.k 1), true), (.obj a, false), (.obj b, false), (.eq (.tag a) (.k 18), false), (.eq (.tag b) (.k 18), false),
-   (.eq (.k tW) (.x 19), false), (.eq (.x 19) (.x 19), true), (.lt a (.k 0), neg), (.lt b (.k 0), neg),
-   (.lt sumE (.k 0), !neg), (.eq (.band (lowE sumE) (.k 5)) (.k 1), false), (.lt (.add (.x 17) (.k 32)) (.x 18), true),
-   (.obj newE, true), (.cons newE (.x 19), false), (.eq (.tag newE) (.k 18), true)] ++
-  (match neg, w with
-   | false, 0 => [(.eq a hi, false), (.lt a hi, false)]
-   | false, 1 => [(.eq a hi, false), (.lt a hi, true), (.lt a lo, false), (.eq b hi, false), (.lt b hi, false)]
-   | false, _ => [(.eq a hi, true), (.lt a hi, false), (.lt a lo, false), (.eq b hi, false), (.lt b hi, false)]
-   | true, 0 => [(.eq a hi, false), (.lt a hi, true), (.lt a lo, true)]
-   | true, _ => [(.eq a hi, false), (.lt a hi, true), (.lt a lo, false), (.eq b hi, false), (.lt b hi, true), (.lt b lo, true)])
+def addRest (neg : Bool) (w : Nat) : List (C × Bool) :=
+  match neg, w with
+  | false, 0 => [(.eq (.x 0) hiE, false), (.lt (.x 0) hiE, false)]
+  | false, 1 => [(.eq (.x 0) hiE, false), (.lt (.x 0) hiE, true), (.lt (.x 0) loE, false), (.eq (.x 1) hiE, false), (.lt (.x 1) hiE, false)]
+  | false, _ => [(.eq (.x 0) hiE, true), (.lt (.x 0) hiE, false), (.lt (.x 0) loE, false), (.eq (.x 1) hiE, false), (.lt (.x 1) hiE, false)]
+  | true, 0 => [(.eq (.x 0) hiE, false), (.lt (.x 0) hiE, true), (.lt (.x 0) loE, true)]
+  | true, _ => [(.eq (.x 0) hiE, false), (.lt (.x 0) hiE, true), (.lt (.x 0) loE, false), (.eq (.x 1) hiE, false), (.lt (.x 1) hiE, true), (.lt (.x 1) loE, true)]
+def addSgn (neg : Bool) : List (C × Bool) := [(.lt (.x 0) (.k 0), neg), (.lt (.x 1) (.k 0), neg), (.lt sumE (.k 0), !neg)]
+def addFacts (neg : Bool) (w : Nat) : List (C × Bool) := fixFacts ++ (objFact 0 ++ (addSgn neg ++ addRest neg w))
 
 /-- The cases there are. -/
 def addCases : List (Bool × Nat) := [(false, 0), (false, 1), (false, 2), (true, 0), (true, 1)]
 
-/-- What a run may ask for. -/
-def addObs : List Ob :=
-  [.own (.x fsI) nargsA 4, .own (.x fsI) mvA 8, .low (.add (.x 17) (.k 32)), .low (.x 18), .heap (.x 17), .own (.x 17) 0 32, .own (.x 17) 0 8,
-   .own (.x 17) 16 8, .own (.x 17) 24 8] ++
-  [0, 16, 24].flatMap fun o => [.sep (.x 17) o 8 (.x fsI) nargsA 4, .sep (.x 17) o 8 (.x fsI) mvA 8]
-/-- Where a run may write. -/
-def addWr : List (E × UInt64 × Nat) := [(.x 17, 0, 8), (.x 17, 8, 8), (.x 17, 16, 8), (.x 17, 24, 8), (.x fsI, nargsA, 4), (.x fsI, mvA, 8)]
+/-! ## The difference
 
-/-- The stack a run may take, in bytes. -/
-def addZ : Nat := 1936
+It is the sum with the second operand negated, and the least fixnum is found by comparing with a bignum that is made for that.  Its negation is a bignum too. -/
+
+def negE : E := .sub (.k 0) (.x 1)
+def difE : E := .add (lowE (.x 0)) (lowE negE)
+
+/-- Where the second operand is: from 2^53 on, between -2^53 and that, just -2^53, or below. -/
+def farFacts (r : Nat) : List (C × Bool) :=
+  match r with
+  | 0 => [(.lt (.x 1) (.k 0x40000000000000), false)]
+  | 1 => [(.lt (.x 1) (.k 0x40000000000000), true), (.eq (.x 1) (.k 0xFFC0000000000000), false), (.lt (.x 1) (.k 0xFFC0000000000000), false)]
+  | 2 => [(.lt (.x 1) (.k 0x40000000000000), true), (.eq (.x 1) (.k 0xFFC0000000000000), true), (.lt (.x 1) (.k 0xFFC0000000000000), false)]
+  | _ => [(.lt (.x 1) (.k 0x40000000000000), true), (.eq (.x 1) (.k 0xFFC0000000000000), false), (.lt (.x 1) (.k 0xFFC0000000000000), true)]
+
+/-- As `addRest`. -/
+def subRest (neg : Bool) (w : Nat) : List (C × Bool) :=
+  match neg, w with
+  | false, 0 => [(.eq (.x 0) hiE, false), (.lt (.x 0) hiE, false)]
+  | false, 1 => [(.eq (.x 0) hiE, false), (.lt (.x 0) hiE, true), (.lt (.x 0) loE, false), (.eq (.x 1) hiE, false), (.lt (.x 1) hiE, true), (.lt (.x 1) loE, true)]
+  | false, _ => [(.eq (.x 0) hiE, true), (.lt (.x 0) hiE, false), (.lt (.x 0) loE, false), (.eq (.x 1) hiE, false), (.lt (.x 1) hiE, true), (.lt (.x 1) loE, true)]
+  | true, 0 => [(.eq (.x 0) hiE, false), (.lt (.x 0) hiE, true), (.lt (.x 0) loE, true)]
+  | true, _ => [(.eq (.x 0) hiE, false), (.lt (.x 0) hiE, true), (.lt (.x 0) loE, false), (.eq (.x 1) hiE, false), (.lt (.x 1) hiE, false)]
+/-- One operand is negative, the first (`neg`) or the second.  `least`: the second is the least fixnum. -/
+def subSgn (neg least : Bool) : List (C × Bool) :=
+  [(.obj negE, false), (.eq (.tag negE) (.k 18), false), (.eq (.x 1) (.k 0x8000000000000000), least), (.eq (lowE (.x 1)) (.k 0), least), (.lt (.x 0) (.k 0), neg), (.lt (.x 1) (.k 0), !neg)]
+def subDif (neg least : Bool) : List (C × Bool) := if least then [] else [(.lt negE (.k 0), neg), (.lt difE (.k 0), !neg)]
+def subFacts (neg least : Bool) (w r : Nat) : List (C × Bool) :=
+  fixFacts ++ (objFact 0 ++ (objFact 32 ++ ((if least then objFact 64 else []) ++ (subSgn neg least ++ (subDif neg least ++ (farFacts r ++ subRest neg w))))))
+
+def subCases : List (Bool × Bool × Nat × Nat) :=
+  [(false, false, 0, 1), (false, false, 0, 2), (false, false, 0, 3), (false, false, 1, 3), (false, false, 2, 3), (false, true, 0, 3), (false, true, 1, 3), (false, true, 2, 3),
+   (true, false, 0, 0), (true, false, 0, 1), (true, false, 1, 0)]
+
+/-! ## What a run may do, with `n` bytes of room -/
+
+/-- These bytes are the program's: in the room, the argument count or the count of values. -/
+def okAt (n : Nat) (b : E) (o : UInt64) (m : Nat) : Bool :=
+  (b = .x 17 && o.toNat + m ≤ n) || (b = .x fsI && ((o = nargsA && m = 4) || (o = mvA && m = 8)))
+def okOb (n : Nat) : Ob → Bool
+  | .own b o m => okAt n b o m
+  | .low (.x r) => r = 18
+  | .low (.add (.x r) (.k w)) => r = 17 && w.toNat ≤ n
+  | .heap (.x r) => r = 17 && 0 < n
+  | .heap (.add (.x r) (.k w)) => r = 17 && w.toNat < n && w.toNat % 16 = 0
+  | .sep b o m b' o' m' => b = .x 17 && o.toNat + m ≤ n && b' = .x fsI && ((o' = nargsA && m' = 4) || (o' = mvA && m' = 8))
+  | _ => false
 
 /-- The word written last there, and nothing else asked for. -/
-def last (l : List W) (o : UInt64) (v : E) : Bool :=
-  match rd l (.x 17) o 8 with
-  | some (w, obs) => w == v && obs.all (addObs.contains ·)
+def last (n : Nat) (l : List W) (o : Nat) (v : E) : Bool :=
+  match rd l (.x 17) (UInt64.ofNat o) 8 with
+  | some (w, obs) => w == v && obs.all (okOb n)
   | none => false
 
-/-- The result is a new object with the limbs `lo` and `hi`, and nothing else happened. -/
-def bigB (lo hi : E) (x : Option (Sy × List Ob × Nat)) : Bool :=
+/-- The result is an object with the limbs `lo` and `hi`, the last that was made in the `n` bytes, and nothing else happened. -/
+def bigB (n z0 : Nat) (lo hi : E) (x : Option (Sy × List Ob × Nat)) : Bool :=
   match x with
-  | some (r, obs, z) => r.get 16 == some newE && r.get 17 == some (.add (.x 17) (.k 32)) && r.get 18 == some (.x 18) && r.get 19 == some (.x 19) &&
-      last r.mem 0 (.k (objHeader 2 0x30)) && last r.mem 16 lo && last r.mem 24 hi &&
-      r.mem.all (fun w => addWr.contains (w.b, w.o, w.n)) && obs.all (addObs.contains ·) && z ≤ addZ
+  | some (r, obs, z) => r.get 16 == some (objE (n - 32)) && r.get 17 == some (.add (.x 17) (.k (UInt64.ofNat n))) && r.get 18 == some (.x 18) && r.get 19 == some (.x 19) &&
+      last n r.mem (n - 32) (.k (objHeader 2 0x30)) && last n r.mem (n - 16) lo && last n r.mem (n - 8) hi &&
+      r.mem.all (fun w => okAt n w.b w.o w.n) && obs.all (okOb n) && z ≤ z0
   | none => false
+
+/-- The stack that a run may take, in bytes. -/
+def addZ : Nat := 1936
+def subZ : Nat := 2192
 
 end Sym
 end A64proof

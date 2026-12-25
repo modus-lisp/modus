@@ -1,6 +1,7 @@
 import A64proof.SymImg
 import A64proof.SymAdd
 import A64proof.SymTbl
+import A64proof.SymTblSub
 import A64proof.HomeCheck
 import Std.Data.HashMap
 
@@ -460,7 +461,7 @@ partial def symTrace (fns : Array FnI) (F : List (Sym.C × Bool)) (f pc : Nat) (
       | .br o t => (Sym.br F s o).map fun (j, s) => (if j then t else pc + 1, s, [])
       | .fr o => (Sym.frm G.n s o).map fun s => (pc + 1, s, [])
       | .x o => (Sym.ext s o).map fun (s, b) => (pc + 1, s, b)
-      | .bchk .. => (Sym.run [(f, G.n, [(pc, i), (pc + 1, .ret)])] F 2 f pc s).map fun (s, b, _) => (pc + 1, s, b)
+      | .bchk .. => (Sym.run [(f, G.n, [(pc + 1, [(pc, i), (pc + 1, .ret)])])] F 2 f pc s).map fun (s, b, _) => (pc + 1, s, b)
       | _ => none
     match next with
     | some (q, s, b) => match ← symTrace fns F f q s seen with
@@ -489,7 +490,9 @@ def leanTbl (name : String) (fns : Array FnI) (seen : Array (Nat × Nat)) : Stri
     let pcs := (seen.filter (·.1 = f)).map (·.2) |>.qsort (· < ·)
     unless first do t := t ++ ",\n"
     first := false
-    t := t ++ s!"  ({f}, {fns[f]!.n}, [\n" ++ ",\n".intercalate (pcs.toList.map fun pc => s!"    ({pc}, {leanIns fns[f]!.body[pc]!})") ++ "])"
+    t := t ++ s!"  ({f}, {fns[f]!.n}, [\n" ++ ",\n".intercalate ((List.range ((pcs.size + 15) / 16)).map fun k =>
+      let p := (pcs.extract (16 * k) (16 * k + 16)).toList
+      s!"    ({p.getLast!}, [\n" ++ ",\n".intercalate (p.map fun pc => s!"      ({pc}, {leanIns fns[f]!.body[pc]!})") ++ "])") ++ "])"
   return t ++ "]\n\nend Sym\nend A64proof\n"
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
@@ -990,12 +993,18 @@ unsafe def main (args : List String) : IO UInt32 := do
     k := k'
     fns := fns.push f
   if let some file := (args.dropWhile (· ≠ "--sym")).drop 1 |>.head? then
-    let seen ← IO.mkRef #[]
-    for (neg, w) in Sym.addCases do
-      if (← symTrace fns (Sym.addFacts neg w) 2972 0 Sym.two seen).isNone then return 1
-    let seen ← seen.get
-    IO.FS.writeFile file (leanTbl "addT" fns seen)
-    IO.println s!"{seen.size} instructions"
+    let table (g : Nat) (Fs : List (List (Sym.C × Bool))) (name : String) : IO (Option (String × Nat)) := do
+      let seen ← IO.mkRef #[]
+      for F in Fs do
+        if (← symTrace fns F g 0 Sym.two seen).isNone then return none
+      let seen ← seen.get
+      return some (leanTbl name fns seen, seen.size)
+    if let some (t, n) ← table 2976 (Sym.subCases.map fun (neg, l, w, r) => Sym.subFacts neg l w r) "subT" then
+      IO.FS.writeFile (file ++ ".sub") t
+      IO.println s!"sub: {n} instructions"
+    let some (t, n) ← table 2972 (Sym.addCases.map fun (neg, w) => Sym.addFacts neg w) "addT" | return 1
+    IO.FS.writeFile file t
+    IO.println s!"add: {n} instructions"
     return 0
   -- a function's instructions, by its place in the bytecode
   if let some o := (args.dropWhile (· ≠ "--show")).drop 1 |>.head? then
@@ -1025,14 +1034,14 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- without one of the three nothing would be said of its tails
   unless ga.isSome && gs.isSome && gm.isSome do bad := bad + 1
   -- what `generic_add` takes for granted of the program; and that a table with one instruction moved, or one of another function, is noticed
-  let tables := [("GENERIC-ADD", Sym.addT, ga == some 2972)]
+  let tables := [("GENERIC-ADD", Sym.addT, ga == some 2972), ("GENERIC-SUBTRACT", Sym.subT, gs == some 2976)]
   for (name, T, g) in tables do
-    let n := T.foldl (fun n t => n + t.2.2.length) 0
+    let n := T.foldl (fun n t => t.2.2.foldl (fun n p => n + p.2.length) n) 0
     let ok := g && Sym.hasB img T
     let mut wrong := 0; let mut tried := 0
     for h : t in [0:T.length] do
       let (f, m, l) := T[t]
-      for T' in [T.set t (f + 1, m, l), T.set t (f, m + 1, l), T.set t (f, m, l.map fun (pc, i) => (pc + 1, i)), T.set t (f, m, (l.getLast!.1, .call 0) :: l)] do
+      for T' in [T.set t (f + 1, m, l), T.set t (f, m + 1, l), T.set t (f, m, l.map fun (q, p) => (q, p.map fun (pc, i) => (pc + 1, i))), T.set t (f, m, (0, [(l.getLast!.1, .call 0)]) :: l)] do
         tried := tried + 1
         if Sym.hasB img T' then wrong := wrong + 1
     IO.println s!"behind {name}: {n} instructions of {T.length} functions, {if ok then "as its theorem has them" else "NOT as its theorem has them"}; {tried - wrong} of {tried} altered tables noticed"

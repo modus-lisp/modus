@@ -441,10 +441,30 @@ same but for the homes.
     `away_goes` asks that the word before it is another.
   - Not described: the moment of patching itself, with another thread in the pad.
 
-## 25. Next
+## 25. What `GENERIC-ADD` and `GENERIC-SUBTRACT` compute
 
-With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run, a
-change of the number of threads, and what `GENERIC-ADD` and its siblings compute.  The smaller ones are listed at the head of `Program.lean`.
+Done 2026-12-25.  Unlike the rest this is about the program's own code: Lisp functions, as bytecode, 8 for a sum and 21 for a difference.
+
+- `Sym.run` (`Sym.lean`) goes through the bytecode with expressions for words: V0 and V1 are `x 0` and `x 1`.  A list of facts decides the branches; what the run needs besides (bytes that are
+  the program's, places that are apart) it writes down.  `run_sound` (`Proofs/SymRun.lean`): when it returns, so does the program (`Runs`), with the words the expressions say.
+- Which way the code goes depends on where the operands are: 5 cases for a sum, 11 for a difference (`addCases`, `subCases`).  Each is a run, evaluated by the kernel; `add_facts` and
+  `sub_facts` say that there is no other case.
+- The instructions come from tables that `imgcheck --sym FILE` wrote (`FILE` and `FILE.sub`).  They are not trusted: `Has` is the hypothesis, `hasB_sound` the check, and the
+  normal run of `imgcheck` does it, and tries 116 altered tables.
+- A difference makes an object more than it needs: `bignum-negate` builds -2^62 as a bignum at each call and compares by `=`, through the whole of the numbers' general comparison.  That is
+  why it takes 1,382 instructions, and 2,192 bytes of stack.
+- The kernel's time went into finding an instruction in its table: 50 microseconds for each step along a list.  Pieces of 16 brought a case from 39 s to 4.5 s, with `!!x = true` in place of
+  `x = true`, whose decision evaluates `x` twice.  All 11 take most of a minute (`Proofs/GenSubRun.lean`).
+- Found on the way, not a translator's bug: -2^62 is a fixnum from `+`, `-` and `*`, and a bignum from the reader, `1-` and `expt`.  `=` and `EQL` say they are the same, but a hash table
+  with test `EQL`, and `CASE`, do not find one by the other.
+
+## 26. Next
+
+`GENERIC-MULTIPLY`: `bignum-mul` goes through `%int-mul`, with arrays of limbs and loops.  Not looked at yet: whether two fixnums always take the same number of turns, so that
+`Sym.run` can go through it, and what the limbs' products need of the arithmetic.
+
+With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run,
+and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.
 
 (A `mov` of a register that may hold nothing has a meaning since 2026-12-23: `Runs.movU`, `Line.movU`.  The machine has
 some word there; `ARep.guess` names it, the move's theorem runs, `ARep.unmov` forgets it.)

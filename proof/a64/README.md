@@ -163,8 +163,16 @@ and the word that counts the threads stays as it is during a run, so a run ends 
 A sum, difference or product that does not fit goes to a tail behind the function, which calls one function of the program's (`GENERIC-ADD`,
 `GENERIC-SUBTRACT`, `GENERIC-MULTIPLY`) and puts its result in Vd (`Runs.slow`).  A `yield` that finds a stop asked for puts the allocation limit by and
 makes it 0 (`Runs.pollS`), so the next allocation calls the collector, where a run ends.  All tails of the image are compared (10,133 and 8,916 in the newest).  Their 269
-different texts are in `gen/templates15.txt`, 309 distinct words, which decode as objdump says.  That the callee's result is the right number is not said: it is
-the program's code, not the translator's.
+different texts are in `gen/templates15.txt`, 309 distinct words, which decode as objdump says.  That the callee's result is the right number is the
+program's doing, not the translator's; for sums and differences it is proved too, next.
+
+**A sum or a difference that overflows is the right number, from the image's bytecode** (`Sym.lean`, `Proofs/Sym*.lean`, `Proofs/Gen*.lean`), same axioms.
+`generic_add`: `GENERIC-ADD`, called with two fixnums whose sum is no fixnum, returns a new bignum (`IsBig`) that is the sum; `generic_sub`: `GENERIC-SUBTRACT` the difference.  VL and VN
+stay, VA is past the new objects, and nothing else in memory changes but the argument count and the count of values.  `add_slow`, `sub_slow`: the function that added goes on
+with that bignum in Vd.  The theorems are about any program that has the 501 instructions of 8 functions, or 1,382 of 21, that such a call goes through (`SymTbl.lean`,
+`SymTblSub.lean`); `imgcheck` finds them in the image.  Assumed: 32 bytes of room below the allocation limit for a sum, 64 for a difference, 96 when the least
+fixnum is subtracted (with less, the collector is called, which is not described); no patched pad among the functions; NIL's tag is not that of an object (it is 1: NIL is #xDEAD0001).  Products are not done.
+`Proofs/Instance11.lean`: 2^62 - 1 plus 1, 0 minus -2^62, and -2^62 minus 1, with nothing assumed.
 
 **The shared-store guard is proved for any number of threads** (`Guard.lean`, `Proofs/Guard.lean`, `Proofs/BlkPass.lean`, cases of
 `function_returns`), same axioms.  Once a second thread has started, the program calls the guard's routine (41 words) before each tagged store, and before a block move

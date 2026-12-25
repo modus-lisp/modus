@@ -139,6 +139,16 @@ theorem bit0_sound (hF : Facts F ρ) : ∀ {e : E} {b : Bool}, bit0 F e = some b
 
 theorem dec_sound (hF : Facts F ρ) {c : C} {b : Bool} (h : c.dec F = some b) : c.ev ρ = b := by
   unfold C.dec at h; split at h <;> try (cases h; rfl)
+  · rename_i a m w
+    split at h
+    · rename_i g; cases h
+      obtain ⟨rfl, hm⟩ := g
+      simp only [C.ev, E.ev, slt_ival, ival_eq]
+      have h1 : (a.ev ρ &&& m).toNat ≤ m.toNat := by rw [UInt64.toNat_and]; exact Nat.and_le_right
+      rw [sgn_toNat, decide_eq_false_iff_not] at hm
+      rw [decide_eq_false_iff_not, show (0 : UInt64).toNat = 0 from rfl]
+      split <;> omega
+    · exact look_sound hF h
   · rename_i a b'
     split at h
     · rename_i g; cases h
@@ -148,9 +158,11 @@ theorem dec_sound (hF : Facts F ρ) {c : C} {b : Bool} (h : c.dec F = some b) : 
     · split at h
       · rename_i g; cases h
         have := bit0_sound hF g.2
-        rw [← g.1]; simp only [C.ev]
-        rw [UInt64.and_self]
-        rw [beq_eq_false_iff_ne]; intro e; rw [e] at this; exact absurd this (by decide)
+        simp only [C.ev]
+        rcases g.1 with e | e
+        · rw [← e, UInt64.and_self]
+          rw [beq_eq_false_iff_ne]; intro e; rw [e] at this; exact absurd this (by decide)
+        · rw [e]; simpa [bne, E.ev] using this
       · exact look_sound hF h
   · exact look_sound hF h
 

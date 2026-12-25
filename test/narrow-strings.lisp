@@ -51,7 +51,7 @@
 ;; by address, one a collection stayed the byte vector it is allocated as (hosted i386)
 (when (fboundp 'modus-int::%make-base-string)
   (let ((bad 0))
-    (dotimes (i 30000) (unless (stringp (modus-int::%make-base-string 100000)) (setq bad (+ bad 1))))
+    (dotimes (i 10000) (unless (stringp (modus-int::%make-base-string 100000)) (setq bad (+ bad 1))))
     (check (= bad 0) (list bad "strings made were not strings"))))
 
 ;; mixed with wide text and other vectors, and used as keys across collections

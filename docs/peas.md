@@ -26,14 +26,14 @@ writes the same pea, same `:ID` and signatures, with them stored. It is about a 
 
 ## Sizes
 
-Heap kept after loading on hosted riscv32, 2026-12-24, in KB:
+Heap kept after loading on hosted riscv32, 2026-12-25, in KB:
 
-| library | before | packed, in memory | packed, in its file |
+| library | not packed | packed, in memory | packed, in its file |
 | --- | --- | --- | --- |
-| natrium | 4504 | 1972 | 931 |
-| cram | 2192 | 1105 | 629 |
-| comb | 1598 | 955 | 662 |
-| json-simple | 539 | 300 | 191 |
+| natrium | 4036 | 1762 | 721 |
+| cram | 1904 | 993 | 517 |
+| comb | 1365 | 852 | 559 |
+| json-simple | 486 | 287 | 179 |
 
 What is left is about 1 KB a function: names, stubs, symbols, and the library's own data.
 

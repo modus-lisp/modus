@@ -195,7 +195,7 @@ fi
 # A published pea is used by every later compiler that has what it names, so a change
 # of what compiled code MEANS must show here (test/pea-old.sh says what to do then).
 old_tests() { # command class
-  local t tests="division-by-zero loop-rotation static-vector interp-lambda-in-list runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values"
+  local t tests="division-by-zero loop-rotation static-vector interp-lambda-in-list runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight narrow-strings install-entries mv-extras-gc values-limit unwind-protect-values interp-marker-arg big-alloc-after-gc"
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
   # each compiled, then replayed from a compile cache that was empty: in the account's own, which
   # of the two was tested depended on what had run before

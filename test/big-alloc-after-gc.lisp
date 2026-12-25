@@ -24,4 +24,5 @@
   (let ((b (middle big)) (s (middle small)))
     (format t "~&rounds ~d, 4 KB vectors ~,1f ms (worst ~,1f), 400 bytes ~,1f ms, collections ~d~%"
             (length big) b (reduce #'max big) s (- (modus-int::%gc-epoch) e))
-    (format t "~&big-alloc-after-gc: ~a~%" (if (> b (* 10 (max s 1.0))) "FAIL" "PASS"))))
+    (when (> b (* 10 (max s 1.0))) (error "big-alloc-after-gc: FAIL"))
+    (format t "~&big-alloc-after-gc: PASS~%")))

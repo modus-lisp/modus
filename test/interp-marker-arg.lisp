@@ -37,4 +37,5 @@
   (check (list s 'many-live) (many-live s) (list s s s s 5))
   (check (list s 'across-exit) (across-exit s) (list s (list s) s))
   (check (list s 'across-error) (across-error s) (list s :caught s)))
-(format t "~&interp-marker-arg: ~a~%" (if (zerop *bad*) "PASS" "FAIL"))
+(unless (zerop *bad*) (error "interp-marker-arg: ~a FAILED" *bad*))
+(format t "~&interp-marker-arg: PASS~%")

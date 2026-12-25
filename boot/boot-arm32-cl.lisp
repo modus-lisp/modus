@@ -59,7 +59,10 @@
   '((:virt        :v7 t   :ram-pa #x40000000 :uart-pa #x09000000 :clock :generic
                   ;; PCI for a network build (vessel kernel/net/arch-arm32-cl.lisp): ECAM bus 0
                   ;; (highmem=off) and the PCI memory window's first megabyte, where its BARs go
-                  :low-maps ((#x0E000000 #x3F000000) (#x0E100000 #x10000000)))
+                  ;; and the second NOR flash's first 4 MB (-drive if=pflash,unit=1), read in place
+                  :low-maps ((#x0E000000 #x3F000000) (#x0E100000 #x10000000)
+                             (#x0E200000 #x04000000) (#x0E300000 #x04100000)
+                             (#x0E400000 #x04200000) (#x0E500000 #x04300000)))
     (:versatilepb :v7 nil :ram-pa 0          :uart-pa #x101F1000
                   :clock (:sp804 #x101E2000 3906))
     ;; The Psion Series 5mx PRO under MAME (psion5mxp): an ARM710T (ARMv4T; the

@@ -710,12 +710,19 @@
     (setf (nth 10 rec) (nth 1 head))
     rec))
 
+(defvar *packed-on* nil
+  "T on a bare 32-bit board: a packed DEFUN stays packed, in its saved core too, until it is
+   called.  Off, because most boards load their libraries on a big machine, make them all native
+   (JIT-EAGER) and save that; for one with more flash than RAM, which PEA-OPENs its libraries in
+   the flash, a function then takes RAM only once it has run.")
+
 (declaim (overridable %packed-defuns-p))
 (defun %packed-defuns-p ()
   "Leave a packed DEFUN packed until it is called?  A hosted 32-bit image says yes
-   (mvm/fasl-hosted.lisp).  A 64-bit one translates a library as it is loaded; a bare
-   board's core is saved after its libraries load."
-  nil)
+   (mvm/fasl-hosted.lisp), a bare one when *PACKED-ON*.  A 64-bit one translates a library as
+   it is loaded."
+  (and (< most-positive-fixnum 4611686018427387)
+       (boundp (quote *packed-on*)) *packed-on*))
 
 (defvar *packed-unpacking* nil "T while a packed DEFUN is unpacked: its source was noted at load.")
 (defvar *packed-code* nil "The code object the stubs share.")

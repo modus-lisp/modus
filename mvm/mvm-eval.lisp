@@ -3489,6 +3489,8 @@
    (a benchmark loop, a decode) runs fully native, not through the trampolines a
    normally-JIT'd caller bakes for runtime-defined callees.  This is the honest
    way to time or run native code that calls runtime DEFUNs."
+  ;; one still packed (mvm/fasl.lisp) has no registered module yet
+  (%packed-ensure)
   (let ((counts (%jit-eager-all)))
     (if (null form)
         counts

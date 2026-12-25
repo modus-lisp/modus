@@ -1260,18 +1260,10 @@
 ;;; Any non-values form implicitly sets MV-COUNT to 1.
 
 (defun %mv-to-list (primary)
-  "Collect multiple values into a list. PRIMARY is the first value."
-  (let ((count (mem-ref +mv-count-addr+ :u64)))
-    (if (zerop count)
-        nil
-        (if (= count 1)
-            (cons primary nil)
-            (let ((result nil)
-                  (i (- count 2)))
-              (loop
-                (when (< i 0) (return (cons primary result)))
-                (setq result (cons (mem-ref (+ +mv-values-addr+ (* i 8)) :u64) result))
-                (setq i (- i 1))))))))
+  "Collect multiple values into a list. PRIMARY is the first value.
+   (The compiler's own loop: a MEM-REF here of +MV-COUNT-ADDR+, a name, is not
+   seen to be in the per-thread window, and read the main thread's slots.)"
+  (multiple-value-list primary :%stored))
 
 ;;; ============================================================
 ;;; Boxed IEEE float slot accessors (#201)
@@ -3917,20 +3909,12 @@
 ;;;
 ;;; values is a compiler special form (compile-values).
 ;;; This function handles the funcall/apply case: (apply #'values list).
-;;; It manually sets the MV buffer and returns the primary value.
-;;; The function epilogue does NOT emit set-mv-count 1 (special-cased in compiler).
+;;; Its body is the compiler's inline VALUES-LIST, which stores them and checks
+;;; how many there are.  The function epilogue does NOT emit set-mv-count 1
+;;; (special-cased in compiler).
 (defun values (&rest args)
   "Return multiple values. Sets MV buffer for count and extra values."
-  (let ((n (length args)))
-    (setf (mem-ref +mv-count-addr+ :u64) n)
-    (let ((cur (if (null args) nil (cdr args)))
-          (idx 0))
-      (loop
-        (when (null cur) (return nil))
-        (setf (mem-ref (+ +mv-values-addr+ (* idx 8)) :u64) (car cur))
-        (setq idx (+ idx 1))
-        (setq cur (cdr cur))))
-    (if (null args) nil (car args))))
+  (values-list args))
 
 ;;; ============================================================
 ;;; Global Variable Store (bare-metal)

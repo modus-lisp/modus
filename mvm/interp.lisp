@@ -1815,10 +1815,11 @@
             ;; is authoritative here: compile-values / the bridge mirror
             ;; write it, the fn epilogue's op-set-mv-count resets it to 1
             ;; (matching native, where they are ONE real location), and the
-            ;; entry above initialized it to 1.  Counts outside [0..64] are
-            ;; treated as 1 (defensive: a raw store aliasing the slot).
+            ;; entry above initialized it to 1.  Counts outside [0..21], more
+            ;; than MV-VALS holds, are treated as 1 (defensive: a raw store
+            ;; aliasing the slot).
             (let ((%mvc (%word->val (mem-read state (%conv-addr #x10000090) 3))))
-              (if (and (integerp %mvc) (>= %mvc 0) (<= %mvc 64) (not (eql %mvc 1)))
+              (if (and (integerp %mvc) (>= %mvc 0) (<= %mvc 21) (not (eql %mvc 1)))
                   (setq *mvm-last-mv* (cons %mvc (%mvm-collect-mv-secs state %mvc)))
                   (setq *mvm-last-mv* nil))
               (return (svref regs +vreg-vr+)))))    ; value directly (boundary-safe)

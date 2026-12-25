@@ -3951,19 +3951,9 @@
 
 ;;; Misc
 (defun values-list (list)
-  "Return elements of LIST as multiple values. Sets MV buffer directly.
-   Cap idx at 16 — see compile-values-list for the rationale."
-  (let ((n (length list)))
-    (setf (mem-ref +mv-count-addr+ :u64) n)
-    (let ((cur (if (null list) nil (cdr list)))
-          (idx 0))
-      (loop
-        (when (null cur) (return nil))
-        (when (>= idx 20) (return nil))   ; the 20 slots #x10000098..#x10000130
-        (setf (mem-ref (+ +mv-values-addr+ (* idx 8)) :u64) (car cur))
-        (setq idx (+ idx 1))
-        (setq cur (cdr cur))))
-    (if (null list) nil (car list))))
+  "Return elements of LIST as multiple values: the compiler's inline VALUES-LIST
+   (COMPILE-VALUES-LIST), here with the error for more than can be stored."
+  (values-list list :%signal %program-error))
 
 (defun set-elt (seq idx val)
   "Set element at IDX in SEQ to VAL.  Signals error if IDX is out of

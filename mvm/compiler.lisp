@@ -13629,17 +13629,14 @@
            ;; from the function (its implicit BLOCK), not the nearest BLOCK NIL.
            ((let ((self (assoc (normalize-name bname) *flet-self-exits* :test #'=)))
               (and self *function-return-label* (eq (cdr self) *function-return-label*)))
-            (compile-form (caddr form) env +vreg-vr+)
-            (when (%uwp-pending-above 0)
-              (emit-ir :push +vreg-vr+)
-              (%emit-uwp-unwind-to 0)
-              (emit-ir :pop +vreg-vr+))
             ;; The return label is AFTER the function's own SET-MV-COUNT 1, so
             ;; this exit must reset the count itself: a single value left the
             ;; LAST call's count behind -- (flet ((f () (+ b (return-from f 5))))
-            ;; (f)) came back as (5 NIL NIL) to MULTIPLE-VALUE-LIST.
-            (unless (tail-form-is-values-p (list (caddr form)))
-              (emit-ir :set-mv-count 1))
+            ;; (f)) came back as (5 NIL NIL) to MULTIPLE-VALUE-LIST.  And with a
+            ;; cleanup on the way the values are held across it, as any lexical
+            ;; exit's are: only the primary was, and the cleanup's own values
+            ;; came back as the others (test/unwind-protect-values.lisp).
+            (%compile-exit-values (caddr form) +vreg-vr+ 0 env)
             (emit-ir :br *function-return-label*))
            (t (compile-return (caddr form) env dest)))))
       ;; VALUES — return multiple values
@@ -25153,14 +25150,12 @@
        (member *current-function-name* '("VALUES" "VALUES-LIST" "%MV-RETURNING")
                :test #'equal)))
 
-(defun %compile-lexical-exit (value-form value-dest target-seq exit-label env)
-  "Compile a lexical non-local exit (RETURN-FROM / RETURN to a BLOCK whose
-   exit-label is reachable in this unit):
+(defun %compile-exit-values (value-form value-dest target-seq env)
+  "The values of a lexical exit, everything but its branch:
      1. evaluate VALUE-FORM into VALUE-DEST (the block's dest) in the
         current dynamic environment;
      2. run the cleanup of every UNWIND-PROTECT entered between the target
-        (TARGET-SEQ) and here, innermost first, preserving the value;
-     3. :br to EXIT-LABEL.
+        (TARGET-SEQ) and here, innermost first, preserving the values.
    When no intervening u-p exists this is exactly the old fast path (no
    push/pop, no extra emission)."
   (if (%uwp-pending-above target-seq)
@@ -25203,7 +25198,13 @@
         ;; -1) 7))) (multiple-value-call ...))) returned -1 with a caller's
         ;; stale count (upstream MISC.159A on aarch64).
         (unless (or (tail-form-is-values-p (list value-form)) (%mv-manual-fn-p))
-          (emit-ir :set-mv-count 1))))
+          (emit-ir :set-mv-count 1)))))
+
+(defun %compile-lexical-exit (value-form value-dest target-seq exit-label env)
+  "Compile a lexical non-local exit (RETURN-FROM / RETURN to a BLOCK whose
+   exit-label is reachable in this unit): its values, with the cleanups on the
+   way (%COMPILE-EXIT-VALUES), then :br to EXIT-LABEL."
+  (%compile-exit-values value-form value-dest target-seq env)
   (%emit-pop-to-label-depth exit-label)
   (emit-ir :br exit-label))
 

@@ -44,6 +44,11 @@
         (chk (list (car body) n :in-a-call)
              (values-of `(list 1 (multiple-value-list (unwind-protect ,body (other-values))) 2))
              (list (list 1 want 2)))
+        ;; RETURN-FROM a local function by its own name, past a cleanup
+        (chk (list (car body) n :own-name)
+             (values-of `(flet ((f () (unwind-protect (return-from f ,body) (other-values))))
+                           (declare (notinline f)) (f)))
+             want)
         ;; the image's own code: HANDLER-BIND calls the body inside an UNWIND-PROTECT
         (chk (list (car body) n :handler-bind)
              (values-of `(handler-bind ((error (lambda (c) c))) ,body)) want)

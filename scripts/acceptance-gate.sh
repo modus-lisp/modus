@@ -188,10 +188,18 @@ fi
 old_tests() { # command class
   local t tests="division-by-zero loop-rotation static-vector interp-lambda-in-list runtime-ops condition-survives-signalling undefined-names lazy-lambdas fasl-progn packed-defuns setq-cons-self gc-in-flight narrow-strings install-entries"
   [ "$2" = 64 ] && tests="$tests u32-vector f64-vector"
+  # each compiled, then replayed from a compile cache that was empty: in the account's own, which
+  # of the two was tested depended on what had run before
+  local cache r=0 pass; cache=$(mktemp -d "$WORKDIR/fasl.XXXXXX")
   for t in $tests; do
     [ -f "$FIX_WT/test/$t.lisp" ] || continue
-    echo "-- $t"; timeout 300 $1 --non-interactive --load "$FIX_WT/test/$t.lisp" < /dev/null || { echo "FAILED: $t"; return 1; }
+    for pass in compiled replayed; do
+      echo "-- $t, $pass"
+      MODUS_FASL_DIR=$cache/ timeout 300 $1 --non-interactive --load "$FIX_WT/test/$t.lisp" < /dev/null ||
+        { echo "FAILED: $t, $pass"; r=1; break 2; }
+    done
   done
+  rm -rf "$cache"; return $r
 }
 old_peas() { # name image-dir runner class
   local img; img=$(find "$WORKDIR/mx-fix/$2/tmp" -maxdepth 1 -type f -name 'modus*' -perm -u+x 2>/dev/null | head -1)

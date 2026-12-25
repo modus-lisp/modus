@@ -172,8 +172,9 @@
 (defpackage :pm2 (:use :cl))
 (eval (read-from-string "(defmacro pm2::twice (x) (list 'quote (list :other x)))"))
 (replay *macros* *macros-octets*)
-;; but for (DEFINES MADE), whose expansion makes a macro as it is compiled
-(check "macros not from source" (- (getf (modus-int::fasl-stats) :rejected) *rejects*) (1))
+;; but for (DEFINES MADE), whose expansion makes a macro as it is compiled; that is not counted
+;; when this file itself comes from the cache
+(check "macros not from source" (<= (- (getf (modus-int::fasl-stats) :rejected) *rejects*) 1) (t))
 (defun packed-macro-p (s)
   (let ((f (modus-int::%raw-macro-expander s)))
     (and *lazy* (eq (modus-int::%prim-aref f 0) (symbol-value (pint "*PACKED-MACRO-CODE*")))

@@ -53,16 +53,18 @@
 (defvar *cons* (list (lambda (n) (let ((l nil)) (dotimes (i n (length l)) (push (list i) l))))))
 (check "collection" (let ((s 0)) (dotimes (i 20 s) (incf s (funcall (car *cons*) 20000)))) (400000))
 
+;; Where a tier does this (it has made the table), a lambda not called yet has the code they all
+;; share, and one that was called has its own.
+(defvar *never-1* (list (lambda (x) (list x 1))))
+(defvar *never-2* (list (lambda (x y) (list y x 2))))
+(defun code (f) (modus-int::%prim-aref f 0))
 (let ((lazy (find-symbol "*LAZY-FORMS*" "MODUS-INT")))
   (when (and lazy (boundp lazy) (symbol-value lazy))
-    (let ((native 0) (none 0) (waiting 0))
-      (maphash (lambda (k v) k
-                 (when (consp (svref v 3))
-                   (cond ((consp (svref v 1)) (incf native))
-                         ((svref v 1) (incf none))
-                         (t (incf waiting)))))
-               (symbol-value lazy))
-      (format t "~&forms with lambdas: ~d native, ~d never called, ~d refused~%" native waiting none)
-      (unless (and (> native 0) (= none 0)) (incf *bad*)))))
+    (let* ((shared (code (car *never-1*)))
+           (called (list *first* (second *fs*) (fourth *fs*) (car *sig*) (car *cons*)))
+           (native (count-if-not (lambda (f) (eq (code f) shared)) called)))
+      (format t "~&lambdas: ~d of ~d called are native~%" native (length called))
+      (check "not called" (eq (code (car *never-2*)) shared) (t))
+      (check "called" (= native (length called)) (t)))))
 (format t "~&LAZY-LAMBDAS ~a~%" (if (zerop *bad*) "ALL PASS" (format nil "~d FAILED" *bad*)))
 (when (> *bad* 0) (sb-ext:exit :code 1 :abort t))

@@ -167,6 +167,43 @@ inductive FI where
   | storeBX (b i s : Nat)
   deriving DecidableEq, Repr
 
+/-- A memory operand: base, index and scale, displacement; `fs`: from the FS base. -/
+structure Mo where
+  b : Option Nat
+  i : Option (Nat × Nat) := none
+  d : UInt64 := 0
+  fs : Bool := false
+  deriving DecidableEq, Repr
+
+/-- The forms that only the collector's own code uses (`Proofs/Cx.lean` runs it).  A `lock` prefix is dropped: one thread's accesses are in order. -/
+inductive GI where
+  /-- `REX.W 0F A3 /r`, memory: CF is the bit `s` of the bit string at the operand -/
+  | bt (a : Mo) (s : Nat)
+  /-- `REX.W 2B/3B /r`, memory: `sub`, `cmp` of a register with a word of memory -/
+  | aluR (op : Alu) (d : Nat) (a : Mo)
+  /-- `fs: REX.W 83 /7 ib`, absolute -/
+  | cmpI (a : Mo) (imm : UInt64)
+  /-- `lock REX.W 01/29 /r`: `add`, `sub` to memory -/
+  | rmw (op : Alu) (a : Mo) (s : Nat)
+  /-- `[lock] REX.W FF /0, /1`: `inc`, `dec` of a word of memory -/
+  | incM (a : Mo)
+  | decM (a : Mo)
+  /-- `lock REX.W 0F B1 /r` -/
+  | cmpxchg (a : Mo) (s : Nat)
+  /-- moves of `w` bytes, zero-extended to the register -/
+  | load (w d : Nat) (a : Mo)
+  | store (w : Nat) (a : Mo) (s : Nat)
+  | storeI (w : Nat) (a : Mo) (imm : UInt64)
+  /-- `41 F7 /0 id`, mod 11: `test r32, imm32` -/
+  | testI32 (d : Nat) (imm : UInt32)
+  /-- `FC`; the direction flag is clear in all of the model but `std ; rep movsb ; cld` -/
+  | cld
+  /-- `68 id`, `6A ib` -/
+  | pushI (imm : UInt64)
+  /-- `F3 48 A5`: `rep movsq` -/
+  | movsq
+  deriving DecidableEq, Repr
+
 /-- The instructions, registers by number. -/
 inductive Instr where
   /-- `REX.W 89 /r` or `REX.W 8B /r`, mod 11: `mov d, s` -/
@@ -342,6 +379,8 @@ inductive Instr where
   | cmove32 (d s : Nat)
   /-- `REX.W C7 /0 id`, memory: `mov qword [base + disp], simm32` -/
   | storeI (base : Nat) (disp : UInt64) (imm : UInt64)
+  /-- a form of the collector's -/
+  | gc (i : GI)
   deriving DecidableEq, Repr
 
 def aluOfExt (n : Nat) : Option Alu :=
@@ -1037,8 +1076,82 @@ def decodeVec : List UInt8 → Option (FI × Nat)
     else none
   | _ => none
 
+/-- Any memory operand but a RIP-relative one.  After the ModRM byte; gives the operand and how many bytes it took. -/
+def moOf (rexX rexB md rm : Nat) (r : List UInt8) : Option (Mo × Nat) :=
+  let fin (b : Option Nat) (i : Option (Nat × Nat)) (n : Nat) (r : List UInt8) : Option (Mo × Nat) :=
+    if md = 0 then some (⟨b, i, 0, false⟩, n)
+    else if md = 1 then (match r with | d :: _ => some (⟨b, i, sx8 d, false⟩, n + 1) | [] => none)
+    else if md = 2 then (rd32 r).map fun d => (⟨b, i, sx32 d, false⟩, n + 4)
+    else none
+  if rm = 4 then
+    match r with
+    | sib :: r' =>
+      let ix := sib.toNat / 8 % 8 + 8 * rexX
+      let i := if ix = 4 then none else some (ix, sib.toNat / 64)
+      if sib.toNat % 8 = 5 ∧ md = 0 then (rd32 r').map fun d => (⟨none, i, sx32 d, false⟩, 5)
+      else fin (some (sib.toNat % 8 + 8 * rexB)) i 1 r'
+    | [] => none
+  else if rm = 5 ∧ md = 0 then none
+  else fin (some (rm + 8 * rexB)) none 0 r
+
+/-- The bytes after a REX prefix (0: none), `lock` before it or not. -/
+def decodeGcR (lock : Bool) (rex : Nat) : List UInt8 → Option (GI × Nat)
+  | o :: m :: r =>
+    let w := rex / 8 % 2
+    let R := 8 * (rex / 4 % 2)
+    let mem (m : UInt8) (r : List UInt8) (k : Nat) (f : Nat → Mo → List UInt8 → Option (GI × Nat)) : Option (GI × Nat) :=
+      if m.toNat / 64 = 3 then none
+      else (moOf (rex / 2 % 2) (rex % 2) (m.toNat / 64) (m.toNat % 8) r).bind fun (a, n) => (f (m.toNat / 8 % 8) a (r.drop n)).map fun (i, j) => (i, j + n + k)
+    if o.toNat = 0x0F then
+      match r with
+      | m' :: r' =>
+        if m.toNat = 0xA3 ∧ w = 1 ∧ lock = false then mem m' r' 3 fun g a _ => some (.bt a (g + R), 0)
+        else if m.toNat = 0xB1 ∧ w = 1 ∧ lock = true then mem m' r' 3 fun g a _ => some (.cmpxchg a (g + R), 0)
+        else if m.toNat = 0xB6 ∧ w = 0 ∧ lock = false then mem m' r' 3 fun g a _ => some (.load 1 (g + R) a, 0)
+        else none
+      | [] => none
+    else if o.toNat = 0xFF then
+      if w = 1 then mem m r 2 fun g a _ => if g = 0 then some (.incM a, 0) else if g = 1 then some (.decM a, 0) else none else none
+    else if lock = true then
+      if o.toNat = 0x01 ∧ w = 1 then mem m r 2 fun g a _ => some (.rmw .add a (g + R), 0)
+      else if o.toNat = 0x29 ∧ w = 1 then mem m r 2 fun g a _ => some (.rmw .sub a (g + R), 0)
+      else none
+    else if o.toNat = 0x2B ∧ w = 1 then mem m r 2 fun g a _ => some (.aluR .sub (g + R) a, 0)
+    else if o.toNat = 0x3B ∧ w = 1 then mem m r 2 fun g a _ => some (.aluR .cmp (g + R) a, 0)
+    else if o.toNat = 0x8B then mem m r 2 fun g a _ => some (.load (4 + 4 * w) (g + R) a, 0)
+    else if o.toNat = 0x89 then mem m r 2 fun g a _ => some (.store (4 + 4 * w) a (g + R), 0)
+    else if o.toNat = 0xC6 then mem m r 2 fun g a t => if g = 0 then t.head?.map fun x => (.storeI 1 a x.toUInt64, 1) else none
+    else if o.toNat = 0xF7 ∧ w = 0 ∧ m.toNat / 64 = 3 ∧ m.toNat / 8 % 8 = 0 then (rd32 r).map fun i => (.testI32 (m.toNat % 8 + 8 * (rex % 2)) i, 6)
+    else none
+  | _ => none
+
+/-- The forms of `GI`. -/
+def decodeGc : List UInt8 → Option (GI × Nat)
+  | [] => none
+  | o :: r =>
+    let rex (lock : Bool) (k : Nat) : List UInt8 → Option (GI × Nat)
+      | x :: r' => if 0x40 ≤ x.toNat ∧ x.toNat < 0x50 then (decodeGcR lock (x.toNat - 0x40) r').map fun (i, n) => (i, n + 1 + k) else none
+      | [] => none
+    if o.toNat = 0xF0 then rex true 1 r
+    else if o.toNat = 0xFC then some (.cld, 1)
+    else if o.toNat = 0x68 then (rd32 r).map fun i => (.pushI (sx32 i), 5)
+    else if o.toNat = 0x6A then r.head?.map fun i => (.pushI (sx8 i), 2)
+    else if o.toNat = 0x8B then decodeGcR false 0 (o :: r)
+    else match r with
+      | a :: b :: r' =>
+        if o.toNat = 0xF3 then if a.toNat = 0x48 ∧ b.toNat = 0xA5 then some (.movsq, 3) else none
+        else if o.toNat = 0x64 then
+          match r' with
+          | c :: d :: r'' =>
+            if a.toNat = 0x48 ∧ b.toNat = 0x83 ∧ c.toNat = 0x3C ∧ d.toNat = 0x25 then
+              (rd32 r'').bind fun x => (r''.drop 4).head?.map fun i => (.cmpI ⟨none, none, sx32 x, true⟩ (sx8 i), 10)
+            else none
+          | _ => none
+        else rex false 0 (o :: r)
+      | _ => none
+
 /-- Decoding: `decode`, `decodeX` for what that does not know, then the float instructions, the
-block operations' forms, `decodeSys` and the vector instructions. -/
+block operations' forms, `decodeSys`, the vector instructions and the collector's forms. -/
 def fetch (here : Nat) (l : List UInt8) : Option (Instr × Nat) :=
   match decode here l with
   | some r => some r
@@ -1054,7 +1167,10 @@ def fetch (here : Nat) (l : List UInt8) : Option (Instr × Nat) :=
         | none =>
           match decodeSys l with
           | some r => some r
-          | none => (decodeVec l).map fun (i, n) => (.sse i, n)
+          | none =>
+            match decodeVec l with
+            | some (i, n) => some (.sse i, n)
+            | none => (decodeGc l).map fun (i, n) => (.gc i, n)
 
 theorem fetch_of_decode {here : Nat} {l : List UInt8} {r : Instr × Nat} (h : decode here l = some r) :
     fetch here l = some r := by unfold fetch; rw [h]
@@ -1195,6 +1311,48 @@ def udividend (hi lo : UInt64) : Nat := hi.toNat * 2 ^ 64 + lo.toNat
 def divOk (hi lo d : UInt64) : Prop := d.toNat ≠ 0 ∧ udividend hi lo / d.toNat < 2 ^ 64
 instance (hi lo d : UInt64) : Decidable (divOk hi lo d) := by unfold divOk; infer_instance
 
+/-- `rep movsq`, DF clear. -/
+def movsqUp (m : Nat → UInt8) (d s : UInt64) : Nat → (Nat → UInt8)
+  | 0 => m
+  | n + 1 => movsqUp (write64 m d (read64 m s)) (d + 8) (s + 8) n
+
+def Mo.ea (a : Mo) (m : X) : UInt64 :=
+  (if a.fs then m.fs else 0) + ((match a.b with | some b => m.reg b | none => 0) + (match a.i with | some (i, s) => m.reg i <<< UInt64.ofNat s | none => 0) + a.d)
+
+/-- What a form of the collector's does.  `z`, `s`, `o`: ZF, SF and OF where the manual leaves them undefined. -/
+def GI.exec (next : Nat) (z s o : Bool) (m : X) : GI → X
+  | .bt a r => { m with rip := next, cf := (read64 m.mem (a.ea m + Sh.val .sar (m.reg r) 6 <<< 3) >>> (m.reg r &&& 63)) &&& 1 == 1, sf := s, of := o }
+  | .aluR op d a =>
+    let v := read64 m.mem (a.ea m)
+    { m with rip := next, reg := if op = Alu.cmp then m.reg else upd m.reg d (op.val (m.reg d) v) }.setFlags (op.flags (m.reg d) v)
+  | .cmpI a imm => { m with rip := next }.setFlags (Alu.flags .cmp (read64 m.mem (a.ea m)) imm)
+  | .rmw op a r =>
+    let v := read64 m.mem (a.ea m)
+    { m with rip := next, mem := write64 m.mem (a.ea m) (op.val v (m.reg r)) }.setFlags (op.flags v (m.reg r))
+  | .incM a =>
+    let v := read64 m.mem (a.ea m) + 1
+    { m with rip := next, mem := write64 m.mem (a.ea m) v, zf := v == 0, sf := sgn v, of := v == 0x8000000000000000 }
+  | .decM a =>
+    let v := read64 m.mem (a.ea m) - 1
+    { m with rip := next, mem := write64 m.mem (a.ea m) v, zf := v == 0, sf := sgn v, of := v == 0x7FFFFFFFFFFFFFFF }
+  | .cmpxchg a r =>
+    let v := read64 m.mem (a.ea m)
+    let eq := m.reg 0 == v
+    { m with rip := next, reg := if eq then m.reg else upd m.reg 0 v, mem := if eq then write64 m.mem (a.ea m) (m.reg r) else m.mem }.setFlags
+      (Alu.flags .cmp (m.reg 0) v)
+  | .load w d a => { m with rip := next, reg := upd m.reg d (readZ m.mem (a.ea m) w) }
+  | .store w a r => { m with rip := next, mem := writeN m.mem (a.ea m) (m.reg r) w }
+  | .storeI w a imm => { m with rip := next, mem := writeN m.mem (a.ea m) imm w }
+  | .testI32 d imm => { m with rip := next }.setFlags (Alu.flags32 .and (m.reg d).toUInt32 imm)
+  | .cld => { m with rip := next }
+  | .pushI imm => { m with rip := next, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) imm }
+  | .movsq => { m with
+      rip := next, reg := upd (upd (upd m.reg 6 (m.reg 6 + 8 * m.reg 1)) 7 (m.reg 7 + 8 * m.reg 1)) 1 0,
+      mem := movsqUp m.mem (m.reg 7) (m.reg 6) (m.reg 1).toNat }
+
+theorem GI.same (next : Nat) (z s o : Bool) (m : X) (i : GI) : (i.exec next z s o m).fs = m.fs ∧ (i.exec next z s o m).xmm = m.xmm ∧ (i.exec next z s o m).gs = m.gs := by
+  cases i <;> exact ⟨rfl, rfl, rfl⟩
+
 /-- What one instruction does; `next` is the address after it.  Shifts leave the flags
 anything (the manual defines them, but no template reads them). -/
 inductive Exec (next : Nat) : Instr → X → X → Prop where
@@ -1255,6 +1413,7 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
        let dv := ival (m.reg s)
        { m with rip := next, reg := upd (upd m.reg 0 (wOfInt (n.tdiv dv))) 2 (wOfInt (n.tmod dv)),
                 zf, sf, cf, of })
+  | gc {m i z s o} : Exec next (.gc i) m (GI.exec next z s o m i)
   | jcc {m cc t} : Exec next (.jcc cc t) m { m with rip := if cc.holds m then t.toNat else next }
   | jmp {m t} : Exec next (.jmp t) m { m with rip := t.toNat }
   | loadAbs {m d a} : Exec next (.loadAbs d a) m { m with rip := next, reg := upd m.reg d (read64 m.mem a) }
@@ -1474,7 +1633,7 @@ theorem Reaches.mono {code : List UInt8} {base : Nat} {P Q : X → Prop} {m : X}
   h.trans fun m' hp => .done (hpq m' hp)
 
 theorem Exec.fs_eq {next : Nat} {i : Instr} {m m' : X} (h : Exec next i m m') : m'.fs = m.fs := by
-  cases h <;> rfl
+  cases h <;> first | rfl | exact (GI.same ..).1
 
 theorem Step.fs_eq {code : List UInt8} {base : Nat} {m m' : X} (h : Step code base m m') : m'.fs = m.fs :=
   let ⟨_, _, _, _, hx⟩ := h; hx.fs_eq
@@ -1493,7 +1652,7 @@ theorem Same.rfl {m : X} : Same m m := ⟨Eq.refl _, Eq.refl _, Eq.refl _⟩
 theorem Same.next {m m1 m2 : X} (h : Same m1 m2) (h' : Same m m1) : Same m m2 := ⟨h.1.trans h'.1, h.2.1.trans h'.2.1, h.2.2.trans h'.2.2⟩
 
 theorem Exec.same {next : Nat} {i : Instr} {m m' : X} (h : Exec next i m m') : Same m m' := by
-  cases h <;> exact ⟨_root_.rfl, _root_.rfl, _root_.rfl⟩
+  cases h <;> first | exact ⟨_root_.rfl, _root_.rfl, _root_.rfl⟩ | exact GI.same ..
 
 theorem Reaches.keepX {code : List UInt8} {base : Nat} {P : X → Prop} {m : X}
     (h : Reaches code base P m) : Reaches code base (fun m' => P m' ∧ Same m m') m := by
@@ -1667,6 +1826,7 @@ def exec1 (next : Nat) : Instr → X → Option X
   | .cmove32 d s, m => some { m with rip := next, reg := upd m.reg d ((if m.zf then m.reg s else m.reg d) &&& 0xFFFFFFFF) }
   | .storeI b x imm, m => some { m with rip := next, mem := write64 m.mem (m.reg b + x) imm }
   | .sse i, m => some (i.exec next m)
+  | .gc i, m => some (GI.exec next m.zf m.sf m.of m i)
 
 theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = some m') (hi : ∀ j, i ≠ .sse j) :
     Exec next i m m' := by

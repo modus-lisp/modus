@@ -100,18 +100,9 @@ theorem rd32_le32n (n : Nat) (h : n < 2 ^ 32) (rest : List UInt8) :
   have : (n : Int) % 2 ^ 32 = n := Int.emod_eq_of_lt (by omega) (by omega)
   rw [this]; rfl
 
-theorem sse_fs (r : List UInt8) : decodeSse (100 :: r) = none := by
-  rcases r with _ | ⟨c, _ | ⟨m, r⟩⟩ <;> rfl
-
-theorem vec_fs (r : List UInt8) : decodeVec (100 :: r) = none := by
-  rcases r with _ | ⟨o, _ | ⟨c, r⟩⟩ <;> rfl
-
-theorem fetch_fs (here : Nat) (r : List UInt8) : fetch here (0x64 :: r) = decodeFs r := by
-  show (match decodeFs r with
-    | some r => some r
-    | none => match decodeSse (0x64 :: r) with | some r => some r | none => match decodeBlk (0x64 :: r) with | some r => some r | none => (match decodeSys (0x64 :: r) with | some r => some r | none => (decodeVec (0x64 :: r)).map fun (i, n) => (.sse i, n))) = _
-  rw [show (0x64 : UInt8) = 100 from rfl, sse_fs, vec_fs]
-  cases decodeFs r <;> rfl
+theorem fetch_fs {here : Nat} {r : List UInt8} {x : Instr × Nat} (h : decodeFs r = some x) : fetch here (0x64 :: r) = some x := by
+  have h1 : decodeX here (0x64 :: r) = some x := h
+  exact fetch_of_decodeX rfl h1
 
 theorem decodeFs_win {l : List UInt8} {r : Instr × Nat} (hs : segOf (decode 0 l) = none)
     (h : decodeWin l = some r) : decodeFs l = some r := by
@@ -132,8 +123,8 @@ theorem fetch_setNargs (here n : Nat) (hn : n < 256) (rest : List UInt8) :
     fetch here (emitT (.setNargs n) ++ rest) = some (.storeFs 4 nargsA (UInt64.ofNat n), 12) := by
   have e : emitT (.setNargs n) ++ rest = 0x64 :: 0xC7 :: 0x04 :: 0x25 :: (le32 0x10000150 ++ (le32 n ++ rest)) := by
     simp [emitT]
-  rw [e, fetch_fs]
-  refine decodeFs_win rfl ?_
+  rw [e]
+  refine fetch_fs (decodeFs_win rfl ?_)
   show (rd32 (le32 0x10000150 ++ (le32 n ++ rest))).bind (fun d =>
     (rd32 ((le32 0x10000150 ++ (le32 n ++ rest)).drop 4)).map fun i => (Instr.storeFs 4 (sx32 d) i.toUInt64, 12)) = _
   rw [rd32_le32, show (le32 0x10000150 ++ (le32 n ++ rest)).drop 4 = le32 n ++ rest from rfl, rd32_le32n _ (by omega)]
@@ -147,8 +138,8 @@ theorem fetch_setMv (here n : Nat) (hn : n < 256) (rest : List UInt8) :
   have e : emitT (.setMv n) ++ rest =
       0x64 :: 0x48 :: 0xC7 :: 0x04 :: 0x25 :: (le32 0x10000090 ++ (le32 (2 * n) ++ rest)) := by
     simp [emitT]
-  rw [e, fetch_fs]
-  refine decodeFs_win rfl ?_
+  rw [e]
+  refine fetch_fs (decodeFs_win rfl ?_)
   show (rd32 (le32 0x10000090 ++ (le32 (2 * n) ++ rest))).bind (fun d =>
     (rd32 ((le32 0x10000090 ++ (le32 (2 * n) ++ rest)).drop 4)).map fun i => (Instr.storeFs 8 (sx32 d) (sx32 i), 13)) = _
   rw [rd32_le32, show (le32 0x10000090 ++ (le32 (2 * n) ++ rest)).drop 4 = le32 (2 * n) ++ rest from rfl,
@@ -164,7 +155,7 @@ theorem fetch_loadNargs (here : Nat) (rest : List UInt8) :
 theorem fetch_fsMem {c : List UInt8} {i i' : Instr} (here : Nat) (rest : List UInt8)
     (hd : decode 0 (c ++ rest) = some (i, c.length)) (hs : segOf (some (i, c.length)) = some (i', c.length + 1)) :
     fetch here ((0x64 :: c) ++ rest) = some (i', (0x64 :: c).length) := by
-  rw [List.cons_append, fetch_fs, decodeFs_seg (by rw [hd, hs])]; rfl
+  rw [List.cons_append, fetch_fs (decodeFs_seg (by rw [hd, hs]))]; rfl
 
 /-- The read of a window `:load`, by width code. -/
 theorem seg_loadWF {dd pa w : Nat} (hdd : dd < 16) (hpa : pa < 16) (hw : w < 4) :

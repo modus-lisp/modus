@@ -46,6 +46,11 @@ structure Act where
   /-- the FS and GS bases: a system call can move them, and a switch back may be on another thread -/
   sb : Bases
 
+/-- The words from RSP up that the program knows, in a frame of `n` slots: the pushed words, the slots, what it knew of its caller's. -/
+def Act.ups (A : Act) (n : Nat) : List (Option UInt64) :=
+  (List.range (A.stack.length + n + 14)).map (fun j => if j < A.stack.length then A.stack[j]?.join else
+    if j = A.stack.length ∨ A.stack.length + n < j then none else A.slot (A.stack.length + n - j)) ++ A.up
+
 inductive FOp where
   | push (r : Nat)
   | pop (d : Nat)

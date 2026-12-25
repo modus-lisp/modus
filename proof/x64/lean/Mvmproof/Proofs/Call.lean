@@ -464,8 +464,8 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) (hw : E
     (hG : P.fn g = some G) {n z : Nat} {c : Ctx} {K K0 : Nat → Bool} {A A0 : Act} {L : List Hfr} {R : Ends}
     {m m1 ml : X} {b : Nat} {l : List KEv} (hb : b < 2 ^ 64) (hbk : ∀ i, (E.kern i).mv (UInt64.ofNat b) = UInt64.ofNat b)
     (h : Here E n z c K A L m) (hf : Fits n A.stack.length z) (hfG : Fits G.n 0 (down n A.stack.length z))
-    (hrun : Runs E P gc g 0 (down n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) R)
-    (ih : Good code base E P adr g 0 (down n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) R)
+    (hrun : Runs E P gc g 0 (down n A.stack.length z) (A.sub n) (fun v => K v || spilled v) R)
+    (ih : Good code base E P adr g 0 (down n A.stack.length z) (A.sub n) (fun v => K v || spilled v) R)
     (hml : ARep c K0 A0 ml) (l4 : ml.reg 4 = m.reg 4) (lm : ml.mem = m.mem)
     (r1 : m1.reg = upd m.reg 4 (m.reg 4 - 8)) (e1 : m1.mem = write64 m.mem (m.reg 4 - 8) (UInt64.ofNat b))
     (f1 : m1.fs = m.fs ∧ m1.gs = m.gs) (hr : m1.rip = ent g ∨ m1.rip = obj g)
@@ -481,9 +481,9 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) (hw : E
   unfold frameBytes at hbb
   have e8 := sub8_toNat (r := m.reg 4) (by omega)
   have r14 : m1.reg 4 = m.reg 4 - 8 := by rw [r1, upd_eq]
-  have hE : Entry c.toEnv G.n (fun v => K v || spilled v) A.s A.stack A.sb m1 := by
+  have hE : Entry c.toEnv G.n (fun v => K v || spilled v) A.s (A.ups c.n) A.sb m1 := by
     refine ⟨fun v hv hk => ?_, fun v hv => by simp [hv], by rw [r14, e8]; omega,
-      by rw [r14, e8]; omega, hh, fun x hx hT => ?_, fun j w hj a ha => ?_, f1.1.trans hfs.1, f1.2.trans hfs.2.2⟩
+      by have := hA.ups_top; rw [r14, e8]; omega, hh, fun x hx hT => ?_, fun j w hj a ha => ?_, f1.1.trans hfs.1, f1.2.trans hfs.2.2⟩
     · simp only [Bool.or_eq_false_iff] at hk
       rw [← hA.regs v hv hk.1]
       cases hq : phys v with
@@ -491,8 +491,9 @@ theorem call_ok (hP : Placed P gc code base ent obj adr) (hA' : E.Apart) (hw : E
       | none => rw [phys_none hv hq] at hk; cases hk.2
     · rw [e1, wr_byte _ _ (by omega) (by omega)]; exact hA.heap x hx hT
     · have hj' := (List.getElem?_eq_some_iff.mp hj).1
+      have := hA.ups_top
       rw [r14, e8] at ha
-      rw [e1, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.stk j w hj a (by omega)
+      rw [e1, rd_other _ _ (by omega) (by omega) (by omega)]; exact hA.ups hj (by omega)
   have hW1 : Win c.fs L m1.mem :=
     Win.congr hw (by omega) (fun x hx => by have := hx.1.2.2; rw [e1, wr_byte _ _ (by omega) (by omega)]) hW
   refine (enter_ok hP hG ih hE (fun w hw => by rw [r1, upd_ne (by decide)]; exact hA.cenv w hw)
@@ -1668,20 +1669,26 @@ theorem runs_ok {code : List UInt8} {base : Nat} {E : Env} {P : Prog} {gc : Bool
     have hz := H.room hfit
     obtain ⟨hA, rfl, -⟩ := H
     exact (gcEnd_ok (hP.ins _ _ _ _ hf hi) hm hA hz hok hu hst).monoK fun m' ⟨h1, h3, h4⟩ => ⟨⟨h3, h4⟩, hlg, h1⟩
-  | @gcOff f pc z A K F o s' hf hfit hi hok hu hst _ _ =>
+  | @gcOff f pc z A K F o s' hf hfit hi hok hu hst al _ =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
-    obtain ⟨hA, rfl, -, -, hfs, -⟩ := H
-    exact sweepOff_ok (hP.ins _ _ _ _ hf hi) hm hA hz hok hu hst hfs.sb hlg fun m' l' lg => ⟨trivial, lg, trivial⟩
+    obtain ⟨hA, rfl, hn, hp, hfs, -⟩ := H
+    exact sweepOff_ok (hP.ins _ _ _ _ hf hi) hm hA hz hok hu hst hfs.sb hlg hp al.2 fun m' l' lg => ⟨trivial, by rw [hn] at lg; exact lg, trivial⟩
   | @gcGo f pc z A K R F o s' s2 hf hfit hi hok hu hst sw hst2 _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'
     have hz := H.room hfit
     obtain ⟨hA, rfl, hn, hp, hfs, hL, h0, hcp, hW⟩ := H
     have al : c.Al := ⟨sw.al.1, by have := sw.al.2; omega, hA.hi⟩
-    exact (sweep_ok (hP.ins _ _ _ _ hf hi) hm hA hz hp hok hu hst sw hst2 hfs.sb hlg).trans fun m' l' ⟨r', sb, lg, hR⟩ =>
+    have go := sweep_ok (hP.ins _ _ _ _ hf hi) hm hA hz hp hok hu hst sw (by rw [hn]; exact hst2) hfs.sb hlg
+    rw [hn] at go
+    exact go.trans fun m' l' ⟨r', sb, lg, hR⟩ =>
       (ih _ (c.mv _) L m' l' hf ⟨hR, rfl, hn, hp, .lost sb, hL, h0, hcp, hW⟩ r' lg).mono fun _ _ h => ⟨h.1.mv al, h.2.mv⟩
+  | @still f pc z A K R F hf hfit al _ ih =>
+    intro F' c L m l hf' H hm hlg
+    refine (ih F' c L m l hf' H hm hlg).mono fun _ _ h => ⟨Fin.mv (by obtain ⟨hA, rfl, -, hp, -⟩ := H; exact ⟨al.1, by have := al.2; omega, hA.hi⟩) ?_, h.2.mv⟩
+    rw [Ctx.mv_id]; exact h.1
   | @clone f pc z A K R F hf hfit hi hfit3 hu hst hret hOt hO _ ih =>
     intro F' c L m l hf' H hm hlg
     rw [hf] at hf'; cases hf'

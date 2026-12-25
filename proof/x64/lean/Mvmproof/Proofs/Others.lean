@@ -94,6 +94,7 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | gcOff a1 a2 a3 a4 a5 a6 a7 a8 =>
     exact .gcOff a1 a2 a3 a4 a5 a6 a7 fun h => a8 ⟨⟨h.1.top, h.1.al, h.1.own, fun x hx y hy hh => h.1.oth x hx y hy ⟨h3 _ hh, hh.2⟩⟩, h.2⟩
   | gcGo a1 a2 a3 a4 a5 a6 a7 a8 _ ih => exact .gcGo a1 a2 a3 a4 a5 a6 ⟨a7.top, a7.al, a7.own, fun x hx y hy hh => a7.oth x hx y hy (hH hh)⟩ a8 ih
+  | still a1 a2 a3 _ ih => exact .still a1 a2 a3 ih
   | clone a1 a2 a3 a4 a5 a6 a7 a8 a9 _ ih =>
     exact .clone a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun x hx => let ⟨a, h, e⟩ := a9 x hx; ⟨a, hO h, e⟩) ih
   | signals a1 a2 a3 a4 a5 a6 _ ih => exact .signals a1 a2 a3 a4 a5 (fun i hi x hx => let ⟨a, h, e⟩ := a6 i hi x hx; ⟨a, hO h, e⟩) ih
@@ -273,6 +274,7 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | gcEnd a1 a2 a3 a4 a5 a6 => exact hs.to fun x _ => by rw [step_gc a6]; rfl
   | gcGo a1 a2 a3 a4 a5 a6 a7 a8 _ ih =>
     exact (ih (KeptM.to ⟨fun _ _ => rfl, hs.1, hs.2⟩ fun x _ => by rw [step_mem (gc_plain a6) a8]; rfl)).mv
+  | still a1 a2 a3 _ ih => exact (ih hs).mv
   | sysOff => exact hs.2
   | gcOff => exact ⟨hs.1, hs.2⟩
   | tls a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x hx => stepT_out a6 hx)
@@ -326,7 +328,7 @@ theorem Runs.off_head (h : Runs E P gc f pc z A K R) : ∀ {w}, R = .off w →
     intro w e; subst e
     exact ih (by cases R0 <;> first | exact e0.symm | cases e0)
   | ret | callT | callIndT | callA | callIndA | callGT | callIndGT | restoreCtx | longjmp | sysX | exit | stop | gcEnd => intro w e; cases e
-  | callG _ _ _ _ _ _ ih | callIndG _ _ _ _ _ _ _ _ _ ih | caughtG _ _ _ _ _ _ _ _ _ ih | gcGo _ _ _ _ _ _ _ _ _ ih
+  | callG _ _ _ _ _ _ ih | callIndG _ _ _ _ _ _ _ _ _ ih | caughtG _ _ _ _ _ _ _ _ _ ih | gcGo _ _ _ _ _ _ _ _ _ ih | still _ _ _ _ ih
   | resume _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => exact fun e => ih (Ends.mv_off e)
   | _ => first | (rename_i ih; exact ih) | (rename_i ih _; exact ih)
 

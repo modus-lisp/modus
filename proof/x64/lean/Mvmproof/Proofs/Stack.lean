@@ -813,4 +813,61 @@ theorem ret_ok {code rest : List UInt8} {base a : Nat} (hb : base ≤ a) (hd : c
   · show upd m1.reg 4 (m1.reg 4 + 8) 3 = _; rw [upd_ne (by decide)]; exact D.rbx
   · show upd m1.reg 4 (m1.reg 4 + 8) q = _; rw [upd_ne q4]; exact D.regs q q3 q4 q5
 
+/-! ## What the program knows of the stack -/
+
+theorem Act.ups_len (A : Act) (n : Nat) : (A.ups n).length = A.stack.length + n + 14 + A.up.length := by
+  unfold Act.ups; rw [List.length_append, List.length_map, List.length_range]
+
+theorem Act.ups_push {A A1 : Act} {n : Nat} {o : Option UInt64} (h1 : A1.stack = o :: A.stack) (h2 : A1.slot = A.slot) (h3 : A1.up = A.up) :
+    A1.ups n = o :: A.ups n := by
+  refine List.ext_getElem? fun j => ?_
+  cases j with
+  | zero =>
+    unfold Act.ups
+    rw [List.getElem?_append_left (by rw [List.length_map, List.length_range]; omega), List.getElem?_map, List.getElem?_range (by omega), h1]; rfl
+  | succ j =>
+    rw [List.getElem?_cons_succ]
+    unfold Act.ups
+    rw [h1, h2, h3, List.length_cons]
+    by_cases h : j < A.stack.length + n + 14
+    · rw [List.getElem?_append_left (by rw [List.length_map, List.length_range]; omega), List.getElem?_append_left (by rw [List.length_map, List.length_range]; omega),
+        List.getElem?_map, List.getElem?_map, List.getElem?_range (by omega), List.getElem?_range h, Option.map_some, Option.map_some, List.getElem?_cons_succ]
+      rw [show A.stack.length + 1 + n - (j + 1) = A.stack.length + n - j by omega]
+      congr 1
+      by_cases h4 : j < A.stack.length
+      · rw [if_pos (by omega), if_pos h4]
+      · rw [if_neg (by omega), if_neg h4]
+        by_cases h5 : j = A.stack.length ∨ A.stack.length + n < j
+        · rw [if_pos (by omega), if_pos h5]
+        · rw [if_neg (by omega), if_neg h5]
+    · rw [List.getElem?_append_right (by rw [List.length_map, List.length_range]; omega), List.getElem?_append_right (by rw [List.length_map, List.length_range]; omega),
+        List.length_map, List.length_range, List.length_map, List.length_range]
+      congr 1; omega
+
+/-- They are there, from RSP up. -/
+theorem ARep.ups {c : Ctx} {k : Nat → Bool} {A : Act} {m : X} (h : ARep c k A m) {j : Nat} {w : UInt64} (hj : (A.ups c.n)[j]? = some (some w)) {a : UInt64}
+    (ha : a.toNat = (m.reg 4).toNat + 8 * j) : read64 m.mem a = w := by
+  have hg := h.geo; have ht := h.top; have hh := h.hi
+  unfold frameBytes at hg
+  unfold Act.ups at hj
+  by_cases h1 : j < A.stack.length + c.n + 14
+  · rw [List.getElem?_append_left (by rw [List.length_map, List.length_range]; exact h1), List.getElem?_map, List.getElem?_range h1, Option.map_some, Option.some.injEq] at hj
+    split at hj
+    · rename_i h2
+      refine h.stk j w ?_ a ha
+      rw [List.getElem?_eq_getElem h2, Option.join_some] at hj
+      rw [List.getElem?_eq_getElem h2, hj]
+    split at hj
+    · cases hj
+    · exact h.slots _ w (by omega) hj a (by omega)
+  · rw [List.getElem?_append_right (by rw [List.length_map, List.length_range]; omega), List.length_map, List.length_range] at hj
+    have hl := (List.getElem?_eq_some_iff.mp hj).1
+    rw [rd_congr (M' := c.M0) (by omega) fun x h1 h2 => h.up x (by omega) (by omega)]
+    exact h.args _ w hj a (by omega)
+
+theorem ARep.ups_top {c : Ctx} {k : Nat → Bool} {A : Act} {m : X} (h : ARep c k A m) : (m.reg 4).toNat + 8 * (A.ups c.n).length ≤ c.hi := by
+  have hg := h.geo; have ht := h.top
+  unfold frameBytes at hg
+  rw [Act.ups_len]; omega
+
 end Mvmproof

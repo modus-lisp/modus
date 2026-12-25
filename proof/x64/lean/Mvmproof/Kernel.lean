@@ -122,6 +122,11 @@ inductive Arg where
   | val (v : UInt64)
   | ptr (ws : List UInt64)
 
+/-- What a program knows of the words the collector finds at a call: the registers', and words on the stack. -/
+structure Roots where
+  reg : Nat → Option UInt64
+  stk : UInt64 → Prop
+
 /-- What the spec's program asked of the kernel: a call, the memory then being `M`; or a byte
 written to standard output (the serial port of a hosted build: `write(1, a, 1)`, the byte at
 `a`, a word of the trap's own). -/
@@ -136,7 +141,7 @@ inductive Ev where
   memory and the bases then -/
   | away (a : UInt64) (r : Nat → Option UInt64) (M : Nat → UInt8) (b : Bases)
   /-- a collection: what the program knows of the registers at the call, the memory and the bases then -/
-  | gc (r : Nat → Option UInt64) (M : Nat → UInt8) (b : Bases)
+  | gc (r : Roots) (M : Nat → UInt8) (b : Bases)
 
 /-- The machine's call is the spec's: the memories agree on the program's bytes, `O`; at a collection RSP is on the stack, `S`. -/
 def EvOk (O S : UInt64 → Prop) : Ev → KEv → Prop
@@ -148,7 +153,8 @@ def EvOk (O S : UInt64 → Prop) : Ev → KEv → Prop
   | .cpu q, .cpu q' => q' = q
   | .away a r M b, .away m => m.reg 11 = a ∧ (∀ p w, r p = some w → m.reg p = w) ∧
       (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b
-  | .gc r M b, .gc m => (∀ p w, r p = some w → m.reg p = w) ∧ (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b ∧ S (m.reg 4)
+  | .gc r M b, .gc m => (∀ p w, r.reg p = some w → m.reg p = w) ∧ (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b ∧ S (m.reg 4) ∧
+      ∀ w, r.stk w → ∃ a : UInt64, a.toNat % 8 = 0 ∧ (m.reg 4).toNat ≤ a.toNat ∧ S (a + 7) ∧ read64 m.mem a = w
   | _, _ => False
 
 /-- The machine made the spec's calls. -/

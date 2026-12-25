@@ -787,7 +787,7 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     subst hx
     have e : optIns (labOf F0) pc (x.at (labOf F0) pc) (F0.body.drop (pc + 1)) (.op o) = .op o := by
       cases o <;> first | rfl | (simp only [step, branch] at hst; (try split at hst) <;> cases hst)
-    exact .gcOff (opt_fn hf) hfit (a.trans (congrArg _ e)) ho hu hst a1 a2
+    exact .gcOff (F := ⟨F0.n, optB F0.body⟩) (opt_fn hf) hfit (a.trans (congrArg _ e)) ho hu hst a1 a2
   | @gcGo f pc z A K R F0 o s' s2 hf hfit hi ho hu hst sw hst2 _ ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
@@ -806,7 +806,11 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     have e2 : nextFs (labOf F0) pc (x.at (labOf F0) pc) (F0.body.drop (pc + 1)) (.op o) = {} := by
       cases o <;> first | rfl | (simp only [step, branch] at hst; (try split at hst) <;> cases hst)
     rw [e2] at b
-    exact .gcGo (opt_fn hf) hfit (a.trans (congrArg _ e)) ho hu hst sw hst2 (ih hf b .nil)
+    exact .gcGo (F := ⟨F0.n, optB F0.body⟩) (opt_fn hf) hfit (a.trans (congrArg _ e)) ho hu hst sw hst2 (ih hf b .nil)
+  | still hf hfit al _ ih =>
+    intro F x A' hF hA hR
+    rw [hf] at hF; cases hF
+    exact .still (opt_fn hf) (hR.same.2.2 hfit) al (ih hf hA hR)
   | exit hf hfit hi a1 =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF

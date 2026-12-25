@@ -335,7 +335,7 @@ theorem pairAt {m : X} (hm : PairStart m) {κ : Bool → Nat → Ans} {st : Bool
 /-- Nobody asks for a collection. -/
 theorem pairNoGc {m : X} (hm : PairStart m) {κ : Bool → Nat → Ans} {st : Bool → Stt} (hκ : ∀ j k, pairY.Good j (κ j k)) (h0 : st false = m.stt)
     {hh : Bool → Option (List Ev)} {i : Bool} (hc : Chain pairY pairEnt pairEnt pairD (fun j => pairR j (κ j) (st j)) κ st false hh i)
-    {li l : List Ev} {r : Nat → Option UInt64} {M : Nat → UInt8} {b : Bases} : ¬ Next (pairR i (κ i) (st i)).log li (.gc r M b) l := by
+    {li l : List Ev} {r : Roots} {M : Nat → UInt8} {b : Bases} : ¬ Next (pairR i (κ i) (st i)).log li (.gc r M b) l := by
   intro hN
   obtain ⟨-, ⟨v0, lg0, E0⟩, -⟩ := (h0 ▸ pairR0 hm (hκ false) : Good0 (κ false) (st false) (pairR false (κ false) (st false)))
   rcases pairAt hm hκ h0 hc with ⟨rfl, -⟩ | ⟨rfl, -, -, I⟩ | ⟨rfl, -⟩

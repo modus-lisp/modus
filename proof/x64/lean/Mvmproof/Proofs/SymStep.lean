@@ -241,7 +241,7 @@ theorem call_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
     rw [List.getElem?_eq_none (by simpa using hi)]; rfl
   have ⟨k19, r19⟩ := H.r _ _ h19
   have hK : ∀ i, K i = false → spilled i = false → (K i || spilled i) = false := fun i h h' => by rw [h, h']; rfl
-  obtain ⟨s1, K1, h1, h2, h3, h4, h5⟩ := SU (ρ.sub1 (s.args S.n) s.m) (A.enter A.stack) (fun v => K v || spilled v) (down F.n A.stack.length z) rfl rfl
+  obtain ⟨s1, K1, h1, h2, h3, h4, h5⟩ := SU (ρ.sub1 (s.args S.n) s.m) (A.sub F.n) (fun v => K v || spilled v) (down F.n A.stack.length z) rfl rfl
     (by unfold down; omega)
     (fun i hi => by
       have hi19 : i < 19 := by omega
@@ -259,10 +259,10 @@ theorem call_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
     (hK 19 k19 rfl) r19 ⟨Gs.I, Gs.F, fun i h1 h2 h3 => by rw [hg i h1]; exact Gs.X i h1 h2 h3,
       by rw [hg _ (by decide), Gs.gs, ← H.sb]; rfl, by rw [hg _ (by decide), Gs.fs, ← H.sb]; rfl⟩
     (by show readZ A.s.mem (A.sb.fs + nargsA) 4 = _; rw [H.sb, H.na _ hna]; rfl)
-    (fun y hy => by rw [show (A.enter A.stack).sb = A0.sb from H.sb] at hy; exact H.m y hy)
-    (fun y hy => by rw [show (A.enter A.stack).sb = A0.sb from H.sb] at hy; exact W y hy)
+    (fun y hy => by rw [show (A.sub F.n).sb = A0.sb from H.sb] at hy; exact H.m y hy)
+    (fun y hy => by rw [show (A.sub F.n).sb = A0.sb from H.sb] at hy; exact W y hy)
     (fun c hh => by
-      rw [show (A.enter A.stack).sb = A0.sb from H.sb, ← C.sub1_holds]
+      rw [show (A.sub F.n).sb = A0.sb from H.sb, ← C.sub1_holds]
       exact hc _ (List.mem_map_of_mem hh))
   refine ⟨_, _, ?_, fun R hR => .call hF (by unfold Fits; omega) hb h1 hR⟩
   refine ⟨?_, H.len, H.sl, H.st, fun _ _ _ h => (by cases h), fun _ h => (by cases h), ?_, H.up, H.hd, H.hd0, H.w, H.sb⟩
@@ -295,7 +295,7 @@ theorem call_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok 
     · exact ⟨k19', r19'.trans (H.r _ _ h).2⟩
   · intro y hy
     show s1.mem y.toNat = _
-    rw [T.sub1_mm]; exact h5 y (by rw [show (A.enter A.stack).sb = A0.sb from H.sb]; exact hy)
+    rw [T.sub1_mm]; exact h5 y (by rw [show (A.sub F.n).sb = A0.sb from H.sb]; exact hy)
 
 theorem step_goes (hF : P.fn f = some F) (H : Rep1 ρ A0 F.n s A K) (Gs : Λ.Ok ρ A0.sb) (W : ∀ y, CcW A0.sb.fs y → E.O y)
     {sum : Nat → Option Summ} (SU : ∀ g S, sum g = some S → SumOk E P gc Λ g S) {h : List (T × T)} {or or' : List Bool} {i : Ins} (hb : F.body[pc]? = some i)

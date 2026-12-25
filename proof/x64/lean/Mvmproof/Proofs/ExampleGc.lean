@@ -122,7 +122,7 @@ theorem gcRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) (full :
   have sw' : E.Swept 280 (E.kern 0) := ⟨sw.top, ⟨sw.al.1, by have := sw.al.2; omega⟩, sw.own, sw.oth⟩
   let A1 : Act := ⟨s.clobber, [some (s.reg 4)], fun _ => none, up, none, 0, 0, [], fun _ => none, b⟩
   let K1 := kF gcK ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none, b⟩ (.push 4)
-  obtain ⟨r, Kr, rg, M, b', h, h1, h2, h3, h4⟩ := gcRuns1 E (A := A1.enter A1.stack) (K := fun v => K1 v || spilled v) rfl rfl rfl rfl rfl rfl full (by decide) sw' room
+  obtain ⟨r, Kr, rg, M, b', h, h1, h2, h3, h4⟩ := gcRuns1 E (A := A1.sub _) (K := fun v => K1 v || spilled v) rfl rfl rfl rfl rfl rfl full (by decide) sw' room
   obtain ⟨r2, Kr2, g, g1, g2, g3, g4⟩ := gcRuns2 E (A := (A1.mv (E.kern 0).mv).back r b [.gc rg M b']) (K := kBack K1 Kr) (w := (E.kern 0).mv (s.reg 4)) rfl rfl rfl h1
   refine ⟨r2, Kr2, rg, M, b', .fr (o := .push 4) rfl ft0 rfl (show (4 : Nat) < 20 by decide) (fun v h => ?_) rfl <| .callG (A := A1) (K := K1) rfl (ft1 _) rfl h g, g1, g2.trans h2, ?_, g4.trans h4⟩
   · cases h

@@ -26,7 +26,7 @@ meaning when
   every instruction wants its frame, the pushed words and five words more inside them.
 
 **A call.**  The callee starts with the caller's registers, an empty operand stack, nothing in
-its frame slots, and the caller's pushed words above it.  When it returns the caller has its
+its frame slots, and the caller's pushed words above it, then what is known of the caller's frame (`Act.ups`).  When it returns the caller has its
 pushed words and its frame again, V4 (RBX, saved by the callee's prologue) and V9-V15 (spill
 slots of the caller's own frame); VR is the result; VA, VL and VN are the callee's.  V0-V3 and
 V5-V8 are unknown: x64 passes them in registers the callee is free to use.
@@ -153,6 +153,9 @@ structure Prog where
 def Act.enter (A : Act) (up : List (Option UInt64)) : Act :=
   ⟨A.s.clobber, [], fun _ => none, up, A.cenv, A.hd, A.hd, A.w, fun _ => none, A.sb⟩
 
+/-- The activation of what a function of `n` slots calls. -/
+def Act.sub (A : Act) (n : Nat) : Act := A.enter (A.ups n)
+
 /-- The caller's after the call, `s1` being the callee's last state and `w` what the kernel was
 asked by then, `b` the bases.  The callee may have set the closure environment. -/
 def Act.back (A : Act) (s1 : S) (b : Bases) (w : List Ev) : Act :=
@@ -271,17 +274,20 @@ def Act.mv (ρ : UInt64 → UInt64) (A : Act) : Act :=
            stack := A.stack.map (Option.map ρ), slot := fun i => (A.slot i).map ρ, up := A.up.map (Option.map ρ), cenv := A.cenv.map ρ }
 
 /-- What the program knows of the registers at a check's call of the collector (RAX is the check's own). -/
-def gcR (K : Nat → Bool) (A : Act) : Nat → Option UInt64
+def gcG (K : Nat → Bool) (A : Act) : Nat → Option UInt64
   | 6 => known K A.s 0 | 7 => known K A.s 1 | 8 => known K A.s 2 | 9 => known K A.s 3 | 3 => known K A.s 4
   | 1 => known K A.s 5 | 2 => known K A.s 6 | 10 => known K A.s 7 | 11 => known K A.s 8
   | 12 => known K A.s 17 | 14 => known K A.s 18 | 15 => known K A.s 19 | 13 => A.cenv
   | _ => none
 
+/-- The same, and of the words on the stack, the frame's `n` slots and its callers'. -/
+def gcR (n : Nat) (K : Nat → Bool) (A : Act) : Roots := ⟨gcG K A, fun w => some w ∈ A.ups n⟩
+
 /-- After a collection answered `a`. -/
-def Act.swept (A : Act) (K : Nat → Bool) (a : Ans) : Act :=
+def Act.swept (A : Act) (n : Nat) (K : Nat → Bool) (a : Ans) : Act :=
   { A.mv a.mv with
     s := ⟨fun v => if v = 17 then a.reg 12 else if v = 18 then a.reg 14 else if 17 ≤ v then A.s.reg v else a.mv (A.s.reg v), none, none, a.oput A.s.mem⟩,
-    w := .gc (gcR K A) A.s.mem A.sb :: A.w, fp := fun _ => none }
+    w := .gc (gcR n K A) A.s.mem A.sb :: A.w, fp := fun _ => none }
 
 /-- What is asked of a collection's answer, the frame's return address `z` bytes above the stack's low end: it scanned
 this stack to its top, its words at multiples of 8; it left the addresses in it alone, and the handler frames.  (What it did
@@ -412,51 +418,51 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
       o.ok → (∀ v ∈ usesF o, K v = false) → stepF F.n K A o = some A' →
       Runs E P gc f (pc + 1) z A' (kF K A o) R → Runs E P gc f pc z A K R
   | call {f pc z A K R F g s1 K1 b w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.ret s1 K1 b w) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => K v || spilled v) (.ret s1 K1 b w) →
       Runs E P gc f (pc + 1) z (A.back s1 b w) (kBack K K1) R → Runs E P gc f pc z A K R
   | callInd {f pc z A K R F j q g s1 K1 b w} : P.fn f = some F → Fits F.n A.stack.length z →
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.ret s1 K1 b w) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => indK q K v || spilled v) (.ret s1 K1 b w) →
       Runs E P gc f (pc + 1) z (A.back s1 b w) (kBack (indK q K) K1) R → Runs E P gc f pc z A K R
   /-- a longjmp out of the callee to a handler of the caller's or further out: the caller leaves
   as it was at the call -/
   | callT {f pc z A K F g d s g' Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.thr d s g' Kt B KB w) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => K v || spilled v) (.thr d s g' Kt B KB w) →
       Runs E P gc f pc z A K (.thr d s g' Kt A K w)
   | callIndT {f pc z A K F j q g d s g' Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.thr d s g' Kt B KB w) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => indK q K v || spilled v) (.thr d s g' Kt B KB w) →
       Runs E P gc f pc z A K (.thr d s g' Kt A K w)
   /-- with collections in the callee -/
   | callG {f pc z A K R F g ρ s1 K1 b w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.moved ρ (.ret s1 K1 b w)) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => K v || spilled v) (.moved ρ (.ret s1 K1 b w)) →
       Runs E P gc f (pc + 1) z ((A.mv ρ).back s1 b w) (kBack K K1) R → Runs E P gc f pc z A K (R.mv ρ)
   | callIndG {f pc z A K R F j q g ρ s1 K1 b w} : P.fn f = some F → Fits F.n A.stack.length z →
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.moved ρ (.ret s1 K1 b w)) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => indK q K v || spilled v) (.moved ρ (.ret s1 K1 b w)) →
       Runs E P gc f (pc + 1) z ((A.mv ρ).back s1 b w) (kBack (indK q K) K1) R → Runs E P gc f pc z A K (R.mv ρ)
   | callGT {f pc z A K F g ρ d s g' Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.moved ρ (.thr d s g' Kt B KB w)) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => K v || spilled v) (.moved ρ (.thr d s g' Kt B KB w)) →
       Runs E P gc f pc z A K (.moved ρ (.thr d s g' Kt (A.mv ρ) K w))
   | callIndGT {f pc z A K F j q g ρ d s g' Kt B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.moved ρ (.thr d s g' Kt B KB w)) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => indK q K v || spilled v) (.moved ρ (.thr d s g' Kt B KB w)) →
       Runs E P gc f pc z A K (.moved ρ (.thr d s g' Kt (A.mv ρ) K w))
   /-- a switch away in the callee, and back to a context of the caller's or further out -/
   | callA {f pc z A K F g ρ n lo h r M b B KB w} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) (.moved ρ (.away n lo h r M b B KB w)) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => K v || spilled v) (.moved ρ (.away n lo h r M b B KB w)) →
       Runs E P gc f pc z A K (.moved ρ (.away F.n lo h r M b (A.mv ρ) K w))
   | callIndA {f pc z A K F j q g ρ n lo h r M b B KB w} : P.fn f = some F → Fits F.n A.stack.length z →
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) (.moved ρ (.away n lo h r M b B KB w)) →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => indK q K v || spilled v) (.moved ρ (.away n lo h r M b B KB w)) →
       Runs E P gc f pc z A K (.moved ρ (.away F.n lo h r M b (A.mv ρ) K w))
   /-- the callee exits, or is not followed -/
   | callX {f pc z A K F g R} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.call g) →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => K v || spilled v) R → R.quits →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => K v || spilled v) R → R.quits →
       Runs E P gc f pc z A K R
   | callIndX {f pc z A K F j q g R} : P.fn f = some F → Fits F.n A.stack.length z →
       F.body[pc]? = some (.callInd j q) → okReg q → K q = false → P.ptr (tgt j (A.s.reg q)) = some g →
-      Runs E P gc g 0 (down F.n A.stack.length z) (A.enter A.stack) (fun v => indK q K v || spilled v) R → R.quits →
+      Runs E P gc g 0 (down F.n A.stack.length z) (A.sub F.n) (fun v => indK q K v || spilled v) R → R.quits →
       Runs E P gc f pc z A K R
   /-- with the handlers it armed disarmed -/
   | ret {f pc z A K F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .ret →
@@ -614,14 +620,17 @@ inductive Runs (E : Env) (P : Prog) (gc : Bool) : Nat → Nat → Nat → Act �
   /-- it finds no room, and there is some after the collection -/
   | gcGo {f pc z A K R F o s' s2} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
       o.ok → (∀ v ∈ uses o, K v = false) → step A.s o = .gc s' → E.Swept z (E.kern A.w.length) →
-      step (A.swept K (E.kern A.w.length)).s o = .next s2 →
-      Runs E P gc f (pc + 1) z { A.swept K (E.kern A.w.length) with s := s2 } (kAfter o K) R →
+      step (A.swept F.n K (E.kern A.w.length)).s o = .next s2 →
+      Runs E P gc f (pc + 1) z { A.swept F.n K (E.kern A.w.length) with s := s2 } (kAfter o K) R →
       Runs E P gc f pc z A K (R.mv (E.kern A.w.length).mv)
   /-- it finds no room, and the answer is not what is asked of a collection: the run not followed past it -/
   | gcOff {f pc z A K F o s'} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some (.op o) →
       o.ok → (∀ v ∈ uses o, K v = false) → step A.s o = .gc s' → E.hi % 8 = 0 ∧ (E.lo + z) % 8 = 0 →
-      ¬ (E.Swept z (E.kern A.w.length) ∧ E.col (.gc (gcR K A) A.s.mem A.sb) (E.kern A.w.length)) →
-      Runs E P gc f pc z A K (.off (.gc (gcR K A) A.s.mem A.sb :: A.w))
+      ¬ (E.Swept z (E.kern A.w.length) ∧ E.col (.gc (gcR F.n K A) A.s.mem A.sb) (E.kern A.w.length)) →
+      Runs E P gc f pc z A K (.off (.gc (gcR F.n K A) A.s.mem A.sb :: A.w))
+  /-- a run with no collection is one with a collection that moves nothing -/
+  | still {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → E.hi % 8 = 0 ∧ (E.lo + z) % 8 = 0 →
+      Runs E P gc f pc z A K R → Runs E P gc f pc z A K (R.mv _root_.id)
   /-- the thread has a stack; the answer is the parent's, its number or an error -/
   | clone {f pc z A K R F} : P.fn f = some F → Fits F.n A.stack.length z → F.body[pc]? = some .clone →
       Fits F.n (A.stack.length + 3) z → (∀ v, v < 3 → K v = false) → sarW (A.s.reg 1) 1 ≠ 0 → (E.kern A.w.length).ret ≠ 0 →
@@ -775,7 +784,7 @@ theorem Runs.thr_le {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K
   | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih | callGT _ _ _ _ ih | callIndGT _ _ _ _ _ _ _ ih => exact fun e => ih e
   | callG _ _ _ _ _ _ ih | callIndG _ _ _ _ _ _ _ _ _ ih => exact fun e => ih (by rwa [Ends.mv_to] at e)
   | ret | exit | sysX | sysOff | stop | gcEnd | gcOff | restoreOff => intro _ e; cases e
-  | gcGo _ _ _ _ _ _ _ _ _ ih => exact fun e => ih (by rwa [Ends.mv_to] at e)
+  | gcGo _ _ _ _ _ _ _ _ _ ih | still _ _ _ _ ih => exact fun e => ih (by rwa [Ends.mv_to] at e)
   | callX _ _ _ _ hq | callIndX _ _ _ _ _ _ _ hq => intro _ e; rw [hq.to] at e; cases e
   | tail _ _ _ _ _ ih => exact fun e => ih e
   | setjmp _ _ _ _ _ _ hn ih =>
@@ -797,6 +806,7 @@ theorem Runs.keeps {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K 
     (h : Runs E P gc f pc z A K R) {w : UInt64} (hw : (E.lo ≤ w.toNat ∧ w.toNat < E.hi) ∨ ∀ i, (E.kern i).mv w = w) : R.keeps w := by
   induction h with
   | gcGo _ _ _ _ _ _ sw _ _ ih => exact ih.mv (hw.elim (fun h => sw.own w h.1 h.2) fun h => h _)
+  | still _ _ _ _ ih => exact ih.mv rfl
   | callG _ _ _ _ _ ih1 ih | callIndG _ _ _ _ _ _ _ _ ih1 ih | caughtG _ _ _ _ _ _ _ _ ih1 ih
   | resume _ _ _ _ _ _ _ _ _ _ _ _ _ ih1 ih => exact ih.mv ih1
   | callGT _ _ _ _ ih | callIndGT _ _ _ _ _ _ _ ih | callA _ _ _ _ ih | callIndA _ _ _ _ _ _ _ ih => exact ih

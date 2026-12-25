@@ -170,11 +170,6 @@ theorem Mv.gc_eq {O : UInt64 → Prop} {C : X → Ans → Prop} {code : List UIn
   | @cpu _ _ q h => have := hf.symm.trans h.2.1; cases q <;> cases this
   | gc _ h => exact ⟨_, h, _, rfl⟩
 
-theorem mvMem_id {lo hi : Nat} {M : Nat → UInt8} : mvMem _root_.id lo hi M M = M := by
-  funext x; unfold mvMem; split
-  · exact congrFun (write64_same M _) x
-  · rfl
-
 /-- Two collections one after the other. -/
 theorem mvMem_comp {ρ ρ' : UInt64 → UInt64} {s hi : Nat} {M M1 : Nat → UInt8} (hs : s % 8 = 0) (hh : hi % 8 = 0) (hi64 : hi < 2 ^ 64)
     (h : ∀ x, s ≤ x → x < hi → M1 x = mvMem ρ s hi M M x) {x : Nat} (h1 : s ≤ x) (h2 : x < hi) :
@@ -349,7 +344,7 @@ def Woven (Y : Lay ι) (ent obj : Nat → Nat) (D : ι → Strand) (R : ι → (
 variable (C code base) in
 /-- Or the machine is at a call of the collector, where a stack's spec has it, and the collector has no answer. -/
 def Starved (Y : Lay ι) (ent obj : Nat → Nat) (D : ι → Strand) (R : ι → (Nat → Ans) → Stt → Ends) (i0 : ι) (m0 : X) (run : Nat → X) : Prop :=
-  ∃ (κ : ι → Nat → Ans) (st : ι → X) (n : Nat) (i : ι) (hh : ι → Option (List Ev)) (li l : List Ev) (r : Nat → Option UInt64) (M : Nat → UInt8) (b : Bases),
+  ∃ (κ : ι → Nat → Ans) (st : ι → X) (n : Nat) (i : ι) (hh : ι → Option (List Ev)) (li l : List Ev) (r : Roots) (M : Nat → UInt8) (b : Bases),
     (∀ j k, Y.Good j (κ j k)) ∧ st i0 = m0 ∧
     Chain Y ent obj D (fun j => R j (κ j) (st j).stt) κ (fun j => (st j).stt) i0 hh i ∧ hh i = some li ∧
     Next (R i (κ i) (st i).stt).log li (.gc r M b) l ∧ EvOk Y.O (Y.stk i) (.gc r M b) (.gc (run n)) ∧
@@ -404,7 +399,7 @@ theorem sweep (H : Weave Y P gc ent obj D R i0 m0)
     case neg => exact .inl ⟨κs, bs, n', i, hh, li, l, r, M, b, gd, hb, Ic, hli, hN, evO, hj, fun a h => hs ⟨a, h⟩⟩
     refine .inr ?_
     obtain ⟨sfs, sc⟩ := H.scan κs (fun j => (bs j).stt) gd hs0 Ic hli hN
-    have cl : ∀ {a}, C (run n') a → Y.Coll i (run n') a := hC hj ((X.sb_eq ev3).1.trans sfs) ev4
+    have cl : ∀ {a}, C (run n') a → Y.Coll i (run n') a := hC hj ((X.sb_eq ev3).1.trans sfs) ev4.1
     obtain ⟨a0, ha0⟩ := Mv.gc_eq hj (hx n' (by obtain ⟨a, h⟩ := hs; exact ⟨_, .gc (j := run n') hj h⟩))
     have w1 := ws_gc (Y := Y) (C := C) (i0 := i0) hj
     dsimp only at w1
@@ -427,7 +422,7 @@ theorem sweep (H : Weave Y P gc ent obj D R i0 m0)
       rw [hf]; show mvMem _ _ _ _ _ _ = _
       refine if_neg fun h => ?_
       rw [CL.top] at h
-      have : Y.stk i x := ⟨Nat.le_trans ev4.1 h.1, h.2⟩
+      have : Y.stk i x := ⟨Nat.le_trans ev4.1.1 h.1, h.2⟩
       rcases hxk with hx | hx
       · exact H.ok.stk hk hx this
       · exact H.ok.sw this hx

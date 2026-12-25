@@ -937,6 +937,19 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 46. **The collector read against what is asked of it** (2026-12-25; `docs/collector.md`).  Stage 2, first step: a reading, no proof.  The conditions hold, given an invariant `Moved` does not mention (each reached object has its
    start and cons bits) and a larger `Ch` than the example's.  Three bugs in modus, all outside what the coroutine theorems cover.
 
+47. **`copy_object` and `scan_word`** (2026-12-25).  Stage 2, first proof: the collector's two subroutines, the 1154 bytes at 0x1f08d79, as they are in the image.
+   - **Running machine code on symbols** (`Cx.lean`; sound: `Proofs/Cx.lean`, `CxIns.lean`, `CxRun.lean`).  The collector does not come from bytecode, so there is no spec to run.  `Cs.run` follows the bytes from one offset to
+     another, for given answers to what they ask; it gives registers, stack and memory as expressions and lists what must be so (`Cn`).  `run_ok`: the machine goes that way.  `rt_lit%` makes a routine's table from its bytes and
+     `Rt.Ok` says that it is what they decode to; `goes_def` runs a piece, and the kernel checks the run (`CollRuns.lean`, 50 pieces, a few seconds).
+     The model of the machine got the instructions that only the collector uses (`GI` in `X64.lean`: `bt`, `rep movsq`, memory to memory arithmetic, `cmpxchg` ...).
+   - **The marks** (`CollMark.lean`).  A mark is a bit of a byte (`bitAt`); what the collector does to read and to set one is that, and setting one changes no other.
+   - **Copying** (`CollCpd.lean`, `CollObj.lean`).  `Cpd`: the words are at the new place, the old one's first word says where, the new one has its marks, nothing else has changed.
+   - **`sw_ok`** (`CollScan.lean`): for the word at `c`, one of three (`Scan`): it is no pointer (`Isp`) and stays; its object has been copied and it becomes the new address; its object is copied to the end of the copies.
+   - **The example** (`CollEx.lean`) has the layout of a running CLI, read from its low memory: a root with a cons; the machine moves it.
+
+   **Asked for**: one thread (no gate at 0x10000FF8), no old space (R12 = R14 = 0), where the heap, the bitmaps, the low words and the stack are apart (`Geo.Ok`, `Geo.At`, `Geo.Stk`).  A pointer's object ends in its space,
+   and a first word that looks like a forward is one: both are the business of the invariant of the loop, which is next, with the scan of the copies.
+
 The image has no instruction left without a spec.
 
 ## Open decisions 

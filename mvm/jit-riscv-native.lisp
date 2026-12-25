@@ -274,8 +274,11 @@
     (%nrv-root-set *nrv-consts*)
     (setq *nrv-translated* 0 *nrv-refused* nil *nrv-done* nil *nrv-pending* nil
           *nrv-stubs* (make-hash-table :test (quote equal))
+          *nrv-tramps* (make-array 16) *nrv-inline-calls* nil
           *nrv-forms* (make-hash-table) *nrv-forms-translated* 0 *nrv-why* nil
-          *nrv-at* nil *nrv-ready* t))
+          *nrv-at* nil)
+    (dotimes (i 16) (setf (svref *nrv-tramps* i) (make-hash-table)))
+    (setq *nrv-ready* t))
   t)
 
 ;;; ---------------------------------------------------------------------------
@@ -393,14 +396,77 @@
     (rv-emit-auipc buf +rv-t1+ (logand (ash (- offset lo) -12) #xFFFFF))
     (rv-emit-jalr buf +rv-x0+ +rv-t1+ lo)))
 
+;;; TRAMPOLINES.  SET-NARGS and the CALL of an image function are 20 bytes at every site.
+;;; An image function never moves and is never late-bound, so the count and the jump are
+;;; written once for each (function, count), and a site is one JAL of them: 4 bytes.  The
+;;; trampoline JUMPS, with the site's return address still in ra, so the callee returns to
+;;; the site.  JAL reaches +-1 MB: a trampoline further back than half of that is written
+;;; again beside the module that wants it.
+
+;; Argument count -> (address of image function -> address of its latest trampoline).
+(defvar *nrv-tramps*)
+;; This module's own: (target count . place), TARGET and PLACE from the module's start.
+(defvar *nrv-new-tramps*)
+;; The PCs of the SET-NARGSs whose CALL goes through one; NIL: every call written out.
+(defvar *nrv-tramp-sites*)
+;; T: every call written out at its site.
+(defvar *nrv-inline-calls*)
+(defconstant +nrv-tramp-reach+ #x80000)
+
+(defun %nrv-plan-tramps (insns calls)
+  "Add to *NRV-TRAMP-SITES* each SET-NARGS of one function, INSNS, directly followed by a
+   CALL of an image function that is no branch's target."
+  (let ((targets (make-hash-table)) (previous nil))
+    (dolist (d insns)
+      (when (or (<= +op-br+ (cadr d) +op-bnnull+) (= (cadr d) +op-bvs+))
+        (setf (gethash (+ (cdddr d) (car (last (caddr d)))) targets) t)))
+    (dolist (d insns)
+      (when (and previous (= (cadr d) +op-call+)
+                 (>= (first (caddr d)) +nrv-rt-base+)
+                 (integerp (gethash (first (caddr d)) calls))
+                 (< (first (caddr previous)) (length *nrv-tramps*))
+                 (not (gethash (car d) targets)))
+        (setf (gethash (car previous) *nrv-tramp-sites*) (gethash (first (caddr d)) calls)))
+      (setq previous (and (= (cadr d) +op-set-nargs+) d)))))
+
+(defun %nrv-tramp-place (base target nargs)
+  "The place, from BASE, of the trampoline for TARGET (an image function's offset from BASE)
+   with NARGS arguments."
+  (let ((a (gethash (+ base target) (svref *nrv-tramps* nargs))))
+    (if (and a (< (- base a) +nrv-tramp-reach+))
+        (- a base)
+        (let ((new nil))
+          (dolist (x *nrv-new-tramps*)
+            (when (and (= (first x) target) (= (second x) nargs)) (setq new x)))
+          (unless new
+            (setq new (list* target nargs 0))
+            (push new *nrv-new-tramps*))
+          (cddr new)))))
+
+(defun %nrv-emit-tramps (buf pass2)
+  "The code of *NRV-NEW-TRAMPS*, after the module's functions, their places noted: PASS2's
+   calls were emitted for the places it was given, so they must be the ones it makes."
+  (dolist (x *nrv-new-tramps*)
+    (when (and pass2 (/= (cddr x) (rv-current-offset buf)))
+      (error "riscv native tier: a trampoline expected at ~D is at ~D" (cddr x) (rv-current-offset buf)))
+    (setf (cdr (cdr x)) (rv-current-offset buf))
+    (translate-mvm-insn-riscv buf +op-set-nargs+ (list (second x)) 0)
+    (%nrv-emit-far-jump buf (- (first x) (rv-current-offset buf)))))
+
+(defun %nrv-keep-tramps (base)
+  "The module is written: later ones call its trampolines."
+  (when *nrv-new-tramps*
+    (%nrv-shared
+      (dolist (x *nrv-new-tramps*)
+        (setf (gethash (+ base (first x)) (svref *nrv-tramps* (second x))) (+ base (cddr x)))))))
+
 (defun %nrv-emit-pass (buf base fns decoded calls label-map undefined zero-divide pass2)
   "Emit FNS' code (DECODED: an instruction list for each) into BUF from its start: an alist
    (NAME . POSITION).  Pass 1 fills LABEL-MAP, and gives each function's end under the
    complement of its start; %NRV-SHORTEN makes those pass 2's places.  BASE is 16-aligned,
    so aligned in BUF is aligned in memory."
-  (declare (ignore base))
   (setf (rv-buffer-position buf) 0)
-  (let ((out nil))
+  (let ((out nil) (sent nil))                ; SENT: the last SET-NARGS made its CALL too
     (dolist (f fns)
       ;; :fn-addr ORs in tag 3, and a tag is the low four bits
       (loop until (zerop (logand (rv-current-offset buf) 15)) do (rv-emit-nop buf))
@@ -418,6 +484,11 @@
           (when (or (= op +op-div+) (= op +op-mod+))
             (%nrv-emit-zero-divide-check buf (second operands) (third operands) zero-divide))
           (cond
+            (sent (setq sent nil))
+            ((and (= op +op-set-nargs+) *nrv-tramp-sites* (gethash pc *nrv-tramp-sites*))
+             (let ((place (%nrv-tramp-place base (gethash pc *nrv-tramp-sites*) (first operands))))
+               (rv-emit-jal buf +rv-ra+ (if pass2 (- place (rv-current-offset buf)) 0))
+               (setq sent t)))
             ((= op +op-li-const+)
              (%nrv-emit-load-object buf (first operands) (%nrv-const-slot (second operands))))
             ((= op +op-tailcall+)
@@ -433,11 +504,12 @@
                                          :label-map label-map :function-table calls)))))
       (unless pass2
         (setf (gethash (lognot (second f)) label-map) (rv-current-offset buf))))
+    (%nrv-emit-tramps buf pass2)
     (nreverse out)))
 
 (defun %nrv-shorten (fns decoded label-map)
   "Choose the short branches (RV-PLAN-SHORT) and move LABEL-MAP's places to where they are
-   with them: 4 bytes less for each."
+   with them: 4 bytes less for each.  Returns the place where the last function ends."
   (let ((at 0))
     (dolist (f fns)
       (let* ((insns (pop decoded)) (start (gethash (second f) label-map))
@@ -448,7 +520,8 @@
           (dolist (d insns)
             (setf (gethash (car d) label-map) (- (gethash (car d) label-map) down))
             (when (gethash (cdddr d) *rv-short*) (setq down (+ down 4))))
-          (setq at (- end down)))))))
+          (setq at (- end down)))))
+    at))
 
 (defun %nrv-emit-module (buf base fns decoded fn-table rt)
   "FNS' code in BUF, for BASE: an alist (NAME . POSITION), or NIL (*NRV-WHY*)."
@@ -475,12 +548,23 @@
     (dolist (g *riscv-genarith-offsets*)
       (setf (gethash (cdr g) calls) (- (%nrv-image-fn-addr (car g)) base)))
     (setq undefined (- undefined base))
-    (dolist (insns decoded) (rv-plan-fused insns))
+    (dolist (insns decoded)
+      (rv-plan-fused insns)
+      (when *nrv-tramp-sites* (%nrv-plan-tramps insns calls)))
     (%nrv-emit-pass buf base fns decoded calls label-map undefined zero-divide nil)
     (when *riscv-unimpl-ops*                   ; no use in the second pass
       (setq *nrv-why* (list :unimplemented (mapcar (function car) (riscv-unimplemented-report))))
       (return-from %nrv-emit-module nil))
-    (%nrv-shorten fns decoded label-map)
+    (let ((end (%nrv-shorten fns decoded label-map)))
+      (when *nrv-new-tramps*
+        ;; the first emitted is the list's first; all follow the last function
+        (let ((down (- (cddr (first *nrv-new-tramps*)) end)))
+          (dolist (x *nrv-new-tramps*) (setf (cdr (cdr x)) (- (cddr x) down)))))
+      (when (and *nrv-tramp-sites* (>= (rv-current-offset buf) +nrv-tramp-reach+))
+        ;; too long for JAL to be sure of reaching: again, every call written out
+        (setq *nrv-tramp-sites* nil *nrv-new-tramps* nil)
+        (clrhash *rv-short*)
+        (return-from %nrv-emit-module (%nrv-emit-module buf base fns decoded fn-table rt))))
     (dolist (l locals) (setf (gethash (car l) calls) (gethash (cdr l) label-map)))
     (%nrv-emit-pass buf base fns decoded calls label-map undefined zero-divide t)))
 
@@ -511,6 +595,8 @@
          (*rv-safe-leave-offset* (and (aref x 10) (- (aref x 10) base)))
          (*rv-shared-offsets* (vector (- (aref x 3) base) (- (aref x 4) base)
                                       (- (aref x 5) base)))
+         (*nrv-new-tramps* nil)
+         (*nrv-tramp-sites* (if *nrv-inline-calls* nil (make-hash-table)))
          (*rv-fused* (make-hash-table)) (*rv-short* (make-hash-table))
          (*rv-last-cmp-rs1* +rv-t3+) (*rv-last-cmp-rs2* +rv-t4+)
          (*rv-locals-bytes* 0)
@@ -528,6 +614,7 @@
             (progn
               (dotimes (i size) (setf (mem-ref (+ base i) :u8) (aref bytes i)))
               (%jit-icache-flush base size)
+              (%nrv-keep-tramps base)
               (setq *nrv-ptr* (+ base size))))))
     (mapcar (lambda (e) (cons (car e) (%word->val (+ base (cdr e) +tag-function+)))) entries)))
 

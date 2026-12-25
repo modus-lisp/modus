@@ -43,7 +43,7 @@ theorem hb_of (hS : S.Ok) {j : ι} {c : Bc} {κ : Nat → Ans} {M0 M : Nat → U
   exact
     { cx := b.cx md R
       st := st
-      rm := ⟨R.all.2.lo, R.all.2.hi, by omega, by omega, fun y h1 h2 => hS.VW (hS.hp ⟨h1, h2⟩), fun g a h1 h2 k => R.all.2.bit g a ⟨h1, h2⟩ k j κ, fun a ha i hi => by
+      rm := ⟨R.all.2.lo, R.all.2.hi, by omega, by omega, fun y h1 h2 => hS.VW (hS.hp ⟨h1, h2⟩), fun g a h1 h2 k => ((R.all.2.tabs g).1 a (hS.new ⟨h1, h2⟩) j κ).1 k, fun a ha i hi => by
         obtain ⟨-, h1, h2⟩ := hS.cfg a ha i hi
         exact ⟨h1 j, fun h => h.1.elim h2 fun ⟨k, h⟩ => h1 k h⟩⟩
       dis := fun y h1 h2 => dis y ⟨h1, h2⟩
@@ -57,33 +57,10 @@ structure HpOk (S : Sys ι) (c : Bc) : Prop where
   nb : ∀ y, S.Hp y → y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000
 theorem HpOk.zz {c : Bc} (h : HpOk S c) : Zok S (Zb keys c) := ⟨fun y q => h.zh.V y (.inl q), fun a ha i hi q => h.zh.off a ha i hi (.inl q)⟩
 
-/-- The words the computations know each other by that are the same in every epoch: all but the value in flight. -/
-def SwW0 (S : Sys ι) (a : UInt64) : Prop :=
-  a = S.G.cur ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ a = S.fl k ∨ a = S.ss k ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
-theorem SwW0.v (hS : S.Ok) {a : UInt64} (h : SwW0 S a) : In8 S.V0 a := by
-  rcases h with rfl | ⟨k, rfl | rfl | rfl | rfl | ⟨o, ho, rfl⟩⟩
-  · exact hS.sw0.cur
-  · exact hS.sw0.state _ (hS.id k)
-  · exact hS.sw0.last _ (hS.id k)
-  · exact (hS.sw0.scan _ (hS.id k)).1
-  · exact (hS.sw0.scan _ (hS.id k)).2 16 (by simp)
-  · exact hS.sw0.save _ (hS.id k) o ho
 /-- What makes `HpOk` so in every epoch: the bytes a binding writes are among `V0`, and none of a switch's. -/
 structure BcOk (S : Sys ι) (c : Bc) : Prop where
   V : ∀ y, Zb keys c y → S.V0 y
   off : ∀ a, SwW0 S a → In8 (fun y => ¬ Zb keys c y) a
-/-- And the coroutine's element of `*co-fns*`: in none of its words. -/
-theorem _root_.Mvmproof.Co.Sys.Ok.elz (hS : S.Ok) (j : ι) : Zok S (El (S.el j)) := by
-  refine ⟨fun y ⟨i, hi, e⟩ => .inr (.inl (e ▸ Sys.Vo.el hi)), fun a ha i hi q => ?_⟩
-  obtain ⟨i', hi', e⟩ := q
-  have k : a = S.c2 + 7 ∨ SwW0 S a := by
-    rcases ha with h | h | h
-    · exact .inr (.inl h)
-    · exact .inl h
-    · exact .inr (.inr h)
-  rcases k with rfl | k
-  · exact hS.ne j i hi i' hi' e
-  · exact (hS.hb (hS.old (e ▸ Sys.Vo.el hi')).1).2.2.1 (k.v hS i hi)
 theorem BcOk.hp {c : Bc} (h : BcOk S c) (hS : S.Ok) : HpOk S c := by
   have nz : ∀ y, S.Hb y → ¬ Zb keys c y := fun y q z => (hS.hb q).2.2.1 (h.V y z)
   refine ⟨⟨fun y q => q.elim (fun q => .inl (h.V y q)) fun q => hS.hp q, fun a ha i hi q => ?_⟩, fun y q => nz y (hS.new q), fun y q => (hS.hb (hS.new q)).2.2.2.2⟩
@@ -218,7 +195,7 @@ structure AtC (A : Act) (K : Nat → Bool) : Prop where
 
 /-- The run ends, or switches away for good. -/
 def Quit (f pc : Nat) (A : Act) (K : Nat → Bool) : Prop :=
-  ∃ R, Runs (S.Y.env j κ) P S.gc f pc z' A K R ∧ R.quits ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l
+  ∃ R, Runs (S.Y.env j κ) P S.gc f pc z' A K R ∧ R.quits ∧ SwOk S.Y S.P j κ s R.log ∧ (∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∧ ∀ s' K' w, R = .stop .collect s' K' w → S.Full κ
 /-- It returns a value, its bindings undone, `e` how things are then. -/
 def Rets (f pc : Nat) (A : Act) (K : Nat → Bool) : Prop :=
   ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc f pc z' A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
@@ -243,19 +220,19 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι} {main j : ι} {c : Bc} {ks : 
 /-- New objects from `va` on, and the binding stack changed. -/
 theorem _root_.Mvmproof.Co.Entry.Past.mem (hS : S.Ok) (zh : Zok S (Zh c S.h0 S.h1)) (h : Past S main j c ks κ s M w va vl v)
     (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → ¬ (va.toNat ≤ y.toNat ∧ y.toNat < S.h1) → M' y.toNat = M y.toNat) (st : Bind.Stk keys c M' ks) : Past S main j c ks κ s M' w va vl v := by
-  obtain ⟨k, l, cl, fv, L, R, ok, le, en, rs, lv, Fv, ze, hQ⟩ := h.ex
+  obtain ⟨k, l, R, ok, le, en, rs, lv, hQ⟩ := h.ex
   have lo := R.all.2.lo
   have mz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zh c S.h0 S.h1 y → M' y.toNat = M y.toNat := fun y h1 h2 => hm y h1 (fun q => h2 (.inl q)) fun q => h2 (.inr ⟨by omega, q.2⟩)
   have nz : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → M' y.toNat = M y.toNat := fun y h1 h2 => mz y h1 fun q => h2 (hS.VW (zh.V y q))
   exact
     { bs := h.bs.keep nz
       st := st
-      ex := ⟨k, l, cl, fv, L, R.area hS zh mz, ok, le, en, rs.area hS zh mz, zh.live hS mz lv, Fv.keep nz, ze,
+      ex := ⟨k, l, R.area hS zh mz, ok, le, en, rs.area hS zh mz, zh.live hS mz lv,
         fun t M'' ht hM => hQ t M'' ht fun q h1 h2 h3 h4 => (hM q h1 h2 h3 h4).trans (wrs_pt (writeN_pt (hm q h1 h3 h4)))⟩ }
 
 /-- The allocation pointer moved up. -/
 theorem _root_.Mvmproof.Co.Entry.Past.up (hS : S.Ok) (h : Past S main j c ks κ s M w va vl v) (lt : va.toNat < vl.toNat) {n : UInt64} (hn : n.toNat ≤ 4096 ∧ n.toNat % 16 = 0) : Past S main j c ks κ s M w (va + n) vl v := by
-  obtain ⟨k, l, cl, fv, L, R, ok, le, en, rs, lv, Fv, ze, hQ⟩ := h.ex
+  obtain ⟨k, l, R, ok, le, en, rs, lv, hQ⟩ := h.ex
   have R' := R.up lt hn
   have hi := R.all.2.hi
   have e : va.toNat ≤ (va + n).toNat := by
@@ -263,11 +240,11 @@ theorem _root_.Mvmproof.Co.Entry.Past.up (hS : S.Ok) (h : Past S main j c ks κ 
     have x := (R.all.1 j j κ).reg
     obtain ⟨-, f, s, hf, hs, -, r2, r3⟩ := x
     rw [nt_add (by omega)]; omega
-  exact { h with ex := ⟨k, l, cl, fv, L, R', ok, le, en, rs, lv, Fv, ze, fun t M'' ht hM => hS.Qup e (hQ t M'' ht fun q h1 h2 h3 h4 => hM q h1 h2 h3 fun h5 => h4 ⟨by omega, h5.2⟩)⟩ }
+  exact { h with ex := ⟨k, l, R', ok, le, en, rs, lv, fun t M'' ht hM => hS.Qup e (hQ t M'' ht fun q h1 h2 h3 h4 => hM q h1 h2 h3 fun h5 => h4 ⟨by omega, h5.2⟩)⟩ }
 
 theorem _root_.Mvmproof.Co.Entry.Past.hb (hS : S.Ok) (md : (S.gp j).md = 2) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (h : Past S main j c bound κ s M w va vl v) :
     Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound (S.Y.fs j) M va vl := by
-  obtain ⟨k, l, cl, fv, L, R, -⟩ := h.ex
+  obtain ⟨k, l, R, -⟩ := h.ex
   exact hb_of hS md R h.bs h.st dis
 
 /-- A read or a write of a special that is bound. -/
@@ -282,7 +259,7 @@ theorem _root_.Mvmproof.Co.Entry.Past.cc (hS : S.Ok) (md : (S.gp j).md = 2) (zh 
   h.cell hS md zh dis solo_kb fun y h _ _ => hm y h
 
 theorem _root_.Mvmproof.Co.Entry.Past.ok (h : Past S main j c ks κ s M w va vl v) : SwOk S.Y S.P j κ s w := by
-  obtain ⟨_, _, _, _, _, _, ok, _⟩ := h.ex; exact ok
+  obtain ⟨_, _, _, ok, _⟩ := h.ex; exact ok
 
 /-- With no machine fault pending `%take-pending-fault` does what is asked. -/
 theorem take_out {P : Prog} {z z' d : Nat} (hS : S.Ok) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2) (zh : Zok S (Zh c S.h0 S.h1)) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (hz : 700 ≤ z')

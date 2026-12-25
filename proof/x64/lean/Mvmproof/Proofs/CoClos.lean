@@ -179,7 +179,7 @@ theorem clo_run {P : Prog} {A : Act} {K : Nat → Bool} {z' : Nat} {sg : Nat →
   have hh := pa.hb hS md dis
   have rm := hh.rm; have wr := hh.cx.g.w; have cc : ∀ y, CcW (S.Y.fs j) y → (S.Y.env j κ).O y := hh.cx.cc
   have lo := rm.lo; have hi := rm.hi; have v1 := rm.va_; have v2 := rm.vl_
-  have al : va.toNat % 16 = 0 := by obtain ⟨_, _, _, _, _, R, _⟩ := pa.ex; exact R.all.2.al
+  have al : va.toNat % 16 = 0 := by obtain ⟨_, _, R, _⟩ := pa.ex; exact R.all.2.al
   have ft : ∀ {m}, m ≤ 7 → Fits coRunF.n m z' := fun h => fits8 hF hz h
   have st0 := h.st
   -- the code's address
@@ -284,8 +284,9 @@ theorem clo_run {P : Prog} {A : Act} {K : Nat → Bool} {z' : Nat} {sg : Nat →
     have e := at_ (va := _) (i := i) (by omega) (show UInt64.toNat _ < 2 ^ 61 by rw [ha]; omega)
     exact hW _ (by omega) (by omega)
   have card : ∀ {M : Nat → UInt8} {a t v : UInt64} {n : Nat}, Of (S.Y.fs j) M A.s.mem va.toNat (va.toNat + 64) → n < 64 → a.toNat = va.toNat + n → S.gc = true →
-      CardIn (S.Y.env j κ).G M a ∧ Guarded (S.Y.env j κ) M (S.Y.fs j) (guardLets M (S.Y.fs j) t v = true) := fun hM hn ha g =>
-    pa.bs.nw g _ (fun y hy hw => hM y hy fun q => hw (hW y (by omega) (by omega))) _ ⟨by omega, by omega⟩ _ _
+      CardIn (S.Y.env j κ).G M a ∧ Guarded (S.Y.env j κ) M (S.Y.fs j) (guardLets M (S.Y.fs j) t v = true) := fun hM hn ha g => by
+    obtain ⟨_, _, R, _⟩ := pa.ex
+    exact Sys.Room.grd hS (R.all.2.tabs g) (fun y _ hy hw => hM y hy fun q => hw (hW y (by omega) (by omega))) (hS.new ⟨by omega, by omega⟩) _ _
   obtain ⟨A9, r9, st9, sl9, s9, m9, g9⟩ := objset_run (E := S.Y.env j κ) (gc := S.gc) (W := S.W j) (z := z') (idx := 1) (pc := 282) (by rw [fs8]; exact wr) hF (by rw [f8.st]; exact ft (by simp)) rfl (by decide) ⟨t0.1, t0'⟩ ⟨t5.1, t5'⟩
     (by rw [a56]; exact own (by decide) n56) (by rw [a56, fs8]; exact card M8' (by decide) n56)
   rw [a56] at m9

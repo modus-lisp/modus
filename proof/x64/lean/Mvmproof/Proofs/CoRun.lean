@@ -89,9 +89,8 @@ def ResOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat �
     Throws S P main j (down 8 4 (down coEntryN 0 z)) (h + 3) c κ s symResolve 0 A K (TakeOk S P main j z (down 8 0 (down coEntryN 0 z)) (h + 2) c κ s)
 
 /-- What a coroutine finds in `*co-fns*` when it is entered: at its id a function that does what `UserOk` says, or a symbol the resolver makes one of. -/
-structure FnAt (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (cl v L w : UInt64) : Prop where
-  fv : Fv (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (S.Y.fs j) s.mem (S.id j) cl v L
-  el : Wd (S.Y.env j κ) (Mv S c s) (S.Y.fs j) s.mem (v + shlW (S.id j) 2 + 7) 8 w
+structure FnAt (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (w : UInt64) : Prop where
+  el : Wd (S.Y.env j κ) (Mv S c s) (S.Y.fs j) s.mem (S.el j) 8 w
   nn : w ≠ nilWord
   fn : Good1 S P main j z h c κ s (Mv S c s) (fun _ => False) s.mem w ∨ IsSym (S.Y.env j κ) (Mv S c s) S.G (S.Y.fs j) s.mem w ∧ ResOk S P main j z h c κ s w
 
@@ -99,13 +98,13 @@ structure FnAt (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : 
 theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (hF : P.fn Progv.coRun = some coRunF)
     (hz : 8000 ≤ z) (hh : h + 2 < 512) (md : (S.gp j).md = 2) (fa : ∀ e, (S.at e).Ok → HpOk (S.at e) c) (al : (S.Y.lo j + z) % 8 = 0) (pw : P.ptr cw = some 5146)
     (rep : ∀ κ s, RepOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 3) c κ s (TakeOk S P main j z (down 8 0 (down 8 0 (down coEntryN 0 z))) (h + 2) c κ s))
-    (fn : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → ∃ cl v L w, FnAt S P main j z h c κ s cl v L w) :
+    (fn : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → ∃ w, FnAt S P main j z h c κ s w) :
     RunOk S P main j z h c := by
   intro κ s A K a
   obtain ⟨ix, o⟩ : ∃ ix, Solo bound kb ix := ⟨31, solo_kb⟩
   obtain ⟨zh, dis, nb⟩ := fa S.e hS
   have zz : Zok S (Zb keys c) := (fa S.e hS).zz
-  obtain ⟨cl, v, L, w, F0⟩ := fn κ s a.good a.inn a.sp0
+  obtain ⟨w, F0⟩ := fn κ s a.good a.inn a.sp0
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have dn : down coEntryN 0 z = z - 1520 := by unfold down; rw [show frameBytes coEntryN = 1504 from by decide]; omega
   have z4 : 4000 ≤ down coEntryN 0 z := by rw [dn]; omega
@@ -171,8 +170,9 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     have b := H1.rm.va_
     rw [← a.va, nt_add (by have : (16 : UInt64).toNat = 16 := rfl; omega)]; exact Nat.le_add_right _ _
   have G3 : Got S j c κ s (fun _ => False) A3.s.mem (A.s.reg 17 + 16) (A.s.reg 18) := ⟨va3, R3, b3, st3, fun y h1 h2 _ => am y h1 h2⟩
-  have E3 : Elt (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c A3 K3 sg3 (A.s.reg 17 + 16) (A.s.reg 18) cl v L w :=
-    .of (by rw [fs3]; exact H3.cx) st3 bound_kf (by rw [fs3, s30]; exact F0.fv.keep mw) (by rw [s30]; exact hS.id j) f3 (by rw [s30]; exact (F0.el.keep mv).eq) F0.nn
+  obtain ⟨cl, L, F3⟩ := R3.all.fv hS j κ
+  have E3 : Elt (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c A3 K3 sg3 (A.s.reg 17 + 16) (A.s.reg 18) cl S.e.vf L w :=
+    .of (by rw [fs3]; exact H3.cx) st3 bound_kf (by rw [fs3, s30]; exact F3) (by rw [s30]; exact hS.id j) f3 (by rw [s30]; exact (F0.el.keep mv).eq) F0.nn
   have fk : ∀ {A' : Act} {K' : Nat → Bool} {m : Nat} {sg' : Nat → UInt64} {va' vl' : UInt64}, Fr A' K' 3 m sg' va' vl' → FrK A' K' k3 m sg' va' vl' := fun f =>
     ⟨f.st, fun i hi => f.sl i (by unfold k3 at hi; simpa using hi), f.r17, f.r18, f.r19⟩
   have hd3' : A3.arm.hd = h + 3 := by show A3.hd + 1 = _; rw [hd3]
@@ -229,7 +229,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     -- the value
     obtain ⟨zT, dT, -⟩ := fa e hT
     have zU : Zok (S.at e) (Zb keys c) := (fa e hT).zz
-    obtain ⟨k, l, cl', fv, L', R5, ok, le, en, rs, lv, Fv', ze, hQ⟩ := past.ex
+    obtain ⟨k, l, R5, ok, le, en, rs, lv, hQ⟩ := past.ex
     have ind : ∀ {v}, v ≠ 4 → K4 v = false → Ki v = false := fun h h' => site.ki _ h h'
     have f4' : Fr A4 Ki 3 0 sg5 va5 vl5 := ⟨f4.st, f4.sl, ⟨ind (by decide) f4.r17.1, f4.r17.2⟩, ⟨ind (by decide) f4.r18.1, f4.r18.2⟩, ⟨ind (by decide) f4.r19.1, f4.r19.2⟩⟩
     have f5 : Fr ((A4.mv ρ).back s5 (S.sb j) w5) (kBack Ki K5) 3 0 (fun i => ρ (sg5 i)) (s5.reg 17) (s5.reg 18) := (f4'.mv ρ).back ⟨q2 17 (by simp), rfl⟩ ⟨q2 18 (by simp), rfl⟩ ⟨q2 19 (by simp), q3⟩
@@ -257,7 +257,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
       exact
         { bs := past.bs.keep fun y h h' => mz y h (nz y h')
           st := H6.st.put H6.cx.bs H6.len o.1 fun y hy y1 y2 => m7 y ((hT.O (zU.V y hy)).2 j) y1 y2
-          ex := ⟨k, l, cl', fv, L', R5.area hT zU mz, ok, le, en, rs.area hT zU mz, zU.live hT mz lv, Fv'.keep fun y h h' => mz y h (nz y h'), ze,
+          ex := ⟨k, l, R5.area hT zU mz, ok, le, en, rs.area hT zU mz, zU.live hT mz lv,
             fun t M' ht hM => hQ t M' ht fun q h1 h2 h3 h4 => (hM q h1 h2 h3 h4).trans (wrs_pt (writeN_pt (mz q h1 h3)))⟩ }
   rcases F0.fn with ⟨g, pre, ce, fw, ok⟩ | ⟨sy, ro⟩
   · -- it is a function

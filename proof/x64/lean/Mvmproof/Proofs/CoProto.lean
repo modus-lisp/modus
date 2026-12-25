@@ -1,4 +1,5 @@
 import Mvmproof.Proofs.CoWords
+import Mvmproof.Proofs.CoHeap
 import Mvmproof.Proofs.Proto
 
 /-!
@@ -23,8 +24,12 @@ structure Ep where
   h0 : Nat
   h1 : Nat
 
+/-- After a collection with the answer `a`, new objects going up to `h1`. -/
+def Ep.gc (e : Ep) (a : Ans) (h1 : Nat) : Ep := ⟨a.mv e.cv, a.mv e.c1, a.mv e.c2, a.mv e.vf, (a.reg 12).toNat, h1⟩
+
 /-- The computations: where their stacks and windows are, their ids, what each is (`md`, `wf`: as in `Gp`), the words a switch writes and the binding stacks (`V0`);
-`Q`, what the program itself wants of memory when `j` is entered and the allocation pointer is `va`; and `e`, how things are since the last collection. -/
+`Q`, what the program itself wants of memory when `j` is entered and the allocation pointer is `va`; `Ch`, the bytes where no objects live and the collector may write; `Full`, what is known when a run ends because an
+object finds no room after a collection either; and `e`, how things are since the last collection. -/
 structure Sys (ι : Type) where
   Y : Lay ι
   gc : Bool
@@ -35,6 +40,8 @@ structure Sys (ι : Type) where
   wf : ι → UInt64
   V0 : UInt64 → Prop
   Q : Ep → ι → (Nat → UInt8) → UInt64 → Prop
+  Ch : UInt64 → Prop
+  Full : (Nat → Ans) → Prop
   e : Ep
 
 /-- The same, with `e` after a collection. -/
@@ -62,13 +69,16 @@ def Sys.V (y : UInt64) : Prop := S.V0 y ∨ S.Vo y ∨ S.Hp y
 def Sys.W (j : ι) (y : UInt64) : Prop := (S.V y ∨ ∃ k, CcW (S.Y.fs k) y) ∧ ¬ CcW (S.Y.fs j) y
 def Sys.sb (j : ι) : Bases := ⟨S.Y.fs j, S.gs⟩
 /-- The allocation pointer `va` is among the new objects' bytes, a multiple of 16, and the limit `vl` leaves room for what a passed check allows (modus leaves a megabyte), there and
-in region 0; and the collector's tables have a bit for each of them. -/
+in region 0; the collector's tables have a bit and a card for each byte of the heap, and no window but the main thread's has semispaces of its own; and the special `*co-fns*` (its key 705815946, its cell
+`cl` in the globals cache) has the vector `vf`, with an element for each computation. -/
 structure Sys.Room (M : Nat → UInt8) (va vl : UInt64) : Prop where
   lo : S.h0 ≤ va.toNat
   al : va.toNat % 16 = 0
   hi : vl.toNat + 4096 ≤ S.h1
   reg : vl.toNat + 4096 ≤ (readZ M 268435520 8).toNat + (readZ M 268435536 8).toNat
-  bit : S.gc = true → ∀ a : UInt64, S.Hp a → ∀ kind j κ, BitIn (S.Y.env j κ).G kind M a
+  tabs : S.gc = true → (∀ a : UInt64, S.Hb a → ∀ j κ, (∀ kind, BitIn (S.Y.env j κ).G kind M a) ∧ CardIn (S.Y.env j κ).G M a) ∧ ∀ k, Mvmproof.read64 M (S.Y.fs k + selfA) = 0 ∨ Mvmproof.read64 M (S.Y.fs k + ssSize) = 0
+  fns : ∃ cl L, (∀ j κ, Cell (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) M 3199 705815946 cl ∧ Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M (cl + 7) 8 S.e.vf ∧ Vc (S.Y.env j κ) (S.W j) S.G (S.Y.fs j) M S.e.vf L) ∧
+    L &&& 255 = 50 ∧ ∀ k, (S.id k).toNat < L.toNat / 256 * 2
 /-- Everyone's invariant. -/
 def Sys.All (M : Nat → UInt8) (va vl : UInt64) : Prop := (∀ k i κ, GA (S.Y.env i κ) S.gc (S.W k) S.G (S.gp k) (S.sb k) M va) ∧ S.Room M va vl
 def Sys.live (M : Nat → UInt8) (k : ι) : Prop := readZ M (S.G.state (S.id k)) 8 = 1 ∨ readZ M (S.G.state (S.id k)) 8 = 2
@@ -85,9 +95,20 @@ structure Sys.Ok : Prop where
   inj : ∀ {j k}, S.id j = S.id k → j = k
   fs : ∀ j, S.Y.fs j = sarW (S.G.dlt (S.id j)) 1
   O0 : ∀ {y}, S.V0 y → S.Y.O y ∧ ∀ k, ¬ CcW (S.Y.fs k) y
-  sw0 : WSw S.V0 S.G
+  sw0 : WSw (fun y => S.V0 y ∧ ¬ S.Ch y) S.G
   ctl : S.G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ S.G.c.toNat ∧ S.G.c.toNat < 2 ^ 48
   cfg0 : ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → S.Y.O (a + i.toUInt64) ∧ (∀ k, ¬ CcW (S.Y.fs k) (a + i.toUInt64)) ∧ ¬ S.V0 (a + i.toUInt64)
+  chc : ∀ a ∈ cfgWords, ∀ i : Nat, i < 8 → ¬ S.Ch (a + i.toUInt64)
+  /-- where the program's fixed words are, no objects live, and the collector does not write -/
+  st : ∀ k, Stl S.Hb S.Ch S.G (S.md k) (S.wf k) (S.Y.fs k) S.gs
+  /-- the words that say whether a window has semispaces of its own -/
+  gw : ∀ k, ∀ a ∈ guardWords, ∀ i : Nat, i < 8 → S.Y.O (S.Y.fs k + a + i.toUInt64) ∧ (∀ k', ¬ CcW (S.Y.fs k') (S.Y.fs k + a + i.toUInt64)) ∧ ¬ S.V0 (S.Y.fs k + a + i.toUInt64) ∧ ¬ S.Hb (S.Y.fs k + a + i.toUInt64) ∧
+    ¬ S.Ch (S.Y.fs k + a + i.toUInt64)
+  /-- the words that point to objects, and those of region 0 -/
+  rt : ∀ b ∈ Rts ++ [268435520, 268435536], ∀ i : Nat, i < 8 → S.Y.O (b + i.toUInt64) ∧ (∀ k, ¬ CcW (S.Y.fs k) (b + i.toUInt64)) ∧ ¬ S.V0 (b + i.toUInt64) ∧ ¬ S.Hb (b + i.toUInt64)
+  /-- what is counted on of a collection -/
+  col : ∀ {j r M b a}, S.Y.col j (.gc r M b) a → ∃ h1, Moved S.Y S.Hb S.Ch r M a h1
+  full : ∀ {κ n r M h1}, Moved S.Y S.Hb S.Ch r M (κ n) h1 → slt ((κ n).reg 12 + 32) ((κ n).reg 14) = false → S.Full κ
   /-- objects are away from all the rest, and from the two pages the code takes for something else -/
   hb : ∀ {y}, S.Hb y → S.Y.O y ∧ (∀ k, ¬ CcW (S.Y.fs k) y) ∧ ¬ S.V0 y ∧ (∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) ∧ y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000
   clr0 : ∀ c, In8 S.Hb (c + 7) → Clr S.G c
@@ -143,7 +164,7 @@ theorem Sys.Ok.O (h : S.Ok) {y : UInt64} (v : S.V y) : S.Y.O y ∧ ∀ k, ¬ CcW
   · exact h.O0 v
   · have := h.hb (h.old v).1; exact ⟨this.1, this.2.1⟩
   · have := h.hb (h.new v); exact ⟨this.1, this.2.1⟩
-theorem Sys.Ok.sw (h : S.Ok) : WSw S.V S.G := h.sw0.mono fun _ v => .inl v
+theorem Sys.Ok.sw (h : S.Ok) : WSw S.V S.G := h.sw0.mono fun _ v => .inl v.1
 theorem Sys.Ok.clr (h : S.Ok) : Clr S.G S.c2 := h.clr0 _ fun i hi => (h.old (Sys.Vo.c2 hi)).1
 theorem Sys.Ok.hb_cfg (h : S.Ok) {a : UInt64} (ha : a ∈ cfgWords) {i : Nat} (hi : i < 8) : ¬ S.Hb (a + i.toUInt64) := fun b => by
   have := (h.hb b).2.2.2.1 a ha
@@ -188,11 +209,30 @@ theorem Sys.All.keep (h : S.All M va vl) (hS : S.Ok) (j : ι) (hM : ∀ y : UInt
     readZ_congr fun i hi => by
       obtain ⟨h0, h1, h2⟩ := w.1 i hi
       exact hM _ (Lay.env_O.mp h0) (fun k hk => (hS.pass k j _ (.inr hk)).elim h2 h1) (fun k hk => (hS.pass k j _ (.inl hk)).elim h2 h1)
-  refine ⟨h.2.lo, h.2.al, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g a ha kind i κ => (h.2.bit g a ha kind i κ).congr fun b hb => ?_⟩
-  rw [← readZ_8, ← readZ_8]
-  refine readZ_congr fun i hi => ?_
-  obtain ⟨h0, h1, h2⟩ := hS.cfg b hb i hi
-  exact hM _ h0 h1 fun k hk => hk.1.elim h2 fun ⟨k', h'⟩ => h1 k' h'
+  have cg : ∀ b ∈ cfgWords, Mvmproof.read64 M' b = Mvmproof.read64 M b := fun b hb => by
+    rw [← readZ_8, ← readZ_8]
+    refine readZ_congr fun i hi => ?_
+    obtain ⟨h0, h1, h2⟩ := hS.cfg b hb i hi
+    exact hM _ h0 h1 fun k hk => hk.1.elim h2 fun ⟨k', h'⟩ => h1 k' h'
+  refine ⟨h.2.lo, h.2.al, h.2.hi, by rw [e hf, e hs]; exact h.2.reg, fun g => ⟨fun a ha i κ => ?_, fun k => ?_⟩, ?_⟩
+  · have := (h.2.tabs g).1 a ha i κ
+    exact ⟨fun kind => (this.1 kind).congr cg, this.2.congr cg⟩
+  · have r : ∀ a ∈ guardWords, Mvmproof.read64 M' (S.Y.fs k + a) = Mvmproof.read64 M (S.Y.fs k + a) := fun a ha => by
+      rw [← readZ_8, ← readZ_8]
+      refine readZ_congr fun i hi => ?_
+      obtain ⟨h0, h1, h2, h3, -⟩ := hS.gw k a ha i hi
+      refine hM _ h0 h1 fun k hk => hk.1.elim (fun v => ?_) fun ⟨k', h'⟩ => h1 k' h'
+      rcases v with v | v | v
+      · exact h2 v
+      · exact h3 (hS.old v).1
+      · exact h3 (hS.new v)
+    rw [r _ (by simp [guardWords]), r _ (by simp [guardWords])]; exact (h.2.tabs g).2 k
+  · obtain ⟨cl, L, h1, h2⟩ := h.2.fns
+    refine ⟨cl, L, fun i κ => ?_, h2⟩
+    obtain ⟨a, b, c⟩ := h1 i κ
+    have k : ∀ {a n v}, Wd (S.Y.env i κ) (S.W i) (S.Y.fs i) M a n v → Wd (S.Y.env i κ) (S.W i) (S.Y.fs i) M' a n v := fun w => w.keepO fun y h0 h1 h2 =>
+      hM y (Lay.env_O.mp h0) (fun j hj => (hS.pass j i y (.inr hj)).elim h2 h1) (fun j hj => (hS.pass j i y (.inl hj)).elim h2 h1)
+    exact ⟨⟨k a.at_, a.nn, a.tag, k a.car, a.hp⟩, k b, ⟨c.tag, k c.hdr, c.bx, c.hp⟩⟩
 
 theorem Sys.Ok.proto (hS : S.Ok) : S.P.Ok S.Y where
   sv j o ho i hi := (hS.O (hS.sw.save _ (hS.id j) o ho i hi)).1

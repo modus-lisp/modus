@@ -31,6 +31,19 @@ theorem SwW.v (hS : S.Ok) {a : UInt64} (h : SwW S a) : In8 S.V a := by
   · exact (hS.scan k).2
   · exact hS.sw.save _ (hS.id k) o ho
 
+/-- The words the computations know each other by that are the same in every epoch: all but the value in flight. -/
+def SwW0 (S : Sys ι) (a : UInt64) : Prop :=
+  a = S.G.cur ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ a = S.fl k ∨ a = S.ss k ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
+theorem SwW0.v2 (hS : S.Ok) {a : UInt64} (h : SwW0 S a) : In8 (fun y => S.V0 y ∧ ¬ S.Ch y) a := by
+  rcases h with rfl | ⟨k, rfl | rfl | rfl | rfl | ⟨o, ho, rfl⟩⟩
+  · exact hS.sw0.cur
+  · exact hS.sw0.state _ (hS.id k)
+  · exact hS.sw0.last _ (hS.id k)
+  · exact (hS.sw0.scan _ (hS.id k)).1
+  · exact (hS.sw0.scan _ (hS.id k)).2 16 (by simp)
+  · exact hS.sw0.save _ (hS.id k) o ho
+theorem SwW0.v (hS : S.Ok) {a : UInt64} (h : SwW0 S a) : In8 S.V0 a := fun i hi => (h.v2 hS i hi).1
+
 /-- They read the same after a change in `Z`. -/
 theorem Zok.rd (hS : S.Ok) {Z : UInt64 → Prop} (h : Zok S Z) {j : ι} {M M' : Nat → UInt8} (hm : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Z y → M' y.toNat = M y.toNat) {a : UInt64} (ha : SwW S a) :
     readZ M' a 8 = readZ M a 8 :=
@@ -75,6 +88,32 @@ theorem stk_off {al : List UInt64} {E : Env} {W : UInt64 → Prop} {p : Gp} {c :
     obtain rfl : i = 0 := by omega
     exact .inr (.inr ⟨a, ha, UInt64.add_zero _⟩)
 
+section
+variable {M M' : Nat → UInt8} {va vl : UInt64}
+/-- **The store guard and the cards let the code write anywhere in the heap.** -/
+theorem Sys.Room.grd (hS : S.Ok) (h : (∀ a : UInt64, S.Hb a → ∀ j κ, (∀ kind, BitIn (S.Y.env j κ).G kind M a) ∧ CardIn (S.Y.env j κ).G M a) ∧ ∀ k, Mvmproof.read64 M (S.Y.fs k + selfA) = 0 ∨ Mvmproof.read64 M (S.Y.fs k + ssSize) = 0)
+    {i j : ι} {κ : Nat → Ans} (hM : ∀ y : UInt64, S.Y.O y → ¬ CcW (S.Y.fs j) y → ¬ S.W j y → M' y.toNat = M y.toNat) {y : UInt64} (hy : S.Hb y) (t v : UInt64) :
+    CardIn (S.Y.env i κ).G M' y ∧ Guarded (S.Y.env i κ) M' (S.Y.fs j) (guardLets M' (S.Y.fs j) t v = true) := by
+  refine ⟨((h.1 y hy i κ).2).congr fun b hb => ?_, .inr ⟨fun b hb i hi => Lay.env_O.mpr (hS.gw j b hb i hi).1, ?_⟩⟩
+  · rw [← readZ_8, ← readZ_8]
+    refine readZ_congr fun i hi => ?_
+    obtain ⟨h0, h1, h2⟩ := hS.cfg b hb i hi
+    exact hM _ h0 (h1 j) fun q => q.1.elim h2 fun ⟨k', h'⟩ => h1 k' h'
+  · have rd : ∀ b ∈ guardWords, Mvmproof.read64 M' (S.Y.fs j + b) = Mvmproof.read64 M (S.Y.fs j + b) := fun b hb => by
+      rw [← readZ_8, ← readZ_8]
+      refine readZ_congr fun i hi => ?_
+      obtain ⟨h0, h1, h2, h3, -⟩ := hS.gw j b hb i hi
+      refine hM _ h0 (h1 j) fun q => q.1.elim (fun v => ?_) fun ⟨k', h'⟩ => h1 k' h'
+      rcases v with v | v | v
+      · exact h2 v
+      · exact h3 (hS.old v).1
+      · exact h3 (hS.new v)
+    rcases h.2 j with q | q
+    · exact guardLets_main ((rd _ (by simp [guardWords])).trans q)
+    · exact guardLets_free ((rd _ (by simp [guardWords])).trans q)
+
+end
+
 namespace Entry
 
 /-- The instructions of `%co-entry`'s middle that are followed, at their places. -/
@@ -89,12 +128,10 @@ structure MidFn (F : Fn) : Prop where
 /-- The keys on the binding stack in the body, the last bound first. -/
 def bound : List UInt64 := unbinds.map (·.key)
 
-/-- A coroutine's binding stack is where it was made, nobody logs bindings, and the collector's tables and the store guard let it write its new objects (a coroutine's window has no semispaces of its own). -/
+/-- A coroutine's binding stack is where it was made, and nobody logs bindings. -/
 structure Bs (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt8) : Prop where
   bs : BsF keys (S.Y.env j κ) (S.W j) (S.gp j) c (S.Y.fs j) M
   lg : Wd (S.Y.env j κ) (S.W j) (S.Y.fs j) M 268438880 1 0
-  nw : S.gc = true → ∀ M' : Nat → UInt8, (∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → M' y.toNat = M y.toNat) → ∀ a, S.Hp a → ∀ t v,
-    CardIn (S.Y.env j κ).G M' a ∧ Guarded (S.Y.env j κ) M' (S.Y.fs j) (guardLets M' (S.Y.fs j) t v = true)
 
 /-- What a coroutine finds when it starts: its binding stack empty, the specials it binds in the globals table, the cells of `*handler-clusters*` and `*per-computation-specials*`
 in the cache. -/
@@ -108,6 +145,42 @@ structure Fresh (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → U
 /-- The bytes of the word at `e`. -/
 def El (e y : UInt64) : Prop := ∃ i : Nat, i < 8 ∧ y = e + i.toUInt64
 
+/-- And the coroutine's element of `*co-fns*`: in none of its words. -/
+theorem _root_.Mvmproof.Co.Sys.Ok.elz (hS : S.Ok) (j : ι) : Zok S (El (S.el j)) := by
+  refine ⟨fun y ⟨i, hi, e⟩ => .inr (.inl (e ▸ Sys.Vo.el hi)), fun a ha i hi q => ?_⟩
+  obtain ⟨i', hi', e⟩ := q
+  have k : a = S.c2 + 7 ∨ SwW0 S a := by
+    rcases ha with h | h | h
+    · exact .inr (.inl h)
+    · exact .inl h
+    · exact .inr (.inr h)
+  rcases k with rfl | k
+  · exact hS.ne j i hi i' hi' e
+  · exact (hS.hb (hS.old (e ▸ Sys.Vo.el hi')).1).2.2.1 (k.v hS i hi)
+/-- **`*co-fns*`** and the coroutine's place in it. -/
+theorem _root_.Mvmproof.Co.Sys.All.fv (hS : S.Ok) {M : Nat → UInt8} {va vl : UInt64} (R : S.All M va vl) (j : ι) (κ : Nat → Ans) :
+    ∃ cl L, Fv (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (S.Y.fs j) M (S.id j) cl S.e.vf L := by
+  obtain ⟨cl, L, h, h5, hl⟩ := R.2.fns
+  obtain ⟨c, d, e⟩ := h j κ
+  have hb := hS.hb e.hp
+  have old : ∀ i : Nat, i < 8 → S.Hb (S.e.vf + shlW (S.id j) 2 + 7 + i.toUInt64) := fun i hi => (hS.old (Sys.Vo.el (S := S) (k := j) hi)).1
+  refine ⟨cl, L,
+    { gv := ⟨c, d, fun q => absurd (q ▸ e.tag) (by decide)⟩
+      ob := ?_
+      tag := e.tag
+      hdr := e.hdr
+      sub := h5
+      hp := e.hp
+      len := hl j
+      wr := fun i hi => ⟨Lay.env_O.mpr (hS.hb (old i hi)).1, (hS.hb (old i hi)).2.1 j, fun _ => (hS.hb (old i hi)).2.2.2.1⟩
+      st := fun g M' hM => by
+        have := Sys.Room.grd hS (R.2.tabs g) (i := j) (j := j) (κ := κ) (M' := M') (fun y _ => hM y) (old 0 (by decide)) S.e.vf nilWord
+        rwa [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero] at this }⟩
+  unfold isObj
+  rw [show (S.e.vf &&& 0xF) = 9 from e.tag]
+  have : S.e.vf ≠ nilWord + 0x1008 := fun q => hb.2.2.2.2.2 (by rw [q]; decide)
+  simpa using this
+
 /-- The coroutine `j` in `%co-entry`, `n` slots of its frame known, `d` handlers of the frame's own armed, `h` its thread's before; the result `v` is in slot 2 and the bindings are those of `ks`.
 What is left to do is the undoing, and that of the element `x` of `*co-fns*`; `l` is the log at the last entry. -/
 structure Aft (S : Sys ι) (main j : ι) (h d n : Nat) (c : Bc) (ks : List UInt64) (κ : Nat → Ans) (s : Stt) (A : Act) (K : Nat → Bool) : Prop where
@@ -116,14 +189,14 @@ structure Aft (S : Sys ι) (main j : ι) (h d n : Nat) (c : Bc) (ks : List UInt6
   sb : A.sb = S.sb j
   bs : Bs S j c κ A.s.mem
   st : Bind.Stk keys c A.s.mem ks
-  ex : ∃ sg va vl k l cl v L, Fr A K n 0 sg va vl ∧ sg 0 = S.id j ∧ (60 < n → Nils sg) ∧ sg 2 ≠ 195932341 ∧ S.Runs1 j (memAt κ s l) A.s.mem va vl ∧ SwOk S.Y S.P j κ s A.w ∧ LastE A.w l ∧ Entered S.P j κ s l ∧
-    Resumed S j k A.s.mem ∧ S.live A.s.mem main ∧ Fv (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (S.Y.fs j) A.s.mem (S.id j) cl v L ∧ Zok S (El (v + shlW (S.id j) 2 + 7)) ∧
+  ex : ∃ sg va vl k l, Fr A K n 0 sg va vl ∧ sg 0 = S.id j ∧ (60 < n → Nils sg) ∧ sg 2 ≠ 195932341 ∧ S.Runs1 j (memAt κ s l) A.s.mem va vl ∧ SwOk S.Y S.P j κ s A.w ∧ LastE A.w l ∧ Entered S.P j κ s l ∧
+    Resumed S j k A.s.mem ∧ S.live A.s.mem main ∧
     ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q →
-      M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) (sg 2) ++ trB S.G (S.id t)) (writeN A.s.mem (v + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q S.e t M' va
+      M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) (sg 2) ++ trB S.G (S.id t)) (writeN A.s.mem (S.el j) nilWord 8) q.toNat) → S.Q S.e t M' va
 
 /-- A run that ends in the middle and keeps the protocol. -/
 def Stays (S : Sys ι) (P : Prog) (j : ι) (z : Nat) (κ : Nat → Ans) (s : Stt) (pc : Nat) (A : Act) (K : Nat → Bool) (R : Ends) : Prop :=
-  Runs (S.Y.env j κ) P S.gc coEntry pc z A K R ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l
+  Runs (S.Y.env j κ) P S.gc coEntry pc z A K R ∧ SwOk S.Y S.P j κ s R.log ∧ (∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∧ ∀ s' K' w, R = .stop .collect s' K' w → S.Full κ
 
 /-- **What is asked of the user's function**, with `progv` and `handler-case` around it: instructions 13770 to 14551, the 56 specials bound and `*co-entry*`'s handler armed.
 It ends the run (or switches away for good), or it comes to its end, the bindings on the stack again those it found, `e` how things are then.  It may not longjmp to `%co-entry`'s own handler (depth `h + 1`): what is there
@@ -140,7 +213,7 @@ theorem Fr.mem {A A' : Act} {K : Nat → Bool} (h : Fr A K k m sg va vl) (e1 : A
   ⟨e1.trans h.st, fun i hi => by rw [e2]; exact h.sl i hi, ⟨h.r17.1, by rw [e3]; exact h.r17.2⟩, ⟨h.r18.1, by rw [e3]; exact h.r18.2⟩, ⟨h.r19.1, by rw [e3]; exact h.r19.2⟩⟩
 
 theorem Bs.keep {j : ι} {c : Bc} {κ : Nat → Ans} {M M' : Nat → UInt8} (h : Bs S j c κ M) (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ S.W j y → M' y.toNat = M y.toNat) : Bs S j c κ M' :=
-  ⟨h.bs.keep hM, h.lg.keep hM, fun g M'' h' => h.nw g M'' fun y h1 h2 => (h' y h1 h2).trans (hM y h1 h2)⟩
+  ⟨h.bs.keep hM, h.lg.keep hM⟩
 
 theorem Bs.cx {j : ι} {c : Bc} {κ : Nat → Ans} {M M0 : Nat → UInt8} {va vl : UInt64} (h : Bs S j c κ M) (md : (S.gp j).md = 2) (R : S.Runs1 j M0 M va vl) :
     Cx keys (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c (S.Y.fs j) M := by
@@ -162,15 +235,17 @@ theorem fin_ok (hS : S.Ok) (H : Fns P) (hF : P.fn coEntry = some F) (hn : F.n = 
     ∃ A' K' va' vl' u v l k, (∀ R, Runs (S.Y.env j κ) P S.gc coEntry 29932 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 29839 z A K R) ∧
       SwOk S.Y S.P j κ s A'.w ∧ LastE A'.w l ∧ Entered S.P j κ s l ∧ Between S j z (memAt κ s l) u v A' K' va' vl' ∧ v ≠ 195932341 ∧ Resumed S j k A'.s.mem ∧ S.live A'.s.mem main ∧
       ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) A'.s.mem q.toNat) → S.Q S.e t M' va' := by
-  obtain ⟨sg, va, vl, k, l, cl, v, L, fr, s0, -, s2, R0, ok, le, en, rs, lv, fv, ze, hQ⟩ := a.ex
+  obtain ⟨sg, va, vl, k, l, fr, s0, -, s2, R0, ok, le, en, rs, lv, hQ⟩ := a.ex
+  obtain ⟨cl, L, fv⟩ := R0.all.fv hS j κ
+  have ze := hS.elz j
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have cx := a.bs.cx md R0
   rw [← fsb] at cx fv
   rw [← s0] at fv
   obtain ⟨A1, K1, f1, s1, m1, r1⟩ := fns_run hF hn H HF.fns hz cx a.st k_kf fv fr (by rw [s0]; exact hS.id j)
   rw [s0] at m1; rw [fsb] at m1
-  have m1' : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ El (v + shlW (S.id j) 2 + 7) y → A1.s.mem y.toNat = A.s.mem y.toNat := fun y h1 h2 =>
-    (m1 y h1).trans (writeN_in (W := El (v + shlW (S.id j) 2 + 7)) (fun i hi => ⟨i, hi, rfl⟩) h2)
+  have m1' : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ El (S.el j) y → A1.s.mem y.toNat = A.s.mem y.toNat := fun y h1 h2 =>
+    (m1 y h1).trans (writeN_in (W := El (S.el j)) (fun i hi => ⟨i, hi, rfl⟩) h2)
   refine ⟨A1, K1, va, vl, sg 1, sg 2, l, k, r1, by rw [s1.w]; exact ok, by rw [s1.w]; exact le, en,
     ⟨⟨f1.st, hf, f1.r17, f1.r18, f1.r19⟩, s1.sb.trans a.sb, by rw [f1.sl 0 (by decide), s0], f1.sl 1 (by decide), f1.sl 2 (by decide), R0.area hS ze m1'⟩, s2, rs.area hS ze m1', ze.live hS m1' lv,
     fun t M' ht hM => hQ t M' ht fun q q1 q2 _ => (hM q q1 q2).trans (wrs_pt (m1 q q1))⟩
@@ -184,7 +259,7 @@ structure MvFix (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) : Prop where
 theorem undo_ok (hS : S.Ok) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : MidFn F) (hb : BFns P) (hz : 8000 ≤ z) (md : (S.gp j).md = 2) (zz : Zok S (Zb keys c))
     (mv : MvFix S j c κ) (a : Aft S main j h 1 172 c bound κ s A K) :
     ∃ A' K', (∀ R, R.quits → Runs (S.Y.env j κ) P S.gc coEntry 29839 z A' K' R → Runs (S.Y.env j κ) P S.gc coEntry 14552 z A K R) ∧ Aft S main j h 0 3 c [] κ s A' K' := by
-  obtain ⟨sg, va, vl, k, l, cl, v, L, fr, s0, ns, s2, R0, ok, le, en, rs, lv, fv, ze, hQ⟩ := a.ex
+  obtain ⟨sg, va, vl, k, l, fr, s0, ns, s2, R0, ok, le, en, rs, lv, hQ⟩ := a.ex
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
   have cc : ∀ y, CcW A.sb.fs y → (S.Y.env j κ).O y := by rw [fsb]; exact (a.bs.cx md R0).cc
   obtain ⟨sg1, A1, K1, f1, g1, g1', ⟨e1, e2, -, e4, e5⟩, m1, r1⟩ := out_run hF hn HF.out hz cc (by rw [fsb]; exact mv.ok) (by rw [fsb]; rfl) (by rw [a.hd, a.hd0]; omega) fr
@@ -215,8 +290,8 @@ theorem undo_ok (hS : S.Ok) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (
       sb := s3.sb.trans (s2'.sb.trans (e1.trans a.sb))
       bs := a.bs.keep mw
       st := stk_off st2 (b1.keep (M' := A2.s.mem) fun y h1 h2 => m2 y h1 fun h => h2 (hS.VW (zz.V y h))).bs (by decide) fun y h => m3 y (((hS.O (zz.V y h)).2 j))
-      ex := ⟨sg1, va, vl, k, l, cl, v, L, f3.mono (by decide), (sl 0 (by decide)).trans s0, fun h => absurd h (by decide), by rw [sl 2 (by decide)]; exact s2, R0.area hS zz mm, by rw [w3]; exact ok, by rw [w3]; exact le, en,
-        rs.area hS zz mm, zz.live hS mm lv, fv.keep mw, ze, fun t M' ht hM => hQ t M' ht fun q q1 q2 q3 => ?_⟩ }⟩
+      ex := ⟨sg1, va, vl, k, l, f3.mono (by decide), (sl 0 (by decide)).trans s0, fun h => absurd h (by decide), by rw [sl 2 (by decide)]; exact s2, R0.area hS zz mm, by rw [w3]; exact ok, by rw [w3]; exact le, en,
+        rs.area hS zz mm, zz.live hS mm lv, fun t M' ht hM => hQ t M' ht fun q q1 q2 q3 => ?_⟩ }⟩
   rw [hM q q1 q2 q3, sl 2 (by decide)]
   exact wrs_pt (writeN_pt (mm q q1 q3))
 

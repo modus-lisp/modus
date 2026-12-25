@@ -824,8 +824,9 @@
                  (f (cond ((not (stringp m)) nil)
                           ((string= m "x86_64") :x86-64)
                           ((string= m "aarch64") :arm64)
-                          ((string= m "i386") :x86)
-                          ((string= m "armv7l") :arm)
+                          ;; the kernel's name for the processor: i386 .. i686, armv5tel .. armv7l
+                          ((and (= (length m) 4) (char= (char m 0) #\i) (string= (subseq m 2) "86")) :x86)
+                          ((and (> (length m) 4) (string= (subseq m 0 4) "armv")) :arm)
                           ((or (string= m "riscv64") (string= m "riscv32")) :riscv)
                           ((string= m "m68k") :m68k)
                           (t nil))))

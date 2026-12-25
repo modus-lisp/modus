@@ -2352,7 +2352,15 @@
   (or (%proc-line \"/proc/sys/kernel/hostname\") \"modus\"))
 
 (defun machine-type ()
-  (or (%uname-field 260) (%machine-build-type)))
+  \"uname's machine -- unless this is a 32-bit image on a 64-bit kernel, whose uname names the
+   kernel's: an i386 image on a PC was an x86_64, with :X86-64 in *FEATURES*.\"
+  (let ((m (%uname-field 260)) (b (%machine-build-type)))
+    (if (or (null m)
+            (member (cons b m) '((\"i386\" . \"x86_64\") (\"armv7l\" . \"aarch64\") (\"ppc\" . \"ppc64\")
+                                 (\"ppc\" . \"ppc64le\") (\"riscv32\" . \"riscv64\"))
+                    :test #'equal))
+        b
+        m)))
 
 (defun machine-version ()
   \"The processor: an ARM's part decoded, with the SoC's Hardware line; else /proc/cpuinfo's model

@@ -306,7 +306,7 @@ theorem ext_sound (hF : Facts F ρ) (hfs : ρ fsI = V.fs) (hst : ρ stI = readZ 
         subst hc'
         refine ⟨{ B with s := stepX V.fs B.s (.mulc d a b off) }, kill K d, h.next (h.regs.set hd.1 fun e' he' => ?_) (fun c h => by cases h) h.mem, rfl, fun hf _ hz hi hR =>
           .x hf hz hi ⟨hd.1, g1, n1, hd.2⟩ (fun h => by cases h) (by simp [XOp.uses, g2, n2]) (fun i hi => by cases hi) (fun i hi => by cases hi) ?_ hR⟩
-        · cases he'; rw [nm_sound hF, g3, n3, ev_mk2 (fun _ _ => rfl)]
+        · cases he'; rw [nm_sound hF, g3, n3, ev_mkMul]
         · simp only [XOp.pre, g3, n3]; exact hc
       · cases ho
   · -- a product
@@ -318,7 +318,7 @@ theorem ext_sound (hF : Facts F ρ) (hfs : ρ fsI = V.fs) (hst : ρ stI = readZ 
     · rename_i hd; cases ho
       refine ⟨{ B with s := stepX V.fs B.s (.arith .mul d a b) }, kill K d, h.next (h.regs.set hd fun e' he' => ?_) (fun c h => by cases h) h.mem, rfl, fun hf _ hz hi hR =>
         .x hf hz hi ⟨hd, g1, n1⟩ (fun h => by cases h) (by simp [XOp.uses, g2, n2]) (fun i hi => by cases hi) (fun i hi => by cases hi) trivial hR⟩
-      cases he'; rw [nm_sound hF, g3, n3, ev_mk2 (fun _ _ => rfl)]; rfl
+      cases he'; rw [nm_sound hF, g3, n3, ev_mkMul]; rfl
     · cases ho
   · rename_i k d a w
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho

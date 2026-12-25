@@ -16,20 +16,20 @@ theorem Room.of_regs {s s' : S} {n : Nat} (h : Room V s n) (e17 : s'.reg 17 = s.
 
 /-- From instruction `pc` of function `f` the program goes on as if the instruction had put a bignum, `v`, in Vd, made in `n` bytes at VA: every other vreg up to VR but
 the other name of Vd is as it was, the stack and the frame too, and of the memory nothing is written but the `n` bytes, the argument count and `w` bytes from the count of values on. -/
-def GoesBig (V : Env) (P : Prog) (f pc z d n : Nat) (B : Act) (K : Nat → Bool) (v : Int) (w : Nat := 8) : Prop :=
+def GoesBig (V : Env) (P : Prog) (f pc z d n : Nat) (B : Act) (K : Nat → Bool) (v : Int) (w : Nat := 8) (big : (Nat → UInt8) → UInt64 → Int → Prop := IsBig) : Prop :=
   ∃ B' K', (∀ R, Runs V P f (pc + 1) z B' K' R → Runs V P f pc z B K R) ∧ K' d = false ∧ K' 17 = false ∧ K' 18 = false ∧ K' 19 = false ∧
-    B'.s.reg d = B.s.reg 17 + (n - 32).toUInt64 + 9 ∧ IsBig B'.s.mem (B'.s.reg d) v ∧
+    B'.s.reg d = B.s.reg 17 + (n - 32).toUInt64 + 9 ∧ big B'.s.mem (B'.s.reg d) v ∧
     (∀ v, v ≤ 16 → v ≠ d → v ≠ other d → K' v = K v ∧ B'.s.reg v = B.s.reg v) ∧
     B'.s.reg 17 = B.s.reg 17 + n.toUInt64 ∧ B'.s.reg 18 = B.s.reg 18 ∧ B'.s.reg 19 = B.s.reg 19 ∧
     B'.stack = B.stack ∧ B'.slot = B.slot ∧ B'.hd = B.hd ∧ B'.hd0 = B.hd0 ∧ B'.w = B.w ∧
     ∀ x : UInt64, Room.Else V B.s n x w → B'.s.mem x.toNat = B.s.mem x.toNat
 
 /-- What the function `g` makes goes to Vd. -/
-theorem slow_big {f pc z g n w : Nat} {Fn : Fn} {o : XOp} {d a b : Nat} {v : Int} (hf : P.fn f = some Fn) (hg : GenAt V P Fn pc z B K o g d a b)
+theorem slow_big {f pc z g n w : Nat} {big : (Nat → UInt8) → UInt64 → Int → Prop} {Fn : Fn} {o : XOp} {d a b : Nat} {v : Int} (hf : P.fn f = some Fn) (hg : GenAt V P Fn pc z B K o g d a b)
     (hd : d ≠ 17 ∧ d ≠ 18 ∧ d ≠ 19)
-    (h : Makes V P g (down Fn.n (2 + B.stack.length) z) n ((genU V B a b).goIn (none :: none :: B.stack)) (kIn (kGen K)) v w) (fit : Fits Fn.n (2 + B.stack.length) z) :
-    GoesBig V P f pc z d n B K v w := by
-  obtain ⟨t, Kt, h, k16, k17, k18, k19, e16, big, e17, e18, e19, hm⟩ := h
+    (h : Makes V P g (down Fn.n (2 + B.stack.length) z) n ((genU V B a b).goIn (none :: none :: B.stack)) (kIn (kGen K)) v w big) (fit : Fits Fn.n (2 + B.stack.length) z) :
+    GoesBig V P f pc z d n B K v w big := by
+  obtain ⟨t, Kt, h, k16, k17, k18, k19, e16, hbig, e17, e18, e19, hm⟩ := h
   have e16 : t.reg 16 = B.s.reg 17 + (n - 32).toUInt64 + 9 := e16
   have e17 : t.reg 17 = B.s.reg 17 + n.toUInt64 := e17
   have e18 : t.reg 18 = B.s.reg 18 := e18
@@ -43,7 +43,7 @@ theorem slow_big {f pc z g n w : Nat} {Fn : Fn} {o : XOp} {d a b : Nat} {v : Int
   · rw [kp 17 hd.1.symm od.1]; exact k17
   · rw [kp 18 hd.2.1.symm od.2.1]; exact k18
   · rw [kp 19 hd.2.2.symm od.2.2]; exact k19
-  · rw [at']; exact big
+  · rw [at']; exact hbig
   · rw [kp v h2 h3, up v h2, if_pos h1, if_pos h1]; exact ⟨rfl, rfl⟩
   · rw [up 17 hd.1.symm]; exact e17
   · rw [up 18 hd.2.1.symm]; exact e18

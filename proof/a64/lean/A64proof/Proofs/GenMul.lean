@@ -8,14 +8,14 @@ import A64proof.Proofs.GenSlow
 /-!
 # `GENERIC-MULTIPLY` at an overflow
 
-`generic_mul`: called with two fixnums whose product is none, neither of them the least fixnum, it returns a new bignum, the product.  `mul_slow`: so does `mul-checked`.  The
+`generic_mul`: called with two fixnums whose product is none, neither of them the least fixnum, it returns a new bignum, the product (with the least: `GenLeast.lean`).  `mul_slow`: so does `mul-checked`.  The
 theorems are about any program that has the instructions of `mulT`, which `imgcheck` finds in the image.
 -/
 namespace A64proof
 open Mvmproof
 namespace Sym
 
-theorem mul_runs : ∀ c ∈ mulCases, bigB c.n 32 mulZ c.lo' c.hi' (run mulT c.facts 3000 2974 0 two) = true := by
+theorem mul_runs : ∀ c ∈ mulCases, bigB c.n 32 mulZ c.lo' c.hi' (run mulT c.facts none 3000 2974 0 two) = true := by
   have h1 := mul_runs1; have h2 := mul_runs2; have h3 := mul_runs3; have h4 := mul_runs4
   rw [Bool.not_not] at h1 h2 h3 h4
   have e : mulCases = (mulCases.drop 0).take 9 ++ ((mulCases.drop 9).take 9 ++ ((mulCases.drop 18).take 9 ++ (mulCases.drop 27).take 9)) := by decide

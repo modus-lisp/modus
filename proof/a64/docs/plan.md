@@ -460,7 +460,7 @@ Done 2026-12-25.  Unlike the rest this is about the program's own code: Lisp fun
 
 ## 26. What `GENERIC-MULTIPLY` computes
 
-Done 2026-12-25, except for the operand -2^62.  1,874 instructions of 22 functions, 3,024 bytes of stack.
+Done 2026-12-25.  Without -2^62: 1,874 instructions of 22 functions, 3,024 bytes of stack.
 
 - `bignum-mul` takes absolute values and calls `%int-mul`.  With one side at most 2^31 - 1 that goes once over the limbs (`mulS`); otherwise both are taken apart into two digits of 31 bits,
   multiplied digit by digit in arrays, a row being skipped when its digit is 0, and put together again (`mulL`).  The loops end after a known number of turns, so `Sym.run` goes through them.
@@ -471,12 +471,18 @@ Done 2026-12-25, except for the operand -2^62.  1,874 instructions of 22 functio
 - `mul_facts` (`Proofs/GenMul.lean`): every overflowing pair is one of the cases, there are words for its names, and the limbs that come out are the product's.  The carries are in
   `Proofs/MulNum.lean` (numbers) and `Proofs/MulFacts.lean` (words).
 - `imgcheck` compares the table in each normal run, and notices all of 88 altered ones.
-- Left out: an operand -2^62.  Its absolute value is no fixnum, so `0 - x` itself overflows and calls `GENERIC-SUBTRACT`, which `run` cannot follow, and the product goes on with a bignum
-  operand.  (-2^62)^2 has three limbs.  Concrete runs of `Sym.run` stop at that subtraction.
+
+**With -2^62** (`SymLeast.lean`, `Proofs/GenLeast.lean`): its absolute value is no fixnum, so `bignum-mul`'s `(- 0 a)` calls `GENERIC-SUBTRACT`, compares the bignum with 2^31 - 1 and forgets it;
+`%int-mag` then has the limbs 0 and 1.
+
+- `run` goes through a checked difference that overflows (`over`, `Sy.got`; `Runs.slow` in the proof), if it is told the function behind it (`G`).
+- The run starts with the word -2^62 itself in the operand's register, so everything about it is evaluated.  A product by 0 or 1 is no computation (`E.mkMul`); that left out most names.
+- 8 cases: which operand is the other one, its sign, one digit or two.  The low limb is 0, the high one the other operand's opposite (`least_facts`).
+- (-2^62)^2 is a run without any unknown but VA, VL and VN.  Its result has three limbs, an array in an object.  The store of the array's pointer is the only one of a pointer by
+  `aset` in all these runs: `Ob.lone`.  For a thread that is not the main one the guard would have to be shown to find both objects in the thread's own heap; not done.
+- `generic_mul_any` puts them together with the 36.  The five files of runs take the kernel one to four minutes, by how busy the machine is.
 
 ## 27. Next
-
-The operand -2^62 above: `run` has to go through a checked `sub` that overflows (`Runs.slow` is there), and there are new cases for a bignum operand and three limbs.
 
 With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.

@@ -64,6 +64,11 @@ def E.mk2 (f : UInt64 → UInt64 → UInt64) (g : E → E → E) (a b : E) : E :
   match a, b with
   | .k v, .k w => .k (f v w)
   | a, b => g a b
+/-- A product; by 0 and by 1 it is no computation. -/
+def E.mkMul (a b : E) : E := match a with
+  | .k 0 => .k 0
+  | .k 2 => b
+  | _ => E.mk2 mulW .mul a b
 def E.mk1 (f : UInt64 → UInt64) (g : E → E) (a : E) : E :=
   match a with
   | .k v => .k (f v)
@@ -215,6 +220,8 @@ inductive Ob
   | sep (b : E) (o : UInt64) (n : Nat) (b' : E) (o' : UInt64) (n' : Nat)
   /-- nobody asks the threads to stop, the word where that is asked is the program's, and none of these writes is there -/
   | quiet (l : List W)
+  /-- there is one thread, or this is the main one: the shared-store guard lets any word go -/
+  | lone
   deriving DecidableEq, Repr, Inhabited
 
 /-- The unknown that is the thread's window, and the one that is the stop flag's word at the start. -/
@@ -227,6 +234,7 @@ def Ob.holds (c : Env) (ρ : Nat → UInt64) : Ob → Prop
   | .low a => (a.ev ρ).toNat < 2 ^ 63
   | .sep b o n b' o' n' => ∀ i j : Nat, i < n → j < n' → b.ev ρ + o + i.toUInt64 ≠ b'.ev ρ + o' + j.toUInt64
   | .quiet l => ρ stI = 0 ∧ (∀ i : Nat, i < 4 → c.O (stopFlag + i.toUInt64)) ∧ ∀ w ∈ l, ∀ i j : Nat, i < 4 → j < w.n → stopFlag + i.toUInt64 ≠ w.b.ev ρ + w.o + j.toUInt64
+  | .lone => readZ c.g thr 4 = 0 ∨ c.fs = 0
 
 /-- What was written last at `b + o`, `n` bytes, and which places have to be apart for that. -/
 def rd (l : List W) (b : E) (o : UInt64) (n : Nat) : Option (E × List Ob) :=
@@ -301,6 +309,9 @@ def plainW (F : List (C × Bool)) (v : E) : Option Unit :=
   if bit0 F v = some false then some () else do
     if ← (C.eq (E.mk2 (· &&& ·) .band v (.k 5)) (.k 1)).dec F then none else some ()
 
+/-- What is asked for a store of `v`. -/
+def goes (F : List (C × Bool)) (v : E) : List Ob := match plainW F v with | some _ => [] | none => [.lone]
+
 def zeros (b : E) (o : UInt64) : Nat → List W
   | 0 => []
   | n + 1 => ⟨b, o + UInt64.ofNat (8 * n), .k 0, 8⟩ :: zeros b o n
@@ -358,16 +369,14 @@ def op (F : List (C × Bool)) (s : Sy) (o : Op) : Option (Sy × List Ob) :=
     else none
   | .aset a i r => do
     let o ← s.get a; let j ← s.get i; let v ← s.get r
-    plainW F v
     match j with
     | .k j => let p := (o.plus ((j <<< 2) + 7)).split
-              some ({ s with cc := none, mem := ⟨p.1, p.2, v, 8⟩ :: s.mem }, [.own p.1 p.2 8])
+              some ({ s with cc := none, mem := ⟨p.1, p.2, v, 8⟩ :: s.mem }, .own p.1 p.2 8 :: goes F v)
     | _ => none
   | .objSet a i r => do
     let o ← s.get a; let v ← s.get r
-    plainW F v
     let p := (o.plus (UInt64.ofNat (8 * i + 7))).split
-    if i < 256 then some ({ s with cc := none, mem := ⟨p.1, p.2, v, 8⟩ :: s.mem }, [.own p.1 p.2 8]) else none
+    if i < 256 then some ({ s with cc := none, mem := ⟨p.1, p.2, v, 8⟩ :: s.mem }, .own p.1 p.2 8 :: goes F v) else none
   | o => do
     let (d, v, obs) ← val F s o
     if d < 20 then some ({ s.set d (some (nm F v)) with cc := match o with | .li .. | .objRef .. | .car .. | .cdr .. => s.cc | _ => none }, obs) else none
@@ -428,10 +437,10 @@ def ext (F : List (C × Bool)) (s : Sy) : XOp → Option (Sy × List Ob)
   | .mulc d a b off => do
     let x ← s.get a; let y ← s.get b
     if ← (C.mov x y).dec F then none else
-    if d < 20 ∧ r19' off then some ({ s.set d (some (nm F (E.mk2 mulW .mul x y))) with cc := none }, []) else none
+    if d < 20 ∧ r19' off then some ({ s.set d (some (nm F (x.mkMul y))) with cc := none }, []) else none
   | .arith .mul d a b => do
     let x ← s.get a; let y ← s.get b
-    if d < 20 then some ({ s.set d (some (nm F (E.mk2 mulW .mul x y))) with cc := none }, []) else none
+    if d < 20 then some ({ s.set d (some (nm F (x.mkMul y))) with cc := none }, []) else none
   | .logi k d a w => do
     let e ← s.get a
     if d < 20 then some ({ s.set d (some (nm F (match k with | .and => E.mk2 (· &&& ·) .band e (.k w) | .or => E.mk2 (· ||| ·) .bor e (.k w) | .xor => E.mk2 (· ^^^ ·) .bxor e (.k w)))) with cc := none }, []) else none
@@ -461,15 +470,28 @@ def Tbl.at (T : Tbl) (f pc : Nat) : Option (Nat × Ins) :=
   | [] => none
   | (g, n, l) :: T => match Nat.beq g f with | true => (ins l pc).map ((n, ·)) | false => Tbl.at T f pc
 
-/-- From instruction `pc` of function `f` to its return: the state then, what has to hold, and the stack it needs. -/
-def run (T : Tbl) (F : List (C × Bool)) : Nat → Nat → Nat → Sy → Option (Sy × List Ob × Nat)
+/-- A checked difference that overflows, the program's function `G` behind it: where the result goes, that function, and what it finds. -/
+def over (F : List (C × Bool)) (G : Option Nat) (s : Sy) : XOp → Option (Nat × Nat × Sy)
+  | .chk true d a b off => do
+    let g ← G
+    let x ← s.get a; let y ← s.get b
+    if (← (C.sov x y).dec F) && (d < 20 ∧ r19' off) then
+      some (d, g, ⟨(List.range 20).map fun r => if r = 0 then some x else if r = 1 then some y else if 9 ≤ r ∧ r ≤ 16 then none else s.get r, none, [], [], ⟨.x fsI, nargsA, .k 2, 4⟩ :: s.mem⟩)
+    else none
+  | _ => none
+/-- After it: its result is in Vd, V0-VR are as they were. -/
+def Sy.got (s t : Sy) (d : Nat) : Sy := { s with reg := (List.range 20).map fun r => if r ≤ 16 then s.get r else t.get r, cc := none, mem := t.mem }.set d (t.get 16)
+
+/-- From instruction `pc` of function `f` to its return: the state then, what has to hold, and the stack it needs.  `G`: the function behind a checked difference, when a run may
+go through it. -/
+def run (T : Tbl) (F : List (C × Bool)) (G : Option Nat) : Nat → Nat → Nat → Sy → Option (Sy × List Ob × Nat)
   | 0, _, _, _ => none
   | fuel + 1, f, pc, s =>
     match T.at f pc with
     | none => none
     | some (n, i) =>
       let fr := 112 + localsOf n + 16 * s.st.length
-      let on := fun (obs : List Ob) (pc : Nat) (s : Sy) => match run T F fuel f pc s with
+      let on := fun (obs : List Ob) (pc : Nat) (s : Sy) => match run T F G fuel f pc s with
         | some (r, obs', z) => some (r, obs ++ obs', max (fr + 16) z)
         | none => none
       match i with
@@ -488,8 +510,14 @@ def run (T : Tbl) (F : List (C × Bool)) : Nat → Nat → Nat → Sy → Option
         | none => none
       | .x o => match ext F s o with
         | some (s', obs) => on obs (pc + 1) s'
-        | none => none
-      | .call g => match run T F fuel g 0 s.goIn with
+        | none => match over F G s o with
+          | some (d, g, s1) => match run T F G fuel g 0 s1 with
+            | some (t, obs, z) => match t.get 16, on (.own (.x fsI) nargsA 4 :: obs) (pc + 1) (s.got t d) with
+              | some _, some (r, obs', z') => some (r, obs', max (fr + 32 + max z 16) z')
+              | _, _ => none
+            | none => none
+          | none => none
+      | .call g => match run T F G fuel g 0 s.goIn with
         | some (t, obs, z) => match on obs (pc + 1) (s.back t) with
           | some (r, obs', z') => some (r, obs', max (fr + z) z')
           | none => none

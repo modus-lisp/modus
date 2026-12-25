@@ -265,9 +265,9 @@ theorem fix_facts (hr : Room V B.s n w) (ha : isFix (B.s.reg 0)) (hb : isFix (B.
     rw [beq_eq_false_iff_ne]; intro e; exact hr.nil (by rw [← e]; rfl)
   · exact beq_self_eq_true _
 
-/-- `run` has found a run that makes the bignum with the limbs `lo` and `hi`, the last of the objects in the `n` bytes. -/
-theorem big_sound {T : Tbl} {F : List (C × Bool)} {fuel f z z0 : Nat} {lo hi : E} (hT : Has P T) (hρ : More V B.s ρ) (hF : Facts F ρ) (hb : bigB n w z0 lo hi (run T F fuel f 0 two) = true)
-    (htp : tpOf V B.w = V.fs) (hB : B.hd = B.hd0) (hl : B.stack = []) (h0 : K 0 = false) (h1 : K 1 = false) (h17 : K 17 = false) (h18 : K 18 = false) (h19 : K 19 = false)
+/-- `run` has found a run that makes the bignum with the limbs `lo` and `hi`, the last of the objects in the `n` bytes. `s0` is what it starts from. -/
+theorem big_from {T : Tbl} {G : Option Nat} {s0 : Sy} {F : List (C × Bool)} {fuel f z z0 : Nat} {lo hi : E} (hT : Has P T) (hG : ∀ g, G = some g → P.gen .sub = some g) (h0 : Rel ρ B.s.mem s0 B K) (hρ : More V B.s ρ) (hF : Facts F ρ) (hb : bigB n w z0 lo hi (run T F G fuel f 0 s0) = true)
+    (htp : tpOf V B.w = V.fs)
     (hr : Room V B.s n w) (hn : 32 ≤ n ∧ n % 16 = 0) (hz : z0 ≤ z) (f1 : isFix (lo.ev (ρ))) (f2 : isFix (hi.ev (ρ))) (f3 : 0 ≤ untag (lo.ev (ρ))) :
     ∃ t Kt, Runs V P f 0 z B K (.ret t Kt B.w) ∧ Kt 16 = false ∧ Kt 17 = false ∧ Kt 18 = false ∧ Kt 19 = false ∧
       t.reg 16 = B.s.reg 17 + (n - 32).toUInt64 + 9 ∧ IsBig t.mem (t.reg 16) (untag (lo.ev (ρ)) + untag (hi.ev (ρ)) * 2 ^ 62) ∧
@@ -278,7 +278,7 @@ theorem big_sound {T : Tbl} {F : List (C × Bool)} {fuel f z z0 : Nat} {lo hi : 
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hb
     obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨r16, r17⟩, r18⟩, r19⟩, w0⟩, w1⟩, w2⟩, hw⟩, ho⟩, hn'⟩ := hb
     have hmem : ∀ {l : List Ob}, l.all (okOb n w) = true → ∀ x ∈ l, x.holds V (ρ) := fun h x hx => ob_hold hr hρ (List.all_eq_true.mp h x hx)
-    obtain ⟨t, Kt, h, hg, hm⟩ := run_sound (M := B.s.mem) hF hT (hρ fsI (by decide)) (hρ stI (by decide)) fuel f 0 two B K z r obs need hrun (two_rel hρ hB hl h0 h1 h17 h18 h19) htp (hmem ho) (Nat.le_trans hn' hz)
+    obtain ⟨t, Kt, h, hg, hm⟩ := run_sound (M := B.s.mem) hF hT hG (hρ fsI (by decide)) (hρ stI (by decide)) fuel f 0 s0 B K z r obs need hrun h0 htp (hmem ho) (Nat.le_trans hn' hz)
     have L : ∀ {o : Nat} {v : E}, last n w r.mem o v = true → read64 t.mem (B.s.reg 17 + UInt64.ofNat o) = v.ev (ρ) := by
       intro o v h
       unfold last at h; split at h
@@ -311,6 +311,14 @@ theorem big_sound {T : Tbl} {F : List (C × Bool)} {fuel f z z0 : Nat} {lo hi : 
       · exact x2 _ g
       · exact x3 _ g
   · cases hb
+
+theorem big_sound {T : Tbl} {F : List (C × Bool)} {fuel f z z0 : Nat} {lo hi : E} (hT : Has P T) (hρ : More V B.s ρ) (hF : Facts F ρ) (hb : bigB n w z0 lo hi (run T F none fuel f 0 two) = true)
+    (htp : tpOf V B.w = V.fs) (hB : B.hd = B.hd0) (hl : B.stack = []) (h0 : K 0 = false) (h1 : K 1 = false) (h17 : K 17 = false) (h18 : K 18 = false) (h19 : K 19 = false)
+    (hr : Room V B.s n w) (hn : 32 ≤ n ∧ n % 16 = 0) (hz : z0 ≤ z) (f1 : isFix (lo.ev (ρ))) (f2 : isFix (hi.ev (ρ))) (f3 : 0 ≤ untag (lo.ev (ρ))) :
+    ∃ t Kt, Runs V P f 0 z B K (.ret t Kt B.w) ∧ Kt 16 = false ∧ Kt 17 = false ∧ Kt 18 = false ∧ Kt 19 = false ∧
+      t.reg 16 = B.s.reg 17 + (n - 32).toUInt64 + 9 ∧ IsBig t.mem (t.reg 16) (untag (lo.ev (ρ)) + untag (hi.ev (ρ)) * 2 ^ 62) ∧
+      t.reg 17 = B.s.reg 17 + n.toUInt64 ∧ t.reg 18 = B.s.reg 18 ∧ t.reg 19 = B.s.reg 19 ∧ ∀ x : UInt64, Room.Else V B.s n x w → t.mem x.toNat = B.s.mem x.toNat :=
+  big_from hT (fun g h => by cases h) (two_rel hρ hB hl h0 h1 h17 h18 h19) hρ hF hb htp hr hn hz f1 f2 f3
 
 end Sym
 end A64proof

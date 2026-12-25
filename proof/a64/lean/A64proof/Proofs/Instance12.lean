@@ -27,14 +27,14 @@ theorem has : Has P mulT := fun f pc n i h => by
     exact absurd (show 0 ∈ mulT.map (·.1) from List.mem_map_of_mem (f := (·.1)) h4) (by decide +kernel)
   exact ⟨Fn, by show (if f = 0 then _ else _) = _; rw [if_neg this]; exact h1, h2, rfl, h3⟩
 
-theorem small {i : Nat} (h : i < 400) : i.toUInt64.toNat = i := by show (UInt64.ofNat i).toNat = i; rw [UInt64.toNat_ofNat']; omega
-theorem at_cnt {j : Nat} (h : j < 400) : (fs + nargsA + j.toUInt64).toNat = 0x90000150 + j := by
+theorem small {i : Nat} (h : i < 600) : i.toUInt64.toNat = i := by show (UInt64.ofNat i).toNat = i; rw [UInt64.toNat_ofNat']; omega
+theorem at_cnt {j : Nat} (h : j < 600) : (fs + nargsA + j.toUInt64).toNat = 0x90000150 + j := by
   rw [toNat_add, small h, show (fs + nargsA).toNat = 0x90000150 by decide +kernel]; omega
-theorem at_mv {j : Nat} (h : j < 400) : (fs + mvA + j.toUInt64).toNat = 0x90000090 + j := by
+theorem at_mv {j : Nat} (h : j < 600) : (fs + mvA + j.toUInt64).toNat = 0x90000090 + j := by
   rw [toNat_add, small h, show (fs + mvA).toNat = 0x90000090 by decide +kernel]; omega
-theorem at_va {j : Nat} (h : j < 400) : ((0x50000000 : UInt64) + j.toUInt64).toNat = 0x50000000 + j := by
+theorem at_va {j : Nat} (h : j < 600) : ((0x50000000 : UInt64) + j.toUInt64).toNat = 0x50000000 + j := by
   rw [toNat_add, small h, show (0x50000000 : UInt64).toNat = 0x50000000 from rfl]; omega
-theorem at_stop {j : Nat} (h : j < 400) : (stopFlag + j.toUInt64).toNat = stopFlag.toNat + j := by
+theorem at_stop {j : Nat} (h : j < 600) : (stopFlag + j.toUInt64).toNat = stopFlag.toNat + j := by
   rw [toNat_add, small h]; have : stopFlag.toNat < 2 ^ 63 := by decide +kernel
   omega
 theorem ne {a b : UInt64} (h : a.toNat ≠ b.toNat) : a ≠ b := fun e => h (congrArg _ e)
@@ -63,7 +63,7 @@ theorem own_stop {j : Nat} (h : j < 4) : env.O (stopFlag + j.toUInt64) := by
       · rw [show ((0x10000000 : UInt64) + UInt64.ofNat 0xE40).toNat = 0x10000E40 from rfl] at h; omega
   · have := win_lt h'; omega
 
-theorem room (a b : UInt64) {n : Nat} (hn : n ≤ 352) : Room env (B0 a b).s n 32 where
+theorem room (a b : UInt64) {n : Nat} (hn : n ≤ 576) : Room env (B0 a b).s n 32 where
   heap := fun i hi h => by show ((0x50000000 : UInt64) + i.toUInt64).toNat % 16 = 0; rw [at_va (by omega)]; omega
   al := by show (0x50000000 : UInt64).toNat % 16 = 0; decide
   own := word (.inr (by show 0x40100000 ≤ 0x50000000 ∧ 0x50000000 + n ≤ 0x80000000; omega))

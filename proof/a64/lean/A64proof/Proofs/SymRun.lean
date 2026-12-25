@@ -59,7 +59,65 @@ theorem Rel.back (h : Rel ρ M s B K) {r : Sy} {t : S} {Kt : Nat → Bool} (hr :
   mem := hm
   hd := h.hd
 
-theorem run_pad {T : Tbl} (hT : Has P T) {fuel f pc : Nat} {s : Sy} {x} (h : run T F fuel f pc s = some x) : P.pad f = none := by
+theorem over_sound (hF : Facts F ρ) (hfs : ρ fsI = V.fs) (h : Rel ρ M s B K) {G : Option Nat} {o : XOp} {d g : Nat} {s1 : Sy} (ho : over F G s o = some (d, g, s1)) :
+    ∃ a b off, o = .chk true d a b off ∧ G = some g ∧ d < 20 ∧ o.ok ∧ K a = false ∧ K b = false ∧ ¬ o.pre B.s ∧
+      Rel ρ M s1 ((genU V B a b).goIn (none :: none :: B.stack)) (kIn (kGen K)) := by
+  unfold over at ho; split at ho
+  · rename_i d' a b off
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
+    obtain ⟨g', hg, x, hx, y, hy, c, hc, ho⟩ := ho
+    split at ho
+    · rename_i hd
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hd
+      obtain ⟨rfl, hd1, hd2⟩ := hd
+      simp only [Option.some.injEq, Prod.mk.injEq] at ho
+      obtain ⟨rfl, rfl, rfl⟩ := ho
+      obtain ⟨g1, g2, g3⟩ := h.get hx; obtain ⟨n1, n2, n3⟩ := h.get hy
+      have hc := dec_sound hF hc
+      refine ⟨a, b, off, rfl, hg, hd1, ⟨hd1, g1, n1, hd2⟩, g2, n2, ?_, ⟨by simp, fun r e he => ?_⟩, fun c h => (by cases h), rfl, fun i e h => (by simp at h), fun i e h => (by cases h), ?_, rfl⟩
+      · simp only [XOp.pre, g3, n3]
+        intro q
+        have q : subOv (x.ev ρ) (y.ev ρ) = false := q
+        have hc : subOv (x.ev ρ) (y.ev ρ) = true := hc
+        rw [q] at hc; cases hc
+      · have := range_get (g := fun r => if r = 0 then some x else if r = 1 then some y else if 9 ≤ r ∧ r ≤ 16 then none else s.get r) he
+        show kIn (kGen K) r = false ∧ inReg (fun v => if v = 0 then B.s.reg a else if v = 1 then B.s.reg b else B.s.reg v) r = _
+        unfold kIn kGen inReg
+        by_cases r0 : r = 0
+        · subst r0; cases this; exact ⟨rfl, g3⟩
+        · by_cases r1 : r = 1
+          · subst r1; cases this; exact ⟨rfl, n3⟩
+          · simp only [r0, r1, if_false] at this
+            split at this
+            · cases this
+            · rename_i hr
+              obtain ⟨_, q2, q3⟩ := h.get this
+              have h16 : r ≠ 16 := by omega
+              have h9 : ¬ (9 ≤ r ∧ r ≤ 15) := by omega
+              refine ⟨?_, by rw [if_neg h9]; simp only [r0, r1, if_false]; exact q3⟩
+              rw [if_neg (by omega), if_neg h16, q2, Bool.false_or, Bool.and_eq_false_iff, decide_eq_false_iff_not, decide_eq_false_iff_not]; omega
+      · show writeN B.s.mem (V.fs + nargsA) 2 4 = writeN (mems ρ M s.mem) (ρ fsI + nargsA) 2 4
+        rw [hfs, h.mem]
+    · cases ho
+  · cases ho
+
+theorem got_sound (h : Rel ρ M s B K) {r : Sy} {t : S} {Kt : Nat → Bool} (hr : Regs ρ r.reg t.reg Kt) (hm : t.mem = mems ρ M r.mem) {d : Nat} (hd : d < 20) :
+    Rel ρ M (s.got r d) (gotA B d t B.w) (kGot K Kt d) where
+  regs := by
+    refine Regs.set (g := fun v => if v ≤ 16 then B.s.reg v else t.reg v) (K := fun v => if v ≤ 16 then K v else Kt v) ⟨by simp, fun q e he => ?_⟩ hd fun e he => (hr.2 16 e he).2
+    have := range_get (g := fun q => if q ≤ 16 then s.get q else r.get q) he
+    simp only
+    split at this
+    · rename_i hq; rw [if_pos hq, if_pos hq]; exact (h.get this).2
+    · rename_i hq; rw [if_neg hq, if_neg hq]; exact hr.2 q e this
+  cc := fun c h => by cases h
+  stl := h.stl
+  st := h.st
+  sl := h.sl
+  mem := hm
+  hd := h.hd
+
+theorem run_pad {T : Tbl} {G : Option Nat} (hT : Has P T) {fuel f pc : Nat} {s : Sy} {x} (h : run T F G fuel f pc s = some x) : P.pad f = none := by
   cases fuel with
   | zero => cases h
   | succ fuel =>
@@ -70,8 +128,8 @@ theorem run_pad {T : Tbl} (hT : Has P T) {fuel f pc : Nat} {s : Sy} {x} (h : run
       obtain ⟨_, _, _, hp, _⟩ := hT _ _ _ _ hat
       exact hp
 
-theorem run_sound {T : Tbl} (hF : Facts F ρ) (hT : Has P T) (hfs : ρ fsI = V.fs) (hst : ρ stI = readZ M stopFlag 4) : ∀ (fuel f pc : Nat) (s : Sy) (B : Act) (K : Nat → Bool) (z : Nat) (r : Sy) (obs : List Ob) (need : Nat),
-    run T F fuel f pc s = some (r, obs, need) → Rel ρ M s B K → tpOf V B.w = V.fs → (∀ x ∈ obs, x.holds V ρ) → need ≤ z →
+theorem run_sound {T : Tbl} {G : Option Nat} (hF : Facts F ρ) (hT : Has P T) (hG : ∀ g, G = some g → P.gen .sub = some g) (hfs : ρ fsI = V.fs) (hst : ρ stI = readZ M stopFlag 4) : ∀ (fuel f pc : Nat) (s : Sy) (B : Act) (K : Nat → Bool) (z : Nat) (r : Sy) (obs : List Ob) (need : Nat),
+    run T F G fuel f pc s = some (r, obs, need) → Rel ρ M s B K → tpOf V B.w = V.fs → (∀ x ∈ obs, x.holds V ρ) → need ≤ z →
     ∃ t Kt, Runs V P f pc z B K (.ret t Kt B.w) ∧ Regs ρ r.reg t.reg Kt ∧ t.mem = mems ρ M r.mem := by
   intro fuel
   induction fuel with
@@ -85,7 +143,7 @@ theorem run_sound {T : Tbl} (hF : Facts F ρ) (hT : Has P T) (hfs : ρ fsI = V.f
       obtain ⟨Fn, hf, hn, hpad, hi⟩ := hT _ _ _ _ hat
       -- an instruction, and the run after it
       have go : ∀ {s' : Sy} {obs' obs : List Ob} {pc' need : Nat} {B' : Act} {K' : Nat → Bool}, (∀ x ∈ obs, x.holds V ρ) → need ≤ z →
-          (match run T F fuel f pc' s' with
+          (match run T F G fuel f pc' s' with
             | some (r, obs'', z) => some (r, obs' ++ obs'', max (112 + localsOf n + 16 * s.st.length + 16) z)
             | none => none) = some (r, obs, need) →
           ((∀ x ∈ obs', x.holds V ρ) → Rel ρ M s' B' K') → B'.w = B.w →
@@ -101,7 +159,7 @@ theorem run_sound {T : Tbl} (hF : Facts F ρ) (hT : Has P T) (hfs : ρ fsI = V.f
           unfold Fits; rw [hn, ← h.stl]; exact this
         · cases hr
       have obl : ∀ {s' : Sy} {obs' : List Ob} {pc' : Nat},
-          (match run T F fuel f pc' s' with
+          (match run T F G fuel f pc' s' with
             | some (r, obs'', z) => some (r, obs' ++ obs'', max (112 + localsOf n + 16 * s.st.length + 16) z)
             | none => none) = some (r, obs, need) → ∀ x ∈ obs', x.holds V ρ := by
         intro s' obs' pc' hr
@@ -112,7 +170,7 @@ theorem run_sound {T : Tbl} (hF : Facts F ρ) (hT : Has P T) (hfs : ρ fsI = V.f
       · -- op
         split at hr
         · rename_i s' obs' ho
-          obtain ⟨B', K', h', hw, g⟩ := op_sound (V := V) (P := P) (n := n) hF h ho (obl hr)
+          obtain ⟨B', K', h', hw, g⟩ := op_sound (V := V) (P := P) (n := n) hF htp h ho (obl hr)
           obtain ⟨t, Kt, ⟨a1, a2⟩, b, c⟩ := go hob hz hr (fun _ => h') hw
           exact ⟨t, Kt, g hf hn a1 hi a2, b, c⟩
         · cases hr
@@ -156,7 +214,30 @@ theorem run_sound {T : Tbl} (hF : Facts F ρ) (hT : Has P T) (hfs : ρ fsI = V.f
           obtain ⟨B', K', h', hw, g⟩ := ext_sound (V := V) (P := P) (n := n) hF hfs hst htp h ho (obl hr)
           obtain ⟨t, Kt, ⟨a1, a2⟩, b, c⟩ := go hob hz hr (fun _ => h') hw
           exact ⟨t, Kt, g hf hn a1 hi a2, b, c⟩
-        · cases hr
+        · -- a checked difference that overflows
+          split at hr
+          · rename_i d g s1 hov
+            split at hr
+            · rename_i t obs1 z1 h1
+              split at hr
+              · rename_i e16 r' obs' z' h16 h2
+                cases hr
+                have ho1 : ∀ x ∈ Ob.own (.x fsI) nargsA 4 :: obs1, x.holds V ρ := by
+                  split at h2
+                  · cases h2; exact fun x hx => hob x (List.mem_append_left _ hx)
+                  · cases h2
+                obtain ⟨a, b, off, rfl, eg, hd, hok, ka, kb, hpre, h1'⟩ := over_sound (V := V) hF hfs h hov
+                have hz1 := Nat.le_trans (Nat.le_max_left _ _) hz
+                obtain ⟨t1, K1, a', b', c'⟩ := ih g 0 s1 _ _ (down Fn.n (2 + B.stack.length) z) _ _ _ h1 h1' htp (fun x hx => ho1 x (List.mem_cons_of_mem _ hx)) (by
+                  unfold down; rw [hn, ← h.stl]; omega)
+                obtain ⟨t2, K2, ⟨a1, a2⟩, b2, c2⟩ := go hob (Nat.le_trans (Nat.le_max_right _ _) hz) h2 (fun _ => got_sound h b' c' hd) rfl
+                refine ⟨t2, K2, .slow hf a1 ⟨hi, ⟨.sub, rfl, hG g eg⟩, hok, ?_, htp, fun i hi => ?_, ka, kb, hpre⟩ a' (b'.2 16 _ h16).1 a2, b2, c2⟩
+                · unfold Fits; rw [hn, ← h.stl]; omega
+                · have := ho1 _ (List.mem_cons_self ..) i hi
+                  simp only [E.ev, hfs] at this; exact this
+              · cases hr
+            · cases hr
+          · cases hr
       · -- a call
         rename_i g
         split at hr

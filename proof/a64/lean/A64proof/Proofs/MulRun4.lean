@@ -5,7 +5,7 @@ import A64proof.SymTblMul
 namespace A64proof
 namespace Sym
 
-theorem mul_runs4 : (!!((mulCases.drop 27).take 9).all fun c => bigB c.n 32 mulZ c.lo' c.hi' (run mulT c.facts 3000 2974 0 two)) = true := by decide +kernel
+theorem mul_runs4 : (!!((mulCases.drop 27).take 9).all fun c => bigB c.n 32 mulZ c.lo' c.hi' (run mulT c.facts none 3000 2974 0 two)) = true := by decide +kernel
 
 end Sym
 end A64proof

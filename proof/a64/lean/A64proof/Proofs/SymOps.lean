@@ -322,6 +322,15 @@ theorem plain_sound (hF : Facts F ρ) {v : E} (h : plainW F v = some ()) : v.ev 
       simp only [C.ev, beq_eq_false_iff_ne] at this
       rwa [ev_mk2 (fun _ _ => rfl)] at this
 
+/-- The shared-store guard lets the word go. -/
+theorem goes_sound (hF : Facts F ρ) {v : E} (h : ∀ x ∈ goes F v, x.holds V ρ) : ∀ m t, V.Lets V.fs m (v.ev ρ) t := by
+  intro m t
+  unfold goes at h; split at h
+  · rename_i hv; exact .inr (.inl (plain_sound hF hv))
+  · rcases h .lone (List.mem_singleton.mpr rfl) with g | g
+    · exact .inl g
+    · exact .inr (.inr (.inl g))
+
 theorem cmp_sound (h : Rel ρ M s B K) {o : Op} {c : C × C} {n : Nat} (hs : step B.s o = .next { B.s with cc := some ⟨c.1.ev ρ, c.2.ev ρ⟩, v := none })
     (hc : Can V K B.s o) (hp : pairOf B.s.reg o = none) (hb : InBarrier o = false) (ha : InAlloc o = false) (hd : defs o = []) :
     ∃ B' K', Rel ρ M { s with cc := some c } B' K' ∧ B'.w = B.w ∧ Goes V P n (.op o) B K B' K' :=
@@ -354,7 +363,7 @@ theorem alloc_regs (h : Rel ρ M s B K) {o : Op} {d : Nat} {a : E} {t w : UInt64
         · cases r1
         · rename_i q3; simp [r1, q2, q3]
 
-theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs : List Ob} {n : Nat} (ho : op F s o = some (s', obs))
+theorem op_sound (hF : Facts F ρ) (htp : tpOf V B.w = V.fs) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs : List Ob} {n : Nat} (ho : op F s o = some (s', obs))
     (hob : ∀ x ∈ obs, x.holds V ρ) : ∃ B' K', Rel ρ M s' B' K' ∧ B'.w = B.w ∧ Goes V P n (.op o) B K B' K' := by
   unfold op at ho
   split at ho
@@ -534,13 +543,13 @@ theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs 
     · cases ho
   case h_12 a i r =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
-    obtain ⟨o, ho1, j, hj, v, hv, u, hu, ho⟩ := ho
+    obtain ⟨o, ho1, j, hj, v, hv, ho⟩ := ho
     split at ho
     · simp only [Option.some.injEq, Prod.mk.injEq] at ho
       obtain ⟨rfl, rfl⟩ := ho
       rename_i j
       obtain ⟨g1, g2, g3⟩ := h.get ho1; obtain ⟨i1, i2, i3⟩ := h.get hj; obtain ⟨v1, v2, v3⟩ := h.get hv
-      have hu := plain_sound hF hu
+      have hu := goes_sound hF fun x hx => hob x (List.mem_cons_of_mem _ hx)
       have l1 := hob _ (List.mem_cons_self ..)
       simp only [Ob.holds, ev_split, ev_plus] at l1
       have ea : B.s.reg a + (B.s.reg i <<< (2 : UInt64)) + 7 = o.ev ρ + ((j <<< (2 : UInt64)) + 7) := by rw [g3, i3]; exact UInt64.add_assoc _ _ _
@@ -551,17 +560,17 @@ theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs 
         rw [ev_split, ev_plus, ← ea, ← h.mem, ← v3, write64_eq_writeN]
       · simp only [Mvmproof.writes, List.mem_singleton] at hp; subst hp
         rw [ea]; exact l1
-      · cases hp; exact .inr (.inl (by rw [v3]; exact hu))
+      · cases hp; rw [htp, v3]; exact hu _ _
     · cases ho
   case h_13 a i r =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho
-    obtain ⟨o, ho1, v, hv, u, hu, ho⟩ := ho
+    obtain ⟨o, ho1, v, hv, ho⟩ := ho
     split at ho
     · rename_i hi
       simp only [Option.some.injEq, Prod.mk.injEq] at ho
       obtain ⟨rfl, rfl⟩ := ho
       obtain ⟨g1, g2, g3⟩ := h.get ho1; obtain ⟨v1, v2, v3⟩ := h.get hv
-      have hu := plain_sound hF hu
+      have hu := goes_sound hF fun x hx => hob x (List.mem_cons_of_mem _ hx)
       have l1 := hob _ (List.mem_cons_self ..)
       simp only [Ob.holds, ev_split, ev_plus, ← g3] at l1
       refine ⟨{ B with s := { B.s with mem := write64 B.s.mem (B.s.reg a + UInt64.ofNat (8 * i + 7)) (B.s.reg r) }.clobber }, K, h.next h.regs (fun c h => by cases h) ?_, rfl, fun hf _ hz hi' hr =>
@@ -570,7 +579,7 @@ theorem op_sound (hF : Facts F ρ) (h : Rel ρ M s B K) {o : Op} {s' : Sy} {obs 
       · simp only [S.clobber, mems]
         rw [ev_split, ev_plus, ← g3, ← h.mem, ← v3, write64_eq_writeN]
       · simp only [Mvmproof.writes, List.mem_singleton] at hp; subst hp; exact l1
-      · cases hp; exact .inr (.inl (by rw [v3]; exact hu))
+      · cases hp; rw [htp, v3]; exact hu _ _
     · cases ho
   case h_14 =>
     simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at ho

@@ -82,3 +82,4 @@ import A64proof.Proofs.Instance10
 import A64proof.SymImg
 import A64proof.Proofs.Instance11
 import A64proof.Proofs.Instance12
+import A64proof.Proofs.Instance13

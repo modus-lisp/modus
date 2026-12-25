@@ -38,6 +38,13 @@ theorem ev_mk1 {f : UInt64 → UInt64} {g : E → E} (h : ∀ a, (g a).ev ρ = f
   unfold E.mk1; split
   · rfl
   · exact h _
+theorem ev_mkMul (a b : E) : (a.mkMul b).ev ρ = mulW (a.ev ρ) (b.ev ρ) := by
+  unfold E.mkMul; split
+  · show (0 : UInt64) = mulW 0 _
+    unfold mulW; rw [show sarW 0 1 = 0 by decide, UInt64.zero_mul]
+  · show _ = mulW 2 _
+    unfold mulW; rw [show sarW 2 1 = 1 by decide, UInt64.one_mul]
+  · exact ev_mk2 (fun _ _ => rfl) _ _
 theorem ev_split (e : E) : e.split.1.ev ρ + e.split.2 = e.ev ρ := by
   unfold E.split; split
   · simp [E.ev]

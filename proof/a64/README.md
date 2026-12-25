@@ -164,7 +164,7 @@ A sum, difference or product that does not fit goes to a tail behind the functio
 `GENERIC-SUBTRACT`, `GENERIC-MULTIPLY`) and puts its result in Vd (`Runs.slow`).  A `yield` that finds a stop asked for puts the allocation limit by and
 makes it 0 (`Runs.pollS`), so the next allocation calls the collector, where a run ends.  All tails of the image are compared (10,133 and 8,916 in the newest).  Their 269
 different texts are in `gen/templates15.txt`, 309 distinct words, which decode as objdump says.  That the callee's result is the right number is the
-program's doing, not the translator's; it is proved too, next, but for products with -2^62.
+program's doing, not the translator's; it is proved too, next.
 
 **A sum, difference or product that overflows is the right number, from the image's bytecode** (`Sym.lean`, `Proofs/Sym*.lean`, `Proofs/Gen*.lean`), same axioms.
 `generic_add`: `GENERIC-ADD`, called with two fixnums whose sum is no fixnum, returns a new bignum (`IsBig`) that is the sum; `generic_sub`: `GENERIC-SUBTRACT` the difference.  VL and VN
@@ -173,9 +173,11 @@ with that bignum in Vd.  The theorems are about any program that has the 501 ins
 `SymTblSub.lean`); `imgcheck` finds them in the image.  Assumed: 32 bytes of room below the allocation limit for a sum, 64 for a difference, 96 when the least
 fixnum is subtracted (with less, the collector is called, which is not described); no patched pad among the functions; NIL's tag is not that of an object (it is 1: NIL is #xDEAD0001). 
 `Proofs/Instance11.lean`: 2^62 - 1 plus 1, 0 minus -2^62, and -2^62 minus 1, with nothing assumed.
-`generic_mul`, `mul_slow`: the same of `GENERIC-MULTIPLY` and the product (1,874 instructions of 22 functions, `SymTblMul.lean`), **but not when an operand is -2^62**, which the
-theorems exclude.  A product needs 224 bytes of room, or 352 when both magnitudes are 2^31 or more; it also writes 32 bytes from the count of values on, not 8, and polls: no stop
-may be asked for.  `Proofs/Instance12.lean`: 2^31 times 2^31, and 2^62 - 1 times itself and times its negative, with nothing assumed.
+`generic_mul_any`, `mul_slow_any`: the same of `GENERIC-MULTIPLY` and the product, for any two fixnums (1,874 instructions of 22 functions, `SymTblMul.lean`, and with -2^62 among the
+operands 3,969 of 42, `SymTblLeast.lean`; the tables overlap).  A product needs from 224 to 576 bytes of room (`prodN`) and 3,056 of stack; it also writes 32 bytes from the count of
+values on, not 8, and polls: no stop may be asked for.  -2^62 times itself is the one product of three limbs (`IsBig3`, an object with an array).  There a pointer is stored in an object, so
+the shared-store guard must let it pass: assumed is one thread, or the main one, for that product only.  `Proofs/Instance12.lean`, `Instance13.lean`: 2^31 times 2^31, 2^62 - 1 times itself
+and times its negative, -2^62 times 5, times -1 and times itself, and 2^40 times -2^62, with nothing assumed.
 
 **The shared-store guard is proved for any number of threads** (`Guard.lean`, `Proofs/Guard.lean`, `Proofs/BlkPass.lean`, cases of
 `function_returns`), same axioms.  Once a second thread has started, the program calls the guard's routine (41 words) before each tagged store, and before a block move

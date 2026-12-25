@@ -13,7 +13,7 @@ open Mvmproof
 namespace Sym
 
 /-- The runs, all of them: by evaluation. -/
-theorem add_runs : ∀ p ∈ addCases, bigB 32 8 addZ (lowE sumE) (.k (if p.1 then 0 - 4 else 2)) (run addT (addFacts p.1 p.2) 1000 2972 0 two) = true := by decide +kernel
+theorem add_runs : ∀ p ∈ addCases, bigB 32 8 addZ (lowE sumE) (.k (if p.1 then 0 - 4 else 2)) (run addT (addFacts p.1 p.2) none 1000 2972 0 two) = true := by decide +kernel
 
 /-- The operands at an overflow, as numbers. -/
 theorem over_cases {a b : UInt64} (h : addOv a b = true) :
@@ -108,9 +108,9 @@ theorem add_limbs {s : S} (ha : isFix (s.reg 0)) (hb : isFix (s.reg 1)) (hv : ad
 
 /-- What a function of the program's has made of `v`: it returns with VR pointing to a new bignum, `v`, the last of the objects made in `n` bytes.  VA is past them, VL and VN
 are as they were, and of the memory nothing else is written but the argument count and `w` bytes from the count of values on (that and, past it, the other values). -/
-def Makes (V : Env) (P : Prog) (g z n : Nat) (B : Act) (K : Nat → Bool) (v : Int) (w : Nat := 8) : Prop :=
+def Makes (V : Env) (P : Prog) (g z n : Nat) (B : Act) (K : Nat → Bool) (v : Int) (w : Nat := 8) (big : (Nat → UInt8) → UInt64 → Int → Prop := IsBig) : Prop :=
   ∃ t Kt, Runs V P g 0 z B K (.ret t Kt B.w) ∧ Kt 16 = false ∧ Kt 17 = false ∧ Kt 18 = false ∧ Kt 19 = false ∧
-    t.reg 16 = B.s.reg 17 + (n - 32).toUInt64 + 9 ∧ IsBig t.mem (t.reg 16) v ∧
+    t.reg 16 = B.s.reg 17 + (n - 32).toUInt64 + 9 ∧ big t.mem (t.reg 16) v ∧
     t.reg 17 = B.s.reg 17 + n.toUInt64 ∧ t.reg 18 = B.s.reg 18 ∧ t.reg 19 = B.s.reg 19 ∧ ∀ x : UInt64, Room.Else V B.s n x w → t.mem x.toNat = B.s.mem x.toNat
 
 /-- `GENERIC-ADD` of two fixnums whose sum is none makes a bignum, their sum. -/

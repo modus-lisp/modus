@@ -19,10 +19,8 @@
 (defvar *wb-fail* 0)
 (defvar *wb-n* 0)
 (defun wb-same (got want)
-  ;; = for numbers: -2^fixnum-bits is a machine word but the runtime keeps it a
-  ;; BIGNUM (most-negative-fixnum is never a fixnum), while raw ops such as
-  ;; (logand x -2) produce it as a raw word, natively as well as interpreted.
-  (if (and (numberp got) (numberp want)) (= got want) (equal got want)))
+  ;; EQL, not =: an integer has one representation, -2^fixnum-bits included.
+  (if (and (numberp got) (numberp want)) (eql got want) (equal got want)))
 (defun wb (name gots xs wants)
   (loop for x in xs for want in wants for got in gots
         do (progn

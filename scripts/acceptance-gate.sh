@@ -199,7 +199,10 @@ old_peas() { # name image-dir runner class
     echo "old peas $1: skipped (no $2, or no $3)" > "$WORKDIR/old-$1.verdict"; return
   fi
   if TMPDIR=$WORKDIR timeout 900 "$FIX_WT/test/pea-old.sh" "$3 $img" "$4" > "$WORKDIR/old-$1.log" 2>&1 < /dev/null &&
-     old_tests "$3 $img" "$4" >> "$WORKDIR/old-$1.log" 2>&1; then
+     old_tests "$3 $img" "$4" >> "$WORKDIR/old-$1.log" 2>&1 &&
+     # the surfaces from a pea, on the images that need no emulator
+     { [ -n "$3" ] || [ ! -f "$FIX_WT/test/pea-surfaces.sh" ] ||
+       TMPDIR=$WORKDIR timeout 300 "$FIX_WT/test/pea-surfaces.sh" "$img" >> "$WORKDIR/old-$1.log" 2>&1; }; then
     echo "old peas $1: $(grep '^PASS (' "$WORKDIR/old-$1.log")" > "$WORKDIR/old-$1.verdict"
   else
     echo "old peas $1: FAIL (see $WORKDIR/old-$1.log)" > "$WORKDIR/old-$1.verdict"

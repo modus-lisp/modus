@@ -70,11 +70,15 @@ end
 
 variable {ι : Type} [DecidableEq ι] {S : Sys ι} {M M' : Nat → UInt8} {va vl : UInt64} {r : Roots} {a : Ans} {h1 : Nat}
 
+/-- The bytes anyone may write, when the free part of the heap starts at `n`. -/
+def Sys.Vn (S : Sys ι) (n : Nat) (y : UInt64) : Prop := S.V0 y ∨ S.Vo y ∨ (n ≤ y.toNat ∧ y.toNat < S.h1)
+/-- And what `j` cannot count on then (`W` is this when nothing has been allocated in the epoch). -/
+def Sys.Wn (S : Sys ι) (n : Nat) (j : ι) (y : UInt64) : Prop := (S.Vn n y ∨ ∃ k, CcW (S.Y.fs k) y) ∧ ¬ CcW (S.Y.fs j) y
 /-- The bytes that are not everyone's to count on. -/
-def Sys.Un (S : Sys ι) (y : UInt64) : Prop := ¬ S.Y.O y ∨ (∃ k, CcW (S.Y.fs k) y) ∨ S.V y
-theorem Sys.not_un {y : UInt64} (h : ¬ S.Un y) : S.Y.O y ∧ (∀ k, ¬ CcW (S.Y.fs k) y) ∧ ¬ S.V y :=
+def Sys.Un (S : Sys ι) (n : Nat) (y : UInt64) : Prop := ¬ S.Y.O y ∨ (∃ k, CcW (S.Y.fs k) y) ∨ S.Vn n y
+theorem Sys.not_un {n : Nat} {y : UInt64} (h : ¬ S.Un n y) : S.Y.O y ∧ (∀ k, ¬ CcW (S.Y.fs k) y) ∧ ¬ S.Vn n y :=
   ⟨Classical.not_not.mp fun q => h (.inl q), fun k q => h (.inr (.inl ⟨k, q⟩)), fun q => h (.inr (.inr q))⟩
-theorem Sys.un_not {y : UInt64} (h : S.Y.O y ∧ (∀ k, ¬ CcW (S.Y.fs k) y) ∧ ¬ S.V y) : ¬ S.Un y := by
+theorem Sys.un_not {n : Nat} {y : UInt64} (h : S.Y.O y ∧ (∀ k, ¬ CcW (S.Y.fs k) y) ∧ ¬ S.Vn n y) : ¬ S.Un n y := by
   rintro (q | ⟨k, q⟩ | q)
   · exact q h.1
   · exact h.2.1 k q
@@ -125,47 +129,61 @@ theorem Sys.Ok.gcOk : (S.at (S.e.gc a h1)).Ok := by
     have := m.inj _ _ _ s1 (al_eq (m.al8 s1) (m.al8 s2) hi hi' e ▸ s2)
     exact hS.ne k 0 (by decide) 0 (by decide) (by rw [this])
 
-/-- What is in the heap and not everyone's was so before. -/
-theorem Sys.Ok.gcUn {p p' : UInt64} (s : Slot S.Hb r M a.mv p p') (o : Off S.Un p) : Off (S.at (S.e.gc a h1)).Un p' := fun i hi => by
-  obtain ⟨h, nf⟩ := (m.slot _ _ s).1 i hi
-  obtain ⟨b1, b2, b3, -⟩ := hS.hb h
-  refine Sys.un_not ⟨b1, b2, ?_⟩
-  rintro (v | v | v)
-  · exact b3 v
-  · obtain ⟨q, q', i', hi', e, s', vo⟩ := R.voS (r := r) hS j v
-    have := m.inj _ _ _ s (al_eq (m.al8 s) (m.al8 s') hi hi' e ▸ s')
-    exact o 0 (by decide) (.inr (.inr (.inr (.inl (this ▸ vo 0 (by decide))))))
-  · exact nf v
-
-/-- Nor are bytes away from the heap. -/
-theorem Sys.Ok.gcOut {y : UInt64} (h0 : S.Y.O y) (h2 : ∀ k, ¬ CcW (S.Y.fs k) y) (h3 : ¬ S.V0 y) (h4 : ¬ S.Hb y) : ¬ (S.at (S.e.gc a h1)).Un y := by
+/-- **What is known in the old epoch and in the new**, `X` words known besides.  `W0`: the bytes nothing is known of; `W1`: those after the collection, which are the program's no more than before, in the free part of the
+heap, or `V0`'s that were in `W0`, or in the place of a word that had such a byte. -/
+theorem Sys.Ok.gcCorG {W0 W1 : UInt64 → Prop} (h0 : ∀ y, ¬ S.Y.O y ∨ (∃ k, CcW (S.Y.fs k) y) → W0 y)
+    (hw : ∀ y, W1 y → (¬ S.Y.O y ∨ ∃ k, CcW (S.Y.fs k) y) ∨ ((a.reg 12).toNat ≤ y.toNat ∧ y.toNat < h1) ∨ (S.V0 y ∧ W0 y) ∨ ∃ p p' i, i < 8 ∧ y = p' + i.toUInt64 ∧ Slot S.Hb r M a.mv p p' ∧ ∃ i' : Nat, i' < 8 ∧ W0 (p + i'.toUInt64))
+    {X : List UInt64} (hX : ∀ w ∈ X, Live S.Hb r M w) : Cor S.Hb X S.Ch W0 W1 M (a.oput M) a.mv := by
+  have hT := hS.gcOk R j m
+  refine m.cor hX (fun p p' s o hh i hi q => ?_) (fun b hb i hi q => ?_) (fun y h => ⟨Classical.not_not.mp fun q => h (h0 y (.inl q)), fun k q => h (h0 y (.inr ⟨k, q⟩))⟩) fun y h h' _ q => ?_
+  · obtain ⟨h, nf⟩ := hh i hi
+    obtain ⟨b1, b2, b3, -⟩ := hS.hb h
+    rcases hw _ q with (q | ⟨k, q⟩) | q | q | ⟨q, q', i', hi', e, s', i2, hi2, w2⟩
+    · exact q b1
+    · exact b2 k q
+    · exact nf q
+    · exact b3 q.1
+    · have := m.inj _ _ _ s (al_eq (m.al8 s) (m.al8 s') hi hi' e ▸ s')
+      exact o i2 hi2 (this ▸ w2)
+  · obtain ⟨b1, b2, b3, b4⟩ := hS.rt b (List.mem_append_left _ hb) i hi
+    rcases hw _ q with (q | ⟨k, q⟩) | q | q | ⟨q, q', i', hi', e, s', -⟩
+    · exact q b1
+    · exact b2 k q
+    · exact b4 (m.free _ q.1 q.2)
+    · exact b3 q.1
+    · exact b4 (e ▸ ((m.slot _ _ s').1 i' hi').1)
+  · rcases hw _ q with q | q | q | ⟨q, q', i', hi', e, s', -⟩
+    · exact h (h0 y q)
+    · exact h' (m.free _ q.1 q.2)
+    · exact h q.2
+    · exact h' (e ▸ ((m.slot _ _ s').1 i' hi').1)
+theorem Sys.Ok.gcCor (n : Nat) {X : List UInt64} (hX : ∀ w ∈ X, Live S.Hb r M w) : Cor S.Hb X S.Ch (S.Un n) ((S.at (S.e.gc a h1)).Un (a.reg 12).toNat) M (a.oput M) a.mv := by
+  refine hS.gcCorG R j m (fun y h => h.elim .inl fun h => .inr (.inl h)) (fun y h => ?_) hX
+  rcases h with h | h | h | h | h
+  · exact .inl (.inl h)
+  · exact .inl (.inr h)
+  · exact .inr (.inr (.inl ⟨h, .inr (.inr (.inl h))⟩))
+  · obtain ⟨p, p', i, hi, e, s, vo⟩ := R.voS (r := r) hS j h
+    exact .inr (.inr (.inr ⟨p, p', i, hi, e, s, 0, by decide, .inr (.inr (.inr (.inl (vo 0 (by decide)))))⟩))
+  · exact .inr (.inl h)
+theorem Sys.Ok.gcTr (n : Nat) {X : List UInt64} (hX : ∀ w ∈ X, Live S.Hb r M w) (i k : ι) (κ : Nat → Ans) :
+    Tr X S.Ch (S.Un n) ((S.at (S.e.gc a h1)).Un (a.reg 12).toNat) M (a.oput M) a.mv (S.Y.env i κ) (S.Wn n k) ((S.at (S.e.gc a h1)).W k) S.G (S.Y.fs k) where
+  C := hS.gcCor R j m n hX
+  i0 y h1 h2 h3 := by
+    have h : ¬ (S.Vn n y ∨ ∃ k, CcW (S.Y.fs k) y) := fun q => h3 ⟨q, h2⟩
+    exact Sys.un_not ⟨Lay.env_O.mp h1, fun k q => h (.inr ⟨k, q⟩), fun q => h (.inl q)⟩
+  i1 y h := by
+    obtain ⟨h1, h2, h3⟩ := Sys.not_un h
+    exact ⟨Lay.env_O.mpr h1, h2 k, fun q => q.1.elim h3 fun ⟨k', q⟩ => h2 k' q⟩
+  nb := ⟨fun h => (hS.hb h).2.2.2.2.1 rfl, fun h => (hS.hb h).2.2.2.2.2 rfl⟩
+/-- Bytes away from the heap are none of everyone's. -/
+theorem Sys.Ok.gcOut {y : UInt64} (h0 : S.Y.O y) (h2 : ∀ k, ¬ CcW (S.Y.fs k) y) (h3 : ¬ S.V0 y) (h4 : ¬ S.Hb y) : ¬ (S.at (S.e.gc a h1)).Un (a.reg 12).toNat y := by
   have hT := hS.gcOk R j m
   refine Sys.un_not ⟨h0, h2, ?_⟩
   rintro (v | v | v)
   · exact h3 v
   · exact h4 (hT.old v).1
   · exact h4 (hT.new v)
-
-/-- **What is known in the old epoch and in the new**, `X` words known besides. -/
-theorem Sys.Ok.gcCor {X : List UInt64} (hX : ∀ w ∈ X, Live S.Hb r M w) : Cor S.Hb X S.Ch S.Un (S.at (S.e.gc a h1)).Un M (a.oput M) a.mv :=
-  m.cor hX (fun p p' s o _ => hS.gcUn R j m s o)
-    (fun b hb i hi => by
-      obtain ⟨h1, h2, h3, h4⟩ := hS.rt b (List.mem_append_left _ hb) i hi
-      exact hS.gcOut R j m h1 h2 h3 h4)
-    (fun y h => ⟨(Sys.not_un h).1, (Sys.not_un h).2.1⟩)
-    fun y h h' _ => by
-      obtain ⟨h1, h2, h3⟩ := Sys.not_un h
-      exact hS.gcOut R j m h1 h2 (fun q => h3 (.inl q)) h'
-theorem Sys.Ok.gcTr {X : List UInt64} (hX : ∀ w ∈ X, Live S.Hb r M w) (i k : ι) (κ : Nat → Ans) :
-    Tr X S.Ch S.Un (S.at (S.e.gc a h1)).Un M (a.oput M) a.mv (S.Y.env i κ) (S.W k) ((S.at (S.e.gc a h1)).W k) S.G (S.Y.fs k) where
-  C := hS.gcCor R j m hX
-  i0 y h1 h2 h3 := by
-    have h : ¬ (S.V y ∨ ∃ k, CcW (S.Y.fs k) y) := fun q => h3 ⟨q, h2⟩
-    exact Sys.un_not ⟨Lay.env_O.mp h1, fun k q => h (.inr ⟨k, q⟩), fun q => h (.inl q)⟩
-  i1 y h := by
-    obtain ⟨h1, h2, h3⟩ := Sys.not_un h
-    exact ⟨Lay.env_O.mpr h1, h2 k, fun q => q.1.elim h3 fun ⟨k', q⟩ => h2 k' q⟩
-  nb := ⟨fun h => (hS.hb h).2.2.2.2.1 rfl, fun h => (hS.hb h).2.2.2.2.2 rfl⟩
 omit R j in
 /-- The collector's configuration and the words of the store guard stay. -/
 theorem Sys.Ok.gcCfg : (∀ b ∈ cfgWords, Mvmproof.read64 (a.oput M) b = Mvmproof.read64 M b) ∧ ∀ k, ∀ b ∈ guardWords, Mvmproof.read64 (a.oput M) (S.Y.fs k + b) = Mvmproof.read64 M (S.Y.fs k + b) := by
@@ -180,7 +198,7 @@ end
 theorem Sys.All.gc (hS : S.Ok) (R : S.All M va vl) (j : ι) (m : Moved S.Y S.Hb S.Ch r M a h1) : (S.at (S.e.gc a h1)).All (a.oput M) (a.reg 12) (a.reg 14) := by
   have hT := hS.gcOk R j m
   obtain ⟨cf, gd⟩ := hS.gcCfg m
-  have T := hS.gcTr R j m (X := []) (fun _ h => nomatch h)
+  have T := hS.gcTr R j m S.h0 (X := []) (fun _ h => nomatch h)
   have tabs : S.gc = true → (∀ x : UInt64, S.Hb x → ∀ j κ, (∀ kind, BitIn (S.Y.env j κ).G kind (a.oput M) x) ∧ CardIn (S.Y.env j κ).G (a.oput M) x) ∧
       ∀ k, Mvmproof.read64 (a.oput M) (S.Y.fs k + selfA) = 0 ∨ Mvmproof.read64 (a.oput M) (S.Y.fs k + ssSize) = 0 := fun g =>
     ⟨fun x hx i κ => ⟨fun kind => (((R.2.tabs g).1 x hx i κ).1 kind).congr cf, ((R.2.tabs g).1 x hx i κ).2.congr cf⟩, fun k => by

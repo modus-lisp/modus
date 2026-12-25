@@ -1,4 +1,4 @@
-import Mvmproof.Proofs.CoErr
+import Mvmproof.Proofs.CoPast
 
 /-!
 # The closure that reports an error

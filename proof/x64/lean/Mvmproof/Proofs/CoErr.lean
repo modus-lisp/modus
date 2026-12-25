@@ -1,5 +1,6 @@
 import Mvmproof.Proofs.CoRunP
 import Mvmproof.Proofs.CoFault
+import Mvmproof.Proofs.CoHeap
 
 /-!
 # A `handler-case` that catches
@@ -57,10 +58,15 @@ structure HpOk (S : Sys ι) (c : Bc) : Prop where
   nb : ∀ y, S.Hp y → y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000
 theorem HpOk.zz {c : Bc} (h : HpOk S c) : Zok S (Zb keys c) := ⟨fun y q => h.zh.V y (.inl q), fun a ha i hi q => h.zh.off a ha i hi (.inl q)⟩
 
-/-- What makes `HpOk` so in every epoch: the bytes a binding writes are among `V0`, and none of a switch's. -/
+/-- The words of a binding stack that hold no value: its pointer and depth, the entries' keys, the counters. -/
+def Zs (c : Bc) (y : UInt64) : Prop := Rg (c.f0.toNat + 268438608) 16 y ∨ (∃ i, i < 100 ∧ Rg (c.ex.toNat / 2 + 16 * i) 8 y) ∨ ∃ k ∈ keys, y = c.fa k
+
+/-- What makes `HpOk` so in every epoch: the bytes a binding writes are among `V0`, and none of a switch's.  And what the collector leaves alone of the binding stack: all but the values, and the word of its size. -/
 structure BcOk (S : Sys ι) (c : Bc) : Prop where
   V : ∀ y, Zb keys c y → S.V0 y
   off : ∀ a, SwW0 S a → In8 (fun y => ¬ Zb keys c y) a
+  nc : ∀ y, Zs c y → S.V0 y ∧ ¬ S.Ch y
+  cap : Fix S.Hb S.Ch (UInt64.ofNat (c.ex.toNat / 2 - 8)) 8
 theorem BcOk.hp {c : Bc} (h : BcOk S c) (hS : S.Ok) : HpOk S c := by
   have nz : ∀ y, S.Hb y → ¬ Zb keys c y := fun y q z => (hS.hb q).2.2.1 (h.V y z)
   refine ⟨⟨fun y q => q.elim (fun q => .inl (h.V y q)) fun q => hS.hp q, fun a ha i hi q => ?_⟩, fun y q => nz y (hS.new q), fun y q => (hS.hb (hS.new q)).2.2.2.2⟩

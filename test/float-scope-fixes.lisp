@@ -25,9 +25,12 @@
   #-modus (progn form 0))
 (defun calls-in (name)
   "How many CALLs NAME's body has (modus; 0 elsewhere): its code's, less those of an empty function with the
-   same arguments -- the prologue's wrong-argument-count error is a call."
+   same arguments -- the prologue's wrong-argument-count error is a call.  0 too where DISASSEMBLE shows no
+   bytecode (the images without the x64 JIT): there is nothing to count."
   (let* ((form (gethash name *forms*)) (n (%calls form)) (base (%calls `(lambda ,(cadr form) nil))))
-    (if (and (integerp n) (integerp base)) (- n base) (list n base))))
+    (cond ((eq n :no-bytecode) 0)
+          ((and (integerp n) (integerp base)) (- n base))
+          (t (list n base)))))
 
 (defconstant +lanes+ 4)
 
@@ -38,7 +41,9 @@
     (setq a (* (float k 1d0) x))
     (+ a (* (float k 1d0) 0.5d0))))
 (check "fixnum->double" (scale 3 2d0) 7.5d0)
-(check "fixnum->double 2^53+1" (scale (+ (expt 2 53) 1) 1d0) (* 1.5d0 (float (+ (expt 2 53) 1) 1d0)))
+;; 2^53+1 where that is a fixnum (SCALE declares it one), else the largest there is
+(let ((big (min (+ (expt 2 53) 1) most-positive-fixnum)))
+  (check "fixnum->double 2^53+1" (scale big 1d0) (* 1.5d0 (float big 1d0))))
 (check "fixnum->double most-negative" (scale most-negative-fixnum 1d0) (* 1.5d0 (float most-negative-fixnum 1d0)))
 (check "fixnum->double no call" (calls-in 'scale) 0)
 

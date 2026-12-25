@@ -51,7 +51,8 @@ and the landing pops them.  The spec already treats V4 as lost there.
 
 ## Bugs found
 
-Measured on the 2026-12-22 binary; the code is the same at 154407be.  Being fixed on a modus branch.
+Measured on the 2026-12-22 binary; the code is the same at 154407be.  Fixed on modus main ca60bbe8 (2026-12-25), one commit each: 0afbcb49 (25), 22517a06 (24), cd33de71 (26), 252756fe and e90422d8 (27).
+The proofs are still at 154407be: the templates of `make-sap` and the collector's scan of the values are new there.
 
 24. **`make-sap` has no heap check.**  A loop of them runs past the limit and out of the space: with 64 MB spaces 4 million end the process with a fault at address 0.  40 million conses, checked, are fine.  In the image only the JIT makes them, one a code page.
 25. **A sap is allocated as 16 bytes and measured as 32.**  Harmless when it is copied.  But another thread's own region is walked in place, and the walk then steps over a cons that follows a sap: its
@@ -59,4 +60,10 @@ Measured on the 2026-12-22 binary; the code is the same at 154407be.  Being fixe
 26. **More than 17 multiple values are lost when another thread collects.**  The scan of a stopped thread skips its values if there are more than 16 beyond the first; the limit is 20.
     Measured: 18 values, 808 wrong lists in 1.6 million; 20 values, 731 in 1.2 million; 16 and 17, none in 3 million.
 
-None of the three touches the coroutine theorems: those have one thread and no saps.  Also seen: `make-thread` faults with `--dynamic-space-size` of 1500 MB or less (2 GB and the default are fine); being looked at.
+27. **`make-thread` faults with a heap of 1500 MB or less.**  A new thread's region has its marks cleared first, and the code for that had the default heap's distance between the two bitmaps written into it.
+    With a smaller heap the clearing ran off the end of the map.  With a larger one it cleared start marks of objects 2034 MB further up, without an error: measured at 4100 MB, a running thread's list was broken by its next
+    collection, 3 runs of 3.  And with no region left a new thread allocated beside the main one; now `make-thread` says that the heap is too small.
+
+On i386 the collector did not look at the extra values at all; fixed with 26.
+
+None of the four touches the coroutine theorems: those have one thread and no saps.

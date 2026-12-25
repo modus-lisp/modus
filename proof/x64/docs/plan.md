@@ -949,6 +949,18 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    **Asked for**: one thread (no gate at 0x10000FF8), no old space (R12 = R14 = 0), where the heap, the bitmaps, the low words and the stack are apart (`Geo.Ok`, `Geo.At`, `Geo.Stk`).  A pointer's object ends in its space,
    and a first word that looks like a forward is one: both are the business of the invariant of the loop, which is next, with the scan of the copies.
+48. **The scan of the copies** (2026-12-25).  Stage 2, second proof: the loop at 0x1f07e46, 401 bytes (`CollLoop.lean`, `tools/collbody.py DUMP BASE loop`), with its calls of `scan_word`.
+   - **A round** (`CollLoopRun.lean`, `CollLoopLeaf.lean`).  At an object of plain bytes (`Lfa`: a multiple of 16, a start mark, no cons mark, one of 14 last bytes) the loop steps over the whole of it;
+     the size it works out is `copy_object`'s, and another copy starts behind it or the copies end there.  For any other word it calls `scan_word`.
+   - **The start** (`Wf`, `CollInv.lean`): each start mark has an object, of the size its first word says, in one of the two places objects are taken from; none is in another; no first word looks like a forward; the space to be
+     filled has no marks; what is there fits.
+   - **The invariant** (`Inv`): the list of the objects copied, one after the other from the start of the new space (`Lay`); each one's first word says where it went; the marks are the old ones and the copies'; the rest of the old
+     space is as it was; each word of a copy is the old one or, if it has been looked at, what that becomes (`Sc`: a pointer to an object of the list its new address, any other word itself).  That there is room (`p <= te`) is
+     proved: objects apart from each other cannot be longer than the place they are in (`fits`).  `Inv.scan`: a call of `scan_word` keeps it (`CollStep.lean`).
+   - **`lp_ok`** (`CollLoopAll.lean`): the loop ends, and then all copies have been looked at, those it made on the way too; `Inv.done` says what each word is.  **`root_ok`** (`CollRoot.lean`): the same for a word outside, a root.
+   - **The example** (`CollLoopEx.lean`): a root, a cons, a vector that points back to the cons, a string with a word that looks like a pointer.  The machine makes the same graph in the new space; the string's word stays.
+
+   **Asked for**: `Wf`, besides item 47's.  Next: the roots (28 calls, from the low words, the stack and the tables), then the clearing of the marks and the swap, and from these `Moved`.
 
 The image has no instruction left without a spec.
 

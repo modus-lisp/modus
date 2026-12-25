@@ -547,10 +547,17 @@
 (defun %make-base-string (n)
   "A fresh narrow string of N zero bytes: a byte vector whose header's subtag
    is rewritten #x11 -> #x13.  Nothing allocates between the two, so no
-   collection sees the byte vector it briefly was."
-  (let* ((s (%alloc-u8 n))
-         (raw (- (%val->word s) +tag-object+)))
-    (setf (mem-ref raw :u32) (logior (ash n 8) #x13))
+   collection sees the byte vector it briefly was.  Not by address on a 32-bit
+   word: arithmetic on one at or above 2^29 leaves the inline path for the generic
+   function, whose GC check then collects -- S was often the very allocation that
+   crossed the limit -- and the header written was the old copy's: one string a
+   collection stayed a byte vector on hosted i386.  There the header is the word
+   before the bytes, and its low byte is stored by index."
+  (let ((s (%alloc-u8 n)))
+    (if (> +fixnum-bits+ 32)
+        (let ((raw (- (%val->word s) +tag-object+)))
+          (setf (mem-ref raw :u32) (logior (ash n 8) #x13)))
+        (%u8-set-unchecked s (if (eql +target-big-endian+ 1) -1 -4) #x13))
     s))
 
 (defun %narrow-copy (s)

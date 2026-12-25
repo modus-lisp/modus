@@ -744,22 +744,46 @@
 (defvar *packed-unpacking* nil "T while a packed DEFUN is unpacked: its source was noted at load.")
 (defvar *packed-code* nil "The code object the stubs share.")
 
-;; A packed module's CELL is ((SYMBOLS LENGTH OCTETS) (NAME STUB . BOX) ...), its CAR NIL once
-;; it is unpacked.
-;; BOX is (FUNCTION), what NAME's stub goes on to.
+;; What a library costs in RAM before it runs is mostly these, one pair for each function, so
+;; they are two small vectors: 64 bytes, where a closure's captured variables, a list of the
+;; module and a list of its functions were 13 conses, 208 bytes, on a 32-bit image.
+;;
+;; A packed module's CELL is #(SYMBOLS LENGTH OCTETS POSITION BYTES FNS): %FASL-PACKED-RECORD's
+;; arguments, a place to read from taken apart (OCTETS its reader; else POSITION is NIL), and
+;; the FN of its one function, or a list of them.  LENGTH is NIL once it is unpacked.
+;; A FN is #(CELL NAME FUNCTION STUB), FUNCTION what the stub goes on to.
+(defun %packed-cell (symbols length octets)
+  (if (consp octets)
+      (vector symbols length (car octets) (cadr octets) (cddr octets) nil)
+      (vector symbols length octets nil nil nil)))
+
+(defun %packed-cell-record (cell)
+  (%fasl-packed-record (svref cell 0) (svref cell 1)
+                       (if (svref cell 3)
+                           (list* (svref cell 2) (svref cell 3) (svref cell 4))
+                           (svref cell 2))))
+
+(defun %packed-fn-shim (&rest args)
+  "What a packed function is until its first call.  One who kept it goes on through it, to the
+   function it stood for, whatever its name has come to mean."
+  (let ((fn (%get-cenv)))
+    (if (and (boundp (quote *%arity-probe*)) *%arity-probe*)
+        (let ((*%arity-probe* nil))
+          (unless (svref fn 2) (%packed-unpack (svref fn 0) nil))
+          (%function-arity (svref fn 2)))
+        (progn
+          (unless (svref fn 2) (%packed-unpack (svref fn 0) (svref fn 1)))
+          (apply (svref fn 2) args)))))
+
 (defun %packed-stub (nm cell)
-  "What NM is until its first call.  One who kept it goes on through it, to the function it
-   stood for, whatever NM has come to mean."
-  (let* ((box (list nil))
-         (stub (lambda (&rest args)
-                 (if (and (boundp (quote *%arity-probe*)) *%arity-probe*)
-                     (let ((*%arity-probe* nil))
-                       (unless (car box) (%packed-unpack cell nil))
-                       (%function-arity (car box)))
-                     (progn
-                       (unless (car box) (%packed-unpack cell nm))
-                       (apply (car box) args))))))
-    (setf (cdr cell) (cons (cons nm (cons stub box)) (cdr cell)))
+  "A stub for CELL's function NM."
+  (let* ((fn (vector cell nm nil nil))
+         (stub (%make-closure (function %packed-fn-shim) fn))
+         (fns (svref cell 5)))
+    (setf (svref fn 3) stub)
+    (setf (svref cell 5) (cond ((null fns) fn)
+                               ((consp fns) (cons fn fns))
+                               (t (list fn fns))))
     (%note-trampoline-code stub)
     (setq *packed-code* (%prim-aref stub 0))
     (%note-fn-name stub nm)
@@ -768,7 +792,7 @@
 (defun %packed-install (pk head)
   "Load the packed module PK: its effects, and a stub for each function."
   (dolist (e (nth 1 head)) (%fasl-apply-effect e))
-  (let ((cell (list (cons (nth 2 head) (nthcdr 3 pk)))) (names (nth 0 head)))
+  (let ((cell (%packed-cell (nth 2 head) (nth 3 pk) (nth 4 pk))) (names (nth 0 head)))
     (%jit-note-source names)
     (dolist (nm names)
       (let ((stub (%packed-stub nm cell)) (prev (%mvm-resolve-runtime-fn nm)))
@@ -789,27 +813,28 @@
   "Unpack CELL's module and define its functions as loading it would have, but for a name
    redefined since: its stub gets a function of its own.  CALLED: the name being called, which a
    native tier may as well translate now."
-  (when (car cell)
-    (let ((p (catch '%fasl-reject
-               (%fasl-prepare-record (apply (function %fasl-packed-record) (car cell)))))
+  (when (svref cell 1)
+    (let ((p (catch '%fasl-reject (%fasl-prepare-record (%packed-cell-record cell))))
+          (fns (if (listp (svref cell 5)) (svref cell 5) (list (svref cell 5))))
           (live nil) (old nil))
-      (when (stringp p) (error "~a cannot be unpacked: ~a" (car (cadr cell)) p))
-      (dolist (e (cdr cell))
-        (if (eq (%mvm-resolve-runtime-fn (car e)) (cadr e))
-            (setq live (cons e live))
-            (setq old (cons e old))))
-      (dolist (e old)
-        (let ((f (assoc (car e) (nth 2 p) :test (function string=))))
-          (setf (car (cddr e))
-                (%mvm-make-defun-trampoline (car e) (nth 0 p) (nth 3 p) (nth 4 p) (cadr f) (nth 5 p)))))
+      (when (stringp p) (error "~a cannot be unpacked: ~a" (svref (car fns) 1) p))
+      (dolist (f fns)
+        (if (eq (%mvm-resolve-runtime-fn (svref f 1)) (svref f 3))
+            (setq live (cons f live))
+            (setq old (cons f old))))
+      (dolist (o old)
+        (let* ((nm (svref o 1)) (f (assoc nm (nth 2 p) :test (function string=))))
+          (setf (svref o 2)
+                (%mvm-make-defun-trampoline nm (nth 0 p) (nth 3 p) (nth 4 p) (cadr f) (nth 5 p)))))
       (when live
-        (setf (nth 6 p) (mapcar (function car) live))
+        (setf (nth 6 p) (mapcar (lambda (f) (svref f 1)) live))
         (let ((*packed-unpacking* t))
           (eval (list '%fasl-module-marker p))
-          (when (and called (assoc called live :test (function string=)))
+          (when (and called (member called (nth 6 p) :test (function string=)))
             (%jit-eager-all called)))
-        (dolist (e live) (setf (car (cddr e)) (%mvm-resolve-runtime-fn (car e)))))
-      (setf (car cell) nil)
+        (dolist (f live) (setf (svref f 2) (%mvm-resolve-runtime-fn (svref f 1)))))
+      ;; unpacked: its functions still name it, so it keeps nothing
+      (fill cell nil)
       t)))
 
 ;; A packed macro's BOX is (EXPANDER . PACKED), PACKED what %FASL-PACKED-RECORD takes, NIL once

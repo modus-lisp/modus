@@ -26758,13 +26758,19 @@
             (when (>= ,n-tmp ,limit) (return nil))   ; a list another thread made longer
             (setf (mem-ref (+ ,(- (ct-mv-values-addr) 8) (* ,n-tmp 8)) :u64) (car ,cur-tmp))
             (setq ,n-tmp (%fixnum-+ ,n-tmp 1))
+            ;; The count says what is stored so far: this loop's back-edge can PARK
+            ;; the thread (*PARK-SAFEPOINTS*), and the collection it parks for scans
+            ;; as many slots as the count says.  With the count stored only at the
+            ;; end, what was in the slots by then went stale
+            ;; (test/values-list-parked.lisp).
+            (setf (mem-ref ,count-addr :u64) ,n-tmp)
             (setq ,cur-tmp (cdr ,cur-tmp)))
-          ;; Store the count LAST.  It used to be stored BEFORE the loop, and
-          ;; anything in the loop that CALLS -- on the 30-bit tower the slot address
-          ;; (+ #x10000098 ...) is past the add guard's 2^28 bound, so the add
-          ;; is an out-of-line GENERIC-ADD -- resets the count to 1 on return.
-          ;; Measured on i386: (multiple-value-list (values-list '(1 10 20)))
-          ;; => (1); cl-ppcre's scanner lost its match end.
+          ;; And again LAST: the loop's RETURN sets it to 1, and so does anything
+          ;; that CALLS -- on the 30-bit tower the slot address (+ #x10000098 ...)
+          ;; is past the add guard's 2^28 bound, so the add is an out-of-line
+          ;; GENERIC-ADD.  Measured on i386, when it was stored only before the
+          ;; loop: (multiple-value-list (values-list '(1 10 20))) => (1);
+          ;; cl-ppcre's scanner lost its match end.
           (setf (mem-ref ,count-addr :u64) (if (null ,lst-tmp) 0 ,n-tmp)))
         ,pri-tmp)
      env dest)))

@@ -3,6 +3,7 @@ import Mvmproof.Proofs.VRun
 
 /-! # The bytes of 128-bit words, and of memory written 16 or 1 at a time -/
 namespace Mvmproof
+variable [Gca]
 
 theorem u8_xor_shift (a b : UInt64) (n : UInt64) : ((a ^^^ b) >>> n).toUInt8 = (a >>> n).toUInt8 ^^^ (b >>> n).toUInt8 := by
   rw [UInt64.shiftRight_xor, UInt64.toUInt8_xor]

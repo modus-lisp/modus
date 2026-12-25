@@ -14,6 +14,7 @@ that knows everything (its registers are `vget m`, its memory is the machine's),
 `step_local` carries the result to the program's state, which knows less.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- A byte of the program's own memory: not in the stack, not in the collector's tables. -/
 def Env.O (c : Env) (x : UInt64) : Prop := (x.toNat < c.lo ∨ c.hi ≤ x.toNat) ∧ ¬ c.T x
@@ -462,14 +463,14 @@ theorem lift_gc {o : Op} {code : List UInt8} (hm : o.marked = true) (hI : ImplG 
 theorem lift_gcK {o : Op} {pre post : List UInt8} (hm : o.marked = true) (hI : ImplK (kO o) o pre post)
     {off : Int} {code rest rest' : List UInt8} {base a T : Nat} (h1 : -2^31 ≤ off) (h2 : off < 2^31) (hb : base ≤ a)
     (hd : code.drop (a - base) = pre ++ eCallTo off ++ post ++ rest)
-    (hT : ((a + pre.length + 5 : Nat) : Int) + off = T) (hbT : base ≤ T)
+    (hT : ((a + pre.length + 5 : Nat) : Int) + off = T) (hnT : T ≠ gcA) (hbT : base ≤ T)
     (hdT : code.drop (T - base) = markT true 12 ++ ([0xC3] ++ rest')) (ha : a + pre.length + 5 < 2 ^ 64)
     {m : X} (hr : m.rip = a) {c : Ctx} {K : Nat → Bool} {A : Act} {s' : S} (hA : ARep c K A m) (hz : c.room m 40)
     (hap : c.Apart) (hg : c.Cfg) (hc : Can true c.toEnv K A.s o) (hst : step A.s o = .next s') :
     Reaches code base (fun m' => m'.rip = a + (pre ++ eCallTo off ++ post).length ∧
       ARep c (kAfter o K) { A with s := outS o s' } m') m := by
   obtain ⟨s0', h0, ag, _, _, held, hT'⟩ := full_step hA hc hst
-  exact (hI off code rest rest' base a T h1 h2 hb hd hT hbT hdT ha m c.G _ s0' hr h0 (hA.gcPre hz hap hg hc hm)).mono
+  exact (hI off code rest rest' base a T h1 h2 hb hd hT hnT hbT hdT ha m c.G _ s0' hr h0 (hA.gcPre hz hap hg hc hm)).mono
     fun m' ⟨r, H⟩ => ⟨r, hA.gcPost hz hap hm ag held hT' H⟩
 
 /-! ## Branches and checks -/

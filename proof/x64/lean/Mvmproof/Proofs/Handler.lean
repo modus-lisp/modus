@@ -13,6 +13,7 @@ The bytes are among the tables (`Env.H`): no template of the program's writes th
 activation keeps them (`ARep.hw`), and only these three traps change them.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- A handler frame: where a longjmp to it lands. -/
 structure Hfr where

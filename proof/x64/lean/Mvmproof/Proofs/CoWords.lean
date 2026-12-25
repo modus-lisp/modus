@@ -7,6 +7,7 @@ import Mvmproof.Proofs.CoSwitch
 they are, and what the ones that matter to the others hold then.
 -/
 namespace Mvmproof.Co
+variable [Gca]
 open Mvmproof
 
 /-- Words written one after another. -/

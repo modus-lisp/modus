@@ -12,6 +12,7 @@ pointer, and what a template would read there is not what the spec's memory hold
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 /-! ## Decoding the general memory operand -/
 

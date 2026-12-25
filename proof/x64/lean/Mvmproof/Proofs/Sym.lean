@@ -5,6 +5,7 @@ import Mvmproof.Proofs.Tls
 # What a run on symbols says of the spec's runs
 -/
 namespace Mvmproof
+variable [Gca]
 
 section fold
 variable {ρ : Val}

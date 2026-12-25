@@ -10,6 +10,7 @@ with this they also speak about a program state where some vregs are unknown (lo
 never set) and some memory is not the program's (the stack, the collector's tables).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- The vregs `o` reads. -/
 def uses : Op → List Nat

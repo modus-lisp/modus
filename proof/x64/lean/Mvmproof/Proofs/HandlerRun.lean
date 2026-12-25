@@ -9,6 +9,7 @@ and the runs of `__handler_push`, `__handler_pop` and the three traps' templates
 changes is said by `Chg`: bytes of a range of the stack (below RSP) and the handler stack's.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## What changes -/
 
@@ -637,7 +638,7 @@ theorem u_a32 (a : UInt64) : a - 32 + 8 = a - 24 :=
 
 set_option maxHeartbeats 1000000 in
 /-- `clear-handler` at depth `j + 1`: the pop, back after the call with every register kept. -/
-theorem clear_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k)
+theorem clear_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
     (hd : code.drop (a - base) = clearT k ++ rest) (hb : base ≤ a) (ha : a + 5 < 2 ^ 64)
     (he : code.drop (e - base) = hPopT ++ rest') (hbe : base ≤ e) (hek : (((a + 5 : Nat) : Int) + k).toNat = e)
     {m : X} (hm : m.rip = a) {j : Nat} (hdp : read64 m.mem (m.fs + hDepth) = UInt64.ofNat (j + 1)) (h5 : j < 512)
@@ -650,7 +651,7 @@ theorem clear_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk 
   have lt := toNat_lt64 (m.reg 4)
   have hf0 : fetch (a + 0) ((clearT k).drop 0 ++ rest) = some (.call (((a + 0 + 5 : Nat) : Int) + k), 5) :=
     fetch_call _ _ hk.1 hk.2
-  refine stepH hd hb (o := 0) (by simp [clearT]) hf0 hm ⟨_, .call⟩ fun m1 hx => ?_
+  refine stepH hd hb (o := 0) (by simp [clearT]) hf0 hm ⟨_, .call (hek ▸ hne)⟩ fun m1 hx => ?_
   obtain ⟨c1, c2, c3, c4⟩ := exec_call' hx
   have r4 : m1.reg 4 = m.reg 4 - 8 := by rw [c2, upd_eq]
   have u1 : m.reg 4 - 8 - 16 = m.reg 4 - 24 := by rw [sub_sub']; rfl
@@ -716,7 +717,7 @@ theorem hScratch24 : hScratch + 24 = UInt64.ofNat (0x10000C10 + 24) := rfl
 set_option maxHeartbeats 1000000 in
 /-- `longjmp` with `L` (`j + 2` frames) in the handler stack: at the last frame, VR (RAX) T, RCX
 and RDX changed, the handler stack without it. -/
-theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k)
+theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
     (hd : code.drop (a - base) = longjmpT k ++ rest) (hb : base ≤ a) (ha : a + 70 < 2 ^ 64)
     (he : code.drop (e - base) = hPopT ++ rest') (hbe : base ≤ e) (hek : (((a + 70 : Nat) : Int) + k).toNat = e)
     {m : X} (hm : m.rip = a) {j : Nat} {L : List Hfr} {f : Hfr} (hL : L.length = j + 2) (h5 : j < 512)
@@ -749,7 +750,7 @@ theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (h
   cases hx
   have hf65 : fetch (a + 65) ((longjmpT k).drop 65 ++ rest) = some (.call (((a + 65 + 5 : Nat) : Int) + k), 5) := by
     rw [longjmpT_eq, List.append_assoc, List.drop_left' lPre, List.append_assoc]; exact fetch_call _ _ hk.1 hk.2
-  refine stepH hd hb (by rw [lLj]; omega) hf65 rfl ⟨_, .call⟩ fun m1 hx => ?_
+  refine stepH hd hb (by rw [lLj]; omega) hf65 rfl ⟨_, .call (hek ▸ hne)⟩ fun m1 hx => ?_
   obtain ⟨c1, c2, c3, c4⟩ := exec_call' hx
   clear hx
   have hS : m1.mem = write64 (saveM m.fs m.mem) (m.reg 4 - 8) (UInt64.ofNat (a + 70)) := by
@@ -862,7 +863,7 @@ theorem getLast_of_len {L : List Hfr} {d : Nat} (hL : L.length = d + 1) : ∃ f,
 set_option maxHeartbeats 4000000 in
 /-- `setjmp` with `L` (`d + 1` frames, `d` under 512) in the handler stack, on the way in: after
 it, VR (RAX) NIL and the flags lost, the handler stack `L` and the frame of the resume point. -/
-theorem setjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k)
+theorem setjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
     (hd : code.drop (a - base) = setjmpT k ++ rest) (hb : base ≤ a) (ha : a + 61 < 2 ^ 64)
     (he : code.drop (e - base) = hPushT ++ rest') (hbe : base ≤ e) (hek : (((a + 10 : Nat) : Int) + k).toNat = e)
     {m : X} (hm : m.rip = a) {d : Nat} {L : List Hfr} (hL : L.length = d + 1) (h5 : d < 512)
@@ -884,7 +885,7 @@ theorem setjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk
   cases hx
   refine stepH hd hb (by rw [lSj]; omega) (fS3 _ _ _) rfl ⟨_, .push⟩ fun m1 hx => ?_
   cases hx
-  refine stepH hd hb (by rw [lSj]; omega) (fS5 _ _ _ hk) rfl ⟨_, .call⟩ fun m1 hx => ?_
+  refine stepH hd hb (by rw [lSj]; omega) (fS5 _ _ _ hk) rfl ⟨_, .call (hek ▸ hne)⟩ fun m1 hx => ?_
   obtain ⟨c1, c2, c3, c4⟩ := exec_call' hx
   clear hx
   have hS : m1.mem = write64 (write64 (write64 (write64 m.mem (m.reg 4 - 8) (m.reg 1)) (m.reg 4 - 16) (m.reg 10))

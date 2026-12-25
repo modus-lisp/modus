@@ -8,6 +8,7 @@ import Mvmproof.Proofs.CoStart
 clears its element of `*co-fns*`.  All but the call (with `progv` and `handler-case` around it) is proved here; what that is to do is `BodyOk`.
 -/
 namespace Mvmproof.Co
+variable [Gca]
 open Mvmproof Mvmproof.Co.Entry Mvmproof.Co.Bind
 variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 

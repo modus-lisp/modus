@@ -15,6 +15,7 @@ import Mvmproof.Traps
   is bytes and no more.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## Questions to the CPU -/
 
@@ -100,7 +101,7 @@ def Stop.ins : Stop → Instr → Prop
   | .cli, i => i = .cli
   | .sti, i => i = .sti
   | .trap _, i => i = .int 0x30
-  | .collect, i => ∃ t, i = .call t
+  | .collect, i => ∃ t, i = .call t ∧ t.toNat = gcA
 
 /-- The vregs unknown there: a trap's code is in RAX. -/
 def kStop : Stop → (Nat → Bool) → Nat → Bool

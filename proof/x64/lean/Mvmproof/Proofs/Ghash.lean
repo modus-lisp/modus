@@ -3,6 +3,7 @@ import Mvmproof.Proofs.AesCtr
 
 /-! # The GHASH kernel -/
 namespace Mvmproof
+variable [Gca]
 
 set_option maxRecDepth 8000 in
 theorem ghLen : ghashT.length = 501 := rfl

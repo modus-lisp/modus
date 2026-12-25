@@ -7,6 +7,7 @@ import Mvmproof.Proofs.CoSym
 constant of the image's.
 -/
 namespace Mvmproof.Co.Symb
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- Where the image keeps the vector of its constants. -/

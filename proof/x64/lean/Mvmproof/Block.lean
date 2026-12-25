@@ -12,6 +12,7 @@ Registers hold tagged words: an index or a count `i` is the word `2i`.  An objec
 7 past its pointer.
 -/
 namespace Mvmproof
+variable [Gca]
 
 inductive BOp where
   /-- `(bulk-move Vdst Vdi Vsrc Vsi Vn kind)`.  0: words, object to object, as `memmove`; 1: bytes,
@@ -200,7 +201,7 @@ def cardBodyT : List UInt8 :=
    0x5F, 0x5A, 0x58, 0x59]
 def cardRangeT : List UInt8 := cardBodyT ++ [0xC3]
 /-- The card-range routine is at `T`. -/
-def RangeAt (code : List UInt8) (base T : Nat) : Prop := base ≤ T ∧ ∃ rest, code.drop (T - base) = cardRangeT ++ rest
+def RangeAt (code : List UInt8) (base T : Nat) : Prop := T ≠ gcA ∧ base ≤ T ∧ ∃ rest, code.drop (T - base) = cardRangeT ++ rest
 
 /-- `cmp dword [livesA], 0`: other threads? -/
 def soloT : List UInt8 := [0x83, 0x3C, 0x25] ++ le32 0x10000DB8 ++ [0]

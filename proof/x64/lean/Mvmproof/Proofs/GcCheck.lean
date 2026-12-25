@@ -14,6 +14,7 @@ that routine.  The five bytes of each call are arbitrary.
 The last section: a check that goes on leaves room for the allocation it was made for.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## `lea` with any displacement, `call` sites -/
 

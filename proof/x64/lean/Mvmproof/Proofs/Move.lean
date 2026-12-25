@@ -10,6 +10,7 @@ only in the spill slots.
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 /-- The clobber set of a template whose destination is `d`: VR when `d` is spilled. -/
 def clob (d : Nat) : Nat → Bool := fun v => spilled d && v == 16

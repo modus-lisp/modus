@@ -9,6 +9,7 @@ loads and compares of the runtime's words, the jumps over the paths not taken, t
 `lock xadd`, and `rdtscp`.
 -/
 namespace Mvmproof
+variable [Gca]
 
 variable {code : List UInt8} {base a b : Nat} {m : X}
 

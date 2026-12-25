@@ -10,6 +10,7 @@ the middle of a line, as `SAt` has it, with what the program's state is by then:
 answers so far, and what was asked.
 -/
 namespace Mvmproof
+variable [Gca]
 
 variable {κ : Nat → Ans}
 

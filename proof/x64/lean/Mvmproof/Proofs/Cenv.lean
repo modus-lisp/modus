@@ -8,6 +8,7 @@ callee copies it to a vreg at entry (`get-cenv`).  Every other template keeps R1
 the activation's `cenv`, when known, is R13 (`ARep.cenv`).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- R13 gets `w`: the environment is known. -/
 theorem ARep.setR13 {c : Ctx} {k : Nat → Bool} {A : Act} {m m' : X} {w : UInt64} (h : ARep c k A m)

@@ -3,6 +3,7 @@ defaultTargets = ["Mvmproof", "tmpltest"]
 
 [[lean_lib]]
 name = "Mvmproof"
+leanOptions = { weak.linter.unusedSectionVars = false }
 
 [[lean_exe]]
 name = "tmpltest"

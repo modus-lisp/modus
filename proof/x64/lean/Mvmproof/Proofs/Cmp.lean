@@ -10,6 +10,7 @@ other operand was VR (bug 2 in `docs/divergence.md`, fixed in the translator).
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 /-- Replace a destructured state by its fields' values. -/
 macro "st " h:ident : tactic =>

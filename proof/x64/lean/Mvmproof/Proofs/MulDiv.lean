@@ -16,6 +16,7 @@ are proved from every state the spec defines a result for (`SegP`, `ImplP`).
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 /-! ## Decoding -/
 

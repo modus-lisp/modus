@@ -9,6 +9,7 @@ somewhere else in the image, so the two cons theorems are about code that has it
 call's target.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## The templates -/
 
@@ -94,7 +95,7 @@ end
 /-- The called cons-kind routine, the same way. -/
 theorem kind0 {code rest rest' : List UInt8} {base a T : Nat} {off : Int} (h1 : -2^31 ≤ off)
     (h2 : off < 2^31) (hb : base ≤ a) (hd : code.drop (a - base) = eCallTo off ++ rest)
-    (hT : ((a + 5 : Nat) : Int) + off = T) (hbT : base ≤ T)
+    (hT : ((a + 5 : Nat) : Int) + off = T) (hnT : T ≠ gcA) (hbT : base ≤ T)
     (hdT : code.drop (T - base) = markT true 12 ++ ([0xC3] ++ rest')) (ha : a + 5 < 2 ^ 64)
     {C : UInt64 → Prop} {m mA : X} (hm : mA.rip = a) (hc : Coll C m) (h4 : mA.reg 4 = m.reg 4)
     (hbit : BitIn C true mA.mem (mA.reg 12)) :
@@ -106,7 +107,7 @@ theorem kind0 {code rest rest' : List UInt8} {base a T : Nat} {off : Int} (h1 : 
     rw [h4]
     exact ⟨hc.djCfg (by simp [cfgWords]) (low k hk), hc.djCfg (by simp [cfgWords]) (low k hk),
       hc.djCfg (by simp [cfgWords]) (low k hk), dj_below (fun i hi => hc.deep _ (hbit i hi)) (low k hk)⟩
-  refine (callKind h1 h2 hb hd hT hbT hdT ha hm ok).mono ?_
+  refine (callKind h1 h2 hb hd hT hnT hbT hdT ha hm ok).mono ?_
   rintro m' ⟨r, g, e⟩
   refine ⟨r, g, fun x hx => ?_⟩
   have c4 : (called mA (a + 5)).reg 4 = m.reg 4 - 8 := by simp [called, upd, h4]
@@ -140,7 +141,7 @@ at the call's target. -/
 def ImplK (k : Nat → Bool) (o : Op) (pre post : List UInt8) : Prop :=
   ∀ (off : Int) (code rest rest' : List UInt8) (base a T : Nat), -2^31 ≤ off → off < 2^31 → base ≤ a →
     code.drop (a - base) = pre ++ eCallTo off ++ post ++ rest →
-    ((a + pre.length + 5 : Nat) : Int) + off = T → base ≤ T →
+    ((a + pre.length + 5 : Nat) : Int) + off = T → T ≠ gcA → base ≤ T →
     code.drop (T - base) = markT true 12 ++ ([0xC3] ++ rest') → a + pre.length + 5 < 2 ^ 64 →
     ∀ (m : X) (C : UInt64 → Prop) (s s' : S), m.rip = a → step s o = .next s' → GcPre C o s m →
       Reaches code base (fun m' => m'.rip = a + (pre ++ eCallTo off ++ post).length ∧ GcPost C k s' m m') m
@@ -154,7 +155,7 @@ theorem implK_of {k : Nat → Bool} {o : Op} {body post : List UInt8} {RB RP : X
       ∀ m2, m2.reg = m1.reg → (∀ x, Far C m x → m2.mem x.toNat = m1.mem x.toNat) →
         ∀ m', RP m2 m' → GcPost C k s' m m') :
     ImplK k o (body ++ markT false 12) post := by
-  intro off code rest rest' base a T h1 h2 hb hd hT hbT hdT ha m C s s' hm hst hp
+  intro off code rest rest' base a T h1 h2 hb hd hT hnT hbT hdT ha m C s s' hm hst hp
   have hc := hp.coll
   simp only [List.append_assoc] at hd
   simp only [List.length_append] at hT ha
@@ -168,7 +169,7 @@ theorem implK_of {k : Nat → Bool} {o : Op} {body post : List UInt8} {RB RP : X
   have d3 := drop_at (by omega) d2
   have cfg2 : ∀ a ∈ cfgWords, read64 m2.mem a = read64 m1.mem a := fun a ha =>
     read64_agree fun i hi => e2 _ (hc.cfg a ha i hi)
-  refine (kind0 h1 h2 (by omega) d3 (by rw [← hT]; omega) hbT hdT (by omega) p2 hc (by rw [g2, g4])
+  refine (kind0 h1 h2 (by omega) d3 (by rw [← hT]; omega) hnT hbT hdT (by omega) p2 hc (by rw [g2, g4])
     (by rw [g2]; exact b1.congr cfg2)).trans ?_
   rintro m3 ⟨p3, g3, e3⟩
   have d4 := drop_at (by omega) d3

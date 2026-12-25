@@ -11,6 +11,7 @@ decoded instruction and its `Exec` rule into a triple; one lemma per instruction
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 def Seg (c : List UInt8) (R : X → X → Prop) : Prop :=
   ∀ (code rest : List UInt8) (base a : Nat), base ≤ a → code.drop (a - base) = c ++ rest →

@@ -9,6 +9,7 @@ started (`livesA`); these theorems are for a process with one thread, where it i
 a jump.  The stores lose the flags, which the older build's kept.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## The templates -/
 

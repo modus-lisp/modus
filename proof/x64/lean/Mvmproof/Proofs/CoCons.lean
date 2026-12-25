@@ -8,6 +8,7 @@ import Mvmproof.Proofs.CoMid
 ends there, or the cons is in the two words at the allocation pointer.
 -/
 namespace Mvmproof.Co
+variable [Gca]
 open Mvmproof
 
 /-- New objects go to the bytes from `h0` up to `h1`, which are the code's to write; the pointer `va` is there, the limit `vl` leaves room for what a passed check allows, and

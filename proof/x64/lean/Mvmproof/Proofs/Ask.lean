@@ -7,6 +7,7 @@ The kernels around `cpuid`, the instructions a run ends at, `clone` as the paren
 signals' set-up.
 -/
 namespace Mvmproof
+variable [Gca]
 
 variable {κ : Nat → Ans} {code : List UInt8} {base a b : Nat} {m : X} {l : List KEv}
 
@@ -313,10 +314,10 @@ theorem fetch_cli (h : Nat) (r : List UInt8) : fetch h (0xFA :: r) = some (.cli,
 theorem fetch_sti (h : Nat) (r : List UInt8) : fetch h (0xFB :: r) = some (.sti, 1) := by any_rest r
 theorem fetch_int (h : Nat) (r : List UInt8) : fetch h (0xCD :: 0x30 :: r) = some (.int 0x30, 2) := by any_rest r
 
-theorem stop_ok {o : Stop} (hA : ARep c K A m) (hh : ∃ g : List UInt8, g.length = 4 ∧ HasAt code base a (stopT g o) b) (hm : m.rip = a) :
+theorem stop_ok {o : Stop} (hA : ARep c K A m) (hh : ∃ g : List UInt8, (g.length = 4 ∧ (o = .collect → CallsGc a g)) ∧ HasAt code base a (stopT g o) b) (hm : m.rip = a) :
     Reaches code base (fun m' => StopAt code base o m' ∧ (∀ v p, phys v = some p → kStop o K v = false → m'.reg p = A.s.reg v) ∧
       ∀ x, c.O x → m'.mem x.toNat = A.s.mem x.toNat) m := by
-  obtain ⟨g, hg, hb, _, rest, hd⟩ := hh
+  obtain ⟨g, ⟨hg, hgc⟩, hb, _, rest, hd⟩ := hh
   have hr : ∀ v p, phys v = some p → K v = false → m.reg p = A.s.reg v := fun v p hp hk => by
     rw [← vget_phys hp]
     exact hA.regs v (by unfold phys at hp; unfold okReg; split at hp <;> first | omega | cases hp) hk
@@ -330,8 +331,8 @@ theorem stop_ok {o : Stop} (hA : ARep c K A m) (hh : ∃ g : List UInt8, g.lengt
   | cli => exact h0 (fetch_cli _ _) rfl (fun _ e => nomatch e) rfl
   | sti => exact h0 (fetch_sti _ _) rfl (fun _ e => nomatch e) rfl
   | collect =>
-    match g, hg with
-    | [p, q, r, s], _ => exact h0 (i := .call _) (n := 5) rfl ⟨_, rfl⟩ (fun _ e => nomatch e) rfl
+    obtain ⟨t, ht, hA⟩ := hgc rfl
+    exact h0 (i := .call t) (n := 5) (by rw [show stopT g .collect = 0xE8 :: g ++ [0x4C, 0x89, 0xFE] from rfl, List.append_assoc]; exact ht _) ⟨_, rfl, hA⟩ (fun _ e => nomatch e) rfl
   | trap w =>
     have hd : code.drop (a - base) = eMovImm 0 w ++ ([0xCD, 0x30] ++ rest) := by rw [hd]; exact List.append_assoc ..
     refine (seg_movImm (r := 0) (by decide) w code _ base a hb hd m hm).mono fun m1 ⟨r1, e⟩ => ?_

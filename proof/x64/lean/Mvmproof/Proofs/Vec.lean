@@ -9,6 +9,7 @@ The only slice template with a loop (`emit-zero-word-range`).  It ends because t
 the header and the object ends below 2^64, which is the spec's domain (`step`).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## The size and header words -/
 

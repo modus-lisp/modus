@@ -8,6 +8,7 @@ import Mvmproof.Proofs.CoSym
 `run_ok`: `%co-run` does what the middle of `%co-entry` asks of it (`RunOk`), if the function it finds in `*co-fns*` does what `UserOk` says.  `UserOk` is the assumption on the user's function.
 -/
 namespace Mvmproof.Co.Entry
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv Mvmproof.Co.Catch
 variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 

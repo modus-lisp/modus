@@ -7,6 +7,7 @@ Every `handler-case` that catches calls `%take-pending-fault`, which makes a con
 Zero there says that the exit came from the program itself (`error`, `throw`, `return-from`), and then the function does nothing: `take_ok`.
 -/
 namespace Mvmproof.Co.Catch
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind
 
 /-- The window's base is in the self slot, and no fault is pending. -/

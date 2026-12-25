@@ -4,6 +4,7 @@ import Mvmproof.Proofs.BlkLoop
 
 It writes only card bytes, those of the range; every register is kept. -/
 namespace Mvmproof
+variable [Gca]
 set_option maxRecDepth 8000
 
 /-- The memories agree but for the bytes of `C`. -/

@@ -10,6 +10,8 @@ Two functions, the first calling the second with a word pushed on the stack acro
     1: add VR V0 V1;  ret
 -/
 namespace Mvmproof
+/-- These programs do not call the collector. -/
+local instance : Gca := ⟨0⟩
 
 def exProg : Prog where
   fn

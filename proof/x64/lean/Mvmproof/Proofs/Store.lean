@@ -4,6 +4,7 @@ import Mvmproof.Proofs.Heap
 # Heap stores: `setcar setcdr obj-set aset store`
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## Decoding the stores -/
 

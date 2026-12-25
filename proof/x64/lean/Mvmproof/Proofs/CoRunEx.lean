@@ -11,6 +11,7 @@ finds in its cache, with a closure made since the last collection; this ends in 
 what `run_ok` asks of the function too, by `gf_ok` and `ic_ok`.
 -/
 namespace Mvmproof.Co.Ex
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Entry Mvmproof.Co.Bind Mvmproof.Co.Progv
 
 def mainN : Nat := 1000000

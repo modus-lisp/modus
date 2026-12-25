@@ -8,6 +8,7 @@ shared-store guard on, as `gen/templates.lisp` generates it under `GC=1`.  `g` i
 guard's routine is after its call, `k` where the cons-kind routine is after its call.
 -/
 namespace Mvmproof
+variable [Gca]
 
 def emitG (g k : Int) : Op → Option (List UInt8)
   | .setcar d s => some (setAtG d s (-1) g)

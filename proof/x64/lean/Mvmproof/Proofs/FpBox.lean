@@ -8,6 +8,7 @@ The boxed float templates save RCX and RDX on the stack and work in RAX, RCX, RD
 (`box_seg`), and what that leaves is the activation with the box (`ARep.boxed`).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## The box in memory -/
 

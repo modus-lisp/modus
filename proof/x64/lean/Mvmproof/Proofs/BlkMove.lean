@@ -7,6 +7,7 @@ Up when the destination is at or below the source or past its end, else down fro
 either way what is moved is the source as it was (`moveB`).
 -/
 namespace Mvmproof
+variable [Gca]
 
 theorem add_nat {a : UInt64} {n : Nat} (h : a.toNat + n < 2 ^ 64) : (a + UInt64.ofNat n).toNat = a.toNat + n := by
   rw [UInt64.toNat_add, UInt64.toNat_ofNat']; omega

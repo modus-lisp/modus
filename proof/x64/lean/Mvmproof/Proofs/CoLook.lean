@@ -9,6 +9,7 @@ key's by a walk down from the top (`%dynb-find`), which puts the index there.  W
 the walk would write.  `Ent` says where the entry is.
 -/
 namespace Mvmproof.Co.Bind
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Catch
 
 /-! ## The walk -/

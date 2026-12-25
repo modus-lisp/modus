@@ -7,6 +7,7 @@ import Mvmproof.Proofs.CoBindU
 special's bucket of the globals table to its cell or to the bucket's end, and the answer is the cell's value, or the unbound marker.
 -/
 namespace Mvmproof.Co.Bind
+variable [Gca]
 open Mvmproof Mvmproof.Co
 
 /-- A special to save: its key, its cell (NIL if it has none), the word the save answers. -/

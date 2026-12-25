@@ -9,6 +9,7 @@ do not overlap gives what was there.  `Dj a b`: the words at `a` and `b` do not 
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 theorem add_sub_left' (a i : UInt64) : a + i - a = i := by rw [UInt64.add_comm, UInt64.add_sub_cancel]
 

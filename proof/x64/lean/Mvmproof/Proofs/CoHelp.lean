@@ -4,6 +4,7 @@ import Mvmproof.Proofs.CoGlob
 # The coroutine code's own small functions
 -/
 namespace Mvmproof.Co
+variable [Gca]
 open Mvmproof
 
 /-- The three ways an inline read of a global goes: main without a binding stack, main with one, a coroutine. -/

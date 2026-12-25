@@ -903,11 +903,17 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **A setjmp's RBX is not scanned.**  The collector leaves the handler frames of the running thread alone, so after a longjmp V4 is the word from before the collection.  The spec says so
      (`caughtG`); a program that used V4 there would have no use of it.  A liveness pass over the image found V4 live on the caught path at none of the 612 `setjmp` sites.
 
-   `gc_ok` (`ExampleGc.lean`) has the bytes of a caller and of a callee that finds no room; `gcA_swept` is a collection that moves an object and meets what is asked.
+   `gc_ok` (`ExampleGc.lean`) has the bytes of a caller and of a callee that finds no room; `gcAns_swept` is a collection that moves an object and meets what is asked.
 
    **Not covered.**  Whether the collector does this is stage 2.  `Swept` says nothing of the heap: that what a moved pointer points to is the object that was there must come from the program's own
    contract.  Where several stacks are woven (`Weave.lean`, `Path.lean`: coroutines) collections are left out for now (`Lay.Good`: `ρ` is the identity and the top 0, which no
    `Swept` allows; `Runs.still`), so in the coroutine theorems a run still ends at a check that finds no room.  Next: that contract for the heap, and the coroutine code past its checks.
+
+44. **A call of the collector is an event of its own** (2026-12-25; `X64.lean`, `Kernel.lean`, `Program.lean`, `Check.lean`, `ImgCheck.lean`).
+   `X64.lean` now knows the collector's entry address (`gcA`, the class `Gca`).  The machine has no step at a `call` of it (`Exec.call`), as it has none at a `syscall`, and `CallAt` is
+   true there only.  `InsAt` says of each GC check that its call goes to the collector, and of every other call and trap that its target is elsewhere.  `imgcheck` takes the address
+   from the first check of the image (0x1f0683c in the current one) and finds that all of it holds.  Before this a run could pass any `call` as a collection, which is no use when one run of the machine has
+   to be read as the runs of several stacks.
 
 The image has no instruction left without a spec.
 

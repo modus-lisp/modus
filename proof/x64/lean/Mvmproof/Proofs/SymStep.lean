@@ -4,6 +4,7 @@ import Mvmproof.Proofs.Sym
 # One instruction on symbols, and a whole run
 -/
 namespace Mvmproof
+variable [Gca]
 
 section
 variable {ρ : Val} {A0 A : Act} {n : Nat} {s : Sy} {K : Nat → Bool} {E : Env} {gc : Bool}

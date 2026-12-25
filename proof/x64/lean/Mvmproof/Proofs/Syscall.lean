@@ -9,6 +9,7 @@ a line works on: the registers but RSP, and the words it has pushed; `slStep` is
 instruction's effect on it, a function, so a whole line's effect is a computation (`sl_run`).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## Straight lines -/
 

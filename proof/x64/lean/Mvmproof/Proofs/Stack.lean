@@ -20,6 +20,7 @@ machine's memory outside `[lo, hi)` and `c.T` (the collector's tables, if any); 
 The handler stack's bytes in the thread's window (`Env.H`, among `c.T`) are as in `c.HM`.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- Where the stack is, and the bytes of the collector's tables (if any). -/
 structure Env where

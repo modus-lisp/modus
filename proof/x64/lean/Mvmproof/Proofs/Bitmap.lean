@@ -10,6 +10,7 @@ the same granule's bit in the cons-kind bitmap, through a shared routine it `cal
 it was; they push three words, so three words below RSP must be free.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## The fixed words the collector publishes (`mvm/translate-x64.lisp`) -/
 
@@ -256,13 +257,13 @@ back to the byte after the call with every register as it was, and memory is the
 with the four words below RSP written and the cons's bit set. -/
 theorem callKind {code rest rest' : List UInt8} {base a T : Nat} {off : Int} (h1 : -2^31 ≤ off)
     (h2 : off < 2^31) (hb : base ≤ a) (hd : code.drop (a - base) = eCallTo off ++ rest)
-    (hT : ((a + 5 : Nat) : Int) + off = T) (hbT : base ≤ T)
+    (hT : ((a + 5 : Nat) : Int) + off = T) (hnT : T ≠ gcA) (hbT : base ≤ T)
     (hdT : code.drop (T - base) = markT true 12 ++ ([0xC3] ++ rest')) (ha : a + 5 < 2 ^ 64)
     {m : X} (hm : m.rip = a) (hok : CallOk (m.reg 12) m) :
     Reaches code base (fun m' => m'.rip = a + 5 ∧ m'.reg = m.reg ∧
       m'.mem = write64 (push3 (called m (a + 5))) (bitWord true m.mem (m.reg 12))
         (read64 m.mem (bitWord true m.mem (m.reg 12)) ||| 1 <<< (granule m.mem (m.reg 12) &&& 63))) m := by
-  refine Reaches.atF hm hb (by rw [hd]; exact fetch_call a rest h1 h2) ⟨_, .call⟩ fun m1 hx => ?_
+  refine Reaches.atF hm hb (by rw [hd]; exact fetch_call a rest h1 h2) ⟨_, .call (by rw [hT]; exact hnT)⟩ fun m1 hx => ?_
   cases hx
   obtain ⟨p0, b0, d0, w0⟩ := hok 8 (by simp)
   have c12 : (called m (a + 5)).reg 12 = m.reg 12 := by simp [called, upd]

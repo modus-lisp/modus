@@ -7,6 +7,7 @@ It finds the cell of `*co-value*`: down the globals table to its buckets, `%ht-h
 bucket's chain, a loop with the stop flag's poll in it.
 -/
 namespace Mvmproof.Co
+variable [Gca]
 open Mvmproof
 
 /-- `(%ht-hash '*co-value* nil mask)`. -/

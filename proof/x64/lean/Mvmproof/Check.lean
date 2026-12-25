@@ -10,6 +10,7 @@ instruction's bytes; when it says `true`, `Placed` holds (`placedB_sound`), so
 `function_returns` is about that image.
 -/
 namespace Mvmproof
+variable [Gca]
 
 structure FnI where
   n : Nat
@@ -69,26 +70,32 @@ def callEnd : Op → Nat
 
 def kindB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
   let T := ((a + l : Nat) : Int) + k
-  rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) consBitT
+  rel32B k && decide (0 ≤ T) && (decide (T.toNat ≠ gcA) && decide (base ≤ T.toNat)) && atB code (T.toNat - base) consBitT
 
 def guardB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
   let T := ((a + l : Nat) : Int) + k
-  rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) guardRtT
+  rel32B k && decide (0 ≤ T) && (decide (T.toNat ≠ gcA) && decide (base ≤ T.toNat)) && atB code (T.toNat - base) guardRtT
 
 def rangeB (code : Array UInt8) (base a : Nat) (k : Int) (l : Nat) : Bool :=
   let T := ((a + l : Nat) : Int) + k
-  rel32B k && decide (0 ≤ T) && decide (base ≤ T.toNat) && atB code (T.toNat - base) cardRangeT
+  rel32B k && decide (0 ≤ T) && (decide (T.toNat ≠ gcA) && decide (base ≤ T.toNat)) && atB code (T.toNat - base) cardRangeT
+
+/-- The `call` at `h` goes to the collector. -/
+def gcCallB (code : Array UInt8) (base h : Nat) : Bool :=
+  match fetch h (0xE8 :: peekN code base (h + 1) 4) with
+  | some (.call t, 5) => t.toNat == gcA
+  | _ => false
 
 def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Nat) (a b : Nat) : Ins → Bool
-  | .op .gcCheck => hasB code base a (gcCheckT (0xE8 :: peekN code base (a + 10) 4)) b
+  | .op .gcCheck => gcCallB code base (a + 9) && hasB code base a (gcCheckT (0xE8 :: peekN code base (a + 9 + 1) 4)) b
   | .op (.gcCheckN n ex) =>
     let p := (eLea 0 12 n).length + 9
-    hasB code base a (gcCheckNT n (0xE8 :: peekN code base (a + p + 1) 4)
+    gcCallB code base (a + p) && hasB code base a (gcCheckNT n (0xE8 :: peekN code base (a + p + 1) 4)
       (if ex then some (peekN code base (a + p + 5 + p) 5) else none)) b
   | .op (.gcCheckR r kind ex) =>
-    let q := (if phys r = some 0 then 1 else 0) + (checkEndT r kind).length + 9
+    let q := (if r = 16 then 1 else 0) + ((checkEndT r kind).length + 9)
     let p := (checkEndT r kind).length + 9
-    hasB code base a (gcCheckRT r kind (0xE8 :: peekN code base (a + q + 1) 4)
+    gcCallB code base (a + q) && hasB code base a (gcCheckRT r kind (0xE8 :: peekN code base (a + q + 1) 4)
       (if ex then some (peekN code base (a + q + 5 + p) 5) else none)) b
   | .op o =>
     if gc = true ∧ o.marked = true then
@@ -106,7 +113,7 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
     rel32B off && hasB code base a (brBytes o off) b
   | .fr o => hasB code base a (emitF o) b
   | .call g => let off : Int := (ent g : Int) - b
-    rel32B off && hasB code base a (eCallTo off) b
+    rel32B off && decide (ent g ≠ gcA) && hasB code base a (eCallTo off) b
   | .callInd j r => hasB code base a (callIndT j r) b
   | .ret => hasB code base a retT b
   | .tail g => let off : Int := (ent g : Int) - b
@@ -136,19 +143,19 @@ def insB (code : Array UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .copyArgs => hasB code base a copyArgsT b
   | .setjmp => let k := relAt code base (a + 6)
     let t := ((a : Int) + 10 + k).toNat
-    rel32B k && hasB code base a (setjmpT k) b && hasB code base t hPushT (t + hPushT.length)
+    rel32B k && decide (t ≠ gcA) && hasB code base a (setjmpT k) b && hasB code base t hPushT (t + hPushT.length)
   | .longjmp => let k := relAt code base (a + 66)
     let t := ((a : Int) + 70 + k).toNat
-    rel32B k && hasB code base a (longjmpT k) b && hasB code base t hPopT (t + hPopT.length)
+    rel32B k && decide (t ≠ gcA) && hasB code base a (longjmpT k) b && hasB code base t hPopT (t + hPopT.length)
   | .clearH => let k := relAt code base (a + 1)
     let t := ((a : Int) + 5 + k).toNat
-    rel32B k && hasB code base a (clearT k) b && hasB code base t hPopT (t + hPopT.length)
+    rel32B k && decide (t ≠ gcA) && hasB code base a (clearT k) b && hasB code base t hPopT (t + hPopT.length)
   | .sys k => hasB code base a (sysT k) b
   | .serial => hasB code base a serialT b
   | .exit => hasB code base a exitT b
   | .trap o => hasB code base a (emitTr o) b
   | .cpu o => hasB code base a (emitCpu o) b
-  | .stop o => hasB code base a (stopT (peekN code base (a + 1) 4) o) b
+  | .stop o => (decide (o ≠ .collect) || gcCallB code base a) && hasB code base a (stopT (peekN code base (a + 1) 4) o) b
   | .clone => hasB code base a cloneT b
   | .signals => decide (a + 5 + sigRest < 2 ^ 64) && hasB code base a (sigT (peekN code base (a + 5 + sigStub1.length) 4)) b
   | .fp o => hasB code base a (emitFp gc o) b
@@ -197,20 +204,27 @@ theorem rel32B_sound {off : Int} (h : rel32B off = true) : rel32 off := by
 theorem peekN_length (code : Array UInt8) (base a n : Nat) : (peekN code base a n).length = n := by
   simp [peekN]
 
+theorem gcCallB_sound {code : Array UInt8} {base h : Nat} (hc : gcCallB code base h = true) : CallsGc h (peekN code base (h + 1) 4) := by
+  unfold gcCallB at hc
+  match e : peekN code base (h + 1) 4, peekN_length code base (h + 1) 4 with
+  | [p, q, r, s], _ =>
+    rw [e] at hc
+    exact ⟨_, fun _ => rfl, beq_iff_eq.mp hc⟩
+
 theorem kindB_sound {code : Array UInt8} {base a l : Nat} {k : Int} (h : kindB code base a k l = true) :
     rel32 k ∧ ∃ T, ((a + l : Nat) : Int) + k = (T : Nat) ∧ KindAt code.toList base T := by
   simp only [kindB, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2, atB_sound h.2⟩
+  exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2.1, h.1.2.2, atB_sound h.2⟩
 
 theorem rangeB_sound {code : Array UInt8} {base a l : Nat} {k : Int} (h : rangeB code base a k l = true) :
     rel32 k ∧ ∃ T, ((a + l : Nat) : Int) + k = (T : Nat) ∧ RangeAt code.toList base T := by
   simp only [rangeB, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2, atB_sound h.2⟩
+  exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2.1, h.1.2.2, atB_sound h.2⟩
 
 theorem guardB_sound {code : Array UInt8} {base a l : Nat} {k : Int} (h : guardB code base a k l = true) :
     rel32 k ∧ ∃ T, ((a + l : Nat) : Int) + k = (T : Nat) ∧ GuardAt code.toList base T := by
   simp only [guardB, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2, atB_sound h.2⟩
+  exact ⟨rel32B_sound h.1.1.1, _, (Int.toNat_of_nonneg h.1.1.2).symm, h.1.2.1, h.1.2.2, atB_sound h.2⟩
 
 theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {i : Ins}
     (h : insB code base gc ent obj adr a b i = true) : InsAt code.toList base gc ent obj adr a b i := by
@@ -236,13 +250,16 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
              | exact ⟨_, 0, _, rfl, hasB_sound h.1, guardB_sound h.2⟩
              | exact ⟨0, 0, _, rfl, hasB_sound h.1, trivial⟩)
     · cases o <;> first
-        | exact ⟨_, peekN_length .., hasB_sound h⟩
-        | exact ⟨_, _, peekN_length .., opt _ _, hasB_sound h⟩
+        | (simp only [insB, Bool.and_eq_true] at h; exact ⟨_, ⟨peekN_length .., gcCallB_sound h.1⟩, hasB_sound h.2⟩)
+        | (simp only [insB, Bool.and_eq_true] at h; exact ⟨_, _, ⟨peekN_length .., gcCallB_sound h.1⟩, opt _ _, hasB_sound h.2⟩)
         | (simp only [insB, if_neg hgm] at h; simp only [InsAt, if_neg hgm]; exact hasB_sound h)
   | br o t =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
-  | call g | tail g =>
+  | call g =>
+    simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨_, rel32B_sound h.1.1, ⟨by omega, h.1.2⟩, hasB_sound h.2⟩
+  | tail g =>
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, rel32B_sound h.1, by omega, hasB_sound h.2⟩
   | fr _ | callInd _ _ | trap _ | cpu _ | clone | ret | skip _ | tls _ | setCenv _ | getCenv _ | copyArgs | sys _ | serial | exit | fp _ | saveCtx _ | restoreCtx _ | crypt _ | var _ _ => exact hasB_sound h
@@ -266,9 +283,11 @@ theorem insB_sound {code : Array UInt8} {base : Nat} {gc : Bool} {ent obj adr : 
     simp only [insB, Bool.and_eq_true] at h
     exact ⟨_, _, rel32B_sound h.1, by omega, hasB_sound h.2⟩
   | setjmp | longjmp | clearH =>
-    simp only [insB, Bool.and_eq_true] at h
-    exact ⟨_, rel32B_sound h.1.1, hasB_sound h.1.2, _, hasB_sound h.2⟩
-  | stop o => exact ⟨_, peekN_length .., hasB_sound h⟩
+    simp only [insB, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨_, ⟨rel32B_sound h.1.1.1, h.1.1.2⟩, hasB_sound h.1.2, _, hasB_sound h.2⟩
+  | stop o =>
+    simp only [insB, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
+    exact ⟨_, ⟨peekN_length .., fun e => gcCallB_sound (h.1.resolve_left fun hn => hn e)⟩, hasB_sound h.2⟩
   | signals => simp only [insB, Bool.and_eq_true] at h; exact ⟨_, peekN_length .., hasB_sound h.2⟩
   | other _ => trivial
 

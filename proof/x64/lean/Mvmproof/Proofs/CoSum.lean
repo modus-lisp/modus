@@ -6,6 +6,7 @@ import Mvmproof.SymElab
 # What the coroutine code's small functions do
 -/
 namespace Mvmproof.Co
+variable [Gca]
 open Mvmproof
 
 /-- `t` is a fixnum word not below 0 and under 2^62. -/

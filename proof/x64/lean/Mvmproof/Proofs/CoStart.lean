@@ -8,6 +8,7 @@ function): however often it switches away, each switch is one the protocol allow
 result are in the frame.  `start_keeps`: then the whole run keeps the protocol.
 -/
 namespace Mvmproof
+variable [Gca]
 
 section
 variable {ι : Type} [DecidableEq ι]
@@ -88,6 +89,7 @@ end
 end Mvmproof
 
 namespace Mvmproof.Co
+variable [Gca]
 open Mvmproof Mvmproof.Co.Entry
 variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 

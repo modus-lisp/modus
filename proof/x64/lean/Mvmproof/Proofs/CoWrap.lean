@@ -8,6 +8,7 @@ import Mvmproof.Proofs.CoFn
 `%gf-dispatch-1g` with the function, its name and the value, `%call-interp-closure` with the closure and a list of the value.
 -/
 namespace Mvmproof.Co.Entry
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv Mvmproof.Co.Catch
 
 /-- `(%gf-dispatch-1g f name x)`, `(%call-interp-closure f args)`. -/

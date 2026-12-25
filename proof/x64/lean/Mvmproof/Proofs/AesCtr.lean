@@ -7,6 +7,7 @@ Three loops: the rounds, the blocks, the last block's bytes.  `CInv` is what hol
 `k` bytes done: memory is the start's but for the `k` bytes written (`ctrM`).
 -/
 namespace Mvmproof
+variable [Gca]
 
 section
 variable {κ : Nat → Ans} {code rest : List UInt8} {base a : Nat} {P : X → List KEv → Prop} {L : List KEv}

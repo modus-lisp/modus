@@ -8,6 +8,7 @@ import Mvmproof.Proofs.CoRow
 leaves the stack of keys as it was.
 -/
 namespace Mvmproof.Co.Bind
+variable [Gca]
 open Mvmproof Mvmproof.Co
 
 /-- Entry `ix`'s value. -/

@@ -7,6 +7,7 @@ import Mvmproof.Proofs.GcCheck
 # Words below 2^63, as numbers
 -/
 namespace Mvmproof
+variable [Gca]
 
 theorem nt_add {a b : UInt64} (h : a.toNat + b.toNat < 2 ^ 64) : (a + b).toNat = a.toNat + b.toNat := by
   rw [UInt64.toNat_add]; exact Nat.mod_eq_of_lt h

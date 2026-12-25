@@ -9,6 +9,7 @@ word 0 (no thread wants the world stopped) the branch is taken, so the clamp's b
 the registers and the memory are as they were, and the compare has changed the flags.
 -/
 namespace Mvmproof
+variable [Gca]
 
 theorem fetch_cmpStop (here : Nat) (rest : List UInt8) :
     fetch here ([0x48, 0x83, 0x3C, 0x25, 0xC8, 0x0F, 0x00, 0x10, 0x00] ++ rest) =

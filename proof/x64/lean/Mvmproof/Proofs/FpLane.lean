@@ -7,6 +7,7 @@ import Mvmproof.Proofs.Lane
 fpd-lane-store`.
 -/
 namespace Mvmproof
+variable [Gca]
 
 theorem f_movd0 (here : Nat) (rest : List UInt8) : fetch here (eSse [0x66] false 0x6E 0 0 ++ rest) = some (.sse (.movdX 0 0), 4) := rfl
 theorem f_movdC (here : Nat) (rest : List UInt8) : fetch here (eSse [0x66] false 0x7E 0 1 ++ rest) = some (.sse (.movdR 1 0), 4) := rfl

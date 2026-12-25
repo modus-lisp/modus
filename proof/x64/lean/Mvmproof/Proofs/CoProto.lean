@@ -9,6 +9,7 @@ its state word says made or run, and what memory must be is `GA` for everyone, `
 `transfer_keeps`: a call of `coroutine-transfer` leaves as the protocol wants, and when it is entered again it returns the value.
 -/
 namespace Mvmproof.Co
+variable [Gca]
 open Mvmproof
 
 variable {ι : Type} [DecidableEq ι]

@@ -7,6 +7,7 @@ import Mvmproof.Proofs.FpBox
 They are pushed through RAX (`stageB`), so that no operand is read after its register was used.
 -/
 namespace Mvmproof
+variable [Gca]
 
 section
 variable {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {st : List UInt64} {m m' m0 : X}

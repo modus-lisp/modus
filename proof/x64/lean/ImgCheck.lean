@@ -597,6 +597,17 @@ unsafe def main (args : List String) : IO UInt32 := do
   IO.println s!"{k} instructions used; {nOther} have no spec; {full} functions have none of those"
   for (c, v) in others.toArray.qsort (fun a b => a.2 > b.2) do IO.print s!" {hex2 c}:{v}"
   IO.println ""
+  -- the collector: where the first check's call goes; `placedB` finds every other one's going there too, and no other call
+  let mut col := 0
+  for F in fns do
+    if col != 0 then break
+    for i in [0:F.body.size] do
+      if F.body[i]! == .op .gcCheck then
+        let h := F.adr.getD i 0 + 9
+        if let some (.call t, 5) := fetch h (Img.peekN code base h 5) then col := t.toNat
+        break
+  let _ : Gca := ⟨col⟩
+  IO.println s!"the collector is at 0x{String.ofList (Nat.toDigits 16 col)}"
   let bodies := Co.all ++ Co.Entry.all ++ Co.Bind.all ++ Co.Progv.all ++ Co.Catch.all ++ Co.Symb.all
   let odd := bodies.filter fun (g, F) => match fns[g]? with
     | some G => !(G.n == F.n && G.body.toList == F.body)

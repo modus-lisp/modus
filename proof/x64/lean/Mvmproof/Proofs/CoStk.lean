@@ -7,6 +7,7 @@ import Mvmproof.Proofs.CoSave
 makes `ks` of that again.
 -/
 namespace Mvmproof.Co.Bind
+variable [Gca]
 open Mvmproof Mvmproof.Co
 
 /-- Where a coroutine's binding stack is (as in `Bp`). -/

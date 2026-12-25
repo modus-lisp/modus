@@ -7,6 +7,7 @@ What is in the element of `*co-fns*` may be a closure, a function's address, a c
 returns is looked at the same way.  Each of the others has a call of its own (`Site`).
 -/
 namespace Mvmproof.Co.Catch
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry Mvmproof.Co.Progv
 
 section

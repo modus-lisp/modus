@@ -11,6 +11,9 @@ result; `Xmm.lean` must give the same.
 -/
 open Mvmproof
 
+/-- No call here is of the collector. -/
+local instance : Gca := ⟨2 ^ 64⟩
+
 def hexB (s : String) : List UInt8 :=
   let d := s.toList.map fun c => if c ≤ '9' then c.toNat - 48 else c.toNat - 87
   let rec go : List Nat → List UInt8

@@ -8,6 +8,7 @@ A call of it with a store it lets through (`guardLets`) comes back with every re
 memory as they were, but for five words under the two pushed.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- The main thread's stores all pass. -/
 theorem guardLets_main {M : Nat → UInt8} {fs t v : UInt64} (h : read64 M (fs + selfA) = 0) : guardLets M fs t v = true := by
@@ -84,9 +85,9 @@ theorem callGuard {code rest : List UInt8} {base a T : Nat} {off : Int} {t v : U
     (hw : ∀ A ∈ guardWords, ∀ i : Nat, i < 8 → Off sp cap (m.fs + A + i.toUInt64).toNat) (hg : guardLets M m.fs t v = true)
     (hm : m.rip = a) (hS : SAt sp M cap (R, v :: t :: st) m) :
     Reaches code base (fun m' => m'.rip = a + 5 ∧ SAt sp M cap (R, v :: t :: st) m') m := by
-  obtain ⟨hbT, rest', hdT⟩ := hR
+  obtain ⟨hnT, hbT, rest', hdT⟩ := hR
   have lT : guardRtT.length = 197 := by decide
-  refine Reaches.atF hm hb (by rw [hd]; exact fetch_call a rest h1 h2) ⟨_, .call⟩ fun m1 hx => ?_
+  refine Reaches.atF hm hb (by rw [hd]; exact fetch_call a rest h1 h2) ⟨_, .call (by rw [hT]; exact hnT)⟩ fun m1 hx => ?_
   cases hx
   have hS1 := hS.pushW hc (w := UInt64.ofNat (a + 5)) (m' := { m with rip := T, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat (a + 5)) }) (by simp only [List.length_cons]; omega) rfl rfl
   rw [show (((a + 5 : Nat) : Int) + off).toNat = T by rw [hT]; rfl]

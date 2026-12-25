@@ -6,6 +6,7 @@ import Mvmproof.Proofs.Guard
 With it, they ask whether other threads run (`soloT`; one thread, so no), and call the
 card-range routine before the first word moves. -/
 namespace Mvmproof
+variable [Gca]
 set_option maxRecDepth 4000
 
 section
@@ -83,10 +84,10 @@ theorem callCard {C : UInt64 → Prop} {code rest : List UInt8} {base a T : Nat}
     (ht : (R 0).toNat + (R 2).toNat < 2 ^ 64) (hin : ∀ i : Nat, i < (R 2).toNat → CardIn C M (R 0 + UInt64.ofNat i))
     (hm : m.rip = a) (hS : SAt sp M cap (R, st) m) :
     Reaches code base (fun m' => m'.rip = a + 5 ∧ ∃ M', SAt sp M' cap (R, st) m' ∧ SameC C M M') m := by
-  obtain ⟨hbT, rest', hdT⟩ := hR
+  obtain ⟨hnT, hbT, rest', hdT⟩ := hR
   unfold cardRangeT at hdT
   rw [List.append_assoc] at hdT
-  refine Reaches.atF hm hb (by rw [hd]; exact fetch_call a rest h1 h2) ⟨_, .call⟩ fun m1 hx => ?_
+  refine Reaches.atF hm hb (by rw [hd]; exact fetch_call a rest h1 h2) ⟨_, .call (by rw [hT]; exact hnT)⟩ fun m1 hx => ?_
   cases hx
   have hS1 := hS.pushW hc (w := UInt64.ofNat (a + 5)) (m' := { m with rip := (((a + 5 : Nat) : Int) + off).toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat (a + 5)) }) (by omega) rfl rfl
   refine (card_h (C := C) hc (by simp only [List.length_cons]; omega) hC hcfg ht hin code _ base T hbT hdT _ (by rw [hT]; rfl) hS1).trans ?_

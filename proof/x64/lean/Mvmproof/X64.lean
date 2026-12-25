@@ -28,6 +28,14 @@ past 64 bits, so nothing reaches past one).
 
 namespace Mvmproof
 
+/-- Where the garbage collector's code starts.  It is not in the model: a `call` of it is no instruction of the machine's
+(`Exec` has no case for it) but an event outside (`StepK`'s kernel calls are the like), and any other `call` goes elsewhere. -/
+class Gca where
+  gcA : Nat
+export Gca (gcA)
+
+variable [Gca]
+
 /-! ## Words -/
 
 /-- Bit 63. -/
@@ -1263,7 +1271,7 @@ inductive Exec (next : Nat) : Instr → X → X → Prop where
   /-- ZF only: no template reads the others, so they are anything -/
   | cmpAbs32 {m a imm sf cf of} : Exec next (.cmpAbs32 a imm) m
       { m with rip := next, zf := (read64 m.mem a).toUInt32 == (sx8 imm).toUInt32, sf, cf, of }
-  | call {m t} : Exec next (.call t) m
+  | call {m t} : t.toNat ≠ gcA → Exec next (.call t) m
       { m with rip := t.toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
   | ret {m} : Exec next .ret m
       { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := upd m.reg 4 (m.reg 4 + 8) }
@@ -1570,7 +1578,7 @@ def exec1 (next : Nat) : Instr → X → Option X
     some { m with rip := next, mem := writeN m.mem (m.reg base + disp) imm.toUInt64 1 }
   | .cmpAbs32 a imm, m =>
     some { m with rip := next, zf := (read64 m.mem a).toUInt32 == (sx8 imm).toUInt32 }
-  | .call t, m => some { m with rip := t.toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
+  | .call t, m => if t.toNat = gcA then none else some { m with rip := t.toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
   | .ret, m => some { m with rip := (read64 m.mem (m.reg 4)).toNat, reg := upd m.reg 4 (m.reg 4 + 8) }
   | .callReg r, m => if r = 4 then none
     else some { m with rip := (m.reg r).toNat, reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (UInt64.ofNat next) }
@@ -1687,6 +1695,10 @@ theorem exec1_exec {next : Nat} {i : Instr} {m m' : X} (h : exec1 next i m = som
     split at h
     · cases h
     · cases h; exact .pop (by assumption)
+  case call t =>
+    split at h
+    · cases h
+    · cases h; exact .call (by assumption)
   case callReg r =>
     split at h
     · cases h

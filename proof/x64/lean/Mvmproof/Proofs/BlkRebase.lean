@@ -2,6 +2,7 @@ import Mvmproof.Proofs.BlkLoop
 
 /-! # The rebase kernel -/
 namespace Mvmproof
+variable [Gca]
 
 section
 variable {sp : UInt64} {M : Nat → UInt8} {cap : Nat} {st : List UInt64} {m m' : X}

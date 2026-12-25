@@ -10,6 +10,7 @@ enumerating them.  (snpfw's `EncodeOk` plays this role for FWL's encoder.)
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 theorem rexW_toNat {r b : Nat} (hr : r < 16) (hb : b < 16) :
     (rexW r b).toNat = 0x48 + 4 * (r / 8) + b / 8 := by

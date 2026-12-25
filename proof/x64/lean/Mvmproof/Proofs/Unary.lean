@@ -9,6 +9,7 @@ count to 6 bits; the translator's `:shl` used to forget it: bug 4 in `docs/diver
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 theorem seg_loadV {v p : Nat} (hp : p < 16) :
     Seg (loadV v p) (fun m m1 => Upd p (vget m v) m m1) := by

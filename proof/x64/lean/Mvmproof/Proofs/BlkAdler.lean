@@ -4,6 +4,7 @@ import Mvmproof.Proofs.BlkLoop
 
 The machine adds up to 5552 bytes before it reduces; the spec reduces at every byte. -/
 namespace Mvmproof
+variable [Gca]
 
 /-- The two sums without the reductions. -/
 def rawAd (m : Nat → UInt8) (p : UInt64) (a b : Nat) : Nat → Nat × Nat

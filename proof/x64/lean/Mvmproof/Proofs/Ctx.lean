@@ -10,6 +10,7 @@ import Mvmproof.Proofs.Yield
 `leave_run`: `restore-ctx` up to its `jmp rax`.  `ARep.back2`: the activation where a switch back lands.
 -/
 namespace Mvmproof
+variable [Gca]
 
 variable {code : List UInt8} {base a b : Nat} {m : X}
 

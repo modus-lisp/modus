@@ -6,6 +6,7 @@ import Mvmproof.Proofs.CoLook
 `%dynb-value-addr` finds the entry's value; `%gv-ref-fill`, `%gv-set` and `%gv-set-c` read and write there.
 -/
 namespace Mvmproof.Co.Bind
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Catch
 
 /-- `(%dynb-value-addr key)`. -/

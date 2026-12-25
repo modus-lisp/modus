@@ -11,6 +11,7 @@ EAX, `shl rax, 1`, and the move to the destination.  The window's bytes are the 
 (`Runs.tls` asks it), so outside the stack: the stores leave the frame alone.
 -/
 namespace Mvmproof
+variable [Gca]
 
 section
 variable {c : Ctx} {k : Nat → Bool} {A : Act} {m m' : X}

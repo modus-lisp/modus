@@ -12,6 +12,7 @@ import Mvmproof.Proofs.BlkCard
 `stageB`, the addresses, the loop, the registers back.  At most 12 words are pushed.
 -/
 namespace Mvmproof
+variable [Gca]
 
 section
 variable {sp : UInt64} {M M' : Nat → UInt8} {cap : Nat} {st : List UInt64} {m m' : X}

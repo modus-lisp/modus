@@ -8,6 +8,7 @@ coroutine made and not yet entered, its binding stack empty, the control page la
 contradictory.
 -/
 namespace Mvmproof.Co.Ex
+variable [Gca]
 open Mvmproof Mvmproof.Co
 
 /-- The control page, the thread page, the windows' base, the coroutine's stack top. -/

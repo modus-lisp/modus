@@ -4,6 +4,7 @@ import Mvmproof.Proofs.GcStore
 
 /-! # A block operation from the program's state to the program's state -/
 namespace Mvmproof
+variable [Gca]
 
 /-- The store of a kernel's result, its last instruction. -/
 def BOp.last : BOp → List UInt8

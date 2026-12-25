@@ -8,6 +8,7 @@ It pops the entry: `%dynb-filter-drop` counts the key out (a loop with the stop 
 go back.  The constants are the ones of the binding: `D` is the depth without the entry.
 -/
 namespace Mvmproof.Co.Bind
+variable [Gca]
 open Mvmproof Mvmproof.Co
 
 def st4 (m : T) : C := .inv 4 m (.k 0)

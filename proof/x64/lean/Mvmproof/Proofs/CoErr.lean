@@ -8,6 +8,7 @@ What `%co-run` and `%contained` do when what they ran ends in a longjmp to their
 The two bodies have the same three stretches (`CatchF`), and `catch_run` is the proof for both.
 -/
 namespace Mvmproof.Co.Entry
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Progv Mvmproof.Co.Catch
 variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
@@ -51,6 +52,7 @@ theorem hb_of (hS : S.Ok) {j : ι} {c : Bc} {κ : Nat → Ans} {M0 M : Nat → U
 
 end Mvmproof.Co.Entry
 namespace Mvmproof.Co.Catch
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry Mvmproof.Co.Progv
 
 /-- `Fr` for any set of slots, `kn`. -/

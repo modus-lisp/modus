@@ -10,6 +10,7 @@ under 5.  The template is a loop (`copyArgsT`): RAX counts down, RDX walks the c
 and R8 the slots, RCX carries each word.  The run is an induction on the count left.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## 32-bit flags -/
 

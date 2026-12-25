@@ -7,6 +7,7 @@ import Mvmproof.Proofs.CoClos
 What is asked of the closure's body is `RepOk`.
 -/
 namespace Mvmproof.Co.Catch
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry Mvmproof.Co.Progv
 
 /-! ## Where a longjmp lands

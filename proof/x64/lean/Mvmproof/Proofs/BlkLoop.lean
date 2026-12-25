@@ -6,6 +6,7 @@ import Mvmproof.Proofs.BlkMove
 Each is an induction on the count left in RCX (or R11).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- Steps the machine over the instruction at offset `o`. -/
 macro "stp " hdr:term:max hb:term:max o:num i:term:max c:term:max : tactic =>

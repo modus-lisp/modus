@@ -10,6 +10,7 @@ lines describe it (`SAt`: registers, the words pushed, and memory but for the st
 start's RSP).  `Stk` is that with the registers left alone: what a loop keeps.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## Triples -/
 

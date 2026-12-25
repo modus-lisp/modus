@@ -9,6 +9,7 @@ words of one bit (`lin_ext`), and that many cases are computed.  What the reduct
 standard's loop: the reduction of `n` is the standard's `v -> v x` of the reduction of `2 n` (`red_step`).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## Linear functions -/
 

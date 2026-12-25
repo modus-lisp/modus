@@ -12,6 +12,7 @@ overflow the branch is taken: what `add` does, the words below RSP and a spill s
 `sub-checked` has `-=`; `mul-checked` untags R13 (`sar r13, 1`) and has `imul r13, Vb`.
 -/
 namespace Mvmproof
+variable [Gca]
 
 theorem vget_push13 {m mA : X} (hso : StackOk m) (hr : mA.reg = upd m.reg 4 (m.reg 4 - 8))
     (hm : mA.mem = write64 m.mem (m.reg 4 - 8) (m.reg 13)) {v : Nat} (hv : okReg v)

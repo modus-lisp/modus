@@ -4,6 +4,7 @@ import Mvmproof.Proofs.Ask
 
 /-! # A crypto kernel from the program's state to the program's state -/
 namespace Mvmproof
+variable [Gca]
 
 theorem COp.ok.uses {o : COp} (h : o.ok) : ∀ u ∈ [o.s, o.i, o.v, o.n], okReg u := by
   obtain ⟨_, h1, h2, h3, h4⟩ := h

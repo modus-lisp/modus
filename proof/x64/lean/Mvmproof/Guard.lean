@@ -10,6 +10,7 @@ object of this thread's own two semispaces into an object that is not in them; e
 goes on, no register changed.  `guardLets` is what it lets through.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- `%ssg-load-rax` -/
 def ssgLoad (v : Nat) (d : UInt8) : List UInt8 :=
@@ -68,6 +69,6 @@ def guardRtT : List UInt8 :=
    0x59, 0x58, 0xC3]
 
 /-- The guard's routine is at `T`. -/
-def GuardAt (code : List UInt8) (base T : Nat) : Prop := base ≤ T ∧ ∃ rest, code.drop (T - base) = guardRtT ++ rest
+def GuardAt (code : List UInt8) (base T : Nat) : Prop := T ≠ gcA ∧ base ≤ T ∧ ∃ rest, code.drop (T - base) = guardRtT ++ rest
 
 end Mvmproof

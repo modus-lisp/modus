@@ -13,6 +13,7 @@ in RAX is taken into R13 before RAX becomes the address.
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 /-- The word below RSP is clear of every spill slot: what one push needs. -/
 def Room8 (m : X) : Prop := ∀ v, spilled v = true → Dj (m.reg 4 - 8) (vslot m v)

@@ -9,6 +9,7 @@ so the translator's old 0..255 was wrong for 128..255: bug 3 in `docs/divergence
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 theorem sxI32_range (u : UInt32) : -2^31 ≤ sxI32 u ∧ sxI32 u < 2^31 := by
   unfold sxI32; have := u.toNat_lt; split <;> omega

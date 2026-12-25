@@ -4,6 +4,7 @@ import Mvmproof.Proofs.FpBox
 # The parts of the float templates
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- What a float instruction does, for `fp_seg`. -/
 def FpDoes (gc : Bool) (o : FpOp) (m m' : X) : Prop :=

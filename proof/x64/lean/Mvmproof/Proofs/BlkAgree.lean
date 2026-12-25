@@ -2,6 +2,7 @@ import Mvmproof.Proofs.BlkGc
 
 /-! # The block operations on two memories, and outside their span -/
 namespace Mvmproof
+variable [Gca]
 
 /-- The memories agree on `O`. -/
 def AgreeOn (O : UInt64 → Prop) (N N' : Nat → UInt8) : Prop := ∀ y, O y → N y.toNat = N' y.toNat

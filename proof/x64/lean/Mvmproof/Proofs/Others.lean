@@ -10,6 +10,7 @@ theorem holds with other stacks' bytes counted as the program's, and then says w
 Together: a run writes no byte of another stack.
 -/
 namespace Mvmproof
+variable [Gca]
 
 variable {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}
 

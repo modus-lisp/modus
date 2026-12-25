@@ -7,6 +7,7 @@ A lane's address is built as a byte's is (`seg_addrG`), the index scaled by 4 or
 operands staged on the stack for `f32-store`; and the lanes' loads and stores.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- The scaling of an index. -/
 theorem scl_seg (four : Bool) {r : Nat} (hr : r = 0 ∨ r = 13) :

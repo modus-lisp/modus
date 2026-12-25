@@ -9,6 +9,7 @@ import Mvmproof.CoRowsIns
 one lemma for each kind says what a row does.
 -/
 namespace Mvmproof.Co.Entry
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind
 
 /-- What is known at a row: VA, VL and NIL, the first `k` slots (variables 100 on), `m` pushed words (variables 400 on). -/

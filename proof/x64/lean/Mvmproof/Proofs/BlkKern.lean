@@ -2,6 +2,7 @@ import Mvmproof.Proofs.BlkTmpl
 
 /-! # The whole code of the byte fill and of the kernels -/
 namespace Mvmproof
+variable [Gca]
 
 section
 variable {sp : UInt64} {M M' : Nat → UInt8} {cap : Nat} {st : List UInt64} {m m' : X}

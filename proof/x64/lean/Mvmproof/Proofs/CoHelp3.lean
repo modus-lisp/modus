@@ -4,6 +4,7 @@ import Mvmproof.Proofs.CoHelp2
 # The coroutine code's own small functions: those that run one way
 -/
 namespace Mvmproof.Co
+variable [Gca]
 open Mvmproof
 
 def mwriteS : Summ where

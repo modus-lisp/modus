@@ -7,6 +7,7 @@ import Mvmproof.Proofs.CoFrame
 and puts the list back, the count of values kept over that.  Here each stretch between two calls is one lemma, for a frame with `k` slots and `m` pushed words known (`Fr`).
 -/
 namespace Mvmproof.Co.Catch
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry Mvmproof.Co.Progv
 
 /-- What is known in a frame of `n` slots: the vregs of `l`, VA, VL and NIL, the first `k` slots (variables 100 on), `m` pushed words (variables 400 on). -/

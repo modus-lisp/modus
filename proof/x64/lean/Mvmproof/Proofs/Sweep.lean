@@ -8,6 +8,7 @@ were represents the activation moved (`Act.mv`).  `sweep_ok`: a GC check that fi
 again.
 -/
 namespace Mvmproof
+variable [Gca]
 
 variable {ρ : UInt64 → UInt64} {lo hi : Nat} {M N : Nat → UInt8}
 
@@ -339,29 +340,29 @@ theorem sweep_ok {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s
     ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = A.sb ∧ LogOk c.O (A.swept K (κ A.w.length)).w l' ∧
       ARep (c.mv (κ A.w.length).mv) (kAfter o K) { A.swept K (κ A.w.length) with s := s2 } m') m l := by
   subst hm
-  have at_ : ∀ {n : Nat} {g r : List UInt8} {m' : X}, g.length = 4 → base ≤ m.rip → code.drop (m.rip + n - base) = 0xE8 :: g ++ r →
+  have at_ : ∀ {n : Nat} {g r : List UInt8} {m' : X}, CallsGc (m.rip + n) g → base ≤ m.rip → code.drop (m.rip + n - base) = 0xE8 :: g ++ r →
       m'.rip = m.rip + n → CallAt code base m' := fun hg hb hd h => by
-    obtain ⟨t, ht⟩ := fetch_callE _ hg _
-    exact ⟨by omega, _, by rw [h, hd]; exact ht⟩
+    obtain ⟨t, ht, hA⟩ := hg
+    exact ⟨by omega, _, by rw [h, hd]; exact ht _, hA⟩
   cases o <;> first | (simp only [step, branch] at hst; (try split at hst) <;> cases hst; done) | skip
   case gcCheck =>
-    obtain ⟨g, hg, hb, he, rest, hd⟩ := hI
+    obtain ⟨g, ⟨hg, hgc⟩, hb, he, rest, hd⟩ := hI
     have l14 : (gcCheckT (0xE8 :: g)).length = 14 := by
       rw [show gcCheckT (0xE8 :: g) = checkT [] 12 5 (0xE8 :: g) from rfl, checkT_length, List.length_cons, hg]; rfl
     have hs2 := (check_next (e := (A.swept K (κ A.w.length)).s.reg 17) hst2).2
     refine sweep_rax (again := false) (call := m.rip + 9) rfl (by rw [he, l14]; exact gcCheck_impl hb hd) (fun h => nomatch h) (fun _ => by rw [he, l14])
-      (fun m1 r1 => at_ hg hb (r := rest) ?_ r1) hA hz hp hok hu (fun _ => rfl) rfl (fun v _ h => ?_) (fun v h => ?_) (fun v h => ?_) hst sw hst2 hs2 hsb hlg
+      (fun m1 r1 => at_ hgc hb (r := rest) ?_ r1) hA hz hp hok hu (fun _ => rfl) rfl (fun v _ h => ?_) (fun v h => ?_) (fun v h => ?_) hst sw hst2 hs2 hsb hlg
     · exact drop_at (pre := eAlu Alu.cmp.opc 12 14 ++ eJccTo 12 5) hb (by rw [hd]; simp only [gcCheckT, checkT, List.append_assoc, List.nil_append]; rfl)
     · simpa [kAfter, kdef, kO, defs] using h
     · simpa [kAfter, kdef, kO, defs] using h
     · simpa [kAfter, kdef, kO, defs] using hu v h
   case gcCheckN n ex =>
-    obtain ⟨g, ge, hg, hge, hb, he, rest, hd⟩ := hI
+    obtain ⟨g, ge, ⟨hg, hgc⟩, hge, hb, he, rest, hd⟩ := hI
     obtain ⟨l1, r', e, hl⟩ := checksT_call (pre := eLea 0 12 n) (g := g) (ge := ge)
     have hs2 := (check_next (e := (A.swept K (κ A.w.length)).s.reg 17 + UInt64.ofNat n) hst2).2
     have C := gcCheckN_impl (ex := ex) hok.1 hok.2 (congrArg (· + 1) hg) hge hb hd
     refine sweep_rax (again := ge.isSome) rfl (by rw [he]; exact C.1) (fun h => ⟨_, by rw [he]; exact C.2 (by rintro rfl; cases h)⟩) (fun h => ?_)
-      (fun m1 r1 => at_ hg hb (r := r' ++ rest) ?_ r1) hA hz hp hok hu (fun _ => rfl) rfl (fun v h16 h => ?_) (fun v h => ?_) (fun v h => ?_) hst sw hst2 hs2 hsb hlg
+      (fun m1 r1 => at_ hgc hb (r := r' ++ rest) ?_ r1) hA hz hp hok hu (fun _ => rfl) rfl (fun v h16 h => ?_) (fun v h => ?_) (fun v h => ?_) hst sw hst2 hs2 hsb hlg
     · cases ge with
       | some _ => cases h
       | none => rw [he]; show _ = m.rip + (checkT _ _ _ _).length; rw [checkT_length, List.length_cons, hg]; omega
@@ -373,7 +374,7 @@ theorem sweep_ok {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s
       simp only [uses, List.mem_cons, List.not_mem_nil, or_false] at h
       rcases h with rfl | rfl <;> simpa [kAfter, kdef, kO, kvr, defs] using this
   case gcCheckR r kind ex =>
-    obtain ⟨g, ge, hg, hge, hb, he, rest, hd⟩ := hI
+    obtain ⟨g, ge, ⟨hg, hgc⟩, hge, hb, he, rest, hd⟩ := hI
     obtain ⟨l1, r', e, hl⟩ := checksT_call (pre := checkEndT r kind) (g := g) (ge := ge)
     have hs2 := (check_next (e := checkEnd ((A.swept K (κ A.w.length)).s.reg 17) ((A.swept K (κ A.w.length)).s.reg r) kind) hst2).2
     by_cases h16 : r = 16
@@ -400,7 +401,7 @@ theorem sweep_ok {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s
           simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hk
           refine (V v hv (by simp [kvr, hk.2])).trans ?_
           rw [step_gc h0]; exact hA.regs v hv hk.1
-        refine call_swept (A := A) (K := K) h1 hp (at_ hg hb (r := r' ++ (ePop 0 ++ rest)) ?_ r1) sw rfl rfl
+        refine call_swept (A := A) (K := K) h1 hp (at_ (by rwa [if_pos rfl] at hgc) hb (r := r' ++ (ePop 0 ++ rest)) ?_ r1) sw rfl rfl
           (fun v h h' => by simp [h, h']) (e1.sb.trans hsb) hlg fun m2 l2 r2 sb2 lg2 h2 => ?_
         · rw [← hl, ← show (ePush 0 ++ l1).length = 1 + l1.length by rw [List.length_append]; rfl]
           exact drop_at hb (by rw [hd']; simp only [List.append_assoc])
@@ -446,7 +447,7 @@ theorem sweep_ok {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s
       have kr : ∀ (K' : Nat → Bool) v, kAfter (.gcCheckR r kind ex) K' v = (K' v || v == 16) := fun K' v => by
         simp only [kAfter, e']; simp [kdef, kvr, defs]
       refine sweep_rax (again := ge.isSome) rfl (by rw [he, e']; exact C.1) (fun h => ⟨_, by rw [he, e']; exact C.2 (by rintro rfl; cases h)⟩) (fun h => ?_)
-        (fun m1 r1 => at_ hg hb (r := r' ++ rest) ?_ r1) hA hz hp hok hu (fun _ => rfl) rfl (fun v h16 h => ?_) (fun v h => ?_) (fun v h => ?_) hst sw hst2 hs2 hsb hlg
+        (fun m1 r1 => at_ (by rwa [if_neg h16, Nat.zero_add] at hgc) hb (r := r' ++ rest) ?_ r1) hA hz hp hok hu (fun _ => rfl) rfl (fun v h16 h => ?_) (fun v h => ?_) (fun v h => ?_) hst sw hst2 hs2 hsb hlg
       · cases ge with
         | some _ => cases h
         | none => rw [he, hT]; show _ = m.rip + (checkT _ _ _ _).length; rw [checkT_length, List.length_cons, hg]; omega

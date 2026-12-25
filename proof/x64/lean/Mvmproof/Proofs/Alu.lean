@@ -10,6 +10,7 @@ saves Vb in R13 first (`seg_alias`).
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 /-! ## Field relations -/
 

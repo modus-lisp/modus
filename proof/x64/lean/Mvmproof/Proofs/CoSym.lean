@@ -8,6 +8,7 @@ import Mvmproof.CoSymBody
 On the way `%aref-slow` reads the symbol's slot (`slow_ok`).
 -/
 namespace Mvmproof.Co.Symb
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- The numbers of the two functions, the special's key. -/

@@ -10,6 +10,7 @@ import Mvmproof.Proofs.Seg
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 def vslot (m : X) (v : Nat) : UInt64 := m.reg 5 + sx8 (spillDisp v)
 

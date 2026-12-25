@@ -2,6 +2,7 @@ import Mvmproof.Proofs.BlkLoop
 
 /-! # The equal-lane run -/
 namespace Mvmproof
+variable [Gca]
 
 theorem cmp32_eq (a b : UInt32) : (Alu.flags32 .cmp a b).1 = decide (a = b) := by
   show (a - b == 0) = _

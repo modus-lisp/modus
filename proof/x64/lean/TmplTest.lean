@@ -31,6 +31,9 @@ float ones (`Mvmproof/Fp.lean`), and `f-xchg`, `f-cpu...`, `f-fence` (`Mvmproof/
 
 open Mvmproof hiding vget
 
+/-- No call here is of the collector. -/
+local instance : Gca := ⟨2 ^ 64⟩
+
 def parseOp (name : String) (a : List Nat) : Option Op :=
   match name, a with
   | "mov", [d, s] => some (.mov d s)

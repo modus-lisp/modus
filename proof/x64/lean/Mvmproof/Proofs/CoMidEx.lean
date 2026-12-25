@@ -9,6 +9,7 @@ import Mvmproof.Proofs.CoWrap
 the bindings write are nobody else's.
 -/
 namespace Mvmproof.Co.Ex
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Entry Mvmproof.Co.Bind
 
 /-- The coroutine's binding stack. -/

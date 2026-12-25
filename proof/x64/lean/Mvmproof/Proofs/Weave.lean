@@ -16,6 +16,7 @@ not asked: it is proved, from their runs (`Runs.kept`).
 The stacks are fixed before the start: their windows made, no handler armed that is not in `Strand.L`.
 -/
 namespace Mvmproof
+variable [Gca]
 
 def Ev.isAway : Ev → Prop
   | .away .. => True

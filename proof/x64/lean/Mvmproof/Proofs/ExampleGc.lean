@@ -7,9 +7,11 @@ import Mvmproof.Proofs.Example
     1: gc-check;  mov VR V0;  ret
 
 There is no room at the check.  The collection makes `ρ w` of each word `w` it scans; function 1 finds `ρ` of its argument, and function 0,
-back from the call, `ρ` of the word it pushed and of V4, in RBX all the while.  `gc_ok`: what the bytes do.  `gcA_swept`: such an answer exists.
+back from the call, `ρ` of the word it pushed and of V4, in RBX all the while.  `gc_ok`: what the bytes do.  `gcAns_swept`: such an answer exists.
 -/
 namespace Mvmproof
+/-- Where the check's call goes. -/
+local instance : Gca := ⟨0x40015A⟩
 
 def gcProg : Prog where
   fn
@@ -61,7 +63,7 @@ theorem gcPlaced : Placed gcProg false gcCode 0x400000 gcEnt gcEnt gcAdr where
     | 1, h =>
       cases h
       match pc, hi with
-      | 0, hi => cases hi; exact ⟨(eCallTo 0x100).drop 1, by decide, by decide, by decide, gcCode.drop 90, by decide⟩
+      | 0, hi => cases hi; exact ⟨(eCallTo 0x100).drop 1, ⟨by decide, _, fun _ => rfl, by decide⟩, by decide, by decide, gcCode.drop 90, by decide⟩
       | 1, hi => cases hi; exact ⟨by decide, by decide, gcCode.drop 93, by decide⟩
       | 2, hi => cases hi; exact ⟨by decide, by decide, gcCode.drop 102, by decide⟩
   low f i := by have := gcAdr_lt f i; omega
@@ -150,13 +152,13 @@ theorem gc_ok {E : Env} (hap : E.Apart) (hw : E.Hw) (hmv : ∀ i f pc, (E.kern i
   · rw [h5 17 12 rfl (by decide) k17, e17]
 
 /-- A collection that moved the object at 0x40000009 to 0x50000009, and made room. -/
-def gcA : Ans :=
+def gcAns : Ans :=
   { ret := 0, reg := fun p => if p = 12 then 0x10000 else 0x20000, mv := fun w => if w = 0x40000009 then 0x50000009 else w, top := 0x70001000 }
 
-def gcE : Env := { lo := 0x70000000, hi := 0x70001000, T := fun x => hByte (x - 0x100000000).toNat, fs := 0x100000000, kern := fun _ => gcA }
+def gcE : Env := { lo := 0x70000000, hi := 0x70001000, T := fun x => hByte (x - 0x100000000).toNat, fs := 0x100000000, kern := fun _ => gcAns }
 
 /-- What `gc_ok` asks of the outside can be had. -/
-theorem gcA_swept : gcE.Apart ∧ gcE.Hw ∧ (∀ i f pc, (gcE.kern i).mv (.ofNat (gcAdr f pc)) = .ofNat (gcAdr f pc)) ∧
+theorem gcAns_swept : gcE.Apart ∧ gcE.Hw ∧ (∀ i f pc, (gcE.kern i).mv (.ofNat (gcAdr f pc)) = .ofNat (gcAdr f pc)) ∧
     gcE.Swept 400 (gcE.kern 0) ∧ slt ((gcE.kern 0).reg 12) ((gcE.kern 0).reg 14) = true ∧ (gcE.kern 0).mv 0x40000009 = 0x50000009 := by
   have fsN : ∀ o, hByte o → (0x100000000 + UInt64.ofNat o : UInt64).toNat = 0x100000000 + o ∧ (0x100000000 + UInt64.ofNat o - 0x100000000 : UInt64).toNat = o := fun o h => by
     unfold hByte at h

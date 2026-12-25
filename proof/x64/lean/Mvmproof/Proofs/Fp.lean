@@ -10,6 +10,7 @@ import Mvmproof.Program
 called.  What an ordinary segment does keeps the FP registers (`Seg.toF`).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- An FP register's low 64 bits are what is known: all of a double's, the low half of a single's. -/
 def FV.In : FV → UInt64 → Prop

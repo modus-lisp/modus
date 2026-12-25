@@ -4,6 +4,7 @@ import Mvmproof.Proofs.Store
 # Allocation: `cons`, `alloc-cons`, `alloc-obj`
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## `lea`, `xor eax, eax` -/
 

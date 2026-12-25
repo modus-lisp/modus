@@ -30,6 +30,7 @@ The machine's `log` has what the kernel was asked, the last call first: the numb
 arguments, and the memory at the time (what a `write` writes is there).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- A system call's number and arguments: RAX; RDI, RSI, RDX, R10, R8, R9. -/
 structure KCall where
@@ -204,9 +205,9 @@ def JmpAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
 def X.landed (m : X) (a : Ans) (j : X) : X :=
   { j with rip := (a.reg 0).toNat, reg := a.reg, mem := a.oput m.mem, fs := a.fs, gs := a.gs }
 
-/-- RIP is at a `call`. -/
+/-- RIP is at a `call` of the collector. -/
 def CallAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
-  base ≤ m.rip ∧ ∃ t, fetch m.rip (code.drop (m.rip - base)) = some (.call t, 5)
+  base ≤ m.rip ∧ ∃ t, fetch m.rip (code.drop (m.rip - base)) = some (.call t, 5) ∧ t.toNat = gcA
 
 /-- Memory after a collection: the words at the multiples of 8 in `[lo, hi)` what `ρ` makes of them, elsewhere `N`. -/
 def mvMem (ρ : UInt64 → UInt64) (lo hi : Nat) (M N : Nat → UInt8) : Nat → UInt8 := fun x =>

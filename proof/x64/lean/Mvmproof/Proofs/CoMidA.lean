@@ -8,6 +8,7 @@ What a coroutine runs between the beginning and the end apart from the rows: the
 with the multiple values kept over the unbindings (`out_run`, `mvs_run`), and `*co-fns*`' slot set to NIL (`fns_run`).
 -/
 namespace Mvmproof.Co.Bind
+variable [Gca]
 open Mvmproof Mvmproof.Co
 section
 variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {q : Sk} {P : Prog}
@@ -51,6 +52,7 @@ end
 end Mvmproof.Co.Bind
 
 namespace Mvmproof.Co.Entry
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind
 
 /-! ## The runs on symbols -/

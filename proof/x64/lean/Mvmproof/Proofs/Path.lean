@@ -12,6 +12,7 @@ what each has been answered; `kap` is all the answers one stack gets, `bgn` the 
 entered.  `seg` follows one stack's `ReachesK` along the run to its end or its next switch away.
 -/
 namespace Mvmproof
+variable [Gca]
 
 variable {code : List UInt8} {base : Nat} {κ : Nat → Ans} {m : X} {l : List KEv}
 

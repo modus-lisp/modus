@@ -9,6 +9,7 @@ What the crypto kernels' code works on (`VS`): the registers, the XMM registers,
 piece of code inside a template, so what a piece does is a computation, and loops are inductions over pieces.
 -/
 namespace Mvmproof
+variable [Gca]
 
 theorem fetch_bswap9 (a : Nat) (r : List UInt8) : fetch a (0x41 :: 0x0F :: 0xC9 :: r) = some (.sse (.bswap 9), 3) := by
   have h1 : decode a (0x41 :: 0x0F :: 0xC9 :: r) = none := by first | rfl | (cases r <;> rfl)

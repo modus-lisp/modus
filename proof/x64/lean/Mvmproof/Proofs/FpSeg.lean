@@ -4,6 +4,7 @@ import Mvmproof.Proofs.FpLane
 # The float templates
 -/
 namespace Mvmproof
+variable [Gca]
 
 theorem fp_seg {gc : Bool} {o : FpOp} (ho : o.ok) : FSeg (emitFp gc o) (FpDoes gc o) := by
   cases o with

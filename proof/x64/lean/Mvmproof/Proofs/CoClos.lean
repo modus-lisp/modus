@@ -6,6 +6,7 @@ import Mvmproof.Proofs.CoErr
 `clo_run`: `%co-run`, when its function ended in an error, makes a list of the coroutine's id and the condition, and a closure over it, for `%contained` to call.
 -/
 namespace Mvmproof.Co.Catch
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry Mvmproof.Co.Progv
 
 /-! ## One instruction each -/

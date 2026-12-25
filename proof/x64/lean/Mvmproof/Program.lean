@@ -37,6 +37,7 @@ they made of a word all together; a caller goes on with `ρ` of what it had (`Ac
 is not scanned: V4 is the old word where the longjmp lands.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- The checked arithmetic: `add-checked`, `sub-checked`, `mul-checked`. -/
 inductive Chk | add | sub | mul
@@ -828,7 +829,10 @@ def brBytes (o : Op) (off : Int) : List UInt8 :=
 
 /-- The cons-kind routine is at `T`. -/
 def KindAt (code : List UInt8) (base T : Nat) : Prop :=
-  base ≤ T ∧ ∃ rest, code.drop (T - base) = consBitT ++ rest
+  T ≠ gcA ∧ base ≤ T ∧ ∃ rest, code.drop (T - base) = consBitT ++ rest
+
+/-- At `h` the `call` with the offset bytes `g` goes to the collector. -/
+def CallsGc (h : Nat) (g : List UInt8) : Prop := ∃ t : Int, (∀ r, fetch h (0xE8 :: g ++ r) = some (.call t, 5)) ∧ t.toNat = gcA
 
 /-- `sub p, 3` (for the JIT's call `sar p, 1`), `call p`, RAX loaded first for a spilled vreg. -/
 def eCallReg (p : Nat) : List UInt8 := if p < 8 then [0xFF, modrm 3 2 p] else [0x41, 0xFF, modrm 3 2 p]
@@ -1037,11 +1041,11 @@ def fnAddrT (d : Nat) (k : Int) : List UInt8 :=
 calls' are the ones that reach their targets.  In a GC check the calls of the collector may go
 anywhere; the spec has no run through them (one that comes to the first of them ends there). -/
 def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Nat) (a b : Nat) : Ins → Prop
-  | .op .gcCheck => ∃ g : List UInt8, g.length = 4 ∧ HasAt code base a (gcCheckT (0xE8 :: g)) b
-  | .op (.gcCheckN n _) => ∃ (g : List UInt8) (ge : _), g.length = 4 ∧ (∀ c, ge = some c → c.length = 5) ∧
+  | .op .gcCheck => ∃ g : List UInt8, (g.length = 4 ∧ CallsGc (a + 9) g) ∧ HasAt code base a (gcCheckT (0xE8 :: g)) b
+  | .op (.gcCheckN n _) => ∃ (g : List UInt8) (ge : _), (g.length = 4 ∧ CallsGc (a + ((eLea 0 12 n).length + 9)) g) ∧ (∀ c, ge = some c → c.length = 5) ∧
       HasAt code base a (gcCheckNT n (0xE8 :: g) ge) b
-  | .op (.gcCheckR r kind _) => ∃ (g : List UInt8) (ge : _), g.length = 4 ∧ (∀ c, ge = some c → c.length = 5) ∧
-      HasAt code base a (gcCheckRT r kind (0xE8 :: g) ge) b
+  | .op (.gcCheckR r kind _) => ∃ (g : List UInt8) (ge : _), (g.length = 4 ∧ CallsGc (a + ((if r = 16 then 1 else 0) + ((checkEndT r kind).length + 9))) g) ∧
+      (∀ c, ge = some c → c.length = 5) ∧ HasAt code base a (gcCheckRT r kind (0xE8 :: g) ge) b
   | .op o =>
     if gc = true ∧ o.marked = true then
       ∃ g k bytes, emitG g k o = some bytes ∧ HasAt code base a bytes b ∧
@@ -1054,7 +1058,7 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
     else HasAt code base a (emit o) b
   | .br o t => ∃ off, rel32 off ∧ (b : Int) + off = adr t ∧ HasAt code base a (brBytes o off) b
   | .fr o => HasAt code base a (emitF o) b
-  | .call g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (eCallTo off) b
+  | .call g => ∃ off, rel32 off ∧ ((b : Int) + off = ent g ∧ ent g ≠ gcA) ∧ HasAt code base a (eCallTo off) b
   | .callInd j r => HasAt code base a (callIndT j r) b
   | .ret => HasAt code base a retT b
   | .tail g => ∃ off, rel32 off ∧ (b : Int) + off = ent g ∧ HasAt code base a (teardownT ++ eJmpTo off) b
@@ -1072,19 +1076,18 @@ def InsAt (code : List UInt8) (base : Nat) (gc : Bool) (ent obj adr : Nat → Na
   | .setCenv q => HasAt code base a (setCenvT q) b
   | .getCenv d => HasAt code base a (getCenvT d) b
   | .copyArgs => HasAt code base a copyArgsT b
-  | .setjmp => ∃ k : Int, rel32 k ∧ HasAt code base a (setjmpT k) b ∧
+  | .setjmp => ∃ k : Int, (rel32 k ∧ ((a : Int) + 10 + k).toNat ≠ gcA) ∧ HasAt code base a (setjmpT k) b ∧
       ∃ e, HasAt code base ((a : Int) + 10 + k).toNat hPushT e
-  | .longjmp => ∃ k : Int, rel32 k ∧ HasAt code base a (longjmpT k) b ∧
+  | .longjmp => ∃ k : Int, (rel32 k ∧ ((a : Int) + 70 + k).toNat ≠ gcA) ∧ HasAt code base a (longjmpT k) b ∧
       ∃ e, HasAt code base ((a : Int) + 70 + k).toNat hPopT e
-  | .clearH => ∃ k : Int, rel32 k ∧ HasAt code base a (clearT k) b ∧
+  | .clearH => ∃ k : Int, (rel32 k ∧ ((a : Int) + 5 + k).toNat ≠ gcA) ∧ HasAt code base a (clearT k) b ∧
       ∃ e, HasAt code base ((a : Int) + 5 + k).toNat hPopT e
   | .sys k => HasAt code base a (sysT k) b
   | .serial => HasAt code base a serialT b
   | .exit => HasAt code base a exitT b
   | .trap o => HasAt code base a (emitTr o) b
   | .cpu o => HasAt code base a (emitCpu o) b
-  -- the collector's call may go anywhere
-  | .stop o => ∃ g : List UInt8, g.length = 4 ∧ HasAt code base a (stopT g o) b
+  | .stop o => ∃ g : List UInt8, (g.length = 4 ∧ (o = .collect → CallsGc a g)) ∧ HasAt code base a (stopT g o) b
   | .clone => HasAt code base a cloneT b
   | .signals => ∃ g : List UInt8, g.length = 4 ∧ HasAt code base a (sigT g) b
   | .fp o => HasAt code base a (emitFp gc o) b

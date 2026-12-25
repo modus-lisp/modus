@@ -9,6 +9,7 @@ address.  One unsigned compare skips addresses outside the area (and everything 
 count is 0, which is how the barrier is switched off).
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- `+x64-gen-cards-addr+`: the card bytes -/
 def cardsA : UInt64 := 0x10000CE0

@@ -7,6 +7,7 @@ import Mvmproof.Opt
 the code of `optP P` (`function_returns`, `weave`) are about the runs of `P`, the program as the bytecode has it.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-! ## What is known is so -/
 

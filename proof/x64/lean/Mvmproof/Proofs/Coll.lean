@@ -13,6 +13,7 @@ not below RSP, and clear of the spill slots and of the seven words the marks and
 `MemRepC` is `MemRep` outside the tables.
 -/
 namespace Mvmproof
+variable [Gca]
 
 def cfgWords : List UInt64 := [pageBaseA, bitmapA, kindDeltaA, cardsA, areaA, ncardsA, livesA]
 

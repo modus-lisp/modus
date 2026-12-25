@@ -12,6 +12,7 @@ back.  `pair_ok`: every run of the machine from there returns from function 0 wi
 the outside (compare `sw_ok`).
 -/
 namespace Mvmproof
+variable [Gca]
 
 def aA : UInt64 := 0x60000000
 def aB : UInt64 := 0x60000040

@@ -9,6 +9,7 @@ check holds of `I.opt`, the code is `optP I.prog`'s (`opt_placed`), so by `Runs.
 about the runs of `I.prog`, the bytecode's.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- The instructions the translator makes code of. -/
 def Img.opt (I : Img) : Img := { I with fns := I.fns.map fun F => { F with body := (optB F.body.toList).toArray } }

@@ -11,6 +11,7 @@ the spec's.  `bnull`/`bnnull` compare with R15 (VN) first.
 -/
 
 namespace Mvmproof
+variable [Gca]
 
 /-- A branch template `pre ++ jcc c, rel32` implements `o`. -/
 def BrImpl (o : Op) (pre : List UInt8) (c : Cc) : Prop :=

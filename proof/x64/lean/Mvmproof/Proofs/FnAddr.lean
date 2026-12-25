@@ -7,6 +7,7 @@ import Mvmproof.Proofs.Tls
 4-aligned (`InsAt` asks it), so the `or` adds 3: the word is the one `P.ptr` takes to the function.
 -/
 namespace Mvmproof
+variable [Gca]
 
 /-- The `lea` bytes. -/
 def leaRipB (dd : Nat) (k : Int) : List UInt8 := [rexW dd 0, 0x8D, modrm 0 dd 5] ++ le32 k

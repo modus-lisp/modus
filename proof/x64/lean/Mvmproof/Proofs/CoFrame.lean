@@ -8,6 +8,7 @@ A `handler-case` conses its frame on `*handler-bind-stack*`, which a coroutine h
 list and the old one is returned.  `popS_ok`: the special is set to the argument.
 -/
 namespace Mvmproof.Co.Catch
+variable [Gca]
 open Mvmproof Mvmproof.Co Mvmproof.Co.Bind Mvmproof.Co.Entry
 
 /-- `*handler-bind-stack*` -/

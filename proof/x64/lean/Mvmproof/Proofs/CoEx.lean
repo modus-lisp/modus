@@ -179,7 +179,7 @@ def ws : List (Nat × Nat) :=
    -- the function, a closure among the new objects: its code (the word `codeW`) and its environment
    (0x41000000, 2 * 256 + 82), (0x41000010, codeW.toNat), (0x41000018, envW.toNat),
    -- the constants, the marks of a generic function and of the interpreter's closures among them; a generic function with the symbol for its name; an interpreter's closure
-   (0x10000FB0, 0x36000009), (0x360000B8, 0x71000001), (0x36000CF8, 0x71000011), (0x34002000, 4 * 256 + 0x32), (0x34002010, 0x71000001), (0x34002018, 0x34001009), (0x51000070, 0x71000011),
+   (0x10000FB0, 0x36000009), (0x36000000, 512 * 256 + 0x32), (0x360000B8, 0x71000001), (0x36000CF8, 0x71000011), (0x34002000, 4 * 256 + 0x32), (0x34002010, 0x71000001), (0x34002018, 0x34001009), (0x51000070, 0x71000011),
    -- `*per-computation-specials*`: cell, cache, bucket
    (0x30000040, 830243598), (0x30000048, 0xDEAD0001), (0x20000009 + 2711, 0x30000041), (0x50103c50, 0x51000051), (0x51000050, 0x30000041), (0x51000058, 0xDEAD0001),
    -- the other specials' buckets, empty

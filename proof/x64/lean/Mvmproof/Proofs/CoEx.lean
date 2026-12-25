@@ -16,11 +16,17 @@ def CA : Nat := 0x31000000
 def PG : Nat := 0x32000000
 def T1 : Nat := 0x50010000
 def fs1 : UInt64 := 0xFFFF0008000
+/-- In one of the ranges (start, length). -/
+def Rng (l : List (Nat × Nat)) (n : Nat) : Prop := ∃ r ∈ l, r.1 ≤ n ∧ n < r.1 + r.2
+def rng (l : List (Nat × Nat)) (n : Nat) : Bool := l.any fun r => Nat.ble r.1 n && Nat.blt n (r.1 + r.2)
+/-- Where objects may live. -/
+def ob : List (Nat × Nat) := [(0x20000000, 0x20010), (0x30000000, 0x1000), (0x34000000, 0x10000), (0x35000000, 0x10000), (0x36000000, 0x10000), (0x41000000, 0xF000000), (0x50100000, 0x10000), (0x51000000, 0x1000)]
 def G : Gc where
   c := UInt64.ofNat (2 * CA)
   pg := UInt64.ofNat (2 * PG)
   win := 0x100000000000
   top x := if x = 2 then UInt64.ofNat T1 else 0
+  hb y := Rng ob y.toNat
 
 def idn (j : Bool) : UInt64 := if j then 2 else 0
 def Y : Lay Bool where
@@ -37,9 +43,6 @@ def force {α : Type} (n : Nat) (f : Nat → α) : α := match n with
   | k + 1 => f (k + 1)
 theorem force_eq {α : Type} (n : Nat) (f : Nat → α) : force n f = f n := by cases n <;> rfl
 
-/-- In one of the ranges (start, length). -/
-def Rng (l : List (Nat × Nat)) (n : Nat) : Prop := ∃ r ∈ l, r.1 ≤ n ∧ n < r.1 + r.2
-def rng (l : List (Nat × Nat)) (n : Nat) : Bool := l.any fun r => Nat.ble r.1 n && Nat.blt n (r.1 + r.2)
 theorem rng_iff {l : List (Nat × Nat)} {n : Nat} : rng l n = true ↔ Rng l n := by
   unfold rng Rng
   rw [List.any_eq_true]
@@ -72,8 +75,6 @@ def vb : List (Nat × Nat) := [(fs1.toNat + 0x10000C50, 16), (0x32800000, 7424),
 def ve : List (Nat × Nat) := [(0x34000010, 16)]
 /-- New objects. -/
 def vh : List (Nat × Nat) := [(0x41000000, 0xF000000)]
-/-- Where objects may live. -/
-def ob : List (Nat × Nat) := [(0x20000000, 0x20010), (0x30000000, 0x1000), (0x34000000, 0x10000), (0x35000000, 0x10000), (0x36000000, 0x10000), (0x41000000, 0xF000000), (0x50100000, 0x10000), (0x51000000, 0x1000)]
 /-- What nobody can count on. -/
 def vr : List (Nat × Nat) := vs ++ (vb ++ (ve ++ vh))
 /-- The calling convention's words in the window at `b`; the handler frames there. -/
@@ -198,7 +199,6 @@ def S (gc : Bool) : Sys Bool where
   md j := if j then 2 else 0
   wf _ := 0x66000000
   V0 y := Rng (vs0 ++ vb) y.toNat
-  Hb y := Rng ob y.toNat
   Q e j M va := j = true → e = e0 ∧ readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0 ∧ (∀ y : UInt64, ¬ Rng (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) y.toNat → M y.toNat = M0 y.toNat) ∧ 0x41000020 ≤ va.toNat
   e := e0
 theorem gp_eq {gc : Bool} (j : Bool) : (S gc).gp j = gp j := rfl
@@ -432,29 +432,29 @@ theorem all_ok {gc : Bool} : (S gc).All M0 va0 vl0 := by
   refine ⟨?_, ⟨by show 0x41000000 ≤ va0.toNat; decide, by decide, by show vl0.toNat + 4096 ≤ 0x50000000; decide, by decide +kernel, fun _ a h => bits h⟩⟩
   intro k i κ
   have g : ∀ {a n v}, good a n v = true → Wd (Y.env i κ) ((S gc).W k) (Y.fs k) M0 a n v := good_ok
-  have car : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a - 1) 8 v = true → Car (Y.env i κ) ((S gc).W k) (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2⟩
-  have cdr : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a + 7) 8 v = true → Cdr (Y.env i κ) ((S gc).W k) (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2⟩
+  have car : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a - 1) 8 v = true ∧ rng ob (a - 1).toNat = true → Car (Y.env i κ) ((S gc).W k) G (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2.1, rng_iff.mp h.2.2.2⟩
+  have cdr : ∀ {a v}, a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a + 7) 8 v = true ∧ rng ob (a - 1).toNat = true → Cdr (Y.env i κ) ((S gc).W k) G (Y.fs k) M0 a v := fun h => ⟨h.1, h.2.1, g h.2.2.1, rng_iff.mp h.2.2.2⟩
   have cO : ∀ {j : Bool} {y : UInt64}, CcW (Y.fs j) y → Y.O y := fun {j y} h => by
     rw [cc_iff] at h; rw [O_iff]
     cases j <;> exact h.apart (by decide)
   show GA (Y.env i κ) gc ((S gc).W k) G (gp k) ⟨Y.fs k, 0x21000000⟩ M0 va0
-  have cell : ∀ {o k' c}, good ((gp k).cv + o) 8 c = true ∧ c ≠ nilWord ∧ c &&& 15 = 1 ∧ good (c - 1) 8 k' = true → Cell (Y.env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 o k' c :=
-    fun h => ⟨g h.1, h.2.1, h.2.2.1, g h.2.2.2⟩
+  have cell : ∀ {o k' c}, good ((gp k).cv + o) 8 c = true ∧ c ≠ nilWord ∧ c &&& 15 = 1 ∧ good (c - 1) 8 k' = true ∧ rng ob (c - 1).toNat = true → Cell (Y.env i κ) ((S gc).W k) G (gp k) (Y.fs k) M0 o k' c :=
+    fun h => ⟨g h.1, h.2.1, h.2.2.1, g h.2.2.2.1, rng_iff.mp h.2.2.2.2⟩
   have hc : (gp k).cv = 0x20000009 ∧ (gp k).c1 = 0x30000001 ∧ (gp k).c2 = 0x30000011 := ⟨rfl, rfl, rfl⟩
   have arm : ∃ v, v ≠ 0 ∧ Wd (Y.env i κ) ((S gc).W k) (Y.fs k) M0 268438968 4 v := ⟨1, by decide, g (by decide +kernel)⟩
-  have tab : Tab (Y.env i κ) ((S gc).W k) (Y.fs k) M0 0x30000011 :=
+  have tab : Tab (Y.env i κ) ((S gc).W k) G (Y.fs k) M0 0x30000011 :=
     ⟨⟨0x50100001, 0x50100011, 0x50100021, 0x50100031, 0x50100041, 0x50100051, 0x50100061, 0x50100071, 0x50100089, 0x100032, 0x51000001, g (by decide +kernel), cdr (by decide +kernel), cdr (by decide +kernel),
       cdr (by decide +kernel), cdr (by decide +kernel), cdr (by decide +kernel), cdr (by decide +kernel), car (by decide +kernel), car (by decide +kernel), by decide, by decide, by decide, g (by decide +kernel),
       by decide, by decide, g (by decide +kernel),
-      .next (e := 0x51000021) (k := 154) (d := 0x51000011) (car (by decide +kernel)) (car (by decide +kernel)) (by decide) (cdr (by decide +kernel)) (.hit (car (by decide +kernel)))⟩, g (by decide +kernel)⟩
+      .next (e := 0x51000021) (k := 154) (d := 0x51000011) (car (by decide +kernel)) (car (by decide +kernel)) (by decide) (cdr (by decide +kernel)) (.hit (car (by decide +kernel))), by decide, rng_iff.mp (by decide +kernel)⟩, g (by decide +kernel)⟩
   have me : GMain (Y.env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 ∨ GCo (Y.env i κ) ((S gc).W k) (gp k) (Y.fs k) M0 := by
     cases k
     · exact .inl ⟨g (by decide +kernel), .inl ⟨rfl, g (by decide +kernel)⟩⟩
     · exact .inr ⟨rfl, by decide, by decide, g (by decide +kernel), ⟨0x65000000, by decide, g (by decide +kernel)⟩, g (by decide +kernel), by decide, g (by decide +kernel), g (by decide +kernel)⟩
   have gs0 : Wd (Y.env i κ) ((S gc).W k) (Y.fs k) M0 (0x21000000 + 16) 8 0 := g (by decide +kernel)
-  refine ⟨⟨arm, g (v := 0x20000009) (by decide +kernel), (by rw [hc.1]; decide), ⟨0x400032, g (a := 0x20000009 - 9) (by decide +kernel), by decide, by decide⟩,
-    cell (o := 3191) (k' := kc) (c := 0x30000001) ⟨show good (0x20000009 + 3191) 8 0x30000001 = true by decide +kernel, by decide, by decide, by decide +kernel⟩, g (a := 0x30000001 + 7) (by decide +kernel),
-    cell (o := 3207) (k' := kv) (c := 0x30000011) ⟨show good (0x20000009 + 3207) 8 0x30000011 = true by decide +kernel, by decide, by decide, by decide +kernel⟩,
+  refine ⟨⟨arm, g (v := 0x20000009) (by decide +kernel), (by rw [hc.1]; decide), ⟨0x400032, g (a := 0x20000009 - 9) (by decide +kernel), by decide, by decide, by decide, rng_iff.mp (by rw [hc.1]; decide +kernel)⟩,
+    cell (o := 3191) (k' := kc) (c := 0x30000001) ⟨show good (0x20000009 + 3191) 8 0x30000001 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩, g (a := 0x30000001 + 7) (by decide +kernel),
+    cell (o := 3207) (k' := kv) (c := 0x30000011) ⟨show good (0x20000009 + 3207) 8 0x30000011 = true by decide +kernel, by decide, by decide, by decide +kernel, by decide +kernel⟩,
     fun i hi => S_ok.VW (S_ok.v2 i hi), me, fun y hy => ⟨Lay.env_O.mpr ?_, hy.2, fun _ c hc => ?_⟩, fun _ M' hM v => ?_, ctl_ok, g (by decide +kernel), tab, ⟨g (by decide +kernel), by decide, by decide⟩,
     fun x h1 h2 => ?_, ⟨g (by decide +kernel), by decide⟩⟩,
     ⟨⟨1, by decide, g (by decide +kernel)⟩, gs0⟩, ⟨g (by decide +kernel), 0x40000000, 0x10000000, g (by decide +kernel), g (by decide +kernel), by decide⟩, S_ok.sw.mono fun y h => S_ok.VW h, fun y h => Lay.env_O.mpr (cO h)⟩

@@ -276,19 +276,19 @@ variable {κ : Nat → Ans} {s : Stt}
 
 /-- The closure is that function's. -/
 theorem clo_ok {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) : Good1 (S gc) prog false true 0x10000 0 bc κ s (Entry.Mv (S gc) bc s) (fun _ => False) s.mem 0x41000009 :=
-  ⟨usrN, [], some envW, .clo (hd := 2 * 256 + 82) (code := codeW) (by decide) (by decide) (gm_ok q (by decide +kernel)) (by decide) (gm_ok q (by decide +kernel)) (gm_ok q (by decide +kernel)) rfl, usr_ok⟩
+  ⟨usrN, [], some envW, .clo (hd := 2 * 256 + 82) (code := codeW) (by decide) (by decide) (gm_ok q (by decide +kernel)) (by decide) (gm_ok q (by decide +kernel)) (gm_ok q (by decide +kernel)) rfl (rng_iff.mp (by decide +kernel)) (by decide), usr_ok⟩
 
 /-- The symbol is in the cache with it. -/
-theorem sym_hit {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) : Symb.Hit (Y.env true κ) (Entry.Mv (S gc) bc s) (Y.fs true) s.mem 0x35000009 0x34001009 0x41000009 where
+theorem sym_hit {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) : Symb.Hit (Y.env true κ) (Entry.Mv (S gc) bc s) G (Y.fs true) s.mem 0x35000009 0x34001009 0x41000009 where
   sy := ⟨by decide, by decide⟩
   ex := ⟨5 * 256 + 80, 0xEE, 256 * 256 + 0x32, 0x51000061, gm_ok q (by decide +kernel), by decide, by decide, gm_ok q (by decide +kernel), by decide, ⟨by decide, by decide, by decide⟩, gm_ok q (by decide +kernel), by decide,
-    by decide, gm_ok q (by decide +kernel), by decide, by decide, gm_ok q (by decide +kernel), gm_ok q (by decide +kernel)⟩
+    by decide, gm_ok q (by decide +kernel), by decide, by decide, gm_ok q (by decide +kernel), gm_ok q (by decide +kernel), rng_iff.mp (by decide +kernel), rng_iff.mp (by decide +kernel), rng_iff.mp (by decide +kernel)⟩
 
 /-- So the resolver does what is asked of it. -/
 theorem res_ok {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) : ResOk (S gc) prog false true 0x10000 0 bc κ s 0x34001009 := by
   have fb : Wd (Y.env true κ) (Entry.Mv (S gc) bc s) (Y.fs true) s.mem (shrW ((Symb.kc &&& 8190) + (gp true).wf) 1) 1 0 := gm_ok q (by decide +kernel)
   exact hit_res (cl := 0x30000051) (v := 0x35000009) (r := 0x41000009) S_ok prog_fns rfl rfl (by decide) rfl zh_ok (Nat.le_trans (show 0x41000000 ≤ 0x41000020 by decide) (q rfl).2.2.2.2)
-    ⟨⟨enter_w (a := 0x20000009 + 911) q (by decide +kernel), by decide, by decide, enter_w q (by decide +kernel)⟩, enter_w q (by decide +kernel), by decide⟩
+    ⟨⟨enter_w (a := 0x20000009 + 911) q (by decide +kernel), by decide, by decide, enter_w q (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, enter_w q (by decide +kernel), by decide⟩
     ⟨by decide, by decide, fun i hi => ⟨(fb.1 i hi).1, (fb.1 i hi).2.1⟩, fb.2⟩ (by have := (fb.1 0 (by decide)).2.2; rwa [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero] at this) (sym_hit q) (clo_ok q)
 
 /-- The symbol is found in `*co-fns*`. -/
@@ -296,7 +296,7 @@ theorem fn_at {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) : FnAt (S gc) prog
   fv := (enter_ok q).2
   el := gm_ok (a := 0x34000018) q (by decide +kernel)
   nn := by decide
-  fn := .inr ⟨⟨by decide, by decide, 5 * 256 + 80, gm_ok q (by decide +kernel), by decide⟩, res_ok q⟩
+  fn := .inr ⟨⟨by decide, by decide, rng_iff.mp (by decide +kernel), 5 * 256 + 80, gm_ok q (by decide +kernel), by decide⟩, res_ok q⟩
 
 /-! ## The other two kinds -/
 /-- A function that returns NIL. -/
@@ -319,13 +319,13 @@ theorem gm_or {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) {a : UInt64} {n : 
 
 /-- **A generic function will do**, its dispatch a function that returns NIL. -/
 theorem gen_ok {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) : Good1 (S gc) prog false true 0x10000 0 bc κ s (Entry.Mv (S gc) bc s) (fun _ => False) s.mem 0x34002009 :=
-  ⟨Catch.funcallGF, [0x34002009], none, .gen (hd := 4 * 256 + 0x32) (by decide) (by decide) (gm_ok q (by decide +kernel)) (by decide),
+  ⟨Catch.funcallGF, [0x34002009], none, .gen (hd := 4 * 256 + 0x32) (by decide) (by decide) (gm_ok q (by decide +kernel)) (by decide) (rng_iff.mp (by decide +kernel)),
     gf_ok (nm := 0x34001009) S_ok zh_ok rfl rfl rfl rfl (by decide) ⟨by decide, by decide, 4 * 256 + 0x32, 0x36000009, 0x71000001, gm_or q (by decide +kernel), by decide, by decide, gm_or q (by decide +kernel), gm_or q (by decide +kernel),
       gm_or q (by decide +kernel), by decide, gm_or q (by decide +kernel), by decide⟩ (nil_ok rfl (by decide) (by decide))⟩
 
 /-- **So will an interpreter's closure**, the interpreter a function that returns NIL. -/
 theorem icl_ok {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) : Good1 (S gc) prog false true 0x10000 0 bc κ s (Entry.Mv (S gc) bc s) (fun _ => False) s.mem 0x51000071 :=
-  ⟨Catch.funcallIC, [0x51000071], none, .icl (by decide),
+  ⟨Catch.funcallIC, [0x51000071], none, .icl (by decide) (rng_iff.mp (by decide +kernel)),
     ic_ok S_ok zh_ok hp_ok.dis rfl (Nat.le_trans (show 0x41000000 ≤ 0x41000020 by decide) (q rfl).2.2.2.2) rfl rfl (by decide) ⟨by decide, by decide, 0x36000009, 0x71000011, gm_or q (by decide +kernel), gm_or q (by decide +kernel), by decide, gm_or q (by decide +kernel), by decide⟩
       fun A K _ a _ _ _ _ _ => nil_ok rfl (by decide) (by decide) A K a⟩
 end

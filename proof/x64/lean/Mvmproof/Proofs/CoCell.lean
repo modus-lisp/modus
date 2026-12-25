@@ -76,7 +76,7 @@ theorem car6 {x : Nat → UInt64} {va vl : UInt64} {b : Bases} : (T.ld (.mem 0) 
 theorem cdr6 {x : Nat → UInt64} {va vl : UInt64} {b : Bases} : (T.ld (.mem 0) (.add (.x 6) (.k 7)) 8).w (Λv Λ b (xs x va vl) M) = readZ M (x 6 + 7) 8 := rfl
 
 /-- The loop: along the chain to the cell. -/
-theorem loop (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF) {c cur : UInt64} {b : Bases} (hc : Chain E W b.fs M c cur) (kc : Car E W b.fs M c kv) (stop : Wd E W b.fs M stopFlag 8 0)
+theorem loop (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htHashF) {c cur : UInt64} {b : Bases} (hc : Chain E W G b.fs M c cur) (kc : Car E W G b.fs M c kv) (stop : Wd E W b.fs M stopFlag 8 0)
     (CO : ∀ y, CcW b.fs y → E.O y) {va vl : UInt64} {z : Nat} (hz : 1000 ≤ z) : ∀ {A : Act} {K : Nat → Bool} {x : Nat → UInt64}, A.sb = b → InLoop A K M x va vl → x 0 = kv → x 6 = cur →
       ∃ s1 K1, Runs E P gc gvCell 342 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = c) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧
         (K1 19 = false ∧ s1.reg 19 = nilWord) ∧ ∀ y : UInt64, ¬ CcW b.fs y → s1.mem y.toNat = M y.toNat := by
@@ -155,7 +155,7 @@ theorem gvCell_ok (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htH
   simp only [cellHS, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, C.holds, T.w, T.ev, T.mm, Gs.I] at hcs
   obtain ⟨x0, g⟩ := hcs
   have g : GI E gc W G p A.sb.fs (ρ.m 0).2 := g
-  obtain ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16⟩, st⟩ := g.tab
+  obtain ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, -⟩, st⟩ := g.tab
   have cmp_nil : ∀ {a : UInt64}, a ≠ nilWord → (a == nilWord) = false := fun h => by simpa using h
   have tg : ∀ {a : UInt64}, a &&& 15 = 1 → (!(CC.cmp (shlW (a &&& 15) 1) 2).eq) = false := fun h => by rw [h]; decide
   have H0 := Rep1.enter (F := gvCellF) (m := 1) (by decide) h0 hr k19 r19 hna hM
@@ -194,7 +194,7 @@ theorem gvCell_ok (hF : P.fn gvCell = some gvCellF) (hH : P.fn htHash = some htH
     k19 := R1.r 19 _ rfl
     m := fun y hy => by rw [R1.sb] at hy; rw [R1.m y hy]; rfl }
   have hz' : 1000 ≤ z := Nat.le_trans (by decide) hz
-  obtain ⟨s1, K2, run, q1, q2, q3, q4, q5⟩ := loop hF hH (b := A.sb) a16 ⟨g.s2.nn, g.s2.tag, g.s2.car⟩ st CO hz' R1.sb I xe xb
+  obtain ⟨s1, K2, run, q1, q2, q3, q4, q5⟩ := loop hF hH (b := A.sb) a16 ⟨g.s2.nn, g.s2.tag, g.s2.car, g.s2.hp⟩ st CO hz' R1.sb I xe xb
   rw [R1.sb, R1.w] at run
   refine ⟨s1, K2, r1 _ run, q1.1, q1.2.trans (Gs.X 22 (by decide) (by decide) (by decide)).symm, ?_, fun y hy => q5 y hy⟩
   rintro v (rfl | rfl | rfl)

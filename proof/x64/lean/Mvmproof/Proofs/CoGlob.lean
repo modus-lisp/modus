@@ -94,7 +94,7 @@ theorem ref_raw (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = som
     · cases hS) (h := []) (m := 2) (fuel := 3000) (or := [true, true, false, false, false, false, false, false, false, false, false, true]) (by kernel_rfl)
 
 /-- What a cell in slot `s` answers to the tests of a cache hit. -/
-theorem Cell.hit {k c off : UInt64} (h : Cell E W p fs M off k c) : (c == 3735879681) = false ∧ (!(CC.cmp (shlW (c &&& 15) 1) 2).eq) = false ∧
+theorem Cell.hit {k c off : UInt64} (h : Cell E W G p fs M off k c) : (c == 3735879681) = false ∧ (!(CC.cmp (shlW (c &&& 15) 1) 2).eq) = false ∧
     (!(CC.cmp (readZ M (c - 1) 8) k).eq) = false := by
   refine ⟨beq_false_of_ne h.nn, ?_, ?_⟩
   · rw [h.tag]; decide
@@ -103,7 +103,7 @@ theorem Cell.hit {k c off : UInt64} (h : Cell E W p fs M off k c) : (c == 373587
 theorem GI.long (h : GI E gc W G p fs M) {s : UInt64} (hs : s.toNat ≤ 800) :
     (∀ i : Nat, i < 8 → E.O (p.cv - 9 + i.toUInt64) ∧ ¬ CcW fs (p.cv - 9 + i.toUInt64)) ∧
     (!(CC.cmp s (shlW (shrW (readZ M (p.cv - 9) 8) 8) 1)).lt) = false ∧ (CC.cmp s 0).lt = false := by
-  obtain ⟨L, h1, h2, h3⟩ := h.len
+  obtain ⟨L, h1, h2, h3, -⟩ := h.len
   refine ⟨h1.rd, ?_, cmp_ge (by omega) (by decide) (Nat.zero_le _)⟩
   rw [h1.eq, cmp_lt (by omega) h3 (by omega)]; rfl
 
@@ -119,7 +119,7 @@ theorem GI.armed (h : GI E gc W G p fs M) : (∀ i : Nat, i < 4 → E.O (2684389
 
 theorem ref_ok (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some dynbAddrF) {k s off c : UInt64} {ci : Nat}
     (hk : k = kc ∨ k = kv) (hs : s.toNat ≤ 800) (ho : shlW s 2 + 7 = off) (hci : (Lam E gc W G p).X ci = c) (hc3 : 19 ≤ ci ∧ ci ≠ gsV ∧ ci ≠ fsV)
-    (hcell : ∀ fs M, GI E gc W G p fs M → Cell E W p fs M off k c) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS k s ci) := by
+    (hcell : ∀ fs M, GI E gc W G p fs M → Cell E W G p fs M off k c) : SumOk E P gc (Lam E gc W G p) gvRefFill (refS k s ci) := by
   refine (ref_raw h h1).of_eq rfl (Nat.le_refl _) fun ρ b ok hc => ?_
   have hI := ok.I; have hF := ok.fs; have hX := (ok.X ci hc3.1 hc3.2.1 hc3.2.2).trans hci
   obtain ⟨fs, gs⟩ := b
@@ -146,7 +146,7 @@ theorem ref_kv (h : P.fn gvRefFill = some gvRefFillF) (h1 : P.fn dynbAddr = some
 /-! The conditions of an inline read or write of a global, up to the test of the cell's key. -/
 abbrev Rd (E : Env) (fs a : UInt64) (n : Nat) : Prop := ∀ i : Nat, i < n → E.O (a + i.toUInt64) ∧ ¬ CcW fs (a + i.toUInt64)
 
-theorem hit_ {k c off : UInt64} {Q : Prop} (h : GI E gc W G p fs M) (cl : Cell E W p fs M off k c) (q : Q) :
+theorem hit_ {k c off : UInt64} {Q : Prop} (h : GI E gc W G p fs M) (cl : Cell E W G p fs M off k c) (q : Q) :
     Rd E fs 268439456 8 ∧ (CC.test p.cv 1).eq = false ∧ Rd E fs (p.cv + off) 8 ∧ (c == 3735879681) = false ∧
       (!(CC.cmp (shlW (c &&& 15) 1) 2).eq) = false ∧ Rd E fs (c - 1) 8 ∧ (!(CC.cmp k k).eq) = false ∧ Q :=
   ⟨h.cv.rd, by rw [test1, h.obj.2]; rfl, cl.at_.rd, cl.hit.1, cl.hit.2.1, cl.car.rd, by rw [CC.cmp_eq]; simp, q⟩

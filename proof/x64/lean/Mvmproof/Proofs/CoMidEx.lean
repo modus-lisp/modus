@@ -98,18 +98,18 @@ section
 variable {κ : Nat → Ans}
 
 theorem w_ {a : UInt64} {n : Nat} {v : UInt64} (h : good a n v = true) : Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M0 a n v := good_ok h
-theorem car_ {a v : UInt64} (h : a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a - 1) 8 v = true) : Car (Y.env true κ) ((S gc).W true) (Y.fs true) M0 a v := ⟨h.1, h.2.1, w_ h.2.2⟩
-theorem cdr_ {a v : UInt64} (h : a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a + 7) 8 v = true) : Cdr (Y.env true κ) ((S gc).W true) (Y.fs true) M0 a v := ⟨h.1, h.2.1, w_ h.2.2⟩
+theorem car_ {a v : UInt64} (h : a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a - 1) 8 v = true ∧ rng ob (a - 1).toNat = true) : Car (Y.env true κ) ((S gc).W true) G (Y.fs true) M0 a v := ⟨h.1, h.2.1, w_ h.2.2.1, rng_iff.mp h.2.2.2⟩
+theorem cdr_ {a v : UInt64} (h : a ≠ nilWord ∧ a &&& 15 = 1 ∧ good (a + 7) 8 v = true ∧ rng ob (a - 1).toNat = true) : Cdr (Y.env true κ) ((S gc).W true) G (Y.fs true) M0 a v := ⟨h.1, h.2.1, w_ h.2.2.1, rng_iff.mp h.2.2.2⟩
 
 /-- Where the special `k`'s bucket is. -/
 def bkt (k : UInt64) : UInt64 := 0x50100089 + shlW (mixW k &&& (shlW (shrW 0x100032 8) 1 - 2)) 2 + 7
-theorem look_ok {k r b : UInt64} (h : good (bkt k) 8 b = true) (hc : ChainK (Y.env true κ) ((S gc).W true) (Y.fs true) M0 k r b) : Look (Y.env true κ) ((S gc).W true) (Y.fs true) M0 k r :=
+theorem look_ok {k r b : UInt64} (h : good (bkt k) 8 b = true) (hc : ChainK (Y.env true κ) ((S gc).W true) G (Y.fs true) M0 k r b) : Look (Y.env true κ) ((S gc).W true) G (Y.fs true) M0 k r :=
   ⟨0x50100001, 0x50100011, 0x50100021, 0x50100031, 0x50100041, 0x50100051, 0x50100061, 0x50100071, 0x50100089, 0x100032, b, w_ (by decide +kernel), cdr_ (by decide +kernel), cdr_ (by decide +kernel),
     cdr_ (by decide +kernel), cdr_ (by decide +kernel), cdr_ (by decide +kernel), cdr_ (by decide +kernel), car_ (by decide +kernel), car_ (by decide +kernel), by decide, by decide, by decide, w_ (by decide +kernel),
-    by decide, by decide, w_ h, hc⟩
+    by decide, by decide, w_ h, hc, by decide, rng_iff.mp (by decide +kernel)⟩
 
 theorem empty_ : (keys.all fun k => k == kh || k == kf || k == kp || force (bkt k).toNat fun a => good (UInt64.ofNat a) 8 nilWord) = true := by kernel_rfl
-theorem sk_ok : Sks keys (Y.env true κ) ((S gc).W true) (Y.fs true) M0 := fun k hk => by
+theorem sk_ok : Sks keys (Y.env true κ) ((S gc).W true) G (Y.fs true) M0 := fun k hk => by
   have e := List.all_eq_true.mp empty_ k hk
   simp only [Bool.or_eq_true, beq_iff_eq, force_eq, UInt64.ofNat_toNat] at e
   rcases e with ((rfl | rfl) | rfl) | h
@@ -133,15 +133,16 @@ theorem fresh0 : Entry.Fresh (S gc) true bc κ M0 where
   nw _ _ hM _ _ _ _ := card_ok (fun y _ => hM y) _ _ _
   st := ⟨by decide +kernel, by decide +kernel, trivial, fun k hk => by have := List.all_eq_true.mp cnt_ k hk; simp only [beq_iff_eq] at this; exact this⟩
   sk := sk_ok
-  hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 2767) (by decide +kernel), by decide, by decide, w_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
-  pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2711) (by decide +kernel), by decide, by decide, w_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+  hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 2767) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+  pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2711) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
 
-theorem fv0 : Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M0 2 0x30000031 0x34000009 (64 * 256 + 0x32) where
-  gv := ⟨⟨w_ (by decide +kernel), by decide, by decide, w_ (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
+theorem fv0 : Fv (Y.env true κ) gc ((S gc).W true) G (gp true) (Y.fs true) M0 2 0x30000031 0x34000009 (64 * 256 + 0x32) where
+  gv := ⟨⟨w_ (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
   ob := by decide
   tag := by decide
   hdr := w_ (by decide +kernel)
   sub := by decide
+  hp := rng_iff.mp (by decide +kernel)
   len := by decide
   wr i hi := by
     have t : (List.range 8).all (fun i => let y := (0x34000009 : UInt64) + shlW 2 2 + 7 + i.toUInt64; !rng tr y.toNat && !rng (cr fs1.toNat) y.toNat && cfgWords.all fun c => Nat.ble 8 (y - c).toNat) = true := by decide +kernel
@@ -191,14 +192,14 @@ theorem gm_ok {s : Stt} {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) {a : UIn
       · exact h.or.elim h3 h4
 
 /-- **Whenever the coroutine is entered, its memory is as it was made**, off the words of a switch. -/
-theorem enter_ok {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc).Q e true M va) : Entry.Fresh (S gc) true bc κ M ∧ Fv (Y.env true κ) gc ((S gc).W true) (gp true) (Y.fs true) M 2 0x30000031 0x34000009 (64 * 256 + 0x32) := by
+theorem enter_ok {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc).Q e true M va) : Entry.Fresh (S gc) true bc κ M ∧ Fv (Y.env true κ) gc ((S gc).W true) G (gp true) (Y.fs true) M 2 0x30000031 0x34000009 (64 * 256 + 0x32) := by
   have hO := enter_off (κ := κ) h
   have h := (h rfl).2.2.2.1
   have a1 : apart vb (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) = true := by decide +kernel
   have hz : ∀ y, Zb keys bc y → M y.toNat = M0 y.toNat := fun y hy => h y ((zb_in hy).apart a1)
   have k : ∀ {a n v}, Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M0 a n v → Wd (Y.env true κ) ((S gc).W true) (Y.fs true) M a n v := fun h => h.keepO hO
-  have kg : ∀ {o x c v}, Gvc (Y.env true κ) ((S gc).W true) (gp true) (Y.fs true) M0 o x c v → Gvc (Y.env true κ) ((S gc).W true) (gp true) (Y.fs true) M o x c v := fun h =>
-    ⟨⟨k h.cell.at_, h.cell.nn, h.cell.tag, k h.cell.car⟩, k h.val, h.nu⟩
+  have kg : ∀ {o x c v}, Gvc (Y.env true κ) ((S gc).W true) G (gp true) (Y.fs true) M0 o x c v → Gvc (Y.env true κ) ((S gc).W true) G (gp true) (Y.fs true) M o x c v := fun h =>
+    ⟨⟨k h.cell.at_, h.cell.nn, h.cell.tag, k h.cell.car, h.cell.hp⟩, k h.val, h.nu⟩
   have f := fresh0 (gc := gc) (κ := κ)
   have v := fv0 (gc := gc) (κ := κ)
   exact ⟨{ bs := { f.bs with exw := k f.bs.exw, cap := k f.bs.cap }, lg := k f.lg, nw := fun _ M' hM _ _ _ _ => card_ok (fun y h0 h1 h2 => (hM y h1 h2).trans (hO y h0 h1 h2)) _ _ _, st := stk_off f.st f.bs (by decide) hz

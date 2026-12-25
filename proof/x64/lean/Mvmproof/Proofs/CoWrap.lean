@@ -76,18 +76,18 @@ theorem AtU.sub {d m k n n' N : Nat} {ar ar' : List UInt64} {ce : Option UInt64}
     rw [f1.r17.2, f1.r18.2]; exact G
 
 /-- `w` is a generic function with the name `nm`: a vector whose first word is the image's mark for one. -/
-def GfObj (E : Env) (W : UInt64 → Prop) (fs : UInt64) (M : Nat → UInt8) (w nm : UInt64) : Prop :=
+def GfObj (E : Env) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) (w nm : UInt64) : Prop :=
   isObj w nilWord = true ∧ w &&& 15 = 9 ∧ ∃ hd cp mk, Wd E W fs M (w - 9) 8 hd ∧ hd &&& 255 = 50 ∧ 2 ≤ hd.toNat / 256 ∧ Wd E W fs M (w + 7) 8 mk ∧ Wd E W fs M (w + 15) 8 nm ∧
     Wd E W fs M Symb.cvA 8 cp ∧ cp.toNat % 2 = 1 ∧ Wd E W fs M (cp + 175) 8 mk ∧ mk ≠ 0
 /-- `w` is a closure the interpreter made: a cons whose first word is its mark. -/
-def IcObj (E : Env) (W : UInt64 → Prop) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Prop :=
+def IcObj (E : Env) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Prop :=
   w ≠ nilWord ∧ w &&& 15 = 1 ∧ ∃ cp mk, Wd E W fs M (w - 1) 8 mk ∧ Wd E W fs M Symb.cvA 8 cp ∧ cp.toNat % 2 = 1 ∧ Wd E W fs M (cp + 3304 + 7) 8 mk ∧ mk ≠ 0
 
 theorem odd_f {a : UInt64} (h : a.toNat % 2 = 1) : (CC.test a 1).eq = false := by rw [test1]; simp [h]
 
 /-- **`%funcall-gf-1`.** -/
 theorem gf_ok {w nm v : UInt64} {Z : UInt64 → Prop} (hS : S.Ok) (zh : Zok S (Zh c S.h0 S.h1)) (md : (S.gp j).md = 2) (hF : P.fn funcallGF = some Symb.gf1F) (h1 : P.fn Symb.gfP = some Symb.gfPF) (h2 : P.fn Symb.gfName = some Symb.gfNameF)
-    (hz : 1000 ≤ z') (ob : GfObj (S.Y.env j κ) (fun y => Mv S c s y ∨ Z y) (S.Y.fs j) s.mem w nm) (ok : UserOk S P main j z (down 8 0 z') h c κ s gfDispatch [w, nm, v] 3 none Z) :
+    (hz : 1000 ≤ z') (ob : GfObj (S.Y.env j κ) (fun y => Mv S c s y ∨ Z y) S.G (S.Y.fs j) s.mem w nm) (ok : UserOk S P main j z (down 8 0 z') h c κ s gfDispatch [w, nm, v] 3 none Z) :
     UserOk S P main j z z' h c κ s funcallGF [w, v] 4 none Z := by
   intro A K a
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
@@ -133,7 +133,7 @@ def IcUser (S : Sys ι) (P : Prog) (main j : ι) (z z' h : Nat) (c : Bc) (κ : N
 
 /-- **`%funcall-ic-1`.** -/
 theorem ic_ok {w v : UInt64} {Z : UInt64 → Prop} (hS : S.Ok) (zh : Zok S (Zh c S.h0 S.h1)) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (md : (S.gp j).md = 2) (h0 : S.h0 ≤ (s.reg 12).toNat) (hF : P.fn funcallIC = some Symb.ic1F)
-    (h1 : P.fn Symb.icP = some Symb.icPF) (hz : 1000 ≤ z') (ob : IcObj (S.Y.env j κ) (fun y => Mv S c s y ∨ Z y) (S.Y.fs j) s.mem w) (ok : IcUser S P main j z (down 8 0 z') h c κ s w v Z) :
+    (h1 : P.fn Symb.icP = some Symb.icPF) (hz : 1000 ≤ z') (ob : IcObj (S.Y.env j κ) (fun y => Mv S c s y ∨ Z y) S.G (S.Y.fs j) s.mem w) (ok : IcUser S P main j z (down 8 0 z') h c κ s w v Z) :
     UserOk S P main j z z' h c κ s funcallIC [w, v] 4 none Z := by
   intro A K a
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl

@@ -100,10 +100,10 @@ structure Bs (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt
 in the cache. -/
 structure Fresh (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (M : Nat → UInt8) : Prop extends Bs S j c κ M where
   st : Bind.Stk keys c M []
-  sk : Sks keys (S.Y.env j κ) (S.W j) (S.Y.fs j) M
-  hc : ∃ cl v, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2767 kh cl v
+  sk : Sks keys (S.Y.env j κ) (S.W j) S.G (S.Y.fs j) M
+  hc : ∃ cl v, Gvc (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) M 2767 kh cl v
   /-- `*per-computation-specials*` is NIL -/
-  pv : ∃ cl, Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) M 2711 kp cl nilWord
+  pv : ∃ cl, Gvc (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) M 2711 kp cl nilWord
 
 /-- The bytes of the word at `e`. -/
 def El (e y : UInt64) : Prop := ∃ i : Nat, i < 8 ∧ y = e + i.toUInt64
@@ -117,7 +117,7 @@ structure Aft (S : Sys ι) (main j : ι) (h d n : Nat) (c : Bc) (ks : List UInt6
   bs : Bs S j c κ A.s.mem
   st : Bind.Stk keys c A.s.mem ks
   ex : ∃ sg va vl k l cl v L, Fr A K n 0 sg va vl ∧ sg 0 = S.id j ∧ (60 < n → Nils sg) ∧ sg 2 ≠ 195932341 ∧ S.Runs1 j (memAt κ s l) A.s.mem va vl ∧ SwOk S.Y S.P j κ s A.w ∧ LastE A.w l ∧ Entered S.P j κ s l ∧
-    Resumed S j k A.s.mem ∧ S.live A.s.mem main ∧ Fv (S.Y.env j κ) S.gc (S.W j) (S.gp j) (S.Y.fs j) A.s.mem (S.id j) cl v L ∧ Zok S (El (v + shlW (S.id j) 2 + 7)) ∧
+    Resumed S j k A.s.mem ∧ S.live A.s.mem main ∧ Fv (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (S.Y.fs j) A.s.mem (S.id j) cl v L ∧ Zok S (El (v + shlW (S.id j) 2 + 7)) ∧
     ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q →
       M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) (sg 2) ++ trB S.G (S.id t)) (writeN A.s.mem (v + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q S.e t M' va
 

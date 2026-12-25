@@ -77,7 +77,7 @@ def val1 (S : Sys ι) (s : Stt) : UInt64 := readZ s.mem (S.c2 + 7) 8
 
 /-- `w`, in the state memory `M` is in, is a function (`FnC`) that does what is asked. -/
 def Good1 (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (W Z : UInt64 → Prop) (M : Nat → UInt8) (w : UInt64) : Prop :=
-  ∃ g pre ce, FnC (S.Y.env j κ) P W (S.Y.fs j) M w g pre ce ∧ UserOk S P main j z (down 8 0 (down coEntryN 0 z)) h c κ s g (pre ++ [val1 S s]) 4 ce Z
+  ∃ g pre ce, FnC (S.Y.env j κ) P W S.G (S.Y.fs j) M w g pre ce ∧ UserOk S P main j z (down 8 0 (down coEntryN 0 z)) h c κ s g (pre ++ [val1 S s]) 4 ce Z
 
 /-- **What is asked of `%native-sym-resolve`** when the function is given as the symbol `w`: the same, but what it returns is a function that does what is asked of one, and it switches to nobody before.
 (`hit_res`: for a symbol that is in the cache it is so.) -/
@@ -90,10 +90,10 @@ def ResOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat �
 
 /-- What a coroutine finds in `*co-fns*` when it is entered: at its id a function that does what `UserOk` says, or a symbol the resolver makes one of. -/
 structure FnAt (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (cl v L w : UInt64) : Prop where
-  fv : Fv (S.Y.env j κ) S.gc (S.W j) (S.gp j) (S.Y.fs j) s.mem (S.id j) cl v L
+  fv : Fv (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (S.Y.fs j) s.mem (S.id j) cl v L
   el : Wd (S.Y.env j κ) (Mv S c s) (S.Y.fs j) s.mem (v + shlW (S.id j) 2 + 7) 8 w
   nn : w ≠ nilWord
-  fn : Good1 S P main j z h c κ s (Mv S c s) (fun _ => False) s.mem w ∨ IsSym (S.Y.env j κ) (Mv S c s) (S.Y.fs j) s.mem w ∧ ResOk S P main j z h c κ s w
+  fn : Good1 S P main j z h c κ s (Mv S c s) (fun _ => False) s.mem w ∨ IsSym (S.Y.env j κ) (Mv S c s) S.G (S.Y.fs j) s.mem w ∧ ResOk S P main j z h c κ s w
 
 /-- **`%co-run`.** -/
 theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (hF : P.fn Progv.coRun = some coRunF)
@@ -267,7 +267,7 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
     rw [s31] at ag
     exact disp f5 (fun _ _ => rfl) (sm5.sb.trans sb3) (sm5.w.trans w3) (sm5.hd.trans hd3') (sm5.hd0.trans hd30) (G3.cc hS zh m5) ag ⟨g, pre, ce, fw3.keep fun y h _ => m5 y h, ok⟩ r5
   -- it is a symbol
-  obtain ⟨A5, K5, sg5, f5, t5, n5, t5', sm5, m5, u0, na5, r5⟩ := run_y (E := S.Y.env j κ) (P := P) (gc := S.gc) hF z4 H E3 (by obtain ⟨y1, y2, hd, y3, y4⟩ := sy; rw [fs3]; exact ⟨y1, y2, hd, y3.keep mv, y4⟩)
+  obtain ⟨A5, K5, sg5, f5, t5, n5, t5', sm5, m5, u0, na5, r5⟩ := run_y (E := S.Y.env j κ) (P := P) (gc := S.gc) hF z4 H E3 (by obtain ⟨y1, y2, y0, hd, y3, y4⟩ := sy; rw [fs3]; exact ⟨y1, y2, y0, hd, y3.keep mv, y4⟩)
   rw [fs3] at m5 na5
   have l5 : A5.stack.length = 4 := by rw [f5.st]; rfl
   have ft5 : Fits coRunF.n A5.stack.length (down coEntryN 0 z) := by rw [l5]; exact ft (by decide)
@@ -289,8 +289,8 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
 
 /-- **The condition on the resolver holds of a symbol that is in the cache** when the coroutine is entered, if what is there is a function that does what is asked of one. -/
 theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {cl v w r : UInt64} (hS : S.Ok) (H : Fns P) (hR : P.fn symResolve = some Symb.symResF) (hA : P.fn Symb.arefSlowN = some Symb.arefSlowF)
-    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (zh : Zok S (Zh c S.h0 S.h1)) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) (S.gp j) (S.Y.fs j) s.mem 911 Symb.kc cl v)
-    (fr : Free (S.Y.env j κ) (S.gp j) (S.Y.fs j) s.mem Symb.kc) (nm : ¬ Mv S c s (shrW ((Symb.kc &&& 8190) + (S.gp j).wf) 1)) (hit : Symb.Hit (S.Y.env j κ) (Mv S c s) (S.Y.fs j) s.mem v w r)
+    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (zh : Zok S (Zh c S.h0 S.h1)) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) s.mem 911 Symb.kc cl v)
+    (fr : Free (S.Y.env j κ) (S.gp j) (S.Y.fs j) s.mem Symb.kc) (nm : ¬ Mv S c s (shrW ((Symb.kc &&& 8190) + (S.gp j).wf) 1)) (hit : Symb.Hit (S.Y.env j κ) (Mv S c s) S.G (S.Y.fs j) s.mem v w r)
     (gd : Good1 S P main j z h c κ s (Mv S c s) (fun _ => False) s.mem r) : ResOk S P main j z h c κ s w := by
   intro A K a
   have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl

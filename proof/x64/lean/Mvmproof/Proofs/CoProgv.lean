@@ -88,7 +88,7 @@ variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {G : Gc} {p : Gp} {c : Bc} 
 
 /-- **The list read, and what the functions make of NIL**, up to the `setjmp`. -/
 theorem pre_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (H : Fns P) (hP : PFns P) (HF : Holds F preP) (hz : 8000 ≤ z) {cl : UInt64} {ks : List UInt64} (h0 : cnt kp ks = 0)
-    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (hv : Gvc E W p A.sb.fs A.s.mem 2711 kp cl nilWord) (h : Fr A K 172 0 sg va vl) :
+    (cx : Cx keys E gc W G p c A.sb.fs A.s.mem) (st : Bind.Stk keys c A.s.mem ks) (hv : Gvc E W G p A.sb.fs A.s.mem 2711 kp cl nilWord) (h : Fr A K 172 0 sg va vl) :
     ∃ sg' A' K', Fr A' K' 175 0 sg' va vl ∧ (∀ i, i < 172 → sg' i = sg i) ∧ sg' 172 = nilWord ∧ sg' 174 = nilWord ∧ Same A A' ∧ (∀ y : UInt64, ¬ CcW A.sb.fs y → A'.s.mem y.toNat = A.s.mem y.toNat) ∧
       ∀ R, Runs E P gc coEntry 13875 z A' K' R → Runs E P gc coEntry 13770 z A K R := by
   obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := runP1_
@@ -211,7 +211,7 @@ structure Past (S : Sys ι) (main j : ι) (c : Bc) (ks : List UInt64) (κ : Nat 
   bs : Bs S j c κ M
   st : Bind.Stk keys c M ks
   ex : ∃ k l cl fv L, S.Runs1 j (memAt κ s l) M va vl ∧ SwOk S.Y S.P j κ s w ∧ LastE w l ∧ Entered S.P j κ s l ∧
-    Resumed S j k M ∧ S.live M main ∧ Fv (S.Y.env j κ) S.gc (S.W j) (S.gp j) (S.Y.fs j) M (S.id j) cl fv L ∧ Zok S (El (fv + shlW (S.id j) 2 + 7)) ∧
+    Resumed S j k M ∧ S.live M main ∧ Fv (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) (S.Y.fs j) M (S.id j) cl fv L ∧ Zok S (El (fv + shlW (S.id j) 2 + 7)) ∧
     ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q → ¬ (va.toNat ≤ q.toNat ∧ q.toNat < S.h1) →
       M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) (writeN M (fv + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q S.e t M' va
 

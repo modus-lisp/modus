@@ -23,8 +23,7 @@ structure Ep where
   h0 : Nat
   h1 : Nat
 
-/-- The computations: where their stacks and windows are, their ids, what each is (`md`, `wf`: as in `Gp`), the words a switch writes and the binding stacks (`V0`), the bytes objects live in, now or
-after a collection (`Hb`);
+/-- The computations: where their stacks and windows are, their ids, what each is (`md`, `wf`: as in `Gp`), the words a switch writes and the binding stacks (`V0`);
 `Q`, what the program itself wants of memory when `j` is entered and the allocation pointer is `va`; and `e`, how things are since the last collection. -/
 structure Sys (ι : Type) where
   Y : Lay ι
@@ -35,7 +34,6 @@ structure Sys (ι : Type) where
   md : ι → Nat
   wf : ι → UInt64
   V0 : UInt64 → Prop
-  Hb : UInt64 → Prop
   Q : Ep → ι → (Nat → UInt8) → UInt64 → Prop
   e : Ep
 
@@ -49,6 +47,8 @@ variable (S : Sys ι)
 @[reducible] def Sys.h1 : Nat := S.e.h1
 /-- What `j` knows of its globals. -/
 def Sys.gp (j : ι) : Gp := ⟨S.md j, S.e.cv, S.e.c1, S.e.c2, S.wf j⟩
+/-- The bytes objects live in. -/
+@[reducible] def Sys.Hb (y : UInt64) : Prop := S.G.hb y
 /-- New objects' bytes. -/
 def Sys.Hp (y : UInt64) : Prop := S.h0 ≤ y.toNat ∧ y.toNat < S.h1
 /-- The element for `k` in the vector of `*co-fns*`. -/

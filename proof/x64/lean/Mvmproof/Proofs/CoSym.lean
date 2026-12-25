@@ -99,19 +99,19 @@ def bkT : T := .ld (.mem 0) plT 8
 theorem hitR_ : hitR.n = 1 ∧ hitR.na = 1 ∧ hitR.need ≤ 1000 ∧ hitR.m = .mem 0 ∧ hitR.res = .ld (.mem 0) (.add bkT (.k 7)) 8 := by decide +kernel
 
 /-- The special `*native-sym-cache*` has the vector `v`, and in the vector's place for the symbol `w` there is a cons of `w` and `r`. -/
-structure Hit (E : Env) (W : UInt64 → Prop) (fs : UInt64) (M : Nat → UInt8) (v w r : UInt64) : Prop where
+structure Hit (E : Env) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) (v w r : UInt64) : Prop where
   sy : isObj w nilWord = true ∧ w &&& 15 = 9
   ex : ∃ hd hs L b, Wd E W fs M (w - 9) 8 hd ∧ hd &&& 255 = 80 ∧ 0 < hd.toNat / 256 ∧ Wd E W fs M (w + 7) 8 hs ∧ hs.toNat % 2 = 0 ∧
     (isObj v nilWord = true ∧ v &&& 15 = 9 ∧ v ≠ nilWord) ∧ Wd E W fs M (v - 9) 8 L ∧ L &&& 255 = 50 ∧ (hs &&& 510).toNat < L.toNat / 256 * 2 ∧ Wd E W fs M (v + shlW (hs &&& 510) 2 + 7) 8 b ∧
-    b ≠ nilWord ∧ b &&& 15 = 1 ∧ Wd E W fs M (b - 1) 8 w ∧ Wd E W fs M (b + 7) 8 r
+    b ≠ nilWord ∧ b &&& 15 = 1 ∧ Wd E W fs M (b - 1) 8 w ∧ Wd E W fs M (b + 7) 8 r ∧ G.hb (w - 9) ∧ G.hb (v - 9) ∧ G.hb (b - 1)
 
-theorem Hit.keep {M' : Nat → UInt8} {v w r : UInt64} (h : Hit E W fs M v w r) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Hit E W fs M' v w r := by
+theorem Hit.keep {M' : Nat → UInt8} {v w r : UInt64} (h : Hit E W G fs M v w r) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) : Hit E W G fs M' v w r := by
   obtain ⟨sy, hd, hs, L, b, a1, a2, a3, a4, a5, a6, a7, a8, a9, b1, b2, b3, b4, b5⟩ := h
-  exact ⟨sy, hd, hs, L, b, a1.keep hM, a2, a3, a4.keep hM, a5, a6, a7.keep hM, a8, a9, b1.keep hM, b2, b3, b4.keep hM, b5.keep hM⟩
+  exact ⟨sy, hd, hs, L, b, a1.keep hM, a2, a3, a4.keep hM, a5, a6, a7.keep hM, a8, a9, b1.keep hM, b2, b3, b4.keep hM, b5.1.keep hM, b5.2⟩
 
 /-- **A symbol that is in the cache**: its function comes back, nothing is written. -/
 theorem hit_ok (H : Fns P) (hS : P.fn symResolveN = some symResF) (hA : P.fn arefSlowN = some arefSlowF) {A : Act} {K : Nat → Bool} {z : Nat} {cl v w r va vl : UInt64} (hz : 1000 ≤ z) (gi : GI E gc W G p A.sb.fs A.s.mem)
-    (co : GCo E W p A.sb.fs A.s.mem) (hv : Gvc E W p A.sb.fs A.s.mem 911 kc cl v) (fr : Free E p A.sb.fs A.s.mem kc) (hit : Hit E W' A.sb.fs A.s.mem v w r) (st : A.stack = []) (hhd : A.hd = A.hd0)
+    (co : GCo E W p A.sb.fs A.s.mem) (hv : Gvc E W G p A.sb.fs A.s.mem 911 kc cl v) (fr : Free E p A.sb.fs A.s.mem kc) (hit : Hit E W' G A.sb.fs A.s.mem v w r) (st : A.stack = []) (hhd : A.hd = A.hd0)
     (r0 : K 0 = false ∧ A.s.reg 0 = w) (r17 : K 17 = false ∧ A.s.reg 17 = va) (r18 : K 18 = false ∧ A.s.reg 18 = vl) (r19 : K 19 = false ∧ A.s.reg 19 = nilWord) (na : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1)
     (cc : ∀ y, CcW A.sb.fs y → E.O y) :
     ∃ s1 K1, Runs E P gc symResolveN 0 z A K (.ret s1 K1 A.sb A.w) ∧ (K1 16 = false ∧ s1.reg 16 = r) ∧ (K1 17 = false ∧ s1.reg 17 = va) ∧ (K1 18 = false ∧ s1.reg 18 = vl) ∧ (K1 19 = false ∧ s1.reg 19 = nilWord) ∧
@@ -130,7 +130,7 @@ theorem hit_ok (H : Fns P) (hS : P.fn symResolveN = some symResF) (hA : P.fn are
   have x37 : (ρ.x 37).1 = cl := rfl
   have x29 : (ρ.x 29).1 = kc := rfl
   have x51 : (ρ.x 51).1 = A.sb.fs := rfl
-  obtain ⟨⟨o, tg⟩, hd, hs, L, b, h1, h2, h3, h4, h5, ⟨h6, h7, h8⟩, h9, i1, i2, i3, i4, i5, i6, i7⟩ := hit
+  obtain ⟨⟨o, tg⟩, hd, hs, L, b, h1, h2, h3, h4, h5, ⟨h6, h7, h8⟩, h9, i1, i2, i3, i4, i5, i6, i7, -⟩ := hit
   have a0 : w + 0 + 7 = w + 7 := by rw [UInt64.add_zero]
   obtain ⟨g1, g2, g3⟩ := gi.armed
   obtain ⟨s1, K1, q1, q2, q3, q4, q5⟩ := S ρ A K z st hhd (by omega) (fun i hi => by

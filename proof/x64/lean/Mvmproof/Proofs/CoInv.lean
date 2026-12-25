@@ -35,6 +35,8 @@ structure Gc where
   /-- the base of the coroutines' windows, and the stack tops (by a coroutine's word) -/
   win : UInt64
   top : UInt64 → UInt64
+  /-- the bytes objects live in, now or after a collection -/
+  hb : UInt64 → Prop
 
 /-- A computation's window delta, as a word: 0 for the main one. -/
 def Gc.dlt (G : Gc) (w : UInt64) : UInt64 := if w = 0 then 0 else shlW G.win 1 + mulW w 65536 - 536870912
@@ -66,21 +68,24 @@ structure Cell (off k c : UInt64) : Prop where
   nn : c ≠ nilWord
   tag : c &&& 15 = 1
   car : Wd E W fs M (c - 1) 8 k
+  hp : G.hb (c - 1)
 
 /-- A cons whose CAR (CDR) holds `v`. -/
 structure Car (a v : UInt64) : Prop where
   nn : a ≠ nilWord
   tag : a &&& 15 = 1
   at_ : Wd E W fs M (a - 1) 8 v
+  hp : G.hb (a - 1)
 structure Cdr (a v : UInt64) : Prop where
   nn : a ≠ nilWord
   tag : a &&& 15 = 1
   at_ : Wd E W fs M (a + 7) 8 v
+  hp : G.hb (a - 1)
 
 /-- A bucket of the globals table from `cur` on, `*co-value*`'s cell `c` in it. -/
 inductive Chain (c : UInt64) : UInt64 → Prop
-  | hit {cur} : Car E W fs M cur c → Chain c cur
-  | next {cur e k d} : Car E W fs M cur e → Car E W fs M e k → k ≠ kv → Cdr E W fs M cur d → Chain c d → Chain c cur
+  | hit {cur} : Car E W G fs M cur c → Chain c cur
+  | next {cur e k d} : Car E W G fs M cur e → Car E W G fs M e k → k ≠ kv → Cdr E W G fs M cur d → Chain c d → Chain c cur
 
 /-- What `%ht-hash` makes of `*co-value*`'s key, before the mask. -/
 def kvMix : UInt64 := 513086848
@@ -88,19 +93,19 @@ def kvMix : UInt64 := 513086848
 /-- The globals table: a list whose seventh CDR's CAR's CAR is the vector of buckets; the bucket of `*co-value*`.  And nobody holds
 the stop flag. -/
 structure Tab (c : UInt64) : Prop where
-  way : ∃ ht d0 d1 d2 d3 d4 d5 h v L b, Wd E W fs M 268435584 8 ht ∧ Cdr E W fs M ht d0 ∧ Cdr E W fs M d0 d1 ∧ Cdr E W fs M d1 d2 ∧ Cdr E W fs M d2 d3 ∧ Cdr E W fs M d3 d4 ∧
-    Cdr E W fs M d4 d5 ∧ Car E W fs M d5 h ∧ Car E W fs M h v ∧ isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 ∧ Wd E W fs M (v - 9) 8 L ∧
-    0 < L.toNat / 256 ∧ L.toNat / 256 < 2 ^ 48 ∧ Wd E W fs M (v + shlW (kvMix &&& (shlW (shrW L 8) 1 - 2)) 2 + 7) 8 b ∧ Chain E W fs M c b
+  way : ∃ ht d0 d1 d2 d3 d4 d5 h v L b, Wd E W fs M 268435584 8 ht ∧ Cdr E W G fs M ht d0 ∧ Cdr E W G fs M d0 d1 ∧ Cdr E W G fs M d1 d2 ∧ Cdr E W G fs M d2 d3 ∧ Cdr E W G fs M d3 d4 ∧
+    Cdr E W G fs M d4 d5 ∧ Car E W G fs M d5 h ∧ Car E W G fs M h v ∧ isObj v nilWord = true ∧ v ≠ nilWord ∧ v.toNat % 2 = 1 ∧ Wd E W fs M (v - 9) 8 L ∧
+    0 < L.toNat / 256 ∧ L.toNat / 256 < 2 ^ 48 ∧ Wd E W fs M (v + shlW (kvMix &&& (shlW (shrW L 8) 1 - 2)) 2 + 7) 8 b ∧ Chain E W G fs M c b ∧ L &&& 255 = 50 ∧ G.hb (v - 9)
   stop : Wd E W fs M stopFlag 8 0
 
 structure GI : Prop where
   arm : ∃ v, v ≠ 0 ∧ Wd E W fs M 268438968 4 v
   cv : Wd E W fs M 268439456 8 p.cv
   obj : isObj p.cv nilWord = true ∧ p.cv.toNat % 2 = 1
-  len : ∃ L, Wd E W fs M (p.cv - 9) 8 L ∧ 800 < (shlW (shrW L 8) 1).toNat ∧ (shlW (shrW L 8) 1).toNat < 2 ^ 63
-  s1 : Cell E W p fs M 3191 kc p.c1
+  len : ∃ L, Wd E W fs M (p.cv - 9) 8 L ∧ 800 < (shlW (shrW L 8) 1).toNat ∧ (shlW (shrW L 8) 1).toNat < 2 ^ 63 ∧ L &&& 255 = 50 ∧ G.hb (p.cv - 9)
+  s1 : Cell E W G p fs M 3191 kc p.c1
   v1 : Wd E W fs M (p.c1 + 7) 8 G.c
-  s2 : Cell E W p fs M 3207 kv p.c2
+  s2 : Cell E W G p fs M 3207 kv p.c2
   v2 : ∀ i : Nat, i < 8 → W (p.c2 + 7 + i.toUInt64)
   me : GMain E W p fs M ∨ GCo E W p fs M
   w : ∀ y, W y → E.O y ∧ ¬ CcW fs y ∧ (gc = true → ∀ c ∈ cfgWords, 8 ≤ (y - c).toNat)
@@ -108,7 +113,7 @@ structure GI : Prop where
     CardIn E.G M' (p.c2 + 7) ∧ Guarded E M' fs (guardLets M' fs p.c2 v = true)
   ctl : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48
   on : Wd E W fs M (shrW G.c 1) 8 1
-  tab : Tab E W fs M p.c2
+  tab : Tab E W G fs M p.c2
   win : Wd E W fs M (shrW (G.c + 64) 1) 8 G.win ∧ 2 ^ 32 ≤ G.win.toNat ∧ G.win.toNat < 2 ^ 46
   top : ∀ x : UInt64, x.toNat % 2 = 0 → x.toNat < 128 → Wd E W fs M (shrW (G.c + (mulW x 16 + 18432)) 1) 8 (G.top x) ∧ (G.top x).toNat < 2 ^ 48
   pg : Wd E W fs M 268438952 8 (shrW G.pg 1) ∧ G.pg.toNat % 2 = 0 ∧ 0 < G.pg.toNat ∧ G.pg.toNat < 2 ^ 48
@@ -130,16 +135,16 @@ theorem Wd.keep {M' : Nat → UInt8} (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W 
 
 theorem GI.keepO {M' : Nat → UInt8} (hM : ∀ y : UInt64, E.O y → ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) (h : GI E gc W G p fs M) : GI E gc W G p fs M' := by
   have k : ∀ {a n v}, Wd E W fs M a n v → Wd E W fs M' a n v := fun h => h.keepO hM
-  have kc : ∀ {o k' c}, Cell E W p fs M o k' c → Cell E W p fs M' o k' c := fun h => ⟨k h.at_, h.nn, h.tag, k h.car⟩
-  have ka : ∀ {a v}, Car E W fs M a v → Car E W fs M' a v := fun h => ⟨h.nn, h.tag, k h.at_⟩
-  have kd : ∀ {a v}, Cdr E W fs M a v → Cdr E W fs M' a v := fun h => ⟨h.nn, h.tag, k h.at_⟩
-  have kh : ∀ {c b}, Chain E W fs M c b → Chain E W fs M' c b := fun h => by
+  have kc : ∀ {o k' c}, Cell E W G p fs M o k' c → Cell E W G p fs M' o k' c := fun h => ⟨k h.at_, h.nn, h.tag, k h.car, h.hp⟩
+  have ka : ∀ {a v}, Car E W G fs M a v → Car E W G fs M' a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
+  have kd : ∀ {a v}, Cdr E W G fs M a v → Cdr E W G fs M' a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
+  have kh : ∀ {c b}, Chain E W G fs M c b → Chain E W G fs M' c b := fun h => by
     induction h with
     | hit a => exact .hit (ka a)
     | next a b n d _ ih => exact .next (ka a) (ka b) n (kd d) ih
-  have kt : Tab E W fs M' p.c2 := by
+  have kt : Tab E W G fs M' p.c2 := by
     obtain ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16⟩, st⟩ := h.tab
-    exact ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, k a0, kd a1, kd a2, kd a3, kd a4, kd a5, kd a6, ka a7, ka a8, a9, a10, a11, k a12, a13, a14, k a15, kh a16⟩, k st⟩
+    exact ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, k a0, kd a1, kd a2, kd a3, kd a4, kd a5, kd a6, ka a7, ka a8, a9, a10, a11, k a12, a13, a14, k a15, kh a16.1, a16.2⟩, k st⟩
   refine ⟨h.arm.imp fun v h => ⟨h.1, k h.2⟩, k h.cv, h.obj, h.len.imp fun _ h => ⟨k h.1, h.2⟩, kc h.s1, k h.v1, kc h.s2, h.v2, ?_, h.w,
     fun g M'' h'' => h.st g M'' fun y h0 h1 h2 => (h'' y h0 h1 h2).trans (hM y h0 h1 h2), h.ctl,
     k h.on, kt, ⟨k h.win.1, h.win.2⟩, fun x a b => ⟨k (h.top x a b).1, (h.top x a b).2⟩, k h.pg.1, h.pg.2⟩

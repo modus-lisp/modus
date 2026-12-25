@@ -285,3 +285,13 @@ by contract.  `ldb` of 32 bits or more had a truncated mask; nothing emits it.
     handler that undoes the bindings and longjmps again; a coroutine's window has no handler further out, and the model has no rule for
     that longjmp.  **Fixed on modus main 154407be** (2026-12-24): the function runs in `%co-run`, whose handler takes every condition and
     every exit, reports it, and gives NIL as the coroutine's value; the report's own errors are contained (`%contained`).
+
+## What the proofs over collections take from the collector (2026-12-25)
+
+No bug here: these are the places where the theorems say less than the system does, or ask something of the collector that is not proved.  Plan items 43 to 45 have the whole of it.
+
+- The collector's entry address is a parameter (`Gca`), and `imgcheck` finds that every GC check of the image calls that one address and nothing else does.
+- `Moved` is what is asked of a collection, from the words the spec knows on the running stack and three roots in low memory.  It describes conses, vectors, symbols and closures, not objects of raw data.
+- A reached word that has a pointer's tag and an address where objects live is taken to be a reference to an object there.  For an untagged number that looks like one the theorems promise nothing.
+- The collector also scans the stacks and binding stacks of coroutines that wait.  The theorems do not say so: what only a waiting coroutine holds is not promised to it.
+- A check that asks for more room than a collection left ends the run in the spec.

@@ -8,9 +8,6 @@ CPU's result, in hex: `Mvmproof.Ieee` must give the same.
 -/
 open Mvmproof
 
-/-- No call here is of the collector. -/
-local instance : Gca := ⟨2 ^ 64⟩
-
 def hexN (s : String) : Option UInt64 := do
   let mut n := 0
   for c in s.toList do

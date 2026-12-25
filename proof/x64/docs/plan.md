@@ -280,7 +280,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    the thrower's state `s` and `B`, the handler's owner as it left it (at the longjmp, or at the
    call the longjmp came out of: `callT`, `callIndT`).  `setjmp` has two rules: the way in (VR
    NIL, one more handler) when the body's run does not longjmp to this handler, and `caught`
-   when it does, going on from the landing (`Act.land`: V4 the setjmp's, VR T, the spill
+   when it does, going on from the landing (`Act.land`: V4 lost since item 43, VR T, the spill
    slots, frame slots and words to the setjmp's depth `B`'s, VA, VL, VN the thrower's, the rest
    lost).  `Runs.thr_le`: a run longjmps to no handler deeper than the ones armed at its start.
    The proof (`Proofs/Handler.lean`, `HandlerRun.lean`, `Call.lean`): `Win fs L M` says the
@@ -850,7 +850,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
    **`UserOk`, the assumption that is left**: entered with the first value in V0, NIL in V1 to V3 and three handlers over it, the function ends the run, or switches away for good, or
    returns a value with its bindings undone, each switch away one the contract allows; or it ends in an error it does not handle, which is item 41.  A function given as a symbol, a generic function,
-   an interpreter's closure, and a closure among the objects made since the start are in item 42.  Asked of memory at each entry (`FnAt`): the element has the function.  The ends at a collection are ends of the run: nothing is said of what comes after one.
+   an interpreter's closure, and a closure among the objects made since the start are in item 42.  Asked of memory at each entry (`FnAt`): the element has the function.  Here the ends at a collection were ends of the run; item 45 goes on after one.
 
    The example (`CoRunEx.lean`) has no stand-in left in the coroutine: main, `coroutine-transfer`, `%co-entry`, `progv`, `%co-run` are the image's code, and the user's function is a closure
    of a few instructions (since item 42 named by a symbol).
@@ -859,7 +859,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    (`Throws`), its bindings undone, and `run_ok` holds with that: the error is reported, and the coroutine's value is NIL.  Proved for it:
    - `catch_run`: what a `handler-case` that catches does, one proof for the two bodies that have it (`CatchF`; `coCatch`, `ctCatch`): the list of handlers put back,
      `%take-pending-fault` called, `*current-condition*` read, `*catch-active*` set to NIL.  `take_ok`: with no machine fault pending `%take-pending-fault` returns NIL and changes nothing.
-   - `clo_run`: the list `(id condition)` and the closure over it, two conses and an object, 64 bytes in all, with three heap checks; at each the collector may be called, and the run ends there.
+   - `clo_run`: the list `(id condition)` and the closure over it, two conses and an object, 64 bytes in all, with three heap checks; at each the collector may be called (since item 45 the run goes on then).
    - `contained_ok`: `%contained` finds the closure's code and environment, calls it under a handler of its own, and returns whether the closure returns or ends in an error itself.
    - `exitF_run`: the way out of a `handler-case` with a value, again one proof for both (`coExit`, `ctExit`).
 
@@ -871,7 +871,7 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
 
 42. **The other kinds of function `%co-run` can find; closures made since the start** (2026-12-24; `CoDisp.lean`, `CoSym.lean`, `CoFn.lean`, `CoWrap.lean`; table `CoSymBody.lean` by `tools/cosym.sh`).
    Item 40 followed only closures and functions' addresses, and only those older than every object the coroutine system counts as new.
-   - **New closures.**  What `run_ok` counts on at an entry may now be anything but what can have changed since that entry (`Mv`): the words of a switch, the binding stack, and what is at or past the allocation
+   - **New closures.**  What `run_ok` counts on at an entry may now be anything but what can have changed since that entry (now `Sys.Wm`): the words of a switch, the binding stack, and what is at or past the allocation
      pointer as it was then.  Objects made before the entry are below it.
    - **The look at the function** (`CoDisp.lean`): `FnC` has the four kinds `%co-run` tells apart, each with its call: a closure, a function's address, a cons (a closure the interpreter made: `%funcall-ic-1`),
      a generic function (`%funcall-gf-1`).
@@ -900,20 +900,39 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
      caller goes on with `ρ` of what it had: its spill slots, its frame, its pushed words, V4 and the closure environment (`Act.mv`; `callG`, `caughtG`, `resumeG` and the others).
    - **Proved**: `sweep_ok` (the check, the collection, and the check again); and `runs_ok` and `function_returns` with all of these rules, so what the bytes do is what the spec says,
      however many collections there are and however deep they come.
-   - **A setjmp's RBX is not scanned.**  The collector leaves the handler frames of the running thread alone, so after a longjmp V4 is the word from before the collection.  The spec says so
-     (`caughtG`); a program that used V4 there would have no use of it.  A liveness pass over the image found V4 live on the caught path at none of the 612 `setjmp` sites.
+   - **V4 after a longjmp is unknown.**  The collector leaves the handler frames of the running thread alone, but does scan those of a stack that waits, so the RBX a `setjmp` saved is the word from before a
+     collection or from after it.  The spec says nothing of V4 where a longjmp lands (`caughtG`).  A liveness pass over the image found V4 live on the caught path at none of the 612 `setjmp` sites.
 
    `gc_ok` (`ExampleGc.lean`) has the bytes of a caller and of a callee that finds no room; `gcAns_swept` is a collection that moves an object and meets what is asked.
 
-   **Not covered.**  Whether the collector does this is stage 2.  `Swept` says nothing of the heap: that what a moved pointer points to is the object that was there must come from the program's own
-   contract.  Where several stacks are woven (`Weave.lean`, `Path.lean`: coroutines) collections are left out for now (`Lay.Good`: `ρ` is the identity and the top 0, which no
-   `Swept` allows; `Runs.still`), so in the coroutine theorems a run still ends at a check that finds no room.  Next: that contract for the heap, and the coroutine code past its checks.
+   **Not covered.**  Whether the collector does this is stage 2.  `Swept` says nothing of the heap; that is item 45.
 
 44. **A call of the collector is an event of its own** (2026-12-25; `X64.lean`, `Kernel.lean`, `Program.lean`, `Check.lean`, `ImgCheck.lean`).
    `X64.lean` now knows the collector's entry address (`gcA`, the class `Gca`).  The machine has no step at a `call` of it (`Exec.call`), as it has none at a `syscall`, and `CallAt` is
    true there only.  `InsAt` says of each GC check that its call goes to the collector, and of every other call and trap that its target is elsewhere.  `imgcheck` takes the address
    from the first check of the image (0x1f0683c in the current one) and finds that all of it holds.  Before this a run could pass any `call` as a collection, which is no use when one run of the machine has
    to be read as the runs of several stacks.
+
+45. **The coroutine code goes on after a collection** (2026-12-25; `CoHeap.lean`, `CoMove.lean`, `CoEpoch.lean`, `CoPast.lean`, `CoStep.lean`, `CoPush.lean`, `CoGot.lean`, `CoCollEx.lean`, and the files of items 40 to 42).
+   Before, a run on one of several stacks ended at the first heap check that found no room.  Now `run_ok`, and all of items 40 to 42 under it, hold with a collection at any heap check of the code, any number of them.
+   - **What is asked of a collection** (`Moved`, `CoHeap.lean`).  `ρ` is what it makes of a word.  It keeps a word that points to no object, and the tag of a pointer.  Every word of an object that can be reached
+     is at the object's new place, is `ρ` of what it was, and shares that place with no other.  The three roots in low memory (`Rts`: the globals table, the vector of cached cells, the vector of constants) are updated.
+     Memory elsewhere stays, but for the collector's own bytes (`Ch`), which the layout names.  The new free part is where objects may live, aligned, inside the region the collector's words describe, with room for a check that passed.
+     What can be reached (`Live`): from the registers and stack words the spec knows at the call, and the roots.
+   - **Epochs** (`Ep`).  Between two collections the words of the globals, the vector of `*co-fns*` and the range of new objects stay; a collection starts a new epoch.  What each function of the coroutine system
+     counts on (`Sys.Ok`, `Sys.All`, the binding stack `Bs`) holds in the next one (`CoMove.lean`, `CoEpoch.lean`, `CoPast.lean`).
+   - **A stretch of code** (`Stp`, `Go`; `CoStep.lean`, `CoPush.lean`) goes from one place to a later one, collections perhaps between.  `Cur` is what the running coroutine keeps; `Cor` says that the objects known at the
+     first place are known at the second, at `ρ`.  Stretches compose.  `cons_S`, `push_S`, `clo_run`: a cons, `%hc-frame-push` and the closure over a list, each with its checks.
+   - **`Got`** (`CoGot.lean`): a time in the coroutine's first run and a later one.  The function `%co-run` found, a symbol, its cache entry, the coroutine's element of `*co-fns*` are carried over by it.
+   - `UserOk` is now asked of the function in whatever epoch it is entered, with `ρ` of the words it was to get.  It may collect too: the epoch it ends in is its own to name.
+
+   **The example** (`CoEx.lean`, `CoRunEx.lean`) holds for every collection that meets `Moved`, at each check.  `coll_ex` (`CoCollEx.lean`): in the example's memory a collection that moves nothing meets it, so the condition is not empty.
+
+   **What this presumes or leaves out**, besides that the collector does it (stage 2):
+   - A reached word with a pointer's tag whose address is where objects live is a reference to an object there.  Objects of raw data (strings, numbers) are not described, only conses, vectors, symbols and closures.
+   - What only a waiting coroutine's stack or bindings hold is not promised to it across a collection.  `Moved` speaks of the running stack; the coroutine code proved here needs no object of its own from before a switch.
+   - A check that asks for more than there is after a collection ends the run (`Sys.Full`).
+   - A closure's code address has neither pointer tag, so the collector leaves it (`FnC.clo`, `run_ok`'s `lcw`).
 
 The image has no instruction left without a spec.
 

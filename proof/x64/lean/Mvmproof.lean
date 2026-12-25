@@ -108,3 +108,4 @@ import Mvmproof.Proofs.CoFn
 import Mvmproof.Proofs.CoRun
 import Mvmproof.Proofs.CoWrap
 import Mvmproof.Proofs.CoRunEx
+import Mvmproof.Proofs.CoCollEx

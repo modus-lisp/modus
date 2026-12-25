@@ -41,6 +41,21 @@ pea, and a core restored from that has 709 functions still in flash. An image wi
 translates a function at its first call, which takes far longer than unpacking it (about 0.1 ms a
 byte of packed code there, against 3 to 7 ms for the unpacking of most functions).
 
+## The compatibility surfaces
+
+SB-*, ASDF and UIOP, SCL and the stream classes are source text in every image, evaluated when one
+of their packages is first asked for. `(pea-surfaces-pack "surfaces.pea")`, in a fresh image, writes
+them as a pea; `(pea-preload "surfaces.pea")` (or a `PEA-OPEN` of it) in another makes it replay
+that instead. An image whose text differs evaluates its own. The one written on i386, 2026-12-25:
+
+| | from source | from the pea, in its place |
+| --- | --- | --- |
+| hosted i386 | 2.1 s, keeps 2336 KB | 0.5 s, 749 KB |
+| hosted riscv32 (emulated) | 17.6 s, 1352 KB | 2.6 s, 545 KB |
+| bare arm32 (QEMU) | 36.7 s, 2197 KB | 8.0 s, 642 KB |
+
+`(pea-preload-clear)` once they are installed: until then the pea's directory is kept too.
+
 ## Sizes
 
 Heap kept after loading on hosted riscv32, 2026-12-25, in KB:
@@ -62,3 +77,5 @@ left in its file).
 `test/install-entries.lisp` (the in-memory installer: order, and what it reads).
 `test/arm32-flash.py IMAGE HOSTED` (bare arm32: a library installed from the board's flash, a core
 saved with functions still packed there, and their first call after it is restored).
+`test/pea-surfaces.sh WRITER [READER]` (the surfaces from source and from a pea: every definition
+the same).

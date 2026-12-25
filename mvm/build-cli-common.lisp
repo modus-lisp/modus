@@ -3205,7 +3205,7 @@
       ;; that form's effects, and a %FASL-REJECT escaped as %THROW-IN-FLIGHT.
       ;; Saving the slot and effects was not enough (cl-ppcre, fresh cache, 3
       ;; of 3); resetting the depth counters too broke every shim.  So the
-      ;; install loads UNCACHED (*FASL-SUSPENDED*), with the outer form's slot
+      ;; install loads UNCACHED (*FASL-SUSPENDED*) but for a pea's record of it, with the outer form's slot
       ;; and effects parked, and the triggering form is TAINTED so it is kept
       ;; as source rather than cached as if the install were its own.
       (let ((pk *package*) (rt *readtable*) (lenient *reader-missing-package-lenient*)
@@ -3215,7 +3215,7 @@
         (setq *fasl-taint* (if (integerp *fasl-taint*) (+ *fasl-taint* 1) 1))
         (unwind-protect
              (progn
-               (setq *fasl-suspended* t)
+               (setq *fasl-suspended* :supplied)
                ;; a surface names functions this platform may not have (threads,
                ;; subprocesses): collected as WITH-COMPILATION-UNIT does, and
                ;; dropped -- the user did not write those calls

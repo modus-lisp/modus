@@ -979,11 +979,18 @@
                ""))))
 
 (defvar *fasl-suspended* nil
-  "T while the CLI installs a deferred boot surface (build-cli-common.lisp's
+  "True while the CLI installs a deferred boot surface (build-cli-common.lisp's
    *DEFERRED-SURFACES-SOURCE*).  That install can start in the middle of a
    LOAD that is recording this very cache, and the two loads' per-form
    recording state is shared, so the install loads uncached -- as an uncached
-   boot would.")
+   boot would.  :SUPPLIED: but for a record something handed over (*FASL-SUPPLIED*,
+   *FASL-SUPPLY-TABLE*), which replays, and *FASL-CAPTURE*, which records (lib/pea.lisp
+   PEA-SURFACES-PACK).")
+
+(defun %fasl-supplied-ok-p (text)
+  "May the load of TEXT replay a record handed over?"
+  (and (stringp text) (or (not *fasl-suspended*) (eq *fasl-suspended* :supplied))
+       (%mvm-on-main-thread-p) (not *static-build-p*)))
 
 (defun %fasl-active-p ()
   "The cache is in use for this load: switched on, main thread, runtime eval,
@@ -1064,14 +1071,15 @@
 ;;; *FASL-SUPPLIED* (TEXT-HASH . ENTRIES): the next %FASL-OPEN of a text with
 ;;;   that hash replays ENTRIES, whatever the key and the cache say.
 ;;; *FASL-CAPTURE* (LIST NIL): every record made while it is set is pushed onto
-;;;   its CAR as (TEXT-HASH . ENTRIES), and a cached record is not used -- the
+;;;   its CAR as (TEXT-HASH . ENTRIES), its text onto its CDR as (TEXT-HASH . TEXT),
+;;;   and a cached record is not used -- the
 ;;;   file is compiled, so what is captured is this image's own compile.
 ;;; ------------------------------------------------------------------
 
 (defvar *fasl-supply-table* nil
   "NIL, or an EQUAL hash table: a file text's %FASL-HASH-STRING -> its record's
    entries, as *FASL-SUPPLIED* holds them, or a function of no arguments that
-   returns them (or NIL: read the source) the first time that text opens -- a
+   returns them (or NIL: read the source) when that text opens -- a
    record names symbols of packages its system's own DEFPACKAGE makes, so it
    cannot be decoded before the files ahead of it have loaded.  Whatever opens a file with that
    text replays it -- LOAD, ASDF, INSTALL-TARBALL-FROM-BYTES -- so a pea's
@@ -1133,23 +1141,21 @@
   (let ((sup *fasl-supplied*))
     (when sup
       (setq *fasl-supplied* nil)
-      (when (and (stringp text) (not *fasl-suspended*) (%mvm-on-main-thread-p)
-                 (not *static-build-p*)
+      (when (and (%fasl-supplied-ok-p text)
                  (equal (car sup) (%fasl-hash-string text)))
         (%fasl-stat 0)
         (return-from %fasl-open-1 (list :replay (car sup) text 0 nil (cdr sup) t)))))
   (let ((tbl *fasl-supply-table*))
-    (when (and tbl (stringp text) (not *fasl-suspended*) (%mvm-on-main-thread-p)
-               (not *static-build-p*))
+    (when (and tbl (%fasl-supplied-ok-p text))
       (let* ((h (%fasl-hash-string text)) (entries (gethash h tbl)))
         (when (functionp entries)
           (setq entries (catch '%fasl-reject (funcall entries)))
-          (unless (consp entries) (setq entries nil))
-          (setf (gethash h tbl) entries))
+          ;; the function stays, not what it gave: that is large, and few files load twice
+          (unless (consp entries) (setq entries nil) (setf (gethash h tbl) nil)))
         (when entries
           (%fasl-stat 0)
           (return-from %fasl-open-1 (list :replay h text 0 nil entries t))))))
-  (when (and *fasl-capture* (stringp text) (%fasl-active-p))
+  (when (and *fasl-capture* (%fasl-supplied-ok-p text) (%fasl-mode))
     (%fasl-stat 1)
     (return-from %fasl-open-1 (list :record (%fasl-key text) text 0 nil nil t)))
   (let ((mode (%fasl-mode)))
@@ -1344,6 +1350,8 @@
                     (nth 1 fx) same diff (length entries) (length (nth 5 fx)))))
         (dolist (e entries) (if (nth 2 e) (%fasl-stat 2) (%fasl-stat 3)))
         (when (consp *fasl-capture*)
+          (setf (cdr *fasl-capture*)
+                (cons (cons (%fasl-hash-string (nth 2 fx)) (nth 2 fx)) (cdr *fasl-capture*)))
           (setf (car *fasl-capture*)
                 (cons (cons (%fasl-hash-string (nth 2 fx)) entries) (car *fasl-capture*))))
         ;; portable-shape code is for the pea, not this image's cache (its key

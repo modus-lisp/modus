@@ -1574,10 +1574,15 @@
    system's own files make.  One whose reader conditionals do not hold here
    reads its source then.  Returns (:FILES N).  PEA-PRELOAD-CLEAR drops the
    table (before saving a core)."
-  (let* ((pea (cond ((pea-p source) source)
-                    ((typep source '(vector (unsigned-byte 8))) (pea-from-octets source))
-                    (t (pea-read source))))
-         (tsym (or (%pea-int "*FASL-SUPPLY-TABLE*")
+  (list :files (%pea-preload (cond ((pea-p source) source)
+                                   ((typep source '(vector (unsigned-byte 8))) (pea-from-octets source))
+                                   (t (pea-read source)))
+                             (lambda (hash) (declare (ignore hash))))))
+
+(defun %pea-preload (pea added)
+  "PEA-PRELOAD's work: the number of files.  ADDED is called with each text's hash that this
+   put in the table."
+  (let* ((tsym (or (%pea-int "*FASL-SUPPLY-TABLE*")
                    (error "pea: this image cannot replay a preloaded layer")))
          (n 0))
     (unless (symbol-value tsym)
@@ -1590,6 +1595,7 @@
                  (bodies (gethash (%pea-bodies-name (getf l :root) rel) (pea-table pea)))
                  (hash (%pea-mvm-record-hash octets path)))
             (unless (gethash hash (symbol-value tsym))
+              (funcall added hash)
               (setf (gethash hash (symbol-value tsym))
                     (let ((layer l))
                       (lambda ()
@@ -1599,7 +1605,7 @@
                                  (declare (ignore hash))
                                  (and (%pea-read-time-holds-p read-time layer) entries))))))))
             (setq n (+ n 1))))))
-    (list :files n)))
+    n))
 
 (defun pea-preload-clear ()
   (let ((tsym (%pea-int "*FASL-SUPPLY-TABLE*")))
@@ -1624,6 +1630,90 @@
 
 (pea-define-format "mvm" :rank 10 :accept '%pea-mvm-accept :load '%pea-mvm-load)
 
+(defun %pea-recorder (portable &key own-text)
+  "Two functions.  The first, of (LOAD NAME), calls LOAD, a function that loads one
+   text or more, and records them: each becomes a layer file, called what (NAME HASH) returns.
+   TEXT: only that one does.  The second, of (AGAINST), returns the bytecode layer of all
+   that was recorded, as PEA-BUILD's :LAYERS takes it.  OWN-TEXT: what is recorded is the
+   image's own, so it does not need what it says itself: variables it has in the runtime's own
+   package, functions it calls by name.  An image has that text, and what it lacks for running it
+   from source it lacks here too, until it is called: hosted riscv32 has no sockets."
+  (let* ((class (or (pea-image-class portable) (error "pea: not a modus image")))
+         (capture (%pea-int "*FASL-CAPTURE*"))
+         (shape (or (%pea-int "*MVM-PORTABLE-SHAPE*")
+                    (error "pea: this image has no portable shape")))
+         (rlog (%pea-int "*READ-CONDITIONAL-LOG*"))
+         (fns (make-hash-table :test 'equal)) (vars (make-hash-table :test 'equal))
+         (ops (make-hash-table))
+         (before (let ((h (make-hash-table :test 'equal)))
+                   (maphash (lambda (k v) (declare (ignore v)) (setf (gethash k h) t))
+                            (symbol-value (%pea-int "*SYMBOL-FUNCTION-TABLE*")))
+                   h))
+         (bound (when own-text
+                  (let ((h (make-hash-table :test 'equal)))
+                    (do-symbols (s (find-package "MODUS-INT") h)
+                      (when (boundp s) (setf (gethash (symbol-name s) h) t))))))
+         (files nil) (sensitive nil))
+    (values
+     (lambda (load name &key text)
+       (let ((cell (list nil)) (lcell (list nil)) (n 0)
+             (hash-wanted (and text (%pea-int-call "%FASL-HASH-STRING" text)))
+             (pkgs (%pea-packages)))
+         (setf (symbol-value capture) cell)
+         (unwind-protect (progv (if rlog (list shape rlog) (list shape))
+                                (list (and portable t) lcell)
+                           (funcall load))
+           (setf (symbol-value capture) nil))
+         (let* ((logged (and rlog (reverse (car lcell))))
+                ;; the log, when it encodes; else T: features must match
+                ;; A log naming a package this file makes (quri's #. yields
+                ;; QURI.ENCODE::BYTE) could not be decoded before the file
+                ;; runs: then T, features must match
+                (rtd (cond ((and logged (%pea-names-new-package-p logged pkgs)) t)
+                           (logged
+                            (if (ignore-errors (%pea-int-call "%FASL-ENCODE" logged)) logged t))
+                           ((and (not rlog) (or (null text) (%pea-read-time-dependent-p text))) t))))
+           (dolist (rec (reverse (car cell)))
+             (let ((hash (car rec)))
+               (when (or (null hash-wanted) (equal hash hash-wanted))
+                 (incf n)
+                 (when (eq rtd t) (setq sensitive t))
+                 (%pea-collect-needs (cdr rec) before fns vars ops)
+                 (let ((own (and own-text (cdr (assoc hash (cdr cell) :test #'equal)))))
+                   (when own
+                     (setq own (string-downcase own))
+                     (dolist (f (%pea-keys fns #'string<))
+                       (when (search (string-downcase f) own) (remhash f fns)))))
+                 (multiple-value-bind (entries bodies)
+                     (%pea-split-bodies (%pea-pack-entries (cdr rec) fns))
+                   (let ((rel (funcall name hash)))
+                     (push (cons rel (%pea-int-call "%FASL-ENCODE"
+                                                    (list :pea-mvm 2 hash entries rtd)))
+                           files)
+                     (when bodies (push (cons (%pea-bodies-name "" rel) bodies) files)))))))
+           n)))
+     (lambda (against)
+       (when bound
+         (dolist (v (%pea-keys vars #'string<)) (unless (gethash v bound) (remhash v vars))))
+       (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class
+                           :built-against against
+                           ;; FP-SPILL / FP-RELOAD (#xFC, #xFD): every image lists them, but the x86-64
+                           ;; translator has them only where this function exists
+                           :needs (list :functions (progn
+                                                     (when (or (gethash #xFC ops) (gethash #xFD ops))
+                                                       (setf (gethash "%FP-SPILL-TRANSLATED-P" fns) t))
+                                                     (%pea-keys fns #'string<))
+                                        :variables (%pea-keys vars #'string<)
+                                        :opcodes (%pea-keys ops #'<)))
+                     ;; compiler.lisp %CO-LOG-P: every 32-bit portable layer does
+                     (and portable (<= (getf class :fixnum-bits) 32) (list :logs-bindings 1))
+                     (and sensitive (list :features (%pea-feature-names))))
+             (nreverse files))))))
+
+(defun %pea-packages ()
+  "The packages there are.  Not LIST-ALL-PACKAGES: it makes the ones still to come (SB-*, ASDF)."
+  (copy-list (symbol-value (%pea-int "*ALL-PACKAGES*"))))
+
 (defun pea-mvm-layer (root systems &key (portable t) depends-on)
   "Load SYSTEMS (fresh: not yet loaded in this image) from the library at
    ROOT, capturing each component file's record, and return the bytecode
@@ -1634,74 +1724,47 @@
    the peas SYSTEMS need, installed here (PEA-INSTALLED): the layer is built
    against their sources, and against this image's compiler."
   (let* ((rootd (%pea-dirstring (namestring (truename root))))
-         (class (or (pea-image-class portable) (error "pea-mvm-layer: not a modus image")))
          (against (pea-built-against depends-on))
-         (capture (%pea-int "*FASL-CAPTURE*"))
-         (shape (or (%pea-int "*MVM-PORTABLE-SHAPE*")
-                    (error "pea-mvm-layer: this image has no portable shape")))
-         (rlog (%pea-int "*READ-CONDITIONAL-LOG*"))
-         (fns (make-hash-table :test 'equal)) (vars (make-hash-table :test 'equal))
-         (ops (make-hash-table))
-         (before (let ((h (make-hash-table :test 'equal)))
-                   (maphash (lambda (k v) (declare (ignore v)) (setf (gethash k h) t))
-                            (symbol-value (%pea-int "*SYMBOL-FUNCTION-TABLE*")))
-                   h))
          (hook (%pea-asdf-symbol "*%FILE-LOADER*"))
          (reg (%pea-asdf-symbol "*CENTRAL-REGISTRY*"))
-         (files nil) (sensitive nil)
          (saved (symbol-value hook)))
-    (setf (symbol-value reg) (cons rootd (symbol-value reg)))
-    (setf (symbol-value hook)
-          (lambda (path)
-            (let ((rel (%pea-relative path rootd)))
-              (when rel
-                (let* ((text (%pea-slurp-text path))
-                       (hash (%pea-int-call "%FASL-HASH-STRING" text))
-                       (cell (list nil))
-                       (lcell (list nil))
-                       (pkgs (list-all-packages)))
-                  (setf (symbol-value capture) cell)
-                  (unwind-protect (progv (if rlog (list shape rlog) (list shape))
-                                         (list (and portable t) lcell)
-                                    (%pea-eval-source text path))
-                    (setf (symbol-value capture) nil))
-                  (let* ((rec (assoc hash (car cell) :test #'equal))
-                         (logged (and rlog (reverse (car lcell))))
-                         ;; the log, when it encodes; else T: features must match
-                         ;; A log naming a package this file makes (quri's #. yields
-                         ;; QURI.ENCODE::BYTE) could not be decoded before the file
-                         ;; runs: then T, features must match
-                         (rtd (cond ((and logged (%pea-names-new-package-p logged pkgs)) t)
-                                    (logged
-                                     (if (ignore-errors (%pea-int-call "%FASL-ENCODE" logged)) logged t))
-                                    ((and (not rlog) (%pea-read-time-dependent-p text)) t))))
-                    (unless rec (error "pea-mvm-layer: ~a was not recorded (is the FASL cache off?)" rel))
-                    (when (eq rtd t) (setq sensitive t))
-                    (%pea-collect-needs (cdr rec) before fns vars ops)
-                    (multiple-value-bind (entries bodies)
-                        (%pea-split-bodies (%pea-pack-entries (cdr rec) fns))
-                      (push (cons rel (%pea-int-call "%FASL-ENCODE"
-                                                     (list :pea-mvm 2 hash entries rtd)))
-                            files)
-                      (when bodies (push (cons (%pea-bodies-name "" rel) bodies) files))))
-                  t)))))
-    (unwind-protect
-         (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
-      (setf (symbol-value hook) saved))
-    (cons (append (list :kind :bytecode :format "mvm" :root (%pea-class-tag class) :class class
-                        :built-against against
-                        ;; FP-SPILL / FP-RELOAD (#xFC, #xFD): every image lists them, but the x86-64
-                        ;; translator has them only where this function exists
-                        :needs (list :functions (progn
-                                                  (when (or (gethash #xFC ops) (gethash #xFD ops))
-                                                    (setf (gethash "%FP-SPILL-TRANSLATED-P" fns) t))
-                                                  (%pea-keys fns #'string<))
-                                     :variables (%pea-keys vars #'string<)
-                                     :opcodes (%pea-keys ops #'<)))
-                  ;; compiler.lisp %CO-LOG-P: every 32-bit portable layer does
-                  (and portable (<= (getf class :fixnum-bits) 32) (list :logs-bindings 1))
-                  (and sensitive (list :features (%pea-feature-names))))
-          (nreverse files))))
+    (multiple-value-bind (record layer) (%pea-recorder portable)
+      (setf (symbol-value reg) (cons rootd (symbol-value reg)))
+      (setf (symbol-value hook)
+            (lambda (path)
+              (let ((rel (%pea-relative path rootd)))
+                (when rel
+                  (let ((text (%pea-slurp-text path)))
+                    (when (eql 0 (funcall record (lambda () (%pea-eval-source text path))
+                                          (lambda (hash) (declare (ignore hash)) rel)
+                                          :text text))
+                      (error "pea-mvm-layer: ~a was not recorded (is the FASL cache off?)" rel))
+                    t)))))
+      (unwind-protect
+           (dolist (s systems) (funcall (%pea-asdf-symbol "LOAD-SYSTEM") s))
+        (setf (symbol-value hook) saved))
+      (funcall layer against))))
+
+(defun pea-surfaces-pack (out)
+  "Write to OUT the pea \"modus-surfaces\": what an image evaluates from its own text when one of
+   the packages of its compatibility surfaces (SB-*, ASDF and UIOP, SCL) is first asked for, and
+   its stream classes, compiled.  An image that has PEA-PRELOADed it replays that instead, function by
+   function where it keeps them packed; one whose text differs evaluates its own.  Run it in a
+   fresh image, which has asked for none of them yet.  Returns the number recorded."
+  (multiple-value-bind (record layer) (%pea-recorder t :own-text t)
+    (let ((n 0) (against (pea-built-against nil)))
+      (flet ((surface (load) (incf n (funcall record load (lambda (hash) (concatenate 'string "surface/" hash))))))
+        (dolist (p '("SCL" "SB-THREAD" "ASDF")) (surface (lambda () (find-package p))))
+        ;; not spelled out: a file that says this name has them installed before it loads
+        (let ((gray (find-symbol (concatenate 'string "%ENSURE-GRAY" "-STREAMS") "COMMON-LISP-USER")))
+          (when (and gray (fboundp gray)) (surface gray))))
+      (when (zerop n) (error "pea-surfaces-pack: every surface is installed here already"))
+      (%pea-write-file out (pea-build :name "modus-surfaces" :default nil
+                                      :layers (list (list (list :kind :source)
+                                                          (cons "README" (%pea-octets-of-string "modus's own compatibility surfaces, compiled: PEA-PRELOAD them.
+")))
+                                                    (funcall layer against))))
+      n)))
 
 ;;; ------------------------------------------------------------------
 ;;; DEPENDENCIES.  A pea names the peas it needs (:DEPENDS-ON) and has a
@@ -1811,7 +1874,8 @@
    which, else its :DEFAULT.  Returns (:NAME N :LAYER-FILES K)."
   (let* ((pea (if (pea-p source) source (pea-from-octets source)))
          (name (pea-name pea))
-         (pre (pea-preload pea))
+         (hashes nil)
+         (layer-files (%pea-preload pea (lambda (hash) (push hash hashes))))
          (files nil))
     (dolist (e (pea-places pea))
       (when (%pea-prefix-p "source/" (car e))
@@ -1826,8 +1890,11 @@
           ;; an image from before it: a tar of them all, and only the systems named
           (let ((tar (%pea-tar (mapcar (lambda (f) (cons (car f) (funcall (cdr f)))) files))))
             (dolist (s systems) (%pea-int-call "INSTALL-TARBALL-FROM-BYTES" tar s)))))
+    ;; its records have been used: what is left of them is its place to be read from again
+    (let ((table (symbol-value (%pea-int "*FASL-SUPPLY-TABLE*"))))
+      (dolist (h hashes) (remhash h table)))
     (pea-register pea)
-    (list :name name :layer-files (getf pre :files))))
+    (list :name name :layer-files layer-files)))
 
 ;;; ------------------------------------------------------------------
 ;;; A POD: peas that go together -- a desk and every library it is made of --

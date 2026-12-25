@@ -173,7 +173,7 @@ theorem leave_run {q : Nat} (hh : HasAt code base a (ctxLoadT q) b) (hm : m.rip 
 /-- Where a switch back lands: `B` at `ml` the activation as it left, `m'` right after the jump back. -/
 theorem ARep.back2 {c : Ctx} {KB : Nat → Bool} {B : Act} {ml m' : X} {HM HMl M : Nat → UInt8} {r : Nat → UInt64} {len h : Nat} {b : Bases} {w : List Ev}
     (hB : ARep { c with HM := HMl } KB B ml) (hle : len ≤ B.stack.length)
-    (hag : ∀ x : Nat, (ml.reg 4).toNat ≤ x → x < c.hi → m'.mem x = ml.mem x)
+    (hag : ∀ x : Nat, (ml.reg 4).toNat ≤ x → (r 4).toNat ≤ x → x < c.hi → m'.mem x = ml.mem x)
     (hr : m'.reg = r) (r5 : r 5 = c.bp) (r4 : (r 4).toNat + frameBytes c.n + 8 * len = c.bp.toNat)
     (heap : ∀ x, c.O x → m'.mem x.toNat = M x.toNat) (hH : ∀ x, c.H x → m'.mem x.toNat = HM x.toNat) :
     ARep { c with HM := HM } (kBack2 KB) (B.back2 r M b len h w) m' := by
@@ -181,8 +181,9 @@ theorem ARep.back2 {c : Ctx} {KB : Nat → Bool} {B : Act} {ml m' : X} {HM HMl M
   dsimp only at hgB hbB htB hhB hlB
   unfold frameBytes at hgB r4
   have hbl := toNat_lt64 c.bp
-  have rd : ∀ a : UInt64, (ml.reg 4).toNat ≤ a.toNat → a.toNat + 8 ≤ c.hi → read64 m'.mem a = read64 ml.mem a :=
-    fun a h1 h2 => rd_congr (by omega) fun x hx1 hx2 => hag x (by omega) (by omega)
+  have r4l : (ml.reg 4).toNat ≤ (r 4).toNat := by omega
+  have rd : ∀ a : UInt64, (r 4).toNat ≤ a.toNat → a.toNat + 8 ≤ c.hi → read64 m'.mem a = read64 ml.mem a :=
+    fun a h1 h2 => rd_congr (by omega) fun x hx1 hx2 => hag x (by omega) (by omega) (by omega)
   have eD : (ml.reg 4).toNat + 8 * (B.stack.length - len) = (m'.reg 4).toNat := by rw [hr]; omega
   refine ⟨fun v hv hk => ?_, ⟨fun _ h => by simp [Act.back2] at h, fun _ h => by simp [Act.back2] at h⟩,
     by rw [hr]; exact r5, ?_, by dsimp only; omega, htB, hhB, fun x hx hT => heap x ⟨hx, hT⟩,
@@ -201,7 +202,7 @@ theorem ARep.back2 {c : Ctx} {KB : Nat → Bool} {B : Act} {ml m' : X} {HM HMl M
       rw [hB.bp] at sl
       dsimp only at sl u7
       rw [show vslot ml v + (0 : Nat).toUInt64 = vslot ml v from UInt64.add_zero _] at l
-      rw [vget_spill hp, vslot_regs (show m'.reg 5 = ml.reg 5 by rw [hr, r5, hbB]) v, rd _ l (by omega), ← vget_spill hp]
+      rw [vget_spill hp, vslot_regs (show m'.reg 5 = ml.reg 5 by rw [hr, r5, hbB]) v, rd (vslot ml v) (by omega) (by omega), ← vget_spill hp]
       exact hB.regs v hv hk'
   · show (m'.reg 4).toNat + frameBytes c.n + 8 * (B.stack.drop (B.stack.length - len)).length = c.bp.toNat
     rw [List.length_drop]; unfold frameBytes; omega
@@ -212,6 +213,6 @@ theorem ARep.back2 {c : Ctx} {KB : Nat → Bool} {B : Act} {ml m' : X} {HM HMl M
     rw [rd a (by omega) (by omega)]; exact hB.stk _ w hj' a e'
   · dsimp only at e hi; rw [rd a (by omega) (by omega)]; exact hB.slots i w hi hw a e
   · dsimp only at e; rw [rd a (by omega) (by omega)]; exact hB.rbx a e
-  · dsimp only at h1 h2; rw [hag x (by omega) h2]; exact hB.up x h1 h2
+  · dsimp only at h1 h2; rw [hag x (by omega) (by omega) h2]; exact hB.up x h1 h2
 
 end Mvmproof

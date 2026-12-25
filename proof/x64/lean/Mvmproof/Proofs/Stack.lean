@@ -34,6 +34,8 @@ structure Env where
   kern : Nat → Ans := fun _ => { ret := 0 }
   /-- which of `T` the collector's tables may be in: it writes there without the program's asking -/
   tab : UInt64 → Prop := fun _ => True
+  /-- what more the program is promised of the answer to a collection, the event being this: what became of its heap -/
+  col : Ev → Ans → Prop := fun _ _ => True
 
 structure Ctx extends Env where
   n : Nat
@@ -49,9 +51,18 @@ def hByte (o : Nat) : Prop :=
   (0x10000180 ≤ o ∧ o < 0x100001A0) ∨ (0x10000400 ≤ o ∧ o < 0x10000408) ∨
   (0x10000C10 ≤ o ∧ o < 0x10000C30) ∨ (0x10001000 ≤ o ∧ o < 0x10005000)
 
+/-- An address on the stack. -/
+def Env.Sk (c : Env) (x : UInt64) : Prop := c.lo ≤ x.toNat ∧ x.toNat < c.hi
+
 /-- A byte of the handler stack: in the tables (not the program's), outside the stack. -/
 def Env.H (c : Env) (x : UInt64) : Prop :=
   c.T x ∧ hByte (x - c.fs).toNat ∧ (x.toNat < c.lo ∨ c.hi ≤ x.toNat)
+
+/-- Offsets of the handler frames' saved RBX words: a collection rewrites those of a stack that waits. -/
+def hRbx (o : Nat) : Prop := (0x10000198 ≤ o ∧ o < 0x100001A0) ∨ (0x10001000 ≤ o ∧ o < 0x10005000 ∧ 24 ≤ (o - 0x10001000) % 32)
+
+/-- A byte of the handler stack but for the saved RBX words. -/
+def Env.Hk (c : Env) (x : UInt64) : Prop := c.H x ∧ ¬ hRbx (x - c.fs).toNat
 
 structure ARep (c : Ctx) (k : Nat → Bool) (A : Act) (m : X) : Prop where
   regs : VRep k A.s m

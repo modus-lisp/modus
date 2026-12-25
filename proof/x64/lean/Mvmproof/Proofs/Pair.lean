@@ -9,7 +9,7 @@ import Mvmproof.Proofs.Weave
 Function 0 starts on one stack with V4 naming the area `aA` and V1 the area `aB`.  In `aB` is a context
 nobody saved: function 1 on the other stack, its V4 `aA`.  The first switch begins it, and it switches straight
 back.  `pair_ok`: every run of the machine from there returns from function 0 with 2 in VR.  Nothing is asked of
-the outside (compare `sw_ok`).
+the outside (compare `sw_ok`) but that a collector, if there is one, does what `Lay.Coll` says.
 -/
 namespace Mvmproof
 variable [Gca]
@@ -35,6 +35,16 @@ def pairEnt : Nat → Nat
 def pairAdr (f i : Nat) : Nat := 0x400000 + (match f with
   | 0 => [12, 65, 69, 75, 107, 110, 119] | 1 => [140, 172] | _ => []).getD i 0
 
+theorem pairAdr_lt (f i : Nat) : pairAdr f i < 0x400000 + 200 := by
+  unfold pairAdr
+  have : ∀ l : List Nat, (∀ x ∈ l, x < 200) → l.getD i 0 < 200 := fun l h => by
+    rw [List.getD_eq_getElem?_getD]
+    cases e : l[i]? with
+    | none => decide
+    | some x => exact h x (List.mem_of_getElem? e)
+  have := this (match f with | 0 => [12, 65, 69, 75, 107, 110, 119] | 1 => [140, 172] | _ => []) (by split <;> decide)
+  omega
+
 set_option maxRecDepth 8000 in
 theorem pairPlaced : Placed pairProg false pairCode 0x400000 pairEnt pairEnt pairAdr where
   pad _ _ _ := .inl rfl
@@ -57,15 +67,7 @@ theorem pairPlaced : Placed pairProg false pairCode 0x400000 pairEnt pairEnt pai
       cases h
       match pc, hi with
       | 0, hi => cases hi; exact ⟨by decide, by decide, pairCode.drop 172, by decide⟩
-  low f i := by
-    unfold pairAdr
-    have : ∀ l : List Nat, (∀ x ∈ l, x < 200) → l.getD i 0 < 200 := fun l h => by
-      rw [List.getD_eq_getElem?_getD]
-      cases e : l[i]? with
-      | none => decide
-      | some x => exact h x (List.mem_of_getElem? e)
-    have := this (match f with | 0 => [12, 65, 69, 75, 107, 110, 119] | 1 => [140, 172] | _ => []) (by split <;> decide)
-    omega
+  low f i := by have := pairAdr_lt f i; omega
   ptr w g h := by cases h
   sig f F p h hi := by
     have hm := List.mem_of_getElem? hi
@@ -76,12 +78,13 @@ theorem pairPlaced : Placed pairProg false pairCode 0x400000 pairEnt pairEnt pai
     · next e => cases h; exact ⟨_, 4, rfl, rfl, by rw [e]; decide⟩
     · cases h
 
-/-- The first stack is `false`'s, FS 0 there; the other's window is 0x20000 on. -/
+/-- The first stack is `false`'s, FS 0 there; the other's window is 0x20000 on.  Code is below 0x10000000. -/
 def pairY : Lay Bool where
   lo | false => 0x70000000 | true => 0x71000000
   hi | false => 0x70000200 | true => 0x71000200
   fs | false => 0 | true => 0x20000
   tab _ := False
+  ra w := w.toNat < 0x10000000
 
 theorem pairOk : pairY.Ok where
   stk {j k x} h := by
@@ -91,6 +94,9 @@ theorem pairOk : pairY.Ok where
   sw {j k x} := by
     cases j <;> cases k <;> (unfold Lay.stk Lay.win pairY hByte; simp only [UInt64.toNat_sub, UInt64.reduceToNat]; have := toNat_lt64 x; omega)
   ts h := h.elim
+  al j := by cases j <;> decide
+  par _ := rfl
+  pal {j _ _} h := by cases h; cases j <;> decide
 
 /-- The two areas, and the lock. -/
 theorem pairO {x : UInt64} (h : (0x60000000 ≤ x.toNat ∧ x.toNat < 0x60000080) ∨ (0x10000FC0 ≤ x.toNat ∧ x.toNat < 0x10000FC8)) : pairY.O x := by
@@ -116,8 +122,8 @@ theorem rdO {M M' : Nat → UInt8} (h : ∀ x, pairY.O x → M x.toNat = M' x.to
   have := h (UInt64.ofNat x) (pairO (by rw [e]; omega)); rwa [e] at this
 
 def pairD : Bool → Strand
-  | false => ⟨0, 400, 0, [⟨0, 0, 0, 0⟩]⟩
-  | true => ⟨1, 400, 0, [⟨0, 0, 0, 0⟩]⟩
+  | false => ⟨0, 400, 0, [⟨0, 0, 0⟩]⟩
+  | true => ⟨1, 400, 0, [⟨0, 0, 0⟩]⟩
 
 /-- Where it starts. -/
 structure PairStart (m : X) : Prop where
@@ -128,7 +134,8 @@ structure PairStart (m : X) : Prop where
   sp : read64 m.mem aB = 0x71000190
   bx : read64 m.mem (aB + 0x18) = aA
   ip : read64 m.mem (aB + 0x28) = 0x400080
-  win : ∀ j, Win (pairY.fs j) [⟨0, 0, 0, 0⟩] m.mem
+  ret : (read64 m.mem (m.reg 4)).toNat < 0x10000000
+  win : ∀ j, Win (pairY.fs j) [⟨0, 0, 0⟩] m.mem
 
 /-- There is such a machine. -/
 theorem pairStart : ∃ m, PairStart m := by
@@ -140,17 +147,24 @@ theorem pairStart : ∃ m, PairStart m := by
     show read64 (write64 _ _ _) _ = _
     rw [rd_other _ _ (by omega) (by omega) (by omega), rd_other _ _ (by omega) (by omega) (by omega), rd_other _ _ (by omega) (by omega) (by omega)]
     rfl
-  refine ⟨{ rip := 0x400000, reg := fun | 4 => 0x70000190 | 3 => aA | 7 => aB | _ => 0, zf := false, sf := false, cf := false, of := false, mem := M }, ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, fun j => ?_⟩⟩
+  refine ⟨{ rip := 0x400000, reg := fun | 4 => 0x70000190 | 3 => aA | 7 => aB | _ => 0, zf := false, sf := false, cf := false, of := false, mem := M }, ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, fun j => ?_⟩⟩
   · show read64 (write64 _ _ _) _ = _
     rw [rd_other _ _ (by decide) (by decide) (by decide), rd_other _ _ (by decide) (by decide) (by decide), read64_write64]
   · show read64 (write64 _ _ _) _ = _
     rw [rd_other _ _ (by decide) (by decide) (by decide), read64_write64]
   · exact read64_write64 ..
+  · show (read64 M 0x70000190).toNat < _
+    have q1 : aB.toNat = 0x60000040 := rfl
+    have q2 : (aB + 0x18).toNat = 0x60000058 := rfl
+    have q3 : (aB + 0x28).toNat = 0x60000068 := rfl
+    show (read64 (write64 _ _ _) _).toNat < _
+    rw [rd_other _ _ (by decide) (by decide) (by decide), rd_other _ _ (by decide) (by decide) (by decide), rd_other _ _ (by decide) (by decide) (by decide)]
+    decide
   · refine ⟨?_, fun i hi => absurd hi (by simp), fun f hf => ?_⟩
     · cases j <;> exact z _ (by decide)
     · simp at hf; subst hf
       unfold frameAt
-      cases j <;> (rw [z _ (by decide), z _ (by decide), z _ (by decide), z _ (by decide)])
+      cases j <;> (rw [z _ (by decide), z _ (by decide), z _ (by decide)])
 
 /-- The answer hands function 0 back what its `save-ctx` saved. -/
 def Back (a : Ans) : Prop := a.reg 0 = 0x400034 ∧ a.reg 5 = 0x70000188 ∧ a.reg 4 = 0x70000128
@@ -164,7 +178,7 @@ def Ev1 (e : Ev) : Prop := ∃ a r M b, e = .away a r M b ∧ r 4 = some 0x70000
 
 def Good0 (κ : Nat → Ans) (s : Stt) (e : Ends) : Prop :=
   Runs (pairY.env false κ) pairProg false 0 0 400 (s.act 0) spilled e ∧ (∃ v, e.log = [v] ∧ Ev0 v) ∧
-    ((∃ r Kr b w, e = .ret r Kr b w ∧ Kr 16 = false ∧ r.reg 16 = 2) ∨ (∃ w, e = .off w) ∧ ¬ Back (κ 0))
+    ((∃ r Kr b w, e = .moved (κ 0).mv (.ret r Kr b w) ∧ Kr 16 = false ∧ r.reg 16 = 2) ∨ (∃ w, e = .off w) ∧ ¬ Back (κ 0))
 
 def Good1 (κ : Nat → Ans) (s : Stt) (e : Ends) : Prop :=
   Runs (pairY.env true κ) pairProg false 1 0 400 (s.act 0) spilled e ∧ (∃ v, e.log = [v] ∧ Ev1 v)
@@ -205,15 +219,16 @@ theorem good0 {m : X} (hm : PairStart m) {κ : Nat → Ans} (hκ : ∀ k, pairY.
     · rw [rd_other _ _ (by decide) (by decide) (by decide), hM, ctxWords, rd_other _ _ (by decide) (by decide) (by decide), read64_write64]
   by_cases hb : Back (κ 0)
   · obtain ⟨b0, b5, b4⟩ := hb
-    refine ⟨_, .resume (p := 0) (q := 4) (len := 0) rfl fit
+    have run := Runs.resume (E := pairY.env false κ) (P := pairProg) (gc := false) (f := 0) (pc := 0) (z := 400) (K := spilled) (A := m.stt.act 0) (p := 0) (q := 4) (len := 0) rfl fit
       (.saveCtx (ip := 0x400034) (bp := 0x70000188) (sp := 0x70000128) rfl fit rfl (by decide) rfl rfl o4 rfl rfl rfl <|
         .op rfl fit rfl rfl (cn _ _ _ rfl) nofun rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
-        .restoreCtx rfl fit rfl (by decide) rfl o1 lockO (hκ 0).2.1)
+        .restoreCtx rfl fit rfl (by decide) rfl o1 lockO ((hκ 0).held (by rw [b4]; decide) (by decide)))
       (Nat.le_refl _) rfl rfl (by decide) (show pairProg.lab ((κ 0).reg 0) = _ by rw [b0]; rfl)
       (show ((κ 0).reg 5).toNat + 8 = _ by rw [b5]; rfl) (Nat.le_refl _)
       (show ((κ 0).reg 4).toNat + frameBytes 0 + 8 * 0 = ((κ 0).reg 5).toNat by rw [b4, b5]; rfl)
       (.op rfl fit rfl rfl (cn _ _ _ rfl) nofun rfl <| .brJump rfl fit rfl rfl trivial (by simp [uses]) rfl <|
-        .op rfl fit rfl rfl (cm _ _ _ rfl) nofun rfl <| .ret rfl fit rfl rfl) nofun, ⟨_, rfl, ?_⟩, .inl ⟨_, _, _, _, rfl, rfl, rfl⟩⟩
+        .op rfl fit rfl rfl (cm _ _ _ rfl) nofun rfl <| .ret rfl fit rfl rfl) nofun
+    refine ⟨_, run, ⟨_, rfl, ?_⟩, .inl ⟨_, _, _, _, rfl, rfl, rfl⟩⟩
     exact key _ _ _ _ _ rfl rfl rfl rfl
   · refine ⟨_, .saveCtx (ip := 0x400034) (bp := 0x70000188) (sp := 0x70000128) rfl fit rfl (by decide) rfl rfl o4 rfl rfl rfl <|
         .op rfl fit rfl rfl (cn _ _ _ rfl) nofun rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
@@ -317,10 +332,25 @@ theorem pairAt {m : X} (hm : PairStart m) {κ : Bool → Nat → Ans} {st : Bool
       · rw [f2] at hj; cases hj
     · rw [f1] at hi; cases hi; exact absurd (hN.one lg0).1 nofun
 
+/-- Nobody asks for a collection. -/
+theorem pairNoGc {m : X} (hm : PairStart m) {κ : Bool → Nat → Ans} {st : Bool → Stt} (hκ : ∀ j k, pairY.Good j (κ j k)) (h0 : st false = m.stt)
+    {hh : Bool → Option (List Ev)} {i : Bool} (hc : Chain pairY pairEnt pairEnt pairD (fun j => pairR j (κ j) (st j)) κ st false hh i)
+    {li l : List Ev} {r : Nat → Option UInt64} {M : Nat → UInt8} {b : Bases} : ¬ Next (pairR i (κ i) (st i)).log li (.gc r M b) l := by
+  intro hN
+  obtain ⟨-, ⟨v0, lg0, E0⟩, -⟩ := (h0 ▸ pairR0 hm (hκ false) : Good0 (κ false) (st false) (pairR false (κ false) (st false)))
+  rcases pairAt hm hκ h0 hc with ⟨rfl, -⟩ | ⟨rfl, -, -, I⟩ | ⟨rfl, -⟩
+  · obtain ⟨_, _, _, _, e, -⟩ := E0
+    have := (hN.one lg0).2.1; rw [e] at this; cases this
+  · obtain ⟨v1, lg1, _, _, _, _, e, -⟩ := (pairR1 I (κ := κ true)).2
+    have := (hN.one lg1).2.1; rw [e] at this; cases this
+  · obtain ⟨_, _, _, _, e, -⟩ := E0
+    have := (hN.one lg0).2.1; rw [e] at this; cases this
+
 theorem pairWeave {m : X} (hm : PairStart m) : Weave pairY pairProg false pairEnt pairEnt pairD pairR false m where
   ok := pairOk
   cfg := nofun
   size j := by cases j <;> decide
+  al j := by cases j <;> decide
   win j := by have := hm.win j; cases j <;> exact ⟨rfl, by decide, this⟩
   sp0 := by rw [hm.rsp]; rfl
   ip0 := .inl hm.rip
@@ -340,8 +370,9 @@ theorem pairWeave {m : X} (hm : PairStart m) : Weave pairY pairProg false pairEn
       obtain ⟨-, e', -⟩ := hN.one lg1
       obtain ⟨_, _, _, _, e, r4, r0, -⟩ := E1
       rw [← e'] at e; cases e
-      exact ⟨_, _, false, r4, r0, .inr ⟨by rw [f1]; nofun, by unfold Lay.stk pairY; decide⟩⟩
+      exact ⟨_, _, false, r4, r0, .inr ⟨by rw [f1]; nofun, by unfold Lay.stk pairY; decide, fun _ _ => ⟨_, rfl, by decide⟩⟩⟩
     · rw [f1] at hi; cases hi; exact absurd (hN.one lg0).1 nofun
+  scan κ st hκ h0 hh i li r M b l hc hi hN := (pairNoGc hm hκ h0 hc hN).elim
   stays κ st hκ h0 hh i l hc hi e := by
     obtain ⟨-, ⟨v0, lg0, E0⟩, alt⟩ := (h0 ▸ pairR0 hm (hκ false) : Good0 (κ false) (st false) (pairR false (κ false) (st false)))
     rcases pairAt hm hκ h0 hc with ⟨rfl, f1, f2⟩ | ⟨rfl, f1, f2, I⟩ | ⟨rfl, _, _, B⟩
@@ -352,11 +383,20 @@ theorem pairWeave {m : X} (hm : PairStart m) : Weave pairY pairProg false pairEn
       · rw [e] at e'; cases e'
       · exact nb B
 
-/-- **Every run returns 2**, whatever the kernel, the clock, the flags after them. -/
-theorem pair_ok {m : X} (hm : PairStart m) {run : Nat → X} (h0 : run 0 = m) (hx : Exe pairY.O pairCode 0x400000 run) :
+/-- **Every run returns 2**, whatever the kernel, the clock, the flags after them, and the collector (that there is none called is not said). -/
+theorem pair_ok {m : X} (hm : PairStart m) {C : X → Ans → Prop}
+    (hC : ∀ {i m a}, CallAt pairCode 0x400000 m → m.fs = pairY.fs i → pairY.stk i (m.reg 4) → C m a → pairY.Coll i m a)
+    {run : Nat → X} (h0 : run 0 = m) (hx : Exe pairY.O C pairCode 0x400000 run) :
     ∃ n, (run n).rip = (read64 m.mem (m.reg 4)).toNat ∧ (run n).reg 4 = m.reg 4 + 8 ∧ (run n).reg 0 = 2 := by
-  obtain ⟨κ, st, n, i, hh, l, es, hκ, s0, hc, hi, hl, hes, hoff, hp⟩ :=
-    weave (pairWeave hm) pairPlaced hx (.inr pairNoCall) h0 (js := [false, true]) (fun j => by cases j <;> decide)
+  have hra : ∀ f pc, pairY.ra (.ofNat (pairAdr f pc)) := fun f pc => by
+    have := pairPlaced.low f pc
+    have lt : pairAdr f pc < 0x400000 + 200 := pairAdr_lt f pc
+    show (UInt64.ofNat _).toNat < _
+    rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]; omega
+  rcases weave (pairWeave hm) pairPlaced hra hC hx (.inr pairNoCall) h0 (js := [false, true]) (fun j => by cases j <;> decide) with
+    ⟨κ, st, n, i, hh, l, es, hκ, s0, hc, hi, hl, hes, hoff, hp⟩ | ⟨κ, st, n, i, hh, li, l, r, M, b, hκ, s0, hc, hi, hN, -⟩
+  case inr =>
+    exact (pairNoGc hm hκ (by rw [s0]) hc hN).elim
   have hs : (st false).stt = m.stt := by rw [s0]
   obtain ⟨-, ⟨v0, lg0, E0⟩, alt⟩ := (hs ▸ pairR0 hm (hκ false) : Good0 (κ false) (st false).stt (pairR false (κ false) (st false).stt))
   rcases pairAt hm hκ hs hc with ⟨rfl, f1, f2⟩ | ⟨rfl, f1, f2, I⟩ | ⟨rfl, _, _, B⟩
@@ -371,9 +411,10 @@ theorem pair_ok {m : X} (hm : PairStart m) {run : Nat → X} (h0 : run 0 = m) (h
     exact absurd (by rw [e]; trivial) (hes v1 (by rw [← hl]; exact List.mem_singleton_self _))
   · rcases alt with ⟨r, Kr, b, w, e, k, v⟩ | ⟨-, nb⟩
     · rw [e] at hp
-      obtain ⟨h1, h2, -, -, h5, -⟩ := hp
-      rw [s0] at h1 h2
-      exact ⟨n, h1, h2, by rw [h5 16 0 rfl (by decide) k, v]⟩
+      obtain ⟨al, h1, h2, -, -, h5, -⟩ := hp
+      rw [s0] at h1 h2 al
+      have r4 := hm.rsp
+      refine ⟨n, h1.trans (congrArg UInt64.toNat ((mvMem_read (a := m.reg 4) al (Nat.le_refl _) (show _ ≤ pairY.hi false by rw [r4]; decide) (by decide)).trans ((hκ false 0).ra _ hm.ret))), h2, by rw [h5 16 0 rfl (by decide) k, v]⟩
     · exact absurd B nb
 
 end Mvmproof

@@ -44,9 +44,10 @@ structure KCall where
   deriving DecidableEq, Repr
 
 /-- An answer from outside.  The kernel's: the result, and the bytes it writes (`wr`).  After a switch away:
-the bytes the others wrote (`oth`), and the registers and the FS and GS bases as the jump back leaves them.  A
-collection's: what it makes of a word it scans (`mv`: the object's new address, or the word as it was), where the
-stack it scans ends (`top`), the bytes it writes elsewhere (`oth`), and R12 and R14 (`reg`). -/
+the bytes the others wrote (`oth`), the registers and the FS and GS bases as the jump back leaves them, and `mv` and `top` for
+the collections that scanned this stack meanwhile.  A collection's: what it makes of a word it scans (`mv`: the object's new
+address, or the word as it was), where the stack it scans ends (`top`), the bytes it writes elsewhere (`oth`), and R12 and
+R14 (`reg`). -/
 structure Ans where
   ret : UInt64
   wr : Nat → Option UInt8 := fun _ => none
@@ -137,8 +138,8 @@ inductive Ev where
   /-- a collection: what the program knows of the registers at the call, the memory and the bases then -/
   | gc (r : Nat → Option UInt64) (M : Nat → UInt8) (b : Bases)
 
-/-- The machine's call is the spec's: the memories agree on the program's bytes, `O`. -/
-def EvOk (O : UInt64 → Prop) : Ev → KEv → Prop
+/-- The machine's call is the spec's: the memories agree on the program's bytes, `O`; at a collection RSP is on the stack, `S`. -/
+def EvOk (O S : UInt64 → Prop) : Ev → KEv → Prop
   | .call c M, .sys c' M' => c' = c ∧ ∀ x, O x → M' x.toNat = M x.toNat
   | .out b, .sys c' M' => c'.nr = 1 ∧ c'.a1 = 1 ∧ c'.a3 = 1 ∧ M' c'.a2.toNat = b
   | .callW nr args M, .sys c' M' => c'.nr = nr ∧ (∀ i v, args[i]? = some (.val v) → c'.arg i = v) ∧
@@ -147,16 +148,16 @@ def EvOk (O : UInt64 → Prop) : Ev → KEv → Prop
   | .cpu q, .cpu q' => q' = q
   | .away a r M b, .away m => m.reg 11 = a ∧ (∀ p w, r p = some w → m.reg p = w) ∧
       (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b
-  | .gc r M b, .gc m => (∀ p w, r p = some w → m.reg p = w) ∧ (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b
+  | .gc r M b, .gc m => (∀ p w, r p = some w → m.reg p = w) ∧ (∀ x, O x → m.mem x.toNat = M x.toNat) ∧ m.sb = b ∧ S (m.reg 4)
   | _, _ => False
 
 /-- The machine made the spec's calls. -/
-def LogOk (O : UInt64 → Prop) : List Ev → List KEv → Prop
+def LogOk (O S : UInt64 → Prop) : List Ev → List KEv → Prop
   | [], [] => True
-  | v :: w, e :: l => EvOk O v e ∧ LogOk O w l
+  | v :: w, e :: l => EvOk O S v e ∧ LogOk O S w l
   | _, _ => False
 
-theorem LogOk.length {O : UInt64 → Prop} : ∀ {w : List Ev} {l : List KEv}, LogOk O w l → l.length = w.length
+theorem LogOk.length {O S : UInt64 → Prop} : ∀ {w : List Ev} {l : List KEv}, LogOk O S w l → l.length = w.length
   | [], [], _ => rfl
   | _ :: _, _ :: _, h => congrArg (· + 1) h.2.length
 
@@ -201,17 +202,19 @@ def X.told (m : X) (a : Ans) (aux : UInt64) : CpuQ → X
 def JmpAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
   base ≤ m.rip ∧ fetch m.rip (code.drop (m.rip - base)) = some (.jmpReg 0, 2)
 
-/-- After another context's `jmp rax` back: its registers, bases and memory, RIP its RAX.  The flags and the FP registers are anything (`j`'s). -/
+/-- Memory after a collection: the words at the multiples of 8 in `[lo, hi)` what `ρ` makes of them, elsewhere `N`. -/
+def mvMem (ρ : UInt64 → UInt64) (lo hi : Nat) (M N : Nat → UInt8) : Nat → UInt8 := fun x =>
+  if lo ≤ x ∧ x < hi then write64 M (UInt64.ofNat (x / 8 * 8)) (ρ (read64 M (UInt64.ofNat (x / 8 * 8)))) x else N x
+
+/-- After another context's `jmp rax` back: its registers, bases and memory, RIP its RAX.  The stack from the RSP it comes back
+with to its top was scanned by the collections meanwhile, `a.mv` what they made of a word; elsewhere memory is what the answer
+says.  The flags and the FP registers are anything (`j`'s). -/
 def X.landed (m : X) (a : Ans) (j : X) : X :=
-  { j with rip := (a.reg 0).toNat, reg := a.reg, mem := a.oput m.mem, fs := a.fs, gs := a.gs }
+  { j with rip := (a.reg 0).toNat, reg := a.reg, mem := mvMem a.mv (a.reg 4).toNat a.top m.mem (a.oput m.mem), fs := a.fs, gs := a.gs }
 
 /-- RIP is at a `call` of the collector. -/
 def CallAt (code : List UInt8) (base : Nat) (m : X) : Prop :=
   base ≤ m.rip ∧ ∃ t, fetch m.rip (code.drop (m.rip - base)) = some (.call t, 5) ∧ t.toNat = gcA
-
-/-- Memory after a collection: the words at the multiples of 8 in `[lo, hi)` what `ρ` makes of them, elsewhere `N`. -/
-def mvMem (ρ : UInt64 → UInt64) (lo hi : Nat) (M N : Nat → UInt8) : Nat → UInt8 := fun x =>
-  if lo ≤ x ∧ x < hi then write64 M (UInt64.ofNat (x / 8 * 8)) (ρ (read64 M (UInt64.ofNat (x / 8 * 8)))) x else N x
 
 /-- After a collection answered `a`, called at `m`.  The collector pushes the registers but RSP, R12, R14 and R15, scans
 the stack from there to its top, each word in place, and pops them: each is what `a.mv` makes of it.  R12 and

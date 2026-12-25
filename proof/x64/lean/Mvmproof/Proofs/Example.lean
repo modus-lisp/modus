@@ -231,9 +231,9 @@ what `save-ctx` put there, the function returns 2. -/
 theorem swRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) (hlo : E.lo + 400 < 2 ^ 64)
     (hO : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 4 + o + i.toUInt64))
     (hT : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 1 + o + i.toUInt64))
-    (hl : ∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) (ha : E.aside (E.kern 0))
+    (hl : ∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) (ha : E.Held 400 (E.kern 0))
     (h0 : (E.kern 0).reg 0 = 0x400034) (h5 : (E.kern 0).reg 5 = UInt64.ofNat (E.lo + 392)) (h4 : (E.kern 0).reg 4 = UInt64.ofNat (E.lo + 296)) :
-    ∃ r Kr w, Runs E swProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none, b⟩ swK (.ret r Kr ⟨(E.kern 0).fs, (E.kern 0).gs⟩ w) ∧
+    ∃ r Kr w, Runs E swProg false 0 0 400 ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none, b⟩ swK (.moved (E.kern 0).mv (.ret r Kr ⟨(E.kern 0).fs, (E.kern 0).gs⟩ w)) ∧
       Kr 16 = false ∧ r.reg 16 = 2 := by
   have e2 : (UInt64.ofNat (E.lo + 392)).toNat = E.lo + 392 := by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
   have e6 : (UInt64.ofNat (E.lo + 296)).toNat = E.lo + 296 := by rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
@@ -242,7 +242,8 @@ theorem swRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) (hlo : 
   have cm : ∀ (K : Nat → Bool) (s : S), K 4 = false → Can false E K s (.mov 16 4) := fun K s h =>
     ⟨show okReg 16 ∧ okReg 4 by decide, by simp [uses, h], nofun, nofun, nofun, nofun⟩
   have fit : Fits 0 ([] : List (Option UInt64)).length 400 := Nat.le_of_ble_eq_true rfl
-  refine ⟨_, _, _, .resume (p := 0) (q := 4) (len := 0) rfl fit
+  have run := Runs.resume (E := E) (P := swProg) (gc := false) (f := 0) (pc := 0) (z := 400) (K := swK)
+    (A := ⟨s.clobber, [], fun _ => none, up, none, 0, 0, [], fun _ => none, b⟩) (p := 0) (q := 4) (len := 0) rfl fit
     (.saveCtx (ip := 0x400034) (bp := UInt64.ofNat (E.lo + 392)) (sp := UInt64.ofNat (E.lo + 296)) rfl fit rfl (by decide) rfl rfl hO rfl
       (by rw [e2]) (by rw [e2, e6]; rfl) <|
       .op rfl fit rfl rfl (cn _ _ rfl) nofun rfl <| .brNext rfl fit rfl rfl trivial (by simp [uses]) rfl <|
@@ -251,7 +252,8 @@ theorem swRuns (E : Env) (s : S) (up : List (Option UInt64)) (b : Bases) (hlo : 
     (show ((E.kern 0).reg 5).toNat + 8 = _ by rw [h5, e2]) (Nat.le_refl _)
     (show ((E.kern 0).reg 4).toNat + frameBytes 0 + 8 * 0 = ((E.kern 0).reg 5).toNat by rw [h4, h5, e2, e6]; rfl)
     (.op rfl fit rfl rfl (cn _ _ rfl) nofun rfl <| .brJump rfl fit rfl rfl trivial (by simp [uses]) rfl <|
-      .op rfl fit rfl rfl (cm _ _ rfl) nofun rfl <| .ret rfl fit rfl rfl) nofun, rfl, rfl⟩
+      .op rfl fit rfl rfl (cm _ _ rfl) nofun rfl <| .ret rfl fit rfl rfl) nofun
+  exact ⟨_, _, _, run, rfl, rfl⟩
 
 /-- The bytes, run: called with 400 bytes of stack and no handler armed, V4 and V1 naming the areas, the code
 switches away once and returns 2. -/
@@ -259,15 +261,17 @@ theorem sw_ok {E : Env} (hap : E.Apart) (hw : E.Hw) (hmv : ∀ i, (E.kern i).mv 
     (hE : Entry E 0 swK s [] b m) (hz : (m.reg 4).toNat = E.lo + 400) (h0 : read64 m.mem (E.fs + hDepth) = 0)
     (hO : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 4 + o + i.toUInt64))
     (hT : ∀ o ∈ [0, 0x18, 0x38, 0x28], ∀ i : Nat, i < 8 → E.O (s.reg 1 + o + i.toUInt64))
-    (hl : ∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) (ha : E.aside (E.kern 0))
+    (hl : ∀ i : Nat, i < 8 → E.O (schedLock + i.toUInt64)) (ha : E.Held 400 (E.kern 0))
     (k0 : (E.kern 0).reg 0 = 0x400034) (k5 : (E.kern 0).reg 5 = UInt64.ofNat (E.lo + 392)) (k4 : (E.kern 0).reg 4 = UInt64.ofNat (E.lo + 296)) :
     ReachesK E.kern swCode 0x400000 (fun m' _ =>
       m'.rip = (read64 m.mem (m.reg 4)).toNat ∧ m'.reg 4 = m.reg 4 + 8 ∧ m'.reg 0 = 2) m [] := by
   have hlo : E.lo + 400 < 2 ^ 64 := by have := toNat_lt64 (m.reg 4); omega
+  have top := hE.top; have big := hE.big
   obtain ⟨r, Kr, w, h, hk, hv⟩ := swRuns E s [] b hlo hO hT hl ha k0 k5 k4
   refine (function_returns swPlaced hap hw nofun (fun i _ _ => by rw [hmv]; rfl) rfl h (.inl hr) hE nofun hz (L := [frameAt m.mem (E.fs + hArmed)])
     rfl (by decide) ⟨h0, fun i hi => absurd hi (by simp), fun f hf => by simp at hf; subst hf; rfl⟩ (l := []) trivial).mono
-      fun m' l' ⟨_, h1, h2, _, _, h5, _⟩ => ⟨h1, h2, ?_⟩
-  rw [h5 16 0 rfl (by decide) hk, hv]
+      fun m' l' ⟨_, al, h1, h2, _, _, h5, _⟩ => ⟨h1.trans ?_, h2, ?_⟩
+  · exact congrArg UInt64.toNat ((mvMem_read (a := m.reg 4) al (Nat.le_refl _) (by simp only [List.length_nil] at top; omega) big).trans (by rw [hmv]; rfl))
+  · rw [h5 16 0 rfl (by decide) hk, hv]
 
 end Mvmproof

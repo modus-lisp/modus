@@ -49,6 +49,16 @@ theorem mvMem_congr {lo' b : Nat} {M' N' : Nat → UInt8} (hb : b % 8 = 0) (hh :
     rd_congr (M' := M') (by omega) fun y g1 g2 => h y (by omega) (by omega)]
   exact write64_in _ _ (by omega) (by omega) (by omega)
 
+/-- A byte, from the word it is in. -/
+theorem mvMem_eq {lo' : Nat} {M' N' : Nat → UInt8} (hh : hi % 8 = 0) (hi64 : hi < 2 ^ 64) {x : Nat}
+    (h : ∀ y, x < y + 8 → y < x + 8 → y < hi → M y = M' y) (hl : lo ≤ x) (hl' : lo' ≤ x) (h2 : x < hi) :
+    mvMem ρ lo hi M N x = mvMem ρ lo' hi M' N' x := by
+  have w := word_in (x := x) (by omega)
+  have a0 : (UInt64.ofNat (x / 8 * 8)).toNat % 8 = 0 := by omega
+  rw [mvMem_byte a0 (by omega) (by omega) hl h2, mvMem_byte a0 (by omega) (by omega) hl' h2,
+    rd_congr (M' := M') (by omega) fun y g1 g2 => h y (by omega) (by omega) (by omega)]
+  exact write64_in _ _ (by omega) (by omega) (by omega)
+
 theorem mvMem_mvMem {ρ' : UInt64 → UInt64} (hh : hi % 8 = 0) (hi64 : hi < 2 ^ 64) :
     mvMem ρ' 0 hi (mvMem ρ 0 hi M M) (mvMem ρ 0 hi M M) = mvMem (fun w => ρ' (ρ w)) 0 hi M M := by
   funext x
@@ -166,25 +176,6 @@ theorem ARep.mv {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} (h : ARep c K A m
   · show mvMem _ _ _ _ _ _ = _
     rw [mvMem_out (by have := hx.2.2; omega)]; exact h.hw x hx
 
-/-- V4 as a longjmp to a handler of this frame's finds it: the old word, nothing scanned it. -/
-theorem ARep.mvL {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} (h : ARep c K A m) (al : c.Al) (r5 : ρ c.bp = c.bp) :
-    ARep (c.mv ρ) (fun v => v != 4 || K v) { A.mv ρ with s := A.s } { m.mv ρ c.hi with reg := upd (m.mv ρ c.hi).reg 3 (m.reg 3) } := by
-  have hl := h.low
-  refine h.mvd (HM := c.HM) (s' := A.s) al rfl (show ρ (m.reg 5) = _ by rw [h.bp, r5]) (fun w hw => ?_) (fun v p hp hk => ?_)
-    (fun v hs hk => ?_) h.flags (fun x hx => ?_) (fun x h1 h2 => rfl) fun x hx => ?_
-  · show ρ (m.reg 13) = _; rw [h.cenv w hw]
-  · simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hk
-    obtain ⟨rfl, hk⟩ := hk
-    cases hp
-    show upd (m.mv ρ c.hi).reg 3 (m.reg 3) 3 = _
-    rw [upd_eq, ← h.regs 4 (by decide) hk]; rfl
-  · simp only [Bool.or_eq_false_iff, bne_eq_false_iff_eq] at hk
-    rw [hk.1] at hs; exact absurd hs (by decide)
-  · show mvMem _ _ _ _ _ _ = _
-    rw [mvMem_out (by have := hx.1; omega)]; exact h.heap x hx.1 hx.2
-  · show mvMem _ _ _ _ _ _ = _
-    rw [mvMem_out (by have := hx.2.2; omega)]; exact h.hw x hx
-
 /-! ## The collection -/
 
 /-- The machine right after a collection. -/
@@ -224,6 +215,9 @@ theorem ARep.swept {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} {z : Nat} {a :
     show (a.oth _).getD _ = _
     have : a.oth x.toNat = none := Classical.byContradiction fun hn => oth _ hn x rfl hx
     rw [this]; exact h.hw x hx
+
+theorem ARep.onStack {c : Ctx} {K : Nat → Bool} {A : Act} {m : X} (h : ARep c K A m) : c.Sk (m.reg 4) := by
+  have := h.geo; have := h.low; have := h.top; unfold Env.Sk; omega
 
 /-- What the program knows of the registers at the call. -/
 theorem ARep.gcR {c : Ctx} {K K1 : Nat → Bool} {A A1 : Act} {m : X} (h : ARep c K1 A1 m) (hr : A1.s.reg = A.s.reg) (hc : A1.cenv = A.cenv)
@@ -285,13 +279,13 @@ variable {κ : Nat → Ans} {code : List UInt8} {base : Nat} {c : Ctx} {K : Nat 
 /-- From the call of the collector to after it, the frame at the call being `A1`: `A` with other words pushed. -/
 theorem call_swept {Q : X → List KEv → Prop} {K1 : Nat → Bool} {A1 : Act} (h : ARep c K1 A1 m) (hz : c.bp.toNat + 8 = c.lo + z)
     (hc : CallAt code base m) (sw : c.toEnv.Swept z (κ A.w.length)) (e1 : A1.s = A.s.clobber) (e2 : A1.cenv = A.cenv)
-    (hk : ∀ v, v ≠ 16 → K v = false → K1 v = false) (hsb : m.sb = A.sb) (hlg : LogOk c.O A.w l)
-    (next : ∀ m2 l2, m2.rip = m.rip + 5 → m2.sb = A.sb → LogOk c.O (A.swept K (κ A.w.length)).w l2 →
+    (hk : ∀ v, v ≠ 16 → K v = false → K1 v = false) (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk A.w l)
+    (next : ∀ m2 l2, m2.rip = m.rip + 5 → m2.sb = A.sb → LogOk c.O c.Sk (A.swept K (κ A.w.length)).w l2 →
       ARep (c.mv (κ A.w.length).mv) K1 { A1.mv (κ A.w.length).mv with s := (A.swept K (κ A.w.length)).s } m2 → ReachesK κ code base Q m2 l2) :
     ReachesK κ code base Q m l := by
   refine .gc hc fun j => ?_
   rw [hlg.length]
-  refine next _ _ rfl hsb ⟨⟨h.gcR (by rw [e1]; rfl) e2 hk, fun x hx => ?_, hsb⟩, hlg⟩ ?_
+  refine next _ _ rfl hsb ⟨⟨h.gcR (by rw [e1]; rfl) e2 hk, fun x hx => ?_, hsb, h.onStack⟩, hlg⟩ ?_
   · rw [h.heap x hx.1 hx.2, e1]; rfl
   · have := h.swept (j := j) hz sw
     rw [e1] at this; exact this
@@ -304,8 +298,8 @@ theorem sweep_rax {o : Op} {call fin : Nat} {again : Bool} (hn : o.isStore = fal
     (hk : ∀ v, v ≠ 16 → K v = false → kAfter o K v = false) (hk2 : ∀ v, kAfter o K v = false → kAfter o (kAfter o K) v = false)
     (hu2 : ∀ v ∈ uses o, kAfter o K v = false) {s' s2 : S} (hst : step A.s o = .gc s') (sw : c.toEnv.Swept z (κ A.w.length))
     (hst2 : step (A.swept K (κ A.w.length)).s o = .next s2) (hs2 : s2 = (A.swept K (κ A.w.length)).s)
-    (hsb : m.sb = A.sb) (hlg : LogOk c.O A.w l) :
-    ReachesK κ code base (fun m' l' => m'.rip = fin ∧ m'.sb = A.sb ∧ LogOk c.O (A.swept K (κ A.w.length)).w l' ∧
+    (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk A.w l) :
+    ReachesK κ code base (fun m' l' => m'.rip = fin ∧ m'.sb = A.sb ∧ LogOk c.O c.Sk (A.swept K (κ A.w.length)).w l' ∧
       ARep (c.mv (κ A.w.length).mv) (kAfter o K) { A.swept K (κ A.w.length) with s := s2 } m') m l := by
   refine (lift_gcAt C1 rfl hA hz hok hu (hr _) hst hd).keepX.transK fun m1 ⟨⟨r1, h1⟩, e⟩ => ?_
   refine call_swept (A := A) (K := K) h1 hp (hcall m1 r1) sw rfl rfl hk (e.sb.trans hsb) hlg fun m2 l2 r2 sb2 lg2 h2 => ?_
@@ -336,8 +330,8 @@ theorem ARep.popVR {K1 : Nat → Bool} {A2 : Act} {m2 m3 : X} {w : UInt64} {st :
 theorem sweep_ok {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s' s2 : S}
     (hI : InsAt code base gc ent obj adr a b (.op o)) (hm : m.rip = a) (hA : ARep c K A m) (hz : c.room m 40)
     (hp : c.bp.toNat + 8 = c.lo + z) (hok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (hst : step A.s o = .gc s')
-    (sw : c.toEnv.Swept z (κ A.w.length)) (hst2 : step (A.swept K (κ A.w.length)).s o = .next s2) (hsb : m.sb = A.sb) (hlg : LogOk c.O A.w l) :
-    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = A.sb ∧ LogOk c.O (A.swept K (κ A.w.length)).w l' ∧
+    (sw : c.toEnv.Swept z (κ A.w.length)) (hst2 : step (A.swept K (κ A.w.length)).s o = .next s2) (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk A.w l) :
+    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = A.sb ∧ LogOk c.O c.Sk (A.swept K (κ A.w.length)).w l' ∧
       ARep (c.mv (κ A.w.length).mv) (kAfter o K) { A.swept K (κ A.w.length) with s := s2 } m') m l := by
   subst hm
   have at_ : ∀ {n : Nat} {g r : List UInt8} {m' : X}, CallsGc (m.rip + n) g → base ≤ m.rip → code.drop (m.rip + n - base) = 0xE8 :: g ++ r →
@@ -459,6 +453,76 @@ theorem sweep_ok {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s
         simp only [uses, List.mem_cons, List.not_mem_nil, or_false] at h
         rw [kr]
         rcases h with rfl | rfl | rfl <;> simp [this, h16]
+
+/-- A check that finds no room comes to its call of the collector, the frame `A` there but for words pushed on it. -/
+theorem gcCall_ok {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s' : S}
+    (hI : InsAt code base gc ent obj adr a b (.op o)) (hm : m.rip = a) (hA : ARep c K A m) (hz : c.room m 40)
+    (hok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (hst : step A.s o = .gc s') :
+    Reaches code base (fun m' => CallAt code base m' ∧ ∃ K1 A1, ARep c K1 A1 m' ∧ A1.s = A.s.clobber ∧ A1.cenv = A.cenv ∧
+      ∀ v, v ≠ 16 → K v = false → K1 v = false) m := by
+  subst hm
+  have at_ : ∀ {n : Nat} {g r : List UInt8} {m' : X}, CallsGc (m.rip + n) g → base ≤ m.rip → code.drop (m.rip + n - base) = 0xE8 :: g ++ r →
+      m'.rip = m.rip + n → CallAt code base m' := fun hg hb hd h => by
+    obtain ⟨t, ht, hA⟩ := hg
+    exact ⟨by omega, _, by rw [h, hd]; exact ht _, hA⟩
+  cases o <;> first | (simp only [step, branch] at hst; (try split at hst) <;> cases hst; done) | skip
+  case gcCheck =>
+    obtain ⟨g, ⟨hg, hgc⟩, hb, he, rest, hd⟩ := hI
+    refine (lift_gcAt (gcCheck_impl hb hd) rfl hA hz hok hu rfl hst rfl).mono fun m' ⟨r, h⟩ =>
+      ⟨at_ hgc hb (r := rest) ?_ r, _, _, h, rfl, rfl, fun v _ hk => by simpa [kAfter, kdef, kO, defs] using hk⟩
+    exact drop_at (pre := eAlu Alu.cmp.opc 12 14 ++ eJccTo 12 5) hb (by rw [hd]; simp only [gcCheckT, checkT, List.append_assoc, List.nil_append]; rfl)
+  case gcCheckN n ex =>
+    obtain ⟨g, ge, ⟨hg, hgc⟩, hge, hb, he, rest, hd⟩ := hI
+    obtain ⟨l1, r', e, hl⟩ := checksT_call (pre := eLea 0 12 n) (g := g) (ge := ge)
+    refine (lift_gcAt (gcCheckN_impl (ex := ex) hok.1 hok.2 (congrArg (· + 1) hg) hge hb hd).1 rfl hA hz hok hu rfl hst rfl).mono fun m' ⟨r, h⟩ =>
+      ⟨at_ hgc hb (r := r' ++ rest) ?_ r, _, _, h, rfl, rfl, fun v h16 hk => by simpa [kAfter, kdef, kO, kvr, defs, h16] using hk⟩
+    rw [← hl]
+    exact drop_at hb (by rw [hd, show gcCheckNT n (0xE8 :: g) ge = _ from e]; simp only [List.append_assoc])
+  case gcCheckR r kind ex =>
+    obtain ⟨g, ge, ⟨hg, hgc⟩, hge, hb, he, rest, hd⟩ := hI
+    obtain ⟨l1, r', e, hl⟩ := checksT_call (pre := checkEndT r kind) (g := g) (ge := ge)
+    by_cases h16 : r = 16
+    · subst h16
+      have k16 := hu 16 (by simp [uses])
+      have hd' := hd
+      rw [show gcCheckRT 16 kind (0xE8 :: g) ge = ePush 0 ++ checksT (checkEndT 16 kind) (0xE8 :: g) ge ++ ePop 0 from rfl, e] at hd'
+      have v16 : vget m 16 = A.s.reg 16 := hA.regs 16 (by decide) k16
+      have hl' := step_local hA.agree hok hu (by intro p hp; cases hp)
+      rw [hst] at hl'
+      cases h0 : step (full A.s m) (.gcCheckR 16 kind ex) with
+      | next _ => rw [h0] at hl'; exact hl'.elim
+      | jump _ => rw [h0] at hl'; exact hl'.elim
+      | undef => rw [h0] at hl'; exact hl'.elim
+      | gc s0' =>
+        refine (((gcCheckR_vr (ex := ex) (congrArg (· + 1) hg) hge hb hd).1 m (full A.s m) rfl hA.full_rep (hA.stackOk hz)).2 _ h0).mono ?_
+        rintro m1 ⟨r1, V, _, ⟨w, hr⟩, hM⟩
+        have h1 : ARep c (fun v => K v || v == 16) { A with stack := some (A.s.reg 16) :: A.stack, s := A.s.clobber } m1 := by
+          have := hA.push (m' := { m with reg := upd m.reg 4 (m.reg 4 - 8), mem := write64 m.mem (m.reg 4 - 8) (vget m 16) })
+            (o := some (A.s.reg 16)) (fun x hx => by cases hx; exact v16.symm) (by unfold Env.room at hz ⊢; omega) rfl rfl rfl
+          refine (this.regw (k' := fun v => K v || v == 16) (s' := A.s.clobber) (p := 0) (w := w) (by decide) hr hM (fun v hv hk => ?_) (flags_clobber _ _) rfl).act rfl rfl rfl rfl rfl
+          simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hk
+          refine (V v hv (by simp [kvr, hk.2])).trans ?_
+          rw [step_gc h0]; exact hA.regs v hv hk.1
+        refine ⟨at_ (by rwa [if_pos rfl] at hgc) hb (r := r' ++ (ePop 0 ++ rest)) ?_ r1, _, _, h1, rfl, rfl, fun v h h' => by simp [h, h']⟩
+        rw [← hl, ← show (ePush 0 ++ l1).length = 1 + l1.length by rw [List.length_append]; rfl]
+        exact drop_at hb (by rw [hd']; simp only [List.append_assoc])
+    · have e' : kO (.gcCheckR r kind ex) = kvr := by funext v; simp [kO, kvr, h16]
+      have C := gcCheckR_impl (kind := kind) (ex := ex) hok h16 (congrArg (· + 1) hg) hge hb hd
+      have hr0 : phys r ≠ some 0 := fun h => h16 (phys_zero h)
+      refine (lift_gcAt (o := .gcCheckR r kind ex) (call := m.rip + ((checkEndT r kind).length + 9)) (by rw [e']; exact C.1) rfl hA hz hok hu rfl hst rfl).mono fun m' ⟨rp, h⟩ =>
+        ⟨at_ (by rwa [if_neg h16, Nat.zero_add] at hgc) hb (r := r' ++ rest) ?_ rp, _, _, h, rfl, rfl,
+          fun v h h' => by simp only [kAfter, e']; simp [kdef, kvr, defs, h, h']⟩
+      rw [← hl]
+      exact drop_at hb (by rw [hd, show gcCheckRT r kind (0xE8 :: g) ge = checksT (checkEndT r kind) (0xE8 :: g) ge by
+        unfold gcCheckRT; rw [if_neg hr0, if_neg hr0, List.nil_append, List.append_nil], e]; simp only [List.append_assoc])
+
+/-- The same, and the collection, whatever it did: the event is in the log. -/
+theorem sweepOff_ok {Q : X → List KEv → Prop} {gc : Bool} {ent obj adr : Nat → Nat} {a b : Nat} {o : Op} {s' : S}
+    (hI : InsAt code base gc ent obj adr a b (.op o)) (hm : m.rip = a) (hA : ARep c K A m) (hz : c.room m 40)
+    (hok : o.ok) (hu : ∀ v ∈ uses o, K v = false) (hst : step A.s o = .gc s') (hsb : m.sb = A.sb) (hlg : LogOk c.O c.Sk A.w l)
+    (hQ : ∀ m' l', LogOk c.O c.Sk (.gc (Mvmproof.gcR K A) A.s.mem A.sb :: A.w) l' → Q m' l') : ReachesK κ code base Q m l :=
+  (gcCall_ok hI hm hA hz hok hu hst).keepX.transK fun m1 ⟨⟨hc, K1, A1, h, e1, e2, hk⟩, e⟩ => .gc hc fun j => .done (hQ _ _
+    ⟨⟨h.gcR (by rw [e1]; rfl) e2 hk, fun x hx => by rw [h.heap x hx.1 hx.2, e1]; rfl, e.sb.trans hsb, h.onStack⟩, hlg⟩)
 end
 
 end Mvmproof

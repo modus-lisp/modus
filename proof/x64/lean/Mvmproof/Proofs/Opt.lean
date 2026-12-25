@@ -563,18 +563,6 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
     exact .callIndT (opt_fn hf) hfit a a1 a2 a3 (start h1 ih1)
-  | callA hf hfit hi h1 ih1 =>
-    intro F x A' hF hA hR
-    rw [hf] at hF; cases hF
-    obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
-    have := Runs.callA (E := E) (gc := gc) (opt_fn hf) hfit a (start h1 ih1)
-    exact this
-  | callIndA hf hfit hi a1 a2 a3 h1 ih1 =>
-    intro F x A' hF hA hR
-    rw [hf] at hF; cases hF
-    obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
-    have := Runs.callIndA (E := E) (gc := gc) (opt_fn hf) hfit a a1 a2 a3 (start h1 ih1)
-    exact this
   | callG hf hfit hi h1 _ ih1 ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
@@ -595,17 +583,17 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
     exact .callIndGT (opt_fn hf) hfit a a1 a2 a3 (start h1 ih1)
-  | callGA hf hfit hi h1 ih1 =>
+  | callA hf hfit hi h1 ih1 =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
-    have := Runs.callGA (E := E) (gc := gc) (opt_fn hf) hfit a (start h1 ih1)
+    have := Runs.callA (E := E) (gc := gc) (opt_fn hf) hfit a (start h1 ih1)
     exact this
-  | callIndGA hf hfit hi a1 a2 a3 h1 ih1 =>
+  | callIndA hf hfit hi a1 a2 a3 h1 ih1 =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
     obtain ⟨rfl, a, b⟩ := hR.plain hA hi rfl
-    have := Runs.callIndGA (E := E) (gc := gc) (opt_fn hf) hfit a a1 a2 a3 (start h1 ih1)
+    have := Runs.callIndA (E := E) (gc := gc) (opt_fn hf) hfit a a1 a2 a3 (start h1 ih1)
     exact this
   | callX hf hfit hi h1 hq ih1 =>
     intro F x A' hF hA hR
@@ -784,6 +772,22 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     have e : optIns (labOf F0) pc (x.at (labOf F0) pc) (F0.body.drop (pc + 1)) (.op o) = .op o := by
       cases o <;> first | rfl | (simp only [step, branch] at hst; (try split at hst) <;> cases hst)
     exact .gcEnd (opt_fn hf) hfit (a.trans (congrArg _ e)) ho hu hst
+  | @gcOff f pc z A K F0 o s' hf hfit hi ho hu hst a1 a2 =>
+    intro F x A' hF hA hR
+    rw [hf] at hF; cases hF
+    obtain ⟨a, b⟩ := hA.step hi
+    have hx : A' = A := by
+      have hid := hR.idle
+      split at hid
+      · exact hid
+      · obtain ⟨k0, rest, ok, -⟩ := hid
+        rw [drop_cons hi] at ok
+        obtain ⟨-, d, k', hd, -⟩ := idle_load ok (by simp)
+        cases o <;> first | (cases hd; done) | (cases hd; cases hst)
+    subst hx
+    have e : optIns (labOf F0) pc (x.at (labOf F0) pc) (F0.body.drop (pc + 1)) (.op o) = .op o := by
+      cases o <;> first | rfl | (simp only [step, branch] at hst; (try split at hst) <;> cases hst)
+    exact .gcOff (opt_fn hf) hfit (a.trans (congrArg _ e)) ho hu hst a1 a2
   | @gcGo f pc z A K R F0 o s' s2 hf hfit hi ho hu hst sw hst2 _ ih =>
     intro F x A' hF hA hR
     rw [hf] at hF; cases hF
@@ -814,12 +818,6 @@ theorem opt_runs {E : Env} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : 
     obtain ⟨e1, e2, e3⟩ := hR.same
     obtain ⟨a, b⟩ := At.plain hi rfl
     exact .resume (opt_fn hf) (e3 hfit) (ih1 hf hA hR) (e1 ▸ a1) (e2 ▸ a2) a a3 a4 a5 a6 a7 (ih hf b .nil) (e1 ▸ a8)
-  | resumeG hf hfit _ a1 a2 hi a3 a4 a5 a6 a7 _ a8 ih1 ih =>
-    intro F x A' hF hA hR
-    rw [hf] at hF; cases hF
-    obtain ⟨e1, e2, e3⟩ := hR.same
-    obtain ⟨a, b⟩ := At.plain hi rfl
-    exact .resumeG (opt_fn hf) (e3 hfit) (ih1 hf hA hR) (e1 ▸ a1) (e2 ▸ a2) a a3 a4 a5 a6 a7 (ih hf b .nil) (e1 ▸ a8)
 
 /-- The same from a function's entry. -/
 theorem Runs.opt {E : Env} {P : Prog} {gc : Bool} {f z : Nat} {A : Act} {K : Nat → Bool} {R : Ends}

@@ -365,6 +365,7 @@ theorem ARep.junkS {K' : Nat → Bool} {m' : X} (h : ARep c K A m) (hk : ∀ v, 
 /-- What a line of the program's starts from. -/
 def ARep.env (h : ARep c K A m) {n : Nat} (hz : c.room m (8 * n)) : KEnv where
   O := c.O
+  Sk := c.Sk
   M0 := m.mem
   Mp := A.s.mem
   sb := m.sb
@@ -374,7 +375,7 @@ def ARep.env (h : ARep c K A m) {n : Nat} (hz : c.room m (8 * n)) : KEnv where
   off := fun _ ha => h.sOut hz ha.1
   ag := fun x hx => h.heap x hx.1 hx.2
 
-theorem KSt.of {E : KEnv} {x : SL} {w : List Ev} {L : List KEv} (h : SAt E.sp E.M0 E.cap x m) (hs : m.sb = E.sb) (hl : LogOk E.O w L) : KSt E x (E.Mp, w) m L :=
+theorem KSt.of {E : KEnv} {x : SL} {w : List Ev} {L : List KEv} (h : SAt E.sp E.M0 E.cap x m) (hs : m.sb = E.sb) (hl : LogOk E.O E.Sk w L) : KSt E x (E.Mp, w) m L :=
   ⟨{ ret := 0 }, noWr _ _, rfl, h, hs, hl⟩
 
 /-- `test r8, r8 ; je ; or edi, 0x80000`: the bit for a window, if there is one. -/
@@ -475,10 +476,10 @@ theorem clonePost_ev (sp : UInt64) (R : Nat → UInt64) (t cx r11 w : UInt64) : 
   · subst h; rfl
   simp only [upd, clR, *, ↓reduceIte]
 
-theorem clone_ok (hA : ARep c K A m) (hz : c.room m 64) (hu : ∀ v, v < 3 → K v = false) (hst : sarW (A.s.reg 1) 1 ≠ 0) (hlg : LogOk c.O A.w l)
+theorem clone_ok (hA : ARep c K A m) (hz : c.room m 64) (hu : ∀ v, v < 3 → K v = false) (hst : sarW (A.s.reg 1) 1 ≠ 0) (hlg : LogOk c.O c.Sk A.w l)
     (hret : (κ A.w.length).ret ≠ 0) (hOt : ∀ i : Nat, i < 8 → c.O (cloneTls + i.toUInt64)) (hO : Wr c.O (κ A.w.length))
     (hh : HasAt code base a cloneT b) (hm : m.rip = a) :
-    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ LogOk c.O (.callW 56 (cloneArgs A.s.reg (read64 A.s.mem cloneTls)) A.s.mem :: A.w) l' ∧
+    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ LogOk c.O c.Sk (.callW 56 (cloneArgs A.s.reg (read64 A.s.mem cloneTls)) A.s.mem :: A.w) l' ∧
       ARep c (kClone K) { A with s := ⟨(fun v => if v = 0 ∨ v = 16 then (κ A.w.length).ret + (κ A.w.length).ret else A.s.reg v), none, none, (κ A.w.length).put A.s.mem⟩, w := .callW 56 (cloneArgs A.s.reg (read64 A.s.mem cloneTls)) A.s.mem :: A.w, fp := fun _ => none } m') m l := by
   have hz' : c.room m (8 * 8) := hz
   have hg : ∀ v p, phys v = some p → v < 3 → m.reg p = A.s.reg v := fun v p hp hv => by
@@ -593,7 +594,7 @@ theorem sigPost_dec : Dec sigPost [.load 9 4 24, .aluImm .add 4 32, .pop 11, .po
 def sigSt (R0 : Nat → UInt64) : List UInt64 := [R0 11, R0 10, R0 8, R0 2, R0 7]
 
 /-- The handler's and the restorer's addresses, on the stack. -/
-theorem sig_open {E : KEnv} {R0 : Nat → UInt64} {w : List Ev} {L : List KEv} {h r : UInt64} (hc : E.cap = 11) (hlg : LogOk E.O w L)
+theorem sig_open {E : KEnv} {R0 : Nat → UInt64} {w : List Ev} {L : List KEv} {h r : UInt64} (hc : E.cap = 11) (hlg : LogOk E.O E.Sk w L)
     (e1 : h.toNat = a) (e2 : r.toNat = h.toNat + sigRest) :
     HK κ (a + 3101) (sigPre ++ (sigSub ++ (sigLea1 ++ (sigSt1 ++ (sigLea2 ++ sigSt2))))) (Kp E.sb L (SAt E.sp E.M0 E.cap (R0, [])))
       (Sg E R0 (fun R => R 9 = R0 9) (h :: 0x4C000004 :: r :: 0 :: sigSt R0) (E.Mp, w)) := by
@@ -713,8 +714,8 @@ theorem sigStub_len {g : List UInt8} (hg : g.length = 4) : (sigStub g).length = 
 
 theorem sig_ok {h r : UInt64} (hA : ARep c K A m) (hz : c.room m (40 + 8 * 6)) (hk : K 19 = false)
     (hO : ∀ i, i < 6 → Wr c.O (κ (A.w.length + i))) (e1 : h.toNat = a + 5) (e2 : r.toNat = a + 5 + sigRest)
-    {g : List UInt8} (hg : g.length = 4) (hh : HasAt code base a (sigT g) b) (hm : m.rip = a) (hlg : LogOk c.O A.w l) :
-    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ LogOk c.O (sigS κ h r (A.s.mem, A.w)).2 l' ∧
+    {g : List UInt8} (hg : g.length = 4) (hh : HasAt code base a (sigT g) b) (hm : m.rip = a) (hlg : LogOk c.O c.Sk A.w l) :
+    ReachesK κ code base (fun m' l' => m'.rip = b ∧ m'.sb = m.sb ∧ LogOk c.O c.Sk (sigS κ h r (A.s.mem, A.w)).2 l' ∧
       ARep c (fun v => (K v || v == 16) && v != 0) { A with s := (S.set { A.s with mem := (sigS κ h r (A.s.mem, A.w)).1 } 0 (A.s.reg 19)).clobber, w := (sigS κ h r (A.s.mem, A.w)).2, fp := fun _ => none } m') m l := by
   have hz' : c.room m (8 * 11) := hz
   obtain ⟨hb, eb, rest, hd⟩ := hh

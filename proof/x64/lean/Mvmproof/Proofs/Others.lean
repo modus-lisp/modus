@@ -26,18 +26,18 @@ theorem MarksIn.imp {C C' : UInt64 → Prop} {s : S} {M : Nat → UInt8} {o : Op
     | exact BitIn.imp h hb
     | exact ⟨BitIn.imp h hb.1, BitIn.imp h hb.2⟩
 
-/-- Fewer bytes kept from the program, the collector's among them still. -/
-theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : ∀ x, E.tab x → E.T x → T' x)
+/-- Fewer bytes kept from the program, the collector's and the handler frames' among them still. -/
+theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : ∀ x, E.tab x → E.T x → T' x) (h3 : ∀ x, E.H x → T' x)
     (h : Runs E P gc f pc z A K R) : Runs { E with T := T' } P gc f pc z A K R := by
   have hO : ∀ {x}, E.O x → ({ E with T := T' } : Env).O x := fun h => ⟨h.1, fun hx => h.2 (h1 _ hx)⟩
   have hH : ∀ {x}, ({ E with T := T' } : Env).H x → E.H x := fun h => ⟨h1 _ h.1, h.2⟩
+  have hk : ∀ {x}, ({ E with T := T' } : Env).Hk x → E.Hk x := fun h => ⟨hH h.1, h.2⟩
   have hG : ∀ x, E.G x → ({ E with T := T' } : Env).G x := fun x h => ⟨h2 _ h.2.2 h.1, fun hx => h.2.1 (hH hx), h.2.2⟩
   have hC : ∀ {K s o}, Can gc E K s o → Can gc { E with T := T' } K s o := fun h =>
     ⟨h.ok, h.uses, fun p hp i hi => hO (h.rd p hp i hi), fun p hp i hi => hO (h.wr p hp i hi), h.cfg, fun g => (h.marks g).imp hG⟩
   have hGd : ∀ {M fs p}, Guarded E M fs p → Guarded { E with T := T' } M fs p := fun h => h.imp id fun h => ⟨fun a ha i hi => hO (h.1 a ha i hi), h.2⟩
   have hB : ∀ {s}, BoxOk gc E s → BoxOk gc { E with T := T' } s := fun h =>
     ⟨fun i hi => hO (h.1 i hi), fun g => ⟨(h.2 g).1, (h.2 g).2.imp hG⟩⟩
-  have hA : ∀ {a}, E.aside a → ({ E with T := T' } : Env).aside a := fun h x hx => ⟨(h x hx).1, fun y hy hh => (h x hx).2 y hy (hH hh)⟩
   induction h with
   | op a1 a2 a3 a4 a5 a6 a7 _ ih => exact .op a1 a2 a3 a4 (hC a5) (fun g t v h => hGd (a6 g t v h)) a7 ih
   | var a1 a2 a3 a4 a5 a6 _ ih => exact .var a1 a2 a3 a4 (hC a5) a6 ih
@@ -54,8 +54,6 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | callIndG a1 a2 a3 a4 a5 a6 _ _ ih1 ih2 => exact .callIndG a1 a2 a3 a4 a5 a6 ih1 ih2
   | callGT a1 a2 a3 _ ih => exact .callGT a1 a2 a3 ih
   | callIndGT a1 a2 a3 a4 a5 a6 _ ih => exact .callIndGT a1 a2 a3 a4 a5 a6 ih
-  | callGA a1 a2 a3 _ ih => exact .callGA a1 a2 a3 ih
-  | callIndGA a1 a2 a3 a4 a5 a6 _ ih => exact .callIndGA a1 a2 a3 a4 a5 a6 ih
   | callX a1 a2 a3 _ hq ih => exact .callX a1 a2 a3 ih hq
   | callIndX a1 a2 a3 a4 a5 a6 _ hq ih => exact .callIndX a1 a2 a3 a4 a5 a6 ih hq
   | ret a1 a2 a3 a4 => exact .ret a1 a2 a3 a4
@@ -79,11 +77,10 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | clearH a1 a2 a3 a4 a5 _ a6 ih => exact .clearH a1 a2 a3 a4 a5 ih a6
   | saveCtx a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact .saveCtx a1 a2 a3 a4 a5 a6 (fun o ho i hi => hO (a7 o ho i hi)) a8 a9 a10 ih
   | restoreCtx a1 a2 a3 a4 a5 a6 a7 a8 =>
-    exact .restoreCtx a1 a2 a3 a4 a5 (fun o ho i hi => hO (a6 o ho i hi)) (fun i hi => hO (a7 i hi)) (hA a8)
+    exact .restoreCtx a1 a2 a3 a4 a5 (fun o ho i hi => hO (a6 o ho i hi)) (fun i hi => hO (a7 i hi)) ⟨a8.top, a8.low, a8.al, a8.own, fun x hx y hy hh => a8.oth x hx y hy (hk hh)⟩
   | restoreOff a1 a2 a3 a4 a5 a6 a7 =>
     exact .restoreOff a1 a2 a3 a4 a5 (fun o ho i hi => hO (a6 o ho i hi)) (fun i hi => hO (a7 i hi))
   | resume a1 a2 _ a3 a4 a5 a6 a7 a8 a9 a10 _ a11 ih1 ih2 => exact .resume a1 a2 ih1 a3 a4 a5 a6 a7 a8 a9 a10 ih2 a11
-  | resumeG a1 a2 _ a3 a4 a5 a6 a7 a8 a9 a10 _ a11 ih1 ih2 => exact .resumeG a1 a2 ih1 a3 a4 a5 a6 a7 a8 a9 a10 ih2 a11
   | longjmp a1 a2 a3 a4 a5 => exact .longjmp a1 a2 a3 a4 a5
   | sys a1 a2 a3 a4 a5 a6 a7 _ ih =>
     exact .sys a1 a2 a3 a4 a5 a6 (fun x hx => let ⟨a, h, e⟩ := a7 x hx; ⟨a, hO h, e⟩) ih
@@ -94,6 +91,8 @@ theorem Runs.mono_T {T' : UInt64 → Prop} (h1 : ∀ x, T' x → E.T x) (h2 : �
   | cpu a1 a2 a3 a4 a5 a6 _ ih => exact .cpu a1 a2 a3 a4 a5 a6 ih
   | stop a1 a2 a3 => exact .stop a1 a2 a3
   | gcEnd a1 a2 a3 a4 a5 a6 => exact .gcEnd a1 a2 a3 a4 a5 a6
+  | gcOff a1 a2 a3 a4 a5 a6 a7 a8 =>
+    exact .gcOff a1 a2 a3 a4 a5 a6 a7 fun h => a8 ⟨⟨h.1.top, h.1.al, h.1.own, fun x hx y hy hh => h.1.oth x hx y hy ⟨h3 _ hh, hh.2⟩⟩, h.2⟩
   | gcGo a1 a2 a3 a4 a5 a6 a7 a8 _ ih => exact .gcGo a1 a2 a3 a4 a5 a6 ⟨a7.top, a7.al, a7.own, fun x hx y hy hh => a7.oth x hx y hy (hH hh)⟩ a8 ih
   | clone a1 a2 a3 a4 a5 a6 a7 a8 a9 _ ih =>
     exact .clone a1 a2 a3 a4 a5 a6 a7 (fun i hi => hO (a8 i hi)) (fun x hx => let ⟨a, h, e⟩ := a9 x hx; ⟨a, hO h, e⟩) ih
@@ -266,7 +265,7 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | call a1 a2 a3 _ _ ih1 ih2 | callInd a1 a2 a3 a4 a5 a6 _ _ ih1 ih2 => exact ih2 (ih1 hs)
   | callG a1 a2 a3 _ _ ih1 ih2 | callIndG a1 a2 a3 a4 a5 a6 _ _ ih1 ih2 => exact (ih2 (ih1 hs)).mv
   | callT a1 a2 a3 _ ih | callIndT a1 a2 a3 a4 a5 a6 _ ih | callA a1 a2 a3 _ ih | callIndA a1 a2 a3 a4 a5 a6 _ ih
-  | callGT a1 a2 a3 _ ih | callIndGT a1 a2 a3 a4 a5 a6 _ ih | callGA a1 a2 a3 _ ih | callIndGA a1 a2 a3 a4 a5 a6 _ ih
+  | callGT a1 a2 a3 _ ih | callIndGT a1 a2 a3 a4 a5 a6 _ ih
   | callX a1 a2 a3 _ _ ih | callIndX a1 a2 a3 a4 a5 a6 _ _ ih | tail a1 a2 a3 a4 _ ih | skip a1 a2 a3 _ ih
   | fnAddr a1 a2 a3 a4 a5 _ ih | yield a1 a2 a3 a4 a5 _ ih | setCenv a1 a2 a3 a4 a5 _ ih | copyArgs a1 a2 a3 a4 a5 _ ih
   | setjmp a1 a2 a3 a4 a5 _ hn ih | serial a1 a2 a3 a4 _ ih | cpu a1 a2 a3 a4 a5 a6 _ ih => exact ih hs
@@ -275,6 +274,7 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | gcGo a1 a2 a3 a4 a5 a6 a7 a8 _ ih =>
     exact (ih (KeptM.to ⟨fun _ _ => rfl, hs.1, hs.2⟩ fun x _ => by rw [step_mem (gc_plain a6) a8]; rfl)).mv
   | sysOff => exact hs.2
+  | gcOff => exact ⟨hs.1, hs.2⟩
   | tls a1 a2 a3 a4 a5 a6 _ ih => exact ih (hs.to fun x hx => stepT_out a6 hx)
   | blk a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepB_out a5 a8 hx)
   | crypt a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 _ ih => exact ih (hs.to fun x hx => stepCr_out a8 hx)
@@ -295,8 +295,7 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
   | restoreOff a1 a2 a3 a4 a5 a6 a7 =>
     have := hs.to fun x hx => write64_out (v := 0) a7 hx
     exact ⟨this.1, this.2⟩
-  | resume a1 a2 _ a3 a4 a5 a6 a7 a8 a9 a10 _ a11 ih1 ih2 => exact ih2 (ih1 hs)
-  | resumeG a1 a2 _ a3 a4 a5 a6 a7 a8 a9 a10 _ a11 ih1 ih2 => exact (ih2 (ih1 hs)).mv
+  | resume a1 a2 _ a3 a4 a5 a6 a7 a8 a9 a10 _ a11 ih1 ih2 => exact (ih2 (ih1 hs)).mv
   | sys a1 a2 a3 a4 a5 a6 a7 _ ih =>
     refine ih (hs.to fun x hx => ?_)
     show (Ans.on _ _).put _ _ = _
@@ -314,21 +313,22 @@ theorem Runs.kept (h : Runs E P gc f pc z A K R) {M0 : Nat → UInt8} (hs : Kept
 theorem Ends.mv_off {ρ : UInt64 → UInt64} {w : List Ev} (h : R.mv ρ = .off w) : R = .off w := by
   cases R <;> first | exact h | cases h
 
-/-- A run is left only at a switch away, or at a refused call. -/
+/-- A run is left only at a switch away, at a refused call, or at a collection that did not do what is asked. -/
 theorem Runs.off_head (h : Runs E P gc f pc z A K R) : ∀ {w}, R = .off w →
-    (∃ a r M b w', w = .away a r M b :: w') ∨ ∃ c M w', w = .call c M :: w' ∧ Refused (E.kern w'.length) c M := by
+    (∃ a r M b w', w = .away a r M b :: w') ∨ (∃ c M w', w = .call c M :: w' ∧ Refused (E.kern w'.length) c M) ∨
+      ∃ r M b w' z', w = .gc r M b :: w' ∧ (E.hi % 8 = 0 ∧ (E.lo + z') % 8 = 0) ∧
+        ¬ (E.Swept z' (E.kern w'.length) ∧ E.col (.gc r M b) (E.kern w'.length)) := by
   induction h with
   | restoreOff => intro w e; cases e; exact .inl ⟨_, _, _, _, _, rfl⟩
-  | sysOff _ _ _ _ _ _ _ h => intro w e; cases e; exact .inr ⟨_, _, _, rfl, h⟩
+  | sysOff _ _ _ _ _ _ _ h => intro w e; cases e; exact .inr (.inl ⟨_, _, _, rfl, h⟩)
+  | gcOff _ _ _ _ _ _ hz h => intro w e; cases e; exact .inr (.inr ⟨_, _, _, _, _, rfl, hz, h⟩)
   | @clearH _ _ _ _ _ _ R0 _ _ _ _ _ _ _ e0 ih =>
     intro w e; subst e
     exact ih (by cases R0 <;> first | exact e0.symm | cases e0)
-  | ret | callT | callIndT | callA | callIndA | callGT | callIndGT | callGA | callIndGA | restoreCtx | longjmp | sysX | exit | stop | gcEnd => intro w e; cases e
+  | ret | callT | callIndT | callA | callIndA | callGT | callIndGT | restoreCtx | longjmp | sysX | exit | stop | gcEnd => intro w e; cases e
   | callG _ _ _ _ _ _ ih | callIndG _ _ _ _ _ _ _ _ _ ih | caughtG _ _ _ _ _ _ _ _ _ ih | gcGo _ _ _ _ _ _ _ _ _ ih
-  | resumeG _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => exact fun e => ih (Ends.mv_off e)
+  | resume _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => exact fun e => ih (Ends.mv_off e)
   | _ => first | (rename_i ih; exact ih) | (rename_i ih _; exact ih)
-
-/-! ## No collections -/
 
 def Ev.isGc : Ev → Prop
   | .gc .. => True
@@ -337,57 +337,5 @@ def Ev.isGc : Ev → Prop
 def KEv.isGc : KEv → Prop
   | .gc _ => True
   | _ => False
-
-theorem LogOk.no_gc {O : UInt64 → Prop} : ∀ {w : List Ev} {l : List KEv}, LogOk O w l → (∀ e ∈ w, ¬ e.isGc) → ∀ e ∈ l, ¬ e.isGc
-  | [], [], _, _ => fun _ h => nomatch h
-  | v :: w, e :: l, h, hn => fun x hx => by
-    rcases List.mem_cons.mp hx with rfl | hx
-    · intro ha
-      have := hn v (List.mem_cons_self ..)
-      have h1 := h.1
-      cases x <;> try exact ha
-      cases v <;> first | exact h1 | exact this trivial
-    · exact LogOk.no_gc h.2 (fun e he => hn e (List.mem_cons_of_mem _ he)) x hx
-
-theorem no_gc_cons {e : Ev} {w : List Ev} (he : ¬ e.isGc) (h : ∀ e ∈ w, ¬ e.isGc) : ∀ x ∈ e :: w, ¬ x.isGc := fun x hx => by
-  rcases List.mem_cons.mp hx with rfl | hx
-  · exact he
-  · exact h x hx
-
-theorem askS_gc {κ : Nat → Ans} {x : (Nat → UInt8) × List Ev} {nr : UInt64} {args : List Arg}
-    (h : ∀ e ∈ x.2, ¬ e.isGc) : ∀ e ∈ (askS κ x nr args).2, ¬ e.isGc := no_gc_cons id h
-
-theorem sigS_gc {κ : Nat → Ans} {M : Nat → UInt8} {w : List Ev} {h r : UInt64} (hs : ∀ e ∈ w, ¬ e.isGc) : ∀ e ∈ (sigS κ h r (M, w)).2, ¬ e.isGc := by
-  have h5 := askS_gc (κ := κ) (nr := 9) (args := altMap) (askS_gc (κ := κ) (nr := 13) (args := sigArgs h r 4) (askS_gc (κ := κ) (nr := 13) (args := sigArgs h r 8)
-    (askS_gc (κ := κ) (nr := 13) (args := sigArgs h r 7) (askS_gc (κ := κ) (x := (M, w)) (nr := 13) (args := sigArgs h r 11) hs))))
-  unfold sigS
-  dsimp only
-  split
-  · exact askS_gc h5
-  · exact h5
-
-/-- **No answer is a collection's, and no collection happens.** -/
-theorem Runs.still (h : Runs E P gc f pc z A K R) (hk : ∀ i, (E.kern i).top ≠ E.hi) (hs : ∀ e ∈ A.w, ¬ e.isGc) :
-    (∀ e ∈ R.log, ¬ e.isGc) ∧ ∀ ρ R', R ≠ .moved ρ R' := by
-  induction h with
-  | gcGo _ _ _ _ _ _ sw => exact absurd sw.top (hk _)
-  | callG _ _ _ _ _ ih | callIndG _ _ _ _ _ _ _ _ ih | caughtG _ _ _ _ _ _ _ _ ih
-  | resumeG _ _ _ _ _ _ _ _ _ _ _ _ _ ih => exact absurd rfl ((ih hs).2 _ _)
-  | callGT _ _ _ _ ih | callIndGT _ _ _ _ _ _ _ ih | callGA _ _ _ _ ih | callIndGA _ _ _ _ _ _ _ ih => exact absurd rfl ((ih hs).2 _ _)
-  | call _ _ _ _ _ ih1 ih2 | callInd _ _ _ _ _ _ _ _ ih1 ih2 | caught _ _ _ _ _ _ _ _ ih1 ih2 => exact ih2 (ih1 hs).1
-  | resume _ _ _ _ _ _ _ _ _ _ _ _ _ ih1 ih2 => exact ih2 (ih1 hs).1
-  | callT _ _ _ _ ih | callIndT _ _ _ _ _ _ _ ih | callA _ _ _ _ ih | callIndA _ _ _ _ _ _ _ ih => exact ⟨(ih hs).1, nofun⟩
-  | clearH _ _ _ _ _ _ e ih =>
-    subst e
-    refine ⟨by rw [Ends.low_log]; exact (ih hs).1, fun ρ R' e => ?_⟩
-    rename_i R0 _ _ _ _ _ _ _
-    cases R0 <;> first | exact (ih hs).2 _ _ rfl | cases e
-  | ret | longjmp | exit | stop | gcEnd => exact ⟨hs, nofun⟩
-  | sysX | sysOff | restoreCtx | restoreOff => first | exact ⟨hs, nofun⟩ | exact ⟨no_gc_cons id hs, nofun⟩
-  | fr _ _ _ _ _ a _ ih => exact ih (by rw [stepF_w a]; exact hs)
-  | fp _ _ _ _ _ _ _ a _ ih => exact ih (by rw [(stepFp_same a).1]; exact hs)
-  | signals _ _ _ _ _ _ _ ih => exact ih (sigS_gc hs)
-  | sys _ _ _ _ _ _ _ _ ih | serial _ _ _ _ _ ih | cpu _ _ _ _ _ _ _ ih | clone _ _ _ _ _ _ _ _ _ _ ih => exact ih (no_gc_cons id hs)
-  | _ => first | (rename_i ih; exact ih hs) | (rename_i ih _; exact ih hs)
 
 end Mvmproof

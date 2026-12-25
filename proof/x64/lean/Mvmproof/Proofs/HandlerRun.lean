@@ -514,7 +514,6 @@ theorem frameAt_noh {fs a : UInt64} (h : NoH fs a) (M : Nat → UInt8) (v : UInt
     frameAt (write64 M a v) (fs + UInt64.ofNat b) = frameAt M (fs + UInt64.ofNat b) := by
   rw [frameAt_eq, frameAt_eq, rdn h _ _ (fun i hi => hb i (by omega)) (by omega),
     rdn h _ _ (fun i hi => by rw [Nat.add_assoc]; exact hb _ (by omega)) (by omega),
-    rdn h _ _ (fun i hi => by rw [Nat.add_assoc]; exact hb _ (by omega)) (by omega),
     rdn h _ _ (fun i hi => by rw [Nat.add_assoc]; exact hb _ (by omega)) (by omega)]
 
 /-- A stack write keeps the handler stack. -/
@@ -539,7 +538,7 @@ theorem armM_chg (fs : UInt64) (lo hi : Nat) (M : Nat → UInt8) (r b x i : UInt
     first | (intro i hi; unfold hByte; omega) | omega
 
 theorem Win.arm {fs : UInt64} {M : Nat → UInt8} {L : List Hfr} {f : Hfr} (hL : L.length ≤ 512)
-    (hW : Win fs (L ++ [f]) M) (r b x i : UInt64) : Win fs (L ++ [⟨r, b, i, x⟩]) (armM fs M r b x i) := by
+    (hW : Win fs (L ++ [f]) M) (r b x i : UInt64) : Win fs (L ++ [⟨r, b, i⟩]) (armM fs M r b x i) := by
   obtain ⟨h1, h2, h3⟩ := hW
   unfold armM
   refine ⟨?_, fun j hj => ?_, fun f' hf' => ?_⟩
@@ -550,7 +549,7 @@ theorem Win.arm {fs : UInt64} {M : Nat → UInt8} {L : List Hfr} {f : Hfr} (hL :
     rw [frames_eq, frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_w _ _ _ (by omega) (by omega) (by omega),
       frameAt_w _ _ _ (by omega) (by omega) (by omega), frameAt_w _ _ _ (by omega) (by omega) (by omega), ← frames_eq,
       h2 j (by simp; omega), List.getElem_append_left (by omega), List.getElem_append_left (by omega)]
-  · have : f' = ⟨r, b, i, x⟩ := by simp at hf'; exact hf'.symm
+  · have : f' = ⟨r, b, i⟩ := by simp at hf'; exact hf'.symm
     subst this
     rw [hArmed_eq, frameAt_eq]
     simp only [rdw _ _ _ (a := 0x10000180 + 16) (b := 0x10000180) (by omega) (by omega) (by omega),
@@ -715,7 +714,7 @@ theorem hScratch16 : hScratch + 16 = UInt64.ofNat (0x10000C10 + 16) := rfl
 theorem hScratch24 : hScratch + 24 = UInt64.ofNat (0x10000C10 + 24) := rfl
 
 set_option maxHeartbeats 1000000 in
-/-- `longjmp` with `L` (`j + 2` frames) in the handler stack: at the last frame, VR (RAX) T, RCX
+/-- `longjmp` with `L` (`j + 2` frames) in the handler stack: at the last frame, VR (RAX) T, RBX, RCX
 and RDX changed, the handler stack without it. -/
 theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk : rel32 k) (hne : e ≠ gcA)
     (hd : code.drop (a - base) = longjmpT k ++ rest) (hb : base ≤ a) (ha : a + 70 < 2 ^ 64)
@@ -724,7 +723,7 @@ theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (h
     (hW : Win m.fs L m.mem) (hf : L.getLast? = some f)
     (h32 : 32 ≤ (m.reg 4).toNat) (hr8 : NoH m.fs (m.reg 4 - 8)) (hr16 : NoH m.fs (m.reg 4 - 16))
     (hr24 : NoH m.fs (m.reg 4 - 24)) (hr32 : NoH m.fs (m.reg 4 - 32)) :
-    Reaches code base (fun m' => m'.rip = f.ip.toNat ∧ m'.reg 4 = f.rsp ∧ m'.reg 5 = f.rbp ∧ m'.reg 3 = f.rbx ∧
+    Reaches code base (fun m' => m'.rip = f.ip.toNat ∧ m'.reg 4 = f.rsp ∧ m'.reg 5 = f.rbp ∧
       m'.reg 0 = tWord ∧ (∀ p, p ≠ 0 → p ≠ 1 → p ≠ 2 → p ≠ 3 → p ≠ 4 → p ≠ 5 → m'.reg p = m.reg p) ∧ m'.fs = m.fs ∧
       Chg m.fs ((m.reg 4).toNat - 32) (m.reg 4).toNat m.mem m'.mem ∧ Win m.fs L.dropLast m'.mem) m := by
   have e8 := sub8_toNat (r := m.reg 4) (by omega)
@@ -787,8 +786,6 @@ theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (h
     rw [a5, ← UInt64.add_assoc, hScratch_eq]; exact congrArg Hfr.ip hScr
   have i8 : read64 m2.mem (m2.fs + (hScratch + 8)) = f.rbp := by
     rw [a5, ← UInt64.add_assoc, hScratch_eq]; exact congrArg Hfr.rbp hScr
-  have i24 : read64 m2.mem (m2.fs + (hScratch + 24)) = f.rbx := by
-    rw [a5, ← UInt64.add_assoc, hScratch_eq]; exact congrArg Hfr.rbx hScr
   have i0 : read64 m2.mem (m2.fs + hScratch) = f.rsp := by
     rw [a5, hScratch_eq]; exact congrArg Hfr.rsp hScr
   refine stepH hd70 (by omega) (o := 0) (by rw [lPost]; omega) (fJ0 _ _) a1 ⟨_, .loadFsAbs⟩ fun m3 hx => ?_
@@ -803,11 +800,10 @@ theorem longjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (h
   cases hx
   refine stepH hd70 (by omega) (by rw [lPost]; omega) (fJ41 _ _) rfl ⟨_, .jmpReg (by decide)⟩ fun m3 hx => ?_
   cases hx
-  refine .done ⟨?_, ?_, ?_, ?_, rfl, fun p p0 p1 p2 p3 p4 p5 => ?_, a5, ?_, ?_⟩
+  refine .done ⟨?_, ?_, ?_, rfl, fun p p0 p1 p2 p3 p4 p5 => ?_, a5, ?_, ?_⟩
   · simp only [upd, ↓reduceIte, Nat.reduceEqDiff, i16]
   · simp only [upd, ↓reduceIte, Nat.reduceEqDiff, i0]
   · simp only [upd, ↓reduceIte, Nat.reduceEqDiff, i8]
-  · simp only [upd, ↓reduceIte, Nat.reduceEqDiff, i24]
   · simp only [upd, p0, p2, p3, p4, p5, ↓reduceIte]; rw [a3 p p4, g p p1 p2 p4]
   · show Chg _ _ _ _ m2.mem
     rw [a4]; exact (saveM_chg _ _ _ _).trans ((Chg.w4 _ _ h32 _ _ _ _).trans (popM_chg _ _ _ _ _))
@@ -872,7 +868,7 @@ theorem setjmp_run {code rest rest' : List UInt8} {base a e : Nat} {k : Int} (hk
     (hr24 : NoH m.fs (m.reg 4 - 24)) (hr32 : NoH m.fs (m.reg 4 - 32)) :
     Reaches code base (fun m' => m'.rip = a + 61 ∧ m'.reg = upd m.reg 0 nilWord ∧ m'.fs = m.fs ∧
       Chg m.fs ((m.reg 4).toNat - 32) (m.reg 4).toNat m.mem m'.mem ∧
-      Win m.fs (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (a + 56), m.reg 3⟩]) m'.mem) m := by
+      Win m.fs (L ++ [⟨m.reg 4 - 24, m.reg 5, UInt64.ofNat (a + 56)⟩]) m'.mem) m := by
   have lt := toNat_lt64 (m.reg 4)
   have e8 := sub8_toNat (r := m.reg 4) (by omega)
   have e16 : (m.reg 4 - 16).toNat = (m.reg 4).toNat - 16 := by simp only [UInt64.toNat_sub, UInt64.reduceToNat]; omega

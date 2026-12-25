@@ -375,7 +375,7 @@ setjmp's depth as at `t`, the other vregs unknown (`Act.land`, `kLand`). -/
 def landF (x t : Flow) : Flow :=
   let K := kOf x.k
   let Kt := kOf t.k
-  ⟨ofK fun v => if v = 4 then K v else if v = 16 then false else if spilled v then Kt v else if 17 ≤ v then false else true,
+  ⟨ofK fun v => if v = 4 then true else if v = 16 then false else if spilled v then Kt v else if 17 ≤ v then false else true,
     t.slots, if x.stk.length ≤ t.stk.length then t.stk.drop (t.stk.length - x.stk.length) else x.stk.map fun _ => true, fpAll⟩
 
 /-- A switch back to the `save-ctx q` at state `x`, the activation having left at state `t` (a call or

@@ -468,14 +468,24 @@
    and the macro definers (also tainted).  DEFVAR, DECLAIM, IN-PACKAGE,
    DEFSTRUCT and the CLOS definers are not here: what their compile registers
    is data (%FASL-EFFECT, %DS-REGISTER) or nothing, and the taint catches the
-   rest."
+   rest.  CL:DEFMACRO is let through (%FASL-MACRO-FORM-NAME); this is for a
+   program's own operator of that name."
   '("DEFMACRO" "DEFINE-COMPILER-MACRO" "DEFINE-SYMBOL-MACRO"
     "DEFSETF" "DEFINE-SETF-EXPANDER" "DEFINE-MODIFY-MACRO" "DEFCONSTANT"
     "DEFPACKAGE" "EVAL-WHEN" "DEFINE-PACKAGE" "DEFSYSTEM"))
 
+(defun %fasl-macro-form-name (forms)
+  "The macro a toplevel (DEFMACRO NAME ...) makes, or NIL.  Compiled by itself such a form
+   registers nothing as it is compiled (compiler.lisp, DEFMACRO): its module stores the expander
+   when it runs, so it is recorded like any other.  As source, every load compiled every macro of
+   a library, most of them never used once the library is loaded."
+  (let ((f (car forms)))
+    (and (consp f) (eq (car f) 'defmacro) (null (cdr forms))
+         (consp (cdr f)) (symbolp (cadr f)) (cadr f))))
+
 (defun %fasl-source-head-p (forms)
   (let ((f (car forms)))
-    (and (consp f) (symbolp (car f))
+    (and (consp f) (symbolp (car f)) (not (%fasl-macro-form-name forms))
          (member (symbol-name (car f)) (%fasl-source-heads) :test (function string=)))))
 
 (defun %fasl-walk-bc (bc fn)
@@ -571,7 +581,8 @@
                                        (and (or lam-bearing (%mvm-forms-define-methods-p forms)) t)
                                        consts
                                        (and (consp *fasl-effects*) (reverse (car *fasl-effects*)))
-                                       tails)))
+                                       tails
+                                       (%fasl-macro-form-name forms))))
                          (%fasl-encode rec)))))
                (error (e) (%fasl-reject (format nil "error while recording: ~a"
                                                 (ignore-errors (princ-to-string e)))))))))
@@ -658,6 +669,10 @@
 ;;;
 ;;; Only a module whose toplevel form does nothing but make its functions is
 ;;; packed (%FASL-FORM-INERT-P), so nothing is put off but the unpacking.
+;;;
+;;; A DEFMACRO's module is packed too: (:PACKED 2 HEAD LENGTH OCTETS), its NAMES the macro's
+;;; symbol.  Its expander is a stub, and the module runs when the macro is first used.  The 2
+;;; is for an image from before there were such modules: it reads the form's source instead.
 ;;; ------------------------------------------------------------------
 
 (defun %fasl-form-inert-p (rec)
@@ -676,8 +691,8 @@
 (defun %fasl-pack-module (bytes compress)
   "Recorded module BYTES packed, COMPRESS (octets -> octets) its compressor; or BYTES, when it
    is not one to unpack at a first call."
-  (let* ((rec (%fasl-decode bytes)) (effects (nth 10 rec)))
-    (if (not (and (consp (nth 7 rec)) (%fasl-form-inert-p rec)))
+  (let* ((rec (%fasl-decode bytes)) (effects (nth 10 rec)) (macro (nth 12 rec)))
+    (if (not (if (consp (nth 7 rec)) (%fasl-form-inert-p rec) (and macro (symbol-package macro))))
         bytes
         (let ((fb (%fb-new)) (unint (list nil nil)) (body (copy-list rec)))
           (setf (nth 10 body) nil)
@@ -685,13 +700,15 @@
           (if (and effects (car unint))
               bytes                     ; an uninterned symbol may be in both: one object
               (let* ((raw (%fb-bytes fb)) (z (funcall compress raw)))
-                (list :packed 1
-                      (%fasl-encode (list (nth 7 rec) effects (coerce (cadr unint) 'simple-vector)))
+                (list :packed (if macro 2 1)
+                      (%fasl-encode (list (or macro (nth 7 rec)) effects
+                                          (coerce (cadr unint) 'simple-vector)))
                       (length raw) (if (< (length z) (length raw)) z raw))))))))
 
 (defun %fasl-packed-head (pk)
   "Packed module PK's (NAMES EFFECTS SYMBOLS)."
-  (unless (and (eq (car pk) :packed) (eql (cadr pk) 1)) (%fasl-reject "bad packed module"))
+  (unless (and (eq (car pk) :packed) (or (eql (cadr pk) 1) (eql (cadr pk) 2)))
+    (%fasl-reject "bad packed module"))
   (%fasl-decode (nth 2 pk)))
 
 (defun %fasl-packed-record (symbols length octets)
@@ -795,8 +812,55 @@
       (setf (car cell) nil)
       t)))
 
+;; A packed macro's BOX is (EXPANDER . PACKED), PACKED what %FASL-PACKED-RECORD takes, NIL once
+;; it is unpacked.  Its stub closes over (BOX . :%ARGFN), which says to %EXPANDER-HAS-ENV-P that
+;; no lexical environment is in it.
+(defvar *packed-macro-code* nil "The code object those stubs share.")
+
+(defun %packed-macro-shim (form &rest extra)
+  "What a packed macro's expander is.  One argument is all the expander takes: see
+   %RUN-EXPANDER, which tries a second after a PROGRAM-ERROR."
+  (declare (ignore extra))
+  (let ((box (car (%get-cenv))))
+    (funcall (or (car box) (%packed-macro-unpack box)) form)))
+
+(defun %packed-macro-install (pk head)
+  "Load the packed module PK of a DEFMACRO: its effects, and an expander to unpack it."
+  (dolist (e (nth 1 head)) (%fasl-apply-effect e))
+  (let ((stub (%make-closure (function %packed-macro-shim)
+                             (cons (cons nil (cons (nth 2 head) (nthcdr 3 pk))) :%argfn))))
+    (setq *packed-macro-code* (%prim-aref stub 0))
+    (set-macro-function (nth 0 head) stub)
+    (nth 0 head)))
+
+(defun %packed-macro-unpack (box)
+  "Run the module in BOX and answer the expander it makes.  *MACRO-CAPTURE* takes it: the macro
+   may have been defined again since, and it is the stub that whoever has it goes on calling."
+  (let ((packed (cdr box)) (got (list nil)))
+    (if (null packed)
+        (car box)                       ; another thread has done it
+        (let ((p (catch '%fasl-reject
+                   (%fasl-prepare-record (apply (function %fasl-packed-record) packed)))))
+          (when (stringp p) (error "a macro cannot be unpacked: ~a" p))
+          (let ((modus.runtime::*macro-capture* got)) (eval (list '%fasl-module-marker p)))
+          (setf (car box) (car got))
+          (setf (cdr box) nil)
+          (car got)))))
+
+(defun %packed-macros-ensure ()
+  "Unpack every macro that is still packed."
+  (let ((code (and (boundp (quote *packed-macro-code*)) *packed-macro-code*)) (found nil))
+    (flet ((look (f)
+             (when (and code (functionp f) (eq (ignore-errors (%prim-aref f 0)) code))
+               (setq found (cons (car (%prim-aref f 1)) found)))))
+      (when modus.runtime::*macro-function-table* (maphash (lambda (k f) k (look f)) modus.runtime::*macro-function-table*))
+      (when modus.runtime::*macro-pkg-table*
+        (maphash (lambda (k al) k (dolist (e al) (look (cdr e)))) modus.runtime::*macro-pkg-table*)))
+    (dolist (box found) (when (cdr box) (%packed-macro-unpack box)))))
+
 (defun %packed-ensure (&optional name)
-  "Unpack function NAME's module if it is still packed, or with no NAME every one."
+  "Unpack function NAME's module if it is still packed, or with no NAME every one, macros too."
+  (unless name (%packed-macros-ensure))
   (when (and (boundp (quote *packed-code*)) *packed-code*)
     (let ((fns nil))
       (if name
@@ -1237,7 +1301,10 @@
                    (handler-case (%fasl-packed-head (cadr form)) (error (e) "head error")))))
        (if (stringp head)
            (%fasl-eval-source fx form)
-           (progn (%fasl-stat 2) (%packed-install (cadr form) head)))))
+           (progn (%fasl-stat 2)
+                  (if (eql (cadr (cadr form)) 2)
+                      (%packed-macro-install (cadr form) head)
+                      (%packed-install (cadr form) head))))))
     ((and (consp form) (eq (car form) '%fasl-module-marker))
      (let ((p (let ((t0 (get-internal-real-time)))
                 (prog1 (catch '%fasl-reject

@@ -9,6 +9,11 @@ installs a stub. The first call unpacks the function, defines it as loading its 
 and goes on to it (PACKED DEFUNS in `mvm/fasl.lisp`). `COMPILE` unpacks one without calling it.
 A function redefined before its first call is never unpacked, unless someone kept the old one.
 
+A `DEFMACRO` is packed the same way: its expander is unpacked when the macro is first used, which
+for most is never once the library is loaded. An image from before 2026-12-25 reads those forms
+from source, as every image did until then: compiling them was half of the time natrium took to
+load on hosted i386 (0.86 s, now 0.41 s), and their expanders 200 KB of the 1010 KB it kept.
+
 A hosted 32-bit image does this always, a bare one when `*PACKED-ON*` is true (`%PACKED-DEFUNS-P`
 in `mvm/fasl.lisp`). Others unpack every function as the pea loads: most boards load their libraries
 on a big machine, translate them all and save that. An image older than this declines the layer and

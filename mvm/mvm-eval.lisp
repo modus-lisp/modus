@@ -2697,6 +2697,18 @@
                                                   lam-offsets))))
       (%mvm-make-trampoline (svref cell 2) fn-table rt-table entry nil nil))))
 
+(defun %lazy-form-done (bc)
+  "The form whose module is BC has run, and is not to run again under this bytecode: forget what
+   is kept for another run.  Its closures were held by the table and the quote pool, and each
+   holds the module, so nothing a library's toplevel forms made was ever freed."
+  (let ((cell (and *lazy-forms* (gethash bc *lazy-forms*))))
+    (when cell
+      (when (consp (svref cell 3))
+        (dolist (site (svref cell 3)) (setf (aref (car *e2-const-pool*) (cdr site)) nil))
+        (setf (svref cell 3) nil))
+      (setf (svref cell 2) nil)
+      (remhash bc *lazy-forms*))))
+
 (defun %run-native-thunk (thunk)
   "Run a form's native THUNK in place of mvm-interpret: its primary value, with
    *MVM-LAST-MV* set as the interpreter leaves it ((count . secondaries), or NIL
@@ -5696,7 +5708,9 @@
                         (if %nt
                             ;; the form's own code from here: its conditions
                             ;; are the user's (see *JIT-NATIVE-RAN*)
-                            (progn (setq *jit-native-ran* t) (%run-native-thunk %nt))
+                            (progn (setq *jit-native-ran* t)
+                                   (prog1 (%run-native-thunk %nt)
+                                     (unless %cacheable (%lazy-form-done bc))))
                             (%mvm-wrap-escaping-result
                               (mvm-interpret bc :entry-point entry :function-table fn-table
                                              :runtime-table rt-table :return-raw nil

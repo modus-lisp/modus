@@ -665,6 +665,9 @@
 ;;; Macro table: maps macro-name-string → expander-function
 ;;; ============================================================
 (defvar *macro-function-table* nil)
+(defvar *macro-capture* nil
+  "A list whose CAR takes the next expander SET-MACRO-FUNCTION is given, which is then installed
+   nowhere: how fasl.lisp runs the module of a macro that was left packed.")
 (defvar *compiler-macro-function-table* nil
   "Hash-table: macro-name → %interp-closure expander, populated by
    cl-eval's DEFINE-COMPILER-MACRO handler.  Consulted by
@@ -1744,8 +1747,9 @@
    so a 3-arg call here has the FN in `fn` parameter slot but really
    that's the user's ENV, with the real new-value living in (first env).
    Detect that shape and re-route."
-  (%fasl-taint "set-macro-function")
+  (unless *macro-capture* (%fasl-taint "set-macro-function"))
   (cond
+    (*macro-capture* (setf (car *macro-capture*) fn))
     ;; 3-arg setf shape: (set-macro-function sym env new-value).
     ;; Here `fn` is actually the env argument and `(car env)` is the new value.
     ((and env (null (cdr env)))

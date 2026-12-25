@@ -20,7 +20,7 @@ hosted-many-threads stw-waking-sleeper worker-compile clone-tls native-tier-thre
 sap-heap-check sap-in-region mv-extras-parked"
 # thread-heap-space, once at each: --dynamic-space-size (an image that has no such option runs its
 # own heap).  4100MB with 16 MB thread heaps is where a wrong clear hits a running thread.
-SPACES="1500MB 4100MB"
+SPACES="256MB 1500MB 4100MB"
 OUT=$(mktemp -d) || exit 2
 trap 'rm -rf "$OUT"' EXIT
 export BIN OUT

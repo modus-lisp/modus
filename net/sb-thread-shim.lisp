@@ -115,8 +115,8 @@
 
 (defun %sb-threads-up ()
   "Make the process safe for a second thread to run Lisp in.  Idempotent.
-   Returns T, or NIL if the actor band could not be carved (in which case
-   MAKE-THREAD will refuse rather than hand back something broken).
+   Returns T, or NIL if the actor band or the lock arena could not be carved (in
+   which case MAKE-THREAD will refuse rather than hand back something broken).
 
    SIGNALS if the band carved but the seam did not actually arm, rather than
    latching a partial success: with the per-CPU mode word clear every
@@ -142,9 +142,14 @@
                             but the threads-live gate (#x10000DB8) is still 0, ~
                             so %RT-THREADS-ON refused.  The runtime-table lock ~
                             would be inert and B-lite's arena uncarved.")
-                    (progn
-                      (setq *sb-threads-up* t)
-                      t)))))))
+                    ;; NO LOCK ARENA, NO THREADS (hosted): the first worker to take the
+                    ;; runtime lock would stop the process (%RT-ENTER).  Say so here, where
+                    ;; it is an error the program can handle; a later call tries again.
+                    (if (and (fboundp '%rt-arena-carve) (zerop (funcall '%rt-arena-carve)))
+                        nil
+                        (progn
+                          (setq *sb-threads-up* t)
+                          t))))))))
 
 ;;; ============================================================
 ;;; THREADS
@@ -250,8 +255,10 @@
    A joined thread's slot is reused."
   ephemeral
   (if (not (%sb-threads-up))
-      (error "sb-thread:make-thread: modus could not carve the actor band, so ~
-              this image cannot start a thread.")
+      (error "sb-thread:make-thread: the heap has no room for the threads' own ~
+              heaps, which come out of it: it is too small, or too much of it is ~
+              live.  Start modus with a larger --dynamic-space-size (threads ~
+              need at least 256MB).")
       (let* ((worker (not (zerop (%tls-self-base))))
              ;; A THREAD STARTING A THREAD.  Everything below ends up where other
              ;; threads read it -- the thread table, the registry, the new
@@ -315,7 +322,8 @@
             (error "sb-thread:make-thread: no thread could be started (code ~D). ~
                     -1 = every thread slot is in use (bare x64 adds slots up ~
                     to 124 as threads start, while memory lasts; hosted has ~
-                    15), -2 = the thread page ~
+                    15, or fewer when the heap has room for fewer threads' ~
+                    heaps: a larger --dynamic-space-size), -2 = the thread page ~
                     could not be mapped, -3 = no stack, -4 = clone failed, ~
                     -5 = the child never acknowledged its slot."
                    slot)

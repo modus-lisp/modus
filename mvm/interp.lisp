@@ -1587,6 +1587,33 @@
 ;;; The Main Interpreter
 ;;; ============================================================
 
+;;; THE REGISTER FILE IS NOT A SEQUENCE TO THE RUNTIME.  Slot 0 is V0, the first argument, and a
+;;; vector whose slot 0 is the symbol %STRUCT-INSTANCE is a structure (cl-clos.lisp
+;;; %STRUCT-INSTANCE-P): SUBSEQ of the registers, at the call of a function given that symbol,
+;;; signalled "#S(NIL) is not of type SEQUENCE" -- so did writing a pea on an interpreted image
+;;; (%PEA-COLLECT-NEEDS walks a DEFSTRUCT's constants).  REPLACE said the same of the saved
+;;; registers, whose slot 0 is V4.  So: slot by slot.
+(defun %regs-save-callee (regs)
+  "A fresh vector of REGS' callee-saved V4..V13."
+  (let* ((n (- (+ +vreg-v13+ 1) +vreg-v4+)) (v (make-array n)) (i 0))
+    (loop (when (>= i n) (return v))
+      (setf (svref v i) (svref regs (+ +vreg-v4+ i)))
+      (setq i (+ i 1)))))
+
+(defun %regs-restore-callee (regs saved)
+  "V4..V13 of REGS back from SAVED (%REGS-SAVE-CALLEE)."
+  (let ((n (- (+ +vreg-v13+ 1) +vreg-v4+)) (i 0))
+    (loop (when (>= i n) (return regs))
+      (setf (svref regs (+ +vreg-v4+ i)) (svref saved i))
+      (setq i (+ i 1)))))
+
+(defun %regs-copy (from to)
+  "The whole register file FROM into TO; TO."
+  (let ((i 0))
+    (loop (when (>= i +num-vregs+) (return to))
+      (setf (svref to i) (svref from i))
+      (setq i (+ i 1)))))
+
 (defun %mvm-longjmp-restore (state)
   "Perform an MVM LONGJMP: pop the nearest jmp-buf saved by SETJMP (TRAP #x0510),
    restore the dynamic interp state it captured, set VR to a non-NIL marker so
@@ -1984,7 +2011,7 @@
                            (setf (mvm-stack state) (second frame))
                            (setf (svref regs +vreg-vfp+) (third frame))
                            (when (fourth frame)
-                             (replace regs (fourth frame) :start1 +vreg-v4+)))
+                             (%regs-restore-callee regs (fourth frame))))
                          (progn (setq %halted t) (setf (mvm-halted state) t)))))
                  ;; In-module call: push return frame, jump to the bytecode.
                  ;; SAVE VFP (the caller's frame array) in the frame: the
@@ -2007,7 +2034,7 @@
                    ;; caller's record, which restores what that caller saved.
                    (unless (eql opcode +op-tailcall+)
                      (push (list npc (mvm-stack state) (svref regs +vreg-vfp+)
-                                 (subseq regs +vreg-v4+ (+ +vreg-v13+ 1)))
+                                 (%regs-save-callee regs))
                            (mvm-call-stack state)))
                    (setf pc (if (< target (length ftab)) (aref ftab target) target))))))
           (#.+op-obj-set+
@@ -2474,7 +2501,7 @@
                  (setf (svref regs +vreg-vfp+) (third frame))
                  ;; restore the callee-saved range V4..V13 (see op-call)
                  (when (fourth frame)
-                   (replace regs (fourth frame) :start1 +vreg-v4+)))
+                   (%regs-restore-callee regs (fourth frame))))
                (progn (setq %halted t) (setf (mvm-halted state) t))))
           (#.+op-test-imm+
            (multiple-value-bind (va npc) (%ifetch-reg bc pc)
@@ -2791,7 +2818,7 @@
                  ;; the caller after this call survives the callee's frame.
                  ((integerp target)
                   (push (list npc (mvm-stack state) (svref regs +vreg-vfp+)
-                              (subseq regs +vreg-v4+ (+ +vreg-v13+ 1)))   ; callee-saved V4..V13, see op-call
+                              (%regs-save-callee regs))   ; callee-saved V4..V13, see op-call
                         (mvm-call-stack state))
                   (setf pc target))
                  ;; Higher-order mvm-eval bridge: a resolved native function object
@@ -3968,7 +3995,7 @@
                ;; of the restored file (restore-ctx's own operand register is
                ;; a different vreg and must not be used for this).
                (setf (gethash addr (%mvm-ensure-memory state))
-                     (list* npc vd (copy-seq regs)))
+                     (list* npc vd (%regs-copy regs (make-array +num-vregs+))))
                ;; Initial-save result = tagged fixnum 0.
                (reg-set regs vd (tag-fixnum 0))
                (setf pc npc))))
@@ -3977,14 +4004,14 @@
            (multiple-value-bind (vd npc) (%ifetch-reg bc pc)
              (let* ((addr (reg-get regs vd))
                     (saved (let ((m (mvm-memory state))) (and m (gethash addr m)))))
-               (if (and (consp saved) (typep (cddr saved) 'simple-vector))
+               (if (and (consp saved) (cddr saved))      ; not TYPEP: see %REGS-SAVE-CALLEE
                    (let ((resume-pc (car saved))
                          (result-reg (cadr saved))
                          (saved-regs (cddr saved)))
                      ;; Restore the saved register file, land the resume
                      ;; result (tagged fixnum 1) in save-context's result
                      ;; register, and jump to the save point.
-                     (replace regs saved-regs)
+                     (%regs-copy saved-regs regs)
                      (reg-set regs result-reg (tag-fixnum 1))
                      (setf pc resume-pc))
                    ;; No saved context (e.g. a hand-initialised area for a

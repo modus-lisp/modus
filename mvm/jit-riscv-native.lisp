@@ -145,7 +145,7 @@
   "The export table: a few words before %NRV-EXPORT-TABLE's code.  With native threads it has
    translate-riscv-threads.lisp's routines too."
   (let ((a (- (%val->word (function %nrv-export-table)) 3)) (found nil)
-        (count (if *rv-tls-window* 8 3)))
+        (count (if *rv-tls-window* 11 6)))
     (loop repeat 64
           until found
           do (setq a (- a 4))
@@ -153,7 +153,7 @@
                         (= (%nrv-u32 (+ a 8)) count))
                (setq found a)))
     (unless found (error "jit-riscv-native: no export table in the image"))
-    (let ((v (make-array 8 :initial-element nil)))
+    (let ((v (make-array 11 :initial-element nil)))
       (dotimes (i count)
         (let ((off (%nrv-u32 (+ found 12 (* 4 i)))))
           (setf (aref v i) (+ found (if (>= off #x80000000) (- off #x100000000) off)))))
@@ -395,8 +395,9 @@
 
 (defun %nrv-emit-pass (buf base fns decoded calls label-map undefined zero-divide pass2)
   "Emit FNS' code (DECODED: an instruction list for each) into BUF from its start: an alist
-   (NAME . POSITION).  Pass 1 fills LABEL-MAP; its sizes are pass 2's, as in
-   TRANSLATE-MVM-TO-RISCV.  BASE is 16-aligned, so aligned in BUF is aligned in memory."
+   (NAME . POSITION).  Pass 1 fills LABEL-MAP, and gives each function's end under the
+   complement of its start; %NRV-SHORTEN makes those pass 2's places.  BASE is 16-aligned,
+   so aligned in BUF is aligned in memory."
   (declare (ignore base))
   (setf (rv-buffer-position buf) 0)
   (let ((out nil))
@@ -429,8 +430,25 @@
             ((and (consp c) (= op +op-call+)) (%nrv-emit-late-call buf (cdr c) undefined))
             ((consp c) (%nrv-emit-load-object buf (first operands) (cdr c)))
             (t (translate-mvm-insn-riscv buf op operands npc :pass2 pass2
-                                         :label-map label-map :function-table calls))))))
+                                         :label-map label-map :function-table calls)))))
+      (unless pass2
+        (setf (gethash (lognot (second f)) label-map) (rv-current-offset buf))))
     (nreverse out)))
+
+(defun %nrv-shorten (fns decoded label-map)
+  "Choose the short branches (RV-PLAN-SHORT) and move LABEL-MAP's places to where they are
+   with them: 4 bytes less for each."
+  (let ((at 0))
+    (dolist (f fns)
+      (let* ((insns (pop decoded)) (start (gethash (second f) label-map))
+             (end (gethash (lognot (second f)) label-map)) (down 0))
+        (when insns
+          (rv-plan-short insns label-map)
+          (setq at (logand (+ at 15) -16) down (- start at))
+          (dolist (d insns)
+            (setf (gethash (car d) label-map) (- (gethash (car d) label-map) down))
+            (when (gethash (cdddr d) *rv-short*) (setq down (+ down 4))))
+          (setq at (- end down)))))))
 
 (defun %nrv-emit-module (buf base fns decoded fn-table rt)
   "FNS' code in BUF, for BASE: an alist (NAME . POSITION), or NIL (*NRV-WHY*)."
@@ -457,10 +475,12 @@
     (dolist (g *riscv-genarith-offsets*)
       (setf (gethash (cdr g) calls) (- (%nrv-image-fn-addr (car g)) base)))
     (setq undefined (- undefined base))
+    (dolist (insns decoded) (rv-plan-fused insns))
     (%nrv-emit-pass buf base fns decoded calls label-map undefined zero-divide nil)
     (when *riscv-unimpl-ops*                   ; no use in the second pass
       (setq *nrv-why* (list :unimplemented (mapcar (function car) (riscv-unimplemented-report))))
       (return-from %nrv-emit-module nil))
+    (%nrv-shorten fns decoded label-map)
     (dolist (l locals) (setf (gethash (car l) calls) (gethash (cdr l) label-map)))
     (%nrv-emit-pass buf base fns decoded calls label-map undefined zero-divide t)))
 
@@ -484,11 +504,15 @@
          (*rv-gc-collector-offset* (- (aref x 0) base))
          (*rv-hstack-push-slow-offset* (- (aref x 1) base))
          (*rv-hstack-pop-slow-offset* (- (aref x 2) base))
-         (*rv-guard-offset* (and (aref x 3) (- (aref x 3) base)))
-         (*rv-clamp-offset* (and (aref x 4) (- (aref x 4) base)))
-         (*rv-safepoint-offset* (and (aref x 5) (- (aref x 5) base)))
-         (*rv-safe-enter-offset* (and (aref x 6) (- (aref x 6) base)))
-         (*rv-safe-leave-offset* (and (aref x 7) (- (aref x 7) base)))
+         (*rv-guard-offset* (and (aref x 6) (- (aref x 6) base)))
+         (*rv-clamp-offset* (and (aref x 7) (- (aref x 7) base)))
+         (*rv-safepoint-offset* (and (aref x 8) (- (aref x 8) base)))
+         (*rv-safe-enter-offset* (and (aref x 9) (- (aref x 9) base)))
+         (*rv-safe-leave-offset* (and (aref x 10) (- (aref x 10) base)))
+         (*rv-shared-offsets* (vector (- (aref x 3) base) (- (aref x 4) base)
+                                      (- (aref x 5) base)))
+         (*rv-fused* (make-hash-table)) (*rv-short* (make-hash-table))
+         (*rv-last-cmp-rs1* +rv-t3+) (*rv-last-cmp-rs2* +rv-t4+)
          (*rv-locals-bytes* 0)
          (*rv-fn-starts* nil)
          (*riscv-li-const-patches* nil)

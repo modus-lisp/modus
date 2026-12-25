@@ -87,7 +87,7 @@
          (cbm (modus-int::%census-cons-bitmap)) (page (modus-int::%gc-meta-read (modus-int::%conv-addr #x10000E00) (modus-int::%gc-meta-scale)))
          (a (modus-int::%gc-old-lo)) (end (modus-int::%gc-old-hi)) (n 0) (clean 0))
     (flet ((slot (x)
-             (let ((v (mem-ref x :u64)))
+             (let ((v (modus-int::%gc-read64 x)))
                (when (and (= 1 (logand v 7)) (>= v lo) (< v hi))
                  (setq n (+ n 1))
                  (unless (= 0 (mem-ref (+ cards (ash (- x area) -9)) :u8))

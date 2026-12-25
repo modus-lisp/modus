@@ -2293,13 +2293,15 @@
        ;; Tagged increment: add 2 (one fixnum = shift 1, so +1 is +2 in tagged)
        (let* ((vd (vreg 0))
               (rd (resolve vd)))
-         (rv-emit-addi buf rd rd 2)))
+         (rv-emit-addi buf rd rd 2)
+         (store-result vd rd)))                  ; a spilled VD was only loaded
 
       (#.+op-dec+
        ;; Tagged decrement: sub 2
        (let* ((vd (vreg 0))
               (rd (resolve vd)))
-         (rv-emit-addi buf rd rd -2)))
+         (rv-emit-addi buf rd rd -2)
+         (store-result vd rd)))                  ; a spilled VD was only loaded
 
       ;; ---- Bitwise ----
       (#.+op-and+

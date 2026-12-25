@@ -21,7 +21,7 @@ def symResolve : Nat := 1650
 
 /-- `w` is something `%co-run` calls with the program's function `g`, the words `pre` before the value: a closure with the environment `e`, a function's address, a cons, a generic function. -/
 inductive FnC (E : Env) (P : Prog) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) (M : Nat → UInt8) (w : UInt64) : Nat → List UInt64 → Option UInt64 → Prop
-  | clo {g : Nat} {hd code e : UInt64} : isObj w nilWord = true → w &&& 15 = 9 → Wd E W fs M (w - 9) 8 hd → hd &&& 255 = 82 → Wd E W fs M (w + 7) 8 code → Wd E W fs M (w + 15) 8 e → P.ptr code = some g → G.hb (w - 9) → 2 ≤ hd.toNat / 256 →
+  | clo {g : Nat} {hd code e : UInt64} : isObj w nilWord = true → w &&& 15 = 9 → Wd E W fs M (w - 9) 8 hd → hd &&& 255 = 82 → Wd E W fs M (w + 7) 8 code → Wd E W fs M (w + 15) 8 e → P.ptr code = some g → G.hb (w - 9) → 2 ≤ hd.toNat / 256 → code &&& 7 ≠ 1 →
       FnC E P W G fs M w g [] (some e)
   | adr {g : Nat} : w &&& 15 ≠ 9 → w &&& 15 ≠ 1 → P.ptr w = some g → FnC E P W G fs M w g [] none
   | icl : w &&& 15 = 1 → G.hb (w - 1) → FnC E P W G fs M w funcallIC [w] none
@@ -29,7 +29,7 @@ inductive FnC (E : Env) (P : Prog) (W : UInt64 → Prop) (G : Gc) (fs : UInt64) 
 theorem FnC.keep {M M' : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UInt64} {ce : Option UInt64} (h : FnC E P W G fs M w g ar ce) (hM : ∀ y : UInt64, ¬ CcW fs y → ¬ W y → M' y.toNat = M y.toNat) :
     FnC E P W G fs M' w g ar ce := by
   cases h with
-  | clo a b c d e f g h i => exact .clo a b (c.keep hM) d (e.keep hM) (f.keep hM) g h i
+  | clo a b c d e f g h i k => exact .clo a b (c.keep hM) d (e.keep hM) (f.keep hM) g h i k
   | adr a b c => exact .adr a b c
   | icl a b => exact .icl a b
   | gen a b c d e => exact .gen a b (c.keep hM) d e
@@ -37,7 +37,7 @@ theorem Wd.weak {fs a v : UInt64} {n : Nat} {M : Nat → UInt8} (h : Wd E W fs M
 /-- Counted on over more changes, so over fewer. -/
 theorem FnC.weak {M : Nat → UInt8} {fs w : UInt64} {g : Nat} {ar : List UInt64} {ce : Option UInt64} (h : FnC E P W G fs M w g ar ce) (hW : ∀ y, W' y → W y) : FnC E P W' G fs M w g ar ce := by
   cases h with
-  | clo a b c d e f g h i => exact .clo a b (Wd.weak c hW) d (Wd.weak e hW) (Wd.weak f hW) g h i
+  | clo a b c d e f g h i k => exact .clo a b (Wd.weak c hW) d (Wd.weak e hW) (Wd.weak f hW) g h i k
   | adr a b c => exact .adr a b c
   | icl a b => exact .icl a b
   | gen a b c d e => exact .gen a b (Wd.weak c hW) d e

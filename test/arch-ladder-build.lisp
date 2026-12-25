@@ -21,7 +21,12 @@
    symbol and a FUNCALL error — hence the explicit package per case."
   (case arch
     (:x86-64    (funcall (intern "INSTALL-X64-TRANSLATOR" :modus.mvm.x64)))
-    (:aarch64   (install-aarch64-translator))
+    ;; boot/boot-aarch64.lisp puts the convention block at #x41100000 (x18), since
+    ;; #x10000000 is the PCIe window on QEMU virt.  The compiler has to be told, or
+    ;; every address not formed from x18 -- the SETJMP landing's reload of x18
+    ;; itself, the handler stack -- still names the window.
+    (:aarch64   (setq *conv-delta* (- #x41100000 #x10000000))
+                (install-aarch64-translator))
     (:i386      (funcall (intern "INSTALL-I386-TRANSLATOR" :modus.mvm.i386)))
     (:riscv64   (install-riscv-translator))
     (:ppc64     (install-ppc-translator))

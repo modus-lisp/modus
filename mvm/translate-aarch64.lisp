@@ -10577,7 +10577,8 @@
         (main      (incf *mvm-label-counter*))
         (park      (incf *mvm-label-counter*))
         (reenter   (incf *mvm-label-counter*))
-        (early-return (incf *mvm-label-counter*)))
+        (early-return (incf *mvm-label-counter*))
+        (co-full (incf *mvm-label-counter*)))
     ;; entry: jump over the subroutines to main
     (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i main :b))
 
@@ -10688,7 +10689,6 @@
           (co-done (incf *mvm-label-counter*))
           (oloop   (incf *mvm-label-counter*))
           (odone   (incf *mvm-label-counter*))
-          (co-full (incf *mvm-label-counter*))
           (havesize (incf *mvm-label-counter*))
           (young   (incf *mvm-label-counter*))
           (pfail   (incf *mvm-label-counter*))
@@ -10852,7 +10852,8 @@
     (a64-stp-offset buf +a64-x12+ +a64-x13+ +a64-sp+ 96)
     (a64-stp-offset buf +a64-x14+ +a64-x15+ +a64-sp+ 112)
     (a64-stp-offset buf +a64-x16+ +a64-x17+ +a64-sp+ 128)
-    ;; slot 144 (x18) is unused: the collector no longer touches x18.
+    ;; slot 144 (once x18's) keeps x24 as it was before the collection: see THE
+    ;; REQUEST MUST FIT below.
     (a64-str-unsigned buf +a64-x19+ +a64-sp+ 152)
     (a64-str-unsigned buf +a64-x20+ +a64-sp+ 160)
     (a64-str-unsigned buf +a64-x21+ +a64-sp+ 168)
@@ -10870,6 +10871,7 @@
     ;; STOP-THE-WORLD: park for another thread's region-0 collection, and a
     ;; safepoint poll that found nothing to do returns here.
     (emit-aarch64-stw-entry buf park early-return)
+    (a64-str-unsigned buf +a64-x24+ +a64-sp+ 144)
     ;; THIS THREAD IS COLLECTING (A FAULT INSIDE A COLLECTION STOPS THE
     ;; PROCESS): from here to the release the heap is not one a handler may
     ;; resume on.  x16/x17 are saved scratch.
@@ -11250,6 +11252,27 @@
       (a64-str-unsigned buf +a64-xzr+ +a64-x16+ 0))
     (emit-aarch64-stw-release buf)
     (emit-aarch64-gc-conc-exit buf)
+    ;; ---- THE REQUEST MUST FIT (translate-x64's HEAP EXHAUSTED checks) ----
+    ;; The gc-check goes on to the allocation when this returns; it does not
+    ;; compare again.  So a request that still does not fit ran past the limit:
+    ;; off the end of the heap, or into the semispace the next collection copies
+    ;; into (test/heap-exhausted-a64.lisp).  With threads compiled in every
+    ;; gc-check has the end it wants in x16 (x24 itself when it names no size),
+    ;; so the bytes wanted are the saved x16 less the saved x24.  x21/x22 still
+    ;; describe the space just filled; COPY_OBJECT's message says the rest, with
+    ;; the room below the limit as the semispace.  Bare metal keeps its guard
+    ;; band and is not checked here.
+    (when (and *a64-tls-window* *aarch64-linux-mode*)
+      (let ((fits (incf *mvm-label-counter*)))
+        (a64-ldr-unsigned buf +a64-x15+ +a64-sp+ 128)
+        (a64-ldr-unsigned buf +a64-x9+ +a64-sp+ 144)
+        (a64-sub-reg buf +a64-x15+ +a64-x15+ +a64-x9+ 0 0)     ; bytes wanted
+        (a64-add-reg buf +a64-x9+ +a64-x24+ +a64-x15+ 0 0)
+        (a64-cmp-reg buf +a64-x9+ +a64-x25+)
+        (let ((i (a64-current-index buf))) (a64-bcond buf +cc-cc+ 0) (a64-add-fixup buf i fits :bcond))
+        (a64-sub-reg buf +a64-x25+ +a64-x25+ +a64-x22+ 0 0)
+        (let ((i (a64-current-index buf))) (a64-b buf 0) (a64-add-fixup buf i co-full :b))
+        (a64-set-label buf fits)))
     (a64-set-label buf early-return)                    ; (entered no probe)
     ;; ---- restore mutator regs + RET ----
     (a64-ldr-unsigned buf +a64-x28+ +a64-sp+ 224)   ; restore trampoline VA into x28

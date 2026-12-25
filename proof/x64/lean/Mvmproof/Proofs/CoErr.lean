@@ -50,6 +50,53 @@ theorem hb_of (hS : S.Ok) {j : ι} {c : Bc} {κ : Nat → Ans} {M0 M : Nat → U
       len := bound_n
       al := bound_in }
 
+/-- New objects are none of the words the computations know each other by, nor among the bytes a binding writes, nor at the two pages the code takes for something else. -/
+structure HpOk (S : Sys ι) (c : Bc) : Prop where
+  zh : Zok S (Zh c S.h0 S.h1)
+  dis : ∀ y, S.Hp y → ¬ Zb keys c y
+  nb : ∀ y, S.Hp y → y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000
+theorem HpOk.zz {c : Bc} (h : HpOk S c) : Zok S (Zb keys c) := ⟨fun y q => h.zh.V y (.inl q), fun a ha i hi q => h.zh.off a ha i hi (.inl q)⟩
+
+/-- The words the computations know each other by that are the same in every epoch: all but the value in flight. -/
+def SwW0 (S : Sys ι) (a : UInt64) : Prop :=
+  a = S.G.cur ∨ ∃ k, a = S.G.state (S.id k) ∨ a = S.G.last (S.id k) ∨ a = S.fl k ∨ a = S.ss k ∨ ∃ o ∈ ctxOffs, a = S.G.save (S.id k) + o
+theorem SwW0.v (hS : S.Ok) {a : UInt64} (h : SwW0 S a) : In8 S.V0 a := by
+  rcases h with rfl | ⟨k, rfl | rfl | rfl | rfl | ⟨o, ho, rfl⟩⟩
+  · exact hS.sw0.cur
+  · exact hS.sw0.state _ (hS.id k)
+  · exact hS.sw0.last _ (hS.id k)
+  · exact (hS.sw0.scan _ (hS.id k)).1
+  · exact (hS.sw0.scan _ (hS.id k)).2 16 (by simp)
+  · exact hS.sw0.save _ (hS.id k) o ho
+/-- What makes `HpOk` so in every epoch: the bytes a binding writes are among `V0`, and none of a switch's. -/
+structure BcOk (S : Sys ι) (c : Bc) : Prop where
+  V : ∀ y, Zb keys c y → S.V0 y
+  off : ∀ a, SwW0 S a → In8 (fun y => ¬ Zb keys c y) a
+/-- And the coroutine's element of `*co-fns*`: in none of its words. -/
+theorem _root_.Mvmproof.Co.Sys.Ok.elz (hS : S.Ok) (j : ι) : Zok S (El (S.el j)) := by
+  refine ⟨fun y ⟨i, hi, e⟩ => .inr (.inl (e ▸ Sys.Vo.el hi)), fun a ha i hi q => ?_⟩
+  obtain ⟨i', hi', e⟩ := q
+  have k : a = S.c2 + 7 ∨ SwW0 S a := by
+    rcases ha with h | h | h
+    · exact .inr (.inl h)
+    · exact .inl h
+    · exact .inr (.inr h)
+  rcases k with rfl | k
+  · exact hS.ne j i hi i' hi' e
+  · exact (hS.hb (hS.old (e ▸ Sys.Vo.el hi')).1).2.2.1 (k.v hS i hi)
+theorem BcOk.hp {c : Bc} (h : BcOk S c) (hS : S.Ok) : HpOk S c := by
+  have nz : ∀ y, S.Hb y → ¬ Zb keys c y := fun y q z => (hS.hb q).2.2.1 (h.V y z)
+  refine ⟨⟨fun y q => q.elim (fun q => .inl (h.V y q)) fun q => hS.hp q, fun a ha i hi q => ?_⟩, fun y q => nz y (hS.new q), fun y q => (hS.hb (hS.new q)).2.2.2.2⟩
+  have k : a = S.c2 + 7 ∨ SwW0 S a := by
+    rcases ha with h | h | h
+    · exact .inr (.inl h)
+    · exact .inl h
+    · exact .inr (.inr h)
+  rcases k with rfl | k
+  · have := hS.old (Sys.Vo.c2 (S := S) hi)
+    exact q.elim (nz _ this.1) this.2
+  · exact q.elim (h.off a k i hi) fun q => (hS.hb (hS.new q)).2.2.1 (k.v hS i hi)
+
 end Mvmproof.Co.Entry
 namespace Mvmproof.Co.Catch
 variable [Gca]
@@ -130,6 +177,8 @@ theorem seg_K (hF : P.fn f = some F) {sum : Nat → Option Summ} (SU : ∀ g S, 
   · obtain ⟨a, b⟩ := R'.r 18 _ h8
     exact ⟨a, b.trans h18⟩
 
+theorem FrK.mv (h : FrK A K kn m sg va vl) (ρ : UInt64 → UInt64) : FrK (A.mv ρ) K kn m (fun i => ρ (sg i)) va vl :=
+  ⟨by show A.stack.map _ = _; rw [h.st, List.map_map]; rfl, fun i hi => congrArg (Option.map ρ) (h.sl i hi), h.r17, h.r18, h.r19⟩
 theorem FrK.back (h : FrK A K kn m sg va vl) {s1 : S} {K1 : Nat → Bool} {b : Bases} {w : List Ev} {va' vl' : UInt64} (k17 : K1 17 = false ∧ s1.reg 17 = va') (k18 : K1 18 = false ∧ s1.reg 18 = vl')
     (k19 : K1 19 = false ∧ s1.reg 19 = nilWord) : FrK (A.back s1 b w) (kBack K K1) kn m sg va' vl' := ⟨h.st, h.sl, k17, k18, k19⟩
 
@@ -155,8 +204,8 @@ structure AtC (A : Act) (K : Nat → Bool) : Prop where
   ent : Entered S.P j κ s []
   sp : (s.reg 4).toNat = S.Y.lo j + z
   sp0 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0)
+  al : (S.Y.lo j + z') % 8 = 0
   st : A.stack = []
-  up : A.up = []
   r17 : K 17 = false
   r18 : K 18 = false
   r19 : K 19 = false ∧ A.s.reg 19 = nilWord
@@ -170,17 +219,22 @@ structure AtC (A : Act) (K : Nat → Bool) : Prop where
 /-- The run ends, or switches away for good. -/
 def Quit (f pc : Nat) (A : Act) (K : Nat → Bool) : Prop :=
   ∃ R, Runs (S.Y.env j κ) P S.gc f pc z' A K R ∧ R.quits ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l
-/-- It returns a value, its bindings undone. -/
+/-- It returns a value, its bindings undone, `e` how things are then. -/
 def Rets (f pc : Nat) (A : Act) (K : Nat → Bool) : Prop :=
-  ∃ s1 K1 w, Runs (S.Y.env j κ) P S.gc f pc z' A K (.ret s1 K1 (S.sb j) w) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
-    Past S main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord
+  ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc f pc z' A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
+    Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord
 /-- **What is asked of `%take-pending-fault`** when a machine fault is pending. -/
-def TakeOk : Prop := ∀ A K, AtC S main j z z' d 0 c κ s A K → Quit S P j z' κ s takeFault 0 A K ∨ Rets S P main j z' c κ s takeFault 0 A K
+def TakeOk : Prop := ∀ e, (S.at e).Ok → ∀ A K, AtC (S.at e) main j z z' d 0 c κ s A K → Quit S P j z' κ s takeFault 0 A K ∨ Rets S P main j z' c κ s takeFault 0 A K
 /-- It ends in a longjmp to the handler `d`, its bindings undone; no machine fault is pending, or `%take-pending-fault` does with it what is asked. -/
 def Throws (f pc : Nat) (A : Act) (K : Nat → Bool) (tk : Prop) : Prop :=
-  ∃ s1 K1 B KB w, Runs (S.Y.env j κ) P S.gc f pc z' A K (.thr d s1 S.gs K1 B KB w) ∧ (∀ v, v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
-    Past S main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord ∧ (Flt (S.Y.env j κ) (S.W j) (S.Y.fs j) s1.mem ∨ tk)
+  ∃ e ρ s1 K1 B KB w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc f pc z' A K (.moved ρ (.thr d s1 S.gs K1 B KB w)) ∧ (∀ v, v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
+    Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) nilWord ∧ (Flt (S.Y.env j κ) ((S.at e).W j) (S.Y.fs j) s1.mem ∨ tk)
 end
+
+/-- A run of a function from its beginning with no collection is one with a collection that moves nothing. -/
+theorem _root_.Mvmproof.Co.Sys.Ok.still {ι : Type} [DecidableEq ι] {S : Sys ι} (hS : S.Ok) {j : ι} {κ : Nat → Ans} {P : Prog} {gc : Bool} {f pc z : Nat} {A : Act} {K : Nat → Bool} {F : Fn} {R : Ends} (hF : P.fn f = some F) (st : A.stack = [])
+    (ft : Fits F.n 0 z) (al : (S.Y.lo j + z) % 8 = 0) (h : Runs (S.Y.env j κ) P gc f pc z A K R) : Runs (S.Y.env j κ) P gc f pc z A K (R.mv _root_.id) :=
+  .still hF (by rw [st]; exact ft) ⟨hS.al j, al⟩ h
 
 /-! ## `Past` through what the code here writes -/
 section
@@ -244,7 +298,7 @@ theorem take_out {P : Prog} {z z' d : Nat} (hS : S.Ok) (hc : ∀ x ∈ Catch.all
       exact ⟨⟨fs, f⟩, ⟨fs, f⟩⟩)
   have k17 := kr 17 (by simp); have k18 := kr 18 (by simp); have k19 := kr 19 (by simp)
   rw [a.sb] at r
-  refine ⟨s1, K1, A.w, r, fun v hv => ?_, k19.2.trans a.r19.2, ?_⟩
+  refine ⟨S.e, _root_.id, s1, K1, A.w, hS, hS.still (hc (takeFault, takeFaultF) (by simp [Catch.all])) a.st (by unfold Fits; rw [show frameBytes takeFaultF.n = 160 from by decide]; omega) a.al r, fun v hv => ?_, k19.2.trans a.r19.2, ?_⟩
   · rcases hv with rfl | rfl | rfl | rfl
     · exact k16
     · exact k17.1
@@ -324,11 +378,12 @@ theorem acc_seg {k : UInt64} {ix : Nat} (o : Solo bound k ix) (kk : k ∈ keys) 
   exact mm y y1 nz.1 nz.2
 
 theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f = some F) (hS : S.Ok) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (md : (S.gp j).md = 2)
-    (zh : Zok S (Zh c S.h0 S.h1)) (dis : ∀ y, S.Hp y → ¬ Zb keys c y) (hz : 4000 ≤ z' ∧ z' ≤ z) (good : ∀ n, S.Y.Good j (κ n)) (ent : Entered S.P j κ s [])
+    (fa : ∀ e, (S.at e).Ok → HpOk (S.at e) c) (hz : 4000 ≤ z' ∧ z' ≤ z) (al : (S.Y.lo j + z') % 8 = 0) (good : ∀ n, S.Y.Good j (κ n)) (ent : Entered S.P j κ s [])
     (sp : (s.reg 4).toNat = S.Y.lo j + z) (sp0 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0)) (h : FrK A K kn 0 sg va vl) (r16 : K 16 = false ∧ A.s.reg 16 = tWord) (sb : A.sb = S.sb j) (hd : A.hd = d)
     (pa : Past S main j c bound κ s A.s.mem A.w va vl nilWord) (tk : Flt (S.Y.env j κ) (S.W j) (S.Y.fs j) A.s.mem ∨ TakeOk S P main j z (down 8 0 z') d c κ s) :
-    Quit S P j z' κ s f p0 A K ∨ ∃ A' K' sg' va' vl', FrK A' K' (knR kn r) 0 sg' va' vl' ∧ (∀ i, kn i = true → sg' i = sg i) ∧ (K' 16 = false ∧ A'.s.reg 16 = nilWord) ∧ A'.sb = S.sb j ∧ A'.up = A.up ∧ A'.hd = A.hd ∧ A'.hd0 = A.hd0 ∧
-      Past S main j c bound κ s A'.s.mem A'.w va' vl' nilWord ∧ ∀ R, Runs (S.Y.env j κ) P S.gc f pe z' A' K' R → Runs (S.Y.env j κ) P S.gc f p0 z' A K R := by
+    Quit S P j z' κ s f p0 A K ∨ ∃ e ρ A' K' sg' va' vl', (S.at e).Ok ∧ (∀ w : UInt64, w &&& 7 ≠ 1 ∨ w = nilWord → ρ w = w) ∧ FrK A' K' (knR kn r) 0 sg' va' vl' ∧ (∀ i, kn i = true → sg' i = ρ (sg i)) ∧ (K' 16 = false ∧ A'.s.reg 16 = nilWord) ∧ A'.sb = S.sb j ∧ A'.hd = A.hd ∧ A'.hd0 = A.hd0 ∧
+      Past (S.at e) main j c bound κ s A'.s.mem A'.w va' vl' nilWord ∧ ∀ R, Runs (S.Y.env j κ) P S.gc f pe z' A' K' R → Runs (S.Y.env j κ) P S.gc f p0 z' A K (R.mv ρ) := by
+  have zh := (fa S.e hS).zh; have dis := (fa S.e hS).dis
   have n8 := C.n
   have fs : A.sb.fs = S.Y.fs j := by rw [sb]; rfl
   have cc : ∀ y, CcW (S.Y.fs j) y → (S.Y.env j κ).O y := (pa.hb hS md dis).cx.cc
@@ -348,44 +403,46 @@ theorem catch_run (C : CatchF F p0 p1 p3 pe kn q r u3 u4 t1 t3 t4) (hF : P.fn f 
   have dn : down F.n A2.stack.length z' = down 8 0 z' := by rw [s2, n8]; rfl
   have ks : ∀ v, spilled v = false → K1 v = false → (K1 v || spilled v) = false := fun v h h' => by rw [h, h']; rfl
   have w2 : A2.w = A1.w := sm2.w
-  have E2 : AtC S main j z (down 8 0 z') d 0 c κ s (A2.enter A2.stack) (fun v => K1 v || spilled v) :=
-    { good := good, ent := ent, sp := sp, sp0 := sp0, st := rfl, up := s2, r17 := ks 17 rfl f2.r17.1, r18 := ks 18 rfl f2.r18.1, r19 := ⟨ks 19 rfl f2.r19.1, f2.r19.2⟩, na := na2, sb := sq.sb.trans sb
+  have E2 : AtC S main j z (down 8 0 z') d 0 c κ s (A2.sub 8) (fun v => K1 v || spilled v) :=
+    { good := good, ent := ent, sp := sp, sp0 := sp0, al := by unfold down; rw [show frameBytes 8 = 160 from by decide]; omega, st := rfl, r17 := ks 17 rfl f2.r17.1, r18 := ks 18 rfl f2.r18.1, r19 := ⟨ks 19 rfl f2.r19.1, f2.r19.2⟩, na := na2, sb := sq.sb.trans sb
       hd := sq.hd.trans hd, hd0 := sq.hd.trans hd, zz := by unfold down; omega
       past := by
         show Past S main j c bound κ s A2.s.mem A2.w (A2.s.reg 17) (A2.s.reg 18) nilWord
         rw [w2, f2.r17.2, f2.r18.2]; exact p2 }
-  have out : Quit S P j (down 8 0 z') κ s takeFault 0 (A2.enter A2.stack) (fun v => K1 v || spilled v) ∨ Rets S P main j (down 8 0 z') c κ s takeFault 0 (A2.enter A2.stack) (fun v => K1 v || spilled v) := by
+  have out : Quit S P j (down 8 0 z') κ s takeFault 0 (A2.sub 8) (fun v => K1 v || spilled v) ∨ Rets S P main j (down 8 0 z') c κ s takeFault 0 (A2.sub 8) (fun v => K1 v || spilled v) := by
     rcases tk1 with t | t
     · exact .inr (take_out hS hc md zh dis (by unfold down; rw [show frameBytes 8 = 160 from by decide]; omega) E2 (t.keep fun y h1 _ => m2 y h1))
-    · exact t _ _ E2
-  rcases out with ⟨R, q1, q2, q3, q4⟩ | ⟨s3, K3, w3, q1, q2, q3, p3'⟩
-  · exact .inl ⟨R, r1 _ (r2 _ (.callX hF fit2 C.i2 (by rw [dn]; exact q1) q2)), q2, q3, q4⟩
-  obtain ⟨A3, K3', e3A, e3K⟩ : ∃ A3 K3', A3 = A2.back s3 (S.sb j) w3 ∧ K3' = kBack K1 K3 := ⟨_, _, rfl, rfl⟩
-  have f3 : FrK A3 K3' kn 0 sg (s3.reg 17) (s3.reg 18) := by rw [e3A, e3K]; exact f2.back ⟨q2 17 (by simp), rfl⟩ ⟨q2 18 (by simp), rfl⟩ ⟨q2 19 (by simp), q3⟩
-  have r3 : ∀ R, Runs (S.Y.env j κ) P S.gc f (p1 + 2) z' A3 K3' R → Runs (S.Y.env j κ) P S.gc f p0 z' A K R := fun R hR => r1 _ (r2 _ (.call hF fit2 C.i2 (by rw [dn]; exact q1) (by rw [e3A, e3K] at hR; exact hR)))
-  have p3 : Past S main j c bound κ s A3.s.mem A3.w (s3.reg 17) (s3.reg 18) nilWord := by rw [e3A]; exact p3'
+    · exact t S.e hS _ _ E2
+  rcases out with ⟨R, q1, q2, q3, q4⟩ | ⟨e, ρ, s3, K3, w3, hT, q1, q2, q3, p3'⟩
+  · exact .inl ⟨R, r1 _ (r2 _ (.callX hF fit2 C.i2 (by rw [dn, n8]; exact q1) q2)), q2, q3, q4⟩
+  obtain ⟨A3, K3', e3A, e3K⟩ : ∃ A3 K3', A3 = (A2.mv ρ).back s3 (S.sb j) w3 ∧ K3' = kBack K1 K3 := ⟨_, _, rfl, rfl⟩
+  have fx := fun {w} => hS.fix good q1 (w := w)
+  have f3 : FrK A3 K3' kn 0 (fun i => ρ (sg i)) (s3.reg 17) (s3.reg 18) := by rw [e3A, e3K]; exact (f2.mv ρ).back ⟨q2 17 (by simp), rfl⟩ ⟨q2 18 (by simp), rfl⟩ ⟨q2 19 (by simp), q3⟩
+  have r3 : ∀ R, Runs (S.Y.env j κ) P S.gc f (p1 + 2) z' A3 K3' R → Runs (S.Y.env j κ) P S.gc f p0 z' A K (R.mv ρ) := fun R hR => r1 _ (r2 _ (.callG hF fit2 C.i2 (by rw [dn, n8]; exact q1) (by rw [e3A, e3K] at hR; exact hR)))
+  have p3 : Past (S.at e) main j c bound κ s A3.s.mem A3.w (s3.reg 17) (s3.reg 18) nilWord := by rw [e3A]; exact p3'
   have sb3 : A3.sb = S.sb j := by rw [e3A]; rfl
-  have u3 : A3.up = A.up ∧ A3.hd = A.hd ∧ A3.hd0 = A.hd0 := by rw [e3A]; exact ⟨sq.up, sq.hd, sq.hd0⟩
+  have u3 : A3.hd = A.hd ∧ A3.hd0 = A.hd0 := by rw [e3A]; exact ⟨sq.hd, sq.hd0⟩
+  have zT := (fa e hT).zh; have dT := (fa e hT).dis
   clear e3A e3K q1 q2 p3'
   -- the condition
   obtain ⟨b1, b2, b3, b4, b5, b6, b9, b0⟩ := C.e3
-  obtain ⟨A4, K4, f4, sm4, -, p4, -, r4, -⟩ := acc_seg (F := F) (f := f) (z' := z') solo_cc kcc_in hF hS md zh dis (fns1 H hb hc _).1 f3 (by rw [sb3]; rfl) p3 (l := []) (fun q hq => nomatch hq)
-    C.h3 b1 b2 b3 (.inl b4) (Nat.le_trans b5 hz.1) b6 (k' := knR kn r) (sg' := upd sg r (c.lk bound kcc sg 28 (c.vl A3.s.mem 28)).un) fun i hi => by
+  obtain ⟨A4, K4, f4, sm4, -, p4, -, r4, -⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_cc kcc_in hF hT md zT dT (fns1 H hb hc _).1 f3 (by rw [sb3]; rfl) p3 (l := []) (fun q hq => nomatch hq)
+    C.h3 b1 b2 b3 (.inl b4) (Nat.le_trans b5 hz.1) b6 (k' := knR kn r) (sg' := upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 28 (c.vl A3.s.mem 28)).un) fun i hi => by
       by_cases e : i = r
       · rw [e]; exact ⟨_, b0, Lb.ux.trans upd_eq.symm⟩
       · have hi : kn i = true := by unfold knR at hi; simpa [e] using hi
         exact ⟨_, b9 i (C.k8 i hi).1 hi, (Lb.sx i).trans (upd_ne e).symm⟩
   -- the exit is over
-  obtain ⟨sg4, hsg⟩ : ∃ sg4, sg4 = upd sg r (c.lk bound kcc sg 28 (c.vl A3.s.mem 28)).un := ⟨_, rfl⟩
+  obtain ⟨sg4, hsg⟩ : ∃ sg4, sg4 = upd (fun i => ρ (sg i)) r (c.lk bound kcc (fun i => ρ (sg i)) 28 (c.vl A3.s.mem 28)).un := ⟨_, rfl⟩
   rw [← hsg] at f4
   obtain ⟨c1, c2, c3, c4, c5, c6, c9, c0⟩ := C.e4
-  obtain ⟨A5, K5, f5, sm5, -, p5, -, r5, g5⟩ := acc_seg (F := F) (f := f) (z' := z') solo_ca kca_in hF hS md zh dis (fns1 H hb hc _).2 f4 (by rw [sm4.sb, sb3]; rfl) p4 (l := []) (fun q hq => nomatch hq)
+  obtain ⟨A5, K5, f5, sm5, -, p5, -, r5, g5⟩ := acc_seg (S := S.at e) (F := F) (f := f) (z' := z') solo_ca kca_in hF hT md zT dT (fns1 H hb hc _).2 f4 (by rw [sm4.sb, sb3]; rfl) p4 (l := []) (fun q hq => nomatch hq)
     C.h4 c1 c2 c3 (.inr ⟨_, c4⟩) (Nat.le_trans c5 hz.1) c6 (k' := knR kn r) (sg' := sg4) fun i hi => ⟨_, c9 i (by
         unfold knR at hi
         rcases Bool.or_eq_true _ _ ▸ hi with h | h
         · exact (C.k8 i h).1
         · rw [eq_of_beq h]; exact C.r8) hi, Lb.sx i⟩
   have s5 := sm4.trans sm5
-  exact .inr ⟨A5, K5, _, _, _, f5, fun i hi => by rw [hsg]; exact upd_ne (C.k8 i hi).2, g5 16 _ c0, s5.sb.trans sb3, s5.up.trans u3.1, s5.hd.trans u3.2.1, s5.hd0.trans u3.2.2, p5, fun R hR => r3 R (r4 R (r5 R hR))⟩
+  exact .inr ⟨e, ρ, A5, K5, _, _, _, hT, fun _ => fx, f5, fun i hi => by rw [hsg]; exact upd_ne (C.k8 i hi).2, g5 16 _ c0, s5.sb.trans sb3, s5.hd.trans u3.1, s5.hd0.trans u3.2, p5, fun R hR => r3 R (r4 R (r5 R hR))⟩
 end
 end Mvmproof.Co.Catch

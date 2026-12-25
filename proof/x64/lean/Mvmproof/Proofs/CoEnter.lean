@@ -135,14 +135,14 @@ theorem enter_run (H : Fns P) {A : Act} {K : Nat → Bool} {z : Nat} {x va : UIn
     (hx : K 0 = false ∧ A.s.reg 0 = x) (hi : IdOk x) (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1) (g : GA E gc W G p A.sb A.s.mem va)
     (g' : GA E gc W' G p' ⟨sarW (G.dlt x) 1, A.sb.gs⟩ A.s.mem va) (hp : Pass W A.sb.fs W' (sarW (G.dlt x) 1))
-    (hk : ∀ y, (E.kern A.w.length).wr y ≠ none → ∃ a, E.O a ∧ a.toNat = y) (has : E.aside (E.kern (A.w.length + 1))) :
+    (hk : ∀ y, (E.kern A.w.length).wr y ≠ none → ∃ a, E.O a ∧ a.toNat = y) :
     ∃ M1, (∀ y : UInt64, ¬ CcW A.sb.fs y → M1 y.toNat = enter1 G x A.s.mem y.toNat) ∧
       (Refused (E.kern A.w.length) (G.call x) M1 ∧ Runs E P gc coEnter 0 z A K (.off (.call (G.call x) M1 :: A.w)) ∨
       ∃ M2 B KB, (∀ y : UInt64, ¬ CcW A.sb.fs y → ¬ CcW (sarW (G.dlt x) 1) y → M2 y.toNat = enter2 G x (enter1 G x A.s.mem) y.toNat) ∧
         let w := .away (G.save x) (loadR G x M2 va (A.s.reg 18)) (Mvmproof.write64 M2 schedLock 0) ⟨sarW (G.dlt x) 1, A.sb.gs⟩ :: .call (G.call x) M1 :: A.w
         let a := E.kern (A.w.length + 1)
         Runs E P gc coEnter 0 z A K (.off w) ∧
-        Runs E P gc coEnter 0 z A K (.away 8 A.hd A.hd a.reg (a.oput (Mvmproof.write64 M2 schedLock 0)) ⟨a.fs, a.gs⟩ B KB w)) := by
+        (E.Held z a → Runs E P gc coEnter 0 z A K (.moved a.mv (.away 8 A.hd A.hd a.reg (a.oput (Mvmproof.write64 M2 schedLock 0)) ⟨a.fs, a.gs⟩ B KB w)))) := by
   have hF : P.fn coEnter = some coEnterF := H (coEnter, coEnterF) (by simp [Co.all])
   let ρ := Λv (Lam E gc W G p) A.sb A.s.reg A.s.mem
   have r0 : Rep1 ρ A coEnterF.n (Sy.enter coEnterF 1) A K := Rep1.enter (by decide) h0
@@ -237,7 +237,7 @@ theorem enter_run (H : Fns P) {A : Act} {K : Nat → Bool} {z : Nat} {x va : UIn
   have hd3 : A3.hd = A.hd := by rw [R3.hd]; exact R1.hd
   have go : ∀ R, Runs E P gc coEnter 92 z A3 K3 R → Runs E P gc coEnter 0 z A K R := fun R hR =>
     r1 R (.sys hF f1 rfl fs3 us3 (by rw [cl]; rfl) (by rw [R1.w]; exact hk) (r3 R hR))
-  refine .inr ⟨A3.s.mem, A3, K3, fun y h1 h2 => ?_, go _ (ew ▸ .restoreOff hF f3 rfl (by decide) e16.1 oA oL), ?_⟩
+  refine .inr ⟨A3.s.mem, A3.mv (E.kern (A.w.length + 1)).mv, K3, fun y h1 h2 => ?_, go _ (ew ▸ .restoreOff hF f3 rfl (by decide) e16.1 oA oL), fun has => ?_⟩
   · rw [R3.m y (by rw [b2]; exact h2)]
     show writeN (writeN (writeN A1.s.mem _ _ 8) _ _ 8) _ _ 8 y.toNat = _
     exact writeN_pt (writeN_pt (writeN_pt (mm1 y h1)))

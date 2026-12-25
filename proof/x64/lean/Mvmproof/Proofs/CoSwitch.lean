@@ -64,7 +64,7 @@ theorem transfer_run (H : Fns P) {A : Act} {K : Nat → Bool} {z : Nat} {x y v v
     (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 2) (g : GA E gc W G p A.sb A.s.mem va) (c : CtlOk G A.s.mem x y)
     (g' : GA E gc W' G p' ⟨sarW (G.dlt y) 1, A.sb.gs⟩ A.s.mem va) (hp : Pass W A.sb.fs W' (sarW (G.dlt y) 1))
     (lb : P.lab ip = some (coTransfer, 169)) (hbp : bp.toNat + 8 = E.lo + z) (hsp : sp.toNat + 160 = bp.toNat) (hs : sp.toNat < 2 ^ 61)
-    (hk : ∀ y, (E.kern A.w.length).wr y ≠ none → ∃ a, E.O a ∧ a.toNat = y) (has : E.aside (E.kern (A.w.length + 1))) :
+    (hk : ∀ y, (E.kern A.w.length).wr y ≠ none → ∃ a, E.O a ∧ a.toNat = y) (has : E.lo ≤ ((E.kern (A.w.length + 1)).reg 4).toNat → E.Held (z - 176) (E.kern (A.w.length + 1))) :
     ∃ M1, (∀ q : UInt64, ¬ CcW A.sb.fs q → M1 q.toNat = enter1 G y (gone G p x y v sp bp ip A.s.mem) q.toNat) ∧
       (Refused (E.kern A.w.length) (G.call y) M1 ∧ Runs E P gc coTransfer 0 z A K (.off (.call (G.call y) M1 :: A.w)) ∨
       ∃ M2, (∀ q : UInt64, ¬ CcW A.sb.fs q → ¬ CcW (sarW (G.dlt y) 1) q →
@@ -73,9 +73,9 @@ theorem transfer_run (H : Fns P) {A : Act} {K : Nat → Bool} {z : Nat} {x y v v
         let a := E.kern (A.w.length + 1)
         let M' := a.oput (Mvmproof.write64 M2 schedLock 0)
         Runs E P gc coTransfer 0 z A K (.off w) ∧
-        (Home E gc W G p P A.sb z a M' → ∃ s K', Runs E P gc coTransfer 0 z A K (.ret s K' A.sb w) ∧
-          (K' 16 = false ∧ s.reg 16 = readZ M' (p.c2 + 7) 8) ∧ (K' 17 = false ∧ s.reg 17 = a.reg 12) ∧ (K' 18 = false ∧ s.reg 18 = a.reg 14) ∧
-          (K' 19 = false ∧ s.reg 19 = nilWord) ∧ ∀ q : UInt64, ¬ CcW A.sb.fs q → s.mem q.toNat = writeN M' (p.c2 + 7) nilWord 8 q.toNat)) := by
+        (∀ W1 p1, Home E gc W1 G p1 P A.sb z a M' → ∃ s K', Runs E P gc coTransfer 0 z A K (.moved a.mv (.ret s K' A.sb w)) ∧
+          (K' 16 = false ∧ s.reg 16 = readZ M' (p1.c2 + 7) 8) ∧ (K' 17 = false ∧ s.reg 17 = a.reg 12) ∧ (K' 18 = false ∧ s.reg 18 = a.reg 14) ∧
+          (K' 19 = false ∧ s.reg 19 = nilWord) ∧ ∀ q : UInt64, ¬ CcW A.sb.fs q → s.mem q.toNat = writeN M' (p1.c2 + 7) nilWord 8 q.toNat)) := by
   have hF : P.fn coTransfer = some coTransferF := H (coTransfer, coTransferF) (by simp [Co.all])
   have S9 := s9_ok (E := E) (gc := gc) (W := W) (G := G) (p := p) H
   obtain ⟨or, t, t0, t1, t2, tc, tm, ⟨e4, t4, t4'⟩, t17, t18, t19, u0, u1, ⟨e2, u2, u2'⟩, ts⟩ :=
@@ -143,52 +143,52 @@ theorem transfer_run (H : Fns P) {A : Act} {K : Nat → Bool} {z : Nat} {x y v v
     r1 R (.saveCtx (sp := sp) (bp := bp) (ip := ip) hF f1 rfl (by decide) a4.1 a4.1 oS lb hbp (by rw [st1]; exact hsp) (r3 R hR))
   -- the call of `%co-enter`
   have dz : down coTransferF.n A3.stack.length z = z - 176 := by rw [st3]; show z - 16 - 160 - 0 = _; rw [Nat.sub_zero, Nat.sub_sub]
-  obtain ⟨M1, n1, alt⟩ := enter_run (E := E) (gc := gc) (W := W) (W' := W') (G := G) (p := p) (p' := p') H (A := A3.enter A3.stack) (K := fun v => K3 v || spilled v)
+  obtain ⟨M1, n1, alt⟩ := enter_run (E := E) (gc := gc) (W := W) (W' := W') (G := G) (p := p) (p' := p') H (A := A3.sub coTransferF.n) (K := fun v => K3 v || spilled v)
     (z := down coTransferF.n A3.stack.length z) (x := y) (va := va) rfl (by rw [dz]; omega) ⟨by rw [b0.1]; rfl, b0.2⟩ iy ⟨by rw [b17.1]; rfl, b17.2.trans h17.2⟩ (by rw [b18.1]; rfl)
     ⟨by rw [b19.1]; rfl, b19.2⟩ (by show readZ A3.s.mem (A3.sb.fs + nargsA) 4 = 1; rw [R3.sb]; exact na3) (by show GA E gc W G p A3.sb A3.s.mem va; rw [sb3]; exact g.keep mW)
     (by show GA E gc W' G p' ⟨_, A3.sb.gs⟩ A3.s.mem va; rw [sb3]; exact g'.pass hp mW) (by show Pass W A3.sb.fs W' _; rw [sb3]; exact hp)
-    (by show ∀ y, (E.kern A3.w.length).wr y ≠ none → _; rw [w3]; exact hk) (by show E.aside (E.kern (A3.w.length + 1)); rw [w3]; exact has)
+    (by show ∀ y, (E.kern A3.w.length).wr y ≠ none → _; rw [w3]; exact hk)
   have n1' : ∀ q : UInt64, ¬ CcW A.sb.fs q → M1 q.toNat = enter1 G y (gone G p x y v sp bp ip A.s.mem) q.toNat := fun q hq =>
     (n1 q (by show ¬ CcW A3.sb.fs q; rw [sb3]; exact hq)).trans (enter1_pt (m4 q hq))
   refine ⟨M1, n1', ?_⟩
-  have cX : ∀ R, R.quits → Runs E P gc coEnter 0 (down coTransferF.n A3.stack.length z) (A3.enter A3.stack) (fun v => K3 v || spilled v) R →
+  have cX : ∀ R, R.quits → Runs E P gc coEnter 0 (down coTransferF.n A3.stack.length z) (A3.sub coTransferF.n) (fun v => K3 v || spilled v) R →
       Runs E P gc coTransfer 0 z A K R := fun R q hR => go R (.callX hF f3 rfl hR q)
   rcases alt with ⟨a1, a2⟩ | ⟨M2, B, KB, n2, a1, a2⟩
   · refine .inl ⟨by rw [← w3]; exact a1, ?_⟩
     have := cX (.off _) trivial a2
-    rwa [show (A3.enter A3.stack).w = A.w from w3] at this
-  · have ew : (A3.enter A3.stack).w = A.w := w3
-    have eb : (A3.enter A3.stack).sb = A.sb := sb3
-    have e18 : (A3.enter A3.stack).s.reg 18 = A.s.reg 18 := b18.2
-    have eh : (A3.enter A3.stack).hd = A.hd := hd3
+    rwa [show (A3.sub coTransferF.n).w = A.w from w3] at this
+  · have ew : (A3.sub coTransferF.n).w = A.w := w3
+    have eb : (A3.sub coTransferF.n).sb = A.sb := sb3
+    have e18 : (A3.sub coTransferF.n).s.reg 18 = A.s.reg 18 := b18.2
+    have eh : (A3.sub coTransferF.n).hd = A.hd := hd3
     rw [ew, eb, e18] at a1 a2
     rw [eh] at a2
-    refine .inr ⟨M2, fun q h1 h2 => (n2 q (by rw [eb]; exact h1) h2).trans (enter2_pt (enter1_pt (m4 q h1))), cX (.off _) trivial a1, fun h => ?_⟩
-    have aw := go _ (.callA hF f3 rfl a2)
+    refine .inr ⟨M2, fun q h1 h2 => (n2 q (by rw [eb]; exact h1) h2).trans (enter2_pt (enter1_pt (m4 q h1))), cX (.off _) trivial a1, fun W1 p1 h => ?_⟩
+    have aw := go _ (.callA hF f3 rfl (a2 (dz ▸ has (by have := h.bp; have := h.sp; omega))))
     let a := E.kern (A.w.length + 1)
     let M' := a.oput (Mvmproof.write64 M2 schedLock 0)
     let w := Ev.away (G.save y) (loadR G y M2 va (A.s.reg 18)) (Mvmproof.write64 M2 schedLock 0) ⟨sarW (G.dlt y) 1, A.sb.gs⟩ :: .call (G.call y) M1 :: A.w
-    let A4 : Act := (A3.back2 a.reg M' ⟨a.fs, a.gs⟩ 0 A.hd w).set 4 2
-    let xc : Nat → UInt64 := fun i => if i = 0 then y else if i = 1 then v else if i = 2 then x else if i = 17 then a.reg 12 else a.reg 14
+    let A4 : Act := ((A3.mv a.mv).back2 a.reg M' ⟨a.fs, a.gs⟩ 0 A.hd w).set 4 2
+    let xc : Nat → UInt64 := fun i => if i = 0 then a.mv y else if i = 1 then a.mv v else if i = 2 then a.mv x else if i = 17 then a.reg 12 else a.reg 14
     obtain ⟨or, t, t0, t1, t2, tc, tm, ⟨e16, t16, t16'⟩, t17, t18, t19, ts⟩ := tC_cs (b := A.sb) (r := xc) (M := M') (by exact h.ga) h.val
-    have r4 : Rep1 (Λv (Lam E gc W G p) A.sb xc M') A4 coTransferF.n (syAt coTransferF [(4, .k 2)] 3) A4 (fun v => (kBack2 K3 v || v == 16) && v != 4) := by
-      refine Rep1.mid (by show A3.stack.drop _ = []; rw [st3]; rfl) ?_ ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl, h.nil⟩ ?_ fun q _ => rfl
+    have r4 : Rep1 (Λv (Lam E gc W1 G p1) A.sb xc M') A4 coTransferF.n (syAt coTransferF [(4, .k 2)] 3) A4 (fun v => (kBack2 K3 v || v == 16) && v != 4) := by
+      refine Rep1.mid (by show (A3.stack.map _).drop _ = []; rw [st3]; exact List.drop_nil) ?_ ⟨⟨rfl, rfl⟩, ⟨rfl, rfl⟩, rfl, h.nil⟩ ?_ fun q _ => rfl
       · intro q hq
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hq
         subst hq; exact ⟨rfl, rfl⟩
       · intro i hi
         have : i = 0 ∨ i = 1 ∨ i = 2 := by omega
         rcases this with rfl | rfl | rfl
-        · exact bs0
-        · exact bs1
-        · exact bs2
+        · exact congrArg (Option.map a.mv) bs0
+        · exact congrArg (Option.map a.mv) bs1
+        · exact congrArg (Option.map a.mv) bs2
     have sb4 : A4.sb = A.sb := h.sb
-    obtain ⟨A5, K5, R5, f5, r5⟩ := seg_goes (z := z) hF (Λ := Lam E gc W G p) (gc := gc) S9 (by rw [sb4]; exact Λv.ok) (by rw [sb4]; exact g.cc) r4 (pc := 170) (fuel := 3000) t0
+    obtain ⟨A5, K5, R5, f5, r5⟩ := seg_goes (z := z) hF (Λ := Lam E gc W1 G p1) (gc := gc) (s9_ok H) (by rw [sb4]; exact Λv.ok) (by rw [sb4]; exact g.cc) r4 (pc := 170) (fuel := 3000) t0
       (by omega) (by rw [sb4]; exact tc)
     rw [t1] at r5
     have c16 := R5.r 16 _ t16; rw [t16'] at c16
     have h5 : A5.hd = A5.hd0 := by rw [R5.hd, R5.hd0]; exact hh.trans (R3.hd0.trans R1.hd0).symm
-    have fin := Runs.resume (p := 169) (q := 4) (len := 0) hF (by unfold Fits; rw [h0]; show 160 + 8 + 8 * 0 + 40 ≤ z; omega) aw (Nat.le_refl _) (R3.hd0.trans R1.hd0) rfl (by decide)
+    have fin := Runs.resume (ρ := a.mv) (p := 169) (q := 4) (len := 0) hF (by unfold Fits; rw [h0]; show 160 + 8 + 8 * 0 + 40 ≤ z; omega) aw (Nat.le_refl _) (R3.hd0.trans R1.hd0) rfl (by decide)
       h.ip h.bp (Nat.zero_le _) h.sp (r5 _ (.ret hF f5 rfl h5)) nofun
     rw [show A5.sb = A.sb from R5.sb.trans sb4, show A5.w = w from R5.w] at fin
     exact ⟨_, _, fin, c16, R5.r 17 _ t17, R5.r 18 _ t18, R5.r 19 _ t19, fun q hq => by rw [R5.m q (by rw [sb4]; exact hq), tm]⟩

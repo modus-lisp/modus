@@ -262,5 +262,44 @@ theorem left_v (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 
     (hf.at c3 (by simp) b8 (by omega)).symm,
     hf.djv _ (by simp)⟩
 
+theorem id_ne {x y : UInt64} (hx : IdOk x) (hy : IdOk y) (h : y ≠ x) : y.toNat / 2 ≠ x.toNat / 2 := fun e =>
+  h (u64_eq (by have := hx.1; have := hy.1; omega))
+
+/-- The parked one's entry in the collector's table: the flag and the stack pointer. -/
+theorem left_fl (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G p.c2) (hx : IdOk x) (hy : IdOk y) (hn : y ≠ x) :
+    readZ (left G p x y v sp bp ip M) (shrW (G.scan x) 1) 8 = 1 := by
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩ := cpAt hc hx
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
+  have x2 := hx.2; have y2 := hy.2; have c3 := hc.2.2; have ne := id_ne hx hy hn
+  refine wrs_set (l := (trA G p x y v sp bp ip).take 10) (l' := trB G y) ?_
+  simp only [trB, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨hf.at c3 (by simp) a8 (by omega), hf.at c3 (by simp) a8 (by omega), hf.at c3 (by simp) a8 (by omega), a7.dj a8 (by omega), b8.dj a8 (by omega), hf.at c3 (by simp) a8 (by omega)⟩
+theorem left_ss (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G p.c2) (hx : IdOk x) (hy : IdOk y) (hn : y ≠ x) :
+    readZ (left G p x y v sp bp ip M) (shrW (G.scan x + 16) 1) 8 = sp := by
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩ := cpAt hc hx
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
+  have x2 := hx.2; have y2 := hy.2; have c3 := hc.2.2; have ne := id_ne hx hy hn
+  refine wrs_set (l := (trA G p x y v sp bp ip).take 6) (l' := (trA G p x y v sp bp ip).drop 7 ++ trB G y) ?_
+  simp only [trA, trB, List.drop, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨a10.dj a9 (by omega), a11.dj a9 (by omega), a12.dj a9 (by omega), a8.dj a9 (by omega),
+    hf.at c3 (by simp) a9 (by omega), hf.at c3 (by simp) a9 (by omega), hf.at c3 (by simp) a9 (by omega), a7.dj a9 (by omega), b8.dj a9 (by omega), hf.at c3 (by simp) a9 (by omega)⟩
+/-- The entry of one who neither leaves nor is entered. -/
+theorem left_scan (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G p.c2) (hx : IdOk x) (hy : IdOk y) {k : UInt64} (hk : IdOk k) (nx : k ≠ x) (ny : k ≠ y) {a : UInt64}
+    (ha : a = shrW (G.scan k) 1 ∨ a = shrW (G.scan k + 16) 1) : readZ (left G p x y v sp bp ip M) a 8 = readZ M a 8 := by
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12⟩ := cpAt hc hx
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
+  obtain ⟨-, -, -, -, -, -, -, c8, c9, -⟩ := cpAt hc hk
+  have x2 := hx.2; have y2 := hy.2; have c3 := hc.2.2; have k2 := hk.2
+  have n1 := id_ne hx hk nx; have n2 := id_ne hy hk ny
+  obtain ⟨t, c, t2⟩ : ∃ t, IsAt a (G.c.toNat / 2 + 48 * (k.toNat / 2) + 5120 + t) ∧ t ≤ 8 := by
+    rcases ha with rfl | rfl
+    · exact ⟨0, c8, by decide⟩
+    · exact ⟨8, c9, by decide⟩
+  refine wrs_rd ?_
+  simp only [trA, trB, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨hf.at c3 (by simp) c (by omega), b5.dj c (by omega), a1.dj c (by omega), a2.dj c (by omega), a3.dj c (by omega), a4.dj c (by omega),
+    a9.dj c (by omega), a10.dj c (by omega), a11.dj c (by omega), a12.dj c (by omega), a8.dj c (by omega),
+    hf.at c3 (by simp) c (by omega), hf.at c3 (by simp) c (by omega), hf.at c3 (by simp) c (by omega), a7.dj c (by omega), b8.dj c (by omega), hf.at c3 (by simp) c (by omega)⟩
+
 end
 end Mvmproof.Co

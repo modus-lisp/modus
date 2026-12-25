@@ -22,11 +22,14 @@ def G : Gc where
   win := 0x100000000000
   top x := if x = 2 then UInt64.ofNat T1 else 0
 
+def idn (j : Bool) : UInt64 := if j then 2 else 0
 def Y : Lay Bool where
   lo j := if j then 0x50000000 else 0x60000000
   hi j := if j then 0x50010008 else 0x60020000
   fs j := if j then fs1 else 0
   tab x := 0x800000 ≤ x.toNat ∧ x.toNat < 0xA00000
+  par j M := parOf (shrW (G.scan (idn j)) 1) (shrW (G.scan (idn j) + 16) 1) (if j then 0x50000000 else 0x60000000) M
+  ra w := w &&& 7 ≠ 1 ∨ w = nilWord
 
 /-- `f n`, `n` worked out first: the kernel does not do it again at each use. -/
 def force {α : Type} (n : Nat) (f : Nat → α) : α := match n with
@@ -53,8 +56,9 @@ theorem Rng.apart {l l' : List (Nat × Nat)} {n : Nat} (h : Rng l n) (ha : apart
   rw [Bool.or_eq_true, Nat.ble_eq, Nat.ble_eq] at this
   omega
 
-/-- The words a switch writes. -/
-def vs : List (Nat × Nat) := [(CA + 8, 8), (CA + 0x100, 64 * 64), (CA + 0x1400, 64 * 48), (CA + 0x2800, 64 * 8), (CA + 0x2A00, 64 * 8), (PG + 78200, 8), (PG + 78136, 8), (0x10000058, 8), (0x10000FC0, 8), (0x30000018, 8)]
+/-- The words a switch writes: those that are no object's, and the value in flight. -/
+def vs0 : List (Nat × Nat) := [(CA + 8, 8), (CA + 0x100, 64 * 64), (CA + 0x1400, 64 * 48), (CA + 0x2800, 64 * 8), (CA + 0x2A00, 64 * 8), (PG + 78200, 8), (PG + 78136, 8), (0x10000058, 8), (0x10000FC0, 8)]
+def vs : List (Nat × Nat) := vs0 ++ [(0x30000018, 8)]
 /-- What a binding on the coroutine writes: its window's two words, its binding stack with the cache, the counters of the keys. -/
 def vb : List (Nat × Nat) := [(fs1.toNat + 0x10000C50, 16), (0x32800000, 7424),
    (0x3300005e, 1), (0x3300005f, 1), (0x330000f1, 1), (0x33000152, 1), (0x33000161, 1), (0x33000187, 1), (0x3300018d, 1), (0x330001af, 1), (0x330001e5, 1),
@@ -64,10 +68,12 @@ def vb : List (Nat × Nat) := [(fs1.toNat + 0x10000C50, 16), (0x32800000, 7424),
    (0x330009a5, 1), (0x330009d6, 1), (0x330009f6, 1), (0x33000a7f, 1), (0x33000a8d, 1), (0x33000b32, 1), (0x33000b76, 1), (0x33000bf7, 1),
    (0x33000c1a, 1), (0x33000c75, 1), (0x33000d18, 1), (0x33000d1b, 1), (0x33000d1e, 1), (0x33000d20, 1), (0x33000d54, 1), (0x33000dc7, 1),
    (0x33000dcf, 1), (0x33000dd4, 1), (0x33000dd7, 1), (0x33000e64, 1), (0x33000e7c, 1), (0x33000eaa, 1), (0x33000f75, 1), (0x33000f7e, 1)]
-/-- The coroutine's element of `*co-fns*`. -/
-def ve : List (Nat × Nat) := [(0x34000018, 8)]
+/-- The elements of `*co-fns*`, main's and the coroutine's. -/
+def ve : List (Nat × Nat) := [(0x34000010, 16)]
 /-- New objects. -/
 def vh : List (Nat × Nat) := [(0x41000000, 0xF000000)]
+/-- Where objects may live. -/
+def ob : List (Nat × Nat) := [(0x20000000, 0x20010), (0x30000000, 0x1000), (0x34000000, 0x10000), (0x35000000, 0x10000), (0x36000000, 0x10000), (0x41000000, 0xF000000), (0x50100000, 0x10000), (0x51000000, 0x1000)]
 /-- What nobody can count on. -/
 def vr : List (Nat × Nat) := vs ++ (vb ++ (ve ++ vh))
 /-- The calling convention's words in the window at `b`; the handler frames there. -/
@@ -124,6 +130,8 @@ theorem O_iff {y : UInt64} : Y.O y ↔ ¬ Rng tr y.toNat := by
     · exact .inr (.inl (.inr h))
     · exact .inr (.inr (.inr h))
 
+/-- The words of the globals; the vector of `*co-fns*`; the new objects. -/
+def e0 : Ep := { cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, vf := 0x34000009, h0 := 0x41000000, h1 := 0x50000000 }
 /-- What the two know of the globals: main has no binding stack, the coroutine its own. -/
 def gp (j : Bool) : Gp := { md := if j then 2 else 0, cv := 0x20000009, c1 := 0x30000001, c2 := 0x30000011, wf := 0x66000000 }
 
@@ -139,7 +147,7 @@ def ws : List (Nat × Nat) :=
    (0x30000000, 354152202), (0x30000008, 2 * CA), (0x30000010, 512458890), (0x30000018, 0xDEAD0001),
    (0x10000DA8, PG), (0x10000040, 0x40000000), (0x10000050, 0x10000000),
    -- the control page: started, the windows, main's state and the coroutine's, its stack top; its save area
-   (CA, 1), (CA + 0x20, 0x100000000000), (CA + 0x2800, 2), (CA + 0x2808, 1), (CA + 0x2408, T1), (CA + 0x140, T1), (CA + 0x168, 0x7000),
+   (CA, 1), (CA + 0x20, 0x100000000000), (CA + 0x2800, 2), (CA + 0x2808, 1), (CA + 0x2408, T1), (CA + 0x140, T1), (CA + 0x168, 0x7000), (CA + 0x1430, 1), (CA + 0x1438, T1),
    -- the coroutine's window
    (fs1.toNat + 0x10000C30, fs1.toNat), (fs1.toNat + 0x10000C60, 0x65000000), (fs1.toNat + 0x10000C70, 0x66000000),
    -- the globals table
@@ -186,13 +194,34 @@ def S (gc : Bool) : Sys Bool where
   gc := gc
   G := G
   gs := 0x21000000
-  id j := if j then 2 else 0
-  gp := gp
-  c2 := 0x30000011
-  V y := Rng vr y.toNat
-  h0 := 0x41000000
-  h1 := 0x50000000
-  Q j M va := j = true → readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0 ∧ (∀ y : UInt64, ¬ Rng (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) y.toNat → M y.toNat = M0 y.toNat) ∧ 0x41000020 ≤ va.toNat
+  id := idn
+  md j := if j then 2 else 0
+  wf _ := 0x66000000
+  V0 y := Rng (vs0 ++ vb) y.toNat
+  Hb y := Rng ob y.toNat
+  Q e j M va := j = true → e = e0 ∧ readZ M (G.state 0) 8 = 2 ∧ readZ M (G.last 2) 8 = 0 ∧ (∀ y : UInt64, ¬ Rng (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) y.toNat → M y.toNat = M0 y.toNat) ∧ 0x41000020 ≤ va.toNat
+  e := e0
+theorem gp_eq {gc : Bool} (j : Bool) : (S gc).gp j = gp j := rfl
+theorem c2n {gc : Bool} : ((S gc).c2 + 7).toNat = 0x30000018 := by show ((0x30000011 : UInt64) + 7).toNat = _; decide +kernel
+theorem eln {gc : Bool} (k : Bool) : ((S gc).el k).toNat = if k then 0x34000018 else 0x34000010 := by
+  cases k
+  · show ((0x34000009 : UInt64) + shlW 0 2 + 7).toNat = 0x34000010; decide +kernel
+  · show ((0x34000009 : UInt64) + shlW 2 2 + 7).toNat = 0x34000018; decide +kernel
+theorem hp_iff {gc : Bool} {y : UInt64} : (S gc).Hp y ↔ 0x41000000 ≤ y.toNat ∧ y.toNat < 0x50000000 := Iff.rfl
+theorem V_in {gc : Bool} {y : UInt64} (h : (S gc).V y) : Rng vr y.toNat := by
+  unfold vr vs
+  rcases h with h | ⟨i, hi, h⟩ | h
+  · obtain ⟨r, hr, h⟩ := h
+    refine ⟨r, ?_, h⟩
+    rcases List.mem_append.mp hr with hr | hr <;> simp only [List.mem_append, hr, true_or, or_true]
+  · have ei : i.toUInt64.toNat = i := toU hi
+    rcases h with rfl | ⟨k, rfl⟩
+    · have e : ((S gc).c2 + 7 + i.toUInt64).toNat = 0x30000018 + i := by rw [nt_add (by rw [c2n, ei]; omega), ei, c2n]
+      exact ⟨(0x30000018, 8), by simp, by rw [e]; dsimp only; omega, by rw [e]; dsimp only; omega⟩
+    · have e : ((S gc).el k + i.toUInt64).toNat = (if k then 0x34000018 else 0x34000010) + i := by
+        rw [nt_add (by rw [eln, ei]; split <;> omega), ei, eln]
+      refine ⟨(0x34000010, 16), by simp [ve], ?_, ?_⟩ <;> rw [e] <;> dsimp only <;> split <;> omega
+  · exact ⟨(0x41000000, 0xF000000), by simp [vh], (hp_iff.mp h).1, by have := (hp_iff.mp h).2; dsimp only; omega⟩
 
 /-- `n` bytes at `a`: the program's, nobody's calling convention's, not a switch's. -/
 def good (a : UInt64) (n : Nat) (v : UInt64) : Bool :=
@@ -210,7 +239,7 @@ theorem good_ok {gc : Bool} {i j : Bool} {κ : Nat → Ans} {a : UInt64} {n : Na
   obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := this
   refine ⟨Lay.env_O.mpr (O_iff.mpr h1), ncc h2 h3, fun h => ?_⟩
   rcases h.1 with h | ⟨k, h⟩
-  · exact h4 h
+  · exact h4 (V_in h)
   · exact ncc h2 h3 h
 
 theorem rng_of {l : List (Nat × Nat)} {a : UInt64} {r : Nat × Nat} (h : r ∈ l) {m : Nat} (ha : IsAt a m) (h1 : r.1 ≤ m ∧ m + 8 ≤ r.1 + r.2) (h2 : m + 8 ≤ 2 ^ 64) : In8 (fun y => Rng l y.toNat) a := by
@@ -223,25 +252,25 @@ theorem rng_of {l : List (Nat × Nat)} {a : UInt64} {r : Nat × Nat} (h : r ∈ 
 theorem ctl_ok : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48 := by decide
 theorem c_half : G.c.toNat / 2 = CA := by decide
 
-theorem sw_s : WSw (fun y => Rng vs y.toNat) G where
-  cur := rng_of (r := (CA + 8, 8)) (by simp [vs]) (m := CA + 8) ⟨by decide⟩ (by decide) (by decide)
-  rtop := rng_of (r := (PG + 78200, 8)) (by simp [vs]) (m := PG + 78200) ⟨by decide⟩ (by decide) (by decide)
-  rwin := rng_of (r := (PG + 78136, 8)) (by simp [vs]) (m := PG + 78136) ⟨by decide⟩ (by decide) (by decide)
-  mtop := rng_of (r := (0x10000058, 8)) (by simp [vs]) (m := 0x10000058) ⟨by decide⟩ (by decide) (by decide)
-  lock := rng_of (r := (0x10000FC0, 8)) (by simp [vs]) (m := 0x10000FC0) ⟨by decide⟩ (by decide) (by decide)
+theorem sw_s0 : WSw (fun y => Rng vs0 y.toNat) G where
+  cur := rng_of (r := (CA + 8, 8)) (by simp [vs0]) (m := CA + 8) ⟨by decide⟩ (by decide) (by decide)
+  rtop := rng_of (r := (PG + 78200, 8)) (by simp [vs0]) (m := PG + 78200) ⟨by decide⟩ (by decide) (by decide)
+  rwin := rng_of (r := (PG + 78136, 8)) (by simp [vs0]) (m := PG + 78136) ⟨by decide⟩ (by decide) (by decide)
+  mtop := rng_of (r := (0x10000058, 8)) (by simp [vs0]) (m := 0x10000058) ⟨by decide⟩ (by decide) (by decide)
+  lock := rng_of (r := (0x10000FC0, 8)) (by simp [vs0]) (m := 0x10000FC0) ⟨by decide⟩ (by decide) (by decide)
   last x hx := by
     obtain ⟨-, -, -, -, b, -⟩ := cpAt ctl_ok hx
     have := hx.2; rw [c_half] at b
-    exact rng_of (r := (CA + 0x2A00, 64 * 8)) (by simp [vs]) b (by dsimp only; omega) (by unfold CA; omega)
+    exact rng_of (r := (CA + 0x2A00, 64 * 8)) (by simp [vs0]) b (by dsimp only; omega) (by unfold CA; omega)
   state x hx := by
     obtain ⟨-, -, -, -, -, b, -⟩ := cpAt ctl_ok hx
     have := hx.2; rw [c_half] at b
-    exact rng_of (r := (CA + 0x2800, 64 * 8)) (by simp [vs]) b (by dsimp only; omega) (by unfold CA; omega)
+    exact rng_of (r := (CA + 0x2800, 64 * 8)) (by simp [vs0]) b (by dsimp only; omega) (by unfold CA; omega)
   save x hx o ho := by
     obtain ⟨b1, b2, b3, b4, -⟩ := cpAt ctl_ok hx
     have := hx.2; rw [c_half] at b1 b2 b3 b4
-    have k : ∀ {a : UInt64} {m : Nat}, IsAt a m → CA + 0x100 ≤ m ∧ m + 8 ≤ CA + 0x100 + 64 * 64 → In8 (fun y => Rng vs y.toNat) a := fun h h' =>
-      rng_of (r := (CA + 0x100, 64 * 64)) (by simp [vs]) h h' (by unfold CA at h'; omega)
+    have k : ∀ {a : UInt64} {m : Nat}, IsAt a m → CA + 0x100 ≤ m ∧ m + 8 ≤ CA + 0x100 + 64 * 64 → In8 (fun y => Rng vs0 y.toNat) a := fun h h' =>
+      rng_of (r := (CA + 0x100, 64 * 64)) (by simp [vs0]) h h' (by unfold CA at h'; omega)
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     rcases ho with rfl | rfl | rfl | rfl
     · rw [UInt64.add_zero]; exact k b1 (by omega)
@@ -251,8 +280,8 @@ theorem sw_s : WSw (fun y => Rng vs y.toNat) G where
   scan x hx := by
     obtain ⟨-, -, -, -, -, -, -, b1, b2, b3, b4, b5⟩ := cpAt ctl_ok hx
     have := hx.2; rw [c_half] at b1 b2 b3 b4 b5
-    have k : ∀ {a : UInt64} {m : Nat}, IsAt a m → CA + 0x1400 ≤ m ∧ m + 8 ≤ CA + 0x1400 + 64 * 48 → In8 (fun y => Rng vs y.toNat) a := fun h h' =>
-      rng_of (r := (CA + 0x1400, 64 * 48)) (by simp [vs]) h h' (by unfold CA at h'; omega)
+    have k : ∀ {a : UInt64} {m : Nat}, IsAt a m → CA + 0x1400 ≤ m ∧ m + 8 ≤ CA + 0x1400 + 64 * 48 → In8 (fun y => Rng vs0 y.toNat) a := fun h h' =>
+      rng_of (r := (CA + 0x1400, 64 * 48)) (by simp [vs0]) h h' (by unfold CA at h'; omega)
     refine ⟨k b1 (by omega), fun o ho => ?_⟩
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ho
     rcases ho with rfl | rfl | rfl | rfl
@@ -261,17 +290,6 @@ theorem sw_s : WSw (fun y => Rng vs y.toNat) G where
     · exact k b4 (by omega)
     · exact k b5 (by omega)
 
-theorem _root_.Mvmproof.Co.WSw.mono {W W' : UInt64 → Prop} {G : Gc} (h : WSw W G) (m : ∀ y, W y → W' y) : WSw W' G where
-  cur i hi := m _ (h.cur i hi)
-  last x hx i hi := m _ (h.last x hx i hi)
-  save x hx o ho i hi := m _ (h.save x hx o ho i hi)
-  state x hx i hi := m _ (h.state x hx i hi)
-  scan x hx := ⟨fun i hi => m _ ((h.scan x hx).1 i hi), fun o ho i hi => m _ ((h.scan x hx).2 o ho i hi)⟩
-  rtop i hi := m _ (h.rtop i hi)
-  rwin i hi := m _ (h.rwin i hi)
-  mtop i hi := m _ (h.mtop i hi)
-  lock i hi := m _ (h.lock i hi)
-
 theorem Rng.app {l l' : List (Nat × Nat)} {n : Nat} (h : Rng l n ∨ Rng l' n) : Rng (l ++ l') n := by
   rcases h with ⟨r, a, b⟩ | ⟨r, a, b⟩
   · exact ⟨r, List.mem_append_left _ a, b⟩
@@ -279,42 +297,98 @@ theorem Rng.app {l l' : List (Nat × Nat)} {n : Nat} (h : Rng l n ∨ Rng l' n) 
 theorem Rng.or {l l' : List (Nat × Nat)} {n : Nat} : Rng (l ++ l') n → Rng l n ∨ Rng l' n := by
   rintro ⟨r, a, b⟩
   exact (List.mem_append.mp a).imp (fun h => ⟨r, h, b⟩) fun h => ⟨r, h, b⟩
+theorem sw_s : WSw (fun y => Rng vs y.toNat) G := sw_s0.mono fun _ h => Rng.app (.inl h)
 theorem vs_vr {y : UInt64} (h : Rng vs y.toNat) : Rng vr y.toNat := Rng.app (.inl h)
 theorem sw_ok : WSw (fun y => Rng vr y.toNat) G := sw_s.mono fun _ => vs_vr
 theorem v2_s : In8 (fun y => Rng vs y.toNat) (0x30000011 + 7) := rng_of (r := (0x30000018, 8)) (by simp [vs]) (m := 0x30000018) ⟨by decide +kernel +revert⟩ (by decide) (by decide)
 
-theorem clr_ok : Clr G 0x30000011 := by
+/-- No object is on the control page or the like. -/
+theorem clr_ob {c : UInt64} (h : In8 (fun y => Rng ob y.toNat) (c + 7)) : Clr G c := by
   have a : G.rtop.toNat = 0x32013178 := by decide
   have b : G.rwin.toNat = 0x32013138 := by decide
-  have c : mtop.toNat = 0x10000058 := by decide
+  have c' : mtop.toNat = 0x10000058 := by decide
   have d : schedLock.toNat = 0x10000FC0 := by decide
-  have e : ((0x30000011 : UInt64) + 7).toNat = 0x30000018 := by decide
   have f : G.c.toNat / 2 = 0x31000000 := c_half
-  constructor <;> simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, a, b, c, d, e, f] <;> omega
+  have h0 := h 0 (by decide)
+  have h7 := h 7 (by decide)
+  rw [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero] at h0
+  obtain ⟨x, hx⟩ : ∃ x, x = c + 7 := ⟨_, rfl⟩
+  have e7 : (x + (7 : Nat).toUInt64).toNat = (x.toNat + 7) % 2 ^ 64 := by rw [UInt64.toNat_add]; rfl
+  have lx := toNat_lt64 x
+  rw [← hx] at h0 h7
+  unfold Rng at h0 h7
+  simp only [ob, List.mem_cons, List.not_mem_nil, or_false, exists_eq_or_imp, exists_eq_left, e7] at h0 h7
+  constructor <;> simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq, a, b, c', d, f, ← hx] <;> omega
+theorem clr_ok : Clr G 0x30000011 := clr_ob (rng_of (r := (0x30000000, 0x1000)) (by simp [ob]) (m := 0x30000018) ⟨by decide +kernel +revert⟩ (by decide) (by decide))
 
+theorem hb_ok {gc : Bool} {y : UInt64} (h : (S gc).Hb y) : Y.O y ∧ (∀ k, ¬ CcW (Y.fs k) y) ∧ ¬ (S gc).V0 y ∧ (∀ c ∈ cfgWords, 8 ≤ (y - c).toNat) ∧ y ≠ 0xDEAD0000 ∧ y ≠ 0xDEAD1000 := by
+  have h : Rng ob y.toNat := h
+  have ly := toNat_lt64 y
+  refine ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk, h.apart (by decide), fun c hc => ?_, ?_, ?_⟩
+  · refine Nat.le_of_not_lt fun hl => ?_
+    have hc' : c.toNat + 8 ≤ 2 ^ 64 ∧ apart ob [(c.toNat, 8)] = true := by
+      simp only [cfgWords, List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨by decide, by decide +kernel⟩
+    have := (sub_in (x := y) (b := c) (lo := 0) (hi := 8) hc'.1).mp ⟨Nat.zero_le _, hl⟩
+    exact h.apart hc'.2 ⟨_, List.mem_singleton_self _, by dsimp only; omega, by dsimp only; omega⟩
+  all_goals
+    rintro rfl
+    exact h.apart (l' := [(0xDEAD0000, 0x1001)]) (by decide) ⟨_, List.mem_singleton_self _, by decide, by decide⟩
+theorem old_ok {gc : Bool} {y : UInt64} (h : (S gc).Vo y) : (S gc).Hb y ∧ ¬ (S gc).Hp y := by
+  obtain ⟨i, hi, h⟩ := h
+  have ei : i.toUInt64.toNat = i := toU hi
+  have k : ∀ {a : UInt64} {m : Nat} {r : Nat × Nat}, a.toNat = m → r ∈ ob → r.1 ≤ m ∧ m + 8 ≤ r.1 + r.2 ∧ m + 8 ≤ 0x41000000 → Rng ob (a + i.toUInt64).toNat ∧ ¬ (S gc).Hp (a + i.toUInt64) := fun {a m r} ha hr h => by
+    have e : (a + i.toUInt64).toNat = m + i := by rw [nt_add (by omega), ei, ha]
+    refine ⟨⟨r, hr, by omega, by omega⟩, fun q => ?_⟩
+    have q1 : 0x41000000 ≤ (a + i.toUInt64).toNat := q.1
+    omega
+  rcases h with rfl | ⟨j, rfl⟩
+  · exact k (m := 0x30000018) (r := (0x30000000, 0x1000)) c2n (by simp [ob]) (by decide)
+  · cases j
+    · exact k (m := 0x34000010) (r := (0x34000000, 0x10000)) (eln false) (by simp [ob]) (by decide)
+    · exact k (m := 0x34000018) (r := (0x34000000, 0x10000)) (eln true) (by simp [ob]) (by decide)
+theorem ne_ok {gc : Bool} (k : Bool) (i : Nat) (hi : i < 8) (i' : Nat) (hi' : i' < 8) : (S gc).c2 + 7 + i.toUInt64 ≠ (S gc).el k + i'.toUInt64 := by
+  intro h
+  have e := congrArg UInt64.toNat h
+  rw [nt_add (a := (S gc).c2 + 7) (b := i.toUInt64) (by rw [c2n, toU hi]; omega), nt_add (a := (S gc).el k) (b := i'.toUInt64) (by rw [eln, toU hi']; split <;> omega), toU hi, toU hi', eln, c2n] at e
+  split at e <;> omega
+theorem cfg0_ok {gc : Bool} (a : UInt64) (ha : a ∈ cfgWords) (i : Nat) (hi : i < 8) : Y.O (a + i.toUInt64) ∧ (∀ k, ¬ CcW (Y.fs k) (a + i.toUInt64)) ∧ ¬ (S gc).V0 (a + i.toUInt64) := by
+  have t : cfgWords.all (fun a => (List.range 8).all fun i => force (a + i.toUInt64).toNat fun y => !rng tr y && !rng (cr 0) y && !rng (cr fs1.toNat) y && !rng (vs0 ++ vb) y) = true := by decide +kernel
+  have := List.all_eq_true.mp (List.all_eq_true.mp t a ha) i (List.mem_range.mpr hi)
+  simp only [force_eq, Bool.and_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := this
+  exact ⟨O_iff.mpr h1, fun k => ncc h2 h3, h4⟩
+
+theorem par_ok {gc : Bool} (k : Bool) (M : Nat → UInt8) : Y.par k M = parOf ((S gc).fl k) ((S gc).ss k) (Y.lo k) M := by
+  have e1 : (S gc).fl k = shrW (G.scan (idn k)) 1 := rfl
+  have e2 : (S gc).ss k = shrW (G.scan (idn k) + 16) 1 := rfl
+  have e3 : Y.lo k = if k then 0x50000000 else 0x60000000 := rfl
+  rw [e1, e2, e3]
+  unfold Y
+  with_reducible rfl
+theorem Qt_ok {gc : Bool} {M M' : Nat → UInt8} (h : ∀ x, Y.O x → M x.toNat = M' x.toNat) (e : Ep) (j : Bool) (va : UInt64) (q : (S gc).Q e j M va) : (S gc).Q e j M' va := fun e => ⟨(q e).1, (In8.rd (sw_ok.state 0 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).2.1,
+    (In8.rd (sw_ok.last 2 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).2.2.1,
+    fun y hy => (h y (O_iff.mpr fun h => hy (Rng.app (.inl h)))).symm.trans ((q e).2.2.2.1 y hy), (q e).2.2.2.2⟩
 theorem S_ok {gc : Bool} : (S gc).Ok where
   id j := by cases j <;> exact ⟨by decide +kernel +revert, by decide +kernel +revert⟩
   inj {j k} h := by cases j <;> cases k <;> first | rfl | exact absurd h (by decide +kernel +revert)
   fs j := by cases j <;> decide +kernel +revert
-  c2 _ := rfl
-  O {y} h := by
-    have h : Rng vr y.toNat := h
+  O0 {y} h := by
+    have h : Rng (vs0 ++ vb) y.toNat := h
     exact ⟨O_iff.mpr (h.apart (by decide)), fun k hk => by have hk : CcW (Y.fs k) y := hk; rw [cc_iff] at hk; cases k <;> exact h.apart (by decide) hk⟩
-  sw := sw_ok
-  v2 i hi := vs_vr (v2_s i hi)
+  sw0 := sw_s0.mono fun _ h => Rng.app (.inl h)
   ctl := ctl_ok
-  clr := clr_ok
-  hp {y} h := Rng.app (.inr (Rng.app (.inr (Rng.app (.inr ⟨_, List.mem_singleton_self _, h.1, h.2⟩)))))
-  cfg a ha i hi := by
-    have t : cfgWords.all (fun a => (List.range 8).all fun i => force (a + i.toUInt64).toNat fun y => !rng tr y && !rng (cr 0) y && !rng (cr fs1.toNat) y && !rng vr y) = true := by decide +kernel
-    have := List.all_eq_true.mp (List.all_eq_true.mp t a ha) i (List.mem_range.mpr hi)
-    simp only [force_eq, Bool.and_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
-    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := this
-    exact ⟨O_iff.mpr h1, fun k => ncc h2 h3, h4⟩
-  Qup h q e := ⟨(q e).1, (q e).2.1, (q e).2.2.1, Nat.le_trans (q e).2.2.2 h⟩
-  Q h _ _ q e := ⟨(In8.rd (sw_ok.state 0 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).1,
-    (In8.rd (sw_ok.last 2 ⟨by decide, by decide⟩) fun y hy => h y (O_iff.mpr (hy.apart (by decide)))).symm.trans (q e).2.1,
-    fun y hy => (h y (O_iff.mpr fun h => hy (Rng.app (.inl h)))).symm.trans ((q e).2.2.1 y hy), (q e).2.2.2⟩
+  cfg0 := cfg0_ok
+  hb h := hb_ok h
+  clr0 _ h := clr_ob h
+  new {y} h := ⟨(0x41000000, 0xF000000), by simp [ob], (hp_iff.mp h).1, by have := (hp_iff.mp h).2; dsimp only; omega⟩
+  old h := old_ok h
+  ne := ne_ok
+  par := par_ok
+  al k := by cases k <;> decide +revert
+  ra _ h := h
+  Qup h q e := ⟨(q e).1, (q e).2.1, (q e).2.2.1, (q e).2.2.2.1, Nat.le_trans (q e).2.2.2.2 h⟩
+  Q := Qt_ok
 
 /-- VA, inside region 0. -/
 def va0 : UInt64 := 0x41000020
@@ -323,7 +397,7 @@ def vl0 : UInt64 := 0x4FF00000
 
 theorem W_near {gc : Bool} {j : Bool} {y : UInt64} (h : (S gc).W j y) : Rng (vr ++ cr 0 ++ cr fs1.toNat) y.toNat := by
   rcases h.1 with h | ⟨k, h⟩
-  · exact Rng.app (.inl (Rng.app (.inl h)))
+  · exact Rng.app (.inl (Rng.app (.inl (V_in h))))
   · have h : CcW (Y.fs k) y := h
     rw [cc_iff] at h
     cases k

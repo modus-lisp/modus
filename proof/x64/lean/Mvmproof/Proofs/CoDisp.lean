@@ -277,10 +277,10 @@ theorem run_r (cc : ∀ y, CcW A.sb.fs y → E.O y) (h : Fr A K 3 4 sg va vl) (k
 structure Site (E : Env) (P : Prog) (gc : Bool) (z pc : Nat) (A : Act) (K Ki : Nat → Bool) (g : Nat) : Prop where
   at_ : pc = 135 ∨ pc = 144 ∨ pc = 156 ∨ pc = 159
   ki : ∀ v, v ≠ 4 → K v = false → Ki v = false
-  quit : ∀ R, Runs E P gc g 0 (down 8 0 z) (A.enter A.stack) (fun v => Ki v || spilled v) R → R.quits → Runs E P gc Progv.coRun pc z A K R
-  ret : ∀ s1 K1 b w R, Runs E P gc g 0 (down 8 0 z) (A.enter A.stack) (fun v => Ki v || spilled v) (.ret s1 K1 b w) → Runs E P gc Progv.coRun (pc + 1) z (A.back s1 b w) (kBack Ki K1) R →
-    Runs E P gc Progv.coRun pc z A K R
-  thr : ∀ d s1 g' Kt B KB w, Runs E P gc g 0 (down 8 0 z) (A.enter A.stack) (fun v => Ki v || spilled v) (.thr d s1 g' Kt B KB w) → Runs E P gc Progv.coRun pc z A K (.thr d s1 g' Kt A K w)
+  quit : ∀ R, Runs E P gc g 0 (down 8 0 z) (A.sub 8) (fun v => Ki v || spilled v) R → R.quits → Runs E P gc Progv.coRun pc z A K R
+  ret : ∀ ρ s1 K1 b w R, Runs E P gc g 0 (down 8 0 z) (A.sub 8) (fun v => Ki v || spilled v) (.moved ρ (.ret s1 K1 b w)) → Runs E P gc Progv.coRun (pc + 1) z ((A.mv ρ).back s1 b w) (kBack Ki K1) R →
+    Runs E P gc Progv.coRun pc z A K (R.mv ρ)
+  thr : ∀ ρ d s1 g' Kt B KB w, Runs E P gc g 0 (down 8 0 z) (A.sub 8) (fun v => Ki v || spilled v) (.moved ρ (.thr d s1 g' Kt B KB w)) → Runs E P gc Progv.coRun pc z A K (.moved ρ (.thr d s1 g' Kt (A.mv ρ) K w))
 
 omit hz in
 theorem Site.ind {pc g : Nat} (hst : A.stack = []) (ft : Fits 8 0 z) (hp : pc = 135 ∨ pc = 159) (k4 : K 4 = false) (h4 : P.ptr (A.s.reg 4) = some g) : Site E P gc z pc A K (indK 4 K) g := by
@@ -288,10 +288,10 @@ theorem Site.ind {pc g : Nat} (hst : A.stack = []) (ft : Fits 8 0 z) (hp : pc = 
   have l : A.stack.length = 0 := by rw [hst]; rfl
   have ft : Fits coRunF.n A.stack.length z := by rw [l]; exact ft
   have dn : down 8 0 z = down coRunF.n A.stack.length z := by rw [l]; rfl
-  refine ⟨by omega, fun v h h' => by unfold indK; simp [h, h', spilled], fun R h q => ?_, fun s1 K1 b w R h h' => ?_, fun d s1 g' Kt B KB w h => ?_⟩
+  refine ⟨by omega, fun v h h' => by unfold indK; simp [h, h', spilled], fun R h q => ?_, fun ρ s1 K1 b w R h h' => ?_, fun ρ d s1 g' Kt B KB w h => ?_⟩
   · exact .callIndX hF ft hi (by decide) k4 h4 (by rw [← dn]; exact h) q
-  · exact .callInd hF ft hi (by decide) k4 h4 (by rw [← dn]; exact h) h'
-  · exact .callIndT hF ft hi (by decide) k4 h4 (by rw [← dn]; exact h)
+  · exact .callIndG hF ft hi (by decide) k4 h4 (by rw [← dn]; exact h) h'
+  · exact .callIndGT hF ft hi (by decide) k4 h4 (by rw [← dn]; exact h)
 
 omit hz in
 theorem Site.dir {pc g : Nat} (hst : A.stack = []) (ft : Fits 8 0 z) (hp : pc = 144 ∧ g = funcallIC ∨ pc = 156 ∧ g = funcallGF) : Site E P gc z pc A K K g := by
@@ -299,10 +299,10 @@ theorem Site.dir {pc g : Nat} (hst : A.stack = []) (ft : Fits 8 0 z) (hp : pc = 
   have l : A.stack.length = 0 := by rw [hst]; rfl
   have ft : Fits coRunF.n A.stack.length z := by rw [l]; exact ft
   have dn : down 8 0 z = down coRunF.n A.stack.length z := by rw [l]; rfl
-  refine ⟨by omega, fun v _ h' => h', fun R h q => ?_, fun s1 K1 b w R h h' => ?_, fun d s1 g' Kt B KB w h => ?_⟩
+  refine ⟨by omega, fun v _ h' => h', fun R h q => ?_, fun ρ s1 K1 b w R h h' => ?_, fun ρ d s1 g' Kt B KB w h => ?_⟩
   · exact .callX hF ft hi (by rw [← dn]; exact h) q
-  · exact .call hF ft hi (by rw [← dn]; exact h) h'
-  · exact .callT hF ft hi (by rw [← dn]; exact h)
+  · exact .callG hF ft hi (by rw [← dn]; exact h) h'
+  · exact .callGT hF ft hi (by rw [← dn]; exact h)
 
 /-- **From the look at the function to its call.** -/
 theorem run_s (cc : ∀ y, CcW A.sb.fs y → E.O y) (h : Fr A K 3 0 sg va vl) {x w : UInt64} (a : Ag A K x w) {g : Nat} {ar : List UInt64} {ce : Option UInt64} (f : FnC E P W' A.sb.fs A.s.mem w g ar ce) :

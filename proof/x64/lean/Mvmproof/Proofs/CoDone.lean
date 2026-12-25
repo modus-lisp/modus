@@ -37,6 +37,21 @@ theorem trB_v (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2
   refine wrs_rd ?_
   simp only [trB, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
   exact ⟨hf.djv _ (by simp), hf.djv _ (by simp), hf.djv _ (by simp), (hf.at c3 (by simp) b7 (by omega)).symm, (hf.at c3 (by simp) b8 (by omega)).symm, hf.djv _ (by simp)⟩
+
+/-- The entry in the collector's table of one who is not entered. -/
+theorem trB_scan (hc : G.c.toNat % 2 = 0 ∧ 2 ^ 17 ≤ G.c.toNat ∧ G.c.toNat < 2 ^ 48) (hf : Clr G c2) (hy : IdOk y) {k : UInt64} (hk : IdOk k) (ny : k ≠ y) {a : UInt64}
+    (ha : a = shrW (G.scan k) 1 ∨ a = shrW (G.scan k + 16) 1) : readZ (wrs (trB G y) M) a 8 = readZ M a 8 := by
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12⟩ := cpAt hc hy
+  obtain ⟨-, -, -, -, -, -, -, c8, c9, -⟩ := cpAt hc hk
+  have y2 := hy.2; have c3 := hc.2.2; have k2 := hk.2
+  have n2 := id_ne hy hk ny
+  obtain ⟨t, c, t2⟩ : ∃ t, IsAt a (G.c.toNat / 2 + 48 * (k.toNat / 2) + 5120 + t) ∧ t ≤ 8 := by
+    rcases ha with rfl | rfl
+    · exact ⟨0, c8, by decide⟩
+    · exact ⟨8, c9, by decide⟩
+  refine wrs_rd ?_
+  simp only [trB, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
+  exact ⟨hf.at c3 (by simp) c (by omega), hf.at c3 (by simp) c (by omega), hf.at c3 (by simp) c (by omega), b7.dj c (by omega), b8.dj c (by omega), hf.at c3 (by simp) c (by omega)⟩
 end
 
 variable {ι : Type} [DecidableEq ι] {S : Sys ι}
@@ -48,7 +63,7 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
     (h17 : K 17 = false ∧ A.s.reg 17 = va) (h18 : K 18 = false) (h19 : K 19 = false ∧ A.s.reg 19 = nilWord)
     (hna : readZ A.s.mem (A.sb.fs + nargsA) 4 = 1) (R0 : S.Runs1 j M0 A.s.mem va (A.s.reg 18)) (hjk : k ≠ j) (lv : S.live A.s.mem k) (dn : ¬ S.live A.s.mem j)
     (vn : readZ A.s.mem (S.c2 + 7) 8 ≠ 195932341)
-    (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = wrs (trB S.G (S.id k)) A.s.mem q.toNat) → S.Q k M' va) :
+    (hQ : ∀ M', (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs k) q → M' q.toNat = wrs (trB S.G (S.id k)) A.s.mem q.toNat) → S.Q S.e k M' va) :
     ∃ c M1, Runs (S.Y.env j κ) P S.gc coEnter 0 z A K (.off (.call c M1 :: A.w)) ∨
       ∃ a r M b, Leaves S.Y S.P j M0 (.away a r M b) ∧ ¬ S.live M j ∧ Runs (S.Y.env j κ) P S.gc coEnter 0 z A K (.off (.away a r M b :: .call c M1 :: A.w)) := by
   have iy := hS.id k
@@ -60,7 +75,7 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
     H h0 hz hy iy h17 h18 h19 hna (by rw [hsb]; exact R0.all.1 j j κ) (by rw [ek]; exact R0.all.1 k j κ)
     (by rw [fsb, ← hS.fs k]; exact hS.pass j k) (fun y hy => by
       obtain ⟨a, h1, h2⟩ := (hκ _).1 y hy
-      exact ⟨a, Lay.env_O.mpr h1, h2⟩) (hκ _).2.1
+      exact ⟨a, Lay.env_O.mpr h1, h2⟩)
   refine ⟨S.G.call (S.id k), M1, ?_⟩
   rcases alt with ⟨_, a2⟩ | ⟨M2, _, _, n2, a1, -⟩
   · exact .inl a2
@@ -104,8 +119,9 @@ theorem finish_keeps (hS : S.Ok) {P : Prog} (H : Fns P) {j k : ι} {κ : Nat →
   have all' : S.All Me va (A.s.reg 18) := R0.all.keep hS j fun y _ h1 h2 => (me y (h1 j) (h1 k)).trans (wrs_in (fun h => h2 j (hS.VW h)) inW)
   have ld : ∀ o ∈ [(0 : UInt64), 0x18, 0x38, 0x28], Mvmproof.read64 M2 (S.G.save (S.id k) + o) = Mvmproof.read64 Me (S.G.save (S.id k) + o) := fun o ho =>
     (read64_write64_dj _ _ (lk o ho)).symm
-  refine .inr ⟨_, _, Me, _, ⟨k, va, A.s.reg 18, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, rfl, ek, ⟨all', ?_, ?_, hQ Me me⟩, fun h => absurd ((lv' j).mp h) dn,
-    fun i hi => ⟨fun h => (R0.oth i hi).1 ((lv' i).mp h), fun o ho => (sv i o ho).trans ((R0.oth i hi).2 o ho)⟩⟩, fun h => dn ((lv' j).mp h), a1⟩
+  refine .inr ⟨_, _, Me, _, ⟨k, va, A.s.reg 18, hjk, (lv' k).mpr lv, ⟨?_, ?_, ?_, ?_⟩, rfl, rfl, rfl, ek, ⟨S.e, hS, all', ?_, ?_, hQ Me me⟩, fun h => absurd ((lv' j).mp h) dn,
+    fun i hi => ⟨fun h => (R0.oth i hi).1 ((lv' i).mp h), fun o ho => (sv i o ho).trans ((R0.oth i hi).2.1 o ho),
+      fun hk => (hS.par_eq ((rw8 (hS.scan i).1).trans (trB_scan hct hcl iy (hS.id i) (fun e => hk (hS.inj e)) (.inl rfl))) ((rw8 (hS.scan i).2).trans (trB_scan hct hcl iy (hS.id i) (fun e => hk (hS.inj e)) (.inr rfl)))).trans (R0.oth i hi).2.2⟩⟩, fun h => dn ((lv' j).mp h), a1⟩
   · show some (Mvmproof.read64 M2 (S.G.save (S.id k))) = some (Mvmproof.read64 Me (S.G.save (S.id k) + 0))
     rw [← ld 0 (by simp), UInt64.add_zero]
   · exact congrArg some (ld _ (by simp))

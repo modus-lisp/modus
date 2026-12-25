@@ -32,25 +32,28 @@ variable {ι : Type} [DecidableEq ι] {S : Sys ι} {P : Prog} {main j : ι} {z z
 
 /-- What a callee does, called last by `f`, `f` does. -/
 theorem Fin1.last (hF : P.fn f = some F) (st : A1.stack = []) (ft : Fits F.n 0 z') (i0 : F.body[pc]? = some (.call g)) (i1 : F.body[pc + 1]? = some (.skip true)) (i2 : F.body[pc + 1 + 1]? = some .ret) (hd : A1.hd = A1.hd0)
-    (r : ∀ R, Runs (S.Y.env j κ) P S.gc f pc z' A1 K1 R → Runs (S.Y.env j κ) P S.gc f 0 z' A K R) (hg : Fin1 S P main j z (down F.n 0 z') h c κ s g (A1.enter A1.stack) (fun v => K1 v || spilled v)) : Fin1 S P main j z z' h c κ s f A K := by
+    (r : ∀ R, Runs (S.Y.env j κ) P S.gc f pc z' A1 K1 R → Runs (S.Y.env j κ) P S.gc f 0 z' A K R) (hg : Fin1 S P main j z (down F.n 0 z') h c κ s g (A1.sub F.n) (fun v => K1 v || spilled v)) : Fin1 S P main j z z' h c κ s f A K := by
   have l : A1.stack.length = 0 := by rw [st]; rfl
   have ft1 : Fits F.n A1.stack.length z' := by rw [l]; exact ft
-  rcases hg with ⟨R, q1, q2, q3, q4⟩ | ⟨s5, K5, w5, q1, q2, q3, q4, past⟩ | ⟨s5, K5, B, KB, w5, q1, q2, q3, past, tk⟩
+  rcases hg with ⟨R, q1, q2, q3, q4⟩ | ⟨e, ρ, s5, K5, w5, hT, q1, q2, q3, q4, past⟩ | ⟨e, ρ, s5, K5, B, KB, w5, hT, q1, q2, q3, past, tk⟩
   · exact .inl ⟨R, r _ (.callX hF ft1 i0 (by rw [l]; exact q1) q2), q2, q3, q4⟩
-  · refine .inr (.inl ⟨(A1.back s5 (S.sb j) w5).s, kBack K1 K5, w5, r _ (.call hF ft1 i0 (by rw [l]; exact q1) (.skip hF ft1 i1 (.ret hF ft1 i2 hd))), fun v hv => ?_, q3, q4, past⟩)
+  · have ft2 : Fits F.n ((A1.mv ρ).back s5 (S.sb j) w5).stack.length z' := by show Fits F.n (A1.stack.map _).length z'; rw [List.length_map]; exact ft1
+    refine .inr (.inl ⟨e, ρ, ((A1.mv ρ).back s5 (S.sb j) w5).s, kBack K1 K5, w5, hT, r _ (.callG (R := .ret _ _ _ _) hF ft1 i0 (by rw [l]; exact q1) (.skip hF ft2 i1 (.ret hF ft2 i2 hd))), fun v hv => ?_, q3, q4, past⟩)
     rcases hv with rfl | rfl | rfl | rfl
     · exact q2 16 (by simp)
     · exact q2 17 (by simp)
     · exact q2 18 (by simp)
     · exact q2 19 (by simp)
-  · exact .inr (.inr ⟨s5, K5, A1, K1, w5, r _ (.callT hF ft1 i0 (by rw [l]; exact q1)), q2, q3, past, tk⟩)
+  · exact .inr (.inr ⟨e, ρ, s5, K5, A1.mv ρ, K1, w5, hT, r _ (.callGT hF ft1 i0 (by rw [l]; exact q1)), q2, q3, past, tk⟩)
 
 /-- How a callee is entered from a function so entered. -/
-theorem AtU.sub {d m k n n' : Nat} {ar ar' : List UInt64} {ce : Option UInt64} {Z : UInt64 → Prop} {sg : Nat → UInt64} {va vl : UInt64} (a : AtU S j z d c κ s ar n ce Z A K) (sm : Same A A1) (f1 : Fr A1 K1 k m sg va vl)
+theorem AtU.sub {d m k n n' N : Nat} {ar ar' : List UInt64} {ce : Option UInt64} {Z : UInt64 → Prop} {sg : Nat → UInt64} {va vl : UInt64} (a : AtU S j z d c κ s ar n ce Z A K) (sm : Same A A1) (f1 : Fr A1 K1 k m sg va vl)
     (hn : n' ≤ 4) (r : ∀ i, i < n' → K1 i = false ∧ A1.s.reg i = ar'.getD i nilWord) (na : readZ A1.s.mem (S.Y.fs j + nargsA) 4 = UInt64.ofNat ar'.length) (G : Got S j c κ s Z A1.s.mem va vl) :
-    AtU S j z d c κ s ar' n' none Z (A1.enter A1.stack) (fun v => K1 v || spilled v) where
+    AtU S j z d c κ s ar' n' none Z (A1.sub N) (fun v => K1 v || spilled v) where
   good := a.good
   ent := a.ent
+  inn := a.inn
+  al := a.al
   sp := a.sp
   sp0 := a.sp0
   st := rfl
@@ -169,7 +172,7 @@ theorem ic_ok {w v : UInt64} {Z : UInt64 → Prop} (hS : S.Ok) (zh : Zok S (Zh c
   rcases cons_run (d := 1) (a := 4) (b := 1) (pc := 23) (A := A1) (K := K1) (by rw [fs1]; exact H1.cx.g.w) (by rw [fs1]; exact H1.rm) hF (by rw [l1]; exact ft) rfl rfl (by decide) f1.r17 f1.r18 k4.1 k1.1 with
     ⟨s', q⟩ | ⟨lt, A2, K2, st2, sl2, sm2, m2, c1, c17, cr, r2⟩
   · have e : A1.w = [] := sm1.w.trans a.w
-    exact .inl ⟨_, r1 _ q, trivial, by show SwOk S.Y S.P j κ s A1.w; rw [e]; exact fun _ _ _ _ _ ⟨_, _, p, _⟩ _ => by simp at p, fun _ _ _ e => nomatch e⟩
+    exact .inl ⟨_, r1 _ q, trivial, by show SwOk S.Y S.P j κ s A1.w; rw [e]; exact .nil, fun _ _ _ e => nomatch e⟩
   rw [show A1.s.reg 4 = v from k4.2.trans x1, show A1.s.reg 1 = nilWord from k1.2] at m2
   have lo := H1.rm.lo; have hi := H1.rm.hi; have v1 := H1.rm.va_
   have up := G1.up

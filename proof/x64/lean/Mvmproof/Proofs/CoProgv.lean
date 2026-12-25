@@ -201,6 +201,9 @@ theorem post_run (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (hP : PFns P
     fun y hy => (m5 y hy).trans ((m4 y hy).trans ((m3 y hy).trans ((m2 y hy).trans (m1 y hy)))), fun R q hR => r1 R (r2 R q (r3 R (r4 R (r5 R hR))))⟩
 end
 
+theorem Fr.mv {A : Act} {K : Nat → Bool} {k m : Nat} {sg : Nat → UInt64} {va vl : UInt64} (h : Fr A K k m sg va vl) (ρ : UInt64 → UInt64) : Fr (A.mv ρ) K k m (fun i => ρ (sg i)) va vl :=
+  ⟨by show A.stack.map _ = _; rw [h.st, List.map_map]; rfl, fun i hi => congrArg (Option.map ρ) (h.sl i hi), h.r17, h.r18, h.r19⟩
+
 variable {ι : Type} [DecidableEq ι] {S : Sys ι}
 
 /-- What the user's function leaves when it returns `v`: the memory `M`, the log `w`, the allocation pointer `va` and its limit `vl`.  Its bindings are undone, between its switches the others did what they may, and what the others want of memory does not speak of the free part of the heap. -/
@@ -210,16 +213,16 @@ structure Past (S : Sys ι) (main j : ι) (c : Bc) (ks : List UInt64) (κ : Nat 
   ex : ∃ k l cl fv L, S.Runs1 j (memAt κ s l) M va vl ∧ SwOk S.Y S.P j κ s w ∧ LastE w l ∧ Entered S.P j κ s l ∧
     Resumed S j k M ∧ S.live M main ∧ Fv (S.Y.env j κ) S.gc (S.W j) (S.gp j) (S.Y.fs j) M (S.id j) cl fv L ∧ Zok S (El (fv + shlW (S.id j) 2 + 7)) ∧
     ∀ t M', t ≠ j → (∀ q : UInt64, ¬ CcW (S.Y.fs j) q → ¬ CcW (S.Y.fs t) q → ¬ Zb keys c q → ¬ (va.toNat ≤ q.toNat ∧ q.toNat < S.h1) →
-      M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) (writeN M (fv + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q t M' va
+      M' q.toNat = Co.wrs (endW S.G S.c2 (S.id j) v ++ trB S.G (S.id t)) (writeN M (fv + shlW (S.id j) 2 + 7) nilWord 8) q.toNat) → S.Q S.e t M' va
 
 /-- How `f` is entered with the coroutine's id and its first value, in the body of the 56 bindings: `z` bytes of stack under `%co-entry`'s frame, `d` handlers armed. -/
 structure At (S : Sys ι) (j : ι) (z d : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (A : Act) (K : Nat → Bool) : Prop where
   good : ∀ n, S.Y.Good j (κ n)
   ent : Entered S.P j κ s []
+  inn : S.In j s.mem (s.reg 12) (s.reg 14)
   sp : (s.reg 4).toNat = S.Y.lo j + z
   sp0 : s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0)
   st : A.stack = []
-  up : A.up = []
   r0 : K 0 = false ∧ A.s.reg 0 = S.id j
   r1 : K 1 = false ∧ A.s.reg 1 = readZ s.mem (S.c2 + 7) 8
   r17 : K 17 = false
@@ -237,12 +240,15 @@ structure At (S : Sys ι) (j : ι) (z d : Nat) (c : Bc) (κ : Nat → Ans) (s : 
   bnd : Bind.Stk keys c A.s.mem bound
   m : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ Zb keys c y → A.s.mem y.toNat = Co.wrs (begW S.G S.c2 (S.id j)) s.mem y.toNat
 
-/-- **What is asked of `%co-run`**: it ends the run, or switches away for good, or returns a value, its bindings undone.  It has two handlers over it, and no exit may go to them. -/
+/-- `%co-run` ends the run, or switches away for good, or returns a value, its bindings undone, `e` how things are then. -/
+def RunRes (S : Sys ι) (P : Prog) (main j : ι) (z : Nat) (c : Bc) (κ : Nat → Ans) (s : Stt) (A : Act) (K : Nat → Bool) : Prop :=
+  (∃ R, Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K R ∧ R.quits ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∨
+  ∃ e ρ s1 K1 w, (S.at e).Ok ∧ Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K (.moved ρ (.ret s1 K1 (S.sb j) w)) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
+    s1.reg 16 ≠ 195932341 ∧ Past (S.at e) main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) (s1.reg 16)
+
+/-- **What is asked of `%co-run`**.  It has two handlers over it, and no exit may go to them. -/
 def RunOk (S : Sys ι) (P : Prog) (main j : ι) (z h : Nat) (c : Bc) : Prop :=
-  ∀ κ s A K, At S j z (h + 2) c κ s A K →
-    (∃ R, Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K R ∧ R.quits ∧ SwOk S.Y S.P j κ s R.log ∧ ∀ l, Entered S.P j κ s l → Lives S.P j l → R ≠ .off l) ∨
-    ∃ s1 K1 w, Runs (S.Y.env j κ) P S.gc Progv.coRun 0 (down coEntryN 0 z) A K (.ret s1 K1 (S.sb j) w) ∧ (∀ v, v = 16 ∨ v = 17 ∨ v = 18 ∨ v = 19 → K1 v = false) ∧ s1.reg 19 = nilWord ∧
-      s1.reg 16 ≠ 195932341 ∧ Past S main j c bound κ s s1.mem w (s1.reg 17) (s1.reg 18) (s1.reg 16)
+  ∀ κ s A K, At S j z (h + 2) c κ s A K → RunRes S P main j z c κ s A K
 
 /-- The instructions of the stretch. -/
 structure ProgvFn (F : Fn) : Prop where
@@ -252,11 +258,13 @@ structure ProgvFn (F : Fn) : Prop where
 
 /-- **`progv` and its handler are transparent**: what is asked of the middle's instructions 13770 to 14551 holds if `%co-run` does what is asked of it. -/
 theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.Ok) (H : Fns P) (hP : PFns P) (hF : P.fn coEntry = some F) (hn : F.n = coEntryN) (HF : ProgvFn F) (hz : 8000 ≤ z) (hh : h + 1 < 512)
-    (md : (S.gp j).md = 2) (zz : Zok S (Zb keys c)) (mv : ∀ κ, MvFix S j c κ)
-    (fresh : ∀ κ s, (∀ n, S.Y.Good j (κ n)) → Entered S.P j κ s [] → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Fresh S j c κ s.mem)
+    (md : (S.gp j).md = 2) (zz : ∀ e, (S.at e).Ok → Zok (S.at e) (Zb keys c)) (mv : ∀ κ, MvFix S j c κ)
+    (fresh : ∀ (κ : Nat → Ans) (s : Stt), (∀ n, S.Y.Good j (κ n)) → S.In j s.mem (s.reg 12) (s.reg 14) → s.reg 4 = Mvmproof.read64 s.mem (S.G.save (S.id j) + 0) → Fresh S j c κ s.mem)
     (run : RunOk S P main j z h c) : BodyOk S P main j z h c := by
-  intro κ s A K sg va vl hκ E h4 h5 fr s0 s1 s2 ns sb w0 hd hd0 R0 b0 st0 hm hva
-  have FR := fresh κ s hκ E h5
+  intro κ s A K sg va vl hκ E I h4 h5 fr s0 s1 s2 ns sb w0 hd hd0 R0 b0 st0 hm hva
+  have zT := zz
+  have zz : Zok S (Zb keys c) := zz S.e hS
+  have FR := fresh κ s hκ I h5
   have fsb : A.sb.fs = S.Y.fs j := by rw [sb]; rfl
   have bW : ∀ q ∈ begW S.G S.c2 (S.id j), SwW S q.1 := by
     simp only [begW, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
@@ -291,8 +299,8 @@ theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.O
   have qn : ∀ {R : Ends} {d : Nat}, R.quits → R.to ≠ some d := fun q => by rw [q.to]; nofun
   have dn : down F.n A2.stack.length z = down coEntryN 0 z := by rw [st2, hn]; rfl
   have ks : ∀ v, spilled v = false → K2 v = false → (K2 v || spilled v) = false := fun v h h' => by rw [h, h']; rfl
-  have E2 : At S j z (h + 2) c κ s (A2.enter A2.stack) (fun v => K2 v || spilled v) :=
-    { good := hκ, ent := E, sp := h4, sp0 := h5, st := rfl, up := st2
+  have E2 : At S j z (h + 2) c κ s (A2.sub F.n) (fun v => K2 v || spilled v) :=
+    { good := hκ, ent := E, inn := I, sp := h4, sp0 := h5, st := rfl
       r0 := ⟨ks 0 rfl k0, e0.trans ((g1 0 (by decide)).trans s0)⟩
       r1 := ⟨ks 1 rfl k1, e1.trans ((g1 1 (by decide)).trans s1)⟩
       r17 := ks 17 rfl f2.r17.1, r18 := ks 18 rfl f2.r18.1, r19 := ⟨ks 19 rfl f2.r19.1, f2.r19.2⟩
@@ -303,24 +311,26 @@ theorem body_ok {P : Prog} {F : Fn} {main j : ι} {z h : Nat} {c : Bc} (hS : S.O
       bs := b2
       bnd := stk_off st0 b0.bs (by decide +kernel) fun y h => m12 y ((hS.O (zz.V y h)).2 j)
       m := fun y h1 h2 => (m12 y h1).trans (hm y h1 h2) }
-  rcases run κ s _ _ E2 with ⟨R, q1, q2, q3, q4⟩ | ⟨s1', K3, w, q1, q2, q3, q4, past⟩
+  rcases run κ s _ _ E2 with ⟨R, q1, q2, q3, q4⟩ | ⟨e, ρ, s1', K3, w, hT, q1, q2, q3, q4, past⟩
   · refine .inl ⟨R, ⟨go (qn q2) (.callX hF fits HF.call (by rw [dn]; exact q1) q2), q3, q4⟩, qn q2⟩
   · -- the value
-    have f3 : Fr (A2.back s1' (S.sb j) w) (kBack K2 K3) 175 0 sg1 (s1'.reg 17) (s1'.reg 18) := ⟨f2.st, f2.sl, ⟨q2 17 (by simp), rfl⟩, ⟨q2 18 (by simp), rfl⟩, ⟨q2 19 (by simp), q3⟩⟩
+    have fx := fun {w} => hS.fix hκ q1 (w := w)
+    have fn : ρ nilWord = nilWord := fx (.inr rfl)
+    have f3 : Fr ((A2.mv ρ).back s1' (S.sb j) w) (kBack K2 K3) 175 0 (fun i => ρ (sg1 i)) (s1'.reg 17) (s1'.reg 18) := ⟨(f2.mv ρ).st, (f2.mv ρ).sl, ⟨q2 17 (by simp), rfl⟩, ⟨q2 18 (by simp), rfl⟩, ⟨q2 19 (by simp), q3⟩⟩
     obtain ⟨k, l, cl', fv, L, R1, ok, le, en, rs, lv, Fv', ze, hQ⟩ := past.ex
-    have cc3 : ∀ y, CcW (A2.back s1' (S.sb j) w).sb.fs y → (S.Y.env j κ).O y := cc
-    obtain ⟨A4, K4, f4, ⟨e1', e2', -, e4', e5'⟩, m4, r4⟩ := post_run (E := S.Y.env j κ) (gc := S.gc) (P := P) hF hn hP HF.post hz cc3 (mv κ).ok rfl (by show A2.hd0 < A2.hd; omega) f3 v4 (q2 16 (by simp))
+    have cc3 : ∀ y, CcW ((A2.mv ρ).back s1' (S.sb j) w).sb.fs y → (S.Y.env j κ).O y := cc
+    obtain ⟨A4, K4, f4, ⟨e1', e2', -, e4', e5'⟩, m4, r4⟩ := post_run (E := S.Y.env j κ) (gc := S.gc) (P := P) hF hn hP HF.post hz cc3 (mv κ).ok rfl (by show A2.hd0 < A2.hd; omega) f3 ((congrArg ρ v4).trans fn) (q2 16 (by simp))
     have m4 : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → A4.s.mem y.toNat = s1'.mem y.toNat := m4
-    have u2 : ∀ i, i ≠ 2 → upd sg1 2 (s1'.reg 16) i = sg1 i := fun i h => if_neg h
-    refine .inr ⟨A4, K4, fun R q hR => go (qn q) (.call hF fits HF.call (by rw [dn]; exact q1) (r4 R q hR)), ?_, ?_⟩
-    · rw [f4.sl 1 (by decide), fr.sl 1 (by decide)]; exact congrArg some ((u2 1 (by decide)).trans (g1 1 (by decide)))
+    have u2 : ∀ i, i ≠ 2 → upd (fun i => ρ (sg1 i)) 2 (s1'.reg 16) i = ρ (sg1 i) := fun i h => if_neg h
+    have T1 := fun {M'} => R1.area hT (zT e hT) (M' := M')
+    refine .inr ⟨e, A4, K4, hT, fun R q hR => go (qn q) (by have := Runs.callG hF fits HF.call (by rw [dn]; exact q1) (r4 R q hR); rwa [q.mv] at this), ?_⟩
     · exact
         { hd := by rw [e4']; show A2.hd - 1 = _; rw [hd2]; rfl
           hd0 := by rw [e5']; exact hd20
           sb := e1'
           bs := past.bs.keep fun y h _ => m4 y h
           st := stk_off past.st past.bs.bs (by decide +kernel) fun y h => m4 y ((hS.O (zz.V y h)).2 j)
-          ex := ⟨_, _, _, k, l, cl', fv, L, f4.mono (by decide), (u2 0 (by decide)).trans ((g1 0 (by decide)).trans s0), fun _ i h1 h2 => (u2 i (by omega)).trans ((g1 i (by omega)).trans (ns i h1 h2)), q4,
-            R1.area hS zz fun y h _ => m4 y h, by rw [e2']; exact ok, by rw [e2']; exact le, en, rs.area hS zz fun y h _ => m4 y h, zz.live hS (fun y h _ => m4 y h) lv, Fv'.keep fun y h _ => m4 y h, ze,
+          ex := ⟨_, _, _, k, l, cl', fv, L, f4.mono (by decide), (u2 0 (by decide)).trans ((congrArg ρ ((g1 0 (by decide)).trans s0)).trans (fx (.inl (hS.id j).ra))), fun _ i h1 h2 => (u2 i (by omega)).trans ((congrArg ρ ((g1 i (by omega)).trans (ns i h1 h2))).trans fn), q4,
+            T1 fun y h _ => m4 y h, by rw [e2']; exact ok, by rw [e2']; exact le, en, rs.area hT (zT e hT) fun y h _ => m4 y h, (zT e hT).live hT (fun y h _ => m4 y h) lv, Fv'.keep fun y h _ => m4 y h, ze,
             fun t M' ht hM => hQ t M' ht fun q h1 h2 h3 _ => (hM q h1 h2 h3).trans (wrs_pt (writeN_pt (m4 q h1)))⟩ }
 end Mvmproof.Co.Entry

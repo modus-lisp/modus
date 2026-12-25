@@ -986,7 +986,19 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The example** (`CollAllRun.lean`, `whole`): that of item 49, with a lock arena.  Back at the caller R11 points to the copied cons, the spaces have changed places, the old marks are 0.
 
    **Asked for** (`Rcx.Fin`): no space is being set up, the lock arena is in use, the spaces and the arena begin and end at multiples of 128 bytes from the page base, what was live leaves the reserve free, no thread sleeps until
-   the collection is over (+0xC8 of the thread table is 0), and the 44 words are apart from each other and from what is read.  Of R15 the theorem says nothing (the collector's code has no instruction with it).  Next: `Moved`, from `coll_ok`.
+   the collection is over (+0xC8 of the thread table is 0), and the 44 words are apart from each other and from what is read.  Of R15 the theorem says nothing (the collector's code has no instruction with it).
+
+51. **`Moved`, from a collection** (2026-12-25).  Stage 2, fifth proof (`CollMoved.lean`): what the coroutine theorems ask of a collection (item 43) follows from what `coll_ok` says of the machine.
+   - **What becomes of a word** (`mvL`): the new address if it points to an object of the list of copies, itself if not.  Each root and each word of a copy is that (`Sc.mv`), as an object has one copy.
+   - **What is reached is copied** (`Ended.live`): by induction over `Live`; a root has been looked at, and so has each word of a copy that is not one of plain bytes.  `Ended.slot`: a word of a reached object is a word of an
+     object of the list, and where it is now.
+   - **`moved_ok`**, and **`coll_moved`**: from the first root to the return, with the answer `ansC` that tells of the machine at the return.  The free part is from the end of the copies to the end of the space.
+   - **The example** (`CollMovedEx.lean`, `Ex3.moved`): the collection of item 50, with what the program knows in it: R11, a word of the waiting coroutine's stack, the fixed roots.  The stack's other word looks like a pointer to an
+     object that is not marked; the program must not count it among its own.
+
+   **Asked for** (`Bef`), of the program: each pointer that can be reached points to an object with its start mark, and its cons mark exactly if the pointer says it is a cons; the words it knows are among the roots; `Ch` has the
+   roots, the bitmaps and the collector's words.  Of the size: at least 64 KB, as the reserve is a 16th and a passed check allows 4096 bytes.  Not proved yet: that the templates keep the marks so, the code from the entry to
+   the first root, and `Coll` (the waiting stacks and windows).
 
 The image has no instruction left without a spec.
 

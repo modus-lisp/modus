@@ -36,7 +36,7 @@ of its 16 bytes is set, and (4) the cons bit agrees with its tag.  Then the obje
 ## What a proof has to add to the contract
 
 1. **The bits.**  Every reached object has its start bit, and its cons bit exactly if it is a cons.  All allocating templates set them (read one by one), each collection clears those of the space
-   it left, and nothing moves R12 back inside a space.  `Moved` does not mention the bits, so this is a new invariant of the program's side: templates set them, a collection keeps it.
+   it left, and nothing moves R12 back inside a space.  `Moved` does not mention the bits, so this is a new invariant of the program's side: templates set them, a collection keeps it.  (`Bef.ptr` in `CollMoved.lean` asks for it.)
 2. **`Ch`.**  Besides the three roots, the collector writes: the region's block (0x10000048, 0x60, 0x70, 0x78, and 0x40/0x50 that `Moved` reads); the roots 0x10000088, 0x148, 0x170, 0xD88, 0xF00;
    the multiple values from 0x10000098; the counters 0x10000D38 and 0xEE0; the bitmaps; in the running window +0x5010; when armed, the thread table's arena bounds (+0x80, +0x88) and sleep word, and the lock
    arena's frontier and slices.  It sets the stop flag (0x10000FC8) and window +0x5628 and puts back 0.  None is a word that `Stl` wants left alone, but for the stop flag, which is 0 before and after with one thread.

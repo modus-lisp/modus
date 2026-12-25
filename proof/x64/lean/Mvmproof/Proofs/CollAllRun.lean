@@ -92,10 +92,10 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
     -- a fixed root, an extra value
     (read64 m'.mem 0x10000080 = UInt64.ofNat (q3 + 9) ∧ read64 m'.mem 0x10000098 = UInt64.ofNat (q2 + 9)) ∧
     -- the coroutine's: stack, second stack, binding, window, frame
-    (read64 m'.mem 0x7B4655E00000 = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem 0x7B4655E00008 = 5 ∧ read64 m'.mem 0x7B4655F10000 = UInt64.ofNat (q1 + 1) ∧
+    (read64 m'.mem 0x7B4655E00000 = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem 0x7B4655E00008 = 0x200002C951 ∧ read64 m'.mem 0x7B4655F10000 = UInt64.ofNat (q1 + 1) ∧
       read64 m'.mem 0x7B4610001018 = UInt64.ofNat (q3 + 9) ∧ read64 m'.mem 0x7B4610000198 = UInt64.ofNat (q1 + 1) ∧ read64 m'.mem 0x7B4610000C78 = UInt64.ofNat (q2 + 9)) ∧
     -- the objects
-    (read64 m'.mem (UInt64.ofNat q1) = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem (UInt64.ofNat (q1 + 8)) = 0x200002C951 ∧
+    (read64 m'.mem (UInt64.ofNat q1) = UInt64.ofNat (q2 + 9) ∧ read64 m'.mem (UInt64.ofNat (q1 + 8)) = 5 ∧
       read64 m'.mem (UInt64.ofNat q2) = 0x232 ∧ read64 m'.mem (UInt64.ofNat (q2 + 16)) = UInt64.ofNat (q1 + 1) ∧ read64 m'.mem (UInt64.ofNat (q2 + 24)) = UInt64.ofNat (q3 + 9) ∧
       read64 m'.mem (UInt64.ofNat q3) = 0x231 ∧ read64 m'.mem (UInt64.ofNat (q3 + 16)) = 0x2000001001 ∧ read64 m'.mem (UInt64.ofNat (q3 + 24)) = 7)) m := by
   refine (coll_ok all fin_ cod codS cpx rfl rfl pt).mono fun m3 ⟨L, S, p, M2, N, E, T⟩ => ?_
@@ -180,10 +180,10 @@ theorem whole : Reaches C.code C.base (fun m' => ∃ q1 q2 q3 p : Nat, (0x203800
       (rw_ 7 (by decide) (by decide)).trans (show C.r 0x10000EE0 - 1 = 1 by decide +kernel), rw_ 6 (by decide) (by decide), w10⟩,
     ⟨z _ (by decide) (.inl ⟨false, .inl (by unfold Geo.Mk; decide +kernel)⟩), z _ (by decide) (.inl ⟨true, .inl (by unfold Geo.Mk; decide +kernel)⟩), fun a h1 h2 => z a (by omega) (.inr ⟨h1, h2⟩)⟩,
     ⟨(rd 0x10000080 (root _ (by decide)) (by decide)).trans e3, (rd 0x10000098 (root _ (by decide)) (by decide)).trans (g2 (sc _ (root _ (by decide)) _ (by decide +kernel)))⟩,
-    ⟨(rd 0x7B4655E00000 (root _ (by decide)) (by decide)).trans e2, (rd 0x7B4655E00008 (root _ (by decide)) (by decide)).trans ((sc _ (root _ (by decide)) 5 (by decide +kernel)).non (no _ (by decide) (by decide))),
+    ⟨(rd 0x7B4655E00000 (root _ (by decide)) (by decide)).trans e2, (rd 0x7B4655E00008 (root _ (by decide)) (by decide)).trans ((sc _ (root _ (by decide)) 0x200002C951 (by decide +kernel)).non nl),
       (rd 0x7B4655F10000 (root _ (by decide)) (by decide)).trans (g1 (sc _ (root _ (by decide)) _ (by decide +kernel))), (rd 0x7B4610001018 (root _ (by decide)) (by decide)).trans (g3 (sc _ (root _ (by decide)) _ (by decide +kernel))),
       (rd 0x7B4610000198 (root _ (by decide)) (by decide)).trans (g1 (sc _ (root _ (by decide)) _ (by decide +kernel))), (rd 0x7B4610000C78 (root _ (by decide)) (by decide)).trans (g2 (sc _ (root _ (by decide)) _ (by decide +kernel)))⟩,
-    ⟨(ro _ (by omega) (by omega)).trans (g2 (w1 0 (by decide) _ (by decide +kernel))), (ro _ (by omega) (by omega)).trans ((w1 1 (by decide) _ (by decide +kernel)).non nl),
+    ⟨(ro _ (by omega) (by omega)).trans (g2 (w1 0 (by decide) _ (by decide +kernel))), (ro _ (by omega) (by omega)).trans ((w1 1 (by decide) 5 (by decide +kernel)).non (no _ (by decide) (by decide))),
       (ro _ (by omega) (by omega)).trans ((w2 0 (by decide) 0x232 (by decide +kernel)).non (no _ (by decide) (by decide))), (ro _ (by omega) (by omega)).trans (g1 (w2 2 (by decide) _ (by decide +kernel))),
       (ro _ (by omega) (by omega)).trans (g3 (w2 3 (by decide) _ (by decide +kernel))),
       (ro _ (by omega) (by omega)).trans ((w3 0 (by decide)).trans (by decide +kernel)), (ro _ (by omega) (by omega)).trans ((w3 2 (by decide)).trans (by decide +kernel)), (ro _ (by omega) (by omega)).trans ((w3 3 (by decide)).trans (by decide +kernel))⟩⟩

@@ -2734,7 +2734,7 @@
    the raw %idiv-trunc :div primop, which treats a bignum pointer as a
    fixnum and returns garbage / SIGSEGVs.  Fixnum/fixnum stays on the
    fast %idiv-trunc path."
-  (if (or (bignump a) (bignump b))
+  (if (or (bignump a) (bignump b) (eq b -1))   ; -1: see %INLINE-DIVISION-TEST
       (%integer-truncate a b)
       (%idiv-trunc a b)))
 
@@ -3641,7 +3641,7 @@
    %truncate2-generic computes the remainder separately.
 
    1. fixnum / fixnum   → native (truncate a b).
-   2. fixnum / bignum   → 0 (since |a| < |b|).
+   2. fixnum / bignum   → 0 (since |a| < |b|; but -2^62 / 2^62 is -1).
    3. bignum / pos-fixnum-≤-2^31 → %bignum-divmod-fixnum (fast).
    4. bignum / neg-fixnum-≤-2^31 → negate-then-divmod, flip sign.
    5. bignum / larger-fixnum or bignum / bignum →
@@ -3659,9 +3659,10 @@
   (when (= b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
   (when (and (not (bignump a)) (not (bignump b)))
     (return-from %integer-truncate (truncate a b)))
-  (when (and (not (bignump a)) (bignump b))
+  ;; |a| < |b| but for one pair: MOST-NEGATIVE-FIXNUM and its negation, a bignum.
+  (when (and (not (bignump a)) (bignump b) (not (eq a +fixnum-min+)))
     (return-from %integer-truncate 0))
-  ;; a is a bignum here: the magnitude kernel's division.
+  ;; a is a bignum here, or MOST-NEGATIVE-FIXNUM: the magnitude kernel's division.
   (multiple-value-bind (q r) (%int-truncate2 a b)
     (declare (ignore r))
     q))
@@ -3685,6 +3686,8 @@
     ((and (integerp a) (integerp b))
      ;; first: the compiler's own TRUNCATE sends a zero divisor here
      (when (eql b 0) (error 'division-by-zero :operation 'truncate :operands (list a b)))
+     ;; so does it -1: the quotient may be MOST-POSITIVE-FIXNUM + 1
+     (when (eql b -1) (return-from %truncate2-generic (values (generic-negate-int a) 0)))
      (when (and (not (bignump a)) (not (bignump b)))
        (return-from %truncate2-generic (truncate a b)))
      ;; quotient AND remainder from one division (the kernel's Algorithm D

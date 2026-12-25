@@ -12879,10 +12879,12 @@
 (defun %inline-division-test (a b divisor)
   "The test for dividing the values of the variables A and B with the machine's own divide: two
    fixnums, and B not zero -- only x86 traps on that; Arm answers 0, RISC-V -1.  The generic
-   path signals it.  DIVISOR is B's form: a constant is not asked."
-  (if (and (integerp divisor) (not (eql divisor 0)))
+   path signals it.  Nor B = -1: MOST-NEGATIVE-FIXNUM / -1 is the one quotient of two fixnums
+   that is not a fixnum, and tagging it wrapped back to MOST-NEGATIVE-FIXNUM.  DIVISOR is B's
+   form: a constant is not asked."
+  (if (and (integerp divisor) (not (eql divisor 0)) (not (eql divisor -1)))
       (list 'and (list 'fixnump a) (list 'fixnump b))
-      (list 'and (list 'fixnump a) (list 'fixnump b) (list 'not (list 'eq b 0)))))
+      (list 'and (list 'fixnump a) (list 'fixnump b) (list 'not (list 'eq b 0)) (list 'not (list 'eq b -1)))))
 
 (defun %floor-pow2-divisor (form env)
   "K when FORM is (CL:FLOOR X D) with D = 2^K, K >= 1 -- a literal, or a constant whose value is one --
@@ -31391,7 +31393,7 @@
               ;; them calls (%IEEE-FLOAT-P), on every fixnum division.
               (if ,(%inline-division-test a-sym b-sym b)
                   (%fixnum-truncate2 ,a-sym ,b-sym)
-                  (if (or (eq ,b-sym 0) (%ieee-float-p ,a-sym) (%ieee-float-p ,b-sym)
+                  (if (or (eq ,b-sym 0) (eq ,b-sym -1) (%ieee-float-p ,a-sym) (%ieee-float-p ,b-sym)
                           (ratiop ,a-sym) (ratiop ,b-sym)
                           (bignump ,a-sym) (bignump ,b-sym))
                       (%truncate2-generic ,a-sym ,b-sym)

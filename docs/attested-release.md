@@ -152,6 +152,23 @@ extensions), no migration agent, and a measurement that is not revoked.
 `test/snp/release-verify-test.sh` holds it to that with altered releases.  A new release adds its
 `release` line (and a new builder its `builder` line) before it is published.
 
+### Who says so: the release key (2026-12-24)
+
+`release-pins.txt` counts only with `release-pins.sig`, and a release can carry `release.sig`: Nostr events
+(kind 30078, BIP340) by one key.  Its public half is in `scripts/nostr_sig.py`; it is also the key modus's peas
+are published under:
+
+    npub1xthgtlmzyzdr47q0uc3vwje2epnj79kxfnclfjmrfsdmey2jcqmqyv9t4t
+
+So whoever takes over the place the repository is kept cannot, for a checker who knows that key, add a
+builder, un-revoke one, or sign a release.  They could change the scripts and the key in them, so compare the
+key once with a copy from elsewhere, or pass `SIGNER=npub1...`.  They could also put back an older signed list:
+its date is printed.  The secret is a file on the build machine; whoever has that machine can sign.
+
+`scripts/release-nostr.lisp` signs, and publishes a release to Blossom servers, each file under its SHA-256.
+`scripts/release-fetch.py` gets a release from any server and accepts only what was signed for.
+`test/snp/release-sign-test.sh` holds both to that.
+
 ### Exceptions: what the hypervisor can inject, and what comes of it (2026-12-24)
 
 Our guests run with SEV_FEATURES = SNPActive only, and the KVM we run (6.14) offers neither

@@ -112,4 +112,5 @@ done
   for t in $SEL; do printf '%-22s %s\n' $t "${VERDICT[$t]:-not run}"; done; } | tee $OUT/verdicts.txt
 for t in $SEL; do [ "${VERDICT[$t]:-}" = PASS ] || exit 1; done
 echo "before publishing, scripts/release-pins.txt needs: release NAME $H $(cat $B/expected-measurement.hex)"
+echo "then sign the list (release-nostr.lisp pins) and the release (release-nostr.lisp release)"
 exit 0

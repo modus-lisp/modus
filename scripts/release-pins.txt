@@ -1,5 +1,7 @@
 # release-pins.txt -- what a verifier of modus releases trusts, kept HERE and never read from the
-# release being checked (scripts/release-verify.sh, test/snp/verify-report.py).
+# release being checked (scripts/release-verify.sh, test/snp/verify-report.py).  It counts only with
+# release-pins.sig, its signature by modus's release key (nostr_sig.py): after any change here,
+#   sbcl --script scripts/release-nostr.lisp pins --key-file KEY
 #
 #   chip    CHIP_ID                       the CPU our releases are attested on
 #   min-tcb HEX                           the oldest AMD firmware accepted (reported_tcb and

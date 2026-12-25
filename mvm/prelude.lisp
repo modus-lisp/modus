@@ -3917,20 +3917,12 @@
 ;;;
 ;;; values is a compiler special form (compile-values).
 ;;; This function handles the funcall/apply case: (apply #'values list).
-;;; It manually sets the MV buffer and returns the primary value.
-;;; The function epilogue does NOT emit set-mv-count 1 (special-cased in compiler).
+;;; Its body is the compiler's inline VALUES-LIST, which stores them in this
+;;; thread's slots, and no more than there are.  The function epilogue does NOT emit set-mv-count 1
+;;; (special-cased in compiler).
 (defun values (&rest args)
   "Return multiple values. Sets MV buffer for count and extra values."
-  (let ((n (length args)))
-    (setf (mem-ref +mv-count-addr+ :u64) n)
-    (let ((cur (if (null args) nil (cdr args)))
-          (idx 0))
-      (loop
-        (when (null cur) (return nil))
-        (setf (mem-ref (+ +mv-values-addr+ (* idx 8)) :u64) (car cur))
-        (setq idx (+ idx 1))
-        (setq cur (cdr cur))))
-    (if (null args) nil (car args))))
+  (values-list args))
 
 ;;; ============================================================
 ;;; Global Variable Store (bare-metal)

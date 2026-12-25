@@ -27398,6 +27398,38 @@
                  '(*current-condition* *catch-active* *catch-tag* *catch-value*
                    *catch-values* *restart-invoking-p* *restart-case-result*)))
 
+(defconstant +uwp-mv-slots+ 4
+  "Extra value slots UNWIND-PROTECT saves (enough for most cases).")
+
+(defun %emit-push-values ()
+  "Push the MV count and the values after the primary, for %EMIT-POP-VALUES."
+  ;; These are raw u64 (tagged CL objects), loaded without fixnum shift.
+  (let ((mv-temp (alloc-temp-reg)))
+    (emit-li-addr mv-temp (conv-real (ct-mv-count-addr)))
+    (emit-ir :load mv-temp mv-temp (%mv-width))
+    (emit-ir :push mv-temp)
+    (dotimes (i +uwp-mv-slots+)
+      (emit-li-addr mv-temp (conv-real (+ (ct-mv-values-addr) (* i 8))))
+      (emit-ir :load mv-temp mv-temp (%mv-width))
+      (emit-ir :push mv-temp))
+    (free-temp-reg)))
+
+(defun %emit-pop-values ()
+  "Pop what %EMIT-PUSH-VALUES pushed back into the MV count and slots."
+  (let ((mv-temp   (alloc-temp-reg))
+        (addr-temp (alloc-temp-reg)))
+    ;; reverse push order: last MV slot first
+    (loop for i from (1- +uwp-mv-slots+) downto 0 do
+      (emit-ir :pop mv-temp)
+      (emit-li-addr addr-temp (conv-real (+ (ct-mv-values-addr) (* i 8))))
+      (emit-ir :store addr-temp mv-temp (%mv-width)))
+    ;; Restore MV count
+    (emit-ir :pop mv-temp)
+    (emit-li-addr addr-temp (conv-real (ct-mv-count-addr)))
+    (emit-ir :store addr-temp mv-temp (%mv-width))
+    (free-temp-reg)
+    (free-temp-reg)))
+
 (defun compile-unwind-protect (protected-form cleanup-forms env dest)
   "Compile (unwind-protect protected cleanup...).
    Uses setjmp/longjmp to catch errors from the protected form.
@@ -27407,7 +27439,13 @@
    Error path:  clear handler, run cleanup, re-signal via longjmp."
   (let* ((error-label (make-compiler-label))
          (end-label   (make-compiler-label))
-         (n-mv-slots  4)  ; save up to 4 extra MV slots (enough for most cases)
+         ;; A form that can only have ONE value: nothing but its primary is kept,
+         ;; and the count is set to 1 after the cleanups.  The count a call inside
+         ;; it left stood, and (unwind-protect (progn (f) 'x) ...) came back with
+         ;; F's other values.
+         (one-p       (and (not (%mv-manual-fn-p))
+                           (or (not (tail-form-is-values-p (list protected-form)))
+                               (%mv-tail-cannot-set-count-p protected-form))))
          (check-reg   (alloc-temp-reg)))
 
     ;; ---------------------------------------------------------------
@@ -27439,17 +27477,8 @@
     ;; Preserve primary result across cleanup forms (which may clobber regs).
     (emit-ir :push dest)
 
-    ;; Save MV count and up to n-mv-slots extra values on the stack.
-    ;; These are raw u64 (tagged CL objects), loaded without fixnum shift.
-    (let ((mv-temp (alloc-temp-reg)))
-      (emit-li-addr mv-temp (conv-real (ct-mv-count-addr)))
-      (emit-ir :load mv-temp mv-temp (%mv-width))
-      (emit-ir :push mv-temp)
-      (dotimes (i n-mv-slots)
-        (emit-li-addr mv-temp (conv-real (+ (ct-mv-values-addr) (* i 8))))
-        (emit-ir :load mv-temp mv-temp (%mv-width))
-        (emit-ir :push mv-temp))
-      (free-temp-reg))
+    ;; ... and the other values, unless there can be none.
+    (unless one-p (%emit-push-values))
 
     ;; Clear the setjmp handler so errors in cleanup go to the outer handler.
     (emit-ir :trap #x0512)
@@ -27466,19 +27495,8 @@
     (dolist (cf cleanup-forms)
       (compile-form cf env +vreg-vr+))
 
-    ;; Restore MV state (pop in reverse push order: last MV slot first).
-    (let ((mv-temp   (alloc-temp-reg))
-          (addr-temp (alloc-temp-reg)))
-      (loop for i from (1- n-mv-slots) downto 0 do
-        (emit-ir :pop mv-temp)
-        (emit-li-addr addr-temp (conv-real (+ (ct-mv-values-addr) (* i 8))))
-        (emit-ir :store addr-temp mv-temp (%mv-width)))
-      ;; Restore MV count
-      (emit-ir :pop mv-temp)
-      (emit-li-addr addr-temp (conv-real (ct-mv-count-addr)))
-      (emit-ir :store addr-temp mv-temp (%mv-width))
-      (free-temp-reg)
-      (free-temp-reg))
+    ;; Restore MV state.
+    (if one-p (emit-ir :set-mv-count 1) (%emit-pop-values))
 
     ;; Recover primary result into dest.
     (emit-ir :pop dest)

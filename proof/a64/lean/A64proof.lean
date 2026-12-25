@@ -89,3 +89,4 @@ import A64proof.Proofs.CollGeo
 import A64proof.Proofs.CollCopy
 import A64proof.Proofs.CollObj
 import A64proof.Proofs.CollScan
+import A64proof.Proofs.CollInv

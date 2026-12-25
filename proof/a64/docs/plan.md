@@ -482,7 +482,21 @@ Done 2026-12-25.  Without -2^62: 1,874 instructions of 22 functions, 3,024 bytes
   `aset` in all these runs: `Ob.lone`.  For a thread that is not the main one the guard would have to be shown to find both objects in the thread's own heap; not done.
 - `generic_mul_any` puts them together with the 36.  The five files of runs take the kernel one to four minutes, by how busy the machine is.
 
-## 27. Next
+## 27. The collector
+
+Read 2026-12-25 (`docs/collector.md`).  The words are the image's (`tools/collwords.py`), run on symbols by `Cx.lean`; `Proofs/Cx.lean` proves that such a run is the machine's.
+The model of the proof is mvmproof's, which did the same for x64.  One thread, no old space.
+
+1. **Done: `copy_object` and `scan_word`** (`CollBody`, `CollRuns`, `Proofs/CollGeo`, `CollCopy`, `CollObj`, `CollScan`).  `sw_ok`: a call at the address `c` leaves the word alone if it is no pointer,
+   else makes it point to the copy, which it makes if there is none (`Scan`); it returns to x30 with the other registers as they were, and besides that writes only the 16 bytes below SP.
+   The bitmaps' bytes are written one at a time (`gb_read`, `gb_set`), and the words are copied by a loop of 16 bytes a round (`cp_loop`), where x64 has `rep movsq`.
+2. **Begun: what the copies made so far are** (`Proofs/CollInv`: `Wf`, `Inv`, taken over from mvmproof; nothing there is about a machine).  To do: a `Scan` keeps `Inv`.
+3. The loop that scans the copies, the roots (stack, eight fixed words, extra values, bindings), the entry, the end (marks cleared, swap, counters).
+4. `Moved` from that.  Needs a meaning for `mrs cntvct_el0` (the clock is read twice).
+
+Not compared by a program yet: `scanW` with the image.  The table was made from `d3.modus`, and a comparison by hand found no difference; `imgcheck` should do it in each run.
+
+## 28. Next
 
 With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.

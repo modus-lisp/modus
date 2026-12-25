@@ -65,7 +65,8 @@ A word is taken for a pointer if (1) its tag is 1 or 9, (2) its address is in fr
 1. **After a collection nothing checks that the request fits.**  The check's `blr` returns to the allocation, not to the compare, and the collector
    does not compare either.  So with too little room the object goes past the limit: off the end of the heap, or into the space the next collection
    copies into.  Measured on `d3.modus` (896 MB spaces, 672 MB live, then one vector of 272 MB): a memory fault in one arrangement, in another the next
-   collection stopped the process.  x64 stops with a message at the check.  Open on modus main ee26efb1 too.
+   collection stopped the process.  x64 stops with a message at the check.  Open on modus main ee26efb1 too;
+   a fix with a test is on the local modus branch `a64-gc-fit` (1ae9b238), not on main.
 
 The four bugs mvmproof's reading found on x64 (24 to 27) are in a3a12c59 as well where they apply: a sap takes 16 bytes and is measured as 32, and
 more than 17 values are not scanned.  Both are fixed on main for AArch64 (0afbcb49, cd33de71).  The proofs stay at a3a12c59 and ask for at most 17.

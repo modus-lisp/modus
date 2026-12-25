@@ -10,9 +10,16 @@
 ;;;; single entry point for the SHIPPING images and its matrix is a table of
 ;;;; named cells; this builds an arbitrary source file for an arbitrary target,
 ;;;; which is a different job and should not dilute that table.
+;;;;
+;;;;   sbcl --script test/arch-ladder-build.lisp --save-core <file.core>
+;;;;
+;;;; saves an SBCL core with the compiler loaded, and `sbcl --core <file.core>
+;;;; --script ...' then builds an image in seconds: loading is minutes, and the
+;;;; same for every cell.  scripts/arch-ladder-gate.sh makes one core per run.
 
-(load (merge-pathnames "../lib/load-mvm.lisp"
-                       (directory-namestring (truename *load-truename*))))
+(unless (find-package :modus.mvm)
+  (load (merge-pathnames "../lib/load-mvm.lisp"
+                         (directory-namestring (truename *load-truename*)))))
 (in-package :modus.mvm)
 
 (defun ladder-install-translator (arch)
@@ -36,6 +43,9 @@
     (:armv7     (install-armv7-translator))
     (:armv7-rpi (install-armv7-rpi-translator))
     (t (error "arch-ladder-build: no translator installer for ~A" arch))))
+
+(when (equal (second sb-ext:*posix-argv*) "--save-core")
+  (sb-ext:save-lisp-and-die (third sb-ext:*posix-argv*)))
 
 (let* ((args (rest sb-ext:*posix-argv*))
        (arch (intern (string-upcase (first args)) :keyword))

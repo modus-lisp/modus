@@ -26,7 +26,7 @@ Exit code: 0 PASS (or SKIP), 3 the image ran and answered WRONG, 1 anything
 else (build failure, dead image, timeout).  3 is separate because the gate's
 positive control must require a WRONG ANSWER, not merely a non-zero exit.
 """
-import json, os, re, socket, subprocess, sys, tempfile, time
+import json, os, re, shutil, socket, subprocess, sys, tempfile, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAGIC = 195948557          # 0x0BADF00D — fits a 30-bit fixnum
@@ -55,8 +55,9 @@ ARCHES = {
   "68k":     ("68k",       "qemu-system-m68k",    ["-M","virt","-m","512"],                       0x00700000, 0x00700010),
 }
 
-# skiboot takes ~15s before it hands off; everything else is up in a second.
-SETTLE = {"ppc64": 25.0}
+# How long an image may take to answer.  Most do in a second; skiboot (ppc64)
+# takes ~15 s before it hands off, and a busy host is several times slower.
+DEADLINE = float(os.environ.get("ARCH_LADDER_DEADLINE", "90"))
 
 
 def store32(addr, expr):
@@ -88,32 +89,39 @@ def payload(rung_source, res_addr, mag_addr):
             "    (loop)))\n")
 
 
-def qmp(sock_path, cmd, args):
-    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    s.connect(sock_path)
-    def recv():
-        d = b""
+class Qmp:
+    """One QMP connection, kept for the whole run: `server=on' takes one client."""
+
+    def __init__(self, sock_path):
+        self.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.s.settimeout(60)
+        self.s.connect(sock_path)
+        self.f = self.s.makefile("rb")
+        self.read()                                   # the greeting
+        self.command("qmp_capabilities")
+
+    def read(self):
+        line = self.f.readline()
+        if not line:
+            raise IOError("qmp closed")
+        return json.loads(line)
+
+    def command(self, cmd, **args):
+        msg = {"execute": cmd, "arguments": args} if args else {"execute": cmd}
+        self.s.sendall(json.dumps(msg).encode() + b"\n")
         while True:
-            chunk = s.recv(65536)
-            if not chunk:
-                raise IOError("qmp closed")
-            d += chunk
-            try:
-                return json.loads(d.decode().split("\n")[0])
-            except Exception:
-                continue
-    recv()
-    s.sendall(json.dumps({"execute": "qmp_capabilities"}).encode() + b"\n"); recv()
-    s.sendall(json.dumps({"execute": cmd, "arguments": args}).encode() + b"\n")
-    out = recv()
-    s.sendall(json.dumps({"execute": "quit"}).encode() + b"\n")
-    s.close()
-    return out
+            r = self.read()
+            if "return" in r or "error" in r:         # not an asynchronous event
+                return r
 
 
 def run(arch, image):
+    """Boot IMAGE and poll for the magic word until DEADLINE seconds have passed.
+
+    Polled, not read once after a fixed wait: a cell that answers takes as long
+    as it needs and no longer, and a busy host cannot turn a slow boot into a
+    failure.  Only an image that never answers costs the whole deadline."""
     _, qemu, machine, res_addr, mag_addr = ARCHES[arch]
-    settle = SETTLE.get(arch, 8.0)
     tmp = tempfile.mkdtemp()
     sock, dump, log = (os.path.join(tmp, n) for n in ("qmp.sock", "mem.bin", "serial.log"))
     cmd = [qemu, *machine, "-nographic", "-kernel", image,
@@ -121,27 +129,29 @@ def run(arch, image):
     with open(log, "wb") as lf:
         p = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL)
+    base = min(res_addr, mag_addr)
+    span = max(res_addr, mag_addr) + 8 - base
+    word = lambda off: int.from_bytes(raw[off:off + 4], "little")
+    raw, q, end = b"", None, time.time() + DEADLINE
     try:
-        for _ in range(100):
-            if os.path.exists(sock) or p.poll() is not None:
-                break
-            time.sleep(0.1)
-        time.sleep(settle)
-        if p.poll() is not None:
-            return None, "QEMU EXITED: " + open(log, errors="replace").read()[-400:]
-        base = min(res_addr, mag_addr)
-        span = max(res_addr, mag_addr) + 8 - base
-        qmp(sock, "pmemsave", {"val": base, "size": span, "filename": dump})
-        time.sleep(0.5)
-        raw = open(dump, "rb").read() if os.path.exists(dump) else b""
+        while time.time() < end:
+            if p.poll() is not None:
+                return None, "QEMU EXITED: " + open(log, errors="replace").read()[-400:]
+            try:
+                q = q or Qmp(sock)
+                q.command("pmemsave", val=base, size=span, filename=dump)
+                raw = open(dump, "rb").read()
+            except OSError:                           # not listening yet, or just exited
+                q = None
+            if len(raw) == span and word(mag_addr - base) == MAGIC:
+                return word(res_addr - base), None
+            time.sleep(0.25)
     finally:
         p.kill(); p.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
     if not raw:
         return None, "NO DUMP"
-    word = lambda off: int.from_bytes(raw[off:off + 4], "little")
-    if word(mag_addr - base) != MAGIC:
-        return None, f"NO MAGIC (probe region: {raw[:24].hex()})"
-    return word(res_addr - base), None
+    return None, f"NO MAGIC in {DEADLINE:.0f}s (probe region: {raw[:24].hex()})"
 
 
 def main():
@@ -177,7 +187,11 @@ def main():
     img = os.path.join(work, "payload.bin")
     open(src, "w").write(payload(open(rung).read(), res, mag))
 
-    r = subprocess.run(["sbcl", "--script", "test/arch-ladder-build.lisp",
+    # ARCH_LADDER_CORE: an SBCL core with the compiler already loaded, made from
+    # THIS tree by `test/arch-ladder-build.lisp --save-core' (the gate does).
+    core = os.environ.get("ARCH_LADDER_CORE")
+    r = subprocess.run(["sbcl", *(["--core", core] if core else []),
+                        "--script", "test/arch-ladder-build.lisp",
                         ARCHES[arch][0], img, src],
                        cwd=REPO, capture_output=True, text=True, timeout=3600)
     if not os.path.exists(img):
@@ -188,8 +202,11 @@ def main():
     got, err = run(arch, img)
     if keep:
         print(f"{arch:8s} (kept {work})")
+    else:
+        shutil.rmtree(work, ignore_errors=True)
     if err:
-        print(f"{arch:8s} FAIL      {err[:150]}")
+        # one line: the gate keeps only the last (a firmware banner is several)
+        print(f"{arch:8s} FAIL      {' '.join(re.sub(r'[^ -~]+', ' ', err).split())[:150]}")
         return 1
     if got != expect:
         print(f"{arch:8s} WRONG     got {got} want {expect}")

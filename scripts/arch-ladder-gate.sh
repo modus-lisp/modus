@@ -41,8 +41,18 @@ ARCHES="${*:-$ALL_ARCHES}"
 # ARCH_LADDER_RUNGS=DIR: another rung directory -- test/w32-rungs holds the W32
 # rungs, which must only run on the W32-capable ports (docs/w32.md).
 RUNGS_DIR=${ARCH_LADDER_RUNGS:-test/arch-rungs}
-OUT=$(mktemp -d)/results
+TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+OUT=$TMP/results
 : > "$OUT"
+
+# The compiler, loaded once: loading it is minutes and was done again by every
+# cell.  Always made fresh from this tree -- a core kept from another commit
+# would test that commit.
+export ARCH_LADDER_CORE=$TMP/mvm.core
+if ! sbcl --script test/arch-ladder-build.lisp --save-core "$ARCH_LADDER_CORE" > "$TMP/core.log" 2>&1 ||
+   [ ! -s "$ARCH_LADDER_CORE" ]; then
+  tail -5 "$TMP/core.log"; echo "GATE BROKEN: the compiler did not load"; exit 2
+fi
 
 # rung -> expected value.  Everything answers 42 except the factorial.
 # Each rung's header names its answer (`-- expect 5050'), exactly as

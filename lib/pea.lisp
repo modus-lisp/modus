@@ -1765,7 +1765,7 @@
 ;;; ------------------------------------------------------------------
 ;;; INSTALLING IN MEMORY: for a machine with no files to unpack a pea to (a
 ;;; bare board).  The usable layers are preloaded (PEA-PRELOAD) and the source
-;;; layer goes through the image's own tarball installer, which reads each
+;;; layer goes through the image's own installer, which reads each
 ;;; file from memory -- and replays it when a layer carries it.
 ;;; ------------------------------------------------------------------
 
@@ -1804,8 +1804,10 @@
   "Install SOURCE (octets or a PEA) with no files: preload its layers this
    image can use (each against the dependencies installed here now), then
    install its systems from its source layer through
-   INSTALL-TARBALL-FROM-BYTES, which replays every file a layer carries.
-   Its dependencies must be installed first (a pod orders them).  SYSTEMS:
+   the image's INSTALL-FROM-ENTRIES, which replays every file a layer carries
+   and holds one source file at a time.  The peas it depends on must be
+   installed first (a pod orders them); its own systems that SYSTEMS depend on
+   are installed with them.  SYSTEMS:
    which, else its :DEFAULT.  Returns (:NAME N :LAYER-FILES K)."
   (let* ((pea (if (pea-p source) source (pea-from-octets source)))
          (name (pea-name pea))
@@ -1813,10 +1815,17 @@
          (files nil))
     (dolist (e (pea-places pea))
       (when (%pea-prefix-p "source/" (car e))
-        (push (cons (concatenate 'string name "/" (subseq (car e) 7)) (%pea-data (cdr e))) files)))
-    (let ((tar (%pea-tar (nreverse files))))
-      (dolist (s (or systems (getf (pea-manifest pea) :default)))
-        (%pea-int-call "INSTALL-TARBALL-FROM-BYTES" tar s)))
+        (let ((data (cdr e)))
+          (push (cons (concatenate 'string name "/" (subseq (car e) 7))
+                      (lambda () (%pea-data data)))
+                files))))
+    (setq files (nreverse files) systems (or systems (getf (pea-manifest pea) :default)))
+    (let ((s (%pea-int "INSTALL-FROM-ENTRIES")))
+      (if (and s (fboundp s))
+          (funcall s files systems)
+          ;; an image from before it: a tar of them all, and only the systems named
+          (let ((tar (%pea-tar (mapcar (lambda (f) (cons (car f) (funcall (cdr f)))) files))))
+            (dolist (s systems) (%pea-int-call "INSTALL-TARBALL-FROM-BYTES" tar s)))))
     (pea-register pea)
     (list :name name :layer-files (getf pre :files))))
 

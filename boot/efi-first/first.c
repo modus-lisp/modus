@@ -39,10 +39,24 @@ static u32 check(const u16 *name, const u8 *p, u64 n, const u32 *s, u32 k, u64 w
   if (n!=want) { say(u"SIZE SHOULD BE "); num(want); say(u", "); }
   if (bad) { num(bad); say(u" BAD, the first is "); num(first); } else say(u"all good"); say(u"\r\n");
   return bad; }
+/* N bytes to P, a megabyte at a time, and never by the firmware to an address past 4 GB: those pieces
+   go through a buffer below it.  A ThinkPad T420's BIOS drives its SATA disk (in IDE mode) with 32-bit
+   DMA and does not check: a read to 0x100000000, where the stub puts the core when its own address
+   is taken, went to address 0, over the firmware itself, and the machine hung.  (Its USB disks are fine.) */
+#define G4 0x100000000ULL
 static st pieces(frd rd, void *f, u64 *n, u8 *p) {
-  u64 want=*n, got=0; st s=0;
-  while (got<want) { u64 l=want-got<MB?want-got:MB; s=rd(f,&l,p+got); if (s||!l) break; got+=l; }
+  static u8 *low; u64 want=*n, got=0; st s=0;
+  while (got<want) { u64 l=want-got<MB?want-got:MB; u8 *d=p+got; int up=(u64)d+l>G4;
+    if (up && !low) { u64 at=0xFFFFF000ULL; if ((s=((fpg)F(bs,40))(1,2,MB>>12,&at))) break; low=(u8*)at; }
+    s=rd(f,&l,up?low:d); if (s||!l) break;
+    if (up) { u8 *q=low; u64 c=l; __asm__ volatile("cld; rep movsb":"+D"(d),"+S"(q),"+c"(c)::"memory"); }
+    got+=l; }
   *n=got; return s; }
+#ifdef LOW32
+/* A test's firmware: as that BIOS, a read past 4 GB lands 4 GB lower. */
+static frd true_read;
+static API st low32_read(void *f, u64 *n, void *p) { if ((u64)p>=G4) say(u"LOW32: a read past 4 GB wraps\r\n"); return true_read(f,n,(void*)((u64)p&(G4-1))); }
+#endif
 static st (API *real_vol)(void*,void**); static fop real_open; static frd real_read;
 static API st my_read(void *f, u64 *n, void *p) {
   u64 want=*n; st s=pieces(real_read,f,n,p);
@@ -50,7 +64,11 @@ static API st my_read(void *f, u64 *n, void *p) {
   return s; }
 static API st my_open(void *d, void **f, const u16 *name, u64 mode, u64 attr) {
   st s=real_open(d,f,name,mode,attr);
-  if (!s && *f && F(*f,32)!=(void*)my_read) { real_read=(frd)F(*f,32); F(*f,32)=(void*)my_read; }
+  if (!s && *f && F(*f,32)!=(void*)my_read) { real_read=(frd)F(*f,32); F(*f,32)=(void*)my_read;
+#ifdef LOW32
+    true_read=real_read; real_read=low32_read;
+#endif
+  }
   return s; }
 static API st my_vol(void *sfs, void **root) {
   st s=real_vol(sfs,root);
@@ -155,6 +173,9 @@ API st efi_main(void *ih, void *systab) {
     u8 *d=im+v; const u8 *x=m+o; u64 c=r; __asm__ volatile("rep movsb":"+D"(d),"+S"(x),"+c"(c)::"memory"); }
   ((f2)F(bs,48))(m,(void*)((n+4095)>>12));                                    /* FreePages */
   card_files(root);
+#ifdef LOW32
+  { u64 a=0x38000000ULL; st t=((fpg)F(bs,40))(2,2,16,&a); say(u"LOW32: the core's address taken: "); hex(t); say(u"\r\n"); }   /* so it goes to 4 GB */
+#endif
   *(volatile u32*)0x1D280=tab?0x454C4946:0; *(volatile u64*)0x1D288=(u64)tab;
   real_vol=(void*)F(sfs,8); F(sfs,8)=(void*)my_vol;
   say(u"first: starting it at "); hex(at); say(u"\r\n");

@@ -5241,6 +5241,7 @@
 (defconstant +ppc-igc-deferred+  9)     ; the mark stack overflowed
 (defconstant +ppc-igc-done+     10)     ; this call has collected (1), compacted (2)
 (defconstant +ppc-igc-request+  11)     ; nonzero: the next collection compacts
+(defconstant +ppc-igc-run-end+  19)     ; the run the last big object came off still ends here
 (defconstant +ppc-igc-ms-bytes+ #x10000
   "The mark stack's least size; it is heap / 128 if that is more, which is what
    the compaction's table takes.")
@@ -5270,6 +5271,7 @@
     (put +ppc-r20+ +ppc-igc-gap-end+)
     (put +ppc-r20+ +ppc-igc-cursor+)
     (put +ppc-r20+ +ppc-igc-hint+)
+    (put +ppc-r20+ +ppc-igc-run-end+)
     (ppc-emit-li buf +ppc-r12+ 0)
     (put +ppc-r12+ +ppc-igc-stash-va+)
     (put +ppc-r12+ +ppc-igc-live+)
@@ -5489,6 +5491,20 @@
           (ppc-emit-bgt buf from-hint)
           (mr r22 r24)
           (here from-hint))
+        ;; What is left of the run the last one came off, [r22, RUN-END), if it fits: MEASURE
+        ;; would find that same run, but by walking all of it -- to the end of the heap, after
+        ;; a collection that left the top free, for every single object (6 s for 4 MB of
+        ;; 1000-word arrays).
+        (let ((walk (lbl)))
+          (ld r4 +ppc-igc-run-end+)
+          (cmpl r4 r22)
+          (ppc-emit-ble buf walk)
+          (ppc-emit-subf buf r8 r22 r4)
+          (cmpl r8 r23)
+          (ppc-emit-blt buf walk)
+          (mr r3 r22)
+          (ppc-emit-b buf take)
+          (here walk))
         (ppc-emit-bl buf measure)
         (cmpi r3 0)
         (ppc-emit-bne buf take)
@@ -5503,6 +5519,7 @@
         (mr r20 r4)
         (ppc-emit-subf buf r19 r13 r4)
         (put r19 +ppc-igc-stash-obj+)
+        (put r19 +ppc-igc-run-end+)
         (put r20 +ppc-igc-gap-end+)
         (let ((top (lbl)))                       ; the dead starts under it
           (ppc-emit-kind-addr buf r7 r19)
@@ -5528,6 +5545,7 @@
         (mr r20 r14)
         (put r14 +ppc-igc-cursor+)
         (put r14 +ppc-igc-hint+)
+        (put r14 +ppc-igc-run-end+)
         (put r14 +ppc-igc-gap-end+)
         (li r4 1)
         (put r4 +ppc-igc-done+)
@@ -5691,6 +5709,7 @@
         (put r20 +ppc-igc-gap-end+)
         (put r20 +ppc-igc-cursor+)
         (put r20 +ppc-igc-hint+)
+        (put r20 +ppc-igc-run-end+)
         (li r4 0)
         (put r4 +ppc-igc-request+)
         (li r4 2)

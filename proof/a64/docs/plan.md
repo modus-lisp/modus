@@ -460,8 +460,9 @@ Done 2026-12-25.  Unlike the rest this is about the program's own code: Lisp fun
 
 ## 26. Next
 
-`GENERIC-MULTIPLY`: `bignum-mul` goes through `%int-mul`, with arrays of limbs and loops.  Not looked at yet: whether two fixnums always take the same number of turns, so that
-`Sym.run` can go through it, and what the limbs' products need of the arithmetic.
+`GENERIC-MULTIPLY`, seen in the source only: `bignum-mul` calls `%int-mul`, which takes the magnitudes apart into digits of half a limb, multiplies digit by digit in
+arrays and puts the sum together (`%mag-digits`, `%digits-kmul`, `%digits-to-int`), or goes once over the limbs when one side is a single digit.  Two fixnums have few digits, so the
+loops should end after a known number of turns and `Sym.run` could go through them; it lacks arrays, multiple values and `mul`, and the carries need theorems about products.
 
 With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.

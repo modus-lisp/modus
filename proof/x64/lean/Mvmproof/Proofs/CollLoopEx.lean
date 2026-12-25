@@ -155,7 +155,7 @@ theorem run : Reaches code B (fun m' => m'.rip = B + 401 ∧ ∃ q1 q2 q3 : Nat,
   refine (root_ok cpx wf (Inv.init ok) (c := 0x10000060) rfl rfl rot pt).trans fun m1 ⟨L1, p1, M1, R1, I1, _, s1, u1, _, x1, k1, e13, _, _, H1⟩ => ?_
   refine (sw_ret (B := B) (pc := 0) tabS (by decide) rfl H1).trans fun m2 H2 => ?_
   have hl : Lpx code B A B G sp M1 R1 G.ts p1 := ⟨x1, tabL, rfl, by decide, (k1 10 (by decide)).trans rfl, e13, Nat.le_refl _, I1.pte wf ok, by decide⟩
-  refine (lp_ok wf _ (Nat.le_refl _) hl I1 (Cur.init I1) I1.lay.le.1 H2).mono fun m3 ⟨L2, S2, p2, M2, R2, I2, C2, a2, _, _, _, H3⟩ => ⟨H3.rip, ?_⟩
+  refine (lp_ok wf _ (Nat.le_refl _) hl I1 (Cur.init I1) I1.lay.le.1 H2).mono fun m3 ⟨L2, S2, p2, M2, R2, I2, C2, a2, _, _, _, _, H3⟩ => ⟨H3.rip, ?_⟩
   -- the machine's memory
   have rd : ∀ a : Nat, a + 8 ≤ 0x7FFC736F0000 → read64 m3.mem (UInt64.ofNat a) = read64 M2 (UInt64.ofNat a) := fun a ha =>
     rd_agree (by omega) fun b h1 h2 => H3.stk.oth b (.inl (by have : sp.toNat = 0x7FFC736FC000 := rfl; omega))

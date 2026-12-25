@@ -971,10 +971,22 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **The waiting coroutines** (`CollRootD.lean`, `RD`): for each of the 64 places of the table that is in use its stack, its second stack, what its bindings hide, in the window and in the block for more, one word of its window,
      its handlers' frames.
    - **`roots_ok`** (`CollRootsAll.lean`): from the first root to the end of the scan loop.  `Ended`: each root is what it becomes, all copies have been looked at, and the rest of memory is as it was.
-   - **The example** (`CollRootsEx.lean`): the cons, vector and string of item 48, pointed to by eight roots, five of them a coroutine's; a ninth is a number and stays.  Each points to the one copy.
+   - **The example** (`CollAllEx.lean`): the cons, vector and string of item 48, pointed to by eight roots, five of them a coroutine's; others are numbers and stay.  Each points to the one copy.  It is run in item 50.
 
    **Asked for** (`Rcx.All`): no other thread runs or waits, no slice in use has anything in it, there is no old space (0x10000CC8 is 0), and roots, words read, words written, heap and marks are apart.  A collection with several
-   threads is not covered.  Next: the clearing of the marks and the swap, and from these `Moved`.
+   threads is not covered.
+
+50. **The marks, the swap and the return** (2026-12-25).  Stage 2, fourth proof: the end of the scan loop to the `ret`, in five pieces (`CollSwap.lean`, `tools/collbody.py DUMP BASE swap`).
+   - **What is written** (`CollSwapSt.lean`).  `Rcx.wd`: 44 words, numbered.  `Geo.Qz`: the marks of the space that is left and of the lock arena, and the arena.  `Mm`: memory differs from what it was at the end of the loop in
+     these only, what has been cleared is 0, and what is in each of the 44 is known.
+   - **The pieces** (`CollSwapRun.lean`, `CollSwapWds.lean`): the marks are cleared; the two spaces change places; the allocation pointer is the end of the copies and the limit leaves 1/16 of the space free, 16 MB at most; bytes used
+     and collections are counted; the arena is cleared and starts again; the pointer, the limit and the count are put where other threads look for them.
+   - **`coll_ok`** (`CollSwapAll.lean`): from the first root to the return, one theorem.  `Ended` says what memory was at the end of the loop, `Ret` what has changed since, that the 12 registers are what the scan made of their words
+     in the collector's frame, and where the machine returns to: the return address's word, which the scan has looked at too.
+   - **The example** (`CollAllRun.lean`, `whole`): that of item 49, with a lock arena.  Back at the caller R11 points to the copied cons, the spaces have changed places, the old marks are 0.
+
+   **Asked for** (`Rcx.Fin`): no space is being set up, the lock arena is in use, the spaces and the arena begin and end at multiples of 128 bytes from the page base, what was live leaves the reserve free, no thread sleeps until
+   the collection is over (+0xC8 of the thread table is 0), and the 44 words are apart from each other and from what is read.  Of R15 the theorem says nothing (the collector's code has no instruction with it).  Next: `Moved`, from `coll_ok`.
 
 The image has no instruction left without a spec.
 

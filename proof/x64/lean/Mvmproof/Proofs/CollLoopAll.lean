@@ -199,7 +199,7 @@ theorem lp_round (h : Lpx code base A B G sp M R c p) (hw : Wf G M0 top) (hI : I
 
 /-- **The scan loop**: all that has been copied is looked at, and what is copied on the way. -/
 theorem lp_ok (hw : Wf G M0 top) : ∀ (n : Nat) {L : List Ob} {S : Nat → Prop} {c p : Nat} {M : Nat → UInt8} {R : Nat → UInt64} {m : X}, G.te - c ≤ n → Lpx code base A B G sp M R c p → Inv G M0 L S p M → Cur M0 L S c → c ≤ p →
-    Pt B sp 7 z 0 M R [] m → Reaches code base (fun m' => ∃ L1 S' p' M' R', Inv G M0 (L ++ L1) S' p' M' ∧ Cur M0 (L ++ L1) S' p' ∧ Ag G M M' ∧ Kl R R' ∧ R' 13 = UInt64.ofNat p' ∧ p ≤ p' ∧ Pt B sp 7 z 401 M' R' [] m') m
+    Pt B sp 7 z 0 M R [] m → Reaches code base (fun m' => ∃ L1 S' p' M' R', Inv G M0 (L ++ L1) S' p' M' ∧ Cur M0 (L ++ L1) S' p' ∧ Ag G M M' ∧ Kl R R' ∧ R' 13 = UInt64.ofNat p' ∧ R' 10 = UInt64.ofNat p' ∧ p ≤ p' ∧ Pt B sp 7 z 401 M' R' [] m') m
   | n, L, S, c, p, M, R, m, hn, h, hI, hC, hcp, H => by
     have tl := h.ne; have pt := h.hi
     by_cases hl : c < p
@@ -208,11 +208,11 @@ theorem lp_ok (hw : Wf G M0 top) : ∀ (n : Nat) {L : List Ob} {S : Nat → Prop
       cases n with
       | zero => omega
       | succ n =>
-        refine (lp_ok hw n (by omega) h1 hI1 hC1 q2 H1).mono fun m2 ⟨L2, S2, p2, M2, R2, hI2, hC2, a2, k2, e, q4, H2⟩ => ⟨L1 ++ L2, S2, p2, M2, R2, ?_, ?_, a1.trans a2, k1.trans k2, e, by omega, H2⟩
+        refine (lp_ok hw n (by omega) h1 hI1 hC1 q2 H1).mono fun m2 ⟨L2, S2, p2, M2, R2, hI2, hC2, a2, k2, e, e', q4, H2⟩ => ⟨L1 ++ L2, S2, p2, M2, R2, ?_, ?_, a1.trans a2, k1.trans k2, e, e', by omega, H2⟩
         · rw [← List.append_assoc]; exact hI2
         · rw [← List.append_assoc]; exact hC2
     · have e : c = p := by omega
       subst e
-      exact (lp_end h (Nat.le_refl _) (by omega) H).mono fun m1 ⟨R1, k1, e, H1⟩ => ⟨[], S, c, M, R1, by rw [List.append_nil]; exact hI, by rw [List.append_nil]; exact hC, fun _ _ _ _ => rfl, k1.kl, e.trans h.fr, Nat.le_refl _, H1⟩
+      exact (lp_end h (Nat.le_refl _) (by omega) H).mono fun m1 ⟨R1, k1, e, H1⟩ => ⟨[], S, c, M, R1, by rw [List.append_nil]; exact hI, by rw [List.append_nil]; exact hC, fun _ _ _ _ => rfl, k1.kl, e.trans h.fr, (k1 10 (by decide)).trans h.cur, Nat.le_refl _, H1⟩
 end
 end Mvmproof.Gcp

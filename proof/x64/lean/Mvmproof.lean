@@ -111,4 +111,4 @@ import Mvmproof.Proofs.CoRunEx
 import Mvmproof.Proofs.CoCollEx
 import Mvmproof.Proofs.CollEx
 import Mvmproof.Proofs.CollLoopEx
-import Mvmproof.Proofs.CollRootsEx
+import Mvmproof.Proofs.CollAllRun

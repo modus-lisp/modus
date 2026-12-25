@@ -72,7 +72,7 @@ theorem On.partF (h : On C T B 0 M R [] m) (hT : RtAt C.code C.base B rtF) (ho :
 
 /-- **The loop, from the roots on.** -/
 theorem On.loop (h : On C T B 0 M R [0] m) (hT : RtAt C.code C.base B loopT) (ho : C.Ok) (hA : B + 3891 = C.A) (e10 : R 10 = UInt64.ofNat C.G.ts) (hall : ∀ c, C.D c → T c) :
-    Reaches C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt B C.sp 14 C.z 401 M' R' [0] m') m := by
+    Reaches C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt B C.sp 14 C.z 401 M' R' [0] m') m := by
   obtain ⟨L, p, hR, hp⟩ := h.rs
   have hx := h.cx
   have fit := hx.stk.fit
@@ -84,7 +84,7 @@ theorem On.loop (h : On C T B 0 M R [0] m) (hT : RtAt C.code C.base B loopT) (ho
   have t16 : C.G.ts % 16 = 0 := by have := ho.ok.al.2.2.1; omega
   have pt := i1.pte ho.wf ho.ok
   have tl := ho.wf.lt
-  refine (lp_ok ho.wf _ (Nat.le_refl _) ⟨x1, hT, hA, by omega, e10, hp, Nat.le_refl _, pt, tl⟩ i1 (.init i1) i1.lay.le.1 p1).mono fun m1 ⟨L1, S1, p2, M2, R2, i2, c2, ag, k2, e13, _, H2⟩ => ?_
+  refine (lp_ok ho.wf _ (Nat.le_refl _) ⟨x1, hT, hA, by omega, e10, hp, Nat.le_refl _, pt, tl⟩ i1 (.init i1) i1.lay.le.1 p1).mono fun m1 ⟨L1, S1, p2, M2, R2, i2, c2, ag, k2, e13, e10', _, H2⟩ => ?_
   have s64 := toNat_lt64 C.sp
   have w0 := (words_dn (st := [])).mp h.pt.stk.words
   have w1 : Words M2 C.sp [0] := by
@@ -99,7 +99,7 @@ theorem On.loop (h : On C T B 0 M R [0] m) (hT : RtAt C.code C.base B loopT) (ho
     by_cases q : Off C.sp 14 a
     · rw [on2 a q, ag a h1 h2 h3, on1 a q]
     · exact ite_eq_right q
-  refine ⟨_, _, _, _, _, ⟨i2.keep ho.wf ho.ok fun a _ q => on2 a (aH a q), c2, fun c hd => ?_, fun a h1 h2 h3 h4 h5 => (rr a h1 h2 h3).trans (hR.rest a h1 h2 h3 h4 h5)⟩, (hx.kl k2).keep fun a h1 q => ?_, e13, (k2 5 (by decide)).trans h.bp, H3⟩
+  refine ⟨_, _, _, _, _, ⟨i2.keep ho.wf ho.ok fun a _ q => on2 a (aH a q), c2, fun c hd => ?_, fun a h1 h2 h3 h4 h5 => (rr a h1 h2 h3).trans (hR.rest a h1 h2 h3 h4 h5)⟩, (hx.kl k2).keep fun a h1 q => ?_, e13, e10', (k2 5 (by decide)).trans h.bp, H3⟩
   · have r := ho.rt c hd
     rw [show read64 (vw C.sp 14 M2 M) (UInt64.ofNat c) = read64 M (UInt64.ofNat c) from rd_agree (Nat.le_of_lt r.2.1) fun b h1 h2 => by
       have := r.2.2 (b - c) (by omega); rw [show c + (b - c) = b by omega] at this
@@ -135,7 +135,7 @@ theorem On.next (h : On C T B pc M R st m) {B' pc' : Nat} (e : B + pc = B' + pc'
 
 /-- **From the first root to the end of the loop.** -/
 theorem roots_ok {s0 : UInt64} (hC : C.All s0) (hc : C.Code) (hx : Cpx C.code C.base C.A C.G C.sp 14 C.M0 R) (h13 : R 13 = UInt64.ofNat C.G.ts) (h5 : R 5 = C.bp) (H : Pt (C.A - 8028) C.sp 14 C.z 0 C.M0 R [] m) :
-    Reaches C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt (C.A - 3891) C.sp 14 C.z 401 M' R' [0] m') m := by
+    Reaches C.code C.base (fun m' => ∃ L S p M' R', Ended C L S p M' ∧ Cpx C.code C.base C.A C.G C.sp 14 M' R' ∧ R' 13 = UInt64.ofNat p ∧ R' 10 = UInt64.ofNat p ∧ R' 5 = C.bp ∧ Pt (C.A - 3891) C.sp 14 C.z 401 M' R' [0] m') m := by
   have ho := hC.ok
   have lo := hc.lo
   have top := hx.tab.top

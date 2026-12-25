@@ -29,6 +29,7 @@ variable {ρ : Vl}
 @[simp] theorem Ex.mm_wr (m a v : Ex) (n : Nat) : (Ex.wr m a v n).mm ρ = writeN (m.mm ρ) (a.w ρ) (v.w ρ) n := rfl
 @[simp] theorem Ex.mm_cp (m d s n : Ex) : (Ex.cp m d s n).mm ρ = movsqUp (m.mm ρ) (d.w ρ) (s.w ρ) (n.w ρ).toNat := rfl
 @[simp] theorem Ex.mm_fl (m a v n : Ex) : (Ex.fl m a v n).mm ρ = stosUp (m.mm ρ) (a.w ρ) (v.w ρ) 8 (n.w ρ).toNat := rfl
+@[simp] theorem Ex.mm_fb (m a v n : Ex) : (Ex.fb m a v n).mm ρ = stosUp (m.mm ρ) (a.w ρ) (v.w ρ) 1 (n.w ρ).toNat := rfl
 
 @[simp] theorem Ex.w_add' (a b : Ex) : (Ex.add' a b).w ρ = a.w ρ + b.w ρ := by
   unfold Ex.add'
@@ -85,6 +86,15 @@ theorem stos8_other {x v : UInt64} : ∀ (n : Nat) (m : Nat → UInt8) (d : UInt
     show stosUp _ (d + 8) _ _ n _ = _
     rw [stos8_other n _ _ (by omega), writeN_other _ _ _ _ _ (by omega)]
 
+theorem stos1_other {x v : UInt64} : ∀ (n : Nat) (m : Nat → UInt8) (d : UInt64), n ≤ (x - d).toNat → stosUp m d v 1 n x.toNat = m x.toNat
+  | 0, _, _, _ => rfl
+  | n + 1, m, d, h => by
+    have h8 : (x - (d + 1)).toNat = (x - d).toNat - 1 := by
+      have := toNat_lt64 x; have := toNat_lt64 d
+      simp only [UInt64.toNat_sub, UInt64.toNat_add, UInt64.reduceToNat, Nat.reducePow] at *; omega
+    show stosUp _ (d + 1) _ _ n _ = _
+    rw [stos1_other n _ _ (by omega), writeN_other _ _ _ _ _ (by omega)]
+
 section
 variable {sp : UInt64} {cap : Nat}
 
@@ -109,8 +119,10 @@ def Cn.holds (ρ : Vl) (sp : UInt64) (cap : Nat) : Cn → Prop
   | .q a b => a.val ρ = b
   | .off a n => ∀ i : Nat, i < n → Off sp cap (a.w ρ + i.toUInt64).toNat
   | .offs a n => ∀ i : Nat, i < 8 * (n.w ρ).toNat → Off sp cap (a.w ρ + i.toUInt64).toNat
+  | .offb a n => ∀ i : Nat, i < (n.w ρ).toNat → Off sp cap (a.w ρ + i.toUInt64).toNat
   | .dj a n b m => ∀ i : Nat, i < n → m ≤ (a.w ρ + i.toUInt64 - b.w ρ).toNat
   | .djs a n b m => ∀ i : Nat, i < n → 8 * (m.w ρ).toNat ≤ (a.w ρ + i.toUInt64 - b.w ρ).toNat
+  | .djb a n b m => ∀ i : Nat, i < n → (m.w ρ).toNat ≤ (a.w ρ + i.toUInt64 - b.w ρ).toNat
 
 theorem far_ok {c d u : UInt64} (h : Ex.apart.far c d = true) {n : Nat} (hn : n ≤ 8) : ∀ i : Nat, i < n → 8 ≤ (u + c + i.toUInt64 - (u + d)).toNat := by
   intro i hi
@@ -166,6 +178,11 @@ theorem Ex.look_ok {ρ : Vl} {sp : UInt64} {cap : Nat} {a : Ex} {n : Nat} (hn : 
     unfold Ex.look at h ⊢
     rw [← hr, Ex.mm_fl]
     exact readZ_congr fun i hi => stos8_other _ _ _ (h _ List.mem_cons_self i hi)
+  | fb m d v c ih =>
+    have hr := ih fun c hc => h c (by unfold Ex.look; exact List.mem_cons_of_mem _ hc)
+    unfold Ex.look at h ⊢
+    rw [← hr, Ex.mm_fb]
+    exact readZ_congr fun i hi => stos1_other _ _ _ (h _ List.mem_cons_self i hi)
   | _ => rfl
 
 /-! ## The machine as the symbols say -/

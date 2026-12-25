@@ -31,6 +31,8 @@ inductive Ex
   | cp (m d s n : Ex)
   /-- `m` with the word `v` `n` times from `a` up -/
   | fl (m a v n : Ex)
+  /-- `m` with the low byte of `v` `n` times from `a` up -/
+  | fb (m a v n : Ex)
   deriving DecidableEq, Repr, Lean.ToExpr, Inhabited
 
 structure Vl where
@@ -56,6 +58,7 @@ def Ex.ev (ρ : Vl) : Ex → UInt64 × (Nat → UInt8)
   | .wr m a v n => (0, writeN (m.ev ρ).2 (a.ev ρ).1 (v.ev ρ).1 n)
   | .cp m d s n => (0, movsqUp (m.ev ρ).2 (d.ev ρ).1 (s.ev ρ).1 (n.ev ρ).1.toNat)
   | .fl m a v n => (0, stosUp (m.ev ρ).2 (a.ev ρ).1 (v.ev ρ).1 8 (n.ev ρ).1.toNat)
+  | .fb m a v n => (0, stosUp (m.ev ρ).2 (a.ev ρ).1 (v.ev ρ).1 1 (n.ev ρ).1.toNat)
 
 /-- The word, the memory. -/
 def Ex.w (ρ : Vl) (t : Ex) : UInt64 := (t.ev ρ).1
@@ -128,10 +131,14 @@ inductive Cn
   | off (a : Ex) (n : Nat)
   /-- nor are the `n` words -/
   | offs (a n : Ex)
+  /-- nor are the `n` bytes -/
+  | offb (a n : Ex)
   /-- the `n` bytes at `a` and the `m` bytes at `b` are apart -/
   | dj (a : Ex) (n : Nat) (b : Ex) (m : Nat)
   /-- the `n` bytes at `a` and the `m` words at `b` are apart -/
   | djs (a : Ex) (n : Nat) (b m : Ex)
+  /-- the `n` bytes at `a` and the `m` bytes at `b` are apart -/
+  | djb (a : Ex) (n : Nat) (b m : Ex)
   deriving DecidableEq, Repr, Lean.ToExpr, Inhabited
 
 /-- The words `a` and `b` are apart: known, if they are two distances from one place. -/
@@ -150,6 +157,7 @@ def Ex.look (a : Ex) (m : Ex) (n : Nat := 8) : Ex × List Cn := match m with
       (e, if a.apart b then cs else .dj a n b 8 :: cs)
   | .cp m d _ c => let (e, cs) := Ex.look a m n; (e, .djs a n d c :: cs)
   | .fl m d _ c => let (e, cs) := Ex.look a m n; (e, .djs a n d c :: cs)
+  | .fb m d _ c => let (e, cs) := Ex.look a m n; (e, .djb a n d c :: cs)
   | m => (.ld m a n, [])
 
 /-- The machine: registers (4's entry means nothing), the words pushed, the flags, memory. -/
@@ -202,6 +210,9 @@ def Cs.gi (s : Cs) : GI → Option (Cs × List Cn)
   | .rmw .add a b => if ¬ Rg b then none else do
       let a ← a.ex s; let (y, cs) := a.look s.m
       pure ({ s with fl := none, m := .wr s.m a (y.add' (s.g b)) 8 }, .off a 8 :: cs)
+  | .rmw .sub a b => if ¬ Rg b then none else do
+      let a ← a.ex s; let (y, cs) := a.look s.m
+      pure ({ s with fl := none, m := .wr s.m a (y.sub' (s.g b)) 8 }, .off a 8 :: cs)
   | .store w a b => if ¬ (Rg b ∧ w = 8) then none else do
       let a ← a.ex s
       pure ({ s with m := .wr s.m a (s.g b) 8 }, [.off a 8])
@@ -237,6 +248,10 @@ def Cs.ins (cap : Nat) (s : Cs) : Instr → Option (Cs × List Cn)
       some ({ s with m := .wr s.m a (.k v) 8 }, [.off a 8])
   | .storeAbsI a v => some ({ s with m := .wr s.m (.k a) (.k v) 8 }, [.off (.k a) 8])
   | .storeFs w a v => if w ≠ 8 then none else let a := Ex.add' (.x 41) (.k a); some ({ s with m := .wr s.m a (.k v) 8 }, [.off a 8])
+  | .storeFsAbs a b => if ¬ Rg b then none else let a := Ex.add' (.x 41) (.k a); some ({ s with m := .wr s.m a (s.g b) 8 }, [.off a 8])
+  | .mfence => some (s, [])
+  -- a register cleared
+  | .xor32 d b => if ¬ (Rg d ∧ b = d) then none else some ({ s.set d (.k 0) with fl := none }, [])
   | .alu op d b => if ¬ (Rg d ∧ Rg b) then none else
       let x := s.g d; let y := s.g b
       match op with
@@ -246,9 +261,11 @@ def Cs.ins (cap : Nat) (s : Cs) : Instr → Option (Cs × List Cn)
       | .and => some ({ s.set d (x.and' y) with fl := some (.res (x.and' y)) }, [])
       | .or => some ({ s.set d (x.or' y) with fl := none }, [])
       | .xor => some ({ s.set d (x.xor' y) with fl := none }, [])
-  | .aluImm op d w => if d = 4 then (if ¬ (op = .add ∧ w = 16) then none else match s.st with
-      | _ :: _ :: st => some ({ s with st := st, fl := none }, [])
-      | _ => none) else if ¬ Rg d then none else
+  | .aluImm op d w => if d = 4 then (if ¬ (op = .add ∧ (w = 16 ∨ w = 8)) then none else match s.st with
+      | _ :: st => if w = 8 then some ({ s with st := st, fl := none }, []) else match st with
+        | _ :: st => some ({ s with st := st, fl := none }, [])
+        | [] => none
+      | [] => none) else if ¬ Rg d then none else
       let x := s.g d; let y := Ex.k w
       match op with
       | .add => some ({ s.set d (x.add' y) with fl := none }, [])
@@ -278,8 +295,10 @@ def Cs.ins (cap : Nat) (s : Cs) : Instr → Option (Cs × List Cn)
   | .cmpMI b o i => if ¬ Rg b then none else let a := (s.g b).add' (.k o); let (y, cs) := a.look s.m; some ({ s with fl := some (.cmp y (.k (sx8 i))) }, .off a 8 :: cs)
   -- only ZF is known
   | .cmpAbs32 a i => if i ≠ 0 then none else let (y, cs) := (Ex.k a).look s.m 4; some ({ s with fl := some (.res y) }, .off (.k a) 4 :: cs)
-  | .repStos w => if w ≠ 8 then none else
+  | .repStos w =>
       let d := s.g 7; let n := s.g 1
+      if w = 1 then some ({ (s.set 7 (d.add' n)).set 1 (.k 0) with m := .fb s.m d (s.g 0) n }, [.offb d n]) else
+      if w ≠ 8 then none else
       some ({ (s.set 7 (d.add' (.shl n 3))).set 1 (.k 0) with m := .fl s.m d (s.g 0) n }, [.offs d n])
   | .gc i => s.gi i
   | _ => none

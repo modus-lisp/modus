@@ -191,8 +191,8 @@ theorem Inv.facts (hI : Inv G M0 L S p M) (ho : G.Ok) : p % 16 = 0 ∧ (∀ o �
   have h1 := hI.lay.mod (d := 16) (by omega) n16
   exact ⟨h1.1, fun o h => ⟨h1.2 o h, n16 o h, hI.lay.le.2 o h⟩, hI.lay.le.1⟩
 
-/-- There is room for the copies. -/
-theorem lay_room (hw : Wf G M0 top) (hl : Lay G.ts L p) (hs : ∀ o ∈ L, Sta G M0 o.x o.k ∧ o.n = szs M0 o.x o.k) (nd : L.Pairwise fun a b => a.x ≠ b.x) (ne : G.ts ≤ G.te) : p ≤ G.te := by
+/-- The copies are no longer than what there was. -/
+theorem lay_live (hw : Wf G M0 top) (hl : Lay G.ts L p) (hs : ∀ o ∈ L, Sta G M0 o.x o.k ∧ o.n = szs M0 o.x o.k) (nd : L.Pairwise fun a b => a.x ≠ b.x) : p ≤ G.ts + ((top - G.lo) + (G.lb - G.la)) := by
   have hd : L.Pairwise fun a b => a.x + a.n ≤ b.x ∨ b.x + b.n ≤ a.x := by
     refine List.Pairwise.imp_of_mem (fun {a b} ha hb h => ?_) nd
     have := hw.dj _ _ _ _ (hs a ha).1 (hs b hb).1 h
@@ -204,7 +204,11 @@ theorem lay_room (hw : Wf G M0 top) (hl : Lay G.ts L p) (hs : ∀ o ∈ L, Sta G
     have h := List.mem_filter.mp h
     exact (ob o h.1).resolve_left fun q => by have := h.2; simp [P, q] at this) (hd.filter _)
   have := sum_split (fun o : Ob => o.n) P L
-  have := hl.sum; have := hw.room; omega
+  have := hl.sum; omega
+
+/-- There is room for the copies. -/
+theorem lay_room (hw : Wf G M0 top) (hl : Lay G.ts L p) (hs : ∀ o ∈ L, Sta G M0 o.x o.k ∧ o.n = szs M0 o.x o.k) (nd : L.Pairwise fun a b => a.x ≠ b.x) (ne : G.ts ≤ G.te) : p ≤ G.te := by
+  have := lay_live hw hl hs nd; have := hw.room; omega
 
 theorem Inv.pte (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) : p ≤ G.te := lay_room hw hI.lay hI.src hI.nd ho.ne.2.1
 

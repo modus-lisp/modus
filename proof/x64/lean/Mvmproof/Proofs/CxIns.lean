@@ -160,6 +160,22 @@ theorem dTop {v : Nat} (hc : 8 * cap ≤ sp.toNat) (hv : Rg v) {x : Ex} {st : Li
       rw [H.reg v hv.1 hv.2])
     exact q⟩
 
+/-- A word is dropped. -/
+theorem dDrop1 {x : Ex} {st : List Ex} (hs : s.st = x :: st) : Does ρ sp cap next (.aluImm .add 4 8) m { s with st := st, fl := none } :=
+  ⟨⟨_, .aluImm (by decide)⟩, fun _ hx => by
+    cases hx
+    have K := H.stk
+    rw [hs, List.map_cons] at K
+    have rsp := K.rsp
+    refine ⟨rfl, ⟨⟨fun _ _ => rfl, ?_, K.words.2, Nat.le_of_succ_le K.len, K.oth⟩, fun p h1 h2 => ?_, H.len, .none, H.fs⟩⟩
+    · show upd m.reg 4 (m.reg 4 + 8) 4 = sp - UInt64.ofNat (8 * (st.map (·.w ρ)).length)
+      rw [upd_eq, rsp]
+      show _ - UInt64.ofNat (8 * ((st.map (·.w ρ)).length + 1)) + 8 = _
+      rw [show 8 * ((st.map (·.w ρ)).length + 1) = 8 * (st.map (·.w ρ)).length + 8 by omega, UInt64.ofNat_add, ← sub_sub']
+      exact UInt64.sub_add_cancel _ _
+    · show upd _ _ _ _ = _
+      rw [upd_ne h2]; exact H.reg p h1 h2⟩
+
 /-- Two words are dropped. -/
 theorem dDrop {x y : Ex} {st : List Ex} (hs : s.st = x :: y :: st) : Does ρ sp cap next (.aluImm .add 4 16) m { s with st := st, fl := none } :=
   ⟨⟨_, .aluImm (by decide)⟩, fun _ hx => by
@@ -213,6 +229,24 @@ theorem dStos (hc : 8 * cap ≤ sp.toNat) (hd : (Cn.offs (s.g 7) (s.g 1)).holds 
   · rfl
   split
   · rw [Ex.w_add', Ex.w_shl, mul8, r1, r7]; rfl
+  exact H.reg p h1 h2
+
+theorem dStosb (hc : 8 * cap ≤ sp.toNat) (hd : (Cn.offb (s.g 7) (s.g 1)).holds ρ sp cap) :
+    Does ρ sp cap next (.repStos 1) m
+      { (s.set 7 ((s.g 7).add' (s.g 1))).set 1 (.k 0) with m := .fb s.m (s.g 7) (s.g 0) (s.g 1) } := by
+  have r1 := H.reg 1 (by decide) (by decide); have r0 := H.reg 0 (by decide) (by decide); have r7 := H.reg 7 (by decide) (by decide)
+  refine ⟨⟨_, .repStos⟩, fun _ hx => ?_⟩
+  cases hx
+  obtain ⟨i1, i2⟩ := stosUp_two (sp := sp) (cap := cap) (n := (m.reg 1).toNat) (a := m.reg 7) (v := m.reg 0) (w := 1) H.stk.oth (by rw [r1, r7, Nat.one_mul]; exact hd)
+  refine ⟨rfl, ⟨H.stk.mem hc rfl i2 (fun x hx => (i1 x hx).trans (by rw [r1, r0, r7]; rfl)), fun p h1 h2 => ?_, by simp [Cs.set, H.len], H.fl.same rfl, H.fs⟩⟩
+  show upd (upd m.reg 7 _) 1 _ p = (((s.set 7 _).set 1 _).g p).w ρ
+  have l1 : (s.set 7 ((s.g 7).add' (s.g 1))).r.length = 16 := by simp [Cs.set, H.len]
+  rw [g_set l1 (by decide), g_set H.len (by decide)]
+  simp only [upd]
+  split
+  · rfl
+  split
+  · rw [Ex.w_add', r1, r7]; show _ + 1 * _ = _; rw [UInt64.one_mul]
   exact H.reg p h1 h2
 
 /-- **One of the collector's forms.** -/
@@ -305,15 +339,26 @@ theorem gi_ok (hc : 8 * cap ≤ sp.toNat) {i : GI} (h : s.gi i = some (s', cs)) 
     rw [H.ea he, H.rd8 ho hl, Ex.w_sub']; rfl
   case rmw op a b =>
     cases op <;> try (cases h; done)
-    obtain ⟨hb, h⟩ := guard_some h
-    obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
-    cases h
-    obtain ⟨ho, hl⟩ := all_cons hcs
-    refine ⟨ex1, fun _ hx => ?_⟩
-    cases hx
-    refine ⟨rfl, H.wr hc ho rfl ?_ rfl .none⟩
-    show write64 m.mem (a.ea m) (read64 m.mem (a.ea m) + m.reg b) = _
-    rw [H.ea he, H.rd8 ho hl, R b hb.1 hb.2, Ex.w_add']
+    case add =>
+      obtain ⟨hb, h⟩ := guard_some h
+      obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      obtain ⟨ho, hl⟩ := all_cons hcs
+      refine ⟨ex1, fun _ hx => ?_⟩
+      cases hx
+      refine ⟨rfl, H.wr hc ho rfl ?_ rfl .none⟩
+      show write64 m.mem (a.ea m) (read64 m.mem (a.ea m) + m.reg b) = _
+      rw [H.ea he, H.rd8 ho hl, R b hb.1 hb.2, Ex.w_add']
+    case sub =>
+      obtain ⟨hb, h⟩ := guard_some h
+      obtain ⟨e, he, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      obtain ⟨ho, hl⟩ := all_cons hcs
+      refine ⟨ex1, fun _ hx => ?_⟩
+      cases hx
+      refine ⟨rfl, H.wr hc ho rfl ?_ rfl .none⟩
+      show write64 m.mem (a.ea m) (read64 m.mem (a.ea m) - m.reg b) = _
+      rw [H.ea he, H.rd8 ho hl, R b hb.1 hb.2, Ex.w_sub']
   case movsq =>
     cases h
     obtain ⟨h1, h2⟩ := all_cons hcs
@@ -429,14 +474,22 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
   case aluImm op d w =>
     by_cases e : d = 4
     · subst e
-      replace h := ((ite_eq_left rfl).symm.trans h : (if ¬ (op = .add ∧ w = 16) then none else match s.st with | _ :: _ :: st => some ({ s with st := st, fl := none }, []) | _ => none) = some (s', cs))
+      replace h := ((ite_eq_left rfl).symm.trans h : (if ¬ (op = .add ∧ (w = 16 ∨ w = 8)) then none else match s.st with
+        | _ :: st => if w = 8 then some ({ s with st := st, fl := none }, []) else match st with
+          | _ :: st => some ({ s with st := st, fl := none }, [])
+          | [] => none
+        | [] => none) = some (s', cs))
       replace h := guard_some h
       obtain ⟨⟨h1, h2⟩, h⟩ := h
-      subst h1 h2
-      match hs : s.st with
-      | [] => rw [hs] at h; cases h
-      | [_] => rw [hs] at h; cases h
-      | x :: y :: st => rw [hs] at h; cases h; exact dDrop H hs
+      subst h1
+      rcases h2 with rfl | rfl
+      · match hs : s.st with
+        | [] => rw [hs] at h; cases h
+        | [_] => rw [hs] at h; cases h
+        | x :: y :: st => rw [hs] at h; cases h; exact dDrop H hs
+      · match hs : s.st with
+        | [] => rw [hs] at h; cases h
+        | x :: st => rw [hs] at h; cases h; exact dDrop1 H hs
     replace h := else_some e h
     obtain ⟨hd, h⟩ := guard_some h
     exact dAluI H hd h
@@ -529,7 +582,32 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
       refine ⟨rfl, H.wr hc ho rfl ?_ rfl (H.fl.same rfl)⟩
       rw [Ex.w_add', Ex.w_x, Ex.w_k, ← show m.fs = ρ.x 41 from congrArg Prod.fst H.fs]; rfl
     · have h := ((ite_eq_left e).symm.trans h : none = some (s', cs)); cases h
+  case storeFsAbs a b =>
+    obtain ⟨hb, h⟩ := guard_some h
+    cases h
+    have ho := hcs _ List.mem_cons_self
+    refine ⟨⟨_, .storeFsAbs⟩, fun _ hx => ?_⟩
+    cases hx
+    refine ⟨rfl, H.wr hc ho rfl ?_ rfl (H.fl.same rfl)⟩
+    rw [Ex.w_add', Ex.w_x, Ex.w_k, ← show m.fs = ρ.x 41 from congrArg Prod.fst H.fs, ← R b hb.1 hb.2]
+  case mfence =>
+    cases h
+    exact ⟨⟨_, .mfence⟩, fun _ hx => by cases hx; exact ⟨rfl, H.flags rfl rfl rfl (H.fl.same rfl)⟩⟩
+  case xor32 d b =>
+    obtain ⟨⟨hd, e⟩, h⟩ := guard_some h
+    cases h; subst e
+    refine ⟨⟨_, .xor32⟩, fun _ hx => ?_⟩
+    cases hx
+    refine ⟨rfl, H.setF hd ?_ rfl rfl .none⟩
+    show upd _ _ _ = _
+    rw [UInt64.xor_self]; rfl
   case repStos w =>
+    by_cases e1 : w = 1
+    · subst e1
+      have h := ((ite_eq_left rfl).symm.trans h : some ({ (s.set 7 ((s.g 7).add' (s.g 1))).set 1 (.k 0) with m := .fb s.m (s.g 7) (s.g 0) (s.g 1) }, [Cn.offb (s.g 7) (s.g 1)]) = some (s', cs))
+      cases h
+      exact dStosb H hc (hcs _ List.mem_cons_self)
+    replace h := else_some e1 h
     by_cases e : w = 8
     · have h := ((ite_eq_right (Classical.not_not.mpr e)).symm.trans h : some ({ (s.set 7 ((s.g 7).add' (.shl (s.g 1) 3))).set 1 (.k 0) with m := .fl s.m (s.g 7) (s.g 0) (s.g 1) }, [Cn.offs (s.g 7) (s.g 1)]) = some (s', cs))
       cases h; subst e

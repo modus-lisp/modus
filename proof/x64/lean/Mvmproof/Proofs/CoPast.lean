@@ -223,30 +223,20 @@ theorem Kn.reg {v : Nat} (hv : v < 9) (h : K v = false) : Kn n K A (A.s.reg v) :
   · exact .inl ⟨10, k⟩
   · exact .inl ⟨11, k⟩
 theorem Kn.cenv (h : A.cenv = some w) : Kn n K A w := .inl ⟨13, h⟩
-theorem Kn.up (h : some w ∈ A.up) : Kn n K A w := .inr (List.mem_append_right _ h)
-theorem Kn.slot {i : Nat} (hi : i < n) (h : A.slot i = some w) : Kn n K A w := by
-  refine .inr (List.mem_append_left _ (List.mem_map.mpr ⟨A.stack.length + n - i, List.mem_range.mpr (by omega), ?_⟩))
+theorem ups_up (h : some w ∈ A.up) : some w ∈ A.ups n := List.mem_append_right _ h
+theorem ups_slot {i : Nat} (hi : i < n) (h : A.slot i = some w) : some w ∈ A.ups n := by
+  refine List.mem_append_left _ (List.mem_map.mpr ⟨A.stack.length + n - i, List.mem_range.mpr (by omega), ?_⟩)
   rw [if_neg (by omega), if_neg (by omega), show A.stack.length + n - (A.stack.length + n - i) = i by omega]; exact h
-theorem Kn.st {i : Nat} (h : A.stack[i]? = some (some w)) : Kn n K A w := by
+theorem ups_st {i : Nat} (h : A.stack[i]? = some (some w)) : some w ∈ A.ups n := by
   have hi : i < A.stack.length := by
     by_cases q : i < A.stack.length
     · exact q
     · rw [List.getElem?_eq_none (by omega)] at h; cases h
-  refine .inr (List.mem_append_left _ (List.mem_map.mpr ⟨i, List.mem_range.mpr (by omega), ?_⟩))
+  refine List.mem_append_left _ (List.mem_map.mpr ⟨i, List.mem_range.mpr (by omega), ?_⟩)
   rw [if_pos hi, h]; rfl
-/-- What a call's frame has over it. -/
-theorem Kn.sub {A0 : Act} {n0 : Nat} (e : A.up = (A0.sub n0).up) : (∀ i, i < n0 → A0.slot i = some w → Kn n K A w) ∧ (∀ i : Nat, A0.stack[i]? = some (some w) → Kn n K A w) ∧ (some w ∈ A0.up → Kn n K A w) := by
-  have k : ∀ {x}, x ∈ A0.ups n0 → x ∈ A.up := fun h => by rw [e]; exact h
-  refine ⟨fun i hi h => ?_, fun i h => ?_, fun h => .up (k (List.mem_append_right _ h))⟩
-  · rcases Kn.slot (K := fun _ => true) hi h with ⟨i', q⟩ | q
-    · exact .up (k (List.mem_append_left _ (List.mem_map.mpr ⟨A0.stack.length + n0 - i, List.mem_range.mpr (by omega), by
-        rw [if_neg (by omega), if_neg (by omega), show A0.stack.length + n0 - (A0.stack.length + n0 - i) = i by omega]; exact h⟩)))
-    · exact .up (k q)
-  · have hi : i < A0.stack.length := by
-      by_cases q : i < A0.stack.length
-      · exact q
-      · rw [List.getElem?_eq_none (by omega)] at h; cases h
-    exact .up (k (List.mem_append_left _ (List.mem_map.mpr ⟨i, List.mem_range.mpr (by omega), by rw [if_pos hi, h]; rfl⟩)))
+theorem Kn.up (h : some w ∈ A.up) : Kn n K A w := .inr (ups_up h)
+theorem Kn.slot {i : Nat} (hi : i < n) (h : A.slot i = some w) : Kn n K A w := .inr (ups_slot hi h)
+theorem Kn.st {i : Nat} (h : A.stack[i]? = some (some w)) : Kn n K A w := .inr (ups_st h)
 end
 
 /-- The bytes that change under a running coroutine's hands: the calling convention's, and the free part of the heap, from `n` on. -/
@@ -318,5 +308,14 @@ theorem Ckd.ne (h : Ckd S κ n K A e ρ A1) {k w : UInt64} (hk : k &&& 7 ≠ 1) 
       rw [e] at this
       exact hk (by rw [show k &&& 7 = k &&& 15 &&& 7 by rw [UInt64.and_assoc]; rfl, this]; rcases q with q | q <;> rw [q.1] <;> rfl)
     · rw [m.fix _ (fun h => q (.inl h)) fun h => q (.inr h)]; exact ne
+/-- The binding stack across a check. -/
+theorem Ckd.bs (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (b : Bs S j c κ A.s.mem) : Bs (S.at e) j c κ A1.s.mem := by
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, rfl⟩
+  · exact b
+  · exact b.gc hS m bk md R
+theorem Ckd.stk (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (bk : BcOk S c) (b : Bs S j c κ A.s.mem) (st : Bind.Stk keys c A.s.mem bound) : Bind.Stk keys c A1.s.mem bound := by
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, rfl⟩
+  · exact st
+  · exact stk_gc hS m bk b st (Nat.le_of_lt bound_n)
 end
 end Mvmproof.Co.Entry

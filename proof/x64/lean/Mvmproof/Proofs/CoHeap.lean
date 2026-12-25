@@ -289,12 +289,12 @@ theorem Tr.cell {p p' : Gp} {L off k c : UInt64} {i : Nat} (h : Vc E W G fs M0 p
   exact ⟨⟨by rw [ep]; exact a, b.nn, b.tag, b.at_, b.hp⟩, lc⟩
 
 /-- Another key stays another. -/
-theorem Tr.ne {k k' : UInt64} (hk : k.toNat % 2 = 0) (l : Lk G.hb W0 M0 k') (n : k' ≠ k) : ρ k' ≠ k := by
+theorem Tr.ne {k k' : UInt64} (hk : k &&& 7 ≠ 1) (l : Lk G.hb W0 M0 k') (n : k' ≠ k) : ρ k' ≠ k := by
   by_cases q : PtrC G.hb k' ∨ PtrO G.hb k'
   · intro e
     have := T.C.tg l q
     rw [e] at this
-    exact even_low hk (by rw [show k &&& 7 = k &&& 15 &&& 7 by rw [UInt64.and_assoc]; rfl, this]; rcases q with q | q <;> rw [q.1] <;> rfl)
+    exact hk (by rw [show k &&& 7 = k &&& 15 &&& 7 by rw [UInt64.and_assoc]; rfl, this]; rcases q with q | q <;> rw [q.1] <;> rfl)
   · rw [T.C.fix _ (fun h => q (.inl h)) fun h => q (.inr h)]; exact n
 end
 end Mvmproof.Co

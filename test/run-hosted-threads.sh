@@ -16,7 +16,11 @@ cd "$(dirname "$0")" || exit 2
 TESTS="hosted-thread-gc-stress sb-thread-handlers-gc hosted-sb-thread
 hosted-thread-gc-concurrent hosted-threads hosted-thread-regions hosted-thread-gc
 hosted-thread-lisp hosted-thread-actors hosted-blocking-receive hosted-mv-handler
-hosted-many-threads stw-waking-sleeper worker-compile clone-tls native-tier-threads thread-exits"
+hosted-many-threads stw-waking-sleeper worker-compile clone-tls native-tier-threads thread-exits
+sap-heap-check sap-in-region mv-extras-parked"
+# thread-heap-space, once at each: --dynamic-space-size (an image that has no such option runs its
+# own heap).  4100MB with 16 MB thread heaps is where a wrong clear hits a running thread.
+SPACES="256MB 1500MB 4100MB"
 OUT=$(mktemp -d) || exit 2
 trap 'rm -rf "$OUT"' EXIT
 export BIN OUT
@@ -25,6 +29,11 @@ one() { # NAME RUN WRAPPER...
   MODUS_FASL=0 timeout 300 "$@" "$BIN" --script "$t.lisp" < /dev/null 2>&1 | tr -d '\0' > "$OUT/$t.$i"
 }
 export -f one
+space() { # SIZE WRAPPER...
+  local z=$1; shift
+  MODUS_THREAD_HEAP=16 MODUS_FASL=0 timeout 300 "$@" "$BIN" --dynamic-space-size "$z" \
+    --script thread-heap-space.lisp < /dev/null 2>&1 | tr -d '\0' > "$OUT/thread-heap-space.$z"
+}
 for i in $(seq "$RUNS"); do for t in $TESTS hosted-mv-handler-unsync; do echo "$t $i"; done; done |
   xargs -P 8 -L 1 bash -c 'one "${@: -2}" "${@:1:$#-2}"' _ "$@"
 bad=0 n=0
@@ -35,6 +44,11 @@ for t in $TESTS; do
     f=$(grep -a -L -E '^ALL PASS$|: PASS( |$)' "$OUT/$t".* | head -1)
     echo "$t: $ok of $RUNS; one that failed ends: $(grep -a . "$f" | tail -1 | cut -c1-160)"
   fi
+done
+for z in $SPACES; do
+  space "$z" "$@"; n=$((n + 1))
+  grep -a -q ': PASS$' "$OUT/thread-heap-space.$z" ||
+    { bad=$((bad + 1)); echo "thread-heap-space at $z ends: $(grep -a . "$OUT/thread-heap-space.$z" | tail -1 | cut -c1-160)"; }
 done
 clean=$(grep -a -l 'THE CONTROL CAME BACK CLEAN' "$OUT"/hosted-mv-handler-unsync.* 2>/dev/null | wc -l)
 if [ "$clean" = "$RUNS" ]; then echo "hosted-mv-handler-unsync: clean in all $RUNS runs; the control controls nothing"; bad=$((bad + 1)); fi

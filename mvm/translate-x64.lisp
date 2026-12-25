@@ -6816,6 +6816,9 @@
          ;; have silently corrupted conses under register pressure.
          ;;
          ;; If fuse-gc-checks is ever widened past :alloc-obj, this breaks.
+         ;; (:sap-new's sites emit this check themselves; only an :shr or :xor of
+         ;; V0 comes between, and :sap-new writes RAX before it reads anything
+         ;; but its address, which is in V0.)
          (let* ((nbytes (first operands))
                 (page-lbl (and (mcgc-pinning-on-p) (mcgc-page-gc-label)))
                 (gc-lbl (or page-lbl (translate-state-gc-label state))))
@@ -6856,7 +6859,7 @@
          ;;
          ;; RAX is dead here by the same construction as the :gc-check-n arm:
          ;; fuse-gc-checks emits :gc-check-r only IMMEDIATELY before
-         ;; :alloc-array/:alloc-string/:alloc-u8/:sap-new, and each of those
+         ;; :alloc-array/:alloc-string/:alloc-u8/:alloc-f32, and each of those
          ;; begins by staging its COUNT through RAX (`mov rax, pc` /
          ;; emit-load-vreg into +scratch-reg+).  The count VREG itself is NOT
          ;; clobbered — only RAX — so the allocator still reads it intact.
@@ -6921,7 +6924,13 @@
         ;; ============================================
         ;; SAP (System Area Pointer)
         ;; ============================================
-        ;; SAP object layout: [header:8][raw-address:8] = 16 bytes
+        ;; SAP object layout: [header:8][raw-address:8][unused:16] = 32 bytes.
+        ;; 32, NOT 16: its header says one slot, and the size every walk derives
+        ;; from a header is align16((count + 2) * 8) -- copy_object, the leaf skip
+        ;; of EMIT-X64-FLAT-WALK, %GEN-HEADER-SIZE.  Allocated as 16, a walk of
+        ;; memory in place (another thread's region) stepped over the object after
+        ;; it and never saw that object's pointers; and a survivor was bigger than
+        ;; what was copied (test/sap-in-region.lisp).
         ;; Tagged SAP pointer: (raw_obj_addr | 0x09)
         ;; To get raw address: strip tag (AND -16, SHL to byte addr), load [+8]
 
@@ -6945,12 +6954,15 @@
              (setf pa 'rax))
            (unless (eq (vreg-phys vaddr) +scratch-reg+)
              (emit-mov-mem-reg buf 'r12 pa 8))
+           ;; the padding (the layout note above): no stale word left in it
+           (emit-mov-reg-imm buf +scratch-reg+ 0)
+           (emit-mov-mem-reg buf 'r12 +scratch-reg+ 16)
+           (emit-mov-mem-reg buf 'r12 +scratch-reg+ 24)
            ;; MCGC object-start bit (R12 still = SAP base).
            (emit-mcgc-set-start-bit buf 'r12)
            ;; Result = R12 | 0x09 (object tag)
            (emit-lea buf d 'r12 #x09)
-           ;; Advance alloc pointer by 16 (header + 1 data word, already 16-aligned)
-           (emit-add-reg-imm buf 'r12 16)
+           (emit-add-reg-imm buf 'r12 32)
            (maybe-store-scratch buf vd)))
 
         ((op= +op-sap-ref8+)
@@ -10027,6 +10039,16 @@
       (emit-mov-reg-mem buf 'rdx 'rsi #x78)
       (emit-label buf skip))))
 
+(defun emit-x64-mv-extras-clamp (buf)
+  "R10 = the extra values a count word claims, at least 1: at most the slots
+   there are (+MV-EXTRAS-MAX+).  A count can be stale, or bigger than what was
+   stored; the slots themselves are always safe to scan."
+  (let ((ok (make-label)) (n (modus.mvm::mv-extras-scan-max)))
+    (emit-cmp-reg-imm buf 'r10 n)
+    (emit-jcc buf :le ok)
+    (emit-mov-reg-imm buf 'r10 n)
+    (emit-label buf ok)))
+
 (defun emit-x64-window-root-scan (buf scan-word-label)
   "Scan the per-thread window whose BASE is at [rbp-40]: its MV extras and its
    dynamic bindings -- for base 0 (main) those in main's binding stack.
@@ -10039,8 +10061,7 @@
     (emit-sub-reg-imm buf 'r10 1)
     (emit-cmp-reg-imm buf 'r10 0)
     (emit-jcc buf :le mv-done)
-    (emit-cmp-reg-imm buf 'r10 16)
-    (emit-jcc buf :g mv-done)
+    (emit-x64-mv-extras-clamp buf)
     (emit-add-reg-imm buf 'rdi #x10000098)
     (emit-label buf mv-loop)
     (emit-mov-reg-reg buf 'rax 'rdi)
@@ -11865,6 +11886,7 @@
       ;; if extras <= 0, nothing to scan (SUB sets SF/ZF: jle when <=0)
       (emit-cmp-reg-imm buf 'r10 0)
       (emit-jcc buf :le mv-done)
+      (emit-x64-mv-extras-clamp buf)
       ;; RDI = 0x10000098 (first extra value slot), per-thread
       (if *x64-tls-window*
           (progn (emit-tls-base buf 'rdi)
@@ -12864,6 +12886,7 @@
       (emit-sub-reg-imm buf 'r10 1)
       (emit-cmp-reg-imm buf 'r10 0)
       (emit-jcc buf :le mv-done)
+      (emit-x64-mv-extras-clamp buf)
       (if *x64-tls-window*
           (progn (emit-tls-base buf 'rdi)
                  (emit-add-reg-imm buf 'rdi #x10000098))

@@ -413,7 +413,7 @@
 (defconstant +op-gc-check-r+    #x8D)  ; (gc-check-r Vcount kind:imm8)
 ;;; The RUNTIME-size sibling of +op-gc-check-n+, for allocations whose size is
 ;;; only known at run time — :alloc-array/:alloc-string (per-slot) and
-;;; :alloc-u8/:sap-new (per-byte).  These are exactly the "single allocation
+;;; :alloc-u8 (per-byte).  These are exactly the "single allocation
 ;;; larger than the guard still overruns" residual CLAUDE.md documents: a
 ;;; >16MB string blows past the x64/i386 guard band, and on the un-guarded
 ;;; aarch64-Linux heap a >512-byte one did.
@@ -427,9 +427,7 @@
 ;;;     bytes ~ count*8 + 32  (>= align16((count+2)*8))
 ;;;   KIND 1 (:alloc-u8): count is TAGGED — that allocator untags it itself.
 ;;;     bytes ~ count/2 + 32  (>= align16(count/2 + 16))
-;;; :sap-new is NOT covered: its two compiler sites disagree about tagging
-;;; AND emit no :gc-check at all today (a pre-existing unchecked-allocation
-;;; gap — see the task list).
+;;; :sap-new is a constant size: its compiler sites emit :gc-check-n.
 ;;; Both formulas OVERESTIMATE by up to 16 bytes rather than align exactly —
 ;;; an overestimate preserves the superset property at less translator cost
 ;;; (no AND-immediate, which aarch64 encodes awkwardly).

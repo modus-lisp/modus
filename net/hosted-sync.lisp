@@ -1731,7 +1731,9 @@
              (r0 (%gc-region-0))
              (from (%gc-meta-read r0 k))
              (size (%gc-meta-read (+ r0 #x10) k)))
-        (if (< size #x6000000)
+        ;; Region 0 AFTER the band and the regions came out of it: 80 MB of a
+        ;; --dynamic-space-size 256MB heap, the least %HA-CARVE takes.
+        (if (< size #x4000000)
             0
             ;; 64 MB on a big heap, 32 MB otherwise.  A worker that publishes
             ;; frames (warp's media decoder: 0.7 MB a picture, 30 a second)
@@ -3109,18 +3111,23 @@ Stopping.
   "Clear the collector's object-start and cons-kind bits over both semispaces
    [FROM, FROM+SIZE) and [TO, TO+SIZE) of a thread slot's region, laid out as
    x86-64 keeps them: the object-start bitmap at the word in 0x10000E18 and the
-   cons-kind bitmap #xFE4000 above it -- the arithmetic net/hosted-actor-
-   runtime.lisp %AR-CLEAR-REGION-BITS uses for a reused actor slot.  Regions
-   are 1024-byte aligned, so each one's bits fill whole bitmap words and
-   clearing them cannot touch a neighbour's."
+   cons-kind bitmap above it by the word in 0x10000F98 (%CENSUS-CONS-BITMAP).
+   THAT OFFSET FOLLOWS THE HEAP (--dynamic-space-size; boot-linux-x64's
+   X64-HEAP-LAYOUT): it was written here as #xFE4000, the default heap's, so in a
+   smaller heap the clear ran off the end of the mapping (MEMORY-FAULT-ERROR from
+   the first MAKE-THREAD at 1500MB and below) and in a bigger one it cleared
+   OBJECT-START bits, of heap 2034 MB further up.  Regions are 1024-byte aligned,
+   so each one's bits fill whole bitmap words and clearing them cannot touch a
+   neighbour's.  net/hosted-actor-runtime.lisp uses it for a reused actor slot too."
   (let ((pb (%gc-bitmap-page-base-exact))
         (bb (%gc-read64 (%conv-addr #x10000E18)))
+        (kb (%census-cons-bitmap))
         (n (ceiling size 128)))
-    (unless (zerop bb)
+    (unless (or (zerop bb) (zerop kb))
       (dolist (space (list from to))
-        (let ((b (+ bb (floor (- space pb) 128))))
-          (%ha-zero b (+ b n))
-          (%ha-zero (+ b #xFE4000) (+ b #xFE4000 n)))))
+        (let ((o (floor (- space pb) 128)))
+          (%ha-zero (+ bb o) (+ bb o n))
+          (%ha-zero (+ kb o) (+ kb o n)))))
     0))
 
 (defun %escape-describe (c)
@@ -3413,31 +3420,36 @@ Stopping.
    BY SIZE, when the regions have different sizes (*THREAD-HEAP-SIZES*): the
    free slot with the SMALLEST region of at least the bytes asked for
    (*%THREAD-HEAP-WANT*, else the default size), lowest first among equals; if
-   no free region is that big, the biggest free one; a slot past the last
-   region only when no slot with a region is free.  With one size for every
-   region this is the lowest free slot, as it always was."
-  (let ((i 1) (r -1) (best -1) (bsize 0) (big -1) (gsize -1) (bare -1)
+   no free region is that big, the biggest free one.  With one size for every
+   region this is the lowest free slot, as it always was.
+
+   A SLOT PAST THE LAST REGION IS NOT FREE once threads have regions: its thread
+   allocated from region 0 beside main, two mutators on one frontier, and a heap
+   that fits fewer regions than there are slots (--dynamic-space-size under about
+   1300MB, or big *THREAD-HEAP-BYTES*) was corrupted by the first thread too many
+   (test/thread-heap-space.lisp).  -1, the full table's answer, instead."
+  (let ((i 1) (r -1) (best -1) (bsize 0) (big -1) (gsize -1)
         (want (let ((w (and (boundp '*%thread-heap-want*) *%thread-heap-want*)))
                 (if (and (integerp w) (> w 0)) w *ha-default-rsize*)))
-        (nreg (%ha-nregions)))
+        (nreg (if (zerop (%thr-threads-can-cons-p))
+                  (%thr-max-threads)
+                  (min (%ha-nregions) (%thr-max-threads)))))
     (if (not (%ha-layout-p))
         (loop
-          (when (>= i (%thr-max-threads)) (return 0))
+          (when (>= i nreg) (return 0))
           (when (zerop (%gc-read64 (+ (%thr-rec i) #x00)))
             (progn (setq r i) (return 0)))
           (setq i (+ i 1)))
         (progn
           (loop
-            (when (>= i (%thr-max-threads)) (return 0))
+            (when (>= i nreg) (return 0))
             (when (zerop (%gc-read64 (+ (%thr-rec i) #x00)))
-              (if (>= i nreg)
-                  (when (< bare 0) (setq bare i))
-                  (let ((sz (%ha-rsize i)))
-                    (when (and (>= sz want) (or (< best 0) (< sz bsize)))
-                      (setq best i) (setq bsize sz))
-                    (when (> sz gsize) (setq big i) (setq gsize sz)))))
+              (let ((sz (%ha-rsize i)))
+                (when (and (>= sz want) (or (< best 0) (< sz bsize)))
+                  (setq best i) (setq bsize sz))
+                (when (> sz gsize) (setq big i) (setq gsize sz))))
             (setq i (+ i 1)))
-          (setq r (cond ((>= best 0) best) ((>= big 0) big) (t bare)))))
+          (setq r (if (>= best 0) best big))))
     r))
 
 (defun %make-native-thread (fn)

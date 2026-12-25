@@ -6427,7 +6427,9 @@
           ;; AArch64 did not implement these AT ALL, though i386 and x64 both
           ;; do -- the opcode gap between the back ends is not a simple
           ;; ordering by size.  A SAP is a one-slot object, subtag #x16:
-          ;; header (1<<8)|#x16 then the raw address, one 16-byte granule.
+          ;; header (1<<8)|#x16 then the raw address, then 16 unused bytes: the
+          ;; size every walk gives its header is align16((count + 2) * 8) = 32, and
+          ;; an object must take what the walks step over (translate-x64, SAP).
           ((= op +op-sap-new+)
            (let* ((vd (vr 0))
                   (vaddr (vr 1))
@@ -6437,9 +6439,11 @@
              (a64-load-imm64 buf +a64-x16+ #x116)
              (a64-stur buf +a64-x16+ +a64-x24+ 0)
              (a64-stur buf pa +a64-x24+ 8)
+             (a64-stur buf +a64-xzr+ +a64-x24+ 16)
+             (a64-stur buf +a64-xzr+ +a64-x24+ 24)
              ;; Tagged result = alloc_ptr + 9 (object tag, as in :alloc-obj).
              (a64-add-imm buf pd +a64-x24+ 9)
-             (a64-add-imm buf +a64-x24+ +a64-x24+ 16)
+             (a64-add-imm buf +a64-x24+ +a64-x24+ 32)
              (unless (a64-phys-reg vd)
                (store-dst pd vd))))
 
@@ -9440,6 +9444,15 @@
       (a64-ldr-unsigned buf +a64-x23+ +a64-x10+ #x178)               ; rec+0x100+0x78
       (a64-set-label buf skip))))
 
+(defun emit-aarch64-mv-extras-clamp (buf)
+  "x26 = the extra values a count word claims, at least 1: at most the slots there
+   are (+MV-EXTRAS-MAX+; EMIT-X64-MV-EXTRAS-CLAMP)."
+  (let ((ok (incf *mvm-label-counter*)) (n (mv-extras-scan-max)))
+    (a64-cmp-imm buf +a64-x26+ n)
+    (let ((i (a64-current-index buf))) (a64-bcond buf +cc-le+ 0) (a64-add-fixup buf i ok :bcond))
+    (a64-load-imm64 buf +a64-x26+ n)
+    (a64-set-label buf ok)))
+
 (defun emit-aarch64-window-root-scan (buf scan-word)
   "Scan the per-thread WINDOW whose block address is in x9: its MV extras
    (count at +0x90, tagged; extras from +0x98) and its dynamic-binding stack
@@ -9457,8 +9470,7 @@
     (a64-sub-imm buf +a64-x26+ +a64-x26+ 1)
     (a64-cmp-imm buf +a64-x26+ 0)
     (let ((i (a64-current-index buf))) (a64-bcond buf +cc-le+ 0) (a64-add-fixup buf i mvdone :bcond))
-    (a64-cmp-imm buf +a64-x26+ 16)
-    (let ((i (a64-current-index buf))) (a64-bcond buf +cc-gt+ 0) (a64-add-fixup buf i mvdone :bcond))
+    (emit-aarch64-mv-extras-clamp buf)
     (a64-add-imm buf +a64-x9+ +a64-x9+ #x98)
     (a64-set-label buf mvloop)
     (let ((i (a64-current-index buf))) (a64-bl buf 0) (a64-add-fixup buf i scan-word :bl))
@@ -10997,12 +11009,11 @@
       ;; The generational card vector (GC-TENURE): old, so a MAJOR moves it.
       (scan-fixed +gc-card-root-addr+))
     (a64-tramp-mark 6)
-    ;; ---- MV region: count-1 extras from 0x98 (only when 2<=count<=16) ----
-    ;; count = [0x90]>>1; extras = count-1.  Guards (both SIGNED, mirroring x64's
-    ;; JLE — a b.eq-only guard let a zeroed/garbage count run extras=-1 as a
-    ;; runaway scan): skip if extras<=0 (count 0/1) OR count>16 (garbage —
-    ;; multiple-values-limit is 16), so a stale/uninit MV-count can't drive a
-    ;; wild scan off into unmapped memory.
+    ;; ---- MV region: count-1 extras from 0x98 ----
+    ;; count = [0x90]>>1; extras = count-1.  SIGNED guard, mirroring x64's JLE
+    ;; (a b.eq-only one let a zeroed/garbage count run extras=-1 as a runaway
+    ;; scan): skip if extras<=0 (count 0/1); and at most +MV-EXTRAS-MAX+ of them,
+    ;; so a stale/uninit MV-count can't drive a wild scan off into unmapped memory.
     ;; THIS thread's MV buffer: the collector runs on the thread that hit its
     ;; own limit, so the delta register names the right window.
     (a64-load-real-addr buf +a64-x16+ (conv-real #x10000090))
@@ -11014,8 +11025,7 @@
           (mvdone (incf *mvm-label-counter*)))
       (a64-cmp-imm buf +a64-x26+ 0)
       (let ((i (a64-current-index buf))) (a64-bcond buf +cc-le+ 0) (a64-add-fixup buf i mvdone :bcond)) ; extras<=0
-      (a64-cmp-imm buf +a64-x26+ 16)
-      (let ((i (a64-current-index buf))) (a64-bcond buf +cc-gt+ 0) (a64-add-fixup buf i mvdone :bcond)) ; extras>16 garbage
+      (emit-aarch64-mv-extras-clamp buf)
       (a64-load-real-addr buf +a64-x9+ (conv-real #x10000098))
       (a64-add-thread-delta buf +a64-x9+ +a64-x16+)
       (a64-set-label buf mvloop)

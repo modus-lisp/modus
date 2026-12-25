@@ -4462,10 +4462,10 @@
                  (here out)))
              (size-rule (subtag-reg count-reg out-reg)
                ;; OUT = the object's bytes, 16-aligned.  A header word, then COUNT 4-byte lanes
-               ;; (packed singles #x12), COUNT bytes (#x11) or COUNT words (everything else); and,
-               ;; RV64 only, the packed (unsigned-byte 32) #x17 and double #x18 vectors, whose lanes
-               ;; start at 16 on every 64-bit target (compiled code names the offset), so 16 bytes
-               ;; and then the lanes.  The allocators must agree: %MAKE-U32-VECTOR and
+               ;; (packed singles #x12), COUNT bytes (#x11, and the
+               ;; narrow string #x13) or COUNT words (everything else); and, RV64 only, the packed
+               ;; (unsigned-byte 32) #x17 and double #x18 vectors, whose lanes start at 16 on
+               ;; every 64-bit target (compiled code names the offset), so 16 bytes and then the lanes.  The allocators must agree: %MAKE-U32-VECTOR and
                ;; %MAKE-F64-VECTOR in build-riscv64-cli.lisp.  Clobbers t3; OUT-REG may be
                ;; COUNT-REG, not SUBTAG-REG.
                (let ((ends nil))
@@ -4478,6 +4478,7 @@
                             (here not-it))))
                    (rule #x12 2 w)
                    (rule #x11 0 w)
+                   (rule #x13 0 w)
                    (when *riscv-64-bit*
                      (rule #x17 2 16)
                      (rule #x18 3 16)))
@@ -4488,7 +4489,7 @@
                  (rv-emit-andi buf out-reg out-reg -16)))
              (leaf-branches (subtag-reg target-list-cell)
                ;; beq subtag, <leaf>, SKIP -- positions pushed for patching
-               (dolist (st '(#x10 #x11 #x12 #x14 #x16 #x17 #x18
+               (dolist (st '(#x10 #x11 #x12 #x13 #x14 #x16 #x17 #x18
                               #x60 #x64 #x65 #x66))
                  (rv-emit-addi buf +rv-t3+ +rv-x0+ st)
                  (push (fwd #'rv-emit-beq subtag-reg +rv-t3+)

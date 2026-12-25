@@ -4827,10 +4827,12 @@
 
 (defun ppc-emit-object-size (buf dst hdr tmp)
   "DST = the byte size of the object whose header word is HDR, aligned to 16.
-   A u8 vector (#x11) is its byte count after a one-word header; everything
+   A u8 vector (#x11) and a narrow string (#x13, a u8 vector with its subtag
+   rewritten) are their byte count after a one-word header; everything
    else is (count + 1) words.  Mirrors every PPC allocation site.  Clobbers TMP."
   (let ((words (mvm-make-label)) (al (mvm-make-label)))
-    (ppc-emit-andi-dot buf tmp hdr #xFF)
+    ;; #x11 and #x13 differ in bit 1 alone: masked off, one compare is both
+    (ppc-emit-andi-dot buf tmp hdr #xFD)
     (ppc-emit-cmpi-word buf tmp +subtag-u8-vector+)
     (ppc-emit-bne buf words)
     (ppc-emit-srli buf dst hdr 8)

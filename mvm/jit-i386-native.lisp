@@ -218,8 +218,11 @@
     (%n386-root-set *n386-consts*)
     (setq *n386-translated* 0 *n386-refused* nil *n386-done* nil *n386-pending* nil
           *n386-stubs* (make-hash-table :test (quote equal))
+          *n386-tramps* (make-array 5) *n386-inline-calls* nil
           *n386-forms* (make-hash-table) *n386-forms-translated* 0 *n386-why* nil
-          *n386-at* nil *n386-ready* t))
+          *n386-at* nil)
+    (dotimes (i 5) (setf (svref *n386-tramps* i) (make-hash-table)))
+    (setq *n386-ready* t))
   t)
 
 ;;; ---------------------------------------------------------------------------
@@ -316,6 +319,63 @@
     (modus.mvm.i386::i386-emit-label buf done)
     (modus.mvm.i386::i386-emit-add-reg-imm buf esp 8)))
 
+;;; TRAMPOLINES.  A call of an image function is 24 bytes: the argument count into its
+;;; word (10), V3 and V2 pushed (6), CALL (5), the pushes dropped (3).  Libraries call the
+;;; same few hundred image functions from tens of thousands of places, and an image
+;;; function never moves and is never late-bound, so those bytes are written once for
+;;; each (function, count) and every site, of any module, is a CALL of them: 5 bytes.
+;;; The trampoline runs on the CALLER's frame pointer, so it finds V2 and V3 where the
+;;; site would.  AT MOST FOUR ARGUMENTS: the fifth and later are on the stack above V3
+;;; ([EBP+16] in the callee), where the extra return address would be read for them.
+
+;; Argument count, 0 to 4 -> (address of image function -> address of its trampoline).
+(defvar *n386-tramps*)
+;; This module's own: (label function-address count), entered once it is written.
+(defvar *n386-new-tramps*)
+;; T: every call written out at its site.
+(defvar *n386-inline-calls*)
+
+(defun %n386-tramp-label (buf base target nargs)
+  "The label of the trampoline for image function address TARGET with NARGS arguments."
+  (let ((a (gethash target (svref *n386-tramps* nargs))))
+    (if a
+        (%n386-abs-label buf base a)
+        (let ((new nil))
+          (dolist (x *n386-new-tramps*)
+            (when (and (= (second x) target) (= (third x) nargs)) (setq new (first x))))
+          (unless new
+            (setq new (mvm-make-label))
+            (push (list new target nargs) *n386-new-tramps*))
+          new))))
+
+(defun %n386-tramp-call (buf base label nargs)
+  "Emit SET-NARGS NARGS + CALL LABEL as a CALL of a trampoline, or return NIL: LABEL is
+   not an image function's (this module's own code), or the count has no table."
+  (let ((pos (and label (< nargs (length *n386-tramps*)) (not *n386-inline-calls*)
+                  (gethash label (modus.mvm.i386::i386-buffer-labels buf)))))
+    ;; an image function's label is resolved, and lies below the code area
+    (when (and pos (< (+ base pos) +n386-area-addr+))
+      (modus.mvm.i386::i386-emit-call-rel32 buf (%n386-tramp-label buf base (+ base pos) nargs))
+      t)))
+
+(defun %n386-emit-tramps (buf base)
+  "The code of *N386-NEW-TRAMPS*, after the module's functions."
+  (dolist (x *n386-new-tramps*)
+    (modus.mvm.i386::i386-emit-label buf (first x))
+    (modus.mvm.i386::i386-translate-insn
+     (modus.mvm.i386::make-i386-translate-state :buf buf) +op-set-nargs+ (list (third x)) 0)
+    (modus.mvm.i386::i386-emit-push-mem buf modus.mvm.i386::+i386-ebp+ -20)  ; V3
+    (modus.mvm.i386::i386-emit-push-mem buf modus.mvm.i386::+i386-ebp+ -16)  ; V2
+    (modus.mvm.i386::i386-emit-call-rel32 buf (%n386-abs-label buf base (second x)))
+    (modus.mvm.i386::i386-emit-add-reg-imm buf modus.mvm.i386::+i386-esp+ 8)
+    (modus.mvm.i386::i386-emit-byte buf #xC3)))                              ; RET
+
+(defun %n386-keep-tramps (buf base)
+  "The module is written: later ones call its trampolines."
+  (dolist (x *n386-new-tramps*)
+    (setf (gethash (second x) (svref *n386-tramps* (third x)))
+          (+ base (gethash (first x) (modus.mvm.i386::i386-buffer-labels buf))))))
+
 (defun %n386-emit-late-fn-addr (buf vd slot)
   "(FN-ADDR Vd name) of a late-bound name: the object in its cell."
   (let* ((pd (modus.mvm.i386::i386-vreg-phys vd))
@@ -362,6 +422,16 @@
                        (let* ((d (decode-instruction bc pc))
                               (op (car d)) (operands (cadr d)) (npc (cddr d)))
                          (setq *n386-at* (list pc op operands))
+                         ;; SET-NARGS and the CALL it is for, unless a branch lands between
+                         (when (and (= op +op-set-nargs+) (< npc limit)
+                                    (not (gethash npc (modus.mvm.i386::i386-translate-state-label-map state))))
+                           (let ((n (decode-instruction bc npc)))
+                             (when (= (car n) +op-call+)
+                               (let ((l (gethash (first (cadr n)) calls)))
+                                 (when (and (not (consp l))
+                                            (%n386-tramp-call buf base l (logand (first operands) #xFF)))
+                                   (setq pc (cddr n) op nil))))))
+                         (when op
                          (let ((late (and (or (= op +op-call+) (= op +op-tailcall+)
                                               (= op +op-fn-addr+))
                                           (let ((c (gethash (if (= op +op-fn-addr+)
@@ -382,8 +452,9 @@
                               (modus.mvm.i386::i386-emit-epilogue buf))
                              (late (%n386-emit-late-fn-addr buf (first operands) late))
                              (t (modus.mvm.i386::i386-translate-insn state op operands npc))))
-                         (setq pc npc)))))
-          (modus.mvm.i386::i386-shorten-branches buf start fixups label))))
+                         (setq pc npc))))))
+          (modus.mvm.i386::i386-shorten-branches buf start fixups label)))
+      (%n386-emit-tramps buf base))
     (if bad nil (nreverse out))))
 
 (defun %n386-translate (m &optional with-thunk)
@@ -435,6 +506,7 @@
                     for i from 4 below (length x)
                     when (aref x i) collect (cons c (ex i))))
              (modus.mvm.i386::*i386-li-const-patches* nil)
+             (*n386-new-tramps* nil)
              (modus.mvm.i386::*i386-unimpl-ops* nil)
              (modus.mvm.i386::*i386-eax-violations* nil)
              (modus.mvm.i386::*i386-check-eax-invariant* nil)
@@ -452,6 +524,7 @@
                 (setq *n386-why* :area-full entries nil)
                 (progn
                   (dotimes (i size) (setf (mem-ref (+ base i) :u8) (aref bytes i)))
+                  (%n386-keep-tramps buf base)
                   (setq *n386-ptr* (+ base size))))))
         (mapcar (lambda (e) (cons (car e) (%n386-object (+ base (cdr e) 3)))) entries)))))
 

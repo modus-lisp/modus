@@ -1,8 +1,11 @@
+import A64proof.SymImg
+import A64proof.SymAdd
+import A64proof.SymTbl
 import A64proof.HomeCheck
 import Std.Data.HashMap
 
 /-!
-# `imgcheck DUMP [--elf FILE] [--flow | --pages PAGES [--flips N]]`
+# `imgcheck DUMP [--elf FILE] [--show OFF | --flow | --pages PAGES [--flips N]]`
 
 Reads `DUMP.txt` and `DUMP.bin` (`bin/dump-image`: every instruction of a CLI build's translation
 and its native words), makes the `Img`, and runs `Img.placedB`: exit 0 when it is true, so `Placed`
@@ -423,6 +426,71 @@ def insName (x : Ins) : String :=
   | .fr o => "fr " ++ ((toString (repr o)).splitOn " ").headD ""
   | .x o => "x " ++ xName o | .f _ => "f" | .lane _ => "lane" | .blk _ => "blk" | .b _ => "b" | .call _ => "call" | .callInd _ => "callind" | .callC _ => "callc" | .ret => "ret"
   | .setCenv _ => "setcenv" | .getCenv _ => "getcenv" | .cold .. => "cold" | .setjmp _ => "setjmp" | .longjmp _ => "longjmp" | .clearH _ => "clearh" | .copyArgs => "copyargs" | .sys _ => "sys" | .sysA _ => "sysA" | .clock _ => "clock" | .page => "page" | .jit => "jit" | .serial => "serial" | .exit => "exit" | .setTp => "settp" | .clone => "clone" | .signals => "signals" | .saveCtx _ => "savectx" | .restoreCtx _ => "restorectx" | .movH .. => "movh" | .enterH .. => "enterh" | .stop _ => "stop" | .other _ => "other"
+
+deriving instance Repr for Mvmproof.TOp
+deriving instance Repr for A64proof.XOp
+
+/-- An instruction with its operands. -/
+def showIns (x : Ins) : String :=
+  let r := match x with
+    | .op o => toString (repr o) | .br o t => s!"{repr o} -> {t}" | .fr o => toString (repr o) | .x o => toString (repr o) | .f o => toString (repr o)
+    | .b o => toString (repr o) | .bchk x d a t => s!"bchk {x} {d} {a} -> {t}" | .call g => s!"call {g}" | .callInd q => s!"callind {q}"
+    | .cold pre c post t => s!"cold {repr pre} {match c with | .fn g => s!"call {g}" | .cell a => s!"cell {a}"} {repr post} -> {t}"
+    | .setCenv r => s!"setcenv {r}" | .getCenv d => s!"getcenv {d}" | _ => insName x
+  ((r.replace "\n" " ").replace "Mvmproof." "").replace "A64proof." ""
+
+/-- `Sym.run`, saying where it stops, and which instructions it went by. -/
+partial def symTrace (fns : Array FnI) (F : List (Sym.C × Bool)) (f pc : Nat) (s : Sym.Sy) (seen : IO.Ref (Array (Nat × Nat))) : IO (Option (Sym.Sy × List Sym.Ob)) := do
+  let some G := fns[f]? | return none
+  let some i := G.body[pc]? | return none
+  seen.modify fun a => if a.contains (f, pc) then a else a.push (f, pc)
+  let stuck := do
+    IO.println s!"stuck at {f}:{pc} {showIns i}; cc {repr s.cc}; {repr s.reg}"
+    return none
+  match i with
+  | .call g => match ← symTrace fns F g 0 s.goIn seen with
+    | some (t, o) => match ← symTrace fns F f (pc + 1) (s.back t) seen with
+      | some (r, o') => return some (r, o ++ o')
+      | none => return none
+    | none => return none
+  | .ret => return some (s, [])
+  | i =>
+    let next : Option (Nat × Sym.Sy × List Sym.Ob) := match i with
+      | .op o => (Sym.op F s o).map fun (s, b) => (pc + 1, s, b)
+      | .br o t => (Sym.br F s o).map fun (j, s) => (if j then t else pc + 1, s, [])
+      | .fr o => (Sym.frm G.n s o).map fun s => (pc + 1, s, [])
+      | .x o => (Sym.ext s o).map fun (s, b) => (pc + 1, s, b)
+      | .bchk .. => (Sym.run [(f, G.n, [(pc, i), (pc + 1, .ret)])] F 2 f pc s).map fun (s, b, _) => (pc + 1, s, b)
+      | _ => none
+    match next with
+    | some (q, s, b) => match ← symTrace fns F f q s seen with
+      | some (r, o) => return some (r, b ++ o)
+      | none => return none
+    | none => stuck
+
+/-- An instruction as Lean reads it. -/
+def leanIns (i : Ins) : String :=
+  let r (s : String) := (((s.replace "Mvmproof.Op." ".").replace "Mvmproof.FOp." ".").replace "Mvmproof.TOp." ".").replace "A64proof.LogK." "." |>.replace "A64proof.XOp." "." |>.replace "\n" " "
+  match i with
+  | .op o => s!".op ({r (toString (repr o))})"
+  | .br o t => s!".br ({r (toString (repr o))}) {t}"
+  | .bchk x d a t => s!".bchk {x} {d} {a} {t}"
+  | .fr o => s!".fr ({r (toString (repr o))})"
+  | .x o => s!".x ({r (toString (repr o))})"
+  | .call g => s!".call {g}"
+  | _ => ".ret"
+
+/-- The table of the instructions in `seen`. -/
+def leanTbl (name : String) (fns : Array FnI) (seen : Array (Nat × Nat)) : String := Id.run do
+  let fs := (seen.map (·.1)).qsort (· < ·) |>.toList.eraseDups
+  let mut t := s!"import A64proof.Sym\n\n/-! Made by `imgcheck --sym`: the instructions of the image that the theorems about its arithmetic go by. -/\nnamespace A64proof\nnamespace Sym\n\ndef {name} : Tbl := [\n"
+  let mut first := true
+  for f in fs do
+    let pcs := (seen.filter (·.1 = f)).map (·.2) |>.qsort (· < ·)
+    unless first do t := t ++ ",\n"
+    first := false
+    t := t ++ s!"  ({f}, {fns[f]!.n}, [\n" ++ ",\n".intercalate (pcs.toList.map fun pc => s!"    ({pc}, {leanIns fns[f]!.body[pc]!})") ++ "])"
+  return t ++ "]\n\nend Sym\nend A64proof\n"
 
 def hex (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
@@ -921,6 +989,21 @@ unsafe def main (args : List String) : IO UInt32 := do
     let (f, _, k') := mkFn none 0x400078 code rs fnAt cold F k
     k := k'
     fns := fns.push f
+  if let some file := (args.dropWhile (· ≠ "--sym")).drop 1 |>.head? then
+    let seen ← IO.mkRef #[]
+    for (neg, w) in Sym.addCases do
+      if (← symTrace fns (Sym.addFacts neg w) 2972 0 Sym.two seen).isNone then return 1
+    let seen ← seen.get
+    IO.FS.writeFile file (leanTbl "addT" fns seen)
+    IO.println s!"{seen.size} instructions"
+    return 0
+  -- a function's instructions, by its place in the bytecode
+  if let some o := (args.dropWhile (· ≠ "--show")).drop 1 |>.head? then
+    for f in [0:fs.size] do
+      if some fs[f]!.off = o.toNat? then
+        IO.println s!"function {f}, {fns[f]!.n} slots"
+        for i in [0:fns[f]!.body.size] do IO.println s!"{i} {showIns fns[f]!.body[i]!}"
+    return 0
   if args.contains "--flow" then
     let mut gs : Array (FnI × Array Raw) := #[]
     k := 0
@@ -941,6 +1024,19 @@ unsafe def main (args : List String) : IO UInt32 := do
   IO.println s!"calls of the shared-store guard, each with the routine's words where it goes: {guards}"
   -- without one of the three nothing would be said of its tails
   unless ga.isSome && gs.isSome && gm.isSome do bad := bad + 1
+  -- what `generic_add` takes for granted of the program; and that a table with one instruction moved, or one of another function, is noticed
+  let tables := [("GENERIC-ADD", Sym.addT, ga == some 2972)]
+  for (name, T, g) in tables do
+    let n := T.foldl (fun n t => n + t.2.2.length) 0
+    let ok := g && Sym.hasB img T
+    let mut wrong := 0; let mut tried := 0
+    for h : t in [0:T.length] do
+      let (f, m, l) := T[t]
+      for T' in [T.set t (f + 1, m, l), T.set t (f, m + 1, l), T.set t (f, m, l.map fun (pc, i) => (pc + 1, i)), T.set t (f, m, (l.getLast!.1, .call 0) :: l)] do
+        tried := tried + 1
+        if Sym.hasB img T' then wrong := wrong + 1
+    IO.println s!"behind {name}: {n} instructions of {T.length} functions, {if ok then "as its theorem has them" else "NOT as its theorem has them"}; {tried - wrong} of {tried} altered tables noticed"
+    unless ok && wrong = 0 do bad := bad + 1
   -- each `fn-addr`'s word against the entry of the function it names (`XOp.lic` says only which word it is)
   if args.contains "--elf" then
     let mut good := 0; let mut undef := 0; let mut wrong := 0

@@ -1,0 +1,347 @@
+import A64proof.Program
+
+/-!
+# Runs of bytecode with unknown operands
+
+`run` follows a function's bytecode with expressions in place of words: `E.x i` is an unknown word, the rest is what the instructions make of
+them.  A branch goes by a list of facts about the unknowns, given beforehand; `run` fails where it would need another.  What it asks for
+besides, that some bytes are the program's or that an object may start somewhere, it writes down (`Ob`).  `Proofs/Sym.lean` says that a result
+of `run` is a run (`Runs`) for all words with those facts.
+
+It knows the few instructions that the arithmetic behind an overflow goes through, and only addresses that are an unknown and a constant.
+-/
+namespace A64proof
+namespace Sym
+open Mvmproof
+
+inductive E
+  | k (w : UInt64)
+  | x (i : Nat)
+  | add (a b : E)
+  | sub (a b : E)
+  | band (a b : E)
+  | bor (a b : E)
+  | bxor (a b : E)
+  | shl (a : E) (n : Nat)
+  | shr (a : E) (n : Nat)
+  /-- the low four bits, as a fixnum -/
+  | tag (a : E)
+  deriving DecidableEq, Repr, Inhabited
+
+def E.ev (ρ : Nat → UInt64) : E → UInt64
+  | .k w => w
+  | .x i => ρ i
+  | .add a b => a.ev ρ + b.ev ρ
+  | .sub a b => a.ev ρ - b.ev ρ
+  | .band a b => a.ev ρ &&& b.ev ρ
+  | .bor a b => a.ev ρ ||| b.ev ρ
+  | .bxor a b => a.ev ρ ^^^ b.ev ρ
+  | .shl a n => shlW (a.ev ρ) n
+  | .shr a n => shrW (a.ev ρ) n
+  | .tag a => (a.ev ρ &&& 0xF) <<< 1
+
+/-- `e + c` -/
+def E.plus (e : E) (c : UInt64) : E :=
+  match e with
+  | .k w => .k (w + c)
+  | .add a (.k w) => if w + c = 0 then a else .add a (.k (w + c))
+  | e => if c = 0 then e else .add e (.k c)
+def E.mkAdd (a b : E) : E :=
+  match a, b with
+  | a, .k c => a.plus c
+  | .k c, b => b.plus c
+  | a, b => .add a b
+def E.mkSub (a b : E) : E :=
+  match b with
+  | .k c => a.plus (0 - c)
+  | b => .sub a b
+def E.mk2 (f : UInt64 → UInt64 → UInt64) (g : E → E → E) (a b : E) : E :=
+  match a, b with
+  | .k v, .k w => .k (f v w)
+  | a, b => g a b
+def E.mk1 (f : UInt64 → UInt64) (g : E → E) (a : E) : E :=
+  match a with
+  | .k v => .k (f v)
+  | a => g a
+
+/-- An address: an expression and a constant. -/
+def E.split (e : E) : E × UInt64 :=
+  match e with
+  | .k w => (.k 0, w)
+  | .add a (.k w) => (a, w)
+  | e => (e, 0)
+
+/-- What a branch asks. -/
+inductive C
+  | eq (a b : E)
+  | lt (a b : E)
+  /-- the two have no bit in common -/
+  | tz (a b : E)
+  | tn (a b : E)
+  | obj (a : E)
+  /-- a cons, where `b` is NIL -/
+  | cons (a b : E)
+  deriving DecidableEq, Repr, Inhabited
+
+def C.ev (ρ : Nat → UInt64) : C → Bool
+  | .eq a b => a.ev ρ == b.ev ρ
+  | .lt a b => slt (a.ev ρ) (b.ev ρ)
+  | .tz a b => a.ev ρ &&& b.ev ρ == 0
+  | .tn a b => sgn (a.ev ρ &&& b.ev ρ)
+  | .obj a => isObj (a.ev ρ)
+  | .cons a b => isCons (a.ev ρ) (b.ev ρ)
+
+def look (F : List (C × Bool)) (c : C) : Option Bool :=
+  match F with
+  | [] => none
+  | (d, b) :: F => if d = c then some b else look F c
+
+/-- Bit 0, where that is known. -/
+def bit0 (F : List (C × Bool)) : E → Option Bool
+  | .k w => some (w &&& 1 != 0)
+  | .add a b | .sub a b | .bxor a b => do some (xor (← bit0 F a) (← bit0 F b))
+  | .bor a b => do some ((← bit0 F a) || (← bit0 F b))
+  | .band a b => match bit0 F a, bit0 F b with
+    | some x, some y => some (x && y)
+    | some false, _ | _, some false => some false
+    | _, _ => none
+  | .shl _ n => if 0 < n then some false else none
+  | .tag _ => some false
+  | e => (look F (.tz e (.k 1))).map (!·)
+
+def C.dec (F : List (C × Bool)) (c : C) : Option Bool :=
+  match c with
+  | .eq (.k a) (.k b) => some (a == b)
+  | .lt (.k a) (.k b) => some (slt a b)
+  | .tz (.k a) (.k b) => some (a &&& b == 0)
+  | .tn (.k a) (.k b) => some (sgn (a &&& b))
+  | .obj (.k a) => some (isObj a)
+  | .tz a b => if b = .k 1 ∧ bit0 F a = some false then some true else if a = b ∧ bit0 F a = some true then some false else look F (.tz a b)
+  | c => look F c
+
+/-- A write: `n` bytes of `v` at `b + o`. -/
+structure W where
+  b : E
+  o : UInt64
+  v : E
+  n : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+def mems (ρ : Nat → UInt64) (M : Nat → UInt8) : List W → Nat → UInt8
+  | [] => M
+  | w :: l => writeN (mems ρ M l) (w.b.ev ρ + w.o) (w.v.ev ρ) w.n
+
+/-- `n` bytes at `o` and `n'` at `o'` have none in common. -/
+def apart (o : UInt64) (n : Nat) (o' : UInt64) (n' : Nat) : Bool := n ≤ (o' - o).toNat && n' ≤ (o - o').toNat
+
+/-- What has to hold besides the facts. -/
+inductive Ob
+  /-- `n` bytes at `b + o` are the program's -/
+  | own (b : E) (o : UInt64) (n : Nat)
+  /-- an object may start there -/
+  | heap (a : E)
+  /-- below 2^63 -/
+  | low (a : E)
+  /-- `n` bytes at `b + o` and `n'` at `b' + o'` have none in common -/
+  | sep (b : E) (o : UInt64) (n : Nat) (b' : E) (o' : UInt64) (n' : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+def Ob.holds (c : Env) (ρ : Nat → UInt64) : Ob → Prop
+  | .own b o n => ∀ i : Nat, i < n → c.O (b.ev ρ + o + i.toUInt64)
+  | .heap a => c.H (a.ev ρ) ∧ (a.ev ρ).toNat % 16 = 0
+  | .low a => (a.ev ρ).toNat < 2 ^ 63
+  | .sep b o n b' o' n' => ∀ i j : Nat, i < n → j < n' → b.ev ρ + o + i.toUInt64 ≠ b'.ev ρ + o' + j.toUInt64
+
+/-- What was written last at `b + o`, `n` bytes, and which places have to be apart for that. -/
+def rd (l : List W) (b : E) (o : UInt64) (n : Nat) : Option (E × List Ob) :=
+  match l with
+  | [] => none
+  | w :: l =>
+    if w.b = b then (if w.o = o ∧ w.n = n then some (w.v, []) else if apart o n w.o w.n then rd l b o n else none)
+    else (rd l b o n).map fun r => (r.1, .sep b o n w.b w.o w.n :: r.2)
+
+/-- The thread's window. -/
+def fsI : Nat := 100
+
+structure Sy where
+  /-- V0 to V19 as far as known -/
+  reg : List (Option E)
+  cc : Option (C × C)
+  st : List (Option E)
+  sl : List (Nat × Option E)
+  mem : List W
+  deriving DecidableEq, Repr, Inhabited
+
+def Sy.get (s : Sy) (r : Nat) : Option E := (s.reg[r]?).join
+/-- Vd gets `v`; the other name of its register is lost. -/
+def Sy.set (s : Sy) (d : Nat) (v : Option E) : Sy := { s with reg := (s.reg.set (other d) none).set d v }
+def slotOf (l : List (Nat × Option E)) (i : Nat) : Option E :=
+  match l with
+  | [] => none
+  | (j, v) :: l => if j = i then v else slotOf l i
+
+/-- The word at `b + o`, for an instruction that reads it. -/
+def Sy.word (s : Sy) (a : E) : Option (E × List Ob) := do
+  let (v, l) ← rd s.mem a.split.1 a.split.2 8
+  some (v, .own a.split.1 a.split.2 8 :: l)
+
+/-- The header's part that `obj-subtag` and `array-len` take. -/
+def Sy.hdr (F : List (C × Bool)) (s : Sy) (r : Nat) (f : UInt64 → UInt64) : Option (E × List Ob) := do
+  let e ← s.get r
+  if ← (C.obj e).dec F then
+    let (h, o) ← s.word (e.plus (0 - 9))
+    match h with
+    | .k w => some (.k (f w), o)
+    | _ => none
+  else some (.k 0, [])
+
+/-- An instruction that puts one word in Vd: the word. -/
+def val (F : List (C × Bool)) (s : Sy) : Op → Option (Nat × E × List Ob)
+  | .li d w => some (d, .k w, [])
+  | .add d a b => do some (d, (← s.get a).mkAdd (← s.get b), [])
+  | .sub d a b => do some (d, (← s.get a).mkSub (← s.get b), [])
+  | .band d a b => do some (d, E.mk2 (· &&& ·) .band (← s.get a) (← s.get b), [])
+  | .bor d a b => do some (d, E.mk2 (· ||| ·) .bor (← s.get a) (← s.get b), [])
+  | .bxor d a b => do some (d, E.mk2 (· ^^^ ·) .bxor (← s.get a) (← s.get b), [])
+  | .shl d a n => do some (d, E.mk1 (shlW · n) (.shl · n) (← s.get a), [])
+  | .shr d a n => do some (d, E.mk1 (shrW · n) (.shr · n) (← s.get a), [])
+  | .objTag d a => do some (d, E.mk1 (fun w => (w &&& 0xF) <<< 1) .tag (← s.get a), [])
+  | .consp d a => do let n ← s.get 19; let c ← (C.cons (← s.get a) n).dec F; if d ≠ 19 then some (d, if c then .k tWord else n, []) else none
+  | .objSubtag d a => do let (v, o) ← s.hdr F a (fun h => (h &&& 0xFF) <<< 1); some (d, v, o)
+  | .arrayLen d a => do let (v, o) ← s.hdr F a (fun h => (h >>> 8) <<< 1); some (d, v, o)
+  | _ => none
+
+/-- The word a tagged store puts somewhere is no pointer: the shared-store guard lets it go. -/
+def plainW (F : List (C × Bool)) (v : E) : Option Unit := do
+  if ← (C.eq (E.mk2 (· &&& ·) .band v (.k 5)) (.k 1)).dec F then none else some ()
+
+def zeros (b : E) (o : UInt64) : Nat → List W
+  | 0 => []
+  | n + 1 => ⟨b, o + UInt64.ofNat (8 * n), .k 0, 8⟩ :: zeros b o n
+
+/-- An instruction that is no branch. -/
+def op (F : List (C × Bool)) (s : Sy) (o : Op) : Option (Sy × List Ob) :=
+  match o with
+  | .mov d a => if d < 20 ∧ a < 20 then
+      some (if a = other d then { s with reg := s.reg.set d (s.get a) } else s.set d (s.get a), []) else none
+  | .cmp a b => do some ({ s with cc := some (.eq (← s.get a) (← s.get b), .lt (← s.get a) (← s.get b)) }, [])
+  | .cmpImm a w => do some ({ s with cc := some (.eq (← s.get a) (.k (sx32 w)), .lt (← s.get a) (.k (sx32 w))) }, [])
+  | .test a b => do some ({ s with cc := some (.tz (← s.get a) (← s.get b), .tn (← s.get a) (← s.get b)) }, [])
+  | .testImm a w => do some ({ s with cc := some (.tz (← s.get a) (.k (sx32 w)), .tn (← s.get a) (.k (sx32 w))) }, [])
+  | .gcCheckN n w => do
+    let a ← s.get 17; let l ← s.get 18
+    if 0 < n ∧ n < 2 ^ 31 then
+      if ← (C.lt (a.plus (UInt64.ofNat n)) l).dec F then some ({ s with cc := none }, [.low (a.plus (UInt64.ofNat n)), .low l]) else none
+    else none
+  | .allocObj d n t => do
+    let a ← s.get 17
+    if d < 16 ∧ n < 65536 ∧ t < 256 then
+      let p := a.split
+      some ({ (s.set d (some (a.plus 9))).set 17 (some (a.plus (UInt64.ofNat (objSize n)))) with
+        cc := none, mem := zeros p.1 (p.2 + 8) (n + 1) ++ ⟨p.1, p.2, .k (objHeader n t), 8⟩ :: s.mem }, [.heap a, .own p.1 p.2 (objSize n)])
+    else none
+  | .aset a i r => do
+    let o ← s.get a; let j ← s.get i; let v ← s.get r
+    plainW F v
+    match j with
+    | .k j => let p := (o.plus ((j <<< 2) + 7)).split
+              some ({ s with cc := none, mem := ⟨p.1, p.2, v, 8⟩ :: s.mem }, [.own p.1 p.2 8])
+    | _ => none
+  | o => do
+    let (d, v, obs) ← val F s o
+    if d < 20 then some ({ s.set d (some v) with cc := match o with | .li .. => s.cc | _ => none }, obs) else none
+
+/-- Whether a branch jumps, and the state then. -/
+def br (F : List (C × Bool)) (s : Sy) : Op → Option (Bool × Sy)
+  | .br => some (true, s)
+  | .beq => do let c ← s.cc; some (← c.1.dec F, s)
+  | .bne => do let c ← s.cc; some (!(← c.1.dec F), s)
+  | .blt => do let c ← s.cc; some (← c.2.dec F, s)
+  | .bge => do let c ← s.cc; some (!(← c.2.dec F), s)
+  | .ble => do let c ← s.cc; some ((← c.1.dec F) || (← c.2.dec F), s)
+  | .bgt => do let c ← s.cc; some (!(← c.1.dec F) && !(← c.2.dec F), s)
+  | .bnull r => do some (← (C.eq (← s.get r) (← s.get 19)).dec F, { s with cc := none })
+  | .bnnull r => do some (!(← (C.eq (← s.get r) (← s.get 19)).dec F), { s with cc := none })
+  | _ => none
+
+def frm (n : Nat) (s : Sy) : FOp → Option Sy
+  | .push r => if r < 20 then some { s with st := s.get r :: s.st } else none
+  | .pop d => match s.st with
+    | [] => none
+    | v :: l => if d < 20 then some { s.set d v with st := l } else none
+  | .slotRef d i => match slotOf s.sl i with
+    | some v => if d < 20 ∧ i < n then some (s.set d (some v)) else none
+    | none => none
+  | .slotSet i r => if i < n ∧ r < 20 then some { s with sl := (i, s.get r) :: s.sl } else none
+  | .enter np => if np ≤ 4 ∧ np ≤ n then some s else none
+  | _ => none
+
+def ext (s : Sy) : XOp → Option (Sy × List Ob)
+  | .skip _ => some (s, [])
+  | .tls (.setNargs n) => if n < 256 then some ({ s with mem := ⟨.x fsI, nargsA, .k (UInt64.ofNat n), 4⟩ :: s.mem }, [.own (.x fsI) nargsA 4]) else none
+  | .tls (.setMv n) => if n < 256 then some ({ s with mem := ⟨.x fsI, mvA, .k (UInt64.ofNat (2 * n)), 8⟩ :: s.mem }, [.own (.x fsI) mvA 8]) else none
+  | .tls (.getNargs d) => match rd s.mem (.x fsI) nargsA 4 with
+    | some (.k w, l) => if d < 20 ∧ w.toNat < 2 ^ 32 then some ({ s.set d (some (.k (w <<< 1))) with cc := none }, .own (.x fsI) nargsA 4 :: l) else none
+    | _ => none
+  | .logi k d a w => do
+    let e ← s.get a
+    if d < 20 then some ({ s.set d (some (match k with | .and => E.mk2 (· &&& ·) .band e (.k w) | .or => E.mk2 (· ||| ·) .bor e (.k w) | .xor => E.mk2 (· ^^^ ·) .bxor e (.k w))) with cc := none }, []) else none
+  | .addi d a k => do
+    let e ← s.get a
+    if d < 20 then some ({ s.set d (some (e.plus (UInt64.ofInt k))) with cc := none }, []) else none
+  | _ => none
+
+/-- What a callee finds, and the caller's state after the call. -/
+def Sy.goIn (s : Sy) : Sy := ⟨(List.range 20).map fun r => if 9 ≤ r ∧ r ≤ 15 then none else s.get r, none, [], [], s.mem⟩
+def Sy.back (s t : Sy) : Sy := { s with reg := (List.range 20).map fun r => if 4 ≤ r ∧ r ≤ 15 then s.get r else if 16 ≤ r then t.get r else none, cc := none, mem := t.mem }
+
+/-- The instructions a run goes by: for each function its number, its slots, and those of its instructions, each with its place. -/
+abbrev Tbl := List (Nat × Nat × List (Nat × Ins))
+
+def ins (l : List (Nat × Ins)) (pc : Nat) : Option Ins :=
+  match l with
+  | [] => none
+  | (q, i) :: l => if q = pc then some i else ins l pc
+def Tbl.at (T : Tbl) (f pc : Nat) : Option (Nat × Ins) :=
+  match T with
+  | [] => none
+  | (g, n, l) :: T => if g = f then (ins l pc).map ((n, ·)) else Tbl.at T f pc
+
+/-- From instruction `pc` of function `f` to its return: the state then, what has to hold, and the stack it needs. -/
+def run (T : Tbl) (F : List (C × Bool)) : Nat → Nat → Nat → Sy → Option (Sy × List Ob × Nat)
+  | 0, _, _, _ => none
+  | fuel + 1, f, pc, s =>
+    match T.at f pc with
+    | none => none
+    | some (n, i) =>
+      let fr := 112 + localsOf n + 16 * s.st.length
+      let on := fun (obs : List Ob) (pc : Nat) (s : Sy) => match run T F fuel f pc s with
+        | some (r, obs', z) => some (r, obs ++ obs', max (fr + 16) z)
+        | none => none
+      match i with
+      | .op o => match op F s o with
+        | some (s', obs) => on obs (pc + 1) s'
+        | none => none
+      | .br o t => match br F s o with
+        | some (true, s') => on [] t s'
+        | some (false, s') => on [] (pc + 1) s'
+        | none => none
+      | .bchk x d a _ => match s.get x, val F s (.arrayLen d a) with
+        | some (.k i), some (_, .k l, obs) => if x < 20 ∧ x ≠ d ∧ x ≠ other d ∧ d < 20 ∧ a < 20 ∧ oob i l = false then on obs (pc + 1) { s.set d (some (.k l)) with cc := none } else none
+        | _, _ => none
+      | .fr o => match frm n s o with
+        | some s' => on [] (pc + 1) s'
+        | none => none
+      | .x o => match ext s o with
+        | some (s', obs) => on obs (pc + 1) s'
+        | none => none
+      | .call g => match run T F fuel g 0 s.goIn with
+        | some (t, obs, z) => match on obs (pc + 1) (s.back t) with
+          | some (r, obs', z') => some (r, obs', max (fr + z) z')
+          | none => none
+        | none => none
+      | .ret => some (s, [], fr + 16)
+      | _ => none
+
+end Sym
+end A64proof

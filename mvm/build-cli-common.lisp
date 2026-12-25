@@ -3205,17 +3205,22 @@
       ;; that form's effects, and a %FASL-REJECT escaped as %THROW-IN-FLIGHT.
       ;; Saving the slot and effects was not enough (cl-ppcre, fresh cache, 3
       ;; of 3); resetting the depth counters too broke every shim.  So the
-      ;; install loads UNCACHED (*FASL-SUSPENDED*) but for a pea's record of it, with the outer form's slot
-      ;; and effects parked, and the triggering form is TAINTED so it is kept
+      ;; install is RECORDED only when no such form's compile set it off (*FASL-SURFACE-CACHE*);
+      ;; it may replay a record, a pea's or the cache's, at any time.  Either way it runs with the
+      ;; outer form's slot and effects parked, and the triggering form is TAINTED so it is kept
       ;; as source rather than cached as if the install were its own.
       (let ((pk *package*) (rt *readtable*) (lenient *reader-missing-package-lenient*)
             (fslot *fasl-slot*) (feff *fasl-effects*) (fco *fasl-compile-only*)
-            (fsusp *fasl-suspended*)
+            (fsusp *fasl-suspended*) (fsurf *fasl-surface-cache*)
             (undef *%deferred-undefined*) (udef *%unit-defined*))
         (setq *fasl-taint* (if (integerp *fasl-taint*) (+ *fasl-taint* 1) 1))
         (unwind-protect
              (progn
                (setq *fasl-suspended* :supplied)
+               ;; Into the cache, but not from the COMPILE of a form being recorded (a macro
+               ;; that asks for the package): its slot or its effects are there until its record
+               ;; is made, before it runs.
+               (setq *fasl-surface-cache* (if (or fslot feff fco) :replay :record))
                ;; a surface names functions this platform may not have (threads,
                ;; subprocesses): collected as WITH-COMPILATION-UNIT does, and
                ;; dropped -- the user did not write those calls
@@ -3231,6 +3236,7 @@
                  (handler-case (funcall installer) (t (c) nil))))
           (setq *%deferred-installing* nil)
           (setq *fasl-suspended* fsusp)
+          (setq *fasl-surface-cache* fsurf)
           (setq *%deferred-undefined* undef)
           (setq *%unit-defined* udef)
           (setq *fasl-slot* fslot)

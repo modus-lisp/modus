@@ -19,6 +19,9 @@ in `mvm/fasl.lisp`). Others unpack every function as the pea loads: most boards 
 on a big machine, translate them all and save that. An image older than this declines the layer and
 reads the source.
 
+The compile cache of a hosted 32-bit image keeps its functions packed too (not compressed):
+natrium loaded from source a second time takes 0.35 s there, not 1.09, and keeps 4.1 MB, not 5.2.
+
 ## Leaving the pea where it is
 
 `(pea-load "x.pea")` reads the file into memory and keeps the packed functions there.
@@ -46,6 +49,12 @@ pea, and a core restored from that has 709 functions still in flash. An image wi
 translates a function at its first call, which takes far longer than unpacking it (about 0.1 ms a
 byte of packed code there, against 3 to 7 ms for the unpacking of most functions).
 
+Interpreting a function's first few calls would save that for one called once: SHA-256 of 32 bytes
+is 26 ms interpreted on hosted i386, 144 ms and 254 KB of native code translated. But a call that
+loops for long cannot change over to native code half way, so only a function with no loop could
+wait, and in natrium's hashes, signing and key exchange those called up to eight times are 33 KB
+of the 546 KB of bytecode translated (2026-12-25). So the first call still translates.
+
 ## The compatibility surfaces
 
 SB-*, ASDF and UIOP, SCL and the stream classes are source text in every image, evaluated when one
@@ -58,6 +67,11 @@ that instead. An image whose text differs evaluates its own. The one written on 
 | hosted i386 | 2.1 s, keeps 2336 KB | 0.5 s, 749 KB |
 | hosted riscv32 (emulated) | 17.6 s, 1352 KB | 2.6 s, 545 KB |
 | bare arm32 (QEMU) | 36.7 s, 2197 KB | 8.0 s, 642 KB |
+
+A hosted image needs no pea for this: it records each surface in its compile cache
+(`~/.cache/modus/fasl`) the first time it is asked for, and replays it from then on. SCL, SB-* and
+ASDF together: 2.8 s, then 0.16 s on hosted i386; 1.7 s, then 0.31 s on x64. The pea is for a
+machine with no such directory.
 
 `(pea-preload-clear)` once they are installed: until then the pea's directory is kept too.
 

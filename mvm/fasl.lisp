@@ -1047,9 +1047,41 @@
    *DEFERRED-SURFACES-SOURCE*).  That install can start in the middle of a
    LOAD that is recording this very cache, and the two loads' per-form
    recording state is shared, so the install loads uncached -- as an uncached
-   boot would.  :SUPPLIED: but for a record something handed over (*FASL-SUPPLIED*,
+   boot would.  :SUPPLIED: but for what %FASL-OPEN-SURFACE finds or may record, and for a record something handed over (*FASL-SUPPLIED*,
    *FASL-SUPPLY-TABLE*), which replays, and *FASL-CAPTURE*, which records (lib/pea.lisp
    PEA-SURFACES-PACK).")
+
+(defvar *fasl-surface-cache* nil
+  "While a deferred surface is installed: :RECORD when its texts may be recorded into the cache
+   (it was not set off by the compile of a form that is being recorded, whose state it would
+   share), else :REPLAY.")
+
+(defun %fasl-surface-key (text)
+  "The cache's key for TEXT, a surface of this image.  Not %FASL-KEY: what was loaded before it
+   is nothing to it, and *PACKAGE* is always CL-USER."
+  (%fasl-hash-string
+   (format nil "surface|~a~a|~a|~a" (%fasl-compiler-fingerprint) (%fasl-build-key)
+           (%fasl-hash-string (%fasl-features-string)) (%fasl-hash-string text))))
+
+(defun %fasl-open-surface (text)
+  "%FASL-OPEN for a surface's TEXT: replay it from the cache, or record it there.  Or NIL: load it
+   as if there were no cache."
+  (when (and *fasl-surface-cache* (eq *fasl-suspended* :supplied) (%fasl-supplied-ok-p text)
+             (eq (%fasl-mode) :on) (%fasl-dir))
+    (let* ((key (%fasl-surface-key text)) (rec (%fasl-cached-record key)))
+      (cond (rec (%fasl-stat 0) (list :replay key text 0 nil (cadddr rec) t))
+            ((eq *fasl-surface-cache* :record)
+             (%fasl-stat 1) (list :record key text 0 nil nil t))))))
+
+(defun %fasl-cached-record (key)
+  "The cache's record for KEY, decoded, or NIL."
+  (let* ((t0 (get-internal-real-time))
+         (bytes (prog1 (%fasl-get key) (%fasl-time :open-read t0)))
+         (t1 (get-internal-real-time))
+         (rec (prog1 (and bytes (catch '%fasl-reject
+                                  (handler-case (%fasl-decode bytes) (error (e) nil))))
+                (%fasl-time :open-decode t1))))
+    (and (consp rec) (eq (car rec) :modus-fasl) (equal (caddr rec) key) rec)))
 
 (defun %fasl-supplied-ok-p (text)
   "May the load of TEXT replay a record handed over?"
@@ -1222,17 +1254,14 @@
   (when (and *fasl-capture* (%fasl-supplied-ok-p text) (%fasl-mode))
     (%fasl-stat 1)
     (return-from %fasl-open-1 (list :record (%fasl-key text) text 0 nil nil t)))
+  (let ((fx (%fasl-open-surface text)))
+    (when fx (return-from %fasl-open-1 fx)))
   (let ((mode (%fasl-mode)))
     (when (and (stringp text) (%fasl-active-p))
       (let* ((t0 (get-internal-real-time))
              (key (prog1 (%fasl-key text) (%fasl-time :open-key t0)))
-             (t1 (get-internal-real-time))
-             (bytes (prog1 (%fasl-get key) (%fasl-time :open-read t1)))
-             (t2 (get-internal-real-time))
-             (rec (prog1 (and bytes (catch '%fasl-reject
-                                      (handler-case (%fasl-decode bytes) (error (e) nil))))
-                    (%fasl-time :open-decode t2))))
-        (if (and (consp rec) (eq (car rec) :modus-fasl) (equal (caddr rec) key))
+             (rec (%fasl-cached-record key)))
+        (if rec
             (if (eq mode :verify)
                 (list :record key text 0 nil (cadddr rec) t)
                 (progn (%fasl-stat 0) (list :replay key text 0 nil (cadddr rec) t)))
@@ -1409,6 +1438,10 @@
   (when fx
     (when (and ok (eq (car fx) :record))
       (let ((entries (reverse (nth 4 fx))))
+        ;; an image that keeps a pea's functions packed keeps the cache's so too
+        (when (and (%packed-defuns-p) (null *fasl-capture*))
+          (dolist (e entries)
+            (when (nth 2 e) (setf (nth 2 e) (%fasl-pack-module (nth 2 e) (function identity))))))
         (when (nth 5 fx)                 ; verifying against an old record
           (let ((same 0) (diff 0))
             (do ((a entries (cdr a)) (b (nth 5 fx) (cdr b))) ((or (null a) (null b)))
@@ -1429,7 +1462,9 @@
                (t1 (get-internal-real-time)))
           (%fasl-put (nth 1 fx) b)
           (%fasl-time :close-write t1)))))
-    (setq *fasl-chain* (%fasl-hash-string (format nil "~a+~a" (or *fasl-chain* "") (nth 1 fx))))))
+    ;; not for a surface: what is loaded after it does not depend on how it was installed
+    (unless *fasl-suspended*
+      (setq *fasl-chain* (%fasl-hash-string (format nil "~a+~a" (or *fasl-chain* "") (nth 1 fx)))))))
 
 (defun fasl-stats ()
   "(:hits :misses :modules :sources :rejected) for this session."

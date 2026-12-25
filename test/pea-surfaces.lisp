@@ -1,8 +1,9 @@
 ;;;; test/pea-surfaces.lisp -- modus's compatibility surfaces (SB-*, ASDF, SCL, stream
 ;;;; classes) from the pea PEA-SURFACES-PACK writes.  Run through test/pea-surfaces.sh:
 ;;;;   *PEA-MODE* :WRITE            writes *PEA-DIR*surfaces.pea, and it again to run in place;
-;;;;   *PEA-MODE* NIL / :MEM / :PLACE  installs every surface from its source, from the pea, or
-;;;;                                from the pea left in its file, and writes to *PEA-DIR*NAME.txt
+;;;;   *PEA-MODE* NIL / :MEM / :PLACE / :CACHED  installs every surface from its source, from the
+;;;;                                pea, from the pea left in its file, or (the stream classes from
+;;;;                                source) from the compile cache, and writes to *PEA-DIR*NAME.txt
 ;;;;                                what every symbol of their packages has come to be.
 
 (load (merge-pathnames "../lib/pea.lisp" *load-truename*))
@@ -62,14 +63,14 @@
    (format t "~&  ok    ~d surfaces written~%" (pea-surfaces-pack (rel "surfaces.pea")))
    (pea-for-place (rel "surfaces.pea") (rel "in-place.pea")))
   (t
-   (when *pea-mode*
+   (when (member *pea-mode* '(:mem :place))
      (let ((n (getf (pea-preload (if (eq *pea-mode* :mem) (rel "surfaces.pea") (pea-open (rel "in-place.pea")))) :files)))
        (format t "~&  ~a  ~d of the pea's files usable~%" (if (> n 0) "ok  " "FAIL") n)))
    (let ((a (get-internal-real-time)) (hits (getf (modus-int::fasl-stats) :hits)))
      (find-package "SCL") (find-package "SB-THREAD") (find-package "ASDF")
      (funcall (find-symbol (concatenate 'string "%ENSURE-GRAY" "-STREAMS") "COMMON-LISP-USER"))
      (let ((n (- (getf (modus-int::fasl-stats) :hits) hits)))
-       (format t "~&  ~a  ~d replayed, in ~d ms~%" (if (or (null *pea-mode*) (= n 4)) "ok  " "FAIL") n
+       (format t "~&  ~a  ~d replayed, in ~d ms~%" (if (or (null *pea-mode*) (= n (if (eq *pea-mode* :cached) 3 4))) "ok  " "FAIL") n
                (round (* 1000 (- (get-internal-real-time) a)) internal-time-units-per-second))))
    (let ((m (in "SB-THREAD" "MAKE-MUTEX" :name "x")))
      (format t "~&  ~a  used~%"

@@ -13663,7 +13663,7 @@
        (compile-multiple-value-bind (cadr form) (caddr form) (cdddr form) env dest))
       ;; MULTIPLE-VALUE-LIST — collect multiple values into a list
       ((= op-name 169747126)  ; MULTIPLE-VALUE-LIST
-       (compile-multiple-value-list (cadr form) env dest))
+       (compile-multiple-value-list (cadr form) env dest (eq (caddr form) :%stored)))
       ;; HANDLER-CASE — setjmp/longjmp error catching
       ((= op-name 319400726)  ; HANDLER-CASE
        (let ((clauses (cddr form)))
@@ -27321,7 +27321,7 @@
          (loop-body-has-mv-return-p (cdr forms))))
     (t nil)))
 
-(defun compile-multiple-value-list (form env dest)
+(defun compile-multiple-value-list (form env dest &optional stored)
   "Compile (multiple-value-list form).
    Resets MV count to 1 before evaluating form (so plain single-value expressions
    produce a 1-element list), then evaluates form (which may override count with
@@ -27350,8 +27350,12 @@
    as phantom values, e.g. (multiple-value-list (progn (values 1 2 3) 9)) was
    (9 2 3) instead of (9).  This is the ONE place the fix has to live for
    nth-value / multiple-value-setq / multiple-value-call / multiple-value-prog1
-   / notnot-mv as well: they all macroexpand into multiple-value-list."
-  (when (%mv-tail-cannot-set-count-p form)
+   / notnot-mv as well: they all macroexpand into multiple-value-list.
+
+   STORED, (multiple-value-list FORM :%stored), is the second half alone, for
+   what just returned: FORM is the primary value, a variable or NIL, and the
+   count and the others are as they were left."
+  (when (and (not stored) (%mv-tail-cannot-set-count-p form))
     (let ((pri1 (%mvm-gensym "MVPRI")))
       (return-from compile-multiple-value-list
         (compile-form
@@ -27367,7 +27371,7 @@
     (compile-form
      `(progn
         ;; Reset count to 1 so single-valued expressions produce (list val).
-        (setf (mem-ref ,(ct-mv-count-addr) :u64) 1)
+        ,@(unless stored `((setf (mem-ref ,(ct-mv-count-addr) :u64) 1)))
         ;; Evaluate form FIRST (it sets the MV count + secondary slots), capturing
         ;; the primary value before reading the count.  The list is ONE value:
         ;; the count is put back to 1 after it is built, or FORM's count
@@ -27399,9 +27403,9 @@
                    *catch-values* *restart-invoking-p* *restart-case-result*)))
 
 (defconstant +uwp-mv-slots+ 4
-  "Extra value slots UNWIND-PROTECT saves (enough for most cases).")
+  "Extra value slots UNWIND-PROTECT saves as they are; more go into a list.")
 
-(defun %emit-push-values ()
+(defun %emit-push-values (env)
   "Push the MV count and the values after the primary, for %EMIT-POP-VALUES."
   ;; These are raw u64 (tagged CL objects), loaded without fixnum shift.
   (let ((mv-temp (alloc-temp-reg)))
@@ -27412,12 +27416,28 @@
       (emit-li-addr mv-temp (conv-real (+ (ct-mv-values-addr) (* i 8))))
       (emit-ir :load mv-temp mv-temp (%mv-width))
       (emit-ir :push mv-temp))
-    (free-temp-reg)))
+    (free-temp-reg))
+  ;; More values than that: all of them, as a list, NIL standing for the
+  ;; primary.  The ones past the fourth slot used to stay where they were, and
+  ;; a cleanup returning as many values replaced them, or a collection in the
+  ;; cleanup left them stale (it scans what the COUNT covers, by then 1).
+  ;; Image code calls %MV-TO-LIST for it: a LET of a special can be one of
+  ;; these.  The interpreter's slots are its own, so code compiled at run time
+  ;; reads them here (COMPILE-MULTIPLE-VALUE-LIST).
+  (compile-form `(if (> (mem-ref ,(ct-mv-count-addr) :u64) ,(+ +uwp-mv-slots+ 1))
+                     ,(if *mvm-eval-runtime-p*
+                          '(multiple-value-list nil :%stored)
+                          '(%mv-to-list nil))
+                     nil)
+                env +vreg-vr+)
+  (emit-ir :push +vreg-vr+))
 
-(defun %emit-pop-values ()
+(defun %emit-pop-values (env)
   "Pop what %EMIT-PUSH-VALUES pushed back into the MV count and slots."
-  (let ((mv-temp   (alloc-temp-reg))
+  (let ((more-temp (alloc-temp-reg))
+        (mv-temp   (alloc-temp-reg))
         (addr-temp (alloc-temp-reg)))
+    (emit-ir :pop more-temp)
     ;; reverse push order: last MV slot first
     (loop for i from (1- +uwp-mv-slots+) downto 0 do
       (emit-ir :pop mv-temp)
@@ -27428,6 +27448,12 @@
     (emit-li-addr addr-temp (conv-real (ct-mv-count-addr)))
     (emit-ir :store addr-temp mv-temp (%mv-width))
     (free-temp-reg)
+    (free-temp-reg)
+    ;; The list, when there is one, sets the slots and the count again.
+    (let ((few (make-compiler-label)))
+      (emit-ir :bnull more-temp few)
+      (compile-form `(values-list (%%lx-reg ,more-temp) :%call) env +vreg-vr+)
+      (emit-ir-label few))
     (free-temp-reg)))
 
 (defun compile-unwind-protect (protected-form cleanup-forms env dest)
@@ -27478,7 +27504,7 @@
     (emit-ir :push dest)
 
     ;; ... and the other values, unless there can be none.
-    (unless one-p (%emit-push-values))
+    (unless one-p (%emit-push-values env))
 
     ;; Clear the setjmp handler so errors in cleanup go to the outer handler.
     (emit-ir :trap #x0512)
@@ -27496,7 +27522,7 @@
       (compile-form cf env +vreg-vr+))
 
     ;; Restore MV state.
-    (if one-p (emit-ir :set-mv-count 1) (%emit-pop-values))
+    (if one-p (emit-ir :set-mv-count 1) (%emit-pop-values env))
 
     ;; Recover primary result into dest.
     (emit-ir :pop dest)

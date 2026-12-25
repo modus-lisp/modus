@@ -1260,18 +1260,10 @@
 ;;; Any non-values form implicitly sets MV-COUNT to 1.
 
 (defun %mv-to-list (primary)
-  "Collect multiple values into a list. PRIMARY is the first value."
-  (let ((count (mem-ref +mv-count-addr+ :u64)))
-    (if (zerop count)
-        nil
-        (if (= count 1)
-            (cons primary nil)
-            (let ((result nil)
-                  (i (- count 2)))
-              (loop
-                (when (< i 0) (return (cons primary result)))
-                (setq result (cons (mem-ref (+ +mv-values-addr+ (* i 8)) :u64) result))
-                (setq i (- i 1))))))))
+  "Collect multiple values into a list. PRIMARY is the first value.
+   (The compiler's own loop: a MEM-REF here of +MV-COUNT-ADDR+, a name, is not
+   seen to be in the per-thread window, and read the main thread's slots.)"
+  (multiple-value-list primary :%stored))
 
 ;;; ============================================================
 ;;; Boxed IEEE float slot accessors (#201)

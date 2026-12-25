@@ -51,9 +51,21 @@
                              ,@(loop for i from 0 below n by 10
                                      collect `(values ,@(loop for j from i below (min n (+ i 10)) collect j)))))))
 
+(defun literal-checks ()
+  (flet ((lits (n) (loop for i below n collect `(car (list ,i)))))
+    (both-sides "(values a b ...)" (lambda (n) `(values ,@(lits n))))
+    (both-sides "a function's (values a b ...)"
+                (lambda (n) `(flet ((f () (values ,@(lits n)))) (declare (notinline f)) (f))))
+    (both-sides "m-v-prog1 (values a b ...)" (lambda (n) `(multiple-value-prog1 (values ,@(lits n)) (floor 7 2))))
+    (both-sides "return-from (values a b ...)" (lambda (n) `(block b (list (return-from b (values ,@(lits n)))))))
+    (setq *n* nil)
+    (result '(values (push 1 *n*) (push 2 *n*) 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 (push 22 *n*)))
+    (chk "the arguments are evaluated, in order" *n* '(22 2 1))))
+
 (defun all-checks ()
   (values-list-checks)
-  (values-function-checks))
+  (values-function-checks)
+  (literal-checks))
 (all-checks)
 (format t "compiled: ~d checks, ~d failed~%" *checks* *fail*)
 #+modus (progn (setq modus-int::*use-jit* nil) (all-checks))

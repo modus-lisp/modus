@@ -26690,6 +26690,10 @@
                           (setf (mem-ref ,(ct-mv-count-addr) :u64) 1)
                           ,tmp)
                        env dest)))
+      ;; More than there are slots: the error, at run time, where the caller's
+      ;; HANDLER-CASE is.
+      ((> nvals (+ +mv-extras-max+ 1))
+       (compile-form `(values-list (list ,@args)) env dest))
       (t
        ;; Multiple values: evaluate all left-to-right via let bindings,
        ;; then store extras to MV storage and return primary.

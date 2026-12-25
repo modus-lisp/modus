@@ -83,3 +83,9 @@ import A64proof.SymImg
 import A64proof.Proofs.Instance11
 import A64proof.Proofs.Instance12
 import A64proof.Proofs.Instance13
+import A64proof.CollBody
+import A64proof.CollRuns
+import A64proof.Proofs.CollGeo
+import A64proof.Proofs.CollCopy
+import A64proof.Proofs.CollObj
+import A64proof.Proofs.CollScan

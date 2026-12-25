@@ -2225,6 +2225,10 @@
   "Emit function epilogue. Restores callee-saved regs, frame, LR, returns."
   (let ((ws (ppc-word-size))
         (fs (ppc-frame-size)))
+    ;; r1 := the frame, from VFP: bytecode compiled before 2026-12-25 (an older pea) leaves
+    ;; a call's evaluated arguments pushed at a RETURN-FROM of the function,
+    ;; (list b (return-from f 17)), and this restored LR from the wrong word.
+    (ppc-emit-mr buf +ppc-r1+ +ppc-r31+)
     ;; Restore callee-saved registers
     (let ((base (* 6 ws)))
       (ppc-emit-load-word buf +ppc-r14+ +ppc-r1+ base)
@@ -3959,6 +3963,7 @@
               (label (gethash target-offset label-map))
               (ws (ppc-word-size))
               (base (* 6 ws)))
+         (ppc-emit-mr buf +ppc-r1+ +ppc-r31+)          ; as PPC-EMIT-EPILOGUE does
          ;; Restore callee-saved regs
          (ppc-emit-load-word buf +ppc-r14+ +ppc-r1+ base)
          (ppc-emit-load-word buf +ppc-r15+ +ppc-r1+ (+ base (* 1 ws)))

@@ -236,14 +236,24 @@
       +arm32-frame-size+
       (* 64 (ash (+ (* 4 slots) 32 63) -6))))
 
-(defun arm32-emit-frame-adjust (buf add-p)
-  "ADD or SUB sp, sp, #*arm32-frame-bytes*."
+(defun arm32-emit-frame-alloc (buf)
+  "SUB sp, sp, #*arm32-frame-bytes*."
   (if (= *arm32-frame-bytes* +arm32-frame-size+)
-      (if add-p (arm32-add-imm buf +arm-sp+ +arm-sp+ 12 2)
-          (arm32-sub-imm buf +arm-sp+ +arm-sp+ 12 2))
-      (let ((n (ash *arm32-frame-bytes* -6)))
-        (if add-p (arm32-add-imm buf +arm-sp+ +arm-sp+ 13 n)
-            (arm32-sub-imm buf +arm-sp+ +arm-sp+ 13 n)))))
+      (arm32-sub-imm buf +arm-sp+ +arm-sp+ 12 2)
+      (arm32-sub-imm buf +arm-sp+ +arm-sp+ 13 (ash *arm32-frame-bytes* -6))))
+
+(defun arm32-emit-frame-free (buf)
+  "sp := the saved registers' address, which is VFP + 2 + the frame.  FROM VFP, NEVER FROM
+   SP: bytecode compiled before 2026-12-25 (an older pea) leaves a call's evaluated arguments
+   pushed at a RETURN-FROM of the function, (list b (return-from f 17)), and an SP-relative
+   epilogue returned through them.  One instruction for a frame of up to 192 bytes, whose
+   offset is an immediate; two above."
+  (let ((n (+ *arm32-frame-bytes* 2)))
+    (cond ((< n 256) (arm32-add-imm buf +arm-sp+ +arm-r11+ 0 n))
+          (t (arm32-add-imm buf +arm-sp+ +arm-r11+ 0 2)
+             (if (= *arm32-frame-bytes* +arm32-frame-size+)
+                 (arm32-add-imm buf +arm-sp+ +arm-sp+ 12 2)
+                 (arm32-add-imm buf +arm-sp+ +arm-sp+ 13 (ash *arm32-frame-bytes* -6)))))))
 
 (defun arm32-spill-offset (vreg)
   "Compute the frame offset for a spilled virtual register."
@@ -1599,15 +1609,14 @@
                          (ash 1 14))))
     (arm32-push buf reglist))
   ;; SUB sp, sp, #frame (512 = 2 ROR 24 when unsized)
-  (arm32-emit-frame-adjust buf nil)
+  (arm32-emit-frame-alloc buf)
   ;; SUB r11, sp, #2  (VFP = SP - 2, tagged with object tag 2)
   ;; This ensures obj-ref slots access the frame area, not saved registers.
   (arm32-sub-imm buf +arm-r11+ +arm-sp+ 0 2))
 
 (defun arm32-emit-epilogue (buf)
   "Emit function epilogue: restore and return."
-  ;; ADD sp, sp, #frame  (deallocate frame)
-  (arm32-emit-frame-adjust buf t)
+  (arm32-emit-frame-free buf)
   ;; POP {r4-r8, r11, pc}  (restore callee-saved, return via PC)
   ;; r9/r10 not restored — they are global alloc ptr/limit
   (let ((reglist (logior (ash 1 4) (ash 1 5) (ash 1 6) (ash 1 7)
@@ -3168,8 +3177,8 @@
          ;; (tailcall target:imm32) - operand is bytecode offset
          ;; Restore frame, then branch (not link)
          (let ((target-pc (vreg 0)))
-           ;; Deallocate frame: ADD SP, SP, #512
-           (arm32-add-imm buf +arm-sp+ +arm-sp+ 12 2)
+           ;; the frame's own size: this freed 512 bytes whatever it was
+           (arm32-emit-frame-free buf)
            ;; POP {r4-r8, r11, lr}  (restore callee-saved but DON'T return)
            ;; r9/r10 not restored — global alloc ptr/limit
            (let ((reglist (logior (ash 1 4) (ash 1 5) (ash 1 6) (ash 1 7)

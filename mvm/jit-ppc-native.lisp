@@ -336,6 +336,7 @@
   "What +OP-TAILCALL+ does before its branch: callee-saved registers, VFP and LR
    back from this frame, then the frame popped."
   (let* ((ws 4) (base (* 6 ws)))
+    (ppc-emit-mr buf +ppc-r1+ +ppc-r31+)          ; as PPC-EMIT-EPILOGUE does
     (ppc-emit-load-word buf +ppc-r14+ +ppc-r1+ base)
     (ppc-emit-load-word buf +ppc-r15+ +ppc-r1+ (+ base (* 1 ws)))
     (ppc-emit-load-word buf +ppc-r16+ +ppc-r1+ (+ base (* 2 ws)))

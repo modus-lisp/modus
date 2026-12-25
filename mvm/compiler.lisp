@@ -13637,6 +13637,7 @@
             ;; exit's are: only the primary was, and the cleanup's own values
             ;; came back as the others (test/unwind-protect-values.lisp).
             (%compile-exit-values (caddr form) +vreg-vr+ 0 env)
+            (%emit-pop-to-label-depth *function-return-label*)
             (emit-ir :br *function-return-label*))
            (t (compile-return (caddr form) env dest)))))
       ;; VALUES — return multiple values
@@ -25086,6 +25087,7 @@
          (emit-ir :push +vreg-vr+)
          (%emit-uwp-unwind-to 0)
          (emit-ir :pop +vreg-vr+))
+       (%emit-pop-to-label-depth *function-return-label*)
        (emit-ir :br *function-return-label*))
       (t
        (error "MVM compiler: RETURN outside of BLOCK NIL, LOOP, or function")))))
@@ -39026,7 +39028,11 @@
                              nil))
          (*tagbody-tags* nil)
          (*ir-push-depth* 0)
-         (*label-push-depths* nil)
+         ;; the return label is reached with nothing pushed: (list b (return-from f 17))
+         ;; pops B on its way out, as an exit to any BLOCK does.  Unpopped, it left with
+         ;; SP too low, and arm32's and ppc's epilogues restored the wrong words
+         ;; (test/arch-rungs/r37-exit-from-args.lisp).
+         (*label-push-depths* (list (cons return-label 0)))
          ;; NLX-through-unwind-protect: u-ps in an ENCLOSING unit are not
          ;; reachable by a lexical :br from inside this lambda/defun (the
          ;; cross-unit exit goes through the runtime catch/throw path), so

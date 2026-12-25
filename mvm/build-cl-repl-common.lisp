@@ -936,8 +936,10 @@
         "")
     ;; bare arm32: SLEEP on the board's clock too (traps #x0310 / #x0311: the
     ;; generic timer on virt, the SP804 on versatilepb) -- the busy loop was
-    ;; sized for another board: (sleep 2) returned after ~0.4 s.  Only these two:
-    ;; i386's mutex arena at #x50000 is inside the arm32 image.
+    ;; sized for another board: (sleep 2) returned after ~0.4 s.  Its mutex arena
+    ;; is the hosted image's, in the low block (i386's at #x50000 is inside the arm32 image), so
+    ;; a saved core carries it.  Without one a library's DEFVAR of a lock failed and left the
+    ;; variable unbound (natrium's *POOL-LOCK*).
     (if *cl-repl-arm32-p*
         "
 (defun %sleep-ms (ms)
@@ -946,6 +948,16 @@
   nil)
 (defun %monotonic-ns ()
   (floor (* (rdtsc) 1000000000) (cntfrq)))
+(declaim (overridable %bare-sync-arena))
+(defun %bare-sync-arena () (values #x10022000 #x10028000))
+;; round-robin, as the PC's: with one thread two mutexes sharing a cell cannot block each other
+(declaim (overridable %sync-cell))
+(defun %sync-cell ()
+  (let* ((n (mem-ref #x10022000 :u32))
+         (a (+ #x10022000 64 (* (mod n 383) 64))))
+    (when (< n 383) (dotimes (i 8) (%gc-write64 (+ a (* i 8)) 0)))
+    (setf (mem-ref #x10022000 :u32) (+ n 1))
+    a))
 ;;; A DEVICE REGISTER, one 32-bit access (i386's and the Mac's seam names): a :U32 MEM-REF is two
 ;;; 16-bit halves here (a u32 may be a bignum), which a register takes as two whole writes.  The
 ;;; address and the value go through the words translate-arm32's MMIO-DO-READ32 / -WRITE32 use

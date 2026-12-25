@@ -1446,8 +1446,8 @@ mvm/fixed-address-allowlist.lisp: it may only shrink.~%"
   :doc "The SB-THREAD shim's mutex cells: +0 count, +8 bare-sync's clock, +10 a timespec, cells from +40.")
 
 (define-fixed-word :hosted-32-sync-arena #x10022000 #x6000 :kind :range :images (:arm32-hosted :ppc-hosted)
-  :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"
-  :doc "The same, on hosted arm32 and ppc32: up to the heap.")
+  :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA), mvm/build-cl-repl-common.lisp (bare arm32)"
+  :doc "The same, on arm32 and ppc32: up to the heap.")
 
 (define-fixed-word :68k-sync-arena #x10008000 #x1000 :kind :range :images (:68k-hosted)
   :owner "mvm/build-cli-common.lisp (%HOSTED-SYNC-ARENA)"

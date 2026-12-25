@@ -1116,7 +1116,9 @@ the saved core carries the code area (header +44, copied back at restore) --
 Hosted riscv64 has the same tier, and native threads, since 2026-12-24 (`mvm/jit-riscv-native.lisp`, docs/riscv64.md).
 Hosted riscv32 has the tier too (the same file; `MODUS_RV32_JIT=0` builds without it).
 Hosted arm32 has its tier (`mvm/jit-arm32-native.lisp`, docs/arm32.md) by default since 2026-12-25
-(`MODUS_ARM32_JIT=0` builds without it; the bare arm32 images still ask for it with `=1`).  In all four 32-bit and riscv64
+(`MODUS_ARM32_JIT=0` builds without it; the bare arm32 images still ask for it with `=1`).  Hosted ppc32 too
+(`mvm/jit-ppc-native.lisp`; `MODUS_PPC_JIT=0` builds without it, the bare Mac asks with `=1`): of the hosted CLIs only
+68k interprets by default.  In all five 32-bit and riscv64
 tiers a toplevel form whose lambdas capture nothing is interpreted, and its lambdas are translated at their first
 calls (`*LAZY-FORMS*`, mvm-eval.lisp).
 

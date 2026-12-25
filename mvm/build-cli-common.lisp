@@ -1035,13 +1035,18 @@
                  (string #\Newline))))
 
 ;;; THE NATIVE PowerPC TIER (mvm/jit-ppc-native.lisp): the i386 tier's design on
-;;; ppc32.  MODUS_PPC_JIT=1 bakes translate-ppc.lisp (up to its host-only tail,
+;;; ppc32.  On by default in the hosted CLI (*CLI-PPC-JIT-DEFAULT*, build-ppc32-cli.lisp;
+;;; MODUS_PPC_JIT=0 off), asked for by the bare Mac (=1).  It bakes translate-ppc.lisp (up to its host-only tail,
 ;;; at PPC-NATIVE-STATE-NAME-P, DEFVAR initforms stripped) into the translator
 ;;; slot, and jit-ppc-native.lisp into the late slot.  The emitter's settings
 ;;; are filled in when BUILD-IMAGE compiles (PPC-NATIVE-COINIT-TEXT).  The build
 ;;; sets *PPC-NATIVE-TIER* so the image carries the export table.
 (defun %ppc-native-tier-p ()
-  (and (eq *cli-arch* :ppc32) (equal (sb-ext:posix-getenv "MODUS_PPC_JIT") "1")))
+  (and (eq *cli-arch* :ppc32)
+       (let ((knob (sb-ext:posix-getenv "MODUS_PPC_JIT")))
+         (if (boundp '*cli-ppc-jit-default*)
+             (not (equal knob "0"))
+             (equal knob "1")))))
 
 (defun %ppc-native-tier-source ()
   (pushnew (cons "'(:nppc-coinit :pending)" 'modus.mvm::ppc-native-coinit-text)

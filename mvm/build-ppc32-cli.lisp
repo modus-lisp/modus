@@ -20,6 +20,11 @@
 
 (defvar *cli-arch* :ppc32)
 
+;;; The native tier (mvm/jit-ppc-native.lisp) is on by default here; MODUS_PPC_JIT=0 builds
+;;; without it.  %PPC-NATIVE-TIER-P (build-cli-common) reads the knob, after
+;;; lib/image-config.lisp is in, so the image's record of its build has it.
+(defvar *cli-ppc-jit-default* t)
+
 (defvar *cli-arch-syscall-source* "
 (defun sys-exit (code)
   (let ((c code))
@@ -204,9 +209,9 @@
 
 (install-ppc32-translator)
 (ppc-set-linux-mode t)
-;; MODUS_PPC_JIT=1: the native tier (mvm/jit-ppc-native.lisp) -- the image
+;; The native tier (mvm/jit-ppc-native.lisp; MODUS_PPC_JIT=0 off) -- the image
 ;; carries the export table its runtime translator needs.
-(setf *ppc-native-tier* (equal (sb-ext:posix-getenv "MODUS_PPC_JIT") "1"))
+(setf *ppc-native-tier* (cl-user::%ppc-native-tier-p))
 
 ;; The in-place collector (translate-ppc.lisp); MODUS_PPC_INPLACE=0: the copying one.
 (setf *ppc-inplace-gc* (not (equal (sb-ext:posix-getenv "MODUS_PPC_INPLACE") "0")))

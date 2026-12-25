@@ -340,7 +340,8 @@
             (if l (setf (gethash o calls) l) (setq bad t))))))
     (unless bad
       (dolist (f fns)
-        (let* ((off (second f)) (len (third f))
+        (let* ((off (second f)) (len (third f)) (start 0)
+               (fixups (modus.mvm.i386::i386-buffer-fixups buf)) (label *mvm-label-counter*)
                (state (modus.mvm.i386::make-i386-translate-state
                        :buf buf :mvm-bytes bc :mvm-length len :mvm-offset off
                        :gc-label modus.mvm.i386::*i386-gc-collect-label*
@@ -348,7 +349,8 @@
           ;; 16-aligned at the RUNTIME address: :fn-addr ORs in tag 3
           (loop until (zerop (mod (+ base (modus.mvm.i386::i386-current-pos buf)) 16))
                 do (modus.mvm.i386::i386-emit-nop buf))
-          (push (cons (first f) (modus.mvm.i386::i386-current-pos buf)) out)
+          (setq start (modus.mvm.i386::i386-current-pos buf))
+          (push (cons (first f) start) out)
           (modus.mvm.i386::i386-emit-label buf (gethash off entries))
           (modus.mvm.i386::i386-emit-prologue
            buf (if (zerop len) :legacy (modus.mvm.i386::i386-function-frame-slots bc off)))
@@ -380,7 +382,8 @@
                               (modus.mvm.i386::i386-emit-epilogue buf))
                              (late (%n386-emit-late-fn-addr buf (first operands) late))
                              (t (modus.mvm.i386::i386-translate-insn state op operands npc))))
-                         (setq pc npc))))))))
+                         (setq pc npc)))))
+          (modus.mvm.i386::i386-shorten-branches buf start fixups label))))
     (if bad nil (nreverse out))))
 
 (defun %n386-translate (m &optional with-thunk)
@@ -402,7 +405,15 @@
                                                 :labels (make-hash-table))))
     (flet ((ex (i) (let ((a (aref x i))) (and a (%n386-abs-label buf base a))))
            (fnl (name) (let ((a (%n386-image-fn-addr name))) (and a (%n386-abs-label buf base a)))))
-      (let* ((modus.mvm.i386::*i386-native-code-offset* base)
+      (let* ((shared (+ 4 (length modus.mvm.i386::*i386-os-trap-codes*)))
+             (modus.mvm.i386::*i386-shared-gccheck-label* (ex shared))
+             (modus.mvm.i386::*i386-shared-cons-label* (ex (+ shared 1)))
+             (modus.mvm.i386::*i386-shared-subtag-label* (ex (+ shared 2)))
+             (modus.mvm.i386::*i386-shared-arraylen-label* (ex (+ shared 3)))
+             (modus.mvm.i386::*i386-shared-allocobj-label* (ex (+ shared 4)))
+             (modus.mvm.i386::*i386-shared-addslow-label* (ex (+ shared 5)))
+             (modus.mvm.i386::*i386-shared-subslow-label* (ex (+ shared 6)))
+             (modus.mvm.i386::*i386-native-code-offset* base)
              (modus.mvm.i386::*i386-gc-collect-label* (ex 0))
              (modus.mvm.i386::*i386-handler-push-label* (ex 1))
              (modus.mvm.i386::*i386-handler-pop-label* (ex 2))

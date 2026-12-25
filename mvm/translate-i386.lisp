@@ -765,9 +765,9 @@
 ;;; inline sequences, by the MODUS_I386_OP_BYTES census, emitted ONCE after the
 ;;; last function and CALLed.  A :gc-check was 23 bytes at each of ~29,000
 ;;; sites and a :cons 75 bytes at each of ~29,000 (bitmap marks, fill, tag) --
-;;; 2.8 MB of an 18.5 MB image.  Minted only by TRANSLATE-MVM-TO-I386 (the
-;;; image), so the runtime native tier, which translates through
-;;; I386-TRANSLATE-INSN with these NIL, emits the inline forms as before.
+;;; 2.8 MB of an 18.5 MB image.  Minted by TRANSLATE-MVM-TO-I386 (the image);
+;;; the runtime native tier calls the image's, through the export table: 15-21%
+;;; of a library's native code.
 ;;; MODUS_I386_SHARED=0 builds the image without them.
 (defvar *i386-shared-gccheck-label* nil)
 (defvar *i386-shared-cons-label* nil)
@@ -1422,8 +1422,9 @@
    keeps every branch long.")
 (defvar *i386-jump-index* nil
   "Inside a function's two-pass translation: the number of the last branch to
-   a label emitted, which names it in both passes.  NIL elsewhere (the
-   collector, the shared routines, the runtime native tier): always long.")
+   a label emitted, which names it in both passes.  NIL elsewhere: always long
+   (the collector, the shared routines) or shortened after (the runtime native
+   tier, I386-SHORTEN-BRANCHES).")
 (defvar *i386-jump-record* nil
   "First pass: a holder whose car lists (index end-position label shrink) for
    each long branch; NIL in the second.")
@@ -1448,6 +1449,68 @@
           (when (and idx *i386-jump-record*)
             (push (list idx (i386-buffer-position buf) label-id (- (+ (length long-ops) 4) 2))
                   (car *i386-jump-record*)))))))
+
+(defun i386-shorten-branches (buf start old-fixups old-label)
+  "Make every near branch of the function just emitted at START a 2-byte one, in
+   place: the runtime native tier's form of the image's second translation, which
+   would double the time a first call takes.  OLD-FIXUPS is the fixup list and
+   OLD-LABEL the label counter as they were before the function.  Shrinking only
+   brings things nearer, so what is near before the move is near after it."
+  (let ((bytes (i386-buffer-bytes buf)) (labels (i386-buffer-labels buf))
+        (end (i386-buffer-position buf)) (mine nil) (cuts nil) (n 0))
+    ;; this function's fixups in ascending order: each (FIXUP . SHRINK), SHRINK
+    ;; the bytes saved, or NIL
+    (loop for l on (i386-buffer-fixups buf)
+          until (eq l old-fixups)
+          do (let* ((f (car l)) (pos (first f)) (shrink nil))
+               (when (eq (third f) :rel32)
+                 (let* ((b (aref bytes (- pos 1)))
+                        (size (cond ((= b #xE9) 3)
+                                    ((and (<= #x80 b #x8F) (= (aref bytes (- pos 2)) #x0F)) 4)))
+                        (target (and size (gethash (second f) labels))))
+                   (when (and target (<= -128 (+ (- target (+ pos 4)) size) 127))
+                     (setf shrink size n (+ n 1)))))
+               (push (cons f shrink) mine)))
+    (when (plusp n)
+      ;; AT[i]: what lay at or past it moved down by BY[i] (and not BY[i+1])
+      (let ((at (make-array (+ n 1))) (by (make-array (+ n 1))) (i 0) (from start) (to start)
+            (new old-fixups))
+        (setf (aref at 0) start (aref by 0) 0)
+        (flet ((copy-to (limit)
+                 (if (= from to)
+                     (setf from limit to limit)
+                     (loop while (< from limit)
+                           do (setf (aref bytes to) (aref bytes from))
+                              (setf from (+ from 1) to (+ to 1)))))
+               (moved (pos)
+                 (let ((lo 0) (hi n))
+                   (loop while (< lo hi)
+                         do (let ((mid (ash (+ lo hi 1) -1)))
+                              (if (<= (aref at mid) pos) (setf lo mid) (setf hi (- mid 1)))))
+                   (- pos (aref by lo)))))
+          (dolist (m mine)
+            (when (cdr m)
+              (let* ((pos (first (car m))) (jcc (= (cdr m) 4)))
+                (copy-to (- pos (if jcc 2 1)))
+                (let ((op (if jcc (- (aref bytes (- pos 1)) #x10) #xEB)))
+                  (setf (aref bytes to) op))
+                (setf to (+ to 2) from (+ pos 4) i (+ i 1))
+                (setf (aref at i) from (aref by i) (- from to)))))
+          (copy-to end)
+          (dolist (m mine)
+            (let* ((f (car m)) (pos (first f)))
+              (push (cond ((cdr m) (list (- (moved (+ pos 4)) 1) (second f) :rel8))
+                          ((eq (third f) :diff32)
+                           (list (moved pos) (second f) :diff32 (moved (fourth f))))
+                          (t (list (moved pos) (second f) (third f))))
+                    new)))
+          (loop for id from (+ old-label 1) to modus.mvm::*mvm-label-counter*
+                do (let ((pos (gethash id labels)))
+                     (when (and pos (<= start pos end))
+                       (setf (gethash id labels) (moved pos))))))
+        (setf (i386-buffer-fixups buf) new
+              (i386-buffer-position buf) to)))
+    n))
 
 (defun i386-emit-jmp-rel32 (buf &optional label-id)
   "JMP rel32 (near unconditional jump), or JMP rel8 (see I386-EMIT-BRANCH)"
@@ -6861,9 +6924,15 @@ modus: heap exhausted -- this machine needs more RAM
 (defun i386-native-export-labels ()
   "The image routines the native tier links runtime code to, in the order
    jit-i386-native.lisp reads them: the collector, handler push, handler pop,
-   the abort reporter, then a stub per *I386-OS-TRAP-CODES*."
-  (list* *i386-gc-collect-label* *i386-handler-push-label* *i386-handler-pop-label*
-         *i386-export-abort-label* *i386-export-stub-labels*))
+   the abort reporter, a stub per *I386-OS-TRAP-CODES*, then the seven shared routines
+   (I386-EMIT-SHARED-ROUTINES), NIL in an image built without them."
+  (append (list *i386-gc-collect-label* *i386-handler-push-label* *i386-handler-pop-label*
+                *i386-export-abort-label*)
+          *i386-export-stub-labels*
+          (list *i386-shared-gccheck-label* *i386-shared-cons-label*
+                *i386-shared-subtag-label* *i386-shared-arraylen-label*
+                *i386-shared-allocobj-label* *i386-shared-addslow-label*
+                *i386-shared-subslow-label*)))
 
 (defun i386-emit-abort-reporter (buf)
   "The abort reporter runtime code calls (I386-EMIT-ABORT-MSG): the record

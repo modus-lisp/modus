@@ -270,4 +270,111 @@ theorem run_ok {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {cw : UInt64} (hS :
   have ag : Ag A7 K7 (ρ6 (ρ1 (val1 S s))) (s6.reg 16) := by rw [← s31, ← t5']; exact ag
   exact disp (σ := ρ6) G6.cur.ok f7 ((congrArg ρ6 ((t5 0 (by decide)).trans s30)).trans (hS.fix a.good q1 (.inl (hS.id j).ra))) sm7.sb (sm7.hd.trans (sm5.hd.trans hd3')) (sm7.hd0.trans (sm5.hd0.trans hd30)) (by rw [show A7.w = w6 from sm7.w]; exact G6.cc bk m7) ag
     (.kn (by simp)) gd fun R hR => r5 _ (.callG (b := S.sb j) (w := w6) hF ft5 hi5 (by rw [← dn5]; exact q1) (r7 R hR))
+
+/-! ## The condition on the resolver -/
+section
+variable {E : Env} {gc : Bool} {W W' : UInt64 → Prop} {G : Gc} {p : Gp} {fs : UInt64} {M : Nat → UInt8} (hW : ∀ y, W' y → W y)
+include hW
+
+/-- The invariant is of less if more may change; so it is so of less. -/
+theorem _root_.Mvmproof.Co.GI.weak (h : GI E gc W G p fs M) (c2 : ∀ i : Nat, i < 8 → W' (p.c2 + 7 + i.toUInt64)) : GI E gc W' G p fs M := by
+  have k : ∀ {a n v}, Wd E W fs M a n v → Wd E W' fs M a n v := fun h => Wd.wk h fun y _ q => hW y q
+  have kc : ∀ {o k' c}, Cell E W G p fs M o k' c → Cell E W' G p fs M o k' c := fun h => ⟨k h.at_, h.nn, h.tag, k h.car, h.hp⟩
+  have ka : ∀ {a v}, Car E W G fs M a v → Car E W' G fs M a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
+  have kd : ∀ {a v}, Cdr E W G fs M a v → Cdr E W' G fs M a v := fun h => ⟨h.nn, h.tag, k h.at_, h.hp⟩
+  have kh : ∀ {c b}, Chain E W G fs M c b → Chain E W' G fs M c b := fun h => by
+    induction h with
+    | hit a => exact .hit (ka a)
+    | next a b n d _ ih => exact .next (ka a) (ka b) n (kd d) ih
+  have kt : Tab E W' G fs M p.c2 := by
+    obtain ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16⟩, st⟩ := h.tab
+    exact ⟨⟨ht, d0, d1, d2, d3, d4, d5, h, v, L, b, k a0, kd a1, kd a2, kd a3, kd a4, kd a5, kd a6, ka a7, ka a8, a9, a10, a11, k a12, a13, a14, k a15, kh a16.1, a16.2⟩, k st⟩
+  refine ⟨h.arm.imp fun v h => ⟨h.1, k h.2⟩, k h.cv, h.obj, h.len.imp fun _ h => ⟨k h.1, h.2⟩, kc h.s1, k h.v1, kc h.s2, c2, ?_, fun y hy => h.w y (hW y hy),
+    fun g M'' h'' => h.st g M'' fun y h0 h1 h2 => h'' y h0 h1 fun q => h2 (hW y q), h.ctl,
+    k h.on, kt, ⟨k h.win.1, h.win.2⟩, fun x a b => ⟨k (h.top x a b).1, (h.top x a b).2⟩, k h.pg.1, h.pg.2⟩
+  rcases h.me with ⟨h1, h2⟩ | h1
+  · refine .inl ⟨k h1, ?_⟩
+    rcases h2 with ⟨a, b⟩ | ⟨a, ⟨v, b, c⟩, d, e⟩
+    · exact .inl ⟨a, k b⟩
+    · exact .inr ⟨a, ⟨v, b, k c⟩, k d, k e⟩
+  · exact .inr ⟨h1.md, h1.lo, h1.hi, k h1.self, h1.ext.imp fun _ h => ⟨h.1, k h.2⟩, k h1.wide, h1.wf, k h1.f1, k h1.f2⟩
+theorem _root_.Mvmproof.Co.GCo.weak (h1 : GCo E W p fs M) : GCo E W' p fs M := by
+  have k : ∀ {a n v}, Wd E W fs M a n v → Wd E W' fs M a n v := fun h => Wd.wk h fun y _ q => hW y q
+  exact ⟨h1.md, h1.lo, h1.hi, k h1.self, h1.ext.imp fun _ h => ⟨h.1, k h.2⟩, k h1.wide, h1.wf, k h1.f1, k h1.f2⟩
+end
+
+section
+variable {P : Prog} {main j : ι} {z z' h : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {b : Bas} {e : Ep} {ρ : UInt64 → UInt64} {M : Nat → UInt8} {w : List Ev} {va vl : UInt64}
+
+/-- What does what is asked with the words of a time does it with those of a later. -/
+theorem UserOk.later {g n : Nat} {ar : List UInt64} {ce : Option UInt64} (G : Got S j c κ s b (ar ++ ce.toList) e ρ M w va vl) (u : UserOk S P main j z z' h c κ s b g ar n ce) :
+    UserOk S P main j z z' h c κ s ⟨e, M, va.toNat, ρ b.v⟩ g (ar.map ρ) n (ce.map ρ) := by
+  intro e2 ρ2 B KB a
+  refine u e2 (fun x => ρ2 (ρ x)) B KB
+    { good := a.good, ent := a.ent, inn := a.inn, al := a.al, sp := a.sp, sp0 := a.sp0, st := a.st, r := fun i hi => ⟨(a.r i hi).1, (a.r i hi).2.trans (congrArg ρ2 (getD_mv G.nil ar i))⟩, r17 := a.r17, r18 := a.r18, r19 := a.r19
+      na := by rw [a.na, List.length_map], cenv := fun x hx => a.cenv _ (by rw [hx]; rfl), sb := a.sb, hd := a.hd, hd0 := a.hd0
+      got := G.trans ⟨rfl, rfl, rfl, rfl⟩ (by
+        have := a.got
+        rwa [show ar.map ρ ++ (ce.map ρ).toList = (ar ++ ce.toList).map ρ by rw [List.map_append]; cases ce <;> rfl] at this) }
+theorem Good1.later {X : List UInt64} {r : UInt64} (hB : (S.at b.e).Ok) (G : Got S j c κ s b X e ρ M w va vl) (lr : Lk S.G.hb (b.v :: X) ((S.at b.e).Um c b.n) b.m r) (g : Good1 S P main j z h c κ s b r) :
+    Good1 S P main j z h c κ s ⟨e, M, va.toNat, ρ b.v⟩ (ρ r) := by
+  obtain ⟨g, pre, ce, fw, ok⟩ := g
+  obtain ⟨fw', lk⟩ := (G.tr hB).fnC fw lr
+  refine ⟨g, pre.map ρ, ce.map ρ, fw', ?_⟩
+  have := UserOk.later (G.sub (X' := pre ++ [b.v] ++ ce.toList) fun x hx => ?_) ok
+  · rwa [List.map_append] at this
+  · rcases List.mem_append.mp hx with hx | hx
+    · rcases List.mem_append.mp hx with hx | hx
+      · exact lk x (List.mem_append_left _ hx)
+      · obtain rfl := List.mem_singleton.mp hx; exact .kn (by simp)
+    · exact lk x (List.mem_append_right _ hx)
+end
+
+/-- **The condition on the resolver holds of a symbol that is in the cache** when the coroutine is entered, if what is there is a function that does what is asked of one. -/
+theorem hit_res {P : Prog} {main j : ι} {z h : Nat} {c : Bc} {κ : Nat → Ans} {s : Stt} {cl v w r : UInt64} (hS : S.Ok) (H : Fns P) (hR : P.fn symResolve = some Symb.symResF) (hA : P.fn Symb.arefSlowN = some Symb.arefSlowF)
+    (hz : 4000 ≤ z) (md : (S.gp j).md = 2) (bk : BcOk S c) (h0 : S.h0 ≤ (s.reg 12).toNat) (hv : Gvc (S.Y.env j κ) (S.W j) S.G (S.gp j) (S.Y.fs j) s.mem 911 Symb.kc cl v)
+    (fr : Free (S.Y.env j κ) (S.gp j) (S.Y.fs j) s.mem Symb.kc) (nm : ∀ a, a = shrW ((Symb.kc &&& 8190) + (S.gp j).wf) 1 → ¬ S.Wm c (s.reg 12).toNat a ∧ ¬ S.G.hb a ∧ ¬ S.Ch a)
+    (hit : Symb.Hit (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) S.G (S.Y.fs j) s.mem v w r) (gd : Good1 S P main j z h c κ s (bas0 S s) r) : ResOk S P main j z h c κ s w := by
+  intro e ρ A K a
+  have fsb : A.sb.fs = S.Y.fs j := by rw [a.sb]; rfl
+  have g := a.got
+  have hT := g.cur.ok
+  have T := g.tr hS
+  have cx := (g.cur.hb (bk.at e) md).cx
+  obtain ⟨hv', lv⟩ := gvc_go hS bk h0 a.inn.all g.cur.runs.all g.cor j κ hv (i := 113) (by decide) rfl (by decide)
+  obtain ⟨hit', lr⟩ := T.hit hit lv (.kn (by simp))
+  have fr' : Free (S.Y.env j κ) ((S.at e).gp j) (S.Y.fs j) A.s.mem Symb.kc := by
+    obtain ⟨n1, n2, n3⟩ := nm _ rfl
+    have w0 : Wd (S.Y.env j κ) (S.Wm c (s.reg 12).toNat) (S.Y.fs j) s.mem (shrW ((Symb.kc &&& 8190) + (S.gp j).wf) 1) 1 0 := ⟨fun i hi => by
+      obtain rfl : i = 0 := by omega
+      have := fr.2.2.1 0 hi
+      rw [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero] at this ⊢
+      exact ⟨this.1, this.2, n1⟩, fr.2.2.2⟩
+    exact ⟨fr.1, fr.2.1, fr.2.2.1, (T.st w0 fun i hi => by
+      obtain rfl : i = 0 := by omega
+      rw [show ((0 : Nat).toUInt64) = 0 from rfl, UInt64.add_zero]; exact ⟨n2, n3⟩).eq⟩
+  have dn : 1000 ≤ down 8 4 (down coEntryN 0 z) := by unfold down; rw [show frameBytes coEntryN = 1504 from by decide, show frameBytes 8 = 160 from by decide]; omega
+  let W' : UInt64 → Prop := fun y => (S.at e).Wm c (A.s.reg 17).toNat y ∧ ¬ CcW (S.Y.fs j) y
+  have hW : ∀ y, W' y → (S.at e).W j y := fun y h => wm_w hT (bk.at e) g.cur.runs.all.2.lo h.1 h.2
+  have wk : ∀ {a n v}, Wd (S.Y.env j κ) ((S.at e).Wm c (A.s.reg 17).toNat) (S.Y.fs j) A.s.mem a n v → Wd (S.Y.env j κ) W' (S.Y.fs j) A.s.mem a n v := fun h => Wd.wk h fun y _ q => q.1
+  obtain ⟨s1, K1, q1, q2, q3, q4, q5, q6⟩ := Symb.hit_ok (E := S.Y.env j κ) (gc := S.gc) (p := (S.at e).gp j) (z := down 8 4 (down coEntryN 0 z)) (W := W') H hR hA dn
+    (by rw [fsb]; exact cx.g.weak hW fun i hi => ⟨.inr (.inr ⟨_, .inr (.inl rfl), i, hi, rfl⟩), (cx.g.w _ (cx.g.v2 i hi)).2.1⟩) (by rw [fsb]; exact cx.co.weak hW)
+    (by rw [fsb]; exact ⟨⟨wk hv'.cell.at_, hv'.cell.nn, hv'.cell.tag, wk hv'.cell.car, hv'.cell.hp⟩, wk hv'.val, hv'.nu⟩)
+    (by rw [fsb]; exact fr') (by rw [fsb]; exact hit') a.st (a.hd.trans a.hd0.symm) (a.r 0 (by decide)) ⟨a.r17, rfl⟩ ⟨a.r18, rfl⟩ a.r19 (by rw [fsb]; exact a.na) (by rw [fsb]; exact cx.cc)
+  rw [fsb] at q6
+  have g1 := g.cc bk q6
+  rw [a.sb] at q1
+  refine .inr (.inl ⟨e, _root_.id, s1, K1, A.w, hT.still (S := S.at e) (R := .ret s1 K1 (S.sb j) A.w) hR a.st ?_ ?_ q1, fun x hx => ?_, q5.2, ?_, ?_⟩)
+  · unfold Fits; have : frameBytes Symb.symResF.n ≤ 600 := by decide
+    omega
+  · have := a.al
+    show (S.Y.lo j + down 8 4 (down coEntryN 0 z)) % 8 = 0
+    unfold down; rw [show frameBytes coEntryN = 1504 from by decide, show frameBytes 8 = 160 from by decide]; omega
+  · rcases hx with rfl | rfl | rfl | rfl
+    · exact q2.1
+    · exact q3.1
+    · exact q4.1
+    · exact q5.1
+  · rw [q3.2, q4.2]; exact .refl g1.cur bk g1.sw g1.val _
+  · rw [q2.2, q3.2]; have := gd.later hS g1 lr; exact this
 end Mvmproof.Co.Entry

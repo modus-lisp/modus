@@ -5,8 +5,7 @@ import Mvmproof.Proofs.CoWrap
 /-!
 # The example has what the middle of `%co-entry` asks
 
-`mid_ok`'s conditions on memory, for the memory of `CoEx.lean`: the coroutine's binding stack, the specials' buckets, the cells and the vector of `*co-fns*`, and that the bytes
-the bindings write are nobody else's.
+`mid_ok`'s conditions on memory, for the memory of `CoEx.lean`: the coroutine's binding stack, the specials' buckets, the cells, and that the bytes the bindings write are nobody else's.
 -/
 namespace Mvmproof.Co.Ex
 variable [Gca]
@@ -52,8 +51,24 @@ theorem swW_s {a : UInt64} (h : SwW (S gc) a) : In8 (fun y => Rng vs y.toNat) a 
   rcases k with rfl | k
   · exact v2_s
   · exact fun i hi => Rng.app (.inl (swW0_s k i hi))
+theorem fa_st : (keys.all fun k => force (bc.fa k).toNat fun y => !rng chx y) = true := by kernel_rfl
 theorem bc_ok : BcOk (S gc) bc where
   V _ h := Rng.app (.inr (zb_in h))
+  nc y h := by
+    rcases h with ⟨h1, h2⟩ | ⟨i, hi, h1, h2⟩ | ⟨k, hk, rfl⟩
+    · have r : Rng [(fs1.toNat + 0x10000C50, 16)] y.toNat := ⟨_, List.mem_singleton_self _, h1, h2⟩
+      exact ⟨Rng.app (.inr (zb_in (.inl ⟨h1, h2⟩))), fun q => r.apart (by decide +kernel) (chx_of q)⟩
+    · have a : bc.ex.toNat / 2 = 0x32800000 := by decide
+      rw [a] at h1 h2
+      refine ⟨Rng.app (.inr ⟨(0x32800000, 7424), by simp [vb], by dsimp only; omega, by dsimp only; omega⟩), fun q => ?_⟩
+      rcases q with q | ⟨q1, q2, q3⟩
+      · have r : Rng [(0x32800000, 6400)] y.toNat := ⟨_, List.mem_singleton_self _, by dsimp only; omega, by dsimp only; omega⟩
+        exact r.apart (by decide +kernel) q
+      · omega
+    · have := List.all_eq_true.mp fa_st k hk
+      rw [force_eq, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
+      exact ⟨Rng.app (.inr (zb_in (.inr (.inr ⟨k, hk, rfl⟩)))), fun q => this (chx_of q)⟩
+  cap := still_ok (by decide +kernel)
   off _ h i hi hz := (swW0_s h i hi).apart (by decide +kernel) (zb_in hz)
 theorem hp_ok : HpOk (S gc) bc := bc_ok.hp S_ok
 theorem zz_ok : Zok (S gc) (Zb keys bc) := hp_ok.zz
@@ -76,23 +91,6 @@ theorem mv_ok {κ : Nat → Ans} : MvFix (S gc) true bc κ where
     have := List.all_eq_true.mp (List.all_eq_true.mp t o ho) i (List.mem_range.mpr hi)
     simp only [force_eq, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
     exact this (zb_in hz)
-
-/-- The collector's tables are not on, and the coroutine has no semispaces of its own. -/
-theorem card_ok {κ : Nat → Ans} {M' : Nat → UInt8} (hM : ∀ y : UInt64, (Y.env true κ).O y → ¬ CcW (Y.fs true) y → ¬ (S gc).W true y → M' y.toNat = M0 y.toNat) (a t v : UInt64) :
-    CardIn (Y.env true κ).G M' a ∧ Guarded (Y.env true κ) M' (Y.fs true) (guardLets M' (Y.fs true) t v = true) := by
-  have k0 : ∀ {a v}, good a 8 v = true → Mvmproof.read64 M' a = v := fun h => by rw [← readZ_8]; exact ((good_ok (gc := gc) (i := true) (j := true) (κ := κ) h).keepO hM).eq
-  refine ⟨fun h => ?_, .inr ⟨fun a ha i hi => Lay.env_O.mpr (O_iff.mpr ?_), ?_⟩⟩
-  · have n0 : Mvmproof.read64 M' ncardsA = 0 := k0 (by decide +kernel)
-    rw [n0, UInt64.lt_iff_toNat_lt] at h; exact absurd h (Nat.not_lt_zero _)
-  · have : guardWords.all (fun a => (List.range 8).all (fun i => !rng tr (Y.fs true + a + i.toUInt64).toNat)) = true := by decide +kernel
-    have := List.all_eq_true.mp (List.all_eq_true.mp this a ha) i (List.mem_range.mpr hi)
-    rw [← rng_iff]; simpa using this
-  · have z : Mvmproof.read64 M' (Y.fs true + ssSize) = 0 := k0 (by decide +kernel)
-    have io : ∀ x, inOwn M' (Y.fs true) x = false := fun x => by
-      unfold inOwn; rw [z]
-      have : ∀ q : UInt64, decide (q < 0) = false := fun q => decide_eq_false fun h => absurd (UInt64.lt_iff_toNat_lt.mp h) (Nat.not_lt_zero _)
-      rw [this, this]; rfl
-    unfold guardLets; rw [io]; simp
 
 section
 variable {κ : Nat → Ans}
@@ -130,26 +128,10 @@ theorem fresh0 : Entry.Fresh (S gc) true bc κ M0 where
     cw2 := by decide, wf0 := by decide, wf1 := by decide, wf2 := by decide, s1 := by decide, s2 := by decide, s3 := by decide, w1 := fun y h => zw (.inl h), w2 := fun y h => zw (.inr (.inl h))
     w3 := fun k h => zw (.inr (.inr ⟨k, h, rfl⟩)), ky := ky_ }
   lg := w_ (by decide +kernel)
-  nw _ _ hM _ _ _ _ := card_ok (fun y _ => hM y) _ _ _
   st := ⟨by decide +kernel, by decide +kernel, trivial, fun k hk => by have := List.all_eq_true.mp cnt_ k hk; simp only [beq_iff_eq] at this; exact this⟩
   sk := sk_ok
   hc := ⟨0x30000021, nilWord, ⟨w_ (a := 0x20000009 + 2767) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
   pv := ⟨0x30000041, ⟨w_ (a := 0x20000009 + 2711) (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
-
-theorem fv0 : Fv (Y.env true κ) gc ((S gc).W true) G (gp true) (Y.fs true) M0 2 0x30000031 0x34000009 (64 * 256 + 0x32) where
-  gv := ⟨⟨w_ (by decide +kernel), by decide, by decide, w_ (by decide +kernel), rng_iff.mp (by decide +kernel)⟩, w_ (by decide +kernel), by decide⟩
-  ob := by decide
-  tag := by decide
-  hdr := w_ (by decide +kernel)
-  sub := by decide
-  hp := rng_iff.mp (by decide +kernel)
-  len := by decide
-  wr i hi := by
-    have t : (List.range 8).all (fun i => let y := (0x34000009 : UInt64) + shlW 2 2 + 7 + i.toUInt64; !rng tr y.toNat && !rng (cr fs1.toNat) y.toNat && cfgWords.all fun c => Nat.ble 8 (y - c).toNat) = true := by decide +kernel
-    have := List.all_eq_true.mp t i (List.mem_range.mpr hi)
-    simp only [Bool.and_eq_true, Bool.not_eq_true', Bool.eq_false_iff, ne_eq, rng_iff] at this
-    exact ⟨Lay.env_O.mpr (O_iff.mpr this.1.1), fun h => this.1.2 (cc_iff (j := true).mp h), fun _ c hc => Nat.le_of_ble_eq_true (List.all_eq_true.mp this.2 c hc)⟩
-  st _ _ hM := card_ok (fun y _ => hM y) _ _ _
 
 /-- When it is entered, what it counts on is as it was. -/
 theorem enter_off {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc).Q e true M va) (y : UInt64) (h0 : (Y.env true κ).O y) (h1 : ¬ CcW (Y.fs true) y) (h2 : ¬ (S gc).W true y) : M y.toNat = M0 y.toNat :=
@@ -167,13 +149,14 @@ theorem enter_w {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc).Q e true 
 /-- As `good`, for what stays while the coroutine runs `%co-run`: objects made before the coroutine was entered are below the allocation pointer. -/
 def gm (a : UInt64) (n : Nat) (v : UInt64) : Bool :=
   (List.range n).all (fun i => force (a + i.toUInt64).toNat fun y => !rng tr y && !rng (cr 0) y && !rng (cr fs1.toNat) y && !rng vs y && !rng (vb ++ [(0x41000020, 0xEFFFFE0)]) y) && readZ M0 a n == v
-theorem mv_in {s : Stt} (hv : 0x41000020 ≤ (s.reg 12).toNat) {y : UInt64} (h : Entry.Mv (S gc) bc s y) : Rng vs y.toNat ∨ Rng (vb ++ [(0x41000020, 0xEFFFFE0)]) y.toNat := by
-  rcases h with (h | ⟨h1, h2⟩) | ⟨a, h, i, hi, rfl⟩
-  · exact .inr (Rng.app (.inl (zb_in h)))
+theorem mv_in {s : Stt} (hv : 0x41000020 ≤ (s.reg 12).toNat) {y : UInt64} (nc : ∀ k, ¬ CcW (Y.fs k) y) (h : (S gc).Wm bc (s.reg 12).toNat y) : Rng vs y.toNat ∨ Rng (vb ++ [(0x41000020, 0xEFFFFE0)]) y.toNat := by
+  rcases h with (⟨k, h⟩ | ⟨h1, h2⟩) | h | ⟨a, h, i, hi, rfl⟩
+  · exact absurd h (nc k)
   · have h2 : y.toNat < 0x50000000 := h2
     exact .inr (Rng.app (.inr ⟨_, List.mem_singleton_self _, by dsimp only; omega, by dsimp only; omega⟩))
+  · exact .inr (Rng.app (.inl (zb_in h)))
   · exact .inl (swW_s h i hi)
-theorem gm_ok {s : Stt} {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) {a : UInt64} {n : Nat} {v : UInt64} (h : gm a n v = true) : Wd (Y.env true κ) (Entry.Mv (S gc) bc s) (Y.fs true) s.mem a n v := by
+theorem gm_ok {s : Stt} {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) {a : UInt64} {n : Nat} {v : UInt64} (h : gm a n v = true) : Wd (Y.env true κ) ((S gc).Wm bc (s.reg 12).toNat) (Y.fs true) s.mem a n v := by
   unfold gm at h
   rw [Bool.and_eq_true, List.all_eq_true] at h
   have b : ∀ k, k < n → _ := fun k hk => by
@@ -182,7 +165,7 @@ theorem gm_ok {s : Stt} {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) {a : UIn
     exact this
   refine ⟨fun k hk => ?_, (readZ_congr fun k hk => ?_).trans (show readZ M0 a n = v by simpa using h.2)⟩
   · obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := b k hk
-    exact ⟨Lay.env_O.mpr (O_iff.mpr h1), ncc h2 h3, fun h => (mv_in (q rfl).2.2.2.2 h).elim h4 h5⟩
+    exact ⟨Lay.env_O.mpr (O_iff.mpr h1), ncc h2 h3, fun h => (mv_in (q rfl).2.2.2.2 (fun k => ncc h2 h3) h).elim h4 h5⟩
   · obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := b k hk
     refine (q rfl).2.2.2.1 _ fun h => ?_
     rcases h.or with h | h
@@ -192,7 +175,7 @@ theorem gm_ok {s : Stt} {e : Ep} (q : (S gc).Q e true s.mem (s.reg 12)) {a : UIn
       · exact h.or.elim h3 h4
 
 /-- **Whenever the coroutine is entered, its memory is as it was made**, off the words of a switch. -/
-theorem enter_ok {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc).Q e true M va) : Entry.Fresh (S gc) true bc κ M ∧ Fv (Y.env true κ) gc ((S gc).W true) G (gp true) (Y.fs true) M 2 0x30000031 0x34000009 (64 * 256 + 0x32) := by
+theorem enter_ok {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc).Q e true M va) : Entry.Fresh (S gc) true bc κ M := by
   have hO := enter_off (κ := κ) h
   have h := (h rfl).2.2.2.1
   have a1 : apart vb (tr ++ (cr 0 ++ (cr fs1.toNat ++ vs))) = true := by decide +kernel
@@ -201,13 +184,11 @@ theorem enter_ok {M : Nat → UInt8} {va : UInt64} {e : Ep} (h : (S gc).Q e true
   have kg : ∀ {o x c v}, Gvc (Y.env true κ) ((S gc).W true) G (gp true) (Y.fs true) M0 o x c v → Gvc (Y.env true κ) ((S gc).W true) G (gp true) (Y.fs true) M o x c v := fun h =>
     ⟨⟨k h.cell.at_, h.cell.nn, h.cell.tag, k h.cell.car, h.cell.hp⟩, k h.val, h.nu⟩
   have f := fresh0 (gc := gc) (κ := κ)
-  have v := fv0 (gc := gc) (κ := κ)
-  exact ⟨{ bs := { f.bs with exw := k f.bs.exw, cap := k f.bs.cap }, lg := k f.lg, nw := fun _ M' hM _ _ _ _ => card_ok (fun y h0 h1 h2 => (hM y h1 h2).trans (hO y h0 h1 h2)) _ _ _, st := stk_off f.st f.bs (by decide) hz
-           sk := fun q hq => by
-             obtain ⟨c, v, h⟩ := f.sk q hq
-             exact ⟨c, v, h.keepO hO⟩
-           hc := f.hc.imp fun _ h => h.imp fun _ h => kg h
-           pv := f.pv.imp fun _ h => kg h },
-    { v with gv := kg v.gv, hdr := k v.hdr, st := fun _ M' hM => card_ok (fun y h0 h1 h2 => (hM y h1 h2).trans (hO y h0 h1 h2)) _ _ _ }⟩
+  exact { bs := { f.bs with exw := k f.bs.exw, cap := k f.bs.cap }, lg := k f.lg, st := stk_off f.st f.bs (by decide) hz
+          sk := fun q hq => by
+            obtain ⟨c, v, h⟩ := f.sk q hq
+            exact ⟨c, v, h.keepO hO⟩
+          hc := f.hc.imp fun _ h => h.imp fun _ h => kg h
+          pv := f.pv.imp fun _ h => kg h }
 end
 end Mvmproof.Co.Ex

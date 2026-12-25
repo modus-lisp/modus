@@ -164,6 +164,13 @@
       (if (< ret 0) -1 (mem-ref (+ buf-addr 40) :u32)))))
 (defun %sys-getdents64 (fd buf-addr buf-size) (syscall3 61 fd buf-addr buf-size))
 
+;; NARROW STRINGS (prelude.lisp): a byte per character where every character fits one --
+;; what the reader, a pea and the name tables make.  Every 32-bit collector sizes #x13 as
+;; bytes.  No 32-bit (#x15) strings: their accessors assume the 64-bit layout, so a fresh
+;; mutable string stays a word a character.
+(defun %narrow-strings-p () t)
+(defun %string32-strings-p () nil)
+
 (defun %cli-argv-base () 268472320)   ; #x10009000 -- the staged pointer array
 
 (defun %cli-collect-argv ()
@@ -221,6 +228,10 @@
 (mvm-load "boot/boot-linux-riscv32.lisp")
 
 (in-package :modus.mvm)
+
+;; ... and the image's own string literals: pooled once, narrow, each evaluation a copy
+;; (compiler.lisp *NARROW-LITERALS-P*), not built a character at a time in native code
+(setf *narrow-literals-p* t *string32-p* nil *pool-narrow-strings* t)
 
 ;; MODUS_SYMMAP=path writes a tab-separated virtual-address -> name map beside
 ;; the image.  It is what turns a `-d in_asm' trace's raw PC into the name of the

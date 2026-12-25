@@ -152,6 +152,13 @@
         (+ (* (mem-ref buf :u32) 1000000000) (mem-ref (+ buf 4) :u32))
         0)))
 
+;; NARROW STRINGS (prelude.lisp): a byte per character where every character fits one --
+;; what the reader, a pea and the name tables make.  Every 32-bit collector sizes #x13 as
+;; bytes.  No 32-bit (#x15) strings: their accessors assume the 64-bit layout, so a fresh
+;; mutable string stays a word a character.
+(defun %narrow-strings-p () t)
+(defun %string32-strings-p () nil)
+
 (defun %cli-argv-base () 268472320)   ; #x10009000 — the staged pointer array
 
 (defun %cli-collect-argv ()
@@ -190,6 +197,10 @@
 (mvm-load "boot/boot-linux-arm32.lisp")
 
 (in-package :modus.mvm)
+
+;; ... and the image's own string literals: pooled once, narrow, each evaluation a copy
+;; (compiler.lisp *NARROW-LITERALS-P*), not built a character at a time in native code
+(setf *narrow-literals-p* t *string32-p* nil *pool-narrow-strings* t)
 
 (let ((sm (sb-ext:posix-getenv "MODUS_SYMMAP")))
   (when (and sm (> (length sm) 0))

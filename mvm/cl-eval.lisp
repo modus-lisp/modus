@@ -258,7 +258,7 @@
     (and pn *kernel-fn-names*
          (not (%kernel-home-pkg-p pkg))
          (gethash nm *kernel-fn-names*)
-         (concatenate 'string pn "::" nm))))
+         (%narrow-copy (concatenate 'string pn "::" nm)))))
 
 (defun %sym-name-or-hash (sym)
   "Return (cons NAME-STR HASH) for SYM if it's any flavor of symbol:
@@ -323,7 +323,9 @@
                ;; in-image).  This gives a shadow like
                ;; TRIVIAL-GARBAGE::MAKE-HASH-TABLE a DISTINCT function cell,
                ;; so it no longer clobbers CL:MAKE-HASH-TABLE.
-               (let ((qn (concatenate 'string (%pkg-name pkg) "::" nm)))
+               ;; It is kept for good, in the memo and as a key of every table
+               ;; the function is in: narrow, where strings are.
+               (let ((qn (%narrow-copy (concatenate 'string (%pkg-name pkg) "::" nm))))
                  (cons qn (compute-name-hash qn))))
                ;; Bare key (system / build-baked package) — byte-identical
                ;; to the historical behavior; keeps CL functions reachable

@@ -1057,13 +1057,18 @@
                  (string #\Newline))))
 
 ;;; THE NATIVE arm32 TIER (mvm/jit-arm32-native.lisp): the PowerPC tier's design on
-;;; arm32.  MODUS_ARM32_JIT=1 bakes translate-arm32.lisp (up to its installers, at
-;;; INSTALL-ARM32-TRANSLATOR, DEFVAR initforms stripped) into the translator slot, and
+;;; arm32.  On by default in the hosted CLI (*CLI-ARM32-JIT-DEFAULT*, build-arm32-cli.lisp;
+;;; MODUS_ARM32_JIT=0 off), asked for by the bare images (=1).  It bakes
+;;; translate-arm32.lisp (up to its installers, at INSTALL-ARM32-TRANSLATOR, DEFVAR initforms stripped) into the translator slot, and
 ;;; jit-arm32-native.lisp into the late slot.  The emitter's settings are filled in when
 ;;; BUILD-IMAGE compiles (ARM32-NATIVE-COINIT-TEXT); the build sets *ARM32-NATIVE-TIER*
 ;;; so the image carries the export table, and the bare boot stub keeps the code area.
 (defun %arm32-native-tier-p ()
-  (and (eq *cli-arch* :arm32) (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1")))
+  (and (eq *cli-arch* :arm32)
+       (let ((knob (sb-ext:posix-getenv "MODUS_ARM32_JIT")))
+         (if (boundp '*cli-arm32-jit-default*)
+             (not (equal knob "0"))
+             (equal knob "1")))))
 
 (defun %arm32-native-tier-source ()
   (pushnew (cons "'(:narm-coinit :pending)" 'modus.mvm::arm32-native-coinit-text)

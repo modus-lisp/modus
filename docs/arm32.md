@@ -19,8 +19,8 @@ qemu-arm-static /tmp/modus-arm32-cli
 MODUS_ARM32_BOARD=versatilepb sbcl --dynamic-space-size 12288 --script mvm/build-arm32-cl-repl.lisp
 ```
 
-Add `MODUS_ARM32_JIT=1` to either build for the native tier (below). Without it, code
-defined at run time is interpreted.
+The hosted build carries the native tier (below); `MODUS_ARM32_JIT=0` leaves it out. A bare
+build carries it with `MODUS_ARM32_JIT=1`. Without it, code defined at run time is interpreted.
 
 ## Memory layout
 
@@ -29,7 +29,7 @@ Hosted and bare share one layout, so the translated code and the collector are t
 | VA | What |
 |----|------|
 | `#x00010000` | the image (hosted: the ELF's load address; bare: PA R+`#x10000`) |
-| `#x02400000` | the native tier's code area, 16 MB (`+ARM32-NATIVE-AREA-ADDR+`), with `MODUS_ARM32_JIT=1` |
+| `#x02400000` | the native tier's code area, 16 MB (`+ARM32-NATIVE-AREA-ADDR+`), in an image with the tier |
 | `#x03800000` | bare network builds: the net block, 4 MB, kept out of the page pool |
 | `#x10000000` | the low block, then the two semispaces (up to 248 MB) |
 | `#x1FC00000` | the collector's kind map, a byte per 16-byte granule |
@@ -77,7 +77,7 @@ Each board sets these switches:
 | `:clock` | `:generic` (the ARMv7 generic timer), `(:sp804 PA HZ)`, `(:up-counter PA HZ)`, `(:gpt PA HZ)` (an i.MX GPT the stub starts), `(:s5l-ticks PA SHIFT HZ HIGH-OFF LOW-OFF)` (Samsung/Apple 64-bit tick counter), `(:oscr PA SHIFT HZ RTC-PA)` (the PXA's 32-bit OS timer, which wraps every 19.4 minutes: each read works out its wraps from the 1 Hz RTC, so an idle machine loses no time) |
 | `:jit-area` | `(VA BYTES)`: the native tier's code area, when the default 16 MB at `#x02400000` does not fit the board's RAM |
 
-## The native tier (`MODUS_ARM32_JIT=1`)
+## The native tier (`MODUS_ARM32_JIT`)
 
 `mvm/jit-arm32-native.lisp` uses the PowerPC tier's design. It bakes `translate-arm32.lisp`
 into the image, and a function defined at run time is translated by the image's own copy

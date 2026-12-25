@@ -265,7 +265,7 @@
       (arm32-sub-imm buf +arm-r1+ +arm-r1+ 0 1)
       (arm32-cmp-imm buf +arm-r1+ 0 0)
       (arm32-b-cond buf +arm-cc-ne+ fill))
-    ;; THE NATIVE TIER's code area (MODUS_ARM32_JIT=1, mvm/jit-arm32-native.lisp): the bare
+    ;; THE NATIVE TIER's code area (mvm/jit-arm32-native.lisp; MODUS_ARM32_JIT=0 off): the bare
     ;; stub keeps it out of its pool; here it is mapped, read/write/execute, at the same
     ;; fixed address -- within a BL of the image, which loads at #x10000 below it.
     (when *arm32-native-tier*

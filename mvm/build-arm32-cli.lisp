@@ -23,6 +23,12 @@
 
 (defvar *cli-arch* :arm32)
 
+;;; The native tier (mvm/jit-arm32-native.lisp) is on by default here; MODUS_ARM32_JIT=0
+;;; builds without it.  The bare images, some with 16 MB of RAM, still ask for it (=1).
+;;; %ARM32-NATIVE-TIER-P (build-cli-common) reads the knob: read here, before
+;;; lib/image-config.lisp is in, it would be missing from the image's record of its build.
+(defvar *cli-arm32-jit-default* t)
+
 (defvar *cli-arch-syscall-source* "
 (defun sys-exit (code)
   (let ((c code))
@@ -208,9 +214,9 @@
 
 (install-armv7-translator)
 (arm32-set-linux-mode t)
-;;; MODUS_ARM32_JIT=1: the native tier (mvm/jit-arm32-native.lisp) -- the image carries the
+;;; The native tier (mvm/jit-arm32-native.lisp; MODUS_ARM32_JIT=0 off) -- the image carries the
 ;;; export table, and the entry stub maps the code area (boot-linux-arm32.lisp)
-(setf *arm32-native-tier* (equal (sb-ext:posix-getenv "MODUS_ARM32_JIT") "1"))
+(setf *arm32-native-tier* (cl-user::%arm32-native-tier-p))
 
 (let ((v (sb-ext:posix-getenv "MODUS_ARM32_GC_POISON")))
   (when (and v (plusp (length v)) (not (string= v "0")))

@@ -17,8 +17,60 @@ theorem uck (h17 : K 17 = false) (h18 : K 18 = false) : ∀ v ∈ uses .gcCheck,
   rcases hv with rfl | rfl
   · exact h17
   · exact h18
+/-- **A stretch of code**, from `pc` to `pc'`, the words `Y` known at its beginning. -/
+structure Go (S : Sys ι) (j : ι) (c : Bc) (κ : Nat → Ans) (s : Stt) (l : List Ev) (P : Prog) (z f : Nat) (Y : UInt64 → Prop) (e : Ep) (ρ : UInt64 → UInt64) (pc : Nat) (A : Act) (K : Nat → Bool) (pc' : Nat) (A' : Act) (K' : Nat → Bool) : Prop where
+  up : A'.up = A.up.map (Option.map ρ)
+  sb : A'.sb = A.sb
+  hd : A'.hd = A.hd
+  hd0 : A'.hd0 = A.hd0
+  stp : ∀ X, (∀ w ∈ X, Y w) → Stp S j c κ s l e ρ X A.s.mem A.w (A.s.reg 17) (A.s.reg 18) A'.s.mem A'.w (A'.s.reg 17) (A'.s.reg 18)
+  runs : ∀ R, Runs (S.Y.env j κ) P S.gc f pc' z A' K' R → Runs (S.Y.env j κ) P S.gc f pc z A K (R.mv ρ)
+
+theorem _root_.Mvmproof.Ends.mv_mv (R : Ends) (ρ ρ' : UInt64 → UInt64) : (R.mv ρ').mv ρ = R.mv fun x => ρ' (ρ x) := by cases R <;> rfl
+
+theorem Go.trans {Y Y' : UInt64 → Prop} {e e' : Ep} {ρ ρ' : UInt64 → UInt64} {f pc pc' pc'' : Nat} {A' A'' : Act} {K' K'' : Nat → Bool} (h : Go S j c κ s l P z f Y e ρ pc A K pc' A' K')
+    (h' : Go (S.at e) j c κ s l P z f Y' e' ρ' pc' A' K' pc'' A'' K'') (hY : ∀ x, Y x → Y' (ρ x)) : Go S j c κ s l P z f Y e' (fun x => ρ' (ρ x)) pc A K pc'' A'' K'' where
+  up := by rw [h'.up, h.up, List.map_map]; exact List.map_congr_left fun x _ => by cases x <;> rfl
+  sb := h'.sb.trans h.sb
+  hd := h'.hd.trans h.hd
+  hd0 := h'.hd0.trans h.hd0
+  stp X hX := (h.stp X hX).trans (h'.stp _ fun w hw => by obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hw; exact hY x (hX x hx))
+  runs R hR := by rw [← Ends.mv_mv]; exact h.runs _ (h'.runs R hR)
+theorem Go.cur {Y : UInt64 → Prop} {e : Ep} {ρ : UInt64 → UInt64} {f pc pc' : Nat} {A' : Act} {K' : Nat → Bool} (h : Go S j c κ s l P z f Y e ρ pc A K pc' A' K') : Cur (S.at e) j c κ s l A'.s.mem A'.w (A'.s.reg 17) (A'.s.reg 18) :=
+  (h.stp [] fun _ h => nomatch h).cur
+theorem Go.quit {Y : UInt64 → Prop} {e : Ep} {ρ : UInt64 → UInt64} {f pc pc' : Nat} {A' : Act} {K' : Nat → Bool} (h : Go S j c κ s l P z f Y e ρ pc A K pc' A' K') (q : Quit (S.at e) P j z κ s f pc' A' K') : Quit S P j z κ s f pc A K := by
+  obtain ⟨R, q1, q2, q3, q4⟩ := q
+  exact ⟨R, by have := h.runs R q1; rwa [q2.mv] at this, q2, q3, q4⟩
+
 theorem Cur.hb {M : Nat → UInt8} {w : List Ev} {va vl : UInt64} (h : Cur S j c κ s l M w va vl) (bk : BcOk S c) (md : (S.gp j).md = 2) : Hb (S.Y.env j κ) S.gc (S.W j) S.G (S.gp j) c S.h0 S.h1 bound (S.Y.fs j) M va vl :=
   hb_of h.ok md h.runs h.bs h.st (bk.hp h.ok).dis
+
+/-- Code that writes the calling convention's words and new objects, in `n` bytes. -/
+theorem Cur.go {Y : UInt64 → Prop} {F : Fn} {f pc pc' : Nat} {A' : Act} {K' : Nat → Bool} (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (al : (S.Y.lo j + z) % 8 = 0) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) {n : UInt64} (hn : n = 0 ∨ (A.s.reg 17).toNat < (A.s.reg 18).toNat ∧ n.toNat ≤ 4096 ∧ n.toNat % 16 = 0)
+    (hM : ∀ y : UInt64, ¬ CcW (S.Y.fs j) y → ¬ ((A.s.reg 17).toNat ≤ y.toNat ∧ y.toNat < (A.s.reg 17).toNat + n.toNat) → A'.s.mem y.toNat = A.s.mem y.toNat) (sm : Entry.Same A A') (r17 : A'.s.reg 17 = A.s.reg 17 + n) (r18 : A'.s.reg 18 = A.s.reg 18)
+    (r : ∀ R, Runs (S.Y.env j κ) P S.gc f pc' z A' K' R → Runs (S.Y.env j κ) P S.gc f pc z A K R) : Go S j c κ s l P z f Y S.e _root_.id pc A K pc' A' K' where
+  up := by rw [Option.map_id, List.map_id]; exact sm.up
+  sb := sm.sb
+  hd := sm.hd
+  hd0 := sm.hd0
+  stp X _ := by
+    have hS := h.ok
+    have := h.wr (X := X) (M' := A'.s.mem) bk hn (fun y h1 _ h3 => hM y h1 h3) (stk_off h.st h.bs.bs (Nat.le_of_lt bound_n) fun y hy => hM y ((hS.O ((bk.hp hS).zh.V y (.inl hy))).2 j) fun q => by
+      have lo := h.runs.all.2.lo; have hi := h.runs.all.2.hi
+      rcases hn with rfl | hn
+      · exact absurd q.2 (Nat.not_lt.mpr q.1)
+      · exact (bk.hp hS).dis y ⟨by omega, by omega⟩ hy)
+    rw [r17, r18, sm.w]; exact this
+  runs R hR := .still hF hz ⟨h.ok.al j, al⟩ (r R hR)
+
+/-- A heap check. -/
+theorem Cur.chk {F : Fn} {f pc sz : Nat} {o : Op} (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0) (sb : A.sb = S.sb j)
+    (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op o)) (ho : szO o = some sz) (ok : o.ok) (hu : ∀ v ∈ uses o, K v = false) :
+    Quit S P j z κ s f pc A K ∨ ∃ e ρ A1, Ckd S κ F.n K A e ρ A1 ∧ (A1.s.reg 17).toNat + sz < (A1.s.reg 18).toNat ∧ Go S j c κ s l P z f (Kn F.n K A) e ρ pc A K (pc + 1) A1 (kAfter o K) := by
+  rcases h.check (P := P) bk md al sb hF hz i0 ho ok hu with q | ⟨e, ρ, A1, ck, lt, p, r⟩
+  · exact .inl q
+  · obtain ⟨-, -, -, -, a5, -, a7, a8, a9⟩ := ck.act
+    exact .inr ⟨e, ρ, A1, ck, lt, a5, a7, a8, a9, p, r⟩
 
 /-- **`%hc-frame-push`.** -/
 theorem push_S (h : Cur S j c κ s l A.s.mem A.w (A.s.reg 17) (A.s.reg 18)) (H : Fns P) (hb : BFns P) (hc : ∀ x ∈ Catch.all, P.fn x.1 = some x.2) (bk : BcOk S c) (md : (S.gp j).md = 2) (al : (S.Y.lo j + z) % 8 = 0)
@@ -59,17 +111,15 @@ theorem cons_S {F : Fn} {f pc d a b : Nat} (h : Cur S j c κ s l A.s.mem A.w (A.
     (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op .gcCheck)) (i1 : F.body[pc + 1]? = some (.op (.cons d a b))) (ok : (okReg d ∧ d ≠ 17) ∧ okReg a ∧ okReg b) (ab : a < 17 ∧ b < 17 ∧ d < 17) (k17 : K 17 = false) (k18 : K 18 = false)
     (ka : K a = false) (kb : K b = false) :
     Quit S P j z κ s f pc A K ∨
-    ∃ e ρ A2 K2, A2.stack = A.stack.map (Option.map ρ) ∧ (∀ i, A2.slot i = (A.slot i).map ρ) ∧ A2.sb = A.sb ∧ A2.hd = A.hd ∧ A2.hd0 = A.hd0 ∧ K2 d = false ∧ (K2 17 = false ∧ K2 18 = false) ∧
+    ∃ e ρ A2 K2, Go S j c κ s l P z f (Kn F.n K A) e ρ pc A K (pc + 2) A2 K2 ∧ A2.stack = A.stack.map (Option.map ρ) ∧ (∀ i, A2.slot i = (A.slot i).map ρ) ∧ K2 d = false ∧ (K2 17 = false ∧ K2 18 = false) ∧
       (∀ v, v ≠ d → v < 16 → K v = false → K2 v = false ∧ A2.s.reg v = ρ (A.s.reg v)) ∧ (d ≠ 19 → K 19 = false → K2 19 = false ∧ A2.s.reg 19 = A.s.reg 19) ∧
-      (Car (S.Y.env j κ) ((S.at e).Wm c (A2.s.reg 17).toNat) S.G (S.Y.fs j) A2.s.mem (A2.s.reg d) (ρ (A.s.reg a)) ∧ Cdr (S.Y.env j κ) ((S.at e).Wm c (A2.s.reg 17).toNat) S.G (S.Y.fs j) A2.s.mem (A2.s.reg d) (ρ (A.s.reg b))) ∧
-      (∀ X, (∀ w ∈ X, Kn F.n K A w) → Stp S j c κ s l e ρ X A.s.mem A.w (A.s.reg 17) (A.s.reg 18) A2.s.mem A2.w (A2.s.reg 17) (A2.s.reg 18)) ∧
-      ∀ R, Runs (S.Y.env j κ) P S.gc f (pc + 2) z A2 K2 R → Runs (S.Y.env j κ) P S.gc f pc z A K (R.mv ρ) := by
+      (Car (S.Y.env j κ) ((S.at e).Wm c (A2.s.reg 17).toNat) S.G (S.Y.fs j) A2.s.mem (A2.s.reg d) (ρ (A.s.reg a)) ∧ Cdr (S.Y.env j κ) ((S.at e).Wm c (A2.s.reg 17).toNat) S.G (S.Y.fs j) A2.s.mem (A2.s.reg d) (ρ (A.s.reg b))) := by
   have hS := h.ok
-  rcases h.check (P := P) (o := .gcCheck) bk md al sb hF hz i0 rfl trivial (uck k17 k18) with q | ⟨e, ρ, A1, ck, lt, p1, r1⟩
+  rcases h.chk (P := P) (o := .gcCheck) bk md al sb hF hz i0 rfl trivial (uck k17 k18) with q | ⟨e, ρ, A1, ck, lt, G1⟩
   · exact .inl q
-  rw [kck] at r1
+  rw [kck] at G1
   obtain ⟨a1, a2, a3, a4, -, -, a7, a8, a9⟩ := ck.act
-  have C1 := (p1 [] fun _ h => nomatch h).cur
+  have C1 := G1.cur
   have hT := C1.ok
   have bT := bk.at e
   have fs1 : A1.sb.fs = S.Y.fs j := by rw [a7, sb]; rfl
@@ -98,12 +148,10 @@ theorem cons_S {F : Fn} {f pc d a b : Nat} (h : Cur S j c κ s l A.s.mem A.w (A.
   have nn : A1.s.reg 17 + 1 ≠ nilWord := fun q => hS.nb.1 (by have := hb0; rwa [show A1.s.reg 17 = 0xDEAD0000 by rw [← UInt64.add_sub_cancel (a := A1.s.reg 17) (b := 1), q]; rfl] at this)
   have o1 : A1.s.reg 17 + 1 - 1 = A1.s.reg 17 := UInt64.add_sub_cancel _ _
   have o8 : A1.s.reg 17 + 1 + 7 = A1.s.reg 17 + 8 := by rw [UInt64.add_assoc]; rfl
-  refine .inr ⟨e, ρ, A2, K2, st2.trans a3, fun i => (congrFun sl2 i).trans (a4 i), sm2.sb.trans a7, sm2.hd.trans a8, sm2.hd0.trans a9, cd.1, ⟨c17.1, r18.1⟩, fun v n1 n2 k => ?_, fun n1 k => ?_, ⟨?_, ?_⟩, fun X hX => ?_, fun R hR => r1 R (r2 R hR)⟩
+  have G2 : Go (S.at e) j c κ s l P z f (fun _ => True) e _root_.id (pc + 1) A1 K (pc + 2) A2 K2 := C1.go bT al hF (by rw [a3, List.length_map]; exact hz) (n := 16) (.inr ⟨lt, by decide, by decide⟩) (fun y _ h3 => n3 y fun q => h3 q) sm2 c17.2 r18.2 r2
+  refine .inr ⟨e, ρ, A2, K2, G1.trans G2 fun _ _ => trivial, st2.trans a3, fun i => (congrFun sl2 i).trans (a4 i), cd.1, ⟨c17.1, r18.1⟩, fun v n1 n2 k => ?_, fun n1 k => ?_, ⟨?_, ?_⟩⟩
   · obtain ⟨x, y⟩ := kp v n1 (by omega) (by omega) k; exact ⟨x, y.trans (a1 v (by omega))⟩
   · obtain ⟨x, y⟩ := kp 19 (Ne.symm n1) (by decide) (by decide) k; exact ⟨x, y.trans (a2 19 (by decide))⟩
   · rw [cd.2]; exact ⟨nn, tg, by rw [o1]; exact wd rfl (o := 0) (by decide) (n1.trans (a1 a ab.1)), by rw [o1]; exact hb0⟩
   · rw [cd.2]; exact ⟨nn, tg, by rw [o8]; exact wd e8 (by decide) (n2.trans (a1 b ab.2.1)), by rw [o1]; exact hb0⟩
-  · refine Stp.trans (ρ' := _root_.id) (p1 X hX) ?_
-    have := C1.wr (X := X.map ρ) (M' := A2.s.mem) bT (n := 16) (.inr ⟨lt, by decide, by decide⟩) (fun y _ _ h3 => n3 y fun q => h3 q) (stk_off C1.st C1.bs.bs (Nat.le_of_lt bound_n) fun y hy => n3 y fun q => (bT.hp hT).dis y ⟨by unfold Rg at q; omega, by unfold Rg at q; omega⟩ hy)
-    rw [c17.2, r18.2, sm2.w]; exact this
 end Mvmproof.Co.Entry

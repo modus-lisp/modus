@@ -145,6 +145,8 @@ def main():
         check("packed in the restored core", r.endswith("T"), r)
         r = b.send("(flashlib:never)")
         check("first called after the restore", r.endswith('(:NEVER "not called before the core was saved")'), r)
+        r = b.send("(flashlib::twice (+ 1 3))")
+        check("a macro first used after the restore", r.endswith("8"), r)
         r = b.send("(list (flashlib:run 6) (flashlib:unset))")
         check("the others still there", r.endswith('(((24 16) "six" 2) :UNBOUND)'), r)
         b.q.kill()

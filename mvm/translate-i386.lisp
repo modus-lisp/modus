@@ -3145,6 +3145,35 @@
       (i386-emit-jmp-rel32 buf gl)
       (i386-emit-label buf gd))
 
+    ;; --- the multiple values after the first, [values, values + 8*(count-1)) ---
+    ;; They wait there while MULTIPLE-VALUE-LIST conses its list, and nothing here
+    ;; scanned them: a collection in that window returned stale values
+    ;; (test/mv-extras-gc.lisp).  The other 32-bit collectors scan the whole low
+    ;; block.  The count can be stale or bigger than what was stored: at most the
+    ;; slots there are.  A slot is 8 bytes, its value the low word.
+    (let ((vl (i386-make-label)) (vd (i386-make-label)) (ok (i386-make-label))
+          (max (modus.mvm::mv-extras-scan-max)))
+      (i386-emit-mov-reg-abs buf +scratch0+ (mvcount-addr))      ; tagged
+      (i386-emit-shr-reg-imm buf +scratch0+ 1)
+      (i386-emit-sub-reg-imm buf +scratch0+ 1)
+      (i386-emit-jcc buf :le vd)
+      (i386-emit-cmp-reg-imm buf +scratch0+ max)
+      (i386-emit-jcc buf :le ok)
+      (i386-emit-mov-reg-imm buf +scratch0+ max)
+      (i386-emit-label buf ok)
+      (i386-emit-shl-reg-imm buf +scratch0+ 3)
+      (i386-emit-add-reg-imm buf +scratch0+ modus.mvm::+mv-values-addr+)
+      (i386-emit-mov-abs-reg buf *i386-gcroot-bound-addr* +scratch0+)
+      (i386-emit-mov-reg-imm buf +i386-ebp+ modus.mvm::+mv-values-addr+)
+      (i386-emit-label buf vl)
+      (i386-emit-cmp-reg-abs buf +i386-ebp+ *i386-gcroot-bound-addr*)
+      (i386-emit-jcc buf :ae vd)
+      (i386-emit-mov-reg-reg buf +i386-eax+ +i386-ebp+)
+      (i386-emit-call-rel32 buf scan-label)
+      (i386-emit-add-reg-imm buf +i386-ebp+ 8)
+      (i386-emit-jmp-rel32 buf vl)
+      (i386-emit-label buf vd))
+
     ;; --- the handler-case jmp_buf and every LIVE handler-stack frame ---
     ;; Three of the six words in a jmp_buf are VREGS (EBX=V4, ESI=V0, EDI=V1),
     ;; so they can be heap pointers held across an arbitrary amount of

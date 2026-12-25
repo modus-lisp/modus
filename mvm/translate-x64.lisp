@@ -10039,6 +10039,16 @@
       (emit-mov-reg-mem buf 'rdx 'rsi #x78)
       (emit-label buf skip))))
 
+(defun emit-x64-mv-extras-clamp (buf)
+  "R10 = the extra values a count word claims, at least 1: at most the slots
+   there are (+MV-EXTRAS-MAX+).  A count can be stale, or bigger than what was
+   stored; the slots themselves are always safe to scan."
+  (let ((ok (make-label)) (n (modus.mvm::mv-extras-scan-max)))
+    (emit-cmp-reg-imm buf 'r10 n)
+    (emit-jcc buf :le ok)
+    (emit-mov-reg-imm buf 'r10 n)
+    (emit-label buf ok)))
+
 (defun emit-x64-window-root-scan (buf scan-word-label)
   "Scan the per-thread window whose BASE is at [rbp-40]: its MV extras and its
    dynamic bindings -- for base 0 (main) those in main's binding stack.
@@ -10051,8 +10061,7 @@
     (emit-sub-reg-imm buf 'r10 1)
     (emit-cmp-reg-imm buf 'r10 0)
     (emit-jcc buf :le mv-done)
-    (emit-cmp-reg-imm buf 'r10 16)
-    (emit-jcc buf :g mv-done)
+    (emit-x64-mv-extras-clamp buf)
     (emit-add-reg-imm buf 'rdi #x10000098)
     (emit-label buf mv-loop)
     (emit-mov-reg-reg buf 'rax 'rdi)
@@ -11877,6 +11886,7 @@
       ;; if extras <= 0, nothing to scan (SUB sets SF/ZF: jle when <=0)
       (emit-cmp-reg-imm buf 'r10 0)
       (emit-jcc buf :le mv-done)
+      (emit-x64-mv-extras-clamp buf)
       ;; RDI = 0x10000098 (first extra value slot), per-thread
       (if *x64-tls-window*
           (progn (emit-tls-base buf 'rdi)
@@ -12876,6 +12886,7 @@
       (emit-sub-reg-imm buf 'r10 1)
       (emit-cmp-reg-imm buf 'r10 0)
       (emit-jcc buf :le mv-done)
+      (emit-x64-mv-extras-clamp buf)
       (if *x64-tls-window*
           (progn (emit-tls-base buf 'rdi)
                  (emit-add-reg-imm buf 'rdi #x10000098))

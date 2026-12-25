@@ -398,6 +398,21 @@
 ;;; Place after MV-VALUES area: 0x10000098 + 20*8 = 0x10000138, align to 0x10000140
 (defconstant +closure-env-addr+ #x10000140)
 
+;;; HOW MANY EXTRA VALUES ARE STORED -- MULTIPLE-VALUES-LIMIT (cl-types.lisp,
+;;; build-cli-common.lisp), and the cap VALUES-LIST stores under.  The count word
+;;; can say more (VALUES-LIST of a longer list) or be stale, so a collector scans
+;;; at most this many slots, and never fewer than were stored: a cap of 16
+;;; written out in two translators dropped every extra of a parked thread that
+;;; held 18 to 20 values.
+(defconstant +mv-extras-max+ 20)
+
+(defun mv-extras-scan-max ()
+  "+MV-EXTRAS-MAX+ for a translator, checked: the slots end where the
+   closure-environment word begins."
+  (unless (<= (+ #x10000098 (* 8 +mv-extras-max+)) +closure-env-addr+)
+    (error "+MV-EXTRAS-MAX+ (~D) does not fit the multiple-value slots" +mv-extras-max+))
+  +mv-extras-max+)
+
 ;;; ---- THE PER-THREAD WINDOW ----------------------------------------------
 ;;;
 ;;; Three pieces of the low BSS are STATE OF THE RUNNING COMPUTATION, not state
@@ -26720,7 +26735,7 @@
               (,idx-tmp 0))
           (loop
             (when (null ,cur-tmp) (return nil))
-            (when (>= ,idx-tmp 20) (return nil))   ; cap: the 20 slots #x10000098..#x10000130
+            (when (>= ,idx-tmp ,+mv-extras-max+) (return nil))   ; cap: the slots #x10000098..#x10000130
             (setf (mem-ref (+ ,(ct-mv-values-addr) (* ,idx-tmp 8)) :u64) (car ,cur-tmp))
             (setq ,idx-tmp (+ ,idx-tmp 1))
             (setq ,cur-tmp (cdr ,cur-tmp))))

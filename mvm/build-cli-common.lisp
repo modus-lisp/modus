@@ -3210,11 +3210,17 @@
       ;; as source rather than cached as if the install were its own.
       (let ((pk *package*) (rt *readtable*) (lenient *reader-missing-package-lenient*)
             (fslot *fasl-slot*) (feff *fasl-effects*) (fco *fasl-compile-only*)
-            (fsusp *fasl-suspended*))
+            (fsusp *fasl-suspended*)
+            (undef *%deferred-undefined*) (udef *%unit-defined*))
         (setq *fasl-taint* (if (integerp *fasl-taint*) (+ *fasl-taint* 1) 1))
         (unwind-protect
              (progn
                (setq *fasl-suspended* t)
+               ;; a surface names functions this platform may not have (threads,
+               ;; subprocesses): collected as WITH-COMPILATION-UNIT does, and
+               ;; dropped -- the user did not write those calls
+               (setq *%deferred-undefined* nil)
+               (setq *%unit-defined* nil)
                (setq *fasl-slot* nil)
                (setq *fasl-effects* nil)
                (setq *fasl-compile-only* nil)
@@ -3225,6 +3231,8 @@
                  (handler-case (funcall installer) (t (c) nil))))
           (setq *%deferred-installing* nil)
           (setq *fasl-suspended* fsusp)
+          (setq *%deferred-undefined* undef)
+          (setq *%unit-defined* udef)
           (setq *fasl-slot* fslot)
           (setq *fasl-effects* feff)
           (setq *fasl-compile-only* fco)

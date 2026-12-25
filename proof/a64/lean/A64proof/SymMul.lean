@@ -71,10 +71,13 @@ def MCase.hi (c : MCase) : E := match c.k with
 def MCase.lo' (c : MCase) : E := if c.neg then (if c.lz then .k 0 else .x 251) else c.lo
 def MCase.hi' (c : MCase) : E := if c.neg then (if c.lz then .x 250 else .x 252) else c.hi
 
-def MCase.defs (c : MCase) : List (Nat × E) :=
-  (if c.sa then [(200, .sub (.k 0) (.x 0))] else []) ++ (if c.sb then [(201, .sub (.k 0) (.x 1))] else []) ++
-  (match c.k with | .b1 => mulS c.a c.b | .a1 => mulS c.b c.a | .two z0 _ => mulL c.a c.b z0) ++
-  (if c.neg then (250, .sub (.k 0) c.hi) :: (if c.lz then [] else [(251, .add (.bxor c.lo (.k 0x7FFFFFFFFFFFFFFE)) (.k 2)), (252, .add (.x 250) m1E)]) else [])
+/-- The names: for the absolute values, for the digits, for the sign. -/
+def MCase.absD (c : MCase) : List (Nat × E) :=
+  (if c.sa then [(200, .sub (.k 0) (.x 0))] else []) ++ (if c.sb then [(201, .sub (.k 0) (.x 1))] else [])
+def MCase.magD (c : MCase) : List (Nat × E) := match c.k with | .b1 => mulS c.a c.b | .a1 => mulS c.b c.a | .two z0 _ => mulL c.a c.b z0
+def MCase.sgnD (c : MCase) : List (Nat × E) :=
+  if c.neg then (250, .sub (.k 0) c.hi) :: (if c.lz then [] else [(251, .add (.bxor c.lo (.k 0x7FFFFFFFFFFFFFFE)) (.k 2)), (252, .add (.x 250) m1E)]) else []
+def MCase.defs (c : MCase) : List (Nat × E) := c.absD ++ (c.magD ++ c.sgnD)
 
 def defF (D : List (Nat × E)) : List (C × Bool) := D.map fun d => (.eq (.x d.1) d.2, true)
 def evenF (D : List (Nat × E)) : List (C × Bool) := D.map fun d => (.tz (.x d.1) (.k 1), true)
@@ -84,18 +87,21 @@ def mulFix (n : Nat) : List (C × Bool) :=
   [(.room n, true), (.tz (.x 17) (.k 1), true), (.tz (.x 0) (.k 1), true), (.tz (.x 1) (.k 1), true), (.obj (.x 0), false), (.obj (.x 1), false),
    (.eq (.k tWord) (.x 19), false), (.eq (.x 19) (.x 19), true)]
 def isMinus (r : Nat) (e : E) : List (C × Bool) := [(.sov (.k 0) (.x r), false), (.lt e (.k 0), false)]
-def MCase.asks (c : MCase) : List (C × Bool) :=
+def MCase.absF (c : MCase) : List (C × Bool) :=
   [(.lt (.x 0) (.k 0), c.sa), (.lt (.x 1) (.k 0), c.sb), (.eq (.x 0) (.k 0), false), (.eq (.x 1) (.k 0), false)] ++
-  (if c.sa then isMinus 0 (.x 200) else []) ++ (if c.sb then isMinus 1 (.x 201) else []) ++
-  (match c.k with
-    | .b1 => [(.le c.a dgE, false), (.le c.b dgE, true)]
-    | .a1 => [(.le c.a dgE, true), (.le c.b dgE, false)]
-    | .two z0 z3 => [(.le c.a dgE, false), (.le c.b dgE, false), (.eq (.x 203) (.k 0), false), (.eq (.x 205) (.k 0), false), (.eq (.x 202) (.k 0), z0),
-        (.eq (.x (if z0 then 216 else 228)) (.k 0), z3)]) ++
-  [(.eq c.hi (.k 0), false)] ++
-  (if c.neg then [(.eq c.lo (.k 0), c.lz), (.eq c.hi' (.k 0), false)] ++ (if c.lz then [] else [(.eq (.x 251) m1E, false)]) else [(.eq c.lo m1E, false)]) ++
-  [(.eq c.hi' m1E, false)]
+  ((if c.sa then isMinus 0 (.x 200) else []) ++ (if c.sb then isMinus 1 (.x 201) else []))
+def MCase.magF (c : MCase) : List (C × Bool) := match c.k with
+  | .b1 => [(.le c.a dgE, false), (.le c.b dgE, true)]
+  | .a1 => [(.le c.a dgE, true), (.le c.b dgE, false)]
+  | .two z0 z3 => [(.le c.a dgE, false), (.le c.b dgE, false), (.eq (.x 203) (.k 0), false), (.eq (.x 205) (.k 0), false), (.eq (.x 202) (.k 0), z0),
+      (.eq (.x (if z0 then 216 else 228)) (.k 0), z3)]
+def MCase.sgnF (c : MCase) : List (C × Bool) :=
+  (.eq c.hi (.k 0), false) :: (.eq c.hi' m1E, false) ::
+  (if c.neg then (.eq c.lo (.k 0), c.lz) :: (.eq c.hi' (.k 0), false) :: (if c.lz then [] else [(.eq (.x 251) m1E, false)]) else [(.eq c.lo m1E, false)])
+def MCase.asks (c : MCase) : List (C × Bool) := c.absF ++ (c.magF ++ c.sgnF)
 
+/-- The stack that a run may take. -/
+def mulZ : Nat := 3024
 /-- The bytes for the objects made on the way. -/
 def MCase.n (c : MCase) : Nat := match c.k with | .b1 | .a1 => 224 | .two .. => 352
 def MCase.facts (c : MCase) : List (C × Bool) := mulFix c.n ++ (c.asks ++ (evenF c.defs ++ defF c.defs))

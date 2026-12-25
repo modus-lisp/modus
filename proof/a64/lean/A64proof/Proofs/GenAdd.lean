@@ -107,11 +107,11 @@ theorem add_limbs {s : S} (ha : isFix (s.reg 0)) (hb : isFix (s.reg 1)) (hv : ad
       simp only [Bool.false_eq_true, if_false]; split at u1 <;> split at u2 <;> split at u3 <;> omega
 
 /-- What a function of the program's has made of `v`: it returns with VR pointing to a new bignum, `v`, the last of the objects made in `n` bytes.  VA is past them, VL and VN
-are as they were, and of the memory nothing else is written but the argument count and the count of values. -/
-def Makes (V : Env) (P : Prog) (g z n : Nat) (B : Act) (K : Nat → Bool) (v : Int) : Prop :=
+are as they were, and of the memory nothing else is written but the argument count and `w` bytes from the count of values on (that and, past it, the other values). -/
+def Makes (V : Env) (P : Prog) (g z n : Nat) (B : Act) (K : Nat → Bool) (v : Int) (w : Nat := 8) : Prop :=
   ∃ t Kt, Runs V P g 0 z B K (.ret t Kt B.w) ∧ Kt 16 = false ∧ Kt 17 = false ∧ Kt 18 = false ∧ Kt 19 = false ∧
     t.reg 16 = B.s.reg 17 + (n - 32).toUInt64 + 9 ∧ IsBig t.mem (t.reg 16) v ∧
-    t.reg 17 = B.s.reg 17 + n.toUInt64 ∧ t.reg 18 = B.s.reg 18 ∧ t.reg 19 = B.s.reg 19 ∧ ∀ x : UInt64, Room.Else V B.s n x → t.mem x.toNat = B.s.mem x.toNat
+    t.reg 17 = B.s.reg 17 + n.toUInt64 ∧ t.reg 18 = B.s.reg 18 ∧ t.reg 19 = B.s.reg 19 ∧ ∀ x : UInt64, Room.Else V B.s n x w → t.mem x.toNat = B.s.mem x.toNat
 
 /-- `GENERIC-ADD` of two fixnums whose sum is none makes a bignum, their sum. -/
 theorem generic_add {z : Nat} (hT : Has P addT) (htp : tpOf V B.w = V.fs) (hB : B.hd = B.hd0) (hl : B.stack = [])

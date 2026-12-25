@@ -3,6 +3,7 @@ import A64proof.SymAdd
 import A64proof.SymMul
 import A64proof.SymTbl
 import A64proof.SymTblSub
+import A64proof.SymTblMul
 import A64proof.HomeCheck
 import Std.Data.HashMap
 
@@ -1141,7 +1142,7 @@ unsafe def main (args : List String) : IO UInt32 := do
   -- without one of the three nothing would be said of its tails
   unless ga.isSome && gs.isSome && gm.isSome do bad := bad + 1
   -- what `generic_add` takes for granted of the program; and that a table with one instruction moved, or one of another function, is noticed
-  let tables := [("GENERIC-ADD", Sym.addT, ga == some 2972), ("GENERIC-SUBTRACT", Sym.subT, gs == some 2976)]
+  let tables := [("GENERIC-ADD", Sym.addT, ga == some 2972), ("GENERIC-SUBTRACT", Sym.subT, gs == some 2976), ("GENERIC-MULTIPLY", Sym.mulT, gm == some 2974)]
   for (name, T, g) in tables do
     let n := T.foldl (fun n t => t.2.2.foldl (fun n p => n + p.2.length) n) 0
     let ok := g && Sym.hasB img T

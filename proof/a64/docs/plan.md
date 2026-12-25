@@ -458,11 +458,25 @@ Done 2026-12-25.  Unlike the rest this is about the program's own code: Lisp fun
 - Found on the way, not a translator's bug: -2^62 is a fixnum from `+`, `-` and `*`, and a bignum from the reader, `1-` and `expt`.  `=` and `EQL` say they are the same, but a hash table
   with test `EQL`, and `CASE`, do not find one by the other.
 
-## 26. Next
+## 26. What `GENERIC-MULTIPLY` computes
 
-`GENERIC-MULTIPLY`, seen in the source only: `bignum-mul` calls `%int-mul`, which takes the magnitudes apart into digits of half a limb, multiplies digit by digit in
-arrays and puts the sum together (`%mag-digits`, `%digits-kmul`, `%digits-to-int`), or goes once over the limbs when one side is a single digit.  Two fixnums have few digits, so the
-loops should end after a known number of turns and `Sym.run` could go through them; it lacks arrays, multiple values and `mul`, and the carries need theorems about products.
+Done 2026-12-25, except for the operand -2^62.  1,874 instructions of 22 functions, 3,024 bytes of stack.
+
+- `bignum-mul` takes absolute values and calls `%int-mul`.  With one side at most 2^31 - 1 that goes once over the limbs (`mulS`); otherwise both are taken apart into two digits of 31 bits,
+  multiplied digit by digit in arrays, a row being skipped when its digit is 0, and put together again (`mulL`).  The loops end after a known number of turns, so `Sym.run` goes through them.
+- 36 cases (`mulCases`): the signs, the kind (one side small, one of the two, or two digits each with a low digit 0 or not), and for a negative product whether its low limb is 0.
+  `mul_runs1..4` (`Proofs/MulRun*.lean`) are the kernel's evaluations, nine to a file so that they run side by side, a minute and a half in all.
+- New in the executor: arrays, conses, polls, checked and unchecked products, and **names**.  A fact `x i = e` for a new `i` lets later words be about `x i`; without names the expressions
+  of the digits double at each use.
+- `mul_facts` (`Proofs/GenMul.lean`): every overflowing pair is one of the cases, there are words for its names, and the limbs that come out are the product's.  The carries are in
+  `Proofs/MulNum.lean` (numbers) and `Proofs/MulFacts.lean` (words).
+- `imgcheck` compares the table in each normal run, and notices all of 88 altered ones.
+- Left out: an operand -2^62.  Its absolute value is no fixnum, so `0 - x` itself overflows and calls `GENERIC-SUBTRACT`, which `run` cannot follow, and the product goes on with a bignum
+  operand.  (-2^62)^2 has three limbs.  Concrete runs of `Sym.run` stop at that subtraction.
+
+## 27. Next
+
+The operand -2^62 above: `run` has to go through a checked `sub` that overflows (`Runs.slow` is there), and there are new cases for a bignum operand and three limbs.
 
 With the guard done, the larger things left out are not in the translator's templates: the collector, a signal's arrival, a new thread's own run,
 and a change of the number of threads.  The smaller ones are listed at the head of `Program.lean`.

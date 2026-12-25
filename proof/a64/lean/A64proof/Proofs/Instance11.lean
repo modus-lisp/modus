@@ -100,6 +100,7 @@ theorem room (a b : UInt64) {n : Nat} (hn : n ≤ 96) : Room env (B0 a b).s n wh
   mv := win (.inr (by decide +kernel))
   sepC := fun i j hi hj => away (.inl (by decide +kernel)) i j (by omega) hj
   sepM := fun i j hi hj => away (.inr (by decide +kernel)) i j (by omega) hj
+  long := fun h => absurd h (by decide)
 
 /-- The program's end, after its first instruction. -/
 theorem fin {sub : Bool} {a b : UInt64} {n : Nat} {v w : Int} (h : GoesBig env (P sub) 0 0 4096 16 n (B0 a b) (fun _ => false) v) (e : v = w) :

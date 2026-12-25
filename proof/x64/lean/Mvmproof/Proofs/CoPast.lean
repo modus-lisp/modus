@@ -51,6 +51,7 @@ theorem stk_gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Ch r M a h1) (bk : BcOk S c) (b
     obtain rfl : i = 0 := by omega
     exact .inr (.inr ⟨x, hx, UInt64.add_zero _⟩)
 
+theorem BcOk.at (bk : BcOk S c) (e : Ep) : BcOk (S.at e) c := ⟨bk.V, bk.off, bk.nc, bk.cap⟩
 /-- Where it is. -/
 theorem Bs.gc (hS : S.Ok) (m : Moved S.Y S.Hb S.Ch r M a h1) (bk : BcOk S c) (md : (S.gp j).md = 2) (R : S.All M va vl) (b : Bs S j c κ M) : Bs (S.at (S.e.gc a h1)) j c κ (a.oput M) := by
   have T := hS.gcTr R j m S.h0 (X := []) (fun _ h => nomatch h) j j κ
@@ -200,5 +201,122 @@ theorem gc_alt {P : Prog} {F : Fn} {f pc z sz : Nat} {o : Op} (hS : S.Ok) (al : 
       omega
   · refine .inl ⟨_, .gcOff hF hz i0 ok hu g al' q, trivial, sw.away le en ⟨congrArg Bases.fs sb, fun k hk => (R.oth k hk).2.2⟩, fun l' E _ e => ?_, fun _ _ _ e => nomatch e⟩
     cases e; exact E.head
+end
+
+/-! ## What is known across it -/
+
+/-- `w` is a word the program knows at a check: in a register, on the stack, in the frame or in its callers', or the environment. -/
+def Kn (n : Nat) (K : Nat → Bool) (A : Act) (w : UInt64) : Prop := (∃ i, (gcR n K A).reg i = some w) ∨ (gcR n K A).stk w
+section
+variable {n : Nat} {K : Nat → Bool} {A A1 : Act} {w : UInt64}
+theorem Kn.live {H : UInt64 → Prop} (h : Kn n K A w) : Live H (gcR n K A) M w := h.elim (fun ⟨_, h⟩ => .reg h) .stk
+theorem Kn.reg {v : Nat} (hv : v < 9) (h : K v = false) : Kn n K A (A.s.reg v) := by
+  have k : known K A.s v = some (A.s.reg v) := by unfold known; rw [h]; rfl
+  obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl : v = 0 ∨ v = 1 ∨ v = 2 ∨ v = 3 ∨ v = 4 ∨ v = 5 ∨ v = 6 ∨ v = 7 ∨ v = 8 := by omega
+  · exact .inl ⟨6, k⟩
+  · exact .inl ⟨7, k⟩
+  · exact .inl ⟨8, k⟩
+  · exact .inl ⟨9, k⟩
+  · exact .inl ⟨3, k⟩
+  · exact .inl ⟨1, k⟩
+  · exact .inl ⟨2, k⟩
+  · exact .inl ⟨10, k⟩
+  · exact .inl ⟨11, k⟩
+theorem Kn.cenv (h : A.cenv = some w) : Kn n K A w := .inl ⟨13, h⟩
+theorem Kn.up (h : some w ∈ A.up) : Kn n K A w := .inr (List.mem_append_right _ h)
+theorem Kn.slot {i : Nat} (hi : i < n) (h : A.slot i = some w) : Kn n K A w := by
+  refine .inr (List.mem_append_left _ (List.mem_map.mpr ⟨A.stack.length + n - i, List.mem_range.mpr (by omega), ?_⟩))
+  rw [if_neg (by omega), if_neg (by omega), show A.stack.length + n - (A.stack.length + n - i) = i by omega]; exact h
+theorem Kn.st {i : Nat} (h : A.stack[i]? = some (some w)) : Kn n K A w := by
+  have hi : i < A.stack.length := by
+    by_cases q : i < A.stack.length
+    · exact q
+    · rw [List.getElem?_eq_none (by omega)] at h; cases h
+  refine .inr (List.mem_append_left _ (List.mem_map.mpr ⟨i, List.mem_range.mpr (by omega), ?_⟩))
+  rw [if_pos hi, h]; rfl
+/-- What a call's frame has over it. -/
+theorem Kn.sub {A0 : Act} {n0 : Nat} (e : A.up = (A0.sub n0).up) : (∀ i, i < n0 → A0.slot i = some w → Kn n K A w) ∧ (∀ i : Nat, A0.stack[i]? = some (some w) → Kn n K A w) ∧ (some w ∈ A0.up → Kn n K A w) := by
+  have k : ∀ {x}, x ∈ A0.ups n0 → x ∈ A.up := fun h => by rw [e]; exact h
+  refine ⟨fun i hi h => ?_, fun i h => ?_, fun h => .up (k (List.mem_append_right _ h))⟩
+  · rcases Kn.slot (K := fun _ => true) hi h with ⟨i', q⟩ | q
+    · exact .up (k (List.mem_append_left _ (List.mem_map.mpr ⟨A0.stack.length + n0 - i, List.mem_range.mpr (by omega), by
+        rw [if_neg (by omega), if_neg (by omega), show A0.stack.length + n0 - (A0.stack.length + n0 - i) = i by omega]; exact h⟩)))
+    · exact .up (k q)
+  · have hi : i < A0.stack.length := by
+      by_cases q : i < A0.stack.length
+      · exact q
+      · rw [List.getElem?_eq_none (by omega)] at h; cases h
+    exact .up (k (List.mem_append_left _ (List.mem_map.mpr ⟨i, List.mem_range.mpr (by omega), by rw [if_pos hi, h]; rfl⟩)))
+end
+
+/-- The bytes that change under a running coroutine's hands: the calling convention's, and the free part of the heap, from `n` on. -/
+def _root_.Mvmproof.Co.Sys.Wf (S : Sys ι) (n : Nat) (y : UInt64) : Prop := (∃ k, CcW (S.Y.fs k) y) ∨ (n ≤ y.toNat ∧ y.toNat < S.h1)
+/-- With the binding stack's, and the words the computations know each other by. -/
+def _root_.Mvmproof.Co.Sys.Wm (S : Sys ι) (c : Bc) (n : Nat) (y : UInt64) : Prop := S.Wf n y ∨ Zb keys c y ∨ ∃ a, SwW S a ∧ El a y
+
+theorem trO {Y : Lay ι} {X : List UInt64} {Ch W W' : UInt64 → Prop} {M' : Nat → UInt8} {ρ : UInt64 → UInt64} {G : Gc} {κ : Nat → Ans} (i : ι) {k : ι} (C : Cor G.hb X Ch (fun y => ¬ Y.O y ∨ W y) (fun y => ¬ Y.O y ∨ W' y) M M' ρ)
+    (hw : ∀ y, CcW (Y.fs k) y → W' y) (nb : ¬ G.hb 0xDEAD0000 ∧ ¬ G.hb 0xDEAD1000) : Tr X Ch (fun y => ¬ Y.O y ∨ W y) (fun y => ¬ Y.O y ∨ W' y) M M' ρ (Y.env i κ) W W' G (Y.fs k) where
+  C := C
+  i0 _ h1 _ h3 h := h.elim (fun q => q (Lay.env_O.mp h1)) h3
+  i1 y h := ⟨Lay.env_O.mpr (Classical.not_not.mp fun q => h (.inl q)), fun q => h (.inr (hw y q)), fun q => h (.inr q)⟩
+  nb := nb
+theorem _root_.Mvmproof.Co.Sys.Ok.nb (hS : S.Ok) : ¬ S.G.hb 0xDEAD0000 ∧ ¬ S.G.hb 0xDEAD1000 := ⟨fun h => (hS.hb h).2.2.2.2.1 rfl, fun h => (hS.hb h).2.2.2.2.2 rfl⟩
+
+section
+variable {n : Nat} {K : Nat → Bool} {A A1 : Act} {e : Ep} {ρ : UInt64 → UInt64} {κ : Nat → Ans} {X : List UInt64} {c : Bc}
+
+/-- **The words of objects across a check**, those the coroutine has allocated too. -/
+theorem Ckd.corf (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.s.reg 17) (A.s.reg 18)) (j : ι) (hX : ∀ w ∈ X, Kn n K A w) :
+    Cor S.G.hb X S.Ch (fun y => ¬ S.Y.O y ∨ S.Wf (A.s.reg 17).toNat y) (fun y => ¬ S.Y.O y ∨ (S.at e).Wf (A1.s.reg 17).toNat y) A.s.mem A1.s.mem ρ := by
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, rfl⟩
+  · refine .of_eq (fun _ h => h) (fun _ _ => rfl) fun b hb i hi q => ?_
+    obtain ⟨b1, b2, -, b4⟩ := hS.rt b (List.mem_append_left _ hb) i hi
+    rcases q with q | ⟨k, q⟩ | q
+    · exact q b1
+    · exact b2 k q
+    · exact b4 (hS.new ⟨Nat.le_trans R.2.lo q.1, q.2⟩)
+  · refine hS.gcCorG R j m (fun y h => h.imp id .inl) (fun y h => ?_) fun w hw => (hX w hw).live
+    rcases h with h | ⟨k, h⟩ | h
+    · exact .inl (.inl h)
+    · exact .inl (.inr ⟨k, h⟩)
+    · exact .inr (.inl h)
+/-- **And of what was there when the coroutine was entered.** -/
+theorem Ckd.corm (hS : S.Ok) (h : Ckd S κ n K A e ρ A1) (R : S.All A.s.mem (A.s.reg 17) (A.s.reg 18)) (j : ι) (bk : BcOk S c) (hX : ∀ w ∈ X, Kn n K A w) :
+    Cor S.G.hb X S.Ch (fun y => ¬ S.Y.O y ∨ S.Wm c (A.s.reg 17).toNat y) (fun y => ¬ S.Y.O y ∨ (S.at e).Wm c (A1.s.reg 17).toNat y) A.s.mem A1.s.mem ρ := by
+  rcases h with ⟨rfl, rfl, rfl⟩ | ⟨h1, rfl, rfl, m, rfl⟩
+  · refine .of_eq (fun _ h => h) (fun _ _ => rfl) fun b hb i hi q => ?_
+    obtain ⟨b1, b2, b3, b4⟩ := hS.rt b (List.mem_append_left _ hb) i hi
+    rcases q with q | (⟨k, q⟩ | q) | q | ⟨a, q, i', hi', e⟩
+    · exact q b1
+    · exact b2 k q
+    · exact b4 (hS.new ⟨Nat.le_trans R.2.lo q.1, q.2⟩)
+    · exact b3 (bk.V _ q)
+    · rcases q with rfl | rfl | q
+      · exact b3 (e ▸ SwW0.v hS (.inl rfl) i' hi')
+      · exact b4 (e ▸ (hS.old (Sys.Vo.c2 hi')).1)
+      · exact b3 (e ▸ SwW0.v hS (.inr q) i' hi')
+  · refine hS.gcCorG R j m (fun y h => h.imp id fun h => .inl (.inl h)) (fun y h => ?_) fun w hw => (hX w hw).live
+    have st : ∀ {b i}, i < 8 → y = b + Nat.toUInt64 i → SwW0 S b → S.V0 y ∧ (¬ S.Y.O y ∨ S.Wm c (A.s.reg 17).toNat y) := fun hi e h =>
+      ⟨e ▸ h.v hS _ hi, .inr (.inr (.inr ⟨_, h.elim .inl fun h => .inr (.inr h), _, hi, e⟩))⟩
+    rcases h with h | (⟨k, h⟩ | h) | h | ⟨b, h, i, hi, e⟩
+    · exact .inl (.inl h)
+    · exact .inl (.inr ⟨k, h⟩)
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl ⟨bk.V _ h, .inr (.inr (.inl h))⟩))
+    · rcases h with h | rfl | h
+      · exact .inr (.inr (.inl (st hi e (.inl h))))
+      · exact .inr (.inr (.inr ⟨_, _, i, hi, e, R.c2S (r := gcR n K A) j _, 0, by decide, .inr (.inr (.inr ⟨_, .inr (.inl rfl), 0, by decide, rfl⟩))⟩))
+      · exact .inr (.inr (.inl (st hi e (.inr h))))
+
+/-- A word that is none of the pointers' tags stays another. -/
+theorem Ckd.ne (h : Ckd S κ n K A e ρ A1) {k w : UInt64} (hk : k &&& 7 ≠ 1) (hw : Kn n K A w) (ne : w ≠ k) : ρ w ≠ k := by
+  rcases h with ⟨-, rfl, -⟩ | ⟨h1, -, rfl, m, -⟩
+  · exact ne
+  · by_cases q : PtrC S.Hb w ∨ PtrO S.Hb w
+    · intro e
+      have := m.tag w hw.live q
+      rw [e] at this
+      exact hk (by rw [show k &&& 7 = k &&& 15 &&& 7 by rw [UInt64.and_assoc]; rfl, this]; rcases q with q | q <;> rw [q.1] <;> rfl)
+    · rw [m.fix _ (fun h => q (.inl h)) fun h => q (.inr h)]; exact ne
 end
 end Mvmproof.Co.Entry

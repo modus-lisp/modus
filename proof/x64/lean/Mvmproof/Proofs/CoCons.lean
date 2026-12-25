@@ -2,10 +2,9 @@ import Mvmproof.Proofs.CoEnt
 import Mvmproof.Proofs.CoMid
 
 /-!
-# A heap check and the object after it
+# The object after a heap check
 
-`cons_run`: the two instructions of a `cons`, in a memory that has room for new objects (`Rm`).  Either the check calls the collector, and the run
-ends there, or the cons is in the two words at the allocation pointer.
+`cons_op`: the `cons` after a heap check, in a memory that has room for new objects (`Rm`): it is in the two words at the allocation pointer.  (The check: `gc_alt`, in `CoPast.lean`.)
 -/
 namespace Mvmproof.Co
 variable [Gca]
@@ -31,48 +30,21 @@ variable {E : Env} {gc : Bool} {W : UInt64 → Prop} {P : Prog} {A : Act} {K : N
 theorem at_ {va : UInt64} {i : Nat} (hi : i < 4096) (h : va.toNat < 2 ^ 61) : (va + i.toUInt64).toNat = va.toNat + i := by
   rw [nt_add (by rw [toU32 (by omega)]; omega), toU32 (by omega)]
 
-/-- A check that finds room, and one that does not. -/
-theorem check_run (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op .gcCheck)) (k17 : K 17 = false) (k18 : K 18 = false)
-    (hv : (A.s.reg 17).toNat < 2 ^ 61) (hl : (A.s.reg 18).toNat < 2 ^ 61) :
-    (∃ s', Runs E P gc f pc z A K (.stop .collect s' (fun v => K v || v == 16) A.w)) ∨
-    ((A.s.reg 17).toNat < (A.s.reg 18).toNat ∧ ∀ R, Runs E P gc f (pc + 1) z { A with s := A.s.clobber } K R → Runs E P gc f pc z A K R) := by
-  by_cases h : slt (A.s.reg 17) (A.s.reg 18) = true
-  · refine .inr ⟨slt_room h (by omega), fun R r => ?_⟩
-    have st : step A.s .gcCheck = .next A.s.clobber := by show check _ _ = _; unfold check; rw [if_pos h]
-    refine .op hF hz i0 rfl ⟨trivial, ?_, nofun, nofun, fun _ => nofun, fun _ => trivial⟩ (fun _ _ _ h => nomatch h) st ?_
-    · intro v hv
-      simp only [uses, List.mem_cons, List.not_mem_nil, or_false] at hv
-      rcases hv with rfl | rfl <;> assumption
-    · have e : kAfter .gcCheck K = K := funext fun v => by unfold kAfter kdef; simp [defs, kO]
-      rw [e]; exact r
-  · refine .inl ⟨A.s.clobber, .gcEnd hF hz i0 trivial ?_ ?_⟩
-    · intro v hv
-      simp only [uses, List.mem_cons, List.not_mem_nil, or_false] at hv
-      rcases hv with rfl | rfl <;> assumption
-    · show check _ _ = _; unfold check; rw [if_neg h]
-
-/-- **A cons.** -/
-theorem cons_run (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 E gc W A.sb.fs A.s.mem va vl) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z) (i0 : F.body[pc]? = some (.op .gcCheck))
-    (i1 : F.body[pc + 1]? = some (.op (.cons d a b))) (ok : (okReg d ∧ d ≠ 17) ∧ okReg a ∧ okReg b) (k17 : K 17 = false ∧ A.s.reg 17 = va) (k18 : K 18 = false ∧ A.s.reg 18 = vl)
+/-- **A cons**, there being room. -/
+theorem cons_op (wr : Wr E gc W A.sb.fs) (rm : Rm h0 h1 E gc W A.sb.fs A.s.mem va vl) (lt : va.toNat < vl.toNat) (hF : P.fn f = some F) (hz : Fits F.n A.stack.length z)
+    (i1 : F.body[pc]? = some (.op (.cons d a b))) (ok : (okReg d ∧ d ≠ 17) ∧ okReg a ∧ okReg b) (k17 : K 17 = false ∧ A.s.reg 17 = va)
     (ka : K a = false) (kb : K b = false) :
-    (∃ s', Runs E P gc f pc z A K (.stop .collect s' (fun v => K v || v == 16) A.w)) ∨
-    (va.toNat < vl.toNat ∧ ∃ A' K', A'.stack = A.stack ∧ A'.slot = A.slot ∧ Entry.Same A A' ∧ A'.s.mem = Mvmproof.write64 (Mvmproof.write64 A.s.mem va (A.s.reg a)) (va + 8) (A.s.reg b) ∧
+    ∃ A' K', A'.stack = A.stack ∧ A'.slot = A.slot ∧ Entry.Same A A' ∧ A'.s.mem = Mvmproof.write64 (Mvmproof.write64 A.s.mem va (A.s.reg a)) (va + 8) (A.s.reg b) ∧
       (K' d = false ∧ A'.s.reg d = va + 1) ∧ (K' 17 = false ∧ A'.s.reg 17 = va + 16) ∧ (∀ v, v ≠ d → v ≠ 17 → v ≠ 16 → K v = false → K' v = false ∧ A'.s.reg v = A.s.reg v) ∧
-      ∀ R, Runs E P gc f (pc + 1 + 1) z A' K' R → Runs E P gc f pc z A K R) := by
+      ∀ R, Runs E P gc f (pc + 1) z A' K' R → Runs E P gc f pc z A K R := by
   have v1 := rm.va_; have v2 := rm.vl_
-  rcases check_run (E := E) (gc := gc) hF hz i0 k17.1 k18.1 (by rw [k17.2]; omega) (by rw [k18.2]; omega) with h | ⟨h, r⟩
-  · exact .inl h
-  rw [k17.2, k18.2] at h
   have lo := rm.lo; have hi := rm.hi
-  refine .inr ⟨h, ?_⟩
   have hW : ∀ i : Nat, i < 16 → W (va + i.toUInt64) := fun i hi => by
     have e := at_ (va := va) (i := i) (by omega) v1
     exact rm.w _ (by omega) (by omega)
-  let s2 : S := { A.s.clobber.alloc d (A.s.clobber.reg 17 + 1) 16 with
-      mem := Mvmproof.write64 (Mvmproof.write64 A.s.clobber.mem (A.s.clobber.reg 17) (A.s.clobber.reg a)) (A.s.clobber.reg 17 + 8) (A.s.clobber.reg b) }
-  have st : step A.s.clobber (.cons d a b) = .next s2 := rfl
-  have R17 : A.s.clobber.reg 17 = va := k17.2
-  refine ⟨{ A with s := outS (.cons d a b) s2 }, kAfter (.cons d a b) K, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, ?_, ?_, ?_, ?_, fun R q => r R (.op (A := { A with s := A.s.clobber }) hF hz i1 rfl ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ (fun _ _ _ h => nomatch h) st q)⟩
+  let s2 : S := { A.s.alloc d (A.s.reg 17 + 1) 16 with mem := Mvmproof.write64 (Mvmproof.write64 A.s.mem (A.s.reg 17) (A.s.reg a)) (A.s.reg 17 + 8) (A.s.reg b) }
+  have st : step A.s (.cons d a b) = .next s2 := rfl
+  refine ⟨{ A with s := outS (.cons d a b) s2 }, kAfter (.cons d a b) K, rfl, rfl, ⟨rfl, rfl, rfl, rfl, rfl⟩, ?_, ?_, ?_, ?_, fun R q => .op hF hz i1 rfl ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ (fun _ _ _ h => nomatch h) st q⟩
   · show Mvmproof.write64 (Mvmproof.write64 A.s.mem (A.s.reg 17) (A.s.reg a)) (A.s.reg 17 + 8) (A.s.reg b) = _; rw [k17.2]
   · refine ⟨by unfold kAfter kdef kO kalloc; simp [defs], ?_⟩
     show (if d = 17 then A.s.reg 17 + UInt64.ofNat 16 else if d = d then A.s.reg 17 + 1 else A.s.reg d) = _

@@ -410,7 +410,7 @@ scripts/arch-ladder-gate.sh riscv64 68k     # just these
 ARCH_LADDER_JOBS=16 scripts/arch-ladder-gate.sh
 ```
 
-All 288 cells take about three minutes: the compiler is loaded once, into an
+All 296 cells take about three minutes: the compiler is loaded once, into an
 SBCL core every cell builds from (`ARCH_LADDER_CORE`), and the answer is polled
 for, up to `ARCH_LADDER_DEADLINE` seconds (90). `scripts/acceptance-gate.sh`
 runs it; while nothing did, r19 failed on every architecture unseen.

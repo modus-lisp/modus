@@ -18,6 +18,9 @@ theorem guard_some {α : Type} {p : Prop} [Decidable p] {x : Option α} {y : α}
   · rw [ite_eq_right (Classical.not_not.mpr hp)] at h; exact ⟨hp, h⟩
   · rw [ite_eq_left hp] at h; cases h
 
+theorem else_some {α : Type} {p : Prop} [Decidable p] {x y : Option α} {r : α} (e : ¬ p) (h : (if p then x else y) = some r) : y = some r := by
+  rwa [ite_eq_right e] at h
+
 theorem all_cons {p : Cn → Prop} {a : Cn} {l : List Cn} (h : ∀ c ∈ a :: l, p c) : p a ∧ ∀ c ∈ l, p c :=
   ⟨h a List.mem_cons_self, fun c hc => h c (List.mem_cons_of_mem _ hc)⟩
 
@@ -144,6 +147,34 @@ theorem dPop {r : Nat} (hr : Rg r) {e : Ex} {st : List Ex} (hs : s.st = e :: st)
       split
       · rfl
       · exact H.reg p h1 h2⟩
+
+/-- The word on top is written. -/
+theorem dTop {v : Nat} (hc : 8 * cap ≤ sp.toNat) (hv : Rg v) {x : Ex} {st : List Ex} (hs : s.st = x :: st) : Does ρ sp cap next (.store 4 0 v) m { s with st := s.g v :: st } :=
+  ⟨⟨_, .store⟩, fun _ hx => by
+    cases hx
+    have K := H.stk
+    rw [hs, List.map_cons] at K
+    refine ⟨rfl, ⟨?_, H.reg, H.len, H.fl.same rfl, H.fs⟩⟩
+    have q := SAt.setAt (xs := []) (w := (s.g v).w ρ) (m' := { m with rip := next, mem := write64 m.mem (m.reg 4 + 0) (m.reg v) }) hc K rfl (by
+      show write64 m.mem (m.reg 4 + 0) (m.reg v) = write64 m.mem (m.reg 4 + 0) ((s.g v).w ρ)
+      rw [H.reg v hv.1 hv.2])
+    exact q⟩
+
+/-- Two words are dropped. -/
+theorem dDrop {x y : Ex} {st : List Ex} (hs : s.st = x :: y :: st) : Does ρ sp cap next (.aluImm .add 4 16) m { s with st := st, fl := none } :=
+  ⟨⟨_, .aluImm (by decide)⟩, fun _ hx => by
+    cases hx
+    have K := H.stk
+    rw [hs, List.map_cons, List.map_cons] at K
+    have rsp := K.rsp
+    refine ⟨rfl, ⟨⟨fun _ _ => rfl, ?_, K.words.2.2, Nat.le_of_succ_le (Nat.le_of_succ_le K.len), K.oth⟩, fun p h1 h2 => ?_, H.len, .none, H.fs⟩⟩
+    · show upd m.reg 4 (m.reg 4 + 16) 4 = sp - UInt64.ofNat (8 * (st.map (·.w ρ)).length)
+      rw [upd_eq, rsp]
+      show _ - UInt64.ofNat (8 * ((st.map (·.w ρ)).length + 1 + 1)) + 16 = _
+      rw [show 8 * ((st.map (·.w ρ)).length + 1 + 1) = 8 * (st.map (·.w ρ)).length + 16 by omega, UInt64.ofNat_add, ← sub_sub']
+      exact UInt64.sub_add_cancel _ _
+    · show upd _ _ _ _ = _
+      rw [upd_ne h2]; exact H.reg p h1 h2⟩
 
 theorem dMovsq (hc : 8 * cap ≤ sp.toNat) (hd : (Cn.offs (s.g 7) (s.g 1)).holds ρ sp cap) (hs : (Cn.offs (s.g 6) (s.g 1)).holds ρ sp cap) :
     Does ρ sp cap next (.gc .movsq) m
@@ -359,6 +390,16 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     show upd _ _ _ = _
     rw [← H.rd8 ho hl, Ex.w_add', Ex.w_k, Ex.w_x, show m.fs = ρ.x 41 from congrArg Prod.fst H.fs]
   case store b o v =>
+    by_cases e : b = 4
+    · subst e
+      replace h := ((ite_eq_left rfl).symm.trans h : (if ¬ (o = 0 ∧ Rg v) then none else match s.st with | _ :: st => some ({ s with st := s.g v :: st }, []) | [] => none) = some (s', cs))
+      replace h := guard_some h
+      obtain ⟨⟨h0, hv⟩, h⟩ := h
+      subst h0
+      cases hs : s.st with
+      | nil => rw [hs] at h; cases h
+      | cons x st => rw [hs] at h; cases h; exact dTop H hc hv hs
+    replace h := else_some e h
     obtain ⟨⟨hb, hv⟩, h⟩ := guard_some h
     cases h
     have ho := hcs _ List.mem_cons_self
@@ -386,6 +427,17 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     obtain ⟨⟨hd, hb⟩, h⟩ := guard_some h
     exact dAlu H hd hb h
   case aluImm op d w =>
+    by_cases e : d = 4
+    · subst e
+      replace h := ((ite_eq_left rfl).symm.trans h : (if ¬ (op = .add ∧ w = 16) then none else match s.st with | _ :: _ :: st => some ({ s with st := st, fl := none }, []) | _ => none) = some (s', cs))
+      replace h := guard_some h
+      obtain ⟨⟨h1, h2⟩, h⟩ := h
+      subst h1 h2
+      match hs : s.st with
+      | [] => rw [hs] at h; cases h
+      | [_] => rw [hs] at h; cases h
+      | x :: y :: st => rw [hs] at h; cases h; exact dDrop H hs
+    replace h := else_some e h
     obtain ⟨hd, h⟩ := guard_some h
     exact dAluI H hd h
   case aluAbs op d a =>
@@ -446,6 +498,16 @@ theorem ins_ok (hc : 8 * cap ≤ sp.toNat) (h4 : ρ.x 4 = sp) {i : Instr} (h : s
     refine ⟨⟨_, .cmpAbs64⟩, fun _ hx => ?_⟩
     cases hx
     exact ⟨rfl, H.flags rfl rfl rfl (fg_cmp (by rw [← H.rd8 ho hl]; rfl))⟩
+  case cmpMI b o i =>
+    obtain ⟨hb, h⟩ := guard_some h
+    cases h
+    obtain ⟨ho, hl⟩ := all_cons hcs
+    refine ⟨⟨_, .cmpMI⟩, fun _ hx => ?_⟩
+    cases hx
+    refine ⟨rfl, H.flags rfl rfl rfl (fg_cmp ?_)⟩
+    have := H.rd8 ho hl
+    rw [Ex.w_add', Ex.w_k, ← R b hb.1 hb.2] at this
+    rw [← this]; rfl
   case cmpAbs32 a i =>
     by_cases e : i = 0
     · have h := ((ite_eq_right (Classical.not_not.mpr e)).symm.trans h : some ({ s with fl := some (Fg.res ((Ex.k a).look s.m 4).1) }, Cn.off (.k a) 4 :: ((Ex.k a).look s.m 4).2) = some (s', cs))

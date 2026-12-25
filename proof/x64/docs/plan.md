@@ -960,7 +960,21 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - **`lp_ok`** (`CollLoopAll.lean`): the loop ends, and then all copies have been looked at, those it made on the way too; `Inv.done` says what each word is.  **`root_ok`** (`CollRoot.lean`): the same for a word outside, a root.
    - **The example** (`CollLoopEx.lean`): a root, a cons, a vector that points back to the cons, a string with a word that looks like a pointer.  The machine makes the same graph in the new space; the string's word stays.
 
-   **Asked for**: `Wf`, besides item 47's.  Next: the roots (28 calls, from the low words, the stack and the tables), then the clearing of the marks and the swap, and from these `Moved`.
+   **Asked for**: `Wf`, besides item 47's.
+49. **The roots** (2026-12-25).  Stage 2, third proof: 0x1f06e1d to the scan loop, in five pieces (`CollRoots.lean`, `tools/collbody.py DUMP BASE roots`), with their calls of `scan_word`.
+   - **While it runs** (`CollRs.lean`).  `Rcx` says which words are what: the roots (`D`), those the collector reads and that stay (`K`), those it writes for itself (`W`).  `Rs`: the loop's invariant with no copy looked at yet,
+     each root as it was or what it becomes, and what it becomes if it has been looked at (`T`), the rest of memory as it was.  `On.scan`: a call of `scan_word` for a root adds it to `T`.  A root that is met twice is no trouble:
+     its new value is no pointer into the old space (`Sc.again`).
+   - **The loops** (`CollRsRun.lean`): over a range (`On.up`), with a count (`On.cnt`).
+   - **This thread** (`CollRootA.lean`, `RA`): its stack, eight fixed words, its extra values, its handlers' frames.
+   - **Other threads and the slices** (`CollRootB.lean`): the loops go by, there being nothing to look at (`BOk`).
+   - **The waiting coroutines** (`CollRootD.lean`, `RD`): for each of the 64 places of the table that is in use its stack, its second stack, what its bindings hide, in the window and in the block for more, one word of its window,
+     its handlers' frames.
+   - **`roots_ok`** (`CollRootsAll.lean`): from the first root to the end of the scan loop.  `Ended`: each root is what it becomes, all copies have been looked at, and the rest of memory is as it was.
+   - **The example** (`CollRootsEx.lean`): the cons, vector and string of item 48, pointed to by eight roots, five of them a coroutine's; a ninth is a number and stays.  Each points to the one copy.
+
+   **Asked for** (`Rcx.All`): no other thread runs or waits, no slice in use has anything in it, there is no old space (0x10000CC8 is 0), and roots, words read, words written, heap and marks are apart.  A collection with several
+   threads is not covered.  Next: the clearing of the marks and the swap, and from these `Moved`.
 
 The image has no instruction left without a spec.
 

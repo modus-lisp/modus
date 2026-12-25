@@ -296,3 +296,4 @@ No bug here: these are the places where the theorems say less than the system do
 - The collector also scans the stacks and binding stacks of coroutines that wait.  The theorems do not say so: what only a waiting coroutine holds is not promised to it.
 - A check that asks for more room than a collection left ends the run in the spec.
 - Read against the collector's code on 2026-12-25: `docs/collector.md`, with bugs 24 to 27, all fixed on modus main ca60bbe8.
+- The proof of the collector's root scan (`roots_ok`) is for one thread: no other runs or waits, no slice has anything in it, no old space.

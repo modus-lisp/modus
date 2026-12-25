@@ -77,6 +77,8 @@ inductive Qn
   | eq (a b : Ex)
   | lt (a b : Ex)
   | le (a b : Ex)
+  /-- signed -/
+  | sl (a b : Ex)
   /-- bit `i` (mod 64) of `a` -/
   | bit (a i : Ex)
   deriving DecidableEq, Repr, Lean.ToExpr, Inhabited
@@ -85,6 +87,7 @@ def Qn.val (ρ : Vl) : Qn → Bool
   | .eq a b => a.w ρ == b.w ρ
   | .lt a b => decide (a.w ρ < b.w ρ)
   | .le a b => decide (a.w ρ ≤ b.w ρ)
+  | .sl a b => slt (a.w ρ) (b.w ρ)
   | .bit a i => (a.w ρ >>> (i.w ρ &&& 63)) &&& 1 == 1
 
 /-- Two constants are compared; nothing is below 0. -/
@@ -92,6 +95,7 @@ def Qn.now : Qn → Option Bool
   | .eq (.k a) (.k b) => some (a == b)
   | .lt (.k a) (.k b) => some (decide (a < b))
   | .le (.k a) (.k b) => some (decide (a ≤ b))
+  | .sl (.k a) (.k b) => some (slt a b)
   | .lt _ (.k 0) => some false
   | _ => none
 
@@ -110,6 +114,8 @@ def Fg.ask : Fg → Cc → Option (Qn × Bool)
   | .cmp a b, .e => some (.eq a b, true) | .cmp a b, .ne => some (.eq a b, false)
   | .cmp a b, .b => some (.lt a b, true) | .cmp a b, .ae => some (.lt a b, false)
   | .cmp a b, .be => some (.le a b, true) | .cmp a b, .a => some (.le a b, false)
+  | .cmp a b, .l => some (.sl a b, true) | .cmp a b, .ge => some (.sl a b, false)
+  | .cmp a b, .le => some (.sl b a, false) | .cmp a b, .g => some (.sl b a, true)
   | .res a, .e => some (.eq a (.k 0), true) | .res a, .ne => some (.eq a (.k 0), false)
   | .bit a i, .b => some (.bit a i, true) | .bit a i, .ae => some (.bit a i, false)
   | _, _ => none
@@ -221,7 +227,9 @@ def Cs.ins (cap : Nat) (s : Cs) : Instr → Option (Cs × List Cn)
       let a := Ex.add' (.x 41) (.k a)
       let (e, cs) := a.look s.m
       some (s.set d e, .off a 8 :: cs)
-  | .store b o v => if ¬ (Rg b ∧ Rg v) then none else
+  | .store b o v => if b = 4 then (if ¬ (o = 0 ∧ Rg v) then none else match s.st with
+      | _ :: st => some ({ s with st := s.g v :: st }, [])
+      | [] => none) else if ¬ (Rg b ∧ Rg v) then none else
       let a := (s.g b).add' (.k o)
       some ({ s with m := .wr s.m a (s.g v) 8 }, [.off a 8])
   | .storeI b o v => if ¬ Rg b then none else
@@ -238,7 +246,9 @@ def Cs.ins (cap : Nat) (s : Cs) : Instr → Option (Cs × List Cn)
       | .and => some ({ s.set d (x.and' y) with fl := some (.res (x.and' y)) }, [])
       | .or => some ({ s.set d (x.or' y) with fl := none }, [])
       | .xor => some ({ s.set d (x.xor' y) with fl := none }, [])
-  | .aluImm op d w => if ¬ Rg d then none else
+  | .aluImm op d w => if d = 4 then (if ¬ (op = .add ∧ w = 16) then none else match s.st with
+      | _ :: _ :: st => some ({ s with st := st, fl := none }, [])
+      | _ => none) else if ¬ Rg d then none else
       let x := s.g d; let y := Ex.k w
       match op with
       | .add => some ({ s.set d (x.add' y) with fl := none }, [])
@@ -265,6 +275,7 @@ def Cs.ins (cap : Nat) (s : Cs) : Instr → Option (Cs × List Cn)
   | .leaX d b i n o => if ¬ (Rg d ∧ Rg b ∧ Rg i ∧ n < 64) then none else some (s.set d (((s.g b).add' (.shl (s.g i) n)).add' (.k o)), [])
   | .bts d b => if ¬ (Rg d ∧ Rg b) then none else some ({ s.set d (.bts (s.g d) (s.g b)) with fl := none }, [])
   | .cmpAbs64 a i => let (y, cs) := (Ex.k a).look s.m; some ({ s with fl := some (.cmp y (.k (sx8 i))) }, .off (.k a) 8 :: cs)
+  | .cmpMI b o i => if ¬ Rg b then none else let a := (s.g b).add' (.k o); let (y, cs) := a.look s.m; some ({ s with fl := some (.cmp y (.k (sx8 i))) }, .off a 8 :: cs)
   -- only ZF is known
   | .cmpAbs32 a i => if i ≠ 0 then none else let (y, cs) := (Ex.k a).look s.m 4; some ({ s with fl := some (.res y) }, .off (.k a) 4 :: cs)
   | .repStos w => if w ≠ 8 then none else

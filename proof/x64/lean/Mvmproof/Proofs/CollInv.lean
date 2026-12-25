@@ -283,16 +283,12 @@ theorem Inv.copy (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {x n : N
       show read64 M' (UInt64.ofNat (p + 8 * i)) = read64 M0 (UInt64.ofNat (x + 8 * i))
       rw [C.wd i hi, hI.rawW hw ho h hn (by omega)]
 
-/-- A word outside is written. -/
-theorem Inv.root (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {c : Nat} (hc : c + 8 ≤ 2 ^ 64) (hr : ∀ i, i < 8 → ¬ G.H (c + i) ∧ ¬ G.In (c + i)) (v : UInt64) : Inv G M0 L S p (write64 M (UInt64.ofNat c) v) := by
+/-- Only the objects and the marks count. -/
+theorem Inv.keep (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) (oth : ∀ a, a < 2 ^ 64 → (G.H a ∨ G.In a) → M' a = M a) : Inv G M0 L S p M' := by
   have ⟨p16, f, tp⟩ := hI.facts ho
   have pt := hI.pte hw ho
   have tl := hw.lt
-  have oth : ∀ a, a < 2 ^ 64 → (G.H a ∨ G.In a) → write64 M (UInt64.ofNat c) v a = M a := fun a h1 h2 => wr_other hc h1 (by
-    apply Classical.byContradiction; intro q
-    have := hr (a - c) (by omega); rw [show c + (a - c) = a by omega] at this
-    exact h2.elim this.1 this.2)
-  have oI : ∀ a, G.In a → write64 M (UInt64.ofNat c) v a = M a := fun a h => oth a (by have := ho.bm.b; have := ho.bm.c; rcases h with h | h <;> omega) (.inr h)
+  have oI : ∀ a, G.In a → M' a = M a := fun a h => oth a (by have := ho.bm.b; have := ho.bm.c; rcases h with h | h <;> omega) (.inr h)
   refine ⟨hI.lay, hI.src, hI.nd, fun k z h1 h2 => ?_, fun o h => ?_, fun a ha hx => ?_, fun o h i hi => ?_, hI.sc⟩
   · rw [bitAt_agree (M := M) k h1 h2 oI, hI.bit k z h1 h2]
   · have s := (hI.src o h).1
@@ -304,6 +300,13 @@ theorem Inv.root (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {c : Nat
   · have := f o h
     rw [rd_agree (M' := M) (a := o.q + 8 * i) (by omega) fun a h1 h2 => oth a (by omega) (.inl (.inr (.inl ⟨by omega, by omega⟩)))]
     exact hI.wd o h i hi
+
+/-- A word outside is written. -/
+theorem Inv.root (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {c : Nat} (hc : c + 8 ≤ 2 ^ 64) (hr : ∀ i, i < 8 → ¬ G.H (c + i) ∧ ¬ G.In (c + i)) (v : UInt64) : Inv G M0 L S p (write64 M (UInt64.ofNat c) v) :=
+  hI.keep hw ho fun a h1 h2 => wr_other hc h1 (by
+    apply Classical.byContradiction; intro q
+    have := hr (a - c) (by omega); rw [show c + (a - c) = a by omega] at this
+    exact h2.elim this.1 this.2)
 
 /-- A word of a copy is looked at. -/
 theorem Inv.look (hI : Inv G M0 L S p M) (hw : Wf G M0 top) (ho : G.Ok) {o : Ob} {i : Nat} (h : o ∈ L) (hi : 8 * i < o.n) {v : UInt64} (hv : Sc G M0 L (read64 M0 (UInt64.ofNat (o.x + 8 * i))) v) :

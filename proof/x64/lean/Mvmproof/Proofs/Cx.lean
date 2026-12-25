@@ -61,6 +61,7 @@ theorem Qn.now_ok {q : Qn} {b : Bool} (h : q.now = some b) : q.val ρ = b := by
   · rfl
   · rfl
   · rfl
+  · rfl
   · show decide (_ < (0 : UInt64)) = false; simp
 end
 
@@ -200,8 +201,15 @@ theorem fg_cmp {a b : Ex} (e : Fl m = Alu.flags .cmp (a.w ρ) (b.w ρ)) : FgOk �
     · rw [beq_eq_false_iff_ne.mpr h, beq_eq_false_iff_ne]; exact fun c => h (by rw [← UInt64.sub_add_cancel (a.w ρ) (b.w ρ), c, UInt64.zero_add])
   have le : decide (a.w ρ ≤ b.w ρ) = (decide (a.w ρ < b.w ρ) || (a.w ρ == b.w ρ)) := by
     rw [Bool.eq_iff_iff]; simp only [decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq, UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt, ← UInt64.toNat_inj]; omega
+  have sl : (m.sf != m.of) = slt (a.w ρ) (b.w ρ) := by rw [e2, e4]; exact (cmp_flags _ _).2
+  have sr : slt (b.w ρ) (a.w ρ) = !((a.w ρ == b.w ρ) || slt (a.w ρ) (b.w ρ)) := by
+    rw [slt_toNat, slt_toNat, Bool.eq_iff_iff]
+    simp only [decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq, ← UInt64.toNat_inj, decide_eq_false_iff_not]
+    have := (a.w ρ).toNat_lt; have := (b.w ρ).toNat_lt
+    split <;> split <;> omega
+  have se : (m.sf == m.of) = !slt (a.w ρ) (b.w ρ) := by rw [← sl]; cases m.sf <;> cases m.of <;> rfl
   cases cc <;> simp only [Fg.ask, Option.some.injEq, Prod.mk.injEq, reduceCtorEq] at ha <;> obtain ⟨rfl, rfl⟩ := ha <;>
-    simp only [Cc.holds, Qn.val, e1, e3, z, le] <;> cases decide (a.w ρ < b.w ρ) <;> cases (a.w ρ == b.w ρ) <;> rfl
+    simp only [Cc.holds, Qn.val, e1, e3, z, le, sl, se, sr] <;> cases decide (a.w ρ < b.w ρ) <;> cases (a.w ρ == b.w ρ) <;> cases slt (a.w ρ) (b.w ρ) <;> rfl
 
 theorem fg_res {a : Ex} (e : m.zf = (a.w ρ == 0)) : FgOk ρ (some (.res a)) m := by
   intro g hg cc q p ha

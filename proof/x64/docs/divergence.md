@@ -295,3 +295,4 @@ No bug here: these are the places where the theorems say less than the system do
 - A reached word that has a pointer's tag and an address where objects live is taken to be a reference to an object there.  For an untagged number that looks like one the theorems promise nothing.
 - The collector also scans the stacks and binding stacks of coroutines that wait.  The theorems do not say so: what only a waiting coroutine holds is not promised to it.
 - A check that asks for more room than a collection left ends the run in the spec.
+- Read against the collector's code on 2026-12-25: `docs/collector.md`, with bugs 24 to 26.

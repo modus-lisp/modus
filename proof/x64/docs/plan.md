@@ -934,6 +934,9 @@ On the CLI image of modus a51b399b (9,190 functions, 4,201,321 instructions):
    - A check that asks for more than there is after a collection ends the run (`Sys.Full`).
    - A closure's code address has neither pointer tag, so the collector leaves it (`FnC.clo`, `run_ok`'s `lcw`).
 
+46. **The collector read against what is asked of it** (2026-12-25; `docs/collector.md`).  Stage 2, first step: a reading, no proof.  The conditions hold, given an invariant `Moved` does not mention (each reached object has its
+   start and cons bits) and a larger `Ch` than the example's.  Three bugs in modus, all outside what the coroutine theorems cover.
+
 The image has no instruction left without a spec.
 
 ## Open decisions 
